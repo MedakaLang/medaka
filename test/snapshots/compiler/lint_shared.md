@@ -1,5 +1,5 @@
 # META
-source_lines=1182
+source_lines=1186
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/tools/lint_shared.mdk — helpers used by more than one lint module:
@@ -1140,6 +1140,10 @@ ruleNameCommentStaleBacktick : String
 ruleNameCommentStaleBacktick = "rule-comment-stale-backtick"
 
 export
+ruleNameDoctestEqualsTrue : String
+ruleNameDoctestEqualsTrue = "rule-doctest-equals-true"
+
+export
 ruleNameCommentHistory : String
 ruleNameCommentHistory = "rule-comment-history"
 
@@ -1559,6 +1563,8 @@ isCodeText l = not (trim l == "" || startsWith "--" (trim l))
 (DFunDef false "ruleNamePassthroughArm" () (ELit (LString "rule-passthrough-arm")))
 (DTypeSig true "ruleNameCommentStaleBacktick" (TyCon "String"))
 (DFunDef false "ruleNameCommentStaleBacktick" () (ELit (LString "rule-comment-stale-backtick")))
+(DTypeSig true "ruleNameDoctestEqualsTrue" (TyCon "String"))
+(DFunDef false "ruleNameDoctestEqualsTrue" () (ELit (LString "rule-doctest-equals-true")))
 (DTypeSig true "ruleNameCommentHistory" (TyCon "String"))
 (DFunDef false "ruleNameCommentHistory" () (ELit (LString "rule-comment-history")))
 (DTypeSig true "ruleNameCommentRuling" (TyCon "String"))
@@ -1956,6 +1962,8 @@ isCodeText l = not (trim l == "" || startsWith "--" (trim l))
 (DFunDef false "ruleNamePassthroughArm" () (ELit (LString "rule-passthrough-arm")))
 (DTypeSig true "ruleNameCommentStaleBacktick" (TyCon "String"))
 (DFunDef false "ruleNameCommentStaleBacktick" () (ELit (LString "rule-comment-stale-backtick")))
+(DTypeSig true "ruleNameDoctestEqualsTrue" (TyCon "String"))
+(DFunDef false "ruleNameDoctestEqualsTrue" () (ELit (LString "rule-doctest-equals-true")))
 (DTypeSig true "ruleNameCommentHistory" (TyCon "String"))
 (DFunDef false "ruleNameCommentHistory" () (ELit (LString "rule-comment-history")))
 (DTypeSig true "ruleNameCommentRuling" (TyCon "String"))

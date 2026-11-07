@@ -62,6 +62,7 @@ Every rule `medaka lint` knows. `universal` rules are meaningful in any Medaka p
 | [`rule-comment-shout`](#rule-comment-shout) | internal | style | baselined | not-fixable | file |
 | [`rule-comment-provenance-id`](#rule-comment-provenance-id) | internal | style | gated | not-fixable | file |
 | [`rule-comment-stale-backtick`](#rule-comment-stale-backtick) | internal | style | gated | not-fixable | file |
+| [`rule-doctest-equals-true`](#rule-doctest-equals-true) | internal | style | gated | not-fixable | file |
 
 ## rule-match-on-param
 
@@ -865,4 +866,19 @@ Before:
   -- see `oldHelper` for the cache key
 After:
   -- see `cacheKey` for the cache key
+```
+
+## rule-doctest-equals-true
+
+doctest example `> e == x` expects `True`; state `x` as the expected output instead
+
+A doctest `> e == x` with expected output `True` proves less and reads worse than `> e` with expected output `x`: a failure prints only `False`, never the value. Run the example to read off the value's rendering before rewriting it, or move the check to the `*_test.mdk` sibling when the value does not show.
+
+```
+Before:
+  -- > reverse [1, 2] == [2, 1]
+  -- True
+After:
+  -- > reverse [1, 2]
+  -- [2, 1]
 ```

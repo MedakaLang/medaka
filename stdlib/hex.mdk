@@ -127,12 +127,12 @@ decode s =
       (xs => fromArrayAssumeByteDomain (arrayFromList xs))
       (decodeGo chars 0 n [])
 
--- > let b = fromU8Array [||] in decode (encode b) == Ok b
--- True
--- > let b = fromU8Array [|0|] in decode (encode b) == Ok b
--- True
--- > let b = fromArrayAssumeByteDomain (fromList [0..=255]) in decode (encode b) == Ok b
--- True
+-- > let b = fromU8Array [||] in decode (encode b)
+-- Ok (Bytes "")
+-- > let b = fromU8Array [|0|] in decode (encode b)
+-- Ok (Bytes "00")
+-- > let b = fromArrayAssumeByteDomain (fromList [0..=255]) in map (x => x == b) (decode (encode b))
+-- Ok True
 -- > map toArray (decode "FF0010")
 -- Ok [|255, 0, 16|]
 -- > map toArray (decode "")

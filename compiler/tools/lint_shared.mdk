@@ -1136,6 +1136,10 @@ ruleNameCommentStaleBacktick : String
 ruleNameCommentStaleBacktick = "rule-comment-stale-backtick"
 
 export
+ruleNameDoctestEqualsTrue : String
+ruleNameDoctestEqualsTrue = "rule-doctest-equals-true"
+
+export
 ruleNameCommentHistory : String
 ruleNameCommentHistory = "rule-comment-history"
 

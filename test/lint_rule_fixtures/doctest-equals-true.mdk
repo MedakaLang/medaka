@@ -1,0 +1,29 @@
+-- Fixture for rule-doctest-equals-true: hits are a `--` doctest pair and two lines of a block doctest.
+-- expect-at-line 6 rule-doctest-equals-true
+-- expect-at-line 13 rule-doctest-equals-true
+-- expect-at-line 15 rule-doctest-equals-true
+
+-- > a == 1
+-- True
+a : Int
+a = 1
+
+{- A block doctest.
+
+   > b + 0 == 2
+   True
+   > b == 2
+   True -}
+b : Int
+b = 2
+
+-- Non-hits follow: a non-True expected line, a multi-line example whose True belongs to another example, an operator-free example, and a string.
+-- > a == 1
+-- False
+-- > a == 1
+-- > b
+-- True
+-- > a
+-- True
+c : String
+c = "-- > a == 1\n-- True"

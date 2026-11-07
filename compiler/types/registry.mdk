@@ -1137,10 +1137,10 @@ mregOrderB = mregAdd identTypeFooM 1 (mregAdd identTypeFooM 2 mregEmpty)
 -- `OriginUnresolved` mention, and a `test` block is live code. The
 -- empty-module arm, the builtin arm, and the fixture-fallback guard are in
 -- `compiler/types/registry_test.mdk`.
--- > identOriginOf OriginUnresolved == None
--- True
--- > mkIdent NsType OriginUnresolved "Foo" == None
--- True
+-- > identOriginOf OriginUnresolved
+-- None
+-- > mkIdent NsType OriginUnresolved "Foo"
+-- None
 
 -- Round-trip: insert then lookup under the SAME Ident finds the value; a
 -- DIFFERENT Ident (differing only in name) finds nothing.
@@ -1365,8 +1365,8 @@ tabTable = [(tabZ, 2), (tabA, 1)]
 -- The other two cases are in `registry_test.mdk`; this one stays here because
 -- the #1110 producer ratchet pins the file set carrying a live
 -- `OriginUnresolved` mention, and a `test` block is live code.
--- > tabKeyOf NsType OriginUnresolved "Box" == TkBare NsType "Box"
--- True
+-- > tabKeyOf NsType OriginUnresolved "Box"
+-- TkBare NsType "Box"
 
 -- 🚨 THE DRAIN, in one assertion: the shadower is at the FRONT of the list and
 -- the lookup still answers with the row whose module actually declared the

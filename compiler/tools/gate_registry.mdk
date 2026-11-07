@@ -457,16 +457,16 @@ colonAt arr i
    *name* is `aria:backend` (i.e. none) would report "matched no gates" and
    send the reader hunting for a missing gate instead of a typo'd field.
 
-   > parseSelector "name:diff_compiler_*" == Ok (SelName "diff_compiler_*")
-   True
+   > parseSelector "name:diff_compiler_*"
+   Ok (SelName "diff_compiler_*")
 
-   > parseSelector "area:backend" == Ok (SelArea "backend")
-   True
+   > parseSelector "area:backend"
+   Ok (SelArea "backend")
 
    A bare token is `name:` sugar:
 
-   > parseSelector "build_cmd" == Ok (SelName "build_cmd")
-   True
+   > parseSelector "build_cmd"
+   Ok (SelName "build_cmd")
 
    An unknown field is rejected:
 
@@ -517,11 +517,11 @@ anyTierMatch p (t :: ts)
 
 {- | A run token's tier part: everything before the first `/`.
 
-   > tierPartOf "nightly/PERF_DEEP=1" == "nightly"
-   True
+   > tierPartOf "nightly/PERF_DEEP=1"
+   "nightly"
 
-   > tierPartOf "merge" == "merge"
-   True -}
+   > tierPartOf "merge"
+   "merge" -}
 export
 tierPartOf : String -> String
 tierPartOf tok = match splitOnChar '/' tok
@@ -530,11 +530,11 @@ tierPartOf tok = match splitOnChar '/' tok
 
 {- | A run token's mode part: everything after the first `/`, or `""`.
 
-   > modePartOf "nightly/PERF_DEEP=1" == "PERF_DEEP=1"
-   True
+   > modePartOf "nightly/PERF_DEEP=1"
+   "PERF_DEEP=1"
 
-   > modePartOf "merge" == ""
-   True -}
+   > modePartOf "merge"
+   "" -}
 export
 modePartOf : String -> String
 modePartOf tok =

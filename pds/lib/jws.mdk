@@ -9,7 +9,7 @@
 
 import base64.{decodeUrlSafe, encodeUrlSafe}
 import bytes.{Bytes, decodeUtf8, encodeUtf8}
-import json.{Json, Json(..), jObject, parse}
+import json.{Json, Json(..), parse}
 import string.{split, stripSuffix}
 
 -- RFC 7515 §2 requires base64url with the trailing `=` omitted, while
@@ -69,8 +69,8 @@ compactSegments token = match split "." token
 
 {- | A base64url segment decoded to its JSON value.
 
-     > decodeSegmentJson "eyJhbGciOiJIUzI1NiJ9" == Ok (jObject [("alg", JString "HS256")])
-     True
+     > decodeSegmentJson "eyJhbGciOiJIUzI1NiJ9"
+     Ok {"alg":"HS256"}
      > decodeSegmentJson "e"
      Err "jwt: segment length is not a valid unpadded base64url length" -}
 export

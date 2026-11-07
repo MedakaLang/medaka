@@ -414,8 +414,8 @@ testAssertionCount path extraArgs =
    run at once when that is a positive integer, otherwise at most the number
    of available processors, or 4 when that cannot be read.
 
-   > testAssertionCounts [("no-such-suite.mdk", [])] == [testAssertionCount "no-such-suite.mdk" []]
-   True -}
+   > map isErr (testAssertionCounts [("no-such-suite.mdk", [])])
+   [True] -}
 export
 testAssertionCounts : List (String, List String) ->
   <Exec, Env "MEDAKA_ROOT", Env "MEDAKA", Env "MEDAKA_TEST_JOBS"> List (Result String Int)

@@ -1280,12 +1280,12 @@ collectionPrefix collection = encodeUtf8 "\{collection}/"
    '/' a record path splits on, so the raised bound falls between the last key
    of one collection and the first key of the next.
 
-   > afterPrefix (encodeUtf8 "app.bsky.feed.post/") == Some (encodeUtf8 "app.bsky.feed.post0")
-   True
-   > afterPrefix (B.fromU8Array [|97, 255, 255|]) == Some (B.fromU8Array [|98|])
-   True
-   > afterPrefix (B.fromU8Array [|255, 255|]) == None
-   True -}
+   > afterPrefix (encodeUtf8 "app.bsky.feed.post/")
+   Some (Bytes "6170702e62736b792e666565642e706f737430")
+   > afterPrefix (B.fromU8Array [|97, 255, 255|])
+   Some (Bytes "62")
+   > afterPrefix (B.fromU8Array [|255, 255|])
+   None -}
 afterPrefix : Bytes -> Option Bytes
 afterPrefix prefix = raiseLastBelow (B.length prefix) prefix
 

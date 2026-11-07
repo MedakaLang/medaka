@@ -1,5 +1,5 @@
 # META
-source_lines=821
+source_lines=817
 stages=DESUGAR,MARK
 # SOURCE
 -- The SHARED ROUTE-WORD MINT (ARCH B-2, #1113) — the only mint of an impl route
@@ -59,7 +59,6 @@ import frontend.ast.{
   EvEntry(..),
   EvTable,
   constraintUnresolved,
-  tyConBuiltin,
   ifaceIdentity,
   authTermsSurface,
 }
@@ -691,9 +690,6 @@ rkTyBool : Ty
 rkTyBool =
   TyCon { tyConName = "Bool", tyConLoc = None, tyConOrigin = OriginUnresolved }
 
-rkTyFloat : Ty
-rkTyFloat = tyConBuiltin "Float" None
-
 rkTyIntM : Ty
 rkTyIntM =
   TyCon { tyConName = "Int", tyConLoc = None, tyConOrigin = OriginModule "m" }
@@ -754,10 +750,10 @@ rkTyList =
 -- False
 
 -- `numIntWord` is `implRouteKeyWord`'s word for the prelude's `Num Int`.
--- > numIntWord == implRouteKeyWord (OriginModule "core") "Num" [rkTyInt] None
--- True
--- > numFloatWord == implRouteKeyWord (OriginModule "core") "Num" [rkTyFloat] None
--- True
+-- > numIntWord
+-- "core::Num|Int|"
+-- > numFloatWord
+-- "core::Num|Float|"
 
 -- `implRouteKeyWord`, origin PRESENT: the #1047/#1265 route-word substitution
 -- (NOT #1182 — see the header). Applied by `B-2.2-b1` at `keyForSite`.
@@ -825,7 +821,7 @@ rkTyList =
 -- False
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("frontend" "ast") ((mem "Ty" true) (mem "Constraint" true) (mem "TyConOrigin" true) (mem "EffAtomTy" true) (mem "qualifierSource" false) (mem "EffParamTy" true) (mem "effAtomSurface" false) (mem "effAtomBare" false) (mem "effAtomWith" false) (mem "Route" true) (mem "EvId" true) (mem "isUnminted" false) (mem "EvVal" true) (mem "EvEntry" true) (mem "EvTable" false) (mem "constraintUnresolved" false) (mem "tyConBuiltin" false) (mem "ifaceIdentity" false) (mem "authTermsSurface" false))))
+(DUse false (UseGroup ("frontend" "ast") ((mem "Ty" true) (mem "Constraint" true) (mem "TyConOrigin" true) (mem "EffAtomTy" true) (mem "qualifierSource" false) (mem "EffParamTy" true) (mem "effAtomSurface" false) (mem "effAtomBare" false) (mem "effAtomWith" false) (mem "Route" true) (mem "EvId" true) (mem "isUnminted" false) (mem "EvVal" true) (mem "EvEntry" true) (mem "EvTable" false) (mem "constraintUnresolved" false) (mem "ifaceIdentity" false) (mem "authTermsSurface" false))))
 (DUse false (UseGroup ("support" "util") ((mem "joinWith" false) (mem "escStr" false) (mem "reverseL" false))))
 (DUse false (UseGroup ("array") ((mem "sort" false))))
 (DData Abstract "EvIndex" () ((variant "EvIndex" (ConPos (TyApp (TyCon "Array") (TyCon "EvRun"))))) ())
@@ -969,15 +965,13 @@ rkTyList =
 (DFunDef false "rkTyInt" () (ERecordCreate "TyCon" ((fa "tyConName" (ELit (LString "Int"))) (fa "tyConLoc" (EVar "None")) (fa "tyConOrigin" (EVar "OriginUnresolved")))))
 (DTypeSig false "rkTyBool" (TyCon "Ty"))
 (DFunDef false "rkTyBool" () (ERecordCreate "TyCon" ((fa "tyConName" (ELit (LString "Bool"))) (fa "tyConLoc" (EVar "None")) (fa "tyConOrigin" (EVar "OriginUnresolved")))))
-(DTypeSig false "rkTyFloat" (TyCon "Ty"))
-(DFunDef false "rkTyFloat" () (EApp (EApp (EVar "tyConBuiltin") (ELit (LString "Float"))) (EVar "None")))
 (DTypeSig false "rkTyIntM" (TyCon "Ty"))
 (DFunDef false "rkTyIntM" () (ERecordCreate "TyCon" ((fa "tyConName" (ELit (LString "Int"))) (fa "tyConLoc" (EVar "None")) (fa "tyConOrigin" (EApp (EVar "OriginModule") (ELit (LString "m")))))))
 (DTypeSig false "rkTyList" (TyCon "Ty"))
 (DFunDef false "rkTyList" () (ERecordCreate "TyCon" ((fa "tyConName" (ELit (LString "List"))) (fa "tyConLoc" (EVar "None")) (fa "tyConOrigin" (EVar "OriginUnresolved")))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("frontend" "ast") ((mem "Ty" true) (mem "Constraint" true) (mem "TyConOrigin" true) (mem "EffAtomTy" true) (mem "qualifierSource" false) (mem "EffParamTy" true) (mem "effAtomSurface" false) (mem "effAtomBare" false) (mem "effAtomWith" false) (mem "Route" true) (mem "EvId" true) (mem "isUnminted" false) (mem "EvVal" true) (mem "EvEntry" true) (mem "EvTable" false) (mem "constraintUnresolved" false) (mem "tyConBuiltin" false) (mem "ifaceIdentity" false) (mem "authTermsSurface" false))))
+(DUse false (UseGroup ("frontend" "ast") ((mem "Ty" true) (mem "Constraint" true) (mem "TyConOrigin" true) (mem "EffAtomTy" true) (mem "qualifierSource" false) (mem "EffParamTy" true) (mem "effAtomSurface" false) (mem "effAtomBare" false) (mem "effAtomWith" false) (mem "Route" true) (mem "EvId" true) (mem "isUnminted" false) (mem "EvVal" true) (mem "EvEntry" true) (mem "EvTable" false) (mem "constraintUnresolved" false) (mem "ifaceIdentity" false) (mem "authTermsSurface" false))))
 (DUse false (UseGroup ("support" "util") ((mem "joinWith" false) (mem "escStr" false) (mem "reverseL" false))))
 (DUse false (UseGroup ("array") ((mem "sort" false))))
 (DData Abstract "EvIndex" () ((variant "EvIndex" (ConPos (TyApp (TyCon "Array") (TyCon "EvRun"))))) ())
@@ -1121,8 +1115,6 @@ rkTyList =
 (DFunDef false "rkTyInt" () (ERecordCreate "TyCon" ((fa "tyConName" (ELit (LString "Int"))) (fa "tyConLoc" (EVar "None")) (fa "tyConOrigin" (EVar "OriginUnresolved")))))
 (DTypeSig false "rkTyBool" (TyCon "Ty"))
 (DFunDef false "rkTyBool" () (ERecordCreate "TyCon" ((fa "tyConName" (ELit (LString "Bool"))) (fa "tyConLoc" (EVar "None")) (fa "tyConOrigin" (EVar "OriginUnresolved")))))
-(DTypeSig false "rkTyFloat" (TyCon "Ty"))
-(DFunDef false "rkTyFloat" () (EApp (EApp (EVar "tyConBuiltin") (ELit (LString "Float"))) (EVar "None")))
 (DTypeSig false "rkTyIntM" (TyCon "Ty"))
 (DFunDef false "rkTyIntM" () (ERecordCreate "TyCon" ((fa "tyConName" (ELit (LString "Int"))) (fa "tyConLoc" (EVar "None")) (fa "tyConOrigin" (EApp (EVar "OriginModule") (ELit (LString "m")))))))
 (DTypeSig false "rkTyList" (TyCon "Ty"))

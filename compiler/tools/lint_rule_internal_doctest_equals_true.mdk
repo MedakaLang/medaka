@@ -1,0 +1,88 @@
+-- lint rule rule-doctest-equals-true: a doctest example `> e == x` whose expected output is `True`. Write `> e` with `x` as the expected output.
+
+import frontend.ast.{Loc(..)}
+import driver.diagnostics.{Severity(..)}
+import frontend.lexer.{Comment, commentLine, commentText}
+import support.util.splitNl
+import string.{contains, startsWith, stripPrefix, stripSuffix, trim}
+import tools.lint_core.{
+  Category(..),
+  FileFacts,
+  Finding(..),
+  Fixability(..),
+  ProseComments(..),
+  Ratchet(..),
+  Rule,
+  RuleMeta(..),
+  Scope(..),
+  factProseComments,
+  mkRule,
+  noFix,
+}
+import tools.lint_shared.{ruleNameDoctestEqualsTrue}
+
+export
+rule : Rule
+rule =
+  mkRule
+    RuleMeta {
+      name = ruleNameDoctestEqualsTrue,
+      summary =
+        "doctest example `> e == x` expects `True`; state `x` as the expected output instead",
+      doc =
+        "A doctest `> e == x` with expected output `True` proves less and reads worse than `> e` with expected output `x`: a failure prints only `False`, never the value. Run the example to read off the value's rendering before rewriting it, or move the check to the `*_test.mdk` sibling when the value does not show.\n\nBefore:\n  -- > reverse [1, 2] == [2, 1]\n  -- True\nAfter:\n  -- > reverse [1, 2]\n  -- [2, 1]",
+      category = Style,
+      scope = Internal,
+      ratchet = Gated,
+      defaultSeverity = SevWarning,
+      fixability = NotFixable,
+      needs = [],
+    }
+    (_ _ facts _ _ => doctestFindings facts)
+    None
+
+doctestFindings : FileFacts -> List Finding
+doctestFindings facts =
+  let prose = factProseComments facts
+  lineRuns
+      (map (c => (commentLine c, lineBody (commentText c))) prose.proseLines)
+    ++ flatMap blockRun prose.proseBlocks
+
+-- Consecutive `--` comment lines pair a line with its successor.
+lineRuns : List (Int, String) -> List Finding
+lineRuns ((n, a) :: (m, b) :: rest) = hitAt n m a b ++ lineRuns ((m, b) :: rest)
+lineRuns _ = []
+
+blockRun : Comment -> List Finding
+blockRun c = go (commentLine c) (map blockBody (splitNl (commentText c)))
+  where
+    go n (a :: b :: rest) = hitAt n (n + 1) a b ++ go (n + 1) (b :: rest)
+    go _ _ = []
+
+-- `m` is the line after `n`; two `--` lines that are not adjacent never pair.
+hitAt : Int -> Int -> String -> String -> List Finding
+hitAt n m a b =
+  if m == n + 1 && b == "True" && isEqualsExample a then [finding n] else []
+
+lineBody : String -> String
+lineBody s = trim (optionOr s (stripPrefix "--" s))
+
+-- A block line without its `{-` / `-}` delimiters.
+blockBody : String -> String
+blockBody s = trim (dropClose (dropOpen (trim s)))
+  where
+    dropOpen t = optionOr t (stripPrefix "{-" t)
+    dropClose t = optionOr t (stripSuffix "-}" t)
+
+isEqualsExample : String -> Bool
+isEqualsExample l = contains " == " l && startsWith "> " l
+
+finding : Int -> Finding
+finding line = Finding {
+  rule = ruleNameDoctestEqualsTrue,
+  message =
+    "doctest `> e == x` expecting `True`: write `> e` and give `x` as the expected output",
+  severity = SevWarning,
+  loc = Some (Loc "" line 1 line 1),
+  fix = noFix,
+}

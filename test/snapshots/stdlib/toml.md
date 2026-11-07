@@ -490,14 +490,14 @@ export
 parse : String -> Result String Toml
 parse s = map Toml (parseLinesAcc (lines s) "" [] [])
 
--- > parse "[workspace]\nmembers = [\"pkg-a\", \"pkg-b\"]" == Ok (Toml [("workspace.members", TArray ["pkg-a", "pkg-b"])])
--- True
--- > parse "[limits]\nretries = 3\nverbose = true\noffset = -7" == Ok (Toml [("limits.retries", TInt 3), ("limits.verbose", TBool True), ("limits.offset", TInt (0 - 7))])
--- True
--- > parse "# just a comment\n\nname = \"x\"" == Ok (Toml [("name", TString "x")])
--- True
--- > parse "name = \"hello\" # a comment" == Ok (Toml [("name", TString "hello")])
--- True
+-- > parse "[workspace]\nmembers = [\"pkg-a\", \"pkg-b\"]"
+-- Ok (Toml [("workspace.members", TArray ["pkg-a", "pkg-b"])])
+-- > parse "[limits]\nretries = 3\nverbose = true\noffset = -7"
+-- Ok (Toml [("limits.retries", TInt 3), ("limits.verbose", TBool True), ("limits.offset", TInt -7)])
+-- > parse "# just a comment\n\nname = \"x\""
+-- Ok (Toml [("name", TString "x")])
+-- > parse "name = \"hello\" # a comment"
+-- Ok (Toml [("name", TString "hello")])
 
 -- Parse-error cases.  An unmodelled construct is an `Err`, not a silent
 -- drop: a line with no `=`, a bare unquoted word, and an inline table each
@@ -651,8 +651,8 @@ getInt key (Toml kvs) = match lookupKvs key kvs
   Some (TInt n) => Some n
   _ => None
 
--- > parseGetInt "limits.offset" "[limits]\noffset = -7" == Some (0 - 7)
--- True
+-- > parseGetInt "limits.offset" "[limits]\noffset = -7"
+-- Some (-7)
 
 {- | The boolean at a qualified key, or `None` when the key is absent or
    holds another kind of value.

@@ -541,8 +541,8 @@ trim s =
    > trimAscii "\t x \r\n"
    "x"
 
-   > trimAscii "\u{00A0}x" == "\u{00A0}x"
-   True -}
+   > stringLength (trimAscii "\u{00A0}x")
+   2 -}
 export
 trimAscii : String -> String
 trimAscii s =

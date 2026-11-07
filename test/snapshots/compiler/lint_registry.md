@@ -1,5 +1,5 @@
 # META
-source_lines=196
+source_lines=200
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/tools/lint_registry.mdk — THE REGISTRY: `allRules`, the project-rule
@@ -58,13 +58,17 @@ import tools.lint_rule_internal_threaded_invariant as ThreadedInvariant
 import tools.lint_rule_internal_passthrough_arm as PassthroughArm
 import tools.lint_rule_internal_comment_register as CommentRegister
 import tools.lint_rule_internal_stale_backtick as StaleBacktick
+import tools.lint_rule_internal_doctest_equals_true as DoctestEqualsTrue
 
 -- ── the registry ─────────────────────────────────────────────────────────────
 -- The list position is the output order of findings.  Each entry is the `rule`
 -- binding of one `lint_rule_*` module.
 export
 allRules : List Rule
-allRules = perFileRules ++ CommentRegister.rules ++ [StaleBacktick.rule]
+allRules =
+  perFileRules
+    ++ CommentRegister.rules
+    ++ [StaleBacktick.rule, DoctestEqualsTrue.rule]
 
 perFileRules : List Rule
 perFileRules = [
@@ -251,8 +255,9 @@ projectRuleActive only disable r =
 (DUse false (UseAlias ("tools" "lint_rule_internal_passthrough_arm") "PassthroughArm"))
 (DUse false (UseAlias ("tools" "lint_rule_internal_comment_register") "CommentRegister"))
 (DUse false (UseAlias ("tools" "lint_rule_internal_stale_backtick") "StaleBacktick"))
+(DUse false (UseAlias ("tools" "lint_rule_internal_doctest_equals_true") "DoctestEqualsTrue"))
 (DTypeSig true "allRules" (TyApp (TyCon "List") (TyCon "Rule")))
-(DFunDef false "allRules" () (EBinOp "++" (EBinOp "++" (EVar "perFileRules") (EVar "CommentRegister.rules")) (EListLit (EVar "StaleBacktick.rule"))))
+(DFunDef false "allRules" () (EBinOp "++" (EBinOp "++" (EVar "perFileRules") (EVar "CommentRegister.rules")) (EListLit (EVar "StaleBacktick.rule") (EVar "DoctestEqualsTrue.rule"))))
 (DTypeSig false "perFileRules" (TyApp (TyCon "List") (TyCon "Rule")))
 (DFunDef false "perFileRules" () (EListLit (EVar "MatchOnParam.rule") (EVar "HandRolledDerivable.rule") (EVar "StdlibReimpl.rule") (EVar "BindThenDestructure.rule") (EVar "LambdaSection.rule") (EVar "IfMaxMin.rule") (EVar "AndThenPureMap.rule") (EVar "DestructureInParam.rule") (EVar "MissingSignature.rule") (EVar "NotEq.rule") (EVar "BoolSimplify.rule") (EVar "RemParity.rule") (EVar "DoubleReverse.rule") (EVar "FuseListPipeline.rule") (EVar "WhenUnless.rule") (EVar "ComplementPredicate.rule") (EVar "MatchToMap.rule") (EVar "OptionEliminators.rule") (EVar "EagerDefault.rule") (EVar "BindChainToDo.rule") (EVar "DeadCode.rule") (EVar "UnusedImport.rule") (EVar "UnusedParam.rule") (EVar "UnusedLocal.rule") (EVar "ConcatToInterp.rule") (EVar "SelfShadowExtern.rule") (EVar "PreferAssignOp.rule") (EVar "LetUnderscoreUnit.rule") (EVar "DiscardedResult.rule") (EVar "PromissoryReader.rule") (EVar "OrElseStaircase.rule") (EVar "CloneType.rule") (EVar "ClauseMap.rule") (EVar "DuplicateBodySameFile.rule") (EVar "DirectiveReason.rule") (EVar "RegexLiteral.rule") (EVar "TestBoolLiteralEqual.rule") (EVar "TestBoolHelper.rule") (EVar "TestEqualInTrue.rule") (EVar "PreludeShadow.rule") (EVar "AccumulatorAppend.rule") (EVar "ResliceInLoop.rule") (EVar "ListAsSet.rule") (EVar "WalkerWildcard.rule") (EVar "ThreadedInvariant.rule") (EVar "PassthroughArm.rule")))
 (DTypeSig true "allProjectRules" (TyApp (TyCon "List") (TyCon "ProjectRule")))
@@ -328,8 +333,9 @@ projectRuleActive only disable r =
 (DUse false (UseAlias ("tools" "lint_rule_internal_passthrough_arm") "PassthroughArm"))
 (DUse false (UseAlias ("tools" "lint_rule_internal_comment_register") "CommentRegister"))
 (DUse false (UseAlias ("tools" "lint_rule_internal_stale_backtick") "StaleBacktick"))
+(DUse false (UseAlias ("tools" "lint_rule_internal_doctest_equals_true") "DoctestEqualsTrue"))
 (DTypeSig true "allRules" (TyApp (TyCon "List") (TyCon "Rule")))
-(DFunDef false "allRules" () (EBinOp "++" (EBinOp "++" (EVar "perFileRules") (EVar "CommentRegister.rules")) (EListLit (EVar "StaleBacktick.rule"))))
+(DFunDef false "allRules" () (EBinOp "++" (EBinOp "++" (EVar "perFileRules") (EVar "CommentRegister.rules")) (EListLit (EVar "StaleBacktick.rule") (EVar "DoctestEqualsTrue.rule"))))
 (DTypeSig false "perFileRules" (TyApp (TyCon "List") (TyCon "Rule")))
 (DFunDef false "perFileRules" () (EListLit (EVar "MatchOnParam.rule") (EVar "HandRolledDerivable.rule") (EVar "StdlibReimpl.rule") (EVar "BindThenDestructure.rule") (EVar "LambdaSection.rule") (EVar "IfMaxMin.rule") (EVar "AndThenPureMap.rule") (EVar "DestructureInParam.rule") (EVar "MissingSignature.rule") (EVar "NotEq.rule") (EVar "BoolSimplify.rule") (EVar "RemParity.rule") (EVar "DoubleReverse.rule") (EVar "FuseListPipeline.rule") (EVar "WhenUnless.rule") (EVar "ComplementPredicate.rule") (EVar "MatchToMap.rule") (EVar "OptionEliminators.rule") (EVar "EagerDefault.rule") (EVar "BindChainToDo.rule") (EVar "DeadCode.rule") (EVar "UnusedImport.rule") (EVar "UnusedParam.rule") (EVar "UnusedLocal.rule") (EVar "ConcatToInterp.rule") (EVar "SelfShadowExtern.rule") (EVar "PreferAssignOp.rule") (EVar "LetUnderscoreUnit.rule") (EVar "DiscardedResult.rule") (EVar "PromissoryReader.rule") (EVar "OrElseStaircase.rule") (EVar "CloneType.rule") (EVar "ClauseMap.rule") (EVar "DuplicateBodySameFile.rule") (EVar "DirectiveReason.rule") (EVar "RegexLiteral.rule") (EVar "TestBoolLiteralEqual.rule") (EVar "TestBoolHelper.rule") (EVar "TestEqualInTrue.rule") (EVar "PreludeShadow.rule") (EVar "AccumulatorAppend.rule") (EVar "ResliceInLoop.rule") (EVar "ListAsSet.rule") (EVar "WalkerWildcard.rule") (EVar "ThreadedInvariant.rule") (EVar "PassthroughArm.rule")))
 (DTypeSig true "allProjectRules" (TyApp (TyCon "List") (TyCon "ProjectRule")))
