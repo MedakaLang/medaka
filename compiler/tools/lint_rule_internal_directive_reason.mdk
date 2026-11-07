@@ -185,19 +185,18 @@ declGapNameMatches (Some target) d = match declBridgeName d
 declGapNameMatches None _ = False
 
 commentBlockContainsLine : Int -> CommentBlock -> Bool
-commentBlockContainsLine line (CommentBlock first last _ _) =
-  line >= first && line <= last
+commentBlockContainsLine line b = line >= b.blockFirst && line <= b.blockLast
 
 commentBlockEndsAt : Int -> CommentBlock -> Bool
-commentBlockEndsAt line (CommentBlock _ last _ _) = last == line
+commentBlockEndsAt line b = b.blockLast == line
 
 declZipEndsAt : Int -> (Decl, DeclPos) -> Bool
 declZipEndsAt line (_, dp) = declPosEndLine dp == line
 
 blockHasReason : List Comment -> CommentBlock -> Bool
-blockHasReason comments (CommentBlock first last _ _) =
+blockHasReason comments b =
   let inBlock =
-    filterList (c => commentLine c >= first && commentLine c <= last) comments
+    filterList (c => commentBlockContainsLine (commentLine c) b) comments
   let reasonCmts = filterList (c => isNone (parseDirective c)) inBlock
   anyList directiveReasonHasProse reasonCmts
 

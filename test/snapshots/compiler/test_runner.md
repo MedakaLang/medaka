@@ -1,5 +1,5 @@
 # META
-source_lines=232
+source_lines=226
 stages=DESUGAR,MARK
 # SOURCE
 -- Self-hosted `test "…" = <expr>` runner (Phase 127 restored 2026-07-11).
@@ -27,7 +27,7 @@ import eval.eval.{
   ppValue
 }
 import types.program_facts.{ProgramFacts}
-import support.util.{filterList}
+import support.util.{filterList, insertNames}
 import support.graph.{markReachable}
 import tools.doctest.{ExResult(..)}
 import hash_map.{HashMap, new, setInPlace, has, findWithDefault}
@@ -175,12 +175,6 @@ insertFrameNames (frame :: rest) names =
   insertNames (map fst frame) names
   insertFrameNames rest names
 
-insertNames : List String -> HashMap String Unit -> Unit
-insertNames [] _ = ()
-insertNames (n :: rest) s =
-  setInPlace n () s
-  insertNames rest s
-
 -- Every `extern` the corpus declares that the environment does not bind, in
 -- declaration order and without duplicates.
 unboundExternNames : List Decl -> HashMap String Unit -> List String
@@ -240,7 +234,7 @@ refGraphInto (_ :: rest) g = refGraphInto rest g
 (DUse false (UseGroup ("frontend" "resolve") ((mem "firstExprLoc" false))))
 (DUse false (UseGroup ("eval" "eval") ((mem "Value" true) (mem "EvalEnv" true) (mem "EnvFrame" true) (mem "eval" false) (mem "extendEnv" false) (mem "envFrameCells" false) (mem "force" false) (mem "ppValue" false))))
 (DUse false (UseGroup ("types" "program_facts") ((mem "ProgramFacts" false))))
-(DUse false (UseGroup ("support" "util") ((mem "filterList" false))))
+(DUse false (UseGroup ("support" "util") ((mem "filterList" false) (mem "insertNames" false))))
 (DUse false (UseGroup ("support" "graph") ((mem "markReachable" false))))
 (DUse false (UseGroup ("tools" "doctest") ((mem "ExResult" true))))
 (DUse false (UseGroup ("hash_map") ((mem "HashMap" false) (mem "new" false) (mem "setInPlace" false) (mem "has" false) (mem "findWithDefault" false))))
@@ -275,9 +269,6 @@ refGraphInto (_ :: rest) g = refGraphInto rest g
 (DTypeSig false "insertFrameNames" (TyFun (TyApp (TyCon "List") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "Ref") (TyApp (TyCon "Value") (TyVar "e")))))) (TyFun (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyCon "Unit")) (TyCon "Unit"))))
 (DFunDef false "insertFrameNames" ((PList) PWild) (ELit LUnit))
 (DFunDef false "insertFrameNames" ((PCons (PVar "frame") (PVar "rest")) (PVar "names")) (EBlock (DoExpr (EApp (EApp (EVar "insertNames") (EApp (EApp (EVar "map") (EVar "fst")) (EVar "frame"))) (EVar "names"))) (DoExpr (EApp (EApp (EVar "insertFrameNames") (EVar "rest")) (EVar "names")))))
-(DTypeSig false "insertNames" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyCon "Unit")) (TyCon "Unit"))))
-(DFunDef false "insertNames" ((PList) PWild) (ELit LUnit))
-(DFunDef false "insertNames" ((PCons (PVar "n") (PVar "rest")) (PVar "s")) (EBlock (DoExpr (EApp (EApp (EApp (EVar "setInPlace") (EVar "n")) (ELit LUnit)) (EVar "s"))) (DoExpr (EApp (EApp (EVar "insertNames") (EVar "rest")) (EVar "s")))))
 (DTypeSig false "unboundExternNames" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyCon "Unit")) (TyApp (TyCon "List") (TyCon "String")))))
 (DFunDef false "unboundExternNames" ((PVar "corpus") (PVar "bound")) (EApp (EApp (EApp (EVar "externScan") (EVar "corpus")) (EVar "bound")) (EApp (EVar "new") (ELit LUnit))))
 (DTypeSig false "externScan" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyCon "Unit")) (TyFun (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyCon "Unit")) (TyApp (TyCon "List") (TyCon "String"))))))
@@ -300,7 +291,7 @@ refGraphInto (_ :: rest) g = refGraphInto rest g
 (DUse false (UseGroup ("frontend" "resolve") ((mem "firstExprLoc" false))))
 (DUse false (UseGroup ("eval" "eval") ((mem "Value" true) (mem "EvalEnv" true) (mem "EnvFrame" true) (mem "eval" false) (mem "extendEnv" false) (mem "envFrameCells" false) (mem "force" false) (mem "ppValue" false))))
 (DUse false (UseGroup ("types" "program_facts") ((mem "ProgramFacts" false))))
-(DUse false (UseGroup ("support" "util") ((mem "filterList" false))))
+(DUse false (UseGroup ("support" "util") ((mem "filterList" false) (mem "insertNames" false))))
 (DUse false (UseGroup ("support" "graph") ((mem "markReachable" false))))
 (DUse false (UseGroup ("tools" "doctest") ((mem "ExResult" true))))
 (DUse false (UseGroup ("hash_map") ((mem "HashMap" false) (mem "new" false) (mem "setInPlace" false) (mem "has" false) (mem "findWithDefault" false))))
@@ -335,9 +326,6 @@ refGraphInto (_ :: rest) g = refGraphInto rest g
 (DTypeSig false "insertFrameNames" (TyFun (TyApp (TyCon "List") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "Ref") (TyApp (TyCon "Value") (TyVar "e")))))) (TyFun (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyCon "Unit")) (TyCon "Unit"))))
 (DFunDef false "insertFrameNames" ((PList) PWild) (ELit LUnit))
 (DFunDef false "insertFrameNames" ((PCons (PVar "frame") (PVar "rest")) (PVar "names")) (EBlock (DoExpr (EApp (EApp (EVar "insertNames") (EApp (EApp (EMethodRef "map") (EVar "fst")) (EVar "frame"))) (EVar "names"))) (DoExpr (EApp (EApp (EVar "insertFrameNames") (EVar "rest")) (EVar "names")))))
-(DTypeSig false "insertNames" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyCon "Unit")) (TyCon "Unit"))))
-(DFunDef false "insertNames" ((PList) PWild) (ELit LUnit))
-(DFunDef false "insertNames" ((PCons (PVar "n") (PVar "rest")) (PVar "s")) (EBlock (DoExpr (EApp (EApp (EApp (EVar "setInPlace") (EVar "n")) (ELit LUnit)) (EVar "s"))) (DoExpr (EApp (EApp (EVar "insertNames") (EVar "rest")) (EVar "s")))))
 (DTypeSig false "unboundExternNames" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyCon "Unit")) (TyApp (TyCon "List") (TyCon "String")))))
 (DFunDef false "unboundExternNames" ((PVar "corpus") (PVar "bound")) (EApp (EApp (EApp (EVar "externScan") (EVar "corpus")) (EVar "bound")) (EApp (EVar "new") (ELit LUnit))))
 (DTypeSig false "externScan" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyCon "Unit")) (TyFun (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyCon "Unit")) (TyApp (TyCon "List") (TyCon "String"))))))

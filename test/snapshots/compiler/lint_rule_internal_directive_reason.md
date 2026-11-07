@@ -1,5 +1,5 @@
 # META
-source_lines=270
+source_lines=269
 stages=DESUGAR,MARK
 # SOURCE
 -- lint rule rule-directive-reason: a `-- lint-disable-*` directive with no comment in its own comment block stating the constraint that forced it. An issue number alone is not a reason.
@@ -189,19 +189,18 @@ declGapNameMatches (Some target) d = match declBridgeName d
 declGapNameMatches None _ = False
 
 commentBlockContainsLine : Int -> CommentBlock -> Bool
-commentBlockContainsLine line (CommentBlock first last _ _) =
-  line >= first && line <= last
+commentBlockContainsLine line b = line >= b.blockFirst && line <= b.blockLast
 
 commentBlockEndsAt : Int -> CommentBlock -> Bool
-commentBlockEndsAt line (CommentBlock _ last _ _) = last == line
+commentBlockEndsAt line b = b.blockLast == line
 
 declZipEndsAt : Int -> (Decl, DeclPos) -> Bool
 declZipEndsAt line (_, dp) = declPosEndLine dp == line
 
 blockHasReason : List Comment -> CommentBlock -> Bool
-blockHasReason comments (CommentBlock first last _ _) =
+blockHasReason comments b =
   let inBlock =
-    filterList (c => commentLine c >= first && commentLine c <= last) comments
+    filterList (c => commentBlockContainsLine (commentLine c) b) comments
   let reasonCmts = filterList (c => isNone (parseDirective c)) inBlock
   anyList directiveReasonHasProse reasonCmts
 
@@ -305,13 +304,13 @@ directiveReasonFinding c = Finding {
 (DFunDef false "declGapNameMatches" ((PCon "Some" (PVar "target")) (PVar "d")) (EMatch (EApp (EVar "declBridgeName") (EVar "d")) (arm (PCon "Some" (PVar "n")) () (EBinOp "==" (EVar "n") (EVar "target"))) (arm (PCon "None") () (EVar "False"))))
 (DFunDef false "declGapNameMatches" ((PCon "None") PWild) (EVar "False"))
 (DTypeSig false "commentBlockContainsLine" (TyFun (TyCon "Int") (TyFun (TyCon "CommentBlock") (TyCon "Bool"))))
-(DFunDef false "commentBlockContainsLine" ((PVar "line") (PCon "CommentBlock" (PVar "first") (PVar "last") PWild PWild)) (EBinOp "&&" (EBinOp ">=" (EVar "line") (EVar "first")) (EBinOp "<=" (EVar "line") (EVar "last"))))
+(DFunDef false "commentBlockContainsLine" ((PVar "line") (PVar "b")) (EBinOp "&&" (EBinOp ">=" (EVar "line") (EFieldAccess (EVar "b") "blockFirst")) (EBinOp "<=" (EVar "line") (EFieldAccess (EVar "b") "blockLast"))))
 (DTypeSig false "commentBlockEndsAt" (TyFun (TyCon "Int") (TyFun (TyCon "CommentBlock") (TyCon "Bool"))))
-(DFunDef false "commentBlockEndsAt" ((PVar "line") (PCon "CommentBlock" PWild (PVar "last") PWild PWild)) (EBinOp "==" (EVar "last") (EVar "line")))
+(DFunDef false "commentBlockEndsAt" ((PVar "line") (PVar "b")) (EBinOp "==" (EFieldAccess (EVar "b") "blockLast") (EVar "line")))
 (DTypeSig false "declZipEndsAt" (TyFun (TyCon "Int") (TyFun (TyTuple (TyCon "Decl") (TyCon "DeclPos")) (TyCon "Bool"))))
 (DFunDef false "declZipEndsAt" ((PVar "line") (PTuple PWild (PVar "dp"))) (EBinOp "==" (EApp (EVar "declPosEndLine") (EVar "dp")) (EVar "line")))
 (DTypeSig false "blockHasReason" (TyFun (TyApp (TyCon "List") (TyCon "Comment")) (TyFun (TyCon "CommentBlock") (TyCon "Bool"))))
-(DFunDef false "blockHasReason" ((PVar "comments") (PCon "CommentBlock" (PVar "first") (PVar "last") PWild PWild)) (EBlock (DoLet false false (PVar "inBlock") (EApp (EApp (EVar "filterList") (ELam ((PVar "c")) (EBinOp "&&" (EBinOp ">=" (EApp (EVar "commentLine") (EVar "c")) (EVar "first")) (EBinOp "<=" (EApp (EVar "commentLine") (EVar "c")) (EVar "last"))))) (EVar "comments"))) (DoLet false false (PVar "reasonCmts") (EApp (EApp (EVar "filterList") (ELam ((PVar "c")) (EApp (EVar "isNone") (EApp (EVar "parseDirective") (EVar "c"))))) (EVar "inBlock"))) (DoExpr (EApp (EApp (EVar "anyList") (EVar "directiveReasonHasProse")) (EVar "reasonCmts")))))
+(DFunDef false "blockHasReason" ((PVar "comments") (PVar "b")) (EBlock (DoLet false false (PVar "inBlock") (EApp (EApp (EVar "filterList") (ELam ((PVar "c")) (EApp (EApp (EVar "commentBlockContainsLine") (EApp (EVar "commentLine") (EVar "c"))) (EVar "b")))) (EVar "comments"))) (DoLet false false (PVar "reasonCmts") (EApp (EApp (EVar "filterList") (ELam ((PVar "c")) (EApp (EVar "isNone") (EApp (EVar "parseDirective") (EVar "c"))))) (EVar "inBlock"))) (DoExpr (EApp (EApp (EVar "anyList") (EVar "directiveReasonHasProse")) (EVar "reasonCmts")))))
 (DTypeSig false "directiveReasonHasProse" (TyFun (TyCon "Comment") (TyCon "Bool")))
 (DFunDef false "directiveReasonHasProse" ((PVar "c")) (EApp (EApp (EVar "anyList") (EVar "isReasonWord")) (EApp (EVar "words") (EApp (EVar "commentText") (EVar "c")))))
 (DTypeSig false "isReasonWord" (TyFun (TyCon "String") (TyCon "Bool")))
@@ -369,13 +368,13 @@ directiveReasonFinding c = Finding {
 (DFunDef false "declGapNameMatches" ((PCon "Some" (PVar "target")) (PVar "d")) (EMatch (EApp (EVar "declBridgeName") (EVar "d")) (arm (PCon "Some" (PVar "n")) () (EBinOp "==" (EVar "n") (EVar "target"))) (arm (PCon "None") () (EVar "False"))))
 (DFunDef false "declGapNameMatches" ((PCon "None") PWild) (EVar "False"))
 (DTypeSig false "commentBlockContainsLine" (TyFun (TyCon "Int") (TyFun (TyCon "CommentBlock") (TyCon "Bool"))))
-(DFunDef false "commentBlockContainsLine" ((PVar "line") (PCon "CommentBlock" (PVar "first") (PVar "last") PWild PWild)) (EBinOp "&&" (EBinOp ">=" (EVar "line") (EVar "first")) (EBinOp "<=" (EVar "line") (EVar "last"))))
+(DFunDef false "commentBlockContainsLine" ((PVar "line") (PVar "b")) (EBinOp "&&" (EBinOp ">=" (EVar "line") (EFieldAccess (EVar "b") "blockFirst")) (EBinOp "<=" (EVar "line") (EFieldAccess (EVar "b") "blockLast"))))
 (DTypeSig false "commentBlockEndsAt" (TyFun (TyCon "Int") (TyFun (TyCon "CommentBlock") (TyCon "Bool"))))
-(DFunDef false "commentBlockEndsAt" ((PVar "line") (PCon "CommentBlock" PWild (PVar "last") PWild PWild)) (EBinOp "==" (EVar "last") (EVar "line")))
+(DFunDef false "commentBlockEndsAt" ((PVar "line") (PVar "b")) (EBinOp "==" (EFieldAccess (EVar "b") "blockLast") (EVar "line")))
 (DTypeSig false "declZipEndsAt" (TyFun (TyCon "Int") (TyFun (TyTuple (TyCon "Decl") (TyCon "DeclPos")) (TyCon "Bool"))))
 (DFunDef false "declZipEndsAt" ((PVar "line") (PTuple PWild (PVar "dp"))) (EBinOp "==" (EApp (EVar "declPosEndLine") (EVar "dp")) (EVar "line")))
 (DTypeSig false "blockHasReason" (TyFun (TyApp (TyCon "List") (TyCon "Comment")) (TyFun (TyCon "CommentBlock") (TyCon "Bool"))))
-(DFunDef false "blockHasReason" ((PVar "comments") (PCon "CommentBlock" (PVar "first") (PVar "last") PWild PWild)) (EBlock (DoLet false false (PVar "inBlock") (EApp (EApp (EVar "filterList") (ELam ((PVar "c")) (EBinOp "&&" (EBinOp ">=" (EApp (EVar "commentLine") (EVar "c")) (EVar "first")) (EBinOp "<=" (EApp (EVar "commentLine") (EVar "c")) (EVar "last"))))) (EVar "comments"))) (DoLet false false (PVar "reasonCmts") (EApp (EApp (EVar "filterList") (ELam ((PVar "c")) (EApp (EVar "isNone") (EApp (EVar "parseDirective") (EVar "c"))))) (EVar "inBlock"))) (DoExpr (EApp (EApp (EVar "anyList") (EVar "directiveReasonHasProse")) (EVar "reasonCmts")))))
+(DFunDef false "blockHasReason" ((PVar "comments") (PVar "b")) (EBlock (DoLet false false (PVar "inBlock") (EApp (EApp (EVar "filterList") (ELam ((PVar "c")) (EApp (EApp (EVar "commentBlockContainsLine") (EApp (EVar "commentLine") (EVar "c"))) (EVar "b")))) (EVar "comments"))) (DoLet false false (PVar "reasonCmts") (EApp (EApp (EVar "filterList") (ELam ((PVar "c")) (EApp (EVar "isNone") (EApp (EVar "parseDirective") (EVar "c"))))) (EVar "inBlock"))) (DoExpr (EApp (EApp (EVar "anyList") (EVar "directiveReasonHasProse")) (EVar "reasonCmts")))))
 (DTypeSig false "directiveReasonHasProse" (TyFun (TyCon "Comment") (TyCon "Bool")))
 (DFunDef false "directiveReasonHasProse" ((PVar "c")) (EApp (EApp (EVar "anyList") (EVar "isReasonWord")) (EApp (EVar "words") (EApp (EVar "commentText") (EVar "c")))))
 (DTypeSig false "isReasonWord" (TyFun (TyCon "String") (TyCon "Bool")))

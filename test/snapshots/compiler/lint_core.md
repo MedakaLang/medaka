@@ -1,5 +1,5 @@
 # META
-source_lines=713
+source_lines=717
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/tools/lint_core.mdk — the lint framework's data types: `Finding`,
@@ -128,9 +128,13 @@ findingFixOf : Finding -> Option Fix
 findingFixOf f = memoGet f.fix
 
 -- One comment block: consecutive full-line comments form a block; a trailing
--- comment (code before it on its line) is a block of its own.  Fields: first
--- line, last line, trailing?, the joined comment text.
-public export data CommentBlock = CommentBlock Int Int Bool String
+-- comment (code before it on its line) is a block of its own.
+public export data CommentBlock = CommentBlock {
+  blockFirst : Int,
+  blockLast : Int,
+  blockTrailing : Bool,
+  blockText : String,
+}
 
 -- The comments a reader meets as prose, each list in source order: every block
 -- comment, and every `--` comment with nothing but blanks before it on its line.
@@ -754,7 +758,7 @@ public export data DupClause = DupClause {
 (DFunDef false "fixLater" () (EVar "memoNew"))
 (DTypeSig true "findingFixOf" (TyFun (TyCon "Finding") (TyApp (TyCon "Option") (TyCon "Fix"))))
 (DFunDef false "findingFixOf" ((PVar "f")) (EApp (EVar "memoGet") (EFieldAccess (EVar "f") "fix")))
-(DData Public "CommentBlock" () ((variant "CommentBlock" (ConPos (TyCon "Int") (TyCon "Int") (TyCon "Bool") (TyCon "String")))) ())
+(DData Public "CommentBlock" () ((variant "CommentBlock" (ConNamed (field "blockFirst" (TyCon "Int")) (field "blockLast" (TyCon "Int")) (field "blockTrailing" (TyCon "Bool")) (field "blockText" (TyCon "String"))))) ())
 (DData Public "ProseComments" () ((variant "ProseComments" (ConNamed (field "proseBlocks" (TyApp (TyCon "List") (TyCon "Comment"))) (field "proseLines" (TyApp (TyCon "List") (TyCon "Comment")))))) ())
 (DData Public "FileFacts" () ((variant "FileFacts" (ConNamed (field "ffSrc" (TyCon "String")) (field "ffComments" (TyApp (TyCon "Memo") (TyApp (TyCon "List") (TyCon "Comment")))) (field "ffCodeLines" (TyApp (TyCon "Memo") (TyApp (TyCon "Array") (TyCon "String")))) (field "ffCommentBlocks" (TyApp (TyCon "Memo") (TyApp (TyCon "List") (TyCon "CommentBlock")))) (field "ffProseComments" (TyApp (TyCon "Memo") (TyCon "ProseComments"))) (field "ffOracle" (TyApp (TyCon "Memo") (TyCon "Oracle"))) (field "ffDeclLocs" (TyApp (TyCon "Memo") (TyApp (TyCon "List") (TyTuple (TyCon "Decl") (TyApp (TyCon "Option") (TyCon "Loc")))))) (field "ffDupClauses" (TyApp (TyCon "Memo") (TyApp (TyCon "List") (TyCon "DupClause")))) (field "ffScopes" (TyApp (TyCon "Memo") (TyCon "FileScopes"))) (field "ffLines" (TyApp (TyCon "Memo") (TyApp (TyCon "Array") (TyCon "String")))) (field "ffLocalMods" (TyApp (TyCon "List") (TyCon "String"))) (field "ffCanonPath" (TyCon "String"))))) ())
 (DTypeSig true "factComments" (TyFun (TyCon "FileFacts") (TyApp (TyCon "List") (TyCon "Comment"))))
@@ -933,7 +937,7 @@ public export data DupClause = DupClause {
 (DFunDef false "fixLater" () (EVar "memoNew"))
 (DTypeSig true "findingFixOf" (TyFun (TyCon "Finding") (TyApp (TyCon "Option") (TyCon "Fix"))))
 (DFunDef false "findingFixOf" ((PVar "f")) (EApp (EVar "memoGet") (EFieldAccess (EVar "f") "fix")))
-(DData Public "CommentBlock" () ((variant "CommentBlock" (ConPos (TyCon "Int") (TyCon "Int") (TyCon "Bool") (TyCon "String")))) ())
+(DData Public "CommentBlock" () ((variant "CommentBlock" (ConNamed (field "blockFirst" (TyCon "Int")) (field "blockLast" (TyCon "Int")) (field "blockTrailing" (TyCon "Bool")) (field "blockText" (TyCon "String"))))) ())
 (DData Public "ProseComments" () ((variant "ProseComments" (ConNamed (field "proseBlocks" (TyApp (TyCon "List") (TyCon "Comment"))) (field "proseLines" (TyApp (TyCon "List") (TyCon "Comment")))))) ())
 (DData Public "FileFacts" () ((variant "FileFacts" (ConNamed (field "ffSrc" (TyCon "String")) (field "ffComments" (TyApp (TyCon "Memo") (TyApp (TyCon "List") (TyCon "Comment")))) (field "ffCodeLines" (TyApp (TyCon "Memo") (TyApp (TyCon "Array") (TyCon "String")))) (field "ffCommentBlocks" (TyApp (TyCon "Memo") (TyApp (TyCon "List") (TyCon "CommentBlock")))) (field "ffProseComments" (TyApp (TyCon "Memo") (TyCon "ProseComments"))) (field "ffOracle" (TyApp (TyCon "Memo") (TyCon "Oracle"))) (field "ffDeclLocs" (TyApp (TyCon "Memo") (TyApp (TyCon "List") (TyTuple (TyCon "Decl") (TyApp (TyCon "Option") (TyCon "Loc")))))) (field "ffDupClauses" (TyApp (TyCon "Memo") (TyApp (TyCon "List") (TyCon "DupClause")))) (field "ffScopes" (TyApp (TyCon "Memo") (TyCon "FileScopes"))) (field "ffLines" (TyApp (TyCon "Memo") (TyApp (TyCon "Array") (TyCon "String")))) (field "ffLocalMods" (TyApp (TyCon "List") (TyCon "String"))) (field "ffCanonPath" (TyCon "String"))))) ())
 (DTypeSig true "factComments" (TyFun (TyCon "FileFacts") (TyApp (TyCon "List") (TyCon "Comment"))))

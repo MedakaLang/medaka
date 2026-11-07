@@ -3,6 +3,8 @@
 import frontend.ast.{Loc(..)}
 import driver.diagnostics.{Severity(..)}
 import support.util.{anyList, filterList, splitNl}
+import support.char.{isUpper}
+import array.{get}
 import string.{contains}
 import regex.{Regex, mustCompile, isMatch}
 import frontend.lexer.{Comment, commentLine, commentText}
@@ -246,19 +248,13 @@ runEnd : Array Char -> Int -> Int
 runEnd arr i = if isUpperAt arr i then runEnd arr (i + 1) else i
 
 afterSep : Array Char -> Int -> Option Int
-afterSep arr e
-  | charAt arr e == ' ' = Some (e + 1)
-  | isShoutPunct (charAt arr e) && charAt arr (e + 1) == ' ' = Some (e + 2)
-  | otherwise = None
+afterSep arr e = match get e arr
+  Some ' ' => Some (e + 1)
+  Some c if isShoutPunct c && get (e + 1) arr == Some ' ' => Some (e + 2)
+  _ => None
 
 isShoutPunct : Char -> Bool
 isShoutPunct c = c == ',' || c == '.' || c == ':' || c == ';' || c == ')'
 
-charAt : Array Char -> Int -> Char
-charAt arr i = if i < arrayLength arr then arrayGetUnsafe i arr else '\0'
-
 isUpperAt : Array Char -> Int -> Bool
-isUpperAt arr i =
-  i < arrayLength arr
-    && arrayGetUnsafe i arr >= 'A'
-    && arrayGetUnsafe i arr <= 'Z'
+isUpperAt arr i = i < arrayLength arr && isUpper (arrayGetUnsafe i arr)

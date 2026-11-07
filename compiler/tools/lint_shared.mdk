@@ -10,7 +10,7 @@ import frontend.ast.{
 import frontend.parser.{Positions(..), DeclPos, positionsDecls, declPosLine}
 import support.util.{
   contains, filterList, splitOnChar, joinWith, startsWith, listLen, anyList,
-  joinNl, dedupBy
+  joinNl, dedupBy, insertNames
 }
 import list.{sortBy, last, reverse, findMap, partition}
 import array.{get as arrayGet}
@@ -30,7 +30,7 @@ import tools.lint_scope.{
 }
 export import frontend.ast_walk.{childExprs, mapChildExprs, stmtExprs}
 import frontend.ast_walk.{DeclBody(..), declBodies}
-import hash_map.{HashMap, new, setInPlace}
+import hash_map.{HashMap, new}
 import tools.printer.{exprToString}
 import ir.sexp.{exprSexp}
 import frontend.exhaust.{Oracle, oGetCtorSiblings}
@@ -1032,10 +1032,22 @@ commentBlocks (c :: rest) codeLines =
   let line = commentLine c
   let trailing = trimWs (codeLineAt codeLines line) /= ""
   if trailing then
-    CommentBlock line line True (commentText c) :: commentBlocks rest codeLines
+    let block = CommentBlock {
+      blockFirst = line,
+      blockLast = line,
+      blockTrailing = True,
+      blockText = commentText c,
+    }
+    block :: commentBlocks rest codeLines
   else match commentBlockExtend rest codeLines line (commentText c)
     (lastLine, text, rest2) =>
-      CommentBlock line lastLine False text :: commentBlocks rest2 codeLines
+      let block = CommentBlock {
+        blockFirst = line,
+        blockLast = lastLine,
+        blockTrailing = False,
+        blockText = text,
+      }
+      block :: commentBlocks rest2 codeLines
 
 commentBlockExtend : List Comment ->
   Array String ->
@@ -1084,14 +1096,8 @@ export
 nameSetOf : List String -> HashMap String Unit
 nameSetOf names =
   let s = new ()
-  nameSetInto names s
+  insertNames names s
   s
-
-nameSetInto : List String -> HashMap String Unit -> Unit
-nameSetInto [] _ = ()
-nameSetInto (n :: rest) s =
-  setInPlace n () s
-  nameSetInto rest s
 
 -- The span the fix replaces.  An unparenthesised `match` starts at its keyword,
 -- which its own `ELoc` gives, but that `ELoc` runs to the layout token after the

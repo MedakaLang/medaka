@@ -52,19 +52,27 @@ shoutRules = "rule-comment-emoji,rule-comment-shout"
 lintSeconds : Int
 lintSeconds = 600
 
--- One file's two sides: its name, its blob before the change (none for a new
--- file) and its blob after.
-type BlobPair = (String, Option String, String)
+-- One file's two sides; `pairBefore` is None for a new file.
+data BlobPair = BlobPair {
+  pairName : String,
+  pairBefore : Option String,
+  pairAfter : String,
+}
+
+-- One lint finding.
+data Hit = Hit { hitPath : String, hitLine : Int, hitRule : String }
 
 -- Lint output parsing ---------------------------------------------------------
 
--- A `warning: <path>:<line>:<col>: [<rule>] ...` line as (path, line, rule).
-parseHit : String -> Option (String, Int, String)
+-- A `warning: <path>:<line>:<col>: [<rule>] ...` line.
+parseHit : String -> Option Hit
 parseHit l = do
   rest <- stripPrefix "warning: " l
   match split ":" rest
     path :: lineText :: _col :: msg :: _ =>
-      map (n => (path, n, ruleOf msg)) (toInt lineText)
+      map
+        (n => Hit { hitPath = path, hitLine = n, hitRule = ruleOf msg })
+        (toInt lineText)
     _ => None
 
 ruleOf : String -> String
@@ -74,7 +82,7 @@ ruleOf msg = match stripPrefix "[" (trim msg)
     Some i => stringSlice 0 i r
     None => r
 
-lintHits : List String -> <Exec, IO> Result String (List (String, Int, String))
+lintHits : List String -> <Exec, IO> Result String (List Hit)
 lintHits paths =
   let args = ["lint", "--internal", "--only=\{shoutRules}"] ++ paths
   match boundedVerbSeconds lintSeconds (medakaBin ()) args
@@ -123,28 +131,27 @@ writeAll : String ->
   List (Int, BlobPair) ->
   <FileWrite> Result String (List String)
 writeAll _ [] = Ok []
-writeAll dir ((i, (_, before, after)) :: rest) = do
-  a <- writeBlob (blobPath dir "after" i) after
-  bs <- writeBefore dir i before
+writeAll dir ((i, pair) :: rest) = do
+  a <- writeBlob (blobPath dir "after" i) pair.pairAfter
+  bs <- writeBefore dir i pair.pairBefore
   ps <- writeAll dir rest
   Ok (a :: bs ++ ps)
 
 -- `name: [rule] text` for each key pair `i` gains.
-pairFindings : String ->
-  Map String (List (String, Int, String)) ->
-  (Int, BlobPair) ->
-  List String
-pairFindings dir byPath (i, (name, before, after)) =
+pairFindings : String -> Map String (List Hit) -> (Int, BlobPair) -> List String
+pairFindings dir byPath (i, pair) =
   let keysAt side text =
     keysOf
       text
       (map
-        ((_, n, r) => (n, r))
+        (h => (h.hitLine, h.hitRule))
         (findWithDefault [] (blobPath dir side i) byPath))
-  let beforeKeys = match before
+  let beforeKeys = match pair.pairBefore
     Some b => keysAt "before" b
     None => []
-  map (k => "\{name}: \{k}") (risen beforeKeys (keysAt "after" after))
+  map
+    (k => "\{pair.pairName}: \{k}")
+    (risen beforeKeys (keysAt "after" pair.pairAfter))
 
 -- Lints both blobs of every pair in one process under `dir`.
 risenPairs : String ->
@@ -154,7 +161,7 @@ risenPairs dir pairs = do
   let numbered = indexed pairs
   paths <- writeAll dir numbered
   hits <- lintHits paths
-  let byPath = groupByKey ((p, _, _) => p) hits
+  let byPath = groupByKey (h => h.hitPath) hits
   Ok (flatMap (pairFindings dir byPath) numbered)
 
 -- Git-touching helpers ---------------------------------------------------------
@@ -245,7 +252,13 @@ pairsOf : String -> List String -> <Exec, IO> Result String (List BlobPair)
 pairsOf _ [] = Ok []
 pairsOf base (f :: rest) = match blobAt "HEAD" f
   None => Err "git show HEAD:\{f} failed"
-  Some after => map ((f, blobAt base f, after) :: _) (pairsOf base rest)
+  Some after =>
+    let pair = BlobPair {
+      pairName = f,
+      pairBefore = blobAt base f,
+      pairAfter = after,
+    }
+    map (pair :: _) (pairsOf base rest)
 
 -- Assertion 1: diff shout check over the PR's .mdk changes outside test/.
 diffCheckFrom : String -> <Exec, IO, FileRead, FileWrite> Expectation
@@ -298,26 +311,22 @@ hookRegex name hookText =
       mapErr (e => "\{name} does not compile: \{e.message}") (compile src)
 
 -- `path:line: rule` for each hit whose source line the rule's regex misses.
-uncovered : Regex ->
-  Regex ->
-  String ->
-  List (String, Int, String) ->
-  <FileRead> List String
+uncovered : Regex -> Regex -> String -> List Hit -> <FileRead> List String
 uncovered emojiRe shoutRe path hits = match readFile path
   Err e => ["\{path}: could not read: \{e}"]
   Ok src =>
     let srcLines = Arr.fromList (lines src)
-    let missed (_, n, rule) =
-      let re = if rule == "rule-comment-emoji" then emojiRe else shoutRe
-      not (isMatch re (lineAt srcLines n))
+    let missed h =
+      let re = if h.hitRule == "rule-comment-emoji" then emojiRe else shoutRe
+      not (isMatch re (lineAt srcLines h.hitLine))
     hits
       |> filter missed
-      |> map ((_, n, rule) => "\{path}:\{intToString n}: \{rule}")
+      |> map (h => "\{path}:\{intToString h.hitLine}: \{h.hitRule}")
 
 coverMisses : Regex -> Regex -> <Exec, IO, FileRead> Result String (List String)
 coverMisses emojiRe shoutRe =
   let missesIn hits =
-    entries (groupByKey ((p, _, _) => p) hits)
+    entries (groupByKey (h => h.hitPath) hits)
       |> flatMap ((path, hs) => uncovered emojiRe shoutRe path hs)
   map missesIn (lintHits (map underRoot lintRoots))
 
@@ -340,26 +349,46 @@ prefilterCovers () = match readFile (underRoot ".githooks/pre-commit")
 -- Each pair is named for whether the hook must reject it.
 selfCheckPairs : List BlobPair
 selfCheckPairs = [
-  ("reject-added-sigil", Some "x = 1\n", "-- 🔒 keep\nx = 1\n"),
-  (
-    "reject-rewritten-sigil",
-    Some "-- 🔒 keep\nx = 1\n",
-    "-- 🔒 keep it\nx = 1\n",
-  ),
-  ("reject-added-caps", Some "x = 1\n", "-- DO NOT EDIT\nx = 1\n"),
-  ("reject-new-file-block", None, "{- DO NOT EDIT -}\nx = 1\n"),
-  (
-    "reject-duplicated",
-    Some "-- 🔒 keep\nx = 1\n",
-    "-- 🔒 keep\n-- 🔒 keep\nx = 1\n",
-  ),
-  ("accept-caps-string", Some "x = 1\n", "x = \"DO NOT EDIT\"\n"),
-  ("accept-unchanged", Some "-- 🔒 keep\nx = 1\n", "-- 🔒 keep\nx = 2\n"),
-  (
-    "accept-moved",
-    Some "-- 🔒 keep\nx = 1\ny = 2\n",
-    "x = 1\n-- 🔒 keep\ny = 2\n",
-  ),
+  BlobPair {
+    pairName = "reject-added-sigil",
+    pairBefore = Some "x = 1\n",
+    pairAfter = "-- 🔒 keep\nx = 1\n",
+  },
+  BlobPair {
+    pairName = "reject-rewritten-sigil",
+    pairBefore = Some "-- 🔒 keep\nx = 1\n",
+    pairAfter = "-- 🔒 keep it\nx = 1\n",
+  },
+  BlobPair {
+    pairName = "reject-added-caps",
+    pairBefore = Some "x = 1\n",
+    pairAfter = "-- DO NOT EDIT\nx = 1\n",
+  },
+  BlobPair {
+    pairName = "reject-new-file-block",
+    pairBefore = None,
+    pairAfter = "{- DO NOT EDIT -}\nx = 1\n",
+  },
+  BlobPair {
+    pairName = "reject-duplicated",
+    pairBefore = Some "-- 🔒 keep\nx = 1\n",
+    pairAfter = "-- 🔒 keep\n-- 🔒 keep\nx = 1\n",
+  },
+  BlobPair {
+    pairName = "accept-caps-string",
+    pairBefore = Some "x = 1\n",
+    pairAfter = "x = \"DO NOT EDIT\"\n",
+  },
+  BlobPair {
+    pairName = "accept-unchanged",
+    pairBefore = Some "-- 🔒 keep\nx = 1\n",
+    pairAfter = "-- 🔒 keep\nx = 2\n",
+  },
+  BlobPair {
+    pairName = "accept-moved",
+    pairBefore = Some "-- 🔒 keep\nx = 1\ny = 2\n",
+    pairAfter = "x = 1\n-- 🔒 keep\ny = 2\n",
+  },
 ]
 
 nameOf : String -> String

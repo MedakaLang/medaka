@@ -2,7 +2,7 @@ running doctests in stdlib/toml.mdk
   ok   stdlib/toml.mdk:481: parse "[package]\nname = \"hello\"\nversion = \"0.1.0\""
   ok   stdlib/toml.mdk:483: parse "[[gate]]\nname = \"a\"\n[[gate]]\nname = \"b\""
   ok   stdlib/toml.mdk:489: parse "[workspace]\nmembers = [\"pkg-a\", \"pkg-b\"]"
-  ok   stdlib/toml.mdk:491: parse "[limits]\nretries = 3\nverbose = true\noffset = -7"
+  ok   stdlib/toml.mdk:491: parse "[limits]\nretries = 3\nverbose = true\noffset = -7" == Ok (Toml [("limits.retries", TInt 3), ("limits.verbose", TBool True), ("limits.offset", TInt (0 - 7))])
   ok   stdlib/toml.mdk:493: parse "# just a comment\n\nname = \"x\""
   ok   stdlib/toml.mdk:495: parse "name = \"hello\" # a comment"
   ok   stdlib/toml.mdk:502: parse "bad line no equals"
@@ -26,7 +26,7 @@ running doctests in stdlib/toml.mdk
   ok   stdlib/toml.mdk:634: parseGetArr "workspace.members" "[package]\nname = \"x\""
   ok   stdlib/toml.mdk:640: parseGetInt "limits.retries" "[limits]\nretries = 3"
   ok   stdlib/toml.mdk:642: parseGetInt "package.name" "[package]\nname = \"x\""
-  ok   stdlib/toml.mdk:650: parseGetInt "limits.offset" "[limits]\noffset = -7"
+  ok   stdlib/toml.mdk:650: parseGetInt "limits.offset" "[limits]\noffset = -7" == Some (0 - 7)
   ok   stdlib/toml.mdk:656: parseGetBool "limits.verbose" "[limits]\nverbose = true"
   ok   stdlib/toml.mdk:658: parseGetBool "limits.retries" "[limits]\nretries = 3"
   ok   stdlib/toml.mdk:666: parseGetBool "limits.verbose" "[limits]\nverbose = false"

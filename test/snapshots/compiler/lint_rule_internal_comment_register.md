@@ -1,5 +1,5 @@
 # META
-source_lines=264
+source_lines=260
 stages=DESUGAR,MARK
 # SOURCE
 -- lint rules rule-comment-history, rule-comment-ruling, rule-comment-tombstone, rule-comment-emoji, rule-comment-draft, rule-comment-deictic, rule-comment-dead-path, rule-comment-shout, rule-comment-provenance-id: comment lines in a register that goes stale.
@@ -7,6 +7,8 @@ stages=DESUGAR,MARK
 import frontend.ast.{Loc(..)}
 import driver.diagnostics.{Severity(..)}
 import support.util.{anyList, filterList, splitNl}
+import support.char.{isUpper}
+import array.{get}
 import string.{contains}
 import regex.{Regex, mustCompile, isMatch}
 import frontend.lexer.{Comment, commentLine, commentText}
@@ -250,27 +252,23 @@ runEnd : Array Char -> Int -> Int
 runEnd arr i = if isUpperAt arr i then runEnd arr (i + 1) else i
 
 afterSep : Array Char -> Int -> Option Int
-afterSep arr e
-  | charAt arr e == ' ' = Some (e + 1)
-  | isShoutPunct (charAt arr e) && charAt arr (e + 1) == ' ' = Some (e + 2)
-  | otherwise = None
+afterSep arr e = match get e arr
+  Some ' ' => Some (e + 1)
+  Some c if isShoutPunct c && get (e + 1) arr == Some ' ' => Some (e + 2)
+  _ => None
 
 isShoutPunct : Char -> Bool
 isShoutPunct c = c == ',' || c == '.' || c == ':' || c == ';' || c == ')'
 
-charAt : Array Char -> Int -> Char
-charAt arr i = if i < arrayLength arr then arrayGetUnsafe i arr else '\0'
-
 isUpperAt : Array Char -> Int -> Bool
-isUpperAt arr i =
-  i < arrayLength arr
-    && arrayGetUnsafe i arr >= 'A'
-    && arrayGetUnsafe i arr <= 'Z'
+isUpperAt arr i = i < arrayLength arr && isUpper (arrayGetUnsafe i arr)
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Loc" true))))
 (DUse false (UseGroup ("driver" "diagnostics") ((mem "Severity" true))))
 (DUse false (UseGroup ("support" "util") ((mem "anyList" false) (mem "filterList" false) (mem "splitNl" false))))
+(DUse false (UseGroup ("support" "char") ((mem "isUpper" false))))
+(DUse false (UseGroup ("array") ((mem "get" false))))
 (DUse false (UseGroup ("string") ((mem "contains" false))))
 (DUse false (UseGroup ("regex") ((mem "Regex" false) (mem "mustCompile" false) (mem "isMatch" false))))
 (DUse false (UseGroup ("frontend" "lexer") ((mem "Comment" false) (mem "commentLine" false) (mem "commentText" false))))
@@ -327,18 +325,18 @@ isUpperAt arr i =
 (DTypeSig false "runEnd" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyCon "Int"))))
 (DFunDef false "runEnd" ((PVar "arr") (PVar "i")) (EIf (EApp (EApp (EVar "isUpperAt") (EVar "arr")) (EVar "i")) (EApp (EApp (EVar "runEnd") (EVar "arr")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "i")))
 (DTypeSig false "afterSep" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyApp (TyCon "Option") (TyCon "Int")))))
-(DFunDef false "afterSep" ((PVar "arr") (PVar "e")) (EIf (EBinOp "==" (EApp (EApp (EVar "charAt") (EVar "arr")) (EVar "e")) (ELit (LChar " "))) (EApp (EVar "Some") (EBinOp "+" (EVar "e") (ELit (LInt 1)))) (EIf (EBinOp "&&" (EApp (EVar "isShoutPunct") (EApp (EApp (EVar "charAt") (EVar "arr")) (EVar "e"))) (EBinOp "==" (EApp (EApp (EVar "charAt") (EVar "arr")) (EBinOp "+" (EVar "e") (ELit (LInt 1)))) (ELit (LChar " ")))) (EApp (EVar "Some") (EBinOp "+" (EVar "e") (ELit (LInt 2)))) (EIf (EVar "otherwise") (EVar "None") (EApp (EVar "__fallthrough__") (ELit LUnit))))))
+(DFunDef false "afterSep" ((PVar "arr") (PVar "e")) (EMatch (EApp (EApp (EVar "get") (EVar "e")) (EVar "arr")) (arm (PCon "Some" (PLit (LChar " "))) () (EApp (EVar "Some") (EBinOp "+" (EVar "e") (ELit (LInt 1))))) (arm (PCon "Some" (PVar "c")) ((GBool (EBinOp "&&" (EApp (EVar "isShoutPunct") (EVar "c")) (EBinOp "==" (EApp (EApp (EVar "get") (EBinOp "+" (EVar "e") (ELit (LInt 1)))) (EVar "arr")) (EApp (EVar "Some") (ELit (LChar " "))))))) (EApp (EVar "Some") (EBinOp "+" (EVar "e") (ELit (LInt 2))))) (arm PWild () (EVar "None"))))
 (DTypeSig false "isShoutPunct" (TyFun (TyCon "Char") (TyCon "Bool")))
 (DFunDef false "isShoutPunct" ((PVar "c")) (EBinOp "||" (EBinOp "||" (EBinOp "||" (EBinOp "||" (EBinOp "==" (EVar "c") (ELit (LChar ","))) (EBinOp "==" (EVar "c") (ELit (LChar ".")))) (EBinOp "==" (EVar "c") (ELit (LChar ":")))) (EBinOp "==" (EVar "c") (ELit (LChar ";")))) (EBinOp "==" (EVar "c") (ELit (LChar ")")))))
-(DTypeSig false "charAt" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyCon "Char"))))
-(DFunDef false "charAt" ((PVar "arr") (PVar "i")) (EIf (EBinOp "<" (EVar "i") (EApp (EVar "arrayLength") (EVar "arr"))) (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "arr")) (ELit (LChar "\0"))))
 (DTypeSig false "isUpperAt" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyCon "Bool"))))
-(DFunDef false "isUpperAt" ((PVar "arr") (PVar "i")) (EBinOp "&&" (EBinOp "&&" (EBinOp "<" (EVar "i") (EApp (EVar "arrayLength") (EVar "arr"))) (EBinOp ">=" (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "arr")) (ELit (LChar "A")))) (EBinOp "<=" (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "arr")) (ELit (LChar "Z")))))
+(DFunDef false "isUpperAt" ((PVar "arr") (PVar "i")) (EBinOp "&&" (EBinOp "<" (EVar "i") (EApp (EVar "arrayLength") (EVar "arr"))) (EApp (EVar "isUpper") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "arr")))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Loc" true))))
 (DUse false (UseGroup ("driver" "diagnostics") ((mem "Severity" true))))
 (DUse false (UseGroup ("support" "util") ((mem "anyList" false) (mem "filterList" false) (mem "splitNl" false))))
+(DUse false (UseGroup ("support" "char") ((mem "isUpper" false))))
+(DUse false (UseGroup ("array") ((mem "get" false))))
 (DUse false (UseGroup ("string") ((mem "contains" false))))
 (DUse false (UseGroup ("regex") ((mem "Regex" false) (mem "mustCompile" false) (mem "isMatch" false))))
 (DUse false (UseGroup ("frontend" "lexer") ((mem "Comment" false) (mem "commentLine" false) (mem "commentText" false))))
@@ -395,10 +393,8 @@ isUpperAt arr i =
 (DTypeSig false "runEnd" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyCon "Int"))))
 (DFunDef false "runEnd" ((PVar "arr") (PVar "i")) (EIf (EApp (EApp (EVar "isUpperAt") (EVar "arr")) (EVar "i")) (EApp (EApp (EVar "runEnd") (EVar "arr")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "i")))
 (DTypeSig false "afterSep" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyApp (TyCon "Option") (TyCon "Int")))))
-(DFunDef false "afterSep" ((PVar "arr") (PVar "e")) (EIf (EBinOp "==" (EApp (EApp (EVar "charAt") (EVar "arr")) (EVar "e")) (ELit (LChar " "))) (EApp (EVar "Some") (EBinOp "+" (EVar "e") (ELit (LInt 1)))) (EIf (EBinOp "&&" (EApp (EVar "isShoutPunct") (EApp (EApp (EVar "charAt") (EVar "arr")) (EVar "e"))) (EBinOp "==" (EApp (EApp (EVar "charAt") (EVar "arr")) (EBinOp "+" (EVar "e") (ELit (LInt 1)))) (ELit (LChar " ")))) (EApp (EVar "Some") (EBinOp "+" (EVar "e") (ELit (LInt 2)))) (EIf (EVar "otherwise") (EVar "None") (EApp (EVar "__fallthrough__") (ELit LUnit))))))
+(DFunDef false "afterSep" ((PVar "arr") (PVar "e")) (EMatch (EApp (EApp (EVar "get") (EVar "e")) (EVar "arr")) (arm (PCon "Some" (PLit (LChar " "))) () (EApp (EVar "Some") (EBinOp "+" (EVar "e") (ELit (LInt 1))))) (arm (PCon "Some" (PVar "c")) ((GBool (EBinOp "&&" (EApp (EVar "isShoutPunct") (EVar "c")) (EBinOp "==" (EApp (EApp (EVar "get") (EBinOp "+" (EVar "e") (ELit (LInt 1)))) (EVar "arr")) (EApp (EVar "Some") (ELit (LChar " "))))))) (EApp (EVar "Some") (EBinOp "+" (EVar "e") (ELit (LInt 2))))) (arm PWild () (EVar "None"))))
 (DTypeSig false "isShoutPunct" (TyFun (TyCon "Char") (TyCon "Bool")))
 (DFunDef false "isShoutPunct" ((PVar "c")) (EBinOp "||" (EBinOp "||" (EBinOp "||" (EBinOp "||" (EBinOp "==" (EVar "c") (ELit (LChar ","))) (EBinOp "==" (EVar "c") (ELit (LChar ".")))) (EBinOp "==" (EVar "c") (ELit (LChar ":")))) (EBinOp "==" (EVar "c") (ELit (LChar ";")))) (EBinOp "==" (EVar "c") (ELit (LChar ")")))))
-(DTypeSig false "charAt" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyCon "Char"))))
-(DFunDef false "charAt" ((PVar "arr") (PVar "i")) (EIf (EBinOp "<" (EVar "i") (EApp (EVar "arrayLength") (EVar "arr"))) (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "arr")) (ELit (LChar "\0"))))
 (DTypeSig false "isUpperAt" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyCon "Bool"))))
-(DFunDef false "isUpperAt" ((PVar "arr") (PVar "i")) (EBinOp "&&" (EBinOp "&&" (EBinOp "<" (EVar "i") (EApp (EVar "arrayLength") (EVar "arr"))) (EBinOp ">=" (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "arr")) (ELit (LChar "A")))) (EBinOp "<=" (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "arr")) (ELit (LChar "Z")))))
+(DFunDef false "isUpperAt" ((PVar "arr") (PVar "i")) (EBinOp "&&" (EBinOp "<" (EVar "i") (EApp (EVar "arrayLength") (EVar "arr"))) (EApp (EVar "isUpper") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "arr")))))

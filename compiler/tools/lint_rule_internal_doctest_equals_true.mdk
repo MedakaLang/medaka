@@ -1,10 +1,12 @@
--- lint rule rule-doctest-equals-true: a doctest example `> e == x` whose expected output is `True`. Write `> e` with `x` as the expected output.
+-- lint rule rule-doctest-equals-true: a doctest example `> e == x` whose expected output is `True` and whose `x` is a value the doctest can show. Write `> e` with `x` as the expected output.
 
 import frontend.ast.{Loc(..)}
 import driver.diagnostics.{Severity(..)}
 import frontend.lexer.{Comment, commentLine, commentText}
+import frontend.lex_scan.{scanRaw}
+import frontend.lex_token.{RawTok(..), Token(..)}
 import support.util.splitNl
-import string.{contains, startsWith, stripPrefix, stripSuffix, trim}
+import string.{contains, stripPrefix, stripSuffix, trim}
 import tools.lint_core.{
   Category(..),
   FileFacts,
@@ -28,9 +30,9 @@ rule =
     RuleMeta {
       name = ruleNameDoctestEqualsTrue,
       summary =
-        "doctest example `> e == x` expects `True`; state `x` as the expected output instead",
+        "doctest example `> e == x` expects `True` where `x` is a showable value; state `x` as the expected output instead",
       doc =
-        "A doctest `> e == x` with expected output `True` proves less and reads worse than `> e` with expected output `x`: a failure prints only `False`, never the value. Run the example to read off the value's rendering before rewriting it, or move the check to the `*_test.mdk` sibling when the value does not show.\n\nBefore:\n  -- > reverse [1, 2] == [2, 1]\n  -- True\nAfter:\n  -- > reverse [1, 2]\n  -- [2, 1]",
+        "A doctest `> e == x` with expected output `True` proves less and reads worse than `> e` with expected output `x`: a failure prints only `False`, never the value. Run the example to read off the value's rendering before rewriting it, or move the check to the `*_test.mdk` sibling when the value does not show.\n\nThe rule fires only when `x`, the text after the example's first `==` outside brackets, is a value the doctest can show: a literal (number, possibly negative, string, char, byte), a constructor applied to such values, or a list, array, tuple, parenthesised group or record `{ f = v }` of them. When `x` is a name or a call, such as `numIntWord == implRouteKeyWord ...`, the equality itself is the property under test and the rule stays silent. The `-- |` and `{- |` doc-comment forms count like `--` and `{-`.\n\nBefore:\n  -- > reverse [1, 2] == [2, 1]\n  -- True\nAfter:\n  -- > reverse [1, 2]\n  -- [2, 1]",
       category = Style,
       scope = Internal,
       ratchet = Gated,
@@ -44,38 +46,152 @@ rule =
 doctestFindings : FileFacts -> List Finding
 doctestFindings facts =
   let prose = factProseComments facts
-  lineRuns
-      (map (c => (commentLine c, lineBody (commentText c))) prose.proseLines)
+  lineRuns (map (c => (commentLine c, commentText c)) prose.proseLines)
     ++ flatMap blockRun prose.proseBlocks
 
 -- Consecutive `--` comment lines pair a line with its successor.
 lineRuns : List (Int, String) -> List Finding
-lineRuns ((n, a) :: (m, b) :: rest) = hitAt n m a b ++ lineRuns ((m, b) :: rest)
+lineRuns ((n, a) :: (m, b) :: rest) =
+  hitAt lineBody n m a b ++ lineRuns ((m, b) :: rest)
 lineRuns _ = []
 
 blockRun : Comment -> List Finding
-blockRun c = go (commentLine c) (map blockBody (splitNl (commentText c)))
+blockRun c = go (commentLine c) (splitNl (commentText c))
   where
-    go n (a :: b :: rest) = hitAt n (n + 1) a b ++ go (n + 1) (b :: rest)
+    go n (a :: b :: rest) =
+      hitAt blockBody n (n + 1) a b ++ go (n + 1) (b :: rest)
     go _ _ = []
 
--- `m` is the line after `n`; two `--` lines that are not adjacent never pair.
-hitAt : Int -> Int -> String -> String -> List Finding
-hitAt n m a b =
-  if m == n + 1 && b == "True" && isEqualsExample a then [finding n] else []
+-- `a` and `b` are raw comment lines, `m` the line after `n`; two `--` lines that
+-- are not adjacent never pair. `body` strips the delimiters, and runs only on a
+-- pair whose second line mentions `True`.
+hitAt : (String -> String) -> Int -> Int -> String -> String -> List Finding
+hitAt body n m a b
+  | m == n + 1
+    && contains "True" b
+    && body b == "True"
+    && isEqualsExample (body a) = [finding n]
+  | otherwise = []
 
 lineBody : String -> String
-lineBody s = trim (optionOr s (stripPrefix "--" s))
+lineBody s = dropDocBar (trim (optionOr s (stripPrefix "--" s)))
 
 -- A block line without its `{-` / `-}` delimiters.
 blockBody : String -> String
-blockBody s = trim (dropClose (dropOpen (trim s)))
+blockBody s = dropDocBar (trim (dropClose (dropOpen (trim s))))
   where
     dropOpen t = optionOr t (stripPrefix "{-" t)
     dropClose t = optionOr t (stripSuffix "-}" t)
 
+-- The `|` that opens a `-- |` or `{- |` doc comment.
+dropDocBar : String -> String
+dropDocBar s = optionOr s (map trim (stripPrefix "|" s))
+
 isEqualsExample : String -> Bool
-isEqualsExample l = contains " == " l && startsWith "> " l
+isEqualsExample l = match stripPrefix "> " l
+  Some e => contains "==" e && showableRhs (exampleTokens e)
+  None => False
+
+exampleTokens : String -> List Token
+exampleTokens e = flatMap tokenOf (scanRaw e)
+  where
+    tokenOf (RTok t _ _) = [t]
+    tokenOf _ = []
+
+-- The tokens after the example's first `==` outside brackets form a showable value.
+showableRhs : List Token -> Bool
+showableRhs ts = match rhsOfEq 0 False ts
+  Some rhs => showable rhs == Some []
+  None => False
+
+rhsOfEq : Int -> Bool -> List Token -> Option (List Token)
+rhsOfEq 0 seen (TEqEq :: rest) = if seen then Some rest else None
+rhsOfEq d _ (t :: rest) = rhsOfEq (d + depthStep t) True rest
+rhsOfEq _ _ [] = None
+
+depthStep : Token -> Int
+depthStep t
+  | isOpener t = 1
+  | isCloser t = -1
+  | otherwise = 0
+
+isOpener : Token -> Bool
+isOpener TLParen = True
+isOpener TLBracket = True
+isOpener TLBracketTight = True
+isOpener TLBrace = True
+isOpener TLArray = True
+isOpener TDotLBrace = True
+isOpener (TInterpOpen _) = True
+isOpener _ = False
+
+isCloser : Token -> Bool
+isCloser TRParen = True
+isCloser TRBracket = True
+isCloser TRBrace = True
+isCloser TRArray = True
+isCloser (TInterpEnd _) = True
+isCloser _ = False
+
+-- A showable value at the head of the tokens, returning the tokens after it. A
+-- leading minus counts only before a number and only in head position, so
+-- `TInt -7` is not read as a constructor applied to `-7`.
+showable : List Token -> Option (List Token)
+showable (TMinus :: t :: rest)
+  | isNumber t = Some rest
+showable (TMinusTight :: t :: rest)
+  | isNumber t = Some rest
+showable ((TUpper _) :: rest) = Some (ctorArgs (dropQualified rest))
+showable ts = atom ts
+
+-- `M.Ctor` names a constructor too; `M.f` stays unconsumed and fails the parse.
+dropQualified : List Token -> List Token
+dropQualified (TDot :: (TUpper _) :: rest) = dropQualified rest
+dropQualified ts = ts
+
+ctorArgs : List Token -> List Token
+ctorArgs ts = match atom ts
+  Some rest => ctorArgs rest
+  None => ts
+
+atom : List Token -> Option (List Token)
+atom (t :: rest)
+  | isLiteral t = Some rest
+atom ((TUpper _) :: rest) = Some (dropQualified rest)
+atom (TLParen :: TRParen :: rest) = Some rest
+atom (TLParen :: rest) = itemsUntil TRParen rest
+atom (TLBracket :: TRBracket :: rest) = Some rest
+atom (TLBracket :: rest) = itemsUntil TRBracket rest
+atom (TLArray :: TRArray :: rest) = Some rest
+atom (TLArray :: rest) = itemsUntil TRArray rest
+atom (TLBrace :: rest) = fieldsUntilBrace rest
+atom _ = None
+
+itemsUntil : Token -> List Token -> Option (List Token)
+itemsUntil close ts = match showable ts
+  Some (TComma :: rest) => itemsUntil close rest
+  Some (t :: rest) => if t == close then Some rest else None
+  _ => None
+
+fieldsUntilBrace : List Token -> Option (List Token)
+fieldsUntilBrace ((TIdent _) :: TEqual :: ts) = match showable ts
+  Some (TComma :: rest) => fieldsUntilBrace rest
+  Some (TRBrace :: rest) => Some rest
+  _ => None
+fieldsUntilBrace _ = None
+
+isLiteral : Token -> Bool
+isLiteral (TString _) = True
+isLiteral (TChar _) = True
+isLiteral (TByte _) = True
+isLiteral (TBool _) = True
+isLiteral t = isNumber t
+
+isNumber : Token -> Bool
+isNumber (TInt _ _) = True
+isNumber (TWideInt _ _ _) = True
+isNumber (TFloat _) = True
+isNumber _ = False
 
 finding : Int -> Finding
 finding line = Finding {

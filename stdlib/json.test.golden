@@ -37,10 +37,10 @@ running doctests in stdlib/json.mdk
   ok   stdlib/json.mdk:678: asBool JNull
   ok   stdlib/json.mdk:687: map arrayLength (asArray (jArray [JInt 1, JInt 2]))
   ok   stdlib/json.mdk:689: asArray (JInt 1)
-  ok   stdlib/json.mdk:696: map JArray (asArray (jArray [JInt 1, JInt 2]))
+  ok   stdlib/json.mdk:696: map JArray (asArray (jArray [JInt 1, JInt 2])) == Some (jArray [JInt 1, JInt 2])
   ok   stdlib/json.mdk:702: map arrayLength (asObject (jObject [("a", JInt 1)]))
   ok   stdlib/json.mdk:704: asObject (JInt 1)
-  ok   stdlib/json.mdk:711: map JObject (asObject (jObject [("a", JInt 1)]))
+  ok   stdlib/json.mdk:711: map JObject (asObject (jObject [("a", JInt 1)])) == Some (jObject [("a", JInt 1)])
   ok   stdlib/json.mdk:720: asNumber (JInt 3)
   ok   stdlib/json.mdk:722: asNumber (JFloat 1.5)
   ok   stdlib/json.mdk:724: asNumber (JString "3")

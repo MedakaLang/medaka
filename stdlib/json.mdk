@@ -693,8 +693,8 @@ asArray : Json -> Option (Array Json)
 asArray (JArray a) = Some a
 asArray _ = None
 
--- > map JArray (asArray (jArray [JInt 1, JInt 2]))
--- Some [1,2]
+-- > map JArray (asArray (jArray [JInt 1, JInt 2])) == Some (jArray [JInt 1, JInt 2])
+-- True
 
 {- | The members of a `JObject` as key and value pairs, or `None` for any
    other value.
@@ -708,8 +708,8 @@ asObject : Json -> Option (Array (String, Json))
 asObject (JObject pairs) = Some pairs
 asObject _ = None
 
--- > map JObject (asObject (jObject [("a", JInt 1)]))
--- Some {"a":1}
+-- > map JObject (asObject (jObject [("a", JInt 1)])) == Some (jObject [("a", JInt 1)])
+-- True
 
 -- # Paths and numbers
 

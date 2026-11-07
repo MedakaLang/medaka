@@ -67,7 +67,7 @@ import support.sexp_value.{
   isCloseByte,
 }
 import support.util.{
-  joinWith, listLen, filterList, anyList, allList, startsWith
+  joinWith, listLen, filterList, anyList, allList, startsWith, insertNames
 }
 import string.{trimAscii, split}
 import hash_map.{HashMap, new, setInPlace, has, findWithDefault, entries}
@@ -794,15 +794,9 @@ scopeWords s = match !s.ixsWords
 wordsInto : String -> List IndexRow -> HashMap String Unit -> Unit
 wordsInto _ [] _ = ()
 wordsInto prev (r :: rest) words =
-  wordSetAll r.ixrFields words
-  if r.ixrModule == prev then () else wordSetAll (split "." r.ixrModule) words
+  insertNames r.ixrFields words
+  if r.ixrModule == prev then () else insertNames (split "." r.ixrModule) words
   wordsInto r.ixrModule rest words
-
-wordSetAll : List String -> HashMap String Unit -> Unit
-wordSetAll [] _ = ()
-wordSetAll (w :: rest) words =
-  setInPlace w () words
-  wordSetAll rest words
 
 isExportedSigValue : IndexRow -> Bool
 isExportedSigValue r = r.ixrKind == RkValue && r.ixrExported && rowHasSig r

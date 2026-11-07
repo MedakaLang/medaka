@@ -870,9 +870,11 @@ After:
 
 ## rule-doctest-equals-true
 
-doctest example `> e == x` expects `True`; state `x` as the expected output instead
+doctest example `> e == x` expects `True` where `x` is a showable value; state `x` as the expected output instead
 
 A doctest `> e == x` with expected output `True` proves less and reads worse than `> e` with expected output `x`: a failure prints only `False`, never the value. Run the example to read off the value's rendering before rewriting it, or move the check to the `*_test.mdk` sibling when the value does not show.
+
+The rule fires only when `x`, the text after the example's first `==` outside brackets, is a value the doctest can show: a literal (number, possibly negative, string, char, byte), a constructor applied to such values, or a list, array, tuple, parenthesised group or record `{ f = v }` of them. When `x` is a name or a call, such as `numIntWord == implRouteKeyWord ...`, the equality itself is the property under test and the rule stays silent. The `-- |` and `{- |` doc-comment forms count like `--` and `{-`.
 
 ```
 Before:

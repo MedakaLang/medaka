@@ -1,5 +1,5 @@
 # META
-source_lines=1237
+source_lines=1231
 stages=DESUGAR,MARK
 # SOURCE
 -- The declaration index lint rules query about modules other than the one they
@@ -71,7 +71,7 @@ import support.sexp_value.{
   isCloseByte,
 }
 import support.util.{
-  joinWith, listLen, filterList, anyList, allList, startsWith
+  joinWith, listLen, filterList, anyList, allList, startsWith, insertNames
 }
 import string.{trimAscii, split}
 import hash_map.{HashMap, new, setInPlace, has, findWithDefault, entries}
@@ -798,15 +798,9 @@ scopeWords s = match !s.ixsWords
 wordsInto : String -> List IndexRow -> HashMap String Unit -> Unit
 wordsInto _ [] _ = ()
 wordsInto prev (r :: rest) words =
-  wordSetAll r.ixrFields words
-  if r.ixrModule == prev then () else wordSetAll (split "." r.ixrModule) words
+  insertNames r.ixrFields words
+  if r.ixrModule == prev then () else insertNames (split "." r.ixrModule) words
   wordsInto r.ixrModule rest words
-
-wordSetAll : List String -> HashMap String Unit -> Unit
-wordSetAll [] _ = ()
-wordSetAll (w :: rest) words =
-  setInPlace w () words
-  wordSetAll rest words
 
 isExportedSigValue : IndexRow -> Bool
 isExportedSigValue r = r.ixrKind == RkValue && r.ixrExported && rowHasSig r
@@ -1244,7 +1238,7 @@ localModOfKey key = match readQuery "" key
 (DUse false (UseGroup ("frontend" "ast") ((mem "Loc" true) (mem "Ty" true) (mem "EffAtomTy" true) (mem "Constraint" true) (mem "Decl" true) (mem "DataVis" true) (mem "Variant" true) (mem "ConPayload" true) (mem "Field" true) (mem "IfaceMethod" true) (mem "ExternDecl" true) (mem "LetBind" true) (mem "tyConUnresolved" false))))
 (DUse false (UseGroup ("frontend" "ast_codec") ((mem "sexpTy" false) (mem "readTy" false))))
 (DUse false (UseGroup ("support" "sexp_value") ((mem "SExp" true) (mem "SexpCursor" false) (mem "renderSExp" false) (mem "atomText" false) (mem "cursorOf" false) (mem "cursorFailed" false) (mem "cursorAtEnd" false) (mem "cursorOpen" false) (mem "cursorClose" false) (mem "cursorInt" false) (mem "cursorAtom" false) (mem "cursorChar" false) (mem "cursorList" false) (mem "cursorPeek" false) (mem "cursorAdvance" false) (mem "cursorFail" false) (mem "cursorSkipText" false) (mem "isCloseByte" false))))
-(DUse false (UseGroup ("support" "util") ((mem "joinWith" false) (mem "listLen" false) (mem "filterList" false) (mem "anyList" false) (mem "allList" false) (mem "startsWith" false))))
+(DUse false (UseGroup ("support" "util") ((mem "joinWith" false) (mem "listLen" false) (mem "filterList" false) (mem "anyList" false) (mem "allList" false) (mem "startsWith" false) (mem "insertNames" false))))
 (DUse false (UseGroup ("string") ((mem "trimAscii" false) (mem "split" false))))
 (DUse false (UseGroup ("hash_map") ((mem "HashMap" false) (mem "new" false) (mem "setInPlace" false) (mem "has" false) (mem "findWithDefault" false) (mem "entries" false))))
 (DUse false (UseGroup ("list") ((mem "sortBy" false) (mem "reverse" false) (mem "nub" false))))
@@ -1420,10 +1414,7 @@ localModOfKey key = match readQuery "" key
 (DFunDef false "scopeWords" ((PVar "s")) (EMatch (EUnOp "!" (EFieldAccess (EVar "s") "ixsWords")) (arm (PCon "Some" (PVar "words")) () (EVar "words")) (arm (PCon "None") () (EBlock (DoLet false false (PVar "words") (EApp (EVar "new") (ELit LUnit))) (DoExpr (EApp (EApp (EApp (EVar "wordsInto") (ELit (LString ""))) (EFieldAccess (EVar "s") "ixsRows")) (EVar "words"))) (DoExpr (EApp (EApp (EVar "setRef") (EFieldAccess (EVar "s") "ixsWords")) (EApp (EVar "Some") (EVar "words")))) (DoExpr (EVar "words"))))))
 (DTypeSig false "wordsInto" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "IndexRow")) (TyFun (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyCon "Unit")) (TyCon "Unit")))))
 (DFunDef false "wordsInto" (PWild (PList) PWild) (ELit LUnit))
-(DFunDef false "wordsInto" ((PVar "prev") (PCons (PVar "r") (PVar "rest")) (PVar "words")) (EBlock (DoExpr (EApp (EApp (EVar "wordSetAll") (EFieldAccess (EVar "r") "ixrFields")) (EVar "words"))) (DoExpr (EIf (EBinOp "==" (EFieldAccess (EVar "r") "ixrModule") (EVar "prev")) (ELit LUnit) (EApp (EApp (EVar "wordSetAll") (EApp (EApp (EVar "split") (ELit (LString "."))) (EFieldAccess (EVar "r") "ixrModule"))) (EVar "words")))) (DoExpr (EApp (EApp (EApp (EVar "wordsInto") (EFieldAccess (EVar "r") "ixrModule")) (EVar "rest")) (EVar "words")))))
-(DTypeSig false "wordSetAll" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyCon "Unit")) (TyCon "Unit"))))
-(DFunDef false "wordSetAll" ((PList) PWild) (ELit LUnit))
-(DFunDef false "wordSetAll" ((PCons (PVar "w") (PVar "rest")) (PVar "words")) (EBlock (DoExpr (EApp (EApp (EApp (EVar "setInPlace") (EVar "w")) (ELit LUnit)) (EVar "words"))) (DoExpr (EApp (EApp (EVar "wordSetAll") (EVar "rest")) (EVar "words")))))
+(DFunDef false "wordsInto" ((PVar "prev") (PCons (PVar "r") (PVar "rest")) (PVar "words")) (EBlock (DoExpr (EApp (EApp (EVar "insertNames") (EFieldAccess (EVar "r") "ixrFields")) (EVar "words"))) (DoExpr (EIf (EBinOp "==" (EFieldAccess (EVar "r") "ixrModule") (EVar "prev")) (ELit LUnit) (EApp (EApp (EVar "insertNames") (EApp (EApp (EVar "split") (ELit (LString "."))) (EFieldAccess (EVar "r") "ixrModule"))) (EVar "words")))) (DoExpr (EApp (EApp (EApp (EVar "wordsInto") (EFieldAccess (EVar "r") "ixrModule")) (EVar "rest")) (EVar "words")))))
 (DTypeSig false "isExportedSigValue" (TyFun (TyCon "IndexRow") (TyCon "Bool")))
 (DFunDef false "isExportedSigValue" ((PVar "r")) (EBinOp "&&" (EBinOp "&&" (EBinOp "==" (EFieldAccess (EVar "r") "ixrKind") (EVar "RkValue")) (EFieldAccess (EVar "r") "ixrExported")) (EApp (EVar "rowHasSig") (EVar "r"))))
 (DTypeSig false "rowName" (TyFun (TyCon "IndexRow") (TyCon "String")))
@@ -1574,7 +1565,7 @@ localModOfKey key = match readQuery "" key
 (DUse false (UseGroup ("frontend" "ast") ((mem "Loc" true) (mem "Ty" true) (mem "EffAtomTy" true) (mem "Constraint" true) (mem "Decl" true) (mem "DataVis" true) (mem "Variant" true) (mem "ConPayload" true) (mem "Field" true) (mem "IfaceMethod" true) (mem "ExternDecl" true) (mem "LetBind" true) (mem "tyConUnresolved" false))))
 (DUse false (UseGroup ("frontend" "ast_codec") ((mem "sexpTy" false) (mem "readTy" false))))
 (DUse false (UseGroup ("support" "sexp_value") ((mem "SExp" true) (mem "SexpCursor" false) (mem "renderSExp" false) (mem "atomText" false) (mem "cursorOf" false) (mem "cursorFailed" false) (mem "cursorAtEnd" false) (mem "cursorOpen" false) (mem "cursorClose" false) (mem "cursorInt" false) (mem "cursorAtom" false) (mem "cursorChar" false) (mem "cursorList" false) (mem "cursorPeek" false) (mem "cursorAdvance" false) (mem "cursorFail" false) (mem "cursorSkipText" false) (mem "isCloseByte" false))))
-(DUse false (UseGroup ("support" "util") ((mem "joinWith" false) (mem "listLen" false) (mem "filterList" false) (mem "anyList" false) (mem "allList" false) (mem "startsWith" false))))
+(DUse false (UseGroup ("support" "util") ((mem "joinWith" false) (mem "listLen" false) (mem "filterList" false) (mem "anyList" false) (mem "allList" false) (mem "startsWith" false) (mem "insertNames" false))))
 (DUse false (UseGroup ("string") ((mem "trimAscii" false) (mem "split" false))))
 (DUse false (UseGroup ("hash_map") ((mem "HashMap" false) (mem "new" false) (mem "setInPlace" false) (mem "has" false) (mem "findWithDefault" false) (mem "entries" false))))
 (DUse false (UseGroup ("list") ((mem "sortBy" false) (mem "reverse" false) (mem "nub" false))))
@@ -1750,10 +1741,7 @@ localModOfKey key = match readQuery "" key
 (DFunDef false "scopeWords" ((PVar "s")) (EMatch (EUnOp "!" (EFieldAccess (EVar "s") "ixsWords")) (arm (PCon "Some" (PVar "words")) () (EVar "words")) (arm (PCon "None") () (EBlock (DoLet false false (PVar "words") (EApp (EVar "new") (ELit LUnit))) (DoExpr (EApp (EApp (EApp (EVar "wordsInto") (ELit (LString ""))) (EFieldAccess (EVar "s") "ixsRows")) (EVar "words"))) (DoExpr (EApp (EApp (EVar "setRef") (EFieldAccess (EVar "s") "ixsWords")) (EApp (EVar "Some") (EVar "words")))) (DoExpr (EVar "words"))))))
 (DTypeSig false "wordsInto" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "IndexRow")) (TyFun (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyCon "Unit")) (TyCon "Unit")))))
 (DFunDef false "wordsInto" (PWild (PList) PWild) (ELit LUnit))
-(DFunDef false "wordsInto" ((PVar "prev") (PCons (PVar "r") (PVar "rest")) (PVar "words")) (EBlock (DoExpr (EApp (EApp (EVar "wordSetAll") (EFieldAccess (EVar "r") "ixrFields")) (EVar "words"))) (DoExpr (EIf (EBinOp "==" (EFieldAccess (EVar "r") "ixrModule") (EVar "prev")) (ELit LUnit) (EApp (EApp (EVar "wordSetAll") (EApp (EApp (EVar "split") (ELit (LString "."))) (EFieldAccess (EVar "r") "ixrModule"))) (EVar "words")))) (DoExpr (EApp (EApp (EApp (EVar "wordsInto") (EFieldAccess (EVar "r") "ixrModule")) (EVar "rest")) (EVar "words")))))
-(DTypeSig false "wordSetAll" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyCon "Unit")) (TyCon "Unit"))))
-(DFunDef false "wordSetAll" ((PList) PWild) (ELit LUnit))
-(DFunDef false "wordSetAll" ((PCons (PVar "w") (PVar "rest")) (PVar "words")) (EBlock (DoExpr (EApp (EApp (EApp (EVar "setInPlace") (EVar "w")) (ELit LUnit)) (EVar "words"))) (DoExpr (EApp (EApp (EVar "wordSetAll") (EVar "rest")) (EVar "words")))))
+(DFunDef false "wordsInto" ((PVar "prev") (PCons (PVar "r") (PVar "rest")) (PVar "words")) (EBlock (DoExpr (EApp (EApp (EVar "insertNames") (EFieldAccess (EVar "r") "ixrFields")) (EVar "words"))) (DoExpr (EIf (EBinOp "==" (EFieldAccess (EVar "r") "ixrModule") (EVar "prev")) (ELit LUnit) (EApp (EApp (EVar "insertNames") (EApp (EApp (EVar "split") (ELit (LString "."))) (EFieldAccess (EVar "r") "ixrModule"))) (EVar "words")))) (DoExpr (EApp (EApp (EApp (EVar "wordsInto") (EFieldAccess (EVar "r") "ixrModule")) (EVar "rest")) (EVar "words")))))
 (DTypeSig false "isExportedSigValue" (TyFun (TyCon "IndexRow") (TyCon "Bool")))
 (DFunDef false "isExportedSigValue" ((PVar "r")) (EBinOp "&&" (EBinOp "&&" (EBinOp "==" (EFieldAccess (EVar "r") "ixrKind") (EVar "RkValue")) (EFieldAccess (EVar "r") "ixrExported")) (EApp (EVar "rowHasSig") (EVar "r"))))
 (DTypeSig false "rowName" (TyFun (TyCon "IndexRow") (TyCon "String")))

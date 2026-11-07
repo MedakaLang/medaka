@@ -329,8 +329,8 @@ run at once when that is a positive integer, otherwise at most the number
 of available processors, or 4 when that cannot be read.
 
 ```medaka
-> map isErr (testAssertionCounts [("no-such-suite.mdk", [])])
-[True]
+> testAssertionCounts [("no-such-suite.mdk", [])] == [testAssertionCount "no-such-suite.mdk" []]
+True
 ```
 
 ### `testJobs`
