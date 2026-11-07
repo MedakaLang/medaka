@@ -630,8 +630,8 @@ which strips them, is wrong for those formats.
 ```
 
 ```medaka
-> trimAscii "\u{00A0}x" == "\u{00A0}x"
-True
+> stringLength (trimAscii "\u{00A0}x")
+2
 ```
 
 ### `toUpper`

@@ -63,8 +63,8 @@ tryFromInt n = if n < 0 then None else Some (u64Truncate n)
    This is the one conversion from `Int` that can change the number: a
    negative value is taken in two's complement.
 
-   > truncate (-1)
-   18446744073709551615
+   > truncate (-1) == maxBound
+   True
 
    > toIntTruncating (truncate 42)
    42 -}
@@ -150,8 +150,8 @@ bitXor a b = u64BitXor a b
 
 {- | Every bit of the value inverted.
 
-   > bitNot 0
-   18446744073709551615 -}
+   > bitNot 0 == maxBound
+   True -}
 export
 bitNot : U64 -> U64
 bitNot x = u64BitXor x 0xFFFFFFFFFFFFFFFF
@@ -164,8 +164,8 @@ bitNot x = u64BitXor x 0xFFFFFFFFFFFFFFFF
    > toIntTruncating (shiftLeft 1 40)
    1099511627776
 
-   > shiftLeft 1 64
-   0 -}
+   > shiftLeft 1 64 == 0
+   True -}
 export
 shiftLeft : U64 -> Int -> U64
 shiftLeft x k
@@ -205,8 +205,8 @@ rotateLeft x k =
 
    The amount is taken modulo 64, so a negative amount rotates left.
 
-   > rotateRight 1 1
-   9223372036854775808 -}
+   > rotateRight 1 1 == 0x8000000000000000
+   True -}
 export
 rotateRight : U64 -> Int -> U64
 rotateRight x k = rotateLeft x (64 - rotateAmount k)
@@ -258,8 +258,8 @@ trailingZeros x =
 
 {- | The full product of two values, as its high and low 64 bits.
 
-   > mulWide maxBound maxBound
-   (18446744073709551614, 1) -}
+   > mulWide maxBound maxBound == (0xFFFFFFFFFFFFFFFE, 1)
+   True -}
 export
 mulWide : U64 -> U64 -> (U64, U64)
 mulWide a b = (u64MulHigh a b, a * b)
@@ -267,11 +267,11 @@ mulWide a b = (u64MulHigh a b, a * b)
 {- | The sum of two values and a carry in, as the low 64 bits and the carry
    out.
 
-   > addCarry maxBound 1 False
-   (0, True)
+   > addCarry maxBound 1 False == (0, True)
+   True
 
-   > addCarry 2 3 True
-   (6, False) -}
+   > addCarry 2 3 True == (6, False)
+   True -}
 export
 addCarry : U64 -> U64 -> Bool -> (U64, Bool)
 addCarry a b carry =
@@ -282,11 +282,11 @@ addCarry a b carry =
 {- | The difference of two values less a borrow in, as the low 64 bits and
    the borrow out.
 
-   > subBorrow 0 1 False
-   (18446744073709551615, True)
+   > subBorrow 0 1 False == (maxBound, True)
+   True
 
-   > subBorrow 5 3 True
-   (1, False) -}
+   > subBorrow 5 3 True == (1, False)
+   True -}
 export
 subBorrow : U64 -> U64 -> Bool -> (U64, Bool)
 subBorrow a b borrow =
@@ -323,8 +323,8 @@ readHalves _ _ = None
 {- | The value written as exactly 8 bytes, most significant first, or `None`
    when the byte string has any other length.
 
-   > fromBytesBE (toBytesBE 0x0102030405060708)
-   Some 72623859790382856 -}
+   > fromBytesBE (toBytesBE 0x0102030405060708) == Some 0x0102030405060708
+   True -}
 export
 fromBytesBE : Bytes -> Option U64
 fromBytesBE b =
@@ -336,8 +336,8 @@ fromBytesBE b =
 {- | The value written as exactly 8 bytes, least significant first, or
    `None` when the byte string has any other length.
 
-   > fromBytesLE (toBytesLE 0x0102030405060708)
-   Some 72623859790382856 -}
+   > fromBytesLE (toBytesLE 0x0102030405060708) == Some 0x0102030405060708
+   True -}
 export
 fromBytesLE : Bytes -> Option U64
 fromBytesLE b =

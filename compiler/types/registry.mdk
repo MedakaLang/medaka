@@ -840,7 +840,7 @@ public export data HeadKey =
 -- (`types/typecheck.mdk`), the mint that BUILT the head this projects, so a
 -- swapped pair does not typecheck.
 --
--- ⚠️ There is deliberately no rigid-head key helper: `HkRigid` is applied at exactly
+-- There is deliberately no rigid-head key helper: `HkRigid` is applied at exactly
 -- one site (`headTyconMono`'s `TRigid` arm) and a one-line helper would make
 -- that site read like a routine mint rather than the flagged violation it is.
 export

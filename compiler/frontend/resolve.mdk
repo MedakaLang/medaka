@@ -5893,10 +5893,10 @@ fillDeclOrigin _ (o@(OriginModule _)) = o
 -- `fIface carrier name origin` returns the origin an interface occurrence should
 -- carry.
 --
--- carrier is the AST FIELD NAME the occurrence was read from — one of
+-- carrier is the AST field name the occurrence was read from — one of
 -- `"constraintOrigin"` / `"superOrigin"` / `"requireOrigin"` / `"implOrigin"`.  The
 -- stamper ignores it (identity does not depend on which syntactic position spelled
--- the interface).  It is here for the AGREEMENT PROBE, which uses it to assert on
+-- the interface).  It is here for the agreement probe, which uses it to assert on
 -- each of the four carriers SEPARATELY: without it a probe driving this shared
 -- traversal reads all four by position and names none of them, so the
 -- carrier-completeness ratchet in `test/typecheck_compiler_source.sh` — which

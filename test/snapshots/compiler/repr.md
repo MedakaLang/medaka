@@ -121,9 +121,9 @@ public export data Mono =
   -- reader has to pick which is meant.  Do not re-describe this population with a
   -- rule of thumb — `_`-shaped or numeric.
   --
-  -- AND NOTHING REBUILDS ONE FROM ITS NAME.  `substMono` (reached
+  -- Nothing rebuilds one from its name.  `substMono` (reached
   -- from `instantiate`, i.e. every use of every imported binding) return the
-  -- MATCHED NODE, never a rebuilt `TCon n => TCon n`, so preservation is
+  -- matched node, never a rebuilt `TCon n => TCon n`, so preservation is
   -- structural rather than a per-site promise — and one allocation per head per
   -- instantiation goes away with it.  `unifyN`'s mismatch arms likewise hand
   -- `typeMismatch` the node they matched.

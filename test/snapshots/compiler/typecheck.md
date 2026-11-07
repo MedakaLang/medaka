@@ -1142,7 +1142,7 @@ isMangledExportOfAny ((m, pubV) :: rest) k =
 -- reach this only through a successful `lookupAssoc depId depEnv`, so the spelled module
 -- is in the list by construction and needs no separate term.
 --
--- 🚨 `"core"` IS DELIBERATELY **NOT** IN the module-id list, AND MUST NOT BE ADDED BACK
+-- `"core"` is deliberately not in the module-id list and must not be added back
 -- (RUN-XMOD-039).  It was, briefly.  The argument for it reads well — `reexportSeed`'s
 -- own comment records core as the one source NOT in depEnv, and private_mangle *does*
 -- mangle core's exports to `core__<name>` — but it was DERIVED, never witnessed: a
