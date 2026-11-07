@@ -14,6 +14,14 @@ test "LLVM descriptor components and families are disjoint" = expectEach [
     expectNotEqual (llvmName (LUserFunction "x")) (llvmName (LUserGlobal "x")),
   ),
   (
+    "module initialiser",
+    expectEqual "mdk.init.636f7265" (llvmName (LModuleInit "core")),
+  ),
+  (
+    "initialiser versus global",
+    expectNotEqual (llvmName (LModuleInit "x")) (llvmName (LUserGlobal "x")),
+  ),
+  (
     "scoped generated name",
     expectEqual
       "mdk.gen.lambda.6d2e61.78.2"

@@ -1,5 +1,5 @@
--- WP10 (docs/spec/WASM-SEMANTICS.md §1) — #553 Stage A: the THIRD silent S0, and the one
--- nobody had ever named. It was found by the design pass, not by any gate or any report.
+-- WP10 (docs/spec/WASM-SEMANTICS.md §1). Typed engines print `under`; the prelude-free
+-- llvm probe refuses it at emit (R-UNTYPED: source order), pinned by `.emit_refused`.
 --
 -- Like `eager_global_string_slice.mdk` and unlike `eager_global_call_hidden.mdk`, this
 -- involves NO CALL — so WP10's stated remedy ("a closure that follows calls") leaves it

@@ -7,7 +7,6 @@ declare void @mdk_oob() noreturn
 declare void @mdk_oob_at(i64) noreturn
 declare void @mdk_oob_msg(i64) noreturn
 declare void @mdk_slice_oob(i64, i64) noreturn
-declare void @mdk_cyclic_value(ptr) noreturn
 declare void @mdk_div_zero() noreturn
 declare void @mdk_mod_zero() noreturn
 declare void @mdk_int_overflow(i64, i64, i64) noreturn
@@ -228,11 +227,19 @@ declare void @mdk_set_abort_report(i64, i64)
 declare void @mdk_enable_run_stdout_flush(i64)
 
 ; mdk-module program
+define internal void @mdk.init.5f5f757365725f5f() {
+entry:
+  store i64 ptrtoint (ptr @mdk.gen.dictcell.70726f6772616d..0 to i64), ptr @mdk.global.6d356635663735373336353732356635665f5f73656c
+  %t0 = call i64 @mdk.user.6d356635663735373336353732356635665f5f7769746847726f75704279(i64 7, i64 ptrtoint (ptr @mdk.gen.dictcell.70726f6772616d..1 to i64))
+  store i64 %t0, ptr @mdk.global.6d356635663735373336353732356635665f5f616767
+  ret void
+}
+; mdk-module program
 define i32 @mdk_program_main(i32 %argc, ptr %argv) {
 entry:
   call void @mdk_set_args(i32 %argc, ptr %argv)
-  store i64 ptrtoint (ptr @mdk.gen.dictcell.70726f6772616d..0 to i64), ptr @mdk.global.6d356635663735373336353732356635665f5f73656c
-  %t0 = call i64 @mdk.force.6d356635663735373336353732356635665f5f616767()
+  call void @mdk.init.5f5f757365725f5f()
+  %t0 = load i64, ptr @mdk.global.6d356635663735373336353732356635665f5f616767
   %t1 = inttoptr i64 %t0 to ptr
   %t2 = getelementptr i8, ptr %t1, i64 8
   %t3 = load i64, ptr %t2
@@ -249,7 +256,7 @@ intovf9:
   unreachable
 intok9:
   %t12 = or i64 %t7, 1
-  %t13 = call i64 @mdk.force.6d356635663735373336353732356635665f5f616767()
+  %t13 = load i64, ptr @mdk.global.6d356635663735373336353732356635665f5f616767
   %t14 = inttoptr i64 %t13 to ptr
   %t15 = getelementptr i8, ptr %t14, i64 16
   %t16 = load i64, ptr %t15
@@ -297,24 +304,6 @@ intok41:
   ret i32 0
 }
 ; mdk-module module.5f5f757365725f5f
-define internal i64 @mdk.force.6d356635663735373336353732356635665f5f616767() {
-entry:
-  %t0 = load i8, ptr @mdk.state.6d356635663735373336353732356635665f5f616767
-  switch i8 %t0, label %lz_unforced [ i8 2, label %lz_forced i8 1, label %lz_forcing ]
-lz_forced:
-  %t1 = load i64, ptr @mdk.global.6d356635663735373336353732356635665f5f616767
-  ret i64 %t1
-lz_forcing:
-  call void @mdk_cyclic_value(ptr @mdk.gen.globalname.6d6f64756c652e35663566373537333635373235663566.6d356635663735373336353732356635665f5f616767.0)
-  unreachable
-lz_unforced:
-  store i8 1, ptr @mdk.state.6d356635663735373336353732356635665f5f616767
-  %t2 = call i64 @mdk.user.6d356635663735373336353732356635665f5f7769746847726f75704279(i64 7, i64 ptrtoint (ptr @mdk.gen.dictcell.6d6f64756c652e35663566373537333635373235663566..1 to i64))
-  store i64 %t2, ptr @mdk.global.6d356635663735373336353732356635665f5f616767
-  store i8 2, ptr @mdk.state.6d356635663735373336353732356635665f5f616767
-  ret i64 %t2
-}
-; mdk-module module.5f5f757365725f5f
 define internal i64 @mdk.user.6d356635663735373336353732356635665f5f7769746847726f75704279(i64 %arg0, i64 %arg1) {
 entry:
   %t0 = inttoptr i64 %arg1 to ptr
@@ -336,11 +325,7 @@ entry:
 @mdk.global.6d356635663735373336353732356635665f5f73656c = global i64 0
 ; mdk-module module.5f5f757365725f5f
 @mdk.global.6d356635663735373336353732356635665f5f616767 = global i64 0
-; mdk-module module.5f5f757365725f5f
-@mdk.state.6d356635663735373336353732356635665f5f616767 = global i8 0
 ; mdk-module program
 @mdk.gen.dictcell.70726f6772616d..0 = internal constant [3 x i64] [i64 8589934592, i64 19, i64 15]
-; mdk-module module.5f5f757365725f5f
-@mdk.gen.globalname.6d6f64756c652e35663566373537333635373235663566.6d356635663735373336353732356635665f5f616767.0 = private unnamed_addr constant [23 x i8] c"\6D\35\66\35\66\37\35\37\33\36\35\37\32\35\66\35\66\5F\5F\61\67\67\00"
-; mdk-module module.5f5f757365725f5f
-@mdk.gen.dictcell.6d6f64756c652e35663566373537333635373235663566..1 = internal constant [3 x i64] [i64 4294967296, i64 1, i64 3]
+; mdk-module program
+@mdk.gen.dictcell.70726f6772616d..1 = internal constant [3 x i64] [i64 4294967296, i64 1, i64 3]

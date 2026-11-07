@@ -89,14 +89,3 @@ test "index out of bounds: the fixed prefix and suffix around the runtime index 
     (expectEqual
       ["runtime error [E-INDEX-OOB]: index ", " out of bounds\n"]
       (texts wat))
-
-test "cyclic value:the constant prefix and suffix are shared helpers, the name is unrolled" =
-  let wat = watOf "f x = a ++ x\na = b\nb = a\nmain = f \"x\""
-  labelFail
-    "E-CYCLIC-VALUE fixed ends"
-    (expectEqual
-      [
-        "runtime error [E-CYCLIC-VALUE]: ",
-        " refers to itself during initialization (non-productive cyclic value)\n",
-      ]
-      (texts wat))

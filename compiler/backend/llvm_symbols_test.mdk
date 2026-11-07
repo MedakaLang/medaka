@@ -497,7 +497,7 @@ test "LLVM publication routes return identical receipt-free text" =
     _ => fail "a publication route refused the valid program"
 
 test "gap census retains a valid global program's log" =
-  let src = "a = f 1\nb = 5\nc = 40\nf n = c + n\nmain = a\n"
+  let src = "c = 40\nb = 5\na = f 1\nf n = c + n\nmain = a\n"
   match withLowered emitProgramGaps src
     Ok events => expectEqual [] events
     Err defects => expectEqual [] (map defectFacts defects)

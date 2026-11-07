@@ -1,5 +1,5 @@
 # META
-source_lines=746
+source_lines=738
 stages=DESUGAR,MARK
 # SOURCE
 import types.symbol_origins.{CoreSymbolOrigins, SymbolOrigin(..)}
@@ -390,7 +390,7 @@ public export data CImplBody =
 -- `core_ir_lower.stampImplSymbols` and read by both emitters, which only prefix
 -- and join them.  Fields: the symbol tag (the encoded head tag when the entry is
 -- the sole impl of (method, head), else the encoded canonical key -- the `<tag>` of
--- `mdk_impl_<tag>_<method>` and of `$memo_<tag>_<method>`), then, for an inherited
+-- `mdk_impl_<tag>_<method>`), then, for an inherited
 -- default only, the encoded interface word and the encoded instance key that
 -- spell `mdk_default_<iface>_<method>_<key>`; both are "" on a supplied method.
 -- `noImplSym` is the unstamped sentinel, which `core_validate` refuses.
@@ -488,14 +488,6 @@ noDeclFacts = DeclFacts {
   factExterns = omEmpty,
   factManifests = [],
 }
-
--- Whether lowering synthesized the Core function [name] as a nullary-memo CAF
--- (`GeneratedOrigin "nullary-memo"`), by its origin row, never its name.
-export
-isNullaryMemo : DeclFacts -> String -> Bool
-isNullaryMemo facts name = match originOf facts name
-  Some (GeneratedOrigin "nullary-memo" _) => True
-  _ => False
 
 -- Whether the Core function [name] is the source `main` of some module, by its
 -- origin row: a `main` in any module is never initialised (spec rule I4).
@@ -821,8 +813,6 @@ mapStmtBinders f (CSAssign x e) = CSAssign x (mapExprBinders f e)
 (DData Public "DeclFacts" () ((variant "DeclFacts" (ConNamed (field "factSymbolOrigins" (TyApp (TyCon "Option") (TyCon "CoreSymbolOrigins"))) (field "factInitOrder" (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))))) (field "factManifests" (TyApp (TyCon "List") (TyCon "CapabilityManifest"))) (field "factRequires" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Int")))) (field "factSupers" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Int")))) (field "factBinders" (TyApp (TyCon "List") (TyCon "BinderRow"))) (field "factMethodResults" (TyApp (TyCon "List") (TyCon "MethodResultFact"))) (field "factEntryOutcome" (TyApp (TyCon "Option") (TyCon "EntryFact"))) (field "factExterns" (TyApp (TyCon "OrdMap") (TyCon "ExternDeclFact")))))) ())
 (DTypeSig true "noDeclFacts" (TyCon "DeclFacts"))
 (DFunDef false "noDeclFacts" () (ERecordCreate "DeclFacts" ((fa "factSymbolOrigins" (EVar "None")) (fa "factInitOrder" (EVar "None")) (fa "factRequires" (EListLit)) (fa "factSupers" (EListLit)) (fa "factBinders" (EListLit)) (fa "factMethodResults" (EListLit)) (fa "factEntryOutcome" (EVar "None")) (fa "factExterns" (EVar "omEmpty")) (fa "factManifests" (EListLit)))))
-(DTypeSig true "isNullaryMemo" (TyFun (TyCon "DeclFacts") (TyFun (TyCon "String") (TyCon "Bool"))))
-(DFunDef false "isNullaryMemo" ((PVar "facts") (PVar "name")) (EMatch (EApp (EApp (EVar "originOf") (EVar "facts")) (EVar "name")) (arm (PCon "Some" (PCon "GeneratedOrigin" (PLit (LString "nullary-memo")) PWild)) () (EVar "True")) (arm PWild () (EVar "False"))))
 (DTypeSig true "isModuleMain" (TyFun (TyCon "DeclFacts") (TyFun (TyCon "String") (TyCon "Bool"))))
 (DFunDef false "isModuleMain" ((PVar "facts") (PVar "name")) (EMatch (EApp (EApp (EVar "originOf") (EVar "facts")) (EVar "name")) (arm (PCon "Some" (PCon "ModuleOrigin" PWild (PLit (LString "main")))) () (EVar "True")) (arm PWild () (EVar "False"))))
 (DTypeSig true "originModule" (TyFun (TyCon "DeclFacts") (TyFun (TyCon "String") (TyCon "String"))))
@@ -989,8 +979,6 @@ mapStmtBinders f (CSAssign x e) = CSAssign x (mapExprBinders f e)
 (DData Public "DeclFacts" () ((variant "DeclFacts" (ConNamed (field "factSymbolOrigins" (TyApp (TyCon "Option") (TyCon "CoreSymbolOrigins"))) (field "factInitOrder" (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))))) (field "factManifests" (TyApp (TyCon "List") (TyCon "CapabilityManifest"))) (field "factRequires" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Int")))) (field "factSupers" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Int")))) (field "factBinders" (TyApp (TyCon "List") (TyCon "BinderRow"))) (field "factMethodResults" (TyApp (TyCon "List") (TyCon "MethodResultFact"))) (field "factEntryOutcome" (TyApp (TyCon "Option") (TyCon "EntryFact"))) (field "factExterns" (TyApp (TyCon "OrdMap") (TyCon "ExternDeclFact")))))) ())
 (DTypeSig true "noDeclFacts" (TyCon "DeclFacts"))
 (DFunDef false "noDeclFacts" () (ERecordCreate "DeclFacts" ((fa "factSymbolOrigins" (EVar "None")) (fa "factInitOrder" (EVar "None")) (fa "factRequires" (EListLit)) (fa "factSupers" (EListLit)) (fa "factBinders" (EListLit)) (fa "factMethodResults" (EListLit)) (fa "factEntryOutcome" (EVar "None")) (fa "factExterns" (EVar "omEmpty")) (fa "factManifests" (EListLit)))))
-(DTypeSig true "isNullaryMemo" (TyFun (TyCon "DeclFacts") (TyFun (TyCon "String") (TyCon "Bool"))))
-(DFunDef false "isNullaryMemo" ((PVar "facts") (PVar "name")) (EMatch (EApp (EApp (EVar "originOf") (EVar "facts")) (EVar "name")) (arm (PCon "Some" (PCon "GeneratedOrigin" (PLit (LString "nullary-memo")) PWild)) () (EVar "True")) (arm PWild () (EVar "False"))))
 (DTypeSig true "isModuleMain" (TyFun (TyCon "DeclFacts") (TyFun (TyCon "String") (TyCon "Bool"))))
 (DFunDef false "isModuleMain" ((PVar "facts") (PVar "name")) (EMatch (EApp (EApp (EVar "originOf") (EVar "facts")) (EVar "name")) (arm (PCon "Some" (PCon "ModuleOrigin" PWild (PLit (LString "main")))) () (EVar "True")) (arm PWild () (EVar "False"))))
 (DTypeSig true "originModule" (TyFun (TyCon "DeclFacts") (TyFun (TyCon "String") (TyCon "String"))))

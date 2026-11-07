@@ -1,0 +1,1 @@
+global init: `x` reads its own value while it is initialised; make `x` a function

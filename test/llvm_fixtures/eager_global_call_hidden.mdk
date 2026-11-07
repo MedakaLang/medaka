@@ -1,5 +1,5 @@
--- WP10 (docs/spec/WASM-SEMANTICS.md §1) — the once-S0 SILENT arm of #553, NOW FIXED
--- and serving as a REGRESSION LOCK. Golden is `42` (the correct answer).
+-- WP10 (docs/spec/WASM-SEMANTICS.md §1). Typed engines print `42`; the prelude-free
+-- llvm probe refuses it at emit (R-UNTYPED: source order), pinned by `.emit_refused`.
 --
 -- ✅ FIXED by #553 Stage B (2026-07-17). This fixture pinned the bug below and PROMOTED
 -- when the fix landed: eval==native==wasm now all print 42, the `emitter:shared-eager-init`
