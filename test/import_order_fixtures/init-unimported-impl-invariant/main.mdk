@@ -1,0 +1,4 @@
+import a.{x}
+import b
+
+main = putStrLn x

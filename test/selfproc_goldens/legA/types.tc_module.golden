@@ -54,6 +54,7 @@ memberOverlayDecl : Int -> List DeclEnvModule -> String -> UseMember -> List Dec
 memberPeelSource : ModuleCtx -> List (String, Ty) -> String -> Mono -> Option Mono
 membersSpanLoc : Map String (List (List Pat, Expr)) -> List String -> Option Loc
 moduleRefNameSet : List Decl -> Map String Unit
+moduleUnimportedSelections : GraphCtx -> String -> ModuleCtx -> List (String, ImplRow)
 oracleImportDecls : GraphCtx -> List Decl -> Int -> List DeclEnvModule -> List Decl
 oracleImportDeclsOf : GraphCtx -> Int -> List DeclEnvModule -> Decl -> List Decl
 ordinalIsSentinel : Int -> Bool

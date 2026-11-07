@@ -50,7 +50,7 @@ import types.typecheck.{
   checkModulesChainReportForGraph, chainArgs, elaborateModulesWithReport,
   elaborateModulesChainReport
 }
-import support.util.{joinNl, contains, dedup}
+import support.util.{joinNl, contains, dedup, lookupAssoc}
 
 -- ── fixtures ────────────────────────────────────────────────────────────────
 
@@ -1058,6 +1058,65 @@ test "a tree drive that serves a module still yields its init order row" =
         cold,
     ),
     ("the serving drive's rows are the cold drive's", expectEqual cold warm),
+  ]
+
+-- A chain whose `rr_lib` function dispatches to an orphan impl `rr_orphan` declares, which
+-- `rr_lib` does not import, and whose `rr_user` value calls that function.  [userText] is
+-- `rr_user`'s source, so a drive with another text checks `rr_user` again.
+reachChain : String -> List (String, String)
+reachChain userText = [
+  (
+    "rr_lib",
+    "export interface Desc a where\n  desc : a -> String\npublic export data T = MkT\nexport\nf : Unit -> String\nf _ = desc MkT\n",
+  ),
+  (
+    "rr_orphan",
+    "import rr_lib.{Desc(..), T(..)}\ngreeting : String\ngreeting = \"hi\"\nimpl Desc T where\n  desc _ = greeting\n",
+  ),
+  ("rr_user", userText),
+  ("rr_entry", "import rr_user.{y}\nimport rr_orphan\nentry = y\n"),
+]
+
+reachUser : String
+reachUser = "import rr_lib.{f}\nexport\ny : String\ny = f ()\n"
+
+-- The modules a keyed diagnostics drive over [reachChain userText] served, `rr_user`'s
+-- error codes, and the reach row its graph holds for `rr_lib`.
+reachDrive : String -> (Int, List String, Option (List (String, List String)))
+reachDrive userText =
+  let ((report, outputs), gctx) = bareDrive 4721 "rr-k" (reachChain userText)
+  (
+    outputs.doServedModules,
+    filter (line => S.startsWith "rr_user error" line) (render report),
+    map
+      (rows =>
+        map
+          (row =>
+            (fst row, map (fi => "\{fi.fiLabel} \{fi.fiModule}") (snd row)))
+          rows)
+      (lookupAssoc "rr_lib" gctx.crossRun.initReachRef.value),
+  )
+
+test "a drive that serves a module still yields its initialisation reach row" =
+  let (coldServed, coldErrs, coldRow) = reachDrive reachUser
+  let (warmServed, warmErrs, warmRow) = reachDrive ("\n" ++ reachUser)
+  expectEach [
+    ("the first drive serves nothing", expectEqual 0 coldServed),
+    ("the second serves the library and the orphan", expectEqual 2 warmServed),
+    (
+      "the library's row",
+      expectEqual (Some [("f", ["impl Desc T rr_orphan"])]) coldRow,
+    ),
+    ("the serving drive replays the row", expectEqual coldRow warmRow),
+    (
+      "the user module is rejected on both",
+      expectEqual
+        (
+          ["rr_user error T-INIT-UNIMPORTED-IMPL"],
+          ["rr_user error T-INIT-UNIMPORTED-IMPL"],
+        )
+        (coldErrs, warmErrs),
+    ),
   ]
 
 -- ── one module id checked again in a lineage ─────────────────────────────────

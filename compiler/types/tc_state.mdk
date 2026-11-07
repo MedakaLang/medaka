@@ -645,6 +645,7 @@ freshCrossRun ctors = CrossRun {
   coreSchemeObligationsRef = Ref omEmpty,
   crossModuleSchemeOblsQualRef = Ref [],
   initOrdersRef = Ref [],
+  initReachRef = Ref [],
 }
 
 -- Source-location attribution: the span of the innermost construct around a check

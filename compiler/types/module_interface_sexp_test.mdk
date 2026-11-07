@@ -304,7 +304,7 @@ test "a reader refuses every file that is not whole and true" =
             "format 2"
             (verdict
               (decodeModuleInterface
-                (S.replace "(medaka-module 3" "(medaka-module 2" good))),
+                (S.replace "(medaka-module 4" "(medaka-module 2" good))),
         ),
         (
           "an unknown section tag",
@@ -335,7 +335,7 @@ test "a reader refuses every file that is not whole and true" =
         (
           "a truncated list",
           expectEqual
-            "malformed file/0/section.2: module-interface: expected 26 field(s)"
+            "malformed file/0/section.2: module-interface: expected 27 field(s)"
             (verdict (decodeModuleInterface (truncatedList good))),
         ),
         (
@@ -421,7 +421,7 @@ test "a module basis is mandatory and uses the shared view grammar" =
         (
           "missing basis",
           expectEqual
-            "malformed file/0/section.2: module-interface: expected 26 field(s)"
+            "malformed file/0/section.2: module-interface: expected 27 field(s)"
             (verdict (decodeModuleInterface (alter []))),
         ),
         (

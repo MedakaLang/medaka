@@ -1514,7 +1514,20 @@ public export data CrossRun = CrossRun {
   -- prelude's under `core`, from the core pass or the prelude interface, then each
   -- module's as its check ends or as a tree record replays it.
   initOrdersRef : Ref (List (String, List String)),
+  -- Each module's top-level bindings whose bodies may run an impl declared outside that
+  -- module's import closure, with those impls (`tc_init.initReachSummary`), newest row
+  -- first, written as the module's check ends or as a record replays it.  A module whose
+  -- check reached no such impl has a row with no bindings; a module with no row was not
+  -- recorded, which is not the same.
+  initReachRef : Ref (List (String, List (String, List ForeignImpl))),
 }
+
+-- An impl declared outside some module's import closure, as a diagnostic names it: its
+-- `impl I T` spelling and the module that declares it.
+public export data ForeignImpl = ForeignImpl {
+  fiLabel : String,
+  fiModule : String,
+} deriving (Eq)
 
 -- self/mutually-recursive constrained-fn call sites.  At such a site the callee's
 -- own constraints are not yet registered (its letrec group is still inferring),

@@ -1,4 +1,4 @@
-import a.{Desc(..), T(..)}
+import c0.{Desc(..), T(..)}
 
 greeting : String
 greeting = "hi from b"

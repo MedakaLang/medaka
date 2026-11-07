@@ -1,0 +1,13 @@
+entry: main.mdk
+what: language-design I7, a value initialised through an impl its module does not import, is rejected in every order
+
+`a` imports `c0` and initialises `x = desc MkT`. The only `impl Desc T` is the orphan in
+`b`, which imports `c0` too but not `a`, and reads `b`'s own value `greeting`. Instance
+candidacy is graph-global (DICT I5), so `a`'s site selects `b`'s impl, while modules run
+in import order and neither `a` nor `b` imports the other: `b` can run after `x`.
+
+Before `T-INIT-UNIMPORTED-IMPL` the verdict depended on `main`'s import order: with `a`
+first `check` accepted, `run` panicked on an uninitialised `greeting` and the emitter's
+plan validator refused; with `b` first all three accepted. Now `check`, `run` and `build`
+reject in every ordering, reported at `x` in `a`. The same program is a row of
+test/rejection_parity_fixtures.txt, where both shipping backends must reject it.
