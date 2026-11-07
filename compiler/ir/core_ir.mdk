@@ -510,9 +510,9 @@ originModule facts name = match originOf facts name
   _ => ""
 
 originOf : DeclFacts -> String -> Option SymbolOrigin
-originOf facts name = match facts.factSymbolOrigins
-  Some symbols => omLookup name symbols.functions
-  None => None
+originOf facts name = do
+  symbols <- facts.factSymbolOrigins
+  omLookup name symbols.functions
 
 -- ── binder walk ──────────────────────────────────────────────────────────────
 -- One traversal of every binder in a program, in a fixed order, with the id each

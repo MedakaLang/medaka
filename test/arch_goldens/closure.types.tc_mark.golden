@@ -31,6 +31,7 @@ types.effect_values
 types.evidence
 types.evidence_complete
 types.evidence_coverage
+types.expr_loc
 types.extern_source
 types.ffi_bindings
 types.invocation_basis
