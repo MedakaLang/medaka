@@ -18,8 +18,8 @@ running doctests in stdlib/json.mdk
   ok   stdlib/json.mdk:574: parse "\"\\uD834\""
   ok   stdlib/json.mdk:576: parse "\"\\uDC00\""
   ok   stdlib/json.mdk:578: parse "1e+5"
-  ok   stdlib/json.mdk:580: parse "6.022e+23" == Ok (JFloat 6.022e23)
-  ok   stdlib/json.mdk:582: parse (stringify (JFloat 1000000000000.0)) == Ok (JFloat 1000000000000.0)
+  ok   stdlib/json.mdk:580: parse "6.022e+23"
+  ok   stdlib/json.mdk:582: parse (stringify (JFloat 1000000000000.0))
   ok   stdlib/json.mdk:584: parse "1e+"
   ok   stdlib/json.mdk:586: parse "1e"
   ok   stdlib/json.mdk:606: get "b" (jObject [("a", JInt 1), ("b", JInt 2)])
@@ -36,11 +36,11 @@ running doctests in stdlib/json.mdk
   ok   stdlib/json.mdk:676: asBool (JBool True)
   ok   stdlib/json.mdk:678: asBool JNull
   ok   stdlib/json.mdk:687: map arrayLength (asArray (jArray [JInt 1, JInt 2]))
-  ok   stdlib/json.mdk:689: asArray (JInt 1) == None
-  ok   stdlib/json.mdk:696: map JArray (asArray (jArray [JInt 1, JInt 2])) == Some (jArray [JInt 1, JInt 2])
+  ok   stdlib/json.mdk:689: asArray (JInt 1)
+  ok   stdlib/json.mdk:696: map JArray (asArray (jArray [JInt 1, JInt 2]))
   ok   stdlib/json.mdk:702: map arrayLength (asObject (jObject [("a", JInt 1)]))
-  ok   stdlib/json.mdk:704: asObject (JInt 1) == None
-  ok   stdlib/json.mdk:711: map JObject (asObject (jObject [("a", JInt 1)])) == Some (jObject [("a", JInt 1)])
+  ok   stdlib/json.mdk:704: asObject (JInt 1)
+  ok   stdlib/json.mdk:711: map JObject (asObject (jObject [("a", JInt 1)]))
   ok   stdlib/json.mdk:720: asNumber (JInt 3)
   ok   stdlib/json.mdk:722: asNumber (JFloat 1.5)
   ok   stdlib/json.mdk:724: asNumber (JString "3")
