@@ -1,5 +1,5 @@
 # META
-source_lines=2281
+source_lines=2276
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_mono: operations over `Mono`/`Scheme`, pure except for minting effect-variable ids from the
@@ -521,8 +521,8 @@ isUnboundTvar m = match normalize m
   TVar _ => True
   _ => False
 
--- #837 incr2 (Axis A): the value-restricted arm of the old body-local scheme test,
--- kept as a pure STRUCTURAL test.  A monomorphic scheme (`Forall [] []`) is never
+-- The value-restricted arm of the body-local scheme test as a pure STRUCTURAL
+-- test.  A monomorphic scheme (`Forall [] []`) is never
 -- a genuine interface-method occurrence — every real method quantifies at least
 -- its interface parameter — so a mono scheme reaching a `recordImplObligation`
 -- guard denotes a value-restricted local (a lambda/pattern var, or a
@@ -1467,7 +1467,7 @@ cohPpEach ctx cnt ms = map (ppGo ctx cnt 0) ms
 --
 -- n=1 reduction is ALGEBRAIC, not a fixture claim: a KeyEntry's `itys` for a
 -- single-param impl is exactly `[hty]` (keyEntryOfRow destructures `tys` as `headTy::_`
--- and stores the SAME `tys` as itys — its deleted predecessor did the same),
+-- and stores the SAME `tys` as itys),
 -- and `zipL [g] [s] == [(g, s)]`, so
 --     tySubsumesV [g] [s] == matchOneSided tyStep eqStr tyStructEq [(g, s)] []
 -- which is the REMOVED `tySubsumes g s` body term for term.  Every single-param
@@ -1831,20 +1831,15 @@ peelQual t = match normalize t
 -- to keep meaning exactly what it meant before ("no head type constructor at
 -- all") rather than absorbing "a head with no identity yet".
 --
--- it is not the only `Mono` HEAD PROJECTION — but it IS now the only `Mono`
--- one on a dispatch path.  A-2.2 left a third, an `Option String` projection
--- and carrying its own copy of the same I6.1 forgery; A-2.2b DELETED it,
--- pointed `goalHeadCon` (hence `KeyBuckets`' goal side) and the three
--- impl-existence receiver sites at this function, and moved its name-only
--- consumers to `headTyconNameMono` below.
+-- it is not the only `Mono` HEAD PROJECTION, but it is the only `Mono` one on a dispatch
+-- path: `goalHeadCon` and the three impl-existence receiver sites use it, and the
+-- name-only consumers use `headTyconNameMono` below.
 --
--- "the surviving pair" is ambiguous and this comment means one of them.  The
--- pair meant HERE is the SOURCE-TYPE pair — this and `headTyconNameMono`, the
+-- The pair meant HERE is the SOURCE-TYPE pair — this and `headTyconNameMono`, the
 -- two `Mono` projections, which owe each other the invariant that they classify
--- the same head nodes.  The deleted projection's note above names the other, the
--- SIDE pair (`headTyconTy` impl / `headTyconMono` goal).  Neither is "the" pair
--- and neither is a count of the projections in this file: that is four, and the
--- derivation that can actually discover a fifth is in the obituary.
+-- the same head nodes.  It is distinct from the SIDE pair (`headTyconTy` impl /
+-- `headTyconMono` goal).  Neither is a count of the projections in this file: that
+-- is four, and the derivation that can actually discover a fifth is in the obituary.
 --
 -- this is the first site in this file that reads A `Mono.TCon` ORIGIN, which
 -- is why `test/typecheck_compiler_source.sh`'s `Mono.TCon` mint ratchet carries

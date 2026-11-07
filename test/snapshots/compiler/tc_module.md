@@ -1488,7 +1488,7 @@ liveVarIdsOf mctx m =
     (i => not (IdMap.has i mctx.mcCells.deferrableVarIds.value))
     (monoUnboundIds m)
 
--- #2072 (epic #2070, R2): the DECLARATION-site sibling of `externSchemes`.
+-- The DECLARATION-site sibling of `externSchemes` (#2072).
 --
 -- The `externSchemes … runtimeDecls` call sites (`types/typecheck.mdk`) build the STDLIB EXTERN
 -- CATALOG's schemes: `stdlib/runtime.mdk`'s 138 `extern` lines (derived: `grep -c

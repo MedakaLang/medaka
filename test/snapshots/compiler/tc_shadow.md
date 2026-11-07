@@ -1,5 +1,5 @@
 # META
-source_lines=1924
+source_lines=1918
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_shadow: standalone-vs-method shadow resolution (S1-S9) outside the inference recursion,
@@ -200,21 +200,15 @@ declaredEffectsAt gctx inst declared =
     })
     declared
 
--- WS-2/D2 + B-2.2-f (#1113): the slots-only projection is
--- RETIRED.  It had exactly two readers — `inferDictAtFound` and the shadow route — and
--- FIX-shadow-arity-skew is what a slots-only projection costs: slice 3 widened what
--- `cdSlots` is keyed by (whole predicate, vector included), the call sides that had a
--- vector agreed with the widened definition side, and the one reader still taking the
--- bare-slots projection expanded against a constant `[]` and collapsed two slots into
--- one.  Take `declaredConstraintFor` and project BOTH halves off the one entry decision,
--- or you are re-opening this bug by construction.  (The same argument that removed
--- the earlier projection: two readers re-deriving which entry a name resolves to is the
--- drift `qualConstraintKey` was factored out to remove.)
---
--- B-2.2-f (#1113): the ONE resolution — a constrained callee's declared dict slots AND
--- how many of them its own `=>` context declared (the rest being super slots
--- the super expansion appends downstream).  Arms mirror the retired slots-only projection's
--- former body exactly, keyed once through `qualConstraintKey`.
+-- The ONE resolution for a constrained callee: its declared dict slots AND how many of
+-- them its own `=>` context declared (the rest being super slots the super expansion
+-- appends downstream), keyed once through `qualConstraintKey`.  There is no slots-only
+-- projection: `cdSlots` is keyed by the whole predicate (vector included), and a reader
+-- taking only the bare slots expands against a constant `[]` and collapses two slots
+-- into one (FIX-shadow-arity-skew).  Take `declaredConstraintFor` and project BOTH
+-- halves off the one entry decision, or you re-open this bug by construction.  Two
+-- readers re-deriving which entry a name resolves to is the drift `qualConstraintKey`
+-- was factored out to remove.
 --
 -- The prefix is CLAMPED against the slots actually returned (`clampPrefix`).
 -- Pairing truncates to the shorter of (ids, ifaces), a mismatch this seam can

@@ -1486,7 +1486,7 @@ registerVariants o env name params anns variants binders =
   -- which declaration a key names.  It runs AFTER `recordParamKinds` only
   -- because reading order is irrelevant here; it must run BEFORE
   -- `addVariants` so a later declaration in the same list can compose with it.
-  -- #2112: the seed of this declaration's group has already run the
+  -- The seed of this declaration's group has already run the
   -- TRANSITIVE fixpoint for this key over every declaration it may compose
   -- with — including PRIVATE ones an export filter later drops — so a row it
   -- wrote is at least as tight as anything recomputed here from the table AS

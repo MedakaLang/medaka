@@ -1371,7 +1371,7 @@ noteNumericEntailment sx (EKPredicateOp _ _ predicate) scope selected route prer
     prereqs
 noteNumericEntailment _sx _ _ _ _ _ = ()
 
--- #412: assum, both halves.  DICT-SEMANTICS §3 pins the precedence — assum/super
+-- Assum, both halves.  DICT-SEMANTICS §3 pins the precedence — assum/super
 -- takes precedence over inst; a predicate already in scope is USED, and inst fires only
 -- when no assumption matches (GHC's rule) — which is what makes :160's "sub-evidence is
 -- never pre-baked at the instance declaration" realisable.  The tyvar-keyed registry runs

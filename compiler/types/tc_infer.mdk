@@ -702,7 +702,7 @@ checkStmtNotDiscarded dyn stmtObls t e
 -- is handed depends on the driver: this file has two output selections of the one
 -- graph driver, `driveGraphK` (`checkModulesDiagsChain`'s `None` arm, for `check`, vs
 -- `elaborateModules` for `build`/`run`; see harden-typechecker skill).  Both run the dict pre-pass
--- now (#2705), which rewrites the call to
+-- (#2705), which rewrites the call to
 -- `EMethodAt "setIndex" …` BEFORE this check runs; before that only the
 -- elaborate driver marked, and a bare-`EVar` node reached here under `check` —
 -- reproduced: `medaka check` on
@@ -2688,8 +2688,8 @@ registerLocalScheme mctx x sch oblN0 callN0 _dictN0 =
   let callOblsDelta = callOblsWindow mctx callN0
   -- The dict-slot's forwarded obligation is ALREADY in callOblsDelta as the
   -- mirroring PCallSlot obligation recorded at inferDictAtFound (recordCallObligations,
-  -- beside pushDictApp), reaching schemeOblsForMember via forwardedVecObls; the old
-  -- dict-obligation re-derivation was a redundant second source (deduped away). Retired.
+  -- beside pushDictApp), reaching schemeOblsForMember via forwardedVecObls; re-deriving it
+  -- would be a redundant second source.
   registerSchemeObligations mctx omEmpty [] callOblsDelta addedObls [(x, sch)]
 
 -- A generalized local's quantified variables are its uses' to choose, as a
@@ -3360,7 +3360,7 @@ processLetGroup env binds =
   -- where/let var defer into the enclosing scheme rather than trip an ambiguity
   -- reject, closing the orphaned-local-constraint S0 (#827).  See registerLocalScheme.
   -- Dict-slot forwarding rides callOblsDelta's PCallSlot obligations (see
-  -- registerLocalScheme); the redundant dict-obligation re-derivation is retired.
+  -- registerLocalScheme).
   registerSchemeObligations
     env.teDyn.dcModule
     omEmpty

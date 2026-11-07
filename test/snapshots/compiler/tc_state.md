@@ -212,8 +212,8 @@ enterStampCtx saved ctx =
 -- defaulting on an unsignatured standalone) and resolveRLocalSite would dispatch a site
 -- typed as the standalone — check says one thing, the binary does another.  True pins
 -- the route to RLocal.  recordRLocalSite (value position / importer shadows) pushes
--- False and keeps the old per-receiver re-derivation.
--- S-1: The dict monos and ifaces are the SHADOWING STANDALONE's own `=>`-constraint
+-- False and keeps the per-receiver re-derivation.
+-- The dict monos and ifaces are the SHADOWING STANDALONE's own `=>`-constraint
 -- slots (slot-parallel, expanded-supers, from shadowStandaloneDicts), carried here so
 -- the stamp can turn them into dict Routes.  They are read INSIDE resolveRLocalSites
 -- via routesOfMonosTop — a PURE function of the union-find-solved monos — rather than

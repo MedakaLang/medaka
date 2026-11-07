@@ -1287,7 +1287,7 @@ sccProtectedSignatureIds : List (String, Ty, List (String, Mono)) -> OrdMap Unit
 sccProtectedSignatureIds sigTvMaps =
   omFromNames (map intToString (flatMap sigTvMapUnboundIds sigTvMaps)) omEmpty
 
--- One entry per predicate (S-dict-arity-contract, #1318/B-4) — the (iface, bare
+-- One entry per predicate (#1318) — the (iface, bare
 -- tyvar NAMES) pairs of a signature's `=>` constraints, ONE per constraint that has at
 -- least one bare type variable ANYWHERE in its argument types, direct or NESTED
 -- (`tyVarArgNames`'s `dedup (flatMap tyVarNames tys)` walks into `TyApp`/`TyFun`/`TyTuple`

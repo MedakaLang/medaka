@@ -202,8 +202,14 @@ isEmojiLine : String -> Bool
 isEmojiLine l =
   stringByteLength l /= stringLength l && anyInfix ["🚨", "⚠️", "🔒"] l
 
+-- A plan id (a letter, an optional hyphen, a digit) follows an issue number
+-- after a space, a comma and space, or a slash. Severity labels (S0 to S3) and
+-- a ruling citation (R and digits after a space, a pointer into
+-- docs/design/STYLE-RULINGS.md) are not plan ids.
 provenanceIdRe : Regex
-provenanceIdRe = mustCompile "#[0-9]+ [A-Z]-?[0-9]"
+provenanceIdRe =
+  mustCompile
+    "#[0-9]+ ([A-QT-Z]-?[0-9]|[RS]-[0-9])|#[0-9]+(, |/)([A-RT-Z]-?[0-9]|S-[0-9])"
 
 isProvenanceIdLine : String -> Bool
 isProvenanceIdLine l = contains "#" l && isMatch provenanceIdRe l

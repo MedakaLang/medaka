@@ -1166,9 +1166,8 @@ bucketRecvMatch ((tys, _) :: rest) dm = match tys
 -- is an ERROR; a still-polymorphic head (`a`, the obligation propagated to a further-
 -- out caller — `id x = x; y = id 5`) is DEFERRED.  Exactly the accept/reject decision
 -- of checkOneImplObligation's tail: it checks fun_constraints instantiated at the call.
--- Takes `List UObligation` (the ported call channel) instead of the old bare
--- tuple.  Deferral is BYTE-IDENTICAL to before the port — checkOneCallObligation still
--- reads (iface, occs, loc) exactly as it did; only the storage/read shape changed.
+-- Takes `List UObligation` (the call channel); checkOneCallObligation reads
+-- (iface, occs, loc) from each record.
 -- [deferNonGround] selects the ONE rule that genuinely differs between the two
 -- obligation channels this single checker now serves (all GROUND rules — no-prelude-Num,
 -- unimplementable-head, function-reject, accept/nested-reqs, reportNumOrNoImpl reframe —

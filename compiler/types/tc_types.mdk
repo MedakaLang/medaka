@@ -163,8 +163,7 @@ public export data Kind = KType | KRow | KAuth EffLabel Bool | KArrow Kind Kind
 -- non-`PCo` verdict buys is that an effect row sitting inside that argument
 -- must be EQUAL rather than merely compatible.  It is deliberately NOT a
 -- general subtyping engine: Medaka has no variance annotations,
--- so this table
--- exists to CLOSE a laundering hole, not to open a subtyping one.
+-- so this table exists to CLOSE a laundering hole, not to open a subtyping one.
 -- `PPhantom` is "no occurrence yet", the bottom the variance fixpoint starts
 -- from (`declEnvPolarityEntriesFix`); it never leaves the fixpoint, which
 -- publishes a parameter with no occurrence as `PCo`.
@@ -339,14 +338,9 @@ public export data Obligation = Obligation {
 -- its two-component projection), and `deAllDecls` supplies the whole-graph decl list
 -- that entry previously concatenated inline, so a mis-built envelope is LOUD
 -- (effect-domain population would miss a module's `effect` decls) rather than
--- silent.  Not live in this unit: the filter.  The row accessor this paragraph
--- used to track does not exist — the whole-row accessors would have had zero callers,
--- ever (see the note in `types/tc_env.mdk`): A-3.2a read `deAllDecls` unfiltered, and A-3.2b/A-3.4/A-3.5c each built their
--- own read-side path (`declEnvRowVisible`, `ieSnapAt`, `ceLookupAt`) instead.  The
--- filter itself IS live now, through those readers — but never through a pre-filtered
--- row list.  (This paragraph originally named "A-3.2/A-3.3/A-3.4's table reads" as the
--- accessor's future callers.  Every one of them declined it; the prediction was wrong
--- four times running, which is why the accessor is a tombstone rather than a TODO.)
+-- silent.  The filter is live through the read-side readers (`declEnvRowVisible`,
+-- `ieSnapAt`, `ceLookupAt`), never through a pre-filtered row list, so no whole-row
+-- accessor exists.
 --
 -- ORDINALS.  The prelude is 0; then each module of the loader's dependency-first
 -- list, in that order.  The prelude is indexed under BOTH `"core"` — the spelling
@@ -572,7 +566,7 @@ public export data DataEnv = DataEnv {
 }
 
 -- The INSTANCE IDENTITY this tree does not otherwise have.  `cohClassify`'s ledger
--- records the gap verbatim — the former per-prefix key builder restarted its numbering at 0 per
+-- records the gap verbatim — a per-prefix key numbering restarts at 0 per
 -- module, so two distinct impls in different modules share an index.  Minted in
 -- exactly ONE place (`implRowsOf`, from the declaring module's id + ordinal + a
 -- sequence number within the whole-graph build), so two impls can never share one.
@@ -620,11 +614,9 @@ public export data InstRef = InstRef String Int Int
 --   ./medaka build compiler/entries/wasm_emit_typed_main.mdk   -> exit 1,
 --   runtime error [E-PANIC]: llvm: CFieldAccess: unknown field 'ieOrd'
 -- reproduced in CI on the wasm job, which cascaded `gates (backend)` into a
--- phantom-skipped `diff_compiler_tmc_parity`. Before driver collapse that entry
--- reached the retired single-program elaborator and therefore `checkBodyImpl`,
--- (`ieUniverseAt` since A-3.4 PR2;
--- either way `checkBodyImpl` mentions `ImplRow`'s fields and the entry's closure
--- therefore contains the field ACCESS) — but it never reaches `buildDeclEnvs`, hence never
+-- phantom-skipped `diff_compiler_tmc_parity`. That entry's closure reaches
+-- `checkBodyImpl`, which mentions `ImplRow`'s fields, so it contains the field
+-- ACCESS — but it never reaches `buildDeclEnvs`, hence never
 -- `implRowsOf`, the only `ImplRow` construction site.  A positional constructor is
 -- destructured by pattern match and consults no label table, so it cannot hit this.
 --
@@ -665,12 +657,10 @@ public export data ImplEnv = ImplEnv {
   -- ordinal <= o)`.  `ieUniverseAt` SELECTS from this; it does not rebuild.
   --
   -- why it exists — MEASURED, and it is the tree's signature mistake caught in its
-  -- own gate.  The first cut of this unit had `ieUniverseAt` fold the whole visible
-  -- prefix on EVERY read, i.e. once per module: O(modules x impls) where the
-  -- accumulator it replaced was O(impls) TOTAL.  That is exactly the
-  -- "rescan the accumulated universe once per module" quadratic #154 PR-C removed
-  -- and `diff_compiler_perf_scaling.sh` promoted the modules shape OUT of its
-  -- ledger for — and it put it straight back: net alloc 730 MB -> 2191 MB -> 7345 MB,
+  -- own gate.  Folding the whole visible prefix on EVERY read, i.e. once per module, is
+  -- O(modules x impls) where the accumulator it replaces was O(impls) TOTAL.  That is the
+  -- "rescan the accumulated universe once per module" quadratic (#154), which
+  -- `diff_compiler_perf_scaling.sh`'s modules shape catches: net alloc 730 MB -> 2191 MB -> 7345 MB,
   -- r1=3.00 r2=3.35, ** SUPERLINEAR (ALLOC) ** against a 3.0 ceiling and a
   -- documented FLAT ~2.0 expectation.
   --
@@ -712,61 +702,35 @@ public export data ImplAcc = ImplAcc {
 -- than re-derives: *"CE's declaration environments hold the DECLARATION as
 -- declared, not as elaborated.  CE stores raw Ty/Variant/Field keyed by
 -- identity.  Elaboration to Scheme/Mono/RecordInfo stays where it is today."*
--- Re-confirmed against this tree before writing a line of this block: every
--- LIVE CE-side table already stores raw `Ty` —  the list below is a dated
--- snapshot, not a live inventory: universeIfaceParamKinds was retired by A-3.5c
--- and universeIfaceRequiredRef by A-3.5a (both #1557).  It is kept unedited
--- because the CLAIM it supports — no CE-side table stores an elaborated
--- `Scheme`/`Mono`/`RecordInfo` — is what mattered and is still true of the
--- survivors; derive the live set from `CrossRun` rather than reading it here.
--- The snapshot: `universeIfaceRequiredRef : Ref (Registry (List String))`, `universeIfaceParamKinds : Ref (List
--- (RegKey, List Kind))`, `universeRegisteredIfacesRef : Ref (OrdMap Unit)`,
--- `superDeclsRef : Ref (List Decl)` — zero `Scheme`, zero `Mono`, zero
--- `RecordInfo`.  `ceMethodTyAt` (in `compiler/types/typecheck.mdk`) returns raw `Ty`
+-- Every CE-side table stores raw `Ty`, never an elaborated `Scheme`/`Mono`/`RecordInfo`
+-- (`superDeclsRef : Ref (List Decl)` is one); derive the live set from `CrossRun`
+-- rather than from a list here.  `ceMethodTyAt` (in `compiler/types/typecheck.mdk`) returns raw `Ty`
 -- and every use site elaborates on demand via `fromAstTypeE`.  This
 -- construction mirrors that exactly, and hits the identical wall A-3.2a's
 -- `DataEnv` construction hit: elaborating a method signature would call
 -- `fromAstTypeE`/`registerRecordInfoKeyed`-shaped machinery, which MUTATES
 -- `ModuleCtx` refs and EMITS diagnostics through a `ModuleCtx`-scoped dedupe —
--- machinery that does not exist yet in the driver PREAMBLE.  This sentence
--- used to say that machinery "mints fresh tyvar ids off the global counter";
--- that is FALSE (`tyvarCounter` is a `GraphRun` field, not a global) and it
--- was corrected 2026-08-12 — see the "why not just call registerAllData/…"
--- block above `DataEnv` for the corrected walls.
+-- machinery that does not exist yet in the driver PREAMBLE (`tyvarCounter` is a
+-- `GraphRun` field, not a global).
 -- So this index is deliberately SYNTACTIC: raw `Ty`/
 -- `Super`/`Kind` values, keyed by identity, no elaboration performed — see the
 -- "why not just call registerAllData/…" block above `DataEnv` for the full
 -- derivation, which applies here unchanged.
 --
--- EXCLUDES `universeMethodDispatchIdxByIdRef` —
--- lifted bare and unchanged, NEVER keyed here (#1112's decomposition row,
--- re-grounded in #1519's own bookkeeping comment 2026-08-11 after #1353
--- closed).  The method-name membership S1's shadow builders take is not built
+-- EXCLUDES `universeMethodDispatchIdxByIdRef`, lifted bare and unchanged and NEVER
+-- keyed here.  The method-name membership the shadow builders take is not built
 -- here either: it is `methodNameDeclaredAt`, a read of `deMethods` at the
--- reader's ordinal, and S1-NS (#1353) is a
--- filter at the read (`nameableIfaceShadows`), so a copy here would be a
--- second, differently-shaped answer to a question that already has one live
--- decision point.  `universeMethodDispatchIdxByIdRef` is #1351's (OPEN S0; its
--- bare-name predecessor universeMethodDispatchIdxRef was retired at L5), and
--- `TYPECHECK-TARGET-ARCHITECTURE.md` §9 independently routes it to `IE`/
--- RLocal-site channels, not `CE`.
+-- reader's ordinal, and the nameable-interface filter (`nameableIfaceShadows`) applies
+-- at the read, so a copy here would be a second, differently-shaped answer to a
+-- question that already has one live decision point.  `universeMethodDispatchIdxByIdRef`
+-- is #1351's (OPEN S0), and `TYPECHECK-TARGET-ARCHITECTURE.md` §9 independently routes
+-- it to `IE`/RLocal-site channels, not `CE`.
 --
--- ✅ universeIfaceParamKinds COORDINATION — DISCHARGED, which is
--- the PR this paragraph was addressed to.  A-3.3 wrote: *"its eventual retirement is
--- this unit's (`CE`'s) to route, on whatever PR first gives `ceRowParamKinds` a live
--- reader, not A-3.2b's to fold in by accident of which function happens to marshal it
--- today."*  A-3.5c is that PR.  `ceRowParamKinds` has a production reader
--- (`ceSlotKindsAt` ← `checkGradedImplTys`), and BOTH the universeIfaceParamKinds
--- CrossRun cell and the ifaceParamKindsRef ModuleCtx ref it marshalled are DELETED,
--- along with their writer — so `loadDataUniverse`/storeDataUniverse marshal one
--- fewer table than before this unit.  Do not write the count here: this line said
--- *"THREE tables (recordByName, fieldOwners, dataParamKinds)"* and #1512 slices 2+3
--- retired two of those three the same day.  DERIVE the survivors from the two bodies,
--- whose own header (`loadDataUniverse`) states the same rule.  A-3.2b's residual slice 1
--- took `aliasTable` out just before this unit took ifaceParamKinds, and
--- the `DataEnv`-by-CO-LOCATION confusion the original note was guarding against no
--- longer has a table to attach to.  A-3.2b's slices retire the remaining rows under
--- `DataEnv`'s own name.
+-- `ceRowParamKinds` has a production reader (`ceSlotKindsAt` ← `checkGradedImplTys`), so
+-- `declEnvsRef.deIfaces` is the one source of interface parameter kinds and no cross-run
+-- cell or `ModuleCtx` ref copies it.  `loadDataUniverse` marshals the tables that remain:
+-- do not write their count here, derive the survivors from its body, whose own header
+-- states the same rule.
 --
 -- zero readers no longer holds, and that is the whole point of A-3.5c under
 -- RULING 1 (*"A-3a is complete when `CE` and `DataEnv` each have at least one
@@ -1078,8 +1042,8 @@ manifestDriverFor _ (Some name) =
   Some EntryKey { moduleId = "async", binding = name }
 manifestDriverFor inputs None = inputs.diExecutedMainDriver
 
--- `Windowed a` — a list+counter pair (formerly kept in step "by
--- convention" across module reset/push/error-rollback, per-channel) as ONE value whose
+-- `Windowed a` — a list+counter pair, not kept in step "by
+-- convention" across module reset/push/error-rollback, per-channel, but ONE value whose
 -- ONLY mutators are its own five ops.  wPush/wRestore are the sole writers, so
 -- the invariant cannot drift; wMark/wWindow replace the `N0 = …N.value` snapshot +
 -- prefix-take bracket over the first `…N.value - N0` items that every channel repeats.
@@ -1319,7 +1283,7 @@ public export data Provenance =
   | PCallSlot
   -- re-instantiation of a binding's deferred predicate (schemeObligationsRef)
   | PSchemeReinst
-  -- a method-level `=>` constraint slot  (#818, I3)
+  -- a method-level `=>` constraint slot
   | PMethodLevel
 
 -- ── #991: HOW an obligation's DISPATCH VECTOR is obtained ────────────────────────
@@ -1375,10 +1339,9 @@ public export data AbsorptionEvent = AbsorptionEvent {
 -- `implObls`' 5th element — `resolveDictApps` runs post-HM, outside every
 -- construct.  `resolveDictApps` hands it down as the walk's `sxSite`.
 public export data PendingDictApp = PendingDictApp {
-  -- The goal's OWN cell, minted with the goal.  It used to be the
-  -- `EDictAt` node's cell, which is how a reader reached the answer; the node now
-  -- carries `pdaEv` instead and the reader looks that up in the published table, so
-  -- this cell is private to the solver — the stampers' write target, read back once
+  -- The goal's OWN cell, minted with the goal.  It is not the
+  -- `EDictAt` node's cell: the node carries `pdaEv` and the reader looks that up in
+  -- the published table, so this cell is private to the solver — the stampers' write target, read back once
   -- by `recordEvidence` and by nothing outside `compiler/types/typecheck.mdk`.
   pdaRoutesRef : Ref (List Route),
   -- This application's evidence id, the same field `PendingEntry` carries
@@ -1446,50 +1409,22 @@ public export data CrossRun = CrossRun {
   -- (`withCtors`), the record floor seeds `recordByNameRef` (`loadDataUniverse`).
   universeCtorPop : Ref (SpellingPop Scheme),
   universeRecordPop : Ref (SpellingPop RecordInfo),
-  -- TOMBSTONES.  Ten cross-run field-Refs were RETIRED from this record — seven
-  -- `universe*` cells plus the three `obUniv*` — and each is now answered by a stage-K
-  -- structure, projected at the READING module's own ordinal.
-  -- Do not re-add a cross-run copy beside stage k (design law L1): that is two
-  -- answers to one question, and the copy is always the one whose population depends on
-  -- marshalling order.  Retired cell -> what answers it now:
-  --   universeRegisteredIfacesRef (#1569) -- NOTHING.  Its only reader
-  --      ifaceRegistered was deleted by #1539, leaving it and its `ModuleCtx` sibling
-  --      write-only.  It was deliberately bare-name while it lived (the
-  --      reasoning is kept in `builtinClassPresent`'s header).  Do not re-add either
-  --      half without a reader.
-  --   universeFieldOwners (A-3.2b slice 3, #1512) -- `declEnvsRef.deOwnersBefore`,
-  --      one `omLookup` by loader module id over `declEnvSeedChain`'s prefix chain.
-  --   universeDataParamKinds (A-3.2b slice 2, #1512) -- `declEnvsRef.deKindsBefore`,
-  --      filled by `kindPublicDataDecl`, a PEER of `publicDataDecl` that also admits
-  --      `VisAbstract` and public `DNewtype`, because no other pass publishes those
-  --      decls' kinds (#804/#1028).  Do not re-add a separate pass beside this cell.
-  --   universeIfaceRequiredRef (A-3.5a, #1557) -- stage K's `CE` already holds that
-  --      value under that key (`ceRowRequired`); its one reader
-  --      `implCompletenessMsgsOfMap` now calls `ceRequiredAt`, and the retired arm's
-  --      separate bare-name scan ifaceRequiredMethods went with it, so there is now
-  --      ONE impl-completeness checker for both modes.  It was never in the
-  --      `loadDataUniverse`/storeDataUniverse ladder, so unlike A-3.5c its retirement
-  --      cannot desynchronize that marshalling pair.
-  --   universeIfaceParamKinds (A-3.5c, #1557) -- `declEnvsRef.deIfaces`, projected at
-  --      the reader's ordinal by `ceSlotKindsAt`.  #822's iface half of the kind
-  --      universe; its `ModuleCtx` half ifaceParamKindsRef and its writer went too.
-  --   universeAliasTable (A-3.2b residual, #1512) -- `declEnvsRef.deData.deAliases`,
-  --      projected by `aliasUniverseAt`.  A copy would silently carry
-  --      `rejectCyclicAliases`' per-module deletions.
-  --   universeDataDecls (A-3.2b, #1512 / #1319 unit 4) -- #674's positional overlay
-  --      pool; both consumers now read `DeclEnvs.deModules` at the reader's own ordinal,
-  --      the envelope already holding the whole graph keyed by loader module id.
-  --   obUnivConcreteRef/obUnivHeadlessRef/obUnivIfaceTagsRef (A-3.4 PR2, #1112) --
-  --      stage K's `IE` (`declEnvsRef.deImpls`, projected by `ieUniverseAt`) is the
-  --      single answer to "what impls exist" on the Module path.  Not merely unread.
-  -- Six more cells were FOLDED rather than projected, because their payload is
-  -- elaborated and stage K is syntactic.  Each namespace had a bare-keyed floor
-  -- plus an identity companion plus a collided list; each is now one population.
-  --   universeDataEnv, universeCtorIdentsRef, universeCtorCollidedRef --
-  --      `universeCtorPop`'s `spFloor` (read through `withCtors`), `spRows`,
-  --      `spCollided`.
-  --   universeRecordByName, universeRecordIdentsRef, universeRecordCollidedRef
-  --      -- `universeRecordPop`'s same three projections.
+  -- Stage K answers these questions, each projected at the READING module's own
+  -- ordinal: `declEnvsRef.deOwnersBefore` (field owners), `deKindsBefore` (data
+  -- param kinds, filled by `kindPublicDataDecl`, a PEER of `publicDataDecl` that also
+  -- admits `VisAbstract` and public `DNewtype`, because no other pass publishes those
+  -- decls' kinds), `deIfaces` (required methods through `ceRequiredAt`, which
+  -- `implCompletenessMsgsOfMap` calls, and parameter kinds through `ceSlotKindsAt`),
+  -- `deData.deAliases` (`aliasUniverseAt`; a copy would silently carry
+  -- `rejectCyclicAliases`' per-module deletions), `deModules` and `deImpls`
+  -- (`ieUniverseAt`, the single answer to "what impls exist" on the Module path).
+  -- Do not add a cross-run copy beside stage K (design law L1): that is two answers
+  -- to one question, and the copy is the one whose population depends on
+  -- marshalling order.
+  -- Constructor and record rows are folded into one population per namespace
+  -- instead, because their payload is elaborated and stage K is syntactic:
+  -- `universeCtorPop` holds the bare-keyed floor (read through `withCtors`), `spRows`
+  -- and `spCollided`, and `universeRecordPop` the same three.
   builtinClassesRef : Ref BuiltinClasses,  -- #1446 P1 + #1539 / DICT §8 I7: the four operator/literal classes' identities AND presence, read off the PRELUDE's own DInterface decls — see seedBuiltinClasses
   -- B-4 (#1318): one cross-run row per function, one carrier element per dictionary
   -- slot.  The bare table deliberately stores `PSArgsUnknown`; only the source-exact
@@ -1793,7 +1728,7 @@ public export data GraphRun = GraphRun {
   -- arg stamps, RLocal sites, binop/unop sites, arithmetic sites) — see `Obligation`.
   goals : Ref (List Obligation),
   -- #991 ask 3, RULED: the numeric-literal channel STAYS BESPOKE — it is
-  -- Float-DEFAULTING machinery (setNumlitFloats), not obligation checking, so it is
+  -- Float-DEFAULTING machinery, not obligation checking, so it is
   -- deliberately NOT ported onto `UObligation` like `implObls` was.
   numlitRefs : Ref (List (Mono, Ref (Option Float), Int, Ref Route)),
   -- the numlit channel's length, maintained by `pushNumlit` beside every write, so a
@@ -1912,8 +1847,8 @@ public export data GivenScope =
   --
   -- It reads GMIdWitnessed givens ONLY.  Widening it to the signature-channel givens
   -- as well — which looks free, because `enclDictVarOf` runs ahead of it in
-  -- `activeDictVarOfEncl` applying a term-for-term identical test — loses
-  -- impl_requires_nonfunctor_sibling the same way an undifferentiated merge does:
+  -- `activeDictVarOfEncl` applying a term-for-term identical test — loses the
+  -- impl_requires_nonfunctor_sibling fixture the same way an undifferentiated merge does:
   -- `registerFunPredGiven` also registers each slot's TRANSITIVE SUPERS, which
   -- `enclDictVarOf` never sees, so this rung would answer a super where today the answer
   -- comes from `activeDictPredOf` one rung later, off a different first match.
@@ -1972,7 +1907,7 @@ public export data ModuleCtx = ModuleCtx {
 -- (fields stay `Ref …`), NOT a record of values: the hot accumulators (typeErrors,
 -- poisonedVars, localBindRefs, …) are pushed with `setRef x (v :: x.value)`, so the
 -- field must be a Ref for that to stay one Ref-write — a record of values would rebuild
--- the whole record on every push.  (`obls`, `implObls` — are the
+-- the whole record on every push.  (`obls` and `implObls` are the
 -- exceptions: each a small `Windowed a` VALUE whose own two fields are Refs — see
 -- `wPush` — so pushing through one is still one Ref-write, not a whole-record rebuild.)
 --
@@ -2765,7 +2700,7 @@ public export data CohImpl = CohImpl IfaceRef (List Mono) String (Option Loc)
 -- and returns it (None on a head-mismatch OR an inconsistent re-bind).  The Bool
 -- frontends are `isSome ∘ matchOneSided`; matchTyMono returns the subst itself.
 -- Enforcing consistency HERE is what makes matchTyMono a genuine SUBSTITUTION
--- (DICT-SEMANTICS §3 inst): the old `xs ++ ys` combine accepted an inconsistent
+-- (DICT-SEMANTICS §3 inst): an `xs ++ ys` combine would accept an inconsistent
 -- non-linear-head match (e.g. `Get (Box a) a` vs `Get (Box Int) Bool`) and so
 -- could false-match and select the wrong impl's requires.  cohOverlap is NOT a
 -- frontend of this core — it is two-sided unification (both sides' vars bind), the
@@ -2782,7 +2717,7 @@ public export data MStep k g s = MVar k | MKids (List (g, s)) | MOk | MFail
 -- ("An implementation MAY additionally warn at declaration time on (a)-violations as
 -- an early diagnostic, but acceptance is per-goal").  So the (a) sweep is demoted.
 --
--- BUT cohAnonConflict's old `otherwise` arm WAS NOT (a).  It is STRICTLY
+-- BUT cohAnonConflict's `otherwise` arm is NOT (a).  It is STRICTLY
 -- STRONGER, and the extra strength is exactly the class C1 requires rejecting — so
 -- demoting the whole arm would have widened acceptance past the spec, silently.
 -- §11's C1 row states the strength ("cohAnonConflict … falls through only on
@@ -2875,11 +2810,10 @@ public export data CohSweep = CohSweepOwn | CohSweepGlobal
 -- bucket order untouched, so both permutations agree and the row passes either way).
 -- With the index the union is a stable merge on declaration order, which is the
 -- tie-break `compiler/types/typecheck.mdk` already documents AND the one that gate can see.
--- A-2.2b (#1111): the second field is the entry's PROJECTED HEAD, not its head
--- tycon NAME.  `keyEntryOfRow` already computed a `HeadKey` (A-2.2) and threw it
--- away by projecting it to a bare name; keeping it is what lets this registry
+-- The second field is the entry's PROJECTED HEAD, not its head tycon NAME:
+-- `keyEntryOfRow` computes a `HeadKey`, and keeping it lets this registry
 -- be keyed by the head's IDENTITY instead of its spelling, so two same-named
--- types declared in two modules no longer share a bucket.
+-- types declared in two modules do not share a bucket.
 --
 -- The projected head field remains a bare-name bucket key.  Live route producers
 -- may choose that short word or the impl's canonical key; eval and both emitters
@@ -2926,12 +2860,11 @@ public export data EntailKind =
   -- nested-element / top-level constrained call: iface, undetermined policy, and the
   -- `requires` walk that reached this goal (`ReqWalk`, the shared measure; `reqWalkStart`
   -- at a seed site).  See `argImplRequiresRoutesForRow`.
-  -- #1154 (F-3a): the predicate's goal args PAST arg 0.  Arg 0 stays in `entail`'s
+  -- The predicate's goal args PAST arg 0.  Arg 0 stays in `entail`'s
   -- own [m] (it keys assum and supplies the head tag), so this field holds only the
   -- TAIL — storing the whole vector would duplicate arg 0 and let the two copies
-  -- drift.  `[]` at every caller with no vector to offer, which reproduces the
-  -- pre-#1154 singleton exactly.  Same pattern as EKReturn/EKArg carrying the
-  -- fullMono only THEY need.
+  -- drift.  `[]` at every caller with no vector to offer, which is the singleton.
+  -- Same pattern as EKReturn/EKArg carrying the fullMono only THEY need.
   | EKNestedTop IfaceRef Undetermined ReqWalk (List Mono)
   -- Arg-position stamp (resolveArgStamp).  assum =
   -- activeDictVarOfEncl → RDict (never RDictFwd; arg-position); inst = same canonical
@@ -2971,21 +2904,15 @@ public export data MethodGrantUse =
 -- method to its interface default body) creates a head entry, so a default-method
 -- call on a type WITH an impl is satisfied; a default-method call on a type with
 -- NO impl is rejected — both matching the oracle.
--- #154 PR3: the KEYED impl universe consumed by the obligation checkers below.  Bundles
--- the two buckets `insertUnivImplAt` writes (the three
--- `CrossRun` refs this line used to name): concrete-head impls keyed "iface|tag" and
--- HEADLESS-receiver impls keyed by iface (matched against ANY receiver). Standalone
--- builds one from its whole prog via `buildImplUniverse` (O(N) once — the same cost
--- as the old `implDeclsWithReqs`+implHeadsOf it replaces); the Module path passes the
--- No longer a persistent accumulator.  This block's header used
--- to read "PERSISTENT accumulator (grown one module at a time in
--- appendUniverseAccums)"; those three `CrossRun` refs are deleted.  The Module path
--- now PROJECTS this value out of stage K's `IE` at the reading module's ordinal
+-- The KEYED impl universe consumed by the obligation checkers below.  Bundles
+-- the two buckets `insertUnivImplAt` writes: concrete-head impls keyed "iface|tag" and
+-- HEADLESS-receiver impls keyed by iface (matched against ANY receiver).  Standalone
+-- builds one from its whole prog via `buildImplUniverse` (O(N) once); the Module path
+-- PROJECTS this value out of stage K's `IE` at the reading module's ordinal
 -- (`ieUniverseAt`, selecting from the per-ordinal `ieUnivSnaps` built once by
--- `ieBuildSnapsGo`); internal standalone-list checks use `buildImplUniverse`.
--- Everything below about the KEYS is unchanged — the same `insertUnivImplAt` writer
--- mints them on both paths, which is what made that flip equality-preserving.
--- A-2.2b (#1111): both buckets are IDENTITY-KEYED registries.  What each
+-- `ieBuildSnapsGo`) and keeps no persistent accumulator.  The same `insertUnivImplAt`
+-- writer mints the keys on both paths, so they agree.
+-- Both buckets are IDENTITY-KEYED registries.  What each
 -- key carries, and what it deliberately does NOT:
 --   * the INTERFACE half is an IDENTITY key on both the writer and every reader
 --     `tabKeyOf NsIface` over the occurrence's `TyConOrigin`, see
@@ -2994,7 +2921,7 @@ public export data MethodGrantUse =
 --   * the RECEIVER-HEAD half is the `TabKey` inside the `HeadKey` that
 --     `headTyconTy` projected, so it carries the head's declaring module
 --     wherever the pipeline has one (module path) and lands in `TkBare`
---     wherever it does not (flat path, until #1115/E-1).
+--     wherever it does not (flat path, while #1115 is open).
 -- `MultiRegistry` rather than `Registry (List …)`: these buckets are explicitly
 -- COMMUTATIVE — every impl ever added is kept, none can be lost to arrival
 -- order — which is the invariant the ratchet asks a cross-module table to
@@ -3565,7 +3492,7 @@ public export data PreludeMarkFacts = PreludeMarkFacts {
 -- declaration-level EXCEPT the promoted set — the unsignatured functions that infer
 -- a constraint and so gain a leading dict parameter — which only inference can
 -- supply.  A whole-tree pre-pass therefore had to be re-run once per layer of a
--- promoted call chain (the old fixpoint pass).  Instead `checkBodyImpl`
+-- promoted call chain.  Instead `checkBodyImpl`
 -- marks each binding group as the schedule reaches it, after its callees have
 -- generalized: a callee promoted in an earlier group (or module — the loader orders
 -- modules dependency-first) is already in the set when its caller's group is marked,

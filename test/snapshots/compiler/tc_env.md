@@ -1,5 +1,5 @@
 # META
-source_lines=4472
+source_lines=4454
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_env: construction of `ImplEnv`, `ClassEnv`, `MethodEnv` and lookup in every declaration
@@ -519,8 +519,8 @@ tyTabKey o n = tabKeyOf NsType o n
 -- ── the INTERFACE-namespace table key ────────────────────────
 -- `tyTabKey`'s peer for the `NsIface` namespace, and the ONE place a key in that
 -- namespace is minted — on both the write side and the read side.
--- No other per-interface table uses this key any more.  The
--- surviving consumer is stage K's `CE` alone — `ceRowKey`/`ceLookupAt`, and through
+-- No other per-interface table uses this key: the only
+-- consumer is stage K's `CE` — `ceRowKey`/`ceLookupAt`, and through
 -- it `ceRequiredAt` (impl completeness), `ceSlotKindsAt` (graded impl heads) and
 -- `ifaceDfsCycleOneSuper`'s superinterface edge.
 --
@@ -730,7 +730,7 @@ ordOfIndex mid index = match omLookup mid index
   None => 0 - 1
 
 -- There is deliberately no whole-ROW accessor ("the graph as [mid] may see it"):
--- A-3.2a, A-3.2b, A-3.4 and A-3.5c each build their own visibility path, so a
+-- Each reader builds its own visibility path, so a
 -- general one would be dead code kept alive only by an `export`.  Its absence also
 -- keeps the reader set of `declEnvVisibleAt` entirely LIVE, which any reasoning
 -- about that predicate relies on.
@@ -974,12 +974,9 @@ ieSnapStep (r :: rest) (snaps, univ) =
 -- being defined via the other because `implDeclsWithReqs` runs per module on the
 -- hot Module path and `check` is GC-bound — deriving it from this 4-tuple form
 -- would allocate a method-name list per impl on every compile.  The agreement is
--- not left to the comment: A-3.4 PR1's shadow comparison measured it per module
--- slice, and PR2 measured it again at the whole-prefix level over the compiler's
--- own graph and 193 multi-module fixture projects before flipping the reader.  Both
--- instruments are now deleted, so the standing defence is the flip itself: a
--- divergence between these two walks is no longer a silent second table, it is the
--- obligation universe being wrong, which the differential gates grade directly.
+-- not left to the comment: a divergence between these two walks is not a silent second
+-- table, it is the obligation universe being wrong, which the differential gates grade
+-- directly.
 --
 -- The method-name list is also the post-selection route-word collision witness:
 -- rowRouteKey whether any method this exact row implements is
@@ -1113,9 +1110,8 @@ ieFileRow (r@(ImplRow _ _ ir _ _ _ _)) env =
 -- whole point: `KeyBuckets` reaches its reader as a TOPOLOGICAL PREFIX
 -- (a stamped per-prefix table), while this is GRAPH-GLOBAL.
 --
--- why an index at all, measured: the method-keyed selection leg (then
--- three selector functions, all deleted by
--- B-2.1-d) is *the checker's
+-- why an index at all, measured: the method-keyed selection leg
+-- is *the checker's
 -- hottest selector*, and answering it graph-globally by SCANNING `ieRows` cost
 -- `check-self` 21.5 s -> 25.1 s (+17%) — an O(rows) scan per goal, the exact
 -- `List`-as-a-map shape `compiler/AGENTS.md` forbids (RUN-B-023,
@@ -1126,9 +1122,8 @@ ieFileRow (r@(ImplRow _ _ ir _ _ _ _)) env =
 -- `seq` across modules in ordinal order; `buildFlatImplEnv` folds one forward list),
 -- and `mregAppendK` APPENDS — so every bucket is in graph-global forward
 -- declaration order.  That is `mergeByDeclIdx`'s documented ascending precondition,
--- which the former per-prefix key-bucket table VIOLATED (it restarted numbering at 0 per
--- module, so its indices duplicated and each module's slice was prepended) until ARCH
--- B-2.1-d deleted it, and it is
+-- which a per-prefix key-bucket table would violate (its numbering restarts at 0 per
+-- module, so its indices duplicate and each module's slice is prepended), and it is
 -- the property RUN-B-007's declaration-index ruling rests on.  A prepend +
 -- reverse-at-finalize would file in O(1) instead of `mregAppendK`'s O(bucket), and
 -- it is deliberately NOT taken: it makes the ascending invariant true only AFTER a
@@ -1141,8 +1136,7 @@ ieFileRowByHead (r@(ImplRow _ _ _ tys _ _ _)) env = ImplEnv { env |
   ieByHead = mregAppendK (headBucketKey (univReceiverTag tys)) r env.ieByHead,
 }
 
--- THE `IE` HEAD-bucket read accessor — the successor of the
--- `KeyBuckets` head lookup B-2.1-d deleted.  Goal side and impl side project through the SAME `headBucketKey`,
+-- THE `IE` HEAD-bucket read accessor.  Goal side and impl side project through the SAME `headBucketKey`,
 -- so a lookup cannot silently miss the bucket its rows were filed under (which is
 -- what `dispHeadTab`'s derivation is about).  Returns the rows ASCENDING by
 -- `instRefSeq` — see `ieFileRowByHead`; a consumer feeding `mergeByDeclIdx` depends
@@ -1194,9 +1188,7 @@ ieInsertRowAt ifk (r@(ImplRow _ _ _ tys _ _ _)) env = match univReceiverTag tys
 -- The snapshots this SELECTS from are built by `insertUnivImpl` — the SAME writer
 -- `growImplUniverse` (and so the retired accumulator) uses — so the two cannot drift
 -- in key minting, and the equality reduces to population and order (§9.5's algebra +
--- `DL`) — which A-3.4 PR1's shadow comparison measured per module slice, and which
--- PR2 re-measured at the whole-prefix level, at the read site, before flipping onto
--- this function.
+-- `DL`).
 --
 -- it selects, it does not rebuild, and that is A MEASURED REQUIREMENT.  The first
 -- cut folded the visible prefix on every read — once per module — and put back the
@@ -2813,8 +2805,7 @@ constraintSlotDispatchVar typarams (Constraint { constraintArgs = args }) =
 -- the shared retest, and it is spelling-KEYED THROUGH `dispHeadTab` ON PURPOSE —
 -- it must be the same projection the bucketing applies, never A STRONGER ONE.
 -- Every head comparison in this file bottoms out here (`headTabEq`
--- and `ieImplExistsForHeadGo`), and the
--- buckets they scan are filed by `ieFileRowByHead` =
+-- and `ieImplExistsForHeadGo`), and the buckets they scan are filed by `ieFileRowByHead` =
 -- `regKeyRender (regKeyOfTab (dispHeadTab …))`.  So a retest that compared `HeadKey`s
 -- STRUCTURALLY (`hd == Some hk`, which `deriving Eq` makes an IDENTITY comparison)
 -- would be strictly stronger than the bucket it is scanning, and would answer False
@@ -2851,8 +2842,7 @@ headTabIs (Some hk) goal = dispHeadTab hk == goal
 headTabIs None _ = False
 
 -- `headTabIs` widened to a goal that may itself be HEADLESS, for the counting
--- scans whose goal is an
--- `Option HeadKey` rather than the bare `HeadKey` an existence test has.
+-- scans whose goal is an `Option HeadKey` rather than the bare `HeadKey` an existence test has.
 -- Same rule, same reason: both sides go through `dispHeadTab`, so the retest is
 -- exactly the partition the entries were filed under and never a stronger one
 -- (see the note on `headTabIs` for what a stronger one costs, and
@@ -3043,8 +3033,7 @@ keyEntryIdx (KeyEntry _ _ _ _ _ _ _ i) = i
 -- empty identity block cannot be produced by any head at all, because every head
 -- contributes exactly one `TabKey`.
 --
--- what that bought, recorded here because the selector that carried this derivation no longer exists
--- (ARCH B-2.1-d deleted it).  A goal-head
+-- what that bought, recorded here because no selector carries this derivation.  A goal-head
 -- bucket could once EQUAL the headless bucket, so the head-plus-headless union had to
 -- carry an explicit `tag == noneHeadTag` guard against merging the headless bucket with
 -- ITSELF and silently doubling every candidate.  That was live, not defensive:
@@ -3074,9 +3063,9 @@ headBucketKey (Some hk) = regKeyOfTab (dispHeadTab hk)
 headlessBucketKey : RegKey
 headlessBucketKey = regKeyNTab []
 
--- the canonical impl key.  B-2.2-e: no longer a mirror of eval.mdk's impl key
--- — it IS that function (`route_key.implRouteKeyWord`), reached from both sides of
--- the seam.  B-2.2-b1: this spelling passes `OriginUnresolved`, i.e. the BARE
+-- the canonical impl key: not a mirror of eval.mdk's impl key, it IS that function
+-- (`route_key.implRouteKeyWord`), reached from both sides of
+-- the seam.  This spelling passes `OriginUnresolved`, i.e. the BARE
 -- interface name, and it is the mint for exactly ONE thing: `KeyEntry`'s 4th field,
 -- written by `keyEntryOfRow` and read by nobody (measured, not grepped:
 -- replacing the word at both sites with a literal `"__DEAD__"` builds, passes
@@ -3109,15 +3098,10 @@ implKeyTc iface tys = implRouteKeyWord OriginUnresolved iface tys None
 -- order, so both operands are ascending BY CONSTRUCTION and the tie-break is
 -- graph-global declaration order.
 --
--- it did not always hold, and the history is what stops it being reintroduced.
--- The former per-prefix key-bucket table violated it: `appendUniverseAccums` re-entered
--- the entry numbering once per module with a NON-EMPTY accumulator, so the numbering
--- RESTARTED AT 0 within one table (indices duplicated) and each module's slice was
--- prepended, never reversed (descending).  ARCH B-2.1-b2 moved the selectors off that
--- table and B-2.1-d deleted it, along with the head-plus-headless
--- union that was this function's third caller.  So no `KeyBuckets` value reaches this
--- function at all any more.  Re-adding a cumulative, non-`omEmpty`-seeded accumulator
--- (one that restarts numbering per module) is the one edit that would break the precondition again.
+-- A cumulative accumulator that is not `omEmpty`-seeded per module would break it: the
+-- entry numbering would restart at 0 within one table (indices duplicated) and each
+-- module's slice would be prepended, never reversed (descending).  No `KeyBuckets`
+-- value reaches this function.
 --
 -- On an unsorted operand this still terminates and is still deterministic; it is only
 -- the "= declaration order" claim that would fail.
@@ -3143,10 +3127,9 @@ mergeByDeclIdx (x :: xs) (y :: ys)
 -- ascending by construction, so the tie-break at a no-unique-minimum goal is
 -- graph-global declaration order.
 --
--- The `KeyEntry` projection from a row matches the predecessor's per-table builder field-for-field:
--- same `headTyconTy` head projection, same `implKeyTc` key, same head types,
--- with `instRefSeq` where that builder stamped a per-table ordinal.
--- Rows with no head type (`tys = []`) are unselectable on both substrates.
+-- The `KeyEntry` projection from a row: the `headTyconTy` head projection, the
+-- `implKeyTc` key, the head types, and `instRefSeq` as the ordinal.
+-- Rows with no head type (`tys = []`) are unselectable.
 keyEntryOfRow : ImplRow -> List KeyEntry
 keyEntryOfRow (ImplRow _ inst ir tys reqs ms _) = match tys
   headTy :: _ => [
@@ -3226,8 +3209,7 @@ ieRowHeadMatches [] _ = False
 --
 -- The rule is factored into `ieRowIfaceMatches` rather than inlined so the SELECTION
 -- family has exactly ONE seam a supply bite has to reason about — and so it cannot be
--- confused with a deliberately spelling-only test, which is a
--- different question.
+-- confused with a deliberately spelling-only test, which is a different question.
 export
 ieRowIfaceMatches : IfaceRef -> IfaceRef -> Bool
 ieRowIfaceMatches ir iface =
@@ -3333,9 +3315,9 @@ ieRowInheritsDefault gctx r name =
 
 -- The head-plus-headless union, on `IE`: the goal head's own bucket merged with the
 -- headless one, since a fully-general `impl C a` matches every goal but heads at
--- none.  The two properties below carry over from its `KeyBuckets` predecessor.
+-- none.  Two properties hold of it.
 --
--- FILTER-THEN-MERGE, where the predecessor merged-then-filtered, and the two
+-- FILTER-THEN-MERGE and merge-then-filter
 -- are the same list: `mergeByDeclIdx` is a stable merge on an index, and dropping
 -- elements cannot reorder the ones that remain or change which side wins a tie
 -- (ties keep the LEFT operand, and the left operand is the head bucket on both
@@ -3577,12 +3559,12 @@ oblIfaceKey ir = tabKeyOf NsIface ir.irOrigin ir.irName
 -- artifact of link direction rather than a function of the type. Supply
 -- closes for the extern population (`externSchemes` stamps under
 -- `externTyOriginScope`, #1280); the flat/loader-less driver's own
--- user-module declarations remain unstamped (#1115, E-1, open) because that
+-- user-module declarations remain unstamped (#1115, open) because that
 -- driver has no loader-derived module id and an invented one would be made
 -- permanent by `stampTyHead`'s immunity rule.
 --
 -- The `ImplUniverse`/obligation channel (`insertUnivImpl` / `univConcreteBucket`)
--- has already moved to identity keys (#1446).
+-- is keyed by identity (#1446).
 --
 -- The rigid arm (`headKeyName (HkRigid n) = n`) is keyed deliberately too: a
 -- rigid may legally be spelled `__tupleN__` (`Mono.TRigid`'s naming rule)

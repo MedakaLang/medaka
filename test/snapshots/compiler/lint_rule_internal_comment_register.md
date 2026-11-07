@@ -1,5 +1,5 @@
 # META
-source_lines=260
+source_lines=266
 stages=DESUGAR,MARK
 # SOURCE
 -- lint rules rule-comment-history, rule-comment-ruling, rule-comment-tombstone, rule-comment-emoji, rule-comment-draft, rule-comment-deictic, rule-comment-dead-path, rule-comment-shout, rule-comment-provenance-id: comment lines in a register that goes stale.
@@ -206,8 +206,14 @@ isEmojiLine : String -> Bool
 isEmojiLine l =
   stringByteLength l /= stringLength l && anyInfix ["🚨", "⚠️", "🔒"] l
 
+-- A plan id (a letter, an optional hyphen, a digit) follows an issue number
+-- after a space, a comma and space, or a slash. Severity labels (S0 to S3) and
+-- a ruling citation (R and digits after a space, a pointer into
+-- docs/design/STYLE-RULINGS.md) are not plan ids.
 provenanceIdRe : Regex
-provenanceIdRe = mustCompile "#[0-9]+ [A-Z]-?[0-9]"
+provenanceIdRe =
+  mustCompile
+    "#[0-9]+ ([A-QT-Z]-?[0-9]|[RS]-[0-9])|#[0-9]+(, |/)([A-RT-Z]-?[0-9]|S-[0-9])"
 
 isProvenanceIdLine : String -> Bool
 isProvenanceIdLine l = contains "#" l && isMatch provenanceIdRe l
@@ -305,7 +311,7 @@ isUpperAt arr i = i < arrayLength arr && isUpper (arrayGetUnsafe i arr)
 (DTypeSig false "isEmojiLine" (TyFun (TyCon "String") (TyCon "Bool")))
 (DFunDef false "isEmojiLine" ((PVar "l")) (EBinOp "&&" (EBinOp "/=" (EApp (EVar "stringByteLength") (EVar "l")) (EApp (EVar "stringLength") (EVar "l"))) (EApp (EApp (EVar "anyInfix") (EListLit (ELit (LString "🚨")) (ELit (LString "⚠️")) (ELit (LString "🔒")))) (EVar "l"))))
 (DTypeSig false "provenanceIdRe" (TyCon "Regex"))
-(DFunDef false "provenanceIdRe" () (EApp (EVar "mustCompile") (ELit (LString "#[0-9]+ [A-Z]-?[0-9]"))))
+(DFunDef false "provenanceIdRe" () (EApp (EVar "mustCompile") (ELit (LString "#[0-9]+ ([A-QT-Z]-?[0-9]|[RS]-[0-9])|#[0-9]+(, |/)([A-RT-Z]-?[0-9]|S-[0-9])"))))
 (DTypeSig false "isProvenanceIdLine" (TyFun (TyCon "String") (TyCon "Bool")))
 (DFunDef false "isProvenanceIdLine" ((PVar "l")) (EBinOp "&&" (EApp (EApp (EVar "contains") (ELit (LString "#"))) (EVar "l")) (EApp (EApp (EVar "isMatch") (EVar "provenanceIdRe")) (EVar "l"))))
 (DTypeSig false "isDraftLine" (TyFun (TyCon "String") (TyCon "Bool")))
@@ -373,7 +379,7 @@ isUpperAt arr i = i < arrayLength arr && isUpper (arrayGetUnsafe i arr)
 (DTypeSig false "isEmojiLine" (TyFun (TyCon "String") (TyCon "Bool")))
 (DFunDef false "isEmojiLine" ((PVar "l")) (EBinOp "&&" (EBinOp "/=" (EApp (EVar "stringByteLength") (EVar "l")) (EApp (EVar "stringLength") (EVar "l"))) (EApp (EApp (EVar "anyInfix") (EListLit (ELit (LString "🚨")) (ELit (LString "⚠️")) (ELit (LString "🔒")))) (EVar "l"))))
 (DTypeSig false "provenanceIdRe" (TyCon "Regex"))
-(DFunDef false "provenanceIdRe" () (EApp (EVar "mustCompile") (ELit (LString "#[0-9]+ [A-Z]-?[0-9]"))))
+(DFunDef false "provenanceIdRe" () (EApp (EVar "mustCompile") (ELit (LString "#[0-9]+ ([A-QT-Z]-?[0-9]|[RS]-[0-9])|#[0-9]+(, |/)([A-RT-Z]-?[0-9]|S-[0-9])"))))
 (DTypeSig false "isProvenanceIdLine" (TyFun (TyCon "String") (TyCon "Bool")))
 (DFunDef false "isProvenanceIdLine" ((PVar "l")) (EBinOp "&&" (EApp (EApp (EVar "contains") (ELit (LString "#"))) (EVar "l")) (EApp (EApp (EVar "isMatch") (EVar "provenanceIdRe")) (EVar "l"))))
 (DTypeSig false "isDraftLine" (TyFun (TyCon "String") (TyCon "Bool")))

@@ -1,5 +1,5 @@
 # META
-source_lines=1560
+source_lines=1558
 stages=DESUGAR,MARK
 # SOURCE
 -- Identity + registry substrate — Stage A-2 unit A-2.0
@@ -259,7 +259,7 @@ ordKey n = lenKey "\{n}"
 -- TWO UNITS NEEDED IT, AND BOTH MOTIVATING TABLES ARE NAMED ON PURPOSE — the
 -- widening is not one table's special case:
 --
---   * A-2.4's the interface parameter-kinds table is the first table that needs BOTH at
+--   * The interface parameter-kinds table is the first table that needs BOTH at
 --     once: it is keyed by (interface × parameter slot) — so it needs the
 --     ordinal block, which only `RegKey` has — and it is read by
 --     `checkGradedImplTys`, reached from `checkBodyImpl`, which is shared by
@@ -345,8 +345,7 @@ regKeyTabAt key slot = RegKey [key] [slot]
 -- not carry identity. `ImplUniverse`'s concrete bucket `(interface, receiver head)`
 -- pair is the first table that needs it: its interface half is bare by derivation
 -- (`Predicate` carries no origin — see `builtinClassPresent` in
--- `types/typecheck.mdk`; #1539 retired the gate it replaced, and
--- #1569 removed the write-only table behind it, so cite the live name) while its
+-- `types/typecheck.mdk`) while its
 -- head half is whatever `headTyconTy` projected, so ONE key genuinely mixes the two
 -- populations.
 export
@@ -496,9 +495,8 @@ mregAdd ident v mr = mregAddK (regKeyOf ident) v mr
 --   * the CONCRETE bucket (`univConcreteBucket`) — NOT read first-match, and not
 --     read by `findMatchingImplReqsU` at all. That function's concrete arm goes
 --     through `concreteReqMatchByIface` → `ieSelectRowByIface`, which reads
---     `bodyImplEnvRef` — a DIFFERENT table (and a DIFFERENT population: ARCH
---     B-2.1-b2 repointed this leg off the topological-prefix shadow-key table
---     onto the graph-global `IE`; the order argument here is unaffected, since
+--     `bodyImplEnvRef` — a DIFFERENT table (and a DIFFERENT population: the
+--     graph-global `IE`; the order argument here is unaffected, since
 --     neither table is this bucket). The concrete bucket's own
 --     readers are `univConcreteBucket`'s, `implMatchesU`, `implMatchesWithReqsU`
 --     and `oblCallVerdict`, and all are boolean EXISTENCE tests
@@ -801,7 +799,7 @@ lookupReg k ((k2, v) :: rest) =
 --   (2) "there is a head type constructor, but no identity for it" — `mkIdent`
 --       answers `None` on the FLAT/single-file driver path, where a user
 --       declaration still carries the pipeline-stage marker (`Ns`' doc-comment
---       in `frontend/ast.mdk`; A-2 is Module-path-only until #1115/E-1).  That
+--       in `frontend/ast.mdk`; the flat path stays unstamped while #1115 is open).  That
 --       is a property of the PIPELINE, and it is `TkBare`, inside `HkDecl`.
 --
 -- Collapsing (1) into (2) — dropping the `Option` — is the conflation class
@@ -1502,10 +1500,10 @@ slotTable = [(slotGA, 2), (slotPA, 1)]
 -- (`splitIntoBlocks`/`extractGo`, `compiler/tools/doctest.mdk`), so an
 -- unseparated prose paragraph underneath is SWALLOWED INTO the expected text
 -- and the example fails with `expected: True <six lines of prose>` /
--- `actual: True`. That is exactly how a count-prefix example here reddened
--- the in-language suite on PR #1270: A-2.4 appended it and #1268 prepended the F5 header
--- below it, each green alone, and git merged the two seams unseparated —
--- a conflict-free merge that no gate on either branch could have seen. Derive
+-- `actual: True`. Two changes, each green alone, can produce it: one appends a
+-- count-prefix example and the other prepends a header below it, and git merges
+-- the two seams unseparated — a conflict-free merge that no gate on either
+-- branch could have seen. Derive
 -- the whole file's exposure rather than eyeballing this one site: every
 -- example's expected block, and any with more than one line, falls out of
 -- replaying those two functions over the comment stream.

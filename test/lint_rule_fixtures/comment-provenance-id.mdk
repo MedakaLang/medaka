@@ -1,6 +1,17 @@
--- Fixture for rule-comment-provenance-id: hits are a full-line comment and a line of a block comment.
--- expect-at-line 5 rule-comment-provenance-id
--- expect-at-line 10 rule-comment-provenance-id
+-- Fixture for rule-comment-provenance-id: hits are full-line comments in each separator form and a line of a block comment.
+-- expect-at-line 16 rule-comment-provenance-id
+-- expect-at-line 21 rule-comment-provenance-id
+-- expect-at-line 23 rule-comment-provenance-id
+-- expect-at-line 24 rule-comment-provenance-id
+-- expect-at-line 25 rule-comment-provenance-id
+-- expect-at-line 26 rule-comment-provenance-id
+-- expect-at-line 27 rule-comment-provenance-id
+-- expect-at-line 28 rule-comment-provenance-id
+
+-- Non-hits first: a severity label, a ruling citation, a live pointer.
+-- the bug is #1234 S0 and worse.
+-- severity #1292, S0 as reported.
+-- a ruling, #4502 R34, is a live document.
 
 -- #2400 F3: the placeholder stays in the position slot.
 a : Int
@@ -9,10 +20,18 @@ a = 1
 {- a block
    see #1111 A-2.3 for the mint. -}
 
+-- built in (#818, I3) here.
+-- shared with #1115/E-1 there.
+-- tracked in (#2234, S-1) too.
+-- from #133/G1 originally.
+-- under (epic #2070, R2) also.
+-- under #1111/A-3.2a as well.
+
 -- Non-hits follow: a live pointer, a bare issue, a string, a trailing comment.
 -- waits until #1115 lands.
 -- tracked by #4921 only.
 s : String
 s = "#2400 F3"
 u : Int
-u = 3 -- #2400 F3 trailing
+u = 3  -- #2400 F3 trailing
+-- a bare stage id such as A-3.2a with no issue number is not matched.

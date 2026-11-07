@@ -1073,7 +1073,7 @@ buildStandaloneShadowsGraph sm allDecls userDecls =
 -- from the RAW graph-wide map.  That is
 -- fine for `rpNames`/`argNames` — they are BARE method names, and core's references to its
 -- own standalones are all mangled `core__<n>` by the time this runs, so neither set can
--- match one (the P0-21 argument `elaborateModules` states where it builds its name sets).  It is NOT
+-- match one (the argument `elaborateModules` states where it builds its name sets).  It is NOT
 -- fine for the shadow map, which is keyed by exactly those mangled symbols.
 --
 -- MEASURED (#2153): `computeMangledShadowMap` walks `("core", coreDecls)` against the

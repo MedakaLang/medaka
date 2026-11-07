@@ -1,11 +1,10 @@
 # META
-source_lines=821
+source_lines=819
 stages=DESUGAR,MARK
 # SOURCE
 -- The SHARED ROUTE-WORD MINT (ARCH B-2, #1113) — the only mint of an impl route
 -- word in the tree, imported by `types/typecheck.mdk`, `eval/eval.mdk` and
--- `ir/core_ir_lower.mdk`; the two mirrors it replaced (`eval.implKeyOf`'s private
--- printer family, `typecheck.implKeyTc`'s hand-spelled body) are deleted.
+-- `ir/core_ir_lower.mdk`.
 --
 -- The design doc's two-component `RKey` carrier (identity + word) was refused:
 -- `Route` crosses into `ir/`, `backend/` and `eval/`, where the only namespaces
@@ -590,8 +589,7 @@ typeTagName tag = match stringLastIndexOf "." tag
   None => tag
 
 -- ── the ONE prec-2 `Ty` printer ──────────────────────────────────────────
--- Mirrors `types/typecheck.mdk`'s `ppTy` family byte-for-byte (which in turn
--- mirrors the retired OCaml precedence printer): `rkTy` is prec 0, `rkTyFunArg`
+-- Mirrors `types/typecheck.mdk`'s `ppTy` family byte-for-byte: `rkTy` is prec 0, `rkTyFunArg`
 -- prec 1 (wraps arrows), `rkTyAtom` prec 2 (wraps arrows AND applications).
 --
 -- A type constructor renders through `typeTagOf`, so two modules' same-spelled
