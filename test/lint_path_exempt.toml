@@ -36,13 +36,13 @@ pinned-by = "pds/test/constant_time_reductions.sh"
 
 [[entry]]
 file = "stdlib/bytes.mdk"
-rules = ["rule-threaded-invariant"]
+rules = ["rule-threaded-invariant", "rule-doctest-equals-true"]
 reason = "fromU8ArrayFill is in the emitted closure pinned by pds/test/constant_time_signing.sh"
 pinned-by = "pds/test/constant_time_signing.sh"
 
 [[entry]]
 file = "stdlib/crypto/hmac.mdk"
-rules = ["rule-threaded-invariant"]
+rules = ["rule-threaded-invariant", "rule-doctest-equals-true"]
 reason = "constant-time audited source, byte-pinned by pds/test/constant_time_*.sh"
 pinned-by = "pds/test/constant_time_signing.sh"
 
