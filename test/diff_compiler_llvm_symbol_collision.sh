@@ -196,8 +196,6 @@ mmst=$?
 
 if [ "$mmst" -ne 0 ]; then
   fail "the #1950 \$memo_ program failed to build (exit $mmst)"
-  printf '      core_ir_lower.memoBindName minted both instances one CAF; nothing\n'
-  printf '      guards that family, so this surfaces as a raw clang redefinition.\n'
   sed 's/^/        /' "$MEMOLOG"
 else
   ok "the #1950 \$memo_ program builds (exit 0)"
@@ -206,28 +204,28 @@ else
   MEMOOUT="$WORK/impl_key_memo.out"
   "$MEMOBIN" > "$MEMOOUT" 2>&1
   mmrst=$?
-  # Hand-derived: `banner` is a per-instance CAF, so each impl's effect fires
-  # ONCE however many times it is forced (twice at Q A_B C, once at Q A B_C).
-  printf 'eff-one\neff-two\n1|2|1\n' > "$WORK/impl_key_memo.expected"
+  # Hand-derived: a nullary impl method is evaluated at each occurrence as a
+  # function of its dictionary, so each occurrence fires its impl's effect:
+  # Q A_B C, then Q A B_C, then Q A_B C again.
+  printf 'eff-one\neff-two\neff-one\n1|2|1\n' > "$WORK/impl_key_memo.expected"
   if [ "$mmrst" -ne 0 ]; then
     fail "the #1950 \$memo_ binary exited $mmrst"
     sed 's/^/        /' "$MEMOOUT"
   elif ! diff -u "$WORK/impl_key_memo.expected" "$MEMOOUT" > "$WORK/impl_key_memo.diff" 2>&1; then
-    fail "the #1950 \$memo_ binary stdout differs from the hand-derived eff-one/eff-two/1|2|1"
-    printf '      a DUPLICATED effect line means the per-instance CAF degraded into\n'
-    printf '      per-call re-evaluation — the other way this fix could go wrong.\n'
+    fail "the #1950 \$memo_ binary stdout differs from the hand-derived eff-one/eff-two/eff-one/1|2|1"
+    printf '      a missing effect line means an occurrence reused another one'"'"'s value.\n'
     sed 's/^/        /' "$WORK/impl_key_memo.diff"
   else
-    ok "the #1950 \$memo_ binary runs, prints eff-one/eff-two/1|2|1 (memo sharing intact)"
+    ok "the #1950 \$memo_ binary runs, prints eff-one/eff-two/eff-one/1|2|1 (one evaluation per occurrence)"
   fi
 
   checked=$((checked + 1))
   nmemo=$(grep -o 'mdk[.]global[.]246d656d6f5f[0-9a-f]*5f62616e6e6572' "$MEMOBIN.ll" 2>/dev/null | sort -u | wc -l | tr -d ' ')
-  if [ "$nmemo" != "2" ]; then
-    fail "expected 2 distinct \$memo_*_banner globals in the emitted IR, found $nmemo"
+  if [ "$nmemo" != "0" ]; then
+    fail "expected no \$memo_*_banner global in the emitted IR, found $nmemo"
     grep -o 'mdk[.]global[.]246d656d6f5f[0-9a-f]*5f62616e6e6572' "$MEMOBIN.ll" 2>/dev/null | sort -u | sed 's/^/        /'
   else
-    ok "the two instances get 2 distinct \$memo_*_banner CAF globals"
+    ok "no \$memo_*_banner CAF global is emitted (each occurrence calls its impl)"
   fi
 fi
 

@@ -128,7 +128,6 @@ runtimeDecls = [
   -- pointer, as @mdk_panic takes) for a container with no index to interpolate.
   noReturn "mdk_oob_msg" ["i64"],
   noReturn "mdk_slice_oob" ["i64", "i64"],
-  noReturn "mdk_cyclic_value" ["ptr"],
   noReturn "mdk_div_zero" [],
   noReturn "mdk_mod_zero" [],
   -- the E-INT-OVERFLOW abort: an operator code and the two untagged operands.

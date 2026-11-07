@@ -7,7 +7,6 @@ declare void @mdk_oob() noreturn
 declare void @mdk_oob_at(i64) noreturn
 declare void @mdk_oob_msg(i64) noreturn
 declare void @mdk_slice_oob(i64, i64) noreturn
-declare void @mdk_cyclic_value(ptr) noreturn
 declare void @mdk_div_zero() noreturn
 declare void @mdk_mod_zero() noreturn
 declare void @mdk_int_overflow(i64, i64, i64) noreturn

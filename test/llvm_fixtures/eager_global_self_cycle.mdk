@@ -1,7 +1,7 @@
 -- Since top-level initialisation rule I3, `medaka check`, `run` and `build` refuse this
 -- program with T-CYCLIC-VALUE before any engine runs (test/rejection_parity_fixtures.txt
--- pins that on native and wasm). The prelude-free llvm probe runs no typechecker, so it
--- still emits the runtime E-CYCLIC-VALUE below and keeps the empty golden.
+-- pins that on native and wasm). The prelude-free llvm probe runs no typechecker; it
+-- refuses the program at emit (R-UNTYPED), which `.emit_refused` pins.
 --
 -- #561 (PR-A native #659 + PR-B wasm #661, both SHIPPED — #561 CLOSED) — the
 -- GENUINE-VALUE-CYCLE that only LAZINESS can answer, fixed on BOTH backends and

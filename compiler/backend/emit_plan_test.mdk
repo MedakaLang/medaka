@@ -168,9 +168,11 @@ test "the plan carries one source-prioritized value order and its eager filter" 
     ),
     ("mixed eager", expectEqual ["a", "b"] mixedPlan.globalInit.eagerOrder),
     (
-      "Core validation",
+      "an untyped program's value cycle is refused in source order",
       expectEqual
-        []
+        [
+          "global init: `c` reads its own value while it is initialised; make `c` a function",
+        ]
         (validateGlobalInit
           (program mixed)
           mixedPlan.lazyGlobals

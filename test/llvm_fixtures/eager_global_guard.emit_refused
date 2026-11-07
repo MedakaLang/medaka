@@ -1,0 +1,1 @@
+global init: `cell` reads `lim`, which is defined after it; move `lim` above `cell`

@@ -5,7 +5,6 @@ import ir.core_ir.{
   CImplEntry(..),
   DeclFacts,
   isModuleMain,
-  isNullaryMemo,
   originModule,
 }
 import backend.emit_support.{
@@ -393,41 +392,25 @@ validateGlobalInit prog lazy candidate =
       else
         validateModuleOrder prog candidate.moduleOrder
 
--- The module order's own arms, each refusing with its first defect.  Only a
--- carried order is held to membership and dependency: an untyped program still
--- initialises through the lazy partition, so its arms wait in
--- `validateUntypedInit` until that partition goes.
+-- The module order's own arms, each refusing with its first defect.  A program
+-- that carries no order is also held to source order (`untypedDefects`), checked
+-- before the dependency arm so that its refusal is the one a reader sees.
 validateModuleOrder : CProgram -> List ModuleInit -> List String
 validateModuleOrder prog order =
-  let (CProgram _ _ _ _ _ facts) = prog
-  match facts.factInitOrder
-    Some _ => firstDefect (typedArms prog order)
-    None => contiguityDefects facts order
-
-typedArms : CProgram -> List ModuleInit -> List (Unit -> List String)
-typedArms prog order =
   let (CProgram binds _ _ impls _ facts) = prog
   let values = map nameOf (filterList isValue binds)
   let placed = flatMap (m => m.values) order
   let ranks = rankNames placed 0 omEmpty
-  [
-    () => placementDefects facts values placed,
-    () => contiguityDefects facts order,
-    () => dependencyDefects binds impls placed ranks,
-  ]
-
--- The module-order arms for a program that carries no order: the typed arms,
--- then no value eagerly reaching itself or a value source order initialises
--- after it.  No emit path calls it yet.
-export
-validateUntypedInit : CProgram -> GlobalInitPlan -> List String
-validateUntypedInit prog candidate =
-  let (CProgram binds _ _ _ _ _) = prog
-  let placed = flatMap (m => m.values) candidate.moduleOrder
-  let ranks = rankNames placed 0 omEmpty
+  let untyped = match facts.factInitOrder
+    Some _ => []
+    None => [() => untypedDefects binds placed ranks]
   firstDefect
-    (typedArms prog candidate.moduleOrder
-      ++ [() => untypedDefects binds placed ranks])
+    ([
+        () => placementDefects facts values placed,
+        () => contiguityDefects facts order,
+      ]
+      ++ untyped
+      ++ [() => dependencyDefects binds impls placed ranks])
 
 firstDefect : List (Unit -> List String) -> List String
 firstDefect [] = []
@@ -436,11 +419,10 @@ firstDefect (arm :: rest) = match arm ()
   defect :: _ => [defect]
 
 -- The values with no place in the module order, which the dependency arm
--- therefore treats as functions.  A `main` in any module is never initialised
--- (spec rule I4).  A nullary-memo CAF is forced where it is read, until the
--- hoist that makes it goes.
+-- therefore treats as functions: a `main` in any module is never initialised
+-- (spec rule I4).
 unplaced : DeclFacts -> String -> Bool
-unplaced facts n = isModuleMain facts n || isNullaryMemo facts n
+unplaced facts n = isModuleMain facts n
 
 -- Membership: every Core value exactly once, except the unplaced ones, and
 -- nothing else.
@@ -591,7 +573,8 @@ later : (Int, String) -> (Int, String) -> (Int, String)
 later (r1, n1) (r2, n2) = if r2 > r1 then (r2, n2) else (r1, n1)
 
 -- Untyped programs carry no rule I3, so eager reach must stay acyclic and
--- follow source order.
+-- follow source order.  A refusal names the value, the value it reads too early
+-- and the edit that fixes it.
 untypedDefects : List CBind -> List String -> OrdMap Int -> List String
 untypedDefects binds placed ranks =
   let reach = eagerReachMap binds
@@ -599,8 +582,15 @@ untypedDefects binds placed ranks =
     (v =>
       let rank = lookup 0 v ranks
       match filterList (w => lookup (-1) w ranks >= rank) (lookup [] v reach)
-        w :: _ =>
-          Some
-            "global init: `\{v}` eagerly reaches `\{w}`, which source order does not initialise before it"
+        w :: _ => Some (untypedRefusal v w (lookup [] w reach))
         [] => None)
     placed
+
+untypedRefusal : String -> String -> List String -> String
+untypedRefusal v w reachOfW
+  | v == w =
+    "global init: `\{v}` reads its own value while it is initialised; make `\{v}` a function"
+  | any (== v) reachOfW =
+    "global init: `\{v}` and `\{w}` read each other while they are initialised; make one of them a function"
+  | otherwise =
+    "global init: `\{v}` reads `\{w}`, which is defined after it; move `\{w}` above `\{v}`"

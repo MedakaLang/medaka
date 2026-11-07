@@ -341,6 +341,7 @@ import backend.trmc_analysis.{
 }
 import types.private_mangle.{hashName}
 import backend.impl_groups.{ImplClauseGroup(..)}
+import backend.global_plan.{ModuleInit(..)}
 import backend.emit_plan.{
   EmitPlan(..),
   MethodSlot(..),
@@ -762,17 +763,12 @@ data LTy =
 -- TYPE owns that constructor — this map turns the loaded ctor tag into its type.
 -- The TENTH ref (top-level value/`Ref` globals) is the GLOBALS
 -- REGISTRY: `name -> (initialised?, LTy)`.  Each top-level non-`main` non-function
--- binding is emitted as a module global `@mdk_g_<name>` and computed once in an
--- `@main` init prologue (source order).  The registry lets `emitVar` recognise such
--- a name and lower it to a `load i64, ptr @mdk_g_<name>` referenceable from ANY
--- `define` (the gap #7 fix: a value binding referenced from a sibling function is
--- no longer an unbound local).  The `initialised?` flag is set as the prologue
--- computes each rhs in source order, so a reference to a NOT-yet-computed global
--- inside the prologue (a forward / mutual init dependency) is caught precisely
--- instead of loading an uninitialised 0; after the prologue every entry is `True`,
--- so any function body may reference any global.  MULTI-MODULE init (each module's
--- globals initialised in cross-module dependency order) is a D4 concern — NOT built
--- here; this is the single-program (`@main` + prologue) milestone.
+-- binding is emitted as a module global `@mdk_g_<name>` and computed once by its
+-- module's initialiser (`emitModuleInits`).  The registry lets `emitVar` recognise
+-- such a name and lower it to a `load i64, ptr @mdk_g_<name>` referenceable from
+-- ANY `define`.  The `initialised?` flag is set as an initialiser computes each
+-- rhs; the initialisers are emitted first, so a function body sees every entry
+-- `True`.
 -- All declaration-derived semantic facts required by LLVM emission.  Callers
 -- construct this immutable value for each program; LLVM never reads installed
 -- semantic state from a previous emission.
@@ -905,7 +901,6 @@ data Emit = Emit {
   curImplTag : Ref String,
   curSelfFnParams : Ref (List String),
   knownFnMap : Ref (Option (OrdMap Unit)),
-  lazyGlobalMap : Ref (Option (OrdMap (Option CExpr))),
   constructorFacts : ConstructorFacts,
   sigMap : Ref (Option (OrdMap FnSig)),
   implsByMethod : Ref (Option (OrdMap (List CImplEntry))),
@@ -1259,45 +1254,6 @@ fnNames e = !e.fnNames
 
 installKnownFnMap : Emit -> List String -> Unit
 installKnownFnMap e fns = e.knownFnMap := Some (omFromNames fns omEmpty)
-
--- ── #561 PR-A: lazy value-global set (installed once per program) ────────────
--- The value globals emit_support.lazyGlobalNames classifies as LAZY (an initializer
--- not safe to speculate, an eager dispatch, or a value cycle): their reads lower to
--- `call @mdk_force_<x>()` instead of a plain `load @mdk_g_<x>`, and each gets a
--- `@mdk_force_<x>` define + an `@mdk_gs_<x>` state flag (0 UNFORCED / 1 FORCING /
--- 2 FORCED).  Everything else stays on the byte-identical eager prologue.  Installed
--- (even empty) at EVERY emitProgram entry so a prior program's set can never leak
--- across a same-process re-emit — the same discipline as installKnownFnMap.
--- Each name maps to its initializer when this program half defines it, so that a
--- read can state the forced word's type (`lazyGlobalTy`).
-installLazyGlobalMap : Emit -> List String -> List CBind -> Unit
-installLazyGlobalMap e names binds =
-  let bodies = omFromPairs (filterMap valueBindBody binds) omEmpty
-  e.lazyGlobalMap :=
-    Some (omFromPairs (map (n => (n, omLookup n bodies)) names) omEmpty)
-
-valueBindBody : CBind -> Option (String, CExpr)
-valueBindBody (CBind name [CClause [] body] _ _) = Some (name, body)
-valueBindBody _ = None
-
-export
-isLazyGlobal : Emit -> String -> Bool
--- Intentional cross-file duplicate of isLazyGlobalW in wasm_emit.mdk (#561 PR-B); not consolidating (tiny query over a backend-local Ref / divergent-by-design backend pair).
--- lint-disable-next-line rule-duplicate-body
-isLazyGlobal e x = match !e.lazyGlobalMap
-  Some m => omHasKey x m
-  None => panic "llvm: lazyGlobalMap read before install (internal error)"
-
--- The static type of a lazy global's forced word.  The eager prologue records the
--- type its rhs emitted to (`markGlobalInit`); a lazy rhs is emitted later, in its
--- force define, so a read takes the type `typeOf` reads off the same rhs.  A global
--- this half only declares has no rhs here and reads its typecheck stamp.
-lazyGlobalTy : Emit -> String -> LTy
-lazyGlobalTy e x = match !e.lazyGlobalMap
-  Some m => match omLookup x m
-    Some (Some body) => typeOf e omEmpty body
-    _ => globalStampTy e x
-  None => panic "llvm: lazyGlobalMap read before install (internal error)"
 
 -- the signature index, read by `sigLookup`; `reverseL` makes the FIRST entry win
 -- on a duplicate name.
@@ -1655,8 +1611,8 @@ ctorTypeOf e name = declaredCtorOwner e.constructorFacts name
 -- ── globals registry ────────────────────────────────────────────
 -- the top-level value/`Ref` globals registry ref: `name -> (initialised?, LTy)`.
 -- `emitVar` consults it (via lookupVarG) to lower a value-binding reference to a
--- `load i64, ptr @mdk_g_<name>`; the `@main` init prologue computes each rhs in
--- source order and flips its flag, so a forward/mutual init dependency is caught.
+-- `load i64, ptr @mdk_g_<name>`; a module's initialiser computes each rhs and
+-- flips its flag.
 globalsRegRef : Emit -> Ref (List (String, (Bool, LTy)))
 globalsRegRef e = e.globalsReg
 
@@ -1892,9 +1848,7 @@ isLocal env x = isSome (omLookup x env)
 -- a Mut-aware variable lookup used at the emit site (emitVar): a local (let/param)
 -- operand shadows everything, so the env is checked FIRST; otherwise the name may
 -- be a top-level value/`Ref` global → emit a `load i64, ptr @mdk_g_<x>`
--- (referenceable from any `define`).  A global that the source-order init prologue
--- has NOT yet computed (a forward/mutual init dependency) records a precise gap
--- rather than loading an uninitialised 0.  When gap-recording is on, a genuinely
+-- (referenceable from any `define`).  When gap-recording is on, a genuinely
 -- unbound variable records a gap and returns a placeholder instead of aborting (the
 -- dict/internal callers keep the pure `lookupVar` panic).
 lookupVarG : Emit -> OrdMap (String, LTy) -> String -> (String, LTy)
@@ -1904,66 +1858,31 @@ lookupVarG e env x = match omLookup x env
   Some (reg, LTU32U) => (tagU32 e reg, LTInt)
   Some (reg, LTI32U) => (tagI32 e reg, LTInt)
   Some vt => vt
-  -- #561 PR-A: a LAZY value global (`emit_support.lazyGlobalNames`: it reaches an
-  -- initializer not safe to speculate, a cycle or an eager dispatch) is forced on
-  -- first use: `call @mdk_force_<x>()` memoises into @mdk_g_<x> and black-holes a
-  -- re-entrant force into E-CYCLIC-VALUE.  A LOCAL of the same name still shadows.
-  --
-  -- The read carries the global's static type (`lazyGlobalTy`), as an eager read
-  -- carries its registry entry's: an unstamped program (`llvm_emit_main`) has no
-  -- other source for it, and a value `main` that reads a lazy global prints and
-  -- detects Unit from this LTy (eager_global_guard, lazy_global_string_read).
-  None =>
-    if isLazyGlobal e x then
+  None => match lookupAssoc x (globalsRegRef e).value
+    Some (True, ty) =>
       let r = freshReg e
-      let forcer = LN.llvmName (LN.LGlobalForcer x)
-      let call = wordCall e forcer []
-      emit e "  \{r} = \{call}"
-      (r, lazyGlobalTy e x)
-    else match lookupAssoc x (globalsRegRef e).value
-      Some (True, ty) =>
-        let r = freshReg e
-        let g = symRef e (LN.llvmName (LN.LUserGlobal x))
-        emit e "  \{r} = load i64, ptr @\{g}"
-        (r, ty)
-      Some (False, _) =>
-        let r = freshReg e
-        let g = symRef e (LN.llvmName (LN.LUserGlobal x))
-        emit e "  \{r} = load i64, ptr @\{g}"
-        (r, LTInt)
-      None =>
-        if isUnprovidedOn LlvmBackend (runtimeName e x) then
-          unprovidedExtern e (runtimeName e x)
-        else
-          gapE
-            e
-            ("unbound variable '" ++ x ++ "' (not a local, ctor, or known fn)")
--- A not-yet-initialised global is still loaded from its `@mdk_g_<name>` cell:
--- the `load` resolves at the instruction's RUNTIME, not emit time.  Two cases
--- reach here, both correct as a deferred load.  (1) A reference INSIDE A LAMBDA
--- body emitted during an enclosing global's init (`stmtsCons`'s continuation
--- closes over `stmtsLoop`, defined later): the closure runs only at parse time,
--- long after every global is initialised, so the load sees the real value — a
--- gap-`0` here would bake a permanent null into the closure and crash.  (2) An
--- eager same-init forward ref: the shared global-init plan orders eager
--- dependencies, so a surviving forward ref is either a genuine value cycle
--- or an edge the validator missed, and the cell still holds 0.
--- ⚠️ This comment used to claim such refs are cycles that "none arise in
--- practice" and that reading 0 "is exactly the interpreter's recursive-value
--- semantics".  BOTH HALVES ARE FALSE (#553; corrected 2026-07-17).  `x = x + 1`
--- is a two-line counterexample: the interpreter BLACK-HOLES and raises
--- E-CYCLIC-VALUE (exit 1), while native silently prints 1 at exit 0 — so the
--- zero is a DEVIATION from eval, not a shared semantics.  Since #553 Stage B the
--- sort DOES follow calls (`eagerReachMap`, emit_support.mdk, over `CVar`+`CDict`
--- callees), so a surviving forward ref here is now either a genuine value cycle
--- (`x = x + 1`) or a global reached through interface-method DISPATCH (a `CMethod`
--- head Stage B does not resolve to impl bodies) — the two residual deviations, both
--- landing here as a silent 0 for an unboxed Int / SIGSEGV for a boxed value.  See
--- compiler/EMITTER-GAPS.md "NATIVE-EAGER-INIT" for the law and the divergence table;
--- #561 removes the approximation by making these bindings actually lazy.  Either way
--- the cell exists (declared `@mdk_g_<name> = global i64 0` up front), so emit
--- the load.  LTy is unknown until init computes it; default LTInt (the loaded
--- word is a uniform i64 — a downstream container op re-derives its shape).
+      let g = symRef e (LN.llvmName (LN.LUserGlobal x))
+      emit e "  \{r} = load i64, ptr @\{g}"
+      (r, ty)
+    Some (False, _) =>
+      let r = freshReg e
+      let g = symRef e (LN.llvmName (LN.LUserGlobal x))
+      emit e "  \{r} = load i64, ptr @\{g}"
+      (r, LTInt)
+    None =>
+      if isUnprovidedOn LlvmBackend (runtimeName e x) then
+        unprovidedExtern e (runtimeName e x)
+      else
+        gapE
+          e
+          ("unbound variable '" ++ x ++ "' (not a local, ctor, or known fn)")
+-- A global its module's initialiser has not yet stored is still loaded from its
+-- cell, because the `load` runs when the instruction does.  Only a lambda body
+-- emitted inside an initialiser reaches here (a parser combinator's continuation
+-- that names a later value): the closure runs after startup, so the load sees the
+-- stored value.  A direct read of a later value is refused before emission by the
+-- module-order validator (`global_plan.validateGlobalInit`).  The word's type is
+-- unknown until the initialiser runs, so the read is typed `LTInt`.
 
 -- The fallthrough for a runtime extern llvm does not lower.  The extern check
 -- (`unprovidedExterns`) has already refused it in strict mode and
@@ -7349,8 +7268,8 @@ emitMethod e env name _ _ (RLocal sym dicts) _implRoutes _methRoutes argOps mode
   let target = if sym == "" then name else sym
   -- #1430 (S2, row 39): a RETURN-POSITION method (`zed : a`) shadowed by a module-local
   -- standalone routes RLocal to a NULLARY top-level binding, and a nullary binding is a
-  -- value GLOBAL, never an `@mdk_<sym>` define — it is read through `@mdk_force_<sym>()`
-  -- (LAZY) or `@mdk_g_<sym>` (eager).  The direct call below emits `call i64
+  -- value GLOBAL, never an `@mdk_<sym>` define — it is read through its global
+  -- `@mdk_g_<sym>`.  The direct call below emits `call i64
   -- @mdk_<sym>()` unconditionally, which clang rejected with `use of undefined value
   -- '@mdk_main__zed'` — `medaka build` exit 1 on a program `check` and `run` both accept.
   -- `lookupVarG` is the SAME accessor `emitVar` uses for any other reference to that
@@ -8010,8 +7929,8 @@ soleImplDirectSite e name iface siteArity =
 --             (defineHead).
 --
 --   1 PRELUDE (`medaka build --emit-prelude-obj <path>`).  Emit core.mdk ALONE, as
---             a library: no `@mdk_program_main`, `@mdk_g_*` globals declared
---             `external` (the program half defines and initialises them), and the
+--             a library: no `@mdk_program_main`, the prelude's `@mdk_g_*` globals
+--             defined and initialised by `mdk.init.core`, and the
 --             per-program slot wrappers DECLARED, not defined.  (An
 --             inherited default's `@mdk_default_*` body belongs to the instance
 --             that inherits it, so a prelude instance's is ordinary prelude code
@@ -8020,7 +7939,8 @@ soleImplDirectSite e name iface siteArity =
 --   2 PROGRAM (a build with MEDAKA_PRELUDE_OBJ set).  Emit the whole program, but
 --             replace every PRELUDE define's BODY with a `declare` (emitAsDeclares).
 --             The prelude's bodies are still WALKED — that is what registers the
---             wrappers `prelude.o` declares — their text is just dropped.
+--             wrappers `prelude.o` declares — their text is just dropped.  The same
+--             holds for `mdk.init.core`, which `@mdk_program_main` calls first.
 --
 -- ⚠️ DCE MUST BE OFF in modes 1 and 2 (the emit driver does this).  Source DCE is
 -- per-program, so an on-DCE prelude.o would ship only what the STUB reached; and an
@@ -8491,10 +8411,6 @@ wordNames pre n i
 -- The wrapper's body: call group [g]'s define with the method-level dictionaries,
 -- the instance's `requires` (stored after the supers and slots) or, for an
 -- inherited default, the dictionary itself, then its [values] value parameters.
---
--- #747: a nullary method with no method-level dictionaries whose impl is a
--- per-instance CAF forces the CAF's `$memo_<symTag>_<name>` lazy global, so its
--- effect runs once per instance, as eval's memoThunk does.
 emitSlotBody : Emit ->
   String ->
   MethodSlot ->
@@ -8503,37 +8419,21 @@ emitSlotBody : Emit ->
   Int ->
   (String, LTy)
 emitSlotBody e iface slot callee g values =
-  let memo = memoGlobalName (groupSymTag g) slot.method
-  if slot.contextDicts == 0
-    && values == 0
-    && groupMemoisable g
-    && isLazyGlobal e memo then
-    let rv = freshReg e
-    let call = wordCall e (LN.llvmName (LN.LGlobalForcer memo)) []
-    emit e "  \{rv} = \{call}"
-    (rv, LTInt)
-  else
-    let base =
-      superCountOf e iface + listLen (interfaceSlots e.methodTables iface)
-    let cellDicts =
-      if callee.inherited then
-        ["%dict"]
-      else
-        loadReqDicts e "%dict" (base + slotReqCount slot g) base
-    emitArityCall
-      e
-      (groupFnName g)
-      (wordNames "%mw" slot.contextDicts 0
-        ++ cellDicts
-        ++ wordNames "%arg" values 0)
-      (groupArity g)
-      LTInt
-
--- the shape core_ir_lower.memoKeys gives a per-instance CAF: no dispatch positions
--- and no parameters
-groupMemoisable : ImplGroup -> Bool
-groupMemoisable g =
-  isEmptyL (groupPositionsOf g) && isEmptyL (firstClausePats (groupClauses g))
+  let base =
+    superCountOf e iface + listLen (interfaceSlots e.methodTables iface)
+  let cellDicts =
+    if callee.inherited then
+      ["%dict"]
+    else
+      loadReqDicts e "%dict" (base + slotReqCount slot g) base
+  emitArityCall
+    e
+    (groupFnName g)
+    (wordNames "%mw" slot.contextDicts 0
+      ++ cellDicts
+      ++ wordNames "%arg" values 0)
+    (groupArity g)
+    LTInt
 
 -- the count of leading element-dict params a matched impl's lifted fn expects:
 -- `leadingDictParams` applied to THIS entry's own clause — a DIRECT count of the
@@ -8605,14 +8505,6 @@ loadReqDicts : Emit -> String -> Int -> Int -> List String
 loadReqDicts e dictPtr n i
   | i >= n = []
   | otherwise = loadField e dictPtr i :: loadReqDicts e dictPtr n (i + 1)
-
--- #747: the synthesized per-instance CAF bind name for (symTag, method) — must match
--- core_ir_lower.memoBindName EXACTLY.  It does NOT re-encode: [symTag] is already
--- the selected symbol word: either a bare standalone-prelude tag or the encoded
--- whole-program collision key.  Both are already legal LLVM identifier fragments.
--- Adding an encode step here would break that agreement, not strengthen it.
-memoGlobalName : String -> String -> String
-memoGlobalName symTag method = "$memo_\{symTag}_\{method}"
 
 -- ── arg-position (arg-tag) dispatch at a call site ─────────────────
 -- A method occurrence with no route (RNone), or a bare CVar naming an impl method,
@@ -8833,9 +8725,6 @@ filterGroupsByMethod method (g :: rest)
 
 groupTag : ImplGroup -> String
 groupTag (ImplGroup _ tag _ _ _ _ _ _) = tag
-
-groupSymTag : ImplGroup -> String
-groupSymTag (ImplGroup _ _ _ symTag _ _ _ _) = symTag
 
 -- the symbol of the group's lifted define (see `implEntryFnName`)
 groupFnName : ImplGroup -> String
@@ -13638,9 +13527,8 @@ valBinds (b :: rest) = if isFnBind b then valBinds rest else b :: valBinds rest
 -- replace both, so they are gone.
 
 -- the initial globals registry: every value binding's name registered
--- UNinitialised (`False`) with a placeholder LTy.  The `@main` init prologue flips
--- each to `(True, <its rhs LTy>)` in source order as it computes the rhs, so a
--- reference to a not-yet-computed global is caught as a forward/mutual dependency.
+-- UNinitialised (`False`) with a placeholder LTy.  Its module's initialiser flips
+-- each to `(True, <its rhs LTy>)` as it emits the rhs (`emitTopGlobals`).
 initGlobalsReg : List CBind -> List (String, (Bool, LTy))
 initGlobalsReg [] = []
 initGlobalsReg (b :: rest) = (bindName b, (False, LTInt)) :: initGlobalsReg rest
@@ -13656,18 +13544,16 @@ initGlobalsRegReady (b :: rest) =
 
 -- emit a zero-initialised module global `@mdk_g_<name> = global i64 0` for each
 -- value binding (into the side buffer, like string-literal globals — LLVM module
--- item order is irrelevant).  The `@main` prologue stores each binding's computed
--- rhs word here; references anywhere load it back.
+-- item order is irrelevant).  Its module's initialiser stores the binding's
+-- computed word here; references anywhere load it back.
 emitGlobalDecls : Emit -> List CBind -> Unit
 emitGlobalDecls _ [] = ()
 emitGlobalDecls e ((CBind name _ site _) :: rest) =
   setScopeOfBind e name
   setSymOrigin e name site
-  let external = e.input.emitHalf == emitHalfPrelude
-  -- PRELUDE half (issue #118): a top-level value's storage is DEFINED (and, in
-  -- source order, INITIALISED) by `@mdk_program_main`, which lives in the program
-  -- half — so prelude.o only declares it.  Defining it in both halves would be a
-  -- duplicate symbol.
+  -- A prelude value's storage is defined, and initialised, by `mdk.init.core` in
+  -- prelude.o, so the program half only declares it (issue #118).
+  let external = hiddenBind e name
   registerGlobal e external (LN.llvmName (LN.LUserGlobal name)) "i64"
   let line =
     if external then
@@ -13675,26 +13561,6 @@ emitGlobalDecls e ((CBind name _ site _) :: rest) =
     else
       "@" ++ LN.llvmName (LN.LUserGlobal name) ++ " = global i64 0"
   emitGlobal e line
-  -- #561 PR-A: a LAZY global also carries a per-global state flag @mdk_gs_<name>
-  -- (0 UNFORCED / 1 FORCING / 2 FORCED).  The value cell stays a uniform i64.  In
-  -- the PRELUDE half the flag is external (defined by the program half's force fn,
-  -- alongside @mdk_g_*) and the force fn is declared so a prelude body can call it.
-  let _ =
-    if isLazyGlobal e name then
-      registerGlobal e external (LN.llvmName (LN.LGlobalState name)) "i8"
-      if external then
-        emitGlobal
-          e
-          ("@" ++ LN.llvmName (LN.LGlobalState name) ++ " = external global i8")
-        let forcer = LN.llvmName (LN.LGlobalForcer name)
-        registerL
-          e
-          (declareSymbol (Generated forcer) (wordProto []) !e.symOrigin)
-        emitGlobal e ("declare " ++ prototypeText forcer (wordProto []))
-      else
-        emitGlobal
-          e
-          ("@" ++ LN.llvmName (LN.LGlobalState name) ++ " = global i8 0")
   emitGlobalDecls e rest
 
 -- Register the value global `@<sym>` of LLVM type [ty]: declared when the other
@@ -14538,13 +14404,8 @@ programEmitConfig : GapMode ->
   EmitStateConfig
 programEmitConfig gapMode input plan groups = EmitStateConfig {
   counter0 = if input.emitHalf == emitHalfProgram then programHalfIdBase else 0,
-  globalsReg0 =
-    if input.emitHalf == emitHalfPrelude then
-      initGlobalsRegReady (valBinds groups)
-    else
-      initGlobalsReg (valBinds groups),
+  globalsReg0 = initGlobalsReg (valBinds groups),
   gapMode = gapMode,
-  lazyNames = plan.lazyGlobals,
   trmc = plan.trmc,
   methodResults = plan.methodResults,
   constructorFacts = plan.constructorFacts,
@@ -14575,22 +14436,16 @@ runStrictEmission e input plan groups implEntries =
   -- #2074: the user-declared externs' `declare`s.  No user extern ⇒ no lines.
   emitFfiDeclares e
   emitGlobalDecls e (valBinds groups)
-  -- issue #118: the PRELUDE half is a LIBRARY — it has no entry point, and the
-  -- program half's `@mdk_program_main` is the one that defines and initialises
-  -- every `@mdk_g_*` (the prelude's included).
-  let _ =
-    if input.emitHalf == emitHalfPrelude then
-      ()
-    else
-      emitProgramMain e plan groups
-  -- #561 PR-A: LAZY value globals' @mdk_force_<x> defines live with the init logic
-  -- (@mdk_program_main), i.e. the program/whole half; the prelude half only declares
-  -- them (emitGlobalDecls).  In whole mode with no lazy global this emits nothing.
-  let _ =
-    if input.emitHalf == emitHalfPrelude then
-      ()
-    else
-      emitLazyForces e (valBinds groups)
+  -- The initialisers precede `@mdk_program_main` and the function defines, so
+  -- the registry holds every global's type when a body reads it.  The PRELUDE
+  -- half is a library with no entry point (issue #118).  `main`'s body is
+  -- resolved first, so a program with no `main` reports that (#1334).
+  let mainRhs =
+    if input.emitHalf == emitHalfPrelude then None else Some (mainBody e groups)
+  emitModuleInits e (initialisedModules plan) groups
+  let _ = match mainRhs
+    Some rhs => emitProgramMain e plan groups rhs
+    None => ()
   emitFns e (fnBinds groups)
   emitImpls e implEntries
   preludeIdSpaceGuard e
@@ -14665,7 +14520,6 @@ data EmitStateConfig = EmitStateConfig {
   counter0 : Int,
   globalsReg0 : List (String, (Bool, LTy)),
   gapMode : GapMode,
-  lazyNames : List String,
   trmc : TrmcVerdicts,
   methodResults : OrdMap (OrdMap MethodResultFact),
   constructorFacts : ConstructorFacts,
@@ -14759,7 +14613,6 @@ buildEmitState cfg input groups ctorArs ctorTypes implEntries facts =
     curImplTag = Ref "",
     curSelfFnParams = Ref [],
     knownFnMap = Ref None,
-    lazyGlobalMap = Ref None,
     sigMap = Ref None,
     implsByMethod = Ref None,
     implMethodSet = Ref None,
@@ -14795,10 +14648,6 @@ buildEmitState cfg input groups ctorArs ctorTypes implEntries facts =
   e.dictConstCache := []
   e.closConstCache := []
   installKnownFnMap e (collectFns groups)
-  -- Install the LAZY value globals (emit_support.lazyGlobalNames) once
-  -- per program.  Reads of these lower to `call @mdk_force_<x>()`; every other
-  -- global stays on the eager prologue.
-  installLazyGlobalMap e cfg.lazyNames (valBinds groups)
   installSigMap e (programSigs e (fnBinds groups))
   -- #990: group the flat impl-entry list by interface method ONCE, so every per-site
   -- dispatch scan (implsOf) is O(bucket) not
@@ -14829,10 +14678,6 @@ emitProgramMode gapMode input plan (cp@(CProgram groups ctorArs ctorTypes implEn
   -- issue #118: the two halves are emitted by INDEPENDENT emitter runs, so they
   -- get disjoint gensym ranges or their lifted defines collide — see
   -- programHalfIdBase.  Mode 0 keeps starting at 0, so its IR is unchanged.
-  -- The PRELUDE half emits no `@mdk_program_main`, hence no init prologue to mark
-  -- the globals initialised as it computes them — so they start READY, exactly as
-  -- the non-emitting gaps driver does (initGlobalsRegReady).  Without this every
-  -- prelude body that loads a global would hit the forward-dependency gap.
   let cfg = programEmitConfig gapMode input plan groups
   let e = buildEmitState cfg input groups ctorArs ctorTypes implEntries facts
   noteUnprovidedExterns e found
@@ -14871,12 +14716,10 @@ noteUnprovidedExterns e (f :: rest) =
   noteGapAt e (findingBinding f) (renderExternFinding f)
   noteUnprovidedExterns e rest
 
--- `@mdk_program_main`: the init prologue (every top-level value binding's rhs, in
--- source order) followed by `main`'s own body and the type-directed print.
-emitProgramMain : Emit -> EmitPlan -> List CBind -> Unit
-emitProgramMain e plan groups =
-  -- `@mdk_program_main` itself is a whole-program entity; the per-bind
-  -- initializers inside its prologue re-scope themselves (emitTopGlobals).
+-- `@mdk_program_main`: each module's initialiser, in module order, then `main`'s
+-- own body and the type-directed print.
+emitProgramMain : Emit -> EmitPlan -> List CBind -> CExpr -> Unit
+emitProgramMain e plan groups mainRhs =
   setScope e scopeProgram
   let bindMap = bindNameMap groups
   e.symOrigin := match omLookup "main" bindMap
@@ -14893,29 +14736,17 @@ emitProgramMain e plan groups =
   emit
     e
     (rtLine e "" "void" "mdk_set_args" [("i32", "%argc"), ("ptr", "%argv")])
-  -- #1334: resolve `main`'s body FIRST, before touching any top-level global.
-  -- `mainBody` is a pure scan over `groups` — it neither reads nor writes `e`,
-  -- so hoisting it earlier changes NOTHING about the emitted IR for any program
-  -- that already builds today; it only changes which of two independent panics
-  -- fires first when BOTH conditions are true (no `main` AND a malformed value
-  -- global). A program with no `main` at all (e.g. `stdlib/core.mdk` built as
-  -- its own entry) is missing the more fundamental thing, so it should report
-  -- "no main" rather than tripping over an unrelated global first — see the
-  -- prelude-double-load note on emitTopGlobals below for why such a global can
-  -- appear at all.
-  let mainRhs = mainBody e groups
-  -- Only value globals whose initializer is safe to speculate (it calls nothing, so
-  -- running it before `main` cannot be observed; emit_support.speculationSafe) are
-  -- initialised in this prologue.  An eager global's whole eager reach is eager (the
-  -- taint is downward-closed over reads), so this prologue never calls a force fn.
-  -- LAZY globals are initialised on first use by their @mdk_force_<x> defines below.
-  let eagerBinds =
-    map
-      (name => match omLookup name bindMap
-        Some b => b
-        None => panic ("internal error: global init: membership: " ++ name))
-      plan.globalInit.eagerOrder
-  emitTopGlobals e eagerBinds
+  each
+    (row =>
+      emit
+        e
+        ("  "
+          ++ directCall
+            e
+            (Generated (LN.llvmName (LN.LModuleInit row.module)))
+            "void"
+            []))
+    (initialisedModules plan)
   let (mv, mty) = emitExpr e omEmpty mainRhs
   -- A Unit-returning `main` produces output ONLY through explicit print calls (or
   -- a panic); never auto-print its `()` result.  Detected by `main`'s own stamp
@@ -14929,19 +14760,6 @@ emitProgramMain e plan groups =
   let _ = if mainIsUnit plan e mty2 then () else emitPrint e mv mty2
   emit e "  ret i32 0"
   closeDefine e
--- declare a module global per top-level value/`Ref` binding.
-
--- emit `@main` FIRST: its init prologue computes each value-binding rhs in
--- SOURCE ORDER and marks the registry, so the globals' LTys are resolved before
--- the function `define`s (emitted next) reference them.  LLVM module-item order
--- is irrelevant, so emitting `@main` ahead of the fn/impl defines is sound.
-
--- the function + impl defines (registry now fully initialised, so any body may
--- reference any global via a `load i64, ptr @mdk_g_<name>`).
-
--- the module body (preamble, @main, fn/impl defines) in forward order, then the
--- side buffer (string-literal + value-binding globals, lifted-lambda defines).
--- LLVM module-item order is irrelevant, so appending the side buffer is sound.
 
 emitPreamble : Emit -> Unit
 emitPreamble e =
@@ -14958,35 +14776,68 @@ emitLines e (line :: rest) =
   emit e line
   emitLines e rest
 
--- the `@main` init prologue: compute each top-level value/`Ref`
--- binding's rhs in SOURCE ORDER and `store` the word into its module global
--- `@mdk_g_<name>`, then mark the registry entry initialised with the rhs's LTy.
--- Computing in source order means a binding referencing an EARLIER one loads the
--- already-stored global; a reference to a LATER (not-yet-marked) global hits the
--- forward/mutual-dependency gap in lookupVarG instead of an uninitialised 0.
--- A `Ref v` rhs allocs its cell as usual → the stored word is the cell POINTER, so
--- `.value`/`setRef` deref through the loaded global.
---
--- #1334: the wildcard panic below fires for a genuinely multi-clause or
--- non-nullary top-level function (a real emitter bug) — but ALSO for a name
--- that legitimately has a single nullary clause per file yet arrives here with
--- more than one, because it was loaded twice and merged (e.g. building
--- `stdlib/core.mdk` as its OWN entry re-loads the prelude's `core.mdk` a second
--- time as the entry module). That double-load merge is a separate, open defect
--- (#1334 half 2) — this panic only ever reports the SYMPTOM ("more clauses than
--- a value binding should have"), never which of the two causes produced it.
+-- ── per-module initialisers (#4788) ─────────────────────────────────────────
+-- The modules that have an initialiser, in module order: those with a value.  An
+-- empty one would be a no-op, and leaving it out keeps a program's IR independent
+-- of the order of its value-free imports.
+initialisedModules : EmitPlan -> List ModuleInit
+initialisedModules plan =
+  filter (row => isNonEmptyL row.values) plan.globalInit.moduleOrder
+
+-- `mdk.init.<module>` stores each of the module's values, in the module order's
+-- sequence, into its global.  Every half calls or defines one per such module:
+-- prelude.o defines the prelude's, and the program half walks the prelude's
+-- initialiser only for what it registers (the globals' types and the slot
+-- wrappers it demands), keeping a `declare` of it.  The prelude half has no
+-- entry, so it defines no other module's initialiser.
+emitModuleInits : Emit -> List ModuleInit -> List CBind -> Unit
+emitModuleInits e rows groups =
+  let bindMap = bindNameMap groups
+  each (row => emitModuleInitIn e bindMap row) rows
+
+emitModuleInitIn : Emit -> OrdMap CBind -> ModuleInit -> Unit
+emitModuleInitIn e bindMap row =
+  let prelude = row.module == preludeModuleId
+  let half = e.input.emitHalf
+  if half == emitHalfWhole || half == emitHalfPrelude && prelude then
+    emitModuleInit e bindMap row
+  else if half == emitHalfProgram && prelude then
+    emitAsDeclares e (_ => emitModuleInit e bindMap row)
+  else if half == emitHalfProgram then
+    emitModuleInit e bindMap row
+
+-- The prelude's module id in the module order.
+preludeModuleId : String
+preludeModuleId = "core"
+
+-- An initialiser and everything it lifts are attributed to `program`, as
+-- `@mdk_program_main`, its only caller, is: a module's gensym ordinals then do not
+-- depend on its values' initialisers (#2726).
+emitModuleInit : Emit -> OrdMap CBind -> ModuleInit -> Unit
+emitModuleInit e bindMap row =
+  setScope e scopeProgram
+  let sym = LN.llvmName (LN.LModuleInit row.module)
+  e.symOrigin := SymbolOrigin sym "" 0 0
+  let _ = beginDefine e
+  defineHeader e TopLevelDefine sym (FuncProto "void" [] "")
+  emit e "entry:"
+  emitTopGlobals
+    e
+    (map
+      (name => match omLookup name bindMap
+        Some b => b
+        None => panic ("internal error: global init: membership: " ++ name))
+      row.values)
+  emit e "  ret void"
+  closeDefine e
+
+-- Store each value's initialiser into its global and record the type it computed
+-- to, so later reads carry it.  Membership is validated before emission
+-- (`global_plan.validateGlobalInit`), so a non-value here is an emitter bug.
 emitTopGlobals : Emit -> List CBind -> Unit
 emitTopGlobals _ [] = ()
-emitTopGlobals e ((CBind name [CClause [] body] _ _) :: rest) =
-  -- #2753 review S2-1: the prologue stays in `@mdk_program_main`'s own scope,
-  -- NOT each bind's module.  An initializer is emitted INSIDE this define, so
-  -- everything it lifts — a const cell, a `@.strc.` literal, a lambda — is
-  -- REFERENCED from here; attributing the lifted entity to the bind's module put
-  -- its definition in one partition and its only reference in another, which is
-  -- exactly the leak that made a one-module edit move 25 of 77 partitions.
-  -- Owning them here costs the prologue's ids a shared counter (a value-bind edit
-  -- renumbers all of them) and costs no locality at all, because every one of
-  -- them already lived or died with this single partition.
+emitTopGlobals e ((CBind name [CClause [] body] site _) :: rest) =
+  setSymOrigin e name site
   let (v, ty) = emitExpr e omEmpty body
   let g = symRef e (LN.llvmName (LN.LUserGlobal name))
   emit e "  store i64 \{v}, ptr @\{g}"
@@ -14997,74 +14848,6 @@ emitTopGlobals _ ((CBind name _ _ _) :: _) =
     ("llvm: top-level function '"
       ++ name
       ++ "' unsupported (value bindings only)")
-
--- ── #561 PR-A: lazy value-global force functions ─────────────────────────────
--- the value binds classified LAZY — each emitted as an @mdk_force_<name> define.
-lazyValBinds : Emit -> List CBind -> List CBind
-lazyValBinds e bs = filterList (b => isLazyGlobal e (bindName b)) bs
-
--- emit an @mdk_force_<name> define for every LAZY value global (whole/program half
--- only — the prelude half just declares them; see emitGlobalDecls).  A faithful
--- transliteration of eval's forceMemo/blackholeCell (compiler/eval/eval.mdk):
---   state 2 FORCED  -> return the memoised @mdk_g_<name>
---   state 1 FORCING -> re-entered mid-init => E-CYCLIC-VALUE (the black-hole)
---   state 0 UNFORCED-> mark FORCING, run the rhs, memoise the value, mark FORCED
--- A read of another global inside the body lowers through lookupVarG exactly as
--- anywhere else (a plain load for a SAFE dep — already eager-initialised by the
--- prologue that ran first — or a nested @mdk_force_ for a LAZY dep).
-emitLazyForces : Emit -> List CBind -> Unit
-emitLazyForces e binds = emitLazyForcesGo e (lazyValBinds e binds)
-
-emitLazyForcesGo : Emit -> List CBind -> Unit
-emitLazyForcesGo _ [] = ()
-emitLazyForcesGo e ((CBind name [CClause [] body] site _) :: rest) =
-  -- an ordinary forcer is its bind's module; the synthesized `$memo_<Tag>_<m>`
-  -- cells carry no `__` and fall to `program` through `moduleIdOf`.
-  setScopeOfBind e name
-  setSymOrigin e name site
-  emitForceFn e name body
-  emitLazyForcesGo e rest
-emitLazyForcesGo e (_ :: rest) = emitLazyForcesGo e rest
-
-emitForceFn : Emit -> String -> CExpr -> Unit
-emitForceFn e name body =
-  -- module-scope name constant for the E-CYCLIC-VALUE message.
-  let nbytes = strBytes name
-  let nlen = lengthS nbytes
-  let gnid = generatedName e LN.GenGlobalName name
-  let nty = "[\{intToString (nlen + 1)} x i8]"
-  registerGlobal e False gnid nty
-  emitGlobal
-    e
-    "@\{gnid} = private unnamed_addr constant \{nty} c\"\{escBytes nbytes}\\00\""
-  let _ = beginDefine e
-  defineHeader
-    e
-    TopLevelDefine
-    (LN.llvmName (LN.LGlobalForcer name))
-    (wordProto [])
-  emit e "entry:"
-  let gs = symRef e (LN.llvmName (LN.LGlobalState name))
-  let g = symRef e (LN.llvmName (LN.LUserGlobal name))
-  let s = freshReg e
-  emit e "  \{s} = load i8, ptr @\{gs}"
-  emit
-    e
-    "  switch i8 \{s}, label %lz_unforced [ i8 2, label %lz_forced i8 1, label %lz_forcing ]"
-  emit e "lz_forced:"
-  let fv = freshReg e
-  emit e "  \{fv} = load i64, ptr @\{g}"
-  emit e "  ret i64 \{fv}"
-  emit e "lz_forcing:"
-  emit e (rtLine e "" "void" "mdk_cyclic_value" [("ptr", "@" ++ symRef e gnid)])
-  emit e "  unreachable"
-  emit e "lz_unforced:"
-  emit e "  store i8 1, ptr @\{gs}"
-  let (v, _ty) = emitExpr e omEmpty body
-  emit e "  store i64 \{v}, ptr @\{g}"
-  emit e "  store i8 2, ptr @\{gs}"
-  emit e "  ret i64 \{v}"
-  closeDefine e
 
 -- " in <file>" when a source name was installed, else "" — a shared clause for the
 -- two main-shape diagnostics below.  A function (not a lazy nullary value) so it
@@ -15188,16 +14971,13 @@ emitProgramGaps : EmitInput ->
   CProgram ->
   Result (List SymbolDefect) (List String)
 emitProgramGaps input plan (cp@(CProgram groups ctorArs ctorTypes implEntries _ facts)) =
-  -- #561 PR-A: the gap census emits every value bind ORDINARILY (eager load), so
-  -- install an EMPTY lazy set — this also RESETS any prior emitProgram's set so it
-  -- cannot leak into the census. Likewise `dispGroups = None` resets the (b′)
+  -- `dispGroups = None` resets the (b′)
   -- groups (see installDispatchState) so a prior emitProgram's routing state can
   -- never leak into this path.  The TRMC verdict is the plan's, as in emitProgram.
   let cfg = EmitStateConfig {
     counter0 = 0,
     globalsReg0 = initGlobalsRegReady (valBinds groups),
     gapMode = Record,
-    lazyNames = [],
     trmc = plan.trmc,
     methodResults = plan.methodResults,
     constructorFacts = plan.constructorFacts,

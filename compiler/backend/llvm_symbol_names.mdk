@@ -16,13 +16,11 @@ public export data GeneratedFamily =
   | GenExternEta
   | GenU64
   | GenI64
-  | GenGlobalName
 
 public export data LlvmName =
   | LUserFunction String
   | LUserGlobal String
-  | LGlobalState String
-  | LGlobalForcer String
+  | LModuleInit String
   | LRawWorker String
   | LFloatWorker String
   | LImplMethod String String
@@ -50,14 +48,12 @@ familyTag GenCtorEta = "ctoreta"
 familyTag GenExternEta = "externeta"
 familyTag GenU64 = "u64"
 familyTag GenI64 = "i64"
-familyTag GenGlobalName = "globalname"
 
 export
 llvmName : LlvmName -> String
 llvmName (LUserFunction name) = "mdk.user." ++ encodeComponent name
 llvmName (LUserGlobal name) = "mdk.global." ++ encodeComponent name
-llvmName (LGlobalState name) = "mdk.state." ++ encodeComponent name
-llvmName (LGlobalForcer name) = "mdk.force." ++ encodeComponent name
+llvmName (LModuleInit mid) = "mdk.init." ++ encodeComponent mid
 llvmName (LRawWorker name) = "mdk.worker.raw." ++ encodeComponent name
 llvmName (LFloatWorker name) = "mdk.worker.float." ++ encodeComponent name
 llvmName (LImplMethod tag method) =

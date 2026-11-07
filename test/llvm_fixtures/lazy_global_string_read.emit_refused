@@ -1,0 +1,1 @@
+global init: `cell` reads its own value while it is initialised; make `cell` a function

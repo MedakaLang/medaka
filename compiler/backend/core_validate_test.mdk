@@ -2209,10 +2209,10 @@ emissionVictim victim =
       typedLowered
         ""
         """
-      a = f 1
       b = 5
       @noinline
       c = 40
+      a = f 1
       f n = c + n
       main = a
       """

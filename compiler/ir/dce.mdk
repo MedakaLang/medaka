@@ -1,39 +1,29 @@
 import support.symbol_encoding.{encodePair}
--- DEAD-CODE ELIMINATION for the native LLVM emit path (Stage 3 #2a).
+-- Source dead-code elimination for the whole-module emit paths (native
+-- `llvm_emit_modules_main`, wasm `wasm_emit_modules_main`, the playground):
+-- a reachability filter over the flattened, elaborated decl list, applied before
+-- lowering.  The prelude-object halves run without it (`llvm_emit_modules_main`).
 --
--- WHY: `medaka build` could only load an EMPTY prelude, because emitting the real
--- `stdlib/core.mdk` aborts: its `maximum`/`minimum`/`clamp` reference the open
--- `max`/`min` arg-tag-dispatch gap (EMITTER-GAPS.md residual #2), and the emitter
--- emits EVERY top-level binding whether or not the program reaches it — so an
--- unreached-but-gapped prelude function aborts the whole build.  DCE drops the
--- unreached plain functions before lowering, clearing the prelude for programs
--- that never actually call `maximum`/`minimum`/`clamp`.
+-- The rule:
+--   * RETAIN every non-`DFunDef` decl untouched (impls and interface defaults
+--     whole, data, signatures, externs, let groups, props and tests).  An impl is
+--     reached through dictionary dispatch, not the static call graph, so dropping
+--     an unreferenced one would be a miscompile.
+--   * Eliminate ONLY plain top-level `DFunDef` functions unreachable from the
+--     roots.
 --
--- SOUNDNESS (the one thing not to get wrong): Medaka dispatches typeclass methods
--- by RUNTIME dict-passing, so an `impl` is reached through dynamic dispatch, NOT
--- the static call graph.  Naive call-graph DCE that drops an "unreferenced" impl
--- would be a silent miscompile.  So this is the CONSERVATIVE sound rule:
+-- ROOTS = `main`, every top-level value of every module (spec rule I1: each is
+-- initialised at startup, referenced or not, so an unreferenced value whose
+-- initialiser fails aborts a build as it aborts a run), and the references of
+-- every emitting decl that is not a plain function (impl-method bodies,
+-- interface-default bodies, top-level let groups).  Prop and test bodies emit no
+-- code, so they are not roots.  Reachability is the transitive closure of the
+-- roots over `DFunDef` bodies.
 --
---   * RETAIN every non-`DFunDef` decl untouched — all DImpl, DInterface, DData,
---     DTypeSig, DExtern, DUse, DEffect, DTypeAlias, DNewtype, DLetGroup,
---     DProp/DTest, DAttrib.  Impls and interface defaults are kept WHOLE.
---   * Eliminate ONLY plain top-level `DFunDef` bindings unreachable from the roots.
---
--- ROOTS = `main` + the references of every EMITTING decl that is not a plain
--- function: impl-method bodies and interface-default bodies (the only other decls
--- `core_ir_lower` lowers to code — `funClausesOf` pulls just DFunDef, `lowerImpls`
--- just DImpl/DInterface).  DProp/DTest bodies do NOT emit, so they are NOT
--- roots — that is exactly what lets `clamp` (referenced only by a core prop) drop.
--- Reachability is the transitive closure of those roots over DFunDef bodies.
---
--- DETERMINISM: the output preserves the input decl order (we filter in place), so
--- the emitted IR stays byte-stable (required for the C3 IR1==IR2 fixpoint).
---
--- This is intentionally a REACHABILITY FILTER on the flattened, elaborated decl
--- list, applied in the emit drivers only (runEmit), so the oracle/golden dumps and
--- the eval pipeline are unaffected.  The target check reads the same reach,
--- without filtering anything, through `reachedExternChains`, and for the
--- interpreter the narrower reach of what it evaluates (`dispatchedNames`).
+-- The output keeps the input decl order, so the emitted IR stays byte-stable
+-- (the self-compile fixpoint needs that).  The target check reads the same reach
+-- without filtering anything (`reachedExternChains`), and the interpreter's
+-- narrower reach of what it evaluates through `dispatchedNames`.
 
 import frontend.ast.{
   Decl(..),
@@ -61,8 +51,8 @@ dceFilter decls = filterReachable (reachableNames decls) decls
 
 -- Each `DExtern` of `modules` that a reached decl refers to, as its module and
 -- declared name, in declaration order, with the names that reach it: the root
--- first (`main`, or a name an impl method, interface default or top-level let
--- group refers to), the extern last.  An extern is never a root, so it is
+-- first (`main`, a top-level value, or a name an impl method, interface default
+-- or top-level let group refers to), the extern last.  An extern is never a root, so it is
 -- reached only through a reference, and the reach is `dceFilter`'s, over the
 -- program with every top-level name scoped by its module
 -- (`types.private_mangle.scopeUnitNames`): a reference reaches the declaration
@@ -81,8 +71,8 @@ reachedExternChains builtins core modules =
     (reachedExternRoutes EmittedRoots builtins core modules)
 
 -- What a reach starts from.  `EmittedRoots` is what an emitter lowers whether
--- or not `main` calls it: `main`, and every impl method, interface default and
--- top-level let group (`reachableNames`).  `DispatchedRoots` is what the
+-- or not `main` calls it: `main`, every top-level value, and every impl method,
+-- interface default and top-level let group (`reachableNames`).  `DispatchedRoots` is what the
 -- interpreter evaluates: `main`, and an impl method or interface default only
 -- once a reached name can dispatch to it (`dispatchedNames`); a top-level let
 -- group is a binding like a function, reached when its binder is.
@@ -219,9 +209,22 @@ reachableNames decls =
   let graph = funGraph defined decls
   let seen = new ()
   closure graph seen [
-    ("", map (canonRef defined) ("main" :: emittingRoots decls)),
+    (
+      "",
+      map (canonRef defined) ("main" :: valueRoots decls ++ emittingRoots decls),
+    ),
   ]
   seen
+
+-- Every top-level value: a `DFunDef` without parameters, each of which is
+-- initialised at startup.
+valueRoots : List Decl -> List String
+valueRoots decls = filterMap valueName decls
+
+valueName : Decl -> Option String
+valueName (DAttrib _ d) = valueName d
+valueName (DFunDef _ n [] _ _ _) = Some n
+valueName _ = None
 
 -- name -> refs(body) as a HashMap (multi-clause defs merged). O(1)
 -- setInPlace/get; replaces the old O(N²) assoc-list `addRefs`. Ref-list order

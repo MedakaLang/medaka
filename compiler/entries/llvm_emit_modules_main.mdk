@@ -146,6 +146,10 @@ emitTail mods requirement _outputs facts runtimeDecls coreD modules1 =
   -- prelude.o declares.  The linker's `--gc-sections` recovers the size from the
   -- real relocation graph instead (issue #120), which is strictly more precise
   -- than source reachability anyway.
+  -- The two modes initialise the same values, because whole-mode DCE roots every
+  -- top-level value (spec rule I1).  They still differ in functions and impls:
+  -- whole mode drops an unreached plain function before lowering, and the halves
+  -- lower every one and leave the drop to the linker (#4929).
   let allDecls = if half == 0 then dceFilter allDecls0 else allDecls0
   let (preludeBinds, preludeImpls) =
     if half == 2 then preludeSymsOf facts coreD else ([], [])
@@ -187,13 +191,6 @@ emitTail mods requirement _outputs facts runtimeDecls coreD modules1 =
 -- flat-emit @mdk_<name> collision risk the bootstrap driver fixes.  The gate
 -- diffs OUTPUT, not symbols, so renaming uncollided privates is a no-op and the
 -- gate stays byte-identical; it only matters when two units share a private name.
-
--- DEAD-CODE ELIMINATION (Stage 3 #2a): drop plain top-level functions unreached
--- from main + impl/interface bodies, so an unreached-but-gapped prelude binding
--- (core.mdk's maximum/minimum/clamp → the open max/min gap) no longer aborts the
--- whole build.  CONSERVATIVE + SOUND: all impls/interfaces (dynamic-dispatch
--- targets) are retained whole; only unreachable DFunDefs are removed.  Order-
--- preserving ⇒ IR stays byte-stable.  See compiler/ir/dce.mdk.
 
 -- The emitter is the process `medaka build` typechecks in, so it counts its own
 -- stages; its stderr rides back through the parent's `forwardEmitterStderr`.

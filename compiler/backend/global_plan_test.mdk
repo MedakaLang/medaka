@@ -3,7 +3,6 @@ import backend.global_plan.{
   ModuleInit(..),
   planGlobals,
   validateGlobalInit,
-  validateUntypedInit,
 }
 import backend.emit_support.{eagerReachMap, lazyGlobalNames}
 import frontend.parser.{parse}
@@ -61,10 +60,6 @@ withOrigins rows facts = match facts.factSymbolOrigins
 -- [cp]'s module-order verdict, with the plan built as an emitter builds it.
 verdict : CProgram -> List String
 verdict cp = validateGlobalInit cp (lazyOf cp) (candidate cp)
-
--- [cp]'s verdict under the arms an untyped program will be held to.
-untypedVerdict : CProgram -> List String
-untypedVerdict cp = validateUntypedInit cp (candidate cp)
 
 candidate : CProgram -> GlobalInitPlan
 candidate cp =
@@ -360,33 +355,18 @@ test "a value global is eager only when its initializer is safe to speculate" =
     ),
   ]
 
-test "membership: every Core value has one place and a nullary-memo CAF needs none" =
-  let src = """
+test "membership: every Core value has exactly one place" =
+  let cp = program """
     a = 1
     b = 2
-    memo = 3
     main = a
     """
-  let memo = originsAt [("memo", GeneratedOrigin "nullary-memo" ["T", "m"])]
-  let cp = memo (program src)
   let typed = carrying [("", ["a", "b"])] cp
   let listed names = validateGlobalInit typed (lazyOf typed) { candidate typed |
     moduleOrder = [ModuleInit { module = "", values = names }],
   }
   expectEach [
-    ("placed", expectEqual [] (verdict (carrying [("", ["a", "b"])] cp))),
-    (
-      "a nullary-memo origin is exempt",
-      expectEqual
-        [ModuleInit { module = "", values = ["a", "b"] }]
-        (candidate cp).moduleOrder,
-    ),
-    (
-      "the same bind with a source origin needs a place",
-      expectEqual
-        ["global init: Core value `memo` has no place in the module order"]
-        (verdict (carrying [("", ["a", "b"])] (program src))),
-    ),
+    ("placed", expectEqual [] (verdict typed)),
     (
       "unplaced",
       expectEqual
@@ -498,11 +478,10 @@ test "an under-saturated application shares its callee's component, not its read
       "untyped, eager reach follows the partial call",
       expectEqual
         [
-          "global init: `parsePipe` eagerly reaches `parseUnary`, which source order does not initialise before it",
+          "global init: `parsePipe` reads `parseUnary`, which is defined after it; move `parseUnary` above `parsePipe`",
         ]
-        (untypedVerdict cp),
+        (verdict cp),
     ),
-    ("untyped, not refused at emit yet", expectEqual [] (verdict cp)),
   ]
 
 test "untyped: source order grouped by module, refused on an eager cycle" =
@@ -515,6 +494,12 @@ test "untyped: source order grouped by module, refused on an eager cycle" =
     x = x + 1
     main = x
     """
+  let mutual = program """
+    f s = a ++ s
+    a = b
+    b = a
+    main = f "x"
+    """
   expectEach [
     (
       "source order",
@@ -522,16 +507,23 @@ test "untyped: source order grouped by module, refused on an eager cycle" =
         [ModuleInit { module = "", values = ["b", "a"] }]
         (candidate ordered).moduleOrder,
     ),
-    ("accepted", expectEqual [] (untypedVerdict ordered)),
+    ("accepted", expectEqual [] (verdict ordered)),
     (
       "self cycle",
       expectEqual
         [
-          "global init: `x` eagerly reaches `x`, which source order does not initialise before it",
+          "global init: `x` reads its own value while it is initialised; make `x` a function",
         ]
-        (untypedVerdict cyclic),
+        (verdict cyclic),
     ),
-    ("self cycle, not refused at emit yet", expectEqual [] (verdict cyclic)),
+    (
+      "mutual cycle",
+      expectEqual
+        [
+          "global init: `a` and `b` read each other while they are initialised; make one of them a function",
+        ]
+        (verdict mutual),
+    ),
   ]
 
 -- [modules], elaborated prelude-free and lowered as an emitting build lowers them.

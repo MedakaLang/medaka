@@ -2,7 +2,8 @@
 -- closure.  The contract comes from EMITTER-SEMANTICS R1/R4: removing a
 -- reachable top-level body would change an accepted program's observation.
 -- dce.mdk narrows that rule operationally: only DFunDef declarations may drop;
--- main and emitting non-function declarations seed reachability.
+-- main, every top-level value and emitting non-function declarations seed
+-- reachability.
 
 import test.{Expectation, expectAll, expectEqual, expectTrue, labelFail}
 import frontend.ast.{
@@ -56,8 +57,20 @@ refsExpr : List String -> Expr
 refsExpr [] = ELit LUnit
 refsExpr (ref :: rest) = EApp (EVar ref) (refsExpr rest)
 
+-- A one-parameter function, so that only a reference reaches it.
 funDecl : String -> List String -> Decl
 funDecl name refs =
+  DFunDef
+    False
+    name
+    [PVar "u" (Loc "" 1 0 1 0) noBinderId]
+    (refsExpr refs)
+    (Loc "" 1 0 1 0)
+    noBinderId
+
+-- A top-level value: a definition without parameters.
+valueDecl : String -> List String -> Decl
+valueDecl name refs =
   DFunDef False name [] (refsExpr refs) (Loc "" 1 0 1 0) noBinderId
 
 graphDecls : List (String, String) -> List Decl
@@ -146,6 +159,17 @@ test "DCE retains a reachable cycle and removes a disconnected cycle" =
     funDecl "liveB" ["liveA"],
   ]
   expectEqual ["main", "liveA", "liveB"] (functionNames (dceFilter decls))
+
+test "DCE roots every top-level value and what it reaches, referenced or not" =
+  let decls = [
+    funDecl "main" [],
+    valueDecl "unreferenced" ["viaValue"],
+    funDecl "viaValue" [],
+    funDecl "dead" [],
+  ]
+  expectEqual
+    ["main", "unreferenced", "viaValue"]
+    (functionNames (dceFilter decls))
 
 -- Every directed adjacency matrix on main/a/b, while c/d stay disconnected.
 -- This is an exhaustive fixed corpus, not a second random native sampler.

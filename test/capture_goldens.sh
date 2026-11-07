@@ -470,6 +470,8 @@ if [ -n "$FROZEN_TAG" ]; then
         [ -f "$f" ] || continue
         n="$(basename "$f" .mdk)"
         only_match "$n" || continue
+        # refused at emit by design (test/diff_compiler_llvm.sh grades the refusal)
+        [ -f "${f%.mdk}.emit_refused" ] && continue
         if ! "$LEMIT" "$f" 2>/dev/null | perl -0pe 's/\(\)\s*\z//' > "$LW/$n.ll"; then
           echo "  FAIL $n (emit)"; lfail=$((lfail+1)); continue
         fi

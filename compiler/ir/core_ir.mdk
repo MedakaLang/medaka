@@ -386,7 +386,7 @@ public export data CImplBody =
 -- `core_ir_lower.stampImplSymbols` and read by both emitters, which only prefix
 -- and join them.  Fields: the symbol tag (the encoded head tag when the entry is
 -- the sole impl of (method, head), else the encoded canonical key -- the `<tag>` of
--- `mdk_impl_<tag>_<method>` and of `$memo_<tag>_<method>`), then, for an inherited
+-- `mdk_impl_<tag>_<method>`), then, for an inherited
 -- default only, the encoded interface word and the encoded instance key that
 -- spell `mdk_default_<iface>_<method>_<key>`; both are "" on a supplied method.
 -- `noImplSym` is the unstamped sentinel, which `core_validate` refuses.
@@ -484,14 +484,6 @@ noDeclFacts = DeclFacts {
   factExterns = omEmpty,
   factManifests = [],
 }
-
--- Whether lowering synthesized the Core function [name] as a nullary-memo CAF
--- (`GeneratedOrigin "nullary-memo"`), by its origin row, never its name.
-export
-isNullaryMemo : DeclFacts -> String -> Bool
-isNullaryMemo facts name = match originOf facts name
-  Some (GeneratedOrigin "nullary-memo" _) => True
-  _ => False
 
 -- Whether the Core function [name] is the source `main` of some module, by its
 -- origin row: a `main` in any module is never initialised (spec rule I4).

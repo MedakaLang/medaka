@@ -1606,6 +1606,10 @@ gen_reexports() {
 # arms DO catch is the whole regression surface that matters: re-materializing the pool
 # per call (alloc), and any weakening of the prefilters (op).
 #
+# Each referencing binding is a FUNCTION: a top-level value is initialised at startup
+# (rule I1), so whole-mode DCE keeps it and the profiler would lower its unbound
+# reference past the diagnostics this shape grades.
+#
 # NAME SHAPES ARE LOAD-BEARING — do not "simplify" the generator:
 #   * lengths vary (6..13), so the length prefilter (|len a - len b| <= ed a b) is
 #     exercised rather than vacuously true;
@@ -1635,7 +1639,7 @@ gen_typos() {
       }
       if (("d" s) in RESV || ("e" s) in RESV) bad = s;
       printf "d%s : Int\nd%s = %d\n", s, s, i;
-      printf "e%s : Int\ne%s = x%s\n", s, s, s;
+      printf "e%s : Int -> Int\ne%s _ = x%s\n", s, s, s;
     }
     printf "main = println 1\n";
     if (bad != "") {

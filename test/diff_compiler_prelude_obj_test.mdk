@@ -4,17 +4,30 @@
    The inline link and the prebuilt-prelude link of each impl-heavy sample program
    must agree on exit status and output, and each pinned fixture must produce its
    value. The impl ABI of the selected interface must not carry a foreign
-   method-dictionary prefix.
+   method-dictionary prefix. Both links initialise every module's values through
+   one `mdk.init.<module>` per module with a value, called in module order before
+   `main`, with no lazy-global forcer left.
 
    Runs under `medaka test --native`: it spawns clang-backed builds and runs the
    produced binaries, which the interpreter does not bind. -}
 
-import string.{startsWith, lines}
+import string.{startsWith, lines, contains}
+import hex.{encodeString}
 import path.{stem}
 import regex.{Regex, mustCompile, isMatch}
 import test_process.{medakaBin, underRoot, boundedVerb, withScratchDir}
 import compiler_cli_test_support.{fixtureStems, boundedInTree}
-import test.{Expectation, expectAll, expectEach, expectAtLeast, fail, pass}
+import test.{
+  Expectation,
+  expectAll,
+  expectEach,
+  expectAtLeast,
+  expectEqual,
+  expectFalse,
+  expectTextContainsAll,
+  fail,
+  pass,
+}
 
 -- Each spawn is graded on its exit code before its output is compared.
 buildExit : List String -> <Exec, IO> Result String Int
@@ -67,6 +80,11 @@ sampleSrcs () = [
   underRoot "test/engine_fixtures/numop_predicate.mdk",
   underRoot "test/engine_fixtures/numop_predicate_import_reverse.mdk",
   underRoot "test/engine_fixtures/numop_predicate_primitive_collision.mdk",
+  underRoot "test/engine_fixtures/init_order_xmod.mdk",
+  underRoot "test/engine_fixtures/init_order_ref.mdk",
+  underRoot "test/engine_fixtures/init_order_local_impl.mdk",
+  underRoot "test/engine_fixtures/init_panic_before_output.mdk",
+  underRoot "test/engine_fixtures/init_exit_unforced.mdk",
   underRoot "test/prelude_obj_fixtures/arity_static.mdk",
   underRoot "test/prelude_obj_fixtures/arity_dynamic_direct.mdk",
   underRoot "test/prelude_obj_fixtures/arity_dynamic_dispatch_first.mdk",
@@ -266,3 +284,141 @@ main = foldUntil (acc x => if x > 2 then Break acc else Continue (acc + x)) 0 [1
 
 test "prelude_obj: unrelated earlier type keeps core constructor identity" =
   withScratchDir identityRow
+
+-- The initialiser symbol of module [m], as the emitter names it.
+initSym : String -> String
+initSym m = "@mdk.init.\{encodeString m}"
+
+-- The initialisers `@mdk_program_main` calls, in order.
+programMainInits : String -> List String
+programMainInits ll = initCalls (afterProgramMain (lines ll))
+
+afterProgramMain : List String -> List String
+afterProgramMain [] = []
+afterProgramMain (l :: rest) =
+  if startsWith "define i32 @mdk_program_main(" l then
+    rest
+  else
+    afterProgramMain rest
+
+initCalls : List String -> List String
+initCalls [] = []
+initCalls (l :: rest) =
+  if l == "}" then
+    []
+  else if startsWith "  call void @mdk.init." l then
+    stripCall l :: initCalls rest
+  else
+    initCalls rest
+
+stripCall : String -> String
+stripCall l = stringSlice 12 (stringLength l - 2) l
+
+-- The emitted IR of [src] built with [env] set, or why it is missing.
+keptIr : String ->
+  String ->
+  List String ->
+  String ->
+  <Exec, IO, FileRead, FileWrite> Result String String
+keptIr w label env src =
+  let out = "\{w}/\{label}"
+  match (buildExit
+    (env
+      ++ [
+        medakaBin (),
+        "build",
+        "--allow-internal",
+        "--keep-ir",
+        src,
+        "-o",
+        out,
+      ]))
+    Err e => Err "\{label}: build did not run: \{e}"
+    Ok 0 => readFile "\{out}.ll"
+    Ok code => Err "\{label}: build exited \{intToString code}"
+
+-- No lazy-global forcer, state byte or cyclic-value trap is emitted (#3380, #4787).
+noLazySymbol : String -> String -> Expectation
+noLazySymbol label ll =
+  expectEach
+    (map
+      (sym => ("\{label} has no \{sym}", expectFalse (contains sym ll)))
+      ["mdk.force.", "mdk.state.", "mdk_cyclic_value"])
+
+-- One initialiser per module that has a value, defined in this module and called
+-- by `@mdk_program_main` in module order, the prelude first (#4788).
+wholeInits : String -> List String -> String -> Expectation
+wholeInits label modules ll =
+  expectEach
+    ((
+        "\{label} calls each initialiser in module order",
+        expectEqual (map initSym modules) (programMainInits ll),
+      )
+      :: map
+        (m => (
+          "\{label} defines the initialiser of \{m}",
+          expectTextContainsAll ["\ndefine internal void \{initSym m}() {\n"] ll,
+        ))
+        modules)
+
+wholeInitRow : String -> <Exec, IO, FileRead, FileWrite> Expectation
+wholeInitRow w =
+  let hello = "\{w}/hello_init.mdk"
+  match writeFile hello "main = putStrLn \"hello\"\n"
+    Err e => fail "could not write the hello probe: \{e}"
+    Ok _ =>
+      let xmod = underRoot "test/engine_fixtures/init_order_xmod.mdk"
+      let built = (
+        keptIr w "hello_init" [] hello,
+        keptIr w "xmod_init" [] xmod,
+      )
+      wholeInitsOf built
+
+wholeInitsOf : (Result String String, Result String String) -> Expectation
+wholeInitsOf built = match built
+  (Ok helloLl, Ok xmodLl) => expectAll [
+    noLazySymbol "hello" helloLl,
+    noLazySymbol "init_order_xmod" xmodLl,
+    wholeInits "hello" ["core"] helloLl,
+    wholeInits
+      "init_order_xmod"
+      ["core", "init_order_xmod.lib", "init_order_xmod"]
+      xmodLl,
+  ]
+  (Err e, _) => fail e
+  (_, Err e) => fail e
+
+-- The program half declares the prelude's initialiser and calls it first; its
+-- link against prelude.o resolving that declaration is what shows prelude.o
+-- defines it.
+halfInitRow : String -> <Exec, IO, FileRead, FileWrite> Expectation
+halfInitRow w =
+  let pobj = "\{w}/init_prelude.o"
+  match buildExit [medakaBin (), "build", "--emit-prelude-obj", pobj]
+    Err e => fail "could not build the prelude object: \{e}"
+    Ok 0 =>
+      let src = underRoot "test/engine_fixtures/init_order_xmod.mdk"
+      let half = keptIr w "xmod_half" ["MEDAKA_PRELUDE_OBJ=\{pobj}"] src
+      halfInits half
+    Ok code => fail "prelude object build exited \{intToString code}"
+
+halfInits : Result String String -> Expectation
+halfInits half = match half
+  Err e => fail e
+  Ok ll => expectAll [
+    noLazySymbol "init_order_xmod, program half" ll,
+    expectEqual
+      [
+        initSym "core",
+        initSym "init_order_xmod.lib",
+        initSym "init_order_xmod",
+      ]
+      (programMainInits ll),
+    expectTextContainsAll ["\ndeclare void \{initSym "core"}()\n"] ll,
+  ]
+
+test "strict init: one initialiser per module, called in module order, no lazy symbol" =
+  withScratchDir wholeInitRow
+
+test "strict init: the program half declares the prelude's initialiser and calls it first" =
+  withScratchDir halfInitRow
