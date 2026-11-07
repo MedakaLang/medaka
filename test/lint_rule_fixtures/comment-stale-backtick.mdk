@@ -35,3 +35,9 @@ localThing n =
 
 s : String
 s = "`staleInString` is a string, not a comment"
+
+-- a name a doctest binds, `totalSum`, and one a block doctest binds, `blockTotal`:
+-- > let totalSum = 3 in totalSum
+-- 3
+{- > let blockTotal = 4 in blockTotal
+   4 -}

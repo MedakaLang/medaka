@@ -41,7 +41,7 @@
 -- `spawnRaw`/`spawnOut`/`seedDb`/`spawnEnv`/`emitterBin` moved to
 -- `test.oracle_support` under #3239/#3240: `medaka gate verify`'s
 -- native-grading clause now follows a gate's project-local imports one hop
--- (`gateReaches`/`relaysFor`), so a spawn routed through that shared module
+-- (`tools.gate_cmd.gateReaches`, `tools.gate_cmd.relaysFor`), so a spawn routed through that shared module
 -- is graded via the importing gate rather than invisible to it.
 -- `rowScratch` and the batched build (`buildBatch`) are `test.oracle_support`'s
 -- shared helpers too.

@@ -115,7 +115,7 @@ suites =
       ("lexicon_corpus_test", (4, NativeCapability)),
       ("lexicon_schemas_test", (3, NativeCapability)),
       ("lexicon_write_test", (21, NativeCapability)),
-      -- these two spawn `medaka`, and the interpreter binds no subprocess extern
+      -- these two spawn the compiler, and the interpreter binds no subprocess extern
       ("authority_pins_test", (14, NativeCapability)),
       ("sandbox_agreement_test", (7, NativeCapability)),
     ]

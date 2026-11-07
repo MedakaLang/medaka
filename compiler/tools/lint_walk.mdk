@@ -124,6 +124,7 @@ import tools.lint_core.{
   memoMap,
   memoNew,
   mkStdlibIndex,
+  mkStdlibIndexRoots,
   projectIndexOf,
   stdlibIndexFingerprint,
   stdlibLocalModAsked,
@@ -772,7 +773,7 @@ indexForRostersIn sdir shardDir roster projects root keepAll only disable paths 
     buildProjectIndexResultRootsIn sdir shardDir (if root == "" then
       projectRootsOf paths
     else
-      [root])
+      [canonicalizePath root])
   else if anyActive needsStdlibIndex roster only2 disable2
     || anyProjectActive needsStdlibIndex projects only2 disable2
     || (anyActive needsWildIndex roster only2 disable2
@@ -875,24 +876,20 @@ buildProjectIndexResultIn : String ->
   String ->
   <IO> Result StdlibIndexError StdlibIndex
 buildProjectIndexResultIn sdir shardDir root =
-  buildProjectIndexResultRootsIn sdir shardDir [root]
+  buildProjectIndexResultRootsIn sdir shardDir [canonicalizePath root]
 
--- The stdlib's rows plus the rows of every `.mdk` file under each of `roots`,
--- module ids relative to the root the file was found under.
+-- The stdlib's rows plus the rows of every `.mdk` file under each of `roots`
+-- (canonical paths), module ids relative to the root the file was found under.
 export
 buildProjectIndexResultRootsIn : String ->
   String ->
   List String ->
   <IO> Result StdlibIndexError StdlibIndex
 buildProjectIndexResultRootsIn sdir shardDir roots =
-  let (pdigests, prows) = projectRowsOfRoots roots
+  let perRoot = map projectRowsOf roots
   map
     ((sdigests, srows) =>
-      mkStdlibIndex
-        (combineDigests sdigests)
-        (combineDigests pdigests)
-        srows
-        prows)
+      mkStdlibIndexRoots (combineDigests sdigests) srows perRoot)
     (stdlibRowsResult sdir shardDir)
 
 -- The shard stamp: the build fingerprint, or the binary's own hash for a
@@ -933,19 +930,17 @@ stdlibRowsGo dir stamp sdir xs0 = go xs0
         Ok (digest, rows) =>
           map ((ds, rs) => (digest :: ds, rows ++ rs)) (go rest)
 
--- A project file that does not parse has no rows: the lint pass over that file
--- reports the parse error, and the index abstains on what it cannot read.
-projectRowsOfRoots : List String -> <IO> (List String, List IndexRow)
-projectRowsOfRoots roots =
-  let perRoot = map projectRowsOf roots
-  (flatMap fst perRoot, flatMap snd perRoot)
-
-projectRowsOf : String -> <IO> (List String, List IndexRow)
+-- One root, its files' row digests and their rows.  The root is a canonical
+-- path (`projectRootsOf` canonicalizes the linted paths), which is what a
+-- rule's file is matched against.  A project file that does not parse has no
+-- rows: the lint pass over that file reports the parse error, and the index
+-- abstains on what it cannot read.
+projectRowsOf : String -> <IO> (String, List String, List IndexRow)
 projectRowsOf root =
   let stamp = indexStamp ()
   let dir = if stamp == "" then "" else projectShardDir root
   let files = map (projectFileRows dir stamp root) (collectMdkFiles root)
-  (map fst files, flatMap snd files)
+  (root, map fst files, flatMap snd files)
 
 projectFileRows : String ->
   String ->

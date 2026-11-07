@@ -1813,9 +1813,9 @@ runProxyReadCors port token service path want =
    inbound parser accepts and the outbound serializer refuses, and a raw TAB
    or a raw high byte does not survive a trip through `sh` argv legibly.
 
-   `tab` is byte 9 and `high` is byte 195 — both admitted by `http`'s
-   `validFieldValue` (which takes TAB and everything above 127) and both
-   refused by `validResponseValue` (`32..126`), which is the exact gap that
+   `tab` is byte 9 and `high` is byte 195 — both admitted by
+   `http.validFieldValue` (which takes TAB and everything above 127) and both
+   refused by `http.validResponseValue` (`32..126`), which is the exact gap that
    used to panic `lib.cors` and take the whole server process with it. -}
 requestedHeadersBytes : String -> Bytes
 requestedHeadersBytes "none" = empty

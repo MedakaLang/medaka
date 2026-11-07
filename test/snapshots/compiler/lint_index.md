@@ -1,5 +1,5 @@
 # META
-source_lines=1103
+source_lines=1237
 stages=DESUGAR,MARK
 # SOURCE
 -- The declaration index lint rules query about modules other than the one they
@@ -75,7 +75,7 @@ import support.util.{
 }
 import string.{trimAscii, split}
 import hash_map.{HashMap, new, setInPlace, has, findWithDefault, entries}
-import list.{sortBy, reverse}
+import list.{sortBy, reverse, nub}
 import path.{basename}
 import fs.{mkdirAll}
 import io.{runVerb}
@@ -659,16 +659,29 @@ data IndexScope = IndexScope {
   ixsDigest : String,
 }
 
--- The stdlib's rows and the project's, which of one file's wildcard-imported
--- modules are files of the project (`withLocalModStates`), and, on an index a
--- file's rules are handed under `--cache`, the log of what they asked
--- (`recording`).  A project
--- index holds both scopes, and a rule that wants the stdlib alone asks the
--- stdlib scope.  The type is abstract: the accessors below are the only way to
--- read it, and each one goes through `asked`, so nothing a rule learns from the
--- index escapes the log.
+-- The stdlib's rows and the project's, the project's rows again split by the
+-- root each was read under (`ProjectRoot`), which of one file's
+-- wildcard-imported modules are files of the project (`withLocalModStates`),
+-- and, on an index a file's rules are handed under `--cache`, the log of what
+-- they asked (`recording`).  A project index holds both scopes, and a rule that
+-- wants the stdlib alone asks the stdlib scope.  The project scope holds every
+-- root of the run; a rule whose verdict must not depend on which other
+-- projects a run lints asks the scope of its file's own root (`RootScope`).
+-- The type is abstract: the accessors below are the only way to read it, and
+-- each one goes through `asked`, so nothing a rule learns from the index
+-- escapes the log.
 export data ProjectIndex =
-  ProjectIndex IndexScope IndexScope (List (String, Bool)) (Option (HashMap String String))
+  ProjectIndex IndexScope IndexScope (List ProjectRoot) (List (String, Bool)) (Option (HashMap String String))
+
+-- The rows of the files under one project root (a canonical directory path),
+-- with the combined digest of their row digests.  The scope is grouped on the
+-- first question about this root, so a run that asks none pays nothing.
+data ProjectRoot = ProjectRoot {
+  prRoot : String,
+  prRows : List IndexRow,
+  prDigest : String,
+  prScope : Ref (Option IndexScope),
+}
 
 emptyScope : IndexScope
 emptyScope = IndexScope {
@@ -682,7 +695,7 @@ emptyScope = IndexScope {
 
 export
 emptyProjectIndex : ProjectIndex
-emptyProjectIndex = ProjectIndex emptyScope emptyScope [] None
+emptyProjectIndex = ProjectIndex emptyScope emptyScope [] [] None
 
 -- The same, each scope carrying the combined digest of its files' row digests
 -- (`combineDigests`); a scope given no digest digests its rows itself.
@@ -697,7 +710,42 @@ mkProjectIndexWith stdDigest projDigest stdlibRows projectRows =
     (mkScope stdDigest stdlibRows)
     (mkScope projDigest projectRows)
     []
+    []
     None
+
+-- The index over the stdlib's rows and those of each project root, given as
+-- (canonical root, the row digests of its files, their rows).  The project
+-- scope is every root's rows in the order given, with the combined digest of
+-- every file's row digest, as `mkProjectIndexWith` would have it.  A run of
+-- one root shares that scope with the root rather than grouping it twice.
+export
+mkProjectIndexRoots : String ->
+  List IndexRow ->
+  List (String, List String, List IndexRow) ->
+  ProjectIndex
+mkProjectIndexRoots stdDigest stdlibRows roots =
+  let proj =
+    mkScope
+      (combineDigests (flatMap ((_, ds, _) => ds) roots))
+      (flatMap ((_, _, rows) => rows) roots)
+  let shared = listLen roots == 1
+  ProjectIndex
+    (mkScope stdDigest stdlibRows)
+    proj
+    (map (projectRoot shared proj) roots)
+    []
+    None
+
+projectRoot : Bool ->
+  IndexScope ->
+  (String, List String, List IndexRow) ->
+  ProjectRoot
+projectRoot shared proj (root, digests, rows) = ProjectRoot {
+  prRoot = root,
+  prRows = rows,
+  prDigest = combineDigests digests,
+  prScope = Ref (if shared then Some proj else None),
+}
 
 -- One digest for a list of per-file row digests, in file order.  It moves when
 -- a file's names, kinds, signatures, arities, fields, exports or row order
@@ -790,12 +838,42 @@ scopeNamed : IndexScope -> Ns -> String -> List IndexRow
 scopeNamed s ns name =
   filterList (r => rowNs r.ixrKind == ns) (findWithDefault [] name s.ixsByName)
 
--- Which of an index's two sets of rows a question is about.
-data Scope = ProjectScope | StdlibScope deriving (Eq)
+-- Which set of an index's rows a question is about: the project's (every root
+-- of the run), the stdlib's, or those of the one project root named.
+data Scope = ProjectScope | StdlibScope | RootScope String deriving (Eq)
 
 scopeOf : ProjectIndex -> Scope -> IndexScope
-scopeOf (ProjectIndex _ proj _ _) ProjectScope = proj
-scopeOf (ProjectIndex std _ _ _) StdlibScope = std
+scopeOf (ProjectIndex _ proj _ _ _) ProjectScope = proj
+scopeOf (ProjectIndex std _ _ _ _) StdlibScope = std
+scopeOf (ProjectIndex _ _ roots _ _) (RootScope root) = rootScope root roots
+
+-- A root the index did not read has no rows.
+rootScope : String -> List ProjectRoot -> IndexScope
+rootScope _ [] = emptyScope
+rootScope root (r :: rest)
+  | r.prRoot /= root = rootScope root rest
+  | otherwise = match !r.prScope
+    Some s => s
+    None =>
+      let s = mkScope r.prDigest r.prRows
+      r.prScope := Some s
+      s
+
+-- The deepest root of the index that `path` lies under, or "" when none does.
+-- The roots are the project roots of the linted files (the nearest
+-- `medaka.toml` above each, or its own directory), and no other root lies
+-- between a linted file and its own root, so the deepest root above a linted
+-- file is its own project.
+ownerRootOf : List ProjectRoot -> String -> String
+ownerRootOf roots path = go "" roots
+  where
+    go best [] = best
+    go best (r :: rest) =
+      if stringLength r.prRoot > stringLength best
+        && startsWith "\{r.prRoot}/" path then
+        go r.prRoot rest
+      else
+        go best rest
 
 scopeDigestOf : ProjectIndex -> Scope -> String
 scopeDigestOf ix scope =
@@ -804,24 +882,26 @@ scopeDigestOf ix scope =
 
 -- ── questions and their answers ─────────────────────────────────────────────
 
--- Every question a rule can ask, in the project scope or the stdlib's: the rows named `name` in `ns`; every row of a scope; whether a word is a
--- record field or module segment (`QWord`); whether any
--- row of either scope is in a module; whether a stdlib module exports a signed
--- value; whether a module the file imports with `*` is a file of the project
--- (`QLocalMod`, answered from the states `withLocalModStates` was given).  Each
--- accessor below asks one or two of these and nothing else.
+-- Every question a rule can ask: the rows of a scope named `name` in `ns`;
+-- every row of a scope; whether a word is a record field or module segment of
+-- a scope (`QWord`); whether any row of the project or stdlib scope is in a
+-- module; whether a stdlib module exports a signed value; whether a module the
+-- file imports with `*` is a file of the project (`QLocalMod`, answered from
+-- the states `withLocalModStates` was given); which root of the index a file
+-- path lies under (`QOwner`).  Each accessor below asks one or two of these and
+-- nothing else.
 data Query =
   | QNamed Scope Ns String
   | QScope Scope
   | QKnows String
   | QValueModule String
   | QLocalMod String
-  | QWord String
+  | QWord Scope String
+  | QOwner String
 
--- What the index returns for a `Query`.  The two constructors are two kinds of
--- reply, not failure and success.
--- lint-disable-next-line rule-clone-type
-data Reply = ARows (List IndexRow) | AYes Bool
+-- What the index returns for a `Query`.  The constructors are kinds of reply,
+-- not failure and success.
+data Reply = ARows (List IndexRow) | AYes Bool | AText String
 
 answerOf : ProjectIndex -> Query -> Reply
 answerOf ix (QNamed scope ns name) =
@@ -838,15 +918,14 @@ answerOf ix (QValueModule modId) =
   let std = scopeOf ix StdlibScope
   AYes (elem modId std.ixsModules)
 answerOf ix (QLocalMod modId) = AYes (localModState ix modId == Some True)
-answerOf ix (QWord word) =
-  let proj = scopeOf ix ProjectScope
-  let std = scopeOf ix StdlibScope
-  AYes (has word (scopeWords proj) || has word (scopeWords std))
+answerOf ix (QWord scope word) = AYes (has word (scopeWords (scopeOf ix scope)))
+answerOf (ProjectIndex _ _ roots _ _) (QOwner path) =
+  AText (ownerRootOf roots path)
 
 -- Whether `modId` is a file of the project, where the file's states say; `None`
 -- for a module they do not cover.
 localModState : ProjectIndex -> String -> Option Bool
-localModState (ProjectIndex _ _ states _) modId = lookupState modId states
+localModState (ProjectIndex _ _ _ states _) modId = lookupState modId states
 
 lookupState : String -> List (String, Bool) -> Option Bool
 lookupState _ [] = None
@@ -866,55 +945,68 @@ answerDigest ix (QLocalMod modId) _ = match localModState ix modId
   None => "?"
 answerDigest _ _ (ARows rows) = rowsDigest rows
 answerDigest _ _ (AYes yes) = if yes then "t" else "f"
+answerDigest _ _ (AText text) = text
 
--- A question as stored with the findings that depended on it.
+-- A question as stored with the findings that depended on it.  A root scope is
+-- stored without its root: the one `QOwner` question of the same log names it
+-- (`answersHold`), so a file's many questions do not each repeat a path.
 queryKey : Query -> String
 queryKey (QNamed scope ns name) = "n\{scopeTag scope}\{nsTag ns}:\{name}"
 queryKey (QScope scope) = "a\{scopeTag scope}"
 queryKey (QKnows modId) = "k:\{modId}"
 queryKey (QValueModule modId) = "m:\{modId}"
 queryKey (QLocalMod modId) = "l:\{modId}"
-queryKey (QWord word) = "w:\{word}"
+queryKey (QWord scope word) = "w\{scopeTag scope}:\{word}"
+queryKey (QOwner path) = "o:\{path}"
 
 scopeTag : Scope -> String
 scopeTag ProjectScope = "p"
 scopeTag StdlibScope = "s"
+scopeTag (RootScope _) = "r"
 
 nsTag : Ns -> String
 nsTag NsValue = "v"
 nsTag NsType = "t"
 
 -- The question a stored key names, or `None` for a key this binary does not
--- write; such a key holds no answer, so its findings are re-made.
-readQuery : String -> Option Query
-readQuery key =
+-- write; such a key holds no answer, so its findings are re-made.  A root
+-- scope comes back with the root `root` (`answersHold` passes the one its log's
+-- `QOwner` answer named).
+readQuery : String -> String -> Option Query
+readQuery root key =
   let n = stringLength key
   let tag = stringSlice 0 1 key
   if tag == "n" && n >= 4 && stringSlice 3 4 key == ":" then match (
-    scopeOfTag (stringSlice 1 2 key),
+    scopeOfTag root (stringSlice 1 2 key),
     nsOfTag (stringSlice 2 3 key),
   )
     (Some scope, Some ns) => Some (QNamed scope ns (stringSlice 4 n key))
     _ => None
   else if tag == "a" && n == 2 then
-    map QScope (scopeOfTag (stringSlice 1 2 key))
+    map QScope (scopeOfTag root (stringSlice 1 2 key))
   else if tag == "k" && n >= 2 && stringSlice 1 2 key == ":" then
     Some (QKnows (stringSlice 2 n key))
   else if tag == "m" && n >= 2 && stringSlice 1 2 key == ":" then
     Some (QValueModule (stringSlice 2 n key))
   else if tag == "l" && n >= 2 && stringSlice 1 2 key == ":" then
     Some (QLocalMod (stringSlice 2 n key))
-  else if tag == "w" && n >= 2 && stringSlice 1 2 key == ":" then
-    Some (QWord (stringSlice 2 n key))
+  else if tag == "w" && n >= 3 && stringSlice 2 3 key == ":" then
+    map
+      (scope => QWord scope (stringSlice 3 n key))
+      (scopeOfTag root (stringSlice 1 2 key))
+  else if tag == "o" && n >= 2 && stringSlice 1 2 key == ":" then
+    Some (QOwner (stringSlice 2 n key))
   else
     None
 
-scopeOfTag : String -> Option Scope
-scopeOfTag t =
+scopeOfTag : String -> String -> Option Scope
+scopeOfTag root t =
   if t == "p" then
     Some ProjectScope
   else if t == "s" then
     Some StdlibScope
+  else if t == "r" then
+    Some (RootScope root)
   else
     None
 
@@ -930,7 +1022,8 @@ scopesOf (QScope _) = []
 scopesOf (QKnows _) = [ProjectScope, StdlibScope]
 scopesOf (QValueModule _) = [StdlibScope]
 scopesOf (QLocalMod _) = []
-scopesOf (QWord _) = [ProjectScope, StdlibScope]
+scopesOf (QWord scope _) = [scope]
+scopesOf (QOwner _) = []
 
 -- The one way any accessor reads the index: answers `q`, and on a recording
 -- index logs the question with the digest of its answer.
@@ -938,8 +1031,8 @@ asked : ProjectIndex -> Query -> Reply
 asked ix q =
   let a = answerOf ix q
   let _ = match ix
-    ProjectIndex _ _ _ (Some log) => logAnswer log ix q a
-    ProjectIndex _ _ _ None => ()
+    ProjectIndex _ _ _ _ (Some log) => logAnswer log ix q a
+    ProjectIndex _ _ _ _ None => ()
   a
 
 logAnswer : HashMap String String -> ProjectIndex -> Query -> Reply -> Unit
@@ -957,20 +1050,25 @@ subsumed log q = match scopesOf q
 rowsAsked : ProjectIndex -> Query -> List IndexRow
 rowsAsked ix q = match asked ix q
   ARows rows => rows
-  AYes _ => []
+  _ => []
 
 yesAsked : ProjectIndex -> Query -> Bool
 yesAsked ix q = match asked ix q
   AYes yes => yes
-  ARows _ => False
+  _ => False
+
+textAsked : ProjectIndex -> Query -> String
+textAsked ix q = match asked ix q
+  AText text => text
+  _ => ""
 
 -- ── recording ───────────────────────────────────────────────────────────────
 
 -- The same index with an empty log, for one file's rules.
 export
 recording : ProjectIndex -> ProjectIndex
-recording (ProjectIndex std proj locals _) =
-  ProjectIndex std proj locals (Some (new ()))
+recording (ProjectIndex std proj roots locals _) =
+  ProjectIndex std proj roots locals (Some (new ()))
 
 -- A question as stored (`queryKey`) and the digest of the answer it had.
 public export data Answer = Answer {
@@ -983,8 +1081,8 @@ public export data Answer = Answer {
 -- is dropped.  Empty on an index that is not recording.
 export
 recordedAnswers : ProjectIndex -> List Answer
-recordedAnswers (ProjectIndex _ _ _ None) = []
-recordedAnswers (ProjectIndex _ _ _ (Some log)) =
+recordedAnswers (ProjectIndex _ _ _ _ None) = []
+recordedAnswers (ProjectIndex _ _ _ _ (Some log)) =
   sortBy
     (x y => stringCompare x.ansQuestion y.ansQuestion)
     (map
@@ -992,19 +1090,32 @@ recordedAnswers (ProjectIndex _ _ _ (Some log)) =
       (filterList (kv => not (keyCovered log (fst kv))) (entries log)))
 
 keyCovered : HashMap String String -> String -> Bool
-keyCovered log key = match readQuery key
+keyCovered log key = match readQuery "" key
   Some q => subsumed log q
   None => False
 
 -- Whether `ix` gives every recorded question an answer with the recorded
--- digest.  A question this binary cannot read does not hold.  The questions
--- are asked like any other, so on a recording index they are logged too.
+-- digest.  A question this binary cannot read does not hold.  A root-scope
+-- question is asked of the root the log's `QOwner` answers named; a log whose
+-- owner questions named two roots does not hold, since its root-scope keys
+-- cannot say which they meant.  The questions are asked like any other, so on
+-- a recording index they are logged too.
 export
 answersHold : ProjectIndex -> List Answer -> Bool
-answersHold ix recorded = allList (answerHolds ix) recorded
+answersHold ix recorded =
+  match nub (map ansDigestOf (filterList isOwnerAnswer recorded))
+    [] => allList (answerHolds ix "") recorded
+    [root] => allList (answerHolds ix root) recorded
+    _ => False
 
-answerHolds : ProjectIndex -> Answer -> Bool
-answerHolds ix a = match readQuery a.ansQuestion
+isOwnerAnswer : Answer -> Bool
+isOwnerAnswer a = startsWith "o:" a.ansQuestion
+
+ansDigestOf : Answer -> String
+ansDigestOf a = a.ansDigest
+
+answerHolds : ProjectIndex -> String -> Answer -> Bool
+answerHolds ix root a = match readQuery root a.ansQuestion
   None => False
   Some q => answerDigest ix q (asked ix q) == a.ansDigest
 
@@ -1079,19 +1190,42 @@ export
 indexKnowsModule : ProjectIndex -> String -> Bool
 indexKnowsModule ix modId = yesAsked ix (QKnows modId)
 
--- Whether `word` is a record field of some constructor row or a segment of
--- some module id, in either scope.
+-- The project root a file belongs to, as the index read it.  Abstract: the
+-- only way to have one is `fileRootOf`, which logs the question, so every
+-- root-scope question in a log is about a root the log names.
+export data FileRoot = FileRoot String
+
+-- The project root of the index that the file at canonical `path` belongs to;
+-- the root "" when the index read none it lies under.  The answer is logged, so
+-- a finding made against one root is not served once the file belongs to
+-- another.
 export
-indexKnowsWord : ProjectIndex -> String -> Bool
-indexKnowsWord ix word = yesAsked ix (QWord word)
+fileRootOf : ProjectIndex -> String -> FileRoot
+fileRootOf ix path = FileRoot (textAsked ix (QOwner path))
+
+-- Every candidate for `name` in `ns` among the rows of the file's project root,
+-- then the stdlib's: never a row of another project the run happens to read.
+export
+rootRowsNamed : ProjectIndex -> FileRoot -> Ns -> String -> List IndexRow
+rootRowsNamed ix (FileRoot root) ns name =
+  rowsAsked ix (QNamed (RootScope root) ns name)
+    ++ rowsAsked ix (QNamed StdlibScope ns name)
+
+-- Whether `word` is a record field of some constructor row or a segment of
+-- some module id, among the rows of the file's project root or the stdlib's.
+export
+rootKnowsWord : ProjectIndex -> FileRoot -> String -> Bool
+rootKnowsWord ix (FileRoot root) word =
+  yesAsked ix (QWord (RootScope root) word)
+    || yesAsked ix (QWord StdlibScope word)
 
 -- The same index told which modules a file imports with `*` are files of the
 -- project (`True`) and which are not.  A module the states do not name answers
 -- `?`, which no recorded answer equals.
 export
 withLocalModStates : List (String, Bool) -> ProjectIndex -> ProjectIndex
-withLocalModStates states (ProjectIndex std proj _ log) =
-  ProjectIndex std proj states log
+withLocalModStates states (ProjectIndex std proj roots _ log) =
+  ProjectIndex std proj roots states log
 
 -- Whether `modId` is a file of the project, asked as one question so a
 -- recording index logs the answer, present or absent.
@@ -1102,7 +1236,7 @@ localModAsked ix modId = yesAsked ix (QLocalMod modId)
 -- The module a recorded question asks about, when it is a `QLocalMod`.
 export
 localModOfKey : String -> Option String
-localModOfKey key = match readQuery key
+localModOfKey key = match readQuery "" key
   Some (QLocalMod modId) => Some modId
   _ => None
 # DESUGAR
@@ -1113,7 +1247,7 @@ localModOfKey key = match readQuery key
 (DUse false (UseGroup ("support" "util") ((mem "joinWith" false) (mem "listLen" false) (mem "filterList" false) (mem "anyList" false) (mem "allList" false) (mem "startsWith" false))))
 (DUse false (UseGroup ("string") ((mem "trimAscii" false) (mem "split" false))))
 (DUse false (UseGroup ("hash_map") ((mem "HashMap" false) (mem "new" false) (mem "setInPlace" false) (mem "has" false) (mem "findWithDefault" false) (mem "entries" false))))
-(DUse false (UseGroup ("list") ((mem "sortBy" false) (mem "reverse" false))))
+(DUse false (UseGroup ("list") ((mem "sortBy" false) (mem "reverse" false) (mem "nub" false))))
 (DUse false (UseGroup ("path") ((mem "basename" false))))
 (DUse false (UseGroup ("fs") ((mem "mkdirAll" false))))
 (DUse false (UseGroup ("io") ((mem "runVerb" false))))
@@ -1264,13 +1398,18 @@ localModOfKey key = match readQuery key
 (DTypeSig true "stageAndRename" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Unit"))))))
 (DFunDef false "stageAndRename" ((PVar "tmp") (PVar "dest") (PVar "text")) (EBlock (DoLet false false (PVar "staged") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "tmp"))) (ELit (LString "/shard.sx")))) (DoExpr (EMatch (EApp (EApp (EVar "writeFile") (EVar "staged")) (EVar "text")) (arm (PCon "Err" PWild) () (ELit LUnit)) (arm (PCon "Ok" PWild) () (EMatch (EApp (EApp (EVar "rename") (EVar "staged")) (EVar "dest")) (arm (PCon "Err" PWild) () (EApp (EApp (EVar "bestEffort") (ELit (LString "removing the staged file after a failed rename; the shard is simply not written"))) (EApp (EVar "removeFile") (EVar "staged")))) (arm (PCon "Ok" PWild) () (ELit LUnit))))))))
 (DData Private "IndexScope" () ((variant "IndexScope" (ConNamed (field "ixsByName" (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyApp (TyCon "List") (TyCon "IndexRow")))) (field "ixsRows" (TyApp (TyCon "List") (TyCon "IndexRow"))) (field "ixsNames" (TyApp (TyCon "List") (TyCon "String"))) (field "ixsModules" (TyApp (TyCon "List") (TyCon "String"))) (field "ixsWords" (TyApp (TyCon "Ref") (TyApp (TyCon "Option") (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyCon "Unit"))))) (field "ixsDigest" (TyCon "String"))))) ())
-(DData Abstract "ProjectIndex" () ((variant "ProjectIndex" (ConPos (TyCon "IndexScope") (TyCon "IndexScope") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Bool"))) (TyApp (TyCon "Option") (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyCon "String")))))) ())
+(DData Abstract "ProjectIndex" () ((variant "ProjectIndex" (ConPos (TyCon "IndexScope") (TyCon "IndexScope") (TyApp (TyCon "List") (TyCon "ProjectRoot")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Bool"))) (TyApp (TyCon "Option") (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyCon "String")))))) ())
+(DData Private "ProjectRoot" () ((variant "ProjectRoot" (ConNamed (field "prRoot" (TyCon "String")) (field "prRows" (TyApp (TyCon "List") (TyCon "IndexRow"))) (field "prDigest" (TyCon "String")) (field "prScope" (TyApp (TyCon "Ref") (TyApp (TyCon "Option") (TyCon "IndexScope"))))))) ())
 (DTypeSig false "emptyScope" (TyCon "IndexScope"))
 (DFunDef false "emptyScope" () (ERecordCreate "IndexScope" ((fa "ixsByName" (EApp (EVar "new") (ELit LUnit))) (fa "ixsRows" (EListLit)) (fa "ixsNames" (EListLit)) (fa "ixsModules" (EListLit)) (fa "ixsWords" (EApp (EVar "Ref") (EVar "None"))) (fa "ixsDigest" (ELit (LString ""))))))
 (DTypeSig true "emptyProjectIndex" (TyCon "ProjectIndex"))
-(DFunDef false "emptyProjectIndex" () (EApp (EApp (EApp (EApp (EVar "ProjectIndex") (EVar "emptyScope")) (EVar "emptyScope")) (EListLit)) (EVar "None")))
+(DFunDef false "emptyProjectIndex" () (EApp (EApp (EApp (EApp (EApp (EVar "ProjectIndex") (EVar "emptyScope")) (EVar "emptyScope")) (EListLit)) (EListLit)) (EVar "None")))
 (DTypeSig true "mkProjectIndexWith" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "IndexRow")) (TyFun (TyApp (TyCon "List") (TyCon "IndexRow")) (TyCon "ProjectIndex"))))))
-(DFunDef false "mkProjectIndexWith" ((PVar "stdDigest") (PVar "projDigest") (PVar "stdlibRows") (PVar "projectRows")) (EApp (EApp (EApp (EApp (EVar "ProjectIndex") (EApp (EApp (EVar "mkScope") (EVar "stdDigest")) (EVar "stdlibRows"))) (EApp (EApp (EVar "mkScope") (EVar "projDigest")) (EVar "projectRows"))) (EListLit)) (EVar "None")))
+(DFunDef false "mkProjectIndexWith" ((PVar "stdDigest") (PVar "projDigest") (PVar "stdlibRows") (PVar "projectRows")) (EApp (EApp (EApp (EApp (EApp (EVar "ProjectIndex") (EApp (EApp (EVar "mkScope") (EVar "stdDigest")) (EVar "stdlibRows"))) (EApp (EApp (EVar "mkScope") (EVar "projDigest")) (EVar "projectRows"))) (EListLit)) (EListLit)) (EVar "None")))
+(DTypeSig true "mkProjectIndexRoots" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "IndexRow")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "IndexRow")))) (TyCon "ProjectIndex")))))
+(DFunDef false "mkProjectIndexRoots" ((PVar "stdDigest") (PVar "stdlibRows") (PVar "roots")) (EBlock (DoLet false false (PVar "proj") (EApp (EApp (EVar "mkScope") (EApp (EVar "combineDigests") (EApp (EApp (EVar "flatMap") (ELam ((PTuple PWild (PVar "ds") PWild)) (EVar "ds"))) (EVar "roots")))) (EApp (EApp (EVar "flatMap") (ELam ((PTuple PWild PWild (PVar "rows"))) (EVar "rows"))) (EVar "roots")))) (DoLet false false (PVar "shared") (EBinOp "==" (EApp (EVar "listLen") (EVar "roots")) (ELit (LInt 1)))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "ProjectIndex") (EApp (EApp (EVar "mkScope") (EVar "stdDigest")) (EVar "stdlibRows"))) (EVar "proj")) (EApp (EApp (EVar "map") (EApp (EApp (EVar "projectRoot") (EVar "shared")) (EVar "proj"))) (EVar "roots"))) (EListLit)) (EVar "None")))))
+(DTypeSig false "projectRoot" (TyFun (TyCon "Bool") (TyFun (TyCon "IndexScope") (TyFun (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "IndexRow"))) (TyCon "ProjectRoot")))))
+(DFunDef false "projectRoot" ((PVar "shared") (PVar "proj") (PTuple (PVar "root") (PVar "digests") (PVar "rows"))) (ERecordCreate "ProjectRoot" ((fa "prRoot" (EVar "root")) (fa "prRows" (EVar "rows")) (fa "prDigest" (EApp (EVar "combineDigests") (EVar "digests"))) (fa "prScope" (EApp (EVar "Ref") (EIf (EVar "shared") (EApp (EVar "Some") (EVar "proj")) (EVar "None")))))))
 (DTypeSig true "combineDigests" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "String")))
 (DFunDef false "combineDigests" ((PVar "digests")) (EBlock (DoLet false false (PVar "joined") (EApp (EApp (EVar "joinWith") (ELit (LString ";"))) (EVar "digests"))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "listLen") (EVar "digests")))) (ELit (LString "."))) (EApp (EVar "$core.display") (EApp (EVar "hashStringHex") (EVar "joined")))) (ELit (LString "."))) (EApp (EVar "$core.display") (EApp (EVar "stringLength") (EVar "joined")))) (ELit (LString ""))))))
 (DTypeSig true "indexFingerprint" (TyFun (TyCon "ProjectIndex") (TyCon "String")))
@@ -1302,24 +1441,31 @@ localModOfKey key = match readQuery key
 (DFunDef false "dropRepeats" ((PCons (PVar "a") (PCons (PVar "b") (PVar "rest")))) (EIf (EBinOp "==" (EVar "a") (EVar "b")) (EApp (EVar "dropRepeats") (EBinOp "::" (EVar "b") (EVar "rest"))) (EBinOp "::" (EVar "a") (EApp (EVar "dropRepeats") (EBinOp "::" (EVar "b") (EVar "rest"))))))
 (DTypeSig false "scopeNamed" (TyFun (TyCon "IndexScope") (TyFun (TyCon "Ns") (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "IndexRow"))))))
 (DFunDef false "scopeNamed" ((PVar "s") (PVar "ns") (PVar "name")) (EApp (EApp (EVar "filterList") (ELam ((PVar "r")) (EBinOp "==" (EApp (EVar "rowNs") (EFieldAccess (EVar "r") "ixrKind")) (EVar "ns")))) (EApp (EApp (EApp (EVar "findWithDefault") (EListLit)) (EVar "name")) (EFieldAccess (EVar "s") "ixsByName"))))
-(DData Private "Scope" () ((variant "ProjectScope" (ConPos)) (variant "StdlibScope" (ConPos))) ())
-(DImpl true "Eq" ((TyCon "Scope")) () ((im "eq" ((PVar "__x") (PVar "__y")) (EMatch (ETuple (EVar "__x") (EVar "__y")) (arm (PTuple (PCon "ProjectScope") (PCon "ProjectScope")) () (EVar "True")) (arm (PTuple (PCon "StdlibScope") (PCon "StdlibScope")) () (EVar "True")) (arm (PTuple PWild PWild) () (EVar "False"))))))
+(DData Private "Scope" () ((variant "ProjectScope" (ConPos)) (variant "StdlibScope" (ConPos)) (variant "RootScope" (ConPos (TyCon "String")))) ())
+(DImpl true "Eq" ((TyCon "Scope")) () ((im "eq" ((PVar "__x") (PVar "__y")) (EMatch (ETuple (EVar "__x") (EVar "__y")) (arm (PTuple (PCon "ProjectScope") (PCon "ProjectScope")) () (EVar "True")) (arm (PTuple (PCon "StdlibScope") (PCon "StdlibScope")) () (EVar "True")) (arm (PTuple (PCon "RootScope" (PVar "__a0")) (PCon "RootScope" (PVar "__b0"))) () (EApp (EApp (EVar "$core.eq") (EVar "__a0")) (EVar "__b0"))) (arm (PTuple PWild PWild) () (EVar "False"))))))
 (DTypeSig false "scopeOf" (TyFun (TyCon "ProjectIndex") (TyFun (TyCon "Scope") (TyCon "IndexScope"))))
-(DFunDef false "scopeOf" ((PCon "ProjectIndex" PWild (PVar "proj") PWild PWild) (PCon "ProjectScope")) (EVar "proj"))
-(DFunDef false "scopeOf" ((PCon "ProjectIndex" (PVar "std") PWild PWild PWild) (PCon "StdlibScope")) (EVar "std"))
+(DFunDef false "scopeOf" ((PCon "ProjectIndex" PWild (PVar "proj") PWild PWild PWild) (PCon "ProjectScope")) (EVar "proj"))
+(DFunDef false "scopeOf" ((PCon "ProjectIndex" (PVar "std") PWild PWild PWild PWild) (PCon "StdlibScope")) (EVar "std"))
+(DFunDef false "scopeOf" ((PCon "ProjectIndex" PWild PWild (PVar "roots") PWild PWild) (PCon "RootScope" (PVar "root"))) (EApp (EApp (EVar "rootScope") (EVar "root")) (EVar "roots")))
+(DTypeSig false "rootScope" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "ProjectRoot")) (TyCon "IndexScope"))))
+(DFunDef false "rootScope" (PWild (PList)) (EVar "emptyScope"))
+(DFunDef false "rootScope" ((PVar "root") (PCons (PVar "r") (PVar "rest"))) (EIf (EBinOp "/=" (EFieldAccess (EVar "r") "prRoot") (EVar "root")) (EApp (EApp (EVar "rootScope") (EVar "root")) (EVar "rest")) (EIf (EVar "otherwise") (EMatch (EUnOp "!" (EFieldAccess (EVar "r") "prScope")) (arm (PCon "Some" (PVar "s")) () (EVar "s")) (arm (PCon "None") () (EBlock (DoLet false false (PVar "s") (EApp (EApp (EVar "mkScope") (EFieldAccess (EVar "r") "prDigest")) (EFieldAccess (EVar "r") "prRows"))) (DoExpr (EApp (EApp (EVar "setRef") (EFieldAccess (EVar "r") "prScope")) (EApp (EVar "Some") (EVar "s")))) (DoExpr (EVar "s"))))) (EApp (EVar "__fallthrough__") (ELit LUnit)))))
+(DTypeSig false "ownerRootOf" (TyFun (TyApp (TyCon "List") (TyCon "ProjectRoot")) (TyFun (TyCon "String") (TyCon "String"))))
+(DFunDef false "ownerRootOf" ((PVar "roots") (PVar "path")) (ELetGroup ((lgb "go" (clause ((PVar "best") (PList)) (EVar "best")) (clause ((PVar "best") (PCons (PVar "r") (PVar "rest"))) (EIf (EBinOp "&&" (EBinOp ">" (EApp (EVar "stringLength") (EFieldAccess (EVar "r") "prRoot")) (EApp (EVar "stringLength") (EVar "best"))) (EApp (EApp (EVar "startsWith") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EFieldAccess (EVar "r") "prRoot"))) (ELit (LString "/")))) (EVar "path"))) (EApp (EApp (EVar "go") (EFieldAccess (EVar "r") "prRoot")) (EVar "rest")) (EApp (EApp (EVar "go") (EVar "best")) (EVar "rest")))))) (EApp (EApp (EVar "go") (ELit (LString ""))) (EVar "roots"))))
 (DTypeSig false "scopeDigestOf" (TyFun (TyCon "ProjectIndex") (TyFun (TyCon "Scope") (TyCon "String"))))
 (DFunDef false "scopeDigestOf" ((PVar "ix") (PVar "scope")) (EBlock (DoLet false false (PVar "s") (EApp (EApp (EVar "scopeOf") (EVar "ix")) (EVar "scope"))) (DoExpr (EFieldAccess (EVar "s") "ixsDigest"))))
-(DData Private "Query" () ((variant "QNamed" (ConPos (TyCon "Scope") (TyCon "Ns") (TyCon "String"))) (variant "QScope" (ConPos (TyCon "Scope"))) (variant "QKnows" (ConPos (TyCon "String"))) (variant "QValueModule" (ConPos (TyCon "String"))) (variant "QLocalMod" (ConPos (TyCon "String"))) (variant "QWord" (ConPos (TyCon "String")))) ())
-(DData Private "Reply" () ((variant "ARows" (ConPos (TyApp (TyCon "List") (TyCon "IndexRow")))) (variant "AYes" (ConPos (TyCon "Bool")))) ())
+(DData Private "Query" () ((variant "QNamed" (ConPos (TyCon "Scope") (TyCon "Ns") (TyCon "String"))) (variant "QScope" (ConPos (TyCon "Scope"))) (variant "QKnows" (ConPos (TyCon "String"))) (variant "QValueModule" (ConPos (TyCon "String"))) (variant "QLocalMod" (ConPos (TyCon "String"))) (variant "QWord" (ConPos (TyCon "Scope") (TyCon "String"))) (variant "QOwner" (ConPos (TyCon "String")))) ())
+(DData Private "Reply" () ((variant "ARows" (ConPos (TyApp (TyCon "List") (TyCon "IndexRow")))) (variant "AYes" (ConPos (TyCon "Bool"))) (variant "AText" (ConPos (TyCon "String")))) ())
 (DTypeSig false "answerOf" (TyFun (TyCon "ProjectIndex") (TyFun (TyCon "Query") (TyCon "Reply"))))
 (DFunDef false "answerOf" ((PVar "ix") (PCon "QNamed" (PVar "scope") (PVar "ns") (PVar "name"))) (EApp (EVar "ARows") (EApp (EApp (EApp (EVar "scopeNamed") (EApp (EApp (EVar "scopeOf") (EVar "ix")) (EVar "scope"))) (EVar "ns")) (EVar "name"))))
 (DFunDef false "answerOf" ((PVar "ix") (PCon "QScope" (PVar "scope"))) (EBlock (DoLet false false (PVar "s") (EApp (EApp (EVar "scopeOf") (EVar "ix")) (EVar "scope"))) (DoExpr (EApp (EVar "ARows") (EFieldAccess (EVar "s") "ixsRows")))))
 (DFunDef false "answerOf" ((PVar "ix") (PCon "QKnows" (PVar "modId"))) (EBlock (DoLet false false (PVar "inModule") (ELam ((PVar "r")) (EBinOp "==" (EFieldAccess (EVar "r") "ixrModule") (EVar "modId")))) (DoLet false false (PVar "proj") (EApp (EApp (EVar "scopeOf") (EVar "ix")) (EVar "ProjectScope"))) (DoLet false false (PVar "std") (EApp (EApp (EVar "scopeOf") (EVar "ix")) (EVar "StdlibScope"))) (DoExpr (EApp (EVar "AYes") (EBinOp "||" (EApp (EApp (EVar "anyList") (EVar "inModule")) (EFieldAccess (EVar "proj") "ixsRows")) (EApp (EApp (EVar "anyList") (EVar "inModule")) (EFieldAccess (EVar "std") "ixsRows")))))))
 (DFunDef false "answerOf" ((PVar "ix") (PCon "QValueModule" (PVar "modId"))) (EBlock (DoLet false false (PVar "std") (EApp (EApp (EVar "scopeOf") (EVar "ix")) (EVar "StdlibScope"))) (DoExpr (EApp (EVar "AYes") (EApp (EApp (EVar "elem") (EVar "modId")) (EFieldAccess (EVar "std") "ixsModules"))))))
 (DFunDef false "answerOf" ((PVar "ix") (PCon "QLocalMod" (PVar "modId"))) (EApp (EVar "AYes") (EBinOp "==" (EApp (EApp (EVar "localModState") (EVar "ix")) (EVar "modId")) (EApp (EVar "Some") (EVar "True")))))
-(DFunDef false "answerOf" ((PVar "ix") (PCon "QWord" (PVar "word"))) (EBlock (DoLet false false (PVar "proj") (EApp (EApp (EVar "scopeOf") (EVar "ix")) (EVar "ProjectScope"))) (DoLet false false (PVar "std") (EApp (EApp (EVar "scopeOf") (EVar "ix")) (EVar "StdlibScope"))) (DoExpr (EApp (EVar "AYes") (EBinOp "||" (EApp (EApp (EVar "has") (EVar "word")) (EApp (EVar "scopeWords") (EVar "proj"))) (EApp (EApp (EVar "has") (EVar "word")) (EApp (EVar "scopeWords") (EVar "std"))))))))
+(DFunDef false "answerOf" ((PVar "ix") (PCon "QWord" (PVar "scope") (PVar "word"))) (EApp (EVar "AYes") (EApp (EApp (EVar "has") (EVar "word")) (EApp (EVar "scopeWords") (EApp (EApp (EVar "scopeOf") (EVar "ix")) (EVar "scope"))))))
+(DFunDef false "answerOf" ((PCon "ProjectIndex" PWild PWild (PVar "roots") PWild PWild) (PCon "QOwner" (PVar "path"))) (EApp (EVar "AText") (EApp (EApp (EVar "ownerRootOf") (EVar "roots")) (EVar "path"))))
 (DTypeSig false "localModState" (TyFun (TyCon "ProjectIndex") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "Bool")))))
-(DFunDef false "localModState" ((PCon "ProjectIndex" PWild PWild (PVar "states") PWild) (PVar "modId")) (EApp (EApp (EVar "lookupState") (EVar "modId")) (EVar "states")))
+(DFunDef false "localModState" ((PCon "ProjectIndex" PWild PWild PWild (PVar "states") PWild) (PVar "modId")) (EApp (EApp (EVar "lookupState") (EVar "modId")) (EVar "states")))
 (DTypeSig false "lookupState" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Bool"))) (TyApp (TyCon "Option") (TyCon "Bool")))))
 (DFunDef false "lookupState" (PWild (PList)) (EVar "None"))
 (DFunDef false "lookupState" ((PVar "modId") (PCons (PTuple (PVar "m") (PVar "present")) (PVar "rest"))) (EIf (EBinOp "==" (EVar "m") (EVar "modId")) (EApp (EVar "Some") (EVar "present")) (EApp (EApp (EVar "lookupState") (EVar "modId")) (EVar "rest"))))
@@ -1328,23 +1474,26 @@ localModOfKey key = match readQuery key
 (DFunDef false "answerDigest" ((PVar "ix") (PCon "QLocalMod" (PVar "modId")) PWild) (EMatch (EApp (EApp (EVar "localModState") (EVar "ix")) (EVar "modId")) (arm (PCon "Some" (PCon "True")) () (ELit (LString "t"))) (arm (PCon "Some" (PCon "False")) () (ELit (LString "f"))) (arm (PCon "None") () (ELit (LString "?")))))
 (DFunDef false "answerDigest" (PWild PWild (PCon "ARows" (PVar "rows"))) (EApp (EVar "rowsDigest") (EVar "rows")))
 (DFunDef false "answerDigest" (PWild PWild (PCon "AYes" (PVar "yes"))) (EIf (EVar "yes") (ELit (LString "t")) (ELit (LString "f"))))
+(DFunDef false "answerDigest" (PWild PWild (PCon "AText" (PVar "text"))) (EVar "text"))
 (DTypeSig false "queryKey" (TyFun (TyCon "Query") (TyCon "String")))
 (DFunDef false "queryKey" ((PCon "QNamed" (PVar "scope") (PVar "ns") (PVar "name"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "n")) (EApp (EVar "$core.display") (EApp (EVar "scopeTag") (EVar "scope")))) (ELit (LString ""))) (EApp (EVar "$core.display") (EApp (EVar "nsTag") (EVar "ns")))) (ELit (LString ":"))) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString ""))))
 (DFunDef false "queryKey" ((PCon "QScope" (PVar "scope"))) (EBinOp "++" (EBinOp "++" (ELit (LString "a")) (EApp (EVar "$core.display") (EApp (EVar "scopeTag") (EVar "scope")))) (ELit (LString ""))))
 (DFunDef false "queryKey" ((PCon "QKnows" (PVar "modId"))) (EBinOp "++" (EBinOp "++" (ELit (LString "k:")) (EApp (EVar "$core.display") (EVar "modId"))) (ELit (LString ""))))
 (DFunDef false "queryKey" ((PCon "QValueModule" (PVar "modId"))) (EBinOp "++" (EBinOp "++" (ELit (LString "m:")) (EApp (EVar "$core.display") (EVar "modId"))) (ELit (LString ""))))
 (DFunDef false "queryKey" ((PCon "QLocalMod" (PVar "modId"))) (EBinOp "++" (EBinOp "++" (ELit (LString "l:")) (EApp (EVar "$core.display") (EVar "modId"))) (ELit (LString ""))))
-(DFunDef false "queryKey" ((PCon "QWord" (PVar "word"))) (EBinOp "++" (EBinOp "++" (ELit (LString "w:")) (EApp (EVar "$core.display") (EVar "word"))) (ELit (LString ""))))
+(DFunDef false "queryKey" ((PCon "QWord" (PVar "scope") (PVar "word"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "w")) (EApp (EVar "$core.display") (EApp (EVar "scopeTag") (EVar "scope")))) (ELit (LString ":"))) (EApp (EVar "$core.display") (EVar "word"))) (ELit (LString ""))))
+(DFunDef false "queryKey" ((PCon "QOwner" (PVar "path"))) (EBinOp "++" (EBinOp "++" (ELit (LString "o:")) (EApp (EVar "$core.display") (EVar "path"))) (ELit (LString ""))))
 (DTypeSig false "scopeTag" (TyFun (TyCon "Scope") (TyCon "String")))
 (DFunDef false "scopeTag" ((PCon "ProjectScope")) (ELit (LString "p")))
 (DFunDef false "scopeTag" ((PCon "StdlibScope")) (ELit (LString "s")))
+(DFunDef false "scopeTag" ((PCon "RootScope" PWild)) (ELit (LString "r")))
 (DTypeSig false "nsTag" (TyFun (TyCon "Ns") (TyCon "String")))
 (DFunDef false "nsTag" ((PCon "NsValue")) (ELit (LString "v")))
 (DFunDef false "nsTag" ((PCon "NsType")) (ELit (LString "t")))
-(DTypeSig false "readQuery" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "Query"))))
-(DFunDef false "readQuery" ((PVar "key")) (EBlock (DoLet false false (PVar "n") (EApp (EVar "stringLength") (EVar "key"))) (DoLet false false (PVar "tag") (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 0))) (ELit (LInt 1))) (EVar "key"))) (DoExpr (EIf (EBinOp "&&" (EBinOp "&&" (EBinOp "==" (EVar "tag") (ELit (LString "n"))) (EBinOp ">=" (EVar "n") (ELit (LInt 4)))) (EBinOp "==" (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 3))) (ELit (LInt 4))) (EVar "key")) (ELit (LString ":")))) (EMatch (ETuple (EApp (EVar "scopeOfTag") (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 1))) (ELit (LInt 2))) (EVar "key"))) (EApp (EVar "nsOfTag") (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 2))) (ELit (LInt 3))) (EVar "key")))) (arm (PTuple (PCon "Some" (PVar "scope")) (PCon "Some" (PVar "ns"))) () (EApp (EVar "Some") (EApp (EApp (EApp (EVar "QNamed") (EVar "scope")) (EVar "ns")) (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 4))) (EVar "n")) (EVar "key"))))) (arm PWild () (EVar "None"))) (EIf (EBinOp "&&" (EBinOp "==" (EVar "tag") (ELit (LString "a"))) (EBinOp "==" (EVar "n") (ELit (LInt 2)))) (EApp (EApp (EVar "map") (EVar "QScope")) (EApp (EVar "scopeOfTag") (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 1))) (ELit (LInt 2))) (EVar "key")))) (EIf (EBinOp "&&" (EBinOp "&&" (EBinOp "==" (EVar "tag") (ELit (LString "k"))) (EBinOp ">=" (EVar "n") (ELit (LInt 2)))) (EBinOp "==" (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 1))) (ELit (LInt 2))) (EVar "key")) (ELit (LString ":")))) (EApp (EVar "Some") (EApp (EVar "QKnows") (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 2))) (EVar "n")) (EVar "key")))) (EIf (EBinOp "&&" (EBinOp "&&" (EBinOp "==" (EVar "tag") (ELit (LString "m"))) (EBinOp ">=" (EVar "n") (ELit (LInt 2)))) (EBinOp "==" (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 1))) (ELit (LInt 2))) (EVar "key")) (ELit (LString ":")))) (EApp (EVar "Some") (EApp (EVar "QValueModule") (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 2))) (EVar "n")) (EVar "key")))) (EIf (EBinOp "&&" (EBinOp "&&" (EBinOp "==" (EVar "tag") (ELit (LString "l"))) (EBinOp ">=" (EVar "n") (ELit (LInt 2)))) (EBinOp "==" (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 1))) (ELit (LInt 2))) (EVar "key")) (ELit (LString ":")))) (EApp (EVar "Some") (EApp (EVar "QLocalMod") (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 2))) (EVar "n")) (EVar "key")))) (EIf (EBinOp "&&" (EBinOp "&&" (EBinOp "==" (EVar "tag") (ELit (LString "w"))) (EBinOp ">=" (EVar "n") (ELit (LInt 2)))) (EBinOp "==" (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 1))) (ELit (LInt 2))) (EVar "key")) (ELit (LString ":")))) (EApp (EVar "Some") (EApp (EVar "QWord") (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 2))) (EVar "n")) (EVar "key")))) (EVar "None"))))))))))
-(DTypeSig false "scopeOfTag" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "Scope"))))
-(DFunDef false "scopeOfTag" ((PVar "t")) (EIf (EBinOp "==" (EVar "t") (ELit (LString "p"))) (EApp (EVar "Some") (EVar "ProjectScope")) (EIf (EBinOp "==" (EVar "t") (ELit (LString "s"))) (EApp (EVar "Some") (EVar "StdlibScope")) (EVar "None"))))
+(DTypeSig false "readQuery" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "Query")))))
+(DFunDef false "readQuery" ((PVar "root") (PVar "key")) (EBlock (DoLet false false (PVar "n") (EApp (EVar "stringLength") (EVar "key"))) (DoLet false false (PVar "tag") (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 0))) (ELit (LInt 1))) (EVar "key"))) (DoExpr (EIf (EBinOp "&&" (EBinOp "&&" (EBinOp "==" (EVar "tag") (ELit (LString "n"))) (EBinOp ">=" (EVar "n") (ELit (LInt 4)))) (EBinOp "==" (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 3))) (ELit (LInt 4))) (EVar "key")) (ELit (LString ":")))) (EMatch (ETuple (EApp (EApp (EVar "scopeOfTag") (EVar "root")) (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 1))) (ELit (LInt 2))) (EVar "key"))) (EApp (EVar "nsOfTag") (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 2))) (ELit (LInt 3))) (EVar "key")))) (arm (PTuple (PCon "Some" (PVar "scope")) (PCon "Some" (PVar "ns"))) () (EApp (EVar "Some") (EApp (EApp (EApp (EVar "QNamed") (EVar "scope")) (EVar "ns")) (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 4))) (EVar "n")) (EVar "key"))))) (arm PWild () (EVar "None"))) (EIf (EBinOp "&&" (EBinOp "==" (EVar "tag") (ELit (LString "a"))) (EBinOp "==" (EVar "n") (ELit (LInt 2)))) (EApp (EApp (EVar "map") (EVar "QScope")) (EApp (EApp (EVar "scopeOfTag") (EVar "root")) (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 1))) (ELit (LInt 2))) (EVar "key")))) (EIf (EBinOp "&&" (EBinOp "&&" (EBinOp "==" (EVar "tag") (ELit (LString "k"))) (EBinOp ">=" (EVar "n") (ELit (LInt 2)))) (EBinOp "==" (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 1))) (ELit (LInt 2))) (EVar "key")) (ELit (LString ":")))) (EApp (EVar "Some") (EApp (EVar "QKnows") (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 2))) (EVar "n")) (EVar "key")))) (EIf (EBinOp "&&" (EBinOp "&&" (EBinOp "==" (EVar "tag") (ELit (LString "m"))) (EBinOp ">=" (EVar "n") (ELit (LInt 2)))) (EBinOp "==" (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 1))) (ELit (LInt 2))) (EVar "key")) (ELit (LString ":")))) (EApp (EVar "Some") (EApp (EVar "QValueModule") (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 2))) (EVar "n")) (EVar "key")))) (EIf (EBinOp "&&" (EBinOp "&&" (EBinOp "==" (EVar "tag") (ELit (LString "l"))) (EBinOp ">=" (EVar "n") (ELit (LInt 2)))) (EBinOp "==" (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 1))) (ELit (LInt 2))) (EVar "key")) (ELit (LString ":")))) (EApp (EVar "Some") (EApp (EVar "QLocalMod") (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 2))) (EVar "n")) (EVar "key")))) (EIf (EBinOp "&&" (EBinOp "&&" (EBinOp "==" (EVar "tag") (ELit (LString "w"))) (EBinOp ">=" (EVar "n") (ELit (LInt 3)))) (EBinOp "==" (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 2))) (ELit (LInt 3))) (EVar "key")) (ELit (LString ":")))) (EApp (EApp (EVar "map") (ELam ((PVar "scope")) (EApp (EApp (EVar "QWord") (EVar "scope")) (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 3))) (EVar "n")) (EVar "key"))))) (EApp (EApp (EVar "scopeOfTag") (EVar "root")) (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 1))) (ELit (LInt 2))) (EVar "key")))) (EIf (EBinOp "&&" (EBinOp "&&" (EBinOp "==" (EVar "tag") (ELit (LString "o"))) (EBinOp ">=" (EVar "n") (ELit (LInt 2)))) (EBinOp "==" (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 1))) (ELit (LInt 2))) (EVar "key")) (ELit (LString ":")))) (EApp (EVar "Some") (EApp (EVar "QOwner") (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 2))) (EVar "n")) (EVar "key")))) (EVar "None")))))))))))
+(DTypeSig false "scopeOfTag" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "Scope")))))
+(DFunDef false "scopeOfTag" ((PVar "root") (PVar "t")) (EIf (EBinOp "==" (EVar "t") (ELit (LString "p"))) (EApp (EVar "Some") (EVar "ProjectScope")) (EIf (EBinOp "==" (EVar "t") (ELit (LString "s"))) (EApp (EVar "Some") (EVar "StdlibScope")) (EIf (EBinOp "==" (EVar "t") (ELit (LString "r"))) (EApp (EVar "Some") (EApp (EVar "RootScope") (EVar "root"))) (EVar "None")))))
 (DTypeSig false "nsOfTag" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "Ns"))))
 (DFunDef false "nsOfTag" ((PVar "t")) (EIf (EBinOp "==" (EVar "t") (ELit (LString "v"))) (EApp (EVar "Some") (EVar "NsValue")) (EIf (EBinOp "==" (EVar "t") (ELit (LString "t"))) (EApp (EVar "Some") (EVar "NsType")) (EVar "None"))))
 (DTypeSig false "scopesOf" (TyFun (TyCon "Query") (TyApp (TyCon "List") (TyCon "Scope"))))
@@ -1353,31 +1502,38 @@ localModOfKey key = match readQuery key
 (DFunDef false "scopesOf" ((PCon "QKnows" PWild)) (EListLit (EVar "ProjectScope") (EVar "StdlibScope")))
 (DFunDef false "scopesOf" ((PCon "QValueModule" PWild)) (EListLit (EVar "StdlibScope")))
 (DFunDef false "scopesOf" ((PCon "QLocalMod" PWild)) (EListLit))
-(DFunDef false "scopesOf" ((PCon "QWord" PWild)) (EListLit (EVar "ProjectScope") (EVar "StdlibScope")))
+(DFunDef false "scopesOf" ((PCon "QWord" (PVar "scope") PWild)) (EListLit (EVar "scope")))
+(DFunDef false "scopesOf" ((PCon "QOwner" PWild)) (EListLit))
 (DTypeSig false "asked" (TyFun (TyCon "ProjectIndex") (TyFun (TyCon "Query") (TyCon "Reply"))))
-(DFunDef false "asked" ((PVar "ix") (PVar "q")) (EBlock (DoLet false false (PVar "a") (EApp (EApp (EVar "answerOf") (EVar "ix")) (EVar "q"))) (DoLet false false PWild (EMatch (EVar "ix") (arm (PCon "ProjectIndex" PWild PWild PWild (PCon "Some" (PVar "log"))) () (EApp (EApp (EApp (EApp (EVar "logAnswer") (EVar "log")) (EVar "ix")) (EVar "q")) (EVar "a"))) (arm (PCon "ProjectIndex" PWild PWild PWild (PCon "None")) () (ELit LUnit)))) (DoExpr (EVar "a"))))
+(DFunDef false "asked" ((PVar "ix") (PVar "q")) (EBlock (DoLet false false (PVar "a") (EApp (EApp (EVar "answerOf") (EVar "ix")) (EVar "q"))) (DoLet false false PWild (EMatch (EVar "ix") (arm (PCon "ProjectIndex" PWild PWild PWild PWild (PCon "Some" (PVar "log"))) () (EApp (EApp (EApp (EApp (EVar "logAnswer") (EVar "log")) (EVar "ix")) (EVar "q")) (EVar "a"))) (arm (PCon "ProjectIndex" PWild PWild PWild PWild (PCon "None")) () (ELit LUnit)))) (DoExpr (EVar "a"))))
 (DTypeSig false "logAnswer" (TyFun (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyCon "String")) (TyFun (TyCon "ProjectIndex") (TyFun (TyCon "Query") (TyFun (TyCon "Reply") (TyCon "Unit"))))))
 (DFunDef false "logAnswer" ((PVar "log") (PVar "ix") (PVar "q") (PVar "a")) (EIf (EApp (EApp (EVar "subsumed") (EVar "log")) (EVar "q")) (ELit LUnit) (EApp (EApp (EApp (EVar "setInPlace") (EApp (EVar "queryKey") (EVar "q"))) (EApp (EApp (EApp (EVar "answerDigest") (EVar "ix")) (EVar "q")) (EVar "a"))) (EVar "log"))))
 (DTypeSig false "subsumed" (TyFun (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyCon "String")) (TyFun (TyCon "Query") (TyCon "Bool"))))
 (DFunDef false "subsumed" ((PVar "log") (PVar "q")) (EMatch (EApp (EVar "scopesOf") (EVar "q")) (arm (PList) () (EVar "False")) (arm (PVar "scopes") () (EApp (EApp (EVar "allList") (ELam ((PVar "s")) (EApp (EApp (EVar "has") (EApp (EVar "queryKey") (EApp (EVar "QScope") (EVar "s")))) (EVar "log")))) (EVar "scopes")))))
 (DTypeSig false "rowsAsked" (TyFun (TyCon "ProjectIndex") (TyFun (TyCon "Query") (TyApp (TyCon "List") (TyCon "IndexRow")))))
-(DFunDef false "rowsAsked" ((PVar "ix") (PVar "q")) (EMatch (EApp (EApp (EVar "asked") (EVar "ix")) (EVar "q")) (arm (PCon "ARows" (PVar "rows")) () (EVar "rows")) (arm (PCon "AYes" PWild) () (EListLit))))
+(DFunDef false "rowsAsked" ((PVar "ix") (PVar "q")) (EMatch (EApp (EApp (EVar "asked") (EVar "ix")) (EVar "q")) (arm (PCon "ARows" (PVar "rows")) () (EVar "rows")) (arm PWild () (EListLit))))
 (DTypeSig false "yesAsked" (TyFun (TyCon "ProjectIndex") (TyFun (TyCon "Query") (TyCon "Bool"))))
-(DFunDef false "yesAsked" ((PVar "ix") (PVar "q")) (EMatch (EApp (EApp (EVar "asked") (EVar "ix")) (EVar "q")) (arm (PCon "AYes" (PVar "yes")) () (EVar "yes")) (arm (PCon "ARows" PWild) () (EVar "False"))))
+(DFunDef false "yesAsked" ((PVar "ix") (PVar "q")) (EMatch (EApp (EApp (EVar "asked") (EVar "ix")) (EVar "q")) (arm (PCon "AYes" (PVar "yes")) () (EVar "yes")) (arm PWild () (EVar "False"))))
+(DTypeSig false "textAsked" (TyFun (TyCon "ProjectIndex") (TyFun (TyCon "Query") (TyCon "String"))))
+(DFunDef false "textAsked" ((PVar "ix") (PVar "q")) (EMatch (EApp (EApp (EVar "asked") (EVar "ix")) (EVar "q")) (arm (PCon "AText" (PVar "text")) () (EVar "text")) (arm PWild () (ELit (LString "")))))
 (DTypeSig true "recording" (TyFun (TyCon "ProjectIndex") (TyCon "ProjectIndex")))
-(DFunDef false "recording" ((PCon "ProjectIndex" (PVar "std") (PVar "proj") (PVar "locals") PWild)) (EApp (EApp (EApp (EApp (EVar "ProjectIndex") (EVar "std")) (EVar "proj")) (EVar "locals")) (EApp (EVar "Some") (EApp (EVar "new") (ELit LUnit)))))
+(DFunDef false "recording" ((PCon "ProjectIndex" (PVar "std") (PVar "proj") (PVar "roots") (PVar "locals") PWild)) (EApp (EApp (EApp (EApp (EApp (EVar "ProjectIndex") (EVar "std")) (EVar "proj")) (EVar "roots")) (EVar "locals")) (EApp (EVar "Some") (EApp (EVar "new") (ELit LUnit)))))
 (DData Public "Answer" () ((variant "Answer" (ConNamed (field "ansQuestion" (TyCon "String")) (field "ansDigest" (TyCon "String"))))) ())
 (DImpl true "Eq" ((TyCon "Answer")) () ((im "eq" ((PVar "__x") (PVar "__y")) (EMatch (ETuple (EVar "__x") (EVar "__y")) (arm (PTuple (PRec "Answer" ((rf "ansQuestion" (PVar "__a0")) (rf "ansDigest" (PVar "__a1"))) false) (PRec "Answer" ((rf "ansQuestion" (PVar "__b0")) (rf "ansDigest" (PVar "__b1"))) false)) () (EBinOp "&&" (EApp (EApp (EVar "$core.eq") (EVar "__a0")) (EVar "__b0")) (EApp (EApp (EVar "$core.eq") (EVar "__a1")) (EVar "__b1"))))))))
 (DImpl true "Debug" ((TyCon "Answer")) () ((im "debug" ((PVar "__x")) (EMatch (EVar "__x") (arm (PRec "Answer" ((rf "ansQuestion" (PVar "__a0")) (rf "ansDigest" (PVar "__a1"))) false) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "Answer {")) (ELit (LString " ansQuestion = "))) (EApp (EVar "$core.debug") (EVar "__a0"))) (ELit (LString ", ansDigest = "))) (EApp (EVar "$core.debug") (EVar "__a1"))) (ELit (LString " }"))))))))
 (DTypeSig true "recordedAnswers" (TyFun (TyCon "ProjectIndex") (TyApp (TyCon "List") (TyCon "Answer"))))
-(DFunDef false "recordedAnswers" ((PCon "ProjectIndex" PWild PWild PWild (PCon "None"))) (EListLit))
-(DFunDef false "recordedAnswers" ((PCon "ProjectIndex" PWild PWild PWild (PCon "Some" (PVar "log")))) (EApp (EApp (EVar "sortBy") (ELam ((PVar "x") (PVar "y")) (EApp (EApp (EVar "stringCompare") (EFieldAccess (EVar "x") "ansQuestion")) (EFieldAccess (EVar "y") "ansQuestion")))) (EApp (EApp (EVar "map") (ELam ((PTuple (PVar "key") (PVar "digest"))) (ERecordCreate "Answer" ((fa "ansQuestion" (EVar "key")) (fa "ansDigest" (EVar "digest")))))) (EApp (EApp (EVar "filterList") (ELam ((PVar "kv")) (EApp (EVar "not") (EApp (EApp (EVar "keyCovered") (EVar "log")) (EApp (EVar "fst") (EVar "kv")))))) (EApp (EVar "entries") (EVar "log"))))))
+(DFunDef false "recordedAnswers" ((PCon "ProjectIndex" PWild PWild PWild PWild (PCon "None"))) (EListLit))
+(DFunDef false "recordedAnswers" ((PCon "ProjectIndex" PWild PWild PWild PWild (PCon "Some" (PVar "log")))) (EApp (EApp (EVar "sortBy") (ELam ((PVar "x") (PVar "y")) (EApp (EApp (EVar "stringCompare") (EFieldAccess (EVar "x") "ansQuestion")) (EFieldAccess (EVar "y") "ansQuestion")))) (EApp (EApp (EVar "map") (ELam ((PTuple (PVar "key") (PVar "digest"))) (ERecordCreate "Answer" ((fa "ansQuestion" (EVar "key")) (fa "ansDigest" (EVar "digest")))))) (EApp (EApp (EVar "filterList") (ELam ((PVar "kv")) (EApp (EVar "not") (EApp (EApp (EVar "keyCovered") (EVar "log")) (EApp (EVar "fst") (EVar "kv")))))) (EApp (EVar "entries") (EVar "log"))))))
 (DTypeSig false "keyCovered" (TyFun (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyCon "String")) (TyFun (TyCon "String") (TyCon "Bool"))))
-(DFunDef false "keyCovered" ((PVar "log") (PVar "key")) (EMatch (EApp (EVar "readQuery") (EVar "key")) (arm (PCon "Some" (PVar "q")) () (EApp (EApp (EVar "subsumed") (EVar "log")) (EVar "q"))) (arm (PCon "None") () (EVar "False"))))
+(DFunDef false "keyCovered" ((PVar "log") (PVar "key")) (EMatch (EApp (EApp (EVar "readQuery") (ELit (LString ""))) (EVar "key")) (arm (PCon "Some" (PVar "q")) () (EApp (EApp (EVar "subsumed") (EVar "log")) (EVar "q"))) (arm (PCon "None") () (EVar "False"))))
 (DTypeSig true "answersHold" (TyFun (TyCon "ProjectIndex") (TyFun (TyApp (TyCon "List") (TyCon "Answer")) (TyCon "Bool"))))
-(DFunDef false "answersHold" ((PVar "ix") (PVar "recorded")) (EApp (EApp (EVar "allList") (EApp (EVar "answerHolds") (EVar "ix"))) (EVar "recorded")))
-(DTypeSig false "answerHolds" (TyFun (TyCon "ProjectIndex") (TyFun (TyCon "Answer") (TyCon "Bool"))))
-(DFunDef false "answerHolds" ((PVar "ix") (PVar "a")) (EMatch (EApp (EVar "readQuery") (EFieldAccess (EVar "a") "ansQuestion")) (arm (PCon "None") () (EVar "False")) (arm (PCon "Some" (PVar "q")) () (EBinOp "==" (EApp (EApp (EApp (EVar "answerDigest") (EVar "ix")) (EVar "q")) (EApp (EApp (EVar "asked") (EVar "ix")) (EVar "q"))) (EFieldAccess (EVar "a") "ansDigest")))))
+(DFunDef false "answersHold" ((PVar "ix") (PVar "recorded")) (EMatch (EApp (EVar "nub") (EApp (EApp (EVar "map") (EVar "ansDigestOf")) (EApp (EApp (EVar "filterList") (EVar "isOwnerAnswer")) (EVar "recorded")))) (arm (PList) () (EApp (EApp (EVar "allList") (EApp (EApp (EVar "answerHolds") (EVar "ix")) (ELit (LString "")))) (EVar "recorded"))) (arm (PList (PVar "root")) () (EApp (EApp (EVar "allList") (EApp (EApp (EVar "answerHolds") (EVar "ix")) (EVar "root"))) (EVar "recorded"))) (arm PWild () (EVar "False"))))
+(DTypeSig false "isOwnerAnswer" (TyFun (TyCon "Answer") (TyCon "Bool")))
+(DFunDef false "isOwnerAnswer" ((PVar "a")) (EApp (EApp (EVar "startsWith") (ELit (LString "o:"))) (EFieldAccess (EVar "a") "ansQuestion")))
+(DTypeSig false "ansDigestOf" (TyFun (TyCon "Answer") (TyCon "String")))
+(DFunDef false "ansDigestOf" ((PVar "a")) (EFieldAccess (EVar "a") "ansDigest"))
+(DTypeSig false "answerHolds" (TyFun (TyCon "ProjectIndex") (TyFun (TyCon "String") (TyFun (TyCon "Answer") (TyCon "Bool")))))
+(DFunDef false "answerHolds" ((PVar "ix") (PVar "root") (PVar "a")) (EMatch (EApp (EApp (EVar "readQuery") (EVar "root")) (EFieldAccess (EVar "a") "ansQuestion")) (arm (PCon "None") () (EVar "False")) (arm (PCon "Some" (PVar "q")) () (EBinOp "==" (EApp (EApp (EApp (EVar "answerDigest") (EVar "ix")) (EVar "q")) (EApp (EApp (EVar "asked") (EVar "ix")) (EVar "q"))) (EFieldAccess (EVar "a") "ansDigest")))))
 (DTypeSig true "rowsNamed" (TyFun (TyCon "ProjectIndex") (TyFun (TyCon "Ns") (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "IndexRow"))))))
 (DFunDef false "rowsNamed" ((PVar "ix") (PVar "ns") (PVar "name")) (EBinOp "++" (EApp (EApp (EVar "rowsAsked") (EVar "ix")) (EApp (EApp (EApp (EVar "QNamed") (EVar "ProjectScope")) (EVar "ns")) (EVar "name"))) (EApp (EApp (EVar "rowsAsked") (EVar "ix")) (EApp (EApp (EApp (EVar "QNamed") (EVar "StdlibScope")) (EVar "ns")) (EVar "name")))))
 (DTypeSig true "stdlibRowsNamed" (TyFun (TyCon "ProjectIndex") (TyFun (TyCon "Ns") (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "IndexRow"))))))
@@ -1400,14 +1556,19 @@ localModOfKey key = match readQuery key
 (DFunDef false "stdlibHasValueModule" ((PVar "ix") (PVar "modId")) (EApp (EApp (EVar "yesAsked") (EVar "ix")) (EApp (EVar "QValueModule") (EVar "modId"))))
 (DTypeSig true "indexKnowsModule" (TyFun (TyCon "ProjectIndex") (TyFun (TyCon "String") (TyCon "Bool"))))
 (DFunDef false "indexKnowsModule" ((PVar "ix") (PVar "modId")) (EApp (EApp (EVar "yesAsked") (EVar "ix")) (EApp (EVar "QKnows") (EVar "modId"))))
-(DTypeSig true "indexKnowsWord" (TyFun (TyCon "ProjectIndex") (TyFun (TyCon "String") (TyCon "Bool"))))
-(DFunDef false "indexKnowsWord" ((PVar "ix") (PVar "word")) (EApp (EApp (EVar "yesAsked") (EVar "ix")) (EApp (EVar "QWord") (EVar "word"))))
+(DData Abstract "FileRoot" () ((variant "FileRoot" (ConPos (TyCon "String")))) ())
+(DTypeSig true "fileRootOf" (TyFun (TyCon "ProjectIndex") (TyFun (TyCon "String") (TyCon "FileRoot"))))
+(DFunDef false "fileRootOf" ((PVar "ix") (PVar "path")) (EApp (EVar "FileRoot") (EApp (EApp (EVar "textAsked") (EVar "ix")) (EApp (EVar "QOwner") (EVar "path")))))
+(DTypeSig true "rootRowsNamed" (TyFun (TyCon "ProjectIndex") (TyFun (TyCon "FileRoot") (TyFun (TyCon "Ns") (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "IndexRow")))))))
+(DFunDef false "rootRowsNamed" ((PVar "ix") (PCon "FileRoot" (PVar "root")) (PVar "ns") (PVar "name")) (EBinOp "++" (EApp (EApp (EVar "rowsAsked") (EVar "ix")) (EApp (EApp (EApp (EVar "QNamed") (EApp (EVar "RootScope") (EVar "root"))) (EVar "ns")) (EVar "name"))) (EApp (EApp (EVar "rowsAsked") (EVar "ix")) (EApp (EApp (EApp (EVar "QNamed") (EVar "StdlibScope")) (EVar "ns")) (EVar "name")))))
+(DTypeSig true "rootKnowsWord" (TyFun (TyCon "ProjectIndex") (TyFun (TyCon "FileRoot") (TyFun (TyCon "String") (TyCon "Bool")))))
+(DFunDef false "rootKnowsWord" ((PVar "ix") (PCon "FileRoot" (PVar "root")) (PVar "word")) (EBinOp "||" (EApp (EApp (EVar "yesAsked") (EVar "ix")) (EApp (EApp (EVar "QWord") (EApp (EVar "RootScope") (EVar "root"))) (EVar "word"))) (EApp (EApp (EVar "yesAsked") (EVar "ix")) (EApp (EApp (EVar "QWord") (EVar "StdlibScope")) (EVar "word")))))
 (DTypeSig true "withLocalModStates" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Bool"))) (TyFun (TyCon "ProjectIndex") (TyCon "ProjectIndex"))))
-(DFunDef false "withLocalModStates" ((PVar "states") (PCon "ProjectIndex" (PVar "std") (PVar "proj") PWild (PVar "log"))) (EApp (EApp (EApp (EApp (EVar "ProjectIndex") (EVar "std")) (EVar "proj")) (EVar "states")) (EVar "log")))
+(DFunDef false "withLocalModStates" ((PVar "states") (PCon "ProjectIndex" (PVar "std") (PVar "proj") (PVar "roots") PWild (PVar "log"))) (EApp (EApp (EApp (EApp (EApp (EVar "ProjectIndex") (EVar "std")) (EVar "proj")) (EVar "roots")) (EVar "states")) (EVar "log")))
 (DTypeSig true "localModAsked" (TyFun (TyCon "ProjectIndex") (TyFun (TyCon "String") (TyCon "Bool"))))
 (DFunDef false "localModAsked" ((PVar "ix") (PVar "modId")) (EApp (EApp (EVar "yesAsked") (EVar "ix")) (EApp (EVar "QLocalMod") (EVar "modId"))))
 (DTypeSig true "localModOfKey" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String"))))
-(DFunDef false "localModOfKey" ((PVar "key")) (EMatch (EApp (EVar "readQuery") (EVar "key")) (arm (PCon "Some" (PCon "QLocalMod" (PVar "modId"))) () (EApp (EVar "Some") (EVar "modId"))) (arm PWild () (EVar "None"))))
+(DFunDef false "localModOfKey" ((PVar "key")) (EMatch (EApp (EApp (EVar "readQuery") (ELit (LString ""))) (EVar "key")) (arm (PCon "Some" (PCon "QLocalMod" (PVar "modId"))) () (EApp (EVar "Some") (EVar "modId"))) (arm PWild () (EVar "None"))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Loc" true) (mem "Ty" true) (mem "EffAtomTy" true) (mem "Constraint" true) (mem "Decl" true) (mem "DataVis" true) (mem "Variant" true) (mem "ConPayload" true) (mem "Field" true) (mem "IfaceMethod" true) (mem "ExternDecl" true) (mem "LetBind" true) (mem "tyConUnresolved" false))))
@@ -1416,7 +1577,7 @@ localModOfKey key = match readQuery key
 (DUse false (UseGroup ("support" "util") ((mem "joinWith" false) (mem "listLen" false) (mem "filterList" false) (mem "anyList" false) (mem "allList" false) (mem "startsWith" false))))
 (DUse false (UseGroup ("string") ((mem "trimAscii" false) (mem "split" false))))
 (DUse false (UseGroup ("hash_map") ((mem "HashMap" false) (mem "new" false) (mem "setInPlace" false) (mem "has" false) (mem "findWithDefault" false) (mem "entries" false))))
-(DUse false (UseGroup ("list") ((mem "sortBy" false) (mem "reverse" false))))
+(DUse false (UseGroup ("list") ((mem "sortBy" false) (mem "reverse" false) (mem "nub" false))))
 (DUse false (UseGroup ("path") ((mem "basename" false))))
 (DUse false (UseGroup ("fs") ((mem "mkdirAll" false))))
 (DUse false (UseGroup ("io") ((mem "runVerb" false))))
@@ -1567,13 +1728,18 @@ localModOfKey key = match readQuery key
 (DTypeSig true "stageAndRename" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Unit"))))))
 (DFunDef false "stageAndRename" ((PVar "tmp") (PVar "dest") (PVar "text")) (EBlock (DoLet false false (PVar "staged") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "tmp"))) (ELit (LString "/shard.sx")))) (DoExpr (EMatch (EApp (EApp (EVar "writeFile") (EVar "staged")) (EVar "text")) (arm (PCon "Err" PWild) () (ELit LUnit)) (arm (PCon "Ok" PWild) () (EMatch (EApp (EApp (EVar "rename") (EVar "staged")) (EVar "dest")) (arm (PCon "Err" PWild) () (EApp (EApp (EVar "bestEffort") (ELit (LString "removing the staged file after a failed rename; the shard is simply not written"))) (EApp (EVar "removeFile") (EVar "staged")))) (arm (PCon "Ok" PWild) () (ELit LUnit))))))))
 (DData Private "IndexScope" () ((variant "IndexScope" (ConNamed (field "ixsByName" (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyApp (TyCon "List") (TyCon "IndexRow")))) (field "ixsRows" (TyApp (TyCon "List") (TyCon "IndexRow"))) (field "ixsNames" (TyApp (TyCon "List") (TyCon "String"))) (field "ixsModules" (TyApp (TyCon "List") (TyCon "String"))) (field "ixsWords" (TyApp (TyCon "Ref") (TyApp (TyCon "Option") (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyCon "Unit"))))) (field "ixsDigest" (TyCon "String"))))) ())
-(DData Abstract "ProjectIndex" () ((variant "ProjectIndex" (ConPos (TyCon "IndexScope") (TyCon "IndexScope") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Bool"))) (TyApp (TyCon "Option") (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyCon "String")))))) ())
+(DData Abstract "ProjectIndex" () ((variant "ProjectIndex" (ConPos (TyCon "IndexScope") (TyCon "IndexScope") (TyApp (TyCon "List") (TyCon "ProjectRoot")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Bool"))) (TyApp (TyCon "Option") (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyCon "String")))))) ())
+(DData Private "ProjectRoot" () ((variant "ProjectRoot" (ConNamed (field "prRoot" (TyCon "String")) (field "prRows" (TyApp (TyCon "List") (TyCon "IndexRow"))) (field "prDigest" (TyCon "String")) (field "prScope" (TyApp (TyCon "Ref") (TyApp (TyCon "Option") (TyCon "IndexScope"))))))) ())
 (DTypeSig false "emptyScope" (TyCon "IndexScope"))
 (DFunDef false "emptyScope" () (ERecordCreate "IndexScope" ((fa "ixsByName" (EApp (EVar "new") (ELit LUnit))) (fa "ixsRows" (EListLit)) (fa "ixsNames" (EListLit)) (fa "ixsModules" (EListLit)) (fa "ixsWords" (EApp (EVar "Ref") (EVar "None"))) (fa "ixsDigest" (ELit (LString ""))))))
 (DTypeSig true "emptyProjectIndex" (TyCon "ProjectIndex"))
-(DFunDef false "emptyProjectIndex" () (EApp (EApp (EApp (EApp (EVar "ProjectIndex") (EVar "emptyScope")) (EVar "emptyScope")) (EListLit)) (EVar "None")))
+(DFunDef false "emptyProjectIndex" () (EApp (EApp (EApp (EApp (EApp (EVar "ProjectIndex") (EVar "emptyScope")) (EVar "emptyScope")) (EListLit)) (EListLit)) (EVar "None")))
 (DTypeSig true "mkProjectIndexWith" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "IndexRow")) (TyFun (TyApp (TyCon "List") (TyCon "IndexRow")) (TyCon "ProjectIndex"))))))
-(DFunDef false "mkProjectIndexWith" ((PVar "stdDigest") (PVar "projDigest") (PVar "stdlibRows") (PVar "projectRows")) (EApp (EApp (EApp (EApp (EVar "ProjectIndex") (EApp (EApp (EVar "mkScope") (EVar "stdDigest")) (EVar "stdlibRows"))) (EApp (EApp (EVar "mkScope") (EVar "projDigest")) (EVar "projectRows"))) (EListLit)) (EVar "None")))
+(DFunDef false "mkProjectIndexWith" ((PVar "stdDigest") (PVar "projDigest") (PVar "stdlibRows") (PVar "projectRows")) (EApp (EApp (EApp (EApp (EApp (EVar "ProjectIndex") (EApp (EApp (EVar "mkScope") (EVar "stdDigest")) (EVar "stdlibRows"))) (EApp (EApp (EVar "mkScope") (EVar "projDigest")) (EVar "projectRows"))) (EListLit)) (EListLit)) (EVar "None")))
+(DTypeSig true "mkProjectIndexRoots" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "IndexRow")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "IndexRow")))) (TyCon "ProjectIndex")))))
+(DFunDef false "mkProjectIndexRoots" ((PVar "stdDigest") (PVar "stdlibRows") (PVar "roots")) (EBlock (DoLet false false (PVar "proj") (EApp (EApp (EVar "mkScope") (EApp (EVar "combineDigests") (EApp (EApp (EDictApp "flatMap") (ELam ((PTuple PWild (PVar "ds") PWild)) (EVar "ds"))) (EVar "roots")))) (EApp (EApp (EDictApp "flatMap") (ELam ((PTuple PWild PWild (PVar "rows"))) (EVar "rows"))) (EVar "roots")))) (DoLet false false (PVar "shared") (EBinOp "==" (EApp (EVar "listLen") (EVar "roots")) (ELit (LInt 1)))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "ProjectIndex") (EApp (EApp (EVar "mkScope") (EVar "stdDigest")) (EVar "stdlibRows"))) (EVar "proj")) (EApp (EApp (EMethodRef "map") (EApp (EApp (EVar "projectRoot") (EVar "shared")) (EVar "proj"))) (EVar "roots"))) (EListLit)) (EVar "None")))))
+(DTypeSig false "projectRoot" (TyFun (TyCon "Bool") (TyFun (TyCon "IndexScope") (TyFun (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "IndexRow"))) (TyCon "ProjectRoot")))))
+(DFunDef false "projectRoot" ((PVar "shared") (PVar "proj") (PTuple (PVar "root") (PVar "digests") (PVar "rows"))) (ERecordCreate "ProjectRoot" ((fa "prRoot" (EVar "root")) (fa "prRows" (EVar "rows")) (fa "prDigest" (EApp (EVar "combineDigests") (EVar "digests"))) (fa "prScope" (EApp (EVar "Ref") (EIf (EVar "shared") (EApp (EVar "Some") (EVar "proj")) (EVar "None")))))))
 (DTypeSig true "combineDigests" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "String")))
 (DFunDef false "combineDigests" ((PVar "digests")) (EBlock (DoLet false false (PVar "joined") (EApp (EApp (EVar "joinWith") (ELit (LString ";"))) (EVar "digests"))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "listLen") (EVar "digests")))) (ELit (LString "."))) (EApp (EVar "$core.display") (EApp (EVar "hashStringHex") (EVar "joined")))) (ELit (LString "."))) (EApp (EVar "$core.display") (EApp (EVar "stringLength") (EVar "joined")))) (ELit (LString ""))))))
 (DTypeSig true "indexFingerprint" (TyFun (TyCon "ProjectIndex") (TyCon "String")))
@@ -1605,24 +1771,31 @@ localModOfKey key = match readQuery key
 (DFunDef false "dropRepeats" ((PCons (PVar "a") (PCons (PVar "b") (PVar "rest")))) (EIf (EBinOp "==" (EVar "a") (EVar "b")) (EApp (EVar "dropRepeats") (EBinOp "::" (EVar "b") (EVar "rest"))) (EBinOp "::" (EVar "a") (EApp (EVar "dropRepeats") (EBinOp "::" (EVar "b") (EVar "rest"))))))
 (DTypeSig false "scopeNamed" (TyFun (TyCon "IndexScope") (TyFun (TyCon "Ns") (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "IndexRow"))))))
 (DFunDef false "scopeNamed" ((PVar "s") (PVar "ns") (PVar "name")) (EApp (EApp (EVar "filterList") (ELam ((PVar "r")) (EBinOp "==" (EApp (EVar "rowNs") (EFieldAccess (EVar "r") "ixrKind")) (EVar "ns")))) (EApp (EApp (EApp (EVar "findWithDefault") (EListLit)) (EVar "name")) (EFieldAccess (EVar "s") "ixsByName"))))
-(DData Private "Scope" () ((variant "ProjectScope" (ConPos)) (variant "StdlibScope" (ConPos))) ())
-(DImpl true "Eq" ((TyCon "Scope")) () ((im "eq" ((PVar "__x") (PVar "__y")) (EMatch (ETuple (EVar "__x") (EVar "__y")) (arm (PTuple (PCon "ProjectScope") (PCon "ProjectScope")) () (EVar "True")) (arm (PTuple (PCon "StdlibScope") (PCon "StdlibScope")) () (EVar "True")) (arm (PTuple PWild PWild) () (EVar "False"))))))
+(DData Private "Scope" () ((variant "ProjectScope" (ConPos)) (variant "StdlibScope" (ConPos)) (variant "RootScope" (ConPos (TyCon "String")))) ())
+(DImpl true "Eq" ((TyCon "Scope")) () ((im "eq" ((PVar "__x") (PVar "__y")) (EMatch (ETuple (EVar "__x") (EVar "__y")) (arm (PTuple (PCon "ProjectScope") (PCon "ProjectScope")) () (EVar "True")) (arm (PTuple (PCon "StdlibScope") (PCon "StdlibScope")) () (EVar "True")) (arm (PTuple (PCon "RootScope" (PVar "__a0")) (PCon "RootScope" (PVar "__b0"))) () (EApp (EApp (EVar "$core.eq") (EVar "__a0")) (EVar "__b0"))) (arm (PTuple PWild PWild) () (EVar "False"))))))
 (DTypeSig false "scopeOf" (TyFun (TyCon "ProjectIndex") (TyFun (TyCon "Scope") (TyCon "IndexScope"))))
-(DFunDef false "scopeOf" ((PCon "ProjectIndex" PWild (PVar "proj") PWild PWild) (PCon "ProjectScope")) (EVar "proj"))
-(DFunDef false "scopeOf" ((PCon "ProjectIndex" (PVar "std") PWild PWild PWild) (PCon "StdlibScope")) (EVar "std"))
+(DFunDef false "scopeOf" ((PCon "ProjectIndex" PWild (PVar "proj") PWild PWild PWild) (PCon "ProjectScope")) (EVar "proj"))
+(DFunDef false "scopeOf" ((PCon "ProjectIndex" (PVar "std") PWild PWild PWild PWild) (PCon "StdlibScope")) (EVar "std"))
+(DFunDef false "scopeOf" ((PCon "ProjectIndex" PWild PWild (PVar "roots") PWild PWild) (PCon "RootScope" (PVar "root"))) (EApp (EApp (EVar "rootScope") (EVar "root")) (EVar "roots")))
+(DTypeSig false "rootScope" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "ProjectRoot")) (TyCon "IndexScope"))))
+(DFunDef false "rootScope" (PWild (PList)) (EVar "emptyScope"))
+(DFunDef false "rootScope" ((PVar "root") (PCons (PVar "r") (PVar "rest"))) (EIf (EBinOp "/=" (EFieldAccess (EVar "r") "prRoot") (EVar "root")) (EApp (EApp (EVar "rootScope") (EVar "root")) (EVar "rest")) (EIf (EVar "otherwise") (EMatch (EUnOp "!" (EFieldAccess (EVar "r") "prScope")) (arm (PCon "Some" (PVar "s")) () (EVar "s")) (arm (PCon "None") () (EBlock (DoLet false false (PVar "s") (EApp (EApp (EVar "mkScope") (EFieldAccess (EVar "r") "prDigest")) (EFieldAccess (EVar "r") "prRows"))) (DoExpr (EApp (EApp (EVar "setRef") (EFieldAccess (EVar "r") "prScope")) (EApp (EVar "Some") (EVar "s")))) (DoExpr (EVar "s"))))) (EApp (EVar "__fallthrough__") (ELit LUnit)))))
+(DTypeSig false "ownerRootOf" (TyFun (TyApp (TyCon "List") (TyCon "ProjectRoot")) (TyFun (TyCon "String") (TyCon "String"))))
+(DFunDef false "ownerRootOf" ((PVar "roots") (PVar "path")) (ELetGroup ((lgb "go" (clause ((PVar "best") (PList)) (EVar "best")) (clause ((PVar "best") (PCons (PVar "r") (PVar "rest"))) (EIf (EBinOp "&&" (EBinOp ">" (EApp (EVar "stringLength") (EFieldAccess (EVar "r") "prRoot")) (EApp (EVar "stringLength") (EVar "best"))) (EApp (EApp (EVar "startsWith") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EFieldAccess (EVar "r") "prRoot"))) (ELit (LString "/")))) (EVar "path"))) (EApp (EApp (EVar "go") (EFieldAccess (EVar "r") "prRoot")) (EVar "rest")) (EApp (EApp (EVar "go") (EVar "best")) (EVar "rest")))))) (EApp (EApp (EVar "go") (ELit (LString ""))) (EVar "roots"))))
 (DTypeSig false "scopeDigestOf" (TyFun (TyCon "ProjectIndex") (TyFun (TyCon "Scope") (TyCon "String"))))
 (DFunDef false "scopeDigestOf" ((PVar "ix") (PVar "scope")) (EBlock (DoLet false false (PVar "s") (EApp (EApp (EVar "scopeOf") (EVar "ix")) (EVar "scope"))) (DoExpr (EFieldAccess (EVar "s") "ixsDigest"))))
-(DData Private "Query" () ((variant "QNamed" (ConPos (TyCon "Scope") (TyCon "Ns") (TyCon "String"))) (variant "QScope" (ConPos (TyCon "Scope"))) (variant "QKnows" (ConPos (TyCon "String"))) (variant "QValueModule" (ConPos (TyCon "String"))) (variant "QLocalMod" (ConPos (TyCon "String"))) (variant "QWord" (ConPos (TyCon "String")))) ())
-(DData Private "Reply" () ((variant "ARows" (ConPos (TyApp (TyCon "List") (TyCon "IndexRow")))) (variant "AYes" (ConPos (TyCon "Bool")))) ())
+(DData Private "Query" () ((variant "QNamed" (ConPos (TyCon "Scope") (TyCon "Ns") (TyCon "String"))) (variant "QScope" (ConPos (TyCon "Scope"))) (variant "QKnows" (ConPos (TyCon "String"))) (variant "QValueModule" (ConPos (TyCon "String"))) (variant "QLocalMod" (ConPos (TyCon "String"))) (variant "QWord" (ConPos (TyCon "Scope") (TyCon "String"))) (variant "QOwner" (ConPos (TyCon "String")))) ())
+(DData Private "Reply" () ((variant "ARows" (ConPos (TyApp (TyCon "List") (TyCon "IndexRow")))) (variant "AYes" (ConPos (TyCon "Bool"))) (variant "AText" (ConPos (TyCon "String")))) ())
 (DTypeSig false "answerOf" (TyFun (TyCon "ProjectIndex") (TyFun (TyCon "Query") (TyCon "Reply"))))
 (DFunDef false "answerOf" ((PVar "ix") (PCon "QNamed" (PVar "scope") (PVar "ns") (PVar "name"))) (EApp (EVar "ARows") (EApp (EApp (EApp (EVar "scopeNamed") (EApp (EApp (EVar "scopeOf") (EVar "ix")) (EVar "scope"))) (EVar "ns")) (EVar "name"))))
 (DFunDef false "answerOf" ((PVar "ix") (PCon "QScope" (PVar "scope"))) (EBlock (DoLet false false (PVar "s") (EApp (EApp (EVar "scopeOf") (EVar "ix")) (EVar "scope"))) (DoExpr (EApp (EVar "ARows") (EFieldAccess (EVar "s") "ixsRows")))))
 (DFunDef false "answerOf" ((PVar "ix") (PCon "QKnows" (PVar "modId"))) (EBlock (DoLet false false (PVar "inModule") (ELam ((PVar "r")) (EBinOp "==" (EFieldAccess (EVar "r") "ixrModule") (EVar "modId")))) (DoLet false false (PVar "proj") (EApp (EApp (EVar "scopeOf") (EVar "ix")) (EVar "ProjectScope"))) (DoLet false false (PVar "std") (EApp (EApp (EVar "scopeOf") (EVar "ix")) (EVar "StdlibScope"))) (DoExpr (EApp (EVar "AYes") (EBinOp "||" (EApp (EApp (EVar "anyList") (EVar "inModule")) (EFieldAccess (EVar "proj") "ixsRows")) (EApp (EApp (EVar "anyList") (EVar "inModule")) (EFieldAccess (EVar "std") "ixsRows")))))))
 (DFunDef false "answerOf" ((PVar "ix") (PCon "QValueModule" (PVar "modId"))) (EBlock (DoLet false false (PVar "std") (EApp (EApp (EVar "scopeOf") (EVar "ix")) (EVar "StdlibScope"))) (DoExpr (EApp (EVar "AYes") (EApp (EApp (EDictApp "elem") (EVar "modId")) (EFieldAccess (EVar "std") "ixsModules"))))))
 (DFunDef false "answerOf" ((PVar "ix") (PCon "QLocalMod" (PVar "modId"))) (EApp (EVar "AYes") (EBinOp "==" (EApp (EApp (EVar "localModState") (EVar "ix")) (EVar "modId")) (EApp (EVar "Some") (EVar "True")))))
-(DFunDef false "answerOf" ((PVar "ix") (PCon "QWord" (PVar "word"))) (EBlock (DoLet false false (PVar "proj") (EApp (EApp (EVar "scopeOf") (EVar "ix")) (EVar "ProjectScope"))) (DoLet false false (PVar "std") (EApp (EApp (EVar "scopeOf") (EVar "ix")) (EVar "StdlibScope"))) (DoExpr (EApp (EVar "AYes") (EBinOp "||" (EApp (EApp (EVar "has") (EVar "word")) (EApp (EVar "scopeWords") (EVar "proj"))) (EApp (EApp (EVar "has") (EVar "word")) (EApp (EVar "scopeWords") (EVar "std"))))))))
+(DFunDef false "answerOf" ((PVar "ix") (PCon "QWord" (PVar "scope") (PVar "word"))) (EApp (EVar "AYes") (EApp (EApp (EVar "has") (EVar "word")) (EApp (EVar "scopeWords") (EApp (EApp (EVar "scopeOf") (EVar "ix")) (EVar "scope"))))))
+(DFunDef false "answerOf" ((PCon "ProjectIndex" PWild PWild (PVar "roots") PWild PWild) (PCon "QOwner" (PVar "path"))) (EApp (EVar "AText") (EApp (EApp (EVar "ownerRootOf") (EVar "roots")) (EVar "path"))))
 (DTypeSig false "localModState" (TyFun (TyCon "ProjectIndex") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "Bool")))))
-(DFunDef false "localModState" ((PCon "ProjectIndex" PWild PWild (PVar "states") PWild) (PVar "modId")) (EApp (EApp (EVar "lookupState") (EVar "modId")) (EVar "states")))
+(DFunDef false "localModState" ((PCon "ProjectIndex" PWild PWild PWild (PVar "states") PWild) (PVar "modId")) (EApp (EApp (EVar "lookupState") (EVar "modId")) (EVar "states")))
 (DTypeSig false "lookupState" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Bool"))) (TyApp (TyCon "Option") (TyCon "Bool")))))
 (DFunDef false "lookupState" (PWild (PList)) (EVar "None"))
 (DFunDef false "lookupState" ((PVar "modId") (PCons (PTuple (PVar "m") (PVar "present")) (PVar "rest"))) (EIf (EBinOp "==" (EVar "m") (EVar "modId")) (EApp (EVar "Some") (EVar "present")) (EApp (EApp (EVar "lookupState") (EVar "modId")) (EVar "rest"))))
@@ -1631,23 +1804,26 @@ localModOfKey key = match readQuery key
 (DFunDef false "answerDigest" ((PVar "ix") (PCon "QLocalMod" (PVar "modId")) PWild) (EMatch (EApp (EApp (EVar "localModState") (EVar "ix")) (EVar "modId")) (arm (PCon "Some" (PCon "True")) () (ELit (LString "t"))) (arm (PCon "Some" (PCon "False")) () (ELit (LString "f"))) (arm (PCon "None") () (ELit (LString "?")))))
 (DFunDef false "answerDigest" (PWild PWild (PCon "ARows" (PVar "rows"))) (EApp (EVar "rowsDigest") (EVar "rows")))
 (DFunDef false "answerDigest" (PWild PWild (PCon "AYes" (PVar "yes"))) (EIf (EVar "yes") (ELit (LString "t")) (ELit (LString "f"))))
+(DFunDef false "answerDigest" (PWild PWild (PCon "AText" (PVar "text"))) (EVar "text"))
 (DTypeSig false "queryKey" (TyFun (TyCon "Query") (TyCon "String")))
 (DFunDef false "queryKey" ((PCon "QNamed" (PVar "scope") (PVar "ns") (PVar "name"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "n")) (EApp (EVar "$core.display") (EApp (EVar "scopeTag") (EVar "scope")))) (ELit (LString ""))) (EApp (EVar "$core.display") (EApp (EVar "nsTag") (EVar "ns")))) (ELit (LString ":"))) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString ""))))
 (DFunDef false "queryKey" ((PCon "QScope" (PVar "scope"))) (EBinOp "++" (EBinOp "++" (ELit (LString "a")) (EApp (EVar "$core.display") (EApp (EVar "scopeTag") (EVar "scope")))) (ELit (LString ""))))
 (DFunDef false "queryKey" ((PCon "QKnows" (PVar "modId"))) (EBinOp "++" (EBinOp "++" (ELit (LString "k:")) (EApp (EVar "$core.display") (EVar "modId"))) (ELit (LString ""))))
 (DFunDef false "queryKey" ((PCon "QValueModule" (PVar "modId"))) (EBinOp "++" (EBinOp "++" (ELit (LString "m:")) (EApp (EVar "$core.display") (EVar "modId"))) (ELit (LString ""))))
 (DFunDef false "queryKey" ((PCon "QLocalMod" (PVar "modId"))) (EBinOp "++" (EBinOp "++" (ELit (LString "l:")) (EApp (EVar "$core.display") (EVar "modId"))) (ELit (LString ""))))
-(DFunDef false "queryKey" ((PCon "QWord" (PVar "word"))) (EBinOp "++" (EBinOp "++" (ELit (LString "w:")) (EApp (EVar "$core.display") (EVar "word"))) (ELit (LString ""))))
+(DFunDef false "queryKey" ((PCon "QWord" (PVar "scope") (PVar "word"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "w")) (EApp (EVar "$core.display") (EApp (EVar "scopeTag") (EVar "scope")))) (ELit (LString ":"))) (EApp (EVar "$core.display") (EVar "word"))) (ELit (LString ""))))
+(DFunDef false "queryKey" ((PCon "QOwner" (PVar "path"))) (EBinOp "++" (EBinOp "++" (ELit (LString "o:")) (EApp (EVar "$core.display") (EVar "path"))) (ELit (LString ""))))
 (DTypeSig false "scopeTag" (TyFun (TyCon "Scope") (TyCon "String")))
 (DFunDef false "scopeTag" ((PCon "ProjectScope")) (ELit (LString "p")))
 (DFunDef false "scopeTag" ((PCon "StdlibScope")) (ELit (LString "s")))
+(DFunDef false "scopeTag" ((PCon "RootScope" PWild)) (ELit (LString "r")))
 (DTypeSig false "nsTag" (TyFun (TyCon "Ns") (TyCon "String")))
 (DFunDef false "nsTag" ((PCon "NsValue")) (ELit (LString "v")))
 (DFunDef false "nsTag" ((PCon "NsType")) (ELit (LString "t")))
-(DTypeSig false "readQuery" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "Query"))))
-(DFunDef false "readQuery" ((PVar "key")) (EBlock (DoLet false false (PVar "n") (EApp (EVar "stringLength") (EVar "key"))) (DoLet false false (PVar "tag") (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 0))) (ELit (LInt 1))) (EVar "key"))) (DoExpr (EIf (EBinOp "&&" (EBinOp "&&" (EBinOp "==" (EVar "tag") (ELit (LString "n"))) (EBinOp ">=" (EVar "n") (ELit (LInt 4)))) (EBinOp "==" (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 3))) (ELit (LInt 4))) (EVar "key")) (ELit (LString ":")))) (EMatch (ETuple (EApp (EVar "scopeOfTag") (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 1))) (ELit (LInt 2))) (EVar "key"))) (EApp (EVar "nsOfTag") (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 2))) (ELit (LInt 3))) (EVar "key")))) (arm (PTuple (PCon "Some" (PVar "scope")) (PCon "Some" (PVar "ns"))) () (EApp (EVar "Some") (EApp (EApp (EApp (EVar "QNamed") (EVar "scope")) (EVar "ns")) (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 4))) (EVar "n")) (EVar "key"))))) (arm PWild () (EVar "None"))) (EIf (EBinOp "&&" (EBinOp "==" (EVar "tag") (ELit (LString "a"))) (EBinOp "==" (EVar "n") (ELit (LInt 2)))) (EApp (EApp (EMethodRef "map") (EVar "QScope")) (EApp (EVar "scopeOfTag") (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 1))) (ELit (LInt 2))) (EVar "key")))) (EIf (EBinOp "&&" (EBinOp "&&" (EBinOp "==" (EVar "tag") (ELit (LString "k"))) (EBinOp ">=" (EVar "n") (ELit (LInt 2)))) (EBinOp "==" (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 1))) (ELit (LInt 2))) (EVar "key")) (ELit (LString ":")))) (EApp (EVar "Some") (EApp (EVar "QKnows") (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 2))) (EVar "n")) (EVar "key")))) (EIf (EBinOp "&&" (EBinOp "&&" (EBinOp "==" (EVar "tag") (ELit (LString "m"))) (EBinOp ">=" (EVar "n") (ELit (LInt 2)))) (EBinOp "==" (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 1))) (ELit (LInt 2))) (EVar "key")) (ELit (LString ":")))) (EApp (EVar "Some") (EApp (EVar "QValueModule") (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 2))) (EVar "n")) (EVar "key")))) (EIf (EBinOp "&&" (EBinOp "&&" (EBinOp "==" (EVar "tag") (ELit (LString "l"))) (EBinOp ">=" (EVar "n") (ELit (LInt 2)))) (EBinOp "==" (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 1))) (ELit (LInt 2))) (EVar "key")) (ELit (LString ":")))) (EApp (EVar "Some") (EApp (EVar "QLocalMod") (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 2))) (EVar "n")) (EVar "key")))) (EIf (EBinOp "&&" (EBinOp "&&" (EBinOp "==" (EVar "tag") (ELit (LString "w"))) (EBinOp ">=" (EVar "n") (ELit (LInt 2)))) (EBinOp "==" (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 1))) (ELit (LInt 2))) (EVar "key")) (ELit (LString ":")))) (EApp (EVar "Some") (EApp (EVar "QWord") (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 2))) (EVar "n")) (EVar "key")))) (EVar "None"))))))))))
-(DTypeSig false "scopeOfTag" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "Scope"))))
-(DFunDef false "scopeOfTag" ((PVar "t")) (EIf (EBinOp "==" (EVar "t") (ELit (LString "p"))) (EApp (EVar "Some") (EVar "ProjectScope")) (EIf (EBinOp "==" (EVar "t") (ELit (LString "s"))) (EApp (EVar "Some") (EVar "StdlibScope")) (EVar "None"))))
+(DTypeSig false "readQuery" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "Query")))))
+(DFunDef false "readQuery" ((PVar "root") (PVar "key")) (EBlock (DoLet false false (PVar "n") (EApp (EVar "stringLength") (EVar "key"))) (DoLet false false (PVar "tag") (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 0))) (ELit (LInt 1))) (EVar "key"))) (DoExpr (EIf (EBinOp "&&" (EBinOp "&&" (EBinOp "==" (EVar "tag") (ELit (LString "n"))) (EBinOp ">=" (EVar "n") (ELit (LInt 4)))) (EBinOp "==" (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 3))) (ELit (LInt 4))) (EVar "key")) (ELit (LString ":")))) (EMatch (ETuple (EApp (EApp (EVar "scopeOfTag") (EVar "root")) (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 1))) (ELit (LInt 2))) (EVar "key"))) (EApp (EVar "nsOfTag") (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 2))) (ELit (LInt 3))) (EVar "key")))) (arm (PTuple (PCon "Some" (PVar "scope")) (PCon "Some" (PVar "ns"))) () (EApp (EVar "Some") (EApp (EApp (EApp (EVar "QNamed") (EVar "scope")) (EVar "ns")) (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 4))) (EVar "n")) (EVar "key"))))) (arm PWild () (EVar "None"))) (EIf (EBinOp "&&" (EBinOp "==" (EVar "tag") (ELit (LString "a"))) (EBinOp "==" (EVar "n") (ELit (LInt 2)))) (EApp (EApp (EMethodRef "map") (EVar "QScope")) (EApp (EApp (EVar "scopeOfTag") (EVar "root")) (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 1))) (ELit (LInt 2))) (EVar "key")))) (EIf (EBinOp "&&" (EBinOp "&&" (EBinOp "==" (EVar "tag") (ELit (LString "k"))) (EBinOp ">=" (EVar "n") (ELit (LInt 2)))) (EBinOp "==" (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 1))) (ELit (LInt 2))) (EVar "key")) (ELit (LString ":")))) (EApp (EVar "Some") (EApp (EVar "QKnows") (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 2))) (EVar "n")) (EVar "key")))) (EIf (EBinOp "&&" (EBinOp "&&" (EBinOp "==" (EVar "tag") (ELit (LString "m"))) (EBinOp ">=" (EVar "n") (ELit (LInt 2)))) (EBinOp "==" (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 1))) (ELit (LInt 2))) (EVar "key")) (ELit (LString ":")))) (EApp (EVar "Some") (EApp (EVar "QValueModule") (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 2))) (EVar "n")) (EVar "key")))) (EIf (EBinOp "&&" (EBinOp "&&" (EBinOp "==" (EVar "tag") (ELit (LString "l"))) (EBinOp ">=" (EVar "n") (ELit (LInt 2)))) (EBinOp "==" (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 1))) (ELit (LInt 2))) (EVar "key")) (ELit (LString ":")))) (EApp (EVar "Some") (EApp (EVar "QLocalMod") (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 2))) (EVar "n")) (EVar "key")))) (EIf (EBinOp "&&" (EBinOp "&&" (EBinOp "==" (EVar "tag") (ELit (LString "w"))) (EBinOp ">=" (EVar "n") (ELit (LInt 3)))) (EBinOp "==" (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 2))) (ELit (LInt 3))) (EVar "key")) (ELit (LString ":")))) (EApp (EApp (EMethodRef "map") (ELam ((PVar "scope")) (EApp (EApp (EVar "QWord") (EVar "scope")) (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 3))) (EVar "n")) (EVar "key"))))) (EApp (EApp (EVar "scopeOfTag") (EVar "root")) (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 1))) (ELit (LInt 2))) (EVar "key")))) (EIf (EBinOp "&&" (EBinOp "&&" (EBinOp "==" (EVar "tag") (ELit (LString "o"))) (EBinOp ">=" (EVar "n") (ELit (LInt 2)))) (EBinOp "==" (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 1))) (ELit (LInt 2))) (EVar "key")) (ELit (LString ":")))) (EApp (EVar "Some") (EApp (EVar "QOwner") (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 2))) (EVar "n")) (EVar "key")))) (EVar "None")))))))))))
+(DTypeSig false "scopeOfTag" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "Scope")))))
+(DFunDef false "scopeOfTag" ((PVar "root") (PVar "t")) (EIf (EBinOp "==" (EVar "t") (ELit (LString "p"))) (EApp (EVar "Some") (EVar "ProjectScope")) (EIf (EBinOp "==" (EVar "t") (ELit (LString "s"))) (EApp (EVar "Some") (EVar "StdlibScope")) (EIf (EBinOp "==" (EVar "t") (ELit (LString "r"))) (EApp (EVar "Some") (EApp (EVar "RootScope") (EVar "root"))) (EVar "None")))))
 (DTypeSig false "nsOfTag" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "Ns"))))
 (DFunDef false "nsOfTag" ((PVar "t")) (EIf (EBinOp "==" (EVar "t") (ELit (LString "v"))) (EApp (EVar "Some") (EVar "NsValue")) (EIf (EBinOp "==" (EVar "t") (ELit (LString "t"))) (EApp (EVar "Some") (EVar "NsType")) (EVar "None"))))
 (DTypeSig false "scopesOf" (TyFun (TyCon "Query") (TyApp (TyCon "List") (TyCon "Scope"))))
@@ -1656,31 +1832,38 @@ localModOfKey key = match readQuery key
 (DFunDef false "scopesOf" ((PCon "QKnows" PWild)) (EListLit (EVar "ProjectScope") (EVar "StdlibScope")))
 (DFunDef false "scopesOf" ((PCon "QValueModule" PWild)) (EListLit (EVar "StdlibScope")))
 (DFunDef false "scopesOf" ((PCon "QLocalMod" PWild)) (EListLit))
-(DFunDef false "scopesOf" ((PCon "QWord" PWild)) (EListLit (EVar "ProjectScope") (EVar "StdlibScope")))
+(DFunDef false "scopesOf" ((PCon "QWord" (PVar "scope") PWild)) (EListLit (EVar "scope")))
+(DFunDef false "scopesOf" ((PCon "QOwner" PWild)) (EListLit))
 (DTypeSig false "asked" (TyFun (TyCon "ProjectIndex") (TyFun (TyCon "Query") (TyCon "Reply"))))
-(DFunDef false "asked" ((PVar "ix") (PVar "q")) (EBlock (DoLet false false (PVar "a") (EApp (EApp (EVar "answerOf") (EVar "ix")) (EVar "q"))) (DoLet false false PWild (EMatch (EVar "ix") (arm (PCon "ProjectIndex" PWild PWild PWild (PCon "Some" (PVar "log"))) () (EApp (EApp (EApp (EApp (EVar "logAnswer") (EVar "log")) (EVar "ix")) (EVar "q")) (EVar "a"))) (arm (PCon "ProjectIndex" PWild PWild PWild (PCon "None")) () (ELit LUnit)))) (DoExpr (EVar "a"))))
+(DFunDef false "asked" ((PVar "ix") (PVar "q")) (EBlock (DoLet false false (PVar "a") (EApp (EApp (EVar "answerOf") (EVar "ix")) (EVar "q"))) (DoLet false false PWild (EMatch (EVar "ix") (arm (PCon "ProjectIndex" PWild PWild PWild PWild (PCon "Some" (PVar "log"))) () (EApp (EApp (EApp (EApp (EVar "logAnswer") (EVar "log")) (EVar "ix")) (EVar "q")) (EVar "a"))) (arm (PCon "ProjectIndex" PWild PWild PWild PWild (PCon "None")) () (ELit LUnit)))) (DoExpr (EVar "a"))))
 (DTypeSig false "logAnswer" (TyFun (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyCon "String")) (TyFun (TyCon "ProjectIndex") (TyFun (TyCon "Query") (TyFun (TyCon "Reply") (TyCon "Unit"))))))
 (DFunDef false "logAnswer" ((PVar "log") (PVar "ix") (PVar "q") (PVar "a")) (EIf (EApp (EApp (EVar "subsumed") (EVar "log")) (EVar "q")) (ELit LUnit) (EApp (EApp (EApp (EVar "setInPlace") (EApp (EVar "queryKey") (EVar "q"))) (EApp (EApp (EApp (EVar "answerDigest") (EVar "ix")) (EVar "q")) (EVar "a"))) (EVar "log"))))
 (DTypeSig false "subsumed" (TyFun (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyCon "String")) (TyFun (TyCon "Query") (TyCon "Bool"))))
 (DFunDef false "subsumed" ((PVar "log") (PVar "q")) (EMatch (EApp (EVar "scopesOf") (EVar "q")) (arm (PList) () (EVar "False")) (arm (PVar "scopes") () (EApp (EApp (EVar "allList") (ELam ((PVar "s")) (EApp (EApp (EVar "has") (EApp (EVar "queryKey") (EApp (EVar "QScope") (EVar "s")))) (EVar "log")))) (EVar "scopes")))))
 (DTypeSig false "rowsAsked" (TyFun (TyCon "ProjectIndex") (TyFun (TyCon "Query") (TyApp (TyCon "List") (TyCon "IndexRow")))))
-(DFunDef false "rowsAsked" ((PVar "ix") (PVar "q")) (EMatch (EApp (EApp (EVar "asked") (EVar "ix")) (EVar "q")) (arm (PCon "ARows" (PVar "rows")) () (EVar "rows")) (arm (PCon "AYes" PWild) () (EListLit))))
+(DFunDef false "rowsAsked" ((PVar "ix") (PVar "q")) (EMatch (EApp (EApp (EVar "asked") (EVar "ix")) (EVar "q")) (arm (PCon "ARows" (PVar "rows")) () (EVar "rows")) (arm PWild () (EListLit))))
 (DTypeSig false "yesAsked" (TyFun (TyCon "ProjectIndex") (TyFun (TyCon "Query") (TyCon "Bool"))))
-(DFunDef false "yesAsked" ((PVar "ix") (PVar "q")) (EMatch (EApp (EApp (EVar "asked") (EVar "ix")) (EVar "q")) (arm (PCon "AYes" (PVar "yes")) () (EVar "yes")) (arm (PCon "ARows" PWild) () (EVar "False"))))
+(DFunDef false "yesAsked" ((PVar "ix") (PVar "q")) (EMatch (EApp (EApp (EVar "asked") (EVar "ix")) (EVar "q")) (arm (PCon "AYes" (PVar "yes")) () (EVar "yes")) (arm PWild () (EVar "False"))))
+(DTypeSig false "textAsked" (TyFun (TyCon "ProjectIndex") (TyFun (TyCon "Query") (TyCon "String"))))
+(DFunDef false "textAsked" ((PVar "ix") (PVar "q")) (EMatch (EApp (EApp (EVar "asked") (EVar "ix")) (EVar "q")) (arm (PCon "AText" (PVar "text")) () (EVar "text")) (arm PWild () (ELit (LString "")))))
 (DTypeSig true "recording" (TyFun (TyCon "ProjectIndex") (TyCon "ProjectIndex")))
-(DFunDef false "recording" ((PCon "ProjectIndex" (PVar "std") (PVar "proj") (PVar "locals") PWild)) (EApp (EApp (EApp (EApp (EVar "ProjectIndex") (EVar "std")) (EVar "proj")) (EVar "locals")) (EApp (EVar "Some") (EApp (EVar "new") (ELit LUnit)))))
+(DFunDef false "recording" ((PCon "ProjectIndex" (PVar "std") (PVar "proj") (PVar "roots") (PVar "locals") PWild)) (EApp (EApp (EApp (EApp (EApp (EVar "ProjectIndex") (EVar "std")) (EVar "proj")) (EVar "roots")) (EVar "locals")) (EApp (EVar "Some") (EApp (EVar "new") (ELit LUnit)))))
 (DData Public "Answer" () ((variant "Answer" (ConNamed (field "ansQuestion" (TyCon "String")) (field "ansDigest" (TyCon "String"))))) ())
 (DImpl true "Eq" ((TyCon "Answer")) () ((im "eq" ((PVar "__x") (PVar "__y")) (EMatch (ETuple (EVar "__x") (EVar "__y")) (arm (PTuple (PRec "Answer" ((rf "ansQuestion" (PVar "__a0")) (rf "ansDigest" (PVar "__a1"))) false) (PRec "Answer" ((rf "ansQuestion" (PVar "__b0")) (rf "ansDigest" (PVar "__b1"))) false)) () (EBinOp "&&" (EApp (EApp (EVar "$core.eq") (EVar "__a0")) (EVar "__b0")) (EApp (EApp (EVar "$core.eq") (EVar "__a1")) (EVar "__b1"))))))))
 (DImpl true "Debug" ((TyCon "Answer")) () ((im "debug" ((PVar "__x")) (EMatch (EVar "__x") (arm (PRec "Answer" ((rf "ansQuestion" (PVar "__a0")) (rf "ansDigest" (PVar "__a1"))) false) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "Answer {")) (ELit (LString " ansQuestion = "))) (EApp (EVar "$core.debug") (EVar "__a0"))) (ELit (LString ", ansDigest = "))) (EApp (EVar "$core.debug") (EVar "__a1"))) (ELit (LString " }"))))))))
 (DTypeSig true "recordedAnswers" (TyFun (TyCon "ProjectIndex") (TyApp (TyCon "List") (TyCon "Answer"))))
-(DFunDef false "recordedAnswers" ((PCon "ProjectIndex" PWild PWild PWild (PCon "None"))) (EListLit))
-(DFunDef false "recordedAnswers" ((PCon "ProjectIndex" PWild PWild PWild (PCon "Some" (PVar "log")))) (EApp (EApp (EVar "sortBy") (ELam ((PVar "x") (PVar "y")) (EApp (EApp (EVar "stringCompare") (EFieldAccess (EVar "x") "ansQuestion")) (EFieldAccess (EVar "y") "ansQuestion")))) (EApp (EApp (EMethodRef "map") (ELam ((PTuple (PVar "key") (PVar "digest"))) (ERecordCreate "Answer" ((fa "ansQuestion" (EVar "key")) (fa "ansDigest" (EVar "digest")))))) (EApp (EApp (EVar "filterList") (ELam ((PVar "kv")) (EApp (EVar "not") (EApp (EApp (EVar "keyCovered") (EVar "log")) (EApp (EVar "fst") (EVar "kv")))))) (EApp (EVar "entries") (EVar "log"))))))
+(DFunDef false "recordedAnswers" ((PCon "ProjectIndex" PWild PWild PWild PWild (PCon "None"))) (EListLit))
+(DFunDef false "recordedAnswers" ((PCon "ProjectIndex" PWild PWild PWild PWild (PCon "Some" (PVar "log")))) (EApp (EApp (EVar "sortBy") (ELam ((PVar "x") (PVar "y")) (EApp (EApp (EVar "stringCompare") (EFieldAccess (EVar "x") "ansQuestion")) (EFieldAccess (EVar "y") "ansQuestion")))) (EApp (EApp (EMethodRef "map") (ELam ((PTuple (PVar "key") (PVar "digest"))) (ERecordCreate "Answer" ((fa "ansQuestion" (EVar "key")) (fa "ansDigest" (EVar "digest")))))) (EApp (EApp (EVar "filterList") (ELam ((PVar "kv")) (EApp (EVar "not") (EApp (EApp (EVar "keyCovered") (EVar "log")) (EApp (EVar "fst") (EVar "kv")))))) (EApp (EVar "entries") (EVar "log"))))))
 (DTypeSig false "keyCovered" (TyFun (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyCon "String")) (TyFun (TyCon "String") (TyCon "Bool"))))
-(DFunDef false "keyCovered" ((PVar "log") (PVar "key")) (EMatch (EApp (EVar "readQuery") (EVar "key")) (arm (PCon "Some" (PVar "q")) () (EApp (EApp (EVar "subsumed") (EVar "log")) (EVar "q"))) (arm (PCon "None") () (EVar "False"))))
+(DFunDef false "keyCovered" ((PVar "log") (PVar "key")) (EMatch (EApp (EApp (EVar "readQuery") (ELit (LString ""))) (EVar "key")) (arm (PCon "Some" (PVar "q")) () (EApp (EApp (EVar "subsumed") (EVar "log")) (EVar "q"))) (arm (PCon "None") () (EVar "False"))))
 (DTypeSig true "answersHold" (TyFun (TyCon "ProjectIndex") (TyFun (TyApp (TyCon "List") (TyCon "Answer")) (TyCon "Bool"))))
-(DFunDef false "answersHold" ((PVar "ix") (PVar "recorded")) (EApp (EApp (EVar "allList") (EApp (EVar "answerHolds") (EVar "ix"))) (EVar "recorded")))
-(DTypeSig false "answerHolds" (TyFun (TyCon "ProjectIndex") (TyFun (TyCon "Answer") (TyCon "Bool"))))
-(DFunDef false "answerHolds" ((PVar "ix") (PVar "a")) (EMatch (EApp (EVar "readQuery") (EFieldAccess (EVar "a") "ansQuestion")) (arm (PCon "None") () (EVar "False")) (arm (PCon "Some" (PVar "q")) () (EBinOp "==" (EApp (EApp (EApp (EVar "answerDigest") (EVar "ix")) (EVar "q")) (EApp (EApp (EVar "asked") (EVar "ix")) (EVar "q"))) (EFieldAccess (EVar "a") "ansDigest")))))
+(DFunDef false "answersHold" ((PVar "ix") (PVar "recorded")) (EMatch (EApp (EVar "nub") (EApp (EApp (EMethodRef "map") (EVar "ansDigestOf")) (EApp (EApp (EVar "filterList") (EVar "isOwnerAnswer")) (EVar "recorded")))) (arm (PList) () (EApp (EApp (EVar "allList") (EApp (EApp (EVar "answerHolds") (EVar "ix")) (ELit (LString "")))) (EVar "recorded"))) (arm (PList (PVar "root")) () (EApp (EApp (EVar "allList") (EApp (EApp (EVar "answerHolds") (EVar "ix")) (EVar "root"))) (EVar "recorded"))) (arm PWild () (EVar "False"))))
+(DTypeSig false "isOwnerAnswer" (TyFun (TyCon "Answer") (TyCon "Bool")))
+(DFunDef false "isOwnerAnswer" ((PVar "a")) (EApp (EApp (EVar "startsWith") (ELit (LString "o:"))) (EFieldAccess (EVar "a") "ansQuestion")))
+(DTypeSig false "ansDigestOf" (TyFun (TyCon "Answer") (TyCon "String")))
+(DFunDef false "ansDigestOf" ((PVar "a")) (EFieldAccess (EVar "a") "ansDigest"))
+(DTypeSig false "answerHolds" (TyFun (TyCon "ProjectIndex") (TyFun (TyCon "String") (TyFun (TyCon "Answer") (TyCon "Bool")))))
+(DFunDef false "answerHolds" ((PVar "ix") (PVar "root") (PVar "a")) (EMatch (EApp (EApp (EVar "readQuery") (EVar "root")) (EFieldAccess (EVar "a") "ansQuestion")) (arm (PCon "None") () (EVar "False")) (arm (PCon "Some" (PVar "q")) () (EBinOp "==" (EApp (EApp (EApp (EVar "answerDigest") (EVar "ix")) (EVar "q")) (EApp (EApp (EVar "asked") (EVar "ix")) (EVar "q"))) (EFieldAccess (EVar "a") "ansDigest")))))
 (DTypeSig true "rowsNamed" (TyFun (TyCon "ProjectIndex") (TyFun (TyCon "Ns") (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "IndexRow"))))))
 (DFunDef false "rowsNamed" ((PVar "ix") (PVar "ns") (PVar "name")) (EBinOp "++" (EApp (EApp (EVar "rowsAsked") (EVar "ix")) (EApp (EApp (EApp (EVar "QNamed") (EVar "ProjectScope")) (EVar "ns")) (EVar "name"))) (EApp (EApp (EVar "rowsAsked") (EVar "ix")) (EApp (EApp (EApp (EVar "QNamed") (EVar "StdlibScope")) (EVar "ns")) (EVar "name")))))
 (DTypeSig true "stdlibRowsNamed" (TyFun (TyCon "ProjectIndex") (TyFun (TyCon "Ns") (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "IndexRow"))))))
@@ -1703,11 +1886,16 @@ localModOfKey key = match readQuery key
 (DFunDef false "stdlibHasValueModule" ((PVar "ix") (PVar "modId")) (EApp (EApp (EVar "yesAsked") (EVar "ix")) (EApp (EVar "QValueModule") (EVar "modId"))))
 (DTypeSig true "indexKnowsModule" (TyFun (TyCon "ProjectIndex") (TyFun (TyCon "String") (TyCon "Bool"))))
 (DFunDef false "indexKnowsModule" ((PVar "ix") (PVar "modId")) (EApp (EApp (EVar "yesAsked") (EVar "ix")) (EApp (EVar "QKnows") (EVar "modId"))))
-(DTypeSig true "indexKnowsWord" (TyFun (TyCon "ProjectIndex") (TyFun (TyCon "String") (TyCon "Bool"))))
-(DFunDef false "indexKnowsWord" ((PVar "ix") (PVar "word")) (EApp (EApp (EVar "yesAsked") (EVar "ix")) (EApp (EVar "QWord") (EVar "word"))))
+(DData Abstract "FileRoot" () ((variant "FileRoot" (ConPos (TyCon "String")))) ())
+(DTypeSig true "fileRootOf" (TyFun (TyCon "ProjectIndex") (TyFun (TyCon "String") (TyCon "FileRoot"))))
+(DFunDef false "fileRootOf" ((PVar "ix") (PVar "path")) (EApp (EVar "FileRoot") (EApp (EApp (EVar "textAsked") (EVar "ix")) (EApp (EVar "QOwner") (EVar "path")))))
+(DTypeSig true "rootRowsNamed" (TyFun (TyCon "ProjectIndex") (TyFun (TyCon "FileRoot") (TyFun (TyCon "Ns") (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "IndexRow")))))))
+(DFunDef false "rootRowsNamed" ((PVar "ix") (PCon "FileRoot" (PVar "root")) (PVar "ns") (PVar "name")) (EBinOp "++" (EApp (EApp (EVar "rowsAsked") (EVar "ix")) (EApp (EApp (EApp (EVar "QNamed") (EApp (EVar "RootScope") (EVar "root"))) (EVar "ns")) (EVar "name"))) (EApp (EApp (EVar "rowsAsked") (EVar "ix")) (EApp (EApp (EApp (EVar "QNamed") (EVar "StdlibScope")) (EVar "ns")) (EVar "name")))))
+(DTypeSig true "rootKnowsWord" (TyFun (TyCon "ProjectIndex") (TyFun (TyCon "FileRoot") (TyFun (TyCon "String") (TyCon "Bool")))))
+(DFunDef false "rootKnowsWord" ((PVar "ix") (PCon "FileRoot" (PVar "root")) (PVar "word")) (EBinOp "||" (EApp (EApp (EVar "yesAsked") (EVar "ix")) (EApp (EApp (EVar "QWord") (EApp (EVar "RootScope") (EVar "root"))) (EVar "word"))) (EApp (EApp (EVar "yesAsked") (EVar "ix")) (EApp (EApp (EVar "QWord") (EVar "StdlibScope")) (EVar "word")))))
 (DTypeSig true "withLocalModStates" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Bool"))) (TyFun (TyCon "ProjectIndex") (TyCon "ProjectIndex"))))
-(DFunDef false "withLocalModStates" ((PVar "states") (PCon "ProjectIndex" (PVar "std") (PVar "proj") PWild (PVar "log"))) (EApp (EApp (EApp (EApp (EVar "ProjectIndex") (EVar "std")) (EVar "proj")) (EVar "states")) (EVar "log")))
+(DFunDef false "withLocalModStates" ((PVar "states") (PCon "ProjectIndex" (PVar "std") (PVar "proj") (PVar "roots") PWild (PVar "log"))) (EApp (EApp (EApp (EApp (EApp (EVar "ProjectIndex") (EVar "std")) (EVar "proj")) (EVar "roots")) (EVar "states")) (EVar "log")))
 (DTypeSig true "localModAsked" (TyFun (TyCon "ProjectIndex") (TyFun (TyCon "String") (TyCon "Bool"))))
 (DFunDef false "localModAsked" ((PVar "ix") (PVar "modId")) (EApp (EApp (EVar "yesAsked") (EVar "ix")) (EApp (EVar "QLocalMod") (EVar "modId"))))
 (DTypeSig true "localModOfKey" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String"))))
-(DFunDef false "localModOfKey" ((PVar "key")) (EMatch (EApp (EVar "readQuery") (EVar "key")) (arm (PCon "Some" (PCon "QLocalMod" (PVar "modId"))) () (EApp (EVar "Some") (EVar "modId"))) (arm PWild () (EVar "None"))))
+(DFunDef false "localModOfKey" ((PVar "key")) (EMatch (EApp (EApp (EVar "readQuery") (ELit (LString ""))) (EVar "key")) (arm (PCon "Some" (PCon "QLocalMod" (PVar "modId"))) () (EApp (EVar "Some") (EVar "modId"))) (arm PWild () (EVar "None"))))

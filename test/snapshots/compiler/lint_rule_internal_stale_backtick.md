@@ -1,5 +1,5 @@
 # META
-source_lines=249
+source_lines=285
 stages=DESUGAR,MARK
 # SOURCE
 -- lint rule rule-comment-stale-backtick: a backticked identifier in a comment names nothing the project or the stdlib declares (#4319).
@@ -10,9 +10,9 @@ import frontend.lexer.{Comment, Token(..), commentLine, commentText, tokenize}
 import frontend.parser.{Positions(..)}
 import support.util.{anyList, filterList, splitNl, listLen, isEmptyL}
 import support.char.{isAlnum, isLower, isDigit}
-import string.{split, startsWith, contains}
+import string.{split, startsWith, contains, stripPrefix, trim}
 import hash_set.{HashSet, new, fromList, has, insertInPlace}
-import list.{mapWithIndex, drop}
+import list.{mapWithIndex, drop, filterMap}
 import tools.lint_core.{
   Category(..),
   FileFacts,
@@ -34,7 +34,14 @@ import tools.lint_core.{
   memoNew,
   memoGet,
 }
-import tools.lint_index.{ProjectIndex, Ns(..), rowsNamed, indexKnowsWord}
+import tools.lint_index.{
+  ProjectIndex,
+  FileRoot,
+  Ns(..),
+  fileRootOf,
+  rootRowsNamed,
+  rootKnowsWord,
+}
 import tools.lint_shared.{ruleNameCommentStaleBacktick}
 
 export
@@ -44,9 +51,9 @@ rule =
     RuleMeta {
       name = ruleNameCommentStaleBacktick,
       summary =
-        "a backticked identifier in a comment names nothing the project or the stdlib declares, and occurs in no code line of the file (#4319)",
+        "a backticked identifier in a comment names nothing the file's own project or the stdlib declares, and occurs in no code line or doctest of the file (#4319)",
       doc =
-        "A comment that names a function or value in backticks goes stale when the name is renamed or deleted, and no other gate notices. The rule reads each backticked lowercase identifier in a prose comment and accepts it when it is a declaration in the project or stdlib index, a record field or a module-name segment there, a Medaka keyword, or a whole word on some code line of the same file. A name spelled like no Medaka declaration is skipped: three characters or fewer, a mangled `__` name, a C-runtime, C-library or gate-name prefix, a hex hash, or a word of SQL, LLVM IR, WebAssembly, C or the shell. Anything else names a thing that is gone, or a local of another file: point the comment at the live top-level name, restate the constraint without it, or delete the comment.\n\nBefore:\n  -- see `oldHelper` for the cache key\nAfter:\n  -- see `cacheKey` for the cache key",
+        "A comment that names a function or value in backticks goes stale when the name is renamed or deleted, and no other gate notices. The rule reads each backticked lowercase identifier in a prose comment and accepts it when it is a declaration of the file's own project (the nearest `medaka.toml` above it, or its own directory) or of the stdlib, a record field or a module-name segment there, a Medaka keyword, or a whole word on some code line or doctest input of the same file. A name only another project declares is a finding, whatever else the run lints, so a file gets one verdict however it is invoked. A name spelled like no Medaka declaration is skipped: three characters or fewer, a mangled `__` name, a C-runtime, C-library or gate-name prefix, a hex hash, or a word of SQL, LLVM IR, WebAssembly, C or the shell. Anything else names a thing that is gone, or a local of another file: point the comment at the live top-level name, restate the constraint without it, or delete the comment.\n\nBefore:\n  -- see `oldHelper` for the cache key\nAfter:\n  -- see `cacheKey` for the cache key",
       category = Style,
       scope = Internal,
       ratchet = Gated,
@@ -63,27 +70,56 @@ ruleStaleBacktick : StdlibIndex ->
   Positions ->
   List Decl ->
   List Finding
-ruleStaleBacktick idx _ facts _ _ =
+ruleStaleBacktick idx path facts _ _ =
   let prose = factProseComments facts
   let ix = projectIndexOf idx
-  let code = memoNew (_ => codeWords (factCodeLines facts) prose.proseBlocks)
-  flatMap (commentFindings ix code) (prose.proseBlocks ++ prose.proseLines)
+  let file = if facts.ffCanonPath == "" then path else facts.ffCanonPath
+  let root = memoNew (_ => fileRootOf ix file)
+  let code = memoNew (_ => codeWords (factCodeLines facts) prose)
+  flatMap
+    (commentFindings (isStale ix root code))
+    (prose.proseBlocks ++ prose.proseLines)
 
--- Every whole word on the file's code lines, built for the first name the index
--- does not resolve.  The lines a block comment continues onto are skipped:
--- `factCodeLines` keeps them whole, as if they were code.  Only a word that
--- could be asked about is kept: four characters or more, starting lowercase.
-codeWords : Array String -> List Comment -> HashSet String
-codeWords lines blocks = go 0
+-- Every whole word on the file's code lines and doctest inputs, built for the
+-- first name the index does not resolve.  The lines a block comment continues
+-- onto are skipped: `factCodeLines` keeps them whole, as if they were code.
+-- Only a word that could be asked about is kept: four characters or more,
+-- starting lowercase.
+codeWords : Array String -> ProseComments -> HashSet String
+codeWords lines prose = go 0
   where
-    inBlock = fromList (flatMap continuationLines blocks)
+    inBlock = fromList (flatMap continuationLines prose.proseBlocks)
     words = new ()
     go i
-      | i >= arrayLength lines = words
+      | i >= arrayLength lines =
+        wordsOfLines (doctestInputs prose) words
+        words
       | has i inBlock = go (i + 1)
       | otherwise =
         lineWordsInto (arrayGetUnsafe i lines) words
         go (i + 1)
+
+wordsOfLines : List String -> HashSet String -> Unit
+wordsOfLines [] _ = ()
+wordsOfLines (l :: rest) words =
+  lineWordsInto l words
+  wordsOfLines rest words
+
+-- The inputs of the file's doctests, `-- > e` or `> e` inside a block comment.
+-- `medaka test` runs them, so a name one binds or uses is as live as code.
+doctestInputs : ProseComments -> List String
+doctestInputs prose =
+  filterMap (c => stripPrefix "-- > " (commentText c)) prose.proseLines
+    ++ flatMap blockInputs prose.proseBlocks
+
+blockInputs : Comment -> List String
+blockInputs c =
+  filterMap (l => stripPrefix "> " (blockLine l)) (splitNl (commentText c))
+
+blockLine : String -> String
+blockLine l =
+  let t = trim l
+  trim (optionOr t (stripPrefix "{-" t))
 
 -- A word is a maximal run of identifier characters (`isAlnum` counts `_` and
 -- the apostrophe).
@@ -108,31 +144,24 @@ continuationLines c =
   let first = commentLine c
   [first..first + listLen (splitNl (commentText c)) - 1]
 
-commentFindings : ProjectIndex ->
-  Memo (HashSet String) ->
-  Comment ->
-  List Finding
-commentFindings ix code c =
+commentFindings : (String -> Bool) -> Comment -> List Finding
+commentFindings stale c =
   if contains "`" (commentText c) then
     flatMap
-      ((i, l) => lineFindings ix code (commentLine c + i) l)
+      ((i, l) => lineFindings stale (commentLine c + i) l)
       (mapWithIndex (i l => (i, l)) (splitNl (commentText c)))
   else
     []
 
-lineFindings : ProjectIndex ->
-  Memo (HashSet String) ->
-  Int ->
-  String ->
-  List Finding
-lineFindings ix code line text =
-  map (stale line) (filterList (name => isStale ix code name) (candidates text))
+lineFindings : (String -> Bool) -> Int -> String -> List Finding
+lineFindings stale line text =
+  map (finding line) (filterList stale (candidates text))
 
-stale : Int -> String -> Finding
-stale line name = Finding {
+finding : Int -> String -> Finding
+finding line name = Finding {
   rule = ruleNameCommentStaleBacktick,
   message =
-    "`\{name}` in this comment names nothing declared in the project or the stdlib",
+    "`\{name}` in this comment names nothing declared in this file's project or the stdlib",
   severity = SevWarning,
   loc = Some (Loc "" line 1 line 1),
   fix = noFix,
@@ -161,12 +190,19 @@ isIdentifier s =
   let cs = stringToChars s
   arrayLength cs > 0 && isLower (arrayGetUnsafe 0 cs) && all isAlnum cs
 
-isStale : ProjectIndex -> Memo (HashSet String) -> String -> Bool
-isStale ix code name =
+-- `root` is the file's own project root in the index (`fileRootOf`): a name
+-- that another project of the run declares is as stale here as one nobody
+-- declares.
+isStale : ProjectIndex ->
+  Memo FileRoot ->
+  Memo (HashSet String) ->
+  String ->
+  Bool
+isStale ix root code name =
   not (foreignShape name)
-    && isEmptyL (rowsNamed ix NsValue name)
-    && isEmptyL (rowsNamed ix NsType name)
-    && not (indexKnowsWord ix name)
+    && isEmptyL (rootRowsNamed ix (memoGet root) NsValue name)
+    && isEmptyL (rootRowsNamed ix (memoGet root) NsType name)
+    && not (rootKnowsWord ix (memoGet root) name)
     && not (isKeyword name)
     && not (has name (memoGet code))
 
@@ -259,28 +295,37 @@ isIdentToken _ = False
 (DUse false (UseGroup ("frontend" "parser") ((mem "Positions" true))))
 (DUse false (UseGroup ("support" "util") ((mem "anyList" false) (mem "filterList" false) (mem "splitNl" false) (mem "listLen" false) (mem "isEmptyL" false))))
 (DUse false (UseGroup ("support" "char") ((mem "isAlnum" false) (mem "isLower" false) (mem "isDigit" false))))
-(DUse false (UseGroup ("string") ((mem "split" false) (mem "startsWith" false) (mem "contains" false))))
+(DUse false (UseGroup ("string") ((mem "split" false) (mem "startsWith" false) (mem "contains" false) (mem "stripPrefix" false) (mem "trim" false))))
 (DUse false (UseGroup ("hash_set") ((mem "HashSet" false) (mem "new" false) (mem "fromList" false) (mem "has" false) (mem "insertInPlace" false))))
-(DUse false (UseGroup ("list") ((mem "mapWithIndex" false) (mem "drop" false))))
+(DUse false (UseGroup ("list") ((mem "mapWithIndex" false) (mem "drop" false) (mem "filterMap" false))))
 (DUse false (UseGroup ("tools" "lint_core") ((mem "Category" true) (mem "FileFacts" false) (mem "Finding" true) (mem "Fixability" true) (mem "Need" true) (mem "ProseComments" true) (mem "Ratchet" true) (mem "Rule" false) (mem "RuleMeta" true) (mem "Scope" true) (mem "StdlibIndex" false) (mem "factCodeLines" false) (mem "factProseComments" false) (mem "mkRule" false) (mem "noFix" false) (mem "projectIndexOf" false) (mem "Memo" false) (mem "memoNew" false) (mem "memoGet" false))))
-(DUse false (UseGroup ("tools" "lint_index") ((mem "ProjectIndex" false) (mem "Ns" true) (mem "rowsNamed" false) (mem "indexKnowsWord" false))))
+(DUse false (UseGroup ("tools" "lint_index") ((mem "ProjectIndex" false) (mem "FileRoot" false) (mem "Ns" true) (mem "fileRootOf" false) (mem "rootRowsNamed" false) (mem "rootKnowsWord" false))))
 (DUse false (UseGroup ("tools" "lint_shared") ((mem "ruleNameCommentStaleBacktick" false))))
 (DTypeSig true "rule" (TyCon "Rule"))
-(DFunDef false "rule" () (EApp (EApp (EApp (EVar "mkRule") (ERecordCreate "RuleMeta" ((fa "name" (EVar "ruleNameCommentStaleBacktick")) (fa "summary" (ELit (LString "a backticked identifier in a comment names nothing the project or the stdlib declares, and occurs in no code line of the file (#4319)"))) (fa "doc" (ELit (LString "A comment that names a function or value in backticks goes stale when the name is renamed or deleted, and no other gate notices. The rule reads each backticked lowercase identifier in a prose comment and accepts it when it is a declaration in the project or stdlib index, a record field or a module-name segment there, a Medaka keyword, or a whole word on some code line of the same file. A name spelled like no Medaka declaration is skipped: three characters or fewer, a mangled `__` name, a C-runtime, C-library or gate-name prefix, a hex hash, or a word of SQL, LLVM IR, WebAssembly, C or the shell. Anything else names a thing that is gone, or a local of another file: point the comment at the live top-level name, restate the constraint without it, or delete the comment.\n\nBefore:\n  -- see `oldHelper` for the cache key\nAfter:\n  -- see `cacheKey` for the cache key"))) (fa "category" (EVar "Style")) (fa "scope" (EVar "Internal")) (fa "ratchet" (EVar "Gated")) (fa "defaultSeverity" (EVar "SevWarning")) (fa "fixability" (EVar "NotFixable")) (fa "needs" (EListLit (EVar "NeedsProjectIndex")))))) (EVar "ruleStaleBacktick")) (EVar "None")))
+(DFunDef false "rule" () (EApp (EApp (EApp (EVar "mkRule") (ERecordCreate "RuleMeta" ((fa "name" (EVar "ruleNameCommentStaleBacktick")) (fa "summary" (ELit (LString "a backticked identifier in a comment names nothing the file's own project or the stdlib declares, and occurs in no code line or doctest of the file (#4319)"))) (fa "doc" (ELit (LString "A comment that names a function or value in backticks goes stale when the name is renamed or deleted, and no other gate notices. The rule reads each backticked lowercase identifier in a prose comment and accepts it when it is a declaration of the file's own project (the nearest `medaka.toml` above it, or its own directory) or of the stdlib, a record field or a module-name segment there, a Medaka keyword, or a whole word on some code line or doctest input of the same file. A name only another project declares is a finding, whatever else the run lints, so a file gets one verdict however it is invoked. A name spelled like no Medaka declaration is skipped: three characters or fewer, a mangled `__` name, a C-runtime, C-library or gate-name prefix, a hex hash, or a word of SQL, LLVM IR, WebAssembly, C or the shell. Anything else names a thing that is gone, or a local of another file: point the comment at the live top-level name, restate the constraint without it, or delete the comment.\n\nBefore:\n  -- see `oldHelper` for the cache key\nAfter:\n  -- see `cacheKey` for the cache key"))) (fa "category" (EVar "Style")) (fa "scope" (EVar "Internal")) (fa "ratchet" (EVar "Gated")) (fa "defaultSeverity" (EVar "SevWarning")) (fa "fixability" (EVar "NotFixable")) (fa "needs" (EListLit (EVar "NeedsProjectIndex")))))) (EVar "ruleStaleBacktick")) (EVar "None")))
 (DTypeSig false "ruleStaleBacktick" (TyFun (TyCon "StdlibIndex") (TyFun (TyCon "String") (TyFun (TyCon "FileFacts") (TyFun (TyCon "Positions") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "Finding"))))))))
-(DFunDef false "ruleStaleBacktick" ((PVar "idx") PWild (PVar "facts") PWild PWild) (EBlock (DoLet false false (PVar "prose") (EApp (EVar "factProseComments") (EVar "facts"))) (DoLet false false (PVar "ix") (EApp (EVar "projectIndexOf") (EVar "idx"))) (DoLet false false (PVar "code") (EApp (EVar "memoNew") (ELam (PWild) (EApp (EApp (EVar "codeWords") (EApp (EVar "factCodeLines") (EVar "facts"))) (EFieldAccess (EVar "prose") "proseBlocks"))))) (DoExpr (EApp (EApp (EVar "flatMap") (EApp (EApp (EVar "commentFindings") (EVar "ix")) (EVar "code"))) (EBinOp "++" (EFieldAccess (EVar "prose") "proseBlocks") (EFieldAccess (EVar "prose") "proseLines"))))))
-(DTypeSig false "codeWords" (TyFun (TyApp (TyCon "Array") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "Comment")) (TyApp (TyCon "HashSet") (TyCon "String")))))
-(DFunDef false "codeWords" ((PVar "lines") (PVar "blocks")) (ELetGroup ((lgb "inBlock" (clause () (EApp (EVar "fromList") (EApp (EApp (EVar "flatMap") (EVar "continuationLines")) (EVar "blocks"))))) (lgb "words" (clause () (EApp (EVar "new") (ELit LUnit)))) (lgb "go" (clause ((PVar "i")) (EIf (EBinOp ">=" (EVar "i") (EApp (EVar "arrayLength") (EVar "lines"))) (EVar "words") (EIf (EApp (EApp (EVar "has") (EVar "i")) (EVar "inBlock")) (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EIf (EVar "otherwise") (EBlock (DoExpr (EApp (EApp (EVar "lineWordsInto") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "lines"))) (EVar "words"))) (DoExpr (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 1)))))) (EApp (EVar "__fallthrough__") (ELit LUnit)))))))) (EApp (EVar "go") (ELit (LInt 0)))))
+(DFunDef false "ruleStaleBacktick" ((PVar "idx") (PVar "path") (PVar "facts") PWild PWild) (EBlock (DoLet false false (PVar "prose") (EApp (EVar "factProseComments") (EVar "facts"))) (DoLet false false (PVar "ix") (EApp (EVar "projectIndexOf") (EVar "idx"))) (DoLet false false (PVar "file") (EIf (EBinOp "==" (EFieldAccess (EVar "facts") "ffCanonPath") (ELit (LString ""))) (EVar "path") (EFieldAccess (EVar "facts") "ffCanonPath"))) (DoLet false false (PVar "root") (EApp (EVar "memoNew") (ELam (PWild) (EApp (EApp (EVar "fileRootOf") (EVar "ix")) (EVar "file"))))) (DoLet false false (PVar "code") (EApp (EVar "memoNew") (ELam (PWild) (EApp (EApp (EVar "codeWords") (EApp (EVar "factCodeLines") (EVar "facts"))) (EVar "prose"))))) (DoExpr (EApp (EApp (EVar "flatMap") (EApp (EVar "commentFindings") (EApp (EApp (EApp (EVar "isStale") (EVar "ix")) (EVar "root")) (EVar "code")))) (EBinOp "++" (EFieldAccess (EVar "prose") "proseBlocks") (EFieldAccess (EVar "prose") "proseLines"))))))
+(DTypeSig false "codeWords" (TyFun (TyApp (TyCon "Array") (TyCon "String")) (TyFun (TyCon "ProseComments") (TyApp (TyCon "HashSet") (TyCon "String")))))
+(DFunDef false "codeWords" ((PVar "lines") (PVar "prose")) (ELetGroup ((lgb "inBlock" (clause () (EApp (EVar "fromList") (EApp (EApp (EVar "flatMap") (EVar "continuationLines")) (EFieldAccess (EVar "prose") "proseBlocks"))))) (lgb "words" (clause () (EApp (EVar "new") (ELit LUnit)))) (lgb "go" (clause ((PVar "i")) (EIf (EBinOp ">=" (EVar "i") (EApp (EVar "arrayLength") (EVar "lines"))) (EBlock (DoExpr (EApp (EApp (EVar "wordsOfLines") (EApp (EVar "doctestInputs") (EVar "prose"))) (EVar "words"))) (DoExpr (EVar "words"))) (EIf (EApp (EApp (EVar "has") (EVar "i")) (EVar "inBlock")) (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EIf (EVar "otherwise") (EBlock (DoExpr (EApp (EApp (EVar "lineWordsInto") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "lines"))) (EVar "words"))) (DoExpr (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 1)))))) (EApp (EVar "__fallthrough__") (ELit LUnit)))))))) (EApp (EVar "go") (ELit (LInt 0)))))
+(DTypeSig false "wordsOfLines" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "HashSet") (TyCon "String")) (TyCon "Unit"))))
+(DFunDef false "wordsOfLines" ((PList) PWild) (ELit LUnit))
+(DFunDef false "wordsOfLines" ((PCons (PVar "l") (PVar "rest")) (PVar "words")) (EBlock (DoExpr (EApp (EApp (EVar "lineWordsInto") (EVar "l")) (EVar "words"))) (DoExpr (EApp (EApp (EVar "wordsOfLines") (EVar "rest")) (EVar "words")))))
+(DTypeSig false "doctestInputs" (TyFun (TyCon "ProseComments") (TyApp (TyCon "List") (TyCon "String"))))
+(DFunDef false "doctestInputs" ((PVar "prose")) (EBinOp "++" (EApp (EApp (EVar "filterMap") (ELam ((PVar "c")) (EApp (EApp (EVar "stripPrefix") (ELit (LString "-- > "))) (EApp (EVar "commentText") (EVar "c"))))) (EFieldAccess (EVar "prose") "proseLines")) (EApp (EApp (EVar "flatMap") (EVar "blockInputs")) (EFieldAccess (EVar "prose") "proseBlocks"))))
+(DTypeSig false "blockInputs" (TyFun (TyCon "Comment") (TyApp (TyCon "List") (TyCon "String"))))
+(DFunDef false "blockInputs" ((PVar "c")) (EApp (EApp (EVar "filterMap") (ELam ((PVar "l")) (EApp (EApp (EVar "stripPrefix") (ELit (LString "> "))) (EApp (EVar "blockLine") (EVar "l"))))) (EApp (EVar "splitNl") (EApp (EVar "commentText") (EVar "c")))))
+(DTypeSig false "blockLine" (TyFun (TyCon "String") (TyCon "String")))
+(DFunDef false "blockLine" ((PVar "l")) (EBlock (DoLet false false (PVar "t") (EApp (EVar "trim") (EVar "l"))) (DoExpr (EApp (EVar "trim") (EApp (EApp (EVar "optionOr") (EVar "t")) (EApp (EApp (EVar "stripPrefix") (ELit (LString "{-"))) (EVar "t")))))))
 (DTypeSig false "lineWordsInto" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "HashSet") (TyCon "String")) (TyCon "Unit"))))
 (DFunDef false "lineWordsInto" ((PVar "line") (PVar "words")) (ELetGroup ((lgb "cs" (clause () (EApp (EVar "stringToChars") (EVar "line")))) (lgb "n" (clause () (EApp (EVar "arrayLength") (EVar "cs")))) (lgb "go" (clause ((PVar "i")) (EIf (EBinOp ">=" (EVar "i") (EVar "n")) (ELit LUnit) (EIf (EApp (EVar "isAlnum") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "cs"))) (EApp (EApp (EVar "keep") (EVar "i")) (EApp (EVar "wordEnd") (EBinOp "+" (EVar "i") (ELit (LInt 1))))) (EIf (EVar "otherwise") (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EApp (EVar "__fallthrough__") (ELit LUnit))))))) (lgb "wordEnd" (clause ((PVar "j")) (EIf (EBinOp "&&" (EBinOp "<" (EVar "j") (EVar "n")) (EApp (EVar "isAlnum") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "j")) (EVar "cs")))) (EApp (EVar "wordEnd") (EBinOp "+" (EVar "j") (ELit (LInt 1)))) (EVar "j")))) (lgb "keep" (clause ((PVar "start") (PVar "end")) (EBlock (DoExpr (EIf (EBinOp "&&" (EBinOp ">" (EBinOp "-" (EVar "end") (EVar "start")) (ELit (LInt 3))) (EApp (EVar "isLower") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "start")) (EVar "cs")))) (EApp (EApp (EVar "insertInPlace") (EApp (EApp (EApp (EVar "stringSlice") (EVar "start")) (EVar "end")) (EVar "line"))) (EVar "words")) (ELit LUnit))) (DoExpr (EApp (EVar "go") (EVar "end"))))))) (EApp (EVar "go") (ELit (LInt 0)))))
 (DTypeSig false "continuationLines" (TyFun (TyCon "Comment") (TyApp (TyCon "List") (TyCon "Int"))))
 (DFunDef false "continuationLines" ((PVar "c")) (EBlock (DoLet false false (PVar "first") (EApp (EVar "commentLine") (EVar "c"))) (DoExpr (ERangeList (EVar "first") (EBinOp "-" (EBinOp "+" (EVar "first") (EApp (EVar "listLen") (EApp (EVar "splitNl") (EApp (EVar "commentText") (EVar "c"))))) (ELit (LInt 1))) false))))
-(DTypeSig false "commentFindings" (TyFun (TyCon "ProjectIndex") (TyFun (TyApp (TyCon "Memo") (TyApp (TyCon "HashSet") (TyCon "String"))) (TyFun (TyCon "Comment") (TyApp (TyCon "List") (TyCon "Finding"))))))
-(DFunDef false "commentFindings" ((PVar "ix") (PVar "code") (PVar "c")) (EIf (EApp (EApp (EVar "contains") (ELit (LString "`"))) (EApp (EVar "commentText") (EVar "c"))) (EApp (EApp (EVar "flatMap") (ELam ((PTuple (PVar "i") (PVar "l"))) (EApp (EApp (EApp (EApp (EVar "lineFindings") (EVar "ix")) (EVar "code")) (EBinOp "+" (EApp (EVar "commentLine") (EVar "c")) (EVar "i"))) (EVar "l")))) (EApp (EApp (EVar "mapWithIndex") (ELam ((PVar "i") (PVar "l")) (ETuple (EVar "i") (EVar "l")))) (EApp (EVar "splitNl") (EApp (EVar "commentText") (EVar "c"))))) (EListLit)))
-(DTypeSig false "lineFindings" (TyFun (TyCon "ProjectIndex") (TyFun (TyApp (TyCon "Memo") (TyApp (TyCon "HashSet") (TyCon "String"))) (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "Finding")))))))
-(DFunDef false "lineFindings" ((PVar "ix") (PVar "code") (PVar "line") (PVar "text")) (EApp (EApp (EVar "map") (EApp (EVar "stale") (EVar "line"))) (EApp (EApp (EVar "filterList") (ELam ((PVar "name")) (EApp (EApp (EApp (EVar "isStale") (EVar "ix")) (EVar "code")) (EVar "name")))) (EApp (EVar "candidates") (EVar "text")))))
-(DTypeSig false "stale" (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyCon "Finding"))))
-(DFunDef false "stale" ((PVar "line") (PVar "name")) (ERecordCreate "Finding" ((fa "rule" (EVar "ruleNameCommentStaleBacktick")) (fa "message" (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "` in this comment names nothing declared in the project or the stdlib")))) (fa "severity" (EVar "SevWarning")) (fa "loc" (EApp (EVar "Some") (EApp (EApp (EApp (EApp (EApp (EVar "Loc") (ELit (LString ""))) (EVar "line")) (ELit (LInt 1))) (EVar "line")) (ELit (LInt 1))))) (fa "fix" (EVar "noFix")))))
+(DTypeSig false "commentFindings" (TyFun (TyFun (TyCon "String") (TyCon "Bool")) (TyFun (TyCon "Comment") (TyApp (TyCon "List") (TyCon "Finding")))))
+(DFunDef false "commentFindings" ((PVar "stale") (PVar "c")) (EIf (EApp (EApp (EVar "contains") (ELit (LString "`"))) (EApp (EVar "commentText") (EVar "c"))) (EApp (EApp (EVar "flatMap") (ELam ((PTuple (PVar "i") (PVar "l"))) (EApp (EApp (EApp (EVar "lineFindings") (EVar "stale")) (EBinOp "+" (EApp (EVar "commentLine") (EVar "c")) (EVar "i"))) (EVar "l")))) (EApp (EApp (EVar "mapWithIndex") (ELam ((PVar "i") (PVar "l")) (ETuple (EVar "i") (EVar "l")))) (EApp (EVar "splitNl") (EApp (EVar "commentText") (EVar "c"))))) (EListLit)))
+(DTypeSig false "lineFindings" (TyFun (TyFun (TyCon "String") (TyCon "Bool")) (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "Finding"))))))
+(DFunDef false "lineFindings" ((PVar "stale") (PVar "line") (PVar "text")) (EApp (EApp (EVar "map") (EApp (EVar "finding") (EVar "line"))) (EApp (EApp (EVar "filterList") (EVar "stale")) (EApp (EVar "candidates") (EVar "text")))))
+(DTypeSig false "finding" (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyCon "Finding"))))
+(DFunDef false "finding" ((PVar "line") (PVar "name")) (ERecordCreate "Finding" ((fa "rule" (EVar "ruleNameCommentStaleBacktick")) (fa "message" (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "` in this comment names nothing declared in this file's project or the stdlib")))) (fa "severity" (EVar "SevWarning")) (fa "loc" (EApp (EVar "Some") (EApp (EApp (EApp (EApp (EApp (EVar "Loc") (ELit (LString ""))) (EVar "line")) (ELit (LInt 1))) (EVar "line")) (ELit (LInt 1))))) (fa "fix" (EVar "noFix")))))
 (DTypeSig false "candidates" (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "candidates" ((PVar "text")) (EIf (EApp (EApp (EVar "contains") (ELit (LString "`"))) (EVar "text")) (EApp (EVar "backticked") (EApp (EApp (EVar "split") (ELit (LString "`"))) (EVar "text"))) (EListLit)))
 (DTypeSig false "backticked" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String"))))
@@ -291,8 +336,8 @@ isIdentToken _ = False
 (DFunDef false "everyOther" ((PCons (PVar "x") (PCons PWild (PVar "rest")))) (EBinOp "::" (EVar "x") (EApp (EVar "everyOther") (EVar "rest"))))
 (DTypeSig false "isIdentifier" (TyFun (TyCon "String") (TyCon "Bool")))
 (DFunDef false "isIdentifier" ((PVar "s")) (EBlock (DoLet false false (PVar "cs") (EApp (EVar "stringToChars") (EVar "s"))) (DoExpr (EBinOp "&&" (EBinOp "&&" (EBinOp ">" (EApp (EVar "arrayLength") (EVar "cs")) (ELit (LInt 0))) (EApp (EVar "isLower") (EApp (EApp (EVar "arrayGetUnsafe") (ELit (LInt 0))) (EVar "cs")))) (EApp (EApp (EVar "all") (EVar "isAlnum")) (EVar "cs"))))))
-(DTypeSig false "isStale" (TyFun (TyCon "ProjectIndex") (TyFun (TyApp (TyCon "Memo") (TyApp (TyCon "HashSet") (TyCon "String"))) (TyFun (TyCon "String") (TyCon "Bool")))))
-(DFunDef false "isStale" ((PVar "ix") (PVar "code") (PVar "name")) (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EApp (EVar "not") (EApp (EVar "foreignShape") (EVar "name"))) (EApp (EVar "isEmptyL") (EApp (EApp (EApp (EVar "rowsNamed") (EVar "ix")) (EVar "NsValue")) (EVar "name")))) (EApp (EVar "isEmptyL") (EApp (EApp (EApp (EVar "rowsNamed") (EVar "ix")) (EVar "NsType")) (EVar "name")))) (EApp (EVar "not") (EApp (EApp (EVar "indexKnowsWord") (EVar "ix")) (EVar "name")))) (EApp (EVar "not") (EApp (EVar "isKeyword") (EVar "name")))) (EApp (EVar "not") (EApp (EApp (EVar "has") (EVar "name")) (EApp (EVar "memoGet") (EVar "code"))))))
+(DTypeSig false "isStale" (TyFun (TyCon "ProjectIndex") (TyFun (TyApp (TyCon "Memo") (TyCon "FileRoot")) (TyFun (TyApp (TyCon "Memo") (TyApp (TyCon "HashSet") (TyCon "String"))) (TyFun (TyCon "String") (TyCon "Bool"))))))
+(DFunDef false "isStale" ((PVar "ix") (PVar "root") (PVar "code") (PVar "name")) (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EApp (EVar "not") (EApp (EVar "foreignShape") (EVar "name"))) (EApp (EVar "isEmptyL") (EApp (EApp (EApp (EApp (EVar "rootRowsNamed") (EVar "ix")) (EApp (EVar "memoGet") (EVar "root"))) (EVar "NsValue")) (EVar "name")))) (EApp (EVar "isEmptyL") (EApp (EApp (EApp (EApp (EVar "rootRowsNamed") (EVar "ix")) (EApp (EVar "memoGet") (EVar "root"))) (EVar "NsType")) (EVar "name")))) (EApp (EVar "not") (EApp (EApp (EApp (EVar "rootKnowsWord") (EVar "ix")) (EApp (EVar "memoGet") (EVar "root"))) (EVar "name")))) (EApp (EVar "not") (EApp (EVar "isKeyword") (EVar "name")))) (EApp (EVar "not") (EApp (EApp (EVar "has") (EVar "name")) (EApp (EVar "memoGet") (EVar "code"))))))
 (DTypeSig false "foreignShape" (TyFun (TyCon "String") (TyCon "Bool")))
 (DFunDef false "foreignShape" ((PVar "name")) (EBinOp "||" (EBinOp "||" (EBinOp "||" (EBinOp "||" (EBinOp "<=" (EApp (EVar "stringLength") (EVar "name")) (ELit (LInt 3))) (EApp (EApp (EVar "contains") (ELit (LString "__"))) (EVar "name"))) (EApp (EApp (EVar "anyList") (ELam ((PVar "p")) (EApp (EApp (EVar "startsWith") (EVar "p")) (EVar "name")))) (EVar "foreignPrefixes"))) (EApp (EVar "isHexHash") (EVar "name"))) (EApp (EApp (EVar "has") (EVar "name")) (EVar "foreignWords"))))
 (DTypeSig false "foreignPrefixes" (TyApp (TyCon "List") (TyCon "String")))
@@ -314,28 +359,37 @@ isIdentToken _ = False
 (DUse false (UseGroup ("frontend" "parser") ((mem "Positions" true))))
 (DUse false (UseGroup ("support" "util") ((mem "anyList" false) (mem "filterList" false) (mem "splitNl" false) (mem "listLen" false) (mem "isEmptyL" false))))
 (DUse false (UseGroup ("support" "char") ((mem "isAlnum" false) (mem "isLower" false) (mem "isDigit" false))))
-(DUse false (UseGroup ("string") ((mem "split" false) (mem "startsWith" false) (mem "contains" false))))
+(DUse false (UseGroup ("string") ((mem "split" false) (mem "startsWith" false) (mem "contains" false) (mem "stripPrefix" false) (mem "trim" false))))
 (DUse false (UseGroup ("hash_set") ((mem "HashSet" false) (mem "new" false) (mem "fromList" false) (mem "has" false) (mem "insertInPlace" false))))
-(DUse false (UseGroup ("list") ((mem "mapWithIndex" false) (mem "drop" false))))
+(DUse false (UseGroup ("list") ((mem "mapWithIndex" false) (mem "drop" false) (mem "filterMap" false))))
 (DUse false (UseGroup ("tools" "lint_core") ((mem "Category" true) (mem "FileFacts" false) (mem "Finding" true) (mem "Fixability" true) (mem "Need" true) (mem "ProseComments" true) (mem "Ratchet" true) (mem "Rule" false) (mem "RuleMeta" true) (mem "Scope" true) (mem "StdlibIndex" false) (mem "factCodeLines" false) (mem "factProseComments" false) (mem "mkRule" false) (mem "noFix" false) (mem "projectIndexOf" false) (mem "Memo" false) (mem "memoNew" false) (mem "memoGet" false))))
-(DUse false (UseGroup ("tools" "lint_index") ((mem "ProjectIndex" false) (mem "Ns" true) (mem "rowsNamed" false) (mem "indexKnowsWord" false))))
+(DUse false (UseGroup ("tools" "lint_index") ((mem "ProjectIndex" false) (mem "FileRoot" false) (mem "Ns" true) (mem "fileRootOf" false) (mem "rootRowsNamed" false) (mem "rootKnowsWord" false))))
 (DUse false (UseGroup ("tools" "lint_shared") ((mem "ruleNameCommentStaleBacktick" false))))
 (DTypeSig true "rule" (TyCon "Rule"))
-(DFunDef false "rule" () (EApp (EApp (EApp (EVar "mkRule") (ERecordCreate "RuleMeta" ((fa "name" (EVar "ruleNameCommentStaleBacktick")) (fa "summary" (ELit (LString "a backticked identifier in a comment names nothing the project or the stdlib declares, and occurs in no code line of the file (#4319)"))) (fa "doc" (ELit (LString "A comment that names a function or value in backticks goes stale when the name is renamed or deleted, and no other gate notices. The rule reads each backticked lowercase identifier in a prose comment and accepts it when it is a declaration in the project or stdlib index, a record field or a module-name segment there, a Medaka keyword, or a whole word on some code line of the same file. A name spelled like no Medaka declaration is skipped: three characters or fewer, a mangled `__` name, a C-runtime, C-library or gate-name prefix, a hex hash, or a word of SQL, LLVM IR, WebAssembly, C or the shell. Anything else names a thing that is gone, or a local of another file: point the comment at the live top-level name, restate the constraint without it, or delete the comment.\n\nBefore:\n  -- see `oldHelper` for the cache key\nAfter:\n  -- see `cacheKey` for the cache key"))) (fa "category" (EVar "Style")) (fa "scope" (EVar "Internal")) (fa "ratchet" (EVar "Gated")) (fa "defaultSeverity" (EVar "SevWarning")) (fa "fixability" (EVar "NotFixable")) (fa "needs" (EListLit (EVar "NeedsProjectIndex")))))) (EVar "ruleStaleBacktick")) (EVar "None")))
+(DFunDef false "rule" () (EApp (EApp (EApp (EVar "mkRule") (ERecordCreate "RuleMeta" ((fa "name" (EVar "ruleNameCommentStaleBacktick")) (fa "summary" (ELit (LString "a backticked identifier in a comment names nothing the file's own project or the stdlib declares, and occurs in no code line or doctest of the file (#4319)"))) (fa "doc" (ELit (LString "A comment that names a function or value in backticks goes stale when the name is renamed or deleted, and no other gate notices. The rule reads each backticked lowercase identifier in a prose comment and accepts it when it is a declaration of the file's own project (the nearest `medaka.toml` above it, or its own directory) or of the stdlib, a record field or a module-name segment there, a Medaka keyword, or a whole word on some code line or doctest input of the same file. A name only another project declares is a finding, whatever else the run lints, so a file gets one verdict however it is invoked. A name spelled like no Medaka declaration is skipped: three characters or fewer, a mangled `__` name, a C-runtime, C-library or gate-name prefix, a hex hash, or a word of SQL, LLVM IR, WebAssembly, C or the shell. Anything else names a thing that is gone, or a local of another file: point the comment at the live top-level name, restate the constraint without it, or delete the comment.\n\nBefore:\n  -- see `oldHelper` for the cache key\nAfter:\n  -- see `cacheKey` for the cache key"))) (fa "category" (EVar "Style")) (fa "scope" (EVar "Internal")) (fa "ratchet" (EVar "Gated")) (fa "defaultSeverity" (EVar "SevWarning")) (fa "fixability" (EVar "NotFixable")) (fa "needs" (EListLit (EVar "NeedsProjectIndex")))))) (EVar "ruleStaleBacktick")) (EVar "None")))
 (DTypeSig false "ruleStaleBacktick" (TyFun (TyCon "StdlibIndex") (TyFun (TyCon "String") (TyFun (TyCon "FileFacts") (TyFun (TyCon "Positions") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "Finding"))))))))
-(DFunDef false "ruleStaleBacktick" ((PVar "idx") PWild (PVar "facts") PWild PWild) (EBlock (DoLet false false (PVar "prose") (EApp (EVar "factProseComments") (EVar "facts"))) (DoLet false false (PVar "ix") (EApp (EVar "projectIndexOf") (EVar "idx"))) (DoLet false false (PVar "code") (EApp (EVar "memoNew") (ELam (PWild) (EApp (EApp (EVar "codeWords") (EApp (EVar "factCodeLines") (EVar "facts"))) (EFieldAccess (EVar "prose") "proseBlocks"))))) (DoExpr (EApp (EApp (EDictApp "flatMap") (EApp (EApp (EVar "commentFindings") (EVar "ix")) (EVar "code"))) (EBinOp "++" (EFieldAccess (EVar "prose") "proseBlocks") (EFieldAccess (EVar "prose") "proseLines"))))))
-(DTypeSig false "codeWords" (TyFun (TyApp (TyCon "Array") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "Comment")) (TyApp (TyCon "HashSet") (TyCon "String")))))
-(DFunDef false "codeWords" ((PVar "lines") (PVar "blocks")) (ELetGroup ((lgb "inBlock" (clause () (EApp (EVar "fromList") (EApp (EApp (EDictApp "flatMap") (EVar "continuationLines")) (EVar "blocks"))))) (lgb "words" (clause () (EApp (EVar "new") (ELit LUnit)))) (lgb "go" (clause ((PVar "i")) (EIf (EBinOp ">=" (EVar "i") (EApp (EVar "arrayLength") (EVar "lines"))) (EVar "words") (EIf (EApp (EApp (EVar "has") (EVar "i")) (EVar "inBlock")) (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EIf (EVar "otherwise") (EBlock (DoExpr (EApp (EApp (EVar "lineWordsInto") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "lines"))) (EVar "words"))) (DoExpr (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 1)))))) (EApp (EVar "__fallthrough__") (ELit LUnit)))))))) (EApp (EVar "go") (ELit (LInt 0)))))
+(DFunDef false "ruleStaleBacktick" ((PVar "idx") (PVar "path") (PVar "facts") PWild PWild) (EBlock (DoLet false false (PVar "prose") (EApp (EVar "factProseComments") (EVar "facts"))) (DoLet false false (PVar "ix") (EApp (EVar "projectIndexOf") (EVar "idx"))) (DoLet false false (PVar "file") (EIf (EBinOp "==" (EFieldAccess (EVar "facts") "ffCanonPath") (ELit (LString ""))) (EVar "path") (EFieldAccess (EVar "facts") "ffCanonPath"))) (DoLet false false (PVar "root") (EApp (EVar "memoNew") (ELam (PWild) (EApp (EApp (EVar "fileRootOf") (EVar "ix")) (EVar "file"))))) (DoLet false false (PVar "code") (EApp (EVar "memoNew") (ELam (PWild) (EApp (EApp (EVar "codeWords") (EApp (EVar "factCodeLines") (EVar "facts"))) (EVar "prose"))))) (DoExpr (EApp (EApp (EDictApp "flatMap") (EApp (EVar "commentFindings") (EApp (EApp (EApp (EVar "isStale") (EVar "ix")) (EVar "root")) (EVar "code")))) (EBinOp "++" (EFieldAccess (EVar "prose") "proseBlocks") (EFieldAccess (EVar "prose") "proseLines"))))))
+(DTypeSig false "codeWords" (TyFun (TyApp (TyCon "Array") (TyCon "String")) (TyFun (TyCon "ProseComments") (TyApp (TyCon "HashSet") (TyCon "String")))))
+(DFunDef false "codeWords" ((PVar "lines") (PVar "prose")) (ELetGroup ((lgb "inBlock" (clause () (EApp (EVar "fromList") (EApp (EApp (EDictApp "flatMap") (EVar "continuationLines")) (EFieldAccess (EVar "prose") "proseBlocks"))))) (lgb "words" (clause () (EApp (EVar "new") (ELit LUnit)))) (lgb "go" (clause ((PVar "i")) (EIf (EBinOp ">=" (EVar "i") (EApp (EVar "arrayLength") (EVar "lines"))) (EBlock (DoExpr (EApp (EApp (EVar "wordsOfLines") (EApp (EVar "doctestInputs") (EVar "prose"))) (EVar "words"))) (DoExpr (EVar "words"))) (EIf (EApp (EApp (EVar "has") (EVar "i")) (EVar "inBlock")) (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EIf (EVar "otherwise") (EBlock (DoExpr (EApp (EApp (EVar "lineWordsInto") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "lines"))) (EVar "words"))) (DoExpr (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 1)))))) (EApp (EVar "__fallthrough__") (ELit LUnit)))))))) (EApp (EVar "go") (ELit (LInt 0)))))
+(DTypeSig false "wordsOfLines" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "HashSet") (TyCon "String")) (TyCon "Unit"))))
+(DFunDef false "wordsOfLines" ((PList) PWild) (ELit LUnit))
+(DFunDef false "wordsOfLines" ((PCons (PVar "l") (PVar "rest")) (PVar "words")) (EBlock (DoExpr (EApp (EApp (EVar "lineWordsInto") (EVar "l")) (EVar "words"))) (DoExpr (EApp (EApp (EVar "wordsOfLines") (EVar "rest")) (EVar "words")))))
+(DTypeSig false "doctestInputs" (TyFun (TyCon "ProseComments") (TyApp (TyCon "List") (TyCon "String"))))
+(DFunDef false "doctestInputs" ((PVar "prose")) (EBinOp "++" (EApp (EApp (EMethodRef "filterMap") (ELam ((PVar "c")) (EApp (EApp (EVar "stripPrefix") (ELit (LString "-- > "))) (EApp (EVar "commentText") (EVar "c"))))) (EFieldAccess (EVar "prose") "proseLines")) (EApp (EApp (EDictApp "flatMap") (EVar "blockInputs")) (EFieldAccess (EVar "prose") "proseBlocks"))))
+(DTypeSig false "blockInputs" (TyFun (TyCon "Comment") (TyApp (TyCon "List") (TyCon "String"))))
+(DFunDef false "blockInputs" ((PVar "c")) (EApp (EApp (EMethodRef "filterMap") (ELam ((PVar "l")) (EApp (EApp (EVar "stripPrefix") (ELit (LString "> "))) (EApp (EVar "blockLine") (EVar "l"))))) (EApp (EVar "splitNl") (EApp (EVar "commentText") (EVar "c")))))
+(DTypeSig false "blockLine" (TyFun (TyCon "String") (TyCon "String")))
+(DFunDef false "blockLine" ((PVar "l")) (EBlock (DoLet false false (PVar "t") (EApp (EVar "trim") (EVar "l"))) (DoExpr (EApp (EVar "trim") (EApp (EApp (EVar "optionOr") (EVar "t")) (EApp (EApp (EVar "stripPrefix") (ELit (LString "{-"))) (EVar "t")))))))
 (DTypeSig false "lineWordsInto" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "HashSet") (TyCon "String")) (TyCon "Unit"))))
 (DFunDef false "lineWordsInto" ((PVar "line") (PVar "words")) (ELetGroup ((lgb "cs" (clause () (EApp (EVar "stringToChars") (EVar "line")))) (lgb "n" (clause () (EApp (EVar "arrayLength") (EVar "cs")))) (lgb "go" (clause ((PVar "i")) (EIf (EBinOp ">=" (EVar "i") (EVar "n")) (ELit LUnit) (EIf (EApp (EVar "isAlnum") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "cs"))) (EApp (EApp (EVar "keep") (EVar "i")) (EApp (EVar "wordEnd") (EBinOp "+" (EVar "i") (ELit (LInt 1))))) (EIf (EVar "otherwise") (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EApp (EVar "__fallthrough__") (ELit LUnit))))))) (lgb "wordEnd" (clause ((PVar "j")) (EIf (EBinOp "&&" (EBinOp "<" (EVar "j") (EVar "n")) (EApp (EVar "isAlnum") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "j")) (EVar "cs")))) (EApp (EVar "wordEnd") (EBinOp "+" (EVar "j") (ELit (LInt 1)))) (EVar "j")))) (lgb "keep" (clause ((PVar "start") (PVar "end")) (EBlock (DoExpr (EIf (EBinOp "&&" (EBinOp ">" (EBinOp "-" (EVar "end") (EVar "start")) (ELit (LInt 3))) (EApp (EVar "isLower") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "start")) (EVar "cs")))) (EApp (EApp (EVar "insertInPlace") (EApp (EApp (EApp (EVar "stringSlice") (EVar "start")) (EVar "end")) (EVar "line"))) (EVar "words")) (ELit LUnit))) (DoExpr (EApp (EVar "go") (EVar "end"))))))) (EApp (EVar "go") (ELit (LInt 0)))))
 (DTypeSig false "continuationLines" (TyFun (TyCon "Comment") (TyApp (TyCon "List") (TyCon "Int"))))
 (DFunDef false "continuationLines" ((PVar "c")) (EBlock (DoLet false false (PVar "first") (EApp (EVar "commentLine") (EVar "c"))) (DoExpr (ERangeList (EVar "first") (EBinOp "-" (EBinOp "+" (EVar "first") (EApp (EVar "listLen") (EApp (EVar "splitNl") (EApp (EVar "commentText") (EVar "c"))))) (ELit (LInt 1))) false))))
-(DTypeSig false "commentFindings" (TyFun (TyCon "ProjectIndex") (TyFun (TyApp (TyCon "Memo") (TyApp (TyCon "HashSet") (TyCon "String"))) (TyFun (TyCon "Comment") (TyApp (TyCon "List") (TyCon "Finding"))))))
-(DFunDef false "commentFindings" ((PVar "ix") (PVar "code") (PVar "c")) (EIf (EApp (EApp (EVar "contains") (ELit (LString "`"))) (EApp (EVar "commentText") (EVar "c"))) (EApp (EApp (EDictApp "flatMap") (ELam ((PTuple (PVar "i") (PVar "l"))) (EApp (EApp (EApp (EApp (EVar "lineFindings") (EVar "ix")) (EVar "code")) (EBinOp "+" (EApp (EVar "commentLine") (EVar "c")) (EVar "i"))) (EVar "l")))) (EApp (EApp (EVar "mapWithIndex") (ELam ((PVar "i") (PVar "l")) (ETuple (EVar "i") (EVar "l")))) (EApp (EVar "splitNl") (EApp (EVar "commentText") (EVar "c"))))) (EListLit)))
-(DTypeSig false "lineFindings" (TyFun (TyCon "ProjectIndex") (TyFun (TyApp (TyCon "Memo") (TyApp (TyCon "HashSet") (TyCon "String"))) (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "Finding")))))))
-(DFunDef false "lineFindings" ((PVar "ix") (PVar "code") (PVar "line") (PVar "text")) (EApp (EApp (EMethodRef "map") (EApp (EVar "stale") (EVar "line"))) (EApp (EApp (EVar "filterList") (ELam ((PVar "name")) (EApp (EApp (EApp (EVar "isStale") (EVar "ix")) (EVar "code")) (EVar "name")))) (EApp (EVar "candidates") (EVar "text")))))
-(DTypeSig false "stale" (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyCon "Finding"))))
-(DFunDef false "stale" ((PVar "line") (PVar "name")) (ERecordCreate "Finding" ((fa "rule" (EVar "ruleNameCommentStaleBacktick")) (fa "message" (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "` in this comment names nothing declared in the project or the stdlib")))) (fa "severity" (EVar "SevWarning")) (fa "loc" (EApp (EVar "Some") (EApp (EApp (EApp (EApp (EApp (EVar "Loc") (ELit (LString ""))) (EVar "line")) (ELit (LInt 1))) (EVar "line")) (ELit (LInt 1))))) (fa "fix" (EVar "noFix")))))
+(DTypeSig false "commentFindings" (TyFun (TyFun (TyCon "String") (TyCon "Bool")) (TyFun (TyCon "Comment") (TyApp (TyCon "List") (TyCon "Finding")))))
+(DFunDef false "commentFindings" ((PVar "stale") (PVar "c")) (EIf (EApp (EApp (EVar "contains") (ELit (LString "`"))) (EApp (EVar "commentText") (EVar "c"))) (EApp (EApp (EDictApp "flatMap") (ELam ((PTuple (PVar "i") (PVar "l"))) (EApp (EApp (EApp (EVar "lineFindings") (EVar "stale")) (EBinOp "+" (EApp (EVar "commentLine") (EVar "c")) (EVar "i"))) (EVar "l")))) (EApp (EApp (EVar "mapWithIndex") (ELam ((PVar "i") (PVar "l")) (ETuple (EVar "i") (EVar "l")))) (EApp (EVar "splitNl") (EApp (EVar "commentText") (EVar "c"))))) (EListLit)))
+(DTypeSig false "lineFindings" (TyFun (TyFun (TyCon "String") (TyCon "Bool")) (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "Finding"))))))
+(DFunDef false "lineFindings" ((PVar "stale") (PVar "line") (PVar "text")) (EApp (EApp (EMethodRef "map") (EApp (EVar "finding") (EVar "line"))) (EApp (EApp (EVar "filterList") (EVar "stale")) (EApp (EVar "candidates") (EVar "text")))))
+(DTypeSig false "finding" (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyCon "Finding"))))
+(DFunDef false "finding" ((PVar "line") (PVar "name")) (ERecordCreate "Finding" ((fa "rule" (EVar "ruleNameCommentStaleBacktick")) (fa "message" (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "` in this comment names nothing declared in this file's project or the stdlib")))) (fa "severity" (EVar "SevWarning")) (fa "loc" (EApp (EVar "Some") (EApp (EApp (EApp (EApp (EApp (EVar "Loc") (ELit (LString ""))) (EVar "line")) (ELit (LInt 1))) (EVar "line")) (ELit (LInt 1))))) (fa "fix" (EVar "noFix")))))
 (DTypeSig false "candidates" (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "candidates" ((PVar "text")) (EIf (EApp (EApp (EVar "contains") (ELit (LString "`"))) (EVar "text")) (EApp (EVar "backticked") (EApp (EApp (EVar "split") (ELit (LString "`"))) (EVar "text"))) (EListLit)))
 (DTypeSig false "backticked" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String"))))
@@ -346,8 +400,8 @@ isIdentToken _ = False
 (DFunDef false "everyOther" ((PCons (PVar "x") (PCons PWild (PVar "rest")))) (EBinOp "::" (EVar "x") (EApp (EVar "everyOther") (EVar "rest"))))
 (DTypeSig false "isIdentifier" (TyFun (TyCon "String") (TyCon "Bool")))
 (DFunDef false "isIdentifier" ((PVar "s")) (EBlock (DoLet false false (PVar "cs") (EApp (EVar "stringToChars") (EVar "s"))) (DoExpr (EBinOp "&&" (EBinOp "&&" (EBinOp ">" (EApp (EVar "arrayLength") (EVar "cs")) (ELit (LInt 0))) (EApp (EVar "isLower") (EApp (EApp (EVar "arrayGetUnsafe") (ELit (LInt 0))) (EVar "cs")))) (EApp (EApp (EDictApp "all") (EVar "isAlnum")) (EVar "cs"))))))
-(DTypeSig false "isStale" (TyFun (TyCon "ProjectIndex") (TyFun (TyApp (TyCon "Memo") (TyApp (TyCon "HashSet") (TyCon "String"))) (TyFun (TyCon "String") (TyCon "Bool")))))
-(DFunDef false "isStale" ((PVar "ix") (PVar "code") (PVar "name")) (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EApp (EVar "not") (EApp (EVar "foreignShape") (EVar "name"))) (EApp (EVar "isEmptyL") (EApp (EApp (EApp (EVar "rowsNamed") (EVar "ix")) (EVar "NsValue")) (EVar "name")))) (EApp (EVar "isEmptyL") (EApp (EApp (EApp (EVar "rowsNamed") (EVar "ix")) (EVar "NsType")) (EVar "name")))) (EApp (EVar "not") (EApp (EApp (EVar "indexKnowsWord") (EVar "ix")) (EVar "name")))) (EApp (EVar "not") (EApp (EVar "isKeyword") (EVar "name")))) (EApp (EVar "not") (EApp (EApp (EVar "has") (EVar "name")) (EApp (EVar "memoGet") (EVar "code"))))))
+(DTypeSig false "isStale" (TyFun (TyCon "ProjectIndex") (TyFun (TyApp (TyCon "Memo") (TyCon "FileRoot")) (TyFun (TyApp (TyCon "Memo") (TyApp (TyCon "HashSet") (TyCon "String"))) (TyFun (TyCon "String") (TyCon "Bool"))))))
+(DFunDef false "isStale" ((PVar "ix") (PVar "root") (PVar "code") (PVar "name")) (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EApp (EVar "not") (EApp (EVar "foreignShape") (EVar "name"))) (EApp (EVar "isEmptyL") (EApp (EApp (EApp (EApp (EVar "rootRowsNamed") (EVar "ix")) (EApp (EVar "memoGet") (EVar "root"))) (EVar "NsValue")) (EVar "name")))) (EApp (EVar "isEmptyL") (EApp (EApp (EApp (EApp (EVar "rootRowsNamed") (EVar "ix")) (EApp (EVar "memoGet") (EVar "root"))) (EVar "NsType")) (EVar "name")))) (EApp (EVar "not") (EApp (EApp (EApp (EVar "rootKnowsWord") (EVar "ix")) (EApp (EVar "memoGet") (EVar "root"))) (EVar "name")))) (EApp (EVar "not") (EApp (EVar "isKeyword") (EVar "name")))) (EApp (EVar "not") (EApp (EApp (EVar "has") (EVar "name")) (EApp (EVar "memoGet") (EVar "code"))))))
 (DTypeSig false "foreignShape" (TyFun (TyCon "String") (TyCon "Bool")))
 (DFunDef false "foreignShape" ((PVar "name")) (EBinOp "||" (EBinOp "||" (EBinOp "||" (EBinOp "||" (EBinOp "<=" (EApp (EVar "stringLength") (EVar "name")) (ELit (LInt 3))) (EApp (EApp (EVar "contains") (ELit (LString "__"))) (EVar "name"))) (EApp (EApp (EVar "anyList") (ELam ((PVar "p")) (EApp (EApp (EVar "startsWith") (EVar "p")) (EVar "name")))) (EVar "foreignPrefixes"))) (EApp (EVar "isHexHash") (EVar "name"))) (EApp (EApp (EVar "has") (EVar "name")) (EVar "foreignWords"))))
 (DTypeSig false "foreignPrefixes" (TyApp (TyCon "List") (TyCon "String")))

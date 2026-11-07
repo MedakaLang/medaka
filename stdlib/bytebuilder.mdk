@@ -12,7 +12,7 @@
 -- mutated in place.  This is `vector.Vector`'s growth shape with a byte block
 -- standing in for the element array, so a byte costs a byte rather than a
 -- boxed machine word.  Bytes `[len, capacity)` are scratch, never read; they
--- hold whatever a previous grow left there.  Both `build` functions copy
+-- hold whatever a previous grow left there.  `buildArray` and `buildBytes` copy
 -- exactly `[0, len)`, in emission order, with no reverse pass.
 
 import array.{reverse as arrayReverse}

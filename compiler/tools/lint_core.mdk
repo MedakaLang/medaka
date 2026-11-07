@@ -20,6 +20,7 @@ import tools.lint_index.{
   rowSig,
   emptyProjectIndex,
   mkProjectIndexWith,
+  mkProjectIndexRoots,
   indexFingerprint,
   recording,
   recordedAnswers,
@@ -538,6 +539,16 @@ mkStdlibIndex : String ->
   StdlibIndex
 mkStdlibIndex stdDigest projDigest stdlibRows projectRows =
   StdlibIndex (mkProjectIndexWith stdDigest projDigest stdlibRows projectRows)
+
+-- The same over the project rows of each root, given as (canonical root, its
+-- files' row digests, their rows) (`lint_index.mkProjectIndexRoots`).
+export
+mkStdlibIndexRoots : String ->
+  List IndexRow ->
+  List (String, List String, List IndexRow) ->
+  StdlibIndex
+mkStdlibIndexRoots stdDigest stdlibRows roots =
+  StdlibIndex (mkProjectIndexRoots stdDigest stdlibRows roots)
 
 -- What a cached finding that read the index depends on (see
 -- `lint_index.indexFingerprint`).

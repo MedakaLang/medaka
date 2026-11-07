@@ -273,8 +273,8 @@ preflightCell label target requestedHeaders =
    repeat: the value is still 204, still carries the other four headers, and
    answers an EMPTY allowance rather than the client's own bytes.
 
-   The value here is a TAB, which `http`'s inbound `validFieldValue` admits
-   and its outbound `validResponseValue` (`32..126`) refuses. That gap used to
+   The value here is a TAB, which the inbound `http.validFieldValue` admits
+   and the outbound `http.validResponseValue` (`32..126`) refuses. That gap used to
    be a `panic` reachable from any unauthenticated client. The allowance is
    asserted TERMINATED, so a response that echoed `a<TAB>b` back cannot
    satisfy it by prefix — and the drop is pure, so all three engines owe the

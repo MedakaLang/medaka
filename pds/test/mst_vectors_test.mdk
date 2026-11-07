@@ -4,7 +4,7 @@
    The value row grades the two ledgered corpora (the reference roots and
    node bytes, and the covering proofs) and the hostile-validation routes on
    native, and requires Wasm to print the same bytes. A host without the Wasm
-   emitter, `node` or `wasm-tools` fails the row rather than skipping the Wasm
+   emitter, Node.js or `wasm-tools` fails the row rather than skipping the Wasm
    arm. The interpreter arm runs nightly in
    `pds/nightly/mst_vectors_eval_engine_test.mdk`, over the same corpora and
    substrings from `pds/test/mst_vectors_support.mdk`.

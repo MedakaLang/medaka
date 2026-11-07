@@ -72,7 +72,7 @@
 --   (`parens` → `sqlExpr`, `notPrefix` → `notExpr`, `negAtom` → `atom`).  A
 --   top-level nullary binding is a value initialised once, and `between`/`chainl1`
 --   evaluate their parser arguments, so a level that passes the next one as an
---   argument evaluates its own group, which `check` rejects (`T-CYCLIC-VALUE`).
+--   argument evaluates its own group, which `medaka check` rejects (`T-CYCLIC-VALUE`).
 --   Each level starts its `defer` block with `_ <- deferPure ()`, or reaches its
 --   back-edge inside a `defer` continuation, so the recursive reference is read
 --   only when the parser runs.  See `sqlite/findings/sql-parser-expr.md` (F3).

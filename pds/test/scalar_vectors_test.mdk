@@ -20,7 +20,7 @@
 
    The Wasm arm sweeps the same full corpus as the native one, so it is held
    to the same per-op lines. It is the arm that can be absent from a host: it
-   needs the Wasm emitter, `node` and `wasm-tools`, and a host without
+   needs the Wasm emitter, Node.js and `wasm-tools`, and a host without
    them fails the row rather than skipping the arm. -}
 
 import test.vector_runner.{

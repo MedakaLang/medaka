@@ -1639,7 +1639,7 @@ routeRDictName (RNone | RScalar _) = []
 -- and its impl-/method-dict route LISTS, and every `EDictAt` route list that
 -- forwards RDict/RDictFwd to an impl param (a `=>`-constrained helper call that
 -- threads the impl dict through, e.g. `debug xs = "[\{debugListItems xs}]"` where
--- `debugListItems` is an EDictAt).
+-- `core.debugListItems` is an EDictAt).
 --
 -- An EMethodAt arg-position site carries its element-dict routes in the
 -- impl-/method-dict lists, not its dispatch route.  A nested `requires` impl whose
