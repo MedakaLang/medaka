@@ -153,10 +153,12 @@ pairFindings dir byPath (i, pair) =
     (k => "\{pair.pairName}: \{k}")
     (risen beforeKeys (keysAt "after" pair.pairAfter))
 
--- Lints both blobs of every pair in one process under `dir`.
+-- Lints both blobs of every pair in one process under `dir`. No pairs (a diff
+-- that changes no .mdk file) lints nothing: `medaka lint` with no path exits 1.
 risenPairs : String ->
   List BlobPair ->
   <Exec, IO, FileWrite> Result String (List String)
+risenPairs _ [] = Ok []
 risenPairs dir pairs = do
   let numbered = indexed pairs
   paths <- writeAll dir numbered
