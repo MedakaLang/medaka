@@ -1,5 +1,5 @@
 # META
-source_lines=186
+source_lines=190
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/ir/core_lint.mdk — invariants of Core IR that hold after every pass
@@ -33,7 +33,10 @@ import ir.core_ir.{
   siteSentinelName,
 }
 import ir.core_walk.{bindNames, bindPats, foldExpr, implName}
-import list.{reverse}
+import frontend.runtime_constructors.{
+  RuntimeOwner(..), runtimeCtorName, runtimeRoster
+}
+import list.{reverse, filterMap}
 import types.runtime_abi_data.{runtimeAbiRows}
 import support.ordmap.{OrdMap, omEmpty, omFromNames, omHasKey, omKeys}
 import support.util.{fallthroughName, startsWith}
@@ -53,17 +56,18 @@ lintProgram (CProgram binds ctors _ impls _ facts) =
       omEmpty
   flatMap (lintBind globals) binds ++ flatMap (lintImpl globals) impls
 
--- Names a program reads without declaring them: the two constructors `Bool` has
--- without a `data` declaration, the trap-site sentinel a native lowering packs,
--- and the heads the checker wraps around a declared file bound.
+-- Names a program reads without declaring them: the runtime-owned constructors
+-- (a program lowered without the prelude, as the typed emitter entries do, never
+-- declares `Lt` or `True`), the trap-site sentinel a native lowering packs, and
+-- the heads the checker wraps around a declared file bound.
 builtinCtors : List String
-builtinCtors = [
-  "True",
-  "False",
-  siteSentinelName,
-  "$withFileReadBound",
-  "$withFileWriteBound",
-]
+builtinCtors =
+  filterMap
+      runtimeCtorName
+      (flatMap runtimeRoster [
+        RuntimeList, RuntimeOption, RuntimeResult, RuntimeOrdering, RuntimeBool
+      ])
+    ++ [siteSentinelName, "$withFileReadBound", "$withFileWriteBound"]
 
 lintBind : OrdMap Unit -> CBind -> List String
 lintBind globals (CBind name clauses _ _) =
@@ -192,14 +196,15 @@ blockFaults g s ((CSLet isRec pat e) :: rest) =
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("ir" "core_ir") ((mem "CArm" true) (mem "CBind" true) (mem "CClause" true) (mem "CExpr" true) (mem "CField" true) (mem "CGuard" true) (mem "CImplBody" true) (mem "CImplEntry" true) (mem "CProgram" true) (mem "CStmt" true) (mem "CTBranch" true) (mem "CTree" true) (mem "DeclFacts" true) (mem "siteSentinelName" false))))
 (DUse false (UseGroup ("ir" "core_walk") ((mem "bindNames" false) (mem "bindPats" false) (mem "foldExpr" false) (mem "implName" false))))
-(DUse false (UseGroup ("list") ((mem "reverse" false))))
+(DUse false (UseGroup ("frontend" "runtime_constructors") ((mem "RuntimeOwner" true) (mem "runtimeCtorName" false) (mem "runtimeRoster" false))))
+(DUse false (UseGroup ("list") ((mem "reverse" false) (mem "filterMap" false))))
 (DUse false (UseGroup ("types" "runtime_abi_data") ((mem "runtimeAbiRows" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omFromNames" false) (mem "omHasKey" false) (mem "omKeys" false))))
 (DUse false (UseGroup ("support" "util") ((mem "fallthroughName" false) (mem "startsWith" false))))
 (DTypeSig true "lintProgram" (TyFun (TyCon "CProgram") (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "lintProgram" ((PCon "CProgram" (PVar "binds") (PVar "ctors") PWild (PVar "impls") PWild (PVar "facts"))) (EBlock (DoLet false false (PVar "globals") (EApp (EApp (EVar "omFromNames") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EApp (EVar "bindNames") (EVar "binds")) (EApp (EApp (EVar "map") (EVar "fst")) (EVar "ctors"))) (EApp (EApp (EVar "map") (EVar "implName")) (EVar "impls"))) (EApp (EVar "omKeys") (EFieldAccess (EVar "facts") "factExterns"))) (EVar "builtinCtors")) (EApp (EApp (EVar "map") (EVar "fst")) (EVar "runtimeAbiRows")))) (EVar "omEmpty"))) (DoExpr (EBinOp "++" (EApp (EApp (EVar "flatMap") (EApp (EVar "lintBind") (EVar "globals"))) (EVar "binds")) (EApp (EApp (EVar "flatMap") (EApp (EVar "lintImpl") (EVar "globals"))) (EVar "impls"))))))
 (DTypeSig false "builtinCtors" (TyApp (TyCon "List") (TyCon "String")))
-(DFunDef false "builtinCtors" () (EListLit (ELit (LString "True")) (ELit (LString "False")) (EVar "siteSentinelName") (ELit (LString "$withFileReadBound")) (ELit (LString "$withFileWriteBound"))))
+(DFunDef false "builtinCtors" () (EBinOp "++" (EApp (EApp (EVar "filterMap") (EVar "runtimeCtorName")) (EApp (EApp (EVar "flatMap") (EVar "runtimeRoster")) (EListLit (EVar "RuntimeList") (EVar "RuntimeOption") (EVar "RuntimeResult") (EVar "RuntimeOrdering") (EVar "RuntimeBool")))) (EListLit (EVar "siteSentinelName") (ELit (LString "$withFileReadBound")) (ELit (LString "$withFileWriteBound")))))
 (DTypeSig false "lintBind" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "CBind") (TyApp (TyCon "List") (TyCon "String")))))
 (DFunDef false "lintBind" ((PVar "globals") (PCon "CBind" (PVar "name") (PVar "clauses") PWild PWild)) (EApp (EApp (EVar "flatMap") (EApp (EApp (EVar "lintClause") (EVar "globals")) (EBinOp "++" (ELit (LString "binding ")) (EVar "name")))) (EVar "clauses")))
 (DTypeSig false "lintClause" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "String") (TyFun (TyCon "CClause") (TyApp (TyCon "List") (TyCon "String"))))))
@@ -270,14 +275,15 @@ blockFaults g s ((CSLet isRec pat e) :: rest) =
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("ir" "core_ir") ((mem "CArm" true) (mem "CBind" true) (mem "CClause" true) (mem "CExpr" true) (mem "CField" true) (mem "CGuard" true) (mem "CImplBody" true) (mem "CImplEntry" true) (mem "CProgram" true) (mem "CStmt" true) (mem "CTBranch" true) (mem "CTree" true) (mem "DeclFacts" true) (mem "siteSentinelName" false))))
 (DUse false (UseGroup ("ir" "core_walk") ((mem "bindNames" false) (mem "bindPats" false) (mem "foldExpr" false) (mem "implName" false))))
-(DUse false (UseGroup ("list") ((mem "reverse" false))))
+(DUse false (UseGroup ("frontend" "runtime_constructors") ((mem "RuntimeOwner" true) (mem "runtimeCtorName" false) (mem "runtimeRoster" false))))
+(DUse false (UseGroup ("list") ((mem "reverse" false) (mem "filterMap" false))))
 (DUse false (UseGroup ("types" "runtime_abi_data") ((mem "runtimeAbiRows" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omFromNames" false) (mem "omHasKey" false) (mem "omKeys" false))))
 (DUse false (UseGroup ("support" "util") ((mem "fallthroughName" false) (mem "startsWith" false))))
 (DTypeSig true "lintProgram" (TyFun (TyCon "CProgram") (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "lintProgram" ((PCon "CProgram" (PVar "binds") (PVar "ctors") PWild (PVar "impls") PWild (PVar "facts"))) (EBlock (DoLet false false (PVar "globals") (EApp (EApp (EVar "omFromNames") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EApp (EVar "bindNames") (EVar "binds")) (EApp (EApp (EMethodRef "map") (EVar "fst")) (EVar "ctors"))) (EApp (EApp (EMethodRef "map") (EVar "implName")) (EVar "impls"))) (EApp (EVar "omKeys") (EFieldAccess (EVar "facts") "factExterns"))) (EVar "builtinCtors")) (EApp (EApp (EMethodRef "map") (EVar "fst")) (EVar "runtimeAbiRows")))) (EVar "omEmpty"))) (DoExpr (EBinOp "++" (EApp (EApp (EDictApp "flatMap") (EApp (EVar "lintBind") (EVar "globals"))) (EVar "binds")) (EApp (EApp (EDictApp "flatMap") (EApp (EVar "lintImpl") (EVar "globals"))) (EVar "impls"))))))
 (DTypeSig false "builtinCtors" (TyApp (TyCon "List") (TyCon "String")))
-(DFunDef false "builtinCtors" () (EListLit (ELit (LString "True")) (ELit (LString "False")) (EVar "siteSentinelName") (ELit (LString "$withFileReadBound")) (ELit (LString "$withFileWriteBound"))))
+(DFunDef false "builtinCtors" () (EBinOp "++" (EApp (EApp (EMethodRef "filterMap") (EVar "runtimeCtorName")) (EApp (EApp (EDictApp "flatMap") (EVar "runtimeRoster")) (EListLit (EVar "RuntimeList") (EVar "RuntimeOption") (EVar "RuntimeResult") (EVar "RuntimeOrdering") (EVar "RuntimeBool")))) (EListLit (EVar "siteSentinelName") (ELit (LString "$withFileReadBound")) (ELit (LString "$withFileWriteBound")))))
 (DTypeSig false "lintBind" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "CBind") (TyApp (TyCon "List") (TyCon "String")))))
 (DFunDef false "lintBind" ((PVar "globals") (PCon "CBind" (PVar "name") (PVar "clauses") PWild PWild)) (EApp (EApp (EDictApp "flatMap") (EApp (EApp (EVar "lintClause") (EVar "globals")) (EBinOp "++" (ELit (LString "binding ")) (EVar "name")))) (EVar "clauses")))
 (DTypeSig false "lintClause" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "String") (TyFun (TyCon "CClause") (TyApp (TyCon "List") (TyCon "String"))))))
