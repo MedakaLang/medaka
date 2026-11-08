@@ -1800,3 +1800,149 @@ test "an orphan impl in the dispatching module's imports is admitted; a function
           (fst row, map (fi => "\{fi.fiLabel} (\{fi.fiModule})") (snd row)))
         summary),
   ]
+
+-- An impl's body and an interface default an impl takes carry what they may run to the
+-- modules that select the impl, as a function's body does to its callers.
+ijIface : String
+ijIface =
+  """
+    export interface I a where
+      im : a -> String
+
+    export interface J a where
+      jm : a -> String
+
+    public export data Wrap a = Wrap a
+    """
+
+-- `impl I T`, whose body selects `impl J (Wrap T)`, which only `orphanJ` declares.
+implBodyT : String
+implBodyT =
+  """
+    import i.{I, J, Wrap(..), jm}
+
+    public export data T = MkT
+
+    impl I T where
+      im _ = jm (Wrap MkT)
+    """
+
+-- The orphan `impl J (Wrap T)`, reading its own module's value; `t` does not import it.
+orphanJ : String
+orphanJ =
+  """
+    import i.{J, Wrap(..)}
+    import t.{T(..)}
+
+    greeting : String
+    greeting = "hi from a"
+
+    impl J (Wrap T) where
+      jm _ = greeting
+    """
+
+-- A module whose value selects `impl K T`, importing [extra] besides.
+selectsK : String -> String
+selectsK extra =
+  """
+    import k.{K, km}
+    import t.{T(..)}
+    import t2
+    \{extra}
+    export
+    bv : String
+    bv = km MkT
+    """
+
+reachRows : List (String, String) -> String -> List (String, List String)
+reachRows mods subject =
+  map
+    (row => (fst row, map (fi => "\{fi.fiLabel} (\{fi.fiModule})") (snd row)))
+    (initReachSummary (initGraphOf (inputsAtModule mods subject)))
+
+test "a value selecting an imported impl whose body selects an impl outside its imports is rejected" =
+  let b =
+    """
+    import i.{I, im}
+    import t.{T(..)}
+
+    export
+    bv : String
+    bv = im MkT
+    """
+  let bImportsA =
+    """
+    import i.{I, im}
+    import t.{T(..)}
+    import a
+
+    export
+    bv : String
+    bv = im MkT
+    """
+  let path = ["bv: bv -> impl I T -> impl J (Wrap T) (a)"]
+  expectAll [
+    expectEqual
+      [("impl I T", ["impl J (Wrap T) (a)"])]
+      (reachRows [("i", ijIface), ("t", implBodyT), ("a", orphanJ)] "t"),
+    expectEqual
+      path
+      (unimportedAt
+        [("i", ijIface), ("t", implBodyT), ("a", orphanJ), ("b", b)]
+        "b"),
+    expectEqual
+      path
+      (unimportedAt
+        [("i", ijIface), ("t", implBodyT), ("b", b), ("a", orphanJ)]
+        "b"),
+    expectEqual
+      []
+      (unimportedAt
+        [("i", ijIface), ("t", implBodyT), ("a", orphanJ), ("b", bImportsA)]
+        "b"),
+  ]
+
+test "an impl taking an imported default whose body selects an impl outside its imports carries it" =
+  let k =
+    """
+    import i.{J, Wrap(..), jm}
+    import t.{T(..)}
+
+    export interface K a where
+      km : a -> String
+      km _ = jm (Wrap MkT)
+    """
+  let takesDefault = """
+    import k.{K}
+    import t.{T(..)}
+
+    impl K T
+    """
+  let overrides =
+    """
+    import k.{K}
+    import t.{T(..)}
+
+    impl K T where
+      km _ = "own"
+    """
+  let withT2 t2 = [
+    ("i", ijIface),
+    ("t", implBodyT),
+    ("k", k),
+    ("t2", t2),
+    ("a", orphanJ),
+    ("b", selectsK ""),
+  ]
+  expectAll [
+    expectEqual
+      [("default k::K km", ["impl J (Wrap T) (a)"])]
+      (reachRows (withT2 takesDefault) "k"),
+    expectEqual
+      [("impl K T", ["impl J (Wrap T) (a)"])]
+      (reachRows (withT2 takesDefault) "t2"),
+    expectEqual
+      ["bv: bv -> impl K T -> impl J (Wrap T) (a)"]
+      (unimportedAt (withT2 takesDefault) "b"),
+    expectEqual [] (unimportedAt (withT2 overrides) "b"),
+  ]

@@ -61,8 +61,8 @@ import support.util.{isEmptyL, isNonEmptyL, joinWith, lookupAssoc, reverseL}
 import types.effect_rows.{renderAtoms, rowFlat}
 import types.repr.{IfaceRef(..), Scheme(..), VecObl(..), ppTyAtom}
 import types.tc_env.{
-  ceRowIface, ceRowMethods, ceRowSupers, ieRowOrd, ieRowTriple, ieRowsVisibleAt,
-  methodRowIface
+  ceRowIface, ceRowMethods, ceRowSupers, ieRowInst, ieRowOrd, ieRowTriple,
+  ieRowsVisibleAt, instRefSeq, methodRowIface
 }
 import types.tc_types.{
   ClassEnv(..),
@@ -106,9 +106,16 @@ public export data InitInputs = InitInputs {
   -- binding spelling -> the impls outside the module's import closure that a site recorded
   -- under it may select
   iiUnimported : OrdMap (List ForeignImpl),
+  -- binding spelling -> each impl inside the module's import closure that a site recorded
+  -- under it may select and whose module recorded that running it may run impls outside
+  -- this module's closure, with those impls
+  iiCarried : OrdMap (List (ForeignImpl, List ForeignImpl)),
   -- imported value spelling -> the impls outside the module's import closure that its
   -- definer recorded calling it may run
   iiImportedReach : OrdMap (List ForeignImpl),
+  -- imported interface key -> each default method with the impls outside the module's
+  -- import closure that the interface's module recorded running its body may run
+  iiInheritedReach : OrdMap (List (String, List ForeignImpl)),
 }
 
 -- How a later rule may use a mention.  `AtDeref` is evaluated when the node runs (an
@@ -148,13 +155,16 @@ public export data InitMention = InitMention {
 -- A function node's body runs when it is called and a constrained nullary binding is a
 -- function of its dictionaries (I6), so only a `ValueNode` is initialised.  An
 -- `ImportedNode` is an imported function and an `UnimportedImplNode` an impl outside the
--- module's import closure; neither is initialised here.
+-- module's import closure; neither is initialised here.  A `DefaultNode` is one default
+-- method body of a local interface, which runs as part of every impl that takes it; no
+-- other node mentions it, and it exists so the module can record what it may reach.
 public export data InitNodeKind =
   | ValueNode
   | FunctionNode
   | ImplNode
   | ImportedNode
   | UnimportedImplNode
+  | DefaultNode
   deriving (Eq, Debug)
 
 -- [inodeOrder] is the node's source position among the module's nodes; [inodeLabel] is
@@ -436,9 +446,11 @@ nearestUnimported g adj start = go [start] (omInsert start None omEmpty)
               frontier
           go (reverseL next) seen
 
--- Each top-level binding with the impls outside the module's import closure it may reach,
--- which a module importing the binding reads (`CrossRun.initReachRef`).  A binding that
--- reaches none is left out.
+-- Each top-level binding, local impl and local default method body with the impls outside
+-- the module's import closure it may reach, which a module importing the binding, selecting
+-- the impl or taking the default reads (`CrossRun.initReachRef`).  A binding is keyed by its
+-- name, an impl by its `impl I T` spelling and a default by `defaultReachKey`; neither of
+-- the last two can collide with a name.  One that reaches none is left out.
 export
 initReachSummary : InitGraph -> List (String, List ForeignImpl)
 initReachSummary g =
@@ -447,15 +459,24 @@ initReachSummary g =
   else
     let adj = adjacency g
     filterMap
-      (n =>
-        if n.inodeKind == ValueNode || n.inodeKind == FunctionNode then
-          let reached = omKeys (reachClosure adj [n.inodeName] omEmpty)
-          match filterMap (k => omLookup k g.igraphUnimported) reached
-            [] => None
-            impls => Some (n.inodeName, impls)
-        else
-          None)
+      (n => do
+        key <- reachKey n
+        let reached = omKeys (reachClosure adj [n.inodeName] omEmpty)
+        match filterMap (k => omLookup k g.igraphUnimported) reached
+          [] => None
+          impls => Some (key, impls))
       g.igraphNodes
+
+reachKey : InitNode -> Option String
+reachKey n = match n.inodeKind
+  ValueNode | FunctionNode | DefaultNode => Some n.inodeName
+  ImplNode => Some n.inodeLabel
+  ImportedNode | UnimportedImplNode => None
+
+-- How a reach row spells the default body of method [method] of the interface keyed
+-- [ifaceKey] (`ifaceIdentity`).
+defaultReachKey : String -> String -> String
+defaultReachKey ifaceKey method = "default \{ifaceKey} \{method}"
 
 -- ── the input projection ─────────────────────────────────────────────────────
 
@@ -477,6 +498,8 @@ initInputsAt : String ->
   InitInputs
 initInputsAt mid seed bindings marked mctx envs ord binop unop selections =
   let dispatching = declaresImpl marked
+  let (unimported, carried) =
+    selectionsByBinding envs (carriedImplReach mctx envs mid) selections
   InitInputs {
     iiModule = mid,
     iiDecls = marked,
@@ -491,22 +514,124 @@ initInputsAt mid seed bindings marked mctx envs ord binop unop selections =
     iiImportedValues = seed.msImportedNames,
     iiConstrained = constrainedOf mctx,
     iiExempt = omInsert "main" () omEmpty,
-    iiUnimported = unimportedByBinding envs selections,
+    iiUnimported = unimported,
+    iiCarried = carried,
     iiImportedReach = importedReachOf mid mctx envs marked,
+    iiInheritedReach = inheritedReachOf mctx envs mid,
   }
 
-unimportedByBinding : DeclEnvs ->
+-- Each selection under its binding: a row outside the module's import closure as its impl,
+-- and a row of [carried] as its impl with what its module recorded running it may run.
+selectionsByBinding : DeclEnvs ->
+  List (ImplRow, List ForeignImpl) ->
   List (String, ImplRow) ->
-  OrdMap (List ForeignImpl)
-unimportedByBinding envs selections =
+  (OrdMap (List ForeignImpl), OrdMap (List (ForeignImpl, List ForeignImpl)))
+selectionsByBinding envs carried selections =
+  let byInst =
+    fold (acc c => M.set (instSeq (fst c)) (snd c) acc) (M.fromList []) carried
   fold
-    (acc sel => match sel
-      (binding, row) =>
+    (st sel => match (st, sel)
+      ((outside, inside), (binding, row)) =>
         let fi = foreignImplOf envs row
-        let known = optionOr [] (omLookup binding acc)
-        if any (== fi) known then acc else omInsert binding (fi :: known) acc)
-    omEmpty
+        match M.get (instSeq row) byInst
+          Some kept => (outside, addOnce binding (fi, kept) inside)
+          None => (addOnce binding fi outside, inside))
+    (omEmpty, omEmpty)
     selections
+
+addOnce : Eq a => String -> a -> OrdMap (List a) -> OrdMap (List a)
+addOnce key x acc =
+  let known = optionOr [] (omLookup key acc)
+  if any (== x) known then acc else omInsert key (x :: known) acc
+
+instSeq : ImplRow -> Int
+instSeq row = instRefSeq (ieRowInst row)
+
+-- The newest reach row of each module in [mid]'s import closure (`deReach`).
+closureReachRows : ModuleCtx ->
+  DeclEnvs ->
+  String ->
+  List (String, List (String, List ForeignImpl))
+closureReachRows mctx envs mid =
+  let reach = optionOr omEmpty (omLookup mid envs.deReach)
+  let (rows, _) =
+    fold
+      (st row => match st
+        (out, seen) =>
+          if omHasKey (fst row) reach && not (omHasKey (fst row) seen) then
+            (row :: out, omInsert (fst row) () seen)
+          else
+            st)
+      ([], omEmpty)
+      mctx.mcGraph.crossRun.initReachRef.value
+  rows
+
+-- The impls of [fis] outside [mid]'s import closure.  One the closure holds is initialised
+-- before [mid], so it is dropped.
+outsideClosure : DeclEnvs -> String -> List ForeignImpl -> List ForeignImpl
+outsideClosure envs mid fis =
+  let reach = optionOr omEmpty (omLookup mid envs.deReach)
+  filter (fi => not (omHasKey fi.fiModule reach)) fis
+
+-- Each impl row declared in [mid]'s import closure whose module recorded that running it
+-- may run an impl outside [mid]'s closure too, with those impls.  A site that selects such
+-- a row reaches them as it reaches an impl outside the closure (I7).
+export
+carriedImplReach : ModuleCtx ->
+  DeclEnvs ->
+  String ->
+  List (ImplRow, List ForeignImpl)
+carriedImplReach mctx envs mid =
+  let recorded =
+    fold
+      (acc row => match filter (k => isImplKey (fst k)) (snd row)
+        [] => acc
+        impls => omInsert (fst row) (omFromPairs impls omEmpty) acc)
+      omEmpty
+      (closureReachRows mctx envs mid)
+  if omSize recorded == 0 then
+    []
+  else
+    let owners =
+      fold (acc m => M.set m.demOrd m.demId acc) (M.fromList []) envs.deModules
+    filterMap
+      (row => do
+        owner <- M.get (ieRowOrd row) owners
+        labels <- omLookup owner recorded
+        fis <- omLookup (foreignImplOf envs row).fiLabel labels
+        match outsideClosure envs mid fis
+          [] => None
+          kept => Some (row, kept))
+      mctx.mcCells.bodyImplEnvRef.value.ieRows
+
+isImplKey : String -> Bool
+isImplKey key = isSome (stripPrefix "impl " key)
+
+-- Each imported interface's default methods whose module recorded that running the body
+-- may run an impl outside [mid]'s import closure, by interface key, with those impls.  A
+-- local impl that takes such a default reaches them (I7).
+inheritedReachOf : ModuleCtx ->
+  DeclEnvs ->
+  String ->
+  OrdMap (List (String, List ForeignImpl))
+inheritedReachOf mctx envs mid =
+  fold
+    (acc row =>
+      fold
+        (acc2 entry => match (
+          split " " (fst entry),
+          outsideClosure envs mid (snd entry),
+        )
+          (["default", iface, method], kept@(_ :: _)) =>
+            omInsert
+              iface
+              ((method, kept) :: optionOr [] (omLookup iface acc2))
+              acc2
+          _ => acc2)
+        acc
+        (snd row))
+    omEmpty
+    (closureReachRows mctx envs mid)
 
 foreignImplOf : DeclEnvs -> ImplRow -> ForeignImpl
 foreignImplOf envs row =
@@ -574,6 +699,7 @@ reachOfImport mid rows definer origin
         "internal error: module `\{definer}`, which `\{mid}` imports `\{origin}` from, recorded no initialisation reach"
 
 -- Each `import m as A` of [decls], as the alias and the module it names.
+export
 aliasImports : List Decl -> List (String, String)
 aliasImports [] = []
 aliasImports ((DAttrib _ d) :: rest) = aliasImports (d :: rest)
@@ -785,8 +911,18 @@ rawNodesGo mid k ((DUse _ _ _) :: rest) acc = rawNodesGo mid k rest acc
 rawNodesGo mid k ((DEffect _ _ _ _ _ _) :: rest) acc = rawNodesGo mid k rest acc
 rawNodesGo mid k ((DProp _ _ _ _) :: rest) acc = rawNodesGo mid k rest acc
 rawNodesGo mid k ((DTest _ _ _) :: rest) acc = rawNodesGo mid k rest acc
-rawNodesGo mid k ((DInterface { ifaceOrigin = _ }) :: rest) acc =
-  rawNodesGo mid k rest acc
+rawNodesGo mid k ((DInterface { name, methods, ifaceOrigin }) :: rest) acc =
+  rawNodesGo
+    mid
+    k
+    rest
+    (fold
+      (acc2 m => match m
+        IfaceMethod n _ (Some (MethodDefault ps body)) _ =>
+          defaultNode (ifaceIdentity ifaceOrigin name) name n ps body :: acc2
+        IfaceMethod _ _ None _ => acc2)
+      acc
+      methods)
 rawNodesGo mid k ((DTypeAlias { tyAliasName = _ }) :: rest) acc =
   rawNodesGo mid k rest acc
 rawNodesGo mid k ((DNewtype { newtypeName = _ }) :: rest) acc =
@@ -814,6 +950,21 @@ bindingNode n bodies loc = RawNode {
   rnodeKey = "",
   rnodeOrphan = False,
   rnodeEncls = [n],
+}
+
+-- The default body of method [method] of the local interface [iface], keyed [ifaceKey]; a
+-- site in it is recorded under the method's name.
+defaultNode : String -> String -> String -> List Pat -> Expr -> RawNode
+defaultNode ifaceKey iface method ps body = RawNode {
+  rnodeName = defaultReachKey ifaceKey method,
+  rnodeLabel = "default \{iface}.\{method}",
+  rnodeKind = DefaultNode,
+  rnodeArity = length ps,
+  rnodeLoc = None,
+  rnodeBodies = [(ps, body)],
+  rnodeKey = ifaceKey,
+  rnodeOrphan = False,
+  rnodeEncls = [method],
 }
 
 declaredIn : String -> TyConOrigin -> Bool
@@ -893,7 +1044,7 @@ initGraphOf inputs =
     iwTop =
       fold
         (acc n =>
-          if n.rnodeKind == ImplNode then
+          if n.rnodeKind == ImplNode || n.rnodeKind == DefaultNode then
             acc
           else
             omInsert n.rnodeName n.rnodeArity acc)
@@ -930,17 +1081,37 @@ initGraphOf inputs =
   }
 
 -- The nodes outside the module that its sites and imported names reach: one per imported
--- value whose definer recorded impls outside this module's import closure, mentioning
--- them, and one per such impl, numbered from [k0].  The second component maps each impl
--- node to its impl.
+-- value, and one per selected impl inside the import closure, whose definer recorded impls
+-- outside this module's import closure, mentioning them, and one per such impl, numbered
+-- from [k0].  The second component maps each impl node to its impl.
 foreignNodes : InitInputs -> Int -> (List InitNode, OrdMap ForeignImpl)
 foreignNodes inputs k0 =
   let imported = M.entries inputs.iiImportedReach
+  let inherited =
+    flatMap (row => flatMap snd (snd row)) (M.entries inputs.iiInheritedReach)
+  let carried =
+    fold
+      (acc c => omInsert (carriedNode (fst c)) c acc)
+      omEmpty
+      (flatMap snd (M.entries inputs.iiCarried))
   let impls =
     fold
       (acc fi => omInsert (unimportedNode fi) fi acc)
       omEmpty
-      (flatMap snd (M.entries inputs.iiUnimported) ++ flatMap snd imported)
+      (flatMap snd (M.entries inputs.iiUnimported)
+        ++ flatMap snd imported
+        ++ inherited
+        ++ flatMap (c => snd (snd c)) (M.entries carried))
+  let carriedNodes =
+    map
+      (row => match row
+        (n, (fi, fis)) =>
+          foreignNode
+            n
+            fi.fiLabel
+            ImportedNode
+            (map (x => mention (unimportedNode x) ByUnimported AtDeref) fis))
+      (M.entries carried)
   let importNodes =
     map
       (row => match row
@@ -956,7 +1127,7 @@ foreignNodes inputs k0 =
       (row => match row
         (n, fi) => foreignNode n fi.fiLabel UnimportedImplNode [])
       (M.entries impls)
-  (numberFrom k0 (importNodes ++ implNodes), impls)
+  (numberFrom k0 (importNodes ++ carriedNodes ++ implNodes), impls)
 
 foreignNode : String -> String -> InitNodeKind -> List InitMention -> InitNode
 foreignNode n label kind mentions = InitNode {
@@ -977,6 +1148,9 @@ importedNode n = "imported#\{n}"
 
 unimportedNode : ForeignImpl -> String
 unimportedNode fi = "unimported#\{fi.fiModule}#\{fi.fiLabel}"
+
+carriedNode : ForeignImpl -> String
+carriedNode fi = "carried#\{fi.fiModule}#\{fi.fiLabel}"
 
 -- A nullary binding is a value unless it carries a class constraint (I6).
 classify : InitInputs -> RawNode -> RawNode
@@ -1008,7 +1182,7 @@ walkNodes w defaults defaultNames k0 xs0 acc0 = go k0 xs0 acc0
           )
         else
           (own, n.rnodeEncls)
-      let mentions = siteMentions w encls walked
+      let mentions = siteMentions w encls walked |> inheritedMentions w n
       go
         (k + 1)
         rest
@@ -1023,17 +1197,43 @@ walkNodes w defaults defaultNames k0 xs0 acc0 = go k0 xs0 acc0
           :: acc)
 
 -- The impls outside the module's import closure that a site recorded under one of
--- [encls] may select, wherever in the node's bodies it sits.
+-- [encls] may select, and the impls inside it that may run one, wherever in the node's
+-- bodies the site sits.
 siteMentions : InitWalk -> List String -> List InitMention -> List InitMention
 siteMentions w encls acc =
   fold
     (acc2 name =>
+      let viaCarried =
+        fold
+          (acc3 c => mention (carriedNode (fst c)) ByUnimported AtDeref :: acc3)
+          acc2
+          (optionOr [] (omLookup name w.iwInputs.iiCarried))
       fold
         (acc3 fi => mention (unimportedNode fi) ByUnimported AtDeref :: acc3)
-        acc2
+        viaCarried
         (optionOr [] (omLookup name w.iwInputs.iiUnimported)))
     acc
     encls
+
+-- The impls outside the module's import closure that an impl of an imported interface
+-- may run through the default bodies it takes: those of the methods it does not define.
+inheritedMentions : InitWalk -> RawNode -> List InitMention -> List InitMention
+inheritedMentions w n acc
+  | n.rnodeKind /= ImplNode = acc
+  | otherwise =
+    fold
+      (acc2 row => match row
+        (method, fis) =>
+          if any (== method) n.rnodeEncls then
+            acc2
+          else
+            fold
+              (acc3 fi =>
+                mention (unimportedNode fi) ByUnimported AtDeref :: acc3)
+              acc2
+              fis)
+      acc
+      (optionOr [] (omLookup n.rnodeKey w.iwInputs.iiInheritedReach))
 
 walkBodies : InitWalk ->
   List (List Pat, Expr) ->

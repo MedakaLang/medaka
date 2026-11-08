@@ -1,0 +1,8 @@
+import i.{I, J, Wrap(..), im, jm}
+import t.{T(..)}
+
+impl J (Wrap T) where
+  jm _ = av
+
+av : Int
+av = 40 + 1

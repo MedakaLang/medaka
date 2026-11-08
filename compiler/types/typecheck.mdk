@@ -186,7 +186,6 @@ import types.publish.{
   ppPubScheme,
 }
 import types.entry_outcome.{
-  mainUseDiags,
   printlnIface,
   mainBodySpan,
   driveOutputsNow,
@@ -2941,7 +2940,7 @@ autoPrintWanted mctx True executes findings perMod coreDecls modules =
             dropAmbiguity diags
           else
             diags
-        (map (verdictFinding mid False) (mainUseDiags loc entry ++ kept), ev)
+        (map (verdictFinding mid False) kept, ev)
     _ => ([], None)
 
 -- Every error a drive has reported so far, the drain's included.

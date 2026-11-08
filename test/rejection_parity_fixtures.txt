@@ -65,3 +65,4 @@ llvm/lazy_global_string_read
 # a value initialised through an impl its module does not import.  The rule needs two
 # modules, so the key is `order/<case>`, the entry of a case in test/import_order_fixtures/.
 order/init-unimported-impl-invariant
+order/init-unimported-impl-body-invariant

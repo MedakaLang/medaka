@@ -89,11 +89,13 @@ import types.tc_env.{
   ieHeadRows,
   ieRowHeadTriple,
   ieRowIface,
+  ieRowInst,
   ieRowOfEntry,
   ieRowOfIface,
   ieRowOrd,
   ieRowsAll,
   ieRowTys,
+  instRefSeq,
   keyEntryIface,
   originMethodName,
   sameIfaceDecl,
@@ -1049,34 +1051,43 @@ data SelectionRequest =
 -- Such a row is an orphan: every interface and type a site of [mid] names is declared in
 -- [mid]'s closure, so a row whose own module declares its interface or its head is not
 -- selectable here.  Only the orphans outside the closure are candidates, and only a goal
--- whose types mention one's head is selected on.
+-- whose types mention one's head is selected on.  A row of [carried] lies inside the
+-- closure and its module recorded that running it may run such an orphan, so a site
+-- selecting it is reported as well, and so is a goal mentioning its head.
 export
 unimportedSelections : ModuleCtx ->
   String ->
+  List ImplRow ->
   List Obligation ->
   List (String, ImplRow)
-unimportedSelections mctx mid goals =
+unimportedSelections mctx mid carried goals =
   let envs = mctx.mcGraph.declEnvsRef.value
   let env = mctx.mcCells.bodyImplEnvRef.value
   let inside = insideOrdinals envs mid
-  let outside = r => not (IdMap.has (ieRowOrd r) inside)
+  let seqOf = r => instRefSeq (ieRowInst r)
+  let carriedInsts = IdMap.fromList (map (r => (seqOf r, ())) carried)
+  let reported =
+    r => not (IdMap.has (ieRowOrd r) inside) || IdMap.has (seqOf r) carriedInsts
   let owners =
     fold
       (acc m => IdMap.set m.demOrd m.demId acc)
       (IdMap.fromList [])
       envs.deModules
-  let foreign = filterList (r => outside r && orphanRow owners r) env.ieRows
-  if isEmptyL foreign then
+  let foreign =
+    filterList
+      (r => not (IdMap.has (ieRowOrd r) inside) && orphanRow owners r)
+      env.ieRows
+  if isEmptyL foreign && isEmptyL carried then
     []
   else
-    let heads = omFromNames (map rowHeadName foreign) omEmpty
+    let heads = omFromNames (map rowHeadName (foreign ++ carried)) omEmpty
     let anyHead = omHasKey "" heads
     let sx = siteFor mctx
     fold
       (acc o =>
         if anyHead || goalMentionsHead heads o then
           fold
-            (acc2 row => if outside row then (o.oEncl, row) :: acc2 else acc2)
+            (acc2 row => if reported row then (o.oEncl, row) :: acc2 else acc2)
             acc
             (flatMap
               (selectedClosure sx env selectionDepth)

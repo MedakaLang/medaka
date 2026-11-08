@@ -47,6 +47,7 @@ judgeQuiescentGoals : ModuleCtx -> Unit -> Unit
 liveGoalsOf : ModuleCtx -> List Mono -> List LiveGoal
 liveMemberIds : ModuleCtx -> List Mono -> Map String Unit
 liveVarIdsOf : ModuleCtx -> Mono -> List Int
+mainSpellingsOf : ModuleCtx -> DeclEnvs -> List Decl -> List MainSpelling
 mapLocalSchemes : ModuleCtx -> List (String, Option Loc, Mono) -> List (String, Option Loc, Scheme)
 memberDefinerRow : String -> List (String, (String, String)) -> (String, String) -> List (String, (String, String))
 memberOfIds : ModuleCtx -> List Mono -> Map Int Int

@@ -69,7 +69,7 @@ public export data ModuleSection = ModuleSection {
 
 export
 moduleFormatVersion : Int
-moduleFormatVersion = 4
+moduleFormatVersion = 5
 
 fileTag : String
 fileTag = "medaka-module"

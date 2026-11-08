@@ -1,4 +1,5 @@
 addClause : String -> List Pat -> Expr -> Loc -> List RawNode -> List RawNode
+addOnce : Eq a => String -> a -> Map String (List a) -> Map String (List a)
 addSteps : String -> List String -> Map String (List String) -> Map String (List String)
 adjacency : InitGraph -> Map String (List String)
 aliasImports : List Decl -> List (String, String)
@@ -8,9 +9,12 @@ bindPat : Pat -> Map String Unit -> Map String Unit
 bindPats : List Pat -> Map String Unit -> Map String Unit
 bindingNode : String -> List (List Pat, Expr) -> Option Loc -> RawNode
 calleeIfacesOf : ModuleCtx -> Map String (List String)
+carriedImplReach : ModuleCtx -> DeclEnvs -> String -> List (ImplRow, List ForeignImpl)
+carriedNode : ForeignImpl -> String
 checkInitRules : InitInputs -> InitGraph -> List InitViolation
 classify : InitInputs -> RawNode -> RawNode
 closureFrom : Map String (List String) -> List String -> Map String Unit -> List String -> List String
+closureReachRows : ModuleCtx -> DeclEnvs -> String -> List (String, List (String, List ForeignImpl))
 componentCtx : WalkCtx -> WalkCtx
 componentDeps : Map String Int -> List InitNode -> Map Int (Map Int Unit) -> Map Int (Map Int Unit)
 componentIndex : List (List String) -> Int -> Map String Int -> Map String Int
@@ -19,6 +23,8 @@ constrainedOf : ModuleCtx -> Map String Unit
 cycleViolation : Option MayReach -> Map String Unit -> Map String String -> InitNode -> List InitViolation
 declaredIn : String -> TyConOrigin -> Bool
 declaresImpl : List Decl -> Bool
+defaultNode : String -> String -> String -> List Pat -> Expr -> RawNode
+defaultReachKey : String -> String -> String
 dictRef : InitWalk -> WalkCtx -> Map String Unit -> String -> List InitMention -> List InitMention
 directLambda : Expr -> Option (List Pat, Expr)
 dispatchClosureOf : DeclEnvs -> Int -> Map String (List String)
@@ -34,15 +40,19 @@ headDeclaredIn : String -> Ty -> Bool
 importedNode : String -> String
 importedReachOf : String -> ModuleCtx -> DeclEnvs -> List Decl -> Map String (List ForeignImpl)
 importedRef : InitWalk -> InitPosition -> String -> List InitMention -> List InitMention
+inheritedMentions : InitWalk -> RawNode -> List InitMention -> List InitMention
+inheritedReachOf : ModuleCtx -> DeclEnvs -> String -> Map String (List (String, List ForeignImpl))
 initGraphOf : InitInputs -> InitGraph
 initInputsAt : String -> ModuleSeed -> ModuleBindings -> List Decl -> ModuleCtx -> DeclEnvs -> Int -> (String -> Option String) -> (String -> Option String) -> List (String, ImplRow) -> InitInputs
 initOrder : InitGraph -> List String
 initReachSummary : InitGraph -> List (String, List ForeignImpl)
 initRulesAndOrder : InitInputs -> InitGraph -> (List InitViolation, List String)
 initialisedValues : InitGraph -> List InitNode
+instSeq : ImplRow -> Int
 isCtorName : String -> Bool
 isDeferSpelling : String -> Bool
 isGuarded : WalkCtx -> Bool
+isImplKey : String -> Bool
 isPreludeDefer : InitWalk -> Map String Unit -> String -> Bool
 kahn : InitGraph -> Map Int (List InitNode) -> Map Int (List Int) -> Map Int Int -> Map Int Int -> List String -> List String
 lambdaCtx : WalkCtx -> WalkCtx
@@ -63,11 +73,13 @@ numberFrom : Int -> List InitNode -> List InitNode
 operatorRef : InitWalk -> WalkCtx -> Option String -> List InitMention -> List InitMention
 orderOf : Option MayReach -> List InitNode -> InitGraph -> List String
 orderOver : Map String Int -> List InitNode -> InitGraph -> List String
+outsideClosure : DeclEnvs -> String -> List ForeignImpl -> List ForeignImpl
 pathBack : MayReach -> Option Int -> String -> List String -> List String
 purityViolation : InitInputs -> InitNode -> List InitViolation
 rawNodes : String -> List Decl -> List RawNode
 rawNodesGo : String -> Int -> List Decl -> List RawNode -> List RawNode
 reachClosure : Map String (List String) -> List String -> Map String Unit -> Map String Unit
+reachKey : InitNode -> Option String
 reachOfImport : String -> Map String (List (String, List ForeignImpl)) -> String -> String -> List ForeignImpl
 reachedFrom : Map String (List String) -> List InitNode -> List InitNode -> List InitNode
 readsAtInit : Map String Unit -> InitMention -> Bool
@@ -75,13 +87,13 @@ refKey : IfaceRef -> String
 rulesOver : InitInputs -> InitGraph -> List InitNode -> Map String Unit -> Option MayReach -> List InitViolation
 searchBack : MayReach -> Option Int -> String -> List String -> Map String (Option String) -> List String
 sectionOp : InitWalk -> WalkCtx -> Map String Unit -> String -> List InitMention -> List InitMention
+selectionsByBinding : DeclEnvs -> List (ImplRow, List ForeignImpl) -> List (String, ImplRow) -> (Map String (List ForeignImpl), Map String (List (ForeignImpl, List ForeignImpl)))
 siteMentions : InitWalk -> List String -> List InitMention -> List InitMention
 spine : Expr -> List Expr -> (Expr, List Expr)
 sugarMethodRef : InitWalk -> WalkCtx -> String -> List InitMention -> List InitMention
 toEvery : InitWalk -> InitEdgeKind -> InitPosition -> List InitMention -> List InitMention
 toImpls : InitEdgeKind -> InitPosition -> List String -> List InitMention -> List InitMention
 tyConstraintKeys : Ty -> List String -> List String
-unimportedByBinding : DeclEnvs -> List (String, ImplRow) -> Map String (List ForeignImpl)
 unimportedNode : ForeignImpl -> String
 unimportedRule : InitGraph -> InitNode -> List InitViolation
 unwindPath : Map String (Option String) -> String -> List String -> List String

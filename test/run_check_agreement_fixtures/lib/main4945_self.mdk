@@ -1,0 +1,7 @@
+-- A non-entry module whose value reads the module's own `main`.  `check`
+-- rejects the read at `x` (I4).
+export main : Int
+main = 91
+
+export x : Int
+x = main + 1

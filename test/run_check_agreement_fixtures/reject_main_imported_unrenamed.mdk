@@ -1,0 +1,6 @@
+-- A non-entry module imports another module's `main` unrenamed and reads it in
+-- a value (`lib/main4945_reader.mdk`'s `cv`).  Native printed 1 (I4).
+-- Hand-derived: REJECT on all three verbs, at `main` in the reader's `cv`.
+import lib.main4945_reader.{cv}
+
+main = println cv

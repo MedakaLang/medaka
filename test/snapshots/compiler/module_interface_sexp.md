@@ -73,7 +73,7 @@ public export data ModuleSection = ModuleSection {
 
 export
 moduleFormatVersion : Int
-moduleFormatVersion = 4
+moduleFormatVersion = 5
 
 fileTag : String
 fileTag = "medaka-module"
@@ -545,7 +545,7 @@ decodeModuleInterfaceFor expected =
 (DUse false (UseGroup ("types" "tc_types") ((mem "ForeignImpl" true) (mem "MethodGrant" true))))
 (DData Public "ModuleSection" () ((variant "ModuleSection" (ConNamed (field "msJoins" (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "Atom")))) (field "msInterface" (TyCon "ModuleInterface"))))) ())
 (DTypeSig true "moduleFormatVersion" (TyCon "Int"))
-(DFunDef false "moduleFormatVersion" () (ELit (LInt 4)))
+(DFunDef false "moduleFormatVersion" () (ELit (LInt 5)))
 (DTypeSig false "fileTag" (TyCon "String"))
 (DFunDef false "fileTag" () (ELit (LString "medaka-module")))
 (DTypeSig false "moduleHeaderFields" (TyFun (TyCon "ModuleKey") (TyApp (TyCon "List") (TyCon "SExp"))))
@@ -643,7 +643,7 @@ decodeModuleInterfaceFor expected =
 (DUse false (UseGroup ("types" "tc_types") ((mem "ForeignImpl" true) (mem "MethodGrant" true))))
 (DData Public "ModuleSection" () ((variant "ModuleSection" (ConNamed (field "msJoins" (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "Atom")))) (field "msInterface" (TyCon "ModuleInterface"))))) ())
 (DTypeSig true "moduleFormatVersion" (TyCon "Int"))
-(DFunDef false "moduleFormatVersion" () (ELit (LInt 4)))
+(DFunDef false "moduleFormatVersion" () (ELit (LInt 5)))
 (DTypeSig false "fileTag" (TyCon "String"))
 (DFunDef false "fileTag" () (ELit (LString "medaka-module")))
 (DTypeSig false "moduleHeaderFields" (TyFun (TyCon "ModuleKey") (TyApp (TyCon "List") (TyCon "SExp"))))

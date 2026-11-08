@@ -304,7 +304,7 @@ test "a reader refuses every file that is not whole and true" =
             "format 2"
             (verdict
               (decodeModuleInterface
-                (S.replace "(medaka-module 4" "(medaka-module 2" good))),
+                (S.replace "(medaka-module 5" "(medaka-module 2" good))),
         ),
         (
           "an unknown section tag",

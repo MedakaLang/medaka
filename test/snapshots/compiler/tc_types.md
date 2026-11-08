@@ -1,5 +1,5 @@
 # META
-source_lines=3690
+source_lines=3691
 stages=DESUGAR,MARK
 # SOURCE
 -- Typechecker data declarations and state records: every `data` and `type`
@@ -1518,9 +1518,10 @@ public export data CrossRun = CrossRun {
   -- prelude's under `core`, from the core pass or the prelude interface, then each
   -- module's as its check ends or as a tree record replays it.
   initOrdersRef : Ref (List (String, List String)),
-  -- Each module's top-level bindings whose bodies may run an impl declared outside that
-  -- module's import closure, with those impls (`tc_init.initReachSummary`), newest row
-  -- first, written as the module's check ends or as a record replays it.  A module whose
+  -- Each module's top-level bindings, impls and interface default bodies that may run an
+  -- impl declared outside that module's import closure, with those impls
+  -- (`tc_init.initReachSummary`, which says how each is keyed), newest row first,
+  -- written as the module's check ends or as a record replays it.  A module whose
   -- check reached no such impl has a row with no bindings; a module with no row was not
   -- recorded, which is not the same.
   initReachRef : Ref (List (String, List (String, List ForeignImpl))),

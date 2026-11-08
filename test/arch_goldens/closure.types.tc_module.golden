@@ -83,3 +83,4 @@ types.tc_stamp
 types.tc_state
 types.tc_types
 types.tc_unify
+types.value_main

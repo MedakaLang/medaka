@@ -28,9 +28,9 @@ import frontend.ast.{
 import types.scopes.{ScopeOwner(..)}
 import types.tc_types.{
   ScopeClass(..), BuiltinClasses(..), CeRow(..), CheckRunSeed(..), ClassEnv(..),
-  ConstraintReg(..), DeclaringBinder(..), DeclEnvModule(..), DrainFinding(..),
-  EnvBinding(..), GoalKind(..), GraphCtx(..), GraphMarks(..), GroupCtx(..),
-  ImplEnv(..), ImplRow, LiveGoal(..), MethodPredicateSlot(..),
+  ConstraintReg(..), DeclaringBinder(..), DeclEnvModule(..), DeclEnvs(..),
+  DrainFinding(..), EnvBinding(..), GoalKind(..), GraphCtx(..), GraphMarks(..),
+  GroupCtx(..), ImplEnv(..), ImplRow, LiveGoal(..), MethodPredicateSlot(..),
   ModuleBindings(..), ModuleCtx(..), ModuleMarking(..), ModuleSeed(..),
   NumBoundary(..), NumBoundaryDisposition(..), NumGuard(..), ObligationSite(..),
   RecordInfo(..), ScopedMember(..), ScopedScheme(..), StampCtx(..),
@@ -86,10 +86,13 @@ import types.tc_occurrence.{
   argDispatchIndicesById, binopDispatchMethod, unopMethod
 }
 import types.tc_init.{
-  InitViolation(..), initGraphOf, initInputsAt, initOrder, initReachSummary,
-  initRulesAndOrder
+  InitViolation(..), aliasImports, carriedImplReach, initGraphOf, initInputsAt,
+  initOrder, initReachSummary, initRulesAndOrder
 }
 import types.tc_solve_entail.{unimportedSelections}
+import types.value_main.{
+  MainSpelling(..), definesTopMain, mainUseSite, mainUsedMsg
+}
 import types.tc_solve.{
   determineByUniqueInstance, dropGoalsSince, goalsMark, improveByUniqueImpl,
   outerRigidIds, refileDeterminedRows, uOblArgs
@@ -3225,6 +3228,11 @@ checkModuleFullDiags gctx mid seedVars accData accAll prog =
           loc
           (unimportedImplMsg mid name foreign.fiLabel foreign.fiModule path))
     violations
+  -- I4: a top-level `main` is never initialised, so no declaration may read it.
+  match mainUseSite (mainSpellingsOf mctx declEnvsHere marked) marked
+    Some (loc, spelling) =>
+      pushTypeErrorAt mctx TMainUsed loc (mainUsedMsg spelling)
+    None => ()
   gctx.crossRun.initOrdersRef :=
     (mid, order) :: gctx.crossRun.initOrdersRef.value
   gctx.crossRun.initReachRef :=
@@ -3237,15 +3245,58 @@ checkModuleFullDiags gctx mid seedVars accData accAll prog =
     mctx,
   )
 
--- The impl rows outside [mid]'s import closure that the sites its check just queued may
--- select (`unimportedSelections`), read from that stamping context.
+-- The spellings under which [marked] can name a top-level `main` (I4): the module's own,
+-- each name an import binds whose origin is a `main`, and `A.n` for each `import m as A`
+-- whose module exports a `main` as `n`.
+mainSpellingsOf : ModuleCtx -> DeclEnvs -> List Decl -> List MainSpelling
+mainSpellingsOf mctx envs marked =
+  let origins = mctx.mcCells.currentImportOriginsRef.value
+  let own =
+    if definesTopMain marked then
+      [MainSpelling { msName = "main", msOwner = None }]
+    else
+      []
+  let imported =
+    IdMap.foldlWithKey
+      (acc local definer =>
+        if optionOr local (omLookup local origins) == "main" then
+          MainSpelling { msName = local, msOwner = Some definer } :: acc
+        else
+          acc)
+      own
+      mctx.mcCells.currentImportDefinersRef.value
+  fold
+    (acc row => match row
+      (alias, source) =>
+        fold
+          (acc2 d => match d
+            (name, (definer, "main")) =>
+              MainSpelling {
+                  msName = "\{alias}.\{name}",
+                  msOwner = Some definer,
+                }
+                :: acc2
+            _ => acc2)
+          acc
+          (optionOr [] (omLookup source envs.deDefiners)))
+    imported
+    (aliasImports marked)
+
+-- The impl rows outside [mid]'s import closure, and the rows inside it that may run one
+-- (`carriedImplReach`), that the sites its check just queued may select
+-- (`unimportedSelections`), read from that stamping context.
 export
 moduleUnimportedSelections : GraphCtx ->
   String ->
   ModuleCtx ->
   List (String, ImplRow)
 moduleUnimportedSelections gctx mid mctx = match gctx.graphRun.stampCtxs.value
-  c :: _ if c.scModule == mid => unimportedSelections mctx mid c.scGoals
+  c :: _ if c.scModule == mid =>
+    unimportedSelections
+      mctx
+      mid
+      (map fst (carriedImplReach mctx gctx.declEnvsRef.value mid))
+      c.scGoals
   _ => panic "internal error: module `\{mid}` queued no stamping context"
 
 -- ── the other half of `selfDeclArities`, and it is NOT optional ──────────────
