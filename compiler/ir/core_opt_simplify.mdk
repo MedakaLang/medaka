@@ -1,4 +1,4 @@
-import frontend.ast.{BinderId, Lit(..), Pat(..)}
+import frontend.ast.{Addr(..), BinderId, Lit(..), Pat(..)}
 import ir.core_ir.{CExpr(..), CProgram, CStmt(..), litRuntimeType}
 import ir.core_walk.{
   foldExpr,
@@ -18,7 +18,7 @@ import types.runtime_types.{BinderRow(..), BinderTypeTable, binderRowIn}
 --   continuation and dropped, as GHC's simplifier does for a trivial
 --   right-hand side;
 -- - a comparison of two `Int` literals folds to a `Bool` literal;
--- - an `if` on a `Bool` literal becomes the branch it takes;
+-- - an `if` on a `Bool` literal, or on the lowered constructor `True`/`False`, becomes the branch it takes;
 -- - a non-recursive `let` of a tuple of variables and wildcards to a tuple
 --   becomes one `let` per component, as GHC's case-of-known-constructor does.
 --
@@ -67,8 +67,8 @@ fired fires x =
 
 -- One rule at the root of [e].
 step : Option BinderTypeTable -> Ref Int -> CExpr -> CExpr
-step _ fires (CIf (CLit (LBool taken)) yes no) =
-  fired fires (if taken then yes else no)
+step _ fires (CIf cond yes no)
+  | (Some taken) <- knownBool cond = fired fires (if taken then yes else no)
 step _ fires (e@(CBinPrim op (CLit (LInt a)) (CLit (LInt b)) "Int" _)) =
   optionOr
     e
@@ -85,6 +85,15 @@ step _ fires (e@(CLet False (PTuple pats) rhs body)) =
       (splitTuple pats rhs body))
 step table fires (CBlock stmts) = CBlock (stepStmts table fires stmts)
 step _ _ e = e
+
+-- The Bool a condition is known to be: a literal, or the lowered constructor
+-- `True`/`False`, which a local binder cannot spell, so `AGlobal` is the scope
+-- guard.
+knownBool : CExpr -> Option Bool
+knownBool (CLit (LBool b)) = Some b
+knownBool (CVar "True" AGlobal) = Some True
+knownBool (CVar "False" AGlobal) = Some False
+knownBool _ = None
 
 -- The comparison operators `CBinPrim` carries (`llvm_emit.intPred`).
 compareInts : String -> Int -> Int -> Option Bool

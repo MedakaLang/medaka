@@ -1,8 +1,8 @@
 # META
-source_lines=236
+source_lines=245
 stages=DESUGAR,MARK
 # SOURCE
-import frontend.ast.{BinderId, Lit(..), Pat(..)}
+import frontend.ast.{Addr(..), BinderId, Lit(..), Pat(..)}
 import ir.core_ir.{CExpr(..), CProgram, CStmt(..), litRuntimeType}
 import ir.core_walk.{
   foldExpr,
@@ -22,7 +22,7 @@ import types.runtime_types.{BinderRow(..), BinderTypeTable, binderRowIn}
 --   continuation and dropped, as GHC's simplifier does for a trivial
 --   right-hand side;
 -- - a comparison of two `Int` literals folds to a `Bool` literal;
--- - an `if` on a `Bool` literal becomes the branch it takes;
+-- - an `if` on a `Bool` literal, or on the lowered constructor `True`/`False`, becomes the branch it takes;
 -- - a non-recursive `let` of a tuple of variables and wildcards to a tuple
 --   becomes one `let` per component, as GHC's case-of-known-constructor does.
 --
@@ -71,8 +71,8 @@ fired fires x =
 
 -- One rule at the root of [e].
 step : Option BinderTypeTable -> Ref Int -> CExpr -> CExpr
-step _ fires (CIf (CLit (LBool taken)) yes no) =
-  fired fires (if taken then yes else no)
+step _ fires (CIf cond yes no)
+  | (Some taken) <- knownBool cond = fired fires (if taken then yes else no)
 step _ fires (e@(CBinPrim op (CLit (LInt a)) (CLit (LInt b)) "Int" _)) =
   optionOr
     e
@@ -89,6 +89,15 @@ step _ fires (e@(CLet False (PTuple pats) rhs body)) =
       (splitTuple pats rhs body))
 step table fires (CBlock stmts) = CBlock (stepStmts table fires stmts)
 step _ _ e = e
+
+-- The Bool a condition is known to be: a literal, or the lowered constructor
+-- `True`/`False`, which a local binder cannot spell, so `AGlobal` is the scope
+-- guard.
+knownBool : CExpr -> Option Bool
+knownBool (CLit (LBool b)) = Some b
+knownBool (CVar "True" AGlobal) = Some True
+knownBool (CVar "False" AGlobal) = Some False
+knownBool _ = None
 
 -- The comparison operators `CBinPrim` carries (`llvm_emit.intPred`).
 compareInts : String -> Int -> Int -> Option Bool
@@ -240,7 +249,7 @@ touches names (CBlock stmts) = any (assignsTo names) stmts
 touches _ _ = False
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("frontend" "ast") ((mem "BinderId" false) (mem "Lit" true) (mem "Pat" true))))
+(DUse false (UseGroup ("frontend" "ast") ((mem "Addr" true) (mem "BinderId" false) (mem "Lit" true) (mem "Pat" true))))
 (DUse false (UseGroup ("ir" "core_ir") ((mem "CExpr" true) (mem "CProgram" false) (mem "CStmt" true) (mem "litRuntimeType" false))))
 (DUse false (UseGroup ("ir" "core_walk") ((mem "foldExpr" false) (mem "patBinders" false) (mem "rewriteExpr" false) (mem "rewriteExprScoped" false) (mem "rewriteProgram" false))))
 (DUse false (UseGroup ("list") ((mem "zipWith" false))))
@@ -260,12 +269,17 @@ touches _ _ = False
 (DTypeSig false "fired" (TyFun (TyApp (TyCon "Ref") (TyCon "Int")) (TyFun (TyVar "a") (TyVar "a"))))
 (DFunDef false "fired" ((PVar "fires") (PVar "x")) (EBlock (DoExpr (EApp (EApp (EVar "setRef") (EVar "fires")) (EBinOp "+" (EUnOp "!" (EVar "fires")) (ELit (LInt 1))))) (DoExpr (EVar "x"))))
 (DTypeSig false "step" (TyFun (TyApp (TyCon "Option") (TyCon "BinderTypeTable")) (TyFun (TyApp (TyCon "Ref") (TyCon "Int")) (TyFun (TyCon "CExpr") (TyCon "CExpr")))))
-(DFunDef false "step" (PWild (PVar "fires") (PCon "CIf" (PCon "CLit" (PCon "LBool" (PVar "taken"))) (PVar "yes") (PVar "no"))) (EApp (EApp (EVar "fired") (EVar "fires")) (EIf (EVar "taken") (EVar "yes") (EVar "no"))))
+(DFunDef false "step" (PWild (PVar "fires") (PCon "CIf" (PVar "cond") (PVar "yes") (PVar "no"))) (EMatch (EApp (EVar "knownBool") (EVar "cond")) (arm (PCon "Some" (PVar "taken")) () (EApp (EApp (EVar "fired") (EVar "fires")) (EIf (EVar "taken") (EVar "yes") (EVar "no")))) (arm PWild () (EApp (EVar "__fallthrough__") (ELit LUnit)))))
 (DFunDef false "step" (PWild (PVar "fires") (PAs "e" (PCon "CBinPrim" (PVar "op") (PCon "CLit" (PCon "LInt" (PVar "a"))) (PCon "CLit" (PCon "LInt" (PVar "b"))) (PLit (LString "Int")) PWild))) (EApp (EApp (EVar "optionOr") (EVar "e")) (EApp (EApp (EVar "map") (ELam ((PVar "answer")) (EApp (EApp (EVar "fired") (EVar "fires")) (EApp (EVar "CLit") (EApp (EVar "LBool") (EVar "answer")))))) (EApp (EApp (EApp (EVar "compareInts") (EVar "op")) (EVar "a")) (EVar "b")))))
 (DFunDef false "step" ((PVar "table") (PVar "fires") (PAs "e" (PCon "CLet" (PCon "False") (PCon "PVar" (PVar "y") PWild (PVar "bid")) (PVar "rhs") (PVar "body")))) (EApp (EApp (EVar "optionOr") (EVar "e")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "atomFor") (EVar "table")) (EVar "bid")) (EVar "rhs"))) (ELam ((PVar "atom")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "substitute") (EVar "y")) (EVar "atom")) (EVar "body"))) (ELam ((PVar "body2")) (EApp (EVar "Some") (EApp (EApp (EVar "fired") (EVar "fires")) (EVar "body2")))))))))
 (DFunDef false "step" (PWild (PVar "fires") (PAs "e" (PCon "CLet" (PCon "False") (PCon "PTuple" (PVar "pats")) (PVar "rhs") (PVar "body")))) (EApp (EApp (EVar "optionOr") (EVar "e")) (EApp (EApp (EVar "map") (ELam ((PVar "stmts")) (EApp (EApp (EVar "fired") (EVar "fires")) (EApp (EVar "CBlock") (EBinOp "++" (EVar "stmts") (EListLit (EApp (EVar "CSExpr") (EVar "body")))))))) (EApp (EApp (EApp (EVar "splitTuple") (EVar "pats")) (EVar "rhs")) (EVar "body")))))
 (DFunDef false "step" ((PVar "table") (PVar "fires") (PCon "CBlock" (PVar "stmts"))) (EApp (EVar "CBlock") (EApp (EApp (EApp (EVar "stepStmts") (EVar "table")) (EVar "fires")) (EVar "stmts"))))
 (DFunDef false "step" (PWild PWild (PVar "e")) (EVar "e"))
+(DTypeSig false "knownBool" (TyFun (TyCon "CExpr") (TyApp (TyCon "Option") (TyCon "Bool"))))
+(DFunDef false "knownBool" ((PCon "CLit" (PCon "LBool" (PVar "b")))) (EApp (EVar "Some") (EVar "b")))
+(DFunDef false "knownBool" ((PCon "CVar" (PLit (LString "True")) (PCon "AGlobal"))) (EApp (EVar "Some") (EVar "True")))
+(DFunDef false "knownBool" ((PCon "CVar" (PLit (LString "False")) (PCon "AGlobal"))) (EApp (EVar "Some") (EVar "False")))
+(DFunDef false "knownBool" (PWild) (EVar "None"))
 (DTypeSig false "compareInts" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyApp (TyCon "Option") (TyCon "Bool"))))))
 (DFunDef false "compareInts" ((PLit (LString "==")) (PVar "a") (PVar "b")) (EApp (EVar "Some") (EBinOp "==" (EVar "a") (EVar "b"))))
 (DFunDef false "compareInts" ((PLit (LString "/=")) (PVar "a") (PVar "b")) (EApp (EVar "Some") (EBinOp "/=" (EVar "a") (EVar "b"))))
@@ -334,7 +348,7 @@ touches _ _ = False
 (DFunDef false "touches" (PWild PWild) (EVar "False"))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("frontend" "ast") ((mem "BinderId" false) (mem "Lit" true) (mem "Pat" true))))
+(DUse false (UseGroup ("frontend" "ast") ((mem "Addr" true) (mem "BinderId" false) (mem "Lit" true) (mem "Pat" true))))
 (DUse false (UseGroup ("ir" "core_ir") ((mem "CExpr" true) (mem "CProgram" false) (mem "CStmt" true) (mem "litRuntimeType" false))))
 (DUse false (UseGroup ("ir" "core_walk") ((mem "foldExpr" false) (mem "patBinders" false) (mem "rewriteExpr" false) (mem "rewriteExprScoped" false) (mem "rewriteProgram" false))))
 (DUse false (UseGroup ("list") ((mem "zipWith" false))))
@@ -354,12 +368,17 @@ touches _ _ = False
 (DTypeSig false "fired" (TyFun (TyApp (TyCon "Ref") (TyCon "Int")) (TyFun (TyVar "a") (TyVar "a"))))
 (DFunDef false "fired" ((PVar "fires") (PVar "x")) (EBlock (DoExpr (EApp (EApp (EVar "setRef") (EVar "fires")) (EBinOp "+" (EUnOp "!" (EVar "fires")) (ELit (LInt 1))))) (DoExpr (EVar "x"))))
 (DTypeSig false "step" (TyFun (TyApp (TyCon "Option") (TyCon "BinderTypeTable")) (TyFun (TyApp (TyCon "Ref") (TyCon "Int")) (TyFun (TyCon "CExpr") (TyCon "CExpr")))))
-(DFunDef false "step" (PWild (PVar "fires") (PCon "CIf" (PCon "CLit" (PCon "LBool" (PVar "taken"))) (PVar "yes") (PVar "no"))) (EApp (EApp (EVar "fired") (EVar "fires")) (EIf (EVar "taken") (EVar "yes") (EVar "no"))))
+(DFunDef false "step" (PWild (PVar "fires") (PCon "CIf" (PVar "cond") (PVar "yes") (PVar "no"))) (EMatch (EApp (EVar "knownBool") (EVar "cond")) (arm (PCon "Some" (PVar "taken")) () (EApp (EApp (EVar "fired") (EVar "fires")) (EIf (EVar "taken") (EVar "yes") (EVar "no")))) (arm PWild () (EApp (EVar "__fallthrough__") (ELit LUnit)))))
 (DFunDef false "step" (PWild (PVar "fires") (PAs "e" (PCon "CBinPrim" (PVar "op") (PCon "CLit" (PCon "LInt" (PVar "a"))) (PCon "CLit" (PCon "LInt" (PVar "b"))) (PLit (LString "Int")) PWild))) (EApp (EApp (EVar "optionOr") (EVar "e")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "answer")) (EApp (EApp (EVar "fired") (EVar "fires")) (EApp (EVar "CLit") (EApp (EVar "LBool") (EVar "answer")))))) (EApp (EApp (EApp (EVar "compareInts") (EVar "op")) (EVar "a")) (EVar "b")))))
 (DFunDef false "step" ((PVar "table") (PVar "fires") (PAs "e" (PCon "CLet" (PCon "False") (PCon "PVar" (PVar "y") PWild (PVar "bid")) (PVar "rhs") (PVar "body")))) (EApp (EApp (EVar "optionOr") (EVar "e")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "atomFor") (EVar "table")) (EVar "bid")) (EVar "rhs"))) (ELam ((PVar "atom")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "substitute") (EVar "y")) (EVar "atom")) (EVar "body"))) (ELam ((PVar "body2")) (EApp (EVar "Some") (EApp (EApp (EVar "fired") (EVar "fires")) (EVar "body2")))))))))
 (DFunDef false "step" (PWild (PVar "fires") (PAs "e" (PCon "CLet" (PCon "False") (PCon "PTuple" (PVar "pats")) (PVar "rhs") (PVar "body")))) (EApp (EApp (EVar "optionOr") (EVar "e")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "stmts")) (EApp (EApp (EVar "fired") (EVar "fires")) (EApp (EVar "CBlock") (EBinOp "++" (EVar "stmts") (EListLit (EApp (EVar "CSExpr") (EVar "body")))))))) (EApp (EApp (EApp (EVar "splitTuple") (EVar "pats")) (EVar "rhs")) (EVar "body")))))
 (DFunDef false "step" ((PVar "table") (PVar "fires") (PCon "CBlock" (PVar "stmts"))) (EApp (EVar "CBlock") (EApp (EApp (EApp (EVar "stepStmts") (EVar "table")) (EVar "fires")) (EVar "stmts"))))
 (DFunDef false "step" (PWild PWild (PVar "e")) (EVar "e"))
+(DTypeSig false "knownBool" (TyFun (TyCon "CExpr") (TyApp (TyCon "Option") (TyCon "Bool"))))
+(DFunDef false "knownBool" ((PCon "CLit" (PCon "LBool" (PVar "b")))) (EApp (EVar "Some") (EVar "b")))
+(DFunDef false "knownBool" ((PCon "CVar" (PLit (LString "True")) (PCon "AGlobal"))) (EApp (EVar "Some") (EVar "True")))
+(DFunDef false "knownBool" ((PCon "CVar" (PLit (LString "False")) (PCon "AGlobal"))) (EApp (EVar "Some") (EVar "False")))
+(DFunDef false "knownBool" (PWild) (EVar "None"))
 (DTypeSig false "compareInts" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyApp (TyCon "Option") (TyCon "Bool"))))))
 (DFunDef false "compareInts" ((PLit (LString "==")) (PVar "a") (PVar "b")) (EApp (EVar "Some") (EBinOp "==" (EVar "a") (EVar "b"))))
 (DFunDef false "compareInts" ((PLit (LString "/=")) (PVar "a") (PVar "b")) (EApp (EVar "Some") (EBinOp "/=" (EVar "a") (EVar "b"))))

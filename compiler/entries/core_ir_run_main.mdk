@@ -21,7 +21,8 @@ import types.program_facts.{emptyFacts}
 import ir.core_ir_eval.{cevalOutputOf}
 import eval.eval.{dropShadowedExp, funNamesOf}
 import frontend.ast.{Decl}
-import entries.entry_support.{drivePrelude, passConfigOfEnv, programOfRun}
+import entries.entry_support.{drivePrelude, programOfRun}
+import ir.core_pass.{defaultPassConfig}
 
 export
 oracleMain : Unit -> <IO> Unit
@@ -32,7 +33,7 @@ emit preludeDecls userDecls =
   let decls =
     annotateProgram
       (dropShadowedExp (funNamesOf userDecls) preludeDecls ++ userDecls)
-  let config = passConfigOfEnv ()
+  let config = defaultPassConfig
   let cp =
     programOfRun (lowerProgramWithFactsConfigured config emptyFacts decls)
   putStr (cevalOutputOf emptyFacts decls cp)

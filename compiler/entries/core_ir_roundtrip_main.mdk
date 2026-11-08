@@ -14,7 +14,8 @@ import frontend.parser.{parse}
 import frontend.desugar.{desugar}
 import types.annotate.{annotateProgram}
 import ir.core_ir_lower.{lowerProgramWithFactsConfigured}
-import entries.entry_support.{passConfigOfEnv, programOfRun}
+import entries.entry_support.{programOfRun}
+import ir.core_pass.{defaultPassConfig}
 import types.program_facts.{emptyFacts}
 import ir.core_ir_sexp.{cprogramToSexp}
 import ir.core_ir_sexp_parse.{parseCProgram}
@@ -32,7 +33,7 @@ withTarget : String -> <IO> Unit
 withTarget targetPath = match readFile targetPath
   Ok src =>
     let decls = annotateProgram (desugar (parse src))
-    let config = passConfigOfEnv ()
+    let config = defaultPassConfig
     let prog =
       programOfRun (lowerProgramWithFactsConfigured config emptyFacts decls)
     let sexp = cprogramToSexp prog

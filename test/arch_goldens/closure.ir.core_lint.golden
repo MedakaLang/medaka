@@ -1,4 +1,5 @@
 frontend.ast
+frontend.runtime_constructors
 ir.core_ir
 ir.core_walk
 ir.extern_types

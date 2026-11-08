@@ -370,6 +370,34 @@ test "R3: an if on a Bool literal takes the branch it selects" = expectAll [
     (simplified (CIf (CLit (LBool False)) (name "a") (name "b"))),
 ]
 
+test "R3: an if on the lowered True and False constructors takes the branch" = expectAll
+  [
+    expectEqual
+      (sexpOf (name "a"))
+      (simplified (CIf (CVar "True" AGlobal) (name "a") (name "b"))),
+    expectEqual
+      (sexpOf (name "b"))
+      (simplified (CIf (CVar "False" AGlobal) (name "a") (name "b"))),
+  ]
+
+test "R3: an if on a local named True keeps the if" =
+  let e = CIf (CVar "True" (ALocal 0 0)) (name "a") (name "b")
+  expectEqual (sexpOf e) (simplified e)
+
+test "R3: if True in source takes its branch and the interpreter agrees" =
+  expectCase
+    "(CIf (CVar \"True\" AGlobal) \{n1} \{lit 0})"
+    n1
+    "4"
+    (passCase
+      simplify
+      "f"
+      """
+f : Int -> Int
+f n = if True then n else 0
+main = f 4
+""")
+
 test "R4: a leading statement's binder read by the continuation keeps the tuple let" =
   let lead = CSLet False (pvar "t") (mkApp (name "g") [name "x"])
   let e =
