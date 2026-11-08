@@ -54,9 +54,18 @@ normRoot : String -> String -> <IO> String
 normRoot cwd s =
   replaceAll "\{medakaRoot ()}/" "ROOT/" (replaceAll (cwd ++ "/") "ROOT/" s)
 
+-- `medaka <args>` with its project caches redirected out of the fixture trees
+-- (`MEDAKA_LINT_CACHE_DIR`), which are checked-in directories.
+cacheDirVar : Unit -> <IO> String
+cacheDirVar () =
+  "MEDAKA_LINT_CACHE_DIR=\{getEnvOr "TMPDIR" "/tmp"}/medaka_lint_multi_cache"
+
+runLint : List String -> <Exec, IO> Result String (Int, String, String)
+runLint args = boundedInTree 120 "env" ([cacheDirVar (), medakaBin ()] ++ args)
+
 -- Stdout of `medaka <args>`, graded against a golden file.
 lintGolden : List String -> String -> <Exec, IO> Expectation
-lintGolden args golden = match boundedInTree 120 (medakaBin ()) args
+lintGolden args golden = match runLint args
   Err e => fail "could not run `medaka lint`: \{e}"
   Ok (code, out, _) =>
     if code /= 0 then
@@ -66,10 +75,7 @@ lintGolden args golden = match boundedInTree 120 (medakaBin ()) args
 
 -- Exit code and combined stdout and stderr of `medaka <args>`.
 lintBoth : List String -> <Exec, IO> Result String (Int, String)
-lintBoth args =
-  map
-    ((code, out, err) => (code, out ++ err))
-    (boundedInTree 120 (medakaBin ()) args)
+lintBoth args = map ((code, out, err) => (code, out ++ err)) (runLint args)
 
 test "diff_compiler_lint_multi: directory target matches its golden" =
   lintGolden
@@ -225,6 +231,7 @@ malformedStdlibIn dir = match mkdirAll "\{dir}/stdlib"
     Err e => fail "could not write malformed stdlib: \{e}"
     Ok () => match boundedInTree 120 "env" [
       "MEDAKA_ROOT=\{dir}",
+      cacheDirVar (),
       medakaBin (),
       "lint",
       "--json",
