@@ -69,7 +69,7 @@ running doctests in stdlib/string.mdk
   ok   stdlib/string.mdk:521: trim "  hi  "
   ok   stdlib/string.mdk:524: trim "\u{00A0}hi\u{3000}"
   ok   stdlib/string.mdk:541: trimAscii "\t x \r\n"
-  ok   stdlib/string.mdk:544: stringLength (trimAscii "\u{00A0}x")
+  ok   stdlib/string.mdk:544: map charCode (toList (toChars (trimAscii "\u{00A0}x")))
   ok   stdlib/string.mdk:603: toUpper "Straße"
   ok   stdlib/string.mdk:613: toLower "HÉLLO"
   ok   stdlib/string.mdk:621: capitalize "hello"

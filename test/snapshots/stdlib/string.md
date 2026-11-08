@@ -545,8 +545,8 @@ trim s =
    > trimAscii "\t x \r\n"
    "x"
 
-   > stringLength (trimAscii "\u{00A0}x")
-   2 -}
+   > map charCode (toList (toChars (trimAscii "\u{00A0}x")))
+   [160, 120] -}
 export
 trimAscii : String -> String
 trimAscii s =

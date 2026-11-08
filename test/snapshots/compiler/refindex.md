@@ -11,7 +11,7 @@ stages=DESUGAR,MARK
 --   defIndex : BinderKey -> Ref (List (uri, defLoc))         -- where it is defined
 --   refIndex : BinderKey -> Ref (List (uri, useLoc))         -- everywhere it is used
 --
--- defIndex is a LIST, not a single entry, because one binder can have MANY def
+-- The definition map holds a LIST, not a single entry, because one binder can have MANY def
 -- sites: a multi-clause top-level function is N separate `DFunDef` decls that all
 -- share one `mkKey mid nsVal n`, so `describe 0 = … / describe 1 = … / describe n
 -- = …` contributes THREE clause heads under one key.  Holding only the last (what

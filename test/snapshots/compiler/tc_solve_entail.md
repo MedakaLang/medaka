@@ -914,9 +914,9 @@ reportOverlapForIface sx iface goals cands =
 -- `deferrableVarIds` records (`schemeIds` at each generalized group close).  Same
 -- test `undeterminedGoalExempt` uses, for the same reason.
 --
--- A var recorded outside any generalized-group-close window is in NEITHER set (see
--- checkCallObligations' note), so it reads as non-closed: the caller of this
--- test reports such a goal rather than deferring it.
+-- A var recorded outside any generalized-group-close window is in NEITHER set, so it
+-- reads as non-closed: the caller of this test reports such a goal rather than
+-- deferring it.
 --
 -- One deliberate imprecision, so nobody has to spot it twice: T3 says "quantified
 -- by the scheme JUST PRODUCED", whereas `deferrableVarIds` is a RUN-GLOBAL

@@ -606,8 +606,8 @@ checkBodyImpl gctx runSeed moduleSeed mid implDecls prog0 =
   -- the full visible universe (shadows / key table /
   -- completeness / obligations): Flat = whole flattened program; Module = imported
   -- data + impl universe + this module.
-  -- Every consumer of the full universe is a `Flat _ =>` arm (buildDefinerShadows,
-  -- checkImplObligations, checkCallObligations).  Impl-completeness takes no decl list: it
+  -- Every consumer of the full universe is a `Flat _ =>` arm (definer shadows,
+  -- impl obligations, call obligations).  Impl-completeness takes no decl list: it
   -- reads `classEnvHere`, which carries this universe on the Flat arm.  Medaka is STRICT, so
   -- binding `accData ++ implDecls ++ prog0` on the Module arm would allocate an O(|accData|)
   -- list every module and discard it unread.  Bind `[]` on Module.

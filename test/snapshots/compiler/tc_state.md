@@ -221,9 +221,9 @@ enterStampCtx saved ctx =
 -- resolveDictApps in elabModuleStamp: routing them through pendingDictApps would read
 -- `[]` and reproduce the S-1 bug with more code.  This way the fix is ordering-immune
 -- and the route has a single writer.  Empty for an unconstrained standalone.
--- These fields now live in `PendingEntry`'s `SKRLocal` kind (mangledSym,
--- forceLocal, dictMonos, dictIfaces); the name/route/receiver-mono/enclosing-fn are
--- the shared PendingEntry fields.
+-- These fields now live in `PendingEntry`'s `SKRLocal` kind (the mangled symbol,
+-- the force-local flag, the dict monos and the dict ifaces);
+-- the name/route/receiver-mono/enclosing-fn are the shared PendingEntry fields.
 
 -- INITIAL construction only, exactly as `initialGraphCtx` is: a driver that never
 -- calls `buildDeclEnvs` reads an empty graph, on which every `declEnvsOrdOf`

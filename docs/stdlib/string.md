@@ -630,8 +630,8 @@ which strips them, is wrong for those formats.
 ```
 
 ```medaka
-> stringLength (trimAscii "\u{00A0}x")
-2
+> map charCode (toList (toChars (trimAscii "\u{00A0}x")))
+[160, 120]
 ```
 
 ### `toUpper`

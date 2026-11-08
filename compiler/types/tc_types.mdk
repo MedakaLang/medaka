@@ -623,7 +623,7 @@ public export data InstRef = InstRef String Int Int
 -- `ImplEnv` below KEEPS its named fields, and that is not an inconsistency: its
 -- construction site `emptyImplEnv` is reachable from `emptyDeclEnvs` ←
 -- `initialGraphCtx`, which the `interners` initializer builds — which is why the panic
--- named ieOrd and not `ieRows`.  A later editor who makes `emptyImplEnv`
+-- named an `ImplEnv` field and not an `ImplRow` one.  A later editor who makes `emptyImplEnv`
 -- unreachable re-arms the same trap on `ImplEnv`.
 --
 -- Fields, in order: the declaring module's ordinal (A-3.1's `demOrd` — the scope);
@@ -769,7 +769,7 @@ public export data ImplAcc = ImplAcc {
 -- site (`buildDeclEnvs` → `buildClassEnv`) is reachable from every driver
 -- entry exactly as `implRowsOf`'s is, while a named-record spelling's field
 -- ACCESS can still be linked into an entry whose construction was DCE'd (the
--- ieOrd/`wasm_emit_typed_main.mdk` panic `ImplRow`'s comment reproduces).  A
+-- `wasm_emit_typed_main.mdk` panic `ImplRow`'s comment reproduces).  A
 -- positional constructor is destructured by pattern match and consults no
 -- label table, so it cannot hit this.  `ClassEnv` below KEEPS named fields,
 -- for the identical reason `ImplEnv` does: its construction site
@@ -1605,10 +1605,8 @@ public export data AssumAnswer =
   | LegacyProjected EvidenceBinderId (List Int)
 
 -- #2547 unit 3: ONE stored given — the predicate a dict parameter discharges, and the
--- parameter's name.  The two per-module tables this replaces (activeDictPreds, keyed
--- `(slot, dname)`, and implReqPredicateSlots, keyed `(dname, slot)`) held the same pair
--- in opposite orders and were scanned by two helpers whose match tests were identical
--- term for term (implReqPick vs `firstPredForEnclAt`).
+-- parameter's name.  One table holds the pair, so no second table can store it in the
+-- opposite order, and a single scan (`firstPredForEnclAt`) answers every lookup.
 --
 -- The predicate identity is `PredicateSlot` — `psIface : IfaceRef` already carries
 -- `irOrigin` beside `irName`, and `predicateRequestMatchesSlot` already discriminates on
@@ -2163,7 +2161,7 @@ public export data SigVars = SigVars {
 -- non-goal).  Sound: only turns over-rejections into acceptances.
 -- #837 incr2 (Axis A): the 4th field is a name→is-local channel — a FAITHFUL
 -- lexical-scope carrier for "does this name currently denote a body-local
--- binding?", replacing the reset-at-body-entry bodyLocalSchemesRef proxy.  It
+-- binding?", in place of a table reset at body entry.  It
 -- is immutable and restored on inference return, so an out-of-scope local is
 -- simply ABSENT — no stale entries, no lifetime management (the exact wish the
 -- old `(name, schemeIds)` key worked around).  Only `extendLocalVar[s]` set it;
@@ -2460,7 +2458,7 @@ public export data CtorFieldConflict =
 -- a supply route for them that is neither invented nor user-writable.
 --
 -- the key is this enum, not a name, and that is the whole point.  The obvious route
--- — re-value registeredIfacesRef (`OrdMap Unit` → `OrdMap TyConOrigin`) and have the
+-- — re-value the registered-interface table (`OrdMap Unit` → `OrdMap TyConOrigin`) and have the
 -- operators read the origin they already gate on — was considered and REJECTED: that
 -- table was written by the per-method registrar for every interface, prelude
 -- or user, so a user `interface Num` would both satisfy the gate and SUPPLY the origin.
@@ -2717,13 +2715,12 @@ public export data MStep k g s = MVar k | MKids (List (g, s)) | MOk | MFail
 -- ("An implementation MAY additionally warn at declaration time on (a)-violations as
 -- an early diagnostic, but acceptance is per-goal").  So the (a) sweep is demoted.
 --
--- BUT cohAnonConflict's `otherwise` arm is NOT (a).  It is STRICTLY
--- STRONGER, and the extra strength is exactly the class C1 requires rejecting — so
--- demoting the whole arm would have widened acceptance past the spec, silently.
--- §11's C1 row states the strength ("cohAnonConflict … falls through only on
--- `cohStrictlyMoreSpecific` … so mutually-subsuming heads reach its `otherwise` arm
--- and are rejected — closing, in the implementation, the ladder hole §6.1.2's
--- records"), and §6.1.2 states why it matters: two **α-equal** heads are mutually ⊑,
+-- BUT the mutual-subsumption arm of `cohClassify` (tc_global) is NOT (a).  It is
+-- STRICTLY STRONGER, and the extra strength is exactly the class C1 requires rejecting
+-- — so demoting the whole arm would have widened acceptance past the spec, silently.
+-- §11's C1 row states the strength (the sweep passes a pair only when one head is
+-- `cohStrictlyMoreSpecific` than the other, so mutually-subsuming heads are rejected —
+-- closing, in the implementation, the ladder hole §6.1.2's records), and §6.1.2 states why it matters: two **α-equal** heads are mutually ⊑,
 -- hence **⊑-COMPARABLE**, hence they SATISFY (a) — while §6 C1 rejects them outright
 -- ("so are α-equal duplicate heads (mutually ⊑, hence **two** ⊑-minimal elements,
 -- not one)").  **(a) ⇏ (c).**  Demoting an (a)-violation is what the spec licenses;
@@ -2841,8 +2838,8 @@ public export data Undetermined = KeepNone | CountImpls IfaceRef | CommitSuper
 -- routes in the SEPARATE implRef (primary is `RKey key []`), so `snd` is non-empty and
 -- the adapter stamps it into implRef; nested/top PACK their `requires` into the primary
 -- RKey (byte-identical to the pre-S3b `routeOfD`) and leave `snd` empty.
---   * assum: EKNestedTop uses activeDictVarForEncl; EKReturn uses the enclDictVarOf-
---     preferring `activeDictVarOfEncl`.  EKReturn routes RDictFwd when the method is
+--   * assum: EKNestedTop reads the function-dict predicate rungs (`activeFunDictPredOf`);
+--     EKReturn uses the enclDictVarOf-preferring `activeDictVarOfEncl`.  EKReturn routes RDictFwd when the method is
 --     return-position (name∈rpNames), else RDict; EKNestedTop routes RDict.
 --   * inst: EKReturn selects one row for its canonical key and element routes;
 --     EKNestedTop stamps the
@@ -3339,7 +3336,7 @@ public export data MarkCtx = MarkCtx {
 -- each conjunct used to rebuild its own answer inside that filter: `declTopFnNames prog`
 -- allocated the module's entire top-level name list per row (`funDefs` +21.7M Ir on
 -- `check compiler/driver/medaka_cli.mdk`, and its share of a +63.4M `GC_malloc_kind`),
--- declsBindBareLocal re-walked its import decls per row (+12.9M), and
+-- `declBareLocals` re-walked its import decls per row (+12.9M), and
 -- `mangledName "core" bare` built a fresh String through `sanitizeId` per row
 -- (`mangledName` +2.1M, `safeChar` +2.0M, part of string_slice +14.2M).  The prefix is
 -- `mangledName`'s own answer for the empty name, so the comparison below is the same
@@ -3351,7 +3348,7 @@ public export data SpellCtx = SpellCtx {
 }
 
 -- The bare LOCAL names a module's import forms bind, as a set — the same answer
--- importFormBindsBare gives per name, taken over the module's decls once.  `blAll`
+-- `formBareLocals` gives per form, taken over the module's decls once.  `blAll`
 -- is the one case a finite set cannot carry: a WILDCARD form whose dependency the graph
 -- cannot speak for answers True for every name, so it admits all of them.  A member list
 -- stays finite in that case (its locals are what it spells), which is why the fail-open

@@ -1374,7 +1374,7 @@ checkOneCallObligation mctx deferNonGround univ iface occs loc scope =
     -- presence half is what #1539 owns.
     ()
   else if not (allConcreteHeads args) then
-    -- The ONE per-channel branch (see checkCallObligations).  IMPL channel
+    -- The ONE per-channel branch (the call and impl channels differ only here).  IMPL channel
     -- (deferNonGround) defers a non-ground obligation unconditionally; the signed-body
     -- coverage census below verifies that its complete predicate is declared.  CALL
     -- channel gives the goal the undetermined-goal verdict.
