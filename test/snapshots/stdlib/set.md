@@ -19,7 +19,7 @@ stages=DESUGAR,MARK
 -- value).  The invariants are identical:
 --
 --   • search:   elements in the left subtree < node element < the right
---   • balance:  neither subtree is more than `delta` (= 3) times the other
+--   • balance:  neither subtree is more than 3 times the other (the bound delta)
 --
 -- maintained by the smart constructors `balance`, `balanceL` and `balanceR`.  Most operations carry an
 -- `Ord a` constraint while the pure walks (`size`, `toList`, the folds) do
@@ -60,7 +60,7 @@ bin : a -> Set a -> Set a -> Set a
 bin x l r = Bin (size l + size r + 1) x l r
 
 {- `balance` is `bin` plus a rebalancing check: when one subtree grows past
-   `delta` (= 3) times the other, a single or double rotation (`ratio` = 2
+   3 times the other (the bound delta), a single or double rotation (the ratio 2
    decides which) restores the weight invariant. -}
 balance : a -> Set a -> Set a -> Set a
 balance x l r
@@ -383,7 +383,7 @@ insertMax x Tip = singleton x
 insertMax x (Bin _ y l r) = balanceR y l (insertMax x r)
 
 -- Join `l < x < r` for arbitrarily unbalanced `l`/`r`: descend the heavy side
--- until the weights are within `delta`, rebalancing on the way out.
+-- until the weights are within the factor of 3 `balance` keeps, rebalancing on the way out.
 link : a -> Set a -> Set a -> Set a
 link x Tip r = insertMin x r
 link x l Tip = insertMax x l

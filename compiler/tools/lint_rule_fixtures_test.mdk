@@ -103,7 +103,18 @@ fixtureNames = [
   "bool-simplify",
   "clause-map",
   "clone-type",
+  "comment-dead-path",
+  "comment-deictic",
+  "comment-draft",
+  "comment-emoji",
+  "comment-history",
+  "comment-provenance-id",
+  "comment-ruling",
+  "comment-shout",
+  "comment-stale-backtick",
+  "comment-tombstone",
   "complement-predicate",
+  "doctest-equals-true",
   "concat-to-interp",
   "dead-code",
   "destructure-in-param",
@@ -459,6 +470,29 @@ test "rule-test-equal-in-true fixture" = fixtureHolds "test-equal-in-true"
 test "rule-threaded-invariant fixture" = fixtureHolds "threaded-invariant"
 
 test "rule-passthrough-arm fixture" = fixtureHolds "passthrough-arm"
+
+test "rule-comment-dead-path fixture" = fixtureHolds "comment-dead-path"
+
+test "rule-comment-deictic fixture" = fixtureHolds "comment-deictic"
+
+test "rule-comment-draft fixture" = fixtureHolds "comment-draft"
+
+test "rule-comment-provenance-id fixture" = fixtureHolds "comment-provenance-id"
+
+test "rule-comment-emoji fixture" = fixtureHolds "comment-emoji"
+
+test "rule-comment-history fixture" = fixtureHolds "comment-history"
+
+test "rule-comment-ruling fixture" = fixtureHolds "comment-ruling"
+
+test "rule-comment-shout fixture" = fixtureHolds "comment-shout"
+
+test "rule-comment-stale-backtick fixture" =
+  fixtureHolds "comment-stale-backtick"
+
+test "rule-comment-tombstone fixture" = fixtureHolds "comment-tombstone"
+
+test "rule-doctest-equals-true fixture" = fixtureHolds "doctest-equals-true"
 
 test "rule-unused-import fixture" = fixtureHolds "unused-import"
 

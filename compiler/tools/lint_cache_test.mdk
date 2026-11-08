@@ -31,6 +31,7 @@ import frontend.ast.{Decl}
 import frontend.parser.{Positions}
 import driver.diagnostics.{Severity(..)}
 import string.{replace}
+import path.{dirname}
 import support.util.{joinWith, listLen, filterList}
 import tools.printer.{ppTy}
 import tools.lint_index.{
@@ -41,6 +42,9 @@ import tools.lint_index.{
   rowsIn,
   rowsNamed,
   projectRows,
+  fileRootOf,
+  rootKnowsWord,
+  rootRowsNamed,
 }
 import tools.lint.{
   StdlibIndex,
@@ -67,10 +71,12 @@ import tools.lint_walk.{
   indexForRosterIn,
   indexKeyFor,
   indexKeyWith,
+  rosterNeeds,
   mkFileFactsAt,
   lintProgramFacts,
 }
 import tools.lint_cmd.{cachedEntryOf, cachedEntryWith}
+import tools.lint_rule_internal_stale_backtick.{rule as staleRule}
 import tools.lint_cache.{
   LintEntry(..),
   entryFindings,
@@ -197,9 +203,15 @@ runMkdirs (d :: rest) =
   resultOrPanic "test setup: makeDir d" (makeDir d)
   runMkdirs rest
 
--- One file's result of one run: whether it was linted this run, and what the
--- probe said about it.
-data FileRun = FileRun { relinted : Bool, texts : List String }
+-- One file's result of one run: whether its rules ran this run, whether its
+-- shard is rewritten, the index key it is stored under, and what the probe said
+-- about it.
+data FileRun = FileRun {
+  relinted : Bool,
+  rewritten : Bool,
+  key : String,
+  texts : List String,
+}
 
 data Run = Run { fileA : FileRun, fileB : FileRun }
 
@@ -215,12 +227,13 @@ runWith : (List Rule -> StdlibIndex -> String) ->
   <IO, FileRead, FileWrite, Exec> Option Run
 runWith keyOf indexRoster roster e = do
   idx <- indexOf indexRoster e
-  let ea = entryFor keyOf roster idx e (aPath e)
-  let eb = entryFor keyOf roster idx e (bPath e)
+  let n = nextRun e
+  let ea = entryFor keyOf (marked n roster) idx e (aPath e)
+  let eb = entryFor keyOf (marked n roster) idx e (bPath e)
   match (ea, eb)
     (Some xa, Some xb) =>
       storeEntries e.cacheDir stampOf [xa, xb]
-      Some Run { fileA = fileRun xa, fileB = fileRun xb }
+      Some Run { fileA = fileRun n xa, fileB = fileRun n xb }
     _ => None
 
 entryFor : (List Rule -> StdlibIndex -> String) ->
@@ -235,11 +248,60 @@ entryFor keyOf roster idx e path = match readFile path
     Err _ => None
     Ok entry => Some entry
 
-fileRun : LintEntry -> FileRun
-fileRun entry = FileRun {
-  relinted = entry.dirty,
-  texts = map findingText (entryFindings entry),
-}
+-- A shard re-keyed to a new index is rewritten without its rules running, so
+-- `dirty` does not say whether they ran.  The run marker does: an index-reading
+-- rule that asks nothing and reports the run that made it.  A roster that reads
+-- no index is never re-keyed and carries no marker, so `dirty` answers there.
+fileRun : Int -> LintEntry -> FileRun
+fileRun n entry =
+  let found = entryFindings entry
+  let marks = map findingText (filterList isRunMark found)
+  FileRun {
+    relinted = match marks
+      [] => entry.dirty
+      _ => elem (runText n) marks,
+    rewritten = entry.dirty,
+    key = entry.indexKey,
+    texts = map findingText (filterList (f => not (isRunMark f)) found),
+  }
+
+runRule : Int -> Rule
+runRule n = mkRule (probeMeta "probe-run" [NeedsProjectIndex]) (runCheck n) None
+
+runCheck : Int ->
+  StdlibIndex ->
+  String ->
+  FileFacts ->
+  Positions ->
+  List Decl ->
+  List Finding
+runCheck n _ _ _ _ _ = [
+  Finding {
+    rule = "probe-run",
+    message = runText n,
+    severity = SevWarning,
+    loc = None,
+    fix = noFix,
+  },
+]
+
+runText : Int -> String
+runText n = "run \{intToString n}"
+
+isRunMark : Finding -> Bool
+isRunMark f = f.rule == "probe-run"
+
+-- `roster` with the run marker for run `n`, when it reads the index.
+marked : Int -> List Rule -> List Rule
+marked n roster = if rosterNeeds roster then roster ++ [runRule n] else roster
+
+-- The number of this run in the scenario at `e`, counted in a file beside it.
+nextRun : Env -> <IO, FileRead, FileWrite, Exec> Int
+nextRun e =
+  let counter = "\{dirname e.proj}/runs"
+  let seen = resultOr "" (readFile counter)
+  put counter (seen ++ "x")
+  stringLength seen + 1
 
 -- The run production does: the reader probe, the real key.
 run : Env -> <IO, FileRead, FileWrite, Exec> Option Run
@@ -586,25 +648,26 @@ findingText f = f.message
 -- and whether what it says equals what an uncached lint of the edited tree
 -- says.  A is re-linted exactly when an answer it was given has changed.
 
--- A rule that reports the answers to `questions`, one line per file.
-askerRule : List (StdlibIndex -> String) -> Rule
+-- A rule that reports the answers to `questions`, one line per file.  Each
+-- question is handed the file's canonical path and its index.
+askerRule : List (String -> StdlibIndex -> String) -> Rule
 askerRule questions =
   mkRule
     (probeMeta "probe-asker" [NeedsProjectIndex])
     (askerCheck questions)
     None
 
-askerCheck : List (StdlibIndex -> String) ->
+askerCheck : List (String -> StdlibIndex -> String) ->
   StdlibIndex ->
   String ->
   FileFacts ->
   Positions ->
   List Decl ->
   List Finding
-askerCheck questions idx _ _ _ _ = [
+askerCheck questions idx _ facts _ _ = [
   Finding {
     rule = "probe-asker",
-    message = joinWith "; " (map (q => q idx) questions),
+    message = joinWith "; " (map (q => q facts.ffCanonPath idx) questions),
     severity = SevWarning,
     loc = None,
     fix = noFix,
@@ -628,18 +691,26 @@ kindText RkIface = "iface"
 kindText RkMethod = "method"
 
 -- `name` as declared in module `modId` of the project.
-askIn : String -> Ns -> String -> StdlibIndex -> String
-askIn modId ns name idx =
+askIn : String -> Ns -> String -> String -> StdlibIndex -> String
+askIn modId ns name _ idx =
   "\{modId}.\{name}=\{rowsText (rowsIn (projectIndexOf idx) modId ns name)}"
 
 -- `name` in every module that declares it.
-askNamed : Ns -> String -> StdlibIndex -> String
-askNamed ns name idx =
+askNamed : Ns -> String -> String -> StdlibIndex -> String
+askNamed ns name _ idx =
   "\{name}=\{rowsText (rowsNamed (projectIndexOf idx) ns name)}"
 
+-- Whether `word` is a record field or a module segment of the file's own
+-- project or the stdlib.
+askWord : String -> String -> StdlibIndex -> String
+askWord word file idx =
+  let ix = projectIndexOf idx
+  "\{word}=\{if rootKnowsWord ix (fileRootOf ix file) word then "t" else "f"}"
+
 -- Every row of the project: an enumerating question.
-askAll : StdlibIndex -> String
-askAll idx = "rows=\{intToString (listLen (projectRows (projectIndexOf idx)))}"
+askAll : String -> StdlibIndex -> String
+askAll _ idx =
+  "rows=\{intToString (listLen (projectRows (projectIndexOf idx)))}"
 
 cPath : Env -> String
 cPath e = "\{e.proj}/c.mdk"
@@ -667,7 +738,7 @@ data Outcome = Outcome { warmA : FileRun, truth : List String }
 -- The project with B and C as given, the probe asking `questions`, A's index
 -- made by `view` (`recordingStdlibIndex` in production).
 askCase : (StdlibIndex -> StdlibIndex) ->
-  List (StdlibIndex -> String) ->
+  List (String -> StdlibIndex -> String) ->
   String ->
   String ->
   List Edit ->
@@ -685,7 +756,7 @@ askCase view questions bSrc cSrc edits dir =
     match (runAsk view rule e, indexOf [rule] e)
       (Some warm, Some fresh) => Some Outcome {
         warmA = warm,
-        truth = messagesOf rule fresh,
+        truth = truthOfA rule e fresh,
       }
       _ => None
 
@@ -702,26 +773,36 @@ runAsk : (StdlibIndex -> StdlibIndex) ->
   Rule ->
   Env ->
   <IO, FileRead, FileWrite, Exec> Option FileRun
-runAsk view rule e = do
-  idx <- indexOf [rule] e
-  let found = flatMap (askEntry view rule idx e) [aPath e, bPath e, cPath e]
+runAsk = runAskOver indexOf
+
+-- `runAsk` with the index built by `indexer`.
+runAskOver : (List Rule -> Env -> <IO, FileRead, FileWrite, Exec> Option StdlibIndex) ->
+  (StdlibIndex -> StdlibIndex) ->
+  Rule ->
+  Env ->
+  <IO, FileRead, FileWrite, Exec> Option FileRun
+runAskOver indexer view rule e = do
+  idx <- indexer [rule] e
+  let n = nextRun e
+  let roster = marked n [rule]
+  let found = flatMap (askEntry view roster idx e) [aPath e, bPath e, cPath e]
   let _ = storeEntries e.cacheDir stampOf (map snd found)
   match filterList (pe => fst pe == aPath e) found
-    [(_, a)] => Some (fileRun a)
+    [(_, a)] => Some (fileRun n a)
     _ => None
 
 askEntry : (StdlibIndex -> StdlibIndex) ->
-  Rule ->
+  List Rule ->
   StdlibIndex ->
   Env ->
   String ->
   <IO, FileRead, FileWrite, Exec> List (String, LintEntry)
-askEntry view rule idx e path = match readFile path
+askEntry view roster idx e path = match readFile path
   Err _ => []
   Ok src =>
     match (cachedEntryWith
       view
-      [rule]
+      roster
       indexKeyFor
       idx
       e.cacheDir
@@ -973,6 +1054,384 @@ test "deleting a file A asked nothing about keeps A warm" = withScratchDir
         cBase
         [Edit cPath None]
         dir))
+
+-- ── the word key ────────────────────────────────────────────────────────────
+-- A rule that asks whether a word is a record field keys its finding on that
+-- answer: renaming the field re-lints A, a field A did not ask about does not.
+
+bWithField : String -> String
+bWithField field = bBase ++ "\npublic export data P = P { \{field} : Int }\n"
+
+test "an asked word that stops being a record field re-lints A" = withScratchDir
+  (dir =>
+    relintsA
+      (askCase
+        recorded
+        [askWord "px"]
+        (bWithField "px")
+        cBase
+        [Edit bPath (Some (bWithField "qx"))]
+        dir))
+
+test "an asked word that becomes a record field re-lints A" = withScratchDir
+  (dir =>
+    relintsA
+      (askCase
+        recorded
+        [askWord "qx"]
+        (bWithField "px")
+        cBase
+        [Edit bPath (Some (bWithField "qx"))]
+        dir))
+
+test "a record field A did not ask about keeps A warm" = withScratchDir (dir =>
+  keepsAWarm
+    (askCase
+      recorded
+      [askWord "px"]
+      (bWithField "px")
+      cBase
+      [Edit cPath (Some (cBase ++ "\npublic export data Q = Q { zz : Int }\n"))]
+      dir))
+
+test "without recording, a renamed asked field is served stale" = withScratchDir
+  (dir =>
+    isFail
+      (relintsA
+        (askCase
+          unrecorded
+          [askWord "px"]
+          (bWithField "px")
+          cBase
+          [Edit bPath (Some (bWithField "qx"))]
+          dir)))
+
+-- ── the file's own project ──────────────────────────────────────────────────
+-- A word is answered from the file's own project and the stdlib, so a record
+-- field that only another project of the run declares is unknown to A, and an
+-- edit to it there neither changes A's answer nor re-lints A.
+
+otherDir : Env -> String
+otherDir e = "\{dirname e.proj}/other"
+
+oPath : Env -> String
+oPath e = "\{otherDir e}/o.mdk"
+
+-- The index a run linting A's project and the other project builds: each
+-- file's project is its own directory, as no manifest is above either.
+twoProjectIndexOf : List Rule ->
+  Env ->
+  <IO, FileRead, FileWrite, Exec> Option StdlibIndex
+twoProjectIndexOf roster e =
+  match indexForRosterIn e.std e.shards roster "" True [] [] [aPath e, oPath e]
+    Err _ => None
+    Ok idx => Some idx
+
+-- What an uncached lint of A as it now is on disk says under `rule`.
+truthOfA : Rule ->
+  Env ->
+  StdlibIndex ->
+  <IO, FileRead, FileWrite, Exec> List String
+truthOfA rule e idx = match readFile (aPath e)
+  Err _ => ["<unreadable>"]
+  Ok src => match lintParseSource src
+    Err _ => ["<parse error>"]
+    Ok (decls, pos) =>
+      let facts = mkFileFactsAt (aPath e) src decls pos
+      map findingText (lintProgramFacts idx [rule] (aPath e) facts pos decls)
+
+-- The other project's `o.mdk` is `oStart`, then becomes `oEdited` between two
+-- `--cache` runs over both projects; A's second run is graded.
+otherProjectCase : List (String -> StdlibIndex -> String) ->
+  String ->
+  String ->
+  String ->
+  <IO, FileRead, FileWrite, Exec> Option Outcome
+otherProjectCase questions oStart oEdited dir =
+  let e = mkEnv dir
+  let rule = askerRule questions
+  setup e
+  runMkdirs [otherDir e]
+  put (oPath e) oStart
+  do
+    _ <- runAskOver twoProjectIndexOf recorded rule e
+    let _ = put (oPath e) oEdited
+    match (
+      runAskOver twoProjectIndexOf recorded rule e,
+      twoProjectIndexOf [rule] e,
+    )
+      (Some warm, Some fresh) => Some Outcome {
+        warmA = warm,
+        truth = truthOfA rule e fresh,
+      }
+      _ => None
+
+-- A stays warm and is told `delta` is unknown.
+warmAndUnknown : Option Outcome -> <IO, FileRead, FileWrite, Exec> Expectation
+warmAndUnknown outcome = expectEach [
+  ("A stays warm", keepsAWarm outcome),
+  (
+    "A is told the other project's field is unknown",
+    expectEqual (Some ["delta=f"]) (map (o => o.warmA.texts) outcome),
+  ),
+]
+
+test "a field only another project declares, renamed there, keeps A warm and unknown" = withScratchDir
+  (dir =>
+    warmAndUnknown
+      (otherProjectCase
+        [askWord "delta"]
+        (bWithField "delta")
+        (bWithField "qx")
+        dir))
+
+test "a field another project comes to declare keeps A warm and unknown" = withScratchDir
+  (dir =>
+    warmAndUnknown
+      (otherProjectCase [askWord "delta"] bBase (bWithField "delta") dir))
+
+test "control: the other project's rename moves the index fingerprint" =
+  withScratchDir otherFingerprintCase
+
+otherFingerprintCase : String -> <IO, FileRead, FileWrite, Exec> Expectation
+otherFingerprintCase dir =
+  let e = mkEnv dir
+  let rule = askerRule [askWord "delta"]
+  setup e
+  runMkdirs [otherDir e]
+  put (oPath e) (bWithField "delta")
+  match twoProjectIndexOf [rule] e
+    None => fail "the index did not build"
+    Some before =>
+      put (oPath e) (bWithField "qx")
+      match twoProjectIndexOf [rule] e
+        None => fail "the index did not rebuild"
+        Some after =>
+          expectNotEqual (indexKeyFor [rule] before) (indexKeyFor [rule] after)
+
+-- An index change no answer of A saw re-keys A's shard to today's index without
+-- running A's rules, and the next run over that index hits through the key.
+test "an answers-hold hit after another project's edit is re-keyed and rewritten" =
+  withScratchDir rekeyCase
+
+rekeyCase : String -> <IO, FileRead, FileWrite, Exec> Expectation
+rekeyCase dir =
+  let e = mkEnv dir
+  let rule = askerRule [askWord "delta"]
+  setup e
+  runMkdirs [otherDir e]
+  put (oPath e) (bWithField "delta")
+  let cold = runAskOver twoProjectIndexOf recorded rule e
+  put (oPath e) (bWithField "qx")
+  let changed = runAskOver twoProjectIndexOf recorded rule e
+  let again = runAskOver twoProjectIndexOf recorded rule e
+  match (cold, changed, again, twoProjectIndexOf [rule] e)
+    (Some first, Some second, Some third, Some idx) => expectEach [
+      ("the cold run lints A", expectTrue first.relinted),
+      ("control: the edit moved the key", expectNotEqual first.key second.key),
+      ("A's rules do not run after the edit", expectFalse second.relinted),
+      ("A's shard is rewritten", expectTrue second.rewritten),
+      ("under today's key", expectEqual (indexKeyFor [rule] idx) second.key),
+      ("the next run hits through the key", expectFalse third.relinted),
+      ("and writes nothing", expectFalse third.rewritten),
+      ("A says the same throughout", expectEqual first.texts third.texts),
+    ]
+    _ => fail "a run did not complete"
+
+-- ── declared dependencies ───────────────────────────────────────────────────
+-- A project its manifest declares under `[dependencies]` is part of what A's
+-- own root knows, read whether or not the run lints it.  The other project
+-- stays foreign while undeclared.
+
+manifestPath : Env -> String
+manifestPath e = "\{e.proj}/medaka.toml"
+
+-- A's manifest, declaring the other project as `dep` when `declared` says so.
+manifestOf : Bool -> String
+manifestOf declared =
+  if declared then
+    "[package]\nname = \"proj\"\n\n[dependencies]\ndep = \"../other\"\n"
+  else
+    "[package]\nname = \"proj\"\n"
+
+-- The index of a run linting A's project alone.
+ownProjectIndexOf : List Rule ->
+  Env ->
+  <IO, FileRead, FileWrite, Exec> Option StdlibIndex
+ownProjectIndexOf roster e =
+  match indexForRosterIn e.std e.shards roster "" True [] [] [aPath e]
+    Err _ => None
+    Ok idx => Some idx
+
+-- A's project with its manifest (`declared`), the other project's `o.mdk` as
+-- `oStart`, two `--cache` runs over the roots `indexer` reads with `edits`
+-- between them; A's second run is graded.
+depCase : (List Rule -> Env -> <IO, FileRead, FileWrite, Exec> Option StdlibIndex) ->
+  List (String -> StdlibIndex -> String) ->
+  Bool ->
+  String ->
+  List Edit ->
+  String ->
+  <IO, FileRead, FileWrite, Exec> Option Outcome
+depCase indexer questions declared oStart edits dir =
+  let e = mkEnv dir
+  let rule = askerRule questions
+  setup e
+  runMkdirs [otherDir e]
+  put (manifestPath e) (manifestOf declared)
+  put (oPath e) oStart
+  do
+    _ <- runAskOver indexer recorded rule e
+    let _ = applyEdits e edits
+    match (runAskOver indexer recorded rule e, indexer [rule] e)
+      (Some warm, Some fresh) => Some Outcome {
+        warmA = warm,
+        truth = truthOfA rule e fresh,
+      }
+      _ => None
+
+-- A's answers after the runs, whatever was edited between them.
+answersOf : Option Outcome -> Option (List String)
+answersOf = map (o => o.warmA.texts)
+
+test "a declared dependency's field is known to A whether or not the run lints it" = withScratchDir
+  (dir =>
+    let alone =
+      depCase
+        ownProjectIndexOf
+        [askWord "delta"]
+        True
+        (bWithField "delta")
+        []
+        dir
+    expectEach [
+      ("linted alone", expectEqual (Some ["delta=t"]) (answersOf alone)),
+      ("served warm", keepsAWarm alone),
+    ])
+
+test "a declared dependency's field is known to A when the run lints both" = withScratchDir
+  (dir =>
+    expectEqual
+      (Some ["delta=t"])
+      (answersOf
+        (depCase
+          twoProjectIndexOf
+          [askWord "delta"]
+          True
+          (bWithField "delta")
+          []
+          dir)))
+
+-- A's own `b.f` comes first, then the dependency's `f` under `dep`.
+test "a declared dependency's module and names are spelled as A imports them" = withScratchDir
+  (dir =>
+    expectEqual
+      (Some [
+        "dep=t; o=t; other=f; b.f/value/x/Int -> Int/,dep.o.f/value/x/Int -> Int/",
+      ])
+      (answersOf
+        (depCase
+          ownProjectIndexOf
+          [askWord "dep", askWord "o", askWord "other", askDepRows "f"]
+          True
+          bBase
+          []
+          dir)))
+
+-- `name` among the rows of A's own root, every field a rule could act on shown.
+askDepRows : String -> String -> StdlibIndex -> String
+askDepRows name file idx =
+  let ix = projectIndexOf idx
+  rowsText (rootRowsNamed ix (fileRootOf ix file) NsValue name)
+
+test "a renamed field in a declared dependency the run does not lint re-lints A" = withScratchDir
+  (dir =>
+    let outcome =
+      depCase
+        ownProjectIndexOf
+        [askWord "delta"]
+        True
+        (bWithField "delta")
+        [Edit oPath (Some (bWithField "qx"))]
+        dir
+    expectEach [
+      ("re-linted and true", relintsA outcome),
+      ("now unknown", expectEqual (Some ["delta=f"]) (answersOf outcome)),
+    ])
+
+test "dropping the dependency from A's manifest re-lints A" = withScratchDir
+  (dir =>
+    let outcome =
+      depCase
+        twoProjectIndexOf
+        [askWord "delta"]
+        True
+        (bWithField "delta")
+        [Edit manifestPath (Some (manifestOf False))]
+        dir
+    expectEach [
+      ("re-linted and true", relintsA outcome),
+      ("now unknown", expectEqual (Some ["delta=f"]) (answersOf outcome)),
+    ])
+
+test "control: dropping the dependency moves the index fingerprint" =
+  withScratchDir depFingerprintCase
+
+depFingerprintCase : String -> <IO, FileRead, FileWrite, Exec> Expectation
+depFingerprintCase dir =
+  let e = mkEnv dir
+  let rule = askerRule [askWord "delta"]
+  setup e
+  runMkdirs [otherDir e]
+  put (manifestPath e) (manifestOf True)
+  put (oPath e) (bWithField "delta")
+  match twoProjectIndexOf [rule] e
+    None => fail "the index did not build"
+    Some before =>
+      put (manifestPath e) (manifestOf False)
+      match twoProjectIndexOf [rule] e
+        None => fail "the index did not rebuild"
+        Some after =>
+          expectNotEqual (indexKeyFor [rule] before) (indexKeyFor [rule] after)
+
+-- The rule itself over A, with a third, undeclared project linted in the
+-- same run: the declared dependency's names are live, the stranger's are not.
+test "rule-comment-stale-backtick accepts a declared dependency's names and flags an undeclared project's" =
+  withScratchDir staleRuleCase
+
+strangerPath : Env -> String
+strangerPath e = "\{dirname e.proj}/stranger/s.mdk"
+
+staleRuleCase : String -> <IO, FileRead, FileWrite, Exec> Expectation
+staleRuleCase dir =
+  let e = mkEnv dir
+  setup e
+  runMkdirs [otherDir e, dirname (strangerPath e)]
+  put (manifestPath e) (manifestOf True)
+  put (oPath e) "export\ndepOnlyValue : Int\ndepOnlyValue = 1\n"
+  put (strangerPath e) "export\nstrangerValue : Int\nstrangerValue = 1\n"
+  put (aPath e) "-- uses `depOnlyValue` and `strangerValue`.\ng : Int\ng = 1\n"
+  let paths = [aPath e, strangerPath e]
+  match indexForRosterIn e.std e.shards [staleRule] "" True [] [] paths
+    Err _ => fail "the index did not build"
+    Ok idx => match readFile (aPath e)
+      Err _ => fail "A did not read back"
+      Ok src =>
+        match (cachedEntryOf
+          [staleRule]
+          indexKeyFor
+          idx
+          e.cacheDir
+          stampOf
+          (aPath e)
+          src)
+          Err _ => fail "A did not lint"
+          Ok entry =>
+            expectEqual
+              [
+                "`strangerValue` in this comment names nothing declared in this file's project or the stdlib",
+              ]
+              (map findingText (entryFindings entry))
 
 -- ── the wildcard-import existence key ───────────────────────────────────────
 -- A file that imports `m.*` is linted differently according to whether `m` is a

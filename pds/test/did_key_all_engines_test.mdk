@@ -4,7 +4,7 @@
 
    The value test grades the 16 external rows and the 14 named malformed
    cells on native, and requires Wasm to print the same bytes. A host
-   without the Wasm emitter, `node` or `wasm-tools` fails the row rather
+   without the Wasm emitter, Node.js or `wasm-tools` fails the row rather
    than skipping the Wasm arm. The interpreter's agreement with native is
    graded nightly by `pds/nightly/did_key_eval_engine_test.mdk`, which shares
    the cell list through `pds/test/did_key_support.mdk`.

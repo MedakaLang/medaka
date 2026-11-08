@@ -5,7 +5,7 @@
    The value test requires every engine to print exactly `transcript`. Each
    line is specified from RFC 9112 framing and the pinned XRPC error
    envelope, not captured from an engine. Native and Wasm must print eval's
-   bytes. A host without the Wasm emitter, `node` or `wasm-tools` fails the
+   bytes. A host without the Wasm emitter, Node.js or `wasm-tools` fails the
    row rather than skipping the Wasm arm.
 
    The mutation test grades the driver's own assertions: it copies `pds/`

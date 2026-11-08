@@ -5,7 +5,7 @@ stages=DESUGAR,MARK
 import support.diag_codes.{DiagCode(..)}
 import driver.parse_diag_adapter.{parseDiagnosticToDiag}
 -- compiler/driver/front_gate.mdk — the front-end error renderers the CLI verbs
--- share, and `build`'s front-end gate, which the `medaka_emitter` child runs
+-- share, and `build`'s front-end gate, which the emitter child runs
 -- when the `build` verb asks for it (`frontGateEnv`).  Nothing here reads the
 -- process environment except `frontGateOfEnv` and `diagJsonPathOfEnv`: the
 -- stdlib directory is a parameter.  So a caller that is not the CLI dispatcher
@@ -85,7 +85,7 @@ ppParseError src file e =
 -- else fall back to the bare message (unchanged behaviour).
 -- F: an `unknown module` message additionally carries an "available modules:
 -- ..." suffix (enumerated from `roots` via loader's `availableModulesHint`) so
--- the CLI-text path — which does not render structured `help` — still surfaces
+-- the CLI-text path — which does not render structured "help" — still surfaces
 -- an actionable fix.  Other loader errors (cycle / unreadable file) are
 -- unaffected: `unknownModuleIdOf` gates the hint to the one message shape it
 -- applies to.
@@ -93,7 +93,7 @@ ppParseError src file e =
 -- that module had been checked directly: `ppParseError` against the module's OWN
 -- source and path, so the file, line/col, caret and `P-*`/`L-*` code all name the
 -- module that is actually broken rather than the entry that imported it.
--- #2400 F2b: `mpath` is LOADER-MINTED (`./bad.mdk` for a module beside an entry
+-- `mpath` is LOADER-MINTED (`./bad.mdk` for a module beside an entry
 -- named with no directory part), unlike every other `ppParseError` call site,
 -- which passes the CLI's own target string.  Same one-file-two-spellings defect
 -- the resolve and type-error channels had; `ppDiagCliLines` (which `ppParseError`
@@ -126,7 +126,7 @@ moduleLoadErrText _ target _ le = match loadErrorSite target le
   None => ""
 
 -- ── the `build` front-end gate ───────────────────────────────────────────────
--- `medaka build` sets this variable on the `medaka_emitter` child it spawns, and
+-- `medaka build` sets this variable on the emitter child it spawns, and
 -- nothing else does: the bootstrap, the fixpoint, the gates that run an emitter
 -- directly and `medaka test --native`'s children start it without the variable
 -- and keep the ungated driver.  Not an argv flag, because the emitter reads

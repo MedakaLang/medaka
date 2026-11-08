@@ -9,7 +9,7 @@
    that while still disagreeing about a value no count or substring names.
 
    The Wasm arm is the one that may be absent — it needs the Wasm emitter,
-   `node` and `wasm-tools`. A host without them fails the row rather than
+   Node.js and `wasm-tools`. A host without them fails the row rather than
    skipping the arm. -}
 
 import test.vector_runner.{

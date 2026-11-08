@@ -180,7 +180,7 @@ findProjectRootOrSelf startDir = optionOr startDir (findProjectRoot startDir)
 -- as the sole non-stdlib root — correct for the dotted case, but it silently
 -- swallows a sibling import once a `medaka.toml` sits above the entry's own
 -- dir (P0-13: `medaka run src/main.mdk` from a project root with
--- `src/helper.mdk` failed with `unknown module: helper`, because `helper`
+-- `src/helper.mdk` failed with `unknown module: helper`, because helper
 -- resolved against the project root, not `src/`).  De-duplicated to a single
 -- root when the entry already sits AT the project root (or no `medaka.toml`
 -- was found, in which case `findProjectRoot` falls back to `entryDir` itself).
@@ -425,7 +425,7 @@ findImportLoc mid ((DAttrib _ d) :: rest) = findImportLoc mid (d :: rest)
 findImportLoc mid (_ :: rest) = findImportLoc mid rest
 
 -- ── F: available-module hint enumeration ────────────────────────────────────
--- List the importable stdlib module ids — used to build the "available
+-- List the importable stdlib module ids, which build the "available
 -- modules: ..." hint on an `unknown module` error (see front_gate.mdk moduleLoadErrText /
 -- runCheckJsonCmd in medaka_cli.mdk).  Enumerates the STDLIB DIRECTORY ONLY
 -- (not the project/CWD root): the stdlib set is the stable, canonical "which
@@ -476,7 +476,7 @@ mdkBaseName name =
     None
 
 -- Plain "available modules: array, list, map, string" text (no leading
--- separator) — this is what feeds the structured JSON `help` field.  `[]` (no
+-- separator) — this is what feeds the structured JSON "help" field.  `[]` (no
 -- stdlib dir readable) yields "".
 export
 availableModulesText : String -> <IO> String
@@ -683,7 +683,7 @@ parsedModule parseFn owningRoot path src =
 
 -- ── loaded-source side table ───────────────────────────────────────────────
 -- path -> the EXACT source the loader parsed for it most recently.  Read by the
--- typechecker's module-chain memo (driver/diagnostics.mdk `moduleStepKeys`),
+-- typechecker's module-chain memo (driver/diagnostics.mdk `moduleStepKey`),
 -- which keys a module's memoized check on the content the loader actually
 -- parsed, and by `readDiagSrc`, which renders from it — re-reading the file
 -- after the load could race an edit and key or render the wrong content.
@@ -757,7 +757,7 @@ loadedPairs ((_, path, _) :: rest) = match loadedSourceOf path
 -- (via the project root).  Result: one file loaded TWICE under two modIds.  That
 -- was already observable before anything read type identity — the two copies'
 -- `export impl`s double-count into `Conflicting 'impl C'. Defined in util and
--- src.util` — and #1111 A-2.10 made it far louder, because two `OriginModule`
+-- src.util` — and identity-keyed origins made it far louder, because two `OriginModule`
 -- ids for one declaration are two DIFFERENT types to every comparison in
 -- `types/typecheck.mdk`: a valid `src/`-layout project went `exit 0` → `exit 1`
 -- with `Type mismatch: Config vs Config`.  The comparison was right; the SUPPLY
@@ -793,8 +793,8 @@ revLookupRoot cr ((n, dr) :: rest) =
 -- stdlibDir]` (`driver/build_cmd.mdk`, both the LLVM and the WasmGC arm) — FOUR
 -- entries, and stating the invariant over the three-root list alone would assert
 -- it about a list the emitter never receives.  It holds for both: stdlibDir is
--- last either way, and `compilerDir` can only outrank `projRoot` when `projRoot`
--- is an ancestor of `<root>/compiler`, where measuring the id from `compilerDir`
+-- last either way, and the compiler-dir root can only outrank `projRoot` when `projRoot`
+-- is an ancestor of `<root>/compiler`, where measuring the id from that root
 -- is the answer you want anyway (that is how the compiler's own `driver.loader`
 -- ids are spelled).  So taking the last containing root:
 --   * picks projRoot over entryDir for a file under both → the DOTTED spelling
@@ -1195,7 +1195,7 @@ projectTrustedMods entry roots stdlibRoot mods =
         [canonicalizePath stdlibRoot]
         (map fst mods)
 
--- #2072 (epic #2070, R2): which of `mods` does the loader own to `stdlibRoot`?
+-- Which of `mods` does the loader own to `stdlibRoot`?
 --
 -- 🚨 THIS IS NOT `projectTrustedMods` AND MUST NOT BE MERGED WITH IT, even though
 -- both walk `trustedModsGo`.  They answer different questions and have different
@@ -1404,10 +1404,10 @@ underDir dir path = startsWith "\{dir}/" path
 
 -- Load a root file + transitive deps, dependency-first, WITHOUT the file paths.
 -- A projection of `loadProgramFilesE` (disk-only read, paths dropped) rather than a
--- second DFS: until #100 this had its own `visitMod`/`visitMods`/`readModuleProg`
--- twin of the walk below, which is exactly the parallel-driver shape that lets a
--- fix land in one copy and silently miss the other.  Same order, same cycle
--- detection — there is only one implementation of either now.
+-- second DFS: a separate DFS would be a twin of the walk below, which is
+-- exactly the parallel-driver shape that lets a fix land in one copy and
+-- silently miss the other.  Same order, same cycle detection — there is
+-- only one implementation of either.
 export
 loadProgram : String ->
   List String ->

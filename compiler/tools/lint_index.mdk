@@ -67,11 +67,19 @@ import support.sexp_value.{
   isCloseByte,
 }
 import support.util.{
-  joinWith, listLen, filterList, anyList, allList, startsWith
+  joinWith,
+  listLen,
+  filterList,
+  anyList,
+  allList,
+  startsWith,
+  insertNames,
+  isEmptyL,
+  isNonEmptyL,
 }
-import string.{trimAscii}
+import string.{trimAscii, split}
 import hash_map.{HashMap, new, setInPlace, has, findWithDefault, entries}
-import list.{sortBy, reverse}
+import list.{sortBy, reverse, nub, lookup}
 import path.{basename}
 import fs.{mkdirAll}
 import io.{runVerb}
@@ -651,19 +659,35 @@ data IndexScope = IndexScope {
   ixsRows : List IndexRow,
   ixsNames : List String,
   ixsModules : List String,
+  ixsWords : Ref (Option (HashMap String Unit)),
   ixsDigest : String,
 }
 
--- The stdlib's rows and the project's, which of one file's wildcard-imported
--- modules are files of the project (`withLocalModStates`), and, on an index a
--- file's rules are handed under `--cache`, the log of what they asked
--- (`recording`).  A project
--- index holds both scopes, and a rule that wants the stdlib alone asks the
--- stdlib scope.  The type is abstract: the accessors below are the only way to
--- read it, and each one goes through `asked`, so nothing a rule learns from the
--- index escapes the log.
+-- The stdlib's rows and the project's, the project's rows again split by the
+-- root each was read under (`ProjectRoot`), which of one file's
+-- wildcard-imported modules are files of the project (`withLocalModStates`),
+-- and, on an index a file's rules are handed under `--cache`, the log of what
+-- they asked (`recording`).  A project index holds both scopes, and a rule that
+-- wants the stdlib alone asks the stdlib scope.  The project scope holds every
+-- root of the run; a rule whose verdict must not depend on which other
+-- projects a run lints asks the scope of its file's own root (`RootScope`).
+-- The type is abstract: the accessors below are the only way to read it, and
+-- each one goes through `asked`, so nothing a rule learns from the index
+-- escapes the log.
 export data ProjectIndex =
-  ProjectIndex IndexScope IndexScope (List (String, Bool)) (Option (HashMap String String))
+  ProjectIndex IndexScope IndexScope (List ProjectRoot) (List (String, Bool)) (Option (HashMap String String))
+
+-- The rows of the files under one project root (a canonical directory path),
+-- with the combined digest of their row digests, and the projects it depends
+-- on, each as (the name it is declared under, its root).  The scope is grouped
+-- on the first question about this root, so a run that asks none pays nothing.
+data ProjectRoot = ProjectRoot {
+  prRoot : String,
+  prRows : List IndexRow,
+  prDigest : String,
+  prDeps : List (String, String),
+  prScope : Ref (Option IndexScope),
+}
 
 emptyScope : IndexScope
 emptyScope = IndexScope {
@@ -671,12 +695,13 @@ emptyScope = IndexScope {
   ixsRows = [],
   ixsNames = [],
   ixsModules = [],
+  ixsWords = Ref None,
   ixsDigest = "",
 }
 
 export
 emptyProjectIndex : ProjectIndex
-emptyProjectIndex = ProjectIndex emptyScope emptyScope [] None
+emptyProjectIndex = ProjectIndex emptyScope emptyScope [] [] None
 
 -- The same, each scope carrying the combined digest of its files' row digests
 -- (`combineDigests`); a scope given no digest digests its rows itself.
@@ -691,7 +716,63 @@ mkProjectIndexWith stdDigest projDigest stdlibRows projectRows =
     (mkScope stdDigest stdlibRows)
     (mkScope projDigest projectRows)
     []
+    []
     None
+
+-- The index over the stdlib's rows and those of each project root, given as
+-- (canonical root, the row digests of its files, their rows).  The project
+-- scope is every root's rows in the order given, with the combined digest of
+-- every file's row digest, as `mkProjectIndexWith` would have it.  A run of
+-- one root shares that scope with the root rather than grouping it twice.
+export
+mkProjectIndexRoots : String ->
+  List IndexRow ->
+  List (String, List String, List IndexRow) ->
+  ProjectIndex
+mkProjectIndexRoots stdDigest stdlibRows roots =
+  mkProjectIndexDeps stdDigest stdlibRows roots [] []
+
+-- `mkProjectIndexRoots` with dependencies: `depRoots` are the projects read
+-- only because a linted root depends on them, given like `roots` and kept out
+-- of the project scope, and `deps` names each root's dependencies, transitively,
+-- as (name, root).  A root's scope (`RootScope`) holds its own rows and those
+-- of its dependencies, each dependency's module ids under the name it is
+-- declared as, as an importer spells them.
+export
+mkProjectIndexDeps : String ->
+  List IndexRow ->
+  List (String, List String, List IndexRow) ->
+  List (String, List String, List IndexRow) ->
+  List (String, List (String, String)) ->
+  ProjectIndex
+mkProjectIndexDeps stdDigest stdlibRows roots depRoots deps =
+  let proj =
+    mkScope
+      (combineDigests (flatMap ((_, ds, _) => ds) roots))
+      (flatMap ((_, _, rows) => rows) roots)
+  let shared = listLen roots == 1
+  ProjectIndex
+    (mkScope stdDigest stdlibRows)
+    proj
+    (map (projectRoot shared proj deps) roots
+      ++ map (projectRoot False proj []) depRoots)
+    []
+    None
+
+projectRoot : Bool ->
+  IndexScope ->
+  List (String, List (String, String)) ->
+  (String, List String, List IndexRow) ->
+  ProjectRoot
+projectRoot shared proj deps (root, digests, rows) =
+  let rootDeps = optionOr [] (lookup root deps)
+  ProjectRoot {
+    prRoot = root,
+    prRows = rows,
+    prDigest = combineDigests digests,
+    prDeps = rootDeps,
+    prScope = Ref (if shared && isEmptyL rootDeps then Some proj else None),
+  }
 
 -- One digest for a list of per-file row digests, in file order.  It moves when
 -- a file's names, kinds, signatures, arities, fields, exports or row order
@@ -703,15 +784,40 @@ combineDigests digests =
   "\{listLen digests}.\{hashStringHex joined}.\{stringLength joined}"
 
 -- Every row of both scopes in one string: the stdlib scope's digest, then the
--- project scope's.  Equal fingerprints mean every question has the answer it
--- had, so it is the fast half of a cached finding's key (`answersHold` is the
--- other).
+-- project scope's, then, when a root has dependencies, every root's
+-- dependencies with their digests.  Equal fingerprints mean every question has
+-- the answer it had, so it is the fast half of a cached finding's key
+-- (`answersHold` is the other).
 export
 indexFingerprint : ProjectIndex -> String
 indexFingerprint ix =
   let _ = asked ix (QScope StdlibScope)
   let _ = asked ix (QScope ProjectScope)
-  "\{scopeDigestOf ix StdlibScope}/\{scopeDigestOf ix ProjectScope}"
+  "\{scopeDigestOf ix StdlibScope}/\{scopeDigestOf ix ProjectScope}\{depsFingerprint ix}"
+
+depsFingerprint : ProjectIndex -> String
+depsFingerprint (ProjectIndex _ _ roots _ _) =
+  match filterList (r => isNonEmptyL r.prDeps) roots
+    [] => ""
+    withDeps =>
+      let edges = map (r => "\{r.prRoot}>\{depsText roots r}") withDeps
+      "/\{combineDigests edges}"
+
+-- A root's dependencies, each named with its root and digest.
+depsText : List ProjectRoot -> ProjectRoot -> String
+depsText roots r =
+  joinWith
+    ","
+    (map ((name, d) => "\{name}=\{d.prRoot}:\{d.prDigest}") (depsOf roots r))
+
+-- A root's dependencies that the index read, each with the name it is
+-- declared under.
+depsOf : List ProjectRoot -> ProjectRoot -> List (String, ProjectRoot)
+depsOf roots r = flatMap (depNamed roots) r.prDeps
+
+depNamed : List ProjectRoot -> (String, String) -> List (String, ProjectRoot)
+depNamed roots (name, depRoot) =
+  map (d => (name, d)) (filterList (d => d.prRoot == depRoot) roots)
 
 mkScope : String -> List IndexRow -> IndexScope
 mkScope digest rows =
@@ -723,8 +829,30 @@ mkScope digest rows =
     ixsRows = rows,
     ixsNames = sortedUnique (map rowName signed),
     ixsModules = sortedUnique (map rowModule signed),
+    ixsWords = Ref None,
     ixsDigest = if digest == "" then rowsDigest rows else digest,
   }
+
+-- The bare words a scope declares besides its row names: every record field
+-- of a constructor row and every dot-separated segment of a module id.  Built
+-- on the first `QWord` question, so a run that asks none pays nothing.
+scopeWords : IndexScope -> HashMap String Unit
+scopeWords s = match !s.ixsWords
+  Some words => words
+  None =>
+    let words = new ()
+    wordsInto "" s.ixsRows words
+    s.ixsWords := Some words
+    words
+
+-- A scope's rows come grouped by module, so a module id is split once per run
+-- of its rows rather than once per row.
+wordsInto : String -> List IndexRow -> HashMap String Unit -> Unit
+wordsInto _ [] _ = ()
+wordsInto prev (r :: rest) words =
+  insertNames r.ixrFields words
+  if r.ixrModule == prev then () else insertNames (split "." r.ixrModule) words
+  wordsInto r.ixrModule rest words
 
 isExportedSigValue : IndexRow -> Bool
 isExportedSigValue r = r.ixrKind == RkValue && r.ixrExported && rowHasSig r
@@ -756,12 +884,58 @@ scopeNamed : IndexScope -> Ns -> String -> List IndexRow
 scopeNamed s ns name =
   filterList (r => rowNs r.ixrKind == ns) (findWithDefault [] name s.ixsByName)
 
--- Which of an index's two sets of rows a question is about.
-data Scope = ProjectScope | StdlibScope deriving (Eq)
+-- Which set of an index's rows a question is about: the project's (every root
+-- of the run), the stdlib's, or those of the one project root named.
+data Scope = ProjectScope | StdlibScope | RootScope String deriving (Eq)
 
 scopeOf : ProjectIndex -> Scope -> IndexScope
-scopeOf (ProjectIndex _ proj _ _) ProjectScope = proj
-scopeOf (ProjectIndex std _ _ _) StdlibScope = std
+scopeOf (ProjectIndex _ proj _ _ _) ProjectScope = proj
+scopeOf (ProjectIndex std _ _ _ _) StdlibScope = std
+scopeOf (ProjectIndex _ _ roots _ _) (RootScope root) = rootScope root roots
+
+-- A root the index did not read has no rows.
+rootScope : String -> List ProjectRoot -> IndexScope
+rootScope root roots = match filterList (r => r.prRoot == root) roots
+  [] => emptyScope
+  r :: _ => match !r.prScope
+    Some s => s
+    None =>
+      let s = withDepsScope roots r
+      r.prScope := Some s
+      s
+
+-- A root's own rows, then each dependency's with its module ids under the name
+-- the dependency is declared as.
+withDepsScope : List ProjectRoot -> ProjectRoot -> IndexScope
+withDepsScope known r = match depsOf known r
+  [] => mkScope r.prDigest r.prRows
+  found =>
+    mkScope
+      (combineDigests (r.prDigest :: map depDigest found))
+      (r.prRows ++ flatMap depRows found)
+
+depDigest : (String, ProjectRoot) -> String
+depDigest (name, d) = "\{name}=\{d.prDigest}"
+
+depRows : (String, ProjectRoot) -> List IndexRow
+depRows (name, d) =
+  map (row => { row | ixrModule = "\{name}.\{row.ixrModule}" }) d.prRows
+
+-- The deepest root of the index that `path` lies under, or "" when none does.
+-- The roots are the project roots of the linted files (the nearest
+-- `medaka.toml` above each, or its own directory), and no other root lies
+-- between a linted file and its own root, so the deepest root above a linted
+-- file is its own project.
+ownerRootOf : List ProjectRoot -> String -> String
+ownerRootOf roots path = go "" roots
+  where
+    go best [] = best
+    go best (r :: rest) =
+      if stringLength r.prRoot > stringLength best
+        && startsWith "\{r.prRoot}/" path then
+        go r.prRoot rest
+      else
+        go best rest
 
 scopeDigestOf : ProjectIndex -> Scope -> String
 scopeDigestOf ix scope =
@@ -770,22 +944,26 @@ scopeDigestOf ix scope =
 
 -- ── questions and their answers ─────────────────────────────────────────────
 
--- Every question a rule can ask, in the project scope or the stdlib's: the rows named `name` in `ns`; every row of a scope; whether any
--- row of either scope is in a module; whether a stdlib module exports a signed
--- value; whether a module the file imports with `*` is a file of the project
--- (`QLocalMod`, answered from the states `withLocalModStates` was given).  Each
--- accessor below asks one or two of these and nothing else.
+-- Every question a rule can ask: the rows of a scope named `name` in `ns`;
+-- every row of a scope; whether a word is a record field or module segment of
+-- a scope (`QWord`); whether any row of the project or stdlib scope is in a
+-- module; whether a stdlib module exports a signed value; whether a module the
+-- file imports with `*` is a file of the project (`QLocalMod`, answered from
+-- the states `withLocalModStates` was given); which root of the index a file
+-- path lies under (`QOwner`).  Each accessor below asks one or two of these and
+-- nothing else.
 data Query =
   | QNamed Scope Ns String
   | QScope Scope
   | QKnows String
   | QValueModule String
   | QLocalMod String
+  | QWord Scope String
+  | QOwner String
 
--- What the index returns for a `Query`.  The two constructors are two kinds of
--- reply, not failure and success.
--- lint-disable-next-line rule-clone-type
-data Reply = ARows (List IndexRow) | AYes Bool
+-- What the index returns for a `Query`.  The constructors are kinds of reply,
+-- not failure and success.
+data Reply = ARows (List IndexRow) | AYes Bool | AText String
 
 answerOf : ProjectIndex -> Query -> Reply
 answerOf ix (QNamed scope ns name) =
@@ -802,11 +980,14 @@ answerOf ix (QValueModule modId) =
   let std = scopeOf ix StdlibScope
   AYes (elem modId std.ixsModules)
 answerOf ix (QLocalMod modId) = AYes (localModState ix modId == Some True)
+answerOf ix (QWord scope word) = AYes (has word (scopeWords (scopeOf ix scope)))
+answerOf (ProjectIndex _ _ roots _ _) (QOwner path) =
+  AText (ownerRootOf roots path)
 
 -- Whether `modId` is a file of the project, where the file's states say; `None`
 -- for a module they do not cover.
 localModState : ProjectIndex -> String -> Option Bool
-localModState (ProjectIndex _ _ states _) modId = lookupState modId states
+localModState (ProjectIndex _ _ _ states _) modId = lookupState modId states
 
 lookupState : String -> List (String, Bool) -> Option Bool
 lookupState _ [] = None
@@ -826,52 +1007,68 @@ answerDigest ix (QLocalMod modId) _ = match localModState ix modId
   None => "?"
 answerDigest _ _ (ARows rows) = rowsDigest rows
 answerDigest _ _ (AYes yes) = if yes then "t" else "f"
+answerDigest _ _ (AText text) = text
 
--- A question as stored with the findings that depended on it.
+-- A question as stored with the findings that depended on it.  A root scope is
+-- stored without its root: the one `QOwner` question of the same log names it
+-- (`answersHold`), so a file's many questions do not each repeat a path.
 queryKey : Query -> String
 queryKey (QNamed scope ns name) = "n\{scopeTag scope}\{nsTag ns}:\{name}"
 queryKey (QScope scope) = "a\{scopeTag scope}"
 queryKey (QKnows modId) = "k:\{modId}"
 queryKey (QValueModule modId) = "m:\{modId}"
 queryKey (QLocalMod modId) = "l:\{modId}"
+queryKey (QWord scope word) = "w\{scopeTag scope}:\{word}"
+queryKey (QOwner path) = "o:\{path}"
 
 scopeTag : Scope -> String
 scopeTag ProjectScope = "p"
 scopeTag StdlibScope = "s"
+scopeTag (RootScope _) = "r"
 
 nsTag : Ns -> String
 nsTag NsValue = "v"
 nsTag NsType = "t"
 
 -- The question a stored key names, or `None` for a key this binary does not
--- write; such a key holds no answer, so its findings are re-made.
-readQuery : String -> Option Query
-readQuery key =
+-- write; such a key holds no answer, so its findings are re-made.  A root
+-- scope comes back with the root `root` (`answersHold` passes the one its log's
+-- `QOwner` answer named).
+readQuery : String -> String -> Option Query
+readQuery root key =
   let n = stringLength key
   let tag = stringSlice 0 1 key
   if tag == "n" && n >= 4 && stringSlice 3 4 key == ":" then match (
-    scopeOfTag (stringSlice 1 2 key),
+    scopeOfTag root (stringSlice 1 2 key),
     nsOfTag (stringSlice 2 3 key),
   )
     (Some scope, Some ns) => Some (QNamed scope ns (stringSlice 4 n key))
     _ => None
   else if tag == "a" && n == 2 then
-    map QScope (scopeOfTag (stringSlice 1 2 key))
+    map QScope (scopeOfTag root (stringSlice 1 2 key))
   else if tag == "k" && n >= 2 && stringSlice 1 2 key == ":" then
     Some (QKnows (stringSlice 2 n key))
   else if tag == "m" && n >= 2 && stringSlice 1 2 key == ":" then
     Some (QValueModule (stringSlice 2 n key))
   else if tag == "l" && n >= 2 && stringSlice 1 2 key == ":" then
     Some (QLocalMod (stringSlice 2 n key))
+  else if tag == "w" && n >= 3 && stringSlice 2 3 key == ":" then
+    map
+      (scope => QWord scope (stringSlice 3 n key))
+      (scopeOfTag root (stringSlice 1 2 key))
+  else if tag == "o" && n >= 2 && stringSlice 1 2 key == ":" then
+    Some (QOwner (stringSlice 2 n key))
   else
     None
 
-scopeOfTag : String -> Option Scope
-scopeOfTag t =
+scopeOfTag : String -> String -> Option Scope
+scopeOfTag root t =
   if t == "p" then
     Some ProjectScope
   else if t == "s" then
     Some StdlibScope
+  else if t == "r" then
+    Some (RootScope root)
   else
     None
 
@@ -887,6 +1084,8 @@ scopesOf (QScope _) = []
 scopesOf (QKnows _) = [ProjectScope, StdlibScope]
 scopesOf (QValueModule _) = [StdlibScope]
 scopesOf (QLocalMod _) = []
+scopesOf (QWord scope _) = [scope]
+scopesOf (QOwner _) = []
 
 -- The one way any accessor reads the index: answers `q`, and on a recording
 -- index logs the question with the digest of its answer.
@@ -894,8 +1093,8 @@ asked : ProjectIndex -> Query -> Reply
 asked ix q =
   let a = answerOf ix q
   let _ = match ix
-    ProjectIndex _ _ _ (Some log) => logAnswer log ix q a
-    ProjectIndex _ _ _ None => ()
+    ProjectIndex _ _ _ _ (Some log) => logAnswer log ix q a
+    ProjectIndex _ _ _ _ None => ()
   a
 
 logAnswer : HashMap String String -> ProjectIndex -> Query -> Reply -> Unit
@@ -913,20 +1112,25 @@ subsumed log q = match scopesOf q
 rowsAsked : ProjectIndex -> Query -> List IndexRow
 rowsAsked ix q = match asked ix q
   ARows rows => rows
-  AYes _ => []
+  _ => []
 
 yesAsked : ProjectIndex -> Query -> Bool
 yesAsked ix q = match asked ix q
   AYes yes => yes
-  ARows _ => False
+  _ => False
+
+textAsked : ProjectIndex -> Query -> String
+textAsked ix q = match asked ix q
+  AText text => text
+  _ => ""
 
 -- ── recording ───────────────────────────────────────────────────────────────
 
 -- The same index with an empty log, for one file's rules.
 export
 recording : ProjectIndex -> ProjectIndex
-recording (ProjectIndex std proj locals _) =
-  ProjectIndex std proj locals (Some (new ()))
+recording (ProjectIndex std proj roots locals _) =
+  ProjectIndex std proj roots locals (Some (new ()))
 
 -- A question as stored (`queryKey`) and the digest of the answer it had.
 public export data Answer = Answer {
@@ -939,8 +1143,8 @@ public export data Answer = Answer {
 -- is dropped.  Empty on an index that is not recording.
 export
 recordedAnswers : ProjectIndex -> List Answer
-recordedAnswers (ProjectIndex _ _ _ None) = []
-recordedAnswers (ProjectIndex _ _ _ (Some log)) =
+recordedAnswers (ProjectIndex _ _ _ _ None) = []
+recordedAnswers (ProjectIndex _ _ _ _ (Some log)) =
   sortBy
     (x y => stringCompare x.ansQuestion y.ansQuestion)
     (map
@@ -948,19 +1152,32 @@ recordedAnswers (ProjectIndex _ _ _ (Some log)) =
       (filterList (kv => not (keyCovered log (fst kv))) (entries log)))
 
 keyCovered : HashMap String String -> String -> Bool
-keyCovered log key = match readQuery key
+keyCovered log key = match readQuery "" key
   Some q => subsumed log q
   None => False
 
 -- Whether `ix` gives every recorded question an answer with the recorded
--- digest.  A question this binary cannot read does not hold.  The questions
--- are asked like any other, so on a recording index they are logged too.
+-- digest.  A question this binary cannot read does not hold.  A root-scope
+-- question is asked of the root the log's `QOwner` answers named; a log whose
+-- owner questions named two roots does not hold, since its root-scope keys
+-- cannot say which they meant.  The questions are asked like any other, so on
+-- a recording index they are logged too.
 export
 answersHold : ProjectIndex -> List Answer -> Bool
-answersHold ix recorded = allList (answerHolds ix) recorded
+answersHold ix recorded =
+  match nub (map ansDigestOf (filterList isOwnerAnswer recorded))
+    [] => allList (answerHolds ix "") recorded
+    [root] => allList (answerHolds ix root) recorded
+    _ => False
 
-answerHolds : ProjectIndex -> Answer -> Bool
-answerHolds ix a = match readQuery a.ansQuestion
+isOwnerAnswer : Answer -> Bool
+isOwnerAnswer a = startsWith "o:" a.ansQuestion
+
+ansDigestOf : Answer -> String
+ansDigestOf a = a.ansDigest
+
+answerHolds : ProjectIndex -> String -> Answer -> Bool
+answerHolds ix root a = match readQuery root a.ansQuestion
   None => False
   Some q => answerDigest ix q (asked ix q) == a.ansDigest
 
@@ -1035,13 +1252,42 @@ export
 indexKnowsModule : ProjectIndex -> String -> Bool
 indexKnowsModule ix modId = yesAsked ix (QKnows modId)
 
+-- The project root a file belongs to, as the index read it.  Abstract: the
+-- only way to have one is `fileRootOf`, which logs the question, so every
+-- root-scope question in a log is about a root the log names.
+export data FileRoot = FileRoot String
+
+-- The project root of the index that the file at canonical `path` belongs to;
+-- the root "" when the index read none it lies under.  The answer is logged, so
+-- a finding made against one root is not served once the file belongs to
+-- another.
+export
+fileRootOf : ProjectIndex -> String -> FileRoot
+fileRootOf ix path = FileRoot (textAsked ix (QOwner path))
+
+-- Every candidate for `name` in `ns` among the rows of the file's project root,
+-- then the stdlib's: never a row of another project the run happens to read.
+export
+rootRowsNamed : ProjectIndex -> FileRoot -> Ns -> String -> List IndexRow
+rootRowsNamed ix (FileRoot root) ns name =
+  rowsAsked ix (QNamed (RootScope root) ns name)
+    ++ rowsAsked ix (QNamed StdlibScope ns name)
+
+-- Whether `word` is a record field of some constructor row or a segment of
+-- some module id, among the rows of the file's project root or the stdlib's.
+export
+rootKnowsWord : ProjectIndex -> FileRoot -> String -> Bool
+rootKnowsWord ix (FileRoot root) word =
+  yesAsked ix (QWord (RootScope root) word)
+    || yesAsked ix (QWord StdlibScope word)
+
 -- The same index told which modules a file imports with `*` are files of the
 -- project (`True`) and which are not.  A module the states do not name answers
 -- `?`, which no recorded answer equals.
 export
 withLocalModStates : List (String, Bool) -> ProjectIndex -> ProjectIndex
-withLocalModStates states (ProjectIndex std proj _ log) =
-  ProjectIndex std proj states log
+withLocalModStates states (ProjectIndex std proj roots _ log) =
+  ProjectIndex std proj roots states log
 
 -- Whether `modId` is a file of the project, asked as one question so a
 -- recording index logs the answer, present or absent.
@@ -1052,6 +1298,6 @@ localModAsked ix modId = yesAsked ix (QLocalMod modId)
 -- The module a recorded question asks about, when it is a `QLocalMod`.
 export
 localModOfKey : String -> Option String
-localModOfKey key = match readQuery key
+localModOfKey key = match readQuery "" key
   Some (QLocalMod modId) => Some modId
   _ => None

@@ -224,8 +224,8 @@ The elements of a `JArray`, or `None` for any other value.
 ```medaka
 > map arrayLength (asArray (jArray [JInt 1, JInt 2]))
 Some 2
-> asArray (JInt 1) == None
-True
+> asArray (JInt 1)
+None
 ```
 
 ### `asObject`
@@ -240,8 +240,8 @@ other value.
 ```medaka
 > map arrayLength (asObject (jObject [("a", JInt 1)]))
 Some 1
-> asObject (JInt 1) == None
-True
+> asObject (JInt 1)
+None
 ```
 
 ## Paths and numbers

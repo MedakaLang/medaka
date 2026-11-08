@@ -581,10 +581,10 @@ parse s = parseTop (stringToChars s)
 -- Err "invalid \\u escape"
 -- > parse "1e+5"
 -- Ok 100000.0
--- > parse "6.022e+23" == Ok (JFloat 6.022e23)
--- True
--- > parse (stringify (JFloat 1000000000000.0)) == Ok (JFloat 1000000000000.0)
--- True
+-- > parse "6.022e+23"
+-- Ok 6.022e+23
+-- > parse (stringify (JFloat 1000000000000.0))
+-- Ok 1e+12
 -- > parse "1e+"
 -- Err "invalid number"
 -- > parse "1e"
@@ -690,8 +690,8 @@ asBool _ = None
 
    > map arrayLength (asArray (jArray [JInt 1, JInt 2]))
    Some 2
-   > asArray (JInt 1) == None
-   True -}
+   > asArray (JInt 1)
+   None -}
 export
 asArray : Json -> Option (Array Json)
 asArray (JArray a) = Some a
@@ -705,8 +705,8 @@ asArray _ = None
 
    > map arrayLength (asObject (jObject [("a", JInt 1)]))
    Some 1
-   > asObject (JInt 1) == None
-   True -}
+   > asObject (JInt 1)
+   None -}
 export
 asObject : Json -> Option (Array (String, Json))
 asObject (JObject pairs) = Some pairs

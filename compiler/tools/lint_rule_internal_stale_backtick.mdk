@@ -1,0 +1,285 @@
+-- lint rule rule-comment-stale-backtick: a backticked identifier in a comment names nothing the project or the stdlib declares (#4319).
+
+import frontend.ast.{Loc(..), Decl(..)}
+import driver.diagnostics.{Severity(..)}
+import frontend.lexer.{Comment, Token(..), commentLine, commentText, tokenize}
+import frontend.parser.{Positions(..)}
+import support.util.{anyList, filterList, splitNl, listLen, isEmptyL}
+import support.char.{isAlnum, isLower, isDigit}
+import string.{split, startsWith, contains, stripPrefix, trim}
+import hash_set.{HashSet, new, fromList, has, insertInPlace}
+import list.{mapWithIndex, drop, filterMap}
+import tools.lint_core.{
+  Category(..),
+  FileFacts,
+  Finding(..),
+  Fixability(..),
+  Need(..),
+  ProseComments(..),
+  Ratchet(..),
+  Rule,
+  RuleMeta(..),
+  Scope(..),
+  StdlibIndex,
+  factCodeLines,
+  factProseComments,
+  mkRule,
+  noFix,
+  projectIndexOf,
+  Memo,
+  memoNew,
+  memoGet,
+}
+import tools.lint_index.{
+  ProjectIndex,
+  FileRoot,
+  Ns(..),
+  fileRootOf,
+  rootRowsNamed,
+  rootKnowsWord,
+}
+import tools.lint_shared.{ruleNameCommentStaleBacktick}
+
+export
+rule : Rule
+rule =
+  mkRule
+    RuleMeta {
+      name = ruleNameCommentStaleBacktick,
+      summary =
+        "a backticked identifier in a comment names nothing the file's own project, its declared dependencies or the stdlib declares, and occurs in no code line or doctest of the file (#4319)",
+      doc =
+        "A comment that names a function or value in backticks goes stale when the name is renamed or deleted, and no other gate notices. The rule reads each backticked lowercase identifier in a prose comment and accepts it when it is a declaration of the file's own project (the nearest `medaka.toml` above it, or its own directory), of a project that manifest declares under `[dependencies]` (and theirs in turn), or of the stdlib, a record field or a module-name segment there, a Medaka keyword, or a whole word on some code line or doctest input of the same file. A name only an undeclared project declares is a finding, whatever else the run lints, so a file gets one verdict however it is invoked. A name spelled like no Medaka declaration is skipped: three characters or fewer, a mangled `__` name, a C-runtime, C-library or gate-name prefix, a hex hash, or a word of SQL, LLVM IR, WebAssembly, C or the shell. Anything else names a thing that is gone, or a local of another file: point the comment at the live top-level name, restate the constraint without it, or delete the comment.\n\nBefore:\n  -- see `oldHelper` for the cache key\nAfter:\n  -- see `cacheKey` for the cache key",
+      category = Style,
+      scope = Internal,
+      ratchet = Gated,
+      defaultSeverity = SevWarning,
+      fixability = NotFixable,
+      needs = [NeedsProjectIndex],
+    }
+    ruleStaleBacktick
+    None
+
+ruleStaleBacktick : StdlibIndex ->
+  String ->
+  FileFacts ->
+  Positions ->
+  List Decl ->
+  List Finding
+ruleStaleBacktick idx path facts _ _ =
+  let prose = factProseComments facts
+  let ix = projectIndexOf idx
+  let file = if facts.ffCanonPath == "" then path else facts.ffCanonPath
+  let root = memoNew (_ => fileRootOf ix file)
+  let code = memoNew (_ => codeWords (factCodeLines facts) prose)
+  flatMap
+    (commentFindings (isStale ix root code))
+    (prose.proseBlocks ++ prose.proseLines)
+
+-- Every whole word on the file's code lines and doctest inputs, built for the
+-- first name the index does not resolve.  The lines a block comment continues
+-- onto are skipped: `factCodeLines` keeps them whole, as if they were code.
+-- Only a word that could be asked about is kept: four characters or more,
+-- starting lowercase.
+codeWords : Array String -> ProseComments -> HashSet String
+codeWords lines prose = go 0
+  where
+    inBlock = fromList (flatMap continuationLines prose.proseBlocks)
+    words = new ()
+    go i
+      | i >= arrayLength lines =
+        wordsOfLines (doctestInputs prose) words
+        words
+      | has i inBlock = go (i + 1)
+      | otherwise =
+        lineWordsInto (arrayGetUnsafe i lines) words
+        go (i + 1)
+
+wordsOfLines : List String -> HashSet String -> Unit
+wordsOfLines [] _ = ()
+wordsOfLines (l :: rest) words =
+  lineWordsInto l words
+  wordsOfLines rest words
+
+-- The inputs of the file's doctests, `-- > e` or `> e` inside a block comment.
+-- `medaka test` runs them, so a name one binds or uses is as live as code.
+doctestInputs : ProseComments -> List String
+doctestInputs prose =
+  filterMap (c => stripPrefix "-- > " (commentText c)) prose.proseLines
+    ++ flatMap blockInputs prose.proseBlocks
+
+blockInputs : Comment -> List String
+blockInputs c =
+  filterMap (l => stripPrefix "> " (blockLine l)) (splitNl (commentText c))
+
+blockLine : String -> String
+blockLine l =
+  let t = trim l
+  trim (optionOr t (stripPrefix "{-" t))
+
+-- A word is a maximal run of identifier characters (`isAlnum` counts `_` and
+-- the apostrophe).
+lineWordsInto : String -> HashSet String -> Unit
+lineWordsInto line words = go 0
+  where
+    cs = stringToChars line
+    n = arrayLength cs
+    go i
+      | i >= n = ()
+      | isAlnum (arrayGetUnsafe i cs) = keep i (wordEnd (i + 1))
+      | otherwise = go (i + 1)
+    wordEnd j =
+      if j < n && isAlnum (arrayGetUnsafe j cs) then wordEnd (j + 1) else j
+    keep start end =
+      if end - start > 3 && isLower (arrayGetUnsafe start cs) then
+        insertInPlace (stringSlice start end line) words
+      go end
+
+continuationLines : Comment -> List Int
+continuationLines c =
+  let first = commentLine c
+  [first..first + listLen (splitNl (commentText c)) - 1]
+
+commentFindings : (String -> Bool) -> Comment -> List Finding
+commentFindings stale c =
+  if contains "`" (commentText c) then
+    flatMap
+      ((i, l) => lineFindings stale (commentLine c + i) l)
+      (mapWithIndex (i l => (i, l)) (splitNl (commentText c)))
+  else
+    []
+
+lineFindings : (String -> Bool) -> Int -> String -> List Finding
+lineFindings stale line text =
+  map (finding line) (filterList stale (candidates text))
+
+finding : Int -> String -> Finding
+finding line name = Finding {
+  rule = ruleNameCommentStaleBacktick,
+  message =
+    "`\{name}` in this comment names nothing declared in this file's project or the stdlib",
+  severity = SevWarning,
+  loc = Some (Loc "" line 1 line 1),
+  fix = noFix,
+}
+
+-- The backticked identifiers of one comment line.  A line with an odd number of
+-- backticks pairs them unreliably (a span wrapped from the line above), so it
+-- yields none.
+candidates : String -> List String
+candidates text = if contains "`" text then backticked (split "`" text) else []
+
+backticked : List String -> List String
+backticked parts =
+  if isEven (listLen parts) then
+    []
+  else
+    filterList isIdentifier (everyOther (drop 1 parts))
+
+everyOther : List a -> List a
+everyOther [] = []
+everyOther [x] = [x]
+everyOther (x :: _ :: rest) = x :: everyOther rest
+
+isIdentifier : String -> Bool
+isIdentifier s =
+  let cs = stringToChars s
+  arrayLength cs > 0 && isLower (arrayGetUnsafe 0 cs) && all isAlnum cs
+
+-- `root` is the file's own project root in the index (`fileRootOf`), whose
+-- scope holds its declared dependencies too: a name that only an undeclared
+-- project of the run declares is as stale here as one nobody declares.
+isStale : ProjectIndex ->
+  Memo FileRoot ->
+  Memo (HashSet String) ->
+  String ->
+  Bool
+isStale ix root code name =
+  not (foreignShape name)
+    && isEmptyL (rootRowsNamed ix (memoGet root) NsValue name)
+    && isEmptyL (rootRowsNamed ix (memoGet root) NsType name)
+    && not (rootKnowsWord ix (memoGet root) name)
+    && not (isKeyword name)
+    && not (has name (memoGet code))
+
+-- Names that are not Medaka declarations by their spelling: a placeholder of
+-- at most three characters (`x`, `acc`), a mangled name (`core__map`), a
+-- symbol of the C runtime or a C library (`mdk_alloc`), a gate name
+-- (`diff_compiler_fmt`), a hash in hex with a digit in it (`eb92cdff`), or a
+-- word of SQL, of the LLVM or WebAssembly text formats, of C or of the shell.
+foreignShape : String -> Bool
+foreignShape name =
+  stringLength name <= 3
+    || contains "__" name
+    || anyList (p => startsWith p name) foreignPrefixes
+    || isHexHash name
+    || has name foreignWords
+
+foreignPrefixes : List String
+foreignPrefixes = ["mdk_", "secp256k1_", "diff_compiler_"]
+
+isHexHash : String -> Bool
+isHexHash name =
+  let cs = stringToChars name
+  all (c => isDigit c || c >= 'a' && c <= 'f') cs && any isDigit cs
+
+foreignWords : HashSet String
+foreignWords = fromList [
+  "sqlite3",
+  "sqlite_master",
+  "rootpage",
+  "integrity_check",
+  "substr",
+  "ltrim",
+  "rtrim",
+  "null",
+  "true",
+  "false",
+  "case",
+  "enum",
+  "musttail",
+  "icmp",
+  "fcmp",
+  "fneg",
+  "frem",
+  "getelementptr",
+  "ptrtoint",
+  "noreturn",
+  "unreachable",
+  "declare",
+  "define",
+  "external",
+  "void",
+  "return_call",
+  "br_table",
+  "i31ref",
+  "divsd",
+  "fmod",
+  "getenv",
+  "exec",
+  "execvp",
+  "libsecp256k1",
+  "clang",
+  "python3",
+  "bash",
+  "make",
+  "mkdir",
+  "echo",
+  "grep",
+  "sed",
+  "awk",
+  "xargs",
+  "curl",
+  "valgrind",
+  "gunzip",
+  "timeout",
+  "perl",
+]
+
+-- Whether `name` lexes as a reserved word rather than an identifier.
+isKeyword : String -> Bool
+isKeyword name = not (anyList isIdentToken (tokenize name))
+
+isIdentToken : Token -> Bool
+isIdentToken (TIdent _) = True
+isIdentToken _ = False

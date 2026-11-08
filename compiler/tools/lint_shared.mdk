@@ -10,18 +10,19 @@ import frontend.ast.{
 import frontend.parser.{Positions(..), DeclPos, positionsDecls, declPosLine}
 import support.util.{
   contains, filterList, splitOnChar, joinWith, startsWith, listLen, anyList,
-  joinNl, dedupBy
+  joinNl, dedupBy, insertNames
 }
-import list.{sortBy, last, reverse, findMap}
+import list.{sortBy, last, reverse, findMap, partition}
 import array.{get as arrayGet}
 import string.{split, isUpper, words, unwords, trim, trimLeft}
 import support.path.{stripMdk}
 import regex.{Regex, mustCompile, find as reFind, escape, isMatch}
 import frontend.lexer.{Comment, commentLine, commentText, commentCol}
 import tools.lint_core.{
-  Applicability(..), Ctx(..), DirScope(..), Directive(..), FileFacts(..),
-  Finding(..), Fix(..), FixEdit(..), Memo, StdlibIndex, Visitor(..), factLines,
-  factScopes, fixLater, stdlibKnowsModule, stdlibSigIn
+  Applicability(..), CommentBlock(..), Ctx(..), DirScope(..), Directive(..),
+  FileFacts(..), ProseComments(..), Finding(..), Fix(..), FixEdit(..), Memo,
+  StdlibIndex, Visitor(..), factLines, factScopes, fixLater, stdlibKnowsModule,
+  stdlibSigIn
 }
 import tools.lint_fix.{Binding(..), parenIfNeeded}
 import tools.lint_scope.{
@@ -29,7 +30,7 @@ import tools.lint_scope.{
 }
 export import frontend.ast_walk.{childExprs, mapChildExprs, stmtExprs}
 import frontend.ast_walk.{DeclBody(..), declBodies}
-import hash_map.{HashMap, new, setInPlace}
+import hash_map.{HashMap, new}
 import tools.printer.{exprToString}
 import ir.sexp.{exprSexp}
 import frontend.exhaust.{Oracle, oGetCtorSiblings}
@@ -213,7 +214,7 @@ ruleNamePreludeShadow = "rule-prelude-shadow"
 -- `rule-stdlib-reimpl` does NOT use this: its exemption is per (path, name)
 -- OWNERSHIP, not per path — see `firstMatchingModule` below.  A blanket path skip
 -- would wrongly exempt a stdlib file that only CONSUMES a name it doesn't own
--- (`stdlib/toml.mdk` reimplementing `list.reverse` as `listReverse`) right
+-- (`stdlib/toml.mdk` reimplementing `list.reverse` as listReverse) right
 -- alongside the file that legitimately defines it.
 export
 isStdlibPath : String -> Bool
@@ -427,7 +428,7 @@ paramIndexGo p (pat :: rest) i
 -- one clause: replace the param at position k with the arm pattern, body = arm
 -- rhs.  Special case: a `PWild` arm whose body references the scrutinee `p` is
 -- rendered with `PVar p` instead of `_`, re-binding the scrutinee so the body's
--- reference stays valid (the bail in `matchParamFixVar` has already rejected any
+-- reference stays valid (the bail in the match-param fix has already rejected any
 -- UNSAFE — non-wildcard — mention).
 export
 armToClause : Bool -> String -> String -> List Pat -> Int -> Arm -> Decl
@@ -1023,11 +1024,7 @@ codePortions (l :: rest) (c :: cs) n
     stringSlice 0 (commentCol c) l :: codePortions rest cs (n + 1)
   | otherwise = l :: codePortions rest (c :: cs) (n + 1)
 
--- One claim candidate per comment BLOCK: consecutive full-line comments form a
--- block; a trailing comment (code before it on its line) is a block of its own.
--- Fields: first line, last line, trailing?, the joined comment text.
-public export data CommentBlock = CommentBlock Int Int Bool String
-
+-- The comments grouped into `CommentBlock`s against the code portion of each line.
 export
 commentBlocks : List Comment -> Array String -> List CommentBlock
 commentBlocks [] _ = []
@@ -1035,10 +1032,22 @@ commentBlocks (c :: rest) codeLines =
   let line = commentLine c
   let trailing = trimWs (codeLineAt codeLines line) /= ""
   if trailing then
-    CommentBlock line line True (commentText c) :: commentBlocks rest codeLines
+    let block = CommentBlock {
+      blockFirst = line,
+      blockLast = line,
+      blockTrailing = True,
+      blockText = commentText c,
+    }
+    block :: commentBlocks rest codeLines
   else match commentBlockExtend rest codeLines line (commentText c)
     (lastLine, text, rest2) =>
-      CommentBlock line lastLine False text :: commentBlocks rest2 codeLines
+      let block = CommentBlock {
+        blockFirst = line,
+        blockLast = lastLine,
+        blockTrailing = False,
+        blockText = text,
+      }
+      block :: commentBlocks rest2 codeLines
 
 commentBlockExtend : List Comment ->
   Array String ->
@@ -1052,6 +1061,29 @@ commentBlockExtend (c :: rest) codeLines last text
     commentBlockExtend rest codeLines (last + 1) "\{text}\n\{commentText c}"
   | otherwise = (last, text, c :: rest)
 
+-- The comments split into the block comments and the `--` comments with only
+-- blanks before them on their line, against `srcLines`, the source split on
+-- `\n`.  A comment in column 0 needs no look at its line.
+export
+proseComments : Array String -> List Comment -> ProseComments
+proseComments srcLines comments =
+  let (blocks, dashes) = partition isBlockComment comments
+  ProseComments {
+    proseBlocks = blocks,
+    proseLines = filterList (ownLine srcLines) dashes,
+  }
+
+isBlockComment : Comment -> Bool
+isBlockComment c = startsWith "{-" (commentText c)
+
+ownLine : Array String -> Comment -> Bool
+ownLine srcLines c =
+  let i = commentLine c - 1
+  commentCol c == 0
+    || i >= 0
+      && i < arrayLength srcLines
+      && trim (stringSlice 0 (commentCol c) (arrayGetUnsafe i srcLines)) == ""
+
 export
 codeLineAt : Array String -> Int -> String
 codeLineAt codeLines line
@@ -1064,14 +1096,8 @@ export
 nameSetOf : List String -> HashMap String Unit
 nameSetOf names =
   let s = new ()
-  nameSetInto names s
+  insertNames names s
   s
-
-nameSetInto : List String -> HashMap String Unit -> Unit
-nameSetInto [] _ = ()
-nameSetInto (n :: rest) s =
-  setInPlace n () s
-  nameSetInto rest s
 
 -- The span the fix replaces.  An unparenthesised `match` starts at its keyword,
 -- which its own `ELoc` gives, but that `ELoc` runs to the layout token after the
@@ -1110,6 +1136,50 @@ ruleNameThreadedInvariant = "rule-threaded-invariant"
 export
 ruleNamePassthroughArm : String
 ruleNamePassthroughArm = "rule-passthrough-arm"
+
+export
+ruleNameCommentStaleBacktick : String
+ruleNameCommentStaleBacktick = "rule-comment-stale-backtick"
+
+export
+ruleNameDoctestEqualsTrue : String
+ruleNameDoctestEqualsTrue = "rule-doctest-equals-true"
+
+export
+ruleNameCommentHistory : String
+ruleNameCommentHistory = "rule-comment-history"
+
+export
+ruleNameCommentRuling : String
+ruleNameCommentRuling = "rule-comment-ruling"
+
+export
+ruleNameCommentTombstone : String
+ruleNameCommentTombstone = "rule-comment-tombstone"
+
+export
+ruleNameCommentEmoji : String
+ruleNameCommentEmoji = "rule-comment-emoji"
+
+export
+ruleNameCommentDraft : String
+ruleNameCommentDraft = "rule-comment-draft"
+
+export
+ruleNameCommentDeictic : String
+ruleNameCommentDeictic = "rule-comment-deictic"
+
+export
+ruleNameCommentDeadPath : String
+ruleNameCommentDeadPath = "rule-comment-dead-path"
+
+export
+ruleNameCommentProvenanceId : String
+ruleNameCommentProvenanceId = "rule-comment-provenance-id"
+
+export
+ruleNameCommentShout : String
+ruleNameCommentShout = "rule-comment-shout"
 
 -- Columns of leading whitespace on a source line.
 export

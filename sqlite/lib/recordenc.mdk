@@ -17,7 +17,7 @@
 --
 -- ## Doctest note
 -- `Cell` and `Array Int` have no `Debug` instance; doctest expressions
--- returning them cause `ppValue` to dispatch to `Debug Int` and panic in
+-- returning them dispatch to `Debug Int` and panic in
 -- the native driver.  All round-trip doctests use `roundTripShow` (returns
 -- `String`) and the byte-level test uses `encodeToList` (returns
 -- `Result String (List Int)`, where `List Int` has `Debug`).  This mirrors
@@ -168,7 +168,7 @@ collectSerials (c :: rest) acc = do
 -- ---------------------------------------------------------------------------
 --
 -- `Cell` and `Array Int` have no `Debug` instance; doctest expressions that
--- return them directly cause `ppValue` to panic in the native `medaka test`
+-- return them directly panic in the native `medaka test`
 -- driver.  All doctests use helpers that return `String` (via `showCells`)
 -- or `List Int` (via `encodeToList`), both of which have `Debug` instances.
 
@@ -189,7 +189,7 @@ roundTripShow cells = match encodeRecord cells
 --
 -- All expressions return `String` or `Result String (List Int)` — both
 -- have `Debug` instances.  (Returning `Cell`, `List Cell`, or `Array Int`
--- bare would cause `ppValue` to panic in the native driver.)
+-- bare would panic in the native driver.)
 
 -- All-NULL record round-trips.
 -- > roundTripShow [CNull, CNull, CNull]

@@ -66,7 +66,7 @@ varyHeader = constantHeader "vary" "Access-Control-Request-Headers"
 
 {- | True iff every byte of `value` from `i` on is printable ASCII, `32..126`
    — the range `stdlib/http`'s `makeHeader` accepts in an outbound response
-   field value, and a narrower one than the inbound parser's `validFieldValue`
+   field value, and a narrower one than the inbound `http.validFieldValue`
    accepts, which also admits TAB and every byte above 127.
 
    Exported because the relay path grades borrowed request values against the

@@ -1,5 +1,5 @@
 # META
-source_lines=2462
+source_lines=2459
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_occurrence: method and literal occurrence inference, operator dispatch-site recording
@@ -257,11 +257,10 @@ pushRecDictAppGoal gctx (r@(RecDictApp routesRef _ encl _ scope ev)) = pushGoal
     oInner = Ref innerNone,
   }
 
--- The one and only way to add an obligation.  #991: this channel now stores the SAME
+-- The one and only way to add an obligation.  This channel stores the SAME
 -- `UObligation` record the call channel does, with a real `Provenance` and an
 -- `OpMethodOcc` projection carrying the (typarams, declared method type, occurrence
--- mono) triple the check-time `dispatchMonosOf` needs (see `OblProjection`).  The
--- pre-#838 5-tuple, and the `implOblToU` bridge that converted it, are gone.
+-- mono) triple the check-time `dispatchMonosOf` needs (see `OblProjection`).
 pushPendingObl : ModuleCtx ->
   IfaceRef ->
   List String ->
@@ -399,7 +398,7 @@ argDispatchOfMethod typarams (IfaceMethod mname mty _ _) =
     Some i => [(mname, i)]
     None => []
 
--- #1351 L1 (EXPAND): the IDENTITY-CARRYING sibling of `argDispatchIndices` above.  Same
+-- The IDENTITY-CARRYING sibling of `argDispatchIndices` above.  Same
 -- walk, same arms, same `firstDispatchIdx` classification — the ONLY difference is the
 -- key: `(IfaceRef, method name)` instead of the bare method name.  `IfaceRef` is this
 -- file's existing module-qualified interface identity (`irName` spelling + `irOrigin` I4
@@ -601,7 +600,7 @@ notAnOpSite ev =
   panic
     "site cell \{evIdModule ev}#\{intToString (evOrdinal ev)} is not an operator site"
 
--- #2549 M2: the next evidence id for the module currently being inferred.  The
+-- The next evidence id for the module currently being inferred.  The
 -- module component comes from the module's record, which `checkBodyImpl` mints once per
 -- module before any body of it is inferred; the ordinal is this run's counter.
 -- `evCounter` is graph-global, and `graphLineageRun` carries it across every new
@@ -1215,7 +1214,7 @@ qualConstraintFor mctx name =
 -- the callee's registered dict-slot ids, unpaired and untruncated.
 --
 -- Why this exists, and why it is not the parallel-list hazard `CSlot` removed.
--- `pairSlots` truncates to the SHORTER of (ids, ifaces), which is correct everywhere the
+-- Pairing ids with ifaces truncates to the SHORTER of (ids, ifaces), which is correct everywhere the
 -- result decides dict SLOTS — that is exactly what the zips it replaced did.  But two
 -- guards in `inferDictAtFound` and one in `shadowStandaloneDictSlotsAt` do not ask about
 -- slots; they ask *"is this callee registered as constrained at all"* and *"did the
@@ -1439,9 +1438,9 @@ recordCallObligations mctx (s :: ss) (mono :: ms) (args :: rest)
     -- records the predicate.  This site is still 1-ary and still deliberately so —
     -- the fix landed upstream precisely so that emitted dict arity did not move.
     -- Regression: test/dict_fixtures/s3-sig-constraint-unsatisfiable-rejects.mdk.
-    -- P1 (#1446) / U1b (#1482): `funConstraintIfacesRef`'s payload is `List IfaceRef`,
+    -- The constraint-interfaces table's payload is `List IfaceRef`,
     -- so this site records the interface OCCURRENCE's identity instead of
-    -- `OriginUnresolved`.  It was one of the two `ifaceRefBare` producers.
+    -- `OriginUnresolved`.
     let goalArgs = if isEmptyL args then [mono] else args
     recordObl
       mctx
@@ -1642,9 +1641,7 @@ recordNegatedLitRange mctx t x0 = go x0
 -- duplicate) a user's class would be the thing that TRIGGERS the operator's obligation.
 -- That is the capture I7 qualification 4 forbids, reached through the gate rather than
 -- through the payload, and it is the same reason the payload half already refuses to
--- read that table (see the `§8 I7` section below, and `ModuleCtx.registeredIfacesRef`'s
--- retirement note — #1569 removed the table itself once `ifaceRegistered` had no
--- callers left).
+-- read that table (see the `§8 I7` section below).
 export
 recordIfaceObligation : ModuleCtx -> BuiltinClass -> Mono -> Unit
 recordIfaceObligation mctx c lt
@@ -1733,7 +1730,7 @@ inferNumLitVar env n fref dref
 --   • `recordRLocalSite` — gated on `standaloneValuesRef` membership / `standaloneValuePinned`,
 --     both empty for an unshadowed `fromInt`.  Under a shadow it stamped the literal's route
 --     RLocal at the user's binding.
---   • `maybeStandaloneValueMono` / `maybeStandaloneValueMonoEmit` — the value-position pins,
+--   • `maybeStandaloneValueMono` and its emit-path twin — the value-position pins,
 --     keyed on `definerShadowNamesRef` / the route sym; both `None` unshadowed.  These are
 --     what re-typed the literal to the user binding's own scheme on the emit path.
 --   • `argDispatchOf` — `fromInt` is return-position (no dispatch argument), so this answered
@@ -1776,7 +1773,7 @@ inferNumLitMethod mctx anchor tagRef =
 -- PLAN.md #11 (locked §0.2): a numeric literal is ALWAYS a `fromInt n` occurrence,
 -- so it carries a `Num` obligation on its var unconditionally — exactly the OCaml
 -- oracle, whose ENumLit infer arm `infer env (EVar "fromInt")` records the Num
--- usage even no-prelude (`initial_env` seeds `fromInt`/`Num`).  Recording it here
+-- usage even no-prelude (the initial env seeds `fromInt`/`Num`).  Recording it here
 -- (vs. the prelude-gated `recordIfaceObligation`) lets value-level defaulting ground
 -- an AMBIGUOUS literal var to Int (`nums = [1,2,3] : List Int`) so the no-prelude
 -- `typecheck_main` matches the prelude-aware oracle golden.  The matching reject is
@@ -1985,7 +1982,7 @@ recordImplObligation mctx x mono omitted
       -- `test/dict_fixtures/i4-xmod-method-occurrence-{foreign-iface-rejected,
       -- own-iface-control}`.
       pushPendingObl mctx iface typarams mty mono omitted PMethodOcc mctx.mcLoc
-      -- #818 (#838 I3): also record each method-level `=>` constraint slot (e.g.
+      -- Also record each method-level `=>` constraint slot (e.g.
       -- `Ord b` on `peer : Ord b => a -> b -> b -> Bool`) as its OWN obligation, so an
       -- unsatisfiable slot (`Ord NoOrd`) is rejected by the unified checker at check
       -- time instead of silently becoming an RNone route (a wrong answer / segfault
@@ -2161,7 +2158,7 @@ recordNumLitImplObligation mctx anchor predicate occurrence origin scope =
   recordMethodLevelObls mctx anchor.msrTyparams anchor.msrType occurrence
   occurrence
 
--- #818 (#838 I3): record one PMethodLevel obligation per method-level `=>` constraint
+-- Record one PMethodLevel obligation per method-level `=>` constraint
 -- slot of a method occurrence.  [mty] is the method's DECLARED type (with its `=>`);
 -- [occMono] is THIS occurrence's instantiated (constraint-free) type.  Align the
 -- declared function spine (constraints/effects stripped) against [occMono] with
@@ -2389,10 +2386,10 @@ methodOmittedVars mctx name = match (
   (Some _, Some (_, typarams, mty, _)) => omittedParamVars mctx typarams mty
   _ => []
 
--- #818 (#838 I3): the method-level `=>` constraints, one per slot, in the declaration
+-- The method-level `=>` constraints, one per slot, in the declaration
 -- order methodLevelConstraintVarNames enumerates.  recordMethodLevelObls poses each as
 -- its own obligation; the slot's interface identity is the `Constraint` occurrence's
--- resolve stamp (`constraintOrigin`, #1110, P1 #1446).
+-- resolve stamp (`constraintOrigin`, #1110).
 methodLevelConstraintSlots : List String -> Ty -> List Constraint
 methodLevelConstraintSlots typarams (TyConstrained cs t) =
   filterList (constraintIsMethodLevel typarams) cs
@@ -2401,7 +2398,7 @@ methodLevelConstraintSlots typarams (TyEffect _ _ t) =
   methodLevelConstraintSlots typarams t
 methodLevelConstraintSlots _ _ = []
 
--- #818 (#838 I3): strip the leading `=>`/effect wrappers off a method's declared type,
+-- Strip the leading `=>`/effect wrappers off a method's declared type,
 -- leaving the bare function spine so matchTyMono can align it against a constraint-free
 -- occurrence mono (mirrors the TyConstrained/TyEffect peel in methodLevelConstraintVarNames).
 stripLeadingMethodConstraints : Ty -> Ty

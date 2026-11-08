@@ -1,0 +1,82 @@
+-- Fixture for rule-doctest-equals-true: hits are doctest examples `medaka test` runs whose expected output is True and whose right side is a showable value (a literal, a constructor application, a list, array, tuple or record of them), in `--` form, as a trailing comment, and as a `> e` line of a block comment, its opener line included.
+-- expect-at-line 12 rule-doctest-equals-true
+-- expect-at-line 14 rule-doctest-equals-true
+-- expect-at-line 16 rule-doctest-equals-true
+-- expect-at-line 18 rule-doctest-equals-true
+-- expect-at-line 25 rule-doctest-equals-true
+-- expect-at-line 27 rule-doctest-equals-true
+-- expect-at-line 33 rule-doctest-equals-true
+-- expect-at-line 38 rule-doctest-equals-true
+-- expect-at-line 44 rule-doctest-equals-true
+
+-- > a == 1
+-- True
+-- > f 1 == Some (Pair "x" [1, -2] [|3|])
+-- True
+-- > p == (1, 'c', -3.5)
+-- True
+-- > r == R { x = 1, y = None }
+-- True
+a : Int
+a = 1
+
+{- A block doctest.
+
+   > b + 0 == 2
+   True
+   > b == 2
+   True -}
+b : Int
+b = 2
+
+{- | A doc block.
+   > b == 2
+   True -}
+e : Int
+e = 2
+
+{- > a == 1
+   True -}
+g : Int
+g = 1
+
+h : Int
+h = 1 -- > a == 1
+-- True
+
+-- Non-hits follow: right sides that are a call, a name, a constructor applied to a call, arithmetic and a qualified call; `==` inside a string; a non-True expected line; a multi-line example whose True belongs to another example; an operator-free example; a True followed by more expected output; a string; and the `-- | > e` and `{- | > e` opener forms, which `medaka test` does not run.
+-- > a == length [1]
+-- True
+-- > a == b
+-- True
+-- > Some a == Some (id 1)
+-- True
+-- > Some 1 == Some (0 - 1)
+-- True
+-- > a == M.f 1
+-- True
+-- > f "a == 1"
+-- True
+-- > a == 1
+-- False
+-- > a == 1
+-- > b
+-- True
+-- > a
+-- True
+-- > a == 1
+-- True
+-- and more
+c : String
+c = "-- > a == 1\n-- True"
+
+-- | A doc comment.
+-- | > a == 1
+-- | True
+d : Int
+d = 1
+
+{- | > a == 1
+   True -}
+k : Int
+k = 1

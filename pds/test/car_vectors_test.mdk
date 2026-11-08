@@ -4,7 +4,7 @@
 
    The value row grades the one ledgered official-atproto CAR corpus on all
    three engines and requires their stdout to be byte-identical. A host
-   without the Wasm emitter, `node` or `wasm-tools` fails the row rather
+   without the Wasm emitter, Node.js or `wasm-tools` fails the row rather
    than skipping the Wasm arm.
 
    The resource test builds `performance_resource_main.mdk` once, checks

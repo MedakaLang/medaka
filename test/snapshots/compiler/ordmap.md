@@ -1,5 +1,5 @@
 # META
-source_lines=84
+source_lines=83
 stages=DESUGAR,MARK
 # SOURCE
 -- `OrdMap a` is a transparent alias for `Map String a` (stdlib/map.mdk).
@@ -65,10 +65,9 @@ export
 omMapValues : (a -> b) -> OrdMap a -> OrdMap b
 omMapValues f m = mapWithKey (_ v => f v) m
 
--- Generic key-value index.  NOTE: when used to memoise an assoc list whose
+-- Generic key-value index.  NOTE: to memoise an assoc list whose
 -- first-match semantics matter, insert the list REVERSED so the first list
--- entry wins on a duplicate key (the caller does the reverse, matching the old
--- `emFromPairs (reverseL t)` convention).
+-- entry wins on a duplicate key (the caller does the reverse).
 export
 omFromPairs : List (String, a) -> OrdMap a -> OrdMap a
 omFromPairs [] m = m

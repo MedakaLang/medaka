@@ -99,7 +99,7 @@ clientReadChunkBytes = 4096
    poll tick and not a failure.
 
    It is discriminated by this exact string because that is what
-   `stdlib/net_async.mdk` produces (`recvUntilStep`), and a genuine socket
+   `stdlib/net_async.mdk` produces (`net_async.recvUntilStep`), and a genuine socket
    error arrives as an `Err` too. A loop treating every `Err` as "carry on"
    would never notice a peer that died, and would hold a subscription slot
    against a socket nothing is reading. -}

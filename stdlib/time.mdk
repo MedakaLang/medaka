@@ -302,8 +302,8 @@ parseIso s = do
         if formatIso dt == s then Some dt else None
     _ => None
 
--- > parseIso "2024-03-05T07:08:09Z" == Some (DateTime { year = 2024, month = 3, day = 5, hour = 7, minute = 8, second = 9 })
--- True
+-- > parseIso "2024-03-05T07:08:09Z"
+-- Some (DateTime { year = 2024, month = 3, day = 5, hour = 7, minute = 8, second = 9 })
 -- > parseIso "2024-03-05 07:08:09Z"
 -- None
 -- > parseIso "not a date"

@@ -441,7 +441,7 @@ lintCacheCtx True False =
 -- `medaka check --json` emits (via `cjAllToJson`) — one schema for both
 -- surfaces (#249).  Each `Finding` becomes a `Diag` via `findingToDiag`
 -- (inside `lintFileDiagTripleParsed`), which stamps the lint RULE NAME into
--- the diagnostic's `code` field.  Cross-file rules DO participate (#2701
+-- the diagnostic's "code" field.  Cross-file rules DO participate (#2701
 -- leg 3): the per-file pass already parses every target
 -- (`lintFileDiagTripleParsed`), and `--json` summarizes those parses and
 -- evaluates the project rules over them (the human-text path reaches the tier
@@ -1010,7 +1010,7 @@ lintOneFileRender multiFile disableNames onlyNames denyNames baseCtx target src 
   let filtered =
     applyFindingFilters disableNames onlyNames denyNames allFindings
   let findings = applyBaselineFindings baseCtx target filtered
-  -- `srcLinesArr` whole-file-splits `src` — deferred until there is at
+  -- `srcLinesArr` scans the whole of `src` — deferred until there is at
   -- least one finding to render, since a clean file (the common case
   -- across a large corpus) never needs it.
   let output = match findings

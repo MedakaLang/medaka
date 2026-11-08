@@ -43,6 +43,7 @@ import driver.loader.{
   fileOfModuleId,
   findProjectRootOrSelf,
   moduleIdOfPath,
+  readDeps,
 }
 import support.cli_targets.{collectMdkFiles}
 import tools.lint_cache.{ruleSetStamp}
@@ -81,6 +82,7 @@ import support.util.{
   dedup,
 }
 import hash_map.{HashMap, new, get, setInPlace, has}
+import hash_set as HS
 import list.{take, drop, indexed, nub}
 import string.{indexOf, lines, split as splitString}
 import array.{fromList}
@@ -124,6 +126,7 @@ import tools.lint_core.{
   memoMap,
   memoNew,
   mkStdlibIndex,
+  mkStdlibIndexDeps,
   projectIndexOf,
   stdlibIndexFingerprint,
   stdlibLocalModAsked,
@@ -146,8 +149,11 @@ import tools.lint_scope.{
   wildImports,
 }
 import tools.lint_shared.{
+  codePortions,
   collectDirectives,
+  commentBlocks,
   declLocList,
+  proseComments,
   sortUniqS,
   zipDeclPos,
 }
@@ -161,9 +167,19 @@ export
 mkFileFacts : String -> List Decl -> Positions -> FileFacts
 mkFileFacts src prog pos =
   let declLocs = memoNew (_ => declLocList pos prog)
+  let comments = memoNew (_ => collectComments src)
+  let srcLineList = memoNew (_ => splitNl src)
+  let srcLines = memoMap fromList srcLineList
+  let codeLines = memoNew (_ =>
+    fromList (codePortions (memoGet srcLineList) (memoGet comments) 1))
   FileFacts {
     ffSrc = src,
-    ffComments = memoNew (_ => collectComments src),
+    ffComments = comments,
+    ffCodeLines = codeLines,
+    ffCommentBlocks =
+      memoNew (_ => commentBlocks (memoGet comments) (memoGet codeLines)),
+    ffProseComments =
+      memoNew (_ => proseComments (memoGet srcLines) (memoGet comments)),
     ffOracle = memoNew (_ => buildOracle prog),
     ffDeclLocs = declLocs,
     ffDupClauses = memoNew (_ => flatMap dupClauseOfDecl (memoGet declLocs)),
@@ -759,7 +775,7 @@ indexForRostersIn sdir shardDir roster projects root keepAll only disable paths 
     buildProjectIndexResultRootsIn sdir shardDir (if root == "" then
       projectRootsOf paths
     else
-      [root])
+      [canonicalizePath root])
   else if anyActive needsStdlibIndex roster only2 disable2
     || anyProjectActive needsStdlibIndex projects only2 disable2
     || (anyActive needsWildIndex roster only2 disable2
@@ -862,25 +878,49 @@ buildProjectIndexResultIn : String ->
   String ->
   <IO> Result StdlibIndexError StdlibIndex
 buildProjectIndexResultIn sdir shardDir root =
-  buildProjectIndexResultRootsIn sdir shardDir [root]
+  buildProjectIndexResultRootsIn sdir shardDir [canonicalizePath root]
 
--- The stdlib's rows plus the rows of every `.mdk` file under each of `roots`,
--- module ids relative to the root the file was found under.
+-- The stdlib's rows plus the rows of every `.mdk` file under each of `roots`
+-- (canonical paths), module ids relative to the root the file was found under,
+-- and the rows of the projects each root depends on (`dependencyClosure`),
+-- whether or not the run lints them.
 export
 buildProjectIndexResultRootsIn : String ->
   String ->
   List String ->
   <IO> Result StdlibIndexError StdlibIndex
 buildProjectIndexResultRootsIn sdir shardDir roots =
-  let (pdigests, prows) = projectRowsOfRoots roots
+  let deps = map (r => (r, dependencyClosure r)) roots
+  let depRoots =
+    filterList
+      (d => not (contains d roots))
+      (nub (flatMap (rd => map snd (snd rd)) deps))
+  let perRoot = map projectRowsOf roots
+  let perDep = map projectRowsOf depRoots
   map
     ((sdigests, srows) =>
-      mkStdlibIndex
-        (combineDigests sdigests)
-        (combineDigests pdigests)
-        srows
-        prows)
+      mkStdlibIndexDeps (combineDigests sdigests) srows perRoot perDep deps)
     (stdlibRowsResult sdir shardDir)
+
+-- The projects `root`'s manifest declares under `[dependencies]`, and those
+-- theirs declare, as the loader reaches them: each as (the name it is declared
+-- under, its canonical root), in breadth-first order, `root` and a project
+-- already reached skipped.
+dependencyClosure : String -> <IO> List (String, String)
+dependencyClosure root = go (declaredDeps root)
+  where
+    seen = HS.fromList [root]
+    go [] = []
+    go ((name, dep) :: rest) =
+      if HS.has dep seen then
+        go rest
+      else
+        HS.insertInPlace dep seen
+        (name, dep) :: go (rest ++ declaredDeps dep)
+
+declaredDeps : String -> <IO> List (String, String)
+declaredDeps root =
+  map ((name, path) => (name, canonicalizePath path)) (readDeps root)
 
 -- The shard stamp: the build fingerprint, or the binary's own hash for a
 -- binary that carries none (a shipped or `medaka build` binary).  Empty when
@@ -920,19 +960,17 @@ stdlibRowsGo dir stamp sdir xs0 = go xs0
         Ok (digest, rows) =>
           map ((ds, rs) => (digest :: ds, rows ++ rs)) (go rest)
 
--- A project file that does not parse has no rows: the lint pass over that file
--- reports the parse error, and the index abstains on what it cannot read.
-projectRowsOfRoots : List String -> <IO> (List String, List IndexRow)
-projectRowsOfRoots roots =
-  let perRoot = map projectRowsOf roots
-  (flatMap fst perRoot, flatMap snd perRoot)
-
-projectRowsOf : String -> <IO> (List String, List IndexRow)
+-- One root, its files' row digests and their rows.  The root is a canonical
+-- path (`projectRootsOf` canonicalizes the linted paths), which is what a
+-- rule's file is matched against.  A project file that does not parse has no
+-- rows: the lint pass over that file reports the parse error, and the index
+-- abstains on what it cannot read.
+projectRowsOf : String -> <IO> (String, List String, List IndexRow)
 projectRowsOf root =
   let stamp = indexStamp ()
   let dir = if stamp == "" then "" else projectShardDir root
   let files = map (projectFileRows dir stamp root) (collectMdkFiles root)
-  (map fst files, flatMap snd files)
+  (root, map fst files, flatMap snd files)
 
 projectFileRows : String ->
   String ->
@@ -1389,11 +1427,11 @@ spliceLines : List String -> Int -> Int -> String -> List String
 spliceLines lines s e txt = take (s - 1) lines ++ splitNl txt ++ drop e lines
 
 -- ── CLI-flag-style finding filters ────────────────────────────────────────────
--- `--disable`/`--only`/`--deny` (and the `medaka_lint` MCP tool's `disable`/
+-- `--disable`/`--only`/`--deny` (and the medaka_lint MCP tool's `disable`/
 -- `only`/`deny` args) all filter a `List Finding` by rule name, entirely in
 -- terms of `Finding.rule` — no `Rule`-record field access, so these are safe
 -- to run from any caller.  Shared by `medaka_cli.mdk` (the `medaka lint` CLI,
--- both human and `--json` modes) and `mcp.mdk` (`medaka_lint`) so the two
+-- both human and `--json` modes) and `mcp.mdk` (medaka_lint) so the two
 -- surfaces can never apply the flags differently.
 
 -- Parse --prefix=v1,v2,... from argv; returns [] if not present.
@@ -1407,7 +1445,7 @@ parseLintFlagList prefix (x :: rest)
 
 -- Split a comma-separated string.  Uses literal ',' to avoid Char-param issues.
 -- Exported so a caller with an already-split comma-separated value in hand
--- (rather than a raw `--flag=v1,v2` argv token) — e.g. the `medaka_lint` MCP
+-- (rather than a raw `--flag=v1,v2` argv token) — e.g. the medaka_lint MCP
 -- tool's `deny`/`only`/`disable` args — can reuse the exact same splitter
 -- `parseLintFlagList` uses, instead of re-deriving comma-splitting.  NOTE:
 -- `splitLintNames ""` returns `[""]`, not `[]` — callers with an optional,
@@ -1496,10 +1534,10 @@ findingToDiag f =
 -- and return `(path, src, List Diag, Positions, List Decl)` — the per-file
 -- triple `driver.diagnostics.cjAllToJson` expects, PLUS the parse the
 -- project-rule tier (`runProjectRules`) summarizes.
--- Shared by `medaka lint --json` (medaka_cli.mdk) and the `medaka_lint` MCP
+-- Shared by `medaka lint --json` (medaka_cli.mdk) and the medaka_lint MCP
 -- tool (mcp.mdk) so both surfaces serialize through the SAME envelope
 -- `check --json` uses, with the lint rule name landing in each diagnostic's
--- `code` (via `findingToDiag`).  Uses `readFileSafe` (the same ""-on-read-error
+-- "code" (via `findingToDiag`).  Uses `readFileSafe` (the same ""-on-read-error
 -- helper `checkJsonFile` uses), so an unreadable path parses as empty source
 -- and yields `(path, "", [], <positions of "">, [])` — total, no crash, and
 -- consistent with `check --json`'s own file-variant behaviour on a missing
@@ -1508,7 +1546,7 @@ findingToDiag f =
 -- not the enclosing decl's.
 -- `idx` is the stdlib reference index.  It is a PARAMETER rather than something
 -- this function builds, because both callers (`medaka lint --json`'s
--- `runLintJsonCmd` and `mcp.mdk`'s `medaka_lint`) sequence this over a LIST of
+-- `runLintJsonCmd` and `mcp.mdk`'s medaka_lint) sequence this over a LIST of
 -- paths — building the index here would re-parse the whole stdlib once per
 -- target file instead of once per process.
 export
@@ -1762,7 +1800,7 @@ summariesOfRule name ((path, ss) :: rest) =
     ++ summariesOfRule name rest
 
 -- Fold project-rule findings into the per-file `(path, src, List Diag)` triples
--- the JSON envelope (`cjAllToJson`) and the `medaka_lint` MCP tool both
+-- the JSON envelope (`cjAllToJson`) and the medaka_lint MCP tool both
 -- serialize.  Each `Finding` already carries ITS OWN occurrence's file in
 -- `loc` (`emitDupGroup` emits one finding per occurrence), so a finding is
 -- appended to the triple whose path matches that file — never aggregated

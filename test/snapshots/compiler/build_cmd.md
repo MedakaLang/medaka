@@ -174,7 +174,7 @@ askedEnvelope None _ = None
 -- The plain-CLI rendering of a report: byte-for-byte what `medaka build`
 -- printed when these three facts were string-concatenated onto the status
 -- line.  Deliberately NOT `ppDiagCliLines`: that renders an unlocated Diag as
--- "warning: <unknown location>: …" (#2400 F3), and a build note has never had
+-- "warning: <unknown location>: …", and a build note has never had
 -- — nor wanted — a location to point at.
 export
 ppBuildReport : BuildReport -> String
@@ -797,7 +797,7 @@ scratchCandidatesFrom tmpdir scratch =
 -- outside the target's own tree.  It carries the target project's own
 -- `[dependencies]`, because dependency names are resolved from the ENTRY's
 -- manifest, never from the module search roots (`loader.mdk`'s `readDeps` ->
--- `resolveModulePath`): a scratch manifest with no `[dependencies]` makes every
+-- path resolution): a scratch manifest with no `[dependencies]` makes every
 -- cross-project import of the target unresolvable in the probe, however many
 -- roots the emitter is handed.
 --
@@ -1449,7 +1449,7 @@ runBuildNativeRootsGo paths tmpDir options frontGate =
   let stdlibDir = joinPath root "stdlib"
   -- P0-13: entrySearchRoots gives BOTH the entry's own dir (resolves a bare
   -- sibling import next to the entry, e.g. `src/main.mdk` importing
-  -- `src/helper.mdk`'s `helper`) and the project root found by walking up from
+  -- `src/helper.mdk`'s helper module) and the project root found by walking up from
   -- there (resolves a dotted cross-package import rooted at the project dir) —
   -- see the loader.mdk doc comment. A single `findProjectRoot` root here would
   -- swallow the sibling-import case whenever a `medaka.toml` sits above the
@@ -2064,7 +2064,7 @@ stampDate _ = match runCommand "date" ["-u", "+%Y-%m-%d"]
   Ok (0, out, _) => trimAscii out
   _ => ""
 
--- ---- the automatic C-runtime object cache (#133, epic #2036 G1) ------------
+-- ---- the automatic C-runtime object cache ------------------------------
 -- MEASURED attribution of hello-world's ~1.5 s `medaka build` (this tree, this
 -- box; the `[perf]` sub-rows below report it live):
 --   typecheck            0.16 s
@@ -2418,9 +2418,9 @@ clangLinkTimed job libFlags provObj perfOn tLink0 =
       -- inline-vs-prebuilt binaries are proven byte-identical by
       -- test/diff_compiler_rt_obj.sh.
       --
-      -- SINCE #133/G1 this is no longer the only way to get the prebuilt object:
-      -- an explicit MEDAKA_RT_OBJ still WINS outright (so every existing CI caller
-      -- keeps its exact behavior), but when it is unset we now consult the
+      -- This is not the only way to get the prebuilt object:
+      -- an explicit MEDAKA_RT_OBJ WINS outright (so every CI caller
+      -- keeps its exact behavior), but when it is unset we consult the
       -- automatic, self-managed, fingerprint-keyed object cache above — which is
       -- what makes the ~0.76 s saving the DEFAULT for ordinary users instead of a
       -- CI-only trick.  `cachedRtObj` fails open to "" (⇒ rtC, the inline compile).

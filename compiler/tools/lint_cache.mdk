@@ -85,8 +85,9 @@ import support.sexp_value.{
 -- ── the cached unit ──────────────────────────────────────────────────────────
 
 -- Everything a run needs about ONE file, whether freshly linted or loaded from a
--- shard.  `dirty = True` means it was computed this run and its shard needs
--- (re)writing; a cache hit is clean and writes nothing.
+-- shard.  `dirty = True` means its shard needs (re)writing: it was computed this
+-- run, or it is a hit re-keyed to this run's index (`decodeEntry`).  A hit
+-- through the key is clean and writes nothing.
 --
 -- Findings are held in two groups, each finding with the rank of the rule that
 -- made it (`lint_walk.ranked`).  `freeFindings` come from rules that read no
@@ -150,7 +151,7 @@ contentHashOf src = hashStringHex src
 -- the key covers the rule set's identity as well as the file's content.  We hash
 -- the running binary.  Rejected alternatives, all silent-green (#395):
 --   * `medaka --version` — a release string; does not move when a rule changes.
---   * a hand-bumped `lintRulesVersion` — rots the first time someone forgets.
+--   * a hand-bumped rules version — rots the first time someone forgets.
 --   * a hash of `allRules` names/severities — catches added/removed rules and
 --     MISSES logic changes, i.e. exactly the dangerous half.
 -- Hashing the binary is also strictly more conservative than a
@@ -273,7 +274,10 @@ encScope (DScopeLine l) = "l \{intToString l}"
 -- shard can only ever answer for the exact file+content it was written from; the
 -- stamp against the running binary.  `indexKey` is the fingerprint of the index
 -- this run holds and `answersHold` re-asks a shard's recorded questions of it:
--- a shard that agrees on everything else but on neither is `ShardStale`.
+-- a shard that agrees on everything else but on neither is `ShardStale`.  A hit
+-- through the answers is re-keyed to `indexKey` and marked dirty, so its shard
+-- is rewritten and the next run over the same index takes the key alone: the
+-- answers held against this index, so they hold against any index with its key.
 export
 decodeEntry : String ->
   String ->
@@ -317,8 +321,10 @@ decodeEntry stamp indexKey answersHold path hash text =
         directives = dirs,
         dirty = False,
       }
-      if key == indexKey || answersHold answers then
+      if key == indexKey then
         ShardHit entry
+      else if answersHold answers then
+        ShardHit ({ entry | indexKey = indexKey, dirty = True })
       else
         staleShard indexKey entry
 

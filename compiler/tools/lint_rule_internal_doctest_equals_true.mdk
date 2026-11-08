@@ -1,0 +1,182 @@
+-- lint rule rule-doctest-equals-true: a doctest example `> e == x` whose expected output is `True` and whose `x` is a value the doctest can show. Write `> e` with `x` as the expected output.
+
+import frontend.ast.{Loc(..)}
+import driver.diagnostics.{Severity(..)}
+import frontend.lexer.{commentText}
+import frontend.lex_scan.{scanRaw}
+import frontend.lex_token.{RawTok(..), Token(..)}
+import string.{contains, trim}
+import support.util.{anyList, filterList}
+import tools.doctest.{
+  Example, exampleExpected, exampleInput, exampleLine, extractExamples
+}
+import tools.lint_core.{
+  Category(..),
+  FileFacts,
+  Finding(..),
+  Fixability(..),
+  Ratchet(..),
+  Rule,
+  RuleMeta(..),
+  Scope(..),
+  factComments,
+  mkRule,
+  noFix,
+}
+import tools.lint_shared.{ruleNameDoctestEqualsTrue}
+
+export
+rule : Rule
+rule =
+  mkRule
+    RuleMeta {
+      name = ruleNameDoctestEqualsTrue,
+      summary =
+        "doctest example `> e == x` expects `True` where `x` is a showable value; state `x` as the expected output instead",
+      doc =
+        "A doctest `> e == x` with expected output `True` proves less and reads worse than `> e` with expected output `x`: a failure prints only `False`, never the value. Run the example to read off the value's rendering before rewriting it, or move the check to the `*_test.mdk` sibling when the value does not show.\n\nThe rule fires only when `x`, the text after the example's first `==` outside brackets, is a value the doctest can show: a literal (number, possibly negative, string, char, byte), a constructor applied to such values, or a list, array, tuple, parenthesised group or record `{ f = v }` of them. When `x` is a name or a call, such as `numIntWord == implRouteKeyWord ...`, the equality itself is the property under test and the rule stays silent. Only an example `medaka test` runs counts: `-- > e` or a `> e` line inside a block comment, with `True` as its whole expected output. A `-- | > e` line or a `{- | > e` opener is not a doctest and is not read.\n\nBefore:\n  -- > reverse [1, 2] == [2, 1]\n  -- True\nAfter:\n  -- > reverse [1, 2]\n  -- [2, 1]",
+      category = Style,
+      scope = Internal,
+      ratchet = Gated,
+      defaultSeverity = SevWarning,
+      fixability = NotFixable,
+      needs = [],
+    }
+    (_ _ facts _ _ => doctestFindings facts)
+    None
+
+-- The examples are the ones `medaka test` extracts.  Extraction is skipped for
+-- a file with no comment holding both `> ` and `==`, where an input `> e == x`
+-- would sit, or none mentioning `True`: it has no example the rule reads.
+doctestFindings : FileFacts -> List Finding
+doctestFindings facts =
+  let comments = factComments facts
+  if anyList (c => mayHoldInput (commentText c)) comments
+    && anyList (c => contains "True" (commentText c)) comments then
+    map
+      (ex => finding (exampleLine ex))
+      (filterList isEqualsTrue (extractExamples comments))
+  else
+    []
+
+mayHoldInput : String -> Bool
+mayHoldInput t = contains "==" t && contains "> " t
+
+isEqualsTrue : Example -> Bool
+isEqualsTrue ex =
+  map trim (exampleExpected ex) == Some "True"
+    && isEqualsExample (exampleInput ex)
+
+isEqualsExample : String -> Bool
+isEqualsExample e = contains "==" e && showableRhs (exampleTokens e)
+
+exampleTokens : String -> List Token
+exampleTokens e = flatMap tokenOf (scanRaw e)
+  where
+    tokenOf (RTok t _ _) = [t]
+    tokenOf _ = []
+
+-- The tokens after the example's first `==` outside brackets form a showable value.
+showableRhs : List Token -> Bool
+showableRhs ts = match rhsOfEq 0 False ts
+  Some rhs => showable rhs == Some []
+  None => False
+
+rhsOfEq : Int -> Bool -> List Token -> Option (List Token)
+rhsOfEq 0 seen (TEqEq :: rest) = if seen then Some rest else None
+rhsOfEq d _ (t :: rest) = rhsOfEq (d + depthStep t) True rest
+rhsOfEq _ _ [] = None
+
+depthStep : Token -> Int
+depthStep t
+  | isOpener t = 1
+  | isCloser t = -1
+  | otherwise = 0
+
+isOpener : Token -> Bool
+isOpener TLParen = True
+isOpener TLBracket = True
+isOpener TLBracketTight = True
+isOpener TLBrace = True
+isOpener TLArray = True
+isOpener TDotLBrace = True
+isOpener (TInterpOpen _) = True
+isOpener _ = False
+
+isCloser : Token -> Bool
+isCloser TRParen = True
+isCloser TRBracket = True
+isCloser TRBrace = True
+isCloser TRArray = True
+isCloser (TInterpEnd _) = True
+isCloser _ = False
+
+-- A showable value at the head of the tokens, returning the tokens after it. A
+-- leading minus counts only before a number and only in head position, so
+-- `TInt -7` is not read as a constructor applied to `-7`.
+showable : List Token -> Option (List Token)
+showable (TMinus :: t :: rest)
+  | isNumber t = Some rest
+showable (TMinusTight :: t :: rest)
+  | isNumber t = Some rest
+showable ((TUpper _) :: rest) = Some (ctorArgs (dropQualified rest))
+showable ts = atom ts
+
+-- `M.Ctor` names a constructor too; `M.f` stays unconsumed and fails the parse.
+dropQualified : List Token -> List Token
+dropQualified (TDot :: (TUpper _) :: rest) = dropQualified rest
+dropQualified ts = ts
+
+ctorArgs : List Token -> List Token
+ctorArgs ts = match atom ts
+  Some rest => ctorArgs rest
+  None => ts
+
+atom : List Token -> Option (List Token)
+atom (t :: rest)
+  | isLiteral t = Some rest
+atom ((TUpper _) :: rest) = Some (dropQualified rest)
+atom (TLParen :: TRParen :: rest) = Some rest
+atom (TLParen :: rest) = itemsUntil TRParen rest
+atom (TLBracket :: TRBracket :: rest) = Some rest
+atom (TLBracket :: rest) = itemsUntil TRBracket rest
+atom (TLArray :: TRArray :: rest) = Some rest
+atom (TLArray :: rest) = itemsUntil TRArray rest
+atom (TLBrace :: rest) = fieldsUntilBrace rest
+atom _ = None
+
+itemsUntil : Token -> List Token -> Option (List Token)
+itemsUntil close ts = match showable ts
+  Some (TComma :: rest) => itemsUntil close rest
+  Some (t :: rest) => if t == close then Some rest else None
+  _ => None
+
+fieldsUntilBrace : List Token -> Option (List Token)
+fieldsUntilBrace ((TIdent _) :: TEqual :: ts) = match showable ts
+  Some (TComma :: rest) => fieldsUntilBrace rest
+  Some (TRBrace :: rest) => Some rest
+  _ => None
+fieldsUntilBrace _ = None
+
+isLiteral : Token -> Bool
+isLiteral (TString _) = True
+isLiteral (TChar _) = True
+isLiteral (TByte _) = True
+isLiteral (TBool _) = True
+isLiteral t = isNumber t
+
+isNumber : Token -> Bool
+isNumber (TInt _ _) = True
+isNumber (TWideInt _ _ _) = True
+isNumber (TFloat _) = True
+isNumber _ = False
+
+finding : Int -> Finding
+finding line = Finding {
+  rule = ruleNameDoctestEqualsTrue,
+  message =
+    "doctest `> e == x` expecting `True`: write `> e` and give `x` as the expected output",
+  severity = SevWarning,
+  loc = Some (Loc "" line 1 line 1),
+  fix = noFix,
+}
