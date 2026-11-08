@@ -242,7 +242,7 @@ emissionDefects backend domain requirement plan cp =
       () =>
         validateExternRequirements backend domain cp plan.externRequirements,
       () => validateRequirementProjection backend plan,
-      () => validateGlobalInit cp plan.lazyGlobals plan.globalInit,
+      () => validateGlobalInit cp plan.globalInit,
       () => validatePhysicalDemand backend plan cp,
       () => validateRecords cp,
       () => validateBinderStamps cp,
@@ -691,7 +691,7 @@ implSymbolFaults (CImplEntry method _ _ (CImplDefault _ tag _ (ImplSym sym iface
 -- user program can trip by naming: anything it prints describes a defect in the
 -- scheme.  It reads the stamped entries -- the symbols the backends are about to
 -- mint -- and covers supplied-method symbols (`mdk_impl_*`) only; defaults are
--- named by interface word and key, and `$memo_` CAFs by the same stamped tag.
+-- named by interface word and key.
 -- Rows are deduplicated by (method, symbol tag, key) first, so a multi-clause impl
 -- and the joint list's duplicated prelude impls never fire it.
 --
@@ -1799,8 +1799,6 @@ validatePhysicalDemand WasmBackend plan cp = match plan.wasmPhysical
     validateWasmDemand
         plan.constructorFacts
         { plan.wasmInputs |
-          lazyGlobals = plan.lazyGlobals,
-          globalInit = plan.globalInit,
           trmcVerdicts = plan.trmc,
           dispatchGroups = plan.dispGroups,
         }

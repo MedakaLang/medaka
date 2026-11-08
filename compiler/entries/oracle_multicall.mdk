@@ -7,10 +7,9 @@
 -- fail.  macOS (_NSGetExecutablePath + realpath) has not been exercised.
 --
 -- Each arm calls an entry's exported `oracleMain` rather than reading its
--- value `main`.  A top-level value whose initializer calls anything is
--- initialised on its first read, not at startup
--- (`emit_support.speculationSafe`), so an entry's values that print, read
--- args or fail run only in the arm that reads them.
+-- value `main`, which an imported module never initialises.  Every other
+-- top-level value of an entry is initialised at startup, so it must not print,
+-- read args or fail.
 --
 -- The arms must equal build_oracles.sh's ENTRIES minus MULTICALL_SINGLES;
 -- test/check_build_oracles_for_consistency.sh fails when they differ.  An

@@ -413,10 +413,10 @@ g = k
 main = g
 """)
 
--- Inlining `wrap` would force the value `g` before the argument runs, moving
--- which panic fires.  `main` does not run `h`, since the interpreter aborts on the
--- panic; the probe `wrap (boom "arg")` as `main` is held to `arg` by the native
--- and `run` engines.
+-- `wrap`'s head `g` is a top-level value, so the pass keeps the call rather than
+-- unfold it (`keepResolved`).  `h` is a function and `g`'s initialiser does not
+-- fail: a value `h = wrap (boom "arg")` would abort startup (rule I5) before
+-- `main = 0` ran.
 test "a wrapper whose head is a top-level value keeps its call" =
   expectCase
     (wrapArg "boom")
@@ -429,11 +429,11 @@ test "a wrapper whose head is a top-level value keeps its call" =
 boom : String -> Int
 boom msg = panic msg
 g : Int -> Int
-g = if boom "init" > 0 then (x => x) else (x => x + 1)
+g = if 1 > 0 then (x => x) else (x => x + 1)
 wrap : Int -> Int
 wrap x = g x
-h : Int
-h = wrap (boom "arg")
+h : Unit -> Int
+h _ = wrap (boom "arg")
 main = 0
 """)
 
@@ -453,6 +453,6 @@ wrap x = g x
 main = wrap 4
 """)
 
--- `wrap (f "arg")`, kept as a call of `wrap`; `boom` itself unfolds to `panic`.
+-- `wrap (f "arg")` in tail position of `h`, kept as a call of `wrap`; `boom` itself unfolds to `panic`.
 wrapArg : String -> String
-wrapArg f = callOf "wrap" (callOf f "(CLit (LString \"arg\"))" "false") "false"
+wrapArg f = callOf "wrap" (callOf f "(CLit (LString \"arg\"))" "false") "true"

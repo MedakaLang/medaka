@@ -16,6 +16,11 @@
 #   4. self = ./bin                                   (run the native binary)
 #   diff ref vs self byte-for-byte.
 #
+# A fixture with a `<name>.emit_refused` sibling instead of a golden is one this
+# untyped probe must refuse at emit (spec R-UNTYPED: a value that reads a value
+# source order initialises after it): the emit must exit non-zero and its stderr
+# must contain the sibling's first line.
+#
 # Scope: slices 1–5b.  No arrays/dispatch/GC.
 #
 # OCaml-free (REROOT-PLAN.md Phase 2): the emitter runs as the pre-compiled native
@@ -50,7 +55,19 @@ if [ "${1:-}" = "--one" ]; then
   # exit status, not the emitter's — see #632/#443). Only on a successful emit
   # do we run the `()`-strip post-process into $ll.
   raw="$WORKDIR/$name.raw.ll"
-  if [ ! -f "$golden" ]; then
+  refused="${f%.mdk}.emit_refused"
+  if [ -f "$refused" ]; then
+    needle="$(head -n 1 "$refused")"
+    "$EMITBIN" "$f" > "$raw" 2>"$WORKDIR/$name.emit.err"
+    emit_rc=$?
+    if [ "$emit_rc" -eq 0 ]; then
+      out="FAIL $name (emit accepted a program it must refuse: $needle)"; st=1
+    elif grep -qF -- "$needle" "$WORKDIR/$name.emit.err"; then
+      out="ok   $name (refused at emit)"
+    else
+      out="$(printf 'FAIL %s (refused without: %s)\n%s' "$name" "$needle" "$(cat "$WORKDIR/$name.emit.err")")"; st=1
+    fi
+  elif [ ! -f "$golden" ]; then
     out="no golden for $name (run sh test/capture_goldens.sh --frozen llvm_eval)"; st=1
   else
     "$EMITBIN" "$f" > "$raw" 2>"$WORKDIR/$name.emit.err"

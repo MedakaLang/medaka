@@ -2,12 +2,15 @@
 -- closure.  The contract comes from EMITTER-SEMANTICS R1/R4: removing a
 -- reachable top-level body would change an accepted program's observation.
 -- dce.mdk narrows that rule operationally: only DFunDef declarations may drop;
--- main and emitting non-function declarations seed reachability.
+-- main, every top-level value whose initialiser is not provably total, and
+-- emitting non-function declarations seed reachability.
 
 import test.{Expectation, expectAll, expectEqual, expectTrue, labelFail}
 import frontend.ast.{
   noBinderId,
   Attr(..),
+  ConPayload(..),
+  DataVis(..),
   Decl(..),
   ExternDecl(..),
   Expr(..),
@@ -22,6 +25,8 @@ import frontend.ast.{
   Ty(..),
   UseMember(..),
   UsePath(..),
+  Variant(..),
+  dDataUnresolved,
   dImplUnresolved,
   dInterfaceUnresolved,
 }
@@ -56,8 +61,20 @@ refsExpr : List String -> Expr
 refsExpr [] = ELit LUnit
 refsExpr (ref :: rest) = EApp (EVar ref) (refsExpr rest)
 
+-- A one-parameter function, so that only a reference reaches it.
 funDecl : String -> List String -> Decl
 funDecl name refs =
+  DFunDef
+    False
+    name
+    [PVar "u" (Loc "" 1 0 1 0) noBinderId]
+    (refsExpr refs)
+    (Loc "" 1 0 1 0)
+    noBinderId
+
+-- A top-level value: a definition without parameters.
+valueDecl : String -> List String -> Decl
+valueDecl name refs =
   DFunDef False name [] (refsExpr refs) (Loc "" 1 0 1 0) noBinderId
 
 graphDecls : List (String, String) -> List Decl
@@ -146,6 +163,17 @@ test "DCE retains a reachable cycle and removes a disconnected cycle" =
     funDecl "liveB" ["liveA"],
   ]
   expectEqual ["main", "liveA", "liveB"] (functionNames (dceFilter decls))
+
+test "DCE roots every top-level value and what it reaches, referenced or not" =
+  let decls = [
+    funDecl "main" [],
+    valueDecl "unreferenced" ["viaValue"],
+    funDecl "viaValue" [],
+    funDecl "dead" [],
+  ]
+  expectEqual
+    ["main", "unreferenced", "viaValue"]
+    (functionNames (dceFilter decls))
 
 -- Every directed adjacency matrix on main/a/b, while c/d stay disconnected.
 -- This is an exhaustive fixed corpus, not a second random native sampler.
@@ -291,3 +319,63 @@ test "reached externs: a reference reaches the declaration it resolves to" =
       ("other", other),
       ("main", main),
     ])
+
+-- One unreferenced value `v` beside `main`, a function `helper` and the data
+-- type `data Box a = Box a | Pair a a`: the plain functions and values DCE keeps.
+survivorsWith : Expr -> List String
+survivorsWith body =
+  let boxData =
+    dDataUnresolved
+      VisPrivate
+      "Box"
+      ["a"]
+      [None]
+      [
+        Variant "Box" (ConPos [TyVar "a"]),
+        Variant "Pair" (ConPos [TyVar "a", TyVar "a"]),
+      ]
+      [[], []]
+      []
+  functionNames
+    (dceFilter [
+      boxData,
+      funDecl "main" [],
+      DFunDef False "v" [] body testLoc noBinderId,
+      funDecl "helper" [],
+    ])
+
+test "DCE roots an unreferenced value whose initialiser is a call" =
+  expectEqual
+    ["main", "v", "helper"]
+    (survivorsWith (EApp (EVar "helper") (ELit LUnit)))
+
+test "DCE roots an unreferenced value whose initialiser panics" =
+  expectEqual
+    ["main", "v"]
+    (survivorsWith (EApp (EVar "panic") (ELit (LString "boom"))))
+
+test "DCE roots an unreferenced constructor whose argument is a call" =
+  expectEqual
+    ["main", "v", "helper"]
+    (survivorsWith (EApp (EVar "Box") (EApp (EVar "helper") (ELit LUnit))))
+
+test "DCE drops an unreferenced literal value" =
+  expectEqual ["main"] (survivorsWith (ELoc testLoc (ELit (LInt 42))))
+
+test "DCE drops an unreferenced constructor tree of total arguments" =
+  expectEqual
+    ["main"]
+    (survivorsWith
+      (EApp
+        (EVar "Box")
+        (ETuple [
+          EApp (EApp (EVar "Pair") (ELit (LInt 1))) (ELit (LInt 2)),
+          EListLit [EVar "helper", ELit (LString "s")],
+          EVar "True",
+        ])))
+
+test "DCE drops an unreferenced lambda and what only its body reaches" =
+  expectEqual
+    ["main"]
+    (survivorsWith
+      (ELam [PVar "x" testLoc noBinderId] (EApp (EVar "helper") (EVar "x"))))

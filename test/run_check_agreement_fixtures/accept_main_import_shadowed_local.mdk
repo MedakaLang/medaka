@@ -1,0 +1,18 @@
+-- A local binder spelled like an imported `main` is that local, not the
+-- imported program body (I4: local binders are unaffected), whether it is a
+-- parameter, a `let` or a `where` function.
+-- Hand-derived: ACCEPT on all three verbs, printing `8`.
+import lib.main4945_a.{main as amain}
+
+f : Int -> Int
+f amain = amain + 1
+
+g : Int
+g = let amain = 3 in amain * 2
+
+h : Int -> Int
+h x = amain + x
+  where
+    amain = 1
+
+main = println (f g + h 0)

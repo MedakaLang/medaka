@@ -246,8 +246,8 @@ fixtureHoverLocal medaka fixDir =
               (hoverContains 6 frames "main : <IO> Unit")
 
 -- All four hover checks fail (file unreadable / session error).  Arity-1 (NOT a
--- nullary CAF — a top-level nullary effectful binding is lazy + force-once, which
--- would fire these checks at startup regardless of the branch taken).
+-- nullary CAF — a top-level nullary effectful binding runs at startup, which
+-- would fire these checks regardless of the branch taken).
 hoverFail : Unit -> <IO> Unit
 hoverFail _ =
   check "hover local: use site → input : String" False

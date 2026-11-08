@@ -1,0 +1,6 @@
+-- A renamed import of a list-typed `main` passed to `length`; native trapped
+-- on the never-initialised cell (I4).
+-- Hand-derived: REJECT on all three verbs, at `amain` in `main`.
+import lib.main4945_list.{main as amain}
+
+main = println (length amain)

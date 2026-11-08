@@ -1,0 +1,16 @@
+entry: main.mdk
+what: language-design I7 through an imported impl's body: rejected in every order
+
+`b` initialises `bv = im MkT`, which selects `impl I T` in `t`, a module `b` imports.
+That impl's body selects `impl J (Wrap T)`, and the only one is the orphan in `a`, which
+reads `a`'s own value `av`. Neither `t` nor `b` imports `a`, so `a` can be initialised
+after `bv`. `t` records that running `impl I T` may run `a`'s impl, and `b`'s site that
+selects `impl I T` inherits that record, as a call of an imported function does.
+
+Before the record covered impl bodies, `check` accepted both orders: with `b` first
+`run` read `av` uninitialised (an internal error) and the emitter's plan validator
+refused; with `a` first every verb printed 42. Now `check`, `run` and `build` reject
+in every ordering, at `bv` in `b`, through `bv -> impl I T -> impl J (Wrap T)`. The
+same program is a row of test/rejection_parity_fixtures.txt.
+
+codes: T-INIT-UNIMPORTED-IMPL

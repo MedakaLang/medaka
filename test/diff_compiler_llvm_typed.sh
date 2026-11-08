@@ -110,12 +110,11 @@ if [ "${1:-}" = "--one" ]; then
     elif ! "$CC" $GC_CFLAGS "$ll" "$RTOBJ" $GC_LIBS -lm -o "$bin" 2>"$WORKDIR/$name.cc.err"; then
       msg="$(printf 'FAIL %s (clang)\n%s' "$name" "$(cat "$WORKDIR/$name.cc.err")")"; st=1
     else
-      # #539 READ path: deliberately NOT exit-code-gated. This corpus contains a
-      # fixture that exits nonzero with empty stdout BY DESIGN and whose committed
-      # golden is (correctly) empty — eager_global_dispatch_hidden_cycle.mdk, the
-      # #561 E-CYCLIC-VALUE regression pin. The committed golden is the trusted
-      # reference, so a byte-exact match is the right check; a crash that produces
-      # empty stdout matching a non-empty golden already FAILs. The crash-vs-crash
+      # #539 READ path: deliberately NOT exit-code-gated. A fixture that exits
+      # nonzero with empty stdout by design carries an empty golden. The committed
+      # golden is the trusted reference, so a byte-exact match is the right check;
+      # a crash that produces empty stdout matching a non-empty golden already
+      # FAILs. The crash-vs-crash
       # hazard #539 is really about is the golden-WRITING (CAPTURE) path above,
       # where an untrusted empty golden could be minted from two crashes.
       ref="$(cat "$golden")"; self="$("$bin" 2>/dev/null)"

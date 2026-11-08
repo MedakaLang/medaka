@@ -1,0 +1,9 @@
+-- A renamed import of another module's `main` compared with itself in a value.
+-- `run` printed `False` and native `True`: the cell is never initialised (I4).
+-- Hand-derived: REJECT on all three verbs, at the first `amain` in `same`.
+import lib.main4945_a.{main as amain}
+
+same : Bool
+same = amain == amain
+
+main = println same

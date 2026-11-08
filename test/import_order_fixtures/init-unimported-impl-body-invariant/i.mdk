@@ -1,0 +1,7 @@
+export interface I a where
+  im : a -> Int
+
+export interface J a where
+  jm : a -> Int
+
+public export data Wrap a = Wrap a

@@ -86,8 +86,8 @@ if grep -E "^($legacy_state)[[:space:]]*:" "$WASM_SRC" >/dev/null ||
 fi
 for sym in \
   WasmFnImplIndex WasmRecordValueIndex WasmProgramIndex Prog \
-  progIndex makeWasmProgramIndex makeWasmProgramIndexGaps makeWasmProgramIndexWithLazy \
-  indexFnNamesW indexValNamesW indexAritiesW indexImplsByMethodW indexLazyGlobalsW \
+  progIndex makeWasmProgramIndex makeWasmProgramIndexGaps makeWasmProgramIndexOf \
+  indexFnNamesW indexValNamesW indexAritiesW indexImplsByMethodW \
   indexFnsUsedAsValuesW indexCtorAritiesW; do
   grep -E "^$sym[[:space:]]*:|^data $sym" "$WASM_SRC" >/dev/null || {
     echo "FAIL wasm typed index ratchet: missing private carrier/accessor $sym"
@@ -1914,12 +1914,16 @@ require_wat impl-buckets "$P1_WAT" '(func $f.impl.7a5a5f35665f5f35665f757365725f
 require_wat impl-buckets "$P1_WAT" 'call $f.impl.7a5a5f35665f5f35665f757365725f35665f5f35665f5f32655f505375626a656374.6d61726b'
 require_wat impl-buckets "$U_WAT" '(func $f.impl.7a5a5f35665f5f35665f757365725f35665f5f35665f5f32655f555375626a656374.6d61726b'
 require_wat impl-buckets "$U_WAT" 'call $f.impl.7a5a5f35665f5f35665f757365725f35665f5f35665f5f32655f555375626a656374.6d61726b'
-require_wat lazy-globals "$P1_WAT" '(global $g.state.6d356635663735373336353732356635665f5f704c617a79'
-require_wat lazy-globals "$P1_WAT" '(func $f.force.6d356635663735373336353732356635665f5f704c617a79'
-require_wat lazy-globals "$P1_WAT" 'call $f.force.6d356635663735373336353732356635665f5f704c617a79'
-require_wat lazy-globals "$U_WAT" '(global $g.state.6d356635663735373336353732356635665f5f754c617a79'
-require_wat lazy-globals "$U_WAT" '(func $f.force.6d356635663735373336353732356635665f5f754c617a79'
-require_wat lazy-globals "$U_WAT" 'call $f.force.6d356635663735373336353732356635665f5f754c617a79'
+# Strict initialisation: a call-bearing value is a plain global stored by its module's
+# initialiser, with no state flag and no `$f.force.` function.
+require_wat strict-init "$P1_WAT" '(global $g.user.6d356635663735373336353732356635665f5f704c617a79'
+require_wat strict-init "$P1_WAT" '(func $f.init.'
+forbid_wat strict-init "$P1_WAT" '$g.state.'
+forbid_wat strict-init "$P1_WAT" '$f.force.'
+require_wat strict-init "$U_WAT" '(global $g.user.6d356635663735373336353732356635665f5f754c617a79'
+require_wat strict-init "$U_WAT" '(func $f.init.'
+forbid_wat strict-init "$U_WAT" '$g.state.'
+forbid_wat strict-init "$U_WAT" '$f.force.'
 require_wat record-fallback-field-slots "$P1_WAT" 'struct.get $t.ctor.6d356635663735373336353732356635665f5f5368617265645265636f7264 2'
 require_wat record-fallback-field-slots "$U_WAT" 'struct.get $t.ctor.6d356635663735373336353732356635665f5f5368617265645265636f7264 1'
 require_wat function-value-wrappers "$P1_WAT" '(func $f.gen.wrapper.6d356635663735373336353732356635665f5f7368617265644172697479.0'

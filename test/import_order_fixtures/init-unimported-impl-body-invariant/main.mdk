@@ -1,0 +1,4 @@
+import b.{bv}
+import a
+
+main = println bv

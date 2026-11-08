@@ -1,43 +1,37 @@
 import support.symbol_encoding.{encodePair}
--- DEAD-CODE ELIMINATION for the native LLVM emit path (Stage 3 #2a).
+-- Source dead-code elimination for the whole-module emit paths (native
+-- `llvm_emit_modules_main`, wasm `wasm_emit_modules_main`, the playground):
+-- a reachability filter over the flattened, elaborated decl list, applied before
+-- lowering.  The prelude-object halves run without it (`llvm_emit_modules_main`).
 --
--- WHY: `medaka build` could only load an EMPTY prelude, because emitting the real
--- `stdlib/core.mdk` aborts: its `maximum`/`minimum`/`clamp` reference the open
--- `max`/`min` arg-tag-dispatch gap (EMITTER-GAPS.md residual #2), and the emitter
--- emits EVERY top-level binding whether or not the program reaches it — so an
--- unreached-but-gapped prelude function aborts the whole build.  DCE drops the
--- unreached plain functions before lowering, clearing the prelude for programs
--- that never actually call `maximum`/`minimum`/`clamp`.
+-- The rule:
+--   * RETAIN every non-`DFunDef` decl untouched (impls and interface defaults
+--     whole, data, signatures, externs, let groups, props and tests).  An impl is
+--     reached through dictionary dispatch, not the static call graph, so dropping
+--     an unreferenced one would be a miscompile.
+--   * Eliminate ONLY plain top-level `DFunDef` functions unreachable from the
+--     roots.
 --
--- SOUNDNESS (the one thing not to get wrong): Medaka dispatches typeclass methods
--- by RUNTIME dict-passing, so an `impl` is reached through dynamic dispatch, NOT
--- the static call graph.  Naive call-graph DCE that drops an "unreferenced" impl
--- would be a silent miscompile.  So this is the CONSERVATIVE sound rule:
+-- ROOTS = `main`, every top-level value of every module whose initialiser is
+-- not provably total (spec rule I1: each is initialised at startup, referenced
+-- or not, so an unreferenced value whose initialiser fails aborts a build as it
+-- aborts a run; an unreferenced total one is dropped, which nothing can
+-- observe, `totalExpr`), and the references of
+-- every emitting decl that is not a plain function (impl-method bodies,
+-- interface-default bodies, top-level let groups).  Prop and test bodies emit no
+-- code, so they are not roots.  Reachability is the transitive closure of the
+-- roots over `DFunDef` bodies.
 --
---   * RETAIN every non-`DFunDef` decl untouched — all DImpl, DInterface, DData,
---     DTypeSig, DExtern, DUse, DEffect, DTypeAlias, DNewtype, DLetGroup,
---     DProp/DTest, DAttrib.  Impls and interface defaults are kept WHOLE.
---   * Eliminate ONLY plain top-level `DFunDef` bindings unreachable from the roots.
---
--- ROOTS = `main` + the references of every EMITTING decl that is not a plain
--- function: impl-method bodies and interface-default bodies (the only other decls
--- `core_ir_lower` lowers to code — `funClausesOf` pulls just DFunDef, impl lowering
--- just DImpl/DInterface).  DProp/DTest bodies do NOT emit, so they are NOT
--- roots — that is exactly what lets `clamp` (referenced only by a core prop) drop.
--- Reachability is the transitive closure of those roots over DFunDef bodies.
---
--- DETERMINISM: the output preserves the input decl order (we filter in place), so
--- the emitted IR stays byte-stable (required for the C3 IR1==IR2 fixpoint).
---
--- This is intentionally a REACHABILITY FILTER on the flattened, elaborated decl
--- list, applied in the emit drivers only (runEmit), so the oracle/golden dumps and
--- the eval pipeline are unaffected.  The target check reads the same reach,
--- without filtering anything, through `reachedExternChains`, and for the
--- interpreter the narrower reach of what it evaluates (`dispatchedNames`).
+-- The output keeps the input decl order, so the emitted IR stays byte-stable
+-- (the self-compile fixpoint needs that).  The target check reads the same reach
+-- without filtering anything (`reachedExternChains`), and the interpreter's
+-- narrower reach of what it evaluates through `dispatchedNames`.
 
 import frontend.ast.{
   Decl(..),
+  Expr(..),
   ExternDecl(..),
+  FieldAssign(..),
   LetBind,
   UsePath(..),
   ifaceMethodName,
@@ -47,6 +41,7 @@ import frontend.ast.{
   useMemberOrigin,
 }
 import frontend.marker.{declRefs}
+import frontend.visibility.{ctorNames}
 import types.private_mangle.{scopeUnitNames}
 import hash_map.{HashMap, new, fromList, setInPlace, has, findWithDefault, get}
 import list.{zip}
@@ -61,8 +56,8 @@ dceFilter decls = filterReachable (reachableNames decls) decls
 
 -- Each `DExtern` of `modules` that a reached decl refers to, as its module and
 -- declared name, in declaration order, with the names that reach it: the root
--- first (`main`, or a name an impl method, interface default or top-level let
--- group refers to), the extern last.  An extern is never a root, so it is
+-- first (`main`, a top-level value, or a name an impl method, interface default
+-- or top-level let group refers to), the extern last.  An extern is never a root, so it is
 -- reached only through a reference, and the reach is `dceFilter`'s, over the
 -- program with every top-level name scoped by its module
 -- (`types.private_mangle.scopeUnitNames`): a reference reaches the declaration
@@ -81,8 +76,8 @@ reachedExternChains builtins core modules =
     (reachedExternRoutes EmittedRoots builtins core modules)
 
 -- What a reach starts from.  `EmittedRoots` is what an emitter lowers whether
--- or not `main` calls it: `main`, and every impl method, interface default and
--- top-level let group (`reachableNames`).  `DispatchedRoots` is what the
+-- or not `main` calls it: `main`, every top-level value, and every impl method,
+-- interface default and top-level let group (`reachableNames`).  `DispatchedRoots` is what the
 -- interpreter evaluates: `main`, and an impl method or interface default only
 -- once a reached name can dispatch to it (`dispatchedNames`); a top-level let
 -- group is a binding like a function, reached when its binder is.
@@ -219,9 +214,95 @@ reachableNames decls =
   let graph = funGraph defined decls
   let seen = new ()
   closure graph seen [
-    ("", map (canonRef defined) ("main" :: emittingRoots decls)),
+    (
+      "",
+      map (canonRef defined) ("main" :: valueRoots decls ++ emittingRoots decls),
+    ),
   ]
   seen
+
+-- Every top-level value (a `DFunDef` without parameters) whose initialiser is
+-- not provably total.  Each value is initialised at startup, so one that can
+-- fail or run an effect is a root even when nothing reads it (rule I5).  An
+-- unreferenced value whose initialiser is total and effect-free is left to the
+-- reach: dropping it is unobservable, and a reference still keeps it.
+export
+valueRoots : List Decl -> List String
+valueRoots decls =
+  let scope = totalScope decls
+  filterMap
+    ((n, body) => if totalExpr scope [n] body then None else Some n)
+    (filterMap valueBody decls)
+
+valueBody : Decl -> Option (String, Expr)
+valueBody (DAttrib _ d) = valueBody d
+valueBody (DFunDef _ n [] body _ _) = Some (n, body)
+valueBody _ = None
+
+-- The top-level names a total initialiser may mention: constructors (`Bool`'s
+-- are built in, with no declaration), plain functions (naming one only builds
+-- its closure), and the other values, whose own initialisers must then be total
+-- too.
+data TotalScope = TotalScope {
+  totalDefined : HashMap String Unit,
+  totalCtors : HashMap String Unit,
+  totalFunctions : HashMap String Unit,
+  totalValues : HashMap String Expr,
+}
+
+totalScope : List Decl -> TotalScope
+totalScope decls = TotalScope {
+  totalDefined = definedFnNames decls,
+  totalCtors = nameSet (["True", "False"] ++ ctorNames decls),
+  totalFunctions = nameSet (flatMap functionName decls),
+  totalValues = fromList (filterMap valueBody decls),
+}
+
+functionName : Decl -> List String
+functionName (DAttrib _ d) = functionName d
+functionName (DFunDef _ _ [] _ _ _) = []
+functionName (DFunDef _ n _ _ _ _) = [n]
+functionName _ = []
+
+-- Whether evaluating `e` at startup always succeeds without an effect: a
+-- literal, a lambda, a constructor applied to total arguments (a tuple, list
+-- or record literal among them), or a name `totalName` admits.  Every call,
+-- operator, dispatch, branch and binding answers False, whatever it would do.
+-- `visiting` holds the values being checked, so a cycle answers False.
+totalExpr : TotalScope -> List String -> Expr -> Bool
+totalExpr scope visiting e0 = go e0
+  where
+    go (ELoc _ inner) = go inner
+    go (EAnnot inner _) = go inner
+    go (ELit _) = True
+    go (ELam _ _) = True
+    go (ETuple es) = all go es
+    go (EListLit es) = all go es
+    go (ERecordCreate c fields) =
+      has c scope.totalCtors && all ((FieldAssign _ v) => go v) fields
+    go (EVar n) = totalName scope visiting n
+    go (e@(EApp _ _)) = match appSpine e []
+      (EVar c, args) => has c scope.totalCtors && all go args
+      _ => False
+    go (ELet _ _ _ _ _ | EMatch _ _ | EIf _ _ _ | EBinOp _ _ _ _ | EUnOp _ _ _ | EInfix _ _ _ | EFieldAccess _ _ _ | EArrayLit _ | ERangeList _ _ _ | ERangeArray _ _ _ | ESlice _ _ _ _ | ELetGroup _ _ | ESection _ | EIndex _ _ | EHeadAnnot _ _ | EBlock _ | EDo _ _ | EStringInterp _ | EGuards _ | ERecordUpdate _ _ _ | EVariantUpdate _ _ _ | EMapLit _ _ | ESetLit _ _ | EAsPat _ _ | EOrPat _ | EMethodRef _ | EDictApp _ | EVarAt _ _ | EVarId _ _ | EMethodAt _ _ _ | EDictAt _ _ | EDoOrigin _ _ | ENumLit _ _ _ | EWideLit _ _ _ _) =
+      False
+
+totalName : TotalScope -> List String -> String -> Bool
+totalName scope visiting n =
+  let m = canonRef scope.totalDefined n
+  if has n scope.totalCtors || has m scope.totalFunctions then
+    True
+  else if contains m visiting then
+    False
+  else match get m scope.totalValues
+    Some body => totalExpr scope (m :: visiting) body
+    None => False
+
+-- The head of an application under its location wrappers, and its arguments.
+appSpine : Expr -> List Expr -> (Expr, List Expr)
+appSpine (EApp f a) args = appSpine f (a :: args)
+appSpine (ELoc _ f) args = appSpine f args
+appSpine f args = (f, args)
 
 -- name -> refs(body) as a HashMap (multi-clause defs merged). O(1)
 -- setInPlace/get, where an assoc list would be O(N²). Ref-list order
@@ -285,9 +366,8 @@ isEmittingDecl _ = False
 -- ── the interpreter's reach ────────────────────────────────────────────────
 -- The interpreter installs every impl method and inherited default under its
 -- bare method name and runs one only when a call names that method
--- (`eval.declImplEntries`, `eval.coalesceImpls`).  A top-level binding, a let
--- group's among them, is a deferred value or a closure, run only when
--- referenced, and only `main` is forced.  So the roots are `main` and, until
+-- (`eval.declImplEntries`, `eval.coalesceImpls`).  A top-level let group's
+-- binding is reached when its binder is.  So the roots are `main` and, until
 -- nothing new fires, the impls and defaults of each interface a module
 -- declares, once a reached body of a module names one of its method names
 -- (`methodSpellings`).  A prelude body is not consulted: its free names are its

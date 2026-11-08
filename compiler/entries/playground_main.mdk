@@ -164,7 +164,7 @@ import types.private_mangle.{mangleUnitsEv}
 import types.program_facts.{
   factsOfElabSources, factsWithEvidence, withCheckedExternSources
 }
-import ir.dce.{dceFilter}
+import ir.dce.{dceFilter, valueRoots}
 import backend.wasm_emit.{
   emitProgram,
   makeWasmEmitInput,
@@ -760,6 +760,7 @@ runEmit emit requirement outputs paths warnTriples runtimeDecls elab executed =
   let lowered = lowerProgramEmitWith facts allDecls
   let (plan, reached) =
     buildEmitPlanReached
+      (valueRoots allDecls0)
       (runtimeDomain (externDecls runtimeDecls))
       (inputCtorFloatFieldsW input)
       lowered

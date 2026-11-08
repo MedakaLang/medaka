@@ -122,7 +122,7 @@ Every claim below was re-derived on 2026-09-03; the commands are the evidence.
     |
     v
   Plan  one immutable shared-analysis record built once by lowerProgramEmitWith
-        (R5): reachability, lazy globals, TRMC groups, linkage, extern
+        (R5): reachability, module initialisation order, TRMC groups, linkage, extern
         requirements, target choice.
     |                         |
     v                         v
@@ -181,7 +181,7 @@ scattered places, moved rather than reinvented:
 | Field | Today |
 |---|---|
 | reachability roots and edges | `ir/dce.mdk` (pre-lower) and `backend/wasm_reach.mdk` (post-lower, Wasm only) |
-| global initialization order and lazy/eager partition | `EmitPlan.globalInit` carries `valueOrder` and `eagerOrder`, produced once by `backend/global_plan.mdk`; dependencies precede users, ties use a source-prioritized ready queue over SCCs (members in source order), and lazy names are filtered from that order without re-sorting |
+| global initialization order | `EmitPlan.globalInit` carries `moduleOrder`, one row per module in the order the typechecker recorded (`DeclFacts.factInitOrder`), built once by `backend/global_plan.mdk` and validated against Core: membership, module contiguity, and that a value follows every value it may reach. No emitter sorts, and no global is lazy |
 | TRMC eligibility and groups | `backend/trmc_analysis.mdk`'s predicates, computed once by `buildEmitPlan` (`EmitPlan.trmc`, `EmitPlan.dispGroups`) and read by both backends |
 | linkage map and injectivity | `private_mangle`; of the three X-L.H guards, the module-symbol guard runs in `private_mangle.mangleUnits`, and the impl-symbol and dict-tag guards are `core_validate` arms (`validateImplSymbolInjectivity`, `validateDictTags`) each emitter runs before it writes any text |
 | reachable extern requirements | per-backend extern ladders |
@@ -659,8 +659,7 @@ offsets and Wasm struct field types are physical.
 
 Partial operations carry a stable `TrapCode` and source span. Locations use
 project-relative identity so D1 determinism is preserved. A top-level nullary
-read is represented as `Force Ident`; backends do not reinterpret it as an
-ordinary zero-initialized global load. The validated `CapabilityManifest` is a
+read is an ordinary global load: every value is initialised before any read. The validated `CapabilityManifest` is a
 separate V field and is never reconstructed from reachable extern calls.
 
 ### 4.6 V validation
@@ -759,7 +758,7 @@ encoded by ANF.
 | Reachability | identity-keyed DCE roots and edges, including every evidence/default/adapter/closure/global/extern edge |
 | Calls | call graph indexing the call decisions already encoded in ANF |
 | Closures | indexes and validates ANF's canonical capture IDs/order, callable shape, and explicit PAP plans; no second free-variable analysis |
-| Globals | lazy by default; eager only with a proof of purity, non-observation, and dependency-safe order; cycle/black-hole policy |
+| Globals | strict, once, in the carried initialisation order (language-design I1 to I7); a cycle is rejected statically |
 | Evidence | logical evidence schemas; the complete method dispositions produced by A-3 (#1112); frozen admissibility |
 | Data layout | owners, canonical field/ctor ordinals, runtime types |
 | Matching | semantic decision trees, guard/fallthrough structure |
@@ -771,7 +770,7 @@ encoded by ANF.
 DCE is conservative by construction: an edge kind not understood by the
 reachability builder is a validation error, not an omission. Retention laws
 cover evidence constructors, explicit/default method bodies, generated
-adapters/PAPs, closure targets, global initializers/force functions, extern
+adapters/PAPs, closure targets, per-module global initializers, extern
 requirements, and conservative fallback retention for dynamic method dispatch.
 Order vectors are filtered, never regenerated from map traversal.
 
@@ -895,7 +894,7 @@ claim is deliberately narrower than "this plan fixes every backend symptom".
 | Scalar/type recovery | type erased before operations are fully typed | `RuntimeType`/typed primops | #353 / X-T |
 | Arity/PAP/strict-prefix | engines infer source arity differently | one `CallShape`, ANF application mode | #1318 -> #1137 / X-C |
 | Evidence/super/default dispatch | routes/method tables are recipes or incomplete | explicit evidence + A-3's complete method disposition | #993/#1113/#1082/#1112 / X-E |
-| Global initialization | compiled backends approximate lazy semantics | `Force`; lazy by default; one shared proof for safe eager cases | X-G |
+| Global initialization | closed: every engine initialises strictly in the carried order | one initialiser per module with a value, called in module order | done |
 | Match/fallthrough drift | backend-local control state | explicit ANF control and target | X-G |
 | TCO/TRMC drift | semantic tail site rediscovered physically | shared tail/TRMC plan, separate realization | X-G, including #1349 |
 | Symbol/tag collision | sanitize/hash-and-hope | abstract IDs plus physical validators | X-L |
@@ -908,7 +907,7 @@ claim is deliberately narrower than "this plan fixes every backend symptom".
 
 - one elaborated semantics refined by eval, Core, native, and Wasm;
 - effects erase after soundness checks and capability extraction;
-- strict top-level initialisation in dependency order (language-design I1 to I5), with a cycle rejected statically (`T-CYCLIC-VALUE`);
+- strict top-level initialisation in dependency order (language-design I1 to I7), with a cycle rejected statically (`T-CYCLIC-VALUE`);
 - one abstract value contract with two physical encodings;
 - native tagged words, Boehm, and the C runtime;
 - WasmGC typed references and host-managed GC;
@@ -1063,8 +1062,8 @@ physical plan remains X-W.
 
 ### X-G (#1404) - globals, matching, tail work
 
-Represent `Force`, match/fallthrough targets, tail sites, and TRMC groups in AP.
-Globals remain lazy unless AP carries the safe-eager proof in section 6. Retain
+Represent match/fallthrough targets, tail sites, and TRMC groups in AP.
+Globals are initialised strictly in the carried order, with no `Force`. Retain
 backend-specific mechanics. #1349, the Wasm realization test for the
 non-self method tail-call class, is fixed (F4 consumers, 2026-10-10): a Wasm
 method call in tail position goes from `emitTailCallW` to `emitMethodRef`, which
@@ -1151,7 +1150,7 @@ not just output. Required shapes include:
 - exact, under-, and over-application across CAF and wrapper boundaries;
 - full n-ary predicates and predicate-order permutations;
 - superclass projection, inherited defaults, method-less impls, and overlap;
-- a lazy global reached through structure, calls, dispatch, and genuine cycle;
+- a value global reached through structure, calls, dispatch, and a match guard;
 - guard/refutable fallthrough and nested matches;
 - monomorphic and polymorphic Int/Float operations;
 - symbol/tag collision controls and target capability rejection.

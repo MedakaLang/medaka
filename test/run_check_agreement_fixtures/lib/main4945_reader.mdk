@@ -1,0 +1,6 @@
+-- A non-entry module that imports another module's `main` under its own name
+-- and reads it in a value.  `check` rejects the read at `cv` (I4).
+import lib.main4945_a.{main}
+
+export cv : Int
+cv = main + 1

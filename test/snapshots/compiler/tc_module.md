@@ -1,5 +1,5 @@
 # META
-source_lines=3442
+source_lines=3546
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_module: the per-module check in one order: declarations, top-level groups, test and prop
@@ -32,12 +32,13 @@ import frontend.ast.{
 import types.scopes.{ScopeOwner(..)}
 import types.tc_types.{
   ScopeClass(..), BuiltinClasses(..), CeRow(..), CheckRunSeed(..), ClassEnv(..),
-  ConstraintReg(..), DeclaringBinder(..), DeclEnvModule(..), DrainFinding(..),
-  EnvBinding(..), GoalKind(..), GraphCtx(..), GraphMarks(..), GroupCtx(..),
-  ImplEnv(..), LiveGoal(..), MethodPredicateSlot(..), ModuleBindings(..),
-  ModuleCtx(..), ModuleMarking(..), ModuleSeed(..), NumBoundary(..),
-  NumBoundaryDisposition(..), NumGuard(..), ObligationSite(..), RecordInfo(..),
-  ScopedMember(..), ScopedScheme(..), StandaloneOrigin(..), TcEnv(..), dynFor
+  ConstraintReg(..), DeclaringBinder(..), DeclEnvModule(..), DeclEnvs(..),
+  DrainFinding(..), EnvBinding(..), GoalKind(..), GraphCtx(..), GraphMarks(..),
+  GroupCtx(..), ImplEnv(..), ImplRow, LiveGoal(..), MethodPredicateSlot(..),
+  ModuleBindings(..), ModuleCtx(..), ModuleMarking(..), ModuleSeed(..),
+  NumBoundary(..), NumBoundaryDisposition(..), NumGuard(..), ObligationSite(..),
+  RecordInfo(..), ScopedMember(..), ScopedScheme(..), StampCtx(..),
+  StandaloneOrigin(..), TcEnv(..), dynFor
 }
 import types.repr.{IfaceRef(..), Mono(..), Scheme(..), VecObl(..)}
 import map.{Map(..)}
@@ -89,7 +90,12 @@ import types.tc_occurrence.{
   argDispatchIndicesById, binopDispatchMethod, unopMethod
 }
 import types.tc_init.{
-  InitViolation(..), checkInitRules, initGraphOf, initInputsAt
+  InitViolation(..), aliasImports, carriedImplReach, initGraphOf, initInputsAt,
+  initOrder, initReachSummary, initRulesAndOrder
+}
+import types.tc_solve_entail.{unimportedSelections}
+import types.value_main.{
+  MainSpelling(..), definesTopMain, mainUseSite, mainUsedMsg
 }
 import types.tc_solve.{
   determineByUniqueInstance, dropGoalsSince, goalsMark, improveByUniqueImpl,
@@ -153,7 +159,8 @@ import types.tc_groups.{
   registerSchemeObligations, sccProtectedSignatureIds, sccSchemes
 }
 import types.tc_diag_text.{
-  cyclicSuperIfaceMsg, cyclicValueMsg, ordinalSentinelMsg, topLevelEffectMsg
+  cyclicSuperIfaceMsg, cyclicValueMsg, ordinalSentinelMsg, topLevelEffectMsg,
+  unimportedImplMsg
 }
 import types.effect_rows.{effrowNorm, pureRow}
 import frontend.desugar.{exprSpanLoc, joinLocs}
@@ -2151,14 +2158,7 @@ checkModuleFull : ModuleCtx ->
   List Decl ->
   (ModuleBindings, List Decl, ModuleCtx)
 checkModuleFull prev seedVars accData prog =
-  checkModuleFullImpl
-    prev.mcGraph
-    (checkRunResidue prev)
-    ""
-    (plainModuleSeed seedVars)
-    accData
-    prog
-    prog
+  elabModuleStamp prev "" seedVars accData prog prog
 
 -- E5: like checkModuleFull but takes [implDecls] (core + every EARLIER module — NOT this
 -- module: foldModules only grows the accumulator for LATER modules, so a module is never in
@@ -3205,13 +3205,31 @@ checkModuleFullDiags gctx mid seedVars accData accAll prog =
       ordHere
       binopDispatchMethod
       unopMethod
+      (moduleUnimportedSelections gctx mid mctx)
+  let graph = initGraphOf initInputs
+  let (violations, order) = initRulesAndOrder initInputs graph
   each
     (v => match v
       ImpureValue name row loc =>
         pushTypeErrorAt mctx TToplevelEffect loc (topLevelEffectMsg name row)
       CyclicValue name path loc =>
-        pushTypeErrorAt mctx TCyclicValue loc (cyclicValueMsg name path))
-    (checkInitRules initInputs (initGraphOf initInputs))
+        pushTypeErrorAt mctx TCyclicValue loc (cyclicValueMsg name path)
+      UnimportedImpl name foreign path loc =>
+        pushTypeErrorAt
+          mctx
+          TInitUnimportedImpl
+          loc
+          (unimportedImplMsg mid name foreign path))
+    violations
+  -- I4: a top-level `main` is never initialised, so no declaration may read it.
+  match mainUseSite (mainSpellingsOf mctx declEnvsHere marked) marked
+    Some (loc, spelling) =>
+      pushTypeErrorAt mctx TMainUsed loc (mainUsedMsg spelling)
+    None => ()
+  gctx.crossRun.initOrdersRef :=
+    (mid, order) :: gctx.crossRun.initOrdersRef.value
+  gctx.crossRun.initReachRef :=
+    (mid, initReachSummary graph) :: gctx.crossRun.initReachRef.value
   (
     schemes,
     marked,
@@ -3219,6 +3237,60 @@ checkModuleFullDiags gctx mid seedVars accData accAll prog =
     reverseL mctx.mcCells.matchWarnings.value,
     mctx,
   )
+
+-- The spellings under which [marked] can name a top-level `main` (I4): the module's own,
+-- each name an import binds whose origin is a `main`, and `A.n` for each `import m as A`
+-- whose module exports a `main` as `n`.
+mainSpellingsOf : ModuleCtx -> DeclEnvs -> List Decl -> List MainSpelling
+mainSpellingsOf mctx envs marked =
+  let origins = mctx.mcCells.currentImportOriginsRef.value
+  let own =
+    if definesTopMain marked then
+      [MainSpelling { msName = "main", msOwner = None }]
+    else
+      []
+  let imported =
+    IdMap.foldlWithKey
+      (acc local definer =>
+        if optionOr local (omLookup local origins) == "main" then
+          MainSpelling { msName = local, msOwner = Some definer } :: acc
+        else
+          acc)
+      own
+      mctx.mcCells.currentImportDefinersRef.value
+  fold
+    (acc row => match row
+      (alias, source) =>
+        fold
+          (acc2 d => match d
+            (name, (definer, "main")) =>
+              MainSpelling {
+                  msName = "\{alias}.\{name}",
+                  msOwner = Some definer,
+                }
+                :: acc2
+            _ => acc2)
+          acc
+          (optionOr [] (omLookup source envs.deDefiners)))
+    imported
+    (aliasImports marked)
+
+-- The impl rows outside [mid]'s import closure, and the rows inside it that may run one
+-- (`carriedImplReach`), that the sites its check just queued may select
+-- (`unimportedSelections`), read from that stamping context.
+export
+moduleUnimportedSelections : GraphCtx ->
+  String ->
+  ModuleCtx ->
+  List (String, ImplRow)
+moduleUnimportedSelections gctx mid mctx = match gctx.graphRun.stampCtxs.value
+  c :: _ if c.scModule == mid =>
+    unimportedSelections
+      mctx
+      mid
+      (map fst (carriedImplReach mctx gctx.declEnvsRef.value mid))
+      c.scGoals
+  _ => panic "internal error: module `\{mid}` queued no stamping context"
 
 -- ── the other half of `selfDeclArities`, and it is NOT optional ──────────────
 -- `selfDeclArities` is a per-module VIEW; the ref it is written to is ALSO the ref the
@@ -3395,14 +3467,46 @@ elabModuleStamp : ModuleCtx ->
 elabModuleStamp prev mid seedVars accData implDecls prog =
   -- Stampers execute after graph inference via `drainStampQueue`, not here.
   -- See `StampCtx` and `moduleStampOrder` for the replay mechanism.
-  checkModuleFullImpl
-    prev.mcGraph
-    (checkRunResidue prev)
+  let seed = plainModuleSeed seedVars
+  withPreludeOrder
     mid
-    (plainModuleSeed seedVars)
-    accData
-    implDecls
-    prog
+    seed
+    (checkModuleFullImpl
+      prev.mcGraph
+      (checkRunResidue prev)
+      mid
+      seed
+      accData
+      implDecls
+      prog)
+
+-- The core pass's result, with the prelude's initialisation order recorded under its
+-- mangle id `core`, projected as `checkModuleFullDiags` projects a module's.  The core
+-- pass runs neither rule (I2, I3) on the prelude.  [mid] is the pass's module id; a
+-- module that is not the prelude records nothing here.
+withPreludeOrder : String ->
+  ModuleSeed ->
+  (ModuleBindings, List Decl, ModuleCtx) ->
+  (ModuleBindings, List Decl, ModuleCtx)
+withPreludeOrder mid seed (bindings, marked, mctx) =
+  let envs = mctx.mcGraph.declEnvsRef.value
+  let cross = mctx.mcGraph.crossRun
+  if isPreludeMid mid then
+    let inputs =
+      initInputsAt
+        "core"
+        seed
+        bindings
+        marked
+        mctx
+        envs
+        (declEnvsOrdOf "core" envs)
+        binopDispatchMethod
+        unopMethod
+        []
+    cross.initOrdersRef :=
+      ("core", initOrder (initGraphOf inputs)) :: cross.initOrdersRef.value
+  (bindings, marked, mctx)
 
 -- #2705: the drain at the core pass's freeze (`checkCoreMemoized`), at a recording
 -- module's end and at a keyed drive's graph end (`diagsServe`).  Nothing is
@@ -3450,7 +3554,7 @@ stampTailDecl top d = stampDeclWith top d
 (DUse false (UseGroup ("support" "diag_codes") ((mem "DiagCode" true))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "BinderId" true) (mem "ConPayload" true) (mem "Decl" true) (mem "Expr" true) (mem "FunClause" true) (mem "Ident" true) (mem "LetBind" true) (mem "Loc" true) (mem "Ns" true) (mem "Pat" true) (mem "PropParam" true) (mem "Super" true) (mem "Ty" true) (mem "TyConOrigin" true) (mem "UseMember" true) (mem "UsePath" true) (mem "Variant" true) (mem "identOriginFold" false) (mem "mkIdent" false))))
 (DUse false (UseGroup ("types" "scopes") ((mem "ScopeOwner" true))))
-(DUse false (UseGroup ("types" "tc_types") ((mem "ScopeClass" true) (mem "BuiltinClasses" true) (mem "CeRow" true) (mem "CheckRunSeed" true) (mem "ClassEnv" true) (mem "ConstraintReg" true) (mem "DeclaringBinder" true) (mem "DeclEnvModule" true) (mem "DrainFinding" true) (mem "EnvBinding" true) (mem "GoalKind" true) (mem "GraphCtx" true) (mem "GraphMarks" true) (mem "GroupCtx" true) (mem "ImplEnv" true) (mem "LiveGoal" true) (mem "MethodPredicateSlot" true) (mem "ModuleBindings" true) (mem "ModuleCtx" true) (mem "ModuleMarking" true) (mem "ModuleSeed" true) (mem "NumBoundary" true) (mem "NumBoundaryDisposition" true) (mem "NumGuard" true) (mem "ObligationSite" true) (mem "RecordInfo" true) (mem "ScopedMember" true) (mem "ScopedScheme" true) (mem "StandaloneOrigin" true) (mem "TcEnv" true) (mem "dynFor" false))))
+(DUse false (UseGroup ("types" "tc_types") ((mem "ScopeClass" true) (mem "BuiltinClasses" true) (mem "CeRow" true) (mem "CheckRunSeed" true) (mem "ClassEnv" true) (mem "ConstraintReg" true) (mem "DeclaringBinder" true) (mem "DeclEnvModule" true) (mem "DeclEnvs" true) (mem "DrainFinding" true) (mem "EnvBinding" true) (mem "GoalKind" true) (mem "GraphCtx" true) (mem "GraphMarks" true) (mem "GroupCtx" true) (mem "ImplEnv" true) (mem "ImplRow" false) (mem "LiveGoal" true) (mem "MethodPredicateSlot" true) (mem "ModuleBindings" true) (mem "ModuleCtx" true) (mem "ModuleMarking" true) (mem "ModuleSeed" true) (mem "NumBoundary" true) (mem "NumBoundaryDisposition" true) (mem "NumGuard" true) (mem "ObligationSite" true) (mem "RecordInfo" true) (mem "ScopedMember" true) (mem "ScopedScheme" true) (mem "StampCtx" true) (mem "StandaloneOrigin" true) (mem "TcEnv" true) (mem "dynFor" false))))
 (DUse false (UseGroup ("types" "repr") ((mem "IfaceRef" true) (mem "Mono" true) (mem "Scheme" true) (mem "VecObl" true))))
 (DUse false (UseGroup ("map") ((mem "Map" true))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "omDelete" false) (mem "omEmpty" false) (mem "omFromNames" false) (mem "omFromPairs" false) (mem "omHasKey" false) (mem "omInsert" false) (mem "omKeys" false) (mem "omLookup" false) (mem "omMapValues" false) (mem "OrdMap" false))))
@@ -3464,7 +3568,9 @@ stampTailDecl top d = stampDeclWith top d
 (DUse false (UseGroup ("types" "tc_mono") ((mem "containsI" false) (mem "dedupI" false) (mem "findTvarInMonos" false) (mem "monoArgUnboundIds" false) (mem "monoScheme" false) (mem "monoUnboundIds" false) (mem "schemeMono" false) (mem "tconBuiltin" false) (mem "tconUnresolved" false) (mem "tyVarNames" false) (mem "unquantifiedAuthIds" false))))
 (DUse false (UseGroup ("support" "util") ((mem "anyList" false) (mem "dedup" false) (mem "dedupBy" false) (mem "filterList" false) (mem "isEmptyL" false) (mem "isNonEmptyL" false) (mem "listLen" false) (mem "orElseOpt" false) (mem "reverseL" false))))
 (DUse false (UseGroup ("types" "tc_occurrence") ((mem "argDispatchIndicesById" false) (mem "binopDispatchMethod" false) (mem "unopMethod" false))))
-(DUse false (UseGroup ("types" "tc_init") ((mem "InitViolation" true) (mem "checkInitRules" false) (mem "initGraphOf" false) (mem "initInputsAt" false))))
+(DUse false (UseGroup ("types" "tc_init") ((mem "InitViolation" true) (mem "aliasImports" false) (mem "carriedImplReach" false) (mem "initGraphOf" false) (mem "initInputsAt" false) (mem "initOrder" false) (mem "initReachSummary" false) (mem "initRulesAndOrder" false))))
+(DUse false (UseGroup ("types" "tc_solve_entail") ((mem "unimportedSelections" false))))
+(DUse false (UseGroup ("types" "value_main") ((mem "MainSpelling" true) (mem "definesTopMain" false) (mem "mainUseSite" false) (mem "mainUsedMsg" false))))
 (DUse false (UseGroup ("types" "tc_solve") ((mem "determineByUniqueInstance" false) (mem "dropGoalsSince" false) (mem "goalsMark" false) (mem "improveByUniqueImpl" false) (mem "outerRigidIds" false) (mem "refileDeterminedRows" false) (mem "uOblArgs" false))))
 (DUse false (UseGroup ("types" "effect_authority") ((mem "authvarId" false) (mem "authVars" false))))
 (DUse false (UseGroup ("types" "tc_effects") ((mem "beginEffectSummaryScope" false) (mem "borrowedEffectCells" false) (mem "checkEffectEscape" false) (mem "checkUndeterminedRetEffVars" false) (mem "finishEffectSummaryScopeKeeping" false) (mem "flushPendingEscapes" false) (mem "freshEffectSummary" false) (mem "memberEffectRoots" false) (mem "reportEffectSummaryFailures" false))))
@@ -3478,7 +3584,7 @@ stampTailDecl top d = stampDeclWith top d
 (DUse false (UseGroup ("types" "tc_decls_types") ((mem "checkDeclaredKinds" false) (mem "kindScopeOf" false) (mem "checkDeclAuthorityUses" false) (mem "checkEffectParams" false) (mem "fromAstType" false))))
 (DUse false (UseGroup ("types" "tc_infer") ((mem "checkDeferredMatches" false) (mem "checkFixedWidthLiterals" false) (mem "checkWideLiterals" false) (mem "declareRigidVars" false) (mem "infer" false) (mem "inferMemberClauses" false) (mem "preunifySigsEx" false) (mem "valueSpanLoc" false))))
 (DUse false (UseGroup ("types" "tc_groups") ((mem "checkLetRecDecls" false) (mem "checkRecursiveValue" false) (mem "checkSigConstraintCoverage" false) (mem "checkSigsFixedByExpansive" false) (mem "checkSigsOverExpansive" false) (mem "checkSigsTooGeneral" false) (mem "declRefNames" false) (mem "depGraphMap" false) (mem "groupClauses" false) (mem "groupNames" false) (mem "isLetrecGroup" false) (mem "memberForce" false) (mem "nestedRequireGoals" false) (mem "quantifiableAuthorities" false) (mem "registerSchemeObligations" false) (mem "sccProtectedSignatureIds" false) (mem "sccSchemes" false))))
-(DUse false (UseGroup ("types" "tc_diag_text") ((mem "cyclicSuperIfaceMsg" false) (mem "cyclicValueMsg" false) (mem "ordinalSentinelMsg" false) (mem "topLevelEffectMsg" false))))
+(DUse false (UseGroup ("types" "tc_diag_text") ((mem "cyclicSuperIfaceMsg" false) (mem "cyclicValueMsg" false) (mem "ordinalSentinelMsg" false) (mem "topLevelEffectMsg" false) (mem "unimportedImplMsg" false))))
 (DUse false (UseGroup ("types" "effect_rows") ((mem "effrowNorm" false) (mem "pureRow" false))))
 (DUse false (UseGroup ("frontend" "desugar") ((mem "exprSpanLoc" false) (mem "joinLocs" false))))
 (DUse false (UseGroup ("types" "tc_foreign") ((mem "directExternSigs" false) (mem "externDecls" false) (mem "ffiCheckExternsCatalogRow" false) (mem "ffiCheckExternsCrossable" false) (mem "ffiCheckExternsLabelled" false) (mem "ffiCheckExternsShadow" false) (mem "ffiStampMode" false))))
@@ -3630,7 +3736,7 @@ stampTailDecl top d = stampDeclWith top d
 (DTypeSig false "ifaceMonoName" (TyFun (TyTuple (TyCon "IfaceRef") (TyApp (TyCon "List") (TyCon "Mono"))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Mono")))))
 (DFunDef false "ifaceMonoName" ((PTuple (PVar "ir") (PVar "monos"))) (EApp (EApp (EVar "map") (ELam ((PVar "mono")) (ETuple (EFieldAccess (EVar "ir") "irName") (EVar "mono")))) (EVar "monos")))
 (DTypeSig true "checkModuleFull" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Scheme"))) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyTuple (TyCon "ModuleBindings") (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "ModuleCtx")))))))
-(DFunDef false "checkModuleFull" ((PVar "prev") (PVar "seedVars") (PVar "accData") (PVar "prog")) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "checkModuleFullImpl") (EFieldAccess (EVar "prev") "mcGraph")) (EApp (EVar "checkRunResidue") (EVar "prev"))) (ELit (LString ""))) (EApp (EVar "plainModuleSeed") (EVar "seedVars"))) (EVar "accData")) (EVar "prog")) (EVar "prog")))
+(DFunDef false "checkModuleFull" ((PVar "prev") (PVar "seedVars") (PVar "accData") (PVar "prog")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "elabModuleStamp") (EVar "prev")) (ELit (LString ""))) (EVar "seedVars")) (EVar "accData")) (EVar "prog")) (EVar "prog")))
 (DTypeSig false "checkModuleFullImpl" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "CheckRunSeed") (TyFun (TyCon "String") (TyFun (TyCon "ModuleSeed") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyTuple (TyCon "ModuleBindings") (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "ModuleCtx"))))))))))
 (DFunDef false "checkModuleFullImpl" ((PVar "gctx") (PVar "runSeed") (PVar "mid") (PVar "seedVars") (PVar "_accData") (PVar "implDecls") (PVar "prog")) (EBlock (DoLet false false (PTuple (PVar "schemes") (PVar "marked") (PVar "mctx")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "checkBodyImpl") (EVar "gctx")) (EVar "runSeed")) (EVar "seedVars")) (EVar "mid")) (EVar "implDecls")) (EVar "prog"))) (DoExpr (EApp (EApp (EApp (EVar "enqueueStampCtx") (EVar "mctx")) (EVar "mid")) (EVar "implDecls"))) (DoExpr (ETuple (EVar "schemes") (EVar "marked") (EVar "mctx")))))
 (DTypeSig false "appendUniverseAccums" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "Unit")))))
@@ -3708,7 +3814,11 @@ stampTailDecl top d = stampDeclWith top d
 (DTypeSig false "definerRowsOf" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyTuple (TyCon "String") (TyCon "String")))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String")))))
 (DFunDef false "definerRowsOf" ((PVar "rows")) (EApp (EApp (EVar "map") (ELam ((PVar "e")) (ETuple (EApp (EVar "fst") (EVar "e")) (EApp (EVar "fst") (EApp (EVar "snd") (EVar "e")))))) (EVar "rows")))
 (DTypeSig true "checkModuleFullDiags" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "String") (TyFun (TyCon "ModuleSeed") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyTuple (TyCon "ModuleBindings") (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "TcDiag")) (TyApp (TyCon "List") (TyCon "TcDiag")) (TyCon "ModuleCtx")))))))))
-(DFunDef false "checkModuleFullDiags" ((PVar "gctx") (PVar "mid") (PVar "seedVars") (PVar "accData") (PVar "accAll") (PVar "prog")) (EBlock (DoLet false false (PVar "declEnvsHere") (EFieldAccess (EFieldAccess (EVar "gctx") "declEnvsRef") "value")) (DoLet false false (PVar "runSeed") (EApp (EVar "seedCheckRun") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EVar "prog") (EApp (EApp (EApp (EVar "importedCtorTypeDeclsFirstWins") (EVar "prog")) (EApp (EApp (EVar "declEnvsOrdOf") (EVar "mid")) (EVar "declEnvsHere"))) (EFieldAccess (EVar "declEnvsHere") "deModules"))) (EApp (EApp (EApp (EApp (EVar "oracleImportDecls") (EVar "gctx")) (EVar "prog")) (EApp (EApp (EVar "declEnvsOrdOf") (EVar "mid")) (EVar "declEnvsHere"))) (EFieldAccess (EVar "declEnvsHere") "deModules"))) (EVar "accData")))) (DoLet false false (PTuple (PVar "schemes") (PVar "marked") (PVar "mctx")) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "checkModuleFullImpl") (EVar "gctx")) (EVar "runSeed")) (EVar "mid")) (EVar "seedVars")) (EVar "accData")) (EVar "accAll")) (EVar "prog"))) (DoLet false false (PVar "ceHere") (EFieldAccess (EVar "declEnvsHere") "deIfaces")) (DoLet false false (PVar "ordHere") (EApp (EApp (EVar "declEnvsOrdOf") (EVar "mid")) (EVar "declEnvsHere"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "runFinalChecks") (EVar "mctx")) (EVar "prog")) (EVar "ceHere")) (EVar "ceHere")) (EFieldAccess (EVar "declEnvsHere") "deImpls")) (EFieldAccess (EVar "declEnvsHere") "deImpls")) (EVar "ordHere"))) (DoLet false false (PVar "initInputs") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "initInputsAt") (EVar "mid")) (EVar "seedVars")) (EVar "schemes")) (EVar "marked")) (EVar "mctx")) (EVar "declEnvsHere")) (EVar "ordHere")) (EVar "binopDispatchMethod")) (EVar "unopMethod"))) (DoExpr (EApp (EApp (EVar "each") (ELam ((PVar "v")) (EMatch (EVar "v") (arm (PCon "ImpureValue" (PVar "name") (PVar "row") (PVar "loc")) () (EApp (EApp (EApp (EApp (EVar "pushTypeErrorAt") (EVar "mctx")) (EVar "TToplevelEffect")) (EVar "loc")) (EApp (EApp (EVar "topLevelEffectMsg") (EVar "name")) (EVar "row")))) (arm (PCon "CyclicValue" (PVar "name") (PVar "path") (PVar "loc")) () (EApp (EApp (EApp (EApp (EVar "pushTypeErrorAt") (EVar "mctx")) (EVar "TCyclicValue")) (EVar "loc")) (EApp (EApp (EVar "cyclicValueMsg") (EVar "name")) (EVar "path"))))))) (EApp (EApp (EVar "checkInitRules") (EVar "initInputs")) (EApp (EVar "initGraphOf") (EVar "initInputs"))))) (DoExpr (ETuple (EVar "schemes") (EVar "marked") (EApp (EVar "reverseL") (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "typeErrors") "items") "value")) (EApp (EVar "reverseL") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "matchWarnings") "value")) (EVar "mctx")))))
+(DFunDef false "checkModuleFullDiags" ((PVar "gctx") (PVar "mid") (PVar "seedVars") (PVar "accData") (PVar "accAll") (PVar "prog")) (EBlock (DoLet false false (PVar "declEnvsHere") (EFieldAccess (EFieldAccess (EVar "gctx") "declEnvsRef") "value")) (DoLet false false (PVar "runSeed") (EApp (EVar "seedCheckRun") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EVar "prog") (EApp (EApp (EApp (EVar "importedCtorTypeDeclsFirstWins") (EVar "prog")) (EApp (EApp (EVar "declEnvsOrdOf") (EVar "mid")) (EVar "declEnvsHere"))) (EFieldAccess (EVar "declEnvsHere") "deModules"))) (EApp (EApp (EApp (EApp (EVar "oracleImportDecls") (EVar "gctx")) (EVar "prog")) (EApp (EApp (EVar "declEnvsOrdOf") (EVar "mid")) (EVar "declEnvsHere"))) (EFieldAccess (EVar "declEnvsHere") "deModules"))) (EVar "accData")))) (DoLet false false (PTuple (PVar "schemes") (PVar "marked") (PVar "mctx")) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "checkModuleFullImpl") (EVar "gctx")) (EVar "runSeed")) (EVar "mid")) (EVar "seedVars")) (EVar "accData")) (EVar "accAll")) (EVar "prog"))) (DoLet false false (PVar "ceHere") (EFieldAccess (EVar "declEnvsHere") "deIfaces")) (DoLet false false (PVar "ordHere") (EApp (EApp (EVar "declEnvsOrdOf") (EVar "mid")) (EVar "declEnvsHere"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "runFinalChecks") (EVar "mctx")) (EVar "prog")) (EVar "ceHere")) (EVar "ceHere")) (EFieldAccess (EVar "declEnvsHere") "deImpls")) (EFieldAccess (EVar "declEnvsHere") "deImpls")) (EVar "ordHere"))) (DoLet false false (PVar "initInputs") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "initInputsAt") (EVar "mid")) (EVar "seedVars")) (EVar "schemes")) (EVar "marked")) (EVar "mctx")) (EVar "declEnvsHere")) (EVar "ordHere")) (EVar "binopDispatchMethod")) (EVar "unopMethod")) (EApp (EApp (EApp (EVar "moduleUnimportedSelections") (EVar "gctx")) (EVar "mid")) (EVar "mctx")))) (DoLet false false (PVar "graph") (EApp (EVar "initGraphOf") (EVar "initInputs"))) (DoLet false false (PTuple (PVar "violations") (PVar "order")) (EApp (EApp (EVar "initRulesAndOrder") (EVar "initInputs")) (EVar "graph"))) (DoExpr (EApp (EApp (EVar "each") (ELam ((PVar "v")) (EMatch (EVar "v") (arm (PCon "ImpureValue" (PVar "name") (PVar "row") (PVar "loc")) () (EApp (EApp (EApp (EApp (EVar "pushTypeErrorAt") (EVar "mctx")) (EVar "TToplevelEffect")) (EVar "loc")) (EApp (EApp (EVar "topLevelEffectMsg") (EVar "name")) (EVar "row")))) (arm (PCon "CyclicValue" (PVar "name") (PVar "path") (PVar "loc")) () (EApp (EApp (EApp (EApp (EVar "pushTypeErrorAt") (EVar "mctx")) (EVar "TCyclicValue")) (EVar "loc")) (EApp (EApp (EVar "cyclicValueMsg") (EVar "name")) (EVar "path")))) (arm (PCon "UnimportedImpl" (PVar "name") (PVar "foreign") (PVar "path") (PVar "loc")) () (EApp (EApp (EApp (EApp (EVar "pushTypeErrorAt") (EVar "mctx")) (EVar "TInitUnimportedImpl")) (EVar "loc")) (EApp (EApp (EApp (EApp (EVar "unimportedImplMsg") (EVar "mid")) (EVar "name")) (EVar "foreign")) (EVar "path"))))))) (EVar "violations"))) (DoExpr (EMatch (EApp (EApp (EVar "mainUseSite") (EApp (EApp (EApp (EVar "mainSpellingsOf") (EVar "mctx")) (EVar "declEnvsHere")) (EVar "marked"))) (EVar "marked")) (arm (PCon "Some" (PTuple (PVar "loc") (PVar "spelling"))) () (EApp (EApp (EApp (EApp (EVar "pushTypeErrorAt") (EVar "mctx")) (EVar "TMainUsed")) (EVar "loc")) (EApp (EVar "mainUsedMsg") (EVar "spelling")))) (arm (PCon "None") () (ELit LUnit)))) (DoExpr (EApp (EApp (EVar "setRef") (EFieldAccess (EFieldAccess (EVar "gctx") "crossRun") "initOrdersRef")) (EBinOp "::" (ETuple (EVar "mid") (EVar "order")) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "gctx") "crossRun") "initOrdersRef") "value")))) (DoExpr (EApp (EApp (EVar "setRef") (EFieldAccess (EFieldAccess (EVar "gctx") "crossRun") "initReachRef")) (EBinOp "::" (ETuple (EVar "mid") (EApp (EVar "initReachSummary") (EVar "graph"))) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "gctx") "crossRun") "initReachRef") "value")))) (DoExpr (ETuple (EVar "schemes") (EVar "marked") (EApp (EVar "reverseL") (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "typeErrors") "items") "value")) (EApp (EVar "reverseL") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "matchWarnings") "value")) (EVar "mctx")))))
+(DTypeSig false "mainSpellingsOf" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "DeclEnvs") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "MainSpelling"))))))
+(DFunDef false "mainSpellingsOf" ((PVar "mctx") (PVar "envs") (PVar "marked")) (EBlock (DoLet false false (PVar "origins") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "currentImportOriginsRef") "value")) (DoLet false false (PVar "own") (EIf (EApp (EVar "definesTopMain") (EVar "marked")) (EListLit (ERecordCreate "MainSpelling" ((fa "msName" (ELit (LString "main"))) (fa "msOwner" (EVar "None"))))) (EListLit))) (DoLet false false (PVar "imported") (EApp (EApp (EApp (EVar "IdMap.foldlWithKey") (ELam ((PVar "acc") (PVar "local") (PVar "definer")) (EIf (EBinOp "==" (EApp (EApp (EVar "optionOr") (EVar "local")) (EApp (EApp (EVar "omLookup") (EVar "local")) (EVar "origins"))) (ELit (LString "main"))) (EBinOp "::" (ERecordCreate "MainSpelling" ((fa "msName" (EVar "local")) (fa "msOwner" (EApp (EVar "Some") (EVar "definer"))))) (EVar "acc")) (EVar "acc")))) (EVar "own")) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "currentImportDefinersRef") "value"))) (DoExpr (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "acc") (PVar "row")) (EMatch (EVar "row") (arm (PTuple (PVar "alias") (PVar "source")) () (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "acc2") (PVar "d")) (EMatch (EVar "d") (arm (PTuple (PVar "name") (PTuple (PVar "definer") (PLit (LString "main")))) () (EBinOp "::" (ERecordCreate "MainSpelling" ((fa "msName" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "alias"))) (ELit (LString "."))) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "")))) (fa "msOwner" (EApp (EVar "Some") (EVar "definer"))))) (EVar "acc2"))) (arm PWild () (EVar "acc2"))))) (EVar "acc")) (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "omLookup") (EVar "source")) (EFieldAccess (EVar "envs") "deDefiners")))))))) (EVar "imported")) (EApp (EVar "aliasImports") (EVar "marked"))))))
+(DTypeSig true "moduleUnimportedSelections" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "String") (TyFun (TyCon "ModuleCtx") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "ImplRow")))))))
+(DFunDef false "moduleUnimportedSelections" ((PVar "gctx") (PVar "mid") (PVar "mctx")) (EMatch (EFieldAccess (EFieldAccess (EFieldAccess (EVar "gctx") "graphRun") "stampCtxs") "value") (arm (PCons (PVar "c") PWild) ((GBool (EBinOp "==" (EFieldAccess (EVar "c") "scModule") (EVar "mid")))) (EApp (EApp (EApp (EApp (EVar "unimportedSelections") (EVar "mctx")) (EVar "mid")) (EApp (EApp (EVar "map") (EVar "fst")) (EApp (EApp (EApp (EVar "carriedImplReach") (EVar "mctx")) (EFieldAccess (EFieldAccess (EVar "gctx") "declEnvsRef") "value")) (EVar "mid")))) (EFieldAccess (EVar "c") "scGoals"))) (arm PWild () (EApp (EVar "panic") (EBinOp "++" (EBinOp "++" (ELit (LString "internal error: module `")) (EApp (EVar "$core.display") (EVar "mid"))) (ELit (LString "` queued no stamping context")))))))
 (DTypeSig false "selfNameRows" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyVar "a"))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyVar "a"))))))
 (DFunDef false "selfNameRows" ((PVar "prog") (PVar "old")) (EBlock (DoLet false false (PVar "own") (EApp (EApp (EVar "namesToSet") (EApp (EVar "declTopFnNames") (EVar "prog"))) (EVar "omEmpty"))) (DoExpr (EApp (EApp (EVar "filterList") (ELam ((PVar "e")) (EApp (EApp (EVar "omHasKey") (EApp (EVar "fst") (EVar "e"))) (EVar "own")))) (EVar "old")))))
 (DTypeSig false "attributeModuleEntries" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyVar "a"))) (TyApp (TyCon "List") (TyTuple (TyTuple (TyCon "String") (TyCon "String")) (TyVar "a")))))))
@@ -3728,7 +3838,9 @@ stampTailDecl top d = stampDeclWith top d
 (DFunDef false "ifaceMethodSlotKeys" ((PCons (PRec "DInterface" ((rf "name" None) (rf "methods" None) (rf "ifaceOrigin" None)) true) (PVar "rest"))) (EBinOp "++" (EApp (EApp (EVar "map") (EApp (EVar "methodSlotKey") (ERecordCreate "IfaceRef" ((fa "irName" (EVar "name")) (fa "irOrigin" (EVar "ifaceOrigin")))))) (EApp (EVar "ifaceMethodNames") (EVar "methods"))) (EApp (EVar "ifaceMethodSlotKeys") (EVar "rest"))))
 (DFunDef false "ifaceMethodSlotKeys" ((PCons PWild (PVar "rest"))) (EApp (EVar "ifaceMethodSlotKeys") (EVar "rest")))
 (DTypeSig true "elabModuleStamp" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Scheme"))) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyTuple (TyCon "ModuleBindings") (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "ModuleCtx")))))))))
-(DFunDef false "elabModuleStamp" ((PVar "prev") (PVar "mid") (PVar "seedVars") (PVar "accData") (PVar "implDecls") (PVar "prog")) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "checkModuleFullImpl") (EFieldAccess (EVar "prev") "mcGraph")) (EApp (EVar "checkRunResidue") (EVar "prev"))) (EVar "mid")) (EApp (EVar "plainModuleSeed") (EVar "seedVars"))) (EVar "accData")) (EVar "implDecls")) (EVar "prog")))
+(DFunDef false "elabModuleStamp" ((PVar "prev") (PVar "mid") (PVar "seedVars") (PVar "accData") (PVar "implDecls") (PVar "prog")) (EBlock (DoLet false false (PVar "seed") (EApp (EVar "plainModuleSeed") (EVar "seedVars"))) (DoExpr (EApp (EApp (EApp (EVar "withPreludeOrder") (EVar "mid")) (EVar "seed")) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "checkModuleFullImpl") (EFieldAccess (EVar "prev") "mcGraph")) (EApp (EVar "checkRunResidue") (EVar "prev"))) (EVar "mid")) (EVar "seed")) (EVar "accData")) (EVar "implDecls")) (EVar "prog"))))))
+(DTypeSig false "withPreludeOrder" (TyFun (TyCon "String") (TyFun (TyCon "ModuleSeed") (TyFun (TyTuple (TyCon "ModuleBindings") (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "ModuleCtx")) (TyTuple (TyCon "ModuleBindings") (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "ModuleCtx"))))))
+(DFunDef false "withPreludeOrder" ((PVar "mid") (PVar "seed") (PTuple (PVar "bindings") (PVar "marked") (PVar "mctx"))) (EBlock (DoLet false false (PVar "envs") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcGraph") "declEnvsRef") "value")) (DoLet false false (PVar "cross") (EFieldAccess (EFieldAccess (EVar "mctx") "mcGraph") "crossRun")) (DoExpr (EIf (EApp (EVar "isPreludeMid") (EVar "mid")) (EBlock (DoLet false false (PVar "inputs") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "initInputsAt") (ELit (LString "core"))) (EVar "seed")) (EVar "bindings")) (EVar "marked")) (EVar "mctx")) (EVar "envs")) (EApp (EApp (EVar "declEnvsOrdOf") (ELit (LString "core"))) (EVar "envs"))) (EVar "binopDispatchMethod")) (EVar "unopMethod")) (EListLit))) (DoExpr (EApp (EApp (EVar "setRef") (EFieldAccess (EVar "cross") "initOrdersRef")) (EBinOp "::" (ETuple (ELit (LString "core")) (EApp (EVar "initOrder") (EApp (EVar "initGraphOf") (EVar "inputs")))) (EFieldAccess (EFieldAccess (EVar "cross") "initOrdersRef") "value"))))) (ELit LUnit))) (DoExpr (ETuple (EVar "bindings") (EVar "marked") (EVar "mctx")))))
 (DTypeSig true "checkGraphFinish" (TyFun (TyCon "ModuleCtx") (TyApp (TyCon "List") (TyCon "DrainFinding"))))
 (DFunDef false "checkGraphFinish" ((PVar "mctx")) (EBlock (DoLet false false (PVar "savedSticky") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcGraph") "typeErrorsSticky") "value")) (DoLet false false (PVar "savedStickyDiags") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcGraph") "typeErrorsStickyDiags") "value")) (DoLet false false (PVar "holes") (EApp (EVar "drainStampQueue") (EVar "mctx"))) (DoExpr (EApp (EApp (EVar "setRef") (EFieldAccess (EFieldAccess (EVar "mctx") "mcGraph") "typeErrorsSticky")) (EVar "savedSticky"))) (DoExpr (EApp (EApp (EVar "setRef") (EFieldAccess (EFieldAccess (EVar "mctx") "mcGraph") "typeErrorsStickyDiags")) (EVar "savedStickyDiags"))) (DoExpr (EVar "holes"))))
 (DTypeSig false "stampGroupClauses" (TyFun (TyCon "ModuleMarking") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyTuple (TyApp (TyCon "List") (TyCon "Pat")) (TyCon "Expr")))) (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyTuple (TyApp (TyCon "List") (TyCon "Pat")) (TyCon "Expr"))))))))
@@ -3746,7 +3858,7 @@ stampTailDecl top d = stampDeclWith top d
 (DUse false (UseGroup ("support" "diag_codes") ((mem "DiagCode" true))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "BinderId" true) (mem "ConPayload" true) (mem "Decl" true) (mem "Expr" true) (mem "FunClause" true) (mem "Ident" true) (mem "LetBind" true) (mem "Loc" true) (mem "Ns" true) (mem "Pat" true) (mem "PropParam" true) (mem "Super" true) (mem "Ty" true) (mem "TyConOrigin" true) (mem "UseMember" true) (mem "UsePath" true) (mem "Variant" true) (mem "identOriginFold" false) (mem "mkIdent" false))))
 (DUse false (UseGroup ("types" "scopes") ((mem "ScopeOwner" true))))
-(DUse false (UseGroup ("types" "tc_types") ((mem "ScopeClass" true) (mem "BuiltinClasses" true) (mem "CeRow" true) (mem "CheckRunSeed" true) (mem "ClassEnv" true) (mem "ConstraintReg" true) (mem "DeclaringBinder" true) (mem "DeclEnvModule" true) (mem "DrainFinding" true) (mem "EnvBinding" true) (mem "GoalKind" true) (mem "GraphCtx" true) (mem "GraphMarks" true) (mem "GroupCtx" true) (mem "ImplEnv" true) (mem "LiveGoal" true) (mem "MethodPredicateSlot" true) (mem "ModuleBindings" true) (mem "ModuleCtx" true) (mem "ModuleMarking" true) (mem "ModuleSeed" true) (mem "NumBoundary" true) (mem "NumBoundaryDisposition" true) (mem "NumGuard" true) (mem "ObligationSite" true) (mem "RecordInfo" true) (mem "ScopedMember" true) (mem "ScopedScheme" true) (mem "StandaloneOrigin" true) (mem "TcEnv" true) (mem "dynFor" false))))
+(DUse false (UseGroup ("types" "tc_types") ((mem "ScopeClass" true) (mem "BuiltinClasses" true) (mem "CeRow" true) (mem "CheckRunSeed" true) (mem "ClassEnv" true) (mem "ConstraintReg" true) (mem "DeclaringBinder" true) (mem "DeclEnvModule" true) (mem "DeclEnvs" true) (mem "DrainFinding" true) (mem "EnvBinding" true) (mem "GoalKind" true) (mem "GraphCtx" true) (mem "GraphMarks" true) (mem "GroupCtx" true) (mem "ImplEnv" true) (mem "ImplRow" false) (mem "LiveGoal" true) (mem "MethodPredicateSlot" true) (mem "ModuleBindings" true) (mem "ModuleCtx" true) (mem "ModuleMarking" true) (mem "ModuleSeed" true) (mem "NumBoundary" true) (mem "NumBoundaryDisposition" true) (mem "NumGuard" true) (mem "ObligationSite" true) (mem "RecordInfo" true) (mem "ScopedMember" true) (mem "ScopedScheme" true) (mem "StampCtx" true) (mem "StandaloneOrigin" true) (mem "TcEnv" true) (mem "dynFor" false))))
 (DUse false (UseGroup ("types" "repr") ((mem "IfaceRef" true) (mem "Mono" true) (mem "Scheme" true) (mem "VecObl" true))))
 (DUse false (UseGroup ("map") ((mem "Map" true))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "omDelete" false) (mem "omEmpty" false) (mem "omFromNames" false) (mem "omFromPairs" false) (mem "omHasKey" false) (mem "omInsert" false) (mem "omKeys" false) (mem "omLookup" false) (mem "omMapValues" false) (mem "OrdMap" false))))
@@ -3760,7 +3872,9 @@ stampTailDecl top d = stampDeclWith top d
 (DUse false (UseGroup ("types" "tc_mono") ((mem "containsI" false) (mem "dedupI" false) (mem "findTvarInMonos" false) (mem "monoArgUnboundIds" false) (mem "monoScheme" false) (mem "monoUnboundIds" false) (mem "schemeMono" false) (mem "tconBuiltin" false) (mem "tconUnresolved" false) (mem "tyVarNames" false) (mem "unquantifiedAuthIds" false))))
 (DUse false (UseGroup ("support" "util") ((mem "anyList" false) (mem "dedup" false) (mem "dedupBy" false) (mem "filterList" false) (mem "isEmptyL" false) (mem "isNonEmptyL" false) (mem "listLen" false) (mem "orElseOpt" false) (mem "reverseL" false))))
 (DUse false (UseGroup ("types" "tc_occurrence") ((mem "argDispatchIndicesById" false) (mem "binopDispatchMethod" false) (mem "unopMethod" false))))
-(DUse false (UseGroup ("types" "tc_init") ((mem "InitViolation" true) (mem "checkInitRules" false) (mem "initGraphOf" false) (mem "initInputsAt" false))))
+(DUse false (UseGroup ("types" "tc_init") ((mem "InitViolation" true) (mem "aliasImports" false) (mem "carriedImplReach" false) (mem "initGraphOf" false) (mem "initInputsAt" false) (mem "initOrder" false) (mem "initReachSummary" false) (mem "initRulesAndOrder" false))))
+(DUse false (UseGroup ("types" "tc_solve_entail") ((mem "unimportedSelections" false))))
+(DUse false (UseGroup ("types" "value_main") ((mem "MainSpelling" true) (mem "definesTopMain" false) (mem "mainUseSite" false) (mem "mainUsedMsg" false))))
 (DUse false (UseGroup ("types" "tc_solve") ((mem "determineByUniqueInstance" false) (mem "dropGoalsSince" false) (mem "goalsMark" false) (mem "improveByUniqueImpl" false) (mem "outerRigidIds" false) (mem "refileDeterminedRows" false) (mem "uOblArgs" false))))
 (DUse false (UseGroup ("types" "effect_authority") ((mem "authvarId" false) (mem "authVars" false))))
 (DUse false (UseGroup ("types" "tc_effects") ((mem "beginEffectSummaryScope" false) (mem "borrowedEffectCells" false) (mem "checkEffectEscape" false) (mem "checkUndeterminedRetEffVars" false) (mem "finishEffectSummaryScopeKeeping" false) (mem "flushPendingEscapes" false) (mem "freshEffectSummary" false) (mem "memberEffectRoots" false) (mem "reportEffectSummaryFailures" false))))
@@ -3774,7 +3888,7 @@ stampTailDecl top d = stampDeclWith top d
 (DUse false (UseGroup ("types" "tc_decls_types") ((mem "checkDeclaredKinds" false) (mem "kindScopeOf" false) (mem "checkDeclAuthorityUses" false) (mem "checkEffectParams" false) (mem "fromAstType" false))))
 (DUse false (UseGroup ("types" "tc_infer") ((mem "checkDeferredMatches" false) (mem "checkFixedWidthLiterals" false) (mem "checkWideLiterals" false) (mem "declareRigidVars" false) (mem "infer" false) (mem "inferMemberClauses" false) (mem "preunifySigsEx" false) (mem "valueSpanLoc" false))))
 (DUse false (UseGroup ("types" "tc_groups") ((mem "checkLetRecDecls" false) (mem "checkRecursiveValue" false) (mem "checkSigConstraintCoverage" false) (mem "checkSigsFixedByExpansive" false) (mem "checkSigsOverExpansive" false) (mem "checkSigsTooGeneral" false) (mem "declRefNames" false) (mem "depGraphMap" false) (mem "groupClauses" false) (mem "groupNames" false) (mem "isLetrecGroup" false) (mem "memberForce" false) (mem "nestedRequireGoals" false) (mem "quantifiableAuthorities" false) (mem "registerSchemeObligations" false) (mem "sccProtectedSignatureIds" false) (mem "sccSchemes" false))))
-(DUse false (UseGroup ("types" "tc_diag_text") ((mem "cyclicSuperIfaceMsg" false) (mem "cyclicValueMsg" false) (mem "ordinalSentinelMsg" false) (mem "topLevelEffectMsg" false))))
+(DUse false (UseGroup ("types" "tc_diag_text") ((mem "cyclicSuperIfaceMsg" false) (mem "cyclicValueMsg" false) (mem "ordinalSentinelMsg" false) (mem "topLevelEffectMsg" false) (mem "unimportedImplMsg" false))))
 (DUse false (UseGroup ("types" "effect_rows") ((mem "effrowNorm" false) (mem "pureRow" false))))
 (DUse false (UseGroup ("frontend" "desugar") ((mem "exprSpanLoc" false) (mem "joinLocs" false))))
 (DUse false (UseGroup ("types" "tc_foreign") ((mem "directExternSigs" false) (mem "externDecls" false) (mem "ffiCheckExternsCatalogRow" false) (mem "ffiCheckExternsCrossable" false) (mem "ffiCheckExternsLabelled" false) (mem "ffiCheckExternsShadow" false) (mem "ffiStampMode" false))))
@@ -3926,7 +4040,7 @@ stampTailDecl top d = stampDeclWith top d
 (DTypeSig false "ifaceMonoName" (TyFun (TyTuple (TyCon "IfaceRef") (TyApp (TyCon "List") (TyCon "Mono"))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Mono")))))
 (DFunDef false "ifaceMonoName" ((PTuple (PVar "ir") (PVar "monos"))) (EApp (EApp (EMethodRef "map") (ELam ((PVar "mono")) (ETuple (EFieldAccess (EVar "ir") "irName") (EVar "mono")))) (EVar "monos")))
 (DTypeSig true "checkModuleFull" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Scheme"))) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyTuple (TyCon "ModuleBindings") (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "ModuleCtx")))))))
-(DFunDef false "checkModuleFull" ((PVar "prev") (PVar "seedVars") (PVar "accData") (PVar "prog")) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "checkModuleFullImpl") (EFieldAccess (EVar "prev") "mcGraph")) (EApp (EVar "checkRunResidue") (EVar "prev"))) (ELit (LString ""))) (EApp (EVar "plainModuleSeed") (EVar "seedVars"))) (EVar "accData")) (EVar "prog")) (EVar "prog")))
+(DFunDef false "checkModuleFull" ((PVar "prev") (PVar "seedVars") (PVar "accData") (PVar "prog")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "elabModuleStamp") (EVar "prev")) (ELit (LString ""))) (EVar "seedVars")) (EVar "accData")) (EVar "prog")) (EVar "prog")))
 (DTypeSig false "checkModuleFullImpl" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "CheckRunSeed") (TyFun (TyCon "String") (TyFun (TyCon "ModuleSeed") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyTuple (TyCon "ModuleBindings") (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "ModuleCtx"))))))))))
 (DFunDef false "checkModuleFullImpl" ((PVar "gctx") (PVar "runSeed") (PVar "mid") (PVar "seedVars") (PVar "_accData") (PVar "implDecls") (PVar "prog")) (EBlock (DoLet false false (PTuple (PVar "schemes") (PVar "marked") (PVar "mctx")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "checkBodyImpl") (EVar "gctx")) (EVar "runSeed")) (EVar "seedVars")) (EVar "mid")) (EVar "implDecls")) (EVar "prog"))) (DoExpr (EApp (EApp (EApp (EVar "enqueueStampCtx") (EVar "mctx")) (EVar "mid")) (EVar "implDecls"))) (DoExpr (ETuple (EVar "schemes") (EVar "marked") (EVar "mctx")))))
 (DTypeSig false "appendUniverseAccums" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "Unit")))))
@@ -4004,7 +4118,11 @@ stampTailDecl top d = stampDeclWith top d
 (DTypeSig false "definerRowsOf" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyTuple (TyCon "String") (TyCon "String")))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String")))))
 (DFunDef false "definerRowsOf" ((PVar "rows")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "e")) (ETuple (EApp (EVar "fst") (EVar "e")) (EApp (EVar "fst") (EApp (EVar "snd") (EVar "e")))))) (EVar "rows")))
 (DTypeSig true "checkModuleFullDiags" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "String") (TyFun (TyCon "ModuleSeed") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyTuple (TyCon "ModuleBindings") (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "TcDiag")) (TyApp (TyCon "List") (TyCon "TcDiag")) (TyCon "ModuleCtx")))))))))
-(DFunDef false "checkModuleFullDiags" ((PVar "gctx") (PVar "mid") (PVar "seedVars") (PVar "accData") (PVar "accAll") (PVar "prog")) (EBlock (DoLet false false (PVar "declEnvsHere") (EFieldAccess (EFieldAccess (EVar "gctx") "declEnvsRef") "value")) (DoLet false false (PVar "runSeed") (EApp (EVar "seedCheckRun") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EVar "prog") (EApp (EApp (EApp (EVar "importedCtorTypeDeclsFirstWins") (EVar "prog")) (EApp (EApp (EVar "declEnvsOrdOf") (EVar "mid")) (EVar "declEnvsHere"))) (EFieldAccess (EVar "declEnvsHere") "deModules"))) (EApp (EApp (EApp (EApp (EVar "oracleImportDecls") (EVar "gctx")) (EVar "prog")) (EApp (EApp (EVar "declEnvsOrdOf") (EVar "mid")) (EVar "declEnvsHere"))) (EFieldAccess (EVar "declEnvsHere") "deModules"))) (EVar "accData")))) (DoLet false false (PTuple (PVar "schemes") (PVar "marked") (PVar "mctx")) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "checkModuleFullImpl") (EVar "gctx")) (EVar "runSeed")) (EVar "mid")) (EVar "seedVars")) (EVar "accData")) (EVar "accAll")) (EVar "prog"))) (DoLet false false (PVar "ceHere") (EFieldAccess (EVar "declEnvsHere") "deIfaces")) (DoLet false false (PVar "ordHere") (EApp (EApp (EVar "declEnvsOrdOf") (EVar "mid")) (EVar "declEnvsHere"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "runFinalChecks") (EVar "mctx")) (EVar "prog")) (EVar "ceHere")) (EVar "ceHere")) (EFieldAccess (EVar "declEnvsHere") "deImpls")) (EFieldAccess (EVar "declEnvsHere") "deImpls")) (EVar "ordHere"))) (DoLet false false (PVar "initInputs") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "initInputsAt") (EVar "mid")) (EVar "seedVars")) (EVar "schemes")) (EVar "marked")) (EVar "mctx")) (EVar "declEnvsHere")) (EVar "ordHere")) (EVar "binopDispatchMethod")) (EVar "unopMethod"))) (DoExpr (EApp (EApp (EVar "each") (ELam ((PVar "v")) (EMatch (EVar "v") (arm (PCon "ImpureValue" (PVar "name") (PVar "row") (PVar "loc")) () (EApp (EApp (EApp (EApp (EVar "pushTypeErrorAt") (EVar "mctx")) (EVar "TToplevelEffect")) (EVar "loc")) (EApp (EApp (EVar "topLevelEffectMsg") (EVar "name")) (EVar "row")))) (arm (PCon "CyclicValue" (PVar "name") (PVar "path") (PVar "loc")) () (EApp (EApp (EApp (EApp (EVar "pushTypeErrorAt") (EVar "mctx")) (EVar "TCyclicValue")) (EVar "loc")) (EApp (EApp (EVar "cyclicValueMsg") (EVar "name")) (EVar "path"))))))) (EApp (EApp (EVar "checkInitRules") (EVar "initInputs")) (EApp (EVar "initGraphOf") (EVar "initInputs"))))) (DoExpr (ETuple (EVar "schemes") (EVar "marked") (EApp (EVar "reverseL") (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "typeErrors") "items") "value")) (EApp (EVar "reverseL") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "matchWarnings") "value")) (EVar "mctx")))))
+(DFunDef false "checkModuleFullDiags" ((PVar "gctx") (PVar "mid") (PVar "seedVars") (PVar "accData") (PVar "accAll") (PVar "prog")) (EBlock (DoLet false false (PVar "declEnvsHere") (EFieldAccess (EFieldAccess (EVar "gctx") "declEnvsRef") "value")) (DoLet false false (PVar "runSeed") (EApp (EVar "seedCheckRun") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EVar "prog") (EApp (EApp (EApp (EVar "importedCtorTypeDeclsFirstWins") (EVar "prog")) (EApp (EApp (EVar "declEnvsOrdOf") (EVar "mid")) (EVar "declEnvsHere"))) (EFieldAccess (EVar "declEnvsHere") "deModules"))) (EApp (EApp (EApp (EApp (EVar "oracleImportDecls") (EVar "gctx")) (EVar "prog")) (EApp (EApp (EVar "declEnvsOrdOf") (EVar "mid")) (EVar "declEnvsHere"))) (EFieldAccess (EVar "declEnvsHere") "deModules"))) (EVar "accData")))) (DoLet false false (PTuple (PVar "schemes") (PVar "marked") (PVar "mctx")) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "checkModuleFullImpl") (EVar "gctx")) (EVar "runSeed")) (EVar "mid")) (EVar "seedVars")) (EVar "accData")) (EVar "accAll")) (EVar "prog"))) (DoLet false false (PVar "ceHere") (EFieldAccess (EVar "declEnvsHere") "deIfaces")) (DoLet false false (PVar "ordHere") (EApp (EApp (EVar "declEnvsOrdOf") (EVar "mid")) (EVar "declEnvsHere"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "runFinalChecks") (EVar "mctx")) (EVar "prog")) (EVar "ceHere")) (EVar "ceHere")) (EFieldAccess (EVar "declEnvsHere") "deImpls")) (EFieldAccess (EVar "declEnvsHere") "deImpls")) (EVar "ordHere"))) (DoLet false false (PVar "initInputs") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "initInputsAt") (EVar "mid")) (EVar "seedVars")) (EVar "schemes")) (EVar "marked")) (EVar "mctx")) (EVar "declEnvsHere")) (EVar "ordHere")) (EVar "binopDispatchMethod")) (EVar "unopMethod")) (EApp (EApp (EApp (EVar "moduleUnimportedSelections") (EVar "gctx")) (EVar "mid")) (EVar "mctx")))) (DoLet false false (PVar "graph") (EApp (EVar "initGraphOf") (EVar "initInputs"))) (DoLet false false (PTuple (PVar "violations") (PVar "order")) (EApp (EApp (EVar "initRulesAndOrder") (EVar "initInputs")) (EVar "graph"))) (DoExpr (EApp (EApp (EVar "each") (ELam ((PVar "v")) (EMatch (EVar "v") (arm (PCon "ImpureValue" (PVar "name") (PVar "row") (PVar "loc")) () (EApp (EApp (EApp (EApp (EVar "pushTypeErrorAt") (EVar "mctx")) (EVar "TToplevelEffect")) (EVar "loc")) (EApp (EApp (EVar "topLevelEffectMsg") (EVar "name")) (EVar "row")))) (arm (PCon "CyclicValue" (PVar "name") (PVar "path") (PVar "loc")) () (EApp (EApp (EApp (EApp (EVar "pushTypeErrorAt") (EVar "mctx")) (EVar "TCyclicValue")) (EVar "loc")) (EApp (EApp (EVar "cyclicValueMsg") (EVar "name")) (EVar "path")))) (arm (PCon "UnimportedImpl" (PVar "name") (PVar "foreign") (PVar "path") (PVar "loc")) () (EApp (EApp (EApp (EApp (EVar "pushTypeErrorAt") (EVar "mctx")) (EVar "TInitUnimportedImpl")) (EVar "loc")) (EApp (EApp (EApp (EApp (EVar "unimportedImplMsg") (EVar "mid")) (EVar "name")) (EVar "foreign")) (EVar "path"))))))) (EVar "violations"))) (DoExpr (EMatch (EApp (EApp (EVar "mainUseSite") (EApp (EApp (EApp (EVar "mainSpellingsOf") (EVar "mctx")) (EVar "declEnvsHere")) (EVar "marked"))) (EVar "marked")) (arm (PCon "Some" (PTuple (PVar "loc") (PVar "spelling"))) () (EApp (EApp (EApp (EApp (EVar "pushTypeErrorAt") (EVar "mctx")) (EVar "TMainUsed")) (EVar "loc")) (EApp (EVar "mainUsedMsg") (EVar "spelling")))) (arm (PCon "None") () (ELit LUnit)))) (DoExpr (EApp (EApp (EVar "setRef") (EFieldAccess (EFieldAccess (EVar "gctx") "crossRun") "initOrdersRef")) (EBinOp "::" (ETuple (EVar "mid") (EVar "order")) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "gctx") "crossRun") "initOrdersRef") "value")))) (DoExpr (EApp (EApp (EVar "setRef") (EFieldAccess (EFieldAccess (EVar "gctx") "crossRun") "initReachRef")) (EBinOp "::" (ETuple (EVar "mid") (EApp (EVar "initReachSummary") (EVar "graph"))) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "gctx") "crossRun") "initReachRef") "value")))) (DoExpr (ETuple (EVar "schemes") (EVar "marked") (EApp (EVar "reverseL") (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "typeErrors") "items") "value")) (EApp (EVar "reverseL") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "matchWarnings") "value")) (EVar "mctx")))))
+(DTypeSig false "mainSpellingsOf" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "DeclEnvs") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "MainSpelling"))))))
+(DFunDef false "mainSpellingsOf" ((PVar "mctx") (PVar "envs") (PVar "marked")) (EBlock (DoLet false false (PVar "origins") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "currentImportOriginsRef") "value")) (DoLet false false (PVar "own") (EIf (EApp (EVar "definesTopMain") (EVar "marked")) (EListLit (ERecordCreate "MainSpelling" ((fa "msName" (ELit (LString "main"))) (fa "msOwner" (EVar "None"))))) (EListLit))) (DoLet false false (PVar "imported") (EApp (EApp (EApp (EVar "IdMap.foldlWithKey") (ELam ((PVar "acc") (PVar "local") (PVar "definer")) (EIf (EBinOp "==" (EApp (EApp (EVar "optionOr") (EVar "local")) (EApp (EApp (EVar "omLookup") (EVar "local")) (EVar "origins"))) (ELit (LString "main"))) (EBinOp "::" (ERecordCreate "MainSpelling" ((fa "msName" (EVar "local")) (fa "msOwner" (EApp (EVar "Some") (EVar "definer"))))) (EVar "acc")) (EVar "acc")))) (EVar "own")) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "currentImportDefinersRef") "value"))) (DoExpr (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "acc") (PVar "row")) (EMatch (EVar "row") (arm (PTuple (PVar "alias") (PVar "source")) () (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "acc2") (PVar "d")) (EMatch (EVar "d") (arm (PTuple (PVar "name") (PTuple (PVar "definer") (PLit (LString "main")))) () (EBinOp "::" (ERecordCreate "MainSpelling" ((fa "msName" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "alias"))) (ELit (LString "."))) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "")))) (fa "msOwner" (EApp (EVar "Some") (EVar "definer"))))) (EVar "acc2"))) (arm PWild () (EVar "acc2"))))) (EVar "acc")) (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "omLookup") (EVar "source")) (EFieldAccess (EVar "envs") "deDefiners")))))))) (EVar "imported")) (EApp (EVar "aliasImports") (EVar "marked"))))))
+(DTypeSig true "moduleUnimportedSelections" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "String") (TyFun (TyCon "ModuleCtx") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "ImplRow")))))))
+(DFunDef false "moduleUnimportedSelections" ((PVar "gctx") (PVar "mid") (PVar "mctx")) (EMatch (EFieldAccess (EFieldAccess (EFieldAccess (EVar "gctx") "graphRun") "stampCtxs") "value") (arm (PCons (PVar "c") PWild) ((GBool (EBinOp "==" (EFieldAccess (EVar "c") "scModule") (EVar "mid")))) (EApp (EApp (EApp (EApp (EVar "unimportedSelections") (EVar "mctx")) (EVar "mid")) (EApp (EApp (EMethodRef "map") (EVar "fst")) (EApp (EApp (EApp (EVar "carriedImplReach") (EVar "mctx")) (EFieldAccess (EFieldAccess (EVar "gctx") "declEnvsRef") "value")) (EVar "mid")))) (EFieldAccess (EVar "c") "scGoals"))) (arm PWild () (EApp (EVar "panic") (EBinOp "++" (EBinOp "++" (ELit (LString "internal error: module `")) (EApp (EVar "$core.display") (EVar "mid"))) (ELit (LString "` queued no stamping context")))))))
 (DTypeSig false "selfNameRows" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyVar "a"))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyVar "a"))))))
 (DFunDef false "selfNameRows" ((PVar "prog") (PVar "old")) (EBlock (DoLet false false (PVar "own") (EApp (EApp (EVar "namesToSet") (EApp (EVar "declTopFnNames") (EVar "prog"))) (EVar "omEmpty"))) (DoExpr (EApp (EApp (EVar "filterList") (ELam ((PVar "e")) (EApp (EApp (EVar "omHasKey") (EApp (EVar "fst") (EVar "e"))) (EVar "own")))) (EVar "old")))))
 (DTypeSig false "attributeModuleEntries" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyVar "a"))) (TyApp (TyCon "List") (TyTuple (TyTuple (TyCon "String") (TyCon "String")) (TyVar "a")))))))
@@ -4024,7 +4142,9 @@ stampTailDecl top d = stampDeclWith top d
 (DFunDef false "ifaceMethodSlotKeys" ((PCons (PRec "DInterface" ((rf "name" None) (rf "methods" None) (rf "ifaceOrigin" None)) true) (PVar "rest"))) (EBinOp "++" (EApp (EApp (EMethodRef "map") (EApp (EVar "methodSlotKey") (ERecordCreate "IfaceRef" ((fa "irName" (EVar "name")) (fa "irOrigin" (EVar "ifaceOrigin")))))) (EApp (EVar "ifaceMethodNames") (EVar "methods"))) (EApp (EVar "ifaceMethodSlotKeys") (EVar "rest"))))
 (DFunDef false "ifaceMethodSlotKeys" ((PCons PWild (PVar "rest"))) (EApp (EVar "ifaceMethodSlotKeys") (EVar "rest")))
 (DTypeSig true "elabModuleStamp" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Scheme"))) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyTuple (TyCon "ModuleBindings") (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "ModuleCtx")))))))))
-(DFunDef false "elabModuleStamp" ((PVar "prev") (PVar "mid") (PVar "seedVars") (PVar "accData") (PVar "implDecls") (PVar "prog")) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "checkModuleFullImpl") (EFieldAccess (EVar "prev") "mcGraph")) (EApp (EVar "checkRunResidue") (EVar "prev"))) (EVar "mid")) (EApp (EVar "plainModuleSeed") (EVar "seedVars"))) (EVar "accData")) (EVar "implDecls")) (EVar "prog")))
+(DFunDef false "elabModuleStamp" ((PVar "prev") (PVar "mid") (PVar "seedVars") (PVar "accData") (PVar "implDecls") (PVar "prog")) (EBlock (DoLet false false (PVar "seed") (EApp (EVar "plainModuleSeed") (EVar "seedVars"))) (DoExpr (EApp (EApp (EApp (EVar "withPreludeOrder") (EVar "mid")) (EVar "seed")) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "checkModuleFullImpl") (EFieldAccess (EVar "prev") "mcGraph")) (EApp (EVar "checkRunResidue") (EVar "prev"))) (EVar "mid")) (EVar "seed")) (EVar "accData")) (EVar "implDecls")) (EVar "prog"))))))
+(DTypeSig false "withPreludeOrder" (TyFun (TyCon "String") (TyFun (TyCon "ModuleSeed") (TyFun (TyTuple (TyCon "ModuleBindings") (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "ModuleCtx")) (TyTuple (TyCon "ModuleBindings") (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "ModuleCtx"))))))
+(DFunDef false "withPreludeOrder" ((PVar "mid") (PVar "seed") (PTuple (PVar "bindings") (PVar "marked") (PVar "mctx"))) (EBlock (DoLet false false (PVar "envs") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcGraph") "declEnvsRef") "value")) (DoLet false false (PVar "cross") (EFieldAccess (EFieldAccess (EVar "mctx") "mcGraph") "crossRun")) (DoExpr (EIf (EApp (EVar "isPreludeMid") (EVar "mid")) (EBlock (DoLet false false (PVar "inputs") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "initInputsAt") (ELit (LString "core"))) (EVar "seed")) (EVar "bindings")) (EVar "marked")) (EVar "mctx")) (EVar "envs")) (EApp (EApp (EVar "declEnvsOrdOf") (ELit (LString "core"))) (EVar "envs"))) (EVar "binopDispatchMethod")) (EVar "unopMethod")) (EListLit))) (DoExpr (EApp (EApp (EVar "setRef") (EFieldAccess (EVar "cross") "initOrdersRef")) (EBinOp "::" (ETuple (ELit (LString "core")) (EApp (EVar "initOrder") (EApp (EVar "initGraphOf") (EVar "inputs")))) (EFieldAccess (EFieldAccess (EVar "cross") "initOrdersRef") "value"))))) (ELit LUnit))) (DoExpr (ETuple (EVar "bindings") (EVar "marked") (EVar "mctx")))))
 (DTypeSig true "checkGraphFinish" (TyFun (TyCon "ModuleCtx") (TyApp (TyCon "List") (TyCon "DrainFinding"))))
 (DFunDef false "checkGraphFinish" ((PVar "mctx")) (EBlock (DoLet false false (PVar "savedSticky") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcGraph") "typeErrorsSticky") "value")) (DoLet false false (PVar "savedStickyDiags") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcGraph") "typeErrorsStickyDiags") "value")) (DoLet false false (PVar "holes") (EApp (EVar "drainStampQueue") (EVar "mctx"))) (DoExpr (EApp (EApp (EVar "setRef") (EFieldAccess (EFieldAccess (EVar "mctx") "mcGraph") "typeErrorsSticky")) (EVar "savedSticky"))) (DoExpr (EApp (EApp (EVar "setRef") (EFieldAccess (EFieldAccess (EVar "mctx") "mcGraph") "typeErrorsStickyDiags")) (EVar "savedStickyDiags"))) (DoExpr (EVar "holes"))))
 (DTypeSig false "stampGroupClauses" (TyFun (TyCon "ModuleMarking") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyTuple (TyApp (TyCon "List") (TyCon "Pat")) (TyCon "Expr")))) (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyTuple (TyApp (TyCon "List") (TyCon "Pat")) (TyCon "Expr"))))))))

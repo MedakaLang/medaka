@@ -387,8 +387,8 @@ crc32Update : Int -> Int -> Int   -- running crc, byte -> new crc
 ```
 
 Build the 256-entry table once into an `Array Int` at module level. This is
-also the first real test in this tree of a **lazily-initialized top-level
-table** in a hot path.
+also the first real test in this tree of a **top-level table** initialised
+at startup, read in a hot path.
 
 Adler-32 (zlib, Phase 6) is simpler, with one trap: two running sums mod 65521,
 where **`s1` initializes to 1 and `s2` to 0 — not both zero.** Carrying over

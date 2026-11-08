@@ -16,6 +16,7 @@ import test.{
   expectAll,
   expectEach,
   expectEqual,
+  expectFalse,
   expectNotEqual,
   expectTextContainsAll,
   expectTrue,
@@ -362,6 +363,7 @@ test "two occurrences of one binder id stay one binder" =
       []
       DeclFacts {
         factSymbolOrigins = None,
+        factInitOrder = None,
         factMethodResults = [
           MethodResultFact {
             iface = "left::I",
@@ -529,6 +531,7 @@ roundTripFields = [
   "(CRecordUpdate ",
   "(LFloat ",
   "(binder-types",
+  "(init-order",
   "(LInt 4611686018427387903)",
   "(LInt -4611686018427387904)",
 ]
@@ -648,6 +651,8 @@ test "origin codec retains owner rows and generated component lists" =
   let encoded = cprogramToSexp prog
   expectEqual encoded (cprogramToSexp (parseCProgram encoded))
 
+-- A nullary impl method is evaluated per occurrence, so lowering mints no CAF
+-- for one (`disp_single` declares one).
 memoOriginRoundTrip : Unit -> <IO, FileRead> Result String Expectation
 memoOriginRoundTrip () = do
   rsrc <- readFile (underRoot "stdlib/runtime.mdk")
@@ -661,13 +666,11 @@ memoOriginRoundTrip () = do
   let text = cprogramToSexp prog
   Ok
     (expectAll [
-      expectTextContainsAll
-        ["$memo_Int_def", "(generated \"nullary-memo\" (\"Int\" \"def\"))"]
-        text,
+      labelFail "no nullary-memo CAF" (expectFalse (S.contains "$memo_" text)),
       expectEqual text (cprogramToSexp (parseCProgram text)),
     ])
 
-test "lowered nullary memo origin survives the codec" =
+test "a lowered nullary impl method mints no CAF, and its origins survive the codec" =
   match memoOriginRoundTrip ()
     Ok verdict => verdict
     Err e => fail e

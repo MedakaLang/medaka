@@ -296,16 +296,16 @@ test "a whole module may not leave a generated symbol only declared" = expectAll
     labelFail
       "whole: a generated declaration is unresolved"
       (expectEqual
-        [UndefinedReference "mdk_force_x" (at "x")]
+        [UndefinedReference "mdk_init_x" (at "x")]
         (verdictIn WholeModule [
-          declareSymbol (Generated "mdk_force_x") (words []) (at "x"),
+          declareSymbol (Generated "mdk_init_x") (words []) (at "x"),
         ])),
     labelFail
       "half: the other half defines it"
       (expectEqual
         []
         (verdictIn ModuleHalf [
-          declareSymbol (Generated "mdk_force_x") (words []) (at "x"),
+          declareSymbol (Generated "mdk_init_x") (words []) (at "x"),
         ])),
     labelFail
       "whole: a foreign declaration is the link's"
@@ -422,7 +422,7 @@ test "a prototype renders as define and declare write it" = expectAll [
     (prototypeText
       "mdk_panic_at"
       (FuncProto "void" [LlvmParam "i64" "", LlvmParam "i64" ""] " noreturn")),
-  expectEqual "i64 @mdk_force_x()" (prototypeText "mdk_force_x" (words [])),
+  expectEqual "i64 @mdk_init_x()" (prototypeText "mdk_init_x" (words [])),
 ]
 
 -- ── whole programs ──────────────────────────────────────────────────────────
@@ -468,7 +468,11 @@ test "a value global and a similarly named function have distinct symbols" = exp
   ]
 
 test "record mode keeps a gap's census and finds no physical defect" =
-  let src = "f : Int -> Int\nf x = x + 1\nmain = assertSnapshot \"a\" (f 1)\n"
+  let src = """
+    f : Int -> Int
+    f x = x + 1
+    main = assertSnapshot "a" (f 1)
+    """
   let emitted = withLowered emitProgramRecord src
   match emitted
     Ok (_, events) =>
@@ -497,7 +501,13 @@ test "LLVM publication routes return identical receipt-free text" =
     _ => fail "a publication route refused the valid program"
 
 test "gap census retains a valid global program's log" =
-  let src = "a = f 1\nb = 5\nc = 40\nf n = c + n\nmain = a\n"
+  let src = """
+    c = 40
+    b = 5
+    a = f 1
+    f n = c + n
+    main = a
+    """
   match withLowered emitProgramGaps src
     Ok events => expectEqual [] events
     Err defects => expectEqual [] (map defectFacts defects)

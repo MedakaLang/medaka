@@ -1,0 +1,1 @@
+global init: `cell` reads `base`, which is defined after it; move `base` above `cell`

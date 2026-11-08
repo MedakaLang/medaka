@@ -1,11 +1,17 @@
 import test.{expectAll, expectEqual, expectTrue}
 import list.{sort}
+import test_process.{medakaBin}
 import frontend.parser.{parse}
 import frontend.ast.{Decl}
 import frontend.desugar.{desugar}
 import types.typecheck.{checkOneScheme, defaultDriveInputs}
 import types.repr.{ppScheme}
-import tools.repl.{preludeBinderNames, endsWithKeyword, replResultScheme}
+import tools.repl.{
+  preludeBinderNames,
+  endsWithKeyword,
+  replResultScheme,
+  initFailure,
+}
 
 sortedUnique : List String -> List String
 sortedUnique xs = dedupe (sort xs)
@@ -63,3 +69,15 @@ test "an effectful REPL expression is a unit function whose value scheme keeps i
         expectEqual "Int" (exprSchemeText rd cd "1 + 2"),
       ]
     _ => expectEqual "readable" "unreadable"
+
+-- Transcript `a = 1`, `a + 1`, `boom = panic "late"`, `a + 2`, `f x = x + a`, `f 10`
+-- prints `val a`, `2`, the runtime error, `3`, `val f`, `11` and exits 0: the
+-- failing binding is rejected at its turn and the session goes on.  The
+-- rejection is this probe answering Some; the first and last bindings start cleanly.
+test "a binding whose initialiser aborts is reported with its location" = expectAll
+  [
+    expectEqual
+      (Some "session.mdk:1:7: runtime error [E-PANIC]: late")
+      (initFailure (medakaBin ()) "boom = panic \"late\"\n"),
+    expectEqual None (initFailure (medakaBin ()) "a = 1\n"),
+  ]

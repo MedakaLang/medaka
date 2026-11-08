@@ -1,31 +1,10 @@
 -- Since top-level initialisation rule I3, `medaka check`, `run` and `build` refuse this
 -- program with T-CYCLIC-VALUE before any engine runs (test/rejection_parity_fixtures.txt
--- pins that on native and wasm). The prelude-free llvm probe runs no typechecker, so it
--- still emits the runtime E-CYCLIC-VALUE below and keeps the empty golden.
+-- pins that on native and wasm). The prelude-free llvm probe runs no typechecker; it
+-- refuses the program at emit (R-UNTYPED), which `.emit_refused` pins.
 --
--- #561 (PR-A native + PR-B wasm, both SHIPPED) — strictness-parity regression
--- coverage for a MUTUAL value cycle, the sibling shape to the SELF cycle already
--- pinned by eager_global_self_cycle.mdk (acceptance repro #5).
---
--- `x = y + 1` / `y = x + 1` is a two-node non-productive cycle: neither `x` nor
--- `y` can be initialized without the other already having a value. A topo sort
--- has no correct order for it, same as the self-cycle case, just with the back
--- edge one hop further away. The decided semantics (see eager_global_self_cycle.mdk
--- and docs/spec/WASM-SEMANTICS.md §WP10) are that ANY genuine top-level value
--- cycle raises E-CYCLIC-VALUE (exit 1) — laziness turns "no order exists" into
--- "detect re-entrancy and abort", instead of silently reading a still-zero cell.
---
--- The golden is EMPTY (this harness diffs STDOUT; the error goes to stderr).
---
--- Measured on the shipping engines (2026-07-18), all three post-#561:
---   eval   -> runtime error [E-CYCLIC-VALUE], exit 1, empty stdout
---   native -> runtime error [E-CYCLIC-VALUE], exit 1, empty stdout
---   wasm   -> runtime error [E-CYCLIC-VALUE], exit 1, empty stdout
---
--- If either backend ever regresses to eager init on a mutual cycle (e.g. a topo
--- sort or eager-reach-map change that treats a two-node cycle differently from a
--- one-node cycle), this fixture stops raising E-CYCLIC-VALUE and the gate goes
--- red. Do NOT delete it.
+-- `x = y + 1` and `y = x + 1` form a two-node value cycle, the sibling of
+-- `eager_global_self_cycle.mdk`: no initialisation order exists for either.
 
 x = y + 1
 y = x + 1

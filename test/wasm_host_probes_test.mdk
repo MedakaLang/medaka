@@ -13,10 +13,19 @@
 
    Runs under `medaka test --native`: it spawns node. -}
 
-import string.{unwords}
-import test.{Expectation, expectAll, expectEach, expectEqual, fail, pass}
+import string.{unwords, startsWith, lines}
+import hex.{encodeString}
+import test.{
+  Expectation,
+  expectAll,
+  expectEach,
+  expectEqual,
+  expectTextContainsAll,
+  fail,
+  pass,
+}
 import test_process.{boundedVerbSeconds, medakaBin, underRoot, withScratchDir}
-import compiler_cli_test_support.{wasmBuildArgv}
+import compiler_cli_test_support.{expectNoSymbols, wasmBuildArgv}
 
 probes : Unit -> <IO, Exec, Env "MEDAKA_ROOT"> Expectation
 probes () =
@@ -127,3 +136,97 @@ main = bad 0
 
 test "wasm host probes: native and wasm retain local and imported trap locations" =
   withScratchDir locatedSites
+
+-- The kept WAT of `src` built for wasmgc/node.
+keptWat : String ->
+  String ->
+  <IO, Exec, FileRead, FileWrite> Result String String
+keptWat dir src =
+  let out = "\{dir}/kept.wasm"
+  match (boundedVerbSeconds
+    120
+    "env"
+    (wasmBuildArgv src out
+      ++ [
+        "--allow-internal",
+        "--keep-ir",
+      ]))
+    Err e => Err "wasm build of \{src}: \{e}"
+    Ok (0, _, _) => readFile "\{out}.wat"
+    Ok (code, _, err) => Err "wasm build of \{src} exited \{debug code}: \{err}"
+
+-- The functions `$__init`, the module's start function, calls, in order.
+startCalls : String -> List String
+startCalls wat = initCalls (afterInit (lines wat))
+
+afterInit : List String -> List String
+afterInit [] = []
+afterInit (l :: rest) =
+  if startsWith "  (func $__init" l then rest else afterInit rest
+
+initCalls : List String -> List String
+initCalls [] = []
+initCalls (l :: rest) =
+  if l == "  )" then
+    []
+  else if startsWith "    call $f.init." l then
+    l :: initCalls rest
+  else
+    initCalls rest
+
+initCall : String -> String
+initCall m = "    call $f.init.\{encodeString m}"
+
+noForcer : String -> String -> Expectation
+noForcer label wat = expectNoSymbols ["$f.force.", "$g.state."] label wat
+
+strictInit : String -> <IO, Exec, FileRead, FileWrite> Expectation
+strictInit dir =
+  let hello = "\{dir}/hello_init.mdk"
+  match writeFile hello "main = putStrLn \"hello\"\n"
+    Err e => fail "could not write the hello probe: \{e}"
+    Ok _ => match (
+      keptWat dir hello,
+      keptWat dir (underRoot "test/engine_fixtures/init_order_ref.mdk"),
+      keptWat dir (underRoot "test/engine_fixtures/init_order_xmod.mdk"),
+    )
+      (Ok helloWat, Ok refWat, Ok xmodWat) => expectAll [
+        noForcer "hello" helloWat,
+        noForcer "init_order_ref" refWat,
+        noForcer "init_order_xmod" xmodWat,
+        expectEqual [] (startCalls helloWat),
+        expectEqual
+          (map initCall ["core", "init_order_xmod.lib", "init_order_xmod"])
+          (startCalls xmodWat),
+        expectTextContainsAll ["\n  (start $__init)\n"] xmodWat,
+      ]
+      (Err e, _, _) => fail e
+      (_, Err e, _) => fail e
+      (_, _, Err e) => fail e
+
+-- One initialiser per module with a value, called from `start` in module order,
+-- prelude first (hello holds no value: every prelude value is total and unread), with no `$force_` function or state global (#3380, #4787, #4788).
+test "wasm strict init: one start-called initialiser per module, no lazy symbol" =
+  withScratchDir strictInit
+
+startupAbort : String -> <IO, Exec, FileRead, FileWrite> Expectation
+startupAbort dir =
+  let wasm = "\{dir}/abort.wasm"
+  let src = underRoot "test/engine_fixtures/init_panic_before_output.mdk"
+  match boundedVerbSeconds 120 "env" (wasmBuildArgv src wasm)
+    Err e => fail "wasm build: \{e}"
+    Ok (0, _, _) => match boundedVerbSeconds 120 "node" [
+      underRoot "test/wasm/run.js",
+      wasm,
+    ]
+      Err e => fail "wasm run: \{e}"
+      Ok (code, out, err) => expectAll [
+        expectEqual (1, "") (code, out),
+        expectTextContainsAll ["runtime error [E-PANIC]: boom"] err,
+      ]
+    Ok (code, _, err) => fail "wasm build exited \{debug code}: \{err}"
+
+-- A panicking initialiser aborts startup before `main` prints: empty stdout, exit 1,
+-- the coded line on stderr, as native does (I5).
+test "wasm strict init: a failing initialiser aborts before main prints" =
+  withScratchDir startupAbort

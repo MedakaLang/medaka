@@ -50,12 +50,19 @@ llvmT/impl_append_str
 
 # Rejected by the static initialisation rule T-CYCLIC-VALUE (language-design I3), not by a
 # prelude collision: a genuine top-level value cycle is refused before any engine runs.
+# A cycle through a local impl is pinned by compiler/types/tc_init_test.mdk ("a value
+# reaching itself through a local impl is rejected").
 llvm/eager_global_mutual_cycle
 llvm/eager_global_self_cycle
-llvmT/eager_global_dispatch_hidden_cycle
 
 # Rejected by the static initialisation rules, as above: I2 (T-TOPLEVEL-EFFECT) for the
 # two effectful top-level values, I3 (T-CYCLIC-VALUE) for the self-mentioning String cell.
 llvm/lazy_effect_unforced
 llvm/lazy_effect_unreferenced
 llvm/lazy_global_string_read
+
+# Rejected by the static initialisation rule T-INIT-UNIMPORTED-IMPL (language-design I7):
+# a value initialised through an impl its module does not import.  The rule needs two
+# modules, so the key is `order/<case>`, the entry of a case in test/import_order_fixtures/.
+order/init-unimported-impl-invariant
+order/init-unimported-impl-body-invariant

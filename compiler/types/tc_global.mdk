@@ -271,6 +271,7 @@ import support.ordmap.{omEmpty, omFromNames, omHasKey, OrdMap}
 import types.evidence.{ScopeId(..)}
 import types.publish.{TcDiag(..)}
 import support.util.{
+  preludeModuleId,
   allList,
   anyList,
   contains,
@@ -910,14 +911,10 @@ cohHardMsg e1 xs ys mid1 mid2
     cohCrossModuleMsg (cohImplIfaceName e1) mid1 mid2
   | otherwise = cohOverlapMsg (cohImplIfaceName e1) xs ys
 
--- the prelude's module id in `buildDeclEnvs`' module list.
-cohPreludeMid : String
-cohPreludeMid = "core"
-
 -- Whether one impl of the pair is the prelude's.  The per-module sweep pairs a
 -- module's own rows (first) with the prelude's (second), so the prelude's is [mid2].
 cohPairsPrelude : String -> String -> Bool
-cohPairsPrelude mid1 mid2 = mid1 == cohPreludeMid || mid2 == cohPreludeMid
+cohPairsPrelude mid1 mid2 = mid1 == preludeModuleId || mid2 == preludeModuleId
 
 cohIsCrossModule : String -> String -> Bool
 cohIsCrossModule mid1 mid2 = mid1 /= "" && mid2 /= "" && mid1 /= mid2

@@ -1,0 +1,7 @@
+-- Another module's `main`, imported under a new name and read by this `main`.
+-- A `main` is the program body and is never initialised (language-design I4),
+-- so the read had no value: native printed 0 and `run` panicked.
+-- Hand-derived: REJECT on all three verbs, at `amain` in `main`.
+import lib.main4945_a.{main as amain}
+
+main = println amain

@@ -1,0 +1,4 @@
+-- A module whose own `main` is exported, so an importer can spell it.  Its
+-- `main` is a program body, never initialised (language-design I4).
+export main : Int
+main = 40 + 51

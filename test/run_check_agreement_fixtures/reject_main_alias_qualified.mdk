@@ -1,0 +1,8 @@
+-- Another module's `main` read through a module alias, `A.main` (I4).
+-- Hand-derived: REJECT on all three verbs, at the first `A.main` in `same`.
+import lib.main4945_a as A
+
+same : Bool
+same = A.main == A.main
+
+main = println same

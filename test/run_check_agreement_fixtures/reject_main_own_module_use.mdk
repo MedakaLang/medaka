@@ -1,0 +1,6 @@
+-- A non-entry module's value reads that module's own `main`
+-- (`lib/main4945_self.mdk`'s `x`).  `run` panicked on the uninitialised cell (I4).
+-- Hand-derived: REJECT on all three verbs, at `main` in the library's `x`.
+import lib.main4945_self.{x}
+
+main = println x

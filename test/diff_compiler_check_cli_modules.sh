@@ -2386,8 +2386,8 @@ EOF
 cat > "$TMP/midmod.mdk" <<'EOF'
 import zsizer.{Sizer, size}
 
-export goalVal : Int
-goalVal = size 5
+export goalVal : Unit -> Int
+goalVal _ = size 5
 EOF
 cat > "$TMP/amod.mdk" <<'EOF'
 import zsizer.{Sizer, size}
@@ -2401,7 +2401,7 @@ cat > "$TMP/ord_earlier.mdk" <<'EOF'
 import amod
 import midmod.{goalVal}
 
-main = println goalVal
+main = println (goalVal ())
 EOF
 # (b) `midmod` first ⇒ order zsizer, midmod, amod, main ⇒ the impl's ordinal is
 #     ABOVE midmod's ⇒ filtered out ⇒ reject, located in midmod.
@@ -2409,7 +2409,7 @@ cat > "$TMP/ord_later.mdk" <<'EOF'
 import midmod.{goalVal}
 import amod
 
-main = println goalVal
+main = println (goalVal ())
 EOF
 ord_e_out="$(MEDAKA_ROOT="$ROOT" bound "$MEDAKA" check "$TMP/ord_earlier.mdk" 2>&1)"
 ord_e_code=$?
@@ -2445,6 +2445,41 @@ if [ "$ord_l_run_code" -eq 0 ] && [ "$ord_l_run" = "5" ] && [ "$ord_l_run" = "$o
 else
   fail=$((fail+1)); printf 'FAIL 1112-A34/later-visible-run (exit %d, got [%s], want 5 and equal to the earlier arm [%s])\n' "$ord_l_run_code" "$ord_l_run" "$ord_e_run"
 fi
+
+# The value-shaped twin of the probe above: `goalVal = size 5` is initialised through
+# an impl `midval` does not import, so under strict init (I7) both import orders are
+# rejected with T-INIT-UNIMPORTED-IMPL, whether or not the impl reads a value.
+cat > "$TMP/midval.mdk" <<'EOF'
+import zsizer.{Sizer, size}
+
+export goalVal : Int
+goalVal = size 5
+EOF
+cat > "$TMP/ordv_earlier.mdk" <<'EOF'
+import amod
+import midval.{goalVal}
+
+main = println goalVal
+EOF
+cat > "$TMP/ordv_later.mdk" <<'EOF'
+import midval.{goalVal}
+import amod
+
+main = println goalVal
+EOF
+for ordv in earlier later; do
+  for verb in check run; do
+    ordv_out="$(MEDAKA_ROOT="$ROOT" bound "$MEDAKA" $verb "$TMP/ordv_$ordv.mdk" 2>&1)"
+    ordv_code=$?
+    if [ "$ordv_code" -eq 1 ] && printf '%s' "$ordv_out" | grep -q 'goalVal.*may run .impl Sizer Int.'; then
+      pass=$((pass+1)); printf 'ok   T-INIT-UNIMPORTED-IMPL/%s-%s (value initialised through an unimported impl is rejected)
+' "$ordv" "$verb"
+    else
+      fail=$((fail+1)); printf 'FAIL T-INIT-UNIMPORTED-IMPL/%s-%s (want exit 1 naming goalVal, got %d: [%s])
+' "$ordv" "$verb" "$ordv_code" "$ordv_out"
+    fi
+  done
+done
 
 # 9. #1512 (ARCH A-3.2b residual, slice 1/3): THE CROSS-MODULE TYPE-ALIAS TABLE IS
 #    STAGE K.  `CrossRun.universeAliasTable` — the per-module-grown accumulator

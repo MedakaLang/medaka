@@ -1,6 +1,5 @@
-import support.diag_codes.{DiagCode(..)}
 import types.invocation_basis.{frozenInvocationView}
-import types.value_main.{mainUseSite, mainUsedMsg}
+import support.util.{reverseL}
 -- The checked main-shape facts published at the end of a typecheck drive.
 
 import frontend.ast.{EvId, TyConOrigin(..), Decl(..), Expr(..), Ty(..), Loc}
@@ -8,7 +7,7 @@ import types.repr.{Mono(..), Scheme(..), normalize, IfaceRef(..)}
 import types.tc_types.{
   GraphCtx(..), ModuleCtx(..), DriveOutputs(..), InvocationView(..)
 }
-import types.publish.{EntryOutcome(..), TcDiag(..)}
+import types.publish.{EntryOutcome(..)}
 
 -- The head node of a left-spine type application.
 mainHead : Mono -> Mono
@@ -89,6 +88,7 @@ driveOutputsNow mctx outcome = DriveOutputs {
   doFfiAliases = mctx.mcGraph.declEnvsRef.value.deData.deAliases,
   doOrdIndex = mctx.mcGraph.declEnvsRef.value.deOrdIndex,
   doEffvarNext = mctx.mcGraph.graphRun.effvarCounter.value,
+  doInitOrders = reverseL mctx.mcGraph.crossRun.initOrdersRef.value,
 }
 
 -- The interface of `println`'s one-predicate context (`Display a => …`).
@@ -109,12 +109,3 @@ mainBodySpan ((DFunDef _ "main" [] body site _) :: _) = match body
   ELoc l _ => Some l
   _ => Some site
 mainBodySpan (_ :: rest) = mainBodySpan rest
-
--- Another binding's use of `main` is typed against the printing wrap's `main`
--- where run, build and test elaborate the wrapped program, so it is rejected.
-export
-mainUseDiags : Option Loc -> List Decl -> List TcDiag
-mainUseDiags None _ = []
-mainUseDiags (Some site) entry = match mainUseSite site entry
-  Some at => [TcDiag TMainUsed 1 (Some at) mainUsedMsg None None]
-  None => []

@@ -1,4 +1,4 @@
-import types.symbol_origins.{CoreSymbolOrigins}
+import types.symbol_origins.{CoreSymbolOrigins, SymbolOrigin(..)}
 import types.capability_manifest.{CapabilityManifest}
 -- Core IR — STAGE2-DESIGN §2.1.  A serializable, backend-neutral intermediate
 -- representation lowered from the elaborated (desugared + typed + dict-routed)
@@ -62,7 +62,7 @@ import frontend.ast.{
   noDeclLoc,
   noBinderId,
 }
-import support.ordmap.{OrdMap, omEmpty}
+import support.ordmap.{OrdMap, omEmpty, omLookup}
 import ir.extern_types.{ExternDeclFact}
 import types.runtime_types.{BinderRow(..), RuntimeType(..)}
 import support.util.{reverseL, startsWith}
@@ -241,6 +241,12 @@ leadingDictParams ((PVar x _ _) :: rest) =
   if startsWith "$dict" x then 1 + leadingDictParams rest else 0
 leadingDictParams _ = 0
 
+-- The clause an impl entry's body is: its parameter patterns and its body.
+export
+entryParts : CImplEntry -> (List Pat, CExpr)
+entryParts (CImplEntry _ _ _ (CImplTagged _ _ _ _ _ pats body)) = (pats, body)
+entryParts (CImplEntry _ _ _ (CImplDefault _ _ _ _ _ pats body)) = (pats, body)
+
 -- a record field assignment `field = expr`: label, declared ordinal (-1 = unstamped), expr
 public export data CField = CField String Int CExpr
 
@@ -386,7 +392,7 @@ public export data CImplBody =
 -- `core_ir_lower.stampImplSymbols` and read by both emitters, which only prefix
 -- and join them.  Fields: the symbol tag (the encoded head tag when the entry is
 -- the sole impl of (method, head), else the encoded canonical key -- the `<tag>` of
--- `mdk_impl_<tag>_<method>` and of `$memo_<tag>_<method>`), then, for an inherited
+-- `mdk_impl_<tag>_<method>`), then, for an inherited
 -- default only, the encoded interface word and the encoded instance key that
 -- spell `mdk_default_<iface>_<method>_<key>`; both are "" on a supplied method.
 -- `noImplSym` is the unstamped sentinel, which `core_validate` refuses.
@@ -455,8 +461,13 @@ public export data EntryFact = EntryFact {
   entryMainIsFloat : Bool,
 }
 
+-- `factInitOrder` is the typechecker's per-module initialisation order
+-- (`ProgramFacts.pfInitOrders`) in lowered Core names: one row per module, in
+-- drive order, each listing the module's value binds Core holds.  `None` means
+-- the program was not typechecked, so no order was carried.
 public export data DeclFacts = DeclFacts {
   factSymbolOrigins : Option CoreSymbolOrigins,
+  factInitOrder : Option (List (String, List String)),
   factManifests : List CapabilityManifest,
   factRequires : List (String, Int),
   factSupers : List (String, Int),
@@ -470,6 +481,7 @@ export
 noDeclFacts : DeclFacts
 noDeclFacts = DeclFacts {
   factSymbolOrigins = None,
+  factInitOrder = None,
   factRequires = [],
   factSupers = [],
   factBinders = [],
@@ -478,6 +490,27 @@ noDeclFacts = DeclFacts {
   factExterns = omEmpty,
   factManifests = [],
 }
+
+-- Whether the Core function [name] is the source `main` of some module, by its
+-- origin row: a `main` in any module is never initialised (spec rule I4).
+export
+isModuleMain : DeclFacts -> String -> Bool
+isModuleMain facts name = match originOf facts name
+  Some (ModuleOrigin _ "main") => True
+  _ => False
+
+-- The module whose source declares the Core function [name]: the id of its
+-- `ModuleOrigin`, and `""` for every other origin and for a function with none.
+export
+originModule : DeclFacts -> String -> String
+originModule facts name = match originOf facts name
+  Some (ModuleOrigin mid _) => mid
+  _ => ""
+
+originOf : DeclFacts -> String -> Option SymbolOrigin
+originOf facts name = do
+  symbols <- facts.factSymbolOrigins
+  omLookup name symbols.functions
 
 -- ── binder walk ──────────────────────────────────────────────────────────────
 -- One traversal of every binder in a program, in a fixed order, with the id each
@@ -554,6 +587,7 @@ withBinderRows rows (CProgram groups ctorArs ctorTypes impls mctx facts) = CProg
   mctx
   DeclFacts {
     factSymbolOrigins = facts.factSymbolOrigins,
+    factInitOrder = facts.factInitOrder,
     factRequires = facts.factRequires,
     factSupers = facts.factSupers,
     factBinders = rows,

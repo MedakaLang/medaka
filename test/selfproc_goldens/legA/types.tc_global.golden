@@ -33,7 +33,6 @@ cohIsCrossModule : String -> String -> Bool
 cohKeepFirst : Option a -> Option a -> Option a
 cohMutuallySubsumes : List Mono -> List Mono -> Bool
 cohPairsPrelude : String -> String -> Bool
-cohPreludeMid : String
 cohPreludeOrd : Int
 cohPreludeRows : ImplEnv -> List ImplRow
 cohPushHard : ModuleCtx -> Option (String, Option Loc) -> Unit

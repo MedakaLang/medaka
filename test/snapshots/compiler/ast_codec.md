@@ -1,5 +1,5 @@
 # META
-source_lines=2135
+source_lines=2133
 stages=DESUGAR,MARK
 # SOURCE
 -- A faithful, fail-closed codec for the elaborated AST and the evidence rows.
@@ -246,9 +246,7 @@ refuse dflt _ cur = cursorFail cur dflt
 
 -- ── tags ───────────────────────────────────────────────────────────────────
 -- Constructor numbers, shared by writers and readers. A tag is a function of
--- `()`, not an `Int` constant: a top-level `Int` is a lazily forced global, so a
--- guard on one costs far more than a call to a constant function
--- (compiler/PERF-RESULTS.md, "Decoder hot-path shapes").
+-- `()`, not an `Int` constant (compiler/PERF-RESULTS.md, "Decoder hot-path shapes").
 tagAtom : Int -> SExp
 tagAtom n = SAtom (intToString n)
 

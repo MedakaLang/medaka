@@ -1,0 +1,7 @@
+import c0.{Desc(..), T(..)}
+
+greeting : String
+greeting = "hi from b"
+
+impl Desc T where
+  desc _ = greeting

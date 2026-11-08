@@ -1,0 +1,4 @@
+export interface Desc a where
+  desc : a -> String
+
+public export data T = MkT

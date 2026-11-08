@@ -28,12 +28,13 @@ import frontend.ast.{
 import types.scopes.{ScopeOwner(..)}
 import types.tc_types.{
   ScopeClass(..), BuiltinClasses(..), CeRow(..), CheckRunSeed(..), ClassEnv(..),
-  ConstraintReg(..), DeclaringBinder(..), DeclEnvModule(..), DrainFinding(..),
-  EnvBinding(..), GoalKind(..), GraphCtx(..), GraphMarks(..), GroupCtx(..),
-  ImplEnv(..), LiveGoal(..), MethodPredicateSlot(..), ModuleBindings(..),
-  ModuleCtx(..), ModuleMarking(..), ModuleSeed(..), NumBoundary(..),
-  NumBoundaryDisposition(..), NumGuard(..), ObligationSite(..), RecordInfo(..),
-  ScopedMember(..), ScopedScheme(..), StandaloneOrigin(..), TcEnv(..), dynFor
+  ConstraintReg(..), DeclaringBinder(..), DeclEnvModule(..), DeclEnvs(..),
+  DrainFinding(..), EnvBinding(..), GoalKind(..), GraphCtx(..), GraphMarks(..),
+  GroupCtx(..), ImplEnv(..), ImplRow, LiveGoal(..), MethodPredicateSlot(..),
+  ModuleBindings(..), ModuleCtx(..), ModuleMarking(..), ModuleSeed(..),
+  NumBoundary(..), NumBoundaryDisposition(..), NumGuard(..), ObligationSite(..),
+  RecordInfo(..), ScopedMember(..), ScopedScheme(..), StampCtx(..),
+  StandaloneOrigin(..), TcEnv(..), dynFor
 }
 import types.repr.{IfaceRef(..), Mono(..), Scheme(..), VecObl(..)}
 import map.{Map(..)}
@@ -85,7 +86,12 @@ import types.tc_occurrence.{
   argDispatchIndicesById, binopDispatchMethod, unopMethod
 }
 import types.tc_init.{
-  InitViolation(..), checkInitRules, initGraphOf, initInputsAt
+  InitViolation(..), aliasImports, carriedImplReach, initGraphOf, initInputsAt,
+  initOrder, initReachSummary, initRulesAndOrder
+}
+import types.tc_solve_entail.{unimportedSelections}
+import types.value_main.{
+  MainSpelling(..), definesTopMain, mainUseSite, mainUsedMsg
 }
 import types.tc_solve.{
   determineByUniqueInstance, dropGoalsSince, goalsMark, improveByUniqueImpl,
@@ -149,7 +155,8 @@ import types.tc_groups.{
   registerSchemeObligations, sccProtectedSignatureIds, sccSchemes
 }
 import types.tc_diag_text.{
-  cyclicSuperIfaceMsg, cyclicValueMsg, ordinalSentinelMsg, topLevelEffectMsg
+  cyclicSuperIfaceMsg, cyclicValueMsg, ordinalSentinelMsg, topLevelEffectMsg,
+  unimportedImplMsg
 }
 import types.effect_rows.{effrowNorm, pureRow}
 import frontend.desugar.{exprSpanLoc, joinLocs}
@@ -2147,14 +2154,7 @@ checkModuleFull : ModuleCtx ->
   List Decl ->
   (ModuleBindings, List Decl, ModuleCtx)
 checkModuleFull prev seedVars accData prog =
-  checkModuleFullImpl
-    prev.mcGraph
-    (checkRunResidue prev)
-    ""
-    (plainModuleSeed seedVars)
-    accData
-    prog
-    prog
+  elabModuleStamp prev "" seedVars accData prog prog
 
 -- E5: like checkModuleFull but takes [implDecls] (core + every EARLIER module — NOT this
 -- module: foldModules only grows the accumulator for LATER modules, so a module is never in
@@ -3201,13 +3201,31 @@ checkModuleFullDiags gctx mid seedVars accData accAll prog =
       ordHere
       binopDispatchMethod
       unopMethod
+      (moduleUnimportedSelections gctx mid mctx)
+  let graph = initGraphOf initInputs
+  let (violations, order) = initRulesAndOrder initInputs graph
   each
     (v => match v
       ImpureValue name row loc =>
         pushTypeErrorAt mctx TToplevelEffect loc (topLevelEffectMsg name row)
       CyclicValue name path loc =>
-        pushTypeErrorAt mctx TCyclicValue loc (cyclicValueMsg name path))
-    (checkInitRules initInputs (initGraphOf initInputs))
+        pushTypeErrorAt mctx TCyclicValue loc (cyclicValueMsg name path)
+      UnimportedImpl name foreign path loc =>
+        pushTypeErrorAt
+          mctx
+          TInitUnimportedImpl
+          loc
+          (unimportedImplMsg mid name foreign path))
+    violations
+  -- I4: a top-level `main` is never initialised, so no declaration may read it.
+  match mainUseSite (mainSpellingsOf mctx declEnvsHere marked) marked
+    Some (loc, spelling) =>
+      pushTypeErrorAt mctx TMainUsed loc (mainUsedMsg spelling)
+    None => ()
+  gctx.crossRun.initOrdersRef :=
+    (mid, order) :: gctx.crossRun.initOrdersRef.value
+  gctx.crossRun.initReachRef :=
+    (mid, initReachSummary graph) :: gctx.crossRun.initReachRef.value
   (
     schemes,
     marked,
@@ -3215,6 +3233,60 @@ checkModuleFullDiags gctx mid seedVars accData accAll prog =
     reverseL mctx.mcCells.matchWarnings.value,
     mctx,
   )
+
+-- The spellings under which [marked] can name a top-level `main` (I4): the module's own,
+-- each name an import binds whose origin is a `main`, and `A.n` for each `import m as A`
+-- whose module exports a `main` as `n`.
+mainSpellingsOf : ModuleCtx -> DeclEnvs -> List Decl -> List MainSpelling
+mainSpellingsOf mctx envs marked =
+  let origins = mctx.mcCells.currentImportOriginsRef.value
+  let own =
+    if definesTopMain marked then
+      [MainSpelling { msName = "main", msOwner = None }]
+    else
+      []
+  let imported =
+    IdMap.foldlWithKey
+      (acc local definer =>
+        if optionOr local (omLookup local origins) == "main" then
+          MainSpelling { msName = local, msOwner = Some definer } :: acc
+        else
+          acc)
+      own
+      mctx.mcCells.currentImportDefinersRef.value
+  fold
+    (acc row => match row
+      (alias, source) =>
+        fold
+          (acc2 d => match d
+            (name, (definer, "main")) =>
+              MainSpelling {
+                  msName = "\{alias}.\{name}",
+                  msOwner = Some definer,
+                }
+                :: acc2
+            _ => acc2)
+          acc
+          (optionOr [] (omLookup source envs.deDefiners)))
+    imported
+    (aliasImports marked)
+
+-- The impl rows outside [mid]'s import closure, and the rows inside it that may run one
+-- (`carriedImplReach`), that the sites its check just queued may select
+-- (`unimportedSelections`), read from that stamping context.
+export
+moduleUnimportedSelections : GraphCtx ->
+  String ->
+  ModuleCtx ->
+  List (String, ImplRow)
+moduleUnimportedSelections gctx mid mctx = match gctx.graphRun.stampCtxs.value
+  c :: _ if c.scModule == mid =>
+    unimportedSelections
+      mctx
+      mid
+      (map fst (carriedImplReach mctx gctx.declEnvsRef.value mid))
+      c.scGoals
+  _ => panic "internal error: module `\{mid}` queued no stamping context"
 
 -- ── the other half of `selfDeclArities`, and it is NOT optional ──────────────
 -- `selfDeclArities` is a per-module VIEW; the ref it is written to is ALSO the ref the
@@ -3391,14 +3463,46 @@ elabModuleStamp : ModuleCtx ->
 elabModuleStamp prev mid seedVars accData implDecls prog =
   -- Stampers execute after graph inference via `drainStampQueue`, not here.
   -- See `StampCtx` and `moduleStampOrder` for the replay mechanism.
-  checkModuleFullImpl
-    prev.mcGraph
-    (checkRunResidue prev)
+  let seed = plainModuleSeed seedVars
+  withPreludeOrder
     mid
-    (plainModuleSeed seedVars)
-    accData
-    implDecls
-    prog
+    seed
+    (checkModuleFullImpl
+      prev.mcGraph
+      (checkRunResidue prev)
+      mid
+      seed
+      accData
+      implDecls
+      prog)
+
+-- The core pass's result, with the prelude's initialisation order recorded under its
+-- mangle id `core`, projected as `checkModuleFullDiags` projects a module's.  The core
+-- pass runs neither rule (I2, I3) on the prelude.  [mid] is the pass's module id; a
+-- module that is not the prelude records nothing here.
+withPreludeOrder : String ->
+  ModuleSeed ->
+  (ModuleBindings, List Decl, ModuleCtx) ->
+  (ModuleBindings, List Decl, ModuleCtx)
+withPreludeOrder mid seed (bindings, marked, mctx) =
+  let envs = mctx.mcGraph.declEnvsRef.value
+  let cross = mctx.mcGraph.crossRun
+  if isPreludeMid mid then
+    let inputs =
+      initInputsAt
+        "core"
+        seed
+        bindings
+        marked
+        mctx
+        envs
+        (declEnvsOrdOf "core" envs)
+        binopDispatchMethod
+        unopMethod
+        []
+    cross.initOrdersRef :=
+      ("core", initOrder (initGraphOf inputs)) :: cross.initOrdersRef.value
+  (bindings, marked, mctx)
 
 -- #2705: the drain at the core pass's freeze (`checkCoreMemoized`), at a recording
 -- module's end and at a keyed drive's graph end (`diagsServe`).  Nothing is

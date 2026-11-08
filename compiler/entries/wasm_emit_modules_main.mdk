@@ -45,7 +45,7 @@ import ir.core_ir_lower.{
   ctorFieldTypeNames,
   validateFfiExternTypeNames,
 }
-import ir.dce.{dceFilter}
+import ir.dce.{dceFilter, valueRoots}
 import backend.wasm_emit.{
   emitProgram,
   makeWasmEmitInput,
@@ -107,6 +107,7 @@ emitTail mods requirement _outputs facts runtimeDecls coreD modules1 =
     programOfRun (lowerProgramEmitConfigured config facts [] allDecls)
   let (plan, reached) =
     buildEmitPlanReached
+      (valueRoots allDecls0)
       (runtimeDomain (externDecls runtimeDecls))
       (inputCtorFloatFieldsW input)
       lowered

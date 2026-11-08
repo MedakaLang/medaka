@@ -24,6 +24,15 @@
 -- `tc_module`.
 
 import types.tc_types.{
+  DeclEnvModule(..),
+  DeclEnvs(..),
+  GoalPayload(..),
+  MethodReturnRequest(..),
+  Obligation(..),
+  PendingDictApp(..),
+  PendingMethodDict(..),
+  PredicateSlot(..),
+  SiteKind(..),
   PredicateSlotArgs(..),
   AssumAnswer(..),
   EntailKind(..),
@@ -43,6 +52,7 @@ import types.tc_types.{
   KeyEntry,
   ModuleCtx,
   ReqWalk,
+  siteFor,
 }
 import types.tc_mono.{
   anyListM,
@@ -52,6 +62,7 @@ import types.tc_mono.{
   dedupI,
   headsUnifier,
   headTyconMono,
+  headTyconTy,
   headTySpineNode,
   isBareTyvarMono,
   matchEqMono,
@@ -78,10 +89,13 @@ import types.tc_env.{
   ieHeadRows,
   ieRowHeadTriple,
   ieRowIface,
+  ieRowInst,
   ieRowOfEntry,
   ieRowOfIface,
+  ieRowOrd,
   ieRowsAll,
   ieRowTys,
+  instRefSeq,
   keyEntryIface,
   originMethodName,
   sameIfaceDecl,
@@ -108,7 +122,7 @@ import types.tc_solve_givens.{
 }
 import types.solver_contract.{ClassPredicate(..)}
 import types.registry.{
-  HeadKey(..), headKeyTag, mregLookupK, regKeyNTab, regKeyOfTab
+  HeadKey(..), headKeyName, headKeyTag, mregLookupK, regKeyNTab, regKeyOfTab
 }
 import types.repr.{IfaceRef(..), Mono(..), normalize}
 import types.evidence_complete.{Inner(..), innerNone, innerOfRoute, innerOr}
@@ -118,6 +132,7 @@ import frontend.ast.{
   Route(..),
   Super(..),
   Ty(..),
+  TyConOrigin(..),
   isBoxed64Head,
   isFixedIntHead,
   isTaggedFixedHead,
@@ -138,7 +153,7 @@ import support.util.{
   isNonEmptyL,
 }
 import types.runtime_ops.{arithmeticTag}
-import types.route_key.{implRouteKeyWord}
+import types.route_key.{funHeadTag, implRouteKeyWord}
 import types.superclass.{lookupPos, mapAll, superIfaceRef}
 import list.{reverse, take, zip}
 import map as IdMap
@@ -1017,6 +1032,282 @@ ieSelectRowByMethod sx env name goals = do
         (originMethodName sx.sxModule name)
         (methodAdmissionHere sx.sxModule name)
         goals))
+
+-- ── selections outside the reading module's imports (L1, I7) ───────────────────
+
+-- What a goal asks the selector for: a method spelling or a predicate's interface, at
+-- the vector the drain selects on.
+data SelectionRequest =
+  | ByMethod String (List Mono)
+  | ByIface IfaceRef (List Mono)
+
+-- The impl rows declared outside [mid]'s import closure (`deReach`) that a concrete site
+-- among [goals] may select, each with the binder its goal was recorded under (`oEncl`).  A
+-- site selects as the drain will, from the same graph-global rows: its method or predicate
+-- at its vector, then the selected row's `requires` and its interface's supers at that
+-- vector.  Where the selection is ambiguous every candidate counts, and nothing is
+-- reported here, since that verdict is the drain's.
+--
+-- Such a row is an orphan: every interface and type a site of [mid] names is declared in
+-- [mid]'s closure, so a row whose own module declares its interface or its head is not
+-- selectable here.  Only the orphans outside the closure are candidates, and only a goal
+-- whose types mention one's head is selected on.  A row of [carried] lies inside the
+-- closure and its module recorded that running it may run such an orphan, so a site
+-- selecting it is reported as well, and so is a goal mentioning its head.
+export
+unimportedSelections : ModuleCtx ->
+  String ->
+  List ImplRow ->
+  List Obligation ->
+  List (String, ImplRow)
+unimportedSelections mctx mid carried goals =
+  let envs = mctx.mcGraph.declEnvsRef.value
+  let env = mctx.mcCells.bodyImplEnvRef.value
+  let inside = insideOrdinals envs mid
+  let seqOf = r => instRefSeq (ieRowInst r)
+  let carriedInsts = IdMap.fromList (map (r => (seqOf r, ())) carried)
+  let reported =
+    r => not (IdMap.has (ieRowOrd r) inside) || IdMap.has (seqOf r) carriedInsts
+  let owners =
+    fold
+      (acc m => IdMap.set m.demOrd m.demId acc)
+      (IdMap.fromList [])
+      envs.deModules
+  let foreign =
+    filterList
+      (r => not (IdMap.has (ieRowOrd r) inside) && orphanRow owners r)
+      env.ieRows
+  if isEmptyL foreign && isEmptyL carried then
+    []
+  else
+    let rowHeads = map rowHeadName (foreign ++ carried)
+    let heads = omFromNames (filterMap identity rowHeads) omEmpty
+    let anyHead = any isNone rowHeads
+    let sx = siteFor mctx
+    fold
+      (acc o =>
+        if anyHead || goalMentionsHead heads o then
+          fold
+            (acc2 row => if reported row then (o.oEncl, row) :: acc2 else acc2)
+            acc
+            (flatMap
+              (selectedClosure sx env selectionDepth)
+              (goalRequests mctx o))
+        else
+          acc)
+      []
+      goals
+
+-- The ordinals of [mid], the prelude and every module [mid] imports, transitively.
+insideOrdinals : DeclEnvs -> String -> IdMap.Map Int Unit
+insideOrdinals envs mid =
+  let reach = optionOr omEmpty (omLookup mid envs.deReach)
+  fold
+    (acc m =>
+      if m.demOrd == 0 || m.demId == mid || omHasKey m.demId reach then
+        IdMap.set m.demOrd () acc
+      else
+        acc)
+    (IdMap.fromList [])
+    envs.deModules
+
+-- Whether the module that declares [row] declares neither its interface nor its head type.
+orphanRow : IdMap.Map Int String -> ImplRow -> Bool
+orphanRow owners (ImplRow o _ ir tys _ _ _) = match IdMap.get o owners
+  Some owner => not (originIn owner ir.irOrigin) && not (headIn owner tys)
+  None => True
+
+originIn : String -> TyConOrigin -> Bool
+originIn owner (OriginModule m) = m == owner
+originIn _ _ = False
+
+headIn : String -> List Ty -> Bool
+headIn owner (t :: _) = match headTySpineNode t
+  TyCon { tyConOrigin } => originIn owner tyConOrigin
+  _ => False
+headIn _ [] = False
+
+-- The name of a row's head type constructor, `None` for a headless row, which any goal
+-- may select.
+rowHeadName : ImplRow -> Option String
+rowHeadName (ImplRow _ _ _ (t :: _) _ _ _) = map headKeyName (headTyconTy t)
+rowHeadName _ = None
+
+-- Whether a type a goal carries mentions one of [heads].  Each vector a request selects
+-- on is built from these types, so a head the vector mentions is mentioned here.  It
+-- runs on every goal of a module some row lies outside of, so it builds no head key.
+goalMentionsHead : OrdMap Unit -> Obligation -> Bool
+goalMentionsHead heads o = match o.oPayload
+  GPSite _ m site => monoMentionsHead heads m || siteMentionsHead heads site
+  GPArith _ => False
+  GPDictApp app =>
+    monosMentionHead heads app.pdaMonos
+      || vectorsMentionHead heads app.pdaArgVecs
+  GPMethodDict pending => slotsMentionHead heads pending.pmdSlots
+  GPRecDictApp _ => False
+
+siteMentionsHead : OrdMap Unit -> SiteKind -> Bool
+siteMentionsHead heads (SKReturn _ full) = monoMentionsHead heads full
+siteMentionsHead heads (SKAdmittedReturn _ _ full) = monoMentionsHead heads full
+siteMentionsHead heads (SKExactReturn _ request) =
+  monoMentionsHead heads request.mrrOccurrence
+siteMentionsHead heads (SKNumReturn predicate _) =
+  monosMentionHead heads predicate.predicateArguments
+siteMentionsHead heads (SKArg _ full omitted) =
+  monoMentionsHead heads full || omittedMentionHead heads omitted
+siteMentionsHead _ (SKOp _) = False
+siteMentionsHead heads (SKPredicateOp _ predicate) =
+  monosMentionHead heads predicate.predicateArguments
+siteMentionsHead heads (SKRLocal _ _ monos _ vecs) =
+  monosMentionHead heads monos || vectorsMentionHead heads vecs
+
+monosMentionHead : OrdMap Unit -> List Mono -> Bool
+monosMentionHead heads monos = any (monoMentionsHead heads) monos
+
+vectorsMentionHead : OrdMap Unit -> List (List Mono) -> Bool
+vectorsMentionHead heads vecs = any (monosMentionHead heads) vecs
+
+omittedMentionHead : OrdMap Unit -> List (String, Mono) -> Bool
+omittedMentionHead heads omitted =
+  any (row => monoMentionsHead heads (snd row)) omitted
+
+slotsMentionHead : OrdMap Unit -> List PredicateSlot -> Bool
+slotsMentionHead heads slots =
+  any
+    (slot => match slot.psArgs
+      PSArgsKnown args => monosMentionHead heads args
+      PSArgsUnknown => False)
+    slots
+
+-- Whether [heads] names a type constructor anywhere in a type, by its bare name, as
+-- `headKeyName` spells a row's head.  It runs on every goal of a module some row lies
+-- outside of, so it builds no head key.
+monoMentionsHead : OrdMap Unit -> Mono -> Bool
+monoMentionsHead heads m = match normalize m
+  TCon n _ => omHasKey n heads
+  TApp f x => monoMentionsHead heads f || monoMentionsHead heads x
+  TFun a _ b =>
+    omHasKey funHeadTag heads
+      || monoMentionsHead heads a
+      || monoMentionsHead heads b
+  TQual t _ => monoMentionsHead heads t
+  TVar _ | TRigid _ | TEff _ | TAuth _ => False
+
+requestVector : SelectionRequest -> List Mono
+requestVector (ByMethod _ goals) = goals
+requestVector (ByIface _ goals) = goals
+
+-- What each goal kind's stamper selects on (`tc_stamp`'s `moduleStampOrder`).  An
+-- arithmetic site stamps a scalar tag, and a recursive call forwards its caller's own
+-- dictionaries.
+goalRequests : ModuleCtx -> Obligation -> List SelectionRequest
+goalRequests mctx o = match o.oPayload
+  GPSite name m site => siteRequests mctx name m site
+  GPArith _ => []
+  GPDictApp app => slotRequests app.pdaMonos app.pdaIfaces app.pdaArgVecs
+  GPMethodDict pending => flatMap slotRequest pending.pmdSlots
+  GPRecDictApp _ => []
+
+siteRequests : ModuleCtx -> String -> Mono -> SiteKind -> List SelectionRequest
+siteRequests mctx name m (SKReturn _ full | SKAdmittedReturn _ _ full) =
+  [ByMethod name (optionOr [m] (ifaceParamMonos mctx name full))]
+siteRequests mctx name m (SKExactReturn _ request) = [
+  ByMethod name (optionOr [m] (ifaceParamMonos mctx name request.mrrOccurrence)),
+]
+siteRequests _ _ _ (SKNumReturn predicate _) =
+  [ByIface predicate.predicateInterface predicate.predicateArguments]
+siteRequests mctx name m (SKArg _ full omitted) =
+  [ByMethod name (optionOr [m] (occurrenceParamMonos mctx name full omitted))]
+siteRequests _ name m (SKOp _) = [ByMethod name [m]]
+siteRequests _ _ _ (SKPredicateOp _ predicate) =
+  [ByIface predicate.predicateInterface predicate.predicateArguments]
+siteRequests _ _ _ (SKRLocal _ _ monos ifaces vecs) =
+  slotRequests monos ifaces vecs
+
+-- One request per dictionary slot, on the slot's recorded vector, or on its own type
+-- when it has none (`routesOfMonosTopV`).
+slotRequests : List Mono ->
+  List IfaceRef ->
+  List (List Mono) ->
+  List SelectionRequest
+slotRequests (m :: ms) (iface :: ifaces) vecs =
+  let (vec, rest) = match vecs
+    (v@(_ :: _)) :: more => (v, more)
+    [] :: more => ([m], more)
+    [] => ([m], [])
+  ByIface iface vec :: slotRequests ms ifaces rest
+slotRequests _ _ _ = []
+
+slotRequest : PredicateSlot -> List SelectionRequest
+slotRequest slot = match slot.psArgs
+  PSArgsKnown (args@(_ :: _)) => [ByIface slot.psIface args]
+  _ => []
+
+-- How many `requires` and super steps a selection is followed through.  A chain that
+-- does not shrink is the drain's to reject (`T-REQUIRES-DEPTH`).
+selectionDepth : Int
+selectionDepth = 16
+
+-- The rows [req] selects, and recursively the rows their `requires` and supers select.
+selectedClosure : SiteCtx -> ImplEnv -> Int -> SelectionRequest -> List ImplRow
+selectedClosure sx env depth0 req0 = go depth0 req0
+  where
+    go depth req
+      | depth <= 0 = []
+      | otherwise =
+        flatMap
+          (row =>
+            row
+              :: flatMap
+                (go (depth - 1))
+                (rowFollowUps sx row (requestVector req)))
+          (requestRows sx env req)
+
+-- The rows a request selects without reporting: the most specific candidate, or every
+-- candidate when none is.
+requestRows : SiteCtx -> ImplEnv -> SelectionRequest -> List ImplRow
+requestRows sx env (ByMethod name goals) = match goalHeadCon goals
+  Some hk =>
+    quietPick
+      env
+      (ieCandidatesForMethod
+        sx.sxModule.mcGraph
+        env
+        hk
+        (originMethodName sx.sxModule name)
+        (methodAdmissionHere sx.sxModule name)
+        goals)
+  None => []
+requestRows _sx env (ByIface iface goals) = match goalHeadCon goals
+  Some hk => quietPick env (ieCandidatesForIface env hk iface goals)
+  None => []
+
+quietPick : ImplEnv -> List KeyEntry -> List ImplRow
+quietPick env cands = match findMostSpecificEntry cands cands
+  Some best => toList (ieRowOfEntry env (Some best))
+  None => filterMap (e => ieRowOfEntry env (Some e)) cands
+
+-- The selected row's `requires` at the substitution its head match gives, and its
+-- interface's supers at the same vector.
+rowFollowUps : SiteCtx -> ImplRow -> List Mono -> List SelectionRequest
+rowFollowUps sx row goals =
+  let reqs = match selectedRowReqMatch sx.sxModule goals row
+    Some (subst, rs) =>
+      filterMap
+        (r => match r.requireArgs
+          [] => None
+          args =>
+            Some
+              (ByIface
+                IfaceRef { irName = r.requireHead, irOrigin = r.requireOrigin }
+                (map (fromAstType sx.sxModule subst) args)))
+        rs
+    None => []
+  let supers =
+    filterMap
+      ((sup, vec) => map (ByIface sup) vec)
+      (directSuperGoals sx.sxModule.mcGraph (ieRowIface row) goals)
+  reqs ++ supers
 
 -- Match an already-selected instance row against the complete predicate goal.
 -- The substitution and prerequisites are projections of that same row.

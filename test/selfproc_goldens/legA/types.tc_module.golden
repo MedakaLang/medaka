@@ -47,6 +47,7 @@ judgeQuiescentGoals : ModuleCtx -> Unit -> Unit
 liveGoalsOf : ModuleCtx -> List Mono -> List LiveGoal
 liveMemberIds : ModuleCtx -> List Mono -> Map String Unit
 liveVarIdsOf : ModuleCtx -> Mono -> List Int
+mainSpellingsOf : ModuleCtx -> DeclEnvs -> List Decl -> List MainSpelling
 mapLocalSchemes : ModuleCtx -> List (String, Option Loc, Mono) -> List (String, Option Loc, Scheme)
 memberDefinerRow : String -> List (String, (String, String)) -> (String, String) -> List (String, (String, String))
 memberOfIds : ModuleCtx -> List Mono -> Map Int Int
@@ -54,6 +55,7 @@ memberOverlayDecl : Int -> List DeclEnvModule -> String -> UseMember -> List Dec
 memberPeelSource : ModuleCtx -> List (String, Ty) -> String -> Mono -> Option Mono
 membersSpanLoc : Map String (List (List Pat, Expr)) -> List String -> Option Loc
 moduleRefNameSet : List Decl -> Map String Unit
+moduleUnimportedSelections : GraphCtx -> String -> ModuleCtx -> List (String, ImplRow)
 oracleImportDecls : GraphCtx -> List Decl -> Int -> List DeclEnvModule -> List Decl
 oracleImportDeclsOf : GraphCtx -> Int -> List DeclEnvModule -> Decl -> List Decl
 ordinalIsSentinel : Int -> Bool
@@ -102,3 +104,4 @@ useAdmittedRows : (String -> List (String, (String, String))) -> Bool -> List De
 useDefinerRows : (String -> List (String, (String, String))) -> Bool -> UsePath -> List (String, (String, String))
 userExternSchemes : ModuleCtx -> Map String TyConOrigin -> List Decl -> List (String, Scheme)
 wildOverlayDecls : Int -> List DeclEnvModule -> String -> List Decl
+withPreludeOrder : String -> ModuleSeed -> (ModuleBindings, List Decl, ModuleCtx) -> (ModuleBindings, List Decl, ModuleCtx)

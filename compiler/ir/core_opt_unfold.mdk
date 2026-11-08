@@ -12,6 +12,7 @@ import ir.core_ir.{
   CProgram(..),
   CallSite,
   MethodEvidence(..),
+  entryParts,
   leadingDictParams,
 }
 import ir.core_walk.{rewriteProgramScoped}
@@ -27,7 +28,8 @@ import ir.core_walk.{rewriteProgramScoped}
 --   must read no parameter and no given dictionary, so it means the same at every
 --   call site that does not rebind its name.  The head is a function, an extern,
 --   a constructor or a method: a head naming a zero-parameter top-level binding
---   is left out, since unfolding would force that value before the arguments.
+--   is left out.  Values initialise at startup, so unfolding would no longer force
+--   one early and the exclusion is conservative.
 --
 -- `propagateLiteralGlobals` then replaces each read of such a value by the
 -- literal.
@@ -186,10 +188,6 @@ entryKey (CImplEntry m _ _ (CImplTagged _ word _ _ _ _ _)) =
 entryKey (CImplEntry m _ _ (CImplDefault _ _ word _ _ _ _)) =
   targetKey (ImplEntry m word)
 
-entryParts : CImplEntry -> (List Pat, CExpr)
-entryParts (CImplEntry _ _ _ (CImplTagged _ _ _ _ _ pats body)) = (pats, body)
-entryParts (CImplEntry _ _ _ (CImplDefault _ _ _ _ _ pats body)) = (pats, body)
-
 -- The unfolding of a function whose clause is [pats] and [body], when it is
 -- trivial.  A leading dictionary parameter (an instance's `requires`, a method's
 -- own context, an inherited default's receiver) is not an argument at a call
@@ -291,7 +289,7 @@ followLink raw path (u@(Forward n head)) memo = match headTarget head
 followLink _ _ u memo = (u, memo)
 
 -- A resolved unfolding whose head names its own definition is a call of
--- itself, and one whose head is a [values] binding would force it early; both
+-- itself, and one whose head is a [values] binding is excluded conservatively; both
 -- are dropped.
 keepResolved : OrdMap Unit ->
   String ->

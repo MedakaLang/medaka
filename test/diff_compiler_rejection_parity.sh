@@ -47,10 +47,14 @@ run_t() { perl -e 'alarm shift; exec @ARGV or die qq(exec: $!)' "$@"; }   # port
 
 # key → fixture path.  Mirror of diff_compiler_engines.sh's keyfor() inverse; only the
 # two prelude-free emitter corpora hold rejection-parity fixtures, but wasm/ + wasmT/ are
-# supported so the manifest can grow without touching this gate.
+# supported so the manifest can grow without touching this gate.  `order/<case>` is the
+# entry of a multi-module case in test/import_order_fixtures/, for a rejection that needs
+# more than one module; no engines corpus holds it, so the engines gate's exclusion of
+# that key is a no-op.
 pathfor() {
   case "$1" in
     llvm/*)  echo "$ROOT/test/llvm_fixtures/${1#llvm/}.mdk" ;;
+    order/*) echo "$ROOT/test/import_order_fixtures/${1#order/}/main.mdk" ;;
     llvmT/*) echo "$ROOT/test/llvm_fixtures_typed/${1#llvmT/}.mdk" ;;
     wasm/*)  echo "$ROOT/test/wasm/fixtures/${1#wasm/}.mdk" ;;
     wasmT/*) echo "$ROOT/test/wasm/fixtures_typed/${1#wasmT/}.mdk" ;;

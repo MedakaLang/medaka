@@ -52,14 +52,12 @@ hexDigit
 implEntryAnswers
 implEntryIfaceWord
 implEntryKey
-implEntrySymTag
 implEntryTag
 indexImplGroupEntries
 isCtor
 isFfiExtern
 isFnBind
 isInheritedEntry
-isLazyGlobal
 leafArm
 methodEntries
 methodValueArity

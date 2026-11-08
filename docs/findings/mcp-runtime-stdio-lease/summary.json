@@ -1,13 +1,13 @@
 {
   "schema": 1,
   "source_pins": {
-    "runtime/medaka_rt.c": "58f181d69091a7722bc845329035f9389cd02767c9db4aab3dc0402e7b4558bd",
+    "runtime/medaka_rt.c": "3091ecfe2b0ee1820f7dc7718ad465d1f6fa59218e60550e4e1d79b8d6f102d9",
     "runtime/medaka_process.c": "63f394aabd70597d8a343620b80da1731ad91d382061fec541f07647b1558242",
     "runtime/medaka_runtime.h": "ba247ac2ee795ab257abcb51662d14a4633aa792f6060e395b120e87488f16ed",
     "runtime/medaka_process.h": "26c92d0355c48a996d20f7d43549100561b55fa50ed05a096b2d84316f1e2c09",
     "runtime/medaka_abi.h": "c0e087ec753d0108e2faf05f625e1aafc97c459cabf589529f6133560922e35b",
     "scripts/mcp_bench/prototypes/stdio_lease_fixture.c": "718ae92ae2d7d79a9a264c8db8a64f2990558608456d08d88b92264976861600",
-    "scripts/mcp_bench/prototypes/stdio_lease_probe.py": "567a8d14220ef4ff2dd37555111f126c429e5ae56d956eabbec71f9ee90dc6ff",
+    "scripts/mcp_bench/prototypes/stdio_lease_probe.py": "937db8ecdd60d4736ec3e27695d3a555ac6fcd81f7871dee6fc52442a6cd4a70",
     "scripts/mcp_bench/prototypes/stdio_descriptor_census.py": "a462ef03e8026cb80873da3a3885fe9f620cc6299fae3b87647ac5217dc5959d",
     "scripts/mcp_bench/prototypes/stdio_lease_cases/legacy_read.mdk": "69be3f31c63621884395553167019b810e39ad5bffbf0a7c62aaa60f714752b7",
     "stdlib/core.mdk": "1287a1e1f41d960f8328f2dde3d999aefb3edd216bc5f64e03a5c697374841db",
@@ -15,8 +15,8 @@
   },
   "patches": {
     "stdio_lease_runtime.c": {
-      "source": "617b3a667bd114a0d6db5cbec329e725991e57f480c122e34e7051fd383abc95",
-      "patch": "5507d9594e34a2c0702af9efcdb93fda70f269bf804552a6678099503573d1f0"
+      "source": "482aefc08de7b2d98d56b1e7e52b43c55086ccaff0a10a3484bcae8b254e07d7",
+      "patch": "01fd6ee1ab834484a941203c5164ed90e96bffccce656cdfeb31cf2426182bdd"
     },
     "stdio_lease_process.c": {
       "source": "edbf6be3a35185c0e046ea20dbb56ae5757cc535192c466d9cdd8367fa2c9a0b",

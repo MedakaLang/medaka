@@ -64,6 +64,7 @@ import types.repr.{
 }
 import types.tc_types.{
   DeclaringBinder(..),
+  ForeignImpl,
   KeyEntry,
   Kind(..),
   MethodBodyKind(..),
@@ -1564,3 +1565,13 @@ export
 cyclicValueMsg : String -> List String -> String
 cyclicValueMsg name path =
   "top-level value `\{name}` evaluates itself while it is initialised, through `\{joinWith " -> " path}`; a top-level value is initialised once, in dependency order, so it cannot depend on itself. Make it a function, `\{name} () = ...`, or move the recursive reference under a `defer` block or a lambda that initialisation does not call"
+
+-- [path] runs from the value through the nodes it may reach to the impl, spelled `impl I T`;
+-- an imported function is spelled as the module names it.  The fix offered is never an
+-- import of [implModule], which may import [mid] itself.
+export
+unimportedImplMsg : String -> String -> ForeignImpl -> List String -> String
+unimportedImplMsg mid name foreign path =
+  let implLabel = foreign.fiLabel
+  let implModule = foreign.fiModule
+  "top-level value `\{name}` may run `\{implLabel}` (declared in module `\{implModule}`) while it is initialised, through `\{joinWith " -> " path}`; module `\{mid}` does not import `\{implModule}`, and modules are initialised in import order, so `\{implModule}` can be initialised after `\{name}`. Move the impl into `\{mid}` or a module it imports, or make `\{name}` a function, `\{name} () = ...`"

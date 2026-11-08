@@ -777,7 +777,16 @@ closure_grade=$(cksum "$WORK/full-closure.lst" | awk '{print $1 " " $2}')
 # extern or a constructor (or returns its one parameter): the Core IR pass
 # `inline-trivial-calls` unfolds those into their callers, so the pin counts
 # 113 definitions and a branch-free wrapper must not reappear as a symbol.
-[ "$closure_grade" = '3690762057 3321' ] || fail "emitted transitive closure drifted ($closure_grade)"
+# Re-derived for strict top-level initialisation (#4945): every top-level
+# value is computed once by its module's initialiser before `main`, so no
+# signing path calls a value thunk. Measured against the 113 above, symbol by
+# symbol. Out, and nothing in: the five remaining thunks
+# `mdk_force_lib_field__expPMinus2`, `mdk_force_lib_scalar__expNMinus2` and
+# `mdk_force_lib_secp256k1__{generatorX,generatorY,pointGenerator}`, and the
+# helpers only their public initializers called: `mdk_bytes__fromU8Array`,
+# `mdk_bytes__fromU8ArrayFill`, `mdk_lib_field__{canonicalize,feFromBytesReduce,limbsOfBytes,wordAt__rw}`.
+# 102 definitions.
+[ "$closure_grade" = '3446517428 2979' ] || fail "emitted transitive closure drifted ($closure_grade)"
 # Two of the modules live in stdlib/crypto/, which mangles as `crypto_` rather
 # than `lib_`, and one is stdlib/u32.mdk, so the prefixes are spelled out
 # rather than built from a module name.
@@ -930,13 +939,19 @@ control_grade=$(cksum "$WORK/control.manifest" | awk '{print $1 " " $2}')
 # `i * 4` and `i * 4 + k` on the public counter, and its ten calls are the four
 # `__mdk_apply` slow paths, three `mdk_shift_left` by a literal amount and
 # three `mdk_bit_or`. The bytes reach only the shifts and ors. No other row moved.
+# Re-derived for strict top-level initialisation (#4945), row by row against
+# the rows above. The eleven rows that left the closure grade left here. Three
+# rows lost exactly one call, the force of a thunk that left, now a load of
+# the initialised global, and moved in no other column: the field `expBit`
+# 7 -> 6 (expPMinus2), the scalar `expBit` 7 -> 6 (expNMinus2) and
+# signCandidate 23 -> 22 (pointGenerator). No other row moved.
 # The control grade pins every surviving row's branch, comparison, index, write,
 # copy and trap columns, and counts each call to an unfolded wrapper as no call.
 # A row's call column therefore excludes `adoptByteBlockUnsafe` (the `Bytes`
 # constructor's allocation is not a call), `u32.toInt`, `u8.toInt` and the
 # `String` display of a public length-panic message. The `make` column counts
 # `arrayMake`, the extern that an `array.make` call unfolds to.
-[ "$control_grade" = '4152268280 5158' ] || fail "emitted control/index/allocation manifest drifted ($control_grade)"
+[ "$control_grade" = '1159631414 4639' ] || fail "emitted control/index/allocation manifest drifted ($control_grade)"
 pass 'emitted helper bodies retain the audited branch/index/allocation shape; only fixed public controls remain'
 
 for symbol in \
@@ -1235,9 +1250,14 @@ public_control_grade=$(cksum "$WORK/public-control.manifest" | awk '{print $1 " 
 # public consumer reaches, each losing the feOne/feZero forces and moving in
 # no other column: affineToPoint 1 -> 0 calls and pointIsCanonicalInfinity
 # 7 -> 5.
+# Re-derived for strict top-level initialisation (#4945): the same eleven rows
+# leave (125 -> 114, nothing enters) and the same three one-call drops as the
+# internal grade above, plus two rows only the public consumer reaches, each
+# losing the pointGenerator force and moving in no other column:
+# ecdsaVerifyDigest 18 -> 17 and publicPointForSecret 3 -> 2.
 # The public union is the internal grade's closure and control rows under the
-# same unfolding rule, with no row beyond the two public-only rows above.
-if [ "$public_closure_grade" != '250216018 3676' ] || [ "$public_control_grade" != '427649443 5710' ]; then
+# same unfolding rule, with no row beyond the public-only rows above.
+if [ "$public_closure_grade" != '2297251218 3334' ] || [ "$public_control_grade" != '85852345 5191' ]; then
   fail "public union exact grades drifted (closure=$public_closure_grade control=$public_control_grade)"
 fi
 pass "public-root LLVM union excludes ForTest and retains the audited signing/key topology ($(wc -l < "$WORK/full-closure.lst") definitions)"

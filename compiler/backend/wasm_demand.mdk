@@ -26,7 +26,6 @@ import backend.extern_catalog.{
   WasmUse(..), WasmFamily(..), Disposition(..), wasmUses, wasmHostKeys,
   wasmTupleArities, wasmFamily, isWasmExternFamily, fileBoundHostKeys
 }
-import backend.global_plan.{GlobalInitPlan}
 import backend.trmc_analysis.{
   TrmcVerdicts, DispGroup, bindName, clauseBodyOf, armBody, flattenApp
 }
@@ -960,8 +959,6 @@ appHead e = e
 
 public export data WasmDemandInputs = WasmDemandInputs {
   ctorFloatFields : OrdMap (List Int),
-  lazyGlobals : List String,
-  globalInit : GlobalInitPlan,
   trmcVerdicts : TrmcVerdicts,
   dispatchGroups : List DispGroup,
 }
@@ -1095,8 +1092,7 @@ planWasmDemand constructors inputs (cp@(CProgram groups ctorArs _ impls _ facts)
   let ctx = wasmTypeContext inputs.ctorFloatFields cp
   let clos = anyBind (bindUsesClosures ctx.fnNames ctorArs) groups
   let refMode =
-    isNonEmptyL inputs.lazyGlobals
-      || clos
+    clos
       || programUsesAdt groups ctorArs
       || isNonEmptyL impls
       || str
@@ -1114,8 +1110,6 @@ planWasmDemand constructors inputs (cp@(CProgram groups ctorArs _ impls _ facts)
   let roots = fold (hBind ctx refMode str envEmpty) roots groups
   let roots = fold (hImpl ctx refMode str) roots impls
   let roots = if refMode then implFailureRoots roots impls else roots
-  let roots =
-    if refMode && isNonEmptyL inputs.lazyGlobals then needTrap roots else roots
   let roots =
     if refMode then
       printRoots ctx facts.factEntryOutcome groups roots

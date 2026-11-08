@@ -7,7 +7,6 @@ declare void @mdk_oob() noreturn
 declare void @mdk_oob_at(i64) noreturn
 declare void @mdk_oob_msg(i64) noreturn
 declare void @mdk_slice_oob(i64, i64) noreturn
-declare void @mdk_cyclic_value(ptr) noreturn
 declare void @mdk_div_zero() noreturn
 declare void @mdk_mod_zero() noreturn
 declare void @mdk_int_overflow(i64, i64, i64) noreturn
@@ -228,16 +227,28 @@ declare void @mdk_set_abort_report(i64, i64)
 declare void @mdk_enable_run_stdout_flush(i64)
 
 ; mdk-module program
+define internal void @mdk.init.5f5f757365725f5f() {
+entry:
+  %t0 = call i64 @mdk_char_from_code(i64 1)
+  %t1 = call i64 @mdk.user.6d356635663735373336353732356635665f5f756e77726170(i64 %t0)
+  store i64 %t1, ptr @mdk.global.6d356635663735373336353732356635665f5f6c6f
+  %t2 = call i64 @mdk_char_from_code(i64 2228223)
+  %t3 = call i64 @mdk.user.6d356635663735373336353732356635665f5f756e77726170(i64 %t2)
+  store i64 %t3, ptr @mdk.global.6d356635663735373336353732356635665f5f6869
+  ret void
+}
+; mdk-module program
 define i32 @mdk_program_main(i32 %argc, ptr %argv) {
 entry:
   call void @mdk_set_args(i32 %argc, ptr %argv)
-  %t0 = call i64 @mdk.force.6d356635663735373336353732356635665f5f6c6f()
+  call void @mdk.init.5f5f757365725f5f()
+  %t0 = load i64, ptr @mdk.global.6d356635663735373336353732356635665f5f6c6f
   %t1 = icmp sle i64 1, %t0
   %t2 = zext i1 %t1 to i64
   %t3 = shl i64 %t2, 1
   %t4 = or i64 %t3, 1
   %t5 = call i64 @mdk.user.6d356635663735373336353732356635665f5f626974(i64 3, i64 %t4)
-  %t6 = call i64 @mdk.force.6d356635663735373336353732356635665f5f6c6f()
+  %t6 = load i64, ptr @mdk.global.6d356635663735373336353732356635665f5f6c6f
   %t7 = icmp eq i64 1, %t6
   %t8 = zext i1 %t7 to i64
   %t9 = shl i64 %t8, 1
@@ -254,7 +265,7 @@ intovf16:
   call void @mdk_int_overflow(i64 0, i64 %t17, i64 %t18)
   unreachable
 intok16:
-  %t19 = call i64 @mdk.force.6d356635663735373336353732356635665f5f6869()
+  %t19 = load i64, ptr @mdk.global.6d356635663735373336353732356635665f5f6869
   %t20 = icmp eq i64 2228223, %t19
   %t21 = zext i1 %t20 to i64
   %t22 = shl i64 %t21, 1
@@ -271,7 +282,7 @@ intovf29:
   call void @mdk_int_overflow(i64 0, i64 %t30, i64 %t31)
   unreachable
 intok29:
-  %t32 = call i64 @mdk.force.6d356635663735373336353732356635665f5f6869()
+  %t32 = load i64, ptr @mdk.global.6d356635663735373336353732356635665f5f6869
   %t33 = icmp sle i64 %t32, 2228223
   %t34 = zext i1 %t33 to i64
   %t35 = shl i64 %t34, 1
@@ -291,44 +302,6 @@ intok42:
   %t45 = ashr i64 %t40, 1
   call void @mdk_print_int(i64 %t45)
   ret i32 0
-}
-; mdk-module module.5f5f757365725f5f
-define internal i64 @mdk.force.6d356635663735373336353732356635665f5f6c6f() {
-entry:
-  %t0 = load i8, ptr @mdk.state.6d356635663735373336353732356635665f5f6c6f
-  switch i8 %t0, label %lz_unforced [ i8 2, label %lz_forced i8 1, label %lz_forcing ]
-lz_forced:
-  %t1 = load i64, ptr @mdk.global.6d356635663735373336353732356635665f5f6c6f
-  ret i64 %t1
-lz_forcing:
-  call void @mdk_cyclic_value(ptr @mdk.gen.globalname.6d6f64756c652e35663566373537333635373235663566.6d356635663735373336353732356635665f5f6c6f.0)
-  unreachable
-lz_unforced:
-  store i8 1, ptr @mdk.state.6d356635663735373336353732356635665f5f6c6f
-  %t2 = call i64 @mdk_char_from_code(i64 1)
-  %t3 = call i64 @mdk.user.6d356635663735373336353732356635665f5f756e77726170(i64 %t2)
-  store i64 %t3, ptr @mdk.global.6d356635663735373336353732356635665f5f6c6f
-  store i8 2, ptr @mdk.state.6d356635663735373336353732356635665f5f6c6f
-  ret i64 %t3
-}
-; mdk-module module.5f5f757365725f5f
-define internal i64 @mdk.force.6d356635663735373336353732356635665f5f6869() {
-entry:
-  %t0 = load i8, ptr @mdk.state.6d356635663735373336353732356635665f5f6869
-  switch i8 %t0, label %lz_unforced [ i8 2, label %lz_forced i8 1, label %lz_forcing ]
-lz_forced:
-  %t1 = load i64, ptr @mdk.global.6d356635663735373336353732356635665f5f6869
-  ret i64 %t1
-lz_forcing:
-  call void @mdk_cyclic_value(ptr @mdk.gen.globalname.6d6f64756c652e35663566373537333635373235663566.6d356635663735373336353732356635665f5f6869.1)
-  unreachable
-lz_unforced:
-  store i8 1, ptr @mdk.state.6d356635663735373336353732356635665f5f6869
-  %t2 = call i64 @mdk_char_from_code(i64 2228223)
-  %t3 = call i64 @mdk.user.6d356635663735373336353732356635665f5f756e77726170(i64 %t2)
-  store i64 %t3, ptr @mdk.global.6d356635663735373336353732356635665f5f6869
-  store i8 2, ptr @mdk.state.6d356635663735373336353732356635665f5f6869
-  ret i64 %t3
 }
 ; mdk-module module.5f5f757365725f5f
 define internal i64 @mdk.user.6d356635663735373336353732356635665f5f626974(i64 %arg0, i64 %arg1) {
@@ -392,12 +365,4 @@ decend1:
 ; mdk-module module.5f5f757365725f5f
 @mdk.global.6d356635663735373336353732356635665f5f6c6f = global i64 0
 ; mdk-module module.5f5f757365725f5f
-@mdk.state.6d356635663735373336353732356635665f5f6c6f = global i8 0
-; mdk-module module.5f5f757365725f5f
 @mdk.global.6d356635663735373336353732356635665f5f6869 = global i64 0
-; mdk-module module.5f5f757365725f5f
-@mdk.state.6d356635663735373336353732356635665f5f6869 = global i8 0
-; mdk-module module.5f5f757365725f5f
-@mdk.gen.globalname.6d6f64756c652e35663566373537333635373235663566.6d356635663735373336353732356635665f5f6c6f.0 = private unnamed_addr constant [22 x i8] c"\6D\35\66\35\66\37\35\37\33\36\35\37\32\35\66\35\66\5F\5F\6C\6F\00"
-; mdk-module module.5f5f757365725f5f
-@mdk.gen.globalname.6d6f64756c652e35663566373537333635373235663566.6d356635663735373336353732356635665f5f6869.1 = private unnamed_addr constant [22 x i8] c"\6D\35\66\35\66\37\35\37\33\36\35\37\32\35\66\35\66\5F\5F\68\69\00"

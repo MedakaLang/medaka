@@ -581,7 +581,9 @@ prop "a literal is defaulted exactly when no surviving channel can determine it"
   fst (checkFlat (placeProgram p t1 t2)) == placeVerdict p t1 t2
 
 -- Where the module holding the other impls sits relative to the entry,
--- which never imports it.
+-- which never imports it. The entry's probe is a function: a top-level value
+-- initialised through an impl of a module its own module does not import is
+-- rejected on its own (I7, T-INIT-UNIMPORTED-IMPL).
 public export data Place5 = BeforeEntry | AfterEntry deriving (Eq, Debug)
 
 i5Modules : List Head -> List Head -> Goal -> Place5 -> List (String, String)
@@ -597,7 +599,7 @@ i5Modules imported other goal place =
       ++ join "" (map (h => "export \{tagImpl plain h}") other)
   let entry =
     "import base.{Box(..), Pair(..), tag}\nextern anyv : a\n"
-      ++ "probe = tag (anyv : \{renderHT plain (goalHT goal)})\n"
+      ++ "probe () = tag (anyv : \{renderHT plain (goalHT goal)})\n"
   match place
     BeforeEntry => [("base", base), ("inst", inst), ("law", entry)]
     AfterEntry => [("base", base), ("law", entry), ("inst", inst)]

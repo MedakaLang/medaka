@@ -100,175 +100,32 @@ above Core IR; these laws are the wasm peers of EMITTER-SEMANTICS §2 (V1–V6).
   (`ref.test`), each independently owes the §4 numeric laws, and adding one
   is a spec change. They are enumerated in the §4 V6 row.
 
-- **WP10 — Eager value-global init is ordered by DEPENDENCY, not source; a global whose
-  initializer is not speculation-safe, one that reaches such a global, and a cyclic global
-  are LAZY.**
-  (Superseded by language-design § Top-level initialisation, I1 to I5: values initialise
-  strictly in dependency order, a value cycle is a static error and no global is lazy. The
-  mechanism text below describes the engines until the engine step removes it.)
-  (Status: ✅ **RESOLVED (#553 Stage A+B structure+calls; #561 PR-A native + PR-B wasm closed
-  the remaining method-dispatch + genuine-cycle deviation).** Both backends now match eval:
-  a value global reachable through structure, a direct call, or an interface-method dispatch
-  is correctly ordered or — for a dispatch-reaching / genuinely cyclic global, where no static
-  order exists — emitted LAZILY (a 3-state force function per global; native
-  `@mdk_force_x`/`@mdk_gs_x`, wasm `$force_x`/`$gs_x`; see `archive/design/EAGER-INIT-DESIGN.md` §10)
-  and forced on first use, raising the coded `E-CYCLIC-VALUE` on re-entrant force — same as
-  eval's `VThunk`/`forceCell`/`blackholeCell`. The law is stated here because it was UNWRITTEN
-  until #543 exploited its absence; the history below (STRUCTURE + CALLS fix, then the
-  dispatch/cycle laziness fix) is preserved as written; the lazy set has since widened to
-  every initializer that is not speculation-safe, see the #561 paragraph below.) A nullary top-level binding is a
-  wasm value **global**, initialized eagerly in `$__init` under `(start $__init)`.
-  A global whose initializer reads another value global must be emitted **after**
-  it, or it reads `ref.null` and `ref.as_non_null` traps *"dereferencing a null
-  pointer"* at instantiate — before a single line of user code runs.
-  The former Wasm value-global sorter existed to enforce exactly this.
-  **It does not, and the gap is precise:** its edges come from `eagerVars`
-  (`backend/emit_support.mdk`), a **direct** free-var scan of the binding's own
-  body that does **not follow calls into a callee**. So `g = Ref (mk ())` yields
-  the single edge `mk` — a *function*, not a value bind, hence **no edge at all** —
-  and any global `mk`'s body reads is invisible. Source order then decides, and
-  #543 is what that costs: `crossRun` read `initialEnv` through `freshCrossRun`,
-  was ordered 97 lines early, and killed the entire playground.
-  ⚠️ **This is NOT a wasm-only law, and NOT playground-only — BOTH BACKENDS ARE
-  BROKEN ON ORDINARY USER CODE.** The former LLVM value-global ordering helper was fed by
-  `bindFreeVars` = the **same shared `eagerVars`**, with the same blind spot, and
-  its own doc comment says an unordered eager forward ref *"captures the still-zero
-  global cell"*. This 12-line program — the minimal shape of the law — was run
-  through all three SHIPPING engines (2026-07-16):
-
-  ```medaka
-  data Env = Env (List Int)
-  mkEnv : Unit -> Env
-  mkEnv _ = base  -- reads the `base` global, but only INSIDE a callee
-  cell : Env
-  cell = mkEnv ()  -- eager global; only eager var is `mkEnv` ⇒ NO edge
-  base : Env
-  base = Env [1, 2, 3]  -- declared after `cell` ⇒ source order loses
-  size : Env -> Int
-  size e = match e
-    Env xs => 7
-  main = println (size cell)
-  ```
-
-  | engine | verdict |
-  |---|---|
-  | eval | `7` ✅ |
-  | **native** | **SIGSEGV — exit 139** |
-  | **wasm** | `runtime error: dereferencing a null pointer` |
-
-  **Only eval is correct.** So native is not merely *exposed* — it is
-  **EXPLOITABLE from user code**, and it fails as a **segfault or a silent zero**
-  where wasm traps loudly with a named cause. That asymmetry is the only reason
-  this was ever found: #543 surfaced solely because the playground's arm is the
-  wasm one. The general fix MUST cover **both** backends — a wasm-only fix would
-  leave the arm that fails SILENTLY live, which is the worse class.
-
-  ⚠️ **This law previously stated the remedy as "an eager-reachability closure
-  that follows calls". That was WRONG, and it is the second false claim this row
-  has had to retract.** A closure fixes roughly HALF. #553's design pass
-  reproduced **five** divergences, and **three of them involve no call at all** —
-  because `eagerVars` is not merely call-blind, it also **dropped subterms of the
-  node it was standing on**:
-
-  - `CStringSlice a lo hi _` descended only the receiver and **discarded
-    `lo`/`hi`** (`src.[lo..3]`, `lo` later → native `hel`, eval `el`, exit 0);
-  - `eagerVarsArms` matched `CArm pat _ body`, **discarding the entire guard
-    list** (`m if m < lim`, `lim` later → native takes the WRONG ARM, exit 0).
-
-  ⭐ The decisive control: the neighbouring `CListSlice` arm **did** descend
-  `lo`/`hi` and was green on the identical program. Same shape, adjacent arm, one
-  wrong. **That is a STRUCTURAL-COMPLETENESS defect, not an algorithmic one**, and
-  no call-graph closure addresses it — the edge was never hidden behind anything,
-  it was simply never scanned. **Both drops are FIXED as of #553 Stage A**
-  (`eagerVars`'s `CStringSlice` arm now descends its bounds; `eagerVarsGuarded`
-  walks the guard chain, threading each `Pat <- e` guard's bindings rightward).
-  The guard-chain arm is gated by `test/llvm_fixtures/eager_global_guard.mdk`. The two
-  slice gates (`eager_global_{string,list}_slice.mdk`) were removed by #670: slice now
-  desugars to a `Slice` prelude method whose impls use `stringSlice`/`arrayGetUnsafe`, so
-  the built-in string-slice and list-slice Core IR nodes were unreachable and were removed
-  by #4261; the Stage A drop they gated is dead code now.
-  Stage A emits **byte-identical IR for the whole compiler** (679,516 lines, 504
-  globals, no reordering), so it forges no false cycles.
-
-  **FIXED by #553 Stage B — the call-hidden arm** (the program above). Stage B adds
-  `eagerReachMap` (`backend/emit_support.mdk`): an SCC-condensed eager-reachability
-  closure that FOLLOWS CALLS transitively over the value/function call graph, so a
-  global read behind a call is now an init-order edge. Cycles are handled by
-  condensing strongly-connected components (`tarjanSCCs`) — the fixpoint is total
-  without a visited-list, and byte-deterministic (C3b). ⚠️ **A `CVar`-only closure
-  would have been a fresh S0.** A CONSTRAINED direct call (`top = ping 3` where `ping`
-  uses `+`/`<=`) lowers to a **`CDict "ping" …`-headed** application, not a `CVar`, so
-  a closure that follows only `CVar` callees drops it and native silently prints `0`.
-  Stage B's `eagerVars` follows BOTH `CVar` and `CDict` callee heads.
-
-  **A deviation after Stage B, RESOLVED by #561 (PR-A native #659 + PR-B wasm #661,
-  both SHIPPED)** — two arms only laziness closes, and #561 closes both:
-  the interface-method **DISPATCH** arm (`cell = mk True` where the impl body reads a
-  later global — a `CMethod` head, which Stage B does NOT resolve to impl bodies), and
-  genuine value **CYCLES** (`x = x + 1` — pre-#561, eval raised `E-CYCLIC-VALUE` exit 1
-  while native silently printed `1` exit 0 and wasm printed empty). **The topo sort could
-  not be patched into correctness for the cycle**: a sort has no answer for a cycle, only
-  laziness does — so #561 does not patch the sort, it made both dispatch-reaching and
-  cyclic globals LAZY (a per-global 3-state force function, mirroring eval's
-  `VThunk`/`forceCell`/`blackholeCell` — see `archive/design/EAGER-INIT-DESIGN.md` §10).
-  The lazy set is now wider than those two arms: a value global is eager only if its initializer is speculation-safe (a literal, a lambda, a variable, or a constructor, tuple, list, array or record cell of safe parts); every other value global is lazy, as is every global that reaches a lazy one and every value cycle (`compiler/backend/emit_support.mdk`, `lazyGlobalNames`). All
-  three engines now raise the same coded `E-CYCLIC-VALUE` on a genuine cycle, and the
-  dispatch arm now reads the correct, fully-initialized value on both backends.
-  `check` now rejects a genuine cycle with `T-CYCLIC-VALUE` (language-design I3), whether the
-  value evaluates a member of its group or stores one as a direct component, so an admitted
-  program never reaches this trap; the engines keep it until initialisation is strict.
-  ⚠️ **Superseded:** the decided invariant named below was replaced by I1 to I5; the
-  next sentences are the pre-L1 account.
-  ⚠️ **This whole law is a DEVIATION from a decided invariant, not the design.**
-  `lazy top-level nullary canonical` is settled and `eval/eval.mdk:539` implements
-  it (`VThunk`/`forceCell`/`blackholeCell`); both backends approximate it with an
-  eager topo sort, which is an **unsound static approximation of laziness** — it
-  is wrong exactly when its edge set is incomplete, and its failure mode is a
-  silent wrong answer at exit 0. **That is why eval was the only correct engine on
-  every known divergence pre-#561: it was not luck, the backends implemented a
-  different language.** The deviation was bounded and owned by **#561**, which
-  deleted the sort for the dispatch-reaching/cyclic set rather than trying to
-  fix it — #561 shipped (PR-A native, PR-B wasm) and this row's fixtures have
-  drained: see the GATED paragraph below and `archive/design/EAGER-INIT-DESIGN.md` §10.
-  ⚠️ An earlier draft of #543 claimed *"native is unaffected — it does not eagerly
-  init these"*. That was **FALSE**, propagated into #553's body, and is corrected
-  here with receipts. It was never grep-proven; the receipts above took ten minutes.
-  After #553 Stage A+B, a value global whose initializer reaches another through
-  STRUCTURE or a direct `CVar`/`CDict` **call** is correctly ordered on both backends;
-  method dispatch and genuine cycles were the only remaining deviation (below), and
-  #561 (PR-A native + PR-B wasm) has since closed both by making the affected globals
-  LAZY rather than trying to extend the topo sort.
-  ✅ **GATED — `test/llvm_fixtures/eager_global_call_hidden.mdk`** (call-hidden) was
-  ledgered `emitter:shared-eager-init` and **PROMOTED when #553 Stage B landed**: it now
-  runs `eval==native==wasm` all `42`, its ledger row is deleted, and its
-  `.native.golden` (named `.eval.golden` at the time, renamed by #559) is re-blessed
-  to `42`. The build-path lock is
-  `test/build_diff_fixtures/eager_call_hidden.mdk` (golden `42`, prints `0` if Stage B is
-  reverted). Its peer `eager_global_call_ordered.mdk` is the **control** — same program,
-  `base` declared first, green on all three engines — which proves declaration order was
-  the only variable. The `emitter:shared-eager-init` category — the first naming a defect
-  in a SHARED emitter primitive rather than one engine (the `wasm:*` categories are wrong,
-  native is broken too, and there is no `native:*` codegen category) — pinned, pre-#561, only the
-  genuine-cycle residual: **`test/llvm_fixtures/eager_global_self_cycle.mdk`** (`x = x + 1`
-  → eval `E-CYCLIC-VALUE`, native `1`, wasm empty; `na:ne:na:na:ran:ran`). ✅ **#561 (PR-A+PR-B)
-  has since made this fixture, and every other dispatch-reaching/cyclic global, LAZY on both
-  backends: all three engines now raise the coded `E-CYCLIC-VALUE`, and this row moved from
-  `emitter:shared-eager-init` (a shared-primitive defect) to `eval:intended-abort` (a correct,
-  program-level abort) in `test/engine_divergence.txt` — see `test/ENGINE-DIVERGENCE.md` §4.4.
-  PR-C added a mutual-cycle and a dispatch-hidden-cycle sibling fixture to the same category as
-  regression coverage for this row.
-  Since I3 the row has left that ledger: the program is rejected statically, and
-  `test/rejection_parity_fixtures.txt` pins the refusal on native and wasm.
-  ⚠️ **Only the SILENT arm is pinnable, and that is deliberate.** The boxed/SIGSEGV
-  variant cannot live here: `diff_compiler_llvm.sh` runs every fixture against a value
-  golden and has **no ledger of any kind** (`engine_divergence.txt` is read by
-  `diff_compiler_engines.sh` ALONE), and a segfault yields no golden — the same reason
-  `test/wasm/fixtures/` hosts neither arm (`diff_wasm.sh` has no ledger either). Pinning
-  the silent arm is the point: a fix that merely silenced the crash would leave the LIE
-  live.
-  ⚠️ Still true: the only artifact that compiles the whole COMPILER to wasm is the
-  playground build — nightly-only, not required. #543's own SYMPTOM remains ungated even
-  though its MECHANISM now is.
+- **WP10 — Value globals are initialised strictly, once, in the order the typechecker
+  carries.**
+  A nullary top-level binding is a wasm value **global**. Every module with a value has one
+  initialiser, `$f.init.<module>`, that stores the module's values in the order of
+  `GlobalInitPlan.moduleOrder` (language-design § Top-level initialisation, I1 to I7); the
+  module's `start` function calls the initialisers in module order, prelude first, before
+  `mdk_main` runs. Init runs in `start` rather than `mdk_main` because
+  `playground/compile.mjs` re-enters `mdk_main` on one instance and the initialisers must run
+  once. No global is lazy and no sort computes an order here: the order is a fact the
+  typechecker records (`DeclFacts.factInitOrder`), and `global_plan.validateGlobalInit`
+  refuses a plan that places a value before one it may reach. A program with no carried order
+  (the prelude-free probes) is held to source order, and an eager read of a later value is
+  refused at emit.
+  A `panic` or `exit` in an initialiser aborts startup before `main` runs, with the same
+  stdout, stderr and exit code as native (rule I5); a value that reads itself is rejected
+  by `check` (`T-CYCLIC-VALUE`, I3), so the engines never meet one. Without this, a global
+  emitted before a global it reads captured `ref.null`, and `ref.as_non_null` trapped
+  *"dereferencing a null pointer"* at instantiate (#543, the playground); native read a
+  zero cell silently.
+  Gates: `test/llvm_fixtures/eager_global_call_hidden.mdk` (a read hidden behind a call) with
+  its control peer `eager_global_call_ordered.mdk`, `eager_global_guard.mdk` (a read in a match
+  guard), the build-path lock `test/build_diff_fixtures/eager_call_hidden.mdk`, and the
+  `llvm_fixtures_typed/eager_global_*` dispatch fixtures. The prelude-free probes refuse the
+  first and third at emit (`.emit_refused`); the typed engines print `42` and `under`.
+  `test/wasm_host_probes_test.mdk` pins that the module has `$f.init.*` functions and no
+  force function.
 
 ---
 
@@ -614,7 +471,7 @@ landed, #370 reached only TWO of the three — `playground/compile.mjs` was left
 dead until #543 completed it and made the gate derive its host set) (leading-ws-only, full consumption, inf/nan spellings, C99 hex floats), derived from the C oracle over a 621-case battery and pinned on all three engines by `test/llvm_fixtures/str_to_float_frontier.mdk`; `mdk_float_fmt` ✅ verified (N9 row) |
 | WH3 — one key set, LinkError ban | ✅ | one host module (`playground/medaka_host.mjs`) installs every slice key on every host, withheld ones as named CapabilityError callables; `worker.js`'s missing `mdk_write_file_*` trio (#375) is the `fs` slice over its per-run vfs. The shim copies once byte-diffed across `run.js`, `worker.js` and `compile.mjs` (#543 shipped through an uncounted third copy) are gone; the import-key check (checkImportKeys) refuses an import key the host's profile does not install (a module imports only the keys its reached externs call), and `compiler/types/target_profile_host_test.mdk` pins the host's grants to the compiler's rows. Probes: `playground/medaka_host_test.mjs` (b), (c) |
 | WH4 — flush discipline | ✅ | one implementation (`deliverAll` in `playground/medaka_host.mjs`, called by `runProgram` on every way out); `run.js` `mdk_exit` now delivers stderr too (#376), and its exit leaves queued pipe writes to drain. Probes: `playground/medaka_host_test.mjs` (a), (d), (h) |
-| WP10 — eager value-global init ordered by dependency; globals not safe to speculate, and cyclic globals, are lazy (superseded by language-design I1 to I5; mechanism text retained until the engine step) | ✅ **RESOLVED — STRUCTURE+CALLS FIXED (#553 A+B); dispatch+cycle deviation CLOSED (#561 PR-A native + PR-B wasm, both SHIPPED)** | Before the fix, the Wasm value-global sort used `eagerVars`, a DIRECT free-var scan that did not follow calls, so a global read reached through a call yielded NO edge and source order decided → `ref.null` + *"dereferencing a null pointer"* at instantiate. **#553 Stage B adds `eagerReachMap` (SCC-condensed eager-reachability closure over `CVar`+`CDict` call heads), closing the call-hidden arm on both backends; the remaining `CMethod` dispatch + genuine-cycle residual was closed by #561, which emits those globals LAZILY (per-global 3-state force function on both backends) instead of extending the sort — see `archive/design/EAGER-INIT-DESIGN.md` §10.** Exploited by **#543** (`crossRun` → `freshCrossRun` → `initialEnv`, ordered 97 lines early, playground dead). ⚠️ **NOT wasm-only and NOT playground-only**: the prior LLVM value-global ordering helper used the SAME shared `eagerVars`. A **12-line user program** (§1 WP10) measured across the three SHIPPING engines gives **eval `7` / native SIGSEGV (exit 139) / wasm `dereferencing a null pointer`** — only eval is right, so native is **EXPLOITABLE from user code**, not merely exposed. In the COMPILER's own graph native escapes only by luck: `resetCrossModuleState ()` (since replaced by `mintGraphCtx`, which installs `freshCrossRun builtinCtors` the same way) overwrites the poisoned bundle before any reader dereferences it (pre-fix IR receipt: `crossRun` stored at prologue line 1693 vs `initialEnv` at 1768; `global i64 0` loaded inside `freshCrossRun`). **Native fails as a segfault/silent zero, wasm as a named trap** — the asymmetry is why only the playground surfaced it — so #553 must fix BOTH arms; a wasm-only fix leaves the silent one live. #543 restored the edge at the one known site (`freshCrossRun` takes the env as an arg) — a point fix, not the law. **GATED, and DRAINED by #553 Stage B**: `test/llvm_fixtures/eager_global_call_hidden.mdk` pinned the SILENT arm under `emitter:shared-eager-init`; when Stage B landed it went `eval==native==wasm` all `42`, its ledger row was removed and its golden re-blessed to `42` (the self-drain fired as designed). The build-path lock is `test/build_diff_fixtures/eager_call_hidden.mdk`. Its control peer `eager_global_call_ordered.mdk` is green on all 3 engines. The boxed/SIGSEGV arm is NOT pinnable (`diff_compiler_llvm.sh` has no ledger and a segfault has no golden). #543's own symptom is still ungated — only the nightly, non-required playground build compiles the whole compiler to wasm |
+| WP10 — value globals initialised strictly, once, in the carried order (language-design I1 to I7) | ✅ | one `$f.init.<module>` per module with a value, called from `start` in module order, prelude first; no lazy global, no force function, no sort. A failing initialiser aborts startup before `main` with native's stdout, stderr and exit code. Gates: `test/llvm_fixtures/eager_global_call_hidden.mdk` and its control `eager_global_call_ordered.mdk`, `eager_global_guard.mdk`, `test/build_diff_fixtures/eager_call_hidden.mdk`, `test/wasm_host_probes_test.mdk` (#543, #553, #4787) |
 | WH5 — byte-channel only | ✅ | no GC ref crosses an import signature (inventory) |
 | WH6 — engine baseline | ⚠ | node 24 + wasm-tools pinned in CI — **one composite-action pin** (`wasm-tools-version`/`wasm-node-version` inputs, defaulted in `.github/actions/setup-medaka/action.yml`), shared by the two jobs that install the toolchain (`wasm:` and the `engines` gate shard, #597), so the two cannot drift; playground WasmGC feature-detect still open (**#75**). The "wasm job is not a required check" caveat is **retired** — it is required (R1 row) |
 

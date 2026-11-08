@@ -1,0 +1,6 @@
+import i.{I, J, Wrap(..), im, jm}
+
+public export data T = MkT
+
+impl I T where
+  im _ = jm (Wrap MkT) + 1

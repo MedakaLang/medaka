@@ -1,0 +1,5 @@
+import c0.{Desc(..), T(..), desc}
+
+export
+x : String
+x = desc MkT
