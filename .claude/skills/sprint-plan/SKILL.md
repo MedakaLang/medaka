@@ -127,13 +127,16 @@ deeper than this measured ~75% rework.
    `<module>_test.mdk`", "a `kind = "native"` gate-test row", "IR
    byte-identical"), not exact commands. Pick the vehicle with the
    `write-tests` skill; a shell gate needs its `shell-because:` reason.
-   **A semantics-changing slice is gated by rule, not by an approved list**
-   (Val, 2026-10-21, from the Phase 2 stage-6e retro): its acceptance is
+   **A semantics-changing slice is gated by rule, not by an approved list**:
+   its acceptance is
    "every moved row is classified by a numbered rule (C1..Cn) and the packet
    lists the classes with counts", and the census that finds the moved rows
    runs once, over the WHOLE tree (every `test/**` program plus the inline test
    programs), in the survey slice. An approved list of rows is a measured set
-   smaller than the affected set.
+   smaller than the affected set. The census is a run of the new rule over the
+   tree (generators, inline test strings, probe renames, every `*_test.mdk`),
+   and a packet's refusal list is that run's output, never a count recalled
+   from a grep.
 5. **Model** — name the selected harness role, model/reasoning and a one-line
    tier justification. **Claude:** three tiers. `haiku` for a mechanical slice
    whose transform, sites and expected values are all written down (a rename
