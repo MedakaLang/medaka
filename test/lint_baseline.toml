@@ -29,12 +29,7 @@ count = 5
 [[entry]]
 file = "compiler/backend/llvm_emit.mdk"
 rule = "rule-comment-emoji"
-count = 11
-
-[[entry]]
-file = "compiler/backend/llvm_emit.mdk"
-rule = "rule-comment-history"
-count = 2
+count = 10
 
 [[entry]]
 file = "compiler/backend/llvm_emit.mdk"
@@ -44,7 +39,7 @@ count = 3
 [[entry]]
 file = "compiler/backend/llvm_emit.mdk"
 rule = "rule-comment-shout"
-count = 12
+count = 11
 
 [[entry]]
 file = "compiler/backend/llvm_emit.mdk"
@@ -55,11 +50,6 @@ count = 3
 file = "compiler/backend/trmc_analysis.mdk"
 rule = "rule-comment-emoji"
 count = 2
-
-[[entry]]
-file = "compiler/backend/trmc_analysis.mdk"
-rule = "rule-comment-history"
-count = 1
 
 [[entry]]
 file = "compiler/backend/trmc_analysis.mdk"
@@ -75,11 +65,6 @@ count = 1
 file = "compiler/backend/wasm_emit.mdk"
 rule = "rule-comment-emoji"
 count = 2
-
-[[entry]]
-file = "compiler/backend/wasm_emit.mdk"
-rule = "rule-comment-history"
-count = 1
 
 [[entry]]
 file = "compiler/backend/wasm_emit.mdk"
@@ -119,12 +104,7 @@ count = 10
 [[entry]]
 file = "compiler/driver/diagnostics.mdk"
 rule = "rule-comment-emoji"
-count = 9
-
-[[entry]]
-file = "compiler/driver/diagnostics.mdk"
-rule = "rule-comment-history"
-count = 1
+count = 7
 
 [[entry]]
 file = "compiler/driver/diagnostics.mdk"
@@ -135,11 +115,6 @@ count = 6
 file = "compiler/driver/loader.mdk"
 rule = "rule-comment-emoji"
 count = 12
-
-[[entry]]
-file = "compiler/driver/loader.mdk"
-rule = "rule-comment-history"
-count = 1
 
 [[entry]]
 file = "compiler/driver/loader.mdk"
@@ -164,12 +139,7 @@ count = 3
 [[entry]]
 file = "compiler/driver/medaka_cli.mdk"
 rule = "rule-comment-emoji"
-count = 11
-
-[[entry]]
-file = "compiler/driver/medaka_cli.mdk"
-rule = "rule-comment-history"
-count = 1
+count = 10
 
 [[entry]]
 file = "compiler/driver/medaka_cli.mdk"
@@ -179,7 +149,7 @@ count = 2
 [[entry]]
 file = "compiler/driver/medaka_cli.mdk"
 rule = "rule-comment-shout"
-count = 13
+count = 11
 
 [[entry]]
 file = "compiler/entries/check_batch.mdk"
@@ -228,13 +198,8 @@ count = 2
 
 [[entry]]
 file = "compiler/entries/playground_main.mdk"
-rule = "rule-comment-history"
-count = 1
-
-[[entry]]
-file = "compiler/entries/playground_main.mdk"
 rule = "rule-comment-shout"
-count = 4
+count = 3
 
 [[entry]]
 file = "compiler/entries/profile_eval_main.mdk"
@@ -263,11 +228,6 @@ count = 13
 
 [[entry]]
 file = "compiler/eval/eval.mdk"
-rule = "rule-comment-history"
-count = 1
-
-[[entry]]
-file = "compiler/eval/eval.mdk"
 rule = "rule-comment-shout"
 count = 16
 
@@ -284,12 +244,7 @@ count = 1
 [[entry]]
 file = "compiler/frontend/ast.mdk"
 rule = "rule-comment-emoji"
-count = 49
-
-[[entry]]
-file = "compiler/frontend/ast.mdk"
-rule = "rule-comment-history"
-count = 1
+count = 47
 
 [[entry]]
 file = "compiler/frontend/ast.mdk"
@@ -312,11 +267,6 @@ rule = "rule-stdlib-reimpl"
 count = 1
 
 [[entry]]
-file = "compiler/frontend/marker.mdk"
-rule = "rule-comment-history"
-count = 1
-
-[[entry]]
 file = "compiler/frontend/parse_cache.mdk"
 rule = "rule-stdlib-reimpl"
 count = 1
@@ -334,12 +284,7 @@ count = 1
 [[entry]]
 file = "compiler/frontend/resolve.mdk"
 rule = "rule-comment-emoji"
-count = 67
-
-[[entry]]
-file = "compiler/frontend/resolve.mdk"
-rule = "rule-comment-history"
-count = 2
+count = 65
 
 [[entry]]
 file = "compiler/frontend/resolve.mdk"
@@ -349,7 +294,7 @@ count = 1
 [[entry]]
 file = "compiler/frontend/resolve.mdk"
 rule = "rule-comment-shout"
-count = 48
+count = 45
 
 [[entry]]
 file = "compiler/ir/core_ir.mdk"
@@ -374,11 +319,6 @@ count = 4
 [[entry]]
 file = "compiler/support/opcount.mdk"
 rule = "rule-comment-shout"
-count = 1
-
-[[entry]]
-file = "compiler/support/ordmap.mdk"
-rule = "rule-comment-history"
 count = 1
 
 [[entry]]
@@ -454,11 +394,6 @@ count = 2
 [[entry]]
 file = "compiler/tools/lint_baseline_test.mdk"
 rule = "rule-comment-shout"
-count = 1
-
-[[entry]]
-file = "compiler/tools/lint_dup.mdk"
-rule = "rule-comment-history"
 count = 1
 
 [[entry]]
@@ -589,7 +524,7 @@ count = 1
 [[entry]]
 file = "compiler/types/registry.mdk"
 rule = "rule-comment-emoji"
-count = 36
+count = 35
 
 [[entry]]
 file = "compiler/types/registry.mdk"
@@ -609,7 +544,7 @@ count = 2
 [[entry]]
 file = "compiler/types/repr.mdk"
 rule = "rule-comment-shout"
-count = 18
+count = 17
 
 [[entry]]
 file = "compiler/types/route_key.mdk"
@@ -629,7 +564,7 @@ count = 2
 [[entry]]
 file = "compiler/types/tc_env.mdk"
 rule = "rule-comment-history"
-count = 9
+count = 8
 
 [[entry]]
 file = "compiler/types/tc_env.mdk"
@@ -639,7 +574,7 @@ count = 1
 [[entry]]
 file = "compiler/types/tc_env.mdk"
 rule = "rule-comment-tombstone"
-count = 3
+count = 2
 
 [[entry]]
 file = "compiler/types/tc_scope.mdk"
@@ -658,13 +593,8 @@ count = 2
 
 [[entry]]
 file = "compiler/types/tc_types.mdk"
-rule = "rule-comment-draft"
-count = 1
-
-[[entry]]
-file = "compiler/types/tc_types.mdk"
 rule = "rule-comment-history"
-count = 14
+count = 8
 
 [[entry]]
 file = "compiler/types/tc_types.mdk"
@@ -679,12 +609,12 @@ count = 1
 [[entry]]
 file = "compiler/types/typecheck.mdk"
 rule = "rule-comment-emoji"
-count = 14
+count = 13
 
 [[entry]]
 file = "compiler/types/typecheck.mdk"
 rule = "rule-comment-shout"
-count = 16
+count = 15
 
 [[entry]]
 file = "gzip/lib/container.mdk"
@@ -789,7 +719,7 @@ count = 1
 [[entry]]
 file = "pds/test/encodings_vectors_main.mdk"
 rule = "rule-comment-history"
-count = 2
+count = 1
 
 [[entry]]
 file = "pds/test/jwt_test.mdk"
@@ -803,11 +733,6 @@ count = 2
 
 [[entry]]
 file = "pds/test/read_handlers_main.mdk"
-rule = "rule-comment-history"
-count = 1
-
-[[entry]]
-file = "pds/test/read_routes_all_engines_main.mdk"
 rule = "rule-comment-history"
 count = 1
 
@@ -1032,11 +957,6 @@ rule = "rule-comment-shout"
 count = 2
 
 [[entry]]
-file = "sqlite/test/dml_oracle_test.mdk"
-rule = "rule-comment-tombstone"
-count = 1
-
-[[entry]]
 file = "sqlite/test/index_seek_test.mdk"
 rule = "rule-comment-shout"
 count = 1
@@ -1064,11 +984,6 @@ count = 1
 [[entry]]
 file = "sqlite/test/writer_oracle_test.mdk"
 rule = "rule-comment-shout"
-count = 1
-
-[[entry]]
-file = "sqlite/test/writer_oracle_test.mdk"
-rule = "rule-comment-tombstone"
 count = 1
 
 [[entry]]
