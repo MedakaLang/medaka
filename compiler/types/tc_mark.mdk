@@ -81,6 +81,7 @@ import frontend.ast.{
   MethodDefault(..),
   Pat(..),
   Route(..),
+  SiblingPair,
   isUnminted,
   UsePath(..),
 }
@@ -121,7 +122,9 @@ import types.private_mangle.{
 import frontend.visibility.{
   ModuleExports(..),
   coreExports,
+  subjectOf,
   useModId,
+  withSubjectView,
   writtenImportsOf,
 }
 import frontend.name_scope.{
@@ -727,28 +730,37 @@ markSetsOf gctx pmf coreDecls modules allDecls =
     msCoreShadowMap = coreShadowMapFor gctx coreDecls shadowMap,
     msBareDictNames = dedup (moduleDictNames pmf.pmfConstrainedNames modules),
     msUnits = units,
-    msScopeClass = scopeClassesOf units,
+    msScopeClass = scopeClassesOf gctx.config.value.tcSibling units,
   }
   gctx.markSetsRef := Some ms
   ms
 
 -- What each user module's scope binds a bare name to at rungs 2 to 4, from the
 -- units' export surfaces (`unitSurfaces`, one `coreExports` per drive) and the
--- imports each module's source wrote (`writtenImportsOf`).  The prelude stands
--- for rung 5 without its values, so a name only the prelude binds answers
+-- imports each module's source wrote (`writtenImportsOf`).  A test sibling reads
+-- its subject through the subject's full view (TEST-SIBLING-ACCESS-DESIGN.md
+-- §3.1), so its import of a private name binds that name at rung 3.  The prelude
+-- stands for rung 5 without its values, so a name only the prelude binds answers
 -- `ScopeOther` and keeps its marking; its interfaces stay, so a prelude method a
 -- module re-exports without its interface is still a method.  Core itself has
 -- no scope here: it marks its own names without a scope class.
-scopeClassesOf : List (String, List Decl) -> String -> String -> ScopeClass
-scopeClassesOf units =
+scopeClassesOf : List SiblingPair ->
+  List (String, List Decl) ->
+  String ->
+  String ->
+  ScopeClass
+scopeClassesOf siblings units =
   let surfaces = unitSurfaces units
   let byMid = omFromPairs surfaces omEmpty
   let prelude = optionOrElse (_ => coreExports []) (lookupAssoc "core" surfaces)
   let outer = { prelude | expValueOrigins = [] }
+  let subjectUnit mid = do
+    subj <- subjectOf siblings mid
+    map (decls => (subj, decls)) (lookupAssoc subj units)
+  let viewsOf mid = withSubjectView prelude byMid (subjectUnit mid)
+  let scopeOf unit = scopeOfUnit (viewsOf (fst unit)) outer unit
   let scopes =
-    omFromPairs
-      (map (scopeOfUnit byMid outer) (filterList (not << isCoreUnit) units))
-      omEmpty
+    omFromPairs (map scopeOf (filterList (not << isCoreUnit) units)) omEmpty
   mid n => match omLookup mid scopes
     Some scope => scopeClassOf (bareBinding scope n)
     None => ScopeOther
