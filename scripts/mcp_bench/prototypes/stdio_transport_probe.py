@@ -106,7 +106,9 @@ def main():
         artifact = out / (name.replace('/', '__') + '.patch')
         artifact.write_text(''.join(difflib.unified_diff(original.splitlines(True), transformed.splitlines(True),
                                                        fromfile=name, tofile='scratch/' + name)))
-        patches.append(dict(source=name, before=digest(root / name), after=digest(scratch / name),
+        copy = out / (name.replace('/', '__') + '.transformed')
+        shutil.copy2(scratch / name, copy)
+        patches.append(dict(source=name, transformed=copy.name, before=digest(root / name), after=digest(scratch / name),
                             patch=artifact.name, patch_sha256=digest(artifact)))
 
     name = 'stdlib/runtime.mdk'
@@ -158,7 +160,9 @@ def main():
 
     def run(command, cwd, label, timeout=240):
         result = subprocess.run(command, cwd=cwd, capture_output=True, timeout=timeout,
-                                env=dict(os.environ, MEDAKA_STRICT='1'))
+                                env=dict(os.environ, MEDAKA_STRICT='1', MEDAKA_ROOT=str(scratch if cwd == scratch else root),
+                                         MEDAKA=str((scratch if cwd == scratch else root) / 'medaka'),
+                                         MEDAKA_EMITTER=str((scratch if cwd == scratch else root) / 'medaka_emitter')))
         (out / (label + '.stdout')).write_bytes(result.stdout)
         (out / (label + '.stderr')).write_bytes(result.stderr)
         require(label, result.returncode == 0, argv=command, rc=result.returncode,
@@ -420,6 +424,7 @@ def main():
     command[-7] = str(Path(str(progress_reference) + '.ll'))
     command[-1] = str(progress_binary)
     run(command, out, 'progress-link')
+    save('progress_artifact_pins', sha256={p.name: digest(p) for p in (progress_reference, Path(str(progress_reference) + '.ll'), progress_binary)})
 
     def progress_case(binary, label, should_pass):
         inp, writer = os.pipe()
@@ -605,6 +610,7 @@ def main():
             command[-7] = str(Path(str(reference) + '.ll'))
             command[-1] = str(binary)
             run(command, out, name + '-link')
+            save(name + '_artifact_pins', sha256={p.name: digest(p) for p in (reference, Path(str(reference) + '.ll'), binary)})
             progress_case(binary, name, False)
     finally:
         adapter.write_text(original_adapter)
