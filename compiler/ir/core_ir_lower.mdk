@@ -24,6 +24,7 @@ import ir.core_pass.{
 }
 import frontend.ast.{
   isWildPat,
+  variantArity,
   letBindName,
   noBinderId,
   BinderId(..),
@@ -3822,13 +3823,6 @@ ctorArities ((DNewtype { newtypeCtor = con }) :: rest) =
   (con, 1) :: ctorArities rest
 ctorArities ((DAttrib _ d) :: rest) = ctorArities (d :: rest)
 ctorArities (_ :: rest) = ctorArities rest
-
-variantArity : Variant -> (String, Int)
-variantArity (Variant n payload) = (n, payloadArityL payload)
-
-payloadArityL : ConPayload -> Int
-payloadArityL (ConPos tys) = listLen tys
-payloadArityL (ConNamed fs _) = listLen fs
 
 -- a readable tag for the unsupported-node panic
 nodeTag : Expr -> String

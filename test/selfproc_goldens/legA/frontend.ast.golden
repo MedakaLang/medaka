@@ -151,5 +151,6 @@ useMemberAlias : UseMember -> Option String
 useMemberLoc : UseMember -> Loc
 useMemberLocal : UseMember -> String
 useMemberOrigin : UseMember -> String
+variantArity : Variant -> (String, Int)
 variantFieldTys : Variant -> List Ty
 variantName : Variant -> String
