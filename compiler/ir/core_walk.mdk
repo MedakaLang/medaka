@@ -10,8 +10,8 @@
 -- refers to arms by index, and the walk keeps every arm in place, so the tree
 -- stays valid.
 
-import frontend.ast.{Pat, patBindings}
-import support.ordmap.{OrdMap, omEmpty, omFromNames}
+import frontend.ast.{Pat(..), RecPatField(..), patBindings}
+import support.ordmap.{OrdMap, omEmpty, omFromNames, omHasKey}
 import ir.core_ir.{
   CArm(..),
   CBind(..),
@@ -316,3 +316,173 @@ scopedStmts f s ((CSLet isRec pat e) :: rest) =
   let inner = bindPats [pat] s
   CSLet isRec pat (rewriteExprScoped f (if isRec then inner else s) e)
     :: scopedStmts f inner rest
+
+-- Rename every local binder for which [f] answers `Some`, and each occurrence it
+-- binds.  Free occurrences stay.  The scope rules are `rewriteExprScoped`'s, so
+-- an occurrence is renamed exactly when `core_lint.scopeFaults` resolves it to a
+-- binder; [f] depends on the name alone, so a shadowing chain keeps its shape.
+export
+renameBinders : (String -> Option String) -> CExpr -> CExpr
+renameBinders f e = renameIn f omEmpty e
+
+-- `renameBinders` over every clause body and impl entry; a top-level name and
+-- an impl method name keep their spelling, parameters and local binders do not.
+export
+renameProgramBinders : (String -> Option String) -> CProgram -> CProgram
+renameProgramBinders f (CProgram binds ctorArs ctorTypes impls mctx facts) =
+  CProgram
+    (map (renameBind f omEmpty) binds)
+    ctorArs
+    ctorTypes
+    (map (renameImpl f) impls)
+    mctx
+    facts
+
+renamed : (String -> Option String) -> String -> String
+renamed f x = optionOr x (f x)
+
+renameOcc : (String -> Option String) -> OrdMap Unit -> String -> String
+renameOcc f s x = if omHasKey x s then renamed f x else x
+
+renamePat : (String -> Option String) -> Pat -> Pat
+renamePat f (PVar x loc bid) = PVar (renamed f x) loc bid
+renamePat f (PAs x loc bid p) = PAs (renamed f x) loc bid (renamePat f p)
+renamePat f (PCon c ps) = PCon c (map (renamePat f) ps)
+renamePat f (PCons a b) = PCons (renamePat f a) (renamePat f b)
+renamePat f (PTuple ps) = PTuple (map (renamePat f) ps)
+renamePat f (PList ps) = PList (map (renamePat f) ps)
+renamePat f (POr ps) = POr (map (renamePat f) ps)
+renamePat f (PRec c fields open) = PRec c (map (renameRecField f) fields) open
+renamePat f (PAnn p t) = PAnn (renamePat f p) t
+renamePat _ PWild = PWild
+renamePat _ (PLit l) = PLit l
+renamePat _ (PRng lo hi incl) = PRng lo hi incl
+
+renameRecField : (String -> Option String) -> RecPatField -> RecPatField
+renameRecField f (RecPatField label loc bid None) = match f label
+  Some y => RecPatField label loc bid (Some (PVar y loc bid))
+  None => RecPatField label loc bid None
+renameRecField f (RecPatField label loc bid (Some p)) =
+  RecPatField label loc bid (Some (renamePat f p))
+
+renameBind : (String -> Option String) -> OrdMap Unit -> CBind -> CBind
+renameBind f s (CBind n clauses site bid) =
+  CBind n (map (renameClause f s) clauses) site bid
+
+renameClause : (String -> Option String) -> OrdMap Unit -> CClause -> CClause
+renameClause f s (CClause pats body) =
+  CClause (map (renamePat f) pats) (renameIn f (bindPats pats s) body)
+
+renameImpl : (String -> Option String) -> CImplEntry -> CImplEntry
+renameImpl f (CImplEntry n s d (CImplTagged tag key iface sym ps pats body)) =
+  CImplEntry
+    n
+    s
+    d
+    (CImplTagged
+      tag
+      key
+      iface
+      sym
+      ps
+      (map (renamePat f) pats)
+      (renameIn f (bindPats pats omEmpty) body))
+renameImpl f (CImplEntry n s d (CImplDefault ifaceId tag key sym ps pats body)) =
+  CImplEntry
+    n
+    s
+    d
+    (CImplDefault
+      ifaceId
+      tag
+      key
+      sym
+      ps
+      (map (renamePat f) pats)
+      (renameIn f (bindPats pats omEmpty) body))
+
+renameIn : (String -> Option String) -> OrdMap Unit -> CExpr -> CExpr
+renameIn _ _ (CLit l) = CLit l
+renameIn f s (CVar x addr) = CVar (renameOcc f s x) addr
+renameIn f s (CApp h args site) =
+  CApp (renameIn f s h) (map (renameIn f s) args) site
+renameIn f s (CLam pats body) =
+  CLam (map (renamePat f) pats) (renameIn f (bindPats pats s) body)
+renameIn f s (CLet isRec pat rhs body) =
+  let inner = bindPats [pat] s
+  CLet
+    isRec
+    (renamePat f pat)
+    (renameIn f (if isRec then inner else s) rhs)
+    (renameIn f inner body)
+renameIn f s (CLetGroup binds body) =
+  let inner = omFromNames (bindNames binds) s
+  CLetGroup
+    (map
+      ((CBind n clauses site bid) =>
+        CBind (renamed f n) (map (renameClause f inner) clauses) site bid)
+      binds)
+    (renameIn f inner body)
+renameIn f s (CMatch scrut arms) =
+  CMatch (renameIn f s scrut) (map (renameArm f s) arms)
+renameIn f s (CDecision scrut arms tree) =
+  CDecision (renameIn f s scrut) (map (renameArm f s) arms) tree
+renameIn f s (CIf c t e) =
+  CIf (renameIn f s c) (renameIn f s t) (renameIn f s e)
+renameIn f s (CBinPrim op l r tag site) =
+  CBinPrim op (renameIn f s l) (renameIn f s r) tag site
+renameIn f s (CUnOp op x) = CUnOp op (renameIn f s x)
+renameIn f s (CTuple es) = CTuple (map (renameIn f s) es)
+renameIn f s (CList es) = CList (map (renameIn f s) es)
+renameIn f s (CRecord name fields) =
+  CRecord name (map (mapField (renameIn f s)) fields)
+renameIn f s (CFieldAccess x label name ord) =
+  CFieldAccess (renameIn f s x) label name ord
+renameIn f s (CRecordUpdate name base fields) =
+  CRecordUpdate name (renameIn f s base) (map (mapField (renameIn f s)) fields)
+renameIn f s (CVariantUpdate con base fields) =
+  CVariantUpdate con (renameIn f s base) (map (mapField (renameIn f s)) fields)
+renameIn f s (CArray es) = CArray (map (renameIn f s) es)
+renameIn f s (CRangeList lo hi incl) =
+  CRangeList (renameIn f s lo) (renameIn f s hi) incl
+renameIn f s (CRangeArray lo hi incl) =
+  CRangeArray (renameIn f s lo) (renameIn f s hi) incl
+renameIn f s (CBlock stmts) = CBlock (renameStmts f s stmts)
+renameIn _ _ (CMethod name ev) = CMethod name ev
+renameIn _ _ (CDict name rs) = CDict name rs
+
+renameArm : (String -> Option String) -> OrdMap Unit -> CArm -> CArm
+renameArm f s (CArm pat guards body) =
+  let (guards2, inner) = renameGuards f (bindPats [pat] s) guards
+  CArm (renamePat f pat) guards2 (renameIn f inner body)
+renameArm f s (CArmAlt pat guards owner) =
+  CArmAlt
+    (renamePat f pat)
+    (fst (renameGuards f (bindPats [pat] s) guards))
+    owner
+
+renameGuards : (String -> Option String) ->
+  OrdMap Unit ->
+  List CGuard ->
+  (List CGuard, OrdMap Unit)
+renameGuards _ s [] = ([], s)
+renameGuards f s ((CGBool e) :: rest) =
+  let (more, out) = renameGuards f s rest
+  (CGBool (renameIn f s e) :: more, out)
+renameGuards f s ((CGBind p e) :: rest) =
+  let (more, out) = renameGuards f (bindPats [p] s) rest
+  (CGBind (renamePat f p) (renameIn f s e) :: more, out)
+
+renameStmts : (String -> Option String) ->
+  OrdMap Unit ->
+  List CStmt ->
+  List CStmt
+renameStmts _ _ [] = []
+renameStmts f s ((CSExpr e) :: rest) =
+  CSExpr (renameIn f s e) :: renameStmts f s rest
+renameStmts f s ((CSAssign x e) :: rest) =
+  CSAssign (renameOcc f s x) (renameIn f s e) :: renameStmts f s rest
+renameStmts f s ((CSLet isRec pat e) :: rest) =
+  let inner = bindPats [pat] s
+  CSLet isRec (renamePat f pat) (renameIn f (if isRec then inner else s) e)
+    :: renameStmts f inner rest

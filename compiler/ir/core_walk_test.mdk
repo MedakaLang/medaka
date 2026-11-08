@@ -37,6 +37,7 @@ import ir.core_walk.{
   clauseBody,
   foldExpr,
   patBinders,
+  renameBinders,
   rewriteExpr,
   rewriteExprScoped,
   rewriteProgram,
@@ -370,3 +371,72 @@ test "a top-level name is absent from the scope; clause parameters seed it" =
 bindStamps : CBind -> List (List String)
 bindStamps (CBind _ clauses _ _) =
   flatMap (c => reverseL (foldExpr collectStamp [] (clauseBody c))) clauses
+
+-- `renameBinders` over "k" -> "k2", printed.
+renamedK : CExpr -> String
+renamedK e =
+  cexprSexp
+    defaultSexpMode
+    (renameBinders (x => if x == "k" then Some "k2" else None) e)
+
+printed : CExpr -> String
+printed = cexprSexp defaultSexpMode
+
+test "a lambda parameter and the occurrences it binds are renamed, a free one is not" =
+  expectEqual
+    (printed (CLam [pv "k2"] (CTuple [v "k2", v "free"])))
+    (renamedK (CLam [pv "k"] (CTuple [v "k", v "free"])))
+
+test "a free occurrence of the renamed spelling stays" =
+  expectEqual (printed (CTuple [v "k"])) (renamedK (CTuple [v "k"]))
+
+test "a let binder is renamed in the body, and in a non-recursive right-hand side it is not" =
+  expectEqual
+    (printed (CLet False (pv "k2") (v "k") (v "k2")))
+    (renamedK (CLet False (pv "k") (v "k") (v "k")))
+
+test "a recursive let binder is renamed in its right-hand side" =
+  expectEqual
+    (printed (CLet True (pv "k2") (v "k2") (v "k2")))
+    (renamedK (CLet True (pv "k") (v "k") (v "k")))
+
+test "an arm pattern binder is renamed in its guard and body, a punned field becomes an explicit one" =
+  expectEqual
+    (printed
+      (CMatch (v "k") [
+        CArm
+          (PRec
+            "R"
+            [RecPatField "k" noDeclLoc noBinderId (Some (pv "k2"))]
+            False)
+          [CGBool (v "k2")]
+          (v "k2"),
+      ]))
+    (renamedK
+      (CMatch (v "k") [
+        CArm (PRec "R" [pun "k"] False) [CGBool (v "k")] (v "k"),
+      ]))
+
+test "a let-group name is renamed in its clauses and the body" =
+  expectEqual
+    (printed
+      (CLetGroup
+        [CBind "k2" [CClause [pv "p"] (v "k2")] noDeclLoc noBinderId]
+        (v "k2")))
+    (renamedK
+      (CLetGroup
+        [CBind "k" [CClause [pv "p"] (v "k")] noDeclLoc noBinderId]
+        (v "k")))
+
+test "an inner binder shadowing a renamed outer one keeps its meaning" =
+  expectEqual
+    (printed
+      (CLam [pv "k2"] (CTuple [v "k2", CLam [pv "k2"] (v "k2"), v "k2"])))
+    (renamedK (CLam [pv "k"] (CTuple [v "k", CLam [pv "k"] (v "k"), v "k"])))
+
+test "a block statement binder is renamed for the statements after it" =
+  expectEqual
+    (printed
+      (CBlock [CSExpr (v "k"), CSLet False (pv "k2") (v "k"), CSExpr (v "k2")]))
+    (renamedK
+      (CBlock [CSExpr (v "k"), CSLet False (pv "k") (v "k"), CSExpr (v "k")]))
