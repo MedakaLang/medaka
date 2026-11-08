@@ -40,7 +40,7 @@ import types.repr.{IfaceRef(..), Mono(..), Scheme(..), VecObl(..)}
 import map.{Map(..)}
 import support.ordmap.{
   omDelete, omEmpty, omFromNames, omFromPairs, omHasKey, omInsert, omKeys,
-  omLookup, omMapValues, OrdMap
+  omLookup, OrdMap
 }
 import types.evidence.{ScopeId(..)}
 import types.registry.{
@@ -69,9 +69,8 @@ import types.tc_scope.{
   aliasConstraintEntries, aliasMethodSpellings, aliasQualifiedMethodEntries,
   annotateImportedMethodRows, applyCtorScopeOverrides,
   applyRecordScopeOverrides, declCtorNamed, explicitCoreLocals,
-  importedMemberBindingNames, insertCtorPop, insertRecordPop,
-  methodNameDeclaredAt, pickSchemesByDecl, reportAmbiguousImportsIn,
-  resolveMemberRows, schemeOblEntriesFor
+  importedMemberBindingNames, insertCtorPop, insertRecordPop, pickSchemesByDecl,
+  reportAmbiguousImportsIn, resolveMemberRows, schemeOblEntriesFor
 }
 import types.tc_mono.{
   containsI, dedupI, findTvarInMonos, monoArgUnboundIds, monoScheme,
@@ -79,8 +78,7 @@ import types.tc_mono.{
   unquantifiedAuthIds
 }
 import support.util.{
-  anyList, dedup, dedupBy, filterList, isEmptyL, isNonEmptyL, listLen,
-  orElseOpt, reverseL
+  anyList, dedup, dedupBy, filterList, isNonEmptyL, listLen, orElseOpt, reverseL
 }
 import types.tc_occurrence.{
   argDispatchIndicesById, binopDispatchMethod, unopMethod
@@ -135,10 +133,7 @@ import types.tc_unify.{
   freshVar, generalize, resolvePendingJoins, rowInto, unifyIn, unifyInto,
   widenOpenedFor
 }
-import types.tc_shadow.{
-  definerShadowsFromSet, isPreludeMid, nameableIfaceMethodSet,
-  nameableIfaceRows, nameableIfaceShadows, standaloneShadowsFromSet
-}
+import types.tc_shadow.{isPreludeMid, nameableIfaceMethodSet, nameableIfaceRows}
 import types.tc_decls_types.{
   checkDeclaredKinds, kindScopeOf, checkDeclAuthorityUses, checkEffectParams,
   fromAstType
@@ -694,56 +689,17 @@ checkBodyImpl gctx runSeed moduleSeed mid implDecls prog0 =
   -- ordinal being included by `declEnvVisibleAt`).  Built ONCE per module rather than per
   -- group: rebuilding it inside the reducer would be O(decls) per SCC, i.e. quadratic.
   mctx.mcCells.residualUnivRef := moduleImplUniv
-  -- (#4) shadows.  definerShadows uses the SHARED form — buildDefinerShadows over the
-  -- full visible universe, scoped to THIS module's decls (prog0).  On Flat, prog0 =
-  -- userProg and fullUniverse = prog, so this is exactly the old flat `buildDefinerShadows
-  -- prog userProg`.  The method-name test, `isMethod`, reads `deMethods` at this module's
-  -- ordinal: every interface method a module at or before it declares, whatever its
-  -- export.  importerShadows exist only across a module boundary; the `Module _ _ []` arm
-  -- (cmCheckWorker / core pass, implDecls = []) keeps the old empty result — `funDefs []
-  -- = []` gave no imported fns there.
-  -- #1354 unit A (#1353): that test is not scoped to what this module can name, so the
-  -- intersection alone implements only S1's LEFT operand.  `nameableIfaceShadows` supplies
-  -- the RIGHT one — the interface must be nameable in THIS module.  Applied to the RESULT,
-  -- never inside either filter (the result is single-digit; the fn-name set is every fn name in
-  -- the graph), and fail-open when the graph index is absent.  See `nameableIfaceShadows`.
-  -- The Flat arms are untouched: a single file is one module and its own interfaces are
-  -- nameable in it.
-  let isMethod =
-    let envs = gctx.declEnvsRef.value
-    methodNameDeclaredAt (declEnvsOrdOf mid envs) envs.deMethods
   -- A name the module's scope binds to a value at rungs 2 to 4 is that value
   -- wherever it is written (docs/spec/SHADOW-SEMANTICS.md L5): it is no shadow,
   -- and no method row is attached to its binding.
   let methodBound n = scopeClassIn gctx mid n /= ScopeValue
   -- A name the scope binds at rungs 2 to 4 is decided by that binding alone (L1, L5):
   -- bound to a method it is a method occurrence everywhere and no standalone is
-  -- consulted for it, so neither kind of binding leaves a shadow.  Only a name the
-  -- scope leaves unbound stays one: a private name a test sibling imports, which
-  -- `name_scope` does not bind yet (#4959), so the mark pass still dispatches it as
-  -- the method and only this route types it against the import.
-  let scopeUnbound n = scopeClassIn gctx mid n == ScopeOther
-  let definerShadows =
-    filterList
-      scopeUnbound
-      (nameableIfaceShadows
-        gctx
-        prog0
-        (definerShadowsFromSet gctx isMethod prog0))
-  let importerShadows =
-    if isEmptyL implDecls then
-      []
-    else
-      filterList
-        scopeUnbound
-        (nameableIfaceShadows
-          gctx
-          prog0
-          (standaloneShadowsFromSet
-            gctx
-            isMethod
-            (omMapValues (_ => ()) moduleSeed.msImportedValues)
-            prog0))
+  -- consulted for it.  Every name a module defines or imports is so bound, a test
+  -- sibling's import of a private subject name included (it reads the subject's
+  -- full view), so neither kind of binding leaves a shadow.
+  let definerShadows = []
+  let importerShadows = []
   let sigs = sigsOf prog
   mctx.mcCells.definerShadowNamesRef := namesToSet definerShadows omEmpty
   mctx.mcCells.definerShadowSigsRef := omFromPairs (reverseL sigs) omEmpty

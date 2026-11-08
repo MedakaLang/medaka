@@ -64,7 +64,7 @@ rewriteArgScoped : ModuleCtx -> ArgRw -> Map String String -> Expr -> Expr
 rewriteArgStmts : ModuleCtx -> ArgRw -> Map String String -> List DoStmt -> List DoStmt
 scopeClassIn : GraphCtx -> String -> String -> ScopeClass
 scopeClassOf : Option NameBinding -> ScopeClass
-scopeClassesOf : List (String, List Decl) -> String -> String -> ScopeClass
+scopeClassesOf : List SiblingPair -> List (String, List Decl) -> String -> String -> ScopeClass
 scopeOfUnit : Map String ModuleExports -> ModuleExports -> (String, List Decl) -> (String, NameScope)
 shadowBareName : List (String, String) -> String -> String
 shadowSymSpelledBare : SpellCtx -> List (String, String) -> String -> Bool
