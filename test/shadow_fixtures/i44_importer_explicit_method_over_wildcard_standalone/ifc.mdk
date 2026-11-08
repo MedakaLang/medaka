@@ -1,0 +1,11 @@
+-- The interface, a carrier type, and impls at Box and Int.
+export interface Sizeable a where
+  size : a -> Int
+
+public export data Box = Box Int
+
+impl Sizeable Box where
+  size (Box n) = n
+
+impl Sizeable Int where
+  size n = n * 10
