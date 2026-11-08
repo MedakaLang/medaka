@@ -1,0 +1,11 @@
+-- L1: import order takes no part; with the wildcard written after the interface the
+-- own method still answers 101
+interface Sz a where
+  size : a -> Int
+
+import lib.*
+
+impl Sz Int where
+  size n = n + 100
+
+main = println (size 1)

@@ -716,9 +716,16 @@ checkBodyImpl gctx runSeed moduleSeed mid implDecls prog0 =
   -- wherever it is written (docs/spec/SHADOW-SEMANTICS.md L5): it is no shadow,
   -- and no method row is attached to its binding.
   let methodBound n = scopeClassIn gctx mid n /= ScopeValue
+  -- A name the scope binds at rungs 2 to 4 is decided by that binding alone (L1, L5):
+  -- bound to a method it is a method occurrence everywhere and no standalone is
+  -- consulted for it, so neither kind of binding leaves a shadow.  Only a name the
+  -- scope leaves unbound stays one: a private name a test sibling imports, which
+  -- `name_scope` does not bind yet (#4959), so the mark pass still dispatches it as
+  -- the method and only this route types it against the import.
+  let scopeUnbound n = scopeClassIn gctx mid n == ScopeOther
   let definerShadows =
     filterList
-      methodBound
+      scopeUnbound
       (nameableIfaceShadows
         gctx
         prog0
@@ -728,7 +735,7 @@ checkBodyImpl gctx runSeed moduleSeed mid implDecls prog0 =
       []
     else
       filterList
-        methodBound
+        scopeUnbound
         (nameableIfaceShadows
           gctx
           prog0

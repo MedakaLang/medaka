@@ -1,0 +1,4 @@
+-- A standalone `size` a wildcard import brings into the importer.
+export
+size : Int -> Int
+size n = n + 1
