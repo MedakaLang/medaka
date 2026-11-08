@@ -20,7 +20,7 @@
 import compiler_cli_test_support.{boundedInTree, inFreshDirOf}
 import regex.{mustCompile, isMatch}
 import fs.{mkdirAll}
-import string.{contains, lines, replaceAll, unwords}
+import string.{contains, lines, replaceAll, startsWith, unwords}
 import io.{getEnvOr}
 import test_process.{medakaBin, medakaRoot, underRoot}
 import test.{
@@ -54,14 +54,21 @@ normRoot : String -> String -> <IO> String
 normRoot cwd s =
   replaceAll "\{medakaRoot ()}/" "ROOT/" (replaceAll (cwd ++ "/") "ROOT/" s)
 
--- `medaka <args>` with its project caches redirected out of the fixture trees
--- (`MEDAKA_LINT_CACHE_DIR`), which are checked-in directories.
-cacheDirVar : Unit -> <IO> String
-cacheDirVar () =
-  "MEDAKA_LINT_CACHE_DIR=\{getEnvOr "TMPDIR" "/tmp"}/medaka_lint_multi_cache"
+-- The binary ignores a relative `MEDAKA_LINT_CACHE_DIR` and would then write
+-- its caches into the checked-in fixture trees, so a non-absolute scratch
+-- directory falls back to `/tmp`.
+cacheDirFor : String -> String
+cacheDirFor dir =
+  "MEDAKA_LINT_CACHE_DIR=\{if startsWith "/" dir then dir else "/tmp"}"
 
+-- `medaka <args>` with its project caches redirected (`MEDAKA_LINT_CACHE_DIR`)
+-- into a scratch directory of its own, removed afterwards, so nothing is
+-- written under the checked-in fixture trees.
 runLint : List String -> <Exec, IO> Result String (Int, String, String)
-runLint args = boundedInTree 120 "env" ([cacheDirVar (), medakaBin ()] ++ args)
+runLint args =
+  inFreshDirOf
+    (dir => boundedInTree 120 "env" ([cacheDirFor dir, medakaBin ()] ++ args))
+    (e => Err e)
 
 -- Stdout of `medaka <args>`, graded against a golden file.
 lintGolden : List String -> String -> <Exec, IO> Expectation
@@ -231,7 +238,7 @@ malformedStdlibIn dir = match mkdirAll "\{dir}/stdlib"
     Err e => fail "could not write malformed stdlib: \{e}"
     Ok () => match boundedInTree 120 "env" [
       "MEDAKA_ROOT=\{dir}",
-      cacheDirVar (),
+      cacheDirFor dir,
       medakaBin (),
       "lint",
       "--json",

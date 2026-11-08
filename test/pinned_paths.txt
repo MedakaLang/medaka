@@ -26,11 +26,17 @@ scripts/mcp_bench/prototypes/stdio_descriptor_census.py
 scripts/mcp_bench/prototypes/stdio_lease_cases/legacy_read.mdk
 scripts/mcp_bench/prototypes/stdio_lease_fixture.c
 scripts/mcp_bench/prototypes/stdio_lease_probe.py
+stdlib/array.mdk
 stdlib/bytes.mdk
 stdlib/core.mdk
 stdlib/crypto/hmac.mdk
 stdlib/crypto/sha256.mdk
+stdlib/hex.mdk
+stdlib/list.mdk
 stdlib/mut_bytes.mdk
+stdlib/string.mdk
+stdlib/u16.mdk
 stdlib/u32.mdk
 stdlib/u64.mdk
+stdlib/u8.mdk
 test/wasm/run.js

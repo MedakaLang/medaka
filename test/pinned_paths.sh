@@ -11,11 +11,22 @@
 #   (iii) it is a `file` of a test/lint_path_exempt.toml row whose reason says
 #        "emitted closure pinned by": the script pins those through the IR it
 #        emits (stdlib/bytes.mdk, stdlib/mut_bytes.mdk), naming them on no line.
+#   (iv) it is a tracked .mdk file in the transitive import closure of an entry
+#        program (pds/test/constant_time_*_main.mdk, named on a non-comment line
+#        of a constant_time_*.sh). `import a.b` resolves against stdlib/, pds/,
+#        pds/lib/ and the importing file's directory (a/b.mdk). This catches
+#        files the scripts pin only through the IR they emit (stdlib/array.mdk,
+#        stdlib/u8.mdk), which rule (iii) reaches only when an exempt row exists.
+# Rule (iii) matches the phrase "emitted closure pinned by", which assertion 0 of
+# test/diff_compiler_lint_baseline.sh also matches: reword it in one place and
+# the list silently shortens.
+# Limit: a "source_pins" object must have one key per line; a one-line object is
+# refused (exit 1) rather than read as empty.
 # The rule over-approximates on purpose: a list that is too long only adds
 # census rows; one that is too short is the bug. constant_time_parity.sh pins
 # values, not bytes, and names only its probe main; the library files that
 # probe imports are already named by the other three scripts, so rule (ii)
-# needs no import-closure extension.
+# is covered by rule (iv) through its entry.
 #
 # Usage:
 #   sh test/pinned_paths.sh              CHECK: regenerate, diff against test/pinned_paths.txt
@@ -36,9 +47,41 @@ LIST_REL="test/pinned_paths.txt"
 
 cd "$ROOT" || exit 2
 
+# import_closure ENTRY...: print every .mdk file reached from the entries.
+import_closure() {
+  seen="$(mktemp)"; todo="$(mktemp)"
+  printf '%s\n' "$@" >"$todo"
+  while [ -s "$todo" ]; do
+    f="$(head -n 1 "$todo")"
+    sed '1d' "$todo" >"$todo.n"; mv "$todo.n" "$todo"
+    grep -Fxq "$f" "$seen" && continue
+    [ -f "$f" ] || continue
+    printf '%s\n' "$f" >>"$seen"
+    dir="$(dirname "$f")"
+    sed -n 's/^import[[:space:]]\{1,\}\([A-Za-z0-9_.]*\).*/\1/p' "$f" | sed 's/\.$//' \
+      | while IFS= read -r m; do
+          rel="$(printf '%s' "$m" | tr . /).mdk"
+          for base in stdlib pds pds/lib "$dir"; do
+            [ -f "$base/$rel" ] && printf '%s\n' "$base/$rel"
+          done
+        done >>"$todo"
+  done
+  cat "$seen"
+  rm -f "$seen" "$todo"
+}
+
 gen() {
   summaries="${PINNED_SUMMARIES:-$(ls docs/findings/*/summary.json 2>/dev/null)}"
   scripts="${PINNED_SCRIPTS:-$(ls pds/test/constant_time_*.sh 2>/dev/null)}"
+  for s in $summaries; do
+    if grep -qE '"source_pins"[[:space:]]*:[[:space:]]*\{[^}]*"[^"]+"[[:space:]]*:' "$s"; then
+      echo "FAIL: $s has a one-line \"source_pins\" object; put one key per line" >&2
+      exit 1
+    fi
+  done
+  entries="$(for s in $scripts; do
+      grep -v '^[[:space:]]*#' "$s" | sed 's#\${ROOT}/##g; s#\$ROOT/##g; s#\$tree/##g' | grep -oE 'pds/test/constant_time_[A-Za-z0-9_]*_main\.mdk'
+    done | LC_ALL=C sort -u)"
   tracked="$(mktemp)"
   git ls-files >"$tracked"
   {
@@ -59,6 +102,8 @@ gen() {
         | sed 's#\${ROOT}/##g; s#\$ROOT/##g; s#\$tree/##g' \
         | grep -oE '[A-Za-z0-9_./-]+'
     done
+    # shellcheck disable=SC2086
+    [ -z "$entries" ] || import_closure $entries
   } | grep -Fxf "$tracked" | LC_ALL=C sort -u
   rm -f "$tracked"
 }
@@ -87,6 +132,17 @@ case "${1:-}" in
     done
     # shellcheck disable=SC2086
     "$MEDAKA" lint --internal --only="$rule" $targets >"$scratch/raw" 2>&1
+    lint_status=$?
+    if [ "$lint_status" -gt 1 ]; then
+      echo "census: lint exited $lint_status; refusing to read its output as a census"
+      sed 's/^/  /' "$scratch/raw" | head -n 5
+      exit 2
+    fi
+    if [ "$lint_status" -eq 1 ] && ! grep -qE "^[a-z]+: [^ ]+:[0-9]+:[0-9]+: \[" "$scratch/raw"; then
+      echo "census: lint exited 1 but printed no finding lines; refusing to read that as clean"
+      sed 's/^/  /' "$scratch/raw" | head -n 5
+      exit 2
+    fi
     # finding lines: "<severity>: <abs path>:<line>:<col>: [<rule>] ..."
     grep -oE "^[a-z]+: [^ ]+:[0-9]+:[0-9]+: \[$rule\]" "$scratch/raw" \
       | sed -E "s#^[a-z]+: ##; s#:[0-9]+:[0-9]+: \[.*##; s#^$ROOT/##" | LC_ALL=C sort -u >"$scratch/files"

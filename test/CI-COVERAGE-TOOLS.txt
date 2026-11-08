@@ -520,7 +520,7 @@ test/lint_rule_lists           shell library, not a script: sourced by .githooks
                                does nothing observable. Its behavior IS asserted — by
                                diff_compiler_lint_baseline, whose self-test feeds it scratch
                                registry listings.
-test/pinned_paths              drain tool and shell library: `--census RULE` is run by hand before a lint
+test/pinned_paths              drain tool, executed (not sourced): `--census RULE` is run by hand before a lint
                                drain; its default (check) mode is called by
                                diff_compiler_lint_baseline, which therefore asserts that
                                test/pinned_paths.txt matches the derived list. Running it bare
