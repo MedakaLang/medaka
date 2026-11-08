@@ -67,7 +67,9 @@ long long mdk_transport_write(long long token, long long block, long long offset
   return mdk_ok(mdk_some(tagged(sent)));
 }
 long long mdk_transport_descriptor(long long token, long long direction) {
-  int d = (int)(direction >> 1), error = valid(token, d);
+  long long d = direction >> 1;
+  if (d < 0 || d > 1) return failure(EINVAL);
+  int error = valid(token, (int)d);
   return error ? failure(error) : mdk_ok(tagged(pins[d]));
 }
 long long mdk_transport_release(long long token) {

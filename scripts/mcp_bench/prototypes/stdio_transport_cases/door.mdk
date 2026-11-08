@@ -22,6 +22,8 @@ checkBounds lease =
   require (isErr (tryWrite lease chunk 2 2)) "outside window accepted"
   require (isErr (tryWrite lease chunk 0 4097)) "oversized write accepted"
   require (isErr (waitDescriptor lease 2)) "invalid direction accepted"
+  require (isErr (waitDescriptor lease (-1))) "negative direction accepted"
+  require (isErr (waitDescriptor lease 4294967296)) "wide direction narrowed"
   match tryWrite lease chunk 3 0
     Ok (Committed 0) => ()
     _ => panic "empty write rejected"
