@@ -3,10 +3,9 @@
 -- print `under`. The prelude-free llvm probe carries no order and refuses the program at
 -- emit in source order (R-UNTYPED), pinned by `.emit_refused`.
 
-cell =
-  match 3
-    m if m < lim => "under"
-    _ => "over"
+cell = match 3
+  m if m < lim => "under"
+  _ => "over"
 
 lim = 10
 

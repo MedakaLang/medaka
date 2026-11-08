@@ -293,7 +293,7 @@ test "medaka test type-checks its target: cells a-h" = inTree
           ["Testing \"addition commutes\" [eval] ... OK (100 tests passed)"],
       ),
       (
-        "e2 a failing initialiser aborts startup (I5), not the type pre-check",
+        "e2 an ill-typed initialiser aborts startup (I5, no type pre-check)",
         gateCase
           "\{dir}/e2_init_aborts_testdecl.mdk"
           ["--engines", "eval"]
@@ -305,7 +305,7 @@ test "medaka test type-checks its target: cells a-h" = inTree
           ["requires it to `medaka check` first", "1/1 passed"],
       ),
       (
-        "h2 a failing initialiser aborts the property worker (I5)",
+        "h2 an ill-typed initialiser aborts the property worker (I5, no type pre-check)",
         runCase
           "\{dir}/h2_init_aborts_prop.mdk"
           ["--engines", "eval"]

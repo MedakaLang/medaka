@@ -588,3 +588,9 @@ hexDigits 0 _ acc = acc
 hexDigits k n acc =
   let d = n % 16
   hexDigits (k - 1) (n / 16) (stringSlice d (d + 1) "0123456789abcdef" ++ acc)
+
+-- The prelude's module id: the key of its row in a module order and the prefix its
+-- definitions are mangled under.
+export
+preludeModuleId : String
+preludeModuleId = "core"

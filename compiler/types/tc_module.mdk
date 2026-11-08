@@ -2154,18 +2154,7 @@ checkModuleFull : ModuleCtx ->
   List Decl ->
   (ModuleBindings, List Decl, ModuleCtx)
 checkModuleFull prev seedVars accData prog =
-  let seed = plainModuleSeed seedVars
-  withPreludeOrder
-    ""
-    seed
-    (checkModuleFullImpl
-      prev.mcGraph
-      (checkRunResidue prev)
-      ""
-      seed
-      accData
-      prog
-      prog)
+  elabModuleStamp prev "" seedVars accData prog prog
 
 -- E5: like checkModuleFull but takes [implDecls] (core + every EARLIER module — NOT this
 -- module: foldModules only grows the accumulator for LATER modules, so a module is never in
@@ -3226,7 +3215,7 @@ checkModuleFullDiags gctx mid seedVars accData accAll prog =
           mctx
           TInitUnimportedImpl
           loc
-          (unimportedImplMsg mid name foreign.fiLabel foreign.fiModule path))
+          (unimportedImplMsg mid name foreign path))
     violations
   -- I4: a top-level `main` is never initialised, so no declaration may read it.
   match mainUseSite (mainSpellingsOf mctx declEnvsHere marked) marked

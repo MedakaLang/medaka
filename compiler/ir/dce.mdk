@@ -39,9 +39,9 @@ import frontend.ast.{
   letBindName,
   useMemberAlias,
   useMemberOrigin,
-  variantName,
 }
 import frontend.marker.{declRefs}
+import frontend.visibility.{ctorNames}
 import types.private_mangle.{scopeUnitNames}
 import hash_map.{HashMap, new, fromList, setInPlace, has, findWithDefault, get}
 import list.{zip}
@@ -253,16 +253,10 @@ data TotalScope = TotalScope {
 totalScope : List Decl -> TotalScope
 totalScope decls = TotalScope {
   totalDefined = definedFnNames decls,
-  totalCtors = nameSet (["True", "False"] ++ flatMap ctorNames decls),
+  totalCtors = nameSet (["True", "False"] ++ ctorNames decls),
   totalFunctions = nameSet (flatMap functionName decls),
   totalValues = fromList (filterMap valueBody decls),
 }
-
-ctorNames : Decl -> List String
-ctorNames (DAttrib _ d) = ctorNames d
-ctorNames (DData { dataCtors, ... }) = map variantName dataCtors
-ctorNames (DNewtype { newtypeCtor, ... }) = [newtypeCtor]
-ctorNames _ = []
 
 functionName : Decl -> List String
 functionName (DAttrib _ d) = functionName d

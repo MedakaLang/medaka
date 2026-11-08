@@ -13,20 +13,19 @@
 
    Runs under `medaka test --native`: it spawns node. -}
 
-import string.{unwords, startsWith, lines, contains}
+import string.{unwords, startsWith, lines}
 import hex.{encodeString}
 import test.{
   Expectation,
   expectAll,
   expectEach,
   expectEqual,
-  expectFalse,
   expectTextContainsAll,
   fail,
   pass,
 }
 import test_process.{boundedVerbSeconds, medakaBin, underRoot, withScratchDir}
-import compiler_cli_test_support.{wasmBuildArgv}
+import compiler_cli_test_support.{expectNoSymbols, wasmBuildArgv}
 
 probes : Unit -> <IO, Exec, Env "MEDAKA_ROOT"> Expectation
 probes () =
@@ -179,11 +178,7 @@ initCall : String -> String
 initCall m = "    call $f.init.\{encodeString m}"
 
 noForcer : String -> String -> Expectation
-noForcer label wat =
-  expectEach
-    (map
-      (sym => ("\{label} has no \{sym}", expectFalse (contains sym wat)))
-      ["$f.force.", "$g.state."])
+noForcer label wat = expectNoSymbols ["$f.force.", "$g.state."] label wat
 
 strictInit : String -> <IO, Exec, FileRead, FileWrite> Expectation
 strictInit dir =

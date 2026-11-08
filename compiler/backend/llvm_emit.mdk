@@ -252,6 +252,7 @@ import ir.core_ir_lower.{
 import types.runtime_types.{BinderRow(..), RuntimeType(..), binderOrdinal}
 import map as BM
 import support.util.{
+  preludeModuleId,
   reverseL,
   joinNl,
   lookupAssoc,
@@ -356,6 +357,7 @@ import backend.emit_plan.{
 import list.{zip}
 import backend.emit_support.{
   bindNameMap,
+  moduleInitBinds,
   guardVars,
   ftPrefix,
   ftLabelOf,
@@ -7699,7 +7701,7 @@ spliceAfterEntry [] buf = buf
 spliceAfterEntry newestFirst buf = spliceGo newestFirst buf []
 
 spliceGo : List String -> List String -> List String -> List String
-spliceGo _ [] acc = reverseL acc
+spliceGo _ [] _ = panic "internal error: define has no entry label"
 spliceGo newestFirst (l :: rest) acc =
   if l == "entry:" then
     reverseL acc ++ newestFirst ++ (l :: rest)
@@ -13510,22 +13512,6 @@ valBinds [] = []
 valBinds ((CBind "main" _cs _ _) :: rest) = valBinds rest
 valBinds (b :: rest) = if isFnBind b then valBinds rest else b :: valBinds rest
 
--- the value-global names a binding's rhs references EAGERLY (at init time) — i.e.
--- references NOT inside a lambda body — TRANSITIVELY through calls, are supplied by
--- `bindEagerReach` (backend.emit_support, Stage B of #553), which the sort consumes
--- via the `rm` reachability map above.  A `CLam` captures a global by reference and
--- resolves it only when the closure is later CALLED (at parse time, long after all
--- globals are initialised), so a name appearing only inside a lambda is NOT an
--- init-order dependency and `eagerVars` excludes it — which is why following EAGER
--- calls forges no false cycle between two combinator globals that reference each
--- other solely through their closures (`stmtsLoop = orElse stmtsCons (pure [])` ←
--- eager; `stmtsCons = do … stmtsLoop` ← back-ref inside a `do` closure, lazy).
-
--- #623: `findBind` (linear scan of `all`) and `intersectStr` (`contains` per
--- element against `names`) were the only two consumers of the topo sort's two
--- `List` views of the same bindings.  `bindNameMap` + `omHasKey`/`omLookup`
--- replace both, so they are gone.
-
 -- the initial globals registry: every value binding's name registered
 -- UNinitialised (`False`) with a placeholder LTy.  Its module's initialiser flips
 -- each to `(True, <its rhs LTy>)` as it emits the rhs (`emitTopGlobals`).
@@ -14776,7 +14762,7 @@ emitLines e (line :: rest) =
   emit e line
   emitLines e rest
 
--- ── per-module initialisers (#4788) ─────────────────────────────────────────
+-- ── per-module initialisers ─────────────────────────────────────────
 -- `mdk.init.<module>` stores each of the module's values, in the module order's
 -- sequence, into its global.  Every half calls or defines one per such module:
 -- prelude.o defines the prelude's, and the program half walks the prelude's
@@ -14799,13 +14785,9 @@ emitModuleInitIn e bindMap row =
   else if half == emitHalfProgram then
     emitModuleInit e bindMap row
 
--- The prelude's module id in the module order.
-preludeModuleId : String
-preludeModuleId = "core"
-
 -- An initialiser and everything it lifts are attributed to `program`, as
 -- `@mdk_program_main`, its only caller, is: a module's gensym ordinals then do not
--- depend on its values' initialisers (#2726).
+-- depend on its values' initialisers.
 emitModuleInit : Emit -> OrdMap CBind -> ModuleInit -> Unit
 emitModuleInit e bindMap row =
   setScope e scopeProgram
@@ -14814,13 +14796,7 @@ emitModuleInit e bindMap row =
   let _ = beginDefine e
   defineHeader e TopLevelDefine sym (FuncProto "void" [] "")
   emit e "entry:"
-  emitTopGlobals
-    e
-    (map
-      (name => match omLookup name bindMap
-        Some b => b
-        None => panic ("internal error: global init: membership: " ++ name))
-      row.values)
+  emitTopGlobals e (moduleInitBinds bindMap row.values)
   emit e "  ret void"
   closeDefine e
 

@@ -64,6 +64,7 @@ import types.repr.{
 }
 import types.tc_types.{
   DeclaringBinder(..),
+  ForeignImpl,
   KeyEntry,
   Kind(..),
   MethodBodyKind(..),
@@ -1569,11 +1570,8 @@ cyclicValueMsg name path =
 -- an imported function is spelled as the module names it.  The fix offered is never an
 -- import of [implModule], which may import [mid] itself.
 export
-unimportedImplMsg : String ->
-  String ->
-  String ->
-  String ->
-  List String ->
-  String
-unimportedImplMsg mid name implLabel implModule path =
+unimportedImplMsg : String -> String -> ForeignImpl -> List String -> String
+unimportedImplMsg mid name foreign path =
+  let implLabel = foreign.fiLabel
+  let implModule = foreign.fiModule
   "top-level value `\{name}` may run `\{implLabel}` (declared in module `\{implModule}`) while it is initialised, through `\{joinWith " -> " path}`; module `\{mid}` does not import `\{implModule}`, and modules are initialised in import order, so `\{implModule}` can be initialised after `\{name}`. Move the impl into `\{mid}` or a module it imports, or make `\{name}` a function, `\{name} () = ...`"

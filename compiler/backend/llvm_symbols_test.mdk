@@ -468,7 +468,11 @@ test "a value global and a similarly named function have distinct symbols" = exp
   ]
 
 test "record mode keeps a gap's census and finds no physical defect" =
-  let src = "f : Int -> Int\nf x = x + 1\nmain = assertSnapshot \"a\" (f 1)\n"
+  let src = """
+    f : Int -> Int
+    f x = x + 1
+    main = assertSnapshot "a" (f 1)
+    """
   let emitted = withLowered emitProgramRecord src
   match emitted
     Ok (_, events) =>
@@ -497,7 +501,13 @@ test "LLVM publication routes return identical receipt-free text" =
     _ => fail "a publication route refused the valid program"
 
 test "gap census retains a valid global program's log" =
-  let src = "c = 40\nb = 5\na = f 1\nf n = c + n\nmain = a\n"
+  let src = """
+    c = 40
+    b = 5
+    a = f 1
+    f n = c + n
+    main = a
+    """
   match withLowered emitProgramGaps src
     Ok events => expectEqual [] events
     Err defects => expectEqual [] (map defectFacts defects)

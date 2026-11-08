@@ -11,19 +11,18 @@
    Runs under `medaka test --native`: it spawns clang-backed builds and runs the
    produced binaries, which the interpreter does not bind. -}
 
-import string.{startsWith, lines, contains}
+import string.{startsWith, lines}
 import hex.{encodeString}
 import path.{stem}
 import regex.{Regex, mustCompile, isMatch}
 import test_process.{medakaBin, underRoot, boundedVerb, withScratchDir}
-import compiler_cli_test_support.{fixtureStems, boundedInTree}
+import compiler_cli_test_support.{expectNoSymbols, fixtureStems, boundedInTree}
 import test.{
   Expectation,
   expectAll,
   expectEach,
   expectAtLeast,
   expectEqual,
-  expectFalse,
   expectTextContainsAll,
   fail,
   pass,
@@ -340,10 +339,7 @@ keptIr w label env src =
 -- No lazy-global forcer, state byte or cyclic-value trap is emitted (#3380, #4787).
 noLazySymbol : String -> String -> Expectation
 noLazySymbol label ll =
-  expectEach
-    (map
-      (sym => ("\{label} has no \{sym}", expectFalse (contains sym ll)))
-      ["mdk.force.", "mdk.state.", "mdk_cyclic_value"])
+  expectNoSymbols ["mdk.force.", "mdk.state.", "mdk_cyclic_value"] label ll
 
 -- One initialiser per module that has a value, defined in this module and called
 -- by `@mdk_program_main` in module order, the prelude first (#4788).

@@ -1080,8 +1080,9 @@ unimportedSelections mctx mid carried goals =
   if isEmptyL foreign && isEmptyL carried then
     []
   else
-    let heads = omFromNames (map rowHeadName (foreign ++ carried)) omEmpty
-    let anyHead = omHasKey "" heads
+    let rowHeads = map rowHeadName (foreign ++ carried)
+    let heads = omFromNames (filterMap identity rowHeads) omEmpty
+    let anyHead = any isNone rowHeads
     let sx = siteFor mctx
     fold
       (acc o =>
@@ -1126,16 +1127,15 @@ headIn owner (t :: _) = match headTySpineNode t
   _ => False
 headIn _ [] = False
 
--- The name of a row's head type constructor, `""` for a headless row, which any goal
+-- The name of a row's head type constructor, `None` for a headless row, which any goal
 -- may select.
-rowHeadName : ImplRow -> String
-rowHeadName (ImplRow _ _ _ (t :: _) _ _ _) =
-  optionOr "" (map headKeyName (headTyconTy t))
-rowHeadName _ = ""
+rowHeadName : ImplRow -> Option String
+rowHeadName (ImplRow _ _ _ (t :: _) _ _ _) = map headKeyName (headTyconTy t)
+rowHeadName _ = None
 
 -- Whether a type a goal carries mentions one of [heads].  Each vector a request selects
 -- on is built from these types, so a head the vector mentions is mentioned here.  It
--- runs on every goal of a module some row lies outside of, so it allocates nothing.
+-- runs on every goal of a module some row lies outside of, so it builds no head key.
 goalMentionsHead : OrdMap Unit -> Obligation -> Bool
 goalMentionsHead heads o = match o.oPayload
   GPSite _ m site => monoMentionsHead heads m || siteMentionsHead heads site
@@ -1162,27 +1162,22 @@ siteMentionsHead heads (SKRLocal _ _ monos _ vecs) =
   monosMentionHead heads monos || vectorsMentionHead heads vecs
 
 monosMentionHead : OrdMap Unit -> List Mono -> Bool
-monosMentionHead _ [] = False
-monosMentionHead heads (m :: rest) =
-  monoMentionsHead heads m || monosMentionHead heads rest
+monosMentionHead heads monos = any (monoMentionsHead heads) monos
 
 vectorsMentionHead : OrdMap Unit -> List (List Mono) -> Bool
-vectorsMentionHead _ [] = False
-vectorsMentionHead heads (v :: rest) =
-  monosMentionHead heads v || vectorsMentionHead heads rest
+vectorsMentionHead heads vecs = any (monosMentionHead heads) vecs
 
 omittedMentionHead : OrdMap Unit -> List (String, Mono) -> Bool
-omittedMentionHead _ [] = False
-omittedMentionHead heads ((_, m) :: rest) =
-  monoMentionsHead heads m || omittedMentionHead heads rest
+omittedMentionHead heads omitted =
+  any (row => monoMentionsHead heads (snd row)) omitted
 
 slotsMentionHead : OrdMap Unit -> List PredicateSlot -> Bool
-slotsMentionHead _ [] = False
-slotsMentionHead heads (slot :: rest) =
-  (match slot.psArgs
+slotsMentionHead heads slots =
+  any
+    (slot => match slot.psArgs
       PSArgsKnown args => monosMentionHead heads args
       PSArgsUnknown => False)
-    || slotsMentionHead heads rest
+    slots
 
 -- Whether [heads] names a type constructor anywhere in a type, by its bare name, as
 -- `headKeyName` spells a row's head.  It runs on every goal of a module some row lies
@@ -1214,9 +1209,7 @@ goalRequests mctx o = match o.oPayload
   GPRecDictApp _ => []
 
 siteRequests : ModuleCtx -> String -> Mono -> SiteKind -> List SelectionRequest
-siteRequests mctx name m (SKReturn _ full) =
-  [ByMethod name (optionOr [m] (ifaceParamMonos mctx name full))]
-siteRequests mctx name m (SKAdmittedReturn _ _ full) =
+siteRequests mctx name m (SKReturn _ full | SKAdmittedReturn _ _ full) =
   [ByMethod name (optionOr [m] (ifaceParamMonos mctx name full))]
 siteRequests mctx name m (SKExactReturn _ request) = [
   ByMethod name (optionOr [m] (ifaceParamMonos mctx name request.mrrOccurrence)),
@@ -1257,16 +1250,18 @@ selectionDepth = 16
 
 -- The rows [req] selects, and recursively the rows their `requires` and supers select.
 selectedClosure : SiteCtx -> ImplEnv -> Int -> SelectionRequest -> List ImplRow
-selectedClosure sx env depth req
-  | depth <= 0 = []
-  | otherwise =
-    flatMap
-      (row =>
-        row
-          :: flatMap
-            (selectedClosure sx env (depth - 1))
-            (rowFollowUps sx row (requestVector req)))
-      (requestRows sx env req)
+selectedClosure sx env depth0 req0 = go depth0 req0
+  where
+    go depth req
+      | depth <= 0 = []
+      | otherwise =
+        flatMap
+          (row =>
+            row
+              :: flatMap
+                (go (depth - 1))
+                (rowFollowUps sx row (requestVector req)))
+          (requestRows sx env req)
 
 -- The rows a request selects without reporting: the most specific candidate, or every
 -- candidate when none is.

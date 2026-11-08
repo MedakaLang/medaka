@@ -19,7 +19,7 @@ import support.ordmap.{
   OrdMap, omEmpty, omInsert, omLookup, omHasKey, omFromNames, omKeys,
   omMapValues
 }
-import support.util.{reverseL, filterList, isNonEmptyL}
+import support.util.{reverseL, filterList, isNonEmptyL, dedup, preludeModuleId}
 import list.{mapWithIndex, zip}
 
 -- `moduleOrder` is the initialisation order the typechecker carried
@@ -151,15 +151,7 @@ sourceModules facts names =
   let grouped = sourceMembers owners names
   map
     (m => ModuleInit { module = m, values = lookup [] m grouped })
-    (firstOccurrences modules omEmpty)
-
-firstOccurrences : List String -> OrdMap Unit -> List String
-firstOccurrences [] _ = []
-firstOccurrences (n :: ns) seen =
-  if omHasKey n seen then
-    firstOccurrences ns seen
-  else
-    n :: firstOccurrences ns (omInsert n () seen)
+    (dedup modules)
 
 unique : List String -> OrdMap Unit -> Bool
 unique [] _ = True
@@ -281,12 +273,15 @@ dependencyDefects binds impls placed ranks =
   let latest = latestReached g ranks
   filterMap
     (v =>
-      let (rank, w) = lookup (-1, "") (owner g v) latest
-      if rank >= lookup 0 v ranks then
-        Some
-          "global init: `\{v}` may reach `\{w}`, which the module order places after it"
-      else
-        None)
+      flatMap
+        (reached =>
+          let (rank, w) = reached
+          if rank >= lookup 0 v ranks then
+            Some
+              "global init: `\{v}` may reach `\{w}`, which the module order places after it"
+          else
+            None)
+        (lookup None (owner g v) latest))
     placed
 
 data MayReachGraph = MayReachGraph {
@@ -340,7 +335,7 @@ mentionTarget bindSet _ (MentionName x) =
   if omHasKey x bindSet then
     Some x
   else
-    let mangled = encodePair "core" x
+    let mangled = encodePair preludeModuleId x
     if omHasKey mangled bindSet then Some mangled else None
 mentionTarget _ methods (MentionMethod m) =
   let node = "method " ++ m
@@ -348,28 +343,31 @@ mentionTarget _ methods (MentionMethod m) =
 
 -- For each component, the latest-placed value it may reach outside itself, as
 -- (rank, name), folded in the order Tarjan emits components (dependencies
--- first).
-latestReached : Components -> OrdMap Int -> OrdMap (Int, String)
+-- first).  A component that reaches nothing has no entry.
+latestReached : Components -> OrdMap Int -> OrdMap (Option (Int, String))
 latestReached g ranks =
   let own c =
     fold
-      (best n => later best (lookup (-1) n ranks, n))
-      (-1, "")
+      (best n => later best (map (r => (r, n)) (omLookup n ranks)))
+      None
       (lookup [] c g.members)
   fold
     (acc c =>
       omInsert
         c
         (fold
-          (best d => later (later best (own d)) (lookup (-1, "") d acc))
-          (-1, "")
+          (best d => later (later best (own d)) (lookup None d acc))
+          None
           (lookup [] c g.dependencies))
         acc)
     omEmpty
     g.ids
 
-later : (Int, String) -> (Int, String) -> (Int, String)
-later (r1, n1) (r2, n2) = if r2 > r1 then (r2, n2) else (r1, n1)
+later : Option (Int, String) -> Option (Int, String) -> Option (Int, String)
+later best None = best
+later None candidate = candidate
+later (Some (r1, n1)) (Some (r2, n2)) =
+  if r2 > r1 then Some (r2, n2) else Some (r1, n1)
 
 -- Untyped programs carry no rule I3, so eager reach must stay acyclic and
 -- follow source order.  A refusal names the value, the value it reads too early

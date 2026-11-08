@@ -1020,9 +1020,30 @@ test "an interface a diagnostics drive recorded is a miss for a tree drive and a
 -- A chain whose leaf and middle hold values the middle and the entry read.
 orderChain : List (String, String)
 orderChain = [
-  ("oc_leaf", "export\nseed = 2\nexport\nboxed = [seed, seed]\n"),
-  ("oc_mid", "import oc_leaf.{boxed}\nexport\npair = (boxed, boxed)\n"),
-  ("oc_entry", "import oc_mid.{pair}\nentry = [pair]\n"),
+  (
+    "oc_leaf",
+    """
+    export
+    seed = 2
+    export
+    boxed = [seed, seed]
+    """,
+  ),
+  (
+    "oc_mid",
+    """
+    import oc_leaf.{boxed}
+    export
+    pair = (boxed, boxed)
+    """,
+  ),
+  (
+    "oc_entry",
+    """
+    import oc_mid.{pair}
+    entry = [pair]
+    """,
+  ),
 ]
 
 -- The modules a keyed tree drive over [orderChain] served and its order rows.
@@ -1074,11 +1095,23 @@ reachChain userText = [
     "import rr_lib.{Desc(..), T(..)}\ngreeting : String\ngreeting = \"hi\"\nimpl Desc T where\n  desc _ = greeting\n",
   ),
   ("rr_user", userText),
-  ("rr_entry", "import rr_user.{y}\nimport rr_orphan\nentry = y\n"),
+  (
+    "rr_entry",
+    """
+    import rr_user.{y}
+    import rr_orphan
+    entry = y
+    """,
+  ),
 ]
 
 reachUser : String
-reachUser = "import rr_lib.{f}\nexport\ny : String\ny = f ()\n"
+reachUser = """
+  import rr_lib.{f}
+  export
+  y : String
+  y = f ()
+  """
 
 -- The modules a keyed diagnostics drive over [reachChain userText] served, `rr_user`'s
 -- error codes, and the reach row its graph holds for `rr_lib`.

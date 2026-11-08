@@ -23,6 +23,7 @@ import ir.core_ir.{
 }
 import frontend.ast.{Lit(..), Loc(..), Pat, Route(..)}
 import backend.trmc_analysis.{bindNames, bindName}
+import ir.core_opt_unfold.{entryParts}
 import ir.core_walk.{patBinders}
 import support.util.{
   startsWith,
@@ -174,9 +175,8 @@ bindMentionsIn b (CBind _ clauses _ _) = flatMap (clauseMentions b) clauses
 -- The mentions of an impl entry's body, its parameters bound.
 export
 implMentions : CImplEntry -> List Mention
-implMentions (CImplEntry _ _ _ (CImplTagged _ _ _ _ _ pats body)) =
-  mayMentions (omFromNames (paramBound pats) omEmpty) body
-implMentions (CImplEntry _ _ _ (CImplDefault _ _ _ _ _ pats body)) =
+implMentions e =
+  let (pats, body) = entryParts e
   mayMentions (omFromNames (paramBound pats) omEmpty) body
 
 clauseMentions : OrdMap Unit -> CClause -> List Mention
@@ -223,16 +223,22 @@ mayMentions b (CDict name routes) =
 nameMention : OrdMap Unit -> String -> List Mention
 nameMention b x = if omHasKey x b then [] else [MentionName x]
 
--- A route names a top-level function only through `RLocal`, the shadowing
--- standalone an emitter calls directly; nested routes can carry one.
+-- A route names a top-level function only through `RLocal`: its carried symbol is a
+-- function the emitter calls directly (wasm_emit's emitMethodRef RLocal arm).  RKey's
+-- tag and RDict/RDictFwd's dict parameter name no top-level definition; RKey's nested
+-- requires-routes can still carry an RLocal, so recurse.
+export
+refsRoute : Route -> List String
+refsRoute RNone = []
+refsRoute (RKey _ reqs sups) = flatMap refsRoute (reqs ++ sups)
+refsRoute (RDict _) = []
+refsRoute (RDictFwd _) = []
+refsRoute (RLocal sym reqs) = sym :: flatMap refsRoute reqs
+refsRoute (RScalar _) = []
+refsRoute (RProj r _) = refsRoute r
+
 routeMentions : Route -> List Mention
-routeMentions RNone = []
-routeMentions (RKey _ reqs sups) = flatMap routeMentions (reqs ++ sups)
-routeMentions (RDict _) = []
-routeMentions (RDictFwd _) = []
-routeMentions (RLocal sym reqs) = MentionName sym :: flatMap routeMentions reqs
-routeMentions (RScalar _) = []
-routeMentions (RProj r _) = routeMentions r
+routeMentions r = map MentionName (refsRoute r)
 
 armMentions : OrdMap Unit -> CArm -> List Mention
 armMentions b (CArm pat guards body) =
@@ -276,7 +282,7 @@ stmtMentions b ((CSAssign x e) :: rest) =
 --
 -- Cost: build a callee adjacency (one pass), CONDENSE strongly-connected components
 -- with `tarjanSCCs` (mutual recursion ⇒ one node, so the least fixpoint is total
--- WITHOUT a visited-list — which is also what makes it byte-deterministic for C3b),
+-- WITHOUT a visited-list — which also makes it byte-deterministic),
 -- then fold the SCC DAG once, in the reverse-topological order Tarjan emits (callees
 -- before callers).  Each reach set is restricted to value-global names, so it is
 -- bounded by the value-global count, never the far larger function count.
@@ -297,8 +303,8 @@ paramBound : List Pat -> List String
 paramBound [] = []
 paramBound (p :: rest) = patBinders p ++ paramBound rest
 
--- names of the nullary single-clause bindings — the value globals whose init
--- order the sort decides; reach sets are restricted to these.
+-- names of the nullary single-clause bindings — the value globals; reach sets are
+-- restricted to these.
 valGlobalNames : List CBind -> List String
 valGlobalNames [] = []
 valGlobalNames ((CBind name [CClause [] _] _ _) :: rest) =
@@ -455,6 +461,17 @@ export
 bindNameMap : List CBind -> OrdMap CBind
 bindNameMap [] = omEmpty
 bindNameMap (b :: rest) = omInsert (bindName b) b (bindNameMap rest)
+
+-- The binds a module's value list names.  Membership is validated before emission
+-- (`global_plan.validateGlobalInit`), so a missing one is an emitter bug.
+export
+moduleInitBinds : OrdMap CBind -> List String -> List CBind
+moduleInitBinds bindMap names =
+  map
+    (n => match omLookup n bindMap
+      Some b => b
+      None => panic ("internal error: global init: membership: " ++ n))
+    names
 
 export
 guardVars : CGuard -> List String

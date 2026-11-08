@@ -353,6 +353,7 @@ import backend.emit_plan.{
 }
 import backend.emit_support.{
   bindNameMap,
+  moduleInitBinds,
   ftPrefix,
   labelFallthrough,
   rngBound,
@@ -2600,12 +2601,7 @@ emitRefInit prog plan groups =
 emitRefModuleInit : Prog -> OrdMap CBind -> ModuleInit -> List String
 emitRefModuleInit prog bindMap row =
   let initProg = progWithOrigin "value initialization" (progInFn prog)
-  let binds =
-    map
-      (n => match omLookup n bindMap
-        Some b => b
-        None => panic ("internal error: global init: membership: " ++ n))
-      row.values
+  let binds = moduleInitBinds bindMap row.values
   let w7Outer = w7ScopeOpen (progEmit prog)
   let valInit = flatMap (emitRefValInit initProg) binds
   let w7Used = w7ScopeClose (progEmit prog) w7Outer

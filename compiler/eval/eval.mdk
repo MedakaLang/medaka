@@ -77,6 +77,7 @@ import types.program_facts.{
   emptyFacts,
 }
 import support.util.{
+  preludeModuleId,
   contains,
   listLen,
   reverseL,
@@ -2116,7 +2117,8 @@ initScope facts isPrelude mid inits = match facts.pfInitOrders
         panic "internal error: no initialisation order for module `\{mid}`"
 
 afterPrelude : List (String, List String) -> List (String, List String)
-afterPrelude (("core", _) :: rest) = rest
+afterPrelude ((mid, _) :: rest)
+  | mid == preludeModuleId = rest
 afterPrelude rows = rows
 
 groupSite : List (List Pat, Expr, Loc) -> Loc
@@ -4679,7 +4681,7 @@ initProgramValues : ProgramFacts ->
   List (ModInfo (Value e)) ->
   <e> Unit
 initProgramValues facts preludeInits mods =
-  initScope facts True "core" preludeInits
+  initScope facts True preludeModuleId preludeInits
   each
     ((ModInfo mid _ grps cells menv) =>
       initScope facts False mid (groupInits menv cells grps))
@@ -5519,11 +5521,17 @@ oneModuleFacts facts preludeDecls rootId = match facts.pfInitOrders
   Some rows =>
     let keyed =
       if isEmptyL preludeDecls then
-        [("core", []), (rootId, flatMap snd rows)]
+        [(preludeModuleId, []), (rootId, flatMap snd rows)]
       else
         [
-          ("core", optionOr [] (lookupAssoc "core" rows)),
-          (rootId, flatMap snd (filterList (r => fst r /= "core") rows)),
+          (
+            preludeModuleId,
+            optionOr [] (lookupAssoc preludeModuleId rows),
+          ),
+          (
+            rootId,
+            flatMap snd (filterList (r => fst r /= preludeModuleId) rows),
+          ),
         ]
     { facts | pfInitOrders = Some keyed }
   None => facts

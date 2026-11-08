@@ -367,7 +367,9 @@ exemptNativeRow target =
     ]
 
 -- The eval pass skips the type pre-check and initialises every top-level value
--- before any test runs (rule I5), so the ill-typed `bad` aborts startup.
+-- before any test runs, so the ill-typed `bad` aborts startup: a value whose
+-- initialiser fails aborts at startup (rule I5), and the type error is never
+-- reported because the pre-check is skipped.
 exemptEvalRow : String -> <Exec, IO> Expectation
 exemptEvalRow target =
   expectVerbExitStartsWithAndContains
@@ -389,7 +391,10 @@ refusalProbes dir =
         ("non-exempt refused, native", gatedRefusalRow "native" gated),
         ("non-exempt refused, eval", gatedRefusalRow "eval" gated),
         ("exempt probe fails to build, native", exemptNativeRow exempt),
-        ("exempt aborts at startup (I5), eval", exemptEvalRow exempt),
+        (
+          "exempt aborts at startup (I5, no type pre-check), eval",
+          exemptEvalRow exempt,
+        ),
       ]
 
 test "ill-typed targets: non-exempt refused by the parent under either engine; exempt keeps the child's row and the eval startup abort" =

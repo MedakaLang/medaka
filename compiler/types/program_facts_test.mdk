@@ -241,9 +241,22 @@ initOrderMods =
     [
       (
         "io_lib",
-        "export\ntotal = (base, 1)\nexport\nbase = 41\nlabel = \"x\"\n",
+        """
+        export
+        total = (base, 1)
+        export
+        base = 41
+        label = "x"
+        """,
       ),
-      ("io_user", "import io_lib.{total}\nanswer = [total]\nmain = answer\n"),
+      (
+        "io_user",
+        """
+        import io_lib.{total}
+        answer = [total]
+        main = answer
+        """,
+      ),
     ]
 
 test "checked and elaborated facts carry each module's init order in drive order" =

@@ -57,7 +57,9 @@ import support.ordmap.{
   omLookup, omMapValues, omSize
 }
 import support.scc.{tarjanSCCs}
-import support.util.{isEmptyL, isNonEmptyL, joinWith, lookupAssoc, reverseL}
+import support.util.{
+  isEmptyL, isNonEmptyL, joinWith, lookupAssoc, preludeModuleId, reverseL
+}
 import types.effect_rows.{renderAtoms, rowFlat}
 import types.repr.{IfaceRef(..), Scheme(..), VecObl(..), ppTyAtom}
 import types.tc_env.{
@@ -369,23 +371,37 @@ searchBack reach c goal frontier0 parents0 = go frontier0 parents0
     go [] _ = [goal]
     go frontier parents =
       let (next, seen) =
-        fold
-          (st x =>
-            fold
-              (st2 t => match st2
-                (nx, ps) =>
-                  if omLookup t reach.mrComp == c && not (omHasKey t ps) then
-                    (t :: nx, omInsert t (Some x) ps)
-                  else
-                    (nx, ps))
-              st
-              (optionOr [] (omLookup x reach.mrAdj)))
-          ([], parents)
+        expandFrontier
+          (t => omLookup t reach.mrComp == c)
+          reach.mrAdj
           frontier
+          parents
       if omHasKey goal seen then
         unwindPath seen goal []
       else
         go (reverseL next) seen
+
+-- One breadth-first level: the nodes [admit] lets through that [frontier] reaches over
+-- [adj] and [parents] has not seen, newest first, with [parents] extended by each.
+expandFrontier : (String -> Bool) ->
+  OrdMap (List String) ->
+  List String ->
+  OrdMap (Option String) ->
+  (List String, OrdMap (Option String))
+expandFrontier admit adj frontier parents =
+  fold
+    (st x =>
+      fold
+        (st2 t => match st2
+          (nx, ps) =>
+            if admit t && not (omHasKey t ps) then
+              (t :: nx, omInsert t (Some x) ps)
+            else
+              st2)
+        st
+        (optionOr [] (omLookup x adj)))
+    ([], parents)
+    frontier
 
 unwindPath : OrdMap (Option String) -> String -> List String -> List String
 unwindPath parents x acc = match omLookup x parents
@@ -430,20 +446,7 @@ nearestUnimported g adj start = go [start] (omInsert start None omEmpty)
       match find (x => omHasKey x g.igraphUnimported) frontier
         Some t => Some (unwindPath parents t [])
         None =>
-          let (next, seen) =
-            fold
-              (st x =>
-                fold
-                  (st2 t => match st2
-                    (nx, ps) =>
-                      if omHasKey t ps then
-                        st2
-                      else
-                        (t :: nx, omInsert t (Some x) ps))
-                  st
-                  (optionOr [] (omLookup x adj)))
-              ([], parents)
-              frontier
+          let (next, seen) = expandFrontier (_ => True) adj frontier parents
           go (reverseL next) seen
 
 -- Each top-level binding, local impl and local default method body with the impls outside
@@ -461,7 +464,7 @@ initReachSummary g =
     filterMap
       (n => do
         key <- reachKey n
-        let reached = omKeys (reachClosure adj [n.inodeName] omEmpty)
+        let reached = omKeys (reachSet adj [n.inodeName])
         match filterMap (k => omLookup k g.igraphUnimported) reached
           [] => None
           impls => Some (key, impls))
@@ -691,7 +694,7 @@ reachOfImport : String ->
   String ->
   List ForeignImpl
 reachOfImport mid rows definer origin
-  | definer == "core" = []
+  | definer == preludeModuleId = []
   | otherwise = match omLookup definer rows
     Some bindings => optionOr [] (lookupAssoc origin bindings)
     None =>
@@ -986,38 +989,30 @@ headDeclaredIn mid (TyQual t _ _) = headDeclaredIn mid t
 headDeclaredIn _ (TyRow _ _ _) = False
 headDeclaredIn _ (TyAuth _ _) = False
 
+-- One default method body of a local interface.
+data LocalDefault = LocalDefault {
+  ldMethod : String,
+  ldParams : List Pat,
+  ldBody : Expr,
+}
+
 -- A local interface's default bodies, by interface key: they run as part of every local
--- impl of that interface.
+-- impl of that interface, and a site in one is recorded under its method's name.
 localDefaults : List Decl ->
-  OrdMap (List (List Pat, Expr)) ->
-  OrdMap (List (List Pat, Expr))
+  OrdMap (List LocalDefault) ->
+  OrdMap (List LocalDefault)
 localDefaults [] acc = acc
 localDefaults ((DAttrib _ d) :: rest) acc = localDefaults (d :: rest) acc
 localDefaults ((DInterface { name, methods, ifaceOrigin }) :: rest) acc =
-  let bodies =
+  let defaults =
     flatMap
       (m => match m
-        IfaceMethod _ _ (Some (MethodDefault ps body)) _ => [(ps, body)]
+        IfaceMethod n _ (Some (MethodDefault ps body)) _ =>
+          [LocalDefault { ldMethod = n, ldParams = ps, ldBody = body }]
         IfaceMethod _ _ None _ => [])
       methods
-  localDefaults rest (omInsert (ifaceIdentity ifaceOrigin name) bodies acc)
+  localDefaults rest (omInsert (ifaceIdentity ifaceOrigin name) defaults acc)
 localDefaults (_ :: rest) acc = localDefaults rest acc
-
--- A local interface's methods that have a default body, by interface key: a site in a
--- default body is recorded under its method's name.
-localDefaultNames : List Decl -> OrdMap (List String) -> OrdMap (List String)
-localDefaultNames [] acc = acc
-localDefaultNames ((DAttrib _ d) :: rest) acc =
-  localDefaultNames (d :: rest) acc
-localDefaultNames ((DInterface { name, methods, ifaceOrigin }) :: rest) acc =
-  let names =
-    flatMap
-      (m => match m
-        IfaceMethod n _ (Some _) _ => [n]
-        IfaceMethod _ _ None _ => [])
-      methods
-  localDefaultNames rest (omInsert (ifaceIdentity ifaceOrigin name) names acc)
-localDefaultNames (_ :: rest) acc = localDefaultNames rest acc
 
 localMethodNames : List Decl -> OrdMap Unit -> OrdMap Unit
 localMethodNames [] acc = acc
@@ -1061,10 +1056,9 @@ initGraphOf inputs =
     iwLocalMethods = localMethodNames inputs.iiDecls omEmpty,
   }
   let defaults = localDefaults inputs.iiDecls omEmpty
-  let defaultNames = localDefaultNames inputs.iiDecls omEmpty
   let (foreign, unimported) = foreignNodes inputs (length raw)
   InitGraph {
-    igraphNodes = walkNodes w defaults defaultNames 0 raw [] ++ foreign,
+    igraphNodes = walkNodes w defaults 0 raw [] ++ foreign,
     igraphNotInitialised =
       fold
         (acc n =>
@@ -1163,22 +1157,22 @@ classify inputs n =
     n
 
 walkNodes : InitWalk ->
-  OrdMap (List (List Pat, Expr)) ->
-  OrdMap (List String) ->
+  OrdMap (List LocalDefault) ->
   Int ->
   List RawNode ->
   List InitNode ->
   List InitNode
-walkNodes w defaults defaultNames k0 xs0 acc0 = go k0 xs0 acc0
+walkNodes w defaults k0 xs0 acc0 = go k0 xs0 acc0
   where
     go _ [] acc = reverseL acc
     go k (n :: rest) acc =
       let own = walkBodies w n.rnodeBodies []
       let (walked, encls) =
         if n.rnodeKind == ImplNode then
+          let ds = optionOr [] (omLookup n.rnodeKey defaults)
           (
-            walkBodies w (optionOr [] (omLookup n.rnodeKey defaults)) own,
-            n.rnodeEncls ++ optionOr [] (omLookup n.rnodeKey defaultNames),
+            walkBodies w (map (d => (d.ldParams, d.ldBody)) ds) own,
+            n.rnodeEncls ++ map (d => d.ldMethod) ds,
           )
         else
           (own, n.rnodeEncls)
@@ -1912,18 +1906,11 @@ reachedFrom : OrdMap (List String) ->
   List InitNode ->
   List InitNode
 reachedFrom adj roots nodes =
-  let seen = reachClosure adj (map (n => n.inodeName) roots) omEmpty
+  let seen = reachSet adj (map (n => n.inodeName) roots)
   filter (n => omHasKey n.inodeName seen) nodes
 
-reachClosure : OrdMap (List String) -> List String -> OrdMap Unit -> OrdMap Unit
-reachClosure _ [] seen = seen
-reachClosure adj (x :: rest) seen
-  | omHasKey x seen = reachClosure adj rest seen
-  | otherwise =
-    reachClosure
-      adj
-      (fold (acc t => t :: acc) rest (optionOr [] (omLookup x adj)))
-      (omInsert x () seen)
+reachSet : OrdMap (List String) -> List String -> OrdMap Unit
+reachSet adj roots = omFromNames (closureFrom adj roots omEmpty []) omEmpty
 
 -- The may-reach relation, every mention of every node, and its strongly connected
 -- components: [mrComp] numbers each node's component.

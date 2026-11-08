@@ -667,51 +667,29 @@ toDeclFacts (SList ((SAtom "facts") :: [SList reqs, SList sups, SList results, o
         externs,
       ])
   { facts | factManifests = map toManifest manifests }
-toDeclFacts (SList ((SAtom "facts") :: [SList reqs, SList sups])) = DeclFacts {
-  factSymbolOrigins = None,
-  factInitOrder = None,
+toDeclFacts (SList ((SAtom "facts") :: [SList reqs, SList sups])) = { noDeclFacts |
   factRequires = map (toFactPair "rq") reqs,
   factSupers = map (toFactPair "sp") sups,
-  factBinders = [],
-  factMethodResults = [],
-  factEntryOutcome = None,
-  factExterns = noDeclFacts.factExterns,
-  factManifests = [],
 }
-toDeclFacts (SList ((SAtom "facts") :: [SList reqs, SList sups, SList results])) = DeclFacts {
-  factSymbolOrigins = None,
-  factInitOrder = None,
+toDeclFacts (SList ((SAtom "facts") :: [SList reqs, SList sups, SList results])) = { noDeclFacts |
   factRequires = map (toFactPair "rq") reqs,
   factSupers = map (toFactPair "sp") sups,
-  factBinders = [],
   factMethodResults = map toMethodResult results,
-  factEntryOutcome = None,
-  factExterns = noDeclFacts.factExterns,
-  factManifests = [],
 }
-toDeclFacts (SList ((SAtom "facts") :: [SList reqs, SList sups, SList results, outcome])) = DeclFacts {
-  factSymbolOrigins = None,
-  factInitOrder = None,
+toDeclFacts (SList ((SAtom "facts") :: [SList reqs, SList sups, SList results, outcome])) = { noDeclFacts |
   factRequires = map (toFactPair "rq") reqs,
   factSupers = map (toFactPair "sp") sups,
-  factBinders = [],
   factMethodResults = map toMethodResult results,
   factEntryOutcome = Some (toEntryOutcome outcome),
-  factExterns = noDeclFacts.factExterns,
-  factManifests = [],
 }
-toDeclFacts (SList ((SAtom "facts") :: [SList reqs, SList sups, SList results, outcome, SList ((SAtom "externs") :: rows)])) = DeclFacts {
-  factSymbolOrigins = None,
-  factInitOrder = None,
+toDeclFacts (SList ((SAtom "facts") :: [SList reqs, SList sups, SList results, outcome, SList ((SAtom "externs") :: rows)])) = { noDeclFacts |
   factRequires = map (toFactPair "rq") reqs,
   factSupers = map (toFactPair "sp") sups,
-  factBinders = [],
   factMethodResults = map toMethodResult results,
   factEntryOutcome = match outcome
     SAtom "none" => None
     _ => Some (toEntryOutcome outcome),
   factExterns = externFactIndex (map toExtern rows),
-  factManifests = [],
 }
 toDeclFacts other =
   panic ("core_ir_sexp_parse: bad declaration facts: " ++ sexprToStr other)

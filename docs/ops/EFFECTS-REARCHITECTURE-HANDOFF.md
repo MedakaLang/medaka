@@ -1338,8 +1338,11 @@ not yet evidence that the entire scoped architecture should be discarded.
   only selection followed by a real occurrence charges effects/obligations.
 - **Source arity and forcing are not inferred arrow count.** Intermediate source
   applications construct closures; the last source application runs the body.
-  Returned functions have their own rows. A nullary lazy binding charges on force,
-  including through aliases/imports, regardless of runtime memoization. This is a
+  Returned functions have their own rows. A nullary top-level binding charges where it is
+  initialised (rule I2: its effects run once at startup, not on first use) and a nullary
+  impl method charges per occurrence; neither depends on runtime memoization.
+  (Rewritten 2026-11-07: the earlier "charges on force" text predates strict
+  initialisation.) This is a
   may-effect analysis, not an execution-count or evaluation-order change.
 - **Nominal identity before authority precision.** Interface-derived kinds and
   effect labels require resolved identity/provenance, not spelling. Authority

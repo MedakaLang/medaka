@@ -53,7 +53,9 @@ import eval.eval.{
   applyValue,
 }
 import support.util.{contains, startsWith}
-import string.{split as splitString, trimAscii}
+import string.{
+  split as splitString, trimAscii, replaceAll, contains as hasSubstring
+}
 
 -- ── Session state ─────────────────────────────────────────────────────────
 accumulatedRef : Ref (List Decl)
@@ -64,6 +66,10 @@ knownNamesRef = Ref []
 
 userBindingsRef : Ref (List (String, String))
 userBindingsRef = Ref []
+
+-- The source text of every accepted declaration input, in order.
+sessionSrcRef : Ref String
+sessionSrcRef = Ref ""
 
 runtimeDeclsRef : Ref (List Decl)
 runtimeDeclsRef = Ref []
@@ -99,6 +105,7 @@ initSession runtimeDecls preludeDecls =
   knownNamesRef := prelNames
   accumulatedRef := []
   userBindingsRef := []
+  sessionSrcRef := ""
 
 -- ── Input classification ──────────────────────────────────────────────────
 isDeclStartToken : Token -> Bool
@@ -310,10 +317,64 @@ mapIO_ f (x :: rest) =
 processDeclInput : String -> <IO> Unit
 processDeclInput src = match parseResult src
   Err e => printParseErr 0 e
-  Ok raw => processDeclParsed (desugar raw)
+  Ok raw => processDeclParsed src (desugar raw)
 
-processDeclParsed : List Decl -> <IO> Unit
-processDeclParsed newDecls =
+-- A top-level value binding is initialised when the program starts, and an
+-- initialiser that aborts ends the process: Medaka panics are not catchable.
+mayFailAtInit : Decl -> Bool
+mayFailAtInit (DAttrib _ d) = mayFailAtInit d
+mayFailAtInit (DFunDef _ _ [] _ _ _) = True
+mayFailAtInit (DLetGroup _ _) = True
+mayFailAtInit _ = False
+
+scratchRoot : Unit -> <IO> String
+scratchRoot _ = optionOr "/var/tmp/medaka-scratch" (getEnv "MEDAKA_SCRATCH")
+
+-- The runtime error the session plus [src] raises at startup, found by running
+-- the combined source in a child [medaka] `run`; None when it starts cleanly or
+-- the child cannot be set up.  The message names the line within the session
+-- source, which is the only place a location survives the child's abort.
+export
+initFailure : String -> String -> <IO> Option String
+initFailure medaka src =
+  let root = scratchRoot ()
+  bestEffort
+    "creating the scratch root; a missing root fails the mktemp below, which is handled"
+    (runCommand "mkdir" ["-p", root])
+  match runCommand "mktemp" ["-d", "\{root}/medaka_repl_XXXXXX"]
+    Ok (0, out, _) =>
+      let dir = trimAscii out
+      let file = "\{dir}/session.mdk"
+      let hasMain = contains "main" !knownNamesRef
+      let mainDef = if hasMain then "" else "main = ()\n"
+      let failure = match writeFile file (!sessionSrcRef ++ src ++ mainDef)
+        Ok _ => match runCommand medaka ["run", file]
+          Ok (rc, _, err) =>
+            if rc /= 0 && hasSubstring "runtime error" err then
+              Some (trimAscii (replaceAll "\{dir}/" "" err))
+            else
+              None
+          Err _ => None
+        Err _ => None
+      bestEffort
+        "removing the probe's temp dir; a leftover dir is harmless"
+        (runCommand "rm" ["-rf", dir])
+      failure
+    _ => None
+
+processDeclParsed : String -> List Decl -> <IO> Unit
+processDeclParsed src newDecls =
+  match (if any mayFailAtInit newDecls then
+    initFailure (executablePath ()) src
+  else
+    None)
+    Some msg => printErr msg
+    None => acceptDecls src newDecls
+
+-- The pipeline evaluates the session, so it runs only after [initFailure]
+-- found the new declarations start cleanly.
+acceptDecls : String -> List Decl -> <IO> Unit
+acceptDecls src newDecls =
   let combined = combinedDecls newDecls
   let (errs, allSchemes, _bindings) = runPipeline combined
   match errs
@@ -329,6 +390,7 @@ processDeclParsed newDecls =
       knownNamesRef := known ++ newNames
       let newUserBindings = map schemeToBinding newSchemes
       userBindingsRef := !userBindingsRef ++ newUserBindings
+      sessionSrcRef := !sessionSrcRef ++ src
 
 printNewScheme : (String, Scheme) -> <IO> Unit
 printNewScheme (n, s) = putStrLn "val \{n} : \{ppScheme s}"
@@ -437,6 +499,7 @@ processReset : Unit -> <IO> Unit
 processReset _ =
   accumulatedRef := []
   userBindingsRef := []
+  sessionSrcRef := ""
   knownNamesRef := !preludeNamesRef
   putStrLn "Session reset"
 

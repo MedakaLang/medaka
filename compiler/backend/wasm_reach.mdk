@@ -86,7 +86,7 @@ import ir.core_ir.{
 }
 import support.util.{filterList}
 import support.graph.{markReachable}
-import backend.emit_support.{forEachU}
+import backend.emit_support.{forEachU, refsRoute}
 import hash_map.{HashMap, new, setInPlace, has, findWithDefault}
 
 -- ── entry point ────────────────────────────────────────────────────────────
@@ -208,19 +208,6 @@ refsE (CBlock stmts) = flatMap refsStmt stmts
 refsE (CMethod name (MethodEvidence _ _ route implRoutes methRoutes)) =
   name :: flatMap refsRoute (route :: implRoutes ++ methRoutes)
 refsE (CDict name routes) = name :: flatMap refsRoute routes
-
--- RLocal's carried symbol IS a top-level function the emitter calls directly
--- (wasm_emit's emitMethodRef RLocal arm).  RKey's tag and RDict/RDictFwd's dict
--- parameter name no top-level definition; RKey's nested requires-routes can still
--- carry an RLocal, so recurse.
-refsRoute : Route -> List String
-refsRoute RNone = []
-refsRoute (RKey _ reqs sups) = flatMap refsRoute (reqs ++ sups)
-refsRoute (RDict _) = []
-refsRoute (RDictFwd _) = []
-refsRoute (RLocal sym reqs) = sym :: flatMap refsRoute reqs
-refsRoute (RScalar _) = []
-refsRoute (RProj r _) = refsRoute r
 
 refsBind : CBind -> List String
 refsBind (CBind _ clauses _ _) = flatMap refsClause clauses

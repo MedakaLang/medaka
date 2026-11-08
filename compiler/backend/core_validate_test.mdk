@@ -1760,16 +1760,10 @@ dropBinderTable (CProgram groups ctors ctorTypes impls mctx facts) = CProgram
   ctorTypes
   impls
   mctx
-  DeclFacts {
+  { facts |
     factSymbolOrigins = None,
     factInitOrder = None,
-    factMethodResults = facts.factMethodResults,
-    factRequires = facts.factRequires,
-    factSupers = facts.factSupers,
     factBinders = [],
-    factEntryOutcome = facts.factEntryOutcome,
-    factExterns = facts.factExterns,
-    factManifests = facts.factManifests,
   }
 
 restampBinder : String -> RuntimeType -> CProgram -> CProgram
@@ -1779,15 +1773,9 @@ restampBinder name ty (CProgram groups ctors ctorTypes impls mctx facts) = CProg
   ctorTypes
   impls
   mctx
-  DeclFacts {
+  { facts |
     factSymbolOrigins = None,
     factInitOrder = None,
-    factMethodResults = facts.factMethodResults,
-    factRequires = facts.factRequires,
-    factSupers = facts.factSupers,
-    factEntryOutcome = facts.factEntryOutcome,
-    factExterns = facts.factExterns,
-    factManifests = facts.factManifests,
     factBinders =
       map
         (row =>
@@ -1973,16 +1961,10 @@ editRows edit (CProgram groups ctors ctorTypes impls mctx facts) = CProgram
   ctorTypes
   impls
   mctx
-  DeclFacts {
+  { facts |
     factSymbolOrigins = None,
     factInitOrder = None,
-    factMethodResults = facts.factMethodResults,
-    factRequires = facts.factRequires,
-    factSupers = facts.factSupers,
     factBinders = edit facts.factBinders,
-    factEntryOutcome = facts.factEntryOutcome,
-    factExterns = facts.factExterns,
-    factManifests = facts.factManifests,
   }
 
 test "(ad) a function whose row is missing or gives no return type is refused" = expectEach

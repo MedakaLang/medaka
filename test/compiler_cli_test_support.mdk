@@ -30,6 +30,8 @@ import test_process.{
 }
 import test.{
   Expectation,
+  expectEach,
+  expectFalse,
   expectLineContainsAll,
   expectTextContainsAll,
   expectTextStartsWithAndContains,
@@ -1007,3 +1009,12 @@ fatalOutcomeSweep corpus want rows =
     gradeOutcome
     (r => r)
     (summarizeOutcomes corpus want)
+
+-- None of [syms] occurs in [text], the output named [label].
+export
+expectNoSymbols : List String -> String -> String -> Expectation
+expectNoSymbols syms label text =
+  expectEach
+    (map
+      (sym => ("\{label} has no \{sym}", expectFalse (contains sym text)))
+      syms)

@@ -841,8 +841,8 @@ isCtorName n = match reverse (split "." n)
 -- Whether `e` can be passed where a lazily evaluated arm stood without changing
 -- when it is evaluated or whether it is: a literal, a constructor, or a name
 -- bound by a parameter, lambda, `let`, `match` arm or `do` bind.  A file-level
--- name is excluded: a top-level value or an imported one is forced on first
--- use, so passing it eagerly can force a panic the arm never reached.
+-- name is excluded: it may be a top-level value or an imported one, and this check
+-- does not tell which, so it is not assumed safe to pass eagerly.
 export
 movableDefault : FileFacts -> Expr -> Bool
 movableDefault facts e = match unwrapLoc e
