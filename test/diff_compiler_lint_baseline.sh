@@ -195,6 +195,25 @@ fi
 # test/pinned_paths.txt is what a drain's census (test/pinned_paths.sh --census)
 # reads; a stale list is a census that silently misses a pinned file.
 sh "$ROOT/test/pinned_paths.sh" || exit 1
+# Census mode against the real table must be clean and silent for a gated rule,
+# and must refuse (non-zero) when the lint run itself fails.
+census_rule="${LINT_DENY%%,*}"
+census_out="$(sh "$ROOT/test/pinned_paths.sh" --census "$census_rule" 2>&1)"
+census_status=$?
+if [ "$census_status" -ne 0 ] || [ -n "$census_out" ]; then
+  echo "FAIL: pinned_paths.sh --census $census_rule exited $census_status with output:"
+  echo "$census_out"
+  exit 1
+fi
+census_wrap="$(mktemp)"
+printf '#!/bin/sh\ncase "$1" in\n  lint) case "$2" in --list-rules) exec "%s" "$@" ;; *) exit 3 ;; esac ;;\n  *) exec "%s" "$@" ;;\nesac\n' "$MEDAKA" "$MEDAKA" >"$census_wrap"
+chmod +x "$census_wrap"
+if MEDAKA="$census_wrap" sh "$ROOT/test/pinned_paths.sh" --census "$census_rule" >/dev/null 2>&1; then
+  echo "FAIL: pinned_paths.sh --census reported success when lint exited 3"
+  rm -f "$census_wrap"
+  exit 1
+fi
+rm -f "$census_wrap"
 
 # ── assertion 1: count-baseline ratchet + the max-ratchet CI twin ───────────
 log="$(mktemp)"
