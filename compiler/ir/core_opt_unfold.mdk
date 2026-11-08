@@ -12,6 +12,7 @@ import ir.core_ir.{
   CProgram(..),
   CallSite,
   MethodEvidence(..),
+  entryParts,
   leadingDictParams,
 }
 import ir.core_walk.{rewriteProgramScoped}
@@ -186,11 +187,6 @@ entryKey (CImplEntry m _ _ (CImplTagged _ word _ _ _ _ _)) =
   targetKey (ImplEntry m word)
 entryKey (CImplEntry m _ _ (CImplDefault _ _ word _ _ _ _)) =
   targetKey (ImplEntry m word)
-
-export
-entryParts : CImplEntry -> (List Pat, CExpr)
-entryParts (CImplEntry _ _ _ (CImplTagged _ _ _ _ _ pats body)) = (pats, body)
-entryParts (CImplEntry _ _ _ (CImplDefault _ _ _ _ _ pats body)) = (pats, body)
 
 -- The unfolding of a function whose clause is [pats] and [body], when it is
 -- trivial.  A leading dictionary parameter (an instance's `requires`, a method's

@@ -20,10 +20,10 @@ import ir.core_ir.{
   CImplEntry(..),
   CImplBody(..),
   MethodEvidence(..),
+  entryParts,
 }
 import frontend.ast.{Lit(..), Loc(..), Pat, Route(..)}
 import backend.trmc_analysis.{bindNames, bindName}
-import ir.core_opt_unfold.{entryParts}
 import ir.core_walk.{patBinders}
 import support.util.{
   startsWith,

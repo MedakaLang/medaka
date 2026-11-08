@@ -241,6 +241,12 @@ leadingDictParams ((PVar x _ _) :: rest) =
   if startsWith "$dict" x then 1 + leadingDictParams rest else 0
 leadingDictParams _ = 0
 
+-- The clause an impl entry's body is: its parameter patterns and its body.
+export
+entryParts : CImplEntry -> (List Pat, CExpr)
+entryParts (CImplEntry _ _ _ (CImplTagged _ _ _ _ _ pats body)) = (pats, body)
+entryParts (CImplEntry _ _ _ (CImplDefault _ _ _ _ _ pats body)) = (pats, body)
+
 -- a record field assignment `field = expr`: label, declared ordinal (-1 = unstamped), expr
 public export data CField = CField String Int CExpr
 

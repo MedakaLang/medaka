@@ -1,5 +1,5 @@
 # META
-source_lines=307
+source_lines=303
 stages=DESUGAR,MARK
 # SOURCE
 import frontend.ast.{Lit(..), Pat(..), Route(..)}
@@ -16,6 +16,7 @@ import ir.core_ir.{
   CProgram(..),
   CallSite,
   MethodEvidence(..),
+  entryParts,
   leadingDictParams,
 }
 import ir.core_walk.{rewriteProgramScoped}
@@ -191,11 +192,6 @@ entryKey (CImplEntry m _ _ (CImplTagged _ word _ _ _ _ _)) =
 entryKey (CImplEntry m _ _ (CImplDefault _ _ word _ _ _ _)) =
   targetKey (ImplEntry m word)
 
-export
-entryParts : CImplEntry -> (List Pat, CExpr)
-entryParts (CImplEntry _ _ _ (CImplTagged _ _ _ _ _ pats body)) = (pats, body)
-entryParts (CImplEntry _ _ _ (CImplDefault _ _ _ _ _ pats body)) = (pats, body)
-
 -- The unfolding of a function whose clause is [pats] and [body], when it is
 -- trivial.  A leading dictionary parameter (an instance's `requires`, a method's
 -- own context, an inherited default's receiver) is not an argument at a call
@@ -314,7 +310,7 @@ keepResolved values key resolved acc = match omLookup key resolved
 (DUse false (UseGroup ("frontend" "ast") ((mem "Lit" true) (mem "Pat" true) (mem "Route" true))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omFromNames" false) (mem "omHasKey" false) (mem "omInsert" false) (mem "omKeys" false) (mem "omLookup" false))))
 (DUse false (UseGroup ("support" "util") ((mem "lenKey" false))))
-(DUse false (UseGroup ("ir" "core_ir") ((mem "CBind" true) (mem "CClause" true) (mem "CExpr" true) (mem "CImplBody" true) (mem "CImplEntry" true) (mem "CProgram" true) (mem "CallSite" false) (mem "MethodEvidence" true) (mem "leadingDictParams" false))))
+(DUse false (UseGroup ("ir" "core_ir") ((mem "CBind" true) (mem "CClause" true) (mem "CExpr" true) (mem "CImplBody" true) (mem "CImplEntry" true) (mem "CProgram" true) (mem "CallSite" false) (mem "MethodEvidence" true) (mem "entryParts" false) (mem "leadingDictParams" false))))
 (DUse false (UseGroup ("ir" "core_walk") ((mem "rewriteProgramScoped" false))))
 (DData Private "Unfolding" () ((variant "Literal" (ConPos (TyCon "CExpr"))) (variant "Identity" (ConPos)) (variant "Forward" (ConPos (TyCon "Int") (TyCon "CExpr")))) ())
 (DData Private "Target" () ((variant "TopLevel" (ConPos (TyCon "String"))) (variant "ImplEntry" (ConPos (TyCon "String") (TyCon "String")))) ())
@@ -369,9 +365,6 @@ keepResolved values key resolved acc = match omLookup key resolved
 (DTypeSig false "entryKey" (TyFun (TyCon "CImplEntry") (TyCon "String")))
 (DFunDef false "entryKey" ((PCon "CImplEntry" (PVar "m") PWild PWild (PCon "CImplTagged" PWild (PVar "word") PWild PWild PWild PWild PWild))) (EApp (EVar "targetKey") (EApp (EApp (EVar "ImplEntry") (EVar "m")) (EVar "word"))))
 (DFunDef false "entryKey" ((PCon "CImplEntry" (PVar "m") PWild PWild (PCon "CImplDefault" PWild PWild (PVar "word") PWild PWild PWild PWild))) (EApp (EVar "targetKey") (EApp (EApp (EVar "ImplEntry") (EVar "m")) (EVar "word"))))
-(DTypeSig true "entryParts" (TyFun (TyCon "CImplEntry") (TyTuple (TyApp (TyCon "List") (TyCon "Pat")) (TyCon "CExpr"))))
-(DFunDef false "entryParts" ((PCon "CImplEntry" PWild PWild PWild (PCon "CImplTagged" PWild PWild PWild PWild PWild (PVar "pats") (PVar "body")))) (ETuple (EVar "pats") (EVar "body")))
-(DFunDef false "entryParts" ((PCon "CImplEntry" PWild PWild PWild (PCon "CImplDefault" PWild PWild PWild PWild PWild (PVar "pats") (PVar "body")))) (ETuple (EVar "pats") (EVar "body")))
 (DTypeSig false "functionUnfolding" (TyFun (TyApp (TyCon "List") (TyCon "Pat")) (TyFun (TyCon "CExpr") (TyApp (TyCon "Option") (TyCon "Unfolding")))))
 (DFunDef false "functionUnfolding" ((PVar "pats") (PVar "body")) (EIf (EBinOp ">" (EApp (EVar "leadingDictParams") (EVar "pats")) (ELit (LInt 0))) (EVar "None") (EMatch (EApp (EVar "varNames") (EVar "pats")) (arm (PCon "Some" (PList (PVar "p"))) ((GBool (EApp (EApp (EVar "isVarNamed") (EVar "p")) (EVar "body")))) (EApp (EVar "Some") (EVar "Identity"))) (arm (PCon "Some" (PAs "params" (PCons PWild PWild))) () (EApp (EApp (EVar "forwarding") (EVar "params")) (EVar "body"))) (arm PWild () (EVar "None")))))
 (DTypeSig false "forwarding" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "CExpr") (TyApp (TyCon "Option") (TyCon "Unfolding")))))
@@ -420,7 +413,7 @@ keepResolved values key resolved acc = match omLookup key resolved
 (DUse false (UseGroup ("frontend" "ast") ((mem "Lit" true) (mem "Pat" true) (mem "Route" true))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omFromNames" false) (mem "omHasKey" false) (mem "omInsert" false) (mem "omKeys" false) (mem "omLookup" false))))
 (DUse false (UseGroup ("support" "util") ((mem "lenKey" false))))
-(DUse false (UseGroup ("ir" "core_ir") ((mem "CBind" true) (mem "CClause" true) (mem "CExpr" true) (mem "CImplBody" true) (mem "CImplEntry" true) (mem "CProgram" true) (mem "CallSite" false) (mem "MethodEvidence" true) (mem "leadingDictParams" false))))
+(DUse false (UseGroup ("ir" "core_ir") ((mem "CBind" true) (mem "CClause" true) (mem "CExpr" true) (mem "CImplBody" true) (mem "CImplEntry" true) (mem "CProgram" true) (mem "CallSite" false) (mem "MethodEvidence" true) (mem "entryParts" false) (mem "leadingDictParams" false))))
 (DUse false (UseGroup ("ir" "core_walk") ((mem "rewriteProgramScoped" false))))
 (DData Private "Unfolding" () ((variant "Literal" (ConPos (TyCon "CExpr"))) (variant "Identity" (ConPos)) (variant "Forward" (ConPos (TyCon "Int") (TyCon "CExpr")))) ())
 (DData Private "Target" () ((variant "TopLevel" (ConPos (TyCon "String"))) (variant "ImplEntry" (ConPos (TyCon "String") (TyCon "String")))) ())
@@ -475,9 +468,6 @@ keepResolved values key resolved acc = match omLookup key resolved
 (DTypeSig false "entryKey" (TyFun (TyCon "CImplEntry") (TyCon "String")))
 (DFunDef false "entryKey" ((PCon "CImplEntry" (PVar "m") PWild PWild (PCon "CImplTagged" PWild (PVar "word") PWild PWild PWild PWild PWild))) (EApp (EVar "targetKey") (EApp (EApp (EVar "ImplEntry") (EVar "m")) (EVar "word"))))
 (DFunDef false "entryKey" ((PCon "CImplEntry" (PVar "m") PWild PWild (PCon "CImplDefault" PWild PWild (PVar "word") PWild PWild PWild PWild))) (EApp (EVar "targetKey") (EApp (EApp (EVar "ImplEntry") (EVar "m")) (EVar "word"))))
-(DTypeSig true "entryParts" (TyFun (TyCon "CImplEntry") (TyTuple (TyApp (TyCon "List") (TyCon "Pat")) (TyCon "CExpr"))))
-(DFunDef false "entryParts" ((PCon "CImplEntry" PWild PWild PWild (PCon "CImplTagged" PWild PWild PWild PWild PWild (PVar "pats") (PVar "body")))) (ETuple (EVar "pats") (EVar "body")))
-(DFunDef false "entryParts" ((PCon "CImplEntry" PWild PWild PWild (PCon "CImplDefault" PWild PWild PWild PWild PWild (PVar "pats") (PVar "body")))) (ETuple (EVar "pats") (EVar "body")))
 (DTypeSig false "functionUnfolding" (TyFun (TyApp (TyCon "List") (TyCon "Pat")) (TyFun (TyCon "CExpr") (TyApp (TyCon "Option") (TyCon "Unfolding")))))
 (DFunDef false "functionUnfolding" ((PVar "pats") (PVar "body")) (EIf (EBinOp ">" (EApp (EVar "leadingDictParams") (EVar "pats")) (ELit (LInt 0))) (EVar "None") (EMatch (EApp (EVar "varNames") (EVar "pats")) (arm (PCon "Some" (PList (PVar "p"))) ((GBool (EApp (EApp (EVar "isVarNamed") (EVar "p")) (EVar "body")))) (EApp (EVar "Some") (EVar "Identity"))) (arm (PCon "Some" (PAs "params" (PCons PWild PWild))) () (EApp (EApp (EVar "forwarding") (EVar "params")) (EVar "body"))) (arm PWild () (EVar "None")))))
 (DTypeSig false "forwarding" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "CExpr") (TyApp (TyCon "Option") (TyCon "Unfolding")))))

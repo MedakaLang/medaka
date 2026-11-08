@@ -24,10 +24,10 @@ import ir.core_ir.{
   CImplEntry(..),
   CImplBody(..),
   MethodEvidence(..),
+  entryParts,
 }
 import frontend.ast.{Lit(..), Loc(..), Pat, Route(..)}
 import backend.trmc_analysis.{bindNames, bindName}
-import ir.core_opt_unfold.{entryParts}
 import ir.core_walk.{patBinders}
 import support.util.{
   startsWith,
@@ -636,10 +636,9 @@ bindingOrigin : String -> Loc -> SymbolOrigin
 bindingOrigin name (Loc f 1 0 1 0) = SymbolOrigin name f 0 0
 bindingOrigin name (Loc f line col _ _) = SymbolOrigin name f line col
 # DESUGAR
-(DUse false (UseGroup ("ir" "core_ir") ((mem "CExpr" true) (mem "CField" true) (mem "CBind" true) (mem "CClause" true) (mem "CStmt" true) (mem "CArm" true) (mem "CGuard" true) (mem "CallMode" true) (mem "CallSite" true) (mem "CImplEntry" true) (mem "CImplBody" true) (mem "MethodEvidence" true))))
+(DUse false (UseGroup ("ir" "core_ir") ((mem "CExpr" true) (mem "CField" true) (mem "CBind" true) (mem "CClause" true) (mem "CStmt" true) (mem "CArm" true) (mem "CGuard" true) (mem "CallMode" true) (mem "CallSite" true) (mem "CImplEntry" true) (mem "CImplBody" true) (mem "MethodEvidence" true) (mem "entryParts" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Lit" true) (mem "Loc" true) (mem "Pat" false) (mem "Route" true))))
 (DUse false (UseGroup ("backend" "trmc_analysis") ((mem "bindNames" false) (mem "bindName" false))))
-(DUse false (UseGroup ("ir" "core_opt_unfold") ((mem "entryParts" false))))
 (DUse false (UseGroup ("ir" "core_walk") ((mem "patBinders" false))))
 (DUse false (UseGroup ("support" "util") ((mem "startsWith" false) (mem "fallthroughName" false) (mem "dedup" false) (mem "filterList" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omInsert" false) (mem "omLookup" false) (mem "omHasKey" false) (mem "omFromNames" false) (mem "omMapValues" false))))
@@ -852,10 +851,9 @@ bindingOrigin name (Loc f line col _ _) = SymbolOrigin name f line col
 (DFunDef false "bindingOrigin" ((PVar "name") (PCon "Loc" (PVar "f") (PLit (LInt 1)) (PLit (LInt 0)) (PLit (LInt 1)) (PLit (LInt 0)))) (EApp (EApp (EApp (EApp (EVar "SymbolOrigin") (EVar "name")) (EVar "f")) (ELit (LInt 0))) (ELit (LInt 0))))
 (DFunDef false "bindingOrigin" ((PVar "name") (PCon "Loc" (PVar "f") (PVar "line") (PVar "col") PWild PWild)) (EApp (EApp (EApp (EApp (EVar "SymbolOrigin") (EVar "name")) (EVar "f")) (EVar "line")) (EVar "col")))
 # MARK
-(DUse false (UseGroup ("ir" "core_ir") ((mem "CExpr" true) (mem "CField" true) (mem "CBind" true) (mem "CClause" true) (mem "CStmt" true) (mem "CArm" true) (mem "CGuard" true) (mem "CallMode" true) (mem "CallSite" true) (mem "CImplEntry" true) (mem "CImplBody" true) (mem "MethodEvidence" true))))
+(DUse false (UseGroup ("ir" "core_ir") ((mem "CExpr" true) (mem "CField" true) (mem "CBind" true) (mem "CClause" true) (mem "CStmt" true) (mem "CArm" true) (mem "CGuard" true) (mem "CallMode" true) (mem "CallSite" true) (mem "CImplEntry" true) (mem "CImplBody" true) (mem "MethodEvidence" true) (mem "entryParts" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Lit" true) (mem "Loc" true) (mem "Pat" false) (mem "Route" true))))
 (DUse false (UseGroup ("backend" "trmc_analysis") ((mem "bindNames" false) (mem "bindName" false))))
-(DUse false (UseGroup ("ir" "core_opt_unfold") ((mem "entryParts" false))))
 (DUse false (UseGroup ("ir" "core_walk") ((mem "patBinders" false))))
 (DUse false (UseGroup ("support" "util") ((mem "startsWith" false) (mem "fallthroughName" false) (mem "dedup" false) (mem "filterList" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omInsert" false) (mem "omLookup" false) (mem "omHasKey" false) (mem "omFromNames" false) (mem "omMapValues" false))))

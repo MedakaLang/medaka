@@ -52,13 +52,14 @@ import eval.eval.{
   force,
   applyValue,
 }
-import support.util.{contains, startsWith}
+import support.util.{contains, joinWith, startsWith}
 import string.{
   split as splitString, trimAscii, replaceAll, contains as hasSubstring
 }
 
 -- ── Session state ─────────────────────────────────────────────────────────
-accumulatedRef : Ref (List Decl)
+-- The declaration inputs accepted so far, each as its source text and its parse.
+accumulatedRef : Ref (List (String, List Decl))
 accumulatedRef = Ref []
 
 knownNamesRef : Ref (List String)
@@ -66,10 +67,6 @@ knownNamesRef = Ref []
 
 userBindingsRef : Ref (List (String, String))
 userBindingsRef = Ref []
-
--- The source text of every accepted declaration input, in order.
-sessionSrcRef : Ref String
-sessionSrcRef = Ref ""
 
 runtimeDeclsRef : Ref (List Decl)
 runtimeDeclsRef = Ref []
@@ -105,7 +102,6 @@ initSession runtimeDecls preludeDecls =
   knownNamesRef := prelNames
   accumulatedRef := []
   userBindingsRef := []
-  sessionSrcRef := ""
 
 -- ── Input classification ──────────────────────────────────────────────────
 isDeclStartToken : Token -> Bool
@@ -287,7 +283,7 @@ runPipeline combined =
 -- exposed (so the `__repl__` lookup + `:browse`/`:env` are unchanged).
 
 combinedDecls : List Decl -> List Decl
-combinedDecls newDecls = !accumulatedRef ++ newDecls
+combinedDecls newDecls = flatMap snd !accumulatedRef ++ newDecls
 
 -- ── Output helpers ────────────────────────────────────────────────────────
 printErr : String -> <IO> Unit
@@ -347,15 +343,18 @@ initFailure medaka src =
       let file = "\{dir}/session.mdk"
       let hasMain = contains "main" !knownNamesRef
       let mainDef = if hasMain then "" else "main = ()\n"
-      let failure = match writeFile file (!sessionSrcRef ++ src ++ mainDef)
-        Ok _ => match runCommand medaka ["run", file]
-          Ok (rc, _, err) =>
-            if rc /= 0 && hasSubstring "runtime error" err then
-              Some (trimAscii (replaceAll "\{dir}/" "" err))
-            else
-              None
+      let failure =
+        match (writeFile
+          file
+          (joinWith "" (map fst !accumulatedRef) ++ src ++ mainDef))
+          Ok _ => match runCommand medaka ["run", file]
+            Ok (rc, _, err) =>
+              if rc /= 0 && hasSubstring "runtime error" err then
+                Some (trimAscii (replaceAll "\{dir}/" "" err))
+              else
+                None
+            Err _ => None
           Err _ => None
-        Err _ => None
       bestEffort
         "removing the probe's temp dir; a leftover dir is harmless"
         (runCommand "rm" ["-rf", dir])
@@ -386,11 +385,10 @@ acceptDecls src newDecls =
       let typeAnns = declTypeAnnotations newDecls
       mapIO_ printTypeAnn typeAnns
       let newNames = map fst newSchemes ++ map snd typeAnns
-      accumulatedRef := !accumulatedRef ++ newDecls
+      accumulatedRef := !accumulatedRef ++ [(src, newDecls)]
       knownNamesRef := known ++ newNames
       let newUserBindings = map schemeToBinding newSchemes
       userBindingsRef := !userBindingsRef ++ newUserBindings
-      sessionSrcRef := !sessionSrcRef ++ src
 
 printNewScheme : (String, Scheme) -> <IO> Unit
 printNewScheme (n, s) = putStrLn "val \{n} : \{ppScheme s}"
@@ -499,7 +497,6 @@ processReset : Unit -> <IO> Unit
 processReset _ =
   accumulatedRef := []
   userBindingsRef := []
-  sessionSrcRef := ""
   knownNamesRef := !preludeNamesRef
   putStrLn "Session reset"
 
