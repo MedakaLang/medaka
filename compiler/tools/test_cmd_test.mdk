@@ -731,13 +731,15 @@ test "bad" = expectEqual 1 "a"
 """
 
 -- The recursion in `deep` overflows the C stack before the evaluator's depth
--- limit: sixty nested additions per level.
+-- limit: 120 nested additions per level, about twice the frames that overflow
+-- the evaluator's 256 MiB stack at 20000 levels, so a smaller evaluator frame
+-- or another compiler's frame layout still overflows.
 deepSrc : String
 deepSrc = join "" [
   "deep : Int -> Int\ndeep n = if n == 0 then 0 else ",
-  repeat 60 "(1 + ",
+  repeat 120 "(1 + ",
   "deep (n - 1)",
-  repeat 60 ")",
+  repeat 120 ")",
   "\n",
 ]
 
