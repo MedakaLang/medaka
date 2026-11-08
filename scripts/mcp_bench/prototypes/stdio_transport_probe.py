@@ -12,6 +12,7 @@ import platform
 import select
 import shutil
 import socket
+import stat
 import subprocess
 import sys
 import time
@@ -303,14 +304,19 @@ def main():
                         stage = event['value']
                         stages.append(stage)
                         observed = []
-                        for fd in (0, 1):
+                        endpoint_facts = []
+                        for fd in (0, 1, 2):
                             path = Path('/proc') / str(process.pid) / 'fd' / str(fd)
                             info = (path.parent.parent / 'fdinfo' / str(fd)).read_text()
                             flags = int(next(line.split()[1] for line in info.splitlines()
                                              if line.startswith('flags:')), 8) & ~os.O_CLOEXEC
                             st = path.stat()
-                            observed.append((st.st_dev, st.st_ino, flags))
+                            if fd < 2:
+                                observed.append((st.st_dev, st.st_ino, flags))
+                            endpoint_facts.append(dict(dev=st.st_dev, ino=st.st_ino, mode=stat.S_IFMT(st.st_mode),
+                                                       flags=flags, link=os.readlink(path)))
                         descriptor_observations.append(dict(stage=stage, actual=observed,
+                                                            endpoint_facts=endpoint_facts,
                                                             unchanged=observed == child_descriptors))
                         if stage == 2:
                             os.write(writer, FIRST)

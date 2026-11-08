@@ -4,6 +4,7 @@ import difflib
 import hashlib
 import json
 import os
+import stat
 from pathlib import Path
 import subprocess
 import sys
@@ -77,7 +78,34 @@ def grade(root, out, rows):
     require(by['bytes_disabled']['wire_hex'] == '01ff41c228805a', 'byte control')
     for endpoint in endpoints:
         row = by['reject_' + endpoint]
-        require(row['stages'] == [9] and row['wire_hex'] == '' and row['remaining_hex'] == '', 'endpoint rejection')
+        require(row['endpoint'] == endpoint and row['stages'] == [9] and row['wire_hex'] == '' and row['remaining_hex'] == '', 'endpoint rejection')
+        observations = row['borrowed_descriptor_observations']
+        require(len(observations) == 1 and observations[0]['stage'] == 9, 'endpoint observation')
+        facts = observations[0]['endpoint_facts']
+        require(len(facts) == 3, 'endpoint descriptors')
+        inp, output, err = facts
+        same = lambda a, b: (a['dev'], a['ino']) == (b['dev'], b['ino'])
+        profile = (inp['mode'], inp['flags'] & (os.O_ACCMODE | os.O_NONBLOCK),
+                   output['mode'], output['flags'] & (os.O_ACCMODE | os.O_NONBLOCK),
+                   inp['link'].startswith('pipe:['), same(inp, output), same(output, err))
+        read = os.O_RDONLY | os.O_NONBLOCK
+        write = os.O_WRONLY | os.O_NONBLOCK
+        pipe = stat.S_IFIFO
+        profiles = {
+            'blocking-input': (pipe, os.O_RDONLY, pipe, write, True, False, False),
+            'blocking-output': (pipe, read, pipe, os.O_WRONLY, True, False, False),
+            'wrong-input-direction': (pipe, write, pipe, write, True, False, False),
+            'wrong-output-direction': (pipe, read, pipe, read, True, False, False),
+            'regular-input': (stat.S_IFREG, read, pipe, write, False, False, False),
+            'directory-input': (stat.S_IFDIR, read, pipe, write, False, False, False),
+            'socket-input': (stat.S_IFSOCK, os.O_RDWR | os.O_NONBLOCK, pipe, write, False, False, False),
+            'named-fifo-input': (pipe, read, pipe, write, False, False, False),
+            'shared-stderr': (pipe, read, pipe, write, True, False, True),
+            'shared-endpoints': (pipe, read, pipe, write, True, True, False),
+        }
+        require(profile == profiles[endpoint], 'endpoint properties: ' + endpoint)
+        if endpoint == 'named-fifo-input':
+            require(inp['link'] == str(out / 'named-fifo'), 'named fifo identity')
     row = by['reader_exclusion_disabled']
     require(row['rc'] == 1 and '[E-PANIC]: legacy reader consumed input' in bytes.fromhex(row['stderr_hex']).decode() and row['wire_hex'] == '' and row['remaining_hex'] == '', 'reader control')
     payload = bytes(x % 251 for x in range(200000))
@@ -123,6 +151,26 @@ def verify_transport(root, out):
             print('transport ' + label + ' rejected')
         else:
             raise RuntimeError(label + ' escaped')
+    altered = copy.deepcopy(rows)
+    source = next(x for x in altered if x['name'] == 'reject_blocking-input')
+    originals = {}
+    try:
+        for index, row in enumerate(altered):
+            if row['name'].startswith('reject_'):
+                name = row['name']
+                altered[index] = dict(copy.deepcopy(source), name=name, endpoint=name[len('reject_'):])
+                path = dest / (name + '.events.json')
+                originals[path] = path.read_bytes()
+                path.write_bytes((dest / 'reject_blocking-input.events.json').read_bytes())
+        try:
+            grade(root, dest, altered)
+        except RuntimeError:
+            print('transport valid-name endpoint substitution rejected')
+        else:
+            raise RuntimeError('valid-name endpoint substitution escaped')
+    finally:
+        for path, content in originals.items():
+            path.write_bytes(content)
     altered = copy.deepcopy(rows)
     source_pins = next(x for x in altered if x['name'] == 'source_pins')['sha256']
     source_pins[next(iter(source_pins))] = '0' * 64
