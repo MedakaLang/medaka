@@ -47,21 +47,24 @@
 import test.{expectEqual}
 
 -- ── newtype deriving (Num) ───────────────────────────────────────────────────
+-- The uses below are functions, not values: every top-level value is
+-- initialised before the first test runs, so an ill-typed value initialiser
+-- aborts the untyped run before the liveness marker.
 newtype Dist = Dist Int deriving (Eq, Num)
-distR : Dist
-distR = add (Dist 3) (Dist 4)
-distRN = match distR
+distR : Unit -> Dist
+distR () = add (Dist 3) (Dist 4)
+distRN () = match distR ()
   Dist n => n
 
-distMul : Dist
-distMul = mul (Dist 3) (Dist 4)
-distMulN = match distMul
+distMul : Unit -> Dist
+distMul () = mul (Dist 3) (Dist 4)
+distMulN () = match distMul ()
   Dist n => n
 
 -- ── newtype deriving (Generic) ───────────────────────────────────────────────
 -- Expected shape: RCon "WrapGen" [RInt 5]
 newtype WrapGen = WrapGen Int deriving (Generic)
-genNewtypeName = match to_rep (WrapGen 5)
+genNewtypeName () = match to_rep (WrapGen 5)
   RCon name _ => name
   _ => ""
 
