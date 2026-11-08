@@ -47,9 +47,9 @@ rule =
     RuleMeta {
       name = ruleNameCommentStaleBacktick,
       summary =
-        "a backticked identifier in a comment names nothing the file's own project or the stdlib declares, and occurs in no code line or doctest of the file (#4319)",
+        "a backticked identifier in a comment names nothing the file's own project, its declared dependencies or the stdlib declares, and occurs in no code line or doctest of the file (#4319)",
       doc =
-        "A comment that names a function or value in backticks goes stale when the name is renamed or deleted, and no other gate notices. The rule reads each backticked lowercase identifier in a prose comment and accepts it when it is a declaration of the file's own project (the nearest `medaka.toml` above it, or its own directory) or of the stdlib, a record field or a module-name segment there, a Medaka keyword, or a whole word on some code line or doctest input of the same file. A name only another project declares is a finding, whatever else the run lints, so a file gets one verdict however it is invoked. A name spelled like no Medaka declaration is skipped: three characters or fewer, a mangled `__` name, a C-runtime, C-library or gate-name prefix, a hex hash, or a word of SQL, LLVM IR, WebAssembly, C or the shell. Anything else names a thing that is gone, or a local of another file: point the comment at the live top-level name, restate the constraint without it, or delete the comment.\n\nBefore:\n  -- see `oldHelper` for the cache key\nAfter:\n  -- see `cacheKey` for the cache key",
+        "A comment that names a function or value in backticks goes stale when the name is renamed or deleted, and no other gate notices. The rule reads each backticked lowercase identifier in a prose comment and accepts it when it is a declaration of the file's own project (the nearest `medaka.toml` above it, or its own directory), of a project that manifest declares under `[dependencies]` (and theirs in turn), or of the stdlib, a record field or a module-name segment there, a Medaka keyword, or a whole word on some code line or doctest input of the same file. A name only an undeclared project declares is a finding, whatever else the run lints, so a file gets one verdict however it is invoked. A name spelled like no Medaka declaration is skipped: three characters or fewer, a mangled `__` name, a C-runtime, C-library or gate-name prefix, a hex hash, or a word of SQL, LLVM IR, WebAssembly, C or the shell. Anything else names a thing that is gone, or a local of another file: point the comment at the live top-level name, restate the constraint without it, or delete the comment.\n\nBefore:\n  -- see `oldHelper` for the cache key\nAfter:\n  -- see `cacheKey` for the cache key",
       category = Style,
       scope = Internal,
       ratchet = Gated,
@@ -186,9 +186,9 @@ isIdentifier s =
   let cs = stringToChars s
   arrayLength cs > 0 && isLower (arrayGetUnsafe 0 cs) && all isAlnum cs
 
--- `root` is the file's own project root in the index (`fileRootOf`): a name
--- that another project of the run declares is as stale here as one nobody
--- declares.
+-- `root` is the file's own project root in the index (`fileRootOf`), whose
+-- scope holds its declared dependencies too: a name that only an undeclared
+-- project of the run declares is as stale here as one nobody declares.
 isStale : ProjectIndex ->
   Memo FileRoot ->
   Memo (HashSet String) ->

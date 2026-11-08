@@ -857,9 +857,9 @@ After:
 
 ## rule-comment-stale-backtick
 
-a backticked identifier in a comment names nothing the file's own project or the stdlib declares, and occurs in no code line or doctest of the file (#4319)
+a backticked identifier in a comment names nothing the file's own project, its declared dependencies or the stdlib declares, and occurs in no code line or doctest of the file (#4319)
 
-A comment that names a function or value in backticks goes stale when the name is renamed or deleted, and no other gate notices. The rule reads each backticked lowercase identifier in a prose comment and accepts it when it is a declaration of the file's own project (the nearest `medaka.toml` above it, or its own directory) or of the stdlib, a record field or a module-name segment there, a Medaka keyword, or a whole word on some code line or doctest input of the same file. A name only another project declares is a finding, whatever else the run lints, so a file gets one verdict however it is invoked. A name spelled like no Medaka declaration is skipped: three characters or fewer, a mangled `__` name, a C-runtime, C-library or gate-name prefix, a hex hash, or a word of SQL, LLVM IR, WebAssembly, C or the shell. Anything else names a thing that is gone, or a local of another file: point the comment at the live top-level name, restate the constraint without it, or delete the comment.
+A comment that names a function or value in backticks goes stale when the name is renamed or deleted, and no other gate notices. The rule reads each backticked lowercase identifier in a prose comment and accepts it when it is a declaration of the file's own project (the nearest `medaka.toml` above it, or its own directory), of a project that manifest declares under `[dependencies]` (and theirs in turn), or of the stdlib, a record field or a module-name segment there, a Medaka keyword, or a whole word on some code line or doctest input of the same file. A name only an undeclared project declares is a finding, whatever else the run lints, so a file gets one verdict however it is invoked. A name spelled like no Medaka declaration is skipped: three characters or fewer, a mangled `__` name, a C-runtime, C-library or gate-name prefix, a hex hash, or a word of SQL, LLVM IR, WebAssembly, C or the shell. Anything else names a thing that is gone, or a local of another file: point the comment at the live top-level name, restate the constraint without it, or delete the comment.
 
 ```
 Before:
@@ -874,7 +874,7 @@ doctest example `> e == x` expects `True` where `x` is a showable value; state `
 
 A doctest `> e == x` with expected output `True` proves less and reads worse than `> e` with expected output `x`: a failure prints only `False`, never the value. Run the example to read off the value's rendering before rewriting it, or move the check to the `*_test.mdk` sibling when the value does not show.
 
-The rule fires only when `x`, the text after the example's first `==` outside brackets, is a value the doctest can show: a literal (number, possibly negative, string, char, byte), a constructor applied to such values, or a list, array, tuple, parenthesised group or record `{ f = v }` of them. When `x` is a name or a call, such as `numIntWord == implRouteKeyWord ...`, the equality itself is the property under test and the rule stays silent. The `-- |` and `{- |` doc-comment forms count like `--` and `{-`.
+The rule fires only when `x`, the text after the example's first `==` outside brackets, is a value the doctest can show: a literal (number, possibly negative, string, char, byte), a constructor applied to such values, or a list, array, tuple, parenthesised group or record `{ f = v }` of them. When `x` is a name or a call, such as `numIntWord == implRouteKeyWord ...`, the equality itself is the property under test and the rule stays silent. Only an example `medaka test` runs counts: `-- > e` or a `> e` line inside a block comment, with `True` as its whole expected output. A `-- | > e` line or a `{- | > e` opener is not a doctest and is not read.
 
 ```
 Before:

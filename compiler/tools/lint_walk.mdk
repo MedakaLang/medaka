@@ -43,6 +43,7 @@ import driver.loader.{
   fileOfModuleId,
   findProjectRootOrSelf,
   moduleIdOfPath,
+  readDeps,
 }
 import support.cli_targets.{collectMdkFiles}
 import tools.lint_cache.{ruleSetStamp}
@@ -81,6 +82,7 @@ import support.util.{
   dedup,
 }
 import hash_map.{HashMap, new, get, setInPlace, has}
+import hash_set as HS
 import list.{take, drop, indexed, nub}
 import string.{indexOf, lines, split as splitString}
 import array.{fromList}
@@ -124,7 +126,7 @@ import tools.lint_core.{
   memoMap,
   memoNew,
   mkStdlibIndex,
-  mkStdlibIndexRoots,
+  mkStdlibIndexDeps,
   projectIndexOf,
   stdlibIndexFingerprint,
   stdlibLocalModAsked,
@@ -879,18 +881,46 @@ buildProjectIndexResultIn sdir shardDir root =
   buildProjectIndexResultRootsIn sdir shardDir [canonicalizePath root]
 
 -- The stdlib's rows plus the rows of every `.mdk` file under each of `roots`
--- (canonical paths), module ids relative to the root the file was found under.
+-- (canonical paths), module ids relative to the root the file was found under,
+-- and the rows of the projects each root depends on (`dependencyClosure`),
+-- whether or not the run lints them.
 export
 buildProjectIndexResultRootsIn : String ->
   String ->
   List String ->
   <IO> Result StdlibIndexError StdlibIndex
 buildProjectIndexResultRootsIn sdir shardDir roots =
+  let deps = map (r => (r, dependencyClosure r)) roots
+  let depRoots =
+    filterList
+      (d => not (contains d roots))
+      (nub (flatMap (rd => map snd (snd rd)) deps))
   let perRoot = map projectRowsOf roots
+  let perDep = map projectRowsOf depRoots
   map
     ((sdigests, srows) =>
-      mkStdlibIndexRoots (combineDigests sdigests) srows perRoot)
+      mkStdlibIndexDeps (combineDigests sdigests) srows perRoot perDep deps)
     (stdlibRowsResult sdir shardDir)
+
+-- The projects `root`'s manifest declares under `[dependencies]`, and those
+-- theirs declare, as the loader reaches them: each as (the name it is declared
+-- under, its canonical root), in breadth-first order, `root` and a project
+-- already reached skipped.
+dependencyClosure : String -> <IO> List (String, String)
+dependencyClosure root = go (declaredDeps root)
+  where
+    seen = HS.fromList [root]
+    go [] = []
+    go ((name, dep) :: rest) =
+      if HS.has dep seen then
+        go rest
+      else
+        HS.insertInPlace dep seen
+        (name, dep) :: go (rest ++ declaredDeps dep)
+
+declaredDeps : String -> <IO> List (String, String)
+declaredDeps root =
+  map ((name, path) => (name, canonicalizePath path)) (readDeps root)
 
 -- The shard stamp: the build fingerprint, or the binary's own hash for a
 -- binary that carries none (a shipped or `medaka build` binary).  Empty when

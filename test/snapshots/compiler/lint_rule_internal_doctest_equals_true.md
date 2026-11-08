@@ -1,27 +1,29 @@
 # META
-source_lines=204
+source_lines=182
 stages=DESUGAR,MARK
 # SOURCE
 -- lint rule rule-doctest-equals-true: a doctest example `> e == x` whose expected output is `True` and whose `x` is a value the doctest can show. Write `> e` with `x` as the expected output.
 
 import frontend.ast.{Loc(..)}
 import driver.diagnostics.{Severity(..)}
-import frontend.lexer.{Comment, commentLine, commentText}
+import frontend.lexer.{commentText}
 import frontend.lex_scan.{scanRaw}
 import frontend.lex_token.{RawTok(..), Token(..)}
-import support.util.splitNl
-import string.{contains, stripPrefix, stripSuffix, trim}
+import string.{contains, trim}
+import support.util.{anyList, filterList}
+import tools.doctest.{
+  Example, exampleExpected, exampleInput, exampleLine, extractExamples
+}
 import tools.lint_core.{
   Category(..),
   FileFacts,
   Finding(..),
   Fixability(..),
-  ProseComments(..),
   Ratchet(..),
   Rule,
   RuleMeta(..),
   Scope(..),
-  factProseComments,
+  factComments,
   mkRule,
   noFix,
 }
@@ -36,7 +38,7 @@ rule =
       summary =
         "doctest example `> e == x` expects `True` where `x` is a showable value; state `x` as the expected output instead",
       doc =
-        "A doctest `> e == x` with expected output `True` proves less and reads worse than `> e` with expected output `x`: a failure prints only `False`, never the value. Run the example to read off the value's rendering before rewriting it, or move the check to the `*_test.mdk` sibling when the value does not show.\n\nThe rule fires only when `x`, the text after the example's first `==` outside brackets, is a value the doctest can show: a literal (number, possibly negative, string, char, byte), a constructor applied to such values, or a list, array, tuple, parenthesised group or record `{ f = v }` of them. When `x` is a name or a call, such as `numIntWord == implRouteKeyWord ...`, the equality itself is the property under test and the rule stays silent. The `-- |` and `{- |` doc-comment forms count like `--` and `{-`.\n\nBefore:\n  -- > reverse [1, 2] == [2, 1]\n  -- True\nAfter:\n  -- > reverse [1, 2]\n  -- [2, 1]",
+        "A doctest `> e == x` with expected output `True` proves less and reads worse than `> e` with expected output `x`: a failure prints only `False`, never the value. Run the example to read off the value's rendering before rewriting it, or move the check to the `*_test.mdk` sibling when the value does not show.\n\nThe rule fires only when `x`, the text after the example's first `==` outside brackets, is a value the doctest can show: a literal (number, possibly negative, string, char, byte), a constructor applied to such values, or a list, array, tuple, parenthesised group or record `{ f = v }` of them. When `x` is a name or a call, such as `numIntWord == implRouteKeyWord ...`, the equality itself is the property under test and the rule stays silent. Only an example `medaka test` runs counts: `-- > e` or a `> e` line inside a block comment, with `True` as its whole expected output. A `-- | > e` line or a `{- | > e` opener is not a doctest and is not read.\n\nBefore:\n  -- > reverse [1, 2] == [2, 1]\n  -- True\nAfter:\n  -- > reverse [1, 2]\n  -- [2, 1]",
       category = Style,
       scope = Internal,
       ratchet = Gated,
@@ -47,54 +49,30 @@ rule =
     (_ _ facts _ _ => doctestFindings facts)
     None
 
+-- The examples are the ones `medaka test` extracts.  Extraction is skipped for
+-- a file with no comment holding both `> ` and `==`, where an input `> e == x`
+-- would sit, or none mentioning `True`: it has no example the rule reads.
 doctestFindings : FileFacts -> List Finding
 doctestFindings facts =
-  let prose = factProseComments facts
-  lineRuns (map (c => (commentLine c, commentText c)) prose.proseLines)
-    ++ flatMap blockRun prose.proseBlocks
+  let comments = factComments facts
+  if anyList (c => mayHoldInput (commentText c)) comments
+    && anyList (c => contains "True" (commentText c)) comments then
+    map
+      (ex => finding (exampleLine ex))
+      (filterList isEqualsTrue (extractExamples comments))
+  else
+    []
 
--- Consecutive `--` comment lines pair a line with its successor.
-lineRuns : List (Int, String) -> List Finding
-lineRuns ((n, a) :: (m, b) :: rest) =
-  hitAt lineBody n m a b ++ lineRuns ((m, b) :: rest)
-lineRuns _ = []
+mayHoldInput : String -> Bool
+mayHoldInput t = contains "==" t && contains "> " t
 
-blockRun : Comment -> List Finding
-blockRun c = go (commentLine c) (splitNl (commentText c))
-  where
-    go n (a :: b :: rest) =
-      hitAt blockBody n (n + 1) a b ++ go (n + 1) (b :: rest)
-    go _ _ = []
-
--- `a` and `b` are raw comment lines, `m` the line after `n`; two `--` lines that
--- are not adjacent never pair. `body` strips the delimiters, and runs only on a
--- pair whose second line mentions `True`.
-hitAt : (String -> String) -> Int -> Int -> String -> String -> List Finding
-hitAt body n m a b
-  | m == n + 1
-    && contains "True" b
-    && body b == "True"
-    && isEqualsExample (body a) = [finding n]
-  | otherwise = []
-
-lineBody : String -> String
-lineBody s = dropDocBar (trim (optionOr s (stripPrefix "--" s)))
-
--- A block line without its `{-` / `-}` delimiters.
-blockBody : String -> String
-blockBody s = dropDocBar (trim (dropClose (dropOpen (trim s))))
-  where
-    dropOpen t = optionOr t (stripPrefix "{-" t)
-    dropClose t = optionOr t (stripSuffix "-}" t)
-
--- The `|` that opens a `-- |` or `{- |` doc comment.
-dropDocBar : String -> String
-dropDocBar s = optionOr s (map trim (stripPrefix "|" s))
+isEqualsTrue : Example -> Bool
+isEqualsTrue ex =
+  map trim (exampleExpected ex) == Some "True"
+    && isEqualsExample (exampleInput ex)
 
 isEqualsExample : String -> Bool
-isEqualsExample l = match stripPrefix "> " l
-  Some e => contains "==" e && showableRhs (exampleTokens e)
-  None => False
+isEqualsExample e = contains "==" e && showableRhs (exampleTokens e)
 
 exampleTokens : String -> List Token
 exampleTokens e = flatMap tokenOf (scanRaw e)
@@ -209,32 +187,24 @@ finding line = Finding {
 # DESUGAR
 (DUse false (UseGroup ("frontend" "ast") ((mem "Loc" true))))
 (DUse false (UseGroup ("driver" "diagnostics") ((mem "Severity" true))))
-(DUse false (UseGroup ("frontend" "lexer") ((mem "Comment" false) (mem "commentLine" false) (mem "commentText" false))))
+(DUse false (UseGroup ("frontend" "lexer") ((mem "commentText" false))))
 (DUse false (UseGroup ("frontend" "lex_scan") ((mem "scanRaw" false))))
 (DUse false (UseGroup ("frontend" "lex_token") ((mem "RawTok" true) (mem "Token" true))))
-(DUse false (UseName ("support" "util" "splitNl")))
-(DUse false (UseGroup ("string") ((mem "contains" false) (mem "stripPrefix" false) (mem "stripSuffix" false) (mem "trim" false))))
-(DUse false (UseGroup ("tools" "lint_core") ((mem "Category" true) (mem "FileFacts" false) (mem "Finding" true) (mem "Fixability" true) (mem "ProseComments" true) (mem "Ratchet" true) (mem "Rule" false) (mem "RuleMeta" true) (mem "Scope" true) (mem "factProseComments" false) (mem "mkRule" false) (mem "noFix" false))))
+(DUse false (UseGroup ("string") ((mem "contains" false) (mem "trim" false))))
+(DUse false (UseGroup ("support" "util") ((mem "anyList" false) (mem "filterList" false))))
+(DUse false (UseGroup ("tools" "doctest") ((mem "Example" false) (mem "exampleExpected" false) (mem "exampleInput" false) (mem "exampleLine" false) (mem "extractExamples" false))))
+(DUse false (UseGroup ("tools" "lint_core") ((mem "Category" true) (mem "FileFacts" false) (mem "Finding" true) (mem "Fixability" true) (mem "Ratchet" true) (mem "Rule" false) (mem "RuleMeta" true) (mem "Scope" true) (mem "factComments" false) (mem "mkRule" false) (mem "noFix" false))))
 (DUse false (UseGroup ("tools" "lint_shared") ((mem "ruleNameDoctestEqualsTrue" false))))
 (DTypeSig true "rule" (TyCon "Rule"))
-(DFunDef false "rule" () (EApp (EApp (EApp (EVar "mkRule") (ERecordCreate "RuleMeta" ((fa "name" (EVar "ruleNameDoctestEqualsTrue")) (fa "summary" (ELit (LString "doctest example `> e == x` expects `True` where `x` is a showable value; state `x` as the expected output instead"))) (fa "doc" (ELit (LString "A doctest `> e == x` with expected output `True` proves less and reads worse than `> e` with expected output `x`: a failure prints only `False`, never the value. Run the example to read off the value's rendering before rewriting it, or move the check to the `*_test.mdk` sibling when the value does not show.\n\nThe rule fires only when `x`, the text after the example's first `==` outside brackets, is a value the doctest can show: a literal (number, possibly negative, string, char, byte), a constructor applied to such values, or a list, array, tuple, parenthesised group or record `{ f = v }` of them. When `x` is a name or a call, such as `numIntWord == implRouteKeyWord ...`, the equality itself is the property under test and the rule stays silent. The `-- |` and `{- |` doc-comment forms count like `--` and `{-`.\n\nBefore:\n  -- > reverse [1, 2] == [2, 1]\n  -- True\nAfter:\n  -- > reverse [1, 2]\n  -- [2, 1]"))) (fa "category" (EVar "Style")) (fa "scope" (EVar "Internal")) (fa "ratchet" (EVar "Gated")) (fa "defaultSeverity" (EVar "SevWarning")) (fa "fixability" (EVar "NotFixable")) (fa "needs" (EListLit))))) (ELam (PWild PWild (PVar "facts") PWild PWild) (EApp (EVar "doctestFindings") (EVar "facts")))) (EVar "None")))
+(DFunDef false "rule" () (EApp (EApp (EApp (EVar "mkRule") (ERecordCreate "RuleMeta" ((fa "name" (EVar "ruleNameDoctestEqualsTrue")) (fa "summary" (ELit (LString "doctest example `> e == x` expects `True` where `x` is a showable value; state `x` as the expected output instead"))) (fa "doc" (ELit (LString "A doctest `> e == x` with expected output `True` proves less and reads worse than `> e` with expected output `x`: a failure prints only `False`, never the value. Run the example to read off the value's rendering before rewriting it, or move the check to the `*_test.mdk` sibling when the value does not show.\n\nThe rule fires only when `x`, the text after the example's first `==` outside brackets, is a value the doctest can show: a literal (number, possibly negative, string, char, byte), a constructor applied to such values, or a list, array, tuple, parenthesised group or record `{ f = v }` of them. When `x` is a name or a call, such as `numIntWord == implRouteKeyWord ...`, the equality itself is the property under test and the rule stays silent. Only an example `medaka test` runs counts: `-- > e` or a `> e` line inside a block comment, with `True` as its whole expected output. A `-- | > e` line or a `{- | > e` opener is not a doctest and is not read.\n\nBefore:\n  -- > reverse [1, 2] == [2, 1]\n  -- True\nAfter:\n  -- > reverse [1, 2]\n  -- [2, 1]"))) (fa "category" (EVar "Style")) (fa "scope" (EVar "Internal")) (fa "ratchet" (EVar "Gated")) (fa "defaultSeverity" (EVar "SevWarning")) (fa "fixability" (EVar "NotFixable")) (fa "needs" (EListLit))))) (ELam (PWild PWild (PVar "facts") PWild PWild) (EApp (EVar "doctestFindings") (EVar "facts")))) (EVar "None")))
 (DTypeSig false "doctestFindings" (TyFun (TyCon "FileFacts") (TyApp (TyCon "List") (TyCon "Finding"))))
-(DFunDef false "doctestFindings" ((PVar "facts")) (EBlock (DoLet false false (PVar "prose") (EApp (EVar "factProseComments") (EVar "facts"))) (DoExpr (EBinOp "++" (EApp (EVar "lineRuns") (EApp (EApp (EVar "map") (ELam ((PVar "c")) (ETuple (EApp (EVar "commentLine") (EVar "c")) (EApp (EVar "commentText") (EVar "c"))))) (EFieldAccess (EVar "prose") "proseLines"))) (EApp (EApp (EVar "flatMap") (EVar "blockRun")) (EFieldAccess (EVar "prose") "proseBlocks"))))))
-(DTypeSig false "lineRuns" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "String"))) (TyApp (TyCon "List") (TyCon "Finding"))))
-(DFunDef false "lineRuns" ((PCons (PTuple (PVar "n") (PVar "a")) (PCons (PTuple (PVar "m") (PVar "b")) (PVar "rest")))) (EBinOp "++" (EApp (EApp (EApp (EApp (EApp (EVar "hitAt") (EVar "lineBody")) (EVar "n")) (EVar "m")) (EVar "a")) (EVar "b")) (EApp (EVar "lineRuns") (EBinOp "::" (ETuple (EVar "m") (EVar "b")) (EVar "rest")))))
-(DFunDef false "lineRuns" (PWild) (EListLit))
-(DTypeSig false "blockRun" (TyFun (TyCon "Comment") (TyApp (TyCon "List") (TyCon "Finding"))))
-(DFunDef false "blockRun" ((PVar "c")) (ELetGroup ((lgb "go" (clause ((PVar "n") (PCons (PVar "a") (PCons (PVar "b") (PVar "rest")))) (EBinOp "++" (EApp (EApp (EApp (EApp (EApp (EVar "hitAt") (EVar "blockBody")) (EVar "n")) (EBinOp "+" (EVar "n") (ELit (LInt 1)))) (EVar "a")) (EVar "b")) (EApp (EApp (EVar "go") (EBinOp "+" (EVar "n") (ELit (LInt 1)))) (EBinOp "::" (EVar "b") (EVar "rest"))))) (clause (PWild PWild) (EListLit)))) (EApp (EApp (EVar "go") (EApp (EVar "commentLine") (EVar "c"))) (EApp (EVar "splitNl") (EApp (EVar "commentText") (EVar "c"))))))
-(DTypeSig false "hitAt" (TyFun (TyFun (TyCon "String") (TyCon "String")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "Finding"))))))))
-(DFunDef false "hitAt" ((PVar "body") (PVar "n") (PVar "m") (PVar "a") (PVar "b")) (EIf (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "==" (EVar "m") (EBinOp "+" (EVar "n") (ELit (LInt 1)))) (EApp (EApp (EVar "contains") (ELit (LString "True"))) (EVar "b"))) (EBinOp "==" (EApp (EVar "body") (EVar "b")) (ELit (LString "True")))) (EApp (EVar "isEqualsExample") (EApp (EVar "body") (EVar "a")))) (EListLit (EApp (EVar "finding") (EVar "n"))) (EIf (EVar "otherwise") (EListLit) (EApp (EVar "__fallthrough__") (ELit LUnit)))))
-(DTypeSig false "lineBody" (TyFun (TyCon "String") (TyCon "String")))
-(DFunDef false "lineBody" ((PVar "s")) (EApp (EVar "dropDocBar") (EApp (EVar "trim") (EApp (EApp (EVar "optionOr") (EVar "s")) (EApp (EApp (EVar "stripPrefix") (ELit (LString "--"))) (EVar "s"))))))
-(DTypeSig false "blockBody" (TyFun (TyCon "String") (TyCon "String")))
-(DFunDef false "blockBody" ((PVar "s")) (ELetGroup ((lgb "dropOpen" (clause ((PVar "t")) (EApp (EApp (EVar "optionOr") (EVar "t")) (EApp (EApp (EVar "stripPrefix") (ELit (LString "{-"))) (EVar "t"))))) (lgb "dropClose" (clause ((PVar "t")) (EApp (EApp (EVar "optionOr") (EVar "t")) (EApp (EApp (EVar "stripSuffix") (ELit (LString "-}"))) (EVar "t")))))) (EApp (EVar "dropDocBar") (EApp (EVar "trim") (EApp (EVar "dropClose") (EApp (EVar "dropOpen") (EApp (EVar "trim") (EVar "s"))))))))
-(DTypeSig false "dropDocBar" (TyFun (TyCon "String") (TyCon "String")))
-(DFunDef false "dropDocBar" ((PVar "s")) (EApp (EApp (EVar "optionOr") (EVar "s")) (EApp (EApp (EVar "map") (EVar "trim")) (EApp (EApp (EVar "stripPrefix") (ELit (LString "|"))) (EVar "s")))))
+(DFunDef false "doctestFindings" ((PVar "facts")) (EBlock (DoLet false false (PVar "comments") (EApp (EVar "factComments") (EVar "facts"))) (DoExpr (EIf (EBinOp "&&" (EApp (EApp (EVar "anyList") (ELam ((PVar "c")) (EApp (EVar "mayHoldInput") (EApp (EVar "commentText") (EVar "c"))))) (EVar "comments")) (EApp (EApp (EVar "anyList") (ELam ((PVar "c")) (EApp (EApp (EVar "contains") (ELit (LString "True"))) (EApp (EVar "commentText") (EVar "c"))))) (EVar "comments"))) (EApp (EApp (EVar "map") (ELam ((PVar "ex")) (EApp (EVar "finding") (EApp (EVar "exampleLine") (EVar "ex"))))) (EApp (EApp (EVar "filterList") (EVar "isEqualsTrue")) (EApp (EVar "extractExamples") (EVar "comments")))) (EListLit)))))
+(DTypeSig false "mayHoldInput" (TyFun (TyCon "String") (TyCon "Bool")))
+(DFunDef false "mayHoldInput" ((PVar "t")) (EBinOp "&&" (EApp (EApp (EVar "contains") (ELit (LString "=="))) (EVar "t")) (EApp (EApp (EVar "contains") (ELit (LString "> "))) (EVar "t"))))
+(DTypeSig false "isEqualsTrue" (TyFun (TyCon "Example") (TyCon "Bool")))
+(DFunDef false "isEqualsTrue" ((PVar "ex")) (EBinOp "&&" (EBinOp "==" (EApp (EApp (EVar "map") (EVar "trim")) (EApp (EVar "exampleExpected") (EVar "ex"))) (EApp (EVar "Some") (ELit (LString "True")))) (EApp (EVar "isEqualsExample") (EApp (EVar "exampleInput") (EVar "ex")))))
 (DTypeSig false "isEqualsExample" (TyFun (TyCon "String") (TyCon "Bool")))
-(DFunDef false "isEqualsExample" ((PVar "l")) (EMatch (EApp (EApp (EVar "stripPrefix") (ELit (LString "> "))) (EVar "l")) (arm (PCon "Some" (PVar "e")) () (EBinOp "&&" (EApp (EApp (EVar "contains") (ELit (LString "=="))) (EVar "e")) (EApp (EVar "showableRhs") (EApp (EVar "exampleTokens") (EVar "e"))))) (arm (PCon "None") () (EVar "False"))))
+(DFunDef false "isEqualsExample" ((PVar "e")) (EBinOp "&&" (EApp (EApp (EVar "contains") (ELit (LString "=="))) (EVar "e")) (EApp (EVar "showableRhs") (EApp (EVar "exampleTokens") (EVar "e")))))
 (DTypeSig false "exampleTokens" (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "Token"))))
 (DFunDef false "exampleTokens" ((PVar "e")) (ELetGroup ((lgb "tokenOf" (clause ((PCon "RTok" (PVar "t") PWild PWild)) (EListLit (EVar "t"))) (clause (PWild) (EListLit)))) (EApp (EApp (EVar "flatMap") (EVar "tokenOf")) (EApp (EVar "scanRaw") (EVar "e")))))
 (DTypeSig false "showableRhs" (TyFun (TyApp (TyCon "List") (TyCon "Token")) (TyCon "Bool")))
@@ -303,32 +273,24 @@ finding line = Finding {
 # MARK
 (DUse false (UseGroup ("frontend" "ast") ((mem "Loc" true))))
 (DUse false (UseGroup ("driver" "diagnostics") ((mem "Severity" true))))
-(DUse false (UseGroup ("frontend" "lexer") ((mem "Comment" false) (mem "commentLine" false) (mem "commentText" false))))
+(DUse false (UseGroup ("frontend" "lexer") ((mem "commentText" false))))
 (DUse false (UseGroup ("frontend" "lex_scan") ((mem "scanRaw" false))))
 (DUse false (UseGroup ("frontend" "lex_token") ((mem "RawTok" true) (mem "Token" true))))
-(DUse false (UseName ("support" "util" "splitNl")))
-(DUse false (UseGroup ("string") ((mem "contains" false) (mem "stripPrefix" false) (mem "stripSuffix" false) (mem "trim" false))))
-(DUse false (UseGroup ("tools" "lint_core") ((mem "Category" true) (mem "FileFacts" false) (mem "Finding" true) (mem "Fixability" true) (mem "ProseComments" true) (mem "Ratchet" true) (mem "Rule" false) (mem "RuleMeta" true) (mem "Scope" true) (mem "factProseComments" false) (mem "mkRule" false) (mem "noFix" false))))
+(DUse false (UseGroup ("string") ((mem "contains" false) (mem "trim" false))))
+(DUse false (UseGroup ("support" "util") ((mem "anyList" false) (mem "filterList" false))))
+(DUse false (UseGroup ("tools" "doctest") ((mem "Example" false) (mem "exampleExpected" false) (mem "exampleInput" false) (mem "exampleLine" false) (mem "extractExamples" false))))
+(DUse false (UseGroup ("tools" "lint_core") ((mem "Category" true) (mem "FileFacts" false) (mem "Finding" true) (mem "Fixability" true) (mem "Ratchet" true) (mem "Rule" false) (mem "RuleMeta" true) (mem "Scope" true) (mem "factComments" false) (mem "mkRule" false) (mem "noFix" false))))
 (DUse false (UseGroup ("tools" "lint_shared") ((mem "ruleNameDoctestEqualsTrue" false))))
 (DTypeSig true "rule" (TyCon "Rule"))
-(DFunDef false "rule" () (EApp (EApp (EApp (EVar "mkRule") (ERecordCreate "RuleMeta" ((fa "name" (EVar "ruleNameDoctestEqualsTrue")) (fa "summary" (ELit (LString "doctest example `> e == x` expects `True` where `x` is a showable value; state `x` as the expected output instead"))) (fa "doc" (ELit (LString "A doctest `> e == x` with expected output `True` proves less and reads worse than `> e` with expected output `x`: a failure prints only `False`, never the value. Run the example to read off the value's rendering before rewriting it, or move the check to the `*_test.mdk` sibling when the value does not show.\n\nThe rule fires only when `x`, the text after the example's first `==` outside brackets, is a value the doctest can show: a literal (number, possibly negative, string, char, byte), a constructor applied to such values, or a list, array, tuple, parenthesised group or record `{ f = v }` of them. When `x` is a name or a call, such as `numIntWord == implRouteKeyWord ...`, the equality itself is the property under test and the rule stays silent. The `-- |` and `{- |` doc-comment forms count like `--` and `{-`.\n\nBefore:\n  -- > reverse [1, 2] == [2, 1]\n  -- True\nAfter:\n  -- > reverse [1, 2]\n  -- [2, 1]"))) (fa "category" (EVar "Style")) (fa "scope" (EVar "Internal")) (fa "ratchet" (EVar "Gated")) (fa "defaultSeverity" (EVar "SevWarning")) (fa "fixability" (EVar "NotFixable")) (fa "needs" (EListLit))))) (ELam (PWild PWild (PVar "facts") PWild PWild) (EApp (EVar "doctestFindings") (EVar "facts")))) (EVar "None")))
+(DFunDef false "rule" () (EApp (EApp (EApp (EVar "mkRule") (ERecordCreate "RuleMeta" ((fa "name" (EVar "ruleNameDoctestEqualsTrue")) (fa "summary" (ELit (LString "doctest example `> e == x` expects `True` where `x` is a showable value; state `x` as the expected output instead"))) (fa "doc" (ELit (LString "A doctest `> e == x` with expected output `True` proves less and reads worse than `> e` with expected output `x`: a failure prints only `False`, never the value. Run the example to read off the value's rendering before rewriting it, or move the check to the `*_test.mdk` sibling when the value does not show.\n\nThe rule fires only when `x`, the text after the example's first `==` outside brackets, is a value the doctest can show: a literal (number, possibly negative, string, char, byte), a constructor applied to such values, or a list, array, tuple, parenthesised group or record `{ f = v }` of them. When `x` is a name or a call, such as `numIntWord == implRouteKeyWord ...`, the equality itself is the property under test and the rule stays silent. Only an example `medaka test` runs counts: `-- > e` or a `> e` line inside a block comment, with `True` as its whole expected output. A `-- | > e` line or a `{- | > e` opener is not a doctest and is not read.\n\nBefore:\n  -- > reverse [1, 2] == [2, 1]\n  -- True\nAfter:\n  -- > reverse [1, 2]\n  -- [2, 1]"))) (fa "category" (EVar "Style")) (fa "scope" (EVar "Internal")) (fa "ratchet" (EVar "Gated")) (fa "defaultSeverity" (EVar "SevWarning")) (fa "fixability" (EVar "NotFixable")) (fa "needs" (EListLit))))) (ELam (PWild PWild (PVar "facts") PWild PWild) (EApp (EVar "doctestFindings") (EVar "facts")))) (EVar "None")))
 (DTypeSig false "doctestFindings" (TyFun (TyCon "FileFacts") (TyApp (TyCon "List") (TyCon "Finding"))))
-(DFunDef false "doctestFindings" ((PVar "facts")) (EBlock (DoLet false false (PVar "prose") (EApp (EVar "factProseComments") (EVar "facts"))) (DoExpr (EBinOp "++" (EApp (EVar "lineRuns") (EApp (EApp (EMethodRef "map") (ELam ((PVar "c")) (ETuple (EApp (EVar "commentLine") (EVar "c")) (EApp (EVar "commentText") (EVar "c"))))) (EFieldAccess (EVar "prose") "proseLines"))) (EApp (EApp (EDictApp "flatMap") (EVar "blockRun")) (EFieldAccess (EVar "prose") "proseBlocks"))))))
-(DTypeSig false "lineRuns" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "String"))) (TyApp (TyCon "List") (TyCon "Finding"))))
-(DFunDef false "lineRuns" ((PCons (PTuple (PVar "n") (PVar "a")) (PCons (PTuple (PVar "m") (PVar "b")) (PVar "rest")))) (EBinOp "++" (EApp (EApp (EApp (EApp (EApp (EVar "hitAt") (EVar "lineBody")) (EVar "n")) (EVar "m")) (EVar "a")) (EVar "b")) (EApp (EVar "lineRuns") (EBinOp "::" (ETuple (EVar "m") (EVar "b")) (EVar "rest")))))
-(DFunDef false "lineRuns" (PWild) (EListLit))
-(DTypeSig false "blockRun" (TyFun (TyCon "Comment") (TyApp (TyCon "List") (TyCon "Finding"))))
-(DFunDef false "blockRun" ((PVar "c")) (ELetGroup ((lgb "go" (clause ((PVar "n") (PCons (PVar "a") (PCons (PVar "b") (PVar "rest")))) (EBinOp "++" (EApp (EApp (EApp (EApp (EApp (EVar "hitAt") (EVar "blockBody")) (EVar "n")) (EBinOp "+" (EVar "n") (ELit (LInt 1)))) (EVar "a")) (EVar "b")) (EApp (EApp (EVar "go") (EBinOp "+" (EVar "n") (ELit (LInt 1)))) (EBinOp "::" (EVar "b") (EVar "rest"))))) (clause (PWild PWild) (EListLit)))) (EApp (EApp (EVar "go") (EApp (EVar "commentLine") (EVar "c"))) (EApp (EVar "splitNl") (EApp (EVar "commentText") (EVar "c"))))))
-(DTypeSig false "hitAt" (TyFun (TyFun (TyCon "String") (TyCon "String")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "Finding"))))))))
-(DFunDef false "hitAt" ((PVar "body") (PVar "n") (PVar "m") (PVar "a") (PVar "b")) (EIf (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "==" (EVar "m") (EBinOp "+" (EVar "n") (ELit (LInt 1)))) (EApp (EApp (EVar "contains") (ELit (LString "True"))) (EVar "b"))) (EBinOp "==" (EApp (EVar "body") (EVar "b")) (ELit (LString "True")))) (EApp (EVar "isEqualsExample") (EApp (EVar "body") (EVar "a")))) (EListLit (EApp (EVar "finding") (EVar "n"))) (EIf (EVar "otherwise") (EListLit) (EApp (EVar "__fallthrough__") (ELit LUnit)))))
-(DTypeSig false "lineBody" (TyFun (TyCon "String") (TyCon "String")))
-(DFunDef false "lineBody" ((PVar "s")) (EApp (EVar "dropDocBar") (EApp (EVar "trim") (EApp (EApp (EVar "optionOr") (EVar "s")) (EApp (EApp (EVar "stripPrefix") (ELit (LString "--"))) (EVar "s"))))))
-(DTypeSig false "blockBody" (TyFun (TyCon "String") (TyCon "String")))
-(DFunDef false "blockBody" ((PVar "s")) (ELetGroup ((lgb "dropOpen" (clause ((PVar "t")) (EApp (EApp (EVar "optionOr") (EVar "t")) (EApp (EApp (EVar "stripPrefix") (ELit (LString "{-"))) (EVar "t"))))) (lgb "dropClose" (clause ((PVar "t")) (EApp (EApp (EVar "optionOr") (EVar "t")) (EApp (EApp (EVar "stripSuffix") (ELit (LString "-}"))) (EVar "t")))))) (EApp (EVar "dropDocBar") (EApp (EVar "trim") (EApp (EVar "dropClose") (EApp (EVar "dropOpen") (EApp (EVar "trim") (EVar "s"))))))))
-(DTypeSig false "dropDocBar" (TyFun (TyCon "String") (TyCon "String")))
-(DFunDef false "dropDocBar" ((PVar "s")) (EApp (EApp (EVar "optionOr") (EVar "s")) (EApp (EApp (EMethodRef "map") (EVar "trim")) (EApp (EApp (EVar "stripPrefix") (ELit (LString "|"))) (EVar "s")))))
+(DFunDef false "doctestFindings" ((PVar "facts")) (EBlock (DoLet false false (PVar "comments") (EApp (EVar "factComments") (EVar "facts"))) (DoExpr (EIf (EBinOp "&&" (EApp (EApp (EVar "anyList") (ELam ((PVar "c")) (EApp (EVar "mayHoldInput") (EApp (EVar "commentText") (EVar "c"))))) (EVar "comments")) (EApp (EApp (EVar "anyList") (ELam ((PVar "c")) (EApp (EApp (EVar "contains") (ELit (LString "True"))) (EApp (EVar "commentText") (EVar "c"))))) (EVar "comments"))) (EApp (EApp (EMethodRef "map") (ELam ((PVar "ex")) (EApp (EVar "finding") (EApp (EVar "exampleLine") (EVar "ex"))))) (EApp (EApp (EVar "filterList") (EVar "isEqualsTrue")) (EApp (EVar "extractExamples") (EVar "comments")))) (EListLit)))))
+(DTypeSig false "mayHoldInput" (TyFun (TyCon "String") (TyCon "Bool")))
+(DFunDef false "mayHoldInput" ((PVar "t")) (EBinOp "&&" (EApp (EApp (EVar "contains") (ELit (LString "=="))) (EVar "t")) (EApp (EApp (EVar "contains") (ELit (LString "> "))) (EVar "t"))))
+(DTypeSig false "isEqualsTrue" (TyFun (TyCon "Example") (TyCon "Bool")))
+(DFunDef false "isEqualsTrue" ((PVar "ex")) (EBinOp "&&" (EBinOp "==" (EApp (EApp (EMethodRef "map") (EVar "trim")) (EApp (EVar "exampleExpected") (EVar "ex"))) (EApp (EVar "Some") (ELit (LString "True")))) (EApp (EVar "isEqualsExample") (EApp (EVar "exampleInput") (EVar "ex")))))
 (DTypeSig false "isEqualsExample" (TyFun (TyCon "String") (TyCon "Bool")))
-(DFunDef false "isEqualsExample" ((PVar "l")) (EMatch (EApp (EApp (EVar "stripPrefix") (ELit (LString "> "))) (EVar "l")) (arm (PCon "Some" (PVar "e")) () (EBinOp "&&" (EApp (EApp (EVar "contains") (ELit (LString "=="))) (EVar "e")) (EApp (EVar "showableRhs") (EApp (EVar "exampleTokens") (EVar "e"))))) (arm (PCon "None") () (EVar "False"))))
+(DFunDef false "isEqualsExample" ((PVar "e")) (EBinOp "&&" (EApp (EApp (EVar "contains") (ELit (LString "=="))) (EVar "e")) (EApp (EVar "showableRhs") (EApp (EVar "exampleTokens") (EVar "e")))))
 (DTypeSig false "exampleTokens" (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "Token"))))
 (DFunDef false "exampleTokens" ((PVar "e")) (ELetGroup ((lgb "tokenOf" (clause ((PCon "RTok" (PVar "t") PWild PWild)) (EListLit (EVar "t"))) (clause (PWild) (EListLit)))) (EApp (EApp (EDictApp "flatMap") (EVar "tokenOf")) (EApp (EVar "scanRaw") (EVar "e")))))
 (DTypeSig false "showableRhs" (TyFun (TyApp (TyCon "List") (TyCon "Token")) (TyCon "Bool")))
