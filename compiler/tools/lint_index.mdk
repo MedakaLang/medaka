@@ -67,11 +67,19 @@ import support.sexp_value.{
   isCloseByte,
 }
 import support.util.{
-  joinWith, listLen, filterList, anyList, allList, startsWith, insertNames
+  joinWith,
+  listLen,
+  filterList,
+  anyList,
+  allList,
+  startsWith,
+  insertNames,
+  isEmptyL,
+  isNonEmptyL,
 }
 import string.{trimAscii, split}
 import hash_map.{HashMap, new, setInPlace, has, findWithDefault, entries}
-import list.{sortBy, reverse, nub}
+import list.{sortBy, reverse, nub, lookup}
 import path.{basename}
 import fs.{mkdirAll}
 import io.{runVerb}
@@ -670,12 +678,14 @@ export data ProjectIndex =
   ProjectIndex IndexScope IndexScope (List ProjectRoot) (List (String, Bool)) (Option (HashMap String String))
 
 -- The rows of the files under one project root (a canonical directory path),
--- with the combined digest of their row digests.  The scope is grouped on the
--- first question about this root, so a run that asks none pays nothing.
+-- with the combined digest of their row digests, and the projects it depends
+-- on, each as (the name it is declared under, its root).  The scope is grouped
+-- on the first question about this root, so a run that asks none pays nothing.
 data ProjectRoot = ProjectRoot {
   prRoot : String,
   prRows : List IndexRow,
   prDigest : String,
+  prDeps : List (String, String),
   prScope : Ref (Option IndexScope),
 }
 
@@ -720,6 +730,22 @@ mkProjectIndexRoots : String ->
   List (String, List String, List IndexRow) ->
   ProjectIndex
 mkProjectIndexRoots stdDigest stdlibRows roots =
+  mkProjectIndexDeps stdDigest stdlibRows roots [] []
+
+-- `mkProjectIndexRoots` with dependencies: `depRoots` are the projects read
+-- only because a linted root depends on them, given like `roots` and kept out
+-- of the project scope, and `deps` names each root's dependencies, transitively,
+-- as (name, root).  A root's scope (`RootScope`) holds its own rows and those
+-- of its dependencies, each dependency's module ids under the name it is
+-- declared as, as an importer spells them.
+export
+mkProjectIndexDeps : String ->
+  List IndexRow ->
+  List (String, List String, List IndexRow) ->
+  List (String, List String, List IndexRow) ->
+  List (String, List (String, String)) ->
+  ProjectIndex
+mkProjectIndexDeps stdDigest stdlibRows roots depRoots deps =
   let proj =
     mkScope
       (combineDigests (flatMap ((_, ds, _) => ds) roots))
@@ -728,20 +754,25 @@ mkProjectIndexRoots stdDigest stdlibRows roots =
   ProjectIndex
     (mkScope stdDigest stdlibRows)
     proj
-    (map (projectRoot shared proj) roots)
+    (map (projectRoot shared proj deps) roots
+      ++ map (projectRoot False proj []) depRoots)
     []
     None
 
 projectRoot : Bool ->
   IndexScope ->
+  List (String, List (String, String)) ->
   (String, List String, List IndexRow) ->
   ProjectRoot
-projectRoot shared proj (root, digests, rows) = ProjectRoot {
-  prRoot = root,
-  prRows = rows,
-  prDigest = combineDigests digests,
-  prScope = Ref (if shared then Some proj else None),
-}
+projectRoot shared proj deps (root, digests, rows) =
+  let rootDeps = optionOr [] (lookup root deps)
+  ProjectRoot {
+    prRoot = root,
+    prRows = rows,
+    prDigest = combineDigests digests,
+    prDeps = rootDeps,
+    prScope = Ref (if shared && isEmptyL rootDeps then Some proj else None),
+  }
 
 -- One digest for a list of per-file row digests, in file order.  It moves when
 -- a file's names, kinds, signatures, arities, fields, exports or row order
@@ -753,15 +784,40 @@ combineDigests digests =
   "\{listLen digests}.\{hashStringHex joined}.\{stringLength joined}"
 
 -- Every row of both scopes in one string: the stdlib scope's digest, then the
--- project scope's.  Equal fingerprints mean every question has the answer it
--- had, so it is the fast half of a cached finding's key (`answersHold` is the
--- other).
+-- project scope's, then, when a root has dependencies, every root's
+-- dependencies with their digests.  Equal fingerprints mean every question has
+-- the answer it had, so it is the fast half of a cached finding's key
+-- (`answersHold` is the other).
 export
 indexFingerprint : ProjectIndex -> String
 indexFingerprint ix =
   let _ = asked ix (QScope StdlibScope)
   let _ = asked ix (QScope ProjectScope)
-  "\{scopeDigestOf ix StdlibScope}/\{scopeDigestOf ix ProjectScope}"
+  "\{scopeDigestOf ix StdlibScope}/\{scopeDigestOf ix ProjectScope}\{depsFingerprint ix}"
+
+depsFingerprint : ProjectIndex -> String
+depsFingerprint (ProjectIndex _ _ roots _ _) =
+  match filterList (r => isNonEmptyL r.prDeps) roots
+    [] => ""
+    withDeps =>
+      let edges = map (r => "\{r.prRoot}>\{depsText roots r}") withDeps
+      "/\{combineDigests edges}"
+
+-- A root's dependencies, each named with its root and digest.
+depsText : List ProjectRoot -> ProjectRoot -> String
+depsText roots r =
+  joinWith
+    ","
+    (map ((name, d) => "\{name}=\{d.prRoot}:\{d.prDigest}") (depsOf roots r))
+
+-- A root's dependencies that the index read, each with the name it is
+-- declared under.
+depsOf : List ProjectRoot -> ProjectRoot -> List (String, ProjectRoot)
+depsOf roots r = flatMap (depNamed roots) r.prDeps
+
+depNamed : List ProjectRoot -> (String, String) -> List (String, ProjectRoot)
+depNamed roots (name, depRoot) =
+  map (d => (name, d)) (filterList (d => d.prRoot == depRoot) roots)
 
 mkScope : String -> List IndexRow -> IndexScope
 mkScope digest rows =
@@ -839,15 +895,31 @@ scopeOf (ProjectIndex _ _ roots _ _) (RootScope root) = rootScope root roots
 
 -- A root the index did not read has no rows.
 rootScope : String -> List ProjectRoot -> IndexScope
-rootScope _ [] = emptyScope
-rootScope root (r :: rest)
-  | r.prRoot /= root = rootScope root rest
-  | otherwise = match !r.prScope
+rootScope root roots = match filterList (r => r.prRoot == root) roots
+  [] => emptyScope
+  r :: _ => match !r.prScope
     Some s => s
     None =>
-      let s = mkScope r.prDigest r.prRows
+      let s = withDepsScope roots r
       r.prScope := Some s
       s
+
+-- A root's own rows, then each dependency's with its module ids under the name
+-- the dependency is declared as.
+withDepsScope : List ProjectRoot -> ProjectRoot -> IndexScope
+withDepsScope known r = match depsOf known r
+  [] => mkScope r.prDigest r.prRows
+  found =>
+    mkScope
+      (combineDigests (r.prDigest :: map depDigest found))
+      (r.prRows ++ flatMap depRows found)
+
+depDigest : (String, ProjectRoot) -> String
+depDigest (name, d) = "\{name}=\{d.prDigest}"
+
+depRows : (String, ProjectRoot) -> List IndexRow
+depRows (name, d) =
+  map (row => { row | ixrModule = "\{name}.\{row.ixrModule}" }) d.prRows
 
 -- The deepest root of the index that `path` lies under, or "" when none does.
 -- The roots are the project roots of the linted files (the nearest

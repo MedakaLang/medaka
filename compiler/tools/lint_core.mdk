@@ -21,6 +21,7 @@ import tools.lint_index.{
   emptyProjectIndex,
   mkProjectIndexWith,
   mkProjectIndexRoots,
+  mkProjectIndexDeps,
   indexFingerprint,
   recording,
   recordedAnswers,
@@ -553,6 +554,18 @@ mkStdlibIndexRoots : String ->
   StdlibIndex
 mkStdlibIndexRoots stdDigest stdlibRows roots =
   StdlibIndex (mkProjectIndexRoots stdDigest stdlibRows roots)
+
+-- The same with the projects the roots depend on
+-- (`lint_index.mkProjectIndexDeps`).
+export
+mkStdlibIndexDeps : String ->
+  List IndexRow ->
+  List (String, List String, List IndexRow) ->
+  List (String, List String, List IndexRow) ->
+  List (String, List (String, String)) ->
+  StdlibIndex
+mkStdlibIndexDeps stdDigest stdlibRows roots depRoots deps =
+  StdlibIndex (mkProjectIndexDeps stdDigest stdlibRows roots depRoots deps)
 
 -- What a cached finding that read the index depends on (see
 -- `lint_index.indexFingerprint`).

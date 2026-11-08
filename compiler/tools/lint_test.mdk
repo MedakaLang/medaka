@@ -414,9 +414,32 @@ test "a shard made against another index is a hit when its answers hold" =
           (map rankedKey sampleEntry.indexFindings)
           (map rankedKey e.indexFindings),
       ),
-      ("the stored key is kept", expectEqual "k" e.indexKey),
+      ("re-keyed to this index", expectEqual "other" e.indexKey),
+      ("answers kept", expectEqual sampleEntry.indexAnswers e.indexAnswers),
+      ("rewritten", expectTrue e.dirty),
     ]
     _ => fail "expected a hit"
+
+-- The re-keyed shard, loaded against the same index, must hit through the key:
+-- `neverAsked` answers no, so a hit means the answers were not consulted.
+test "a re-keyed shard hits through the key against the same index" =
+  let asked = (== sampleEntry.indexAnswers)
+  let neverAsked = _ => False
+  match decodeEntry "s" "other" asked "p" "h" (encodeEntry "s" sampleEntry)
+    ShardHit rekeyed =>
+      match decodeEntry "s" "other" neverAsked "p" "h" (encodeEntry "s" rekeyed)
+        ShardHit e => expectEach [
+          ("clean", expectFalse e.dirty),
+          ("same key", expectEqual "other" e.indexKey),
+          (
+            "index group kept",
+            expectEqual
+              (map rankedKey sampleEntry.indexFindings)
+              (map rankedKey e.indexFindings),
+          ),
+        ]
+        _ => fail "expected a hit through the key"
+    _ => fail "expected a hit through the answers"
 
 test "a shard from before answers were stored is a miss" =
   let old = "(3 \"s\" \"p\" \"h\" \"k\" () () () ())"

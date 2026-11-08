@@ -1,5 +1,5 @@
 # META
-source_lines=1231
+source_lines=1303
 stages=DESUGAR,MARK
 # SOURCE
 -- The declaration index lint rules query about modules other than the one they
@@ -71,11 +71,19 @@ import support.sexp_value.{
   isCloseByte,
 }
 import support.util.{
-  joinWith, listLen, filterList, anyList, allList, startsWith, insertNames
+  joinWith,
+  listLen,
+  filterList,
+  anyList,
+  allList,
+  startsWith,
+  insertNames,
+  isEmptyL,
+  isNonEmptyL,
 }
 import string.{trimAscii, split}
 import hash_map.{HashMap, new, setInPlace, has, findWithDefault, entries}
-import list.{sortBy, reverse, nub}
+import list.{sortBy, reverse, nub, lookup}
 import path.{basename}
 import fs.{mkdirAll}
 import io.{runVerb}
@@ -674,12 +682,14 @@ export data ProjectIndex =
   ProjectIndex IndexScope IndexScope (List ProjectRoot) (List (String, Bool)) (Option (HashMap String String))
 
 -- The rows of the files under one project root (a canonical directory path),
--- with the combined digest of their row digests.  The scope is grouped on the
--- first question about this root, so a run that asks none pays nothing.
+-- with the combined digest of their row digests, and the projects it depends
+-- on, each as (the name it is declared under, its root).  The scope is grouped
+-- on the first question about this root, so a run that asks none pays nothing.
 data ProjectRoot = ProjectRoot {
   prRoot : String,
   prRows : List IndexRow,
   prDigest : String,
+  prDeps : List (String, String),
   prScope : Ref (Option IndexScope),
 }
 
@@ -724,6 +734,22 @@ mkProjectIndexRoots : String ->
   List (String, List String, List IndexRow) ->
   ProjectIndex
 mkProjectIndexRoots stdDigest stdlibRows roots =
+  mkProjectIndexDeps stdDigest stdlibRows roots [] []
+
+-- `mkProjectIndexRoots` with dependencies: `depRoots` are the projects read
+-- only because a linted root depends on them, given like `roots` and kept out
+-- of the project scope, and `deps` names each root's dependencies, transitively,
+-- as (name, root).  A root's scope (`RootScope`) holds its own rows and those
+-- of its dependencies, each dependency's module ids under the name it is
+-- declared as, as an importer spells them.
+export
+mkProjectIndexDeps : String ->
+  List IndexRow ->
+  List (String, List String, List IndexRow) ->
+  List (String, List String, List IndexRow) ->
+  List (String, List (String, String)) ->
+  ProjectIndex
+mkProjectIndexDeps stdDigest stdlibRows roots depRoots deps =
   let proj =
     mkScope
       (combineDigests (flatMap ((_, ds, _) => ds) roots))
@@ -732,20 +758,25 @@ mkProjectIndexRoots stdDigest stdlibRows roots =
   ProjectIndex
     (mkScope stdDigest stdlibRows)
     proj
-    (map (projectRoot shared proj) roots)
+    (map (projectRoot shared proj deps) roots
+      ++ map (projectRoot False proj []) depRoots)
     []
     None
 
 projectRoot : Bool ->
   IndexScope ->
+  List (String, List (String, String)) ->
   (String, List String, List IndexRow) ->
   ProjectRoot
-projectRoot shared proj (root, digests, rows) = ProjectRoot {
-  prRoot = root,
-  prRows = rows,
-  prDigest = combineDigests digests,
-  prScope = Ref (if shared then Some proj else None),
-}
+projectRoot shared proj deps (root, digests, rows) =
+  let rootDeps = optionOr [] (lookup root deps)
+  ProjectRoot {
+    prRoot = root,
+    prRows = rows,
+    prDigest = combineDigests digests,
+    prDeps = rootDeps,
+    prScope = Ref (if shared && isEmptyL rootDeps then Some proj else None),
+  }
 
 -- One digest for a list of per-file row digests, in file order.  It moves when
 -- a file's names, kinds, signatures, arities, fields, exports or row order
@@ -757,15 +788,40 @@ combineDigests digests =
   "\{listLen digests}.\{hashStringHex joined}.\{stringLength joined}"
 
 -- Every row of both scopes in one string: the stdlib scope's digest, then the
--- project scope's.  Equal fingerprints mean every question has the answer it
--- had, so it is the fast half of a cached finding's key (`answersHold` is the
--- other).
+-- project scope's, then, when a root has dependencies, every root's
+-- dependencies with their digests.  Equal fingerprints mean every question has
+-- the answer it had, so it is the fast half of a cached finding's key
+-- (`answersHold` is the other).
 export
 indexFingerprint : ProjectIndex -> String
 indexFingerprint ix =
   let _ = asked ix (QScope StdlibScope)
   let _ = asked ix (QScope ProjectScope)
-  "\{scopeDigestOf ix StdlibScope}/\{scopeDigestOf ix ProjectScope}"
+  "\{scopeDigestOf ix StdlibScope}/\{scopeDigestOf ix ProjectScope}\{depsFingerprint ix}"
+
+depsFingerprint : ProjectIndex -> String
+depsFingerprint (ProjectIndex _ _ roots _ _) =
+  match filterList (r => isNonEmptyL r.prDeps) roots
+    [] => ""
+    withDeps =>
+      let edges = map (r => "\{r.prRoot}>\{depsText roots r}") withDeps
+      "/\{combineDigests edges}"
+
+-- A root's dependencies, each named with its root and digest.
+depsText : List ProjectRoot -> ProjectRoot -> String
+depsText roots r =
+  joinWith
+    ","
+    (map ((name, d) => "\{name}=\{d.prRoot}:\{d.prDigest}") (depsOf roots r))
+
+-- A root's dependencies that the index read, each with the name it is
+-- declared under.
+depsOf : List ProjectRoot -> ProjectRoot -> List (String, ProjectRoot)
+depsOf roots r = flatMap (depNamed roots) r.prDeps
+
+depNamed : List ProjectRoot -> (String, String) -> List (String, ProjectRoot)
+depNamed roots (name, depRoot) =
+  map (d => (name, d)) (filterList (d => d.prRoot == depRoot) roots)
 
 mkScope : String -> List IndexRow -> IndexScope
 mkScope digest rows =
@@ -843,15 +899,31 @@ scopeOf (ProjectIndex _ _ roots _ _) (RootScope root) = rootScope root roots
 
 -- A root the index did not read has no rows.
 rootScope : String -> List ProjectRoot -> IndexScope
-rootScope _ [] = emptyScope
-rootScope root (r :: rest)
-  | r.prRoot /= root = rootScope root rest
-  | otherwise = match !r.prScope
+rootScope root roots = match filterList (r => r.prRoot == root) roots
+  [] => emptyScope
+  r :: _ => match !r.prScope
     Some s => s
     None =>
-      let s = mkScope r.prDigest r.prRows
+      let s = withDepsScope roots r
       r.prScope := Some s
       s
+
+-- A root's own rows, then each dependency's with its module ids under the name
+-- the dependency is declared as.
+withDepsScope : List ProjectRoot -> ProjectRoot -> IndexScope
+withDepsScope known r = match depsOf known r
+  [] => mkScope r.prDigest r.prRows
+  found =>
+    mkScope
+      (combineDigests (r.prDigest :: map depDigest found))
+      (r.prRows ++ flatMap depRows found)
+
+depDigest : (String, ProjectRoot) -> String
+depDigest (name, d) = "\{name}=\{d.prDigest}"
+
+depRows : (String, ProjectRoot) -> List IndexRow
+depRows (name, d) =
+  map (row => { row | ixrModule = "\{name}.\{row.ixrModule}" }) d.prRows
 
 -- The deepest root of the index that `path` lies under, or "" when none does.
 -- The roots are the project roots of the linted files (the nearest
@@ -1238,10 +1310,10 @@ localModOfKey key = match readQuery "" key
 (DUse false (UseGroup ("frontend" "ast") ((mem "Loc" true) (mem "Ty" true) (mem "EffAtomTy" true) (mem "Constraint" true) (mem "Decl" true) (mem "DataVis" true) (mem "Variant" true) (mem "ConPayload" true) (mem "Field" true) (mem "IfaceMethod" true) (mem "ExternDecl" true) (mem "LetBind" true) (mem "tyConUnresolved" false))))
 (DUse false (UseGroup ("frontend" "ast_codec") ((mem "sexpTy" false) (mem "readTy" false))))
 (DUse false (UseGroup ("support" "sexp_value") ((mem "SExp" true) (mem "SexpCursor" false) (mem "renderSExp" false) (mem "atomText" false) (mem "cursorOf" false) (mem "cursorFailed" false) (mem "cursorAtEnd" false) (mem "cursorOpen" false) (mem "cursorClose" false) (mem "cursorInt" false) (mem "cursorAtom" false) (mem "cursorChar" false) (mem "cursorList" false) (mem "cursorPeek" false) (mem "cursorAdvance" false) (mem "cursorFail" false) (mem "cursorSkipText" false) (mem "isCloseByte" false))))
-(DUse false (UseGroup ("support" "util") ((mem "joinWith" false) (mem "listLen" false) (mem "filterList" false) (mem "anyList" false) (mem "allList" false) (mem "startsWith" false) (mem "insertNames" false))))
+(DUse false (UseGroup ("support" "util") ((mem "joinWith" false) (mem "listLen" false) (mem "filterList" false) (mem "anyList" false) (mem "allList" false) (mem "startsWith" false) (mem "insertNames" false) (mem "isEmptyL" false) (mem "isNonEmptyL" false))))
 (DUse false (UseGroup ("string") ((mem "trimAscii" false) (mem "split" false))))
 (DUse false (UseGroup ("hash_map") ((mem "HashMap" false) (mem "new" false) (mem "setInPlace" false) (mem "has" false) (mem "findWithDefault" false) (mem "entries" false))))
-(DUse false (UseGroup ("list") ((mem "sortBy" false) (mem "reverse" false) (mem "nub" false))))
+(DUse false (UseGroup ("list") ((mem "sortBy" false) (mem "reverse" false) (mem "nub" false) (mem "lookup" false))))
 (DUse false (UseGroup ("path") ((mem "basename" false))))
 (DUse false (UseGroup ("fs") ((mem "mkdirAll" false))))
 (DUse false (UseGroup ("io") ((mem "runVerb" false))))
@@ -1393,7 +1465,7 @@ localModOfKey key = match readQuery "" key
 (DFunDef false "stageAndRename" ((PVar "tmp") (PVar "dest") (PVar "text")) (EBlock (DoLet false false (PVar "staged") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "tmp"))) (ELit (LString "/shard.sx")))) (DoExpr (EMatch (EApp (EApp (EVar "writeFile") (EVar "staged")) (EVar "text")) (arm (PCon "Err" PWild) () (ELit LUnit)) (arm (PCon "Ok" PWild) () (EMatch (EApp (EApp (EVar "rename") (EVar "staged")) (EVar "dest")) (arm (PCon "Err" PWild) () (EApp (EApp (EVar "bestEffort") (ELit (LString "removing the staged file after a failed rename; the shard is simply not written"))) (EApp (EVar "removeFile") (EVar "staged")))) (arm (PCon "Ok" PWild) () (ELit LUnit))))))))
 (DData Private "IndexScope" () ((variant "IndexScope" (ConNamed (field "ixsByName" (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyApp (TyCon "List") (TyCon "IndexRow")))) (field "ixsRows" (TyApp (TyCon "List") (TyCon "IndexRow"))) (field "ixsNames" (TyApp (TyCon "List") (TyCon "String"))) (field "ixsModules" (TyApp (TyCon "List") (TyCon "String"))) (field "ixsWords" (TyApp (TyCon "Ref") (TyApp (TyCon "Option") (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyCon "Unit"))))) (field "ixsDigest" (TyCon "String"))))) ())
 (DData Abstract "ProjectIndex" () ((variant "ProjectIndex" (ConPos (TyCon "IndexScope") (TyCon "IndexScope") (TyApp (TyCon "List") (TyCon "ProjectRoot")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Bool"))) (TyApp (TyCon "Option") (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyCon "String")))))) ())
-(DData Private "ProjectRoot" () ((variant "ProjectRoot" (ConNamed (field "prRoot" (TyCon "String")) (field "prRows" (TyApp (TyCon "List") (TyCon "IndexRow"))) (field "prDigest" (TyCon "String")) (field "prScope" (TyApp (TyCon "Ref") (TyApp (TyCon "Option") (TyCon "IndexScope"))))))) ())
+(DData Private "ProjectRoot" () ((variant "ProjectRoot" (ConNamed (field "prRoot" (TyCon "String")) (field "prRows" (TyApp (TyCon "List") (TyCon "IndexRow"))) (field "prDigest" (TyCon "String")) (field "prDeps" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String")))) (field "prScope" (TyApp (TyCon "Ref") (TyApp (TyCon "Option") (TyCon "IndexScope"))))))) ())
 (DTypeSig false "emptyScope" (TyCon "IndexScope"))
 (DFunDef false "emptyScope" () (ERecordCreate "IndexScope" ((fa "ixsByName" (EApp (EVar "new") (ELit LUnit))) (fa "ixsRows" (EListLit)) (fa "ixsNames" (EListLit)) (fa "ixsModules" (EListLit)) (fa "ixsWords" (EApp (EVar "Ref") (EVar "None"))) (fa "ixsDigest" (ELit (LString ""))))))
 (DTypeSig true "emptyProjectIndex" (TyCon "ProjectIndex"))
@@ -1401,13 +1473,23 @@ localModOfKey key = match readQuery "" key
 (DTypeSig true "mkProjectIndexWith" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "IndexRow")) (TyFun (TyApp (TyCon "List") (TyCon "IndexRow")) (TyCon "ProjectIndex"))))))
 (DFunDef false "mkProjectIndexWith" ((PVar "stdDigest") (PVar "projDigest") (PVar "stdlibRows") (PVar "projectRows")) (EApp (EApp (EApp (EApp (EApp (EVar "ProjectIndex") (EApp (EApp (EVar "mkScope") (EVar "stdDigest")) (EVar "stdlibRows"))) (EApp (EApp (EVar "mkScope") (EVar "projDigest")) (EVar "projectRows"))) (EListLit)) (EListLit)) (EVar "None")))
 (DTypeSig true "mkProjectIndexRoots" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "IndexRow")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "IndexRow")))) (TyCon "ProjectIndex")))))
-(DFunDef false "mkProjectIndexRoots" ((PVar "stdDigest") (PVar "stdlibRows") (PVar "roots")) (EBlock (DoLet false false (PVar "proj") (EApp (EApp (EVar "mkScope") (EApp (EVar "combineDigests") (EApp (EApp (EVar "flatMap") (ELam ((PTuple PWild (PVar "ds") PWild)) (EVar "ds"))) (EVar "roots")))) (EApp (EApp (EVar "flatMap") (ELam ((PTuple PWild PWild (PVar "rows"))) (EVar "rows"))) (EVar "roots")))) (DoLet false false (PVar "shared") (EBinOp "==" (EApp (EVar "listLen") (EVar "roots")) (ELit (LInt 1)))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "ProjectIndex") (EApp (EApp (EVar "mkScope") (EVar "stdDigest")) (EVar "stdlibRows"))) (EVar "proj")) (EApp (EApp (EVar "map") (EApp (EApp (EVar "projectRoot") (EVar "shared")) (EVar "proj"))) (EVar "roots"))) (EListLit)) (EVar "None")))))
-(DTypeSig false "projectRoot" (TyFun (TyCon "Bool") (TyFun (TyCon "IndexScope") (TyFun (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "IndexRow"))) (TyCon "ProjectRoot")))))
-(DFunDef false "projectRoot" ((PVar "shared") (PVar "proj") (PTuple (PVar "root") (PVar "digests") (PVar "rows"))) (ERecordCreate "ProjectRoot" ((fa "prRoot" (EVar "root")) (fa "prRows" (EVar "rows")) (fa "prDigest" (EApp (EVar "combineDigests") (EVar "digests"))) (fa "prScope" (EApp (EVar "Ref") (EIf (EVar "shared") (EApp (EVar "Some") (EVar "proj")) (EVar "None")))))))
+(DFunDef false "mkProjectIndexRoots" ((PVar "stdDigest") (PVar "stdlibRows") (PVar "roots")) (EApp (EApp (EApp (EApp (EApp (EVar "mkProjectIndexDeps") (EVar "stdDigest")) (EVar "stdlibRows")) (EVar "roots")) (EListLit)) (EListLit)))
+(DTypeSig true "mkProjectIndexDeps" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "IndexRow")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "IndexRow")))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "IndexRow")))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))))) (TyCon "ProjectIndex")))))))
+(DFunDef false "mkProjectIndexDeps" ((PVar "stdDigest") (PVar "stdlibRows") (PVar "roots") (PVar "depRoots") (PVar "deps")) (EBlock (DoLet false false (PVar "proj") (EApp (EApp (EVar "mkScope") (EApp (EVar "combineDigests") (EApp (EApp (EVar "flatMap") (ELam ((PTuple PWild (PVar "ds") PWild)) (EVar "ds"))) (EVar "roots")))) (EApp (EApp (EVar "flatMap") (ELam ((PTuple PWild PWild (PVar "rows"))) (EVar "rows"))) (EVar "roots")))) (DoLet false false (PVar "shared") (EBinOp "==" (EApp (EVar "listLen") (EVar "roots")) (ELit (LInt 1)))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "ProjectIndex") (EApp (EApp (EVar "mkScope") (EVar "stdDigest")) (EVar "stdlibRows"))) (EVar "proj")) (EBinOp "++" (EApp (EApp (EVar "map") (EApp (EApp (EApp (EVar "projectRoot") (EVar "shared")) (EVar "proj")) (EVar "deps"))) (EVar "roots")) (EApp (EApp (EVar "map") (EApp (EApp (EApp (EVar "projectRoot") (EVar "False")) (EVar "proj")) (EListLit))) (EVar "depRoots")))) (EListLit)) (EVar "None")))))
+(DTypeSig false "projectRoot" (TyFun (TyCon "Bool") (TyFun (TyCon "IndexScope") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))))) (TyFun (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "IndexRow"))) (TyCon "ProjectRoot"))))))
+(DFunDef false "projectRoot" ((PVar "shared") (PVar "proj") (PVar "deps") (PTuple (PVar "root") (PVar "digests") (PVar "rows"))) (EBlock (DoLet false false (PVar "rootDeps") (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "lookup") (EVar "root")) (EVar "deps")))) (DoExpr (ERecordCreate "ProjectRoot" ((fa "prRoot" (EVar "root")) (fa "prRows" (EVar "rows")) (fa "prDigest" (EApp (EVar "combineDigests") (EVar "digests"))) (fa "prDeps" (EVar "rootDeps")) (fa "prScope" (EApp (EVar "Ref") (EIf (EBinOp "&&" (EVar "shared") (EApp (EVar "isEmptyL") (EVar "rootDeps"))) (EApp (EVar "Some") (EVar "proj")) (EVar "None")))))))))
 (DTypeSig true "combineDigests" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "String")))
 (DFunDef false "combineDigests" ((PVar "digests")) (EBlock (DoLet false false (PVar "joined") (EApp (EApp (EVar "joinWith") (ELit (LString ";"))) (EVar "digests"))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "listLen") (EVar "digests")))) (ELit (LString "."))) (EApp (EVar "$core.display") (EApp (EVar "hashStringHex") (EVar "joined")))) (ELit (LString "."))) (EApp (EVar "$core.display") (EApp (EVar "stringLength") (EVar "joined")))) (ELit (LString ""))))))
 (DTypeSig true "indexFingerprint" (TyFun (TyCon "ProjectIndex") (TyCon "String")))
-(DFunDef false "indexFingerprint" ((PVar "ix")) (EBlock (DoLet false false PWild (EApp (EApp (EVar "asked") (EVar "ix")) (EApp (EVar "QScope") (EVar "StdlibScope")))) (DoLet false false PWild (EApp (EApp (EVar "asked") (EVar "ix")) (EApp (EVar "QScope") (EVar "ProjectScope")))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EApp (EVar "scopeDigestOf") (EVar "ix")) (EVar "StdlibScope")))) (ELit (LString "/"))) (EApp (EVar "$core.display") (EApp (EApp (EVar "scopeDigestOf") (EVar "ix")) (EVar "ProjectScope")))) (ELit (LString ""))))))
+(DFunDef false "indexFingerprint" ((PVar "ix")) (EBlock (DoLet false false PWild (EApp (EApp (EVar "asked") (EVar "ix")) (EApp (EVar "QScope") (EVar "StdlibScope")))) (DoLet false false PWild (EApp (EApp (EVar "asked") (EVar "ix")) (EApp (EVar "QScope") (EVar "ProjectScope")))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EApp (EVar "scopeDigestOf") (EVar "ix")) (EVar "StdlibScope")))) (ELit (LString "/"))) (EApp (EVar "$core.display") (EApp (EApp (EVar "scopeDigestOf") (EVar "ix")) (EVar "ProjectScope")))) (ELit (LString ""))) (EApp (EVar "$core.display") (EApp (EVar "depsFingerprint") (EVar "ix")))) (ELit (LString ""))))))
+(DTypeSig false "depsFingerprint" (TyFun (TyCon "ProjectIndex") (TyCon "String")))
+(DFunDef false "depsFingerprint" ((PCon "ProjectIndex" PWild PWild (PVar "roots") PWild PWild)) (EMatch (EApp (EApp (EVar "filterList") (ELam ((PVar "r")) (EApp (EVar "isNonEmptyL") (EFieldAccess (EVar "r") "prDeps")))) (EVar "roots")) (arm (PList) () (ELit (LString ""))) (arm (PVar "withDeps") () (EBlock (DoLet false false (PVar "edges") (EApp (EApp (EVar "map") (ELam ((PVar "r")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EFieldAccess (EVar "r") "prRoot"))) (ELit (LString ">"))) (EApp (EVar "$core.display") (EApp (EApp (EVar "depsText") (EVar "roots")) (EVar "r")))) (ELit (LString ""))))) (EVar "withDeps"))) (DoExpr (EBinOp "++" (EBinOp "++" (ELit (LString "/")) (EApp (EVar "$core.display") (EApp (EVar "combineDigests") (EVar "edges")))) (ELit (LString ""))))))))
+(DTypeSig false "depsText" (TyFun (TyApp (TyCon "List") (TyCon "ProjectRoot")) (TyFun (TyCon "ProjectRoot") (TyCon "String"))))
+(DFunDef false "depsText" ((PVar "roots") (PVar "r")) (EApp (EApp (EVar "joinWith") (ELit (LString ","))) (EApp (EApp (EVar "map") (ELam ((PTuple (PVar "name") (PVar "d"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "="))) (EApp (EVar "$core.display") (EFieldAccess (EVar "d") "prRoot"))) (ELit (LString ":"))) (EApp (EVar "$core.display") (EFieldAccess (EVar "d") "prDigest"))) (ELit (LString ""))))) (EApp (EApp (EVar "depsOf") (EVar "roots")) (EVar "r")))))
+(DTypeSig false "depsOf" (TyFun (TyApp (TyCon "List") (TyCon "ProjectRoot")) (TyFun (TyCon "ProjectRoot") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "ProjectRoot"))))))
+(DFunDef false "depsOf" ((PVar "roots") (PVar "r")) (EApp (EApp (EVar "flatMap") (EApp (EVar "depNamed") (EVar "roots"))) (EFieldAccess (EVar "r") "prDeps")))
+(DTypeSig false "depNamed" (TyFun (TyApp (TyCon "List") (TyCon "ProjectRoot")) (TyFun (TyTuple (TyCon "String") (TyCon "String")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "ProjectRoot"))))))
+(DFunDef false "depNamed" ((PVar "roots") (PTuple (PVar "name") (PVar "depRoot"))) (EApp (EApp (EVar "map") (ELam ((PVar "d")) (ETuple (EVar "name") (EVar "d")))) (EApp (EApp (EVar "filterList") (ELam ((PVar "d")) (EBinOp "==" (EFieldAccess (EVar "d") "prRoot") (EVar "depRoot")))) (EVar "roots"))))
 (DTypeSig false "mkScope" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "IndexRow")) (TyCon "IndexScope"))))
 (DFunDef false "mkScope" ((PVar "digest") (PVar "rows")) (EBlock (DoLet false false (PVar "m") (EApp (EVar "new") (ELit LUnit))) (DoExpr (EApp (EApp (EVar "groupInto") (EApp (EVar "reverse") (EVar "rows"))) (EVar "m"))) (DoLet false false (PVar "signed") (EApp (EApp (EVar "filterList") (EVar "isExportedSigValue")) (EVar "rows"))) (DoExpr (ERecordCreate "IndexScope" ((fa "ixsByName" (EVar "m")) (fa "ixsRows" (EVar "rows")) (fa "ixsNames" (EApp (EVar "sortedUnique") (EApp (EApp (EVar "map") (EVar "rowName")) (EVar "signed")))) (fa "ixsModules" (EApp (EVar "sortedUnique") (EApp (EApp (EVar "map") (EVar "rowModule")) (EVar "signed")))) (fa "ixsWords" (EApp (EVar "Ref") (EVar "None"))) (fa "ixsDigest" (EIf (EBinOp "==" (EVar "digest") (ELit (LString ""))) (EApp (EVar "rowsDigest") (EVar "rows")) (EVar "digest"))))))))
 (DTypeSig false "scopeWords" (TyFun (TyCon "IndexScope") (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyCon "Unit"))))
@@ -1439,8 +1521,13 @@ localModOfKey key = match readQuery "" key
 (DFunDef false "scopeOf" ((PCon "ProjectIndex" (PVar "std") PWild PWild PWild PWild) (PCon "StdlibScope")) (EVar "std"))
 (DFunDef false "scopeOf" ((PCon "ProjectIndex" PWild PWild (PVar "roots") PWild PWild) (PCon "RootScope" (PVar "root"))) (EApp (EApp (EVar "rootScope") (EVar "root")) (EVar "roots")))
 (DTypeSig false "rootScope" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "ProjectRoot")) (TyCon "IndexScope"))))
-(DFunDef false "rootScope" (PWild (PList)) (EVar "emptyScope"))
-(DFunDef false "rootScope" ((PVar "root") (PCons (PVar "r") (PVar "rest"))) (EIf (EBinOp "/=" (EFieldAccess (EVar "r") "prRoot") (EVar "root")) (EApp (EApp (EVar "rootScope") (EVar "root")) (EVar "rest")) (EIf (EVar "otherwise") (EMatch (EUnOp "!" (EFieldAccess (EVar "r") "prScope")) (arm (PCon "Some" (PVar "s")) () (EVar "s")) (arm (PCon "None") () (EBlock (DoLet false false (PVar "s") (EApp (EApp (EVar "mkScope") (EFieldAccess (EVar "r") "prDigest")) (EFieldAccess (EVar "r") "prRows"))) (DoExpr (EApp (EApp (EVar "setRef") (EFieldAccess (EVar "r") "prScope")) (EApp (EVar "Some") (EVar "s")))) (DoExpr (EVar "s"))))) (EApp (EVar "__fallthrough__") (ELit LUnit)))))
+(DFunDef false "rootScope" ((PVar "root") (PVar "roots")) (EMatch (EApp (EApp (EVar "filterList") (ELam ((PVar "r")) (EBinOp "==" (EFieldAccess (EVar "r") "prRoot") (EVar "root")))) (EVar "roots")) (arm (PList) () (EVar "emptyScope")) (arm (PCons (PVar "r") PWild) () (EMatch (EUnOp "!" (EFieldAccess (EVar "r") "prScope")) (arm (PCon "Some" (PVar "s")) () (EVar "s")) (arm (PCon "None") () (EBlock (DoLet false false (PVar "s") (EApp (EApp (EVar "withDepsScope") (EVar "roots")) (EVar "r"))) (DoExpr (EApp (EApp (EVar "setRef") (EFieldAccess (EVar "r") "prScope")) (EApp (EVar "Some") (EVar "s")))) (DoExpr (EVar "s"))))))))
+(DTypeSig false "withDepsScope" (TyFun (TyApp (TyCon "List") (TyCon "ProjectRoot")) (TyFun (TyCon "ProjectRoot") (TyCon "IndexScope"))))
+(DFunDef false "withDepsScope" ((PVar "known") (PVar "r")) (EMatch (EApp (EApp (EVar "depsOf") (EVar "known")) (EVar "r")) (arm (PList) () (EApp (EApp (EVar "mkScope") (EFieldAccess (EVar "r") "prDigest")) (EFieldAccess (EVar "r") "prRows"))) (arm (PVar "found") () (EApp (EApp (EVar "mkScope") (EApp (EVar "combineDigests") (EBinOp "::" (EFieldAccess (EVar "r") "prDigest") (EApp (EApp (EVar "map") (EVar "depDigest")) (EVar "found"))))) (EBinOp "++" (EFieldAccess (EVar "r") "prRows") (EApp (EApp (EVar "flatMap") (EVar "depRows")) (EVar "found")))))))
+(DTypeSig false "depDigest" (TyFun (TyTuple (TyCon "String") (TyCon "ProjectRoot")) (TyCon "String")))
+(DFunDef false "depDigest" ((PTuple (PVar "name") (PVar "d"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "="))) (EApp (EVar "$core.display") (EFieldAccess (EVar "d") "prDigest"))) (ELit (LString ""))))
+(DTypeSig false "depRows" (TyFun (TyTuple (TyCon "String") (TyCon "ProjectRoot")) (TyApp (TyCon "List") (TyCon "IndexRow"))))
+(DFunDef false "depRows" ((PTuple (PVar "name") (PVar "d"))) (EApp (EApp (EVar "map") (ELam ((PVar "row")) (ERecordUpdate (EVar "row") ((fa "ixrModule" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "."))) (EApp (EVar "$core.display") (EFieldAccess (EVar "row") "ixrModule"))) (ELit (LString "")))))))) (EFieldAccess (EVar "d") "prRows")))
 (DTypeSig false "ownerRootOf" (TyFun (TyApp (TyCon "List") (TyCon "ProjectRoot")) (TyFun (TyCon "String") (TyCon "String"))))
 (DFunDef false "ownerRootOf" ((PVar "roots") (PVar "path")) (ELetGroup ((lgb "go" (clause ((PVar "best") (PList)) (EVar "best")) (clause ((PVar "best") (PCons (PVar "r") (PVar "rest"))) (EIf (EBinOp "&&" (EBinOp ">" (EApp (EVar "stringLength") (EFieldAccess (EVar "r") "prRoot")) (EApp (EVar "stringLength") (EVar "best"))) (EApp (EApp (EVar "startsWith") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EFieldAccess (EVar "r") "prRoot"))) (ELit (LString "/")))) (EVar "path"))) (EApp (EApp (EVar "go") (EFieldAccess (EVar "r") "prRoot")) (EVar "rest")) (EApp (EApp (EVar "go") (EVar "best")) (EVar "rest")))))) (EApp (EApp (EVar "go") (ELit (LString ""))) (EVar "roots"))))
 (DTypeSig false "scopeDigestOf" (TyFun (TyCon "ProjectIndex") (TyFun (TyCon "Scope") (TyCon "String"))))
@@ -1565,10 +1652,10 @@ localModOfKey key = match readQuery "" key
 (DUse false (UseGroup ("frontend" "ast") ((mem "Loc" true) (mem "Ty" true) (mem "EffAtomTy" true) (mem "Constraint" true) (mem "Decl" true) (mem "DataVis" true) (mem "Variant" true) (mem "ConPayload" true) (mem "Field" true) (mem "IfaceMethod" true) (mem "ExternDecl" true) (mem "LetBind" true) (mem "tyConUnresolved" false))))
 (DUse false (UseGroup ("frontend" "ast_codec") ((mem "sexpTy" false) (mem "readTy" false))))
 (DUse false (UseGroup ("support" "sexp_value") ((mem "SExp" true) (mem "SexpCursor" false) (mem "renderSExp" false) (mem "atomText" false) (mem "cursorOf" false) (mem "cursorFailed" false) (mem "cursorAtEnd" false) (mem "cursorOpen" false) (mem "cursorClose" false) (mem "cursorInt" false) (mem "cursorAtom" false) (mem "cursorChar" false) (mem "cursorList" false) (mem "cursorPeek" false) (mem "cursorAdvance" false) (mem "cursorFail" false) (mem "cursorSkipText" false) (mem "isCloseByte" false))))
-(DUse false (UseGroup ("support" "util") ((mem "joinWith" false) (mem "listLen" false) (mem "filterList" false) (mem "anyList" false) (mem "allList" false) (mem "startsWith" false) (mem "insertNames" false))))
+(DUse false (UseGroup ("support" "util") ((mem "joinWith" false) (mem "listLen" false) (mem "filterList" false) (mem "anyList" false) (mem "allList" false) (mem "startsWith" false) (mem "insertNames" false) (mem "isEmptyL" false) (mem "isNonEmptyL" false))))
 (DUse false (UseGroup ("string") ((mem "trimAscii" false) (mem "split" false))))
 (DUse false (UseGroup ("hash_map") ((mem "HashMap" false) (mem "new" false) (mem "setInPlace" false) (mem "has" false) (mem "findWithDefault" false) (mem "entries" false))))
-(DUse false (UseGroup ("list") ((mem "sortBy" false) (mem "reverse" false) (mem "nub" false))))
+(DUse false (UseGroup ("list") ((mem "sortBy" false) (mem "reverse" false) (mem "nub" false) (mem "lookup" false))))
 (DUse false (UseGroup ("path") ((mem "basename" false))))
 (DUse false (UseGroup ("fs") ((mem "mkdirAll" false))))
 (DUse false (UseGroup ("io") ((mem "runVerb" false))))
@@ -1720,7 +1807,7 @@ localModOfKey key = match readQuery "" key
 (DFunDef false "stageAndRename" ((PVar "tmp") (PVar "dest") (PVar "text")) (EBlock (DoLet false false (PVar "staged") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "tmp"))) (ELit (LString "/shard.sx")))) (DoExpr (EMatch (EApp (EApp (EVar "writeFile") (EVar "staged")) (EVar "text")) (arm (PCon "Err" PWild) () (ELit LUnit)) (arm (PCon "Ok" PWild) () (EMatch (EApp (EApp (EVar "rename") (EVar "staged")) (EVar "dest")) (arm (PCon "Err" PWild) () (EApp (EApp (EVar "bestEffort") (ELit (LString "removing the staged file after a failed rename; the shard is simply not written"))) (EApp (EVar "removeFile") (EVar "staged")))) (arm (PCon "Ok" PWild) () (ELit LUnit))))))))
 (DData Private "IndexScope" () ((variant "IndexScope" (ConNamed (field "ixsByName" (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyApp (TyCon "List") (TyCon "IndexRow")))) (field "ixsRows" (TyApp (TyCon "List") (TyCon "IndexRow"))) (field "ixsNames" (TyApp (TyCon "List") (TyCon "String"))) (field "ixsModules" (TyApp (TyCon "List") (TyCon "String"))) (field "ixsWords" (TyApp (TyCon "Ref") (TyApp (TyCon "Option") (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyCon "Unit"))))) (field "ixsDigest" (TyCon "String"))))) ())
 (DData Abstract "ProjectIndex" () ((variant "ProjectIndex" (ConPos (TyCon "IndexScope") (TyCon "IndexScope") (TyApp (TyCon "List") (TyCon "ProjectRoot")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Bool"))) (TyApp (TyCon "Option") (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyCon "String")))))) ())
-(DData Private "ProjectRoot" () ((variant "ProjectRoot" (ConNamed (field "prRoot" (TyCon "String")) (field "prRows" (TyApp (TyCon "List") (TyCon "IndexRow"))) (field "prDigest" (TyCon "String")) (field "prScope" (TyApp (TyCon "Ref") (TyApp (TyCon "Option") (TyCon "IndexScope"))))))) ())
+(DData Private "ProjectRoot" () ((variant "ProjectRoot" (ConNamed (field "prRoot" (TyCon "String")) (field "prRows" (TyApp (TyCon "List") (TyCon "IndexRow"))) (field "prDigest" (TyCon "String")) (field "prDeps" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String")))) (field "prScope" (TyApp (TyCon "Ref") (TyApp (TyCon "Option") (TyCon "IndexScope"))))))) ())
 (DTypeSig false "emptyScope" (TyCon "IndexScope"))
 (DFunDef false "emptyScope" () (ERecordCreate "IndexScope" ((fa "ixsByName" (EApp (EVar "new") (ELit LUnit))) (fa "ixsRows" (EListLit)) (fa "ixsNames" (EListLit)) (fa "ixsModules" (EListLit)) (fa "ixsWords" (EApp (EVar "Ref") (EVar "None"))) (fa "ixsDigest" (ELit (LString ""))))))
 (DTypeSig true "emptyProjectIndex" (TyCon "ProjectIndex"))
@@ -1728,13 +1815,23 @@ localModOfKey key = match readQuery "" key
 (DTypeSig true "mkProjectIndexWith" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "IndexRow")) (TyFun (TyApp (TyCon "List") (TyCon "IndexRow")) (TyCon "ProjectIndex"))))))
 (DFunDef false "mkProjectIndexWith" ((PVar "stdDigest") (PVar "projDigest") (PVar "stdlibRows") (PVar "projectRows")) (EApp (EApp (EApp (EApp (EApp (EVar "ProjectIndex") (EApp (EApp (EVar "mkScope") (EVar "stdDigest")) (EVar "stdlibRows"))) (EApp (EApp (EVar "mkScope") (EVar "projDigest")) (EVar "projectRows"))) (EListLit)) (EListLit)) (EVar "None")))
 (DTypeSig true "mkProjectIndexRoots" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "IndexRow")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "IndexRow")))) (TyCon "ProjectIndex")))))
-(DFunDef false "mkProjectIndexRoots" ((PVar "stdDigest") (PVar "stdlibRows") (PVar "roots")) (EBlock (DoLet false false (PVar "proj") (EApp (EApp (EVar "mkScope") (EApp (EVar "combineDigests") (EApp (EApp (EDictApp "flatMap") (ELam ((PTuple PWild (PVar "ds") PWild)) (EVar "ds"))) (EVar "roots")))) (EApp (EApp (EDictApp "flatMap") (ELam ((PTuple PWild PWild (PVar "rows"))) (EVar "rows"))) (EVar "roots")))) (DoLet false false (PVar "shared") (EBinOp "==" (EApp (EVar "listLen") (EVar "roots")) (ELit (LInt 1)))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "ProjectIndex") (EApp (EApp (EVar "mkScope") (EVar "stdDigest")) (EVar "stdlibRows"))) (EVar "proj")) (EApp (EApp (EMethodRef "map") (EApp (EApp (EVar "projectRoot") (EVar "shared")) (EVar "proj"))) (EVar "roots"))) (EListLit)) (EVar "None")))))
-(DTypeSig false "projectRoot" (TyFun (TyCon "Bool") (TyFun (TyCon "IndexScope") (TyFun (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "IndexRow"))) (TyCon "ProjectRoot")))))
-(DFunDef false "projectRoot" ((PVar "shared") (PVar "proj") (PTuple (PVar "root") (PVar "digests") (PVar "rows"))) (ERecordCreate "ProjectRoot" ((fa "prRoot" (EVar "root")) (fa "prRows" (EVar "rows")) (fa "prDigest" (EApp (EVar "combineDigests") (EVar "digests"))) (fa "prScope" (EApp (EVar "Ref") (EIf (EVar "shared") (EApp (EVar "Some") (EVar "proj")) (EVar "None")))))))
+(DFunDef false "mkProjectIndexRoots" ((PVar "stdDigest") (PVar "stdlibRows") (PVar "roots")) (EApp (EApp (EApp (EApp (EApp (EVar "mkProjectIndexDeps") (EVar "stdDigest")) (EVar "stdlibRows")) (EVar "roots")) (EListLit)) (EListLit)))
+(DTypeSig true "mkProjectIndexDeps" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "IndexRow")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "IndexRow")))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "IndexRow")))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))))) (TyCon "ProjectIndex")))))))
+(DFunDef false "mkProjectIndexDeps" ((PVar "stdDigest") (PVar "stdlibRows") (PVar "roots") (PVar "depRoots") (PVar "deps")) (EBlock (DoLet false false (PVar "proj") (EApp (EApp (EVar "mkScope") (EApp (EVar "combineDigests") (EApp (EApp (EDictApp "flatMap") (ELam ((PTuple PWild (PVar "ds") PWild)) (EVar "ds"))) (EVar "roots")))) (EApp (EApp (EDictApp "flatMap") (ELam ((PTuple PWild PWild (PVar "rows"))) (EVar "rows"))) (EVar "roots")))) (DoLet false false (PVar "shared") (EBinOp "==" (EApp (EVar "listLen") (EVar "roots")) (ELit (LInt 1)))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "ProjectIndex") (EApp (EApp (EVar "mkScope") (EVar "stdDigest")) (EVar "stdlibRows"))) (EVar "proj")) (EBinOp "++" (EApp (EApp (EMethodRef "map") (EApp (EApp (EApp (EVar "projectRoot") (EVar "shared")) (EVar "proj")) (EVar "deps"))) (EVar "roots")) (EApp (EApp (EMethodRef "map") (EApp (EApp (EApp (EVar "projectRoot") (EVar "False")) (EVar "proj")) (EListLit))) (EVar "depRoots")))) (EListLit)) (EVar "None")))))
+(DTypeSig false "projectRoot" (TyFun (TyCon "Bool") (TyFun (TyCon "IndexScope") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))))) (TyFun (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "IndexRow"))) (TyCon "ProjectRoot"))))))
+(DFunDef false "projectRoot" ((PVar "shared") (PVar "proj") (PVar "deps") (PTuple (PVar "root") (PVar "digests") (PVar "rows"))) (EBlock (DoLet false false (PVar "rootDeps") (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "lookup") (EVar "root")) (EVar "deps")))) (DoExpr (ERecordCreate "ProjectRoot" ((fa "prRoot" (EVar "root")) (fa "prRows" (EVar "rows")) (fa "prDigest" (EApp (EVar "combineDigests") (EVar "digests"))) (fa "prDeps" (EVar "rootDeps")) (fa "prScope" (EApp (EVar "Ref") (EIf (EBinOp "&&" (EVar "shared") (EApp (EVar "isEmptyL") (EVar "rootDeps"))) (EApp (EVar "Some") (EVar "proj")) (EVar "None")))))))))
 (DTypeSig true "combineDigests" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "String")))
 (DFunDef false "combineDigests" ((PVar "digests")) (EBlock (DoLet false false (PVar "joined") (EApp (EApp (EVar "joinWith") (ELit (LString ";"))) (EVar "digests"))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "listLen") (EVar "digests")))) (ELit (LString "."))) (EApp (EVar "$core.display") (EApp (EVar "hashStringHex") (EVar "joined")))) (ELit (LString "."))) (EApp (EVar "$core.display") (EApp (EVar "stringLength") (EVar "joined")))) (ELit (LString ""))))))
 (DTypeSig true "indexFingerprint" (TyFun (TyCon "ProjectIndex") (TyCon "String")))
-(DFunDef false "indexFingerprint" ((PVar "ix")) (EBlock (DoLet false false PWild (EApp (EApp (EVar "asked") (EVar "ix")) (EApp (EVar "QScope") (EVar "StdlibScope")))) (DoLet false false PWild (EApp (EApp (EVar "asked") (EVar "ix")) (EApp (EVar "QScope") (EVar "ProjectScope")))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EApp (EVar "scopeDigestOf") (EVar "ix")) (EVar "StdlibScope")))) (ELit (LString "/"))) (EApp (EVar "$core.display") (EApp (EApp (EVar "scopeDigestOf") (EVar "ix")) (EVar "ProjectScope")))) (ELit (LString ""))))))
+(DFunDef false "indexFingerprint" ((PVar "ix")) (EBlock (DoLet false false PWild (EApp (EApp (EVar "asked") (EVar "ix")) (EApp (EVar "QScope") (EVar "StdlibScope")))) (DoLet false false PWild (EApp (EApp (EVar "asked") (EVar "ix")) (EApp (EVar "QScope") (EVar "ProjectScope")))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EApp (EVar "scopeDigestOf") (EVar "ix")) (EVar "StdlibScope")))) (ELit (LString "/"))) (EApp (EVar "$core.display") (EApp (EApp (EVar "scopeDigestOf") (EVar "ix")) (EVar "ProjectScope")))) (ELit (LString ""))) (EApp (EVar "$core.display") (EApp (EVar "depsFingerprint") (EVar "ix")))) (ELit (LString ""))))))
+(DTypeSig false "depsFingerprint" (TyFun (TyCon "ProjectIndex") (TyCon "String")))
+(DFunDef false "depsFingerprint" ((PCon "ProjectIndex" PWild PWild (PVar "roots") PWild PWild)) (EMatch (EApp (EApp (EVar "filterList") (ELam ((PVar "r")) (EApp (EVar "isNonEmptyL") (EFieldAccess (EVar "r") "prDeps")))) (EVar "roots")) (arm (PList) () (ELit (LString ""))) (arm (PVar "withDeps") () (EBlock (DoLet false false (PVar "edges") (EApp (EApp (EMethodRef "map") (ELam ((PVar "r")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EFieldAccess (EVar "r") "prRoot"))) (ELit (LString ">"))) (EApp (EVar "$core.display") (EApp (EApp (EVar "depsText") (EVar "roots")) (EVar "r")))) (ELit (LString ""))))) (EVar "withDeps"))) (DoExpr (EBinOp "++" (EBinOp "++" (ELit (LString "/")) (EApp (EVar "$core.display") (EApp (EVar "combineDigests") (EVar "edges")))) (ELit (LString ""))))))))
+(DTypeSig false "depsText" (TyFun (TyApp (TyCon "List") (TyCon "ProjectRoot")) (TyFun (TyCon "ProjectRoot") (TyCon "String"))))
+(DFunDef false "depsText" ((PVar "roots") (PVar "r")) (EApp (EApp (EVar "joinWith") (ELit (LString ","))) (EApp (EApp (EMethodRef "map") (ELam ((PTuple (PVar "name") (PVar "d"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "="))) (EApp (EVar "$core.display") (EFieldAccess (EVar "d") "prRoot"))) (ELit (LString ":"))) (EApp (EVar "$core.display") (EFieldAccess (EVar "d") "prDigest"))) (ELit (LString ""))))) (EApp (EApp (EVar "depsOf") (EVar "roots")) (EVar "r")))))
+(DTypeSig false "depsOf" (TyFun (TyApp (TyCon "List") (TyCon "ProjectRoot")) (TyFun (TyCon "ProjectRoot") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "ProjectRoot"))))))
+(DFunDef false "depsOf" ((PVar "roots") (PVar "r")) (EApp (EApp (EDictApp "flatMap") (EApp (EVar "depNamed") (EVar "roots"))) (EFieldAccess (EVar "r") "prDeps")))
+(DTypeSig false "depNamed" (TyFun (TyApp (TyCon "List") (TyCon "ProjectRoot")) (TyFun (TyTuple (TyCon "String") (TyCon "String")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "ProjectRoot"))))))
+(DFunDef false "depNamed" ((PVar "roots") (PTuple (PVar "name") (PVar "depRoot"))) (EApp (EApp (EMethodRef "map") (ELam ((PVar "d")) (ETuple (EVar "name") (EVar "d")))) (EApp (EApp (EVar "filterList") (ELam ((PVar "d")) (EBinOp "==" (EFieldAccess (EVar "d") "prRoot") (EVar "depRoot")))) (EVar "roots"))))
 (DTypeSig false "mkScope" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "IndexRow")) (TyCon "IndexScope"))))
 (DFunDef false "mkScope" ((PVar "digest") (PVar "rows")) (EBlock (DoLet false false (PVar "m") (EApp (EVar "new") (ELit LUnit))) (DoExpr (EApp (EApp (EVar "groupInto") (EApp (EVar "reverse") (EVar "rows"))) (EVar "m"))) (DoLet false false (PVar "signed") (EApp (EApp (EVar "filterList") (EVar "isExportedSigValue")) (EVar "rows"))) (DoExpr (ERecordCreate "IndexScope" ((fa "ixsByName" (EVar "m")) (fa "ixsRows" (EVar "rows")) (fa "ixsNames" (EApp (EVar "sortedUnique") (EApp (EApp (EMethodRef "map") (EVar "rowName")) (EVar "signed")))) (fa "ixsModules" (EApp (EVar "sortedUnique") (EApp (EApp (EMethodRef "map") (EVar "rowModule")) (EVar "signed")))) (fa "ixsWords" (EApp (EVar "Ref") (EVar "None"))) (fa "ixsDigest" (EIf (EBinOp "==" (EVar "digest") (ELit (LString ""))) (EApp (EVar "rowsDigest") (EVar "rows")) (EVar "digest"))))))))
 (DTypeSig false "scopeWords" (TyFun (TyCon "IndexScope") (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyCon "Unit"))))
@@ -1766,8 +1863,13 @@ localModOfKey key = match readQuery "" key
 (DFunDef false "scopeOf" ((PCon "ProjectIndex" (PVar "std") PWild PWild PWild PWild) (PCon "StdlibScope")) (EVar "std"))
 (DFunDef false "scopeOf" ((PCon "ProjectIndex" PWild PWild (PVar "roots") PWild PWild) (PCon "RootScope" (PVar "root"))) (EApp (EApp (EVar "rootScope") (EVar "root")) (EVar "roots")))
 (DTypeSig false "rootScope" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "ProjectRoot")) (TyCon "IndexScope"))))
-(DFunDef false "rootScope" (PWild (PList)) (EVar "emptyScope"))
-(DFunDef false "rootScope" ((PVar "root") (PCons (PVar "r") (PVar "rest"))) (EIf (EBinOp "/=" (EFieldAccess (EVar "r") "prRoot") (EVar "root")) (EApp (EApp (EVar "rootScope") (EVar "root")) (EVar "rest")) (EIf (EVar "otherwise") (EMatch (EUnOp "!" (EFieldAccess (EVar "r") "prScope")) (arm (PCon "Some" (PVar "s")) () (EVar "s")) (arm (PCon "None") () (EBlock (DoLet false false (PVar "s") (EApp (EApp (EVar "mkScope") (EFieldAccess (EVar "r") "prDigest")) (EFieldAccess (EVar "r") "prRows"))) (DoExpr (EApp (EApp (EVar "setRef") (EFieldAccess (EVar "r") "prScope")) (EApp (EVar "Some") (EVar "s")))) (DoExpr (EVar "s"))))) (EApp (EVar "__fallthrough__") (ELit LUnit)))))
+(DFunDef false "rootScope" ((PVar "root") (PVar "roots")) (EMatch (EApp (EApp (EVar "filterList") (ELam ((PVar "r")) (EBinOp "==" (EFieldAccess (EVar "r") "prRoot") (EVar "root")))) (EVar "roots")) (arm (PList) () (EVar "emptyScope")) (arm (PCons (PVar "r") PWild) () (EMatch (EUnOp "!" (EFieldAccess (EVar "r") "prScope")) (arm (PCon "Some" (PVar "s")) () (EVar "s")) (arm (PCon "None") () (EBlock (DoLet false false (PVar "s") (EApp (EApp (EVar "withDepsScope") (EVar "roots")) (EVar "r"))) (DoExpr (EApp (EApp (EVar "setRef") (EFieldAccess (EVar "r") "prScope")) (EApp (EVar "Some") (EVar "s")))) (DoExpr (EVar "s"))))))))
+(DTypeSig false "withDepsScope" (TyFun (TyApp (TyCon "List") (TyCon "ProjectRoot")) (TyFun (TyCon "ProjectRoot") (TyCon "IndexScope"))))
+(DFunDef false "withDepsScope" ((PVar "known") (PVar "r")) (EMatch (EApp (EApp (EVar "depsOf") (EVar "known")) (EVar "r")) (arm (PList) () (EApp (EApp (EVar "mkScope") (EFieldAccess (EVar "r") "prDigest")) (EFieldAccess (EVar "r") "prRows"))) (arm (PVar "found") () (EApp (EApp (EVar "mkScope") (EApp (EVar "combineDigests") (EBinOp "::" (EFieldAccess (EVar "r") "prDigest") (EApp (EApp (EMethodRef "map") (EVar "depDigest")) (EVar "found"))))) (EBinOp "++" (EFieldAccess (EVar "r") "prRows") (EApp (EApp (EDictApp "flatMap") (EVar "depRows")) (EVar "found")))))))
+(DTypeSig false "depDigest" (TyFun (TyTuple (TyCon "String") (TyCon "ProjectRoot")) (TyCon "String")))
+(DFunDef false "depDigest" ((PTuple (PVar "name") (PVar "d"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "="))) (EApp (EVar "$core.display") (EFieldAccess (EVar "d") "prDigest"))) (ELit (LString ""))))
+(DTypeSig false "depRows" (TyFun (TyTuple (TyCon "String") (TyCon "ProjectRoot")) (TyApp (TyCon "List") (TyCon "IndexRow"))))
+(DFunDef false "depRows" ((PTuple (PVar "name") (PVar "d"))) (EApp (EApp (EMethodRef "map") (ELam ((PVar "row")) (ERecordUpdate (EVar "row") ((fa "ixrModule" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "."))) (EApp (EVar "$core.display") (EFieldAccess (EVar "row") "ixrModule"))) (ELit (LString "")))))))) (EFieldAccess (EVar "d") "prRows")))
 (DTypeSig false "ownerRootOf" (TyFun (TyApp (TyCon "List") (TyCon "ProjectRoot")) (TyFun (TyCon "String") (TyCon "String"))))
 (DFunDef false "ownerRootOf" ((PVar "roots") (PVar "path")) (ELetGroup ((lgb "go" (clause ((PVar "best") (PList)) (EVar "best")) (clause ((PVar "best") (PCons (PVar "r") (PVar "rest"))) (EIf (EBinOp "&&" (EBinOp ">" (EApp (EVar "stringLength") (EFieldAccess (EVar "r") "prRoot")) (EApp (EVar "stringLength") (EVar "best"))) (EApp (EApp (EVar "startsWith") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EFieldAccess (EVar "r") "prRoot"))) (ELit (LString "/")))) (EVar "path"))) (EApp (EApp (EVar "go") (EFieldAccess (EVar "r") "prRoot")) (EVar "rest")) (EApp (EApp (EVar "go") (EVar "best")) (EVar "rest")))))) (EApp (EApp (EVar "go") (ELit (LString ""))) (EVar "roots"))))
 (DTypeSig false "scopeDigestOf" (TyFun (TyCon "ProjectIndex") (TyFun (TyCon "Scope") (TyCon "String"))))

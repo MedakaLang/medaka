@@ -42,7 +42,7 @@ import support.util.{
 import list.{sortOn}
 import string.{trim}
 import hash_map.{HashMap, new, setInPlace, findWithDefault}
-import toml.{Toml, parse, getArray, getString, getInt, tableCount, tableEntry}
+import toml.{Toml, parse, getArray, getString, getInt, tableEntries}
 
 -- ── the data ────────────────────────────────────────────────────────────────
 
@@ -75,45 +75,46 @@ missingBaselineErr path msg = "cannot read lint baseline '\{path}': \{msg}"
 parseLintBaseline : String -> String -> Result String LintBaseline
 parseLintBaseline origin src = match parse src
   Err e => Err "\{origin}: not valid TOML: \{e}"
-  Ok doc =>
-    map
-      (rows => LintBaseline (reverseL rows))
-      (baselineRowsGo doc origin 0 (tableCount "entry" doc) (new ()) [])
+  Ok doc => match tableEntries "entry" doc
+    Err e => Err "\{origin}: \{e}"
+    Ok entries =>
+      map
+        (rows => LintBaseline (reverseL rows))
+        (baselineRowsGo origin 0 entries (new ()) [])
 
 -- Rows come back in reverse; `seen` maps a file to the rules already read for
 -- it, so the duplicate check is a hash probe rather than a scan of `acc`.
-baselineRowsGo : Toml ->
-  String ->
+baselineRowsGo : String ->
   Int ->
-  Int ->
+  List Toml ->
   HashMap String (List String) ->
   List BaselineRow ->
   Result String (List BaselineRow)
-baselineRowsGo doc origin i0 n seen acc0 = go i0 acc0
+baselineRowsGo origin i0 entries0 seen acc0 = go i0 entries0 acc0
   where
-    go i acc =
-      if i >= n then
-        Ok acc
-      else match baselineRowAt doc origin i
-        Err e => Err e
-        Ok r =>
-          let rules = findWithDefault [] r.file seen
-          if contains r.rule rules then
-            Err "\{origin}: duplicate row for '\{r.file}' / \{r.rule}"
-          else
-            setInPlace r.file (r.rule :: rules) seen
-            go (i + 1) (r :: acc)
+    go _ [] acc = Ok acc
+    go i (e :: rest) acc = match baselineRowAt origin i e
+      Err msg => Err msg
+      Ok r =>
+        let rules = findWithDefault [] r.file seen
+        if contains r.rule rules then
+          Err "\{origin}: duplicate row for '\{r.file}' / \{r.rule}"
+        else
+          setInPlace r.file (r.rule :: rules) seen
+          go (i + 1) rest (r :: acc)
 
-baselineRowAt : Toml -> String -> Int -> Result String BaselineRow
-baselineRowAt doc origin i = match tableEntry "entry" i doc
-  None => Err "\{origin}: [[entry]] #\{intToString i} is out of range"
-  Some e => match (getString "file" e, getString "rule" e, getInt "count" e)
-    (Some f, Some r, Some c) =>
-      if c < 0 then
-        Err "\{origin}: [[entry]] #\{intToString i} has a negative count"
-      else
-        Ok BaselineRow { file = f, rule = r, count = c }
-    _ => Err "\{origin}: [[entry]] #\{intToString i} needs file, rule and count"
+baselineRowAt : String -> Int -> Toml -> Result String BaselineRow
+baselineRowAt origin i e = match (
+  getString "file" e,
+  getString "rule" e,
+  getInt "count" e,
+)
+  (Some f, Some r, Some c) =>
+    if c < 0 then
+      Err "\{origin}: [[entry]] #\{intToString i} has a negative count"
+    else
+      Ok BaselineRow { file = f, rule = r, count = c }
+  _ => Err "\{origin}: [[entry]] #\{intToString i} needs file, rule and count"
 
 -- ── the key ─────────────────────────────────────────────────────────────────
 
@@ -351,39 +352,38 @@ parseLintExempt : List String ->
   Result String (List ExemptRow)
 parseLintExempt known origin src = match parse src
   Err e => Err "\{origin}: not valid TOML: \{e}"
-  Ok doc =>
-    map reverseL (exemptRowsGo known doc origin 0 (tableCount "entry" doc) [])
+  Ok doc => match tableEntries "entry" doc
+    Err e => Err "\{origin}: \{e}"
+    Ok entries => map reverseL (exemptRowsGo known origin 0 entries [])
 
 exemptRowsGo : List String ->
-  Toml ->
   String ->
   Int ->
-  Int ->
+  List Toml ->
   List ExemptRow ->
   Result String (List ExemptRow)
-exemptRowsGo known doc origin i0 n acc0 = go i0 acc0
+exemptRowsGo known origin i0 entries0 acc0 = go i0 entries0 acc0
   where
-    go i acc =
-      if i >= n then
-        Ok acc
-      else match exemptRowAt known doc origin i
-        Err e => Err e
-        Ok r =>
-          if anyList (seen => seen.exemptFile == r.exemptFile) acc then
-            Err "\{origin}: duplicate row for '\{r.exemptFile}'"
-          else
-            go (i + 1) (r :: acc)
+    go _ [] acc = Ok acc
+    go i (e :: rest) acc = match exemptRowAt known origin i e
+      Err msg => Err msg
+      Ok r =>
+        if anyList (seen => seen.exemptFile == r.exemptFile) acc then
+          Err "\{origin}: duplicate row for '\{r.exemptFile}'"
+        else
+          go (i + 1) rest (r :: acc)
 
-exemptRowAt : List String -> Toml -> String -> Int -> Result String ExemptRow
-exemptRowAt known doc origin i = match tableEntry "entry" i doc
-  None => Err "\{origin}: [[entry]] #\{intToString i} is out of range"
-  Some e => match (getString "file" e, getArray "rules" e, getString "reason" e)
-    (Some f, Some rs, Some why) => checkExemptRow known origin i f rs why
-    (Some f, _, _) =>
-      Err
-        "\{origin}: [[entry]] #\{intToString i} ('\{f}') needs file, rules and reason"
-    _ =>
-      Err "\{origin}: [[entry]] #\{intToString i} needs file, rules and reason"
+exemptRowAt : List String -> String -> Int -> Toml -> Result String ExemptRow
+exemptRowAt known origin i e = match (
+  getString "file" e,
+  getArray "rules" e,
+  getString "reason" e,
+)
+  (Some f, Some rs, Some why) => checkExemptRow known origin i f rs why
+  (Some f, _, _) =>
+    Err
+      "\{origin}: [[entry]] #\{intToString i} ('\{f}') needs file, rules and reason"
+  _ => Err "\{origin}: [[entry]] #\{intToString i} needs file, rules and reason"
 
 checkExemptRow : List String ->
   String ->
