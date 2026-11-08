@@ -1,7 +1,6 @@
 """Independently grade current compiled transport observations and artifacts."""
 import copy
 import difflib
-import hashlib
 import json
 import os
 import stat
@@ -10,13 +9,7 @@ import subprocess
 import sys
 
 
-def require(ok, message):
-    if not ok:
-        raise RuntimeError(message)
-
-
-def digest(path):
-    return hashlib.sha256(path.read_bytes()).hexdigest()
+from lease_replay import digest, require
 
 
 def grade(root, out, rows):
