@@ -626,7 +626,7 @@ test "a truncated IPv4-mapped last hop is still rejected" =
 -- only place that scaling is observable from outside the module.
 --
 -- `allocBytes` (already used the same way by `test/closure_alloc_fixtures/`
--- and `compiler/support/timer.mdk`'s `allocSnap`) is the counted-work
+-- and the compiler's `support.timer.allocSnap`) is the counted-work
 -- metric: it is a monotonic byte count, not a wall-clock reading, so it is
 -- immune to box load. A single `step` for `directIdentity` allocates through
 -- one `tablesInView` branch plus two O(log table size) `Map` operations

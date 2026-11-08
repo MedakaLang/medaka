@@ -1,5 +1,5 @@
 # META
-source_lines=671
+source_lines=730
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/tools/lint_core.mdk — the lint framework's data types: `Finding`,
@@ -24,6 +24,8 @@ import tools.lint_index.{
   rowSig,
   emptyProjectIndex,
   mkProjectIndexWith,
+  mkProjectIndexRoots,
+  mkProjectIndexDeps,
   indexFingerprint,
   recording,
   recordedAnswers,
@@ -126,6 +128,22 @@ export
 findingFixOf : Finding -> Option Fix
 findingFixOf f = memoGet f.fix
 
+-- One comment block: consecutive full-line comments form a block; a trailing
+-- comment (code before it on its line) is a block of its own.
+public export data CommentBlock = CommentBlock {
+  blockFirst : Int,
+  blockLast : Int,
+  blockTrailing : Bool,
+  blockText : String,
+}
+
+-- The comments a reader meets as prose, each list in source order: every block
+-- comment, and every `--` comment with nothing but blanks before it on its line.
+public export data ProseComments = ProseComments {
+  proseBlocks : List Comment,
+  proseLines : List Comment,
+}
+
 -- What every rule may ask of the one file being linted, each derived at most
 -- once per file and only if some active rule asks: the source text, its comment
 -- side channel, the constructor `Oracle`, every top-level decl paired with its
@@ -139,9 +157,16 @@ findingFixOf f = memoGet f.fix
 -- `ffCanonPath` is the file's canonical path, filled the same way (`withCanonPath`)
 -- and empty when the caller did not look: the declaration index keys files by
 -- canonical path, which a path typed with `..` or through a symlink is not.
+-- The comment-reading rules share one pass over the comments against the source
+-- split on `\n`: `ffCodeLines` is each line's code portion (`codePortions`),
+-- `ffCommentBlocks` the comments grouped into blocks (`commentBlocks`), and
+-- `ffProseComments` the comments a reader meets as prose (`proseComments`).
 public export data FileFacts = FileFacts {
   ffSrc : String,
   ffComments : Memo (List Comment),
+  ffCodeLines : Memo (Array String),
+  ffCommentBlocks : Memo (List CommentBlock),
+  ffProseComments : Memo ProseComments,
   ffOracle : Memo Oracle,
   ffDeclLocs : Memo (List (Decl, Option Loc)),
   ffDupClauses : Memo (List DupClause),
@@ -154,6 +179,18 @@ public export data FileFacts = FileFacts {
 export
 factComments : FileFacts -> List Comment
 factComments ff = memoGet ff.ffComments
+
+export
+factCodeLines : FileFacts -> Array String
+factCodeLines ff = memoGet ff.ffCodeLines
+
+export
+factCommentBlocks : FileFacts -> List CommentBlock
+factCommentBlocks ff = memoGet ff.ffCommentBlocks
+
+export
+factProseComments : FileFacts -> ProseComments
+factProseComments ff = memoGet ff.ffProseComments
 
 export
 factOracle : FileFacts -> Oracle
@@ -512,6 +549,28 @@ mkStdlibIndex : String ->
 mkStdlibIndex stdDigest projDigest stdlibRows projectRows =
   StdlibIndex (mkProjectIndexWith stdDigest projDigest stdlibRows projectRows)
 
+-- The same over the project rows of each root, given as (canonical root, its
+-- files' row digests, their rows) (`lint_index.mkProjectIndexRoots`).
+export
+mkStdlibIndexRoots : String ->
+  List IndexRow ->
+  List (String, List String, List IndexRow) ->
+  StdlibIndex
+mkStdlibIndexRoots stdDigest stdlibRows roots =
+  StdlibIndex (mkProjectIndexRoots stdDigest stdlibRows roots)
+
+-- The same with the projects the roots depend on
+-- (`lint_index.mkProjectIndexDeps`).
+export
+mkStdlibIndexDeps : String ->
+  List IndexRow ->
+  List (String, List String, List IndexRow) ->
+  List (String, List String, List IndexRow) ->
+  List (String, List (String, String)) ->
+  StdlibIndex
+mkStdlibIndexDeps stdDigest stdlibRows roots depRoots deps =
+  StdlibIndex (mkProjectIndexDeps stdDigest stdlibRows roots depRoots deps)
+
 -- What a cached finding that read the index depends on (see
 -- `lint_index.indexFingerprint`).
 export
@@ -682,7 +741,7 @@ public export data DupClause = DupClause {
 (DUse false (UseGroup ("driver" "diagnostics") ((mem "Severity" true) (mem "Diag" true))))
 (DUse false (UseAlias ("driver" "diagnostic_value") "DV"))
 (DUse false (UseGroup ("support" "util") ((mem "listLen" false) (mem "filterList" false) (mem "lookupAssoc" false) (mem "anyList" false))))
-(DUse false (UseGroup ("tools" "lint_index") ((mem "IndexRow" true) (mem "RowKind" true) (mem "Ns" true) (mem "ProjectIndex" false) (mem "Answer" false) (mem "rowSig" false) (mem "emptyProjectIndex" false) (mem "mkProjectIndexWith" false) (mem "indexFingerprint" false) (mem "recording" false) (mem "recordedAnswers" false) (mem "answersHold" false) (mem "stdlibRowsNamed" false) (mem "stdlibValueNames" false) (mem "stdlibHasValueModule" false) (mem "withLocalModStates" false) (mem "localModAsked" false) (mem "localModOfKey" false))))
+(DUse false (UseGroup ("tools" "lint_index") ((mem "IndexRow" true) (mem "RowKind" true) (mem "Ns" true) (mem "ProjectIndex" false) (mem "Answer" false) (mem "rowSig" false) (mem "emptyProjectIndex" false) (mem "mkProjectIndexWith" false) (mem "mkProjectIndexRoots" false) (mem "mkProjectIndexDeps" false) (mem "indexFingerprint" false) (mem "recording" false) (mem "recordedAnswers" false) (mem "answersHold" false) (mem "stdlibRowsNamed" false) (mem "stdlibValueNames" false) (mem "stdlibHasValueModule" false) (mem "withLocalModStates" false) (mem "localModAsked" false) (mem "localModOfKey" false))))
 (DUse false (UseGroup ("tools" "printer") ((mem "ppTy" false))))
 (DUse false (UseGroup ("frontend" "exhaust") ((mem "Oracle" false))))
 (DUse false (UseGroup ("frontend" "lexer") ((mem "Comment" false))))
@@ -712,9 +771,17 @@ public export data DupClause = DupClause {
 (DFunDef false "fixLater" () (EVar "memoNew"))
 (DTypeSig true "findingFixOf" (TyFun (TyCon "Finding") (TyApp (TyCon "Option") (TyCon "Fix"))))
 (DFunDef false "findingFixOf" ((PVar "f")) (EApp (EVar "memoGet") (EFieldAccess (EVar "f") "fix")))
-(DData Public "FileFacts" () ((variant "FileFacts" (ConNamed (field "ffSrc" (TyCon "String")) (field "ffComments" (TyApp (TyCon "Memo") (TyApp (TyCon "List") (TyCon "Comment")))) (field "ffOracle" (TyApp (TyCon "Memo") (TyCon "Oracle"))) (field "ffDeclLocs" (TyApp (TyCon "Memo") (TyApp (TyCon "List") (TyTuple (TyCon "Decl") (TyApp (TyCon "Option") (TyCon "Loc")))))) (field "ffDupClauses" (TyApp (TyCon "Memo") (TyApp (TyCon "List") (TyCon "DupClause")))) (field "ffScopes" (TyApp (TyCon "Memo") (TyCon "FileScopes"))) (field "ffLines" (TyApp (TyCon "Memo") (TyApp (TyCon "Array") (TyCon "String")))) (field "ffLocalMods" (TyApp (TyCon "List") (TyCon "String"))) (field "ffCanonPath" (TyCon "String"))))) ())
+(DData Public "CommentBlock" () ((variant "CommentBlock" (ConNamed (field "blockFirst" (TyCon "Int")) (field "blockLast" (TyCon "Int")) (field "blockTrailing" (TyCon "Bool")) (field "blockText" (TyCon "String"))))) ())
+(DData Public "ProseComments" () ((variant "ProseComments" (ConNamed (field "proseBlocks" (TyApp (TyCon "List") (TyCon "Comment"))) (field "proseLines" (TyApp (TyCon "List") (TyCon "Comment")))))) ())
+(DData Public "FileFacts" () ((variant "FileFacts" (ConNamed (field "ffSrc" (TyCon "String")) (field "ffComments" (TyApp (TyCon "Memo") (TyApp (TyCon "List") (TyCon "Comment")))) (field "ffCodeLines" (TyApp (TyCon "Memo") (TyApp (TyCon "Array") (TyCon "String")))) (field "ffCommentBlocks" (TyApp (TyCon "Memo") (TyApp (TyCon "List") (TyCon "CommentBlock")))) (field "ffProseComments" (TyApp (TyCon "Memo") (TyCon "ProseComments"))) (field "ffOracle" (TyApp (TyCon "Memo") (TyCon "Oracle"))) (field "ffDeclLocs" (TyApp (TyCon "Memo") (TyApp (TyCon "List") (TyTuple (TyCon "Decl") (TyApp (TyCon "Option") (TyCon "Loc")))))) (field "ffDupClauses" (TyApp (TyCon "Memo") (TyApp (TyCon "List") (TyCon "DupClause")))) (field "ffScopes" (TyApp (TyCon "Memo") (TyCon "FileScopes"))) (field "ffLines" (TyApp (TyCon "Memo") (TyApp (TyCon "Array") (TyCon "String")))) (field "ffLocalMods" (TyApp (TyCon "List") (TyCon "String"))) (field "ffCanonPath" (TyCon "String"))))) ())
 (DTypeSig true "factComments" (TyFun (TyCon "FileFacts") (TyApp (TyCon "List") (TyCon "Comment"))))
 (DFunDef false "factComments" ((PVar "ff")) (EApp (EVar "memoGet") (EFieldAccess (EVar "ff") "ffComments")))
+(DTypeSig true "factCodeLines" (TyFun (TyCon "FileFacts") (TyApp (TyCon "Array") (TyCon "String"))))
+(DFunDef false "factCodeLines" ((PVar "ff")) (EApp (EVar "memoGet") (EFieldAccess (EVar "ff") "ffCodeLines")))
+(DTypeSig true "factCommentBlocks" (TyFun (TyCon "FileFacts") (TyApp (TyCon "List") (TyCon "CommentBlock"))))
+(DFunDef false "factCommentBlocks" ((PVar "ff")) (EApp (EVar "memoGet") (EFieldAccess (EVar "ff") "ffCommentBlocks")))
+(DTypeSig true "factProseComments" (TyFun (TyCon "FileFacts") (TyCon "ProseComments")))
+(DFunDef false "factProseComments" ((PVar "ff")) (EApp (EVar "memoGet") (EFieldAccess (EVar "ff") "ffProseComments")))
 (DTypeSig true "factOracle" (TyFun (TyCon "FileFacts") (TyCon "Oracle")))
 (DFunDef false "factOracle" ((PVar "ff")) (EApp (EVar "memoGet") (EFieldAccess (EVar "ff") "ffOracle")))
 (DTypeSig true "factDeclLocs" (TyFun (TyCon "FileFacts") (TyApp (TyCon "List") (TyTuple (TyCon "Decl") (TyApp (TyCon "Option") (TyCon "Loc"))))))
@@ -802,6 +869,10 @@ public export data DupClause = DupClause {
 (DFunDef false "emptyStdlibIndex" () (EApp (EVar "StdlibIndex") (EVar "emptyProjectIndex")))
 (DTypeSig true "mkStdlibIndex" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "IndexRow")) (TyFun (TyApp (TyCon "List") (TyCon "IndexRow")) (TyCon "StdlibIndex"))))))
 (DFunDef false "mkStdlibIndex" ((PVar "stdDigest") (PVar "projDigest") (PVar "stdlibRows") (PVar "projectRows")) (EApp (EVar "StdlibIndex") (EApp (EApp (EApp (EApp (EVar "mkProjectIndexWith") (EVar "stdDigest")) (EVar "projDigest")) (EVar "stdlibRows")) (EVar "projectRows"))))
+(DTypeSig true "mkStdlibIndexRoots" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "IndexRow")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "IndexRow")))) (TyCon "StdlibIndex")))))
+(DFunDef false "mkStdlibIndexRoots" ((PVar "stdDigest") (PVar "stdlibRows") (PVar "roots")) (EApp (EVar "StdlibIndex") (EApp (EApp (EApp (EVar "mkProjectIndexRoots") (EVar "stdDigest")) (EVar "stdlibRows")) (EVar "roots"))))
+(DTypeSig true "mkStdlibIndexDeps" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "IndexRow")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "IndexRow")))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "IndexRow")))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))))) (TyCon "StdlibIndex")))))))
+(DFunDef false "mkStdlibIndexDeps" ((PVar "stdDigest") (PVar "stdlibRows") (PVar "roots") (PVar "depRoots") (PVar "deps")) (EApp (EVar "StdlibIndex") (EApp (EApp (EApp (EApp (EApp (EVar "mkProjectIndexDeps") (EVar "stdDigest")) (EVar "stdlibRows")) (EVar "roots")) (EVar "depRoots")) (EVar "deps"))))
 (DTypeSig true "stdlibIndexFingerprint" (TyFun (TyCon "StdlibIndex") (TyCon "String")))
 (DFunDef false "stdlibIndexFingerprint" ((PCon "StdlibIndex" (PVar "ix"))) (EApp (EVar "indexFingerprint") (EVar "ix")))
 (DTypeSig true "projectIndexOf" (TyFun (TyCon "StdlibIndex") (TyCon "ProjectIndex")))
@@ -851,7 +922,7 @@ public export data DupClause = DupClause {
 (DUse false (UseGroup ("driver" "diagnostics") ((mem "Severity" true) (mem "Diag" true))))
 (DUse false (UseAlias ("driver" "diagnostic_value") "DV"))
 (DUse false (UseGroup ("support" "util") ((mem "listLen" false) (mem "filterList" false) (mem "lookupAssoc" false) (mem "anyList" false))))
-(DUse false (UseGroup ("tools" "lint_index") ((mem "IndexRow" true) (mem "RowKind" true) (mem "Ns" true) (mem "ProjectIndex" false) (mem "Answer" false) (mem "rowSig" false) (mem "emptyProjectIndex" false) (mem "mkProjectIndexWith" false) (mem "indexFingerprint" false) (mem "recording" false) (mem "recordedAnswers" false) (mem "answersHold" false) (mem "stdlibRowsNamed" false) (mem "stdlibValueNames" false) (mem "stdlibHasValueModule" false) (mem "withLocalModStates" false) (mem "localModAsked" false) (mem "localModOfKey" false))))
+(DUse false (UseGroup ("tools" "lint_index") ((mem "IndexRow" true) (mem "RowKind" true) (mem "Ns" true) (mem "ProjectIndex" false) (mem "Answer" false) (mem "rowSig" false) (mem "emptyProjectIndex" false) (mem "mkProjectIndexWith" false) (mem "mkProjectIndexRoots" false) (mem "mkProjectIndexDeps" false) (mem "indexFingerprint" false) (mem "recording" false) (mem "recordedAnswers" false) (mem "answersHold" false) (mem "stdlibRowsNamed" false) (mem "stdlibValueNames" false) (mem "stdlibHasValueModule" false) (mem "withLocalModStates" false) (mem "localModAsked" false) (mem "localModOfKey" false))))
 (DUse false (UseGroup ("tools" "printer") ((mem "ppTy" false))))
 (DUse false (UseGroup ("frontend" "exhaust") ((mem "Oracle" false))))
 (DUse false (UseGroup ("frontend" "lexer") ((mem "Comment" false))))
@@ -881,9 +952,17 @@ public export data DupClause = DupClause {
 (DFunDef false "fixLater" () (EVar "memoNew"))
 (DTypeSig true "findingFixOf" (TyFun (TyCon "Finding") (TyApp (TyCon "Option") (TyCon "Fix"))))
 (DFunDef false "findingFixOf" ((PVar "f")) (EApp (EVar "memoGet") (EFieldAccess (EVar "f") "fix")))
-(DData Public "FileFacts" () ((variant "FileFacts" (ConNamed (field "ffSrc" (TyCon "String")) (field "ffComments" (TyApp (TyCon "Memo") (TyApp (TyCon "List") (TyCon "Comment")))) (field "ffOracle" (TyApp (TyCon "Memo") (TyCon "Oracle"))) (field "ffDeclLocs" (TyApp (TyCon "Memo") (TyApp (TyCon "List") (TyTuple (TyCon "Decl") (TyApp (TyCon "Option") (TyCon "Loc")))))) (field "ffDupClauses" (TyApp (TyCon "Memo") (TyApp (TyCon "List") (TyCon "DupClause")))) (field "ffScopes" (TyApp (TyCon "Memo") (TyCon "FileScopes"))) (field "ffLines" (TyApp (TyCon "Memo") (TyApp (TyCon "Array") (TyCon "String")))) (field "ffLocalMods" (TyApp (TyCon "List") (TyCon "String"))) (field "ffCanonPath" (TyCon "String"))))) ())
+(DData Public "CommentBlock" () ((variant "CommentBlock" (ConNamed (field "blockFirst" (TyCon "Int")) (field "blockLast" (TyCon "Int")) (field "blockTrailing" (TyCon "Bool")) (field "blockText" (TyCon "String"))))) ())
+(DData Public "ProseComments" () ((variant "ProseComments" (ConNamed (field "proseBlocks" (TyApp (TyCon "List") (TyCon "Comment"))) (field "proseLines" (TyApp (TyCon "List") (TyCon "Comment")))))) ())
+(DData Public "FileFacts" () ((variant "FileFacts" (ConNamed (field "ffSrc" (TyCon "String")) (field "ffComments" (TyApp (TyCon "Memo") (TyApp (TyCon "List") (TyCon "Comment")))) (field "ffCodeLines" (TyApp (TyCon "Memo") (TyApp (TyCon "Array") (TyCon "String")))) (field "ffCommentBlocks" (TyApp (TyCon "Memo") (TyApp (TyCon "List") (TyCon "CommentBlock")))) (field "ffProseComments" (TyApp (TyCon "Memo") (TyCon "ProseComments"))) (field "ffOracle" (TyApp (TyCon "Memo") (TyCon "Oracle"))) (field "ffDeclLocs" (TyApp (TyCon "Memo") (TyApp (TyCon "List") (TyTuple (TyCon "Decl") (TyApp (TyCon "Option") (TyCon "Loc")))))) (field "ffDupClauses" (TyApp (TyCon "Memo") (TyApp (TyCon "List") (TyCon "DupClause")))) (field "ffScopes" (TyApp (TyCon "Memo") (TyCon "FileScopes"))) (field "ffLines" (TyApp (TyCon "Memo") (TyApp (TyCon "Array") (TyCon "String")))) (field "ffLocalMods" (TyApp (TyCon "List") (TyCon "String"))) (field "ffCanonPath" (TyCon "String"))))) ())
 (DTypeSig true "factComments" (TyFun (TyCon "FileFacts") (TyApp (TyCon "List") (TyCon "Comment"))))
 (DFunDef false "factComments" ((PVar "ff")) (EApp (EVar "memoGet") (EFieldAccess (EVar "ff") "ffComments")))
+(DTypeSig true "factCodeLines" (TyFun (TyCon "FileFacts") (TyApp (TyCon "Array") (TyCon "String"))))
+(DFunDef false "factCodeLines" ((PVar "ff")) (EApp (EVar "memoGet") (EFieldAccess (EVar "ff") "ffCodeLines")))
+(DTypeSig true "factCommentBlocks" (TyFun (TyCon "FileFacts") (TyApp (TyCon "List") (TyCon "CommentBlock"))))
+(DFunDef false "factCommentBlocks" ((PVar "ff")) (EApp (EVar "memoGet") (EFieldAccess (EVar "ff") "ffCommentBlocks")))
+(DTypeSig true "factProseComments" (TyFun (TyCon "FileFacts") (TyCon "ProseComments")))
+(DFunDef false "factProseComments" ((PVar "ff")) (EApp (EVar "memoGet") (EFieldAccess (EVar "ff") "ffProseComments")))
 (DTypeSig true "factOracle" (TyFun (TyCon "FileFacts") (TyCon "Oracle")))
 (DFunDef false "factOracle" ((PVar "ff")) (EApp (EVar "memoGet") (EFieldAccess (EVar "ff") "ffOracle")))
 (DTypeSig true "factDeclLocs" (TyFun (TyCon "FileFacts") (TyApp (TyCon "List") (TyTuple (TyCon "Decl") (TyApp (TyCon "Option") (TyCon "Loc"))))))
@@ -971,6 +1050,10 @@ public export data DupClause = DupClause {
 (DFunDef false "emptyStdlibIndex" () (EApp (EVar "StdlibIndex") (EVar "emptyProjectIndex")))
 (DTypeSig true "mkStdlibIndex" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "IndexRow")) (TyFun (TyApp (TyCon "List") (TyCon "IndexRow")) (TyCon "StdlibIndex"))))))
 (DFunDef false "mkStdlibIndex" ((PVar "stdDigest") (PVar "projDigest") (PVar "stdlibRows") (PVar "projectRows")) (EApp (EVar "StdlibIndex") (EApp (EApp (EApp (EApp (EVar "mkProjectIndexWith") (EVar "stdDigest")) (EVar "projDigest")) (EVar "stdlibRows")) (EVar "projectRows"))))
+(DTypeSig true "mkStdlibIndexRoots" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "IndexRow")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "IndexRow")))) (TyCon "StdlibIndex")))))
+(DFunDef false "mkStdlibIndexRoots" ((PVar "stdDigest") (PVar "stdlibRows") (PVar "roots")) (EApp (EVar "StdlibIndex") (EApp (EApp (EApp (EVar "mkProjectIndexRoots") (EVar "stdDigest")) (EVar "stdlibRows")) (EVar "roots"))))
+(DTypeSig true "mkStdlibIndexDeps" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "IndexRow")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "IndexRow")))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "IndexRow")))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))))) (TyCon "StdlibIndex")))))))
+(DFunDef false "mkStdlibIndexDeps" ((PVar "stdDigest") (PVar "stdlibRows") (PVar "roots") (PVar "depRoots") (PVar "deps")) (EApp (EVar "StdlibIndex") (EApp (EApp (EApp (EApp (EApp (EVar "mkProjectIndexDeps") (EVar "stdDigest")) (EVar "stdlibRows")) (EVar "roots")) (EVar "depRoots")) (EVar "deps"))))
 (DTypeSig true "stdlibIndexFingerprint" (TyFun (TyCon "StdlibIndex") (TyCon "String")))
 (DFunDef false "stdlibIndexFingerprint" ((PCon "StdlibIndex" (PVar "ix"))) (EApp (EVar "indexFingerprint") (EVar "ix")))
 (DTypeSig true "projectIndexOf" (TyFun (TyCon "StdlibIndex") (TyCon "ProjectIndex")))

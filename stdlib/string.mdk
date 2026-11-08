@@ -541,8 +541,8 @@ trim s =
    > trimAscii "\t x \r\n"
    "x"
 
-   > trimAscii "\u{00A0}x" == "\u{00A0}x"
-   True -}
+   > map charCode (toList (toChars (trimAscii "\u{00A0}x")))
+   [160, 120] -}
 export
 trimAscii : String -> String
 trimAscii s =
@@ -1051,7 +1051,7 @@ afterLineEnd a n i
   | isLineBreak (arrayGetUnsafe i a) = i + 1
   | otherwise = afterLineEnd a n (i + 1)
 
--- A character that ends a line other than `\r`: Python's `splitlines` set.
+-- A character that ends a line other than `\r`: Python's splitlines set.
 isLineBreak : Char -> Bool
 isLineBreak c =
   let k = charCode c

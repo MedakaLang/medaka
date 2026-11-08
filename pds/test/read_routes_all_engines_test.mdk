@@ -21,7 +21,7 @@
 
    The value test requires native and Wasm to print exactly `transcript`,
    which is hand-authored: each line is the answer the route is defined to
-   give. A host without the Wasm emitter, `node` or `wasm-tools` fails the
+   give. A host without the Wasm emitter, Node.js or `wasm-tools` fails the
    row rather than skipping the Wasm arm.
 
    The mutation test copies `pds/` into a scratch tree, breaks one line of

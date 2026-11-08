@@ -140,10 +140,10 @@ toU8Array : Bytes -> Array U8
 The bytes of `b` as an array of `U8`, in order.
 
 ```medaka
-> toU8Array (encodeUtf8 "hi") == [|104, 105|]
-True
-> toU8Array (fromU8Array [|7, 255|]) == [|7, 255|]
-True
+> toU8Array (encodeUtf8 "hi")
+[|104, 105|]
+> toU8Array (fromU8Array [|7, 255|])
+[|7, 255|]
 ```
 
 ## Reading

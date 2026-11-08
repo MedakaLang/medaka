@@ -1,5 +1,5 @@
 # META
-source_lines=347
+source_lines=343
 stages=DESUGAR,MARK
 # SOURCE
 -- lint rule rule-promissory-reader: a comment says a symbol has no reader yet, but the file reads it (#2550).
@@ -24,15 +24,14 @@ import tools.lint_core.{
   RuleMeta(..),
   Scope(..),
   StdlibIndex,
-  factComments,
+  CommentBlock(..),
+  factCodeLines,
+  factCommentBlocks,
   mkRule,
   noFix,
 }
 import tools.lint_shared.{
-  CommentBlock(..),
   codeLineAt,
-  codePortions,
-  commentBlocks,
   ruleNamePromissoryReader,
   trimWs,
 }
@@ -85,12 +84,10 @@ rulePromissoryReader : StdlibIndex ->
   List Decl ->
   List Finding
 rulePromissoryReader _ path facts _ _ =
-  let ls = splitNl facts.ffSrc
-  let comments = factComments facts
-  let codeLines = arrayFromList (codePortions ls comments 1)
+  let codeLines = factCodeLines facts
   flatMap
     (promissoryFinding path codeLines)
-    (promissoryClaims (commentBlocks comments codeLines))
+    (promissoryClaims (factCommentBlocks facts))
 
 -- Blocks whose (quote-stripped, lowercased) text makes a promissory claim, as
 -- (claim line, its raw text, the block).
@@ -98,18 +95,18 @@ promissoryClaims : List CommentBlock -> List (Int, String, CommentBlock)
 promissoryClaims blocks = flatMap promissoryClaimOf blocks
 
 promissoryClaimOf : CommentBlock -> List (Int, String, CommentBlock)
-promissoryClaimOf (b@(CommentBlock first _ _ text)) =
-  if not (mayBePromissory (stringToLower text)) then
+promissoryClaimOf b =
+  if not (mayBePromissory (stringToLower b.blockText)) then
     []
   else
-    let lines = splitNl text
+    let lines = splitNl b.blockText
     match promissoryLine lines 0
-      Some (i, l) => [(first + i, l, b)]
+      Some (i, l) => [(b.blockFirst + i, l, b)]
       None =>
         -- a claim wrapped across lines: test the block as one line
         let joined = joinWith " " lines
         if isPromissoryText (stringToLower (stripQuoted joined)) then
-          [(first, joined, b)]
+          [(b.blockFirst, joined, b)]
         else
           []
 
@@ -175,14 +172,13 @@ stripQuoted s =
 
 -- The subject of a claim, per the header's order.
 claimSubject : Array String -> (Int, String, CommentBlock) -> Option String
-claimSubject codeLines (line, text, CommentBlock _ last trailing _) =
-  match backtickedAfterReads text
-    Some n => Some n
-    None =>
-      if trailing then
-        declaredNameOf (codeLineAt codeLines line)
-      else
-        nextDeclaredName codeLines (last + 1)
+claimSubject codeLines (line, text, b) = match backtickedAfterReads text
+  Some n => Some n
+  None =>
+    if b.blockTrailing then
+      declaredNameOf (codeLineAt codeLines line)
+    else
+      nextDeclaredName codeLines (b.blockLast + 1)
 
 -- The backticked subject: the identifier right after "reads `" in the claim.
 backtickedAfterReads : String -> Option String
@@ -358,16 +354,16 @@ assignFollows cs n i0 = go i0
 (DUse false (UseGroup ("list") ((mem "last" false))))
 (DUse false (UseGroup ("support" "char") ((mem "isAlnum" false))))
 (DUse false (UseGroup ("regex") ((mem "Regex" false) (mem "Match" false) (mem "mustCompile" false) (mem "isMatch" false) (mem "find" false "reFind") (mem "findAll" false "reFindAll") (mem "replaceAll" false) (mem "escape" false))))
-(DUse false (UseGroup ("tools" "lint_core") ((mem "Category" true) (mem "FileFacts" true) (mem "Finding" true) (mem "Fixability" true) (mem "Ratchet" true) (mem "Rule" false) (mem "RuleMeta" true) (mem "Scope" true) (mem "StdlibIndex" false) (mem "factComments" false) (mem "mkRule" false) (mem "noFix" false))))
-(DUse false (UseGroup ("tools" "lint_shared") ((mem "CommentBlock" true) (mem "codeLineAt" false) (mem "codePortions" false) (mem "commentBlocks" false) (mem "ruleNamePromissoryReader" false) (mem "trimWs" false))))
+(DUse false (UseGroup ("tools" "lint_core") ((mem "Category" true) (mem "FileFacts" true) (mem "Finding" true) (mem "Fixability" true) (mem "Ratchet" true) (mem "Rule" false) (mem "RuleMeta" true) (mem "Scope" true) (mem "StdlibIndex" false) (mem "CommentBlock" true) (mem "factCodeLines" false) (mem "factCommentBlocks" false) (mem "mkRule" false) (mem "noFix" false))))
+(DUse false (UseGroup ("tools" "lint_shared") ((mem "codeLineAt" false) (mem "ruleNamePromissoryReader" false) (mem "trimWs" false))))
 (DTypeSig true "rule" (TyCon "Rule"))
 (DFunDef false "rule" () (EApp (EApp (EApp (EVar "mkRule") (ERecordCreate "RuleMeta" ((fa "name" (EVar "ruleNamePromissoryReader")) (fa "summary" (ELit (LString "comment claims a symbol has no reader yet (\"nothing reads this yet\", \"no reader yet\", \"do not add a reader\") but the file reads it (#2550)"))) (fa "doc" (ELit (LString "A comment claiming a symbol has no reader yet (\"nothing reads this yet\", \"no reader yet\", \"do not add a reader\") while the file reads it is stale and misleads the next editor (#2550). This enforces the repository comment register.\n\nBefore:\n  -- nothing reads this yet\n  cache = ...   -- read two screens down\nAfter:\n  delete or correct the comment"))) (fa "category" (EVar "Style")) (fa "scope" (EVar "Internal")) (fa "ratchet" (EVar "Gated")) (fa "defaultSeverity" (EVar "SevWarning")) (fa "fixability" (EVar "NotFixable")) (fa "needs" (EListLit))))) (EVar "rulePromissoryReader")) (EVar "None")))
 (DTypeSig false "rulePromissoryReader" (TyFun (TyCon "StdlibIndex") (TyFun (TyCon "String") (TyFun (TyCon "FileFacts") (TyFun (TyCon "Positions") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "Finding"))))))))
-(DFunDef false "rulePromissoryReader" (PWild (PVar "path") (PVar "facts") PWild PWild) (EBlock (DoLet false false (PVar "ls") (EApp (EVar "splitNl") (EFieldAccess (EVar "facts") "ffSrc"))) (DoLet false false (PVar "comments") (EApp (EVar "factComments") (EVar "facts"))) (DoLet false false (PVar "codeLines") (EApp (EVar "arrayFromList") (EApp (EApp (EApp (EVar "codePortions") (EVar "ls")) (EVar "comments")) (ELit (LInt 1))))) (DoExpr (EApp (EApp (EVar "flatMap") (EApp (EApp (EVar "promissoryFinding") (EVar "path")) (EVar "codeLines"))) (EApp (EVar "promissoryClaims") (EApp (EApp (EVar "commentBlocks") (EVar "comments")) (EVar "codeLines")))))))
+(DFunDef false "rulePromissoryReader" (PWild (PVar "path") (PVar "facts") PWild PWild) (EBlock (DoLet false false (PVar "codeLines") (EApp (EVar "factCodeLines") (EVar "facts"))) (DoExpr (EApp (EApp (EVar "flatMap") (EApp (EApp (EVar "promissoryFinding") (EVar "path")) (EVar "codeLines"))) (EApp (EVar "promissoryClaims") (EApp (EVar "factCommentBlocks") (EVar "facts")))))))
 (DTypeSig false "promissoryClaims" (TyFun (TyApp (TyCon "List") (TyCon "CommentBlock")) (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "String") (TyCon "CommentBlock")))))
 (DFunDef false "promissoryClaims" ((PVar "blocks")) (EApp (EApp (EVar "flatMap") (EVar "promissoryClaimOf")) (EVar "blocks")))
 (DTypeSig false "promissoryClaimOf" (TyFun (TyCon "CommentBlock") (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "String") (TyCon "CommentBlock")))))
-(DFunDef false "promissoryClaimOf" ((PAs "b" (PCon "CommentBlock" (PVar "first") PWild PWild (PVar "text")))) (EIf (EApp (EVar "not") (EApp (EVar "mayBePromissory") (EApp (EVar "stringToLower") (EVar "text")))) (EListLit) (EBlock (DoLet false false (PVar "lines") (EApp (EVar "splitNl") (EVar "text"))) (DoExpr (EMatch (EApp (EApp (EVar "promissoryLine") (EVar "lines")) (ELit (LInt 0))) (arm (PCon "Some" (PTuple (PVar "i") (PVar "l"))) () (EListLit (ETuple (EBinOp "+" (EVar "first") (EVar "i")) (EVar "l") (EVar "b")))) (arm (PCon "None") () (EBlock (DoLet false false (PVar "joined") (EApp (EApp (EVar "joinWith") (ELit (LString " "))) (EVar "lines"))) (DoExpr (EIf (EApp (EVar "isPromissoryText") (EApp (EVar "stringToLower") (EApp (EVar "stripQuoted") (EVar "joined")))) (EListLit (ETuple (EVar "first") (EVar "joined") (EVar "b"))) (EListLit))))))))))
+(DFunDef false "promissoryClaimOf" ((PVar "b")) (EIf (EApp (EVar "not") (EApp (EVar "mayBePromissory") (EApp (EVar "stringToLower") (EFieldAccess (EVar "b") "blockText")))) (EListLit) (EBlock (DoLet false false (PVar "lines") (EApp (EVar "splitNl") (EFieldAccess (EVar "b") "blockText"))) (DoExpr (EMatch (EApp (EApp (EVar "promissoryLine") (EVar "lines")) (ELit (LInt 0))) (arm (PCon "Some" (PTuple (PVar "i") (PVar "l"))) () (EListLit (ETuple (EBinOp "+" (EFieldAccess (EVar "b") "blockFirst") (EVar "i")) (EVar "l") (EVar "b")))) (arm (PCon "None") () (EBlock (DoLet false false (PVar "joined") (EApp (EApp (EVar "joinWith") (ELit (LString " "))) (EVar "lines"))) (DoExpr (EIf (EApp (EVar "isPromissoryText") (EApp (EVar "stringToLower") (EApp (EVar "stripQuoted") (EVar "joined")))) (EListLit (ETuple (EFieldAccess (EVar "b") "blockFirst") (EVar "joined") (EVar "b"))) (EListLit))))))))))
 (DTypeSig false "mayBePromissory" (TyFun (TyCon "String") (TyCon "Bool")))
 (DFunDef false "mayBePromissory" ((PVar "low")) (EBinOp "||" (EApp (EVar "isSome") (EApp (EApp (EVar "stringIndexOf") (ELit (LString "yet"))) (EVar "low"))) (EApp (EVar "isSome") (EApp (EApp (EVar "stringIndexOf") (ELit (LString "reader"))) (EVar "low")))))
 (DTypeSig false "promissoryLine" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "Int") (TyApp (TyCon "Option") (TyTuple (TyCon "Int") (TyCon "String"))))))
@@ -388,7 +384,7 @@ assignFollows cs n i0 = go i0
 (DTypeSig false "stripQuoted" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "stripQuoted" ((PVar "s")) (EBlock (DoLet false false (PVar "quotes") (EApp (EApp (EVar "reFindAll") (EVar "quoteCharRe")) (EVar "s"))) (DoLet false false (PVar "truncated") (EIf (EBinOp "==" (EBinOp "%" (EApp (EVar "listLen") (EVar "quotes")) (ELit (LInt 2))) (ELit (LInt 1))) (EMatch (EApp (EVar "last") (EVar "quotes")) (arm (PCon "Some" (PVar "m")) () (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 0))) (EFieldAccess (EVar "m") "start")) (EVar "s"))) (arm (PCon "None") () (EVar "s"))) (EVar "s"))) (DoExpr (EApp (EApp (EApp (EVar "replaceAll") (EVar "pairedQuoteRe")) (ELit (LString " "))) (EVar "truncated")))))
 (DTypeSig false "claimSubject" (TyFun (TyApp (TyCon "Array") (TyCon "String")) (TyFun (TyTuple (TyCon "Int") (TyCon "String") (TyCon "CommentBlock")) (TyApp (TyCon "Option") (TyCon "String")))))
-(DFunDef false "claimSubject" ((PVar "codeLines") (PTuple (PVar "line") (PVar "text") (PCon "CommentBlock" PWild (PVar "last") (PVar "trailing") PWild))) (EMatch (EApp (EVar "backtickedAfterReads") (EVar "text")) (arm (PCon "Some" (PVar "n")) () (EApp (EVar "Some") (EVar "n"))) (arm (PCon "None") () (EIf (EVar "trailing") (EApp (EVar "declaredNameOf") (EApp (EApp (EVar "codeLineAt") (EVar "codeLines")) (EVar "line"))) (EApp (EApp (EVar "nextDeclaredName") (EVar "codeLines")) (EBinOp "+" (EVar "last") (ELit (LInt 1))))))))
+(DFunDef false "claimSubject" ((PVar "codeLines") (PTuple (PVar "line") (PVar "text") (PVar "b"))) (EMatch (EApp (EVar "backtickedAfterReads") (EVar "text")) (arm (PCon "Some" (PVar "n")) () (EApp (EVar "Some") (EVar "n"))) (arm (PCon "None") () (EIf (EFieldAccess (EVar "b") "blockTrailing") (EApp (EVar "declaredNameOf") (EApp (EApp (EVar "codeLineAt") (EVar "codeLines")) (EVar "line"))) (EApp (EApp (EVar "nextDeclaredName") (EVar "codeLines")) (EBinOp "+" (EFieldAccess (EVar "b") "blockLast") (ELit (LInt 1))))))))
 (DTypeSig false "backtickedAfterReads" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String"))))
 (DFunDef false "backtickedAfterReads" ((PVar "t")) (EBlock (DoLet false false (PVar "lower") (EApp (EVar "stringToLower") (EVar "t"))) (DoExpr (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "stringIndexOf") (ELit (LString "reads `"))) (EVar "lower"))) (ELam ((PVar "i")) (ELet false (PVar "start") (EBinOp "+" (EVar "i") (EApp (EVar "stringLength") (ELit (LString "reads `")))) (ELet false (PVar "rest") (EApp (EApp (EApp (EVar "stringSlice") (EVar "start")) (EApp (EVar "stringLength") (EVar "t"))) (EVar "t")) (EApp (EApp (EVar "map") (ELam ((PVar "j")) (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 0))) (EVar "j")) (EVar "rest")))) (EApp (EApp (EVar "stringIndexOf") (ELit (LString "`"))) (EVar "rest"))))))))))
 (DTypeSig false "nextDeclaredName" (TyFun (TyApp (TyCon "Array") (TyCon "String")) (TyFun (TyCon "Int") (TyApp (TyCon "Option") (TyCon "String")))))
@@ -440,16 +436,16 @@ assignFollows cs n i0 = go i0
 (DUse false (UseGroup ("list") ((mem "last" false))))
 (DUse false (UseGroup ("support" "char") ((mem "isAlnum" false))))
 (DUse false (UseGroup ("regex") ((mem "Regex" false) (mem "Match" false) (mem "mustCompile" false) (mem "isMatch" false) (mem "find" false "reFind") (mem "findAll" false "reFindAll") (mem "replaceAll" false) (mem "escape" false))))
-(DUse false (UseGroup ("tools" "lint_core") ((mem "Category" true) (mem "FileFacts" true) (mem "Finding" true) (mem "Fixability" true) (mem "Ratchet" true) (mem "Rule" false) (mem "RuleMeta" true) (mem "Scope" true) (mem "StdlibIndex" false) (mem "factComments" false) (mem "mkRule" false) (mem "noFix" false))))
-(DUse false (UseGroup ("tools" "lint_shared") ((mem "CommentBlock" true) (mem "codeLineAt" false) (mem "codePortions" false) (mem "commentBlocks" false) (mem "ruleNamePromissoryReader" false) (mem "trimWs" false))))
+(DUse false (UseGroup ("tools" "lint_core") ((mem "Category" true) (mem "FileFacts" true) (mem "Finding" true) (mem "Fixability" true) (mem "Ratchet" true) (mem "Rule" false) (mem "RuleMeta" true) (mem "Scope" true) (mem "StdlibIndex" false) (mem "CommentBlock" true) (mem "factCodeLines" false) (mem "factCommentBlocks" false) (mem "mkRule" false) (mem "noFix" false))))
+(DUse false (UseGroup ("tools" "lint_shared") ((mem "codeLineAt" false) (mem "ruleNamePromissoryReader" false) (mem "trimWs" false))))
 (DTypeSig true "rule" (TyCon "Rule"))
 (DFunDef false "rule" () (EApp (EApp (EApp (EVar "mkRule") (ERecordCreate "RuleMeta" ((fa "name" (EVar "ruleNamePromissoryReader")) (fa "summary" (ELit (LString "comment claims a symbol has no reader yet (\"nothing reads this yet\", \"no reader yet\", \"do not add a reader\") but the file reads it (#2550)"))) (fa "doc" (ELit (LString "A comment claiming a symbol has no reader yet (\"nothing reads this yet\", \"no reader yet\", \"do not add a reader\") while the file reads it is stale and misleads the next editor (#2550). This enforces the repository comment register.\n\nBefore:\n  -- nothing reads this yet\n  cache = ...   -- read two screens down\nAfter:\n  delete or correct the comment"))) (fa "category" (EVar "Style")) (fa "scope" (EVar "Internal")) (fa "ratchet" (EVar "Gated")) (fa "defaultSeverity" (EVar "SevWarning")) (fa "fixability" (EVar "NotFixable")) (fa "needs" (EListLit))))) (EVar "rulePromissoryReader")) (EVar "None")))
 (DTypeSig false "rulePromissoryReader" (TyFun (TyCon "StdlibIndex") (TyFun (TyCon "String") (TyFun (TyCon "FileFacts") (TyFun (TyCon "Positions") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "Finding"))))))))
-(DFunDef false "rulePromissoryReader" (PWild (PVar "path") (PVar "facts") PWild PWild) (EBlock (DoLet false false (PVar "ls") (EApp (EVar "splitNl") (EFieldAccess (EVar "facts") "ffSrc"))) (DoLet false false (PVar "comments") (EApp (EVar "factComments") (EVar "facts"))) (DoLet false false (PVar "codeLines") (EApp (EVar "arrayFromList") (EApp (EApp (EApp (EVar "codePortions") (EVar "ls")) (EVar "comments")) (ELit (LInt 1))))) (DoExpr (EApp (EApp (EDictApp "flatMap") (EApp (EApp (EVar "promissoryFinding") (EVar "path")) (EVar "codeLines"))) (EApp (EVar "promissoryClaims") (EApp (EApp (EVar "commentBlocks") (EVar "comments")) (EVar "codeLines")))))))
+(DFunDef false "rulePromissoryReader" (PWild (PVar "path") (PVar "facts") PWild PWild) (EBlock (DoLet false false (PVar "codeLines") (EApp (EVar "factCodeLines") (EVar "facts"))) (DoExpr (EApp (EApp (EDictApp "flatMap") (EApp (EApp (EVar "promissoryFinding") (EVar "path")) (EVar "codeLines"))) (EApp (EVar "promissoryClaims") (EApp (EVar "factCommentBlocks") (EVar "facts")))))))
 (DTypeSig false "promissoryClaims" (TyFun (TyApp (TyCon "List") (TyCon "CommentBlock")) (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "String") (TyCon "CommentBlock")))))
 (DFunDef false "promissoryClaims" ((PVar "blocks")) (EApp (EApp (EDictApp "flatMap") (EVar "promissoryClaimOf")) (EVar "blocks")))
 (DTypeSig false "promissoryClaimOf" (TyFun (TyCon "CommentBlock") (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "String") (TyCon "CommentBlock")))))
-(DFunDef false "promissoryClaimOf" ((PAs "b" (PCon "CommentBlock" (PVar "first") PWild PWild (PVar "text")))) (EIf (EApp (EVar "not") (EApp (EVar "mayBePromissory") (EApp (EVar "stringToLower") (EVar "text")))) (EListLit) (EBlock (DoLet false false (PVar "lines") (EApp (EVar "splitNl") (EVar "text"))) (DoExpr (EMatch (EApp (EApp (EVar "promissoryLine") (EVar "lines")) (ELit (LInt 0))) (arm (PCon "Some" (PTuple (PVar "i") (PVar "l"))) () (EListLit (ETuple (EBinOp "+" (EVar "first") (EVar "i")) (EVar "l") (EVar "b")))) (arm (PCon "None") () (EBlock (DoLet false false (PVar "joined") (EApp (EApp (EVar "joinWith") (ELit (LString " "))) (EVar "lines"))) (DoExpr (EIf (EApp (EVar "isPromissoryText") (EApp (EVar "stringToLower") (EApp (EVar "stripQuoted") (EVar "joined")))) (EListLit (ETuple (EVar "first") (EVar "joined") (EVar "b"))) (EListLit))))))))))
+(DFunDef false "promissoryClaimOf" ((PVar "b")) (EIf (EApp (EVar "not") (EApp (EVar "mayBePromissory") (EApp (EVar "stringToLower") (EFieldAccess (EVar "b") "blockText")))) (EListLit) (EBlock (DoLet false false (PVar "lines") (EApp (EVar "splitNl") (EFieldAccess (EVar "b") "blockText"))) (DoExpr (EMatch (EApp (EApp (EVar "promissoryLine") (EVar "lines")) (ELit (LInt 0))) (arm (PCon "Some" (PTuple (PVar "i") (PVar "l"))) () (EListLit (ETuple (EBinOp "+" (EFieldAccess (EVar "b") "blockFirst") (EVar "i")) (EVar "l") (EVar "b")))) (arm (PCon "None") () (EBlock (DoLet false false (PVar "joined") (EApp (EApp (EVar "joinWith") (ELit (LString " "))) (EVar "lines"))) (DoExpr (EIf (EApp (EVar "isPromissoryText") (EApp (EVar "stringToLower") (EApp (EVar "stripQuoted") (EVar "joined")))) (EListLit (ETuple (EFieldAccess (EVar "b") "blockFirst") (EVar "joined") (EVar "b"))) (EListLit))))))))))
 (DTypeSig false "mayBePromissory" (TyFun (TyCon "String") (TyCon "Bool")))
 (DFunDef false "mayBePromissory" ((PVar "low")) (EBinOp "||" (EApp (EVar "isSome") (EApp (EApp (EVar "stringIndexOf") (ELit (LString "yet"))) (EVar "low"))) (EApp (EVar "isSome") (EApp (EApp (EVar "stringIndexOf") (ELit (LString "reader"))) (EVar "low")))))
 (DTypeSig false "promissoryLine" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "Int") (TyApp (TyCon "Option") (TyTuple (TyCon "Int") (TyCon "String"))))))
@@ -470,7 +466,7 @@ assignFollows cs n i0 = go i0
 (DTypeSig false "stripQuoted" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "stripQuoted" ((PVar "s")) (EBlock (DoLet false false (PVar "quotes") (EApp (EApp (EVar "reFindAll") (EVar "quoteCharRe")) (EVar "s"))) (DoLet false false (PVar "truncated") (EIf (EBinOp "==" (EBinOp "%" (EApp (EVar "listLen") (EVar "quotes")) (ELit (LInt 2))) (ELit (LInt 1))) (EMatch (EApp (EVar "last") (EVar "quotes")) (arm (PCon "Some" (PVar "m")) () (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 0))) (EFieldAccess (EVar "m") "start")) (EVar "s"))) (arm (PCon "None") () (EVar "s"))) (EVar "s"))) (DoExpr (EApp (EApp (EApp (EVar "replaceAll") (EVar "pairedQuoteRe")) (ELit (LString " "))) (EVar "truncated")))))
 (DTypeSig false "claimSubject" (TyFun (TyApp (TyCon "Array") (TyCon "String")) (TyFun (TyTuple (TyCon "Int") (TyCon "String") (TyCon "CommentBlock")) (TyApp (TyCon "Option") (TyCon "String")))))
-(DFunDef false "claimSubject" ((PVar "codeLines") (PTuple (PVar "line") (PVar "text") (PCon "CommentBlock" PWild (PVar "last") (PVar "trailing") PWild))) (EMatch (EApp (EVar "backtickedAfterReads") (EVar "text")) (arm (PCon "Some" (PVar "n")) () (EApp (EVar "Some") (EVar "n"))) (arm (PCon "None") () (EIf (EVar "trailing") (EApp (EVar "declaredNameOf") (EApp (EApp (EVar "codeLineAt") (EVar "codeLines")) (EVar "line"))) (EApp (EApp (EVar "nextDeclaredName") (EVar "codeLines")) (EBinOp "+" (EVar "last") (ELit (LInt 1))))))))
+(DFunDef false "claimSubject" ((PVar "codeLines") (PTuple (PVar "line") (PVar "text") (PVar "b"))) (EMatch (EApp (EVar "backtickedAfterReads") (EVar "text")) (arm (PCon "Some" (PVar "n")) () (EApp (EVar "Some") (EVar "n"))) (arm (PCon "None") () (EIf (EFieldAccess (EVar "b") "blockTrailing") (EApp (EVar "declaredNameOf") (EApp (EApp (EVar "codeLineAt") (EVar "codeLines")) (EVar "line"))) (EApp (EApp (EVar "nextDeclaredName") (EVar "codeLines")) (EBinOp "+" (EFieldAccess (EVar "b") "blockLast") (ELit (LInt 1))))))))
 (DTypeSig false "backtickedAfterReads" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String"))))
 (DFunDef false "backtickedAfterReads" ((PVar "t")) (EBlock (DoLet false false (PVar "lower") (EApp (EVar "stringToLower") (EVar "t"))) (DoExpr (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "stringIndexOf") (ELit (LString "reads `"))) (EVar "lower"))) (ELam ((PVar "i")) (ELet false (PVar "start") (EBinOp "+" (EVar "i") (EApp (EVar "stringLength") (ELit (LString "reads `")))) (ELet false (PVar "rest") (EApp (EApp (EApp (EVar "stringSlice") (EVar "start")) (EApp (EVar "stringLength") (EVar "t"))) (EVar "t")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "j")) (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 0))) (EVar "j")) (EVar "rest")))) (EApp (EApp (EVar "stringIndexOf") (ELit (LString "`"))) (EVar "rest"))))))))))
 (DTypeSig false "nextDeclaredName" (TyFun (TyApp (TyCon "Array") (TyCon "String")) (TyFun (TyCon "Int") (TyApp (TyCon "Option") (TyCon "String")))))

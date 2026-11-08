@@ -33,7 +33,10 @@
 #
 # Scenarios 1-3 also assert the CACHE HIT COUNT, via the one thing a hit is
 # observable through without adding CLI surface: a hit writes no shard, a miss
-# rewrites one. So "N shards changed" == "N misses". That is what proves the
+# rewrites one. So "N shards changed" == "N misses". The one exception is a hit
+# made against a new index because its recorded answers still hold: its shard
+# is rewritten once under the new index key with nothing else changed
+# (`rekeyed_only`), so the next run hits through the key. That is what proves the
 # cache is actually hitting rather than silently re-linting everything and
 # passing scenario 1 trivially. Wall-clock is deliberately NOT asserted — timing
 # gates are noisy and this suite runs on shared hosted runners.
@@ -97,6 +100,24 @@ shard_state() {
 # the NEW state, i.e. a shard that is new or has a new inode.
 changed_shards() {
   comm -13 "$1" "$2" | wc -l | tr -d ' '
+}
+
+# The shards rewritten between two snapshots whose bytes moved anywhere but in
+# the index-key field, the fifth atom (`lint_cache.encodeEntry`), against the
+# copy of the cache in $3 taken at the first snapshot: the re-linted ones.
+relinted_shards() {
+  comm -13 "$1" "$2" | while read -r name _; do
+    if [ -f "$3/$name" ] && rekeyed_only "$3/$name" "$CACHE/$name"; then
+      continue
+    fi
+    printf '%s\n' "$name"
+  done | wc -l | tr -d ' '
+}
+
+rekeyed_only() {
+  awk 'NR == 1 { $5 = "KEY" } { print }' "$1" > "$WORK/rekey.old"
+  awk 'NR == 1 { $5 = "KEY" } { print }' "$2" > "$WORK/rekey.new"
+  same "$WORK/rekey.old" "$WORK/rekey.new"
 }
 
 # ── the corpus ────────────────────────────────────────────────────────────────
@@ -174,7 +195,8 @@ fi
 
 # ── 2. edit invalidation ─────────────────────────────────────────────────────
 # Append a finding-bearing decl to one cached file. The warm run must report it,
-# and must re-lint ONLY that file.
+# and must re-lint ONLY that file. The new declaration moves the index key, so
+# the other shards are re-keyed, and the run after that rewrites none.
 cat >> "$WORK/corpus/bool-simplify.mdk" <<'EOF'
 
 editedProbe : Bool -> Bool
@@ -182,6 +204,7 @@ editedProbe b = if b then True else False
 EOF
 before="$WORK/s2.before"; after="$WORK/s2.after"
 shard_state > "$before"
+rm -rf "$WORK/s2.copy"; cp -R "$CACHE" "$WORK/s2.copy"
 lint_cached "$WORK/warm2.txt"
 shard_state > "$after"
 lint_plain "$WORK/cold2.txt"
@@ -192,11 +215,21 @@ else
   bad "2a edited file: warm == uncached" "$(diff "$WORK/cold2.txt" "$WORK/warm2.txt" | head -5)"
 fi
 
-n_changed="$(changed_shards "$before" "$after")"
-if [ "$n_changed" -eq 1 ]; then
-  ok "2b edit re-linted exactly the edited file (1 shard rewritten)"
+n_relinted="$(relinted_shards "$before" "$after" "$WORK/s2.copy")"
+if [ "$n_relinted" -eq 1 ]; then
+  ok "2b edit re-linted exactly the edited file (1 shard re-linted, $(changed_shards "$before" "$after") rewritten)"
 else
-  bad "2b edit re-linted exactly the edited file" "$n_changed shards rewritten, expected 1"
+  bad "2b edit re-linted exactly the edited file" "$n_relinted shards re-linted, expected 1"
+fi
+
+shard_state > "$before"
+lint_cached "$WORK/warm2b.txt"
+shard_state > "$after"
+n_changed="$(changed_shards "$before" "$after")"
+if [ "$n_changed" -eq 0 ] && same "$WORK/cold2.txt" "$WORK/warm2b.txt"; then
+  ok "2c the next warm run hits every file through the new key (0 shards rewritten)"
+else
+  bad "2c the next warm run hits every file through the new key" "$n_changed shard(s) rewritten"
 fi
 
 # ── 3. CROSS-FILE INVALIDATION — the scenario that earns this gate ───────────
@@ -527,7 +560,8 @@ CACHE="$CACHE_SAVE"
 # the active `--only`/`--disable` set never reads it — but a `--cache` POPULATE
 # run persists the FULL rule roster regardless of which rules are
 # active, so populating with every index-reading rule disabled (`rule-stdlib-reimpl`,
-# `rule-let-underscore-unit`, `rule-discarded-result`, `rule-walker-wildcard`) must not poison the
+# `rule-let-underscore-unit`, `rule-discarded-result`, `rule-walker-wildcard`,
+# `rule-comment-stale-backtick`) must not poison the
 # entry with a degraded (empty) stdlib index: a LATER default-rules `--cache`
 # read of the same entry must still see the finding.
 # corpus/stdlib-reimpl.mdk (copied in from test/lint_rule_fixtures above) reimplements
@@ -538,7 +572,7 @@ CACHE="$CACHE_SAVE"
 rm -rf "$CACHE" "$XDG_CACHE_HOME" corpus8
 mkdir corpus8
 cp corpus/stdlib-reimpl.mdk corpus8/
-DISABLE8=rule-stdlib-reimpl,rule-let-underscore-unit,rule-discarded-result,rule-walker-wildcard
+DISABLE8=rule-stdlib-reimpl,rule-let-underscore-unit,rule-discarded-result,rule-walker-wildcard,rule-comment-stale-backtick
 "$MEDAKA" lint --disable "$DISABLE8" --cache corpus8 > "$WORK/warm8_populate.txt" 2>&1
 printf '%s\n' "$?" >> "$WORK/warm8_populate.txt"
 if grep -q 'rule-stdlib-reimpl' "$WORK/warm8_populate.txt"; then

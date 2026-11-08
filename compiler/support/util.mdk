@@ -10,6 +10,7 @@ import support.ordmap.{OrdMap, omLookup, omInsert, omEmpty}
 import support.opcount.{opBump}
 import support.path.{dirOf}
 import list.{reverse, zip}
+import hash_map.{HashMap, setInPlace}
 import string.{join, split, startsWith as stdStartsWith}
 
 -- `opBump` counts one scan step for the perf gate's OP-COUNT arm (#884); it is a
@@ -347,7 +348,7 @@ editLoop (ac :: acs) bs i (p0 :: prest) =
   editLoop acs bs (i + 1) (i :: editRow ac bs i p0 prest)
 editLoop (_ :: _) _ _ [] = []
 
--- build one new row: `left` = newRow[j-1], `diag` = prev[j-1], `prevRest` = prev[j..]
+-- build one new row: `left` = newRow[j-1], `diag` = prev[j-1], the rest of prev = prev[j..]
 editRow : Char -> List Char -> Int -> Int -> List Int -> List Int
 editRow ac (bc :: bcs) left diag (pj :: pjs) =
   let cost = if ac == bc then 0 else 1
@@ -405,6 +406,14 @@ export
 orElseOpt : Option a -> Option a -> Option a
 orElseOpt (Some x) _ = Some x
 orElseOpt None y = y
+
+-- Adds every name to a HashMap used as a set, in place.
+export
+insertNames : List String -> HashMap String Unit -> Unit
+insertNames [] _ = ()
+insertNames (n :: rest) s =
+  setInPlace n () s
+  insertNames rest s
 
 -- Sub-array of [lo, hi) as a char array.
 arraySubChars : Array Char -> Int -> Int -> Array Char

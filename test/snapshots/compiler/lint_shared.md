@@ -1,5 +1,5 @@
 # META
-source_lines=1122
+source_lines=1192
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/tools/lint_shared.mdk — helpers used by more than one lint module:
@@ -14,18 +14,19 @@ import frontend.ast.{
 import frontend.parser.{Positions(..), DeclPos, positionsDecls, declPosLine}
 import support.util.{
   contains, filterList, splitOnChar, joinWith, startsWith, listLen, anyList,
-  joinNl, dedupBy
+  joinNl, dedupBy, insertNames
 }
-import list.{sortBy, last, reverse, findMap}
+import list.{sortBy, last, reverse, findMap, partition}
 import array.{get as arrayGet}
 import string.{split, isUpper, words, unwords, trim, trimLeft}
 import support.path.{stripMdk}
 import regex.{Regex, mustCompile, find as reFind, escape, isMatch}
 import frontend.lexer.{Comment, commentLine, commentText, commentCol}
 import tools.lint_core.{
-  Applicability(..), Ctx(..), DirScope(..), Directive(..), FileFacts(..),
-  Finding(..), Fix(..), FixEdit(..), Memo, StdlibIndex, Visitor(..), factLines,
-  factScopes, fixLater, stdlibKnowsModule, stdlibSigIn
+  Applicability(..), CommentBlock(..), Ctx(..), DirScope(..), Directive(..),
+  FileFacts(..), ProseComments(..), Finding(..), Fix(..), FixEdit(..), Memo,
+  StdlibIndex, Visitor(..), factLines, factScopes, fixLater, stdlibKnowsModule,
+  stdlibSigIn
 }
 import tools.lint_fix.{Binding(..), parenIfNeeded}
 import tools.lint_scope.{
@@ -33,7 +34,7 @@ import tools.lint_scope.{
 }
 export import frontend.ast_walk.{childExprs, mapChildExprs, stmtExprs}
 import frontend.ast_walk.{DeclBody(..), declBodies}
-import hash_map.{HashMap, new, setInPlace}
+import hash_map.{HashMap, new}
 import tools.printer.{exprToString}
 import ir.sexp.{exprSexp}
 import frontend.exhaust.{Oracle, oGetCtorSiblings}
@@ -217,7 +218,7 @@ ruleNamePreludeShadow = "rule-prelude-shadow"
 -- `rule-stdlib-reimpl` does NOT use this: its exemption is per (path, name)
 -- OWNERSHIP, not per path — see `firstMatchingModule` below.  A blanket path skip
 -- would wrongly exempt a stdlib file that only CONSUMES a name it doesn't own
--- (`stdlib/toml.mdk` reimplementing `list.reverse` as `listReverse`) right
+-- (`stdlib/toml.mdk` reimplementing `list.reverse` as listReverse) right
 -- alongside the file that legitimately defines it.
 export
 isStdlibPath : String -> Bool
@@ -431,7 +432,7 @@ paramIndexGo p (pat :: rest) i
 -- one clause: replace the param at position k with the arm pattern, body = arm
 -- rhs.  Special case: a `PWild` arm whose body references the scrutinee `p` is
 -- rendered with `PVar p` instead of `_`, re-binding the scrutinee so the body's
--- reference stays valid (the bail in `matchParamFixVar` has already rejected any
+-- reference stays valid (the bail in the match-param fix has already rejected any
 -- UNSAFE — non-wildcard — mention).
 export
 armToClause : Bool -> String -> String -> List Pat -> Int -> Arm -> Decl
@@ -1027,11 +1028,7 @@ codePortions (l :: rest) (c :: cs) n
     stringSlice 0 (commentCol c) l :: codePortions rest cs (n + 1)
   | otherwise = l :: codePortions rest (c :: cs) (n + 1)
 
--- One claim candidate per comment BLOCK: consecutive full-line comments form a
--- block; a trailing comment (code before it on its line) is a block of its own.
--- Fields: first line, last line, trailing?, the joined comment text.
-public export data CommentBlock = CommentBlock Int Int Bool String
-
+-- The comments grouped into `CommentBlock`s against the code portion of each line.
 export
 commentBlocks : List Comment -> Array String -> List CommentBlock
 commentBlocks [] _ = []
@@ -1039,10 +1036,22 @@ commentBlocks (c :: rest) codeLines =
   let line = commentLine c
   let trailing = trimWs (codeLineAt codeLines line) /= ""
   if trailing then
-    CommentBlock line line True (commentText c) :: commentBlocks rest codeLines
+    let block = CommentBlock {
+      blockFirst = line,
+      blockLast = line,
+      blockTrailing = True,
+      blockText = commentText c,
+    }
+    block :: commentBlocks rest codeLines
   else match commentBlockExtend rest codeLines line (commentText c)
     (lastLine, text, rest2) =>
-      CommentBlock line lastLine False text :: commentBlocks rest2 codeLines
+      let block = CommentBlock {
+        blockFirst = line,
+        blockLast = lastLine,
+        blockTrailing = False,
+        blockText = text,
+      }
+      block :: commentBlocks rest2 codeLines
 
 commentBlockExtend : List Comment ->
   Array String ->
@@ -1056,6 +1065,29 @@ commentBlockExtend (c :: rest) codeLines last text
     commentBlockExtend rest codeLines (last + 1) "\{text}\n\{commentText c}"
   | otherwise = (last, text, c :: rest)
 
+-- The comments split into the block comments and the `--` comments with only
+-- blanks before them on their line, against `srcLines`, the source split on
+-- `\n`.  A comment in column 0 needs no look at its line.
+export
+proseComments : Array String -> List Comment -> ProseComments
+proseComments srcLines comments =
+  let (blocks, dashes) = partition isBlockComment comments
+  ProseComments {
+    proseBlocks = blocks,
+    proseLines = filterList (ownLine srcLines) dashes,
+  }
+
+isBlockComment : Comment -> Bool
+isBlockComment c = startsWith "{-" (commentText c)
+
+ownLine : Array String -> Comment -> Bool
+ownLine srcLines c =
+  let i = commentLine c - 1
+  commentCol c == 0
+    || i >= 0
+      && i < arrayLength srcLines
+      && trim (stringSlice 0 (commentCol c) (arrayGetUnsafe i srcLines)) == ""
+
 export
 codeLineAt : Array String -> Int -> String
 codeLineAt codeLines line
@@ -1068,14 +1100,8 @@ export
 nameSetOf : List String -> HashMap String Unit
 nameSetOf names =
   let s = new ()
-  nameSetInto names s
+  insertNames names s
   s
-
-nameSetInto : List String -> HashMap String Unit -> Unit
-nameSetInto [] _ = ()
-nameSetInto (n :: rest) s =
-  setInPlace n () s
-  nameSetInto rest s
 
 -- The span the fix replaces.  An unparenthesised `match` starts at its keyword,
 -- which its own `ELoc` gives, but that `ELoc` runs to the layout token after the
@@ -1115,6 +1141,50 @@ export
 ruleNamePassthroughArm : String
 ruleNamePassthroughArm = "rule-passthrough-arm"
 
+export
+ruleNameCommentStaleBacktick : String
+ruleNameCommentStaleBacktick = "rule-comment-stale-backtick"
+
+export
+ruleNameDoctestEqualsTrue : String
+ruleNameDoctestEqualsTrue = "rule-doctest-equals-true"
+
+export
+ruleNameCommentHistory : String
+ruleNameCommentHistory = "rule-comment-history"
+
+export
+ruleNameCommentRuling : String
+ruleNameCommentRuling = "rule-comment-ruling"
+
+export
+ruleNameCommentTombstone : String
+ruleNameCommentTombstone = "rule-comment-tombstone"
+
+export
+ruleNameCommentEmoji : String
+ruleNameCommentEmoji = "rule-comment-emoji"
+
+export
+ruleNameCommentDraft : String
+ruleNameCommentDraft = "rule-comment-draft"
+
+export
+ruleNameCommentDeictic : String
+ruleNameCommentDeictic = "rule-comment-deictic"
+
+export
+ruleNameCommentDeadPath : String
+ruleNameCommentDeadPath = "rule-comment-dead-path"
+
+export
+ruleNameCommentProvenanceId : String
+ruleNameCommentProvenanceId = "rule-comment-provenance-id"
+
+export
+ruleNameCommentShout : String
+ruleNameCommentShout = "rule-comment-shout"
+
 -- Columns of leading whitespace on a source line.
 export
 indentWidth : String -> Int
@@ -1128,19 +1198,19 @@ isCodeText l = not (trim l == "" || startsWith "--" (trim l))
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Loc" true) (mem "Expr" true) (mem "Decl" true) (mem "noBinderId" false) (mem "noDeclLoc" false) (mem "Ty" true) (mem "Pat" true) (mem "UseMember" true) (mem "Guard" true) (mem "Arm" true) (mem "ImplMethod" true) (mem "DoStmt" true) (mem "Section" true) (mem "InterpPart" true) (mem "GuardArm" true) (mem "FieldAssign" true) (mem "LetBind" true) (mem "FunClause" true))))
 (DUse false (UseGroup ("frontend" "parser") ((mem "Positions" true) (mem "DeclPos" false) (mem "positionsDecls" false) (mem "declPosLine" false))))
-(DUse false (UseGroup ("support" "util") ((mem "contains" false) (mem "filterList" false) (mem "splitOnChar" false) (mem "joinWith" false) (mem "startsWith" false) (mem "listLen" false) (mem "anyList" false) (mem "joinNl" false) (mem "dedupBy" false))))
-(DUse false (UseGroup ("list") ((mem "sortBy" false) (mem "last" false) (mem "reverse" false) (mem "findMap" false))))
+(DUse false (UseGroup ("support" "util") ((mem "contains" false) (mem "filterList" false) (mem "splitOnChar" false) (mem "joinWith" false) (mem "startsWith" false) (mem "listLen" false) (mem "anyList" false) (mem "joinNl" false) (mem "dedupBy" false) (mem "insertNames" false))))
+(DUse false (UseGroup ("list") ((mem "sortBy" false) (mem "last" false) (mem "reverse" false) (mem "findMap" false) (mem "partition" false))))
 (DUse false (UseGroup ("array") ((mem "get" false "arrayGet"))))
 (DUse false (UseGroup ("string") ((mem "split" false) (mem "isUpper" false) (mem "words" false) (mem "unwords" false) (mem "trim" false) (mem "trimLeft" false))))
 (DUse false (UseGroup ("support" "path") ((mem "stripMdk" false))))
 (DUse false (UseGroup ("regex") ((mem "Regex" false) (mem "mustCompile" false) (mem "find" false "reFind") (mem "escape" false) (mem "isMatch" false))))
 (DUse false (UseGroup ("frontend" "lexer") ((mem "Comment" false) (mem "commentLine" false) (mem "commentText" false) (mem "commentCol" false))))
-(DUse false (UseGroup ("tools" "lint_core") ((mem "Applicability" true) (mem "Ctx" true) (mem "DirScope" true) (mem "Directive" true) (mem "FileFacts" true) (mem "Finding" true) (mem "Fix" true) (mem "FixEdit" true) (mem "Memo" false) (mem "StdlibIndex" false) (mem "Visitor" true) (mem "factLines" false) (mem "factScopes" false) (mem "fixLater" false) (mem "stdlibKnowsModule" false) (mem "stdlibSigIn" false))))
+(DUse false (UseGroup ("tools" "lint_core") ((mem "Applicability" true) (mem "CommentBlock" true) (mem "Ctx" true) (mem "DirScope" true) (mem "Directive" true) (mem "FileFacts" true) (mem "ProseComments" true) (mem "Finding" true) (mem "Fix" true) (mem "FixEdit" true) (mem "Memo" false) (mem "StdlibIndex" false) (mem "Visitor" true) (mem "factLines" false) (mem "factScopes" false) (mem "fixLater" false) (mem "stdlibKnowsModule" false) (mem "stdlibSigIn" false))))
 (DUse false (UseGroup ("tools" "lint_fix") ((mem "Binding" true) (mem "parenIfNeeded" false))))
 (DUse false (UseGroup ("tools" "lint_scope") ((mem "BinderKind" true) (mem "Binder" true) (mem "binderOf" false) (mem "bindersNamed" false) (mem "wildImports" false))))
 (DUse true (UseGroup ("frontend" "ast_walk") ((mem "childExprs" false) (mem "mapChildExprs" false) (mem "stmtExprs" false))))
 (DUse false (UseGroup ("frontend" "ast_walk") ((mem "DeclBody" true) (mem "declBodies" false))))
-(DUse false (UseGroup ("hash_map") ((mem "HashMap" false) (mem "new" false) (mem "setInPlace" false))))
+(DUse false (UseGroup ("hash_map") ((mem "HashMap" false) (mem "new" false))))
 (DUse false (UseGroup ("tools" "printer") ((mem "exprToString" false))))
 (DUse false (UseGroup ("ir" "sexp") ((mem "exprSexp" false))))
 (DUse false (UseGroup ("frontend" "exhaust") ((mem "Oracle" false) (mem "oGetCtorSiblings" false))))
@@ -1463,20 +1533,22 @@ isCodeText l = not (trim l == "" || startsWith "--" (trim l))
 (DFunDef false "codePortions" ((PList) PWild PWild) (EListLit))
 (DFunDef false "codePortions" ((PCons (PVar "l") (PVar "rest")) (PList) (PVar "n")) (EBinOp "::" (EVar "l") (EApp (EApp (EApp (EVar "codePortions") (EVar "rest")) (EListLit)) (EBinOp "+" (EVar "n") (ELit (LInt 1))))))
 (DFunDef false "codePortions" ((PCons (PVar "l") (PVar "rest")) (PCons (PVar "c") (PVar "cs")) (PVar "n")) (EIf (EBinOp "<" (EApp (EVar "commentLine") (EVar "c")) (EVar "n")) (EApp (EApp (EApp (EVar "codePortions") (EBinOp "::" (EVar "l") (EVar "rest"))) (EVar "cs")) (EVar "n")) (EIf (EBinOp "==" (EApp (EVar "commentLine") (EVar "c")) (EVar "n")) (EBinOp "::" (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 0))) (EApp (EVar "commentCol") (EVar "c"))) (EVar "l")) (EApp (EApp (EApp (EVar "codePortions") (EVar "rest")) (EVar "cs")) (EBinOp "+" (EVar "n") (ELit (LInt 1))))) (EIf (EVar "otherwise") (EBinOp "::" (EVar "l") (EApp (EApp (EApp (EVar "codePortions") (EVar "rest")) (EBinOp "::" (EVar "c") (EVar "cs"))) (EBinOp "+" (EVar "n") (ELit (LInt 1))))) (EApp (EVar "__fallthrough__") (ELit LUnit))))))
-(DData Public "CommentBlock" () ((variant "CommentBlock" (ConPos (TyCon "Int") (TyCon "Int") (TyCon "Bool") (TyCon "String")))) ())
 (DTypeSig true "commentBlocks" (TyFun (TyApp (TyCon "List") (TyCon "Comment")) (TyFun (TyApp (TyCon "Array") (TyCon "String")) (TyApp (TyCon "List") (TyCon "CommentBlock")))))
 (DFunDef false "commentBlocks" ((PList) PWild) (EListLit))
-(DFunDef false "commentBlocks" ((PCons (PVar "c") (PVar "rest")) (PVar "codeLines")) (EBlock (DoLet false false (PVar "line") (EApp (EVar "commentLine") (EVar "c"))) (DoLet false false (PVar "trailing") (EBinOp "/=" (EApp (EVar "trimWs") (EApp (EApp (EVar "codeLineAt") (EVar "codeLines")) (EVar "line"))) (ELit (LString "")))) (DoExpr (EIf (EVar "trailing") (EBinOp "::" (EApp (EApp (EApp (EApp (EVar "CommentBlock") (EVar "line")) (EVar "line")) (EVar "True")) (EApp (EVar "commentText") (EVar "c"))) (EApp (EApp (EVar "commentBlocks") (EVar "rest")) (EVar "codeLines"))) (EMatch (EApp (EApp (EApp (EApp (EVar "commentBlockExtend") (EVar "rest")) (EVar "codeLines")) (EVar "line")) (EApp (EVar "commentText") (EVar "c"))) (arm (PTuple (PVar "lastLine") (PVar "text") (PVar "rest2")) () (EBinOp "::" (EApp (EApp (EApp (EApp (EVar "CommentBlock") (EVar "line")) (EVar "lastLine")) (EVar "False")) (EVar "text")) (EApp (EApp (EVar "commentBlocks") (EVar "rest2")) (EVar "codeLines")))))))))
+(DFunDef false "commentBlocks" ((PCons (PVar "c") (PVar "rest")) (PVar "codeLines")) (EBlock (DoLet false false (PVar "line") (EApp (EVar "commentLine") (EVar "c"))) (DoLet false false (PVar "trailing") (EBinOp "/=" (EApp (EVar "trimWs") (EApp (EApp (EVar "codeLineAt") (EVar "codeLines")) (EVar "line"))) (ELit (LString "")))) (DoExpr (EIf (EVar "trailing") (EBlock (DoLet false false (PVar "block") (ERecordCreate "CommentBlock" ((fa "blockFirst" (EVar "line")) (fa "blockLast" (EVar "line")) (fa "blockTrailing" (EVar "True")) (fa "blockText" (EApp (EVar "commentText") (EVar "c")))))) (DoExpr (EBinOp "::" (EVar "block") (EApp (EApp (EVar "commentBlocks") (EVar "rest")) (EVar "codeLines"))))) (EMatch (EApp (EApp (EApp (EApp (EVar "commentBlockExtend") (EVar "rest")) (EVar "codeLines")) (EVar "line")) (EApp (EVar "commentText") (EVar "c"))) (arm (PTuple (PVar "lastLine") (PVar "text") (PVar "rest2")) () (EBlock (DoLet false false (PVar "block") (ERecordCreate "CommentBlock" ((fa "blockFirst" (EVar "line")) (fa "blockLast" (EVar "lastLine")) (fa "blockTrailing" (EVar "False")) (fa "blockText" (EVar "text"))))) (DoExpr (EBinOp "::" (EVar "block") (EApp (EApp (EVar "commentBlocks") (EVar "rest2")) (EVar "codeLines")))))))))))
 (DTypeSig false "commentBlockExtend" (TyFun (TyApp (TyCon "List") (TyCon "Comment")) (TyFun (TyApp (TyCon "Array") (TyCon "String")) (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyTuple (TyCon "Int") (TyCon "String") (TyApp (TyCon "List") (TyCon "Comment"))))))))
 (DFunDef false "commentBlockExtend" ((PList) PWild (PVar "last") (PVar "text")) (ETuple (EVar "last") (EVar "text") (EListLit)))
 (DFunDef false "commentBlockExtend" ((PCons (PVar "c") (PVar "rest")) (PVar "codeLines") (PVar "last") (PVar "text")) (EIf (EBinOp "&&" (EBinOp "==" (EApp (EVar "commentLine") (EVar "c")) (EBinOp "+" (EVar "last") (ELit (LInt 1)))) (EBinOp "==" (EApp (EVar "trimWs") (EApp (EApp (EVar "codeLineAt") (EVar "codeLines")) (EBinOp "+" (EVar "last") (ELit (LInt 1))))) (ELit (LString "")))) (EApp (EApp (EApp (EApp (EVar "commentBlockExtend") (EVar "rest")) (EVar "codeLines")) (EBinOp "+" (EVar "last") (ELit (LInt 1)))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "text"))) (ELit (LString "\n"))) (EApp (EVar "$core.display") (EApp (EVar "commentText") (EVar "c")))) (ELit (LString "")))) (EIf (EVar "otherwise") (ETuple (EVar "last") (EVar "text") (EBinOp "::" (EVar "c") (EVar "rest"))) (EApp (EVar "__fallthrough__") (ELit LUnit)))))
+(DTypeSig true "proseComments" (TyFun (TyApp (TyCon "Array") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "Comment")) (TyCon "ProseComments"))))
+(DFunDef false "proseComments" ((PVar "srcLines") (PVar "comments")) (EBlock (DoLet false false (PTuple (PVar "blocks") (PVar "dashes")) (EApp (EApp (EVar "partition") (EVar "isBlockComment")) (EVar "comments"))) (DoExpr (ERecordCreate "ProseComments" ((fa "proseBlocks" (EVar "blocks")) (fa "proseLines" (EApp (EApp (EVar "filterList") (EApp (EVar "ownLine") (EVar "srcLines"))) (EVar "dashes"))))))))
+(DTypeSig false "isBlockComment" (TyFun (TyCon "Comment") (TyCon "Bool")))
+(DFunDef false "isBlockComment" ((PVar "c")) (EApp (EApp (EVar "startsWith") (ELit (LString "{-"))) (EApp (EVar "commentText") (EVar "c"))))
+(DTypeSig false "ownLine" (TyFun (TyApp (TyCon "Array") (TyCon "String")) (TyFun (TyCon "Comment") (TyCon "Bool"))))
+(DFunDef false "ownLine" ((PVar "srcLines") (PVar "c")) (EBlock (DoLet false false (PVar "i") (EBinOp "-" (EApp (EVar "commentLine") (EVar "c")) (ELit (LInt 1)))) (DoExpr (EBinOp "||" (EBinOp "==" (EApp (EVar "commentCol") (EVar "c")) (ELit (LInt 0))) (EBinOp "&&" (EBinOp "&&" (EBinOp ">=" (EVar "i") (ELit (LInt 0))) (EBinOp "<" (EVar "i") (EApp (EVar "arrayLength") (EVar "srcLines")))) (EBinOp "==" (EApp (EVar "trim") (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 0))) (EApp (EVar "commentCol") (EVar "c"))) (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "srcLines")))) (ELit (LString ""))))))))
 (DTypeSig true "codeLineAt" (TyFun (TyApp (TyCon "Array") (TyCon "String")) (TyFun (TyCon "Int") (TyCon "String"))))
 (DFunDef false "codeLineAt" ((PVar "codeLines") (PVar "line")) (EIf (EBinOp "&&" (EBinOp ">=" (EVar "line") (ELit (LInt 1))) (EBinOp "<=" (EVar "line") (EApp (EVar "arrayLength") (EVar "codeLines")))) (EApp (EApp (EVar "arrayGetUnsafe") (EBinOp "-" (EVar "line") (ELit (LInt 1)))) (EVar "codeLines")) (EIf (EVar "otherwise") (ELit (LString "")) (EApp (EVar "__fallthrough__") (ELit LUnit)))))
 (DTypeSig true "nameSetOf" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyCon "Unit"))))
-(DFunDef false "nameSetOf" ((PVar "names")) (EBlock (DoLet false false (PVar "s") (EApp (EVar "new") (ELit LUnit))) (DoExpr (EApp (EApp (EVar "nameSetInto") (EVar "names")) (EVar "s"))) (DoExpr (EVar "s"))))
-(DTypeSig false "nameSetInto" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyCon "Unit")) (TyCon "Unit"))))
-(DFunDef false "nameSetInto" ((PList) PWild) (ELit LUnit))
-(DFunDef false "nameSetInto" ((PCons (PVar "n") (PVar "rest")) (PVar "s")) (EBlock (DoExpr (EApp (EApp (EApp (EVar "setInPlace") (EVar "n")) (ELit LUnit)) (EVar "s"))) (DoExpr (EApp (EApp (EVar "nameSetInto") (EVar "rest")) (EVar "s")))))
+(DFunDef false "nameSetOf" ((PVar "names")) (EBlock (DoLet false false (PVar "s") (EApp (EVar "new") (ELit LUnit))) (DoExpr (EApp (EApp (EVar "insertNames") (EVar "names")) (EVar "s"))) (DoExpr (EVar "s"))))
 (DTypeSig true "matchSpan" (TyFun (TyCon "FileFacts") (TyFun (TyCon "Ctx") (TyFun (TyCon "Expr") (TyApp (TyCon "Option") (TyCon "Loc"))))))
 (DFunDef false "matchSpan" ((PVar "facts") (PVar "ctx") (PCon "EMatch" PWild (PVar "arms"))) (EMatch (ETuple (EFieldAccess (EVar "ctx") "ctxOwn") (EApp (EVar "lastArmSpan") (EVar "arms"))) (arm (PTuple (PCon "Some" (PAs "own" (PCon "Loc" (PVar "f") (PVar "sl") (PVar "sc") PWild PWild))) (PCon "Some" (PCon "Loc" PWild PWild PWild (PVar "el") (PVar "ec")))) () (EIf (EApp (EApp (EApp (EVar "parenAt") (EVar "facts")) (EVar "sl")) (EVar "sc")) (EApp (EVar "Some") (EVar "own")) (EApp (EVar "Some") (EApp (EApp (EApp (EApp (EApp (EVar "Loc") (EVar "f")) (EVar "sl")) (EVar "sc")) (EVar "el")) (EVar "ec"))))) (arm PWild () (EVar "None"))))
 (DFunDef false "matchSpan" (PWild PWild PWild) (EVar "None"))
@@ -1492,6 +1564,28 @@ isCodeText l = not (trim l == "" || startsWith "--" (trim l))
 (DFunDef false "ruleNameThreadedInvariant" () (ELit (LString "rule-threaded-invariant")))
 (DTypeSig true "ruleNamePassthroughArm" (TyCon "String"))
 (DFunDef false "ruleNamePassthroughArm" () (ELit (LString "rule-passthrough-arm")))
+(DTypeSig true "ruleNameCommentStaleBacktick" (TyCon "String"))
+(DFunDef false "ruleNameCommentStaleBacktick" () (ELit (LString "rule-comment-stale-backtick")))
+(DTypeSig true "ruleNameDoctestEqualsTrue" (TyCon "String"))
+(DFunDef false "ruleNameDoctestEqualsTrue" () (ELit (LString "rule-doctest-equals-true")))
+(DTypeSig true "ruleNameCommentHistory" (TyCon "String"))
+(DFunDef false "ruleNameCommentHistory" () (ELit (LString "rule-comment-history")))
+(DTypeSig true "ruleNameCommentRuling" (TyCon "String"))
+(DFunDef false "ruleNameCommentRuling" () (ELit (LString "rule-comment-ruling")))
+(DTypeSig true "ruleNameCommentTombstone" (TyCon "String"))
+(DFunDef false "ruleNameCommentTombstone" () (ELit (LString "rule-comment-tombstone")))
+(DTypeSig true "ruleNameCommentEmoji" (TyCon "String"))
+(DFunDef false "ruleNameCommentEmoji" () (ELit (LString "rule-comment-emoji")))
+(DTypeSig true "ruleNameCommentDraft" (TyCon "String"))
+(DFunDef false "ruleNameCommentDraft" () (ELit (LString "rule-comment-draft")))
+(DTypeSig true "ruleNameCommentDeictic" (TyCon "String"))
+(DFunDef false "ruleNameCommentDeictic" () (ELit (LString "rule-comment-deictic")))
+(DTypeSig true "ruleNameCommentDeadPath" (TyCon "String"))
+(DFunDef false "ruleNameCommentDeadPath" () (ELit (LString "rule-comment-dead-path")))
+(DTypeSig true "ruleNameCommentProvenanceId" (TyCon "String"))
+(DFunDef false "ruleNameCommentProvenanceId" () (ELit (LString "rule-comment-provenance-id")))
+(DTypeSig true "ruleNameCommentShout" (TyCon "String"))
+(DFunDef false "ruleNameCommentShout" () (ELit (LString "rule-comment-shout")))
 (DTypeSig true "indentWidth" (TyFun (TyCon "String") (TyCon "Int")))
 (DFunDef false "indentWidth" ((PVar "l")) (EBinOp "-" (EApp (EVar "stringLength") (EVar "l")) (EApp (EVar "stringLength") (EApp (EVar "trimLeft") (EVar "l")))))
 (DTypeSig true "isCodeText" (TyFun (TyCon "String") (TyCon "Bool")))
@@ -1500,19 +1594,19 @@ isCodeText l = not (trim l == "" || startsWith "--" (trim l))
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Loc" true) (mem "Expr" true) (mem "Decl" true) (mem "noBinderId" false) (mem "noDeclLoc" false) (mem "Ty" true) (mem "Pat" true) (mem "UseMember" true) (mem "Guard" true) (mem "Arm" true) (mem "ImplMethod" true) (mem "DoStmt" true) (mem "Section" true) (mem "InterpPart" true) (mem "GuardArm" true) (mem "FieldAssign" true) (mem "LetBind" true) (mem "FunClause" true))))
 (DUse false (UseGroup ("frontend" "parser") ((mem "Positions" true) (mem "DeclPos" false) (mem "positionsDecls" false) (mem "declPosLine" false))))
-(DUse false (UseGroup ("support" "util") ((mem "contains" false) (mem "filterList" false) (mem "splitOnChar" false) (mem "joinWith" false) (mem "startsWith" false) (mem "listLen" false) (mem "anyList" false) (mem "joinNl" false) (mem "dedupBy" false))))
-(DUse false (UseGroup ("list") ((mem "sortBy" false) (mem "last" false) (mem "reverse" false) (mem "findMap" false))))
+(DUse false (UseGroup ("support" "util") ((mem "contains" false) (mem "filterList" false) (mem "splitOnChar" false) (mem "joinWith" false) (mem "startsWith" false) (mem "listLen" false) (mem "anyList" false) (mem "joinNl" false) (mem "dedupBy" false) (mem "insertNames" false))))
+(DUse false (UseGroup ("list") ((mem "sortBy" false) (mem "last" false) (mem "reverse" false) (mem "findMap" false) (mem "partition" false))))
 (DUse false (UseGroup ("array") ((mem "get" false "arrayGet"))))
 (DUse false (UseGroup ("string") ((mem "split" false) (mem "isUpper" false) (mem "words" false) (mem "unwords" false) (mem "trim" false) (mem "trimLeft" false))))
 (DUse false (UseGroup ("support" "path") ((mem "stripMdk" false))))
 (DUse false (UseGroup ("regex") ((mem "Regex" false) (mem "mustCompile" false) (mem "find" false "reFind") (mem "escape" false) (mem "isMatch" false))))
 (DUse false (UseGroup ("frontend" "lexer") ((mem "Comment" false) (mem "commentLine" false) (mem "commentText" false) (mem "commentCol" false))))
-(DUse false (UseGroup ("tools" "lint_core") ((mem "Applicability" true) (mem "Ctx" true) (mem "DirScope" true) (mem "Directive" true) (mem "FileFacts" true) (mem "Finding" true) (mem "Fix" true) (mem "FixEdit" true) (mem "Memo" false) (mem "StdlibIndex" false) (mem "Visitor" true) (mem "factLines" false) (mem "factScopes" false) (mem "fixLater" false) (mem "stdlibKnowsModule" false) (mem "stdlibSigIn" false))))
+(DUse false (UseGroup ("tools" "lint_core") ((mem "Applicability" true) (mem "CommentBlock" true) (mem "Ctx" true) (mem "DirScope" true) (mem "Directive" true) (mem "FileFacts" true) (mem "ProseComments" true) (mem "Finding" true) (mem "Fix" true) (mem "FixEdit" true) (mem "Memo" false) (mem "StdlibIndex" false) (mem "Visitor" true) (mem "factLines" false) (mem "factScopes" false) (mem "fixLater" false) (mem "stdlibKnowsModule" false) (mem "stdlibSigIn" false))))
 (DUse false (UseGroup ("tools" "lint_fix") ((mem "Binding" true) (mem "parenIfNeeded" false))))
 (DUse false (UseGroup ("tools" "lint_scope") ((mem "BinderKind" true) (mem "Binder" true) (mem "binderOf" false) (mem "bindersNamed" false) (mem "wildImports" false))))
 (DUse true (UseGroup ("frontend" "ast_walk") ((mem "childExprs" false) (mem "mapChildExprs" false) (mem "stmtExprs" false))))
 (DUse false (UseGroup ("frontend" "ast_walk") ((mem "DeclBody" true) (mem "declBodies" false))))
-(DUse false (UseGroup ("hash_map") ((mem "HashMap" false) (mem "new" false) (mem "setInPlace" false))))
+(DUse false (UseGroup ("hash_map") ((mem "HashMap" false) (mem "new" false))))
 (DUse false (UseGroup ("tools" "printer") ((mem "exprToString" false))))
 (DUse false (UseGroup ("ir" "sexp") ((mem "exprSexp" false))))
 (DUse false (UseGroup ("frontend" "exhaust") ((mem "Oracle" false) (mem "oGetCtorSiblings" false))))
@@ -1835,20 +1929,22 @@ isCodeText l = not (trim l == "" || startsWith "--" (trim l))
 (DFunDef false "codePortions" ((PList) PWild PWild) (EListLit))
 (DFunDef false "codePortions" ((PCons (PVar "l") (PVar "rest")) (PList) (PVar "n")) (EBinOp "::" (EVar "l") (EApp (EApp (EApp (EVar "codePortions") (EVar "rest")) (EListLit)) (EBinOp "+" (EVar "n") (ELit (LInt 1))))))
 (DFunDef false "codePortions" ((PCons (PVar "l") (PVar "rest")) (PCons (PVar "c") (PVar "cs")) (PVar "n")) (EIf (EBinOp "<" (EApp (EVar "commentLine") (EVar "c")) (EVar "n")) (EApp (EApp (EApp (EVar "codePortions") (EBinOp "::" (EVar "l") (EVar "rest"))) (EVar "cs")) (EVar "n")) (EIf (EBinOp "==" (EApp (EVar "commentLine") (EVar "c")) (EVar "n")) (EBinOp "::" (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 0))) (EApp (EVar "commentCol") (EVar "c"))) (EVar "l")) (EApp (EApp (EApp (EVar "codePortions") (EVar "rest")) (EVar "cs")) (EBinOp "+" (EVar "n") (ELit (LInt 1))))) (EIf (EVar "otherwise") (EBinOp "::" (EVar "l") (EApp (EApp (EApp (EVar "codePortions") (EVar "rest")) (EBinOp "::" (EVar "c") (EVar "cs"))) (EBinOp "+" (EVar "n") (ELit (LInt 1))))) (EApp (EVar "__fallthrough__") (ELit LUnit))))))
-(DData Public "CommentBlock" () ((variant "CommentBlock" (ConPos (TyCon "Int") (TyCon "Int") (TyCon "Bool") (TyCon "String")))) ())
 (DTypeSig true "commentBlocks" (TyFun (TyApp (TyCon "List") (TyCon "Comment")) (TyFun (TyApp (TyCon "Array") (TyCon "String")) (TyApp (TyCon "List") (TyCon "CommentBlock")))))
 (DFunDef false "commentBlocks" ((PList) PWild) (EListLit))
-(DFunDef false "commentBlocks" ((PCons (PVar "c") (PVar "rest")) (PVar "codeLines")) (EBlock (DoLet false false (PVar "line") (EApp (EVar "commentLine") (EVar "c"))) (DoLet false false (PVar "trailing") (EBinOp "/=" (EApp (EVar "trimWs") (EApp (EApp (EVar "codeLineAt") (EVar "codeLines")) (EVar "line"))) (ELit (LString "")))) (DoExpr (EIf (EVar "trailing") (EBinOp "::" (EApp (EApp (EApp (EApp (EVar "CommentBlock") (EVar "line")) (EVar "line")) (EVar "True")) (EApp (EVar "commentText") (EVar "c"))) (EApp (EApp (EVar "commentBlocks") (EVar "rest")) (EVar "codeLines"))) (EMatch (EApp (EApp (EApp (EApp (EVar "commentBlockExtend") (EVar "rest")) (EVar "codeLines")) (EVar "line")) (EApp (EVar "commentText") (EVar "c"))) (arm (PTuple (PVar "lastLine") (PVar "text") (PVar "rest2")) () (EBinOp "::" (EApp (EApp (EApp (EApp (EVar "CommentBlock") (EVar "line")) (EVar "lastLine")) (EVar "False")) (EVar "text")) (EApp (EApp (EVar "commentBlocks") (EVar "rest2")) (EVar "codeLines")))))))))
+(DFunDef false "commentBlocks" ((PCons (PVar "c") (PVar "rest")) (PVar "codeLines")) (EBlock (DoLet false false (PVar "line") (EApp (EVar "commentLine") (EVar "c"))) (DoLet false false (PVar "trailing") (EBinOp "/=" (EApp (EVar "trimWs") (EApp (EApp (EVar "codeLineAt") (EVar "codeLines")) (EVar "line"))) (ELit (LString "")))) (DoExpr (EIf (EVar "trailing") (EBlock (DoLet false false (PVar "block") (ERecordCreate "CommentBlock" ((fa "blockFirst" (EVar "line")) (fa "blockLast" (EVar "line")) (fa "blockTrailing" (EVar "True")) (fa "blockText" (EApp (EVar "commentText") (EVar "c")))))) (DoExpr (EBinOp "::" (EVar "block") (EApp (EApp (EVar "commentBlocks") (EVar "rest")) (EVar "codeLines"))))) (EMatch (EApp (EApp (EApp (EApp (EVar "commentBlockExtend") (EVar "rest")) (EVar "codeLines")) (EVar "line")) (EApp (EVar "commentText") (EVar "c"))) (arm (PTuple (PVar "lastLine") (PVar "text") (PVar "rest2")) () (EBlock (DoLet false false (PVar "block") (ERecordCreate "CommentBlock" ((fa "blockFirst" (EVar "line")) (fa "blockLast" (EVar "lastLine")) (fa "blockTrailing" (EVar "False")) (fa "blockText" (EVar "text"))))) (DoExpr (EBinOp "::" (EVar "block") (EApp (EApp (EVar "commentBlocks") (EVar "rest2")) (EVar "codeLines")))))))))))
 (DTypeSig false "commentBlockExtend" (TyFun (TyApp (TyCon "List") (TyCon "Comment")) (TyFun (TyApp (TyCon "Array") (TyCon "String")) (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyTuple (TyCon "Int") (TyCon "String") (TyApp (TyCon "List") (TyCon "Comment"))))))))
 (DFunDef false "commentBlockExtend" ((PList) PWild (PVar "last") (PVar "text")) (ETuple (EVar "last") (EVar "text") (EListLit)))
 (DFunDef false "commentBlockExtend" ((PCons (PVar "c") (PVar "rest")) (PVar "codeLines") (PVar "last") (PVar "text")) (EIf (EBinOp "&&" (EBinOp "==" (EApp (EVar "commentLine") (EVar "c")) (EBinOp "+" (EVar "last") (ELit (LInt 1)))) (EBinOp "==" (EApp (EVar "trimWs") (EApp (EApp (EVar "codeLineAt") (EVar "codeLines")) (EBinOp "+" (EVar "last") (ELit (LInt 1))))) (ELit (LString "")))) (EApp (EApp (EApp (EApp (EVar "commentBlockExtend") (EVar "rest")) (EVar "codeLines")) (EBinOp "+" (EVar "last") (ELit (LInt 1)))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "text"))) (ELit (LString "\n"))) (EApp (EVar "$core.display") (EApp (EVar "commentText") (EVar "c")))) (ELit (LString "")))) (EIf (EVar "otherwise") (ETuple (EVar "last") (EVar "text") (EBinOp "::" (EVar "c") (EVar "rest"))) (EApp (EVar "__fallthrough__") (ELit LUnit)))))
+(DTypeSig true "proseComments" (TyFun (TyApp (TyCon "Array") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "Comment")) (TyCon "ProseComments"))))
+(DFunDef false "proseComments" ((PVar "srcLines") (PVar "comments")) (EBlock (DoLet false false (PTuple (PVar "blocks") (PVar "dashes")) (EApp (EApp (EVar "partition") (EVar "isBlockComment")) (EVar "comments"))) (DoExpr (ERecordCreate "ProseComments" ((fa "proseBlocks" (EVar "blocks")) (fa "proseLines" (EApp (EApp (EVar "filterList") (EApp (EVar "ownLine") (EVar "srcLines"))) (EVar "dashes"))))))))
+(DTypeSig false "isBlockComment" (TyFun (TyCon "Comment") (TyCon "Bool")))
+(DFunDef false "isBlockComment" ((PVar "c")) (EApp (EApp (EVar "startsWith") (ELit (LString "{-"))) (EApp (EVar "commentText") (EVar "c"))))
+(DTypeSig false "ownLine" (TyFun (TyApp (TyCon "Array") (TyCon "String")) (TyFun (TyCon "Comment") (TyCon "Bool"))))
+(DFunDef false "ownLine" ((PVar "srcLines") (PVar "c")) (EBlock (DoLet false false (PVar "i") (EBinOp "-" (EApp (EVar "commentLine") (EVar "c")) (ELit (LInt 1)))) (DoExpr (EBinOp "||" (EBinOp "==" (EApp (EVar "commentCol") (EVar "c")) (ELit (LInt 0))) (EBinOp "&&" (EBinOp "&&" (EBinOp ">=" (EVar "i") (ELit (LInt 0))) (EBinOp "<" (EVar "i") (EApp (EVar "arrayLength") (EVar "srcLines")))) (EBinOp "==" (EApp (EVar "trim") (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 0))) (EApp (EVar "commentCol") (EVar "c"))) (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "srcLines")))) (ELit (LString ""))))))))
 (DTypeSig true "codeLineAt" (TyFun (TyApp (TyCon "Array") (TyCon "String")) (TyFun (TyCon "Int") (TyCon "String"))))
 (DFunDef false "codeLineAt" ((PVar "codeLines") (PVar "line")) (EIf (EBinOp "&&" (EBinOp ">=" (EVar "line") (ELit (LInt 1))) (EBinOp "<=" (EVar "line") (EApp (EVar "arrayLength") (EVar "codeLines")))) (EApp (EApp (EVar "arrayGetUnsafe") (EBinOp "-" (EVar "line") (ELit (LInt 1)))) (EVar "codeLines")) (EIf (EVar "otherwise") (ELit (LString "")) (EApp (EVar "__fallthrough__") (ELit LUnit)))))
 (DTypeSig true "nameSetOf" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyCon "Unit"))))
-(DFunDef false "nameSetOf" ((PVar "names")) (EBlock (DoLet false false (PVar "s") (EApp (EVar "new") (ELit LUnit))) (DoExpr (EApp (EApp (EVar "nameSetInto") (EVar "names")) (EVar "s"))) (DoExpr (EVar "s"))))
-(DTypeSig false "nameSetInto" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyCon "Unit")) (TyCon "Unit"))))
-(DFunDef false "nameSetInto" ((PList) PWild) (ELit LUnit))
-(DFunDef false "nameSetInto" ((PCons (PVar "n") (PVar "rest")) (PVar "s")) (EBlock (DoExpr (EApp (EApp (EApp (EVar "setInPlace") (EVar "n")) (ELit LUnit)) (EVar "s"))) (DoExpr (EApp (EApp (EVar "nameSetInto") (EVar "rest")) (EVar "s")))))
+(DFunDef false "nameSetOf" ((PVar "names")) (EBlock (DoLet false false (PVar "s") (EApp (EVar "new") (ELit LUnit))) (DoExpr (EApp (EApp (EVar "insertNames") (EVar "names")) (EVar "s"))) (DoExpr (EVar "s"))))
 (DTypeSig true "matchSpan" (TyFun (TyCon "FileFacts") (TyFun (TyCon "Ctx") (TyFun (TyCon "Expr") (TyApp (TyCon "Option") (TyCon "Loc"))))))
 (DFunDef false "matchSpan" ((PVar "facts") (PVar "ctx") (PCon "EMatch" PWild (PVar "arms"))) (EMatch (ETuple (EFieldAccess (EVar "ctx") "ctxOwn") (EApp (EVar "lastArmSpan") (EVar "arms"))) (arm (PTuple (PCon "Some" (PAs "own" (PCon "Loc" (PVar "f") (PVar "sl") (PVar "sc") PWild PWild))) (PCon "Some" (PCon "Loc" PWild PWild PWild (PVar "el") (PVar "ec")))) () (EIf (EApp (EApp (EApp (EVar "parenAt") (EVar "facts")) (EVar "sl")) (EVar "sc")) (EApp (EVar "Some") (EVar "own")) (EApp (EVar "Some") (EApp (EApp (EApp (EApp (EApp (EVar "Loc") (EVar "f")) (EVar "sl")) (EVar "sc")) (EVar "el")) (EVar "ec"))))) (arm PWild () (EVar "None"))))
 (DFunDef false "matchSpan" (PWild PWild PWild) (EVar "None"))
@@ -1864,6 +1960,28 @@ isCodeText l = not (trim l == "" || startsWith "--" (trim l))
 (DFunDef false "ruleNameThreadedInvariant" () (ELit (LString "rule-threaded-invariant")))
 (DTypeSig true "ruleNamePassthroughArm" (TyCon "String"))
 (DFunDef false "ruleNamePassthroughArm" () (ELit (LString "rule-passthrough-arm")))
+(DTypeSig true "ruleNameCommentStaleBacktick" (TyCon "String"))
+(DFunDef false "ruleNameCommentStaleBacktick" () (ELit (LString "rule-comment-stale-backtick")))
+(DTypeSig true "ruleNameDoctestEqualsTrue" (TyCon "String"))
+(DFunDef false "ruleNameDoctestEqualsTrue" () (ELit (LString "rule-doctest-equals-true")))
+(DTypeSig true "ruleNameCommentHistory" (TyCon "String"))
+(DFunDef false "ruleNameCommentHistory" () (ELit (LString "rule-comment-history")))
+(DTypeSig true "ruleNameCommentRuling" (TyCon "String"))
+(DFunDef false "ruleNameCommentRuling" () (ELit (LString "rule-comment-ruling")))
+(DTypeSig true "ruleNameCommentTombstone" (TyCon "String"))
+(DFunDef false "ruleNameCommentTombstone" () (ELit (LString "rule-comment-tombstone")))
+(DTypeSig true "ruleNameCommentEmoji" (TyCon "String"))
+(DFunDef false "ruleNameCommentEmoji" () (ELit (LString "rule-comment-emoji")))
+(DTypeSig true "ruleNameCommentDraft" (TyCon "String"))
+(DFunDef false "ruleNameCommentDraft" () (ELit (LString "rule-comment-draft")))
+(DTypeSig true "ruleNameCommentDeictic" (TyCon "String"))
+(DFunDef false "ruleNameCommentDeictic" () (ELit (LString "rule-comment-deictic")))
+(DTypeSig true "ruleNameCommentDeadPath" (TyCon "String"))
+(DFunDef false "ruleNameCommentDeadPath" () (ELit (LString "rule-comment-dead-path")))
+(DTypeSig true "ruleNameCommentProvenanceId" (TyCon "String"))
+(DFunDef false "ruleNameCommentProvenanceId" () (ELit (LString "rule-comment-provenance-id")))
+(DTypeSig true "ruleNameCommentShout" (TyCon "String"))
+(DFunDef false "ruleNameCommentShout" () (ELit (LString "rule-comment-shout")))
 (DTypeSig true "indentWidth" (TyFun (TyCon "String") (TyCon "Int")))
 (DFunDef false "indentWidth" ((PVar "l")) (EBinOp "-" (EApp (EVar "stringLength") (EVar "l")) (EApp (EVar "stringLength") (EApp (EVar "trimLeft") (EVar "l")))))
 (DTypeSig true "isCodeText" (TyFun (TyCon "String") (TyCon "Bool")))

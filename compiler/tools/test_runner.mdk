@@ -23,7 +23,7 @@ import eval.eval.{
   ppValue
 }
 import types.program_facts.{ProgramFacts}
-import support.util.{filterList}
+import support.util.{filterList, insertNames}
 import support.graph.{markReachable}
 import tools.doctest.{ExResult(..)}
 import hash_map.{HashMap, new, setInPlace, has, findWithDefault}
@@ -170,12 +170,6 @@ insertFrameNames [] _ = ()
 insertFrameNames (frame :: rest) names =
   insertNames (map fst frame) names
   insertFrameNames rest names
-
-insertNames : List String -> HashMap String Unit -> Unit
-insertNames [] _ = ()
-insertNames (n :: rest) s =
-  setInPlace n () s
-  insertNames rest s
 
 -- Every `extern` the corpus declares that the environment does not bind, in
 -- declaration order and without duplicates.

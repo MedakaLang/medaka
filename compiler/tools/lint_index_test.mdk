@@ -16,6 +16,7 @@ import test.{
   Expectation,
   expectEqual,
   expectTrue,
+  expectFalse,
   expectNotEqual,
   expectEach,
   fail,
@@ -33,7 +34,9 @@ import tools.lint_index.{
   RowKind(..), Ns(..), SigSlot(..), rowSig, rowsOfDecls, rowsDigest,
   encodeRowShard, decodeRowShard, rowContentHash, rowShardPath, rowsNamed,
   rowsIn, stdlibRowsNamed, stdlibRows, projectRows, ProjectIndex, Query(..),
-  Scope(..), mkProjectIndexWith, projectRowsNamed
+  Scope(..), mkProjectIndexWith, mkProjectIndexRoots, mkProjectIndexDeps,
+  projectRowsNamed, indexFingerprint, fileRootOf, rootRowsNamed, rootKnowsWord,
+  FileRoot(..), recording, recordedAnswers, answersHold, Answer(..)
 }
 import tools.lint.{
   StdlibIndex,
@@ -61,7 +64,13 @@ import tools.lint_core.{
   noFix,
   stdlibSigTextIn,
 }
-import tools.lint_walk.{indexForRostersIn, runProjectRulesOver}
+import tools.lint_walk.{
+  indexForRostersIn,
+  runProjectRulesOver,
+  mkFileFactsAt,
+  lintProgramFacts,
+}
+import tools.lint_rule_internal_stale_backtick as StaleBacktick
 import list.{sortBy}
 import path.{basename}
 
@@ -254,6 +263,238 @@ test "ambiguity is kept: every module's candidate is returned" =
     ),
     ("one module", expectEqual 1 (listLen (rowsIn idx "b" NsValue "f"))),
     ("absent name", expectEqual 0 (listLen (rowsNamed idx NsValue "nope"))),
+  ]
+
+-- Two project roots of one run, `/r/a` holding `tools.m` (with the record
+-- field `px`) and `/r/b` holding `other.o` (with `delta` and the value `g`).
+twoRoots : ProjectIndex
+twoRoots = mkProjectIndexRoots "" (parseRows "data.hash_map" intId) [
+  ("/r/a", ["a1"], rowsOf "tools.m"),
+  (
+    "/r/b",
+    ["b1"],
+    parseRows
+      "other.o"
+      "public export data D = D { delta : Int }\ng : Int\ng = 1\n",
+  ),
+]
+
+test "a word is known as a record field or a module segment of the file's root or the stdlib" =
+  let idx = twoRoots
+  expectEach [
+    (
+      "a record field of the root",
+      expectTrue (rootKnowsWord idx (FileRoot "/r/a") "px"),
+    ),
+    (
+      "a stdlib module segment",
+      expectTrue (rootKnowsWord idx (FileRoot "/r/a") "hash_map"),
+    ),
+    (
+      "a module segment of the root",
+      expectTrue (rootKnowsWord idx (FileRoot "/r/a") "tools"),
+    ),
+    (
+      "a value name is not a word",
+      expectFalse (rootKnowsWord idx (FileRoot "/r/a") "twice"),
+    ),
+    (
+      "an absent word",
+      expectFalse (rootKnowsWord idx (FileRoot "/r/a") "nope"),
+    ),
+    (
+      "a record field of another root",
+      expectFalse (rootKnowsWord idx (FileRoot "/r/a") "delta"),
+    ),
+    (
+      "a module segment of another root",
+      expectFalse (rootKnowsWord idx (FileRoot "/r/a") "other"),
+    ),
+    (
+      "the other root's own field",
+      expectTrue (rootKnowsWord idx (FileRoot "/r/b") "delta"),
+    ),
+  ]
+
+test "a name of another root is not a candidate for the file's root" =
+  let idx = twoRoots
+  expectEach [
+    (
+      "declared in the other root only",
+      expectEqual 0 (listLen (rootRowsNamed idx (FileRoot "/r/a") NsValue "g")),
+    ),
+    (
+      "declared in the file's root",
+      expectEqual
+        1
+        (listLen (rootRowsNamed idx (FileRoot "/r/a") NsValue "twice")),
+    ),
+    (
+      "the stdlib's rows follow the root's",
+      expectEqual 1 (listLen (rootRowsNamed idx (FileRoot "/r/b") NsValue "f")),
+    ),
+    (
+      "the merged project scope still sees both roots",
+      expectEqual 1 (listLen (projectRowsNamed idx NsValue "g")),
+    ),
+  ]
+
+-- `/r/a` declares `/r/b` as `dep`; `/r/c` is a project nobody declares.  When
+-- `bLinted`, the run lints `/r/b` too; otherwise it is read as a dependency.
+depRoots : Bool -> ProjectIndex
+depRoots bLinted =
+  let a = ("/r/a", ["a1"], rowsOf "tools.m")
+  let b = (
+    "/r/b",
+    ["b1"],
+    parseRows
+      "other.o"
+      "public export data D = D { delta : Int }\ng : Int\ng = 1\n",
+  )
+  let c = ("/r/c", ["c1"], parseRows "far.z" "zeta : Int\nzeta = 1\n")
+  let deps = [("/r/a", [("dep", "/r/b")])]
+  if bLinted then
+    mkProjectIndexDeps "" [] [a, b, c] [] deps
+  else
+    mkProjectIndexDeps "" [] [a, c] [b] deps
+
+test "a declared dependency's rows are the file root's, spelled under its name" =
+  let alone = depRoots False
+  let both = depRoots True
+  let a = FileRoot "/r/a"
+  expectEach [
+    (
+      "a dependency value, its module under the declared name",
+      expectEqual
+        ["dep.other.o"]
+        (map (r => r.ixrModule) (rootRowsNamed alone a NsValue "g")),
+    ),
+    ("a dependency field", expectTrue (rootKnowsWord alone a "delta")),
+    ("the declared name", expectTrue (rootKnowsWord alone a "dep")),
+    ("a dependency module segment", expectTrue (rootKnowsWord alone a "other")),
+    (
+      "an undeclared project stays foreign",
+      expectEqual 0 (listLen (rootRowsNamed alone a NsValue "zeta")),
+    ),
+    (
+      "the same answers when the run lints the dependency",
+      expectEqual
+        (map (r => r.ixrModule) (rootRowsNamed alone a NsValue "g"))
+        (map (r => r.ixrModule) (rootRowsNamed both a NsValue "g")),
+    ),
+    (
+      "a dependency read only as one is not in the project scope",
+      expectEqual 0 (listLen (projectRowsNamed alone NsValue "g")),
+    ),
+    (
+      "the dependency's own root keeps its own spelling",
+      expectEqual
+        ["other.o"]
+        (map
+          (r => r.ixrModule)
+          (rootRowsNamed both (FileRoot "/r/b") NsValue "g")),
+    ),
+  ]
+
+test "the index fingerprint moves with a root's dependencies" =
+  let a = ("/r/a", ["a1"], rowsOf "tools.m")
+  let b = ("/r/b", ["b1"], [])
+  let declared =
+    mkProjectIndexDeps "" [] [a, b] [] [("/r/a", [("dep", "/r/b")])]
+  let undeclared = mkProjectIndexDeps "" [] [a, b] [] []
+  let readOnly = mkProjectIndexDeps "" [] [a] [b] [("/r/a", [("dep", "/r/b")])]
+  let edited =
+    mkProjectIndexDeps
+      ""
+      []
+      [a]
+      [("/r/b", ["b2"], [])]
+      [("/r/a", [("dep", "/r/b")])]
+  expectEach [
+    (
+      "declaring a linted project",
+      expectNotEqual (indexFingerprint declared) (indexFingerprint undeclared),
+    ),
+    (
+      "an edit in a dependency the run does not lint",
+      expectNotEqual (indexFingerprint readOnly) (indexFingerprint edited),
+    ),
+    (
+      "no dependency keeps the plain form",
+      expectEqual
+        (indexFingerprint (mkProjectIndexRoots "" [] [a, b]))
+        (indexFingerprint undeclared),
+    ),
+  ]
+
+test "a file belongs to the deepest root above it" =
+  let idx = mkProjectIndexRoots "" [] [
+    ("/r", [], []),
+    ("/r/a", [], []),
+    ("/r/a/deep", [], []),
+  ]
+  expectEach [
+    (
+      "under a nested root",
+      expectEqual "/r/a" (rootText (fileRootOf idx "/r/a/x.mdk")),
+    ),
+    (
+      "deeper still",
+      expectEqual "/r/a/deep" (rootText (fileRootOf idx "/r/a/deep/sub/x.mdk")),
+    ),
+    (
+      "a sibling sharing a name prefix is not under it",
+      expectEqual "/r" (rootText (fileRootOf idx "/r/ab/x.mdk")),
+    ),
+    (
+      "under no root",
+      expectEqual "" (rootText (fileRootOf idx "/elsewhere/x.mdk")),
+    ),
+  ]
+
+rootText : FileRoot -> String
+rootText (FileRoot root) = root
+
+-- `twoRoots` with `/r/a`'s record field renamed.
+twoRootsRenamed : ProjectIndex
+twoRootsRenamed = mkProjectIndexRoots "" (parseRows "data.hash_map" intId) [
+  ("/r/a", ["a2"], parseRows "tools.m" "export data Pt = Pt { qx : Int }\n"),
+  (
+    "/r/b",
+    ["b1"],
+    parseRows "other.o" "public export data D = D { delta : Int }\n",
+  ),
+]
+
+-- What a file under `/r/a` asked about `px` and `g` in its own root, as stored.
+askedUnderA : List Answer
+askedUnderA =
+  let ix = recording twoRoots
+  let root = fileRootOf ix "/r/a/x.mdk"
+  let _ = rootKnowsWord ix root "px"
+  let _ = rootRowsNamed ix root NsValue "g"
+  recordedAnswers ix
+
+test "a root-scope answer is stored once with its root and checked against that root" =
+  let both = recording twoRoots
+  let _ = rootKnowsWord both (fileRootOf both "/r/a/x.mdk") "px"
+  let _ = rootKnowsWord both (fileRootOf both "/r/b/y.mdk") "px"
+  expectEach [
+    (
+      "the keys carry no root but the owner question's",
+      expectEqual
+        ["nrv:g", "nsv:g", "o:/r/a/x.mdk", "wr:px"]
+        (map (a => a.ansQuestion) askedUnderA),
+    ),
+    ("the same index holds", expectTrue (answersHold twoRoots askedUnderA)),
+    (
+      "a rename in the file's root does not hold",
+      expectFalse (answersHold twoRootsRenamed askedUnderA),
+    ),
+    (
+      "a log whose owner questions name two roots does not hold",
+      expectFalse (answersHold twoRoots (recordedAnswers both)),
+    ),
   ]
 
 test "the project and stdlib scopes are kept apart" =
@@ -878,6 +1119,68 @@ projectRootCase dir =
         ["c", "inner.d", "sub.b", "sub.e"]
         (projectModules dir ["\{dir}/proj/sub/b.mdk", "\{dir}/loose/c.mdk"]),
     ),
+  ]
+
+-- ── the file's own project ──────────────────────────────────────────────────
+-- `rule-comment-stale-backtick` reads the file's own project and the stdlib:
+-- a word only another project declares is a finding whichever projects the
+-- run indexes.
+
+staleSource : String
+staleSource = "-- the balance constant `delta`\nf : Int -> Int\nf x = x\n"
+
+otherSource : String
+otherSource = "public export data P = P { delta : Int }\n"
+
+-- The stale-backtick findings for `proj/a.mdk` against an index built from the
+-- projects of `paths`, with no stdlib.
+staleSeen : String -> List String -> <IO, FileRead> List String
+staleSeen dir paths =
+  let path = "\{dir}/proj/a.mdk"
+  let rule = StaleBacktick.rule
+  match (
+    indexForRostersIn "\{dir}/no-stdlib" "" [rule] [] "" False [] [] paths,
+    readFile path,
+  )
+    (Ok idx, Ok src) => match lintParseSource src
+      Err _ => ["<parse error>"]
+      Ok (decls, pos) =>
+        let facts = mkFileFactsAt path src decls pos
+        map findingMessage (lintProgramFacts idx [rule] path facts pos decls)
+    _ => ["<index or read error>"]
+
+test "a record field only another project declares is stale, whichever projects the run reads" =
+  withScratchDir otherProjectCase
+
+otherProjectCase : String -> <IO, FileRead, FileWrite, Exec> Expectation
+otherProjectCase dir =
+  resultOrPanic "test setup: makeDir /proj" (makeDir "\{dir}/proj")
+  resultOrPanic "test setup: makeDir /other" (makeDir "\{dir}/other")
+  resultOrPanic
+    "test setup: writeFile /proj/medaka.toml"
+    (writeFile "\{dir}/proj/medaka.toml" "[package]\nname = \"p\"\n")
+  resultOrPanic
+    "test setup: writeFile /other/medaka.toml"
+    (writeFile "\{dir}/other/medaka.toml" "[package]\nname = \"o\"\n")
+  resultOrPanic
+    "test setup: writeFile /proj/a.mdk"
+    (writeFile "\{dir}/proj/a.mdk" staleSource)
+  resultOrPanic
+    "test setup: writeFile /other/o.mdk"
+    (writeFile "\{dir}/other/o.mdk" otherSource)
+  let alone = staleSeen dir ["\{dir}/proj/a.mdk"]
+  let both = staleSeen dir ["\{dir}/proj/a.mdk", "\{dir}/other/o.mdk"]
+  resultOrPanic
+    "test setup: writeFile /proj/b.mdk"
+    (writeFile "\{dir}/proj/b.mdk" otherSource)
+  let own = staleSeen dir ["\{dir}/proj/a.mdk", "\{dir}/other/o.mdk"]
+  expectEach [
+    ("its own project alone: a finding", expectEqual 1 (listLen alone)),
+    (
+      "with the other project in the run: the same finding",
+      expectEqual alone both,
+    ),
+    ("control: declared in its own project, no finding", expectEqual [] own),
   ]
 
 -- The index of the stdlib's rows and the project's rows.

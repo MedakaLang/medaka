@@ -39,7 +39,7 @@ quotedContent line = match split "\"" line
   _ :: content :: _ => content
   _ => panic "encodings_vectors: expected a quoted field in: \{line}"
 
--- Big-endian bytes -> Int (used to parse a multicodec table `code` field).
+-- Big-endian bytes -> Int (`hexFieldToInt` reads a multicodec table's hex code with it).
 bytesToIntBE : Bytes -> Int
 bytesToIntBE bytes = B.fold (acc byte => acc * 256 + U8.toInt byte) 0 bytes
 

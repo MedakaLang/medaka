@@ -65,11 +65,11 @@ missingSigVisitors : StdlibIndex ->
   List Decl ->
   List Visitor
 missingSigVisitors _ _ _ _ prog =
-  -- HashMap-as-set: `contains n sigNames` over the signed-name LIST was O(signs)
+  -- HashMap-as-set: `contains n sigNames` over the signed-name LIST is O(signs)
   -- per def, i.e. O(defs x signs) across the file — and in the common case
-  -- where most defs ARE signed, signs grows with defs, so this was quadratic. It
+  -- where most defs ARE signed, signs grows with defs, so a list scan is quadratic. It
   -- is a PURE SCAN (no extra allocation), so the alloc signal is blind to it and
-  -- only the `manydefs` shape's lint-stage TIME catches it (the issue-#110 class).
+  -- only lint-stage TIME on a file with many defs catches it (the issue-#110 class).
   let signed = nameSetOf (flatMap topSigNameL prog)
   let seen = new ()
   [OnDecl (missingSigAt signed seen)]

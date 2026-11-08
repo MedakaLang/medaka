@@ -350,7 +350,7 @@ parseKvValue arr n i key
   | arrayGetUnsafe i arr == '[' = parseKvArr arr i key
   | otherwise = parseKvScalar (restOfLine arr n i) key
 
--- After a value parser hands back `nextIndex`, the rest of the line must be
+-- After a value parser returns, the rest of the line must be
 -- empty (once trimmed); comments are already stripped upstream
 -- (`stripComment`, called in `parseLinesAcc` before `parseKv` ever runs).
 -- Anything left over is trailing garbage: `name = "abc" this is garbage`, a
@@ -490,14 +490,14 @@ export
 parse : String -> Result String Toml
 parse s = map Toml (parseLinesAcc (lines s) "" [] [])
 
--- > parse "[workspace]\nmembers = [\"pkg-a\", \"pkg-b\"]" == Ok (Toml [("workspace.members", TArray ["pkg-a", "pkg-b"])])
--- True
+-- > parse "[workspace]\nmembers = [\"pkg-a\", \"pkg-b\"]"
+-- Ok (Toml [("workspace.members", TArray ["pkg-a", "pkg-b"])])
 -- > parse "[limits]\nretries = 3\nverbose = true\noffset = -7" == Ok (Toml [("limits.retries", TInt 3), ("limits.verbose", TBool True), ("limits.offset", TInt (0 - 7))])
 -- True
--- > parse "# just a comment\n\nname = \"x\"" == Ok (Toml [("name", TString "x")])
--- True
--- > parse "name = \"hello\" # a comment" == Ok (Toml [("name", TString "hello")])
--- True
+-- > parse "# just a comment\n\nname = \"x\""
+-- Ok (Toml [("name", TString "x")])
+-- > parse "name = \"hello\" # a comment"
+-- Ok (Toml [("name", TString "hello")])
 
 -- Parse-error cases.  An unmodelled construct is an `Err`, not a silent
 -- drop: a line with no `=`, a bare unquoted word, and an inline table each
@@ -882,7 +882,7 @@ export impl Debug Toml where
   debug (Toml kvs) = stringConcat ["Toml [", debugKvList kvs, "]"]
 
 -- `Display` is not a TOML renderer.  Emitting a document `parse` could read
--- back is deferred behind #2240 (the `toml`-onto-`parsec` consolidation);
+-- back is deferred behind #2240 (the `toml`-onto-parsec consolidation);
 -- shipping one here under the `Display` name would be that deferred work
 -- wearing a disguise.  What `Display` owes is a stable, legible rendering of
 -- the value, in the same `T { … }` shape `Display (Map k v)` and

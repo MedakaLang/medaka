@@ -52,6 +52,17 @@ Every rule `medaka lint` knows. `universal` rules are meaningful in any Medaka p
 | [`rule-walker-wildcard`](#rule-walker-wildcard) | internal | style | gated | not-fixable | file |
 | [`rule-threaded-invariant`](#rule-threaded-invariant) | internal | style | gated | fixable-unsafe | file |
 | [`rule-passthrough-arm`](#rule-passthrough-arm) | internal | style | gated | fixable-unsafe | file |
+| [`rule-comment-history`](#rule-comment-history) | internal | style | baselined | not-fixable | file |
+| [`rule-comment-ruling`](#rule-comment-ruling) | internal | style | baselined | not-fixable | file |
+| [`rule-comment-tombstone`](#rule-comment-tombstone) | internal | style | baselined | not-fixable | file |
+| [`rule-comment-emoji`](#rule-comment-emoji) | internal | style | baselined | not-fixable | file |
+| [`rule-comment-draft`](#rule-comment-draft) | internal | style | baselined | not-fixable | file |
+| [`rule-comment-deictic`](#rule-comment-deictic) | internal | style | baselined | not-fixable | file |
+| [`rule-comment-dead-path`](#rule-comment-dead-path) | internal | style | baselined | not-fixable | file |
+| [`rule-comment-shout`](#rule-comment-shout) | internal | style | baselined | not-fixable | file |
+| [`rule-comment-provenance-id`](#rule-comment-provenance-id) | internal | style | gated | not-fixable | file |
+| [`rule-comment-stale-backtick`](#rule-comment-stale-backtick) | internal | style | gated | not-fixable | file |
+| [`rule-doctest-equals-true`](#rule-doctest-equals-true) | internal | style | gated | not-fixable | file |
 
 ## rule-match-on-param
 
@@ -725,4 +736,151 @@ After:
   do
     r <- catalogRow n
     g r
+```
+
+## rule-comment-history
+
+comment line narrates history ("formerly", "used to", "The old ", "Until 2026-")
+
+A comment line that narrates what the code used to be ("formerly", "used to", "withdrawn", "The old ", "Until 2026-") goes stale the day it is written; state the constraint the code carries now.
+
+```
+Before:
+  -- formerly a list, now a map
+After:
+  -- keyed by name so lookups stay O(log n)
+```
+
+## rule-comment-ruling
+
+comment line uses reviewer-addressed ruling vocabulary ("refuted", "ratified", "withdrawn")
+
+Ruling vocabulary ("refuted", "ratified", "withdrawn", "ruling") addresses a reviewer; it belongs on the PR or issue, not in the source.
+
+```
+Before:
+  -- ratified in review
+After:
+  -- the invariant the review settled, stated directly
+```
+
+## rule-comment-tombstone
+
+comment line is a tombstone for code that no longer exists
+
+A tombstone ("was HERE and is RETIRED", "do not re-add", "now lives in", "moved to", "now comes from") points at code that is gone.
+
+```
+Before:
+  -- moved to util.mdk
+After:
+  delete the comment
+```
+
+## rule-comment-emoji
+
+comment line carries an emoji shout
+
+An emoji shout (a siren, a warning sign or a lock) in a comment; state the constraint in words.
+
+```
+Before:
+  -- (siren) never edit this
+After:
+  -- byte-pinned by a gate: edits break its golden
+```
+
+## rule-comment-draft
+
+comment line narrates a draft ("earlier cut", "first cut", "earlier revision")
+
+Draft self-narration ("earlier cut", "first cut", "earlier revision") describes the author's process, not the code.
+
+```
+Before:
+  -- the first cut used a list
+After:
+  delete the comment
+```
+
+## rule-comment-deictic
+
+comment line points at "this PR"
+
+A comment that says "this PR" does not survive the PR merging.
+
+```
+Before:
+  -- added in this PR
+After:
+  delete the comment
+```
+
+## rule-comment-dead-path
+
+comment line cites a dead OCaml path (lib/*.ml)
+
+A comment that cites a path under lib/ ending in .ml points at the removed OCaml compiler.
+
+```
+Before:
+  -- see lib/typecheck.ml
+After:
+  cite the Medaka module that holds the code
+```
+
+## rule-comment-shout
+
+comment line has three consecutive capitalised words
+
+Three consecutive words in capitals read as shouting; state the constraint in plain words.
+
+```
+Before:
+  -- (caps) do not edit this
+After:
+  -- byte-pinned by a gate
+```
+
+## rule-comment-provenance-id
+
+comment line carries a plan sub-id ("#2400 F3", "#1111 A-2.3")
+
+A plan sub-id after an issue number ("#2400 F3", "#838 I1", "#1111 A-2.3") records which work item introduced the code; state the constraint the code carries now. A pointer to an issue the code waits on stays.
+
+```
+Before:
+  -- #2400 F3: unlocated diagnostics keep the placeholder
+After:
+  -- unlocated diagnostics keep the placeholder
+```
+
+## rule-comment-stale-backtick
+
+a backticked identifier in a comment names nothing the file's own project, its declared dependencies or the stdlib declares, and occurs in no code line or doctest of the file (#4319)
+
+A comment that names a function or value in backticks goes stale when the name is renamed or deleted, and no other gate notices. The rule reads each backticked lowercase identifier in a prose comment and accepts it when it is a declaration of the file's own project (the nearest `medaka.toml` above it, or its own directory), of a project that manifest declares under `[dependencies]` (and theirs in turn), or of the stdlib, a record field or a module-name segment there, a Medaka keyword, or a whole word on some code line or doctest input of the same file. A name only an undeclared project declares is a finding, whatever else the run lints, so a file gets one verdict however it is invoked. A name spelled like no Medaka declaration is skipped: three characters or fewer, a mangled `__` name, a C-runtime, C-library or gate-name prefix, a hex hash, or a word of SQL, LLVM IR, WebAssembly, C or the shell. Anything else names a thing that is gone, or a local of another file: point the comment at the live top-level name, restate the constraint without it, or delete the comment.
+
+```
+Before:
+  -- see `oldHelper` for the cache key
+After:
+  -- see `cacheKey` for the cache key
+```
+
+## rule-doctest-equals-true
+
+doctest example `> e == x` expects `True` where `x` is a showable value; state `x` as the expected output instead
+
+A doctest `> e == x` with expected output `True` proves less and reads worse than `> e` with expected output `x`: a failure prints only `False`, never the value. Run the example to read off the value's rendering before rewriting it, or move the check to the `*_test.mdk` sibling when the value does not show.
+
+The rule fires only when `x`, the text after the example's first `==` outside brackets, is a value the doctest can show: a literal (number, possibly negative, string, char, byte), a constructor applied to such values, or a list, array, tuple, parenthesised group or record `{ f = v }` of them. When `x` is a name or a call, such as `numIntWord == implRouteKeyWord ...`, the equality itself is the property under test and the rule stays silent. Only an example `medaka test` runs counts: `-- > e` or a `> e` line inside a block comment, with `True` as its whole expected output. A `-- | > e` line or a `{- | > e` opener is not a doctest and is not read.
+
+```
+Before:
+  -- > reverse [1, 2] == [2, 1]
+  -- True
+After:
+  -- > reverse [1, 2]
+  -- [2, 1]
 ```

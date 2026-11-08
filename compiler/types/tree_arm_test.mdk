@@ -6,7 +6,7 @@ import types.capability_manifest.{CapabilityManifest}
 -- not start where the writer's did and the shipped trees are relocated onto
 -- them.  Its `where` locals are spelled like core's own (`go`, `concatRev`),
 -- `go` is a constrained local abstraction, and it dispatches `compare` at
--- `Float`, which reaches core's private `compareNaN` and `floatSignBit`.
+-- `Float`, which reaches the private `core.compareNaN` and `core.floatSignBit`.
 import test.{
   Expectation, expectAll, expectEqual, expectNotEqual, expectTrue, fail,
   labelFail, pass

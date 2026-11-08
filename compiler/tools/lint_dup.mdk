@@ -97,7 +97,7 @@ appArgsRev e = match unwrapLoc e
   _ => []
 
 -- THE join: occurrences (from every file) → findings.  Split out of
--- `ruleDuplicateBody` for #395's `--cache`, which reaches the same join from
+-- the rule entry for #395's `--cache`, which reaches the same join from
 -- occurrences it deserialized rather than from freshly-parsed decls.  Both
 -- callers run THIS function, so a cached run's cross-file findings are computed
 -- by the identical code an uncached one runs.
@@ -112,16 +112,15 @@ appArgsRev e = match unwrapLoc e
 -- no efficiency argument for caching its output either.  Scenario 3 of
 -- test/diff_compiler_lint_cache.sh exists to fail loudly if someone ever tries.
 --
--- PERFORMANCE, and a debunking that was itself half-wrong.  This join used to
--- read:
+-- PERFORMANCE.  The naive join is:
 --
 --     let keys = sortUniqS (map occKey occs)
 --     flatMap (emitDupGroup occs) keys        -- emitDupGroup filters ALL occs
 --
 -- i.e. for each of ~10k distinct keys, a `filterList` over all ~10k occurrences:
--- 100M string comparisons, QUADRATIC in occurrence count.  #395's spike graded
--- that shape "measured LINEAR at occs=8000" — but what it actually established
--- is that each comparison is O(1) rather than O(key length), because distinct
+-- 100M string comparisons, QUADRATIC in occurrence count.  A spike that grades
+-- that shape "measured LINEAR at occs=8000" is misleading: it establishes
+-- only that each comparison is O(1) rather than O(key length), because distinct
 -- sexp keys mismatch at char 0.  The comparisons are cheap; there are n² of
 -- them.  MEASURED here at N vs 2N with a warm cache (which removes the parse and
 -- leaves the join exposed): 0.115 s → 0.416 s, a 3.6x growth for 2x the input —
@@ -133,10 +132,10 @@ appArgsRev e = match unwrapLoc e
 -- allocation growth, deliberately, because GC bytes are machine-independent —
 -- is blind to it (issue #110's class).
 --
--- Now: bucket the occurrences by key ONCE (linear), then emit only from the
+-- So: bucket the occurrences by key ONCE (linear), then emit only from the
 -- groups that can actually fire.  A group needs ≥2 occurrences across ≥2 files,
 -- which in a clean tree is a handful out of ~10k — so the `sortUniqS` that
--- orders the output for determinism now sorts that handful rather than every
+-- orders the output for determinism sorts that handful rather than every
 -- key.  Same findings, same order.
 export
 dupJoin : List (String, Int, String, String) -> List Finding

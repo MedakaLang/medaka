@@ -490,7 +490,7 @@ constrainedApplicationText app plain ifaces =
   let names = joinWith " and " (map (i => "`\{i}`") ifaces)
   "`\{ppMono app}` is a value whose type implements \{names}, and `\{ppMono plain}` is not"
 
--- ── same-spelling mismatch hint (#1111 A-2.10) ─────────────────────────────
+-- ── same-spelling mismatch hint ─────────────────────────────
 -- Fires ONLY when the two sides RENDER identically and some head inside them
 -- carries two conflicting module identities — i.e. exactly the mismatch this
 -- unit newly reports.  Both conditions matter: the render test is what makes
@@ -736,7 +736,7 @@ headL (x :: _) = x
 -- the RECEIVER's own span (the field access names its receiver's span) —
 -- verified empirically:
 -- `p.aeg` reports receiver span (sc, sc+1) for `p`, `somebody.aeg` reports
--- (sc, sc+8) for `somebody`.  The field name immediately follows the
+-- (sc, sc+8) for somebody.  The field name immediately follows the
 -- receiver's end column + the `.`, so its span is computable from the
 -- receiver's end column.  Valid for the common single-level `recv.field`
 -- access; a chained `a.b.cty` receiver is itself a field access with no own

@@ -1,10 +1,10 @@
 running doctests in stdlib/toml.mdk
   ok   stdlib/toml.mdk:481: parse "[package]\nname = \"hello\"\nversion = \"0.1.0\""
   ok   stdlib/toml.mdk:483: parse "[[gate]]\nname = \"a\"\n[[gate]]\nname = \"b\""
-  ok   stdlib/toml.mdk:489: parse "[workspace]\nmembers = [\"pkg-a\", \"pkg-b\"]" == Ok (Toml [("workspace.members", TArray ["pkg-a", "pkg-b"])])
+  ok   stdlib/toml.mdk:489: parse "[workspace]\nmembers = [\"pkg-a\", \"pkg-b\"]"
   ok   stdlib/toml.mdk:491: parse "[limits]\nretries = 3\nverbose = true\noffset = -7" == Ok (Toml [("limits.retries", TInt 3), ("limits.verbose", TBool True), ("limits.offset", TInt (0 - 7))])
-  ok   stdlib/toml.mdk:493: parse "# just a comment\n\nname = \"x\"" == Ok (Toml [("name", TString "x")])
-  ok   stdlib/toml.mdk:495: parse "name = \"hello\" # a comment" == Ok (Toml [("name", TString "hello")])
+  ok   stdlib/toml.mdk:493: parse "# just a comment\n\nname = \"x\""
+  ok   stdlib/toml.mdk:495: parse "name = \"hello\" # a comment"
   ok   stdlib/toml.mdk:502: parse "bad line no equals"
   ok   stdlib/toml.mdk:505: parse "[package]\nname = unterminated"
   ok   stdlib/toml.mdk:510: parse "[server]\naddr = {host = \"h\", port = 1}"

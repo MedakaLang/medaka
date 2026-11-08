@@ -110,8 +110,8 @@ fromBits x = i64FromBits x
 
 {- | The value's 64 bits in two's complement, as a `U64`.
 
-   > toBits (-1) == 0xFFFFFFFFFFFFFFFF
-   True -}
+   > toBits (-1)
+   18446744073709551615 -}
 export
 toBits : I64 -> U64
 toBits x = i64ToBits x
@@ -240,8 +240,8 @@ export impl Debug I64 where
 -- "-9223372036854775808"
 -- > display (maxBound : I64)
 -- "9223372036854775807"
--- > toBits ((maxBound : I64) + 1) == 0x8000000000000000
--- True
+-- > toBits ((maxBound : I64) + 1)
+-- 9223372036854775808
 -- > toInt ((-7 : I64) / 2)
 -- Some (-3)
 -- > toInt ((-7 : I64) % 2)

@@ -329,7 +329,7 @@ declaredBody : Int
 declaredBody = maxHttpBodyBytes
 
 -- | The head of a `POST` declaring `declared` body bytes. `Host` is not
--- optional: `validateHost` refuses a head without one, and a refused head
+-- optional: `http.validateHost` refuses a head without one, and a refused head
 -- never reaches the body phase this is built to reach.
 uploadHead : Int -> Bytes
 uploadHead declared =
