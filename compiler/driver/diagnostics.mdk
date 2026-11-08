@@ -419,7 +419,7 @@ ppDiagCliSrc src file diag = ppDiagCliLines (srcLinesArr src) file diag
 -- the prefix while the single-file arm, which echoes `target` exactly as typed,
 -- kept it.  One renderer, one normalisation, and no call site can be missed.
 export
-ppDiagCliLines : Array String -> String -> Diag -> String
+ppDiagCliLines : SrcLines -> String -> Diag -> String
 ppDiagCliLines srcLines file (Diag sev _ msg (Some (Loc _ sl sc _ _)) _ _) =
   let header =
     "\{ppSeverity sev}: \{displayPath file}:\{intToString sl}:\{intToString sc}: \{msg}"
@@ -453,7 +453,7 @@ renderTcDiags pathMap ds = renderTcDiagsGo pathMap ds []
 
 renderTcDiagsGo : List (String, String) ->
   List (String, TcDiag) ->
-  List (String, Array String) ->
+  List (String, SrcLines) ->
   <IO> List String
 renderTcDiagsGo _ [] _ = []
 renderTcDiagsGo pathMap ((mid, d) :: rest) cache = match lookupAssoc mid pathMap
@@ -464,13 +464,13 @@ renderTcDiagsGo pathMap ((mid, d) :: rest) cache = match lookupAssoc mid pathMap
   -- no path for this module id (the prelude, or a caller that passed no map):
   -- the id stands in for the file, marked so it is not read as one
   None =>
-    ppDiagCliLines (arrayFromList []) "(module \{mid})" (diagOfTypeError d)
+    ppDiagCliLines noSrcLines "(module \{mid})" (diagOfTypeError d)
       :: renderTcDiagsGo pathMap rest cache
 
 -- one read per file, however many diagnostics land in it
 srcLinesCached : String ->
-  List (String, Array String) ->
-  <IO> (Array String, List (String, Array String))
+  List (String, SrcLines) ->
+  <IO> (SrcLines, List (String, SrcLines))
 srcLinesCached file cache = match lookupAssoc file cache
   Some ls => (ls, cache)
   None =>
@@ -567,39 +567,50 @@ spaces n
   | n <= 0 = ""
   | otherwise = stringFromChars (arrayMake n ' ')
 
--- `src` split on `\n`, by index.  ONE `stringToChars` + one linear pass; each
--- line is carved out of the char array directly (not accumulated with
--- `acc ++ charToStr c`, which was O(L²) in line length — #2044's third rider).
+-- A source text's lines, split on `\n` only (a `\r` stays on its line): the
+-- text and the byte offset where each line starts.  A line is cut out of the
+-- text only when a diagnostic asks for it, so indexing a file costs one byte
+-- scan, however few of its lines are shown.
 --
 -- Line/index contract, preserved EXACTLY from the retired `nthLine`: lines are
 -- 1-based, and the trailing fragment after the last `\n` always counts as a
 -- line (so `""` has one line, `"a\n"` has two: "a" and ""), which is what makes
 -- `ppDiagCli`'s empty-`src` path render as it always did.
-export
-srcLinesArr : String -> Array String
-srcLinesArr src =
-  let cs = stringToChars src
-  arrayFromList (srcLinesGo cs 0 0 (arrayLength cs))
+export data SrcLines = SrcLines String (Array Int)
 
-srcLinesGo : Array Char -> Int -> Int -> Int -> List String
+export
+srcLinesArr : String -> SrcLines
+srcLinesArr src =
+  let bytes = byteBlockFromString src
+  SrcLines
+    src
+    (arrayFromList (0 :: lineStartsFrom bytes (byteBlockLength bytes) 0))
+
+-- No lines at all: every line number is out of range.
+noSrcLines : SrcLines
+noSrcLines = SrcLines "" (arrayFromList [])
+
+-- The offsets just past each `\n` byte at or after `i`.  A `\n` byte is never
+-- part of a multi-byte character, so each offset is a character boundary.
+lineStartsFrom : ByteBlock -> Int -> Int -> List Int
 -- Bound: hot compiler path: the where-go form allocates one closure per call until the lambda-lift pass (#4878); convert then.
 -- lint-disable-next-line rule-threaded-invariant
-srcLinesGo cs start i n
-  | i >= n = [charSlice cs start n]
-  | arrayGetUnsafe i cs == '\n' =
-    charSlice cs start i :: srcLinesGo cs (i + 1) (i + 1) n
-  | otherwise = srcLinesGo cs start (i + 1) n
-
--- `cs[lo, hi)` as a String.
-charSlice : Array Char -> Int -> Int -> String
-charSlice cs lo hi =
-  stringFromChars (arrayMakeWith (hi - lo) (j => arrayGetUnsafe (lo + j) cs))
+lineStartsFrom bytes n i
+  | i >= n = []
+  | byteBlockGetUnsafe i bytes == 10 = i + 1 :: lineStartsFrom bytes n (i + 1)
+  | otherwise = lineStartsFrom bytes n (i + 1)
 
 -- 1-based Nth line, or None if out of range.
-nthLineArr : Array String -> Int -> Option String
-nthLineArr srcLines n
-  | n < 1 || n > arrayLength srcLines = None
-  | otherwise = Some (arrayGetUnsafe (n - 1) srcLines)
+nthLineArr : SrcLines -> Int -> Option String
+nthLineArr (SrcLines src starts) n
+  | n < 1 || n > arrayLength starts = None
+  | otherwise =
+    let end =
+      if n < arrayLength starts then
+        arrayGetUnsafe n starts - 1
+      else
+        stringByteLength src
+    Some (stringSliceBytes (arrayGetUnsafe (n - 1) starts) end src)
 
 -- ── single-file analysis ───────────────────────────────────────────────────
 --
@@ -2708,7 +2719,7 @@ renderSymbolDefects file ds =
   map
     (d =>
       let (at, diag) = symbolDefectDiag file d
-      ppDiagCliLines (arrayFromList []) at diag)
+      ppDiagCliLines noSrcLines at diag)
     ds
 
 -- the file a defect is reported in, and its diagnostic

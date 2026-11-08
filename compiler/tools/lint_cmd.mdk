@@ -1006,7 +1006,7 @@ lintOneFileRender multiFile disableNames onlyNames denyNames baseCtx target src 
   let filtered =
     applyFindingFilters disableNames onlyNames denyNames allFindings
   let findings = applyBaselineFindings baseCtx target filtered
-  -- `srcLinesArr` whole-file-splits `src` — deferred until there is at
+  -- `srcLinesArr` scans the whole of `src` — deferred until there is at
   -- least one finding to render, since a clean file (the common case
   -- across a large corpus) never needs it.
   let output = match findings
