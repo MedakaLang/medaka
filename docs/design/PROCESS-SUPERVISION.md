@@ -700,3 +700,7 @@ never replayed. It must not import caller content helpers, resolver/NSS, legacy
 stdio or process launch routes. These signatures and ownership rules are a
 proposal only: admission/history, transport, cancellation, output and resolver
 exclusion remain unproved and the module is unaccepted.
+
+The experimental compiled byte transport evidence and remaining lease work are
+recorded in `docs/findings/mcp-runtime-stdio-transport/REPORT.md`. Its positive
+transport result does not qualify the lease or the production boundary.
