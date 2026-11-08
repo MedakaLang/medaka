@@ -28,6 +28,78 @@ gate state, and the numbers (min-of-N, single-threaded, quiet machine).
 
 ---
 
+## 2026-11-08 — Prepare prelude bindings once per name scope
+
+`frontend/name_scope.mdk` rebuilt `declsByName` on every prelude lookup and
+`methodOrigins` on every successful one. `NameScope` now owns an immutable map of
+the classified prelude bindings. Construction reuses the method index already
+needed for import classification. The first origin still answers, and each scope
+retains the prelude it was given; no process-global cache or identity key is used.
+
+Production before/after binaries were built in separate trees from
+`59dd0e71285ec0b372f53d47ab0034abfe9a4984` and this source change, with the ordinary
+ThinLTO/static-Boehm build. All runs used `MEDAKA_STRICT=1`, `GC_MARKERS=1` and
+`GC_INITIAL_HEAP_SIZE=2147483648`. Three alternating pairs used `perf stat -e
+instructions,cycles` and `/usr/bin/time -v`; emission has one pair. The shared box
+also ran diagnostics, so instruction counts are the primary signal and minimum
+CPU time is descriptive, not an isolated latency result.
+
+| Workload | Instructions before → after (median) | Change | CPU seconds before → after (minimum) |
+|---|---:|---:|---:|
+| Check `compiler/driver/medaka_cli.mdk` | 194.859 B → 148.487 B | −23.80% | 42.90 → 35.89 |
+| LSP initialize/shutdown | 171.685 M → 177.457 M | +3.36% | 0.04 → 0.04 |
+| LSP open + 31 changed versions of a small list-importing file | 3.135 B → 2.988 B | −4.70% | 0.57 → 0.66 |
+| Emit `llvm_emit_modules_main.mdk` LLVM, without clang (one pair) | 134.293 B → 135.784 B | +1.11% | 35.57 → 35.08 |
+
+Check stdout/stderr agree. All LSP protocol messages agree after normalizing only
+the compiler-tree URI in imported-file diagnostics; raw framing lengths differ
+with the path. The emitter compiles changed compiler source, so its LLVM is not
+expected to equal the baseline. The new eager index has a construction cost even
+for a scope whose consumer only reads collisions; the lookup budget below excludes
+that cost. The small startup/emission increases remain visible rather than being
+averaged into the full-check improvement. No peak-RSS reduction proportional to
+the allocation reduction is claimed.
+
+The existing allocation census uses a separate non-LTO, dynamically linked build
+with optimized-LLVM allocation-site instrumentation. Both its plain and counted
+checks exit zero with identical stdout/stderr, including the normal generic-CLI
+prelude recheck fallback. Its baseline and changed check stdout also agree:
+
+| Full-check allocation measure | Before | After | Reduction |
+|---|---:|---:|---:|
+| Intercepted allocation events | 744,741,330 | 529,852,923 | 28.85% |
+| Requested bytes | 23,347,594,368 | 16,487,138,500 | 29.38% |
+| Boehm cumulative bytes | 32,121,817,264 | 22,640,669,904 | 29.52% |
+
+These are cumulative quantities, not live memory. The census report's subtraction
+labelled “other GC_malloc” includes size-class rounding and must not be interpreted
+as attribution to direct C allocation. Reproduce with `CENSUS_WORK=<output>
+GC_INITIAL_HEAP_SIZE=2147483648 GC_MARKERS=1 sh test/alloc_census.sh`, with
+`MEDAKA_STRICT` unset for its generic CLI; inspect the inner check exits and output
+comparison because the report script itself always exits zero.
+
+The native allocation regression performs 4,096 alternating hits/misses against
+128 prelude exports. Its 2 MiB lookup budget passes after the change and fails on
+the baseline at 330,358,784 bytes. Scope construction is outside the measured
+interval. Semantic tests retain distinct simultaneous preludes and pin duplicate
+origin order, alongside the existing shadow/import cases in both eval and native.
+The Makefile enrolls both tests; preflight now maps `name_scope.mdk` to the
+resolver's gates and includes shadow semantics.
+
+A new 99 Hz DWARF profile of the production full check has 47.60% of sampled
+cycles in `GC_*` symbols and 45.50% with a marking/reclamation/collection-named
+frame. Reclamation may run during allocation, so the latter is not collection-pause
+time. Remaining large allocation sites include `map.balanceL` (36.38 M),
+`map.balanceR` (31.96 M), `List.andThen` Cons (13.77 M), `map.set` (10.67 M) and
+`map.bin` (10.62 M). These are individual sites, not totals per function, and do
+not prove unique ownership or safe destructive reuse. Memory-management costs
+remain substantial after removing the repeated index construction.
+
+Raw production receipts, the URI-aware comparison, CPU profile and allocation
+census were retained in `/tmp/medaka-name-index`; the earlier valid census is in
+`/tmp/medaka-perf-comparison-59dd0e7`. No collector or language-surface change is
+part of this optimization.
+
 ## 2026-11-02 — Method tables: dictionary dispatch (#4786)
 
 Dictionaries are method tables on both backends (`compiler/RUNTIME-DESIGN.md` §8.7). The

@@ -25,7 +25,7 @@ import frontend.ast.{
 }
 import frontend.visibility.{ModuleExports, useModId}
 import list.{last}
-import support.ordmap.{OrdMap, omEmpty, omInsert, omLookup}
+import support.ordmap.{OrdMap, omEmpty, omHasKey, omInsert, omLookup}
 import support.util.{dedup, listLen, reverseL}
 
 -- The rungs a module-level binding can come from, innermost first.
@@ -80,14 +80,14 @@ public export data NameCollision = NameCollision {
   ncLoc : Option Loc,
 }
 
--- `scBound` holds rungs 2 to 4; the prelude rung is read from `scPrelude` on
--- demand.  `scImporters` holds, for a name an import answers, the importing
+-- `scBound` holds rungs 2 to 4; `scPrelude` holds the prelude bindings prepared
+-- for this scope. `scImporters` holds, for a name an import answers, the importing
 -- module of each declaration that rung binds it to, in import order.
 export data NameScope = NameScope {
   scBound : OrdMap NameBinding,
   scImporters : OrdMap (List String),
   scCollisions : List NameCollision,
-  scPrelude : ModuleExports,
+  scPrelude : OrdMap NameBinding,
 }
 
 -- One name an import binds, with the declarations it denotes there.
@@ -137,7 +137,7 @@ nameScopeOf prog surfaces prelude =
     scBound = bound,
     scImporters = importers,
     scCollisions = ownClashes ++ importClashes bound binds,
-    scPrelude = prelude,
+    scPrelude = preludeBindings prelude preludeMethods,
   }
 
 -- The binding of bare [n], if any rung binds it.
@@ -145,7 +145,7 @@ export
 bareBinding : NameScope -> String -> Option NameBinding
 bareBinding scope n = match omLookup n scope.scBound
   Some b => Some b
-  None => preludeBinding scope.scPrelude n
+  None => omLookup n scope.scPrelude
 
 -- Every collision in the module, the duplicate declarations first and then the
 -- explicit imports of an own name, each in source order.
@@ -434,9 +434,18 @@ ownClash b own t = NameCollision {
 
 -- ── rung 5: the prelude ────────────────────────────────────────────────────
 
-preludeBinding : ModuleExports -> String -> Option NameBinding
-preludeBinding prelude n = match omLookup n (declsByName prelude)
-  Some (d :: _) =>
-    let methods = methodOrigins prelude
-    Some (Bound RungPrelude (classify methods methods d))
-  _ => None
+-- The first origin of a prelude name answers; import ambiguity is handled by
+-- the separate explicit and wildcard rungs.
+preludeBindings : ModuleExports ->
+  OrdMap (List MethodOrigin) ->
+  OrdMap NameBinding
+preludeBindings prelude methods =
+  fold
+    (m (n, (mod, d)) =>
+      if omHasKey n m then
+        m
+      else
+        let ref = DeclRef { drModule = mod, drName = d }
+        omInsert n (Bound RungPrelude (classify methods methods ref)) m)
+    omEmpty
+    prelude.expValueOrigins
