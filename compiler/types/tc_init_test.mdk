@@ -1801,6 +1801,26 @@ test "an orphan impl in the dispatching module's imports is admitted; a function
         summary),
   ]
 
+-- A single-file drive keeps a named import's row under the spelled module without loading
+-- it, so `gone` below is a definer the drive never checked and records no reach for.
+test "a named import of a module outside the drive reaches nothing; a loaded one still does" =
+  let a = descIface ++ """
+        export
+        f : Unit -> String
+        f _ = desc MkT
+        """
+  let c = """
+    import gone.{h}
+    import a.{f}
+
+    export
+    y : String
+    y = f ()
+    """
+  expectEqual
+    ["y: y -> f -> impl Desc T (b)"]
+    (unimportedAt [("a", a), ("b", orphanB "a"), ("c", c)] "c")
+
 -- An impl's body and an interface default an impl takes carry what they may run to the
 -- modules that select the impl, as a function's body does to its callers.
 ijIface : String

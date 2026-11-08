@@ -662,7 +662,7 @@ importedReachOf mid mctx envs marked =
     omFromPairs (reverseL mctx.mcGraph.crossRun.initReachRef.value) omEmpty
   let origins = mctx.mcCells.currentImportOriginsRef.value
   let add acc spelling definer origin =
-    match reachOfImport mid rows definer origin
+    match reachOfImport mid envs.deOrdIndex rows definer origin
       [] => acc
       impls => match filter (fi => not (omHasKey fi.fiModule reach)) impls
         [] => acc
@@ -686,15 +686,20 @@ importedReachOf mid mctx envs marked =
     (aliasImports marked)
 
 -- The impls outside [definer]'s import closure that its binding [origin] may run.  A name
--- the prelude defines reaches no user impl, and a user definer without a row was never
--- recorded, which is an internal error rather than an empty row.
+-- the prelude defines reaches no user impl.  A definer that is not a module of this drive
+-- ([driven], the drive's ordinal index) binds nothing in it: the single-file drive keeps a
+-- named import's row under the spelled module without loading that module, so a use of the
+-- name is unbound and rejected, and an unused one mentions no node.  A definer of the drive
+-- without a row was never recorded, which is an internal error rather than an empty row.
 reachOfImport : String ->
+  OrdMap Int ->
   OrdMap (List (String, List ForeignImpl)) ->
   String ->
   String ->
   List ForeignImpl
-reachOfImport mid rows definer origin
+reachOfImport mid driven rows definer origin
   | definer == preludeModuleId = []
+  | not (omHasKey definer driven) = []
   | otherwise = match omLookup definer rows
     Some bindings => optionOr [] (lookupAssoc origin bindings)
     None =>

@@ -79,7 +79,7 @@ purityViolation : InitInputs -> InitNode -> List InitViolation
 rawNodes : String -> List Decl -> List RawNode
 rawNodesGo : String -> Int -> List Decl -> List RawNode -> List RawNode
 reachKey : InitNode -> Option String
-reachOfImport : String -> Map String (List (String, List ForeignImpl)) -> String -> String -> List ForeignImpl
+reachOfImport : String -> Map String Int -> Map String (List (String, List ForeignImpl)) -> String -> String -> List ForeignImpl
 reachSet : Map String (List String) -> List String -> Map String Unit
 reachedFrom : Map String (List String) -> List InitNode -> List InitNode -> List InitNode
 readsAtInit : Map String Unit -> InitMention -> Bool
