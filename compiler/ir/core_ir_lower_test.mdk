@@ -87,7 +87,7 @@ dead _ = ()
 main = ()
 """)))
   let lowered = lowerProgramEmitWith facts decls
-  let reached = wasmReachFilter lowered
+  let reached = wasmReachFilter [] lowered
   let unique = uniqueBinders reached
   let restored = parseCProgram (cprogramToSexp unique)
   let view (CProgram _ _ _ _ _ f) =

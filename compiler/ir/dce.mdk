@@ -226,6 +226,7 @@ reachableNames decls =
 -- fail or run an effect is a root even when nothing reads it (rule I5).  An
 -- unreferenced value whose initialiser is total and effect-free is left to the
 -- reach: dropping it is unobservable, and a reference still keeps it.
+export
 valueRoots : List Decl -> List String
 valueRoots decls =
   let scope = totalScope decls

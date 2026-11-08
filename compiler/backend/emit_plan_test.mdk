@@ -860,7 +860,7 @@ bindNm (CBind n _ _ _) = n
 
 test "wasm reach keeps a dispatch-only impl and its lazy global, drops the rest" =
   let (plan, reached) =
-    buildEmitPlanReached PreludeFreeRuntime omEmpty reachProgram
+    buildEmitPlanReached [] PreludeFreeRuntime omEmpty reachProgram
   expectAll [
     labelFail
       "the m impl survives, the k impl does not"
@@ -1700,7 +1700,7 @@ test "a top-level definition named like an extern, as the emitter resolves it" =
 jsPlanOf : List CBind -> (List (String, String, String), List String)
 jsPlanOf binds =
   let (plan, _) =
-    buildEmitPlanReached PreludeFreeRuntime omEmpty (program binds)
+    buildEmitPlanReached [] PreludeFreeRuntime omEmpty (program binds)
   (
     map (imp => (imp.medakaName, imp.jsName, jsImportField imp)) plan.jsImports,
     plan.hostKeys,
@@ -1915,7 +1915,7 @@ test "reached wasm inventories sites before reach filtering" =
       (Loc "dead.mdk" 3 2 3 3)
       noBinderId
   let cp = CProgram [val "main" (CLit (LInt 1)), dead] [] [] [] [] noDeclFacts
-  let (plan, reached) = buildEmitPlanReached PreludeFreeRuntime omEmpty cp
+  let (plan, reached) = buildEmitPlanReached [] PreludeFreeRuntime omEmpty cp
   expectAll [
     expectEqual ["main"] (bindNames reached),
     expectEqual (Some 1) (match plan.identity

@@ -1,5 +1,5 @@
 # META
-source_lines=596
+source_lines=604
 stages=DESUGAR,MARK
 # SOURCE
 import ir.core_ir.{
@@ -26,7 +26,7 @@ import support.ordmap.{
   OrdMap, omEmpty, omInsert, omLookup, omHasKey, omFromNames, omKeys,
   omMapValues
 }
-import support.util.{reverseL, filterList, listLen, maxI}
+import support.util.{reverseL, filterList, listLen, maxI, isNonEmptyL}
 import list.{mapWithIndex, zip}
 import map as Q
 
@@ -205,6 +205,14 @@ planGlobals (CProgram binds _ _ _ _ facts) lazy reach =
     eagerOrder = filterList (n => not (omHasKey n lazySet)) order,
     moduleOrder = moduleOrderOf facts names,
   }
+
+-- The modules that have an initialiser, in module order: those with a value.  An
+-- empty one would be a no-op, and leaving it out keeps a program's IR independent
+-- of the order of its value-free imports.
+export
+initialisedModules : GlobalInitPlan -> List ModuleInit
+initialisedModules plan =
+  filterList (row => isNonEmptyL row.values) plan.moduleOrder
 
 -- The carried order keeps only the values this program holds, because a reach
 -- filter (`wasm_reach.wasmReachFilter`) drops values after the facts were
@@ -606,7 +614,7 @@ untypedRefusal v w reachOfW
 (DUse false (UseGroup ("support" "scc") ((mem "tarjanSCCs" false))))
 (DUse false (UseGroup ("support" "symbol_encoding") ((mem "encodePair" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omInsert" false) (mem "omLookup" false) (mem "omHasKey" false) (mem "omFromNames" false) (mem "omKeys" false) (mem "omMapValues" false))))
-(DUse false (UseGroup ("support" "util") ((mem "reverseL" false) (mem "filterList" false) (mem "listLen" false) (mem "maxI" false))))
+(DUse false (UseGroup ("support" "util") ((mem "reverseL" false) (mem "filterList" false) (mem "listLen" false) (mem "maxI" false) (mem "isNonEmptyL" false))))
 (DUse false (UseGroup ("list") ((mem "mapWithIndex" false) (mem "zip" false))))
 (DUse false (UseAlias ("map") "Q"))
 (DData Public "GlobalInitPlan" () ((variant "GlobalInitPlan" (ConNamed (field "valueOrder" (TyApp (TyCon "List") (TyCon "String"))) (field "eagerOrder" (TyApp (TyCon "List") (TyCon "String"))) (field "moduleOrder" (TyApp (TyCon "List") (TyCon "ModuleInit")))))) ())
@@ -645,6 +653,8 @@ untypedRefusal v w reachOfW
 (DFunDef false "queueOrder" ((PVar "g") (PVar "q") (PVar "rev")) (EMatch (EApp (EVar "Q.minView") (EFieldAccess (EVar "q") "ready")) (arm (PCon "None") () (EApp (EVar "reverseL") (EVar "rev"))) (arm (PCon "Some" (PTuple PWild (PVar "c") (PVar "rest"))) () (EBlock (DoLet false false (PVar "next") (EApp (EApp (EApp (EVar "release") (EVar "g")) (ERecordUpdate (EVar "q") ((fa "ready" (EVar "rest"))))) (EVar "c"))) (DoExpr (EApp (EApp (EApp (EVar "queueOrder") (EVar "g")) (EVar "next")) (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "acc") (PVar "n")) (EBinOp "::" (EVar "n") (EVar "acc")))) (EVar "rev")) (EApp (EApp (EApp (EVar "lookup") (EListLit)) (EVar "c")) (EFieldAccess (EVar "g") "members")))))))))
 (DTypeSig true "planGlobals" (TyFun (TyCon "CProgram") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "String"))) (TyCon "GlobalInitPlan")))))
 (DFunDef false "planGlobals" ((PCon "CProgram" (PVar "binds") PWild PWild PWild PWild (PVar "facts")) (PVar "lazy") (PVar "reach")) (EBlock (DoLet false false (PVar "names") (EApp (EApp (EVar "map") (EVar "nameOf")) (EApp (EApp (EVar "filterList") (EVar "isValue")) (EVar "binds")))) (DoLet false false (PVar "universe") (EApp (EApp (EVar "omFromNames") (EVar "names")) (EVar "omEmpty"))) (DoLet false false (PVar "adj") (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "m") (PVar "n")) (EApp (EApp (EApp (EVar "omInsert") (EVar "n")) (EApp (EApp (EVar "filterList") (ELam ((PVar "d")) (EApp (EApp (EVar "omHasKey") (EVar "d")) (EVar "universe")))) (EApp (EApp (EApp (EVar "lookup") (EListLit)) (EVar "n")) (EVar "reach")))) (EVar "m")))) (EVar "omEmpty")) (EVar "names"))) (DoLet false false (PVar "g") (EApp (EApp (EApp (EVar "components") (EVar "names")) (EVar "names")) (EVar "adj"))) (DoLet false false (PVar "order") (EApp (EApp (EApp (EVar "queueOrder") (EVar "g")) (EApp (EVar "queueState") (EVar "g"))) (EListLit))) (DoLet false false (PVar "lazySet") (EApp (EApp (EVar "omFromNames") (EVar "lazy")) (EVar "omEmpty"))) (DoExpr (ERecordCreate "GlobalInitPlan" ((fa "valueOrder" (EVar "order")) (fa "eagerOrder" (EApp (EApp (EVar "filterList") (ELam ((PVar "n")) (EApp (EVar "not") (EApp (EApp (EVar "omHasKey") (EVar "n")) (EVar "lazySet"))))) (EVar "order"))) (fa "moduleOrder" (EApp (EApp (EVar "moduleOrderOf") (EVar "facts")) (EVar "names"))))))))
+(DTypeSig true "initialisedModules" (TyFun (TyCon "GlobalInitPlan") (TyApp (TyCon "List") (TyCon "ModuleInit"))))
+(DFunDef false "initialisedModules" ((PVar "plan")) (EApp (EApp (EVar "filterList") (ELam ((PVar "row")) (EApp (EVar "isNonEmptyL") (EFieldAccess (EVar "row") "values")))) (EFieldAccess (EVar "plan") "moduleOrder")))
 (DTypeSig false "moduleOrderOf" (TyFun (TyCon "DeclFacts") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "ModuleInit")))))
 (DFunDef false "moduleOrderOf" ((PVar "facts") (PVar "values")) (EMatch (EFieldAccess (EVar "facts") "factInitOrder") (arm (PCon "Some" (PVar "rows")) () (EBlock (DoLet false false (PVar "present") (EApp (EApp (EVar "omFromNames") (EVar "values")) (EVar "omEmpty"))) (DoExpr (EApp (EApp (EVar "map") (ELam ((PTuple (PVar "m") (PVar "names"))) (ERecordCreate "ModuleInit" ((fa "module" (EVar "m")) (fa "values" (EApp (EApp (EVar "filterList") (ELam ((PVar "n")) (EApp (EApp (EVar "omHasKey") (EVar "n")) (EVar "present")))) (EVar "names"))))))) (EVar "rows"))))) (arm (PCon "None") () (EApp (EApp (EVar "sourceModules") (EVar "facts")) (EApp (EApp (EVar "filterList") (ELam ((PVar "n")) (EApp (EVar "not") (EApp (EApp (EVar "unplaced") (EVar "facts")) (EVar "n"))))) (EVar "values"))))))
 (DTypeSig false "sourceModules" (TyFun (TyCon "DeclFacts") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "ModuleInit")))))
@@ -719,7 +729,7 @@ untypedRefusal v w reachOfW
 (DUse false (UseGroup ("support" "scc") ((mem "tarjanSCCs" false))))
 (DUse false (UseGroup ("support" "symbol_encoding") ((mem "encodePair" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omInsert" false) (mem "omLookup" false) (mem "omHasKey" false) (mem "omFromNames" false) (mem "omKeys" false) (mem "omMapValues" false))))
-(DUse false (UseGroup ("support" "util") ((mem "reverseL" false) (mem "filterList" false) (mem "listLen" false) (mem "maxI" false))))
+(DUse false (UseGroup ("support" "util") ((mem "reverseL" false) (mem "filterList" false) (mem "listLen" false) (mem "maxI" false) (mem "isNonEmptyL" false))))
 (DUse false (UseGroup ("list") ((mem "mapWithIndex" false) (mem "zip" false))))
 (DUse false (UseAlias ("map") "Q"))
 (DData Public "GlobalInitPlan" () ((variant "GlobalInitPlan" (ConNamed (field "valueOrder" (TyApp (TyCon "List") (TyCon "String"))) (field "eagerOrder" (TyApp (TyCon "List") (TyCon "String"))) (field "moduleOrder" (TyApp (TyCon "List") (TyCon "ModuleInit")))))) ())
@@ -758,6 +768,8 @@ untypedRefusal v w reachOfW
 (DFunDef false "queueOrder" ((PVar "g") (PVar "q") (PVar "rev")) (EMatch (EApp (EVar "Q.minView") (EFieldAccess (EVar "q") "ready")) (arm (PCon "None") () (EApp (EVar "reverseL") (EVar "rev"))) (arm (PCon "Some" (PTuple PWild (PVar "c") (PVar "rest"))) () (EBlock (DoLet false false (PVar "next") (EApp (EApp (EApp (EVar "release") (EVar "g")) (ERecordUpdate (EVar "q") ((fa "ready" (EVar "rest"))))) (EVar "c"))) (DoExpr (EApp (EApp (EApp (EVar "queueOrder") (EVar "g")) (EVar "next")) (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "acc") (PVar "n")) (EBinOp "::" (EVar "n") (EVar "acc")))) (EVar "rev")) (EApp (EApp (EApp (EVar "lookup") (EListLit)) (EVar "c")) (EFieldAccess (EVar "g") "members")))))))))
 (DTypeSig true "planGlobals" (TyFun (TyCon "CProgram") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "String"))) (TyCon "GlobalInitPlan")))))
 (DFunDef false "planGlobals" ((PCon "CProgram" (PVar "binds") PWild PWild PWild PWild (PVar "facts")) (PVar "lazy") (PVar "reach")) (EBlock (DoLet false false (PVar "names") (EApp (EApp (EMethodRef "map") (EVar "nameOf")) (EApp (EApp (EVar "filterList") (EVar "isValue")) (EVar "binds")))) (DoLet false false (PVar "universe") (EApp (EApp (EVar "omFromNames") (EVar "names")) (EVar "omEmpty"))) (DoLet false false (PVar "adj") (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "m") (PVar "n")) (EApp (EApp (EApp (EVar "omInsert") (EVar "n")) (EApp (EApp (EVar "filterList") (ELam ((PVar "d")) (EApp (EApp (EVar "omHasKey") (EVar "d")) (EVar "universe")))) (EApp (EApp (EApp (EVar "lookup") (EListLit)) (EVar "n")) (EVar "reach")))) (EVar "m")))) (EVar "omEmpty")) (EVar "names"))) (DoLet false false (PVar "g") (EApp (EApp (EApp (EVar "components") (EVar "names")) (EVar "names")) (EVar "adj"))) (DoLet false false (PVar "order") (EApp (EApp (EApp (EVar "queueOrder") (EVar "g")) (EApp (EVar "queueState") (EVar "g"))) (EListLit))) (DoLet false false (PVar "lazySet") (EApp (EApp (EVar "omFromNames") (EVar "lazy")) (EVar "omEmpty"))) (DoExpr (ERecordCreate "GlobalInitPlan" ((fa "valueOrder" (EVar "order")) (fa "eagerOrder" (EApp (EApp (EVar "filterList") (ELam ((PVar "n")) (EApp (EVar "not") (EApp (EApp (EVar "omHasKey") (EVar "n")) (EVar "lazySet"))))) (EVar "order"))) (fa "moduleOrder" (EApp (EApp (EVar "moduleOrderOf") (EVar "facts")) (EVar "names"))))))))
+(DTypeSig true "initialisedModules" (TyFun (TyCon "GlobalInitPlan") (TyApp (TyCon "List") (TyCon "ModuleInit"))))
+(DFunDef false "initialisedModules" ((PVar "plan")) (EApp (EApp (EVar "filterList") (ELam ((PVar "row")) (EApp (EVar "isNonEmptyL") (EFieldAccess (EVar "row") "values")))) (EFieldAccess (EVar "plan") "moduleOrder")))
 (DTypeSig false "moduleOrderOf" (TyFun (TyCon "DeclFacts") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "ModuleInit")))))
 (DFunDef false "moduleOrderOf" ((PVar "facts") (PVar "values")) (EMatch (EFieldAccess (EVar "facts") "factInitOrder") (arm (PCon "Some" (PVar "rows")) () (EBlock (DoLet false false (PVar "present") (EApp (EApp (EVar "omFromNames") (EVar "values")) (EVar "omEmpty"))) (DoExpr (EApp (EApp (EMethodRef "map") (ELam ((PTuple (PVar "m") (PVar "names"))) (ERecordCreate "ModuleInit" ((fa "module" (EVar "m")) (fa "values" (EApp (EApp (EVar "filterList") (ELam ((PVar "n")) (EApp (EApp (EVar "omHasKey") (EVar "n")) (EVar "present")))) (EVar "names"))))))) (EVar "rows"))))) (arm (PCon "None") () (EApp (EApp (EVar "sourceModules") (EVar "facts")) (EApp (EApp (EVar "filterList") (ELam ((PVar "n")) (EApp (EVar "not") (EApp (EApp (EVar "unplaced") (EVar "facts")) (EVar "n"))))) (EVar "values"))))))
 (DTypeSig false "sourceModules" (TyFun (TyCon "DeclFacts") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "ModuleInit")))))

@@ -1,5 +1,5 @@
 # META
-source_lines=1816
+source_lines=1815
 stages=DESUGAR,MARK
 # SOURCE
 import backend.package_identity.{validateIdentityPlan, renderIdentityDefect}
@@ -1803,7 +1803,6 @@ validatePhysicalDemand WasmBackend plan cp = match plan.wasmPhysical
     validateWasmDemand
         plan.constructorFacts
         { plan.wasmInputs |
-          lazyGlobals = plan.lazyGlobals,
           globalInit = plan.globalInit,
           trmcVerdicts = plan.trmc,
           dispatchGroups = plan.dispGroups,
@@ -2316,7 +2315,7 @@ validatePhysicalDemand _ _ _ = []
 (DTypeSig true "renderBinderRefusal" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "String")))
 (DFunDef false "renderBinderRefusal" ((PVar "bad")) (EApp (EApp (EVar "joinWith") (ELit (LString "\n"))) (EVar "bad")))
 (DTypeSig false "validatePhysicalDemand" (TyFun (TyCon "Backend") (TyFun (TyCon "EmitPlan") (TyFun (TyCon "CProgram") (TyApp (TyCon "List") (TyCon "String"))))))
-(DFunDef false "validatePhysicalDemand" ((PCon "WasmBackend") (PVar "plan") (PVar "cp")) (EMatch (EFieldAccess (EVar "plan") "wasmPhysical") (arm (PCon "None") () (EListLit (ELit (LString "missing-wasm-demand-plan")))) (arm (PCon "Some" (PVar "physical")) () (EBinOp "++" (EApp (EApp (EApp (EApp (EApp (EVar "validateWasmDemand") (EFieldAccess (EVar "plan") "constructorFacts")) (ERecordUpdate (EFieldAccess (EVar "plan") "wasmInputs") ((fa "lazyGlobals" (EFieldAccess (EVar "plan") "lazyGlobals")) (fa "globalInit" (EFieldAccess (EVar "plan") "globalInit")) (fa "trmcVerdicts" (EFieldAccess (EVar "plan") "trmc")) (fa "dispatchGroups" (EFieldAccess (EVar "plan") "dispGroups"))))) (EVar "cp")) (EFieldAccess (EVar "plan") "externRequirements")) (EVar "physical")) (EIf (EBinOp "||" (EBinOp "||" (EBinOp "/=" (EFieldAccess (EVar "physical") "sourceDemand") (EFieldAccess (EVar "plan") "wasmDemand")) (EBinOp "/=" (EFieldAccess (EVar "physical") "sourceHostKeys") (EFieldAccess (EVar "plan") "hostKeys"))) (EBinOp "/=" (EFieldAccess (EVar "physical") "jsImports") (EFieldAccess (EVar "plan") "jsImports"))) (EListLit (ELit (LString "wasm-source-demand-mismatch"))) (EListLit))))))
+(DFunDef false "validatePhysicalDemand" ((PCon "WasmBackend") (PVar "plan") (PVar "cp")) (EMatch (EFieldAccess (EVar "plan") "wasmPhysical") (arm (PCon "None") () (EListLit (ELit (LString "missing-wasm-demand-plan")))) (arm (PCon "Some" (PVar "physical")) () (EBinOp "++" (EApp (EApp (EApp (EApp (EApp (EVar "validateWasmDemand") (EFieldAccess (EVar "plan") "constructorFacts")) (ERecordUpdate (EFieldAccess (EVar "plan") "wasmInputs") ((fa "globalInit" (EFieldAccess (EVar "plan") "globalInit")) (fa "trmcVerdicts" (EFieldAccess (EVar "plan") "trmc")) (fa "dispatchGroups" (EFieldAccess (EVar "plan") "dispGroups"))))) (EVar "cp")) (EFieldAccess (EVar "plan") "externRequirements")) (EVar "physical")) (EIf (EBinOp "||" (EBinOp "||" (EBinOp "/=" (EFieldAccess (EVar "physical") "sourceDemand") (EFieldAccess (EVar "plan") "wasmDemand")) (EBinOp "/=" (EFieldAccess (EVar "physical") "sourceHostKeys") (EFieldAccess (EVar "plan") "hostKeys"))) (EBinOp "/=" (EFieldAccess (EVar "physical") "jsImports") (EFieldAccess (EVar "plan") "jsImports"))) (EListLit (ELit (LString "wasm-source-demand-mismatch"))) (EListLit))))))
 (DFunDef false "validatePhysicalDemand" (PWild PWild PWild) (EListLit))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
@@ -2816,5 +2815,5 @@ validatePhysicalDemand _ _ _ = []
 (DTypeSig true "renderBinderRefusal" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "String")))
 (DFunDef false "renderBinderRefusal" ((PVar "bad")) (EApp (EApp (EVar "joinWith") (ELit (LString "\n"))) (EVar "bad")))
 (DTypeSig false "validatePhysicalDemand" (TyFun (TyCon "Backend") (TyFun (TyCon "EmitPlan") (TyFun (TyCon "CProgram") (TyApp (TyCon "List") (TyCon "String"))))))
-(DFunDef false "validatePhysicalDemand" ((PCon "WasmBackend") (PVar "plan") (PVar "cp")) (EMatch (EFieldAccess (EVar "plan") "wasmPhysical") (arm (PCon "None") () (EListLit (ELit (LString "missing-wasm-demand-plan")))) (arm (PCon "Some" (PVar "physical")) () (EBinOp "++" (EApp (EApp (EApp (EApp (EApp (EVar "validateWasmDemand") (EFieldAccess (EVar "plan") "constructorFacts")) (ERecordUpdate (EFieldAccess (EVar "plan") "wasmInputs") ((fa "lazyGlobals" (EFieldAccess (EVar "plan") "lazyGlobals")) (fa "globalInit" (EFieldAccess (EVar "plan") "globalInit")) (fa "trmcVerdicts" (EFieldAccess (EVar "plan") "trmc")) (fa "dispatchGroups" (EFieldAccess (EVar "plan") "dispGroups"))))) (EVar "cp")) (EFieldAccess (EVar "plan") "externRequirements")) (EVar "physical")) (EIf (EBinOp "||" (EBinOp "||" (EBinOp "/=" (EFieldAccess (EVar "physical") "sourceDemand") (EFieldAccess (EVar "plan") "wasmDemand")) (EBinOp "/=" (EFieldAccess (EVar "physical") "sourceHostKeys") (EFieldAccess (EVar "plan") "hostKeys"))) (EBinOp "/=" (EFieldAccess (EVar "physical") "jsImports") (EFieldAccess (EVar "plan") "jsImports"))) (EListLit (ELit (LString "wasm-source-demand-mismatch"))) (EListLit))))))
+(DFunDef false "validatePhysicalDemand" ((PCon "WasmBackend") (PVar "plan") (PVar "cp")) (EMatch (EFieldAccess (EVar "plan") "wasmPhysical") (arm (PCon "None") () (EListLit (ELit (LString "missing-wasm-demand-plan")))) (arm (PCon "Some" (PVar "physical")) () (EBinOp "++" (EApp (EApp (EApp (EApp (EApp (EVar "validateWasmDemand") (EFieldAccess (EVar "plan") "constructorFacts")) (ERecordUpdate (EFieldAccess (EVar "plan") "wasmInputs") ((fa "globalInit" (EFieldAccess (EVar "plan") "globalInit")) (fa "trmcVerdicts" (EFieldAccess (EVar "plan") "trmc")) (fa "dispatchGroups" (EFieldAccess (EVar "plan") "dispGroups"))))) (EVar "cp")) (EFieldAccess (EVar "plan") "externRequirements")) (EVar "physical")) (EIf (EBinOp "||" (EBinOp "||" (EBinOp "/=" (EFieldAccess (EVar "physical") "sourceDemand") (EFieldAccess (EVar "plan") "wasmDemand")) (EBinOp "/=" (EFieldAccess (EVar "physical") "sourceHostKeys") (EFieldAccess (EVar "plan") "hostKeys"))) (EBinOp "/=" (EFieldAccess (EVar "physical") "jsImports") (EFieldAccess (EVar "plan") "jsImports"))) (EListLit (ELit (LString "wasm-source-demand-mismatch"))) (EListLit))))))
 (DFunDef false "validatePhysicalDemand" (PWild PWild PWild) (EListLit))

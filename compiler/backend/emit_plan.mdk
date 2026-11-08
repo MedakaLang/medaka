@@ -266,22 +266,29 @@ buildEmitPlanWithIdentity target domain package prog =
 -- reached program, which is also the program the emitter must receive. The
 -- complete runtime domain is retained separately from the reached selection.
 export
-buildEmitPlanReached : RuntimeExternDomain ->
+buildEmitPlanReached : List String ->
+  RuntimeExternDomain ->
   OrdMap (List Int) ->
   CProgram ->
   (EmitPlan, CProgram)
-buildEmitPlanReached domain ctorFields prog =
-  buildEmitPlanReachedWithIdentity domain ctorFields emptyPackage prog
+buildEmitPlanReached valueRoots domain ctorFields prog =
+  buildEmitPlanReachedWithIdentity
+    valueRoots
+    domain
+    ctorFields
+    emptyPackage
+    prog
 
 export
-buildEmitPlanReachedWithIdentity : RuntimeExternDomain ->
+buildEmitPlanReachedWithIdentity : List String ->
+  RuntimeExternDomain ->
   OrdMap (List Int) ->
   PackageIdentity ->
   CProgram ->
   (EmitPlan, CProgram)
-buildEmitPlanReachedWithIdentity domain ctorFields package prog =
+buildEmitPlanReachedWithIdentity valueRoots domain ctorFields package prog =
   let identity = planProgramIdentity package prog
-  let reached = wasmReachFilter prog
+  let reached = wasmReachFilter valueRoots prog
   let units = ReachUnits {
     total = programUnitCount prog,
     kept = programUnitCount reached,
@@ -342,7 +349,6 @@ planOver target domain reach ctorFields identity prog =
   let dispatch = planDispatchGroups ctors fns groups impls
   let inputs = WasmDemandInputs {
     ctorFloatFields = ctorFields,
-    lazyGlobals = lazy,
     globalInit = globalInit,
     trmcVerdicts = trmc,
     dispatchGroups = dispatch,

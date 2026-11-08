@@ -1,5 +1,5 @@
 # META
-source_lines=257
+source_lines=249
 stages=DESUGAR,MARK
 # SOURCE
 import support.symbol_encoding.{encodePair}
@@ -28,12 +28,9 @@ import support.symbol_encoding.{encodePair}
 --
 -- ROOTS
 --   * `main`.
---   * every `$memo_<tag>_<method>` top-level CAF (`core_ir_lower.memoBindName`).
---     These are referenced by the wasm emitter's method tables
---     (`wasm_emit.slotBodyW` emits `call $force_$memo_…`) WITHOUT any
---     `CVar` occurrence in the IR, so an IR-only walk cannot see the edge.  There
---     are two in the whole corpus (`$memo_List_empty`, `$memo_String_empty`), so
---     rooting them unconditionally is both cheap and the only safe rule.
+--   * every top-level value the caller names as a root: `dce.valueRoots`, the values
+--     whose initialiser is not provably total.  Each value is initialised at start, so
+--     one that can fail or run an effect runs even when nothing reads it (rule I5).
 --
 -- EDGES out of a reachable key K = the union of the reference sets of
 --   * every clause body of the top-level binding named K, and
@@ -91,20 +88,20 @@ import ir.core_ir.{
   CImplEntry(..),
   CImplBody(..),
 }
-import support.util.{filterList, startsWith}
+import support.util.{filterList}
 import support.graph.{markReachable}
 import backend.emit_support.{forEachU}
 import hash_map.{HashMap, new, setInPlace, has, findWithDefault}
 
 -- ── entry point ────────────────────────────────────────────────────────────
 -- Filter a lowered `CProgram` to the bindings and impl entries reachable from
--- `main` (+ the `$memo_*` CAFs) under the rule documented above.  The constructor
+-- `main` (+ the value roots) under the rule documented above.  The constructor
 -- and ctor→type tables are left untouched: they seed the wasm TYPE section and
 -- carry no code.
 export
-wasmReachFilter : CProgram -> CProgram
-wasmReachFilter (CProgram groups ctorArs ctorTypes impls mctx facts) =
-  let reach = reachKeys groups impls
+wasmReachFilter : List String -> CProgram -> CProgram
+wasmReachFilter valueRoots (CProgram groups ctorArs ctorTypes impls mctx facts) =
+  let reach = reachKeys valueRoots groups impls
   CProgram
     (filterList (b => has (bindKey b) reach) groups)
     ctorArs
@@ -120,12 +117,12 @@ implKey : CImplEntry -> String
 implKey (CImplEntry method _ _ _) = method
 
 -- ── reachability ───────────────────────────────────────────────────────────
-reachKeys : List CBind -> List CImplEntry -> HashMap String Unit
-reachKeys groups impls =
+reachKeys : List String -> List CBind -> List CImplEntry -> HashMap String Unit
+reachKeys valueRoots groups impls =
   let defined = definedKeys groups impls
   let graph = refGraph defined groups impls
   let seen = new ()
-  let roots = map (canonKey defined) ("main" :: memoRootNames groups)
+  let roots = map (canonKey defined) ("main" :: valueRoots)
   markReachable graph seen roots
   seen
 
@@ -148,11 +145,6 @@ canonKey : HashMap String Unit -> String -> String
 canonKey defined n =
   let mangled = encodePair "core" n
   if has n defined then n else if has mangled defined then mangled else n
-
--- the `$memo_<tag>_<method>` CAFs — rooted unconditionally (see header).
-memoRootNames : List CBind -> List String
-memoRootNames groups =
-  map bindKey (filterList (b => startsWith "$memo_" (bindKey b)) groups)
 
 -- key -> the keys its bodies reference.  A binding and a same-named method merge
 -- into one entry (over-approximation in the keep direction only).
@@ -263,24 +255,22 @@ refsImplBody (CImplDefault _ _ _ _ _ _ body) = refsE body
 (DUse false (UseGroup ("support" "symbol_encoding") ((mem "encodePair" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Route" true))))
 (DUse false (UseGroup ("ir" "core_ir") ((mem "CProgram" true) (mem "CExpr" true) (mem "MethodEvidence" true) (mem "CBind" true) (mem "CClause" true) (mem "CArm" true) (mem "CGuard" true) (mem "CStmt" true) (mem "CField" true) (mem "CImplEntry" true) (mem "CImplBody" true))))
-(DUse false (UseGroup ("support" "util") ((mem "filterList" false) (mem "startsWith" false))))
+(DUse false (UseGroup ("support" "util") ((mem "filterList" false))))
 (DUse false (UseGroup ("support" "graph") ((mem "markReachable" false))))
 (DUse false (UseGroup ("backend" "emit_support") ((mem "forEachU" false))))
 (DUse false (UseGroup ("hash_map") ((mem "HashMap" false) (mem "new" false) (mem "setInPlace" false) (mem "has" false) (mem "findWithDefault" false))))
-(DTypeSig true "wasmReachFilter" (TyFun (TyCon "CProgram") (TyCon "CProgram")))
-(DFunDef false "wasmReachFilter" ((PCon "CProgram" (PVar "groups") (PVar "ctorArs") (PVar "ctorTypes") (PVar "impls") (PVar "mctx") (PVar "facts"))) (EBlock (DoLet false false (PVar "reach") (EApp (EApp (EVar "reachKeys") (EVar "groups")) (EVar "impls"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EVar "CProgram") (EApp (EApp (EVar "filterList") (ELam ((PVar "b")) (EApp (EApp (EVar "has") (EApp (EVar "bindKey") (EVar "b"))) (EVar "reach")))) (EVar "groups"))) (EVar "ctorArs")) (EVar "ctorTypes")) (EApp (EApp (EVar "filterList") (ELam ((PVar "e")) (EApp (EApp (EVar "has") (EApp (EVar "implKey") (EVar "e"))) (EVar "reach")))) (EVar "impls"))) (EVar "mctx")) (EVar "facts")))))
+(DTypeSig true "wasmReachFilter" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "CProgram") (TyCon "CProgram"))))
+(DFunDef false "wasmReachFilter" ((PVar "valueRoots") (PCon "CProgram" (PVar "groups") (PVar "ctorArs") (PVar "ctorTypes") (PVar "impls") (PVar "mctx") (PVar "facts"))) (EBlock (DoLet false false (PVar "reach") (EApp (EApp (EApp (EVar "reachKeys") (EVar "valueRoots")) (EVar "groups")) (EVar "impls"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EVar "CProgram") (EApp (EApp (EVar "filterList") (ELam ((PVar "b")) (EApp (EApp (EVar "has") (EApp (EVar "bindKey") (EVar "b"))) (EVar "reach")))) (EVar "groups"))) (EVar "ctorArs")) (EVar "ctorTypes")) (EApp (EApp (EVar "filterList") (ELam ((PVar "e")) (EApp (EApp (EVar "has") (EApp (EVar "implKey") (EVar "e"))) (EVar "reach")))) (EVar "impls"))) (EVar "mctx")) (EVar "facts")))))
 (DTypeSig false "bindKey" (TyFun (TyCon "CBind") (TyCon "String")))
 (DFunDef false "bindKey" ((PCon "CBind" (PVar "name") PWild PWild PWild)) (EVar "name"))
 (DTypeSig false "implKey" (TyFun (TyCon "CImplEntry") (TyCon "String")))
 (DFunDef false "implKey" ((PCon "CImplEntry" (PVar "method") PWild PWild PWild)) (EVar "method"))
-(DTypeSig false "reachKeys" (TyFun (TyApp (TyCon "List") (TyCon "CBind")) (TyFun (TyApp (TyCon "List") (TyCon "CImplEntry")) (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyCon "Unit")))))
-(DFunDef false "reachKeys" ((PVar "groups") (PVar "impls")) (EBlock (DoLet false false (PVar "defined") (EApp (EApp (EVar "definedKeys") (EVar "groups")) (EVar "impls"))) (DoLet false false (PVar "graph") (EApp (EApp (EApp (EVar "refGraph") (EVar "defined")) (EVar "groups")) (EVar "impls"))) (DoLet false false (PVar "seen") (EApp (EVar "new") (ELit LUnit))) (DoLet false false (PVar "roots") (EApp (EApp (EVar "map") (EApp (EVar "canonKey") (EVar "defined"))) (EBinOp "::" (ELit (LString "main")) (EApp (EVar "memoRootNames") (EVar "groups"))))) (DoExpr (EApp (EApp (EApp (EVar "markReachable") (EVar "graph")) (EVar "seen")) (EVar "roots"))) (DoExpr (EVar "seen"))))
+(DTypeSig false "reachKeys" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "CBind")) (TyFun (TyApp (TyCon "List") (TyCon "CImplEntry")) (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyCon "Unit"))))))
+(DFunDef false "reachKeys" ((PVar "valueRoots") (PVar "groups") (PVar "impls")) (EBlock (DoLet false false (PVar "defined") (EApp (EApp (EVar "definedKeys") (EVar "groups")) (EVar "impls"))) (DoLet false false (PVar "graph") (EApp (EApp (EApp (EVar "refGraph") (EVar "defined")) (EVar "groups")) (EVar "impls"))) (DoLet false false (PVar "seen") (EApp (EVar "new") (ELit LUnit))) (DoLet false false (PVar "roots") (EApp (EApp (EVar "map") (EApp (EVar "canonKey") (EVar "defined"))) (EBinOp "::" (ELit (LString "main")) (EVar "valueRoots")))) (DoExpr (EApp (EApp (EApp (EVar "markReachable") (EVar "graph")) (EVar "seen")) (EVar "roots"))) (DoExpr (EVar "seen"))))
 (DTypeSig false "definedKeys" (TyFun (TyApp (TyCon "List") (TyCon "CBind")) (TyFun (TyApp (TyCon "List") (TyCon "CImplEntry")) (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyCon "Unit")))))
 (DFunDef false "definedKeys" ((PVar "groups") (PVar "impls")) (EBlock (DoLet false false (PVar "s") (EApp (EVar "new") (ELit LUnit))) (DoExpr (EApp (EApp (EVar "forEachU") (ELam ((PVar "b")) (EApp (EApp (EApp (EVar "setInPlace") (EApp (EVar "bindKey") (EVar "b"))) (ELit LUnit)) (EVar "s")))) (EVar "groups"))) (DoExpr (EApp (EApp (EVar "forEachU") (ELam ((PVar "e")) (EApp (EApp (EApp (EVar "setInPlace") (EApp (EVar "implKey") (EVar "e"))) (ELit LUnit)) (EVar "s")))) (EVar "impls"))) (DoExpr (EVar "s"))))
 (DTypeSig false "canonKey" (TyFun (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyCon "Unit")) (TyFun (TyCon "String") (TyCon "String"))))
 (DFunDef false "canonKey" ((PVar "defined") (PVar "n")) (EBlock (DoLet false false (PVar "mangled") (EApp (EApp (EVar "encodePair") (ELit (LString "core"))) (EVar "n"))) (DoExpr (EIf (EApp (EApp (EVar "has") (EVar "n")) (EVar "defined")) (EVar "n") (EIf (EApp (EApp (EVar "has") (EVar "mangled")) (EVar "defined")) (EVar "mangled") (EVar "n"))))))
-(DTypeSig false "memoRootNames" (TyFun (TyApp (TyCon "List") (TyCon "CBind")) (TyApp (TyCon "List") (TyCon "String"))))
-(DFunDef false "memoRootNames" ((PVar "groups")) (EApp (EApp (EVar "map") (EVar "bindKey")) (EApp (EApp (EVar "filterList") (ELam ((PVar "b")) (EApp (EApp (EVar "startsWith") (ELit (LString "$memo_"))) (EApp (EVar "bindKey") (EVar "b"))))) (EVar "groups"))))
 (DTypeSig false "refGraph" (TyFun (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyCon "Unit")) (TyFun (TyApp (TyCon "List") (TyCon "CBind")) (TyFun (TyApp (TyCon "List") (TyCon "CImplEntry")) (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String")))))))
 (DFunDef false "refGraph" ((PVar "defined") (PVar "groups") (PVar "impls")) (EBlock (DoLet false false (PVar "g") (EApp (EVar "new") (ELit LUnit))) (DoExpr (EApp (EApp (EVar "forEachU") (ELam ((PVar "b")) (EApp (EApp (EApp (EVar "addBindEdges") (EVar "defined")) (EVar "g")) (EVar "b")))) (EVar "groups"))) (DoExpr (EApp (EApp (EVar "forEachU") (ELam ((PVar "e")) (EApp (EApp (EApp (EVar "addImplEdges") (EVar "defined")) (EVar "g")) (EVar "e")))) (EVar "impls"))) (DoExpr (EVar "g"))))
 (DTypeSig false "addBindEdges" (TyFun (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyCon "Unit")) (TyFun (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String"))) (TyFun (TyCon "CBind") (TyCon "Unit")))))
@@ -344,24 +334,22 @@ refsImplBody (CImplDefault _ _ _ _ _ _ body) = refsE body
 (DUse false (UseGroup ("support" "symbol_encoding") ((mem "encodePair" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Route" true))))
 (DUse false (UseGroup ("ir" "core_ir") ((mem "CProgram" true) (mem "CExpr" true) (mem "MethodEvidence" true) (mem "CBind" true) (mem "CClause" true) (mem "CArm" true) (mem "CGuard" true) (mem "CStmt" true) (mem "CField" true) (mem "CImplEntry" true) (mem "CImplBody" true))))
-(DUse false (UseGroup ("support" "util") ((mem "filterList" false) (mem "startsWith" false))))
+(DUse false (UseGroup ("support" "util") ((mem "filterList" false))))
 (DUse false (UseGroup ("support" "graph") ((mem "markReachable" false))))
 (DUse false (UseGroup ("backend" "emit_support") ((mem "forEachU" false))))
 (DUse false (UseGroup ("hash_map") ((mem "HashMap" false) (mem "new" false) (mem "setInPlace" false) (mem "has" false) (mem "findWithDefault" false))))
-(DTypeSig true "wasmReachFilter" (TyFun (TyCon "CProgram") (TyCon "CProgram")))
-(DFunDef false "wasmReachFilter" ((PCon "CProgram" (PVar "groups") (PVar "ctorArs") (PVar "ctorTypes") (PVar "impls") (PVar "mctx") (PVar "facts"))) (EBlock (DoLet false false (PVar "reach") (EApp (EApp (EVar "reachKeys") (EVar "groups")) (EVar "impls"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EVar "CProgram") (EApp (EApp (EVar "filterList") (ELam ((PVar "b")) (EApp (EApp (EVar "has") (EApp (EVar "bindKey") (EVar "b"))) (EVar "reach")))) (EVar "groups"))) (EVar "ctorArs")) (EVar "ctorTypes")) (EApp (EApp (EVar "filterList") (ELam ((PVar "e")) (EApp (EApp (EVar "has") (EApp (EVar "implKey") (EVar "e"))) (EVar "reach")))) (EVar "impls"))) (EVar "mctx")) (EVar "facts")))))
+(DTypeSig true "wasmReachFilter" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "CProgram") (TyCon "CProgram"))))
+(DFunDef false "wasmReachFilter" ((PVar "valueRoots") (PCon "CProgram" (PVar "groups") (PVar "ctorArs") (PVar "ctorTypes") (PVar "impls") (PVar "mctx") (PVar "facts"))) (EBlock (DoLet false false (PVar "reach") (EApp (EApp (EApp (EVar "reachKeys") (EVar "valueRoots")) (EVar "groups")) (EVar "impls"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EVar "CProgram") (EApp (EApp (EVar "filterList") (ELam ((PVar "b")) (EApp (EApp (EVar "has") (EApp (EVar "bindKey") (EVar "b"))) (EVar "reach")))) (EVar "groups"))) (EVar "ctorArs")) (EVar "ctorTypes")) (EApp (EApp (EVar "filterList") (ELam ((PVar "e")) (EApp (EApp (EVar "has") (EApp (EVar "implKey") (EVar "e"))) (EVar "reach")))) (EVar "impls"))) (EVar "mctx")) (EVar "facts")))))
 (DTypeSig false "bindKey" (TyFun (TyCon "CBind") (TyCon "String")))
 (DFunDef false "bindKey" ((PCon "CBind" (PVar "name") PWild PWild PWild)) (EVar "name"))
 (DTypeSig false "implKey" (TyFun (TyCon "CImplEntry") (TyCon "String")))
 (DFunDef false "implKey" ((PCon "CImplEntry" (PVar "method") PWild PWild PWild)) (EVar "method"))
-(DTypeSig false "reachKeys" (TyFun (TyApp (TyCon "List") (TyCon "CBind")) (TyFun (TyApp (TyCon "List") (TyCon "CImplEntry")) (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyCon "Unit")))))
-(DFunDef false "reachKeys" ((PVar "groups") (PVar "impls")) (EBlock (DoLet false false (PVar "defined") (EApp (EApp (EVar "definedKeys") (EVar "groups")) (EVar "impls"))) (DoLet false false (PVar "graph") (EApp (EApp (EApp (EVar "refGraph") (EVar "defined")) (EVar "groups")) (EVar "impls"))) (DoLet false false (PVar "seen") (EApp (EVar "new") (ELit LUnit))) (DoLet false false (PVar "roots") (EApp (EApp (EMethodRef "map") (EApp (EVar "canonKey") (EVar "defined"))) (EBinOp "::" (ELit (LString "main")) (EApp (EVar "memoRootNames") (EVar "groups"))))) (DoExpr (EApp (EApp (EApp (EVar "markReachable") (EVar "graph")) (EVar "seen")) (EVar "roots"))) (DoExpr (EVar "seen"))))
+(DTypeSig false "reachKeys" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "CBind")) (TyFun (TyApp (TyCon "List") (TyCon "CImplEntry")) (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyCon "Unit"))))))
+(DFunDef false "reachKeys" ((PVar "valueRoots") (PVar "groups") (PVar "impls")) (EBlock (DoLet false false (PVar "defined") (EApp (EApp (EVar "definedKeys") (EVar "groups")) (EVar "impls"))) (DoLet false false (PVar "graph") (EApp (EApp (EApp (EVar "refGraph") (EVar "defined")) (EVar "groups")) (EVar "impls"))) (DoLet false false (PVar "seen") (EApp (EVar "new") (ELit LUnit))) (DoLet false false (PVar "roots") (EApp (EApp (EMethodRef "map") (EApp (EVar "canonKey") (EVar "defined"))) (EBinOp "::" (ELit (LString "main")) (EVar "valueRoots")))) (DoExpr (EApp (EApp (EApp (EVar "markReachable") (EVar "graph")) (EVar "seen")) (EVar "roots"))) (DoExpr (EVar "seen"))))
 (DTypeSig false "definedKeys" (TyFun (TyApp (TyCon "List") (TyCon "CBind")) (TyFun (TyApp (TyCon "List") (TyCon "CImplEntry")) (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyCon "Unit")))))
 (DFunDef false "definedKeys" ((PVar "groups") (PVar "impls")) (EBlock (DoLet false false (PVar "s") (EApp (EVar "new") (ELit LUnit))) (DoExpr (EApp (EApp (EVar "forEachU") (ELam ((PVar "b")) (EApp (EApp (EApp (EVar "setInPlace") (EApp (EVar "bindKey") (EVar "b"))) (ELit LUnit)) (EVar "s")))) (EVar "groups"))) (DoExpr (EApp (EApp (EVar "forEachU") (ELam ((PVar "e")) (EApp (EApp (EApp (EVar "setInPlace") (EApp (EVar "implKey") (EVar "e"))) (ELit LUnit)) (EVar "s")))) (EVar "impls"))) (DoExpr (EVar "s"))))
 (DTypeSig false "canonKey" (TyFun (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyCon "Unit")) (TyFun (TyCon "String") (TyCon "String"))))
 (DFunDef false "canonKey" ((PVar "defined") (PVar "n")) (EBlock (DoLet false false (PVar "mangled") (EApp (EApp (EVar "encodePair") (ELit (LString "core"))) (EVar "n"))) (DoExpr (EIf (EApp (EApp (EVar "has") (EVar "n")) (EVar "defined")) (EVar "n") (EIf (EApp (EApp (EVar "has") (EVar "mangled")) (EVar "defined")) (EVar "mangled") (EVar "n"))))))
-(DTypeSig false "memoRootNames" (TyFun (TyApp (TyCon "List") (TyCon "CBind")) (TyApp (TyCon "List") (TyCon "String"))))
-(DFunDef false "memoRootNames" ((PVar "groups")) (EApp (EApp (EMethodRef "map") (EVar "bindKey")) (EApp (EApp (EVar "filterList") (ELam ((PVar "b")) (EApp (EApp (EVar "startsWith") (ELit (LString "$memo_"))) (EApp (EVar "bindKey") (EVar "b"))))) (EVar "groups"))))
 (DTypeSig false "refGraph" (TyFun (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyCon "Unit")) (TyFun (TyApp (TyCon "List") (TyCon "CBind")) (TyFun (TyApp (TyCon "List") (TyCon "CImplEntry")) (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String")))))))
 (DFunDef false "refGraph" ((PVar "defined") (PVar "groups") (PVar "impls")) (EBlock (DoLet false false (PVar "g") (EApp (EVar "new") (ELit LUnit))) (DoExpr (EApp (EApp (EVar "forEachU") (ELam ((PVar "b")) (EApp (EApp (EApp (EVar "addBindEdges") (EVar "defined")) (EVar "g")) (EVar "b")))) (EVar "groups"))) (DoExpr (EApp (EApp (EVar "forEachU") (ELam ((PVar "e")) (EApp (EApp (EApp (EVar "addImplEdges") (EVar "defined")) (EVar "g")) (EVar "e")))) (EVar "impls"))) (DoExpr (EVar "g"))))
 (DTypeSig false "addBindEdges" (TyFun (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyCon "Unit")) (TyFun (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String"))) (TyFun (TyCon "CBind") (TyCon "Unit")))))

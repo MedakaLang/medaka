@@ -24,12 +24,9 @@ import support.symbol_encoding.{encodePair}
 --
 -- ROOTS
 --   * `main`.
---   * every `$memo_<tag>_<method>` top-level CAF (`core_ir_lower.memoBindName`).
---     These are referenced by the wasm emitter's method tables
---     (`wasm_emit.slotBodyW` emits `call $force_$memo_…`) WITHOUT any
---     `CVar` occurrence in the IR, so an IR-only walk cannot see the edge.  There
---     are two in the whole corpus (`$memo_List_empty`, `$memo_String_empty`), so
---     rooting them unconditionally is both cheap and the only safe rule.
+--   * every top-level value the caller names as a root: `dce.valueRoots`, the values
+--     whose initialiser is not provably total.  Each value is initialised at start, so
+--     one that can fail or run an effect runs even when nothing reads it (rule I5).
 --
 -- EDGES out of a reachable key K = the union of the reference sets of
 --   * every clause body of the top-level binding named K, and
@@ -87,20 +84,20 @@ import ir.core_ir.{
   CImplEntry(..),
   CImplBody(..),
 }
-import support.util.{filterList, startsWith}
+import support.util.{filterList}
 import support.graph.{markReachable}
 import backend.emit_support.{forEachU}
 import hash_map.{HashMap, new, setInPlace, has, findWithDefault}
 
 -- ── entry point ────────────────────────────────────────────────────────────
 -- Filter a lowered `CProgram` to the bindings and impl entries reachable from
--- `main` (+ the `$memo_*` CAFs) under the rule documented above.  The constructor
+-- `main` (+ the value roots) under the rule documented above.  The constructor
 -- and ctor→type tables are left untouched: they seed the wasm TYPE section and
 -- carry no code.
 export
-wasmReachFilter : CProgram -> CProgram
-wasmReachFilter (CProgram groups ctorArs ctorTypes impls mctx facts) =
-  let reach = reachKeys groups impls
+wasmReachFilter : List String -> CProgram -> CProgram
+wasmReachFilter valueRoots (CProgram groups ctorArs ctorTypes impls mctx facts) =
+  let reach = reachKeys valueRoots groups impls
   CProgram
     (filterList (b => has (bindKey b) reach) groups)
     ctorArs
@@ -116,12 +113,12 @@ implKey : CImplEntry -> String
 implKey (CImplEntry method _ _ _) = method
 
 -- ── reachability ───────────────────────────────────────────────────────────
-reachKeys : List CBind -> List CImplEntry -> HashMap String Unit
-reachKeys groups impls =
+reachKeys : List String -> List CBind -> List CImplEntry -> HashMap String Unit
+reachKeys valueRoots groups impls =
   let defined = definedKeys groups impls
   let graph = refGraph defined groups impls
   let seen = new ()
-  let roots = map (canonKey defined) ("main" :: memoRootNames groups)
+  let roots = map (canonKey defined) ("main" :: valueRoots)
   markReachable graph seen roots
   seen
 
@@ -144,11 +141,6 @@ canonKey : HashMap String Unit -> String -> String
 canonKey defined n =
   let mangled = encodePair "core" n
   if has n defined then n else if has mangled defined then mangled else n
-
--- the `$memo_<tag>_<method>` CAFs — rooted unconditionally (see header).
-memoRootNames : List CBind -> List String
-memoRootNames groups =
-  map bindKey (filterList (b => startsWith "$memo_" (bindKey b)) groups)
 
 -- key -> the keys its bodies reference.  A binding and a same-named method merge
 -- into one entry (over-approximation in the keep direction only).

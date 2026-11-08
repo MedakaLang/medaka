@@ -22,6 +22,7 @@ import backend.wasm_demand.{
 import backend.wasm_demand as WD
 import backend.wasm_demand.{JsImport(..), WasmDemand(..)}
 import backend.trmc_analysis.{TrmcVerdicts, isTrmcFn, isTrmcImpl}
+import backend.global_plan.{ModuleInit(..), initialisedModules}
 import ir.core_walk.{patBinders}
 -- lint-disable-file rule-prefer-assign-op
 -- ⚠️ The `setRef r v` -> `r := v` migration DELIBERATELY SKIPS this file (#1746).
@@ -32,6 +33,20 @@ import ir.core_walk.{patBinders}
 -- the calls without rewriting that suite in lockstep would silently weaken a
 -- soundness ratchet for a purely stylistic gain, so the two move together or not at
 -- all. #1746 does both.
+--
+-- ── Value initialisation ────────────────────────────────────────────
+-- Strict: one `$f.init.<module>` per module with a value stores that module's values
+-- in `GlobalInitPlan.moduleOrder`; the module's `start` function calls them in module
+-- order, prelude first.  Init runs in `start`, not `mdk_main`, because
+-- playground/compile.mjs re-enters `mdk_main` on one instance and the initialisers
+-- must run once.  A panic or `exit` in an initialiser surfaces the same from `start`
+-- as from `mdk_main` on every host (stdout, stderr, exit code equal to native):
+--   host (test/wasm/run.js --profile)   ex            b2631 / two failing
+--   wasmgc/node                         exit 3, none  exit 1, E-PANIC, no `before`
+--   wasmgc/browser-worker               `exit` withheld, named CapabilityError;
+--                                       the panic line is the coded stderr line
+-- (the one wording difference is the `instantiate failed:` prefix on an uncoded
+-- message; a coded trap and a named capability error carry none).
 --
 -- WasmGC backend emitter — WASMGC-DESIGN.md §7.  Peer of `backend.llvm_emit`:
 -- consumes the SAME backend-neutral Core IR (`ir.core_ir`) the LLVM emitter
@@ -360,7 +375,6 @@ import backend.wasm_symbols.{
   defineSymbol,
   elemNames,
   emptyRegistry,
-  excuseSymbol,
   unresolved,
   unresolvedFunctions,
 }
@@ -635,7 +649,6 @@ data WasmFnImplIndex = WasmFnImplIndex {
   -- (`core_ir_lower.programArities`)
   arities : ArityEnv,
   implBuckets : OrdMap (List CImplEntry),
-  lazyGlobals : OrdMap Unit,
   -- the super count of each interface word (`DeclFacts.factSupers`); a word
   -- absent from it has no supers
   superCounts : OrdMap Int,
@@ -783,9 +796,6 @@ indexAritiesW index = index.fnImpl.arities
 
 indexImplsByMethodW : WasmProgramIndex -> OrdMap (List CImplEntry)
 indexImplsByMethodW index = index.fnImpl.implBuckets
-
-indexLazyGlobalsW : WasmProgramIndex -> OrdMap Unit
-indexLazyGlobalsW index = index.fnImpl.lazyGlobals
 
 progTrmcW : Prog -> TrmcVerdicts
 progTrmcW prog = (progIndex prog).fnImpl.trmc
@@ -1022,7 +1032,7 @@ makeWasmProgramIndex : EmitPlan ->
   List String ->
   WasmProgramIndex
 makeWasmProgramIndex plan facts groups ctorArs ctorTypes impls fnNames valNames =
-  makeWasmProgramIndexWithLazy
+  makeWasmProgramIndexOf
     plan.constructorFacts
     plan.wasmInputs.ctorFloatFields
     facts
@@ -1032,7 +1042,6 @@ makeWasmProgramIndex plan facts groups ctorArs ctorTypes impls fnNames valNames 
     impls
     fnNames
     valNames
-    plan.lazyGlobals
     plan.trmc
     plan.methodTables
     (physicalPlanW plan).fnValues
@@ -1051,7 +1060,7 @@ makeWasmProgramIndexGaps : ConstructorFacts ->
   OrdMap Unit ->
   WasmProgramIndex
 makeWasmProgramIndexGaps constructors ctorFields trmc tables facts groups ctorArs ctorTypes impls fnNames valNames fnValues =
-  makeWasmProgramIndexWithLazy
+  makeWasmProgramIndexOf
     constructors
     ctorFields
     facts
@@ -1061,12 +1070,11 @@ makeWasmProgramIndexGaps constructors ctorFields trmc tables facts groups ctorAr
     impls
     fnNames
     valNames
-    []
     trmc
     tables
     fnValues
 
-makeWasmProgramIndexWithLazy : ConstructorFacts ->
+makeWasmProgramIndexOf : ConstructorFacts ->
   OrdMap (List Int) ->
   DeclFacts ->
   List CBind ->
@@ -1075,12 +1083,11 @@ makeWasmProgramIndexWithLazy : ConstructorFacts ->
   List CImplEntry ->
   List String ->
   List String ->
-  List String ->
   TrmcVerdicts ->
   MethodTables ->
   OrdMap Unit ->
   WasmProgramIndex
-makeWasmProgramIndexWithLazy constructors ctorFields facts groups ctorArs ctorTypes impls fnNames valNames lazyNames trmc tables fnValues =
+makeWasmProgramIndexOf constructors ctorFields facts groups ctorArs ctorTypes impls fnNames valNames trmc tables fnValues =
   let fnIndex = omFromNames fnNames omEmpty
   let valIndex = omFromNames valNames omEmpty
   WasmProgramIndex {
@@ -1090,7 +1097,6 @@ makeWasmProgramIndexWithLazy constructors ctorFields facts groups ctorArs ctorTy
       arities =
         programArities (CProgram groups ctorArs ctorTypes impls [] noDeclFacts),
       implBuckets = groupImplsByMethodW impls,
-      lazyGlobals = omFromNames lazyNames omEmpty,
       superCounts = omFromPairs facts.factSupers omEmpty,
       methodTables = tables,
       trmc = trmc,
@@ -1306,9 +1312,6 @@ gapL3P prog reason = gapL3 (progEmit prog) reason
 -- B5 (RUNTIME-TRAP-UNIFY §3 (5)): per-emission event set while a coded runtime trap
 -- writes stderr bytes. Body emission precedes late scalar/ref import bindings, so strict
 -- lets expose this physical fact without ambient authority.
-
-isLazyGlobalW : Prog -> String -> Bool
-isLazyGlobalW prog x = omHasKey x (indexLazyGlobalsW (progIndex prog))
 
 -- W8b: the program uses Float (a Float literal, a Float extern, or a Float arith op).
 -- Forces ref-mode (a Float is a boxed (ref eq) $float struct) + gates the Float runtime
@@ -2231,15 +2234,10 @@ emitRefProgram prog plan groups =
   let rngGlobal =
     if (progEmit prog).useRng.value then rngStateGlobalLines else []
   let dispGlobals = flatMap wDispGlobalLines dispGroups
-  -- #561 PR-B: a LAZY value global ALSO carries a per-global 3-state flag $gs_<name>
-  -- (0 UNFORCED / 1 FORCING / 2 FORCED); the value cell $g_<name> stays (ref null eq).
-  let lazyStateGlobals =
-    map oneGlobalState (filterList (isLazyGlobalW prog) valNames)
   let globals =
     rngGlobal
       ++ dispGlobals
       ++ map (if rawProgramW prog then oneGlobalI32 else oneGlobalRef) valNames
-      ++ lazyStateGlobals
   seedSymbolsW
     prog
     physical
@@ -2248,18 +2246,12 @@ emitRefProgram prog plan groups =
       else
         [symNameW rngStateW, symNameW rngSeededW])
       ++ flatMap wDispGlobalNames dispGroups
-      ++ map userGlobalW valNames
-      ++ map stateGlobalW (filterList (isLazyGlobalW prog) valNames))
+      ++ map userGlobalW valNames)
   -- emit user fns FIRST (this accumulates lifted lambdas into this WasmEmit).
   let fns = flatMap (emitRefFnBind prog) (userFnBinds groups)
   -- W5: the typeclass impl functions ($mdk_impl_<tag>_<method>), emitted as ordinary
   -- (ref eq) functions the RKey direct call / RDict if-chain dispatch into.
   let implFns = emitImplFns prog
-  -- #561 PR-B: a `$force_<name>` func for every LAZY value global — the 3-state force
-  -- (memoise-or-black-hole) that its reads `call` instead of `global.get`.  Emitted
-  -- alongside initLines so its body-emit runs BEFORE the trapImport binding below reads
-  -- trapImportNeeded (an E-CYCLIC-VALUE trap sets it); mirrors value-init order.
-  let forceFns = emitRefForceFns prog groups
   let initLines = emitRefInit prog plan groups
   -- now drain the lifted-lambda defs + the closure-apply runtime + elem-declare.
   let lifted =
@@ -2301,7 +2293,6 @@ emitRefProgram prog plan groups =
             ++ lifted
             ++ runtime
             ++ dataSegs
-            ++ forceFns
             ++ initLines
             ++ trapMsgRt
             ++ [")"]))
@@ -2536,12 +2527,6 @@ emitReservedCtorStruct ty ctor =
 
 -- ── ref-mode globals init + main ─────────────────────────────────────────────
 
--- #561 PR-B: the (mut i32) 3-state flag for a LAZY value global (0 UNFORCED / 1 FORCING
--- / 2 FORCED).  Peer of oneGlobalRef; the value cell $g_<name> stays (mut (ref null eq)).
-oneGlobalState : String -> String
-oneGlobalState n =
-  "  (global $" ++ stateGlobalW n ++ " (mut i32) (i32.const 0))"
-
 -- The program entry, shared by both init shapes.  `mdk_entry_split` marks a
 -- module whose `start` does not run `main`: a host that finds `mdk_main` without
 -- it holds a module whose `start` already runs `main`, and calling `mdk_main`
@@ -2553,50 +2538,41 @@ entryExports = [
   "  (export \"mdk_entry_split\" (func $__entry_split))",
 ]
 
+-- Value initialisation is strict: each module with a value has one `$f.init.<module>`
+-- function that stores its values in the module order's sequence, and `$__init`, the
+-- module's `start`, calls them in `GlobalInitPlan.moduleOrder` order, prelude first.
+-- `start` keeps them rather than `mdk_main` because a host re-enters `mdk_main` on one
+-- instance (playground/compile.mjs), and the initialisers must run once.  A panic or an
+-- `exit` in an initialiser is a throw out of the instantiating call.
 emitRefInit : Prog -> EmitPlan -> List CBind -> List String
 emitRefInit prog plan groups =
-  -- Only value globals whose initializer is safe to speculate
-  -- (emit_support.speculationSafe) are initialised in $__init.  An eager global's whole
-  -- eager reach is eager (the taint is downward-closed over reads), so this
-  -- prologue never calls a $force fn.  LAZY globals are initialised on first use by their
-  -- $force_<name> defines (emitRefForceFns); they are excluded from the eager set here.
-  let valBinds = plannedValBinds plan groups
-  let initProg = progWithOrigin "value initialization" (progInFn prog)
+  let rows = initialisedModules plan.globalInit
+  let bindMap = bindNameMap groups
   let mainProg = progWithOrigin "main" (progInFn prog)
   forEachU
     (f => defineFnW (progWithOrigin "module" prog) f (FuncParams 0))
-    ["__main", "__entry_split", "__init"]
-  let initW7Outer = w7ScopeOpen (progEmit prog)
-  let valInit = flatMap (emitRefValInit initProg) valBinds
-  let initW7Used = w7ScopeClose (progEmit prog) initW7Outer
+    ("__main"
+      :: "__entry_split"
+      :: "__init"
+      :: map (row => moduleInitW row.module) rows)
+  let moduleFns = flatMap (emitRefModuleInit prog bindMap) rows
   let mainW7Outer = w7ScopeOpen (progEmit prog)
   let mainLines = emitRefMain mainProg plan groups
   let mainW7Used = w7ScopeClose (progEmit prog) mainW7Outer
-  let valLocals =
-    if rawProgramW prog then [] else flatMap collectBindLocals valBinds
   let mainBodies = match findMain (progEmit prog) groups
     Some body => [body]
     None => []
   let mainLocals =
     if rawProgramW prog then [] else flatMap collectExprLocals mainBodies
-  let valBodies = flatMap bindBodies valBinds
-  -- scratch ($__rf<d>) locals sized to the deepest match nesting of each
-  -- function's own bodies: the val inits for $__init, `main` for $__main.
-  let valDepth = if rawProgramW prog then 0 else foldMaxDepth valBodies
   let mainDepth = if rawProgramW prog then 0 else foldMaxDepth mainBodies
-  let initLocalDecls =
-    map (l => "  " ++ localDeclRef l) (dedupKeep valLocals)
-      ++ map (l => "  " ++ syntheticDecl l) (scratchLocals valDepth)
-      ++ ["  " ++ guardDecl]
   let mainLocalDecls =
     map (l => "  " ++ localDeclRef l) (dedupKeep mainLocals)
       ++ map (l => "  " ++ syntheticDecl l) (scratchLocals mainDepth)
       ++ ["  " ++ guardDecl]
-  let initW7Decls = map ("  " ++ _) (w7LocalDecls initW7Used valDepth)
   let mainW7Decls = map ("  " ++ _) (w7LocalDecls mainW7Used mainDepth)
-  -- `start` runs only the eager value inits; `main` is the exported
+  -- `start` runs only the value initialisers; `main` is the exported
   -- `mdk_main`, which every host calls after instantiation.  A module
-  -- instantiated without that call runs no program code.  A suspending
+  -- instantiated without that call runs no `main`.  A suspending
   -- import (JSPI) cannot be reached from `start`, and a host may re-enter
   -- `mdk_main` on one instance (playground/compile.mjs keeps the compiler's
   -- top-level memo Refs alive across analyze calls that way).
@@ -2608,13 +2584,47 @@ emitRefInit prog plan groups =
     ++ mainLines
     ++ ["  )"]
     ++ entryExports
+    ++ moduleFns
     ++ ["  (func $__init"]
+    ++ map
+      (row =>
+        "    "
+          ++ callFnW
+            (progWithOrigin "module" prog)
+            CallValueW
+            (moduleInitW row.module)
+            0)
+      rows
+    ++ ["  )", "  (start $__init)"]
+
+emitRefModuleInit : Prog -> OrdMap CBind -> ModuleInit -> List String
+emitRefModuleInit prog bindMap row =
+  let initProg = progWithOrigin "value initialization" (progInFn prog)
+  let binds =
+    map
+      (n => match omLookup n bindMap
+        Some b => b
+        None => panic ("internal error: global init: membership: " ++ n))
+      row.values
+  let w7Outer = w7ScopeOpen (progEmit prog)
+  let valInit = flatMap (emitRefValInit initProg) binds
+  let w7Used = w7ScopeClose (progEmit prog) w7Outer
+  let valLocals =
+    if rawProgramW prog then [] else flatMap collectBindLocals binds
+  let valDepth =
+    if rawProgramW prog then 0 else foldMaxDepth (flatMap bindBodies binds)
+  let localDecls =
+    map (l => "  " ++ localDeclRef l) (dedupKeep valLocals)
+      ++ map (l => "  " ++ syntheticDecl l) (scratchLocals valDepth)
+      ++ ["  " ++ guardDecl]
+  let w7Decls = map ("  " ++ _) (w7LocalDecls w7Used valDepth)
+  ["  (func $" ++ moduleInitW row.module]
     ++ numericDeclsW initProg
     ++ rawScratchW initProg
-    ++ initLocalDecls
-    ++ initW7Decls
+    ++ localDecls
+    ++ w7Decls
     ++ valInit
-    ++ ["  )", "  (start $__init)"]
+    ++ ["  )"]
 
 bindBodies : CBind -> List CExpr
 bindBodies (CBind _ clauses _ _) = flatMap clauseBody clauses
@@ -2632,96 +2642,6 @@ emitRefValInit prog (CBind name [CClause [] body] _ _) =
   indent instrs
     ++ ["    " ++ globalW prog "global.set" ("$" ++ userGlobalW name)]
 emitRefValInit prog _ = gapLP prog "value binding must be a nullary clause"
-
--- ── #561 PR-B: lazy value-global force functions ─────────────────────────────
--- A `$force_<name>` func for every LAZY value global (not safe to speculate,
--- dispatch-reaching, or cyclic — see emit_support.lazyGlobalNames).  A faithful
--- transliteration of the reference engine's forceMemo/blackholeCell
--- (compiler/eval/eval.mdk) and the native @mdk_force_<x>:
---   state 2 FORCED   -> return the memoised $g_<name>
---   state 1 FORCING  -> re-entered mid-init => E-CYCLIC-VALUE (the black-hole), unreachable
---   state 0 UNFORCED -> mark FORCING, run the rhs, memoise the value, mark FORCED, return
--- The FORCING flag is set BEFORE the body runs (the black-hole ordering), so a re-entrant
--- read `call $force_<name>` from inside the body hits state 1 and traps.  A read of another
--- global inside the body lowers through emitVarRefPlain exactly as anywhere else (a plain
--- `global.get` for a SAFE dep — already eager-set by $__init, which runs first — or a nested
--- `call $force_` for a LAZY dep).  Result is a non-null (ref eq) via ref.as_non_null on the
--- memoised cell, the same guarantee every eager global read carries.
-emitRefForceFns : Prog -> List CBind -> List String
-emitRefForceFns prog groups =
-  flatMap
-    (b => emitRefForceFn (progWithOrigin (bindName b) prog) b)
-    (filterList
-      (b => isLazyGlobalW prog (bindName b))
-      (filterList isValBind groups))
-
-emitRefForceFn : Prog -> CBind -> List String
-emitRefForceFn prog (CBind name [CClause [] body] _ _) =
-  let g = userGlobalW name
-  let force = forcerW name
-  defineFnW prog force (FuncParams 0)
-  let w7Outer = w7ScopeOpen (progEmit prog)
-  let instrs = emitRefExpr prog envEmpty 0 body
-  let bodyLocals = dedupKeep (collectExprLocals body)
-  let maxDepth = maxRefDepth body
-  let scratch = scratchLocals maxDepth
-  let localDecls =
-    map
-      ("  " ++ _)
-      (guardDecl :: map localDeclRef bodyLocals ++ map syntheticDecl scratch)
-  let w7Decls =
-    map
-      ("  " ++ _)
-      (w7LocalDecls (w7ScopeClose (progEmit prog) w7Outer) maxDepth)
-  let cyclic =
-    wasmTrapNamed
-      (progEmit prog)
-      ECyclicValue
-      name
-      " refers to itself during initialization (non-productive cyclic value)\n"
-  let value = "$" ++ g
-  let state = "$" ++ stateGlobalW name
-  let unforced =
-    ["    i32.const 1", "    " ++ globalW prog "global.set" state]
-      ++ indent instrs
-      ++ [
-        "    local.set \{syntheticLocalName WN.WForceValue 0}",
-        "    local.get \{syntheticLocalName WN.WForceValue 0}",
-        "    " ++ globalW prog "global.set" value,
-        "    i32.const 2",
-        "    " ++ globalW prog "global.set" state,
-        "    local.get \{syntheticLocalName WN.WForceValue 0}",
-        "    ref.as_non_null",
-      ]
-  [
-      "  (func $" ++ force ++ " (result (ref eq))",
-      "  (local \{syntheticLocalName WN.WForceValue 0} (ref null eq))",
-    ]
-    ++ localDecls
-    ++ w7Decls
-    ++ [
-      "    " ++ globalW prog "global.get" state,
-      "    i32.const 2",
-      "    i32.eq",
-      "    if (result (ref eq))",
-      "    " ++ globalW prog "global.get" value,
-      "    ref.as_non_null",
-      "    else",
-      "    " ++ globalW prog "global.get" state,
-      "    i32.const 1",
-      "    i32.eq",
-      "    if (result (ref eq))",
-    ]
-    ++ indent cyclic
-    ++ ["    else"]
-    ++ unforced
-    ++ ["    end", "    end", "  )"]
-emitRefForceFn prog (CBind name _ _ _) =
-  -- in record mode the gap stands in for this force function
-  let gap = WasmFunc (forcerW name)
-  setRef (progEmit prog).gapSymbols (gap :: !(progEmit prog).gapSymbols)
-  setRef (progEmit prog).symbols (excuseSymbol gap !(progEmit prog).symbols)
-  gapLP prog "value binding must be a nullary clause"
 
 -- main: compute the body (a (ref eq)), then unbox to i32 and route to the print
 -- import by the body's STATIC kind (Int vs Bool — the only printable scalar mains
@@ -4145,14 +4065,11 @@ slotBodyW : Prog ->
   (Int -> List String) ->
   Int ->
   List String
-slotBodyW prog iface slot callee (g@(ImplG method _ _ total _ fnName)) operand values =
+slotBodyW prog iface slot callee (g@(ImplG _method _ _ total _ fnName)) operand values =
   let ctx = slot.contextDicts
   let supers = optionOr 0 (omLookup iface (progIndex prog).fnImpl.superCounts)
   let dicts = leadingDictsW slot callee g
   let own = total - dicts
-  let memo = match groupEntryW prog g
-    Some ent => "$memo_\{implEntrySymTagW ent}_\{method}"
-    None => ""
   let dictLoads =
     flatMap operand (rangeList 1 (ctx + 1))
       ++ (if callee.inherited then
@@ -4162,9 +4079,7 @@ slotBodyW prog iface slot callee (g@(ImplG method _ _ total _ fnName)) operand v
           (i => operand 0 ++ superFieldW (supers + i))
           (rangeList 0 (dicts - ctx)))
   let value = i => operand (1 + ctx + i)
-  if slot.valueArity == 0 && ctx == 0 && isLazyGlobalW prog memo then
-    [callFnW prog CallTailW (forcerW memo) 0]
-  else if own == values then
+  if own == values then
     dictLoads
       ++ flatMap value (rangeList 0 values)
       ++ [callFnW prog CallTailW fnName (dicts + values)]
@@ -4366,13 +4281,6 @@ stampedAppW prog hd args =
   let mode = callModeFor (definedArityW prog hd) (listLen args)
   CApp hd args (CallSite mode (not (isPartialMode mode)))
 
--- the stamped symbol tag of an entry of either kind
-implEntrySymTagW : CImplEntry -> String
-implEntrySymTagW (CImplEntry _ _ _ (CImplTagged _ _ _ (ImplSym tag _ _) _ _ _)) =
-  tag
-implEntrySymTagW (CImplEntry _ _ _ (CImplDefault _ _ _ (ImplSym tag _ _) _ _ _)) =
-  tag
-
 -- The function symbol of one exact entry, composed from its stamp
 -- (`core_ir_lower.stampImplSymbols`): a supplied method's `mdk_impl_<symTag>_<method>`,
 -- or an inherited default's per-instance `mdk_default_<iface>_<method>_<key>`.
@@ -4499,12 +4407,6 @@ emitClausesImpl : Prog ->
   List String
 emitClausesImpl prog fnName params arity clauses =
   emitClausesRef prog fnName params arity clauses
-
--- The first entry of impl group [g]: its symbol tag names the group's per-instance
--- CAF.
-groupEntryW : Prog -> ImplG -> Option CImplEntry
-groupEntryW prog (ImplG method _ _ _ _ fnName) =
-  find (ent => implEntrySymW method ent == fnName) (methodEntriesW prog method)
 
 -- the entry of the occurrence's interface [iface] for (method, tag) at the site's
 -- arity (mirror of llvm_emit's implForSite): a supplied method, or an inherited
@@ -4825,17 +4727,7 @@ emitVarRefPlain prog env d x =
   if envHas x env then
     ["local.get " ++ localTargetW prog env x]
   else if progValMemberW prog x then
-    -- #561 PR-B: a LAZY value global (`emit_support.lazyGlobalNames`: it reaches an
-    -- initializer not safe to speculate, a cycle or an eager dispatch) is forced on first use:
-    -- `call $force_<x>` memoises into $<x>; a re-entrant force is E-CYCLIC-VALUE; a local shadows.
-    -- The result is a non-null (ref eq), same as the eager `global.get; ref.as_non_null`.
-    -- #664: a single memo membership check (was two linear `contains … (progValNames prog)`
-    -- scans on this hot path); the lazy/eager choice nests under it, byte-identical.
-
-    if isLazyGlobalW prog x then
-      [callFnW prog CallValueW (forcerW x) 0]
-    else
-      [globalW prog "global.get" ("$" ++ userGlobalW x), "ref.as_non_null"]
+    [globalW prog "global.get" ("$" ++ userGlobalW x), "ref.as_non_null"]
   else if x == "True" then
     -- the Bool constructors used as VALUES (e.g. an `eq` impl body `… = True`) are
     -- i31 immediates 1/0 — the same rep as `emitLitRef (LBool _)`, so `if` reads them
@@ -5356,20 +5248,6 @@ trapMsgRuntimeOf emit = reverseL !emit.trapMsgFns
 wasmTrap : WasmEmit -> DiagCode -> String -> List String
 wasmTrap emit code msg =
   wasmTrapBytes emit "runtime error [\{code}]: \{msg}\n" ++ ["unreachable"]
-
--- a coded trap whose message is the fixed prefix, then `name`, then the fixed
--- `after` (which ends in its newline).  The prefix and `after` are interned like
--- any fixed text, so sites that differ only in `name` share their two helpers and
--- only the name bytes are unrolled at the site.  `name` is an identifier known at
--- emission; the stderr bytes are the same as the whole message spelled out.  The name
--- bytes call the error-byte import themselves, so the import flag is set here rather
--- than left to the interned prefix.
-wasmTrapNamed : WasmEmit -> DiagCode -> String -> String -> List String
-wasmTrapNamed emit code name after =
-  wasmTrapBytes emit "runtime error [\{code}]: "
-    ++ flatMap (trapByteInstr emit) (strBytesW name)
-    ++ wasmTrapBytes emit after
-    ++ ["unreachable"]
 
 -- #1787: a coded trap whose message carries a RUNTIME number -- the fixed bytes
 -- either side of it are still streamed unrolled, and the value itself goes through
@@ -10942,11 +10820,8 @@ userFnW name = WN.wasmName (WN.WUserFunction name)
 userGlobalW : String -> String
 userGlobalW name = WN.wasmName (WN.WUserGlobal name)
 
-stateGlobalW : String -> String
-stateGlobalW name = WN.wasmName (WN.WGlobalState name)
-
-forcerW : String -> String
-forcerW name = WN.wasmName (WN.WGlobalForcer name)
+moduleInitW : String -> String
+moduleInitW m = WN.wasmName (WN.WModuleInit m)
 
 wrapperW : String -> String
 wrapperW name = WN.wasmName (WN.WGenerated WN.WWrapper name 0)
@@ -11045,15 +10920,6 @@ ptag _ = "?"
 -- the W3 scope wall: any out-of-slice node lands here (an explicit hard stop).
 gap : String -> a
 gap msg = panic ("wasm_emit gap — " ++ msg)
-
-plannedValBinds : EmitPlan -> List CBind -> List CBind
-plannedValBinds plan groups =
-  let binds = bindNameMap groups
-  map
-    (n => match omLookup n binds
-      Some b => b
-      None => panic ("internal error: global init: membership: " ++ n))
-    plan.globalInit.eagerOrder
 
 runtimeNameW : Prog -> String -> String
 runtimeNameW prog symbol =

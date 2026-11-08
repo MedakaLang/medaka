@@ -1799,7 +1799,6 @@ validatePhysicalDemand WasmBackend plan cp = match plan.wasmPhysical
     validateWasmDemand
         plan.constructorFacts
         { plan.wasmInputs |
-          lazyGlobals = plan.lazyGlobals,
           globalInit = plan.globalInit,
           trmcVerdicts = plan.trmc,
           dispatchGroups = plan.dispGroups,

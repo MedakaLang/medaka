@@ -43,7 +43,6 @@ public export data WasmGeneratedFamily =
   | WSwitchTail
   | WTmcTemp
   | WScalarDivr
-  | WForceValue
   | WTmcHead
   | WTmcDest
   | WTmcFirst
@@ -79,8 +78,7 @@ public export data WasmGeneratedFamily =
 public export data WasmName =
   | WUserFunction String
   | WUserGlobal String
-  | WGlobalState String
-  | WGlobalForcer String
+  | WModuleInit String
   | WImplMethod String String
   | WDefaultMethod String String String
   | WGenerated WasmGeneratedFamily String Int
@@ -140,7 +138,6 @@ wasmFamily WSwitch = "switch"
 wasmFamily WSwitchTail = "switchtail"
 wasmFamily WTmcTemp = "tmctemp"
 wasmFamily WScalarDivr = "scalardivr"
-wasmFamily WForceValue = "forcevalue"
 wasmFamily WTmcHead = "tmchead"
 wasmFamily WTmcDest = "tmcdest"
 wasmFamily WTmcFirst = "tmcfirst"
@@ -177,8 +174,7 @@ export
 wasmName : WasmName -> String
 wasmName (WUserFunction name) = "f.user." ++ encodeComponent name
 wasmName (WUserGlobal name) = "g.user." ++ encodeComponent name
-wasmName (WGlobalState name) = "g.state." ++ encodeComponent name
-wasmName (WGlobalForcer name) = "f.force." ++ encodeComponent name
+wasmName (WModuleInit m) = "f.init." ++ encodeComponent m
 wasmName (WImplMethod tag method) =
   "f.impl.\{encodeComponent tag}.\{encodeComponent method}"
 wasmName (WDefaultMethod iface method key) =

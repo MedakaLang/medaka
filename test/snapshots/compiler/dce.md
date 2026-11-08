@@ -1,5 +1,5 @@
 # META
-source_lines=636
+source_lines=637
 stages=DESUGAR,MARK
 # SOURCE
 import support.symbol_encoding.{encodePair}
@@ -230,6 +230,7 @@ reachableNames decls =
 -- fail or run an effect is a root even when nothing reads it (rule I5).  An
 -- unreferenced value whose initialiser is total and effect-free is left to the
 -- reach: dropping it is unobservable, and a reference still keeps it.
+export
 valueRoots : List Decl -> List String
 valueRoots decls =
   let scope = totalScope decls
@@ -679,7 +680,7 @@ refsOf graph n = findWithDefault [] n graph
 (DFunDef false "definedFnNamesInto" ((PCons PWild (PVar "rest")) (PVar "s")) (EApp (EApp (EVar "definedFnNamesInto") (EVar "rest")) (EVar "s")))
 (DTypeSig false "reachableNames" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyCon "String"))))
 (DFunDef false "reachableNames" ((PVar "decls")) (EBlock (DoLet false false (PVar "defined") (EApp (EVar "definedFnNames") (EVar "decls"))) (DoLet false false (PVar "graph") (EApp (EApp (EVar "funGraph") (EVar "defined")) (EVar "decls"))) (DoLet false false (PVar "seen") (EApp (EVar "new") (ELit LUnit))) (DoExpr (EApp (EApp (EApp (EVar "closure") (EVar "graph")) (EVar "seen")) (EListLit (ETuple (ELit (LString "")) (EApp (EApp (EVar "map") (EApp (EVar "canonRef") (EVar "defined"))) (EBinOp "::" (ELit (LString "main")) (EBinOp "++" (EApp (EVar "valueRoots") (EVar "decls")) (EApp (EVar "emittingRoots") (EVar "decls"))))))))) (DoExpr (EVar "seen"))))
-(DTypeSig false "valueRoots" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "String"))))
+(DTypeSig true "valueRoots" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "valueRoots" ((PVar "decls")) (EBlock (DoLet false false (PVar "scope") (EApp (EVar "totalScope") (EVar "decls"))) (DoExpr (EApp (EApp (EVar "filterMap") (ELam ((PTuple (PVar "n") (PVar "body"))) (EIf (EApp (EApp (EApp (EVar "totalExpr") (EVar "scope")) (EListLit (EVar "n"))) (EVar "body")) (EVar "None") (EApp (EVar "Some") (EVar "n"))))) (EApp (EApp (EVar "filterMap") (EVar "valueBody")) (EVar "decls"))))))
 (DTypeSig false "valueBody" (TyFun (TyCon "Decl") (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyCon "Expr")))))
 (DFunDef false "valueBody" ((PCon "DAttrib" PWild (PVar "d"))) (EApp (EVar "valueBody") (EVar "d")))
@@ -822,7 +823,7 @@ refsOf graph n = findWithDefault [] n graph
 (DFunDef false "definedFnNamesInto" ((PCons PWild (PVar "rest")) (PVar "s")) (EApp (EApp (EVar "definedFnNamesInto") (EVar "rest")) (EVar "s")))
 (DTypeSig false "reachableNames" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyCon "String"))))
 (DFunDef false "reachableNames" ((PVar "decls")) (EBlock (DoLet false false (PVar "defined") (EApp (EVar "definedFnNames") (EVar "decls"))) (DoLet false false (PVar "graph") (EApp (EApp (EVar "funGraph") (EVar "defined")) (EVar "decls"))) (DoLet false false (PVar "seen") (EApp (EVar "new") (ELit LUnit))) (DoExpr (EApp (EApp (EApp (EVar "closure") (EVar "graph")) (EVar "seen")) (EListLit (ETuple (ELit (LString "")) (EApp (EApp (EMethodRef "map") (EApp (EVar "canonRef") (EVar "defined"))) (EBinOp "::" (ELit (LString "main")) (EBinOp "++" (EApp (EVar "valueRoots") (EVar "decls")) (EApp (EVar "emittingRoots") (EVar "decls"))))))))) (DoExpr (EVar "seen"))))
-(DTypeSig false "valueRoots" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "String"))))
+(DTypeSig true "valueRoots" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "valueRoots" ((PVar "decls")) (EBlock (DoLet false false (PVar "scope") (EApp (EVar "totalScope") (EVar "decls"))) (DoExpr (EApp (EApp (EMethodRef "filterMap") (ELam ((PTuple (PVar "n") (PVar "body"))) (EIf (EApp (EApp (EApp (EVar "totalExpr") (EVar "scope")) (EListLit (EVar "n"))) (EVar "body")) (EVar "None") (EApp (EVar "Some") (EVar "n"))))) (EApp (EApp (EMethodRef "filterMap") (EVar "valueBody")) (EVar "decls"))))))
 (DTypeSig false "valueBody" (TyFun (TyCon "Decl") (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyCon "Expr")))))
 (DFunDef false "valueBody" ((PCon "DAttrib" PWild (PVar "d"))) (EApp (EVar "valueBody") (EVar "d")))

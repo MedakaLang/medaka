@@ -22,7 +22,7 @@ import support.ordmap.{
   OrdMap, omEmpty, omInsert, omLookup, omHasKey, omFromNames, omKeys,
   omMapValues
 }
-import support.util.{reverseL, filterList, listLen, maxI}
+import support.util.{reverseL, filterList, listLen, maxI, isNonEmptyL}
 import list.{mapWithIndex, zip}
 import map as Q
 
@@ -201,6 +201,14 @@ planGlobals (CProgram binds _ _ _ _ facts) lazy reach =
     eagerOrder = filterList (n => not (omHasKey n lazySet)) order,
     moduleOrder = moduleOrderOf facts names,
   }
+
+-- The modules that have an initialiser, in module order: those with a value.  An
+-- empty one would be a no-op, and leaving it out keeps a program's IR independent
+-- of the order of its value-free imports.
+export
+initialisedModules : GlobalInitPlan -> List ModuleInit
+initialisedModules plan =
+  filterList (row => isNonEmptyL row.values) plan.moduleOrder
 
 -- The carried order keeps only the values this program holds, because a reach
 -- filter (`wasm_reach.wasmReachFilter`) drops values after the facts were

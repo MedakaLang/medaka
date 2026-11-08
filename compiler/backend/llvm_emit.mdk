@@ -341,7 +341,7 @@ import backend.trmc_analysis.{
 }
 import types.private_mangle.{hashName}
 import backend.impl_groups.{ImplClauseGroup(..)}
-import backend.global_plan.{ModuleInit(..)}
+import backend.global_plan.{ModuleInit(..), initialisedModules}
 import backend.emit_plan.{
   EmitPlan(..),
   MethodSlot(..),
@@ -14442,7 +14442,7 @@ runStrictEmission e input plan groups implEntries =
   -- resolved first, so a program with no `main` reports that (#1334).
   let mainRhs =
     if input.emitHalf == emitHalfPrelude then None else Some (mainBody e groups)
-  emitModuleInits e (initialisedModules plan) groups
+  emitModuleInits e (initialisedModules plan.globalInit) groups
   let _ = match mainRhs
     Some rhs => emitProgramMain e plan groups rhs
     None => ()
@@ -14746,7 +14746,7 @@ emitProgramMain e plan groups mainRhs =
             (Generated (LN.llvmName (LN.LModuleInit row.module)))
             "void"
             []))
-    (initialisedModules plan)
+    (initialisedModules plan.globalInit)
   let (mv, mty) = emitExpr e omEmpty mainRhs
   -- A Unit-returning `main` produces output ONLY through explicit print calls (or
   -- a panic); never auto-print its `()` result.  Detected by `main`'s own stamp
@@ -14777,13 +14777,6 @@ emitLines e (line :: rest) =
   emitLines e rest
 
 -- ── per-module initialisers (#4788) ─────────────────────────────────────────
--- The modules that have an initialiser, in module order: those with a value.  An
--- empty one would be a no-op, and leaving it out keeps a program's IR independent
--- of the order of its value-free imports.
-initialisedModules : EmitPlan -> List ModuleInit
-initialisedModules plan =
-  filter (row => isNonEmptyL row.values) plan.globalInit.moduleOrder
-
 -- `mdk.init.<module>` stores each of the module's values, in the module order's
 -- sequence, into its global.  Every half calls or defines one per such module:
 -- prelude.o defines the prelude's, and the program half walks the prelude's
