@@ -624,7 +624,7 @@
     "scripts/mcp_bench/prototypes/stdio_transport_cases/transport.mdk": "93cb687c5f48c3fa0f11ccfacd8710e13ea2fa936e17dc6915f24fc68db90eac",
     "scripts/mcp_bench/prototypes/stdio_transport_cases/transport_async.mdk": "3776cf221fc5251244c063e0b70e227be05bb98a928d062d51eabc42f27317d1",
     "scripts/mcp_bench/prototypes/stdio_transport_fixture.c": "57604db1d3ca5fe29bd2245dfa451c0191c0030bd07f3681265a8165653eccb8",
-    "scripts/mcp_bench/prototypes/stdio_transport_probe.py": "dd1bf0362ad1458f06aeab443419d6f32f55931201c6deb810463ee6e20041cf",
+    "scripts/mcp_bench/prototypes/stdio_transport_probe.py": "36479db759c8020943d059e9eb1c1ab829046e3f60aed87913930c98625f895a",
     "stdlib/README.md": "239ba674c9e7ba722f335ec5a01fc075b81dcaa84f758ffedf503c5e7344fca9",
     "stdlib/args.lextok.golden": "ef5e9e727c75152a320b4847ac60bacd2c6a41417aa0f4292d2f153382a6b243",
     "stdlib/args.mdk": "a6e72413981ae4fd22c8f39b4945d77c067c4da5219544a3aee44a55b39f0f15",
