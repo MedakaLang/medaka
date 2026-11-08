@@ -45,6 +45,7 @@ passCase pass target src =
     cevalMainOf facts decls after,
   )
 
+export
 bodyOf : String -> CProgram -> String
 bodyOf target (CProgram binds _ _ _ _ _) =
   match find (b => bindName b == target) binds
@@ -57,6 +58,7 @@ inlineAll = inlineTrivialCalls []
 
 -- The four results of `passCase` held to their expected values; the interpreter
 -- gives [out] on both sides.
+export
 expectCase : String ->
   String ->
   String ->

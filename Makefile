@@ -253,6 +253,7 @@ inlang-ir-core-pass-test:
 ## and leaves every other call alone; no entry imports this sibling.
 inlang-ir-core-opt-unfold-test:
 	./medaka test compiler/ir/core_opt_unfold_test.mdk
+	./medaka test compiler/ir/core_opt_simplify_test.mdk
 
 ## The Core IR lint fires each rule on a bad program and stays silent on its good
 ## twin; no entry imports this sibling.
