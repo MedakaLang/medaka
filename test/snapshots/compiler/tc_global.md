@@ -1,5 +1,5 @@
 # META
-source_lines=3003
+source_lines=3000
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_global: the whole-graph and declaration-level checks that need inference: the coherence scan,
@@ -275,6 +275,7 @@ import support.ordmap.{omEmpty, omFromNames, omHasKey, OrdMap}
 import types.evidence.{ScopeId(..)}
 import types.publish.{TcDiag(..)}
 import support.util.{
+  preludeModuleId,
   allList,
   anyList,
   contains,
@@ -914,14 +915,10 @@ cohHardMsg e1 xs ys mid1 mid2
     cohCrossModuleMsg (cohImplIfaceName e1) mid1 mid2
   | otherwise = cohOverlapMsg (cohImplIfaceName e1) xs ys
 
--- the prelude's module id in `buildDeclEnvs`' module list.
-cohPreludeMid : String
-cohPreludeMid = "core"
-
 -- Whether one impl of the pair is the prelude's.  The per-module sweep pairs a
 -- module's own rows (first) with the prelude's (second), so the prelude's is [mid2].
 cohPairsPrelude : String -> String -> Bool
-cohPairsPrelude mid1 mid2 = mid1 == cohPreludeMid || mid2 == cohPreludeMid
+cohPairsPrelude mid1 mid2 = mid1 == preludeModuleId || mid2 == preludeModuleId
 
 cohIsCrossModule : String -> String -> Bool
 cohIsCrossModule mid1 mid2 = mid1 /= "" && mid2 /= "" && mid1 /= mid2
@@ -3033,7 +3030,7 @@ numDictObls gctx (app :: rest) =
 (DUse false (UseGroup ("support" "ordmap") ((mem "omEmpty" false) (mem "omFromNames" false) (mem "omHasKey" false) (mem "OrdMap" false))))
 (DUse false (UseGroup ("types" "evidence") ((mem "ScopeId" true))))
 (DUse false (UseGroup ("types" "publish") ((mem "TcDiag" true))))
-(DUse false (UseGroup ("support" "util") ((mem "allList" false) (mem "anyList" false) (mem "contains" false) (mem "dedup" false) (mem "filterList" false) (mem "isEmptyL" false) (mem "isNonEmptyL" false) (mem "listLen" false) (mem "lookupAssoc" false) (mem "reverseL" false))))
+(DUse false (UseGroup ("support" "util") ((mem "preludeModuleId" false) (mem "allList" false) (mem "anyList" false) (mem "contains" false) (mem "dedup" false) (mem "filterList" false) (mem "isEmptyL" false) (mem "isNonEmptyL" false) (mem "listLen" false) (mem "lookupAssoc" false) (mem "reverseL" false))))
 (DUse false (UseGroup ("list") ((mem "drop" false) (mem "get" false) (mem "range" false) (mem "reverse" false) (mem "zip" false))))
 (DUse false (UseGroup ("string") ((mem "join" false))))
 (DUse false (UseGroup ("types" "effect_rows") ((mem "effrowNorm" false))))
@@ -3119,10 +3116,8 @@ numDictObls gctx (app :: rest) =
 (DFunDef false "cohKeepFirst" ((PCon "None") (PVar "y")) (EVar "y"))
 (DTypeSig false "cohHardMsg" (TyFun (TyCon "CohImpl") (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String")))))))
 (DFunDef false "cohHardMsg" ((PVar "e1") (PVar "xs") (PVar "ys") (PVar "mid1") (PVar "mid2")) (EIf (EApp (EApp (EVar "cohPairsPrelude") (EVar "mid1")) (EVar "mid2")) (EApp (EApp (EApp (EVar "cohPreludeOverlapMsg") (EApp (EVar "cohImplIfaceName") (EVar "e1"))) (EVar "xs")) (EVar "ys")) (EIf (EApp (EApp (EVar "cohIsCrossModule") (EVar "mid1")) (EVar "mid2")) (EApp (EApp (EApp (EVar "cohCrossModuleMsg") (EApp (EVar "cohImplIfaceName") (EVar "e1"))) (EVar "mid1")) (EVar "mid2")) (EIf (EVar "otherwise") (EApp (EApp (EApp (EVar "cohOverlapMsg") (EApp (EVar "cohImplIfaceName") (EVar "e1"))) (EVar "xs")) (EVar "ys")) (EApp (EVar "__fallthrough__") (ELit LUnit))))))
-(DTypeSig false "cohPreludeMid" (TyCon "String"))
-(DFunDef false "cohPreludeMid" () (ELit (LString "core")))
 (DTypeSig false "cohPairsPrelude" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "Bool"))))
-(DFunDef false "cohPairsPrelude" ((PVar "mid1") (PVar "mid2")) (EBinOp "||" (EBinOp "==" (EVar "mid1") (EVar "cohPreludeMid")) (EBinOp "==" (EVar "mid2") (EVar "cohPreludeMid"))))
+(DFunDef false "cohPairsPrelude" ((PVar "mid1") (PVar "mid2")) (EBinOp "||" (EBinOp "==" (EVar "mid1") (EVar "preludeModuleId")) (EBinOp "==" (EVar "mid2") (EVar "preludeModuleId"))))
 (DTypeSig false "cohIsCrossModule" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "Bool"))))
 (DFunDef false "cohIsCrossModule" ((PVar "mid1") (PVar "mid2")) (EBinOp "&&" (EBinOp "&&" (EBinOp "/=" (EVar "mid1") (ELit (LString ""))) (EBinOp "/=" (EVar "mid2") (ELit (LString "")))) (EBinOp "/=" (EVar "mid1") (EVar "mid2"))))
 (DTypeSig false "cohIncomparableMsg" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String")))))))
@@ -3359,7 +3354,7 @@ numDictObls gctx (app :: rest) =
 (DUse false (UseGroup ("support" "ordmap") ((mem "omEmpty" false) (mem "omFromNames" false) (mem "omHasKey" false) (mem "OrdMap" false))))
 (DUse false (UseGroup ("types" "evidence") ((mem "ScopeId" true))))
 (DUse false (UseGroup ("types" "publish") ((mem "TcDiag" true))))
-(DUse false (UseGroup ("support" "util") ((mem "allList" false) (mem "anyList" false) (mem "contains" false) (mem "dedup" false) (mem "filterList" false) (mem "isEmptyL" false) (mem "isNonEmptyL" false) (mem "listLen" false) (mem "lookupAssoc" false) (mem "reverseL" false))))
+(DUse false (UseGroup ("support" "util") ((mem "preludeModuleId" false) (mem "allList" false) (mem "anyList" false) (mem "contains" false) (mem "dedup" false) (mem "filterList" false) (mem "isEmptyL" false) (mem "isNonEmptyL" false) (mem "listLen" false) (mem "lookupAssoc" false) (mem "reverseL" false))))
 (DUse false (UseGroup ("list") ((mem "drop" false) (mem "get" false) (mem "range" false) (mem "reverse" false) (mem "zip" false))))
 (DUse false (UseGroup ("string") ((mem "join" false))))
 (DUse false (UseGroup ("types" "effect_rows") ((mem "effrowNorm" false))))
@@ -3445,10 +3440,8 @@ numDictObls gctx (app :: rest) =
 (DFunDef false "cohKeepFirst" ((PCon "None") (PVar "y")) (EVar "y"))
 (DTypeSig false "cohHardMsg" (TyFun (TyCon "CohImpl") (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String")))))))
 (DFunDef false "cohHardMsg" ((PVar "e1") (PVar "xs") (PVar "ys") (PVar "mid1") (PVar "mid2")) (EIf (EApp (EApp (EVar "cohPairsPrelude") (EVar "mid1")) (EVar "mid2")) (EApp (EApp (EApp (EVar "cohPreludeOverlapMsg") (EApp (EVar "cohImplIfaceName") (EVar "e1"))) (EVar "xs")) (EVar "ys")) (EIf (EApp (EApp (EVar "cohIsCrossModule") (EVar "mid1")) (EVar "mid2")) (EApp (EApp (EApp (EVar "cohCrossModuleMsg") (EApp (EVar "cohImplIfaceName") (EVar "e1"))) (EVar "mid1")) (EVar "mid2")) (EIf (EVar "otherwise") (EApp (EApp (EApp (EVar "cohOverlapMsg") (EApp (EVar "cohImplIfaceName") (EVar "e1"))) (EVar "xs")) (EVar "ys")) (EApp (EVar "__fallthrough__") (ELit LUnit))))))
-(DTypeSig false "cohPreludeMid" (TyCon "String"))
-(DFunDef false "cohPreludeMid" () (ELit (LString "core")))
 (DTypeSig false "cohPairsPrelude" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "Bool"))))
-(DFunDef false "cohPairsPrelude" ((PVar "mid1") (PVar "mid2")) (EBinOp "||" (EBinOp "==" (EVar "mid1") (EVar "cohPreludeMid")) (EBinOp "==" (EVar "mid2") (EVar "cohPreludeMid"))))
+(DFunDef false "cohPairsPrelude" ((PVar "mid1") (PVar "mid2")) (EBinOp "||" (EBinOp "==" (EVar "mid1") (EVar "preludeModuleId")) (EBinOp "==" (EVar "mid2") (EVar "preludeModuleId"))))
 (DTypeSig false "cohIsCrossModule" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "Bool"))))
 (DFunDef false "cohIsCrossModule" ((PVar "mid1") (PVar "mid2")) (EBinOp "&&" (EBinOp "&&" (EBinOp "/=" (EVar "mid1") (ELit (LString ""))) (EBinOp "/=" (EVar "mid2") (ELit (LString "")))) (EBinOp "/=" (EVar "mid1") (EVar "mid2"))))
 (DTypeSig false "cohIncomparableMsg" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String")))))))

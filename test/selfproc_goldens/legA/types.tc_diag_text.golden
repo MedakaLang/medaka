@@ -184,7 +184,7 @@ unboundVarMsg : String -> String
 undeclaredConstraintMsg : String -> Ty -> String -> String -> String
 undeclaredImplPredicateMsg : String -> String -> String
 undeclaredImplPrerequisiteMsg : String -> String -> String -> String
-unimportedImplMsg : String -> String -> String -> String -> List String -> String
+unimportedImplMsg : String -> String -> ForeignImpl -> List String -> String
 unknownCtorMsg : String -> String
 unknownFieldMsg : String -> String -> String
 unknownRecordMsg : String -> String

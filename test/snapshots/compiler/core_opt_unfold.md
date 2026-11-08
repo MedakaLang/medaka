@@ -1,5 +1,5 @@
 # META
-source_lines=305
+source_lines=307
 stages=DESUGAR,MARK
 # SOURCE
 import frontend.ast.{Lit(..), Pat(..), Route(..)}
@@ -31,7 +31,8 @@ import ir.core_walk.{rewriteProgramScoped}
 --   must read no parameter and no given dictionary, so it means the same at every
 --   call site that does not rebind its name.  The head is a function, an extern,
 --   a constructor or a method: a head naming a zero-parameter top-level binding
---   is left out, since unfolding would force that value before the arguments.
+--   is left out.  Values initialise at startup, so unfolding would no longer force
+--   one early and the exclusion is conservative.
 --
 -- `propagateLiteralGlobals` then replaces each read of such a value by the
 -- literal.
@@ -190,6 +191,7 @@ entryKey (CImplEntry m _ _ (CImplTagged _ word _ _ _ _ _)) =
 entryKey (CImplEntry m _ _ (CImplDefault _ _ word _ _ _ _)) =
   targetKey (ImplEntry m word)
 
+export
 entryParts : CImplEntry -> (List Pat, CExpr)
 entryParts (CImplEntry _ _ _ (CImplTagged _ _ _ _ _ pats body)) = (pats, body)
 entryParts (CImplEntry _ _ _ (CImplDefault _ _ _ _ _ pats body)) = (pats, body)
@@ -295,7 +297,7 @@ followLink raw path (u@(Forward n head)) memo = match headTarget head
 followLink _ _ u memo = (u, memo)
 
 -- A resolved unfolding whose head names its own definition is a call of
--- itself, and one whose head is a [values] binding would force it early; both
+-- itself, and one whose head is a [values] binding is excluded conservatively; both
 -- are dropped.
 keepResolved : OrdMap Unit ->
   String ->
@@ -367,7 +369,7 @@ keepResolved values key resolved acc = match omLookup key resolved
 (DTypeSig false "entryKey" (TyFun (TyCon "CImplEntry") (TyCon "String")))
 (DFunDef false "entryKey" ((PCon "CImplEntry" (PVar "m") PWild PWild (PCon "CImplTagged" PWild (PVar "word") PWild PWild PWild PWild PWild))) (EApp (EVar "targetKey") (EApp (EApp (EVar "ImplEntry") (EVar "m")) (EVar "word"))))
 (DFunDef false "entryKey" ((PCon "CImplEntry" (PVar "m") PWild PWild (PCon "CImplDefault" PWild PWild (PVar "word") PWild PWild PWild PWild))) (EApp (EVar "targetKey") (EApp (EApp (EVar "ImplEntry") (EVar "m")) (EVar "word"))))
-(DTypeSig false "entryParts" (TyFun (TyCon "CImplEntry") (TyTuple (TyApp (TyCon "List") (TyCon "Pat")) (TyCon "CExpr"))))
+(DTypeSig true "entryParts" (TyFun (TyCon "CImplEntry") (TyTuple (TyApp (TyCon "List") (TyCon "Pat")) (TyCon "CExpr"))))
 (DFunDef false "entryParts" ((PCon "CImplEntry" PWild PWild PWild (PCon "CImplTagged" PWild PWild PWild PWild PWild (PVar "pats") (PVar "body")))) (ETuple (EVar "pats") (EVar "body")))
 (DFunDef false "entryParts" ((PCon "CImplEntry" PWild PWild PWild (PCon "CImplDefault" PWild PWild PWild PWild PWild (PVar "pats") (PVar "body")))) (ETuple (EVar "pats") (EVar "body")))
 (DTypeSig false "functionUnfolding" (TyFun (TyApp (TyCon "List") (TyCon "Pat")) (TyFun (TyCon "CExpr") (TyApp (TyCon "Option") (TyCon "Unfolding")))))
@@ -473,7 +475,7 @@ keepResolved values key resolved acc = match omLookup key resolved
 (DTypeSig false "entryKey" (TyFun (TyCon "CImplEntry") (TyCon "String")))
 (DFunDef false "entryKey" ((PCon "CImplEntry" (PVar "m") PWild PWild (PCon "CImplTagged" PWild (PVar "word") PWild PWild PWild PWild PWild))) (EApp (EVar "targetKey") (EApp (EApp (EVar "ImplEntry") (EVar "m")) (EVar "word"))))
 (DFunDef false "entryKey" ((PCon "CImplEntry" (PVar "m") PWild PWild (PCon "CImplDefault" PWild PWild (PVar "word") PWild PWild PWild PWild))) (EApp (EVar "targetKey") (EApp (EApp (EVar "ImplEntry") (EVar "m")) (EVar "word"))))
-(DTypeSig false "entryParts" (TyFun (TyCon "CImplEntry") (TyTuple (TyApp (TyCon "List") (TyCon "Pat")) (TyCon "CExpr"))))
+(DTypeSig true "entryParts" (TyFun (TyCon "CImplEntry") (TyTuple (TyApp (TyCon "List") (TyCon "Pat")) (TyCon "CExpr"))))
 (DFunDef false "entryParts" ((PCon "CImplEntry" PWild PWild PWild (PCon "CImplTagged" PWild PWild PWild PWild PWild (PVar "pats") (PVar "body")))) (ETuple (EVar "pats") (EVar "body")))
 (DFunDef false "entryParts" ((PCon "CImplEntry" PWild PWild PWild (PCon "CImplDefault" PWild PWild PWild PWild PWild (PVar "pats") (PVar "body")))) (ETuple (EVar "pats") (EVar "body")))
 (DTypeSig false "functionUnfolding" (TyFun (TyApp (TyCon "List") (TyCon "Pat")) (TyFun (TyCon "CExpr") (TyApp (TyCon "Option") (TyCon "Unfolding")))))

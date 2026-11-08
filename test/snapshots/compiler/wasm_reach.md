@@ -1,5 +1,5 @@
 # META
-source_lines=249
+source_lines=236
 stages=DESUGAR,MARK
 # SOURCE
 import support.symbol_encoding.{encodePair}
@@ -90,7 +90,7 @@ import ir.core_ir.{
 }
 import support.util.{filterList}
 import support.graph.{markReachable}
-import backend.emit_support.{forEachU}
+import backend.emit_support.{forEachU, refsRoute}
 import hash_map.{HashMap, new, setInPlace, has, findWithDefault}
 
 -- ── entry point ────────────────────────────────────────────────────────────
@@ -213,19 +213,6 @@ refsE (CMethod name (MethodEvidence _ _ route implRoutes methRoutes)) =
   name :: flatMap refsRoute (route :: implRoutes ++ methRoutes)
 refsE (CDict name routes) = name :: flatMap refsRoute routes
 
--- RLocal's carried symbol IS a top-level function the emitter calls directly
--- (wasm_emit's emitMethodRef RLocal arm).  RKey's tag and RDict/RDictFwd's dict
--- parameter name no top-level definition; RKey's nested requires-routes can still
--- carry an RLocal, so recurse.
-refsRoute : Route -> List String
-refsRoute RNone = []
-refsRoute (RKey _ reqs sups) = flatMap refsRoute (reqs ++ sups)
-refsRoute (RDict _) = []
-refsRoute (RDictFwd _) = []
-refsRoute (RLocal sym reqs) = sym :: flatMap refsRoute reqs
-refsRoute (RScalar _) = []
-refsRoute (RProj r _) = refsRoute r
-
 refsBind : CBind -> List String
 refsBind (CBind _ clauses _ _) = flatMap refsClause clauses
 
@@ -257,7 +244,7 @@ refsImplBody (CImplDefault _ _ _ _ _ _ body) = refsE body
 (DUse false (UseGroup ("ir" "core_ir") ((mem "CProgram" true) (mem "CExpr" true) (mem "MethodEvidence" true) (mem "CBind" true) (mem "CClause" true) (mem "CArm" true) (mem "CGuard" true) (mem "CStmt" true) (mem "CField" true) (mem "CImplEntry" true) (mem "CImplBody" true))))
 (DUse false (UseGroup ("support" "util") ((mem "filterList" false))))
 (DUse false (UseGroup ("support" "graph") ((mem "markReachable" false))))
-(DUse false (UseGroup ("backend" "emit_support") ((mem "forEachU" false))))
+(DUse false (UseGroup ("backend" "emit_support") ((mem "forEachU" false) (mem "refsRoute" false))))
 (DUse false (UseGroup ("hash_map") ((mem "HashMap" false) (mem "new" false) (mem "setInPlace" false) (mem "has" false) (mem "findWithDefault" false))))
 (DTypeSig true "wasmReachFilter" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "CProgram") (TyCon "CProgram"))))
 (DFunDef false "wasmReachFilter" ((PVar "valueRoots") (PCon "CProgram" (PVar "groups") (PVar "ctorArs") (PVar "ctorTypes") (PVar "impls") (PVar "mctx") (PVar "facts"))) (EBlock (DoLet false false (PVar "reach") (EApp (EApp (EApp (EVar "reachKeys") (EVar "valueRoots")) (EVar "groups")) (EVar "impls"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EVar "CProgram") (EApp (EApp (EVar "filterList") (ELam ((PVar "b")) (EApp (EApp (EVar "has") (EApp (EVar "bindKey") (EVar "b"))) (EVar "reach")))) (EVar "groups"))) (EVar "ctorArs")) (EVar "ctorTypes")) (EApp (EApp (EVar "filterList") (ELam ((PVar "e")) (EApp (EApp (EVar "has") (EApp (EVar "implKey") (EVar "e"))) (EVar "reach")))) (EVar "impls"))) (EVar "mctx")) (EVar "facts")))))
@@ -303,14 +290,6 @@ refsImplBody (CImplDefault _ _ _ _ _ _ body) = refsE body
 (DFunDef false "refsE" ((PCon "CBlock" (PVar "stmts"))) (EApp (EApp (EVar "flatMap") (EVar "refsStmt")) (EVar "stmts")))
 (DFunDef false "refsE" ((PCon "CMethod" (PVar "name") (PCon "MethodEvidence" PWild PWild (PVar "route") (PVar "implRoutes") (PVar "methRoutes")))) (EBinOp "::" (EVar "name") (EApp (EApp (EVar "flatMap") (EVar "refsRoute")) (EBinOp "::" (EVar "route") (EBinOp "++" (EVar "implRoutes") (EVar "methRoutes"))))))
 (DFunDef false "refsE" ((PCon "CDict" (PVar "name") (PVar "routes"))) (EBinOp "::" (EVar "name") (EApp (EApp (EVar "flatMap") (EVar "refsRoute")) (EVar "routes"))))
-(DTypeSig false "refsRoute" (TyFun (TyCon "Route") (TyApp (TyCon "List") (TyCon "String"))))
-(DFunDef false "refsRoute" ((PCon "RNone")) (EListLit))
-(DFunDef false "refsRoute" ((PCon "RKey" PWild (PVar "reqs") (PVar "sups"))) (EApp (EApp (EVar "flatMap") (EVar "refsRoute")) (EBinOp "++" (EVar "reqs") (EVar "sups"))))
-(DFunDef false "refsRoute" ((PCon "RDict" PWild)) (EListLit))
-(DFunDef false "refsRoute" ((PCon "RDictFwd" PWild)) (EListLit))
-(DFunDef false "refsRoute" ((PCon "RLocal" (PVar "sym") (PVar "reqs"))) (EBinOp "::" (EVar "sym") (EApp (EApp (EVar "flatMap") (EVar "refsRoute")) (EVar "reqs"))))
-(DFunDef false "refsRoute" ((PCon "RScalar" PWild)) (EListLit))
-(DFunDef false "refsRoute" ((PCon "RProj" (PVar "r") PWild)) (EApp (EVar "refsRoute") (EVar "r")))
 (DTypeSig false "refsBind" (TyFun (TyCon "CBind") (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "refsBind" ((PCon "CBind" PWild (PVar "clauses") PWild PWild)) (EApp (EApp (EVar "flatMap") (EVar "refsClause")) (EVar "clauses")))
 (DTypeSig false "refsClause" (TyFun (TyCon "CClause") (TyApp (TyCon "List") (TyCon "String"))))
@@ -336,7 +315,7 @@ refsImplBody (CImplDefault _ _ _ _ _ _ body) = refsE body
 (DUse false (UseGroup ("ir" "core_ir") ((mem "CProgram" true) (mem "CExpr" true) (mem "MethodEvidence" true) (mem "CBind" true) (mem "CClause" true) (mem "CArm" true) (mem "CGuard" true) (mem "CStmt" true) (mem "CField" true) (mem "CImplEntry" true) (mem "CImplBody" true))))
 (DUse false (UseGroup ("support" "util") ((mem "filterList" false))))
 (DUse false (UseGroup ("support" "graph") ((mem "markReachable" false))))
-(DUse false (UseGroup ("backend" "emit_support") ((mem "forEachU" false))))
+(DUse false (UseGroup ("backend" "emit_support") ((mem "forEachU" false) (mem "refsRoute" false))))
 (DUse false (UseGroup ("hash_map") ((mem "HashMap" false) (mem "new" false) (mem "setInPlace" false) (mem "has" false) (mem "findWithDefault" false))))
 (DTypeSig true "wasmReachFilter" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "CProgram") (TyCon "CProgram"))))
 (DFunDef false "wasmReachFilter" ((PVar "valueRoots") (PCon "CProgram" (PVar "groups") (PVar "ctorArs") (PVar "ctorTypes") (PVar "impls") (PVar "mctx") (PVar "facts"))) (EBlock (DoLet false false (PVar "reach") (EApp (EApp (EApp (EVar "reachKeys") (EVar "valueRoots")) (EVar "groups")) (EVar "impls"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EVar "CProgram") (EApp (EApp (EVar "filterList") (ELam ((PVar "b")) (EApp (EApp (EVar "has") (EApp (EVar "bindKey") (EVar "b"))) (EVar "reach")))) (EVar "groups"))) (EVar "ctorArs")) (EVar "ctorTypes")) (EApp (EApp (EVar "filterList") (ELam ((PVar "e")) (EApp (EApp (EVar "has") (EApp (EVar "implKey") (EVar "e"))) (EVar "reach")))) (EVar "impls"))) (EVar "mctx")) (EVar "facts")))))
@@ -382,14 +361,6 @@ refsImplBody (CImplDefault _ _ _ _ _ _ body) = refsE body
 (DFunDef false "refsE" ((PCon "CBlock" (PVar "stmts"))) (EApp (EApp (EDictApp "flatMap") (EVar "refsStmt")) (EVar "stmts")))
 (DFunDef false "refsE" ((PCon "CMethod" (PVar "name") (PCon "MethodEvidence" PWild PWild (PVar "route") (PVar "implRoutes") (PVar "methRoutes")))) (EBinOp "::" (EVar "name") (EApp (EApp (EDictApp "flatMap") (EVar "refsRoute")) (EBinOp "::" (EVar "route") (EBinOp "++" (EVar "implRoutes") (EVar "methRoutes"))))))
 (DFunDef false "refsE" ((PCon "CDict" (PVar "name") (PVar "routes"))) (EBinOp "::" (EVar "name") (EApp (EApp (EDictApp "flatMap") (EVar "refsRoute")) (EVar "routes"))))
-(DTypeSig false "refsRoute" (TyFun (TyCon "Route") (TyApp (TyCon "List") (TyCon "String"))))
-(DFunDef false "refsRoute" ((PCon "RNone")) (EListLit))
-(DFunDef false "refsRoute" ((PCon "RKey" PWild (PVar "reqs") (PVar "sups"))) (EApp (EApp (EDictApp "flatMap") (EVar "refsRoute")) (EBinOp "++" (EVar "reqs") (EVar "sups"))))
-(DFunDef false "refsRoute" ((PCon "RDict" PWild)) (EListLit))
-(DFunDef false "refsRoute" ((PCon "RDictFwd" PWild)) (EListLit))
-(DFunDef false "refsRoute" ((PCon "RLocal" (PVar "sym") (PVar "reqs"))) (EBinOp "::" (EVar "sym") (EApp (EApp (EDictApp "flatMap") (EVar "refsRoute")) (EVar "reqs"))))
-(DFunDef false "refsRoute" ((PCon "RScalar" PWild)) (EListLit))
-(DFunDef false "refsRoute" ((PCon "RProj" (PVar "r") PWild)) (EApp (EVar "refsRoute") (EVar "r")))
 (DTypeSig false "refsBind" (TyFun (TyCon "CBind") (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "refsBind" ((PCon "CBind" PWild (PVar "clauses") PWild PWild)) (EApp (EApp (EDictApp "flatMap") (EVar "refsClause")) (EVar "clauses")))
 (DTypeSig false "refsClause" (TyFun (TyCon "CClause") (TyApp (TyCon "List") (TyCon "String"))))

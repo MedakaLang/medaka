@@ -97,7 +97,7 @@ routeWalkRecorded : IfaceRef -> List Mono -> ImplRow -> String -> ScopeId -> Lis
 rowCountsFor : List Mono -> ImplRow -> Bool
 rowFollowUps : SiteCtx -> ImplRow -> List Mono -> List SelectionRequest
 rowHeadMatches : ModuleCtx -> List Mono -> ImplRow -> Bool
-rowHeadName : ImplRow -> String
+rowHeadName : ImplRow -> Option String
 rowPrefixSubstRigid : ModuleCtx -> Map String Unit -> List Mono -> ImplRow -> Option (List (Int, Mono))
 rowRouteKey : ImplRow -> String
 sameWalkGoal : IfaceRef -> List Mono -> Int -> (IfaceRef, List Mono, Int) -> Bool

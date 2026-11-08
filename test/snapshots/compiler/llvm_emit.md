@@ -1,5 +1,5 @@
 # META
-source_lines=15038
+source_lines=15014
 stages=DESUGAR,MARK
 # SOURCE
 import backend.package_identity.{IdentityPlan(..), IdentityDefect, packSite}
@@ -256,6 +256,7 @@ import ir.core_ir_lower.{
 import types.runtime_types.{BinderRow(..), RuntimeType(..), binderOrdinal}
 import map as BM
 import support.util.{
+  preludeModuleId,
   reverseL,
   joinNl,
   lookupAssoc,
@@ -360,6 +361,7 @@ import backend.emit_plan.{
 import list.{zip}
 import backend.emit_support.{
   bindNameMap,
+  moduleInitBinds,
   guardVars,
   ftPrefix,
   ftLabelOf,
@@ -7703,7 +7705,7 @@ spliceAfterEntry [] buf = buf
 spliceAfterEntry newestFirst buf = spliceGo newestFirst buf []
 
 spliceGo : List String -> List String -> List String -> List String
-spliceGo _ [] acc = reverseL acc
+spliceGo _ [] _ = panic "internal error: define has no entry label"
 spliceGo newestFirst (l :: rest) acc =
   if l == "entry:" then
     reverseL acc ++ newestFirst ++ (l :: rest)
@@ -13514,22 +13516,6 @@ valBinds [] = []
 valBinds ((CBind "main" _cs _ _) :: rest) = valBinds rest
 valBinds (b :: rest) = if isFnBind b then valBinds rest else b :: valBinds rest
 
--- the value-global names a binding's rhs references EAGERLY (at init time) — i.e.
--- references NOT inside a lambda body — TRANSITIVELY through calls, are supplied by
--- `bindEagerReach` (backend.emit_support, Stage B of #553), which the sort consumes
--- via the `rm` reachability map above.  A `CLam` captures a global by reference and
--- resolves it only when the closure is later CALLED (at parse time, long after all
--- globals are initialised), so a name appearing only inside a lambda is NOT an
--- init-order dependency and `eagerVars` excludes it — which is why following EAGER
--- calls forges no false cycle between two combinator globals that reference each
--- other solely through their closures (`stmtsLoop = orElse stmtsCons (pure [])` ←
--- eager; `stmtsCons = do … stmtsLoop` ← back-ref inside a `do` closure, lazy).
-
--- #623: `findBind` (linear scan of `all`) and `intersectStr` (`contains` per
--- element against `names`) were the only two consumers of the topo sort's two
--- `List` views of the same bindings.  `bindNameMap` + `omHasKey`/`omLookup`
--- replace both, so they are gone.
-
 -- the initial globals registry: every value binding's name registered
 -- UNinitialised (`False`) with a placeholder LTy.  Its module's initialiser flips
 -- each to `(True, <its rhs LTy>)` as it emits the rhs (`emitTopGlobals`).
@@ -14780,7 +14766,7 @@ emitLines e (line :: rest) =
   emit e line
   emitLines e rest
 
--- ── per-module initialisers (#4788) ─────────────────────────────────────────
+-- ── per-module initialisers ─────────────────────────────────────────
 -- `mdk.init.<module>` stores each of the module's values, in the module order's
 -- sequence, into its global.  Every half calls or defines one per such module:
 -- prelude.o defines the prelude's, and the program half walks the prelude's
@@ -14803,13 +14789,9 @@ emitModuleInitIn e bindMap row =
   else if half == emitHalfProgram then
     emitModuleInit e bindMap row
 
--- The prelude's module id in the module order.
-preludeModuleId : String
-preludeModuleId = "core"
-
 -- An initialiser and everything it lifts are attributed to `program`, as
 -- `@mdk_program_main`, its only caller, is: a module's gensym ordinals then do not
--- depend on its values' initialisers (#2726).
+-- depend on its values' initialisers.
 emitModuleInit : Emit -> OrdMap CBind -> ModuleInit -> Unit
 emitModuleInit e bindMap row =
   setScope e scopeProgram
@@ -14818,13 +14800,7 @@ emitModuleInit e bindMap row =
   let _ = beginDefine e
   defineHeader e TopLevelDefine sym (FuncProto "void" [] "")
   emit e "entry:"
-  emitTopGlobals
-    e
-    (map
-      (name => match omLookup name bindMap
-        Some b => b
-        None => panic ("internal error: global init: membership: " ++ name))
-      row.values)
+  emitTopGlobals e (moduleInitBinds bindMap row.values)
   emit e "  ret void"
   closeDefine e
 
@@ -15065,7 +15041,7 @@ runtimeName e symbol = optionOr "" (externRuntimeKey e.externFacts symbol)
 (DUse false (UseGroup ("ir" "core_ir_lower") ((mem "ArityEnv" false) (mem "callModeFor" false) (mem "compileTree" false) (mem "canonPat" false) (mem "definedArityOf" false) (mem "ifaceWordOfKey" false) (mem "programArities" false))))
 (DUse false (UseGroup ("types" "runtime_types") ((mem "BinderRow" true) (mem "RuntimeType" true) (mem "binderOrdinal" false))))
 (DUse false (UseAlias ("map") "BM"))
-(DUse false (UseGroup ("support" "util") ((mem "reverseL" false) (mem "joinNl" false) (mem "lookupAssoc" false) (mem "listLen" false) (mem "contains" false) (mem "filterList" false) (mem "anyList" false) (mem "startsWith" false) (mem "fallthroughName" false) (mem "dedup" false) (mem "dedupBy" false) (mem "lenKey" false) (mem "isNonEmptyL" false) (mem "isEmptyL" false) (mem "u64HalvesHex" false) (mem "joinWith" false))))
+(DUse false (UseGroup ("support" "util") ((mem "preludeModuleId" false) (mem "reverseL" false) (mem "joinNl" false) (mem "lookupAssoc" false) (mem "listLen" false) (mem "contains" false) (mem "filterList" false) (mem "anyList" false) (mem "startsWith" false) (mem "fallthroughName" false) (mem "dedup" false) (mem "dedupBy" false) (mem "lenKey" false) (mem "isNonEmptyL" false) (mem "isEmptyL" false) (mem "u64HalvesHex" false) (mem "joinWith" false))))
 (DUse false (UseGroup ("backend" "llvm_preamble") ((mem "declareLine" false) (mem "declareRuntime" false) (mem "ffiRuntimeDecls" false) (mem "preambleLines" false) (mem "runtimeDecls" false) (mem "runtimePrototype" false) (mem "siteTrapDecl" false))))
 (DUse false (UseGroup ("backend" "llvm_symbols") ((mem "LlvmParam" true) (mem "LlvmSymbol" true) (mem "ModuleScope" true) (mem "Prototype" true) (mem "SymbolDefect" false) (mem "SymbolRegistry" false) (mem "checkRef" false) (mem "declareSymbol" false) (mem "defineSymbol" false) (mem "emptyRegistry" false) (mem "excuseSymbol" false) (mem "prototypeText" false) (mem "unresolved" false))))
 (DUse false (UseGroup ("backend" "llvm_text_coverage") ((mem "CallCoverage" false) (mem "CallModifier" true) (mem "CoveragePolicy" true) (mem "checkedCall" false) (mem "emptyCoverage" false) (mem "finishCheckedText" false))))
@@ -15079,7 +15055,7 @@ runtimeName e symbol = optionOr "" (externRuntimeKey e.externFacts symbol)
 (DUse false (UseGroup ("backend" "global_plan") ((mem "ModuleInit" true) (mem "initialisedModules" false))))
 (DUse false (UseGroup ("backend" "emit_plan") ((mem "EmitPlan" true) (mem "MethodSlot" true) (mem "MethodTables" true) (mem "InstanceTable" true) (mem "SlotCallee" true) (mem "interfaceSlots" false) (mem "lookupMethodResult" false) (mem "planEntryMainIsUnit" false) (mem "planEntryMainIsFloat" false))))
 (DUse false (UseGroup ("list") ((mem "zip" false))))
-(DUse false (UseGroup ("backend" "emit_support") ((mem "bindNameMap" false) (mem "guardVars" false) (mem "ftPrefix" false) (mem "ftLabelOf" false) (mem "labelFallthrough" false) (mem "rngBound" false) (mem "appParts" false) (mem "isExactCall" false) (mem "isTailCall" false) (mem "implEntryDeclaredArity" false) (mem "nthArm" false) (mem "bindingOrigin" false))))
+(DUse false (UseGroup ("backend" "emit_support") ((mem "bindNameMap" false) (mem "moduleInitBinds" false) (mem "guardVars" false) (mem "ftPrefix" false) (mem "ftLabelOf" false) (mem "labelFallthrough" false) (mem "rngBound" false) (mem "appParts" false) (mem "isExactCall" false) (mem "isTailCall" false) (mem "implEntryDeclaredArity" false) (mem "nthArm" false) (mem "bindingOrigin" false))))
 (DData Private "GapMode" () ((variant "Strict" (ConPos)) (variant "Record" (ConPos))) ())
 (DTypeSig false "isFallthroughVar" (TyFun (TyCon "String") (TyCon "Bool")))
 (DFunDef false "isFallthroughVar" ((PVar "x")) (EBinOp "||" (EBinOp "==" (EVar "x") (EVar "fallthroughName")) (EApp (EApp (EVar "startsWith") (EVar "ftPrefix")) (EVar "x"))))
@@ -16410,7 +16386,7 @@ runtimeName e symbol = optionOr "" (externRuntimeKey e.externFacts symbol)
 (DFunDef false "spliceAfterEntry" ((PList) (PVar "buf")) (EVar "buf"))
 (DFunDef false "spliceAfterEntry" ((PVar "newestFirst") (PVar "buf")) (EApp (EApp (EApp (EVar "spliceGo") (EVar "newestFirst")) (EVar "buf")) (EListLit)))
 (DTypeSig false "spliceGo" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String"))))))
-(DFunDef false "spliceGo" (PWild (PList) (PVar "acc")) (EApp (EVar "reverseL") (EVar "acc")))
+(DFunDef false "spliceGo" (PWild (PList) PWild) (EApp (EVar "panic") (ELit (LString "internal error: define has no entry label"))))
 (DFunDef false "spliceGo" ((PVar "newestFirst") (PCons (PVar "l") (PVar "rest")) (PVar "acc")) (EIf (EBinOp "==" (EVar "l") (ELit (LString "entry:"))) (EBinOp "++" (EBinOp "++" (EApp (EVar "reverseL") (EVar "acc")) (EVar "newestFirst")) (EBinOp "::" (EVar "l") (EVar "rest"))) (EApp (EApp (EApp (EVar "spliceGo") (EVar "newestFirst")) (EVar "rest")) (EBinOp "::" (EVar "l") (EVar "acc")))))
 (DTypeSig false "emitApplyRuntime" (TyFun (TyCon "Emit") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "String")))))
 (DFunDef false "emitApplyRuntime" ((PVar "e") (PVar "cw") (PVar "argOps")) (EBlock (DoLet false false (PVar "n") (EApp (EVar "lengthS") (EVar "argOps"))) (DoLet false false (PVar "arr") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emitEntryAlloca") (EVar "e")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "  ")) (EApp (EVar "$core.display") (EVar "arr"))) (ELit (LString " = alloca i64, i64 "))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "n")))) (ELit (LString ""))))) (DoExpr (EApp (EApp (EApp (EApp (EVar "storeArgv") (EVar "e")) (EVar "arr")) (EVar "argOps")) (ELit (LInt 0)))) (DoLet false false (PVar "r") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "r")) (ELit (LString "i64"))) (ELit (LString "__mdk_apply"))) (EListLit (ETuple (ELit (LString "i64")) (EVar "cw")) (ETuple (ELit (LString "i64")) (EApp (EVar "intToString") (EVar "n"))) (ETuple (ELit (LString "ptr")) (EVar "arr")))))) (DoExpr (EVar "r"))))
@@ -17552,10 +17528,8 @@ runtimeName e symbol = optionOr "" (externRuntimeKey e.externFacts symbol)
 (DFunDef false "emitModuleInits" ((PVar "e") (PVar "rows") (PVar "groups")) (EBlock (DoLet false false (PVar "bindMap") (EApp (EVar "bindNameMap") (EVar "groups"))) (DoExpr (EApp (EApp (EVar "each") (ELam ((PVar "row")) (EApp (EApp (EApp (EVar "emitModuleInitIn") (EVar "e")) (EVar "bindMap")) (EVar "row")))) (EVar "rows")))))
 (DTypeSig false "emitModuleInitIn" (TyFun (TyCon "Emit") (TyFun (TyApp (TyCon "OrdMap") (TyCon "CBind")) (TyFun (TyCon "ModuleInit") (TyCon "Unit")))))
 (DFunDef false "emitModuleInitIn" ((PVar "e") (PVar "bindMap") (PVar "row")) (EBlock (DoLet false false (PVar "prelude") (EBinOp "==" (EFieldAccess (EVar "row") "module") (EVar "preludeModuleId"))) (DoLet false false (PVar "half") (EFieldAccess (EFieldAccess (EVar "e") "input") "emitHalf")) (DoExpr (EIf (EBinOp "||" (EBinOp "==" (EVar "half") (EVar "emitHalfWhole")) (EBinOp "&&" (EBinOp "==" (EVar "half") (EVar "emitHalfPrelude")) (EVar "prelude"))) (EApp (EApp (EApp (EVar "emitModuleInit") (EVar "e")) (EVar "bindMap")) (EVar "row")) (EIf (EBinOp "&&" (EBinOp "==" (EVar "half") (EVar "emitHalfProgram")) (EVar "prelude")) (EApp (EApp (EVar "emitAsDeclares") (EVar "e")) (ELam (PWild) (EApp (EApp (EApp (EVar "emitModuleInit") (EVar "e")) (EVar "bindMap")) (EVar "row")))) (EIf (EBinOp "==" (EVar "half") (EVar "emitHalfProgram")) (EApp (EApp (EApp (EVar "emitModuleInit") (EVar "e")) (EVar "bindMap")) (EVar "row")) (ELit LUnit)))))))
-(DTypeSig false "preludeModuleId" (TyCon "String"))
-(DFunDef false "preludeModuleId" () (ELit (LString "core")))
 (DTypeSig false "emitModuleInit" (TyFun (TyCon "Emit") (TyFun (TyApp (TyCon "OrdMap") (TyCon "CBind")) (TyFun (TyCon "ModuleInit") (TyCon "Unit")))))
-(DFunDef false "emitModuleInit" ((PVar "e") (PVar "bindMap") (PVar "row")) (EBlock (DoExpr (EApp (EApp (EVar "setScope") (EVar "e")) (EVar "scopeProgram"))) (DoLet false false (PVar "sym") (EApp (EVar "LN.llvmName") (EApp (EVar "LN.LModuleInit") (EFieldAccess (EVar "row") "module")))) (DoExpr (EApp (EApp (EVar "setRef") (EFieldAccess (EVar "e") "symOrigin")) (EApp (EApp (EApp (EApp (EVar "SymbolOrigin") (EVar "sym")) (ELit (LString ""))) (ELit (LInt 0))) (ELit (LInt 0))))) (DoLet false false PWild (EApp (EVar "beginDefine") (EVar "e"))) (DoExpr (EApp (EApp (EApp (EApp (EVar "defineHeader") (EVar "e")) (EVar "TopLevelDefine")) (EVar "sym")) (EApp (EApp (EApp (EVar "FuncProto") (ELit (LString "void"))) (EListLit)) (ELit (LString ""))))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (ELit (LString "entry:")))) (DoExpr (EApp (EApp (EVar "emitTopGlobals") (EVar "e")) (EApp (EApp (EVar "map") (ELam ((PVar "name")) (EMatch (EApp (EApp (EVar "omLookup") (EVar "name")) (EVar "bindMap")) (arm (PCon "Some" (PVar "b")) () (EVar "b")) (arm (PCon "None") () (EApp (EVar "panic") (EBinOp "++" (ELit (LString "internal error: global init: membership: ")) (EVar "name"))))))) (EFieldAccess (EVar "row") "values")))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (ELit (LString "  ret void")))) (DoExpr (EApp (EVar "closeDefine") (EVar "e")))))
+(DFunDef false "emitModuleInit" ((PVar "e") (PVar "bindMap") (PVar "row")) (EBlock (DoExpr (EApp (EApp (EVar "setScope") (EVar "e")) (EVar "scopeProgram"))) (DoLet false false (PVar "sym") (EApp (EVar "LN.llvmName") (EApp (EVar "LN.LModuleInit") (EFieldAccess (EVar "row") "module")))) (DoExpr (EApp (EApp (EVar "setRef") (EFieldAccess (EVar "e") "symOrigin")) (EApp (EApp (EApp (EApp (EVar "SymbolOrigin") (EVar "sym")) (ELit (LString ""))) (ELit (LInt 0))) (ELit (LInt 0))))) (DoLet false false PWild (EApp (EVar "beginDefine") (EVar "e"))) (DoExpr (EApp (EApp (EApp (EApp (EVar "defineHeader") (EVar "e")) (EVar "TopLevelDefine")) (EVar "sym")) (EApp (EApp (EApp (EVar "FuncProto") (ELit (LString "void"))) (EListLit)) (ELit (LString ""))))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (ELit (LString "entry:")))) (DoExpr (EApp (EApp (EVar "emitTopGlobals") (EVar "e")) (EApp (EApp (EVar "moduleInitBinds") (EVar "bindMap")) (EFieldAccess (EVar "row") "values")))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (ELit (LString "  ret void")))) (DoExpr (EApp (EVar "closeDefine") (EVar "e")))))
 (DTypeSig false "emitTopGlobals" (TyFun (TyCon "Emit") (TyFun (TyApp (TyCon "List") (TyCon "CBind")) (TyCon "Unit"))))
 (DFunDef false "emitTopGlobals" (PWild (PList)) (ELit LUnit))
 (DFunDef false "emitTopGlobals" ((PVar "e") (PCons (PCon "CBind" (PVar "name") (PList (PCon "CClause" (PList) (PVar "body"))) (PVar "site") PWild) (PVar "rest"))) (EBlock (DoExpr (EApp (EApp (EApp (EVar "setSymOrigin") (EVar "e")) (EVar "name")) (EVar "site"))) (DoLet false false (PTuple (PVar "v") (PVar "ty")) (EApp (EApp (EApp (EVar "emitExpr") (EVar "e")) (EVar "omEmpty")) (EVar "body"))) (DoLet false false (PVar "g") (EApp (EApp (EVar "symRef") (EVar "e")) (EApp (EVar "LN.llvmName") (EApp (EVar "LN.LUserGlobal") (EVar "name"))))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "  store i64 ")) (EApp (EVar "$core.display") (EVar "v"))) (ELit (LString ", ptr @"))) (EApp (EVar "$core.display") (EVar "g"))) (ELit (LString ""))))) (DoExpr (EApp (EApp (EApp (EVar "markGlobalInit") (EVar "e")) (EVar "name")) (EVar "ty"))) (DoExpr (EApp (EApp (EVar "emitTopGlobals") (EVar "e")) (EVar "rest")))))
@@ -17650,7 +17624,7 @@ runtimeName e symbol = optionOr "" (externRuntimeKey e.externFacts symbol)
 (DUse false (UseGroup ("ir" "core_ir_lower") ((mem "ArityEnv" false) (mem "callModeFor" false) (mem "compileTree" false) (mem "canonPat" false) (mem "definedArityOf" false) (mem "ifaceWordOfKey" false) (mem "programArities" false))))
 (DUse false (UseGroup ("types" "runtime_types") ((mem "BinderRow" true) (mem "RuntimeType" true) (mem "binderOrdinal" false))))
 (DUse false (UseAlias ("map") "BM"))
-(DUse false (UseGroup ("support" "util") ((mem "reverseL" false) (mem "joinNl" false) (mem "lookupAssoc" false) (mem "listLen" false) (mem "contains" false) (mem "filterList" false) (mem "anyList" false) (mem "startsWith" false) (mem "fallthroughName" false) (mem "dedup" false) (mem "dedupBy" false) (mem "lenKey" false) (mem "isNonEmptyL" false) (mem "isEmptyL" false) (mem "u64HalvesHex" false) (mem "joinWith" false))))
+(DUse false (UseGroup ("support" "util") ((mem "preludeModuleId" false) (mem "reverseL" false) (mem "joinNl" false) (mem "lookupAssoc" false) (mem "listLen" false) (mem "contains" false) (mem "filterList" false) (mem "anyList" false) (mem "startsWith" false) (mem "fallthroughName" false) (mem "dedup" false) (mem "dedupBy" false) (mem "lenKey" false) (mem "isNonEmptyL" false) (mem "isEmptyL" false) (mem "u64HalvesHex" false) (mem "joinWith" false))))
 (DUse false (UseGroup ("backend" "llvm_preamble") ((mem "declareLine" false) (mem "declareRuntime" false) (mem "ffiRuntimeDecls" false) (mem "preambleLines" false) (mem "runtimeDecls" false) (mem "runtimePrototype" false) (mem "siteTrapDecl" false))))
 (DUse false (UseGroup ("backend" "llvm_symbols") ((mem "LlvmParam" true) (mem "LlvmSymbol" true) (mem "ModuleScope" true) (mem "Prototype" true) (mem "SymbolDefect" false) (mem "SymbolRegistry" false) (mem "checkRef" false) (mem "declareSymbol" false) (mem "defineSymbol" false) (mem "emptyRegistry" false) (mem "excuseSymbol" false) (mem "prototypeText" false) (mem "unresolved" false))))
 (DUse false (UseGroup ("backend" "llvm_text_coverage") ((mem "CallCoverage" false) (mem "CallModifier" true) (mem "CoveragePolicy" true) (mem "checkedCall" false) (mem "emptyCoverage" false) (mem "finishCheckedText" false))))
@@ -17664,7 +17638,7 @@ runtimeName e symbol = optionOr "" (externRuntimeKey e.externFacts symbol)
 (DUse false (UseGroup ("backend" "global_plan") ((mem "ModuleInit" true) (mem "initialisedModules" false))))
 (DUse false (UseGroup ("backend" "emit_plan") ((mem "EmitPlan" true) (mem "MethodSlot" true) (mem "MethodTables" true) (mem "InstanceTable" true) (mem "SlotCallee" true) (mem "interfaceSlots" false) (mem "lookupMethodResult" false) (mem "planEntryMainIsUnit" false) (mem "planEntryMainIsFloat" false))))
 (DUse false (UseGroup ("list") ((mem "zip" false))))
-(DUse false (UseGroup ("backend" "emit_support") ((mem "bindNameMap" false) (mem "guardVars" false) (mem "ftPrefix" false) (mem "ftLabelOf" false) (mem "labelFallthrough" false) (mem "rngBound" false) (mem "appParts" false) (mem "isExactCall" false) (mem "isTailCall" false) (mem "implEntryDeclaredArity" false) (mem "nthArm" false) (mem "bindingOrigin" false))))
+(DUse false (UseGroup ("backend" "emit_support") ((mem "bindNameMap" false) (mem "moduleInitBinds" false) (mem "guardVars" false) (mem "ftPrefix" false) (mem "ftLabelOf" false) (mem "labelFallthrough" false) (mem "rngBound" false) (mem "appParts" false) (mem "isExactCall" false) (mem "isTailCall" false) (mem "implEntryDeclaredArity" false) (mem "nthArm" false) (mem "bindingOrigin" false))))
 (DData Private "GapMode" () ((variant "Strict" (ConPos)) (variant "Record" (ConPos))) ())
 (DTypeSig false "isFallthroughVar" (TyFun (TyCon "String") (TyCon "Bool")))
 (DFunDef false "isFallthroughVar" ((PVar "x")) (EBinOp "||" (EBinOp "==" (EVar "x") (EVar "fallthroughName")) (EApp (EApp (EVar "startsWith") (EVar "ftPrefix")) (EVar "x"))))
@@ -18995,7 +18969,7 @@ runtimeName e symbol = optionOr "" (externRuntimeKey e.externFacts symbol)
 (DFunDef false "spliceAfterEntry" ((PList) (PVar "buf")) (EVar "buf"))
 (DFunDef false "spliceAfterEntry" ((PVar "newestFirst") (PVar "buf")) (EApp (EApp (EApp (EVar "spliceGo") (EVar "newestFirst")) (EVar "buf")) (EListLit)))
 (DTypeSig false "spliceGo" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String"))))))
-(DFunDef false "spliceGo" (PWild (PList) (PVar "acc")) (EApp (EVar "reverseL") (EVar "acc")))
+(DFunDef false "spliceGo" (PWild (PList) PWild) (EApp (EVar "panic") (ELit (LString "internal error: define has no entry label"))))
 (DFunDef false "spliceGo" ((PVar "newestFirst") (PCons (PVar "l") (PVar "rest")) (PVar "acc")) (EIf (EBinOp "==" (EVar "l") (ELit (LString "entry:"))) (EBinOp "++" (EBinOp "++" (EApp (EVar "reverseL") (EVar "acc")) (EVar "newestFirst")) (EBinOp "::" (EVar "l") (EVar "rest"))) (EApp (EApp (EApp (EVar "spliceGo") (EVar "newestFirst")) (EVar "rest")) (EBinOp "::" (EVar "l") (EVar "acc")))))
 (DTypeSig false "emitApplyRuntime" (TyFun (TyCon "Emit") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "String")))))
 (DFunDef false "emitApplyRuntime" ((PVar "e") (PVar "cw") (PVar "argOps")) (EBlock (DoLet false false (PVar "n") (EApp (EVar "lengthS") (EVar "argOps"))) (DoLet false false (PVar "arr") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emitEntryAlloca") (EVar "e")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "  ")) (EApp (EVar "$core.display") (EVar "arr"))) (ELit (LString " = alloca i64, i64 "))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "n")))) (ELit (LString ""))))) (DoExpr (EApp (EApp (EApp (EApp (EVar "storeArgv") (EVar "e")) (EVar "arr")) (EVar "argOps")) (ELit (LInt 0)))) (DoLet false false (PVar "r") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "r")) (ELit (LString "i64"))) (ELit (LString "__mdk_apply"))) (EListLit (ETuple (ELit (LString "i64")) (EVar "cw")) (ETuple (ELit (LString "i64")) (EApp (EVar "intToString") (EVar "n"))) (ETuple (ELit (LString "ptr")) (EVar "arr")))))) (DoExpr (EVar "r"))))
@@ -20137,10 +20111,8 @@ runtimeName e symbol = optionOr "" (externRuntimeKey e.externFacts symbol)
 (DFunDef false "emitModuleInits" ((PVar "e") (PVar "rows") (PVar "groups")) (EBlock (DoLet false false (PVar "bindMap") (EApp (EVar "bindNameMap") (EVar "groups"))) (DoExpr (EApp (EApp (EVar "each") (ELam ((PVar "row")) (EApp (EApp (EApp (EVar "emitModuleInitIn") (EVar "e")) (EVar "bindMap")) (EVar "row")))) (EVar "rows")))))
 (DTypeSig false "emitModuleInitIn" (TyFun (TyCon "Emit") (TyFun (TyApp (TyCon "OrdMap") (TyCon "CBind")) (TyFun (TyCon "ModuleInit") (TyCon "Unit")))))
 (DFunDef false "emitModuleInitIn" ((PVar "e") (PVar "bindMap") (PVar "row")) (EBlock (DoLet false false (PVar "prelude") (EBinOp "==" (EFieldAccess (EVar "row") "module") (EVar "preludeModuleId"))) (DoLet false false (PVar "half") (EFieldAccess (EFieldAccess (EVar "e") "input") "emitHalf")) (DoExpr (EIf (EBinOp "||" (EBinOp "==" (EVar "half") (EVar "emitHalfWhole")) (EBinOp "&&" (EBinOp "==" (EVar "half") (EVar "emitHalfPrelude")) (EVar "prelude"))) (EApp (EApp (EApp (EVar "emitModuleInit") (EVar "e")) (EVar "bindMap")) (EVar "row")) (EIf (EBinOp "&&" (EBinOp "==" (EVar "half") (EVar "emitHalfProgram")) (EVar "prelude")) (EApp (EApp (EVar "emitAsDeclares") (EVar "e")) (ELam (PWild) (EApp (EApp (EApp (EVar "emitModuleInit") (EVar "e")) (EVar "bindMap")) (EVar "row")))) (EIf (EBinOp "==" (EVar "half") (EVar "emitHalfProgram")) (EApp (EApp (EApp (EVar "emitModuleInit") (EVar "e")) (EVar "bindMap")) (EVar "row")) (ELit LUnit)))))))
-(DTypeSig false "preludeModuleId" (TyCon "String"))
-(DFunDef false "preludeModuleId" () (ELit (LString "core")))
 (DTypeSig false "emitModuleInit" (TyFun (TyCon "Emit") (TyFun (TyApp (TyCon "OrdMap") (TyCon "CBind")) (TyFun (TyCon "ModuleInit") (TyCon "Unit")))))
-(DFunDef false "emitModuleInit" ((PVar "e") (PVar "bindMap") (PVar "row")) (EBlock (DoExpr (EApp (EApp (EVar "setScope") (EVar "e")) (EVar "scopeProgram"))) (DoLet false false (PVar "sym") (EApp (EVar "LN.llvmName") (EApp (EVar "LN.LModuleInit") (EFieldAccess (EVar "row") "module")))) (DoExpr (EApp (EApp (EVar "setRef") (EFieldAccess (EVar "e") "symOrigin")) (EApp (EApp (EApp (EApp (EVar "SymbolOrigin") (EVar "sym")) (ELit (LString ""))) (ELit (LInt 0))) (ELit (LInt 0))))) (DoLet false false PWild (EApp (EVar "beginDefine") (EVar "e"))) (DoExpr (EApp (EApp (EApp (EApp (EVar "defineHeader") (EVar "e")) (EVar "TopLevelDefine")) (EVar "sym")) (EApp (EApp (EApp (EVar "FuncProto") (ELit (LString "void"))) (EListLit)) (ELit (LString ""))))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (ELit (LString "entry:")))) (DoExpr (EApp (EApp (EVar "emitTopGlobals") (EVar "e")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "name")) (EMatch (EApp (EApp (EVar "omLookup") (EVar "name")) (EVar "bindMap")) (arm (PCon "Some" (PVar "b")) () (EVar "b")) (arm (PCon "None") () (EApp (EVar "panic") (EBinOp "++" (ELit (LString "internal error: global init: membership: ")) (EVar "name"))))))) (EFieldAccess (EVar "row") "values")))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (ELit (LString "  ret void")))) (DoExpr (EApp (EVar "closeDefine") (EVar "e")))))
+(DFunDef false "emitModuleInit" ((PVar "e") (PVar "bindMap") (PVar "row")) (EBlock (DoExpr (EApp (EApp (EVar "setScope") (EVar "e")) (EVar "scopeProgram"))) (DoLet false false (PVar "sym") (EApp (EVar "LN.llvmName") (EApp (EVar "LN.LModuleInit") (EFieldAccess (EVar "row") "module")))) (DoExpr (EApp (EApp (EVar "setRef") (EFieldAccess (EVar "e") "symOrigin")) (EApp (EApp (EApp (EApp (EVar "SymbolOrigin") (EVar "sym")) (ELit (LString ""))) (ELit (LInt 0))) (ELit (LInt 0))))) (DoLet false false PWild (EApp (EVar "beginDefine") (EVar "e"))) (DoExpr (EApp (EApp (EApp (EApp (EVar "defineHeader") (EVar "e")) (EVar "TopLevelDefine")) (EVar "sym")) (EApp (EApp (EApp (EVar "FuncProto") (ELit (LString "void"))) (EListLit)) (ELit (LString ""))))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (ELit (LString "entry:")))) (DoExpr (EApp (EApp (EVar "emitTopGlobals") (EVar "e")) (EApp (EApp (EVar "moduleInitBinds") (EVar "bindMap")) (EFieldAccess (EVar "row") "values")))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (ELit (LString "  ret void")))) (DoExpr (EApp (EVar "closeDefine") (EVar "e")))))
 (DTypeSig false "emitTopGlobals" (TyFun (TyCon "Emit") (TyFun (TyApp (TyCon "List") (TyCon "CBind")) (TyCon "Unit"))))
 (DFunDef false "emitTopGlobals" (PWild (PList)) (ELit LUnit))
 (DFunDef false "emitTopGlobals" ((PVar "e") (PCons (PCon "CBind" (PVar "name") (PList (PCon "CClause" (PList) (PVar "body"))) (PVar "site") PWild) (PVar "rest"))) (EBlock (DoExpr (EApp (EApp (EApp (EVar "setSymOrigin") (EVar "e")) (EVar "name")) (EVar "site"))) (DoLet false false (PTuple (PVar "v") (PVar "ty")) (EApp (EApp (EApp (EVar "emitExpr") (EVar "e")) (EVar "omEmpty")) (EVar "body"))) (DoLet false false (PVar "g") (EApp (EApp (EVar "symRef") (EVar "e")) (EApp (EVar "LN.llvmName") (EApp (EVar "LN.LUserGlobal") (EVar "name"))))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "  store i64 ")) (EApp (EVar "$core.display") (EVar "v"))) (ELit (LString ", ptr @"))) (EApp (EVar "$core.display") (EVar "g"))) (ELit (LString ""))))) (DoExpr (EApp (EApp (EApp (EVar "markGlobalInit") (EVar "e")) (EVar "name")) (EVar "ty"))) (DoExpr (EApp (EApp (EVar "emitTopGlobals") (EVar "e")) (EVar "rest")))))

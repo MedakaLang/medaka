@@ -31,6 +31,7 @@ dispatchClosureOf : DeclEnvs -> Int -> Map String (List String)
 dispatchKey : InitWalk -> InitEdgeKind -> InitPosition -> String -> List InitMention -> List InitMention
 dispatchTo : InitWalk -> InitEdgeKind -> InitPosition -> List String -> List InitMention -> List InitMention
 evalCtx : WalkCtx -> WalkCtx
+expandFrontier : (String -> Bool) -> Map String (List String) -> List String -> Map String (Option String) -> (List String, Map String (Option String))
 firstOrder : List InitNode -> Int
 foreignImplOf : DeclEnvs -> ImplRow -> ForeignImpl
 foreignNode : String -> String -> InitNodeKind -> List InitMention -> InitNode
@@ -56,8 +57,7 @@ isImplKey : String -> Bool
 isPreludeDefer : InitWalk -> Map String Unit -> String -> Bool
 kahn : InitGraph -> Map Int (List InitNode) -> Map Int (List Int) -> Map Int Int -> Map Int Int -> List String -> List String
 lambdaCtx : WalkCtx -> WalkCtx
-localDefaultNames : List Decl -> Map String (List String) -> Map String (List String)
-localDefaults : List Decl -> Map String (List (List Pat, Expr)) -> Map String (List (List Pat, Expr))
+localDefaults : List Decl -> Map String (List LocalDefault) -> Map String (List LocalDefault)
 localMethodNames : List Decl -> Map String Unit -> Map String Unit
 mayReach : InitGraph -> MayReach
 mayReachOver : Map String (List String) -> List InitNode -> MayReach
@@ -78,9 +78,9 @@ pathBack : MayReach -> Option Int -> String -> List String -> List String
 purityViolation : InitInputs -> InitNode -> List InitViolation
 rawNodes : String -> List Decl -> List RawNode
 rawNodesGo : String -> Int -> List Decl -> List RawNode -> List RawNode
-reachClosure : Map String (List String) -> List String -> Map String Unit -> Map String Unit
 reachKey : InitNode -> Option String
 reachOfImport : String -> Map String (List (String, List ForeignImpl)) -> String -> String -> List ForeignImpl
+reachSet : Map String (List String) -> List String -> Map String Unit
 reachedFrom : Map String (List String) -> List InitNode -> List InitNode -> List InitNode
 readsAtInit : Map String Unit -> InitMention -> Bool
 refKey : IfaceRef -> String
@@ -108,6 +108,6 @@ walkDeferArg : InitWalk -> Map String Unit -> Expr -> List InitMention -> List I
 walkFields : InitWalk -> WalkCtx -> Map String Unit -> List FieldAssign -> List InitMention -> List InitMention
 walkGuarded : InitWalk -> WalkCtx -> Map String Unit -> List Guard -> Expr -> List InitMention -> List InitMention
 walkLetBinds : InitWalk -> WalkCtx -> Map String Unit -> List LetBind -> List InitMention -> List InitMention
-walkNodes : InitWalk -> Map String (List (List Pat, Expr)) -> Map String (List String) -> Int -> List RawNode -> List InitNode -> List InitNode
+walkNodes : InitWalk -> Map String (List LocalDefault) -> Int -> List RawNode -> List InitNode -> List InitNode
 walkSection : InitWalk -> WalkCtx -> Map String Unit -> Section -> List InitMention -> List InitMention
 walkStmts : InitWalk -> WalkCtx -> Map String Unit -> List DoStmt -> List InitMention -> List InitMention

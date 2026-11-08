@@ -1,5 +1,5 @@
 # META
-source_lines=616
+source_lines=633
 stages=DESUGAR,MARK
 # SOURCE
 -- BACKEND-NEUTRAL EMIT SUPPORT — helpers shared verbatim by BOTH the LLVM
@@ -27,6 +27,7 @@ import ir.core_ir.{
 }
 import frontend.ast.{Lit(..), Loc(..), Pat, Route(..)}
 import backend.trmc_analysis.{bindNames, bindName}
+import ir.core_opt_unfold.{entryParts}
 import ir.core_walk.{patBinders}
 import support.util.{
   startsWith,
@@ -178,9 +179,8 @@ bindMentionsIn b (CBind _ clauses _ _) = flatMap (clauseMentions b) clauses
 -- The mentions of an impl entry's body, its parameters bound.
 export
 implMentions : CImplEntry -> List Mention
-implMentions (CImplEntry _ _ _ (CImplTagged _ _ _ _ _ pats body)) =
-  mayMentions (omFromNames (paramBound pats) omEmpty) body
-implMentions (CImplEntry _ _ _ (CImplDefault _ _ _ _ _ pats body)) =
+implMentions e =
+  let (pats, body) = entryParts e
   mayMentions (omFromNames (paramBound pats) omEmpty) body
 
 clauseMentions : OrdMap Unit -> CClause -> List Mention
@@ -227,16 +227,22 @@ mayMentions b (CDict name routes) =
 nameMention : OrdMap Unit -> String -> List Mention
 nameMention b x = if omHasKey x b then [] else [MentionName x]
 
--- A route names a top-level function only through `RLocal`, the shadowing
--- standalone an emitter calls directly; nested routes can carry one.
+-- A route names a top-level function only through `RLocal`: its carried symbol is a
+-- function the emitter calls directly (wasm_emit's emitMethodRef RLocal arm).  RKey's
+-- tag and RDict/RDictFwd's dict parameter name no top-level definition; RKey's nested
+-- requires-routes can still carry an RLocal, so recurse.
+export
+refsRoute : Route -> List String
+refsRoute RNone = []
+refsRoute (RKey _ reqs sups) = flatMap refsRoute (reqs ++ sups)
+refsRoute (RDict _) = []
+refsRoute (RDictFwd _) = []
+refsRoute (RLocal sym reqs) = sym :: flatMap refsRoute reqs
+refsRoute (RScalar _) = []
+refsRoute (RProj r _) = refsRoute r
+
 routeMentions : Route -> List Mention
-routeMentions RNone = []
-routeMentions (RKey _ reqs sups) = flatMap routeMentions (reqs ++ sups)
-routeMentions (RDict _) = []
-routeMentions (RDictFwd _) = []
-routeMentions (RLocal sym reqs) = MentionName sym :: flatMap routeMentions reqs
-routeMentions (RScalar _) = []
-routeMentions (RProj r _) = routeMentions r
+routeMentions r = map MentionName (refsRoute r)
 
 armMentions : OrdMap Unit -> CArm -> List Mention
 armMentions b (CArm pat guards body) =
@@ -280,7 +286,7 @@ stmtMentions b ((CSAssign x e) :: rest) =
 --
 -- Cost: build a callee adjacency (one pass), CONDENSE strongly-connected components
 -- with `tarjanSCCs` (mutual recursion ⇒ one node, so the least fixpoint is total
--- WITHOUT a visited-list — which is also what makes it byte-deterministic for C3b),
+-- WITHOUT a visited-list — which also makes it byte-deterministic),
 -- then fold the SCC DAG once, in the reverse-topological order Tarjan emits (callees
 -- before callers).  Each reach set is restricted to value-global names, so it is
 -- bounded by the value-global count, never the far larger function count.
@@ -301,8 +307,8 @@ paramBound : List Pat -> List String
 paramBound [] = []
 paramBound (p :: rest) = patBinders p ++ paramBound rest
 
--- names of the nullary single-clause bindings — the value globals whose init
--- order the sort decides; reach sets are restricted to these.
+-- names of the nullary single-clause bindings — the value globals; reach sets are
+-- restricted to these.
 valGlobalNames : List CBind -> List String
 valGlobalNames [] = []
 valGlobalNames ((CBind name [CClause [] _] _ _) :: rest) =
@@ -459,6 +465,17 @@ export
 bindNameMap : List CBind -> OrdMap CBind
 bindNameMap [] = omEmpty
 bindNameMap (b :: rest) = omInsert (bindName b) b (bindNameMap rest)
+
+-- The binds a module's value list names.  Membership is validated before emission
+-- (`global_plan.validateGlobalInit`), so a missing one is an emitter bug.
+export
+moduleInitBinds : OrdMap CBind -> List String -> List CBind
+moduleInitBinds bindMap names =
+  map
+    (n => match omLookup n bindMap
+      Some b => b
+      None => panic ("internal error: global init: membership: " ++ n))
+    names
 
 export
 guardVars : CGuard -> List String
@@ -622,6 +639,7 @@ bindingOrigin name (Loc f line col _ _) = SymbolOrigin name f line col
 (DUse false (UseGroup ("ir" "core_ir") ((mem "CExpr" true) (mem "CField" true) (mem "CBind" true) (mem "CClause" true) (mem "CStmt" true) (mem "CArm" true) (mem "CGuard" true) (mem "CallMode" true) (mem "CallSite" true) (mem "CImplEntry" true) (mem "CImplBody" true) (mem "MethodEvidence" true))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Lit" true) (mem "Loc" true) (mem "Pat" false) (mem "Route" true))))
 (DUse false (UseGroup ("backend" "trmc_analysis") ((mem "bindNames" false) (mem "bindName" false))))
+(DUse false (UseGroup ("ir" "core_opt_unfold") ((mem "entryParts" false))))
 (DUse false (UseGroup ("ir" "core_walk") ((mem "patBinders" false))))
 (DUse false (UseGroup ("support" "util") ((mem "startsWith" false) (mem "fallthroughName" false) (mem "dedup" false) (mem "filterList" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omInsert" false) (mem "omLookup" false) (mem "omHasKey" false) (mem "omFromNames" false) (mem "omMapValues" false))))
@@ -681,8 +699,7 @@ bindingOrigin name (Loc f line col _ _) = SymbolOrigin name f line col
 (DTypeSig false "bindMentionsIn" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "CBind") (TyApp (TyCon "List") (TyCon "Mention")))))
 (DFunDef false "bindMentionsIn" ((PVar "b") (PCon "CBind" PWild (PVar "clauses") PWild PWild)) (EApp (EApp (EVar "flatMap") (EApp (EVar "clauseMentions") (EVar "b"))) (EVar "clauses")))
 (DTypeSig true "implMentions" (TyFun (TyCon "CImplEntry") (TyApp (TyCon "List") (TyCon "Mention"))))
-(DFunDef false "implMentions" ((PCon "CImplEntry" PWild PWild PWild (PCon "CImplTagged" PWild PWild PWild PWild PWild (PVar "pats") (PVar "body")))) (EApp (EApp (EVar "mayMentions") (EApp (EApp (EVar "omFromNames") (EApp (EVar "paramBound") (EVar "pats"))) (EVar "omEmpty"))) (EVar "body")))
-(DFunDef false "implMentions" ((PCon "CImplEntry" PWild PWild PWild (PCon "CImplDefault" PWild PWild PWild PWild PWild (PVar "pats") (PVar "body")))) (EApp (EApp (EVar "mayMentions") (EApp (EApp (EVar "omFromNames") (EApp (EVar "paramBound") (EVar "pats"))) (EVar "omEmpty"))) (EVar "body")))
+(DFunDef false "implMentions" ((PVar "e")) (EBlock (DoLet false false (PTuple (PVar "pats") (PVar "body")) (EApp (EVar "entryParts") (EVar "e"))) (DoExpr (EApp (EApp (EVar "mayMentions") (EApp (EApp (EVar "omFromNames") (EApp (EVar "paramBound") (EVar "pats"))) (EVar "omEmpty"))) (EVar "body")))))
 (DTypeSig false "clauseMentions" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "CClause") (TyApp (TyCon "List") (TyCon "Mention")))))
 (DFunDef false "clauseMentions" ((PVar "b") (PCon "CClause" (PVar "params") (PVar "body"))) (EApp (EApp (EVar "mayMentions") (EApp (EApp (EVar "omFromNames") (EApp (EVar "paramBound") (EVar "params"))) (EVar "b"))) (EVar "body")))
 (DTypeSig false "mayMentions" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "CExpr") (TyApp (TyCon "List") (TyCon "Mention")))))
@@ -711,14 +728,16 @@ bindingOrigin name (Loc f line col _ _) = SymbolOrigin name f line col
 (DFunDef false "mayMentions" ((PVar "b") (PCon "CDict" (PVar "name") (PVar "routes"))) (EBinOp "++" (EApp (EApp (EVar "nameMention") (EVar "b")) (EVar "name")) (EApp (EApp (EVar "flatMap") (EVar "routeMentions")) (EVar "routes"))))
 (DTypeSig false "nameMention" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "Mention")))))
 (DFunDef false "nameMention" ((PVar "b") (PVar "x")) (EIf (EApp (EApp (EVar "omHasKey") (EVar "x")) (EVar "b")) (EListLit) (EListLit (EApp (EVar "MentionName") (EVar "x")))))
+(DTypeSig true "refsRoute" (TyFun (TyCon "Route") (TyApp (TyCon "List") (TyCon "String"))))
+(DFunDef false "refsRoute" ((PCon "RNone")) (EListLit))
+(DFunDef false "refsRoute" ((PCon "RKey" PWild (PVar "reqs") (PVar "sups"))) (EApp (EApp (EVar "flatMap") (EVar "refsRoute")) (EBinOp "++" (EVar "reqs") (EVar "sups"))))
+(DFunDef false "refsRoute" ((PCon "RDict" PWild)) (EListLit))
+(DFunDef false "refsRoute" ((PCon "RDictFwd" PWild)) (EListLit))
+(DFunDef false "refsRoute" ((PCon "RLocal" (PVar "sym") (PVar "reqs"))) (EBinOp "::" (EVar "sym") (EApp (EApp (EVar "flatMap") (EVar "refsRoute")) (EVar "reqs"))))
+(DFunDef false "refsRoute" ((PCon "RScalar" PWild)) (EListLit))
+(DFunDef false "refsRoute" ((PCon "RProj" (PVar "r") PWild)) (EApp (EVar "refsRoute") (EVar "r")))
 (DTypeSig false "routeMentions" (TyFun (TyCon "Route") (TyApp (TyCon "List") (TyCon "Mention"))))
-(DFunDef false "routeMentions" ((PCon "RNone")) (EListLit))
-(DFunDef false "routeMentions" ((PCon "RKey" PWild (PVar "reqs") (PVar "sups"))) (EApp (EApp (EVar "flatMap") (EVar "routeMentions")) (EBinOp "++" (EVar "reqs") (EVar "sups"))))
-(DFunDef false "routeMentions" ((PCon "RDict" PWild)) (EListLit))
-(DFunDef false "routeMentions" ((PCon "RDictFwd" PWild)) (EListLit))
-(DFunDef false "routeMentions" ((PCon "RLocal" (PVar "sym") (PVar "reqs"))) (EBinOp "::" (EApp (EVar "MentionName") (EVar "sym")) (EApp (EApp (EVar "flatMap") (EVar "routeMentions")) (EVar "reqs"))))
-(DFunDef false "routeMentions" ((PCon "RScalar" PWild)) (EListLit))
-(DFunDef false "routeMentions" ((PCon "RProj" (PVar "r") PWild)) (EApp (EVar "routeMentions") (EVar "r")))
+(DFunDef false "routeMentions" ((PVar "r")) (EApp (EApp (EVar "map") (EVar "MentionName")) (EApp (EVar "refsRoute") (EVar "r"))))
 (DTypeSig false "armMentions" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "CArm") (TyApp (TyCon "List") (TyCon "Mention")))))
 (DFunDef false "armMentions" ((PVar "b") (PCon "CArm" (PVar "pat") (PVar "guards") (PVar "body"))) (EApp (EApp (EApp (EVar "guardMentions") (EApp (EApp (EVar "omFromNames") (EApp (EVar "patBinders") (EVar "pat"))) (EVar "b"))) (EVar "guards")) (EVar "body")))
 (DFunDef false "armMentions" ((PVar "b") (PCon "CArmAlt" (PVar "pat") (PVar "guards") PWild)) (EApp (EApp (EApp (EVar "guardMentions") (EApp (EApp (EVar "omFromNames") (EApp (EVar "patBinders") (EVar "pat"))) (EVar "b"))) (EVar "guards")) (EApp (EVar "CLit") (EVar "LUnit"))))
@@ -779,6 +798,8 @@ bindingOrigin name (Loc f line col _ _) = SymbolOrigin name f line col
 (DTypeSig true "bindNameMap" (TyFun (TyApp (TyCon "List") (TyCon "CBind")) (TyApp (TyCon "OrdMap") (TyCon "CBind"))))
 (DFunDef false "bindNameMap" ((PList)) (EVar "omEmpty"))
 (DFunDef false "bindNameMap" ((PCons (PVar "b") (PVar "rest"))) (EApp (EApp (EApp (EVar "omInsert") (EApp (EVar "bindName") (EVar "b"))) (EVar "b")) (EApp (EVar "bindNameMap") (EVar "rest"))))
+(DTypeSig true "moduleInitBinds" (TyFun (TyApp (TyCon "OrdMap") (TyCon "CBind")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "CBind")))))
+(DFunDef false "moduleInitBinds" ((PVar "bindMap") (PVar "names")) (EApp (EApp (EVar "map") (ELam ((PVar "n")) (EMatch (EApp (EApp (EVar "omLookup") (EVar "n")) (EVar "bindMap")) (arm (PCon "Some" (PVar "b")) () (EVar "b")) (arm (PCon "None") () (EApp (EVar "panic") (EBinOp "++" (ELit (LString "internal error: global init: membership: ")) (EVar "n"))))))) (EVar "names")))
 (DTypeSig true "guardVars" (TyFun (TyCon "CGuard") (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "guardVars" ((PCon "CGBind" (PVar "p") PWild)) (EApp (EVar "patBinders") (EVar "p")))
 (DFunDef false "guardVars" ((PCon "CGBool" PWild)) (EListLit))
@@ -834,6 +855,7 @@ bindingOrigin name (Loc f line col _ _) = SymbolOrigin name f line col
 (DUse false (UseGroup ("ir" "core_ir") ((mem "CExpr" true) (mem "CField" true) (mem "CBind" true) (mem "CClause" true) (mem "CStmt" true) (mem "CArm" true) (mem "CGuard" true) (mem "CallMode" true) (mem "CallSite" true) (mem "CImplEntry" true) (mem "CImplBody" true) (mem "MethodEvidence" true))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Lit" true) (mem "Loc" true) (mem "Pat" false) (mem "Route" true))))
 (DUse false (UseGroup ("backend" "trmc_analysis") ((mem "bindNames" false) (mem "bindName" false))))
+(DUse false (UseGroup ("ir" "core_opt_unfold") ((mem "entryParts" false))))
 (DUse false (UseGroup ("ir" "core_walk") ((mem "patBinders" false))))
 (DUse false (UseGroup ("support" "util") ((mem "startsWith" false) (mem "fallthroughName" false) (mem "dedup" false) (mem "filterList" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omInsert" false) (mem "omLookup" false) (mem "omHasKey" false) (mem "omFromNames" false) (mem "omMapValues" false))))
@@ -893,8 +915,7 @@ bindingOrigin name (Loc f line col _ _) = SymbolOrigin name f line col
 (DTypeSig false "bindMentionsIn" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "CBind") (TyApp (TyCon "List") (TyCon "Mention")))))
 (DFunDef false "bindMentionsIn" ((PVar "b") (PCon "CBind" PWild (PVar "clauses") PWild PWild)) (EApp (EApp (EDictApp "flatMap") (EApp (EVar "clauseMentions") (EVar "b"))) (EVar "clauses")))
 (DTypeSig true "implMentions" (TyFun (TyCon "CImplEntry") (TyApp (TyCon "List") (TyCon "Mention"))))
-(DFunDef false "implMentions" ((PCon "CImplEntry" PWild PWild PWild (PCon "CImplTagged" PWild PWild PWild PWild PWild (PVar "pats") (PVar "body")))) (EApp (EApp (EVar "mayMentions") (EApp (EApp (EVar "omFromNames") (EApp (EVar "paramBound") (EVar "pats"))) (EVar "omEmpty"))) (EVar "body")))
-(DFunDef false "implMentions" ((PCon "CImplEntry" PWild PWild PWild (PCon "CImplDefault" PWild PWild PWild PWild PWild (PVar "pats") (PVar "body")))) (EApp (EApp (EVar "mayMentions") (EApp (EApp (EVar "omFromNames") (EApp (EVar "paramBound") (EVar "pats"))) (EVar "omEmpty"))) (EVar "body")))
+(DFunDef false "implMentions" ((PVar "e")) (EBlock (DoLet false false (PTuple (PVar "pats") (PVar "body")) (EApp (EVar "entryParts") (EVar "e"))) (DoExpr (EApp (EApp (EVar "mayMentions") (EApp (EApp (EVar "omFromNames") (EApp (EVar "paramBound") (EVar "pats"))) (EVar "omEmpty"))) (EVar "body")))))
 (DTypeSig false "clauseMentions" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "CClause") (TyApp (TyCon "List") (TyCon "Mention")))))
 (DFunDef false "clauseMentions" ((PVar "b") (PCon "CClause" (PVar "params") (PVar "body"))) (EApp (EApp (EVar "mayMentions") (EApp (EApp (EVar "omFromNames") (EApp (EVar "paramBound") (EVar "params"))) (EVar "b"))) (EVar "body")))
 (DTypeSig false "mayMentions" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "CExpr") (TyApp (TyCon "List") (TyCon "Mention")))))
@@ -923,14 +944,16 @@ bindingOrigin name (Loc f line col _ _) = SymbolOrigin name f line col
 (DFunDef false "mayMentions" ((PVar "b") (PCon "CDict" (PVar "name") (PVar "routes"))) (EBinOp "++" (EApp (EApp (EVar "nameMention") (EVar "b")) (EVar "name")) (EApp (EApp (EDictApp "flatMap") (EVar "routeMentions")) (EVar "routes"))))
 (DTypeSig false "nameMention" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "Mention")))))
 (DFunDef false "nameMention" ((PVar "b") (PVar "x")) (EIf (EApp (EApp (EVar "omHasKey") (EVar "x")) (EVar "b")) (EListLit) (EListLit (EApp (EVar "MentionName") (EVar "x")))))
+(DTypeSig true "refsRoute" (TyFun (TyCon "Route") (TyApp (TyCon "List") (TyCon "String"))))
+(DFunDef false "refsRoute" ((PCon "RNone")) (EListLit))
+(DFunDef false "refsRoute" ((PCon "RKey" PWild (PVar "reqs") (PVar "sups"))) (EApp (EApp (EDictApp "flatMap") (EVar "refsRoute")) (EBinOp "++" (EVar "reqs") (EVar "sups"))))
+(DFunDef false "refsRoute" ((PCon "RDict" PWild)) (EListLit))
+(DFunDef false "refsRoute" ((PCon "RDictFwd" PWild)) (EListLit))
+(DFunDef false "refsRoute" ((PCon "RLocal" (PVar "sym") (PVar "reqs"))) (EBinOp "::" (EVar "sym") (EApp (EApp (EDictApp "flatMap") (EVar "refsRoute")) (EVar "reqs"))))
+(DFunDef false "refsRoute" ((PCon "RScalar" PWild)) (EListLit))
+(DFunDef false "refsRoute" ((PCon "RProj" (PVar "r") PWild)) (EApp (EVar "refsRoute") (EVar "r")))
 (DTypeSig false "routeMentions" (TyFun (TyCon "Route") (TyApp (TyCon "List") (TyCon "Mention"))))
-(DFunDef false "routeMentions" ((PCon "RNone")) (EListLit))
-(DFunDef false "routeMentions" ((PCon "RKey" PWild (PVar "reqs") (PVar "sups"))) (EApp (EApp (EDictApp "flatMap") (EVar "routeMentions")) (EBinOp "++" (EVar "reqs") (EVar "sups"))))
-(DFunDef false "routeMentions" ((PCon "RDict" PWild)) (EListLit))
-(DFunDef false "routeMentions" ((PCon "RDictFwd" PWild)) (EListLit))
-(DFunDef false "routeMentions" ((PCon "RLocal" (PVar "sym") (PVar "reqs"))) (EBinOp "::" (EApp (EVar "MentionName") (EVar "sym")) (EApp (EApp (EDictApp "flatMap") (EVar "routeMentions")) (EVar "reqs"))))
-(DFunDef false "routeMentions" ((PCon "RScalar" PWild)) (EListLit))
-(DFunDef false "routeMentions" ((PCon "RProj" (PVar "r") PWild)) (EApp (EVar "routeMentions") (EVar "r")))
+(DFunDef false "routeMentions" ((PVar "r")) (EApp (EApp (EMethodRef "map") (EVar "MentionName")) (EApp (EVar "refsRoute") (EVar "r"))))
 (DTypeSig false "armMentions" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "CArm") (TyApp (TyCon "List") (TyCon "Mention")))))
 (DFunDef false "armMentions" ((PVar "b") (PCon "CArm" (PVar "pat") (PVar "guards") (PVar "body"))) (EApp (EApp (EApp (EVar "guardMentions") (EApp (EApp (EVar "omFromNames") (EApp (EVar "patBinders") (EVar "pat"))) (EVar "b"))) (EVar "guards")) (EVar "body")))
 (DFunDef false "armMentions" ((PVar "b") (PCon "CArmAlt" (PVar "pat") (PVar "guards") PWild)) (EApp (EApp (EApp (EVar "guardMentions") (EApp (EApp (EVar "omFromNames") (EApp (EVar "patBinders") (EVar "pat"))) (EVar "b"))) (EVar "guards")) (EApp (EVar "CLit") (EVar "LUnit"))))
@@ -991,6 +1014,8 @@ bindingOrigin name (Loc f line col _ _) = SymbolOrigin name f line col
 (DTypeSig true "bindNameMap" (TyFun (TyApp (TyCon "List") (TyCon "CBind")) (TyApp (TyCon "OrdMap") (TyCon "CBind"))))
 (DFunDef false "bindNameMap" ((PList)) (EVar "omEmpty"))
 (DFunDef false "bindNameMap" ((PCons (PVar "b") (PVar "rest"))) (EApp (EApp (EApp (EVar "omInsert") (EApp (EVar "bindName") (EVar "b"))) (EVar "b")) (EApp (EVar "bindNameMap") (EVar "rest"))))
+(DTypeSig true "moduleInitBinds" (TyFun (TyApp (TyCon "OrdMap") (TyCon "CBind")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "CBind")))))
+(DFunDef false "moduleInitBinds" ((PVar "bindMap") (PVar "names")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "n")) (EMatch (EApp (EApp (EVar "omLookup") (EVar "n")) (EVar "bindMap")) (arm (PCon "Some" (PVar "b")) () (EVar "b")) (arm (PCon "None") () (EApp (EVar "panic") (EBinOp "++" (ELit (LString "internal error: global init: membership: ")) (EVar "n"))))))) (EVar "names")))
 (DTypeSig true "guardVars" (TyFun (TyCon "CGuard") (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "guardVars" ((PCon "CGBind" (PVar "p") PWild)) (EApp (EVar "patBinders") (EVar "p")))
 (DFunDef false "guardVars" ((PCon "CGBool" PWild)) (EListLit))

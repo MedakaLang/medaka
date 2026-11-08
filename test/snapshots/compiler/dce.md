@@ -1,5 +1,5 @@
 # META
-source_lines=636
+source_lines=630
 stages=DESUGAR,MARK
 # SOURCE
 import support.symbol_encoding.{encodePair}
@@ -43,9 +43,9 @@ import frontend.ast.{
   letBindName,
   useMemberAlias,
   useMemberOrigin,
-  variantName,
 }
 import frontend.marker.{declRefs}
+import frontend.visibility.{ctorNames}
 import types.private_mangle.{scopeUnitNames}
 import hash_map.{HashMap, new, fromList, setInPlace, has, findWithDefault, get}
 import list.{zip}
@@ -257,16 +257,10 @@ data TotalScope = TotalScope {
 totalScope : List Decl -> TotalScope
 totalScope decls = TotalScope {
   totalDefined = definedFnNames decls,
-  totalCtors = nameSet (["True", "False"] ++ flatMap ctorNames decls),
+  totalCtors = nameSet (["True", "False"] ++ ctorNames decls),
   totalFunctions = nameSet (flatMap functionName decls),
   totalValues = fromList (filterMap valueBody decls),
 }
-
-ctorNames : Decl -> List String
-ctorNames (DAttrib _ d) = ctorNames d
-ctorNames (DData { dataCtors, ... }) = map variantName dataCtors
-ctorNames (DNewtype { newtypeCtor, ... }) = [newtypeCtor]
-ctorNames _ = []
 
 functionName : Decl -> List String
 functionName (DAttrib _ d) = functionName d
@@ -641,8 +635,9 @@ refsOf graph n = findWithDefault [] n graph
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("support" "symbol_encoding") ((mem "encodePair" false))))
-(DUse false (UseGroup ("frontend" "ast") ((mem "Decl" true) (mem "Expr" true) (mem "ExternDecl" true) (mem "FieldAssign" true) (mem "LetBind" false) (mem "UsePath" true) (mem "ifaceMethodName" false) (mem "implMethodName" false) (mem "letBindName" false) (mem "useMemberAlias" false) (mem "useMemberOrigin" false) (mem "variantName" false))))
+(DUse false (UseGroup ("frontend" "ast") ((mem "Decl" true) (mem "Expr" true) (mem "ExternDecl" true) (mem "FieldAssign" true) (mem "LetBind" false) (mem "UsePath" true) (mem "ifaceMethodName" false) (mem "implMethodName" false) (mem "letBindName" false) (mem "useMemberAlias" false) (mem "useMemberOrigin" false))))
 (DUse false (UseGroup ("frontend" "marker") ((mem "declRefs" false))))
+(DUse false (UseGroup ("frontend" "visibility") ((mem "ctorNames" false))))
 (DUse false (UseGroup ("types" "private_mangle") ((mem "scopeUnitNames" false))))
 (DUse false (UseGroup ("hash_map") ((mem "HashMap" false) (mem "new" false) (mem "fromList" false) (mem "setInPlace" false) (mem "has" false) (mem "findWithDefault" false) (mem "get" false))))
 (DUse false (UseGroup ("list") ((mem "zip" false))))
@@ -687,12 +682,7 @@ refsOf graph n = findWithDefault [] n graph
 (DFunDef false "valueBody" (PWild) (EVar "None"))
 (DData Private "TotalScope" () ((variant "TotalScope" (ConNamed (field "totalDefined" (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyCon "Unit"))) (field "totalCtors" (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyCon "Unit"))) (field "totalFunctions" (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyCon "Unit"))) (field "totalValues" (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyCon "Expr")))))) ())
 (DTypeSig false "totalScope" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "TotalScope")))
-(DFunDef false "totalScope" ((PVar "decls")) (ERecordCreate "TotalScope" ((fa "totalDefined" (EApp (EVar "definedFnNames") (EVar "decls"))) (fa "totalCtors" (EApp (EVar "nameSet") (EBinOp "++" (EListLit (ELit (LString "True")) (ELit (LString "False"))) (EApp (EApp (EVar "flatMap") (EVar "ctorNames")) (EVar "decls"))))) (fa "totalFunctions" (EApp (EVar "nameSet") (EApp (EApp (EVar "flatMap") (EVar "functionName")) (EVar "decls")))) (fa "totalValues" (EApp (EVar "fromList") (EApp (EApp (EVar "filterMap") (EVar "valueBody")) (EVar "decls")))))))
-(DTypeSig false "ctorNames" (TyFun (TyCon "Decl") (TyApp (TyCon "List") (TyCon "String"))))
-(DFunDef false "ctorNames" ((PCon "DAttrib" PWild (PVar "d"))) (EApp (EVar "ctorNames") (EVar "d")))
-(DFunDef false "ctorNames" ((PRec "DData" ((rf "dataCtors" None)) true)) (EApp (EApp (EVar "map") (EVar "variantName")) (EVar "dataCtors")))
-(DFunDef false "ctorNames" ((PRec "DNewtype" ((rf "newtypeCtor" None)) true)) (EListLit (EVar "newtypeCtor")))
-(DFunDef false "ctorNames" (PWild) (EListLit))
+(DFunDef false "totalScope" ((PVar "decls")) (ERecordCreate "TotalScope" ((fa "totalDefined" (EApp (EVar "definedFnNames") (EVar "decls"))) (fa "totalCtors" (EApp (EVar "nameSet") (EBinOp "++" (EListLit (ELit (LString "True")) (ELit (LString "False"))) (EApp (EVar "ctorNames") (EVar "decls"))))) (fa "totalFunctions" (EApp (EVar "nameSet") (EApp (EApp (EVar "flatMap") (EVar "functionName")) (EVar "decls")))) (fa "totalValues" (EApp (EVar "fromList") (EApp (EApp (EVar "filterMap") (EVar "valueBody")) (EVar "decls")))))))
 (DTypeSig false "functionName" (TyFun (TyCon "Decl") (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "functionName" ((PCon "DAttrib" PWild (PVar "d"))) (EApp (EVar "functionName") (EVar "d")))
 (DFunDef false "functionName" ((PCon "DFunDef" PWild PWild (PList) PWild PWild PWild)) (EListLit))
@@ -784,8 +774,9 @@ refsOf graph n = findWithDefault [] n graph
 # MARK
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("support" "symbol_encoding") ((mem "encodePair" false))))
-(DUse false (UseGroup ("frontend" "ast") ((mem "Decl" true) (mem "Expr" true) (mem "ExternDecl" true) (mem "FieldAssign" true) (mem "LetBind" false) (mem "UsePath" true) (mem "ifaceMethodName" false) (mem "implMethodName" false) (mem "letBindName" false) (mem "useMemberAlias" false) (mem "useMemberOrigin" false) (mem "variantName" false))))
+(DUse false (UseGroup ("frontend" "ast") ((mem "Decl" true) (mem "Expr" true) (mem "ExternDecl" true) (mem "FieldAssign" true) (mem "LetBind" false) (mem "UsePath" true) (mem "ifaceMethodName" false) (mem "implMethodName" false) (mem "letBindName" false) (mem "useMemberAlias" false) (mem "useMemberOrigin" false))))
 (DUse false (UseGroup ("frontend" "marker") ((mem "declRefs" false))))
+(DUse false (UseGroup ("frontend" "visibility") ((mem "ctorNames" false))))
 (DUse false (UseGroup ("types" "private_mangle") ((mem "scopeUnitNames" false))))
 (DUse false (UseGroup ("hash_map") ((mem "HashMap" false) (mem "new" false) (mem "fromList" false) (mem "setInPlace" false) (mem "has" false) (mem "findWithDefault" false) (mem "get" false))))
 (DUse false (UseGroup ("list") ((mem "zip" false))))
@@ -830,12 +821,7 @@ refsOf graph n = findWithDefault [] n graph
 (DFunDef false "valueBody" (PWild) (EVar "None"))
 (DData Private "TotalScope" () ((variant "TotalScope" (ConNamed (field "totalDefined" (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyCon "Unit"))) (field "totalCtors" (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyCon "Unit"))) (field "totalFunctions" (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyCon "Unit"))) (field "totalValues" (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyCon "Expr")))))) ())
 (DTypeSig false "totalScope" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "TotalScope")))
-(DFunDef false "totalScope" ((PVar "decls")) (ERecordCreate "TotalScope" ((fa "totalDefined" (EApp (EVar "definedFnNames") (EVar "decls"))) (fa "totalCtors" (EApp (EVar "nameSet") (EBinOp "++" (EListLit (ELit (LString "True")) (ELit (LString "False"))) (EApp (EApp (EDictApp "flatMap") (EVar "ctorNames")) (EVar "decls"))))) (fa "totalFunctions" (EApp (EVar "nameSet") (EApp (EApp (EDictApp "flatMap") (EVar "functionName")) (EVar "decls")))) (fa "totalValues" (EApp (EVar "fromList") (EApp (EApp (EMethodRef "filterMap") (EVar "valueBody")) (EVar "decls")))))))
-(DTypeSig false "ctorNames" (TyFun (TyCon "Decl") (TyApp (TyCon "List") (TyCon "String"))))
-(DFunDef false "ctorNames" ((PCon "DAttrib" PWild (PVar "d"))) (EApp (EVar "ctorNames") (EVar "d")))
-(DFunDef false "ctorNames" ((PRec "DData" ((rf "dataCtors" None)) true)) (EApp (EApp (EMethodRef "map") (EVar "variantName")) (EVar "dataCtors")))
-(DFunDef false "ctorNames" ((PRec "DNewtype" ((rf "newtypeCtor" None)) true)) (EListLit (EVar "newtypeCtor")))
-(DFunDef false "ctorNames" (PWild) (EListLit))
+(DFunDef false "totalScope" ((PVar "decls")) (ERecordCreate "TotalScope" ((fa "totalDefined" (EApp (EVar "definedFnNames") (EVar "decls"))) (fa "totalCtors" (EApp (EVar "nameSet") (EBinOp "++" (EListLit (ELit (LString "True")) (ELit (LString "False"))) (EApp (EVar "ctorNames") (EVar "decls"))))) (fa "totalFunctions" (EApp (EVar "nameSet") (EApp (EApp (EDictApp "flatMap") (EVar "functionName")) (EVar "decls")))) (fa "totalValues" (EApp (EVar "fromList") (EApp (EApp (EMethodRef "filterMap") (EVar "valueBody")) (EVar "decls")))))))
 (DTypeSig false "functionName" (TyFun (TyCon "Decl") (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "functionName" ((PCon "DAttrib" PWild (PVar "d"))) (EApp (EVar "functionName") (EVar "d")))
 (DFunDef false "functionName" ((PCon "DFunDef" PWild PWild (PList) PWild PWild PWild)) (EListLit))

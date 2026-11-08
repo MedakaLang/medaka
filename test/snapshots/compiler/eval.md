@@ -1,5 +1,5 @@
 # META
-source_lines=5529
+source_lines=5537
 stages=DESUGAR,MARK
 # SOURCE
 -- Self-hosted eval stage — Stage-1 capstone, the tree-walking
@@ -81,6 +81,7 @@ import types.program_facts.{
   emptyFacts,
 }
 import support.util.{
+  preludeModuleId,
   contains,
   listLen,
   reverseL,
@@ -2120,7 +2121,8 @@ initScope facts isPrelude mid inits = match facts.pfInitOrders
         panic "internal error: no initialisation order for module `\{mid}`"
 
 afterPrelude : List (String, List String) -> List (String, List String)
-afterPrelude (("core", _) :: rest) = rest
+afterPrelude ((mid, _) :: rest)
+  | mid == preludeModuleId = rest
 afterPrelude rows = rows
 
 groupSite : List (List Pat, Expr, Loc) -> Loc
@@ -4683,7 +4685,7 @@ initProgramValues : ProgramFacts ->
   List (ModInfo (Value e)) ->
   <e> Unit
 initProgramValues facts preludeInits mods =
-  initScope facts True "core" preludeInits
+  initScope facts True preludeModuleId preludeInits
   each
     ((ModInfo mid _ grps cells menv) =>
       initScope facts False mid (groupInits menv cells grps))
@@ -5523,11 +5525,17 @@ oneModuleFacts facts preludeDecls rootId = match facts.pfInitOrders
   Some rows =>
     let keyed =
       if isEmptyL preludeDecls then
-        [("core", []), (rootId, flatMap snd rows)]
+        [(preludeModuleId, []), (rootId, flatMap snd rows)]
       else
         [
-          ("core", optionOr [] (lookupAssoc "core" rows)),
-          (rootId, flatMap snd (filterList (r => fst r /= "core") rows)),
+          (
+            preludeModuleId,
+            optionOr [] (lookupAssoc preludeModuleId rows),
+          ),
+          (
+            rootId,
+            flatMap snd (filterList (r => fst r /= preludeModuleId) rows),
+          ),
         ]
     { facts | pfInitOrders = Some keyed }
   None => facts
@@ -5540,7 +5548,7 @@ oneModuleFacts facts preludeDecls rootId = match facts.pfInitOrders
 (DUse false (UseGroup ("types" "expr_loc") ((mem "noTrapLoc" false) (mem "isNoLoc" false) (mem "exprStartLoc" false))))
 (DUse false (UseGroup ("types" "disposition") ((mem "DispositionTable" false) (mem "InstanceShape" true) (mem "inheritorsOf" false))))
 (DUse false (UseGroup ("types" "program_facts") ((mem "ProgramFacts" true) (mem "emptyFacts" false))))
-(DUse false (UseGroup ("support" "util") ((mem "contains" false) (mem "listLen" false) (mem "reverseL" false) (mem "anyList" false) (mem "allList" false) (mem "lookupAssoc" false) (mem "joinWith" false) (mem "fallthroughName" false) (mem "noneHeadTag" false) (mem "isEmptyL" false) (mem "isNonEmptyL" false) (mem "filterList" false) (mem "splitOnChar" false) (mem "initList" false) (mem "mapOption" false) (mem "joinDot" false) (mem "dedup" false) (mem "startsWith" false) (mem "endsWith" false))))
+(DUse false (UseGroup ("support" "util") ((mem "preludeModuleId" false) (mem "contains" false) (mem "listLen" false) (mem "reverseL" false) (mem "anyList" false) (mem "allList" false) (mem "lookupAssoc" false) (mem "joinWith" false) (mem "fallthroughName" false) (mem "noneHeadTag" false) (mem "isEmptyL" false) (mem "isNonEmptyL" false) (mem "filterList" false) (mem "splitOnChar" false) (mem "initList" false) (mem "mapOption" false) (mem "joinDot" false) (mem "dedup" false) (mem "startsWith" false) (mem "endsWith" false))))
 (DUse false (UseAlias ("hash_map") "HM"))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omFromNames" false) (mem "omFromPairs" false) (mem "omHasKey" false) (mem "omInsert" false) (mem "omLookup" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "SiblingPair" false))))
@@ -6246,7 +6254,7 @@ oneModuleFacts facts preludeDecls rootId = match facts.pfInitOrders
 (DTypeSig true "initScope" (TyFun (TyCon "ProgramFacts") (TyFun (TyCon "Bool") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyTuple (TyApp (TyCon "Ref") (TyApp (TyCon "Value") (TyVar "e"))) (TyFun (TyCon "Unit") (TyEffect () (Some "e") (TyApp (TyCon "Value") (TyVar "e"))))))) (TyEffect () (Some "e") (TyCon "Unit")))))))
 (DFunDef false "initScope" ((PVar "facts") (PVar "isPrelude") (PVar "mid") (PVar "inits")) (EMatch (EFieldAccess (EVar "facts") "pfInitOrders") (arm (PCon "None") () (EApp (EApp (EVar "runInits") (EVar "inits")) (EApp (EApp (EVar "map") (EVar "fst")) (EVar "inits")))) (arm (PCon "Some" (PVar "rows")) () (EMatch (EApp (EApp (EVar "lookupAssoc") (EVar "mid")) (EIf (EVar "isPrelude") (EVar "rows") (EApp (EVar "afterPrelude") (EVar "rows")))) (arm (PCon "Some" (PVar "names")) () (EApp (EApp (EVar "runInits") (EVar "inits")) (EVar "names"))) (arm (PCon "None") () (EApp (EVar "panic") (EBinOp "++" (EBinOp "++" (ELit (LString "internal error: no initialisation order for module `")) (EApp (EVar "$core.display") (EVar "mid"))) (ELit (LString "`")))))))))
 (DTypeSig false "afterPrelude" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String"))))))
-(DFunDef false "afterPrelude" ((PCons (PTuple (PLit (LString "core")) PWild) (PVar "rest"))) (EVar "rest"))
+(DFunDef false "afterPrelude" ((PCons (PTuple (PVar "mid") PWild) (PVar "rest"))) (EIf (EBinOp "==" (EVar "mid") (EVar "preludeModuleId")) (EVar "rest") (EApp (EVar "__fallthrough__") (ELit LUnit))))
 (DFunDef false "afterPrelude" ((PVar "rows")) (EVar "rows"))
 (DTypeSig false "groupSite" (TyFun (TyApp (TyCon "List") (TyTuple (TyApp (TyCon "List") (TyCon "Pat")) (TyCon "Expr") (TyCon "Loc"))) (TyCon "Loc")))
 (DFunDef false "groupSite" ((PCons (PTuple PWild PWild (PVar "site")) PWild)) (EVar "site"))
@@ -7085,7 +7093,7 @@ oneModuleFacts facts preludeDecls rootId = match facts.pfInitOrders
 (DTypeSig false "modImplEntries" (TyFun (TyCon "ProgramFacts") (TyFun (TyApp (TyCon "List") (TyTuple (TyTuple (TyCon "String") (TyCon "String") (TyCon "String")) (TyApp (TyCon "List") (TyCon "Int")))) (TyFun (TyApp (TyCon "ModInfo") (TyApp (TyCon "Value") (TyVar "e"))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyTuple (TyCon "Int") (TyApp (TyCon "Value") (TyVar "e")))))))))
 (DFunDef false "modImplEntries" ((PVar "facts") (PVar "disp") (PCon "ModInfo" PWild (PVar "decls") PWild PWild (PVar "menv"))) (EApp (EApp (EVar "flatMap") (EApp (EApp (EApp (EVar "declImplEntries") (EFieldAccess (EVar "facts") "pfDispositions")) (EVar "menv")) (EVar "disp"))) (EVar "decls")))
 (DTypeSig false "initProgramValues" (TyFun (TyCon "ProgramFacts") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyTuple (TyApp (TyCon "Ref") (TyApp (TyCon "Value") (TyVar "e"))) (TyFun (TyCon "Unit") (TyEffect () (Some "e") (TyApp (TyCon "Value") (TyVar "e"))))))) (TyFun (TyApp (TyCon "List") (TyApp (TyCon "ModInfo") (TyApp (TyCon "Value") (TyVar "e")))) (TyEffect () (Some "e") (TyCon "Unit"))))))
-(DFunDef false "initProgramValues" ((PVar "facts") (PVar "preludeInits") (PVar "mods")) (EBlock (DoExpr (EApp (EApp (EApp (EApp (EVar "initScope") (EVar "facts")) (EVar "True")) (ELit (LString "core"))) (EVar "preludeInits"))) (DoExpr (EApp (EApp (EVar "each") (ELam ((PCon "ModInfo" (PVar "mid") PWild (PVar "grps") (PVar "cells") (PVar "menv"))) (EApp (EApp (EApp (EApp (EVar "initScope") (EVar "facts")) (EVar "False")) (EVar "mid")) (EApp (EApp (EApp (EVar "groupInits") (EVar "menv")) (EVar "cells")) (EVar "grps"))))) (EVar "mods")))))
+(DFunDef false "initProgramValues" ((PVar "facts") (PVar "preludeInits") (PVar "mods")) (EBlock (DoExpr (EApp (EApp (EApp (EApp (EVar "initScope") (EVar "facts")) (EVar "True")) (EVar "preludeModuleId")) (EVar "preludeInits"))) (DoExpr (EApp (EApp (EVar "each") (ELam ((PCon "ModInfo" (PVar "mid") PWild (PVar "grps") (PVar "cells") (PVar "menv"))) (EApp (EApp (EApp (EApp (EVar "initScope") (EVar "facts")) (EVar "False")) (EVar "mid")) (EApp (EApp (EApp (EVar "groupInits") (EVar "menv")) (EVar "cells")) (EVar "grps"))))) (EVar "mods")))))
 (DTypeSig false "rootLocals" (TyFun (TyApp (TyCon "List") (TyApp (TyCon "ModInfo") (TyApp (TyCon "Value") (TyVar "e")))) (TyEffect () (Some "e") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "Value") (TyVar "e")))))))
 (DFunDef false "rootLocals" ((PList)) (EListLit))
 (DFunDef false "rootLocals" ((PList (PCon "ModInfo" PWild PWild PWild (PVar "cells") PWild))) (EApp (EApp (EVar "map") (EVar "cellResult")) (EVar "cells")))
@@ -7312,7 +7320,7 @@ oneModuleFacts facts preludeDecls rootId = match facts.pfInitOrders
 (DTypeSig true "evalOneRootEnvFacts" (TyFun (TyCon "ProgramFacts") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "Value") (TyVar "e")))) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl"))) (TyEffect () (Some "e") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "Value") (TyVar "e"))))))))))
 (DFunDef false "evalOneRootEnvFacts" ((PVar "facts") (PVar "extraExterns") (PVar "preludeDecls") (PTuple (PVar "rootId") (PVar "prog"))) (EApp (EApp (EApp (EApp (EVar "evalModulesRootEnvFacts") (EApp (EApp (EApp (EVar "oneModuleFacts") (EVar "facts")) (EVar "preludeDecls")) (EVar "rootId"))) (EVar "extraExterns")) (EVar "preludeDecls")) (EListLit (ETuple (EVar "rootId") (EVar "prog")))))
 (DTypeSig true "oneModuleFacts" (TyFun (TyCon "ProgramFacts") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyCon "String") (TyCon "ProgramFacts")))))
-(DFunDef false "oneModuleFacts" ((PVar "facts") (PVar "preludeDecls") (PVar "rootId")) (EMatch (EFieldAccess (EVar "facts") "pfInitOrders") (arm (PCon "Some" (PVar "rows")) () (EBlock (DoLet false false (PVar "keyed") (EIf (EApp (EVar "isEmptyL") (EVar "preludeDecls")) (EListLit (ETuple (ELit (LString "core")) (EListLit)) (ETuple (EVar "rootId") (EApp (EApp (EVar "flatMap") (EVar "snd")) (EVar "rows")))) (EListLit (ETuple (ELit (LString "core")) (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "lookupAssoc") (ELit (LString "core"))) (EVar "rows")))) (ETuple (EVar "rootId") (EApp (EApp (EVar "flatMap") (EVar "snd")) (EApp (EApp (EVar "filterList") (ELam ((PVar "r")) (EBinOp "/=" (EApp (EVar "fst") (EVar "r")) (ELit (LString "core"))))) (EVar "rows"))))))) (DoExpr (ERecordUpdate (EVar "facts") ((fa "pfInitOrders" (EApp (EVar "Some") (EVar "keyed")))))))) (arm (PCon "None") () (EVar "facts"))))
+(DFunDef false "oneModuleFacts" ((PVar "facts") (PVar "preludeDecls") (PVar "rootId")) (EMatch (EFieldAccess (EVar "facts") "pfInitOrders") (arm (PCon "Some" (PVar "rows")) () (EBlock (DoLet false false (PVar "keyed") (EIf (EApp (EVar "isEmptyL") (EVar "preludeDecls")) (EListLit (ETuple (EVar "preludeModuleId") (EListLit)) (ETuple (EVar "rootId") (EApp (EApp (EVar "flatMap") (EVar "snd")) (EVar "rows")))) (EListLit (ETuple (EVar "preludeModuleId") (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "lookupAssoc") (EVar "preludeModuleId")) (EVar "rows")))) (ETuple (EVar "rootId") (EApp (EApp (EVar "flatMap") (EVar "snd")) (EApp (EApp (EVar "filterList") (ELam ((PVar "r")) (EBinOp "/=" (EApp (EVar "fst") (EVar "r")) (EVar "preludeModuleId")))) (EVar "rows"))))))) (DoExpr (ERecordUpdate (EVar "facts") ((fa "pfInitOrders" (EApp (EVar "Some") (EVar "keyed")))))))) (arm (PCon "None") () (EVar "facts"))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("support" "diag_codes") ((mem "DiagCode" true))))
@@ -7322,7 +7330,7 @@ oneModuleFacts facts preludeDecls rootId = match facts.pfInitOrders
 (DUse false (UseGroup ("types" "expr_loc") ((mem "noTrapLoc" false) (mem "isNoLoc" false) (mem "exprStartLoc" false))))
 (DUse false (UseGroup ("types" "disposition") ((mem "DispositionTable" false) (mem "InstanceShape" true) (mem "inheritorsOf" false))))
 (DUse false (UseGroup ("types" "program_facts") ((mem "ProgramFacts" true) (mem "emptyFacts" false))))
-(DUse false (UseGroup ("support" "util") ((mem "contains" false) (mem "listLen" false) (mem "reverseL" false) (mem "anyList" false) (mem "allList" false) (mem "lookupAssoc" false) (mem "joinWith" false) (mem "fallthroughName" false) (mem "noneHeadTag" false) (mem "isEmptyL" false) (mem "isNonEmptyL" false) (mem "filterList" false) (mem "splitOnChar" false) (mem "initList" false) (mem "mapOption" false) (mem "joinDot" false) (mem "dedup" false) (mem "startsWith" false) (mem "endsWith" false))))
+(DUse false (UseGroup ("support" "util") ((mem "preludeModuleId" false) (mem "contains" false) (mem "listLen" false) (mem "reverseL" false) (mem "anyList" false) (mem "allList" false) (mem "lookupAssoc" false) (mem "joinWith" false) (mem "fallthroughName" false) (mem "noneHeadTag" false) (mem "isEmptyL" false) (mem "isNonEmptyL" false) (mem "filterList" false) (mem "splitOnChar" false) (mem "initList" false) (mem "mapOption" false) (mem "joinDot" false) (mem "dedup" false) (mem "startsWith" false) (mem "endsWith" false))))
 (DUse false (UseAlias ("hash_map") "HM"))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omFromNames" false) (mem "omFromPairs" false) (mem "omHasKey" false) (mem "omInsert" false) (mem "omLookup" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "SiblingPair" false))))
@@ -8028,7 +8036,7 @@ oneModuleFacts facts preludeDecls rootId = match facts.pfInitOrders
 (DTypeSig true "initScope" (TyFun (TyCon "ProgramFacts") (TyFun (TyCon "Bool") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyTuple (TyApp (TyCon "Ref") (TyApp (TyCon "Value") (TyVar "e"))) (TyFun (TyCon "Unit") (TyEffect () (Some "e") (TyApp (TyCon "Value") (TyVar "e"))))))) (TyEffect () (Some "e") (TyCon "Unit")))))))
 (DFunDef false "initScope" ((PVar "facts") (PVar "isPrelude") (PVar "mid") (PVar "inits")) (EMatch (EFieldAccess (EVar "facts") "pfInitOrders") (arm (PCon "None") () (EApp (EApp (EVar "runInits") (EVar "inits")) (EApp (EApp (EMethodRef "map") (EVar "fst")) (EVar "inits")))) (arm (PCon "Some" (PVar "rows")) () (EMatch (EApp (EApp (EVar "lookupAssoc") (EVar "mid")) (EIf (EVar "isPrelude") (EVar "rows") (EApp (EVar "afterPrelude") (EVar "rows")))) (arm (PCon "Some" (PVar "names")) () (EApp (EApp (EVar "runInits") (EVar "inits")) (EVar "names"))) (arm (PCon "None") () (EApp (EVar "panic") (EBinOp "++" (EBinOp "++" (ELit (LString "internal error: no initialisation order for module `")) (EApp (EVar "$core.display") (EVar "mid"))) (ELit (LString "`")))))))))
 (DTypeSig false "afterPrelude" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String"))))))
-(DFunDef false "afterPrelude" ((PCons (PTuple (PLit (LString "core")) PWild) (PVar "rest"))) (EVar "rest"))
+(DFunDef false "afterPrelude" ((PCons (PTuple (PVar "mid") PWild) (PVar "rest"))) (EIf (EBinOp "==" (EVar "mid") (EVar "preludeModuleId")) (EVar "rest") (EApp (EVar "__fallthrough__") (ELit LUnit))))
 (DFunDef false "afterPrelude" ((PVar "rows")) (EVar "rows"))
 (DTypeSig false "groupSite" (TyFun (TyApp (TyCon "List") (TyTuple (TyApp (TyCon "List") (TyCon "Pat")) (TyCon "Expr") (TyCon "Loc"))) (TyCon "Loc")))
 (DFunDef false "groupSite" ((PCons (PTuple PWild PWild (PVar "site")) PWild)) (EVar "site"))
@@ -8867,7 +8875,7 @@ oneModuleFacts facts preludeDecls rootId = match facts.pfInitOrders
 (DTypeSig false "modImplEntries" (TyFun (TyCon "ProgramFacts") (TyFun (TyApp (TyCon "List") (TyTuple (TyTuple (TyCon "String") (TyCon "String") (TyCon "String")) (TyApp (TyCon "List") (TyCon "Int")))) (TyFun (TyApp (TyCon "ModInfo") (TyApp (TyCon "Value") (TyVar "e"))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyTuple (TyCon "Int") (TyApp (TyCon "Value") (TyVar "e")))))))))
 (DFunDef false "modImplEntries" ((PVar "facts") (PVar "disp") (PCon "ModInfo" PWild (PVar "decls") PWild PWild (PVar "menv"))) (EApp (EApp (EDictApp "flatMap") (EApp (EApp (EApp (EVar "declImplEntries") (EFieldAccess (EVar "facts") "pfDispositions")) (EVar "menv")) (EVar "disp"))) (EVar "decls")))
 (DTypeSig false "initProgramValues" (TyFun (TyCon "ProgramFacts") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyTuple (TyApp (TyCon "Ref") (TyApp (TyCon "Value") (TyVar "e"))) (TyFun (TyCon "Unit") (TyEffect () (Some "e") (TyApp (TyCon "Value") (TyVar "e"))))))) (TyFun (TyApp (TyCon "List") (TyApp (TyCon "ModInfo") (TyApp (TyCon "Value") (TyVar "e")))) (TyEffect () (Some "e") (TyCon "Unit"))))))
-(DFunDef false "initProgramValues" ((PVar "facts") (PVar "preludeInits") (PVar "mods")) (EBlock (DoExpr (EApp (EApp (EApp (EApp (EVar "initScope") (EVar "facts")) (EVar "True")) (ELit (LString "core"))) (EVar "preludeInits"))) (DoExpr (EApp (EApp (EVar "each") (ELam ((PCon "ModInfo" (PVar "mid") PWild (PVar "grps") (PVar "cells") (PVar "menv"))) (EApp (EApp (EApp (EApp (EVar "initScope") (EVar "facts")) (EVar "False")) (EVar "mid")) (EApp (EApp (EApp (EVar "groupInits") (EVar "menv")) (EVar "cells")) (EVar "grps"))))) (EVar "mods")))))
+(DFunDef false "initProgramValues" ((PVar "facts") (PVar "preludeInits") (PVar "mods")) (EBlock (DoExpr (EApp (EApp (EApp (EApp (EVar "initScope") (EVar "facts")) (EVar "True")) (EVar "preludeModuleId")) (EVar "preludeInits"))) (DoExpr (EApp (EApp (EVar "each") (ELam ((PCon "ModInfo" (PVar "mid") PWild (PVar "grps") (PVar "cells") (PVar "menv"))) (EApp (EApp (EApp (EApp (EVar "initScope") (EVar "facts")) (EVar "False")) (EVar "mid")) (EApp (EApp (EApp (EVar "groupInits") (EVar "menv")) (EVar "cells")) (EVar "grps"))))) (EVar "mods")))))
 (DTypeSig false "rootLocals" (TyFun (TyApp (TyCon "List") (TyApp (TyCon "ModInfo") (TyApp (TyCon "Value") (TyVar "e")))) (TyEffect () (Some "e") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "Value") (TyVar "e")))))))
 (DFunDef false "rootLocals" ((PList)) (EListLit))
 (DFunDef false "rootLocals" ((PList (PCon "ModInfo" PWild PWild PWild (PVar "cells") PWild))) (EApp (EApp (EMethodRef "map") (EVar "cellResult")) (EVar "cells")))
@@ -9094,4 +9102,4 @@ oneModuleFacts facts preludeDecls rootId = match facts.pfInitOrders
 (DTypeSig true "evalOneRootEnvFacts" (TyFun (TyCon "ProgramFacts") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "Value") (TyVar "e")))) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl"))) (TyEffect () (Some "e") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "Value") (TyVar "e"))))))))))
 (DFunDef false "evalOneRootEnvFacts" ((PVar "facts") (PVar "extraExterns") (PVar "preludeDecls") (PTuple (PVar "rootId") (PVar "prog"))) (EApp (EApp (EApp (EApp (EVar "evalModulesRootEnvFacts") (EApp (EApp (EApp (EVar "oneModuleFacts") (EVar "facts")) (EVar "preludeDecls")) (EVar "rootId"))) (EVar "extraExterns")) (EVar "preludeDecls")) (EListLit (ETuple (EVar "rootId") (EVar "prog")))))
 (DTypeSig true "oneModuleFacts" (TyFun (TyCon "ProgramFacts") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyCon "String") (TyCon "ProgramFacts")))))
-(DFunDef false "oneModuleFacts" ((PVar "facts") (PVar "preludeDecls") (PVar "rootId")) (EMatch (EFieldAccess (EVar "facts") "pfInitOrders") (arm (PCon "Some" (PVar "rows")) () (EBlock (DoLet false false (PVar "keyed") (EIf (EApp (EVar "isEmptyL") (EVar "preludeDecls")) (EListLit (ETuple (ELit (LString "core")) (EListLit)) (ETuple (EVar "rootId") (EApp (EApp (EDictApp "flatMap") (EVar "snd")) (EVar "rows")))) (EListLit (ETuple (ELit (LString "core")) (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "lookupAssoc") (ELit (LString "core"))) (EVar "rows")))) (ETuple (EVar "rootId") (EApp (EApp (EDictApp "flatMap") (EVar "snd")) (EApp (EApp (EVar "filterList") (ELam ((PVar "r")) (EBinOp "/=" (EApp (EVar "fst") (EVar "r")) (ELit (LString "core"))))) (EVar "rows"))))))) (DoExpr (ERecordUpdate (EVar "facts") ((fa "pfInitOrders" (EApp (EVar "Some") (EVar "keyed")))))))) (arm (PCon "None") () (EVar "facts"))))
+(DFunDef false "oneModuleFacts" ((PVar "facts") (PVar "preludeDecls") (PVar "rootId")) (EMatch (EFieldAccess (EVar "facts") "pfInitOrders") (arm (PCon "Some" (PVar "rows")) () (EBlock (DoLet false false (PVar "keyed") (EIf (EApp (EVar "isEmptyL") (EVar "preludeDecls")) (EListLit (ETuple (EVar "preludeModuleId") (EListLit)) (ETuple (EVar "rootId") (EApp (EApp (EDictApp "flatMap") (EVar "snd")) (EVar "rows")))) (EListLit (ETuple (EVar "preludeModuleId") (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "lookupAssoc") (EVar "preludeModuleId")) (EVar "rows")))) (ETuple (EVar "rootId") (EApp (EApp (EDictApp "flatMap") (EVar "snd")) (EApp (EApp (EVar "filterList") (ELam ((PVar "r")) (EBinOp "/=" (EApp (EVar "fst") (EVar "r")) (EVar "preludeModuleId")))) (EVar "rows"))))))) (DoExpr (ERecordUpdate (EVar "facts") ((fa "pfInitOrders" (EApp (EVar "Some") (EVar "keyed")))))))) (arm (PCon "None") () (EVar "facts"))))
