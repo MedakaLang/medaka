@@ -8,11 +8,10 @@ import backend.extern_catalog.{RuntimeExternDomain(..)}
 --
 -- Run natively: the structural test reads the two emitter sources.
 --
--- Each program is a list of value globals.  Verdicts follow from the eager-init
--- rules, not from a captured run: a literal reads nothing so it is eager; a global
--- whose body names a lazy global is lazy (taint is downward-closed over reads); a
--- self-loop or a mutual cycle has no static init order so its members are lazy;
--- `main` is never lazy.
+-- Each program is a list of value globals.  Verdicts follow from the eager-reach
+-- rules, not from a captured run: a literal reads nothing; a global whose body
+-- names another value global reaches it, and a cycle's members share one reach
+-- set.
 --
 -- The TRMC programs are Core for small source functions, written next to each
 -- one.  A function is eligible when every tail leaf is a self-free base or a
@@ -121,8 +120,7 @@ reachOf n plan = match omLookup n plan.eagerReach
   Some rs => rs
   None => ["<no entry>"]
 
--- a = 1 (eager)  b = a (eager)  c = c (self loop)  d = c (reads a lazy one)
--- x = y, y = x (a cycle)  main = 0 (never lazy)
+-- a = 1  b = a  c = c (self loop)  d = c  x = y, y = x (a cycle)  main = 0
 mixed : List CBind
 mixed = [
   val "a" (CLit (LInt 1)),
@@ -134,49 +132,27 @@ mixed = [
   val "main" (CLit (LInt 0)),
 ]
 
-test "a pure literal global and a reader of it are eager" = expectAll [
-  labelFail
-    "no eager global is lazy"
-    (expectEqual
-      []
-      (planOf [
-        val "a" (CLit (LInt 1)),
-        val "b" (ref "a"),
-      ]).lazyGlobals),
+test "a global's eager reach lists the value globals it reads" = expectAll [
   labelFail "a reaches nothing" (expectEqual [] (reachOf "a" (planOf mixed))),
   labelFail "b reaches a" (expectEqual ["a"] (reachOf "b" (planOf mixed))),
 ]
 
-test "a self loop, a reader of it, and a mutual cycle are lazy; main is not" =
-  expectEqual ["c", "d", "x", "y"] (planOf mixed).lazyGlobals
-
-test "the plan carries one source-prioritized value order and its eager filter" =
-  let binds = [
-    val "a" (ref "c"),
-    val "b" (CLit (LInt 5)),
-    val "c" (CLit (LInt 40)),
-    val "main" (ref "a"),
-  ]
-  let plan = planOf binds
+test "the plan carries the source-order module order, and refuses an untyped value cycle" =
   let mixedPlan = planOf mixed
   expectEach [
-    ("priority", expectEqual ["b", "c", "a"] plan.globalInit.valueOrder),
-    ("acyclic eager", expectEqual ["b", "c", "a"] plan.globalInit.eagerOrder),
     (
       "mixed members",
-      expectEqual ["a", "b", "c", "d", "x", "y"] mixedPlan.globalInit.valueOrder,
+      expectEqual
+        [ModuleInit { module = "", values = ["a", "b", "c", "d", "x", "y"] }]
+        mixedPlan.globalInit.moduleOrder,
     ),
-    ("mixed eager", expectEqual ["a", "b"] mixedPlan.globalInit.eagerOrder),
     (
       "an untyped program's value cycle is refused in source order",
       expectEqual
         [
           "global init: `c` reads its own value while it is initialised; make `c` a function",
         ]
-        (validateGlobalInit
-          (program mixed)
-          mixedPlan.lazyGlobals
-          mixedPlan.globalInit),
+        (validateGlobalInit (program mixed) mixedPlan.globalInit),
     ),
   ]
 
@@ -256,9 +232,6 @@ noRecompute file = match readFile "\{medakaRoot ()}/compiler/backend/\{file}"
     labelFail
       "\{file} calls eagerReachMap"
       (neverMentions "eagerReachMap" text),
-    labelFail
-      "\{file} calls lazyGlobalNames"
-      (neverMentions "lazyGlobalNames" text),
     labelFail "\{file} calls trmcEligible" (neverMentions "trmcEligible" text),
     labelFail
       "\{file} calls detectDispatchGroups"
@@ -823,8 +796,8 @@ test "the emit-route entries are exactly the pinned roster and each builds its p
 -- ── wasm-only reach ─────────────────────────────────────────────────────────
 
 -- main = m            (dispatch only: a CMethod, no static reference to the impl)
--- impl m for Int = g  (the impl body reads the lazy global g)
--- g = g               (a self-loop, so lazy)
+-- impl m for Int = g  (the impl body reads the value global g)
+-- g = g               (a self-loop)
 -- dead = 2            (named by nothing)
 -- impl k for Int = 3  (k is mentioned by nothing reachable)
 -- Units: 3 binds + 2 impls = 5; reach keeps main, g and the m impl = 3.
@@ -858,7 +831,7 @@ bindNames (CProgram groups _ _ _ _ _) = map bindNm groups
 bindNm : CBind -> String
 bindNm (CBind n _ _ _) = n
 
-test "wasm reach keeps a dispatch-only impl and its lazy global, drops the rest" =
+test "wasm reach keeps a dispatch-only impl and its value global, drops the rest" =
   let (plan, reached) =
     buildEmitPlanReached [] PreludeFreeRuntime omEmpty reachProgram
   expectAll [
@@ -884,11 +857,6 @@ test "wasm reach keeps a dispatch-only impl and its lazy global, drops the rest"
             (g : ImplClauseGroup).indices,
           ))
           plan.implGroups)),
-    labelFail "g is lazy" (expectEqual ["g"] plan.lazyGlobals),
-    labelFail
-      "reached value order"
-      (expectEqual ["g"] plan.globalInit.valueOrder),
-    labelFail "reached eager order" (expectEqual [] plan.globalInit.eagerOrder),
     labelFail
       "the carried order keeps only the reached values"
       (expectEqual
@@ -896,9 +864,7 @@ test "wasm reach keeps a dispatch-only impl and its lazy global, drops the rest"
         plan.globalInit.moduleOrder),
     labelFail
       "reached Core validates"
-      (expectEqual
-        []
-        (validateGlobalInit reached plan.lazyGlobals plan.globalInit)),
+      (expectEqual [] (validateGlobalInit reached plan.globalInit)),
     labelFail
       "dead has no eagerReach entry"
       (expectEqual ["<no entry>"] (reachOf "dead" plan)),

@@ -257,12 +257,12 @@ build fails). The fourth is different and worse — a **silent native+wasm misco
 | `engine/impl_requires_terminal_body` | `2 / 11 / 21 / 2` | **validate fail** | #717 (S1) | wasm-tools **validate** rejects: *"values remaining on stack at end of block"*. A TERMINAL return-position impl body that IGNORES its forwarded `requires` dict (`impl S (List a) requires S a where s _ = 2`) leaves the over-supplied dict on the WasmGC operand stack; native's `usesImplDict` gate drops it correctly. |
 | `engine/instance_terminal_default` | `[]` | **validate fail** | #717 (S1) | Same terminal-impl-body defect, `impl Default (List a) requires Default a where def = []` — the terminal value leaves the forwarded element dict on the stack. |
 | `engine/prelude_default_parametric_requires` | 13-line `True/False/…` block | **validate fail** | #718 (S1) | wasm-tools **validate** rejects: *"expected (ref eq) but nothing on stack"*. A user `impl Ord (Box a) requires Ord a` defining only `compare` and INHERITING the prelude `lt`/`gt`/`min`/`max` defaults: the WasmGC inherited-default emit path (eta-prepending the forwarded `requires` dicts) leaves the operand stack short a `(ref eq)`. |
-| `engine/return_pos_memoised` | **eval ≠ native** | `ran` (wrong) | #719 (**S0**) | `emitter:nullary-memo-dup`. A nullary return-position impl method with a side effect, used twice at one concrete type, runs its body ONCE under eval (memoised) but **TWICE under `medaka build` on BOTH backends**: `[eval] XX` vs `[eval] [eval] XX`. Signature `ne:eq:ne` — eval disagrees with native == wasm. **Silent** (no error). NOT value-pinnable (both wrong arms `ran`; the #86 pin layer has no per-arm ledger consult), so the `ne:eq:ne` row IS the pin. |
+| `engine/return_pos_memoised` | `[eval] [eval] XX` on all three | `ran` | #719 (**S0**, closed) | Resolved by per-occurrence evaluation: a nullary return-position impl method with a side effect, used twice at one concrete type, runs its body once per occurrence on every engine (language-design, Top-level initialisation I6 for impl methods). Eval no longer memoises, so the `ne:eq:ne` ledger row is gone and the fixture is an ordinary three-engine agreement. |
 
-The first three are WasmGC-only (native LLVM is correct). `#719` is the standout: **both
-compiled backends** are wrong and only the interpreter is right — a true silent `run !=
-build`, exactly the class §1 says a differential-only gate cannot see without a value oracle,
-here caught by eval being the value oracle for native/wasm.
+The first three are WasmGC-only (native LLVM is correct). `#719` was the standout: eval
+memoised the body while both compiled backends ran it per occurrence, a silent `run !=
+build` of exactly the class §1 says a differential-only gate cannot see without a value
+oracle. It was closed by making eval evaluate per occurrence, so all three engines agree.
 
 `inferred_chain` (unsignatured inferred-constraint propagation through a call chain) was
 NOT promoted: the shipping compiler REJECTS it uniformly (`medaka run` AND `medaka build`
@@ -443,10 +443,11 @@ a `VRecord`, never a `VCon` — `evalVariantUpdate` needed a matching `VRecord` 
 Both fixed in lockstep; `wasm/w7_variant_update` now agrees on all three engines and its
 `test/engine_divergence.txt` line was deleted (promoted).
 
-### 4.4 `eval:intended-abort` — 14 fixtures
+### 4.4 `eval:intended-abort` — 17 fixtures
 
-`llvm/abort_panic` (`E-PANIC: boom`), `wasm/w7_array_oob` (`E-INDEX-OOB: index 9
-out of bounds`) and the twelve `wasm/arith_int63_*_overflow_*`
+`llvm/abort_panic` (`E-PANIC: boom`), `engine/init_panic_before_output` and `engine/init_two_failing` (a failing
+top-level initialiser aborts startup on every engine, rule I5), `engine/list_index_negative_aborts`,
+`engine/eta_user_fromint_panics` and the twelve `wasm/arith_int63_*_overflow_*`
 / `wasm/arith_int63_div_intmin` fixtures (#3377), whose `Int` arithmetic leaves the 63-bit
 range and stops with `E-INT-OVERFLOW` on every engine (their exact stderr is pinned by
 `test/wasm/diff_wasm.sh`'s `-- expect-stderr:` line). These are the *program's own* intended
@@ -463,11 +464,13 @@ before any engine runs, so they make no value comparison; they moved to
 `test/rejection_parity_fixtures.txt`, where `test/diff_compiler_rejection_parity.sh` asserts
 that `medaka build` refuses each one on native and wasm. The prelude-free llvm probe gates
 still emit them and keep their empty `.native.golden`, because that probe runs no typechecker.
-The runtime `E-CYCLIC-VALUE` stays in the compiler until the initialisation rules retire it.
+The runtime `E-CYCLIC-VALUE` is retired: every engine initialises values strictly, and a cycle
+never reaches an engine.
 `llvm/lazy_effect_unforced`, `llvm/lazy_effect_unreferenced` (effectful top-level value,
 `T-TOPLEVEL-EFFECT`) and `llvm/lazy_global_string_read` (self-mention, `T-CYCLIC-VALUE`) moved
-there too, for the same reason; `llvm/lazy_exit_unforced` stays, since `exit : Int -> Unit` is
-row-less and the program is admitted.
+there too, for the same reason; `llvm/lazy_exit_unforced` and `engine/init_exit_unforced` stay, since `exit : Int -> Unit` is
+row-less and the program is admitted: native and wasm abort startup with exit 3 and no output,
+and the engines gate's interpreter arm has no `exit` primitive (`eval:extern-not-implemented`).
 The **four dispatch-reaching fixtures** in that family — `llvmT/eager_global_{dispatch_hidden,
 lazy_bool, lazy_float, lazy_string}` — return a real value (42 / 1 / 3.5 / hello world)
 and agree on all three engines, so they are not in the ledger. `emitter:shared-eager-init` has

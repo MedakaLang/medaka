@@ -29,7 +29,6 @@ public export data DiagKind =
 
 public export data DiagCode =
   | EAmbiguousDispatch
-  | ECyclicValue
   | EDivZero
   | EIndexOob
   | EIntOverflow
@@ -239,7 +238,6 @@ public export data DiagCode =
 export
 codeText : DiagCode -> String
 codeText EAmbiguousDispatch = "E-AMBIGUOUS-DISPATCH"
-codeText ECyclicValue = "E-CYCLIC-VALUE"
 codeText EDivZero = "E-DIV-ZERO"
 codeText EIndexOob = "E-INDEX-OOB"
 codeText EIntOverflow = "E-INT-OVERFLOW"
@@ -472,9 +470,9 @@ kindOfText t
 export
 allDiagCodes : List DiagCode
 allDiagCodes = [
-  EAmbiguousDispatch, ECyclicValue, EDivZero, EIndexOob, EIntOverflow,
-  ELetRefute, EMainAsyncPayload, EModZero, ENoMain, ENonexhaustiveMatch,
-  ENotAFunction, EPanic, EPhysDuplicate, EPhysShape, EPhysUndeclaredFuncref,
+  EAmbiguousDispatch, EDivZero, EIndexOob, EIntOverflow, ELetRefute,
+  EMainAsyncPayload, EModZero, ENoMain, ENonexhaustiveMatch, ENotAFunction,
+  EPanic, EPhysDuplicate, EPhysShape, EPhysUndeclaredFuncref,
   EPhysUndeclaredType, EPhysUndefined, EPhysUnchecked, ESliceOob,
   EStackOverflow, EWasmNoBinding, LBadByteLiteral, LBadChar, LBadCharLiteral,
   LBadEscape, LBadUnicodeEscape, LBareUnicodeEscape, LBlockcomment,

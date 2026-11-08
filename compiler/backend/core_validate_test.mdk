@@ -120,7 +120,7 @@ import backend.llvm_emit.{
 import backend.llvm_symbols as LlvmSymbols
 import backend.emit_plan.{EmitPlan(..), buildEmitPlan}
 import backend.wasm_demand as WasmDemand
-import backend.global_plan.{GlobalInitPlan(..)}
+import backend.global_plan.{GlobalInitPlan(..), ModuleInit(..)}
 
 import types.target_profile.{lookupProfile}
 import test_process.{underRoot, boundedVerbSeconds, withScratchDir}
@@ -2198,12 +2198,6 @@ emissionVictim victim =
       CProgram bs ca ct impls mc { facts | factExterns = inventory }
     else
       cp
-  else if contains "global-cycle" victim then
-    typedLowered "" """
-      x : Int
-      x = x + 1
-      main = x
-      """
   else if contains "global-" victim then
     let cp =
       typedLowered
@@ -2230,31 +2224,27 @@ duplicateGlobal (CProgram binds cs ts impls ms facts) =
       binds
   CProgram renamed cs ts impls ms facts
 
+holdsA : ModuleInit -> Bool
+holdsA row = any (== "a") row.values
+
 corruptGlobalPlan : String -> EmitPlan -> EmitPlan
 corruptGlobalPlan victim plan =
-  let order values eager = { plan |
+  let holders = filter holdsA plan.globalInit.moduleOrder
+  let home = match holders
+    row :: _ => row.module
+    [] => ""
+  let order names = { plan |
     globalInit = GlobalInitPlan {
-      valueOrder = values,
-      eagerOrder = eager,
-      moduleOrder = plan.globalInit.moduleOrder,
+      moduleOrder = [ModuleInit { module = home, values = names }],
     },
   }
   match victim
-    "global-missing" => order ["c", "a"] ["c", "a"]
-    "global-unknown" => order ["b", "c", "unknown"] ["b", "c", "unknown"]
-    "global-repeat" => order ["b", "c", "c"] ["b", "c", "c"]
-    "global-main" => order ["b", "c", "main"] ["b", "c", "main"]
-    "global-function" => order ["b", "c", "f"] ["b", "c", "f"]
-    "global-dependency" => order ["a", "b", "c"] ["a", "b", "c"]
-    "global-paired-dependency" => { order ["a", "b", "c"] ["a", "b", "c"] |
-      eagerReach = omInsert "a" [] plan.eagerReach,
-    }
-    "global-priority" => order ["c", "a", "b"] ["c", "a", "b"]
-    "global-eager-missing" => order ["b", "c", "a"] ["c", "a"]
-    "global-cycle-eager" =>
-      { plan | globalInit = { plan.globalInit | eagerOrder = ["x"] } }
-    "global-cycle-paired" => { order ["x"] ["x"] | lazyGlobals = [] }
-    "global-cycle-repeat-lazy" => { plan | lazyGlobals = ["x", "x"] }
+    "global-missing" => order ["c", "a"]
+    "global-unknown" => order ["b", "c", "a", "unknown"]
+    "global-repeat" => order ["b", "c", "a", "c"]
+    "global-main" => order ["b", "c", "a", "main"]
+    "global-function" => order ["b", "c", "a", "f"]
+    "global-dependency" => order ["a", "b", "c"]
     _ => plan
 
 corruptExternPlan : String -> EmitPlan -> EmitPlan
@@ -2442,25 +2432,19 @@ emissionNeedle "missing-domain" =
 emissionNeedle "not-provided" =
   "runtime extern 'assertSnapshot' is not available"
 emissionNeedle "global-duplicate" = "global init: duplicate binding"
-emissionNeedle "global-dependency" = "global init: dependency order"
-emissionNeedle "global-paired-dependency" = "global init: dependency order"
-emissionNeedle "global-priority" = "global init: source priority"
-emissionNeedle "global-cycle-paired" = "global init: eager cycle"
-emissionNeedle "global-cycle-eager" = "global init: lazy partition"
-emissionNeedle "global-cycle-repeat-lazy" = "global init: lazy partition"
-emissionNeedle "global-eager-missing" = "global init: lazy partition"
+emissionNeedle "global-dependency" = "which is defined after it"
+emissionNeedle "global-missing" = "has no place in the module order"
+emissionNeedle "global-repeat" = "is placed twice in the module order"
 emissionNeedle victim =
   if contains "global-" victim then
-    "global init: membership"
+    "is placed in the module order but is not a Core value"
   else
     "internal error: emit plan was built for"
 
 globalVictims : List String
 globalVictims = [
   "global-duplicate", "global-missing", "global-unknown", "global-repeat",
-  "global-main", "global-function", "global-dependency",
-  "global-paired-dependency", "global-priority", "global-eager-missing",
-  "global-cycle-eager", "global-cycle-paired", "global-cycle-repeat-lazy"
+  "global-main", "global-function", "global-dependency"
 ]
 
 emissionRoutes : List String

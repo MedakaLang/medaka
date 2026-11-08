@@ -192,7 +192,7 @@ has held zero module-level `Ref` cells since, and
 ### 3.3 Per-program derived indexes
 
 `llvm_emit.emitProgram` also builds indexes in its per-emission `Emit` context,
-including `knownFnMap`, `lazyGlobalMap`, `sigMap`, `defArityMap`, `recByName`,
+including `knownFnMap`, `sigMap`, `defArityMap`, `recByName`,
 `recByLabel`, and implementation-group indexes. Logical constructor owners,
 arities, rosters and ordinals come from `EmitPlan.constructorFacts`; LLVM keeps
 only `typeIdMap` for physical tags. Wasm's `WasmProgramIndex.ctor` carries the
@@ -218,7 +218,7 @@ Core. That distinction is not represented in their types.
 | Record field slot | `Emit.recByName`/`recByLabel`/`recFields` | record-name and label indexes built into `WasmEmitInput` | record-name strings on some nodes; ordinals nowhere |
 | Dispatch arm/default | a slot load from the dictionary's method table (`emitSlotCall`); a known instance is a direct `mdk.impl.*` call | `callViaSlotRef`: a null check, then `call_ref` on the `$slotN` function of the `$dict` slot array | `Route` plus `EmitPlan.methodTables` (`planMethodTables`) |
 | Closure captures/layout | LLVM free-variable and allocation paths | Wasm closure-use scan and lifted functions | none |
-| Global forcing | native realization of shared classification | Wasm realization of shared classification | `emit_plan.EmitPlan` (built from `emit_support.eagerReachMap` / `lazyGlobalNames`) |
+| Global initialisation | one `mdk.init.<module>` per module with a value, called from `@mdk_program_main` | one `$f.init.<module>` per module with a value, called from `start` | `emit_plan.EmitPlan.globalInit` (`global_plan.planGlobals`, validated by `validateGlobalInit`) |
 | Tail/TRMC realization | `musttail`, destination cells, dispatch-group inlining | `return_call`, typed destination structs | `trmc_analysis` eligibility/groups |
 | Link symbols/tags | LLVM sanitization and tagged-word spaces | WAT identifiers and i32 tag spaces | `private_mangle`, dense logical ctor ordinals |
 | Extern capability/runtime group | LLVM extern predicate ladders and C declarations | Wasm extern ladders and host/runtime inclusion flags | `stdlib/runtime.mdk` plus capability ledgers |
@@ -237,7 +237,7 @@ Three existing modules establish the useful boundary:
 | Module | Shared decision | Backend-specific realization |
 |---|---|---|
 | `backend/trmc_analysis.mdk` | TRMC eligibility and dispatch groups | LLVM destination/GEP lowering versus Wasm mutable struct/`return_call` lowering |
-| `backend/emit_support.mdk` | eager reachability, lazy-global classification, fallthrough labels | force-cell layouts, blocks, calls, and text |
+| `backend/emit_support.mdk` | eager reachability, fallthrough labels | blocks, calls, and text |
 | `types/private_mangle.mdk` | pre-flatten module disambiguation | final LLVM/WAT symbol legality and collision domains |
 
 The #553/#561 global-init arc is both precedent and warning. Sharing the

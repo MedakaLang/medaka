@@ -28,7 +28,7 @@ textOf : List Int -> String
 textOf bytes = stringFromUtf8Bytes (fromList bytes)
 
 -- The bytes the grammar gives a meaning. Each is a predicate rather than a
--- constant: a top-level `Int` is a forced global read on every use, where a
+-- constant: a top-level `Int` is a global read on every use, where a
 -- comparison inlines to an immediate (compiler/PERF-RESULTS.md, "Decoder
 -- hot-path shapes").
 export

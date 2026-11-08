@@ -34,10 +34,18 @@ fixtures = [
   ),
   (
     "e_exempt_via_testdecl.mdk",
+    "import test.{expectEqual}\n\nillTyped _ = nosuchvariable\n\ntest \"sum of two\" = expectEqual 2 (1 + 1)\n",
+  ),
+  (
+    "e2_init_aborts_testdecl.mdk",
     "import test.{expectEqual}\n\nillTyped = nosuchvariable\n\ntest \"sum of two\" = expectEqual 2 (1 + 1)\n",
   ),
   (
     "h_exempt_via_prop.mdk",
+    "illTyped _ = nosuchvariable\n\nprop \"addition commutes\" (x : Int) (y : Int) = x + y == y + x\n",
+  ),
+  (
+    "h2_init_aborts_prop.mdk",
     "illTyped = nosuchvariable\n\nprop \"addition commutes\" (x : Int) (y : Int) = x + y == y + x\n",
   ),
   (
@@ -283,6 +291,29 @@ test "medaka test type-checks its target: cells a-h" = inTree
           ["--engines", "eval"]
           0
           ["Testing \"addition commutes\" [eval] ... OK (100 tests passed)"],
+      ),
+      (
+        "e2 a failing initialiser aborts startup (I5), not the type pre-check",
+        gateCase
+          "\{dir}/e2_init_aborts_testdecl.mdk"
+          ["--engines", "eval"]
+          1
+          [
+            "note: typechecking was skipped for",
+            "runtime error [E-PANIC]: unbound identifier: nosuchvariable"
+          ]
+          ["requires it to `medaka check` first", "1/1 passed"],
+      ),
+      (
+        "h2 a failing initialiser aborts the property worker (I5)",
+        runCase
+          "\{dir}/h2_init_aborts_prop.mdk"
+          ["--engines", "eval"]
+          1
+          [
+            "Testing \"addition commutes\" [eval] ... FAILED",
+            "unbound identifier: nosuchvariable"
+          ],
       ),
       (
         "h native property compilation checks the exempt target",

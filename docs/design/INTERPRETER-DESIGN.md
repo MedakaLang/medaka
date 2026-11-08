@@ -164,11 +164,11 @@ and precompiled code to share them. Each is a fact with one producer (law A4).
    code loses nothing; the if-chain dispatchers are deleted. Precedent: GHC dictionary
    records, Swift witness tables, rustc vtables; `project_backend_dispatch_strategy`
    already anticipated the witness table at module boundaries.
-3. **Globals** are initialised today in `@mdk_program_main`'s prologue (eager) or by a
+3. **Globals** were initialised in `@mdk_program_main`'s prologue (eager) or by a
    forcer with a state byte (lazy, black-holed, E-CYCLIC-VALUE on re-entry). Under L1
-   (§10, ruled by Val 2026-11-03) every top-level value initialises strictly in
-   dependency order and is pure at initialisation, so the forcer, the state byte and the
-   runtime trap go: a package module gets one initialiser that runs its values in
+   (§10, ruled by Val 2026-11-03, landed in interp-v0-5-strict-init) every top-level
+   value initialises strictly in dependency order and is pure at initialisation, so the
+   forcer, the state byte and the runtime trap are gone: a package module gets one initialiser that runs its values in
    dependency order at load (OCaml module initialisation), a program's modules run theirs
    in import order, and the VM's user globals are plain cells the module initialiser
    fills. `compiler/backend/global_plan.mdk` already computes the order; its lazy bucket
@@ -394,10 +394,12 @@ behave differently, and one is a rule to keep rather than a change to make. Each
 decision in §11 (D10 to D13); each changes `docs/spec/` and is filed as its own issue.
 
 - **L1. Top-level values initialise strictly, in dependency order, and are pure at
-  initialisation** (ruled by Val 2026-11-03, D10 option C). Today a top-level nullary
-  binding is lazy (the 2026-06-10 ruling): a thunk in `eval`, a forcer with a state byte
-  natively, black-holed, with E-CYCLIC-VALUE as a runtime trap, and an effectful binding
-  such as `greeting = println "side"` typechecks and runs on first use. Under L1 the
+  initialisation** (ruled by Val 2026-11-03, D10 option C; landed in
+  interp-v0-5-strict-init: eval, native and wasm all initialise strictly, `E-CYCLIC-VALUE` is
+  retired, and the forcer, the state byte and `VThunk` for top-level values are gone). Before it
+  a top-level nullary binding was lazy (the 2026-06-10 ruling): a thunk in `eval`, a forcer with
+  a state byte natively, black-holed, with E-CYCLIC-VALUE as a runtime trap, and an effectful
+  binding such as `greeting = println "side"` typechecked and ran on first use. Under L1 the
   order is the semantics (OCaml's module initialisation, computed by `global_plan.mdk`'s
   SCC order rather than textual order, so declarations stay order-independent), a value
   cycle is a located static error, an effectful top-level binding is a located static

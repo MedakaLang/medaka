@@ -1,5 +1,5 @@
 # META
-source_lines=847
+source_lines=616
 stages=DESUGAR,MARK
 # SOURCE
 -- BACKEND-NEUTRAL EMIT SUPPORT — helpers shared verbatim by BOTH the LLVM
@@ -29,13 +29,10 @@ import frontend.ast.{Lit(..), Loc(..), Pat, Route(..)}
 import backend.trmc_analysis.{bindNames, bindName}
 import ir.core_walk.{patBinders}
 import support.util.{
-  contains,
   startsWith,
   fallthroughName,
   dedup,
   filterList,
-  anyList,
-  allList,
 }
 import support.ordmap.{
   OrdMap,
@@ -57,8 +54,8 @@ import support.symbol_origin.{SymbolOrigin(..)}
 -- function or a value global) OR a `CDict name …` (a saturated call to a
 -- constrained top-level function: `+`/`<=`/… thread the callee's dicts through a
 -- `CDict` head).  A `CMethod` head is interface DISPATCH — deliberately NOT
--- followed (see `eagerReachMap`; resolving it to impl bodies is #553/#561).  Used
--- by the value-init-order topo sort (via `eagerReachMap`) in both emitters.
+-- followed (see `eagerReachMap`).  Used by the untyped value-order check in
+-- `global_plan.validateGlobalInit` (via `eagerReachMap`).
 --
 -- ⚠️ `b` IS AN OrdMap SET, NOT A LIST — and that is load-bearing, not a style
 -- choice.  It answers exactly one question ("is this name bound in the enclosing
@@ -266,24 +263,20 @@ stmtMentions b ((CSLet recF pat e) :: rest) =
 stmtMentions b ((CSAssign x e) :: rest) =
   nameMention b x ++ mayMentions b e ++ stmtMentions b rest
 
--- ── eager-reachability closure (Stage B of #553) ─────────────────────────────
--- The init-order topo sort needs, for each value global, the OTHER value globals
--- it reads EAGERLY (at init time).  `eagerVars` alone gives only the ones a
--- binding names DIRECTLY: `a = f ()` yields the callee `f`, never the globals
--- `f`'s body reads.  So a value read HIDDEN behind a call is invisible to the
--- sort, which emits `a` before its dependency and captures a still-zero cell —
--- native prints a silent wrong value, wasm traps at instantiate (#553).
+-- ── eager-reachability closure ───────────────────────────────────────────────
+-- The untyped value-order check needs, for each value global, the OTHER value
+-- globals it reads EAGERLY (at init time).  `eagerVars` alone gives only the ones
+-- a binding names DIRECTLY: `a = f ()` yields the callee `f`, never the globals
+-- `f`'s body reads, so a value read hidden behind a call would be invisible.
 --
 -- `eagerReachMap` closes that hole by following the eager call graph transitively.
 -- A call's callee is named directly in the IR — `CVar` for an unconstrained
 -- function, `CDict name …` for a saturated call to a CONSTRAINED top-level
 -- function (any use of `+`/`<=`/… routes its dicts through a `CDict` head).  Both
 -- are captured by `eagerVars` and followed here.  Only lambda bodies are NOT
--- descended, so a reference reachable ONLY through a closure — the parser
--- combinator ladder's mutual `do`-block refs — is correctly NOT an init-order edge
--- and forges no false cycle.  Interface-method DISPATCH (`CMethod`) is NOT resolved
--- to its impl bodies here: that residual (acceptance repro #4, `mk True`) and the
--- genuine value cycle (repro #5, `x = x + 1`) are the bounded deviation #561 drains.
+-- descended, so a reference reachable ONLY through a closure is correctly NOT an
+-- init-order edge.  Interface-method DISPATCH (`CMethod`) is NOT resolved to its
+-- impl bodies here.
 --
 -- Cost: build a callee adjacency (one pass), CONDENSE strongly-connected components
 -- with `tarjanSCCs` (mutual recursion ⇒ one node, so the least fixpoint is total
@@ -320,7 +313,6 @@ valGlobalNames (_ :: rest) = valGlobalNames rest
 -- to a constructor / not-emitted name never becomes a graph node.  Membership is
 -- tested against an OrdMap SET (`nameSet`), never a `List` — a `List` here would be
 -- O(V) per edge = O(V*E), the exact quadratic #553 warns against.
-export
 eagerCalleesMap : OrdMap Unit -> List CBind -> OrdMap (List String)
 eagerCalleesMap _ [] = omEmpty
 eagerCalleesMap nameSet (b :: rest) =
@@ -490,229 +482,6 @@ nthArm (a :: _) 0 = Some a
 nthArm (_ :: rest) n = nthArm rest (n - 1)
 nthArm [] _ = None
 
--- ── lazy-global classification (shared by both backends) ─────────────────────
--- A top-level value is lazy: the reference engine (eval) thunks it and forces it
--- on first use, black-holed while forcing so a cycle raises E-CYCLIC-VALUE
--- (eval.mdk forceMemo/blackholeCell), and docs/spec/WASM-SEMANTICS.md rules that
--- canonical.  The emitters run a value's initializer before `main` only when doing
--- so cannot be observed, which is when the initializer is safe to speculate (GHC's
--- `exprOkForSpeculation`): it calls nothing, so it can neither perform an effect,
--- fail, nor diverge.  `speculationSafe` is that grammar: literals, lambdas, name
--- references, and constructor, tuple, list, array and record cells built from them.
--- Every other value global is a taint source and is LAZY.
---
--- Two more sources keep a global lazy whatever its own initializer is:
---   * a value CYCLE — a nontrivial SCC, or a self-loop `x = x + 1` — for which no
---     eager order exists at all (acceptance repro #5);
---   * an interface-method DISPATCH (`CMethod`) reachable EAGERLY in a function it
---     references — the impl body selected at run time can read an arbitrary later
---     global the init-order sort cannot see (acceptance repro #4, `mk True`).
--- `lazyGlobalNames` marks the value globals that reach any source over the eager
--- CVar/CDict call graph Stage B follows; each backend emits those as cells forced
--- on first use and initialises every other value global in its eager prologue.
---
--- The taint is downward-closed over references (if `a` eagerly names tainted `l`,
--- `a` is itself lazy), so an eager global's whole eager reach is eager, and the
--- prologue never calls a force function.  Any doubt resolves to LAZY: a
--- wrongly-eager global runs effects `run` never runs, or reads an uninitialised cell.
---
--- The taint is a least fixpoint over the SCC-condensed eager call graph, folded in
--- the reverse-topological order tarjanSCCs emits (callees before callers) — the same
--- shape as foldReachSCCs, and cycle-safe WITHOUT a visited list for the same reason.
-
--- is a value global's initializer safe to run before `main`?  It is when evaluating
--- it calls nothing: a literal, a lambda (its body runs only when called), a name
--- (another value global's cell is ordered or tainted through the reach graph), or a
--- constructor/tuple/list/array/record cell of such parts.  An application of
--- anything but a constructor, a primitive operator (an Int `CBinPrim` can trap on
--- overflow or a zero divisor), a match (it can fail), a dispatch or a block is not.
--- `ctors` is the program's constructor table (`ConstructorFacts.arities`).
-export
-speculationSafe : OrdMap Int -> CExpr -> Bool
-speculationSafe _ (CLit _) = True
-speculationSafe _ (CLam _ _) = True
-speculationSafe _ (CVar _ _) = True
-speculationSafe ctors (CApp (CVar c _) args _) =
-  omHasKey c ctors && allList (speculationSafe ctors) args
-speculationSafe ctors (CTuple es) = allList (speculationSafe ctors) es
-speculationSafe ctors (CList es) = allList (speculationSafe ctors) es
-speculationSafe ctors (CArray es) = allList (speculationSafe ctors) es
-speculationSafe ctors (CRecord _ fields) =
-  allList (f => speculationSafeField ctors f) fields
-speculationSafe _ (CApp _ _ _ | CLet _ _ _ _ | CLetGroup _ _ | CMatch _ _ | CDecision _ _ _ | CIf _ _ _ | CBinPrim _ _ _ _ _ | CUnOp _ _ | CFieldAccess _ _ _ _ | CRecordUpdate _ _ _ | CVariantUpdate _ _ _ | CRangeList _ _ _ | CRangeArray _ _ _ | CBlock _ | CMethod _ _ | CDict _ _) =
-  False
-
-speculationSafeField : OrdMap Int -> CField -> Bool
-speculationSafeField ctors (CField _ _ ex) = speculationSafe ctors ex
-
--- does `body` reach an interface-method DISPATCH (`CMethod`) head in EAGER position?
--- The boolean twin of `eagerVars`: it descends exactly the eager subterms eagerVars
--- does (a `CLam` body is deferred to call time, so NOT descended) and returns True
--- the moment a `CMethod` is reached.  A `CDict` head is a NAMED callee eagerVars
--- already follows as a graph edge, so it needs no taint here — its callee is tainted
--- through the ordinary reach fold if the callee itself dispatches.
-eagerHasMethod : CExpr -> Bool
-eagerHasMethod (CLam _ _) = False
-eagerHasMethod (CMethod _ _) = True
-eagerHasMethod (CDict _ _) = False
-eagerHasMethod (CVar _ _) = False
-eagerHasMethod (CLit _) = False
-eagerHasMethod (CApp f args _) = eagerHasMethod f || anyList eagerHasMethod args
-eagerHasMethod (CLet _ _ e1 e2) = eagerHasMethod e1 || eagerHasMethod e2
-eagerHasMethod (CLetGroup binds body) =
-  bindsHaveMethod binds || eagerHasMethod body
-eagerHasMethod (CBlock stmts) = stmtsHaveMethod stmts
-eagerHasMethod (CIf c t f) =
-  eagerHasMethod c || eagerHasMethod t || eagerHasMethod f
-eagerHasMethod (CBinPrim _ l r _ _) = eagerHasMethod l || eagerHasMethod r
-eagerHasMethod (CUnOp _ x) = eagerHasMethod x
-eagerHasMethod (CMatch scrut arms) = eagerHasMethod scrut || armsHaveMethod arms
-eagerHasMethod (CDecision scrut arms _) =
-  eagerHasMethod scrut || armsHaveMethod arms
-eagerHasMethod (CTuple es) = listHaveMethod es
-eagerHasMethod (CList es) = listHaveMethod es
-eagerHasMethod (CRangeList lo hi _) = eagerHasMethod lo || eagerHasMethod hi
-eagerHasMethod (CRangeArray lo hi _) = eagerHasMethod lo || eagerHasMethod hi
-eagerHasMethod (CRecord _ fields) = fieldsHaveMethod fields
-eagerHasMethod (CFieldAccess ex _ _ _) = eagerHasMethod ex
-eagerHasMethod (CRecordUpdate _ base updates) =
-  eagerHasMethod base || fieldsHaveMethod updates
-eagerHasMethod (CVariantUpdate _ base updates) =
-  eagerHasMethod base || fieldsHaveMethod updates
-eagerHasMethod (CArray es) = listHaveMethod es
-eagerHasMethod _ = False
-
-listHaveMethod : List CExpr -> Bool
-listHaveMethod [] = False
-listHaveMethod (e :: rest) = eagerHasMethod e || listHaveMethod rest
-
--- a let-group descends ONLY its nullary single-clause binds' rhss, exactly as
--- eagerVarsBinds does — a nested function's body is deferred to its own call.
-bindsHaveMethod : List CBind -> Bool
-bindsHaveMethod [] = False
-bindsHaveMethod ((CBind _ [CClause [] rhs] _ _) :: rest) =
-  eagerHasMethod rhs || bindsHaveMethod rest
-bindsHaveMethod (_ :: rest) = bindsHaveMethod rest
-
-stmtsHaveMethod : List CStmt -> Bool
-stmtsHaveMethod [] = False
-stmtsHaveMethod ((CSExpr ex) :: rest) =
-  eagerHasMethod ex || stmtsHaveMethod rest
-stmtsHaveMethod ((CSLet _ _ ex) :: rest) =
-  eagerHasMethod ex || stmtsHaveMethod rest
-stmtsHaveMethod ((CSAssign _ ex) :: rest) =
-  eagerHasMethod ex || stmtsHaveMethod rest
-stmtsHaveMethod (_ :: rest) = stmtsHaveMethod rest
-
-armsHaveMethod : List CArm -> Bool
-armsHaveMethod [] = False
-armsHaveMethod ((CArm _ gs body) :: rest) =
-  guardsHaveMethod gs || eagerHasMethod body || armsHaveMethod rest
-armsHaveMethod ((CArmAlt _ gs _) :: rest) =
-  guardsHaveMethod gs || armsHaveMethod rest
-
-guardsHaveMethod : List CGuard -> Bool
-guardsHaveMethod [] = False
-guardsHaveMethod ((CGBool c) :: rest) =
-  eagerHasMethod c || guardsHaveMethod rest
-guardsHaveMethod ((CGBind _ e) :: rest) =
-  eagerHasMethod e || guardsHaveMethod rest
-
-fieldsHaveMethod : List CField -> Bool
-fieldsHaveMethod [] = False
-fieldsHaveMethod ((CField _ _ ex) :: rest) =
-  eagerHasMethod ex || fieldsHaveMethod rest
-
--- a binding is DIRECTLY method-tainted if any of its clause bodies dispatches
--- eagerly (a value global has one nullary clause; a helper fn may have several, and
--- calling it eagerly runs the matched clause's body eagerly — so any clause taints).
-bindDirectMethod : CBind -> Bool
-bindDirectMethod (CBind _ clauses _ _) = clausesHaveMethod clauses
-
-clausesHaveMethod : List CClause -> Bool
-clausesHaveMethod [] = False
-clausesHaveMethod ((CClause _ body) :: rest) =
-  eagerHasMethod body || clausesHaveMethod rest
-
--- a value global whose initializer is not safe to speculate.
-bindUnspeculable : OrdMap Int -> CBind -> Bool
-bindUnspeculable ctors (CBind _ [CClause [] rhs] _ _) =
-  not (speculationSafe ctors rhs)
-bindUnspeculable _ _ = False
-
--- the taint SOURCES, alongside cycle membership computed during the fold: every
--- value global whose initializer is not safe to speculate, and every binding that
--- dispatches eagerly in its own body.  `ctors` is the constructor table.
-export
-taintSourceSet : OrdMap Int -> List CBind -> OrdMap Unit
-taintSourceSet _ [] = omEmpty
-taintSourceSet ctors (b :: rest) =
-  let m = taintSourceSet ctors rest
-  if bindUnspeculable ctors b || bindDirectMethod b then
-    omInsert (bindName b) () m
-  else
-    m
-
-lengthGt1 : List String -> Bool
-lengthGt1 (_ :: _ :: _) = True
-lengthGt1 _ = False
-
-anyKeyIn : List String -> OrdMap Unit -> Bool
-anyKeyIn [] _ = False
-anyKeyIn (n :: rest) s = omHasKey n s || anyKeyIn rest s
-
--- a name self-loops when its own eager callees include itself (`x = x + 1`); a
--- singleton SCC does NOT record this on its own, so it is tested explicitly.
-selfLoops : String -> OrdMap (List String) -> Bool
-selfLoops n adj = contains n (optionOr [] (omLookup n adj))
-
-anySelfLoop : List String -> OrdMap (List String) -> Bool
-anySelfLoop [] _ = False
-anySelfLoop (n :: rest) adj = selfLoops n adj || anySelfLoop rest adj
-
--- callees of every member of an SCC, concatenated (for the successor-taint check).
-sccCallees : List String -> OrdMap (List String) -> List String
-sccCallees [] _ = []
-sccCallees (n :: rest) adj = optionOr [] (omLookup n adj) ++ sccCallees rest adj
-
-insertAllKeys : List String -> OrdMap Unit -> OrdMap Unit
-insertAllKeys [] acc = acc
-insertAllKeys (n :: rest) acc = insertAllKeys rest (omInsert n () acc)
-
--- fold the SCC DAG in reverse-topological order (callees before callers), marking an
--- SCC's members tainted when the SCC is a cycle (nontrivial, or a self-loop), OR a
--- member is a taint source (`sources`), OR a callee SCC is already tainted.
-foldTaintSCCs : OrdMap (List String) ->
-  OrdMap Unit ->
-  List (List String) ->
-  OrdMap Unit ->
-  OrdMap Unit
-foldTaintSCCs adj sources xs0 acc0 = go xs0 acc0
-  where
-    go [] acc = acc
-    go (scc :: rest) acc =
-      let cyclic = lengthGt1 scc || anySelfLoop scc adj
-      let direct = anyKeyIn scc sources
-      let succ = anyKeyIn (sccCallees scc adj) acc
-      let acc2 = if cyclic || direct || succ then insertAllKeys scc acc else acc
-      go rest acc2
-
--- the value globals that both backends must emit LAZY: those reaching a taint
--- source (`taintSourceSet`) or a cycle, transitively over the eager call graph.
--- Excludes `main` (the entry point, never an init-ordered global).
--- `global_plan.validateGlobalInit` recomputes this partition from the same
--- `taintSourceSet` and refuses a plan that disagrees, so the two move together.
--- `ctors` is the constructor table (`ConstructorFacts.arities`).
-export
-lazyGlobalNames : OrdMap Int -> List CBind -> List String
-lazyGlobalNames ctors binds =
-  let allNames = bindNames binds
-  let nameSet = omFromNames allNames omEmpty
-  let adj = eagerCalleesMap nameSet binds
-  let sources = taintSourceSet ctors binds
-  let tainted = foldTaintSCCs adj sources (tarjanSCCs allNames adj) omEmpty
-  filterList (n => n /= "main" && omHasKey n tainted) (valGlobalNames binds)
-
 -- ── clause fall-through labelling (shared by BOTH backends) ──────────────────
 -- `desugar.mdk` lowers a clause's guard chain to a nested `CIf`/`CDecision`
 -- terminated by the sentinel call `__fallthrough__ ()` — "no guard arm matched,
@@ -854,7 +623,7 @@ bindingOrigin name (Loc f line col _ _) = SymbolOrigin name f line col
 (DUse false (UseGroup ("frontend" "ast") ((mem "Lit" true) (mem "Loc" true) (mem "Pat" false) (mem "Route" true))))
 (DUse false (UseGroup ("backend" "trmc_analysis") ((mem "bindNames" false) (mem "bindName" false))))
 (DUse false (UseGroup ("ir" "core_walk") ((mem "patBinders" false))))
-(DUse false (UseGroup ("support" "util") ((mem "contains" false) (mem "startsWith" false) (mem "fallthroughName" false) (mem "dedup" false) (mem "filterList" false) (mem "anyList" false) (mem "allList" false))))
+(DUse false (UseGroup ("support" "util") ((mem "startsWith" false) (mem "fallthroughName" false) (mem "dedup" false) (mem "filterList" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omInsert" false) (mem "omLookup" false) (mem "omHasKey" false) (mem "omFromNames" false) (mem "omMapValues" false))))
 (DUse false (UseGroup ("support" "scc") ((mem "tarjanSCCs" false))))
 (DUse false (UseGroup ("support" "symbol_origin") ((mem "SymbolOrigin" true))))
@@ -976,7 +745,7 @@ bindingOrigin name (Loc f line col _ _) = SymbolOrigin name f line col
 (DFunDef false "valGlobalNames" ((PList)) (EListLit))
 (DFunDef false "valGlobalNames" ((PCons (PCon "CBind" (PVar "name") (PList (PCon "CClause" (PList) PWild)) PWild PWild) (PVar "rest"))) (EBinOp "::" (EVar "name") (EApp (EVar "valGlobalNames") (EVar "rest"))))
 (DFunDef false "valGlobalNames" ((PCons PWild (PVar "rest"))) (EApp (EVar "valGlobalNames") (EVar "rest")))
-(DTypeSig true "eagerCalleesMap" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyApp (TyCon "List") (TyCon "CBind")) (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "String"))))))
+(DTypeSig false "eagerCalleesMap" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyApp (TyCon "List") (TyCon "CBind")) (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "String"))))))
 (DFunDef false "eagerCalleesMap" (PWild (PList)) (EVar "omEmpty"))
 (DFunDef false "eagerCalleesMap" ((PVar "nameSet") (PCons (PVar "b") (PVar "rest"))) (EApp (EApp (EApp (EVar "omInsert") (EApp (EVar "bindName") (EVar "b"))) (EApp (EApp (EVar "filterList") (ELam ((PVar "n")) (EApp (EApp (EVar "omHasKey") (EVar "n")) (EVar "nameSet")))) (EApp (EVar "bindEagerCallees") (EVar "b")))) (EApp (EApp (EVar "eagerCalleesMap") (EVar "nameSet")) (EVar "rest"))))
 (DTypeSig true "eagerReachMap" (TyFun (TyApp (TyCon "List") (TyCon "CBind")) (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "String")))))
@@ -1020,99 +789,6 @@ bindingOrigin name (Loc f line col _ _) = SymbolOrigin name f line col
 (DFunDef false "nthArm" ((PCons (PVar "a") PWild) (PLit (LInt 0))) (EApp (EVar "Some") (EVar "a")))
 (DFunDef false "nthArm" ((PCons PWild (PVar "rest")) (PVar "n")) (EApp (EApp (EVar "nthArm") (EVar "rest")) (EBinOp "-" (EVar "n") (ELit (LInt 1)))))
 (DFunDef false "nthArm" ((PList) PWild) (EVar "None"))
-(DTypeSig true "speculationSafe" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Int")) (TyFun (TyCon "CExpr") (TyCon "Bool"))))
-(DFunDef false "speculationSafe" (PWild (PCon "CLit" PWild)) (EVar "True"))
-(DFunDef false "speculationSafe" (PWild (PCon "CLam" PWild PWild)) (EVar "True"))
-(DFunDef false "speculationSafe" (PWild (PCon "CVar" PWild PWild)) (EVar "True"))
-(DFunDef false "speculationSafe" ((PVar "ctors") (PCon "CApp" (PCon "CVar" (PVar "c") PWild) (PVar "args") PWild)) (EBinOp "&&" (EApp (EApp (EVar "omHasKey") (EVar "c")) (EVar "ctors")) (EApp (EApp (EVar "allList") (EApp (EVar "speculationSafe") (EVar "ctors"))) (EVar "args"))))
-(DFunDef false "speculationSafe" ((PVar "ctors") (PCon "CTuple" (PVar "es"))) (EApp (EApp (EVar "allList") (EApp (EVar "speculationSafe") (EVar "ctors"))) (EVar "es")))
-(DFunDef false "speculationSafe" ((PVar "ctors") (PCon "CList" (PVar "es"))) (EApp (EApp (EVar "allList") (EApp (EVar "speculationSafe") (EVar "ctors"))) (EVar "es")))
-(DFunDef false "speculationSafe" ((PVar "ctors") (PCon "CArray" (PVar "es"))) (EApp (EApp (EVar "allList") (EApp (EVar "speculationSafe") (EVar "ctors"))) (EVar "es")))
-(DFunDef false "speculationSafe" ((PVar "ctors") (PCon "CRecord" PWild (PVar "fields"))) (EApp (EApp (EVar "allList") (ELam ((PVar "f")) (EApp (EApp (EVar "speculationSafeField") (EVar "ctors")) (EVar "f")))) (EVar "fields")))
-(DFunDef false "speculationSafe" (PWild (POr (PCon "CApp" PWild PWild PWild) (PCon "CLet" PWild PWild PWild PWild) (PCon "CLetGroup" PWild PWild) (PCon "CMatch" PWild PWild) (PCon "CDecision" PWild PWild PWild) (PCon "CIf" PWild PWild PWild) (PCon "CBinPrim" PWild PWild PWild PWild PWild) (PCon "CUnOp" PWild PWild) (PCon "CFieldAccess" PWild PWild PWild PWild) (PCon "CRecordUpdate" PWild PWild PWild) (PCon "CVariantUpdate" PWild PWild PWild) (PCon "CRangeList" PWild PWild PWild) (PCon "CRangeArray" PWild PWild PWild) (PCon "CBlock" PWild) (PCon "CMethod" PWild PWild) (PCon "CDict" PWild PWild))) (EVar "False"))
-(DTypeSig false "speculationSafeField" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Int")) (TyFun (TyCon "CField") (TyCon "Bool"))))
-(DFunDef false "speculationSafeField" ((PVar "ctors") (PCon "CField" PWild PWild (PVar "ex"))) (EApp (EApp (EVar "speculationSafe") (EVar "ctors")) (EVar "ex")))
-(DTypeSig false "eagerHasMethod" (TyFun (TyCon "CExpr") (TyCon "Bool")))
-(DFunDef false "eagerHasMethod" ((PCon "CLam" PWild PWild)) (EVar "False"))
-(DFunDef false "eagerHasMethod" ((PCon "CMethod" PWild PWild)) (EVar "True"))
-(DFunDef false "eagerHasMethod" ((PCon "CDict" PWild PWild)) (EVar "False"))
-(DFunDef false "eagerHasMethod" ((PCon "CVar" PWild PWild)) (EVar "False"))
-(DFunDef false "eagerHasMethod" ((PCon "CLit" PWild)) (EVar "False"))
-(DFunDef false "eagerHasMethod" ((PCon "CApp" (PVar "f") (PVar "args") PWild)) (EBinOp "||" (EApp (EVar "eagerHasMethod") (EVar "f")) (EApp (EApp (EVar "anyList") (EVar "eagerHasMethod")) (EVar "args"))))
-(DFunDef false "eagerHasMethod" ((PCon "CLet" PWild PWild (PVar "e1") (PVar "e2"))) (EBinOp "||" (EApp (EVar "eagerHasMethod") (EVar "e1")) (EApp (EVar "eagerHasMethod") (EVar "e2"))))
-(DFunDef false "eagerHasMethod" ((PCon "CLetGroup" (PVar "binds") (PVar "body"))) (EBinOp "||" (EApp (EVar "bindsHaveMethod") (EVar "binds")) (EApp (EVar "eagerHasMethod") (EVar "body"))))
-(DFunDef false "eagerHasMethod" ((PCon "CBlock" (PVar "stmts"))) (EApp (EVar "stmtsHaveMethod") (EVar "stmts")))
-(DFunDef false "eagerHasMethod" ((PCon "CIf" (PVar "c") (PVar "t") (PVar "f"))) (EBinOp "||" (EBinOp "||" (EApp (EVar "eagerHasMethod") (EVar "c")) (EApp (EVar "eagerHasMethod") (EVar "t"))) (EApp (EVar "eagerHasMethod") (EVar "f"))))
-(DFunDef false "eagerHasMethod" ((PCon "CBinPrim" PWild (PVar "l") (PVar "r") PWild PWild)) (EBinOp "||" (EApp (EVar "eagerHasMethod") (EVar "l")) (EApp (EVar "eagerHasMethod") (EVar "r"))))
-(DFunDef false "eagerHasMethod" ((PCon "CUnOp" PWild (PVar "x"))) (EApp (EVar "eagerHasMethod") (EVar "x")))
-(DFunDef false "eagerHasMethod" ((PCon "CMatch" (PVar "scrut") (PVar "arms"))) (EBinOp "||" (EApp (EVar "eagerHasMethod") (EVar "scrut")) (EApp (EVar "armsHaveMethod") (EVar "arms"))))
-(DFunDef false "eagerHasMethod" ((PCon "CDecision" (PVar "scrut") (PVar "arms") PWild)) (EBinOp "||" (EApp (EVar "eagerHasMethod") (EVar "scrut")) (EApp (EVar "armsHaveMethod") (EVar "arms"))))
-(DFunDef false "eagerHasMethod" ((PCon "CTuple" (PVar "es"))) (EApp (EVar "listHaveMethod") (EVar "es")))
-(DFunDef false "eagerHasMethod" ((PCon "CList" (PVar "es"))) (EApp (EVar "listHaveMethod") (EVar "es")))
-(DFunDef false "eagerHasMethod" ((PCon "CRangeList" (PVar "lo") (PVar "hi") PWild)) (EBinOp "||" (EApp (EVar "eagerHasMethod") (EVar "lo")) (EApp (EVar "eagerHasMethod") (EVar "hi"))))
-(DFunDef false "eagerHasMethod" ((PCon "CRangeArray" (PVar "lo") (PVar "hi") PWild)) (EBinOp "||" (EApp (EVar "eagerHasMethod") (EVar "lo")) (EApp (EVar "eagerHasMethod") (EVar "hi"))))
-(DFunDef false "eagerHasMethod" ((PCon "CRecord" PWild (PVar "fields"))) (EApp (EVar "fieldsHaveMethod") (EVar "fields")))
-(DFunDef false "eagerHasMethod" ((PCon "CFieldAccess" (PVar "ex") PWild PWild PWild)) (EApp (EVar "eagerHasMethod") (EVar "ex")))
-(DFunDef false "eagerHasMethod" ((PCon "CRecordUpdate" PWild (PVar "base") (PVar "updates"))) (EBinOp "||" (EApp (EVar "eagerHasMethod") (EVar "base")) (EApp (EVar "fieldsHaveMethod") (EVar "updates"))))
-(DFunDef false "eagerHasMethod" ((PCon "CVariantUpdate" PWild (PVar "base") (PVar "updates"))) (EBinOp "||" (EApp (EVar "eagerHasMethod") (EVar "base")) (EApp (EVar "fieldsHaveMethod") (EVar "updates"))))
-(DFunDef false "eagerHasMethod" ((PCon "CArray" (PVar "es"))) (EApp (EVar "listHaveMethod") (EVar "es")))
-(DFunDef false "eagerHasMethod" (PWild) (EVar "False"))
-(DTypeSig false "listHaveMethod" (TyFun (TyApp (TyCon "List") (TyCon "CExpr")) (TyCon "Bool")))
-(DFunDef false "listHaveMethod" ((PList)) (EVar "False"))
-(DFunDef false "listHaveMethod" ((PCons (PVar "e") (PVar "rest"))) (EBinOp "||" (EApp (EVar "eagerHasMethod") (EVar "e")) (EApp (EVar "listHaveMethod") (EVar "rest"))))
-(DTypeSig false "bindsHaveMethod" (TyFun (TyApp (TyCon "List") (TyCon "CBind")) (TyCon "Bool")))
-(DFunDef false "bindsHaveMethod" ((PList)) (EVar "False"))
-(DFunDef false "bindsHaveMethod" ((PCons (PCon "CBind" PWild (PList (PCon "CClause" (PList) (PVar "rhs"))) PWild PWild) (PVar "rest"))) (EBinOp "||" (EApp (EVar "eagerHasMethod") (EVar "rhs")) (EApp (EVar "bindsHaveMethod") (EVar "rest"))))
-(DFunDef false "bindsHaveMethod" ((PCons PWild (PVar "rest"))) (EApp (EVar "bindsHaveMethod") (EVar "rest")))
-(DTypeSig false "stmtsHaveMethod" (TyFun (TyApp (TyCon "List") (TyCon "CStmt")) (TyCon "Bool")))
-(DFunDef false "stmtsHaveMethod" ((PList)) (EVar "False"))
-(DFunDef false "stmtsHaveMethod" ((PCons (PCon "CSExpr" (PVar "ex")) (PVar "rest"))) (EBinOp "||" (EApp (EVar "eagerHasMethod") (EVar "ex")) (EApp (EVar "stmtsHaveMethod") (EVar "rest"))))
-(DFunDef false "stmtsHaveMethod" ((PCons (PCon "CSLet" PWild PWild (PVar "ex")) (PVar "rest"))) (EBinOp "||" (EApp (EVar "eagerHasMethod") (EVar "ex")) (EApp (EVar "stmtsHaveMethod") (EVar "rest"))))
-(DFunDef false "stmtsHaveMethod" ((PCons (PCon "CSAssign" PWild (PVar "ex")) (PVar "rest"))) (EBinOp "||" (EApp (EVar "eagerHasMethod") (EVar "ex")) (EApp (EVar "stmtsHaveMethod") (EVar "rest"))))
-(DFunDef false "stmtsHaveMethod" ((PCons PWild (PVar "rest"))) (EApp (EVar "stmtsHaveMethod") (EVar "rest")))
-(DTypeSig false "armsHaveMethod" (TyFun (TyApp (TyCon "List") (TyCon "CArm")) (TyCon "Bool")))
-(DFunDef false "armsHaveMethod" ((PList)) (EVar "False"))
-(DFunDef false "armsHaveMethod" ((PCons (PCon "CArm" PWild (PVar "gs") (PVar "body")) (PVar "rest"))) (EBinOp "||" (EBinOp "||" (EApp (EVar "guardsHaveMethod") (EVar "gs")) (EApp (EVar "eagerHasMethod") (EVar "body"))) (EApp (EVar "armsHaveMethod") (EVar "rest"))))
-(DFunDef false "armsHaveMethod" ((PCons (PCon "CArmAlt" PWild (PVar "gs") PWild) (PVar "rest"))) (EBinOp "||" (EApp (EVar "guardsHaveMethod") (EVar "gs")) (EApp (EVar "armsHaveMethod") (EVar "rest"))))
-(DTypeSig false "guardsHaveMethod" (TyFun (TyApp (TyCon "List") (TyCon "CGuard")) (TyCon "Bool")))
-(DFunDef false "guardsHaveMethod" ((PList)) (EVar "False"))
-(DFunDef false "guardsHaveMethod" ((PCons (PCon "CGBool" (PVar "c")) (PVar "rest"))) (EBinOp "||" (EApp (EVar "eagerHasMethod") (EVar "c")) (EApp (EVar "guardsHaveMethod") (EVar "rest"))))
-(DFunDef false "guardsHaveMethod" ((PCons (PCon "CGBind" PWild (PVar "e")) (PVar "rest"))) (EBinOp "||" (EApp (EVar "eagerHasMethod") (EVar "e")) (EApp (EVar "guardsHaveMethod") (EVar "rest"))))
-(DTypeSig false "fieldsHaveMethod" (TyFun (TyApp (TyCon "List") (TyCon "CField")) (TyCon "Bool")))
-(DFunDef false "fieldsHaveMethod" ((PList)) (EVar "False"))
-(DFunDef false "fieldsHaveMethod" ((PCons (PCon "CField" PWild PWild (PVar "ex")) (PVar "rest"))) (EBinOp "||" (EApp (EVar "eagerHasMethod") (EVar "ex")) (EApp (EVar "fieldsHaveMethod") (EVar "rest"))))
-(DTypeSig false "bindDirectMethod" (TyFun (TyCon "CBind") (TyCon "Bool")))
-(DFunDef false "bindDirectMethod" ((PCon "CBind" PWild (PVar "clauses") PWild PWild)) (EApp (EVar "clausesHaveMethod") (EVar "clauses")))
-(DTypeSig false "clausesHaveMethod" (TyFun (TyApp (TyCon "List") (TyCon "CClause")) (TyCon "Bool")))
-(DFunDef false "clausesHaveMethod" ((PList)) (EVar "False"))
-(DFunDef false "clausesHaveMethod" ((PCons (PCon "CClause" PWild (PVar "body")) (PVar "rest"))) (EBinOp "||" (EApp (EVar "eagerHasMethod") (EVar "body")) (EApp (EVar "clausesHaveMethod") (EVar "rest"))))
-(DTypeSig false "bindUnspeculable" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Int")) (TyFun (TyCon "CBind") (TyCon "Bool"))))
-(DFunDef false "bindUnspeculable" ((PVar "ctors") (PCon "CBind" PWild (PList (PCon "CClause" (PList) (PVar "rhs"))) PWild PWild)) (EApp (EVar "not") (EApp (EApp (EVar "speculationSafe") (EVar "ctors")) (EVar "rhs"))))
-(DFunDef false "bindUnspeculable" (PWild PWild) (EVar "False"))
-(DTypeSig true "taintSourceSet" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Int")) (TyFun (TyApp (TyCon "List") (TyCon "CBind")) (TyApp (TyCon "OrdMap") (TyCon "Unit")))))
-(DFunDef false "taintSourceSet" (PWild (PList)) (EVar "omEmpty"))
-(DFunDef false "taintSourceSet" ((PVar "ctors") (PCons (PVar "b") (PVar "rest"))) (EBlock (DoLet false false (PVar "m") (EApp (EApp (EVar "taintSourceSet") (EVar "ctors")) (EVar "rest"))) (DoExpr (EIf (EBinOp "||" (EApp (EApp (EVar "bindUnspeculable") (EVar "ctors")) (EVar "b")) (EApp (EVar "bindDirectMethod") (EVar "b"))) (EApp (EApp (EApp (EVar "omInsert") (EApp (EVar "bindName") (EVar "b"))) (ELit LUnit)) (EVar "m")) (EVar "m")))))
-(DTypeSig false "lengthGt1" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "Bool")))
-(DFunDef false "lengthGt1" ((PCons PWild (PCons PWild PWild))) (EVar "True"))
-(DFunDef false "lengthGt1" (PWild) (EVar "False"))
-(DTypeSig false "anyKeyIn" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyCon "Bool"))))
-(DFunDef false "anyKeyIn" ((PList) PWild) (EVar "False"))
-(DFunDef false "anyKeyIn" ((PCons (PVar "n") (PVar "rest")) (PVar "s")) (EBinOp "||" (EApp (EApp (EVar "omHasKey") (EVar "n")) (EVar "s")) (EApp (EApp (EVar "anyKeyIn") (EVar "rest")) (EVar "s"))))
-(DTypeSig false "selfLoops" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "String"))) (TyCon "Bool"))))
-(DFunDef false "selfLoops" ((PVar "n") (PVar "adj")) (EApp (EApp (EVar "contains") (EVar "n")) (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "omLookup") (EVar "n")) (EVar "adj")))))
-(DTypeSig false "anySelfLoop" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "String"))) (TyCon "Bool"))))
-(DFunDef false "anySelfLoop" ((PList) PWild) (EVar "False"))
-(DFunDef false "anySelfLoop" ((PCons (PVar "n") (PVar "rest")) (PVar "adj")) (EBinOp "||" (EApp (EApp (EVar "selfLoops") (EVar "n")) (EVar "adj")) (EApp (EApp (EVar "anySelfLoop") (EVar "rest")) (EVar "adj"))))
-(DTypeSig false "sccCallees" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "String"))) (TyApp (TyCon "List") (TyCon "String")))))
-(DFunDef false "sccCallees" ((PList) PWild) (EListLit))
-(DFunDef false "sccCallees" ((PCons (PVar "n") (PVar "rest")) (PVar "adj")) (EBinOp "++" (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "omLookup") (EVar "n")) (EVar "adj"))) (EApp (EApp (EVar "sccCallees") (EVar "rest")) (EVar "adj"))))
-(DTypeSig false "insertAllKeys" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyApp (TyCon "OrdMap") (TyCon "Unit")))))
-(DFunDef false "insertAllKeys" ((PList) (PVar "acc")) (EVar "acc"))
-(DFunDef false "insertAllKeys" ((PCons (PVar "n") (PVar "rest")) (PVar "acc")) (EApp (EApp (EVar "insertAllKeys") (EVar "rest")) (EApp (EApp (EApp (EVar "omInsert") (EVar "n")) (ELit LUnit)) (EVar "acc"))))
-(DTypeSig false "foldTaintSCCs" (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "String"))) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "String"))) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyApp (TyCon "OrdMap") (TyCon "Unit")))))))
-(DFunDef false "foldTaintSCCs" ((PVar "adj") (PVar "sources") (PVar "xs0") (PVar "acc0")) (ELetGroup ((lgb "go" (clause ((PList) (PVar "acc")) (EVar "acc")) (clause ((PCons (PVar "scc") (PVar "rest")) (PVar "acc")) (EBlock (DoLet false false (PVar "cyclic") (EBinOp "||" (EApp (EVar "lengthGt1") (EVar "scc")) (EApp (EApp (EVar "anySelfLoop") (EVar "scc")) (EVar "adj")))) (DoLet false false (PVar "direct") (EApp (EApp (EVar "anyKeyIn") (EVar "scc")) (EVar "sources"))) (DoLet false false (PVar "succ") (EApp (EApp (EVar "anyKeyIn") (EApp (EApp (EVar "sccCallees") (EVar "scc")) (EVar "adj"))) (EVar "acc"))) (DoLet false false (PVar "acc2") (EIf (EBinOp "||" (EBinOp "||" (EVar "cyclic") (EVar "direct")) (EVar "succ")) (EApp (EApp (EVar "insertAllKeys") (EVar "scc")) (EVar "acc")) (EVar "acc"))) (DoExpr (EApp (EApp (EVar "go") (EVar "rest")) (EVar "acc2"))))))) (EApp (EApp (EVar "go") (EVar "xs0")) (EVar "acc0"))))
-(DTypeSig true "lazyGlobalNames" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Int")) (TyFun (TyApp (TyCon "List") (TyCon "CBind")) (TyApp (TyCon "List") (TyCon "String")))))
-(DFunDef false "lazyGlobalNames" ((PVar "ctors") (PVar "binds")) (EBlock (DoLet false false (PVar "allNames") (EApp (EVar "bindNames") (EVar "binds"))) (DoLet false false (PVar "nameSet") (EApp (EApp (EVar "omFromNames") (EVar "allNames")) (EVar "omEmpty"))) (DoLet false false (PVar "adj") (EApp (EApp (EVar "eagerCalleesMap") (EVar "nameSet")) (EVar "binds"))) (DoLet false false (PVar "sources") (EApp (EApp (EVar "taintSourceSet") (EVar "ctors")) (EVar "binds"))) (DoLet false false (PVar "tainted") (EApp (EApp (EApp (EApp (EVar "foldTaintSCCs") (EVar "adj")) (EVar "sources")) (EApp (EApp (EVar "tarjanSCCs") (EVar "allNames")) (EVar "adj"))) (EVar "omEmpty"))) (DoExpr (EApp (EApp (EVar "filterList") (ELam ((PVar "n")) (EBinOp "&&" (EBinOp "/=" (EVar "n") (ELit (LString "main"))) (EApp (EApp (EVar "omHasKey") (EVar "n")) (EVar "tainted"))))) (EApp (EVar "valGlobalNames") (EVar "binds"))))))
 (DTypeSig true "ftPrefix" (TyCon "String"))
 (DFunDef false "ftPrefix" () (ELit (LString "__ft__")))
 (DTypeSig true "ftLabelOf" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String"))))
@@ -1159,7 +835,7 @@ bindingOrigin name (Loc f line col _ _) = SymbolOrigin name f line col
 (DUse false (UseGroup ("frontend" "ast") ((mem "Lit" true) (mem "Loc" true) (mem "Pat" false) (mem "Route" true))))
 (DUse false (UseGroup ("backend" "trmc_analysis") ((mem "bindNames" false) (mem "bindName" false))))
 (DUse false (UseGroup ("ir" "core_walk") ((mem "patBinders" false))))
-(DUse false (UseGroup ("support" "util") ((mem "contains" false) (mem "startsWith" false) (mem "fallthroughName" false) (mem "dedup" false) (mem "filterList" false) (mem "anyList" false) (mem "allList" false))))
+(DUse false (UseGroup ("support" "util") ((mem "startsWith" false) (mem "fallthroughName" false) (mem "dedup" false) (mem "filterList" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omInsert" false) (mem "omLookup" false) (mem "omHasKey" false) (mem "omFromNames" false) (mem "omMapValues" false))))
 (DUse false (UseGroup ("support" "scc") ((mem "tarjanSCCs" false))))
 (DUse false (UseGroup ("support" "symbol_origin") ((mem "SymbolOrigin" true))))
@@ -1281,7 +957,7 @@ bindingOrigin name (Loc f line col _ _) = SymbolOrigin name f line col
 (DFunDef false "valGlobalNames" ((PList)) (EListLit))
 (DFunDef false "valGlobalNames" ((PCons (PCon "CBind" (PVar "name") (PList (PCon "CClause" (PList) PWild)) PWild PWild) (PVar "rest"))) (EBinOp "::" (EVar "name") (EApp (EVar "valGlobalNames") (EVar "rest"))))
 (DFunDef false "valGlobalNames" ((PCons PWild (PVar "rest"))) (EApp (EVar "valGlobalNames") (EVar "rest")))
-(DTypeSig true "eagerCalleesMap" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyApp (TyCon "List") (TyCon "CBind")) (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "String"))))))
+(DTypeSig false "eagerCalleesMap" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyApp (TyCon "List") (TyCon "CBind")) (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "String"))))))
 (DFunDef false "eagerCalleesMap" (PWild (PList)) (EVar "omEmpty"))
 (DFunDef false "eagerCalleesMap" ((PVar "nameSet") (PCons (PVar "b") (PVar "rest"))) (EApp (EApp (EApp (EVar "omInsert") (EApp (EVar "bindName") (EVar "b"))) (EApp (EApp (EVar "filterList") (ELam ((PVar "n")) (EApp (EApp (EVar "omHasKey") (EVar "n")) (EVar "nameSet")))) (EApp (EVar "bindEagerCallees") (EVar "b")))) (EApp (EApp (EVar "eagerCalleesMap") (EVar "nameSet")) (EVar "rest"))))
 (DTypeSig true "eagerReachMap" (TyFun (TyApp (TyCon "List") (TyCon "CBind")) (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "String")))))
@@ -1325,99 +1001,6 @@ bindingOrigin name (Loc f line col _ _) = SymbolOrigin name f line col
 (DFunDef false "nthArm" ((PCons (PVar "a") PWild) (PLit (LInt 0))) (EApp (EVar "Some") (EVar "a")))
 (DFunDef false "nthArm" ((PCons PWild (PVar "rest")) (PVar "n")) (EApp (EApp (EVar "nthArm") (EVar "rest")) (EBinOp "-" (EVar "n") (ELit (LInt 1)))))
 (DFunDef false "nthArm" ((PList) PWild) (EVar "None"))
-(DTypeSig true "speculationSafe" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Int")) (TyFun (TyCon "CExpr") (TyCon "Bool"))))
-(DFunDef false "speculationSafe" (PWild (PCon "CLit" PWild)) (EVar "True"))
-(DFunDef false "speculationSafe" (PWild (PCon "CLam" PWild PWild)) (EVar "True"))
-(DFunDef false "speculationSafe" (PWild (PCon "CVar" PWild PWild)) (EVar "True"))
-(DFunDef false "speculationSafe" ((PVar "ctors") (PCon "CApp" (PCon "CVar" (PVar "c") PWild) (PVar "args") PWild)) (EBinOp "&&" (EApp (EApp (EVar "omHasKey") (EVar "c")) (EVar "ctors")) (EApp (EApp (EVar "allList") (EApp (EVar "speculationSafe") (EVar "ctors"))) (EVar "args"))))
-(DFunDef false "speculationSafe" ((PVar "ctors") (PCon "CTuple" (PVar "es"))) (EApp (EApp (EVar "allList") (EApp (EVar "speculationSafe") (EVar "ctors"))) (EVar "es")))
-(DFunDef false "speculationSafe" ((PVar "ctors") (PCon "CList" (PVar "es"))) (EApp (EApp (EVar "allList") (EApp (EVar "speculationSafe") (EVar "ctors"))) (EVar "es")))
-(DFunDef false "speculationSafe" ((PVar "ctors") (PCon "CArray" (PVar "es"))) (EApp (EApp (EVar "allList") (EApp (EVar "speculationSafe") (EVar "ctors"))) (EVar "es")))
-(DFunDef false "speculationSafe" ((PVar "ctors") (PCon "CRecord" PWild (PVar "fields"))) (EApp (EApp (EVar "allList") (ELam ((PVar "f")) (EApp (EApp (EVar "speculationSafeField") (EVar "ctors")) (EVar "f")))) (EVar "fields")))
-(DFunDef false "speculationSafe" (PWild (POr (PCon "CApp" PWild PWild PWild) (PCon "CLet" PWild PWild PWild PWild) (PCon "CLetGroup" PWild PWild) (PCon "CMatch" PWild PWild) (PCon "CDecision" PWild PWild PWild) (PCon "CIf" PWild PWild PWild) (PCon "CBinPrim" PWild PWild PWild PWild PWild) (PCon "CUnOp" PWild PWild) (PCon "CFieldAccess" PWild PWild PWild PWild) (PCon "CRecordUpdate" PWild PWild PWild) (PCon "CVariantUpdate" PWild PWild PWild) (PCon "CRangeList" PWild PWild PWild) (PCon "CRangeArray" PWild PWild PWild) (PCon "CBlock" PWild) (PCon "CMethod" PWild PWild) (PCon "CDict" PWild PWild))) (EVar "False"))
-(DTypeSig false "speculationSafeField" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Int")) (TyFun (TyCon "CField") (TyCon "Bool"))))
-(DFunDef false "speculationSafeField" ((PVar "ctors") (PCon "CField" PWild PWild (PVar "ex"))) (EApp (EApp (EVar "speculationSafe") (EVar "ctors")) (EVar "ex")))
-(DTypeSig false "eagerHasMethod" (TyFun (TyCon "CExpr") (TyCon "Bool")))
-(DFunDef false "eagerHasMethod" ((PCon "CLam" PWild PWild)) (EVar "False"))
-(DFunDef false "eagerHasMethod" ((PCon "CMethod" PWild PWild)) (EVar "True"))
-(DFunDef false "eagerHasMethod" ((PCon "CDict" PWild PWild)) (EVar "False"))
-(DFunDef false "eagerHasMethod" ((PCon "CVar" PWild PWild)) (EVar "False"))
-(DFunDef false "eagerHasMethod" ((PCon "CLit" PWild)) (EVar "False"))
-(DFunDef false "eagerHasMethod" ((PCon "CApp" (PVar "f") (PVar "args") PWild)) (EBinOp "||" (EApp (EVar "eagerHasMethod") (EVar "f")) (EApp (EApp (EVar "anyList") (EVar "eagerHasMethod")) (EVar "args"))))
-(DFunDef false "eagerHasMethod" ((PCon "CLet" PWild PWild (PVar "e1") (PVar "e2"))) (EBinOp "||" (EApp (EVar "eagerHasMethod") (EVar "e1")) (EApp (EVar "eagerHasMethod") (EVar "e2"))))
-(DFunDef false "eagerHasMethod" ((PCon "CLetGroup" (PVar "binds") (PVar "body"))) (EBinOp "||" (EApp (EVar "bindsHaveMethod") (EVar "binds")) (EApp (EVar "eagerHasMethod") (EVar "body"))))
-(DFunDef false "eagerHasMethod" ((PCon "CBlock" (PVar "stmts"))) (EApp (EVar "stmtsHaveMethod") (EVar "stmts")))
-(DFunDef false "eagerHasMethod" ((PCon "CIf" (PVar "c") (PVar "t") (PVar "f"))) (EBinOp "||" (EBinOp "||" (EApp (EVar "eagerHasMethod") (EVar "c")) (EApp (EVar "eagerHasMethod") (EVar "t"))) (EApp (EVar "eagerHasMethod") (EVar "f"))))
-(DFunDef false "eagerHasMethod" ((PCon "CBinPrim" PWild (PVar "l") (PVar "r") PWild PWild)) (EBinOp "||" (EApp (EVar "eagerHasMethod") (EVar "l")) (EApp (EVar "eagerHasMethod") (EVar "r"))))
-(DFunDef false "eagerHasMethod" ((PCon "CUnOp" PWild (PVar "x"))) (EApp (EVar "eagerHasMethod") (EVar "x")))
-(DFunDef false "eagerHasMethod" ((PCon "CMatch" (PVar "scrut") (PVar "arms"))) (EBinOp "||" (EApp (EVar "eagerHasMethod") (EVar "scrut")) (EApp (EVar "armsHaveMethod") (EVar "arms"))))
-(DFunDef false "eagerHasMethod" ((PCon "CDecision" (PVar "scrut") (PVar "arms") PWild)) (EBinOp "||" (EApp (EVar "eagerHasMethod") (EVar "scrut")) (EApp (EVar "armsHaveMethod") (EVar "arms"))))
-(DFunDef false "eagerHasMethod" ((PCon "CTuple" (PVar "es"))) (EApp (EVar "listHaveMethod") (EVar "es")))
-(DFunDef false "eagerHasMethod" ((PCon "CList" (PVar "es"))) (EApp (EVar "listHaveMethod") (EVar "es")))
-(DFunDef false "eagerHasMethod" ((PCon "CRangeList" (PVar "lo") (PVar "hi") PWild)) (EBinOp "||" (EApp (EVar "eagerHasMethod") (EVar "lo")) (EApp (EVar "eagerHasMethod") (EVar "hi"))))
-(DFunDef false "eagerHasMethod" ((PCon "CRangeArray" (PVar "lo") (PVar "hi") PWild)) (EBinOp "||" (EApp (EVar "eagerHasMethod") (EVar "lo")) (EApp (EVar "eagerHasMethod") (EVar "hi"))))
-(DFunDef false "eagerHasMethod" ((PCon "CRecord" PWild (PVar "fields"))) (EApp (EVar "fieldsHaveMethod") (EVar "fields")))
-(DFunDef false "eagerHasMethod" ((PCon "CFieldAccess" (PVar "ex") PWild PWild PWild)) (EApp (EVar "eagerHasMethod") (EVar "ex")))
-(DFunDef false "eagerHasMethod" ((PCon "CRecordUpdate" PWild (PVar "base") (PVar "updates"))) (EBinOp "||" (EApp (EVar "eagerHasMethod") (EVar "base")) (EApp (EVar "fieldsHaveMethod") (EVar "updates"))))
-(DFunDef false "eagerHasMethod" ((PCon "CVariantUpdate" PWild (PVar "base") (PVar "updates"))) (EBinOp "||" (EApp (EVar "eagerHasMethod") (EVar "base")) (EApp (EVar "fieldsHaveMethod") (EVar "updates"))))
-(DFunDef false "eagerHasMethod" ((PCon "CArray" (PVar "es"))) (EApp (EVar "listHaveMethod") (EVar "es")))
-(DFunDef false "eagerHasMethod" (PWild) (EVar "False"))
-(DTypeSig false "listHaveMethod" (TyFun (TyApp (TyCon "List") (TyCon "CExpr")) (TyCon "Bool")))
-(DFunDef false "listHaveMethod" ((PList)) (EVar "False"))
-(DFunDef false "listHaveMethod" ((PCons (PVar "e") (PVar "rest"))) (EBinOp "||" (EApp (EVar "eagerHasMethod") (EVar "e")) (EApp (EVar "listHaveMethod") (EVar "rest"))))
-(DTypeSig false "bindsHaveMethod" (TyFun (TyApp (TyCon "List") (TyCon "CBind")) (TyCon "Bool")))
-(DFunDef false "bindsHaveMethod" ((PList)) (EVar "False"))
-(DFunDef false "bindsHaveMethod" ((PCons (PCon "CBind" PWild (PList (PCon "CClause" (PList) (PVar "rhs"))) PWild PWild) (PVar "rest"))) (EBinOp "||" (EApp (EVar "eagerHasMethod") (EVar "rhs")) (EApp (EVar "bindsHaveMethod") (EVar "rest"))))
-(DFunDef false "bindsHaveMethod" ((PCons PWild (PVar "rest"))) (EApp (EVar "bindsHaveMethod") (EVar "rest")))
-(DTypeSig false "stmtsHaveMethod" (TyFun (TyApp (TyCon "List") (TyCon "CStmt")) (TyCon "Bool")))
-(DFunDef false "stmtsHaveMethod" ((PList)) (EVar "False"))
-(DFunDef false "stmtsHaveMethod" ((PCons (PCon "CSExpr" (PVar "ex")) (PVar "rest"))) (EBinOp "||" (EApp (EVar "eagerHasMethod") (EVar "ex")) (EApp (EVar "stmtsHaveMethod") (EVar "rest"))))
-(DFunDef false "stmtsHaveMethod" ((PCons (PCon "CSLet" PWild PWild (PVar "ex")) (PVar "rest"))) (EBinOp "||" (EApp (EVar "eagerHasMethod") (EVar "ex")) (EApp (EVar "stmtsHaveMethod") (EVar "rest"))))
-(DFunDef false "stmtsHaveMethod" ((PCons (PCon "CSAssign" PWild (PVar "ex")) (PVar "rest"))) (EBinOp "||" (EApp (EVar "eagerHasMethod") (EVar "ex")) (EApp (EVar "stmtsHaveMethod") (EVar "rest"))))
-(DFunDef false "stmtsHaveMethod" ((PCons PWild (PVar "rest"))) (EApp (EVar "stmtsHaveMethod") (EVar "rest")))
-(DTypeSig false "armsHaveMethod" (TyFun (TyApp (TyCon "List") (TyCon "CArm")) (TyCon "Bool")))
-(DFunDef false "armsHaveMethod" ((PList)) (EVar "False"))
-(DFunDef false "armsHaveMethod" ((PCons (PCon "CArm" PWild (PVar "gs") (PVar "body")) (PVar "rest"))) (EBinOp "||" (EBinOp "||" (EApp (EVar "guardsHaveMethod") (EVar "gs")) (EApp (EVar "eagerHasMethod") (EVar "body"))) (EApp (EVar "armsHaveMethod") (EVar "rest"))))
-(DFunDef false "armsHaveMethod" ((PCons (PCon "CArmAlt" PWild (PVar "gs") PWild) (PVar "rest"))) (EBinOp "||" (EApp (EVar "guardsHaveMethod") (EVar "gs")) (EApp (EVar "armsHaveMethod") (EVar "rest"))))
-(DTypeSig false "guardsHaveMethod" (TyFun (TyApp (TyCon "List") (TyCon "CGuard")) (TyCon "Bool")))
-(DFunDef false "guardsHaveMethod" ((PList)) (EVar "False"))
-(DFunDef false "guardsHaveMethod" ((PCons (PCon "CGBool" (PVar "c")) (PVar "rest"))) (EBinOp "||" (EApp (EVar "eagerHasMethod") (EVar "c")) (EApp (EVar "guardsHaveMethod") (EVar "rest"))))
-(DFunDef false "guardsHaveMethod" ((PCons (PCon "CGBind" PWild (PVar "e")) (PVar "rest"))) (EBinOp "||" (EApp (EVar "eagerHasMethod") (EVar "e")) (EApp (EVar "guardsHaveMethod") (EVar "rest"))))
-(DTypeSig false "fieldsHaveMethod" (TyFun (TyApp (TyCon "List") (TyCon "CField")) (TyCon "Bool")))
-(DFunDef false "fieldsHaveMethod" ((PList)) (EVar "False"))
-(DFunDef false "fieldsHaveMethod" ((PCons (PCon "CField" PWild PWild (PVar "ex")) (PVar "rest"))) (EBinOp "||" (EApp (EVar "eagerHasMethod") (EVar "ex")) (EApp (EVar "fieldsHaveMethod") (EVar "rest"))))
-(DTypeSig false "bindDirectMethod" (TyFun (TyCon "CBind") (TyCon "Bool")))
-(DFunDef false "bindDirectMethod" ((PCon "CBind" PWild (PVar "clauses") PWild PWild)) (EApp (EVar "clausesHaveMethod") (EVar "clauses")))
-(DTypeSig false "clausesHaveMethod" (TyFun (TyApp (TyCon "List") (TyCon "CClause")) (TyCon "Bool")))
-(DFunDef false "clausesHaveMethod" ((PList)) (EVar "False"))
-(DFunDef false "clausesHaveMethod" ((PCons (PCon "CClause" PWild (PVar "body")) (PVar "rest"))) (EBinOp "||" (EApp (EVar "eagerHasMethod") (EVar "body")) (EApp (EVar "clausesHaveMethod") (EVar "rest"))))
-(DTypeSig false "bindUnspeculable" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Int")) (TyFun (TyCon "CBind") (TyCon "Bool"))))
-(DFunDef false "bindUnspeculable" ((PVar "ctors") (PCon "CBind" PWild (PList (PCon "CClause" (PList) (PVar "rhs"))) PWild PWild)) (EApp (EVar "not") (EApp (EApp (EVar "speculationSafe") (EVar "ctors")) (EVar "rhs"))))
-(DFunDef false "bindUnspeculable" (PWild PWild) (EVar "False"))
-(DTypeSig true "taintSourceSet" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Int")) (TyFun (TyApp (TyCon "List") (TyCon "CBind")) (TyApp (TyCon "OrdMap") (TyCon "Unit")))))
-(DFunDef false "taintSourceSet" (PWild (PList)) (EVar "omEmpty"))
-(DFunDef false "taintSourceSet" ((PVar "ctors") (PCons (PVar "b") (PVar "rest"))) (EBlock (DoLet false false (PVar "m") (EApp (EApp (EVar "taintSourceSet") (EVar "ctors")) (EVar "rest"))) (DoExpr (EIf (EBinOp "||" (EApp (EApp (EVar "bindUnspeculable") (EVar "ctors")) (EVar "b")) (EApp (EVar "bindDirectMethod") (EVar "b"))) (EApp (EApp (EApp (EVar "omInsert") (EApp (EVar "bindName") (EVar "b"))) (ELit LUnit)) (EVar "m")) (EVar "m")))))
-(DTypeSig false "lengthGt1" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "Bool")))
-(DFunDef false "lengthGt1" ((PCons PWild (PCons PWild PWild))) (EVar "True"))
-(DFunDef false "lengthGt1" (PWild) (EVar "False"))
-(DTypeSig false "anyKeyIn" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyCon "Bool"))))
-(DFunDef false "anyKeyIn" ((PList) PWild) (EVar "False"))
-(DFunDef false "anyKeyIn" ((PCons (PVar "n") (PVar "rest")) (PVar "s")) (EBinOp "||" (EApp (EApp (EVar "omHasKey") (EVar "n")) (EVar "s")) (EApp (EApp (EVar "anyKeyIn") (EVar "rest")) (EVar "s"))))
-(DTypeSig false "selfLoops" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "String"))) (TyCon "Bool"))))
-(DFunDef false "selfLoops" ((PVar "n") (PVar "adj")) (EApp (EApp (EVar "contains") (EVar "n")) (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "omLookup") (EVar "n")) (EVar "adj")))))
-(DTypeSig false "anySelfLoop" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "String"))) (TyCon "Bool"))))
-(DFunDef false "anySelfLoop" ((PList) PWild) (EVar "False"))
-(DFunDef false "anySelfLoop" ((PCons (PVar "n") (PVar "rest")) (PVar "adj")) (EBinOp "||" (EApp (EApp (EVar "selfLoops") (EVar "n")) (EVar "adj")) (EApp (EApp (EVar "anySelfLoop") (EVar "rest")) (EVar "adj"))))
-(DTypeSig false "sccCallees" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "String"))) (TyApp (TyCon "List") (TyCon "String")))))
-(DFunDef false "sccCallees" ((PList) PWild) (EListLit))
-(DFunDef false "sccCallees" ((PCons (PVar "n") (PVar "rest")) (PVar "adj")) (EBinOp "++" (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "omLookup") (EVar "n")) (EVar "adj"))) (EApp (EApp (EVar "sccCallees") (EVar "rest")) (EVar "adj"))))
-(DTypeSig false "insertAllKeys" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyApp (TyCon "OrdMap") (TyCon "Unit")))))
-(DFunDef false "insertAllKeys" ((PList) (PVar "acc")) (EVar "acc"))
-(DFunDef false "insertAllKeys" ((PCons (PVar "n") (PVar "rest")) (PVar "acc")) (EApp (EApp (EVar "insertAllKeys") (EVar "rest")) (EApp (EApp (EApp (EVar "omInsert") (EVar "n")) (ELit LUnit)) (EVar "acc"))))
-(DTypeSig false "foldTaintSCCs" (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "String"))) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "String"))) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyApp (TyCon "OrdMap") (TyCon "Unit")))))))
-(DFunDef false "foldTaintSCCs" ((PVar "adj") (PVar "sources") (PVar "xs0") (PVar "acc0")) (ELetGroup ((lgb "go" (clause ((PList) (PVar "acc")) (EVar "acc")) (clause ((PCons (PVar "scc") (PVar "rest")) (PVar "acc")) (EBlock (DoLet false false (PVar "cyclic") (EBinOp "||" (EApp (EVar "lengthGt1") (EVar "scc")) (EApp (EApp (EVar "anySelfLoop") (EVar "scc")) (EVar "adj")))) (DoLet false false (PVar "direct") (EApp (EApp (EVar "anyKeyIn") (EVar "scc")) (EVar "sources"))) (DoLet false false (PVar "succ") (EApp (EApp (EVar "anyKeyIn") (EApp (EApp (EVar "sccCallees") (EVar "scc")) (EVar "adj"))) (EVar "acc"))) (DoLet false false (PVar "acc2") (EIf (EBinOp "||" (EBinOp "||" (EVar "cyclic") (EVar "direct")) (EVar "succ")) (EApp (EApp (EVar "insertAllKeys") (EVar "scc")) (EVar "acc")) (EVar "acc"))) (DoExpr (EApp (EApp (EVar "go") (EVar "rest")) (EVar "acc2"))))))) (EApp (EApp (EVar "go") (EVar "xs0")) (EVar "acc0"))))
-(DTypeSig true "lazyGlobalNames" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Int")) (TyFun (TyApp (TyCon "List") (TyCon "CBind")) (TyApp (TyCon "List") (TyCon "String")))))
-(DFunDef false "lazyGlobalNames" ((PVar "ctors") (PVar "binds")) (EBlock (DoLet false false (PVar "allNames") (EApp (EVar "bindNames") (EVar "binds"))) (DoLet false false (PVar "nameSet") (EApp (EApp (EVar "omFromNames") (EVar "allNames")) (EVar "omEmpty"))) (DoLet false false (PVar "adj") (EApp (EApp (EVar "eagerCalleesMap") (EVar "nameSet")) (EVar "binds"))) (DoLet false false (PVar "sources") (EApp (EApp (EVar "taintSourceSet") (EVar "ctors")) (EVar "binds"))) (DoLet false false (PVar "tainted") (EApp (EApp (EApp (EApp (EVar "foldTaintSCCs") (EVar "adj")) (EVar "sources")) (EApp (EApp (EVar "tarjanSCCs") (EVar "allNames")) (EVar "adj"))) (EVar "omEmpty"))) (DoExpr (EApp (EApp (EVar "filterList") (ELam ((PVar "n")) (EBinOp "&&" (EBinOp "/=" (EVar "n") (ELit (LString "main"))) (EApp (EApp (EVar "omHasKey") (EVar "n")) (EVar "tainted"))))) (EApp (EVar "valGlobalNames") (EVar "binds"))))))
 (DTypeSig true "ftPrefix" (TyCon "String"))
 (DFunDef false "ftPrefix" () (ELit (LString "__ft__")))
 (DTypeSig true "ftLabelOf" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String"))))

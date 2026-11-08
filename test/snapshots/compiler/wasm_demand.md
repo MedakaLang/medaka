@@ -1,5 +1,5 @@
 # META
-source_lines=2995
+source_lines=2993
 stages=DESUGAR,MARK
 # SOURCE
 import backend.package_identity.{sitePackable}
@@ -30,7 +30,6 @@ import backend.extern_catalog.{
   WasmUse(..), WasmFamily(..), Disposition(..), wasmUses, wasmHostKeys,
   wasmTupleArities, wasmFamily, isWasmExternFamily, fileBoundHostKeys
 }
-import backend.global_plan.{GlobalInitPlan}
 import backend.trmc_analysis.{
   TrmcVerdicts, DispGroup, bindName, clauseBodyOf, armBody, flattenApp
 }
@@ -964,7 +963,6 @@ appHead e = e
 
 public export data WasmDemandInputs = WasmDemandInputs {
   ctorFloatFields : OrdMap (List Int),
-  globalInit : GlobalInitPlan,
   trmcVerdicts : TrmcVerdicts,
   dispatchGroups : List DispGroup,
 }
@@ -3012,7 +3010,6 @@ stmtHasFallthrough (CSAssign _ e) = exprHasFallthrough e
 (DUse false (UseGroup ("ir" "extern_lower") ((mem "externRuntimeKey" false))))
 (DUse false (UseGroup ("backend" "extern_requirements") ((mem "ExternRequirements" false) (mem "RequirementBinding" true) (mem "requirementHostRows" false) (mem "requirementFacts" false))))
 (DUse false (UseGroup ("backend" "extern_catalog") ((mem "WasmUse" true) (mem "WasmFamily" true) (mem "Disposition" true) (mem "wasmUses" false) (mem "wasmHostKeys" false) (mem "wasmTupleArities" false) (mem "wasmFamily" false) (mem "isWasmExternFamily" false) (mem "fileBoundHostKeys" false))))
-(DUse false (UseGroup ("backend" "global_plan") ((mem "GlobalInitPlan" false))))
 (DUse false (UseGroup ("backend" "trmc_analysis") ((mem "TrmcVerdicts" false) (mem "DispGroup" false) (mem "bindName" false) (mem "clauseBodyOf" false) (mem "armBody" false) (mem "flattenApp" false))))
 (DUse false (UseGroup ("backend" "emit_support") ((mem "appParts" false) (mem "isExactCall" false))))
 (DUse false (UseAlias ("ir" "core_walk") "CW"))
@@ -3342,7 +3339,7 @@ stmtHasFallthrough (CSAssign _ e) = exprHasFallthrough e
 (DTypeSig true "appHead" (TyFun (TyCon "CExpr") (TyCon "CExpr")))
 (DFunDef false "appHead" ((PCon "CApp" (PVar "f") PWild PWild)) (EApp (EVar "appHead") (EVar "f")))
 (DFunDef false "appHead" ((PVar "e")) (EVar "e"))
-(DData Public "WasmDemandInputs" () ((variant "WasmDemandInputs" (ConNamed (field "ctorFloatFields" (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "Int")))) (field "globalInit" (TyCon "GlobalInitPlan")) (field "trmcVerdicts" (TyCon "TrmcVerdicts")) (field "dispatchGroups" (TyApp (TyCon "List") (TyCon "DispGroup")))))) ())
+(DData Public "WasmDemandInputs" () ((variant "WasmDemandInputs" (ConNamed (field "ctorFloatFields" (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "Int")))) (field "trmcVerdicts" (TyCon "TrmcVerdicts")) (field "dispatchGroups" (TyApp (TyCon "List") (TyCon "DispGroup")))))) ())
 (DData Public "PlannedImport" () ((variant "PlannedImport" (ConNamed (field "namespace" (TyCon "String")) (field "field" (TyCon "String")) (field "watSymbol" (TyCon "String")) (field "signature" (TyCon "String")) (field "parameterCount" (TyCon "Int"))))) ())
 (DImpl true "Eq" ((TyCon "PlannedImport")) () ((im "eq" ((PVar "__x") (PVar "__y")) (EMatch (ETuple (EVar "__x") (EVar "__y")) (arm (PTuple (PRec "PlannedImport" ((rf "namespace" (PVar "__a0")) (rf "field" (PVar "__a1")) (rf "watSymbol" (PVar "__a2")) (rf "signature" (PVar "__a3")) (rf "parameterCount" (PVar "__a4"))) false) (PRec "PlannedImport" ((rf "namespace" (PVar "__b0")) (rf "field" (PVar "__b1")) (rf "watSymbol" (PVar "__b2")) (rf "signature" (PVar "__b3")) (rf "parameterCount" (PVar "__b4"))) false)) () (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EApp (EApp (EVar "$core.eq") (EVar "__a0")) (EVar "__b0")) (EApp (EApp (EVar "$core.eq") (EVar "__a1")) (EVar "__b1"))) (EApp (EApp (EVar "$core.eq") (EVar "__a2")) (EVar "__b2"))) (EApp (EApp (EVar "$core.eq") (EVar "__a3")) (EVar "__b3"))) (EApp (EApp (EVar "$core.eq") (EVar "__a4")) (EVar "__b4"))))))))
 (DImpl true "Debug" ((TyCon "PlannedImport")) () ((im "debug" ((PVar "__x")) (EMatch (EVar "__x") (arm (PRec "PlannedImport" ((rf "namespace" (PVar "__a0")) (rf "field" (PVar "__a1")) (rf "watSymbol" (PVar "__a2")) (rf "signature" (PVar "__a3")) (rf "parameterCount" (PVar "__a4"))) false) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "PlannedImport {")) (ELit (LString " namespace = "))) (EApp (EVar "$core.debug") (EVar "__a0"))) (ELit (LString ", field = "))) (EApp (EVar "$core.debug") (EVar "__a1"))) (ELit (LString ", watSymbol = "))) (EApp (EVar "$core.debug") (EVar "__a2"))) (ELit (LString ", signature = "))) (EApp (EVar "$core.debug") (EVar "__a3"))) (ELit (LString ", parameterCount = "))) (EApp (EVar "$core.debug") (EVar "__a4"))) (ELit (LString " }"))))))))
@@ -3928,7 +3925,6 @@ stmtHasFallthrough (CSAssign _ e) = exprHasFallthrough e
 (DUse false (UseGroup ("ir" "extern_lower") ((mem "externRuntimeKey" false))))
 (DUse false (UseGroup ("backend" "extern_requirements") ((mem "ExternRequirements" false) (mem "RequirementBinding" true) (mem "requirementHostRows" false) (mem "requirementFacts" false))))
 (DUse false (UseGroup ("backend" "extern_catalog") ((mem "WasmUse" true) (mem "WasmFamily" true) (mem "Disposition" true) (mem "wasmUses" false) (mem "wasmHostKeys" false) (mem "wasmTupleArities" false) (mem "wasmFamily" false) (mem "isWasmExternFamily" false) (mem "fileBoundHostKeys" false))))
-(DUse false (UseGroup ("backend" "global_plan") ((mem "GlobalInitPlan" false))))
 (DUse false (UseGroup ("backend" "trmc_analysis") ((mem "TrmcVerdicts" false) (mem "DispGroup" false) (mem "bindName" false) (mem "clauseBodyOf" false) (mem "armBody" false) (mem "flattenApp" false))))
 (DUse false (UseGroup ("backend" "emit_support") ((mem "appParts" false) (mem "isExactCall" false))))
 (DUse false (UseAlias ("ir" "core_walk") "CW"))
@@ -4258,7 +4254,7 @@ stmtHasFallthrough (CSAssign _ e) = exprHasFallthrough e
 (DTypeSig true "appHead" (TyFun (TyCon "CExpr") (TyCon "CExpr")))
 (DFunDef false "appHead" ((PCon "CApp" (PVar "f") PWild PWild)) (EApp (EVar "appHead") (EVar "f")))
 (DFunDef false "appHead" ((PVar "e")) (EVar "e"))
-(DData Public "WasmDemandInputs" () ((variant "WasmDemandInputs" (ConNamed (field "ctorFloatFields" (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "Int")))) (field "globalInit" (TyCon "GlobalInitPlan")) (field "trmcVerdicts" (TyCon "TrmcVerdicts")) (field "dispatchGroups" (TyApp (TyCon "List") (TyCon "DispGroup")))))) ())
+(DData Public "WasmDemandInputs" () ((variant "WasmDemandInputs" (ConNamed (field "ctorFloatFields" (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "Int")))) (field "trmcVerdicts" (TyCon "TrmcVerdicts")) (field "dispatchGroups" (TyApp (TyCon "List") (TyCon "DispGroup")))))) ())
 (DData Public "PlannedImport" () ((variant "PlannedImport" (ConNamed (field "namespace" (TyCon "String")) (field "field" (TyCon "String")) (field "watSymbol" (TyCon "String")) (field "signature" (TyCon "String")) (field "parameterCount" (TyCon "Int"))))) ())
 (DImpl true "Eq" ((TyCon "PlannedImport")) () ((im "eq" ((PVar "__x") (PVar "__y")) (EMatch (ETuple (EVar "__x") (EVar "__y")) (arm (PTuple (PRec "PlannedImport" ((rf "namespace" (PVar "__a0")) (rf "field" (PVar "__a1")) (rf "watSymbol" (PVar "__a2")) (rf "signature" (PVar "__a3")) (rf "parameterCount" (PVar "__a4"))) false) (PRec "PlannedImport" ((rf "namespace" (PVar "__b0")) (rf "field" (PVar "__b1")) (rf "watSymbol" (PVar "__b2")) (rf "signature" (PVar "__b3")) (rf "parameterCount" (PVar "__b4"))) false)) () (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EApp (EApp (EVar "$core.eq") (EVar "__a0")) (EVar "__b0")) (EApp (EApp (EVar "$core.eq") (EVar "__a1")) (EVar "__b1"))) (EApp (EApp (EVar "$core.eq") (EVar "__a2")) (EVar "__b2"))) (EApp (EApp (EVar "$core.eq") (EVar "__a3")) (EVar "__b3"))) (EApp (EApp (EVar "$core.eq") (EVar "__a4")) (EVar "__b4"))))))))
 (DImpl true "Debug" ((TyCon "PlannedImport")) () ((im "debug" ((PVar "__x")) (EMatch (EVar "__x") (arm (PRec "PlannedImport" ((rf "namespace" (PVar "__a0")) (rf "field" (PVar "__a1")) (rf "watSymbol" (PVar "__a2")) (rf "signature" (PVar "__a3")) (rf "parameterCount" (PVar "__a4"))) false) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "PlannedImport {")) (ELit (LString " namespace = "))) (EApp (EVar "$core.debug") (EVar "__a0"))) (ELit (LString ", field = "))) (EApp (EVar "$core.debug") (EVar "__a1"))) (ELit (LString ", watSymbol = "))) (EApp (EVar "$core.debug") (EVar "__a2"))) (ELit (LString ", signature = "))) (EApp (EVar "$core.debug") (EVar "__a3"))) (ELit (LString ", parameterCount = "))) (EApp (EVar "$core.debug") (EVar "__a4"))) (ELit (LString " }"))))))))

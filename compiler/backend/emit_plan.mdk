@@ -54,7 +54,7 @@ import support.ordmap.{
 }
 import support.util.{lenKey, reverseL, filterList, listLen}
 import backend.wasm_reach.{wasmReachFilter}
-import backend.emit_support.{eagerReachMap, lazyGlobalNames}
+import backend.emit_support.{eagerReachMap}
 import backend.trmc_analysis.{
   TrmcVerdicts(..),
   SelfRef(..),
@@ -77,10 +77,9 @@ import backend.trmc_analysis.{
 -- link against, which no reach from a single program can know.
 --
 -- `target` is the backend the plan was built for; the emitter asserts it is its own.
--- `lazyGlobals` are the value globals emitted as forced-on-first-use cells.
 -- `eagerReach` maps each binding to the value globals it eagerly reaches.
--- `globalInit` gives the complete value order and its eager subsequence; the
--- gateway checks both against Core before either target consumes them.
+-- `globalInit` gives each module's value initialisation order; the gateway
+-- checks it against Core before either target consumes it.
 -- `trmc` says which functions are tail-recursive modulo constructor (TRMC-DESIGN.md).
 -- `dispGroups` are the dispatch-graph TMC groups (WASMGC-TRMC-DESIGN.md §11): a
 -- group's members are emitted as one destination-passing loop rooted at its root.
@@ -101,7 +100,6 @@ public export data EmitPlan = EmitPlan {
   constructorFacts : ConstructorFacts,
   identity : Result (List IdentityDefect) IdentityPlan,
   wasmOnlyReach : Option ReachUnits,
-  lazyGlobals : List String,
   eagerReach : OrdMap (List String),
   globalInit : GlobalInitPlan,
   implGroups : List ImplClauseGroup,
@@ -335,9 +333,8 @@ planOver target domain reach ctorFields identity prog =
   let ctors = constructors.arities
   let fns = filterList isTopFn groups
   let requirements = planExterns target domain prog
-  let lazy = lazyGlobalNames ctors groups
   let eager = eagerReachMap groups
-  let globalInit = planGlobals prog lazy eager
+  let globalInit = planGlobals prog
   let implGroups = groupImplEntries impls
   let trmc = TrmcVerdicts {
     eligibleFns =
@@ -349,7 +346,6 @@ planOver target domain reach ctorFields identity prog =
   let dispatch = planDispatchGroups ctors fns groups impls
   let inputs = WasmDemandInputs {
     ctorFloatFields = ctorFields,
-    globalInit = globalInit,
     trmcVerdicts = trmc,
     dispatchGroups = dispatch,
   }
@@ -366,7 +362,6 @@ planOver target domain reach ctorFields identity prog =
     constructorFacts = constructors,
     identity = identity,
     wasmOnlyReach = reach,
-    lazyGlobals = lazy,
     eagerReach = eager,
     globalInit = globalInit,
     implGroups = implGroups,

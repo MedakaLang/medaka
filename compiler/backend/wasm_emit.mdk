@@ -639,7 +639,7 @@ seedPhysicalW emit physical =
 
 -- ── program info threaded through the ref-mode emitter ───────────────────────
 -- WasmProgramIndex owns the declaration-derived function, value, constructor,
--- record-fallback, lazy-global, and per-method-impl lookup tables for this emission.
+-- record-fallback, and per-method-impl lookup tables for this emission.
 -- Prog retains only the remaining ordered carriers: user type names, value-global
 -- names, closure-use flag, impl entries, and declaration-derived input.
 data WasmFnImplIndex = WasmFnImplIndex {

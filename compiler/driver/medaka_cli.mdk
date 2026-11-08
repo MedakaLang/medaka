@@ -2684,8 +2684,8 @@ finishBuildArgs _ _ _ = Err "error: medaka build takes exactly one input file"
 -- + its transitive imports (dependency-first), desugar each, elaborateModules
 -- (marker + typecheck route-stamping over the module graph), then evalModulesWith
 -- forces `main` for IO and returns the captured stdout.  `main` must be a
--- zero-arg value (`main = …`); top-level nullary bindings are LAZY (Phase-125),
--- so only effects reached from main run.  Roots: the entry's dir (user modules
+-- zero-arg value (`main = …`); every top-level value is initialised before
+-- `main` runs, so a failing or effectful initialiser runs even when unreferenced.  Roots: the entry's dir (user modules
 -- shadow stdlib) then MEDAKA_ROOT/stdlib — same priority as the OCaml loader.
 -- `--release`/`--json` are accepted-but-ignored (dropFlags), matching `check`.
 --

@@ -26,7 +26,6 @@ import backend.extern_catalog.{
   WasmUse(..), WasmFamily(..), Disposition(..), wasmUses, wasmHostKeys,
   wasmTupleArities, wasmFamily, isWasmExternFamily, fileBoundHostKeys
 }
-import backend.global_plan.{GlobalInitPlan}
 import backend.trmc_analysis.{
   TrmcVerdicts, DispGroup, bindName, clauseBodyOf, armBody, flattenApp
 }
@@ -960,7 +959,6 @@ appHead e = e
 
 public export data WasmDemandInputs = WasmDemandInputs {
   ctorFloatFields : OrdMap (List Int),
-  globalInit : GlobalInitPlan,
   trmcVerdicts : TrmcVerdicts,
   dispatchGroups : List DispGroup,
 }

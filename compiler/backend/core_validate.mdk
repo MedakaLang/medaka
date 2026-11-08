@@ -242,7 +242,7 @@ emissionDefects backend domain requirement plan cp =
       () =>
         validateExternRequirements backend domain cp plan.externRequirements,
       () => validateRequirementProjection backend plan,
-      () => validateGlobalInit cp plan.lazyGlobals plan.globalInit,
+      () => validateGlobalInit cp plan.globalInit,
       () => validatePhysicalDemand backend plan cp,
       () => validateRecords cp,
       () => validateBinderStamps cp,
@@ -1799,7 +1799,6 @@ validatePhysicalDemand WasmBackend plan cp = match plan.wasmPhysical
     validateWasmDemand
         plan.constructorFacts
         { plan.wasmInputs |
-          globalInit = plan.globalInit,
           trmcVerdicts = plan.trmc,
           dispatchGroups = plan.dispGroups,
         }

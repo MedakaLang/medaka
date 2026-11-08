@@ -631,7 +631,7 @@ toList (Node l v r) = toList l ++ (v :: toList r)
 
 ### Top-level initialisation (L1)
 
-A module's top-level value bindings (nullary bindings: `x = ...`, `x : T`) are initialised once, at startup, strictly. A binding with parameters is a function and is not initialised. Clauses I1 to I7 state what a conforming implementation produces and what `check` rejects. The rejections belong to the static rules (`medaka check`); making every engine initialise strictly is a separate, later step, so a clause about order or failure describes the conforming result, not a claim about any engine today.
+A module's top-level value bindings (nullary bindings: `x = ...`, `x : T`) are initialised once, at startup, strictly. A binding with parameters is a function and is not initialised. Clauses I1 to I7 state what a conforming implementation produces and what `check` rejects. The rejections belong to the static rules (`medaka check`). Every engine (`run`, native `build` and wasm `build`) initialises strictly, in the order the typechecker carries, before `main` runs, so a clause about order or failure is what each of them does.
 
 - **(I1) Order.** Initialisation runs dependency-first: a value is initialised after every value its initialiser reaches. Ties are broken by source position. Modules run in import order; imports are acyclic.
 - **(I2) Purity.** The initialiser of a non-`main` top-level value has an empty forcing row. Looking up a top-level value is pure, so a function that mentions a value carries nothing for it. Effect labels are host capabilities only, so allocating or writing a `Ref`, `panic` and `exit` are pure for this rule; `putStrLn`, `readFile` and every other labelled primitive are not.
@@ -663,10 +663,10 @@ Every row class the whole-tree census measured at the base (counts are rows, not
 | Class | Shape | Rows | Decided by | Verdict |
 |---|---|---|---|---|
 | C1 | non-`main` value with a non-empty forcing row (`check : <FileRead> Expectation`, `exeDir : <IO> String`) | 485 (466 outside fixture corpora, mostly test modules) | I2 | rejected with `T-TOPLEVEL-EFFECT`; rewrite as `name () = ...` |
-| C2 | value cycle that traps `E-CYCLIC-VALUE` at run or build today | 5, all test fixtures; one is visible only through an impl dictionary | I3 | rejected with `T-CYCLIC-VALUE` |
+| C2 | value cycle that trapped `E-CYCLIC-VALUE` before initialisation became strict | 5, all test fixtures; one is visible only through an impl dictionary | I3 | rejected with `T-CYCLIC-VALUE` |
 | C2s | static value-cycle candidate under an over-approximate mention graph | 187 | I3 | decided by the deref rule; in tree code, 55 parser-combinator values are repaired (the compiler parser's wrap their body in the `ParserE` constructor, the `parsec` and `sqlite` parsers' take the `defer` prefix) and 1 point-free alias is eta-expanded; the rest are accepted |
-| C3 | rowless value whose body can panic or exit, referenced nowhere | 0 | I5 | startup failure if forced |
-| C3r | same body shape, referenced | 44 | I5 | startup failure under I1; whether a conditional reader moves is reviewed when engines change |
+| C3 | rowless value whose body can panic or exit, referenced nowhere | 0 | I5 | startup failure on every engine, referenced or not |
+| C3r | same body shape, referenced | 44 | I5 | startup failure on every engine under I1 |
 | C4 | expression-position use of a top-level `main` | 2, both already rejected by `check` (`main` is the auto-printed entry point) | I4 | rejected; I4 codifies existing behaviour |
 | C4local, C4neg | local binder named `main`; `import m.{main}` | 48; 3 | I4 | admitted; an imported `main` is the entry |
 | C5 | constrained nullary binding | 24; 23 are function-typed | I6 | not initialised |

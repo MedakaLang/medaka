@@ -1,5 +1,5 @@
 # META
-source_lines=637
+source_lines=636
 stages=DESUGAR,MARK
 # SOURCE
 import support.symbol_encoding.{encodePair}
@@ -376,9 +376,8 @@ isEmittingDecl _ = False
 -- ── the interpreter's reach ────────────────────────────────────────────────
 -- The interpreter installs every impl method and inherited default under its
 -- bare method name and runs one only when a call names that method
--- (`eval.declImplEntries`, `eval.coalesceImpls`).  A top-level binding, a let
--- group's among them, is a deferred value or a closure, run only when
--- referenced, and only `main` is forced.  So the roots are `main` and, until
+-- (`eval.declImplEntries`, `eval.coalesceImpls`).  A top-level let group's
+-- binding is reached when its binder is.  So the roots are `main` and, until
 -- nothing new fires, the impls and defaults of each interface a module
 -- declares, once a reached body of a module names one of its method names
 -- (`methodSpellings`).  A prelude body is not consulted: its free names are its

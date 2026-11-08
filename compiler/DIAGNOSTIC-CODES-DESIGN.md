@@ -91,7 +91,7 @@ The tables below stay as narrative.
 | Code | Status | Meaning |
 |---|---|---|
 | `E-AMBIGUOUS-DISPATCH` | live | dispatch on a receiver type with more than one impl at that head is undecidable |
-| `E-CYCLIC-VALUE` | live | a value refers to itself during its own initialization |
+| `E-CYCLIC-VALUE` | retired | a value read itself while being forced; every engine initialises values strictly and `check` rejects the cycle with `T-CYCLIC-VALUE` |
 | `E-DIV-ZERO` | live | integer division by zero |
 | `E-INDEX-OOB` | live | list/array/string index out of bounds |
 | `E-INT-OVERFLOW` | live | `Int` `+`, `-`, `*`, negation or `/` whose result is outside `intMinBound .. intMaxBound` |
@@ -726,7 +726,7 @@ Every define, the declares it
 writes for the other half of a prelude-object build, the value globals, the user
 externs' and site traps' declares, and every direct call through `emitImplCall` or
 `emitDirectTailCall` are registered. A whole module (no prelude object) may not leave
-a generated symbol (`mdk_<fn>`, `mdk_impl_*`, `mdk_disp_*`, `mdk_force_*`) only
+a generated symbol (`mdk_<fn>`, `mdk_impl_*`, `mdk_disp_*`) only
 declared; a module half declares the other half's. Of these defects clang already
 refuses a duplicate and an undefined call after the text is written; a call whose
 shape disagrees with the prototype it does not refuse at all.

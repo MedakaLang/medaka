@@ -822,124 +822,30 @@ Eval-only fixtures capture the shape (these pass under `eval_typed_modules_main`
 
 ---
 
-## NATIVE-EAGER-INIT — eager value-global init is ordered by DEPENDENCY, not source (#553; deviation formerly owned by #561, now CLOSED)
+## Value-global initialisation — CLOSED (strict, in the carried order; #553, #561, #4787)
 
-⚠️ **UPDATE (2026-07-18): #561 SHIPPED and is CLOSED — the deviation this section describes is
-GONE.** PR-A (native, #659) and PR-B (wasm, #661) made both backends emit dispatch-reaching and
-cyclic nullary globals LAZILY (the 3-state force-fn mechanism — see
-`archive/design/EAGER-INIT-DESIGN.md` §10), matching eval's `VThunk`/`forceCell`/`blackholeCell`
-exactly. Rows #4 and #5 in the table below are FIXED on both backends, not just native; every
-"OPEN (deviation, #561)" / "until #561" phrase below describes the **pre-#561 state** this
-section was written against — read them as history, not current status. PR-C added regression
-coverage for two more cycle shapes (`llvm/eager_global_mutual_cycle`,
-`llvmT/eager_global_dispatch_hidden_cycle`) to `test/lib_engines_differential.sh` so a regression
-back to eager init flips a required gate red. The rest of this section is left as the historical
-record of the investigation that led to #561.
+A nullary top-level binding is initialised once at startup, strictly, before `main` runs, on
+every engine. The order is a fact the typechecker records (`DeclFacts.factInitOrder`, language-design
+I1); no emitter sorts. Native emits one initialiser per module with a value
+(`mdk.init.<module>`), called from `@mdk_program_main` in module order; wasm emits `$f.init.<module>`
+functions called from `start`. Every read of a value global is a plain load: no force function, no
+state flag, no lazy global. `global_plan.validateGlobalInit` checks the carried order against Core
+(membership, contiguity, and that a value follows every value it may reach) before either emitter
+consumes it; a program with no carried order (the prelude-free probes) is held to source order and an
+eager read of a later value, or a value that reads itself, is refused at emit. A value cycle in a typed
+program is rejected by `check` (`T-CYCLIC-VALUE`, I3). A `panic` or `exit` in an initialiser aborts
+startup before `main` (I5).
 
-**This law existed nowhere for the native backend until 2026-07-17.** `grep -i eager` over
-`STAGE2-DESIGN.md`, `RUNTIME-DESIGN.md` and this file returned **zero hits**; the only written
-law lived in a file called **WASM-SEMANTICS** (WP10). That silence is not cosmetic — it
-produced **two confident, checkably false claims in `llvm_emit.mdk` itself**, both defaulting
-to the unsafe direction, both unchallenged for months:
+What the failure used to look like, for anyone reading an old report: a value global emitted before a
+global it reads captured the still-zero cell. An unboxed `Int` returned a plausible wrong answer at
+exit 0, a boxed value dereferenced null and SIGSEGVed, and wasm trapped at instantiate. The shapes were
+a read hidden behind a call (`cell = mkVal ()`), a match guard reading a later value, a dispatch whose
+impl body reads a later value, and a value cycle.
 
-1. *"native is unaffected — it does not eagerly init these globals"* (via #543/#553's body).
-   **False.** `orderedValBinds` (`backend/llvm_emit.mdk`) and wasm's `topoSortValBinds` are fed
-   by the **same shared `eagerVars`** / `eagerReachMap` (`backend/emit_support.mdk`), with the
-   same blind spots. Same root, both backends.
-2. *"a surviving eager forward ref is a genuine value cycle (**none arise in practice**) and
-   the cell still holds 0 — but that is **exactly the interpreter's recursive-value
-   semantics**"* (`llvm_emit.mdk`, the `emitVar` global-load comment). **Both halves false.**
-   `x = x + 1` is a two-line counterexample: eval raises `E-CYCLIC-VALUE` and exits 1; native
-   silently prints `1` and exits 0. The interpreter does **not** hold 0 — it black-holes and
-   raises. The comment has been corrected in place.
-   (Since I3, `check` rejects `x = x + 1` with `T-CYCLIC-VALUE`; only the prelude-free probe
-   still reaches the runtime trap.)
-
-### The law
-
-A nullary top-level binding is an **eagerly-initialized value global**. The `@main` init
-prologue computes each rhs **once, eagerly**, so a binding whose rhs reads another value
-global must be emitted **after** that dependency, or it captures the still-zero cell. Source
-order is not dependency order, so `orderedValBinds` topologically sorts by intra-value-global
-references, with edges from `eagerVars`.
-
-**The failure mode is SILENT and tracks the poisoned global's TYPE:** an unboxed `Int` reads
-a zero word and returns a plausible wrong answer at **exit 0**; a boxed value dereferences
-null and **SIGSEGVs (exit 139)**. Wasm traps loudly at instantiate. **Only the loud arm was
-ever noticed** (#543, via the playground) — the silent arm is the S0.
-
-⚠️ **Superseded:** top-level values now initialise strictly in dependency order (language-design
-I1 to I5); the next paragraph is the pre-L1 account.
-
-⚠️ **This is a DEVIATION from a decided invariant, not the design.** `lazy top-level nullary
-canonical` is settled, and `eval/eval.mdk` implements it (`VThunk`/`forceCell`/`blackholeCell`).
-The eager sort is an **unsound static approximation of laziness**: it is correct only where its
-edge set is complete, and incomplete edges fail silently at exit 0. **That is why eval is the
-only correct engine on every known divergence — the backends implement a different language.**
-The deviation is bounded and owned by **#561**, which DELETES the sort rather than fixing it.
-
-### Status (2026-07-17, after #553 Stage A + Stage B)
-
-`eagerVars` was never only call-blind — it also **dropped subterms of the node it stood on**.
-Stage A restored those. **Stage B (`eagerReachMap`, `backend/emit_support.mdk`) adds the
-SCC-condensed eager-reachability closure**: it FOLLOWS CALLS transitively so a value global read
-hidden behind a call is now an init-order edge. The two remaining arms need thunks (#561).
-
-| # | shape | eval | native | status |
-|---|---|---|---|---|
-| 1 | `mkVal _ = base` · `cell = mkVal ()` · `base = 42` | `42` | was `0` silent | ✅ **FIXED (Stage B)** — the reachability closure follows the call to `mkVal` and sees the `base` edge |
-| 2 | `src = "hello"` · `part = src.[lo..3]` · `lo = 1` | `el` | was `hel` silent | ✅ **FIXED (Stage A)** — the string-slice node now descends `lo`/`hi` |
-| 3 | `m if m < lim` guard in a global's rhs, `lim` later | `under` | was `over` silent | ✅ **FIXED (Stage A)** — `eagerVarsGuarded` replaces the guard-discarding wildcard |
-| 4 | `cell = mk True`, impl body reads a later global | `42` | `0` silent | **OPEN (deviation, #561)** — an interface-method `CMethod` dispatch head, which Stage B does NOT resolve to impl bodies (see below) |
-| 5 | `x = x + 1` | `E-CYCLIC-VALUE` exit 1 | `1` exit 0 | **OPEN (deviation, #561)** — a sort has no answer for a genuine cycle; laziness does |
-
-**#2 and #3 involve NO CALL** (Stage A, structural). **#5 involves no call** either — a real
-value cycle, which no eager order can resolve. The remedy WP10 originally stated —
-*"a closure that follows calls"* — was incomplete on two axes, both corrected: it missed the
-structural gaps (#2/#3), and it under-described the calls (see the CDict finding below).
-
-⭐ **Stage B finding — a call is NOT just a `CVar`.** The obvious reading of "follow calls" is
-"follow `CVar`-headed applications". That fixes #1 (`mkVal` is unconstrained ⇒ its reference is
-a `CVar`) but **silently miscompiles any CONSTRAINED direct call**: `top = ping 3` where
-`ping`/`pong` use `+`/`<=` lowers `ping 3` to a **`CDict "ping" …`-headed** application (the dict
-routing), which a `CVar`-only closure drops — native then prints `0`, exit 0. So Stage B's
-`eagerVars` follows BOTH `CVar` and `CDict` callee heads (the callee is named statically in
-either). The ONE call form it does NOT follow is a **`CMethod` interface-method dispatch head**
-(#4): resolving a method route to its impl body/bodies is a strictly larger analysis, left as
-the bounded deviation #561 drains. **A `CVar`-only Stage B would have shipped a fresh S0.**
-
-⭐ **The Stage A decisive control:** the list-slice node descended `lo`/`hi` all along and was **green
-on the identical program** while the string-slice node was wrong. Same shape, neighbouring arm — that
-is what made #2 **structural completeness**, not an algorithm choice. Pinned by
-`test/llvm_fixtures_typed/eager_global_{string,list}_slice.mdk` and
-`test/llvm_fixtures/eager_global_guard.mdk`. **Stage B pins:** #1's call-hidden arm promotes to
-`eval==native==wasm` clean in `test/lib_engines_differential.sh`, its former
-`emitter:shared-eager-init` ledger row deleted; the build-path lock is
-`test/build_diff_fixtures/eager_call_hidden.mdk` (golden `42`, prints `0` if Stage B is
-reverted). #5's residual is pinned by `test/llvm_fixtures/eager_global_self_cycle.mdk`, ledgered
-`emitter:shared-eager-init` and draining via #561.
-
-### The residual, restated precisely (the bounded deviation #561 owns)
-
-Eager value-global init ordered by a topological sort is a **bounded static approximation of the
-decided lazy-nullary semantics** (`eval/eval.mdk` — `VThunk`/`forceCell`/`blackholeCell`). After
-Stages A+B the approximation is exact for every case where the dependency is reachable through
-STRUCTURE (Stage A) or through a direct `CVar`/`CDict` CALL (Stage B). It remains a deviation in
-exactly two places, both of which only laziness closes: an interface-method **dispatch** whose
-impl body reads a later global (#4), and a **genuine value cycle** (#5), which has no correct
-eager order at all. Both are recorded here and in WP10, ledgered, and drain when #561 makes these
-bindings actually lazy.
-
-⚠️ **No gate we have can prove the edge set complete.** A parity gate is blind here (both
-backends are equally wrong), the fixpoint is native and was green throughout (in the compiler's
-own graph native escapes only by **luck** — `mintGraphCtx ()` overwrites the poisoned
-bundle before any reader dereferences it), the in-language suite runs under **eval**, the one
-correct engine, and `diff_compiler_perf_scaling.sh` grades **allocation**, so a pure scan is
-invisible to it **by construction**. Only removing the approximation (#561) can close this class.
-
-**After Stages A+B:** a value global whose initializer reaches another global through STRUCTURE
-or a direct `CVar`/`CDict` **call** is now correctly ordered on both backends. Only an interface-
-**method dispatch** (#4) or a **genuine cycle** (#5) remains unsound — until #561.
+Pins: `test/llvm_fixtures/eager_global_call_hidden.mdk` with its control `eager_global_call_ordered.mdk`,
+`eager_global_guard.mdk`, `eager_global_{self,mutual}_cycle.mdk`,
+`test/llvm_fixtures_typed/eager_global_*.mdk`, `test/build_diff_fixtures/eager_call_hidden.mdk`, and the
+`strict init` rows of `test/diff_compiler_prelude_obj_test.mdk` and `test/wasm_host_probes_test.mdk`.
 
 ---
 
