@@ -1,0 +1,50 @@
+import bytes as B
+
+export data Lease = Lease Int
+public export data Error = Error Int
+public export data ReadStep = Data B.Bytes | WouldBlock | End
+-- The private boundary names the committed prefix separately from readiness.
+-- lint-disable-next-line rule-clone-type
+public export data WriteStep = Committed Int | WriteWouldBlock
+
+export
+acquire : Unit -> <Stdin, Stdout> Result Error Lease
+acquire () = match transportAcquireRaw ()
+  Ok token => Ok (Lease token)
+  Err code => Err (Error code)
+
+export
+tryRead : Lease -> Int -> <Stdin> Result Error ReadStep
+tryRead (Lease token) limit = match transportReadRaw token limit
+  Err code => Err (Error code)
+  Ok None => Ok WouldBlock
+  Ok (Some block) =>
+    let chunk = B.adoptByteBlockUnsafe block
+    if B.length chunk == 0 then Ok End else Ok (Data chunk)
+
+export
+tryWrite : Lease -> B.Bytes -> Int -> Int -> <Stdout> Result Error WriteStep
+tryWrite (Lease token) chunk offset count =
+  match transportWriteRaw token (B.lendByteBlockUnsafe chunk) offset count
+    Err code => Err (Error code)
+    Ok None => Ok WriteWouldBlock
+    Ok (Some n) => Ok (Committed n)
+
+export
+waitDescriptor : Lease -> Int -> <Stdin, Stdout> Result Error Int
+waitDescriptor (Lease token) direction =
+  match transportDescriptorRaw token direction
+    Err code => Err (Error code)
+    Ok fd => Ok fd
+
+export
+release : Lease -> <Stdin, Stdout> Result Error Unit
+release (Lease token) = match transportReleaseRaw token
+  Err code => Err (Error code)
+  Ok () => Ok ()
+
+export
+invalidHandle : Unit -> <Stdin> Unit
+invalidHandle () = match transportReadRaw 0 1
+  Err 9 => ()
+  _ => panic "invalid handle was accepted"
