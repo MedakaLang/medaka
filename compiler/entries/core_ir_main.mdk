@@ -12,7 +12,8 @@
 import frontend.parser.{parse}
 import frontend.desugar.{desugar}
 import types.annotate.{annotateProgram}
-import ir.core_ir_lower.{lowerProgramWithFacts}
+import ir.core_ir_lower.{lowerProgramWithFactsConfigured}
+import entries.entry_support.{passConfigOfEnv, programOfRun}
 import types.program_facts.{emptyFacts}
 import ir.core_ir_eval.{cevalMainOf}
 
@@ -35,8 +36,10 @@ withTarget : String -> <IO> Unit
 withTarget targetPath = match readFile targetPath
   Ok targetSrc =>
     let decls = annotateProgram (desugar (parse targetSrc))
-    putStrLn
-      (cevalMainOf emptyFacts decls (lowerProgramWithFacts emptyFacts decls))
+    let config = passConfigOfEnv ()
+    let cp =
+      programOfRun (lowerProgramWithFactsConfigured config emptyFacts decls)
+    putStrLn (cevalMainOf emptyFacts decls cp)
   Err msg => ePutStrLn msg
 
 main = oracleMain ()

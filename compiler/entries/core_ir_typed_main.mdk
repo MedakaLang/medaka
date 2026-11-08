@@ -18,9 +18,10 @@
 import frontend.ast.{Decl}
 import types.typecheck.{defaultDriveInputs, elaborateOneFacts}
 import eval.eval.{funNamesOf, dropShadowedExp}
-import ir.core_ir_lower.{lowerTypedProgramWith}
+import ir.core_ir_lower.{lowerTypedProgramConfigured}
 import ir.core_ir_eval.{cevalOutputOf}
-import entries.entry_support.{driveRuntime}
+import ir.core_pass.{PassConfig}
+import entries.entry_support.{driveRuntime, passConfigOfEnv, programOfRun}
 
 export
 oracleMain : Unit -> <IO> Unit
@@ -28,16 +29,17 @@ oracleMain () = driveRuntime emit
 
 emit : List Decl -> List Decl -> List Decl -> <IO> Unit
 emit runtimeDecls preludeDecls userDecls =
-  putStr (runTyped runtimeDecls preludeDecls userDecls)
+  putStr (runTyped (passConfigOfEnv ()) runtimeDecls preludeDecls userDecls)
 
-runTyped : List Decl -> List Decl -> List Decl -> String
-runTyped runtimeDecls preludeDecls userDecls =
+runTyped : PassConfig -> List Decl -> List Decl -> List Decl -> <IO> String
+runTyped config runtimeDecls preludeDecls userDecls =
   let livePrelude = dropShadowedExp (funNamesOf userDecls) preludeDecls
   let (decls, facts) = elaborateOneFacts
     defaultDriveInputs
     runtimeDecls
     livePrelude
     ("__user__", userDecls)
-  cevalOutputOf facts decls (lowerTypedProgramWith facts decls)
+  let cp = programOfRun (lowerTypedProgramConfigured config facts decls)
+  cevalOutputOf facts decls cp
 
 main = oracleMain ()

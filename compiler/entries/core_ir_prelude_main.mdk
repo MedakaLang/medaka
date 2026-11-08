@@ -13,11 +13,11 @@
 -- installed arg-tag VMultis, the slice-5 install path over genuine stdlib code.
 
 import types.annotate.{annotateProgram}
-import ir.core_ir_lower.{lowerProgramWithFacts}
+import ir.core_ir_lower.{lowerProgramWithFactsConfigured}
 import types.program_facts.{emptyFacts}
 import ir.core_ir_eval.{cevalMainOf}
 import frontend.ast.{Decl}
-import entries.entry_support.{drivePrelude}
+import entries.entry_support.{drivePrelude, passConfigOfEnv, programOfRun}
 
 export
 oracleMain : Unit -> <IO> Unit
@@ -26,7 +26,9 @@ oracleMain () = drivePrelude emit
 emit : List Decl -> List Decl -> <IO> Unit
 emit preludeDecls userDecls =
   let decls = annotateProgram (preludeDecls ++ userDecls)
-  putStrLn
-    (cevalMainOf emptyFacts decls (lowerProgramWithFacts emptyFacts decls))
+  let config = passConfigOfEnv ()
+  let cp =
+    programOfRun (lowerProgramWithFactsConfigured config emptyFacts decls)
+  putStrLn (cevalMainOf emptyFacts decls cp)
 
 main = oracleMain ()

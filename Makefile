@@ -144,7 +144,7 @@ INLANG_SYNC := $(if $(INLANG_SERIAL),,--output-sync=target)
 ## peaks near 1.5 GB RSS, so 6 concurrent on a 16 GB runner is fine; 2 GiB buys little
 ## more.  The byte count, not a `1G` suffix, because older libgc ignores the suffix.
 test: medaka
-	GC_INITIAL_HEAP_SIZE=$(if $(GC_INITIAL_HEAP_SIZE),$(GC_INITIAL_HEAP_SIZE),1073741824) MEDAKA_TEST_JOBS=$(if $(MEDAKA_TEST_JOBS),$(MEDAKA_TEST_JOBS),$(INLANG_NESTED)) $(MAKE) -f $(INLANG_MAKEFILE) --no-print-directory -j$(INLANG_JOBS) $(INLANG_SYNC) inlang-steps
+	MEDAKA_CORE_LINT=1 GC_INITIAL_HEAP_SIZE=$(if $(GC_INITIAL_HEAP_SIZE),$(GC_INITIAL_HEAP_SIZE),1073741824) MEDAKA_TEST_JOBS=$(if $(MEDAKA_TEST_JOBS),$(MEDAKA_TEST_JOBS),$(INLANG_NESTED)) $(MAKE) -f $(INLANG_MAKEFILE) --no-print-directory -j$(INLANG_JOBS) $(INLANG_SYNC) inlang-steps
 
 .PHONY: inlang-steps $(INLANG_STEPS)
 inlang-steps: $(INLANG_SELECTED)

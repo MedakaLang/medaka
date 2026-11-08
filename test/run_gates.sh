@@ -37,6 +37,10 @@
 # runner's own oracle/gate derivation follow in later, separate changes).
 set -u
 
+# Every lowering lints its Core IR under the harness; library callers lint only when given a config.
+MEDAKA_CORE_LINT=1
+export MEDAKA_CORE_LINT
+
 # Parallel harness: cores are already busy, so Boehm marker threads only add CPU (#4088).
 # A caller's own GC_MARKERS wins.
 export GC_MARKERS="${GC_MARKERS:-1}"
