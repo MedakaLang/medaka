@@ -191,6 +191,11 @@ if [ "$exempt_bad" -ne 0 ]; then
   exit 1
 fi
 
+# ── assertion 0b: the derived list of byte-pinned paths is current ──────────
+# test/pinned_paths.txt is what a drain's census (test/pinned_paths.sh --census)
+# reads; a stale list is a census that silently misses a pinned file.
+sh "$ROOT/test/pinned_paths.sh" || exit 1
+
 # ── assertion 1: count-baseline ratchet + the max-ratchet CI twin ───────────
 log="$(mktemp)"
 # shellcheck disable=SC2086

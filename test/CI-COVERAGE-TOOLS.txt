@@ -520,6 +520,11 @@ test/lint_rule_lists           shell library, not a script: sourced by .githooks
                                does nothing observable. Its behavior IS asserted — by
                                diff_compiler_lint_baseline, whose self-test feeds it scratch
                                registry listings.
+test/pinned_paths              drain tool and shell library: `--census RULE` is run by hand before a lint
+                               drain; its default (check) mode is called by
+                               diff_compiler_lint_baseline, which therefore asserts that
+                               test/pinned_paths.txt matches the derived list. Running it bare
+                               is that same check and writes nothing.
 test/perf_shapes               shell library, not a script (#2066): sourced by
                                diff_compiler_perf_scaling and diff_compiler_ir_scaling for the two
                                shape generators they share (gen_xref, gen_manyifaces). Defines

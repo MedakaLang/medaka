@@ -15,6 +15,14 @@
 # silence a rule.
 #
 # Paths are relative to the repo root, where both consumers run.
+#
+# Drains: test/pinned_paths.txt is the derived list of byte-pinned paths
+# (regenerate: sh test/pinned_paths.sh --write; the lint baseline gate checks it
+# is current). BEFORE a drain of a rule rewrites anything, run
+#   sh test/pinned_paths.sh --census <rule>
+# It lists each (rule, file) where the rule fires raw on a listed path that has
+# no row for it here. Such a file must get a row (or be left alone) before the
+# drain edits it: an edit to a pinned file breaks the cksum pin that guards it.
 
 [[entry]]
 file = "pds/lib/field.mdk"
