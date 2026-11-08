@@ -24,6 +24,8 @@ RAW = [
     ('transportWriteRaw', 'write', ['token', 'block', 'offset', 'count'],
      'Int -> ByteBlock -> Int -> Int -> <Stdout> Result Int (Option Int)'),
     ('transportDescriptorRaw', 'descriptor', ['token', 'direction'], 'Int -> Int -> <Stdin, Stdout> Result Int Int'),
+    ('transportReadDescriptorRaw', 'read_descriptor', ['token'], 'Int -> <Stdin> Result Int Int'),
+    ('transportWriteDescriptorRaw', 'write_descriptor', ['token'], 'Int -> <Stdout> Result Int Int'),
     ('transportReleaseRaw', 'release', ['token'], 'Int -> <Stdin, Stdout> Result Int Unit'),
     ('transportStageRaw', 'stage', ['number'], 'Int -> <IO> Unit'),
 ]
@@ -56,6 +58,8 @@ def main():
         rows.append(row)
         (out / 'results.json').write_text(json.dumps(rows, indent=2) + '\n')
         printed = dict(row)
+        if 'events' in printed:
+            printed['events'] = str(len(printed['events'])) + ' events in results.json'
         if 'sha256' in printed and isinstance(printed['sha256'], dict):
             printed['sha256'] = str(len(printed['sha256'])) + ' pins in results.json'
         print(json.dumps(printed), flush=True)
@@ -408,12 +412,208 @@ def main():
             and b'[E-PANIC]: legacy reader consumed input' in bytes.fromhex(row['stderr_hex'])
             and not row['wire_hex'] and row['waited'],
             limitation='The legacy stdio reader prefetched all three pending bytes while returning only NUL.')
+    progress_target = scratch / (PREFIX + 'stdio_transport_cases/progress.mdk')
+    progress_reference = out / 'progress-reference'
+    run([str(scratch / 'medaka'), 'build', '--keep-ir', str(progress_target), '-o', str(progress_reference)],
+        scratch, 'progress-build')
+    progress_binary = out / 'progress-compiled'
+    command[-7] = str(Path(str(progress_reference) + '.ll'))
+    command[-1] = str(progress_binary)
+    run(command, out, 'progress-link')
+
+    def progress_case(binary, label, should_pass):
+        inp, writer = os.pipe()
+        reader, output = os.pipe()
+        report_read, report_write = os.pipe()
+        control_read, control_write = os.pipe()
+        replacement_read, replacement_write = os.pipe()
+        next_reader, next_output = os.pipe()
+        fds = [inp, writer, reader, output, report_read, report_write, control_read,
+               control_write, replacement_read, replacement_write, next_reader, next_output]
+        os.set_blocking(next_output, False)
+        os.set_blocking(writer, False)
+        os.set_blocking(inp, False)
+        os.set_blocking(output, False)
+        capacity = fcntl.fcntl(output, fcntl.F_GETPIPE_SZ)
+        env = dict(os.environ, TRANSPORT_REPORT_FD=str(report_write),
+                   TRANSPORT_CONTROL_FD=str(control_read), TRANSPORT_MUTATION='none',
+                   TRANSPORT_REPLACEMENT_FD=str(replacement_read), LEASE_CONTROL_FD=str(control_read),
+                   TRANSPORT_REPLACEMENT_OUT_FD=str(next_output), TRANSPORT_INJECT_EINTR='1')
+        process = subprocess.Popen([str(binary)], stdin=inp, stdout=output,
+                                   stderr=subprocess.PIPE, pass_fds=(report_write, control_read, replacement_read, next_output),
+                                   env=env, restore_signals=False)
+        os.close(report_write)
+        fds.remove(report_write)
+        os.close(output)
+        fds.remove(output)
+        events, pending, wire, prefix, cancelled_prefix, error_prefix = [], b'', b'', None, None, None
+        drain = False
+        sent, sending, input_wire = 0, False, b''
+        stage_times = {}
+        payload = bytes(x % 251 for x in range(200000))
+        deadline = time.monotonic() + (15 if should_pass else 2)
+        timed_out, over_limit = False, False
+        try:
+            while process.poll() is None:
+                if time.monotonic() > deadline:
+                    process.kill()
+                    timed_out = True
+                    break
+                readable, writable, _ = select.select([report_read] + ([reader] if drain else []),
+                                                        [writer] if sending else [], [], 0.1)
+                if writer in writable:
+                    sent += os.write(writer, payload[sent:sent + 4096])
+                    sending = sent < len(payload)
+                if reader in readable:
+                    wire += os.read(reader, 65536)
+                    if not should_pass and len(wire) > 1000000:
+                        process.kill()
+                        over_limit = True
+                        break
+                if report_read not in readable:
+                    continue
+                pending += os.read(report_read, 65536)
+                while b'\n' in pending:
+                    line, pending = pending.split(b'\n', 1)
+                    item = json.loads(line)
+                    events.append(item)
+                    if item['name'] != 'stage':
+                        continue
+                    stage = item['value']
+                    stage_times[stage] = time.monotonic()
+                    if stage == 11:
+                        sending = True
+                        drain = True
+                    elif stage == 19:
+                        while select.select([reader], [], [], 0)[0]:
+                            wire += os.read(reader, 65536)
+                        input_wire, wire, drain = wire, b'', False
+                    elif stage >= 300000:
+                        error_prefix = stage - 300000
+                    elif stage >= 200000:
+                        wire += os.read(reader, 65536)
+                        cancelled_prefix = stage - 200000
+                        drain = True
+                    elif stage >= 100000:
+                        wire += os.read(reader, 65536)
+                        prefix = stage - 100000
+                        drain = True
+                    elif stage == 14:
+                        while select.select([reader], [], [], 0)[0]:
+                            wire += os.read(reader, 65536)
+                        drain = False
+                    elif stage == 15:
+                        while select.select([reader], [], [], 0)[0]:
+                            wire += os.read(reader, 65536)
+                        os.close(reader)
+                        fds.remove(reader)
+                        drain = False
+                    elif stage == 12:
+                        os.close(writer)
+                        fds.remove(writer)
+                    elif stage == 18:
+                        reader = next_reader
+                        drain = True
+                    os.write(control_write, b'R')
+            _, stderr = process.communicate(timeout=2)
+            while select.select([report_read], [], [], 0)[0]:
+                chunk = os.read(report_read, 65536)
+                if not chunk:
+                    break
+                pending += chunk
+            events.extend(json.loads(line) for line in pending.splitlines())
+            if drain:
+                os.set_blocking(reader, False)
+                while True:
+                    try:
+                        chunk = os.read(reader, 65536)
+                    except BlockingIOError:
+                        break
+                    if not chunk:
+                        break
+                    wire += chunk
+            (out / (label + '.wire')).write_bytes(wire)
+            (out / (label + '.events.json')).write_text(json.dumps(events, indent=2) + '\n')
+            expected = payload
+            (out / (label + '-input-echo.wire')).write_bytes(input_wire)
+            fair_index = next((i for i, e in enumerate(events)
+                               if e['name'] == 'stage' and e['value'] == 13), -1)
+            fair = (fair_index > 0 and events[fair_index - 1]['name'] == 'transport_write' and
+                    fair_index + 1 < len(events) and events[fair_index + 1]['name'] == 'transport_write')
+            elapsed = stage_times.get(100000 + (prefix or 0), 0) - stage_times.get(19, 0)
+            observed = dict(rc=process.returncode, stderr_hex=stderr.hex(), capacity=capacity,
+                            deadline_seconds=elapsed, sustained_fairness=fair,
+                            committed_prefix=prefix, cancelled_prefix=cancelled_prefix, error_prefix=error_prefix, wire_length=len(wire), wire_sha256=hashlib.sha256(wire).hexdigest(),
+                            events=events, waited=True)
+            observed['timed_out'] = timed_out
+            observed['over_limit'] = over_limit
+            save(label + '_observed', **observed)
+            passed = (process.returncode == 0 and not stderr and
+                    capacity < len(expected) and sent == len(expected) and input_wire == expected and
+                    0.06 <= elapsed < 1.0 and fair and
+                    all(0 <= e['value'] <= 4096 for e in events if e['name'] in ('transport_read', 'transport_write')) and
+                    prefix == capacity and cancelled_prefix == capacity and error_prefix > 0 and wire == expected * 3 and
+                    [e['value'] for e in events if e['name'] == 'stage'] == [10, 11, 19, 100000 + prefix, 13, 14, 200000 + cancelled_prefix, 16, 15, 300000 + error_prefix, 12, 18] and
+                    [e['value'] for e in events if e['name'] == 'injected_eintr'] == [1] and
+                    [e['value'] for e in events if e['name'] == 'live_handles'] == [0] and
+                    [e['value'] for e in events if e['name'] == 'fd_delta'] == [0] and
+                    [e['value'] for e in events if e['name'] == 'owner_thread_joined'] == [1])
+            require(label + '_assertion', passed == should_pass, passed=passed)
+            if label == 'offset_replay':
+                require('offset_replay_detected', prefix is not None and prefix != capacity and
+                        wire[:min(len(wire), len(expected))] != expected[:min(len(wire), len(expected))])
+            elif label == 'stop_disabled':
+                require('stop_disabled_detected', process.returncode == 1 and b'cancel precedence' in stderr)
+            elif label == 'missing_yield':
+                require('missing_yield_detected', timed_out and not fair)
+        finally:
+            if process.poll() is None:
+                process.kill()
+                process.communicate(timeout=2)
+            for fd in fds:
+                os.close(fd)
+
+    progress_case(progress_binary, 'progress', True)
+    adapter = scratch / (PREFIX + 'stdio_transport_cases/transport_async.mdk')
+    original_adapter = adapter.read_text()
+    mutants = {
+        'offset_replay': replace_once(original_adapter,
+                                      'Ok (Committed n) => deferThen yield (_ => go (offset + n))',
+                                      'Ok (Committed n) => deferThen yield (_ => go n)'),
+        'stop_disabled': replace_once(original_adapter, 'True => Some True',
+                                      'True => if expiredNow (deadlineWait deadline) then Some False else None'),
+        'missing_yield': original_adapter[:original_adapter.index('writeUntil lease bytes deadline token =')] +
+            """writeUntil lease bytes deadline token = liftIO (_ => spin 0)
+  where
+    spin offset = match stop deadline token
+      Some True => Ok (WriteCancelled offset)
+      Some False => Ok (WriteTimedOut offset)
+      None => if offset == B.length bytes then Ok (Written offset)
+        else match tryWrite lease bytes offset (min 4096 (B.length bytes - offset))
+          Ok (Committed n) => spin (offset + n)
+          Ok WriteWouldBlock => spin offset
+          Err err => Err (err, offset)
+""",
+    }
+    try:
+        for name, mutant in mutants.items():
+            adapter.write_text(mutant)
+            reference = out / (name + '-reference')
+            binary = out / (name + '-compiled')
+            run([str(scratch / 'medaka'), 'build', '--keep-ir', str(progress_target), '-o', str(reference)],
+                scratch, name + '-build')
+            command[-7] = str(Path(str(reference) + '.ll'))
+            command[-1] = str(binary)
+            run(command, out, name + '-link')
+            progress_case(binary, name, False)
+    finally:
+        adapter.write_text(original_adapter)
     save('qualification', status='TRANSPORT_DOOR_ONLY', exit_code=0, transport_qualified=True,
          lease_qualified=False, production_boundary_qualified=False, cases=cases,
          bounds=dict(live_handles=1, owned_pins=2, read_bytes_per_call=4096, write_bytes_per_call=4096,
                      byte_syscalls_per_operation=1, endpoint_validation_syscalls=8,
                      endpoint_checks_per_operation=2, observer_case_seconds=15),
-         limitations=['No Async scheduler/backpressure/cancel/deadline qualification in this door slice.',
+         limitations=['EINTR is injected at the syscall result; a delivered signal is not exercised.',
                       'No complete admission/history, legacy-output, resolver/NSS or descendant containment proof.',
                       'Linux anonymous pipes only; descriptor identity assumes no hostile concurrent fd mutation.',
                       'The reader mutation aborts with a live lease; waiting reclaims its process resources.'])

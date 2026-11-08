@@ -3,6 +3,7 @@
 
 /* One live lease, two owned CLOEXEC pins, and no native pointer in Medaka. */
 static long long generation, live;
+static int interrupted_read;
 static int initial_flags[2];
 static long long tagged(long long n) { return n * 2 + 1; }
 static long long failure(int error) { return mdk_err(tagged(error)); }
@@ -41,7 +42,11 @@ long long mdk_transport_read(long long token, long long limit) {
   if (error) return failure(error);
   if (n <= 0 || n > 4096) return failure(EINVAL);
   long long *block = mdk_byteblock_alloc(n);
-  ssize_t got = read(pins[0], mdk_byteblock_bytes((long long)block), (size_t)n);
+  ssize_t got;
+  if (getenv("TRANSPORT_INJECT_EINTR") && !interrupted_read++) {
+    errno = EINTR; got = -1;
+    event("injected_eintr", 1, EINTR);
+  } else got = read(pins[0], mdk_byteblock_bytes((long long)block), (size_t)n);
   if (got < 0) {
     if (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR) return mdk_ok(mdk_none());
     return failure(errno);
@@ -72,6 +77,12 @@ long long mdk_transport_descriptor(long long token, long long direction) {
   int error = valid(token, (int)d);
   return error ? failure(error) : mdk_ok(tagged(pins[d]));
 }
+long long mdk_transport_read_descriptor(long long token) {
+  return mdk_transport_descriptor(token, tagged(0));
+}
+long long mdk_transport_write_descriptor(long long token) {
+  return mdk_transport_descriptor(token, tagged(1));
+}
 long long mdk_transport_release(long long token) {
   if (!live || token != live) return failure(EBADF);
   /* Identity errors retain the pins; release must still reclaim them. */
@@ -87,6 +98,10 @@ long long mdk_transport_stage(long long number) {
   event("stage", n, 0);
   char ack;
   assert(read(control_fd, &ack, 1) == 1 && ack == 'R');
+  if (n == 18) {
+    int replacement = atoi(getenv("TRANSPORT_REPLACEMENT_OUT_FD"));
+    assert(dup2(replacement, 1) == 1);
+  }
   if (n == 3 && getenv("TRANSPORT_SWAP")) {
     int replacement = atoi(getenv("TRANSPORT_REPLACEMENT_FD"));
     assert(dup2(replacement, pins[0]) == pins[0]);

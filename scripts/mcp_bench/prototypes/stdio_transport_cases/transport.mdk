@@ -38,6 +38,18 @@ waitDescriptor (Lease token) direction =
     Ok fd => Ok fd
 
 export
+readDescriptor : Lease -> <Stdin> Result Error Int
+readDescriptor (Lease token) = match transportReadDescriptorRaw token
+  Err code => Err (Error code)
+  Ok fd => Ok fd
+
+export
+writeDescriptor : Lease -> <Stdout> Result Error Int
+writeDescriptor (Lease token) = match transportWriteDescriptorRaw token
+  Err code => Err (Error code)
+  Ok fd => Ok fd
+
+export
 release : Lease -> <Stdin, Stdout> Result Error Unit
 release (Lease token) = match transportReleaseRaw token
   Err code => Err (Error code)
