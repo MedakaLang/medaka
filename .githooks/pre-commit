@@ -37,6 +37,10 @@
 #      that is touched but textually unchanged does not. The per-file count
 #      ratchet over all eight comment-register rules is check 2's baseline. CI
 #      twin: test/diff_compiler_comment_shout_diff_test.mdk (#2621, #3032, #4504).
+#      A `lint-disable` directive suppresses these two rules here as it does
+#      everywhere (lint's standing escape hatch; `rule-directive-reason` requires
+#      a site-specific reason), so a suppressed shout line is not counted by this
+#      check or by its twin.
 #
 # ── #491: this hook covers ONE of five golden families outright, plus one more
 # OPPORTUNISTICALLY (check 5, only when test/bin/lex_main happens to already be
