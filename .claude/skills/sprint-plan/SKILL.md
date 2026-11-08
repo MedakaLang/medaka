@@ -78,7 +78,9 @@ deeper than this measured ~75% rework.
    Surface or §4 claim that came from a review, a spike report, a prior
    contract or a NOTES row carries the `path:line` the planner opened at THIS
    sprint's base (`Checked-at:`); a row without one is `SPIKE-FIRST`, and
-   splitting or re-modelling a slice resets the check. The same goes for every
+   splitting or re-modelling a slice resets the check. The same binds a packet
+   the orchestrator writes from a review finding: a mechanism claim taken from a
+   review row carries its `Checked-at:` or the packet is `SPIKE-FIRST`. The same goes for every
    invariant and every Out row ("at most one X per drive", "Y is out because
    Z reads it"): it cites the design section or the grep it came from, or it
    is deleted.
