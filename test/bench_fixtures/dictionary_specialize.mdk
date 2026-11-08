@@ -1,0 +1,131 @@
+-- A reachable Int lookup keeps map.get shared across two dictionary arguments.
+-- The String arms compare stdlib lookup with direct String tree descent.
+import map.{Map(..), get, has, set}
+
+manualGet : String -> Map String Int -> Option Int
+manualGet _ Tip = None
+manualGet k (Bin _ k2 v l r) =
+  if k < k2 then manualGet k l else if k > k2 then manualGet k r else Some v
+
+manualHas : String -> Map String Int -> Bool
+manualHas _ Tip = False
+manualHas k (Bin _ k2 _ l r) =
+  if k < k2 then manualHas k l else if k > k2 then manualHas k r else True
+
+makeMap : Int -> Map String Int -> Map String Int
+makeMap n m = if n == 0 then m else makeMap (n - 1) (set (intToString n) n m)
+
+chooseKey : Int -> String -> String -> String -> String
+chooseKey n a b c = match n % 5
+  0 => a
+  1 => b
+  2 => c
+  3 => "1"
+  _ => "900"
+
+valOrZero : Option Int -> Int
+valOrZero opt = optionOr 0 opt
+
+loopGenericGet : Int ->
+  Map String Int ->
+  String ->
+  String ->
+  String ->
+  Int ->
+  Int
+loopGenericGet n m a b c acc =
+  if n == 0 then
+    acc
+  else
+    loopGenericGet (n - 1) m a b c (acc + valOrZero (get (chooseKey n a b c) m))
+
+loopManualGet : Int ->
+  Map String Int ->
+  String ->
+  String ->
+  String ->
+  Int ->
+  Int
+loopManualGet n m a b c acc =
+  if n == 0 then
+    acc
+  else
+    loopManualGet
+      (n - 1)
+      m
+      a
+      b
+      c
+      (acc + valOrZero (manualGet (chooseKey n a b c) m))
+
+boolInt : Bool -> Int
+boolInt b = if b then 1 else 0
+
+loopGenericHas : Int ->
+  Map String Int ->
+  String ->
+  String ->
+  String ->
+  Int ->
+  Int
+loopGenericHas n m a b c acc =
+  if n == 0 then
+    acc
+  else
+    loopGenericHas (n - 1) m a b c (acc + boolInt (has (chooseKey n a b c) m))
+
+loopManualHas : Int ->
+  Map String Int ->
+  String ->
+  String ->
+  String ->
+  Int ->
+  Int
+loopManualHas n m a b c acc =
+  if n == 0 then
+    acc
+  else
+    loopManualHas
+      (n - 1)
+      m
+      a
+      b
+      c
+      (acc + boolInt (manualHas (chooseKey n a b c) m))
+
+makeIntMap : Int -> Map Int Int -> Map Int Int
+makeIntMap n m = if n == 0 then m else makeIntMap (n - 1) (set n n m)
+
+loopIntGet : Int -> Map Int Int -> Int -> Int
+loopIntGet n m acc =
+  if n == 0 then
+    acc
+  else
+    loopIntGet (n - 1) m (acc + valOrZero (get (n % 3000) m))
+
+runBench : String -> Int -> String -> String -> String -> <IO, Clock> Unit
+runBench mode n a b c =
+  let m = makeMap 2048 Tip
+  let beforeAlloc = allocBytes ()
+  let beforeTime = monotonicSec ()
+  let result =
+    if mode == "int-get" then
+      loopIntGet n (makeIntMap 2048 Tip) 0
+    else if mode == "generic-get" then
+      loopGenericGet n m a b c 0
+    else if mode == "manual-get" then
+      loopManualGet n m a b c 0
+    else if mode == "generic-has" then
+      loopGenericHas n m a b c 0
+    else
+      loopManualHas n m a b c 0
+  let elapsed = monotonicSec () - beforeTime
+  let allocated = allocBytes () - beforeAlloc
+  println
+    "\{mode} result=\{debug result} seconds=\{debug elapsed} bytes=\{debug allocated}"
+
+main = match args ()
+  mode :: count :: a :: b :: c :: _ => match stringToInt count
+    Some n => runBench mode n a b c
+    None => println "invalid count"
+  _ => println "usage: MODE COUNT KEY1 KEY2 KEY3"
