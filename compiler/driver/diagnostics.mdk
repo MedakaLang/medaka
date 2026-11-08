@@ -302,19 +302,17 @@ fixOfLocRepl (l, r) = Fix l r
 -- prefix strip is computed from the message — that is presentation, not identity.
 -- No machine `fix`: the hint has no single mechanical edit.
 --
--- ⚠️ NEVER re-derive the code from the message text here.  This arm used to bind
--- the code field to `_`, throw it away, and recompute one via a `startsWith` prefix
--- match on the rendered message whose `otherwise` arm returned "W-NONEXHAUSTIVE".
--- That is diagnostic IDENTITY keyed on SPELLING — design law L2
--- (`compiler/TYPECHECK-TARGET-ARCHITECTURE.md` §1: identity is resolved, never
--- re-derived from spelling) — and it was correct only by coincidence: there were
--- exactly two warnings on this channel and their messages happened to differ in
--- their first 30 characters.  A THIRD warning fell into the `otherwise` arm and was
+-- Never re-derive the code from the message text here.  Binding the code field to
+-- `_` and recomputing one via a `startsWith` prefix match on the rendered message,
+-- with an `otherwise` arm returning "W-NONEXHAUSTIVE", is diagnostic IDENTITY
+-- keyed on SPELLING — design law L2 (`compiler/TYPECHECK-TARGET-ARCHITECTURE.md`
+-- §1: identity is resolved, never re-derived from spelling).  It is correct only
+-- by coincidence while the channel carries two warnings whose messages differ in
+-- their first 30 characters; a THIRD warning falls into the `otherwise` arm and is
 -- silently relabelled a non-exhaustive-match warning: the "a new constructor is
--- swallowed by a `_` arm" shape, in the diagnostics layer.  `DIAGNOSTIC-CODES-DESIGN.md`
--- had already prescribed the right fix ("The two `setRef matchWarnings` sites
--- similarly gain `W-NONEXHAUSTIVE`.  *No chokepoint can infer these*"); this is that
--- design, restored.
+-- swallowed by a `_` arm" shape, in the diagnostics layer.  The right design is
+-- the one `DIAGNOSTIC-CODES-DESIGN.md` prescribes ("The two `setRef matchWarnings`
+-- sites similarly gain `W-NONEXHAUSTIVE`.  *No chokepoint can infer these*").
 --
 -- This channel is also the ONLY correct home for a new typecheck warning: unlike
 -- `typeErrors` (see `diagOfTypeError` above) `matchWarnings` has no sticky

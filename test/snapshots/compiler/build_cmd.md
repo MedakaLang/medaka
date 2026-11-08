@@ -2064,7 +2064,7 @@ stampDate _ = match runCommand "date" ["-u", "+%Y-%m-%d"]
   Ok (0, out, _) => trimAscii out
   _ => ""
 
--- ---- the automatic C-runtime object cache (#133, epic #2036) ------------
+-- ---- the automatic C-runtime object cache ------------------------------
 -- MEASURED attribution of hello-world's ~1.5 s `medaka build` (this tree, this
 -- box; the `[perf]` sub-rows below report it live):
 --   typecheck            0.16 s
@@ -2418,9 +2418,9 @@ clangLinkTimed job libFlags provObj perfOn tLink0 =
       -- inline-vs-prebuilt binaries are proven byte-identical by
       -- test/diff_compiler_rt_obj.sh.
       --
-      -- SINCE #133/G1 this is no longer the only way to get the prebuilt object:
-      -- an explicit MEDAKA_RT_OBJ still WINS outright (so every existing CI caller
-      -- keeps its exact behavior), but when it is unset we now consult the
+      -- This is not the only way to get the prebuilt object:
+      -- an explicit MEDAKA_RT_OBJ WINS outright (so every CI caller
+      -- keeps its exact behavior), but when it is unset we consult the
       -- automatic, self-managed, fingerprint-keyed object cache above — which is
       -- what makes the ~0.76 s saving the DEFAULT for ordinary users instead of a
       -- CI-only trick.  `cachedRtObj` fails open to "" (⇒ rtC, the inline compile).

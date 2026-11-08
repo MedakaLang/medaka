@@ -85,7 +85,7 @@ constrainedAdd _ _ acc = acc
 -- run per var/op node, so a `List String` scan was the same shape). It is
 -- built ONCE, at the end of `markWith` below, from a `List String` — every
 -- OTHER consultation site in this file (`keepIn`/`keepNotIn`, at `shadowRenames`
--- and the 78a droppable-fn computation) operates on the LIST form used to build
+-- and the droppable-fn computation) operates on the LIST form that builds
 -- `constrained`, never on `constrained` itself, so those sites are untouched by
 -- this conversion and a list remains the right shape for them.
 markNode : OrdMap Unit -> OrdMap Unit -> Expr -> Expr

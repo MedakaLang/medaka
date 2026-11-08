@@ -1,5 +1,5 @@
 # META
-source_lines=2841
+source_lines=2840
 stages=DESUGAR,MARK
 # SOURCE
 {- gate_pack.mdk — the gate SCHEDULER: `medaka gate balance`'s bin packing and
@@ -1153,16 +1153,15 @@ balRowIsWasm n (r :: rs)
    it.  As a packing rule that is right — the packer must move nothing onto a
    whole-runner row and nothing off it.  On its own, though, it leaves that row
    as the one place a `shard` value is still hand-assignable, which is exactly
-   what #2178 exists to remove.  Two hand edits were accepted in review (F3),
+   what #2178 exists to remove.  Two hand edits pass review,
    both adopted permanently by one `medaka gate balance` run, after which
-   `--check` reported "already balanced":
+   `--check` reports "already balanced":
 
      (a) move an unrelated gate ONTO engines.  The seed takes it, the packer
          repacks the other seven rows around the extra load, and the result is
          a fixed point of itself.
      (b) move `diff_compiler_engines` OFF engines.  Same adoption — and the
-         projection printed is BETTER (pole/median 1.005 against 1.073, under
-         the metric #2216 retired),
+         projection printed is BETTER (pole/median 1.005 against 1.073),
          because idling a whole runner and stacking the suite's heaviest gate
          onto a shared one is what a cost objective blind to the pin prefers.
 
@@ -2519,8 +2518,8 @@ balCompute regPath setup gates shs base runs regSrc =
 --       baseline) nor `gate balance`/(a) (only ever ask "does this registry
 --       gate have a price") looks the other way, so a gate deleted from
 --       `test/gates.toml` leaves its cost history behind forever with nothing
---       noticing (pds_test_unit_suite, removed in #2723, sat in the
---       baseline through 11 clean `gate verify` runs).
+--       noticing (a removed gate's row sits in the baseline through any
+--       number of clean `gate verify` runs).
 --
 -- Any clause may be accepted on purpose with a structured, greppable
 -- acknowledgment: a trailer line on an AUTHORED commit message in the change

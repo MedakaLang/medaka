@@ -1,5 +1,5 @@
 # META
-source_lines=6409
+source_lines=6405
 stages=DESUGAR,MARK
 # SOURCE
 -- Self-hosted resolve stage (single-file
@@ -1719,8 +1719,8 @@ scoreCand (SugQuery n lim _ _ _ _ _) c acc =
 -- (constructors start uppercase, values/types-in-scope-of-a-value-query start
 -- lowercase), so a candidate whose case class differs from the query's is
 -- never the intended correction — surfacing one is worse than suggesting
--- nothing (#514 sub-finding: string/toString, both lowercase queries,
--- surfaced the unrelated prelude constructor `RString`).
+-- nothing (a lowercase toString query must not surface the unrelated
+-- prelude constructor `RString`).
 -- (`stringSlice` ALLOCATES, so this is precomputed into `SugCand`/`SugQuery`
 -- rather than re-derived per candidate — see `SugCand`.)
 startsUpper : String -> Bool
@@ -5291,9 +5291,8 @@ useMemberBinding (m@(UseMember name _ _ _)) = (name, useMemberLocal m)
 --   * a source module that ALSO DECLARES the name yields ITSELF.  That is not a
 --     leak, it is correct: its own declaration is what a consumer's
 --     `import m.{Foo}` actually binds.
--- Measured, not argued: the retired interface-origin fixture chained deep -> `mid` ->
--- `main` with `mid` doing both, and its golden read `Baton 1 mod:mid` /
--- `iface:Relay 1 mod:mid`.
+-- Measured, not argued: an interface-origin chain deep -> `mid` -> `main`
+-- with `mid` doing both reads `Baton 1 mod:mid` / `iface:Relay 1 mod:mid`.
 keepTypeOrigins : List (String, String) ->
   List (String, String) ->
   List (String, String)
@@ -5771,16 +5770,15 @@ unqualSection ctx (SecLeft e op) = SecLeft (unqualExpr ctx e) op
 -- spellings of a claim being narrowed one file over — which is the procedure a
 -- "nothing reads this" negative always needs, because nothing else expires it.)
 --
--- ⚠️ #1227 NARROWED THIS: it used to read "FLAT (loader-less) DRIVERS GET NOTHING
--- HERE" outright.  That is no longer true for the ONE flat call site that has a
--- real module id in hand: the flat driver's prelude half, which already
--- knows its core program argument is the prelude — that is the same fact
+-- Flat (loader-less) drivers get nothing here, with ONE exception: the flat
+-- call site that has a real module id in hand, the flat driver's prelude half,
+-- which already knows its core program argument is the prelude — the same fact
 -- `stampFlatTyOrigins coreProg0 coreProg0` relies on for the OCCURRENCE layer — so
--- it now also calls `stampDeclOrigins "core" coreProgTy` here (the occurrence-
+-- it also calls `stampDeclOrigins "core" coreProgTy` here (the occurrence-
 -- stamped prelude, as returned by that call), stamping
 -- the prelude's OWN `DData`/`DNewtype`/`DTypeAlias`/`DInterface` declarations.
 --
--- What is still true, and will not stop being true without a loader-derived id:
+-- What holds without a loader-derived id:
 -- the flat driver's USER half has no module id and gets no call to
 -- this function.  Every other flat driver (any caller that hands
 -- the flat driver an empty prelude because it has already flattened
@@ -6183,10 +6181,8 @@ stampOneModule coreTypes known mid prog =
     (stampDeclOrigins mid prog)
 
 -- The FLAT (loader-less) analogue, for the entries that typecheck a program with
--- no module graph.  ⚠️ THE CONSUMER LIST HERE MOVED, 2026-08-26: it used to read
--- "`medaka check` on a no-import file, the LSP, `doc`, `check-policy`, the
--- playground buffer, the repl".  E-1 (#1115) migrated `check`, `doc` and the repl
--- onto the Module arm; what still reaches FLAT is the LSP's completion pass,
+-- no module graph.  `check`, `doc` and the repl take the Module arm; what reaches
+-- FLAT is the LSP's completion pass,
 -- `check-policy`/`manifest` (deliberately parked — `--fn <name>` is arbitrary user
 -- input looked up directly in the effect table, so it needs prelude schemes), the
 -- playground buffer, and the probe entries (`typecheck_main`, `check_batch`,

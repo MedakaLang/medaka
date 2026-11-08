@@ -1,5 +1,5 @@
 # META
-source_lines=15291
+source_lines=15288
 stages=DESUGAR,MARK
 # SOURCE
 import backend.package_identity.{IdentityPlan(..), IdentityDefect, packSite}
@@ -655,7 +655,7 @@ gapStr e reason = match e.gapMode
   Record => let _ = noteGap e reason in "0"
   Strict => panic reason
 
--- the static type of a slice-1/3 value, used to pick the print routine and the
+-- the static type of a slice-1/3 value, which picks the print routine and the
 -- int-vs-float instruction (Core IR is type-erased; for this subset the type is
 -- recoverable structurally as we emit).  `LTCon` is an ADT value — a
 -- boxed heap-cell pointer word; it never reaches an arithmetic/print site in the
@@ -864,7 +864,7 @@ data Emit = Emit {
   trmc : TrmcVerdicts,
   methodResults : OrdMap (OrdMap MethodResultFact),
   -- the scope every lifted name minted right now is attributed to, and the value
-  -- the `; mdk-module` marker carries: a module id (frontend_lexer), an impl
+  -- the `; mdk-module` marker carries: a module id, an impl
   -- group's own key (`impl:List_eq`), or `program`.
   curModule : Ref String,
   -- one gensym counter PER scope, keyed by `curModule`'s word.
@@ -1948,14 +1948,12 @@ lookupVarG e env x = match omLookup x env
 -- eager same-init forward ref: the shared global-init plan orders eager
 -- dependencies, so a surviving forward ref is either a genuine value cycle
 -- or an edge the validator missed, and the cell still holds 0.
--- ⚠️ This comment used to claim such refs are cycles that "none arise in
--- practice" and that reading 0 "is exactly the interpreter's recursive-value
--- semantics".  BOTH HALVES ARE FALSE (#553; corrected 2026-07-17).  `x = x + 1`
--- is a two-line counterexample: the interpreter BLACK-HOLES and raises
--- E-CYCLIC-VALUE (exit 1), while native silently prints 1 at exit 0 — so the
--- zero is a DEVIATION from eval, not a shared semantics.  Since #553 Stage B the
--- sort DOES follow calls (`eagerReachMap`, emit_support.mdk, over `CVar`+`CDict`
--- callees), so a surviving forward ref here is now either a genuine value cycle
+-- Reading 0 here is NOT the interpreter's recursive-value semantics, and such
+-- refs do arise.  `x = x + 1` is a two-line counterexample: the interpreter
+-- BLACK-HOLES and raises E-CYCLIC-VALUE (exit 1), while native silently prints
+-- 1 at exit 0 — so the zero is a DEVIATION from eval, not a shared semantics.
+-- The sort follows calls (`eagerReachMap`, emit_support.mdk, over `CVar`+`CDict`
+-- callees), so a surviving forward ref here is either a genuine value cycle
 -- (`x = x + 1`) or a global reached through interface-method DISPATCH (a `CMethod`
 -- head Stage B does not resolve to impl bodies) — the two residual deviations, both
 -- landing here as a silent 0 for an unboxed Int / SIGSEGV for a boxed value.  See
@@ -10229,8 +10227,8 @@ loadCaptures e env xs0 i0 = go xs0 i0
 -- (the uniform-i64 default), so non-float captures are unaffected → zero
 -- regression surface.
 -- Fixes the closure-float-capture arith soundness bug (`map (x => x * scale)`
--- with a captured float named scale, `(z => z + k)` etc., which previously did
--- INTEGER arith on boxed-float pointers → garbage).
+-- with a captured float named scale, `(z => z + k)` etc.; a capture left at
+-- LTInt would do INTEGER arith on boxed-float pointers → garbage).
 capTypeOf : OrdMap (String, LTy) -> String -> LTy
 capTypeOf env c = match omLookup c env
   Some (_, LTFloat) => LTFloat
@@ -13663,10 +13661,9 @@ valBinds (b :: rest) = if isFnBind b then valBinds rest else b :: valBinds rest
 -- other solely through their closures (`stmtsLoop = orElse stmtsCons (pure [])` ←
 -- eager; `stmtsCons = do … stmtsLoop` ← back-ref inside a `do` closure, lazy).
 
--- #623: the linear scan of `all` and the `contains` per
--- element against `names` were the only two consumers of the topo sort's two
--- `List` views of the same bindings.  `bindNameMap` + `omHasKey`/`omLookup`
--- replace both, so they are gone.
+-- `bindNameMap` + `omHasKey`/`omLookup` answer name membership and lookup over
+-- the topo sort's bindings, so neither a linear scan of `all` nor a `contains`
+-- per element against `names` is needed.
 
 -- the initial globals registry: every value binding's name registered
 -- UNinitialised (`False`) with a placeholder LTy.  The `@main` init prologue flips

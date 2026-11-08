@@ -1340,8 +1340,8 @@ applyDicts : EvalEnv (Value e) -> Value e -> List Route -> <e> Value e
 applyDicts _ v [] = v
 applyDicts env v (r :: rest) = applyDicts env (apply v (dictOfRoute env r)) rest
 
--- apply an already-built list of VDict values directly (used to forward an impl's
--- own requires into its body at a return-position RDictFwd site, Phase 83/84 #5).
+-- apply an already-built list of VDict values directly (forwards an impl's
+-- own requires into its body at a return-position RDictFwd site).
 export
 applyValues : Value e -> List (Value e) -> <e> Value e
 applyValues v [] = v

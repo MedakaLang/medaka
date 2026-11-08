@@ -1836,8 +1836,8 @@ charClassRuntimeLines = [
 -- fallback, floatToString is a HOST IMPORT: the JS host reproduces the SAME
 -- shortest-round-trip algorithm byte-for-byte via `toExponential()` (no arg — JS's own
 -- shortest half-even dtoa) re-formatted through the %.12g-style exponent threshold +
--- trailing-zero trim + the `.0` rule (test/wasm/run.js, function still named fmt12g
--- for history but ported to shortest-round-trip together with medaka_rt.c — see its own
+-- trailing-zero trim + the `.0` rule (test/wasm/run.js, function fmt12g, which
+-- implements shortest-round-trip together with medaka_rt.c — see its own
 -- header comment). This is the ONE host-dependent formatter — a clean parallel to the
 -- deferred IO/WASI host surface; a non-JS wedge target would later need the in-WAT
 -- dtoa. The host caches the formatted bytes and exposes them as (length, byte-at-index)

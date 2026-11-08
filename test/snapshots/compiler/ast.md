@@ -56,7 +56,7 @@ export
 noDeclLoc : Loc
 noDeclLoc = Loc "" 1 0 1 0
 
--- ── Type-constructor identity (#1110, A-1 carrier) ────────────────────────
+-- ── Type-constructor identity ──────────────────────────────────────────────
 -- WHERE a type-constructor head was declared.  `DICT-SEMANTICS.md` §8 I4 says
 -- a declaration's identity is `(originModule, name)` and that a bare `String`
 -- name is not a key; this is the `originModule` half, carried on the AST node
@@ -393,8 +393,8 @@ mkIdent ns origin name = map (io => Ident ns io name) (identOriginOf origin)
 -- ── TabKey: the key for a table that KEEPS its assoc-list representation ──
 -- The three registries above replace a table's REPRESENTATION as well as its
 -- key. `TabKey` is for the conversions that must keep the assoc list and
--- change ONLY the key, and A-2.3 (the universe alias and data-param-kind tables,
--- `types/typecheck.mdk`) is the first of them.
+-- change ONLY the key; the universe alias and data-param-kind tables
+-- (`types/typecheck.mdk`) are the first of them.
 -- Two independent reasons, both measured or cited rather than asserted:
 --
 -- ⚠️ "THE CONVERSIONS THAT KEEP THE ASSOC LIST" IS WHY THIS TYPE EXISTS, NOT
@@ -459,7 +459,7 @@ tabKeyOf ns origin name = match mkIdent ns origin name
 -- The BARE name inside a key, for the residual consumers that genuinely ask a
 -- name question rather than an identity question (`noImplHint`'s
 -- "is any user-declared type called this?", `rejectCyclicAliases`' name-keyed
--- dependency graph). Marked at each such call site; never used to build a
+-- dependency graph). Marked at each such call site; it never feeds a
 -- lookup key.
 export
 tabKeyName : TabKey -> String
@@ -1396,7 +1396,7 @@ firstTyLocList (t :: rest) = orElseLoc (firstTyLoc t) (firstTyLocList rest)
 --   VMulti dispatch and evaluates the bound name as the plain standalone (no
 --   narrowing).  The carried String is the standalone SYMBOL to call.
 --   A definer-shadow occurrence is marked `EMethodAt` with the BARE dispatch name
---   (P0-18, so `implForSite` finds the impl when the receiver DOES have one), and its
+--   (so `implForSite` finds the impl when the receiver DOES have one), and its
 --   RLocal fallback carries the symbol separately.  Since #2809 that symbol is
 --   populated on EVERY path: typecheck seeds it with the bare standalone name, and
 --   `private_mangle.mangleRoute` rewrites it to `<mid>__name` when the emit path

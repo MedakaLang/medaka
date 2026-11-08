@@ -421,7 +421,7 @@ findImportLoc mid ((DAttrib _ d) :: rest) = findImportLoc mid (d :: rest)
 findImportLoc mid (_ :: rest) = findImportLoc mid rest
 
 -- ── F: available-module hint enumeration ────────────────────────────────────
--- List the importable stdlib module ids — used to build the "available
+-- List the importable stdlib module ids, which build the "available
 -- modules: ..." hint on an `unknown module` error (see front_gate.mdk moduleLoadErrText /
 -- runCheckJsonCmd in medaka_cli.mdk).  Enumerates the STDLIB DIRECTORY ONLY
 -- (not the project/CWD root): the stdlib set is the stable, canonical "which
@@ -1191,7 +1191,7 @@ projectTrustedMods entry roots stdlibRoot mods =
         [canonicalizePath stdlibRoot]
         (map fst mods)
 
--- #2072 (epic #2070, R2): which of `mods` does the loader own to `stdlibRoot`?
+-- Which of `mods` does the loader own to `stdlibRoot`?
 --
 -- 🚨 THIS IS NOT `projectTrustedMods` AND MUST NOT BE MERGED WITH IT, even though
 -- both walk `trustedModsGo`.  They answer different questions and have different
@@ -1400,10 +1400,10 @@ underDir dir path = startsWith "\{dir}/" path
 
 -- Load a root file + transitive deps, dependency-first, WITHOUT the file paths.
 -- A projection of `loadProgramFilesE` (disk-only read, paths dropped) rather than a
--- second DFS: until #100 this had its own DFS helpers, a
--- twin of the walk below, which is exactly the parallel-driver shape that lets a
--- fix land in one copy and silently miss the other.  Same order, same cycle
--- detection — there is only one implementation of either now.
+-- second DFS: a separate DFS would be a twin of the walk below, which is
+-- exactly the parallel-driver shape that lets a fix land in one copy and
+-- silently miss the other.  Same order, same cycle detection — there is
+-- only one implementation of either.
 export
 loadProgram : String ->
   List String ->

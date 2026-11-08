@@ -228,7 +228,7 @@ reachableNames decls =
   seen
 
 -- name -> refs(body) as a HashMap (multi-clause defs merged). O(1)
--- setInPlace/get; replaces the old O(N²) assoc-list version. Ref-list order
+-- setInPlace/get, where an assoc list would be O(N²). Ref-list order
 -- decides only which first reach a name records, never whether it is reached.
 -- Each ref is canonicalized against the defined set so a post-mangle bare
 -- prelude reference (`not`) resolves to `core__not`.

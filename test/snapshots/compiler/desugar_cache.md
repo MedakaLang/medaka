@@ -2,19 +2,19 @@
 source_lines=108
 stages=DESUGAR,MARK
 # SOURCE
--- Source-keyed memoization of `desugar (parsePrelude src)` (#2234, S-1).
+-- Source-keyed memoization of `desugar (parsePrelude src)`.
 --
--- `parse_cache.mdk` already memoizes the prelude PARSE by source string, but
--- every one of its call sites re-ran `desugar` on the (memoized) parse result
--- -- so desugar was still paid once per call site rather than once per
--- process. This module is the second tier: same shape, same justification,
+-- `parse_cache.mdk` memoizes the prelude PARSE by source string; re-running
+-- `desugar` on the (memoized) parse result at every call site would pay desugar
+-- once per call site rather than once per process. This module is the
+-- second tier: same shape, same justification,
 -- one level up the pipeline -- keyed on the SAME source string, since equal
 -- source parses (and therefore desugars) to equal decls.
 --
 -- Deliberately a SIBLING of `parse_cache.mdk`, not an extension of it, so the
 -- two tiers stay visually distinct at the call site: `parsePrelude` is the
--- raw-parse tier, `desugaredPrelude` is the parsed+desugared tier. A future
--- typechecked-prelude artifact (S-2) attaches the same way: a third field/Ref
+-- raw-parse tier, `desugaredPrelude` is the parsed+desugared tier. A
+-- typechecked-prelude artifact would attach the same way: a third field/Ref
 -- keyed by this same `src` string, in a sibling `typecheck_cache.mdk` (or
 -- alongside this one) -- it should not need to rework this cache's shape.
 --

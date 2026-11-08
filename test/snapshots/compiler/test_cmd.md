@@ -1,5 +1,5 @@
 # META
-source_lines=5345
+source_lines=5343
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/tools/test_cmd.mdk — `medaka test` logic (doctests + property tests),
@@ -2122,11 +2122,9 @@ singleRootId roots target =
   let deps = readDeps (findProjectRootOrSelf (dirOf target))
   canonicalPathId deps roots target
 
--- DRIVER-COLLAPSE Phase 1+3 note on the dict-set: the old
--- externally-built dict-set (preludeReturnPosDictNames ++ constrainedSigNames, with
--- arg-position helpers excluded to keep the `neq`-hang closed) is gone — the
--- single-file arms route through elaborateModules, which OWNS the
--- equivalent return-position dict-set via its own `moduleDictNames`.  The
+-- Note on the dict-set: the single-file arms take no externally-built
+-- dict-set; they route through elaborateModules, which OWNS the
+-- return-position dict-set via its own `moduleDictNames`.  The
 -- `medaka test stdlib/core.mdk` canary guards the neq-hang.
 
 -- Mirror of compiler/frontend/ast.mdk's

@@ -1,4 +1,4 @@
--- Single-file per-stage timing driver for the two INTERPRETERS (issue #887, P3).
+-- Single-file per-stage timing driver for the two INTERPRETERS.
 --
 --   MEDAKA_PERF=1 medaka run compiler/entries/profile_eval_main.mdk \
 --       stdlib/runtime.mdk stdlib/core.mdk <target.mdk>

@@ -543,7 +543,7 @@ initialRows ((Arm pat _ _) :: rest) i =
 -- (only leaf emission differs: bytecode SWITCH vs LLVM switch/br).
 -- The `List Bool` is indexed BY ARM INDEX, and the recursion looks a leaf's arm
 -- up in it — which, as a list, cost O(i) per leaf and O(N²) over an N-arm match
--- (per-leaf list indexing; the second half of #408, see `guardSet`).  The exported entry
+-- (per-leaf list indexing; see `guardSet`).  The exported entry
 -- keeps the caller-facing `List Bool` and converts it ONCE, at the top, into the
 -- membership set the recursion actually threads.
 -- [site] is what every miss leaf of the tree raises.

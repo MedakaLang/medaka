@@ -1199,7 +1199,7 @@ dispIsSatRootCall cf root arity e = match flattenApp e []
   (CVar f _, args) => cf f == root && listLen args == arity
   _ => False
 
--- does `e` mention `root` as a call head anywhere (used to keep cons HEADS
+-- does `e` mention `root` as a call head anywhere (keeps cons HEADS
 -- root-free so the cell's lead fields don't themselves re-enter the spine)?
 export
 dispCallsRoot : (String -> String) -> String -> CExpr -> Bool

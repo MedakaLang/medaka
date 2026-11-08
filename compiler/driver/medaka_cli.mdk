@@ -1370,14 +1370,14 @@ runTargetGate jsonMode rel target pathMap mods analysis =
 -- flags, and everything from there on — the entry file plus every token
 -- after it — passes through completely untouched.
 --
--- 🚨 FORMER KNOWN DEFECT, now fixed.  `runArgvFilter` used to filter the
--- WHOLE argv, so a `--json`/`--release`/`--allow-internal`/`--types` token
--- belonging to the USER PROGRAM (`medaka run argv.mdk --json`) was silently
--- eaten before it reached `progArgsRef` — contradicts docs/ops/
--- CLI-CONFORMANCE.md §4 D-2(b) ("everything after the first positional is
--- the program's argv"). Now it stops recursing at the first non-flag token
--- and returns the remainder verbatim, so `medaka run argv.mdk --json a b`
--- delivers `["--json", "a", "b"]` to the program.
+-- `runArgvFilter` must not filter the WHOLE argv: a `--json`/`--release`/
+-- `--allow-internal`/`--types` token belonging to the USER PROGRAM
+-- (`medaka run argv.mdk --json`) would be eaten before it reached
+-- `progArgsRef`, contradicting docs/ops/CLI-CONFORMANCE.md §4 D-2(b)
+-- ("everything after the first positional is the program's argv"). It stops
+-- recursing at the first non-flag token and returns the remainder verbatim,
+-- so `medaka run argv.mdk --json a b` delivers `["--json", "a", "b"]` to the
+-- program.
 --
 -- `--types` is `check`'s flag, not `run`'s (`runRunCmd` never reads it), but
 -- it was in the shared filter's arm list before the entry file and removing
@@ -1505,7 +1505,7 @@ requireArgs sp argv = match parseArgs sp argv
 -- in `checkJsonFile` (driver.diagnostics), shared with the `medaka mcp`
 -- medaka_check tool.  This driver prints the JSON and gates the exit code, and
 -- on a clean program folds in the selected profile's refusal (`checkTargetJson`).
--- #333: `target` is `readFile`'d FIRST (mirrors the medaka_check MCP handler,
+-- `target` is `readFile`'d FIRST (mirrors the medaka_check MCP handler,
 -- `runCheckTool` in tools/mcp.mdk) so a nonexistent/unreadable path reports a
 -- file-not-found diagnostic instead of falling into `checkJsonFile`'s import
 -- loader, which otherwise misreports it as an unknown-module R-MODULE-LOAD
@@ -1786,7 +1786,7 @@ emitHiddenDiagNote n =
 -- (which captures stderr ALONE) caught it.  Deferring the rendering to the emit
 -- site is what lets one carrier serve both.
 --
--- #2400 / F4.  Unlike a coherence-only filter, it
+-- Unlike a coherence-only filter, it
 -- filters `diagIsWarn`, and it is the ONLY place `run`/`build` widen past
 -- `runBuildWarnCodes`.  (Its call site — `run`'s single-file arm — is
 -- single-module, so nothing on the multi-module path lost a filter; those arms
@@ -1987,8 +1987,7 @@ assertFmtNoDashTargets (x :: rest) =
   else
     assertFmtNoDashTargets rest
 
--- The three modes are LAST-WINS (the pre-migration parser's behaviour:
--- each arm overwrote `mode`).  `Args.given` keeps argv order and records the
+-- The three modes are LAST-WINS (each arm overwrites `mode`).  `Args.given` keeps argv order and records the
 -- CANONICAL name whichever spelling was typed, so `-w` lands here as
 -- `--write`.  Default is `FmtCheck`.
 fmtModeOf : Args -> FmtMode
@@ -2094,9 +2093,8 @@ fmtArgSpec = spec "fmt" [
 -- rewrite.  `snapshot` already refuses its own mode conflict rather than
 -- guessing (`snapshotMode`); this mirrors that message.
 -- Reads RAW argv (not the parsed `Args`) on purpose — see `runFmtCmd`'s
--- ORDER note.  `contains` is the same "appears anywhere in argv" test the
--- retired flag-presence helper performed, spelled with the helper the file already
--- imports.
+-- ORDER note.  `contains` is the "appears anywhere in argv" test, spelled
+-- with the helper the file already imports.
 fmtModeConflict : List String -> List String
 fmtModeConflict argv =
   let writeOn = contains "--write" argv || contains "-w" argv
@@ -2238,7 +2236,7 @@ splitCodemodArgv (tok :: rest) mode cargs paths =
     splitCodemodArgv rest mode cargs (tok :: paths)
 
 -- `--flag=value` split for a codemod flag: ANY `--`-shaped token with an `=`,
--- since the name set is per-codemod (contrast the shared flag splitter, which is told
+-- since the name set is per-codemod (unlike the shared flag splitter, which is told
 -- which names to split).  A leading `=` (`--=v`) is not a flag name; leave it
 -- to the codemod's own `mk` to reject by name.
 codemodFlagEq : String -> Option (String, String)
@@ -2873,19 +2871,19 @@ runRunCmd argv =
     [] =>
       runAbort
         "usage: medaka run [--json] [--allow-internal] [--release] [--target <profile>] <file.mdk | -> [args...]"
-    -- #219: a leading-`-` token the flag scan didn't recognize (e.g. `-e`) used
-    -- to fall through as the entry `target`, so the loader rejected it as
+    -- A leading-`-` token the flag scan didn't recognize (e.g. `-e`) must not
+    -- fall through as the entry `target`: the loader would reject it as
     -- "unknown module: -e" — a message that sends the reader debugging a
     -- module path for what is actually a typo'd/unsupported flag. Report it
     -- as a flag error instead, mirroring `runFmtCmd`'s "-"-prefix detection
-    -- (the fmt argument parser) and its shared C2 wording. Only the FIRST
+    -- (the fmt argument parser) and its shared wording. Only the FIRST
     -- positional is checked — anything after it is the program's own
     -- passthrough args (ARGS NOTE above), which may legitimately start with
     -- `-`.
     target :: _ if target /= "-"
       && stringLength target > 0
       && stringSlice 0 1 target == "-" =>
-      -- C2: same event, the shared wording.  This stays a check on the FIRST
+      -- Same event, the shared wording.  This stays a check on the FIRST
       -- positional only — everything after it is the program's own argv,
       -- `--`-shaped or not (`medaka run argv.mdk -- --foo` must still deliver
       -- ["--", "--foo"]), so `run` must NOT route its whole argv through
@@ -3214,10 +3212,9 @@ checkedFacts report = match report.trChecked
 
 runTestCmd : List String -> <IO> Unit
 runTestCmd argv0 =
-  -- C1: the old hand-rolled value/target readers read the space form only,
-  -- so `--filter=zzz` was rejected as an unknown flag (loud, but still one of
-  -- the two spellings C1 requires every value flag to take).  #2316's own
-  -- check and that normalisation are both `args.mdk`'s job now.
+  -- Every value flag takes both spellings, so `--filter=zzz` and
+  -- `--filter zzz` must both parse; that normalisation and the unknown-flag
+  -- check are `args.mdk`'s job.
   let a = requireArgs testArgSpec argv0
   if flag "--props-worker" a then
     flushStaleNoticeProse ()
@@ -3501,10 +3498,9 @@ docArgSpec =
 
 runDocCmd : List String -> <IO> Unit
 runDocCmd argv =
-  -- C2: same AS-FILENAME hole `check` had (the old shared flag filter passed
-  -- an unknown token through as the target).  `--json`/`--types`/`--release`,
-  -- which that filter silently ate here (§5c: "accepted and silently
-  -- ignored"), are unknown to `doc` and rejected as such.
+  -- An unknown token must never pass through as the target, and
+  -- `--json`/`--types`/`--release` (§5c: "accepted and silently ignored") are
+  -- unknown to `doc` and rejected as such.
   let a = requireArgs docArgSpec argv
   match flagValue "--out" a
     Some dir => runDocLibraryTargets dir a.positionals
@@ -4080,9 +4076,9 @@ runLintTargets a =
   -- edge included).  `.githooks/pre-commit:164` uses `--deny=…` and
   -- `test/snapshot_bless.sh` uses the space form `--stages …`; both
   -- still land on the same names.
-  -- C2: `lint`'s SILENT-ACCEPT cell — the old target scan skipped every `--`-shaped
-  -- token, so `medaka lint --zzz ok.mdk` printed nothing and exited 0,
-  -- indistinguishable from a clean run.
+  -- An unknown `--`-shaped token must be rejected: skipping it would make
+  -- `medaka lint --zzz ok.mdk` print nothing and exit 0, indistinguishable
+  -- from a clean run.
   let disableNames = lintNamesOf "--disable" a
   let onlyNames = lintNamesOf "--only" a
   let denyNames = lintNamesOf "--deny" a
@@ -4331,8 +4327,8 @@ isLintParseDiagnostic : Diag -> Bool
 isLintParseDiagnostic (Diag _ code _ _ _ _) = diagIdIsSyntax code
 
 -- #1173 rejected the SPACE form of `--disable`/`--only`/`--deny` outright,
--- because the old target scan skipped any `--`-prefixed token without
--- consuming a following value, so `--deny rule-name` left `rule-name` behind
+-- because a target scan that skips any `--`-prefixed token without
+-- consuming a following value leaves `rule-name` behind after `--deny rule-name`
 -- as an ordinary lint TARGET with the flag applied to nothing and no
 -- diagnostic saying so.  CLI-CONFORMANCE.md C1 supersedes that ruling: BOTH
 -- spellings are accepted by every value-taking flag of every verb, and
@@ -4513,11 +4509,10 @@ snapshotArgSpec =
 
 runSnapshotCmd : List String -> <IO> Unit
 runSnapshotCmd argv0 =
-  -- C1: the old flag reader read only the space form, so `--stages=parse`
-  -- was SILENTLY DROPPED — every stage rendered and nothing said so.
-  -- C2: the old target scan skipped every unrecognized `--`-shaped token, so an
-  -- unknown flag was either swallowed by the mode-missing usage line
-  -- (REJECT-VAGUE) or, WITH a mode present, dropped without a word.
+  -- Both `--stages=parse` and `--stages parse` must take effect (dropping the
+  -- `=` form would render every stage and say nothing), and an unrecognized
+  -- `--`-shaped token must be rejected (otherwise it is swallowed by the
+  -- mode-missing usage line or, WITH a mode present, dropped without a word).
   let a = requireArgs snapshotArgSpec argv0
   let root = match flagValue "--root" a
     Some r => r

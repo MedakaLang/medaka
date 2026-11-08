@@ -290,10 +290,10 @@ collectKept ((None, _) :: rest) = collectKept rest
 collectKept ((Some a, _) :: rest) = a :: collectKept rest
 
 -- Order-preserving dedupe (keep first) — a rename can make two atoms identical.
--- #242: routed through the canonical O(n·log n) `support.util.dedupBy` (was a
--- private O(n²) `List`-as-a-set scan).  Both the label and the payload are
+-- Routed through the canonical O(n·log n) `support.util.dedupBy`, not a
+-- private O(n²) `List`-as-a-set scan.  Both the label and the payload are
 -- unconstrained Strings, so the label is length-prefixed and the `Option` is
--- tagged — the encoding is injective, matching the old equality exactly.
+-- tagged — the encoding is injective, matching the equality exactly.
 dedupeAtoms : List EffAtomTy -> List EffAtomTy
 dedupeAtoms xs = dedupBy atomKey xs
 

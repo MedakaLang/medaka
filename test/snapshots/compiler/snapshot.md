@@ -489,8 +489,8 @@ parseErrText line col msg =
   "parse error at \{intToString line}:\{intToString col}: \{msg}\n"
 
 -- Marked against the DESUGARED prelude, which is exactly what the pipeline does
--- (`marker.mdk` runs after desugar+resolve) and exactly what the old mark_main probe
--- did (`markWithPrelude (desugar (parse core.mdk)) (desugar (parse target))`).
+-- (`marker.mdk` runs after desugar+resolve):
+-- `markWithPrelude (desugar (parse core.mdk)) (desugar (parse target))`.
 markOf : List Decl -> List Decl -> String
 markOf coreDecls d = programToSexp (markWithPrelude coreDecls d)
 

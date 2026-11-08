@@ -1,5 +1,5 @@
 # META
-source_lines=1849
+source_lines=1847
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/tools/doc.mdk — the native `medaka doc` documentation extractor.
@@ -1519,11 +1519,9 @@ renderModulePage (ModuleDoc name header entries _) =
 --
 -- Clause ordering matters and is not cosmetic: a type that IS declared keeps
 -- its impls beside its `data` declaration rather than scattering them to a
--- module that merely operates on it.  The original instance was `Option`/
--- `Result`, declared in `core.mdk` while one-entry `option.mdk`/`result.mdk`
--- also existed; those two modules are gone, so that pair no longer
--- exercises the ordering.  The rule is unchanged and still load-bearing for
--- any core-declared type an operating module merely mentions.
+-- module that merely operates on it.  The rule is load-bearing for any
+-- core-declared type (such as `Option`/`Result`) that an operating module
+-- merely mentions.
 export
 rebucketLibraryImpls : List ModuleDoc -> List ModuleDoc
 rebucketLibraryImpls mds =

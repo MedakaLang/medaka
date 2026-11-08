@@ -1158,7 +1158,7 @@ canonFn prog n =
 
 -- ── program entry ────────────────────────────────────────────────────────────
 -- Names of lifted defines whose body is fully determined by the name (the eta-wrap
--- ctor `$mdk_wctor_<C>` and extern `$mdk_ext_<name>` closures) — used to dedup so a
+-- ctor `$mdk_wctor_<C>` and extern `$mdk_ext_<name>` closures) — they dedup so a
 -- ctor/extern referenced point-free at MORE THAN ONE site emits its lifted (func …)
 -- ONCE.  `noteFuncRef` already deduped the matching `(elem declare)`, but `addLifted`
 -- did not dedup the define, so a second use-site duplicated the func → "duplicate func
@@ -4251,8 +4251,7 @@ emitLocalDictRef prog env d name routes args end =
 -- (`call $mdk_impl_*` / `call $fn`) carrying ONLY the dict words, no value args and no
 -- closure capture → wasm stack underflow at validate (`not enough arguments on the
 -- stack for call`).  (This is the wasm peer of the LLVM emitDictValue/emitMethodValue
--- fix — EMITTER-GAPS E23; distinct from #18/E18, the shadowed-local case that stays a
--- plain EVar.)
+-- fix; the shadowed-local case stays a plain EVar.)
 --
 -- FIX: ETA-EXPAND the occurrence to a synthetic lambda `\a0..a(k-1) -> head a0..a(k-1)`
 -- and lower it through emitClosure — the universal W4 closure path.  emitClosure (a)
@@ -10437,7 +10436,7 @@ collectArmLocals (CArmAlt pat guards _) =
 
 collectGuardLocals : CGuard -> List String
 collectGuardLocals (CGBool g) = collectExprLocals g
--- #379: the guard stash local is the slot emitGuardChainRef evaluates the RHS into before
+-- The guard stash local is the slot emitGuardChainRef evaluates the RHS into before
 -- refutably matching `p` against it — declared here so it rides the normal body-local
 -- path (dedupKeep collapses the repeats when a function has several such guards).
 collectGuardLocals (CGBind p e) = patBinders p ++ collectExprLocals e

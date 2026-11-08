@@ -32,7 +32,7 @@ import types.extern_source.{externSourceHeadRows}
 -- Because emit runs only AFTER a clean analyze, a well-typed program never reaches
 -- the emit-panic path.
 --
--- HOW MANY TIMES IT RUNS (S2/#2442 — this line used to read "ONCE" and was wrong).
+-- How many times each stage runs.
 -- Per invocation, over the user's program:
 --   `analyze` — parsed + loaded ONCE (`run`'s `loadProgramFilesLocatedCachedE`, threaded downstream),
 --     typechecked ONCE (`fileFront`/`analyzeProject`), a drive that also judges
