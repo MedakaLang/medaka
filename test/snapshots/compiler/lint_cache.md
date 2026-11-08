@@ -1,5 +1,5 @@
 # META
-source_lines=524
+source_lines=527
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/tools/lint_cache.mdk — the on-disk cache behind `medaka lint --cache` (#395).
@@ -65,7 +65,9 @@ import u64 as U64
 import tools.lint_core.{
   Finding(..), Directive(..), DirScope(..), Summary(..), noFix
 }
-import tools.lint_index.{Answer(..), makeStagingDir, stageAndRename}
+import tools.lint_index.{
+  Answer(..), makeStagingDir, stageAndRename, lintCacheBaseOf
+}
 import support.util.{joinWith, listLen, filterList}
 import support.char.{isAlnum}
 import support.sexp_value.{
@@ -172,10 +174,11 @@ ruleSetStamp _ = resultOr "" (hashFile (executablePath ()))
 -- ── shard paths ──────────────────────────────────────────────────────────────
 
 -- The cache lives next to the project's `medaka.toml` (the caller resolves that
--- root) and is gitignored.
+-- root) and is gitignored, unless `MEDAKA_LINT_CACHE_DIR` redirects it
+-- (`lintCacheBaseOf`).
 export
-cacheDirOf : String -> String
-cacheDirOf root = "\{root}/.medaka/lint-cache"
+cacheDirOf : String -> String -> String
+cacheDirOf override root = "\{lintCacheBaseOf override root}/lint-cache"
 
 -- A source path → its shard filename.  Flattened (the cache dir is flat) and
 -- disambiguated by a hash of the FULL path, since sanitising alone would collide
@@ -533,7 +536,7 @@ ensureCacheDir cacheDir =
 (DUse false (UseGroup ("path") ((mem "dirname" false))))
 (DUse false (UseAlias ("u64") "U64"))
 (DUse false (UseGroup ("tools" "lint_core") ((mem "Finding" true) (mem "Directive" true) (mem "DirScope" true) (mem "Summary" true) (mem "noFix" false))))
-(DUse false (UseGroup ("tools" "lint_index") ((mem "Answer" true) (mem "makeStagingDir" false) (mem "stageAndRename" false))))
+(DUse false (UseGroup ("tools" "lint_index") ((mem "Answer" true) (mem "makeStagingDir" false) (mem "stageAndRename" false) (mem "lintCacheBaseOf" false))))
 (DUse false (UseGroup ("support" "util") ((mem "joinWith" false) (mem "listLen" false) (mem "filterList" false))))
 (DUse false (UseGroup ("support" "char") ((mem "isAlnum" false))))
 (DUse false (UseGroup ("support" "sexp_value") ((mem "SexpCursor" false) (mem "atomText" false) (mem "cursorOf" false) (mem "cursorFailed" false) (mem "cursorAtEnd" false) (mem "cursorOpen" false) (mem "cursorClose" false) (mem "cursorInt" false) (mem "cursorAtom" false) (mem "cursorChar" false) (mem "cursorList" false) (mem "cursorPeek" false) (mem "cursorAdvance" false) (mem "cursorFail" false) (mem "isCloseByte" false))))
@@ -551,8 +554,8 @@ ensureCacheDir cacheDir =
 (DFunDef false "contentHashOf" ((PVar "src")) (EApp (EVar "hashStringHex") (EVar "src")))
 (DTypeSig true "ruleSetStamp" (TyFun (TyCon "Unit") (TyEffect ("IO") None (TyCon "String"))))
 (DFunDef false "ruleSetStamp" (PWild) (EApp (EApp (EVar "resultOr") (ELit (LString ""))) (EApp (EVar "hashFile") (EApp (EVar "executablePath") (ELit LUnit)))))
-(DTypeSig true "cacheDirOf" (TyFun (TyCon "String") (TyCon "String")))
-(DFunDef false "cacheDirOf" ((PVar "root")) (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "root"))) (ELit (LString "/.medaka/lint-cache"))))
+(DTypeSig true "cacheDirOf" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
+(DFunDef false "cacheDirOf" ((PVar "override") (PVar "root")) (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EApp (EVar "lintCacheBaseOf") (EVar "override")) (EVar "root")))) (ELit (LString "/lint-cache"))))
 (DTypeSig false "shardPathOf" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
 (DFunDef false "shardPathOf" ((PVar "cacheDir") (PVar "srcPath")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "cacheDir"))) (ELit (LString "/"))) (EApp (EVar "$core.display") (EApp (EVar "sanitizePath") (EVar "srcPath")))) (ELit (LString "-"))) (EApp (EVar "$core.display") (EApp (EVar "hashString") (EVar "srcPath")))) (ELit (LString ".sx"))))
 (DTypeSig false "sanitizePath" (TyFun (TyCon "String") (TyCon "String")))
@@ -627,7 +630,7 @@ ensureCacheDir cacheDir =
 (DUse false (UseGroup ("path") ((mem "dirname" false))))
 (DUse false (UseAlias ("u64") "U64"))
 (DUse false (UseGroup ("tools" "lint_core") ((mem "Finding" true) (mem "Directive" true) (mem "DirScope" true) (mem "Summary" true) (mem "noFix" false))))
-(DUse false (UseGroup ("tools" "lint_index") ((mem "Answer" true) (mem "makeStagingDir" false) (mem "stageAndRename" false))))
+(DUse false (UseGroup ("tools" "lint_index") ((mem "Answer" true) (mem "makeStagingDir" false) (mem "stageAndRename" false) (mem "lintCacheBaseOf" false))))
 (DUse false (UseGroup ("support" "util") ((mem "joinWith" false) (mem "listLen" false) (mem "filterList" false))))
 (DUse false (UseGroup ("support" "char") ((mem "isAlnum" false))))
 (DUse false (UseGroup ("support" "sexp_value") ((mem "SexpCursor" false) (mem "atomText" false) (mem "cursorOf" false) (mem "cursorFailed" false) (mem "cursorAtEnd" false) (mem "cursorOpen" false) (mem "cursorClose" false) (mem "cursorInt" false) (mem "cursorAtom" false) (mem "cursorChar" false) (mem "cursorList" false) (mem "cursorPeek" false) (mem "cursorAdvance" false) (mem "cursorFail" false) (mem "isCloseByte" false))))
@@ -645,8 +648,8 @@ ensureCacheDir cacheDir =
 (DFunDef false "contentHashOf" ((PVar "src")) (EApp (EVar "hashStringHex") (EVar "src")))
 (DTypeSig true "ruleSetStamp" (TyFun (TyCon "Unit") (TyEffect ("IO") None (TyCon "String"))))
 (DFunDef false "ruleSetStamp" (PWild) (EApp (EApp (EVar "resultOr") (ELit (LString ""))) (EApp (EVar "hashFile") (EApp (EVar "executablePath") (ELit LUnit)))))
-(DTypeSig true "cacheDirOf" (TyFun (TyCon "String") (TyCon "String")))
-(DFunDef false "cacheDirOf" ((PVar "root")) (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "root"))) (ELit (LString "/.medaka/lint-cache"))))
+(DTypeSig true "cacheDirOf" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
+(DFunDef false "cacheDirOf" ((PVar "override") (PVar "root")) (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EApp (EVar "lintCacheBaseOf") (EVar "override")) (EVar "root")))) (ELit (LString "/lint-cache"))))
 (DTypeSig false "shardPathOf" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
 (DFunDef false "shardPathOf" ((PVar "cacheDir") (PVar "srcPath")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "cacheDir"))) (ELit (LString "/"))) (EApp (EVar "$core.display") (EApp (EVar "sanitizePath") (EVar "srcPath")))) (ELit (LString "-"))) (EApp (EVar "$core.display") (EApp (EVar "hashString") (EVar "srcPath")))) (ELit (LString ".sx"))))
 (DTypeSig false "sanitizePath" (TyFun (TyCon "String") (TyCon "String")))

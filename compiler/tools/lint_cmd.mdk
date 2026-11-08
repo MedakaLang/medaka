@@ -107,7 +107,7 @@ import tools.lint_core.{
   stdlibRecorded,
   stdlibAnswersHold,
 }
-import tools.lint_index.{Answer(..)}
+import tools.lint_index.{Answer(..), lintCacheOverride}
 import tools.lint_cache.{
   LintEntry(..),
   ShardLoad(..),
@@ -430,7 +430,10 @@ lintCacheCtx True False =
   -- An empty stamp means the binary could not be read, so the rule set cannot
   -- be identified — the one input that makes a hit meaningful is missing.
   -- Decline rather than share a cache across unknown rule sets.
-  if binStamp == "" then None else Some (cacheDirOf root, binStamp)
+  if binStamp == "" then
+    None
+  else
+    Some (cacheDirOf (lintCacheOverride ()) root, binStamp)
 
 -- `medaka lint --json`: run the lint pipeline over every resolved target file
 -- and emit the SAME `{"files":[{"file":...,"diagnostics":[...]}]}` envelope

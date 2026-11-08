@@ -72,6 +72,13 @@ CROSS_ROOTS="compiler stdlib sqlite"
 # invocation of it -- this gate's and the hook's -- runs at the repo root.
 cd "$ROOT" || exit 2
 
+# The project index shards go under a scratch directory, not into every linted
+# root's .medaka/ (gitignored, so a leftover is invisible to git status).
+LINT_CACHE_SCRATCH="$(mktemp -d)"
+trap 'rm -rf "$LINT_CACHE_SCRATCH"' EXIT INT TERM
+MEDAKA_LINT_CACHE_DIR="$LINT_CACHE_SCRATCH"
+export MEDAKA_LINT_CACHE_DIR
+
 rule_names() { "$MEDAKA" lint --list-rules --names "$@" 2>/dev/null; }
 . "$ROOT/test/lint_rule_lists.sh"
 
