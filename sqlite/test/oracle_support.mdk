@@ -113,9 +113,8 @@ outLines : String -> List String
 -- lint-disable-next-line rule-stdlib-reimpl
 outLines out = dropWhileEnd (== "") (lines out)
 
-{- | The typed_line shell function of the retired `typed_oracle.sh`: one
-   `sqlite3` `id|name|age` row rendered in `query_demo.mdk`'s own form, with an
-   empty age column (SQL NULL) becoming `None`.
+{- | Render one `sqlite3` `id|name|age` row in `query_demo.mdk`'s own form,
+   with an empty age column (SQL NULL) becoming `None`.
 
    A row of any other shape renders as a self-describing marker rather than
    silently as something plausible, so a column-list change fails the row's

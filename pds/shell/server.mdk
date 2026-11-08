@@ -2658,7 +2658,7 @@ data RequestTrace = RequestTrace String String String Float
 {- | The trace for a request that reached the framer.
 
    A buffer that did not parse still gets one, with empty strings for the
-   method and target it never supplied (logToken renders those as `-`): a
+   method and target it never supplied (the access log renders those as `-`): a
    buffer this server answers 400 is a request, and leaving it out of the log
    is the silence this instrumentation exists to remove. -}
 traceFor : Result HttpParseFailure Request -> String -> Float -> RequestTrace

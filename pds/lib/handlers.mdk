@@ -1396,7 +1396,7 @@ applyGetRecord account store params = do
 -- ── com.atproto.repo.listRecords ────────────────────────────────────────────
 
 {- | atproto's `reverse` is `false` (descending record key, newest first) by
-   default and `true` for ascending. collectionEntries yields ascending, so
+   default and `true` for ascending. A collection's entries come out ascending, so
    the default direction is the reversed one. -}
 requireReverse : List QueryParam -> Result Response Bool
 requireReverse params = do

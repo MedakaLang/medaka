@@ -1006,7 +1006,7 @@ delete x xs = deleteBy (==) x xs
 -- > delete 9 [1, 2]
 -- [1, 2]
 
--- Set-like operations (`union` / intersect / `difference`) are deliberately
+-- Set-like operations (`union`, `difference` and intersection) are deliberately
 -- absent: an `Eq`-based list version is `O(n*m)`, and `set.Set` already does
 -- each in `O(n log m)` with the same semantics.  Reach for `set`, or
 -- `hash_set` when the element is `Hashable`.

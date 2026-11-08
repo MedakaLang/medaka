@@ -274,7 +274,7 @@ preflightCell label target requestedHeaders =
    answers an EMPTY allowance rather than the client's own bytes.
 
    The value here is a TAB, which the inbound `http.validFieldValue` admits
-   and the outbound `http.validResponseValue` (`32..126`) refuses. That gap used to
+   and the outbound `http.validResponseValue` (`32..126`) refuses. Echoing it would
    be a `panic` reachable from any unauthenticated client. The allowance is
    asserted TERMINATED, so a response that echoed `a<TAB>b` back cannot
    satisfy it by prefix — and the drop is pure, so all three engines owe the
