@@ -1,0 +1,73 @@
+import transport.{
+  Lease, acquire, tryRead, tryWrite, waitDescriptor, release, invalidHandle,
+  ReadStep(..), WriteStep(..)
+}
+import bytes as B
+
+require : Bool -> String -> Unit
+require condition message = if condition then () else panic message
+
+expectBlocked : Lease -> <Stdin> Unit
+expectBlocked lease = match tryRead lease 4
+  Ok WouldBlock => ()
+  _ => panic "empty input was not would-block"
+
+checkBounds : Lease -> <Stdin, Stdout> Unit
+checkBounds lease =
+  let chunk = B.fromU8Array [|0, 255, 65|]
+  require (isErr (tryRead lease 0)) "zero read accepted"
+  require (isErr (tryRead lease 4097)) "oversized read accepted"
+  require (isErr (tryWrite lease chunk (-1) 1)) "negative offset accepted"
+  require (isErr (tryWrite lease chunk 0 (-1))) "negative count accepted"
+  require (isErr (tryWrite lease chunk 2 2)) "outside window accepted"
+  require (isErr (tryWrite lease chunk 0 4097)) "oversized write accepted"
+  require (isErr (waitDescriptor lease 2)) "invalid direction accepted"
+  require (isErr (waitDescriptor lease (-1))) "negative direction accepted"
+  require (isErr (waitDescriptor lease 4294967296)) "wide direction narrowed"
+  match tryWrite lease chunk 3 0
+    Ok (Committed 0) => ()
+    _ => panic "empty write rejected"
+
+echo : Lease -> Int -> <Stdin, Stdout> Unit
+echo lease size = match tryRead lease size
+  Ok (Data chunk) =>
+    require (B.length chunk == size) "fragment length changed"
+    match tryWrite lease chunk 0 1
+      Ok (Committed 1) => match tryWrite lease chunk 1 (size - 1)
+        Ok (Committed n) => require (n == size - 1) "suffix count changed"
+        _ => panic "suffix write failed"
+      _ => panic "prefix write failed"
+  Err _ => ()
+  _ => panic "fragment read failed"
+
+main = match acquire ()
+  Err _ => transportStageRaw 9
+  Ok lease =>
+    invalidHandle ()
+    checkBounds lease
+    require (isErr (acquire ())) "double acquisition accepted"
+    require (isOk (waitDescriptor lease 0)) "read descriptor unavailable"
+    require (isOk (waitDescriptor lease 1)) "write descriptor unavailable"
+    transportStageRaw 1
+    expectBlocked lease
+    transportStageRaw 2
+    let legacy = readExactly 1
+    require (isNone legacy) "legacy reader consumed input"
+    echo lease 3
+    expectBlocked lease
+    transportStageRaw 3
+    echo lease 4
+    transportStageRaw 4
+    let end = tryRead lease 4
+    match end
+      Ok End => ()
+      Err _ => ()
+      _ => panic "closed input was not EOF"
+    require (isOk (release lease)) "release failed"
+    require (isErr (tryRead lease 1)) "released token accepted"
+    match acquire ()
+      Ok next =>
+        require (isErr (tryRead lease 1)) "old generation reused"
+        require (isOk (release next)) "second release failed"
+      Err _ => panic "reacquisition failed"
+    transportStageRaw 5
