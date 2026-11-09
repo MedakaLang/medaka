@@ -230,7 +230,7 @@ What's in the standard library, what's planned, module-by-module status.
 | [`ERROR-QUALITY.md`](../compiler/ERROR-QUALITY.md) | ERROR-QUALITY.md | IMPLEMENTED |
 | [`FFI-ABI.md`](../compiler/FFI-ABI.md) | FFI ABI contract | DECISION, and now LOWERED |
 | [`PERF-BASELINE.md`](../compiler/PERF-BASELINE.md) | PERF-BASELINE.md — absolute CLI-verb latency baseline | the `## Table` section is GENERATED |
-| [`PERF-RESULTS.md`](../compiler/PERF-RESULTS.md) | PERF-RESULTS.md — native-backend performance log | PARTIAL |
+| [`PERF-RESULTS.md`](../compiler/PERF-RESULTS.md) | Performance results — historical log | FROZEN historical log |
 | [`README.md`](../compiler/README.md) | compiler — the Medaka-in-Medaka compiler | CURRENT |
 | [`RUNTIME-DESIGN.md`](../compiler/RUNTIME-DESIGN.md) | Runtime & extern strategy for the native (Stage 2.4) backend | IMPLEMENTED, with 2 items still deferred |
 | [`TYPECHECK-ARCH-BUG-FIT.md`](../compiler/TYPECHECK-ARCH-BUG-FIT.md) | Typechecker target architecture — per-bug fit ledger | CURRENT |

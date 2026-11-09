@@ -1,6 +1,6 @@
 # Archived docs
 
-**Status:** LIVE index for a closed tree. This page explains the archive layout; everything it points at is closed.
+**Status:** LIVE archive guide. Records are closed; filing guides and navigation remain maintained.
 
 Historical records that are **closed** and no longer living roadmaps. Kept for
 provenance. Open work is tracked in [`PLAN.md`](../PLAN.md) (see its
@@ -24,6 +24,9 @@ provenance. Open work is tracked in [`PLAN.md`](../PLAN.md) (see its
   (three reference-compiler studies, the census of this tree, and the census scripts).
 - **`linux-spike/`** — the historical D0 Linux native-build Docker spike
   (scripts and Dockerfile); not maintained.
+- **[`perf/`](perf/README.md)** — completed performance investigations, one
+  independently named directory per report and its evidence. The filing guide
+  and template stay shared; individual reports need no index edit.
 - **`PLAN-ARCHIVE.md`** — the completed-Phase archive (moved from the repo
   root). Like the flat files below, it narrates the compiler tree as it
   existed at each phase and is deliberately NOT rewritten.

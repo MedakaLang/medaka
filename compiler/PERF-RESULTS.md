@@ -1,12 +1,13 @@
-# PERF-RESULTS.md — native-backend performance log
+# Performance results — historical log
 
-**Status:** PARTIAL — live, actively-updated log, but its own numbers have drifted
-through at least three self-corrections (2.12s original → 1.72s → the 2026-07-02 banner's
-~5.4s) and AGENTS.md now cites a still-newer ~3.7s figure not reflected here. Trust
-AGENTS.md's summary line over the numbers in this file's body; this doc still needs a
-fresh dated entry to reconcile them (not done in this pass — this is a documentation-status
-pass, not a benchmarking one; see AGENTS.md's own "two rebuilds" warning before
-re-measuring an emitter change).
+**Status:** FROZEN historical log. New measurements use
+[one report per investigation](../archive/perf/README.md).
+
+Keep existing entries and anchors here for historical references. New reports
+and their evidence live in independent directories under `archive/perf/`; filing
+one requires no shared-log or index edit. Search both locations for earlier
+attempts, including dead ends. These historical entries contain superseded
+measurements; use each entry's pinned source and method when comparing results.
 
 Running log of measured native-backend performance. Companion to
 `archive/design/PERF-SCOPE.md` (the scoping/plan). Each entry: what changed, the
