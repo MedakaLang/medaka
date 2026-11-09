@@ -1,5 +1,5 @@
 # META
-source_lines=10934
+source_lines=10942
 stages=DESUGAR,MARK
 # SOURCE
 import backend.package_identity.{IdentityPlan(..), packSite}
@@ -2080,27 +2080,35 @@ rawReprW WBool = WBool64
 rawReprW WUnit = WUnit64
 rawReprW _ = WInt63
 
+-- The key of a scalar-mode local slot: the binder's ordinal and its name.  Each
+-- inlined copy of one callee keeps the callee's binder ids under names of its
+-- own, so the ordinal alone would let a later copy take over the slot of a copy
+-- whose binder is still live.
+rawSlotKeyW : String -> String -> String
+rawSlotKeyW ord name = "\{ord} \{name}"
+
 localTargetW : Prog -> Env -> String -> String
 localTargetW prog env name =
   if rawProgramW prog then match WD.envLookup name env
-    WD.LocalBinder ord => match omLookup ord (progFnCtx prog).localSlots.value
-      Some slot => intToString (slotIndex slot)
-      None => panic ("wasm: missing numeric local for binder " ++ ord)
+    WD.LocalBinder ord =>
+      match omLookup (rawSlotKeyW ord name) (progFnCtx prog).localSlots.value
+        Some slot => intToString (slotIndex slot)
+        None => panic ("wasm: missing numeric local for binder " ++ ord)
     _ => panic ("wasm: missing scoped binder for local " ++ name)
   else match WD.envLookup name env
     WD.LocalSynthetic i => "$" ++ wParamId (ParamPosition i)
     _ => "$" ++ gname name
 
-mintLocalW : Prog -> BinderId -> Unit
-mintLocalW prog bid =
+mintLocalW : Prog -> String -> BinderId -> Unit
+mintLocalW prog name bid =
   if rawProgramW prog then
     let ctx = progFnCtx prog
-    let ord = intToString (binderOrdinal bid)
+    let key = rawSlotKeyW (intToString (binderOrdinal bid)) name
     let index = ctx.nextLocal.value
     setRef ctx.nextLocal (index + 1)
     setRef
       ctx.localSlots
-      (omInsert ord (LocalSlot index WInt63) ctx.localSlots.value)
+      (omInsert key (LocalSlot index WInt63) ctx.localSlots.value)
     setRef ctx.localTypes (WInt63 :: ctx.localTypes.value)
 
 installRawParamsW : Prog -> Int -> List Pat -> Unit
@@ -2108,11 +2116,11 @@ installRawParamsW prog index [] = setRef (progFnCtx prog).nextLocal index
 installRawParamsW prog index (pat :: rest) =
   let ctx = progFnCtx prog
   let _ = match pat
-    PVar _ _ bid =>
+    PVar x _ bid =>
       setRef
         ctx.localSlots
         (omInsert
-          (intToString (binderOrdinal bid))
+          (rawSlotKeyW (intToString (binderOrdinal bid)) x)
           (LocalSlot index WInt63)
           ctx.localSlots.value)
     _ => ()
@@ -5470,7 +5478,7 @@ emitLetBindingW : Prog ->
   (List String, Env)
 emitLetBindingW prog env d False (PVar x _ bid) e1 =
   let rhs = emitRefExpr prog env d e1
-  mintLocalW prog bid
+  mintLocalW prog x bid
   let env2 = envBind x bid env
   (rhs ++ ["local.set " ++ localTargetW prog env2 x], env2)
 emitLetBindingW prog env d False PWild e1 =
@@ -11307,13 +11315,15 @@ hasFamilyW prog symbol tag =
 (DFunDef false "rawReprW" ((PCon "WBool")) (EVar "WBool64"))
 (DFunDef false "rawReprW" ((PCon "WUnit")) (EVar "WUnit64"))
 (DFunDef false "rawReprW" (PWild) (EVar "WInt63"))
+(DTypeSig false "rawSlotKeyW" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
+(DFunDef false "rawSlotKeyW" ((PVar "ord") (PVar "name")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "ord"))) (ELit (LString " "))) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString ""))))
 (DTypeSig false "localTargetW" (TyFun (TyCon "Prog") (TyFun (TyCon "Env") (TyFun (TyCon "String") (TyCon "String")))))
-(DFunDef false "localTargetW" ((PVar "prog") (PVar "env") (PVar "name")) (EIf (EApp (EVar "rawProgramW") (EVar "prog")) (EMatch (EApp (EApp (EVar "WD.envLookup") (EVar "name")) (EVar "env")) (arm (PCon "WD.LocalBinder" (PVar "ord")) () (EMatch (EApp (EApp (EVar "omLookup") (EVar "ord")) (EFieldAccess (EFieldAccess (EApp (EVar "progFnCtx") (EVar "prog")) "localSlots") "value")) (arm (PCon "Some" (PVar "slot")) () (EApp (EVar "intToString") (EApp (EVar "slotIndex") (EVar "slot")))) (arm (PCon "None") () (EApp (EVar "panic") (EBinOp "++" (ELit (LString "wasm: missing numeric local for binder ")) (EVar "ord")))))) (arm PWild () (EApp (EVar "panic") (EBinOp "++" (ELit (LString "wasm: missing scoped binder for local ")) (EVar "name"))))) (EMatch (EApp (EApp (EVar "WD.envLookup") (EVar "name")) (EVar "env")) (arm (PCon "WD.LocalSynthetic" (PVar "i")) () (EBinOp "++" (ELit (LString "$")) (EApp (EVar "wParamId") (EApp (EVar "ParamPosition") (EVar "i"))))) (arm PWild () (EBinOp "++" (ELit (LString "$")) (EApp (EVar "gname") (EVar "name")))))))
-(DTypeSig false "mintLocalW" (TyFun (TyCon "Prog") (TyFun (TyCon "BinderId") (TyCon "Unit"))))
-(DFunDef false "mintLocalW" ((PVar "prog") (PVar "bid")) (EIf (EApp (EVar "rawProgramW") (EVar "prog")) (EBlock (DoLet false false (PVar "ctx") (EApp (EVar "progFnCtx") (EVar "prog"))) (DoLet false false (PVar "ord") (EApp (EVar "intToString") (EApp (EVar "binderOrdinal") (EVar "bid")))) (DoLet false false (PVar "index") (EFieldAccess (EFieldAccess (EVar "ctx") "nextLocal") "value")) (DoExpr (EApp (EApp (EVar "setRef") (EFieldAccess (EVar "ctx") "nextLocal")) (EBinOp "+" (EVar "index") (ELit (LInt 1))))) (DoExpr (EApp (EApp (EVar "setRef") (EFieldAccess (EVar "ctx") "localSlots")) (EApp (EApp (EApp (EVar "omInsert") (EVar "ord")) (EApp (EApp (EVar "LocalSlot") (EVar "index")) (EVar "WInt63"))) (EFieldAccess (EFieldAccess (EVar "ctx") "localSlots") "value")))) (DoExpr (EApp (EApp (EVar "setRef") (EFieldAccess (EVar "ctx") "localTypes")) (EBinOp "::" (EVar "WInt63") (EFieldAccess (EFieldAccess (EVar "ctx") "localTypes") "value"))))) (ELit LUnit)))
+(DFunDef false "localTargetW" ((PVar "prog") (PVar "env") (PVar "name")) (EIf (EApp (EVar "rawProgramW") (EVar "prog")) (EMatch (EApp (EApp (EVar "WD.envLookup") (EVar "name")) (EVar "env")) (arm (PCon "WD.LocalBinder" (PVar "ord")) () (EMatch (EApp (EApp (EVar "omLookup") (EApp (EApp (EVar "rawSlotKeyW") (EVar "ord")) (EVar "name"))) (EFieldAccess (EFieldAccess (EApp (EVar "progFnCtx") (EVar "prog")) "localSlots") "value")) (arm (PCon "Some" (PVar "slot")) () (EApp (EVar "intToString") (EApp (EVar "slotIndex") (EVar "slot")))) (arm (PCon "None") () (EApp (EVar "panic") (EBinOp "++" (ELit (LString "wasm: missing numeric local for binder ")) (EVar "ord")))))) (arm PWild () (EApp (EVar "panic") (EBinOp "++" (ELit (LString "wasm: missing scoped binder for local ")) (EVar "name"))))) (EMatch (EApp (EApp (EVar "WD.envLookup") (EVar "name")) (EVar "env")) (arm (PCon "WD.LocalSynthetic" (PVar "i")) () (EBinOp "++" (ELit (LString "$")) (EApp (EVar "wParamId") (EApp (EVar "ParamPosition") (EVar "i"))))) (arm PWild () (EBinOp "++" (ELit (LString "$")) (EApp (EVar "gname") (EVar "name")))))))
+(DTypeSig false "mintLocalW" (TyFun (TyCon "Prog") (TyFun (TyCon "String") (TyFun (TyCon "BinderId") (TyCon "Unit")))))
+(DFunDef false "mintLocalW" ((PVar "prog") (PVar "name") (PVar "bid")) (EIf (EApp (EVar "rawProgramW") (EVar "prog")) (EBlock (DoLet false false (PVar "ctx") (EApp (EVar "progFnCtx") (EVar "prog"))) (DoLet false false (PVar "key") (EApp (EApp (EVar "rawSlotKeyW") (EApp (EVar "intToString") (EApp (EVar "binderOrdinal") (EVar "bid")))) (EVar "name"))) (DoLet false false (PVar "index") (EFieldAccess (EFieldAccess (EVar "ctx") "nextLocal") "value")) (DoExpr (EApp (EApp (EVar "setRef") (EFieldAccess (EVar "ctx") "nextLocal")) (EBinOp "+" (EVar "index") (ELit (LInt 1))))) (DoExpr (EApp (EApp (EVar "setRef") (EFieldAccess (EVar "ctx") "localSlots")) (EApp (EApp (EApp (EVar "omInsert") (EVar "key")) (EApp (EApp (EVar "LocalSlot") (EVar "index")) (EVar "WInt63"))) (EFieldAccess (EFieldAccess (EVar "ctx") "localSlots") "value")))) (DoExpr (EApp (EApp (EVar "setRef") (EFieldAccess (EVar "ctx") "localTypes")) (EBinOp "::" (EVar "WInt63") (EFieldAccess (EFieldAccess (EVar "ctx") "localTypes") "value"))))) (ELit LUnit)))
 (DTypeSig false "installRawParamsW" (TyFun (TyCon "Prog") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "Pat")) (TyCon "Unit")))))
 (DFunDef false "installRawParamsW" ((PVar "prog") (PVar "index") (PList)) (EApp (EApp (EVar "setRef") (EFieldAccess (EApp (EVar "progFnCtx") (EVar "prog")) "nextLocal")) (EVar "index")))
-(DFunDef false "installRawParamsW" ((PVar "prog") (PVar "index") (PCons (PVar "pat") (PVar "rest"))) (EBlock (DoLet false false (PVar "ctx") (EApp (EVar "progFnCtx") (EVar "prog"))) (DoLet false false PWild (EMatch (EVar "pat") (arm (PCon "PVar" PWild PWild (PVar "bid")) () (EApp (EApp (EVar "setRef") (EFieldAccess (EVar "ctx") "localSlots")) (EApp (EApp (EApp (EVar "omInsert") (EApp (EVar "intToString") (EApp (EVar "binderOrdinal") (EVar "bid")))) (EApp (EApp (EVar "LocalSlot") (EVar "index")) (EVar "WInt63"))) (EFieldAccess (EFieldAccess (EVar "ctx") "localSlots") "value")))) (arm PWild () (ELit LUnit)))) (DoExpr (EApp (EApp (EApp (EVar "installRawParamsW") (EVar "prog")) (EBinOp "+" (EVar "index") (ELit (LInt 1)))) (EVar "rest")))))
+(DFunDef false "installRawParamsW" ((PVar "prog") (PVar "index") (PCons (PVar "pat") (PVar "rest"))) (EBlock (DoLet false false (PVar "ctx") (EApp (EVar "progFnCtx") (EVar "prog"))) (DoLet false false PWild (EMatch (EVar "pat") (arm (PCon "PVar" (PVar "x") PWild (PVar "bid")) () (EApp (EApp (EVar "setRef") (EFieldAccess (EVar "ctx") "localSlots")) (EApp (EApp (EApp (EVar "omInsert") (EApp (EApp (EVar "rawSlotKeyW") (EApp (EVar "intToString") (EApp (EVar "binderOrdinal") (EVar "bid")))) (EVar "x"))) (EApp (EApp (EVar "LocalSlot") (EVar "index")) (EVar "WInt63"))) (EFieldAccess (EFieldAccess (EVar "ctx") "localSlots") "value")))) (arm PWild () (ELit LUnit)))) (DoExpr (EApp (EApp (EApp (EVar "installRawParamsW") (EVar "prog")) (EBinOp "+" (EVar "index") (ELit (LInt 1)))) (EVar "rest")))))
 (DTypeSig false "numericDeclsW" (TyFun (TyCon "Prog") (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "numericDeclsW" ((PVar "prog")) (EApp (EApp (EVar "map") (ELam ((PVar "repr")) (EBinOp "++" (EBinOp "++" (ELit (LString "  (local ")) (EApp (EVar "physicalType") (EVar "repr"))) (ELit (LString ")"))))) (EApp (EVar "reverseL") (EFieldAccess (EFieldAccess (EApp (EVar "progFnCtx") (EVar "prog")) "localTypes") "value"))))
 (DTypeSig false "rawScratchW" (TyFun (TyCon "Prog") (TyApp (TyCon "List") (TyCon "String"))))
@@ -11854,7 +11864,7 @@ hasFamilyW prog symbol tag =
 (DTypeSig false "emitDestructureLet" (TyFun (TyCon "Prog") (TyFun (TyCon "Env") (TyFun (TyCon "Int") (TyFun (TyCon "Pat") (TyFun (TyCon "CExpr") (TyTuple (TyApp (TyCon "List") (TyCon "String")) (TyCon "Env"))))))))
 (DFunDef false "emitDestructureLet" ((PVar "prog") (PVar "env") (PVar "d") (PVar "pat") (PVar "e1")) (EBlock (DoLet false false (PVar "de") (EBinOp "+" (EApp (EApp (EVar "maxIndexAt") (EVar "e1")) (EVar "d")) (ELit (LInt 1)))) (DoLet false false (PVar "sv") (EApp (EVar "scratchLocal") (EVar "de"))) (DoLet false false (PVar "rhs") (EBinOp "++" (EApp (EApp (EApp (EApp (EVar "emitRefExpr") (EVar "prog")) (EVar "env")) (EVar "d")) (EVar "e1")) (EListLit (EBinOp "++" (ELit (LString "local.set $")) (EVar "sv"))))) (DoLet false false (PTuple (PVar "binds") (PVar "env2")) (EApp (EApp (EApp (EApp (EVar "bindPatRef") (EVar "prog")) (EVar "env")) (EVar "pat")) (EListLit (EBinOp "++" (ELit (LString "local.get $")) (EVar "sv"))))) (DoExpr (ETuple (EBinOp "++" (EVar "rhs") (EVar "binds")) (EVar "env2")))))
 (DTypeSig false "emitLetBindingW" (TyFun (TyCon "Prog") (TyFun (TyCon "Env") (TyFun (TyCon "Int") (TyFun (TyCon "Bool") (TyFun (TyCon "Pat") (TyFun (TyCon "CExpr") (TyTuple (TyApp (TyCon "List") (TyCon "String")) (TyCon "Env")))))))))
-(DFunDef false "emitLetBindingW" ((PVar "prog") (PVar "env") (PVar "d") (PCon "False") (PCon "PVar" (PVar "x") PWild (PVar "bid")) (PVar "e1")) (EBlock (DoLet false false (PVar "rhs") (EApp (EApp (EApp (EApp (EVar "emitRefExpr") (EVar "prog")) (EVar "env")) (EVar "d")) (EVar "e1"))) (DoExpr (EApp (EApp (EVar "mintLocalW") (EVar "prog")) (EVar "bid"))) (DoLet false false (PVar "env2") (EApp (EApp (EApp (EVar "envBind") (EVar "x")) (EVar "bid")) (EVar "env"))) (DoExpr (ETuple (EBinOp "++" (EVar "rhs") (EListLit (EBinOp "++" (ELit (LString "local.set ")) (EApp (EApp (EApp (EVar "localTargetW") (EVar "prog")) (EVar "env2")) (EVar "x"))))) (EVar "env2")))))
+(DFunDef false "emitLetBindingW" ((PVar "prog") (PVar "env") (PVar "d") (PCon "False") (PCon "PVar" (PVar "x") PWild (PVar "bid")) (PVar "e1")) (EBlock (DoLet false false (PVar "rhs") (EApp (EApp (EApp (EApp (EVar "emitRefExpr") (EVar "prog")) (EVar "env")) (EVar "d")) (EVar "e1"))) (DoExpr (EApp (EApp (EApp (EVar "mintLocalW") (EVar "prog")) (EVar "x")) (EVar "bid"))) (DoLet false false (PVar "env2") (EApp (EApp (EApp (EVar "envBind") (EVar "x")) (EVar "bid")) (EVar "env"))) (DoExpr (ETuple (EBinOp "++" (EVar "rhs") (EListLit (EBinOp "++" (ELit (LString "local.set ")) (EApp (EApp (EApp (EVar "localTargetW") (EVar "prog")) (EVar "env2")) (EVar "x"))))) (EVar "env2")))))
 (DFunDef false "emitLetBindingW" ((PVar "prog") (PVar "env") (PVar "d") (PCon "False") (PCon "PWild") (PVar "e1")) (ETuple (EBinOp "++" (EApp (EApp (EApp (EApp (EVar "emitRefExpr") (EVar "prog")) (EVar "env")) (EVar "d")) (EVar "e1")) (EListLit (ELit (LString "drop")))) (EVar "env")))
 (DFunDef false "emitLetBindingW" ((PVar "prog") (PVar "env") (PVar "d") (PCon "False") (PVar "pat") (PVar "e1")) (EIf (EApp (EVar "rawProgramW") (EVar "prog")) (ETuple (EApp (EApp (EVar "gapLP") (EVar "prog")) (ELit (LString "scalar-mode: only non-recursive `let x = e` / `let _ = e`"))) (EVar "env")) (EApp (EApp (EApp (EApp (EApp (EVar "emitDestructureLet") (EVar "prog")) (EVar "env")) (EVar "d")) (EVar "pat")) (EVar "e1"))))
 (DFunDef false "emitLetBindingW" ((PVar "prog") (PVar "env") PWild (PCon "True") (PCon "PVar" (PVar "x") PWild (PVar "bid")) (PCon "CLam" (PVar "pats") (PVar "body"))) (EIf (EApp (EVar "rawProgramW") (EVar "prog")) (ETuple (EApp (EApp (EVar "gapLP") (EVar "prog")) (ELit (LString "scalar-mode: only non-recursive `let x = e` / `let _ = e`"))) (EVar "env")) (ETuple (EApp (EApp (EApp (EApp (EApp (EApp (EVar "emitSelfRecLocalBind") (EVar "prog")) (EVar "env")) (EVar "x")) (EVar "bid")) (EVar "pats")) (EVar "body")) (EApp (EApp (EApp (EVar "envBind") (EVar "x")) (EVar "bid")) (EVar "env")))))
@@ -13053,13 +13063,15 @@ hasFamilyW prog symbol tag =
 (DFunDef false "rawReprW" ((PCon "WBool")) (EVar "WBool64"))
 (DFunDef false "rawReprW" ((PCon "WUnit")) (EVar "WUnit64"))
 (DFunDef false "rawReprW" (PWild) (EVar "WInt63"))
+(DTypeSig false "rawSlotKeyW" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
+(DFunDef false "rawSlotKeyW" ((PVar "ord") (PVar "name")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "ord"))) (ELit (LString " "))) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString ""))))
 (DTypeSig false "localTargetW" (TyFun (TyCon "Prog") (TyFun (TyCon "Env") (TyFun (TyCon "String") (TyCon "String")))))
-(DFunDef false "localTargetW" ((PVar "prog") (PVar "env") (PVar "name")) (EIf (EApp (EVar "rawProgramW") (EVar "prog")) (EMatch (EApp (EApp (EVar "WD.envLookup") (EVar "name")) (EVar "env")) (arm (PCon "WD.LocalBinder" (PVar "ord")) () (EMatch (EApp (EApp (EVar "omLookup") (EVar "ord")) (EFieldAccess (EFieldAccess (EApp (EVar "progFnCtx") (EVar "prog")) "localSlots") "value")) (arm (PCon "Some" (PVar "slot")) () (EApp (EVar "intToString") (EApp (EVar "slotIndex") (EVar "slot")))) (arm (PCon "None") () (EApp (EVar "panic") (EBinOp "++" (ELit (LString "wasm: missing numeric local for binder ")) (EVar "ord")))))) (arm PWild () (EApp (EVar "panic") (EBinOp "++" (ELit (LString "wasm: missing scoped binder for local ")) (EVar "name"))))) (EMatch (EApp (EApp (EVar "WD.envLookup") (EVar "name")) (EVar "env")) (arm (PCon "WD.LocalSynthetic" (PVar "i")) () (EBinOp "++" (ELit (LString "$")) (EApp (EVar "wParamId") (EApp (EVar "ParamPosition") (EVar "i"))))) (arm PWild () (EBinOp "++" (ELit (LString "$")) (EApp (EVar "gname") (EVar "name")))))))
-(DTypeSig false "mintLocalW" (TyFun (TyCon "Prog") (TyFun (TyCon "BinderId") (TyCon "Unit"))))
-(DFunDef false "mintLocalW" ((PVar "prog") (PVar "bid")) (EIf (EApp (EVar "rawProgramW") (EVar "prog")) (EBlock (DoLet false false (PVar "ctx") (EApp (EVar "progFnCtx") (EVar "prog"))) (DoLet false false (PVar "ord") (EApp (EVar "intToString") (EApp (EVar "binderOrdinal") (EVar "bid")))) (DoLet false false (PVar "index") (EFieldAccess (EFieldAccess (EVar "ctx") "nextLocal") "value")) (DoExpr (EApp (EApp (EVar "setRef") (EFieldAccess (EVar "ctx") "nextLocal")) (EBinOp "+" (EMethodRef "index") (ELit (LInt 1))))) (DoExpr (EApp (EApp (EVar "setRef") (EFieldAccess (EVar "ctx") "localSlots")) (EApp (EApp (EApp (EVar "omInsert") (EVar "ord")) (EApp (EApp (EVar "LocalSlot") (EMethodRef "index")) (EVar "WInt63"))) (EFieldAccess (EFieldAccess (EVar "ctx") "localSlots") "value")))) (DoExpr (EApp (EApp (EVar "setRef") (EFieldAccess (EVar "ctx") "localTypes")) (EBinOp "::" (EVar "WInt63") (EFieldAccess (EFieldAccess (EVar "ctx") "localTypes") "value"))))) (ELit LUnit)))
+(DFunDef false "localTargetW" ((PVar "prog") (PVar "env") (PVar "name")) (EIf (EApp (EVar "rawProgramW") (EVar "prog")) (EMatch (EApp (EApp (EVar "WD.envLookup") (EVar "name")) (EVar "env")) (arm (PCon "WD.LocalBinder" (PVar "ord")) () (EMatch (EApp (EApp (EVar "omLookup") (EApp (EApp (EVar "rawSlotKeyW") (EVar "ord")) (EVar "name"))) (EFieldAccess (EFieldAccess (EApp (EVar "progFnCtx") (EVar "prog")) "localSlots") "value")) (arm (PCon "Some" (PVar "slot")) () (EApp (EVar "intToString") (EApp (EVar "slotIndex") (EVar "slot")))) (arm (PCon "None") () (EApp (EVar "panic") (EBinOp "++" (ELit (LString "wasm: missing numeric local for binder ")) (EVar "ord")))))) (arm PWild () (EApp (EVar "panic") (EBinOp "++" (ELit (LString "wasm: missing scoped binder for local ")) (EVar "name"))))) (EMatch (EApp (EApp (EVar "WD.envLookup") (EVar "name")) (EVar "env")) (arm (PCon "WD.LocalSynthetic" (PVar "i")) () (EBinOp "++" (ELit (LString "$")) (EApp (EVar "wParamId") (EApp (EVar "ParamPosition") (EVar "i"))))) (arm PWild () (EBinOp "++" (ELit (LString "$")) (EApp (EVar "gname") (EVar "name")))))))
+(DTypeSig false "mintLocalW" (TyFun (TyCon "Prog") (TyFun (TyCon "String") (TyFun (TyCon "BinderId") (TyCon "Unit")))))
+(DFunDef false "mintLocalW" ((PVar "prog") (PVar "name") (PVar "bid")) (EIf (EApp (EVar "rawProgramW") (EVar "prog")) (EBlock (DoLet false false (PVar "ctx") (EApp (EVar "progFnCtx") (EVar "prog"))) (DoLet false false (PVar "key") (EApp (EApp (EVar "rawSlotKeyW") (EApp (EVar "intToString") (EApp (EVar "binderOrdinal") (EVar "bid")))) (EVar "name"))) (DoLet false false (PVar "index") (EFieldAccess (EFieldAccess (EVar "ctx") "nextLocal") "value")) (DoExpr (EApp (EApp (EVar "setRef") (EFieldAccess (EVar "ctx") "nextLocal")) (EBinOp "+" (EMethodRef "index") (ELit (LInt 1))))) (DoExpr (EApp (EApp (EVar "setRef") (EFieldAccess (EVar "ctx") "localSlots")) (EApp (EApp (EApp (EVar "omInsert") (EVar "key")) (EApp (EApp (EVar "LocalSlot") (EMethodRef "index")) (EVar "WInt63"))) (EFieldAccess (EFieldAccess (EVar "ctx") "localSlots") "value")))) (DoExpr (EApp (EApp (EVar "setRef") (EFieldAccess (EVar "ctx") "localTypes")) (EBinOp "::" (EVar "WInt63") (EFieldAccess (EFieldAccess (EVar "ctx") "localTypes") "value"))))) (ELit LUnit)))
 (DTypeSig false "installRawParamsW" (TyFun (TyCon "Prog") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "Pat")) (TyCon "Unit")))))
 (DFunDef false "installRawParamsW" ((PVar "prog") (PVar "index") (PList)) (EApp (EApp (EVar "setRef") (EFieldAccess (EApp (EVar "progFnCtx") (EVar "prog")) "nextLocal")) (EMethodRef "index")))
-(DFunDef false "installRawParamsW" ((PVar "prog") (PVar "index") (PCons (PVar "pat") (PVar "rest"))) (EBlock (DoLet false false (PVar "ctx") (EApp (EVar "progFnCtx") (EVar "prog"))) (DoLet false false PWild (EMatch (EVar "pat") (arm (PCon "PVar" PWild PWild (PVar "bid")) () (EApp (EApp (EVar "setRef") (EFieldAccess (EVar "ctx") "localSlots")) (EApp (EApp (EApp (EVar "omInsert") (EApp (EVar "intToString") (EApp (EVar "binderOrdinal") (EVar "bid")))) (EApp (EApp (EVar "LocalSlot") (EMethodRef "index")) (EVar "WInt63"))) (EFieldAccess (EFieldAccess (EVar "ctx") "localSlots") "value")))) (arm PWild () (ELit LUnit)))) (DoExpr (EApp (EApp (EApp (EVar "installRawParamsW") (EVar "prog")) (EBinOp "+" (EMethodRef "index") (ELit (LInt 1)))) (EVar "rest")))))
+(DFunDef false "installRawParamsW" ((PVar "prog") (PVar "index") (PCons (PVar "pat") (PVar "rest"))) (EBlock (DoLet false false (PVar "ctx") (EApp (EVar "progFnCtx") (EVar "prog"))) (DoLet false false PWild (EMatch (EVar "pat") (arm (PCon "PVar" (PVar "x") PWild (PVar "bid")) () (EApp (EApp (EVar "setRef") (EFieldAccess (EVar "ctx") "localSlots")) (EApp (EApp (EApp (EVar "omInsert") (EApp (EApp (EVar "rawSlotKeyW") (EApp (EVar "intToString") (EApp (EVar "binderOrdinal") (EVar "bid")))) (EVar "x"))) (EApp (EApp (EVar "LocalSlot") (EMethodRef "index")) (EVar "WInt63"))) (EFieldAccess (EFieldAccess (EVar "ctx") "localSlots") "value")))) (arm PWild () (ELit LUnit)))) (DoExpr (EApp (EApp (EApp (EVar "installRawParamsW") (EVar "prog")) (EBinOp "+" (EMethodRef "index") (ELit (LInt 1)))) (EVar "rest")))))
 (DTypeSig false "numericDeclsW" (TyFun (TyCon "Prog") (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "numericDeclsW" ((PVar "prog")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "repr")) (EBinOp "++" (EBinOp "++" (ELit (LString "  (local ")) (EApp (EVar "physicalType") (EVar "repr"))) (ELit (LString ")"))))) (EApp (EVar "reverseL") (EFieldAccess (EFieldAccess (EApp (EVar "progFnCtx") (EVar "prog")) "localTypes") "value"))))
 (DTypeSig false "rawScratchW" (TyFun (TyCon "Prog") (TyApp (TyCon "List") (TyCon "String"))))
@@ -13600,7 +13612,7 @@ hasFamilyW prog symbol tag =
 (DTypeSig false "emitDestructureLet" (TyFun (TyCon "Prog") (TyFun (TyCon "Env") (TyFun (TyCon "Int") (TyFun (TyCon "Pat") (TyFun (TyCon "CExpr") (TyTuple (TyApp (TyCon "List") (TyCon "String")) (TyCon "Env"))))))))
 (DFunDef false "emitDestructureLet" ((PVar "prog") (PVar "env") (PVar "d") (PVar "pat") (PVar "e1")) (EBlock (DoLet false false (PVar "de") (EBinOp "+" (EApp (EApp (EVar "maxIndexAt") (EVar "e1")) (EVar "d")) (ELit (LInt 1)))) (DoLet false false (PVar "sv") (EApp (EVar "scratchLocal") (EVar "de"))) (DoLet false false (PVar "rhs") (EBinOp "++" (EApp (EApp (EApp (EApp (EVar "emitRefExpr") (EVar "prog")) (EVar "env")) (EVar "d")) (EVar "e1")) (EListLit (EBinOp "++" (ELit (LString "local.set $")) (EVar "sv"))))) (DoLet false false (PTuple (PVar "binds") (PVar "env2")) (EApp (EApp (EApp (EApp (EVar "bindPatRef") (EVar "prog")) (EVar "env")) (EVar "pat")) (EListLit (EBinOp "++" (ELit (LString "local.get $")) (EVar "sv"))))) (DoExpr (ETuple (EBinOp "++" (EVar "rhs") (EVar "binds")) (EVar "env2")))))
 (DTypeSig false "emitLetBindingW" (TyFun (TyCon "Prog") (TyFun (TyCon "Env") (TyFun (TyCon "Int") (TyFun (TyCon "Bool") (TyFun (TyCon "Pat") (TyFun (TyCon "CExpr") (TyTuple (TyApp (TyCon "List") (TyCon "String")) (TyCon "Env")))))))))
-(DFunDef false "emitLetBindingW" ((PVar "prog") (PVar "env") (PVar "d") (PCon "False") (PCon "PVar" (PVar "x") PWild (PVar "bid")) (PVar "e1")) (EBlock (DoLet false false (PVar "rhs") (EApp (EApp (EApp (EApp (EVar "emitRefExpr") (EVar "prog")) (EVar "env")) (EVar "d")) (EVar "e1"))) (DoExpr (EApp (EApp (EVar "mintLocalW") (EVar "prog")) (EVar "bid"))) (DoLet false false (PVar "env2") (EApp (EApp (EApp (EVar "envBind") (EVar "x")) (EVar "bid")) (EVar "env"))) (DoExpr (ETuple (EBinOp "++" (EVar "rhs") (EListLit (EBinOp "++" (ELit (LString "local.set ")) (EApp (EApp (EApp (EVar "localTargetW") (EVar "prog")) (EVar "env2")) (EVar "x"))))) (EVar "env2")))))
+(DFunDef false "emitLetBindingW" ((PVar "prog") (PVar "env") (PVar "d") (PCon "False") (PCon "PVar" (PVar "x") PWild (PVar "bid")) (PVar "e1")) (EBlock (DoLet false false (PVar "rhs") (EApp (EApp (EApp (EApp (EVar "emitRefExpr") (EVar "prog")) (EVar "env")) (EVar "d")) (EVar "e1"))) (DoExpr (EApp (EApp (EApp (EVar "mintLocalW") (EVar "prog")) (EVar "x")) (EVar "bid"))) (DoLet false false (PVar "env2") (EApp (EApp (EApp (EVar "envBind") (EVar "x")) (EVar "bid")) (EVar "env"))) (DoExpr (ETuple (EBinOp "++" (EVar "rhs") (EListLit (EBinOp "++" (ELit (LString "local.set ")) (EApp (EApp (EApp (EVar "localTargetW") (EVar "prog")) (EVar "env2")) (EVar "x"))))) (EVar "env2")))))
 (DFunDef false "emitLetBindingW" ((PVar "prog") (PVar "env") (PVar "d") (PCon "False") (PCon "PWild") (PVar "e1")) (ETuple (EBinOp "++" (EApp (EApp (EApp (EApp (EVar "emitRefExpr") (EVar "prog")) (EVar "env")) (EVar "d")) (EVar "e1")) (EListLit (ELit (LString "drop")))) (EVar "env")))
 (DFunDef false "emitLetBindingW" ((PVar "prog") (PVar "env") (PVar "d") (PCon "False") (PVar "pat") (PVar "e1")) (EIf (EApp (EVar "rawProgramW") (EVar "prog")) (ETuple (EApp (EApp (EVar "gapLP") (EVar "prog")) (ELit (LString "scalar-mode: only non-recursive `let x = e` / `let _ = e`"))) (EVar "env")) (EApp (EApp (EApp (EApp (EApp (EVar "emitDestructureLet") (EVar "prog")) (EVar "env")) (EVar "d")) (EVar "pat")) (EVar "e1"))))
 (DFunDef false "emitLetBindingW" ((PVar "prog") (PVar "env") PWild (PCon "True") (PCon "PVar" (PVar "x") PWild (PVar "bid")) (PCon "CLam" (PVar "pats") (PVar "body"))) (EIf (EApp (EVar "rawProgramW") (EVar "prog")) (ETuple (EApp (EApp (EVar "gapLP") (EVar "prog")) (ELit (LString "scalar-mode: only non-recursive `let x = e` / `let _ = e`"))) (EVar "env")) (ETuple (EApp (EApp (EApp (EApp (EApp (EApp (EVar "emitSelfRecLocalBind") (EVar "prog")) (EVar "env")) (EVar "x")) (EVar "bid")) (EVar "pats")) (EVar "body")) (EApp (EApp (EApp (EVar "envBind") (EVar "x")) (EVar "bid")) (EVar "env")))))

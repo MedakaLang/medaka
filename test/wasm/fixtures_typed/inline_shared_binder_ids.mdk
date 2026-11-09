@@ -1,0 +1,22 @@
+-- One callee inlined twice into one function: every copy keeps the callee's
+-- binder ids under names of its own, and the first copy's binder is still read
+-- after the second copy binds its own.  A program with no impls, data, strings
+-- or closures takes the scalar wasm mode, whose local slots must tell the two
+-- copies apart.  `outer 4 7` is 14030 and `twice 4` is 1105, so main is 15135;
+-- slots keyed by binder id alone print 19141 (18030 + 1111).
+pick : Int -> Int -> Int -> Int
+pick k x y = if k > 0 then x * 1000 + y else y
+
+outer : Int -> Int -> Int
+outer a b = pick 1 (a + 1) (pick 1 (b + 2) 30)
+
+there : Int -> Int -> Int
+there k x = if k > 0 then back 1 (x * 2) + x else x
+
+back : Int -> Int -> Int
+back k y = if k > 0 then there 0 (y + 1) * 100 else y
+
+twice : Int -> Int
+twice a = there 1 (a + 1)
+
+main = outer 4 7 + twice 4
