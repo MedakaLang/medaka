@@ -451,3 +451,80 @@ main = 0
         (bareBinding bare "filterMap"),
     ),
   ]
+
+test "retained scopes keep their own prelude methods and values" =
+  let original = nameScopeOf [] [] prelude
+  let other =
+    nameScopeOf
+      []
+      []
+      (coreExports
+        (declsOf
+          """
+interface Measured a where
+  length : a -> Int
+otherValue = 1
+"""))
+  expectEach [
+    (
+      "original method",
+      expectEqual
+        (Some (Bound RungPrelude (TargetMethod "core" "Foldable" "length")))
+        (bareBinding original "length"),
+    ),
+    (
+      "other method",
+      expectEqual
+        (Some (Bound RungPrelude (TargetMethod "core" "Measured" "length")))
+        (bareBinding other "length"),
+    ),
+    (
+      "original method again",
+      expectEqual
+        (Some (Bound RungPrelude (TargetMethod "core" "Foldable" "length")))
+        (bareBinding original "length"),
+    ),
+    (
+      "original value",
+      expectEqual
+        (Some (Bound RungPrelude (TargetValue "core" "optionOr")))
+        (bareBinding original "optionOr"),
+    ),
+    (
+      "value absent from other",
+      expectEqual None (bareBinding other "optionOr"),
+    ),
+    (
+      "value absent from original",
+      expectEqual None (bareBinding original "otherValue"),
+    ),
+  ]
+
+test "the first prelude origin answers even when later origins differ" =
+  let first = nameScopeOf [] [] { prelude |
+    expValueOrigins = [
+      ("alias", ("core", "optionOr")),
+      ("alias", ("other", "value")),
+      ("alias", ("core", "optionOr")),
+    ],
+  }
+  let second = nameScopeOf [] [] { prelude |
+    expValueOrigins = [
+      ("alias", ("other", "value")),
+      ("alias", ("core", "optionOr")),
+    ],
+  }
+  expectEach [
+    (
+      "core first",
+      expectEqual
+        (Some (Bound RungPrelude (TargetValue "core" "optionOr")))
+        (bareBinding first "alias"),
+    ),
+    (
+      "other first",
+      expectEqual
+        (Some (Bound RungPrelude (TargetValue "other" "value")))
+        (bareBinding second "alias"),
+    ),
+  ]

@@ -216,14 +216,14 @@ mkdir "$WORK/key-tree/runtime" "$WORK/key-tree/test"
 cp "$ROOT/runtime/medaka_rt.c" "$ROOT/runtime/medaka_abi.h" "$ROOT/runtime/medaka_runtime.h" "$ROOT/runtime/medaka_process.h" "$ROOT/runtime/medaka_process.c" "$WORK/key-tree/runtime/"
 cp "$ROOT/test/emitter_source_set.awk" "$WORK/key-tree/test/"
 KEY_SCRIPT="$WORK/key-functions.sh"
-sed -n '/^hash_stream() {/,/^}/p; /^fp_full_file_list() {/,/^}/p; /^src_fingerprint_full() {/,/^}/p; /^src_fingerprint_runtime() {/,/^}/p; /^cache_tag() /p; /^emitter_key_for() {/,/^}/p; /^cli_key_for() {/,/^}/p' "$ROOT/test/build_native_medaka.sh" > "$KEY_SCRIPT"
+sed -n '/^hash_stream() {/,/^}/p; /^fp_full_file_list() {/,/^}/p; /^src_fingerprint_full() {/,/^}/p; /^src_fingerprint_runtime() {/,/^}/p; /^cache_tag() /p; /^emitter_key_for() {/,/^}/p; /^cli_key_for() {/,/^}/p; /^toolchain_fingerprint() {/,/^}/p; /^toolchain_matches() {/,/^}/p; /^stamp_toolchain() {/,/^}/p; /^promote_binary() {/,/^}/p; /^cache_get() {/,/^}/p; /^reseed_emitter() {/,/^}/p' "$ROOT/test/build_native_medaka.sh" > "$KEY_SCRIPT"
 # shellcheck disable=SC1090
 . "$KEY_SCRIPT"
 KEY_TREE="$WORK/key-tree"
 REAL_ROOT="$ROOT"
 ROOT="$KEY_TREE"
 if command -v sha256sum >/dev/null 2>&1; then HASH_KIND=sha256sum; else HASH_KIND=shasum; fi
-GC_LINK=static BUILD_COMMIT=test BUILD_DATE=test FP_COMPILER=unchanged
+GC_LINK=static BUILD_COMMIT=test BUILD_DATE=test FP_COMPILER=unchanged FP_TOOLCHAIN=unchanged
 FP_FULL=$(src_fingerprint_full)
 FP_RUNTIME=$(src_fingerprint_runtime)
 full_before=$FP_FULL
@@ -261,3 +261,87 @@ for runtime_file in medaka_process.c medaka_process.h medaka_runtime.h; do
 done
 ROOT="$REAL_ROOT"
 echo 'checked: header-only mutation and restore move emitter and CLI keys — PASS.'
+
+# Replace tool versions at the same paths, as a package upgrade would do.
+mkdir "$WORK/toolchain"
+cat > "$WORK/toolchain/clang" <<'EOF'
+#!/bin/sh
+case "$1" in
+  --version) cat "$(dirname "$0")/clang.version" ;;
+  -print-prog-name=ld) printf '%s/ld.lld\n' "$(dirname "$0")" ;;
+  *) exit 1 ;;
+esac
+EOF
+cat > "$WORK/toolchain/ld.lld" <<'EOF'
+#!/bin/sh
+cat "$(dirname "$0")/linker.version"
+EOF
+chmod +x "$WORK/toolchain/clang" "$WORK/toolchain/ld.lld"
+CC="$WORK/toolchain/clang" PCG_BIN="$WORK/toolchain" PCG_NEED_LLD=1
+printf 'clang 19\n' > "$WORK/toolchain/clang.version"
+printf 'LLD 19\n' > "$WORK/toolchain/linker.version"
+FP_TOOLCHAIN=$(toolchain_fingerprint)
+toolchain_before=$FP_TOOLCHAIN
+emitter_before=$(emitter_key_for test)
+cli_before=$(cli_key_for test)
+stamp_toolchain "$WORK/toolchain.stamp"
+toolchain_matches "$WORK/toolchain.stamp" || exit 1
+for changed in clang linker; do
+  printf '%s 21\n' "$changed" > "$WORK/toolchain/$changed.version"
+  FP_TOOLCHAIN=$(toolchain_fingerprint)
+  if [ "$FP_TOOLCHAIN" = "$toolchain_before" ] \
+     || [ "$(emitter_key_for test)" = "$emitter_before" ] \
+     || [ "$(cli_key_for test)" = "$cli_before" ] \
+     || toolchain_matches "$WORK/toolchain.stamp"; then
+    echo "FAIL: upgrading $changed reused a build key or accepted the old stamp."
+    exit 1
+  fi
+  printf 'clang 19\n' > "$WORK/toolchain/clang.version"
+  printf 'LLD 19\n' > "$WORK/toolchain/linker.version"
+done
+FP_TOOLCHAIN=$(toolchain_fingerprint)
+[ "$FP_TOOLCHAIN" = "$toolchain_before" ] && toolchain_matches "$WORK/toolchain.stamp" || exit 1
+PCG_BIN=
+[ "$(toolchain_fingerprint)" = "$toolchain_before" ] || exit 1
+if toolchain_matches "$WORK/absent.stamp"; then
+  echo 'FAIL: absent toolchain stamp was accepted.'
+  exit 1
+fi
+echo 'checked: compiler and linker upgrades invalidate build keys and stamps — PASS.'
+
+# Kill promotion immediately after the rename: old provenance must already be gone.
+for route in direct cache reseed; do
+  printf 'old\n' > "$WORK/promoted"
+  printf 'new\n' > "$WORK/staged"
+  stamp_toolchain "$WORK/promoted.stamp"
+  if (
+    mv() { command mv "$@"; exit 99; }
+    case $route in
+      direct) promote_binary "$WORK/staged" "$WORK/promoted" "$WORK/promoted.stamp" ;;
+      cache)
+        CACHE_DIR="$WORK/cache"
+        mkdir "$CACHE_DIR"
+        cp "$WORK/staged" "$CACHE_DIR/test.bin"
+        hash_stream < "$CACHE_DIR/test.bin" | cut -d' ' -f1 > "$CACHE_DIR/test.sha"
+        cache_get test "$WORK/promoted" "$WORK/promoted.stamp"
+        ;;
+      reseed)
+        EMITTER="$WORK/promoted" EMITTER_TOOLCHAIN_STAMP="$WORK/promoted.stamp" RESEEDED=0
+        sh() { cp "$WORK/staged" "$EMITTER"; exit 99; }
+        reseed_emitter
+        ;;
+    esac
+  ); then
+    echo "FAIL: $route did not reach the simulated interruption."
+    exit 1
+  else
+    status=$?
+    [ "$status" -eq 99 ] || { echo "FAIL: $route exited $status instead of the injected interruption."; exit 1; }
+  fi
+  [ "$(cat "$WORK/promoted")" = new ] || exit 1
+  if toolchain_matches "$WORK/promoted.stamp"; then
+    echo "FAIL: interrupted $route accepted the old toolchain stamp for new bytes."
+    exit 1
+  fi
+done
+echo 'checked: interrupted promotion, cache restore and reseed invalidate old provenance — PASS.'

@@ -107,6 +107,17 @@ trim_unit() {
   fi
 }
 
+# OrdMap delegates to generic map functions. Pin the String workers in the
+# compiler closure so source-order budget competition cannot silently undo it.
+assert_string_workers() {
+  for target in 6d3664363137305f5f676574 6d3664363137305f5f686173; do
+    if ! grep -Eq "^define .*@mdk.user.247370656369616c697a652431323a${target}31373a636f72653a3a4f72647c537472696e677c" "$1"; then
+      echo "FAIL: compiler lost a String map.get/map.has dictionary worker"
+      return 1
+    fi
+  done
+}
+
 # emit <binary> -> stdout : run a native emitter over the gap-tolerant driver graph.
 emit() { "$1" "$RUNTIME" "$CORE" "$DRIVER" "$SELFHOST" "$STDLIB"; }
 clang_ir() { # clang_ir <in.ll> <out-bin>  (errfile $WORK/$(basename out).cc.err)
@@ -146,6 +157,7 @@ if ! emit "$EMITA" > "$REF" 2>"$WORK/ref.err"; then
   echo "FAIL (emitA emit — likely stack overflow):"; cat "$WORK/ref.err"; exit 1
 fi
 trim_unit "$REF"
+assert_string_workers "$REF" || exit 1
 
 # emitB = clang(REF); IR1 = emitB emitting the driver.
 EMITB="$WORK/emitB"

@@ -476,8 +476,10 @@ witness_transfers() {
 }
 
 check_bit_witness() {
-  expr=$1
-  shift
+  expected_one=$1
+  expected_two=$2
+  expr=$3
+  shift 3
   helpers=" $* "
   src="$WORK/bit_witness.mdk"
   bin="$WORK/bit_witness"
@@ -489,11 +491,22 @@ check_bit_witness() {
     'applyWitness [] acc _ = acc' \
     'applyWitness (f :: rest) acc b = applyWitness rest (f acc b) b' \
     '' \
-    'main = println (applyWitness [ctBitWitness] 12345 678)' > "$src"
+    'otherWitness : Int -> Int -> Int' \
+    'otherWitness a b = bitOr a b' \
+    '' \
+    'main =' \
+    '  let n = length (args ())' \
+    '  let fs = if n > 0 then [ctBitWitness] else [otherWitness]' \
+    '  println (applyWitness fs (12345 + n) (678 + n))' > "$src"
   MEDAKA_STRICT=1 ct_build_ir build "$src" -o "$bin" --keep-ir > "$WORK/bit-witness-build.log" 2>&1 || {
     cat "$WORK/bit-witness-build.log" >&2
     fail 'bit-helper witness builds'
   }
+  # Runtime selection keeps the audited closure reachable through optimization.
+  [ "$("$bin")" = 12991 ] || fail 'bit-helper alternate path executes'
+  [ "$("$bin" one)" = "$expected_one" ] || fail 'bit-helper witness executes with one argument'
+  [ "$("$bin" one two)" = "$expected_two" ] || fail 'bit-helper witness executes with two arguments'
+  pass 'bit-helper runtime selection and operands produce the expected results'
   awk '/^define i64 @[A-Za-z0-9_]*__ctBitWitness\(/ { p=1 } p { print } p && /^}/ { exit }' "$bin.ll" > "$WORK/bit-witness.ll"
   [ -s "$WORK/bit-witness.ll" ] || fail 'emitted bit-helper witness exists'
   [ "$(grep -c '^  br ' "$WORK/bit-witness.ll" || true)" -eq 0 ] || fail 'emitted bit-helper witness is straight-line'
@@ -536,7 +549,7 @@ check_bit_witness() {
 # straight-line. A surviving conditional jump would therefore be a branch on
 # the value, which is what this witness exists to catch. The limb and ladder
 # shift amounts are public (docs/design/ATPROTO-PDS-CONSTANT-TIME.md §5.1).
-check_bit_witness 'bitXor (bitAnd a b) (shiftRight a (bitAnd b 7))' \
+check_bit_witness 66 12307 'bitXor (bitAnd a b) (shiftRight a (bitAnd b 7))' \
   mdk_bit_and mdk_bit_xor mdk_shift_right
 
 printf 'receipt: target=%s %s\n' "$(uname -s)" "$(uname -m)"
