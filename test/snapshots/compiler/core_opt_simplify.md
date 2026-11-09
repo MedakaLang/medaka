@@ -1,5 +1,5 @@
 # META
-source_lines=246
+source_lines=250
 stages=DESUGAR,MARK
 # SOURCE
 import frontend.ast.{Addr(..), BinderId, Lit(..), Pat(..)}
@@ -161,12 +161,16 @@ statesType table bid l = match binderRowIn table bid
 -- [body] with each read of [y] replaced by [atom], or `None` when that is not
 -- sound: a read sits under a binder of the atom's own name, which would capture
 -- it, or the body assigns to [y] or to the atom.  A read under a binder of [y]
--- is another variable and stays.
+-- is another variable and stays.  A body that mentions neither name is returned
+-- as it is, so a dead `let` costs a walk, not a rebuild of the rest of the block.
 substitute : String -> CExpr -> CExpr -> Option CExpr
 substitute y atom body =
-  let blocked = Ref False
-  let out = rewriteExprScoped (replaceRead y atom blocked) omEmpty body
-  if !blocked then None else Some out
+  if not (mentions (y :: atomNames atom) body) then
+    Some body
+  else
+    let blocked = Ref False
+    let out = rewriteExprScoped (replaceRead y atom blocked) omEmpty body
+    if !blocked then None else Some out
 
 replaceRead : String -> CExpr -> Ref Bool -> OrdMap Unit -> CExpr -> CExpr
 replaceRead y atom blocked scope (e@(CVar n _))
@@ -306,7 +310,7 @@ touches _ _ = False
 (DTypeSig false "statesType" (TyFun (TyApp (TyCon "Option") (TyCon "BinderTypeTable")) (TyFun (TyCon "BinderId") (TyFun (TyCon "Lit") (TyCon "Bool")))))
 (DFunDef false "statesType" ((PVar "table") (PVar "bid") (PVar "l")) (EMatch (EApp (EApp (EVar "binderRowIn") (EVar "table")) (EVar "bid")) (arm (PCon "Some" (PVar "row")) () (EBinOp "==" (EFieldAccess (EVar "row") "brType") (EApp (EVar "litRuntimeType") (EVar "l")))) (arm (PCon "None") () (EVar "False"))))
 (DTypeSig false "substitute" (TyFun (TyCon "String") (TyFun (TyCon "CExpr") (TyFun (TyCon "CExpr") (TyApp (TyCon "Option") (TyCon "CExpr"))))))
-(DFunDef false "substitute" ((PVar "y") (PVar "atom") (PVar "body")) (EBlock (DoLet false false (PVar "blocked") (EApp (EVar "Ref") (EVar "False"))) (DoLet false false (PVar "out") (EApp (EApp (EApp (EVar "rewriteExprScoped") (EApp (EApp (EApp (EVar "replaceRead") (EVar "y")) (EVar "atom")) (EVar "blocked"))) (EVar "omEmpty")) (EVar "body"))) (DoExpr (EIf (EUnOp "!" (EVar "blocked")) (EVar "None") (EApp (EVar "Some") (EVar "out"))))))
+(DFunDef false "substitute" ((PVar "y") (PVar "atom") (PVar "body")) (EIf (EApp (EVar "not") (EApp (EApp (EVar "mentions") (EBinOp "::" (EVar "y") (EApp (EVar "atomNames") (EVar "atom")))) (EVar "body"))) (EApp (EVar "Some") (EVar "body")) (EBlock (DoLet false false (PVar "blocked") (EApp (EVar "Ref") (EVar "False"))) (DoLet false false (PVar "out") (EApp (EApp (EApp (EVar "rewriteExprScoped") (EApp (EApp (EApp (EVar "replaceRead") (EVar "y")) (EVar "atom")) (EVar "blocked"))) (EVar "omEmpty")) (EVar "body"))) (DoExpr (EIf (EUnOp "!" (EVar "blocked")) (EVar "None") (EApp (EVar "Some") (EVar "out")))))))
 (DTypeSig false "replaceRead" (TyFun (TyCon "String") (TyFun (TyCon "CExpr") (TyFun (TyApp (TyCon "Ref") (TyCon "Bool")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "CExpr") (TyCon "CExpr")))))))
 (DFunDef false "replaceRead" ((PVar "y") (PVar "atom") (PVar "blocked") (PVar "scope") (PAs "e" (PCon "CVar" (PVar "n") PWild))) (EIf (EBinOp "&&" (EBinOp "==" (EVar "n") (EVar "y")) (EApp (EVar "not") (EApp (EApp (EVar "omHasKey") (EVar "y")) (EVar "scope")))) (EIf (EApp (EApp (EVar "capturedIn") (EVar "scope")) (EVar "atom")) (EApp (EApp (EVar "block") (EVar "blocked")) (EVar "e")) (EVar "atom")) (EApp (EVar "__fallthrough__") (ELit LUnit))))
 (DFunDef false "replaceRead" ((PVar "y") (PVar "atom") (PVar "blocked") PWild (PAs "e" (PCon "CBlock" (PVar "stmts")))) (EIf (EApp (EApp (EVar "any") (EApp (EVar "assignsTo") (EBinOp "::" (EVar "y") (EApp (EVar "atomNames") (EVar "atom"))))) (EVar "stmts")) (EApp (EApp (EVar "block") (EVar "blocked")) (EVar "e")) (EApp (EVar "__fallthrough__") (ELit LUnit))))
@@ -405,7 +409,7 @@ touches _ _ = False
 (DTypeSig false "statesType" (TyFun (TyApp (TyCon "Option") (TyCon "BinderTypeTable")) (TyFun (TyCon "BinderId") (TyFun (TyCon "Lit") (TyCon "Bool")))))
 (DFunDef false "statesType" ((PVar "table") (PVar "bid") (PVar "l")) (EMatch (EApp (EApp (EVar "binderRowIn") (EVar "table")) (EVar "bid")) (arm (PCon "Some" (PVar "row")) () (EBinOp "==" (EFieldAccess (EVar "row") "brType") (EApp (EVar "litRuntimeType") (EVar "l")))) (arm (PCon "None") () (EVar "False"))))
 (DTypeSig false "substitute" (TyFun (TyCon "String") (TyFun (TyCon "CExpr") (TyFun (TyCon "CExpr") (TyApp (TyCon "Option") (TyCon "CExpr"))))))
-(DFunDef false "substitute" ((PVar "y") (PVar "atom") (PVar "body")) (EBlock (DoLet false false (PVar "blocked") (EApp (EVar "Ref") (EVar "False"))) (DoLet false false (PVar "out") (EApp (EApp (EApp (EVar "rewriteExprScoped") (EApp (EApp (EApp (EVar "replaceRead") (EVar "y")) (EVar "atom")) (EVar "blocked"))) (EVar "omEmpty")) (EVar "body"))) (DoExpr (EIf (EUnOp "!" (EVar "blocked")) (EVar "None") (EApp (EVar "Some") (EVar "out"))))))
+(DFunDef false "substitute" ((PVar "y") (PVar "atom") (PVar "body")) (EIf (EApp (EVar "not") (EApp (EApp (EVar "mentions") (EBinOp "::" (EVar "y") (EApp (EVar "atomNames") (EVar "atom")))) (EVar "body"))) (EApp (EVar "Some") (EVar "body")) (EBlock (DoLet false false (PVar "blocked") (EApp (EVar "Ref") (EVar "False"))) (DoLet false false (PVar "out") (EApp (EApp (EApp (EVar "rewriteExprScoped") (EApp (EApp (EApp (EVar "replaceRead") (EVar "y")) (EVar "atom")) (EVar "blocked"))) (EVar "omEmpty")) (EVar "body"))) (DoExpr (EIf (EUnOp "!" (EVar "blocked")) (EVar "None") (EApp (EVar "Some") (EVar "out")))))))
 (DTypeSig false "replaceRead" (TyFun (TyCon "String") (TyFun (TyCon "CExpr") (TyFun (TyApp (TyCon "Ref") (TyCon "Bool")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "CExpr") (TyCon "CExpr")))))))
 (DFunDef false "replaceRead" ((PVar "y") (PVar "atom") (PVar "blocked") (PVar "scope") (PAs "e" (PCon "CVar" (PVar "n") PWild))) (EIf (EBinOp "&&" (EBinOp "==" (EVar "n") (EVar "y")) (EApp (EVar "not") (EApp (EApp (EVar "omHasKey") (EVar "y")) (EVar "scope")))) (EIf (EApp (EApp (EVar "capturedIn") (EVar "scope")) (EVar "atom")) (EApp (EApp (EVar "block") (EVar "blocked")) (EVar "e")) (EVar "atom")) (EApp (EVar "__fallthrough__") (ELit LUnit))))
 (DFunDef false "replaceRead" ((PVar "y") (PVar "atom") (PVar "blocked") PWild (PAs "e" (PCon "CBlock" (PVar "stmts")))) (EIf (EApp (EApp (EDictApp "any") (EApp (EVar "assignsTo") (EBinOp "::" (EVar "y") (EApp (EVar "atomNames") (EVar "atom"))))) (EVar "stmts")) (EApp (EApp (EVar "block") (EVar "blocked")) (EVar "e")) (EApp (EVar "__fallthrough__") (ELit LUnit))))

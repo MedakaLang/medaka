@@ -157,12 +157,16 @@ statesType table bid l = match binderRowIn table bid
 -- [body] with each read of [y] replaced by [atom], or `None` when that is not
 -- sound: a read sits under a binder of the atom's own name, which would capture
 -- it, or the body assigns to [y] or to the atom.  A read under a binder of [y]
--- is another variable and stays.
+-- is another variable and stays.  A body that mentions neither name is returned
+-- as it is, so a dead `let` costs a walk, not a rebuild of the rest of the block.
 substitute : String -> CExpr -> CExpr -> Option CExpr
 substitute y atom body =
-  let blocked = Ref False
-  let out = rewriteExprScoped (replaceRead y atom blocked) omEmpty body
-  if !blocked then None else Some out
+  if not (mentions (y :: atomNames atom) body) then
+    Some body
+  else
+    let blocked = Ref False
+    let out = rewriteExprScoped (replaceRead y atom blocked) omEmpty body
+    if !blocked then None else Some out
 
 replaceRead : String -> CExpr -> Ref Bool -> OrdMap Unit -> CExpr -> CExpr
 replaceRead y atom blocked scope (e@(CVar n _))

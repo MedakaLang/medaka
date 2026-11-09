@@ -479,9 +479,12 @@ check_bit_witness() {
   expr=$1
   shift
   helpers=" $* "
+  # @noinline keeps the witness a linked symbol: whether clang folds the
+  # one-element list and drops the eta wrapper varies with the clang version.
   src="$WORK/bit_witness.mdk"
   bin="$WORK/bit_witness"
   printf '%s\n' \
+    '@noinline' \
     'ctBitWitness : Int -> Int -> Int' \
     "ctBitWitness a b = $expr" \
     '' \
@@ -502,8 +505,7 @@ check_bit_witness() {
   done
   pass "emitted bit-helper witness is straight-line over $*"
   witness_symbol=$(physical_symbol mdk_bit_witness__ctBitWitness)
-  witness_eta="mdk.gen.eta.70726f6772616d.${witness_symbol#mdk.user.}."
-  pending=$(nm "$bin" | awk -v prefix="$witness_eta" '{ name=$3; sub(/^_/, "", name); if (index(name, prefix) == 1) print name }')
+  pending=$(nm "$bin" | awk -v prefix="$witness_symbol" '{ name=$3; sub(/^_/, "", name); if (index(name, prefix) == 1) print name }')
   [ -n "$pending" ] || fail 'linked bit-helper witness symbol exists'
   pass 'linked bit-helper witness symbol exists'
   visited=' '
