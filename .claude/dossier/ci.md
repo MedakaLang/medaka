@@ -1,5 +1,18 @@
 # `ci.yml` — incident narrative and measurement history
 
+## ThinLTO intermediates in the single build job
+
+The single CI build opts into caching lld's content-addressed ThinLTO objects
+under runner scratch. This does not restore a compiler binary or its provenance
+stamps: the build still starts from the committed seed and lld decides each
+object's key from the current link. The namespace includes the actual compiler,
+linker and GC archive hashes, runner image, and partition/build scripts. If the
+identity cannot be established, the action builds without the cache. Scheduled
+and explicitly dispatched runs publish an archive capped at 256 MiB; PR and
+merge-queue runs can restore it without writing their own archives. The separate
+seed-health job does not opt in. Cache transfer, hit rate, and wall-clock benefit
+need measurement on hosted runners.
+
 `.github/workflows/ci.yml` itself now carries only short, imperative, number-free invariant
 statements. This file holds the post-mortems, measurements, and dated-run-ID paragraphs that used
 to live inline as comments — moved here verbatim in substance (not deleted) because each one was
