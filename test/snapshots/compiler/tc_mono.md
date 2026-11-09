@@ -1,5 +1,5 @@
 # META
-source_lines=2276
+source_lines=2283
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_mono: operations over `Mono`/`Scheme`, pure except for minting effect-variable ids from the
@@ -925,28 +925,35 @@ stripEff t = t
 -- is a variable, not a TCon)
 export
 tyVarNames : Ty -> List String
-tyVarNames (TyVar n) = [n]
-tyVarNames (TyCon { tyConName = _ }) = []
-tyVarNames (TyApp a b) = tyVarNames a ++ tyVarNames b
-tyVarNames (TyFun a b) = tyVarNames a ++ tyVarNames b
-tyVarNames (TyTuple ts) = flatMap tyVarNames ts
-tyVarNames (TyEffect _ _ t) = tyVarNames t
-tyVarNames (TyConstrained _ t) = tyVarNames t
--- A bare row atom (#997) wraps no inner type, so it carries no ordinary
--- type-variable occurrence (its own tail var, if any, is a row-namespace
--- name captured by `effTailNames`/`rowArgNames`, not this one).
-tyVarNames (TyRow _ _ _) = []
-tyVarNames (TyAuth _ _) = []
-tyVarNames (TyNamed _ t _) = tyVarNames t
-tyVarNames (TyQual t _ _) = tyVarNames t
+tyVarNames t = tyVarNamesOnto t []
+
+-- Prepend each subtree's occurrences to the suffix without copying a prefix.
+tyVarNamesOnto : Ty -> List String -> List String
+tyVarNamesOnto (TyVar n) rest = n :: rest
+tyVarNamesOnto (TyCon { tyConName = _ }) rest = rest
+tyVarNamesOnto (TyApp a b) rest = tyVarNamesOnto a (tyVarNamesOnto b rest)
+tyVarNamesOnto (TyFun a b) rest = tyVarNamesOnto a (tyVarNamesOnto b rest)
+tyVarNamesOnto (TyTuple ts) rest = tyVarListOnto ts rest
+tyVarNamesOnto (TyEffect _ _ t) rest = tyVarNamesOnto t rest
+tyVarNamesOnto (TyConstrained _ t) rest = tyVarNamesOnto t rest
+tyVarNamesOnto (TyRow _ _ _) rest = rest
+tyVarNamesOnto (TyAuth _ _) rest = rest
+tyVarNamesOnto (TyNamed _ t _) rest = tyVarNamesOnto t rest
+tyVarNamesOnto (TyQual t _ _) rest = tyVarNamesOnto t rest
+
+tyVarListOnto : List Ty -> List String -> List String
+tyVarListOnto [] rest = rest
+tyVarListOnto (t :: ts) rest = tyVarNamesOnto t (tyVarListOnto ts rest)
 
 -- un-curry a left-nested TyApp chain into (head, args).  `headTyconTy` only
 -- returns the head; this also keeps the spine for kind-directed elaboration.
 export
 tyAppSpine : Ty -> (Ty, List Ty)
-tyAppSpine (TyApp a b) = match tyAppSpine a
-  (head, args) => (head, args ++ [b])
-tyAppSpine t = (t, [])
+tyAppSpine t = tyAppSpineOnto t []
+
+tyAppSpineOnto : Ty -> List Ty -> (Ty, List Ty)
+tyAppSpineOnto (TyApp a b) args = tyAppSpineOnto a (b :: args)
+tyAppSpineOnto t args = (t, args)
 
 export
 monoScheme : Mono -> Scheme
@@ -2509,20 +2516,27 @@ implDeclWithReqs _ = []
 (DFunDef false "stripEff" ((PCon "TyEffect" PWild PWild (PVar "t"))) (EVar "t"))
 (DFunDef false "stripEff" ((PVar "t")) (EVar "t"))
 (DTypeSig true "tyVarNames" (TyFun (TyCon "Ty") (TyApp (TyCon "List") (TyCon "String"))))
-(DFunDef false "tyVarNames" ((PCon "TyVar" (PVar "n"))) (EListLit (EVar "n")))
-(DFunDef false "tyVarNames" ((PRec "TyCon" ((rf "tyConName" PWild)) false)) (EListLit))
-(DFunDef false "tyVarNames" ((PCon "TyApp" (PVar "a") (PVar "b"))) (EBinOp "++" (EApp (EVar "tyVarNames") (EVar "a")) (EApp (EVar "tyVarNames") (EVar "b"))))
-(DFunDef false "tyVarNames" ((PCon "TyFun" (PVar "a") (PVar "b"))) (EBinOp "++" (EApp (EVar "tyVarNames") (EVar "a")) (EApp (EVar "tyVarNames") (EVar "b"))))
-(DFunDef false "tyVarNames" ((PCon "TyTuple" (PVar "ts"))) (EApp (EApp (EVar "flatMap") (EVar "tyVarNames")) (EVar "ts")))
-(DFunDef false "tyVarNames" ((PCon "TyEffect" PWild PWild (PVar "t"))) (EApp (EVar "tyVarNames") (EVar "t")))
-(DFunDef false "tyVarNames" ((PCon "TyConstrained" PWild (PVar "t"))) (EApp (EVar "tyVarNames") (EVar "t")))
-(DFunDef false "tyVarNames" ((PCon "TyRow" PWild PWild PWild)) (EListLit))
-(DFunDef false "tyVarNames" ((PCon "TyAuth" PWild PWild)) (EListLit))
-(DFunDef false "tyVarNames" ((PCon "TyNamed" PWild (PVar "t") PWild)) (EApp (EVar "tyVarNames") (EVar "t")))
-(DFunDef false "tyVarNames" ((PCon "TyQual" (PVar "t") PWild PWild)) (EApp (EVar "tyVarNames") (EVar "t")))
+(DFunDef false "tyVarNames" ((PVar "t")) (EApp (EApp (EVar "tyVarNamesOnto") (EVar "t")) (EListLit)))
+(DTypeSig false "tyVarNamesOnto" (TyFun (TyCon "Ty") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String")))))
+(DFunDef false "tyVarNamesOnto" ((PCon "TyVar" (PVar "n")) (PVar "rest")) (EBinOp "::" (EVar "n") (EVar "rest")))
+(DFunDef false "tyVarNamesOnto" ((PRec "TyCon" ((rf "tyConName" PWild)) false) (PVar "rest")) (EVar "rest"))
+(DFunDef false "tyVarNamesOnto" ((PCon "TyApp" (PVar "a") (PVar "b")) (PVar "rest")) (EApp (EApp (EVar "tyVarNamesOnto") (EVar "a")) (EApp (EApp (EVar "tyVarNamesOnto") (EVar "b")) (EVar "rest"))))
+(DFunDef false "tyVarNamesOnto" ((PCon "TyFun" (PVar "a") (PVar "b")) (PVar "rest")) (EApp (EApp (EVar "tyVarNamesOnto") (EVar "a")) (EApp (EApp (EVar "tyVarNamesOnto") (EVar "b")) (EVar "rest"))))
+(DFunDef false "tyVarNamesOnto" ((PCon "TyTuple" (PVar "ts")) (PVar "rest")) (EApp (EApp (EVar "tyVarListOnto") (EVar "ts")) (EVar "rest")))
+(DFunDef false "tyVarNamesOnto" ((PCon "TyEffect" PWild PWild (PVar "t")) (PVar "rest")) (EApp (EApp (EVar "tyVarNamesOnto") (EVar "t")) (EVar "rest")))
+(DFunDef false "tyVarNamesOnto" ((PCon "TyConstrained" PWild (PVar "t")) (PVar "rest")) (EApp (EApp (EVar "tyVarNamesOnto") (EVar "t")) (EVar "rest")))
+(DFunDef false "tyVarNamesOnto" ((PCon "TyRow" PWild PWild PWild) (PVar "rest")) (EVar "rest"))
+(DFunDef false "tyVarNamesOnto" ((PCon "TyAuth" PWild PWild) (PVar "rest")) (EVar "rest"))
+(DFunDef false "tyVarNamesOnto" ((PCon "TyNamed" PWild (PVar "t") PWild) (PVar "rest")) (EApp (EApp (EVar "tyVarNamesOnto") (EVar "t")) (EVar "rest")))
+(DFunDef false "tyVarNamesOnto" ((PCon "TyQual" (PVar "t") PWild PWild) (PVar "rest")) (EApp (EApp (EVar "tyVarNamesOnto") (EVar "t")) (EVar "rest")))
+(DTypeSig false "tyVarListOnto" (TyFun (TyApp (TyCon "List") (TyCon "Ty")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String")))))
+(DFunDef false "tyVarListOnto" ((PList) (PVar "rest")) (EVar "rest"))
+(DFunDef false "tyVarListOnto" ((PCons (PVar "t") (PVar "ts")) (PVar "rest")) (EApp (EApp (EVar "tyVarNamesOnto") (EVar "t")) (EApp (EApp (EVar "tyVarListOnto") (EVar "ts")) (EVar "rest"))))
 (DTypeSig true "tyAppSpine" (TyFun (TyCon "Ty") (TyTuple (TyCon "Ty") (TyApp (TyCon "List") (TyCon "Ty")))))
-(DFunDef false "tyAppSpine" ((PCon "TyApp" (PVar "a") (PVar "b"))) (EMatch (EApp (EVar "tyAppSpine") (EVar "a")) (arm (PTuple (PVar "head") (PVar "args")) () (ETuple (EVar "head") (EBinOp "++" (EVar "args") (EListLit (EVar "b")))))))
-(DFunDef false "tyAppSpine" ((PVar "t")) (ETuple (EVar "t") (EListLit)))
+(DFunDef false "tyAppSpine" ((PVar "t")) (EApp (EApp (EVar "tyAppSpineOnto") (EVar "t")) (EListLit)))
+(DTypeSig false "tyAppSpineOnto" (TyFun (TyCon "Ty") (TyFun (TyApp (TyCon "List") (TyCon "Ty")) (TyTuple (TyCon "Ty") (TyApp (TyCon "List") (TyCon "Ty"))))))
+(DFunDef false "tyAppSpineOnto" ((PCon "TyApp" (PVar "a") (PVar "b")) (PVar "args")) (EApp (EApp (EVar "tyAppSpineOnto") (EVar "a")) (EBinOp "::" (EVar "b") (EVar "args"))))
+(DFunDef false "tyAppSpineOnto" ((PVar "t") (PVar "args")) (ETuple (EVar "t") (EVar "args")))
 (DTypeSig true "monoScheme" (TyFun (TyCon "Mono") (TyCon "Scheme")))
 (DFunDef false "monoScheme" ((PVar "t")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "Forall") (EListLit)) (EListLit)) (EListLit)) (EListLit)) (EVar "pureRow")) (EVar "t")))
 (DTypeSig true "schemeAuthIds" (TyFun (TyCon "Scheme") (TyApp (TyCon "List") (TyCon "Int"))))
@@ -3111,20 +3125,27 @@ implDeclWithReqs _ = []
 (DFunDef false "stripEff" ((PCon "TyEffect" PWild PWild (PVar "t"))) (EVar "t"))
 (DFunDef false "stripEff" ((PVar "t")) (EVar "t"))
 (DTypeSig true "tyVarNames" (TyFun (TyCon "Ty") (TyApp (TyCon "List") (TyCon "String"))))
-(DFunDef false "tyVarNames" ((PCon "TyVar" (PVar "n"))) (EListLit (EVar "n")))
-(DFunDef false "tyVarNames" ((PRec "TyCon" ((rf "tyConName" PWild)) false)) (EListLit))
-(DFunDef false "tyVarNames" ((PCon "TyApp" (PVar "a") (PVar "b"))) (EBinOp "++" (EApp (EVar "tyVarNames") (EVar "a")) (EApp (EVar "tyVarNames") (EVar "b"))))
-(DFunDef false "tyVarNames" ((PCon "TyFun" (PVar "a") (PVar "b"))) (EBinOp "++" (EApp (EVar "tyVarNames") (EVar "a")) (EApp (EVar "tyVarNames") (EVar "b"))))
-(DFunDef false "tyVarNames" ((PCon "TyTuple" (PVar "ts"))) (EApp (EApp (EDictApp "flatMap") (EVar "tyVarNames")) (EVar "ts")))
-(DFunDef false "tyVarNames" ((PCon "TyEffect" PWild PWild (PVar "t"))) (EApp (EVar "tyVarNames") (EVar "t")))
-(DFunDef false "tyVarNames" ((PCon "TyConstrained" PWild (PVar "t"))) (EApp (EVar "tyVarNames") (EVar "t")))
-(DFunDef false "tyVarNames" ((PCon "TyRow" PWild PWild PWild)) (EListLit))
-(DFunDef false "tyVarNames" ((PCon "TyAuth" PWild PWild)) (EListLit))
-(DFunDef false "tyVarNames" ((PCon "TyNamed" PWild (PVar "t") PWild)) (EApp (EVar "tyVarNames") (EVar "t")))
-(DFunDef false "tyVarNames" ((PCon "TyQual" (PVar "t") PWild PWild)) (EApp (EVar "tyVarNames") (EVar "t")))
+(DFunDef false "tyVarNames" ((PVar "t")) (EApp (EApp (EVar "tyVarNamesOnto") (EVar "t")) (EListLit)))
+(DTypeSig false "tyVarNamesOnto" (TyFun (TyCon "Ty") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String")))))
+(DFunDef false "tyVarNamesOnto" ((PCon "TyVar" (PVar "n")) (PVar "rest")) (EBinOp "::" (EVar "n") (EVar "rest")))
+(DFunDef false "tyVarNamesOnto" ((PRec "TyCon" ((rf "tyConName" PWild)) false) (PVar "rest")) (EVar "rest"))
+(DFunDef false "tyVarNamesOnto" ((PCon "TyApp" (PVar "a") (PVar "b")) (PVar "rest")) (EApp (EApp (EVar "tyVarNamesOnto") (EVar "a")) (EApp (EApp (EVar "tyVarNamesOnto") (EVar "b")) (EVar "rest"))))
+(DFunDef false "tyVarNamesOnto" ((PCon "TyFun" (PVar "a") (PVar "b")) (PVar "rest")) (EApp (EApp (EVar "tyVarNamesOnto") (EVar "a")) (EApp (EApp (EVar "tyVarNamesOnto") (EVar "b")) (EVar "rest"))))
+(DFunDef false "tyVarNamesOnto" ((PCon "TyTuple" (PVar "ts")) (PVar "rest")) (EApp (EApp (EVar "tyVarListOnto") (EVar "ts")) (EVar "rest")))
+(DFunDef false "tyVarNamesOnto" ((PCon "TyEffect" PWild PWild (PVar "t")) (PVar "rest")) (EApp (EApp (EVar "tyVarNamesOnto") (EVar "t")) (EVar "rest")))
+(DFunDef false "tyVarNamesOnto" ((PCon "TyConstrained" PWild (PVar "t")) (PVar "rest")) (EApp (EApp (EVar "tyVarNamesOnto") (EVar "t")) (EVar "rest")))
+(DFunDef false "tyVarNamesOnto" ((PCon "TyRow" PWild PWild PWild) (PVar "rest")) (EVar "rest"))
+(DFunDef false "tyVarNamesOnto" ((PCon "TyAuth" PWild PWild) (PVar "rest")) (EVar "rest"))
+(DFunDef false "tyVarNamesOnto" ((PCon "TyNamed" PWild (PVar "t") PWild) (PVar "rest")) (EApp (EApp (EVar "tyVarNamesOnto") (EVar "t")) (EVar "rest")))
+(DFunDef false "tyVarNamesOnto" ((PCon "TyQual" (PVar "t") PWild PWild) (PVar "rest")) (EApp (EApp (EVar "tyVarNamesOnto") (EVar "t")) (EVar "rest")))
+(DTypeSig false "tyVarListOnto" (TyFun (TyApp (TyCon "List") (TyCon "Ty")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String")))))
+(DFunDef false "tyVarListOnto" ((PList) (PVar "rest")) (EVar "rest"))
+(DFunDef false "tyVarListOnto" ((PCons (PVar "t") (PVar "ts")) (PVar "rest")) (EApp (EApp (EVar "tyVarNamesOnto") (EVar "t")) (EApp (EApp (EVar "tyVarListOnto") (EVar "ts")) (EVar "rest"))))
 (DTypeSig true "tyAppSpine" (TyFun (TyCon "Ty") (TyTuple (TyCon "Ty") (TyApp (TyCon "List") (TyCon "Ty")))))
-(DFunDef false "tyAppSpine" ((PCon "TyApp" (PVar "a") (PVar "b"))) (EMatch (EApp (EVar "tyAppSpine") (EVar "a")) (arm (PTuple (PVar "head") (PVar "args")) () (ETuple (EVar "head") (EBinOp "++" (EVar "args") (EListLit (EVar "b")))))))
-(DFunDef false "tyAppSpine" ((PVar "t")) (ETuple (EVar "t") (EListLit)))
+(DFunDef false "tyAppSpine" ((PVar "t")) (EApp (EApp (EVar "tyAppSpineOnto") (EVar "t")) (EListLit)))
+(DTypeSig false "tyAppSpineOnto" (TyFun (TyCon "Ty") (TyFun (TyApp (TyCon "List") (TyCon "Ty")) (TyTuple (TyCon "Ty") (TyApp (TyCon "List") (TyCon "Ty"))))))
+(DFunDef false "tyAppSpineOnto" ((PCon "TyApp" (PVar "a") (PVar "b")) (PVar "args")) (EApp (EApp (EVar "tyAppSpineOnto") (EVar "a")) (EBinOp "::" (EVar "b") (EVar "args"))))
+(DFunDef false "tyAppSpineOnto" ((PVar "t") (PVar "args")) (ETuple (EVar "t") (EVar "args")))
 (DTypeSig true "monoScheme" (TyFun (TyCon "Mono") (TyCon "Scheme")))
 (DFunDef false "monoScheme" ((PVar "t")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "Forall") (EListLit)) (EListLit)) (EListLit)) (EListLit)) (EVar "pureRow")) (EVar "t")))
 (DTypeSig true "schemeAuthIds" (TyFun (TyCon "Scheme") (TyApp (TyCon "List") (TyCon "Int"))))

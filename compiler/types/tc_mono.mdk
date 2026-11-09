@@ -921,28 +921,35 @@ stripEff t = t
 -- is a variable, not a TCon)
 export
 tyVarNames : Ty -> List String
-tyVarNames (TyVar n) = [n]
-tyVarNames (TyCon { tyConName = _ }) = []
-tyVarNames (TyApp a b) = tyVarNames a ++ tyVarNames b
-tyVarNames (TyFun a b) = tyVarNames a ++ tyVarNames b
-tyVarNames (TyTuple ts) = flatMap tyVarNames ts
-tyVarNames (TyEffect _ _ t) = tyVarNames t
-tyVarNames (TyConstrained _ t) = tyVarNames t
--- A bare row atom (#997) wraps no inner type, so it carries no ordinary
--- type-variable occurrence (its own tail var, if any, is a row-namespace
--- name captured by `effTailNames`/`rowArgNames`, not this one).
-tyVarNames (TyRow _ _ _) = []
-tyVarNames (TyAuth _ _) = []
-tyVarNames (TyNamed _ t _) = tyVarNames t
-tyVarNames (TyQual t _ _) = tyVarNames t
+tyVarNames t = tyVarNamesOnto t []
+
+-- Prepend each subtree's occurrences to the suffix without copying a prefix.
+tyVarNamesOnto : Ty -> List String -> List String
+tyVarNamesOnto (TyVar n) rest = n :: rest
+tyVarNamesOnto (TyCon { tyConName = _ }) rest = rest
+tyVarNamesOnto (TyApp a b) rest = tyVarNamesOnto a (tyVarNamesOnto b rest)
+tyVarNamesOnto (TyFun a b) rest = tyVarNamesOnto a (tyVarNamesOnto b rest)
+tyVarNamesOnto (TyTuple ts) rest = tyVarListOnto ts rest
+tyVarNamesOnto (TyEffect _ _ t) rest = tyVarNamesOnto t rest
+tyVarNamesOnto (TyConstrained _ t) rest = tyVarNamesOnto t rest
+tyVarNamesOnto (TyRow _ _ _) rest = rest
+tyVarNamesOnto (TyAuth _ _) rest = rest
+tyVarNamesOnto (TyNamed _ t _) rest = tyVarNamesOnto t rest
+tyVarNamesOnto (TyQual t _ _) rest = tyVarNamesOnto t rest
+
+tyVarListOnto : List Ty -> List String -> List String
+tyVarListOnto [] rest = rest
+tyVarListOnto (t :: ts) rest = tyVarNamesOnto t (tyVarListOnto ts rest)
 
 -- un-curry a left-nested TyApp chain into (head, args).  `headTyconTy` only
 -- returns the head; this also keeps the spine for kind-directed elaboration.
 export
 tyAppSpine : Ty -> (Ty, List Ty)
-tyAppSpine (TyApp a b) = match tyAppSpine a
-  (head, args) => (head, args ++ [b])
-tyAppSpine t = (t, [])
+tyAppSpine t = tyAppSpineOnto t []
+
+tyAppSpineOnto : Ty -> List Ty -> (Ty, List Ty)
+tyAppSpineOnto (TyApp a b) args = tyAppSpineOnto a (b :: args)
+tyAppSpineOnto t args = (t, args)
 
 export
 monoScheme : Mono -> Scheme
