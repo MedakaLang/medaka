@@ -1097,7 +1097,7 @@ siblingCases = [
   ("palias", "2\n4\n2\n"),
   ("pchain", "2\n"),
   ("pduo", "200\n"),
-  ("pshadow", "5\n"),
+  ("pshadow", "6\n"),
 ]
 
 siblingVerb : String -> String -> <Exec, IO> Result String (Int, String, String)

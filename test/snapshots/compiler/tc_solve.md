@@ -1,5 +1,5 @@
 # META
-source_lines=2254
+source_lines=2242
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_solve: one solving judgment over one goal store, above the entailment core: the exact-return
@@ -262,7 +262,6 @@ export
 goalKindTag : GoalKind -> Int
 goalKindTag GKReturnSite = 0
 goalKindTag GKArgStamp = 1
-goalKindTag GKRLocalSite = 2
 goalKindTag GKBinopSite = 3
 goalKindTag GKUnopSite = 4
 goalKindTag GKArithSite = 5
@@ -361,15 +360,6 @@ dropGoalsSince gctx mark kinds =
     filterList (o => not (containsI (goalKindTag o.oKind) tags)) (take n now)
   g.goals := kept ++ drop n now
   g.goalsN := mark + listLen kept
-
--- the MANGLED standalone symbol a route's RLocal fallback should call, or "" for
--- the bare-name (un-mangled) case.  Read off the marked EMethodAt route at record
--- time (before resolveArgStamps may overwrite the ref with an RKey) so the mangled
--- symbol survives into the pendingRLocalSites entry.
-export
-routeLocalSym : Route -> String
-routeLocalSym (RLocal s _) = s
-routeLocalSym _ = ""
 
 methodReturnOrigin : ModuleCtx -> Option Loc -> GoalOrigin
 methodReturnOrigin mctx loc =
@@ -571,7 +561,6 @@ export
 goalKindName : GoalKind -> String
 goalKindName GKReturnSite = "GKReturnSite"
 goalKindName GKArgStamp = "GKArgStamp"
-goalKindName GKRLocalSite = "GKRLocalSite"
 goalKindName GKBinopSite = "GKBinopSite"
 goalKindName GKUnopSite = "GKUnopSite"
 goalKindName GKArithSite = "GKArithSite"
@@ -2126,7 +2115,6 @@ siteKindMonos (SKNumReturn _ m) = [m]
 siteKindMonos (SKArg _ m omitted) = m :: map snd omitted
 siteKindMonos (SKOp _) = []
 siteKindMonos (SKPredicateOp _ _) = []
-siteKindMonos (SKRLocal _ _ ms _ vecs) = ms ++ flatMap identity vecs
 
 -- Observation declarations exported for readers outside this module: the method-slot and
 -- method-return probes that `tc_occurrence` (its own probe section), `tc_occurrence_test`,
@@ -2285,7 +2273,6 @@ methodReturnProbeOblIfaces (obl :: rest) =
 (DTypeSig true "goalKindTag" (TyFun (TyCon "GoalKind") (TyCon "Int")))
 (DFunDef false "goalKindTag" ((PCon "GKReturnSite")) (ELit (LInt 0)))
 (DFunDef false "goalKindTag" ((PCon "GKArgStamp")) (ELit (LInt 1)))
-(DFunDef false "goalKindTag" ((PCon "GKRLocalSite")) (ELit (LInt 2)))
 (DFunDef false "goalKindTag" ((PCon "GKBinopSite")) (ELit (LInt 3)))
 (DFunDef false "goalKindTag" ((PCon "GKUnopSite")) (ELit (LInt 4)))
 (DFunDef false "goalKindTag" ((PCon "GKArithSite")) (ELit (LInt 5)))
@@ -2321,9 +2308,6 @@ methodReturnProbeOblIfaces (obl :: rest) =
 (DFunDef false "goalsMark" ((PVar "gctx") PWild) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "gctx") "graphRun") "goalsN") "value"))
 (DTypeSig true "dropGoalsSince" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "GoalKind")) (TyCon "Unit")))))
 (DFunDef false "dropGoalsSince" ((PVar "gctx") (PVar "mark") (PVar "kinds")) (EBlock (DoLet false false (PVar "g") (EFieldAccess (EVar "gctx") "graphRun")) (DoLet false false (PVar "now") (EFieldAccess (EFieldAccess (EVar "g") "goals") "value")) (DoLet false false (PVar "n") (EBinOp "-" (EFieldAccess (EFieldAccess (EVar "g") "goalsN") "value") (EVar "mark"))) (DoLet false false (PVar "tags") (EApp (EApp (EVar "map") (EVar "goalKindTag")) (EVar "kinds"))) (DoLet false false (PVar "kept") (EApp (EApp (EVar "filterList") (ELam ((PVar "o")) (EApp (EVar "not") (EApp (EApp (EVar "containsI") (EApp (EVar "goalKindTag") (EFieldAccess (EVar "o") "oKind"))) (EVar "tags"))))) (EApp (EApp (EVar "take") (EVar "n")) (EVar "now")))) (DoExpr (EApp (EApp (EVar "setRef") (EFieldAccess (EVar "g") "goals")) (EBinOp "++" (EVar "kept") (EApp (EApp (EVar "drop") (EVar "n")) (EVar "now"))))) (DoExpr (EApp (EApp (EVar "setRef") (EFieldAccess (EVar "g") "goalsN")) (EBinOp "+" (EVar "mark") (EApp (EVar "listLen") (EVar "kept")))))))
-(DTypeSig true "routeLocalSym" (TyFun (TyCon "Route") (TyCon "String")))
-(DFunDef false "routeLocalSym" ((PCon "RLocal" (PVar "s") PWild)) (EVar "s"))
-(DFunDef false "routeLocalSym" (PWild) (ELit (LString "")))
 (DTypeSig false "methodReturnOrigin" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyCon "GoalOrigin"))))
 (DFunDef false "methodReturnOrigin" ((PVar "mctx") (PVar "loc")) (EBlock (DoLet false false (PVar "moduleId") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "currentModuleRef") "value")) (DoLet false false (PVar "binding") (EIf (EBinOp "==" (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "currentFn") "value") (ELit (LString ""))) (EVar "None") (EApp (EApp (EApp (EVar "mkIdent") (EVar "NsValue")) (EApp (EVar "OriginModule") (EVar "moduleId"))) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "currentFn") "value")))) (DoExpr (ERecordCreate "GoalOrigin" ((fa "location" (EVar "loc")) (fa "moduleId" (EVar "moduleId")) (fa "binding" (EVar "binding")))))))
 (DTypeSig false "methodReturnInstantiation" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "MethodReturnRequest") (TyApp (TyCon "Option") (TyCon "Instantiation")))))
@@ -2356,7 +2340,6 @@ methodReturnProbeOblIfaces (obl :: rest) =
 (DTypeSig true "goalKindName" (TyFun (TyCon "GoalKind") (TyCon "String")))
 (DFunDef false "goalKindName" ((PCon "GKReturnSite")) (ELit (LString "GKReturnSite")))
 (DFunDef false "goalKindName" ((PCon "GKArgStamp")) (ELit (LString "GKArgStamp")))
-(DFunDef false "goalKindName" ((PCon "GKRLocalSite")) (ELit (LString "GKRLocalSite")))
 (DFunDef false "goalKindName" ((PCon "GKBinopSite")) (ELit (LString "GKBinopSite")))
 (DFunDef false "goalKindName" ((PCon "GKUnopSite")) (ELit (LString "GKUnopSite")))
 (DFunDef false "goalKindName" ((PCon "GKArithSite")) (ELit (LString "GKArithSite")))
@@ -2628,7 +2611,6 @@ methodReturnProbeOblIfaces (obl :: rest) =
 (DFunDef false "siteKindMonos" ((PCon "SKArg" PWild (PVar "m") (PVar "omitted"))) (EBinOp "::" (EVar "m") (EApp (EApp (EVar "map") (EVar "snd")) (EVar "omitted"))))
 (DFunDef false "siteKindMonos" ((PCon "SKOp" PWild)) (EListLit))
 (DFunDef false "siteKindMonos" ((PCon "SKPredicateOp" PWild PWild)) (EListLit))
-(DFunDef false "siteKindMonos" ((PCon "SKRLocal" PWild PWild (PVar "ms") PWild (PVar "vecs"))) (EBinOp "++" (EVar "ms") (EApp (EApp (EVar "flatMap") (EVar "identity")) (EVar "vecs"))))
 (DTypeSig true "methodSlotBoundIds" (TyFun (TyApp (TyCon "List") (TyCon "MethodPredicateSlot")) (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "Int")))))
 (DFunDef false "methodSlotBoundIds" ((PVar "slots")) (EApp (EApp (EVar "map") (ELam ((PVar "slot")) (EFieldAccess (EFieldAccess (EVar "slot") "mpsPredicate") "psBoundIds"))) (EVar "slots")))
 (DTypeSig true "methodSlotPositions" (TyFun (TyApp (TyCon "List") (TyCon "MethodPredicateSlot")) (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "Int")))))
@@ -2695,7 +2677,6 @@ methodReturnProbeOblIfaces (obl :: rest) =
 (DTypeSig true "goalKindTag" (TyFun (TyCon "GoalKind") (TyCon "Int")))
 (DFunDef false "goalKindTag" ((PCon "GKReturnSite")) (ELit (LInt 0)))
 (DFunDef false "goalKindTag" ((PCon "GKArgStamp")) (ELit (LInt 1)))
-(DFunDef false "goalKindTag" ((PCon "GKRLocalSite")) (ELit (LInt 2)))
 (DFunDef false "goalKindTag" ((PCon "GKBinopSite")) (ELit (LInt 3)))
 (DFunDef false "goalKindTag" ((PCon "GKUnopSite")) (ELit (LInt 4)))
 (DFunDef false "goalKindTag" ((PCon "GKArithSite")) (ELit (LInt 5)))
@@ -2731,9 +2712,6 @@ methodReturnProbeOblIfaces (obl :: rest) =
 (DFunDef false "goalsMark" ((PVar "gctx") PWild) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "gctx") "graphRun") "goalsN") "value"))
 (DTypeSig true "dropGoalsSince" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "GoalKind")) (TyCon "Unit")))))
 (DFunDef false "dropGoalsSince" ((PVar "gctx") (PVar "mark") (PVar "kinds")) (EBlock (DoLet false false (PVar "g") (EFieldAccess (EVar "gctx") "graphRun")) (DoLet false false (PVar "now") (EFieldAccess (EFieldAccess (EVar "g") "goals") "value")) (DoLet false false (PVar "n") (EBinOp "-" (EFieldAccess (EFieldAccess (EVar "g") "goalsN") "value") (EVar "mark"))) (DoLet false false (PVar "tags") (EApp (EApp (EMethodRef "map") (EVar "goalKindTag")) (EVar "kinds"))) (DoLet false false (PVar "kept") (EApp (EApp (EVar "filterList") (ELam ((PVar "o")) (EApp (EVar "not") (EApp (EApp (EVar "containsI") (EApp (EVar "goalKindTag") (EFieldAccess (EVar "o") "oKind"))) (EVar "tags"))))) (EApp (EApp (EVar "take") (EVar "n")) (EVar "now")))) (DoExpr (EApp (EApp (EVar "setRef") (EFieldAccess (EVar "g") "goals")) (EBinOp "++" (EVar "kept") (EApp (EApp (EVar "drop") (EVar "n")) (EVar "now"))))) (DoExpr (EApp (EApp (EVar "setRef") (EFieldAccess (EVar "g") "goalsN")) (EBinOp "+" (EVar "mark") (EApp (EVar "listLen") (EVar "kept")))))))
-(DTypeSig true "routeLocalSym" (TyFun (TyCon "Route") (TyCon "String")))
-(DFunDef false "routeLocalSym" ((PCon "RLocal" (PVar "s") PWild)) (EVar "s"))
-(DFunDef false "routeLocalSym" (PWild) (ELit (LString "")))
 (DTypeSig false "methodReturnOrigin" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyCon "GoalOrigin"))))
 (DFunDef false "methodReturnOrigin" ((PVar "mctx") (PVar "loc")) (EBlock (DoLet false false (PVar "moduleId") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "currentModuleRef") "value")) (DoLet false false (PVar "binding") (EIf (EBinOp "==" (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "currentFn") "value") (ELit (LString ""))) (EVar "None") (EApp (EApp (EApp (EVar "mkIdent") (EVar "NsValue")) (EApp (EVar "OriginModule") (EVar "moduleId"))) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "currentFn") "value")))) (DoExpr (ERecordCreate "GoalOrigin" ((fa "location" (EVar "loc")) (fa "moduleId" (EVar "moduleId")) (fa "binding" (EVar "binding")))))))
 (DTypeSig false "methodReturnInstantiation" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "MethodReturnRequest") (TyApp (TyCon "Option") (TyCon "Instantiation")))))
@@ -2766,7 +2744,6 @@ methodReturnProbeOblIfaces (obl :: rest) =
 (DTypeSig true "goalKindName" (TyFun (TyCon "GoalKind") (TyCon "String")))
 (DFunDef false "goalKindName" ((PCon "GKReturnSite")) (ELit (LString "GKReturnSite")))
 (DFunDef false "goalKindName" ((PCon "GKArgStamp")) (ELit (LString "GKArgStamp")))
-(DFunDef false "goalKindName" ((PCon "GKRLocalSite")) (ELit (LString "GKRLocalSite")))
 (DFunDef false "goalKindName" ((PCon "GKBinopSite")) (ELit (LString "GKBinopSite")))
 (DFunDef false "goalKindName" ((PCon "GKUnopSite")) (ELit (LString "GKUnopSite")))
 (DFunDef false "goalKindName" ((PCon "GKArithSite")) (ELit (LString "GKArithSite")))
@@ -3038,7 +3015,6 @@ methodReturnProbeOblIfaces (obl :: rest) =
 (DFunDef false "siteKindMonos" ((PCon "SKArg" PWild (PVar "m") (PVar "omitted"))) (EBinOp "::" (EVar "m") (EApp (EApp (EMethodRef "map") (EVar "snd")) (EVar "omitted"))))
 (DFunDef false "siteKindMonos" ((PCon "SKOp" PWild)) (EListLit))
 (DFunDef false "siteKindMonos" ((PCon "SKPredicateOp" PWild PWild)) (EListLit))
-(DFunDef false "siteKindMonos" ((PCon "SKRLocal" PWild PWild (PVar "ms") PWild (PVar "vecs"))) (EBinOp "++" (EVar "ms") (EApp (EApp (EDictApp "flatMap") (EVar "identity")) (EVar "vecs"))))
 (DTypeSig true "methodSlotBoundIds" (TyFun (TyApp (TyCon "List") (TyCon "MethodPredicateSlot")) (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "Int")))))
 (DFunDef false "methodSlotBoundIds" ((PVar "slots")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "slot")) (EFieldAccess (EFieldAccess (EVar "slot") "mpsPredicate") "psBoundIds"))) (EVar "slots")))
 (DTypeSig true "methodSlotPositions" (TyFun (TyApp (TyCon "List") (TyCon "MethodPredicateSlot")) (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "Int")))))

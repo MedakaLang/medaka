@@ -151,9 +151,8 @@ eagerVarsBinds b (_ :: rest) = eagerVarsBinds b rest
 
 -- ── may-reach mentions ───────────────────────────────────────────────────────
 -- What a body may reach at some point, as `global_plan` orders initialisers by
--- it: every free name it mentions, lambda bodies included, the top-level symbol
--- a `RLocal` route calls, and every method it dispatches on (a method reaches
--- each impl entry of that method).  Unlike `eagerVars` it follows no
+-- it: every free name it mentions, lambda bodies included, and every method it
+-- dispatches on (a method reaches each impl entry of that method).  Unlike `eagerVars` it follows no
 -- saturation: a closure's body counts, because a later initialiser may call the
 -- closure a value holds.  Local binders still shadow, so a local never forges an
 -- edge to a global of the same name.  The match is exhaustive over `CExpr`, so a
@@ -215,30 +214,11 @@ mayMentions b (CArray es) = flatMap (mayMentions b) es
 mayMentions b (CRangeList lo hi _) = mayMentions b lo ++ mayMentions b hi
 mayMentions b (CRangeArray lo hi _) = mayMentions b lo ++ mayMentions b hi
 mayMentions b (CBlock stmts) = stmtMentions b stmts
-mayMentions _ (CMethod name (MethodEvidence _ _ route prereqs context)) =
-  MentionMethod name :: flatMap routeMentions (route :: prereqs ++ context)
-mayMentions b (CDict name routes) =
-  nameMention b name ++ flatMap routeMentions routes
+mayMentions _ (CMethod name _) = [MentionMethod name]
+mayMentions b (CDict name _) = nameMention b name
 
 nameMention : OrdMap Unit -> String -> List Mention
 nameMention b x = if omHasKey x b then [] else [MentionName x]
-
--- A route names a top-level function only through `RLocal`: its carried symbol is a
--- function the emitter calls directly (wasm_emit's emitMethodRef RLocal arm).  RKey's
--- tag and RDict/RDictFwd's dict parameter name no top-level definition; RKey's nested
--- requires-routes can still carry an RLocal, so recurse.
-export
-refsRoute : Route -> List String
-refsRoute RNone = []
-refsRoute (RKey _ reqs sups) = flatMap refsRoute (reqs ++ sups)
-refsRoute (RDict _) = []
-refsRoute (RDictFwd _) = []
-refsRoute (RLocal sym reqs) = sym :: flatMap refsRoute reqs
-refsRoute (RScalar _) = []
-refsRoute (RProj r _) = refsRoute r
-
-routeMentions : Route -> List Mention
-routeMentions r = map MentionName (refsRoute r)
 
 armMentions : OrdMap Unit -> CArm -> List Mention
 armMentions b (CArm pat guards body) =

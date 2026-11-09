@@ -94,7 +94,7 @@ arity, which impl a site resolved to, which dicts were passed) on the path that
 actually SHIPS, and it needs no oracle -- so that gate has no `test/bin/*`
 staleness coupling and no `build_oracles.sh` registration. The Core-IR dump
 route is listed under NOT YET COVERED below; it would add route-kind
-(`RKey`/`RLocal`) visibility that LLVM IR flattens.
+(`RKey`/`RDict`) visibility that LLVM IR flattens.
 
 ## THE LEDGER -- rows pinned to a KNOWN divergence, newest first
 * s5-two-ifaces-one-type-defaults / -swapped -- #1265 (default selection keyed
@@ -495,7 +495,7 @@ NOT yet cover:
     answer (3), with `g4-multi-type-control.mdk` (one dictionary shared, 2)
     and `g4-ground-type-local-two-types.mdk` (#2032, two ground-typed uses of
     an unannotated local, 1 then True) beside them.
-  * The typed dict-passed Core-IR route kinds (`RKey`/`RLocal`, `CDict`), per
+  * The typed dict-passed Core-IR route kinds (`RKey`/`RDict`, `CDict`), per
     the note above.
   * `run`'s STDERR on any row. The harness grades `check`'s diagnostic code (from
     `check --json`) and every engine's stdout and exit code, but has no way to

@@ -43,9 +43,8 @@ uses selected extra body =
 example : String -> List String -> CExpr -> (String, Expectation)
 example label expected body = (label, expectEqual expected (uses [] [] body))
 
-method : String -> String -> List Route -> CExpr
-method name sym dicts =
-  CMethod name (MethodEvidence "" 1 (RLocal sym dicts) [] [])
+method : String -> CExpr
+method name = CMethod name (MethodEvidence "" 1 RNone [] [])
 
 test "ordinary call modes" =
   let core = encodePair "core" "g"
@@ -60,23 +59,7 @@ test "ordinary call modes" =
     example "over" ["f"] (call (CallOver 1) True "f" [unit, unit]),
     example "dynamic" ["f"] (call CallDynamic False "f" [unit]),
     example "local parameter despite AGlobal" [] (CLam [pat "f"] (var "f")),
-    example
-      "RLocal symbol"
-      ["f"]
-      (CApp (method "other" "f" []) [unit] (CallSite (CallPartial 1) False)),
-    example
-      "RLocal method fallback"
-      ["f"]
-      (CApp (method "f" "" []) [unit] (CallSite (CallOver 1) True)),
-    example
-      "exact RLocal"
-      []
-      (CApp (method "f" "" []) [unit] (CallSite CallExact True)),
-    example "bare method has separate eta" [] (method "f" "f" []),
-    example
-      "RLocal dictionaries"
-      []
-      (CApp (method "f" "f" [RDict "d"]) [unit] (CallSite CallDynamic False)),
+    example "bare method has separate eta" [] (method "f"),
     ("core fallback", expectEqual [core] (uses [] [coreBind] (var "g"))),
     (
       "core exact",

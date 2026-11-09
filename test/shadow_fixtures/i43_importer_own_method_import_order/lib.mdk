@@ -1,0 +1,4 @@
+-- A standalone `size` at String, which a wildcard import brings into the importer.
+export
+size : String -> Int
+size s = 7

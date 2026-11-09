@@ -1888,10 +1888,10 @@ trimEntryTriple (t :: rest) = t :: trimEntryTriple rest
 
 -- `coherenceWarnCode` is pushed off the entry module's own diags, so the entry
 -- report already prints it; without this test `trimEntryTriple` would leave it in
--- the entry triple and `check` would print it twice. `W-PRELUDE-METHOD-SHADOW` and
--- `W-IMPORT-METHOD-SHADOW` are NOT included — they are `analyzeProject`-side
--- `Diag`s the entry report does not print (see `trimEntryTriple`'s own comment), so
--- this is a one-code test, not a membership test over `runBuildWarnCodes`.
+-- the entry triple and `check` would print it twice. `W-PRELUDE-METHOD-SHADOW` is NOT
+-- included — it is an `analyzeProject`-side `Diag` the entry report does not print
+-- (see `trimEntryTriple`'s own comment), so this is a one-code test, not a
+-- membership test over `runBuildWarnCodes`.
 onTypecheckWarnChannel : Diag -> Bool
 onTypecheckWarnChannel (Diag _ c _ _ _ _) = c == Coded coherenceWarnCode
 

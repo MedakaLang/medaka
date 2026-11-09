@@ -1,5 +1,5 @@
 # META
-source_lines=303
+source_lines=302
 stages=DESUGAR,MARK
 # SOURCE
 import frontend.ast.{Lit(..), Pat(..), Route(..)}
@@ -246,7 +246,6 @@ staticRoute (RScalar _) = True
 staticRoute RNone = True
 staticRoute (RDict _) = False
 staticRoute (RDictFwd _) = False
-staticRoute (RLocal _ _) = False
 staticRoute (RProj _ _) = False
 
 -- The name a plain head reads from its scope.
@@ -392,7 +391,6 @@ keepResolved values key resolved acc = match omLookup key resolved
 (DFunDef false "staticRoute" ((PCon "RNone")) (EVar "True"))
 (DFunDef false "staticRoute" ((PCon "RDict" PWild)) (EVar "False"))
 (DFunDef false "staticRoute" ((PCon "RDictFwd" PWild)) (EVar "False"))
-(DFunDef false "staticRoute" ((PCon "RLocal" PWild PWild)) (EVar "False"))
 (DFunDef false "staticRoute" ((PCon "RProj" PWild PWild)) (EVar "False"))
 (DTypeSig false "headNames" (TyFun (TyCon "CExpr") (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "headNames" ((PCon "CVar" (PVar "name") PWild)) (EListLit (EVar "name")))
@@ -495,7 +493,6 @@ keepResolved values key resolved acc = match omLookup key resolved
 (DFunDef false "staticRoute" ((PCon "RNone")) (EVar "True"))
 (DFunDef false "staticRoute" ((PCon "RDict" PWild)) (EVar "False"))
 (DFunDef false "staticRoute" ((PCon "RDictFwd" PWild)) (EVar "False"))
-(DFunDef false "staticRoute" ((PCon "RLocal" PWild PWild)) (EVar "False"))
 (DFunDef false "staticRoute" ((PCon "RProj" PWild PWild)) (EVar "False"))
 (DTypeSig false "headNames" (TyFun (TyCon "CExpr") (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "headNames" ((PCon "CVar" (PVar "name") PWild)) (EListLit (EVar "name")))

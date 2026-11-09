@@ -9,9 +9,8 @@ anyKRow : List Kind -> Bool
 anySlotIsRow : Int -> List (List Ty, List String) -> Bool
 argHeadVar : Ty -> List String
 argKindOf : (TyConOrigin -> String -> Option (List Kind)) -> List (String, Kind) -> Ty -> Kind
-attachStandaloneSources : Map String Scheme -> List (String, EnvBinding) -> List (String, EnvBinding)
 bindingDeclared : TcEnv -> String -> Option CDeclared
-bindingWithStandalone : EnvBinding -> (StandaloneOrigin, ValueScheme) -> EnvBinding
+bindingWithStandalone : EnvBinding -> ValueScheme -> EnvBinding
 boundNames : UsePath -> Option (Map String Unit)
 buildClassEnvGo : GraphCtx -> List (TabKey, List Kind) -> List DeclEnvModule -> ClassEnv -> ClassEnv
 buildFlatImplEnv : List Decl -> ImplEnv
@@ -84,8 +83,6 @@ declaredPairs : List String -> List (Option Kind) -> List (String, Kind)
 declaredParamKinds : GraphCtx -> List String -> List (Option KindAnn) -> List (Option Kind)
 declaredSlotKinds : GraphCtx -> Option KindAnn -> List Kind
 definersIn : Map String (List (String, (String, String))) -> String -> List (String, (String, String))
-depExportsStandalone : GraphCtx -> String -> String -> Bool
-depExportsUnknown : GraphCtx -> String -> Bool
 dispHeadTab : HeadKey -> TabKey
 dispatchTyparams : List String -> List String
 domainHasPatterns : Param -> Bool
@@ -226,14 +223,11 @@ letGroupDefs : List LetBind -> List (String, (List Pat, Expr))
 lookupBinding : TcEnv -> String -> Option EnvBinding
 lookupCtor : TcEnv -> String -> Option Scheme
 lookupIdxById : IfaceRef -> String -> List ((IfaceRef, String), Int) -> Option Int
-lookupImportedStandalone : TcEnv -> String -> Option Scheme
 lookupLocalFlag : TcEnv -> String -> Bool
 lookupMethodRow : TcEnv -> String -> Option MethodSchemeRow
 lookupMethodRowById : IfaceRef -> String -> Registry MethodSchemeRow -> Option MethodSchemeRow
 lookupRecordByName : ModuleCtx -> String -> Option RecordInfo
-lookupSchemeById : IfaceRef -> String -> Registry MethodSchemeRow -> Option Scheme
 lookupStandaloneValue : TcEnv -> String -> Option ValueScheme
-lookupStandaloneVar : TcEnv -> String -> Option Scheme
 lookupVar : TcEnv -> String -> Option Scheme
 memberBinding : UseMember -> (String, String)
 mergeByDeclIdx : List KeyEntry -> List KeyEntry -> List KeyEntry
@@ -258,7 +252,7 @@ methodRowTestNum : String -> Ty -> Decl
 methodRowTestSameA : Decl
 methodRowTestSameB : Decl
 methodRowTestUserFromInt : Decl
-methodRowsByIdentity : Bool -> List MethodSchemeRow -> Registry MethodSchemeRow -> Registry MethodSchemeRow
+methodRowsByIdentity : List MethodSchemeRow -> Registry MethodSchemeRow -> Registry MethodSchemeRow
 methodRowsInto : GraphCtx -> Int -> List Decl -> Map String (List MethodRow) -> Map String (List MethodRow)
 methodRowsOfIface : Int -> IfaceRef -> RegKey -> List String -> List (String, List Kind) -> List IfaceMethod -> Map String (List MethodRow) -> Map String (List MethodRow)
 methodSlotKey : IfaceRef -> String -> String
@@ -294,7 +288,6 @@ sameKindRows : List (Option (TabKey, List Kind)) -> List (Option (TabKey, List K
 sameVarKinds : List (String, Kind) -> List (String, Kind) -> Bool
 seedAlphaLets : TcEnv -> String -> Expr -> TcEnv
 selectIfaceRows : UsePath -> List (String, List String) -> List (String, List String)
-standaloneValueFor : TcEnv -> String -> String -> Option ValueScheme
 superLookup : GraphCtx -> IfaceRef -> Option (List String, List Super)
 superParamKinds : (TyConOrigin -> String -> Option (List Kind)) -> String -> Super -> List Kind
 tabNameIndex : List (TabKey, a) -> Map String (List (TabKey, a))

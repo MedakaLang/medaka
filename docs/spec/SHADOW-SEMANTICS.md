@@ -73,8 +73,8 @@ are out of scope (they have their own scoped ladder and ambiguity error,
   L3 duplicate error, located at the second declaration.
 - **Warnings.** `W-PRELUDE-METHOD-SHADOW` stays and its statement stays true: an interface
   method declared in `M` beats the prelude standalone of the same name inside `M` (rung 2 over
-  rung 5). `W-IMPORT-METHOD-SHADOW` and `T-AMBIGUOUS-SHADOW-DECL` are no longer emitted
-  after `S-ladder`; the codes are deleted by shadow-ladder-2.
+  rung 5). No other shadow warning or ambiguous-shadow error exists: the
+  ladder settles every bare name by scope, so there is no further disagreement to report.
 - **Own definitions keep their meaning.** A stdlib module that defines its own `length`
   beside the prelude's keeps meaning itself in its own module (rung 2 over rung 5); it
   never meets a live-impl receiver for the method inside that module.
@@ -87,7 +87,7 @@ Examples are `file:line` rows of that census.
 
 | class | what moves | deciding clause | example |
 |---|---|---|---|
-| C1 | the importer arm picked the METHOD at a live-impl receiver; the ladder picks the import (silent where its type fits, else a located type error) | L2 rung 3 or 4 over rung 5, L1 | `parsec/lib/toml.mdk:42` (`orElse`; today `W-IMPORT-METHOD-SHADOW`) |
+| C1 | the importer arm picked the METHOD at a live-impl receiver; the ladder picks the import (silent where its type fits, else a located type error) | L2 rung 3 or 4 over rung 5, L1 | `parsec/lib/toml.mdk:42` (`orElse`) |
 | C2 | the definer `=>` dict-var carve-out (or an unannotated recursive definer) dispatched the method; the ladder picks the module's own function | L2 rung 2, L5, L8 (F-R2) | `probes/p4/a.mdk:1` (#4714: today `E-PANIC intToString`, ladder `500`) |
 | C3 | explicit import of a name the module also declares: new located error | L4 (F-R3) | `compiler/tools/lint_scope_test.mdk[inline-str]:120` (`expectEqual`) |
 | C4 | interface method and function of one name in one module: new duplicate-declaration error | L3 (F-R4) | `compiler/types/effect_bindings_test.mdk[inline-str]:908` (`size`) |

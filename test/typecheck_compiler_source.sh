@@ -1074,8 +1074,6 @@ require_signature_flat 'scopePredicateSlots : List ((String, String), List Predi
 require_signature_flat 'scopeMethodPredicateSlots : List ((String, String), List MethodPredicateSlot) -> OrdMap Unit -> List (String, List MethodPredicateSlot)'
 require_signature_flat 'attributeMethodModulePredicateSlots : String -> List Decl -> List (String, List MethodPredicateSlot) -> List ((String, String), List MethodPredicateSlot)'
 require_signature_flat 'methodSchemeRows : ModuleCtx -> List (String, List Kind) -> IfaceRef -> List String -> List IfaceMethod -> List MethodSchemeRow'
-require_signature_scope 'pickSchemesByDecl : ModuleCtx -> List String -> List (String, Scheme) -> Registry MethodSchemeRow -> OrdMap Scheme -> List (String, EnvBinding)'
-require_signature_scope 'admittedSchemeFor : ModuleCtx -> String -> Registry MethodSchemeRow -> Option Scheme'
 
 predicate_slot_types_required='data PredicateSlotArgs = PSArgsUnknown | PSArgsKnown (List Mono)
 data PredicateRequest = PredicateRequest {

@@ -652,8 +652,8 @@ runEmitAsked ask requirement asyncDriver emitTail modsWithPath runtimeDecls core
   -- `DUse`, so elaborating a mangled graph would miss every import-keyed table
   -- and give two mangled denotations two names.  This order makes the child's
   -- verdict equal `check`'s; `emitElaborated` then mangles once, after the
-  -- driver's wrap, renaming the elaborated trees and the evidence table's
-  -- `RLocal` routes (`mangleUnitsEv`).
+  -- driver's wrap, renaming the elaborated trees and the evidence table
+  -- (`mangleUnitsEv`).
   let paths = map modIdToPath modsWithPath
   let reported = match ask.askJson
     None => paths

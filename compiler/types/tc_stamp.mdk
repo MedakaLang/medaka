@@ -1,7 +1,7 @@
 -- tc_stamp: the graph-end stamp queue: enqueue a module's stamping context, drain it after the
 -- graph, and report what the drain found (`enqueueStampCtx`, `stampCtxOf`, `drainStampQueue`,
 -- `DrainFinding`'s verdicts); the stamper order and its plural site resolution (`moduleStampOrder`,
--- `stampNoting`, `stampEach`, `resolveSites`, `resolveRLocalSites`, `resolveArithSites`,
+-- `stampNoting`, `stampEach`, `resolveSites`, `resolveArithSites`,
 -- `resolveOpSites`), the evidence-observation writer (`noteEvidenceObservation` and its entry
 -- builders), the live-goal and evidence judgments, and binder-type materialization.
 --
@@ -34,7 +34,7 @@ import types.tc_types.{
   NumBoundaryDisposition(..), NumGuard(..), Obligation(..), ObligationSite(..),
   PendingBinder(..), PendingEntry(..), RecDictApp(..), RecordInfo(..),
   ScopedMember(..), ScopedScheme(..), SiteCtx(..), SiteKind(..), StampCtx(..),
-  StampStep(..), StandaloneOrigin(..), TcEnv(..), siteFor
+  StampStep(..), TcEnv(..), siteFor
 }
 import types.evidence_complete.{
   EvidenceRow(..), Inner(..), innerNone, innerOr, rowHoleWith
@@ -56,13 +56,13 @@ import types.tc_occurrence.{evIdModule}
 import types.tc_solve.{
   arithEntry, currentModuleMarks, dictAppEntry, goalKindName, goalKindTag,
   goalMonos, goalsOfKindIn, goalsSince, methodDictEntry, recDictAppEntry,
-  refileDeterminedRows, returnPosMethodNames, routesOfMonosTopV, siteEntry
+  refileDeterminedRows, returnPosMethodNames, siteEntry
 }
 import types.tc_state.{
   blankModuleCtx, enterStampCtx, moduleCtxFrom, moduleWindow, wMark, wWindow
 }
 import types.tc_solve_check.{defaultLiveNumRoots, undeterminedVectorVerdict}
-import types.tc_shadow.{checkAdmittedOccObls, resolveRLocalSite}
+import types.tc_shadow.{checkAdmittedOccObls}
 import types.tc_groups.{nestedRequireGoals}
 import types.tc_diag_text.{locGoalKey, locKey}
 import list.{sortOn}
@@ -99,7 +99,6 @@ routeOutcomeKind RNone = EOKNone
 routeOutcomeKind (RKey _ _ _) = EOKInstance
 routeOutcomeKind (RDict _) = EOKGiven
 routeOutcomeKind (RDictFwd _) = EOKGiven
-routeOutcomeKind (RLocal _ _) = EOKLocal
 routeOutcomeKind (RScalar _) = EOKScalar
 routeOutcomeKind (RProj r _) = routeOutcomeKind r
 
@@ -113,11 +112,10 @@ routeInstanceKey : Route -> Option String
 routeInstanceKey (RKey k _ _) = Some k
 routeInstanceKey _ = None
 
--- The nested route list an `RKey`/`RLocal` packs at this slot: the packed
+-- The nested route list an `RKey` packs at this slot: the packed
 -- `requires`, exactly as `entailInst` produces them.
 routePrerequisiteRoutes : Route -> List Route
 routePrerequisiteRoutes (RKey _ rs _) = rs
-routePrerequisiteRoutes (RLocal _ rs) = rs
 routePrerequisiteRoutes _ = []
 
 renderRouteIdentity : Route -> String
@@ -125,7 +123,6 @@ renderRouteIdentity RNone = "RNone"
 renderRouteIdentity (RKey k _ _) = "RKey " ++ k
 renderRouteIdentity (RDict n) = "RDict " ++ n
 renderRouteIdentity (RDictFwd n) = "RDictFwd " ++ n
-renderRouteIdentity (RLocal n _) = "RLocal " ++ n
 renderRouteIdentity (RScalar n) = "RScalar " ++ n
 renderRouteIdentity (RProj r path) =
   "RProj (\{renderRouteIdentity r}) \{joinWith "." (map intToString path)}"
@@ -214,64 +211,6 @@ resolveSites sx rpNames ((PendingEntry name tagRef resultMono encl kind loc scop
         scope
     _ => ()
   resolveSites sx rpNames rest
-
--- C5: stamp RLocal on each recorded standalone-shadow arg-position site whose
--- receiver mono now grounds to a concrete head tycon with NO impl of the method.
--- The receiver HAS an impl (the genuine-method case, e.g. `toList (Some 7)`) → leave
--- the route untouched (RNone → eval arg-tag-dispatches to the real impl).  An
--- ungrounded receiver (still a tyvar) → leave it (polymorphic, deferred).
--- RLocal only when no impl exists.
--- S-1: the stamp calls routesOfMonosTop — a PURE
--- function of the (union-find-solved) constraint monos — to fill the standalone's own
--- dict routes IN PLACE.  Deliberately NOT routed through pendingDictApps: that list is
--- resolved by resolveDictApps, which runs AFTER this in `moduleStampOrder`, so the stamp
--- would read `[]`.  Resolving inside the stamp is ordering-immune.  An unconstrained
--- standalone has no monos ⇒ routesOfMonosTop returns [] immediately (it cannot even
--- reach its AmbiguousImpl arm) ⇒ `RLocal sym []` ⇒ byte-identical to the pre-S1 stamp.
--- resolveRLocalSites is DELIBERATELY NOT routed through `entail`, and DICT-
--- SEMANTICS §3 conformance REQUIRES that, rather than merely permitting it.  This pass
--- implements §4 `(var)`'s FIRST premise — binding selection: does this occurrence denote the
--- module's own standalone `sym` or a shadowed interface method?  (Keyed on the solved receiver
--- mono, which is why it runs post-inference.)  That decision reads shadow facts — isDefinerShadow,
--- definerShadowNamesRef — that are NOT components of entailment's domain `(IE, CE, P, π)` (§3
--- resolution-determinism); they are facts about Γ.  Folding them into the one entailment function
--- would make it depend on inputs outside its spec-given domain — violating the very law a merge
--- would invoke.  The tell: the `Some tag` arm treats "a live impl exists" as DO-NOTHING (the name
--- is a genuine method, dispatched elsewhere) and emits RLocal for the NO-impl case — the inverse of
--- `entailInst`'s success condition.  "No π to discharge; the name denotes another binding" is not an
--- evidence statement.  §4 `(var)`'s SECOND premise — the chosen standalone's actual entailment
--- obligations — IS routed through the one engine: every RLocal payload is filled by routesOfMonosTop
--- → entail (EKNestedTop).  So the single-entailment-function law holds at 4-of-5 BY CONSTRUCTION; what
--- stays out is exactly the binding-selection axis §3 never claimed (cf. §8 I1: identity keyed by
--- binding, not bare name).  "Does an impl exist" and "which impl entails" must agree on ONE
--- impl table — a drift between them would be a real dispatch bug.  The agreement is
--- STRUCTURAL, not a standing obligation: both reads name ONE population, the graph-global
--- `ModuleCells.mcCells.bodyImplEnvRef`.  `ieImplExistsForHead …bodyImplEnvRef…` answers
--- existence directly, and `keyForSite` (also on `bodyImplEnvRef`) selects via
--- routesOfMonosTop → routeOf → entail (EKNestedTop) → entailInst.  It is enforced by a
--- shared REF, not by a threaded parameter: no impl list is threaded through this signature
--- or through `routesOfMonosTop`'s subtree.  The check on any edit here is "does the thing I
--- am reading answer over the same population `keyForSite` selects from?".  A split is
--- observable: existence answered True off the whole graph while `routesOfMonosTop` had no
--- row to select turns a located reject into exit 0 printing a garbage pointer.
--- The inference-time existence reads in `inferShadowApp` / `definerReceiverDispatches` are
--- the same decision at an earlier PHASE and read the same ref: a phase split of one decision
--- is as fatal as a table split.
--- Do not describe the population as "GLOBAL by design — local ∪ imported ∪ prelude":
--- `SHADOW-SEMANTICS.md:242-245` retires that phrase as a false synonym for graph-global.
-resolveRLocalSites : SiteCtx -> List PendingEntry -> Unit
-resolveRLocalSites _sx [] = ()
-resolveRLocalSites sx ((PendingEntry name tagRef am encl kind loc scope _) :: rest) =
-  let sx = { sx | sxSite = loc }
-  match kind
-    SKRLocal sym forceLocal monos ifaces argVecs =>
-      if forceLocal then
-        tagRef :=
-          RLocal sym (routesOfMonosTopV sx encl scope monos ifaces argVecs)
-      else
-        resolveRLocalSite sx name tagRef am encl scope sym monos ifaces argVecs
-    _ => ()
-  resolveRLocalSites sx rest
 
 -- After the module is inferred, classify each recorded arithmetic operand mono and
 -- stamp the supported concrete scalar tag on the node's route. Grounded-only,
@@ -393,8 +332,6 @@ cutRanges lo hi ((a, b) :: rest) =
   (if a > lo then [(lo, a)] else []) ++ cutRanges (max lo b) hi rest
 
 -- THE stamper order, run once per module by `drainStampQueue`.
--- `SSRLocalSites` must stay after `SSReturnSites` and `SSArgStamps`: it overwrites the route
--- they stamp on the same ref with the receiver-grounded RLocal/RNone a standalone-shadow site needs.
 moduleStampOrder : List StampStep
 moduleStampOrder = [
   SSNumlitFloats,
@@ -403,7 +340,6 @@ moduleStampOrder = [
   SSUnopSites,
   SSArithSites,
   SSArgStamps,
-  SSRLocalSites,
   SSRecDictApps,
   SSDictApps,
   SSMethodDicts,
@@ -512,8 +448,6 @@ runStampStep stamp ctx SSArithSites =
   stampEach stamp (_ o => resolveArithSites (arithEntry o)) GKArithSite ctx
 runStampStep stamp ctx SSArgStamps =
   stampEach stamp (sx o => resolveArgStamps sx (siteEntry o)) GKArgStamp ctx
-runStampStep stamp ctx SSRLocalSites =
-  stampEach stamp (sx o => resolveRLocalSites sx (siteEntry o)) GKRLocalSite ctx
 runStampStep stamp ctx SSRecDictApps =
   stampEach
     stamp
@@ -597,8 +531,8 @@ drainStampQueue saved =
 
 -- The completeness judgment (`types/evidence_complete.mdk`) over the evidence this
 -- drain finished: every method cell minted since the last drain, and the goals of
--- [ctxs] whose destination is not a method cell.  A return-site, arg-stamp or
--- RLocal goal writes its cell's dispatch route and a method-dict goal its method
+-- [ctxs] whose destination is not a method cell.  A return-site or arg-stamp
+-- goal writes its cell's dispatch route and a method-dict goal its method
 -- dictionaries, so those are judged once, as the cell.
 judgeEvidence : GraphCtx -> List StampCtx -> List (String, TcDiag)
 judgeEvidence gctx ctxs =

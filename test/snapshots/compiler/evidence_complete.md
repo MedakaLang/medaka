@@ -1,5 +1,5 @@
 # META
-source_lines=248
+source_lines=243
 stages=DESUGAR,MARK
 # SOURCE
 -- The completeness judgment over the solver's final evidence: does every
@@ -13,8 +13,8 @@ stages=DESUGAR,MARK
 --
 -- The predicate.  A route names a head when it is an `RKey` whose key has no `|`
 -- (a type head such as `RKey "m.Box"`, not an instance key `m::I|heads|`), or when
--- such an `RKey` occurs inside it (an `RKey`'s dictionary lists, an `RLocal`'s
--- dictionaries, an `RProj`'s base).  A route has an unrouted part when `RNone`
+-- such an `RKey` occurs inside it (an `RKey`'s dictionary lists, an
+-- `RProj`'s base).  A route has an unrouted part when `RNone`
 -- occurs strictly inside it, at those same positions.  Then a row is a hole of:
 --
 --   * `UnroutedMethod` -- a method occurrence whose interface word is non-empty
@@ -28,8 +28,7 @@ stages=DESUGAR,MARK
 --   * an operator or arithmetic site whose route is `RNone` (the structural and
 --     primitive paths take it);
 --   * a dictionary application with no slots (`EvMany []`);
---   * an occurrence with an empty interface word (a standalone) routed `RLocal`
---     or `RNone`;
+--   * an occurrence with an empty interface word (a standalone) routed `RNone`;
 --   * `RDict`, `RDictFwd`, `RScalar`, an `RProj` of a dictionary, and an `RKey`
 --     whose key is an instance key.
 -- An engine arm that treats a value as a hole may consume only what this
@@ -175,11 +174,10 @@ isUnrouted _ = False
 isInstanceKey : String -> Bool
 isInstanceKey key = contains "|" key
 
--- The routes directly inside [r]: an `RKey`'s dictionary lists, an `RLocal`'s
--- dictionaries, an `RProj`'s base.
+-- The routes directly inside [r]: an `RKey`'s dictionary lists, an
+-- `RProj`'s base.
 routeChildren : Route -> List Route
 routeChildren (RKey _ ds ms) = ds ++ ms
-routeChildren (RLocal _ ds) = ds
 routeChildren (RProj r _) = [r]
 routeChildren _ = []
 
@@ -199,13 +197,11 @@ shallowUnrouted r = anyList isUnrouted (routeChildren r)
 namesHead : Route -> Bool
 namesHead (RKey key ds ms) =
   not (isInstanceKey key) || anyList namesHead ds || anyList namesHead ms
-namesHead (RLocal _ ds) = anyList namesHead ds
 namesHead (RProj r _) = namesHead r
 namesHead (RNone | RDict _ | RDictFwd _ | RScalar _) = False
 
 hasUnroutedPart : Route -> Bool
 hasUnroutedPart (RKey _ ds ms) = anyList unroutedWithin (ds ++ ms)
-hasUnroutedPart (RLocal _ ds) = anyList unroutedWithin ds
 hasUnroutedPart (RProj r _) = unroutedWithin r
 hasUnroutedPart _ = False
 
@@ -224,7 +220,6 @@ firstHead [] = None
 firstHead ((RKey key ds ms) :: rest)
   | not (isInstanceKey key) = Some key
   | otherwise = firstHead (ds ++ ms ++ rest)
-firstHead ((RLocal _ ds) :: rest) = firstHead (ds ++ rest)
 firstHead ((RProj r _) :: rest) = firstHead (r :: rest)
 firstHead (_ :: rest) = firstHead rest
 
@@ -301,7 +296,6 @@ slotIface ifaces routes bad = match findIndex bad routes
 (DFunDef false "isInstanceKey" ((PVar "key")) (EApp (EApp (EVar "contains") (ELit (LString "|"))) (EVar "key")))
 (DTypeSig false "routeChildren" (TyFun (TyCon "Route") (TyApp (TyCon "List") (TyCon "Route"))))
 (DFunDef false "routeChildren" ((PCon "RKey" PWild (PVar "ds") (PVar "ms"))) (EBinOp "++" (EVar "ds") (EVar "ms")))
-(DFunDef false "routeChildren" ((PCon "RLocal" PWild (PVar "ds"))) (EVar "ds"))
 (DFunDef false "routeChildren" ((PCon "RProj" (PVar "r") PWild)) (EListLit (EVar "r")))
 (DFunDef false "routeChildren" (PWild) (EListLit))
 (DTypeSig false "wordNamesHead" (TyFun (TyCon "Route") (TyCon "Bool")))
@@ -313,12 +307,10 @@ slotIface ifaces routes bad = match findIndex bad routes
 (DFunDef false "shallowUnrouted" ((PVar "r")) (EApp (EApp (EVar "anyList") (EVar "isUnrouted")) (EApp (EVar "routeChildren") (EVar "r"))))
 (DTypeSig false "namesHead" (TyFun (TyCon "Route") (TyCon "Bool")))
 (DFunDef false "namesHead" ((PCon "RKey" (PVar "key") (PVar "ds") (PVar "ms"))) (EBinOp "||" (EBinOp "||" (EApp (EVar "not") (EApp (EVar "isInstanceKey") (EVar "key"))) (EApp (EApp (EVar "anyList") (EVar "namesHead")) (EVar "ds"))) (EApp (EApp (EVar "anyList") (EVar "namesHead")) (EVar "ms"))))
-(DFunDef false "namesHead" ((PCon "RLocal" PWild (PVar "ds"))) (EApp (EApp (EVar "anyList") (EVar "namesHead")) (EVar "ds")))
 (DFunDef false "namesHead" ((PCon "RProj" (PVar "r") PWild)) (EApp (EVar "namesHead") (EVar "r")))
 (DFunDef false "namesHead" ((POr (PCon "RNone") (PCon "RDict" PWild) (PCon "RDictFwd" PWild) (PCon "RScalar" PWild))) (EVar "False"))
 (DTypeSig false "hasUnroutedPart" (TyFun (TyCon "Route") (TyCon "Bool")))
 (DFunDef false "hasUnroutedPart" ((PCon "RKey" PWild (PVar "ds") (PVar "ms"))) (EApp (EApp (EVar "anyList") (EVar "unroutedWithin")) (EBinOp "++" (EVar "ds") (EVar "ms"))))
-(DFunDef false "hasUnroutedPart" ((PCon "RLocal" PWild (PVar "ds"))) (EApp (EApp (EVar "anyList") (EVar "unroutedWithin")) (EVar "ds")))
 (DFunDef false "hasUnroutedPart" ((PCon "RProj" (PVar "r") PWild)) (EApp (EVar "unroutedWithin") (EVar "r")))
 (DFunDef false "hasUnroutedPart" (PWild) (EVar "False"))
 (DTypeSig false "unroutedWithin" (TyFun (TyCon "Route") (TyCon "Bool")))
@@ -328,7 +320,6 @@ slotIface ifaces routes bad = match findIndex bad routes
 (DTypeSig false "firstHead" (TyFun (TyApp (TyCon "List") (TyCon "Route")) (TyApp (TyCon "Option") (TyCon "String"))))
 (DFunDef false "firstHead" ((PList)) (EVar "None"))
 (DFunDef false "firstHead" ((PCons (PCon "RKey" (PVar "key") (PVar "ds") (PVar "ms")) (PVar "rest"))) (EIf (EApp (EVar "not") (EApp (EVar "isInstanceKey") (EVar "key"))) (EApp (EVar "Some") (EVar "key")) (EIf (EVar "otherwise") (EApp (EVar "firstHead") (EBinOp "++" (EBinOp "++" (EVar "ds") (EVar "ms")) (EVar "rest"))) (EApp (EVar "__fallthrough__") (ELit LUnit)))))
-(DFunDef false "firstHead" ((PCons (PCon "RLocal" PWild (PVar "ds")) (PVar "rest"))) (EApp (EVar "firstHead") (EBinOp "++" (EVar "ds") (EVar "rest"))))
 (DFunDef false "firstHead" ((PCons (PCon "RProj" (PVar "r") PWild) (PVar "rest"))) (EApp (EVar "firstHead") (EBinOp "::" (EVar "r") (EVar "rest"))))
 (DFunDef false "firstHead" ((PCons PWild (PVar "rest"))) (EApp (EVar "firstHead") (EVar "rest")))
 (DTypeSig false "bareName" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
@@ -392,7 +383,6 @@ slotIface ifaces routes bad = match findIndex bad routes
 (DFunDef false "isInstanceKey" ((PVar "key")) (EApp (EApp (EVar "contains") (ELit (LString "|"))) (EVar "key")))
 (DTypeSig false "routeChildren" (TyFun (TyCon "Route") (TyApp (TyCon "List") (TyCon "Route"))))
 (DFunDef false "routeChildren" ((PCon "RKey" PWild (PVar "ds") (PVar "ms"))) (EBinOp "++" (EVar "ds") (EVar "ms")))
-(DFunDef false "routeChildren" ((PCon "RLocal" PWild (PVar "ds"))) (EVar "ds"))
 (DFunDef false "routeChildren" ((PCon "RProj" (PVar "r") PWild)) (EListLit (EVar "r")))
 (DFunDef false "routeChildren" (PWild) (EListLit))
 (DTypeSig false "wordNamesHead" (TyFun (TyCon "Route") (TyCon "Bool")))
@@ -404,12 +394,10 @@ slotIface ifaces routes bad = match findIndex bad routes
 (DFunDef false "shallowUnrouted" ((PVar "r")) (EApp (EApp (EVar "anyList") (EVar "isUnrouted")) (EApp (EVar "routeChildren") (EVar "r"))))
 (DTypeSig false "namesHead" (TyFun (TyCon "Route") (TyCon "Bool")))
 (DFunDef false "namesHead" ((PCon "RKey" (PVar "key") (PVar "ds") (PVar "ms"))) (EBinOp "||" (EBinOp "||" (EApp (EVar "not") (EApp (EVar "isInstanceKey") (EVar "key"))) (EApp (EApp (EVar "anyList") (EVar "namesHead")) (EVar "ds"))) (EApp (EApp (EVar "anyList") (EVar "namesHead")) (EVar "ms"))))
-(DFunDef false "namesHead" ((PCon "RLocal" PWild (PVar "ds"))) (EApp (EApp (EVar "anyList") (EVar "namesHead")) (EVar "ds")))
 (DFunDef false "namesHead" ((PCon "RProj" (PVar "r") PWild)) (EApp (EVar "namesHead") (EVar "r")))
 (DFunDef false "namesHead" ((POr (PCon "RNone") (PCon "RDict" PWild) (PCon "RDictFwd" PWild) (PCon "RScalar" PWild))) (EVar "False"))
 (DTypeSig false "hasUnroutedPart" (TyFun (TyCon "Route") (TyCon "Bool")))
 (DFunDef false "hasUnroutedPart" ((PCon "RKey" PWild (PVar "ds") (PVar "ms"))) (EApp (EApp (EVar "anyList") (EVar "unroutedWithin")) (EBinOp "++" (EVar "ds") (EVar "ms"))))
-(DFunDef false "hasUnroutedPart" ((PCon "RLocal" PWild (PVar "ds"))) (EApp (EApp (EVar "anyList") (EVar "unroutedWithin")) (EVar "ds")))
 (DFunDef false "hasUnroutedPart" ((PCon "RProj" (PVar "r") PWild)) (EApp (EVar "unroutedWithin") (EVar "r")))
 (DFunDef false "hasUnroutedPart" (PWild) (EVar "False"))
 (DTypeSig false "unroutedWithin" (TyFun (TyCon "Route") (TyCon "Bool")))
@@ -419,7 +407,6 @@ slotIface ifaces routes bad = match findIndex bad routes
 (DTypeSig false "firstHead" (TyFun (TyApp (TyCon "List") (TyCon "Route")) (TyApp (TyCon "Option") (TyCon "String"))))
 (DFunDef false "firstHead" ((PList)) (EVar "None"))
 (DFunDef false "firstHead" ((PCons (PCon "RKey" (PVar "key") (PVar "ds") (PVar "ms")) (PVar "rest"))) (EIf (EApp (EVar "not") (EApp (EVar "isInstanceKey") (EVar "key"))) (EApp (EVar "Some") (EVar "key")) (EIf (EVar "otherwise") (EApp (EVar "firstHead") (EBinOp "++" (EBinOp "++" (EVar "ds") (EVar "ms")) (EVar "rest"))) (EApp (EVar "__fallthrough__") (ELit LUnit)))))
-(DFunDef false "firstHead" ((PCons (PCon "RLocal" PWild (PVar "ds")) (PVar "rest"))) (EApp (EVar "firstHead") (EBinOp "++" (EVar "ds") (EVar "rest"))))
 (DFunDef false "firstHead" ((PCons (PCon "RProj" (PVar "r") PWild) (PVar "rest"))) (EApp (EVar "firstHead") (EBinOp "::" (EVar "r") (EVar "rest"))))
 (DFunDef false "firstHead" ((PCons PWild (PVar "rest"))) (EApp (EVar "firstHead") (EVar "rest")))
 (DTypeSig false "bareName" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))

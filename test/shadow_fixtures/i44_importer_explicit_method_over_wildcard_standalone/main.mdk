@@ -1,0 +1,8 @@
+-- L2 rung 3 over rung 4: `import ifc.{size}` binds the method; the wildcard's standalone
+-- `size` is not it, so `size 3` is the Int impl's 30, never the standalone's 4
+import lib.*
+import ifc.{size, Box(..)}
+
+main =
+  println (size (Box 3))
+  println (size 3)

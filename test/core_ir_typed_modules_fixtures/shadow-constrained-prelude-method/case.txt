@@ -1,0 +1,17 @@
+CASE: a `=>`-constrained top-level function named `eq`, which is also a method of
+      the prelude interface `Eq`. The program's own `eq` answers the bare name by
+      scope, so `eq 3` calls it at `Int` and never dispatches `Eq.eq`.
+OWNS: #4020 (typed Core oracle disagreed with `run` on the s1_constrained_shadow_*
+      family). The REJECT siblings stay in `test/run_check_agreement_fixtures`;
+      this is the one ACCEPT row of the family, pinned here so the typed Core-IR
+      evaluator (`cevalModules`) is graded against it.
+
+── HOW THE EXPECTED VALUE WAS ESTABLISHED ────────────────────────────────────
+
+Derived from the language semantics before any arm was run:
+
+  eq x = x + 1, so eq 3 = 4.
+
+── UNTYPED ARMS ───────────────────────────────────────────────────────────────
+
+No pin: the untyped arms are graded against expected.txt directly.

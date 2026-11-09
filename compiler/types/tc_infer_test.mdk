@@ -8,8 +8,7 @@
 -- (`preunifySigsEx`, `declareRigidVars`, `closeScope`), the range check of a literal at a
 -- fixed-width type (`checkFixedWidthLiterals`), the match checks a module defers to its end
 -- (`checkDeferredMatches`), the span readers (`appArgLoc`,
--- `valueSpanLoc`), the applications of an importer shadow (a bare head, a marked head, and a
--- spine whose receiver is not its first argument) and of a definer shadow with a marked head.
+-- `valueSpanLoc`).
 -- The operator rows pair operands of different types, so an operator that stops unifying them
 -- reports no mismatch, and read the obligations the operators record where the prelude's
 -- classes are present (`withObligations`). Each test builds the module record and the
@@ -17,9 +16,7 @@
 -- over generated programs: a name in a chain of lambdas means its innermost binder, an argument
 -- flows into the parameter at its position, and a field read after an update has the type its
 -- record was built at. Not driven here: the occurrences of an ordinary method or dictionary
--- (`EMethodAt`, `EDictAt`), which read method scheme rows only a drive builds; the definer
--- shadow spine and variable-head arms; the shadow verdicts that reject or defer to the
--- standalone when two interfaces declare one method name (`AdReject`, `AdStandalone`); and the
+-- (`EMethodAt`, `EDictAt`), which read method scheme rows only a drive builds; and the
 -- effect a standalone's arrow performs at its call. `typecheck_test` drives whole checks and
 -- `drive_independence_test` the match-warning flag.
 
@@ -44,7 +41,9 @@ import frontend.parser.{parse}
 import list.{drop, nub, range, reverse, sort, zip}
 import types.publish.{TcDiag(..), tcCode, tcLoc, tcMsg}
 import types.repr.{IfaceRef(..), Mono(..), Scheme(..), ppMono}
-import types.tc_env.{envFor, extendVars}
+import types.tc_env.{
+  envFor,
+}
 import types.tc_infer.{
   appArgLoc,
   checkDeferredMatches,
@@ -52,6 +51,7 @@ import types.tc_infer.{
   checkMatchChecks,
   checkWideLiterals,
   declareRigidVars,
+  doChainIsDeferred,
   infer,
   inferBindingChecked,
   inferMemberClauses,
@@ -64,8 +64,10 @@ import types.effect_rows.{pureRow}
 import types.tc_effects.{beginEffectSummaryScope, freshEffectSummary}
 import types.tc_grants.{clausesOf}
 import types.tc_mark.{markGroupClauses}
-import types.tc_mono.{monoScheme, tconBuiltin, tconFrom}
-import types.tc_shadow.{methodCellOf}
+import types.tc_mono.{
+  tconBuiltin,
+  tconFrom,
+}
 import types.tc_unify.{captureScope, freshVar, closeScope, openScope}
 import types.tc_test_support.{
   at,
@@ -73,20 +75,15 @@ import types.tc_test_support.{
   codesOf,
   envWithData,
   fst3,
-  inRootScope,
   intM,
   genKinds,
   kindLit,
   kindName,
   nthInt,
   messagesOf,
-  methodOccurrence,
   pvar,
-  readerOfLib,
   scoped,
   scopedWith,
-  shadowEnvOf,
-  sizeScheme,
   varM,
   recordShapes,
   unitKind,
@@ -139,7 +136,7 @@ says src ty messages =
 -- over it only mints the evidence sites of the operators, literals and field accesses.
 plainMarking : ModuleMarking
 plainMarking = ModuleMarking {
-  mmCtx = MarkCtx { mcRp = omEmpty, mcAn = omEmpty, mcSm = [] },
+  mmCtx = MarkCtx { mcRp = omEmpty, mcAn = omEmpty },
   mmTop = omEmpty,
   mmDictSet = Ref omEmpty,
   mmUserNames = omEmpty,
@@ -1275,187 +1272,6 @@ test "pre-unification keeps the members in order, one registration per signed me
       (["f", "h"], ["f", "h"])
       (map (r => r.crName) regs, map fst3 tvs)))
 
--- ── applications of an importer shadow ────────────────────────────────────
-
--- The type [e] infers to and the codes pushed, in a reader of a module whose `Sizeable`
--- method `size : a -> Int` has an impl at Int, and which also imports a standalone
--- `size : Bool -> Bool`.
-shadowedAt : Expr -> (String, List String)
-shadowedAt e =
-  let m = inRootScope (readerOfLib ())
-  let env = shadowEnvOf sizeScheme (monoScheme (TFun boolM pureRow boolM)) m
-  let t = infer env e
-  (ppMono t, codesOf m)
-
-test "an application of a shadowed name at a receiver a live impl answers is the method's" =
-  expectEqual ("Int", []) (shadowedAt (EApp (EVar "size") (ELit (LInt 3))))
-
-test "an application of a shadowed name at a receiver no impl answers is the standalone's" =
-  expectEqual ("Bool", []) (shadowedAt (EApp (EVar "size") trueE))
-
-test "an application of a shadowed name at a receiver no impl answers is checked against the standalone's parameter" =
-  expectEqual
-    ("Bool", ["T-TYPE-MISMATCH"])
-    (shadowedAt (EApp (EVar "size") charE))
-
-test "an application of a shadowed name at an unknown receiver grounds it at the standalone's parameter" =
-  expectEqual
-    ("Bool -> Bool", [])
-    (shadowedAt (ELam [pvar "x"] (EApp (EVar "size") (EVar "x"))))
-
--- ── marked heads ──────────────────────────────────────────────────────────
-
--- What applying the marked occurrence of `size` to an argument gave: the type, the codes,
--- the arity stamped on the occurrence's cell and whether a route was stamped on it.
-data Stamped =
-  Stamped String (List String) (Option Int) Bool
-  deriving (Eq, Debug)
-
-isRouted : Route -> Bool
-isRouted RNone = False
-isRouted _ = True
-
--- [e], applied in [env] over [m], read back with the cell of the occurrence `methodOccurrence`
--- minted.
-stampedBy : ModuleCtx -> TcEnv -> Expr -> Stamped
-stampedBy m env e =
-  let t = infer env e
-  let cell = methodCellOf m.mcGraph (EvId "probe" 0)
-  Stamped (ppMono t) (codesOf m) cell.ecArity.value (isRouted cell.ecTag.value)
-
--- The marked occurrence of an importer shadow `size` (method `a -> Int`, standalone
--- [standalone]) applied to [arg].
-importerMarked : Mono -> Expr -> Stamped
-importerMarked standalone arg =
-  let m = inRootScope (readerOfLib ())
-  let env = shadowEnvOf sizeScheme (monoScheme standalone) m
-  stampedBy m env (EApp (methodOccurrence m "size") arg)
-
--- The marked occurrence of a definer shadow `size`, the module's own `m__size` of type
--- [standalone] beside the method, applied to [arg].
-definerMarked : Mono -> Expr -> Stamped
-definerMarked standalone arg =
-  let m = inRootScope (readerOfLib ())
-  m.mcCells.definerShadowNamesRef := omInsert "size" () omEmpty
-  let env = extendVars (envFor m) [
-    ("size", sizeScheme),
-    ("m__size", monoScheme standalone),
-  ]
-  let head = methodOccurrence m "size"
-  let cell = methodCellOf m.mcGraph (EvId "probe" 0)
-  cell.ecTag := RLocal "m__size" []
-  stampedBy m env (EApp head arg)
-
-boolToBool : Mono
-boolToBool = TFun boolM pureRow boolM
-
-boolToBoolToBool : Mono
-boolToBoolToBool = TFun boolM pureRow (TFun boolM pureRow boolM)
-
-test "a marked importer shadow at a receiver no impl answers is typed and stamped as the standalone" = expectAll
-  [
-    expectEqual
-      (Stamped "Bool" [] (Some 1) True)
-      (importerMarked boolToBool trueE),
-    expectEqual
-      (Stamped "Bool -> Bool" [] (Some 2) True)
-      (importerMarked boolToBoolToBool trueE),
-  ]
-
-test "a marked importer shadow at a receiver a live impl answers keeps the method's type and route" =
-  expectEqual
-    (Stamped "Int" [] (Some 1) False)
-    (importerMarked boolToBool (ELit (LInt 3)))
-
-test "a definer shadow is the standalone even at a receiver a live impl answers" = expectAll
-  [
-    expectEqual
-      (Stamped "Bool" [] (Some 1) True)
-      (definerMarked boolToBool trueE),
-    expectEqual
-      (Stamped "Bool" ["T-TYPE-MISMATCH"] (Some 1) True)
-      (definerMarked boolToBool (ELit (LInt 3))),
-    expectEqual
-      (Stamped "Bool -> Bool" [] (Some 2) True)
-      (definerMarked boolToBoolToBool trueE),
-  ]
-
-test "a definer shadow at an unknown receiver grounds it at the standalone's parameter" =
-  let m = inRootScope (readerOfLib ())
-  m.mcCells.definerShadowNamesRef := omInsert "size" () omEmpty
-  let env = extendVars (envFor m) [
-    ("size", sizeScheme),
-    ("m__size", monoScheme boolToBool),
-  ]
-  let head = methodOccurrence m "size"
-  let cell = methodCellOf m.mcGraph (EvId "probe" 0)
-  cell.ecTag := RLocal "m__size" []
-  let t = infer env (ELam [pvar "x"] (EApp head (EVar "x")))
-  expectEqual ("Bool -> Bool", []) (ppMono t, codesOf m)
-
-test "an application of a shadowed name at an unknown receiver the standalone cannot ground keeps the method's type" =
-  let m = inRootScope (readerOfLib ())
-  let env =
-    shadowEnvOf
-      sizeScheme
-      (Forall [2] [] [] [] pureRow (TFun (varM 2) pureRow boolM))
-      m
-  let t = infer env (ELam [pvar "x"] (EApp (EVar "size") (EVar "x")))
-  expectEqual ("a -> Int", []) (ppMono t, codesOf m)
-
--- ── spines of an importer shadow ──────────────────────────────────────────
-
--- A method `size : Int -> a -> Int` whose receiver is its second parameter, and an imported
--- standalone `size : Int -> Bool -> Bool`.
-spineMethod : Scheme
-spineMethod =
-  Forall [1] [] [] [] pureRow (TFun intM pureRow (TFun (varM 1) pureRow intM))
-
-spineStandalone : Mono
-spineStandalone = TFun intM pureRow (TFun boolM pureRow boolM)
-
-spinedWith : Scheme -> Expr -> (String, List String)
-spinedWith standalone e =
-  let m = inRootScope (readerOfLib ())
-  m.mcCells.methodDispatchIdxByIdRef := [
-    (
-      (IfaceRef { irName = "Sizeable", irOrigin = OriginModule "lib" }, "size"),
-      1,
-    ),
-  ]
-  let env = shadowEnvOf spineMethod standalone m
-  let t = infer env e
-  (ppMono t, codesOf m)
-
-spined : Expr -> (String, List String)
-spined e = spinedWith (monoScheme spineStandalone) e
-
-test "a shadowed name applied to the arguments before its receiver is typed as the standalone where no impl answers the receiver" = expectAll
-  [
-    expectEqual
-      ("Bool", [])
-      (spined (EApp (EApp (EVar "size") (ELit (LInt 1))) trueE)),
-    expectEqual
-      ("Bool", ["T-TYPE-MISMATCH"])
-      (spined (EApp (EApp (EVar "size") trueE) trueE)),
-  ]
-
-test "a shadowed name applied to the arguments before its receiver keeps the method where a live impl answers the receiver" = expectAll
-  [
-    expectEqual
-      ("Int", [])
-      (spined (EApp (EApp (EVar "size") (ELit (LInt 1))) (ELit (LInt 2)))),
-    expectEqual
-      ("Int", ["T-TYPE-MISMATCH"])
-      (spined (EApp (EApp (EVar "size") trueE) (ELit (LInt 2)))),
-  ]
-
-test "a shadowed name whose receiver is an unknown after its other arguments grounds it at the standalone's parameter" =
-  expectEqual
-    ("Bool -> Bool", [])
-    (spined
-      (ELam [pvar "y"] (EApp (EApp (EVar "size") (ELit (LInt 1))) (EVar "y"))))
-
 -- ── properties ────────────────────────────────────────────────────────────
 
 -- A chain of one-parameter lambdas applied to one literal each: the name and kind of each
@@ -1611,19 +1427,6 @@ test "a body that reads a later parameter before an earlier one of another kind 
       ),
       typeOfMain m (envWithData m shapes) (spineSource swapped),
     )
-
-test "a shadowed name whose receiver the standalone cannot ground keeps the method's type" =
-  expectEqual
-    ("a -> Int", [])
-    (spinedWith
-      (Forall
-        [2]
-        []
-        []
-        []
-        pureRow
-        (TFun intM pureRow (TFun (varM 2) pureRow boolM)))
-      (ELam [pvar "y"] (EApp (EApp (EVar "size") (ELit (LInt 1))) (EVar "y"))))
 
 -- ── the record arms of the recursion ──────────────────────────────────────
 
@@ -2135,3 +1938,23 @@ main = match 'c'
     "T-TYPE-MISMATCH",
   ],
 ]
+
+-- ── which herald a lowered do-chain carries ──
+
+-- The head of a lowered chain: the herald's callee inside `EDoOrigin`, applied to a statement.
+loweredChain : Expr -> Expr
+loweredChain callee = EApp (EDoOrigin (Loc "m.mdk" 1 1 1 1) callee) (ELit LUnit)
+
+test "a chain is deferred exactly when its callee is deferThen, unmarked or marked" =
+  let ev = EvId "m" 0
+  expectEqual
+    [True, True, True, True, False, False, False]
+    [
+      doChainIsDeferred (loweredChain (EVar "deferThen")),
+      doChainIsDeferred (loweredChain (EVarId "deferThen" 1)),
+      doChainIsDeferred (loweredChain (EMethodAt "deferThen" "deferThen" ev)),
+      doChainIsDeferred (loweredChain (EDictAt "deferThen" ev)),
+      doChainIsDeferred (loweredChain (EVar "andThen")),
+      doChainIsDeferred (loweredChain (EMethodAt "andThen" "andThen" ev)),
+      doChainIsDeferred (loweredChain (EDictAt "andThen" ev)),
+    ]

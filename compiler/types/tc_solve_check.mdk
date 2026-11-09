@@ -487,7 +487,7 @@ cslotVecKey (s, vec) = "\{cslotKey s}|\{join "," (map oblArgKey vec)}"
 
 -- [iface] plus its transitive `requires` supers (a `Ord a =>` constraint also supplies
 -- the `Eq` dict, which its dictionary carries).  Prelude and user super chains alike.
--- Its callers hold interface SPELLINGS (`gcMonos` carries no origin), so
+-- Its callers hold interface SPELLINGS (they carry no origin), so
 -- the lookup is by spelling over `superDeclsRef`, first match; every other superclass
 -- reader looks interfaces up by identity (`superLookup`).
 export
