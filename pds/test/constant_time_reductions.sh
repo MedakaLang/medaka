@@ -1890,8 +1890,8 @@ conditional_jump_count() {
 # They are not checked as linked symbols of their own: `medaka build` links the
 # runtime into the program's ThinLTO unit (#3374), which inlines them into each
 # caller, so no such symbol survives. Instead a straight-line witness over
-# exactly the helpers under audit is built, and it is reached only as a function
-# value, so its body survives as a linked symbol. A helper that grew a branch
+# exactly the helpers under audit is marked `@noinline`, so its body survives
+# as a linked symbol even if its eta wrapper disappears. A helper that grew a branch
 # puts a conditional jump into that body wherever it is inlined. Under the plain
 # link (MEDAKA_NO_LTO, or a toolchain without lld) the helpers stay calls, and
 # every function the witness calls is disassembled in turn.
@@ -1931,6 +1931,7 @@ check_bit_witness() {
   src="$WORK/bit_witness.mdk"
   bin="$WORK/bit_witness"
   printf '%s\n' \
+    '@noinline' \
     'ctBitWitness : Int -> Int -> Int' \
     "ctBitWitness a b = $expr" \
     '' \
@@ -1952,7 +1953,8 @@ check_bit_witness() {
   pass "emitted bit-helper witness is straight-line over $*"
   witness_symbol=mdk.user.6d363236393734356637373639373436653635373337335f5f63744269745769746e657373
   witness_eta=mdk.gen.eta.70726f6772616d.6d363236393734356637373639373436653635373337335f5f63744269745769746e657373.
-  pending=$(nm "$bin" | awk -v prefix="$witness_eta" '{ name=$3; sub(/^_/, "", name); if (index(name, prefix) == 1) print name }')
+  # The eta wrapper can inline away; the marked witness body must remain auditable.
+  pending=$(nm "$bin" | awk -v prefix="$witness_eta" -v body="$witness_symbol" '{ name=$3; sub(/^_/, "", name); if (index(name, prefix) == 1 || name == body || index(name, body ".llvm.") == 1) print name }')
   [ -n "$pending" ] || fail 'linked bit-helper witness symbol exists'
   pass 'linked bit-helper witness symbol exists'
   visited=' '
