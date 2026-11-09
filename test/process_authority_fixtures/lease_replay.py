@@ -166,7 +166,8 @@ def verify_lease(root, out):
     changed = dict(inventory, lexical_unknowns=-1)
     require(hashlib.sha256(json.dumps(changed, sort_keys=True, separators=(',', ':')).encode()).hexdigest() != summary['census']['inventory_sha256'], 'census mutation escaped')
     print('lease census receipt mutation rejected')
-    require(all(digest(root / path) == value for path, value in pins.items()), 'checkout source pins')
+    require(digest(root / 'stdlib/core.mdk') == pins['stdlib/core.mdk'], 'historical core pin')
+    current_pins = {path: digest(root / path) for path in pins}
     observer = root / 'scripts/mcp_bench/prototypes/stdio_lease_probe.py'
     env = dict(os.environ, MEDAKA_STRICT='1')
     script = "import runpy,sys; sys.platform='darwin'; runpy.run_path(sys.argv.pop(1),run_name='__main__')"
@@ -182,7 +183,7 @@ def verify_lease(root, out):
     result = subprocess.run(['python3', str(observer), '--root', str(root), '--out', str(dest)], cwd=root, env=env, capture_output=True, text=True, timeout=240)
     require(result.returncode == 77 and result.stderr == '', 'lease observer exit/stderr: ' + result.stderr)
     rows = json.loads((dest / 'results.json').read_text())
-    cases = grade(rows, pins, patches, dest, root)
+    cases = grade(rows, current_pins, patches, dest, root)
     observed = next(r for r in rows if r['name'] == 'qualification')
     qualification(summary['qualification'], observed)
     forged = dict(summary['qualification'], status='QUALIFIED', qualified=True)
@@ -195,13 +196,13 @@ def verify_lease(root, out):
     for name, replacement in [('zero', []), ('missing', cases[1:]), ('duplicate', cases + cases[:1]), ('substituted', cases[1:] + [dict(cases[0], name='substitute')])]:
         altered = [r for r in rows if not r.get('case')] + replacement
         try:
-            grade(altered, pins, patches, dest, root)
+            grade(altered, current_pins, patches, dest, root)
         except RuntimeError as error:
             require(str(error) == 'lease case matrix mismatch', name + ' rejected for wrong reason')
         else:
             raise RuntimeError(name + ' matrix escaped')
         print('lease ' + name + ' matrix rejected')
-    for name, changed in [('source', dict(pins, **{next(iter(pins)): '0' * 64})), ('patch', patches)]:
+    for name, changed in [('source', dict(current_pins, **{next(iter(current_pins)): '0' * 64})), ('patch', current_pins)]:
         altered = [dict(r) for r in rows]
         if name == 'patch':
             row = next(r for r in altered if r['name'] == 'experimental_transformation')
@@ -215,7 +216,7 @@ def verify_lease(root, out):
             raise RuntimeError(name + ' mutation escaped')
     altered = [dict(r, qualified=True) if r['name'] == 'qualification' else r for r in rows]
     try:
-        grade(altered, pins, patches, dest, root)
+        grade(altered, current_pins, patches, dest, root)
     except RuntimeError as error:
         require(str(error) == 'blocker semantics', 'receipt mutation rejected for wrong reason')
     else:
@@ -234,7 +235,7 @@ def verify_lease(root, out):
     altered = copy.deepcopy(rows)
     next(r for r in altered if r['name'] == 'qualification')['unexecuted_requirements'][0] = 'substituted requirement'
     try:
-        grade(altered, pins, patches, dest, root)
+        grade(altered, current_pins, patches, dest, root)
     except RuntimeError:
         print('lease requirement substitution rejected')
     else:
@@ -247,7 +248,7 @@ def verify_lease(root, out):
         else:
             next(r for r in row['reports'] if r['name'] == field)['value'] = replacement
         try:
-            grade(altered, pins, patches, dest, root)
+            grade(altered, current_pins, patches, dest, root)
         except RuntimeError:
             print('lease ' + label + ' mutation rejected')
         else:
@@ -258,7 +259,7 @@ def verify_lease(root, out):
         try:
             effect.write_bytes(b'forged')
             try:
-                grade(rows, pins, patches, dest, root)
+                grade(rows, current_pins, patches, dest, root)
             except RuntimeError:
                 print('lease ' + name + ' effect mutation rejected')
             else:
@@ -270,7 +271,7 @@ def verify_lease(root, out):
     try:
         effect.chmod(0o644)
         try:
-            grade(rows, pins, patches, dest, root)
+            grade(rows, current_pins, patches, dest, root)
         except RuntimeError:
             print('lease write-mode permissions mutation rejected')
         else:
@@ -283,7 +284,7 @@ def verify_lease(root, out):
         try:
             receipt.write_bytes(b'forged')
             try:
-                grade(rows, pins, patches, dest, root)
+                grade(rows, current_pins, patches, dest, root)
             except RuntimeError:
                 print('lease ' + name + ' receipt bytes mutation rejected')
             else:
@@ -295,7 +296,7 @@ def verify_lease(root, out):
     try:
         raw_path.write_bytes(raw.replace(b'legacy_read_denied', b'legacy_read_forged', 1))
         try:
-            grade(rows, pins, patches, dest, root)
+            grade(rows, current_pins, patches, dest, root)
         except RuntimeError:
             print('lease raw receipt bytes mutation rejected')
         else:

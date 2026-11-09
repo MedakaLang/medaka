@@ -21,13 +21,15 @@
    emitted IR, neither of which the interpreter binds. -}
 
 import compiler_cli_test_support.{boundedInTree}
-import test_process.{medakaBin, withScratchDir}
+import test_process.{medakaBin, withScratchDir, expectSpawnOkLine, underRoot}
 import test.{
   Expectation,
   fail,
   expectAtLeast,
   expectEach,
   expectEqual,
+  expectAll,
+  expectFalse,
 }
 import string.{join, contains, startsWith, indexOf, take, drop, lines}
 import list.{filter, span}
@@ -191,7 +193,21 @@ shapeOf ls1 ls2 = expectEach [
 
 -- Build one probe in dir and return the IR kept beside its binary.
 irOf : String -> String -> <Exec, IO, FileRead, FileWrite> Result String String
-irOf dir name = match writeFile "\{dir}/\{name}.mdk" (probeText name)
+irOf dir name =
+  let source =
+    if name == "specialize" then
+      readFile (underRoot "test/engine_fixtures/dictionary_specialize.mdk")
+    else
+      Ok (probeText name)
+  match source
+    Err e => Err e
+    Ok text => irFromText dir name text
+
+irFromText : String ->
+  String ->
+  String ->
+  <Exec, IO, FileRead, FileWrite> Result String String
+irFromText dir name text = match writeFile "\{dir}/\{name}.mdk" text
   Err e => Err "could not write the \{name} probe: \{e}"
   Ok _ => match boundedInTree 300 (medakaBin ()) [
     "build",
@@ -218,3 +234,24 @@ shapeIn dir = match irOf dir "p1"
 
 test "dispatch shape: no impl chain, slots loaded from tables, prelude program-independent" =
   withScratchDir shapeIn
+
+-- LLVM's user-symbol namespace hex-encodes the Core name; this prefix is
+-- `$specialize$`. Restrict the slot assertion to workers, since generic bodies
+-- deliberately keep their dictionary dispatch.
+isWorker : (String, String) -> Bool
+isWorker (name, _) = startsWith "mdk.user.247370656369616c697a6524" name
+
+specializationIn : String -> <Exec, IO, FileRead, FileWrite> Expectation
+specializationIn dir = match irOf dir "specialize"
+  Err e => fail e
+  Ok ir =>
+    let workers = filter isWorker (defines (lines ir))
+    let ran = expectSpawnOkLine "\{dir}/specialize" [] "True"
+    expectAll [
+      expectAtLeast 2 (length workers),
+      expectFalse (any ((_, body) => contains "mdk.slotcall" body) workers),
+      ran,
+    ]
+
+test "dictionary workers retain scalar returns, recursion and generic partial applications" =
+  withScratchDir specializationIn

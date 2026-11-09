@@ -1,0 +1,405 @@
+import test.{expectAll, expectEqual, expectTrue}
+import frontend.ast.{
+  Addr(..), BinderId(..), Lit(..), Pat(..), Route(..), noBinderId, noDeclLoc
+}
+import ir.core_ir.{
+  CBind(..),
+  CClause(..),
+  CExpr(..),
+  CProgram(..),
+  CallSite(..),
+  CallMode(..),
+  MethodEvidence(..),
+  DeclFacts(..),
+  noDeclFacts,
+}
+import ir.core_walk.{bindName, foldExpr}
+import ir.core_ir_sexp.{cexprSexp, cprogramToSexp, defaultSexpMode}
+import ir.core_specialize.{
+  SpecializeBudget(..),
+  defaultSpecializeBudget,
+  specializeDictionaries,
+  specializeWith,
+}
+import types.symbol_origins.{CoreSymbolOrigins(..), SymbolOrigin(..)}
+import support.ordmap.{omEmpty, omInsert}
+import support.util.{startsWith}
+
+undecidedCall : CallSite
+undecidedCall = CallSite CallDynamic False
+
+-- Small hand-built Core fixtures keep this test local to the pass. `walk` has
+-- one dictionary followed by two value arguments, dispatches a method through
+-- that dictionary, and recurses with it.
+owner : String
+owner = "specialize-fixture"
+
+superRoute : Route
+superRoute = RKey "Parent|Int|" [] []
+
+closed : Route
+closed = RKey "Step|Int|" [] [superRoute]
+
+pv : String -> Int -> Pat
+pv name id = PVar name noDeclLoc (BinderId owner id)
+
+method : Route -> CExpr
+method dispatch = CMethod "step" MethodEvidence {
+  meIface = "Step",
+  meArity = 1,
+  meDispatch = dispatch,
+  mePrereqs = [],
+  meContext = [superRoute],
+}
+
+callWalk : Route -> List CExpr -> CExpr
+callWalk route args = CApp (CDict "walk" [route]) args undecidedCall
+
+walkBody : Route -> CExpr
+walkBody recursiveRoute = CTuple [
+  CApp (method (RDict "$dict")) [CVar "x" AGlobal] undecidedCall,
+  callWalk recursiveRoute [CVar "n" AGlobal, CVar "x" AGlobal],
+]
+
+walkBind : Route -> CBind
+walkBind recursiveRoute =
+  CBind
+    "walk"
+    [CClause [pv "$dict" 1, pv "n" 2, pv "x" 3] (walkBody recursiveRoute)]
+    noDeclLoc
+    (BinderId owner 10)
+
+caller : List CExpr -> CBind
+caller calls = CBind "main" [CClause [] (CTuple calls)] noDeclLoc noBinderId
+
+programWithCallerOrigin : String -> Route -> List CExpr -> CProgram
+programWithCallerOrigin callerModule recursiveRoute calls =
+  let origins = CoreSymbolOrigins {
+    functions =
+      omInsert
+        "walk"
+        (ModuleOrigin owner "walk")
+        (omInsert "main" (ModuleOrigin callerModule "main") omEmpty),
+    constructors = omEmpty,
+  }
+  CProgram
+    [walkBind recursiveRoute, caller calls]
+    []
+    []
+    []
+    []
+    { noDeclFacts | factSymbolOrigins = Some origins }
+
+programWith : List CExpr -> CProgram
+programWith = programWithCallerOrigin owner (RDict "$dict")
+
+oneCall : CExpr
+oneCall = callWalk closed [CLit (LInt 2), CLit (LInt 0)]
+
+base : CProgram
+base = programWith [oneCall]
+
+run : CProgram -> CProgram
+run = specializeDictionaries []
+
+binds : CProgram -> List CBind
+binds (CProgram bs _ _ _ _ _) = bs
+
+names : CProgram -> List String
+names (CProgram bs _ _ _ _ _) = map bindName bs
+
+bodyText : String -> CProgram -> String
+bodyText target p = match find (b => bindName b == target) (binds p)
+  Some (CBind _ ((CClause _ body) :: _) _ _) => cexprSexp defaultSexpMode body
+  _ => "missing binding: " ++ target
+
+workers : CProgram -> List CBind
+workers p = filter (b => startsWith "$specialize$" (bindName b)) (binds p)
+
+workerBody : CBind -> CExpr
+workerBody (CBind _ [CClause _ body] _ _) = body
+workerBody _ = CLit LUnit
+
+workerName : CBind -> String
+workerName = bindName
+
+hasMethod : Route -> CExpr -> Int
+hasMethod route =
+  foldExpr
+    (count e =>
+      count
+        + (match e
+          CMethod _ ev =>
+            if isClosedRoute route
+              && isClosedRoute ev.meDispatch
+              && isEmpty ev.mePrereqs
+              && length ev.meContext == 1 then
+              1
+            else
+              0
+          _ => 0))
+    0
+
+hasRecursiveWorkerCall : String -> CExpr -> Int
+hasRecursiveWorkerCall worker =
+  foldExpr
+    (count e =>
+      count
+        + (match e
+          CApp (CDict target [RDict "$dict"]) _ _ =>
+            if target == worker then 1 else 0
+          _ => 0))
+    0
+
+isClosedRoute : Route -> Bool
+isClosedRoute (RKey "Step|Int|" [] [RKey "Parent|Int|" [] []]) = True
+isClosedRoute _ = False
+
+patIds : List Pat -> List BinderId
+patIds [] = []
+patIds ((PVar _ _ bid) :: rest) = bid :: patIds rest
+patIds (_ :: rest) = patIds rest
+
+binderKey : BinderId -> String
+binderKey (BinderId module id) = "\{module}:\{intToString id}"
+
+patIdKeys : List Pat -> List String
+patIdKeys pats = map binderKey (patIds pats)
+
+withWalkBody : CProgram -> CExpr -> CProgram
+withWalkBody (CProgram ((CBind "walk" [CClause pats _] loc bid) :: rest) ca ct im mc facts) body =
+  CProgram (CBind "walk" [CClause pats body] loc bid :: rest) ca ct im mc facts
+withWalkBody p _ = p
+
+withWalkPatterns : CProgram -> List Pat -> CProgram
+withWalkPatterns (CProgram ((CBind "walk" [CClause _ body] loc bid) :: rest) ca ct im mc facts) pats =
+  CProgram (CBind "walk" [CClause pats body] loc bid :: rest) ca ct im mc facts
+withWalkPatterns p _ = p
+
+hasGenericMethod : CExpr -> Int
+hasGenericMethod =
+  foldExpr
+    (count e =>
+      count
+        + (match e
+          CMethod _ ev => match ev.meDispatch
+            RDict "$dict" => 1
+            _ => 0
+          _ => 0))
+    0
+
+test "closed saturated site adds one worker with full superclass route and worker recursion" =
+  match workers (run base)
+    [worker] => expectAll [
+      expectEqual 1 (hasMethod closed (workerBody worker)),
+      expectEqual
+        1
+        (hasRecursiveWorkerCall (workerName worker) (workerBody worker)),
+      expectTrue (elem "walk" (names (run base))),
+    ]
+    _ => expectEqual 1 (length (workers (run base)))
+
+test "worker retains original binder ids and source generic body" = match (
+  binds base,
+  workers (run base),
+)
+  ((CBind _ [CClause sourcePats _] _ _) :: _, [CBind _ [CClause workerPats _] _ _]) => expectAll
+    [
+      expectEqual (patIdKeys sourcePats) (patIdKeys workerPats),
+      expectEqual (length (names base) + 1) (length (names (run base))),
+      expectEqual (bodyText "walk" base) (bodyText "walk" (run base)),
+    ]
+  _ => expectEqual 1 (length (workers (run base)))
+
+test "unknown dictionary and partial call stay untouched" =
+  let unknown = callWalk (RDict "callerDict") [CLit (LInt 1), CLit (LInt 2)]
+  let partial = callWalk closed [CLit (LInt 1)]
+  let p = programWith [unknown, partial]
+  let out = run p
+  expectAll [
+    expectEqual 0 (length (workers out)),
+    expectEqual (cprogramToSexp p) (cprogramToSexp out),
+  ]
+
+test "required dictionaries and open superclass routes stay generic" =
+  let required = RKey "Step|Int|" [RKey "Need|Int|" [] []] [superRoute]
+  let openSuper = RKey "Step|Int|" [] [RKey "Parent|Int|" [] [RDict "parent"]]
+  let p = programWith [
+    callWalk required [CLit (LInt 1), CLit (LInt 2)],
+    callWalk openSuper [CLit (LInt 1), CLit (LInt 2)],
+  ]
+  let out = run p
+  expectAll [
+    expectEqual 0 (length (workers out)),
+    expectEqual (cprogramToSexp p) (cprogramToSexp out),
+  ]
+
+test "a first-class dictionary-passed function value is not specialized" =
+  let p = programWith [CDict "walk" [closed]]
+  let out = run p
+  expectAll [
+    expectEqual 0 (length (workers out)),
+    expectEqual (cprogramToSexp p) (cprogramToSexp out),
+  ]
+
+test "a recursive call with a different dictionary remains generic" =
+  let p =
+    withWalkBody
+      base
+      (CTuple [
+        CApp (method (RDict "$dict")) [CVar "x" AGlobal] undecidedCall,
+        callWalk (RDict "$dict") [CVar "n" AGlobal, CVar "x" AGlobal],
+        callWalk (RDict "otherDict") [CVar "n" AGlobal, CVar "x" AGlobal],
+      ])
+  match workers (run p)
+    [worker] =>
+      let differentCount =
+        foldExpr
+          (count e =>
+            count
+              + (match e
+                CApp (CDict "walk" [RDict "otherDict"]) _ _ => 1
+                _ => 0))
+          0
+          (workerBody worker)
+      expectEqual 1 differentCount
+    _ => expectEqual 1 (length (workers (run p)))
+
+test "shadowed local target does not qualify as the recursive call" =
+  let body = CTuple [
+    CApp (method (RDict "$dict")) [CVar "x" AGlobal] undecidedCall,
+    CLet
+      False
+      (pv "walk" 30)
+      (CLit LUnit)
+      (callWalk closed [CVar "n" AGlobal, CVar "x" AGlobal]),
+    CLam [pv "walk" 32] (callWalk closed [CVar "n" AGlobal, CVar "x" AGlobal]),
+  ]
+  let p = withWalkBody base body
+  expectEqual 0 (length (workers (run p)))
+
+test "shadowed dictionary method does not qualify as a direct method call" =
+  let body = CTuple [
+    callWalk (RDict "$dict") [CVar "n" AGlobal, CVar "x" AGlobal],
+    CLet
+      False
+      (pv "$dict" 31)
+      (CLit LUnit)
+      (CApp (method (RDict "$dict")) [CVar "x" AGlobal] undecidedCall),
+    CLam
+      [pv "$dict" 33]
+      (CApp (method (RDict "$dict")) [CVar "x" AGlobal] undecidedCall),
+  ]
+  let p = withWalkBody base body
+  expectEqual 0 (length (workers (run p)))
+
+test "value parameters are included in the dictionary rewrite scope" =
+  let p = withWalkPatterns base [pv "$dict" 1, pv "x" 2, pv "$dict" 34]
+  expectEqual 0 (length (workers (run p)))
+
+test "inner dictionary and caller target shadowing block rewrites" =
+  let inner =
+    CLet
+      False
+      (pv "$dict" 4)
+      (CLit LUnit)
+      (CApp (method (RDict "$dict")) [CVar "x" AGlobal] undecidedCall)
+  let shadowedBody = CTuple [
+    CApp (method (RDict "$dict")) [CVar "x" AGlobal] undecidedCall,
+    callWalk (RDict "$dict") [CVar "n" AGlobal, CVar "x" AGlobal],
+    inner,
+  ]
+  let p = withWalkBody base shadowedBody
+  let shadowCaller =
+    CBind "main" [CClause [pv "walk" 20] oneCall] noDeclLoc noBinderId
+  let (CProgram _ ca ct im mc facts) = base
+  let callerOrigins = CoreSymbolOrigins {
+    functions =
+      omInsert
+        "walk"
+        (ModuleOrigin owner "walk")
+        (omInsert "main" (ModuleOrigin owner "main") omEmpty),
+    constructors = omEmpty,
+  }
+  let targetShadowed =
+    CProgram
+      [walkBind (RDict "$dict"), shadowCaller]
+      ca
+      ct
+      im
+      mc
+      { facts | factSymbolOrigins = Some callerOrigins }
+  expectAll [
+    expectEqual 1 (match workers (run p)
+      [worker] => hasGenericMethod (workerBody worker)
+      _ => 0),
+    expectEqual 0 (length (workers (run targetShadowed))),
+  ]
+
+test "missing origins and core-origin callers are unchanged" =
+  let (CProgram bs ca ct im mc facts) = base
+  let noOrigins = CProgram bs ca ct im mc { facts | factSymbolOrigins = None }
+  let coreCaller = programWithCallerOrigin "core" (RDict "$dict") [oneCall]
+  expectAll [
+    expectEqual (cprogramToSexp noOrigins) (cprogramToSexp (run noOrigins)),
+    expectEqual 0 (length (workers (specializeDictionaries ["walk"] base))),
+    expectEqual 0 (length (workers (run coreCaller))),
+  ]
+
+test "global, per-function, body, and added-node budgets stop workers" =
+  let zeroWorkers = SpecializeBudget {
+    maxBodyExpressions = 100,
+    maxWorkers = 0,
+    maxWorkersPerFunction = 2,
+    maxAddedExpressions = 100,
+  }
+  let zeroPerFunction = SpecializeBudget {
+    maxBodyExpressions = 100,
+    maxWorkers = 10,
+    maxWorkersPerFunction = 0,
+    maxAddedExpressions = 100,
+  }
+  let zeroNodes = SpecializeBudget {
+    maxBodyExpressions = 100,
+    maxWorkers = 10,
+    maxWorkersPerFunction = 2,
+    maxAddedExpressions = 0,
+  }
+  let tooSmall = SpecializeBudget {
+    maxBodyExpressions = 0,
+    maxWorkers = 10,
+    maxWorkersPerFunction = 2,
+    maxAddedExpressions = 100,
+  }
+  let twoInstances = programWith [
+    oneCall,
+    callWalk (RKey "Step|Bool|" [] []) [CLit (LInt 1), CLit (LInt 2)],
+  ]
+  let onePerFunction = SpecializeBudget {
+    maxBodyExpressions = 100,
+    maxWorkers = 10,
+    maxWorkersPerFunction = 1,
+    maxAddedExpressions = 100,
+  }
+  let oneGlobal = SpecializeBudget {
+    maxBodyExpressions = 100,
+    maxWorkers = 1,
+    maxWorkersPerFunction = 2,
+    maxAddedExpressions = 100,
+  }
+  expectAll [
+    expectEqual 0 (length (workers (specializeWith zeroWorkers [] base))),
+    expectEqual 0 (length (workers (specializeWith zeroPerFunction [] base))),
+    expectEqual 0 (length (workers (specializeWith zeroNodes [] base))),
+    expectEqual 0 (length (workers (specializeWith tooSmall [] base))),
+    expectEqual
+      1
+      (length (workers (specializeWith onePerFunction [] twoInstances))),
+    expectEqual 1 (length (workers (specializeWith oneGlobal [] twoInstances))),
+    expectEqual 2 defaultSpecializeBudget.maxWorkersPerFunction,
+  ]
+
+test "repeated identical sites reuse a worker and never recursively expand it" =
+  let p = programWith [oneCall, oneCall]
+  let out = run p
+  expectEqual 1 (length (workers out))

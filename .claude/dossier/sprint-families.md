@@ -24,3 +24,18 @@ itself**: an N-way build differential (the code path forced live / forced dead /
 showing the path is unreachable by construction is an equally valid close, stated as such up
 front. (`predicate-slots` paid 3 full rebuilds and 298 assertions to show the literal form was
 unmeetable, then stopped mid-sprint for Val to accept the only evidence that existed.)
+
+## A lint-rule drain
+
+**Size the drain from the rule's own scanner**, run over every root the rule will lint, not from a
+planning grep: three rules undercounted 2-3x (rule 160 vs ~71, backtick 1067 vs ~691, doctest 63
+vs ~34). The packet's refusal ceiling is a re-plan trigger, not a failure.
+
+**A drain fixes the dead name or restates the sentence.** Deleting the backticks is not a repair
+(~425 such edits were redone); the packet says so.
+
+**Byte-pinned files are not drainable.** Every drain packet lists them: the
+`pds/test/constant_time_*.sh` manifests and the `source_pins` in `docs/findings/*/summary.json`
+pin source bytes, and `test/lint_path_exempt.toml` is not the list of them (#4977). A drain that
+commits with `--no-verify` also skips hook check 6, so run it by hand. (lint-rules-6-comments: four
+pinned files edited, `constant_time_signing` and `constant_time_public_key` red.)
