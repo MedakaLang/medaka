@@ -14,7 +14,7 @@
 -- `tc_infer_records`, `tc_infer`, `tc_elab`, `tc_global`, `tc_stamp`, `tc_module`.
 
 import support.diag_codes.{DiagCode(..)}
-import list.{reverse}
+import list.{reverse, sortBy}
 import types.tc_types.{
   OblProjection(..),
   GoalReach(..),
@@ -160,7 +160,8 @@ import types.effect_bindings.{BindingSummary(..)}
 import types.effect_rows.{EffRow(..), pureRow}
 import map.{Map(..)}
 import support.ordmap.{
-  omEmpty, omFromNames, omHasKey, omInsert, omLookup, omSize, OrdMap
+  omEmpty, omFromNames, omHasKey, omInsert, omLookup, omMapValues, omSize,
+  OrdMap
 }
 import types.effect_solver.{ScopeRoles(..)}
 import types.superclass.{SuperNode(..), lookupPos, mapAll, superClosure}
@@ -407,19 +408,27 @@ export
 letGroupComponents : List LetBind -> List (List LetBind)
 letGroupComponents binds =
   let names = map letBindName binds
-  let nameSet = namesToSet names omEmpty
-  if omSize nameSet < listLen names then
+  let (_, indexed) =
+    fold
+      ((i, rows) b => (i + 1, omInsert (letBindName b) (i, b) rows))
+      (0, omEmpty)
+      binds
+  if omSize indexed < listLen names then
     [binds]
   else
     let grouped =
-      fold
-        (m (LetBind n clauses _ _) => omInsert n (map funClausePair clauses) m)
-        omEmpty
-        binds
+      omMapValues
+        ((_, LetBind _ clauses _ _) => map funClausePair clauses)
+        indexed
     map
       (component =>
-        let members = namesToSet component omEmpty
-        filterList (b => omHasKey (letBindName b) members) binds)
+        let rows =
+          flatMap
+            (n => match omLookup n indexed
+              Some row => [row]
+              None => [])
+            component
+        map snd (sortBy (a b => compare (fst a) (fst b)) rows))
       (tarjanSCCs names (depGraphMap names grouped))
 
 -- True iff the expression is an explicit lambda at the top level.

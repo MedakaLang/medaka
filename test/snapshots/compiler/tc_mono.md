@@ -1,5 +1,5 @@
 # META
-source_lines=2283
+source_lines=2267
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_mono: operations over `Mono`/`Scheme`, pure except for minting effect-variable ids from the
@@ -27,12 +27,12 @@ import frontend.ast.{
   Ns(..),
   Pat(..),
   PropParam(..),
-  RecPatField(..),
   Require(..),
   TabKey(..),
   Ty(..),
   TyConOrigin(..),
   identOriginFold,
+  patBoundNames,
   propParamName,
   sameTyConHead,
 }
@@ -1234,29 +1234,13 @@ export
 propParamNamesTc : List PropParam -> List String
 propParamNamesTc ps = map propParamName ps
 
--- the variables a pattern binds (local copy; llvm_emit's patVars isn't importable
--- here, and this one also covers PRec field/pun binders).
 export
 patVarsTc : Pat -> List String
-patVarsTc (PVar x _ _) = [x]
-patVarsTc (PCon _ args) = patVarsListTc args
-patVarsTc (PCons h t) = patVarsTc h ++ patVarsTc t
-patVarsTc (PTuple ps) = patVarsListTc ps
-patVarsTc (PList ps) = patVarsListTc ps
-patVarsTc (PAs x _ _ p) = x :: patVarsTc p
-patVarsTc (POr (p :: _)) = patVarsTc p
-patVarsTc (POr []) = []
-patVarsTc (PRec _ fields _) = flatMap recPatFieldVarsTc fields
-patVarsTc (PAnn p _) = patVarsTc p
-patVarsTc (PWild | PLit _ | PRng _ _ _) = []
+patVarsTc = patBoundNames
 
 export
 patVarsListTc : List Pat -> List String
 patVarsListTc ps = flatMap patVarsTc ps
-
-recPatFieldVarsTc : RecPatField -> List String
-recPatFieldVarsTc (RecPatField label _ _ None) = [label]
-recPatFieldVarsTc (RecPatField _ _ _ (Some p)) = patVarsTc p
 
 export
 nthMono : Int -> List Mono -> Option Mono
@@ -2287,7 +2271,7 @@ implDeclWithReqs (DImpl { iface, tys, reqs, implOrigin, ... }) =
 implDeclWithReqs _ = []
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("frontend" "ast") ((mem "Decl" true) (mem "EffAtomTy" true) (mem "Ident" true) (mem "Lit" true) (mem "Loc" true) (mem "Ns" true) (mem "Pat" true) (mem "PropParam" true) (mem "RecPatField" true) (mem "Require" true) (mem "TabKey" true) (mem "Ty" true) (mem "TyConOrigin" true) (mem "identOriginFold" false) (mem "propParamName" false) (mem "sameTyConHead" false))))
+(DUse false (UseGroup ("frontend" "ast") ((mem "Decl" true) (mem "EffAtomTy" true) (mem "Ident" true) (mem "Lit" true) (mem "Loc" true) (mem "Ns" true) (mem "Pat" true) (mem "PropParam" true) (mem "Require" true) (mem "TabKey" true) (mem "Ty" true) (mem "TyConOrigin" true) (mem "identOriginFold" false) (mem "patBoundNames" false) (mem "propParamName" false) (mem "sameTyConHead" false))))
 (DUse false (UseGroup ("types" "repr") ((mem "IfaceRef" true) (mem "Mono" true) (mem "Scheme" true) (mem "Tyvar" true) (mem "lookupAssocI" false) (mem "normalize" false) (mem "normalizeLink" false) (mem "ppGo" false) (mem "tupleHeadTagTc" false) (mem "tupleSpine" false))))
 (DUse false (UseGroup ("types" "effect_authority") ((mem "Authority" true) (mem "Authvar" true) (mem "authIsTop" false) (mem "authJoinAll" false) (mem "authNorm" false) (mem "authSub" false) (mem "authvarId" false) (mem "authVars" false))))
 (DUse false (UseGroup ("types" "effect_rows") ((mem "Atom" true) (mem "EffRow" true) (mem "Effvar" true) (mem "atomAuth" false) (mem "atomKey" false) (mem "atomsNorm" false) (mem "effrowNorm" false) (mem "effvarId" false) (mem "findAtom" false) (mem "pureRow" false) (mem "rowFlat" false) (mem "isJoinCell" false))))
@@ -2619,22 +2603,9 @@ implDeclWithReqs _ = []
 (DTypeSig true "propParamNamesTc" (TyFun (TyApp (TyCon "List") (TyCon "PropParam")) (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "propParamNamesTc" ((PVar "ps")) (EApp (EApp (EVar "map") (EVar "propParamName")) (EVar "ps")))
 (DTypeSig true "patVarsTc" (TyFun (TyCon "Pat") (TyApp (TyCon "List") (TyCon "String"))))
-(DFunDef false "patVarsTc" ((PCon "PVar" (PVar "x") PWild PWild)) (EListLit (EVar "x")))
-(DFunDef false "patVarsTc" ((PCon "PCon" PWild (PVar "args"))) (EApp (EVar "patVarsListTc") (EVar "args")))
-(DFunDef false "patVarsTc" ((PCon "PCons" (PVar "h") (PVar "t"))) (EBinOp "++" (EApp (EVar "patVarsTc") (EVar "h")) (EApp (EVar "patVarsTc") (EVar "t"))))
-(DFunDef false "patVarsTc" ((PCon "PTuple" (PVar "ps"))) (EApp (EVar "patVarsListTc") (EVar "ps")))
-(DFunDef false "patVarsTc" ((PCon "PList" (PVar "ps"))) (EApp (EVar "patVarsListTc") (EVar "ps")))
-(DFunDef false "patVarsTc" ((PCon "PAs" (PVar "x") PWild PWild (PVar "p"))) (EBinOp "::" (EVar "x") (EApp (EVar "patVarsTc") (EVar "p"))))
-(DFunDef false "patVarsTc" ((PCon "POr" (PCons (PVar "p") PWild))) (EApp (EVar "patVarsTc") (EVar "p")))
-(DFunDef false "patVarsTc" ((PCon "POr" (PList))) (EListLit))
-(DFunDef false "patVarsTc" ((PCon "PRec" PWild (PVar "fields") PWild)) (EApp (EApp (EVar "flatMap") (EVar "recPatFieldVarsTc")) (EVar "fields")))
-(DFunDef false "patVarsTc" ((PCon "PAnn" (PVar "p") PWild)) (EApp (EVar "patVarsTc") (EVar "p")))
-(DFunDef false "patVarsTc" ((POr (PCon "PWild") (PCon "PLit" PWild) (PCon "PRng" PWild PWild PWild))) (EListLit))
+(DFunDef false "patVarsTc" () (EVar "patBoundNames"))
 (DTypeSig true "patVarsListTc" (TyFun (TyApp (TyCon "List") (TyCon "Pat")) (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "patVarsListTc" ((PVar "ps")) (EApp (EApp (EVar "flatMap") (EVar "patVarsTc")) (EVar "ps")))
-(DTypeSig false "recPatFieldVarsTc" (TyFun (TyCon "RecPatField") (TyApp (TyCon "List") (TyCon "String"))))
-(DFunDef false "recPatFieldVarsTc" ((PCon "RecPatField" (PVar "label") PWild PWild (PCon "None"))) (EListLit (EVar "label")))
-(DFunDef false "recPatFieldVarsTc" ((PCon "RecPatField" PWild PWild PWild (PCon "Some" (PVar "p")))) (EApp (EVar "patVarsTc") (EVar "p")))
 (DTypeSig true "nthMono" (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyApp (TyCon "Option") (TyCon "Mono")))))
 (DFunDef false "nthMono" (PWild (PList)) (EVar "None"))
 (DFunDef false "nthMono" ((PVar "k") (PCons (PVar "x") (PVar "rest"))) (EIf (EBinOp "<=" (EVar "k") (ELit (LInt 0))) (EApp (EVar "Some") (EVar "x")) (EApp (EApp (EVar "nthMono") (EBinOp "-" (EVar "k") (ELit (LInt 1)))) (EVar "rest"))))
@@ -2896,7 +2867,7 @@ implDeclWithReqs _ = []
 (DFunDef false "implDeclWithReqs" (PWild) (EListLit))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("frontend" "ast") ((mem "Decl" true) (mem "EffAtomTy" true) (mem "Ident" true) (mem "Lit" true) (mem "Loc" true) (mem "Ns" true) (mem "Pat" true) (mem "PropParam" true) (mem "RecPatField" true) (mem "Require" true) (mem "TabKey" true) (mem "Ty" true) (mem "TyConOrigin" true) (mem "identOriginFold" false) (mem "propParamName" false) (mem "sameTyConHead" false))))
+(DUse false (UseGroup ("frontend" "ast") ((mem "Decl" true) (mem "EffAtomTy" true) (mem "Ident" true) (mem "Lit" true) (mem "Loc" true) (mem "Ns" true) (mem "Pat" true) (mem "PropParam" true) (mem "Require" true) (mem "TabKey" true) (mem "Ty" true) (mem "TyConOrigin" true) (mem "identOriginFold" false) (mem "patBoundNames" false) (mem "propParamName" false) (mem "sameTyConHead" false))))
 (DUse false (UseGroup ("types" "repr") ((mem "IfaceRef" true) (mem "Mono" true) (mem "Scheme" true) (mem "Tyvar" true) (mem "lookupAssocI" false) (mem "normalize" false) (mem "normalizeLink" false) (mem "ppGo" false) (mem "tupleHeadTagTc" false) (mem "tupleSpine" false))))
 (DUse false (UseGroup ("types" "effect_authority") ((mem "Authority" true) (mem "Authvar" true) (mem "authIsTop" false) (mem "authJoinAll" false) (mem "authNorm" false) (mem "authSub" false) (mem "authvarId" false) (mem "authVars" false))))
 (DUse false (UseGroup ("types" "effect_rows") ((mem "Atom" true) (mem "EffRow" true) (mem "Effvar" true) (mem "atomAuth" false) (mem "atomKey" false) (mem "atomsNorm" false) (mem "effrowNorm" false) (mem "effvarId" false) (mem "findAtom" false) (mem "pureRow" false) (mem "rowFlat" false) (mem "isJoinCell" false))))
@@ -3228,22 +3199,9 @@ implDeclWithReqs _ = []
 (DTypeSig true "propParamNamesTc" (TyFun (TyApp (TyCon "List") (TyCon "PropParam")) (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "propParamNamesTc" ((PVar "ps")) (EApp (EApp (EMethodRef "map") (EVar "propParamName")) (EVar "ps")))
 (DTypeSig true "patVarsTc" (TyFun (TyCon "Pat") (TyApp (TyCon "List") (TyCon "String"))))
-(DFunDef false "patVarsTc" ((PCon "PVar" (PVar "x") PWild PWild)) (EListLit (EVar "x")))
-(DFunDef false "patVarsTc" ((PCon "PCon" PWild (PVar "args"))) (EApp (EVar "patVarsListTc") (EVar "args")))
-(DFunDef false "patVarsTc" ((PCon "PCons" (PVar "h") (PVar "t"))) (EBinOp "++" (EApp (EVar "patVarsTc") (EVar "h")) (EApp (EVar "patVarsTc") (EVar "t"))))
-(DFunDef false "patVarsTc" ((PCon "PTuple" (PVar "ps"))) (EApp (EVar "patVarsListTc") (EVar "ps")))
-(DFunDef false "patVarsTc" ((PCon "PList" (PVar "ps"))) (EApp (EVar "patVarsListTc") (EVar "ps")))
-(DFunDef false "patVarsTc" ((PCon "PAs" (PVar "x") PWild PWild (PVar "p"))) (EBinOp "::" (EVar "x") (EApp (EVar "patVarsTc") (EVar "p"))))
-(DFunDef false "patVarsTc" ((PCon "POr" (PCons (PVar "p") PWild))) (EApp (EVar "patVarsTc") (EVar "p")))
-(DFunDef false "patVarsTc" ((PCon "POr" (PList))) (EListLit))
-(DFunDef false "patVarsTc" ((PCon "PRec" PWild (PVar "fields") PWild)) (EApp (EApp (EDictApp "flatMap") (EVar "recPatFieldVarsTc")) (EVar "fields")))
-(DFunDef false "patVarsTc" ((PCon "PAnn" (PVar "p") PWild)) (EApp (EVar "patVarsTc") (EVar "p")))
-(DFunDef false "patVarsTc" ((POr (PCon "PWild") (PCon "PLit" PWild) (PCon "PRng" PWild PWild PWild))) (EListLit))
+(DFunDef false "patVarsTc" () (EVar "patBoundNames"))
 (DTypeSig true "patVarsListTc" (TyFun (TyApp (TyCon "List") (TyCon "Pat")) (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "patVarsListTc" ((PVar "ps")) (EApp (EApp (EDictApp "flatMap") (EVar "patVarsTc")) (EVar "ps")))
-(DTypeSig false "recPatFieldVarsTc" (TyFun (TyCon "RecPatField") (TyApp (TyCon "List") (TyCon "String"))))
-(DFunDef false "recPatFieldVarsTc" ((PCon "RecPatField" (PVar "label") PWild PWild (PCon "None"))) (EListLit (EVar "label")))
-(DFunDef false "recPatFieldVarsTc" ((PCon "RecPatField" PWild PWild PWild (PCon "Some" (PVar "p")))) (EApp (EVar "patVarsTc") (EVar "p")))
 (DTypeSig true "nthMono" (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyApp (TyCon "Option") (TyCon "Mono")))))
 (DFunDef false "nthMono" (PWild (PList)) (EVar "None"))
 (DFunDef false "nthMono" ((PVar "k") (PCons (PVar "x") (PVar "rest"))) (EIf (EBinOp "<=" (EVar "k") (ELit (LInt 0))) (EApp (EVar "Some") (EVar "x")) (EApp (EApp (EVar "nthMono") (EBinOp "-" (EVar "k") (ELit (LInt 1)))) (EVar "rest"))))

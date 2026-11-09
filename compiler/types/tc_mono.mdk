@@ -23,12 +23,12 @@ import frontend.ast.{
   Ns(..),
   Pat(..),
   PropParam(..),
-  RecPatField(..),
   Require(..),
   TabKey(..),
   Ty(..),
   TyConOrigin(..),
   identOriginFold,
+  patBoundNames,
   propParamName,
   sameTyConHead,
 }
@@ -1230,29 +1230,13 @@ export
 propParamNamesTc : List PropParam -> List String
 propParamNamesTc ps = map propParamName ps
 
--- the variables a pattern binds (local copy; llvm_emit's patVars isn't importable
--- here, and this one also covers PRec field/pun binders).
 export
 patVarsTc : Pat -> List String
-patVarsTc (PVar x _ _) = [x]
-patVarsTc (PCon _ args) = patVarsListTc args
-patVarsTc (PCons h t) = patVarsTc h ++ patVarsTc t
-patVarsTc (PTuple ps) = patVarsListTc ps
-patVarsTc (PList ps) = patVarsListTc ps
-patVarsTc (PAs x _ _ p) = x :: patVarsTc p
-patVarsTc (POr (p :: _)) = patVarsTc p
-patVarsTc (POr []) = []
-patVarsTc (PRec _ fields _) = flatMap recPatFieldVarsTc fields
-patVarsTc (PAnn p _) = patVarsTc p
-patVarsTc (PWild | PLit _ | PRng _ _ _) = []
+patVarsTc = patBoundNames
 
 export
 patVarsListTc : List Pat -> List String
 patVarsListTc ps = flatMap patVarsTc ps
-
-recPatFieldVarsTc : RecPatField -> List String
-recPatFieldVarsTc (RecPatField label _ _ None) = [label]
-recPatFieldVarsTc (RecPatField _ _ _ (Some p)) = patVarsTc p
 
 export
 nthMono : Int -> List Mono -> Option Mono

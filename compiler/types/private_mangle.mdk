@@ -131,6 +131,7 @@ import frontend.ast.{
   useMemberOrigin,
   useMemberLocal,
   qualifiedLocal,
+  patBoundNames,
   Variant(..),
   DataVis(..),
   Route(..),
@@ -1782,14 +1783,9 @@ renameScoped rm bound (ELam ps body) =
     (renamePatsPM rm ps)
     (renameScoped rm (boundInsertPM (patVarsListPM ps) bound) body)
 renameScoped rm bound (ELet m r p e1 e2) =
-  let pv = patVarsPM p
-  let b1 = if r then boundInsertPM pv bound else bound
-  ELet
-    m
-    r
-    (renamePat rm p)
-    (renameScoped rm b1 e1)
-    (renameScoped rm (boundInsertPM pv bound) e2)
+  let after = boundInsertPM (patBoundNames p) bound
+  let b1 = if r then after else bound
+  ELet m r (renamePat rm p) (renameScoped rm b1 e1) (renameScoped rm after e2)
 renameScoped rm bound (ELetGroup binds e2) =
   let bnd = boundInsertPM (letBindNamesPM binds) bound
   ELetGroup (map (renameLetBind rm bnd) binds) (renameScoped rm bnd e2)
@@ -1930,7 +1926,7 @@ renameFunClause rm bound (FunClause ps body) =
 
 renameArm : OrdMap String -> OrdMap Unit -> Arm -> Arm
 renameArm rm bound (Arm p gs body) =
-  let b0 = boundInsertPM (patVarsPM p) bound
+  let b0 = boundInsertPM (patBoundNames p) bound
   let (gs2, bnd) = renameGuards rm b0 gs
   Arm (renamePat rm p) gs2 (renameScoped rm bnd body)
 
@@ -1950,7 +1946,8 @@ renameGuards rm bound ((GBool e) :: rest) =
   (GBool e2 :: rest2, bnd)
 renameGuards rm bound ((GBind p e) :: rest) =
   let e2 = renameScoped rm bound e
-  let (rest2, bnd) = renameGuards rm (boundInsertPM (patVarsPM p) bound) rest
+  let (rest2, bnd) =
+    renameGuards rm (boundInsertPM (patBoundNames p) bound) rest
   (GBind (renamePat rm p) e2 :: rest2, bnd)
 
 renameStmts : OrdMap String -> OrdMap Unit -> List DoStmt -> List DoStmt
@@ -1959,11 +1956,12 @@ renameStmts rm bound ((DoExpr e) :: rest) =
   DoExpr (renameScoped rm bound e) :: renameStmts rm bound rest
 renameStmts rm bound ((DoBind p e) :: rest) =
   DoBind (renamePat rm p) (renameScoped rm bound e)
-    :: renameStmts rm (boundInsertPM (patVarsPM p) bound) rest
+    :: renameStmts rm (boundInsertPM (patBoundNames p) bound) rest
 renameStmts rm bound ((DoLet m r p e site) :: rest) =
-  let b1 = if r then boundInsertPM (patVarsPM p) bound else bound
+  let after = boundInsertPM (patBoundNames p) bound
+  let b1 = if r then after else bound
   DoLet m r (renamePat rm p) (renameScoped rm b1 e) site
-    :: renameStmts rm (boundInsertPM (patVarsPM p) bound) rest
+    :: renameStmts rm after rest
 renameStmts rm bound ((DoAssign x e) :: rest) =
   DoAssign x (renameScoped rm bound e) :: renameStmts rm bound rest
 renameStmts rm bound ((DoFieldAssign x fs e) :: rest) =
@@ -1972,21 +1970,8 @@ renameStmts rm bound ((DoFieldAssign x fs e) :: rest) =
 letBindNamesPM : List LetBind -> List String
 letBindNamesPM binds = map letBindName binds
 
--- ── pattern variables (local copy; covers PRec field/pun binders) ─────────────
-patVarsPM : Pat -> List String
-patVarsPM (PVar x _ _) = [x]
-patVarsPM (PCon _ args) = patVarsListPM args
-patVarsPM (PCons h t) = patVarsPM h ++ patVarsPM t
-patVarsPM (PTuple ps) = patVarsListPM ps
-patVarsPM (PList ps) = patVarsListPM ps
-patVarsPM (PAs x _ _ p) = x :: patVarsPM p
-patVarsPM (POr (p :: _)) = patVarsPM p
-patVarsPM (PRec _ fields _) = flatMap recPatFieldVarsPM fields
-patVarsPM (PAnn p _) = patVarsPM p
-patVarsPM (POr [] | PWild | PLit _ | PRng _ _ _) = []
-
 patVarsListPM : List Pat -> List String
-patVarsListPM ps = flatMap patVarsPM ps
+patVarsListPM ps = flatMap patBoundNames ps
 
 -- ── pattern CONSTRUCTOR rewrite ───────────────────────────────────────────────
 -- Rewrite the constructor name of every PCon / PRec in a pattern to its mangled
@@ -2026,7 +2011,3 @@ renameRecPatField rm (RecPatField label l bid (Some p)) =
 
 renamePatsPM : OrdMap String -> List Pat -> List Pat
 renamePatsPM rm ps = map (renamePat rm) ps
-
-recPatFieldVarsPM : RecPatField -> List String
-recPatFieldVarsPM (RecPatField label _ _ None) = [label]
-recPatFieldVarsPM (RecPatField _ _ _ (Some p)) = patVarsPM p

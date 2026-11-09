@@ -371,3 +371,24 @@ test "desugar rewrites a do block inside a top-level let rec" =
     (indexOf
       "EDo"
       (letRecBodyText "let rec f n = do\n  x <- Some n\n  Some x\n"))
+
+test "a recursive block binding is in scope in its own RHS and following statements" =
+  expectEqual
+    []
+    (desugaredCodes """
+    main =
+      let rec loop = n => loop n
+      loop 1
+    """)
+
+test "sharing a recursive scope preserves unrelated unbound-variable diagnostics" =
+  expectEqual
+    ["R-UNBOUND", "R-UNBOUND"]
+    (desugaredCodes """
+    main =
+      let rec loop = n => loop missing
+      absent
+    """)
+
+test "a recursive expression binding is in scope in both its RHS and body" =
+  expectEqual [] (desugaredCodes "main = let rec loop = n => loop n in loop 1")

@@ -265,6 +265,21 @@ test "mutually recursive bindings form one component, kept in source order" =
         bindingOf "c" ["a"],
       ]))
 
+test "component membership keeps source order when dependency traversal visits it backwards" =
+  expectEqual
+    [["z", "m", "a"], ["user"], ["alone"]]
+    (namesOfComponents
+      (letGroupComponents [
+        bindingOf "user" ["a"],
+        bindingOf "z" ["m"],
+        bindingOf "alone" [],
+        bindingOf "m" ["a"],
+        bindingOf "a" ["z"],
+      ]))
+
+test "an empty block has no components" =
+  expectEqual [] (namesOfComponents (letGroupComponents []))
+
 test "a block that repeats a name stays one group" =
   expectEqual
     [["a", "c", "a"]]

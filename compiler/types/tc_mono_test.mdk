@@ -15,11 +15,16 @@ import test.{
   expectNotEqual,
   expectTrue,
 }
-import frontend.ast.{TyConOrigin(..), Ty(..)}
+import frontend.ast.{
+  TyConOrigin(..), Ty(..), Pat(..), RecPatField(..), Lit(..), patBoundNames,
+  patBindings, recFieldBindings, noBinderId
+}
+import types.tc_test_support.{at, pvar}
 import types.effect_rows.{pureRow}
 import types.repr.{Mono(..), Tyvar(..), ppMono, tupleSpine}
 import types.tc_mono.{
   abstractSlotIds,
+  patVarsTc,
   tyAppSpine,
   tyVarNames,
   anyMember,
@@ -452,4 +457,31 @@ test "type syntax traversals allocate linearly on application spines" =
     expectGreaterThan 0.0 smallArgs,
     expectLessThan (smallNames * 6.0 + 4096.0) largeNames,
     expectLessThan (smallArgs * 6.0 + 4096.0) largeArgs,
+  ]
+
+test "pattern binder readers keep puns, aliases and first or alternatives in source order" =
+  let fields = [
+    RecPatField "pun" at noBinderId None,
+    RecPatField
+      "field"
+      at
+      noBinderId
+      (Some (PAs "alias" at noBinderId (pvar "inner"))),
+  ]
+  let pattern = PTuple [
+    PRec "Row" fields False,
+    PCon "Wrap" [PList [pvar "item"]],
+    PCons (pvar "head") (pvar "tail"),
+    PAnn (POr [pvar "choice", pvar "ignored"]) (TyVar "a"),
+    POr [],
+    PWild,
+    PLit (LInt 1),
+    PRng (LInt 1) (LInt 3) True,
+  ]
+  let expected = ["pun", "alias", "inner", "item", "head", "tail", "choice"]
+  expectAll [
+    expectEqual expected (patBoundNames pattern),
+    expectEqual expected (patBindings pattern),
+    expectEqual expected (patVarsTc pattern),
+    expectEqual ["pun", "alias", "inner"] (flatMap recFieldBindings fields),
   ]

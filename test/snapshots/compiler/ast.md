@@ -1,5 +1,5 @@
 # META
-source_lines=3078
+source_lines=3065
 stages=DESUGAR,MARK
 # SOURCE
 -- Medaka AST — the surface (pre-desugar) nodes,
@@ -825,19 +825,7 @@ recPatFieldNames (RecPatField _ _ _ (Some p)) = patBoundNames p
 -- The names a pattern binds, in source order (`PRec` puns included).
 export
 patBindings : Pat -> List String
-patBindings (PVar x _ _) = [x]
-patBindings PWild = []
-patBindings (PLit _) = []
-patBindings (PCon _ ps) = flatMap patBindings ps
-patBindings (PCons a b) = patBindings a ++ patBindings b
-patBindings (PTuple ps) = flatMap patBindings ps
-patBindings (PList ps) = flatMap patBindings ps
-patBindings (PAs x _ _ p) = x :: patBindings p
-patBindings (POr []) = []
-patBindings (POr (p :: _)) = patBindings p
-patBindings (PRng _ _ _) = []
-patBindings (PRec _ fields _) = flatMap recFieldBindings fields
-patBindings (PAnn p _) = patBindings p
+patBindings = patBoundNames
 
 -- Whether [p] contains an or-pattern anywhere.
 export
@@ -996,8 +984,7 @@ guardHasOr (GBool _) = False
 
 export
 recFieldBindings : RecPatField -> List String
-recFieldBindings (RecPatField fname _ _ None) = [fname]
-recFieldBindings (RecPatField _ _ _ (Some p)) = patBindings p
+recFieldBindings = recPatFieldNames
 
 export
 letBindName : LetBind -> String
@@ -3167,19 +3154,7 @@ public export data SiblingPair = SiblingPair {
 (DFunDef false "recPatFieldNames" ((PCon "RecPatField" (PVar "label") PWild PWild (PCon "None"))) (EListLit (EVar "label")))
 (DFunDef false "recPatFieldNames" ((PCon "RecPatField" PWild PWild PWild (PCon "Some" (PVar "p")))) (EApp (EVar "patBoundNames") (EVar "p")))
 (DTypeSig true "patBindings" (TyFun (TyCon "Pat") (TyApp (TyCon "List") (TyCon "String"))))
-(DFunDef false "patBindings" ((PCon "PVar" (PVar "x") PWild PWild)) (EListLit (EVar "x")))
-(DFunDef false "patBindings" ((PCon "PWild")) (EListLit))
-(DFunDef false "patBindings" ((PCon "PLit" PWild)) (EListLit))
-(DFunDef false "patBindings" ((PCon "PCon" PWild (PVar "ps"))) (EApp (EApp (EVar "flatMap") (EVar "patBindings")) (EVar "ps")))
-(DFunDef false "patBindings" ((PCon "PCons" (PVar "a") (PVar "b"))) (EBinOp "++" (EApp (EVar "patBindings") (EVar "a")) (EApp (EVar "patBindings") (EVar "b"))))
-(DFunDef false "patBindings" ((PCon "PTuple" (PVar "ps"))) (EApp (EApp (EVar "flatMap") (EVar "patBindings")) (EVar "ps")))
-(DFunDef false "patBindings" ((PCon "PList" (PVar "ps"))) (EApp (EApp (EVar "flatMap") (EVar "patBindings")) (EVar "ps")))
-(DFunDef false "patBindings" ((PCon "PAs" (PVar "x") PWild PWild (PVar "p"))) (EBinOp "::" (EVar "x") (EApp (EVar "patBindings") (EVar "p"))))
-(DFunDef false "patBindings" ((PCon "POr" (PList))) (EListLit))
-(DFunDef false "patBindings" ((PCon "POr" (PCons (PVar "p") PWild))) (EApp (EVar "patBindings") (EVar "p")))
-(DFunDef false "patBindings" ((PCon "PRng" PWild PWild PWild)) (EListLit))
-(DFunDef false "patBindings" ((PCon "PRec" PWild (PVar "fields") PWild)) (EApp (EApp (EVar "flatMap") (EVar "recFieldBindings")) (EVar "fields")))
-(DFunDef false "patBindings" ((PCon "PAnn" (PVar "p") PWild)) (EApp (EVar "patBindings") (EVar "p")))
+(DFunDef false "patBindings" () (EVar "patBoundNames"))
 (DTypeSig true "patHasOr" (TyFun (TyCon "Pat") (TyCon "Bool")))
 (DFunDef false "patHasOr" ((PCon "POr" PWild)) (EVar "True"))
 (DFunDef false "patHasOr" ((PCon "PCon" PWild (PVar "ps"))) (EApp (EApp (EVar "any") (EVar "patHasOr")) (EVar "ps")))
@@ -3275,8 +3250,7 @@ public export data SiblingPair = SiblingPair {
 (DFunDef false "guardHasOr" ((PCon "GBind" (PVar "p") PWild)) (EApp (EVar "patHasOr") (EVar "p")))
 (DFunDef false "guardHasOr" ((PCon "GBool" PWild)) (EVar "False"))
 (DTypeSig true "recFieldBindings" (TyFun (TyCon "RecPatField") (TyApp (TyCon "List") (TyCon "String"))))
-(DFunDef false "recFieldBindings" ((PCon "RecPatField" (PVar "fname") PWild PWild (PCon "None"))) (EListLit (EVar "fname")))
-(DFunDef false "recFieldBindings" ((PCon "RecPatField" PWild PWild PWild (PCon "Some" (PVar "p")))) (EApp (EVar "patBindings") (EVar "p")))
+(DFunDef false "recFieldBindings" () (EVar "recPatFieldNames"))
 (DTypeSig true "letBindName" (TyFun (TyCon "LetBind") (TyCon "String")))
 (DFunDef false "letBindName" ((PCon "LetBind" (PVar "n") PWild PWild PWild)) (EVar "n"))
 (DTypeSig true "declBinderNames" (TyFun (TyCon "Decl") (TyApp (TyCon "List") (TyCon "String"))))
@@ -3797,19 +3771,7 @@ public export data SiblingPair = SiblingPair {
 (DFunDef false "recPatFieldNames" ((PCon "RecPatField" (PVar "label") PWild PWild (PCon "None"))) (EListLit (EVar "label")))
 (DFunDef false "recPatFieldNames" ((PCon "RecPatField" PWild PWild PWild (PCon "Some" (PVar "p")))) (EApp (EVar "patBoundNames") (EVar "p")))
 (DTypeSig true "patBindings" (TyFun (TyCon "Pat") (TyApp (TyCon "List") (TyCon "String"))))
-(DFunDef false "patBindings" ((PCon "PVar" (PVar "x") PWild PWild)) (EListLit (EVar "x")))
-(DFunDef false "patBindings" ((PCon "PWild")) (EListLit))
-(DFunDef false "patBindings" ((PCon "PLit" PWild)) (EListLit))
-(DFunDef false "patBindings" ((PCon "PCon" PWild (PVar "ps"))) (EApp (EApp (EDictApp "flatMap") (EVar "patBindings")) (EVar "ps")))
-(DFunDef false "patBindings" ((PCon "PCons" (PVar "a") (PVar "b"))) (EBinOp "++" (EApp (EVar "patBindings") (EVar "a")) (EApp (EVar "patBindings") (EVar "b"))))
-(DFunDef false "patBindings" ((PCon "PTuple" (PVar "ps"))) (EApp (EApp (EDictApp "flatMap") (EVar "patBindings")) (EVar "ps")))
-(DFunDef false "patBindings" ((PCon "PList" (PVar "ps"))) (EApp (EApp (EDictApp "flatMap") (EVar "patBindings")) (EVar "ps")))
-(DFunDef false "patBindings" ((PCon "PAs" (PVar "x") PWild PWild (PVar "p"))) (EBinOp "::" (EVar "x") (EApp (EVar "patBindings") (EVar "p"))))
-(DFunDef false "patBindings" ((PCon "POr" (PList))) (EListLit))
-(DFunDef false "patBindings" ((PCon "POr" (PCons (PVar "p") PWild))) (EApp (EVar "patBindings") (EVar "p")))
-(DFunDef false "patBindings" ((PCon "PRng" PWild PWild PWild)) (EListLit))
-(DFunDef false "patBindings" ((PCon "PRec" PWild (PVar "fields") PWild)) (EApp (EApp (EDictApp "flatMap") (EVar "recFieldBindings")) (EVar "fields")))
-(DFunDef false "patBindings" ((PCon "PAnn" (PVar "p") PWild)) (EApp (EVar "patBindings") (EVar "p")))
+(DFunDef false "patBindings" () (EVar "patBoundNames"))
 (DTypeSig true "patHasOr" (TyFun (TyCon "Pat") (TyCon "Bool")))
 (DFunDef false "patHasOr" ((PCon "POr" PWild)) (EVar "True"))
 (DFunDef false "patHasOr" ((PCon "PCon" PWild (PVar "ps"))) (EApp (EApp (EDictApp "any") (EVar "patHasOr")) (EVar "ps")))
@@ -3905,8 +3867,7 @@ public export data SiblingPair = SiblingPair {
 (DFunDef false "guardHasOr" ((PCon "GBind" (PVar "p") PWild)) (EApp (EVar "patHasOr") (EVar "p")))
 (DFunDef false "guardHasOr" ((PCon "GBool" PWild)) (EVar "False"))
 (DTypeSig true "recFieldBindings" (TyFun (TyCon "RecPatField") (TyApp (TyCon "List") (TyCon "String"))))
-(DFunDef false "recFieldBindings" ((PCon "RecPatField" (PVar "fname") PWild PWild (PCon "None"))) (EListLit (EVar "fname")))
-(DFunDef false "recFieldBindings" ((PCon "RecPatField" PWild PWild PWild (PCon "Some" (PVar "p")))) (EApp (EVar "patBindings") (EVar "p")))
+(DFunDef false "recFieldBindings" () (EVar "recPatFieldNames"))
 (DTypeSig true "letBindName" (TyFun (TyCon "LetBind") (TyCon "String")))
 (DFunDef false "letBindName" ((PCon "LetBind" (PVar "n") PWild PWild PWild)) (EVar "n"))
 (DTypeSig true "declBinderNames" (TyFun (TyCon "Decl") (TyApp (TyCon "List") (TyCon "String"))))

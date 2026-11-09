@@ -140,7 +140,6 @@ peelQual : Mono -> Mono
 preferConcrete : Mono -> Mono -> Mono
 propParamNamesTc : List PropParam -> List String
 qualifierAuthIds : Mono -> Map Int Unit -> Map Int Unit
-recPatFieldVarsTc : RecPatField -> List String
 recordAuthCells : List Int -> Mono -> List (String, Mono) -> Map Int (Ref Authvar)
 recordOwnerModule : RecordInfo -> Option String
 recordResultMono : RecordInfo -> Mono

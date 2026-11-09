@@ -821,19 +821,7 @@ recPatFieldNames (RecPatField _ _ _ (Some p)) = patBoundNames p
 -- The names a pattern binds, in source order (`PRec` puns included).
 export
 patBindings : Pat -> List String
-patBindings (PVar x _ _) = [x]
-patBindings PWild = []
-patBindings (PLit _) = []
-patBindings (PCon _ ps) = flatMap patBindings ps
-patBindings (PCons a b) = patBindings a ++ patBindings b
-patBindings (PTuple ps) = flatMap patBindings ps
-patBindings (PList ps) = flatMap patBindings ps
-patBindings (PAs x _ _ p) = x :: patBindings p
-patBindings (POr []) = []
-patBindings (POr (p :: _)) = patBindings p
-patBindings (PRng _ _ _) = []
-patBindings (PRec _ fields _) = flatMap recFieldBindings fields
-patBindings (PAnn p _) = patBindings p
+patBindings = patBoundNames
 
 -- Whether [p] contains an or-pattern anywhere.
 export
@@ -992,8 +980,7 @@ guardHasOr (GBool _) = False
 
 export
 recFieldBindings : RecPatField -> List String
-recFieldBindings (RecPatField fname _ _ None) = [fname]
-recFieldBindings (RecPatField _ _ _ (Some p)) = patBindings p
+recFieldBindings = recPatFieldNames
 
 export
 letBindName : LetBind -> String
