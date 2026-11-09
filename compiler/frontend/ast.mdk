@@ -52,6 +52,12 @@ export
 noDeclLoc : Loc
 noDeclLoc = Loc "" 1 0 1 0
 
+-- The constructor name and its payload position count (positional or named fields).
+export
+variantArity : Variant -> (String, Int)
+variantArity (Variant n (ConPos tys)) = (n, length tys)
+variantArity (Variant n (ConNamed fs _)) = (n, length fs)
+
 -- ── Type-constructor identity ──────────────────────────────────────────────
 -- WHERE a type-constructor head was declared.  `DICT-SEMANTICS.md` §8 I4 says
 -- a declaration's identity is `(originModule, name)` and that a bare `String`

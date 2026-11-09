@@ -1,5 +1,5 @@
 # META
-source_lines=468
+source_lines=465
 stages=DESUGAR,MARK
 # SOURCE
 -- lint rule rule-walker-wildcard: a self-recursive function over constructor patterns whose final wildcard returns a constant or its input without recursing.
@@ -14,6 +14,7 @@ import frontend.ast.{
   Lit(..),
   Loc,
   Pat(..),
+  variantArity,
   ConPayload(..),
   Variant(..),
   orElseLoc,
@@ -439,10 +440,6 @@ declSum c (DData { dataName = n, dataCtors = vs, ... }) =
 declSum c (DAttrib _ d) = declSum c d
 declSum _ _ = None
 
-variantArity : Variant -> (String, Int)
-variantArity (Variant n (ConPos tys)) = (n, listLen tys)
-variantArity (Variant n (ConNamed fields _)) = (n, listLen fields)
-
 -- A constructor name declared once across the project and the stdlib resolves;
 -- a name declared more than once, or not at all, does not.  The siblings come
 -- from the scope that declares the constructor alone: a whole-scope scan
@@ -473,7 +470,7 @@ siblingOf r x =
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("driver" "diagnostics") ((mem "Severity" true))))
-(DUse false (UseGroup ("frontend" "ast") ((mem "Arm" true) (mem "Decl" true) (mem "Expr" true) (mem "FunClause" true) (mem "LetBind" true) (mem "Lit" true) (mem "Loc" false) (mem "Pat" true) (mem "ConPayload" true) (mem "Variant" true) (mem "orElseLoc" false) (mem "patBoundNames" false) (mem "variantName" false))))
+(DUse false (UseGroup ("frontend" "ast") ((mem "Arm" true) (mem "Decl" true) (mem "Expr" true) (mem "FunClause" true) (mem "LetBind" true) (mem "Lit" true) (mem "Loc" false) (mem "Pat" true) (mem "variantArity" false) (mem "ConPayload" true) (mem "Variant" true) (mem "orElseLoc" false) (mem "patBoundNames" false) (mem "variantName" false))))
 (DUse false (UseGroup ("frontend" "ast_walk") ((mem "ExprKind" true) (mem "childExprs" false))))
 (DUse false (UseGroup ("hash_map") ((mem "HashMap" false) (mem "fromList" false) (mem "has" false))))
 (DUse false (UseGroup ("frontend" "parser") ((mem "Positions" true))))
@@ -603,9 +600,6 @@ siblingOf r x =
 (DFunDef false "declSum" ((PVar "c") (PRec "DData" ((rf "dataName" (PVar "n")) (rf "dataCtors" (PVar "vs"))) true)) (EIf (EApp (EApp (EVar "anyList") (ELam ((PVar "v")) (EBinOp "==" (EApp (EVar "variantName") (EVar "v")) (EVar "c")))) (EVar "vs")) (EApp (EVar "Some") (ETuple (EVar "n") (EApp (EApp (EVar "map") (EVar "variantArity")) (EVar "vs")))) (EVar "None")))
 (DFunDef false "declSum" ((PVar "c") (PCon "DAttrib" PWild (PVar "d"))) (EApp (EApp (EVar "declSum") (EVar "c")) (EVar "d")))
 (DFunDef false "declSum" (PWild PWild) (EVar "None"))
-(DTypeSig false "variantArity" (TyFun (TyCon "Variant") (TyTuple (TyCon "String") (TyCon "Int"))))
-(DFunDef false "variantArity" ((PCon "Variant" (PVar "n") (PCon "ConPos" (PVar "tys")))) (ETuple (EVar "n") (EApp (EVar "listLen") (EVar "tys"))))
-(DFunDef false "variantArity" ((PCon "Variant" (PVar "n") (PCon "ConNamed" (PVar "fields") PWild))) (ETuple (EVar "n") (EApp (EVar "listLen") (EVar "fields"))))
 (DTypeSig false "indexSum" (TyFun (TyCon "ProjectIndex") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Int"))))))))
 (DFunDef false "indexSum" ((PVar "ix") (PVar "c")) (EMatch (ETuple (EApp (EApp (EVar "filterList") (EVar "isCtorRow")) (EApp (EApp (EApp (EVar "projectRowsNamed") (EVar "ix")) (EVar "NsValue")) (EVar "c"))) (EApp (EApp (EVar "filterList") (EVar "isCtorRow")) (EApp (EApp (EApp (EVar "stdlibRowsNamed") (EVar "ix")) (EVar "NsValue")) (EVar "c")))) (arm (PTuple (PList (PVar "r")) (PList)) () (EApp (EVar "Some") (EApp (EApp (EVar "siblingsIn") (EVar "r")) (EApp (EVar "projectRows") (EVar "ix"))))) (arm (PTuple (PList) (PList (PVar "r"))) () (EApp (EVar "Some") (EApp (EApp (EVar "siblingsIn") (EVar "r")) (EApp (EVar "stdlibRows") (EVar "ix"))))) (arm PWild () (EVar "None"))))
 (DTypeSig false "siblingsIn" (TyFun (TyCon "IndexRow") (TyFun (TyApp (TyCon "List") (TyCon "IndexRow")) (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Int")))))))
@@ -617,7 +611,7 @@ siblingOf r x =
 # MARK
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("driver" "diagnostics") ((mem "Severity" true))))
-(DUse false (UseGroup ("frontend" "ast") ((mem "Arm" true) (mem "Decl" true) (mem "Expr" true) (mem "FunClause" true) (mem "LetBind" true) (mem "Lit" true) (mem "Loc" false) (mem "Pat" true) (mem "ConPayload" true) (mem "Variant" true) (mem "orElseLoc" false) (mem "patBoundNames" false) (mem "variantName" false))))
+(DUse false (UseGroup ("frontend" "ast") ((mem "Arm" true) (mem "Decl" true) (mem "Expr" true) (mem "FunClause" true) (mem "LetBind" true) (mem "Lit" true) (mem "Loc" false) (mem "Pat" true) (mem "variantArity" false) (mem "ConPayload" true) (mem "Variant" true) (mem "orElseLoc" false) (mem "patBoundNames" false) (mem "variantName" false))))
 (DUse false (UseGroup ("frontend" "ast_walk") ((mem "ExprKind" true) (mem "childExprs" false))))
 (DUse false (UseGroup ("hash_map") ((mem "HashMap" false) (mem "fromList" false) (mem "has" false))))
 (DUse false (UseGroup ("frontend" "parser") ((mem "Positions" true))))
@@ -747,9 +741,6 @@ siblingOf r x =
 (DFunDef false "declSum" ((PVar "c") (PRec "DData" ((rf "dataName" (PVar "n")) (rf "dataCtors" (PVar "vs"))) true)) (EIf (EApp (EApp (EVar "anyList") (ELam ((PVar "v")) (EBinOp "==" (EApp (EVar "variantName") (EVar "v")) (EVar "c")))) (EVar "vs")) (EApp (EVar "Some") (ETuple (EVar "n") (EApp (EApp (EMethodRef "map") (EVar "variantArity")) (EVar "vs")))) (EVar "None")))
 (DFunDef false "declSum" ((PVar "c") (PCon "DAttrib" PWild (PVar "d"))) (EApp (EApp (EVar "declSum") (EVar "c")) (EVar "d")))
 (DFunDef false "declSum" (PWild PWild) (EVar "None"))
-(DTypeSig false "variantArity" (TyFun (TyCon "Variant") (TyTuple (TyCon "String") (TyCon "Int"))))
-(DFunDef false "variantArity" ((PCon "Variant" (PVar "n") (PCon "ConPos" (PVar "tys")))) (ETuple (EVar "n") (EApp (EVar "listLen") (EVar "tys"))))
-(DFunDef false "variantArity" ((PCon "Variant" (PVar "n") (PCon "ConNamed" (PVar "fields") PWild))) (ETuple (EVar "n") (EApp (EVar "listLen") (EVar "fields"))))
 (DTypeSig false "indexSum" (TyFun (TyCon "ProjectIndex") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Int"))))))))
 (DFunDef false "indexSum" ((PVar "ix") (PVar "c")) (EMatch (ETuple (EApp (EApp (EVar "filterList") (EVar "isCtorRow")) (EApp (EApp (EApp (EVar "projectRowsNamed") (EVar "ix")) (EVar "NsValue")) (EVar "c"))) (EApp (EApp (EVar "filterList") (EVar "isCtorRow")) (EApp (EApp (EApp (EVar "stdlibRowsNamed") (EVar "ix")) (EVar "NsValue")) (EVar "c")))) (arm (PTuple (PList (PVar "r")) (PList)) () (EApp (EVar "Some") (EApp (EApp (EVar "siblingsIn") (EVar "r")) (EApp (EVar "projectRows") (EVar "ix"))))) (arm (PTuple (PList) (PList (PVar "r"))) () (EApp (EVar "Some") (EApp (EApp (EVar "siblingsIn") (EVar "r")) (EApp (EVar "stdlibRows") (EVar "ix"))))) (arm PWild () (EVar "None"))))
 (DTypeSig false "siblingsIn" (TyFun (TyCon "IndexRow") (TyFun (TyApp (TyCon "List") (TyCon "IndexRow")) (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Int")))))))

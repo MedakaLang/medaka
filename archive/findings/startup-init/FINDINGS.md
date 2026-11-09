@@ -7,6 +7,9 @@ measurements do not establish a Wasm startup improvement.
 Measured against `9377ca5942cf4ff54c8486cce6379730fc0b4726` on Linux x86-64.
 The modified compiler's source fingerprint is
 `a49aa896f2602473588f679db445a2c32901dc96873db92a0349f778fc23744a`.
+This is the implementation in `7584fa385`, before integrating the independent
+lint cleanup from PR #4999. These are controlled measurements of that pair,
+not measurements of the later combined merge.
 [results.json](results.json) records binary, emitter, fixture and tool hashes,
 individual samples, output checks and allocation repetitions.
 

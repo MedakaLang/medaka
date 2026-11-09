@@ -126,7 +126,6 @@ usefulHead : Oracle -> Option TabKey -> List (List Pat) -> Pat -> List Pat -> Bo
 usefulWild : Oracle -> Option TabKey -> List (List Pat) -> List Pat -> Bool
 usefulWildCtors : Oracle -> Option (List String) -> List (List Pat) -> List Pat -> Bool
 usefulWitness : Oracle -> Option TabKey -> List (List Pat) -> Int -> Option (List Pat)
-variantArity : Variant -> (String, Int)
 variantCtorFields : Variant -> List (String, List String)
 variantCtorType : TabKey -> Variant -> (String, TabKey)
 warningMessage : (DiagCode, String, Option Loc) -> String

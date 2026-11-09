@@ -517,7 +517,8 @@ decodeRowShard stamp path hash text =
 
 -- The directory name of the row cache.  Stdlib rows live under
 -- `${XDG_CACHE_HOME:-$HOME/.cache}/medaka/<indexCacheDir>`; a project's under
--- `<project root>/.medaka/<indexCacheDir>`.  `medaka lint` writes both without
+-- `<project root>/.medaka/<indexCacheDir>` (or under `MEDAKA_LINT_CACHE_DIR`, see
+-- `lintCacheBaseOf`).  `medaka lint` writes both without
 -- being asked (docs/ops/CLI-CONFORMANCE.md).
 export
 indexCacheDir : String
@@ -544,9 +545,28 @@ stdlibShardDirOf xdg home =
   else
     ""
 
+-- The value of `MEDAKA_LINT_CACHE_DIR`, "" when unset.
 export
-projectShardDir : String -> String
-projectShardDir root = "\{root}/.medaka/\{indexCacheDir}"
+lintCacheOverride : Unit -> <IO> String
+lintCacheOverride _ = optionOr "" (getEnv "MEDAKA_LINT_CACHE_DIR")
+
+-- The directory a project's lint caches (row shards and answer cache) live in,
+-- for an override value and the project root.  A relative or empty override is
+-- ignored, like a relative `XDG_CACHE_HOME`.  An override directory may serve
+-- several roots, so each root gets its own subdirectory, keyed by a hash of
+-- the root: one root's stored answers can never answer another root's.
+export
+lintCacheBaseOf : String -> String -> String
+lintCacheBaseOf override root =
+  if startsWith "/" override then
+    "\{override}/\{hashStringHex root}"
+  else
+    "\{root}/.medaka"
+
+export
+projectShardDirOf : String -> String -> String
+projectShardDirOf override root =
+  "\{lintCacheBaseOf override root}/\{indexCacheDir}"
 
 -- The shard of `path` in `dir`.  The name is the file's own name plus a hash
 -- of its full path and nothing else, so the directory holds one shard per

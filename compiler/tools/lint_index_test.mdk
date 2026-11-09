@@ -31,12 +31,13 @@ import support.util.{joinWith, listLen}
 import tools.printer.{ppTy}
 import tools.lint_index.{
   IndexRow(..), fileRows, makeStagingDir, stageAndRename, stdlibShardDirOf,
-  RowKind(..), Ns(..), SigSlot(..), rowSig, rowsOfDecls, rowsDigest,
-  encodeRowShard, decodeRowShard, rowContentHash, rowShardPath, rowsNamed,
-  rowsIn, stdlibRowsNamed, stdlibRows, projectRows, ProjectIndex, Query(..),
-  Scope(..), mkProjectIndexWith, mkProjectIndexRoots, mkProjectIndexDeps,
-  projectRowsNamed, indexFingerprint, fileRootOf, rootRowsNamed, rootKnowsWord,
-  FileRoot(..), recording, recordedAnswers, answersHold, Answer(..)
+  projectShardDirOf, RowKind(..), Ns(..), SigSlot(..), rowSig, rowsOfDecls,
+  rowsDigest, encodeRowShard, decodeRowShard, rowContentHash, rowShardPath,
+  rowsNamed, rowsIn, stdlibRowsNamed, stdlibRows, projectRows, ProjectIndex,
+  Query(..), Scope(..), mkProjectIndexWith, mkProjectIndexRoots,
+  mkProjectIndexDeps, projectRowsNamed, indexFingerprint, fileRootOf,
+  rootRowsNamed, rootKnowsWord, FileRoot(..), recording, recordedAnswers,
+  answersHold, Answer(..)
 }
 import tools.lint.{
   StdlibIndex,
@@ -910,6 +911,28 @@ test "a relative XDG_CACHE_HOME is ignored, as an unset one is" = expectEach [
   ),
   ("both relative is no cache", expectEqual "" (stdlibShardDirOf "a" "b")),
 ]
+
+test "the project shards move under MEDAKA_LINT_CACHE_DIR, one subdirectory per root" = expectEach
+  [
+    (
+      "unset",
+      expectEqual "/r/.medaka/lint-index" (projectShardDirOf "" "/r"),
+    ),
+    (
+      "relative ignored",
+      expectEqual "/r/.medaka/lint-index" (projectShardDirOf "rel" "/r"),
+    ),
+    (
+      "set, under the override",
+      expectEqual
+        "/o/\{hashStringHex "/r"}/lint-index"
+        (projectShardDirOf "/o" "/r"),
+    ),
+    (
+      "two roots do not share",
+      expectNotEqual (projectShardDirOf "/o" "/r") (projectShardDirOf "/o" "/s"),
+    ),
+  ]
 
 test "two writers of one shard stage in directories of their own" =
   withScratchDir stagingCase

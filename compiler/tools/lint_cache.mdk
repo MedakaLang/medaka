@@ -61,7 +61,9 @@ import u64 as U64
 import tools.lint_core.{
   Finding(..), Directive(..), DirScope(..), Summary(..), noFix
 }
-import tools.lint_index.{Answer(..), makeStagingDir, stageAndRename}
+import tools.lint_index.{
+  Answer(..), makeStagingDir, stageAndRename, lintCacheBaseOf
+}
 import support.util.{joinWith, listLen, filterList}
 import support.char.{isAlnum}
 import support.sexp_value.{
@@ -168,10 +170,11 @@ ruleSetStamp _ = resultOr "" (hashFile (executablePath ()))
 -- ── shard paths ──────────────────────────────────────────────────────────────
 
 -- The cache lives next to the project's `medaka.toml` (the caller resolves that
--- root) and is gitignored.
+-- root) and is gitignored, unless `MEDAKA_LINT_CACHE_DIR` redirects it
+-- (`lintCacheBaseOf`).
 export
-cacheDirOf : String -> String
-cacheDirOf root = "\{root}/.medaka/lint-cache"
+cacheDirOf : String -> String -> String
+cacheDirOf override root = "\{lintCacheBaseOf override root}/lint-cache"
 
 -- A source path → its shard filename.  Flattened (the cache dir is flat) and
 -- disambiguated by a hash of the FULL path, since sanitising alone would collide
