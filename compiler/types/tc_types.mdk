@@ -1381,7 +1381,6 @@ public export data PendingMethodDict = PendingMethodDict {
 -- (appendUniverseAccums / appendDataUniverse / growImplUniverse) and the Module-arm copies
 -- mutate the field-Refs in place, so no whole-record copy is allocated per grow/push.
 public export data CrossRun = CrossRun {
-  universeFunNamesRef : Ref (OrdMap Unit),
   universeMethodDispatchIdxByIdRef : Ref (List ((IfaceRef, String), Int)),  -- #1351: the interface dispatch-index universe, keyed ((IfaceRef, method name), Int).  Its bare-name-keyed predecessor `universeMethodDispatchIdxRef` was RETIRED by L5 (CONTRACT) once `dispatchIdxScoped` stopped falling back to it — read via `methodDispatchIdxByIdRef`.
   -- Every registered head's parameters and constructors, from every module
   -- the universe has registered (the prelude's included), keyed by identity
@@ -2375,9 +2374,6 @@ public export data GrantState = GrantState {
   -- the authority variables no caller supplies: an existential a pattern opened,
   -- and an instance head's index inside the instance's method bodies
   gsSourceless : Ref (Map Int Unit),
-  -- the name, as its declaration spells it, of every top-level binding that
-  -- takes grants
-  gsTakers : Ref (OrdMap Unit),
   gsFresh : Ref Int,
   gsBounds : Ref (OrdMap (List (EffRow, List GrantBinder))),
   gsValueBounds : Ref (OrdMap (List (Mono, List GrantBinder))),
@@ -2415,8 +2411,7 @@ methodGrantKey ifaceWord method = "\{ifaceWord}#\{method}"
 --     and each tree serve of the module replaces the row under every such key it
 --     decides, deleting the rows it has none for (`setGrantIds`, `forgetLocalRows`
 --     in `types/module_interface.mdk`).
--- `gsTakers`, keyed by bare name, only arms a panic; the `gsLast*` cells and
--- `gsPassingModule` are set before each read.
+-- The `gsLast*` cells and `gsPassingModule` are set before each read.
 
 -- How the constructors of one type disagree about a field: a constructor that
 -- does not declare it, two that declare it at different (0-based,

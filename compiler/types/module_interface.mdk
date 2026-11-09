@@ -124,7 +124,6 @@ public export data ModuleInterface = ModuleInterface {
   miRow : ModDiags,
   miExports : List (String, FrozenExport),
   miPrivate : List (String, FrozenExport),
-  miFunNames : List String,
   miDispatchIdx : List ((IfaceRef, String), Int),
   miDataCtors : List (TabKey, (DataVis, List String, List Variant)),
   miCtorPop : SpellingPop PubScheme,
@@ -143,7 +142,6 @@ public export data ModuleInterface = ModuleInterface {
   miBinders : List BinderRow,
   miTopIds : List (String, List Int),
   miMethodGrants : List (String, MethodGrant),
-  miTakers : List String,
   miSticky : List (String, TcDiag),
   miInvocationView : PublishedInvocationView,
   miInitReach : Option (List (String, List ForeignImpl)),
@@ -184,7 +182,6 @@ public export data ModuleTrees = ModuleTrees {
 -- view before the module and the view after it are what an interface records the
 -- difference of.
 export data ModuleRows = ModuleRows {
-  mrFunNames : OrdMap Unit,
   mrDispatchIdx : List ((IfaceRef, String), Int),
   mrDataCtors : List (TabKey, (DataVis, List String, List Variant)),
   mrFunSlots : List (String, List PredicateSlot),
@@ -201,7 +198,6 @@ export data ModuleRows = ModuleRows {
   mrBinders : BinderTypeTable,
   mrTopIds : OrdMap (List Int),
   mrMethodGrants : OrdMap MethodGrant,
-  mrTakers : OrdMap Unit,
   mrSticky : List (String, TcDiag),
   mrEvCounter : Int,
   mrSourceless : Map Int Unit,
@@ -215,7 +211,6 @@ captureModuleRows g =
   let c = g.crossRun
   let r = g.graphRun
   ModuleRows {
-    mrFunNames = c.universeFunNamesRef.value,
     mrDispatchIdx = c.universeMethodDispatchIdxByIdRef.value,
     mrDataCtors = c.universeDataCtors.value,
     mrFunSlots = c.crossModuleFunPredicateSlotsRef.value,
@@ -232,7 +227,6 @@ captureModuleRows g =
     mrBinders = r.binderRows.value,
     mrTopIds = r.grants.gsTopIds.value,
     mrMethodGrants = r.grants.gsMethods.value,
-    mrTakers = r.grants.gsTakers.value,
     mrSticky = g.typeErrorsStickyDiags.value,
     mrEvCounter = r.evCounter.value,
     mrSourceless = r.grants.gsSourceless.value,
@@ -297,7 +291,6 @@ freezeModuleInterface key serial row exports private before mctx trees =
     miRow = row,
     miExports = map (b => (fst b, freezeExport (snd b))) exports,
     miPrivate = map (b => (fst b, freezeExport (snd b))) private,
-    miFunNames = M.keys (M.difference after.mrFunNames before.mrFunNames),
     miDispatchIdx = drop (listLen before.mrDispatchIdx) after.mrDispatchIdx,
     miDataCtors = newPrefix after.mrDataCtors before.mrDataCtors,
     miCtorPop = spMap freezeScheme ctorPop,
@@ -332,7 +325,6 @@ freezeModuleInterface key serial row exports private before mctx trees =
     miTopIds = M.entries (M.difference after.mrTopIds before.mrTopIds),
     miMethodGrants =
       M.entries (M.difference after.mrMethodGrants before.mrMethodGrants),
-    miTakers = M.keys (M.difference after.mrTakers before.mrTakers),
     miSticky = newPrefix after.mrSticky before.mrSticky,
     miInvocationView =
       publishInvocationView mctx.mcCells.invocationViewRef.value,
@@ -578,8 +570,6 @@ applyModuleInterface g mi =
   let c = g.crossRun
   let r = g.graphRun
   let gs = r.grants
-  c.universeFunNamesRef :=
-    fold (acc n => omInsert n () acc) c.universeFunNamesRef.value mi.miFunNames
   c.universeMethodDispatchIdxByIdRef :=
     c.universeMethodDispatchIdxByIdRef.value ++ mi.miDispatchIdx
   c.universeDataCtors := mi.miDataCtors ++ c.universeDataCtors.value
@@ -618,7 +608,6 @@ applyModuleInterface g mi =
       (acc e => omInsert (fst e) (snd e) acc)
       gs.gsMethods.value
       mi.miMethodGrants
-  gs.gsTakers := fold (acc n => omInsert n () acc) gs.gsTakers.value mi.miTakers
   g.typeErrorsSticky := g.typeErrorsSticky.value || isNonEmptyL mi.miSticky
   g.typeErrorsStickyDiags := mi.miSticky ++ g.typeErrorsStickyDiags.value
   match mi.miInitReach

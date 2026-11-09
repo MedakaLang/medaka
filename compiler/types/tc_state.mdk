@@ -98,8 +98,6 @@ enterStampCtx saved ctx =
 -- and are seeded by the core pass.
 --   * interface-method names: not an accumulator; `methodCandsAt` reads
 --     `deMethods` at the reader's ordinal.
---   * top-level funDef name SET (`universeFunNamesRef`; persisted in the
---     interface, read by no checker)
 --     (Do not add an impl KEY-BUCKET accumulator beside this list: all three
 --     boolean existence reads read the graph-global `bodyImplEnvRef` instead
 --     (`ieImplExistsForHead`), and a cumulative topological PREFIX is the wrong
@@ -576,7 +574,6 @@ emptyShadowDicts = ShadowDicts { sdMonos = [], sdIfaces = [], sdArgVecs = [] }
 -- (`initialGraphCtx builtinCtors`).
 freshCrossRun : OrdMap Scheme -> CrossRun
 freshCrossRun ctors = CrossRun {
-  universeFunNamesRef = Ref omEmpty,
   universeMethodDispatchIdxByIdRef = Ref [],
   universeDataCtors = Ref [],
   universeCtorPop = Ref (spFromFloor ctors),
@@ -971,7 +968,6 @@ freshGrantState _ = GrantState {
   gsLastInst = Ref None,
   gsLastMethodInst = Ref None,
   gsSourceless = Ref Tip,
-  gsTakers = Ref omEmpty,
   gsFresh = Ref 0,
   gsBounds = Ref omEmpty,
   gsValueBounds = Ref omEmpty,

@@ -668,10 +668,7 @@ checkBodyImpl gctx runSeed moduleSeed mid implDecls prog0 =
   -- the whole-program append of prog0 did.  Flat is untouched and rebuilds over its whole
   -- `prog` (already O(N)).  `appendUniverseAccums` grows no impl universe: the impl
   -- population is `IE`, bound below as `moduleImplUniv`.
-  -- #1499 clause (b) / S1-PRELUDE (a): `mid` is BOUND here now — `appendUniverseAccums`
-  -- must know whether this pass is the PRELUDE's, because the prelude contributes to
-  -- S1's INTERFACE operand but NOT to its STANDALONE one.  See its header.
-  appendUniverseAccums gctx mid prog0
+  appendUniverseAccums gctx prog0
   -- THE `IE` READER: a production read of stage K's `IE`.  A second production read,
   -- `ieRowsVisibleAt`, exists: do NOT describe this one as "the ONE place".  No `obUniv*`
   -- `CrossRun` accumulator exists beside it: two sources of truth for "what impls exist" is
@@ -2108,17 +2105,8 @@ checkModuleFullImpl gctx runSeed mid seedVars _accData implDecls prog =
 -- arm calls BEFORE the shadow reads so that this module's own decls are visible at the
 -- read, is therefore not what impl-completeness depends on.  Do not add a completeness
 -- accumulator to restore an ordering property that lives on the ordinal predicate.
-appendUniverseAccums : GraphCtx -> String -> List Decl -> Unit
-appendUniverseAccums gctx mid prog =
-  -- The prelude contributes no names: a standalone reaching a module only as an implicit
-  -- prelude export is not an import of that module.
-  if isPreludeMid mid then
-    ()
-  else
-    gctx.crossRun.universeFunNamesRef :=
-      namesToSet
-        (map fst (funDefs prog))
-        gctx.crossRun.universeFunNamesRef.value
+appendUniverseAccums : GraphCtx -> List Decl -> Unit
+appendUniverseAccums gctx prog =
   -- #154 PR-B: grow the dispatch-index accumulator by THIS module's interface indices.
   -- APPEND (universe first) so the accumulated list stays in core-first order.
   -- (CONTRACT): `dispatchIdxScoped` is identity-keyed only, so a prior-module entry this
@@ -2960,7 +2948,7 @@ definerRowsOf rows = map (e => (fst e, fst (snd e))) rows
 -- driver can thread accV/accData exactly as foldModules does.
 --
 -- Precondition: this is per-module, and the Module path consults the
--- persistent universe accumulators (`universeFunNamesRef` / …), which survive the
+-- persistent universe accumulators (`universeMethodDispatchIdxByIdRef` / …), which survive the
 -- per-module `freshModuleCtx`.  They are grown by `appendUniverseAccums prog0` per module but
 -- must be cleared once per run by `mintGraphCtx` (and seeded by the core pass)
 -- before the first module.  Every existing caller goes through a driver that does exactly
