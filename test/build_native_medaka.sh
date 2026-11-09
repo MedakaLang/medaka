@@ -362,6 +362,8 @@ SRC_STAMP="$ROOT/.medaka_emitter.srcstamp"
 # both the read and the write below are gated on $OUT being the default path.
 CLI_STAMP="$ROOT/.medaka.srcstamp"
 CLI_RUNTIME_STAMP="$ROOT/.medaka/cli-runtime.srcstamp"
+EMITTER_TOOLCHAIN_STAMP="$ROOT/.medaka/emitter-toolchain.srcstamp"
+CLI_TOOLCHAIN_STAMP="$ROOT/.medaka/cli-toolchain.srcstamp"
 CLI_STAMP_APPLIES=0
 [ "$OUT" = "$ROOT/medaka" ] && CLI_STAMP_APPLIES=1
 
@@ -382,6 +384,44 @@ hash_stream() {
     shasum) shasum -a 256 ;;
     *) cksum ;;
   esac
+}
+
+# Source stamps also serve consumers that need only the source digest. Keep the
+# compiler/linker identity separately so changing LLVM cannot reuse an old binary.
+toolchain_fingerprint() {
+  cc_version="$("$CC" --version)" || return 1
+  if [ -n "$PCG_BIN" ] && [ "$PCG_NEED_LLD" = "1" ]; then
+    build_linker="$PCG_BIN/ld.lld"
+  else
+    build_linker="$("$CC" -print-prog-name=ld)" || return 1
+  fi
+  if ! linker_version="$("$build_linker" --version 2>&1)" \
+     && ! linker_version="$("$build_linker" -v 2>&1)"; then
+    # Some Apple linkers print their version but fail without an input object.
+    linker_path="$(command -v "$build_linker")" || return 1
+    linker_version="$(hash_stream < "$linker_path")" || return 1
+  fi
+  printf '%s\n' "$(command -v "$CC")" "$cc_version" \
+    "$build_linker" "$linker_version" | hash_stream | cut -d' ' -f1
+}
+FP_TOOLCHAIN="$(toolchain_fingerprint)" || exit 1
+echo "build toolchain: $("$CC" --version | head -n 1) ($FP_TOOLCHAIN)"
+
+toolchain_matches() {
+  [ -f "$1" ] && [ "$(cat "$1")" = "$FP_TOOLCHAIN" ]
+}
+
+stamp_toolchain() {
+  mkdir -p "$(dirname "$1")"
+  printf '%s\n' "$FP_TOOLCHAIN" > "$1.new.$$"
+  mv "$1.new.$$" "$1"
+}
+
+promote_binary() {
+  # An interruption after rename must not leave the old toolchain stamp beside
+  # the new binary, even if the source fingerprint stayed unchanged.
+  rm -f "$3" || return 1
+  mv "$1" "$2"
 }
 
 # Names AND contents, REPO-RELATIVE, so an add/rename/delete registers as loudly as
@@ -588,6 +628,8 @@ fi
 #     shared library. FP_FULL and FP_COMPILER cover neither this script nor the
 #     install it found, so without it a cache would serve a static binary to a
 #     shared build, or the reverse.
+#   * $FP_TOOLCHAIN, on BOTH keys — compiler and linker paths and versions. The
+#     CLI combines it with the runtime digest to stay within filename limits.
 #   * for the CLI only, $BUILD_COMMIT and $BUILD_DATE, which stage B stamps in
 #     alongside the fingerprint. Two commits can share one
 #     FP_COMPILER (a docs-only commit does), so keying on the fingerprint alone would
@@ -638,11 +680,12 @@ cache_tag() { printf '%s' "$1" | tr -c 'A-Za-z0-9._-' '_'; }
 # chosen up front: marker-less stage-A IR degrades to thinlto-nomark-1 and produces a
 # different binary, so it must not be stored under the name of a partitioned one.
 emitter_key_for() {
-  printf 'emitter-%s-%s-%s-gc%s' "$(cache_tag "$FP_FULL")" "$(cache_tag "${EMITTER_OPT:--O2}")" "$(cache_tag "$1")" "$GC_LINK"
+  printf 'emitter-%s-%s-%s-gc%s-%s' "$(cache_tag "$FP_FULL")" "$(cache_tag "${EMITTER_OPT:--O2}")" "$(cache_tag "$1")" "$GC_LINK" "$FP_TOOLCHAIN"
 }
 EMITTER_KEY="$(emitter_key_for "$PCG_MODE")"
 cli_key_for() {
-  printf 'medaka-%s-%s-%s-%s-gc%s-%s-%s' "$(cache_tag "$FP_COMPILER")" "$(cache_tag "$FP_RUNTIME")" \
+  printf 'medaka-%s-%s-%s-%s-gc%s-%s-%s' "$(cache_tag "$FP_COMPILER")" \
+    "$(printf '%s\n' "$FP_RUNTIME" "$FP_TOOLCHAIN" | hash_stream | cut -d' ' -f1)" \
     "$(cache_tag "${CLI_OPT:--O2}")" "$(cache_tag "$1")" "$GC_LINK" "$(cache_tag "$BUILD_COMMIT")" "$(cache_tag "$BUILD_DATE")"
 }
 CLI_KEY="$(cli_key_for "$PCG_MODE")"
@@ -654,7 +697,7 @@ CLI_KEY="$(cli_key_for "$PCG_MODE")"
 # entry bricks the next build", and the fallback below must therefore be a real build
 # in the SAME invocation, not a warning and an exit.
 cache_get() {
-  _k="$1"; _dest="$2"
+  _k="$1"; _dest="$2"; _stamp="$3"
   [ -n "$CACHE_DIR" ] || return 1
   _ent="$CACHE_DIR/$_k.bin"; _sha="$CACHE_DIR/$_k.sha"
   if ! { [ -f "$_ent" ] && [ -f "$_sha" ]; }; then
@@ -685,7 +728,7 @@ cache_get() {
   rm -f "$_new"
   cp "$_ent" "$_new" 2>/dev/null || { rm -f "$_new"; return 1; }
   chmod +x "$_new" 2>/dev/null || true
-  mv "$_new" "$_dest" 2>/dev/null || { rm -f "$_new"; return 1; }
+  promote_binary "$_new" "$_dest" "$_stamp" 2>/dev/null || { rm -f "$_new"; return 1; }
   touch "$_ent" "$_sha" 2>/dev/null || true   # recency, for the eviction order below
   return 0
 }
@@ -761,18 +804,20 @@ cache_evict() {
 EMITTER_STAMP_FP=""
 [ -f "$SRC_STAMP" ] && EMITTER_STAMP_FP="$(cat "$SRC_STAMP" 2>/dev/null)"
 if [ "$FORCE_EMITTER_REBUILD" != "1" ] \
-   && ! { [ -x "$EMITTER" ] && [ "$EMITTER_STAMP_FP" = "$FP_FULL" ]; } \
-   && cache_get "$EMITTER_KEY" "$EMITTER"; then
+   && ! { [ -x "$EMITTER" ] && [ "$EMITTER_STAMP_FP" = "$FP_FULL" ] && toolchain_matches "$EMITTER_TOOLCHAIN_STAMP"; } \
+   && cache_get "$EMITTER_KEY" "$EMITTER" "$EMITTER_TOOLCHAIN_STAMP"; then
   echo "stage A: emitter restored from build cache ($EMITTER_KEY) — no seed bootstrap, no rebuild."
   STAMP_NEW="$SRC_STAMP.new.$$"
   printf '%s\n' "$FP_FULL" > "$STAMP_NEW"
   mv "$STAMP_NEW" "$SRC_STAMP"
+  stamp_toolchain "$EMITTER_TOOLCHAIN_STAMP"
 fi
 
 # ---- COLD START: no native emitter yet -> bootstrap emitter_v0 from the seed ----
 # Tolerant: a lagging committed seed must NOT abort the build (it builds a working
 # emitter_v0 from the current-source re-emission, which then compiles current source).
 if [ ! -x "$EMITTER" ]; then
+  rm -f "$EMITTER_TOOLCHAIN_STAMP" || exit 1
   echo "cold start: no $EMITTER — bootstrapping emitter_v0 from the gzipped seed (tolerant) ..."
   SEED_TOLERANT=1 sh "$ROOT/test/bootstrap_from_seed.sh" "$EMITTER" tolerant
   rc=$?
@@ -957,6 +1002,7 @@ RESEEDED=0
 reseed_emitter() {
   [ "$RESEEDED" = "1" ] && return 1
   RESEEDED=1
+  rm -f "$EMITTER_TOOLCHAIN_STAMP" || return 1
   echo "  existing emitter can't parse current source (likely a parser change) — re-bootstrapping the emitter from the gzipped seed ..."
   SEED_TOLERANT=1 sh "$ROOT/test/bootstrap_from_seed.sh" "$EMITTER" tolerant
   [ "$?" = 0 ] && [ -x "$EMITTER" ]
@@ -985,8 +1031,8 @@ emit_graph() {
 # A build-cache hit above already wrote $SRC_STAMP, so it lands in this same skip arm.
 STAMP_FP=""
 [ -f "$SRC_STAMP" ] && STAMP_FP="$(cat "$SRC_STAMP" 2>/dev/null)"
-if [ "$FORCE_EMITTER_REBUILD" != "1" ] && [ -x "$EMITTER" ] && [ -n "$STAMP_FP" ] && [ "$STAMP_FP" = "$FP_FULL" ]; then
-  echo "stage A: emitter up-to-date (emitter-closure + stdlib + runtime source fingerprint unchanged) — skipping rebuild."
+if [ "$FORCE_EMITTER_REBUILD" != "1" ] && [ -x "$EMITTER" ] && [ -n "$STAMP_FP" ] && [ "$STAMP_FP" = "$FP_FULL" ] && toolchain_matches "$EMITTER_TOOLCHAIN_STAMP"; then
+  echo "stage A: emitter up-to-date (source and toolchain fingerprints unchanged) — skipping rebuild."
 else
   if [ "$FORCE_EMITTER_REBUILD" = "1" ]; then
     echo "stage A: FORCE_EMITTER_REBUILD=1 — rebuilding emitter from current source ..."
@@ -995,7 +1041,7 @@ else
     # from another tree. Both are "provenance unknown" — rebuild rather than guess.
     echo "stage A: emitter provenance unknown (fresh bootstrap, or copied in from another tree) — rebuilding from current source ..."
   else
-    echo "stage A: emitter source (its import closure, stdlib, or runtime) changed since this emitter was built — rebuilding emitter from current source ..."
+    echo "stage A: emitter source or toolchain changed since this emitter was built — rebuilding emitter from current source ..."
   fi
   STAGE_A_T0="$(date +%s)"
   EMIT_LL="$WORK/emitter.ll"
@@ -1069,7 +1115,7 @@ else
     EMITTER_KEY=""
   fi
   echo "stage A: link done ($PCG_MODE_USED${PCG_PARTS_USED:+, $PCG_PARTS_USED partitions}, $(( $(date +%s) - LINK_A_T0 ))s)."
-  mv "$EMIT_NEW" "$EMITTER"
+  promote_binary "$EMIT_NEW" "$EMITTER" "$EMITTER_TOOLCHAIN_STAMP" || exit 1
   echo "stage A: rebuilt $EMITTER from current source ($PCG_MODE_USED, $(( $(date +%s) - STAGE_A_T0 ))s for emit + link)."
   [ -n "$EMITTER_KEY" ] && cache_put "$EMITTER_KEY" "$EMITTER"
 fi
@@ -1091,9 +1137,10 @@ fi
 if [ "$FORCE_EMITTER_REBUILD" != "1" ] && [ "$SKIP_CLI_LINK_IF_FRESH" = "1" ] \
    && [ "$CLI_STAMP_APPLIES" = "1" ] \
    && [ -x "$OUT" ] && [ -n "$CLI_STAMP_FP" ] && [ "$CLI_STAMP_FP" = "$FP_COMPILER" ] \
-   && [ -n "$CLI_RUNTIME_STAMP_FP" ] && [ "$CLI_RUNTIME_STAMP_FP" = "$FP_RUNTIME" ]; then
-  echo "stage B: medaka up-to-date (compiler and runtime fingerprints unchanged) — skipping rebuild."
-elif [ "$FORCE_EMITTER_REBUILD" != "1" ] && cache_get "$CLI_KEY" "$OUT"; then
+   && [ -n "$CLI_RUNTIME_STAMP_FP" ] && [ "$CLI_RUNTIME_STAMP_FP" = "$FP_RUNTIME" ] \
+   && toolchain_matches "$CLI_TOOLCHAIN_STAMP"; then
+  echo "stage B: medaka up-to-date (compiler, runtime and toolchain fingerprints unchanged) — skipping rebuild."
+elif [ "$FORCE_EMITTER_REBUILD" != "1" ] && cache_get "$CLI_KEY" "$OUT" "$CLI_TOOLCHAIN_STAMP"; then
   # Reached even with SKIP_CLI_LINK_IF_FRESH unset: a cache hit costs a file copy, so
   # there is nothing for the default "always relink" policy to buy here. The key pins
   # the compiler source, the runtime source, the -O level and the two provenance strings
@@ -1195,7 +1242,11 @@ else
     CLI_KEY=""
   fi
   echo "stage B: link done ($PCG_MODE_USED${PCG_PARTS_USED:+, $PCG_PARTS_USED partitions}, $(( $(date +%s) - LINK_B_T0 ))s)."
-  mv "$OUT_NEW" "$OUT"
+  if [ "$CLI_STAMP_APPLIES" = "1" ]; then
+    promote_binary "$OUT_NEW" "$OUT" "$CLI_TOOLCHAIN_STAMP" || exit 1
+  else
+    mv "$OUT_NEW" "$OUT" || exit 1
+  fi
   echo "stage B: built $OUT ($PCG_MODE_USED, $(( $(date +%s) - STAGE_B_T0 ))s for emit + link)."
   [ -n "$CLI_KEY" ] && cache_put "$CLI_KEY" "$OUT"
 fi
@@ -1222,6 +1273,7 @@ fi
 STAMP_NEW="$SRC_STAMP.new.$$"
 printf '%s\n' "$FP_FULL" > "$STAMP_NEW"
 mv "$STAMP_NEW" "$SRC_STAMP"
+stamp_toolchain "$EMITTER_TOOLCHAIN_STAMP"
 
 # ...and the same for the CLI, recording FP_COMPILER — the value stage B bakes in.
 # Written on both stage-B paths: after a real link it records the fresh provenance,
@@ -1236,6 +1288,7 @@ if [ "$CLI_STAMP_APPLIES" = "1" ]; then
   CLI_RUNTIME_STAMP_NEW="$CLI_RUNTIME_STAMP.new.$$"
   printf '%s\n' "$FP_RUNTIME" > "$CLI_RUNTIME_STAMP_NEW"
   mv "$CLI_RUNTIME_STAMP_NEW" "$CLI_RUNTIME_STAMP"
+  stamp_toolchain "$CLI_TOOLCHAIN_STAMP"
 fi
 
 echo

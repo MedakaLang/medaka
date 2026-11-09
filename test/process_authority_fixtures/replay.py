@@ -154,4 +154,6 @@ with tempfile.TemporaryDirectory(prefix='.authority-mutation-', dir=root) as tmp
         print(name + ' mutation rejected')
 from lease_replay import verify_lease
 verify_lease(root, out)
+from transport_replay import verify_transport
+verify_transport(root, out)
 print('authority replay controls passed')

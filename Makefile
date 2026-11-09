@@ -249,10 +249,11 @@ inlang-ir-core-ir-lower-test:
 inlang-ir-core-pass-test:
 	./medaka test compiler/ir/core_pass_test.mdk
 
-## The unfolding pass replaces a saturated call of a trivial definition by its body
-## and leaves every other call alone; no entry imports this sibling.
+## Core optimization tests cover trivial-call unfolding and dictionary specialization.
+## No entry imports these siblings.
 inlang-ir-core-opt-unfold-test:
 	./medaka test compiler/ir/core_opt_unfold_test.mdk
+	./medaka test compiler/ir/core_specialize_test.mdk
 
 ## The Core IR lint fires each rule on a bad program and stays silent on its good
 ## twin; no entry imports this sibling.
@@ -695,6 +696,10 @@ inlang-frontend-visibility-test:
 ## entry's import closure ([W-MODULE-BLIND]): it pins the bare-name ladder's answers.
 inlang-frontend-name-scope-test:
 	./medaka test --engines eval,native compiler/frontend/name_scope_test.mdk
+
+## Native allocation budget for repeated prelude lookups, outside entry closures.
+inlang-frontend-name-scope-alloc-test:
+	./medaka test compiler/frontend/name_scope_alloc_test.mdk
 
 ## compiler/driver/loader_test.mdk is a `*_test.mdk` sibling, outside every
 ## entry's import closure ([W-MODULE-BLIND]): it pins the test-sibling relation.

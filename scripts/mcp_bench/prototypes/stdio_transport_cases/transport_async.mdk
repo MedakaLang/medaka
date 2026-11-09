@@ -1,0 +1,79 @@
+import async.{
+  Async, Wait, liftIO, awaitAny, deadlineAfter, expiredNow, waitRead, waitWrite,
+  yield
+}
+import bytes.{Bytes}
+import bytes as B
+import time.{millis}
+import process_async.{
+  Deadline, CancelToken, ReadResult(..), WriteResult(..), cancelled, cancelWait,
+  deadlineWait
+}
+import transport.{
+  Lease, Error, ReadStep(..), WriteStep(..), tryRead, tryWrite, readDescriptor,
+  writeDescriptor
+}
+
+stop : Deadline e -> CancelToken -> <e> Option Bool
+stop deadline token = match cancelled token
+  True => Some True
+  False => if expiredNow (deadlineWait deadline) then Some False else None
+
+park : Deadline <Clock | e> ->
+  CancelToken ->
+  List (Wait <Clock | e>) ->
+  Async <Clock | e> Unit
+park deadline token extra = deferThen (deadlineAfter (millis 10)) (tick =>
+  awaitAny ([deadlineWait deadline, cancelWait token, tick] ++ extra))
+
+export
+readUntil : Lease ->
+  Int ->
+  Deadline <Clock, Stdin | e> ->
+  CancelToken ->
+  Async <Clock, Stdin | e> (Result Error ReadResult)
+readUntil lease limit deadline token = go ()
+  where
+    go _ =
+      deferThen
+        (liftIO (_ => match stop deadline token
+          Some True => deferPure (Ok ReadCancelled)
+          Some False => deferPure (Ok ReadTimedOut)
+          None => match tryRead lease limit
+            Ok (Data bytes) => deferPure (Ok (Read bytes))
+            Ok End => deferPure (Ok EndOfStream)
+            Ok WouldBlock => match readDescriptor lease
+              Ok fd =>
+                deferThen (park deadline token [waitRead fd]) (_ => go ())
+              Err err => deferPure (Err err)
+            Err err => deferPure (Err err)))
+        identity
+
+export
+writeUntil : Lease ->
+  Bytes ->
+  Deadline <Clock, Stdout | e> ->
+  CancelToken ->
+  Async <Clock, Stdout | e> (Result (Error, Int) WriteResult)
+writeUntil lease bytes deadline token = go 0
+  where
+    go offset =
+      deferThen
+        (liftIO (_ => match stop deadline token
+          Some True => deferPure (Ok (WriteCancelled offset))
+          Some False => deferPure (Ok (WriteTimedOut offset))
+          None =>
+            if offset == B.length bytes then
+              deferPure (Ok (Written offset))
+            else match (tryWrite
+              lease
+              bytes
+              offset
+              (min 4096 (B.length bytes - offset)))
+              Ok (Committed n) => deferThen yield (_ => go (offset + n))
+              Ok WriteWouldBlock => match writeDescriptor lease
+                Ok fd => deferThen (park deadline token [waitWrite fd]) (_ =>
+                  go offset)
+                Err err => deferPure (Err (err, offset))
+              Err err => deferPure (Err (err, offset))))
+        identity

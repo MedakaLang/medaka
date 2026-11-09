@@ -1,0 +1,267 @@
+import frontend.ast.{Pat(..), Route(..)}
+import list.{reverse}
+import ir.core_ir.{
+  CBind(..),
+  CClause(..),
+  CExpr(..),
+  CProgram(..),
+  DeclFacts,
+  MethodEvidence(..),
+  leadingDictParams,
+  originModule,
+}
+import ir.core_walk.{bindName, bindPats, foldExpr, rewriteExprScoped}
+import support.ordmap.{
+  OrdMap, omEmpty, omFromNames, omHasKey, omInsert, omLookup
+}
+import support.util.{lenKey, preludeModuleId, joinWith}
+import types.symbol_origins.{SymbolOrigin(..)}
+
+-- Dictionary specialization preserves the generic ABI, including the witness
+-- parameter. Only calls proved to supply the selected witness enter a worker.
+-- Keeping source binder ids is intentional: as with default-method copies, the
+-- worker's binders retain exactly the source's runtime types and representations.
+
+public export data SpecializeBudget = SpecializeBudget {
+  maxBodyExpressions : Int,
+  maxWorkers : Int,
+  maxWorkersPerFunction : Int,
+  maxAddedExpressions : Int,
+}
+
+export
+defaultSpecializeBudget : SpecializeBudget
+defaultSpecializeBudget = SpecializeBudget {
+  maxBodyExpressions = 96,
+  maxWorkers = 16,
+  maxWorkersPerFunction = 2,
+  maxAddedExpressions = 768,
+}
+
+data Candidate = Candidate {
+  source : CBind,
+  valueArity : Int,
+  expressions : Int,
+}
+
+data Selection = Selection {
+  workers : List CBind,
+  names : OrdMap String,
+  counts : OrdMap Int,
+  usedWorkers : Int,
+  usedExpressions : Int,
+}
+
+export
+specializeDictionaries : List String -> CProgram -> CProgram
+specializeDictionaries = specializeWith defaultSpecializeBudget
+
+-- Selection is bounded and sees only original calls, never newly made workers.
+-- The prelude's original bodies and impl bodies remain program-independent.
+export
+specializeWith : SpecializeBudget -> List String -> CProgram -> CProgram
+specializeWith budget excluded (prog@(CProgram binds ca ct impls mc facts)) =
+  match facts.factSymbolOrigins
+    None => prog
+    Some origins =>
+      let denied = omFromNames excluded omEmpty
+      let candidates = fold (candidateRow budget denied) omEmpty binds
+      let occupied = omFromNames (map bindName binds ++ map fst ca) omEmpty
+      let state = Ref Selection {
+        workers = [],
+        names = omEmpty,
+        counts = omEmpty,
+        usedWorkers = 0,
+        usedExpressions = 0,
+      }
+      let rewritten =
+        map (rewriteCaller budget candidates occupied state facts) binds
+      let workers = reverse (!state).workers
+      let functions =
+        fold
+          (acc worker =>
+            let name = bindName worker
+            omInsert name (GeneratedOrigin "dictionary-worker" [name]) acc)
+          origins.functions
+          workers
+      CProgram (rewritten ++ workers) ca ct impls mc { facts |
+        factSymbolOrigins = Some ({ origins | functions = functions }),
+      }
+
+candidateRow : SpecializeBudget ->
+  OrdMap Unit ->
+  OrdMap Candidate ->
+  CBind ->
+  OrdMap Candidate
+candidateRow budget denied acc (b@(CBind name clauses _ _)) =
+  if omHasKey name denied then
+    acc
+  else match clauses
+    (CClause pats _) :: _ if leadingDictParams pats == 1 && length pats > 1 =>
+      let arity = length pats - 1
+      let expressions =
+        fold (n (CClause _ body) => foldExpr (k _ => k + 1) n body) 0 clauses
+      if expressions <= budget.maxBodyExpressions
+        && all (eligibleClause arity) clauses then
+        let opportunities = map (clauseOpportunities name) clauses
+        if any fst opportunities && any snd opportunities then
+          omInsert
+            name
+            Candidate {
+              source = b,
+              valueArity = arity,
+              expressions = expressions,
+            }
+            acc
+        else
+          acc
+      else
+        acc
+    _ => acc
+
+eligibleClause : Int -> CClause -> Bool
+eligibleClause arity (CClause pats _) =
+  leadingDictParams pats == 1 && length pats == arity + 1
+
+clauseOpportunities : String -> CClause -> (Bool, Bool)
+clauseOpportunities name (CClause ((PVar dict _ _) :: values) body) =
+  let found = Ref (False, False)
+  let _ =
+    rewriteExprScoped
+      (scope e =>
+        match e
+          CMethod _ ev =>
+            if visibleGiven dict scope ev.meDispatch then
+              found := (fst !found, True)
+          CApp (CDict target [actual]) _ _ =>
+            if recursiveGiven name dict scope target actual then
+              found := (True, snd !found)
+          _ => ()
+        e)
+      (bindPats values omEmpty)
+      body
+  !found
+clauseOpportunities _ _ = (False, False)
+
+-- Only fully closed, prerequisite-free dictionaries are admitted. Superclass
+-- evidence is retained in full; projections inside the worker stay generic.
+closedKey : Route -> Option String
+closedKey (RKey word [] supers) = do
+  keys <- traverse closedKey supers
+  Some (lenKey word ++ joinWith "" (map lenKey keys))
+closedKey _ = None
+
+rewriteCaller : SpecializeBudget ->
+  OrdMap Candidate ->
+  OrdMap Unit ->
+  Ref Selection ->
+  DeclFacts ->
+  CBind ->
+  CBind
+rewriteCaller budget candidates occupied state facts (b@(CBind name clauses site bid)) =
+  if originModule facts name == preludeModuleId then
+    b
+  else
+    CBind
+      name
+      (map
+        (rewriteClause (selectSite budget candidates occupied state))
+        clauses)
+      site
+      bid
+
+rewriteClause : (OrdMap Unit -> CExpr -> CExpr) -> CClause -> CClause
+rewriteClause f (CClause pats body) =
+  CClause pats (rewriteExprScoped f (bindPats pats omEmpty) body)
+
+selectSite : SpecializeBudget ->
+  OrdMap Candidate ->
+  OrdMap Unit ->
+  Ref Selection ->
+  OrdMap Unit ->
+  CExpr ->
+  CExpr
+selectSite budget candidates occupied state scope (e@(CApp (CDict name [route]) args site)) =
+  if omHasKey name scope then
+    e
+  else match (omLookup name candidates, closedKey route)
+    (Some candidate, Some key) if length args == candidate.valueArity =>
+      let identity = lenKey name ++ key
+      match omLookup identity (!state).names
+        Some worker => CApp (CDict worker [route]) args site
+        None =>
+          let worker = "$specialize$" ++ identity
+          if admits budget candidate name !state
+            && not (omHasKey worker occupied) then
+            let clone = specializeWorker worker route candidate.source
+            let old = !state
+            state := { old |
+              workers = clone :: old.workers,
+              names = omInsert identity worker old.names,
+              counts =
+                omInsert
+                  name
+                  (1 + optionOr 0 (omLookup name old.counts))
+                  old.counts,
+              usedWorkers = old.usedWorkers + 1,
+              usedExpressions = old.usedExpressions + candidate.expressions,
+            }
+            CApp (CDict worker [route]) args site
+          else
+            e
+    _ => e
+selectSite _ _ _ _ _ e = e
+
+admits : SpecializeBudget -> Candidate -> String -> Selection -> Bool
+admits budget candidate name state =
+  state.usedWorkers < budget.maxWorkers
+    && optionOr 0 (omLookup name state.counts) < budget.maxWorkersPerFunction
+    && state.usedExpressions + candidate.expressions
+      <= budget.maxAddedExpressions
+
+specializeWorker : String -> Route -> CBind -> CBind
+specializeWorker worker route (CBind name clauses site bid) =
+  CBind worker (map (workerClause name worker route) clauses) site bid
+
+workerClause : String -> String -> Route -> CClause -> CClause
+workerClause name worker route (CClause (pats@((PVar dict _ _) :: values)) body) =
+  -- The witness parameter is in scope, not shadowed. The scoped walk adds only
+  -- inner binders, which must inhibit substitution when they reuse its name.
+  CClause
+    pats
+    (rewriteExprScoped
+      (workerSite name worker dict route)
+      (bindPats values omEmpty)
+      body)
+workerClause _ _ _ clause = clause
+
+given : String -> Route -> Bool
+given dict (RDict name) = dict == name
+given dict (RDictFwd name) = dict == name
+given _ _ = False
+
+visibleGiven : String -> OrdMap Unit -> Route -> Bool
+visibleGiven dict scope route = not (omHasKey dict scope) && given dict route
+
+recursiveGiven : String -> String -> OrdMap Unit -> String -> Route -> Bool
+recursiveGiven name dict scope target actual =
+  target == name && not (omHasKey name scope) && visibleGiven dict scope actual
+
+workerSite : String ->
+  String ->
+  String ->
+  Route ->
+  OrdMap Unit ->
+  CExpr ->
+  CExpr
+workerSite _ _ dict route scope (e@(CMethod method ev)) =
+  if visibleGiven dict scope ev.meDispatch then
+    CMethod method { ev | meDispatch = route, mePrereqs = [] }
+  else
+    e
+workerSite name worker dict _ scope (e@(CApp (CDict target [actual]) args site)) =
+  if recursiveGiven name dict scope target actual then
+    CApp (CDict worker [actual]) args site
+  else
+    e
+workerSite _ _ _ _ _ e = e

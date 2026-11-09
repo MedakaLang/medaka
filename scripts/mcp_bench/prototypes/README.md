@@ -44,3 +44,10 @@ The experimental stdio lease handoff and replay scope are recorded in
 [the lease findings](../../../docs/findings/mcp-runtime-stdio-lease/REPORT.md).
 Its observer returns 77 for a witnessed blocker; that status alone is not a
 qualification or a successful replay.
+
+The compiled byte transport and its limits are recorded in
+`docs/findings/mcp-runtime-stdio-transport/REPORT.md`. Run a fresh lexical
+survey with `stdio_descriptor_census.py --root /absolute/checkout --out
+/absolute/external/census.json --current-candidate`; lexical hits are not
+semantic compatibility claims. The `process_authority` native gate grades
+fresh transport artifacts separately from immutable historical receipts.

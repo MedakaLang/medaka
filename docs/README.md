@@ -255,6 +255,7 @@ IMPLEMENTED or SUPERSEDED work, kept for provenance. Links inside these docs are
 | [`COMPOSITE-MAIN-AUTOPRINT-DESIGN.md`](../archive/design/COMPOSITE-MAIN-AUTOPRINT-DESIGN.md) | Composite-`main` Auto-Print — Design (Option A: uniform auto-print) | IMPLEMENTED on every verb |
 | [`D2-REKEY-DESIGN.md`](../archive/design/D2-REKEY-DESIGN.md) | D2 cross-module dict-identity — design (reproduced + root-caused) | IMPLEMENTED |
 | [`DIAGNOSTICS-SURFACING-PLAN.md`](../archive/design/DIAGNOSTICS-SURFACING-PLAN.md) | DIAGNOSTICS-SURFACING-PLAN.md — native `check` error positions + messages (WS-4 / F6) | IMPLEMENTED |
+| [`DICTIONARY-SPECIALIZATION-MVP.md`](../archive/design/DICTIONARY-SPECIALIZATION-MVP.md) | Bounded dictionary specialization | Implemented with bounded automatic selection and the generic ABI. |
 | [`DISPATCH-GAPS-SCOPE.md`](../archive/design/DISPATCH-GAPS-SCOPE.md) | DISPATCH-GAPS-SCOPE.md | IMPLEMENTED |
 | [`DISPATCH-INVENTORY.md`](../archive/design/DISPATCH-INVENTORY.md) | DISPATCH-INVENTORY.md | PARTIAL |
 | [`DRIVER-COLLAPSE-PLAN.md`](../archive/design/DRIVER-COLLAPSE-PLAN.md) | DRIVER-COLLAPSE-PLAN.md — collapse the dual single-file / multi-module drivers | PARTIALLY IMPLEMENTED |

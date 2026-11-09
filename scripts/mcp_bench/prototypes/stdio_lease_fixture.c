@@ -242,7 +242,10 @@ static int worker(const char *marker, int stream_mode) {
   }
   event("cleanup_incomplete_process", 1, 0); return 1;
 }
-int main(int argc, char **argv) {
+#ifndef LEASE_FIXTURE_MAIN
+#define LEASE_FIXTURE_MAIN main
+#endif
+int LEASE_FIXTURE_MAIN(int argc, char **argv) {
   if (argc == 3 && !strcmp(argv[1], "child")) {
     int fd = open(argv[2], O_WRONLY | O_CREAT | O_EXCL, 0600);
     assert(fd >= 0 && write(fd, "CHILD\n", 6) == 6 && !close(fd));
