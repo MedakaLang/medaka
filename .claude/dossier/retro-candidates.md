@@ -44,10 +44,4 @@ created; each had one recorded incident behind it.
   "base" was a sprint commit; the review found them green at the cut `f52a37d57`. Possible form: a
   `scripts/red_on_base.sh <gate> [sha]` that reads the base from the STATUS.md header. Would land in:
   `sprint-packet` §4 (attribution line). Expires: 2026-12-16.
-- **A refusal packet's numeric bar is derived from the failing run's own number, not only main versus
-  sprint.** First sighting: core-pass-pipeline, 2026-11-06, where FIX-6's "within 0.05 of main" bar
-  compared main's 3.66 with the sprint's 3.68 while the failure was the queue reading 3.69 against a
-  ceiling of 3.68 (zero headroom), so the worker refused correctly and bought nothing. Scope: perf-pin
-  packets (sprint-families, "pass/IR-node migration"). Would land in: `sprint-packet` §3 (pin
-  re-derivation). Expires: 2026-12-16.
 - **A fix round that adds logic (a new derivation rule, an exit-code path), not only comment or typo edits, gets one cheap re-read of that diff before the PR is armed.** First sighting: lint-followups, 2026-11-08, where F-review-1 added rule (iv) and the census exit-status path and landed unreviewed with a known `--write` truncation wart. Would land in: `sprint-orchestrator` end-of-sprint step 3 (fix round). Expires: 2026-12-20.

@@ -39,3 +39,16 @@ vs ~34). The packet's refusal ceiling is a re-plan trigger, not a failure.
 pin source bytes; the list is `test/pinned_paths.txt` (derived, drift-gated). A drain that
 commits with `--no-verify` also skips hook check 6, so run it by hand. (lint-rules-6-comments: four
 pinned files edited, `constant_time_signing` and `constant_time_public_key` red.)
+
+## Core pass / IR-node migration
+
+**Dump the lowered form before cutting packets.** For every literal, guard and extern the passes
+will match on, dump what lowering actually produces on the cut binary, and list which lanes
+(typed, untyped, prelude-free wasm) reach the pass. Three premises were wrong in
+`core-pass-inline`: lowered `True` is a constructor `CVar`, not a literal; `otherwise` is a global
+the arms still needed; and the untyped LLVM lane lost inlining. Each cost a packet or a contract
+amendment.
+
+**A perf-pin packet's numeric bar is derived from the failing run's own number**, not only main
+versus sprint. (`core-pass-pipeline`: a "within 0.05 of main" bar compared 3.66 with 3.68 while the
+queue read 3.69 against a ceiling of 3.68, so the worker refused correctly and bought nothing.)

@@ -248,8 +248,6 @@ The incidents behind this skill's rules are in `.claude/dossier/sprint.md`.
   main" claim with `git merge-base --is-ancestor <sha> origin/main`.
 - **Every `gh` write is verified by readback**, never exit code — bodies,
   labels, merges, issue filings all have silently no-opped.
-- **Pin your refs**: `BASE=$(git rev-parse …)` at task start; the shared
-  `.git` means `origin/main` and FETCH_HEAD move under you mid-task.
 - **Never edit compiler source while a build is in flight**; never
   background a build you then abandon; `MEDAKA_STRICT=1` on any probe whose
   answer matters.
