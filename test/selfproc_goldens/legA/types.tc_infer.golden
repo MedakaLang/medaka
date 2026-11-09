@@ -1,10 +1,8 @@
 appArgExpr : Expr -> Option Expr
 appArgLoc : Expr -> Option Loc
-appNodeArg : Expr -> Expr
 appSpanLoc : Option Loc -> Expr -> Option Loc
 appSpineExpr : Expr -> (Expr, List Expr)
 appSpineExprGo : Expr -> List Expr -> (Expr, List Expr)
-appSpineHeadLoc : Expr -> Option Loc
 appendOp : DynCtx -> Mono -> Mono -> Mono
 applicationRow : TcEnv -> Expr -> Mono -> Mono -> Mono -> EffRow
 argumentInto : TcEnv -> Option Expr -> Mono -> Mono -> Unit
@@ -49,7 +47,6 @@ inferAnnot : TcEnv -> Expr -> Ty -> Mono
 inferApp : TcEnv -> Expr -> Mono -> Mono -> Mono
 inferAppArgsAgainst : TcEnv -> Expr -> Mono -> List Expr -> Mono
 inferAppExpr : TcEnv -> Expr -> Expr -> Mono
-inferAppNodes : TcEnv -> Mono -> List (Expr, Mono) -> Mono
 inferAppNotFunction : ModuleCtx -> Expr -> Mono -> Mono -> Mono
 inferAppResultFirst : TcEnv -> Expr -> List Expr -> Mono -> Mono
 inferArm : TcEnv -> Mono -> Pat -> List Guard -> Expr -> Mono
@@ -63,11 +60,6 @@ inferBinopE : TcEnv -> String -> Expr -> Expr -> Ref Route -> Mono
 inferBlock : TcEnv -> List DoStmt -> Mono
 inferClauseEff : TcEnv -> Option Mono -> (List Pat, Expr) -> (Mono, EffRow)
 inferClauseValues : TcEnv -> Option Mono -> BindingSummary -> List (List Pat, Expr) -> (List (Option Loc, Mono), List EffRow)
-inferDefinerShadowApp : TcEnv -> String -> Ref (Option Int) -> Ref Route -> Ref (List Route) -> Ref Inner -> Expr -> Expr -> Mono
-inferDefinerShadowAppAt : TcEnv -> String -> Ref (Option Int) -> Ref Route -> Ref (List Route) -> Ref Inner -> Expr -> List Expr -> Expr -> Expr -> Mono
-inferDefinerShadowVarApp : TcEnv -> String -> Expr -> Expr -> Mono
-inferDefinerShadowVarAppAt : TcEnv -> String -> Expr -> List Expr -> Expr -> Expr -> Mono
-inferDefinerStandaloneVarAppAt : TcEnv -> String -> Expr -> List (Expr, Mono) -> Expr -> Expr -> Mono -> Option Loc -> Mono
 inferDictAt : TcEnv -> String -> EvId -> Mono
 inferEach : TcEnv -> List Expr -> List Mono
 inferExpected : TcEnv -> Expr -> Mono -> Mono
@@ -99,12 +91,6 @@ inferRecordUpdateField : TcEnv -> Expr -> List FieldAssign -> String -> EvId -> 
 inferRecordUpdatePicked : String -> Mono -> TcEnv -> List FieldAssign -> RecordInfo -> Mono
 inferRecordUpdateWith : TcEnv -> String -> Expr -> List FieldAssign -> RecordInfo -> Mono
 inferRecursiveValue : TcEnv -> String -> Expr -> (Mono, List (Int, AuthResidual))
-inferShadowApp : TcEnv -> String -> List (Ref (Option Int)) -> List (Ref Route, Ref Inner) -> Expr -> Expr -> Mono
-inferShadowAppAt : TcEnv -> String -> List (Ref (Option Int)) -> List (Ref Route, Ref Inner) -> Expr -> List Expr -> Expr -> Expr -> Mono
-inferShadowAppHead : TcEnv -> Expr -> Mono
-inferShadowStandaloneArm : TcEnv -> String -> List (Ref (Option Int)) -> List (Ref Route, Ref Inner) -> Expr -> Expr -> Mono -> Mono
-inferShadowStandaloneArmAt : TcEnv -> String -> List (Ref (Option Int)) -> List (Ref Route, Ref Inner) -> Expr -> List (Expr, Mono) -> Expr -> Expr -> Mono -> Mono
-inferSpineArgs : TcEnv -> List Expr -> List (Expr, Mono)
 inferStmt : TcEnv -> DoStmt -> TcEnv
 inferStmtAt : TcEnv -> DoStmt -> TcEnv
 inferUnop : DynCtx -> String -> Mono -> Mono
@@ -134,7 +120,7 @@ ordCompareOp : DynCtx -> Mono -> Mono -> Mono
 patIsVar : Pat -> Bool
 peelOntoParams : DynCtx -> Option Mono -> List Mono -> List Pat -> Unit
 pipeOp : TcEnv -> Expr -> Expr -> Mono -> Mono -> Mono
-plainAppHead : TcEnv -> Expr -> Bool
+plainAppHead : Expr -> Bool
 preunifySigsEx : ModuleCtx -> List ScopedMember -> (List ConstraintReg, List (String, Ty, List (String, Mono)))
 processLetGroup : TcEnv -> List LetBind -> TcEnv
 publishProducedResults : DynCtx -> BindingSummary -> List (Option Loc, Mono) -> Unit
@@ -143,7 +129,6 @@ pushDiscardedValueError : ModuleCtx -> Mono -> Expr -> Unit
 recordLocalRecOcc : ModuleCtx -> String -> EvId -> Unit
 registerLocalScheme : ModuleCtx -> String -> Scheme -> Int -> Int -> Int -> Unit
 scheduleMatchChecks : TcEnv -> Mono -> List Arm -> Option Loc -> Unit
-shadowVarHeadMethodScheme : TcEnv -> String -> Expr -> Mono
 sourceBindingArity : Expr -> Int
 stmtCalleeName : Expr -> Option String
 stmtSpanLoc : DoStmt -> Option Loc
@@ -153,7 +138,6 @@ tupleCallSpanLoc : Expr -> Expr -> Option Loc
 unboundVarFresh : ModuleCtx -> String -> Mono
 unifyFieldAssignIdx : TcEnv -> String -> RecordInfo -> RecordSubst -> String -> Expr -> Unit
 unifyFieldAssignsIdx : TcEnv -> String -> RecordInfo -> RecordSubst -> List FieldAssign -> Unit
-unifySpineResult : TcEnv -> Expr -> Mono -> List (Expr, Mono) -> Mono
 unreachableAltIndexes : Oracle -> Option TabKey -> List (List Pat) -> Bool -> Int -> List Pat -> List Int
 valueSpanLoc : Expr -> Option Loc
 warnUnreachableAlts : ModuleCtx -> Oracle -> Option TabKey -> List (List Pat) -> Bool -> Pat -> Pat -> Expr -> Unit

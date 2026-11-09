@@ -29,7 +29,6 @@ inferDeclaredDictAt : ModuleCtx -> String -> EvId -> CDeclared -> (Mono, List (I
 inferDictAtFound : ModuleCtx -> String -> EvId -> (Mono, List (Int, Mono)) -> Mono
 inferMethodAt : TcEnv -> String -> Ref String -> Ref (Option Int) -> Ref Route -> Ref (List Route) -> Ref (List Route) -> Ref Inner -> Mono
 inferMethodAtCell : TcEnv -> String -> EvCell -> Mono
-inferMethodCandidateAt : TcEnv -> String -> Ref String -> Ref (Option Int) -> Ref Route -> Ref (List Route) -> Ref (List Route) -> Ref Inner -> Mono
 inferNumLit : TcEnv -> Int -> EvId -> Mono
 inferNumLitBare : ModuleCtx -> Int -> Ref (Option Float) -> Mono
 inferNumLitMethod : ModuleCtx -> MethodSchemeRow -> Ref Route -> Mono
@@ -75,7 +74,7 @@ pushSiteGoal : GraphCtx -> GoalKind -> Ref Inner -> PendingEntry -> Unit
 qualConstraintFor : ModuleCtx -> String -> Option (List CSlot)
 qualConstraintIds : ModuleCtx -> String -> Option (List Int)
 recordArgSiteFn : ModuleCtx -> String -> Int -> Mono -> Unit
-recordArgStamp : ModuleCtx -> Bool -> String -> Ref Route -> Ref (List Route) -> Ref Inner -> Int -> Mono -> List (String, Mono) -> Unit
+recordArgStamp : ModuleCtx -> String -> Ref Route -> Ref (List Route) -> Ref Inner -> Int -> Mono -> List (String, Mono) -> Unit
 recordBinopGoals : ModuleCtx -> String -> Ref Route -> Mono -> Unit
 recordBinopSite : ModuleCtx -> String -> Ref Route -> Mono -> Unit
 recordCallObligations : ModuleCtx -> List CSlot -> List Mono -> List (List Mono) -> Unit
@@ -97,9 +96,6 @@ recordNumLitObligationGuarded : ModuleCtx -> MethodSchemeRow -> ClassPredicate -
 recordNumLitSite : ModuleCtx -> ClassPredicate -> Ref Route -> Mono -> Option Loc -> ScopeId -> Mono
 recordNumlitLoc : ModuleCtx -> Mono -> Unit
 recordNumlitRange : ModuleCtx -> Mono -> Int -> Unit
-recordRLocalSite : TcEnv -> String -> Ref Route -> Ref Inner -> Mono -> Unit
-recordSelectedStandaloneRoutes : ModuleCtx -> String -> ShadowDicts -> List (Ref Route, Ref Inner) -> Mono -> Unit
-recordShadowStandaloneObls : TcEnv -> String -> List (Int, Mono) -> Unit
 recordSite : TcEnv -> String -> Scheme -> Ref String -> Ref Route -> Ref (List Route) -> Ref (List Route) -> Ref Inner -> Mono -> MethodInstantiationSubst -> Mono
 recordUnopSite : ModuleCtx -> String -> Ref Route -> Mono -> Unit
 siteCellLookup : GraphCtx -> EvId -> Result String SiteCell
@@ -108,8 +104,6 @@ siteFloatCell : GraphCtx -> EvId -> Ref (Option Float)
 siteHeadCell : GraphCtx -> EvId -> Ref String
 siteObligation : GoalKind -> Ref Inner -> PendingEntry -> Obligation
 siteRouteCell : GraphCtx -> EvId -> Ref Route
-standaloneOccurrence : TcEnv -> String -> String -> Option Loc -> Option SelectedValueOccurrence
-standaloneSchemeFor : TcEnv -> String -> String -> Option Scheme
 stripLeadingMethodConstraints : Ty -> Ty
 taintAndDrop : ModuleCtx -> Int -> List (Mono, Loc) -> List (Mono, Loc)
 unopMethod : String -> Option String

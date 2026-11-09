@@ -35,7 +35,6 @@ import types.tc_types.{
   dynFor,
   GraphCtx,
   ModuleCtx,
-  PendingEntry,
   RecordInfo,
   RecordSubst,
   ScopedMember,
@@ -50,7 +49,6 @@ import types.tc_mono.{
   effectRowRoots,
   expectedParamTypes,
   funArity,
-  headTyconMono,
   headTyconNameMono,
   joinCellOf,
   litType,
@@ -99,7 +97,6 @@ import types.tc_state.{
   callUOblsWindow,
   currentScopeStore,
   dynAtIfSome,
-  emptyShadowDicts,
   envAt,
   envAtIfSome,
   mctxAt,
@@ -113,14 +110,10 @@ import types.tc_env.{
   lookupLocalFlag,
   lookupMethodRow,
   lookupRecordByName,
-  lookupStandaloneValue,
   lookupVar,
   seedAlphaLets,
 }
 import types.tc_diag.{pushTypeError, pushTypeErrorHelpFixAt, recordTypeError}
-import types.tc_scope.{
-  admittedIfaceWord, argDispatchOf, ieImplExistsForHead, methodEntryHere
-}
 import types.tc_unify.{
   openScope,
   applicationRowTyped,
@@ -129,9 +122,7 @@ import types.tc_unify.{
   captureScope,
   enterLevel,
   exitLevel,
-  forceInstantiation,
   freshVar,
-  instantiateMethodTracked,
   instantiateValueTracked,
   joinValueTypes,
   monoHasNonCovariantSlot,
@@ -158,7 +149,6 @@ import types.tc_decls.{
   astTypeFreshTbl,
   instantiateSigTracked,
   sigToSchemeTvs,
-  sigToSchemeTvsIn,
   headAnnotTy,
 }
 import types.tc_solve.{
@@ -166,7 +156,6 @@ import types.tc_solve.{
   improveLocalGoals,
   isLocalAbsName,
   pushLocalDictApp,
-  routeLocalSym,
 }
 import types.tc_solve_check.{
   callOblsWindow,
@@ -179,31 +168,7 @@ import types.tc_solve_check.{
   numConstrainedIds,
   predicateSlotView,
 }
-import types.tc_shadow.{
-  definerReceiverDispatches,
-  definerReceiverIsDictVar,
-  definerShadowArgHead,
-  definerShadowSpineArgAt,
-  definerShadowSpineVarAt,
-  definerShadowVarHead,
-  enforceStandaloneDomainAt,
-  groundAdmittedReceivers,
-  groundShadowReceiver,
-  importerAdmittedVerdict,
-  importerShadowDomain,
-  importerShadowDomainAt,
-  methodCellOf,
-  plainAppHeadVar,
-  pushAmbiguousShadowDecl,
-  recoveredShadowSym,
-  shadowDomainForAt,
-  shadowHeadEnv,
-  shadowStandaloneHead,
-  shadowStandaloneSpineHeadAt,
-  stampMethodArities,
-  stampRoutes,
-  standaloneShadowDomainAt,
-}
+import types.tc_shadow.{methodCellOf}
 import types.tc_effects.{
   finishValueEffectsKeeping,
   beginEffectSummaryScope,
@@ -221,37 +186,29 @@ import types.tc_grants.{
   grantOnlyBindingId,
   recordClauseFileBound,
   recordGrantOcc,
-  recordStandaloneAt,
   recordValueFileBound,
-  spineHeadEv,
 }
 import types.tc_occurrence.{
   bindingDeclaredAt,
-  freshEvId,
   inferDeclaredDictAt,
   inferDictAtFound,
   inferMethodAtCell,
   inferNumLit,
   inferWideLit,
-  instantiateStandaloneOccurrence,
   instantiateVarTrackedId,
   instantiateVarTrackedWithSubst,
   isGrantOnlyEv,
   markNumlitOpTaint,
   maybeStandaloneValueMono,
   methodOmittedVars,
-  pushSiteGoal,
   recordBinopGoals,
   recordIfaceObligation,
   recordMethodObligationGuarded,
   recordMethodObligationOwned,
   recordNegatedLitRange,
-  recordSelectedStandaloneRoutes,
   recordUnopSite,
   siteHeadCell,
   siteRouteCell,
-  standaloneOccurrence,
-  standaloneSchemeFor,
 }
 import types.tc_groups.{
   checkAnnotTooGeneral,
@@ -1431,51 +1388,6 @@ beginsWithSpan (Some (Loc _ sl sc el ec)) (Loc _ isl isc iel iec) =
     && (el > iel || el == iel && ec >= iec)
 beginsWithSpan None _ = False
 
--- The type/route classifier strips locations from the head. Its occurrence
--- obligations still belong to that head, including at a later dispatch argument.
-appSpineHeadLoc : Expr -> Option Loc
-appSpineHeadLoc (ELoc loc e) = orElseLoc (appSpineHeadLoc e) (Some loc)
-appSpineHeadLoc (EApp f _) = appSpineHeadLoc f
-appSpineHeadLoc e = exprLoc e
-
--- the argument an application node supplies.  Total only over nodes `appSpineNodes`
--- returned; anything else has no argument and yields itself, which cannot happen.
-appNodeArg : Expr -> Expr
-appNodeArg (ELoc _ e) = appNodeArg e
-appNodeArg (EApp _ x) = x
-appNodeArg e = e
-
--- infer a spine's already-applied arguments, left to right (source order), pairing
--- each with the node that supplies it so `inferApp` can still localize its own error
--- span.
-inferSpineArgs : TcEnv -> List Expr -> List (Expr, Mono)
-inferSpineArgs _env [] = []
-inferSpineArgs env (n :: rest) =
-  let t = infer env (appNodeArg n)
-  (n, t) :: inferSpineArgs env rest
-
--- fold `inferApp` over a spine's (node, argument-type) pairs, left to right.  One
--- pair is exactly the single `inferApp` call the bare-head paths make.
-inferAppNodes : TcEnv -> Mono -> List (Expr, Mono) -> Mono
-inferAppNodes _env ft [] = ft
-inferAppNodes env ft ((node, at) :: rest) =
-  inferAppNodes env (inferApp env node ft at) rest
-
--- Apply [ft] to the spine's argument nodes in order and return the residual
--- result.  `[]` is the identity.  Each argument flows in through
--- `applicationRow` with its own syntax, so a standalone selected in place of a
--- method is proved exactly like any other callee.
-unifySpineResult : TcEnv -> Expr -> Mono -> List (Expr, Mono) -> Mono
-unifySpineResult env f ft0 xs0 = go ft0 xs0
-  where
-    go ft [] = ft
-    go ft ((node, at) :: rest) =
-      let r = freshVar env.teDyn.dcModule ()
-      let eff = applicationRow env (EApp f node) ft at r
-      performEffect env.teDyn.dcModule env.teDyn.dcModule.mcCells.curEffect eff
-      notePerformSite env eff
-      go r rest
-
 -- ── #2109: RESULT-FIRST inference against a known expected type ───────────
 -- `paramVarianceGuard` (the D-2 variance gate) fires only when BOTH rows at a
 -- non-covariant slot are closed, and abstains while either is still a
@@ -1530,7 +1442,7 @@ inferExpected env e expected =
       env.teDyn.dcModule
       expected then match appSpineExpr e
     (hd, args) =>
-      if isEmptyL args || not (plainAppHead env hd) then
+      if isEmptyL args || not (plainAppHead hd) then
         infer env e
       else
         inferAppResultFirst env hd args expected
@@ -1551,14 +1463,13 @@ appSpineExprGo (ELoc _ (EApp f x)) args = appSpineExprGo (EApp f x) args
 appSpineExprGo e args = (e, args)
 
 -- a head `inferAppExpr` would take through its plain arm: an ordinary variable
--- that is neither a standalone shadow nor a definer shadow.  Anything else
--- keeps its dedicated arm and the argument-first order.
-plainAppHead : TcEnv -> Expr -> Bool
-plainAppHead env (ELoc _ inner) = plainAppHead env inner
-plainAppHead env (hd@(EVar _)) = plainAppHeadVar env hd
-plainAppHead env (hd@(EVarId _ _)) = plainAppHeadVar env hd
-plainAppHead _env (EDictAt _ _) = True
-plainAppHead _env _ = False
+-- or a dictionary reference.  Anything else keeps the argument-first order.
+plainAppHead : Expr -> Bool
+plainAppHead (ELoc _ inner) = plainAppHead inner
+plainAppHead (EVar _) = True
+plainAppHead (EVarId _ _) = True
+plainAppHead (EDictAt _ _) = True
+plainAppHead _ = False
 
 -- the arrows of [ft] peeled [n] deep, then the result unified with [expected]
 -- BEFORE any argument is looked at; each argument is then inferred against
@@ -1597,647 +1508,21 @@ inferAppExpr env f x = match lamUnderLoc x
     let lamExpected = funDomain env.teDyn.dcModule (normalize ft)
     let xt = inferLamChecked (envAtIfSome loc env) (Some lamExpected) pats body
     inferApp env (EApp f x) ft xt
-  None => match shadowStandaloneSpineHeadAt env f
-    -- #2154: the IMPORTER-side spine arm, mirroring #1815's definer spine arms — it
-    -- must run BEFORE the bare-head shadowStandaloneHead/inferShadowApp arm below for
-    -- the same reason: an importer shadow whose interface dispatches at index k > 0
-    -- has its receiver at the OUTER spine node, not the inner node the bare-head arm
-    -- would otherwise ask about.  Declines (None) at k == 0, so the bare-head arm
-    -- stays byte-identical.
-    Some (mname, arityRefs, tagRefs, hd, nodes) =>
-      inferShadowAppAt env mname arityRefs tagRefs hd nodes f x
-    None => match shadowStandaloneHead env f
-      Some (mname, arityRefs, tagRefs) =>
-        inferShadowApp env mname arityRefs tagRefs f x
-      -- #1815: the SPINE arms come FIRST, and they are the same two definer-shadow arms
-      -- one node further out.  A definer shadow whose interface dispatches on argument
-      -- k > 0 (`mth : Int -> b -> Int`) reaches its dispatch argument at the OUTER node
-      -- of `EApp (EApp mth n) x` — the inner node supplies argument 0, which is not the
-      -- receiver at all.  Without these arms the inner node fired the index-0 arms, asked
-      -- the dispatch question about argument 0, and imposed the standalone's whole
-      -- declared type on the enclosing annotated function.  They decline at k == 0 (a
-      -- bare head has no applied nodes), so the index-0 path below is byte-unchanged.
-      None => match definerShadowSpineArgAt env.teDyn.dcModule f
-        Some (dname, darityRef, dtagRef, dimplRef, dinnerRef, dhd, dnodes) =>
-          inferDefinerShadowAppAt
-            env
-            dname
-            darityRef
-            dtagRef
-            dimplRef
-            dinnerRef
-            dhd
-            dnodes
-            f
-            x
-        None => match definerShadowSpineVarAt env.teDyn.dcModule f
-          Some (dname, dhd, dnodes) =>
-            inferDefinerShadowVarAppAt env dname dhd dnodes f x
-          None => match definerShadowArgHead env.teDyn.dcModule f
-            Some (dname, darityRef, dtagRef, dimplRef, dinnerRef) =>
-              inferDefinerShadowApp
-                env
-                dname
-                darityRef
-                dtagRef
-                dimplRef
-                dinnerRef
-                f
-                x
-            None => match definerShadowVarHead env.teDyn.dcModule f
-              Some dname => inferDefinerShadowVarApp env dname f x
-              None =>
-                let ft = infer env f
-                let xt = infer env x
-                -- Detect `f(1, 2)` on the PRISTINE ft (before inferApp unifies
-                -- its domain with the tuple), then record the residual result so a
-                -- downstream no-impl / mismatch can surface the tailored hint.
-                let pend = tupleCallShapeHint f x ft
-                let res = inferApp env (EApp f x) ft xt
-                match pend
-                  Some (help, fix) =>
-                    env.teDyn.dcModule.mcCells.tupleCallCandidates :=
-                      (res, help, fix)
-                        :: env.teDyn.dcModule.mcCells.tupleCallCandidates.value
-                  None => ()
-                res
-
--- Bug C: type `toList m` for a no-impl receiver against the imported STANDALONE
--- scheme (giving the concrete result element type, e.g. `List (String, Int)`) and
--- stamp the route RLocal (when marked); if the receiver DOES have an impl (or its head
--- is not yet concrete) fall through to ordinary dispatch (typed against the method
--- scheme the env rebound the name to).
---
--- An UNGROUNDED receiver (a bare `Num` literal is the everyday case: `Num a => a`, not
--- `Int`) has no head to test, so without grounding it would skip the standalone arm and
--- type against the METHOD scheme the env rebound the name to:
---
---   -- lib/prov.mdk:  export isEmpty : Int -> Bool
---   import lib.prov.{isEmpty}
---   main = println (debug (isEmpty 0))     -- would read `Type mismatch: Int literal vs Int Int`
---
--- The prelude's `Foldable.isEmpty : t a -> Bool` is higher-kinded, so unifying `t a` with
--- the literal's tyvar solves `t := Int, a := Int` and the imported `isEmpty` is never
--- consulted.  So the receiver is grounded to the IMPORTED standalone's declared domain
--- BEFORE the S2 impl question, so typecheck and the post-inference route resolver ask it
--- about the SAME head (a decision derived twice, at two times, over a receiver that
--- changed in between).
---
--- An IMPORTER shadow keeps the per-receiver rule (Fork 1): grounding only decides WHICH
--- head the rule is applied to; a grounded head with a live impl still dispatches
--- (`isEmpty [1, 2]` -> `Foldable.isEmpty`, fixture i4).
-inferShadowApp : TcEnv ->
-  String ->
-  List (Ref (Option Int)) ->
-  List (Ref Route, Ref Inner) ->
-  Expr ->
-  Expr ->
-  Mono
-inferShadowApp env mname arityRefs tagRefs f x =
-  -- the application's loc, so a domain mismatch localizes to the call site, not
-  -- the argument.
-  let dloc = appSpanLoc env.teDyn.dcModule.mcLoc (EApp f x)
-  let tx = infer env x
-  -- The dict-var carve-out (S5/Fork 2) applies to importer shadows too: a receiver that is
-  -- the enclosing fn's `=>`-bound constraint var DISPATCHES through that dict, so it must
-  -- NOT be ground to the standalone's domain (that would monomorphise the written signature).
-  -- groundShadowReceiver is also inert on an already-grounded receiver, so i1/i3/i4 (all
-  -- concrete receivers) are byte-identical.
-  groundShadowReceiver
-    env.teDyn
-    (importerShadowDomain env mname)
-    tx
-    (definerReceiverIsDictVar env.teDyn mname tx)
-    dloc
-  -- #2188 / S2-DECL (d): the cardinality decision, asked BEFORE the single-winner impl
-  -- question below.  Inert (`AdDefer`, and `groundAdmittedReceivers` a no-op) for every
-  -- name with fewer than two admitted declarations — see `importerAdmittedVerdict`.
-  groundAdmittedReceivers env mname [tx] dloc
-  match (importerAdmittedVerdict
-    env.teDyn.dcModule
-    env.teDyn.dcModule.mcCells.bodyImplEnvRef.value
-    mname
-    [tx])
-    AdReject ifs =>
-      pushAmbiguousShadowDecl
-        env.teDyn.dcModule
-        mname
-        ifs
-        (orElseLoc (appSpineHeadLoc f) dloc)
-      -- T-ERRORS-ACCUM: the diagnostic is the verdict; inference still has to produce a
-      -- type for the occurrence, and the standalone is the only denotation this call has
-      -- that no admitted declaration disputes the SHAPE of.
-      inferShadowStandaloneArm env mname arityRefs tagRefs f x tx
-    AdStandalone => inferShadowStandaloneArm env mname arityRefs tagRefs f x tx
-    AdDefer => match headTyconMono tx
-      -- The S2 impl question, off the GRAPH-GLOBAL substrate — see
-      -- `ieImplExistsForHead`.  The answer must not depend on where in the module order
-      -- the receiver's impl sits, so it never reads the cumulative topological prefix
-      -- (the shadow-key table).
-      Some head =>
-        if ieImplExistsForHead
-          env.teDyn.dcModule
-          env.teDyn.dcModule.mcCells.bodyImplEnvRef.value
-          mname
-          head then
-          inferApp env (EApp f x) (inferShadowAppHead env f) tx
-        else
-          inferShadowStandaloneArm env mname arityRefs tagRefs f x tx
-      None => inferApp env (EApp f x) (inferShadowAppHead env f) tx
-
--- The STANDALONE arm of `inferShadowApp`, factored out verbatim so S2-DECL (d)'s
--- `AdStandalone` and `AdReject` verdicts reach exactly the arm the impl-query miss
--- already reached — one arm, three callers, no second copy to drift.
-inferShadowStandaloneArm : TcEnv ->
-  String ->
-  List (Ref (Option Int)) ->
-  List (Ref Route, Ref Inner) ->
-  Expr ->
-  Expr ->
-  Mono ->
-  Mono
-inferShadowStandaloneArm env mname arityRefs tagRefs f x tx =
-  match lookupStandaloneValue env mname
-    Some value =>
-      let occurrence =
-        instantiateStandaloneOccurrence
-          env
-          mname
-          ""
-          (orElseLoc (appSpineHeadLoc f) env.teDyn.dcModule.mcLoc)
-          value
-      recordStandaloneAt env.teDyn.dcModule mname f occurrence
-      let smono = occurrence.svoInstance.mtiBody
-      stampMethodArities arityRefs (funArity smono)
-      let r = freshVar env.teDyn.dcModule ()
-      -- At the call site, as `inferShadowApp`'s domain check.
-      let eff =
-        applicationRow
-          (envAtIfSome (appSpanLoc env.teDyn.dcModule.mcLoc (EApp f x)) env)
-          (EApp f x)
-          smono
-          tx
-          r
-      performEffect env.teDyn.dcModule env.teDyn.dcModule.mcCells.curEffect eff
-      stampRoutes (map fst tagRefs)
-      -- S-1 (Fork D — the importer half): an IMPORTED constrained standalone shadowing
-      -- a method breaks identically to a local one (its def is dict-passed in its own
-      -- module; this call must supply the dicts).  Compute them off the head type we
-      -- just unified, and defer the ROUTE stamp to resolveRLocalSites — stampRoutes
-      -- above ran mid-inference, when the receiver is not yet solved, so it could only
-      -- write `RLocal sym []`.  forceLocal=True: this arm has already committed the
-      -- site's TYPE to the standalone, so its route is not open to re-derivation.
-      recordSelectedStandaloneRoutes
-        env.teDyn.dcModule
-        mname
-        occurrence.svoDicts
-        tagRefs
-        tx
-      r
-    None => inferApp env (EApp f x) (inferShadowAppHead env f) tx
-
--- #411: infer an IMPORTER-shadow application's head with `dcShadowHeadCtx` set, so
--- maybeStandaloneValueMono's importer arm does not pin an APPLIED occurrence to the
--- standalone scheme (which would kill per-receiver dispatch — Fork 1 / i4).  The definer
--- path types its head this way (inferDefinerShadowApp); this is its peer for the importer
--- path.
-inferShadowAppHead : TcEnv -> Expr -> Mono
-inferShadowAppHead env f = infer (shadowHeadEnv env) f
-
--- #2154: the spine-generalized twin of inferShadowApp — the peer of
--- inferDefinerShadowAppAt for the IMPORTER path.  [hd] is the spine's ultimate head
--- ([f] itself at index 0, unreachable here since shadowStandaloneSpineHeadAt declines
--- at k == 0) and [nodes] the application nodes already applied to it; [pre] is those
--- nodes' inferred (node, mono) pairs in source order, exactly as inferDefinerShadowAppAt
--- computes them.  Performs the SAME S2 impl-exists-vs-standalone-scheme branch
--- inferShadowApp does, at the outer node, folding inferApp/unification over the whole
--- applied prefix via inferSpineArgs/inferAppNodes/unifySpineResult.
-inferShadowAppAt : TcEnv ->
-  String ->
-  List (Ref (Option Int)) ->
-  List (Ref Route, Ref Inner) ->
-  Expr ->
-  List Expr ->
-  Expr ->
-  Expr ->
-  Mono
-inferShadowAppAt env mname arityRefs tagRefs hd nodes f x =
-  -- the application's loc, as in `inferShadowApp`.
-  let dloc = appSpanLoc env.teDyn.dcModule.mcLoc (EApp f x)
-  let pre = inferSpineArgs env nodes
-  let k = listLen pre
-  let tx = infer env x
-  groundShadowReceiver
-    env.teDyn
-    (importerShadowDomainAt env mname k)
-    tx
-    (definerReceiverIsDictVar env.teDyn mname tx)
-    dloc
-  -- #2188 / S2-DECL (d): [ats] is every argument up to and including THIS node's, so at
-  -- the OUTERMOST admitted dispatch index (`importerDispatchIdxOuter`, the index this arm
-  -- is gated on) every admitted declaration's own receiver argument is in it — which is
-  -- what makes (b)'s per-declaration pairs jointly evaluable here and nowhere else.
-  let ats = map snd pre ++ [tx]
-  groundAdmittedReceivers env mname ats dloc
-  match (importerAdmittedVerdict
-    env.teDyn.dcModule
-    env.teDyn.dcModule.mcCells.bodyImplEnvRef.value
-    mname
-    ats)
-    AdReject ifs =>
-      pushAmbiguousShadowDecl
-        env.teDyn.dcModule
-        mname
-        ifs
-        (orElseLoc (appSpineHeadLoc f) dloc)
-      inferShadowStandaloneArmAt env mname arityRefs tagRefs hd pre f x tx
-    AdStandalone =>
-      inferShadowStandaloneArmAt env mname arityRefs tagRefs hd pre f x tx
-    AdDefer => match headTyconMono tx
-      Some head =>
-        if ieImplExistsForHead
-          env.teDyn.dcModule
-          env.teDyn.dcModule.mcCells.bodyImplEnvRef.value
-          mname
-          head then
-          inferAppNodes
-            env
-            (inferShadowAppHead env hd)
-            (pre ++ [(EApp f x, tx)])
-        else
-          inferShadowStandaloneArmAt env mname arityRefs tagRefs hd pre f x tx
-      None =>
-        inferAppNodes env (inferShadowAppHead env hd) (pre ++ [(EApp f x, tx)])
-
--- The STANDALONE arm of `inferShadowAppAt`, factored out verbatim — the peer of
--- `inferShadowStandaloneArm` at dispatch index k > 0, and reached from the same three
--- verdicts.
-inferShadowStandaloneArmAt : TcEnv ->
-  String ->
-  List (Ref (Option Int)) ->
-  List (Ref Route, Ref Inner) ->
-  Expr ->
-  List (Expr, Mono) ->
-  Expr ->
-  Expr ->
-  Mono ->
-  Mono
-inferShadowStandaloneArmAt env mname arityRefs tagRefs hd pre f x tx =
-  match lookupStandaloneValue env mname
-    Some value =>
-      let occurrence =
-        instantiateStandaloneOccurrence
-          env
-          mname
-          ""
-          (orElseLoc (appSpineHeadLoc f) env.teDyn.dcModule.mcLoc)
-          value
-      recordStandaloneAt env.teDyn.dcModule mname hd occurrence
-      let smono = occurrence.svoInstance.mtiBody
-      stampMethodArities arityRefs (funArity smono)
-      -- At the call site, as `inferShadowApp`'s domain check.
-      let r =
-        unifySpineResult
-          (envAtIfSome (appSpanLoc env.teDyn.dcModule.mcLoc (EApp f x)) env)
-          f
-          smono
-          (pre ++ [(x, tx)])
-      stampRoutes (map fst tagRefs)
-      recordSelectedStandaloneRoutes
-        env.teDyn.dcModule
-        mname
-        occurrence.svoDicts
-        tagRefs
-        tx
-      r
-    None =>
-      inferAppNodes env (inferShadowAppHead env hd) (pre ++ [(EApp f x, tx)])
-
--- Type `size (Box 3)` exactly as the ordinary path (against the standalone
--- scheme the env rebound `size` to, preserving program types), but record the
--- ACTUAL argument mono (`Box`) as this site's receiver so resolveRLocalSite routes
--- per-receiver: a receiver head WITH an impl of the shadowed interface dispatches to
--- the method (route left untouched → eval arg-tag / emit RKey), one WITHOUT an impl
--- stays the standalone (RLocal).  dcSuppressRLocalRecord stops recordRLocalSite from
--- ALSO pushing the standalone's declared domain (which would mis-route `Box`→`Int`).
-inferDefinerShadowApp : TcEnv ->
-  String ->
-  Ref (Option Int) ->
-  Ref Route ->
-  Ref (List Route) ->
-  Ref Inner ->
-  Expr ->
-  Expr ->
-  Mono
-inferDefinerShadowApp env name arityRef tagRef implRef innerRef f x =
-  inferDefinerShadowAppAt env name arityRef tagRef implRef innerRef f [] f x
-
--- #1815: the marked twin at an arbitrary dispatch index — the peer of
--- inferDefinerShadowVarAppAt, and the two must still agree cell-for-cell (S7).  [hd] is
--- the spine's ultimate head ([f] itself at index 0) and [nodes] the application nodes
--- already applied to it.  BOTH decision layers move together here: the TYPE arm reads
--- the receiver at index k, and the ROUTE stamps (pendingRLocalSites / pendingArgStamps)
--- are pushed at THIS node with THAT receiver — "the route must follow the arm".
-inferDefinerShadowAppAt : TcEnv ->
-  String ->
-  Ref (Option Int) ->
-  Ref Route ->
-  Ref (List Route) ->
-  Ref Inner ->
-  Expr ->
-  List Expr ->
-  Expr ->
-  Expr ->
-  Mono
-inferDefinerShadowAppAt env name arityRef tagRef implRef innerRef hd nodes f x =
-  -- #2809: the RECOVERED symbol, not the raw route seed — every use of [sym] below is
-  -- a typing decision that presumes "the bare name no longer denotes the standalone"
-  -- (see `recoveredShadowSym`).  The two `SKRLocal (routeLocalSym !tagRef)` stamps
-  -- keep the raw seed: that is the route the emitter follows.
-  let sym = recoveredShadowSym name tagRef
-  -- The application's location, so a standalone-domain mismatch reports at
-  -- the call site.
-  let dloc = appSpanLoc env.teDyn.dcModule.mcLoc (EApp f x)
-  -- #1815: the arguments the spine already applied, inferred in source order.
-  let pre = inferSpineArgs env nodes
-  let k = listLen pre
-  -- S2/S6: infer the argument FIRST so the head scheme is chosen PER
-  -- RECEIVER.  A receiver with a VISIBLE impl of the shadowed interface DISPATCHES: type
-  -- the head against the METHOD scheme; else it is the STANDALONE.  The impl universe is
-  -- graph-global (`bodyImplEnvRef` via `ieImplExistsForHead`); `SHADOW-SEMANTICS.md`
-  -- retires "local U imported U prelude" as a synonym for it, and the shadow-key table
-  -- (the topological prefix) is narrower still.  The mangled emit path (sym /= "") must
-  -- not always type against the standalone scheme (`Int -> Int`): a definer shadow whose
-  -- impl is IMPORTED (`size (Box 3)`, d8) has to dispatch to that impl, not reject
-  -- `Int vs Box`.
-  let xt = infer env x
-  -- Constrained-receiver arm: an ungrounded receiver that is a dict-bound
-  -- constraint var dispatches through that dict — it must neither be typed against the
-  -- standalone scheme nor stamped RLocal (which would send eval/emit to the standalone
-  -- and, e.g., apply `sz n = n + 1` to a Bool).
-  let isDictVar = definerReceiverIsDictVar env.teDyn name xt
-  -- Ground an ungrounded receiver to the standalone's declared domain BEFORE the
-  -- dispatch decision, so typecheck asks the impl question about the SAME head the
-  -- post-inference route resolver will.  See groundShadowReceiver.
-  groundShadowReceiver
-    env.teDyn
-    (shadowDomainForAt env name sym k)
-    xt
-    isDictVar
-    dloc
-  let dispatches = definerReceiverDispatches env.teDyn name xt
-  -- A dispatching occurrence names the interface whose method it selects, as an
-  -- ordinary method occurrence does (`inferMethodCandidateAt`); the standalone arm
-  -- names none.
-  if dispatches || isDictVar then match spineHeadEv hd
-    Some ev =>
-      let cell = methodCellOf env.teDyn.dcModule.mcGraph ev
-      cell.ecIface := admittedIfaceWord env.teDyn.dcModule name
-    None => ()
-  -- The head is typed in `headEnv`: the two default pushes are suppressed, and, as an
-  -- application head (marked EMethodAt on run/build), it keeps the method
-  -- scheme for per-receiver dispatch rather than the value-position standalone pin.
-  let headEnv = { env |
-    teDyn = { env.teDyn |
-      dcSuppressRLocalRecord = True,
-      dcSuppressArgStamp = True,
-      dcShadowHeadCtx = True,
-    },
-  }
-  -- For the STANDALONE arm, type the head against the STANDALONE scheme.  On the
-  -- un-mangled run/check path `infer env f` already resolves the bare name to the
-  -- standalone (which shadows the method in scope).  On the EMIT path the bare name
-  -- resolves to the interface METHOD scheme instead (the standalone was renamed to
-  -- `<mid>__name`), whose result loses the concrete element type — e.g. Map's `toList`
-  -- would type `List a` not `List (k, v)`, so a downstream `debug (toList m)` resolves
-  -- the WRONG element dict and SIGSEGVs.  When we carry the mangled symbol, instantiate
-  -- its (standalone) scheme directly so the impl-body types exactly as the run path
-  -- does. For the DISPATCH arm, type against the METHOD scheme so a live-impl
-  -- receiver unifies and the result comes from the method.
-  -- DISPATCH arm: the interface METHOD scheme, fetched EXPLICITLY from
-  -- methodEntryHere (which spans imported interfaces) — NOT `infer env f`, because
-  -- on the multi-module path the env rebinds the bare method name to the LOCAL
-  -- standalone (`Int -> Int`), so inferMethodAt's lookupVar would hand back `Int -> Int`
-  -- and reject a live-impl receiver (`Box`).  STANDALONE arm: the standalone scheme
-  -- (mangled sym on the emit path preserves the concrete result type).
-  let selected =
-    if dispatches then
-      None
-    else
-      standaloneOccurrence headEnv name sym (orElseLoc (appSpineHeadLoc f) dloc)
-  let ft =
-    if dispatches then
-      shadowVarHeadMethodScheme headEnv name hd
-    else match selected
-      Some occurrence =>
-        recordStandaloneAt env.teDyn.dcModule name hd occurrence
-        occurrence.svoInstance.mtiBody
-      None => infer headEnv hd
-  arityRef := Some (funArity ft)
-  -- S-1: on the STANDALONE arm ONLY, compute that standalone's own `=>`-constraint
-  -- dicts (and record its call obligations).  The DISPATCH arm typed `ft` against the
-  -- interface METHOD scheme, whose dicts are the method's, not the standalone's — asking
-  -- there would be meaningless.  A dict-var receiver dispatches through its dict and is
-  -- likewise not the standalone.  ([], []) for an unconstrained standalone.
-  let dicts =
-    if dispatches || isDictVar then
-      emptyShadowDicts
-    else
-      optionOr
-        emptyShadowDicts
-        (map (occurrence => occurrence.svoDicts) selected)
-  -- Route by the ACTUAL argument type on BOTH the eval path (pendingRLocalSites,
-  -- read by resolveRLocalSites) and the emit path (pendingArgStamps, read by
-  -- resolveArgStamps — only recorded when this method arg-dispatches, i.e. on the
-  -- build path).  xt grounds to the real receiver post-inference; the two default
-  -- pushes (recordRLocalSite / recordArgStamp) that would carry the standalone's
-  -- declared domain are suppressed above.
-  -- ...EXCEPT for a dict-bound constraint-var receiver: resolveRLocalSite's ungrounded
-  -- arm stamps RLocal unconditionally, which would route a genuine dict dispatch to the
-  -- shadowing standalone.  Not recording the site leaves the route for ordinary dispatch
-  -- (RNone → eval arg-tag / emit RKey via resolveArgStamps).
-  -- The route follows the arm (`not dispatches` ⇒ forceLocal).  `ft` above has
-  -- already committed this site's TYPE, so re-deriving its route from a receiver mono
-  -- that may ground LATER (Num defaulting on an unsignatured standalone) is exactly how
-  -- `check` and the binary came to disagree.  A dispatching receiver still re-derives
-  -- (its head is already ground; RKey comes from resolveArgStamps on the emit path).
-  if isDictVar then
-    ()
-  else
-    pushSiteGoal
-      env.teDyn.dcModule.mcGraph
-      GKRLocalSite
-      innerRef
-      (PendingEntry
-        name
-        tagRef
-        xt
-        env.teDyn.dcModule.mcCells.currentFn.value
-        (SKRLocal
-          (routeLocalSym !tagRef)
-          (not dispatches)
-          dicts.sdMonos
-          dicts.sdIfaces
-          dicts.sdArgVecs)
-        env.teDyn.dcModule.mcLoc
-        (captureScope env.teDyn.dcModule ())
-        (freshEvId env.teDyn.dcModule ()))
-  match argDispatchOf env.teDyn.dcModule name
-    -- #609: the SKArg full mono is the DISPATCH arm's method scheme (`ft`) — the
-    -- only arm whose route this stamp decides.  On the STANDALONE arm `ft` is the
-    -- standalone's own scheme, which is not an interface-method occurrence at all;
-    -- pass the receiver mono `xt` so ifaceParamMonos fails its shape match and the
-    -- selector falls back to the singleton goal.
-    Some _ =>
-      pushSiteGoal
-        env.teDyn.dcModule.mcGraph
-        GKArgStamp
-        innerRef
-        (PendingEntry
-          name
-          tagRef
-          xt
-          env.teDyn.dcModule.mcCells.currentFn.value
-          (SKArg implRef (if dispatches then ft else xt) [])
-          env.teDyn.dcModule.mcLoc
-          (captureScope env.teDyn.dcModule ())
-          (freshEvId env.teDyn.dcModule ()))
-    None => ()
-  -- On the UN-MANGLED path (sym == "") `ft` is the permissive METHOD scheme
-  -- (`a -> Int`), so `inferApp ft xt` would accept ANY receiver.  When this
-  -- occurrence resolves to the STANDALONE — a grounded receiver head with no visible
-  -- impl of the shadowed interface, or an ungrounded receiver (S5) — impose the
-  -- standalone's DECLARED domain on the argument, so a domain mismatch (`size "hi"`,
-  -- or a wrapper generalized over the shadow receiver then called at a live-impl type)
-  -- becomes a located reject instead of build-time garbage.  A grounded receiver WITH
-  -- an impl still dispatches (no enforcement) — that arm is untouched.  On the mangled
-  -- emit path (sym /= "") `ft` is already the selected standalone instance,
-  -- which enforces the domain itself, so this stays inert there.
-  -- The STANDALONE arm with a written signature mirrors its unmarked twin
-  -- (`inferDefinerStandaloneVarAppAt`'s `Some smono` branch): ONE unification of the
-  -- standalone's type against the applied spine, at the call site.  Running the
-  -- domain enforcement AND `inferApp` here raises the same mismatch twice (once at
-  -- the call site, once at the receiver), and every driver reports from this arm
-  -- now. `ft` IS the standalone's retained occurrence on this arm, so nothing is
-  -- lost by not re-deriving it from the signature.
-  match (if dispatches || isDictVar then
-    None
-  else
-    standaloneSchemeFor env name sym)
-    Some _ => unifySpineResult (envAtIfSome dloc env) f ft (pre ++ [(x, xt)])
-    None =>
-      if sym == "" then enforceStandaloneDomainAt env name xt dloc k
-      inferAppNodes env ft (pre ++ [(EApp f x, xt)])
-
--- S2 (THE INVERSION): type an un-marked (check-path) definer-shadow application against
--- the module's OWN standalone, unconditionally.  Peer of inferDefinerShadowApp (the marked
--- run/build path); the two must agree cell-for-cell or `check` and the binary diverge (S7),
--- which is the bug class this whole arc keeps producing.
---
--- The receiver's impl universe is not consulted (see definerReceiverDispatches).  The
--- sole dispatch arm is the Fork-2 carve-out: a dict-bound `=>` constraint var, which is
--- an explicit written request to resolve through the interface.  Everything else — grounded
--- live-impl head included — types against the LOCAL standalone scheme, so a domain mismatch
--- (`size (Box 3)` against `size : Int -> Int`) is a located reject at the call, not a silent
--- dispatch that erases the user's function.
-inferDefinerShadowVarApp : TcEnv -> String -> Expr -> Expr -> Mono
-inferDefinerShadowVarApp env name f x =
-  inferDefinerShadowVarAppAt env name f [] f x
-
--- #1815: the same arm at an arbitrary dispatch index.  [hd] is the spine's ultimate head
--- (which is [f] itself at index 0) and [nodes] the application nodes already applied to
--- it, so `nodes ++ [this node]` is every argument up to and including the receiver.  The
--- head is typed ONCE, here, against the chosen scheme and `inferApp` is folded over the
--- whole prefix — deliberately NOT `infer env f`, which would walk back into the inner
--- node and re-ask the dispatch question about argument 0.
-inferDefinerShadowVarAppAt : TcEnv ->
-  String ->
-  Expr ->
-  List Expr ->
-  Expr ->
-  Expr ->
-  Mono
-inferDefinerShadowVarAppAt env name hd nodes f x =
-  -- the application's location, as in `inferDefinerShadowAppAt`.
-  let dloc = appSpanLoc env.teDyn.dcModule.mcLoc (EApp f x)
-  let pre = inferSpineArgs env nodes
-  let xt = infer env x
-  let isDictVar = definerReceiverIsDictVar env.teDyn name xt
-  -- Ground an ungrounded receiver to the standalone's declared domain BEFORE the
-  -- dispatch decision (see groundShadowReceiver).  Still load-bearing under the inversion:
-  -- it is what gives a bare `Num` literal receiver (`eq 1 2`) the standalone's domain
-  -- rather than leaving it open for Num-defaulting to ground LATER, behind typecheck's back.
-  -- #1815: the declared domain the receiver grounds to is the k-th one, not the first.
-  groundShadowReceiver
-    env.teDyn
-    (standaloneShadowDomainAt env.teDyn.dcModule name (listLen pre))
-    xt
-    isDictVar
-    dloc
-  if isDictVar then
-    inferAppNodes
-      env
-      (shadowVarHeadMethodScheme env name hd)
-      (pre ++ [(EApp f x, xt)])
-  else
-    inferDefinerStandaloneVarAppAt env name hd pre f x xt dloc
-
--- Dispatch arm (d8): the interface METHOD scheme for [name], from
--- methodEntryHere (which spans imported interfaces) so per-receiver dispatch works
--- even when the multi-module env has rebound the bare name to the local standalone.
--- Falls back to `infer env f` (flagged as an app head so maybeStandaloneValueMono does
--- not pin it) when the method type is unavailable.
-shadowVarHeadMethodScheme : TcEnv -> String -> Expr -> Mono
-shadowVarHeadMethodScheme env name f =
-  match methodEntryHere env.teDyn.dcModule name
-    -- #822: this elaborates an interface METHOD type, so it must use the stored graded
-    -- scope.  Unscoped (`sigToScheme ty`) a graded method's index came out as a plain
-    -- tyvar here while its real scheme has a row there, and `unify` binds the two without
-    -- complaint — a silent divergence between two elaborations of the SAME signature.
-    -- Co-locating the scope with `ty` is what makes this a one-token fix instead of a
-    -- second lookup that could disagree.
-    Some (_, _, ty, scope) =>
-      forceInstantiation
-        env.teDyn.dcModule
-        name
-        (instantiateMethodTracked
-          env.teDyn.dcModule
-          (fst (sigToSchemeTvsIn env.teDyn.dcModule scope ty)))
-    None => infer (shadowHeadEnv env) f
-
--- Standalone arm: type the application against the LOCAL standalone scheme so
--- the result is the standalone's (S2/S5); a domain mismatch (`size "hi"`) or a wrapper
--- generalized over the shadow receiver then called at a foreign type localizes to the
--- call [dloc].  No declared signature ⇒ fall back to the permissive method-scheme head
--- + enforceStandaloneDomain.
--- #1815: [pre] is the spine's already-applied (node, type) prefix — `[]` at dispatch
--- index 0, where every line below reduces to the single-argument form it had before.
-inferDefinerStandaloneVarAppAt : TcEnv ->
-  String ->
-  Expr ->
-  List (Expr, Mono) ->
-  Expr ->
-  Expr ->
-  Mono ->
-  Option Loc ->
-  Mono
-inferDefinerStandaloneVarAppAt env name hd pre f x xt dloc =
-  match standaloneOccurrence env name "" (orElseLoc (appSpineHeadLoc f) dloc)
-    Some occurrence =>
-      recordStandaloneAt env.teDyn.dcModule name hd occurrence
-      -- #1815: consume the WHOLE applied prefix, not just the receiver.  Unifying the
-      -- standalone's declared type against `TFun xt … r` when the receiver is argument 1
-      -- is what equated `Int -> Int -> Int` (the standalone) with `b -> r` (the annotated
-      -- wrap's second parameter) and monomorphised the user's written signature.
-      unifySpineResult
-        (envAtIfSome dloc env)
-        f
-        occurrence.svoInstance.mtiBody
-        (pre ++ [(x, xt)])
-    None =>
-      let ft = infer (shadowHeadEnv env) hd
-      enforceStandaloneDomainAt env name xt dloc (listLen pre)
-      inferAppNodes env ft (pre ++ [(EApp f x, xt)])
+  None =>
+    let ft = infer env f
+    let xt = infer env x
+    -- Detect `f(1, 2)` on the PRISTINE ft (before inferApp unifies
+    -- its domain with the tuple), then record the residual result so a
+    -- downstream no-impl / mismatch can surface the tailored hint.
+    let pend = tupleCallShapeHint f x ft
+    let res = inferApp env (EApp f x) ft xt
+    match pend
+      Some (help, fix) =>
+        env.teDyn.dcModule.mcCells.tupleCallCandidates :=
+          (res, help, fix)
+            :: env.teDyn.dcModule.mcCells.tupleCallCandidates.value
+      None => ()
+    res
 
 -- peek through an ELoc wrapper to a lambda; returns its loc, params and body.
 -- Non-lambda arguments (the common case) take the ordinary inference path.

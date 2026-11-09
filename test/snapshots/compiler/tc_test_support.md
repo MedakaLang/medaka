@@ -1,5 +1,5 @@
 # META
-source_lines=474
+source_lines=426
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_test_support: the fixtures the `tc_*_test` siblings of `compiler/types` share: a fresh
@@ -9,8 +9,7 @@ stages=DESUGAR,MARK
 -- (`ifaceOf`, `intM`, `boolM`, `varM`), a hand-built pattern (`at`, `pvar`), the literal and
 -- type name of a generated kind (`kindLit`, `kindName`, `genKinds`, `nthInt`, `unitKind`), the
 -- triple projections (`fst3`, `snd3`), the reader of a module that declares an interface with
--- a live impl (`readerOfLib`), the environment of an importer shadow over it (`shadowEnvOf`),
--- a method occurrence of it (`methodOccurrence`), and the environment over the data and
+-- a live impl (`readerOfLib`), and the environment over the data and
 -- record types a source declares (`scopedWith`, `envWithData`, `declareData`,
 -- `recordShapes`), and a source with an interface and its impl at `Int` (`sizeable`).  Test
 -- siblings import it and no production module does.
@@ -40,10 +39,8 @@ import frontend.ast.{
   TyConOrigin(..),
   noBinderId,
 }
-import types.effect_rows.{pureRow}
 import types.repr.{IfaceRef(..), Mono(..), Scheme(..), Tyvar(..)}
 import types.tc_mono.{tconBuiltin}
-import support.ordmap.{omEmpty, omInsert}
 import types.publish.{tcCode, tcMsg}
 import types.tc_decls.{kindIsDeclared, registerData}
 import types.tc_scope.{insertRecordPop}
@@ -54,12 +51,9 @@ import types.tc_env.{
   declEnvModule,
   declParamKinds,
   emptyDeclEnvAcc,
-  bindingWithStandalone,
   envFor,
-  extendBindings,
   implAccFinish,
   methodEnvGo,
-  ordinaryEnvBinding,
   tabNameIndexOnto,
   tyTabKey,
 }
@@ -73,7 +67,6 @@ import types.tc_state.{
   wAll,
 }
 import types.evidence.{ScopeId(..)}
-import types.evidence_complete.{innerNone}
 import types.tc_types.{
   CheckRunSeed(..),
   EvCell(..),
@@ -370,47 +363,6 @@ nthInt i xs = match drop i xs
   x :: _ => x
   [] => unitKind
 
--- [m]'s environment with `size` bound as the interface method, of scheme [method], and also
--- as a standalone value of scheme [standalone] imported from another module, which is what
--- makes `size` an importer shadow in a reader of a module that declares a method of that name.
-export
-shadowEnvOf : Scheme -> Scheme -> ModuleCtx -> TcEnv
-shadowEnvOf method standalone m =
-  m.mcCells.standaloneValuesRef := omInsert "size" () omEmpty
-  extendBindings (envFor m) [
-    (
-      "size",
-      bindingWithStandalone (ordinaryEnvBinding method) (
-        ImportedStandalone,
-        ValueScheme { vsScheme = standalone, vsDeclared = None },
-      ),
-    ),
-  ]
-
--- A method occurrence of `name` whose evidence cell the module [m] holds at ordinal 0.
-export
-methodOccurrence : ModuleCtx -> String -> Expr
-methodOccurrence m name =
-  let ev = EvId "probe" 0
-  let cell = EvCell {
-    ecId = ev,
-    ecIface = Ref "",
-    ecArity = Ref None,
-    ecTag = Ref RNone,
-    ecImpl = Ref [],
-    ecMeth = Ref [],
-    ecLoc = Ref None,
-    ecName = Ref "",
-    ecInner = Ref innerNone,
-  }
-  m.mcGraph.graphRun.evCells := arrayMake 1 (Some cell)
-  EMethodAt name "" ev
-
--- The scheme of `size : a -> Int`, quantified over scheme id 1.
-export
-sizeScheme : Scheme
-sizeScheme = Forall [1] [] [] [] pureRow (TFun (varM 1) pureRow intM)
-
 -- The declarations of [src] as the module "m" declares them: desugared, as the checks over a
 -- whole module read them, with each interface and impl stamped as declared in "m".
 export
@@ -485,18 +437,15 @@ oblOver iface args = UObligation {
 (DUse false (UseGroup ("frontend" "desugar") ((mem "desugar" false))))
 (DUse false (UseGroup ("frontend" "exhaust") ((mem "buildOracle" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Decl" true) (mem "EvId" true) (mem "Expr" true) (mem "Loc" true) (mem "Pat" true) (mem "Route" true) (mem "TabKey" false) (mem "Ty" true) (mem "TyConOrigin" true) (mem "noBinderId" false))))
-(DUse false (UseGroup ("types" "effect_rows") ((mem "pureRow" false))))
 (DUse false (UseGroup ("types" "repr") ((mem "IfaceRef" true) (mem "Mono" true) (mem "Scheme" true) (mem "Tyvar" true))))
 (DUse false (UseGroup ("types" "tc_mono") ((mem "tconBuiltin" false))))
-(DUse false (UseGroup ("support" "ordmap") ((mem "omEmpty" false) (mem "omInsert" false))))
 (DUse false (UseGroup ("types" "publish") ((mem "tcCode" false) (mem "tcMsg" false))))
 (DUse false (UseGroup ("types" "tc_decls") ((mem "kindIsDeclared" false) (mem "registerData" false))))
 (DUse false (UseGroup ("types" "tc_scope") ((mem "insertRecordPop" false))))
-(DUse false (UseGroup ("types" "tc_env") ((mem "buildClassEnvGo" false) (mem "buildImplEnvGo" false) (mem "classEnvFinish" false) (mem "declEnvModule" false) (mem "declParamKinds" false) (mem "emptyDeclEnvAcc" false) (mem "bindingWithStandalone" false) (mem "envFor" false) (mem "extendBindings" false) (mem "implAccFinish" false) (mem "methodEnvGo" false) (mem "ordinaryEnvBinding" false) (mem "tabNameIndexOnto" false) (mem "tyTabKey" false))))
+(DUse false (UseGroup ("types" "tc_env") ((mem "buildClassEnvGo" false) (mem "buildImplEnvGo" false) (mem "classEnvFinish" false) (mem "declEnvModule" false) (mem "declParamKinds" false) (mem "emptyDeclEnvAcc" false) (mem "envFor" false) (mem "implAccFinish" false) (mem "methodEnvGo" false) (mem "tabNameIndexOnto" false) (mem "tyTabKey" false))))
 (DUse false (UseGroup ("types" "scopes") ((mem "ScopeOwner" true) (mem "freshScope" false) (mem "openScopeCursor" false))))
 (DUse false (UseGroup ("types" "tc_state") ((mem "blankModuleCtx" false) (mem "currentScopeStore" false) (mem "emptyClassEnv" false) (mem "freshModuleCtx" false) (mem "probeGraphCtx" false) (mem "wAll" false))))
 (DUse false (UseGroup ("types" "evidence") ((mem "ScopeId" true))))
-(DUse false (UseGroup ("types" "evidence_complete") ((mem "innerNone" false))))
 (DUse false (UseGroup ("types" "tc_types") ((mem "CheckRunSeed" true) (mem "EvCell" true) (mem "Kind" true) (mem "MarkCtx" true) (mem "ModuleCtx" true) (mem "ClassEnv" false) (mem "ImplEnv" false) (mem "ModuleMarking" true) (mem "OblProjection" true) (mem "Predicate" true) (mem "PreludeMarkFacts" true) (mem "Provenance" true) (mem "StandaloneOrigin" true) (mem "TcEnv" false) (mem "UObligation" true) (mem "ValueScheme" true))))
 (DTypeSig true "noPreludeFacts" (TyCon "PreludeMarkFacts"))
 (DFunDef false "noPreludeFacts" () (ERecordCreate "PreludeMarkFacts" ((fa "pmfReturnPos" (EListLit)) (fa "pmfMethodConstraints" (EListLit)) (fa "pmfArgDispatch" (EListLit)) (fa "pmfArgDispatchById" (EListLit)) (fa "pmfConstrainedNames" (EListLit)))))
@@ -591,12 +540,6 @@ oblOver iface args = UObligation {
 (DFunDef false "unitKind" () (ELit (LInt 3)))
 (DTypeSig true "nthInt" (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyCon "Int"))))
 (DFunDef false "nthInt" ((PVar "i") (PVar "xs")) (EMatch (EApp (EApp (EVar "drop") (EVar "i")) (EVar "xs")) (arm (PCons (PVar "x") PWild) () (EVar "x")) (arm (PList) () (EVar "unitKind"))))
-(DTypeSig true "shadowEnvOf" (TyFun (TyCon "Scheme") (TyFun (TyCon "Scheme") (TyFun (TyCon "ModuleCtx") (TyCon "TcEnv")))))
-(DFunDef false "shadowEnvOf" ((PVar "method") (PVar "standalone") (PVar "m")) (EBlock (DoExpr (EApp (EApp (EVar "setRef") (EFieldAccess (EFieldAccess (EVar "m") "mcCells") "standaloneValuesRef")) (EApp (EApp (EApp (EVar "omInsert") (ELit (LString "size"))) (ELit LUnit)) (EVar "omEmpty")))) (DoExpr (EApp (EApp (EVar "extendBindings") (EApp (EVar "envFor") (EVar "m"))) (EListLit (ETuple (ELit (LString "size")) (EApp (EApp (EVar "bindingWithStandalone") (EApp (EVar "ordinaryEnvBinding") (EVar "method"))) (ETuple (EVar "ImportedStandalone") (ERecordCreate "ValueScheme" ((fa "vsScheme" (EVar "standalone")) (fa "vsDeclared" (EVar "None"))))))))))))
-(DTypeSig true "methodOccurrence" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "String") (TyCon "Expr"))))
-(DFunDef false "methodOccurrence" ((PVar "m") (PVar "name")) (EBlock (DoLet false false (PVar "ev") (EApp (EApp (EVar "EvId") (ELit (LString "probe"))) (ELit (LInt 0)))) (DoLet false false (PVar "cell") (ERecordCreate "EvCell" ((fa "ecId" (EVar "ev")) (fa "ecIface" (EApp (EVar "Ref") (ELit (LString "")))) (fa "ecArity" (EApp (EVar "Ref") (EVar "None"))) (fa "ecTag" (EApp (EVar "Ref") (EVar "RNone"))) (fa "ecImpl" (EApp (EVar "Ref") (EListLit))) (fa "ecMeth" (EApp (EVar "Ref") (EListLit))) (fa "ecLoc" (EApp (EVar "Ref") (EVar "None"))) (fa "ecName" (EApp (EVar "Ref") (ELit (LString "")))) (fa "ecInner" (EApp (EVar "Ref") (EVar "innerNone")))))) (DoExpr (EApp (EApp (EVar "setRef") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "m") "mcGraph") "graphRun") "evCells")) (EApp (EApp (EVar "arrayMake") (ELit (LInt 1))) (EApp (EVar "Some") (EVar "cell"))))) (DoExpr (EApp (EApp (EApp (EVar "EMethodAt") (EVar "name")) (ELit (LString ""))) (EVar "ev")))))
-(DTypeSig true "sizeScheme" (TyCon "Scheme"))
-(DFunDef false "sizeScheme" () (EApp (EApp (EApp (EApp (EApp (EApp (EVar "Forall") (EListLit (ELit (LInt 1)))) (EListLit)) (EListLit)) (EListLit)) (EVar "pureRow")) (EApp (EApp (EApp (EVar "TFun") (EApp (EVar "varM") (ELit (LInt 1)))) (EVar "pureRow")) (EVar "intM"))))
 (DTypeSig true "moduleDecls" (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl"))))
 (DFunDef false "moduleDecls" ((PVar "src")) (EApp (EApp (EVar "declsOf") (ELit (LString "m"))) (EVar "src")))
 (DTypeSig true "declsOf" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))))
@@ -620,18 +563,15 @@ oblOver iface args = UObligation {
 (DUse false (UseGroup ("frontend" "desugar") ((mem "desugar" false))))
 (DUse false (UseGroup ("frontend" "exhaust") ((mem "buildOracle" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Decl" true) (mem "EvId" true) (mem "Expr" true) (mem "Loc" true) (mem "Pat" true) (mem "Route" true) (mem "TabKey" false) (mem "Ty" true) (mem "TyConOrigin" true) (mem "noBinderId" false))))
-(DUse false (UseGroup ("types" "effect_rows") ((mem "pureRow" false))))
 (DUse false (UseGroup ("types" "repr") ((mem "IfaceRef" true) (mem "Mono" true) (mem "Scheme" true) (mem "Tyvar" true))))
 (DUse false (UseGroup ("types" "tc_mono") ((mem "tconBuiltin" false))))
-(DUse false (UseGroup ("support" "ordmap") ((mem "omEmpty" false) (mem "omInsert" false))))
 (DUse false (UseGroup ("types" "publish") ((mem "tcCode" false) (mem "tcMsg" false))))
 (DUse false (UseGroup ("types" "tc_decls") ((mem "kindIsDeclared" false) (mem "registerData" false))))
 (DUse false (UseGroup ("types" "tc_scope") ((mem "insertRecordPop" false))))
-(DUse false (UseGroup ("types" "tc_env") ((mem "buildClassEnvGo" false) (mem "buildImplEnvGo" false) (mem "classEnvFinish" false) (mem "declEnvModule" false) (mem "declParamKinds" false) (mem "emptyDeclEnvAcc" false) (mem "bindingWithStandalone" false) (mem "envFor" false) (mem "extendBindings" false) (mem "implAccFinish" false) (mem "methodEnvGo" false) (mem "ordinaryEnvBinding" false) (mem "tabNameIndexOnto" false) (mem "tyTabKey" false))))
+(DUse false (UseGroup ("types" "tc_env") ((mem "buildClassEnvGo" false) (mem "buildImplEnvGo" false) (mem "classEnvFinish" false) (mem "declEnvModule" false) (mem "declParamKinds" false) (mem "emptyDeclEnvAcc" false) (mem "envFor" false) (mem "implAccFinish" false) (mem "methodEnvGo" false) (mem "tabNameIndexOnto" false) (mem "tyTabKey" false))))
 (DUse false (UseGroup ("types" "scopes") ((mem "ScopeOwner" true) (mem "freshScope" false) (mem "openScopeCursor" false))))
 (DUse false (UseGroup ("types" "tc_state") ((mem "blankModuleCtx" false) (mem "currentScopeStore" false) (mem "emptyClassEnv" false) (mem "freshModuleCtx" false) (mem "probeGraphCtx" false) (mem "wAll" false))))
 (DUse false (UseGroup ("types" "evidence") ((mem "ScopeId" true))))
-(DUse false (UseGroup ("types" "evidence_complete") ((mem "innerNone" false))))
 (DUse false (UseGroup ("types" "tc_types") ((mem "CheckRunSeed" true) (mem "EvCell" true) (mem "Kind" true) (mem "MarkCtx" true) (mem "ModuleCtx" true) (mem "ClassEnv" false) (mem "ImplEnv" false) (mem "ModuleMarking" true) (mem "OblProjection" true) (mem "Predicate" true) (mem "PreludeMarkFacts" true) (mem "Provenance" true) (mem "StandaloneOrigin" true) (mem "TcEnv" false) (mem "UObligation" true) (mem "ValueScheme" true))))
 (DTypeSig true "noPreludeFacts" (TyCon "PreludeMarkFacts"))
 (DFunDef false "noPreludeFacts" () (ERecordCreate "PreludeMarkFacts" ((fa "pmfReturnPos" (EListLit)) (fa "pmfMethodConstraints" (EListLit)) (fa "pmfArgDispatch" (EListLit)) (fa "pmfArgDispatchById" (EListLit)) (fa "pmfConstrainedNames" (EListLit)))))
@@ -726,12 +666,6 @@ oblOver iface args = UObligation {
 (DFunDef false "unitKind" () (ELit (LInt 3)))
 (DTypeSig true "nthInt" (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyCon "Int"))))
 (DFunDef false "nthInt" ((PVar "i") (PVar "xs")) (EMatch (EApp (EApp (EVar "drop") (EVar "i")) (EVar "xs")) (arm (PCons (PVar "x") PWild) () (EVar "x")) (arm (PList) () (EVar "unitKind"))))
-(DTypeSig true "shadowEnvOf" (TyFun (TyCon "Scheme") (TyFun (TyCon "Scheme") (TyFun (TyCon "ModuleCtx") (TyCon "TcEnv")))))
-(DFunDef false "shadowEnvOf" ((PVar "method") (PVar "standalone") (PVar "m")) (EBlock (DoExpr (EApp (EApp (EVar "setRef") (EFieldAccess (EFieldAccess (EVar "m") "mcCells") "standaloneValuesRef")) (EApp (EApp (EApp (EVar "omInsert") (ELit (LString "size"))) (ELit LUnit)) (EVar "omEmpty")))) (DoExpr (EApp (EApp (EVar "extendBindings") (EApp (EVar "envFor") (EVar "m"))) (EListLit (ETuple (ELit (LString "size")) (EApp (EApp (EVar "bindingWithStandalone") (EApp (EVar "ordinaryEnvBinding") (EVar "method"))) (ETuple (EVar "ImportedStandalone") (ERecordCreate "ValueScheme" ((fa "vsScheme" (EVar "standalone")) (fa "vsDeclared" (EVar "None"))))))))))))
-(DTypeSig true "methodOccurrence" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "String") (TyCon "Expr"))))
-(DFunDef false "methodOccurrence" ((PVar "m") (PVar "name")) (EBlock (DoLet false false (PVar "ev") (EApp (EApp (EVar "EvId") (ELit (LString "probe"))) (ELit (LInt 0)))) (DoLet false false (PVar "cell") (ERecordCreate "EvCell" ((fa "ecId" (EVar "ev")) (fa "ecIface" (EApp (EVar "Ref") (ELit (LString "")))) (fa "ecArity" (EApp (EVar "Ref") (EVar "None"))) (fa "ecTag" (EApp (EVar "Ref") (EVar "RNone"))) (fa "ecImpl" (EApp (EVar "Ref") (EListLit))) (fa "ecMeth" (EApp (EVar "Ref") (EListLit))) (fa "ecLoc" (EApp (EVar "Ref") (EVar "None"))) (fa "ecName" (EApp (EVar "Ref") (ELit (LString "")))) (fa "ecInner" (EApp (EVar "Ref") (EVar "innerNone")))))) (DoExpr (EApp (EApp (EVar "setRef") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "m") "mcGraph") "graphRun") "evCells")) (EApp (EApp (EVar "arrayMake") (ELit (LInt 1))) (EApp (EVar "Some") (EVar "cell"))))) (DoExpr (EApp (EApp (EApp (EVar "EMethodAt") (EVar "name")) (ELit (LString ""))) (EVar "ev")))))
-(DTypeSig true "sizeScheme" (TyCon "Scheme"))
-(DFunDef false "sizeScheme" () (EApp (EApp (EApp (EApp (EApp (EApp (EVar "Forall") (EListLit (ELit (LInt 1)))) (EListLit)) (EListLit)) (EListLit)) (EVar "pureRow")) (EApp (EApp (EApp (EVar "TFun") (EApp (EVar "varM") (ELit (LInt 1)))) (EVar "pureRow")) (EVar "intM"))))
 (DTypeSig true "moduleDecls" (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl"))))
 (DFunDef false "moduleDecls" ((PVar "src")) (EApp (EApp (EVar "declsOf") (ELit (LString "m"))) (EVar "src")))
 (DTypeSig true "declsOf" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))))

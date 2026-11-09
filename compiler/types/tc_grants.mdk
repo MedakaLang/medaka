@@ -25,7 +25,6 @@ import types.tc_types.{
   GraphCtx,
   MethodSchemeRow,
   ModuleCtx,
-  SelectedValueOccurrence,
   TcEnv,
 }
 import types.tc_mono.{
@@ -35,7 +34,6 @@ import types.tc_mono.{
   authOrderRow,
   authRowCells,
   containsI,
-  funArity,
   schemeAuthIds,
   tyArrowCount,
 }
@@ -216,19 +214,6 @@ recordMethodGrantOcc : ModuleCtx ->
 recordMethodGrantOcc mctx name ev (scheme@(Forall _ _ _ _ _ body)) subst =
   recordOccWith mctx name ev scheme subst (Some (arrowArity body)) False
 
--- A method occurrence typed as the standalone binding its name shadows: that
--- binding's grants, leading its arguments.
-export
-recordStandaloneGrantOcc : ModuleCtx ->
-  String ->
-  EvId ->
-  Scheme ->
-  List (Int, Authority) ->
-  Int ->
-  Unit
-recordStandaloneGrantOcc mctx name ev scheme subst arity =
-  recordOccWith mctx name ev scheme subst (Some arity) True
-
 recordOccWith : ModuleCtx ->
   String ->
   EvId ->
@@ -248,33 +233,6 @@ recordOccWith mctx name ev scheme subst trailing standalone =
       goChain = grantChainAt mctx.mcGraph (captureScope mctx ()),
       goStandalone = standalone,
     }
-
--- The evidence id of the method occurrence heading an application spine.
-export
-spineHeadEv : Expr -> Option EvId
-spineHeadEv (ELoc _ e) = spineHeadEv e
-spineHeadEv (EApp f _) = spineHeadEv f
-spineHeadEv (EMethodAt _ _ ev) = Some ev
--- any other head is not a method occurrence
-spineHeadEv _ = None
-
--- A shadow application's head, typed as the standalone [occurrence] selected.
-export
-recordStandaloneAt : ModuleCtx ->
-  String ->
-  Expr ->
-  SelectedValueOccurrence ->
-  Unit
-recordStandaloneAt mctx name hd occurrence = match spineHeadEv hd
-  Some ev =>
-    recordStandaloneGrantOcc
-      mctx
-      name
-      ev
-      occurrence.svoScheme
-      occurrence.svoInstance.mtiSubstitution.misAuthSubst
-      (funArity occurrence.svoInstance.mtiBody)
-  None => ()
 
 export
 methodGrantOf : GraphCtx -> String -> String -> Option MethodGrant

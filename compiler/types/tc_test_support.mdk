@@ -5,8 +5,7 @@
 -- (`ifaceOf`, `intM`, `boolM`, `varM`), a hand-built pattern (`at`, `pvar`), the literal and
 -- type name of a generated kind (`kindLit`, `kindName`, `genKinds`, `nthInt`, `unitKind`), the
 -- triple projections (`fst3`, `snd3`), the reader of a module that declares an interface with
--- a live impl (`readerOfLib`), the environment of an importer shadow over it (`shadowEnvOf`),
--- a method occurrence of it (`methodOccurrence`), and the environment over the data and
+-- a live impl (`readerOfLib`), and the environment over the data and
 -- record types a source declares (`scopedWith`, `envWithData`, `declareData`,
 -- `recordShapes`), and a source with an interface and its impl at `Int` (`sizeable`).  Test
 -- siblings import it and no production module does.
@@ -36,10 +35,8 @@ import frontend.ast.{
   TyConOrigin(..),
   noBinderId,
 }
-import types.effect_rows.{pureRow}
 import types.repr.{IfaceRef(..), Mono(..), Scheme(..), Tyvar(..)}
 import types.tc_mono.{tconBuiltin}
-import support.ordmap.{omEmpty, omInsert}
 import types.publish.{tcCode, tcMsg}
 import types.tc_decls.{kindIsDeclared, registerData}
 import types.tc_scope.{insertRecordPop}
@@ -50,12 +47,9 @@ import types.tc_env.{
   declEnvModule,
   declParamKinds,
   emptyDeclEnvAcc,
-  bindingWithStandalone,
   envFor,
-  extendBindings,
   implAccFinish,
   methodEnvGo,
-  ordinaryEnvBinding,
   tabNameIndexOnto,
   tyTabKey,
 }
@@ -69,7 +63,6 @@ import types.tc_state.{
   wAll,
 }
 import types.evidence.{ScopeId(..)}
-import types.evidence_complete.{innerNone}
 import types.tc_types.{
   CheckRunSeed(..),
   EvCell(..),
@@ -365,47 +358,6 @@ nthInt : Int -> List Int -> Int
 nthInt i xs = match drop i xs
   x :: _ => x
   [] => unitKind
-
--- [m]'s environment with `size` bound as the interface method, of scheme [method], and also
--- as a standalone value of scheme [standalone] imported from another module, which is what
--- makes `size` an importer shadow in a reader of a module that declares a method of that name.
-export
-shadowEnvOf : Scheme -> Scheme -> ModuleCtx -> TcEnv
-shadowEnvOf method standalone m =
-  m.mcCells.standaloneValuesRef := omInsert "size" () omEmpty
-  extendBindings (envFor m) [
-    (
-      "size",
-      bindingWithStandalone (ordinaryEnvBinding method) (
-        ImportedStandalone,
-        ValueScheme { vsScheme = standalone, vsDeclared = None },
-      ),
-    ),
-  ]
-
--- A method occurrence of `name` whose evidence cell the module [m] holds at ordinal 0.
-export
-methodOccurrence : ModuleCtx -> String -> Expr
-methodOccurrence m name =
-  let ev = EvId "probe" 0
-  let cell = EvCell {
-    ecId = ev,
-    ecIface = Ref "",
-    ecArity = Ref None,
-    ecTag = Ref RNone,
-    ecImpl = Ref [],
-    ecMeth = Ref [],
-    ecLoc = Ref None,
-    ecName = Ref "",
-    ecInner = Ref innerNone,
-  }
-  m.mcGraph.graphRun.evCells := arrayMake 1 (Some cell)
-  EMethodAt name "" ev
-
--- The scheme of `size : a -> Int`, quantified over scheme id 1.
-export
-sizeScheme : Scheme
-sizeScheme = Forall [1] [] [] [] pureRow (TFun (varM 1) pureRow intM)
 
 -- The declarations of [src] as the module "m" declares them: desugared, as the checks over a
 -- whole module read them, with each interface and impl stamped as declared in "m".

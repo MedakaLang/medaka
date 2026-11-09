@@ -2568,7 +2568,7 @@ declEnvReachSeed mid =
 --
 -- no reset point is needed, and that is deliberate (RUN-XMOD-066 (iii)).  The obvious
 -- shape for a memo here is a `GraphCtx` ref filled lazily — and `GraphCtx` has no
--- reset point at all, which is precisely what makes `mangledShadowMapRef` an anti-pattern
+-- reset point at all, which is precisely what makes a graph-lived memo of this kind an anti-pattern
 -- (RUN-XMOD-040): it is written once, on the emit path, and nothing invalidates it when
 -- the thing it was derived FROM is replaced, so a second graph in one process reads the
 -- first graph's answers.  This table is instead a FIELD of the value it is a function of.

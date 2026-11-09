@@ -29,7 +29,6 @@ recordEvidence : GraphCtx -> List Obligation -> Unit
 renderRouteIdentity : Route -> String
 resolveArithSites : List (Ref Route, Mono) -> Unit
 resolveOpSites : SiteCtx -> Bool -> List PendingEntry -> Unit
-resolveRLocalSites : SiteCtx -> List PendingEntry -> Unit
 resolveSites : SiteCtx -> Map String Unit -> List PendingEntry -> Unit
 routeGivenBinder : Route -> Option String
 routeInstanceKey : Route -> Option String

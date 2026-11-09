@@ -212,19 +212,6 @@ public export data SiteKind =
   -- exact-predicate routing does not consult it.  The predicate supplies the
   -- declaration identity and complete dispatch vector.
   | SKPredicateOp Bool ClassPredicate
-  -- standalone-shadow RLocal site: mangled standalone symbol, forceLocal (P0-20),
-  -- and the shadowing standalone's own `=>`-constraint dict monos + iface names
-  -- (S-1).  Primary mono = receiver mono; encl owns deferred dictionary routing.
-  -- FIX-shadow-arity-skew: the 5th field is the slot-parallel predicate ARGUMENT VECTOR
-  -- list, so `resolveRLocalSites` can select each slot with `routesOfMonosTopV`'s vector
-  -- goal instead of the scalar `Ix Int _`.  It is `ShadowDicts`' third projection and
-  -- must stay aligned with the other two — see that record.  Empty ⇒ the scalar router,
-  -- term for term.  #1909 falsified this comment's second half, which used to add
-  -- "which is every 1-ary `=>` constraint in compiler + stdlib + sqlite": a 1-ary vector
-  -- is no longer pinned to the scalar router, it routes on its own recorded argument.
-  -- That is still byte-identical for a bare-tyvar constraint (the compiler's own), and
-  -- deliberately not for a structured one — see `routesOfMonosTopV`'s header.
-  | SKRLocal String Bool (List Mono) (List IfaceRef) (List (List Mono))
 
 public export data PendingEntry =
   -- fields: name/method, route ref to stamp, primary mono, enclosing-fn name, kind,
@@ -261,7 +248,6 @@ public export data PendingEntry =
 public export data GoalKind =
   | GKReturnSite
   | GKArgStamp
-  | GKRLocalSite
   | GKBinopSite
   | GKUnopSite
   | GKArithSite
@@ -720,7 +706,7 @@ public export data ImplAcc = ImplAcc {
 -- EXCLUDES `universeMethodDispatchIdxByIdRef`, lifted bare and unchanged and NEVER
 -- keyed here.  The method-name membership the shadow builders take is not built
 -- here either: it is `methodNameDeclaredAt`, a read of `deMethods` at the
--- reader's ordinal, and the nameable-interface filter (`nameableIfaceShadows`) applies
+-- reader's ordinal, and the nameable-interface filter (`nameableIfaceMethodSet`) applies
 -- at the read, so a copy here would be a second, differently-shaped answer to a
 -- question that already has one live decision point.  `universeMethodDispatchIdxByIdRef`
 -- is #1351's (OPEN S0), and `TYPECHECK-TARGET-ARCHITECTURE.md` §9 independently routes
@@ -888,8 +874,6 @@ public export data GraphCtx = GraphCtx {
   argDispatchIdxByIdRef : Ref (List ((IfaceRef, String), Int)),
   dictEligibleRef : Ref (List String),
   dictEligibleSetRef : Ref (OrdMap Unit),
-  mangledShadowMapRef : Ref (List (String, String)),
-  mangledFunDefsPresentRef : Ref Bool,
   builtinExternNamesRef : Ref (OrdMap (Ty, List (String, Int))),
   promotionHarvestRef : Ref (List String),
   mainSchemeRef : Ref (Option Scheme),
@@ -1252,9 +1236,8 @@ public export data CDeclared = CDeclared {
 -- slot-parallel projections `inferDictAtFound` hands `pushDictApp` — monos, route WORDS
 -- (iface spellings), and each slot's call-instantiated predicate ARGUMENT VECTOR.  The
 -- vectors are the shape `declaredConstraintFor` fills its `cdArgs` from
--- (`predicateSlotArgs`): `SKRLocal` carried only the first two, so `resolveRLocalSites` selected every
--- shadow-route slot with the SCALAR `routesOfMonosTop` goal and a multi-argument
--- predicate shattered into `Ix Int _`, first-declared-wins.  They travel as ONE record
+-- (`predicateSlotArgs`).  Selecting a slot with the SCALAR `routesOfMonosTop` goal would
+-- shatter a multi-argument predicate into `Ix Int _`, first-declared-wins.  They travel as ONE record
 -- for the reason `CDeclared` does: three parallel lists a reader must re-align is the
 -- hazard `CSlot` was introduced to remove, and `callArgVecsV` only guarantees
 -- slot-parallelism with the `constraintMonosOf` output computed from the same expansion.
@@ -1593,7 +1576,7 @@ public export data EvidenceOutcomeKind =
   deriving (Eq, Debug)
 
 -- One observation per solved route a published `EvId` carries: a method
--- occurrence (`GKReturnSite`/`GKArgStamp`/`GKRLocalSite`/`GKBinopSite`/
+-- occurrence (`GKReturnSite`/`GKArgStamp`/`GKBinopSite`/
 -- `GKUnopSite`/`GKArithSite`) publishes exactly one, a dictionary application
 -- (`GKDictApp`/`GKMethodDict`/`GKRecDictApp`) publishes one per slot, `eoeSlot`-
 -- indexed, all sharing `eoeArity` (the goal's total slot count). `eoePredicate`
@@ -1992,8 +1975,6 @@ public export data ModuleCells = ModuleCells {
   dataParamRowAtomsRef : Ref (List (TabKey, List (List Atom))),  -- #2110: the ATOM-GUARANTEE twin of the two above — per KRow parameter, the atoms this declaration charges at EVERY occurrence of that parameter.  Read ONLY through `paramRowAtomsOf`.
   aliasTableRef : Ref (List (TabKey, (List String, Ty))),
   numLitFromIntAnchorRef : Ref (Option MethodSchemeRow),  -- Identity-selected PRELUDE `Num.fromInt` descriptor.  Scheme, predicate identity/vector source, and method slots come from this one row.
-  definerShadowNamesRef : Ref (OrdMap Unit),
-  definerShadowSigsRef : Ref (OrdMap Ty),
   bodyImplEnvRef : Ref ImplEnv,
   methodAliasEntriesRef : Ref (OrdMap MethodEntry),  -- #1386: the alias method spellings (`A.mth`, a member alias's local) this module's imports supply, each to its declaration's entry — see `aliasQualifiedMethodEntries`
   methodScopeCtxRef : Ref (Option (List Decl, Int)),  -- #2563: this module's decls and ordinal, the inputs `methodScopeHere` reads at
@@ -2219,12 +2200,6 @@ public export data TcEnv = TcEnv {
 --     names the mismatch (an `if` without `else` is a missing branch).
 --   dcNonCovariant — inside a non-covariant type argument, where two closed
 --     effect rows must be equal and their mismatch takes the variance wording.
---   dcSuppressRLocalRecord, dcSuppressArgStamp — while typing a definer-shadow
---     occurrence that heads an application (`size (Box 3)`): the standalone's
---     declared domain is not the receiver, so `recordRLocalSite` and
---     `recordArgStamp` push nothing and the application records the argument.
---   dcShadowHeadCtx — while typing a shadow occurrence that heads its own
---     application: the value-position standalone pin does not apply.
 --   dcDo — inside a do-lowered chain: a monad-shape mismatch is reported as
 --     "do requires a monad" at the block's span.  The one Ref in the record is
 --     minted by the `EDoOrigin` arm and set by the first such report, so a later
@@ -2251,23 +2226,16 @@ public export data DoCtx = DoCtx {
 
 -- The state of one top-level binding group, minted by `processSCC` and carried
 -- to the group's inference in `dcGroup`; nothing outside the group can reach it.
---   gcMonos — the group's `=>`-constraint variables as (interface name, the
---     constraint's instantiated mono), read by `definerReceiverIsDictVar` to
---     dispatch a definer-shadow occurrence through the dict.
 --   gcPendingEscapes — the retained post-hoc escape walk's findings, held until
 --     the group's solver scope has closed, so the scoped report (located at the
 --     call) wins and the walk adds only what the solver did not see.
 public export data GroupCtx = GroupCtx {
-  gcMonos : List (String, Mono),
   gcPendingEscapes : Ref (List (String, Option Loc, String)),
 }
 
 public export data DynCtx = DynCtx {
   dcJoin : Option JoinContext,
   dcNonCovariant : Bool,
-  dcSuppressRLocalRecord : Bool,
-  dcSuppressArgStamp : Bool,
-  dcShadowHeadCtx : Bool,
   dcDo : Option DoCtx,
   dcMethodMismatch : Option String,
   dcCallee : Option String,
@@ -2282,9 +2250,6 @@ dynFor : ModuleCtx -> DynCtx
 dynFor mctx = DynCtx {
   dcJoin = None,
   dcNonCovariant = False,
-  dcSuppressRLocalRecord = False,
-  dcSuppressArgStamp = False,
-  dcShadowHeadCtx = False,
   dcDo = None,
   dcMethodMismatch = None,
   dcCallee = None,
@@ -2411,12 +2376,10 @@ public export data GrantState = GrantState {
   gsMethods : Ref (OrdMap MethodGrant),
   -- a method body's scope ordinal: its grant binder
   gsBodies : Ref (Map Int GrantBinder),
-  -- the scheme and authority substitution of the last value instantiation, of
-  -- the last method candidate's, and of the last standalone a method occurrence
-  -- selected
+  -- the scheme and authority substitution of the last value instantiation and of the
+  -- last method candidate's
   gsLastInst : Ref (Option (Scheme, List (Int, Authority))),
   gsLastMethodInst : Ref (Option (Scheme, List (Int, Authority))),
-  gsLastStandalone : Ref (Option (Scheme, List (Int, Authority))),
   -- the authority variables no caller supplies: an existential a pattern opened,
   -- and an instance head's index inside the instance's method bodies
   gsSourceless : Ref (Map Int Unit),
@@ -2614,29 +2577,16 @@ public export data ArmedGuard = ArmedGuard {
 -- ── scope-aware arg-position prepass (emit path; D3a shadow guard) ───────────
 -- The three name sets carried through the scope-threaded rewrite (rp = return-
 -- position methods, dn = constrained-fn dict names, an = arg-position methods).
--- rp = return-position methods, dn = constrained-fn dict names, an = arg-position
--- methods, sm = the P0-18 mangle definer-shadow map (mangledSymbol ↦ bareMethod).
 -- #2189: rp/dn/an are OrdMap-backed SETS, not `List String` scanned by
 -- `contains` — the same treatment bound already gets below, and for the same
 -- reason: they grow with the program while the rewrite visits every EVar.
--- `sm` is the one that stays a LIST, and that is measured rather than assumed.  While
--- the definer-shadow map was empty off the emit path an assoc probe cost nothing, and
--- #2809's bare row (`name ↦ name`, one per interface method a unit defines) made it
--- non-empty on every path: `lookupAssoc` +99.1M Ir on
--- `check compiler/driver/medaka_cli.mdk`, the largest single term in that cell's
--- regression.  An `OrdMap` is the wrong repair — the map holds a HANDFUL of rows on the
--- compiler's own graph, so a tree probe (two dispatched three-way `compare`s) costs more
--- than the scan it replaces, and swapping it in read +246M in `OrdMap` work against the
--- -187M it removed.  What the `EVar` arm below does instead is probe ONCE: it used to
--- ask `isSome (lookupAssoc n sm)` in a guard and then `lookupAssoc n sm` again in the
--- body.
--- The fifth field is called once per `EDictAt` the rewrite mints, with the callee
+-- The fourth field is called once per `EDictAt` the rewrite mints, with the callee
 -- name and the minted evidence id; `noDictHook` for every marker except the
 -- schedule's group-recursive one, which pushes the application's goal from it.
--- The sixth field answers whether a use of a name that takes no dictionary
+-- The fifth field answers whether a use of a name that takes no dictionary
 -- needs a grant identity (`mintGrantOnly`).
 public export data ArgRw =
-  ArgRw (OrdMap Unit) (OrdMap Unit) (OrdMap Unit) (List (String, String)) (String -> EvId -> Unit) (String -> Bool)
+  ArgRw (OrdMap Unit) (OrdMap Unit) (OrdMap Unit) (String -> EvId -> Unit) (String -> Bool)
 
 -- ══ S2-DECL (d): The choice, by cardinality of the admitted set (#2188) ═══════
 --
@@ -2670,7 +2620,7 @@ public export data ArgRw =
 -- declaration's own receiver argument is missing from the applied prefix
 -- (under-application, `g = mth "abc"` for a declaration that dispatches at argument 1),
 -- has no recorded dispatch index, or is still ungrounded after
--- `groundAdmittedReceivers`, no rule decides between the declarations at this
+-- receiver grounding, no rule decides between the declarations at this
 -- occurrence, and nothing later does either: the scope holds no single declaration to
 -- fall back to, so any type or row chosen here would be one declaration picked by the
 -- compiler, and which one would track module order (S2-DECL (e)).  The occurrence is
@@ -3183,7 +3133,6 @@ public export data ModuleSeed = ModuleSeed {
 -- per analyze.
 public export data PreludePreamble = PreludePreamble {
   ppEnvAcc : DeclEnvAcc,
-  ppMangledFunDefs : Bool,
   ppMarkFacts : PreludeMarkFacts,
 }
 
@@ -3323,23 +3272,8 @@ public export data ElabResult = ElabResult {
 -- are filtered to `SHADOW-SEMANTICS.md` S1's `nameable in M` (§1.0; ruling #1375) using the
 -- module's own decls, which are exactly what this function already has in hand.
 --
--- This is the RUN/BUILD half of the fix; `checkBodyImpl`'s definerShadows/
--- importerShadows are the CHECK half.  Neither is sufficient alone — the mark pass
--- rewrites the occurrence before typecheck ever consults `standaloneValuesRef`, so
--- filtering only there leaves `check` right and the binary wrong (the S7 divergence #1375
--- warns a mark-pass-only fix introduces, with the arms swapped).
---
--- [shadowMap] is filtered too, and THAT is the arm the emit path actually takes: the
--- mangler rewrites an imported `size` occurrence to `fmod__size`, so neither name set above
--- can match it and `rewriteArgScoped`'s FIRST guard — the `sm` lookup — is what marks it.
--- Filtering it here, at the CONSUMING module, is the placement #1375 requires: the map is a
--- PRODUCER-side index (`computeMangledShadowMap` walks the unit that DEFINES the
--- standalone), and keying its visibility on that definer instead fails CLOSED and reddens
--- the corpus's `i1`/`i3`/`i8`/`i10` — the provider module does not import the consumer
--- where the interface lives (the #411 shape).  Same reason [shadowNames] is scoped through
--- `shadowBareName`: on the emit path `buildStandaloneShadowsGraph` returns MANGLED symbols,
--- and testing a mangled symbol against a set of METHOD names would answer False for every
--- legitimate shadow.
+-- Both are filtered at the CONSUMING module, the placement #1375 requires: the sets are
+-- PRODUCER-side indexes, and keying visibility on the definer instead fails CLOSED.
 --
 -- [dictNames] is the ONE input NOT filtered: those are `=>`-constrained FUNCTION names, not
 -- interface methods, and dropping one under-applies a dict-passed callee (`unbound
@@ -3354,44 +3288,12 @@ public export data ElabResult = ElabResult {
 -- to the code it describes, so when one of these turns out to be false, check the SET of
 -- sites that assert it — not the one you were handed.
 -- The mark inputs for ONE module, minus the dict-name set: the return-position /
--- method-constraint names, the arg-dispatch names and the definer-shadow map, each
+-- method-constraint names and the arg-dispatch names, each
 -- filtered to what is nameable in the module (the S1 filter below).  Computed once
 -- per module by `checkBodyImpl` and applied to each binding group as the schedule
 -- reaches it (`markGroupClauses`); the dict-name set is the one input the schedule
 -- grows, so it lives beside this in `ModuleMarking`, not in it.
-public export data MarkCtx = MarkCtx {
-  mcRp : OrdMap Unit,
-  mcAn : OrdMap Unit,
-  mcSm : List (String, String),
-}
-
--- The three module-level facts the predicate below asks for, derived ONCE for a module
--- instead of once per row.  Every caller filters a whole list against one module, and
--- each conjunct used to rebuild its own answer inside that filter: `declTopFnNames prog`
--- allocated the module's entire top-level name list per row (`funDefs` +21.7M Ir on
--- `check compiler/driver/medaka_cli.mdk`, and its share of a +63.4M `GC_malloc_kind`),
--- `declBareLocals` re-walked its import decls per row (+12.9M), and
--- `mangledName "core" bare` built a fresh String through `sanitizeId` per row
--- (`mangledName` +2.1M, `safeChar` +2.0M, part of string_slice +14.2M).  The prefix is
--- `mangledName`'s own answer for the empty name, so the comparison below is the same
--- one, guarded by a `startsWith` that spends no allocation on a symbol that cannot match.
-public export data SpellCtx = SpellCtx {
-  scTopFns : List String,
-  scBare : BareLocals,
-  scCorePfx : String,
-}
-
--- The bare LOCAL names a module's import forms bind, as a set — the same answer
--- `formBareLocals` gives per form, taken over the module's decls once.  `blAll`
--- is the one case a finite set cannot carry: a WILDCARD form whose dependency the graph
--- cannot speak for answers True for every name, so it admits all of them.  A member list
--- stays finite in that case (its locals are what it spells), which is why the fail-open
--- test sits on the wildcard arm alone.
--- A LIST, not a set, and that is measured: `moduleSpellsShadowBare` is asked a handful
--- of times per module (once per row of a definer-shadow map that holds four rows on the
--- compiler's own graph), so building an `OrdMap` here costs more in inserts than the
--- scans it saves -- the same result the shadow-map index got, one level down.
-public export data BareLocals = BareLocals { blAll : Bool, blSet : List String }
+public export data MarkCtx = MarkCtx { mcRp : OrdMap Unit, mcAn : OrdMap Unit }
 
 -- ── #2548 / DICT §6.2 T4: the stamper order, written once ────────────────────
 -- One step per route-stamping resolver, plus the Float literal stamp.  #1116: the
@@ -3404,7 +3306,6 @@ public export data StampStep =
   | SSUnopSites
   | SSArithSites
   | SSArgStamps
-  | SSRLocalSites
   | SSRecDictApps
   | SSDictApps
   | SSMethodDicts
@@ -3468,8 +3369,7 @@ public export data DrainFinding = DrainFinding {
 -- shadow component per user module (#1354).  `msArgNames` is the arg-dispatch NAME
 -- set (names only — the indices are answered by the identity-keyed
 -- `argDispatchIdxByIdRef`, written here so a marked tree can be inferred by
--- whichever driver marked it).  `msCoreShadowMap` is the definer-shadow map filtered
--- to what is nameable in core (#2153).  `msBareDictNames` is the `=>`-constrained
+-- whichever driver marked it).  `msBareDictNames` is the `=>`-constrained
 -- function set WITHOUT any promotion — the seed the check drivers mark with outright
 -- and the promotion fixpoint grows.
 public export data MarkSets = MarkSets {
@@ -3477,7 +3377,6 @@ public export data MarkSets = MarkSets {
   msMarkSharedNames : List String,
   msGraphShadowNames : List String,
   msArgNames : List String,
-  msCoreShadowMap : List (String, String),
   msBareDictNames : List String,
   msUnits : List (String, List Decl),  -- `("core", coreDecls) :: modules`, for import-alias expansion
   -- What a module's scope binds a bare name to at rungs 2 to 4, by module id
