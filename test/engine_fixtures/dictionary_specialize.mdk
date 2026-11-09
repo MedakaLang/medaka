@@ -1,0 +1,27 @@
+import map.{fromList, get}
+
+interface Step a where
+  step : a -> a
+
+impl Step Int where
+  step n = n + 1
+
+impl Step Float where
+  step n = n + 0.5
+
+walk : Step a => Int -> a -> a
+walk n x = if n == 0 then x else walk (n - 1) (step x)
+
+-- String and Int lookups select different Ord dictionaries. The same recursive
+-- worker also returns Int and Float; a partial application stays generic.
+main =
+  let strings = fromList [("a", 11), ("z", 22)]
+  let ints = fromList [(1, "one"), (2, "two")]
+  let later = walk 2
+  println
+    (get "z" strings == Some 22
+      && get 1 ints == Some "one"
+      && get "missing" strings == None
+      && walk 10000 0 == 10000
+      && walk 4 0.5 == 2.5
+      && later 3 == 5)
