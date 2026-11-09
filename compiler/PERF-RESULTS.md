@@ -28,6 +28,157 @@ gate state, and the numbers (min-of-N, single-threaded, quiet machine).
 
 ---
 
+## 2026-11-09 — Late LLVM statepoints preserve allocation elimination
+
+**Recommendation: advance late statepoint lowering to a bounded compiler
+integration experiment; retain Boehm in production.** The previous shadow-root
+pilot exposed an optimization barrier. This follow-up shows that LLVM can keep
+managed references abstract during optimization and introduce relocation afterward,
+preserving allocation elimination on the same seven-allocation computation.
+Where allocations remain, the measured instruction cost with Boehm is within
+half a percent of the ordinary arm. That justifies testing the compiler approach;
+it does not establish a faster collector or a whole-compiler speedup.
+
+This is **hand-authored LLVM, not Medaka compiler output**. The archived
+[probe.ll](../archive/findings/gc-statepoints/probe.ll) separates tagged scalar
+`i64` values from `ptr addrspace(1)` managed references and declares address
+space 1 non-integral. Its kernel computes `2*n + 2` through immutable records and
+closed calls. Arithmetic is unchecked tagged-integer arithmetic, exercised only
+for `n = 0..255`; it does not implement all Medaka overflow behavior. Compare
+arms within this experiment, not absolute instruction counts against the earlier
+compiler-generated pilot. No production compiler or runtime source changed.
+
+### Optimization and cost
+
+Three pipelines use LLVM 21.1.8, `llc -O2`, and separately compiled C runtimes
+without LTO: ordinary `default<O2>`, early
+`rewrite-statepoints-for-gc,default<O2>`, and late
+`default<O2>,rewrite-statepoints-for-gc`. Each ends with LLVM verification.
+The late pass produces stack maps and `gc.relocate` uses after calls that may
+collect. This follows LLVM's documented
+[statepoint approach](https://releases.llvm.org/21.1.0/docs/Statepoints.html).
+
+Callgrind 3.24 counts the common C loop and assembly entry bridge, excluding
+startup and output. All arms return checksum `51387712` for 200,000 calls.
+The Boehm arms call **the production `mdk_alloc` fast path**, compiled from the
+pinned runtime, with a 2 GiB initial Boehm heap. The copying arms use a 1 MiB
+semispace without forced collection. Allocation counters independently verify
+elimination. See [benchmark.json](../archive/findings/gc-statepoints/benchmark.json)
+for the 20,000-call scaling control and binary hashes.
+
+| Optimization / runtime | Instructions, 200,000 calls | Allocations |
+|---|---:|---:|
+| Ordinary inlining, Boehm | 3,800,018 | 0 |
+| Late statepoints, inlining, Boehm | 3,800,018 | 0 |
+| Late statepoints, inlining, copying prototype | 3,800,018 | 0 |
+| Early statepoints, inlining allowed, Boehm | 131,947,227 | 1,400,000 |
+| Ordinary, all functions `noinline`, Boehm | 133,347,227 | 1,400,000 |
+| Late statepoints, all functions `noinline`, Boehm | 132,747,227 | 1,400,000 |
+| Late statepoints, all functions `noinline`, copying prototype | 152,824,556 | 1,400,000 |
+
+Late lowering preserves zero allocations and exactly the ordinary instruction
+count when inlining is allowed. Early statepoint lowering retains all seven
+allocations per call, reproducing the pass-placement problem without shadow roots.
+In the forced-allocation comparison, late statepoints with Boehm use 0.45% fewer
+instructions. This is a whole-loop delta, including code-generation differences
+and common harness overhead, not a claim that root tracking has negative cost.
+
+The copying prototype uses **14.61% more instructions** than ordinary Boehm.
+It still has per-object debug metadata, clearing, counters and a bounded stack
+walker; it is not a tuned nursery. Its 47 collections copy just 1,504 bytes in
+this run. The tiny retained graph and unequal heap budgets cannot establish
+representative collection throughput, memory savings, or a collector winner.
+
+There is also a size cost. Across the noinline probe object, LLVM IR grows from
+7,224 to 19,409 bytes and the object from 2,720 to 6,000 bytes, including 2,720
+bytes of stack maps. These are probe measurements, not compiler build-time or
+application code-size predictions. See
+[code-size.json](../archive/findings/gc-statepoints/code-size.json).
+
+### Relocation correctness and the representation boundary
+
+With collection before every allocation and the evacuated space protected,
+1,000 noinline kernel calls survive **7,000 collections** and return `251432`.
+Separate positive cases retain a leaf over an explicit collection, keep children
+alive through a parent, merge references through a branch, and pass a reference
+into and back out of a collecting function. These also pass with ordinary
+inlining enabled and report nonzero root visits; the fully eliminated kernel
+alone would prove nothing about relocation. The branch case retains a pointer
+phi in the noinline late-lowered IR. See
+[correctness.json](../archive/findings/gc-statepoints/correctness.json).
+
+The negative boundary case converts the reference to `i64`, passes it through
+an opaque identity function, collects, then converts it back. It faults under
+the moving runtime and passes with nonmoving Boehm. The pointer-preserving call
+case passes under movement. **A generic word cannot simply be reinterpreted as
+a managed reference at the last minute.** This tests loss of reference identity;
+it does not implement or validate a complete polymorphic tagged-value ABI.
+
+Removing stack-root relocation or replacing relocated SSA values with their old
+values makes the kernel, graph and leaf cases fault. The latter mutant still
+passes LLVM's verifier. Skipping the first traced payload field makes the graph
+case fault while the simpler cases still pass, documenting that coverage gap.
+See [controls.json](../archive/findings/gc-statepoints/controls.json).
+[Memcheck](../archive/findings/gc-statepoints/memcheck.log) reports zero errors
+and no leaked malloc blocks for 1,000 inline graph calls under forced collection;
+the mmap semispaces are explicitly unmapped as well.
+
+### Scope and next compiler experiment
+
+The runtime reads LLVM's
+[version 3 stack maps](https://releases.llvm.org/21.1.0/docs/StackMaps.html).
+The assembly bridge and walker are deliberately limited to Linux x86-64 SysV,
+non-PIE linkage, fixed stack frames and RSP spill locations. They use an explicit
+unmanaged stack boundary, snapshot base/derived pairs before changing aliased
+slots, and reject unsupported maps. Nonzero derived offsets, register roots,
+dynamic frames, exceptions, tail calls, closures, mutation, threads, reentry and
+general FFI are not validated. The leaf observer borrows a pointer without
+collecting or retaining it; this is not a general native-call contract.
+
+The compiler audit found semantic type facts, but not enough physical
+representation facts for general moving GC. `RuntimeType` distinguishes useful
+scalar cases, while `RTCon` can describe both allocated objects and immediate
+nullary constructors, and `RTValue` is unresolved or generic. Record field access
+retains its record identity and ordinal but lacks the solved field type and
+physical reference kind. The existing constructor field type-head strings are
+not sufficient for a GC layout or generic instantiation.
+
+The next bounded implementation should therefore preserve managed-reference
+identity for **known nonempty monomorphic records, scalar fields, plain lets,
+same-kind branch joins, and closed acyclic direct calls**. Derive references
+from known allocation provenance, not from `RTCon` alone; reject ambiguous,
+generic, static and external values. Semantic field/type identity belongs in
+typecheck/Core facts; the native backend derives its physical representation.
+Use a field computed from a runtime input so LLVM cannot satisfy the test by
+hoisting a constant record. No new ownership or lifetime syntax is needed.
+
+Advance only if actual compiler-generated code preserves allocation elimination,
+passes the relocation mutations, and keeps tracking cost small against the
+production allocator. Then measure representation coverage and compile-time
+cost on representative compiler code before widening the ABI or choosing a
+collector. Mixed generic values remain an explicit open design question.
+
+### Reproduction
+
+The [driver](../archive/findings/gc-statepoints/reproduce.py) needs LLVM 21,
+Valgrind headers and Boehm development files. It checks the production runtime
+hash against base `d9b163c050df141e2c944e89d94a946293553df1`, builds every arm,
+runs stress tests and mutations, measures instructions, and records tool versions
+and source/artifact hashes in
+[manifest.json](../archive/findings/gc-statepoints/manifest.json). Use an empty
+scratch directory:
+
+```sh
+python3 archive/findings/gc-statepoints/reproduce.py \
+  --root /absolute/path/to/medaka \
+  --work /var/tmp/medaka-scratch/gc-statepoints-replay
+```
+
+The replay passed from a fresh directory. This experiment consumes hand-authored
+LLVM and the unchanged C runtime, so compiler rebuild/fixpoint timings would not
+validate its generated code; no such claim is made. The archive is evidence,
+not an enrolled production gate or an enabled compiler feature.
+
 ## 2026-11-09 — Precise relocation pilot: reject early shadow-root lowering
 
 **Recommendation: retain Boehm and do not extend this pilot into a production

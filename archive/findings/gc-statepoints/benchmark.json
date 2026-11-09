@@ -1,0 +1,178 @@
+[
+  {
+    "arm": "inline-ordinary-boehm",
+    "iterations": 20000,
+    "instructions": 380018,
+    "checksum": 5132832,
+    "stats": {
+      "allocations": 0
+    },
+    "sha256": "32e942544557aeb83d99fe6000805f988ce66202f0ad5aed6e8164276d797c5a"
+  },
+  {
+    "arm": "inline-ordinary-boehm",
+    "iterations": 200000,
+    "instructions": 3800018,
+    "checksum": 51387712,
+    "stats": {
+      "allocations": 0
+    },
+    "sha256": "32e942544557aeb83d99fe6000805f988ce66202f0ad5aed6e8164276d797c5a"
+  },
+  {
+    "arm": "inline-late-boehm",
+    "iterations": 20000,
+    "instructions": 380018,
+    "checksum": 5132832,
+    "stats": {
+      "allocations": 0
+    },
+    "sha256": "a6da8e6b0a63456789be2345f4f79afdaf1d7bb622862a18a550dab5fa8e7ed7"
+  },
+  {
+    "arm": "inline-late-boehm",
+    "iterations": 200000,
+    "instructions": 3800018,
+    "checksum": 51387712,
+    "stats": {
+      "allocations": 0
+    },
+    "sha256": "a6da8e6b0a63456789be2345f4f79afdaf1d7bb622862a18a550dab5fa8e7ed7"
+  },
+  {
+    "arm": "inline-late-copy",
+    "iterations": 20000,
+    "instructions": 380018,
+    "checksum": 5132832,
+    "stats": {
+      "allocations": 0,
+      "collections": 0,
+      "copied": 0,
+      "roots": 0,
+      "frames": 0
+    },
+    "sha256": "7774ed47abdae3e95718a073dfcadeec47bc97010830eae10e92ac1782eaece6"
+  },
+  {
+    "arm": "inline-late-copy",
+    "iterations": 200000,
+    "instructions": 3800018,
+    "checksum": 51387712,
+    "stats": {
+      "allocations": 0,
+      "collections": 0,
+      "copied": 0,
+      "roots": 0,
+      "frames": 0
+    },
+    "sha256": "7774ed47abdae3e95718a073dfcadeec47bc97010830eae10e92ac1782eaece6"
+  },
+  {
+    "arm": "inline-early-boehm",
+    "iterations": 20000,
+    "instructions": 13207027,
+    "checksum": 5132832,
+    "stats": {
+      "allocations": 140000
+    },
+    "sha256": "8533d68a1695c1677dc79796fabf02a166499a533e784c55178c5cb88c918e25"
+  },
+  {
+    "arm": "inline-early-boehm",
+    "iterations": 200000,
+    "instructions": 131947227,
+    "checksum": 51387712,
+    "stats": {
+      "allocations": 1400000
+    },
+    "sha256": "8533d68a1695c1677dc79796fabf02a166499a533e784c55178c5cb88c918e25"
+  },
+  {
+    "arm": "noinline-ordinary-boehm",
+    "iterations": 20000,
+    "instructions": 13347027,
+    "checksum": 5132832,
+    "stats": {
+      "allocations": 140000
+    },
+    "sha256": "6f599c99deb7d9f12674fb910129fe441b507ef37e68dce0b54d2620876c25b9"
+  },
+  {
+    "arm": "noinline-ordinary-boehm",
+    "iterations": 200000,
+    "instructions": 133347227,
+    "checksum": 51387712,
+    "stats": {
+      "allocations": 1400000
+    },
+    "sha256": "6f599c99deb7d9f12674fb910129fe441b507ef37e68dce0b54d2620876c25b9"
+  },
+  {
+    "arm": "noinline-late-boehm",
+    "iterations": 20000,
+    "instructions": 13287027,
+    "checksum": 5132832,
+    "stats": {
+      "allocations": 140000
+    },
+    "sha256": "c56e1dad4a9a8bb65d397c402a2060582c3b33f862207ab7c14edfaec16e2f92"
+  },
+  {
+    "arm": "noinline-late-boehm",
+    "iterations": 200000,
+    "instructions": 132747227,
+    "checksum": 51387712,
+    "stats": {
+      "allocations": 1400000
+    },
+    "sha256": "c56e1dad4a9a8bb65d397c402a2060582c3b33f862207ab7c14edfaec16e2f92"
+  },
+  {
+    "arm": "noinline-late-copy",
+    "iterations": 20000,
+    "instructions": 15279600,
+    "checksum": 5132832,
+    "stats": {
+      "allocations": 140000,
+      "collections": 4,
+      "copied": 128,
+      "roots": 8,
+      "frames": 12
+    },
+    "sha256": "90dedc525cf2460dd74f343a66dfdbfa18291278d55c2e8efcb6d694728dd4ec"
+  },
+  {
+    "arm": "noinline-late-copy",
+    "iterations": 200000,
+    "instructions": 152824556,
+    "checksum": 51387712,
+    "stats": {
+      "allocations": 1400000,
+      "collections": 47,
+      "copied": 1504,
+      "roots": 94,
+      "frames": 141
+    },
+    "sha256": "90dedc525cf2460dd74f343a66dfdbfa18291278d55c2e8efcb6d694728dd4ec"
+  },
+  {
+    "arm": "noinline-early-boehm",
+    "iterations": 20000,
+    "instructions": 13207027,
+    "checksum": 5132832,
+    "stats": {
+      "allocations": 140000
+    },
+    "sha256": "5881120aa73459e851622faa55913e1b1b6074b685a020eec7f01f114db4de28"
+  },
+  {
+    "arm": "noinline-early-boehm",
+    "iterations": 200000,
+    "instructions": 131947227,
+    "checksum": 51387712,
+    "stats": {
+      "allocations": 1400000
+    },
+    "sha256": "5881120aa73459e851622faa55913e1b1b6074b685a020eec7f01f114db4de28"
+  }
+]
