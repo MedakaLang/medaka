@@ -2276,3 +2276,49 @@ installation, lexical shadows, reserved file lookup, curried frame addresses,
 independent partial applications and refutable-parameter fallthrough. The existing
 application-order fixture and runtime diagnostic gates cover evaluation order and
 cross-module error attribution.
+
+
+## 2026-11-08: linear type-syntax list traversals
+
+`tc_mono.tyVarNames` and `tyAppSpine` copied the growing left application's
+list at every node. Both are now O(nodes) time and allocation: the former
+prepends occurrences onto a suffix, the latter collects arguments while walking
+toward the head. Occurrence order, duplicates, wrappers and head identity are
+preserved. No typechecking acceptance or inference policy changes.
+
+A native probe constructed `fold (t i => TyApp t (TyVar (intToString i)))
+(TyVar "head") [1..=n]` before taking allocation/time snapshots around
+`tyVarNames t` and `tyAppSpine t`; both result lengths were printed afterwards.
+Both binaries were built with the same unchanged emitter and default optimization.
+Timing used `GC_INITIAL_HEAP_SIZE=2147483648`; these single illustrative samples
+are not a timing budget or an end-to-end compiler speed claim.
+
+| Arguments | Before bytes | After bytes | Before seconds | After seconds |
+|---:|---:|---:|---:|---:|
+| 1,000 | 40,269,344 | 65,536 | 0.02297 | 0.0000454 |
+| 2,000 | 160,305,296 | 131,072 | 0.08647 | 0.0000387 |
+| 4,000 | 640,557,568 | 258,048 | 0.32851 | 0.0000765 |
+
+Whole-probe Callgrind Ir: 2,713,975,777 before, 6,765,301 after. The baseline
+profile attributes approximately half the inclusive instructions to each helper;
+recursive clone inclusive counts double-count recursion and are not percentages.
+Raw probes and profiles are in `/tmp/medaka-algo-perf/` (temporary evidence).
+The permanent `tc_mono_test.mdk` regression measures each helper separately at
+256 and 1,024 arguments, allows 6x allocation plus 4 KiB for a 4x input, and
+checks a positive signal. Restoring the baseline implementation makes it fail
+(21,069,008 bytes versus an 8,538,976-byte envelope for variable collection).
+The semantic regression still passes on the baseline. Existing type tests run
+through Makefile directory discovery; no gate registration is needed.
+
+Scope: this removes two algorithmic defects; typical source annotations have
+short spines, so the synthetic win should not be extrapolated to normal builds.
+The helpers are shared by both single-file and module checking routes. No graph
+state, levels, diagnostics, or downstream acceptance boundary is modified.
+
+Validation: the native sibling passes 16/16 tests and nine 100-case properties;
+format/lint and `make check-self` pass. Strict compiler-source validation passes
+CHECK over the CLI plus all 71 entries and ELABORATE over the CLI. Preflight
+passes 27 gates, with import-order (300 s) and dictionary semantics (900 s)
+timeouts under concurrent load; both pass on direct native reruns afterwards.
+The source snapshot was regenerated, and the LEG A diff only adds the three
+new private helper signatures. No full local suite was run.

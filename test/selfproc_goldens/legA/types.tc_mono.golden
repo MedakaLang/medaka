@@ -186,6 +186,7 @@ tupleMono : List Mono -> Mono
 tupleSpineOf : Mono -> List Mono -> Mono
 tupleUnifyClash : Mono -> Mono -> Bool
 tyAppSpine : Ty -> (Ty, List Ty)
+tyAppSpineOnto : Ty -> List Ty -> (Ty, List Ty)
 tyArrowCount : Ty -> Int
 tyHeadEqV : List Ty -> List Ty -> Bool
 tyStep : Ty -> Ty -> MStep String Ty Ty
@@ -193,7 +194,9 @@ tyStrictlyMoreSpecificV : List Ty -> List Ty -> Bool
 tyStructEq : Ty -> Ty -> Bool
 tyStructEqList : List Ty -> List Ty -> Bool
 tySubsumesV : List Ty -> List Ty -> Bool
+tyVarListOnto : List Ty -> List String -> List String
 tyVarNames : Ty -> List String
+tyVarNamesOnto : Ty -> List String -> List String
 tyvarId : Ref Tyvar -> Int
 unquantifiedAuthIds : Scheme -> Map Int Unit
 unrigidSig : List (Ref Tyvar) -> Mono -> Mono
