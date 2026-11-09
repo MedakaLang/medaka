@@ -1,5 +1,5 @@
 # META
-source_lines=1303
+source_lines=1323
 stages=DESUGAR,MARK
 # SOURCE
 -- The declaration index lint rules query about modules other than the one they
@@ -521,7 +521,8 @@ decodeRowShard stamp path hash text =
 
 -- The directory name of the row cache.  Stdlib rows live under
 -- `${XDG_CACHE_HOME:-$HOME/.cache}/medaka/<indexCacheDir>`; a project's under
--- `<project root>/.medaka/<indexCacheDir>`.  `medaka lint` writes both without
+-- `<project root>/.medaka/<indexCacheDir>` (or under `MEDAKA_LINT_CACHE_DIR`, see
+-- `lintCacheBaseOf`).  `medaka lint` writes both without
 -- being asked (docs/ops/CLI-CONFORMANCE.md).
 export
 indexCacheDir : String
@@ -548,9 +549,28 @@ stdlibShardDirOf xdg home =
   else
     ""
 
+-- The value of `MEDAKA_LINT_CACHE_DIR`, "" when unset.
 export
-projectShardDir : String -> String
-projectShardDir root = "\{root}/.medaka/\{indexCacheDir}"
+lintCacheOverride : Unit -> <IO> String
+lintCacheOverride _ = optionOr "" (getEnv "MEDAKA_LINT_CACHE_DIR")
+
+-- The directory a project's lint caches (row shards and answer cache) live in,
+-- for an override value and the project root.  A relative or empty override is
+-- ignored, like a relative `XDG_CACHE_HOME`.  An override directory may serve
+-- several roots, so each root gets its own subdirectory, keyed by a hash of
+-- the root: one root's stored answers can never answer another root's.
+export
+lintCacheBaseOf : String -> String -> String
+lintCacheBaseOf override root =
+  if startsWith "/" override then
+    "\{override}/\{hashStringHex root}"
+  else
+    "\{root}/.medaka"
+
+export
+projectShardDirOf : String -> String -> String
+projectShardDirOf override root =
+  "\{lintCacheBaseOf override root}/\{indexCacheDir}"
 
 -- The shard of `path` in `dir`.  The name is the file's own name plus a hash
 -- of its full path and nothing else, so the directory holds one shard per
@@ -1447,8 +1467,12 @@ localModOfKey key = match readQuery "" key
 (DFunDef false "stdlibShardDir" (PWild) (EApp (EApp (EVar "stdlibShardDirOf") (EApp (EApp (EVar "optionOr") (ELit (LString ""))) (EApp (EVar "getEnv") (ELit (LString "XDG_CACHE_HOME"))))) (EApp (EApp (EVar "optionOr") (ELit (LString ""))) (EApp (EVar "getEnv") (ELit (LString "HOME"))))))
 (DTypeSig false "stdlibShardDirOf" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
 (DFunDef false "stdlibShardDirOf" ((PVar "xdg") (PVar "home")) (EIf (EApp (EApp (EVar "startsWith") (ELit (LString "/"))) (EVar "xdg")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "xdg"))) (ELit (LString "/medaka/"))) (EApp (EVar "$core.display") (EVar "indexCacheDir"))) (ELit (LString ""))) (EIf (EApp (EApp (EVar "startsWith") (ELit (LString "/"))) (EVar "home")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "home"))) (ELit (LString "/.cache/medaka/"))) (EApp (EVar "$core.display") (EVar "indexCacheDir"))) (ELit (LString ""))) (ELit (LString "")))))
-(DTypeSig true "projectShardDir" (TyFun (TyCon "String") (TyCon "String")))
-(DFunDef false "projectShardDir" ((PVar "root")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "root"))) (ELit (LString "/.medaka/"))) (EApp (EVar "$core.display") (EVar "indexCacheDir"))) (ELit (LString ""))))
+(DTypeSig true "lintCacheOverride" (TyFun (TyCon "Unit") (TyEffect ("IO") None (TyCon "String"))))
+(DFunDef false "lintCacheOverride" (PWild) (EApp (EApp (EVar "optionOr") (ELit (LString ""))) (EApp (EVar "getEnv") (ELit (LString "MEDAKA_LINT_CACHE_DIR")))))
+(DTypeSig true "lintCacheBaseOf" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
+(DFunDef false "lintCacheBaseOf" ((PVar "override") (PVar "root")) (EIf (EApp (EApp (EVar "startsWith") (ELit (LString "/"))) (EVar "override")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "override"))) (ELit (LString "/"))) (EApp (EVar "$core.display") (EApp (EVar "hashStringHex") (EVar "root")))) (ELit (LString ""))) (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "root"))) (ELit (LString "/.medaka")))))
+(DTypeSig true "projectShardDirOf" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
+(DFunDef false "projectShardDirOf" ((PVar "override") (PVar "root")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EApp (EVar "lintCacheBaseOf") (EVar "override")) (EVar "root")))) (ELit (LString "/"))) (EApp (EVar "$core.display") (EVar "indexCacheDir"))) (ELit (LString ""))))
 (DTypeSig false "rowShardPath" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
 (DFunDef false "rowShardPath" ((PVar "dir") (PVar "path")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "dir"))) (ELit (LString "/"))) (EApp (EVar "$core.display") (EApp (EVar "basename") (EVar "path")))) (ELit (LString "."))) (EApp (EVar "$core.display") (EApp (EVar "hashStringHex") (EVar "path")))) (ELit (LString ".sx"))))
 (DTypeSig false "rowContentHash" (TyFun (TyCon "String") (TyCon "String")))
@@ -1789,8 +1813,12 @@ localModOfKey key = match readQuery "" key
 (DFunDef false "stdlibShardDir" (PWild) (EApp (EApp (EVar "stdlibShardDirOf") (EApp (EApp (EVar "optionOr") (ELit (LString ""))) (EApp (EVar "getEnv") (ELit (LString "XDG_CACHE_HOME"))))) (EApp (EApp (EVar "optionOr") (ELit (LString ""))) (EApp (EVar "getEnv") (ELit (LString "HOME"))))))
 (DTypeSig false "stdlibShardDirOf" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
 (DFunDef false "stdlibShardDirOf" ((PVar "xdg") (PVar "home")) (EIf (EApp (EApp (EVar "startsWith") (ELit (LString "/"))) (EVar "xdg")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "xdg"))) (ELit (LString "/medaka/"))) (EApp (EVar "$core.display") (EVar "indexCacheDir"))) (ELit (LString ""))) (EIf (EApp (EApp (EVar "startsWith") (ELit (LString "/"))) (EVar "home")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "home"))) (ELit (LString "/.cache/medaka/"))) (EApp (EVar "$core.display") (EVar "indexCacheDir"))) (ELit (LString ""))) (ELit (LString "")))))
-(DTypeSig true "projectShardDir" (TyFun (TyCon "String") (TyCon "String")))
-(DFunDef false "projectShardDir" ((PVar "root")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "root"))) (ELit (LString "/.medaka/"))) (EApp (EVar "$core.display") (EVar "indexCacheDir"))) (ELit (LString ""))))
+(DTypeSig true "lintCacheOverride" (TyFun (TyCon "Unit") (TyEffect ("IO") None (TyCon "String"))))
+(DFunDef false "lintCacheOverride" (PWild) (EApp (EApp (EVar "optionOr") (ELit (LString ""))) (EApp (EVar "getEnv") (ELit (LString "MEDAKA_LINT_CACHE_DIR")))))
+(DTypeSig true "lintCacheBaseOf" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
+(DFunDef false "lintCacheBaseOf" ((PVar "override") (PVar "root")) (EIf (EApp (EApp (EVar "startsWith") (ELit (LString "/"))) (EVar "override")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "override"))) (ELit (LString "/"))) (EApp (EVar "$core.display") (EApp (EVar "hashStringHex") (EVar "root")))) (ELit (LString ""))) (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "root"))) (ELit (LString "/.medaka")))))
+(DTypeSig true "projectShardDirOf" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
+(DFunDef false "projectShardDirOf" ((PVar "override") (PVar "root")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EApp (EVar "lintCacheBaseOf") (EVar "override")) (EVar "root")))) (ELit (LString "/"))) (EApp (EVar "$core.display") (EVar "indexCacheDir"))) (ELit (LString ""))))
 (DTypeSig false "rowShardPath" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
 (DFunDef false "rowShardPath" ((PVar "dir") (PVar "path")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "dir"))) (ELit (LString "/"))) (EApp (EVar "$core.display") (EApp (EVar "basename") (EVar "path")))) (ELit (LString "."))) (EApp (EVar "$core.display") (EApp (EVar "hashStringHex") (EVar "path")))) (ELit (LString ".sx"))))
 (DTypeSig false "rowContentHash" (TyFun (TyCon "String") (TyCon "String")))
