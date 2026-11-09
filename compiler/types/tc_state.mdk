@@ -89,24 +89,6 @@ enterStampCtx saved ctx =
   let s = ctx.scModuleCtx
   moduleCtxFrom False s s saved s
 
--- Bug C: importer-shadow method names → their IMPORTED STANDALONE scheme (e.g.
--- `eval/eval.mdk`'s imported `add` → `U64 -> U64 -> U64`, which `Num.add` shadows).
--- env1 rebinds these names to the polymorphic
--- INTERFACE-METHOD scheme (so a genuine method call types polymorphically), which
--- loses the standalone's concrete argument and result types — typing `add x y : a`
--- (a free) instead of `U64`, so a downstream `debug` dispatches on the
--- ungrounded type and renders garbage.  inferAppExpr's standalone-shadow arm reads
--- THIS to recover the standalone result type when the receiver has no impl.
--- Populated per module
--- in checkModuleFullImpl from seedVars (the import seed, pre-rebind).
-
--- Bug C: the impl key table for the CURRENT module's full impl universe, stashed at
--- module start so inferAppExpr's standalone-shadow arm can ask, DURING inference,
--- whether a concrete receiver head has an impl of the method's interface (the static
--- analogue of a post-inference check, but needed eagerly so the
--- call's RESULT type unifies against the standalone — not the method scheme — before
--- a downstream `debug` dispatches on it).  Set in checkModuleFullImpl from implDecls.
-
 -- Persistent per-run universe accumulators for the multi-module path. The
 -- four core accumulators grow ONE module at a time, appended in
 -- checkBodyImpl's Module arm and consumed by MEMBERSHIP/EXISTENCE/by-unique-
@@ -114,9 +96,9 @@ enterStampCtx saved ctx =
 -- byte-identical to rebuilding over the full universe. They survive
 -- per-module `freshModuleCtx`, are cleared per RUN by `mintGraphCtx`,
 -- and are seeded by the core pass.
---   * interface-method names (buildDefinerShadows / buildStandaloneShadows): not an
+--   * interface-method names (buildStandaloneShadowsGraph): not an
 --     accumulator; `methodNameDeclaredAt` reads `deMethods` at the reader's ordinal.
---   * top-level funDef name SET (buildStandaloneShadows' importedFns)
+--   * top-level funDef name SET (buildStandaloneShadowsGraph)
 --     (Do not add an impl KEY-BUCKET accumulator beside this list: all three
 --     boolean existence reads read the graph-global `bodyImplEnvRef` instead
 --     (`ieImplExistsForHead`), and a cumulative topological PREFIX is the wrong
@@ -166,13 +148,6 @@ enterStampCtx saved ctx =
 -- reader refreshes them); only the count shifts (registered once, not per
 -- module), invisible via ppMono/ppScheme normalization. Survive per-module
 -- `freshModuleCtx`; cleared per RUN by `mintGraphCtx`.
---
--- Constrained-receiver arm: the `=>`-constraint variables of the top-level
--- group currently being inferred, as (interface name, the constraint's
--- instantiated mono). Held in the group's `GroupCtx`, which processSCC mints
--- after preunifySigsEx and hands to inferMembers in the env's `DynCtx`. Read by
--- definerReceiverIsDictVar to dispatch a definer-shadow occurrence through the
--- dict rather than treat it as a standalone.
 
 -- C5: method name → dispatch-arg index, built graph-wide from ALL interface decls
 -- (so a PRELUDE method like Foldable's `toList` — absent from a user module's own

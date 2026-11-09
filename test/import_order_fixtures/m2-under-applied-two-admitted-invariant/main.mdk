@@ -1,15 +1,15 @@
 -- `IA.mth : a -> Int -> Int` (dispatch at argument 0) and `IZ.mth : Int -> b -> Int`
--- (dispatch at argument 1) are both admitted here, each through its own interface
--- import, and `fmodI.mth` is the imported standalone they shadow.  This is the graph of
+-- (dispatch at argument 1) are both nameable here, each through its own interface
+-- import, and `fmodI.mth` is the explicitly imported standalone.  This is the graph of
 -- `test/shadow_fixtures/i28_importer_two_admitted_agree`, with the occurrence
--- under-applied: `mth "abc"` supplies IA's receiver but not IZ's.  IZ's own impl
--- query cannot be asked at this occurrence, so the two declarations are not shown to
--- agree, and nothing else decides between them.  Spec answer (SHADOW-SEMANTICS.md
--- S2-DECL (d) bullet 2, ruled 2026-10-01): the located reject
--- `T-AMBIGUOUS-SHADOW-DECL` at `mth`, exit 1, in every import order.  Not 99 (the
--- fully applied i28 value), not 7 (`IZ String`'s body, which neither declaration's
--- own receiver reaches), and not `Type mismatch` (one declaration's scheme typing the
--- occurrence).
+-- under-applied: `mth "abc"` supplies IA's receiver but not IZ's.  The explicit import
+-- answers the bare name `mth` (SHADOW-SEMANTICS.md L1, L2), so the occurrence is the
+-- standalone applied to "abc" and no rule picks between the two interface declarations.
+-- Accepted by check, run and build, and `main` prints 99 in every import order.  Not 7
+-- (`IZ String`'s body, which neither declaration's own receiver reaches), and not a
+-- reject: nothing here is ambiguous, so the answer cannot depend on the import order;
+-- the gate permutes the three import lines below and requires one answer.
+-- (g is fixed to Int -> Int so the occurrence has a single use site.)
 import fmodI.{mth}
 import amodI.{IA, af}
 import zmodI.{IZ, zf}

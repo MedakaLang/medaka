@@ -289,8 +289,8 @@ methodNameDeclaredAt cur env n = isNonEmptyL (methodCandsAt n cur env)
 -- explicit import that witnesses a declaration drops a wildcard's (L2, L3), and only
 -- two wildcards or two explicit imports leave rung 1 admitting two.
 --
--- [standalone] says whether a standalone function binds [n] in this module (an
--- importer or definer shadow, `standaloneValuesRef`).  When none does, the spelling is
+-- [standalone] says whether a standalone function binds [n] in this module
+-- (`standaloneValuesRef`).  When none does, the spelling is
 -- METHOD-BOUND: resolve bound a bare occurrence of it through this module's own
 -- interface, a use-path naming the method (rung 1), or the prelude, and through
 -- nothing else, since `import m.{I}` and `import m as A` bind no bare method name.
@@ -610,7 +610,7 @@ dispatchIdxScoped mctx name byId = do
 -- caller names ONE population and asks ONE question.
 --
 -- The query is scoped to a DECLARATION (S2-DECL (b), `docs/spec/SHADOW-SEMANTICS.md`):
--- the importer arm's one declaration supplies both the receiver argument and the impl
+-- the admitted declaration supplies both the receiver argument and the impl
 -- query, which asks *"does an `impl` of THAT interface exist at the receiver's head
 -- tycon"* — never merely *"does some impl declaring a method spelled `name` exist at
 -- that head"*, which would answer True about an impl of a declaration the module
