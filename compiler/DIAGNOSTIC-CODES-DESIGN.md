@@ -301,6 +301,8 @@ The tables below stay as narrative.
 | `T-LOCAL-CONSTRAINED-MONO` | retired | local binding not constraint-polymorphic; never emitted by the current binary |
 | `T-WASM-FILE-GRANT` | retired | wasm file grant; the wasm host confines file operations |
 | `W-OPEN-GOAL-COMMITTED` | retired | committed to the first-declared match at a non-closed goal; retired by DICT-SEMANTICS 6.2 T4 |
+| `T-AMBIGUOUS-SHADOW-DECL` | retired | ambiguous shadow declaration; the lexical ladder (`docs/spec/SHADOW-SEMANTICS.md` L2, L3) settles every bare name by scope, so no disagreement between admitted declarations is left to report |
+| `W-IMPORT-METHOD-SHADOW` | retired | a selectively imported name that is also an interface method; the lexical ladder (`docs/spec/SHADOW-SEMANTICS.md` L2) answers the name by the explicit import, so there is no shadow to warn about |
 | `E-MISSING-FIELD` | reserved | record-field miss; no live emit site |
 | `E-DISPATCH-NO-IMPL` | runtime | no impl found at runtime dispatch (C runtime) |
 | `E-APPEND-UNROUTED` | runtime | unrouted append (C runtime) |
