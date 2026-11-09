@@ -34,30 +34,24 @@ maxRounds = 4
 -- (`pfBinders`); with none, no literal is substituted.
 export
 simplifyProgram : Option BinderTypeTable -> CProgram -> CProgram
-simplifyProgram table prog = settleProgram table maxRounds prog
-
-settleProgram : Option BinderTypeTable -> Int -> CProgram -> CProgram
-settleProgram table rounds prog =
-  if rounds <= 0 then
-    prog
-  else
-    let fires = Ref 0
-    let out = rewriteProgram (step table fires) prog
-    if !fires == 0 then out else settleProgram table (rounds - 1) out
+simplifyProgram table prog =
+  settle (fires => rewriteProgram (step table fires)) maxRounds prog
 
 -- [e] simplified, for a pass that instantiates a body and wants it settled.
 export
 simplifyExpr : Option BinderTypeTable -> CExpr -> CExpr
-simplifyExpr table e = settleExpr table maxRounds e
+simplifyExpr table e =
+  settle (fires => rewriteExpr (step table fires)) maxRounds e
 
-settleExpr : Option BinderTypeTable -> Int -> CExpr -> CExpr
-settleExpr table rounds e =
+-- [x] rewritten by [rewrite] until a round fires no rule, or [rounds] run out.
+settle : (Ref Int -> a -> a) -> Int -> a -> a
+settle rewrite rounds x =
   if rounds <= 0 then
-    e
+    x
   else
     let fires = Ref 0
-    let out = rewriteExpr (step table fires) e
-    if !fires == 0 then out else settleExpr table (rounds - 1) out
+    let out = rewrite fires x
+    if !fires == 0 then out else settle rewrite (rounds - 1) out
 
 -- [x] after counting one rule firing in [fires].
 fired : Ref Int -> a -> a
