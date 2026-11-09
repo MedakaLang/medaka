@@ -1,0 +1,29 @@
+import frontend.name_scope.{
+  NameBinding(..), NameRung(..), NameScope, NameTarget(..), bareBinding,
+  nameScopeOf
+}
+import frontend.visibility.{coreExports}
+import test.{expectAll, expectAtMost, expectEqual}
+
+lookupMany : NameScope -> Int -> Int -> Int
+lookupMany _ 0 found = found
+lookupMany scope n found =
+  let name = if isEven n then "value127" else "absent"
+  let hit = match bareBinding scope name
+    Some (Bound RungPrelude (TargetValue "core" "value127")) => 1
+    _ => 0
+  lookupMany scope (n - 1) (found + hit)
+
+test "repeated prelude hits and misses stay within the lookup allocation budget" =
+  let surface = coreExports []
+  let origins =
+    map
+      (i =>
+        let name = "value" ++ intToString i
+        (name, ("core", name)))
+      [0..=127]
+  let scope = nameScopeOf [] [] { surface | expValueOrigins = origins }
+  let before = allocBytes ()
+  let found = lookupMany scope 4096 0
+  let allocated = allocBytes () - before
+  expectAll [expectEqual 2048 found, expectAtMost 2097152.0 allocated]
