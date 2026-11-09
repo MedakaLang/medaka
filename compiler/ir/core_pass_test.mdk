@@ -1,4 +1,5 @@
-import test.{expectAll, expectEqual, expectFalse, expectNotEqual}
+import test.{expectAll, expectEqual, expectFalse, expectNotEqual, expectTrue}
+import string.{contains}
 import frontend.ast.{Addr(..), Decl}
 import frontend.parser.{parse}
 import frontend.desugar.{desugar}
@@ -178,6 +179,7 @@ lowerUnbound lint =
 
 test "an emitting lowering under lint reports an unbound variable, and does not without it" = expectAll
   [
-    expectNotEqual [] (lowerUnbound True),
+    expectTrue
+      (any (contains "unbound variable zzz_not_bound") (lowerUnbound True)),
     expectEqual [] (lowerUnbound False),
   ]
