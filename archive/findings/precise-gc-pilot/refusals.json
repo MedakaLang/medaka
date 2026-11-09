@@ -1,0 +1,74 @@
+[
+  {
+    "name": "global",
+    "exit": 1,
+    "stdout": "",
+    "stderr": "runtime error [E-PANIC]: GC pilot: global values are unsupported\n"
+  },
+  {
+    "name": "recursive",
+    "exit": 1,
+    "stdout": "",
+    "stderr": "runtime error [E-PANIC]: GC pilot: recursive calls are unsupported\n"
+  },
+  {
+    "name": "mutual",
+    "exit": 1,
+    "stdout": "",
+    "stderr": "runtime error [E-PANIC]: GC pilot: recursive calls are unsupported\n"
+  },
+  {
+    "name": "array",
+    "exit": 1,
+    "stdout": "",
+    "stderr": "runtime error [E-PANIC]: GC pilot: unsupported binder representation\n"
+  },
+  {
+    "name": "list",
+    "exit": 1,
+    "stdout": "",
+    "stderr": "runtime error [E-PANIC]: GC pilot: unsupported expression\n"
+  },
+  {
+    "name": "float",
+    "exit": 1,
+    "stdout": "",
+    "stderr": "runtime error [E-PANIC]: GC pilot: unsupported result representation\n"
+  },
+  {
+    "name": "string",
+    "exit": 1,
+    "stdout": "",
+    "stderr": "runtime error [E-PANIC]: GC pilot: unsupported result representation\n"
+  },
+  {
+    "name": "lambda",
+    "exit": 1,
+    "stdout": "",
+    "stderr": "runtime error [E-PANIC]: GC pilot: unsupported binder representation\n"
+  },
+  {
+    "name": "foreign",
+    "exit": 1,
+    "stdout": "",
+    "stderr": "runtime error [E-PANIC]: GC pilot: unsupported expression\n"
+  },
+  {
+    "name": "dead-function",
+    "exit": 1,
+    "stdout": "",
+    "stderr": "runtime error [E-PANIC]: GC pilot: unsupported expression\n"
+  },
+  {
+    "name": "untaken-branch",
+    "exit": 1,
+    "stdout": "",
+    "stderr": "runtime error [E-PANIC]: GC pilot: unsupported expression\n"
+  },
+  {
+    "name": "mutable-field",
+    "exit": 1,
+    "stdout": "",
+    "stderr": "runtime error [E-PANIC]: GC pilot: unknown or mutable field access\n"
+  }
+]

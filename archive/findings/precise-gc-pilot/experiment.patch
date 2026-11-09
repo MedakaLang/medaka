@@ -1,0 +1,791 @@
+diff --git a/compiler/backend/llvm_emit.mdk b/compiler/backend/llvm_emit.mdk
+index 7ed36c07e..9c7441c52 100644
+--- a/compiler/backend/llvm_emit.mdk
++++ b/compiler/backend/llvm_emit.mdk
+@@ -1,3 +1,4 @@
++import backend.llvm_gc_pilot as GC
+ import backend.package_identity.{IdentityPlan(..), IdentityDefect, packSite}
+ import backend.runtime_layout.{
+   ctorTagShift, reservedTypeBase, runtimeCallArgMax, closureCodeSlot,
+@@ -791,6 +792,7 @@ data EmitInputData = EmitInputData {
+   runtimeExterns : RuntimeExternDomain,
+   -- the top-level functions `@noinline` marks (`withNoInlineFns`)
+   noInlineFns : OrdMap Unit,
++  gcPilot : Bool,
+ }
+
+ -- The constructor is intentionally private: callers supply raw declaration facts
+@@ -815,8 +817,13 @@ makeEmitInput requirement domain ctorFieldTypes emitHalf preludeBinds preludeImp
+   srcName = srcName,
+   runtimeExterns = domain,
+   noInlineFns = omEmpty,
++  gcPilot = False,
+ }
+
++export
++withGcPilot : EmitInput -> EmitInput
++withGcPilot input = { input | gcPilot = True }
++
+ -- The input with the top-level functions a `@noinline` attribute marks, by bind
+ -- name (`ir.core_ir_lower.noInlineFnNames`).
+ export
+@@ -849,6 +856,7 @@ data TailDefine = TailDefine String Int Bool
+
+ data Emit = Emit {
+   input : EmitInput,
++  gcRoots : Ref GC.Roots,
+   implNames : Ref (OrdMap (OrdMap String)),
+   defaultNames : Ref (OrdMap (OrdMap (OrdMap String))),
+   -- the gensym id every per-scope counter starts from (`EmitStateConfig.counter0`
+@@ -1091,7 +1099,7 @@ freshReg e = "%t" ++ intToString (freshLocal e)
+ --
+ -- Tail contexts contain labels and slots belonging to their own define.
+ data DefScope =
+-  DefScope Int (List String) (List (String, LTy)) (List (String, (String, Int))) TrmcCtx GDispCtx (Option TailDefine)
++  DefScope Int (List String) (List (String, LTy)) (List (String, (String, Int))) TrmcCtx GDispCtx (Option TailDefine) GC.Roots
+
+ -- Start a fresh `define` scope, returning the enclosing one (for `endDefine`).
+ --
+@@ -1112,6 +1120,8 @@ beginDefine e =
+       !e.trmcCtx
+       !e.gDispCtx
+       !e.selfTailCtx
++      !e.gcRoots
++  e.gcRoots := GC.emptyRoots
+   markScope e
+   e.defineCounter := 0
+   e.entryAllocas := []
+@@ -1125,7 +1135,8 @@ beginDefine e =
+ -- restore the enclosing `define` scope (only needed where a define NESTS inside
+ -- another's emission, i.e. at each bufRef save/restore swap).
+ endDefine : Emit -> DefScope -> Unit
+-endDefine e (DefScope n al rt df trmc gd st) =
++endDefine e (DefScope n al rt df trmc gd st roots) =
++  e.gcRoots := roots
+   e.defineCounter := n
+   e.entryAllocas := al
+   e.closureRetTy := rt
+@@ -1193,7 +1204,9 @@ directCall : Emit -> LlvmSymbol -> String -> List (String, String) -> String
+ directCall e sym ret ops = directCallWith e OrdinaryCall sym ret ops
+
+ wordCall : Emit -> String -> List String -> String
+-wordCall e sym ops = directCall e (Generated sym) "i64" (i64Ops ops)
++wordCall e sym ops =
++  let current = if e.input.gcPilot then map (gcReload e) ops else ops
++  directCall e (Generated sym) "i64" (i64Ops current)
+
+ -- The instruction line `  <r> = call …` of the runtime or foreign function
+ -- [fn], or `  call …` when the call's result is not named ([r] is "").
+@@ -1764,33 +1777,46 @@ unboxFloat e v =
+
+ -- ── expressions ─────────────────────────────────────────────────────────────
+ emitExpr : Emit -> OrdMap (String, LTy) -> CExpr -> (String, LTy)
+-emitExpr e _ (CLit l) = emitLit e l
+-emitExpr e env (CVar x _) = emitVar e env x
+-emitExpr e env (CBinPrim op l r tag site) = emitBin e env op l r tag site
+-emitExpr e env (CUnOp op x) = emitUn e env op x
+-emitExpr e env (CIf c t f) = emitIf e env c t f
+-emitExpr e env (CLet recF pat e1 e2) = emitLet e env recF pat e1 e2
+-emitExpr e env (CLetGroup binds body) = emitLetGroup e env binds body
+-emitExpr e env (CBlock stmts) = emitBlock e env stmts
+-emitExpr e env (app@(CApp _ _ _)) = emitApp e env app
+-emitExpr e env (CLam pats body) = emitLam e env pats body
+-emitExpr e env (CDecision scrut arms tree) = emitDecision e env scrut arms tree
+-emitExpr e env (CTuple es) = emitTuple e env es
+-emitExpr e env (CRecord name fields) = emitRecordCreate e env name fields
+-emitExpr e env (CFieldAccess ex label _ ord) =
++emitExpr e env ex =
++  if e.input.gcPilot then
++    let before = !e.gcRoots
++    let (value, ty) = emitExprNode e env ex
++    let current = gcReload e value
++    gcRestore e before
++    gcTrack e current
++    (current, ty)
++  else
++    emitExprNode e env ex
++
++emitExprNode : Emit -> OrdMap (String, LTy) -> CExpr -> (String, LTy)
++emitExprNode e _ (CLit l) = emitLit e l
++emitExprNode e env (CVar x _) = emitVar e env x
++emitExprNode e env (CBinPrim op l r tag site) = emitBin e env op l r tag site
++emitExprNode e env (CUnOp op x) = emitUn e env op x
++emitExprNode e env (CIf c t f) = emitIf e env c t f
++emitExprNode e env (CLet recF pat e1 e2) = emitLet e env recF pat e1 e2
++emitExprNode e env (CLetGroup binds body) = emitLetGroup e env binds body
++emitExprNode e env (CBlock stmts) = emitBlock e env stmts
++emitExprNode e env (app@(CApp _ _ _)) = emitApp e env app
++emitExprNode e env (CLam pats body) = emitLam e env pats body
++emitExprNode e env (CDecision scrut arms tree) =
++  emitDecision e env scrut arms tree
++emitExprNode e env (CTuple es) = emitTuple e env es
++emitExprNode e env (CRecord name fields) = emitRecordCreate e env name fields
++emitExprNode e env (CFieldAccess ex label _ ord) =
+   emitFieldAccess e env ex label ord
+-emitExpr e env (CRecordUpdate name base updates) =
++emitExprNode e env (CRecordUpdate name base updates) =
+   emitRecordUpdate e env name base updates
+-emitExpr e env (CVariantUpdate con base updates) =
++emitExprNode e env (CVariantUpdate con base updates) =
+   emitVariantUpdate e env con base updates
+-emitExpr e env (CMethod name (MethodEvidence iface arity route implRoutes methRoutes)) =
++emitExprNode e env (CMethod name (MethodEvidence iface arity route implRoutes methRoutes)) =
+   emitMethodValue e env name iface arity route implRoutes methRoutes
+-emitExpr e env (CDict name routes) = emitDictValue e env name routes
+-emitExpr e env (CArray es) = emitArrayCreate e env es
+-emitExpr e env (CRangeArray lo hi incl) = emitRangeArray e env lo hi incl
+-emitExpr e env (CList es) = emitList e env es
+-emitExpr e env (CRangeList lo hi incl) = emitRangeList e env lo hi incl
+-emitExpr e _ other = gapE e ("unsupported Core IR node " ++ ctag other)
++emitExprNode e env (CDict name routes) = emitDictValue e env name routes
++emitExprNode e env (CArray es) = emitArrayCreate e env es
++emitExprNode e env (CRangeArray lo hi incl) = emitRangeArray e env lo hi incl
++emitExprNode e env (CList es) = emitList e env es
++emitExprNode e env (CRangeList lo hi incl) = emitRangeList e env lo hi incl
++emitExprNode e _ other = gapE e ("unsupported Core IR node " ++ ctag other)
+
+ -- a variable occurrence: a bare constructor name is a NULLARY ADT value
+ -- → allocate its heap cell; a bare KNOWN top-level FUNCTION name used as a VALUE
+@@ -1859,7 +1885,7 @@ lookupVarG e env x = match omLookup x env
+   Some (reg, LTU64U) => (boxU64 e reg, LTU64)
+   Some (reg, LTU32U) => (tagU32 e reg, LTInt)
+   Some (reg, LTI32U) => (tagI32 e reg, LTInt)
+-  Some vt => vt
++  Some (word, ty) => (gcReload e word, ty)
+   None => match lookupAssoc x (globalsRegRef e).value
+     Some (True, ty) =>
+       let r = freshReg e
+@@ -6242,12 +6268,15 @@ emitIf e env c t f =
+   emit e ("  " ++ slot ++ " = alloca i64")
+   emit e "  br i1 \{cb}, label %\{thenL}, label %\{elseL}"
+   emit e (thenL ++ ":")
++  let branchRoots = !e.gcRoots
+   let (tv, tty) = emitExpr e env t
+   emit e "  store i64 \{tv}, ptr \{slot}"
++  gcRestore e branchRoots
+   emit e ("  br label %" ++ endL)
+   emit e (elseL ++ ":")
+   let (fv, _) = emitExpr e env f
+   emit e "  store i64 \{fv}, ptr \{slot}"
++  gcRestore e branchRoots
+   emit e ("  br label %" ++ endL)
+   emit e (endL ++ ":")
+   let r = freshReg e
+@@ -7680,6 +7709,68 @@ emitWideRefusal e hdr msg m =
+   emit e "  unreachable"
+   emit e (runL ++ ":")
+
++-- Root slots carry only the pilot's validated tagged-value representation.
++gcTrack : Emit -> String -> Unit
++gcTrack e word =
++  if e.input.gcPilot then
++    let before = !e.gcRoots
++    let after = GC.trackRoot word before
++    e.gcRoots := after
++    if after.count /= before.count then
++      let slot = GC.slotName before.count
++      emitEntryAlloca
++        e
++        "  \{slot} = getelementptr i64, ptr %gc.roots, i64 \{intToString before.count}"
++      emitEntryAlloca e "  store i64 1, ptr \{slot}"
++      emit e "  store i64 \{word}, ptr \{slot}"
++
++gcParams : Emit -> Int -> Int -> Unit
++gcParams e count n =
++  if n < count then
++    gcTrack e ("%arg" ++ intToString n)
++    gcParams e count (n + 1)
++
++gcReload : Emit -> String -> String
++gcReload e word =
++  if not e.input.gcPilot then
++    word
++  else match GC.rootSlot word !e.gcRoots
++    None => word
++    Some n =>
++      let fresh = freshReg e
++      emit e "  \{fresh} = load i64, ptr \{GC.slotName n}"
++      fresh
++
++gcRestore : Emit -> GC.Roots -> Unit
++gcRestore e before =
++  if e.input.gcPilot then
++    each
++      (n => emit e "  store i64 1, ptr \{GC.slotName n}")
++      (GC.scopeRoots before !e.gcRoots)
++    e.gcRoots := GC.restoreRoots before !e.gcRoots
++
++gcLeave : Emit -> Unit
++gcLeave e =
++  if e.input.gcPilot then
++    emit e (rtLine e "" "void" "mdk_gc_leave" [("ptr", "%gc.frame")])
++
++gcFrameEntry : Emit -> Unit
++gcFrameEntry e =
++  if e.input.gcPilot then
++    let count = intToString (!e.gcRoots).count
++    let enter = rtLine e "" "void" "mdk_gc_enter" [
++      ("ptr", "%gc.frame"),
++      ("ptr", "%gc.roots"),
++      ("i64", count),
++    ]
++    e.entryAllocas :=
++      enter
++        :: !e.entryAllocas
++          ++ [
++            "  %gc.frame = alloca [3 x i64], align 8",
++            "  %gc.roots = alloca [\{count} x i64], align 8",
++          ]
++
+ -- A constant-size `alloca` belongs in its define's entry block, where LLVM can
+ -- promote it to a register; one emitted mid-function, past a branch, is a dynamic
+ -- alloca that blocks promotion and inlining.  The line is held per define and
+@@ -7692,6 +7783,7 @@ emitEntryAlloca e line = e.entryAllocas := line :: !e.entryAllocas
+ -- The buffer is newest-first, so the held lines splice in as they are.
+ closeDefine : Emit -> Unit
+ closeDefine e =
++  gcFrameEntry e
+   e.buf := spliceAfterEntry !e.entryAllocas !e.buf
+   e.entryAllocas := []
+   emit e "}"
+@@ -10284,9 +10376,15 @@ emitCtorAlloc e name [] = (intToString (cellTag e name * 2 + 1), LTCon)
+ emitCtorAlloc e name fields =
+   let arity = lengthS fields
+   let p = freshReg e
+-  emit e (rtLine e p "ptr" "mdk_alloc" (i64Ops [intToString (8 * (arity + 1))]))
++  if e.input.gcPilot then
++    emit e (rtLine e p "ptr" "mdk_gc_alloc_record" (i64Ops [intToString arity]))
++  else
++    emit
++      e
++      (rtLine e p "ptr" "mdk_alloc" (i64Ops [intToString (8 * (arity + 1))]))
+   emit e "  store i64 \{intToString (cellTag e name)}, ptr \{p}"
+-  storeFields e p fields 0
++  let current = if e.input.gcPilot then map (gcReload e) fields else fields
++  storeFields e p current 0
+   let w = freshReg e
+   emit e "  \{w} = ptrtoint ptr \{p} to i64"
+   (w, LTCon)
+@@ -13196,11 +13294,15 @@ emitFnClauseW e name pats ptys body =
+     (LN.llvmName (LN.LUserFunction name))
+     (FuncProto "i64" (paramDecls pats 0) (fnAttrs e name))
+   emit e "entry:"
+-  emitFnBody
+-    e
+-    env
+-    (TailDefine (LN.llvmName (LN.LUserFunction name)) (listLen pats) False)
+-    body
++  if e.input.gcPilot then
++    gcParams e (listLen pats) 0
++    emitValueRet e env body
++  else
++    emitFnBody
++      e
++      env
++      (TailDefine (LN.llvmName (LN.LUserFunction name)) (listLen pats) False)
++      body
+   closeDefine e
+   emit e ""
+
+@@ -13488,6 +13590,7 @@ fillsTailDefine _ _ _ = False
+ emitValueRet : Emit -> OrdMap (String, LTy) -> CExpr -> Unit
+ emitValueRet e env ex =
+   let (v, _) = emitExpr e env ex
++  gcLeave e
+   emit e ("  ret i64 " ++ v)
+
+ -- ── classifying top-level bindings ──────────────────────────────────────────
+@@ -13895,7 +13998,7 @@ emitRecordCreate : Emit ->
+   (String, LTy)
+ emitRecordCreate e env name fields =
+   let words = emitFieldExprs e env fields
+-  if allConstWords words then
++  if not e.input.gcPilot && allConstWords words then
+     (emitConstDictCell e (cellTag e name) words, LTCon)
+   else
+     emitCtorAlloc e name words
+@@ -14560,6 +14663,7 @@ buildEmitState cfg input groups ctorArs ctorTypes implEntries facts =
+   let rows = binderRowsOf facts.factBinders
+   let e = Emit {
+     input = input,
++    gcRoots = Ref GC.emptyRoots,
+     implNames = Ref omEmpty,
+     defaultNames = Ref omEmpty,
+     counter0 = cfg.counter0,
+@@ -14679,6 +14783,9 @@ unprovidedExterns : GapMode ->
+   CProgram ->
+   List ExternFinding
+ unprovidedExterns mode input plan cp =
++  if input.gcPilot then
++    if input.emitHalf /= 0 then panic "GC pilot: split emission is unsupported"
++    result panic (_ => ()) (GC.validatePilot cp)
+   let validation =
+     validateForEmission
+       LlvmBackend
+@@ -14744,6 +14851,7 @@ emitProgramMain e plan groups mainRhs =
+   -- (the type-erased result from a polymorphic HOF like `fold`).
+   let mty2 = if planEntryMainIsFloat plan then LTFloat else mainPrintTy e mty
+   let _ = if mainIsUnit plan e mty2 then () else emitPrint e mv mty2
++  gcLeave e
+   emit e "  ret i32 0"
+   closeDefine e
+
+@@ -14751,6 +14859,9 @@ emitPreamble : Emit -> Unit
+ emitPreamble e =
+   registerL e (declareRuntime moduleOrigin runtimeDecls)
+   emitLines e preambleLines
++  if e.input.gcPilot then
++    registerL e (declareRuntime moduleOrigin GC.pilotDecls)
++    emitLines e (map declareLine GC.pilotDecls)
+   emitDiscNoneCell e
+
+ -- emit each constant preamble line in order; the strings live in
+diff --git a/compiler/entries/llvm_emit_typed_main.mdk b/compiler/entries/llvm_emit_typed_main.mdk
+index a59dd6a24..1af276bef 100644
+--- a/compiler/entries/llvm_emit_typed_main.mdk
++++ b/compiler/entries/llvm_emit_typed_main.mdk
+@@ -43,7 +43,9 @@ import ir.core_ir.{
+   CProgram(..), CBind(..), CClause(..), CExpr(..), DeclFacts(..), noDeclFacts
+ }
+ import types.runtime_types.{BinderRow(..), RuntimeType(..)}
+-import backend.llvm_emit.{emitProgram, emitProgramRecord, makeEmitInput}
++import backend.llvm_emit.{
++  emitProgram, emitProgramRecord, makeEmitInput, withGcPilot
++}
+ import backend.emit_plan.{buildEmitPlan}
+ import backend.llvm_symbols.{SymbolDefect}
+ import driver.emit_diagnostics.{refuseLlvmSymbolDefects}
+@@ -140,7 +142,8 @@ emitGapIsolation () =
+
+ emit : List Decl -> List Decl -> List Decl -> <IO> Unit
+ emit runtimeDecls preludeDecls userDecls =
+-  match runEmit runtimeDecls preludeDecls userDecls
++  let pilot = getEnv "MEDAKA_GC_PILOT" == Some "1"
++  match runEmitWith pilot runtimeDecls preludeDecls userDecls
+     Ok text => putStr text
+     Err defects => refuseLlvmSymbolDefects "" defects
+
+@@ -149,6 +152,14 @@ runEmit : List Decl ->
+   List Decl ->
+   Result (List SymbolDefect) String
+ runEmit runtimeDecls preludeDecls userDecls =
++  runEmitWith False runtimeDecls preludeDecls userDecls
++
++runEmitWith : Bool ->
++  List Decl ->
++  List Decl ->
++  List Decl ->
++  Result (List SymbolDefect) String
++runEmitWith pilot runtimeDecls preludeDecls userDecls =
+   let livePrelude = dropShadowedExp (funNamesOf userDecls) preludeDecls
+   let (elab, _, outputs) = elaborateModulesWithReport
+     defaultDriveInputs
+@@ -183,7 +194,7 @@ runEmit runtimeDecls preludeDecls userDecls =
+       (withSymbolOrigins origins (factsWithEvidence evTableM externFacts))
+       mangled
+   emitProgram
+-    input
++    (if pilot then withGcPilot input else input)
+     (buildEmitPlan LlvmBackend (runtimeDomain (externDecls runtimeDecls)) cp)
+     cp
+
+diff --git a/compiler/backend/llvm_gc_pilot.mdk b/compiler/backend/llvm_gc_pilot.mdk
+new file mode 100644
+--- /dev/null
++++ b/compiler/backend/llvm_gc_pilot.mdk
+@@ -0,0 +1,225 @@
++-- The opt-in moving-GC contract: every admitted value is an odd immediate or
++-- an exact record base; only the declared record payload contains tagged values.
++-- Scope roots retain enclosing operands, then release expression temporaries.
++
++import frontend.ast.{Lit(..), Pat(..), BinderId(..)}
++import ir.core_ir.{
++  CProgram(..), CBind(..), CClause(..), CExpr(..), CField(..), CStmt(..),
++  CallSite(..), CallMode(..)
++}
++import types.runtime_types.{
++  RuntimeType(..), BinderRow(..), binderRowIn, binderOrdinal
++}
++import list.{take}
++import map as BM
++import support.ordmap.{
++  OrdMap, omEmpty, omInsert, omLookup, omHasKey, omFromPairs, omFromNames
++}
++import support.util.{startsWith, listLen, contains}
++import support.scc.{tarjanSCCs}
++import backend.llvm_preamble.{RuntimeDecl(..)}
++
++public export data Roots = Roots {
++  count : Int,
++  slots : OrdMap Int,
++  live : List Int,
++  liveCount : Int,
++}
++
++export
++emptyRoots : Roots
++emptyRoots = Roots { count = 0, slots = omEmpty, live = [], liveCount = 0 }
++
++export
++rootSlot : String -> Roots -> Option Int
++rootSlot word roots = omLookup word roots.slots
++
++export
++trackRoot : String -> Roots -> Roots
++trackRoot word roots =
++  if not (startsWith "%" word) || omHasKey word roots.slots then
++    roots
++  else
++    Roots {
++      count = roots.count + 1,
++      slots = omInsert word roots.count roots.slots,
++      live = roots.count :: roots.live,
++      liveCount = roots.liveCount + 1,
++    }
++
++export
++scopeRoots : Roots -> Roots -> List Int
++scopeRoots before after = take (after.liveCount - before.liveCount) after.live
++
++export
++restoreRoots : Roots -> Roots -> Roots
++restoreRoots before after = { before | count = after.count }
++
++export
++slotName : Int -> String
++slotName n = "%gc.slot" ++ intToString n
++
++-- No allocation attributes: collecting mutates the registered roots and heap.
++export
++pilotDecls : List RuntimeDecl
++pilotDecls = [
++  RuntimeDecl "" "ptr" "mdk_gc_alloc_record" ["i64"] "",
++  RuntimeDecl "" "void" "mdk_gc_enter" ["ptr", "ptr", "i64"] "",
++  RuntimeDecl "" "void" "mdk_gc_leave" ["ptr"] "",
++]
++
++allowedType : RuntimeType -> Bool
++allowedType RTInt = True
++allowedType RTBool = True
++allowedType RTCon = True
++allowedType _ = False
++
++-- All bodies are checked, including uncalled functions and untaken branches.
++-- The closed value domain makes tagged-field tracing precise even when a field
++-- holds a record: no raw floats, code addresses, foreign cells or interior roots.
++export
++validatePilot : CProgram -> Result String Unit
++validatePilot (CProgram groups _ _ impls methods facts) =
++  if not (isEmpty impls) || not (isEmpty methods) then
++    Err "GC pilot: interfaces and dictionaries are unsupported"
++  else
++    let rows =
++      Some
++        (BM.fromList (map (r => (binderOrdinal r.brId, r)) facts.factBinders))
++    let fns = omFromPairs (map ((CBind n cs _ _) => (n, cs)) groups) omEmpty
++    let calls = Ref omEmpty
++    let binder bid = match binderRowIn rows bid
++      Some row =>
++        if allowedType row.brType then
++          Ok ()
++        else
++          Err "GC pilot: unsupported binder representation"
++      None => Err "GC pilot: missing binder representation"
++    let checkBind (CBind name clauses _ bid) = match clauses
++      [CClause pats body] =>
++        if name /= "main" && isEmpty pats then
++          Err "GC pilot: global values are unsupported"
++        else do
++          let returned = do
++            row <- toResult
++              "GC pilot: missing result representation"
++              (binderRowIn rows bid)
++            ty <- toResult
++              "GC pilot: missing result representation"
++              row.brReturns
++            if allowedType ty
++              && (name /= "main" || ty == RTInt || ty == RTBool) then
++              Ok ()
++            else
++              Err "GC pilot: unsupported result representation"
++          returned
++          env <- pilotParams binder pats omEmpty
++          refs <- pilotExpr binder fns env body
++          let _ = calls := omInsert name refs !calls
++          Ok ()
++      _ => Err "GC pilot: only single-clause functions are supported"
++    do
++      pilotEach checkBind groups
++      let names = map ((CBind n _ _ _) => n) groups
++      let cycles = tarjanSCCs names !calls
++      if any (pilotCycle !calls) cycles then
++        Err "GC pilot: recursive calls are unsupported"
++      else
++        Ok ()
++
++pilotCycle : OrdMap (List String) -> List String -> Bool
++pilotCycle graph [name] = contains name (optionOr [] (omLookup name graph))
++pilotCycle _ (_ :: _ :: _) = True
++pilotCycle _ _ = False
++
++pilotEach : (a -> Result String Unit) -> List a -> Result String Unit
++pilotEach _ [] = Ok ()
++pilotEach f (x :: xs) = do
++  f x
++  pilotEach f xs
++
++pilotParams : (BinderId -> Result String Unit) ->
++  List Pat ->
++  OrdMap Unit ->
++  Result String (OrdMap Unit)
++pilotParams _ [] env = Ok env
++pilotParams check ((PVar name _ bid) :: rest) env = do
++  check bid
++  pilotParams check rest (omInsert name () env)
++pilotParams _ _ _ = Err "GC pilot: patterned parameters are unsupported"
++
++pilotExpr : (BinderId -> Result String Unit) ->
++  OrdMap (List CClause) ->
++  OrdMap Unit ->
++  CExpr ->
++  Result String (List String)
++pilotExpr _ _ _ (CLit (LInt _)) = Ok []
++pilotExpr _ _ _ (CLit (LBool _)) = Ok []
++pilotExpr _ _ env (CVar name _) =
++  if omHasKey name env || name == "True" || name == "False" then
++    Ok []
++  else
++    Err "GC pilot: nonlocal values are unsupported"
++pilotExpr check fns env (CIf c t f) = pilotExprs check fns env [c, t, f]
++pilotExpr check fns env (CLet False (PVar name _ bid) rhs body) = do
++  check bid
++  a <- pilotExpr check fns env rhs
++  b <- pilotExpr check fns (omInsert name () env) body
++  Ok (a ++ b)
++pilotExpr check fns env (CLet False PWild rhs body) =
++  pilotExprs check fns env [rhs, body]
++pilotExpr check fns env (CBlock stmts) = pilotBlock check fns env stmts
++pilotExpr check fns env (CRecord _ fields) =
++  pilotExprs check fns env (map ((CField _ _ ex) => ex) fields)
++pilotExpr check fns env (CFieldAccess ex label head ordinal) =
++  if label == "value" || head == "" || ordinal < 0 then
++    Err "GC pilot: unknown or mutable field access"
++  else
++    pilotExpr check fns env ex
++pilotExpr check fns env (CBinPrim op l r tag _) =
++  if tag == "Int"
++    && contains op ["+", "-", "*", "==", "/=", "<", ">", "<=", ">="] then
++    pilotExprs check fns env [l, r]
++  else
++    Err "GC pilot: only stamped integer primitives are supported"
++pilotExpr check fns env (CApp (CVar name _) args (CallSite CallExact _)) =
++  if omHasKey name env then
++    Err "GC pilot: indirect calls are unsupported"
++  else match omLookup name fns
++    Some [CClause pats _] =>
++      if name == "main" || listLen pats /= listLen args then
++        Err "GC pilot: invalid direct call"
++      else do
++        refs <- pilotExprs check fns env args
++        Ok (name :: refs)
++    _ => Err "GC pilot: foreign or unknown calls are unsupported"
++pilotExpr _ _ _ _ = Err "GC pilot: unsupported expression"
++
++pilotExprs : (BinderId -> Result String Unit) ->
++  OrdMap (List CClause) ->
++  OrdMap Unit ->
++  List CExpr ->
++  Result String (List String)
++pilotExprs _ _ _ [] = Ok []
++pilotExprs check fns env (x :: xs) = do
++  a <- pilotExpr check fns env x
++  b <- pilotExprs check fns env xs
++  Ok (a ++ b)
++
++pilotBlock : (BinderId -> Result String Unit) ->
++  OrdMap (List CClause) ->
++  OrdMap Unit ->
++  List CStmt ->
++  Result String (List String)
++pilotBlock _ _ _ [] = Err "GC pilot: empty blocks are unsupported"
++pilotBlock check fns env [CSExpr ex] = pilotExpr check fns env ex
++pilotBlock check fns env ((CSLet False (PVar name _ bid) rhs) :: rest) = do
++  check bid
++  a <- pilotExpr check fns env rhs
++  b <- pilotBlock check fns (omInsert name () env) rest
++  Ok (a ++ b)
++pilotBlock check fns env ((CSExpr ex) :: rest) = do
++  a <- pilotExpr check fns env ex
++  b <- pilotBlock check fns env rest
++  Ok (a ++ b)
++pilotBlock _ _ _ _ = Err "GC pilot: unsupported block statement"
+diff --git a/runtime/medaka_gc_pilot.c b/runtime/medaka_gc_pilot.c
+new file mode 100644
+--- /dev/null
++++ b/runtime/medaka_gc_pilot.c
+@@ -0,0 +1,165 @@
++/* Opt-in, single-mutator relocation pilot. Not linked by ordinary Medaka builds.
++ * Each record has one scalar header followed by compiler-declared tagged fields.
++ * Roots and fields are odd immediates or exact managed bases, never raw pointers.
++ */
++#define _GNU_SOURCE
++#include <inttypes.h>
++#include <stddef.h>
++#include <stdint.h>
++#include <stdio.h>
++#include <stdlib.h>
++#include <string.h>
++#include <sys/mman.h>
++#include <unistd.h>
++
++typedef struct Frame {
++    struct Frame *previous;
++    uint64_t *slots;
++    uint64_t count;
++} Frame;
++typedef struct Object {
++    uint64_t fields;
++    uintptr_t forwarded;
++    uint64_t data[];
++} Object;
++_Static_assert(sizeof(Frame) == 24, "pilot requires the 64-bit frame ABI");
++_Static_assert(offsetof(Object, data) == 16, "pilot metadata ABI");
++static Frame *roots;
++static unsigned char *space[2], *starts[2];
++static size_t capacity, used, copied;
++static int active, stress, protect_old;
++static uint64_t allocations, requested, collections, copied_bytes, root_visits, peak_live;
++
++static void fail(const char *message) {
++    fprintf(stderr, "GC pilot: %s\n", message);
++    exit(97);
++}
++static size_t object_bytes(uint64_t fields) {
++    if (fields > (SIZE_MAX / 8) - 3) fail("record size overflow");
++    return (size_t)(fields + 3) * 8;
++}
++static size_t setting(const char *name, size_t fallback) {
++    const char *s = getenv(name);
++    if (!s) return fallback;
++    char *end;
++    unsigned long long value = strtoull(s, &end, 10);
++    if (!*s || *end || !value || value > 536870912) fail("invalid heap setting");
++    return (size_t)value;
++}
++static void initialize(void) {
++    if (space[0]) return;
++    size_t page = (size_t)sysconf(_SC_PAGESIZE);
++    capacity = setting("GC_PILOT_HEAP", 1048576);
++    capacity = (capacity + page - 1) / page * page;
++    stress = getenv("GC_PILOT_STRESS") != NULL;
++    protect_old = getenv("GC_PILOT_PROTECT") != NULL;
++    for (int i = 0; i < 2; ++i) {
++        space[i] = mmap(NULL, capacity, PROT_READ | PROT_WRITE,
++                        MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
++        starts[i] = calloc(capacity / 8, 1);
++        if (space[i] == MAP_FAILED || !starts[i]) fail("cannot reserve semispaces");
++    }
++}
++void mdk_gc_enter(Frame *frame, uint64_t *slots, uint64_t count) {
++    frame->previous = roots;
++    frame->slots = slots;
++    frame->count = count;
++    roots = frame;
++}
++void mdk_gc_leave(Frame *frame) {
++    if (roots != frame) fail("unbalanced root frame");
++    roots = frame->previous;
++}
++static uint64_t forward(uint64_t word) {
++    if (word & 1) return word;
++    uintptr_t base = (uintptr_t)space[active];
++    uintptr_t p = (uintptr_t)word;
++    if (p < base + offsetof(Object, data) || p >= base + used ||
++        (p - base) % 8 || !starts[active][(p - base) / 8])
++        fail("root or field is not a managed record base");
++    Object *old = (Object *)(p - offsetof(Object, data));
++    if (old->forwarded) return old->forwarded;
++    size_t bytes = object_bytes(old->fields);
++    if (bytes > capacity - copied) fail("live set exceeds semispace");
++    Object *fresh = (Object *)(space[1 - active] + copied);
++    memcpy(fresh, old, bytes);
++    fresh->forwarded = 0;
++    starts[1 - active][(copied + offsetof(Object, data)) / 8] = 1;
++    copied += bytes;
++    old->forwarded = (uintptr_t)fresh->data;
++    return old->forwarded;
++}
++static void collect(void) {
++    int next = 1 - active;
++    if (mprotect(space[next], capacity, PROT_READ | PROT_WRITE)) fail("cannot unprotect destination");
++    memset(starts[next], 0, capacity / 8);
++    copied = 0;
++    for (Frame *f = roots; f; f = f->previous)
++        for (uint64_t i = 0; i < f->count; ++i) {
++            ++root_visits;
++            f->slots[i] = forward(f->slots[i]);
++        }
++    size_t scan = 0;
++    while (scan < copied) {
++        Object *o = (Object *)(space[next] + scan);
++        for (uint64_t i = 0; i < o->fields; ++i)
++            o->data[i + 1] = forward(o->data[i + 1]);
++        scan += object_bytes(o->fields);
++    }
++    if (scan != copied) fail("corrupt record layout");
++    copied_bytes += copied;
++    if (copied > peak_live) peak_live = copied;
++    memset(space[active], 0xa4, used);
++    if (protect_old && mprotect(space[active], capacity, PROT_NONE)) fail("cannot protect evacuated space");
++    active = next;
++    used = copied;
++    ++collections;
++}
++void *mdk_gc_alloc_record(uint64_t fields) {
++    initialize();
++    size_t bytes = object_bytes(fields);
++    if (bytes > capacity) fail("record exceeds semispace");
++    if (stress || bytes > capacity - used) collect();
++    if (bytes > capacity - used) fail("live set leaves no allocation space");
++    Object *o = (Object *)(space[active] + used);
++    memset(o, 0, bytes);
++    o->fields = fields;
++    starts[active][(used + offsetof(Object, data)) / 8] = 1;
++    used += bytes;
++    ++allocations;
++    requested += (fields + 1) * 8;
++    return o->data;
++}
++
++/* Only this startup/output surface is reachable in the validated subset. */
++void mdk_set_args(int argc, char **argv) { (void)argc; (void)argv; }
++void mdk_print_int(int64_t value) { printf("%" PRId64 "\n", value); }
++void mdk_print_bool(int64_t value) { puts(value ? "True" : "False"); }
++_Noreturn void mdk_int_overflow_at(int64_t op, int64_t a, int64_t b, int64_t site) {
++    (void)a; (void)b; (void)op; (void)site;
++    fail("integer overflow");
++    abort();
++}
++_Noreturn void mdk_int_overflow(int64_t op, int64_t a, int64_t b) {
++    mdk_int_overflow_at(op, a, b, 0);
++}
++extern int mdk_program_main(int, char **);
++int main(int argc, char **argv) {
++    int rc = mdk_program_main(argc, argv);
++    if (roots) fail("root frame escaped program return");
++    const char *path = getenv("GC_PILOT_STATS");
++    if (path) {
++        FILE *out = fopen(path, "w");
++        if (!out) fail("cannot open statistics");
++        fprintf(out, "{\"allocations\":%" PRIu64 ",\"requested_bytes\":%" PRIu64
++                     ",\"collections\":%" PRIu64 ",\"copied_bytes\":%" PRIu64
++                     ",\"root_visits\":%" PRIu64 ",\"peak_live_bytes\":%" PRIu64 "}\n",
++                allocations, requested, collections, copied_bytes, root_visits, peak_live);
++        if (fclose(out)) fail("cannot write statistics");
++    }
++    for (int i = 0; i < 2; ++i) if (space[i]) {
++        munmap(space[i], capacity);
++        free(starts[i]);
++    }
++    return rc;
++}
