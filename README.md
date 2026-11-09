@@ -94,11 +94,18 @@ OCaml, opam, or dune. You also need `make`, `git`, and `gunzip` (the cold build
 unpacks the checked-in IR seed with it).
 
 ```sh
-# Debian / Ubuntu
-sudo apt install clang libgc-dev
+# Debian / Ubuntu (LLVM 21 packages from apt.llvm.org if absent in your distro)
+sudo apt install clang-21 lld-21 llvm-21 libgc-dev
+export PATH="/usr/lib/llvm-21/bin:$PATH"
+export CC=/usr/lib/llvm-21/bin/clang
+export MEDAKA_LLVM_BINDIR=/usr/lib/llvm-21/bin
 # macOS
 brew install bdw-gc
 ```
+
+Linux development and CI use LLVM 21 with matching LLD. Versioned packages are
+available from [LLVM's package repository](https://apt.llvm.org/); macOS uses
+Apple Clang.
 
 ```sh
 git clone https://github.com/MedakaLang/medaka
