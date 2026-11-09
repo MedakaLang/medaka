@@ -44,6 +44,10 @@ instructions,cycles` and `/usr/bin/time -v`; emission has one pair. The shared b
 also ran diagnostics, so instruction counts are the primary signal and minimum
 CPU time is descriptive, not an isolated latency result.
 
+These measurements predate the dictionary-specialization change in #5000. The
+integration with that change reruns semantic and allocation-budget checks; the
+whole-workload numbers here describe the pinned comparison above.
+
 | Workload | Instructions before → after (median) | Change | CPU seconds before → after (minimum) |
 |---|---:|---:|---:|
 | Check `compiler/driver/medaka_cli.mdk` | 194.859 B → 148.487 B | −23.80% | 42.90 → 35.89 |
@@ -161,6 +165,66 @@ with unchanged user syntax. That experiment must measure a whole-workload win
 after root/barrier costs, preserve tail calls and C-runtime references, and include
 retained-data controls before a collector replacement is justified. This screen
 does not provide that evidence.
+
+## 2026-11-08 — Bounded dictionary specialization
+
+`ir/core_specialize.mdk` copies small recursive functions at saturated calls with
+a closed, prerequisite-free dictionary. It retains the generic ABI and source
+runtime-type facts, resolves direct uses of that given, and redirects recursion
+only when the witness is unchanged. Limits cap workers per function, total workers
+and copied expression nodes. Generic bodies remain available; original
+prelude and impl bodies remain program-independent. The design and precedents are
+in `archive/design/DICTIONARY-SPECIALIZATION-MVP.md`.
+
+**Reproduce:** run `python3 scripts/bench_dictionary_specialize.py --medaka
+<absolute compiler path> --output <fresh output directory>` for each arm. It
+records compiler/emitter/fixture hashes, uses Callgrind with a 2 GiB initial GC
+heap, and subtracts each mode's zero-iteration instruction count from its
+100,000-iteration count. Checksums are independently pinned. Both compilers were
+built in their own trees; baseline is `59dd0e71285ec0b372f53d47ab0034abfe9a4984`.
+The optimized emitter was force-rebuilt twice before the final measurement.
+
+The fixture contains *reachable String and Int callers* of the same `map.get`.
+An initial String-only control was already devirtualized by LLVM: generic and
+manual lookup differed by less than 0.01% in instructions and both allocated
+zero bytes. Wall-clock differences on the loaded machine were misleading. With
+the second dictionary, baseline machine code retained an indirect method call
+per comparison and allocated the successful `Some` result. Specialization lets
+LLVM eliminate both.
+
+| Measure | Baseline | Specialized |
+|---|---:|---:|
+| String generic lookup, instructions after setup subtraction | 96,176,451 | 62,321,129 |
+| String handwritten control, instructions after setup subtraction | 62,258,159 | 62,314,443 |
+| String generic lookup, allocated bytes inside measured loop | 2,560,000 | 0 |
+| String handwritten control, allocated bytes inside measured loop | 0 | 0 |
+| Int generic lookup, instructions after setup subtraction | 50,554,337 | 27,004,275 |
+| Native executable bytes | 222,912 | 218,384 |
+| Emitted LLVM IR bytes | 827,570 | 845,945 |
+
+String lookup uses **35.2% fewer instructions**, matches handwritten descent, and
+allocates nothing in this loop. Int lookup uses **46.6% fewer instructions**.
+String `has` is a negative control: its one dictionary was already optimized.
+The binary shrinks about 2%, while input LLVM IR grows about 2.2%; cloning costs
+IR even when later optimization shrinks machine code. Build seconds are recorded
+but the single runs under shared-machine load do not establish a timing change.
+These are workload-specific results, not a claim of a 35% faster compiler.
+
+The compiler's `omLookup` and `omHasKey` now delegate to stdlib `get` and `has`,
+removing their handwritten String tree descent.
+
+**Compiler controls:** `medaka check` on the same fixture, under Callgrind with
+the same pinned heap, uses 1,313,509,662 instructions before and 1,321,249,057
+after (**+0.59%**), with identical signature output and no diagnostics. This
+checks the compiler's own generated code and stdlib delegation; `check` does not
+run the new Core pass. A direct optimized-emitter run uses 1,865,435,694
+instructions; inclusive Callgrind attribution gives `specializeWith` 2,048,350
+(**0.11%**). This measures the pass's
+cost on this fixture, not a universal bound.
+The compiler executable itself changes from 15,433,584 to 15,382,360 bytes, and
+the emitter from 8,842,768 to 8,800,992 bytes with the same build settings.
+
+---
 
 ## 2026-11-02 — Method tables: dictionary dispatch (#4786)
 
