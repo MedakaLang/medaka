@@ -1,0 +1,122 @@
+[
+  {
+    "arm": "bench-ordinary-inline-boehm",
+    "stdout": "251432\n",
+    "stats": "allocations=0\n"
+  },
+  {
+    "arm": "bench-ordinary-noinline-boehm",
+    "stdout": "251432\n",
+    "stats": "allocations=7000\n"
+  },
+  {
+    "arm": "bench-managed-inline-boehm",
+    "stdout": "251432\n",
+    "stats": "allocations=0\n"
+  },
+  {
+    "arm": "bench-managed-inline-copy",
+    "stdout": "251432\n",
+    "stats": "allocations=0 collections=0 copied=0 roots=0 frames=0\n"
+  },
+  {
+    "arm": "bench-managed-noinline-boehm",
+    "stdout": "251432\n",
+    "stats": "allocations=7000\n"
+  },
+  {
+    "arm": "bench-managed-noinline-copy",
+    "stdout": "251432\n",
+    "stats": "allocations=7000 collections=7000 copied=288000 roots=23000 frames=18000\n"
+  },
+  {
+    "arm": "graph-ordinary-inline-boehm",
+    "stdout": "146716\n",
+    "stats": "allocations=0\n"
+  },
+  {
+    "arm": "graph-ordinary-noinline-boehm",
+    "stdout": "146716\n",
+    "stats": "allocations=4000\n"
+  },
+  {
+    "arm": "graph-managed-inline-boehm",
+    "stdout": "146716\n",
+    "stats": "allocations=0\n"
+  },
+  {
+    "arm": "graph-managed-inline-copy",
+    "stdout": "146716\n",
+    "stats": "allocations=0 collections=0 copied=0 roots=0 frames=0\n"
+  },
+  {
+    "arm": "graph-managed-noinline-boehm",
+    "stdout": "146716\n",
+    "stats": "allocations=4000\n"
+  },
+  {
+    "arm": "graph-managed-noinline-copy",
+    "stdout": "146716\n",
+    "stats": "allocations=4000 collections=4000 copied=200000 roots=6000 frames=8000\n"
+  },
+  {
+    "arm": "branch-ordinary-inline-boehm",
+    "stdout": "128204\n",
+    "stats": "allocations=2000\n"
+  },
+  {
+    "arm": "branch-ordinary-noinline-boehm",
+    "stdout": "128204\n",
+    "stats": "allocations=4000\n"
+  },
+  {
+    "arm": "branch-managed-inline-boehm",
+    "stdout": "128204\n",
+    "stats": "allocations=2000\n"
+  },
+  {
+    "arm": "branch-managed-inline-copy",
+    "stdout": "128204\n",
+    "stats": "allocations=2000 collections=2000 copied=32000 roots=1000 frames=2000\n"
+  },
+  {
+    "arm": "branch-managed-noinline-boehm",
+    "stdout": "128204\n",
+    "stats": "allocations=4000\n"
+  },
+  {
+    "arm": "branch-managed-noinline-copy",
+    "stdout": "128204\n",
+    "stats": "allocations=4000 collections=4000 copied=128000 roots=6000 frames=8000\n"
+  },
+  {
+    "arm": "boolean-ordinary-inline-boehm",
+    "stdout": "512\n",
+    "stats": "allocations=2000\n"
+  },
+  {
+    "arm": "boolean-ordinary-noinline-boehm",
+    "stdout": "512\n",
+    "stats": "allocations=2000\n"
+  },
+  {
+    "arm": "boolean-managed-inline-boehm",
+    "stdout": "512\n",
+    "stats": "allocations=2000\n"
+  },
+  {
+    "arm": "boolean-managed-inline-copy",
+    "stdout": "512\n",
+    "stats": "allocations=2000 collections=2000 copied=32000 roots=1000 frames=2000\n"
+  },
+  {
+    "arm": "boolean-managed-noinline-boehm",
+    "stdout": "512\n",
+    "stats": "allocations=2000\n"
+  },
+  {
+    "arm": "boolean-managed-noinline-copy",
+    "stdout": "512\n",
+    "stats": "allocations=2000 collections=2000 copied=32000 roots=1000 frames=4000\n"
+  }
+]
