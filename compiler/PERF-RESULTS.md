@@ -30,6 +30,19 @@ gate state, and the numbers (min-of-N, single-threaded, quiet machine).
 
 ## 2026-11-08 — Bounded dictionary specialization
 
+The subsequent [real-workload experiment](../archive/findings/dictionary-specialization/FINDINGS.md)
+adds an opt-in selection report and compares the same merged compiler with only
+specialization disabled. On a real compiler front-end workload it saves 7.52%
+of Callgrind instructions, but only 0.021% of allocated bytes; executable size
+grows 0.48%. PDS incremental MST insertion has no useful instruction or
+allocation benefit. Global budgets are not exhausted; the per-function cap
+rejects RegKey map operations. Measured warm builds were slower under changing
+shared-host load, so the report does not attribute that increase to the pass.
+LLVM already devirtualizes the rejected RegKey get's outer comparison in the
+remaining generic function. The report recommends retaining current selection,
+budgets and shapes; any expansion must beat that residual code and resolve
+compilation cost under stable load.
+
 `ir/core_specialize.mdk` copies small recursive functions at saturated calls with
 a closed, prerequisite-free dictionary. It retains the generic ABI and source
 runtime-type facts, resolves direct uses of that given, and redirects recursion

@@ -28,6 +28,8 @@ import ir.core_specialize.{
 import types.symbol_origins.{CoreSymbolOrigins(..), SymbolOrigin(..)}
 import support.ordmap.{omEmpty, omInsert}
 import support.util.{startsWith}
+import string.{lines, split, contains}
+import list.{head}
 
 undecidedCall : CallSite
 undecidedCall = CallSite CallDynamic False
@@ -488,6 +490,11 @@ test "report records budget rejection in original selection order" =
   let budget = { defaultSpecializeBudget | maxWorkers = 1 }
   let (out, text) = specializeWithReport budget [] p
   expectAll [
+    expectEqual
+      ["selected", "worker-limit", "reused"]
+      (map
+        (line => optionOr "" (head (split " " line)))
+        (filter (contains "caller=\"main\"") (lines text))),
     expectEqual
       (cprogramToSexp (specializeWith budget [] p))
       (cprogramToSexp out),

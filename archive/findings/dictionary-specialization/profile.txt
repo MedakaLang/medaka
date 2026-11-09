@@ -1,0 +1,94 @@
+Dictionary specialization: controlled Callgrind attribution
+
+Raw Callgrind files are produced by scripts/bench_dictionary_workloads.py. The
+small extract below does not include them; regenerate with the toolchain and
+inputs in before.json / after.json. SHA-256 of raw files:
+
+before compiler: 5c4950aec9cc2dbec91f11eaadb0e17b8f5d8bcd192500936ecb107011994185
+before pds: 1e9ab525243c58f3c04214cd7fea650e4b4d19450c76bc453b115be4676701c1
+after compiler: a40943d4bc5c8111f3b19087b6e16c741b1477103ae01e3bad350a3957267fc9
+after pds: e02864701dea972d293d3aff448a7ed98b9b838a83cd93410e16503a4a5ba343
+
+Commands used (run once for each arm and workload):
+  callgrind_annotate --inclusive=no --threshold=100 <arm>/<compiler|pds>.callgrind
+  callgrind_annotate --inclusive=yes --threshold=100 <arm>/<compiler|pds>.callgrind
+  python3 profile_extract.py <arm>/compiler.callgrind
+
+The extractor below decodes LLVM hex-encoded function names and totals matching
+callgraph edges. The annotate output was likewise decoded with bytes.fromhex.
+Ir numbers attributed exclusively to a function exclude callees. Inclusive edge
+totals can overlap through recursion and must not be summed as savings. The PDS
+profile has no separate observed generic map.get/set or selected map worker
+symbols; LLVM inlining, elimination or lack of execution can cause that.
+
+before compiler: exclusive Ir
+568,453,716 ( 7.65%) m6d6170__get
+368,906,177 ( 4.97%) m6d6170__set
+69,868,313 ( 0.94%) m6d6170__set
+before compiler: matching incoming edges
+m6d6170__get -> RegKey.compare edge calls= 249299 inclusive Ir= 61483547
+m6d6170__set -> RegKey.compare edge calls= 8033 inclusive Ir= 2357839
+
+after compiler: exclusive Ir
+568,537,715 ( 8.28%) $specialize$12:m6d6170__get17:core::Ord|String|19:16:core::Eq|String|
+366,275,593 ( 5.33%) $specialize$12:m6d6170__set17:core::Ord|String|19:16:core::Eq|String|
+67,987,871 ( 0.99%) $specialize$12:m6d6170__set17:core::Ord|String|19:16:core::Eq|String|
+13,546,658 ( 0.20%) m6d6170__get
+3,018,249 ( 0.04%) $specialize$12:m6d6170__set14:core::Ord|Int|16:13:core::Eq|Int|
+2,506,740 ( 0.04%) $specialize$12:m6d6170__set14:core::Ord|Int|16:13:core::Eq|Int|
+490,826 ( 0.01%) m6d6170__set
+75,676 ( 0.00%) m6d6170__set
+after compiler: matching incoming edges
+$specialize$12:m6d6170__get17:core::Ord|String|19:16:core::Eq|String| external calls= 2757910 inclusive Ir= 1020051397
+$specialize$12:m6d6170__set14:core::Ord|Int|16:13:core::Eq|Int| external calls= 56076 inclusive Ir= 24794829
+$specialize$12:m6d6170__set14:core::Ord|Int|16:13:core::Eq|Int| recursive calls= 60763 inclusive Ir= 45103795
+$specialize$12:m6d6170__set17:core::Ord|String|19:16:core::Eq|String| external calls= 1046321 inclusive Ir= 1880134696
+$specialize$12:m6d6170__set17:core::Ord|String|19:16:core::Eq|String| recursive calls= 5908870 inclusive Ir= 5964870466
+m6d6170__set -> RegKey.compare edge calls= 8033 inclusive Ir= 2357210
+
+The missing Int map.get worker has no separately observable symbol; this does
+not prove it is cold. A RegKey slot edge may likewise disappear when inlined.
+
+profile_extract.py:
+```python
+import re
+import sys
+from pathlib import Path
+lines=Path(sys.argv[1]).read_text().splitlines()
+ids={}
+for line in lines:
+    m=re.match(r'(?:c?fn)=\((\d+)\) (.+)',line)
+    if m: ids[m[1]]=m[2]
+def name(raw):
+    m=re.match(r'(?:\((\d+)\)(?: (.*))?|(.*))',raw)
+    x=(m[2] or ids.get(m[1],'')) if m[1] else m[3]
+    m=re.search(r'mdk\.user\.([0-9a-f]+)',x)
+    if m:
+        try: return bytes.fromhex(m[1]).decode()
+        except ValueError: pass
+    return x
+caller=callee=''
+rows={}
+for i,line in enumerate(lines):
+    if line.startswith('fn='): caller=name(line[3:])
+    if line.startswith('cfn='): callee=name(line[4:])
+    if line.startswith('calls='):
+        if callee.startswith('$specialize$') and ('m6d6170__get' in callee or 'm6d6170__set' in callee):
+            calls=int(line.split()[0][6:]); instructions=int(lines[i+1].split()[-1]); kind='recursive' if caller==callee else 'external'; k=(callee,kind); old=rows.get(k,(0,0)); rows[k]=(old[0]+calls,old[1]+instructions)
+        if caller in ('m6d6170__get','m6d6170__set') and '74797065732e72656769737472792e5265674b6579' in callee:
+            calls=int(line.split()[0][6:]); instructions=int(lines[i+1].split()[-1]); k=(caller+' -> RegKey.compare','edge'); old=rows.get(k,(0,0)); rows[k]=(old[0]+calls,old[1]+instructions)
+for (symbol,kind),(calls,instructions) in sorted(rows.items()): print(symbol,kind,'calls=',calls,'inclusive Ir=',instructions)
+```
+
+Generic map.get disassembly (the binary hashes are in before.json / after.json):
+
+  objdump -d --disassemble=mdk.user.6d3664363137305f5f676574 <arm>/profile_modules
+  objdump -d --disassemble=mdk.impl.4c697374.636f6d70617265 <after>/profile_modules
+
+The baseline generic map.get has an indirect call at +0x94. In the optimized
+binary generic map.get has no indirect call; it invokes List.compare directly
+with dictionary cells for the RegKey implementation. The outer method call has
+been devirtualized/inlined. List.compare still contains an indirect call, so this
+does not establish that every nested comparison is direct. This observation is
+specific to these binaries and inputs; a rejected RegKey worker is not by itself
+evidence of a wasted slot.
