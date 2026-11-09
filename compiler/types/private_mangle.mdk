@@ -726,7 +726,7 @@ unitFnExports fnSyms methods ((mid, _), (_, exp)) =
 
 -- `origins` holds each name's origins in surface order.  An interface method of
 -- its declaring module yields to a later origin, as the front end binds the later function
--- over it (`W-IMPORT-METHOD-SHADOW`); any other first origin decides, and gives a
+-- over it (`docs/spec/SHADOW-SEMANTICS.md` L2); any other first origin decides, and gives a
 -- row only if it is a function symbol, so an extern carried ahead of a function
 -- keeps the name an extern, as the front end binds it.  A name with no recorded
 -- origin is declared by the module that exports it.

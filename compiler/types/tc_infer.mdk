@@ -427,12 +427,16 @@ infer env (EDoOrigin l e) =
 infer _env _ = panic "typecheck: unsupported expression"
 
 -- is this lowered do-chain a `defer` block?  Its head callee is the tagged
--- `deferThen` (see `callAndThen` in desugar.mdk).
+-- `deferThen` (see `callAndThen` in desugar.mdk), seen unmarked or, once the
+-- mark pass has run, as the marked method occurrence.
 doChainIsDeferred : Expr -> Bool
 doChainIsDeferred (EApp f _) = doChainIsDeferred f
 doChainIsDeferred (ELoc _ e) = doChainIsDeferred e
 doChainIsDeferred (EDoOrigin _ (EVar x)) = isPreludeSpelling "deferThen" x
 doChainIsDeferred (EDoOrigin _ (EVarId x _)) = isPreludeSpelling "deferThen" x
+doChainIsDeferred (EDoOrigin _ (EMethodAt x _ _)) =
+  isPreludeSpelling "deferThen" x
+doChainIsDeferred (EDoOrigin _ (EDictAt x _)) = isPreludeSpelling "deferThen" x
 doChainIsDeferred _ = False
 
 inferArrayLit : TcEnv -> List Expr -> Mono

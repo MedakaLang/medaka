@@ -51,6 +51,7 @@ import types.tc_infer.{
   checkMatchChecks,
   checkWideLiterals,
   declareRigidVars,
+  doChainIsDeferred,
   infer,
   inferBindingChecked,
   inferMemberClauses,
@@ -1937,3 +1938,23 @@ main = match 'c'
     "T-TYPE-MISMATCH",
   ],
 ]
+
+-- ── which herald a lowered do-chain carries ──
+
+-- The head of a lowered chain: the herald's callee inside `EDoOrigin`, applied to a statement.
+loweredChain : Expr -> Expr
+loweredChain callee = EApp (EDoOrigin (Loc "m.mdk" 1 1 1 1) callee) (ELit LUnit)
+
+test "a chain is deferred exactly when its callee is deferThen, unmarked or marked" =
+  let ev = EvId "m" 0
+  expectEqual
+    [True, True, True, True, False, False, False]
+    [
+      doChainIsDeferred (loweredChain (EVar "deferThen")),
+      doChainIsDeferred (loweredChain (EVarId "deferThen" 1)),
+      doChainIsDeferred (loweredChain (EMethodAt "deferThen" "deferThen" ev)),
+      doChainIsDeferred (loweredChain (EDictAt "deferThen" ev)),
+      doChainIsDeferred (loweredChain (EVar "andThen")),
+      doChainIsDeferred (loweredChain (EMethodAt "andThen" "andThen" ev)),
+      doChainIsDeferred (loweredChain (EDictAt "andThen" ev)),
+    ]

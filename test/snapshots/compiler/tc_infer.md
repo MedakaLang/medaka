@@ -1,5 +1,5 @@
 # META
-source_lines=2886
+source_lines=2890
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_infer: the expression inference recursion (variables, application, lambda, let and rec-let,
@@ -431,12 +431,16 @@ infer env (EDoOrigin l e) =
 infer _env _ = panic "typecheck: unsupported expression"
 
 -- is this lowered do-chain a `defer` block?  Its head callee is the tagged
--- `deferThen` (see `callAndThen` in desugar.mdk).
+-- `deferThen` (see `callAndThen` in desugar.mdk), seen unmarked or, once the
+-- mark pass has run, as the marked method occurrence.
 doChainIsDeferred : Expr -> Bool
 doChainIsDeferred (EApp f _) = doChainIsDeferred f
 doChainIsDeferred (ELoc _ e) = doChainIsDeferred e
 doChainIsDeferred (EDoOrigin _ (EVar x)) = isPreludeSpelling "deferThen" x
 doChainIsDeferred (EDoOrigin _ (EVarId x _)) = isPreludeSpelling "deferThen" x
+doChainIsDeferred (EDoOrigin _ (EMethodAt x _ _)) =
+  isPreludeSpelling "deferThen" x
+doChainIsDeferred (EDoOrigin _ (EDictAt x _)) = isPreludeSpelling "deferThen" x
 doChainIsDeferred _ = False
 
 inferArrayLit : TcEnv -> List Expr -> Mono
@@ -2965,6 +2969,8 @@ peelOntoParams dyn (Some src) patTypes pats =
 (DFunDef false "doChainIsDeferred" ((PCon "ELoc" PWild (PVar "e"))) (EApp (EVar "doChainIsDeferred") (EVar "e")))
 (DFunDef false "doChainIsDeferred" ((PCon "EDoOrigin" PWild (PCon "EVar" (PVar "x")))) (EApp (EApp (EVar "isPreludeSpelling") (ELit (LString "deferThen"))) (EVar "x")))
 (DFunDef false "doChainIsDeferred" ((PCon "EDoOrigin" PWild (PCon "EVarId" (PVar "x") PWild))) (EApp (EApp (EVar "isPreludeSpelling") (ELit (LString "deferThen"))) (EVar "x")))
+(DFunDef false "doChainIsDeferred" ((PCon "EDoOrigin" PWild (PCon "EMethodAt" (PVar "x") PWild PWild))) (EApp (EApp (EVar "isPreludeSpelling") (ELit (LString "deferThen"))) (EVar "x")))
+(DFunDef false "doChainIsDeferred" ((PCon "EDoOrigin" PWild (PCon "EDictAt" (PVar "x") PWild))) (EApp (EApp (EVar "isPreludeSpelling") (ELit (LString "deferThen"))) (EVar "x")))
 (DFunDef false "doChainIsDeferred" (PWild) (EVar "False"))
 (DTypeSig false "inferArrayLit" (TyFun (TyCon "TcEnv") (TyFun (TyApp (TyCon "List") (TyCon "Expr")) (TyCon "Mono"))))
 (DFunDef false "inferArrayLit" ((PVar "env") (PVar "es")) (EBlock (DoLet false false (PVar "elem") (EApp (EApp (EApp (EVar "joinValueTypes") (EFieldAccess (EVar "env") "teDyn")) (EVar "JoinArray")) (EApp (EApp (EVar "inferProduced") (EVar "env")) (EVar "es")))) (DoExpr (EApp (EApp (EVar "TApp") (EApp (EVar "tconBuiltin") (ELit (LString "Array")))) (EVar "elem")))))
@@ -3438,6 +3444,8 @@ peelOntoParams dyn (Some src) patTypes pats =
 (DFunDef false "doChainIsDeferred" ((PCon "ELoc" PWild (PVar "e"))) (EApp (EVar "doChainIsDeferred") (EVar "e")))
 (DFunDef false "doChainIsDeferred" ((PCon "EDoOrigin" PWild (PCon "EVar" (PVar "x")))) (EApp (EApp (EVar "isPreludeSpelling") (ELit (LString "deferThen"))) (EVar "x")))
 (DFunDef false "doChainIsDeferred" ((PCon "EDoOrigin" PWild (PCon "EVarId" (PVar "x") PWild))) (EApp (EApp (EVar "isPreludeSpelling") (ELit (LString "deferThen"))) (EVar "x")))
+(DFunDef false "doChainIsDeferred" ((PCon "EDoOrigin" PWild (PCon "EMethodAt" (PVar "x") PWild PWild))) (EApp (EApp (EVar "isPreludeSpelling") (ELit (LString "deferThen"))) (EVar "x")))
+(DFunDef false "doChainIsDeferred" ((PCon "EDoOrigin" PWild (PCon "EDictAt" (PVar "x") PWild))) (EApp (EApp (EVar "isPreludeSpelling") (ELit (LString "deferThen"))) (EVar "x")))
 (DFunDef false "doChainIsDeferred" (PWild) (EVar "False"))
 (DTypeSig false "inferArrayLit" (TyFun (TyCon "TcEnv") (TyFun (TyApp (TyCon "List") (TyCon "Expr")) (TyCon "Mono"))))
 (DFunDef false "inferArrayLit" ((PVar "env") (PVar "es")) (EBlock (DoLet false false (PVar "elem") (EApp (EApp (EApp (EVar "joinValueTypes") (EFieldAccess (EVar "env") "teDyn")) (EVar "JoinArray")) (EApp (EApp (EVar "inferProduced") (EVar "env")) (EVar "es")))) (DoExpr (EApp (EApp (EVar "TApp") (EApp (EVar "tconBuiltin") (ELit (LString "Array")))) (EDictApp "elem")))))

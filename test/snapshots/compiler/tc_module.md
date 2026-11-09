@@ -3049,7 +3049,7 @@ checkModuleFullDiags gctx mid seedVars accData accAll prog =
           declEnvsHere.deModules
         ++ accData)
   -- Bug C: pass the cumulative full impl universe (core + earlier modules) as
-  -- implDecls so buildStandaloneShadows sees
+  -- implDecls so buildStandaloneShadowsGraph sees
   -- an imported standalone funDef that shadows an interface method (`map`'s `isEmpty`
   -- vs Foldable's): without it the importer-shadow set is EMPTY on the CHECK path and
   -- `isEmpty m` routes to method dispatch rather than to the standalone the importer
