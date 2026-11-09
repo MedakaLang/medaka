@@ -1,5 +1,5 @@
 # META
-source_lines=836
+source_lines=837
 stages=DESUGAR,MARK
 # SOURCE
 -- The type REPRESENTATION of the typechecker and its renderers: the monotype
@@ -703,10 +703,11 @@ tupleHeadTagTc n = "__tuple" ++ intToString n ++ "__"
 -- normalizing at each level so a linked head resolves.
 export
 spineParts : Mono -> (Mono, List Mono)
-spineParts t = match normalize t
-  TApp a b => match spineParts a
-    (h, args) => (h, args ++ [b])
-  other => (other, [])
+spineParts t = go t []
+  where
+    go t args = match normalize t
+      TApp a b => go a (b :: args)
+      other => (other, args)
 
 -- recognise a fully-saturated tuple spine (arity >= 2 — `()`/Unit stays
 -- `TCon "Unit"`, never a tuple); return its element monos in order.
@@ -927,7 +928,7 @@ ppConstraint (Constraint { constraintHead = iface, constraintArgs = tys }) =
 (DTypeSig true "tupleHeadTagTc" (TyFun (TyCon "Int") (TyCon "String")))
 (DFunDef false "tupleHeadTagTc" ((PVar "n")) (EBinOp "++" (EBinOp "++" (ELit (LString "__tuple")) (EApp (EVar "intToString") (EVar "n"))) (ELit (LString "__"))))
 (DTypeSig true "spineParts" (TyFun (TyCon "Mono") (TyTuple (TyCon "Mono") (TyApp (TyCon "List") (TyCon "Mono")))))
-(DFunDef false "spineParts" ((PVar "t")) (EMatch (EApp (EVar "normalize") (EVar "t")) (arm (PCon "TApp" (PVar "a") (PVar "b")) () (EMatch (EApp (EVar "spineParts") (EVar "a")) (arm (PTuple (PVar "h") (PVar "args")) () (ETuple (EVar "h") (EBinOp "++" (EVar "args") (EListLit (EVar "b"))))))) (arm (PVar "other") () (ETuple (EVar "other") (EListLit)))))
+(DFunDef false "spineParts" ((PVar "t")) (ELetGroup ((lgb "go" (clause ((PVar "t") (PVar "args")) (EMatch (EApp (EVar "normalize") (EVar "t")) (arm (PCon "TApp" (PVar "a") (PVar "b")) () (EApp (EApp (EVar "go") (EVar "a")) (EBinOp "::" (EVar "b") (EVar "args")))) (arm (PVar "other") () (ETuple (EVar "other") (EVar "args"))))))) (EApp (EApp (EVar "go") (EVar "t")) (EListLit))))
 (DTypeSig true "tupleSpine" (TyFun (TyCon "Mono") (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "Mono")))))
 (DFunDef false "tupleSpine" ((PVar "t")) (EMatch (EApp (EVar "spineParts") (EVar "t")) (arm (PTuple (PCon "TCon" (PVar "n") PWild) (PVar "args")) () (EIf (EBinOp "&&" (EBinOp ">=" (EApp (EVar "listLen") (EVar "args")) (ELit (LInt 2))) (EBinOp "==" (EVar "n") (EApp (EVar "tupleHeadTagTc") (EApp (EVar "listLen") (EVar "args"))))) (EApp (EVar "Some") (EVar "args")) (EVar "None"))) (arm (PTuple (PCon "TRigid" (PVar "n")) (PVar "args")) () (EIf (EBinOp "&&" (EBinOp ">=" (EApp (EVar "listLen") (EVar "args")) (ELit (LInt 2))) (EBinOp "==" (EVar "n") (EApp (EVar "tupleHeadTagTc") (EApp (EVar "listLen") (EVar "args"))))) (EApp (EVar "Some") (EVar "args")) (EVar "None"))) (arm PWild () (EVar "None"))))
 (DTypeSig true "tupleTagArity" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "Int"))))
@@ -1061,7 +1062,7 @@ ppConstraint (Constraint { constraintHead = iface, constraintArgs = tys }) =
 (DTypeSig true "tupleHeadTagTc" (TyFun (TyCon "Int") (TyCon "String")))
 (DFunDef false "tupleHeadTagTc" ((PVar "n")) (EBinOp "++" (EBinOp "++" (ELit (LString "__tuple")) (EApp (EVar "intToString") (EVar "n"))) (ELit (LString "__"))))
 (DTypeSig true "spineParts" (TyFun (TyCon "Mono") (TyTuple (TyCon "Mono") (TyApp (TyCon "List") (TyCon "Mono")))))
-(DFunDef false "spineParts" ((PVar "t")) (EMatch (EApp (EVar "normalize") (EVar "t")) (arm (PCon "TApp" (PVar "a") (PVar "b")) () (EMatch (EApp (EVar "spineParts") (EVar "a")) (arm (PTuple (PVar "h") (PVar "args")) () (ETuple (EVar "h") (EBinOp "++" (EVar "args") (EListLit (EVar "b"))))))) (arm (PVar "other") () (ETuple (EVar "other") (EListLit)))))
+(DFunDef false "spineParts" ((PVar "t")) (ELetGroup ((lgb "go" (clause ((PVar "t") (PVar "args")) (EMatch (EApp (EVar "normalize") (EVar "t")) (arm (PCon "TApp" (PVar "a") (PVar "b")) () (EApp (EApp (EVar "go") (EVar "a")) (EBinOp "::" (EVar "b") (EVar "args")))) (arm (PVar "other") () (ETuple (EVar "other") (EVar "args"))))))) (EApp (EApp (EVar "go") (EVar "t")) (EListLit))))
 (DTypeSig true "tupleSpine" (TyFun (TyCon "Mono") (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "Mono")))))
 (DFunDef false "tupleSpine" ((PVar "t")) (EMatch (EApp (EVar "spineParts") (EVar "t")) (arm (PTuple (PCon "TCon" (PVar "n") PWild) (PVar "args")) () (EIf (EBinOp "&&" (EBinOp ">=" (EApp (EVar "listLen") (EVar "args")) (ELit (LInt 2))) (EBinOp "==" (EVar "n") (EApp (EVar "tupleHeadTagTc") (EApp (EVar "listLen") (EVar "args"))))) (EApp (EVar "Some") (EVar "args")) (EVar "None"))) (arm (PTuple (PCon "TRigid" (PVar "n")) (PVar "args")) () (EIf (EBinOp "&&" (EBinOp ">=" (EApp (EVar "listLen") (EVar "args")) (ELit (LInt 2))) (EBinOp "==" (EVar "n") (EApp (EVar "tupleHeadTagTc") (EApp (EVar "listLen") (EVar "args"))))) (EApp (EVar "Some") (EVar "args")) (EVar "None"))) (arm PWild () (EVar "None"))))
 (DTypeSig true "tupleTagArity" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "Int"))))
