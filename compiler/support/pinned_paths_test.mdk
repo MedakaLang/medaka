@@ -199,19 +199,27 @@ test "a dangling-symlink list fails closed" = withScratchDir (dir =>
     None => fail "expected a fail-closed refusal")
 
 -- Root can list any directory, so mode 000 only bites for another user.
-test "an unlistable test/ directory fails closed" = withScratchDir (dir =>
-  setup dir "x.mdk\n"
-  let uid = match runVerb "id" ["-u"]
-    Ok (0, out, _) => trim out
-    _ => "unknown"
-  match runVerb "chmod" ["000", "\{dir}/test"]
-    Ok (0, _, _) =>
-      if uid == "0" then
-        pass
-      else match pinnedRefusal "\{dir}/a/y.mdk"
-        Some m => expectTextContainsAll ["cannot look in", "not rewritten"] m
-        None => fail "expected a fail-closed refusal"
-    other => panic "test setup: chmod: \{debug other}")
+test "an unlistable test/ directory fails closed" = withScratchDir
+  (dir =>
+    setup dir "x.mdk\n"
+    let uid = match runVerb "id" ["-u"]
+      Ok (0, out, _) => trim out
+      _ => "unknown"
+    match runVerb "chmod" ["000", "\{dir}/test"]
+      Ok (0, _, _) =>
+        let result =
+          if uid == "0" then
+            pass
+          else match pinnedRefusal "\{dir}/a/y.mdk"
+            Some m =>
+              expectTextContainsAll ["cannot look in", "not rewritten"] m
+            None => fail "expected a fail-closed refusal"
+        -- withScratchDir removes the tree afterwards, and a non-root `rm` cannot
+        -- enter a mode-000 directory.
+        match runVerb "chmod" ["755", "\{dir}/test"]
+          Ok (0, _, _) => result
+          other => panic "test cleanup: chmod: \{debug other}"
+      other => panic "test setup: chmod: \{debug other}")
 
 test "a target that does not exist cannot be resolved and refuses" = withScratchDir
   (dir =>
