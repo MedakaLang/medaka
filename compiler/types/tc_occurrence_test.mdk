@@ -6,10 +6,8 @@
 -- method tables and the goals an operator occurrence
 -- records (`recordBinopGoals`, `recordUnopSite`, `recordIfaceObligation`,
 -- `recordNegatedLitRange`), literal inference (`inferNumLit`), the method-occurrence
--- obligation (`mkMethodOccObl`), the obligations a standalone shadow's scheme re-records
--- (reached through `standaloneOccurrence`, which calls `recordShadowStandaloneObls`),
--- variable and standalone instantiation
--- (`instantiateVarTrackedId`, `standaloneSchemeFor`) and the ordinary-return probes
+-- obligation (`mkMethodOccObl`), variable instantiation
+-- (`instantiateVarTrackedId`) and the ordinary-return probes
 -- (`methodReturnResolutionMutationProbe`, `methodReturnTemplatePresenceProbe`).  Each test
 -- builds the module record, environment and graph it reads; none reaches the inference
 -- recursion.  `typecheck_test` drives `cellGoalInnerAliasing` (defined here), which reads the
@@ -61,7 +59,6 @@ import types.repr.{
   ppMono,
 }
 import types.tc_env.{
-  bindingWithStandalone,
   buildFlatImplEnv,
   methodRowTestIface,
   envFor,
@@ -70,8 +67,6 @@ import types.tc_env.{
 }
 import types.tc_mono.{
   monoScheme,
-  nthFunDomain,
-  schemeMono,
 }
 import types.tc_mark.{
   markGroupClauses,
@@ -99,10 +94,8 @@ import types.tc_occurrence.{
   recordBinopGoals,
   recordIfaceObligation,
   recordNegatedLitRange,
-  standaloneOccurrence,
   recordUnopSite,
   siteCellLookup,
-  standaloneSchemeFor,
   siteRouteCell,
   unopMethod,
 }
@@ -123,14 +116,11 @@ import types.tc_state.{
 }
 import types.tc_test_support.{
   at,
-  sizeScheme,
   boolM,
   fst3,
   ifaceOf,
-  inRootScope,
   intM,
   intTy,
-  readerOfLib,
   scoped,
   snd3,
   varM,
@@ -153,7 +143,6 @@ import types.tc_types.{
   PendingEntry(..),
   Provenance(..),
   SiteKind(..),
-  StandaloneOrigin(..),
   TcEnv(..),
   ValueScheme(..),
   siteFor,
@@ -259,20 +248,14 @@ export
 ordinalOf : EvId -> Int
 ordinalOf (EvId _ n) = n
 
--- A module marking that sends the names in [rp] and [an] to method occurrences, the pairs in
--- [sm] (mangled symbol, bare name) to shadow occurrences and the names in [dicts] to
--- dictionary applications.
+-- A module marking that sends the names in [rp] and [an] to method occurrences and the names
+-- in [dicts] to dictionary applications.
 export
-marking : List String ->
-  List String ->
-  List (String, String) ->
-  List String ->
-  ModuleMarking
-marking rp an sm dicts = ModuleMarking {
+marking : List String -> List String -> List String -> ModuleMarking
+marking rp an dicts = ModuleMarking {
   mmCtx = MarkCtx {
     mcRp = omFromNames rp omEmpty,
     mcAn = omFromNames an omEmpty,
-    mcSm = sm,
   },
   mmTop = omEmpty,
   mmDictSet = Ref (omFromNames dicts omEmpty),
@@ -321,16 +304,15 @@ export
 routeWord : Route -> String
 routeWord RNone = "none"
 routeWord (RDict name) = "dict:" ++ name
-routeWord (RLocal name _) = "local:" ++ name
 routeWord _ = "other"
 
 test "a method cell keeps the interface, arity, tag and impl routes it was minted with" =
   let m = scoped ()
-  let ev = mintMethodCellRaw m "Sz" (Some 2) (RLocal "f" []) [RDict "d"]
+  let ev = mintMethodCellRaw m "Sz" (Some 2) (RDict "f") [RDict "d"]
   match methodCellLookup m.mcGraph ev
     Ok c =>
       expectEqual
-        ("Sz", Some 2, "local:f", ["dict:d"])
+        ("Sz", Some 2, "dict:f", ["dict:d"])
         (
           c.ecIface.value,
           c.ecArity.value,
@@ -353,7 +335,7 @@ test "the cell stores say why they hold no cell for an id" =
 
 test "a minted site is not a miss in the site store" =
   let m = scoped ()
-  let marked = markedAs m (marking [] [] [] []) ["f"] "f x = x + y"
+  let marked = markedAs m (marking [] [] []) ["f"] "f x = x + y"
   match flatMap nodesOf (bodiesOf "f" marked)
     (_, ev) :: _ => expectEqual "" (fst (cellStoreMisses m.mcGraph ev))
     [] => expectEqual "an operator site" "none"
@@ -536,7 +518,7 @@ test "an operand that is not a literal leaves the ranges alone" =
 
 test "a literal without the prelude is a fresh variable recorded for the range check, its route unset" =
   let m = scoped ()
-  let marked = markedAs m (marking [] [] [] []) ["f"] "f = 5"
+  let marked = markedAs m (marking [] [] []) ["f"] "f = 5"
   match flatMap nodesOf (bodiesOf "f" marked)
     [(_, ev)] =>
       let t = inferNumLit (envFor m) 5 ev
@@ -589,99 +571,6 @@ test "a monomorphic scheme instantiates to its own type" =
   expectEqual
     "Int"
     (ppMono (instantiateVarTrackedId (envFor m) "n" 0 (monoScheme intM)))
-
--- The environment of [m] with `size` bound to a method layer that retains the standalone
--- scheme [scheme] it masks.
-withStandalone : ModuleCtx -> Scheme -> TcEnv
-withStandalone m scheme = extendBindings (envFor m) [
-  (
-    "size",
-    bindingWithStandalone (ordinaryEnvBinding (monoScheme boolM)) (
-      ImportedStandalone,
-      ValueScheme { vsScheme = scheme, vsDeclared = None },
-    ),
-  ),
-]
-
-test "the standalone scheme a method layer masks is recovered by name, not the method's own" =
-  let m = scoped ()
-  m.mcCells.standaloneValuesRef := omInsert "size" () omEmpty
-  expectEqual
-    (Some "Int")
-    (map
-      (s => ppMono (schemeMono s))
-      (standaloneSchemeFor (withStandalone m (monoScheme intM)) "size" ""))
-
-test "a name with no standalone and no routed symbol has no standalone scheme" =
-  let m = scoped ()
-  expectEqual
-    None
-    (map
-      (s => ppMono (schemeMono s))
-      (standaloneSchemeFor (envFor m) "size" ""))
-
--- ── the obligations of a standalone shadow ────────────────────────────────
-
--- A reader of `lib` whose scheme-obligation table holds one entry for `size`, the
--- obligation `Sizeable a` over scheme id 1.
-shadowReader : Unit -> ModuleCtx
-shadowReader _ =
-  let m = inRootScope (readerOfLib ())
-  m.mcCells.schemeObligationsRef := [
-    (
-      ("size", 0),
-      [VecObl { voIface = ifaceOf "Sizeable", voIds = [1], voArgs = [] }],
-    ),
-  ]
-  m
-
--- The parameter type the occurrence of the standalone `size` in [env] instantiated its
--- scheme to, rendered; the obligations its context re-records are over it.
-occurrenceParam : TcEnv -> Option String
-occurrenceParam env = do
-  o <- standaloneOccurrence env "size" "" None
-  map ppMono (nthFunDomain 0 o.svoInstance.mtiBody)
-
--- The (interface, arguments) of each obligation [m] has recorded.
-recorded : ModuleCtx -> List (String, List String)
-recorded m =
-  map (o => (o.pred.iface.irName, map ppMono o.pred.args)) (wAll m.mcCells.obls)
-
-test "a definer shadow's occurrence re-records its standalone's scheme obligations at the instantiation" =
-  let m = shadowReader ()
-  m.mcCells.definerShadowNamesRef := omInsert "size" () omEmpty
-  let param = occurrenceParam (withStandalone m sizeScheme)
-  expectEqual (map (p => [("Sizeable", [p])]) param) (Some (recorded m))
-
-test "an importer shadow's occurrence re-records them too" =
-  let m = shadowReader ()
-  m.mcCells.standaloneValuesRef := omInsert "size" () omEmpty
-  let param = occurrenceParam (withStandalone m sizeScheme)
-  expectEqual (map (p => [("Sizeable", [p])]) param) (Some (recorded m))
-
-test "a standalone that is no shadow records nothing, whatever the table holds" =
-  let m = shadowReader ()
-  let param = occurrenceParam (withStandalone m sizeScheme)
-  expectEqual (isSome param, []) (True, recorded m)
-
-test "a definer shadow whose scheme has no table entry records nothing" =
-  let m = shadowReader ()
-  m.mcCells.definerShadowNamesRef := omInsert "size" () omEmpty
-  m.mcCells.schemeObligationsRef := []
-  let param = occurrenceParam (withStandalone m sizeScheme)
-  expectEqual (isSome param, []) (True, recorded m)
-
-test "an importer shadow whose scheme only the cross-module table holds records those obligations" =
-  let m = shadowReader ()
-  m.mcCells.schemeObligationsRef := []
-  m.mcCells.standaloneValuesRef := omInsert "size" () omEmpty
-  m.mcGraph.crossRun.coreSchemeObligationsRef :=
-    omInsert
-      "size"
-      [VecObl { voIface = ifaceOf "Sizeable", voIds = [1], voArgs = [] }]
-      omEmpty
-  let param = occurrenceParam (withStandalone m sizeScheme)
-  expectEqual (map (p => [("Sizeable", [p])]) param) (Some (recorded m))
 
 -- ── the clause map of the mark pass ───────────────────────────────────────
 
@@ -1249,13 +1138,13 @@ cellOfGoal : List EvCell -> Obligation -> Option EvCell
 cellOfGoal cells o = match o.oDest
   EvRoute r =>
     let saved = r.value
-    r := RLocal aliasMarker []
+    r := RDict aliasMarker
     let hit = filterList (c => isAliasMarker c.ecTag.value) cells
     r := saved
     onlyCell hit
   EvRoutes rs =>
     let saved = rs.value
-    rs := [RLocal aliasMarker []]
+    rs := [RDict aliasMarker]
     let hit =
       filterList
         (c => anyList isAliasMarker (c.ecImpl.value ++ c.ecMeth.value))
@@ -1271,7 +1160,7 @@ aliasMarker : String
 aliasMarker = "<inner-alias-probe>"
 
 isAliasMarker : Route -> Bool
-isAliasMarker (RLocal sym _) = sym == aliasMarker
+isAliasMarker (RDict sym) = sym == aliasMarker
 isAliasMarker _ = False
 
 innerAliases : Obligation -> EvCell -> Bool

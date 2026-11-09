@@ -6891,63 +6891,11 @@ emitMethod e env name iface siteArity (RProj r path) _implRoutes methRoutes argO
   emitMethodDispatch e env name iface siteArity (RProj r path) methRoutes argOps
 emitMethod e _env name iface siteArity RNone _implRoutes _methRoutes argOps _ =
   emitMethodArgDispatch e name iface siteArity argOps
--- S-1: a CONSTRAINED shadowing standalone was given leading dict PARAMS by
--- dictPassDecl, so its call must supply the matching dict WORDS.  Delegate to
--- emitDictApp — the SAME tested helper the ordinary CDict path uses (it prepends the
--- dict words and builds a residual PAP when the mode is partial).  Without this the
--- direct call below supplies one word too few and the program silently prints a PAP
--- heap pointer instead of the answer (the S-1 bug).
--- `dicts == []` (every unconstrained standalone, the compiler's own definer shadows
--- included) keeps the byte-identical pre-S1 direct call ⇒ the self-compile
--- fixpoint cannot move.
-emitMethod e env name _ _ (RLocal sym dicts) _implRoutes _methRoutes argOps mode =
-  let target = if sym == "" then name else sym
-  -- #1430 (S2, row 39): a RETURN-POSITION method (`zed : a`) shadowed by a module-local
-  -- standalone routes RLocal to a NULLARY top-level binding, and a nullary binding is a
-  -- value GLOBAL, never an `@mdk_<sym>` define — it is read through its global
-  -- `@mdk_g_<sym>`.  The direct call below emits `call i64
-  -- @mdk_<sym>()` unconditionally, which clang rejected with `use of undefined value
-  -- '@mdk_main__zed'` — `medaka build` exit 1 on a program `check` and `run` both accept.
-  -- `lookupVarG` is the SAME accessor `emitVar` uses for any other reference to that
-  -- binding, so the two spellings of "read this global" cannot drift.  Gated on
-  -- `isKnownFn` so every arg-position shadow (whose target IS a function) keeps the
-  -- byte-identical direct call — the compiler's own definer shadows included.
-  if isEmpty argOps && not (isKnownFn e target) then
-    lookupVarG e env target
-  else if isEmpty dicts then
-    emitCallMode
-      e
-      (LN.llvmName (LN.LUserFunction target))
-      argOps
-      mode
-      (fnRetTy e target)
-  else
-    emitDictApp e env target dicts argOps mode
 -- native backend: a method whose RESULT mentions the interface/self
 -- type variable (map/ap/andThen) returns the CONTAINER; type its
 -- RKey-dispatched result as the impl's own type (tagToLTy tag) so a
 -- downstream `++`/`::` on it dispatches list/string append.  Otherwise
 -- (scalar/element result) keep the LTInt default.
-
--- C5 (mirror eval.mdk's RLocal handling): NOT a method dispatch — the receiver has no
--- impl of this interface but an explicitly-imported/local standalone shadows the
--- method name.  Emit a DIRECT call to that standalone top-level fn (`mdk_<target>`),
--- exactly as emitApp's isKnownFn branch would for a plain call — no dispatch, no
--- dicts.  P0-18: `target` is the symbol the route CARRIES, and the `EMethodAt` beside
--- it keeps the BARE dispatch name so `implForSite` still finds the impl for a receiver
--- that has one.  Since #2809 the route names its symbol on EVERY path: typecheck seeds
--- a definer-shadow occurrence with the bare standalone name, and `private_mangle`'s
--- `mangleRoute` renames it on the emit path — so `target` reads `<mid>__name` in an
--- emitted program and the plain name off the emit path.  The `sym == ""` fallback
--- below is what a route carrying no symbol at all would take; typecheck mints no such
--- `RLocal` (`mintMethodCell ""` yields `RNone`).  The compiler's OWN definer shadows
--- reach THIS arm with their mangled symbol; the emitted direct call is
--- byte-identical to the pre-P0-18 direct `@mdk_<mid>__name` bare-EVar call (fixpoint
--- gate).  The membership is derived, not memorised — a module's own top-level function
--- whose name is also a nameable interface method — and it moves with the tree: `map`'s
--- and `hash_map`'s `toList` were members until #2769 deleted both in favour of a real
--- `impl Foldable`; `stdlib/map.mdk`'s and `stdlib/hash_map.mdk`'s `isEmpty` (against
--- `Foldable.isEmpty`) and `compiler/frontend/parser.mdk`'s `orElse` still are.
 
 -- Gap #50 (value position) — a bare method occurrence
 -- `CMethod name arity route ..` used
@@ -7018,8 +6966,7 @@ emitMethodValue e env name iface siteArity route implRoutes methRoutes =
 -- the VALUE arity the lifted method-value closure must advertise to a HOF — i.e. the
 -- number of value args the body it wraps actually consumes, which is a property of the
 -- ROUTE, not of the method name (#410): the occurrence's defined arity (the selected
--- entry's parameters for RKey, the standalone's less the dictionaries it is given for
--- RLocal).  RNone accepts only enough args to expose its runtime receiver before
+-- entry's parameters for RKey).  RNone accepts only enough args to expose its runtime receiver before
 -- per-group saturation.  RDict/RDictFwd are dispatched immediately by emitMethodValue
 -- and do not allocate this closure.
 methodValueArity : Emit -> CExpr -> Int
@@ -8498,10 +8445,6 @@ dictWordOfRoute e env x0 = go x0
     go (RDictFwd d) = dictOperand e env d
     go (RProj r path) = loadSuperPath e (go r) (receiverPath e r path)
     go RNone = "0"
-    -- S-1: RLocal's own dicts are the call's leading dict ARGS (emitted by emitMethod's
-    -- RLocal arm via emitDictApp), not a dict WITNESS for this route — so as a witness it
-    -- stays the no-op 0 dict, mirroring eval's `dictOfRoute (RLocal _ _) = VDict "" []`.
-    go (RLocal _ _) = "0"
 
 -- A projection's path.  Its first index reads a `requires` dictionary when it is
 -- past the supers of an inherited default's receiver (`core_ir_lower.

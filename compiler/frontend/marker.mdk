@@ -350,15 +350,10 @@ collectVars (ESection (SecLeft e0 _)) = collectVars e0
 -- fns EDictAt, and resolved vars EVarAt).  Missing one here would silently drop a
 -- still-reachable binding.
 collectVars (EVarAt x _) = [x]
--- P0-18: a definer-shadow EMethodAt carries the BARE dispatch name `x` AND, as its
--- pre-pass seed, the MANGLED standalone symbol `<mid>__x` (the `RLocal` fallback the
--- solver may stamp).  Emit BOTH as references so DCE keeps the standalone define
--- alive — else the `RLocal` emit calls an eliminated `@mdk_<mid>__x`
--- (undefined-symbol link error).  The seed is read, not the solved route: this walk
--- is pure and runs whether or not a solve has published, and the mark pass is the
--- sole origin of that symbol (every RLocal stamp propagates it unchanged), so the
--- seed names exactly the symbol a solved `RLocal` would.  "" (un-mangled path, or a
--- site that is no shadow) contributes nothing.
+-- An EMethodAt carries the BARE dispatch name `x` AND, as its pre-pass seed, a symbol
+-- (always "" today).  Emit BOTH as references so DCE keeps that symbol's define alive.
+-- The seed is read, not the solved route: this walk is pure and runs whether or not a
+-- solve has published.  "" contributes nothing.
 collectVars (EMethodAt x seed _) = x :: seedExtraRefs seed
 collectVars (EDictAt x _) = [x]
 -- Remaining reference-bearing forms (for soundness as a DCE reference walk; some
@@ -375,12 +370,8 @@ collectVars (EVarId x _) = [x]
 collectVars (ELit _ | ESection (SecBare _) | ENumLit _ _ _ | EWideLit _ _ _ _) =
   []
 
--- P0-18: the extra symbol an EMethodAt references beyond its bare name — the
--- mangled standalone symbol its pre-pass seed carries.
--- S-1: the RLocal dict routes need NO extra DCE root — they name dict PARAMS
--- (locals) and impl HEADS, and DCE already keeps every DImpl/DInterface whole
--- (pruning an impl would be a silent miscompile under runtime dict-passing), which
--- is exactly why RKey's nested requires-routes need no root here either.
+-- The extra symbol an EMethodAt references beyond its bare name — the symbol its
+-- pre-pass seed carries.
 seedExtraRefs : String -> List String
 seedExtraRefs "" = []
 seedExtraRefs s = [s]

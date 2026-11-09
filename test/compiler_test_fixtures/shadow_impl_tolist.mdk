@@ -12,13 +12,13 @@ import core.{Ordering(..), Debug}
 --
 -- Root cause: impl-body inference was gated OFF on the eval path
 -- (`implInferEnabled = argStampEnabled.value`, OFF for eval).  So the impl-body
--- `toList b` standalone-shadow site was never recorded for RLocal stamping — its
+-- `toList b` standalone-shadow occurrence was never settled to the standalone — its
 -- route stayed at the default RNone.  At eval, RNone `toList` on a `Bag` arg-tag-
 -- dispatched through the no-matching-tag `keepOrAll` fallback to Foldable List's
 -- `toList = identity`, returning the `Bag` unchanged → `debug`/`==` recursed
 -- forever (SIGBUS).  Fix: enable impl-body inference on the eval path too
--- (`implInferEnabled = True` in `elaborateModules`) so resolveRLocalSites stamps
--- the impl-body `toList` RLocal; eval then resolves it to the standalone.
+-- (`implInferEnabled = True` in `elaborateModules`) so L2 settles the impl-body
+-- `toList` to the standalone; eval then resolves it to the standalone.
 --
 -- The OCaml oracle accepts this file (test passes); native must match.
 

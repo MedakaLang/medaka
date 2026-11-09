@@ -33,7 +33,7 @@ error: test/error_quality_fixtures/typecheck/do_reported_once_per_region.mdk:20:
   |
 20 |   x <- Some 1
   |        ^
-error: test/error_quality_fixtures/typecheck/do_reported_once_per_region.mdk:30:7: `do` needs a value whose type implements `Thenable`, such as `Option` or `Result`; for IO sequencing use a bare indented block instead of `do`
+error: test/error_quality_fixtures/typecheck/do_reported_once_per_region.mdk:30:7: `defer` needs a value whose type implements `DeferredThenable`, such as `Async`; for `Option`, `Result` or `List` use `do` instead
   |
 30 |   x <- Some 1
   |        ^

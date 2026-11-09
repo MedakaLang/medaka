@@ -132,7 +132,7 @@ localSuffix s
 -- ── the file ────────────────────────────────────────────────────────────────
 
 formatVersion : Int
-formatVersion = 3
+formatVersion = 4
 
 -- The key an elaborated-trees file is validated against: the interface file's
 -- key with this file's own format version.

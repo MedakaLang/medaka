@@ -265,7 +265,6 @@ staticRoute (RScalar _) = True
 staticRoute RNone = True
 staticRoute (RDict _) = False
 staticRoute (RDictFwd _) = False
-staticRoute (RLocal _ _) = False
 staticRoute (RProj _ _) = False
 
 -- The name a plain head reads from its scope.

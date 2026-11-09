@@ -289,8 +289,6 @@ abstractRecordTypesRef -- abstract (opaque) record TYPE names, seeded once over 
 argDispatchIdxByIdRef -- arg-position dispatch index table, seeded once over allDecls. MODULE-QUALIFIED, not bare-name: keyed ((IfaceRef, String), Int) -- the IfaceRef half carries irOrigin, the module-identity component. #1351 L5 CONTRACT DELETED its bare-name predecessor argDispatchIdxRef ("arg-position dispatch index list, seeded once over allDecls") and this row with it; the one use of that list that was a NAME SET rather than an index lookup (the prePassDictArg argNames) is now a pure local map fst (argDispatchIndices ...), no table. Read by argDispatchOf via dispatchIdxScoped
 dictEligibleRef -- dict-eligible fn NAME list, module-path scratch set fresh per elaboration
 dictEligibleSetRef -- dict-eligible fn NAME set, OrdMap mirror of dictEligibleRef for O(log) membership
-mangledShadowMapRef -- mangled-name -> bare-method-name shadow map, emit path only (P0-18)
-mangledFunDefsPresentRef -- L3 (xmod-identity #1351 spine): graph-level Bool, the fact that this compile decl graph carries >=1 top-level funDef with its own module mangle prefix (graphCarriesMangledFunDefs). NOT a bare-name-keyed cross-module table -- it carries no key at all, just a Bool -- so the scoping question is whether one compile can observe another compile value, answered by the SAME two-part conjunction as declEnvsRef below: (a) unconditional whole-value overwrite at BOTH Module-mode driver entries (checkModulesPreambleK, elaborateModules), AND (b) no reset point in between. Unlike its sibling mangledShadowMapRef (single writer, elaborateModules only -- a pre-existing gap against this same property, out of scope here), this field is written at BOTH entries deliberately, to avoid repeating that gap
 
 promotionHarvestRef -- accumulated directly-promoted fn names across modules (#194 harvest)
 mainSchemeRef -- the entry module inferred `main` scheme; last writer (dependency-order last) wins
@@ -970,7 +968,6 @@ echo "  ok: CE block is $ce_n line(s), no elaboration-machinery call, no exclude
 #                                    left behind
 #   populateEffectDomainsGraph   -- effect-label -> domain-param registry, over
 #                                    the WHOLE import graph, before anything reads it
-#   mangledFunDefsPresentRef :=  -- graph-level "carries a mangled funDef" fact (L3, #1351 spine)
 #   declEnvsRef :=               -- the whole-graph declaration ENVELOPE, stage K (#1112 A-3.1)
 #   seedAbstractRecordTypes      -- abstract-record TYPE names; #2791's own missing row
 #   mark sets                    -- markSetsOf -- ONE fact (ARCH §E marking-on-the-
@@ -1079,7 +1076,6 @@ check_parity_row() {
 
 check_parity_row "mintGraphCtx" "mintGraphCtx inputs admitted" "mintGraphCtx"
 check_parity_row "populateEffectDomainsGraph" "populateEffectDomainsGraph gctx coreDecls modules" "populateEffectDomainsGraph"
-check_parity_row "mangledFunDefsPresentRef :=" "mangledFunDefsPresentRef :=" "mangledFunDefsPresentRef :="
 check_parity_row "declEnvsRef :=" "declEnvsRef :=" "declEnvsRef :="
 check_parity_row "seedAbstractRecordTypes" "seedAbstractRecordTypes gctx coreDecls modules" "seedAbstractRecordTypes"
 # The harvest CLEAR is the entry-only fact; `graphModuleWorker`'s per-module
@@ -1262,8 +1258,6 @@ dataParamPolarityRef W -- assoc list keyed by TabKey, identity-bearing; seeded f
 dataParamRowAtomsRef W -- assoc list keyed by TabKey, identity-bearing; seeded from deAtomsBefore
 declaredSigVarIds W -- OrdMap Unit keyed by variable id; ids are run-unique
 deferrableVarIds W -- Map keyed by variable id; ids are run-unique
-definerShadowNamesRef W -- OrdMap Unit keyed by bare name: the names this module`s own definers shadow, built per module
-definerShadowSigsRef W -- OrdMap keyed by bare name: this module`s own signatures, built per module
 determinedRowsRef W -- Map keyed by variable id; ids are run-unique
 dictAppFns W -- OrdMap keyed by function name inside this module`s own record
 displayHiddenBindersRef - -- Map keyed by authority-variable id; ids are run-unique

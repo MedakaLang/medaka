@@ -32,7 +32,6 @@ ifaceDfsCycle : ClassEnv -> Int -> Ref (Map String Unit) -> List CeRow -> CeRow 
 ifaceDfsCycleOneSuper : ClassEnv -> Int -> Ref (Map String Unit) -> List CeRow -> TyConOrigin -> String -> List String
 ifaceDfsCycleSupers : ClassEnv -> Int -> Ref (Map String Unit) -> List CeRow -> List Super -> List String
 ifaceMethodSlotKeys : List Decl -> List String
-ifaceMonoName : (IfaceRef, List Mono) -> List (String, Mono)
 importDefinersOf : GraphCtx -> String -> List Decl -> List (String, (String, String))
 importOverlayDecls : Bool -> Int -> List DeclEnvModule -> Decl -> List Decl
 importedCtorTypeDeclsFirstWins : List Decl -> Int -> List DeclEnvModule -> List Decl
@@ -81,7 +80,6 @@ reexportSchemeOblEntries : List Decl -> List ((String, String), List VecObl) -> 
 reexportedCtorDecls : GraphCtx -> Int -> List DeclEnvModule -> String -> List Decl
 reexportedOwner : String -> (String, String, Ident) -> List (String, String)
 reexportedTypeDecl : Int -> List DeclEnvModule -> String -> String -> List Decl
-regIfaceMonosOf : ConstraintReg -> List (IfaceRef, List Mono)
 registerCachedRecord : ModuleCtx -> String -> RecordInfo -> Unit
 registerCachedRows : TcEnv -> (List (String, Scheme), List (String, RecordInfo)) -> TcEnv
 registerImportOverlay : TcEnv -> List Decl -> List Decl -> TcEnv

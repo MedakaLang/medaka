@@ -1,5 +1,5 @@
 # META
-source_lines=744
+source_lines=742
 stages=DESUGAR,MARK
 # SOURCE
 import types.symbol_origins.{CoreSymbolOrigins, SymbolOrigin(..)}
@@ -159,14 +159,13 @@ public export data MethodEvidence = MethodEvidence {
 
 -- Every given dictionary name [r] reads, in order: a given's own name, the givens
 -- a dictionary built at the site nests in its requires and supers, the given a
--- projection reads, and the givens a shadowing standalone is applied to.
+-- projection reads.
 export
 givenNames : Route -> List String
 givenNames (RDict d) = [d]
 givenNames (RDictFwd d) = [d]
 givenNames (RKey _ reqs sups) = flatMap givenNames (reqs ++ sups)
 givenNames (RProj r _) = givenNames r
-givenNames (RLocal _ dicts) = flatMap givenNames dicts
 givenNames RNone = []
 givenNames (RScalar _) = []
 
@@ -179,7 +178,6 @@ isGivenRooted (RDict _) = True
 isGivenRooted (RDictFwd _) = True
 isGivenRooted (RProj _ _) = True
 isGivenRooted (RKey _ _ _) = False
-isGivenRooted (RLocal _ _) = False
 isGivenRooted RNone = False
 isGivenRooted (RScalar _) = False
 
@@ -762,7 +760,6 @@ mapStmtBinders f (CSAssign x e) = CSAssign x (mapExprBinders f e)
 (DFunDef false "givenNames" ((PCon "RDictFwd" (PVar "d"))) (EListLit (EVar "d")))
 (DFunDef false "givenNames" ((PCon "RKey" PWild (PVar "reqs") (PVar "sups"))) (EApp (EApp (EVar "flatMap") (EVar "givenNames")) (EBinOp "++" (EVar "reqs") (EVar "sups"))))
 (DFunDef false "givenNames" ((PCon "RProj" (PVar "r") PWild)) (EApp (EVar "givenNames") (EVar "r")))
-(DFunDef false "givenNames" ((PCon "RLocal" PWild (PVar "dicts"))) (EApp (EApp (EVar "flatMap") (EVar "givenNames")) (EVar "dicts")))
 (DFunDef false "givenNames" ((PCon "RNone")) (EListLit))
 (DFunDef false "givenNames" ((PCon "RScalar" PWild)) (EListLit))
 (DTypeSig true "isGivenRooted" (TyFun (TyCon "Route") (TyCon "Bool")))
@@ -770,7 +767,6 @@ mapStmtBinders f (CSAssign x e) = CSAssign x (mapExprBinders f e)
 (DFunDef false "isGivenRooted" ((PCon "RDictFwd" PWild)) (EVar "True"))
 (DFunDef false "isGivenRooted" ((PCon "RProj" PWild PWild)) (EVar "True"))
 (DFunDef false "isGivenRooted" ((PCon "RKey" PWild PWild PWild)) (EVar "False"))
-(DFunDef false "isGivenRooted" ((PCon "RLocal" PWild PWild)) (EVar "False"))
 (DFunDef false "isGivenRooted" ((PCon "RNone")) (EVar "False"))
 (DFunDef false "isGivenRooted" ((PCon "RScalar" PWild)) (EVar "False"))
 (DTypeSig true "instanceWord" (TyFun (TyCon "Route") (TyApp (TyCon "Option") (TyCon "String"))))
@@ -931,7 +927,6 @@ mapStmtBinders f (CSAssign x e) = CSAssign x (mapExprBinders f e)
 (DFunDef false "givenNames" ((PCon "RDictFwd" (PVar "d"))) (EListLit (EVar "d")))
 (DFunDef false "givenNames" ((PCon "RKey" PWild (PVar "reqs") (PVar "sups"))) (EApp (EApp (EDictApp "flatMap") (EVar "givenNames")) (EBinOp "++" (EVar "reqs") (EVar "sups"))))
 (DFunDef false "givenNames" ((PCon "RProj" (PVar "r") PWild)) (EApp (EVar "givenNames") (EVar "r")))
-(DFunDef false "givenNames" ((PCon "RLocal" PWild (PVar "dicts"))) (EApp (EApp (EDictApp "flatMap") (EVar "givenNames")) (EVar "dicts")))
 (DFunDef false "givenNames" ((PCon "RNone")) (EListLit))
 (DFunDef false "givenNames" ((PCon "RScalar" PWild)) (EListLit))
 (DTypeSig true "isGivenRooted" (TyFun (TyCon "Route") (TyCon "Bool")))
@@ -939,7 +934,6 @@ mapStmtBinders f (CSAssign x e) = CSAssign x (mapExprBinders f e)
 (DFunDef false "isGivenRooted" ((PCon "RDictFwd" PWild)) (EVar "True"))
 (DFunDef false "isGivenRooted" ((PCon "RProj" PWild PWild)) (EVar "True"))
 (DFunDef false "isGivenRooted" ((PCon "RKey" PWild PWild PWild)) (EVar "False"))
-(DFunDef false "isGivenRooted" ((PCon "RLocal" PWild PWild)) (EVar "False"))
 (DFunDef false "isGivenRooted" ((PCon "RNone")) (EVar "False"))
 (DFunDef false "isGivenRooted" ((PCon "RScalar" PWild)) (EVar "False"))
 (DTypeSig true "instanceWord" (TyFun (TyCon "Route") (TyApp (TyCon "Option") (TyCon "String"))))

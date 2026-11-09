@@ -1,0 +1,15 @@
+-- L2 rung 2 over rung 4: the own method `size` beats the wildcard-imported standalone,
+-- so `size 3` has no impl of Sizeable for Int
+import impprov.*
+
+interface Sizeable a where
+  size : a -> Int
+
+data Box = Box Int
+
+impl Sizeable Box where
+  size (Box n) = n
+
+main =
+  println (size (Box 3))
+  println (size 3)

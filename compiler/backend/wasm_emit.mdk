@@ -3579,34 +3579,6 @@ emitMethodRef prog _env _d name _ _ RNone _implRoutes _methRoutes _args _ end =
       prog
       ("wasm W5: RNone arg-tag dispatch for '" ++ name ++ "' is out of slice")
     ++ endValueW end
--- P0-18 (wasm peer of llvm_emit's emitMethod RLocal arm): NOT a method dispatch —
--- the receiver has no impl of this interface but a local/imported standalone shadows
--- the method name.  Emit a DIRECT call to that standalone top-level fn, exactly as a
--- known-fn CApp would.  `target` is the carried MANGLED symbol `<mid>__name` when
--- non-empty (the marked EMethodAt carries the bare dispatch name), else the bare name.
--- S-1 (wasm peer of llvm_emit's emitMethod RLocal emitDictApp delegation): a
--- CONSTRAINED shadowing standalone has leading dict PARAMS, so the call must push the
--- matching dict witnesses first.  Delegate to emitDictRef — the SAME tested helper the
--- ordinary CDict path uses.  Without this the raw `call` below pushes one operand too
--- few and wasm-tools rejects the module outright ("type mismatch: expected (ref eq) but
--- nothing on stack" — that "nothing" IS the missing dict word).  `dicts == []` keeps the
--- byte-identical pre-S1 direct call.
--- P1: the direct `call` below is only legal when the application is exact, as at
--- emitAppRef's CVar arm.  `inc = add 1` is the shape: `add` shadows the prelude
--- `Num.add` method name, so the marker rewrites it to `CMethod "add" (RLocal
--- "<mid>__add")` and it arrives HERE rather than at the CVar arm.  A non-exact call
--- goes through emitIndirectApp: it builds the fn's closure and applies via
--- $__mdk_apply, whose under-app arm makes the residual PAP.
-emitMethodRef prog env d name _ _ (RLocal sym dicts) _implRoutes _methRoutes args mode end =
-  let target = if sym == "" then name else sym
-  if isEmpty dicts then
-    if progFnMemberW prog target && not (isExactCall mode) then
-      emitIndirectApp prog env d (CVar target AGlobal) args end
-    else
-      let argInstrs = flatMap (a => emitRefExpr prog env d a) args
-      argInstrs ++ [callFnW prog end (userFnW target) (listLen args)]
-  else
-    emitDictRef prog env d target dicts args mode end
 emitMethodRef prog _env _d name _ _ (RScalar _) _implRoutes _methRoutes _args _ end =
   gapLP
       prog
@@ -3841,11 +3813,6 @@ routeWitness prog env d route0 = go route0
     -- call it.  It is the no-op i31 (dict tag 0), mirroring llvm_emit's
     -- `dictWordOfRoute _ _ RNone = "0"`.
     go RNone = ["i32.const 0", "ref.i31"]
-    -- S-1: RLocal's own dicts are the call's leading dict ARGS (pushed by emitMethodRef's
-    -- RLocal arm via emitDictRef), not a dict WITNESS for this route — so as a witness it
-    -- stays the no-op i31 (dict tag 0), mirroring llvm_emit's
-    -- `dictWordOfRoute (RLocal _ _) = "0"`.  RScalar (scalar-tag) likewise.
-    go (RLocal _ _) = ["i32.const 0", "ref.i31"]
     go (RScalar _) = ["i32.const 0", "ref.i31"]
 
 superFieldW : Int -> List String
@@ -3905,7 +3872,6 @@ closedDictW prog (RKey tag reqs sups) = do
   Some
     "(struct.new $dict (i32.const \{tag32}) \{constArrayW "$dictarr" fields} \{slotText} \{closureText})"
 closedDictW _ RNone = Some "(ref.i31 (i32.const 0))"
-closedDictW _ (RLocal _ _) = Some "(ref.i31 (i32.const 0))"
 closedDictW _ (RScalar _) = Some "(ref.i31 (i32.const 0))"
 closedDictW _ (RDict _ | RDictFwd _ | RProj _ _) = None
 
@@ -4240,9 +4206,7 @@ isDictRouteW (RProj _ _) = True
 isDictRouteW _ = False
 
 -- the method's USER arity for an eta-value closure: the occurrence's defined arity
--- (#410: an RLocal route forwards to a STANDALONE, so the closure exposes that
--- standalone's value arity, less the dictionaries the route supplies; an RKey route
--- the selected entry's parameters).  A route with no static arity (a runtime
+-- (an RKey route the selected entry's parameters).  A route with no static arity (a runtime
 -- dictionary) exposes the occurrence's declared arity.
 methodValueArityW : Prog -> CExpr -> Int
 methodValueArityW prog (node@(CMethod _ (MethodEvidence _ siteArity _ _ _))) =

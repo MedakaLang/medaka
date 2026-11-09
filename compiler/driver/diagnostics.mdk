@@ -2690,7 +2690,6 @@ runBuildWarnCodes : List DiagCode
 runBuildWarnCodes = [
   coherenceWarnCode,
   WPreludeMethodShadow,
-  WImportMethodShadow,
 ]
 
 export

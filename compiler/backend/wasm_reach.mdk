@@ -32,7 +32,7 @@ import support.symbol_encoding.{encodePair}
 --   * every clause body of the top-level binding named K, and
 --   * every `CImplEntry` (tagged impl clause OR interface default) whose method is K.
 -- A body's reference set is every `CVar` name, every `CMethod` name, every `CDict`
--- name, and every `RLocal` target symbol reachable structurally inside it — binder
+-- name reachable structurally inside it — binder
 -- scoping is deliberately IGNORED (a local named `x` marks a global `x`: an
 -- over-approximation that can only keep more).
 --
@@ -86,7 +86,7 @@ import ir.core_ir.{
 }
 import support.util.{filterList}
 import support.graph.{markReachable}
-import backend.emit_support.{forEachU, refsRoute}
+import backend.emit_support.{forEachU}
 import hash_map.{HashMap, new, setInPlace, has, findWithDefault}
 
 -- ── entry point ────────────────────────────────────────────────────────────
@@ -203,11 +203,9 @@ refsE (CArray es) = flatMap refsE es
 refsE (CRangeList lo hi _) = refsE lo ++ refsE hi
 refsE (CRangeArray lo hi _) = refsE lo ++ refsE hi
 refsE (CBlock stmts) = flatMap refsStmt stmts
--- a method occurrence names its METHOD KEY; its routes can additionally name a
--- shadowing standalone (RLocal).
-refsE (CMethod name (MethodEvidence _ _ route implRoutes methRoutes)) =
-  name :: flatMap refsRoute (route :: implRoutes ++ methRoutes)
-refsE (CDict name routes) = name :: flatMap refsRoute routes
+-- a method occurrence names its METHOD KEY.
+refsE (CMethod name _) = [name]
+refsE (CDict name _) = [name]
 
 refsBind : CBind -> List String
 refsBind (CBind _ clauses _ _) = flatMap refsClause clauses

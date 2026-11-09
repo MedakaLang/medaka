@@ -1,15 +1,15 @@
 entry: main.mdk
 what: an under-applied occurrence of a spelling with two admitted interface
-      declarations is one located reject in every ordering
+      declarations is accepted, with the same answer, in every ordering
 
 `amodI.IA.mth : a -> Int -> Int` and `zmodI.IZ.mth : Int -> b -> Int` are both
-admitted in the entry, and `fmodI.mth` is the imported standalone they shadow.
-`g = mth "abc"` supplies IA's receiver (argument 0) but not IZ's (argument 1), so
-IZ's impl query cannot be asked at the occurrence and no rule decides between
-the two declarations.
+nameable in the entry, and `fmodI.mth` is the imported standalone. The entry
+imports `mth` explicitly from `fmodI`, so under the lexical ladder (SHADOW-SEMANTICS.md
+L1, L2) the explicit import answers the bare name `mth` and the interface
+declarations do not compete for it: `g = mth "abc"` is the standalone applied
+to "abc", and `main` prints 99.
 
-Spec answer (SHADOW-SEMANTICS.md S2-DECL (d) bullet 2, ruled 2026-10-01):
-`T-AMBIGUOUS-SHADOW-DECL`, exit 1, on check, run and build, in every ordering.
-When the method scope still answered with the last-registered declaration, the
-answer depended on the ordering: one ordering rejected with `T-TYPE-MISMATCH` and
-another printed 99.
+No code is emitted: the program is accepted by check, run and build, and the
+answer does not depend on the import order. A reject here would have to come
+from a rule that picks between the two interface declarations; the ladder has
+no such rule.

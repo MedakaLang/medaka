@@ -846,6 +846,61 @@ table = [
     diag = "",
   },
   Row {
+    entry = "i42_importer_own_method_over_wildcard_standalone/main.mdk",
+    label =
+      "L2 rung 2 over rung 4, L5: the own method `size` beats the wildcard-imported standalone, so `size 3` has no impl of Sizeable for Int (#4950)",
+    expCheck = "REJECT",
+    expRun = "REJECT",
+    expBuild = "REJECT",
+    mode = NoValue,
+    pinned = "",
+    diag = "no impl of Sizeable for",
+  },
+  Row {
+    entry = "i42_importer_own_method_over_wildcard_standalone/withimpl.mdk",
+    label =
+      "L2 rung 2 over rung 4, L5: with `impl Sizeable Int` the own method answers 3 then 103; the standalone's 4 is never reached (#4950)",
+    expCheck = "ACCEPT",
+    expRun = "ACCEPT",
+    expBuild = "ACCEPT",
+    mode = AllExact,
+    pinned = "3\n103\n",
+    diag = "",
+  },
+  Row {
+    entry = "i43_importer_own_method_import_order/main.mdk",
+    label =
+      "L2 rung 2 over rung 4: the own method `size` beats the wildcard-imported `size : String -> Int`, so `size 1` is 101 (#4961)",
+    expCheck = "ACCEPT",
+    expRun = "ACCEPT",
+    expBuild = "ACCEPT",
+    mode = AllExact,
+    pinned = "101\n",
+    diag = "",
+  },
+  Row {
+    entry = "i43_importer_own_method_import_order/after.mdk",
+    label =
+      "L1: import order takes no part; the wildcard written after the interface still leaves the own method answering 101 (#4961)",
+    expCheck = "ACCEPT",
+    expRun = "ACCEPT",
+    expBuild = "ACCEPT",
+    mode = AllExact,
+    pinned = "101\n",
+    diag = "",
+  },
+  Row {
+    entry = "i44_importer_explicit_method_over_wildcard_standalone/main.mdk",
+    label =
+      "L2 rung 3 over rung 4: `import ifc.{size}` binds the method; the wildcard's standalone `size` is not it, so 3 then the Int impl's 30",
+    expCheck = "ACCEPT",
+    expRun = "ACCEPT",
+    expBuild = "ACCEPT",
+    mode = AllExact,
+    pinned = "3\n30\n",
+    diag = "",
+  },
+  Row {
     entry = "x1_prelude_standalone_not_left_operand.mdk",
     label =
       "L2 rung 2 over rung 5: the own method `isEven` beats the prelude standalone, so `isEven 7` has no impl (W-PRELUDE-METHOD-SHADOW stays true)",

@@ -33,14 +33,14 @@ import types.tc_types.{
   GroupCtx(..), ImplEnv(..), ImplRow, LiveGoal(..), MethodPredicateSlot(..),
   ModuleBindings(..), ModuleCtx(..), ModuleMarking(..), ModuleSeed(..),
   NumBoundary(..), NumBoundaryDisposition(..), NumGuard(..), ObligationSite(..),
-  RecordInfo(..), ScopedMember(..), ScopedScheme(..), StampCtx(..),
-  StandaloneOrigin(..), TcEnv(..), dynFor
+  RecordInfo(..), ScopedMember(..), ScopedScheme(..), StampCtx(..), TcEnv(..),
+  dynFor
 }
 import types.repr.{IfaceRef(..), Mono(..), Scheme(..), VecObl(..)}
 import map.{Map(..)}
 import support.ordmap.{
   omDelete, omEmpty, omFromNames, omFromPairs, omHasKey, omInsert, omKeys,
-  omLookup, omMapValues, OrdMap
+  omLookup, OrdMap
 }
 import types.evidence.{ScopeId(..)}
 import types.registry.{
@@ -50,14 +50,41 @@ import types.registry.{
 import types.effect_solver.{SummaryFailure}
 import types.publish.{TcDiag(..)}
 import types.tc_env.{
-  addCtor, attachStandaloneSources, bindingWithStandalone, ceLookupAt,
-  ceRowDoneKey, ceRowIface, ceRowIfaceName, ceRowLoc, ceRowOrd, ceRowSupers,
-  ceRowsVisibleAt, ctorExportsIndex, declEnvRowVisible, declEnvsOrdOf,
-  declTopFnNames, emptyMethodModulePredicateSlots, extendBindings,
-  extendLocalVar, extendMethodRows, extendTermBindings, extendVars, funDefs,
-  ieUniverseAt, ifaceMethodNames, ifaceTabKey, importedBindings, importLocFor,
-  importTableMid, legacyMethodSchemes, methodRowsByIdentity, methodSlotKey,
-  namesToSet, ordinaryEnvBinding, publicDataDecl, publicDataDecls, withCtors
+  addCtor,
+  bindingWithStandalone,
+  ceLookupAt,
+  ceRowDoneKey,
+  ceRowIface,
+  ceRowIfaceName,
+  ceRowLoc,
+  ceRowOrd,
+  ceRowSupers,
+  ceRowsVisibleAt,
+  ctorExportsIndex,
+  declEnvRowVisible,
+  declEnvsOrdOf,
+  declTopFnNames,
+  emptyMethodModulePredicateSlots,
+  extendBindings,
+  extendLocalVar,
+  extendMethodRows,
+  extendTermBindings,
+  extendVars,
+  funDefs,
+  ieUniverseAt,
+  ifaceMethodNames,
+  ifaceTabKey,
+  importedBindings,
+  importLocFor,
+  importTableMid,
+  legacyMethodSchemes,
+  methodRowsByIdentity,
+  methodSlotKey,
+  namesToSet,
+  ordinaryEnvBinding,
+  publicDataDecl,
+  publicDataDecls,
+  withCtors,
 }
 import types.tc_decls.{
   addFieldOwners, builtinClassesGo, builtinClassesOf, declEnvSeedDataUniverse,
@@ -69,8 +96,8 @@ import types.tc_scope.{
   aliasConstraintEntries, aliasMethodSpellings, aliasQualifiedMethodEntries,
   annotateImportedMethodRows, applyCtorScopeOverrides,
   applyRecordScopeOverrides, declCtorNamed, explicitCoreLocals,
-  importedMemberBindingNames, insertCtorPop, insertRecordPop,
-  methodNameDeclaredAt, pickSchemesByDecl, reportAmbiguousImportsIn,
+  importedMemberBindingNames, insertCtorPop, insertRecordPop, isPreludeMid,
+  nameableIfaceMethodSet, nameableIfaceRows, reportAmbiguousImportsIn,
   resolveMemberRows, schemeOblEntriesFor
 }
 import types.tc_mono.{
@@ -79,8 +106,7 @@ import types.tc_mono.{
   unquantifiedAuthIds
 }
 import support.util.{
-  anyList, dedup, dedupBy, filterList, isEmptyL, isNonEmptyL, listLen,
-  orElseOpt, reverseL
+  anyList, dedup, dedupBy, filterList, isNonEmptyL, listLen, orElseOpt, reverseL
 }
 import types.tc_occurrence.{
   argDispatchIndicesById, binopDispatchMethod, unopMethod
@@ -134,10 +160,6 @@ import types.tc_unify.{
   openScope, captureScope, closeScope, enterLevel, exitLevel, freshTvMap,
   freshVar, generalize, resolvePendingJoins, rowInto, unifyIn, unifyInto,
   widenOpenedFor
-}
-import types.tc_shadow.{
-  definerShadowsFromSet, isPreludeMid, nameableIfaceMethodSet,
-  nameableIfaceRows, nameableIfaceShadows, standaloneShadowsFromSet
 }
 import types.tc_decls_types.{
   checkDeclaredKinds, kindScopeOf, checkDeclAuthorityUses, checkEffectParams,
@@ -694,52 +716,11 @@ checkBodyImpl gctx runSeed moduleSeed mid implDecls prog0 =
   -- ordinal being included by `declEnvVisibleAt`).  Built ONCE per module rather than per
   -- group: rebuilding it inside the reducer would be O(decls) per SCC, i.e. quadratic.
   mctx.mcCells.residualUnivRef := moduleImplUniv
-  -- (#4) shadows.  definerShadows uses the SHARED form — buildDefinerShadows over the
-  -- full visible universe, scoped to THIS module's decls (prog0).  On Flat, prog0 =
-  -- userProg and fullUniverse = prog, so this is exactly the old flat `buildDefinerShadows
-  -- prog userProg`.  The method-name test, `isMethod`, reads `deMethods` at this module's
-  -- ordinal: every interface method a module at or before it declares, whatever its
-  -- export.  importerShadows exist only across a module boundary; the `Module _ _ []` arm
-  -- (cmCheckWorker / core pass, implDecls = []) keeps the old empty result — `funDefs []
-  -- = []` gave no imported fns there.
-  -- #1354 unit A (#1353): that test is not scoped to what this module can name, so the
-  -- intersection alone implements only S1's LEFT operand.  `nameableIfaceShadows` supplies
-  -- the RIGHT one — the interface must be nameable in THIS module.  Applied to the RESULT,
-  -- never inside either filter (the result is single-digit; the fn-name set is every fn name in
-  -- the graph), and fail-open when the graph index is absent.  See `nameableIfaceShadows`.
-  -- The Flat arms are untouched: a single file is one module and its own interfaces are
-  -- nameable in it.
-  let isMethod =
-    let envs = gctx.declEnvsRef.value
-    methodNameDeclaredAt (declEnvsOrdOf mid envs) envs.deMethods
   -- A name the module's scope binds to a value at rungs 2 to 4 is that value
   -- wherever it is written (docs/spec/SHADOW-SEMANTICS.md L5): it is no shadow,
   -- and no method row is attached to its binding.
   let methodBound n = scopeClassIn gctx mid n /= ScopeValue
-  let definerShadows =
-    filterList
-      methodBound
-      (nameableIfaceShadows
-        gctx
-        prog0
-        (definerShadowsFromSet gctx isMethod prog0))
-  let importerShadows =
-    if isEmptyL implDecls then
-      []
-    else
-      filterList
-        methodBound
-        (nameableIfaceShadows
-          gctx
-          prog0
-          (standaloneShadowsFromSet
-            gctx
-            isMethod
-            (omMapValues (_ => ()) moduleSeed.msImportedValues)
-            prog0))
   let sigs = sigsOf prog
-  mctx.mcCells.definerShadowNamesRef := namesToSet definerShadows omEmpty
-  mctx.mcCells.definerShadowSigsRef := omFromPairs (reverseL sigs) omEmpty
   -- Impl existence is read from ONE graph-global table, `bodyImplEnvRef`, seeded just below
   -- (`ieImplExistsForHead`).  Do not add a prefix-keyed existence table here: a cumulative
   -- TOPOLOGICAL PREFIX disagrees with S2's impl universe, which is graph-global
@@ -755,40 +736,19 @@ checkBodyImpl gctx runSeed moduleSeed mid implDecls prog0 =
   -- The Module arm is a pointer copy of the env `buildDeclEnvs` already built; it
   -- deliberately does NOT re-derive, for the reason `moduleImplUniv` gives above.
   mctx.mcCells.bodyImplEnvRef := gctx.declEnvsRef.value.deImpls
-  -- (#4 + #3-restore) mode-specific pre-inference ref setup (all pure/independent of the
-  -- register+globalS block below, so order-safe).  Module installs importer-shadow state and restores the cross-module dict
-  -- accumulators `freshModuleCtx` just wiped.
+  -- Pre-inference ref setup (all pure/independent of the register+globalS block below,
+  -- so order-safe): restore the cross-module dict accumulators `freshModuleCtx` just wiped.
 
   -- #1425 site 2: `mid` is BOUND here now — the three lockstep re-keys at the end of this
   -- arm need this module's identity, and the arm can no longer discard it.
 
-  -- C5: compute this module's standalone-shadow set BEFORE inference, so the inferMethodAt
-  -- arg-position record can gate on it (`freshModuleCtx` cleared it via pendingRLocalSites, but
-  -- standaloneValuesRef is set fresh here per module).
-  --
-  -- Two flavours of standalone-shadow, BOTH needing RLocal recording so a method call on a
-  -- no-impl receiver routes to the standalone instead of mis-dispatching:
-  --   * IMPORTER shadow (`importerShadows`): a name imported from a sibling that is also an
-  --     interface method (box importing map's `toList`).  Its scheme must be REBOUND to the
-  --     interface-method scheme (the shadow-method scheme layer) so the call site types polymorphically;
-  --     RLocal then redirects the no-impl receiver back.
-  --   * DEFINER shadow (`definerShadows`): a name THIS module defines as a top-level funDef that
-  --     ALSO names an interface method (map-as-root's own `toList` / `isEmpty`).  The MARK pass
-  --     (`buildStandaloneShadowsGraph`) rewrites these to `EMethodAt`, so without a matching
-  --     RLocal record the route falls back to the result-type `RKey` (e.g. `toList`'s `List`
-  --     result), dispatching the method on the WRONG impl (List's `toList = identity`) and
-  --     `debug`/`display` recurse on the unchanged receiver forever (Map Debug/Eq/Ord impl
-  --     bodies call standalone `toList`).  These must be RECORDED for RLocal but must NOT be
-  --     rebound to the method scheme: their local standalone scheme (`Map k v -> ...`) is what
-  --     the impl body types against.
   -- Every name the module's scope binds to a value is a standalone here as well, so
   -- an unmarked occurrence of it records no method obligation.
   let valueBound =
     filterList
       (n => not (methodBound n))
       (declTopFnNames prog0 ++ omKeys moduleSeed.msImportedNames)
-  mctx.mcCells.standaloneValuesRef :=
-    namesToSet (importerShadows ++ definerShadows ++ valueBound) omEmpty
+  mctx.mcCells.standaloneValuesRef := namesToSet valueBound omEmpty
   -- #1351: the per-module copy of the identity-keyed dispatch-index universe, read by
   -- `methodDispatchIdx` through `dispatchIdxScoped`.  Its bare-name peer was retired at L5.
   mctx.mcCells.methodDispatchIdxByIdRef :=
@@ -1010,11 +970,7 @@ checkBodyImpl gctx runSeed moduleSeed mid implDecls prog0 =
   let currentMethodRows = ifaceMethodSchemeRows mctx prog
   recordMethodGrants gctx currentMethodRows
   let visibleMethodRows = ifaceMethodSchemeRows mctx implDecls
-  let visibleMethodRowIndex =
-    methodRowsByIdentity
-      (isNonEmptyL importerShadows)
-      visibleMethodRows
-      regEmpty
+  let visibleMethodRowIndex = methodRowsByIdentity visibleMethodRows regEmpty
   let externS = userExternSchemes mctx (externTyOriginScope []) prog
   let globalS = legacyMethodSchemes currentMethodRows ++ externS
   -- #2074 / F1 (epic #2070): the USER-EXTERN DECLARATION guards, all gated on
@@ -1035,31 +991,14 @@ checkBodyImpl gctx runSeed moduleSeed mid implDecls prog0 =
   ffiCheckExternsLabelled mctx (ffiStampMode gctx mid) prog
   ffiCheckExternsShadow mctx (ffiStampMode gctx mid) prog
   ffiCheckExternsCatalogRow mctx (ffiStampMode gctx mid) prog
-  -- (#4 cont) post-globalS mode setup.  Module: shadowMethodSchemes env layer (rebinding
-  -- imported method names to the interface-method scheme) + the method-constraint cross
-  -- seed (AFTER globalS's row registration, per installMethodPredicateSlots).
+  -- (#4 cont) post-globalS mode setup: the method-constraint cross seed (AFTER
+  -- globalS's row registration, per installMethodPredicateSlots).
   let envSeed = extendVars dataEnv seed
-  let shadowLayer =
-    -- The rows remain local: they carry live scheme cells needed only by setup and
-    -- must not become another graph-lived authority.
-    let ifaceSchemes = legacyMethodSchemes visibleMethodRows
-    -- #259/#2157: seed both halves from the same already-minted row selection.
-    seedNumLitFromIntAnchor mctx visibleMethodRows
-    -- MIGRATE.  The importer-shadow layer now binds each shadowed method
-    -- name to the scheme of the declaration THIS module's import scope admits
-    -- (`methodScopeAt`), not to `lookupAssoc`'s decl-walk first match.
-    -- Falls back to the bare-name answer on a miss — see `pickSchemesByDecl`.
-    let sm =
-      pickSchemesByDecl
-        mctx
-        importerShadows
-        ifaceSchemes
-        visibleMethodRowIndex
-        moduleSeed.msImportedValues
-    mctx.mcCells.methodPredicateSlotsRef :=
-      mctx.mcCells.methodPredicateSlotsRef.value
-        ++ gctx.crossRun.crossModuleMethodPredicateSlotsRef.value
-    attachStandaloneSources moduleSeed.msImportedValues sm
+  -- #259/#2157: seed both halves from the same already-minted row selection.
+  seedNumLitFromIntAnchor mctx visibleMethodRows
+  mctx.mcCells.methodPredicateSlotsRef :=
+    mctx.mcCells.methodPredicateSlotsRef.value
+      ++ gctx.crossRun.crossModuleMethodPredicateSlotsRef.value
   let envImported =
     annotateImportedMethodRows
       envSeed
@@ -1067,15 +1006,13 @@ checkBodyImpl gctx runSeed moduleSeed mid implDecls prog0 =
         methodBound
         (importedMethodBindingNames gctx prog0 aliasSpellings))
       (nameableIfaceMethodSet gctx prog0)
-      (namesToSet importerShadows omEmpty)
       visibleMethodRowIndex
   let envGlobal =
     extendVars (extendMethodRows envImported currentMethodRows) externS
-  let env1 = extendBindings envGlobal shadowLayer
   let defs = funDefs progS
   let (topSchemes, groupedOut) =
     processTopGroups
-      env1
+      envGlobal
       sigs
       defs
       (groupNames defs omEmpty)
@@ -1086,7 +1023,7 @@ checkBodyImpl gctx runSeed moduleSeed mid implDecls prog0 =
   -- binding keeps its standalone descriptor, so an occurrence of a top-level value
   -- spelled like a method resolves to the value in a tail body too.  Marking and
   -- inference read this one env.
-  let tailEnv = extendTermBindings env1 topSchemes
+  let tailEnv = extendTermBindings envGlobal topSchemes
   -- Module: the marked tree this call returns (the groups' marked clauses written
   -- back, the tail bodies marked with the module's final dict-name set) and its
   -- stamped twin, which the tail-body inference below reads.  Flat: `progS` is both.
@@ -1785,17 +1722,7 @@ processSCC outer sigs grouped0 members =
       savedRigidAuths
       scopedMembers
   let env2 = extendBindings env (map scopedMemberBinding scopedMembers)
-  -- P0-19 (constrained-receiver arm): publish THIS group's `=>`-constraint vars for
-  -- the duration of body inference, so a definer-shadow method occurrence on one of
-  -- them (`neq x y = not (eq x y)` under `neq : Eq a => …`) is seen as a DISPATCH and
-  -- not monomorphised to the shadowing standalone's declared domain.
-  -- `gcMonos` answers a SPELLING question (`dictVarSatisfiesIface`
-  -- compares interface NAMES), so U1b (#1482) projects back to the name here rather than
-  -- widening a second ref for a reader that would only throw the identity away.
-  let groupCtx = GroupCtx {
-    gcMonos = flatMap (r => flatMap ifaceMonoName (regIfaceMonosOf r)) regs,
-    gcPendingEscapes = Ref [],
-  }
+  let groupCtx = GroupCtx { gcPendingEscapes = Ref [] }
   let groupEnv = { env2 | teDyn = { env2.teDyn | dcGroup = Some groupCtx } }
   -- #837: the schemeObligationsRef snapshot/restore window is RETIRED.  It existed
   -- because registerLocalScheme entries were NAME-KEYED and body-scoped: a prelude
@@ -1980,7 +1907,7 @@ scopedMemberBinding member =
       member.smRecursive.value
   (
     member.smName,
-    bindingWithStandalone binding (LocalStandalone, binding.ebValue),
+    bindingWithStandalone binding binding.ebValue,
   )
 
 scopeMembers : ModuleCtx ->
@@ -2124,21 +2051,6 @@ memberPeelSource : ModuleCtx ->
 memberPeelSource mctx _sigs m v =
   map (_ => v) (omLookup m mctx.mcCells.sigNameSetRef.value)
 
-regIfaceMonosOf : ConstraintReg -> List (IfaceRef, List Mono)
-regIfaceMonosOf reg = reg.crIfaceMonos
-
--- U1b (#1482): project a reg's (interface occurrence, mono) pair back to the SPELLING
--- for `gcMonos`, whose only reader (`dictVarSatisfiesIface`) compares
--- interface NAMES.
--- S-dict-arity-contract: a reg entry is now ONE PREDICATE carrying ALL its bare-tyvar
--- monos, so this fans back out to one (name, mono) pair per variable.  Collapsing the
--- SLOT must not collapse the READ-ONLY census this and `declaredPairOne` feed: they
--- answer "is this variable declared at this interface", not "how many dicts", and
--- dropping `b` from `Ix a b =>` would make a body use at `b` UNCOVERED — an
--- over-rejection of a program that type-checks today.
-ifaceMonoName : (IfaceRef, List Mono) -> List (String, Mono)
-ifaceMonoName (ir, monos) = map (mono => (ir.irName, mono)) monos
-
 -- typecheck one program with seeded value schemes + accumulated data decls, as
 -- the prelude's core pass.  Re-registers prior modules' public data declarations
 -- (`accData ++ prog`) so imported constructors AND named-field-variant record
@@ -2198,25 +2110,8 @@ checkModuleFullImpl gctx runSeed mid seedVars _accData implDecls prog =
 -- accumulator to restore an ordering property that lives on the ordinal predicate.
 appendUniverseAccums : GraphCtx -> String -> List Decl -> Unit
 appendUniverseAccums gctx mid prog =
-  -- SHADOW-SEMANTICS S1-PRELUDE (a), RULED 2026-08-10 (#1375 item 2, #1499 clause (b)):
-  -- The prelude is not S1's left (standalone) operand.  The asymmetry with the shadow
-  -- builders' interface-method test, `methodNameDeclaredAt`, which counts the prelude's
-  -- interfaces at ordinal 0, is deliberate and is S1-PRELUDE's own
-  -- (`SHADOW-SEMANTICS.md:225`): S1's INTERFACE operand is the wider "nameable in M",
-  -- which INCLUDES the prelude, while its STANDALONE operand is pinned by the
-  -- definer/importer kind partition — and a standalone reaching M only as an implicit
-  -- prelude export is NEITHER kind, so it creates no shadow in M.
-  -- This ref's ONE reader is the `importerShadows` binding in `checkBodyImpl`
-  -- (`standaloneShadowsFromSet`'s fn-name set), i.e. exactly that left operand; folding the
-  -- prelude's own funDefs in admitted every prelude standalone as an IMPORTER shadow —
-  -- the reading S1-PRELUDE names and REJECTS by consequence — so a user interface method
-  -- colliding with `isEven`/`count` fell back to the prelude function at any receiver head
-  -- carrying no impl, ACCEPTING at exit 0 where the ruling requires a located reject
-  -- (`test/shadow_fixtures/x1_prelude_standalone_not_left_operand.mdk`, x2, matrix rows
-  -- 46-48).  SUBTRACTING the prelude's names at the READ site instead would be WRONG:
-  -- a name the prelude AND a real user module both define IS imported into M by the user
-  -- module and DOES create a shadow there.  Not folding is what expresses "contributes
-  -- nothing"; the union still carries the name via whichever user module defines it.
+  -- The prelude contributes no names: a standalone reaching a module only as an implicit
+  -- prelude export is not an import of that module.
   if isPreludeMid mid then
     ()
   else
@@ -3148,13 +3043,8 @@ checkModuleFullDiags gctx mid seedVars accData accAll prog =
           (declEnvsOrdOf mid declEnvsHere)
           declEnvsHere.deModules
         ++ accData)
-  -- Bug C: pass the cumulative full impl universe (core + earlier modules) as
-  -- implDecls so buildStandaloneShadows sees
-  -- an imported standalone funDef that shadows an interface method (`map`'s `isEmpty`
-  -- vs Foldable's): without it the importer-shadow set is EMPTY on the CHECK path and
-  -- `isEmpty m` routes to method dispatch rather than to the standalone the importer
-  -- named.
-  -- It feeds the shadow/dispatch-index/key tables and the impl-body inference
+  -- Pass the cumulative full impl universe (core + earlier modules) as implDecls.
+  -- It feeds the dispatch-index/key tables and the impl-body inference
   -- universe alike, matching the eval path's elabModuleStamp (which passes
   -- accAll ++ prog too).
   -- #749: thread the REAL module id (not "") so this module's constrained fns are

@@ -125,7 +125,6 @@ returnPosMethodNames : List Decl -> List String
 returnPosOfDecl : Decl -> List String
 rigidHeadInstanceContext : SiteCtx -> Map String Unit -> IfaceRef -> List Mono -> Option (List (IfaceRef, List Mono))
 routableSelection : ModuleCtx -> String -> AdmittedAnswer -> AdmittedAnswer
-routeLocalSym : Route -> String
 routeOf : SiteCtx -> IfaceRef -> String -> ScopeId -> Undetermined -> Mono -> Route
 routesOfMonosTop : SiteCtx -> String -> ScopeId -> List Mono -> List IfaceRef -> List Route
 routesOfMonosTopV : SiteCtx -> String -> ScopeId -> List Mono -> List IfaceRef -> List (List Mono) -> List Route

@@ -1003,7 +1003,7 @@ table = [
   Row {
     entry = "impl-body-top-level-value-spelled-as-method-accepted.mdk",
     label =
-      "SHADOW S2 in a tail body: an impl method body sees a top-level value `pure` as the binding groups do, so the occurrence is the standalone (`RLocal`), not an `Applicative` site at `Row`",
+      "SHADOW S2 in a tail body: an impl method body sees a top-level value `pure` as the binding groups do, so the occurrence is the standalone (L2), not an `Applicative` site at `Row`",
     expCheck = "ACCEPT",
     expRun = "ACCEPT",
     expBuild = "ACCEPT",
