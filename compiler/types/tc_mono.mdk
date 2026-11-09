@@ -1159,15 +1159,13 @@ schemeMono (Forall _ _ _ _ _ t) = t
 
 export
 monoUnboundIds : Mono -> List Int
-monoUnboundIds t = match normalize t
-  TVar cell => [tyvarId cell]
-  TCon _ _ => []
-  TRigid _ => []
-  TApp a b => monoUnboundIds a ++ monoUnboundIds b
-  TFun a _ b => monoUnboundIds a ++ monoUnboundIds b
-  TEff _ => []
-  TAuth _ => []
-  TQual a _ => monoUnboundIds a
+monoUnboundIds t = go t []
+  where
+    go t ids = match normalize t
+      TVar cell => tyvarId cell :: ids
+      TApp a b | TFun a _ b => go a (go b ids)
+      TQual a _ => go a ids
+      TCon _ _ | TRigid _ | TEff _ | TAuth _ => ids
 
 -- PLAN.md #11 (locked §0.2): monomorphism-for-Num defaulting.  Before a type [t]
 -- is generalized at a let-binding boundary, ground every *ambiguous* tyvar carrying
@@ -1954,12 +1952,13 @@ rigidSigPairs gctx sigIds pairs =
 
 export
 monoVarCells : Mono -> List (Ref Tyvar)
-monoVarCells t = match normalize t
-  TVar cell => [cell]
-  TApp a b => monoVarCells a ++ monoVarCells b
-  TFun a _ b => monoVarCells a ++ monoVarCells b
-  TQual a _ => monoVarCells a
-  TCon _ _ | TRigid _ | TEff _ | TAuth _ => []
+monoVarCells t = go t []
+  where
+    go t cells = match normalize t
+      TVar cell => cell :: cells
+      TApp a b | TFun a _ b => go a (go b cells)
+      TQual a _ => go a cells
+      TCon _ _ | TRigid _ | TEff _ | TAuth _ => cells
 
 export
 spineHeadMono : Mono -> Mono
@@ -1994,12 +1993,23 @@ allConcreteHeads (m :: rest) = isSome (headTyconMono m) && allConcreteHeads rest
 -- its `e` as a `TEff` argument of the head application.
 export
 monoIndexEffvarIds : Mono -> List Int
-monoIndexEffvarIds m = match normalize m
-  TApp a b => monoIndexEffvarIds a ++ monoIndexEffvarIds b
-  TFun a r b => monoIndexEffvarIds a ++ rowTailId r ++ monoIndexEffvarIds b
-  TEff r => rowTailId r
-  TQual a _ => monoIndexEffvarIds a
-  TVar _ | TCon _ _ | TRigid _ | TAuth _ => []
+monoIndexEffvarIds m = monoIndexEffvarIdsOnto m []
+
+monoIndexEffvarIdsOnto : Mono -> List Int -> List Int
+monoIndexEffvarIdsOnto m ids = match normalize m
+  TApp a b => monoIndexEffvarIdsOnto a (monoIndexEffvarIdsOnto b ids)
+  TFun a r b =>
+    monoIndexEffvarIdsOnto a (rowTailIdsOnto r (monoIndexEffvarIdsOnto b ids))
+  TEff r => rowTailIdsOnto r ids
+  TQual a _ => monoIndexEffvarIdsOnto a ids
+  TVar _ | TCon _ _ | TRigid _ | TAuth _ => ids
+
+rowTailIdsOnto : EffRow -> List Int -> List Int
+rowTailIdsOnto row ids = effvarIdsOnto (snd (rowFlat row)) ids
+
+effvarIdsOnto : List (Ref Effvar) -> List Int -> List Int
+effvarIdsOnto [] ids = ids
+effvarIdsOnto (cell :: rest) ids = effvarId cell :: effvarIdsOnto rest ids
 
 -- every unbound tail id the row reaches — a join contributes each member.
 export
@@ -2064,12 +2074,7 @@ monoVecSameGiven _ _ = False
 -- the tyvar ids in a (normalized) mono — single var for a bare constraint arg
 export
 monoTyvarIds : Mono -> List Int
-monoTyvarIds m = match normalize m
-  TVar cell => [tyvarId cell]
-  TApp a b => monoTyvarIds a ++ monoTyvarIds b
-  TFun a _ b => monoTyvarIds a ++ monoTyvarIds b
-  TQual a _ => monoTyvarIds a
-  TCon _ _ | TRigid _ | TEff _ | TAuth _ => []
+monoTyvarIds = monoUnboundIds
 
 -- peel up to [n] arrow domains off [t], normalizing at each level.  A signature
 -- with fewer arrows than the clause has params stops early and returns fewer

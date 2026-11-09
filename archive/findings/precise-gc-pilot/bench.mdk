@@ -1,0 +1,21 @@
+data Leaf = Leaf { n : Int }
+data Pair = Pair { left : Leaf, right : Leaf }
+leaf : Int -> Leaf
+leaf n = Leaf { n = n }
+pair : Leaf -> Leaf -> Pair
+pair a b = Pair { left = a, right = b }
+choose : Bool -> Leaf -> Leaf
+-- Each probe is a standalone, prelude-free input to the typed emitter.
+-- lint-disable-next-line rule-duplicate-body
+choose flag old =
+  if flag then (pair old (leaf 90)).left else (pair (leaf 80) old).right
+score : Pair -> Int
+score p = p.left.n + p.right.n
+kernel : Int -> Int
+kernel n =
+  let first = leaf n
+  let alias = first
+  let second = choose (n < 100) first
+  let third = choose (n > 100) alias
+  score (pair second (leaf 2)) + third.n
+main = kernel 20

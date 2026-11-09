@@ -1,7 +1,54 @@
-import test.{expectAll, expectEqual}
-import types.repr.{Scheme(..), Mono(..), ppScheme}
+import test.{
+  expectAll, expectEqual, expectGreaterThan, expectLessThan, expectTrue
+}
+import types.repr.{
+  Scheme(..), Mono(..), Tyvar(..), ppScheme, ppMono, spineParts
+}
 import types.effect_rows.{EffRow(..), Effvar(..), atomBuiltin}
 import types.effect_domain.{Param(..)}
+
+test "application spines preserve argument order and nested arguments" =
+  let head = TRigid "head"
+  let nested = TApp (TRigid "f") (TRigid "x")
+  let (h, args) = spineParts (TApp (TApp head (TRigid "a")) nested)
+  expectAll [
+    expectEqual "head" (ppMono h),
+    expectEqual ["a", "f x"] (map ppMono args),
+    expectEqual [] (map ppMono (snd (spineParts head))),
+  ]
+
+test "application spines normalize links along the spine but leave arguments intact" =
+  let arg = TVar (Ref (Link (TRigid "arg")))
+  let head = TVar (Ref (Link (TRigid "head")))
+  let inner = TVar (Ref (Link (TApp head arg)))
+  let outer = TVar (Ref (Link (TApp inner (TRigid "last"))))
+  let (h, args) = spineParts outer
+  let linkedArgument = match args
+    [TVar _, TRigid "last"] => True
+    _ => False
+  expectAll [
+    expectEqual "head" (ppMono h),
+    expectEqual ["arg", "last"] (map ppMono args),
+    expectTrue linkedArgument,
+  ]
+
+extern allocBytes : Unit -> <IO> Float
+
+spineAllocation : Int -> <IO> Float
+spineAllocation n =
+  let t = fold (t _ => TApp t (TRigid "arg")) (TRigid "head") [1..=n]
+  let before = allocBytes ()
+  let count = length (snd (spineParts t))
+  let bytes = allocBytes () - before
+  if count == n then bytes else panic "application spine lost arguments"
+
+test "application spine allocation grows linearly with arity" =
+  let small = spineAllocation 256
+  let large = spineAllocation 1024
+  expectAll [
+    expectGreaterThan 0.0 small,
+    expectLessThan (small * 6.0 + 4096.0) large,
+  ]
 
 test "arrow rendering preserves open tails and shared row identities" =
   let input = Ref (EUnbound 7 0)

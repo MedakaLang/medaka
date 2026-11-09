@@ -1,0 +1,65 @@
+[
+  {
+    "mutation": "roots",
+    "case": "kernel",
+    "exit": -11,
+    "stdout": "",
+    "stderr": ""
+  },
+  {
+    "mutation": "roots",
+    "case": "graph",
+    "exit": -11,
+    "stdout": "",
+    "stderr": ""
+  },
+  {
+    "mutation": "roots",
+    "case": "live",
+    "exit": -11,
+    "stdout": "",
+    "stderr": ""
+  },
+  {
+    "mutation": "fields",
+    "case": "kernel",
+    "exit": 0,
+    "stdout": "251432\n",
+    "stderr": "allocations=7000 collections=7000 copied=288000 roots=23000 frames=18000\n"
+  },
+  {
+    "mutation": "fields",
+    "case": "graph",
+    "exit": -11,
+    "stdout": "",
+    "stderr": ""
+  },
+  {
+    "mutation": "fields",
+    "case": "live",
+    "exit": 0,
+    "stdout": "124716\n",
+    "stderr": "allocations=1000 collections=2000 copied=32000 roots=1000 frames=3000\n"
+  },
+  {
+    "mutation": "reloads",
+    "case": "kernel",
+    "exit": -11,
+    "stdout": "",
+    "stderr": ""
+  },
+  {
+    "mutation": "reloads",
+    "case": "graph",
+    "exit": -11,
+    "stdout": "",
+    "stderr": ""
+  },
+  {
+    "mutation": "reloads",
+    "case": "live",
+    "exit": -11,
+    "stdout": "",
+    "stderr": ""
+  }
+]
