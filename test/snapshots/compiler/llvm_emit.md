@@ -1,5 +1,5 @@
 # META
-source_lines=14645
+source_lines=14588
 stages=DESUGAR,MARK
 # SOURCE
 import backend.package_identity.{IdentityPlan(..), IdentityDefect, packSite}
@@ -6895,63 +6895,11 @@ emitMethod e env name iface siteArity (RProj r path) _implRoutes methRoutes argO
   emitMethodDispatch e env name iface siteArity (RProj r path) methRoutes argOps
 emitMethod e _env name iface siteArity RNone _implRoutes _methRoutes argOps _ =
   emitMethodArgDispatch e name iface siteArity argOps
--- S-1: a CONSTRAINED shadowing standalone was given leading dict PARAMS by
--- dictPassDecl, so its call must supply the matching dict WORDS.  Delegate to
--- emitDictApp — the SAME tested helper the ordinary CDict path uses (it prepends the
--- dict words and builds a residual PAP when the mode is partial).  Without this the
--- direct call below supplies one word too few and the program silently prints a PAP
--- heap pointer instead of the answer (the S-1 bug).
--- `dicts == []` (every unconstrained standalone, the compiler's own definer shadows
--- included) keeps the byte-identical pre-S1 direct call ⇒ the self-compile
--- fixpoint cannot move.
-emitMethod e env name _ _ (RLocal sym dicts) _implRoutes _methRoutes argOps mode =
-  let target = if sym == "" then name else sym
-  -- #1430 (S2, row 39): a RETURN-POSITION method (`zed : a`) shadowed by a module-local
-  -- standalone routes RLocal to a NULLARY top-level binding, and a nullary binding is a
-  -- value GLOBAL, never an `@mdk_<sym>` define — it is read through its global
-  -- `@mdk_g_<sym>`.  The direct call below emits `call i64
-  -- @mdk_<sym>()` unconditionally, which clang rejected with `use of undefined value
-  -- '@mdk_main__zed'` — `medaka build` exit 1 on a program `check` and `run` both accept.
-  -- `lookupVarG` is the SAME accessor `emitVar` uses for any other reference to that
-  -- binding, so the two spellings of "read this global" cannot drift.  Gated on
-  -- `isKnownFn` so every arg-position shadow (whose target IS a function) keeps the
-  -- byte-identical direct call — the compiler's own definer shadows included.
-  if isEmpty argOps && not (isKnownFn e target) then
-    lookupVarG e env target
-  else if isEmpty dicts then
-    emitCallMode
-      e
-      (LN.llvmName (LN.LUserFunction target))
-      argOps
-      mode
-      (fnRetTy e target)
-  else
-    emitDictApp e env target dicts argOps mode
 -- native backend: a method whose RESULT mentions the interface/self
 -- type variable (map/ap/andThen) returns the CONTAINER; type its
 -- RKey-dispatched result as the impl's own type (tagToLTy tag) so a
 -- downstream `++`/`::` on it dispatches list/string append.  Otherwise
 -- (scalar/element result) keep the LTInt default.
-
--- C5 (mirror eval.mdk's RLocal handling): NOT a method dispatch — the receiver has no
--- impl of this interface but an explicitly-imported/local standalone shadows the
--- method name.  Emit a DIRECT call to that standalone top-level fn (`mdk_<target>`),
--- exactly as emitApp's isKnownFn branch would for a plain call — no dispatch, no
--- dicts.  P0-18: `target` is the symbol the route CARRIES, and the `EMethodAt` beside
--- it keeps the BARE dispatch name so `implForSite` still finds the impl for a receiver
--- that has one.  Since #2809 the route names its symbol on EVERY path: typecheck seeds
--- a definer-shadow occurrence with the bare standalone name, and `private_mangle`'s
--- `mangleRoute` renames it on the emit path — so `target` reads `<mid>__name` in an
--- emitted program and the plain name off the emit path.  The `sym == ""` fallback
--- below is what a route carrying no symbol at all would take; typecheck mints no such
--- `RLocal` (`mintMethodCell ""` yields `RNone`).  The compiler's OWN definer shadows
--- reach THIS arm with their mangled symbol; the emitted direct call is
--- byte-identical to the pre-P0-18 direct `@mdk_<mid>__name` bare-EVar call (fixpoint
--- gate).  The membership is derived, not memorised — a module's own top-level function
--- whose name is also a nameable interface method — and it moves with the tree: `map`'s
--- and `hash_map`'s `toList` were members until #2769 deleted both in favour of a real
--- `impl Foldable`; `stdlib/map.mdk`'s and `stdlib/hash_map.mdk`'s `isEmpty` (against
--- `Foldable.isEmpty`) and `compiler/frontend/parser.mdk`'s `orElse` still are.
 
 -- Gap #50 (value position) — a bare method occurrence
 -- `CMethod name arity route ..` used
@@ -7022,8 +6970,7 @@ emitMethodValue e env name iface siteArity route implRoutes methRoutes =
 -- the VALUE arity the lifted method-value closure must advertise to a HOF — i.e. the
 -- number of value args the body it wraps actually consumes, which is a property of the
 -- ROUTE, not of the method name (#410): the occurrence's defined arity (the selected
--- entry's parameters for RKey, the standalone's less the dictionaries it is given for
--- RLocal).  RNone accepts only enough args to expose its runtime receiver before
+-- entry's parameters for RKey).  RNone accepts only enough args to expose its runtime receiver before
 -- per-group saturation.  RDict/RDictFwd are dispatched immediately by emitMethodValue
 -- and do not allocate this closure.
 methodValueArity : Emit -> CExpr -> Int
@@ -8502,10 +8449,6 @@ dictWordOfRoute e env x0 = go x0
     go (RDictFwd d) = dictOperand e env d
     go (RProj r path) = loadSuperPath e (go r) (receiverPath e r path)
     go RNone = "0"
-    -- S-1: RLocal's own dicts are the call's leading dict ARGS (emitted by emitMethod's
-    -- RLocal arm via emitDictApp), not a dict WITNESS for this route — so as a witness it
-    -- stays the no-op 0 dict, mirroring eval's `dictOfRoute (RLocal _ _) = VDict "" []`.
-    go (RLocal _ _) = "0"
 
 -- A projection's path.  Its first index reads a `requires` dictionary when it is
 -- past the supers of an inherited default's receiver (`core_ir_lower.
@@ -15869,7 +15812,6 @@ runtimeName e symbol = optionOr "" (externRuntimeKey e.externFacts symbol)
 (DFunDef false "emitMethod" ((PVar "e") (PVar "env") (PVar "name") (PVar "iface") (PVar "siteArity") (PCon "RDictFwd" (PVar "d")) (PVar "_implRoutes") (PVar "methRoutes") (PVar "argOps") PWild) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "emitMethodDispatch") (EVar "e")) (EVar "env")) (EVar "name")) (EVar "iface")) (EVar "siteArity")) (EApp (EVar "RDictFwd") (EVar "d"))) (EVar "methRoutes")) (EVar "argOps")))
 (DFunDef false "emitMethod" ((PVar "e") (PVar "env") (PVar "name") (PVar "iface") (PVar "siteArity") (PCon "RProj" (PVar "r") (PVar "path")) (PVar "_implRoutes") (PVar "methRoutes") (PVar "argOps") PWild) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "emitMethodDispatch") (EVar "e")) (EVar "env")) (EVar "name")) (EVar "iface")) (EVar "siteArity")) (EApp (EApp (EVar "RProj") (EVar "r")) (EVar "path"))) (EVar "methRoutes")) (EVar "argOps")))
 (DFunDef false "emitMethod" ((PVar "e") (PVar "_env") (PVar "name") (PVar "iface") (PVar "siteArity") (PCon "RNone") (PVar "_implRoutes") (PVar "_methRoutes") (PVar "argOps") PWild) (EApp (EApp (EApp (EApp (EApp (EVar "emitMethodArgDispatch") (EVar "e")) (EVar "name")) (EVar "iface")) (EVar "siteArity")) (EVar "argOps")))
-(DFunDef false "emitMethod" ((PVar "e") (PVar "env") (PVar "name") PWild PWild (PCon "RLocal" (PVar "sym") (PVar "dicts")) (PVar "_implRoutes") (PVar "_methRoutes") (PVar "argOps") (PVar "mode")) (EBlock (DoLet false false (PVar "target") (EIf (EBinOp "==" (EVar "sym") (ELit (LString ""))) (EVar "name") (EVar "sym"))) (DoExpr (EIf (EBinOp "&&" (EApp (EVar "isEmpty") (EVar "argOps")) (EApp (EVar "not") (EApp (EApp (EVar "isKnownFn") (EVar "e")) (EVar "target")))) (EApp (EApp (EApp (EVar "lookupVarG") (EVar "e")) (EVar "env")) (EVar "target")) (EIf (EApp (EVar "isEmpty") (EVar "dicts")) (EApp (EApp (EApp (EApp (EApp (EVar "emitCallMode") (EVar "e")) (EApp (EVar "LN.llvmName") (EApp (EVar "LN.LUserFunction") (EVar "target")))) (EVar "argOps")) (EVar "mode")) (EApp (EApp (EVar "fnRetTy") (EVar "e")) (EVar "target"))) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "emitDictApp") (EVar "e")) (EVar "env")) (EVar "target")) (EVar "dicts")) (EVar "argOps")) (EVar "mode")))))))
 (DTypeSig false "emitMethodValue" (TyFun (TyCon "Emit") (TyFun (TyApp (TyCon "OrdMap") (TyTuple (TyCon "String") (TyCon "LTy"))) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyCon "Route") (TyFun (TyApp (TyCon "List") (TyCon "Route")) (TyFun (TyApp (TyCon "List") (TyCon "Route")) (TyTuple (TyCon "String") (TyCon "LTy")))))))))))
 (DFunDef false "emitMethodValue" ((PVar "e") (PVar "env") (PVar "name") (PVar "iface") (PVar "siteArity") (PVar "route") (PVar "implRoutes") (PVar "methRoutes")) (EBlock (DoLet false false (PVar "node") (EApp (EApp (EVar "CMethod") (EVar "name")) (EApp (EApp (EApp (EApp (EApp (EVar "MethodEvidence") (EVar "iface")) (EVar "siteArity")) (EVar "route")) (EVar "implRoutes")) (EVar "methRoutes")))) (DoLet false false (PVar "arity") (EApp (EApp (EVar "methodValueArity") (EVar "e")) (EVar "node"))) (DoExpr (EIf (EBinOp "||" (EApp (EVar "isGivenRooted") (EVar "route")) (EBinOp "<=" (EVar "arity") (ELit (LInt 0)))) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "emitMethod") (EVar "e")) (EVar "env")) (EVar "name")) (EVar "iface")) (EVar "siteArity")) (EVar "route")) (EVar "implRoutes")) (EVar "methRoutes")) (EListLit)) (EApp (EApp (EVar "callModeFor") (EApp (EApp (EVar "definedArity") (EVar "e")) (EVar "node"))) (ELit (LInt 0)))) (EBlock (DoLet false false (PVar "capNames") (EApp (EVar "dedupS") (EApp (EApp (EVar "flatMap") (EVar "givenNames")) (EBinOp "::" (EVar "route") (EBinOp "++" (EVar "implRoutes") (EVar "methRoutes")))))) (DoLet false false (PVar "capWords") (EApp (EApp (EApp (EVar "capDictWords") (EVar "e")) (EVar "env")) (EVar "capNames"))) (DoLet false false (PVar "lamName") (EApp (EApp (EApp (EVar "generatedName") (EVar "e")) (EVar "LN.GenMethodValue")) (EVar "name"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "emitMethodValDefine") (EVar "e")) (EVar "env")) (EVar "lamName")) (EVar "name")) (EVar "iface")) (EVar "siteArity")) (EVar "route")) (EVar "implRoutes")) (EVar "methRoutes")) (EVar "arity")) (EVar "capNames"))) (DoExpr (EApp (EApp (EApp (EApp (EVar "emitClosureAlloc") (EVar "e")) (EVar "lamName")) (EVar "arity")) (EVar "capWords"))))))))
 (DTypeSig false "methodValueArity" (TyFun (TyCon "Emit") (TyFun (TyCon "CExpr") (TyCon "Int"))))
@@ -16092,7 +16034,7 @@ runtimeName e symbol = optionOr "" (externRuntimeKey e.externFacts symbol)
 (DTypeSig false "dictWordsOf" (TyFun (TyCon "Emit") (TyFun (TyApp (TyCon "OrdMap") (TyTuple (TyCon "String") (TyCon "LTy"))) (TyFun (TyApp (TyCon "List") (TyCon "Route")) (TyApp (TyCon "List") (TyCon "String"))))))
 (DFunDef false "dictWordsOf" ((PVar "e") (PVar "env") (PVar "rs")) (EApp (EApp (EVar "map") (EApp (EApp (EVar "dictWordOfRoute") (EVar "e")) (EVar "env"))) (EVar "rs")))
 (DTypeSig false "dictWordOfRoute" (TyFun (TyCon "Emit") (TyFun (TyApp (TyCon "OrdMap") (TyTuple (TyCon "String") (TyCon "LTy"))) (TyFun (TyCon "Route") (TyCon "String")))))
-(DFunDef false "dictWordOfRoute" ((PVar "e") (PVar "env") (PVar "x0")) (ELetGroup ((lgb "go" (clause ((PCon "RKey" (PVar "key") (PVar "reqs") (PVar "sups"))) (EBlock (DoLet false false (PVar "supWords") (EApp (EApp (EApp (EVar "dictWordsOf") (EVar "e")) (EVar "env")) (EVar "sups"))) (DoLet false false (PVar "slots") (EApp (EApp (EVar "slotWords") (EVar "e")) (EVar "key"))) (DoLet false false (PVar "fieldWords") (EBinOp "++" (EBinOp "++" (EVar "supWords") (EVar "slots")) (EApp (EApp (EApp (EVar "dictWordsOf") (EVar "e")) (EVar "env")) (EVar "reqs")))) (DoExpr (EIf (EApp (EVar "allConstWords") (EVar "fieldWords")) (EApp (EApp (EApp (EVar "emitConstDictCell") (EVar "e")) (EApp (EVar "hashName") (EVar "key"))) (EVar "fieldWords")) (EApp (EApp (EApp (EVar "emitDictCell") (EVar "e")) (EApp (EVar "hashName") (EVar "key"))) (EVar "fieldWords")))))) (clause ((PCon "RDict" (PVar "d"))) (EApp (EApp (EApp (EVar "dictOperand") (EVar "e")) (EVar "env")) (EVar "d"))) (clause ((PCon "RDictFwd" (PVar "d"))) (EApp (EApp (EApp (EVar "dictOperand") (EVar "e")) (EVar "env")) (EVar "d"))) (clause ((PCon "RProj" (PVar "r") (PVar "path"))) (EApp (EApp (EApp (EVar "loadSuperPath") (EVar "e")) (EApp (EVar "go") (EVar "r"))) (EApp (EApp (EApp (EVar "receiverPath") (EVar "e")) (EVar "r")) (EVar "path")))) (clause ((PCon "RNone")) (ELit (LString "0"))) (clause ((PCon "RLocal" PWild PWild)) (ELit (LString "0"))))) (EApp (EVar "go") (EVar "x0"))))
+(DFunDef false "dictWordOfRoute" ((PVar "e") (PVar "env") (PVar "x0")) (ELetGroup ((lgb "go" (clause ((PCon "RKey" (PVar "key") (PVar "reqs") (PVar "sups"))) (EBlock (DoLet false false (PVar "supWords") (EApp (EApp (EApp (EVar "dictWordsOf") (EVar "e")) (EVar "env")) (EVar "sups"))) (DoLet false false (PVar "slots") (EApp (EApp (EVar "slotWords") (EVar "e")) (EVar "key"))) (DoLet false false (PVar "fieldWords") (EBinOp "++" (EBinOp "++" (EVar "supWords") (EVar "slots")) (EApp (EApp (EApp (EVar "dictWordsOf") (EVar "e")) (EVar "env")) (EVar "reqs")))) (DoExpr (EIf (EApp (EVar "allConstWords") (EVar "fieldWords")) (EApp (EApp (EApp (EVar "emitConstDictCell") (EVar "e")) (EApp (EVar "hashName") (EVar "key"))) (EVar "fieldWords")) (EApp (EApp (EApp (EVar "emitDictCell") (EVar "e")) (EApp (EVar "hashName") (EVar "key"))) (EVar "fieldWords")))))) (clause ((PCon "RDict" (PVar "d"))) (EApp (EApp (EApp (EVar "dictOperand") (EVar "e")) (EVar "env")) (EVar "d"))) (clause ((PCon "RDictFwd" (PVar "d"))) (EApp (EApp (EApp (EVar "dictOperand") (EVar "e")) (EVar "env")) (EVar "d"))) (clause ((PCon "RProj" (PVar "r") (PVar "path"))) (EApp (EApp (EApp (EVar "loadSuperPath") (EVar "e")) (EApp (EVar "go") (EVar "r"))) (EApp (EApp (EApp (EVar "receiverPath") (EVar "e")) (EVar "r")) (EVar "path")))) (clause ((PCon "RNone")) (ELit (LString "0"))))) (EApp (EVar "go") (EVar "x0"))))
 (DTypeSig false "receiverPath" (TyFun (TyCon "Emit") (TyFun (TyCon "Route") (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyApp (TyCon "List") (TyCon "Int"))))))
 (DFunDef false "receiverPath" ((PVar "e") (PCon "RDict" (PVar "d")) (PCons (PVar "i") (PVar "rest"))) (EBinOp "::" (EApp (EApp (EApp (EVar "receiverIndex") (EVar "e")) (EVar "d")) (EVar "i")) (EVar "rest")))
 (DFunDef false "receiverPath" ((PVar "e") (PCon "RDictFwd" (PVar "d")) (PCons (PVar "i") (PVar "rest"))) (EBinOp "::" (EApp (EApp (EApp (EVar "receiverIndex") (EVar "e")) (EVar "d")) (EVar "i")) (EVar "rest")))
@@ -18355,7 +18297,6 @@ runtimeName e symbol = optionOr "" (externRuntimeKey e.externFacts symbol)
 (DFunDef false "emitMethod" ((PVar "e") (PVar "env") (PVar "name") (PVar "iface") (PVar "siteArity") (PCon "RDictFwd" (PVar "d")) (PVar "_implRoutes") (PVar "methRoutes") (PVar "argOps") PWild) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "emitMethodDispatch") (EVar "e")) (EVar "env")) (EVar "name")) (EVar "iface")) (EVar "siteArity")) (EApp (EVar "RDictFwd") (EVar "d"))) (EVar "methRoutes")) (EVar "argOps")))
 (DFunDef false "emitMethod" ((PVar "e") (PVar "env") (PVar "name") (PVar "iface") (PVar "siteArity") (PCon "RProj" (PVar "r") (PVar "path")) (PVar "_implRoutes") (PVar "methRoutes") (PVar "argOps") PWild) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "emitMethodDispatch") (EVar "e")) (EVar "env")) (EVar "name")) (EVar "iface")) (EVar "siteArity")) (EApp (EApp (EVar "RProj") (EVar "r")) (EVar "path"))) (EVar "methRoutes")) (EVar "argOps")))
 (DFunDef false "emitMethod" ((PVar "e") (PVar "_env") (PVar "name") (PVar "iface") (PVar "siteArity") (PCon "RNone") (PVar "_implRoutes") (PVar "_methRoutes") (PVar "argOps") PWild) (EApp (EApp (EApp (EApp (EApp (EVar "emitMethodArgDispatch") (EVar "e")) (EVar "name")) (EVar "iface")) (EVar "siteArity")) (EVar "argOps")))
-(DFunDef false "emitMethod" ((PVar "e") (PVar "env") (PVar "name") PWild PWild (PCon "RLocal" (PVar "sym") (PVar "dicts")) (PVar "_implRoutes") (PVar "_methRoutes") (PVar "argOps") (PVar "mode")) (EBlock (DoLet false false (PVar "target") (EIf (EBinOp "==" (EVar "sym") (ELit (LString ""))) (EVar "name") (EVar "sym"))) (DoExpr (EIf (EBinOp "&&" (EApp (EMethodRef "isEmpty") (EVar "argOps")) (EApp (EVar "not") (EApp (EApp (EVar "isKnownFn") (EVar "e")) (EVar "target")))) (EApp (EApp (EApp (EVar "lookupVarG") (EVar "e")) (EVar "env")) (EVar "target")) (EIf (EApp (EMethodRef "isEmpty") (EVar "dicts")) (EApp (EApp (EApp (EApp (EApp (EVar "emitCallMode") (EVar "e")) (EApp (EVar "LN.llvmName") (EApp (EVar "LN.LUserFunction") (EVar "target")))) (EVar "argOps")) (EVar "mode")) (EApp (EApp (EVar "fnRetTy") (EVar "e")) (EVar "target"))) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "emitDictApp") (EVar "e")) (EVar "env")) (EVar "target")) (EVar "dicts")) (EVar "argOps")) (EVar "mode")))))))
 (DTypeSig false "emitMethodValue" (TyFun (TyCon "Emit") (TyFun (TyApp (TyCon "OrdMap") (TyTuple (TyCon "String") (TyCon "LTy"))) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyCon "Route") (TyFun (TyApp (TyCon "List") (TyCon "Route")) (TyFun (TyApp (TyCon "List") (TyCon "Route")) (TyTuple (TyCon "String") (TyCon "LTy")))))))))))
 (DFunDef false "emitMethodValue" ((PVar "e") (PVar "env") (PVar "name") (PVar "iface") (PVar "siteArity") (PVar "route") (PVar "implRoutes") (PVar "methRoutes")) (EBlock (DoLet false false (PVar "node") (EApp (EApp (EVar "CMethod") (EVar "name")) (EApp (EApp (EApp (EApp (EApp (EVar "MethodEvidence") (EVar "iface")) (EVar "siteArity")) (EVar "route")) (EVar "implRoutes")) (EVar "methRoutes")))) (DoLet false false (PVar "arity") (EApp (EApp (EVar "methodValueArity") (EVar "e")) (EVar "node"))) (DoExpr (EIf (EBinOp "||" (EApp (EVar "isGivenRooted") (EVar "route")) (EBinOp "<=" (EVar "arity") (ELit (LInt 0)))) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "emitMethod") (EVar "e")) (EVar "env")) (EVar "name")) (EVar "iface")) (EVar "siteArity")) (EVar "route")) (EVar "implRoutes")) (EVar "methRoutes")) (EListLit)) (EApp (EApp (EVar "callModeFor") (EApp (EApp (EVar "definedArity") (EVar "e")) (EVar "node"))) (ELit (LInt 0)))) (EBlock (DoLet false false (PVar "capNames") (EApp (EVar "dedupS") (EApp (EApp (EDictApp "flatMap") (EVar "givenNames")) (EBinOp "::" (EVar "route") (EBinOp "++" (EVar "implRoutes") (EVar "methRoutes")))))) (DoLet false false (PVar "capWords") (EApp (EApp (EApp (EVar "capDictWords") (EVar "e")) (EVar "env")) (EVar "capNames"))) (DoLet false false (PVar "lamName") (EApp (EApp (EApp (EVar "generatedName") (EVar "e")) (EVar "LN.GenMethodValue")) (EVar "name"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "emitMethodValDefine") (EVar "e")) (EVar "env")) (EVar "lamName")) (EVar "name")) (EVar "iface")) (EVar "siteArity")) (EVar "route")) (EVar "implRoutes")) (EVar "methRoutes")) (EVar "arity")) (EVar "capNames"))) (DoExpr (EApp (EApp (EApp (EApp (EVar "emitClosureAlloc") (EVar "e")) (EVar "lamName")) (EVar "arity")) (EVar "capWords"))))))))
 (DTypeSig false "methodValueArity" (TyFun (TyCon "Emit") (TyFun (TyCon "CExpr") (TyCon "Int"))))
@@ -18578,7 +18519,7 @@ runtimeName e symbol = optionOr "" (externRuntimeKey e.externFacts symbol)
 (DTypeSig false "dictWordsOf" (TyFun (TyCon "Emit") (TyFun (TyApp (TyCon "OrdMap") (TyTuple (TyCon "String") (TyCon "LTy"))) (TyFun (TyApp (TyCon "List") (TyCon "Route")) (TyApp (TyCon "List") (TyCon "String"))))))
 (DFunDef false "dictWordsOf" ((PVar "e") (PVar "env") (PVar "rs")) (EApp (EApp (EMethodRef "map") (EApp (EApp (EVar "dictWordOfRoute") (EVar "e")) (EVar "env"))) (EVar "rs")))
 (DTypeSig false "dictWordOfRoute" (TyFun (TyCon "Emit") (TyFun (TyApp (TyCon "OrdMap") (TyTuple (TyCon "String") (TyCon "LTy"))) (TyFun (TyCon "Route") (TyCon "String")))))
-(DFunDef false "dictWordOfRoute" ((PVar "e") (PVar "env") (PVar "x0")) (ELetGroup ((lgb "go" (clause ((PCon "RKey" (PVar "key") (PVar "reqs") (PVar "sups"))) (EBlock (DoLet false false (PVar "supWords") (EApp (EApp (EApp (EVar "dictWordsOf") (EVar "e")) (EVar "env")) (EVar "sups"))) (DoLet false false (PVar "slots") (EApp (EApp (EVar "slotWords") (EVar "e")) (EVar "key"))) (DoLet false false (PVar "fieldWords") (EBinOp "++" (EBinOp "++" (EVar "supWords") (EVar "slots")) (EApp (EApp (EApp (EVar "dictWordsOf") (EVar "e")) (EVar "env")) (EVar "reqs")))) (DoExpr (EIf (EApp (EVar "allConstWords") (EVar "fieldWords")) (EApp (EApp (EApp (EVar "emitConstDictCell") (EVar "e")) (EApp (EVar "hashName") (EVar "key"))) (EVar "fieldWords")) (EApp (EApp (EApp (EVar "emitDictCell") (EVar "e")) (EApp (EVar "hashName") (EVar "key"))) (EVar "fieldWords")))))) (clause ((PCon "RDict" (PVar "d"))) (EApp (EApp (EApp (EVar "dictOperand") (EVar "e")) (EVar "env")) (EVar "d"))) (clause ((PCon "RDictFwd" (PVar "d"))) (EApp (EApp (EApp (EVar "dictOperand") (EVar "e")) (EVar "env")) (EVar "d"))) (clause ((PCon "RProj" (PVar "r") (PVar "path"))) (EApp (EApp (EApp (EVar "loadSuperPath") (EVar "e")) (EApp (EVar "go") (EVar "r"))) (EApp (EApp (EApp (EVar "receiverPath") (EVar "e")) (EVar "r")) (EVar "path")))) (clause ((PCon "RNone")) (ELit (LString "0"))) (clause ((PCon "RLocal" PWild PWild)) (ELit (LString "0"))))) (EApp (EVar "go") (EVar "x0"))))
+(DFunDef false "dictWordOfRoute" ((PVar "e") (PVar "env") (PVar "x0")) (ELetGroup ((lgb "go" (clause ((PCon "RKey" (PVar "key") (PVar "reqs") (PVar "sups"))) (EBlock (DoLet false false (PVar "supWords") (EApp (EApp (EApp (EVar "dictWordsOf") (EVar "e")) (EVar "env")) (EVar "sups"))) (DoLet false false (PVar "slots") (EApp (EApp (EVar "slotWords") (EVar "e")) (EVar "key"))) (DoLet false false (PVar "fieldWords") (EBinOp "++" (EBinOp "++" (EVar "supWords") (EVar "slots")) (EApp (EApp (EApp (EVar "dictWordsOf") (EVar "e")) (EVar "env")) (EVar "reqs")))) (DoExpr (EIf (EApp (EVar "allConstWords") (EVar "fieldWords")) (EApp (EApp (EApp (EVar "emitConstDictCell") (EVar "e")) (EApp (EVar "hashName") (EVar "key"))) (EVar "fieldWords")) (EApp (EApp (EApp (EVar "emitDictCell") (EVar "e")) (EApp (EVar "hashName") (EVar "key"))) (EVar "fieldWords")))))) (clause ((PCon "RDict" (PVar "d"))) (EApp (EApp (EApp (EVar "dictOperand") (EVar "e")) (EVar "env")) (EVar "d"))) (clause ((PCon "RDictFwd" (PVar "d"))) (EApp (EApp (EApp (EVar "dictOperand") (EVar "e")) (EVar "env")) (EVar "d"))) (clause ((PCon "RProj" (PVar "r") (PVar "path"))) (EApp (EApp (EApp (EVar "loadSuperPath") (EVar "e")) (EApp (EVar "go") (EVar "r"))) (EApp (EApp (EApp (EVar "receiverPath") (EVar "e")) (EVar "r")) (EVar "path")))) (clause ((PCon "RNone")) (ELit (LString "0"))))) (EApp (EVar "go") (EVar "x0"))))
 (DTypeSig false "receiverPath" (TyFun (TyCon "Emit") (TyFun (TyCon "Route") (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyApp (TyCon "List") (TyCon "Int"))))))
 (DFunDef false "receiverPath" ((PVar "e") (PCon "RDict" (PVar "d")) (PCons (PVar "i") (PVar "rest"))) (EBinOp "::" (EApp (EApp (EApp (EVar "receiverIndex") (EVar "e")) (EVar "d")) (EVar "i")) (EVar "rest")))
 (DFunDef false "receiverPath" ((PVar "e") (PCon "RDictFwd" (PVar "d")) (PCons (PVar "i") (PVar "rest"))) (EBinOp "::" (EApp (EApp (EApp (EVar "receiverIndex") (EVar "e")) (EVar "d")) (EVar "i")) (EVar "rest")))
