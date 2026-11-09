@@ -1,0 +1,194 @@
+[
+  {
+    "variant": "inline",
+    "mutation": "roots",
+    "case": "immediate",
+    "exit": 0,
+    "stdout": "250432\n",
+    "stderr": "allocations=0 collections=1000 copied=0 roots=0 frames=0\n"
+  },
+  {
+    "variant": "inline",
+    "mutation": "roots",
+    "case": "mixed",
+    "exit": -11,
+    "stdout": "",
+    "stderr": ""
+  },
+  {
+    "variant": "inline",
+    "mutation": "roots",
+    "case": "field",
+    "exit": -11,
+    "stdout": "",
+    "stderr": ""
+  },
+  {
+    "variant": "inline",
+    "mutation": "reloads",
+    "case": "immediate",
+    "exit": 0,
+    "stdout": "250432\n",
+    "stderr": "allocations=0 collections=1000 copied=0 roots=0 frames=2000\n"
+  },
+  {
+    "variant": "inline",
+    "mutation": "reloads",
+    "case": "mixed",
+    "exit": -11,
+    "stdout": "",
+    "stderr": ""
+  },
+  {
+    "variant": "inline",
+    "mutation": "reloads",
+    "case": "field",
+    "exit": -11,
+    "stdout": "",
+    "stderr": ""
+  },
+  {
+    "variant": "inline",
+    "mutation": "fields",
+    "case": "immediate",
+    "exit": 0,
+    "stdout": "250432\n",
+    "stderr": "allocations=0 collections=1000 copied=0 roots=2000 frames=2000\n"
+  },
+  {
+    "variant": "inline",
+    "mutation": "fields",
+    "case": "mixed",
+    "exit": 0,
+    "stdout": "250432\n",
+    "stderr": "allocations=500 collections=1500 copied=16000 roots=2000 frames=2500\n"
+  },
+  {
+    "variant": "inline",
+    "mutation": "fields",
+    "case": "field",
+    "exit": 97,
+    "stdout": "",
+    "stderr": "GC pilot: root or field is not a managed record base\n"
+  },
+  {
+    "variant": "inline",
+    "mutation": "immediates",
+    "case": "immediate",
+    "exit": 90,
+    "stdout": "",
+    "stderr": "mismatch: 3 != 1\n"
+  },
+  {
+    "variant": "inline",
+    "mutation": "immediates",
+    "case": "mixed",
+    "exit": 90,
+    "stdout": "",
+    "stderr": "mismatch: 3 != 1\n"
+  },
+  {
+    "variant": "inline",
+    "mutation": "immediates",
+    "case": "field",
+    "exit": 90,
+    "stdout": "",
+    "stderr": "mismatch: 7 != 1\n"
+  },
+  {
+    "variant": "noinline",
+    "mutation": "roots",
+    "case": "immediate",
+    "exit": 0,
+    "stdout": "250432\n",
+    "stderr": "allocations=0 collections=1000 copied=0 roots=0 frames=0\n"
+  },
+  {
+    "variant": "noinline",
+    "mutation": "roots",
+    "case": "mixed",
+    "exit": -11,
+    "stdout": "",
+    "stderr": ""
+  },
+  {
+    "variant": "noinline",
+    "mutation": "roots",
+    "case": "field",
+    "exit": -11,
+    "stdout": "",
+    "stderr": ""
+  },
+  {
+    "variant": "noinline",
+    "mutation": "reloads",
+    "case": "immediate",
+    "exit": 0,
+    "stdout": "250432\n",
+    "stderr": "allocations=0 collections=1000 copied=0 roots=0 frames=2000\n"
+  },
+  {
+    "variant": "noinline",
+    "mutation": "reloads",
+    "case": "mixed",
+    "exit": -11,
+    "stdout": "",
+    "stderr": ""
+  },
+  {
+    "variant": "noinline",
+    "mutation": "reloads",
+    "case": "field",
+    "exit": -11,
+    "stdout": "",
+    "stderr": ""
+  },
+  {
+    "variant": "noinline",
+    "mutation": "fields",
+    "case": "immediate",
+    "exit": 0,
+    "stdout": "250432\n",
+    "stderr": "allocations=0 collections=1000 copied=0 roots=2000 frames=2000\n"
+  },
+  {
+    "variant": "noinline",
+    "mutation": "fields",
+    "case": "mixed",
+    "exit": 0,
+    "stdout": "250432\n",
+    "stderr": "allocations=500 collections=1500 copied=16000 roots=2000 frames=3000\n"
+  },
+  {
+    "variant": "noinline",
+    "mutation": "fields",
+    "case": "field",
+    "exit": 97,
+    "stdout": "",
+    "stderr": "GC pilot: root or field is not a managed record base\n"
+  },
+  {
+    "variant": "noinline",
+    "mutation": "immediates",
+    "case": "immediate",
+    "exit": 90,
+    "stdout": "",
+    "stderr": "mismatch: 3 != 1\n"
+  },
+  {
+    "variant": "noinline",
+    "mutation": "immediates",
+    "case": "mixed",
+    "exit": 90,
+    "stdout": "",
+    "stderr": "mismatch: 3 != 1\n"
+  },
+  {
+    "variant": "noinline",
+    "mutation": "immediates",
+    "case": "field",
+    "exit": 90,
+    "stdout": "",
+    "stderr": "mismatch: 7 != 1\n"
+  }
+]
