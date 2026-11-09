@@ -1,5 +1,5 @@
 # META
-source_lines=1260
+source_lines=1265
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/tools/lint_cmd.mdk — the `medaka lint` engine.
@@ -31,6 +31,7 @@ import support.util.{
   lookupAssoc,
 }
 import support.path.{dirOf}
+import support.pinned_paths.{pinnedRefusal}
 import support.ordmap.{OrdMap, omEmpty, omInsert, omLookup}
 import string as Str
 import json.{Json(..), jArray, jObject, stringify}
@@ -1254,18 +1255,23 @@ writeFixedSource target src newSrc n =
   if n == 0 && newSrc == src then
     putStrLn ("fixed 0 finding(s) in " ++ target)
     False
-  else match writeFile target newSrc
-    Err msg =>
-      ePutStrLn "\{target}: \{msg}"
-      stageExit 1
+  else match pinnedRefusal target
+    Some refusal =>
+      ePutStrLn refusal
       True
-    Ok _ =>
-      putStrLn "fixed \{intToString n} finding(s) in \{target}"
-      False
+    None => match writeFile target newSrc
+      Err msg =>
+        ePutStrLn "\{target}: \{msg}"
+        stageExit 1
+        True
+      Ok _ =>
+        putStrLn "fixed \{intToString n} finding(s) in \{target}"
+        False
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("support" "util") ((mem "anyList" false) (mem "contains" false) (mem "filterList" false) (mem "joinNl" false) (mem "joinWith" false) (mem "lookupAssoc" false))))
 (DUse false (UseGroup ("support" "path") ((mem "dirOf" false))))
+(DUse false (UseGroup ("support" "pinned_paths") ((mem "pinnedRefusal" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omInsert" false) (mem "omLookup" false))))
 (DUse false (UseAlias ("string") "Str"))
 (DUse false (UseGroup ("json") ((mem "Json" true) (mem "jArray" false) (mem "jObject" false) (mem "stringify" false))))
@@ -1484,11 +1490,12 @@ writeFixedSource target src newSrc n =
 (DTypeSig false "writeFixed" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "FixRun") (TyEffect ("IO") None (TyCon "Bool"))))))
 (DFunDef false "writeFixed" ((PVar "target") (PVar "src") (PVar "run")) (EBlock (DoLet false false (PTuple (PVar "newSrc") (PVar "n")) (EApp (EVar "runParts") (EVar "run"))) (DoLet false false (PVar "failed") (EApp (EApp (EApp (EApp (EVar "writeFixedSource") (EVar "target")) (EVar "src")) (EVar "newSrc")) (EVar "n"))) (DoExpr (EMatch (EVar "run") (arm (PCon "Capped" PWild PWild) () (EBlock (DoExpr (EApp (EVar "ePutStrLn") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "target"))) (ELit (LString ": stopped after "))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "fixPassLimit")))) (ELit (LString " passes; run again"))))) (DoExpr (EVar "True")))) (arm (PCon "Settled" PWild PWild) () (EVar "failed"))))))
 (DTypeSig false "writeFixedSource" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyEffect ("IO") None (TyCon "Bool")))))))
-(DFunDef false "writeFixedSource" ((PVar "target") (PVar "src") (PVar "newSrc") (PVar "n")) (EIf (EBinOp "&&" (EBinOp "==" (EVar "n") (ELit (LInt 0))) (EBinOp "==" (EVar "newSrc") (EVar "src"))) (EBlock (DoExpr (EApp (EVar "putStrLn") (EBinOp "++" (ELit (LString "fixed 0 finding(s) in ")) (EVar "target")))) (DoExpr (EVar "False"))) (EMatch (EApp (EApp (EVar "writeFile") (EVar "target")) (EVar "newSrc")) (arm (PCon "Err" (PVar "msg")) () (EBlock (DoExpr (EApp (EVar "ePutStrLn") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "target"))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EVar "msg"))) (ELit (LString ""))))) (DoExpr (EApp (EVar "stageExit") (ELit (LInt 1)))) (DoExpr (EVar "True")))) (arm (PCon "Ok" PWild) () (EBlock (DoExpr (EApp (EVar "putStrLn") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "fixed ")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "n")))) (ELit (LString " finding(s) in "))) (EApp (EVar "$core.display") (EVar "target"))) (ELit (LString ""))))) (DoExpr (EVar "False")))))))
+(DFunDef false "writeFixedSource" ((PVar "target") (PVar "src") (PVar "newSrc") (PVar "n")) (EIf (EBinOp "&&" (EBinOp "==" (EVar "n") (ELit (LInt 0))) (EBinOp "==" (EVar "newSrc") (EVar "src"))) (EBlock (DoExpr (EApp (EVar "putStrLn") (EBinOp "++" (ELit (LString "fixed 0 finding(s) in ")) (EVar "target")))) (DoExpr (EVar "False"))) (EMatch (EApp (EVar "pinnedRefusal") (EVar "target")) (arm (PCon "Some" (PVar "refusal")) () (EBlock (DoExpr (EApp (EVar "ePutStrLn") (EVar "refusal"))) (DoExpr (EVar "True")))) (arm (PCon "None") () (EMatch (EApp (EApp (EVar "writeFile") (EVar "target")) (EVar "newSrc")) (arm (PCon "Err" (PVar "msg")) () (EBlock (DoExpr (EApp (EVar "ePutStrLn") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "target"))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EVar "msg"))) (ELit (LString ""))))) (DoExpr (EApp (EVar "stageExit") (ELit (LInt 1)))) (DoExpr (EVar "True")))) (arm (PCon "Ok" PWild) () (EBlock (DoExpr (EApp (EVar "putStrLn") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "fixed ")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "n")))) (ELit (LString " finding(s) in "))) (EApp (EVar "$core.display") (EVar "target"))) (ELit (LString ""))))) (DoExpr (EVar "False")))))))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("support" "util") ((mem "anyList" false) (mem "contains" false) (mem "filterList" false) (mem "joinNl" false) (mem "joinWith" false) (mem "lookupAssoc" false))))
 (DUse false (UseGroup ("support" "path") ((mem "dirOf" false))))
+(DUse false (UseGroup ("support" "pinned_paths") ((mem "pinnedRefusal" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omInsert" false) (mem "omLookup" false))))
 (DUse false (UseAlias ("string") "Str"))
 (DUse false (UseGroup ("json") ((mem "Json" true) (mem "jArray" false) (mem "jObject" false) (mem "stringify" false))))
@@ -1707,4 +1714,4 @@ writeFixedSource target src newSrc n =
 (DTypeSig false "writeFixed" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "FixRun") (TyEffect ("IO") None (TyCon "Bool"))))))
 (DFunDef false "writeFixed" ((PVar "target") (PVar "src") (PVar "run")) (EBlock (DoLet false false (PTuple (PVar "newSrc") (PVar "n")) (EApp (EVar "runParts") (EVar "run"))) (DoLet false false (PVar "failed") (EApp (EApp (EApp (EApp (EVar "writeFixedSource") (EVar "target")) (EVar "src")) (EVar "newSrc")) (EVar "n"))) (DoExpr (EMatch (EVar "run") (arm (PCon "Capped" PWild PWild) () (EBlock (DoExpr (EApp (EVar "ePutStrLn") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "target"))) (ELit (LString ": stopped after "))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "fixPassLimit")))) (ELit (LString " passes; run again"))))) (DoExpr (EVar "True")))) (arm (PCon "Settled" PWild PWild) () (EVar "failed"))))))
 (DTypeSig false "writeFixedSource" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyEffect ("IO") None (TyCon "Bool")))))))
-(DFunDef false "writeFixedSource" ((PVar "target") (PVar "src") (PVar "newSrc") (PVar "n")) (EIf (EBinOp "&&" (EBinOp "==" (EVar "n") (ELit (LInt 0))) (EBinOp "==" (EVar "newSrc") (EVar "src"))) (EBlock (DoExpr (EApp (EVar "putStrLn") (EBinOp "++" (ELit (LString "fixed 0 finding(s) in ")) (EVar "target")))) (DoExpr (EVar "False"))) (EMatch (EApp (EApp (EVar "writeFile") (EVar "target")) (EVar "newSrc")) (arm (PCon "Err" (PVar "msg")) () (EBlock (DoExpr (EApp (EVar "ePutStrLn") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "target"))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EVar "msg"))) (ELit (LString ""))))) (DoExpr (EApp (EVar "stageExit") (ELit (LInt 1)))) (DoExpr (EVar "True")))) (arm (PCon "Ok" PWild) () (EBlock (DoExpr (EApp (EVar "putStrLn") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "fixed ")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "n")))) (ELit (LString " finding(s) in "))) (EApp (EVar "$core.display") (EVar "target"))) (ELit (LString ""))))) (DoExpr (EVar "False")))))))
+(DFunDef false "writeFixedSource" ((PVar "target") (PVar "src") (PVar "newSrc") (PVar "n")) (EIf (EBinOp "&&" (EBinOp "==" (EVar "n") (ELit (LInt 0))) (EBinOp "==" (EVar "newSrc") (EVar "src"))) (EBlock (DoExpr (EApp (EVar "putStrLn") (EBinOp "++" (ELit (LString "fixed 0 finding(s) in ")) (EVar "target")))) (DoExpr (EVar "False"))) (EMatch (EApp (EVar "pinnedRefusal") (EVar "target")) (arm (PCon "Some" (PVar "refusal")) () (EBlock (DoExpr (EApp (EVar "ePutStrLn") (EVar "refusal"))) (DoExpr (EVar "True")))) (arm (PCon "None") () (EMatch (EApp (EApp (EVar "writeFile") (EVar "target")) (EVar "newSrc")) (arm (PCon "Err" (PVar "msg")) () (EBlock (DoExpr (EApp (EVar "ePutStrLn") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "target"))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EVar "msg"))) (ELit (LString ""))))) (DoExpr (EApp (EVar "stageExit") (ELit (LInt 1)))) (DoExpr (EVar "True")))) (arm (PCon "Ok" PWild) () (EBlock (DoExpr (EApp (EVar "putStrLn") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "fixed ")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "n")))) (ELit (LString " finding(s) in "))) (EApp (EVar "$core.display") (EVar "target"))) (ELit (LString ""))))) (DoExpr (EVar "False")))))))))
