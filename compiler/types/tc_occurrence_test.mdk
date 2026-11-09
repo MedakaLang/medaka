@@ -305,16 +305,15 @@ export
 routeWord : Route -> String
 routeWord RNone = "none"
 routeWord (RDict name) = "dict:" ++ name
-routeWord (RLocal name _) = "local:" ++ name
 routeWord _ = "other"
 
 test "a method cell keeps the interface, arity, tag and impl routes it was minted with" =
   let m = scoped ()
-  let ev = mintMethodCellRaw m "Sz" (Some 2) (RLocal "f" []) [RDict "d"]
+  let ev = mintMethodCellRaw m "Sz" (Some 2) (RDict "f") [RDict "d"]
   match methodCellLookup m.mcGraph ev
     Ok c =>
       expectEqual
-        ("Sz", Some 2, "local:f", ["dict:d"])
+        ("Sz", Some 2, "dict:f", ["dict:d"])
         (
           c.ecIface.value,
           c.ecArity.value,
@@ -1140,13 +1139,13 @@ cellOfGoal : List EvCell -> Obligation -> Option EvCell
 cellOfGoal cells o = match o.oDest
   EvRoute r =>
     let saved = r.value
-    r := RLocal aliasMarker []
+    r := RDict aliasMarker
     let hit = filterList (c => isAliasMarker c.ecTag.value) cells
     r := saved
     onlyCell hit
   EvRoutes rs =>
     let saved = rs.value
-    rs := [RLocal aliasMarker []]
+    rs := [RDict aliasMarker]
     let hit =
       filterList
         (c => anyList isAliasMarker (c.ecImpl.value ++ c.ecMeth.value))
@@ -1162,7 +1161,7 @@ aliasMarker : String
 aliasMarker = "<inner-alias-probe>"
 
 isAliasMarker : Route -> Bool
-isAliasMarker (RLocal sym _) = sym == aliasMarker
+isAliasMarker (RDict sym) = sym == aliasMarker
 isAliasMarker _ = False
 
 innerAliases : Obligation -> EvCell -> Bool

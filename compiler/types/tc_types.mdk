@@ -170,12 +170,12 @@ public export data Kind = KType | KRow | KAuth EffLabel Bool | KArrow Kind Kind
 public export data Polarity = PCo | PContra | PInv | PPhantom
 
 -- ONE record for every pending dispatch-site shape.  The four historical
--- tuple/record shapes (return-position sites, arg-position stamps, operator sites,
--- standalone-shadow RLocal sites) collapse into `PendingEntry`; `kind` (a
+-- tuple/record shapes (return-position sites, arg-position stamps, operator sites)
+-- collapse into `PendingEntry`; `kind` (a
 -- payload-carrying `SiteKind`) records which recorder built it and carries the
 -- fields unique to that shape.  The common fields are: the method/name, the route
 -- ref the resolver stamps, the primary discriminating mono, and the enclosing-fn
--- name (`currentFn` at record time, including RLocal sites).  The
+-- name (`currentFn` at record time).  The
 -- five pending lists stay SEPARATE (the drain schedule is unchanged — this is a
 -- pure data-representation change): each recorder builds a `PendingEntry` with its
 -- own `kind`, and each resolver reads the fields instead of destructuring a tuple.
@@ -710,7 +710,7 @@ public export data ImplAcc = ImplAcc {
 -- at the read, so a copy here would be a second, differently-shaped answer to a
 -- question that already has one live decision point.  `universeMethodDispatchIdxByIdRef`
 -- is #1351's (OPEN S0), and `TYPECHECK-TARGET-ARCHITECTURE.md` §9 independently routes
--- it to `IE`/RLocal-site channels, not `CE`.
+-- it to `IE` channels, not `CE`.
 --
 -- `ceRowParamKinds` has a production reader (`ceSlotKindsAt` ← `checkGradedImplTys`), so
 -- `declEnvsRef.deIfaces` is the one source of interface parameter kinds and no cross-run
@@ -1562,15 +1562,13 @@ public export data MethodReturnMemoView = MethodReturnMemoView {
 -- return family answer — not a solver concept, a reading of the `Route` shape the
 -- goal already carries.
 -- `EOKGiven`/`EOKInstance` are `RDict`/`RDictFwd` and `RKey` respectively;
--- `EOKLocal` is `RLocal` (a definer-shadow seed; a dictionary-abstracted local's
--- own parameter is an `RDict`, so `EOKGiven`); `EOKScalar` is the
+-- `EOKScalar` is the
 -- arithmetic/comparison builtin bypass (`RScalar`); `EOKNone` is `RNone`,
 -- including a default body's sibling/super call and an entailment that found
 -- nothing.
 public export data EvidenceOutcomeKind =
   | EOKGiven
   | EOKInstance
-  | EOKLocal
   | EOKScalar
   | EOKNone
   deriving (Eq, Debug)
@@ -1584,7 +1582,7 @@ public export data EvidenceOutcomeKind =
 -- `Mono`, because a solved `Mono`'s tyvars are not meaningfully comparable across
 -- two typecheck runs. `eoeGivenBinder`/`eoeInstanceKey` name the binder or the
 -- instance's route key when the outcome is `EOKGiven`/`EOKInstance`;
--- `eoePrerequisites` is the nested-route list `RKey`/`RLocal` pack at this slot,
+-- `eoePrerequisites` is the nested-route list `RKey` packs at this slot,
 -- rendered the same way: the family's packed-requires or element-dict list.  A
 -- superclass projection of a given is visible here only as the flat slot's binder
 -- it lowers to (`givenEvidenceBinder`).
@@ -1728,7 +1726,7 @@ public export data GraphRun = GraphRun {
   -- program without one pays nothing per pattern
   anyExistentialsRef : Ref Bool,
   -- #2547 unit 2: the ONE channel for the route-stamped site goals (return sites,
-  -- arg stamps, RLocal sites, binop/unop sites, arithmetic sites) — see `Obligation`.
+  -- arg stamps, binop/unop sites, arithmetic sites) — see `Obligation`.
   goals : Ref (List Obligation),
   -- #991 ask 3, RULED: the numeric-literal channel STAYS BESPOKE — it is
   -- Float-DEFAULTING machinery, not obligation checking, so it is
@@ -2856,12 +2854,9 @@ public export data EntailKind =
   -- the method name remains separate for the route-word ABI.
   | EKPredicateOp Bool Bool ClassPredicate
 
--- How a method occurrence takes grants: after the method's value arguments, ahead
--- of the arguments of the standalone binding it was routed to, or not at all.
-public export data MethodGrantUse =
-  | MethodGrants Int (List Expr)
-  | LeadingGrants Int (List Expr)
-  | NoGrants
+-- How a method occurrence takes grants: after the method's value arguments, or not
+-- at all.
+public export data MethodGrantUse = MethodGrants Int (List Expr) | NoGrants
 
 -- ── Error-path B4: missing-impl dispatch-obligation check ──────────────────
 -- The `No impl of … for …` reject.  For each recorded interface-method occurrence, recover the types the

@@ -1,5 +1,5 @@
 # META
-source_lines=3600
+source_lines=3599
 stages=DESUGAR,MARK
 # SOURCE
 -- typecheck: the entry module: the graph drive (`driveGraphK`), the chain and core memos and
@@ -3410,8 +3410,7 @@ elaborateModules : DriveInputs ->
 --
 -- Impl-body inference runs on every driver, so a standalone-shadow method call
 -- INSIDE an impl body (map's `Debug`/`Eq`/`Ord`/`Display (Map k v)` bodies all call
--- standalone `toList m`) RECORDS its RLocal site (recordRLocalSite -> the goal
--- channel) for resolveRLocalSites to stamp.  Without it the impl-body `toList` route
+-- standalone `toList m`) needs a recorded site.  Without it the impl-body `toList` route
 -- stays at its default RNone -> eval arg-tag-dispatches a Map through the
 -- no-matching-tag `keepOrAll` fallback to Foldable List's `toList = identity` ->
 -- returns the Map unchanged -> `debug`/`display` recurse forever (SIGBUS on

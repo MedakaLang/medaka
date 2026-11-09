@@ -1,5 +1,5 @@
 # META
-source_lines=2251
+source_lines=2242
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_solve: one solving judgment over one goal store, above the entailment core: the exact-return
@@ -360,15 +360,6 @@ dropGoalsSince gctx mark kinds =
     filterList (o => not (containsI (goalKindTag o.oKind) tags)) (take n now)
   g.goals := kept ++ drop n now
   g.goalsN := mark + listLen kept
-
--- the MANGLED standalone symbol a route's RLocal fallback should call, or "" for
--- the bare-name (un-mangled) case.  Read off the marked EMethodAt route at record
--- time (before resolveArgStamps may overwrite the ref with an RKey) so the mangled
--- symbol survives into the pendingRLocalSites entry.
-export
-routeLocalSym : Route -> String
-routeLocalSym (RLocal s _) = s
-routeLocalSym _ = ""
 
 methodReturnOrigin : ModuleCtx -> Option Loc -> GoalOrigin
 methodReturnOrigin mctx loc =
@@ -2317,9 +2308,6 @@ methodReturnProbeOblIfaces (obl :: rest) =
 (DFunDef false "goalsMark" ((PVar "gctx") PWild) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "gctx") "graphRun") "goalsN") "value"))
 (DTypeSig true "dropGoalsSince" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "GoalKind")) (TyCon "Unit")))))
 (DFunDef false "dropGoalsSince" ((PVar "gctx") (PVar "mark") (PVar "kinds")) (EBlock (DoLet false false (PVar "g") (EFieldAccess (EVar "gctx") "graphRun")) (DoLet false false (PVar "now") (EFieldAccess (EFieldAccess (EVar "g") "goals") "value")) (DoLet false false (PVar "n") (EBinOp "-" (EFieldAccess (EFieldAccess (EVar "g") "goalsN") "value") (EVar "mark"))) (DoLet false false (PVar "tags") (EApp (EApp (EVar "map") (EVar "goalKindTag")) (EVar "kinds"))) (DoLet false false (PVar "kept") (EApp (EApp (EVar "filterList") (ELam ((PVar "o")) (EApp (EVar "not") (EApp (EApp (EVar "containsI") (EApp (EVar "goalKindTag") (EFieldAccess (EVar "o") "oKind"))) (EVar "tags"))))) (EApp (EApp (EVar "take") (EVar "n")) (EVar "now")))) (DoExpr (EApp (EApp (EVar "setRef") (EFieldAccess (EVar "g") "goals")) (EBinOp "++" (EVar "kept") (EApp (EApp (EVar "drop") (EVar "n")) (EVar "now"))))) (DoExpr (EApp (EApp (EVar "setRef") (EFieldAccess (EVar "g") "goalsN")) (EBinOp "+" (EVar "mark") (EApp (EVar "listLen") (EVar "kept")))))))
-(DTypeSig true "routeLocalSym" (TyFun (TyCon "Route") (TyCon "String")))
-(DFunDef false "routeLocalSym" ((PCon "RLocal" (PVar "s") PWild)) (EVar "s"))
-(DFunDef false "routeLocalSym" (PWild) (ELit (LString "")))
 (DTypeSig false "methodReturnOrigin" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyCon "GoalOrigin"))))
 (DFunDef false "methodReturnOrigin" ((PVar "mctx") (PVar "loc")) (EBlock (DoLet false false (PVar "moduleId") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "currentModuleRef") "value")) (DoLet false false (PVar "binding") (EIf (EBinOp "==" (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "currentFn") "value") (ELit (LString ""))) (EVar "None") (EApp (EApp (EApp (EVar "mkIdent") (EVar "NsValue")) (EApp (EVar "OriginModule") (EVar "moduleId"))) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "currentFn") "value")))) (DoExpr (ERecordCreate "GoalOrigin" ((fa "location" (EVar "loc")) (fa "moduleId" (EVar "moduleId")) (fa "binding" (EVar "binding")))))))
 (DTypeSig false "methodReturnInstantiation" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "MethodReturnRequest") (TyApp (TyCon "Option") (TyCon "Instantiation")))))
@@ -2724,9 +2712,6 @@ methodReturnProbeOblIfaces (obl :: rest) =
 (DFunDef false "goalsMark" ((PVar "gctx") PWild) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "gctx") "graphRun") "goalsN") "value"))
 (DTypeSig true "dropGoalsSince" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "GoalKind")) (TyCon "Unit")))))
 (DFunDef false "dropGoalsSince" ((PVar "gctx") (PVar "mark") (PVar "kinds")) (EBlock (DoLet false false (PVar "g") (EFieldAccess (EVar "gctx") "graphRun")) (DoLet false false (PVar "now") (EFieldAccess (EFieldAccess (EVar "g") "goals") "value")) (DoLet false false (PVar "n") (EBinOp "-" (EFieldAccess (EFieldAccess (EVar "g") "goalsN") "value") (EVar "mark"))) (DoLet false false (PVar "tags") (EApp (EApp (EMethodRef "map") (EVar "goalKindTag")) (EVar "kinds"))) (DoLet false false (PVar "kept") (EApp (EApp (EVar "filterList") (ELam ((PVar "o")) (EApp (EVar "not") (EApp (EApp (EVar "containsI") (EApp (EVar "goalKindTag") (EFieldAccess (EVar "o") "oKind"))) (EVar "tags"))))) (EApp (EApp (EVar "take") (EVar "n")) (EVar "now")))) (DoExpr (EApp (EApp (EVar "setRef") (EFieldAccess (EVar "g") "goals")) (EBinOp "++" (EVar "kept") (EApp (EApp (EVar "drop") (EVar "n")) (EVar "now"))))) (DoExpr (EApp (EApp (EVar "setRef") (EFieldAccess (EVar "g") "goalsN")) (EBinOp "+" (EVar "mark") (EApp (EVar "listLen") (EVar "kept")))))))
-(DTypeSig true "routeLocalSym" (TyFun (TyCon "Route") (TyCon "String")))
-(DFunDef false "routeLocalSym" ((PCon "RLocal" (PVar "s") PWild)) (EVar "s"))
-(DFunDef false "routeLocalSym" (PWild) (ELit (LString "")))
 (DTypeSig false "methodReturnOrigin" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyCon "GoalOrigin"))))
 (DFunDef false "methodReturnOrigin" ((PVar "mctx") (PVar "loc")) (EBlock (DoLet false false (PVar "moduleId") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "currentModuleRef") "value")) (DoLet false false (PVar "binding") (EIf (EBinOp "==" (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "currentFn") "value") (ELit (LString ""))) (EVar "None") (EApp (EApp (EApp (EVar "mkIdent") (EVar "NsValue")) (EApp (EVar "OriginModule") (EVar "moduleId"))) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "currentFn") "value")))) (DoExpr (ERecordCreate "GoalOrigin" ((fa "location" (EVar "loc")) (fa "moduleId" (EVar "moduleId")) (fa "binding" (EVar "binding")))))))
 (DTypeSig false "methodReturnInstantiation" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "MethodReturnRequest") (TyApp (TyCon "Option") (TyCon "Instantiation")))))

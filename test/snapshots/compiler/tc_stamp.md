@@ -1,5 +1,5 @@
 # META
-source_lines=698
+source_lines=695
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_stamp: the graph-end stamp queue: enqueue a module's stamping context, drain it after the
@@ -103,7 +103,6 @@ routeOutcomeKind RNone = EOKNone
 routeOutcomeKind (RKey _ _ _) = EOKInstance
 routeOutcomeKind (RDict _) = EOKGiven
 routeOutcomeKind (RDictFwd _) = EOKGiven
-routeOutcomeKind (RLocal _ _) = EOKLocal
 routeOutcomeKind (RScalar _) = EOKScalar
 routeOutcomeKind (RProj r _) = routeOutcomeKind r
 
@@ -117,11 +116,10 @@ routeInstanceKey : Route -> Option String
 routeInstanceKey (RKey k _ _) = Some k
 routeInstanceKey _ = None
 
--- The nested route list an `RKey`/`RLocal` packs at this slot: the packed
+-- The nested route list an `RKey` packs at this slot: the packed
 -- `requires`, exactly as `entailInst` produces them.
 routePrerequisiteRoutes : Route -> List Route
 routePrerequisiteRoutes (RKey _ rs _) = rs
-routePrerequisiteRoutes (RLocal _ rs) = rs
 routePrerequisiteRoutes _ = []
 
 renderRouteIdentity : Route -> String
@@ -129,7 +127,6 @@ renderRouteIdentity RNone = "RNone"
 renderRouteIdentity (RKey k _ _) = "RKey " ++ k
 renderRouteIdentity (RDict n) = "RDict " ++ n
 renderRouteIdentity (RDictFwd n) = "RDictFwd " ++ n
-renderRouteIdentity (RLocal n _) = "RLocal " ++ n
 renderRouteIdentity (RScalar n) = "RScalar " ++ n
 renderRouteIdentity (RProj r path) =
   "RProj (\{renderRouteIdentity r}) \{joinWith "." (map intToString path)}"
@@ -538,8 +535,8 @@ drainStampQueue saved =
 
 -- The completeness judgment (`types/evidence_complete.mdk`) over the evidence this
 -- drain finished: every method cell minted since the last drain, and the goals of
--- [ctxs] whose destination is not a method cell.  A return-site, arg-stamp or
--- RLocal goal writes its cell's dispatch route and a method-dict goal its method
+-- [ctxs] whose destination is not a method cell.  A return-site or arg-stamp
+-- goal writes its cell's dispatch route and a method-dict goal its method
 -- dictionaries, so those are judged once, as the cell.
 judgeEvidence : GraphCtx -> List StampCtx -> List (String, TcDiag)
 judgeEvidence gctx ctxs =
@@ -736,7 +733,6 @@ evValueOf (EvRoutes rs) = EvMany !rs
 (DFunDef false "routeOutcomeKind" ((PCon "RKey" PWild PWild PWild)) (EVar "EOKInstance"))
 (DFunDef false "routeOutcomeKind" ((PCon "RDict" PWild)) (EVar "EOKGiven"))
 (DFunDef false "routeOutcomeKind" ((PCon "RDictFwd" PWild)) (EVar "EOKGiven"))
-(DFunDef false "routeOutcomeKind" ((PCon "RLocal" PWild PWild)) (EVar "EOKLocal"))
 (DFunDef false "routeOutcomeKind" ((PCon "RScalar" PWild)) (EVar "EOKScalar"))
 (DFunDef false "routeOutcomeKind" ((PCon "RProj" (PVar "r") PWild)) (EApp (EVar "routeOutcomeKind") (EVar "r")))
 (DTypeSig false "routeGivenBinder" (TyFun (TyCon "Route") (TyApp (TyCon "Option") (TyCon "String"))))
@@ -749,14 +745,12 @@ evValueOf (EvRoutes rs) = EvMany !rs
 (DFunDef false "routeInstanceKey" (PWild) (EVar "None"))
 (DTypeSig false "routePrerequisiteRoutes" (TyFun (TyCon "Route") (TyApp (TyCon "List") (TyCon "Route"))))
 (DFunDef false "routePrerequisiteRoutes" ((PCon "RKey" PWild (PVar "rs") PWild)) (EVar "rs"))
-(DFunDef false "routePrerequisiteRoutes" ((PCon "RLocal" PWild (PVar "rs"))) (EVar "rs"))
 (DFunDef false "routePrerequisiteRoutes" (PWild) (EListLit))
 (DTypeSig false "renderRouteIdentity" (TyFun (TyCon "Route") (TyCon "String")))
 (DFunDef false "renderRouteIdentity" ((PCon "RNone")) (ELit (LString "RNone")))
 (DFunDef false "renderRouteIdentity" ((PCon "RKey" (PVar "k") PWild PWild)) (EBinOp "++" (ELit (LString "RKey ")) (EVar "k")))
 (DFunDef false "renderRouteIdentity" ((PCon "RDict" (PVar "n"))) (EBinOp "++" (ELit (LString "RDict ")) (EVar "n")))
 (DFunDef false "renderRouteIdentity" ((PCon "RDictFwd" (PVar "n"))) (EBinOp "++" (ELit (LString "RDictFwd ")) (EVar "n")))
-(DFunDef false "renderRouteIdentity" ((PCon "RLocal" (PVar "n") PWild)) (EBinOp "++" (ELit (LString "RLocal ")) (EVar "n")))
 (DFunDef false "renderRouteIdentity" ((PCon "RScalar" (PVar "n"))) (EBinOp "++" (ELit (LString "RScalar ")) (EVar "n")))
 (DFunDef false "renderRouteIdentity" ((PCon "RProj" (PVar "r") (PVar "path"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "RProj (")) (EApp (EVar "$core.display") (EApp (EVar "renderRouteIdentity") (EVar "r")))) (ELit (LString ") "))) (EApp (EVar "$core.display") (EApp (EApp (EVar "joinWith") (ELit (LString "."))) (EApp (EApp (EVar "map") (EVar "intToString")) (EVar "path"))))) (ELit (LString ""))))
 (DTypeSig false "noteEvidenceObservation" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "Obligation") (TyCon "Unit"))))
@@ -900,7 +894,6 @@ evValueOf (EvRoutes rs) = EvMany !rs
 (DFunDef false "routeOutcomeKind" ((PCon "RKey" PWild PWild PWild)) (EVar "EOKInstance"))
 (DFunDef false "routeOutcomeKind" ((PCon "RDict" PWild)) (EVar "EOKGiven"))
 (DFunDef false "routeOutcomeKind" ((PCon "RDictFwd" PWild)) (EVar "EOKGiven"))
-(DFunDef false "routeOutcomeKind" ((PCon "RLocal" PWild PWild)) (EVar "EOKLocal"))
 (DFunDef false "routeOutcomeKind" ((PCon "RScalar" PWild)) (EVar "EOKScalar"))
 (DFunDef false "routeOutcomeKind" ((PCon "RProj" (PVar "r") PWild)) (EApp (EVar "routeOutcomeKind") (EVar "r")))
 (DTypeSig false "routeGivenBinder" (TyFun (TyCon "Route") (TyApp (TyCon "Option") (TyCon "String"))))
@@ -913,14 +906,12 @@ evValueOf (EvRoutes rs) = EvMany !rs
 (DFunDef false "routeInstanceKey" (PWild) (EVar "None"))
 (DTypeSig false "routePrerequisiteRoutes" (TyFun (TyCon "Route") (TyApp (TyCon "List") (TyCon "Route"))))
 (DFunDef false "routePrerequisiteRoutes" ((PCon "RKey" PWild (PVar "rs") PWild)) (EVar "rs"))
-(DFunDef false "routePrerequisiteRoutes" ((PCon "RLocal" PWild (PVar "rs"))) (EVar "rs"))
 (DFunDef false "routePrerequisiteRoutes" (PWild) (EListLit))
 (DTypeSig false "renderRouteIdentity" (TyFun (TyCon "Route") (TyCon "String")))
 (DFunDef false "renderRouteIdentity" ((PCon "RNone")) (ELit (LString "RNone")))
 (DFunDef false "renderRouteIdentity" ((PCon "RKey" (PVar "k") PWild PWild)) (EBinOp "++" (ELit (LString "RKey ")) (EVar "k")))
 (DFunDef false "renderRouteIdentity" ((PCon "RDict" (PVar "n"))) (EBinOp "++" (ELit (LString "RDict ")) (EVar "n")))
 (DFunDef false "renderRouteIdentity" ((PCon "RDictFwd" (PVar "n"))) (EBinOp "++" (ELit (LString "RDictFwd ")) (EVar "n")))
-(DFunDef false "renderRouteIdentity" ((PCon "RLocal" (PVar "n") PWild)) (EBinOp "++" (ELit (LString "RLocal ")) (EVar "n")))
 (DFunDef false "renderRouteIdentity" ((PCon "RScalar" (PVar "n"))) (EBinOp "++" (ELit (LString "RScalar ")) (EVar "n")))
 (DFunDef false "renderRouteIdentity" ((PCon "RProj" (PVar "r") (PVar "path"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "RProj (")) (EApp (EVar "$core.display") (EApp (EVar "renderRouteIdentity") (EVar "r")))) (ELit (LString ") "))) (EApp (EVar "$core.display") (EApp (EApp (EVar "joinWith") (ELit (LString "."))) (EApp (EApp (EMethodRef "map") (EVar "intToString")) (EVar "path"))))) (ELit (LString ""))))
 (DTypeSig false "noteEvidenceObservation" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "Obligation") (TyCon "Unit"))))

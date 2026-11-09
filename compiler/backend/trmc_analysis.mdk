@@ -439,7 +439,7 @@ isSelfHead (SelfByMethod method tag _) (CMethod m (MethodEvidence _ _ route _ _)
 isSelfHead _ _ = False
 
 -- every route is a forwarded dict param (`RDict`/`RDictFwd`) — the only shapes a
--- monomorphic self-recursion produces.  RKey/RLocal/RNone would mean a concrete
+-- monomorphic self-recursion produces.  RKey/RNone would mean a concrete
 -- or rebound witness; reject (the TMC loop leaves the dict slots untouched).
 dictRoutesForwarded : List Route -> Bool
 dictRoutesForwarded [] = True

@@ -102,7 +102,6 @@ setOccurrenceArity : GraphCtx -> PassEvidence -> EvId -> Int -> Unit
 sigPredicateSlot : (IfaceRef, List String) -> PredicateSlot
 siteRDictName : Route -> List String
 siteRDictNamesL : List Route -> List String
-standaloneOcc : Option GrantOcc -> Option (Int, GrantOcc)
 topAbsorbs : String -> Expr -> Expr
 topGrantIds : GraphCtx -> String -> String -> List Int
 transitiveImporters : Map String (Map String Unit) -> String -> List (String, List Decl) -> List (String, List Decl)

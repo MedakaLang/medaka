@@ -1,5 +1,5 @@
 # META
-source_lines=3510
+source_lines=3505
 stages=DESUGAR,MARK
 # SOURCE
 -- Typechecker data declarations and state records: every `data` and `type`
@@ -174,12 +174,12 @@ public export data Kind = KType | KRow | KAuth EffLabel Bool | KArrow Kind Kind
 public export data Polarity = PCo | PContra | PInv | PPhantom
 
 -- ONE record for every pending dispatch-site shape.  The four historical
--- tuple/record shapes (return-position sites, arg-position stamps, operator sites,
--- standalone-shadow RLocal sites) collapse into `PendingEntry`; `kind` (a
+-- tuple/record shapes (return-position sites, arg-position stamps, operator sites)
+-- collapse into `PendingEntry`; `kind` (a
 -- payload-carrying `SiteKind`) records which recorder built it and carries the
 -- fields unique to that shape.  The common fields are: the method/name, the route
 -- ref the resolver stamps, the primary discriminating mono, and the enclosing-fn
--- name (`currentFn` at record time, including RLocal sites).  The
+-- name (`currentFn` at record time).  The
 -- five pending lists stay SEPARATE (the drain schedule is unchanged — this is a
 -- pure data-representation change): each recorder builds a `PendingEntry` with its
 -- own `kind`, and each resolver reads the fields instead of destructuring a tuple.
@@ -714,7 +714,7 @@ public export data ImplAcc = ImplAcc {
 -- at the read, so a copy here would be a second, differently-shaped answer to a
 -- question that already has one live decision point.  `universeMethodDispatchIdxByIdRef`
 -- is #1351's (OPEN S0), and `TYPECHECK-TARGET-ARCHITECTURE.md` §9 independently routes
--- it to `IE`/RLocal-site channels, not `CE`.
+-- it to `IE` channels, not `CE`.
 --
 -- `ceRowParamKinds` has a production reader (`ceSlotKindsAt` ← `checkGradedImplTys`), so
 -- `declEnvsRef.deIfaces` is the one source of interface parameter kinds and no cross-run
@@ -1566,15 +1566,13 @@ public export data MethodReturnMemoView = MethodReturnMemoView {
 -- return family answer — not a solver concept, a reading of the `Route` shape the
 -- goal already carries.
 -- `EOKGiven`/`EOKInstance` are `RDict`/`RDictFwd` and `RKey` respectively;
--- `EOKLocal` is `RLocal` (a definer-shadow seed; a dictionary-abstracted local's
--- own parameter is an `RDict`, so `EOKGiven`); `EOKScalar` is the
+-- `EOKScalar` is the
 -- arithmetic/comparison builtin bypass (`RScalar`); `EOKNone` is `RNone`,
 -- including a default body's sibling/super call and an entailment that found
 -- nothing.
 public export data EvidenceOutcomeKind =
   | EOKGiven
   | EOKInstance
-  | EOKLocal
   | EOKScalar
   | EOKNone
   deriving (Eq, Debug)
@@ -1588,7 +1586,7 @@ public export data EvidenceOutcomeKind =
 -- `Mono`, because a solved `Mono`'s tyvars are not meaningfully comparable across
 -- two typecheck runs. `eoeGivenBinder`/`eoeInstanceKey` name the binder or the
 -- instance's route key when the outcome is `EOKGiven`/`EOKInstance`;
--- `eoePrerequisites` is the nested-route list `RKey`/`RLocal` pack at this slot,
+-- `eoePrerequisites` is the nested-route list `RKey` packs at this slot,
 -- rendered the same way: the family's packed-requires or element-dict list.  A
 -- superclass projection of a given is visible here only as the flat slot's binder
 -- it lowers to (`givenEvidenceBinder`).
@@ -1732,7 +1730,7 @@ public export data GraphRun = GraphRun {
   -- program without one pays nothing per pattern
   anyExistentialsRef : Ref Bool,
   -- #2547 unit 2: the ONE channel for the route-stamped site goals (return sites,
-  -- arg stamps, RLocal sites, binop/unop sites, arithmetic sites) — see `Obligation`.
+  -- arg stamps, binop/unop sites, arithmetic sites) — see `Obligation`.
   goals : Ref (List Obligation),
   -- #991 ask 3, RULED: the numeric-literal channel STAYS BESPOKE — it is
   -- Float-DEFAULTING machinery, not obligation checking, so it is
@@ -2860,12 +2858,9 @@ public export data EntailKind =
   -- the method name remains separate for the route-word ABI.
   | EKPredicateOp Bool Bool ClassPredicate
 
--- How a method occurrence takes grants: after the method's value arguments, ahead
--- of the arguments of the standalone binding it was routed to, or not at all.
-public export data MethodGrantUse =
-  | MethodGrants Int (List Expr)
-  | LeadingGrants Int (List Expr)
-  | NoGrants
+-- How a method occurrence takes grants: after the method's value arguments, or not
+-- at all.
+public export data MethodGrantUse = MethodGrants Int (List Expr) | NoGrants
 
 -- ── Error-path B4: missing-impl dispatch-obligation check ──────────────────
 -- The `No impl of … for …` reject.  For each recorded interface-method occurrence, recover the types the
@@ -3624,9 +3619,9 @@ public export data FoldPlan e acc = FoldPlan {
 (DData Public "MethodReturnMemoView" () ((variant "MethodReturnMemoView" (ConNamed (field "mrmvInterface" (TyCon "String")) (field "mrmvMethod" (TyCon "String")) (field "mrmvArguments" (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "String")))) (field "mrmvOutcome" (TyCon "String")) (field "mrmvPrerequisites" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String"))))) (field "mrmvEvidence" (TyCon "String"))))) ())
 (DImpl true "Eq" ((TyCon "MethodReturnMemoView")) () ((im "eq" ((PVar "__x") (PVar "__y")) (EMatch (ETuple (EVar "__x") (EVar "__y")) (arm (PTuple (PRec "MethodReturnMemoView" ((rf "mrmvInterface" (PVar "__a0")) (rf "mrmvMethod" (PVar "__a1")) (rf "mrmvArguments" (PVar "__a2")) (rf "mrmvOutcome" (PVar "__a3")) (rf "mrmvPrerequisites" (PVar "__a4")) (rf "mrmvEvidence" (PVar "__a5"))) false) (PRec "MethodReturnMemoView" ((rf "mrmvInterface" (PVar "__b0")) (rf "mrmvMethod" (PVar "__b1")) (rf "mrmvArguments" (PVar "__b2")) (rf "mrmvOutcome" (PVar "__b3")) (rf "mrmvPrerequisites" (PVar "__b4")) (rf "mrmvEvidence" (PVar "__b5"))) false)) () (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EApp (EApp (EVar "$core.eq") (EVar "__a0")) (EVar "__b0")) (EApp (EApp (EVar "$core.eq") (EVar "__a1")) (EVar "__b1"))) (EApp (EApp (EVar "$core.eq") (EVar "__a2")) (EVar "__b2"))) (EApp (EApp (EVar "$core.eq") (EVar "__a3")) (EVar "__b3"))) (EApp (EApp (EVar "$core.eq") (EVar "__a4")) (EVar "__b4"))) (EApp (EApp (EVar "$core.eq") (EVar "__a5")) (EVar "__b5"))))))))
 (DImpl true "Debug" ((TyCon "MethodReturnMemoView")) () ((im "debug" ((PVar "__x")) (EMatch (EVar "__x") (arm (PRec "MethodReturnMemoView" ((rf "mrmvInterface" (PVar "__a0")) (rf "mrmvMethod" (PVar "__a1")) (rf "mrmvArguments" (PVar "__a2")) (rf "mrmvOutcome" (PVar "__a3")) (rf "mrmvPrerequisites" (PVar "__a4")) (rf "mrmvEvidence" (PVar "__a5"))) false) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "MethodReturnMemoView {")) (ELit (LString " mrmvInterface = "))) (EApp (EVar "$core.debug") (EVar "__a0"))) (ELit (LString ", mrmvMethod = "))) (EApp (EVar "$core.debug") (EVar "__a1"))) (ELit (LString ", mrmvArguments = "))) (EApp (EVar "$core.debug") (EVar "__a2"))) (ELit (LString ", mrmvOutcome = "))) (EApp (EVar "$core.debug") (EVar "__a3"))) (ELit (LString ", mrmvPrerequisites = "))) (EApp (EVar "$core.debug") (EVar "__a4"))) (ELit (LString ", mrmvEvidence = "))) (EApp (EVar "$core.debug") (EVar "__a5"))) (ELit (LString " }"))))))))
-(DData Public "EvidenceOutcomeKind" () ((variant "EOKGiven" (ConPos)) (variant "EOKInstance" (ConPos)) (variant "EOKLocal" (ConPos)) (variant "EOKScalar" (ConPos)) (variant "EOKNone" (ConPos))) ())
-(DImpl true "Eq" ((TyCon "EvidenceOutcomeKind")) () ((im "eq" ((PVar "__x") (PVar "__y")) (EMatch (ETuple (EVar "__x") (EVar "__y")) (arm (PTuple (PCon "EOKGiven") (PCon "EOKGiven")) () (EVar "True")) (arm (PTuple (PCon "EOKInstance") (PCon "EOKInstance")) () (EVar "True")) (arm (PTuple (PCon "EOKLocal") (PCon "EOKLocal")) () (EVar "True")) (arm (PTuple (PCon "EOKScalar") (PCon "EOKScalar")) () (EVar "True")) (arm (PTuple (PCon "EOKNone") (PCon "EOKNone")) () (EVar "True")) (arm (PTuple PWild PWild) () (EVar "False"))))))
-(DImpl true "Debug" ((TyCon "EvidenceOutcomeKind")) () ((im "debug" ((PVar "__x")) (EMatch (EVar "__x") (arm (PCon "EOKGiven") () (ELit (LString "EOKGiven"))) (arm (PCon "EOKInstance") () (ELit (LString "EOKInstance"))) (arm (PCon "EOKLocal") () (ELit (LString "EOKLocal"))) (arm (PCon "EOKScalar") () (ELit (LString "EOKScalar"))) (arm (PCon "EOKNone") () (ELit (LString "EOKNone")))))))
+(DData Public "EvidenceOutcomeKind" () ((variant "EOKGiven" (ConPos)) (variant "EOKInstance" (ConPos)) (variant "EOKScalar" (ConPos)) (variant "EOKNone" (ConPos))) ())
+(DImpl true "Eq" ((TyCon "EvidenceOutcomeKind")) () ((im "eq" ((PVar "__x") (PVar "__y")) (EMatch (ETuple (EVar "__x") (EVar "__y")) (arm (PTuple (PCon "EOKGiven") (PCon "EOKGiven")) () (EVar "True")) (arm (PTuple (PCon "EOKInstance") (PCon "EOKInstance")) () (EVar "True")) (arm (PTuple (PCon "EOKScalar") (PCon "EOKScalar")) () (EVar "True")) (arm (PTuple (PCon "EOKNone") (PCon "EOKNone")) () (EVar "True")) (arm (PTuple PWild PWild) () (EVar "False"))))))
+(DImpl true "Debug" ((TyCon "EvidenceOutcomeKind")) () ((im "debug" ((PVar "__x")) (EMatch (EVar "__x") (arm (PCon "EOKGiven") () (ELit (LString "EOKGiven"))) (arm (PCon "EOKInstance") () (ELit (LString "EOKInstance"))) (arm (PCon "EOKScalar") () (ELit (LString "EOKScalar"))) (arm (PCon "EOKNone") () (ELit (LString "EOKNone")))))))
 (DData Public "EvidenceObservationEntry" () ((variant "EvidenceObservationEntry" (ConNamed (field "eoeEv" (TyCon "EvId")) (field "eoeGoalKind" (TyCon "String")) (field "eoeSlot" (TyCon "Int")) (field "eoeArity" (TyCon "Int")) (field "eoePredicate" (TyApp (TyCon "Option") (TyCon "String"))) (field "eoeOutcome" (TyCon "EvidenceOutcomeKind")) (field "eoeGivenBinder" (TyApp (TyCon "Option") (TyCon "String"))) (field "eoeInstanceKey" (TyApp (TyCon "Option") (TyCon "String"))) (field "eoePrerequisites" (TyApp (TyCon "List") (TyCon "String"))) (field "eoeScope" (TyCon "ScopeId"))))) ())
 (DData Public "AssumAnswer" () ((variant "SemanticGiven" (ConPos (TyCon "SolverEvidence"))) (variant "LegacyScalar" (ConPos (TyCon "EvidenceBinderId"))) (variant "LegacyPredicate" (ConPos (TyCon "EvidenceBinderId"))) (variant "LegacyProjected" (ConPos (TyCon "EvidenceBinderId") (TyApp (TyCon "List") (TyCon "Int"))))) ())
 (DData Public "GivenEntry" () ((variant "GivenEntry" (ConNamed (field "geSlot" (TyCon "PredicateSlot")) (field "geBinder" (TyCon "EvidenceBinderId")) (field "geMatch" (TyCon "GivenMatch")) (field "geProvenance" (TyCon "GivenProvenance"))))) ())
@@ -3699,7 +3694,7 @@ public export data FoldPlan e acc = FoldPlan {
 (DData Public "KeyEntry" () ((variant "KeyEntry" (ConPos (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "Option") (TyCon "HeadKey")) (TyCon "Ty") (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Ty")) (TyApp (TyCon "List") (TyCon "Require")) (TyCon "Int")))) ())
 (DData Public "Undetermined" () ((variant "KeepNone" (ConPos)) (variant "CountImpls" (ConPos (TyCon "IfaceRef"))) (variant "CommitSuper" (ConPos))) ())
 (DData Public "EntailKind" () ((variant "EKReturn" (ConPos (TyCon "Mono") (TyCon "Bool"))) (variant "EKNumReturn" (ConPos (TyCon "ClassPredicate") (TyCon "Mono") (TyCon "Bool") (TyApp (TyCon "Option") (TyCon "Loc")))) (variant "EKNestedTop" (ConPos (TyCon "IfaceRef") (TyCon "Undetermined") (TyCon "ReqWalk") (TyApp (TyCon "List") (TyCon "Mono")))) (variant "EKArg" (ConPos (TyCon "Mono") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Mono"))))) (variant "EKOp" (ConPos (TyCon "Bool") (TyCon "Bool"))) (variant "EKPredicateOp" (ConPos (TyCon "Bool") (TyCon "Bool") (TyCon "ClassPredicate")))) ())
-(DData Public "MethodGrantUse" () ((variant "MethodGrants" (ConPos (TyCon "Int") (TyApp (TyCon "List") (TyCon "Expr")))) (variant "LeadingGrants" (ConPos (TyCon "Int") (TyApp (TyCon "List") (TyCon "Expr")))) (variant "NoGrants" (ConPos))) ())
+(DData Public "MethodGrantUse" () ((variant "MethodGrants" (ConPos (TyCon "Int") (TyApp (TyCon "List") (TyCon "Expr")))) (variant "NoGrants" (ConPos))) ())
 (DData Public "ImplUniverse" () ((variant "ImplUniverse" (ConPos (TyApp (TyCon "MultiRegistry") (TyTuple (TyApp (TyCon "List") (TyCon "Ty")) (TyApp (TyCon "List") (TyCon "Require")))) (TyApp (TyCon "MultiRegistry") (TyTuple (TyApp (TyCon "List") (TyCon "Ty")) (TyApp (TyCon "List") (TyCon "Require"))))))) ())
 (DData Public "GoalReach" () ((variant "ReachNone" (ConPos)) (variant "ReachOne" (ConPos (TyCon "ImplRow"))) (variant "ReachMany" (ConPos))) ())
 (DData Public "LiveGoal" () ((variant "LiveGoal" (ConNamed (field "lgModule" (TyCon "String")) (field "lgBinding" (TyCon "Int")) (field "lgRigidIds" (TyApp (TyCon "OrdMap") (TyCon "Unit"))) (field "lgWindow" (TyCon "GoalWindow")) (field "lgGoal" (TyCon "UObligation"))))) ())
@@ -3857,9 +3852,9 @@ public export data FoldPlan e acc = FoldPlan {
 (DData Public "MethodReturnMemoView" () ((variant "MethodReturnMemoView" (ConNamed (field "mrmvInterface" (TyCon "String")) (field "mrmvMethod" (TyCon "String")) (field "mrmvArguments" (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "String")))) (field "mrmvOutcome" (TyCon "String")) (field "mrmvPrerequisites" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String"))))) (field "mrmvEvidence" (TyCon "String"))))) ())
 (DImpl true "Eq" ((TyCon "MethodReturnMemoView")) () ((im "eq" ((PVar "__x") (PVar "__y")) (EMatch (ETuple (EVar "__x") (EVar "__y")) (arm (PTuple (PRec "MethodReturnMemoView" ((rf "mrmvInterface" (PVar "__a0")) (rf "mrmvMethod" (PVar "__a1")) (rf "mrmvArguments" (PVar "__a2")) (rf "mrmvOutcome" (PVar "__a3")) (rf "mrmvPrerequisites" (PVar "__a4")) (rf "mrmvEvidence" (PVar "__a5"))) false) (PRec "MethodReturnMemoView" ((rf "mrmvInterface" (PVar "__b0")) (rf "mrmvMethod" (PVar "__b1")) (rf "mrmvArguments" (PVar "__b2")) (rf "mrmvOutcome" (PVar "__b3")) (rf "mrmvPrerequisites" (PVar "__b4")) (rf "mrmvEvidence" (PVar "__b5"))) false)) () (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EApp (EApp (EVar "$core.eq") (EVar "__a0")) (EVar "__b0")) (EApp (EApp (EVar "$core.eq") (EVar "__a1")) (EVar "__b1"))) (EApp (EApp (EVar "$core.eq") (EVar "__a2")) (EVar "__b2"))) (EApp (EApp (EVar "$core.eq") (EVar "__a3")) (EVar "__b3"))) (EApp (EApp (EVar "$core.eq") (EVar "__a4")) (EVar "__b4"))) (EApp (EApp (EVar "$core.eq") (EVar "__a5")) (EVar "__b5"))))))))
 (DImpl true "Debug" ((TyCon "MethodReturnMemoView")) () ((im "debug" ((PVar "__x")) (EMatch (EVar "__x") (arm (PRec "MethodReturnMemoView" ((rf "mrmvInterface" (PVar "__a0")) (rf "mrmvMethod" (PVar "__a1")) (rf "mrmvArguments" (PVar "__a2")) (rf "mrmvOutcome" (PVar "__a3")) (rf "mrmvPrerequisites" (PVar "__a4")) (rf "mrmvEvidence" (PVar "__a5"))) false) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "MethodReturnMemoView {")) (ELit (LString " mrmvInterface = "))) (EApp (EVar "$core.debug") (EVar "__a0"))) (ELit (LString ", mrmvMethod = "))) (EApp (EVar "$core.debug") (EVar "__a1"))) (ELit (LString ", mrmvArguments = "))) (EApp (EVar "$core.debug") (EVar "__a2"))) (ELit (LString ", mrmvOutcome = "))) (EApp (EVar "$core.debug") (EVar "__a3"))) (ELit (LString ", mrmvPrerequisites = "))) (EApp (EVar "$core.debug") (EVar "__a4"))) (ELit (LString ", mrmvEvidence = "))) (EApp (EVar "$core.debug") (EVar "__a5"))) (ELit (LString " }"))))))))
-(DData Public "EvidenceOutcomeKind" () ((variant "EOKGiven" (ConPos)) (variant "EOKInstance" (ConPos)) (variant "EOKLocal" (ConPos)) (variant "EOKScalar" (ConPos)) (variant "EOKNone" (ConPos))) ())
-(DImpl true "Eq" ((TyCon "EvidenceOutcomeKind")) () ((im "eq" ((PVar "__x") (PVar "__y")) (EMatch (ETuple (EVar "__x") (EVar "__y")) (arm (PTuple (PCon "EOKGiven") (PCon "EOKGiven")) () (EVar "True")) (arm (PTuple (PCon "EOKInstance") (PCon "EOKInstance")) () (EVar "True")) (arm (PTuple (PCon "EOKLocal") (PCon "EOKLocal")) () (EVar "True")) (arm (PTuple (PCon "EOKScalar") (PCon "EOKScalar")) () (EVar "True")) (arm (PTuple (PCon "EOKNone") (PCon "EOKNone")) () (EVar "True")) (arm (PTuple PWild PWild) () (EVar "False"))))))
-(DImpl true "Debug" ((TyCon "EvidenceOutcomeKind")) () ((im "debug" ((PVar "__x")) (EMatch (EVar "__x") (arm (PCon "EOKGiven") () (ELit (LString "EOKGiven"))) (arm (PCon "EOKInstance") () (ELit (LString "EOKInstance"))) (arm (PCon "EOKLocal") () (ELit (LString "EOKLocal"))) (arm (PCon "EOKScalar") () (ELit (LString "EOKScalar"))) (arm (PCon "EOKNone") () (ELit (LString "EOKNone")))))))
+(DData Public "EvidenceOutcomeKind" () ((variant "EOKGiven" (ConPos)) (variant "EOKInstance" (ConPos)) (variant "EOKScalar" (ConPos)) (variant "EOKNone" (ConPos))) ())
+(DImpl true "Eq" ((TyCon "EvidenceOutcomeKind")) () ((im "eq" ((PVar "__x") (PVar "__y")) (EMatch (ETuple (EVar "__x") (EVar "__y")) (arm (PTuple (PCon "EOKGiven") (PCon "EOKGiven")) () (EVar "True")) (arm (PTuple (PCon "EOKInstance") (PCon "EOKInstance")) () (EVar "True")) (arm (PTuple (PCon "EOKScalar") (PCon "EOKScalar")) () (EVar "True")) (arm (PTuple (PCon "EOKNone") (PCon "EOKNone")) () (EVar "True")) (arm (PTuple PWild PWild) () (EVar "False"))))))
+(DImpl true "Debug" ((TyCon "EvidenceOutcomeKind")) () ((im "debug" ((PVar "__x")) (EMatch (EVar "__x") (arm (PCon "EOKGiven") () (ELit (LString "EOKGiven"))) (arm (PCon "EOKInstance") () (ELit (LString "EOKInstance"))) (arm (PCon "EOKScalar") () (ELit (LString "EOKScalar"))) (arm (PCon "EOKNone") () (ELit (LString "EOKNone")))))))
 (DData Public "EvidenceObservationEntry" () ((variant "EvidenceObservationEntry" (ConNamed (field "eoeEv" (TyCon "EvId")) (field "eoeGoalKind" (TyCon "String")) (field "eoeSlot" (TyCon "Int")) (field "eoeArity" (TyCon "Int")) (field "eoePredicate" (TyApp (TyCon "Option") (TyCon "String"))) (field "eoeOutcome" (TyCon "EvidenceOutcomeKind")) (field "eoeGivenBinder" (TyApp (TyCon "Option") (TyCon "String"))) (field "eoeInstanceKey" (TyApp (TyCon "Option") (TyCon "String"))) (field "eoePrerequisites" (TyApp (TyCon "List") (TyCon "String"))) (field "eoeScope" (TyCon "ScopeId"))))) ())
 (DData Public "AssumAnswer" () ((variant "SemanticGiven" (ConPos (TyCon "SolverEvidence"))) (variant "LegacyScalar" (ConPos (TyCon "EvidenceBinderId"))) (variant "LegacyPredicate" (ConPos (TyCon "EvidenceBinderId"))) (variant "LegacyProjected" (ConPos (TyCon "EvidenceBinderId") (TyApp (TyCon "List") (TyCon "Int"))))) ())
 (DData Public "GivenEntry" () ((variant "GivenEntry" (ConNamed (field "geSlot" (TyCon "PredicateSlot")) (field "geBinder" (TyCon "EvidenceBinderId")) (field "geMatch" (TyCon "GivenMatch")) (field "geProvenance" (TyCon "GivenProvenance"))))) ())
@@ -3932,7 +3927,7 @@ public export data FoldPlan e acc = FoldPlan {
 (DData Public "KeyEntry" () ((variant "KeyEntry" (ConPos (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "Option") (TyCon "HeadKey")) (TyCon "Ty") (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Ty")) (TyApp (TyCon "List") (TyCon "Require")) (TyCon "Int")))) ())
 (DData Public "Undetermined" () ((variant "KeepNone" (ConPos)) (variant "CountImpls" (ConPos (TyCon "IfaceRef"))) (variant "CommitSuper" (ConPos))) ())
 (DData Public "EntailKind" () ((variant "EKReturn" (ConPos (TyCon "Mono") (TyCon "Bool"))) (variant "EKNumReturn" (ConPos (TyCon "ClassPredicate") (TyCon "Mono") (TyCon "Bool") (TyApp (TyCon "Option") (TyCon "Loc")))) (variant "EKNestedTop" (ConPos (TyCon "IfaceRef") (TyCon "Undetermined") (TyCon "ReqWalk") (TyApp (TyCon "List") (TyCon "Mono")))) (variant "EKArg" (ConPos (TyCon "Mono") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Mono"))))) (variant "EKOp" (ConPos (TyCon "Bool") (TyCon "Bool"))) (variant "EKPredicateOp" (ConPos (TyCon "Bool") (TyCon "Bool") (TyCon "ClassPredicate")))) ())
-(DData Public "MethodGrantUse" () ((variant "MethodGrants" (ConPos (TyCon "Int") (TyApp (TyCon "List") (TyCon "Expr")))) (variant "LeadingGrants" (ConPos (TyCon "Int") (TyApp (TyCon "List") (TyCon "Expr")))) (variant "NoGrants" (ConPos))) ())
+(DData Public "MethodGrantUse" () ((variant "MethodGrants" (ConPos (TyCon "Int") (TyApp (TyCon "List") (TyCon "Expr")))) (variant "NoGrants" (ConPos))) ())
 (DData Public "ImplUniverse" () ((variant "ImplUniverse" (ConPos (TyApp (TyCon "MultiRegistry") (TyTuple (TyApp (TyCon "List") (TyCon "Ty")) (TyApp (TyCon "List") (TyCon "Require")))) (TyApp (TyCon "MultiRegistry") (TyTuple (TyApp (TyCon "List") (TyCon "Ty")) (TyApp (TyCon "List") (TyCon "Require"))))))) ())
 (DData Public "GoalReach" () ((variant "ReachNone" (ConPos)) (variant "ReachOne" (ConPos (TyCon "ImplRow"))) (variant "ReachMany" (ConPos))) ())
 (DData Public "LiveGoal" () ((variant "LiveGoal" (ConNamed (field "lgModule" (TyCon "String")) (field "lgBinding" (TyCon "Int")) (field "lgRigidIds" (TyApp (TyCon "OrdMap") (TyCon "Unit"))) (field "lgWindow" (TyCon "GoalWindow")) (field "lgGoal" (TyCon "UObligation"))))) ())

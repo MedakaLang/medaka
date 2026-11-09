@@ -57,7 +57,6 @@ import types.tc_solve.{
   outerRigidIds,
   predicateSlotKnownArgs,
   returnPosMethodNames,
-  routeLocalSym,
   sitesFor,
   walkDispatch,
   walkGoalDischarged,
@@ -134,13 +133,6 @@ test "sitesFor reads the sites recorded for a function, most recent first, and n
   ]
 
 -- ── routes and stamps ─────────────────────────────────────────────────────
-
-test "routeLocalSym reads the mangled symbol of a local route and is empty for any other" = expectAll
-  [
-    expectEqual "f$m" (routeLocalSym (RLocal "f$m" [])),
-    expectEqual "" (routeLocalSym RNone),
-    expectEqual "" (routeLocalSym (RDict "d")),
-  ]
 
 -- ── small projections ─────────────────────────────────────────────────────
 
@@ -707,7 +699,6 @@ methodReturnMemoRoute (RKey key prerequisites supers) =
   "key:\{key}[\{join "," (map methodReturnMemoRoute prerequisites)}]\{methodReturnMemoSupers supers}"
 methodReturnMemoRoute (RDict name) = "given:\{name}"
 methodReturnMemoRoute (RDictFwd name) = "forwarded:\{name}"
-methodReturnMemoRoute (RLocal name _) = "local:\{name}"
 methodReturnMemoRoute (RScalar name) = "scalar:\{name}"
 methodReturnMemoRoute (RProj r path) =
   "projected:\{methodReturnMemoRoute r}.\{join "." (map intToString path)}"

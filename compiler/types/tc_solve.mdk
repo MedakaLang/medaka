@@ -357,15 +357,6 @@ dropGoalsSince gctx mark kinds =
   g.goals := kept ++ drop n now
   g.goalsN := mark + listLen kept
 
--- the MANGLED standalone symbol a route's RLocal fallback should call, or "" for
--- the bare-name (un-mangled) case.  Read off the marked EMethodAt route at record
--- time (before resolveArgStamps may overwrite the ref with an RKey) so the mangled
--- symbol survives into the pendingRLocalSites entry.
-export
-routeLocalSym : Route -> String
-routeLocalSym (RLocal s _) = s
-routeLocalSym _ = ""
-
 methodReturnOrigin : ModuleCtx -> Option Loc -> GoalOrigin
 methodReturnOrigin mctx loc =
   let moduleId = mctx.mcCells.currentModuleRef.value

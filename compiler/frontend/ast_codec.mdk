@@ -329,8 +329,6 @@ tagRDict : Unit -> Int
 tagRDict () = 2
 tagRDictFwd : Unit -> Int
 tagRDictFwd () = 3
-tagRLocal : Unit -> Int
-tagRLocal () = 4
 tagRScalar : Unit -> Int
 tagRScalar () = 5
 tagRProj : Unit -> Int
@@ -672,8 +670,6 @@ sexpRoute (RKey a0 a1 a2) = SList [
 ]
 sexpRoute (RDict a0) = SList [tagAtom (tagRDict ()), sexpString a0]
 sexpRoute (RDictFwd a0) = SList [tagAtom (tagRDictFwd ()), sexpString a0]
-sexpRoute (RLocal a0 a1) =
-  SList [tagAtom (tagRLocal ()), sexpString a0, sexpList sexpRoute a1]
 sexpRoute (RScalar a0) = SList [tagAtom (tagRScalar ()), sexpString a0]
 sexpRoute (RProj a0 a1) =
   SList [tagAtom (tagRProj ()), sexpRoute a0, sexpList sexpInt a1]
@@ -1356,10 +1352,6 @@ readRouteTagged t cur
   | t == tagRDictFwd () =
     let a0 = readString cur
     RDictFwd a0
-  | t == tagRLocal () =
-    let a0 = readString cur
-    let a1 = cursorList readRoute cur
-    RLocal a0 a1
   | t == tagRScalar () =
     let a0 = readString cur
     RScalar a0
