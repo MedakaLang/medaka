@@ -849,15 +849,13 @@ data RawNode = RawNode {
 }
 
 -- The walk's fixed context: the inputs, each local top-level binding's arity, the local
--- impl nodes (all, by interface key, and the orphans), and the prefix of a mangled seed
--- this module defines.
+-- impl nodes (all, by interface key, and the orphans), and the local method names.
 data InitWalk = InitWalk {
   iwInputs : InitInputs,
   iwTop : OrdMap Int,
   iwImpls : List String,
   iwImplsByKey : OrdMap (List String),
   iwOrphans : List String,
-  iwSeedPrefix : String,
   iwLocalMethods : OrdMap Unit,
 }
 
@@ -1057,7 +1055,6 @@ initGraphOf inputs =
         omEmpty
         (reverseL impls),
     iwOrphans = map (n => n.rnodeName) (filter (n => n.rnodeOrphan) impls),
-    iwSeedPrefix = "\{inputs.iiModule}__",
     iwLocalMethods = localMethodNames inputs.iiDecls omEmpty,
   }
   let defaults = localDefaults inputs.iiDecls omEmpty
@@ -1404,11 +1401,11 @@ walk w ctx bound (ESetLit _ es) acc =
   sugarMethodRef w ctx "fromEntries" (walkAll w (evalCtx ctx) bound es acc)
 walk w ctx bound (EAsPat _ e0) acc = walk w (evalCtx ctx) bound e0 acc
 walk w ctx bound (EOrPat es) acc = walkAll w (evalCtx ctx) bound es acc
-walk w ctx bound (EMethodRef n) acc = methodRef w ctx bound n "" acc
+walk w ctx bound (EMethodRef n) acc = methodRef w ctx bound n acc
 walk w ctx bound (EDictApp n) acc = dictRef w ctx bound n acc
 walk w ctx bound (EVarAt n _) acc = nameRef w ctx bound n acc
 walk w ctx bound (EVarId n _) acc = nameRef w ctx bound n acc
-walk w ctx bound (EMethodAt m seed _) acc = methodRef w ctx bound m seed acc
+walk w ctx bound (EMethodAt m _) acc = methodRef w ctx bound m acc
 walk w ctx bound (EDictAt n _) acc = dictRef w ctx bound n acc
 walk w ctx bound (ELoc _ e0) acc = walk w ctx bound e0 acc
 walk w ctx bound (EDoOrigin _ e0) acc = walk w ctx bound e0 acc
@@ -1601,7 +1598,7 @@ appShape w ctx bound (EVar n) nargs = nameShape w ctx bound n nargs
 appShape w ctx bound (EVarId n _) nargs = nameShape w ctx bound n nargs
 appShape w ctx bound (EVarAt n _) nargs = nameShape w ctx bound n nargs
 appShape w ctx bound (EDictAt n _) nargs = nameShape w ctx bound n nargs
-appShape w ctx bound (EMethodAt m "" _) _ =
+appShape w ctx bound (EMethodAt m _) _ =
   if isGuarded ctx && isPreludeDefer w bound m then ShapeDefer else ShapeCall
 appShape _ _ _ _ _ = ShapeCall
 
@@ -1704,32 +1701,24 @@ dictRef w ctx bound n acc
       None => toEvery w ByDispatch pos acc
     importedRef w pos n (foreignRef w pos n viaDict)
 
--- A method occurrence: its seed names a standalone shadow, and a top-level binding may
--- share the method's spelling; the method reaches every local impl when its spelling is
--- unknown.
+-- A method occurrence: a top-level binding may share the method's spelling; the method
+-- reaches every local impl when its spelling is unknown.
 methodRef : InitWalk ->
   WalkCtx ->
   OrdMap Unit ->
   String ->
-  String ->
   List InitMention ->
   List InitMention
-methodRef w ctx bound m seed acc =
+methodRef w ctx bound m acc =
   let pos = namePos ctx
   let asName =
     if omHasKey m w.iwTop && not (omHasKey m bound) then
       mention m ByName pos :: acc
     else
       acc
-  let viaSeed =
-    if seed == "" then
-      asName
-    else match stripPrefix w.iwSeedPrefix seed
-      Some local if omHasKey local w.iwTop => mention local ByName pos :: asName
-      _ => foreignRef w pos seed asName
   match methodKeys w m
-    Some keys => dispatchTo w ByDispatch pos keys viaSeed
-    None => toEvery w ByDispatch pos viaSeed
+    Some keys => dispatchTo w ByDispatch pos keys asName
+    None => toEvery w ByDispatch pos asName
 
 -- A method the desugarer introduced for sugar that survived to this tree.
 sugarMethodRef : InitWalk ->

@@ -1255,11 +1255,11 @@ renameMethodVar qualified _ (e@(EVarId x _)) = match lookupAssoc x qualified
 -- A marked occurrence: `resolveAliasMethodSpellings` runs after inference, on a tree
 -- the schedule has already marked.  Only the NAME moves — the route cell carries the
 -- dispatch decision inference reached under the alias spelling.
-renameMethodVar qualified members (e@(EMethodAt x sym ev)) =
+renameMethodVar qualified members (e@(EMethodAt x ev)) =
   match lookupAssoc x qualified
-    Some origin => EMethodAt origin sym ev
+    Some origin => EMethodAt origin ev
     None => match lookupAssoc x members
-      Some origin => EMethodAt origin sym ev
+      Some origin => EMethodAt origin ev
       None => e
 renameMethodVar _ _ e = e
 

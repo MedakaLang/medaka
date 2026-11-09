@@ -504,7 +504,7 @@ leafRows =
         ("EDictApp", EDictApp "d"),
         ("EVarAt", EVarAt "x" AGlobal),
         ("EVarId", EVarId "x" 3),
-        ("EMethodAt", EMethodAt "m" "I" ev),
+        ("EMethodAt", EMethodAt "m" ev),
         ("EDictAt", EDictAt "d" ev),
         ("ENumLit", ENumLit 1 ev "Int"),
         ("EWideLit", EWideLit 0 1 ev "U64"),
