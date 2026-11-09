@@ -1,5 +1,5 @@
 # META
-source_lines=545
+source_lines=621
 stages=DESUGAR,MARK
 # SOURCE
 import frontend.ast.{Addr(..), Pat(..), RecPatField(..)}
@@ -21,6 +21,7 @@ import ir.core_ir.{
 }
 import ir.core_walk.{bindName, bindNames, bindPats, foldExpr, rewriteExpr}
 import list.{reverse}
+import support.scc.{tarjanSCCs}
 import support.ordmap.{
   OrdMap,
   omEmpty,
@@ -40,23 +41,29 @@ import types.symbol_origins.{SymbolOrigin(..)}
 -- emitters then see a direct call of a top-level function: no closure is built
 -- on entry to the enclosing function, and a self call can be a tail call.
 --
--- A member of a let-group is lifted when:
--- - every occurrence, in the group's body and in its own clauses, is the head of
---   an application of exactly its clause arity, counted from the arguments;
--- - no occurrence is under a lambda, inside a sibling's clauses or inside a
---   function of a nested group, so no cycle and no sibling reaches it;
--- - it takes at least one parameter and no dictionary of its own, and it is
---   never the head of a `CDict`;
+-- Members that reference one another (a strongly connected run of the group's
+-- references, which the group itself need not be) are lifted together, each
+-- taking the captures of the whole run.  A member of a run is lifted when:
+-- - every occurrence, in the group's body and in the clauses of its run, is the
+--   head of an application of exactly its clause arity, counted from the
+--   arguments; a member with dictionary parameters of its own is applied
+--   through a `CDict` and counts its arity without them;
+-- - no occurrence is under a lambda, inside the clauses of a member outside
+--   its run or inside a function of a nested group, so no outside function
+--   reaches it;
+-- - it takes at least one parameter besides its own dictionaries, which stay
+--   leading while the captures trail;
 -- - its parameters and captures number at most `liftArityCap`;
 -- - at no call does a binder between the group and the call rebind a captured
 --   name, since the call passes each capture by name;
--- - it names no captured local as a `CDict` head, which only a function in
+-- - the run names no captured local as a `CDict` head, which only a function in
 --   scope can answer;
 -- - the program defines its name once, so the lifted name is unique.
 --
 -- A capture is a name its clauses read and the scope at the group binds: a
--- variable, a sibling or an enclosing local function, or a dictionary named
--- by a route (`givenNames`).  Every `CVar` carries `AGlobal` at this point, so
+-- variable, a sibling outside the run or an enclosing local function, or a
+-- dictionary named by a route (`givenNames`), whether in a `CMethod` or in the
+-- routes of a `CDict`.  Every `CVar` carries `AGlobal` at this point, so
 -- the scope is tracked here, by the rules of `core_walk.rewriteExprScoped`.  A
 -- capture parameter is a `PVar` that takes the captured binder's id, so it keeps
 -- that binder's runtime type, and a call passes it as a `CVar` of the same name.
@@ -105,7 +112,12 @@ admittedAt b c found (CLetGroup binds body) =
   found
     || elem (bindName b) (bindNames binds)
       && isSome
-        (admit (omFromNames (bindNames binds) c.bound) omEmpty b binds body)
+        (admit
+          (omFromNames (bindNames binds) c.bound)
+          omEmpty
+          (runContaining (bindName b) binds)
+          binds
+          body)
 admittedAt _ _ found _ = found
 
 withLiftedOrigins : List CBind -> DeclFacts -> DeclFacts
@@ -123,27 +135,72 @@ withLiftedOrigins lifted facts = match facts.factSymbolOrigins
 
 -- ── admission ─────────────────────────────────────────────────────────────
 
--- The captures of [b], a member of the group [binds] over [body], if it is
--- lifted; [scope] holds the locals bound at the group, its members included.
+-- The captures of [run], members of the group [binds] over [body] that
+-- reference one another, if they are lifted together; [scope] holds the locals
+-- bound at the group, its members included.
 admit : OrdMap a ->
   OrdMap Unit ->
-  CBind ->
+  List CBind ->
   List CBind ->
   CExpr ->
   Option (List String)
-admit scope copied (CBind name clauses _ _) binds body = do
-  arity <- clauseArity clauses
-  let free = freeNames clauses
-  let captures = filter (x => x /= name && omHasKey x scope) (omKeys free)
-  if arity == 0
-    || omHasKey name copied
-    || ownDictionaries clauses
-    || arity + length captures > liftArityCap
+admit scope copied run binds body = do
+  shapes <- allShapes run
+  let members = bindNames run
+  let free = freeNames (flatMap bindClauses run)
+  let captures =
+    filter (x => not (elem x members) && omHasKey x scope) (omKeys free)
+  let calls =
+    omFromPairs
+      (filterMap
+        (b =>
+          map (sh => (bindName b, (fst sh - snd sh, snd sh > 0))) (shapeOf b))
+        run)
+      omEmpty
+  if any (x => omHasKey x copied) members
+    || any (sh => fst sh + length captures > liftArityCap) shapes
     || any (x => omLookup x free == Some True) captures
-    || not (callsOnly name arity captures binds body) then
+    || not (callsOnly calls captures binds body) then
     None
   else
     Some captures
+
+-- The members of [binds] grouped by reference cycle: the strongly connected
+-- components of "reads the other's name".
+runsOf : List CBind -> List (List CBind)
+runsOf binds =
+  let names = bindNames binds
+  let edges =
+    omFromPairs
+      (map
+        (b => (
+          bindName b,
+          filter (x => elem x names) (omKeys (freeNames (bindClauses b))),
+        ))
+        binds)
+      omEmpty
+  map
+    (comp => filter (b => elem (bindName b) comp) binds)
+    (tarjanSCCs names edges)
+
+runContaining : String -> List CBind -> List CBind
+runContaining name binds =
+  optionOr [] (find (run => elem name (bindNames run)) (runsOf binds))
+
+-- The clause arity of [b] and how many of its leading parameters are its own
+-- dictionaries, if its clauses share one arity and a call can name an argument.
+shapeOf : CBind -> Option (Int, Int)
+shapeOf (CBind _ clauses _ _) = do
+  arity <- clauseArity clauses
+  let ndict = match clauses
+    (CClause pats _) :: _ => leadingDictParams pats
+    [] => 0
+  if arity - ndict > 0 then Some (arity, ndict) else None
+
+allShapes : List CBind -> Option (List (Int, Int))
+allShapes run =
+  let shapes = filterMap shapeOf run
+  if length shapes == length run then Some shapes else None
 
 -- The pattern count every clause shares, if they share one.
 clauseArity : List CClause -> Option Int
@@ -151,10 +208,6 @@ clauseArity [] = None
 clauseArity ((CClause pats _) :: rest) =
   let arity = length pats
   if all ((CClause ps _) => length ps == arity) rest then Some arity else None
-
-ownDictionaries : List CClause -> Bool
-ownDictionaries ((CClause pats _) :: _) = leadingDictParams pats > 0
-ownDictionaries [] = False
 
 -- Every name [clauses] read and do not bind themselves, `True` for one that is
 -- the head of a `CDict`.
@@ -184,16 +237,18 @@ noteName c dictHead acc x =
   else
     omInsert x (dictHead || omLookup x acc == Some True) acc
 
--- How a member's occurrences in its group stand: the saturated calls, the
--- variables, and whether one occurrence refuses the lift outright.
+-- How the run's occurrences stand: the saturated calls, the variables, and
+-- whether one occurrence refuses the lift outright.
 data Uses = Uses { calls : Int, vars : Int, refused : Bool }
 
--- Every occurrence of [name] in [body] and in the clauses of [binds] is a call
--- of [arity] arguments that the lift may rewrite.  A sibling's clauses count as
--- a function of their own, so an occurrence there refuses.
-callsOnly : String -> Int -> List String -> List CBind -> CExpr -> Bool
-callsOnly name arity captures binds body =
-  let note = noteUse name arity captures
+-- Every occurrence of a member of [calls] in [body] and in the clauses of
+-- [binds] is a call of its argument count that the lift may rewrite.  [calls]
+-- maps each run member to that count and to whether a `CDict` heads the call.
+-- The clauses of a function outside the run count as a function of their own,
+-- so an occurrence there refuses.
+callsOnly : OrdMap (Int, Bool) -> List String -> List CBind -> CExpr -> Bool
+callsOnly calls captures binds body =
+  let note = noteUse calls captures
   let inMembers =
     fold
       (acc (CBind member clauses _ _) =>
@@ -203,7 +258,7 @@ callsOnly name arity captures binds body =
               note
               { rootCtx |
                 bound = bindPats pats omEmpty,
-                inFunction = member /= name,
+                inFunction = not (omHasKey member calls),
               }
               u
               clauseBody)
@@ -214,25 +269,34 @@ callsOnly name arity captures binds body =
   let uses = foldScoped note rootCtx inMembers body
   not uses.refused && uses.vars == uses.calls
 
-noteUse : String -> Int -> List String -> Ctx -> Uses -> CExpr -> Uses
-noteUse name _ _ c u (CVar x _) =
-  if x == name then
-    { u | vars = u.vars + 1, refused = u.refused || omHasKey x c.bound }
-  else
-    u
-noteUse name arity captures c u (CApp (CVar x _) args _) =
-  if x /= name then
-    u
-  else if length args == arity
-    && not c.underLambda
-    && not c.inFunction
-    && not (any (y => omHasKey y c.bound) captures) then
-    { u | calls = u.calls + 1 }
-  else
-    { u | refused = True }
-noteUse name _ _ _ u (CDict x _) =
-  if x == name then { u | refused = True } else u
-noteUse _ _ _ _ u _ = u
+noteUse : OrdMap (Int, Bool) -> List String -> Ctx -> Uses -> CExpr -> Uses
+noteUse calls _ c u (CVar x _) = noteVar calls c u x
+noteUse calls _ c u (CDict x _) = noteVar calls c u x
+noteUse calls captures c u (CApp h args _) = match headName h
+  Some (x, viaDict) => match omLookup x calls
+    Some (n, wantsDict) =>
+      if viaDict == wantsDict
+        && length args == n
+        && not c.underLambda
+        && not c.inFunction
+        && not (any (y => omHasKey y c.bound) captures) then
+        { u | calls = u.calls + 1 }
+      else
+        { u | refused = True }
+    None => u
+  None => u
+noteUse _ _ _ u _ = u
+
+noteVar : OrdMap (Int, Bool) -> Ctx -> Uses -> String -> Uses
+noteVar calls c u x = match omLookup x calls
+  Some _ => { u | vars = u.vars + 1, refused = u.refused || omHasKey x c.bound }
+  None => u
+
+-- The name an application is headed by, and whether a `CDict` heads it.
+headName : CExpr -> Option (String, Bool)
+headName (CVar x _) = Some (x, False)
+headName (CDict x _) = Some (x, True)
+headName _ = None
 
 -- The names copied passes left defined more than once.
 copiedNames : List CBind -> List CImplEntry -> OrdMap Unit
@@ -400,6 +464,14 @@ liftImpl lf (CImplEntry n score arity (CImplDefault iface tag key sym ps pats bo
 liftGroup : Lifter -> OrdMap Pat -> List CBind -> CExpr -> CExpr
 liftGroup lf s binds body =
   let inner = omFromPairs (map memberParam binds) s
+  let admitted =
+    omFromPairs
+      (flatMap
+        (run => match admit inner lf.copied run binds body
+          Some captures => map (b => (bindName b, captures)) run
+          None => [])
+        (runsOf binds))
+      omEmpty
   let lifts =
     filterMap
       (b =>
@@ -408,7 +480,7 @@ liftGroup lf s binds body =
             source = b,
             captures = restrictedPairs captures inner,
           })
-          (admit inner lf.copied b binds body))
+          (omLookup (bindName b) admitted))
       binds
   match lifts
     [] => CLetGroup (map (liftMember lf inner) binds) (liftIn lf inner body)
@@ -449,6 +521,10 @@ passCaptures : OrdMap (List CExpr) -> CExpr -> CExpr
 passCaptures extra (e@(CApp (CVar f addr) args site)) = match omLookup f extra
   Some more => CApp (CVar f addr) (args ++ more) site
   None => e
+passCaptures extra (e@(CApp (CDict f routes) args site)) =
+  match omLookup f extra
+    Some more => CApp (CDict f routes) (args ++ more) site
+    None => e
 passCaptures _ e = e
 
 memberParam : CBind -> (String, Pat)
@@ -553,6 +629,7 @@ liftStmts lf s ((CSLet isRec pat e) :: rest) =
 (DUse false (UseGroup ("ir" "core_ir") ((mem "CArm" true) (mem "CBind" true) (mem "CClause" true) (mem "CExpr" true) (mem "CField" true) (mem "CGuard" true) (mem "CImplBody" true) (mem "CImplEntry" true) (mem "CProgram" true) (mem "CStmt" true) (mem "DeclFacts" false) (mem "MethodEvidence" true) (mem "givenNames" false) (mem "leadingDictParams" false))))
 (DUse false (UseGroup ("ir" "core_walk") ((mem "bindName" false) (mem "bindNames" false) (mem "bindPats" false) (mem "foldExpr" false) (mem "rewriteExpr" false))))
 (DUse false (UseGroup ("list") ((mem "reverse" false))))
+(DUse false (UseGroup ("support" "scc") ((mem "tarjanSCCs" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omFromNames" false) (mem "omFromPairs" false) (mem "omHasKey" false) (mem "omInsert" false) (mem "omKeys" false) (mem "omLookup" false) (mem "restrictedPairs" false))))
 (DUse false (UseGroup ("types" "symbol_origins") ((mem "SymbolOrigin" true))))
 (DTypeSig true "liftArityCap" (TyCon "Int"))
@@ -564,18 +641,23 @@ liftStmts lf s ((CSLet isRec pat e) :: rest) =
 (DTypeSig true "liftable" (TyFun (TyCon "CBind") (TyFun (TyCon "CExpr") (TyCon "Bool"))))
 (DFunDef false "liftable" ((PVar "b") (PVar "root")) (EApp (EApp (EApp (EApp (EVar "foldScoped") (EApp (EVar "admittedAt") (EVar "b"))) (EVar "rootCtx")) (EVar "False")) (EVar "root")))
 (DTypeSig false "admittedAt" (TyFun (TyCon "CBind") (TyFun (TyCon "Ctx") (TyFun (TyCon "Bool") (TyFun (TyCon "CExpr") (TyCon "Bool"))))))
-(DFunDef false "admittedAt" ((PVar "b") (PVar "c") (PVar "found") (PCon "CLetGroup" (PVar "binds") (PVar "body"))) (EBinOp "||" (EVar "found") (EBinOp "&&" (EApp (EApp (EVar "elem") (EApp (EVar "bindName") (EVar "b"))) (EApp (EVar "bindNames") (EVar "binds"))) (EApp (EVar "isSome") (EApp (EApp (EApp (EApp (EApp (EVar "admit") (EApp (EApp (EVar "omFromNames") (EApp (EVar "bindNames") (EVar "binds"))) (EFieldAccess (EVar "c") "bound"))) (EVar "omEmpty")) (EVar "b")) (EVar "binds")) (EVar "body"))))))
+(DFunDef false "admittedAt" ((PVar "b") (PVar "c") (PVar "found") (PCon "CLetGroup" (PVar "binds") (PVar "body"))) (EBinOp "||" (EVar "found") (EBinOp "&&" (EApp (EApp (EVar "elem") (EApp (EVar "bindName") (EVar "b"))) (EApp (EVar "bindNames") (EVar "binds"))) (EApp (EVar "isSome") (EApp (EApp (EApp (EApp (EApp (EVar "admit") (EApp (EApp (EVar "omFromNames") (EApp (EVar "bindNames") (EVar "binds"))) (EFieldAccess (EVar "c") "bound"))) (EVar "omEmpty")) (EApp (EApp (EVar "runContaining") (EApp (EVar "bindName") (EVar "b"))) (EVar "binds"))) (EVar "binds")) (EVar "body"))))))
 (DFunDef false "admittedAt" (PWild PWild (PVar "found") PWild) (EVar "found"))
 (DTypeSig false "withLiftedOrigins" (TyFun (TyApp (TyCon "List") (TyCon "CBind")) (TyFun (TyCon "DeclFacts") (TyCon "DeclFacts"))))
 (DFunDef false "withLiftedOrigins" ((PVar "lifted") (PVar "facts")) (EMatch (EFieldAccess (EVar "facts") "factSymbolOrigins") (arm (PCon "None") () (EVar "facts")) (arm (PCon "Some" (PVar "origins")) () (EBlock (DoLet false false (PVar "functions") (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "acc") (PVar "b")) (EBlock (DoLet false false (PVar "name") (EApp (EVar "bindName") (EVar "b"))) (DoExpr (EApp (EApp (EApp (EVar "omInsert") (EVar "name")) (EApp (EApp (EVar "GeneratedOrigin") (ELit (LString "lifted-local"))) (EListLit (EVar "name")))) (EVar "acc")))))) (EFieldAccess (EVar "origins") "functions")) (EVar "lifted"))) (DoExpr (ERecordUpdate (EVar "facts") ((fa "factSymbolOrigins" (EApp (EVar "Some") (ERecordUpdate (EVar "origins") ((fa "functions" (EVar "functions")))))))))))))
-(DTypeSig false "admit" (TyFun (TyApp (TyCon "OrdMap") (TyVar "a")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "CBind") (TyFun (TyApp (TyCon "List") (TyCon "CBind")) (TyFun (TyCon "CExpr") (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "String")))))))))
-(DFunDef false "admit" ((PVar "scope") (PVar "copied") (PCon "CBind" (PVar "name") (PVar "clauses") PWild PWild) (PVar "binds") (PVar "body")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "clauseArity") (EVar "clauses"))) (ELam ((PVar "arity")) (ELet false (PVar "free") (EApp (EVar "freeNames") (EVar "clauses")) (ELet false (PVar "captures") (EApp (EApp (EVar "filter") (ELam ((PVar "x")) (EBinOp "&&" (EBinOp "/=" (EVar "x") (EVar "name")) (EApp (EApp (EVar "omHasKey") (EVar "x")) (EVar "scope"))))) (EApp (EVar "omKeys") (EVar "free"))) (EIf (EBinOp "||" (EBinOp "||" (EBinOp "||" (EBinOp "||" (EBinOp "||" (EBinOp "==" (EVar "arity") (ELit (LInt 0))) (EApp (EApp (EVar "omHasKey") (EVar "name")) (EVar "copied"))) (EApp (EVar "ownDictionaries") (EVar "clauses"))) (EBinOp ">" (EBinOp "+" (EVar "arity") (EApp (EVar "length") (EVar "captures"))) (EVar "liftArityCap"))) (EApp (EApp (EVar "any") (ELam ((PVar "x")) (EBinOp "==" (EApp (EApp (EVar "omLookup") (EVar "x")) (EVar "free")) (EApp (EVar "Some") (EVar "True"))))) (EVar "captures"))) (EApp (EVar "not") (EApp (EApp (EApp (EApp (EApp (EVar "callsOnly") (EVar "name")) (EVar "arity")) (EVar "captures")) (EVar "binds")) (EVar "body")))) (EVar "None") (EApp (EVar "Some") (EVar "captures"))))))))
+(DTypeSig false "admit" (TyFun (TyApp (TyCon "OrdMap") (TyVar "a")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyApp (TyCon "List") (TyCon "CBind")) (TyFun (TyApp (TyCon "List") (TyCon "CBind")) (TyFun (TyCon "CExpr") (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "String")))))))))
+(DFunDef false "admit" ((PVar "scope") (PVar "copied") (PVar "run") (PVar "binds") (PVar "body")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "allShapes") (EVar "run"))) (ELam ((PVar "shapes")) (ELet false (PVar "members") (EApp (EVar "bindNames") (EVar "run")) (ELet false (PVar "free") (EApp (EVar "freeNames") (EApp (EApp (EVar "flatMap") (EVar "bindClauses")) (EVar "run"))) (ELet false (PVar "captures") (EApp (EApp (EVar "filter") (ELam ((PVar "x")) (EBinOp "&&" (EApp (EVar "not") (EApp (EApp (EVar "elem") (EVar "x")) (EVar "members"))) (EApp (EApp (EVar "omHasKey") (EVar "x")) (EVar "scope"))))) (EApp (EVar "omKeys") (EVar "free"))) (ELet false (PVar "calls") (EApp (EApp (EVar "omFromPairs") (EApp (EApp (EVar "filterMap") (ELam ((PVar "b")) (EApp (EApp (EVar "map") (ELam ((PVar "sh")) (ETuple (EApp (EVar "bindName") (EVar "b")) (ETuple (EBinOp "-" (EApp (EVar "fst") (EVar "sh")) (EApp (EVar "snd") (EVar "sh"))) (EBinOp ">" (EApp (EVar "snd") (EVar "sh")) (ELit (LInt 0))))))) (EApp (EVar "shapeOf") (EVar "b"))))) (EVar "run"))) (EVar "omEmpty")) (EIf (EBinOp "||" (EBinOp "||" (EBinOp "||" (EApp (EApp (EVar "any") (ELam ((PVar "x")) (EApp (EApp (EVar "omHasKey") (EVar "x")) (EVar "copied")))) (EVar "members")) (EApp (EApp (EVar "any") (ELam ((PVar "sh")) (EBinOp ">" (EBinOp "+" (EApp (EVar "fst") (EVar "sh")) (EApp (EVar "length") (EVar "captures"))) (EVar "liftArityCap")))) (EVar "shapes"))) (EApp (EApp (EVar "any") (ELam ((PVar "x")) (EBinOp "==" (EApp (EApp (EVar "omLookup") (EVar "x")) (EVar "free")) (EApp (EVar "Some") (EVar "True"))))) (EVar "captures"))) (EApp (EVar "not") (EApp (EApp (EApp (EApp (EVar "callsOnly") (EVar "calls")) (EVar "captures")) (EVar "binds")) (EVar "body")))) (EVar "None") (EApp (EVar "Some") (EVar "captures"))))))))))
+(DTypeSig false "runsOf" (TyFun (TyApp (TyCon "List") (TyCon "CBind")) (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "CBind")))))
+(DFunDef false "runsOf" ((PVar "binds")) (EBlock (DoLet false false (PVar "names") (EApp (EVar "bindNames") (EVar "binds"))) (DoLet false false (PVar "edges") (EApp (EApp (EVar "omFromPairs") (EApp (EApp (EVar "map") (ELam ((PVar "b")) (ETuple (EApp (EVar "bindName") (EVar "b")) (EApp (EApp (EVar "filter") (ELam ((PVar "x")) (EApp (EApp (EVar "elem") (EVar "x")) (EVar "names")))) (EApp (EVar "omKeys") (EApp (EVar "freeNames") (EApp (EVar "bindClauses") (EVar "b")))))))) (EVar "binds"))) (EVar "omEmpty"))) (DoExpr (EApp (EApp (EVar "map") (ELam ((PVar "comp")) (EApp (EApp (EVar "filter") (ELam ((PVar "b")) (EApp (EApp (EVar "elem") (EApp (EVar "bindName") (EVar "b"))) (EVar "comp")))) (EVar "binds")))) (EApp (EApp (EVar "tarjanSCCs") (EVar "names")) (EVar "edges"))))))
+(DTypeSig false "runContaining" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "CBind")) (TyApp (TyCon "List") (TyCon "CBind")))))
+(DFunDef false "runContaining" ((PVar "name") (PVar "binds")) (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "find") (ELam ((PVar "run")) (EApp (EApp (EVar "elem") (EVar "name")) (EApp (EVar "bindNames") (EVar "run"))))) (EApp (EVar "runsOf") (EVar "binds")))))
+(DTypeSig false "shapeOf" (TyFun (TyCon "CBind") (TyApp (TyCon "Option") (TyTuple (TyCon "Int") (TyCon "Int")))))
+(DFunDef false "shapeOf" ((PCon "CBind" PWild (PVar "clauses") PWild PWild)) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "clauseArity") (EVar "clauses"))) (ELam ((PVar "arity")) (ELet false (PVar "ndict") (EMatch (EVar "clauses") (arm (PCons (PCon "CClause" (PVar "pats") PWild) PWild) () (EApp (EVar "leadingDictParams") (EVar "pats"))) (arm (PList) () (ELit (LInt 0)))) (EIf (EBinOp ">" (EBinOp "-" (EVar "arity") (EVar "ndict")) (ELit (LInt 0))) (EApp (EVar "Some") (ETuple (EVar "arity") (EVar "ndict"))) (EVar "None"))))))
+(DTypeSig false "allShapes" (TyFun (TyApp (TyCon "List") (TyCon "CBind")) (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Int"))))))
+(DFunDef false "allShapes" ((PVar "run")) (EBlock (DoLet false false (PVar "shapes") (EApp (EApp (EVar "filterMap") (EVar "shapeOf")) (EVar "run"))) (DoExpr (EIf (EBinOp "==" (EApp (EVar "length") (EVar "shapes")) (EApp (EVar "length") (EVar "run"))) (EApp (EVar "Some") (EVar "shapes")) (EVar "None")))))
 (DTypeSig false "clauseArity" (TyFun (TyApp (TyCon "List") (TyCon "CClause")) (TyApp (TyCon "Option") (TyCon "Int"))))
 (DFunDef false "clauseArity" ((PList)) (EVar "None"))
 (DFunDef false "clauseArity" ((PCons (PCon "CClause" (PVar "pats") PWild) (PVar "rest"))) (EBlock (DoLet false false (PVar "arity") (EApp (EVar "length") (EVar "pats"))) (DoExpr (EIf (EApp (EApp (EVar "all") (ELam ((PCon "CClause" (PVar "ps") PWild)) (EBinOp "==" (EApp (EVar "length") (EVar "ps")) (EVar "arity")))) (EVar "rest")) (EApp (EVar "Some") (EVar "arity")) (EVar "None")))))
-(DTypeSig false "ownDictionaries" (TyFun (TyApp (TyCon "List") (TyCon "CClause")) (TyCon "Bool")))
-(DFunDef false "ownDictionaries" ((PCons (PCon "CClause" (PVar "pats") PWild) PWild)) (EBinOp ">" (EApp (EVar "leadingDictParams") (EVar "pats")) (ELit (LInt 0))))
-(DFunDef false "ownDictionaries" ((PList)) (EVar "False"))
 (DTypeSig false "freeNames" (TyFun (TyApp (TyCon "List") (TyCon "CClause")) (TyApp (TyCon "OrdMap") (TyCon "Bool"))))
 (DFunDef false "freeNames" ((PVar "clauses")) (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "acc") (PCon "CClause" (PVar "pats") (PVar "body"))) (EApp (EApp (EApp (EApp (EVar "foldScoped") (EVar "noteFree")) (ERecordUpdate (EVar "rootCtx") ((fa "bound" (EApp (EApp (EVar "bindPats") (EVar "pats")) (EVar "omEmpty")))))) (EVar "acc")) (EVar "body")))) (EVar "omEmpty")) (EVar "clauses")))
 (DTypeSig false "noteFree" (TyFun (TyCon "Ctx") (TyFun (TyApp (TyCon "OrdMap") (TyCon "Bool")) (TyFun (TyCon "CExpr") (TyApp (TyCon "OrdMap") (TyCon "Bool"))))))
@@ -586,13 +668,19 @@ liftStmts lf s ((CSLet isRec pat e) :: rest) =
 (DTypeSig false "noteName" (TyFun (TyCon "Ctx") (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "OrdMap") (TyCon "Bool")) (TyFun (TyCon "String") (TyApp (TyCon "OrdMap") (TyCon "Bool")))))))
 (DFunDef false "noteName" ((PVar "c") (PVar "dictHead") (PVar "acc") (PVar "x")) (EIf (EApp (EApp (EVar "omHasKey") (EVar "x")) (EFieldAccess (EVar "c") "bound")) (EVar "acc") (EApp (EApp (EApp (EVar "omInsert") (EVar "x")) (EBinOp "||" (EVar "dictHead") (EBinOp "==" (EApp (EApp (EVar "omLookup") (EVar "x")) (EVar "acc")) (EApp (EVar "Some") (EVar "True"))))) (EVar "acc"))))
 (DData Private "Uses" () ((variant "Uses" (ConNamed (field "calls" (TyCon "Int")) (field "vars" (TyCon "Int")) (field "refused" (TyCon "Bool"))))) ())
-(DTypeSig false "callsOnly" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "CBind")) (TyFun (TyCon "CExpr") (TyCon "Bool")))))))
-(DFunDef false "callsOnly" ((PVar "name") (PVar "arity") (PVar "captures") (PVar "binds") (PVar "body")) (EBlock (DoLet false false (PVar "note") (EApp (EApp (EApp (EVar "noteUse") (EVar "name")) (EVar "arity")) (EVar "captures"))) (DoLet false false (PVar "inMembers") (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "acc") (PCon "CBind" (PVar "member") (PVar "clauses") PWild PWild)) (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "u") (PCon "CClause" (PVar "pats") (PVar "clauseBody"))) (EApp (EApp (EApp (EApp (EVar "foldScoped") (EVar "note")) (ERecordUpdate (EVar "rootCtx") ((fa "bound" (EApp (EApp (EVar "bindPats") (EVar "pats")) (EVar "omEmpty"))) (fa "inFunction" (EBinOp "/=" (EVar "member") (EVar "name")))))) (EVar "u")) (EVar "clauseBody")))) (EVar "acc")) (EVar "clauses")))) (ERecordCreate "Uses" ((fa "calls" (ELit (LInt 0))) (fa "vars" (ELit (LInt 0))) (fa "refused" (EVar "False"))))) (EVar "binds"))) (DoLet false false (PVar "uses") (EApp (EApp (EApp (EApp (EVar "foldScoped") (EVar "note")) (EVar "rootCtx")) (EVar "inMembers")) (EVar "body"))) (DoExpr (EBinOp "&&" (EApp (EVar "not") (EFieldAccess (EVar "uses") "refused")) (EBinOp "==" (EFieldAccess (EVar "uses") "vars") (EFieldAccess (EVar "uses") "calls"))))))
-(DTypeSig false "noteUse" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "Ctx") (TyFun (TyCon "Uses") (TyFun (TyCon "CExpr") (TyCon "Uses"))))))))
-(DFunDef false "noteUse" ((PVar "name") PWild PWild (PVar "c") (PVar "u") (PCon "CVar" (PVar "x") PWild)) (EIf (EBinOp "==" (EVar "x") (EVar "name")) (ERecordUpdate (EVar "u") ((fa "vars" (EBinOp "+" (EFieldAccess (EVar "u") "vars") (ELit (LInt 1)))) (fa "refused" (EBinOp "||" (EFieldAccess (EVar "u") "refused") (EApp (EApp (EVar "omHasKey") (EVar "x")) (EFieldAccess (EVar "c") "bound")))))) (EVar "u")))
-(DFunDef false "noteUse" ((PVar "name") (PVar "arity") (PVar "captures") (PVar "c") (PVar "u") (PCon "CApp" (PCon "CVar" (PVar "x") PWild) (PVar "args") PWild)) (EIf (EBinOp "/=" (EVar "x") (EVar "name")) (EVar "u") (EIf (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "==" (EApp (EVar "length") (EVar "args")) (EVar "arity")) (EApp (EVar "not") (EFieldAccess (EVar "c") "underLambda"))) (EApp (EVar "not") (EFieldAccess (EVar "c") "inFunction"))) (EApp (EVar "not") (EApp (EApp (EVar "any") (ELam ((PVar "y")) (EApp (EApp (EVar "omHasKey") (EVar "y")) (EFieldAccess (EVar "c") "bound")))) (EVar "captures")))) (ERecordUpdate (EVar "u") ((fa "calls" (EBinOp "+" (EFieldAccess (EVar "u") "calls") (ELit (LInt 1)))))) (ERecordUpdate (EVar "u") ((fa "refused" (EVar "True")))))))
-(DFunDef false "noteUse" ((PVar "name") PWild PWild PWild (PVar "u") (PCon "CDict" (PVar "x") PWild)) (EIf (EBinOp "==" (EVar "x") (EVar "name")) (ERecordUpdate (EVar "u") ((fa "refused" (EVar "True")))) (EVar "u")))
-(DFunDef false "noteUse" (PWild PWild PWild PWild (PVar "u") PWild) (EVar "u"))
+(DTypeSig false "callsOnly" (TyFun (TyApp (TyCon "OrdMap") (TyTuple (TyCon "Int") (TyCon "Bool"))) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "CBind")) (TyFun (TyCon "CExpr") (TyCon "Bool"))))))
+(DFunDef false "callsOnly" ((PVar "calls") (PVar "captures") (PVar "binds") (PVar "body")) (EBlock (DoLet false false (PVar "note") (EApp (EApp (EVar "noteUse") (EVar "calls")) (EVar "captures"))) (DoLet false false (PVar "inMembers") (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "acc") (PCon "CBind" (PVar "member") (PVar "clauses") PWild PWild)) (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "u") (PCon "CClause" (PVar "pats") (PVar "clauseBody"))) (EApp (EApp (EApp (EApp (EVar "foldScoped") (EVar "note")) (ERecordUpdate (EVar "rootCtx") ((fa "bound" (EApp (EApp (EVar "bindPats") (EVar "pats")) (EVar "omEmpty"))) (fa "inFunction" (EApp (EVar "not") (EApp (EApp (EVar "omHasKey") (EVar "member")) (EVar "calls"))))))) (EVar "u")) (EVar "clauseBody")))) (EVar "acc")) (EVar "clauses")))) (ERecordCreate "Uses" ((fa "calls" (ELit (LInt 0))) (fa "vars" (ELit (LInt 0))) (fa "refused" (EVar "False"))))) (EVar "binds"))) (DoLet false false (PVar "uses") (EApp (EApp (EApp (EApp (EVar "foldScoped") (EVar "note")) (EVar "rootCtx")) (EVar "inMembers")) (EVar "body"))) (DoExpr (EBinOp "&&" (EApp (EVar "not") (EFieldAccess (EVar "uses") "refused")) (EBinOp "==" (EFieldAccess (EVar "uses") "vars") (EFieldAccess (EVar "uses") "calls"))))))
+(DTypeSig false "noteUse" (TyFun (TyApp (TyCon "OrdMap") (TyTuple (TyCon "Int") (TyCon "Bool"))) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "Ctx") (TyFun (TyCon "Uses") (TyFun (TyCon "CExpr") (TyCon "Uses")))))))
+(DFunDef false "noteUse" ((PVar "calls") PWild (PVar "c") (PVar "u") (PCon "CVar" (PVar "x") PWild)) (EApp (EApp (EApp (EApp (EVar "noteVar") (EVar "calls")) (EVar "c")) (EVar "u")) (EVar "x")))
+(DFunDef false "noteUse" ((PVar "calls") PWild (PVar "c") (PVar "u") (PCon "CDict" (PVar "x") PWild)) (EApp (EApp (EApp (EApp (EVar "noteVar") (EVar "calls")) (EVar "c")) (EVar "u")) (EVar "x")))
+(DFunDef false "noteUse" ((PVar "calls") (PVar "captures") (PVar "c") (PVar "u") (PCon "CApp" (PVar "h") (PVar "args") PWild)) (EMatch (EApp (EVar "headName") (EVar "h")) (arm (PCon "Some" (PTuple (PVar "x") (PVar "viaDict"))) () (EMatch (EApp (EApp (EVar "omLookup") (EVar "x")) (EVar "calls")) (arm (PCon "Some" (PTuple (PVar "n") (PVar "wantsDict"))) () (EIf (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "==" (EVar "viaDict") (EVar "wantsDict")) (EBinOp "==" (EApp (EVar "length") (EVar "args")) (EVar "n"))) (EApp (EVar "not") (EFieldAccess (EVar "c") "underLambda"))) (EApp (EVar "not") (EFieldAccess (EVar "c") "inFunction"))) (EApp (EVar "not") (EApp (EApp (EVar "any") (ELam ((PVar "y")) (EApp (EApp (EVar "omHasKey") (EVar "y")) (EFieldAccess (EVar "c") "bound")))) (EVar "captures")))) (ERecordUpdate (EVar "u") ((fa "calls" (EBinOp "+" (EFieldAccess (EVar "u") "calls") (ELit (LInt 1)))))) (ERecordUpdate (EVar "u") ((fa "refused" (EVar "True")))))) (arm (PCon "None") () (EVar "u")))) (arm (PCon "None") () (EVar "u"))))
+(DFunDef false "noteUse" (PWild PWild PWild (PVar "u") PWild) (EVar "u"))
+(DTypeSig false "noteVar" (TyFun (TyApp (TyCon "OrdMap") (TyTuple (TyCon "Int") (TyCon "Bool"))) (TyFun (TyCon "Ctx") (TyFun (TyCon "Uses") (TyFun (TyCon "String") (TyCon "Uses"))))))
+(DFunDef false "noteVar" ((PVar "calls") (PVar "c") (PVar "u") (PVar "x")) (EMatch (EApp (EApp (EVar "omLookup") (EVar "x")) (EVar "calls")) (arm (PCon "Some" PWild) () (ERecordUpdate (EVar "u") ((fa "vars" (EBinOp "+" (EFieldAccess (EVar "u") "vars") (ELit (LInt 1)))) (fa "refused" (EBinOp "||" (EFieldAccess (EVar "u") "refused") (EApp (EApp (EVar "omHasKey") (EVar "x")) (EFieldAccess (EVar "c") "bound"))))))) (arm (PCon "None") () (EVar "u"))))
+(DTypeSig false "headName" (TyFun (TyCon "CExpr") (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyCon "Bool")))))
+(DFunDef false "headName" ((PCon "CVar" (PVar "x") PWild)) (EApp (EVar "Some") (ETuple (EVar "x") (EVar "False"))))
+(DFunDef false "headName" ((PCon "CDict" (PVar "x") PWild)) (EApp (EVar "Some") (ETuple (EVar "x") (EVar "True"))))
+(DFunDef false "headName" (PWild) (EVar "None"))
 (DTypeSig false "copiedNames" (TyFun (TyApp (TyCon "List") (TyCon "CBind")) (TyFun (TyApp (TyCon "List") (TyCon "CImplEntry")) (TyApp (TyCon "OrdMap") (TyCon "Unit")))))
 (DFunDef false "copiedNames" ((PVar "binds") (PVar "impls")) (EBlock (DoLet false false (PVar "bodies") (EBinOp "++" (EApp (EApp (EVar "flatMap") (ELam ((PVar "b")) (EApp (EApp (EVar "map") (EVar "clauseBodyOf")) (EApp (EVar "bindClauses") (EVar "b"))))) (EVar "binds")) (EApp (EApp (EVar "map") (EVar "implBody")) (EVar "impls")))) (DoLet false false (PVar "counts") (EApp (EApp (EApp (EVar "fold") (EApp (EVar "foldExpr") (EVar "countMembers"))) (EVar "omEmpty")) (EVar "bodies"))) (DoExpr (EApp (EApp (EVar "omFromNames") (EApp (EApp (EVar "filter") (ELam ((PVar "x")) (EBinOp "/=" (EApp (EApp (EVar "omLookup") (EVar "x")) (EVar "counts")) (EApp (EVar "Some") (ELit (LInt 1)))))) (EApp (EVar "omKeys") (EVar "counts")))) (EVar "omEmpty")))))
 (DTypeSig false "countMembers" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Int")) (TyFun (TyCon "CExpr") (TyApp (TyCon "OrdMap") (TyCon "Int")))))
@@ -662,13 +750,14 @@ liftStmts lf s ((CSLet isRec pat e) :: rest) =
 (DFunDef false "liftImpl" ((PVar "lf") (PCon "CImplEntry" (PVar "n") (PVar "score") (PVar "arity") (PCon "CImplTagged" (PVar "tag") (PVar "key") (PVar "iface") (PVar "sym") (PVar "ps") (PVar "pats") (PVar "body")))) (EApp (EApp (EApp (EApp (EVar "CImplEntry") (EVar "n")) (EVar "score")) (EVar "arity")) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "CImplTagged") (EVar "tag")) (EVar "key")) (EVar "iface")) (EVar "sym")) (EVar "ps")) (EVar "pats")) (EApp (EApp (EApp (EVar "liftIn") (EVar "lf")) (EApp (EApp (EVar "withBinders") (EVar "pats")) (EVar "omEmpty"))) (EVar "body")))))
 (DFunDef false "liftImpl" ((PVar "lf") (PCon "CImplEntry" (PVar "n") (PVar "score") (PVar "arity") (PCon "CImplDefault" (PVar "iface") (PVar "tag") (PVar "key") (PVar "sym") (PVar "ps") (PVar "pats") (PVar "body")))) (EApp (EApp (EApp (EApp (EVar "CImplEntry") (EVar "n")) (EVar "score")) (EVar "arity")) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "CImplDefault") (EVar "iface")) (EVar "tag")) (EVar "key")) (EVar "sym")) (EVar "ps")) (EVar "pats")) (EApp (EApp (EApp (EVar "liftIn") (EVar "lf")) (EApp (EApp (EVar "withBinders") (EVar "pats")) (EVar "omEmpty"))) (EVar "body")))))
 (DTypeSig false "liftGroup" (TyFun (TyCon "Lifter") (TyFun (TyApp (TyCon "OrdMap") (TyCon "Pat")) (TyFun (TyApp (TyCon "List") (TyCon "CBind")) (TyFun (TyCon "CExpr") (TyCon "CExpr"))))))
-(DFunDef false "liftGroup" ((PVar "lf") (PVar "s") (PVar "binds") (PVar "body")) (EBlock (DoLet false false (PVar "inner") (EApp (EApp (EVar "omFromPairs") (EApp (EApp (EVar "map") (EVar "memberParam")) (EVar "binds"))) (EVar "s"))) (DoLet false false (PVar "lifts") (EApp (EApp (EVar "filterMap") (ELam ((PVar "b")) (EApp (EApp (EVar "map") (ELam ((PVar "captures")) (ERecordCreate "Lifted" ((fa "source" (EVar "b")) (fa "captures" (EApp (EApp (EVar "restrictedPairs") (EVar "captures")) (EVar "inner"))))))) (EApp (EApp (EApp (EApp (EApp (EVar "admit") (EVar "inner")) (EFieldAccess (EVar "lf") "copied")) (EVar "b")) (EVar "binds")) (EVar "body"))))) (EVar "binds"))) (DoExpr (EMatch (EVar "lifts") (arm (PList) () (EApp (EApp (EVar "CLetGroup") (EApp (EApp (EVar "map") (EApp (EApp (EVar "liftMember") (EVar "lf")) (EVar "inner"))) (EVar "binds"))) (EApp (EApp (EApp (EVar "liftIn") (EVar "lf")) (EVar "inner")) (EVar "body")))) (arm PWild () (EBlock (DoLet false false (PVar "pass") (EApp (EVar "rewriteExpr") (EApp (EVar "passCaptures") (EApp (EApp (EVar "omFromPairs") (EApp (EApp (EVar "map") (EVar "captureArgs")) (EVar "lifts"))) (EVar "omEmpty"))))) (DoExpr (EApp (EApp (EVar "each") (EApp (EApp (EVar "emitLifted") (EVar "lf")) (EVar "pass"))) (EVar "lifts"))) (DoLet false false (PVar "gone") (EApp (EApp (EVar "omFromNames") (EApp (EApp (EVar "map") (ELam ((PVar "l")) (EApp (EVar "bindName") (EFieldAccess (EVar "l") "source")))) (EVar "lifts"))) (EVar "omEmpty"))) (DoLet false false (PVar "kept") (EApp (EApp (EVar "filter") (ELam ((PVar "b")) (EApp (EVar "not") (EApp (EApp (EVar "omHasKey") (EApp (EVar "bindName") (EVar "b"))) (EVar "gone"))))) (EVar "binds"))) (DoLet false false (PVar "scope") (EApp (EApp (EVar "omFromPairs") (EApp (EApp (EVar "map") (EVar "memberParam")) (EVar "kept"))) (EVar "s"))) (DoLet false false (PVar "body2") (EApp (EApp (EApp (EVar "liftIn") (EVar "lf")) (EVar "scope")) (EApp (EVar "pass") (EVar "body")))) (DoExpr (EMatch (EVar "kept") (arm (PList) () (EVar "body2")) (arm PWild () (EApp (EApp (EVar "CLetGroup") (EApp (EApp (EVar "map") (EApp (EApp (EVar "liftMember") (EVar "lf")) (EVar "scope"))) (EVar "kept"))) (EVar "body2")))))))))))
+(DFunDef false "liftGroup" ((PVar "lf") (PVar "s") (PVar "binds") (PVar "body")) (EBlock (DoLet false false (PVar "inner") (EApp (EApp (EVar "omFromPairs") (EApp (EApp (EVar "map") (EVar "memberParam")) (EVar "binds"))) (EVar "s"))) (DoLet false false (PVar "admitted") (EApp (EApp (EVar "omFromPairs") (EApp (EApp (EVar "flatMap") (ELam ((PVar "run")) (EMatch (EApp (EApp (EApp (EApp (EApp (EVar "admit") (EVar "inner")) (EFieldAccess (EVar "lf") "copied")) (EVar "run")) (EVar "binds")) (EVar "body")) (arm (PCon "Some" (PVar "captures")) () (EApp (EApp (EVar "map") (ELam ((PVar "b")) (ETuple (EApp (EVar "bindName") (EVar "b")) (EVar "captures")))) (EVar "run"))) (arm (PCon "None") () (EListLit))))) (EApp (EVar "runsOf") (EVar "binds")))) (EVar "omEmpty"))) (DoLet false false (PVar "lifts") (EApp (EApp (EVar "filterMap") (ELam ((PVar "b")) (EApp (EApp (EVar "map") (ELam ((PVar "captures")) (ERecordCreate "Lifted" ((fa "source" (EVar "b")) (fa "captures" (EApp (EApp (EVar "restrictedPairs") (EVar "captures")) (EVar "inner"))))))) (EApp (EApp (EVar "omLookup") (EApp (EVar "bindName") (EVar "b"))) (EVar "admitted"))))) (EVar "binds"))) (DoExpr (EMatch (EVar "lifts") (arm (PList) () (EApp (EApp (EVar "CLetGroup") (EApp (EApp (EVar "map") (EApp (EApp (EVar "liftMember") (EVar "lf")) (EVar "inner"))) (EVar "binds"))) (EApp (EApp (EApp (EVar "liftIn") (EVar "lf")) (EVar "inner")) (EVar "body")))) (arm PWild () (EBlock (DoLet false false (PVar "pass") (EApp (EVar "rewriteExpr") (EApp (EVar "passCaptures") (EApp (EApp (EVar "omFromPairs") (EApp (EApp (EVar "map") (EVar "captureArgs")) (EVar "lifts"))) (EVar "omEmpty"))))) (DoExpr (EApp (EApp (EVar "each") (EApp (EApp (EVar "emitLifted") (EVar "lf")) (EVar "pass"))) (EVar "lifts"))) (DoLet false false (PVar "gone") (EApp (EApp (EVar "omFromNames") (EApp (EApp (EVar "map") (ELam ((PVar "l")) (EApp (EVar "bindName") (EFieldAccess (EVar "l") "source")))) (EVar "lifts"))) (EVar "omEmpty"))) (DoLet false false (PVar "kept") (EApp (EApp (EVar "filter") (ELam ((PVar "b")) (EApp (EVar "not") (EApp (EApp (EVar "omHasKey") (EApp (EVar "bindName") (EVar "b"))) (EVar "gone"))))) (EVar "binds"))) (DoLet false false (PVar "scope") (EApp (EApp (EVar "omFromPairs") (EApp (EApp (EVar "map") (EVar "memberParam")) (EVar "kept"))) (EVar "s"))) (DoLet false false (PVar "body2") (EApp (EApp (EApp (EVar "liftIn") (EVar "lf")) (EVar "scope")) (EApp (EVar "pass") (EVar "body")))) (DoExpr (EMatch (EVar "kept") (arm (PList) () (EVar "body2")) (arm PWild () (EApp (EApp (EVar "CLetGroup") (EApp (EApp (EVar "map") (EApp (EApp (EVar "liftMember") (EVar "lf")) (EVar "scope"))) (EVar "kept"))) (EVar "body2")))))))))))
 (DTypeSig false "emitLifted" (TyFun (TyCon "Lifter") (TyFun (TyFun (TyCon "CExpr") (TyCon "CExpr")) (TyFun (TyCon "Lifted") (TyCon "Unit")))))
 (DFunDef false "emitLifted" ((PVar "lf") (PVar "pass") (PCon "Lifted" (PCon "CBind" (PVar "name") (PVar "clauses") (PVar "site") (PVar "bid")) (PVar "captures"))) (EBlock (DoLet false false (PVar "params") (EApp (EApp (EVar "map") (EVar "snd")) (EVar "captures"))) (DoLet false false (PVar "top") (EApp (EApp (EApp (EVar "liftMember") (EVar "lf")) (EVar "omEmpty")) (EApp (EApp (EApp (EApp (EVar "CBind") (EVar "name")) (EApp (EApp (EVar "map") (ELam ((PCon "CClause" (PVar "pats") (PVar "body"))) (EApp (EApp (EVar "CClause") (EBinOp "++" (EVar "pats") (EVar "params"))) (EApp (EVar "pass") (EVar "body"))))) (EVar "clauses"))) (EVar "site")) (EVar "bid")))) (DoExpr (EApp (EApp (EVar "setRef") (EFieldAccess (EVar "lf") "lifted")) (EBinOp "::" (EVar "top") (EUnOp "!" (EFieldAccess (EVar "lf") "lifted")))))))
 (DTypeSig false "captureArgs" (TyFun (TyCon "Lifted") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "CExpr")))))
 (DFunDef false "captureArgs" ((PVar "l")) (ETuple (EApp (EVar "bindName") (EFieldAccess (EVar "l") "source")) (EApp (EApp (EVar "map") (ELam ((PTuple (PVar "x") PWild)) (EApp (EApp (EVar "CVar") (EVar "x")) (EVar "AGlobal")))) (EFieldAccess (EVar "l") "captures"))))
 (DTypeSig false "passCaptures" (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "CExpr"))) (TyFun (TyCon "CExpr") (TyCon "CExpr"))))
 (DFunDef false "passCaptures" ((PVar "extra") (PAs "e" (PCon "CApp" (PCon "CVar" (PVar "f") (PVar "addr")) (PVar "args") (PVar "site")))) (EMatch (EApp (EApp (EVar "omLookup") (EVar "f")) (EVar "extra")) (arm (PCon "Some" (PVar "more")) () (EApp (EApp (EApp (EVar "CApp") (EApp (EApp (EVar "CVar") (EVar "f")) (EVar "addr"))) (EBinOp "++" (EVar "args") (EVar "more"))) (EVar "site"))) (arm (PCon "None") () (EVar "e"))))
+(DFunDef false "passCaptures" ((PVar "extra") (PAs "e" (PCon "CApp" (PCon "CDict" (PVar "f") (PVar "routes")) (PVar "args") (PVar "site")))) (EMatch (EApp (EApp (EVar "omLookup") (EVar "f")) (EVar "extra")) (arm (PCon "Some" (PVar "more")) () (EApp (EApp (EApp (EVar "CApp") (EApp (EApp (EVar "CDict") (EVar "f")) (EVar "routes"))) (EBinOp "++" (EVar "args") (EVar "more"))) (EVar "site"))) (arm (PCon "None") () (EVar "e"))))
 (DFunDef false "passCaptures" (PWild (PVar "e")) (EVar "e"))
 (DTypeSig false "memberParam" (TyFun (TyCon "CBind") (TyTuple (TyCon "String") (TyCon "Pat"))))
 (DFunDef false "memberParam" ((PCon "CBind" (PVar "name") PWild (PVar "site") (PVar "bid"))) (ETuple (EVar "name") (EApp (EApp (EApp (EVar "PVar") (EVar "name")) (EVar "site")) (EVar "bid"))))
@@ -735,6 +824,7 @@ liftStmts lf s ((CSLet isRec pat e) :: rest) =
 (DUse false (UseGroup ("ir" "core_ir") ((mem "CArm" true) (mem "CBind" true) (mem "CClause" true) (mem "CExpr" true) (mem "CField" true) (mem "CGuard" true) (mem "CImplBody" true) (mem "CImplEntry" true) (mem "CProgram" true) (mem "CStmt" true) (mem "DeclFacts" false) (mem "MethodEvidence" true) (mem "givenNames" false) (mem "leadingDictParams" false))))
 (DUse false (UseGroup ("ir" "core_walk") ((mem "bindName" false) (mem "bindNames" false) (mem "bindPats" false) (mem "foldExpr" false) (mem "rewriteExpr" false))))
 (DUse false (UseGroup ("list") ((mem "reverse" false))))
+(DUse false (UseGroup ("support" "scc") ((mem "tarjanSCCs" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omFromNames" false) (mem "omFromPairs" false) (mem "omHasKey" false) (mem "omInsert" false) (mem "omKeys" false) (mem "omLookup" false) (mem "restrictedPairs" false))))
 (DUse false (UseGroup ("types" "symbol_origins") ((mem "SymbolOrigin" true))))
 (DTypeSig true "liftArityCap" (TyCon "Int"))
@@ -746,18 +836,23 @@ liftStmts lf s ((CSLet isRec pat e) :: rest) =
 (DTypeSig true "liftable" (TyFun (TyCon "CBind") (TyFun (TyCon "CExpr") (TyCon "Bool"))))
 (DFunDef false "liftable" ((PVar "b") (PVar "root")) (EApp (EApp (EApp (EApp (EVar "foldScoped") (EApp (EVar "admittedAt") (EVar "b"))) (EVar "rootCtx")) (EVar "False")) (EVar "root")))
 (DTypeSig false "admittedAt" (TyFun (TyCon "CBind") (TyFun (TyCon "Ctx") (TyFun (TyCon "Bool") (TyFun (TyCon "CExpr") (TyCon "Bool"))))))
-(DFunDef false "admittedAt" ((PVar "b") (PVar "c") (PVar "found") (PCon "CLetGroup" (PVar "binds") (PVar "body"))) (EBinOp "||" (EVar "found") (EBinOp "&&" (EApp (EApp (EDictApp "elem") (EApp (EVar "bindName") (EVar "b"))) (EApp (EVar "bindNames") (EVar "binds"))) (EApp (EVar "isSome") (EApp (EApp (EApp (EApp (EApp (EVar "admit") (EApp (EApp (EVar "omFromNames") (EApp (EVar "bindNames") (EVar "binds"))) (EFieldAccess (EVar "c") "bound"))) (EVar "omEmpty")) (EVar "b")) (EVar "binds")) (EVar "body"))))))
+(DFunDef false "admittedAt" ((PVar "b") (PVar "c") (PVar "found") (PCon "CLetGroup" (PVar "binds") (PVar "body"))) (EBinOp "||" (EVar "found") (EBinOp "&&" (EApp (EApp (EDictApp "elem") (EApp (EVar "bindName") (EVar "b"))) (EApp (EVar "bindNames") (EVar "binds"))) (EApp (EVar "isSome") (EApp (EApp (EApp (EApp (EApp (EVar "admit") (EApp (EApp (EVar "omFromNames") (EApp (EVar "bindNames") (EVar "binds"))) (EFieldAccess (EVar "c") "bound"))) (EVar "omEmpty")) (EApp (EApp (EVar "runContaining") (EApp (EVar "bindName") (EVar "b"))) (EVar "binds"))) (EVar "binds")) (EVar "body"))))))
 (DFunDef false "admittedAt" (PWild PWild (PVar "found") PWild) (EVar "found"))
 (DTypeSig false "withLiftedOrigins" (TyFun (TyApp (TyCon "List") (TyCon "CBind")) (TyFun (TyCon "DeclFacts") (TyCon "DeclFacts"))))
 (DFunDef false "withLiftedOrigins" ((PVar "lifted") (PVar "facts")) (EMatch (EFieldAccess (EVar "facts") "factSymbolOrigins") (arm (PCon "None") () (EVar "facts")) (arm (PCon "Some" (PVar "origins")) () (EBlock (DoLet false false (PVar "functions") (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "acc") (PVar "b")) (EBlock (DoLet false false (PVar "name") (EApp (EVar "bindName") (EVar "b"))) (DoExpr (EApp (EApp (EApp (EVar "omInsert") (EVar "name")) (EApp (EApp (EVar "GeneratedOrigin") (ELit (LString "lifted-local"))) (EListLit (EVar "name")))) (EVar "acc")))))) (EFieldAccess (EVar "origins") "functions")) (EVar "lifted"))) (DoExpr (ERecordUpdate (EVar "facts") ((fa "factSymbolOrigins" (EApp (EVar "Some") (ERecordUpdate (EVar "origins") ((fa "functions" (EVar "functions")))))))))))))
-(DTypeSig false "admit" (TyFun (TyApp (TyCon "OrdMap") (TyVar "a")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "CBind") (TyFun (TyApp (TyCon "List") (TyCon "CBind")) (TyFun (TyCon "CExpr") (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "String")))))))))
-(DFunDef false "admit" ((PVar "scope") (PVar "copied") (PCon "CBind" (PVar "name") (PVar "clauses") PWild PWild) (PVar "binds") (PVar "body")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "clauseArity") (EVar "clauses"))) (ELam ((PVar "arity")) (ELet false (PVar "free") (EApp (EVar "freeNames") (EVar "clauses")) (ELet false (PVar "captures") (EApp (EApp (EMethodRef "filter") (ELam ((PVar "x")) (EBinOp "&&" (EBinOp "/=" (EVar "x") (EVar "name")) (EApp (EApp (EVar "omHasKey") (EVar "x")) (EVar "scope"))))) (EApp (EVar "omKeys") (EVar "free"))) (EIf (EBinOp "||" (EBinOp "||" (EBinOp "||" (EBinOp "||" (EBinOp "||" (EBinOp "==" (EVar "arity") (ELit (LInt 0))) (EApp (EApp (EVar "omHasKey") (EVar "name")) (EVar "copied"))) (EApp (EVar "ownDictionaries") (EVar "clauses"))) (EBinOp ">" (EBinOp "+" (EVar "arity") (EApp (EMethodRef "length") (EVar "captures"))) (EVar "liftArityCap"))) (EApp (EApp (EDictApp "any") (ELam ((PVar "x")) (EBinOp "==" (EApp (EApp (EVar "omLookup") (EVar "x")) (EVar "free")) (EApp (EVar "Some") (EVar "True"))))) (EVar "captures"))) (EApp (EVar "not") (EApp (EApp (EApp (EApp (EApp (EVar "callsOnly") (EVar "name")) (EVar "arity")) (EVar "captures")) (EVar "binds")) (EVar "body")))) (EVar "None") (EApp (EVar "Some") (EVar "captures"))))))))
+(DTypeSig false "admit" (TyFun (TyApp (TyCon "OrdMap") (TyVar "a")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyApp (TyCon "List") (TyCon "CBind")) (TyFun (TyApp (TyCon "List") (TyCon "CBind")) (TyFun (TyCon "CExpr") (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "String")))))))))
+(DFunDef false "admit" ((PVar "scope") (PVar "copied") (PVar "run") (PVar "binds") (PVar "body")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "allShapes") (EVar "run"))) (ELam ((PVar "shapes")) (ELet false (PVar "members") (EApp (EVar "bindNames") (EVar "run")) (ELet false (PVar "free") (EApp (EVar "freeNames") (EApp (EApp (EDictApp "flatMap") (EVar "bindClauses")) (EVar "run"))) (ELet false (PVar "captures") (EApp (EApp (EMethodRef "filter") (ELam ((PVar "x")) (EBinOp "&&" (EApp (EVar "not") (EApp (EApp (EDictApp "elem") (EVar "x")) (EVar "members"))) (EApp (EApp (EVar "omHasKey") (EVar "x")) (EVar "scope"))))) (EApp (EVar "omKeys") (EVar "free"))) (ELet false (PVar "calls") (EApp (EApp (EVar "omFromPairs") (EApp (EApp (EMethodRef "filterMap") (ELam ((PVar "b")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "sh")) (ETuple (EApp (EVar "bindName") (EVar "b")) (ETuple (EBinOp "-" (EApp (EVar "fst") (EVar "sh")) (EApp (EVar "snd") (EVar "sh"))) (EBinOp ">" (EApp (EVar "snd") (EVar "sh")) (ELit (LInt 0))))))) (EApp (EVar "shapeOf") (EVar "b"))))) (EVar "run"))) (EVar "omEmpty")) (EIf (EBinOp "||" (EBinOp "||" (EBinOp "||" (EApp (EApp (EDictApp "any") (ELam ((PVar "x")) (EApp (EApp (EVar "omHasKey") (EVar "x")) (EVar "copied")))) (EVar "members")) (EApp (EApp (EDictApp "any") (ELam ((PVar "sh")) (EBinOp ">" (EBinOp "+" (EApp (EVar "fst") (EVar "sh")) (EApp (EMethodRef "length") (EVar "captures"))) (EVar "liftArityCap")))) (EVar "shapes"))) (EApp (EApp (EDictApp "any") (ELam ((PVar "x")) (EBinOp "==" (EApp (EApp (EVar "omLookup") (EVar "x")) (EVar "free")) (EApp (EVar "Some") (EVar "True"))))) (EVar "captures"))) (EApp (EVar "not") (EApp (EApp (EApp (EApp (EVar "callsOnly") (EVar "calls")) (EVar "captures")) (EVar "binds")) (EVar "body")))) (EVar "None") (EApp (EVar "Some") (EVar "captures"))))))))))
+(DTypeSig false "runsOf" (TyFun (TyApp (TyCon "List") (TyCon "CBind")) (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "CBind")))))
+(DFunDef false "runsOf" ((PVar "binds")) (EBlock (DoLet false false (PVar "names") (EApp (EVar "bindNames") (EVar "binds"))) (DoLet false false (PVar "edges") (EApp (EApp (EVar "omFromPairs") (EApp (EApp (EMethodRef "map") (ELam ((PVar "b")) (ETuple (EApp (EVar "bindName") (EVar "b")) (EApp (EApp (EMethodRef "filter") (ELam ((PVar "x")) (EApp (EApp (EDictApp "elem") (EVar "x")) (EVar "names")))) (EApp (EVar "omKeys") (EApp (EVar "freeNames") (EApp (EVar "bindClauses") (EVar "b")))))))) (EVar "binds"))) (EVar "omEmpty"))) (DoExpr (EApp (EApp (EMethodRef "map") (ELam ((PVar "comp")) (EApp (EApp (EMethodRef "filter") (ELam ((PVar "b")) (EApp (EApp (EDictApp "elem") (EApp (EVar "bindName") (EVar "b"))) (EVar "comp")))) (EVar "binds")))) (EApp (EApp (EVar "tarjanSCCs") (EVar "names")) (EVar "edges"))))))
+(DTypeSig false "runContaining" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "CBind")) (TyApp (TyCon "List") (TyCon "CBind")))))
+(DFunDef false "runContaining" ((PVar "name") (PVar "binds")) (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EDictApp "find") (ELam ((PVar "run")) (EApp (EApp (EDictApp "elem") (EVar "name")) (EApp (EVar "bindNames") (EVar "run"))))) (EApp (EVar "runsOf") (EVar "binds")))))
+(DTypeSig false "shapeOf" (TyFun (TyCon "CBind") (TyApp (TyCon "Option") (TyTuple (TyCon "Int") (TyCon "Int")))))
+(DFunDef false "shapeOf" ((PCon "CBind" PWild (PVar "clauses") PWild PWild)) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "clauseArity") (EVar "clauses"))) (ELam ((PVar "arity")) (ELet false (PVar "ndict") (EMatch (EVar "clauses") (arm (PCons (PCon "CClause" (PVar "pats") PWild) PWild) () (EApp (EVar "leadingDictParams") (EVar "pats"))) (arm (PList) () (ELit (LInt 0)))) (EIf (EBinOp ">" (EBinOp "-" (EVar "arity") (EVar "ndict")) (ELit (LInt 0))) (EApp (EVar "Some") (ETuple (EVar "arity") (EVar "ndict"))) (EVar "None"))))))
+(DTypeSig false "allShapes" (TyFun (TyApp (TyCon "List") (TyCon "CBind")) (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Int"))))))
+(DFunDef false "allShapes" ((PVar "run")) (EBlock (DoLet false false (PVar "shapes") (EApp (EApp (EMethodRef "filterMap") (EVar "shapeOf")) (EVar "run"))) (DoExpr (EIf (EBinOp "==" (EApp (EMethodRef "length") (EVar "shapes")) (EApp (EMethodRef "length") (EVar "run"))) (EApp (EVar "Some") (EVar "shapes")) (EVar "None")))))
 (DTypeSig false "clauseArity" (TyFun (TyApp (TyCon "List") (TyCon "CClause")) (TyApp (TyCon "Option") (TyCon "Int"))))
 (DFunDef false "clauseArity" ((PList)) (EVar "None"))
 (DFunDef false "clauseArity" ((PCons (PCon "CClause" (PVar "pats") PWild) (PVar "rest"))) (EBlock (DoLet false false (PVar "arity") (EApp (EMethodRef "length") (EVar "pats"))) (DoExpr (EIf (EApp (EApp (EDictApp "all") (ELam ((PCon "CClause" (PVar "ps") PWild)) (EBinOp "==" (EApp (EMethodRef "length") (EVar "ps")) (EVar "arity")))) (EVar "rest")) (EApp (EVar "Some") (EVar "arity")) (EVar "None")))))
-(DTypeSig false "ownDictionaries" (TyFun (TyApp (TyCon "List") (TyCon "CClause")) (TyCon "Bool")))
-(DFunDef false "ownDictionaries" ((PCons (PCon "CClause" (PVar "pats") PWild) PWild)) (EBinOp ">" (EApp (EVar "leadingDictParams") (EVar "pats")) (ELit (LInt 0))))
-(DFunDef false "ownDictionaries" ((PList)) (EVar "False"))
 (DTypeSig false "freeNames" (TyFun (TyApp (TyCon "List") (TyCon "CClause")) (TyApp (TyCon "OrdMap") (TyCon "Bool"))))
 (DFunDef false "freeNames" ((PVar "clauses")) (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "acc") (PCon "CClause" (PVar "pats") (PVar "body"))) (EApp (EApp (EApp (EApp (EVar "foldScoped") (EVar "noteFree")) (ERecordUpdate (EVar "rootCtx") ((fa "bound" (EApp (EApp (EVar "bindPats") (EVar "pats")) (EVar "omEmpty")))))) (EVar "acc")) (EVar "body")))) (EVar "omEmpty")) (EVar "clauses")))
 (DTypeSig false "noteFree" (TyFun (TyCon "Ctx") (TyFun (TyApp (TyCon "OrdMap") (TyCon "Bool")) (TyFun (TyCon "CExpr") (TyApp (TyCon "OrdMap") (TyCon "Bool"))))))
@@ -768,13 +863,19 @@ liftStmts lf s ((CSLet isRec pat e) :: rest) =
 (DTypeSig false "noteName" (TyFun (TyCon "Ctx") (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "OrdMap") (TyCon "Bool")) (TyFun (TyCon "String") (TyApp (TyCon "OrdMap") (TyCon "Bool")))))))
 (DFunDef false "noteName" ((PVar "c") (PVar "dictHead") (PVar "acc") (PVar "x")) (EIf (EApp (EApp (EVar "omHasKey") (EVar "x")) (EFieldAccess (EVar "c") "bound")) (EVar "acc") (EApp (EApp (EApp (EVar "omInsert") (EVar "x")) (EBinOp "||" (EVar "dictHead") (EBinOp "==" (EApp (EApp (EVar "omLookup") (EVar "x")) (EVar "acc")) (EApp (EVar "Some") (EVar "True"))))) (EVar "acc"))))
 (DData Private "Uses" () ((variant "Uses" (ConNamed (field "calls" (TyCon "Int")) (field "vars" (TyCon "Int")) (field "refused" (TyCon "Bool"))))) ())
-(DTypeSig false "callsOnly" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "CBind")) (TyFun (TyCon "CExpr") (TyCon "Bool")))))))
-(DFunDef false "callsOnly" ((PVar "name") (PVar "arity") (PVar "captures") (PVar "binds") (PVar "body")) (EBlock (DoLet false false (PVar "note") (EApp (EApp (EApp (EVar "noteUse") (EVar "name")) (EVar "arity")) (EVar "captures"))) (DoLet false false (PVar "inMembers") (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "acc") (PCon "CBind" (PVar "member") (PVar "clauses") PWild PWild)) (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "u") (PCon "CClause" (PVar "pats") (PVar "clauseBody"))) (EApp (EApp (EApp (EApp (EVar "foldScoped") (EVar "note")) (ERecordUpdate (EVar "rootCtx") ((fa "bound" (EApp (EApp (EVar "bindPats") (EVar "pats")) (EVar "omEmpty"))) (fa "inFunction" (EBinOp "/=" (EVar "member") (EVar "name")))))) (EVar "u")) (EVar "clauseBody")))) (EVar "acc")) (EVar "clauses")))) (ERecordCreate "Uses" ((fa "calls" (ELit (LInt 0))) (fa "vars" (ELit (LInt 0))) (fa "refused" (EVar "False"))))) (EVar "binds"))) (DoLet false false (PVar "uses") (EApp (EApp (EApp (EApp (EVar "foldScoped") (EVar "note")) (EVar "rootCtx")) (EVar "inMembers")) (EVar "body"))) (DoExpr (EBinOp "&&" (EApp (EVar "not") (EFieldAccess (EVar "uses") "refused")) (EBinOp "==" (EFieldAccess (EVar "uses") "vars") (EFieldAccess (EVar "uses") "calls"))))))
-(DTypeSig false "noteUse" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "Ctx") (TyFun (TyCon "Uses") (TyFun (TyCon "CExpr") (TyCon "Uses"))))))))
-(DFunDef false "noteUse" ((PVar "name") PWild PWild (PVar "c") (PVar "u") (PCon "CVar" (PVar "x") PWild)) (EIf (EBinOp "==" (EVar "x") (EVar "name")) (ERecordUpdate (EVar "u") ((fa "vars" (EBinOp "+" (EFieldAccess (EVar "u") "vars") (ELit (LInt 1)))) (fa "refused" (EBinOp "||" (EFieldAccess (EVar "u") "refused") (EApp (EApp (EVar "omHasKey") (EVar "x")) (EFieldAccess (EVar "c") "bound")))))) (EVar "u")))
-(DFunDef false "noteUse" ((PVar "name") (PVar "arity") (PVar "captures") (PVar "c") (PVar "u") (PCon "CApp" (PCon "CVar" (PVar "x") PWild) (PVar "args") PWild)) (EIf (EBinOp "/=" (EVar "x") (EVar "name")) (EVar "u") (EIf (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "==" (EApp (EMethodRef "length") (EVar "args")) (EVar "arity")) (EApp (EVar "not") (EFieldAccess (EVar "c") "underLambda"))) (EApp (EVar "not") (EFieldAccess (EVar "c") "inFunction"))) (EApp (EVar "not") (EApp (EApp (EDictApp "any") (ELam ((PVar "y")) (EApp (EApp (EVar "omHasKey") (EVar "y")) (EFieldAccess (EVar "c") "bound")))) (EVar "captures")))) (ERecordUpdate (EVar "u") ((fa "calls" (EBinOp "+" (EFieldAccess (EVar "u") "calls") (ELit (LInt 1)))))) (ERecordUpdate (EVar "u") ((fa "refused" (EVar "True")))))))
-(DFunDef false "noteUse" ((PVar "name") PWild PWild PWild (PVar "u") (PCon "CDict" (PVar "x") PWild)) (EIf (EBinOp "==" (EVar "x") (EVar "name")) (ERecordUpdate (EVar "u") ((fa "refused" (EVar "True")))) (EVar "u")))
-(DFunDef false "noteUse" (PWild PWild PWild PWild (PVar "u") PWild) (EVar "u"))
+(DTypeSig false "callsOnly" (TyFun (TyApp (TyCon "OrdMap") (TyTuple (TyCon "Int") (TyCon "Bool"))) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "CBind")) (TyFun (TyCon "CExpr") (TyCon "Bool"))))))
+(DFunDef false "callsOnly" ((PVar "calls") (PVar "captures") (PVar "binds") (PVar "body")) (EBlock (DoLet false false (PVar "note") (EApp (EApp (EVar "noteUse") (EVar "calls")) (EVar "captures"))) (DoLet false false (PVar "inMembers") (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "acc") (PCon "CBind" (PVar "member") (PVar "clauses") PWild PWild)) (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "u") (PCon "CClause" (PVar "pats") (PVar "clauseBody"))) (EApp (EApp (EApp (EApp (EVar "foldScoped") (EVar "note")) (ERecordUpdate (EVar "rootCtx") ((fa "bound" (EApp (EApp (EVar "bindPats") (EVar "pats")) (EVar "omEmpty"))) (fa "inFunction" (EApp (EVar "not") (EApp (EApp (EVar "omHasKey") (EVar "member")) (EVar "calls"))))))) (EVar "u")) (EVar "clauseBody")))) (EVar "acc")) (EVar "clauses")))) (ERecordCreate "Uses" ((fa "calls" (ELit (LInt 0))) (fa "vars" (ELit (LInt 0))) (fa "refused" (EVar "False"))))) (EVar "binds"))) (DoLet false false (PVar "uses") (EApp (EApp (EApp (EApp (EVar "foldScoped") (EVar "note")) (EVar "rootCtx")) (EVar "inMembers")) (EVar "body"))) (DoExpr (EBinOp "&&" (EApp (EVar "not") (EFieldAccess (EVar "uses") "refused")) (EBinOp "==" (EFieldAccess (EVar "uses") "vars") (EFieldAccess (EVar "uses") "calls"))))))
+(DTypeSig false "noteUse" (TyFun (TyApp (TyCon "OrdMap") (TyTuple (TyCon "Int") (TyCon "Bool"))) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "Ctx") (TyFun (TyCon "Uses") (TyFun (TyCon "CExpr") (TyCon "Uses")))))))
+(DFunDef false "noteUse" ((PVar "calls") PWild (PVar "c") (PVar "u") (PCon "CVar" (PVar "x") PWild)) (EApp (EApp (EApp (EApp (EVar "noteVar") (EVar "calls")) (EVar "c")) (EVar "u")) (EVar "x")))
+(DFunDef false "noteUse" ((PVar "calls") PWild (PVar "c") (PVar "u") (PCon "CDict" (PVar "x") PWild)) (EApp (EApp (EApp (EApp (EVar "noteVar") (EVar "calls")) (EVar "c")) (EVar "u")) (EVar "x")))
+(DFunDef false "noteUse" ((PVar "calls") (PVar "captures") (PVar "c") (PVar "u") (PCon "CApp" (PVar "h") (PVar "args") PWild)) (EMatch (EApp (EVar "headName") (EVar "h")) (arm (PCon "Some" (PTuple (PVar "x") (PVar "viaDict"))) () (EMatch (EApp (EApp (EVar "omLookup") (EVar "x")) (EVar "calls")) (arm (PCon "Some" (PTuple (PVar "n") (PVar "wantsDict"))) () (EIf (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "==" (EVar "viaDict") (EVar "wantsDict")) (EBinOp "==" (EApp (EMethodRef "length") (EVar "args")) (EVar "n"))) (EApp (EVar "not") (EFieldAccess (EVar "c") "underLambda"))) (EApp (EVar "not") (EFieldAccess (EVar "c") "inFunction"))) (EApp (EVar "not") (EApp (EApp (EDictApp "any") (ELam ((PVar "y")) (EApp (EApp (EVar "omHasKey") (EVar "y")) (EFieldAccess (EVar "c") "bound")))) (EVar "captures")))) (ERecordUpdate (EVar "u") ((fa "calls" (EBinOp "+" (EFieldAccess (EVar "u") "calls") (ELit (LInt 1)))))) (ERecordUpdate (EVar "u") ((fa "refused" (EVar "True")))))) (arm (PCon "None") () (EVar "u")))) (arm (PCon "None") () (EVar "u"))))
+(DFunDef false "noteUse" (PWild PWild PWild (PVar "u") PWild) (EVar "u"))
+(DTypeSig false "noteVar" (TyFun (TyApp (TyCon "OrdMap") (TyTuple (TyCon "Int") (TyCon "Bool"))) (TyFun (TyCon "Ctx") (TyFun (TyCon "Uses") (TyFun (TyCon "String") (TyCon "Uses"))))))
+(DFunDef false "noteVar" ((PVar "calls") (PVar "c") (PVar "u") (PVar "x")) (EMatch (EApp (EApp (EVar "omLookup") (EVar "x")) (EVar "calls")) (arm (PCon "Some" PWild) () (ERecordUpdate (EVar "u") ((fa "vars" (EBinOp "+" (EFieldAccess (EVar "u") "vars") (ELit (LInt 1)))) (fa "refused" (EBinOp "||" (EFieldAccess (EVar "u") "refused") (EApp (EApp (EVar "omHasKey") (EVar "x")) (EFieldAccess (EVar "c") "bound"))))))) (arm (PCon "None") () (EVar "u"))))
+(DTypeSig false "headName" (TyFun (TyCon "CExpr") (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyCon "Bool")))))
+(DFunDef false "headName" ((PCon "CVar" (PVar "x") PWild)) (EApp (EVar "Some") (ETuple (EVar "x") (EVar "False"))))
+(DFunDef false "headName" ((PCon "CDict" (PVar "x") PWild)) (EApp (EVar "Some") (ETuple (EVar "x") (EVar "True"))))
+(DFunDef false "headName" (PWild) (EVar "None"))
 (DTypeSig false "copiedNames" (TyFun (TyApp (TyCon "List") (TyCon "CBind")) (TyFun (TyApp (TyCon "List") (TyCon "CImplEntry")) (TyApp (TyCon "OrdMap") (TyCon "Unit")))))
 (DFunDef false "copiedNames" ((PVar "binds") (PVar "impls")) (EBlock (DoLet false false (PVar "bodies") (EBinOp "++" (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "b")) (EApp (EApp (EMethodRef "map") (EVar "clauseBodyOf")) (EApp (EVar "bindClauses") (EVar "b"))))) (EVar "binds")) (EApp (EApp (EMethodRef "map") (EVar "implBody")) (EVar "impls")))) (DoLet false false (PVar "counts") (EApp (EApp (EApp (EMethodRef "fold") (EApp (EVar "foldExpr") (EVar "countMembers"))) (EVar "omEmpty")) (EVar "bodies"))) (DoExpr (EApp (EApp (EVar "omFromNames") (EApp (EApp (EMethodRef "filter") (ELam ((PVar "x")) (EBinOp "/=" (EApp (EApp (EVar "omLookup") (EVar "x")) (EVar "counts")) (EApp (EVar "Some") (ELit (LInt 1)))))) (EApp (EVar "omKeys") (EVar "counts")))) (EVar "omEmpty")))))
 (DTypeSig false "countMembers" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Int")) (TyFun (TyCon "CExpr") (TyApp (TyCon "OrdMap") (TyCon "Int")))))
@@ -844,13 +945,14 @@ liftStmts lf s ((CSLet isRec pat e) :: rest) =
 (DFunDef false "liftImpl" ((PVar "lf") (PCon "CImplEntry" (PVar "n") (PVar "score") (PVar "arity") (PCon "CImplTagged" (PVar "tag") (PVar "key") (PVar "iface") (PVar "sym") (PVar "ps") (PVar "pats") (PVar "body")))) (EApp (EApp (EApp (EApp (EVar "CImplEntry") (EVar "n")) (EVar "score")) (EVar "arity")) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "CImplTagged") (EVar "tag")) (EVar "key")) (EVar "iface")) (EVar "sym")) (EVar "ps")) (EVar "pats")) (EApp (EApp (EApp (EVar "liftIn") (EVar "lf")) (EApp (EApp (EVar "withBinders") (EVar "pats")) (EVar "omEmpty"))) (EVar "body")))))
 (DFunDef false "liftImpl" ((PVar "lf") (PCon "CImplEntry" (PVar "n") (PVar "score") (PVar "arity") (PCon "CImplDefault" (PVar "iface") (PVar "tag") (PVar "key") (PVar "sym") (PVar "ps") (PVar "pats") (PVar "body")))) (EApp (EApp (EApp (EApp (EVar "CImplEntry") (EVar "n")) (EVar "score")) (EVar "arity")) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "CImplDefault") (EVar "iface")) (EVar "tag")) (EVar "key")) (EVar "sym")) (EVar "ps")) (EVar "pats")) (EApp (EApp (EApp (EVar "liftIn") (EVar "lf")) (EApp (EApp (EVar "withBinders") (EVar "pats")) (EVar "omEmpty"))) (EVar "body")))))
 (DTypeSig false "liftGroup" (TyFun (TyCon "Lifter") (TyFun (TyApp (TyCon "OrdMap") (TyCon "Pat")) (TyFun (TyApp (TyCon "List") (TyCon "CBind")) (TyFun (TyCon "CExpr") (TyCon "CExpr"))))))
-(DFunDef false "liftGroup" ((PVar "lf") (PVar "s") (PVar "binds") (PVar "body")) (EBlock (DoLet false false (PVar "inner") (EApp (EApp (EVar "omFromPairs") (EApp (EApp (EMethodRef "map") (EVar "memberParam")) (EVar "binds"))) (EVar "s"))) (DoLet false false (PVar "lifts") (EApp (EApp (EMethodRef "filterMap") (ELam ((PVar "b")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "captures")) (ERecordCreate "Lifted" ((fa "source" (EVar "b")) (fa "captures" (EApp (EApp (EVar "restrictedPairs") (EVar "captures")) (EVar "inner"))))))) (EApp (EApp (EApp (EApp (EApp (EVar "admit") (EVar "inner")) (EFieldAccess (EVar "lf") "copied")) (EVar "b")) (EVar "binds")) (EVar "body"))))) (EVar "binds"))) (DoExpr (EMatch (EVar "lifts") (arm (PList) () (EApp (EApp (EVar "CLetGroup") (EApp (EApp (EMethodRef "map") (EApp (EApp (EVar "liftMember") (EVar "lf")) (EVar "inner"))) (EVar "binds"))) (EApp (EApp (EApp (EVar "liftIn") (EVar "lf")) (EVar "inner")) (EVar "body")))) (arm PWild () (EBlock (DoLet false false (PVar "pass") (EApp (EVar "rewriteExpr") (EApp (EVar "passCaptures") (EApp (EApp (EVar "omFromPairs") (EApp (EApp (EMethodRef "map") (EVar "captureArgs")) (EVar "lifts"))) (EVar "omEmpty"))))) (DoExpr (EApp (EApp (EVar "each") (EApp (EApp (EVar "emitLifted") (EVar "lf")) (EVar "pass"))) (EVar "lifts"))) (DoLet false false (PVar "gone") (EApp (EApp (EVar "omFromNames") (EApp (EApp (EMethodRef "map") (ELam ((PVar "l")) (EApp (EVar "bindName") (EFieldAccess (EVar "l") "source")))) (EVar "lifts"))) (EVar "omEmpty"))) (DoLet false false (PVar "kept") (EApp (EApp (EMethodRef "filter") (ELam ((PVar "b")) (EApp (EVar "not") (EApp (EApp (EVar "omHasKey") (EApp (EVar "bindName") (EVar "b"))) (EVar "gone"))))) (EVar "binds"))) (DoLet false false (PVar "scope") (EApp (EApp (EVar "omFromPairs") (EApp (EApp (EMethodRef "map") (EVar "memberParam")) (EVar "kept"))) (EVar "s"))) (DoLet false false (PVar "body2") (EApp (EApp (EApp (EVar "liftIn") (EVar "lf")) (EVar "scope")) (EApp (EVar "pass") (EVar "body")))) (DoExpr (EMatch (EVar "kept") (arm (PList) () (EVar "body2")) (arm PWild () (EApp (EApp (EVar "CLetGroup") (EApp (EApp (EMethodRef "map") (EApp (EApp (EVar "liftMember") (EVar "lf")) (EVar "scope"))) (EVar "kept"))) (EVar "body2")))))))))))
+(DFunDef false "liftGroup" ((PVar "lf") (PVar "s") (PVar "binds") (PVar "body")) (EBlock (DoLet false false (PVar "inner") (EApp (EApp (EVar "omFromPairs") (EApp (EApp (EMethodRef "map") (EVar "memberParam")) (EVar "binds"))) (EVar "s"))) (DoLet false false (PVar "admitted") (EApp (EApp (EVar "omFromPairs") (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "run")) (EMatch (EApp (EApp (EApp (EApp (EApp (EVar "admit") (EVar "inner")) (EFieldAccess (EVar "lf") "copied")) (EVar "run")) (EVar "binds")) (EVar "body")) (arm (PCon "Some" (PVar "captures")) () (EApp (EApp (EMethodRef "map") (ELam ((PVar "b")) (ETuple (EApp (EVar "bindName") (EVar "b")) (EVar "captures")))) (EVar "run"))) (arm (PCon "None") () (EListLit))))) (EApp (EVar "runsOf") (EVar "binds")))) (EVar "omEmpty"))) (DoLet false false (PVar "lifts") (EApp (EApp (EMethodRef "filterMap") (ELam ((PVar "b")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "captures")) (ERecordCreate "Lifted" ((fa "source" (EVar "b")) (fa "captures" (EApp (EApp (EVar "restrictedPairs") (EVar "captures")) (EVar "inner"))))))) (EApp (EApp (EVar "omLookup") (EApp (EVar "bindName") (EVar "b"))) (EVar "admitted"))))) (EVar "binds"))) (DoExpr (EMatch (EVar "lifts") (arm (PList) () (EApp (EApp (EVar "CLetGroup") (EApp (EApp (EMethodRef "map") (EApp (EApp (EVar "liftMember") (EVar "lf")) (EVar "inner"))) (EVar "binds"))) (EApp (EApp (EApp (EVar "liftIn") (EVar "lf")) (EVar "inner")) (EVar "body")))) (arm PWild () (EBlock (DoLet false false (PVar "pass") (EApp (EVar "rewriteExpr") (EApp (EVar "passCaptures") (EApp (EApp (EVar "omFromPairs") (EApp (EApp (EMethodRef "map") (EVar "captureArgs")) (EVar "lifts"))) (EVar "omEmpty"))))) (DoExpr (EApp (EApp (EVar "each") (EApp (EApp (EVar "emitLifted") (EVar "lf")) (EVar "pass"))) (EVar "lifts"))) (DoLet false false (PVar "gone") (EApp (EApp (EVar "omFromNames") (EApp (EApp (EMethodRef "map") (ELam ((PVar "l")) (EApp (EVar "bindName") (EFieldAccess (EVar "l") "source")))) (EVar "lifts"))) (EVar "omEmpty"))) (DoLet false false (PVar "kept") (EApp (EApp (EMethodRef "filter") (ELam ((PVar "b")) (EApp (EVar "not") (EApp (EApp (EVar "omHasKey") (EApp (EVar "bindName") (EVar "b"))) (EVar "gone"))))) (EVar "binds"))) (DoLet false false (PVar "scope") (EApp (EApp (EVar "omFromPairs") (EApp (EApp (EMethodRef "map") (EVar "memberParam")) (EVar "kept"))) (EVar "s"))) (DoLet false false (PVar "body2") (EApp (EApp (EApp (EVar "liftIn") (EVar "lf")) (EVar "scope")) (EApp (EVar "pass") (EVar "body")))) (DoExpr (EMatch (EVar "kept") (arm (PList) () (EVar "body2")) (arm PWild () (EApp (EApp (EVar "CLetGroup") (EApp (EApp (EMethodRef "map") (EApp (EApp (EVar "liftMember") (EVar "lf")) (EVar "scope"))) (EVar "kept"))) (EVar "body2")))))))))))
 (DTypeSig false "emitLifted" (TyFun (TyCon "Lifter") (TyFun (TyFun (TyCon "CExpr") (TyCon "CExpr")) (TyFun (TyCon "Lifted") (TyCon "Unit")))))
 (DFunDef false "emitLifted" ((PVar "lf") (PVar "pass") (PCon "Lifted" (PCon "CBind" (PVar "name") (PVar "clauses") (PVar "site") (PVar "bid")) (PVar "captures"))) (EBlock (DoLet false false (PVar "params") (EApp (EApp (EMethodRef "map") (EVar "snd")) (EVar "captures"))) (DoLet false false (PVar "top") (EApp (EApp (EApp (EVar "liftMember") (EVar "lf")) (EVar "omEmpty")) (EApp (EApp (EApp (EApp (EVar "CBind") (EVar "name")) (EApp (EApp (EMethodRef "map") (ELam ((PCon "CClause" (PVar "pats") (PVar "body"))) (EApp (EApp (EVar "CClause") (EBinOp "++" (EVar "pats") (EVar "params"))) (EApp (EVar "pass") (EVar "body"))))) (EVar "clauses"))) (EVar "site")) (EVar "bid")))) (DoExpr (EApp (EApp (EVar "setRef") (EFieldAccess (EVar "lf") "lifted")) (EBinOp "::" (EVar "top") (EUnOp "!" (EFieldAccess (EVar "lf") "lifted")))))))
 (DTypeSig false "captureArgs" (TyFun (TyCon "Lifted") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "CExpr")))))
 (DFunDef false "captureArgs" ((PVar "l")) (ETuple (EApp (EVar "bindName") (EFieldAccess (EVar "l") "source")) (EApp (EApp (EMethodRef "map") (ELam ((PTuple (PVar "x") PWild)) (EApp (EApp (EVar "CVar") (EVar "x")) (EVar "AGlobal")))) (EFieldAccess (EVar "l") "captures"))))
 (DTypeSig false "passCaptures" (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "CExpr"))) (TyFun (TyCon "CExpr") (TyCon "CExpr"))))
 (DFunDef false "passCaptures" ((PVar "extra") (PAs "e" (PCon "CApp" (PCon "CVar" (PVar "f") (PVar "addr")) (PVar "args") (PVar "site")))) (EMatch (EApp (EApp (EVar "omLookup") (EVar "f")) (EVar "extra")) (arm (PCon "Some" (PVar "more")) () (EApp (EApp (EApp (EVar "CApp") (EApp (EApp (EVar "CVar") (EVar "f")) (EVar "addr"))) (EBinOp "++" (EVar "args") (EVar "more"))) (EVar "site"))) (arm (PCon "None") () (EVar "e"))))
+(DFunDef false "passCaptures" ((PVar "extra") (PAs "e" (PCon "CApp" (PCon "CDict" (PVar "f") (PVar "routes")) (PVar "args") (PVar "site")))) (EMatch (EApp (EApp (EVar "omLookup") (EVar "f")) (EVar "extra")) (arm (PCon "Some" (PVar "more")) () (EApp (EApp (EApp (EVar "CApp") (EApp (EApp (EVar "CDict") (EVar "f")) (EVar "routes"))) (EBinOp "++" (EVar "args") (EVar "more"))) (EVar "site"))) (arm (PCon "None") () (EVar "e"))))
 (DFunDef false "passCaptures" (PWild (PVar "e")) (EVar "e"))
 (DTypeSig false "memberParam" (TyFun (TyCon "CBind") (TyTuple (TyCon "String") (TyCon "Pat"))))
 (DFunDef false "memberParam" ((PCon "CBind" (PVar "name") PWild (PVar "site") (PVar "bid"))) (ETuple (EVar "name") (EApp (EApp (EApp (EVar "PVar") (EVar "name")) (EVar "site")) (EVar "bid"))))

@@ -17,6 +17,7 @@ import ir.core_ir.{
 }
 import ir.core_walk.{bindName, bindNames, bindPats, foldExpr, rewriteExpr}
 import list.{reverse}
+import support.scc.{tarjanSCCs}
 import support.ordmap.{
   OrdMap,
   omEmpty,
@@ -36,23 +37,29 @@ import types.symbol_origins.{SymbolOrigin(..)}
 -- emitters then see a direct call of a top-level function: no closure is built
 -- on entry to the enclosing function, and a self call can be a tail call.
 --
--- A member of a let-group is lifted when:
--- - every occurrence, in the group's body and in its own clauses, is the head of
---   an application of exactly its clause arity, counted from the arguments;
--- - no occurrence is under a lambda, inside a sibling's clauses or inside a
---   function of a nested group, so no cycle and no sibling reaches it;
--- - it takes at least one parameter and no dictionary of its own, and it is
---   never the head of a `CDict`;
+-- Members that reference one another (a strongly connected run of the group's
+-- references, which the group itself need not be) are lifted together, each
+-- taking the captures of the whole run.  A member of a run is lifted when:
+-- - every occurrence, in the group's body and in the clauses of its run, is the
+--   head of an application of exactly its clause arity, counted from the
+--   arguments; a member with dictionary parameters of its own is applied
+--   through a `CDict` and counts its arity without them;
+-- - no occurrence is under a lambda, inside the clauses of a member outside
+--   its run or inside a function of a nested group, so no outside function
+--   reaches it;
+-- - it takes at least one parameter besides its own dictionaries, which stay
+--   leading while the captures trail;
 -- - its parameters and captures number at most `liftArityCap`;
 -- - at no call does a binder between the group and the call rebind a captured
 --   name, since the call passes each capture by name;
--- - it names no captured local as a `CDict` head, which only a function in
+-- - the run names no captured local as a `CDict` head, which only a function in
 --   scope can answer;
 -- - the program defines its name once, so the lifted name is unique.
 --
 -- A capture is a name its clauses read and the scope at the group binds: a
--- variable, a sibling or an enclosing local function, or a dictionary named
--- by a route (`givenNames`).  Every `CVar` carries `AGlobal` at this point, so
+-- variable, a sibling outside the run or an enclosing local function, or a
+-- dictionary named by a route (`givenNames`), whether in a `CMethod` or in the
+-- routes of a `CDict`.  Every `CVar` carries `AGlobal` at this point, so
 -- the scope is tracked here, by the rules of `core_walk.rewriteExprScoped`.  A
 -- capture parameter is a `PVar` that takes the captured binder's id, so it keeps
 -- that binder's runtime type, and a call passes it as a `CVar` of the same name.
@@ -101,7 +108,12 @@ admittedAt b c found (CLetGroup binds body) =
   found
     || elem (bindName b) (bindNames binds)
       && isSome
-        (admit (omFromNames (bindNames binds) c.bound) omEmpty b binds body)
+        (admit
+          (omFromNames (bindNames binds) c.bound)
+          omEmpty
+          (runContaining (bindName b) binds)
+          binds
+          body)
 admittedAt _ _ found _ = found
 
 withLiftedOrigins : List CBind -> DeclFacts -> DeclFacts
@@ -119,27 +131,72 @@ withLiftedOrigins lifted facts = match facts.factSymbolOrigins
 
 -- ── admission ─────────────────────────────────────────────────────────────
 
--- The captures of [b], a member of the group [binds] over [body], if it is
--- lifted; [scope] holds the locals bound at the group, its members included.
+-- The captures of [run], members of the group [binds] over [body] that
+-- reference one another, if they are lifted together; [scope] holds the locals
+-- bound at the group, its members included.
 admit : OrdMap a ->
   OrdMap Unit ->
-  CBind ->
+  List CBind ->
   List CBind ->
   CExpr ->
   Option (List String)
-admit scope copied (CBind name clauses _ _) binds body = do
-  arity <- clauseArity clauses
-  let free = freeNames clauses
-  let captures = filter (x => x /= name && omHasKey x scope) (omKeys free)
-  if arity == 0
-    || omHasKey name copied
-    || ownDictionaries clauses
-    || arity + length captures > liftArityCap
+admit scope copied run binds body = do
+  shapes <- allShapes run
+  let members = bindNames run
+  let free = freeNames (flatMap bindClauses run)
+  let captures =
+    filter (x => not (elem x members) && omHasKey x scope) (omKeys free)
+  let calls =
+    omFromPairs
+      (filterMap
+        (b =>
+          map (sh => (bindName b, (fst sh - snd sh, snd sh > 0))) (shapeOf b))
+        run)
+      omEmpty
+  if any (x => omHasKey x copied) members
+    || any (sh => fst sh + length captures > liftArityCap) shapes
     || any (x => omLookup x free == Some True) captures
-    || not (callsOnly name arity captures binds body) then
+    || not (callsOnly calls captures binds body) then
     None
   else
     Some captures
+
+-- The members of [binds] grouped by reference cycle: the strongly connected
+-- components of "reads the other's name".
+runsOf : List CBind -> List (List CBind)
+runsOf binds =
+  let names = bindNames binds
+  let edges =
+    omFromPairs
+      (map
+        (b => (
+          bindName b,
+          filter (x => elem x names) (omKeys (freeNames (bindClauses b))),
+        ))
+        binds)
+      omEmpty
+  map
+    (comp => filter (b => elem (bindName b) comp) binds)
+    (tarjanSCCs names edges)
+
+runContaining : String -> List CBind -> List CBind
+runContaining name binds =
+  optionOr [] (find (run => elem name (bindNames run)) (runsOf binds))
+
+-- The clause arity of [b] and how many of its leading parameters are its own
+-- dictionaries, if its clauses share one arity and a call can name an argument.
+shapeOf : CBind -> Option (Int, Int)
+shapeOf (CBind _ clauses _ _) = do
+  arity <- clauseArity clauses
+  let ndict = match clauses
+    (CClause pats _) :: _ => leadingDictParams pats
+    [] => 0
+  if arity - ndict > 0 then Some (arity, ndict) else None
+
+allShapes : List CBind -> Option (List (Int, Int))
+allShapes run =
+  let shapes = filterMap shapeOf run
+  if length shapes == length run then Some shapes else None
 
 -- The pattern count every clause shares, if they share one.
 clauseArity : List CClause -> Option Int
@@ -147,10 +204,6 @@ clauseArity [] = None
 clauseArity ((CClause pats _) :: rest) =
   let arity = length pats
   if all ((CClause ps _) => length ps == arity) rest then Some arity else None
-
-ownDictionaries : List CClause -> Bool
-ownDictionaries ((CClause pats _) :: _) = leadingDictParams pats > 0
-ownDictionaries [] = False
 
 -- Every name [clauses] read and do not bind themselves, `True` for one that is
 -- the head of a `CDict`.
@@ -180,16 +233,18 @@ noteName c dictHead acc x =
   else
     omInsert x (dictHead || omLookup x acc == Some True) acc
 
--- How a member's occurrences in its group stand: the saturated calls, the
--- variables, and whether one occurrence refuses the lift outright.
+-- How the run's occurrences stand: the saturated calls, the variables, and
+-- whether one occurrence refuses the lift outright.
 data Uses = Uses { calls : Int, vars : Int, refused : Bool }
 
--- Every occurrence of [name] in [body] and in the clauses of [binds] is a call
--- of [arity] arguments that the lift may rewrite.  A sibling's clauses count as
--- a function of their own, so an occurrence there refuses.
-callsOnly : String -> Int -> List String -> List CBind -> CExpr -> Bool
-callsOnly name arity captures binds body =
-  let note = noteUse name arity captures
+-- Every occurrence of a member of [calls] in [body] and in the clauses of
+-- [binds] is a call of its argument count that the lift may rewrite.  [calls]
+-- maps each run member to that count and to whether a `CDict` heads the call.
+-- The clauses of a function outside the run count as a function of their own,
+-- so an occurrence there refuses.
+callsOnly : OrdMap (Int, Bool) -> List String -> List CBind -> CExpr -> Bool
+callsOnly calls captures binds body =
+  let note = noteUse calls captures
   let inMembers =
     fold
       (acc (CBind member clauses _ _) =>
@@ -199,7 +254,7 @@ callsOnly name arity captures binds body =
               note
               { rootCtx |
                 bound = bindPats pats omEmpty,
-                inFunction = member /= name,
+                inFunction = not (omHasKey member calls),
               }
               u
               clauseBody)
@@ -210,25 +265,34 @@ callsOnly name arity captures binds body =
   let uses = foldScoped note rootCtx inMembers body
   not uses.refused && uses.vars == uses.calls
 
-noteUse : String -> Int -> List String -> Ctx -> Uses -> CExpr -> Uses
-noteUse name _ _ c u (CVar x _) =
-  if x == name then
-    { u | vars = u.vars + 1, refused = u.refused || omHasKey x c.bound }
-  else
-    u
-noteUse name arity captures c u (CApp (CVar x _) args _) =
-  if x /= name then
-    u
-  else if length args == arity
-    && not c.underLambda
-    && not c.inFunction
-    && not (any (y => omHasKey y c.bound) captures) then
-    { u | calls = u.calls + 1 }
-  else
-    { u | refused = True }
-noteUse name _ _ _ u (CDict x _) =
-  if x == name then { u | refused = True } else u
-noteUse _ _ _ _ u _ = u
+noteUse : OrdMap (Int, Bool) -> List String -> Ctx -> Uses -> CExpr -> Uses
+noteUse calls _ c u (CVar x _) = noteVar calls c u x
+noteUse calls _ c u (CDict x _) = noteVar calls c u x
+noteUse calls captures c u (CApp h args _) = match headName h
+  Some (x, viaDict) => match omLookup x calls
+    Some (n, wantsDict) =>
+      if viaDict == wantsDict
+        && length args == n
+        && not c.underLambda
+        && not c.inFunction
+        && not (any (y => omHasKey y c.bound) captures) then
+        { u | calls = u.calls + 1 }
+      else
+        { u | refused = True }
+    None => u
+  None => u
+noteUse _ _ _ u _ = u
+
+noteVar : OrdMap (Int, Bool) -> Ctx -> Uses -> String -> Uses
+noteVar calls c u x = match omLookup x calls
+  Some _ => { u | vars = u.vars + 1, refused = u.refused || omHasKey x c.bound }
+  None => u
+
+-- The name an application is headed by, and whether a `CDict` heads it.
+headName : CExpr -> Option (String, Bool)
+headName (CVar x _) = Some (x, False)
+headName (CDict x _) = Some (x, True)
+headName _ = None
 
 -- The names copied passes left defined more than once.
 copiedNames : List CBind -> List CImplEntry -> OrdMap Unit
@@ -396,6 +460,14 @@ liftImpl lf (CImplEntry n score arity (CImplDefault iface tag key sym ps pats bo
 liftGroup : Lifter -> OrdMap Pat -> List CBind -> CExpr -> CExpr
 liftGroup lf s binds body =
   let inner = omFromPairs (map memberParam binds) s
+  let admitted =
+    omFromPairs
+      (flatMap
+        (run => match admit inner lf.copied run binds body
+          Some captures => map (b => (bindName b, captures)) run
+          None => [])
+        (runsOf binds))
+      omEmpty
   let lifts =
     filterMap
       (b =>
@@ -404,7 +476,7 @@ liftGroup lf s binds body =
             source = b,
             captures = restrictedPairs captures inner,
           })
-          (admit inner lf.copied b binds body))
+          (omLookup (bindName b) admitted))
       binds
   match lifts
     [] => CLetGroup (map (liftMember lf inner) binds) (liftIn lf inner body)
@@ -445,6 +517,10 @@ passCaptures : OrdMap (List CExpr) -> CExpr -> CExpr
 passCaptures extra (e@(CApp (CVar f addr) args site)) = match omLookup f extra
   Some more => CApp (CVar f addr) (args ++ more) site
   None => e
+passCaptures extra (e@(CApp (CDict f routes) args site)) =
+  match omLookup f extra
+    Some more => CApp (CDict f routes) (args ++ more) site
+    None => e
 passCaptures _ e = e
 
 memberParam : CBind -> (String, Pat)
