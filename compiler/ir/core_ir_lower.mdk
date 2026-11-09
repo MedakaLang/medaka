@@ -17,6 +17,7 @@ import types.symbol_origins.{
 
 import ir.extern_lower.{lowerExterns}
 import ir.core_walk.{patBinders}
+import ir.core_opt_inline.{inlineSmallCalls}
 import ir.core_opt_simplify.{simplifyProgram}
 import ir.core_opt_unfold.{
   inlineTrivialCalls,
@@ -1598,6 +1599,11 @@ emitPasses =
         typedOnly c.pcLowering (inlineTrivialCalls c.pcNoInline) p),
       namedPass "propagate-literal-globals" (c p =>
         typedOnly c.pcLowering (propagateLiteralGlobals c.pcNoInline) p),
+      namedPass "inline-small-calls" (c p =>
+        typedOnly
+          c.pcLowering
+          (inlineSmallCalls c.pcNoInline c.pcFacts.pfBinders)
+          p),
       namedPass "simplify" (c p =>
         typedOnly c.pcLowering (simplifyProgram c.pcFacts.pfBinders) p),
     ]

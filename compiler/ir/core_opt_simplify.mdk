@@ -216,6 +216,7 @@ tupleParts (CBlock stmts) = match reverseL stmts
   _ => None
 tupleParts _ = None
 
+export
 simpleComponent : Pat -> Bool
 simpleComponent (PVar _ _ _) = True
 simpleComponent PWild = True

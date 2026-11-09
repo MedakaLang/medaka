@@ -15,6 +15,12 @@ import types.symbol_origins as SO
 import backend.llvm_symbol_names as LN
 import support.symbol_encoding.{encodeComponent}
 import support.symbol_encoding.{encodePair}
+import ir.core_opt_inline.{
+  coreSize,
+  inlineBudget,
+  inlineDepth,
+  inlineSiteBudget,
+}
 import ir.core_opt_unfold.{varNames}
 import ir.core_walk.{patBinders}
 import backend.trmc_analysis.{TrmcVerdicts, isTrmcFn, isTrmcImpl}
@@ -3976,12 +3982,6 @@ u32Inline e env f args =
           None
       _ => None
 
-inlineDepth : Int
-inlineDepth = 6
-
-inlineBudget : Int
-inlineBudget = 48
-
 -- Inline one call: the arguments are evaluated left to right in the caller
 -- (a U32 or I32 argument to its `i32`), bound to the parameters in an env of
 -- their own, and the body is computed on `i32`s in that env.
@@ -4030,9 +4030,6 @@ inlineRoom e =
   !e.inlineOpen < inlineDepth
     && (!e.inlineOpen == 0 || !e.inlineSpent < inlineSiteBudget)
 
-inlineSiteBudget : Int
-inlineSiteBudget = 64
-
 bindInlineArgs : Emit ->
   OrdMap (String, LTy) ->
   List Pat ->
@@ -4059,41 +4056,6 @@ emitRawOrWord e env a =
       (emitFloatD e env a, LTFloatU)
     else
       emitExpr e env a
-
--- The number of Core IR nodes in an expression, counted up to one past the
--- budget.  A node of any shape `coreChildren` does not list (a match, a lambda,
--- a record) counts as over the budget, so its function is never inlined.
-coreSize : CExpr -> Int
-coreSize ex = coreSizeGo [ex] 0
-
-coreSizeGo : List CExpr -> Int -> Int
-coreSizeGo [] n = n
-coreSizeGo (x :: rest) n =
-  if n > inlineBudget then
-    n
-  else match coreChildren x
-    Some kids => coreSizeGo (kids ++ rest) (n + 1)
-    None => inlineBudget + 1
-
-coreChildren : CExpr -> Option (List CExpr)
-coreChildren (CLit _) = Some []
-coreChildren (CVar _ _) = Some []
-coreChildren (CApp f args _) = Some (f :: args)
-coreChildren (CBinPrim _ l r _ _) = Some [l, r]
-coreChildren (CUnOp _ x) = Some [x]
-coreChildren (CIf c t f) = Some [c, t, f]
-coreChildren (CLet _ _ e1 e2) = Some [e1, e2]
-coreChildren (CBlock stmts) = Some (stmtExprs stmts)
-coreChildren (CTuple es) = Some es
-coreChildren (CMethod _ _) = Some []
-coreChildren (CDict _ _) = Some []
-coreChildren _ = None
-
-stmtExprs : List CStmt -> List CExpr
-stmtExprs [] = []
-stmtExprs ((CSExpr x) :: rest) = x :: stmtExprs rest
-stmtExprs ((CSLet _ _ x) :: rest) = x :: stmtExprs rest
-stmtExprs ((CSAssign _ x) :: rest) = x :: stmtExprs rest
 
 -- ── where a raw U64 would be boxed ──────────────────────────────────────────
 -- How many occurrences of `x` in `ex` would read a raw U64 held in `x` as a

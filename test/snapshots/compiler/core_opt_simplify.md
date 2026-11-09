@@ -1,5 +1,5 @@
 # META
-source_lines=245
+source_lines=246
 stages=DESUGAR,MARK
 # SOURCE
 import frontend.ast.{Addr(..), BinderId, Lit(..), Pat(..)}
@@ -220,6 +220,7 @@ tupleParts (CBlock stmts) = match reverseL stmts
   _ => None
 tupleParts _ = None
 
+export
 simpleComponent : Pat -> Bool
 simpleComponent (PVar _ _ _) = True
 simpleComponent PWild = True
@@ -327,7 +328,7 @@ touches _ _ = False
 (DFunDef false "tupleParts" ((PCon "CTuple" (PVar "parts"))) (EApp (EVar "Some") (ETuple (EListLit) (EVar "parts"))))
 (DFunDef false "tupleParts" ((PCon "CBlock" (PVar "stmts"))) (EMatch (EApp (EVar "reverseL") (EVar "stmts")) (arm (PCons (PCon "CSExpr" (PCon "CTuple" (PVar "parts"))) (PVar "revLead")) () (EApp (EVar "Some") (ETuple (EApp (EVar "reverseL") (EVar "revLead")) (EVar "parts")))) (arm PWild () (EVar "None"))))
 (DFunDef false "tupleParts" (PWild) (EVar "None"))
-(DTypeSig false "simpleComponent" (TyFun (TyCon "Pat") (TyCon "Bool")))
+(DTypeSig true "simpleComponent" (TyFun (TyCon "Pat") (TyCon "Bool")))
 (DFunDef false "simpleComponent" ((PCon "PVar" PWild PWild PWild)) (EVar "True"))
 (DFunDef false "simpleComponent" ((PCon "PWild")) (EVar "True"))
 (DFunDef false "simpleComponent" (PWild) (EVar "False"))
@@ -426,7 +427,7 @@ touches _ _ = False
 (DFunDef false "tupleParts" ((PCon "CTuple" (PVar "parts"))) (EApp (EVar "Some") (ETuple (EListLit) (EVar "parts"))))
 (DFunDef false "tupleParts" ((PCon "CBlock" (PVar "stmts"))) (EMatch (EApp (EVar "reverseL") (EVar "stmts")) (arm (PCons (PCon "CSExpr" (PCon "CTuple" (PVar "parts"))) (PVar "revLead")) () (EApp (EVar "Some") (ETuple (EApp (EVar "reverseL") (EVar "revLead")) (EVar "parts")))) (arm PWild () (EVar "None"))))
 (DFunDef false "tupleParts" (PWild) (EVar "None"))
-(DTypeSig false "simpleComponent" (TyFun (TyCon "Pat") (TyCon "Bool")))
+(DTypeSig true "simpleComponent" (TyFun (TyCon "Pat") (TyCon "Bool")))
 (DFunDef false "simpleComponent" ((PCon "PVar" PWild PWild PWild)) (EVar "True"))
 (DFunDef false "simpleComponent" ((PCon "PWild")) (EVar "True"))
 (DFunDef false "simpleComponent" (PWild) (EVar "False"))

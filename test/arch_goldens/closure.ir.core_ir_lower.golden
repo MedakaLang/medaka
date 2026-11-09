@@ -8,6 +8,7 @@ frontend.visibility
 ir.core_ir
 ir.core_ir_sexp
 ir.core_lint
+ir.core_opt_inline
 ir.core_opt_simplify
 ir.core_opt_unfold
 ir.core_pass

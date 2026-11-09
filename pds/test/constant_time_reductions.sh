@@ -143,7 +143,8 @@ check_emitted_helpers() {
 # to `Bytes`. limbsOfBytes reads its 32 bytes through the `Bytes` index
 # (mdk_impl_zZbytes_2e_Bytes_index, literal indices) where it read the array
 # index; beWord calls u64's fromU8 raw worker four times, a one-instruction
-# untag; scToBytes allocates a MutBytes, reads its eight limbs at literal
+# untag; scToBytes allocates a MutBytes (make inlined, its byte block from
+# mdk_byteblock_make), reads its eight limbs at literal
 # indices, hands each to putLimb's raw worker and freezes the result; and
 # putLimb__rw stores four `U8.truncateU64` bytes through MutBytes.setInPlace.
 # The `Bytes` index and MutBytes.setInPlace branch on the value's constructor
@@ -179,7 +180,7 @@ ir_call_shape_ok() {
     limbsOfBytes) expected='2436343677 1216' ;;
     beWord) expected='2463314856 80' ;;
     scFromFixedBytesReduce) expected='3885913975 57' ;;
-    scToBytes) expected='449973670 465' ;;
+    scToBytes) expected='1319826334 464' ;;
     putLimb__rw) expected='675383234 200' ;;
     *) return 1 ;;
   esac
@@ -1695,6 +1696,10 @@ MEDAKA_STRICT=1 ct_build_ir build "$WORK/scalar_emit.mdk" -o "$WORK/scalar_emit"
 # makes four fromU8 calls, scToBytes gains its MutBytes make, eight putLimb
 # calls and the freeze, and putLimb__rw's three branches are the overflow
 # checks of `off + 1` to `off + 3`, on its public offset argument (1).
+# `MB.make 32` is inlined (inline-small-calls): the literal length
+# decides make's negative-length guard, so scToBytes calls
+# mdk_byteblock_make and allocates the MutBytes cell itself, and its make
+# column is 0; the total is unchanged and no branch appears.
 check_emitted_helpers "$WORK/scalar_emit.ll" "$WORK/scalar-ir" \
   subNSelect__rw:0:0:0:0:0:0:0:0:- reduce512__rw:0:0:0:0:0:0:1:0:- reduce256:0:0:8:0:0:0:9:0:- \
   scMul:0:0:16:0:0:0:19:0:- scAdd:0:0:16:0:0:0:19:0:- scNegateCt:0:0:8:0:0:0:10:0:- \
@@ -1702,7 +1707,7 @@ check_emitted_helpers "$WORK/scalar_emit.ll" "$WORK/scalar-ir" \
   scEqualBit:0:0:16:0:0:0:18:0:- scHighBit:0:0:8:0:0:0:9:0:- \
   secretBelowNBit:0:0:8:0:0:0:8:0:- secretNonzeroBit:0:0:0:0:0:0:2:0:- \
   limbsOfBytes:0:0:32:0:0:0:40:0:- beWord:0:0:0:0:0:0:4:0:- \
-  scFromFixedBytesReduce:0:0:0:0:0:0:2:0:- scToBytes:0:0:8:0:1:0:19:0:- \
+  scFromFixedBytesReduce:0:0:0:0:0:0:2:0:- scToBytes:0:0:8:0:0:0:19:0:- \
   putLimb__rw:3:0:0:4:0:0:8:0:1
 extract_function rawSc "$WORK/scalar_emit.ll" "$WORK/scalar-ir/rawSc.ll"
 raw_accessor_ir_ok "$WORK/scalar-ir/rawSc.ll" || fail 'scalar opaque-value accessor has only invariant representation dispatch'

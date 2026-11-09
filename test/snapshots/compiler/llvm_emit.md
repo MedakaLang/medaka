@@ -1,5 +1,5 @@
 # META
-source_lines=15014
+source_lines=14976
 stages=DESUGAR,MARK
 # SOURCE
 import backend.package_identity.{IdentityPlan(..), IdentityDefect, packSite}
@@ -19,6 +19,12 @@ import types.symbol_origins as SO
 import backend.llvm_symbol_names as LN
 import support.symbol_encoding.{encodeComponent}
 import support.symbol_encoding.{encodePair}
+import ir.core_opt_inline.{
+  coreSize,
+  inlineBudget,
+  inlineDepth,
+  inlineSiteBudget,
+}
 import ir.core_opt_unfold.{varNames}
 import ir.core_walk.{patBinders}
 import backend.trmc_analysis.{TrmcVerdicts, isTrmcFn, isTrmcImpl}
@@ -3980,12 +3986,6 @@ u32Inline e env f args =
           None
       _ => None
 
-inlineDepth : Int
-inlineDepth = 6
-
-inlineBudget : Int
-inlineBudget = 48
-
 -- Inline one call: the arguments are evaluated left to right in the caller
 -- (a U32 or I32 argument to its `i32`), bound to the parameters in an env of
 -- their own, and the body is computed on `i32`s in that env.
@@ -4034,9 +4034,6 @@ inlineRoom e =
   !e.inlineOpen < inlineDepth
     && (!e.inlineOpen == 0 || !e.inlineSpent < inlineSiteBudget)
 
-inlineSiteBudget : Int
-inlineSiteBudget = 64
-
 bindInlineArgs : Emit ->
   OrdMap (String, LTy) ->
   List Pat ->
@@ -4063,41 +4060,6 @@ emitRawOrWord e env a =
       (emitFloatD e env a, LTFloatU)
     else
       emitExpr e env a
-
--- The number of Core IR nodes in an expression, counted up to one past the
--- budget.  A node of any shape `coreChildren` does not list (a match, a lambda,
--- a record) counts as over the budget, so its function is never inlined.
-coreSize : CExpr -> Int
-coreSize ex = coreSizeGo [ex] 0
-
-coreSizeGo : List CExpr -> Int -> Int
-coreSizeGo [] n = n
-coreSizeGo (x :: rest) n =
-  if n > inlineBudget then
-    n
-  else match coreChildren x
-    Some kids => coreSizeGo (kids ++ rest) (n + 1)
-    None => inlineBudget + 1
-
-coreChildren : CExpr -> Option (List CExpr)
-coreChildren (CLit _) = Some []
-coreChildren (CVar _ _) = Some []
-coreChildren (CApp f args _) = Some (f :: args)
-coreChildren (CBinPrim _ l r _ _) = Some [l, r]
-coreChildren (CUnOp _ x) = Some [x]
-coreChildren (CIf c t f) = Some [c, t, f]
-coreChildren (CLet _ _ e1 e2) = Some [e1, e2]
-coreChildren (CBlock stmts) = Some (stmtExprs stmts)
-coreChildren (CTuple es) = Some es
-coreChildren (CMethod _ _) = Some []
-coreChildren (CDict _ _) = Some []
-coreChildren _ = None
-
-stmtExprs : List CStmt -> List CExpr
-stmtExprs [] = []
-stmtExprs ((CSExpr x) :: rest) = x :: stmtExprs rest
-stmtExprs ((CSLet _ _ x) :: rest) = x :: stmtExprs rest
-stmtExprs ((CSAssign _ x) :: rest) = x :: stmtExprs rest
 
 -- ── where a raw U64 would be boxed ──────────────────────────────────────────
 -- How many occurrences of `x` in `ex` would read a raw U64 held in `x` as a
@@ -15027,6 +14989,7 @@ runtimeName e symbol = optionOr "" (externRuntimeKey e.externFacts symbol)
 (DUse false (UseAlias ("backend" "llvm_symbol_names") "LN"))
 (DUse false (UseGroup ("support" "symbol_encoding") ((mem "encodeComponent" false))))
 (DUse false (UseGroup ("support" "symbol_encoding") ((mem "encodePair" false))))
+(DUse false (UseGroup ("ir" "core_opt_inline") ((mem "coreSize" false) (mem "inlineBudget" false) (mem "inlineDepth" false) (mem "inlineSiteBudget" false))))
 (DUse false (UseGroup ("ir" "core_opt_unfold") ((mem "varNames" false))))
 (DUse false (UseGroup ("ir" "core_walk") ((mem "patBinders" false))))
 (DUse false (UseGroup ("backend" "trmc_analysis") ((mem "TrmcVerdicts" false) (mem "isTrmcFn" false) (mem "isTrmcImpl" false))))
@@ -15736,45 +15699,16 @@ runtimeName e symbol = optionOr "" (externRuntimeKey e.externFacts symbol)
 (DFunDef false "rawKindOfHead32" ((PVar "tag")) (EIf (EApp (EVar "isW32Head") (EVar "tag")) (EApp (EVar "rawKindOfHead") (EVar "tag")) (EVar "RawWord")))
 (DTypeSig false "u32Inline" (TyFun (TyCon "Emit") (TyFun (TyApp (TyCon "OrdMap") (TyTuple (TyCon "String") (TyCon "LTy"))) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "CExpr")) (TyApp (TyCon "Option") (TyTuple (TyCon "RawKind") (TyApp (TyCon "List") (TyCon "Pat")) (TyCon "CExpr"))))))))
 (DFunDef false "u32Inline" ((PVar "e") (PVar "env") (PVar "f") (PVar "args")) (EIf (EBinOp "||" (EApp (EApp (EVar "isLocal") (EVar "env")) (EVar "f")) (EApp (EVar "not") (EApp (EVar "inlineRoom") (EVar "e")))) (EVar "None") (EBlock (DoLet false false (PVar "name") (EApp (EApp (EVar "canonFnName") (EVar "e")) (EVar "f"))) (DoExpr (EMatch (EApp (EApp (EVar "omLookup") (EVar "name")) (EUnOp "!" (EFieldAccess (EVar "e") "gDispBindMap"))) (arm (PCon "Some" (PCon "CBind" PWild (PList (PCon "CClause" (PVar "pats") (PVar "body"))) PWild (PVar "bid"))) () (EBlock (DoLet false false (PVar "row") (EApp (EApp (EVar "stampRow") (EVar "e")) (EVar "bid"))) (DoLet false false (PVar "rk") (EApp (EVar "rawKindOfStamp") (EApp (EApp (EVar "optionOr") (EVar "RTValue")) (EFieldAccess (EVar "row") "brReturns")))) (DoExpr (EIf (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EFieldAccess (EVar "row") "brSigned") (EApp (EVar "isW32Kind") (EVar "rk"))) (EBinOp "==" (EApp (EVar "lengthS") (EVar "pats")) (EApp (EVar "lengthS") (EVar "args")))) (EApp (EVar "hasArgs") (EVar "args"))) (EApp (EVar "allPVar") (EVar "pats"))) (EBinOp "==" (EApp (EVar "leadingDictParams") (EVar "pats")) (ELit (LInt 0)))) (EApp (EVar "not") (EApp (EApp (EVar "contains") (EVar "name")) (EApp (EApp (EVar "freeVars") (EListLit)) (EVar "body"))))) (EBinOp "<=" (EApp (EVar "coreSize") (EVar "body")) (EVar "inlineBudget"))) (EApp (EVar "Some") (ETuple (EVar "rk") (EVar "pats") (EVar "body"))) (EVar "None"))))) (arm PWild () (EVar "None")))))))
-(DTypeSig false "inlineDepth" (TyCon "Int"))
-(DFunDef false "inlineDepth" () (ELit (LInt 6)))
-(DTypeSig false "inlineBudget" (TyCon "Int"))
-(DFunDef false "inlineBudget" () (ELit (LInt 48)))
 (DTypeSig false "emitU32Inlined" (TyFun (TyCon "Emit") (TyFun (TyApp (TyCon "OrdMap") (TyTuple (TyCon "String") (TyCon "LTy"))) (TyFun (TyApp (TyCon "List") (TyCon "Pat")) (TyFun (TyCon "CExpr") (TyFun (TyApp (TyCon "List") (TyCon "CExpr")) (TyCon "String")))))))
 (DFunDef false "emitU32Inlined" ((PVar "e") (PVar "env") (PVar "pats") (PVar "body") (PVar "args")) (EBlock (DoLet false false (PVar "penv") (EApp (EApp (EApp (EApp (EApp (EVar "bindInlineArgs") (EVar "e")) (EVar "env")) (EVar "pats")) (EVar "args")) (EVar "omEmpty"))) (DoExpr (EApp (EApp (EVar "withInlineScope") (EVar "e")) (ELam (PWild) (EApp (EApp (EApp (EVar "emitU32Raw") (EVar "e")) (EVar "penv")) (EVar "body")))))))
 (DTypeSig false "withInlineScope" (TyFun (TyCon "Emit") (TyFun (TyFun (TyCon "Unit") (TyVar "a")) (TyVar "a"))))
 (DFunDef false "withInlineScope" ((PVar "e") (PVar "act")) (EBlock (DoLet false false (PVar "tag") (EUnOp "!" (EFieldAccess (EVar "e") "curImplTag"))) (DoLet false false (PVar "fns") (EUnOp "!" (EFieldAccess (EVar "e") "curSelfFnParams"))) (DoLet false false (PVar "trmc") (EUnOp "!" (EFieldAccess (EVar "e") "trmcCtx"))) (DoLet false false (PVar "gd") (EUnOp "!" (EFieldAccess (EVar "e") "gDispCtx"))) (DoLet false false (PVar "st") (EUnOp "!" (EFieldAccess (EVar "e") "selfTailCtx"))) (DoExpr (EApp (EVar "clearCurImplSelfFns") (EVar "e"))) (DoExpr (EApp (EApp (EVar "setRef") (EFieldAccess (EVar "e") "trmcCtx")) (EVar "TrmcOff"))) (DoExpr (EApp (EApp (EVar "setRef") (EFieldAccess (EVar "e") "gDispCtx")) (EVar "GDispOff"))) (DoExpr (EApp (EApp (EVar "setRef") (EFieldAccess (EVar "e") "selfTailCtx")) (EVar "None"))) (DoExpr (EIf (EBinOp "==" (EUnOp "!" (EFieldAccess (EVar "e") "inlineOpen")) (ELit (LInt 0))) (EApp (EApp (EVar "setRef") (EFieldAccess (EVar "e") "inlineSpent")) (ELit (LInt 0))) (ELit LUnit))) (DoExpr (EApp (EApp (EVar "setRef") (EFieldAccess (EVar "e") "inlineSpent")) (EBinOp "+" (EUnOp "!" (EFieldAccess (EVar "e") "inlineSpent")) (ELit (LInt 1))))) (DoExpr (EApp (EApp (EVar "setRef") (EFieldAccess (EVar "e") "inlineOpen")) (EBinOp "+" (EUnOp "!" (EFieldAccess (EVar "e") "inlineOpen")) (ELit (LInt 1))))) (DoLet false false (PVar "r") (EApp (EVar "act") (ELit LUnit))) (DoExpr (EApp (EApp (EVar "setRef") (EFieldAccess (EVar "e") "inlineOpen")) (EBinOp "-" (EUnOp "!" (EFieldAccess (EVar "e") "inlineOpen")) (ELit (LInt 1))))) (DoExpr (EApp (EApp (EApp (EVar "setCurImplSelfFns") (EVar "e")) (EVar "tag")) (EVar "fns"))) (DoExpr (EApp (EApp (EVar "setRef") (EFieldAccess (EVar "e") "trmcCtx")) (EVar "trmc"))) (DoExpr (EApp (EApp (EVar "setRef") (EFieldAccess (EVar "e") "gDispCtx")) (EVar "gd"))) (DoExpr (EApp (EApp (EVar "setRef") (EFieldAccess (EVar "e") "selfTailCtx")) (EVar "st"))) (DoExpr (EVar "r"))))
 (DTypeSig false "inlineRoom" (TyFun (TyCon "Emit") (TyCon "Bool")))
 (DFunDef false "inlineRoom" ((PVar "e")) (EBinOp "&&" (EBinOp "<" (EUnOp "!" (EFieldAccess (EVar "e") "inlineOpen")) (EVar "inlineDepth")) (EBinOp "||" (EBinOp "==" (EUnOp "!" (EFieldAccess (EVar "e") "inlineOpen")) (ELit (LInt 0))) (EBinOp "<" (EUnOp "!" (EFieldAccess (EVar "e") "inlineSpent")) (EVar "inlineSiteBudget")))))
-(DTypeSig false "inlineSiteBudget" (TyCon "Int"))
-(DFunDef false "inlineSiteBudget" () (ELit (LInt 64)))
 (DTypeSig false "bindInlineArgs" (TyFun (TyCon "Emit") (TyFun (TyApp (TyCon "OrdMap") (TyTuple (TyCon "String") (TyCon "LTy"))) (TyFun (TyApp (TyCon "List") (TyCon "Pat")) (TyFun (TyApp (TyCon "List") (TyCon "CExpr")) (TyFun (TyApp (TyCon "OrdMap") (TyTuple (TyCon "String") (TyCon "LTy"))) (TyApp (TyCon "OrdMap") (TyTuple (TyCon "String") (TyCon "LTy")))))))))
 (DFunDef false "bindInlineArgs" ((PVar "e") (PVar "env") (PVar "xs0") (PVar "xs1") (PVar "acc0")) (ELetGroup ((lgb "go" (clause ((PCons (PCon "PVar" (PVar "x") PWild PWild) (PVar "ps")) (PCons (PVar "a") (PVar "rest")) (PVar "acc")) (EApp (EApp (EApp (EVar "go") (EVar "ps")) (EVar "rest")) (EApp (EApp (EApp (EVar "omInsert") (EVar "x")) (EApp (EApp (EApp (EVar "emitRawOrWord") (EVar "e")) (EVar "env")) (EVar "a"))) (EVar "acc")))) (clause (PWild PWild (PVar "acc")) (EVar "acc")))) (EApp (EApp (EApp (EVar "go") (EVar "xs0")) (EVar "xs1")) (EVar "acc0"))))
 (DTypeSig false "emitRawOrWord" (TyFun (TyCon "Emit") (TyFun (TyApp (TyCon "OrdMap") (TyTuple (TyCon "String") (TyCon "LTy"))) (TyFun (TyCon "CExpr") (TyTuple (TyCon "String") (TyCon "LTy"))))))
 (DFunDef false "emitRawOrWord" ((PVar "e") (PVar "env") (PVar "a")) (EIf (EApp (EApp (EApp (EVar "staticIsU64") (EVar "e")) (EVar "env")) (EVar "a")) (ETuple (EApp (EApp (EApp (EVar "emitU64Raw") (EVar "e")) (EVar "env")) (EVar "a")) (EVar "LTU64U")) (EBlock (DoLet false false (PVar "k") (EApp (EApp (EApp (EVar "static32Kind") (EVar "e")) (EVar "env")) (EVar "a"))) (DoExpr (EIf (EApp (EVar "isRaw32") (EVar "k")) (ETuple (EApp (EApp (EApp (EVar "emitU32Raw") (EVar "e")) (EVar "env")) (EVar "a")) (EApp (EVar "w32LocalLTy") (EVar "k"))) (EIf (EApp (EApp (EVar "computesAsDouble") (EVar "env")) (EVar "a")) (ETuple (EApp (EApp (EApp (EVar "emitFloatD") (EVar "e")) (EVar "env")) (EVar "a")) (EVar "LTFloatU")) (EApp (EApp (EApp (EVar "emitExpr") (EVar "e")) (EVar "env")) (EVar "a"))))))))
-(DTypeSig false "coreSize" (TyFun (TyCon "CExpr") (TyCon "Int")))
-(DFunDef false "coreSize" ((PVar "ex")) (EApp (EApp (EVar "coreSizeGo") (EListLit (EVar "ex"))) (ELit (LInt 0))))
-(DTypeSig false "coreSizeGo" (TyFun (TyApp (TyCon "List") (TyCon "CExpr")) (TyFun (TyCon "Int") (TyCon "Int"))))
-(DFunDef false "coreSizeGo" ((PList) (PVar "n")) (EVar "n"))
-(DFunDef false "coreSizeGo" ((PCons (PVar "x") (PVar "rest")) (PVar "n")) (EIf (EBinOp ">" (EVar "n") (EVar "inlineBudget")) (EVar "n") (EMatch (EApp (EVar "coreChildren") (EVar "x")) (arm (PCon "Some" (PVar "kids")) () (EApp (EApp (EVar "coreSizeGo") (EBinOp "++" (EVar "kids") (EVar "rest"))) (EBinOp "+" (EVar "n") (ELit (LInt 1))))) (arm (PCon "None") () (EBinOp "+" (EVar "inlineBudget") (ELit (LInt 1)))))))
-(DTypeSig false "coreChildren" (TyFun (TyCon "CExpr") (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "CExpr")))))
-(DFunDef false "coreChildren" ((PCon "CLit" PWild)) (EApp (EVar "Some") (EListLit)))
-(DFunDef false "coreChildren" ((PCon "CVar" PWild PWild)) (EApp (EVar "Some") (EListLit)))
-(DFunDef false "coreChildren" ((PCon "CApp" (PVar "f") (PVar "args") PWild)) (EApp (EVar "Some") (EBinOp "::" (EVar "f") (EVar "args"))))
-(DFunDef false "coreChildren" ((PCon "CBinPrim" PWild (PVar "l") (PVar "r") PWild PWild)) (EApp (EVar "Some") (EListLit (EVar "l") (EVar "r"))))
-(DFunDef false "coreChildren" ((PCon "CUnOp" PWild (PVar "x"))) (EApp (EVar "Some") (EListLit (EVar "x"))))
-(DFunDef false "coreChildren" ((PCon "CIf" (PVar "c") (PVar "t") (PVar "f"))) (EApp (EVar "Some") (EListLit (EVar "c") (EVar "t") (EVar "f"))))
-(DFunDef false "coreChildren" ((PCon "CLet" PWild PWild (PVar "e1") (PVar "e2"))) (EApp (EVar "Some") (EListLit (EVar "e1") (EVar "e2"))))
-(DFunDef false "coreChildren" ((PCon "CBlock" (PVar "stmts"))) (EApp (EVar "Some") (EApp (EVar "stmtExprs") (EVar "stmts"))))
-(DFunDef false "coreChildren" ((PCon "CTuple" (PVar "es"))) (EApp (EVar "Some") (EVar "es")))
-(DFunDef false "coreChildren" ((PCon "CMethod" PWild PWild)) (EApp (EVar "Some") (EListLit)))
-(DFunDef false "coreChildren" ((PCon "CDict" PWild PWild)) (EApp (EVar "Some") (EListLit)))
-(DFunDef false "coreChildren" (PWild) (EVar "None"))
-(DTypeSig false "stmtExprs" (TyFun (TyApp (TyCon "List") (TyCon "CStmt")) (TyApp (TyCon "List") (TyCon "CExpr"))))
-(DFunDef false "stmtExprs" ((PList)) (EListLit))
-(DFunDef false "stmtExprs" ((PCons (PCon "CSExpr" (PVar "x")) (PVar "rest"))) (EBinOp "::" (EVar "x") (EApp (EVar "stmtExprs") (EVar "rest"))))
-(DFunDef false "stmtExprs" ((PCons (PCon "CSLet" PWild PWild (PVar "x")) (PVar "rest"))) (EBinOp "::" (EVar "x") (EApp (EVar "stmtExprs") (EVar "rest"))))
-(DFunDef false "stmtExprs" ((PCons (PCon "CSAssign" PWild (PVar "x")) (PVar "rest"))) (EBinOp "::" (EVar "x") (EApp (EVar "stmtExprs") (EVar "rest"))))
 (DTypeSig false "u64Escapes" (TyFun (TyCon "Emit") (TyFun (TyCon "String") (TyFun (TyCon "Bool") (TyFun (TyCon "CExpr") (TyCon "Int"))))))
 (DFunDef false "u64Escapes" ((PVar "e") (PVar "x") (PVar "raw0") (PVar "ex0")) (ELetGroup ((lgb "go" (clause ((PVar "raw") (PCon "CVar" (PVar "y") PWild)) (EIf (EBinOp "&&" (EBinOp "==" (EVar "y") (EVar "x")) (EApp (EVar "not") (EVar "raw"))) (ELit (LInt 1)) (ELit (LInt 0)))) (clause (PWild (PCon "CLit" PWild)) (ELit (LInt 0))) (clause (PWild (PCon "CBinPrim" (PVar "op") (PVar "l") (PVar "r") (PVar "tag") PWild)) (EBlock (DoLet false false (PVar "inner") (EBinOp "&&" (EApp (EVar "isBoxed64Head") (EVar "tag")) (EBinOp "||" (EApp (EVar "isArithOp") (EVar "op")) (EApp (EVar "isCmpOp") (EVar "op"))))) (DoExpr (EBinOp "+" (EApp (EApp (EVar "go") (EVar "inner")) (EVar "l")) (EApp (EApp (EVar "go") (EVar "inner")) (EVar "r")))))) (clause ((PVar "raw") (PCon "CIf" (PVar "c") (PVar "t") (PVar "f"))) (EBinOp "+" (EBinOp "+" (EApp (EApp (EVar "go") (EVar "False")) (EVar "c")) (EApp (EApp (EVar "go") (EVar "raw")) (EVar "t"))) (EApp (EApp (EVar "go") (EVar "raw")) (EVar "f")))) (clause ((PVar "raw") (PCon "CLet" (PCon "False") (PCon "PVar" (PVar "y") (PVar "a") (PVar "bid")) (PVar "e1") (PVar "e2"))) (EMatch (EVar "e1") (arm (PCon "CLam" PWild PWild) () (EApp (EApp (EVar "occurrencesOf") (EVar "x")) (EApp (EApp (EApp (EApp (EVar "CLet") (EVar "False")) (EApp (EApp (EApp (EVar "PVar") (EVar "y")) (EVar "a")) (EVar "bid"))) (EVar "e1")) (EVar "e2")))) (arm PWild () (EBinOp "+" (EApp (EApp (EVar "go") (EApp (EApp (EVar "u64Shaped") (EVar "e")) (EVar "e1"))) (EVar "e1")) (EIf (EBinOp "==" (EVar "y") (EVar "x")) (ELit (LInt 0)) (EApp (EApp (EVar "go") (EVar "raw")) (EVar "e2"))))))) (clause ((PVar "raw") (PCon "CLet" (PCon "False") (PVar "pat") (PVar "e1") (PVar "e2"))) (EBinOp "+" (EApp (EApp (EApp (EApp (EVar "u64EscapesBound") (EVar "e")) (EVar "x")) (EVar "pat")) (EVar "e1")) (EIf (EApp (EApp (EVar "contains") (EVar "x")) (EApp (EVar "patBinders") (EVar "pat"))) (ELit (LInt 0)) (EApp (EApp (EVar "go") (EVar "raw")) (EVar "e2"))))) (clause ((PVar "raw") (PCon "CBlock" (PVar "stmts"))) (EApp (EApp (EApp (EApp (EVar "u64EscapesBlock") (EVar "e")) (EVar "x")) (EVar "raw")) (EVar "stmts"))) (clause (PWild (PCon "CArray" (PVar "es"))) (EApp (EApp (EApp (EVar "u64EscapesWords") (EVar "e")) (EVar "x")) (EVar "es"))) (clause (PWild (PCon "CTuple" (PVar "es"))) (EApp (EApp (EApp (EVar "u64EscapesWords") (EVar "e")) (EVar "x")) (EVar "es"))) (clause (PWild (PCon "CList" (PVar "es"))) (EApp (EApp (EApp (EVar "u64EscapesWords") (EVar "e")) (EVar "x")) (EVar "es"))) (clause (PWild (PCon "CUnOp" PWild (PVar "a"))) (EApp (EApp (EVar "go") (EVar "False")) (EVar "a"))) (clause ((PVar "_raw") (PVar "ex")) (EMatch (EApp (EApp (EVar "flattenApp") (EVar "ex")) (EListLit)) (arm (PTuple (PCon "CVar" (PVar "f") PWild) (PVar "args")) () (EIf (EBinOp "==" (EVar "f") (EVar "x")) (EApp (EApp (EVar "occurrencesOf") (EVar "x")) (EVar "ex")) (EApp (EApp (EApp (EApp (EVar "u64EscapesArgs") (EVar "e")) (EVar "x")) (EApp (EApp (EApp (EVar "u64ArgRaw") (EVar "e")) (EVar "f")) (EVar "args"))) (EVar "args")))) (arm PWild () (EApp (EApp (EVar "occurrencesOf") (EVar "x")) (EVar "ex"))))))) (EApp (EApp (EVar "go") (EVar "raw0")) (EVar "ex0"))))
 (DTypeSig false "u64EscapesBlock" (TyFun (TyCon "Emit") (TyFun (TyCon "String") (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "List") (TyCon "CStmt")) (TyCon "Int"))))))
@@ -17610,6 +17544,7 @@ runtimeName e symbol = optionOr "" (externRuntimeKey e.externFacts symbol)
 (DUse false (UseAlias ("backend" "llvm_symbol_names") "LN"))
 (DUse false (UseGroup ("support" "symbol_encoding") ((mem "encodeComponent" false))))
 (DUse false (UseGroup ("support" "symbol_encoding") ((mem "encodePair" false))))
+(DUse false (UseGroup ("ir" "core_opt_inline") ((mem "coreSize" false) (mem "inlineBudget" false) (mem "inlineDepth" false) (mem "inlineSiteBudget" false))))
 (DUse false (UseGroup ("ir" "core_opt_unfold") ((mem "varNames" false))))
 (DUse false (UseGroup ("ir" "core_walk") ((mem "patBinders" false))))
 (DUse false (UseGroup ("backend" "trmc_analysis") ((mem "TrmcVerdicts" false) (mem "isTrmcFn" false) (mem "isTrmcImpl" false))))
@@ -18319,45 +18254,16 @@ runtimeName e symbol = optionOr "" (externRuntimeKey e.externFacts symbol)
 (DFunDef false "rawKindOfHead32" ((PVar "tag")) (EIf (EApp (EVar "isW32Head") (EVar "tag")) (EApp (EVar "rawKindOfHead") (EVar "tag")) (EVar "RawWord")))
 (DTypeSig false "u32Inline" (TyFun (TyCon "Emit") (TyFun (TyApp (TyCon "OrdMap") (TyTuple (TyCon "String") (TyCon "LTy"))) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "CExpr")) (TyApp (TyCon "Option") (TyTuple (TyCon "RawKind") (TyApp (TyCon "List") (TyCon "Pat")) (TyCon "CExpr"))))))))
 (DFunDef false "u32Inline" ((PVar "e") (PVar "env") (PVar "f") (PVar "args")) (EIf (EBinOp "||" (EApp (EApp (EVar "isLocal") (EVar "env")) (EVar "f")) (EApp (EVar "not") (EApp (EVar "inlineRoom") (EVar "e")))) (EVar "None") (EBlock (DoLet false false (PVar "name") (EApp (EApp (EVar "canonFnName") (EVar "e")) (EVar "f"))) (DoExpr (EMatch (EApp (EApp (EVar "omLookup") (EVar "name")) (EUnOp "!" (EFieldAccess (EVar "e") "gDispBindMap"))) (arm (PCon "Some" (PCon "CBind" PWild (PList (PCon "CClause" (PVar "pats") (PVar "body"))) PWild (PVar "bid"))) () (EBlock (DoLet false false (PVar "row") (EApp (EApp (EVar "stampRow") (EVar "e")) (EVar "bid"))) (DoLet false false (PVar "rk") (EApp (EVar "rawKindOfStamp") (EApp (EApp (EVar "optionOr") (EVar "RTValue")) (EFieldAccess (EVar "row") "brReturns")))) (DoExpr (EIf (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EFieldAccess (EVar "row") "brSigned") (EApp (EVar "isW32Kind") (EVar "rk"))) (EBinOp "==" (EApp (EVar "lengthS") (EVar "pats")) (EApp (EVar "lengthS") (EVar "args")))) (EApp (EVar "hasArgs") (EVar "args"))) (EApp (EVar "allPVar") (EVar "pats"))) (EBinOp "==" (EApp (EVar "leadingDictParams") (EVar "pats")) (ELit (LInt 0)))) (EApp (EVar "not") (EApp (EApp (EVar "contains") (EVar "name")) (EApp (EApp (EVar "freeVars") (EListLit)) (EVar "body"))))) (EBinOp "<=" (EApp (EVar "coreSize") (EVar "body")) (EVar "inlineBudget"))) (EApp (EVar "Some") (ETuple (EVar "rk") (EVar "pats") (EVar "body"))) (EVar "None"))))) (arm PWild () (EVar "None")))))))
-(DTypeSig false "inlineDepth" (TyCon "Int"))
-(DFunDef false "inlineDepth" () (ELit (LInt 6)))
-(DTypeSig false "inlineBudget" (TyCon "Int"))
-(DFunDef false "inlineBudget" () (ELit (LInt 48)))
 (DTypeSig false "emitU32Inlined" (TyFun (TyCon "Emit") (TyFun (TyApp (TyCon "OrdMap") (TyTuple (TyCon "String") (TyCon "LTy"))) (TyFun (TyApp (TyCon "List") (TyCon "Pat")) (TyFun (TyCon "CExpr") (TyFun (TyApp (TyCon "List") (TyCon "CExpr")) (TyCon "String")))))))
 (DFunDef false "emitU32Inlined" ((PVar "e") (PVar "env") (PVar "pats") (PVar "body") (PVar "args")) (EBlock (DoLet false false (PVar "penv") (EApp (EApp (EApp (EApp (EApp (EVar "bindInlineArgs") (EVar "e")) (EVar "env")) (EVar "pats")) (EVar "args")) (EVar "omEmpty"))) (DoExpr (EApp (EApp (EVar "withInlineScope") (EVar "e")) (ELam (PWild) (EApp (EApp (EApp (EVar "emitU32Raw") (EVar "e")) (EVar "penv")) (EVar "body")))))))
 (DTypeSig false "withInlineScope" (TyFun (TyCon "Emit") (TyFun (TyFun (TyCon "Unit") (TyVar "a")) (TyVar "a"))))
 (DFunDef false "withInlineScope" ((PVar "e") (PVar "act")) (EBlock (DoLet false false (PVar "tag") (EUnOp "!" (EFieldAccess (EVar "e") "curImplTag"))) (DoLet false false (PVar "fns") (EUnOp "!" (EFieldAccess (EVar "e") "curSelfFnParams"))) (DoLet false false (PVar "trmc") (EUnOp "!" (EFieldAccess (EVar "e") "trmcCtx"))) (DoLet false false (PVar "gd") (EUnOp "!" (EFieldAccess (EVar "e") "gDispCtx"))) (DoLet false false (PVar "st") (EUnOp "!" (EFieldAccess (EVar "e") "selfTailCtx"))) (DoExpr (EApp (EVar "clearCurImplSelfFns") (EVar "e"))) (DoExpr (EApp (EApp (EVar "setRef") (EFieldAccess (EVar "e") "trmcCtx")) (EVar "TrmcOff"))) (DoExpr (EApp (EApp (EVar "setRef") (EFieldAccess (EVar "e") "gDispCtx")) (EVar "GDispOff"))) (DoExpr (EApp (EApp (EVar "setRef") (EFieldAccess (EVar "e") "selfTailCtx")) (EVar "None"))) (DoExpr (EIf (EBinOp "==" (EUnOp "!" (EFieldAccess (EVar "e") "inlineOpen")) (ELit (LInt 0))) (EApp (EApp (EVar "setRef") (EFieldAccess (EVar "e") "inlineSpent")) (ELit (LInt 0))) (ELit LUnit))) (DoExpr (EApp (EApp (EVar "setRef") (EFieldAccess (EVar "e") "inlineSpent")) (EBinOp "+" (EUnOp "!" (EFieldAccess (EVar "e") "inlineSpent")) (ELit (LInt 1))))) (DoExpr (EApp (EApp (EVar "setRef") (EFieldAccess (EVar "e") "inlineOpen")) (EBinOp "+" (EUnOp "!" (EFieldAccess (EVar "e") "inlineOpen")) (ELit (LInt 1))))) (DoLet false false (PVar "r") (EApp (EVar "act") (ELit LUnit))) (DoExpr (EApp (EApp (EVar "setRef") (EFieldAccess (EVar "e") "inlineOpen")) (EBinOp "-" (EUnOp "!" (EFieldAccess (EVar "e") "inlineOpen")) (ELit (LInt 1))))) (DoExpr (EApp (EApp (EApp (EVar "setCurImplSelfFns") (EVar "e")) (EVar "tag")) (EVar "fns"))) (DoExpr (EApp (EApp (EVar "setRef") (EFieldAccess (EVar "e") "trmcCtx")) (EVar "trmc"))) (DoExpr (EApp (EApp (EVar "setRef") (EFieldAccess (EVar "e") "gDispCtx")) (EVar "gd"))) (DoExpr (EApp (EApp (EVar "setRef") (EFieldAccess (EVar "e") "selfTailCtx")) (EVar "st"))) (DoExpr (EVar "r"))))
 (DTypeSig false "inlineRoom" (TyFun (TyCon "Emit") (TyCon "Bool")))
 (DFunDef false "inlineRoom" ((PVar "e")) (EBinOp "&&" (EBinOp "<" (EUnOp "!" (EFieldAccess (EVar "e") "inlineOpen")) (EVar "inlineDepth")) (EBinOp "||" (EBinOp "==" (EUnOp "!" (EFieldAccess (EVar "e") "inlineOpen")) (ELit (LInt 0))) (EBinOp "<" (EUnOp "!" (EFieldAccess (EVar "e") "inlineSpent")) (EVar "inlineSiteBudget")))))
-(DTypeSig false "inlineSiteBudget" (TyCon "Int"))
-(DFunDef false "inlineSiteBudget" () (ELit (LInt 64)))
 (DTypeSig false "bindInlineArgs" (TyFun (TyCon "Emit") (TyFun (TyApp (TyCon "OrdMap") (TyTuple (TyCon "String") (TyCon "LTy"))) (TyFun (TyApp (TyCon "List") (TyCon "Pat")) (TyFun (TyApp (TyCon "List") (TyCon "CExpr")) (TyFun (TyApp (TyCon "OrdMap") (TyTuple (TyCon "String") (TyCon "LTy"))) (TyApp (TyCon "OrdMap") (TyTuple (TyCon "String") (TyCon "LTy")))))))))
 (DFunDef false "bindInlineArgs" ((PVar "e") (PVar "env") (PVar "xs0") (PVar "xs1") (PVar "acc0")) (ELetGroup ((lgb "go" (clause ((PCons (PCon "PVar" (PVar "x") PWild PWild) (PVar "ps")) (PCons (PVar "a") (PVar "rest")) (PVar "acc")) (EApp (EApp (EApp (EVar "go") (EVar "ps")) (EVar "rest")) (EApp (EApp (EApp (EVar "omInsert") (EVar "x")) (EApp (EApp (EApp (EVar "emitRawOrWord") (EVar "e")) (EVar "env")) (EVar "a"))) (EVar "acc")))) (clause (PWild PWild (PVar "acc")) (EVar "acc")))) (EApp (EApp (EApp (EVar "go") (EVar "xs0")) (EVar "xs1")) (EVar "acc0"))))
 (DTypeSig false "emitRawOrWord" (TyFun (TyCon "Emit") (TyFun (TyApp (TyCon "OrdMap") (TyTuple (TyCon "String") (TyCon "LTy"))) (TyFun (TyCon "CExpr") (TyTuple (TyCon "String") (TyCon "LTy"))))))
 (DFunDef false "emitRawOrWord" ((PVar "e") (PVar "env") (PVar "a")) (EIf (EApp (EApp (EApp (EVar "staticIsU64") (EVar "e")) (EVar "env")) (EVar "a")) (ETuple (EApp (EApp (EApp (EVar "emitU64Raw") (EVar "e")) (EVar "env")) (EVar "a")) (EVar "LTU64U")) (EBlock (DoLet false false (PVar "k") (EApp (EApp (EApp (EVar "static32Kind") (EVar "e")) (EVar "env")) (EVar "a"))) (DoExpr (EIf (EApp (EVar "isRaw32") (EVar "k")) (ETuple (EApp (EApp (EApp (EVar "emitU32Raw") (EVar "e")) (EVar "env")) (EVar "a")) (EApp (EVar "w32LocalLTy") (EVar "k"))) (EIf (EApp (EApp (EVar "computesAsDouble") (EVar "env")) (EVar "a")) (ETuple (EApp (EApp (EApp (EVar "emitFloatD") (EVar "e")) (EVar "env")) (EVar "a")) (EVar "LTFloatU")) (EApp (EApp (EApp (EVar "emitExpr") (EVar "e")) (EVar "env")) (EVar "a"))))))))
-(DTypeSig false "coreSize" (TyFun (TyCon "CExpr") (TyCon "Int")))
-(DFunDef false "coreSize" ((PVar "ex")) (EApp (EApp (EVar "coreSizeGo") (EListLit (EVar "ex"))) (ELit (LInt 0))))
-(DTypeSig false "coreSizeGo" (TyFun (TyApp (TyCon "List") (TyCon "CExpr")) (TyFun (TyCon "Int") (TyCon "Int"))))
-(DFunDef false "coreSizeGo" ((PList) (PVar "n")) (EVar "n"))
-(DFunDef false "coreSizeGo" ((PCons (PVar "x") (PVar "rest")) (PVar "n")) (EIf (EBinOp ">" (EVar "n") (EVar "inlineBudget")) (EVar "n") (EMatch (EApp (EVar "coreChildren") (EVar "x")) (arm (PCon "Some" (PVar "kids")) () (EApp (EApp (EVar "coreSizeGo") (EBinOp "++" (EVar "kids") (EVar "rest"))) (EBinOp "+" (EVar "n") (ELit (LInt 1))))) (arm (PCon "None") () (EBinOp "+" (EVar "inlineBudget") (ELit (LInt 1)))))))
-(DTypeSig false "coreChildren" (TyFun (TyCon "CExpr") (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "CExpr")))))
-(DFunDef false "coreChildren" ((PCon "CLit" PWild)) (EApp (EVar "Some") (EListLit)))
-(DFunDef false "coreChildren" ((PCon "CVar" PWild PWild)) (EApp (EVar "Some") (EListLit)))
-(DFunDef false "coreChildren" ((PCon "CApp" (PVar "f") (PVar "args") PWild)) (EApp (EVar "Some") (EBinOp "::" (EVar "f") (EVar "args"))))
-(DFunDef false "coreChildren" ((PCon "CBinPrim" PWild (PVar "l") (PVar "r") PWild PWild)) (EApp (EVar "Some") (EListLit (EVar "l") (EVar "r"))))
-(DFunDef false "coreChildren" ((PCon "CUnOp" PWild (PVar "x"))) (EApp (EVar "Some") (EListLit (EVar "x"))))
-(DFunDef false "coreChildren" ((PCon "CIf" (PVar "c") (PVar "t") (PVar "f"))) (EApp (EVar "Some") (EListLit (EVar "c") (EVar "t") (EVar "f"))))
-(DFunDef false "coreChildren" ((PCon "CLet" PWild PWild (PVar "e1") (PVar "e2"))) (EApp (EVar "Some") (EListLit (EVar "e1") (EVar "e2"))))
-(DFunDef false "coreChildren" ((PCon "CBlock" (PVar "stmts"))) (EApp (EVar "Some") (EApp (EVar "stmtExprs") (EVar "stmts"))))
-(DFunDef false "coreChildren" ((PCon "CTuple" (PVar "es"))) (EApp (EVar "Some") (EVar "es")))
-(DFunDef false "coreChildren" ((PCon "CMethod" PWild PWild)) (EApp (EVar "Some") (EListLit)))
-(DFunDef false "coreChildren" ((PCon "CDict" PWild PWild)) (EApp (EVar "Some") (EListLit)))
-(DFunDef false "coreChildren" (PWild) (EVar "None"))
-(DTypeSig false "stmtExprs" (TyFun (TyApp (TyCon "List") (TyCon "CStmt")) (TyApp (TyCon "List") (TyCon "CExpr"))))
-(DFunDef false "stmtExprs" ((PList)) (EListLit))
-(DFunDef false "stmtExprs" ((PCons (PCon "CSExpr" (PVar "x")) (PVar "rest"))) (EBinOp "::" (EVar "x") (EApp (EVar "stmtExprs") (EVar "rest"))))
-(DFunDef false "stmtExprs" ((PCons (PCon "CSLet" PWild PWild (PVar "x")) (PVar "rest"))) (EBinOp "::" (EVar "x") (EApp (EVar "stmtExprs") (EVar "rest"))))
-(DFunDef false "stmtExprs" ((PCons (PCon "CSAssign" PWild (PVar "x")) (PVar "rest"))) (EBinOp "::" (EVar "x") (EApp (EVar "stmtExprs") (EVar "rest"))))
 (DTypeSig false "u64Escapes" (TyFun (TyCon "Emit") (TyFun (TyCon "String") (TyFun (TyCon "Bool") (TyFun (TyCon "CExpr") (TyCon "Int"))))))
 (DFunDef false "u64Escapes" ((PVar "e") (PVar "x") (PVar "raw0") (PVar "ex0")) (ELetGroup ((lgb "go" (clause ((PVar "raw") (PCon "CVar" (PVar "y") PWild)) (EIf (EBinOp "&&" (EBinOp "==" (EVar "y") (EVar "x")) (EApp (EVar "not") (EVar "raw"))) (ELit (LInt 1)) (ELit (LInt 0)))) (clause (PWild (PCon "CLit" PWild)) (ELit (LInt 0))) (clause (PWild (PCon "CBinPrim" (PVar "op") (PVar "l") (PVar "r") (PVar "tag") PWild)) (EBlock (DoLet false false (PVar "inner") (EBinOp "&&" (EApp (EVar "isBoxed64Head") (EVar "tag")) (EBinOp "||" (EApp (EVar "isArithOp") (EVar "op")) (EApp (EVar "isCmpOp") (EVar "op"))))) (DoExpr (EBinOp "+" (EApp (EApp (EVar "go") (EVar "inner")) (EVar "l")) (EApp (EApp (EVar "go") (EVar "inner")) (EVar "r")))))) (clause ((PVar "raw") (PCon "CIf" (PVar "c") (PVar "t") (PVar "f"))) (EBinOp "+" (EBinOp "+" (EApp (EApp (EVar "go") (EVar "False")) (EVar "c")) (EApp (EApp (EVar "go") (EVar "raw")) (EVar "t"))) (EApp (EApp (EVar "go") (EVar "raw")) (EVar "f")))) (clause ((PVar "raw") (PCon "CLet" (PCon "False") (PCon "PVar" (PVar "y") (PVar "a") (PVar "bid")) (PVar "e1") (PVar "e2"))) (EMatch (EVar "e1") (arm (PCon "CLam" PWild PWild) () (EApp (EApp (EVar "occurrencesOf") (EVar "x")) (EApp (EApp (EApp (EApp (EVar "CLet") (EVar "False")) (EApp (EApp (EApp (EVar "PVar") (EVar "y")) (EVar "a")) (EVar "bid"))) (EVar "e1")) (EVar "e2")))) (arm PWild () (EBinOp "+" (EApp (EApp (EVar "go") (EApp (EApp (EVar "u64Shaped") (EVar "e")) (EVar "e1"))) (EVar "e1")) (EIf (EBinOp "==" (EVar "y") (EVar "x")) (ELit (LInt 0)) (EApp (EApp (EVar "go") (EVar "raw")) (EVar "e2"))))))) (clause ((PVar "raw") (PCon "CLet" (PCon "False") (PVar "pat") (PVar "e1") (PVar "e2"))) (EBinOp "+" (EApp (EApp (EApp (EApp (EVar "u64EscapesBound") (EVar "e")) (EVar "x")) (EVar "pat")) (EVar "e1")) (EIf (EApp (EApp (EVar "contains") (EVar "x")) (EApp (EVar "patBinders") (EVar "pat"))) (ELit (LInt 0)) (EApp (EApp (EVar "go") (EVar "raw")) (EVar "e2"))))) (clause ((PVar "raw") (PCon "CBlock" (PVar "stmts"))) (EApp (EApp (EApp (EApp (EVar "u64EscapesBlock") (EVar "e")) (EVar "x")) (EVar "raw")) (EVar "stmts"))) (clause (PWild (PCon "CArray" (PVar "es"))) (EApp (EApp (EApp (EVar "u64EscapesWords") (EVar "e")) (EVar "x")) (EVar "es"))) (clause (PWild (PCon "CTuple" (PVar "es"))) (EApp (EApp (EApp (EVar "u64EscapesWords") (EVar "e")) (EVar "x")) (EVar "es"))) (clause (PWild (PCon "CList" (PVar "es"))) (EApp (EApp (EApp (EVar "u64EscapesWords") (EVar "e")) (EVar "x")) (EVar "es"))) (clause (PWild (PCon "CUnOp" PWild (PVar "a"))) (EApp (EApp (EVar "go") (EVar "False")) (EVar "a"))) (clause ((PVar "_raw") (PVar "ex")) (EMatch (EApp (EApp (EVar "flattenApp") (EVar "ex")) (EListLit)) (arm (PTuple (PCon "CVar" (PVar "f") PWild) (PVar "args")) () (EIf (EBinOp "==" (EVar "f") (EVar "x")) (EApp (EApp (EVar "occurrencesOf") (EVar "x")) (EVar "ex")) (EApp (EApp (EApp (EApp (EVar "u64EscapesArgs") (EVar "e")) (EVar "x")) (EApp (EApp (EApp (EVar "u64ArgRaw") (EVar "e")) (EVar "f")) (EVar "args"))) (EVar "args")))) (arm PWild () (EApp (EApp (EVar "occurrencesOf") (EVar "x")) (EVar "ex"))))))) (EApp (EApp (EVar "go") (EVar "raw0")) (EVar "ex0"))))
 (DTypeSig false "u64EscapesBlock" (TyFun (TyCon "Emit") (TyFun (TyCon "String") (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "List") (TyCon "CStmt")) (TyCon "Int"))))))

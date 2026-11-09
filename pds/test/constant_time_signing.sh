@@ -786,7 +786,12 @@ closure_grade=$(cksum "$WORK/full-closure.lst" | awk '{print $1 " " $2}')
 # helpers only their public initializers called: `mdk_bytes__fromU8Array`,
 # `mdk_bytes__fromU8ArrayFill`, `mdk_lib_field__{canonicalize,feFromBytesReduce,limbsOfBytes,wordAt__rw}`.
 # 102 definitions.
-[ "$closure_grade" = '3446517428 2979' ] || fail "emitted transitive closure drifted ($closure_grade)"
+# Re-derived for the Core inliner (`inline-small-calls`), symbol by symbol
+# against the 102 above. Out, and nothing in: `mdk_mut_bytes__make`. Every
+# scratch buffer on this route has a literal length, which decides make's
+# negative-length guard, so each caller allocates the MutBytes cell around
+# `mdk_byteblock_make` itself. 101 definitions.
+[ "$closure_grade" = '591166210 2959' ] || fail "emitted transitive closure drifted ($closure_grade)"
 # Two of the modules live in stdlib/crypto/, which mangles as `crypto_` rather
 # than `lib_`, and one is stdlib/u32.mdk, so the prefixes are spelled out
 # rather than built from a module name.
@@ -945,13 +950,22 @@ control_grade=$(cksum "$WORK/control.manifest" | awk '{print $1 " " $2}')
 # the initialised global, and moved in no other column: the field `expBit`
 # 7 -> 6 (expPMinus2), the scalar `expBit` 7 -> 6 (expNMinus2) and
 # signCandidate 23 -> 22 (pointGenerator). No other row moved.
+# Re-derived for the Core inliner (`inline-small-calls`), row by row against
+# the rows above. The `mdk_mut_bytes__make` row left with its closure symbol.
+# compressRounds__rw lost 12 branches and extendSchedule 14, each a test the
+# inliner decides: the U32 helpers inlined into both carry a guard whose last
+# arm is `otherwise`, which used to load core's `otherwise` and branch on it
+# (12 and 10), and two shifts by a literal amount in extendSchedule no longer
+# test the amount against zero (4 branches, with the panic message's two
+# `mdk_int_to_string` and two `mdk_string_append_n` calls, 44 -> 40). Every
+# branch that left tested a constant; no column grew and no other row moved.
 # The control grade pins every surviving row's branch, comparison, index, write,
 # copy and trap columns, and counts each call to an unfolded wrapper as no call.
 # A row's call column therefore excludes `adoptByteBlockUnsafe` (the `Bytes`
 # constructor's allocation is not a call), `u32.toInt`, `u8.toInt` and the
 # `String` display of a public length-panic message. The `make` column counts
 # `arrayMake`, the extern that an `array.make` call unfolds to.
-[ "$control_grade" = '1159631414 4639' ] || fail "emitted control/index/allocation manifest drifted ($control_grade)"
+[ "$control_grade" = '439263103 4603' ] || fail "emitted control/index/allocation manifest drifted ($control_grade)"
 pass 'emitted helper bodies retain the audited branch/index/allocation shape; only fixed public controls remain'
 
 for symbol in \
@@ -1255,9 +1269,13 @@ public_control_grade=$(cksum "$WORK/public-control.manifest" | awk '{print $1 " 
 # internal grade above, plus two rows only the public consumer reaches, each
 # losing the pointGenerator force and moving in no other column:
 # ecdsaVerifyDigest 18 -> 17 and publicPointForSecret 3 -> 2.
+# Re-derived for the Core inliner (`inline-small-calls`): `mdk_mut_bytes__make`
+# leaves (114 -> 113, nothing enters) with the same two sha256 rows as the
+# internal grade above (compressRounds__rw 43 -> 31 and extendSchedule 35 -> 21
+# branches, extendSchedule 44 -> 40 calls); no public-only row moved.
 # The public union is the internal grade's closure and control rows under the
 # same unfolding rule, with no row beyond the public-only rows above.
-if [ "$public_closure_grade" != '2297251218 3334' ] || [ "$public_control_grade" != '85852345 5191' ]; then
+if [ "$public_closure_grade" != '4027385136 3314' ] || [ "$public_control_grade" != '4288419988 5155' ]; then
   fail "public union exact grades drifted (closure=$public_closure_grade control=$public_control_grade)"
 fi
 pass "public-root LLVM union excludes ForTest and retains the audited signing/key topology ($(wc -l < "$WORK/full-closure.lst") definitions)"
