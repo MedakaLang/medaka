@@ -1,5 +1,5 @@
 # META
-source_lines=1043
+source_lines=1044
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_state: mints, copies and carries of the state records (including `emptyShadowDicts`, the
@@ -100,9 +100,10 @@ enterStampCtx saved ctx =
 -- byte-identical to rebuilding over the full universe. They survive
 -- per-module `freshModuleCtx`, are cleared per RUN by `mintGraphCtx`,
 -- and are seeded by the core pass.
---   * interface-method names (buildStandaloneShadowsGraph): not an
---     accumulator; `methodNameDeclaredAt` reads `deMethods` at the reader's ordinal.
---   * top-level funDef name SET (buildStandaloneShadowsGraph)
+--   * interface-method names: not an accumulator; `methodCandsAt` reads
+--     `deMethods` at the reader's ordinal.
+--   * top-level funDef name SET (`universeFunNamesRef`; persisted in the
+--     interface, read by no checker)
 --     (Do not add an impl KEY-BUCKET accumulator beside this list: all three
 --     boolean existence reads read the graph-global `bodyImplEnvRef` instead
 --     (`ieImplExistsForHead`), and a cumulative topological PREFIX is the wrong

@@ -94,7 +94,6 @@ import support.util.{
   dedup,
   filterList,
   isEmptyL,
-  isNonEmptyL,
   joinDot,
   joinWith,
   listLen,
@@ -249,13 +248,6 @@ methodCandsAt n cur env =
   filterList
     (r => declEnvVisibleAt cur r.mrOrd)
     (optionOr [] (omLookup n env.meByName))
-
--- Is [n] the spelling of an interface method some module at or before ordinal [cur]
--- declares, whatever its export or `pub`?  A point query on the whole-graph table, so no
--- per-module set is ever built.
-export
-methodNameDeclaredAt : Int -> MethodEnv -> String -> Bool
-methodNameDeclaredAt cur env n = isNonEmptyL (methodCandsAt n cur env)
 
 -- The nearest-scope-wins ladder `tyOriginScope` (`frontend/resolve.mdk`) argues for
 -- the TYPE namespace, run once per (module, spelling) and only when two or more
@@ -598,19 +590,19 @@ dispatchIdxScoped mctx name byId = do
   iface <- methodIfaceHere mctx name
   lookupIdxById iface (originMethodName mctx name) byId
 
--- The impl-existence test uses graph-global semantics: it ranges over EVERY module of
--- the loaded graph (SHADOW-SEMANTICS.md:226), never filtered by what the querying
+-- The impl-existence test uses graph-global semantics: it ranges over every module of
+-- the loaded graph (`docs/spec/SHADOW-SEMANTICS.md`), never filtered by what the querying
 -- module can name.
 --
--- The admitted declaration is read HERE, inside the one query, from `name` alone, so every
--- caller names ONE population and asks ONE question.
+-- The admitted declaration is read here, inside the one query, from `name` alone, so every
+-- caller names one population and asks one question.
 --
--- The query is scoped to a DECLARATION (S2-DECL (b), `docs/spec/SHADOW-SEMANTICS.md`):
--- the admitted declaration supplies both the receiver argument and the impl
+-- The query is scoped to a declaration: the admitted declaration supplies both the
+-- receiver argument and the impl
 -- query, which asks *"does an `impl` of THAT interface exist at the receiver's head
 -- tycon"* — never merely *"does some impl declaring a method spelled `name` exist at
 -- that head"*, which would answer True about an impl of a declaration the module
--- cannot even name (S2-DECL (c)'s non-conformance). The impl universe itself is
+-- cannot even name. The impl universe itself is
 -- unchanged (`DICT-SEMANTICS.md` §8 I5): this narrows what the query ASKS, never which
 -- modules' instances may answer — `ieHeadRows … env` is still the graph-global bucket,
 -- unfiltered.

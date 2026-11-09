@@ -1,5 +1,5 @@
 # META
-source_lines=1146
+source_lines=1145
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_mark: the mark pass: rewrite a binding group's method references into marked occurrences
@@ -1012,7 +1012,7 @@ methodMarkCtx gctx ms _ prog
     -- different predicates at the two sites non-conformant whichever way they differ.
     --
     -- The invariant is about inputs to dispatch, not about sets or selectors.
-    -- `rewriteArgScoped` dispatches on `rp`, `an` AND `sm`, so every one of those
+    -- `rewriteArgScoped` dispatches on `rp` and `an`, so each of those
     -- inputs must be filtered, `rpNames` included: an unfiltered `rpNames` makes
     -- dispatch-eligibility a strict superset of shadow-hood, and a return-position
     -- method of a non-nameable interface then runs with no diagnostic (`run` gave 777
@@ -1024,7 +1024,6 @@ methodMarkCtx gctx ms _ prog
     --                   names (`markSharedNames` concatenates both).  BOTH are interface
     --                   METHOD names — each walks `DInterface`'s `methods` — so both are the
     --                   same kind of set as `argNames` and both are filtered.
-    --   * shadow names — the graph-wide standalone names.
     --   * `argNames`  — arg-position dispatch indices.
     -- The dict-name set is the ONE input deliberately NOT filtered, and it is not an input to
     -- dispatch at all: it produces `EDictAt`, a dict application of a `=>`-constrained

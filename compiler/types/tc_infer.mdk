@@ -15,7 +15,6 @@
 
 import support.diag_codes.{DiagCode(..)}
 import types.tc_types.{
-  AdmittedVerdict(..),
   BuiltinClass(..),
   CDeclared(..),
   CDeclaredPrefix(..),

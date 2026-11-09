@@ -10,7 +10,7 @@ anySlotIsRow : Int -> List (List Ty, List String) -> Bool
 argHeadVar : Ty -> List String
 argKindOf : (TyConOrigin -> String -> Option (List Kind)) -> List (String, Kind) -> Ty -> Kind
 bindingDeclared : TcEnv -> String -> Option CDeclared
-bindingWithStandalone : EnvBinding -> (StandaloneOrigin, ValueScheme) -> EnvBinding
+bindingWithStandalone : EnvBinding -> ValueScheme -> EnvBinding
 boundNames : UsePath -> Option (Map String Unit)
 buildClassEnvGo : GraphCtx -> List (TabKey, List Kind) -> List DeclEnvModule -> ClassEnv -> ClassEnv
 buildFlatImplEnv : List Decl -> ImplEnv
@@ -228,7 +228,6 @@ lookupMethodRow : TcEnv -> String -> Option MethodSchemeRow
 lookupMethodRowById : IfaceRef -> String -> Registry MethodSchemeRow -> Option MethodSchemeRow
 lookupRecordByName : ModuleCtx -> String -> Option RecordInfo
 lookupStandaloneValue : TcEnv -> String -> Option ValueScheme
-lookupStandaloneVar : TcEnv -> String -> Option Scheme
 lookupVar : TcEnv -> String -> Option Scheme
 memberBinding : UseMember -> (String, String)
 mergeByDeclIdx : List KeyEntry -> List KeyEntry -> List KeyEntry

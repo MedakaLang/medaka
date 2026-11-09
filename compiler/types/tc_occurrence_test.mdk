@@ -143,7 +143,6 @@ import types.tc_types.{
   PendingEntry(..),
   Provenance(..),
   SiteKind(..),
-  StandaloneOrigin(..),
   TcEnv(..),
   ValueScheme(..),
   siteFor,
