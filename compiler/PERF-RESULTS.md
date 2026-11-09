@@ -28,6 +28,116 @@ gate state, and the numbers (min-of-N, single-threaded, quiet machine).
 
 ---
 
+## 2026-11-09 — Generic values survive opaque calls and moving collection
+
+**Recommendation: retain late statepoints as the leading investigation, with a
+one-word generic-value candidate. Keep production Boehm. Test tail calls before
+widening the compiler pilot.** A hand-authored LLVM 21 experiment carries either
+an odd tagged immediate or an exact managed object base in `ptr addrspace(1)`.
+Both survive opaque calls, mixed branch joins, generic heap fields and forced
+relocation. Immediates require no boxing allocation. This establishes bounded
+feasibility, not a portable LLVM contract or a production collector decision.
+
+The [probe](../archive/findings/generic-value-pilot/probe.ll) and
+[callee](../archive/findings/generic-value-pilot/callee.ll) are optimized separately
+with `default<O2>,verify`, then linked as LLVM modules. Only then does the managed
+arm run `rewrite-statepoints-for-gc,verify`. This prevents LLVM from deleting the
+generic argument/result through interprocedural identity-function optimization.
+It tests an optimization boundary, not independently linked native objects.
+Known scalar values remain `i64`; generic fields are consistently pointer-typed.
+The collector preserves odd words and forwards aligned managed bases.
+
+### Instruction and allocation cost
+
+Callgrind 3.24 measures a common C loop and entry bridge over 200,000 tagged
+inputs, excluding startup/output. Both arms use production `mdk_alloc`, counted
+allocations and a pinned 2 GiB Boehm initial heap. Every returned word is checked
+against its input. The copying arm is used for correctness, not this cost table.
+
+| Case, normal optimization | Ordinary Boehm Ir | Late-statepoint Boehm Ir | Allocations in either arm |
+|---|---:|---:|---:|
+| Scalar opaque call | 7,600,022 | 8,200,022 | 0 |
+| Immediate generic opaque call | 7,600,022 | 8,400,022 | 0 |
+| Half immediate, half heap object | 17,019,786 | 17,619,786 | 100,000 |
+| Generic field, two opaque calls | 35,140,654 | 36,340,654 | 300,000 |
+| Eliminable box, no opaque call | 5,800,022 | 5,800,022 | 0 |
+
+The immediate loop costs **10.53% more instructions**, but its scalar control
+also costs **7.89% more**. In the
+[ordinary assembly](../archive/findings/generic-value-pilot/ordinary-assembly.txt)
+both wrappers are a tail jump. In the
+[late assembly](../archive/findings/generic-value-pilot/late-assembly.txt), the
+scalar wrapper becomes push/call/pop/return; the generic wrapper additionally
+spills its argument. Thus the measured increase is three instructions per scalar
+call and four per generic-immediate call. Generic carriage adds one instruction
+per call relative to the statepoint scalar control, or 2.44% of that loop's cost.
+This is a concrete code-generation result, not an intrinsic or universal GC tax.
+The mixed and field loops increase by 3.53% and 3.41%, respectively.
+
+[Full measurements](../archive/findings/generic-value-pilot/benchmark.json)
+include 20,000-call controls and a variant marking caller definitions `noinline`.
+The latter retains 200,000 boxes in the elimination case and increases its cost
+from 22,630,216 to 23,030,216 instructions. Ordinary optimization removes those
+allocations in both arms. No whole-compiler speedup or memory reduction is claimed.
+
+### Correctness and limits
+
+All [60 positive cases](../archive/findings/generic-value-pilot/correctness.json)
+pass: five cases, three runtime/lowering arms, two inlining variants and two
+input sets. Besides varying positive integers, edge inputs cover tagged zero,
+one, negative one, negative two and the minimum/maximum tagged integer bit
+patterns. Assertions compare each exact returned word, not only a checksum.
+
+With 1,000 calls and forced collection, the immediate case visits 2,000 roots
+without allocating. The mixed case copies 16,000 bytes in 1,500 collections;
+the field case copies 80,000 bytes in 3,500 collections. Evacuated semispaces are
+protected. The [24 mutation runs](../archive/findings/generic-value-pilot/controls.json)
+show the required failures when roots are not relocated, relocated SSA results
+are replaced by old values, generic fields are not traced, or odd immediate bits
+are changed. Scalar/immediate-only cases appropriately survive mutations that
+affect only moving heap references. Memcheck reports zero errors and no leaked
+malloc blocks for both the
+[immediate](../archive/findings/generic-value-pilot/immediate-memcheck.log) and
+[field](../archive/findings/generic-value-pilot/field-memcheck.log) edge-input runs.
+
+This retains the preceding stack walker's Linux x86-64 SysV, fixed-frame,
+RSP-spill, single-mutator and non-PIE restrictions. It does not establish closure,
+FFI, mutation, exception or separate-object integration. LLVM documents
+nonintegral pointer representations and casts as environment-dependent; the
+tested tagged-word mapping is therefore a target-specific candidate, not a
+guarantee for every backend.
+([LLVM 21 LangRef](https://releases.llvm.org/21.1.0/docs/LangRef.html#non-integral-pointer-type))
+Statepoint base inference also cannot generally recover managed identity through
+arbitrary integer/pointer round trips. A future ABI must preserve managed pointer
+identity and consistently typed generic slots, rather than reinterpret existing
+opaque `i64` storage after optimization.
+([LLVM 21 Statepoints](https://releases.llvm.org/21.1.0/docs/Statepoints.html))
+
+The scalar control exposes a next decision: can Medaka's required tail-call
+behavior coexist with this lowering? Prove direct and indirect tail calls,
+including live generic arguments, before extending the archived compiler pilot
+to generic calls and fields. Losing tail calls can change stack safety as well
+as instruction count. These are compiler/runtime obligations; user-written
+lifetimes, ownership annotations and new syntax remain unnecessary.
+
+### Reproduction
+
+No compiler patch or rebuild is required. At recorded base
+`262dc8f7470267e29b15a89fa8ffe763518e2844`, with this evidence directory available:
+
+```sh
+python3 /absolute/path/to/evidence/archive/findings/generic-value-pilot/reproduce.py \
+  --root /absolute/path/to/medaka \
+  --work /var/tmp/medaka-scratch/generic-value-replay
+```
+
+The [driver](../archive/findings/generic-value-pilot/reproduce.py) requires an empty
+output directory, verifies the runtime hash and LLVM 21 tools, then rebuilds and
+runs all correctness, mutation, Callgrind and Memcheck cases. It reuses the earlier
+archived statepoint runtime and records source, binary and artifact hashes in
+[manifest.json](../archive/findings/generic-value-pilot/manifest.json). A clean
+end-to-end replay passed. Production compiler/runtime sources remain unchanged.
+
 ## 2026-11-09 — Compiler-generated managed references retain the LLVM result
 
 **Recommendation: keep late LLVM statepoints as the leading precise-root
