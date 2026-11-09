@@ -2522,3 +2522,36 @@ passes 27 gates, with import-order (300 s) and dictionary semantics (900 s)
 timeouts under concurrent load; both pass on direct native reruns afterwards.
 The source snapshot was regenerated, and the LEG A diff only adds the three
 new private helper signatures. No full local suite was run.
+
+
+## 2026-11-09: reuse binding analysis and recursive scopes
+
+`tc_groups.letGroupComponents` filtered the entire block once per dependency
+component. Independent bindings therefore required quadratic membership work.
+One name-to-(source-position, binding) index now supplies duplicate detection,
+the clause table and component reconstruction. Sorting each component by source
+position preserves the old source order within mutually recursive groups;
+Tarjan still determines the order between groups. Duplicate names still return
+the original unsplit block.
+
+A native probe compiled the old and new implementations into the same binary,
+built independent zero-argument literal bindings before measurement, and read
+each result's component count afterwards. The table uses the minimum of three
+runs with `GC_INITIAL_HEAP_SIZE=2147483648`; allocations come from `allocBytes`.
+This measures group formation, not end-to-end compiler speed.
+
+| Bindings | Before bytes | After bytes | Before seconds | After seconds |
+|---:|---:|---:|---:|---:|
+| 256 | 1,507,232 | 1,412,976 | 0.001358 | 0.000884 |
+| 1,024 | 7,499,392 | 6,942,144 | 0.013481 | 0.005925 |
+| 4,096 | 36,465,136 | 33,429,248 | 0.133316 | 0.024828 |
+
+An initial version built a separate index beside the old name and clause maps:
+it improved time but increased allocation by about 14% at 4,096 bindings. Reusing
+the index for all three consumers removes that regression. Raw measurements are
+in `/tmp/medaka-consolidation-benchmark.txt` (temporary evidence).
+
+The same change replaces the duplicate pattern-binder walks in `ast`, `tc_mono`
+and `private_mangle` with `ast.patBoundNames`, keeping the public adapters, and
+shares immutable extended scopes between a recursive binding's RHS and following
+body in resolve and name mangling. No mutable type-state result is cached.
