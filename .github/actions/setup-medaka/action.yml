@@ -121,6 +121,7 @@ runs:
       shell: bash
       env:
         WASM_TOOLS_VERSION: ${{ inputs.wasm-tools-version }}
+        GH_TOKEN: ${{ github.token }}
       run: |
         set -eu
         v="$WASM_TOOLS_VERSION"
@@ -132,7 +133,11 @@ runs:
         # Download to a file, then extract: a transient release-host error is
         # retried, and a retry never appends to a stream `tar` already read.
         d="$(mktemp -d)"
-        curl -sSfL --retry 4 --retry-all-errors --retry-delay 5 -o "$d/wasm-tools.tar.gz" "$url"
+        if ! curl -sSfL --retry 4 --retry-all-errors --retry-delay 5 -o "$d/wasm-tools.tar.gz" "$url"; then
+          gh release download "v${v}" --repo bytecodealliance/wasm-tools \
+            --pattern "wasm-tools-${v}-x86_64-linux.tar.gz" \
+            --output "$d/wasm-tools.tar.gz" --clobber
+        fi
         tar xzf "$d/wasm-tools.tar.gz" -C "$d"
         sudo mv "$d/wasm-tools-${v}-x86_64-linux/wasm-tools" /usr/local/bin/wasm-tools
         rm -rf "$d"

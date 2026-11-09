@@ -1,0 +1,37 @@
+compiler report
+sha256=23b8bbe4e8f0d68c6ed9662c50700ad9a519818270f91c20075642822c533315
+event-counts=[('dictionary-parameters', 13), ('no-given-method', 11), ('not-self-recursive', 677), ('open-or-required-dictionary', 24), ('per-function-limit', 9), ('prelude-body', 56), ('reused', 252), ('selected', 10), ('shadowed-target', 7)]
+limits body,per-function,workers,added-expressions=96,2,16,768
+selected caller="m737570706f72742e6f72646d6170__omInsert" target="m6d6170__set" dictionaries=[(RKey "core::Ord|String|" () ((RKey "core::Eq|String|" () ())))] worker="$specialize$12:m6d6170__set17:core::Ord|String|19:16:core::Eq|String|" added=36 used=1,36
+selected caller="m737570706f72742e6f72646d6170__omLookup" target="m6d6170__get" dictionaries=[(RKey "core::Ord|String|" () ((RKey "core::Eq|String|" () ())))] worker="$specialize$12:m6d6170__get17:core::Ord|String|19:16:core::Eq|String|" added=17 used=2,53
+selected caller="m737570706f72742e6f72646d6170__omHasKey" target="m6d6170__has" dictionaries=[(RKey "core::Ord|String|" () ((RKey "core::Eq|String|" () ())))] worker="$specialize$12:m6d6170__has17:core::Ord|String|19:16:core::Eq|String|" added=15 used=3,68
+selected caller="m737570706f72742e6f72646d6170__omDelete" target="m6d6170__delete" dictionaries=[(RKey "core::Ord|String|" () ((RKey "core::Eq|String|" () ())))] worker="$specialize$15:m6d6170__delete17:core::Ord|String|19:16:core::Eq|String|" added=28 used=4,96
+selected caller="m74797065732e6566666563745f617574686f72697479__collect" target="m6d6170__set" dictionaries=[(RKey "core::Ord|Int|" () ((RKey "core::Eq|Int|" () ())))] worker="$specialize$12:m6d6170__set14:core::Ord|Int|16:13:core::Eq|Int|" added=36 used=5,132
+selected caller="m74797065732e6566666563745f726f7773__hasSummaryRows" target="m6d6170__has" dictionaries=[(RKey "core::Ord|Int|" () ((RKey "core::Eq|Int|" () ())))] worker="$specialize$12:m6d6170__has14:core::Ord|Int|16:13:core::Eq|Int|" added=15 used=6,147
+selected caller="m74797065732e6566666563745f736f6c766572__recordBodyLower" target="m6d6170__get" dictionaries=[(RKey "core::Ord|Int|" () ((RKey "core::Eq|Int|" () ())))] worker="$specialize$12:m6d6170__get14:core::Ord|Int|16:13:core::Eq|Int|" added=17 used=7,164
+selected caller="m74797065732e6566666563745f736f6c766572__drainWork" target="m6d6170__delete" dictionaries=[(RKey "core::Ord|Int|" () ((RKey "core::Eq|Int|" () ())))] worker="$specialize$15:m6d6170__delete14:core::Ord|Int|16:13:core::Eq|Int|" added=28 used=8,192
+per-function-limit caller="m74797065732e7265676973747279__regLookupK" target="m6d6170__get" dictionaries=[(RKey "core::Ord|types.registry.RegKey|" () ((RKey "core::Eq|types.registry.RegKey|" () ())))] worker="" added=0 used=8,192
+per-function-limit caller="m74797065732e7265676973747279__regInsertK" target="m6d6170__set" dictionaries=[(RKey "core::Ord|types.registry.RegKey|" () ((RKey "core::Eq|types.registry.RegKey|" () ())))] worker="" added=0 used=8,192
+per-function-limit caller="m74797065732e7265676973747279__mregAddK" target="m6d6170__get" dictionaries=[(RKey "core::Ord|types.registry.RegKey|" () ((RKey "core::Eq|types.registry.RegKey|" () ())))] worker="" added=0 used=8,192
+per-function-limit caller="m74797065732e7265676973747279__mregAddK" target="m6d6170__set" dictionaries=[(RKey "core::Ord|types.registry.RegKey|" () ((RKey "core::Eq|types.registry.RegKey|" () ())))] worker="" added=0 used=8,192
+per-function-limit caller="m74797065732e7265676973747279__mregAddK" target="m6d6170__set" dictionaries=[(RKey "core::Ord|types.registry.RegKey|" () ((RKey "core::Eq|types.registry.RegKey|" () ())))] worker="" added=0 used=8,192
+per-function-limit caller="m74797065732e7265676973747279__mregAppendK" target="m6d6170__get" dictionaries=[(RKey "core::Ord|types.registry.RegKey|" () ((RKey "core::Eq|types.registry.RegKey|" () ())))] worker="" added=0 used=8,192
+per-function-limit caller="m74797065732e7265676973747279__mregAppendK" target="m6d6170__set" dictionaries=[(RKey "core::Ord|types.registry.RegKey|" () ((RKey "core::Eq|types.registry.RegKey|" () ())))] worker="" added=0 used=8,192
+per-function-limit caller="m74797065732e7265676973747279__mregAppendK" target="m6d6170__set" dictionaries=[(RKey "core::Ord|types.registry.RegKey|" () ((RKey "core::Eq|types.registry.RegKey|" () ())))] worker="" added=0 used=8,192
+per-function-limit caller="m74797065732e7265676973747279__mregLookupK" target="m6d6170__get" dictionaries=[(RKey "core::Ord|types.registry.RegKey|" () ((RKey "core::Eq|types.registry.RegKey|" () ())))] worker="" added=0 used=8,192
+selected caller="m74797065732e707269766174655f6d616e676c65__multiMapOf" target="m6d6170__insertWith" dictionaries=[(RKey "core::Ord|String|" () ((RKey "core::Eq|String|" () ())))] worker="$specialize$19:m6d6170__insertWith17:core::Ord|String|19:16:core::Eq|String|" added=41 used=9,233
+selected caller="m737570706f72742e736578705f76616c7565__unescapeByte" target="m6c697374__lookup" dictionaries=[(RKey "core::Eq|Int|" () ())] worker="$specialize$17:m6c697374__lookup13:core::Eq|Int|" added=18 used=10,251
+total workers=10 added-expressions=251
+
+pds report
+sha256=dee6bb055587a428287ca1d5df9e17f3686e6840616b66e423dbd1cddafe6c78
+event-counts=[('dictionary-parameters', 9), ('no-given-method', 9), ('not-self-recursive', 66), ('open-or-required-dictionary', 30), ('prelude-body', 56), ('reused', 28), ('selected', 7), ('shadowed-target', 24)]
+limits body,per-function,workers,added-expressions=96,2,16,768
+selected caller="m6c69622e626c6f636b73746f7265__findBytes" target="m6d6170__get" dictionaries=[(RKey "core::Ord|String|" () ((RKey "core::Eq|String|" () ())))] worker="$specialize$12:m6d6170__get17:core::Ord|String|19:16:core::Eq|String|" added=17 used=1,17
+selected caller="m6c69622e626c6f636b73746f7265__blockStorePut" target="m6d6170__set" dictionaries=[(RKey "core::Ord|String|" () ((RKey "core::Eq|String|" () ())))] worker="$specialize$12:m6d6170__set17:core::Ord|String|19:16:core::Eq|String|" added=36 used=2,53
+selected caller="m6c69622e626c6f62__blobRefFields" target="m6c697374__lookup" dictionaries=[(RKey "core::Eq|String|" () ())] worker="$specialize$17:m6c697374__lookup16:core::Eq|String|" added=18 used=3,71
+selected caller="m6c69622e6c657869636f6e__variantsTail" target="m736574__has" dictionaries=[(RKey "core::Ord|String|" () ((RKey "core::Eq|String|" () ())))] worker="$specialize$12:m736574__has17:core::Ord|String|19:16:core::Eq|String|" added=15 used=4,86
+selected caller="m6c69622e6c657869636f6e__variantsTail" target="m736574__insert" dictionaries=[(RKey "core::Ord|String|" () ((RKey "core::Eq|String|" () ())))] worker="$specialize$15:m736574__insert17:core::Ord|String|19:16:core::Eq|String|" added=30 used=5,116
+selected caller="m6c69622e6d7374__validateBlockRows" target="m6d6170__has" dictionaries=[(RKey "core::Ord|String|" () ((RKey "core::Eq|String|" () ())))] worker="$specialize$12:m6d6170__has17:core::Ord|String|19:16:core::Eq|String|" added=15 used=6,131
+selected caller="m6c69622e7265706f__dropRecords" target="m6d6170__delete" dictionaries=[(RKey "core::Ord|String|" () ((RKey "core::Eq|String|" () ())))] worker="$specialize$15:m6d6170__delete17:core::Ord|String|19:16:core::Eq|String|" added=28 used=7,159
+total workers=7 added-expressions=159
