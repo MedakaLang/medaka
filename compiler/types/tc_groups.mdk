@@ -255,7 +255,7 @@ isNonexpansive _env (EVarId _ _) = True
 -- predicate must answer as it does for the `EVar` that `check` sees — otherwise
 -- `callMin = min` is a value under one verb and expansive under another
 -- (check green, build panics on an unbound dictionary witness).
-isNonexpansive _env (EMethodAt _ _ _) = True
+isNonexpansive _env (EMethodAt _ _) = True
 isNonexpansive _env (EDictAt _ _) = True
 isNonexpansive _env (EMethodRef _) = True
 isNonexpansive _env (ELam _ _) = True
@@ -317,7 +317,7 @@ isCtorAppSpine env (EDoOrigin _ e) = isCtorAppSpine env e
 isCtorAppSpine env (EApp f x) = isCtorAppSpine env f && isNonexpansive env x
 isCtorAppSpine env (EVar name) = isDeclaredCtorHead env name
 isCtorAppSpine env (EVarId name _) = isDeclaredCtorHead env name
-isCtorAppSpine _env (ELit _ | ELam _ _ | ELet _ _ _ _ _ | EMatch _ _ | EIf _ _ _ | EBinOp _ _ _ _ | EUnOp _ _ _ | EInfix _ _ _ | EFieldAccess _ _ _ | ETuple _ | EListLit _ | EArrayLit _ | ERangeList _ _ _ | ERangeArray _ _ _ | ESlice _ _ _ _ | ELetGroup _ _ | ESection _ | EIndex _ _ | EAnnot _ _ | EHeadAnnot _ _ | EBlock _ | EDo _ _ | EStringInterp _ | EGuards _ | ERecordCreate _ _ | ERecordUpdate _ _ _ | EVariantUpdate _ _ _ | EMapLit _ _ | ESetLit _ _ | EAsPat _ _ | EOrPat _ | EMethodRef _ | EDictApp _ | EVarAt _ _ | EMethodAt _ _ _ | EDictAt _ _ | ENumLit _ _ _ | EWideLit _ _ _ _) =
+isCtorAppSpine _env (ELit _ | ELam _ _ | ELet _ _ _ _ _ | EMatch _ _ | EIf _ _ _ | EBinOp _ _ _ _ | EUnOp _ _ _ | EInfix _ _ _ | EFieldAccess _ _ _ | ETuple _ | EListLit _ | EArrayLit _ | ERangeList _ _ _ | ERangeArray _ _ _ | ESlice _ _ _ _ | ELetGroup _ _ | ESection _ | EIndex _ _ | EAnnot _ _ | EHeadAnnot _ _ | EBlock _ | EDo _ _ | EStringInterp _ | EGuards _ | ERecordCreate _ _ | ERecordUpdate _ _ _ | EVariantUpdate _ _ _ | EMapLit _ _ | ESetLit _ _ | EAsPat _ _ | EOrPat _ | EMethodRef _ | EDictApp _ | EVarAt _ _ | EMethodAt _ _ | EDictAt _ _ | ENumLit _ _ _ | EWideLit _ _ _ _) =
   False
 
 -- The head test itself: `name` is a real, declared constructor and is not the
@@ -583,7 +583,7 @@ eagerRefs (EVarId x _) = [x]
 -- #2705: a marked occurrence is still a reference to the name (every driver marks
 -- before inference now); dropping it here would make this check more permissive
 -- than the un-marked tree it mirrors.
-eagerRefs (EMethodAt x _ _) = [x]
+eagerRefs (EMethodAt x _) = [x]
 eagerRefs (EDictAt x _) = [x]
 eagerRefs (EApp a b) = eagerRefs a ++ eagerRefs b
 eagerRefs (ELam _ _) = []
@@ -957,7 +957,7 @@ export
 allEVars : Expr -> List String
 allEVars (EVar x) = [x]
 allEVars (EVarId x _) = [x]
-allEVars (EMethodAt n _ _) = [n]
+allEVars (EMethodAt n _) = [n]
 allEVars (EDictAt n _) = [n]
 allEVars (ELit _) = []
 allEVars (EApp f x) = allEVars f ++ allEVars x
@@ -1058,7 +1058,7 @@ fieldAssignEVars (FieldAssign _ e) = allEVars e
 freeEVars : OrdMap Unit -> Expr -> List String
 freeEVars bound (EVar x) = freeName bound x
 freeEVars bound (EVarId x _) = freeName bound x
-freeEVars _ (EMethodAt n _ _) = [n]
+freeEVars _ (EMethodAt n _) = [n]
 freeEVars _ (EDictAt n _) = [n]
 freeEVars bound (EApp f x) = freeEVars bound f ++ freeEVars bound x
 freeEVars bound (ELam ps b) = freeEVars (namesToSet (patVarsListTc ps) bound) b

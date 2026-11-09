@@ -1818,14 +1818,12 @@ renameScoped rm bound (EOrPat es) = EOrPat (map (renameScoped rm bound) es)
 --   * `EDictAt f ev` names the constrained function whose dict the caller supplies;
 --     leaving it bare emits a `CDict` head no `DFunDef` defines (measured: `E-PANIC:
 --     CDict head 'debugListItems' is not a known top-level function`).
---   * `EMethodAt m seed ev`'s SECOND field is the pre-pass seed symbol (see
---     `EMethodAt` in `frontend/ast.mdk`), which `marker.collectVars` reports to
---     `dce.declRefs` as a reference; the FIRST field is an interface METHOD name, which
---     this pass never renames.  `""` is the sentinel for "no seed", not a name.
+--   * `EMethodAt m ev`'s FIRST field is an interface METHOD name, which this pass
+--     never renames.
 renameScoped rm bound (EDictAt n ev)
   | omHasKey n bound = EDictAt n ev
   | otherwise = EDictAt (renameDefName rm n) ev
-renameScoped rm _ (EMethodAt m seed ev) = EMethodAt m (renameDefName rm seed) ev
+renameScoped _ _ (EMethodAt m ev) = EMethodAt m ev
 -- ── LEAVES, AS AN EXPLICIT LIST ───────────────────────────────────────────────
 -- Not a `_ => e` catch-all: this pass now consumes elaborated trees, so a new `Expr`
 -- constructor carrying a name would be a SILENT leaf ([T-GLOBAL-TABLE]).  Listed, it is a

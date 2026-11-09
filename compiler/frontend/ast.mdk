@@ -1793,15 +1793,10 @@ public export data Expr =
   | EVarId String Int
   -- Method occurrence (return-position `pure`/`empty`/… or arg-position dispatch)
   -- rewritten by the self-hosted typecheck's pre-pass:
-  -- the method name, the pre-pass SEED, and the identity under which the solver
+  -- the method name and the identity under which the solver
   -- publishes this occurrence's answer (`EvMethod`, read through `evMethodRoutesIn`
   -- in `compiler/types/route_key.mdk`).  Only appears in the typed eval pipeline,
   -- never in parse/mark output.
-  --
-  -- The seed is a pre-pass INPUT, not solver output, which is why it rides the
-  -- node rather than the table.  Every producer passes "": it is a symbol the
-  -- DCE reference walk (`compiler/frontend/marker.mdk`) would keep alive without
-  -- consulting the solver, never a route.
   --
   -- The published answer has three parts, in this order.  The dispatch route:
   -- RKey = the concrete impl's head type — or, when two impls share that head type
@@ -1828,7 +1823,7 @@ public export data Expr =
   -- dict_pass prepends to the method's default body / impl clauses, so a
   -- return-position ref inside that body (`empty` in foldMap's default) reads the
   -- caller-supplied dict.  Empty for every ordinary site — eval's fold is a no-op.
-  | EMethodAt String String EvId
+  | EMethodAt String EvId
   -- Constrained-function occurrence (`f` where `f : C a => …`) rewritten by the
   -- same pre-pass: the function name + the identity under which the solver
   -- publishes this occurrence's routes, one per `=>` constraint.  Eval applies the
@@ -2865,7 +2860,7 @@ mapTyInExpr _ (EVarAt n a) = (EVarAt n a, False)
 -- missing while this traversal lived in `tools/codemod.mdk`, where only
 -- freshly-PARSED trees — which never hold an `EVarId` — ever reached it.)
 mapTyInExpr _ (EVarId n i) = (EVarId n i, False)
-mapTyInExpr _ (EMethodAt n seed ev) = (EMethodAt n seed ev, False)
+mapTyInExpr _ (EMethodAt n ev) = (EMethodAt n ev, False)
 mapTyInExpr _ (EDictAt n r) = (EDictAt n r, False)
 mapTyInExpr f (ELoc l e) =
   let (e2, c) = mapTyInExpr f e

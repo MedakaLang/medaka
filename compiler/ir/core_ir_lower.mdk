@@ -258,7 +258,7 @@ lower facts (EHeadAnnot e _) = lower facts e
 -- IR experiment; drop them, the core_ir fixtures carry no requires-impls)
 -- #2705: the occurrence's answer is read from the published evidence table, the
 -- same seam `EDictAt` crosses below.
-lower facts (EMethodAt name _ ev) =
+lower facts (EMethodAt name ev) =
   cmethodOf name (evMethodRoutesIn facts.pfEvidence ev)
 -- A dictionary application of no dictionaries is the plain name: the marker's
 -- dict-name set is bare-named, so a definition sharing its name with another
@@ -2366,7 +2366,7 @@ indexTwinOf : ProgramFacts -> OrdMap String -> Expr -> Option String
 indexTwinOf facts twins x0 = go x0
   where
     go (ELoc _ h) = go h
-    go (EMethodAt "index" _ ev) =
+    go (EMethodAt "index" ev) =
       let evidence = facts.pfEvidence
       match evMethodRoutesIn evidence ev
         (_, _, RKey key _ _, _, _) => omLookup key twins

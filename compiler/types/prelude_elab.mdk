@@ -132,7 +132,7 @@ localSuffix s
 -- ── the file ────────────────────────────────────────────────────────────────
 
 formatVersion : Int
-formatVersion = 4
+formatVersion = 5
 
 -- The key an elaborated-trees file is validated against: the interface file's
 -- key with this file's own format version.
@@ -508,7 +508,7 @@ relocExpr _ (e@(EMethodRef _)) = e
 relocExpr _ (e@(EDictApp _)) = e
 relocExpr _ (e@(EVarAt _ _)) = e
 relocExpr _ (e@(EVarId _ _)) = e
-relocExpr _ (e@(EMethodAt _ _ _)) = e
+relocExpr _ (e@(EMethodAt _ _)) = e
 relocExpr _ (e@(EDictAt _ _)) = e
 relocExpr _ (e@(ENumLit _ _ _)) = e
 relocExpr _ (e@(EWideLit _ _ _ _)) = e
