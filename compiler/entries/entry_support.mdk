@@ -1025,7 +1025,15 @@ passConfigOfEnv () =
       "MEDAKA_DUMP_CORE_AFTER"
       (dumpSwitch emitPassNames (getEnv "MEDAKA_DUMP_CORE_AFTER"))
       []
-  PassConfig { lint = lintOn, dumpAfter = dumps }
+  PassConfig { lint = lintOn, dumpAfter = dumps, wholeProgram = False }
+
+-- `passConfigOfEnv` for an entry that lowers the entire program being compiled,
+-- never one half of a split build.
+export
+wholeProgramConfigOfEnv : Unit -> <IO> PassConfig
+wholeProgramConfigOfEnv () =
+  let config = passConfigOfEnv ()
+  { config | wholeProgram = True }
 
 -- The switch's value, or a usage error naming [switch] that ends the process;
 -- [unused] only stands in for the value an exit never returns.

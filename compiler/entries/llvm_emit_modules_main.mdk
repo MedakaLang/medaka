@@ -159,7 +159,8 @@ emitTail mods requirement _outputs facts runtimeDecls coreD modules1 =
   -- whole mode drops an unreached plain function before lowering, and the halves
   -- lower every one and leave the drop to the linker (#4929).
   let allDecls = if half == 0 then dceFilter allDecls0 else allDecls0
-  let config = passConfigOfEnv ()
+  let envConfig = passConfigOfEnv ()
+  let config = { envConfig | wholeProgram = half == 0 }
   let (preludeBinds, preludeImpls) =
     if half == 2 then preludeSymsOf config facts coreD else ([], [])
   let _ =

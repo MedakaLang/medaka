@@ -85,7 +85,7 @@ import backend.wasm_emit.{
   makeWasmEmitInput,
   inputRuntimeExternsW,
 }
-import entries.entry_support.{driveRuntime, passConfigOfEnv}
+import entries.entry_support.{driveRuntime, wholeProgramConfigOfEnv}
 import ir.core_pass.{PassConfig, defaultPassConfig}
 import driver.diagnostics.{renderSymbolDefects}
 import driver.emit_diagnostics.{refuseSymbolDefects}
@@ -171,7 +171,7 @@ main = match args ()
 
 emit : List Decl -> List Decl -> List Decl -> <IO> Unit
 emit runtimeDecls preludeDecls userDecls =
-  match runEmit (passConfigOfEnv ()) runtimeDecls preludeDecls userDecls
+  match runEmit (wholeProgramConfigOfEnv ()) runtimeDecls preludeDecls userDecls
     Ok wat => putStr wat
     Err defects => refuseSymbolDefects "" defects
 

@@ -18,6 +18,7 @@ import types.symbol_origins.{
 import ir.extern_lower.{lowerExterns}
 import ir.core_walk.{patBinders}
 import ir.core_opt_inline.{inlineSmallCalls}
+import ir.core_opt_devirt.{directSoleImpl}
 import ir.core_opt_lift.{liftLocalFunctions}
 import ir.core_opt_simplify.{simplifyProgram}
 import ir.core_opt_unfold.{
@@ -1033,6 +1034,7 @@ lowerProgramWithFactsConfigured config facts prog =
       pcLowering = UntypedLowering,
       pcFieldOrders = [],
       pcNoInline = [],
+      pcWholeProgram = False,
     }
     interpPasses
     (lowerProgramWith facts None [] prog)
@@ -1061,6 +1063,7 @@ lowerTypedProgramConfigured config facts prog =
       pcLowering = TypedLowering,
       pcFieldOrders = [],
       pcNoInline = [],
+      pcWholeProgram = False,
     }
     interpPasses
     (lowerProgramWith facts (Some dispositions) [] prog)
@@ -1284,7 +1287,12 @@ isSomeLoc None = False
 -- the positional indices line up with the cell's stored field offsets (verified by the fixture byte-diff).
 export
 lowerProgramEmitWith : ProgramFacts -> List Decl -> CProgram
-lowerProgramEmitWith facts prog = lowerProgramEmitPinnedWith facts [] prog
+lowerProgramEmitWith facts prog =
+  lowerProgramEmitChecked wholeProgramConfig facts [] prog
+
+-- The default config for a caller that lowers the entire program.
+wholeProgramConfig : PassConfig
+wholeProgramConfig = { defaultPassConfig | wholeProgram = True }
 
 -- `lowerProgramEmitWith` against a prelude object already compiled: [pins] are that
 -- object's (method, key, symTag) impl rows (see `stampImplSymbols`).
@@ -1294,7 +1302,11 @@ lowerProgramEmitPinnedWith : ProgramFacts ->
   List Decl ->
   CProgram
 lowerProgramEmitPinnedWith facts pins prog =
-  lowerProgramEmitChecked defaultPassConfig facts pins prog
+  lowerProgramEmitChecked
+    { defaultPassConfig | wholeProgram = isEmpty pins }
+    facts
+    pins
+    prog
 
 -- The emitting lowering under [config] for a caller with no place to report a
 -- finding: a fault panics naming its pass, and requested dumps are dropped.
@@ -1360,6 +1372,7 @@ lowerProgramEmitPasses passes config facts pins prog =
       pcLowering = lowering,
       pcFieldOrders = declaredRecordFieldOrders prog,
       pcNoInline = noInlineFnNames prog,
+      pcWholeProgram = config.wholeProgram,
     }
     passes
     (lowerProgramWith facts dispositions pins sited)
@@ -1585,6 +1598,7 @@ data PassCtx = PassCtx {
   pcLowering : Lowering,
   pcFieldOrders : List (String, List String),
   pcNoInline : List String,
+  pcWholeProgram : Bool,
 }
 
 namedPass : String -> (PassCtx -> CProgram -> CProgram) -> CorePass PassCtx
@@ -1645,11 +1659,21 @@ emitPassesWith specialize =
           p),
       namedPass "simplify" (c p =>
         typedOnly c.pcLowering (simplifyProgram c.pcFacts.pfBinders) p),
+      namedPass "direct-sole-impl" (c p =>
+        typedOnly
+          c.pcLowering
+          (wholeProgramOnly c.pcWholeProgram directSoleImpl)
+          p),
       namedPass "lift-local-functions" (c p =>
         typedOnly c.pcLowering liftLocalFunctions p),
     ]
     ++ finishPasses
     ++ [namedPass "lower-externs" (c p => lowerExterns c.pcFacts c.pcDecls p)]
+
+-- A pass whose result depends on the program being all of it.
+wholeProgramOnly : Bool -> (CProgram -> CProgram) -> CProgram -> CProgram
+wholeProgramOnly True f p = f p
+wholeProgramOnly False _ p = p
 
 typedOnly : Lowering -> (CProgram -> CProgram) -> CProgram -> CProgram
 typedOnly TypedLowering f p = f p

@@ -1,0 +1,107 @@
+import frontend.ast.{Route(..)}
+import ir.core_ir.{
+  CExpr(..),
+  CImplBody(..),
+  CImplEntry(..),
+  CProgram(..),
+  MethodEvidence(..),
+  entryParts,
+  isGivenRooted,
+  leadingDictParams,
+}
+import ir.core_walk.{rewriteProgram}
+import list.{reverse}
+import support.ordmap.{OrdMap, omEmpty, omInsert, omLookup, omMapValues}
+import support.util.{dedupBy, lenKey}
+-- Core IR devirtualization of a method with one implementation, as GHC resolves
+-- a class method whose instance is known.  A method occurrence whose evidence is a
+-- runtime dictionary (a given, a forwarded given or a projection out of one)
+-- names the instance directly when its interface has exactly one entry for the
+-- method at the occurrence's arity and that entry takes no leading dictionary
+-- parameter: every well-typed call reaches that entry, whatever the dictionary
+-- holds.
+--
+-- That also holds where the dictionary is null: a return-position superclass
+-- constraint nothing grounds (`build : Sub a => Int -> a`) passes no real
+-- dictionary, and a slot load from it traps.  An inherited default always
+-- receives its instance as a leading dictionary parameter, so it never
+-- qualifies.
+--
+-- The count is over the program given.  A program that is only part of the final
+-- one (a prelude lowered alone) can show one entry where the whole has two, so
+-- the caller runs this pass on whole programs only.
+
+-- Every occurrence of [prog] that qualifies names its sole entry's instance key.
+export
+directSoleImpl : CProgram -> CProgram
+directSoleImpl (prog@(CProgram _ _ _ impls _ _)) =
+  rewriteProgram (devirtSite (entriesByMethod impls)) prog
+
+devirtSite : OrdMap (List CImplEntry) -> CExpr -> CExpr
+devirtSite table (CMethod name ev)
+  | isGivenRooted ev.meDispatch = match soleEntry table name ev
+    Some key => CMethod name { ev | meDispatch = RKey key [] [] }
+    None => CMethod name ev
+devirtSite _ e = e
+
+-- The instance key of the one entry [ev] can reach, when it needs nothing from a
+-- dictionary.
+soleEntry : OrdMap (List CImplEntry) ->
+  String ->
+  MethodEvidence ->
+  Option String
+soleEntry table name ev =
+  match (narrowedEntries
+    (optionOr [] (omLookup name table))
+    ev.meIface
+    ev.meArity)
+    [ent] =>
+      if leadingDictParams (fst (entryParts ent)) <= 0 then
+        Some (entryKey ent)
+      else
+        None
+    _ => None
+
+-- The entries a site of interface [iface] (`""`: any) at [arity] can reach.
+narrowedEntries : List CImplEntry -> String -> Int -> List CImplEntry
+narrowedEntries entries iface arity =
+  filter
+    (ent => entryDeclaredArity ent == arity)
+    (filter (ent => iface == "" || entryIface ent == iface) entries)
+
+-- Each method's entries in program order, with literal duplicates (the same
+-- tag, key and interface reached by more than one re-export) collapsed to their
+-- last occurrence, as the emitters' own scan of a method's impls does.
+entriesByMethod : List CImplEntry -> OrdMap (List CImplEntry)
+entriesByMethod impls =
+  let newestFirst =
+    fold
+      (acc ent =>
+        omInsert
+          (entryMethod ent)
+          (ent :: optionOr [] (omLookup (entryMethod ent) acc))
+          acc)
+      omEmpty
+      impls
+  omMapValues (rev => reverse (dedupBy entryIdentity rev)) newestFirst
+
+entryMethod : CImplEntry -> String
+entryMethod (CImplEntry m _ _ _) = m
+
+entryDeclaredArity : CImplEntry -> Int
+entryDeclaredArity (CImplEntry _ _ declared _) = declared
+
+entryIface : CImplEntry -> String
+entryIface (CImplEntry _ _ _ (CImplTagged _ _ iface _ _ _ _)) = iface
+entryIface (CImplEntry _ _ _ (CImplDefault iface _ _ _ _ _ _)) = iface
+
+entryKey : CImplEntry -> String
+entryKey (CImplEntry _ _ _ (CImplTagged _ key _ _ _ _ _)) = key
+entryKey (CImplEntry _ _ _ (CImplDefault _ _ key _ _ _ _)) = key
+
+-- Injective: the routing identity two entries share only when they are one impl.
+entryIdentity : CImplEntry -> String
+entryIdentity (CImplEntry _ _ _ (CImplTagged tag key iface _ _ _ _)) =
+  lenKey tag ++ lenKey key ++ iface
+entryIdentity (CImplEntry _ _ _ (CImplDefault iface tag key _ _ _ _)) =
+  "\{lenKey tag}\{lenKey key}default \{iface}"
