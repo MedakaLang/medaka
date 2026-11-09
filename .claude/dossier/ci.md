@@ -10,8 +10,8 @@ linker and GC archive hashes, runner image, and partition/build scripts. If the
 identity cannot be established, the action builds without the cache. Scheduled
 and explicitly dispatched runs publish an archive capped at 256 MiB; PR and
 merge-queue runs can restore it without writing their own archives. The separate
-seed-health job does not opt in. Cache transfer, hit rate, and wall-clock benefit
-need measurement on hosted runners.
+seed-health job does not opt in. The hosted build log records cache restore/save
+and link timings for checking the cache's benefit.
 
 `.github/workflows/ci.yml` itself now carries only short, imperative, number-free invariant
 statements. This file holds the post-mortems, measurements, and dated-run-ID paragraphs that used
