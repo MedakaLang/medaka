@@ -80,7 +80,10 @@ import types.tc_mono.{
   xmodOblArgId,
 }
 import types.tc_state.{
-  dynAtIfSome, wAll, wPush, wRestore, wSnapshot, currentScopeStore
+  dynAtIfSome,
+  wAll,
+  wPush,
+  currentScopeStore,
 }
 import types.tc_env.{declTopFnNames, domainHasPatterns, tyTabKey}
 import types.tc_diag.{
@@ -2530,22 +2533,6 @@ lookupSchemeOblsByName _ [] = None
 lookupSchemeOblsByName x (((n2, _), v) :: rest)
   | n2 == x = Some v
   | otherwise = lookupSchemeOblsByName x rest
-
--- as `unifySpineResult`, but a PROBE: it performs no effect and discards the result.
--- The dict-slot and obligation recoveries below unify only to populate a substitution.
-export
-unifySpineProbe : DynCtx -> Mono -> List Mono -> Unit
-unifySpineProbe dyn ft args =
-  let saved = wSnapshot dyn.dcModule.mcCells.fileValueFlows
-  unifySpineProbeGo dyn ft args
-  wRestore dyn.dcModule.mcCells.fileValueFlows saved
-
-unifySpineProbeGo : DynCtx -> Mono -> List Mono -> Unit
-unifySpineProbeGo _dyn _ [] = ()
-unifySpineProbeGo dyn ft (a :: rest) =
-  let r = freshVar dyn.dcModule ()
-  let _ = applicationRowTyped dyn ft a r
-  unifySpineProbeGo dyn r rest
 
 -- [actual] flows INTO a slot of type [expected] — a call argument into the
 -- callee's domain, a signed body into its signature, a supplied field, an

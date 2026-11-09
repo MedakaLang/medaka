@@ -189,8 +189,6 @@ unifyRow : DynCtx -> EffRow -> EffRow -> Unit
 unifyRowN : DynCtx -> EffRow -> EffRow -> Unit
 unifyRowPlain : DynCtx -> EffRow -> EffRow -> Unit
 unifySourceDomains : DynCtx -> Int -> Mono -> Mono -> Unit
-unifySpineProbe : DynCtx -> Mono -> List Mono -> Unit
-unifySpineProbeGo : DynCtx -> Mono -> List Mono -> Unit
 unifyStruct : DynCtx -> Mono -> Mono -> Unit
 unifyValue : DynCtx -> Mono -> Mono -> Unit
 unifyVars : DynCtx -> Ref Tyvar -> Ref Tyvar -> Unit

@@ -278,15 +278,12 @@ entryUnitMid units = match last units
   None => ""
 
 -- ── the ELABORATED-graph entry point (#2809) ──────────────────────────────────
--- What every EMIT driver calls.  The same rename as `mangleUnits`, extended to the one
--- place an ELABORATED tree carries a top-level symbol its expression spine does not: the
--- evidence table's `RLocal` route.  `core_ir_lower.lower (EMethodAt name _ ev)` reads the
--- route, not the node's seed, so the emitters' direct call to a shadowing standalone
--- (`llvm_emit.emitMethod`'s and `wasm_emit.emitMethodRef`'s `RLocal` arms, and
--- `wasm_reach.refsRoute`'s reachability) is named THERE and nowhere else.  An entry's
--- `EvId` names the module it was minted in, which is the unit whose rename map resolves
--- its symbols.  [table] is the elaboration's whole evidence table; it is returned
--- renamed.
+-- What every EMIT driver calls.  The same rename as `mangleUnits`, taking the
+-- elaborated evidence table along.  [table] is the elaboration's whole evidence
+-- table; it is returned unchanged, because no route names a top-level function:
+-- `RKey` carries an impl head TYPE tag or a canonical impl key (types are not
+-- mangled), `RDict`/`RDictFwd` a dict PARAMETER name `dictPass` minted locally,
+-- `RScalar` a scalar witness word.
 export
 mangleUnitsEv : EvTable ->
   List Decl ->
@@ -311,9 +308,6 @@ mangleUnitsEvFor siblings table coreDecls modules =
   let ctorExportsPerUnit = ctorExportsFrom surfaces
   let externExports = externExportsFrom externSymbolName allUnits surfaces
   let siblingMaps = map (siblingUnitMaps coreDecls allUnits surfaces) siblings
-  -- ONE map per unit, threaded to both readers: the decl rename and the evidence
-  -- remap name the same symbols, and building the map twice was measured at +0.99%
-  -- Ir on the emitter child over the compiler's own graph.
   let units =
     map
       (unitEntryFor entryMid siblingMaps (
@@ -329,14 +323,12 @@ mangleUnitsEvFor siblings table coreDecls modules =
   let modsOut = match renamed
     [] => modules
     _ :: rest => rest
-  let remap =
-    mangleEvEntry (omFromPairs (reverseL (map dropUnitDecls units)) omEmpty)
   let origins =
     fold
       (acc (mid, (rm, _, decls)) => mergeOrigins acc (unitOrigins mid rm decls))
       emptyOrigins
       units
-  (coreOut, modsOut, map remap table, origins)
+  (coreOut, modsOut, table, origins)
 
 export
 mangleUnitsWithOrigins : List Decl ->
@@ -448,50 +440,6 @@ renameUnitEntry : (String, (OrdMap String, Bool, List Decl)) ->
   (String, List Decl)
 renameUnitEntry (mid, (rm, noEntries, decls)) =
   (mid, if noEntries then decls else map (renameDecl rm) decls)
-
-dropUnitDecls : (String, (OrdMap String, Bool, List Decl)) ->
-  (String, OrdMap String)
-dropUnitDecls (mid, (rm, _, _)) = (mid, rm)
-
--- An entry stamped by a module this graph does not carry keeps its routes: there is no
--- map that could resolve its symbols, and guessing one would rename against the wrong
--- unit's import scope.  Keyed by an `OrdMap`, not scanned: this runs once per evidence
--- SLOT and the unit list is as long as the module graph.  `omFromPairs` is
--- last-write-wins where the `lookupAssoc` it replaces was first-match, so the caller
--- reverses; two units cannot share a mid anyway, so the winner is the same either way.
-mangleEvEntry : OrdMap (OrdMap String) -> EvEntry -> EvEntry
-mangleEvEntry maps (EvEntry (EvId m i) v) = match omLookup m maps
-  None => EvEntry (EvId m i) v
-  Some rm => EvEntry (EvId m i) (mangleEvVal rm v)
-
-mangleEvVal : OrdMap String -> EvVal -> EvVal
-mangleEvVal rm (EvOne r) = EvOne (mangleRoute rm r)
-mangleEvVal rm (EvMany rs) = EvMany (map (mangleRoute rm) rs)
-mangleEvVal rm (EvMethod iface arity r reqs mds) =
-  EvMethod
-    iface
-    arity
-    (mangleRoute rm r)
-    (map (mangleRoute rm) reqs)
-    (map (mangleRoute rm) mds)
-mangleEvVal rm (EvLit f r) = EvLit f (mangleRoute rm r)
--- A record head is owner-qualified where it is stamped and never renamed.
-mangleEvVal _ (EvHead h) = EvHead h
-
--- Only `RLocal`'s symbol is a top-level function name.  `RKey` carries an impl head TYPE
--- tag or a canonical impl key (types are not mangled), `RDict`/`RDictFwd` a dict PARAMETER
--- name `dictPass` minted locally, `RScalar` a scalar witness word.  `RLocal`'s own `""`
--- (the bare-name sentinel) is in no rename map, so it passes through unchanged.
-mangleRoute : OrdMap String -> Route -> Route
-mangleRoute rm (RLocal sym ds) =
-  RLocal (renameDefName rm sym) (map (mangleRoute rm) ds)
-mangleRoute rm (RKey k ds sups) =
-  RKey k (map (mangleRoute rm) ds) (map (mangleRoute rm) sups)
-mangleRoute rm (RProj r path) = RProj (mangleRoute rm r) path
-mangleRoute _ (r@RNone) = r
-mangleRoute _ (r@(RDict _)) = r
-mangleRoute _ (r@(RDictFwd _)) = r
-mangleRoute _ (r@(RScalar _)) = r
 
 -- ── ctor-collision-only mangling for the UNTYPED eval drivers (#1292) ─────────
 -- `eval.runtimeTypeTag` tags a `VCon` by looking its BARE constructor name up in
@@ -734,7 +682,7 @@ unitFnExports fnSyms methods ((mid, _), (_, exp)) =
 
 -- `origins` holds each name's origins in surface order.  An interface method of
 -- its declaring module yields to a later origin, as the front end binds the later function
--- over it (`W-IMPORT-METHOD-SHADOW`); any other first origin decides, and gives a
+-- over it (`docs/spec/SHADOW-SEMANTICS.md` L2); any other first origin decides, and gives a
 -- row only if it is a function symbol, so an extern carried ahead of a function
 -- keeps the name an extern, as the front end binds it.  A name with no recorded
 -- origin is declared by the module that exports it.
@@ -1874,10 +1822,10 @@ renameScoped rm bound (EOrPat es) = EOrPat (map (renameScoped rm bound) es)
 --   * `EDictAt f ev` names the constrained function whose dict the caller supplies;
 --     leaving it bare emits a `CDict` head no `DFunDef` defines (measured: `E-PANIC:
 --     CDict head 'debugListItems' is not a known top-level function`).
---   * `EMethodAt m seed ev`'s SECOND field is the shadowing standalone's symbol (see
+--   * `EMethodAt m seed ev`'s SECOND field is the pre-pass seed symbol (see
 --     `EMethodAt` in `frontend/ast.mdk`), which `marker.collectVars` reports to
 --     `dce.declRefs` as a reference; the FIRST field is an interface METHOD name, which
---     this pass never renames.  `""` is the sentinel for "no standalone", not a name.
+--     this pass never renames.  `""` is the sentinel for "no seed", not a name.
 renameScoped rm bound (EDictAt n ev)
   | omHasKey n bound = EDictAt n ev
   | otherwise = EDictAt (renameDefName rm n) ev

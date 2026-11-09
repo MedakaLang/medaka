@@ -51,7 +51,7 @@ emitTail _ _ facts _ coreD modules2 =
   let allDecls0 = coreD ++ flatMap snd modules2
   let allDecls = dceFilter allDecls0
   -- #686: this is the DEBUG probe, so serialize in the faithful nested-route
-  -- projection (RKey/RLocal element+impl dicts).  Every golden-producing caller
+  -- projection (RKey element+impl dicts).  Every golden-producing caller
   -- serializes through `cprogramToSexp`'s default mode instead, so the committed
   -- core_ir_sexp/snapshot corpus stays byte-identical.
   putStr

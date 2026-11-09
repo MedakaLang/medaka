@@ -742,9 +742,7 @@ isCompareMethod m = contains m ["eq", "lt", "gt", "lte", "gte"]
 -- at this site (recovered by `ifaceParamMonos`), or the singleton result mono when
 -- the caller has none.  A general winner's word is its own key, so the
 -- dictionary names the instance actually selected.  `None` when no row is selected:
--- the arg-position caller then stamps no route word.  A definer-shadow site reaches
--- that stamp and is restamped `RLocal` afterwards by `resolveRLocalSites`
--- (`moduleStampOrder`).
+-- the arg-position caller then stamps no route word.
 --
 -- An ambiguous method goal is the boundary verdict's to reject (`goalReach`, through
 -- `rejectUndeterminedVectors`): the occurrence's obligation carries the vector selected
@@ -1158,8 +1156,6 @@ siteMentionsHead heads (SKArg _ full omitted) =
 siteMentionsHead _ (SKOp _) = False
 siteMentionsHead heads (SKPredicateOp _ predicate) =
   monosMentionHead heads predicate.predicateArguments
-siteMentionsHead heads (SKRLocal _ _ monos _ vecs) =
-  monosMentionHead heads monos || vectorsMentionHead heads vecs
 
 monosMentionHead : OrdMap Unit -> List Mono -> Bool
 monosMentionHead heads monos = any (monoMentionsHead heads) monos
@@ -1221,8 +1217,6 @@ siteRequests mctx name m (SKArg _ full omitted) =
 siteRequests _ name m (SKOp _) = [ByMethod name [m]]
 siteRequests _ _ _ (SKPredicateOp _ predicate) =
   [ByIface predicate.predicateInterface predicate.predicateArguments]
-siteRequests _ _ _ (SKRLocal _ _ monos ifaces vecs) =
-  slotRequests monos ifaces vecs
 
 -- One request per dictionary slot, on the slot's recorded vector, or on its own type
 -- when it has none (`routesOfMonosTopV`).
@@ -1927,8 +1921,7 @@ entailInst sx name m encl useScope tag (EKArg fullMono omitted) =
     g :: _ => g
     [] => m
   -- No instance answers the vector: the site keeps no route word, and its
-  -- obligation is the verdict.  A standalone occurrence that reaches here is
-  -- restamped `RLocal` (`resolveRLocalSites`).
+  -- obligation is the verdict.
   let word = match siteKey
     Some routeKey =>
       RKey routeKey [] (selectedCallSupers sx name selected encl useScope goals)

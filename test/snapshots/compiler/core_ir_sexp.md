@@ -1,5 +1,5 @@
 # META
-source_lines=637
+source_lines=622
 stages=DESUGAR,MARK
 # SOURCE
 import types.symbol_origins.{SymbolOrigin(..), CoreSymbolOrigins(..)}
@@ -74,7 +74,7 @@ addrSexp AGlobal = "AGlobal"
 -- Every serializer that can reach `routeSexp` takes one.
 --
 -- FAITHFUL-ROUTE mode (#686): `faithfulRoutes = True` makes `routeSexp` emit
--- `RKey`/`RLocal`'s nested `List Route` — the element/impl dicts — which the golden
+-- `RKey`'s nested `List Route` — the element/impl dicts — which the golden
 -- projection deliberately drops.  Without it a null element route
 -- (`RKey "List" [RNone]`) and a resolved one (`RKey "List" [RKey "Int" []]`)
 -- serialize IDENTICALLY, so the typed-IR dump the docs bill as the highest-value
@@ -109,21 +109,6 @@ routeSexp m (RKey k ds sups) =
     node "RKey" [escStr k]
 routeSexp _ (RDict d) = node "RDict" [escStr d]
 routeSexp _ (RDictFwd d) = node "RDictFwd" [escStr d]
--- S-1: the dict list is DROPPED in the DEFAULT projection, exactly as RKey's nested
--- requires-routes are — the S-expr form is a debug/golden projection, not a faithful
--- round-trip of the route.  Keeping it lossy holds every core_ir_sexp golden
--- byte-identical across the S-1 route widening.  The faithful arm (above/below) is
--- gated behind `SexpMode.faithfulRoutes` so ONLY the debug probe pays the widening.
-routeSexp m (RLocal "" ds) =
-  if m.faithfulRoutes then
-    node "RLocal" [escStr "", slist (map (routeSexp m) ds)]
-  else
-    "RLocal"
-routeSexp m (RLocal s ds) =
-  if m.faithfulRoutes then
-    node "RLocal" [escStr s, slist (map (routeSexp m) ds)]
-  else
-    node "RLocal" [escStr s]
 routeSexp _ (RScalar s) = node "RScalar" [escStr s]
 routeSexp m (RProj r path) =
   node "RProj" (routeSexp m r :: map intToString path)
@@ -668,8 +653,6 @@ manifestStringSexp = option "none" (value => node "some" [escStr value])
 (DFunDef false "routeSexp" ((PVar "m") (PCon "RKey" (PVar "k") (PVar "ds") (PVar "sups"))) (EIf (EFieldAccess (EVar "m") "faithfulRoutes") (EApp (EApp (EVar "node") (ELit (LString "RKey"))) (EListLit (EApp (EVar "escStr") (EVar "k")) (EApp (EVar "slist") (EApp (EApp (EVar "map") (EApp (EVar "routeSexp") (EVar "m"))) (EVar "ds"))) (EApp (EVar "slist") (EApp (EApp (EVar "map") (EApp (EVar "routeSexp") (EVar "m"))) (EVar "sups"))))) (EApp (EApp (EVar "node") (ELit (LString "RKey"))) (EListLit (EApp (EVar "escStr") (EVar "k"))))))
 (DFunDef false "routeSexp" (PWild (PCon "RDict" (PVar "d"))) (EApp (EApp (EVar "node") (ELit (LString "RDict"))) (EListLit (EApp (EVar "escStr") (EVar "d")))))
 (DFunDef false "routeSexp" (PWild (PCon "RDictFwd" (PVar "d"))) (EApp (EApp (EVar "node") (ELit (LString "RDictFwd"))) (EListLit (EApp (EVar "escStr") (EVar "d")))))
-(DFunDef false "routeSexp" ((PVar "m") (PCon "RLocal" (PLit (LString "")) (PVar "ds"))) (EIf (EFieldAccess (EVar "m") "faithfulRoutes") (EApp (EApp (EVar "node") (ELit (LString "RLocal"))) (EListLit (EApp (EVar "escStr") (ELit (LString ""))) (EApp (EVar "slist") (EApp (EApp (EVar "map") (EApp (EVar "routeSexp") (EVar "m"))) (EVar "ds"))))) (ELit (LString "RLocal"))))
-(DFunDef false "routeSexp" ((PVar "m") (PCon "RLocal" (PVar "s") (PVar "ds"))) (EIf (EFieldAccess (EVar "m") "faithfulRoutes") (EApp (EApp (EVar "node") (ELit (LString "RLocal"))) (EListLit (EApp (EVar "escStr") (EVar "s")) (EApp (EVar "slist") (EApp (EApp (EVar "map") (EApp (EVar "routeSexp") (EVar "m"))) (EVar "ds"))))) (EApp (EApp (EVar "node") (ELit (LString "RLocal"))) (EListLit (EApp (EVar "escStr") (EVar "s"))))))
 (DFunDef false "routeSexp" (PWild (PCon "RScalar" (PVar "s"))) (EApp (EApp (EVar "node") (ELit (LString "RScalar"))) (EListLit (EApp (EVar "escStr") (EVar "s")))))
 (DFunDef false "routeSexp" ((PVar "m") (PCon "RProj" (PVar "r") (PVar "path"))) (EApp (EApp (EVar "node") (ELit (LString "RProj"))) (EBinOp "::" (EApp (EApp (EVar "routeSexp") (EVar "m")) (EVar "r")) (EApp (EApp (EVar "map") (EVar "intToString")) (EVar "path")))))
 (DTypeSig true "callModeSexp" (TyFun (TyCon "CallMode") (TyCon "String")))
@@ -836,8 +819,6 @@ manifestStringSexp = option "none" (value => node "some" [escStr value])
 (DFunDef false "routeSexp" ((PVar "m") (PCon "RKey" (PVar "k") (PVar "ds") (PVar "sups"))) (EIf (EFieldAccess (EVar "m") "faithfulRoutes") (EApp (EApp (EVar "node") (ELit (LString "RKey"))) (EListLit (EApp (EVar "escStr") (EVar "k")) (EApp (EVar "slist") (EApp (EApp (EMethodRef "map") (EApp (EVar "routeSexp") (EVar "m"))) (EVar "ds"))) (EApp (EVar "slist") (EApp (EApp (EMethodRef "map") (EApp (EVar "routeSexp") (EVar "m"))) (EVar "sups"))))) (EApp (EApp (EVar "node") (ELit (LString "RKey"))) (EListLit (EApp (EVar "escStr") (EVar "k"))))))
 (DFunDef false "routeSexp" (PWild (PCon "RDict" (PVar "d"))) (EApp (EApp (EVar "node") (ELit (LString "RDict"))) (EListLit (EApp (EVar "escStr") (EVar "d")))))
 (DFunDef false "routeSexp" (PWild (PCon "RDictFwd" (PVar "d"))) (EApp (EApp (EVar "node") (ELit (LString "RDictFwd"))) (EListLit (EApp (EVar "escStr") (EVar "d")))))
-(DFunDef false "routeSexp" ((PVar "m") (PCon "RLocal" (PLit (LString "")) (PVar "ds"))) (EIf (EFieldAccess (EVar "m") "faithfulRoutes") (EApp (EApp (EVar "node") (ELit (LString "RLocal"))) (EListLit (EApp (EVar "escStr") (ELit (LString ""))) (EApp (EVar "slist") (EApp (EApp (EMethodRef "map") (EApp (EVar "routeSexp") (EVar "m"))) (EVar "ds"))))) (ELit (LString "RLocal"))))
-(DFunDef false "routeSexp" ((PVar "m") (PCon "RLocal" (PVar "s") (PVar "ds"))) (EIf (EFieldAccess (EVar "m") "faithfulRoutes") (EApp (EApp (EVar "node") (ELit (LString "RLocal"))) (EListLit (EApp (EVar "escStr") (EVar "s")) (EApp (EVar "slist") (EApp (EApp (EMethodRef "map") (EApp (EVar "routeSexp") (EVar "m"))) (EVar "ds"))))) (EApp (EApp (EVar "node") (ELit (LString "RLocal"))) (EListLit (EApp (EVar "escStr") (EVar "s"))))))
 (DFunDef false "routeSexp" (PWild (PCon "RScalar" (PVar "s"))) (EApp (EApp (EVar "node") (ELit (LString "RScalar"))) (EListLit (EApp (EVar "escStr") (EVar "s")))))
 (DFunDef false "routeSexp" ((PVar "m") (PCon "RProj" (PVar "r") (PVar "path"))) (EApp (EApp (EVar "node") (ELit (LString "RProj"))) (EBinOp "::" (EApp (EApp (EVar "routeSexp") (EVar "m")) (EVar "r")) (EApp (EApp (EMethodRef "map") (EVar "intToString")) (EVar "path")))))
 (DTypeSig true "callModeSexp" (TyFun (TyCon "CallMode") (TyCon "String")))

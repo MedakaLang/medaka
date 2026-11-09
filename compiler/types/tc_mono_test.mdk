@@ -10,14 +10,18 @@ import test.{
   expectEach,
   expectEqual,
   expectFalse,
+  expectLessThan,
+  expectGreaterThan,
   expectNotEqual,
   expectTrue,
 }
-import frontend.ast.{TyConOrigin(..)}
+import frontend.ast.{TyConOrigin(..), Ty(..)}
 import types.effect_rows.{pureRow}
 import types.repr.{Mono(..), Tyvar(..), ppMono, tupleSpine}
 import types.tc_mono.{
   abstractSlotIds,
+  tyAppSpine,
+  tyVarNames,
   anyMember,
   arrowArity,
   cohApply,
@@ -401,3 +405,51 @@ test "two id lists meet when they share a member" = expectAll [
   expectFalse (anyContainsI [] [1]),
   expectFalse (anyContainsI [1] []),
 ]
+
+test "type syntax traversals preserve occurrence and argument order" =
+  let a = TyVar "a"
+  let b = TyVar "b"
+  let nested = TyApp (TyApp a b) (TyFun a b)
+  let (head, args) = tyAppSpine nested
+  let wrapped =
+    TyQual
+      (TyNamed
+        "ignored"
+        (TyEffect [] ["ignored"] (TyConstrained [] (TyTuple [nested, a])))
+        None)
+      []
+      None
+  expectAll [
+    expectEqual ["a", "b", "a", "b", "a"] (tyVarNames wrapped),
+    expectEqual ["a"] (tyVarNames head),
+    expectEqual [["b"], ["a", "b"]] (map tyVarNames args),
+    expectEqual 0 (length (snd (tyAppSpine a))),
+    expectEqual [] (tyVarNames (TyRow [] ["ignored"] None)),
+  ]
+
+extern allocBytes : Unit -> <IO> Float
+
+typeSyntaxSpine : Int -> Ty
+typeSyntaxSpine n = fold (t _ => TyApp t (TyVar "a")) (TyVar "head") [1..=n]
+
+typeSyntaxAllocation : (Ty -> Int) -> Int -> <IO> Float
+typeSyntaxAllocation size n =
+  let t = typeSyntaxSpine n
+  let before = allocBytes ()
+  let count = size t
+  let bytes = allocBytes () - before
+  if count < n then panic "type syntax traversal lost elements" else bytes
+
+test "type syntax traversals allocate linearly on application spines" =
+  let names t = length (tyVarNames t)
+  let args t = length (snd (tyAppSpine t))
+  let smallNames = typeSyntaxAllocation names 256
+  let largeNames = typeSyntaxAllocation names 1024
+  let smallArgs = typeSyntaxAllocation args 256
+  let largeArgs = typeSyntaxAllocation args 1024
+  expectAll [
+    expectGreaterThan 0.0 smallNames,
+    expectGreaterThan 0.0 smallArgs,
+    expectLessThan (smallNames * 6.0 + 4096.0) largeNames,
+    expectLessThan (smallArgs * 6.0 + 4096.0) largeArgs,
+  ]

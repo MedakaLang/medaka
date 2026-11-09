@@ -1,0 +1,18 @@
+-- L2 rung 2 over rung 4: the own method `size` beats the wildcard-imported standalone,
+-- so `size 3` is the Int impl's 103, never the standalone's 4
+import impprov.*
+
+interface Sizeable a where
+  size : a -> Int
+
+data Box = Box Int
+
+impl Sizeable Box where
+  size (Box n) = n
+
+impl Sizeable Int where
+  size n = n + 100
+
+main =
+  println (size (Box 3))
+  println (size 3)

@@ -89,24 +89,6 @@ enterStampCtx saved ctx =
   let s = ctx.scModuleCtx
   moduleCtxFrom False s s saved s
 
--- Bug C: importer-shadow method names → their IMPORTED STANDALONE scheme (e.g.
--- `eval/eval.mdk`'s imported `add` → `U64 -> U64 -> U64`, which `Num.add` shadows).
--- env1 rebinds these names to the polymorphic
--- INTERFACE-METHOD scheme (so a genuine method call types polymorphically), which
--- loses the standalone's concrete argument and result types — typing `add x y : a`
--- (a free) instead of `U64`, so a downstream `debug` dispatches on the
--- ungrounded type and renders garbage.  inferAppExpr's standalone-shadow arm reads
--- THIS to recover the standalone result type when the receiver has no impl.
--- Populated per module
--- in checkModuleFullImpl from seedVars (the import seed, pre-rebind).
-
--- Bug C: the impl key table for the CURRENT module's full impl universe, stashed at
--- module start so inferAppExpr's standalone-shadow arm can ask, DURING inference,
--- whether a concrete receiver head has an impl of the method's interface (the static
--- analogue of resolveRLocalSite's post-inference check, but needed eagerly so the
--- call's RESULT type unifies against the standalone — not the method scheme — before
--- a downstream `debug` dispatches on it).  Set in checkModuleFullImpl from implDecls.
-
 -- Persistent per-run universe accumulators for the multi-module path. The
 -- four core accumulators grow ONE module at a time, appended in
 -- checkBodyImpl's Module arm and consumed by MEMBERSHIP/EXISTENCE/by-unique-
@@ -114,9 +96,10 @@ enterStampCtx saved ctx =
 -- byte-identical to rebuilding over the full universe. They survive
 -- per-module `freshModuleCtx`, are cleared per RUN by `mintGraphCtx`,
 -- and are seeded by the core pass.
---   * interface-method names (buildDefinerShadows / buildStandaloneShadows): not an
---     accumulator; `methodNameDeclaredAt` reads `deMethods` at the reader's ordinal.
---   * top-level funDef name SET (buildStandaloneShadows' importedFns)
+--   * interface-method names: not an accumulator; `methodCandsAt` reads
+--     `deMethods` at the reader's ordinal.
+--   * top-level funDef name SET (`universeFunNamesRef`; persisted in the
+--     interface, read by no checker)
 --     (Do not add an impl KEY-BUCKET accumulator beside this list: all three
 --     boolean existence reads read the graph-global `bodyImplEnvRef` instead
 --     (`ieImplExistsForHead`), and a cumulative topological PREFIX is the wrong
@@ -166,13 +149,6 @@ enterStampCtx saved ctx =
 -- reader refreshes them); only the count shifts (registered once, not per
 -- module), invisible via ppMono/ppScheme normalization. Survive per-module
 -- `freshModuleCtx`; cleared per RUN by `mintGraphCtx`.
---
--- Constrained-receiver arm: the `=>`-constraint variables of the top-level
--- group currently being inferred, as (interface name, the constraint's
--- instantiated mono). Held in the group's `GroupCtx`, which processSCC mints
--- after preunifySigsEx and hands to inferMembers in the env's `DynCtx`. Read by
--- definerReceiverIsDictVar to dispatch a definer-shadow occurrence through the
--- dict rather than treat it as a standalone.
 
 -- C5: method name → dispatch-arg index, built graph-wide from ALL interface decls
 -- (so a PRELUDE method like Foldable's `toList` — absent from a user module's own
@@ -192,34 +168,6 @@ enterStampCtx saved ctx =
 -- module cannot name is unreachable by construction rather than merely unqueried.
 -- Survives per-module `freshModuleCtx`; cleared per
 -- RUN by `mintGraphCtx`; seeded by the core pass (also Module mode).
--- C5: arg-position method occurrences whose name is a standalone-shadow, recorded
--- UNGATED (the ordinary arg-stamp machinery is emit-path-only, but eval also
--- arg-tag-dispatches and panics on a receiver with no impl — box's `toList b`).
--- Each entry is (name, route ref, the discriminating-argument mono CELL);
--- resolveRLocalSites reads the cell post-inference and stamps RLocal when the
--- receiver grounds to a head with no impl.
--- Reset by `freshModuleCtx`.
--- (name, routeRef, receiverMono, mangledSym, forceLocal) — mangledSym (P0-18) is the
--- mangled standalone symbol read off the marked route at record time; resolveRLocalSite
--- stamps `RLocal mangledSym` for a no-impl receiver.  "" on the un-mangled path.
--- P0-20: forceLocal — the definer-shadow APP path (inferDefinerShadowApp) has ALREADY
--- committed the site's TYPE to the standalone's scheme, so its route is not open to
--- re-derivation: post-inference the receiver can ground to a head that HAS an impl (Num
--- defaulting on an unsignatured standalone) and resolveRLocalSite would dispatch a site
--- typed as the standalone — check says one thing, the binary does another.  True pins
--- the route to RLocal.  recordRLocalSite (value position / importer shadows) pushes
--- False and keeps the per-receiver re-derivation.
--- The dict monos and ifaces are the SHADOWING STANDALONE's own `=>`-constraint
--- slots (slot-parallel, expanded-supers, from shadowStandaloneDicts), carried here so
--- the stamp can turn them into dict Routes.  They are read INSIDE resolveRLocalSites
--- via routesOfMonosTop — a PURE function of the union-find-solved monos — rather than
--- pushed through pendingDictApps, because resolveRLocalSites runs BEFORE
--- resolveDictApps in elabModuleStamp: routing them through pendingDictApps would read
--- `[]` and reproduce the S-1 bug with more code.  This way the fix is ordering-immune
--- and the route has a single writer.  Empty for an unconstrained standalone.
--- These fields now live in `PendingEntry`'s `SKRLocal` kind (the mangled symbol,
--- the force-local flag, the dict monos and the dict ifaces);
--- the name/route/receiver-mono/enclosing-fn are the shared PendingEntry fields.
 
 -- INITIAL construction only, exactly as `initialGraphCtx` is: a driver that never
 -- calls `buildDeclEnvs` reads an empty graph, on which every `declEnvsOrdOf`
@@ -367,8 +315,6 @@ initialGraphCtx ctors run = GraphCtx {
   argDispatchIdxByIdRef = Ref [],
   dictEligibleRef = Ref [],
   dictEligibleSetRef = Ref omEmpty,
-  mangledShadowMapRef = Ref [],
-  mangledFunDefsPresentRef = Ref False,
   builtinExternNamesRef = Ref omEmpty,
   promotionHarvestRef = Ref [],
   mainSchemeRef = Ref None,
@@ -854,8 +800,6 @@ freshModuleCells seed mid = ModuleCells {
   dataParamRowAtomsRef = Ref [],
   aliasTableRef = Ref [],
   numLitFromIntAnchorRef = Ref None,
-  definerShadowNamesRef = Ref omEmpty,
-  definerShadowSigsRef = Ref omEmpty,
   bodyImplEnvRef = Ref emptyImplEnv,
   methodAliasEntriesRef = Ref omEmpty,
   methodScopeCtxRef = Ref None,
@@ -1026,7 +970,6 @@ freshGrantState _ = GrantState {
   gsBodies = Ref Tip,
   gsLastInst = Ref None,
   gsLastMethodInst = Ref None,
-  gsLastStandalone = Ref None,
   gsSourceless = Ref Tip,
   gsTakers = Ref omEmpty,
   gsFresh = Ref 0,

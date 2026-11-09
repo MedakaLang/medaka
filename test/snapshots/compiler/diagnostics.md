@@ -1,5 +1,5 @@
 # META
-source_lines=3294
+source_lines=3293
 stages=DESUGAR,MARK
 # SOURCE
 import support.diag_codes.{DiagCode(..)}
@@ -2694,7 +2694,6 @@ runBuildWarnCodes : List DiagCode
 runBuildWarnCodes = [
   coherenceWarnCode,
   WPreludeMethodShadow,
-  WImportMethodShadow,
 ]
 
 export
@@ -3704,7 +3703,7 @@ checkJsonLoadErr target src _ le = match loadErrorSite target le
 (DTypeSig true "coherenceWarnCode" (TyCon "DiagCode"))
 (DFunDef false "coherenceWarnCode" () (EVar "WIncomparableImpls"))
 (DTypeSig true "runBuildWarnCodes" (TyApp (TyCon "List") (TyCon "DiagCode")))
-(DFunDef false "runBuildWarnCodes" () (EListLit (EVar "coherenceWarnCode") (EVar "WPreludeMethodShadow") (EVar "WImportMethodShadow")))
+(DFunDef false "runBuildWarnCodes" () (EListLit (EVar "coherenceWarnCode") (EVar "WPreludeMethodShadow")))
 (DTypeSig true "isCoherenceWarn" (TyFun (TyCon "Diag") (TyCon "Bool")))
 (DFunDef false "isCoherenceWarn" ((PCon "Diag" (PCon "SevWarning") (PCon "Coded" (PVar "c")) PWild PWild PWild PWild)) (EApp (EApp (EVar "elem") (EVar "c")) (EVar "runBuildWarnCodes")))
 (DFunDef false "isCoherenceWarn" (PWild) (EVar "False"))
@@ -4227,7 +4226,7 @@ checkJsonLoadErr target src _ le = match loadErrorSite target le
 (DTypeSig true "coherenceWarnCode" (TyCon "DiagCode"))
 (DFunDef false "coherenceWarnCode" () (EVar "WIncomparableImpls"))
 (DTypeSig true "runBuildWarnCodes" (TyApp (TyCon "List") (TyCon "DiagCode")))
-(DFunDef false "runBuildWarnCodes" () (EListLit (EVar "coherenceWarnCode") (EVar "WPreludeMethodShadow") (EVar "WImportMethodShadow")))
+(DFunDef false "runBuildWarnCodes" () (EListLit (EVar "coherenceWarnCode") (EVar "WPreludeMethodShadow")))
 (DTypeSig true "isCoherenceWarn" (TyFun (TyCon "Diag") (TyCon "Bool")))
 (DFunDef false "isCoherenceWarn" ((PCon "Diag" (PCon "SevWarning") (PCon "Coded" (PVar "c")) PWild PWild PWild PWild)) (EApp (EApp (EDictApp "elem") (EVar "c")) (EVar "runBuildWarnCodes")))
 (DFunDef false "isCoherenceWarn" (PWild) (EVar "False"))

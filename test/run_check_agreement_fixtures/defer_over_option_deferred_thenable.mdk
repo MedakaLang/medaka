@@ -1,0 +1,9 @@
+-- `defer` over `Option`: `Option` is a `Thenable` but not a `DeferredThenable`, so
+-- the chain is refused with the `DeferredThenable` message (#4964).
+f : Option Int
+f = defer
+  x <- Some 1
+  pure x
+
+main : Unit
+main = ()

@@ -1074,10 +1074,6 @@ displayIsPrelude : TcEnv -> Bool
 displayIsPrelude env =
   not (lookupLocalFlag env "display")
     && isNone (lookupStandaloneValue env "display")
-    && not
-      (omHasKey
-        "display"
-        env.teDyn.dcModule.mcCells.definerShadowNamesRef.value)
     && (match methodEntryHere env.teDyn.dcModule "display"
       Some (iface, _, _, _) => isPreludeDisplayIface iface
       None => False)

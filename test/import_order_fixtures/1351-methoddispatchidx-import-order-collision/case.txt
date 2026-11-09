@@ -12,8 +12,7 @@ index 0; `zmodI.IZ.mth : Int -> b -> Int` puts it at index 1 and carries the
 program's only impl (`impl IZ String`); `fmodI.mth : String -> Int -> Int` is an
 unrelated standalone with the same bare name, required so the occurrence routes
 through `methodDispatchIdx` at all (see the must-fail fixture's `claim.txt` "TRAP"
-note -- `recordRLocalSite` only reads the table when a standalone of the same bare
-name is in scope).
+note).
 
 `main.mdk` has three top-level import clauses (fmodI, amodI, zmodI), so this gate's
 permuter tries all 3! = 6 orderings.

@@ -53,7 +53,7 @@ import types.tc_env.{
   lastComponent,
   lookupCtor,
   lookupLocalFlag,
-  lookupStandaloneVar,
+  lookupStandaloneValue,
   lookupVar,
   ordOfIndex,
   removeAllS,
@@ -320,12 +320,16 @@ test "extendVars binds each name and the later pair of a repeated name wins" =
     expectEqual "Bool" (schemeText (lookupVar env "b")),
   ]
 
+standaloneScheme : TcEnv -> String -> Option Scheme
+standaloneScheme env name =
+  map (v => v.vsScheme) (lookupStandaloneValue env name)
+
 test "a plain extension is not a standalone binding, and a term binding is" =
   let plain = extendVar (freshEnv ()) "f" intScheme
   let term = extendTermBindings (freshEnv ()) [("f", intScheme)]
   expectAll [
-    expectEqual "<none>" (schemeText (lookupStandaloneVar plain "f")),
-    expectEqual "Int" (schemeText (lookupStandaloneVar term "f")),
+    expectEqual "<none>" (schemeText (standaloneScheme plain "f")),
+    expectEqual "Int" (schemeText (standaloneScheme term "f")),
     expectEqual "Int" (schemeText (lookupVar term "f")),
   ]
 
@@ -333,9 +337,9 @@ test "a later plain binder replaces a standalone entry whole" =
   let term = extendTermBindings (freshEnv ()) [("f", intScheme)]
   let shadowed = extendVar term "f" boolScheme
   expectAll [
-    expectEqual "<none>" (schemeText (lookupStandaloneVar shadowed "f")),
+    expectEqual "<none>" (schemeText (standaloneScheme shadowed "f")),
     expectEqual "Bool" (schemeText (lookupVar shadowed "f")),
-    expectEqual "Int" (schemeText (lookupStandaloneVar term "f")),
+    expectEqual "Int" (schemeText (standaloneScheme term "f")),
   ]
 
 test "a local binder is flagged local, replaces the outer scheme, and leaves the outer env alone" =
