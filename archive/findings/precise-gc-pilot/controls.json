@@ -1,0 +1,130 @@
+[
+  {
+    "fixture": "records",
+    "mutation": "none",
+    "opt": "0",
+    "exit": 0,
+    "stdout": "42\n",
+    "stderr": ""
+  },
+  {
+    "fixture": "records",
+    "mutation": "none",
+    "opt": "2",
+    "exit": 0,
+    "stdout": "42\n",
+    "stderr": ""
+  },
+  {
+    "fixture": "records",
+    "mutation": "roots",
+    "opt": "0",
+    "exit": -11,
+    "stdout": "",
+    "stderr": ""
+  },
+  {
+    "fixture": "records",
+    "mutation": "roots",
+    "opt": "2",
+    "exit": -11,
+    "stdout": "",
+    "stderr": ""
+  },
+  {
+    "fixture": "records",
+    "mutation": "reloads",
+    "opt": "0",
+    "exit": 97,
+    "stdout": "",
+    "stderr": "GC pilot: root or field is not a managed record base\n"
+  },
+  {
+    "fixture": "records",
+    "mutation": "reloads",
+    "opt": "2",
+    "exit": 97,
+    "stdout": "",
+    "stderr": "GC pilot: root or field is not a managed record base\n"
+  },
+  {
+    "fixture": "records",
+    "mutation": "layout",
+    "opt": "0",
+    "exit": 0,
+    "stdout": "42\n",
+    "stderr": ""
+  },
+  {
+    "fixture": "records",
+    "mutation": "layout",
+    "opt": "2",
+    "exit": 0,
+    "stdout": "42\n",
+    "stderr": ""
+  },
+  {
+    "fixture": "graph",
+    "mutation": "none",
+    "opt": "0",
+    "exit": 0,
+    "stdout": "42\n",
+    "stderr": ""
+  },
+  {
+    "fixture": "graph",
+    "mutation": "none",
+    "opt": "2",
+    "exit": 0,
+    "stdout": "42\n",
+    "stderr": ""
+  },
+  {
+    "fixture": "graph",
+    "mutation": "roots",
+    "opt": "0",
+    "exit": -11,
+    "stdout": "",
+    "stderr": ""
+  },
+  {
+    "fixture": "graph",
+    "mutation": "roots",
+    "opt": "2",
+    "exit": -11,
+    "stdout": "",
+    "stderr": ""
+  },
+  {
+    "fixture": "graph",
+    "mutation": "reloads",
+    "opt": "0",
+    "exit": 97,
+    "stdout": "",
+    "stderr": "GC pilot: root or field is not a managed record base\n"
+  },
+  {
+    "fixture": "graph",
+    "mutation": "reloads",
+    "opt": "2",
+    "exit": 97,
+    "stdout": "",
+    "stderr": "GC pilot: root or field is not a managed record base\n"
+  },
+  {
+    "fixture": "graph",
+    "mutation": "layout",
+    "opt": "0",
+    "exit": -11,
+    "stdout": "",
+    "stderr": ""
+  },
+  {
+    "fixture": "graph",
+    "mutation": "layout",
+    "opt": "2",
+    "exit": -11,
+    "stdout": "",
+    "stderr": ""
+  }
+]

@@ -103,6 +103,132 @@ constructor applied to False. Baseline source: `9a18bc00d1f7d95fed423ded8876048e
 This is a traversal-time improvement (11.1× at N=2048), with about 1% more
 allocation from the branch-row adapter and bucket reversals. It is a witness-path
 microbenchmark, not a whole-compiler latency claim.
+## 2026-11-09 — Precise relocation pilot: reject early shadow-root lowering
+
+**Recommendation: retain Boehm and do not extend this pilot into a production
+collector. Preserve allocation elimination before choosing a precise-root ABI.**
+The lifetime evidence below still motivates a nursery. This experiment identifies
+a compiler integration cost that the allocator-only headroom experiment omitted:
+explicit roots introduced before LLVM optimization can prevent allocations from
+being eliminated at all. This is a rejection of the measured lowering, not of
+precise or generational GC. No source-language or ownership-annotation changes
+were needed.
+
+The archived [experiment.patch](../archive/findings/precise-gc-pilot/experiment.patch)
+applies to `1365f981bb12488ace6a62dd7659a8cb5f0390e6`. It changes the existing LLVM
+emitter behind a default-off flag, with a validator admitting only typed,
+prelude-free Int/Bool values, immutable records, plain lets, conditionals and
+saturated calls in an acyclic function graph. Every accepted expression is an
+odd immediate or an exact managed-record base. Function frames hold initialized
+tagged root slots; values are reloaded after possible collections and temporary
+roots are cleared at expression-scope exit. The C runtime copies between two
+semispaces and traces the declared record payload, excluding its scalar header.
+It is a single-mutator correctness prototype, without generations, mutation
+barriers, FFI support, recursion or production allocation fast paths. The patch
+is evidence, **not an active compiler feature**.
+
+### Correctness and controls
+
+Two compiler-generated fixtures return the independently expected `42` at both
+`-O0` and `-O2` while collecting on every allocation and protecting the evacuated
+semispace. They exercise earlier arguments surviving later argument allocations,
+both conditional branches, aliases, returned references, and a parent retaining
+children across a later allocation. Removing root stores or reloads fails on
+both fixtures; skipping the first traced field fails on the parent–child graph
+fixture. The simpler fixture does **not** detect that layout mutation, which is
+why the graph fixture is separate. See
+[controls.json](../archive/findings/precise-gc-pilot/controls.json).
+
+A C driver calls the compiled kernel 1,000 times with varying inputs. In a 4 KiB
+semispace it survives **7,000 forced collections**, returns checksum `251432`,
+and reports a 64-byte maximum copied live set. Frame balance is checked at
+program return. Twelve unsupported-program controls reject before emitting LLVM,
+including recursion, mutual recursion, globals, closures, and unsupported values
+inside unused functions and untaken branches. These are bounded source cases,
+not proof over arbitrary malformed Core. Valgrind Memcheck reports zero errors
+and no leaked malloc blocks for the positive graph case. The mmap semispaces are
+also explicitly unmapped. Clang 21's ASan runtime was unavailable; no ASan result
+is claimed.
+
+### Cost of the compiler integration
+
+Clang 21.1.8 compiles all measured kernels at `-O2`, without LTO. A common C loop
+calls the compiled Medaka kernel with `n = i % 256`; the semantic answer is
+`2*n + 2`. The kernel's linkage alone is changed from internal to external for
+this harness. Callgrind 3.24 measures only that loop, excluding process startup
+and output. The totals below are for 200,000 calls; the 20,000-call controls show
+the same scaling. `totals:` is used from Callgrind's output: its `summary:` is
+zero after the stop-instrumentation request and is not the measured total.
+
+| LLVM optimization allowed | Ordinary Boehm | Rooted Boehm control | Rooted copying prototype |
+|---|---:|---:|---:|
+| Ordinary inlining | 3,600,018 Ir | 194,146,284 Ir | 203,253,021 Ir |
+| All five Medaka functions marked `noinline` in both arms | 130,346,284 Ir | 211,346,284 Ir | 220,453,021 Ir |
+
+The ordinary optimized kernel allocates **zero** objects: LLVM reduces it to
+scalar arithmetic. Both rooted variants retain seven allocations per call.
+Separate counted-allocation controls confirm this, rather than inferring it
+only from assembly. That makes the first row an allocation-elimination failure
+case, not a meaningful collector ranking. The copying prototype costs 56.46
+times as many instructions on this deliberately small control.
+
+The second row prevents cross-function elimination in both arms: each performs
+seven allocations, requesting 136 bytes per call. Rooted Boehm uses **62.1% more
+instructions**, and rooted copying **69.1% more**, than ordinary Boehm. The rooted
+Boehm control maintains the same frame chain but delegates allocation to the
+ordinary allocator. Its delta includes changes to generated code and inhibited
+optimizations, not merely instructions storing roots. Copying versus rooted
+Boehm additionally changes metadata, checks, zeroing, statistics and collection.
+
+Boehm has a pinned 2 GiB initial heap and performs no collection **inside the
+measured loop**; its initialization collection happens before instrumentation.
+Copying uses a 1 MiB semispace, performs 47 collections and copies 1,504 bytes in
+the 200,000-call run. Its recorded maximum live set at those collections is only
+32 bytes. These heap settings and this tiny live set do not establish a memory
+footprint comparison or predict compiler/LSP performance. The prototype roots
+scalar SSA values too, allocates unique slots without reuse, and retains lexical
+values longer than a last-use analysis would. None of these results is a lower
+bound on the cost of a tuned collector. Raw measurements and executable hashes
+are in [benchmark.json](../archive/findings/precise-gc-pilot/benchmark.json).
+
+### Decision and reproduction
+
+Do not spend the next slice adding closures, mutation or a nursery to this
+lowering. First establish whether Medaka can preserve managed-reference identity
+through optimization and introduce relocation tracking late enough to retain
+allocation elimination. LLVM's documented approach optimizes an abstract
+managed-pointer representation before explicitly lowering relocation, and advises
+running `RewriteStatepointsForGC` late. It also documents the per-call cost of
+shadow stacks. Those are supporting design constraints, not evidence that
+statepoints are a drop-in fix for Medaka's current tagged `i64` ABI. See
+[LLVM 21 statepoints](https://releases.llvm.org/21.1.0/docs/Statepoints.html) and
+[LLVM 21 GC integration](https://releases.llvm.org/21.1.0/docs/GarbageCollection.html).
+
+The next decision should be about that representation and lowering contract,
+with the allocation-free control preserved and the surviving-allocation control
+paying for live roots. It does not require another complete collector. Continue
+measured allocation elimination under Boehm in parallel. A production replacement
+still needs representative workloads and the earlier CPU/memory acceptance bar.
+
+To replay, prepare a separate worktree at the pinned base, apply the archived
+patch, and perform **two** `FORCE_EMITTER_REBUILD=1 make medaka` rebuilds. Then run:
+
+```sh
+CC=clang python3 /path/to/evidence/reproduce.py --root /path/to/patched/worktree --work /empty/scratch/directory
+```
+
+The [replay tool](../archive/findings/precise-gc-pilot/reproduce.py) requires Clang
+21, Boehm development files and Valgrind with its headers. It builds the typed
+probe, emits the fixtures, checks relocation and refusals, and repeats all
+instruction and allocation-count controls. It never patches source or switches
+branches. These archived manual experiment tools are not CI gates. The recorded
+run is Linux x86-64; no macOS execution result is claimed.
+
+Validation: two forced compiler rebuilds, followed by a rebuilt typed probe and
+a complete replay, passed. The experimental compiler also passed C3a and C3b
+byte-for-byte self-compilation. The ordinary benchmark LLVM matched the existing
+typed emitter's output byte-for-byte. The final evidence-only change restores
+all production compiler/runtime source; the archived patch still applies cleanly.
 
 ## 2026-11-09 — Allocation lifetime and allocator headroom
 
