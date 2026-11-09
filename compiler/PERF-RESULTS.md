@@ -28,6 +28,141 @@ gate state, and the numbers (min-of-N, single-threaded, quiet machine).
 
 ---
 
+## 2026-11-09 — Late statepoints need a tail-call compatibility boundary
+
+**Recommendation: keep late statepoints as the leading research direction, but
+resolve tail lowering before widening the generic compiler pilot. Keep production
+Boehm.** LLVM 21.1.8 preserves the tested self recursion when O2 first turns it
+into a loop. A `musttail` call that reaches statepoint rewriting instead produces
+invalid IR. Mutual and indirect calls without `musttail` compile, but lose their
+tail jumps and grow the stack. This is an experimental integration blocker, not
+a regression in the unchanged production compiler.
+
+Medaka's [native contract](../docs/spec/EMITTER-SEMANTICS.md) guarantees constant
+stack for self tail calls and accepted tail recursion modulo constructors (TRMC),
+but does not promise general mutual/indirect TCO. The matrix establishes the
+boundary for these particular self-recursive fixtures; it does not establish
+compatibility for every guaranteed form, and does not exercise TRMC.
+
+### Compilation and stack safety
+
+The [generator](../archive/findings/tail-call-statepoints/generate.py) produces
+hand-authored LLVM with scalar or one-word generic arguments, direct self,
+mutual and indirect calls, and either optimizer-derived tail calls or explicit
+`musttail`. Entry and worker modules are optimized separately, then LLVM-linked
+before statepoint rewriting. This prevents cross-module inlining from hiding
+the mutual/indirect boundary. It is not a separately linked native-object ABI
+test. The indirect call uses an opaque code pointer; it does not implement
+Medaka's full closure ABI. The logical value is unchanged through the recursive
+chain, while its physical address changes during moving collection.
+
+Of [30 compilation arms](../archive/findings/tail-call-statepoints/builds.json),
+25 compile and five late-statepoint arms refuse verification: mutual and indirect
+`musttail` for both value kinds, plus generic self `musttail` when IR loop
+optimization is disabled. All ordinary arms compile. The seven-line
+[minimal reproducer](../archive/findings/tail-call-statepoints/musttail.ll) is
+accepted ordinarily and emits a jump; rewriting reports
+`cannot guarantee tail call due to mismatched varargs`.
+
+LLVM's pass copies the original tail-call kind onto a variadic, token-returning
+statepoint, then extracts its result. That does not satisfy the ordinary
+`musttail` signature/return constraints.
+([LLVM 21.1.8 rewrite source](https://github.com/llvm/llvm-project/blob/llvmorg-21.1.8/llvm/lib/Transforms/Scalar/RewriteStatepointsForGC.cpp),
+[LLVM 21 call contract](https://releases.llvm.org/21.1.0/docs/LangRef.html#call-instruction))
+The [diagnostic](../archive/findings/tail-call-statepoints/musttail-rejection.txt)
+and ordinary/late assembly are archived beside the reproducer.
+
+For generic heap arguments, measured managed stack span at each worker poll is:
+
+| Shape | Ordinary, depth 8 / 32 | Late statepoints, depth 8 / 32 |
+|---|---:|---:|
+| Self | 64 / 64 B | 80 / 80 B |
+| Mutual | 64 / 64 B | 336 / 1,104 B |
+| Indirect | 64 / 64 B | 352 / 1,120 B |
+
+This measures boundary stack pointer minus managed worker stack pointer, excluding
+the C poll/collector frames; it is not process peak stack usage. Mutual and
+indirect late arms add 32 bytes per recursive hop. The
+[deep matrix](../archive/findings/tail-call-statepoints/deep.json) runs 38 Boehm
+cases at 500,000 steps under a 256 KiB stack limit: 26 pass and 12 overflow as
+expected, including deliberate non-tail controls. Three additional late-copying
+self-loop cases pass 50,000 steps and 50,001 collections with constant measured
+span (64 B scalar; 80 B generic immediate/heap).
+
+### Relocation and failure controls
+
+All [159 shallow cases](../archive/findings/tail-call-statepoints/correctness.json)
+pass across depths 0, 8 and 32, ordinary Boehm, statepoint Boehm and statepoint
+copying arms. Each result is checked individually. A returning outer caller
+retains a separate heap object across the entire recursive chain, so worker-local
+roots alone cannot make the test pass. The copying arm collects at every worker
+poll, uses 4 KiB semispaces and protects evacuated space. Allocations do not force
+collection in this experiment.
+
+The constant-immediate branch uncovered another ABI requirement: LLVM infers a
+null synthetic base for an immediate at a mixed immediate/object phi. The earlier
+experimental walker rejects this base. A scratch-only adaptation preserves the
+null base and derived offset; it still rejects null heap fields. This convention
+must be covered by a future generic-value ABI, beyond the preceding dynamic-input
+experiment.
+
+All [11 failure controls](../archive/findings/tail-call-statepoints/controls.json)
+fail as required: disabled forwarding, omitted older caller roots and stale SSA
+uses for all three call shapes, plus the old walker's constant-base rejection and
+the adapted walker's null-heap-field rejection. Memcheck reports zero errors and
+no live malloc blocks for the
+[self](../archive/findings/tail-call-statepoints/self-memcheck.log) and
+[mutual](../archive/findings/tail-call-statepoints/mutual-memcheck.log) copying runs.
+The walker retains its Linux x86-64 SysV, non-PIE, single-mutator, fixed-frame and
+RSP-spill restrictions; exceptions, FFI and arbitrary closure layouts remain open.
+
+### Instruction cost
+
+Callgrind measures 200,000 entries at depth 8 (nine polls each), with a pinned
+2 GiB Boehm initial heap. The cost executables use the same LLVM objects as the
+correctness arm but an empty out-of-line C poll, without stack instrumentation.
+Costs include the C entry loop, bridge and counted production allocator; startup
+and output are excluded. Generic values are heap objects in this table.
+
+| Shape / value | Ordinary Ir | Late-statepoint Ir | Change | Allocations, either arm |
+|---|---:|---:|---:|---:|
+| Self / scalar | 36,630,233 | 36,430,233 | −0.55% | 200,000 |
+| Self / generic | 53,451,190 | 57,251,190 | +7.11% | 400,000 |
+| Mutual / scalar | 55,430,233 | 60,030,233 | +8.30% | 200,000 |
+| Mutual / generic | 72,251,190 | 72,651,190 | +0.55% | 400,000 |
+| Indirect / scalar | 59,630,233 | 64,830,233 | +8.72% | 200,000 |
+| Indirect / generic | 76,651,190 | 82,051,190 | +7.04% | 400,000 |
+
+The [24 cost runs](../archive/findings/tail-call-statepoints/benchmark.json) include
+20,000-entry controls. Mutual generic's small instruction increase hides its
+linear stack growth: instruction cost alone cannot establish stack safety. These
+are kernel costs, not isolated root-intrinsic costs or whole-compiler results.
+No allocation reduction, RSS improvement or copying throughput claim follows.
+
+### Next proof and reproduction
+
+Before extending compiler metadata, prove a bounded lowering that preserves
+guaranteed tail transfers and relocation of both callee arguments and roots in
+older returning callers. Deterministic self-tail-to-loop lowering may cover part
+of the contract; surviving `musttail` transfers need an explicit solution. Do not
+silently drop `musttail` or classify a collecting callee as GC-leaf to bypass the
+rewrite. These are compiler/runtime obligations, requiring no user ownership or
+lifetime syntax. This checkpoint does not select or implement that solution.
+
+At recorded base `faa486a75511050b68fad434cd2713a4ac94d458`, with this directory
+available, replay without a compiler patch or rebuild:
+
+```sh
+python3 /absolute/path/to/evidence/archive/findings/tail-call-statepoints/reproduce.py \
+  --root /absolute/path/to/medaka \
+  --work /var/tmp/medaka-scratch/tail-call-replay
+```
+
+The driver requires an empty work directory, checks the runtime hash and LLVM 21
+tools, and runs compilation, correctness, deep-stack, mutation, Callgrind and
+Memcheck checks. [manifest.json](../archive/findings/tail-call-statepoints/manifest.json)
+records versions and source/artifact hashes. A clean end-to-end replay passed.
+
 ## 2026-11-09 — Generic values survive opaque calls and moving collection
 
 **Recommendation: retain late statepoints as the leading investigation, with a

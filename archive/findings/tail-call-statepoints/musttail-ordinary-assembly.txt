@@ -1,0 +1,7 @@
+
+/var/tmp/medaka-scratch/gc-tailcall-replay/musttail-ordinary.o:	file format elf64-x86-64
+
+Disassembly of section .text:
+
+0000000000000000 <forward>:
+       0: e9 00 00 00 00               	jmp	0x5 <forward+0x5>

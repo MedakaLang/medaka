@@ -1,0 +1,362 @@
+[
+  {
+    "name": "self-scalar-auto-O2",
+    "kind": "scalar",
+    "shape": "self",
+    "mode": "ordinary",
+    "sha256": "da7d26ebfb4ca0854b24605a738f20370f4f821f0875f6297a9def6a20204636",
+    "iterations": 20000,
+    "depth": 8,
+    "heap": 0,
+    "Ir": 3677179,
+    "stats": {
+      "continuations": 0,
+      "allocations": 20000
+    }
+  },
+  {
+    "name": "self-scalar-auto-O2",
+    "kind": "scalar",
+    "shape": "self",
+    "mode": "ordinary",
+    "sha256": "da7d26ebfb4ca0854b24605a738f20370f4f821f0875f6297a9def6a20204636",
+    "iterations": 200000,
+    "depth": 8,
+    "heap": 0,
+    "Ir": 36630233,
+    "stats": {
+      "continuations": 0,
+      "allocations": 200000
+    }
+  },
+  {
+    "name": "self-scalar-auto-O2",
+    "kind": "scalar",
+    "shape": "self",
+    "mode": "late",
+    "sha256": "fafa86008489d326d92f0704d35bfd74068943649503af31687a415efb9e640a",
+    "iterations": 20000,
+    "depth": 8,
+    "heap": 0,
+    "Ir": 3657179,
+    "stats": {
+      "continuations": 0,
+      "allocations": 20000
+    }
+  },
+  {
+    "name": "self-scalar-auto-O2",
+    "kind": "scalar",
+    "shape": "self",
+    "mode": "late",
+    "sha256": "fafa86008489d326d92f0704d35bfd74068943649503af31687a415efb9e640a",
+    "iterations": 200000,
+    "depth": 8,
+    "heap": 0,
+    "Ir": 36430233,
+    "stats": {
+      "continuations": 0,
+      "allocations": 200000
+    }
+  },
+  {
+    "name": "self-generic-auto-O2",
+    "kind": "generic",
+    "shape": "self",
+    "mode": "ordinary",
+    "sha256": "5156c6d5914815d4520a47aca3ab1a19bef5de636df724ee8daa3a22fdafea69",
+    "iterations": 20000,
+    "depth": 8,
+    "heap": 1,
+    "Ir": 5356696,
+    "stats": {
+      "continuations": 0,
+      "allocations": 40000
+    }
+  },
+  {
+    "name": "self-generic-auto-O2",
+    "kind": "generic",
+    "shape": "self",
+    "mode": "ordinary",
+    "sha256": "5156c6d5914815d4520a47aca3ab1a19bef5de636df724ee8daa3a22fdafea69",
+    "iterations": 200000,
+    "depth": 8,
+    "heap": 1,
+    "Ir": 53451190,
+    "stats": {
+      "continuations": 0,
+      "allocations": 400000
+    }
+  },
+  {
+    "name": "self-generic-auto-O2",
+    "kind": "generic",
+    "shape": "self",
+    "mode": "late",
+    "sha256": "94ba0a401a90bf5464b82c5d5ae5affaf4087f91a78806960e92572970e4163b",
+    "iterations": 20000,
+    "depth": 8,
+    "heap": 1,
+    "Ir": 5736696,
+    "stats": {
+      "continuations": 0,
+      "allocations": 40000
+    }
+  },
+  {
+    "name": "self-generic-auto-O2",
+    "kind": "generic",
+    "shape": "self",
+    "mode": "late",
+    "sha256": "94ba0a401a90bf5464b82c5d5ae5affaf4087f91a78806960e92572970e4163b",
+    "iterations": 200000,
+    "depth": 8,
+    "heap": 1,
+    "Ir": 57251190,
+    "stats": {
+      "continuations": 0,
+      "allocations": 400000
+    }
+  },
+  {
+    "name": "mutual-scalar-auto-O2",
+    "kind": "scalar",
+    "shape": "mutual",
+    "mode": "ordinary",
+    "sha256": "57452c1cf16b64785a13e73a0a9ae88fbc66dc8815727b6702b0cacaa87a8085",
+    "iterations": 20000,
+    "depth": 8,
+    "heap": 0,
+    "Ir": 5557179,
+    "stats": {
+      "continuations": 0,
+      "allocations": 20000
+    }
+  },
+  {
+    "name": "mutual-scalar-auto-O2",
+    "kind": "scalar",
+    "shape": "mutual",
+    "mode": "ordinary",
+    "sha256": "57452c1cf16b64785a13e73a0a9ae88fbc66dc8815727b6702b0cacaa87a8085",
+    "iterations": 200000,
+    "depth": 8,
+    "heap": 0,
+    "Ir": 55430233,
+    "stats": {
+      "continuations": 0,
+      "allocations": 200000
+    }
+  },
+  {
+    "name": "mutual-scalar-auto-O2",
+    "kind": "scalar",
+    "shape": "mutual",
+    "mode": "late",
+    "sha256": "2b6ac78a81318c81af99fc9f3df1c3fd9e523637ecfc4b5f0ad71d8c5ffe073b",
+    "iterations": 20000,
+    "depth": 8,
+    "heap": 0,
+    "Ir": 6017179,
+    "stats": {
+      "continuations": 0,
+      "allocations": 20000
+    }
+  },
+  {
+    "name": "mutual-scalar-auto-O2",
+    "kind": "scalar",
+    "shape": "mutual",
+    "mode": "late",
+    "sha256": "2b6ac78a81318c81af99fc9f3df1c3fd9e523637ecfc4b5f0ad71d8c5ffe073b",
+    "iterations": 200000,
+    "depth": 8,
+    "heap": 0,
+    "Ir": 60030233,
+    "stats": {
+      "continuations": 0,
+      "allocations": 200000
+    }
+  },
+  {
+    "name": "mutual-generic-auto-O2",
+    "kind": "generic",
+    "shape": "mutual",
+    "mode": "ordinary",
+    "sha256": "7fe2da4807350d608f01d937d059d6ab2017c0a77855549362ba790a6e3f0ec6",
+    "iterations": 20000,
+    "depth": 8,
+    "heap": 1,
+    "Ir": 7236696,
+    "stats": {
+      "continuations": 0,
+      "allocations": 40000
+    }
+  },
+  {
+    "name": "mutual-generic-auto-O2",
+    "kind": "generic",
+    "shape": "mutual",
+    "mode": "ordinary",
+    "sha256": "7fe2da4807350d608f01d937d059d6ab2017c0a77855549362ba790a6e3f0ec6",
+    "iterations": 200000,
+    "depth": 8,
+    "heap": 1,
+    "Ir": 72251190,
+    "stats": {
+      "continuations": 0,
+      "allocations": 400000
+    }
+  },
+  {
+    "name": "mutual-generic-auto-O2",
+    "kind": "generic",
+    "shape": "mutual",
+    "mode": "late",
+    "sha256": "caa969625745c03f4f34ed6060baf8bdfef5a98ba2641173ac3b83f9fca8fcc6",
+    "iterations": 20000,
+    "depth": 8,
+    "heap": 1,
+    "Ir": 7276696,
+    "stats": {
+      "continuations": 0,
+      "allocations": 40000
+    }
+  },
+  {
+    "name": "mutual-generic-auto-O2",
+    "kind": "generic",
+    "shape": "mutual",
+    "mode": "late",
+    "sha256": "caa969625745c03f4f34ed6060baf8bdfef5a98ba2641173ac3b83f9fca8fcc6",
+    "iterations": 200000,
+    "depth": 8,
+    "heap": 1,
+    "Ir": 72651190,
+    "stats": {
+      "continuations": 0,
+      "allocations": 400000
+    }
+  },
+  {
+    "name": "indirect-scalar-auto-O2",
+    "kind": "scalar",
+    "shape": "indirect",
+    "mode": "ordinary",
+    "sha256": "42f19dfd5cf2ea2a1b8ef5ee009ee17f0d2f9c7e84b7320b2993c3ef1ff3e2bb",
+    "iterations": 20000,
+    "depth": 8,
+    "heap": 0,
+    "Ir": 5977179,
+    "stats": {
+      "continuations": 0,
+      "allocations": 20000
+    }
+  },
+  {
+    "name": "indirect-scalar-auto-O2",
+    "kind": "scalar",
+    "shape": "indirect",
+    "mode": "ordinary",
+    "sha256": "42f19dfd5cf2ea2a1b8ef5ee009ee17f0d2f9c7e84b7320b2993c3ef1ff3e2bb",
+    "iterations": 200000,
+    "depth": 8,
+    "heap": 0,
+    "Ir": 59630233,
+    "stats": {
+      "continuations": 0,
+      "allocations": 200000
+    }
+  },
+  {
+    "name": "indirect-scalar-auto-O2",
+    "kind": "scalar",
+    "shape": "indirect",
+    "mode": "late",
+    "sha256": "ffdb5e4ad28ec1affb16315ac9fc87568d1a2f7fcc42f01c8e78e722531808d4",
+    "iterations": 20000,
+    "depth": 8,
+    "heap": 0,
+    "Ir": 6497179,
+    "stats": {
+      "continuations": 0,
+      "allocations": 20000
+    }
+  },
+  {
+    "name": "indirect-scalar-auto-O2",
+    "kind": "scalar",
+    "shape": "indirect",
+    "mode": "late",
+    "sha256": "ffdb5e4ad28ec1affb16315ac9fc87568d1a2f7fcc42f01c8e78e722531808d4",
+    "iterations": 200000,
+    "depth": 8,
+    "heap": 0,
+    "Ir": 64830233,
+    "stats": {
+      "continuations": 0,
+      "allocations": 200000
+    }
+  },
+  {
+    "name": "indirect-generic-auto-O2",
+    "kind": "generic",
+    "shape": "indirect",
+    "mode": "ordinary",
+    "sha256": "611436f98f111db18b431b284b7a92118bce58b856895bed92c063670ce029a5",
+    "iterations": 20000,
+    "depth": 8,
+    "heap": 1,
+    "Ir": 7676696,
+    "stats": {
+      "continuations": 0,
+      "allocations": 40000
+    }
+  },
+  {
+    "name": "indirect-generic-auto-O2",
+    "kind": "generic",
+    "shape": "indirect",
+    "mode": "ordinary",
+    "sha256": "611436f98f111db18b431b284b7a92118bce58b856895bed92c063670ce029a5",
+    "iterations": 200000,
+    "depth": 8,
+    "heap": 1,
+    "Ir": 76651190,
+    "stats": {
+      "continuations": 0,
+      "allocations": 400000
+    }
+  },
+  {
+    "name": "indirect-generic-auto-O2",
+    "kind": "generic",
+    "shape": "indirect",
+    "mode": "late",
+    "sha256": "4e1b5902a038ee14845f47289bc4f2d127f7e81022744c708fb78cfbc0ff4d16",
+    "iterations": 20000,
+    "depth": 8,
+    "heap": 1,
+    "Ir": 8216696,
+    "stats": {
+      "continuations": 0,
+      "allocations": 40000
+    }
+  },
+  {
+    "name": "indirect-generic-auto-O2",
+    "kind": "generic",
+    "shape": "indirect",
+    "mode": "late",
+    "sha256": "4e1b5902a038ee14845f47289bc4f2d127f7e81022744c708fb78cfbc0ff4d16",
+    "iterations": 200000,
+    "depth": 8,
+    "heap": 1,
+    "Ir": 82051190,
+    "stats": {
+      "continuations": 0,
+      "allocations": 400000
+    }
+  }
+]
