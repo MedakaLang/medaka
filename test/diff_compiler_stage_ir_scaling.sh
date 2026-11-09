@@ -471,7 +471,7 @@ stage_symbol() {
 # Independent vectors pin both layers and the distinct driver parser entries.
 [ "$(stage_symbol frontend.parser parse)" = 'mdk.user.6d3636373236663665373436353665363432653730363137323733363537325f5f7061727365' ] || { echo 'FAIL: parse symbol vector'; exit 1; }
 [ "$(stage_symbol frontend.parser parseResult)" = 'mdk.user.6d3636373236663665373436353665363432653730363137323733363537325f5f7061727365526573756c74' ] || { echo 'FAIL: parseResult symbol vector'; exit 1; }
-# mangleUnits is a thin wrapper inlined into its caller; this callee has no other caller.
+# mangleUnitsEv is the entry every emit driver calls.
 STAGE_SYMS="parse=$(stage_symbol frontend.parser parse) \
 exhaust=$(stage_symbol frontend.exhaust checkGuardExhaustivenessWith) \
 desugar=$(stage_symbol frontend.desugar desugar) \

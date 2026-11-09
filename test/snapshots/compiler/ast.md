@@ -1584,8 +1584,8 @@ noBinderId = BinderId "" (0 - 1)
 -- The identity is what lets every engine keep two interfaces' same-spelled
 -- methods apart at one dispatch tag (#1265, #1619): the route alone names a
 -- type, never an interface.  The node
--- itself carries no route: its three cells are the method name, the pre-pass seed
--- and the `EvId` that addresses that cell, and a reader reaches the routes by
+-- itself carries no route: its two cells are the method name and the `EvId`
+-- that addresses that cell, and a reader reaches the routes by
 -- looking the id up (`evMethodRoutesIn`, `compiler/types/route_key.mdk`).  One node
 -- can be the destination of zero goals (the
 -- unbound-method recovery arm writes a final route without pushing one) or three

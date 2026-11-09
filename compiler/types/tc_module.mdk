@@ -2116,7 +2116,7 @@ appendUniverseAccums gctx prog =
       ++ argDispatchIndicesById prog
   -- No impl universe is grown here: the Module arm's `obUniv` projects stage K's `IE` at the
   -- reader's ordinal (`ieUniverseAt`), so this function no longer answers "what impls exist"
-  -- at all; every line here is an interface/method/name-side accumulator.  Do not add an
+  -- at all; every line here is an interface/method accumulator.  Do not add an
   -- impl accumulator — `IE` is the one answer, and a second one is design law L1's
   -- divergence.
   ()
