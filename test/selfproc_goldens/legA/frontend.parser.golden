@@ -446,6 +446,7 @@ postfixTailR : Expr -> ParseContext -> Int -> PR Expr
 prescanError : String -> (Unit -> SourceIndex) -> Array Token -> Array Int -> Array Int -> Option ParseError
 prescanErrorPairs : String -> List Token -> List (Int, Int) -> Option ParseError
 prescanErrorPairsWithIndex : String -> List Token -> List (Int, Int) -> (Unit -> SourceIndex) -> Option ParseError
+prescanErrorWithEnds : String -> (Unit -> SourceIndex) -> Array Token -> Array Int -> (Unit -> Array Int) -> Option ParseError
 productAxes : Bool -> ParserE <> (List (String, EffParamTy))
 productAxesMore : Bool -> ParserE <> (List (String, EffParamTy))
 productAxesMoreFor : Bool -> Token -> Token -> ParserE <> (List (String, EffParamTy))
@@ -471,7 +472,7 @@ reservedIdentKeyword : Token -> Option String
 reservedKeywordMsg : String -> ParseDiagnosticKind
 reservedOrPatFail : Token -> ParserE <> Pat
 resultDecls : Array Token -> PR (List Decl) -> List Decl
-resultDeclsResult : ParseContext -> String -> (Unit -> SourceIndex) -> Array Token -> Array Int -> Array Int -> Int -> PR (List Decl) -> Result ParseError (List Decl)
+resultDeclsResult : ParseContext -> String -> (Unit -> SourceIndex) -> Array Token -> Array Int -> (Unit -> Array Int) -> Int -> PR (List Decl) -> Result ParseError (List Decl)
 rngPatRest : Lit -> ParserE <> Lit -> Token -> ParserE <> Pat
 sameLineWhereIfaceMsg : ParseDiagnosticKind
 sameLineWhereImplMsg : ParseDiagnosticKind

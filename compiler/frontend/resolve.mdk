@@ -2240,13 +2240,15 @@ buildEnv runtimeDecls preludeDecls prog internalGuard =
   let pIfaces = whenL seed (interfaceList preludeDecls)
   let pValues = whenL seed (preludeValueNames preludeDecls)
   let pFieldOwners = whenL seed (fieldOwnersOf preludeDecls)
+  let owners = pFieldOwners ++ fieldOwnersOf prog
+  let ownValues = userValueNames prog
   let uIfaces = interfaceList prog
   let imported =
     importedNames prog
       ++ whenL seed (coreAliasImports (coreAliasableValues preludeDecls) prog)
   let valuesM =
     omFromNames
-      (externNames runtimeDecls ++ pValues ++ userValueNames prog ++ imported)
+      (externNames runtimeDecls ++ pValues ++ ownValues ++ imported)
       omEmpty
   let typesM =
     omFromNames
@@ -2259,9 +2261,9 @@ buildEnv runtimeDecls preludeDecls prog internalGuard =
     values = valuesM,
     types = typesM,
     ctors = ctorsM,
-    fields = map fst pFieldOwners ++ map fst (fieldOwnersOf prog),
-    fieldOwners = pFieldOwners ++ fieldOwnersOf prog,
-    fieldOwnersIdx = buildFieldOwnerIndex (pFieldOwners ++ fieldOwnersOf prog),
+    fields = map fst owners,
+    fieldOwners = owners,
+    fieldOwnersIdx = buildFieldOwnerIndex owners,
     interfaces = map fst pIfaces ++ map fst uIfaces,
     ifaceMethods = pIfaces ++ uIfaces,
     effects = effectNames prog,
@@ -2277,7 +2279,7 @@ buildEnv runtimeDecls preludeDecls prog internalGuard =
     internalGuard = omFromNames internalGuard omEmpty,
     sugValuesMemo = Ref None,
     sugTypesMemo = Ref None,
-    localValues = omFromNames (userValueNames prog) omEmpty,
+    localValues = omFromNames ownValues omEmpty,
   }
 
 whenL : Bool -> List a -> List a
@@ -4238,11 +4240,13 @@ buildEnvMM ps known prog internalGuard =
   let pFieldOwners = whenL seed ps.psFieldOwners
   let uIfaces = interfaceList prog
   let adds = collectImports known prog
+  let owners = pFieldOwners ++ fieldOwnersOf prog ++ adds.iaFieldOwners
+  let ownValues = userValueNames prog
   let baseIfaces = map fst pIfaces ++ map fst uIfaces ++ adds.iaIfaces
   let impIfaceMethods = importedIfaceMethods known prog
   let impEffects = importedEffects known prog
   let impModValues = importedModuleValueSets known prog
-  let valuesM = omFromNames (userValueNames prog ++ adds.iaValues) (if seed then
+  let valuesM = omFromNames (ownValues ++ adds.iaValues) (if seed then
     ps.psValuesM
   else
     ps.psExternsM)
@@ -4266,14 +4270,9 @@ buildEnvMM ps known prog internalGuard =
     values = valuesM,
     types = typesM,
     ctors = ctorsM,
-    fields =
-      map fst pFieldOwners
-        ++ map fst (fieldOwnersOf prog)
-        ++ map fst adds.iaFieldOwners,
-    fieldOwners = pFieldOwners ++ fieldOwnersOf prog ++ adds.iaFieldOwners,
-    fieldOwnersIdx =
-      buildFieldOwnerIndex
-        (pFieldOwners ++ fieldOwnersOf prog ++ adds.iaFieldOwners),
+    fields = map fst owners,
+    fieldOwners = owners,
+    fieldOwnersIdx = buildFieldOwnerIndex owners,
     interfaces = baseIfaces,
     ifaceMethods = pIfaces ++ uIfaces ++ impIfaceMethods,
     effects = effectNames prog ++ impEffects,
@@ -4289,7 +4288,7 @@ buildEnvMM ps known prog internalGuard =
     internalGuard = omFromNames internalGuard omEmpty,
     sugValuesMemo = Ref None,
     sugTypesMemo = Ref None,
-    localValues = omFromNames (userValueNames prog) omEmpty,
+    localValues = omFromNames ownValues omEmpty,
   }
   (env, adds.iaErrors ++ importOwnNameErrors scope)
 

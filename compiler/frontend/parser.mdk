@@ -4946,8 +4946,8 @@ parseSourcePairsWithIndex : String ->
 parseSourcePairsWithIndex src tokList offPairs index =
   let toks = arrayFromList tokList
   let offs = arrayFromList (map fst offPairs)
-  let ends = arrayFromList (map snd offPairs)
-  match prescanError src index toks offs ends
+  let ends () = arrayFromList (map snd offPairs)
+  match prescanErrorWithEnds src index toks offs ends
     Some e => Err (parseErrorDiagnostic e)
     None =>
       let ctx = newParseContext src toks (arrayFromList offPairs)
@@ -4963,17 +4963,17 @@ parseSourcePairsWithIndex src tokList offPairs index =
                 index
                 toks
                 offs
-                ends
+                (ends ())
                 (stringLength src)
                 pos))
         PErr f pos =>
           Err
             (parseErrorDiagnostic
-              (mkLocated src index toks offs ends (failProblem f) pos))
+              (mkLocated src index toks offs (ends ()) (failProblem f) pos))
         PFatal f pos =>
           Err
             (parseErrorDiagnostic
-              (mkLocated src index toks offs ends (failProblem f) pos))
+              (mkLocated src index toks offs (ends ()) (failProblem f) pos))
 
 export
 parseDeclAt : ParseContext -> Int -> PR Decl
@@ -5040,17 +5040,18 @@ resultDeclsResult : ParseContext ->
   (Unit -> SourceIndex) ->
   Array Token ->
   Array Int ->
-  Array Int ->
+  (Unit -> Array Int) ->
   Int ->
   PR (List Decl) ->
   Result ParseError (List Decl)
 resultDeclsResult _ src index toks offs ends _ (PErr f pos) =
-  Err (mkLocated src index toks offs ends (failProblem f) pos)
+  Err (mkLocated src index toks offs (ends ()) (failProblem f) pos)
 resultDeclsResult _ src index toks offs ends _ (PFatal f pos) =
-  Err (mkLocated src index toks offs ends (failProblem f) pos)
+  Err (mkLocated src index toks offs (ends ()) (failProblem f) pos)
 resultDeclsResult ctx src index toks offs ends srcLen (POk ds pos)
   | isEofTok (peekTok toks pos) = Ok ds
-  | otherwise = Err (deepenLeftover ctx src index toks offs ends srcLen pos)
+  | otherwise =
+    Err (deepenLeftover ctx src index toks offs (ends ()) srcLen pos)
 
 deepenLeftover : ParseContext ->
   String ->
@@ -5229,6 +5230,16 @@ prescanError : String ->
   Array Int ->
   Option ParseError
 prescanError src index toks offs ends =
+  prescanErrorWithEnds src index toks offs (() => ends)
+
+-- End offsets are needed only when a diagnostic is located, not by the scan.
+prescanErrorWithEnds : String ->
+  (Unit -> SourceIndex) ->
+  Array Token ->
+  Array Int ->
+  (Unit -> Array Int) ->
+  Option ParseError
+prescanErrorWithEnds src index toks offs ends =
   stageBump "parse.prescan"
   map ParseError (prescanDiagnostic index toks offs ends (stringLength src))
 
@@ -5244,13 +5255,12 @@ prescanErrorPairsWithIndex : String ->
   List (Int, Int) ->
   (Unit -> SourceIndex) ->
   Option ParseError
-prescanErrorPairsWithIndex src tokList offPairs index =
-  prescanError
-    src
-    index
-    (arrayFromList tokList)
-    (arrayFromList (map fst offPairs))
-    (arrayFromList (map snd offPairs))
+prescanErrorPairsWithIndex src tokList offPairs index = prescanErrorWithEnds
+  src
+  index
+  (arrayFromList tokList)
+  (arrayFromList (map fst offPairs))
+  (() => arrayFromList (map snd offPairs))
 
 -- Shared body of `parseResult` / `parseLocatedResult`: the pre-scans, then the
 -- grammar, over an ALREADY-tokenized stream.  Split out so the located entry
@@ -5264,9 +5274,9 @@ parseResultWith : ParseMode ->
 parseResultWith mode src tokList offList =
   let toks = arrayFromList tokList
   let offs = arrayFromList (map fst offList)
-  let ends = arrayFromList (map snd offList)
+  let ends () = arrayFromList (map snd offList)
   let index () = indexSource src
-  match prescanError src index toks offs ends
+  match prescanErrorWithEnds src index toks offs ends
     Some e => Err e
     None =>
       let ctx = newParseContextWith mode src toks (arrayFromList offList)

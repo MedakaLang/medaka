@@ -28,6 +28,55 @@ gate state, and the numbers (min-of-N, single-threaded, quiet machine).
 
 ---
 
+## 2026-11-09 — Share resolver inputs and defer parser diagnostic arrays
+
+Two additional removals of repeated or unused computation, based on source
+`9bca8ac95` (the witness-bucket change above is already present). Native probes use
+clang 21.1.8, the default build optimization and a 2 GiB initial GC heap.
+
+**Resolver:** both `buildEnv` and `buildEnvMM` now derive their field-owner rows
+once for the field list, ownership list and ownership index, and share the
+extraction of their own value names. The probe parses N declarations of the form
+`data R1 = { field1 : Int, other1 : Int }`, then measures only
+`resolveProgram [] [] decls`. Both versions return zero diagnostics.
+
+| Records | Before bytes | After bytes | Reduction |
+|---|---:|---:|---:|
+| 250 | 1869328 | 1635952 | 12.5% |
+| 500 | 3968128 | 3501376 | 11.8% |
+| 1000 | 8468592 | 7539184 | 11.0% |
+| 2000 | 18038880 | 16184144 | 10.3% |
+
+**Parser:** successful strict parses and pre-scans no longer build a list and
+array of token-end offsets. These are derived only when locating a diagnostic;
+both pre-scan failures and grammar failures still receive the same offsets. The
+probe measures `parseSource` on N bindings of the form `f1 x = x + 1`, checking
+that exactly N declarations are returned.
+
+| Bindings | Before bytes | After bytes | Reduction |
+|---|---:|---:|---:|
+| 250 | 4345712 | 4278432 | 1.5% |
+| 500 | 8682400 | 8539680 | 1.6% |
+| 1000 | 17384368 | 17107152 | 1.6% |
+| 2000 | 34857424 | 34298928 | 1.6% |
+
+Valgrind 3.24 Callgrind whole-process instruction counts, including fixture
+generation and all four input sizes, independently confirm less work:
+
+| Probe | Before Ir | After Ir | Reduction |
+|---|---:|---:|---:|
+| Resolver | 356673476 | 345617071 | 3.1% |
+| Parser | 225605076 | 222425647 | 1.4% |
+
+Commands: build the probe with `./medaka build <probe> -o <binary>`, run with
+`GC_INITIAL_HEAP_SIZE=2147483648`, and count instructions with
+`valgrind --tool=callgrind --vgdb=no --callgrind-out-file=<output> <binary>`.
+Allocation is identical across three native repeats. Wall-clock samples on the
+shared host are noisy and do not establish a latency improvement for these two
+changes; these are allocation and instruction-count improvements.
+Probe sources, Callgrind profiles, mutation logs and binary hashes are retained
+at `/var/tmp/medaka-scratch/duplicate-work-9bca8ac95/`.
+
 ## 2026-11-09 — Reuse exhaustiveness witness constructor buckets
 
 `witnessSig` built `headBuckets` for coverage, then discarded the result and
