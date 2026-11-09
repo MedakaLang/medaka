@@ -113,6 +113,8 @@ patBindings : Pat -> List String
 patBoundNames : Pat -> List String
 patHasAnnot : Pat -> Bool
 patHasOr : Pat -> Bool
+patListNamesOnto : List Pat -> List String -> List String
+patNamesOnto : Pat -> List String -> List String
 patternMark : Bool -> String
 preludeAlias : String
 preludeQualified : String -> String
@@ -128,6 +130,7 @@ recFieldHasAnnot : RecPatField -> Bool
 recFieldHasOr : RecPatField -> Bool
 recFieldProduct : List RecPatField -> List (List RecPatField)
 recPatFieldNames : RecPatField -> List String
+recPatNamesOnto : List RecPatField -> List String -> List String
 requireUnresolved : String -> List Ty -> Require
 sameTyConHead : String -> TyConOrigin -> String -> TyConOrigin -> Bool
 satAdd : Int -> Int -> Int

@@ -2984,3 +2984,141 @@ The same change replaces the duplicate pattern-binder walks in `ast`, `tc_mono`
 and `private_mangle` with `ast.patBoundNames`, keeping the public adapters, and
 shares immutable extended scopes between a recursive binding's RHS and following
 body in resolve and name mangling. No mutable type-state result is cached.
+
+## 2026-11-09: linear monotype application spine collection
+
+`repr.spineParts` recursively appended each argument to the already-collected
+list. An arity-N application therefore copied N(N-1)/2 list cells. Walking
+the left spine with a cons accumulator instead collects arguments in their
+original order in O(N) time and allocation. Normalization still occurs at
+each spine node, and argument nodes are returned untouched.
+
+A native probe built `TApp` spines before measurement, then measured
+`spineParts` and consumption of the result length with `allocBytes` and
+`monotonicSec`. Both arms used the same emitter and default optimization;
+timings below are the minimum of three runs with
+`GC_INITIAL_HEAP_SIZE=2147483648`.
+
+| Arguments | Before bytes | After bytes | Before seconds | After seconds |
+|---:|---:|---:|---:|---:|
+| 1,000 | 20,176,896 | 32,768 | 0.01003 | 0.0000177 |
+| 2,000 | 80,142,592 | 61,440 | 0.03808 | 0.0000310 |
+| 4,000 | 320,256,896 | 126,976 | 0.16555 | 0.0000641 |
+
+Whole-probe Callgrind instruction counts fell from 1,068,312,877 to 9,824,852.
+The profiles and compiled probes are temporary artifacts under
+`/tmp/medaka-spine-{before,after}*`. These are isolated helper measurements;
+ordinary programs have much shorter application spines, so this is not an
+end-to-end compiler speed claim.
+
+A second native probe compiled the original helper and the replacement into
+one binary and invoked each 200,000 times per arity, consuming the returned
+length each time. At arities 0/1/2/4, allocation per call was respectively
+32/96/208/560 bytes before and 32/64/96/160 bytes after (rounded; the counter
+reports GC allocation in blocks). Observed batch times were
+6.88/10.56/28.77/61.36 ms before and 4.23/6.44/9.62/14.89 ms after. These
+single timing samples are not a budget, but show no small-case regression;
+the zero-argument case keeps the same allocation and each nonempty spine
+allocates less. Source and binary: `/tmp/medaka-spine-small/`.
+
+The sibling regression compares allocation at 256 and 1,024 arguments,
+allowing 6x growth plus 4 KiB for 4x input. It failed on the old implementation
+(21,059,744 bytes against an 8,640,832-byte envelope) and passes on the fix.
+Behavior tests cover argument order, nested arguments, zero arguments and
+normalization of links at the outer node, intermediate application and head,
+while preserving linked argument nodes.
+
+This is an implementation defect in a shared representation helper. Its
+contract is decomposition of left-associated application; no language
+semantics, inference rules, acceptance boundaries, context state or levels
+change. A larger typechecker redesign is unnecessary: every existing caller
+gets the corrected complexity through the same helper. The analogous syntax
+helper `tc_mono.tyAppSpine` already uses an accumulator. No adjacent semantic
+defect was found, and there are no newly accepted programs to exercise.
+
+## 2026-11-09: four more linear collectors, with small-case checks
+
+Four additional collectors copied growing lists at each enclosing node:
+
+1. `tc_mono.monoUnboundIds` (and its equivalent `monoTyvarIds` API),
+2. `tc_mono.monoVarCells`,
+3. `tc_mono.monoIndexEffvarIds`,
+4. `ast.patBoundNames`.
+
+Each now threads an output suffix rather than appending subtree results.
+Occurrences, including duplicates, remain in source order. The two identical
+variable-ID APIs share the implementation; they count as one optimization.
+Cells retain identity, qualifiers are transparent, and effect joins still go
+through `rowFlat`. Pattern names still read only the first or-alternative and
+include record puns and aliases. Only traversal and normalization order change:
+siblings are read right-to-left to build the same left-to-right result. The
+normalizers' only mutations are answer-preserving link compression.
+
+The probe constructs left-associated `TApp` spines with variable/effect-row
+leaves and nested `PTuple [previous, variable]` patterns before measurement.
+It consumes the result length during the measured interval. Native binaries
+before and after use the same compiler/emitter; time is min-of-three with
+`GC_INITIAL_HEAP_SIZE=2147483648`. Numbers at 1,024 occurrences:
+
+| Collector | Before bytes | After bytes | Before seconds | After seconds |
+|---|---:|---:|---:|---:|
+| Unbound variable IDs | 21,036,656 | 32,768 | 0.011417 | 0.00002091 |
+| Variable IDs, second API | 21,036,464 | 32,768 | 0.011750 | 0.00001995 |
+| Variable cells | 21,036,352 | 32,768 | 0.011920 | 0.00001843 |
+| Effect index IDs | 21,269,824 | 262,144 | 0.012144 | 0.00012695 |
+| Pattern names | 33,701,696 | 32,768 | 0.017421 | 0.00004318 |
+
+At 256/512/1,024 occurrences, after-allocation is 8/16/32 KiB for
+variable IDs, cells and names; effect IDs use 64/128/256 KiB. Baseline
+allocation grows approximately fourfold at each doubling. Callgrind over
+the entire fixed suite (small and large cases) drops from 6,367,524,087 to
+2,953,119,486 instructions. Recursive clone inclusive counts in Callgrind
+can exceed 100%; the program totals above do not double-count recursion.
+
+The common-case screen runs 100,000 calls each at sizes 0/1/2/4/8, plus
+bare leaves and a closed two-leaf arrow. Empty inputs allocate 0 bytes in
+both versions. Bare variable and pattern leaves allocate 32 bytes in both;
+an effect-row leaf allocates 256 bytes in both. Closed variable/cell walks
+remain allocation-free; the closed effect-ID arrow retains its 64-byte
+`rowFlat` cost. For two occurrences, variable IDs/cells go from 112 to 64
+bytes, effect IDs from 560 to 512, and nested pattern names from 416 to 64.
+Timings for bare leaves and closed arrows remain comparable or improve;
+the sub-millisecond 100,000-call empty cases are too small to establish a
+timing regression. No wall-clock ceilings are added.
+
+Rejected draft: mutually dependent where-local workers allocated helper
+closures on every call, adding 96 bytes for effect IDs and 112 bytes for
+pattern names even on empty inputs. Moving those workers to private module
+functions removes the regression. Permanent tests bound repeated empty/leaf
+allocation as well as scaling, so this draft cannot return unnoticed.
+
+Evidence: `/tmp/medaka-collectors/` contains the unchanged benchmark source,
+the min-of-three driver, `before` and `final` native binaries, JSON samples
+and Callgrind profiles. `after` and `after.json` retain the rejected draft.
+These measurements establish helper complexity and small-case costs, not a
+whole-compiler speedup. The sibling tests construct the same growing input
+families, making the allocation measurements repeatable without the probes.
+
+The four allocation regressions were observed failing on the old code:
+variable IDs 21,028,480 > 8,470,048 bytes; cells 21,043,008 > 8,080,960;
+effect IDs 21,299,936 > 8,562,880; pattern names 33,700,864 > 12,813,088.
+Semantic checks passed before and after. The monotype sibling also checks
+ten model properties with 100 cases each; the new AST sibling is explicitly
+enrolled in `make test`.
+
+Typechecker standing questions: these are implementation defects, not
+architectural gaps or changes to formal typing rules. The desired behavior
+is the existing structural projection, checked independently by the model
+and explicit ordering/identity fixtures. Suffix collection is the shared
+principle across the sites; adjacent identical ID APIs are consolidated
+rather than repaired separately. No inference state, generalization,
+diagnostic, acceptance boundary or downstream program behavior is widened.
+
+Whole-compiler common-case cross-check: a standalone file importing
+`list.sort`, folding tuple-pattern pairs and calling the result, checked with
+fresh binaries in the original and modified worktrees. Callgrind records
+390,298,137 instructions before and 389,453,729 after (0.22% fewer). Both use
+`MEDAKA_STRICT=1` and a pinned 2 GiB GC heap. The native wall-clock samples
+under simultaneous builds were noisier than this difference, so they do not
+establish a speedup or a slowdown. This checks the ordinary front-end path,
+including startup, rather than extrapolating from wide synthetic inputs.
