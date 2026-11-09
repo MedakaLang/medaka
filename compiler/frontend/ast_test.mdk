@@ -1,0 +1,80 @@
+import test.{
+  expectAll, expectEqual, expectGreaterThan, expectLessThan, expectAtMost
+}
+import frontend.ast.{
+  Pat(..), RecPatField(..), Ty(..), Lit(..), noDeclLoc, noBinderId,
+  patBoundNames, patBindings, recFieldBindings
+}
+
+name : String -> Pat
+name x = PVar x noDeclLoc noBinderId
+
+test "pattern names preserve source order, puns, aliases and first alternatives" =
+  let fields = [
+    RecPatField "pun" noDeclLoc noBinderId None,
+    RecPatField
+      "field"
+      noDeclLoc
+      noBinderId
+      (Some (PAs "alias" noDeclLoc noBinderId (name "inner"))),
+  ]
+  let pattern = PTuple [
+    PRec "R" fields False,
+    PCon "Wrap" [PList [name "item"]],
+    PCons (name "head") (name "tail"),
+    PAnn (POr [name "choice", name "ignored"]) (TyVar "a"),
+    POr [],
+    PWild,
+    PLit (LInt 1),
+    PRng (LInt 1) (LInt 3) True,
+  ]
+  let expected = ["pun", "alias", "inner", "item", "head", "tail", "choice"]
+  expectAll [
+    expectEqual expected (patBoundNames pattern),
+    expectEqual expected (patBindings pattern),
+    expectEqual ["pun", "alias", "inner"] (flatMap recFieldBindings fields),
+    expectEqual
+      ["same", "same"]
+      (patBoundNames (PTuple [name "same", name "same"])),
+  ]
+
+extern allocBytes : Unit -> <IO> Float
+
+patternNameAllocation : (Pat -> Pat -> Pat) -> Int -> <IO> Float
+patternNameAllocation pair n =
+  let p = fold (p _ => pair p (name "x")) PWild [1..=n]
+  let before = allocBytes ()
+  let count = length (patBoundNames p)
+  let bytes = allocBytes () - before
+  if count == n then bytes else panic "pattern traversal lost names"
+
+test "pattern name collection allocates linearly on nested tuples and cons patterns" =
+  let smallTuple = patternNameAllocation (a b => PTuple [a, b]) 256
+  let largeTuple = patternNameAllocation (a b => PTuple [a, b]) 1024
+  let smallCons = patternNameAllocation PCons 256
+  let largeCons = patternNameAllocation PCons 1024
+  expectAll [
+    expectGreaterThan 0.0 smallTuple,
+    expectGreaterThan 0.0 smallCons,
+    expectLessThan (smallTuple * 6.0 + 4096.0) largeTuple,
+    expectLessThan (smallCons * 6.0 + 4096.0) largeCons,
+  ]
+
+repeatNames : Pat -> Int -> Int -> Int
+repeatNames _ 0 count = count
+repeatNames p n count = repeatNames p (n - 1) (count + length (patBoundNames p))
+
+test "pattern names keep empty and single-variable allocation small" =
+  let leaf = name "x"
+  let beforeEmpty = allocBytes ()
+  let emptyCount = repeatNames PWild 128 0
+  let emptyBytes = allocBytes () - beforeEmpty
+  let beforeLeaf = allocBytes ()
+  let leafCount = repeatNames leaf 128 0
+  let leafBytes = allocBytes () - beforeLeaf
+  expectAll [
+    expectEqual 0 emptyCount,
+    expectEqual 128 leafCount,
+    expectAtMost 4096.0 emptyBytes,
+    expectAtMost 8192.0 leafBytes,
+  ]

@@ -1,0 +1,35 @@
+
+/var/tmp/medaka-scratch/gc-generic-final/inline-late.o:	file format elf64-x86-64
+
+Disassembly of section .text:
+
+0000000000000000 <scalar>:
+       0: 50                           	pushq	%rax
+       1: e8 00 00 00 00               	callq	0x6 <scalar+0x6>
+       6: 59                           	popq	%rcx
+       7: c3                           	retq
+       8: 0f 1f 84 00 00 00 00 00      	nopl	(%rax,%rax)
+
+0000000000000010 <immediate>:
+      10: 50                           	pushq	%rax
+      11: 48 89 3c 24                  	movq	%rdi, (%rsp)
+      15: e8 00 00 00 00               	callq	0x1a <immediate+0xa>
+      1a: 59                           	popq	%rcx
+      1b: c3                           	retq
+      1c: 0f 1f 40 00                  	nopl	(%rax)
+
+00000000000000e0 <generic_id>:
+      e0: 50                           	pushq	%rax
+      e1: 48 89 3c 24                  	movq	%rdi, (%rsp)
+      e5: e8 00 00 00 00               	callq	0xea <generic_id+0xa>
+      ea: 48 8b 04 24                  	movq	(%rsp), %rax
+      ee: 59                           	popq	%rcx
+      ef: c3                           	retq
+
+00000000000000f0 <scalar_id>:
+      f0: 53                           	pushq	%rbx
+      f1: 48 89 fb                     	movq	%rdi, %rbx
+      f4: e8 00 00 00 00               	callq	0xf9 <scalar_id+0x9>
+      f9: 48 89 d8                     	movq	%rbx, %rax
+      fc: 5b                           	popq	%rbx
+      fd: c3                           	retq

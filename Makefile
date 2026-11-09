@@ -677,6 +677,10 @@ inlang-frontend-parser-test:
 inlang-frontend-ast-codec-test:
 	./medaka test compiler/frontend/ast_codec_test.mdk
 
+## The AST sibling pins pattern-name ordering and allocation growth.
+inlang-frontend-ast-test:
+	./medaka test compiler/frontend/ast_test.mdk
+
 ## compiler/frontend/ast_walk_test.mdk is a `*_test.mdk` sibling, outside every
 ## entry's import closure ([W-MODULE-BLIND]): it is what turns a constructor
 ## missing from ast_walk's enumerations into a failure.

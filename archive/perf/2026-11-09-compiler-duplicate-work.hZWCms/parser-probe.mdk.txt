@@ -1,0 +1,19 @@
+import frontend.parser.{parseSource}
+import frontend.parse_result.{parsedDecls}
+import support.util.{joinWith}
+
+measure n =
+  let src = joinWith "\n" (map (i => "f\{intToString i} x = x + \{intToString i}") [1..=n])
+  let before = allocBytes ()
+  let started = monotonicSec ()
+  let result = parseSource src
+  let elapsed = monotonicSec () - started
+  let allocated = allocBytes () - before
+  let count = match result
+    Ok parsed => length (parsedDecls parsed)
+    Err _ => -1
+  putStrLn "\{intToString n} \{debug elapsed} \{debug allocated} \{intToString count}"
+
+main =
+  let _ = map measure [250, 500, 1000, 2000]
+  ()

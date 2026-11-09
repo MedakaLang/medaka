@@ -1,0 +1,17 @@
+import frontend.parser.{parse}
+import frontend.resolve.{resolveProgram}
+import support.util.{joinWith}
+
+measure n =
+  let src = joinWith "\n" (map (i => "data R\{intToString i} = { field\{intToString i} : Int, other\{intToString i} : Int }") [1..=n])
+  let decls = parse src
+  let before = allocBytes ()
+  let started = monotonicSec ()
+  let result = resolveProgram [] [] decls
+  let elapsed = monotonicSec () - started
+  let allocated = allocBytes () - before
+  putStrLn "\{intToString n} \{debug elapsed} \{debug allocated} \{debug (length result)}"
+
+main =
+  let _ = map measure [250, 500, 1000, 2000]
+  ()

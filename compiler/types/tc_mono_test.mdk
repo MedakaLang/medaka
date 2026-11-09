@@ -6,11 +6,13 @@
 
 import list.{lookup, nub, zip}
 import test.{
+  Expectation,
   expectAll,
   expectEach,
   expectEqual,
   expectFalse,
   expectLessThan,
+  expectAtMost,
   expectGreaterThan,
   expectNotEqual,
   expectTrue,
@@ -20,7 +22,9 @@ import frontend.ast.{
   patBindings, recFieldBindings, noBinderId
 }
 import types.tc_test_support.{at, pvar}
-import types.effect_rows.{pureRow}
+import types.effect_rows.{EffRow(..), Effvar(..), pureRow}
+import types.effect_authority.{Authority(..)}
+import types.effect_domain.{Param(..)}
 import types.repr.{Mono(..), Tyvar(..), ppMono, tupleSpine}
 import types.tc_mono.{
   abstractSlotIds,
@@ -38,6 +42,10 @@ import types.tc_mono.{
   monoClosed,
   monoSameGiven,
   monoUnboundIds,
+  monoTyvarIds,
+  monoVarCells,
+  monoIndexEffvarIds,
+  tyvarId,
   nthFunDomain,
   oblArgKey,
   peelArrows,
@@ -485,3 +493,108 @@ test "pattern binder readers keep puns, aliases and first or alternatives in sou
     expectEqual expected (patVarsTc pattern),
     expectEqual ["pun", "alias", "inner"] (flatMap recFieldBindings fields),
   ]
+
+prop "variable collectors preserve model order and repeated variables" (t : MTy) =
+  let m = toMono t
+  let expected = varsOf t
+  monoUnboundIds m == expected
+    && monoTyvarIds m == expected
+    && map tyvarId (monoVarCells m) == expected
+
+test "variable collectors follow links and qualifiers and return original cells" =
+  let first = Ref (Unbound 71 0)
+  let last = Ref (Unbound 72 0)
+  let linked = TVar (Ref (Link (TVar first)))
+  let m =
+    TQual (TFun (TApp linked (TVar first)) pureRow (TVar last)) (AConst PUnit)
+  let cells = monoVarCells m
+  let ids = [71, 71, 72]
+  let results = expectAll [
+    expectEqual ids (monoUnboundIds m),
+    expectEqual ids (monoTyvarIds m),
+    expectEqual ids (map tyvarId cells),
+    expectEqual [] (monoUnboundIds (TEff pureRow)),
+    expectEqual [] (monoTyvarIds (TAuth (AConst PUnit))),
+  ]
+  match cells
+    cell :: _ =>
+      cell := Link (tconBuiltin "Int")
+      expectAll [results, expectEqual "Int" (ppMono (TVar first))]
+    [] => expectEqual 3 (length cells)
+
+test "effect index collection preserves arrow positions, joins and repeated tails" =
+  let a = Ref (EUnbound 1 0)
+  let b = Ref (EUnbound 2 0)
+  let c = Ref (EUnbound 3 0)
+  let join = Ref (EJoin 4 0 [a, b, a])
+  let domain = TApp (TEff (EffRow [] (Some join))) (TEff (EffRow [] (Some c)))
+  let result = TVar (Ref (Link (TEff (EffRow [] (Some a)))))
+  let m = TQual (TFun domain (EffRow [] (Some b)) result) (AConst PUnit)
+  expectAll [
+    expectEqual [1, 2, 3, 2, 1] (monoIndexEffvarIds m),
+    expectEqual [] (monoIndexEffvarIds (TVar (Ref (Unbound 5 0)))),
+    expectEqual [] (monoIndexEffvarIds (TAuth (AConst PUnit))),
+  ]
+
+monoCollectorAllocation : (Mono -> Int) -> Mono -> Int -> <IO> Float
+monoCollectorAllocation size leaf n =
+  let m = fold (t _ => TApp t leaf) (TRigid "head") [1..=n]
+  let before = allocBytes ()
+  let count = size m
+  let bytes = allocBytes () - before
+  if count == n then bytes else panic "monotype collector lost occurrences"
+
+linearMonoCollector : (Mono -> Int) -> Mono -> <IO> Expectation
+linearMonoCollector size leaf =
+  let small = monoCollectorAllocation size leaf 256
+  let large = monoCollectorAllocation size leaf 1024
+  expectAll [
+    expectGreaterThan 0.0 small,
+    expectLessThan (small * 6.0 + 4096.0) large,
+  ]
+
+test "variable id collection allocates linearly on application spines" =
+  let leaf = TVar (Ref (Unbound 9 0))
+  expectAll [
+    linearMonoCollector (t => length (monoUnboundIds t)) leaf,
+    linearMonoCollector (t => length (monoTyvarIds t)) leaf,
+  ]
+
+test "variable cell collection allocates linearly on application spines" =
+  linearMonoCollector (t => length (monoVarCells t)) (TVar (Ref (Unbound 9 0)))
+
+test "effect index collection allocates linearly on application spines" =
+  linearMonoCollector
+    (t => length (monoIndexEffvarIds t))
+    (TEff (EffRow [] (Some (Ref (EUnbound 9 0)))))
+
+repeatCollector : (Mono -> Int) -> Mono -> Int -> Int -> Int
+repeatCollector size m = go
+  where
+    go 0 count = count
+    go n count = go (n - 1) (count + size m)
+
+smallCollectorAllocation : (Mono -> Int) -> Mono -> Int -> <IO> Expectation
+smallCollectorAllocation size m expected =
+  let before = allocBytes ()
+  let count = repeatCollector size m 128 0
+  let bytes = allocBytes () - before
+  expectAll [
+    expectEqual (128 * expected) count,
+    expectAtMost (4096.0 + 128.0 * 32.0 * intToFloat expected) bytes,
+  ]
+
+test "variable collectors keep zero allocation for closed types and one cell per bare variable" =
+  let closed = TFun (TRigid "Int") pureRow (TRigid "Bool")
+  let leaf = TVar (Ref (Unbound 9 0))
+  expectAll [
+    smallCollectorAllocation (t => length (monoUnboundIds t)) closed 0,
+    smallCollectorAllocation (t => length (monoTyvarIds t)) closed 0,
+    smallCollectorAllocation (t => length (monoVarCells t)) closed 0,
+    smallCollectorAllocation (t => length (monoUnboundIds t)) leaf 1,
+    smallCollectorAllocation (t => length (monoTyvarIds t)) leaf 1,
+    smallCollectorAllocation (t => length (monoVarCells t)) leaf 1,
+  ]
+
+test "effect index collection adds no per-call closure allocation" =
+  smallCollectorAllocation (t => length (monoIndexEffvarIds t)) (TRigid "Int") 0
