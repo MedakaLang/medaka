@@ -117,16 +117,6 @@ walkApp scope acc exact head0 pending0 = go head0 pending0
           (walkExprs scope)
           (if exact then acc else noteName scope acc name)
           pending
-    go (CMethod method (MethodEvidence _ _ (RLocal sym dicts) _ _)) pending =
-      let target = if sym == "" then method else sym
-      let headUses = match dicts
-        [] =>
-          if not exact && omHasKey target scope.functions then
-            omInsert target () acc
-          else
-            acc
-        _ => acc
-      fold (walkExprs scope) headUses pending
     go head pending = fold (walkExprs scope) (walkExpr scope acc head) pending
 
 walkExpr : ValueScope -> OrdMap Unit -> CExpr -> OrdMap Unit

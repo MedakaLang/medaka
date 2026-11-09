@@ -902,17 +902,12 @@ grantExprInner gctx pe (e@(EApp _ _)) = match grantSpine e []
         arity
         grants
         (map (grantExpr gctx pe) args)
-    LeadingGrants _ grants =>
-      applyExprs
-        (applyExprs (EMethodAt n seed ev) grants)
-        (map (grantExpr gctx pe) args)
     NoGrants => mapChildren (grantExpr gctx pe) e
   _ => mapChildren (grantExpr gctx pe) e
 grantExprInner gctx _ (EDictAt n ev) = grantUse gctx n ev
 grantExprInner gctx pe (EMethodAt n seed ev) = match methodGrantUse gctx pe n ev
   MethodGrants arity grants =>
     saturateGrants gctx.graphRun.grants (EMethodAt n seed ev) arity grants []
-  LeadingGrants _ grants => applyExprs (EMethodAt n seed ev) grants
   NoGrants => EMethodAt n seed ev
 grantExprInner gctx pe (ELet m r (PVar x xloc bid) e1 e2) =
   ELet
@@ -983,41 +978,25 @@ grantUse gctx n ev =
 -- the value arity its written type spells; a use that inference did not record
 -- (its denotation was settled by a path that instantiates no method scheme) passes
 -- the empty authority, so the method's arity still agrees with every body and the
--- use is refused rather than admitted.  One routed to the standalone its name
--- shadows passes that binding's grants, which inference recorded when it typed
--- the occurrence as the standalone; a grant-taking standalone reached without that
--- record has no grants to pass, and is a compile-time failure.  The occurrence's
+-- use is refused rather than admitted.  The occurrence's
 -- published arity counts the grants, as the backends read it; the published table
 -- is read out of the cells after the pass, so that count is written to the
 -- occurrence's cell (`setOccurrenceArity`).
 methodGrantUse : GraphCtx -> PassEvidence -> String -> EvId -> MethodGrantUse
 methodGrantUse gctx pe n ev =
-  let (PassMethod iface tag _) = passMethodOf pe ev
+  let (PassMethod iface _ _) = passMethodOf pe ev
   let recorded = grantOccOf gctx ev
-  let use = match tag
-    RLocal sym _ => match standaloneOcc recorded
-      Some (arity, occ) => LeadingGrants arity (grantTerms gctx occ)
-      None =>
-        if omHasKey
-          (if sym == "" then n else sym)
-          gctx.graphRun.grants.gsTakers.value then
-          panic
-            "grant pass: '\{n}' is routed to a standalone binding that takes authority grants, but inference did not type this use as that binding"
+  let use = match methodGrantOf gctx iface n
+    None => NoGrants
+    Some mg => match recorded
+      Some occ =>
+        if occ.goStandalone then
+          MethodGrants mg.mgArity (map (_ => bottomGrant) mg.mgNames)
         else
-          NoGrants
-    _ => match methodGrantOf gctx iface n
-      None => NoGrants
-      Some mg => match recorded
-        Some occ =>
-          if occ.goStandalone then
-            MethodGrants mg.mgArity (map (_ => bottomGrant) mg.mgNames)
-          else
-            MethodGrants mg.mgArity (methodTerms gctx n mg occ)
-        None => MethodGrants mg.mgArity (map (_ => bottomGrant) mg.mgNames)
+          MethodGrants mg.mgArity (methodTerms gctx n mg occ)
+      None => MethodGrants mg.mgArity (map (_ => bottomGrant) mg.mgNames)
   match use
     MethodGrants arity grants =>
-      setOccurrenceArity gctx pe ev (arity + listLen grants)
-    LeadingGrants arity grants =>
       setOccurrenceArity gctx pe ev (arity + listLen grants)
     NoGrants => ()
   use
@@ -1030,14 +1009,6 @@ setOccurrenceArity gctx pe ev arity
   | otherwise =
     let cell = methodCellOf gctx ev
     cell.ecArity := Some arity
-
--- A use recorded as the standalone binding a method occurrence shadows, with its
--- value arity.
-standaloneOcc : Option GrantOcc -> Option (Int, GrantOcc)
-standaloneOcc (Some occ) = match (occ.goStandalone, occ.goTrailing)
-  (True, Some arity) => Some (arity, occ)
-  _ => None
-standaloneOcc None = None
 
 -- A recorded method use's grants, one per authority the method quantifies.
 methodTerms : GraphCtx -> String -> MethodGrant -> GrantOcc -> List Expr
@@ -1595,7 +1566,6 @@ siteRDictName : Route -> List String
 siteRDictName (RDict d) = [d]
 siteRDictName (RDictFwd d) = [d]
 siteRDictName (RProj inner _) = routeRDictName inner
-siteRDictName (RLocal _ dicts) = siteRDictNamesL dicts
 siteRDictName _ = []
 
 siteRDictNamesL : List Route -> List String
@@ -1613,7 +1583,6 @@ routeRDictName (RDictFwd d) = [d]
 routeRDictName (RKey _ reqs sups) =
   flatMap routeRDictName reqs ++ flatMap routeRDictName sups
 routeRDictName (RProj r _) = routeRDictName r
-routeRDictName (RLocal _ dicts) = flatMap routeRDictName dicts
 routeRDictName (RNone | RScalar _) = []
 
 -- The dict-param names the method occurrences and dictionary applications in [e]

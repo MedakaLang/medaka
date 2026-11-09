@@ -256,8 +256,8 @@ allCtors = [
   "EffParamTy.EPName", "EffParamTy.EPSet", "EffParamTy.EPProduct",
   "Constraint.Constraint", "KindAnn.KindType", "KindAnn.KindEffect",
   "KindAnn.KindAuthority", "KindAnn.KindArrow", "Route.RNone", "Route.RKey",
-  "Route.RDict", "Route.RDictFwd", "Route.RLocal", "Route.RScalar",
-  "Route.RProj", "EvVal.EvOne", "EvVal.EvMany", "EvVal.EvMethod", "EvVal.EvLit",
+  "Route.RDict", "Route.RDictFwd", "Route.RScalar", "Route.RProj",
+  "EvVal.EvOne", "EvVal.EvMany", "EvVal.EvMethod", "EvVal.EvLit",
   "EvVal.EvHead", "EvEntry.EvEntry", "Addr.ALocal", "Addr.AGlobal", "Pat.PVar",
   "Pat.PWild", "Pat.PLit", "Pat.PCon", "Pat.PCons", "Pat.PTuple", "Pat.PList",
   "Pat.PAs", "Pat.PRng", "Pat.PRec", "Pat.PAnn", "RecPatField.RecPatField",
@@ -319,14 +319,13 @@ cornerSamples =
 -- Constructors no source text yields: annotate, the marker and resolve build
 -- them after the trees this test reaches, the wide-literal lowering builds
 -- `LI64`, and `LBool`, `EInfix` and `DoAssign` have no surface syntax left. The
--- corpora elaborate no program to an `RLocal` route, yet the codec and the
--- Core lowering still handle one, so the evidence row below builds it.
+-- evidence row below builds a projected forwarded-dictionary route by hand.
 handSample : Sample
 handSample = Sample {
   smLabel = "hand-built",
   smDecls =
     [DFunDef False "hand" [] handBody (Loc "m.mdk" 3 4 3 9) (BinderId "m" 7)],
-  smEvidence = [EvEntry (EvId "" 2) (EvOne (RLocal "s" [RNone]))],
+  smEvidence = [EvEntry (EvId "" 2) (EvOne (RProj (RDictFwd "s") [1]))],
 }
 
 handBody : Expr
@@ -671,8 +670,6 @@ dumpRoute (RKey a0 a1 a2) = SList [
 ]
 dumpRoute (RDict a0) = SList [SAtom "ctor:Route.RDict", dumpString a0]
 dumpRoute (RDictFwd a0) = SList [SAtom "ctor:Route.RDictFwd", dumpString a0]
-dumpRoute (RLocal a0 a1) =
-  SList [SAtom "ctor:Route.RLocal", dumpString a0, dumpList dumpRoute a1]
 dumpRoute (RScalar a0) = SList [SAtom "ctor:Route.RScalar", dumpString a0]
 dumpRoute (RProj a0 a1) =
   SList [SAtom "ctor:Route.RProj", dumpRoute a0, dumpList dumpInt a1]

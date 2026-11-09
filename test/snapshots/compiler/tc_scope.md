@@ -528,7 +528,7 @@ methodVisibleHere mctx n = match mctx.mcCells.methodScopeCtxRef.value
 
 -- C5: the dispatch-arg index of an interface method, from the graph-wide map
 -- methodDispatchIdxByIdRef (built by checkModuleFullImpl from every interface decl).
--- Ungated, unlike argDispatchOf — RLocal detection must run on the eval path too.
+-- Ungated, unlike argDispatchOf — standalone-shadow detection must run on the eval path too.
 export
 methodDispatchIdx : ModuleCtx -> String -> Option Int
 methodDispatchIdx mctx name =

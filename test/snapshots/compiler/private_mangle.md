@@ -1,5 +1,5 @@
 # META
-source_lines=2032
+source_lines=2024
 stages=DESUGAR,MARK
 # SOURCE
 import frontend.runtime_constructors.{namedRuntimeCtor}
@@ -282,15 +282,10 @@ entryUnitMid units = match last units
   None => ""
 
 -- ── the ELABORATED-graph entry point (#2809) ──────────────────────────────────
--- What every EMIT driver calls.  The same rename as `mangleUnits`, extended to the one
--- place an ELABORATED tree carries a top-level symbol its expression spine does not: the
--- evidence table's `RLocal` route.  `core_ir_lower.lower (EMethodAt name _ ev)` reads the
--- route, not the node's seed, so the emitters' direct call to a shadowing standalone
--- (`llvm_emit.emitMethod`'s and `wasm_emit.emitMethodRef`'s `RLocal` arms, and
--- `wasm_reach.refsRoute`'s reachability) is named THERE and nowhere else.  An entry's
--- `EvId` names the module it was minted in, which is the unit whose rename map resolves
--- its symbols.  [table] is the elaboration's whole evidence table; it is returned
--- renamed.
+-- What every EMIT driver calls.  The same rename as `mangleUnits`, extended to the
+-- elaborated evidence table.  An entry's `EvId` names the module it was minted in,
+-- which is the unit whose rename map resolves its symbols.  [table] is the
+-- elaboration's whole evidence table; it is returned renamed.
 export
 mangleUnitsEv : EvTable ->
   List Decl ->
@@ -482,13 +477,10 @@ mangleEvVal rm (EvLit f r) = EvLit f (mangleRoute rm r)
 -- A record head is owner-qualified where it is stamped and never renamed.
 mangleEvVal _ (EvHead h) = EvHead h
 
--- Only `RLocal`'s symbol is a top-level function name.  `RKey` carries an impl head TYPE
--- tag or a canonical impl key (types are not mangled), `RDict`/`RDictFwd` a dict PARAMETER
--- name `dictPass` minted locally, `RScalar` a scalar witness word.  `RLocal`'s own `""`
--- (the bare-name sentinel) is in no rename map, so it passes through unchanged.
+-- No route names a top-level function: `RKey` carries an impl head TYPE tag or a
+-- canonical impl key (types are not mangled), `RDict`/`RDictFwd` a dict PARAMETER name
+-- `dictPass` minted locally, `RScalar` a scalar witness word.
 mangleRoute : OrdMap String -> Route -> Route
-mangleRoute rm (RLocal sym ds) =
-  RLocal (renameDefName rm sym) (map (mangleRoute rm) ds)
 mangleRoute rm (RKey k ds sups) =
   RKey k (map (mangleRoute rm) ds) (map (mangleRoute rm) sups)
 mangleRoute rm (RProj r path) = RProj (mangleRoute rm r) path
@@ -2093,7 +2085,6 @@ recPatFieldVarsPM (RecPatField _ _ _ (Some p)) = patVarsPM p
 (DFunDef false "mangleEvVal" ((PVar "rm") (PCon "EvLit" (PVar "f") (PVar "r"))) (EApp (EApp (EVar "EvLit") (EVar "f")) (EApp (EApp (EVar "mangleRoute") (EVar "rm")) (EVar "r"))))
 (DFunDef false "mangleEvVal" (PWild (PCon "EvHead" (PVar "h"))) (EApp (EVar "EvHead") (EVar "h")))
 (DTypeSig false "mangleRoute" (TyFun (TyApp (TyCon "OrdMap") (TyCon "String")) (TyFun (TyCon "Route") (TyCon "Route"))))
-(DFunDef false "mangleRoute" ((PVar "rm") (PCon "RLocal" (PVar "sym") (PVar "ds"))) (EApp (EApp (EVar "RLocal") (EApp (EApp (EVar "renameDefName") (EVar "rm")) (EVar "sym"))) (EApp (EApp (EVar "map") (EApp (EVar "mangleRoute") (EVar "rm"))) (EVar "ds"))))
 (DFunDef false "mangleRoute" ((PVar "rm") (PCon "RKey" (PVar "k") (PVar "ds") (PVar "sups"))) (EApp (EApp (EApp (EVar "RKey") (EVar "k")) (EApp (EApp (EVar "map") (EApp (EVar "mangleRoute") (EVar "rm"))) (EVar "ds"))) (EApp (EApp (EVar "map") (EApp (EVar "mangleRoute") (EVar "rm"))) (EVar "sups"))))
 (DFunDef false "mangleRoute" ((PVar "rm") (PCon "RProj" (PVar "r") (PVar "path"))) (EApp (EApp (EVar "RProj") (EApp (EApp (EVar "mangleRoute") (EVar "rm")) (EVar "r"))) (EVar "path")))
 (DFunDef false "mangleRoute" (PWild (PAs "r" (PCon "RNone"))) (EVar "r"))
@@ -2528,7 +2519,6 @@ recPatFieldVarsPM (RecPatField _ _ _ (Some p)) = patVarsPM p
 (DFunDef false "mangleEvVal" ((PVar "rm") (PCon "EvLit" (PVar "f") (PVar "r"))) (EApp (EApp (EVar "EvLit") (EVar "f")) (EApp (EApp (EVar "mangleRoute") (EVar "rm")) (EVar "r"))))
 (DFunDef false "mangleEvVal" (PWild (PCon "EvHead" (PVar "h"))) (EApp (EVar "EvHead") (EVar "h")))
 (DTypeSig false "mangleRoute" (TyFun (TyApp (TyCon "OrdMap") (TyCon "String")) (TyFun (TyCon "Route") (TyCon "Route"))))
-(DFunDef false "mangleRoute" ((PVar "rm") (PCon "RLocal" (PVar "sym") (PVar "ds"))) (EApp (EApp (EVar "RLocal") (EApp (EApp (EVar "renameDefName") (EVar "rm")) (EVar "sym"))) (EApp (EApp (EMethodRef "map") (EApp (EVar "mangleRoute") (EVar "rm"))) (EVar "ds"))))
 (DFunDef false "mangleRoute" ((PVar "rm") (PCon "RKey" (PVar "k") (PVar "ds") (PVar "sups"))) (EApp (EApp (EApp (EVar "RKey") (EVar "k")) (EApp (EApp (EMethodRef "map") (EApp (EVar "mangleRoute") (EVar "rm"))) (EVar "ds"))) (EApp (EApp (EMethodRef "map") (EApp (EVar "mangleRoute") (EVar "rm"))) (EVar "sups"))))
 (DFunDef false "mangleRoute" ((PVar "rm") (PCon "RProj" (PVar "r") (PVar "path"))) (EApp (EApp (EVar "RProj") (EApp (EApp (EVar "mangleRoute") (EVar "rm")) (EVar "r"))) (EVar "path")))
 (DFunDef false "mangleRoute" (PWild (PAs "r" (PCon "RNone"))) (EVar "r"))

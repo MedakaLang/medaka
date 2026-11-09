@@ -171,7 +171,6 @@ numericRouteView (RKey key prerequisites _) =
   "\{key}[\{joinNl (map numericRouteView prerequisites)}]"
 numericRouteView (RDict name) = "dict:" ++ name
 numericRouteView (RDictFwd name) = "given:" ++ name
-numericRouteView (RLocal name _) = "local:" ++ name
 numericRouteView (RScalar name) = "scalar:" ++ name
 numericRouteView (RProj route path) =
   "projected:\{numericRouteView route}.\{joinWith "." (map intToString path)}"
@@ -5698,7 +5697,6 @@ methodRouteKind entry = match entry.mrtRoute
   Some (RDict _) => "given"
   Some (RDictFwd _) => "given-forwarded"
   Some (RProj _ _) => "given-projected"
-  Some (RLocal _ _) => "local"
   Some (RScalar _) => "scalar"
   Some RNone => "none"
   None => "pending"

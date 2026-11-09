@@ -1,5 +1,5 @@
 # META
-source_lines=3072
+source_lines=3044
 stages=DESUGAR,MARK
 # SOURCE
 -- Medaka AST — the surface (pre-desugar) nodes,
@@ -1390,33 +1390,6 @@ firstTyLocList (t :: rest) = orElseLoc (firstTyLoc t) (firstTyLocList rest)
 --   An index past the supers names a `requires` dictionary, which only a projection
 --   of a dictionary whose instance is known may use (an inherited default's body
 --   specialized to its instance, `core_ir_lower.specializeRow`).
--- RLocal = NOT a method dispatch (Phase 112 / TYPECHECK-AUDIT C5): at this call
---   site the interface has no impl for the concrete receiver, but an explicitly-
---   imported/local standalone function shadows the method name, so eval ignores
---   VMulti dispatch and evaluates the bound name as the plain standalone (no
---   narrowing).  The carried String is the standalone SYMBOL to call.
---   A definer-shadow occurrence is marked `EMethodAt` with the BARE dispatch name
---   (so `implForSite` finds the impl when the receiver DOES have one), and its
---   RLocal fallback carries the symbol separately.  Since #2809 that symbol is
---   populated on EVERY path: typecheck seeds it with the bare standalone name, and
---   `private_mangle.mangleRoute` rewrites it to `<mid>__name` when the emit path
---   renames the definition — so the route names the symbol it calls rather than
---   asking its reader to reconstruct one.  ("" would mean call the EMethodAt's own
---   bare name; typecheck mints no such route — `mintMethodCell ""` yields `RNone` —
---   so only `core_ir_sexp_parse`'s untagged `RLocal` round-trip produces it.)
---   ⚠️ S-1 / SHADOW-SEMANTICS clause S9: RLocal DOES carry dicts.  The `List Route`
---   is the standalone's OWN `=>`-constraint dicts, slot-ordered, exactly as
---   `RKey`'s `List Route` carries a parametric impl's element dicts.  It is
---   NON-EMPTY iff the shadowing standalone is itself constrained (`size : Num a =>
---   a -> a` shadowing `Sizeable.size`): dict_pass gives such a definition leading
---   dict PARAMETERS, so the call site must supply the matching dict WORDS or it
---   silently UNDER-APPLIES (`check` green, `run` type-confused, `build` prints a raw
---   PAP pointer — the S-1 miscompile).  The shadowed interface decides WHICH
---   function (the route's RLocal-vs-RKey choice); the standalone's own constraints
---   decide WHICH DICTS (this list).  They are different interfaces.
---   EMPTY (`RLocal sym []`) for an UNCONSTRAINED standalone — the overwhelmingly
---   common case, incl. all 5 of the compiler's own definer shadows — and every
---   consumer keeps its pre-S1 byte-identical fast path on the empty list.
 -- RScalar = NOT a typeclass dispatch route.  It is the SCALAR-TYPE TAG typecheck
 -- stamps on an EBinOp whose operand GROUNDS to a concrete primitive, so lowering
 -- can carry that type into CBinPrim's tag field and the native emitter picks the
@@ -1434,7 +1407,6 @@ public export data Route =
   | RKey String (List Route) (List Route)
   | RDict String
   | RDictFwd String
-  | RLocal String (List Route)
   | RScalar String
   | RProj Route (List Int)
 
@@ -1611,7 +1583,7 @@ noBinderId = BinderId "" (0 - 1)
 -- looking the id up (`evMethodRoutesIn`, `compiler/types/route_key.mdk`).  One node
 -- can be the destination of zero goals (the
 -- unbound-method recovery arm writes a final route without pushing one) or three
--- (the return-site, arg-stamp and RLocal goals all stamp `ecTag`), so the node,
+-- (the return-site and arg-stamp goals both stamp `ecTag`), so the node,
 -- not the goal, is the unit the reader looks up.
 -- The arity distinction is the point, so `Result` cannot stand in for it: these
 -- are evidence SHAPES, not a success and a failure, and an empty `EvMany` (a
@@ -1851,7 +1823,7 @@ public export data Expr =
   -- (TYPECHECK-AUDIT C7), the canonical impl key (`iface|args|name`); eval narrows the
   -- VMulti by matching EITHER against each candidate's head tag or its key.  RDict =
   -- the enclosing constrained function's dict parameter (read at runtime, then
-  -- narrow).  RLocal = the standalone shadow, seeded from the second field.
+  -- narrow).
   --
   -- The second part carries the SELECTED impl's `requires` dicts (the reference's
   -- res_impl_dicts): when the route resolves to a parametric impl with a `requires`
@@ -3390,7 +3362,7 @@ public export data SiblingPair = SiblingPair {
 (DTypeSig true "firstTyLocList" (TyFun (TyApp (TyCon "List") (TyCon "Ty")) (TyApp (TyCon "Option") (TyCon "Loc"))))
 (DFunDef false "firstTyLocList" ((PList)) (EVar "None"))
 (DFunDef false "firstTyLocList" ((PCons (PVar "t") (PVar "rest"))) (EApp (EApp (EVar "orElseLoc") (EApp (EVar "firstTyLoc") (EVar "t"))) (EApp (EVar "firstTyLocList") (EVar "rest"))))
-(DData Public "Route" () ((variant "RNone" (ConPos)) (variant "RKey" (ConPos (TyCon "String") (TyApp (TyCon "List") (TyCon "Route")) (TyApp (TyCon "List") (TyCon "Route")))) (variant "RDict" (ConPos (TyCon "String"))) (variant "RDictFwd" (ConPos (TyCon "String"))) (variant "RLocal" (ConPos (TyCon "String") (TyApp (TyCon "List") (TyCon "Route")))) (variant "RScalar" (ConPos (TyCon "String"))) (variant "RProj" (ConPos (TyCon "Route") (TyApp (TyCon "List") (TyCon "Int"))))) ())
+(DData Public "Route" () ((variant "RNone" (ConPos)) (variant "RKey" (ConPos (TyCon "String") (TyApp (TyCon "List") (TyCon "Route")) (TyApp (TyCon "List") (TyCon "Route")))) (variant "RDict" (ConPos (TyCon "String"))) (variant "RDictFwd" (ConPos (TyCon "String"))) (variant "RScalar" (ConPos (TyCon "String"))) (variant "RProj" (ConPos (TyCon "Route") (TyApp (TyCon "List") (TyCon "Int"))))) ())
 (DTypeSig true "fixedWidthMask" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "Int"))))
 (DFunDef false "fixedWidthMask" ((PLit (LString "U8"))) (EApp (EVar "Some") (ELit (LInt 255))))
 (DFunDef false "fixedWidthMask" ((PLit (LString "U16"))) (EApp (EVar "Some") (ELit (LInt 65535))))
@@ -4017,7 +3989,7 @@ public export data SiblingPair = SiblingPair {
 (DTypeSig true "firstTyLocList" (TyFun (TyApp (TyCon "List") (TyCon "Ty")) (TyApp (TyCon "Option") (TyCon "Loc"))))
 (DFunDef false "firstTyLocList" ((PList)) (EVar "None"))
 (DFunDef false "firstTyLocList" ((PCons (PVar "t") (PVar "rest"))) (EApp (EApp (EVar "orElseLoc") (EApp (EVar "firstTyLoc") (EVar "t"))) (EApp (EVar "firstTyLocList") (EVar "rest"))))
-(DData Public "Route" () ((variant "RNone" (ConPos)) (variant "RKey" (ConPos (TyCon "String") (TyApp (TyCon "List") (TyCon "Route")) (TyApp (TyCon "List") (TyCon "Route")))) (variant "RDict" (ConPos (TyCon "String"))) (variant "RDictFwd" (ConPos (TyCon "String"))) (variant "RLocal" (ConPos (TyCon "String") (TyApp (TyCon "List") (TyCon "Route")))) (variant "RScalar" (ConPos (TyCon "String"))) (variant "RProj" (ConPos (TyCon "Route") (TyApp (TyCon "List") (TyCon "Int"))))) ())
+(DData Public "Route" () ((variant "RNone" (ConPos)) (variant "RKey" (ConPos (TyCon "String") (TyApp (TyCon "List") (TyCon "Route")) (TyApp (TyCon "List") (TyCon "Route")))) (variant "RDict" (ConPos (TyCon "String"))) (variant "RDictFwd" (ConPos (TyCon "String"))) (variant "RScalar" (ConPos (TyCon "String"))) (variant "RProj" (ConPos (TyCon "Route") (TyApp (TyCon "List") (TyCon "Int"))))) ())
 (DTypeSig true "fixedWidthMask" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "Int"))))
 (DFunDef false "fixedWidthMask" ((PLit (LString "U8"))) (EApp (EVar "Some") (ELit (LInt 255))))
 (DFunDef false "fixedWidthMask" ((PLit (LString "U16"))) (EApp (EVar "Some") (ELit (LInt 65535))))

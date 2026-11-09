@@ -103,7 +103,7 @@ enterStampCtx saved ctx =
 -- Bug C: the impl key table for the CURRENT module's full impl universe, stashed at
 -- module start so inferAppExpr's standalone-shadow arm can ask, DURING inference,
 -- whether a concrete receiver head has an impl of the method's interface (the static
--- analogue of resolveRLocalSite's post-inference check, but needed eagerly so the
+-- analogue of a post-inference check, but needed eagerly so the
 -- call's RESULT type unifies against the standalone — not the method scheme — before
 -- a downstream `debug` dispatches on it).  Set in checkModuleFullImpl from implDecls.
 
