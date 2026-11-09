@@ -1,8 +1,10 @@
 import test.{Expectation, expectAll, expectEqual, labelFail}
+import frontend.ast.{Decl}
 import frontend.parser.{parse}
 import frontend.desugar.{desugar}
 import types.typecheck.{defaultDriveInputs, elaborateOneFacts}
 import types.tc_elab.{grantWholeDomain}
+import types.program_facts.{ProgramFacts}
 import ir.core_ir.{CBind(..), CClause(..), CProgram(..)}
 import ir.core_ir_lower.{lowerTypedProgramWith, noInlineFnNames}
 import ir.core_ir_eval.{cevalMainOf}
@@ -22,7 +24,19 @@ import ir.core_walk.{bindName}
 
 prelude : String
 prelude =
-  "interface Num a where\n  fromInt : Int -> a\nimpl Num Int where\n  fromInt n = n\nimpl Num Float where\n  fromInt n = 1.5\ndata Money = Money Int\nimpl Num Money where\n  fromInt n = Money n\nunMoney : Money -> Int\nunMoney (Money n) = n"
+  """
+interface Num a where
+  fromInt : Int -> a
+impl Num Int where
+  fromInt n = n
+impl Num Float where
+  fromInt n = 1.5
+data Money = Money Int
+impl Num Money where
+  fromInt n = Money n
+unMoney : Money -> Int
+unMoney (Money n) = n
+"""
 
 -- (binding body before, binding body after, interpreter answer before, interpreter
 -- answer after) for the binding named [target]; the interpreter runs `main`.
@@ -30,14 +44,26 @@ passCase : (CProgram -> CProgram) ->
   String ->
   String ->
   (String, String, String, String)
-passCase pass target src =
+passCase pass = passCaseWith prelude (_ _ p => p) (_ _ p => pass p)
+
+-- `passCase` over the sibling's own [pre] program: [prepare] turns the lowered
+-- program into the "before" side, and [pass] turns that into the "after" side;
+-- both see the program's facts and flat declarations.
+export
+passCaseWith : String ->
+  (ProgramFacts -> List Decl -> CProgram -> CProgram) ->
+  (ProgramFacts -> List Decl -> CProgram -> CProgram) ->
+  String ->
+  String ->
+  (String, String, String, String)
+passCaseWith pre prepare pass target src =
   let (decls, facts) = elaborateOneFacts defaultDriveInputs [] (desugar
-    (parse prelude)) (
+    (parse pre)) (
     "passcase",
     grantWholeDomain (desugar (parse src)),
   )
-  let before = lowerTypedProgramWith facts decls
-  let after = pass before
+  let before = prepare facts decls (lowerTypedProgramWith facts decls)
+  let after = pass facts decls before
   (
     bodyOf target before,
     bodyOf target after,

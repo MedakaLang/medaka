@@ -1,8 +1,4 @@
 import test.{Expectation, expectAll, expectEqual}
-import frontend.parser.{parse}
-import frontend.desugar.{desugar}
-import types.typecheck.{defaultDriveInputs, elaborateOneFacts}
-import types.tc_elab.{grantWholeDomain}
 import types.runtime_types.{BinderTypeTable}
 import frontend.ast.{Addr(..), Lit(..), Pat(..), noBinderId, noDeclLoc}
 import ir.core_ir.{
@@ -11,12 +7,10 @@ import ir.core_ir.{
   CStmt(..),
   mkApp,
 }
-import ir.core_ir_lower.{lowerTypedProgramWith}
-import ir.core_ir_eval.{cevalMainOf}
 import ir.core_ir_sexp.{cexprSexp, defaultSexpMode}
 import ir.core_opt_simplify.{simplifyExpr, simplifyProgram}
 import ir.core_opt_unfold.{inlineTrivialCalls}
-import ir.core_opt_unfold_test.{bodyOf, expectCase}
+import ir.core_opt_unfold_test.{expectCase, passCaseWith}
 -- Sibling test module for `compiler/ir/core_opt_simplify.mdk` ([P-TEST-SIBLING]).
 --
 -- `passCase` typechecks a source program, lowers it with the interpreter-safe
@@ -26,7 +20,14 @@ import ir.core_opt_unfold_test.{bodyOf, expectCase}
 
 prelude : String
 prelude =
-  "interface Num a where\n  fromInt : Int -> a\nimpl Num Int where\n  fromInt n = n\nimpl Num Float where\n  fromInt n = 1.5"
+  """
+interface Num a where
+  fromInt : Int -> a
+impl Num Int where
+  fromInt n = n
+impl Num Float where
+  fromInt n = 1.5
+"""
 
 -- (binding body before, binding body after, interpreter answer before, interpreter
 -- answer after) for the binding named [target]; the interpreter runs `main`.
@@ -34,20 +35,11 @@ passCase : (Option BinderTypeTable -> CProgram -> CProgram) ->
   String ->
   String ->
   (String, String, String, String)
-passCase pass target src =
-  let (decls, facts) = elaborateOneFacts defaultDriveInputs [] (desugar
-    (parse prelude)) (
-    "passcase",
-    grantWholeDomain (desugar (parse src)),
-  )
-  let before = inlineTrivialCalls [] (lowerTypedProgramWith facts decls)
-  let after = pass facts.pfBinders before
-  (
-    bodyOf target before,
-    bodyOf target after,
-    cevalMainOf facts decls before,
-    cevalMainOf facts decls after,
-  )
+passCase pass =
+  passCaseWith
+    prelude
+    (_ _ p => inlineTrivialCalls [] p)
+    (facts _ p => pass facts.pfBinders p)
 
 -- The pass is its own expected output when it leaves [before] alone.
 expectKept : String -> String -> (String, String, String, String) -> Expectation

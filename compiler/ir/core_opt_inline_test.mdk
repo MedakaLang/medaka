@@ -1,9 +1,5 @@
 import test.{Expectation, expectAll, expectEqual, expectFalse, expectTrue}
-import frontend.parser.{parse}
-import frontend.desugar.{desugar}
 import frontend.ast.{Addr(..), BinderId(..), Lit(..), Pat(..), noDeclLoc}
-import types.typecheck.{defaultDriveInputs, elaborateOneFacts}
-import types.tc_elab.{grantWholeDomain}
 import types.runtime_types.{
   BinderRow(..),
   BinderTypeTable,
@@ -12,8 +8,7 @@ import types.runtime_types.{
   emptyBinderTypes,
 }
 import ir.core_ir.{CExpr(..), CProgram, mkApp}
-import ir.core_ir_lower.{lowerTypedProgramWith, noInlineFnNames}
-import ir.core_ir_eval.{cevalMainOf}
+import ir.core_ir_lower.{noInlineFnNames}
 import ir.core_ir_sexp.{cexprSexp, defaultSexpMode}
 import ir.core_opt_inline.{
   Callee(..),
@@ -30,7 +25,7 @@ import ir.core_opt_unfold.{
   propagateLiteralGlobals,
   renameCapturingLocals,
 }
-import ir.core_opt_unfold_test.{bodyOf, expectCase}
+import ir.core_opt_unfold_test.{expectCase, passCaseWith}
 -- Sibling test module for `compiler/ir/core_opt_inline.mdk` ([P-TEST-SIBLING]).
 --
 -- `passCase` typechecks a source program, lowers it with the interpreter-safe
@@ -41,27 +36,29 @@ import ir.core_opt_unfold_test.{bodyOf, expectCase}
 
 prelude : String
 prelude =
-  "interface Num a where\n  fromInt : Int -> a\nimpl Num Int where\n  fromInt n = n\nextern u32Truncate : Int -> U32\nextern u32ToInt : U32 -> Int\nimpl Num U32 where\n  fromInt n = u32Truncate n"
+  """
+interface Num a where
+  fromInt : Int -> a
+impl Num Int where
+  fromInt n = n
+extern u32Truncate : Int -> U32
+extern u32ToInt : U32 -> Int
+impl Num U32 where
+  fromInt n = u32Truncate n
+"""
 
 passCase : (List String -> Option BinderTypeTable -> CProgram -> CProgram) ->
   String ->
   String ->
   (String, String, String, String)
-passCase pass target src =
-  let (decls, facts) = elaborateOneFacts defaultDriveInputs [] (desugar
-    (parse prelude)) (
-    "passcase",
-    grantWholeDomain (desugar (parse src)),
-  )
-  let lowered = renameCapturingLocals (lowerTypedProgramWith facts decls)
-  let before = propagateLiteralGlobals [] (inlineTrivialCalls [] lowered)
-  let after = pass (noInlineFnNames decls) facts.pfBinders before
-  (
-    bodyOf target before,
-    bodyOf target after,
-    cevalMainOf facts decls before,
-    cevalMainOf facts decls after,
-  )
+passCase pass =
+  passCaseWith
+    prelude
+    (_ _ p =>
+      propagateLiteralGlobals
+        []
+        (inlineTrivialCalls [] (renameCapturingLocals p)))
+    (facts decls p => pass (noInlineFnNames decls) facts.pfBinders p)
 
 -- The pass, then `simplify` over its output.
 inlineThenSimplify : List String ->
