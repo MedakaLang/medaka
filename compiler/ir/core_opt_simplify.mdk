@@ -87,8 +87,9 @@ step table fires (CBlock stmts) = CBlock (stepStmts table fires stmts)
 step _ _ e = e
 
 -- The Bool a condition is known to be: a literal, or the lowered constructor
--- `True`/`False`, which a local binder cannot spell, so `AGlobal` is the scope
--- guard.
+-- `True`/`False`.  Typed lowering stamps every `CVar` `AGlobal`, locals included,
+-- so the stamp proves nothing; the rule is sound because no local binder can
+-- spell a capitalised constructor name.
 knownBool : CExpr -> Option Bool
 knownBool (CLit (LBool b)) = Some b
 knownBool (CVar "True" AGlobal) = Some True
