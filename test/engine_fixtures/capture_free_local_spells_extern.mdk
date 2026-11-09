@@ -1,0 +1,6 @@
+-- A parameter spelled like `intToFloat`, the extern `fromInt` at Float forwards to,
+-- at a call of `fromInt`: the call must keep meaning the global.
+g : (Int -> Float) -> Float
+g intToFloat = fromInt 1
+
+main = println (g (_ => 0.5))

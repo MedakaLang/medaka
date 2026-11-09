@@ -17,7 +17,13 @@ import types.symbol_origins.{
 
 import ir.extern_lower.{lowerExterns}
 import ir.core_walk.{patBinders}
-import ir.core_opt_unfold.{inlineTrivialCalls, propagateLiteralGlobals}
+import ir.core_opt_inline.{inlineSmallCalls}
+import ir.core_opt_simplify.{simplifyProgram}
+import ir.core_opt_unfold.{
+  inlineTrivialCalls,
+  propagateLiteralGlobals,
+  renameCapturingLocals,
+}
 import ir.core_specialize.{
   specializeDictionaries, specializeWithReport, defaultSpecializeBudget
 }
@@ -1007,7 +1013,18 @@ lowerStmt _ _ = panic "core_ir lower: unsupported block statement"
 export
 lowerProgramWithFacts : ProgramFacts -> List Decl -> CProgram
 lowerProgramWithFacts facts prog =
-  runLowering
+  programOrPanic (lowerProgramWithFactsConfigured defaultPassConfig facts prog)
+
+-- `lowerProgramWithFacts` as a pass run under [config]: lint findings and
+-- requested dumps come back with the program.
+export
+lowerProgramWithFactsConfigured : PassConfig ->
+  ProgramFacts ->
+  List Decl ->
+  PassRun
+lowerProgramWithFactsConfigured config facts prog =
+  runPasses
+    config
     PassCtx {
       pcFacts = facts,
       pcDecls = prog,
@@ -1024,11 +1041,18 @@ lowerProgramWithFacts facts prog =
 export
 lowerTypedProgramWith : ProgramFacts -> List Decl -> CProgram
 lowerTypedProgramWith facts prog =
+  programOrPanic (lowerTypedProgramConfigured defaultPassConfig facts prog)
+
+-- `lowerTypedProgramWith` as a pass run under [config].
+export
+lowerTypedProgramConfigured : PassConfig -> ProgramFacts -> List Decl -> PassRun
+lowerTypedProgramConfigured config facts prog =
   let dispositions =
     optionOrPanic
       "disposition table: no elaboration has published one"
       facts.pfDispositions
-  runLowering
+  runPasses
+    config
     PassCtx {
       pcFacts = facts,
       pcDecls = prog,
@@ -1269,7 +1293,18 @@ lowerProgramEmitPinnedWith : ProgramFacts ->
   List Decl ->
   CProgram
 lowerProgramEmitPinnedWith facts pins prog =
-  programOrPanic (lowerProgramEmitConfigured defaultPassConfig facts pins prog)
+  lowerProgramEmitChecked defaultPassConfig facts pins prog
+
+-- The emitting lowering under [config] for a caller with no place to report a
+-- finding: a fault panics naming its pass, and requested dumps are dropped.
+export
+lowerProgramEmitChecked : PassConfig ->
+  ProgramFacts ->
+  List (String, String, String) ->
+  List Decl ->
+  CProgram
+lowerProgramEmitChecked config facts pins prog =
+  programOrPanic (lowerProgramEmitConfigured config facts pins prog)
 
 -- The emitting lowering as a pass run: the faults and the dumps the config asked
 -- for come back with the program.
@@ -1554,11 +1589,6 @@ data PassCtx = PassCtx {
 namedPass : String -> (PassCtx -> CProgram -> CProgram) -> CorePass PassCtx
 namedPass passName f = CorePass { passName = passName, passRun = f }
 
-runLowering : PassCtx -> List (CorePass PassCtx) -> CProgram -> CProgram
-runLowering ctx passes start =
-  programOrPanic
-    (runPasses { defaultPassConfig | lint = False } ctx passes start)
-
 -- A fault is an internal compiler error naming its pass.
 programOrPanic : PassRun -> CProgram
 programOrPanic run = match run.faults
@@ -1601,10 +1631,19 @@ emitPassesWith specialize =
       -- elaboration typed every node.
       namedPass "specialize-dictionaries" (c p =>
         typedOnly c.pcLowering (specialize c.pcNoInline) p),
+      namedPass "rename-capturing-locals" (c p =>
+        typedOnly c.pcLowering renameCapturingLocals p),
       namedPass "inline-trivial-calls" (c p =>
         typedOnly c.pcLowering (inlineTrivialCalls c.pcNoInline) p),
       namedPass "propagate-literal-globals" (c p =>
         typedOnly c.pcLowering (propagateLiteralGlobals c.pcNoInline) p),
+      namedPass "inline-small-calls" (c p =>
+        typedOnly
+          c.pcLowering
+          (inlineSmallCalls c.pcNoInline c.pcFacts.pfBinders)
+          p),
+      namedPass "simplify" (c p =>
+        typedOnly c.pcLowering (simplifyProgram c.pcFacts.pfBinders) p),
     ]
     ++ finishPasses
     ++ [namedPass "lower-externs" (c p => lowerExterns c.pcFacts c.pcDecls p)]

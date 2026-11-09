@@ -1,0 +1,388 @@
+import test.{Expectation, expectAll, expectEqual, expectFalse, expectTrue}
+import frontend.ast.{Addr(..), BinderId(..), Lit(..), Pat(..), noDeclLoc}
+import types.runtime_types.{
+  BinderRow(..),
+  BinderTypeTable,
+  RuntimeType(..),
+  addBinderRow,
+  emptyBinderTypes,
+}
+import ir.core_ir.{CExpr(..), CProgram, mkApp}
+import ir.core_ir_lower.{noInlineFnNames}
+import ir.core_ir_sexp.{cexprSexp, defaultSexpMode}
+import ir.core_opt_inline.{
+  Callee(..),
+  coreOtherwise,
+  fallsThrough,
+  inlineSmallCalls,
+  readsFallthrough,
+  settledByLiterals,
+  skipOtherwise,
+}
+import ir.core_opt_simplify.{simplifyProgram}
+import ir.core_opt_unfold.{
+  inlineTrivialCalls,
+  propagateLiteralGlobals,
+  renameCapturingLocals,
+}
+import ir.core_opt_unfold_test.{expectCase, passCaseWith}
+-- Sibling test module for `compiler/ir/core_opt_inline.mdk` ([P-TEST-SIBLING]).
+--
+-- `passCase` typechecks a source program, lowers it with the interpreter-safe
+-- lowering, runs the slot passes that precede `inline-small-calls`, then applies
+-- the pass under test with the program's `@noinline` names and binder table.  It
+-- returns the before and after sexp of one binding with the interpreter's answer
+-- on each.
+
+prelude : String
+prelude =
+  """
+interface Num a where
+  fromInt : Int -> a
+impl Num Int where
+  fromInt n = n
+extern u32Truncate : Int -> U32
+extern u32ToInt : U32 -> Int
+impl Num U32 where
+  fromInt n = u32Truncate n
+"""
+
+passCase : (List String -> Option BinderTypeTable -> CProgram -> CProgram) ->
+  String ->
+  String ->
+  (String, String, String, String)
+passCase pass =
+  passCaseWith
+    prelude
+    (_ _ p =>
+      propagateLiteralGlobals
+        []
+        (inlineTrivialCalls [] (renameCapturingLocals p)))
+    (facts decls p => pass (noInlineFnNames decls) facts.pfBinders p)
+
+-- The pass, then `simplify` over its output.
+inlineThenSimplify : List String ->
+  Option BinderTypeTable ->
+  CProgram ->
+  CProgram
+inlineThenSimplify noInline table prog =
+  simplifyProgram table (inlineSmallCalls noInline table prog)
+
+-- The pass is its own expected output when it leaves [before] alone.
+expectKept : String -> String -> (String, String, String, String) -> Expectation
+expectKept before out = expectCase before before out
+
+test "P1: a call of a function declared to return U32 is inlined" =
+  expectCase
+    "(CApp (CVar \"u32ToInt\" AGlobal) ((CApp (CVar \"twice\" AGlobal) ((CApp (CVar \"u32Truncate\" AGlobal) ((CLit (LInt 5))) CallDynamic false)) CallExact false)) CallDynamic false)"
+    "(CApp (CVar \"u32ToInt\" AGlobal) ((CBlock (CSLet false (PVar \"x$inl0\") (CApp (CVar \"u32Truncate\" AGlobal) ((CLit (LInt 5))) CallDynamic false)) (CSExpr (CBinPrim \"+\" (CVar \"x$inl0\" AGlobal) (CVar \"x$inl0\" AGlobal) \"U32\")))) CallDynamic false)"
+    "10"
+    (passCase
+      inlineSmallCalls
+      "main"
+      """
+twice : U32 -> U32
+twice x = x + x
+main = u32ToInt (twice (u32Truncate 5))
+""")
+
+test "P2: a tuple let of a small function's call splits into one let per component" =
+  expectCase
+    "(CBlock (CSLet false (PTuple (PVar \"h\") (PVar \"l\")) (CApp (CVar \"mulWide\" AGlobal) ((CVar \"a\" AGlobal) (CVar \"b\" AGlobal)) CallExact false)) (CSExpr (CBinPrim \"-\" (CVar \"h\" AGlobal) (CVar \"l\" AGlobal) \"Int\")))"
+    "(CBlock (CSLet false (PVar \"h\") (CBinPrim \"*\" (CVar \"a\" AGlobal) (CVar \"b\" AGlobal) \"Int\")) (CSLet false (PVar \"l\") (CBinPrim \"+\" (CVar \"a\" AGlobal) (CVar \"b\" AGlobal) \"Int\")) (CSExpr (CBinPrim \"-\" (CVar \"h\" AGlobal) (CVar \"l\" AGlobal) \"Int\")))"
+    "5"
+    (passCase
+      inlineThenSimplify
+      "f"
+      """
+mulWide : Int -> Int -> (Int, Int)
+mulWide a b = (a * b, a + b)
+f : Int -> Int -> Int
+f a b =
+  let (h, l) = mulWide a b
+  h - l
+main = f 3 4
+""")
+
+shiftSrc : String
+shiftSrc =
+  """
+kern : Int -> Int -> Int
+kern x k = x * 10 + k
+shiftLeft : Int -> Int -> Int
+shiftLeft x k = if k < 0 then panic "negative shift" else kern x k
+g : Int -> Int
+g x = shiftLeft x 3
+h : Int -> Int
+h k = shiftLeft 5 k
+main = g 5 + h 2
+"""
+
+test "P3: a literal amount that decides the guard reduces the call to the kernel" =
+  expectCase
+    "(CApp (CVar \"shiftLeft\" AGlobal) ((CVar \"x\" AGlobal) (CLit (LInt 3))) CallExact true)"
+    "(CApp (CVar \"kern\" AGlobal) ((CVar \"x\" AGlobal) (CLit (LInt 3))) CallExact true)"
+    "105"
+    (passCase inlineThenSimplify "g" shiftSrc)
+
+test "P3: a literal that leaves the guard undecided keeps the call" =
+  expectKept
+    "(CApp (CVar \"shiftLeft\" AGlobal) ((CLit (LInt 5)) (CVar \"k\" AGlobal)) CallExact true)"
+    "105"
+    (passCase inlineThenSimplify "h" shiftSrc)
+
+-- `pick` reads its first parameter twice and never its second; each argument
+-- appends a digit to a counter, so a dropped, repeated or reordered argument
+-- reads other than 12.
+test "arguments are evaluated once each, in order, used or not" =
+  expectCase
+    "(CBlock (CSLet false (PVar \"r\") (CApp (CVar \"Ref\" AGlobal) ((CLit (LInt 0))) CallDynamic false)) (CSLet false (PTuple (PVar \"x\") (PVar \"y\")) (CApp (CVar \"pick\" AGlobal) ((CApp (CVar \"step\" AGlobal) ((CVar \"r\" AGlobal) (CLit (LInt 1))) CallExact false) (CApp (CVar \"step\" AGlobal) ((CVar \"r\" AGlobal) (CLit (LInt 2))) CallExact false)) CallExact false)) (CSExpr (CBinPrim \"+\" (CBinPrim \"+\" (CBinPrim \"+\" (CBinPrim \"*\" (CFieldAccess (CVar \"r\" AGlobal) \"value\" \"\" -1) (CLit (LInt 100)) \"Int\") (CVar \"x\" AGlobal) \"Int\") (CVar \"y\" AGlobal) \"Int\") (CVar \"n\" AGlobal) \"Int\")))"
+    "(CBlock (CSLet false (PVar \"r\") (CApp (CVar \"Ref\" AGlobal) ((CLit (LInt 0))) CallDynamic false)) (CSLet false (PTuple (PVar \"x\") (PVar \"y\")) (CBlock (CSLet false (PVar \"a$inl0\") (CApp (CVar \"step\" AGlobal) ((CVar \"r\" AGlobal) (CLit (LInt 1))) CallExact false)) (CSLet false (PVar \"b$inl0\") (CApp (CVar \"step\" AGlobal) ((CVar \"r\" AGlobal) (CLit (LInt 2))) CallExact false)) (CSExpr (CTuple (CVar \"a$inl0\" AGlobal) (CVar \"a$inl0\" AGlobal))))) (CSExpr (CBinPrim \"+\" (CBinPrim \"+\" (CBinPrim \"+\" (CBinPrim \"*\" (CFieldAccess (CVar \"r\" AGlobal) \"value\" \"\" -1) (CLit (LInt 100)) \"Int\") (CVar \"x\" AGlobal) \"Int\") (CVar \"y\" AGlobal) \"Int\") (CVar \"n\" AGlobal) \"Int\")))"
+    "1202"
+    (passCase
+      inlineSmallCalls
+      "f"
+      """
+pick : Int -> Int -> (Int, Int)
+pick a b = (a, a)
+step : Ref Int -> Int -> Int
+step r d =
+  r := !r * 10 + d
+  d
+f : Int -> Int
+f n =
+  let r = Ref 0
+  let (x, y) = pick (step r 1) (step r 2)
+  !r * 100 + x + y + n
+main = f 0
+""")
+
+-- The panics do not run (`main` does not call `f`); the block binds both, first
+-- then second, though `pick` never reads its second parameter.
+test "two panicking arguments stay bound in order" =
+  expectCase
+    "(CBlock (CSLet false (PTuple (PVar \"x\") (PVar \"y\")) (CApp (CVar \"pick\" AGlobal) ((CApp (CVar \"panic\" AGlobal) ((CLit (LString \"first\"))) CallDynamic false) (CApp (CVar \"panic\" AGlobal) ((CLit (LString \"second\"))) CallDynamic false)) CallExact false)) (CSExpr (CBinPrim \"+\" (CBinPrim \"+\" (CVar \"x\" AGlobal) (CVar \"y\" AGlobal) \"Int\") (CVar \"n\" AGlobal) \"Int\")))"
+    "(CBlock (CSLet false (PTuple (PVar \"x\") (PVar \"y\")) (CBlock (CSLet false (PVar \"a$inl0\") (CApp (CVar \"panic\" AGlobal) ((CLit (LString \"first\"))) CallDynamic false)) (CSLet false (PVar \"b$inl0\") (CApp (CVar \"panic\" AGlobal) ((CLit (LString \"second\"))) CallDynamic false)) (CSExpr (CTuple (CVar \"a$inl0\" AGlobal) (CVar \"a$inl0\" AGlobal))))) (CSExpr (CBinPrim \"+\" (CBinPrim \"+\" (CVar \"x\" AGlobal) (CVar \"y\" AGlobal) \"Int\") (CVar \"n\" AGlobal) \"Int\")))"
+    "0"
+    (passCase
+      inlineSmallCalls
+      "f"
+      """
+pick : Int -> Int -> (Int, Int)
+pick a b = (a, a)
+f : Int -> Int
+f n =
+  let (x, y) = pick (panic "first") (panic "second")
+  x + y + n
+main = 0
+""")
+
+-- `pair`'s parameter `a` would capture the second argument's `a` if the
+-- parameters kept their names: `let a = b; let b = a` reads 22.
+test "an argument naming a parameter of the callee is not captured" =
+  expectCase
+    "(CBlock (CSLet false (PTuple (PVar \"p\") (PVar \"q\")) (CApp (CVar \"pair\" AGlobal) ((CVar \"b\" AGlobal) (CVar \"a\" AGlobal)) CallExact false)) (CSExpr (CBinPrim \"+\" (CBinPrim \"*\" (CVar \"p\" AGlobal) (CLit (LInt 10)) \"Int\") (CVar \"q\" AGlobal) \"Int\")))"
+    "(CBlock (CSLet false (PTuple (PVar \"p\") (PVar \"q\")) (CTuple (CVar \"b\" AGlobal) (CVar \"a\" AGlobal))) (CSExpr (CBinPrim \"+\" (CBinPrim \"*\" (CVar \"p\" AGlobal) (CLit (LInt 10)) \"Int\") (CVar \"q\" AGlobal) \"Int\")))"
+    "21"
+    (passCase
+      inlineSmallCalls
+      "f"
+      """
+pair : Int -> Int -> (Int, Int)
+pair a b = (a, b)
+f : Int -> Int -> Int
+f a b =
+  let (p, q) = pair b a
+  p * 10 + q
+main = f 1 2
+""")
+
+test "a @noinline function keeps its call" =
+  expectKept
+    "(CBlock (CSLet false (PTuple (PVar \"p\") (PVar \"q\")) (CApp (CVar \"pair\" AGlobal) ((CVar \"n\" AGlobal) (CVar \"n\" AGlobal)) CallExact false)) (CSExpr (CBinPrim \"+\" (CBinPrim \"+\" (CVar \"p\" AGlobal) (CVar \"q\" AGlobal) \"Int\") (CLit (LInt 1)) \"Int\")))"
+    "3"
+    (passCase
+      inlineSmallCalls
+      "f"
+      """
+@noinline
+pair : Int -> Int -> (Int, Int)
+pair a b = (a, b)
+f : Int -> Int
+f n =
+  let (p, q) = pair n n
+  p + q + 1
+main = f 1
+""")
+
+-- With its own name allowed, `down x 3` would settle into a call of `down`.
+test "a function that calls itself keeps its call" =
+  expectKept
+    "(CApp (CVar \"down\" AGlobal) ((CVar \"x\" AGlobal) (CLit (LInt 3))) CallExact true)"
+    "5"
+    (passCase
+      inlineSmallCalls
+      "g"
+      """
+down : Int -> Int -> Int
+down x k = if k < 0 then 0 else if k == 0 then x else down x (k - 1)
+g : Int -> Int
+g x = down x 3
+main = g 5
+""")
+
+-- Each of `ping` and `pong` takes the other's tuple apart, so inlining one opens
+-- the other.  Six levels deep the chain stops with a call of `ping` left: the
+-- pair `f` takes apart is (b + 1, a + 2) of that call's (a, b).
+test "a mutually recursive pair is inlined to the depth bound" =
+  expectCase
+    "(CBlock (CSLet false (PTuple (PVar \"x\") (PVar \"y\")) (CApp (CVar \"ping\" AGlobal) ((CVar \"n\" AGlobal)) CallExact false)) (CSExpr (CBinPrim \"+\" (CVar \"x\" AGlobal) (CVar \"y\" AGlobal) \"Int\")))"
+    "(CBlock (CSLet false (PTuple (PVar \"x\") (PVar \"y\")) (CBlock (CSLet false (PTuple (PVar \"a$inl17\") (PVar \"b$inl17\")) (CApp (CVar \"ping\" AGlobal) ((CVar \"n\" AGlobal)) CallExact false)) (CSLet false (PVar \"a$inl16\") (CBinPrim \"+\" (CVar \"a$inl17\" AGlobal) (CLit (LInt 1)) \"Int\")) (CSLet false (PVar \"a$inl14\") (CBinPrim \"+\" (CVar \"b$inl17\" AGlobal) (CLit (LInt 1)) \"Int\")) (CSLet false (PVar \"a$inl12\") (CBinPrim \"+\" (CVar \"a$inl16\" AGlobal) (CLit (LInt 1)) \"Int\")) (CSExpr (CTuple (CVar \"a$inl14\" AGlobal) (CVar \"a$inl12\" AGlobal))))) (CSExpr (CBinPrim \"+\" (CVar \"x\" AGlobal) (CVar \"y\" AGlobal) \"Int\")))"
+    "0"
+    (passCase
+      inlineSmallCalls
+      "f"
+      """
+ping : Int -> (Int, Int)
+ping n =
+  let (a, b) = pong n
+  (b, a)
+pong : Int -> (Int, Int)
+pong n =
+  let (a, b) = ping n
+  (a + 1, b)
+f : Int -> Int
+f n =
+  let (x, y) = ping n
+  x + y
+main = 0
+""")
+
+-- `add` on one argument is a closure, not a call to inline.
+test "an unsaturated call keeps its call" =
+  expectKept
+    "(CApp (CVar \"applyTo\" AGlobal) ((CApp (CVar \"add\" AGlobal) ((CApp (CVar \"u32Truncate\" AGlobal) ((CLit (LInt 1))) CallDynamic false)) (CallPartial 1) false) (CApp (CVar \"u32Truncate\" AGlobal) ((CLit (LInt 2))) CallDynamic false)) CallExact false)"
+    "3"
+    (passCase
+      inlineSmallCalls
+      "main"
+      """
+add : U32 -> U32 -> U32
+add a b = a + b
+applyTo : (U32 -> U32) -> U32 -> Int
+applyTo f b = u32ToInt (f b)
+main = applyTo (add (u32Truncate 1)) (u32Truncate 2)
+""")
+
+-- ── a guard's `otherwise` arm ───────────────────────────────────────────────
+
+-- `shiftLeft x k | k < 0 = panic … | otherwise = kern x k` as the lowering
+-- gives it, with `x` and `k` `Int` binders of the table below.
+shiftBody : CExpr
+shiftBody =
+  CIf
+    (CBinPrim "<" (CVar "k" AGlobal) (CLit (LInt 0)) "Int" noDeclLoc)
+    (mkApp (CVar "panic" AGlobal) [CLit (LString "negative shift")])
+    (CIf
+      (CVar coreOtherwise AGlobal)
+      (mkApp (CVar "kern" AGlobal) [CVar "x" AGlobal, CVar "k" AGlobal])
+      (mkApp (CVar "__fallthrough__" AGlobal) [CLit LUnit]))
+
+-- The callee with its body as given; the table holds it with the otherwise arm
+-- decided.
+shiftWith : CExpr -> Callee
+shiftWith body = Callee {
+  ceParams = [
+    PVar "x" noDeclLoc (BinderId "t" 900001),
+    PVar "k" noDeclLoc (BinderId "t" 900002),
+  ],
+  ceBody = body,
+  ceFree = ["kern", "panic", coreOtherwise, "__fallthrough__"],
+  ceSigned = None,
+  ceBranches = True,
+  ceFallsThrough = readsFallthrough body,
+}
+
+intRows : Option BinderTypeTable
+intRows =
+  Some
+    (fold
+      (t row => addBinderRow row t)
+      emptyBinderTypes
+      [
+        intRow "x" 900001,
+        intRow "k" 900002,
+      ])
+
+intRow : String -> Int -> BinderRow
+intRow x n = BinderRow {
+  brId = BinderId "t" n,
+  brName = x,
+  brType = RTInt,
+  brReturns = None,
+  brSigned = False,
+}
+
+amountThree : List CExpr
+amountThree = [CVar "y" AGlobal, CLit (LInt 3)]
+
+test "an otherwise arm is decided, so a literal settles the guard" = expectAll [
+  expectEqual
+    "(CIf (CBinPrim \"<\" (CVar \"k\" AGlobal) (CLit (LInt 0)) \"Int\") (CApp (CVar \"panic\" AGlobal) ((CLit (LString \"negative shift\"))) CallDynamic false) (CApp (CVar \"kern\" AGlobal) ((CVar \"x\" AGlobal) (CVar \"k\" AGlobal)) CallDynamic false))"
+    (cexprSexp defaultSexpMode (skipOtherwise shiftBody)),
+  expectTrue
+    (settledByLiterals
+      intRows
+      (shiftWith (skipOtherwise shiftBody))
+      amountThree),
+  expectFalse
+    (settledByLiterals intRows (shiftWith (skipOtherwise shiftBody)) [
+      CVar "y" AGlobal,
+      CVar "j" AGlobal,
+    ]),
+]
+
+-- Without the otherwise arm decided, the settled body still reaches the
+-- sentinel, which at a call site would resume the caller's next clause.
+test "a body that can still fall through is not inlined" = expectAll [
+  expectTrue (fallsThrough intRows (shiftWith shiftBody) amountThree),
+  expectFalse
+    (fallsThrough intRows (shiftWith (skipOtherwise shiftBody)) amountThree),
+]
+
+-- `h 3` fails `h`'s only guard; inlined, the sentinel would resume `g`'s second
+-- clause and answer 42 instead of failing.
+test "a call of a function whose guards can all fail keeps its call" =
+  expectKept
+    "(CApp (CVar \"h\" AGlobal) ((CLit (LInt 3))) CallExact true)"
+    "0"
+    (passCase
+      inlineSmallCalls
+      "g"
+      """
+h : Int -> Int
+h n
+  | n > 100 = 7
+g : Int -> Int
+g 0 = h 3
+g _ = 42
+main = 0
+""")
+
+-- `u32ToInt` is an extern that no unfolding forwards to, so `renameCapturingLocals`
+-- leaves a caller's parameter spelled `u32ToInt`; inlining `bp` there would make
+-- its call read that parameter, so the scope check keeps the call.
+test "a callee reading an extern a caller local spells keeps its call" =
+  expectKept
+    "(CApp (CVar \"bp\" AGlobal) ((CLit (LInt 0))) CallExact true)"
+    "0"
+    (passCase
+      inlineSmallCalls
+      "g4"
+      """
+bp : Int -> Int
+bp k = if k > 0 then 1 else u32ToInt (u32Truncate k)
+g4 : Int -> Int
+g4 u32ToInt = bp 0
+main = 0
+""")

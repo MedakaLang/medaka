@@ -1537,10 +1537,10 @@ definition to read. It applies to functions defined with parameters. A
 top-level binding to a lambda (`f = x => …`) compiles to a global holding a
 closure, whose body it does not mark, and on a declaration that is no
 function (`data`, `impl`, …) it does nothing. Other engines emit no `noinline`
-attribute, but the Core IR passes `inline-trivial-calls` and
-`propagate-literal-globals` honour it for every engine: a call to a marked
-function is kept, and a marked zero-parameter literal value is not propagated
-into its uses.
+attribute, but the Core IR passes `inline-trivial-calls`,
+`propagate-literal-globals` and `inline-small-calls` honour it for every engine:
+a call to a marked function is kept, and a marked zero-parameter literal value
+is not propagated into its uses.
 
 ## Refs
 

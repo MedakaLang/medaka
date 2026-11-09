@@ -26,6 +26,7 @@ import ir.core_specialize.{
   specializeWithReport,
 }
 import types.symbol_origins.{CoreSymbolOrigins(..), SymbolOrigin(..)}
+import list.{filterMap}
 import support.ordmap.{omEmpty, omInsert}
 import support.util.{startsWith}
 import string.{lines, split, contains}
@@ -129,8 +130,8 @@ workerBody _ = CLit LUnit
 workerName : CBind -> String
 workerName = bindName
 
-hasMethod : Route -> CExpr -> Int
-hasMethod route =
+countClosedMethods : Route -> CExpr -> Int
+countClosedMethods route =
   foldExpr
     (count e =>
       count
@@ -162,9 +163,9 @@ isClosedRoute (RKey "Step|Int|" [] [RKey "Parent|Int|" [] []]) = True
 isClosedRoute _ = False
 
 patIds : List Pat -> List BinderId
-patIds [] = []
-patIds ((PVar _ _ bid) :: rest) = bid :: patIds rest
-patIds (_ :: rest) = patIds rest
+patIds = filterMap (p => match p
+  PVar _ _ bid => Some bid
+  _ => None)
 
 binderKey : BinderId -> String
 binderKey (BinderId module id) = "\{module}:\{intToString id}"
@@ -172,15 +173,25 @@ binderKey (BinderId module id) = "\{module}:\{intToString id}"
 patIdKeys : List Pat -> List String
 patIdKeys pats = map binderKey (patIds pats)
 
+withWalkClause : (List Pat -> CExpr -> (List Pat, CExpr)) ->
+  CProgram ->
+  CProgram
+withWalkClause f (CProgram ((CBind "walk" [CClause pats body] loc bid) :: rest) ca ct im mc facts) =
+  let (pats2, body2) = f pats body
+  CProgram
+    (CBind "walk" [CClause pats2 body2] loc bid :: rest)
+    ca
+    ct
+    im
+    mc
+    facts
+withWalkClause _ p = p
+
 withWalkBody : CProgram -> CExpr -> CProgram
-withWalkBody (CProgram ((CBind "walk" [CClause pats _] loc bid) :: rest) ca ct im mc facts) body =
-  CProgram (CBind "walk" [CClause pats body] loc bid :: rest) ca ct im mc facts
-withWalkBody p _ = p
+withWalkBody p body = withWalkClause (pats _ => (pats, body)) p
 
 withWalkPatterns : CProgram -> List Pat -> CProgram
-withWalkPatterns (CProgram ((CBind "walk" [CClause _ body] loc bid) :: rest) ca ct im mc facts) pats =
-  CProgram (CBind "walk" [CClause pats body] loc bid :: rest) ca ct im mc facts
-withWalkPatterns p _ = p
+withWalkPatterns p pats = withWalkClause (_ body => (pats, body)) p
 
 hasGenericMethod : CExpr -> Int
 hasGenericMethod =
@@ -197,7 +208,7 @@ hasGenericMethod =
 test "closed saturated site adds one worker with full superclass route and worker recursion" =
   match workers (run base)
     [worker] => expectAll [
-      expectEqual 1 (hasMethod closed (workerBody worker)),
+      expectEqual 1 (countClosedMethods closed (workerBody worker)),
       expectEqual
         1
         (hasRecursiveWorkerCall (workerName worker) (workerBody worker)),

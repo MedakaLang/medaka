@@ -15,7 +15,12 @@ import ir.core_ir.{
   entryParts,
   leadingDictParams,
 }
-import ir.core_walk.{rewriteProgramScoped}
+import ir.core_walk.{
+  bindNames,
+  implName,
+  renameProgramBinders,
+  rewriteProgramScoped,
+}
 -- Core IR unfolding of trivial definitions: a call of a definition whose body
 -- cannot duplicate, drop or reorder work becomes that body, as GHC's simplifier
 -- inlines a binding whose unfolding is trivial.
@@ -36,8 +41,9 @@ import ir.core_walk.{rewriteProgramScoped}
 --
 -- A call site is a saturated application of a top-level name that no enclosing
 -- binder rebinds, or of a method whose evidence selects one instance statically
--- and passes it no dictionaries.  It is skipped when a binder at the site rebinds
--- a name the head reads.
+-- and passes it no dictionaries.  A head means the same at every such site
+-- because `renameCapturingLocals` runs first: no local binder spells a name a
+-- head reads.
 
 -- What a call of a trivial definition unfolds to.
 data Unfolding =
@@ -56,6 +62,27 @@ data Target = TopLevel String | ImplEntry String String
 targetKey : Target -> String
 targetKey (TopLevel name) = "g\{name}"
 targetKey (ImplEntry method word) = "e\{lenKey method}\{word}"
+
+-- Give every local binder that spells a top-level binding, an impl method or a
+-- name an unfolding head reads a fresh name, with the occurrences it binds.  The
+-- fresh name appends `$rn`, which no other pass mints, and it is a function of
+-- the old name alone, so a shadowing chain keeps its shape.  Binder ids stay.
+export
+renameCapturingLocals : CProgram -> CProgram
+renameCapturingLocals prog =
+  let table = unfoldingTable [] prog
+  let heads =
+    flatMap (key => tableHeadNames (omLookup key table)) (omKeys table)
+  let (CProgram binds _ _ impls _ _) = prog
+  let capturable =
+    omFromNames (bindNames binds ++ map implName impls ++ heads) omEmpty
+  renameProgramBinders
+    (x => if omHasKey x capturable then Some "\{x}$rn" else None)
+    prog
+
+tableHeadNames : Option Unfolding -> List String
+tableHeadNames (Some (Forward _ head)) = headNames head
+tableHeadNames _ = []
 
 -- Replace every call of a trivial definition by its unfolding.  [noInline] names
 -- the top-level functions a `@noinline` attribute marks; they keep their calls.
@@ -93,8 +120,8 @@ scalarLit _ = True
 unfoldSite : OrdMap Unfolding -> OrdMap Unit -> CExpr -> CExpr
 unfoldSite table scope (e@(CApp head args site)) = match siteTarget scope head
   Some target => match omLookup (targetKey target) table
-    Some u if not (captured scope u) => optionOr e (unfoldAt u args site)
-    _ => e
+    Some u => optionOr e (unfoldAt u args site)
+    None => e
   None => e
 unfoldSite _ _ e = e
 
@@ -112,10 +139,6 @@ unfoldAt Identity [arg] _ = Some arg
 unfoldAt (Forward n head) args site
   | n == length args = Some (CApp head args site)
 unfoldAt _ _ _ = None
-
-captured : OrdMap Unit -> Unfolding -> Bool
-captured scope (Forward _ head) = any (n => omHasKey n scope) (headNames head)
-captured _ _ = False
 
 unfoldingArity : Unfolding -> Int
 unfoldingArity (Literal _) = 0

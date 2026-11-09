@@ -1,0 +1,245 @@
+import frontend.ast.{Addr(..), BinderId, Lit(..), Pat(..)}
+import ir.core_ir.{CExpr(..), CProgram, CStmt(..), litRuntimeType}
+import ir.core_walk.{
+  foldExpr,
+  patBinders,
+  rewriteExpr,
+  rewriteExprScoped,
+  rewriteProgram,
+}
+import list.{zipWith}
+import support.ordmap.{OrdMap, omEmpty, omHasKey}
+import support.util.{reverseL}
+import types.runtime_types.{BinderRow(..), BinderTypeTable, binderRowIn}
+-- Core IR simplification: the local rewrites GHC's simplifier makes that move,
+-- duplicate and drop no evaluation of anything but an atom.
+--
+-- - a non-recursive `let` of one variable to an atom is substituted into its
+--   continuation and dropped, as GHC's simplifier does for a trivial
+--   right-hand side;
+-- - a comparison of two `Int` literals folds to a `Bool` literal;
+-- - an `if` on a `Bool` literal, or on the lowered constructor `True`/`False`, becomes the branch it takes;
+-- - a non-recursive `let` of a tuple of variables and wildcards to a tuple
+--   becomes one `let` per component, as GHC's case-of-known-constructor does.
+--
+-- The rules run to a fixpoint, bounded at `maxRounds` rounds.  Arithmetic is not
+-- folded: a fixed-width wrap and an `Int` overflow are obligations of the
+-- engine, not of this pass.
+
+-- How many rounds the rules get; each round is one bottom-up rewrite.
+maxRounds : Int
+maxRounds = 4
+
+-- [prog] simplified.  [table] is the binder table of the program's facts
+-- (`pfBinders`); with none, no literal is substituted.
+export
+simplifyProgram : Option BinderTypeTable -> CProgram -> CProgram
+simplifyProgram table prog =
+  settle (fires => rewriteProgram (step table fires)) maxRounds prog
+
+-- [e] simplified, for a pass that instantiates a body and wants it settled.
+export
+simplifyExpr : Option BinderTypeTable -> CExpr -> CExpr
+simplifyExpr table e =
+  settle (fires => rewriteExpr (step table fires)) maxRounds e
+
+-- [x] rewritten by [rewrite] until a round fires no rule, or [rounds] run out.
+settle : (Ref Int -> a -> a) -> Int -> a -> a
+settle rewrite rounds x =
+  if rounds <= 0 then
+    x
+  else
+    let fires = Ref 0
+    let out = rewrite fires x
+    if !fires == 0 then out else settle rewrite (rounds - 1) out
+
+-- [x] after counting one rule firing in [fires].
+fired : Ref Int -> a -> a
+fired fires x =
+  fires := !fires + 1
+  x
+
+-- One rule at the root of [e].
+step : Option BinderTypeTable -> Ref Int -> CExpr -> CExpr
+step _ fires (CIf cond yes no)
+  | (Some taken) <- knownBool cond = fired fires (if taken then yes else no)
+step _ fires (e@(CBinPrim op (CLit (LInt a)) (CLit (LInt b)) "Int" _)) =
+  optionOr
+    e
+    (map (answer => fired fires (CLit (LBool answer))) (compareInts op a b))
+step table fires (e@(CLet False (PVar y _ bid) rhs body)) = optionOr e (do
+  atom <- atomFor table bid rhs
+  body2 <- substitute y atom body
+  Some (fired fires body2))
+step _ fires (e@(CLet False (PTuple pats) rhs body)) =
+  optionOr
+    e
+    (map
+      (stmts => fired fires (CBlock (stmts ++ [CSExpr body])))
+      (splitTuple pats rhs body))
+step table fires (CBlock stmts) = CBlock (stepStmts table fires stmts)
+step _ _ e = e
+
+-- The Bool a condition is known to be: a literal, or the lowered constructor
+-- `True`/`False`.  Typed lowering stamps every `CVar` `AGlobal`, locals included,
+-- so the stamp proves nothing; the rule is sound because no local binder can
+-- spell a capitalised constructor name.
+knownBool : CExpr -> Option Bool
+knownBool (CLit (LBool b)) = Some b
+knownBool (CVar "True" AGlobal) = Some True
+knownBool (CVar "False" AGlobal) = Some False
+knownBool _ = None
+
+-- The comparison operators `CBinPrim` carries (`llvm_emit.intPred`).
+compareInts : String -> Int -> Int -> Option Bool
+compareInts "==" a b = Some (a == b)
+compareInts "/=" a b = Some (a /= b)
+compareInts "<" a b = Some (a < b)
+compareInts "<=" a b = Some (a <= b)
+compareInts ">" a b = Some (a > b)
+compareInts ">=" a b = Some (a >= b)
+compareInts _ _ _ = None
+
+-- The statements of a block with the `let` rules applied to each statement and
+-- the statements after it.
+stepStmts : Option BinderTypeTable -> Ref Int -> List CStmt -> List CStmt
+stepStmts table fires = go
+  where
+    go [] = []
+    go (s :: rest) = match stmtRule table fires s rest
+      Some stmts => go stmts
+      None => s :: go rest
+
+-- The statements [s] and [rest] become, when a `let` rule applies to [s].  A
+-- `let` that is the last statement is left: it has no continuation to simplify.
+stmtRule : Option BinderTypeTable ->
+  Ref Int ->
+  CStmt ->
+  List CStmt ->
+  Option (List CStmt)
+stmtRule table fires (CSLet False (PVar y _ bid) rhs) (rest@(_ :: _)) = do
+  atom <- atomFor table bid rhs
+  (CBlock rest2) <- substitute y atom (CBlock rest)
+  Some (fired fires rest2)
+stmtRule _ fires (CSLet False (PTuple pats) rhs) rest =
+  map (stmts => fired fires (stmts ++ rest)) (splitTuple pats rhs (CBlock rest))
+stmtRule _ _ _ _ = None
+
+-- ── atom substitution ──────────────────────────────────────────────────────
+
+-- The atom a `let` of [rhs] to the binder [bid] may substitute.  A variable
+-- always may.  A literal may when the binder's row states the runtime type the
+-- literal has: an integer literal is written the same at every numeric type, so
+-- the binder `let k = 3` can hold a `Float`, `U8` or `Int`, and replacing its
+-- reads by `3` would give them another representation.  A string or a float is
+-- not substituted, since each read would carry its own copy.
+atomFor : Option BinderTypeTable -> BinderId -> CExpr -> Option CExpr
+atomFor _ _ (rhs@(CVar _ _)) = Some rhs
+atomFor table bid (rhs@(CLit l)) =
+  if sharedLit l && statesType table bid l then Some rhs else None
+atomFor _ _ _ = None
+
+sharedLit : Lit -> Bool
+sharedLit (LString _) = False
+sharedLit (LFloat _) = False
+sharedLit _ = True
+
+statesType : Option BinderTypeTable -> BinderId -> Lit -> Bool
+statesType table bid l = match binderRowIn table bid
+  Some row => row.brType == litRuntimeType l
+  None => False
+
+-- [body] with each read of [y] replaced by [atom], or `None` when that is not
+-- sound: a read sits under a binder of the atom's own name, which would capture
+-- it, or the body assigns to [y] or to the atom.  A read under a binder of [y]
+-- is another variable and stays.  A body that mentions neither name is returned
+-- as it is, so a dead `let` costs a walk, not a rebuild of the rest of the block.
+substitute : String -> CExpr -> CExpr -> Option CExpr
+substitute y atom body =
+  if not (mentions (y :: atomNames atom) body) then
+    Some body
+  else
+    let blocked = Ref False
+    let out = rewriteExprScoped (replaceRead y atom blocked) omEmpty body
+    if !blocked then None else Some out
+
+replaceRead : String -> CExpr -> Ref Bool -> OrdMap Unit -> CExpr -> CExpr
+replaceRead y atom blocked scope (e@(CVar n _))
+  | n == y && not (omHasKey y scope) =
+    if capturedIn scope atom then block blocked e else atom
+replaceRead y atom blocked _ (e@(CBlock stmts))
+  | any (assignsTo (y :: atomNames atom)) stmts = block blocked e
+replaceRead _ _ _ _ e = e
+
+capturedIn : OrdMap Unit -> CExpr -> Bool
+capturedIn scope (CVar x _) = omHasKey x scope
+capturedIn _ _ = False
+
+atomNames : CExpr -> List String
+atomNames (CVar x _) = [x]
+atomNames _ = []
+
+block : Ref Bool -> a -> a
+block blocked x =
+  blocked := True
+  x
+
+assignsTo : List String -> CStmt -> Bool
+assignsTo names (CSAssign x _) = elem x names
+assignsTo _ _ = False
+
+-- ── tuple split ────────────────────────────────────────────────────────────
+
+-- The statements that bind a tuple pattern's variables one at a time, for
+-- `let [pats] = [rhs]` before [continuation].  [rhs] is a tuple, or a block that
+-- ends in one; the block's leading statements run first and the components are
+-- bound in order, a wildcard component still evaluated.  `None` when a pattern is
+-- not a variable or a wildcard, the arity differs, a component reads an earlier
+-- component's name (the `let`s would capture it), or [continuation] reads a name
+-- a leading statement binds (it would now see it).
+splitTuple : List Pat -> CExpr -> CExpr -> Option (List CStmt)
+splitTuple pats rhs continuation = do
+  (lead, parts) <- tupleParts rhs
+  if length parts == length pats
+    && all simpleComponent pats
+    && laterFree pats parts
+    && not (mentions (flatMap leadBinders lead) continuation) then
+    Some (lead ++ zipWith (CSLet False) pats parts)
+  else
+    None
+
+tupleParts : CExpr -> Option (List CStmt, List CExpr)
+tupleParts (CTuple parts) = Some ([], parts)
+tupleParts (CBlock stmts) = match reverseL stmts
+  (CSExpr (CTuple parts)) :: revLead => Some (reverseL revLead, parts)
+  _ => None
+tupleParts _ = None
+
+export
+simpleComponent : Pat -> Bool
+simpleComponent (PVar _ _ _) = True
+simpleComponent PWild = True
+simpleComponent _ = False
+
+-- No component reads the name an earlier component binds.
+laterFree : List Pat -> List CExpr -> Bool
+laterFree ((PVar x _ _) :: pats) (_ :: parts) =
+  not (any (mentions [x]) parts) && laterFree pats parts
+laterFree (_ :: pats) (_ :: parts) = laterFree pats parts
+laterFree _ _ = True
+
+leadBinders : CStmt -> List String
+leadBinders (CSLet _ pat _) = patBinders pat
+leadBinders _ = []
+
+-- [e] reads or assigns one of [names] anywhere, shadowed or not.  A method or
+-- constrained-function occurrence reads its name from the scope.
+mentions : List String -> CExpr -> Bool
+mentions names e = foldExpr (acc n => acc || touches names n) False e
+
+touches : List String -> CExpr -> Bool
+touches names (CVar x _) = elem x names
+touches names (CMethod x _) = elem x names
+touches names (CDict x _) = elem x names
+touches names (CBlock stmts) = any (assignsTo names) stmts
+touches _ _ = False

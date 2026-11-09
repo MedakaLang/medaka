@@ -22,10 +22,15 @@ import types.capability_manifest.{EntryKey(..), ManifestRequirement(..)}
 -- redirected the whole fix into the shared analysis.
 
 import frontend.ast.{Decl}
-import ir.core_ir_lower.{lowerProgramEmitWith}
+import ir.core_ir_lower.{lowerProgramEmitConfigured}
 import ir.core_ir_sexp.{cprogramToSexpWith, faithfulSexpMode}
 import ir.dce.{dceFilter}
-import entries.entry_support.{driveModulesLocated, runEmitWith}
+import entries.entry_support.{
+  driveModulesLocated,
+  runEmitWith,
+  passConfigOfEnv,
+  programOfRun,
+}
 import types.program_facts.{ProgramFacts}
 import types.tc_types.{DriveOutputs}
 
@@ -54,5 +59,6 @@ emitTail _ _ facts _ coreD modules2 =
   -- projection (RKey element+impl dicts).  Every golden-producing caller
   -- serializes through `cprogramToSexp`'s default mode instead, so the committed
   -- core_ir_sexp/snapshot corpus stays byte-identical.
-  putStr
-    (cprogramToSexpWith faithfulSexpMode (lowerProgramEmitWith facts allDecls))
+  let config = passConfigOfEnv ()
+  let cp = programOfRun (lowerProgramEmitConfigured config facts [] allDecls)
+  putStr (cprogramToSexpWith faithfulSexpMode cp)

@@ -12,7 +12,7 @@
 import frontend.parser.{parse}
 import frontend.desugar.{desugar}
 import types.annotate.{annotateProgram}
-import ir.core_ir_lower.{lowerProgramWithFacts}
+import entries.entry_support.{lowerWithoutFacts}
 import types.program_facts.{emptyFacts}
 import ir.core_ir_eval.{cevalMainOf}
 
@@ -35,8 +35,8 @@ withTarget : String -> <IO> Unit
 withTarget targetPath = match readFile targetPath
   Ok targetSrc =>
     let decls = annotateProgram (desugar (parse targetSrc))
-    putStrLn
-      (cevalMainOf emptyFacts decls (lowerProgramWithFacts emptyFacts decls))
+    let cp = lowerWithoutFacts decls
+    putStrLn (cevalMainOf emptyFacts decls cp)
   Err msg => ePutStrLn msg
 
 main = oracleMain ()

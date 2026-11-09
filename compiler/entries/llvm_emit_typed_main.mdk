@@ -35,7 +35,7 @@ import types.private_mangle.{mangleUnitsEv}
 import types.program_facts.{factsOfElabSources, factsWithEvidence}
 import eval.eval.{funNamesOf, dropShadowedExp}
 import ir.core_ir_lower.{
-  lowerProgramEmitWith,
+  lowerProgramEmitChecked,
   ctorFieldTypeNames,
   validateFfiExternTypeNames,
 }
@@ -48,7 +48,8 @@ import backend.emit_plan.{buildEmitPlan}
 import backend.llvm_symbols.{SymbolDefect}
 import driver.emit_diagnostics.{refuseLlvmSymbolDefects}
 
-import entries.entry_support.{driveRuntime, failWith}
+import entries.entry_support.{driveRuntime, failWith, passConfigOfEnv}
+import ir.core_pass.{PassConfig}
 import support.util.{contains}
 
 export
@@ -64,6 +65,7 @@ oracleMain () = match args ()
 -- caches/counters materially differ between emissions.
 emitIsolation : String -> String -> String -> <IO> Unit
 emitIsolation runtimePath pPath pPlusUPath =
+  let config = passConfigOfEnv ()
   let r = do
     runtimeSrc <- readFile runtimePath
     pSrc <- readFile pPath
@@ -71,9 +73,9 @@ emitIsolation runtimePath pPath pPlusUPath =
     let runtimeDecls = desugar (parse runtimeSrc)
     let pDecls = desugar (parse pSrc)
     let pPlusUDecls = desugar (parse pPlusUSrc)
-    let p1 = runEmit runtimeDecls [] pDecls
-    let pPlusU = runEmit runtimeDecls [] pPlusUDecls
-    let p2 = runEmit runtimeDecls [] pDecls
+    let p1 = runEmit config runtimeDecls [] pDecls
+    let pPlusU = runEmit config runtimeDecls [] pPlusUDecls
+    let p2 = runEmit config runtimeDecls [] pDecls
     if p1 /= p2 then
       Err
         "LLVM emission isolation failure: P changed after same-process P+U emission"
@@ -140,15 +142,16 @@ emitGapIsolation () =
 
 emit : List Decl -> List Decl -> List Decl -> <IO> Unit
 emit runtimeDecls preludeDecls userDecls =
-  match runEmit runtimeDecls preludeDecls userDecls
+  match runEmit (passConfigOfEnv ()) runtimeDecls preludeDecls userDecls
     Ok text => putStr text
     Err defects => refuseLlvmSymbolDefects "" defects
 
-runEmit : List Decl ->
+runEmit : PassConfig ->
+  List Decl ->
   List Decl ->
   List Decl ->
   Result (List SymbolDefect) String
-runEmit runtimeDecls preludeDecls userDecls =
+runEmit config runtimeDecls preludeDecls userDecls =
   let livePrelude = dropShadowedExp (funNamesOf userDecls) preludeDecls
   let (elab, _, outputs) = elaborateModulesWithReport
     defaultDriveInputs
@@ -179,8 +182,10 @@ runEmit runtimeDecls preludeDecls userDecls =
       ""
 
   let cp =
-    lowerProgramEmitWith
+    lowerProgramEmitChecked
+      config
       (withSymbolOrigins origins (factsWithEvidence evTableM externFacts))
+      []
       mangled
   emitProgram
     input

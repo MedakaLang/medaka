@@ -165,8 +165,8 @@ MODULES_RATIO_CEIL_X1000=150   # ratio * 1000, integer-only arithmetic (no bc/aw
 PLAIN_BYTES_CEIL=530000   # measured 521603 B; rounded up to the next 10000
 PLAIN_FUNCS_CEIL=3744   # measured, exact
 
-TYPED_BYTES_CEIL=24000   # measured 23923 B; rounded up to the next 500
-TYPED_FUNCS_CEIL=153   # measured, exact
+TYPED_BYTES_CEIL=25000   # measured 24925 B with inline_shared_binder_ids; rounded up to the next 500
+TYPED_FUNCS_CEIL=171   # measured, exact
 
 # ── exact per-corpus fixture-count floors (F2/S1-2 closure) ────────────────
 # These corpus sizes are fixed and every prior sprint measurement (S1-S5's own
@@ -177,7 +177,7 @@ TYPED_FUNCS_CEIL=153   # measured, exact
 # itself the regression signal this gate exists to catch.
 MODULES_OK_EXACT=62
 PLAIN_OK_EXACT=172
-TYPED_OK_EXACT=9
+TYPED_OK_EXACT=10
 
 # ── F1's wasm-opt-derived function-count floor (F2/S2-4) ───────────────────
 # 1,518 — a FIXED historical reference number from F1's research pass (the

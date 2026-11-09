@@ -35,9 +35,10 @@ import backend.emit_target.{Backend(..)}
 import frontend.ast.{Decl(..)}
 import types.tc_types.{DriveOutputs}
 import ir.core_ir.{CProgram(..), CBind(..)}
+import ir.core_pass.{PassConfig}
 import ir.core_ir_lower.{
   ifaceImplHeadTable,
-  lowerProgramEmitWith,
+  lowerProgramEmitChecked,
   ctorFieldTypeNames,
   validateFfiExternTypeNames,
   noInlineFnNames,
@@ -111,14 +112,19 @@ emitHalfOfEnv () = match getEnv "MEDAKA_EMIT_HALF"
 -- MEDAKA_PRELUDE_OBJ fast path. The pin is cheap (one small fn), so the fix is
 -- to always DEFINE it in the program half instead of asking the shared object
 -- for it.
-preludeSymsOf : ProgramFacts ->
+preludeSymsOf : PassConfig ->
+  ProgramFacts ->
   List Decl ->
   (List String, List (String, String, String))
-preludeSymsOf facts coreD = match lowerProgramEmitWith facts coreD
+preludeSymsOf config facts coreD = match preludeProgram config facts coreD
   CProgram groups _ _ impls _ _ => (
     filterList (/= encodePair "core" autoPrintPinName) (map cbindNameOf groups),
     preludeImplSymbols (ifaceImplHeadTable coreD) impls,
   )
+
+preludeProgram : PassConfig -> ProgramFacts -> List Decl -> CProgram
+preludeProgram config facts coreD =
+  lowerProgramEmitChecked config facts [] coreD
 
 cbindNameOf : CBind -> String
 cbindNameOf (CBind n _ _ _) = n
@@ -153,8 +159,9 @@ emitTail mods requirement _outputs facts runtimeDecls coreD modules1 =
   -- whole mode drops an unreached plain function before lowering, and the halves
   -- lower every one and leave the drop to the linker (#4929).
   let allDecls = if half == 0 then dceFilter allDecls0 else allDecls0
+  let config = passConfigOfEnv ()
   let (preludeBinds, preludeImpls) =
-    if half == 2 then preludeSymsOf facts coreD else ([], [])
+    if half == 2 then preludeSymsOf config facts coreD else ([], [])
   let _ =
     validateFfiExternTypeNames
       (externSourceHeadRows (optionOr [] facts.pfExternSources))
@@ -170,13 +177,12 @@ emitTail mods requirement _outputs facts runtimeDecls coreD modules1 =
 
   let input = withNoInlineFns (noInlineFnNames allDecls) base
   let statsOn = statsEnabled ()
-  let config = passConfigOfEnv ()
   let cp = lowerForEmit config facts preludeImpls allDecls
   let domain = runtimeDomain (externDecls runtimeDecls)
   let plan =
     if half == 0 then
       buildEmitPlan LlvmBackend domain cp
-    else match planPackageIdentity "prelude" (lowerProgramEmitWith facts coreD)
+    else match planPackageIdentity "prelude" (preludeProgram config facts coreD)
       Ok package => buildEmitPlanWithIdentity LlvmBackend domain package cp
       Err _ => panic "invalid prelude identity"
   if statsOn then match emitProgramWithStats input plan cp

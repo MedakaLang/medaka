@@ -29,7 +29,10 @@ import ir.core_ir.{
   siteSentinelName,
 }
 import ir.core_walk.{bindNames, bindPats, foldExpr, implName}
-import list.{reverse}
+import frontend.runtime_constructors.{
+  RuntimeOwner(..), runtimeCtorName, runtimeRoster
+}
+import list.{reverse, filterMap}
 import types.runtime_abi_data.{runtimeAbiRows}
 import support.ordmap.{OrdMap, omEmpty, omFromNames, omHasKey, omKeys}
 import support.util.{fallthroughName, startsWith}
@@ -49,17 +52,18 @@ lintProgram (CProgram binds ctors _ impls _ facts) =
       omEmpty
   flatMap (lintBind globals) binds ++ flatMap (lintImpl globals) impls
 
--- Names a program reads without declaring them: the two constructors `Bool` has
--- without a `data` declaration, the trap-site sentinel a native lowering packs,
--- and the heads the checker wraps around a declared file bound.
+-- Names a program reads without declaring them: the runtime-owned constructors
+-- (a program lowered without the prelude, as the typed emitter entries do, never
+-- declares `Lt` or `True`), the trap-site sentinel a native lowering packs, and
+-- the heads the checker wraps around a declared file bound.
 builtinCtors : List String
-builtinCtors = [
-  "True",
-  "False",
-  siteSentinelName,
-  "$withFileReadBound",
-  "$withFileWriteBound",
-]
+builtinCtors =
+  filterMap
+      runtimeCtorName
+      (flatMap runtimeRoster [
+        RuntimeList, RuntimeOption, RuntimeResult, RuntimeOrdering, RuntimeBool
+      ])
+    ++ [siteSentinelName, "$withFileReadBound", "$withFileWriteBound"]
 
 lintBind : OrdMap Unit -> CBind -> List String
 lintBind globals (CBind name clauses _ _) =

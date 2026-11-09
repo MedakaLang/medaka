@@ -69,7 +69,7 @@ import ir.core_ir.{
   synthBind,
 }
 import ir.core_ir_lower.{
-  lowerProgramEmitWith,
+  lowerProgramEmitChecked,
   markTailSites,
   stampCallModes,
   stampImplSymbols,
@@ -85,7 +85,8 @@ import backend.wasm_emit.{
   makeWasmEmitInput,
   inputRuntimeExternsW,
 }
-import entries.entry_support.{driveRuntime}
+import entries.entry_support.{driveRuntime, passConfigOfEnv}
+import ir.core_pass.{PassConfig, defaultPassConfig}
 import driver.diagnostics.{renderSymbolDefects}
 import driver.emit_diagnostics.{refuseSymbolDefects}
 import backend.wasm_symbols.{SymbolDefect}
@@ -170,18 +171,19 @@ main = match args ()
 
 emit : List Decl -> List Decl -> List Decl -> <IO> Unit
 emit runtimeDecls preludeDecls userDecls =
-  match runEmit runtimeDecls preludeDecls userDecls
+  match runEmit (passConfigOfEnv ()) runtimeDecls preludeDecls userDecls
     Ok wat => putStr wat
     Err defects => refuseSymbolDefects "" defects
 
-runEmit : List Decl ->
+runEmit : PassConfig ->
+  List Decl ->
   List Decl ->
   List Decl ->
   Result (List SymbolDefect) String
-runEmit runtimeDecls preludeDecls userDecls =
+runEmit config runtimeDecls preludeDecls userDecls =
   emitChecked
     (typedInput runtimeDecls preludeDecls userDecls)
-    (typedProgram runtimeDecls preludeDecls userDecls)
+    (typedProgramConfigured config runtimeDecls preludeDecls userDecls)
 
 -- The elaborated-and-mangled decls both halves below must agree on.  typedInput's
 -- side tables are looked up with names the program carried through
@@ -272,10 +274,17 @@ cprogramWithMethodResultFacts methodResults groups ctorArs ctorTypes impls =
   withMethodResultFacts methodResults (cprogram groups ctorArs ctorTypes impls)
 
 typedProgram : List Decl -> List Decl -> List Decl -> CProgram
-typedProgram runtimeDecls preludeDecls userDecls =
+typedProgram = typedProgramConfigured defaultPassConfig
+
+typedProgramConfigured : PassConfig ->
+  List Decl ->
+  List Decl ->
+  List Decl ->
+  CProgram
+typedProgramConfigured config runtimeDecls preludeDecls userDecls =
   let (mangled, facts) =
     typedElaboratedFacts runtimeDecls preludeDecls userDecls
-  lowerProgramEmitWith facts mangled
+  lowerProgramEmitChecked config facts [] mangled
 
 -- Same-process input-isolation harness for X-W.H1. It lowers P once, then emits
 -- that exact CProgram with P's complete input, one U-derived field at a time, and

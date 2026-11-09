@@ -16,12 +16,11 @@
 -- prelude's point-free `sum` into a mixed-arity VMulti.
 
 import types.annotate.{annotateProgram}
-import ir.core_ir_lower.{lowerProgramWithFacts}
 import types.program_facts.{emptyFacts}
 import ir.core_ir_eval.{cevalOutputOf}
 import eval.eval.{dropShadowedExp, funNamesOf}
 import frontend.ast.{Decl}
-import entries.entry_support.{drivePrelude}
+import entries.entry_support.{drivePrelude, lowerWithoutFacts}
 
 export
 oracleMain : Unit -> <IO> Unit
@@ -32,7 +31,7 @@ emit preludeDecls userDecls =
   let decls =
     annotateProgram
       (dropShadowedExp (funNamesOf userDecls) preludeDecls ++ userDecls)
-  putStr
-    (cevalOutputOf emptyFacts decls (lowerProgramWithFacts emptyFacts decls))
+  let cp = lowerWithoutFacts decls
+  putStr (cevalOutputOf emptyFacts decls cp)
 
 main = oracleMain ()

@@ -38,7 +38,6 @@ import types.extern_source.{
   ExternBindingKind(..), ExternProvenance(..), runtimeExternSymbol
 }
 import types.runtime_abi.{runtimeAbi}
-import types.route_key.{numFloatWord}
 import types.runtime_types.{BinderRow(..), RuntimeType(..)}
 
 fstPlusOne : (Int, Bool) -> Int
@@ -280,43 +279,20 @@ test "canonical Int bit kernels and U32 I32 conversions fuse beneath truncation"
     expectFalse (contains "call i64 @mdk_bit_not(" llvm),
   ]
 
-test "canonical intToFloat and the existing fromInt method route convert without an intermediate box" =
-  let entry =
-    CImplEntry
-      "fromInt"
-      0
-      1
-      (CImplTagged
-        "Float"
-        numFloatWord
-        "core::Num"
-        (ImplSym "Float" "" "")
-        []
-        [PVar "x" noDeclLoc (BinderId "numeric" 4)]
-        (CApp
-          (CVar (runtimeExternSymbol "intToFloat") AGlobal)
-          [CVar "x" (ALocal 0 0)]
-          (CallSite CallDynamic True)))
-  let render impls conversion =
+test "an unfolded fromInt site, which is canonical intToFloat on the argument, converts without an intermediate box" =
+  let llvm =
     numericLlvm
       [numericFact "intToFloat"]
-      impls
-      (CBinPrim "+" conversion (CLit (LFloat 1.0)) "Float" noDeclLoc)
-  let direct = render [] (numericCall "intToFloat" [CLit (LInt 41)])
-  let method =
-    CMethod
-      "fromInt"
-      (MethodEvidence "core::Num" 1 (RKey numFloatWord [] []) [] [])
-  let routed =
-    render [entry] (CApp method [CLit (LInt 41)] (CallSite CallExact False))
+      []
+      (CBinPrim
+        "+"
+        (numericCall "intToFloat" [CLit (LInt 41)])
+        (CLit (LFloat 1.0))
+        "Float"
+        noDeclLoc)
   expectAll [
-    expectTextContainsAll ["sitofp i64", "fadd double"] direct,
-    expectEqual
-      1
-      (countOccurrences "call ptr @mdk_alloc_atomic(i64 16)" direct),
-    expectTextContainsAll ["sitofp i64", "fadd double"] routed,
-    expectFalse
-      (contains "call i64 @mdk.impl.466c6f6174.66726f6d496e74(" routed),
+    expectTextContainsAll ["sitofp i64", "fadd double"] llvm,
+    expectEqual 1 (countOccurrences "call ptr @mdk_alloc_atomic(i64 16)" llvm),
   ]
 
 test "foreign same-spelled truncation keeps its ordinary foreign call" =

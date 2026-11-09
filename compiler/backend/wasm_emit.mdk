@@ -2076,27 +2076,35 @@ rawReprW WBool = WBool64
 rawReprW WUnit = WUnit64
 rawReprW _ = WInt63
 
+-- The key of a scalar-mode local slot: the binder's ordinal and its name.  Each
+-- inlined copy of one callee keeps the callee's binder ids under names of its
+-- own, so the ordinal alone would let a later copy take over the slot of a copy
+-- whose binder is still live.
+rawSlotKeyW : String -> String -> String
+rawSlotKeyW ord name = "\{ord} \{name}"
+
 localTargetW : Prog -> Env -> String -> String
 localTargetW prog env name =
   if rawProgramW prog then match WD.envLookup name env
-    WD.LocalBinder ord => match omLookup ord (progFnCtx prog).localSlots.value
-      Some slot => intToString (slotIndex slot)
-      None => panic ("wasm: missing numeric local for binder " ++ ord)
+    WD.LocalBinder ord =>
+      match omLookup (rawSlotKeyW ord name) (progFnCtx prog).localSlots.value
+        Some slot => intToString (slotIndex slot)
+        None => panic ("wasm: missing numeric local for binder " ++ ord)
     _ => panic ("wasm: missing scoped binder for local " ++ name)
   else match WD.envLookup name env
     WD.LocalSynthetic i => "$" ++ wParamId (ParamPosition i)
     _ => "$" ++ gname name
 
-mintLocalW : Prog -> BinderId -> Unit
-mintLocalW prog bid =
+mintLocalW : Prog -> String -> BinderId -> Unit
+mintLocalW prog name bid =
   if rawProgramW prog then
     let ctx = progFnCtx prog
-    let ord = intToString (binderOrdinal bid)
+    let key = rawSlotKeyW (intToString (binderOrdinal bid)) name
     let index = ctx.nextLocal.value
     setRef ctx.nextLocal (index + 1)
     setRef
       ctx.localSlots
-      (omInsert ord (LocalSlot index WInt63) ctx.localSlots.value)
+      (omInsert key (LocalSlot index WInt63) ctx.localSlots.value)
     setRef ctx.localTypes (WInt63 :: ctx.localTypes.value)
 
 installRawParamsW : Prog -> Int -> List Pat -> Unit
@@ -2104,11 +2112,11 @@ installRawParamsW prog index [] = setRef (progFnCtx prog).nextLocal index
 installRawParamsW prog index (pat :: rest) =
   let ctx = progFnCtx prog
   let _ = match pat
-    PVar _ _ bid =>
+    PVar x _ bid =>
       setRef
         ctx.localSlots
         (omInsert
-          (intToString (binderOrdinal bid))
+          (rawSlotKeyW (intToString (binderOrdinal bid)) x)
           (LocalSlot index WInt63)
           ctx.localSlots.value)
     _ => ()
@@ -5430,7 +5438,7 @@ emitLetBindingW : Prog ->
   (List String, Env)
 emitLetBindingW prog env d False (PVar x _ bid) e1 =
   let rhs = emitRefExpr prog env d e1
-  mintLocalW prog bid
+  mintLocalW prog x bid
   let env2 = envBind x bid env
   (rhs ++ ["local.set " ++ localTargetW prog env2 x], env2)
 emitLetBindingW prog env d False PWild e1 =

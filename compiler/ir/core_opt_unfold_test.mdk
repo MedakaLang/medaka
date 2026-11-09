@@ -1,13 +1,19 @@
 import test.{Expectation, expectAll, expectEqual, labelFail}
+import frontend.ast.{Decl}
 import frontend.parser.{parse}
 import frontend.desugar.{desugar}
 import types.typecheck.{defaultDriveInputs, elaborateOneFacts}
 import types.tc_elab.{grantWholeDomain}
+import types.program_facts.{ProgramFacts}
 import ir.core_ir.{CBind(..), CClause(..), CProgram(..)}
 import ir.core_ir_lower.{lowerTypedProgramWith, noInlineFnNames}
 import ir.core_ir_eval.{cevalMainOf}
 import ir.core_ir_sexp.{cexprSexp, defaultSexpMode}
-import ir.core_opt_unfold.{inlineTrivialCalls, propagateLiteralGlobals}
+import ir.core_opt_unfold.{
+  inlineTrivialCalls,
+  propagateLiteralGlobals,
+  renameCapturingLocals,
+}
 import ir.core_walk.{bindName}
 -- Sibling test module for `compiler/ir/core_opt_unfold.mdk` ([P-TEST-SIBLING]).
 --
@@ -18,7 +24,19 @@ import ir.core_walk.{bindName}
 
 prelude : String
 prelude =
-  "interface Num a where\n  fromInt : Int -> a\nimpl Num Int where\n  fromInt n = n\nimpl Num Float where\n  fromInt n = 1.5\ndata Money = Money Int\nimpl Num Money where\n  fromInt n = Money n\nunMoney : Money -> Int\nunMoney (Money n) = n"
+  """
+interface Num a where
+  fromInt : Int -> a
+impl Num Int where
+  fromInt n = n
+impl Num Float where
+  fromInt n = 1.5
+data Money = Money Int
+impl Num Money where
+  fromInt n = Money n
+unMoney : Money -> Int
+unMoney (Money n) = n
+"""
 
 -- (binding body before, binding body after, interpreter answer before, interpreter
 -- answer after) for the binding named [target]; the interpreter runs `main`.
@@ -26,14 +44,26 @@ passCase : (CProgram -> CProgram) ->
   String ->
   String ->
   (String, String, String, String)
-passCase pass target src =
+passCase pass = passCaseWith prelude (_ _ p => p) (_ _ p => pass p)
+
+-- `passCase` over the sibling's own [pre] program: [prepare] turns the lowered
+-- program into the "before" side, and [pass] turns that into the "after" side;
+-- both see the program's facts and flat declarations.
+export
+passCaseWith : String ->
+  (ProgramFacts -> List Decl -> CProgram -> CProgram) ->
+  (ProgramFacts -> List Decl -> CProgram -> CProgram) ->
+  String ->
+  String ->
+  (String, String, String, String)
+passCaseWith pre prepare pass target src =
   let (decls, facts) = elaborateOneFacts defaultDriveInputs [] (desugar
-    (parse prelude)) (
+    (parse pre)) (
     "passcase",
     grantWholeDomain (desugar (parse src)),
   )
-  let before = lowerTypedProgramWith facts decls
-  let after = pass before
+  let before = prepare facts decls (lowerTypedProgramWith facts decls)
+  let after = pass facts decls before
   (
     bodyOf target before,
     bodyOf target after,
@@ -41,6 +71,7 @@ passCase pass target src =
     cevalMainOf facts decls after,
   )
 
+export
 bodyOf : String -> CProgram -> String
 bodyOf target (CProgram binds _ _ _ _ _) =
   match find (b => bindName b == target) binds
@@ -53,6 +84,7 @@ inlineAll = inlineTrivialCalls []
 
 -- The four results of `passCase` held to their expected values; the interpreter
 -- gives [out] on both sides.
+export
 expectCase : String ->
   String ->
   String ->
@@ -196,14 +228,18 @@ main = unMoney (wrap 7)
       "main"
       src)
 
+-- The inliner as the emitting lowering runs it: after the renaming.
+renameThenInline : CProgram -> CProgram
+renameThenInline p = inlineAll (renameCapturingLocals p)
+
 -- `g`'s parameter rebinds `intToFloat`, the name `toF`'s body calls.
-test "a call whose unfolding head a local binder rebinds keeps its call" =
+test "a call whose unfolding head a local binder spelled unfolds once the binder is renamed" =
   expectCase
     (callOf "toF" (intLit 1) "true")
-    (callOf "toF" "(CLit (LInt 1))" "true")
+    "(CApp (CVar \"intToFloat\" AGlobal) ((CLit (LInt 1))) CallExact true)"
     "1.0"
     (passCase
-      inlineAll
+      renameThenInline
       "g"
       """
 extern intToFloat : Int -> Float
@@ -456,3 +492,96 @@ main = wrap 4
 -- `wrap (f "arg")` in tail position of `h`, kept as a call of `wrap`; `boom` itself unfolds to `panic`.
 wrapArg : String -> String
 wrapArg f = callOf "wrap" (callOf f "(CLit (LString \"arg\"))" "false") "true"
+
+-- The renaming alone: `g`'s body and the interpreter's answer on both sides.
+renameCase : String -> String -> String -> String -> Expectation
+renameCase target src before after =
+  expectCase before after "7" (passCase renameCapturingLocals target src)
+
+test "a parameter spelling a global the program reads is renamed with its occurrences" =
+  renameCase
+    "g"
+    """
+k : Int
+k = 3
+g : Int -> Int
+g k = k
+main = g 7
+"""
+    "(CVar \"k\" AGlobal)"
+    "(CVar \"k$rn\" AGlobal)"
+
+test "a let binder the lowering already made unique is left alone" =
+  renameCase
+    "g"
+    """
+k : Int
+k = 3
+g : Int -> Int
+g n =
+  let k = n
+  k
+main = g 7
+"""
+    "(CBlock (CSLet false (PVar \"k$passcase$0$lb\") (CVar \"n\" AGlobal)) (CSExpr (CVar \"k$passcase$0$lb\" AGlobal)))"
+    "(CBlock (CSLet false (PVar \"k$passcase$0$lb\") (CVar \"n\" AGlobal)) (CSExpr (CVar \"k$passcase$0$lb\" AGlobal)))"
+
+test "an arm binder spelling a global is renamed" =
+  renameCase
+    "g"
+    """
+k : Int
+k = 3
+data Box = Box Int
+g : Box -> Int
+g o =
+  match o
+    Box k => k
+main = g (Box 7)
+"""
+    "(CDecision (CVar \"o\" AGlobal) ((arm (PCon \"Box\" (PVar \"k\")) () (CVar \"k\" AGlobal))) (CTSwitch ((CTBranch (HCon \"Box\" 1) (CTLeaf 0))) CTFail))"
+    "(CDecision (CVar \"o\" AGlobal) ((arm (PCon \"Box\" (PVar \"k$rn\")) () (CVar \"k$rn\" AGlobal))) (CTSwitch ((CTBranch (HCon \"Box\" 1) (CTLeaf 0))) CTFail))"
+
+test "a let-group name the lowering already made unique is left alone" =
+  renameCase
+    "g"
+    """
+k : Int
+k = 3
+g : Int -> Int
+g n = k n
+  where
+    k m = m
+main = g 7
+"""
+    "(CLetGroup ((CBind \"k$passcase$0$lb\" (CClause ((PVar \"m\")) (CVar \"m\" AGlobal)))) (CApp (CVar \"k$passcase$0$lb\" AGlobal) ((CVar \"n\" AGlobal)) CallExact true))"
+    "(CLetGroup ((CBind \"k$passcase$0$lb\" (CClause ((PVar \"m\")) (CVar \"m\" AGlobal)))) (CApp (CVar \"k$passcase$0$lb\" AGlobal) ((CVar \"n\" AGlobal)) CallExact true))"
+
+test "an inner binder shadowing a renamed outer one keeps its meaning" =
+  renameCase
+    "g"
+    """
+k : Int
+k = 3
+g : Int -> Int
+g k =
+  let j = k
+  let k = 7
+  k + j - j
+main = g 1
+"""
+    "(CBlock (CSLet false (PVar \"j$passcase$0$lb\") (CVar \"k\" AGlobal)) (CSLet false (PVar \"k\") (CApp (CMethod \"fromInt\" \"core::Num\" 1 (RKey \"core::Num|Int|\") () ()) ((CLit (LInt 7))) CallExact false)) (CSExpr (CBinPrim \"-\" (CBinPrim \"+\" (CVar \"k\" AGlobal) (CVar \"j$passcase$0$lb\" AGlobal) \"Int\") (CVar \"j$passcase$0$lb\" AGlobal) \"Int\")))"
+    "(CBlock (CSLet false (PVar \"j$passcase$0$lb\") (CVar \"k$rn\" AGlobal)) (CSLet false (PVar \"k$rn\") (CApp (CMethod \"fromInt\" \"core::Num\" 1 (RKey \"core::Num|Int|\") () ()) ((CLit (LInt 7))) CallExact false)) (CSExpr (CBinPrim \"-\" (CBinPrim \"+\" (CVar \"k$rn\" AGlobal) (CVar \"j$passcase$0$lb\" AGlobal) \"Int\") (CVar \"j$passcase$0$lb\" AGlobal) \"Int\")))"
+
+test "a free occurrence of a global is untouched" =
+  renameCase
+    "g"
+    """
+k : Int
+k = 7
+g : Int -> Int
+g n = k
+main = g 1
+"""
+    "(CVar \"k\" AGlobal)"
+    "(CVar \"k\" AGlobal)"

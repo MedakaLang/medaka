@@ -53,6 +53,14 @@ arm p body = CArm p [] body
 test "scope: a parameter is bound in its body" =
   expectEqual 0 (faultCount (v "x"))
 
+test "scope: runtime-owned constructors are in scope without a declaration" = expectAll
+  [
+    expectEqual 0 (faultCount (v "Lt")),
+    expectEqual 0 (faultCount (v "Gt")),
+    expectEqual 0 (faultCount (v "None")),
+    expectEqual 0 (faultCount (v "True")),
+  ]
+
 test "scope: a name bound nowhere is a fault naming it" = expectAll [
   expectEqual 1 (faultCount (v "y")),
   expectEqual

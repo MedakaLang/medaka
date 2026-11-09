@@ -1,0 +1,399 @@
+import test.{Expectation, expectAll, expectEqual}
+import types.runtime_types.{BinderTypeTable}
+import frontend.ast.{Addr(..), Lit(..), Pat(..), noBinderId, noDeclLoc}
+import ir.core_ir.{
+  CExpr(..),
+  CProgram(..),
+  CStmt(..),
+  mkApp,
+}
+import ir.core_ir_sexp.{cexprSexp, defaultSexpMode}
+import ir.core_opt_simplify.{simplifyExpr, simplifyProgram}
+import ir.core_opt_unfold.{inlineTrivialCalls}
+import ir.core_opt_unfold_test.{expectCase, passCaseWith}
+-- Sibling test module for `compiler/ir/core_opt_simplify.mdk` ([P-TEST-SIBLING]).
+--
+-- `passCase` typechecks a source program, lowers it with the interpreter-safe
+-- lowering, unfolds the trivial calls (a written `3` is `fromInt 3` until then),
+-- applies `simplifyProgram` with the program's own binder table and returns the
+-- before and after sexp of one binding with the interpreter's answer on each.
+
+prelude : String
+prelude =
+  """
+interface Num a where
+  fromInt : Int -> a
+impl Num Int where
+  fromInt n = n
+impl Num Float where
+  fromInt n = 1.5
+"""
+
+-- (binding body before, binding body after, interpreter answer before, interpreter
+-- answer after) for the binding named [target]; the interpreter runs `main`.
+passCase : (Option BinderTypeTable -> CProgram -> CProgram) ->
+  String ->
+  String ->
+  (String, String, String, String)
+passCase pass =
+  passCaseWith
+    prelude
+    (_ _ p => inlineTrivialCalls [] p)
+    (facts _ p => pass facts.pfBinders p)
+
+-- The pass is its own expected output when it leaves [before] alone.
+expectKept : String -> String -> (String, String, String, String) -> Expectation
+expectKept before out = expectCase before before out
+
+simplify : Option BinderTypeTable -> CProgram -> CProgram
+simplify = simplifyProgram
+
+n1 : String
+n1 = "(CVar \"n\" AGlobal)"
+
+lit : Int -> String
+lit n = "(CLit (LInt \{n}))"
+
+test "R1: a let of a variable is substituted and dropped" =
+  expectCase
+    "(CBlock (CSLet false (PVar \"m$passcase$0$lb\") \{n1}) (CSExpr (CBinPrim \"+\" (CVar \"m$passcase$0$lb\" AGlobal) \{lit 1} \"Int\")))"
+    "(CBlock (CSExpr (CBinPrim \"+\" \{n1} \{lit 1} \"Int\")))"
+    "5"
+    (passCase
+      simplify
+      "f"
+      """
+f : Int -> Int
+f n =
+  let m = n
+  m + 1
+main = f 4
+""")
+
+test "R1: a let of an Int literal at Int is substituted and dropped" =
+  expectCase
+    "(CBlock (CSLet false (PVar \"k\") \{lit 3}) (CSExpr (CBinPrim \"+\" (CVar \"k\" AGlobal) \{n1} \"Int\")))"
+    "(CBlock (CSExpr (CBinPrim \"+\" \{lit 3} \{n1} \"Int\")))"
+    "7"
+    (passCase
+      simplify
+      "f"
+      """
+f : Int -> Int
+f n =
+  let k = 3
+  k + n
+main = f 4
+""")
+
+test "R1: a let of an Int literal that holds a U8 keeps its let" =
+  expectKept
+    "(CBlock (CSLet false (PVar \"k\") \{lit 3}) (CSExpr (CBinPrim \"+\" (CVar \"k\" AGlobal) (CVar \"x\" AGlobal) \"U8\")))"
+    "7"
+    (passCase
+      simplify
+      "f"
+      """
+f : U8 -> U8
+f x =
+  let k = (3 : U8)
+  k + x
+main = f (4 : U8)
+""")
+
+test "R1: a let of a literal with no binder table keeps its let" =
+  expectKept
+    "(CBlock (CSLet false (PVar \"k\") \{lit 3}) (CSExpr (CBinPrim \"+\" (CVar \"k\" AGlobal) \{n1} \"Int\")))"
+    "7"
+    (passCase
+      (_ p => simplifyProgram None p)
+      "f"
+      """
+f : Int -> Int
+f n =
+  let k = 3
+  k + n
+main = f 4
+""")
+
+test "R1: a recursive let keeps its let" =
+  expectKept
+    "(CBlock (CSLet true (PVar \"m$passcase$0$lb\") (CLam ((PVar \"x\")) (CVar \"x\" AGlobal))) (CSExpr (CApp (CVar \"m$passcase$0$lb\" AGlobal) (\{n1}) CallExact true)))"
+    "4"
+    (passCase
+      simplify
+      "f"
+      """
+f : Int -> Int
+f n =
+  let rec m = x => x
+  m n
+main = f 4
+""")
+
+test "R1: a let of a non-atom keeps its let" =
+  expectKept
+    "(CBlock (CSLet false (PVar \"m\") (CBinPrim \"+\" \{n1} \{lit 1} \"Int\")) (CSExpr (CBinPrim \"*\" (CVar \"m\" AGlobal) (CVar \"m\" AGlobal) \"Int\")))"
+    "25"
+    (passCase
+      simplify
+      "f"
+      """
+f : Int -> Int
+f n =
+  let m = n + 1
+  m * m
+main = f 4
+""")
+
+test "R2 and R3: a comparison of literals folds and the if takes its branch" =
+  expectCase
+    "(CIf (CBinPrim \"<\" \{lit 1} \{lit 2} \"Int\") \{n1} \{lit 0})"
+    n1
+    "4"
+    (passCase
+      simplify
+      "f"
+      """
+f : Int -> Int
+f n = if 1 < 2 then n else 0
+main = f 4
+""")
+
+test "R2 and R3: a false comparison takes the else branch" =
+  expectCase
+    "(CIf (CBinPrim \">=\" \{lit 1} \{lit 2} \"Int\") \{n1} \{lit 0})"
+    (lit 0)
+    "0"
+    (passCase
+      simplify
+      "f"
+      """
+f : Int -> Int
+f n = if 1 >= 2 then n else 0
+main = f 4
+""")
+
+test "R2: a comparison of a literal and a variable is left alone" =
+  expectKept
+    "(CIf (CBinPrim \"<\" \{n1} \{lit 2} \"Int\") \{n1} \{lit 0})"
+    "0"
+    (passCase
+      simplify
+      "f"
+      """
+f : Int -> Int
+f n = if n < 2 then n else 0
+main = f 4
+""")
+
+test "R1, R2 and R3 compose: let k = 3 decides the branch" =
+  expectCase
+    "(CBlock (CSLet false (PVar \"k\") \{lit 3}) (CSExpr (CIf (CBinPrim \"<\" (CVar \"k\" AGlobal) \{lit 0} \"Int\") \{lit 1} \{lit 2})))"
+    "(CBlock (CSExpr \{lit 2}))"
+    "2"
+    (passCase
+      simplify
+      "f"
+      """
+f : Int -> Int
+f n =
+  let k = 3
+  if k < 0 then 1 else 2
+main = f 4
+""")
+
+test "R4: a tuple let of a tuple becomes one let per component" =
+  expectCase
+    "(CBlock (CSLet false (PTuple (PVar \"a\") (PVar \"b\")) (CTuple \{n1} (CBinPrim \"+\" \{n1} \{lit 1} \"Int\"))) (CSExpr (CBinPrim \"*\" (CVar \"a\" AGlobal) (CVar \"b\" AGlobal) \"Int\")))"
+    "(CBlock (CSLet false (PVar \"b\") (CBinPrim \"+\" \{n1} \{lit 1} \"Int\")) (CSExpr (CBinPrim \"*\" \{n1} (CVar \"b\" AGlobal) \"Int\")))"
+    "20"
+    (passCase
+      simplify
+      "f"
+      """
+f : Int -> Int
+f n =
+  let (a, b) = (n, n + 1)
+  a * b
+main = f 4
+""")
+
+test "R4: a block ending in a tuple leaves its statements first" =
+  expectCase
+    "(CBlock (CSLet false (PTuple (PVar \"a\") (PVar \"b\")) (CBlock (CSLet false (PVar \"t\") (CBinPrim \"+\" \{n1} \{lit 1} \"Int\")) (CSExpr (CTuple (CVar \"t\" AGlobal) (CBinPrim \"*\" (CVar \"t\" AGlobal) \{lit 2} \"Int\"))))) (CSExpr (CBinPrim \"+\" (CVar \"a\" AGlobal) (CVar \"b\" AGlobal) \"Int\")))"
+    "(CBlock (CSLet false (PVar \"t\") (CBinPrim \"+\" \{n1} \{lit 1} \"Int\")) (CSLet false (PVar \"b\") (CBinPrim \"*\" (CVar \"t\" AGlobal) \{lit 2} \"Int\")) (CSExpr (CBinPrim \"+\" (CVar \"t\" AGlobal) (CVar \"b\" AGlobal) \"Int\")))"
+    "15"
+    (passCase
+      simplify
+      "f"
+      """
+f : Int -> Int
+f n =
+  let (a, b) =
+    let t = n + 1
+    (t, t * 2)
+  a + b
+main = f 4
+""")
+
+test "R4: a wildcard component is still evaluated" =
+  expectCase
+    "(CBlock (CSLet false (PTuple (PVar \"a\") PWild) (CTuple \{n1} (CBinPrim \"+\" \{n1} \{lit 1} \"Int\"))) (CSExpr (CVar \"a\" AGlobal)))"
+    "(CBlock (CSLet false PWild (CBinPrim \"+\" \{n1} \{lit 1} \"Int\")) (CSExpr \{n1}))"
+    "4"
+    (passCase
+      simplify
+      "f"
+      """
+f : Int -> Int
+f n =
+  let (a, _) = (n, n + 1)
+  a
+main = f 4
+""")
+
+test "R4: a nested pattern keeps its tuple let" =
+  expectKept
+    "(CBlock (CSLet false (PTuple (PTuple (PVar \"a\") (PVar \"b\")) (PVar \"c\")) (CTuple (CTuple \{n1} \{n1}) \{n1})) (CSExpr (CBinPrim \"+\" (CVar \"a\" AGlobal) (CVar \"c\" AGlobal) \"Int\")))"
+    "8"
+    (passCase
+      simplify
+      "f"
+      """
+f : Int -> Int
+f n =
+  let ((a, b), c) = ((n, n), n)
+  a + c
+main = f 4
+""")
+
+test "R4: a component reading an earlier component's name keeps the tuple let" =
+  expectKept
+    "(CBlock (CSLet false (PTuple (PVar \"n\") (PVar \"b\")) (CTuple \{lit 1} (CBinPrim \"+\" \{n1} \{lit 1} \"Int\"))) (CSExpr (CBinPrim \"+\" \{n1} (CVar \"b\" AGlobal) \"Int\")))"
+    "6"
+    (passCase
+      simplify
+      "f"
+      """
+f : Int -> Int
+f n =
+  let (n, b) = (1, n + 1)
+  n + b
+main = f 4
+""")
+
+-- The statements ahead of the tuple append digits to a counter, so a reordered
+-- pair would read 21.
+test "R4: two effectful statements stay in order" =
+  expectCase
+    "(CBlock (CSLet false (PVar \"r\") \{refNew}) (CSLet false (PTuple (PVar \"a\") (PVar \"b\")) (CBlock \{setDigit 1} \{setDigit 2} (CSExpr (CTuple \{n1} \{n1})))) (CSExpr \{readRef}))"
+    "(CBlock (CSLet false (PVar \"r\") \{refNew}) \{setDigit 1} \{setDigit 2} (CSExpr \{readRef}))"
+    "12"
+    (passCase
+      simplify
+      "f"
+      """
+f : Int -> Int
+f n =
+  let r = Ref 0
+  let (a, b) =
+    r := !r * 10 + 1
+    r := !r * 10 + 2
+    (n, n)
+  !r
+main = f 4
+""")
+
+refNew : String
+refNew = "(CApp (CVar \"Ref\" AGlobal) (\{lit 0}) CallDynamic false)"
+
+readRef : String
+readRef = "(CFieldAccess (CVar \"r\" AGlobal) \"value\" \"\" -1)"
+
+-- `r := !r * 10 + d` as a statement.
+setDigit : Int -> String
+setDigit d =
+  "(CSExpr (CApp (CVar \"setRef\" AGlobal) ((CVar \"r\" AGlobal) (CBinPrim \"+\" (CBinPrim \"*\" \{readRef} \{lit 10} \"Int\") \{lit d} \"Int\")) CallDynamic false))"
+
+-- ── guards that need a binder the lowering would have renamed ──────────────
+
+name : String -> CExpr
+name x = CVar x AGlobal
+
+pvar : String -> Pat
+pvar x = PVar x noDeclLoc noBinderId
+
+letVar : String -> CExpr -> CExpr -> CExpr
+letVar x rhs body = CLet False (pvar x) rhs body
+
+sexpOf : CExpr -> String
+sexpOf = cexprSexp defaultSexpMode
+
+simplified : CExpr -> String
+simplified e = sexpOf (simplifyExpr None e)
+
+test "R1: a read under a rebinding of the name is another variable" =
+  expectEqual
+    (sexpOf (CTuple [name "n", CLam [pvar "m"] (name "m")]))
+    (simplified
+      (letVar "m" (name "n") (CTuple [name "m", CLam [pvar "m"] (name "m")])))
+
+test "R1: a read under a binder of the atom's name keeps the let" =
+  let e = letVar "m" (name "n") (CLam [pvar "n"] (name "m"))
+  expectEqual (sexpOf e) (simplified e)
+
+test "R1: a body that assigns the name keeps the let" =
+  let e =
+    letVar
+      "m"
+      (name "n")
+      (CBlock [CSAssign "m" (CLit (LInt 1)), CSExpr (name "m")])
+  expectEqual (sexpOf e) (simplified e)
+
+test "R3: an if on a Bool literal takes the branch it selects" = expectAll [
+  expectEqual
+    (sexpOf (name "a"))
+    (simplified (CIf (CLit (LBool True)) (name "a") (name "b"))),
+  expectEqual
+    (sexpOf (name "b"))
+    (simplified (CIf (CLit (LBool False)) (name "a") (name "b"))),
+]
+
+test "R3: an if on the lowered True and False constructors takes the branch" = expectAll
+  [
+    expectEqual
+      (sexpOf (name "a"))
+      (simplified (CIf (CVar "True" AGlobal) (name "a") (name "b"))),
+    expectEqual
+      (sexpOf (name "b"))
+      (simplified (CIf (CVar "False" AGlobal) (name "a") (name "b"))),
+  ]
+
+test "R3: an if on a local named True keeps the if" =
+  let e = CIf (CVar "True" (ALocal 0 0)) (name "a") (name "b")
+  expectEqual (sexpOf e) (simplified e)
+
+test "R3: if True in source takes its branch and the interpreter agrees" =
+  expectCase
+    "(CIf (CVar \"True\" AGlobal) \{n1} \{lit 0})"
+    n1
+    "4"
+    (passCase
+      simplify
+      "f"
+      """
+f : Int -> Int
+f n = if True then n else 0
+main = f 4
+""")
+
+test "R4: a leading statement's binder read by the continuation keeps the tuple let" =
+  let lead = CSLet False (pvar "t") (mkApp (name "g") [name "x"])
+  let e =
+    CLet
+      False
+      (PTuple [pvar "a", pvar "b"])
+      (CBlock [lead, CSExpr (CTuple [name "t", name "t"])])
+      (CTuple [name "t", name "a"])
+  expectEqual (sexpOf e) (simplified e)

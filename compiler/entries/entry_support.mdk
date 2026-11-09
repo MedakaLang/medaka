@@ -19,13 +19,26 @@ import types.typecheck.{checkedFfiExternTypeNamesModules}
 import frontend.ast.{Decl(..), Expr(..), DoStmt(..), LetBind(..), Loc(..)}
 import types.publish.{CheckedProgram(..), TcReport(..)}
 import types.program_facts.{
-  ProgramFacts, factsOfChecked, withCheckedExternSources, factsWithEvidence
+  ProgramFacts,
+  emptyFacts,
+  factsOfChecked,
+  withCheckedExternSources,
+  factsWithEvidence,
 }
 import frontend.parser.{parse}
 import ir.core_ir.{CProgram}
-import ir.core_pass.{PassConfig(..), PassRun(..), dumpSwitch, lintSwitch}
+import ir.core_pass.{
+  PassConfig(..),
+  PassRun(..),
+  defaultPassConfig,
+  dumpSwitch,
+  lintSwitch,
+}
 import ir.core_ir_lower.{
-  emitPassNames, lowerProgramEmitConfigured, lowerProgramEmitReported
+  emitPassNames,
+  lowerProgramEmitConfigured,
+  lowerProgramEmitReported,
+  lowerProgramWithFactsConfigured,
 }
 import frontend.desugar.{desugar, desugarIn, mapProg}
 import frontend.desugar_cache.{desugaredPrelude, preludeGeneration}
@@ -1057,6 +1070,14 @@ programOfRun run =
       panic
         ("core lint after \{fault.faultPass}: "
           ++ joinNl (map (f => f.faultMessage) same))
+
+-- The Core IR of [decls] lowered with no program facts under the default pass
+-- configuration, as `programOfRun` reports it.
+export
+lowerWithoutFacts : List Decl -> <IO> CProgram
+lowerWithoutFacts decls =
+  programOfRun
+    (lowerProgramWithFactsConfigured defaultPassConfig emptyFacts decls)
 
 writeDumpFrame : (String, String) -> <IO> Unit
 writeDumpFrame (passName, text) =
