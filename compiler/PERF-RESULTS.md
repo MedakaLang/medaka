@@ -1,4 +1,4 @@
-# Performance results — historical log
+# PERF-RESULTS.md — native-backend performance log
 
 **Status:** FROZEN historical log. New measurements use
 [one report per investigation](../archive/perf/README.md).
