@@ -60,6 +60,12 @@ that cost. The small startup/emission increases remain visible rather than being
 averaged into the full-check improvement. No peak-RSS reduction proportional to
 the allocation reduction is claimed.
 
+A separate production run with a 128 MiB initial heap (not a heap limit) completed
+54 collections, versus 85 before the change. Peak RSS was 2,308,404 versus
+2,246,260 KiB: fewer allocated bytes and collections did not translate into a
+smaller peak resident footprint in this pair. These single GC-statistics runs are
+descriptive and are separate from the instruction-count comparison above.
+
 The existing allocation census uses a separate non-LTO, dynamically linked build
 with optimized-LLVM allocation-site instrumentation. Both its plain and counted
 checks exit zero with identical stdout/stderr, including the normal generic-CLI
@@ -99,6 +105,62 @@ Raw production receipts, the URI-aware comparison, CPU profile and allocation
 census were retained in `/tmp/medaka-name-index`; the earlier valid census is in
 `/tmp/medaka-perf-comparison-59dd0e7`. No collector or language-surface change is
 part of this optimization.
+
+### Typed-Boehm header screen: rejected
+
+A scratch experiment screens part of #4091 after the name-scope fix. The same
+non-LTO compiler binary switches between ordinary `mdk_alloc` (including its
+existing free lists), `GC_malloc_explicitly_typed` scanning every requested word,
+and the typed allocator scanning every word except the header. Descriptor setup,
+site dispatch and validation are common to all three arms. Atomic allocations and
+direct C-runtime allocations retain their original treatment. This is an allocator
+ablation, not a production-build comparison or a moving-collector trial.
+
+The selected fixed-size shapes cover 48,286 sites and 412,807,432 allocations in
+the separate full-check census: 98.30% of generated-site events, or 77.91% of all
+intercepted events. All possible payload words remain conservatively scanned;
+this does not distinguish pointers from integers in polymorphic fields. The
+experiment requires 64-bit words and assumes the current single mutator.
+
+Three alternating repeats per mode used the same full check, LSP initialization
+and 32-version LSP workloads, `GC_MARKERS=1`, and a 2 GiB initial heap. All 27
+commands succeeded; check and LSP stdout/stderr matched exactly across modes, and
+each LSP session validated its expected diagnostic publications and shutdown.
+
+| Full check, medians of three | Ordinary allocation | Typed, all words | Typed, skip header |
+|---|---:|---:|---:|
+| Instructions | 182.375 B | 251.807 B | 252.688 B |
+| CPU seconds | 41.06 | 50.00 | 52.14 |
+| Peak RSS, KiB | 2,426,204 | 2,479,368 | 2,477,720 |
+
+Skipping headers costs 38.55% more instructions and 26.98% more CPU than ordinary
+allocation in this screen, with no RSS benefit. Compared with the typed all-word
+control, it provides no stable instruction reduction (the median is 0.35% higher).
+The 32-version LSP instruction medians likewise increase from 4.709 B to 7.553 B.
+These results do not justify adding typed-header allocation to production. They
+do not rule out richer field layouts, an improved typed-allocation fast path, or
+a generational collector with a different allocation and reclamation strategy.
+
+An initially broader selector was invalid: the existing census's nearby-header
+heuristic labelled four optimized allocation sites as closures although LLVM had
+shared each allocation with a constructor branch. Skipping the apparent code slot
+then skipped a live constructor field; the full check failed with corrupted
+diagnostics. Those measurements were rejected. The corrected screen skips only
+word zero, which every emitted allocation shape uses for scalar tag/arity/length,
+and leaves the ambiguous word one traced. Base and interior-root retention controls
+exercise both branches; a mutant that skips word one fails on the constructor
+branch. Header-only weak references clear and payload references survive until
+the owning root is dropped. This is a concrete reason to preserve compiler-owned
+layout information through optimization rather than reconstruct it from nearby
+LLVM stores for a production collector.
+
+Scripts, artifact hashes, rejected receipts and final measurements are retained
+under `/tmp/medaka-layout-screen`. The follow-up direction remains explicit
+compiler/runtime layouts and roots for one bounded generational-GC experiment,
+with unchanged user syntax. That experiment must measure a whole-workload win
+after root/barrier costs, preserve tail calls and C-runtime references, and include
+retained-data controls before a collector replacement is justified. This screen
+does not provide that evidence.
 
 ## 2026-11-02 — Method tables: dictionary dispatch (#4786)
 
