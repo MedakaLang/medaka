@@ -1,0 +1,26 @@
+[
+  {
+    "arm": "normal",
+    "mode": "external",
+    "allocations": 0,
+    "requested_bytes": 0
+  },
+  {
+    "arm": "normal",
+    "mode": "noinline",
+    "allocations": 7000,
+    "requested_bytes": 136000
+  },
+  {
+    "arm": "rooted",
+    "mode": "external",
+    "allocations": 7000,
+    "requested_bytes": 136000
+  },
+  {
+    "arm": "rooted",
+    "mode": "noinline",
+    "allocations": 7000,
+    "requested_bytes": 136000
+  }
+]

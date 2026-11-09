@@ -1,0 +1,118 @@
+[
+  {
+    "arm": "normal-boehm",
+    "iterations": 20000,
+    "instructions": 360018,
+    "checksum": 5132832,
+    "sha256": "c0f0c275d53040ed43509ff9acf8784cd066bfcbe6370fb03d293498cac623e1"
+  },
+  {
+    "arm": "normal-boehm",
+    "iterations": 200000,
+    "instructions": 3600018,
+    "checksum": 51387712,
+    "sha256": "c0f0c275d53040ed43509ff9acf8784cd066bfcbe6370fb03d293498cac623e1"
+  },
+  {
+    "arm": "rooted-boehm",
+    "iterations": 20000,
+    "instructions": 19424614,
+    "checksum": 5132832,
+    "sha256": "b18cadb319ca162cfe435978e4479a03ad99ea6cb1d7b8f0eff6ba6104eddda2"
+  },
+  {
+    "arm": "rooted-boehm",
+    "iterations": 200000,
+    "instructions": 194146284,
+    "checksum": 51387712,
+    "sha256": "b18cadb319ca162cfe435978e4479a03ad99ea6cb1d7b8f0eff6ba6104eddda2"
+  },
+  {
+    "arm": "rooted-copy",
+    "iterations": 20000,
+    "instructions": 20320602,
+    "checksum": 5132832,
+    "sha256": "060ff46c895f70d4aa2a4e8c0d4ad40627a85d0962eed5bd90967636c7980887",
+    "gc": {
+      "allocations": 140000,
+      "requested_bytes": 2720000,
+      "collections": 4,
+      "copied_bytes": 128,
+      "root_visits": 136,
+      "peak_live_bytes": 32
+    }
+  },
+  {
+    "arm": "rooted-copy",
+    "iterations": 200000,
+    "instructions": 203253021,
+    "checksum": 51387712,
+    "sha256": "060ff46c895f70d4aa2a4e8c0d4ad40627a85d0962eed5bd90967636c7980887",
+    "gc": {
+      "allocations": 1400000,
+      "requested_bytes": 27200000,
+      "collections": 47,
+      "copied_bytes": 1504,
+      "root_visits": 1598,
+      "peak_live_bytes": 32
+    }
+  },
+  {
+    "arm": "normal-boehm-noinline",
+    "iterations": 20000,
+    "instructions": 13044614,
+    "checksum": 5132832,
+    "sha256": "42d5ebc302338b05756f3ccd27dbcc338d1a4e8b261f0510cea30d47be317657"
+  },
+  {
+    "arm": "normal-boehm-noinline",
+    "iterations": 200000,
+    "instructions": 130346284,
+    "checksum": 51387712,
+    "sha256": "42d5ebc302338b05756f3ccd27dbcc338d1a4e8b261f0510cea30d47be317657"
+  },
+  {
+    "arm": "rooted-boehm-noinline",
+    "iterations": 20000,
+    "instructions": 21144614,
+    "checksum": 5132832,
+    "sha256": "003bd14237d518e03458576ae4c3b1df7e935396d0ef60697e725d0446bc164e"
+  },
+  {
+    "arm": "rooted-boehm-noinline",
+    "iterations": 200000,
+    "instructions": 211346284,
+    "checksum": 51387712,
+    "sha256": "003bd14237d518e03458576ae4c3b1df7e935396d0ef60697e725d0446bc164e"
+  },
+  {
+    "arm": "rooted-copy-noinline",
+    "iterations": 20000,
+    "instructions": 22040602,
+    "checksum": 5132832,
+    "sha256": "60be51d5bc64ac7d75c4cf341e669802abdbe8a8dc1470c5c6a84c27f6e68e9a",
+    "gc": {
+      "allocations": 140000,
+      "requested_bytes": 2720000,
+      "collections": 4,
+      "copied_bytes": 128,
+      "root_visits": 136,
+      "peak_live_bytes": 32
+    }
+  },
+  {
+    "arm": "rooted-copy-noinline",
+    "iterations": 200000,
+    "instructions": 220453021,
+    "checksum": 51387712,
+    "sha256": "60be51d5bc64ac7d75c4cf341e669802abdbe8a8dc1470c5c6a84c27f6e68e9a",
+    "gc": {
+      "allocations": 1400000,
+      "requested_bytes": 27200000,
+      "collections": 47,
+      "copied_bytes": 1504,
+      "root_visits": 1598,
+      "peak_live_bytes": 32
+    }
+  }
+]

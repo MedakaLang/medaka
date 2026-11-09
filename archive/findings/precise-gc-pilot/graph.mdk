@@ -1,0 +1,13 @@
+data Leaf = Leaf { n : Int }
+data Pair = Pair { left : Leaf, right : Leaf }
+leaf : Int -> Leaf
+leaf n = Leaf { n = n }
+pair : Leaf -> Leaf -> Pair
+pair a b = Pair { left = a, right = b }
+score : Pair -> Leaf -> Int
+score p extra = p.left.n + p.right.n + extra.n
+graph : Int -> Int
+graph n =
+  let p = pair (leaf n) (leaf 2)
+  score p (leaf 20)
+main = graph 20
