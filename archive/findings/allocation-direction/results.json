@@ -1,0 +1,1785 @@
+{
+  "source": {
+    "head": "9377ca5942cf4ff54c8486cce6379730fc0b4726",
+    "files": {
+      "/root/.codex/worktrees/ed09/medaka/medaka": "4904d4a38770d0fbd271f57118bcbfe478467ca6b9405251c542f8e61fa6f555",
+      "/root/.codex/worktrees/ed09/medaka/medaka_emitter": "37b2ee2354b4ce2cb99616cd57ad9be6a537149df7287e1b74ab24f3b2679614",
+      "/root/.codex/worktrees/ed09/medaka/runtime/medaka_rt.c": "3091ecfe2b0ee1820f7dc7718ad465d1f6fa59218e60550e4e1d79b8d6f102d9",
+      "/root/.codex/worktrees/ed09/medaka/.medaka.srcstamp": "12973fb22d02fc709dbaac89bc2c00625d9a511485e915ad8a3b99fd3022ed4f",
+      "/root/.codex/worktrees/ed09/medaka/.medaka_emitter.srcstamp": "f4eec0b641324ce044ed9741c2004c11f2b608e1c06113ac0e08501e5202156b"
+    },
+    "tools": {
+      "clang --version": "Debian clang version 21.1.8 (++20251221033036+2078da43e25a-1~exp1~20251221153213.50)\nTarget: x86_64-pc-linux-gnu\nThread model: posix\nInstalledDir: /usr/lib/llvm-21/bin",
+      "ld.lld --version": "Debian LLD 21.1.8 (compatible with GNU linkers)",
+      "perf --version": "perf version 6.12.113",
+      "pkg-config --modversion bdw-gc": "8.2.8"
+    }
+  },
+  "production": [
+    {
+      "name": "check",
+      "repeats": 3,
+      "instructions_median": 148739059307,
+      "cpu_min": 43.75,
+      "rss_median": 2431824,
+      "runs": [
+        {
+          "instructions": 148737291391,
+          "cpu": 43.91,
+          "rss_kib": 2431636
+        },
+        {
+          "instructions": 148739059307,
+          "cpu": 45.8,
+          "rss_kib": 2431824
+        },
+        {
+          "instructions": 149640851328,
+          "cpu": 43.75,
+          "rss_kib": 2446756
+        }
+      ]
+    },
+    {
+      "name": "lsp0",
+      "repeats": 3,
+      "instructions_median": 180151301,
+      "cpu_min": 0.05,
+      "rss_median": 23232,
+      "runs": [
+        {
+          "instructions": 179025311,
+          "cpu": 0.07,
+          "rss_kib": 23232
+        },
+        {
+          "instructions": 185799008,
+          "cpu": 0.05,
+          "rss_kib": 22580
+        },
+        {
+          "instructions": 180151301,
+          "cpu": 0.05,
+          "rss_kib": 23716
+        }
+      ]
+    },
+    {
+      "name": "lsp32",
+      "repeats": 3,
+      "instructions_median": 3598132856,
+      "cpu_min": 1.02,
+      "rss_median": 817672,
+      "runs": [
+        {
+          "instructions": 3608468415,
+          "cpu": 1.02,
+          "rss_kib": 817672
+        },
+        {
+          "instructions": 3598132856,
+          "cpu": 1.03,
+          "rss_kib": 818004
+        },
+        {
+          "instructions": 3531309288,
+          "cpu": 1.04,
+          "rss_kib": 817452
+        }
+      ]
+    },
+    {
+      "name": "emit",
+      "repeats": 3,
+      "instructions_median": 135544777614,
+      "cpu_min": 39.6,
+      "rss_median": 4235480,
+      "runs": [
+        {
+          "instructions": 135481783097,
+          "cpu": 45.300000000000004,
+          "rss_kib": 4235792
+        },
+        {
+          "instructions": 135544777614,
+          "cpu": 39.6,
+          "rss_kib": 4235480
+        },
+        {
+          "instructions": 135602782731,
+          "cpu": 39.8,
+          "rss_kib": 4235340
+        }
+      ]
+    },
+    {
+      "name": "gzip",
+      "repeats": 3,
+      "instructions_median": 30943119361,
+      "cpu_min": 4.3100000000000005,
+      "rss_median": 2270980,
+      "runs": [
+        {
+          "instructions": 31068403253,
+          "cpu": 4.67,
+          "rss_kib": 2270972
+        },
+        {
+          "instructions": 30924355114,
+          "cpu": 4.3100000000000005,
+          "rss_kib": 2271032
+        },
+        {
+          "instructions": 30943119361,
+          "cpu": 5.09,
+          "rss_kib": 2270980
+        }
+      ]
+    },
+    {
+      "name": "pds",
+      "repeats": 3,
+      "instructions_median": 1048411393,
+      "cpu_min": 0.14,
+      "rss_median": 204800,
+      "runs": [
+        {
+          "instructions": 1048816127,
+          "cpu": 0.19,
+          "rss_kib": 204784
+        },
+        {
+          "instructions": 1048411393,
+          "cpu": 0.16999999999999998,
+          "rss_kib": 204800
+        },
+        {
+          "instructions": 959733600,
+          "cpu": 0.14,
+          "rss_kib": 204940
+        }
+      ]
+    }
+  ],
+  "full_check_census": {
+    "requested": 16585365501,
+    "events": 532681655,
+    "runtime_requested": 3869902837,
+    "shapes_heuristic": {
+      "closure": 1740992256,
+      "adt/record": 7057998704,
+      "tuple": 699761680,
+      "Cons": 2412403056,
+      "dynamic-hdr": 189499912,
+      "ref": 47456272,
+      "Err": 32,
+      "Some": 558035024,
+      "atomic": 880,
+      "small-hdr": 6885104,
+      "Ok": 2429744
+    },
+    "size_bytes": {
+      "32": 1401791456,
+      "16": 1179061488,
+      "24": 4527406872,
+      "40": 180126400,
+      "48": 5132300016,
+      "80": 8440720,
+      "144": 144,
+      "56": 86295104,
+      "136": 680,
+      "88": 2235200,
+      "64": 12522112,
+      "72": 39094344,
+      "8": 8,
+      "%t14": 45171488,
+      "%t14.i.i": 32,
+      "%t14.i13.i": 22912,
+      "%t14.i": 1593064,
+      "160": 396320,
+      "96": 97877664,
+      "184": 56672,
+      "128": 40320,
+      "240": 1200,
+      "744": 921072,
+      "112": 32928,
+      "104": 72488,
+      "176": 176,
+      "%t11.i.i": 1440,
+      "%t6.i": 344
+    },
+    "functions": [
+      [
+        "mdk.user.6d3664363137305f5f62616c616e63654c",
+        1955222016
+      ],
+      [
+        "mdk.user.6d3664363137305f5f62616c616e636552",
+        1745625120
+      ],
+      [
+        "mdk.user.247370656369616c697a652431323a6d3664363137305f5f73657431373a636f72653a3a4f72647c537472696e677c31393a31363a636f72653a3a45717c537472696e677c",
+        675139536
+      ],
+      [
+        "mdk.user.6d3664363137305f5f62696e",
+        512077104
+      ],
+      [
+        "mdk.user.6d373337353730373036663732373432653733373936643632366636633566363536653633366636343639366536375f5f656e636f6465436f6d706f6e656e74",
+        352144656
+      ],
+      [
+        "mdk.gen.lambda.696d706c2e363336663732363533613361353436383635366536313632366336353763346336393733373437632e3631366536343534363836353665..1",
+        331777392
+      ],
+      [
+        "mdk.user.6d3636373236663665373436353665363432653631373337345f5f6d6b4964656e74",
+        245895792
+      ],
+      [
+        "mdk.user.6d3636373236663665373436353665363432653631373337345f5f6964656e744f726967696e4f66",
+        197789536
+      ],
+      [
+        "mdk.gen.lambda.6d6f64756c652e363637323666366537343635366536343265363137333734..3",
+        163555616
+      ],
+      [
+        "mdk.gen.lambda.6d6f64756c652e37343739373036353733326537343633356637333666366337363635356636333638363536333662..2",
+        143997208
+      ],
+      [
+        "mdk.user.6d3734373937303635373332653734363335663664366636343735366336355f5f636865636b426f6479496d706c",
+        141191488
+      ],
+      [
+        "mdk.user.6d373437393730363537333265373436333566373336663663373636353566363336383635363336625f5f63736c6f745665634b6579",
+        120058272
+      ],
+      [
+        "mdk.user.6d3733373537303730366637323734326537353734363936635f5f66696c7465724c697374",
+        114190200
+      ],
+      [
+        "mdk.user.6d36363732366636653734363536653634326536343635373337353637363137325f5f6d61704368696c6472656e",
+        107803952
+      ],
+      [
+        "mdk.user.247370656369616c697a652431323a6d3664363137305f5f67657431373a636f72653a3a4f72647c537472696e677c31393a31363a636f72653a3a45717c537472696e677c",
+        106315872
+      ],
+      [
+        "mdk.user.6d373437393730363537333265373436333566373337343631373436355f5f656e764174",
+        106172704
+      ],
+      [
+        "mdk.user.6d363637323666366537343635366536343265366336353738363537325f5f746f6b656e697a65576974684f66667365745061697273",
+        96519696
+      ],
+      [
+        "mdk.user.6d36363732366636653734363536653634326536633635373835663663363137393666373537345f5f6170706c794c61796f757452616e676573",
+        90393328
+      ],
+      [
+        "mdk.user.6d373437393730363537333265373436333566373336663663373636353566363336383635363336625f5f707265646963617465536c6f7456696577",
+        89647728
+      ],
+      [
+        "mdk.gen.lambda.70726f6772616d..1327",
+        84519576
+      ]
+    ],
+    "boehm_accounted_bytes": 22769882416
+  },
+  "lifetimes": [
+    {
+      "file": "life-8388608-1729.gzip.0.life.tsv",
+      "config": {
+        "stride": 4096,
+        "step": 8388608,
+        "large_threshold": 4096,
+        "seed": 1729,
+        "offset": 8388608
+      },
+      "requested_bytes": 5318288754,
+      "allocations": 152824258,
+      "samples": 37442,
+      "sample_record_reserved_bytes": 2621600,
+      "in_workload_snapshots": 568,
+      "estimated_peak_live_requested_bytes": 399385888,
+      "peak_epoch": 568,
+      "horizons": [
+        {
+          "minimum_age_requested_bytes": 8388608,
+          "maximum_age_requested_bytes": 16777216,
+          "sampling_scope": "birth windows before checkpoints",
+          "samples": 37062,
+          "estimated_eligible_objects": 151732242,
+          "estimated_eligible_bytes": 4837318944,
+          "eligible_byte_fraction_of_all_sampled_bytes": 0.9069691559694972,
+          "alive_object_fraction": 7.249612775114731e-08,
+          "alive_byte_fraction": 0.02981833732069911,
+          "observed_age_min": 8388768,
+          "observed_age_median": 12569116.0,
+          "observed_age_max": 16777200
+        },
+        {
+          "minimum_age_requested_bytes": 67108864,
+          "maximum_age_requested_bytes": 75497472,
+          "sampling_scope": "birth windows before checkpoints",
+          "samples": 36142,
+          "estimated_eligible_objects": 147959827,
+          "estimated_eligible_bytes": 4726266147,
+          "eligible_byte_fraction_of_all_sampled_bytes": 0.886147402694768,
+          "alive_object_fraction": 5.406873042640149e-08,
+          "alive_byte_fraction": 0.030130709437595285,
+          "observed_age_min": 67108864,
+          "observed_age_median": 71295928.0,
+          "observed_age_max": 75496616
+        },
+        {
+          "minimum_age_requested_bytes": 268435456,
+          "maximum_age_requested_bytes": 276824064,
+          "sampling_scope": "birth windows before checkpoints",
+          "samples": 34503,
+          "estimated_eligible_objects": 141246483,
+          "estimated_eligible_bytes": 4520286499,
+          "eligible_byte_fraction_of_all_sampled_bytes": 0.8475274171911918,
+          "alive_object_fraction": 4.247893379405419e-08,
+          "alive_byte_fraction": 0.030111866588569524,
+          "observed_age_min": 268435592,
+          "observed_age_median": 272623584,
+          "observed_age_max": 276823176
+        }
+      ],
+      "caveats": [
+        "Conservative weak-link survival, not exact reachability or nursery promotion.",
+        "Unwrapped direct GC allocations excluded.",
+        "Weights estimate objects and requested bytes; not RSS.",
+        "Exit-after-main snapshot excluded; insufficiently aged samples right-censored.",
+        "Forced collections and weak-link bookkeeping perturb the program."
+      ],
+      "estimated_total_requested": 5333498843,
+      "estimated_total_usable": 7785921808,
+      "usable_to_requested_ratio": 1.4598150364687348
+    },
+    {
+      "file": "life-16777216-1729.emit.0.life.tsv",
+      "config": {
+        "stride": 4096,
+        "step": 16777216,
+        "large_threshold": 4096,
+        "seed": 1729,
+        "offset": 16777216
+      },
+      "requested_bytes": 16844477455,
+      "allocations": 537080248,
+      "samples": 135417,
+      "sample_record_reserved_bytes": 8913440,
+      "in_workload_snapshots": 978,
+      "estimated_peak_live_requested_bytes": 1855667416,
+      "peak_epoch": 917,
+      "horizons": [
+        {
+          "minimum_age_requested_bytes": 16777216,
+          "maximum_age_requested_bytes": 33554432,
+          "sampling_scope": "birth windows before checkpoints",
+          "samples": 134654,
+          "estimated_eligible_objects": 535899884,
+          "estimated_eligible_bytes": 16778039096,
+          "eligible_byte_fraction_of_all_sampled_bytes": 0.9941842372318307,
+          "alive_object_fraction": 0.18677854574792183,
+          "alive_byte_fraction": 0.1979256143700191,
+          "observed_age_min": 16777393,
+          "observed_age_median": 25115058.5,
+          "observed_age_max": 33554408
+        },
+        {
+          "minimum_age_requested_bytes": 67108864,
+          "maximum_age_requested_bytes": 83886080,
+          "sampling_scope": "birth windows before checkpoints",
+          "samples": 133756,
+          "estimated_eligible_objects": 532221676,
+          "estimated_eligible_bytes": 16629862243,
+          "eligible_byte_fraction_of_all_sampled_bytes": 0.9854040042896903,
+          "alive_object_fraction": 0.16696679035673098,
+          "alive_byte_fraction": 0.17854215528753373,
+          "observed_age_min": 67109045,
+          "observed_age_median": 75449232.0,
+          "observed_age_max": 83886052
+        },
+        {
+          "minimum_age_requested_bytes": 268435456,
+          "maximum_age_requested_bytes": 285212672,
+          "sampling_scope": "birth windows before checkpoints",
+          "samples": 130546,
+          "estimated_eligible_objects": 519216841,
+          "estimated_eligible_bytes": 16249335666,
+          "eligible_byte_fraction_of_all_sampled_bytes": 0.9628558672555254,
+          "alive_object_fraction": 0.1423939810149571,
+          "alive_byte_fraction": 0.15787001005632373,
+          "observed_age_min": 268435643,
+          "observed_age_median": 276768841.0,
+          "observed_age_max": 285212669
+        }
+      ],
+      "caveats": [
+        "Conservative weak-link survival, not exact reachability or nursery promotion.",
+        "Unwrapped direct GC allocations excluded.",
+        "Weights estimate objects and requested bytes; not RSS.",
+        "Exit-after-main snapshot excluded; insufficiently aged samples right-censored.",
+        "Forced collections and weak-link bookkeeping perturb the program."
+      ],
+      "estimated_total_requested": 16876186996,
+      "estimated_total_usable": 23044291008,
+      "usable_to_requested_ratio": 1.3654915659243385
+    },
+    {
+      "file": "life-1048576-9981.pds.0.life.tsv",
+      "config": {
+        "stride": 4096,
+        "step": 1048576,
+        "large_threshold": 4096,
+        "seed": 9981,
+        "offset": 1048576
+      },
+      "requested_bytes": 137256489,
+      "allocations": 5251741,
+      "samples": 1268,
+      "sample_record_reserved_bytes": 262160,
+      "in_workload_snapshots": 130,
+      "estimated_peak_live_requested_bytes": 589824,
+      "peak_epoch": 109,
+      "horizons": [
+        {
+          "minimum_age_requested_bytes": 1048576,
+          "maximum_age_requested_bytes": 2097152,
+          "sampling_scope": "birth windows before checkpoints",
+          "samples": 1255,
+          "estimated_eligible_objects": 5140480,
+          "estimated_eligible_bytes": 135790592,
+          "eligible_byte_fraction_of_all_sampled_bytes": 0.9918621349928195,
+          "alive_object_fraction": 0.0031872509960159364,
+          "alive_byte_fraction": 0.00361969111969112,
+          "observed_age_min": 1048920,
+          "observed_age_median": 1566296,
+          "observed_age_max": 2096416
+        },
+        {
+          "minimum_age_requested_bytes": 8388608,
+          "maximum_age_requested_bytes": 9437184,
+          "sampling_scope": "birth windows before checkpoints",
+          "samples": 1185,
+          "estimated_eligible_objects": 4853760,
+          "estimated_eligible_bytes": 123011072,
+          "eligible_byte_fraction_of_all_sampled_bytes": 0.8985160363810436,
+          "alive_object_fraction": 0.0016877637130801688,
+          "alive_byte_fraction": 0.002397442727757059,
+          "observed_age_min": 8388960,
+          "observed_age_median": 8903712,
+          "observed_age_max": 9436456
+        },
+        {
+          "minimum_age_requested_bytes": 67108864,
+          "maximum_age_requested_bytes": 68157440,
+          "sampling_scope": "birth windows before checkpoints",
+          "samples": 615,
+          "estimated_eligible_objects": 2519040,
+          "estimated_eligible_bytes": 62586880,
+          "eligible_byte_fraction_of_all_sampled_bytes": 0.45715653422690283,
+          "alive_object_fraction": 0.0,
+          "alive_byte_fraction": 0.0,
+          "observed_age_min": 67109200,
+          "observed_age_median": 67619896,
+          "observed_age_max": 68156520
+        },
+        {
+          "minimum_age_requested_bytes": 268435456,
+          "maximum_age_requested_bytes": 269484032,
+          "sampling_scope": "birth windows before checkpoints",
+          "samples": 0,
+          "estimated_eligible_objects": 0,
+          "estimated_eligible_bytes": 0,
+          "eligible_byte_fraction_of_all_sampled_bytes": 0.0,
+          "alive_object_fraction": null,
+          "alive_byte_fraction": null,
+          "observed_age_min": 0,
+          "observed_age_median": 0,
+          "observed_age_max": 0
+        }
+      ],
+      "caveats": [
+        "Conservative weak-link survival, not exact reachability or nursery promotion.",
+        "Unwrapped direct GC allocations excluded.",
+        "Weights estimate objects and requested bytes; not RSS.",
+        "Exit-after-main snapshot excluded; insufficiently aged samples right-censored.",
+        "Forced collections and weak-link bookkeeping perturb the program."
+      ],
+      "estimated_total_requested": 136904704,
+      "estimated_total_usable": 194117632,
+      "usable_to_requested_ratio": 1.417903303015797
+    },
+    {
+      "file": "life-1048576-1729.pds.0.life.tsv",
+      "config": {
+        "stride": 4096,
+        "step": 1048576,
+        "large_threshold": 4096,
+        "seed": 1729,
+        "offset": 1048576
+      },
+      "requested_bytes": 137256489,
+      "allocations": 5251741,
+      "samples": 1291,
+      "sample_record_reserved_bytes": 262160,
+      "in_workload_snapshots": 130,
+      "estimated_peak_live_requested_bytes": 655360,
+      "peak_epoch": 120,
+      "horizons": [
+        {
+          "minimum_age_requested_bytes": 1048576,
+          "maximum_age_requested_bytes": 2097152,
+          "sampling_scope": "birth windows before checkpoints",
+          "samples": 1274,
+          "estimated_eligible_objects": 5218304,
+          "estimated_eligible_bytes": 131760128,
+          "eligible_byte_fraction_of_all_sampled_bytes": 0.9877180054040776,
+          "alive_object_fraction": 0.004709576138147566,
+          "alive_byte_fraction": 0.0037304153195722458,
+          "observed_age_min": 1048872,
+          "observed_age_median": 1575104.0,
+          "observed_age_max": 2096952
+        },
+        {
+          "minimum_age_requested_bytes": 8388608,
+          "maximum_age_requested_bytes": 9437184,
+          "sampling_scope": "birth windows before checkpoints",
+          "samples": 1210,
+          "estimated_eligible_objects": 4956160,
+          "estimated_eligible_bytes": 125698048,
+          "eligible_byte_fraction_of_all_sampled_bytes": 0.9422746253991648,
+          "alive_object_fraction": 0.004132231404958678,
+          "alive_byte_fraction": 0.0031282586027111575,
+          "observed_age_min": 8388912,
+          "observed_age_median": 8914264.0,
+          "observed_age_max": 9436984
+        },
+        {
+          "minimum_age_requested_bytes": 67108864,
+          "maximum_age_requested_bytes": 68157440,
+          "sampling_scope": "birth windows before checkpoints",
+          "samples": 655,
+          "estimated_eligible_objects": 2682880,
+          "estimated_eligible_bytes": 66060288,
+          "eligible_byte_fraction_of_all_sampled_bytes": 0.4952100221075903,
+          "alive_object_fraction": 0.004580152671755725,
+          "alive_byte_fraction": 0.002976190476190476,
+          "observed_age_min": 67109168,
+          "observed_age_median": 67643296,
+          "observed_age_max": 68154800
+        },
+        {
+          "minimum_age_requested_bytes": 268435456,
+          "maximum_age_requested_bytes": 269484032,
+          "sampling_scope": "birth windows before checkpoints",
+          "samples": 0,
+          "estimated_eligible_objects": 0,
+          "estimated_eligible_bytes": 0,
+          "eligible_byte_fraction_of_all_sampled_bytes": 0.0,
+          "alive_object_fraction": null,
+          "alive_byte_fraction": null,
+          "observed_age_min": 0,
+          "observed_age_median": 0,
+          "observed_age_max": 0
+        }
+      ],
+      "caveats": [
+        "Conservative weak-link survival, not exact reachability or nursery promotion.",
+        "Unwrapped direct GC allocations excluded.",
+        "Weights estimate objects and requested bytes; not RSS.",
+        "Exit-after-main snapshot excluded; insufficiently aged samples right-censored.",
+        "Forced collections and weak-link bookkeeping perturb the program."
+      ],
+      "estimated_total_requested": 133398528,
+      "estimated_total_usable": 190119936,
+      "usable_to_requested_ratio": 1.4252026529108328
+    },
+    {
+      "file": "life-1048576-9981.lsp32.0.life.tsv",
+      "config": {
+        "stride": 4096,
+        "step": 1048576,
+        "large_threshold": 4096,
+        "seed": 9981,
+        "offset": 1048576
+      },
+      "requested_bytes": 641178064,
+      "allocations": 20751926,
+      "samples": 5899,
+      "sample_record_reserved_bytes": 524320,
+      "in_workload_snapshots": 611,
+      "estimated_peak_live_requested_bytes": 6425165,
+      "peak_epoch": 250,
+      "horizons": [
+        {
+          "minimum_age_requested_bytes": 1048576,
+          "maximum_age_requested_bytes": 2097152,
+          "sampling_scope": "birth windows before checkpoints",
+          "samples": 5813,
+          "estimated_eligible_objects": 20513573,
+          "estimated_eligible_bytes": 644369709,
+          "eligible_byte_fraction_of_all_sampled_bytes": 0.9853759300788412,
+          "alive_object_fraction": 0.1825140359507337,
+          "alive_byte_fraction": 0.17545472175508486,
+          "observed_age_min": 1048768,
+          "observed_age_median": 1574946,
+          "observed_age_max": 2097138
+        },
+        {
+          "minimum_age_requested_bytes": 8388608,
+          "maximum_age_requested_bytes": 9437184,
+          "sampling_scope": "birth windows before checkpoints",
+          "samples": 5771,
+          "estimated_eligible_objects": 20353826,
+          "estimated_eligible_bytes": 639734152,
+          "eligible_byte_fraction_of_all_sampled_bytes": 0.9782871947976666,
+          "alive_object_fraction": 0.04407849413667976,
+          "alive_byte_fraction": 0.045250294844349656,
+          "observed_age_min": 8388791,
+          "observed_age_median": 8924562,
+          "observed_age_max": 9437137
+        },
+        {
+          "minimum_age_requested_bytes": 67108864,
+          "maximum_age_requested_bytes": 68157440,
+          "sampling_scope": "birth windows before checkpoints",
+          "samples": 5243,
+          "estimated_eligible_objects": 18535118,
+          "estimated_eligible_bytes": 582113729,
+          "eligible_byte_fraction_of_all_sampled_bytes": 0.8901735278885332,
+          "alive_object_fraction": 0.007734938617601463,
+          "alive_byte_fraction": 0.007151162724079988,
+          "observed_age_min": 67109059,
+          "observed_age_median": 67636584,
+          "observed_age_max": 68157415
+        },
+        {
+          "minimum_age_requested_bytes": 268435456,
+          "maximum_age_requested_bytes": 269484032,
+          "sampling_scope": "birth windows before checkpoints",
+          "samples": 3409,
+          "estimated_eligible_objects": 12226984,
+          "estimated_eligible_bytes": 367534304,
+          "eligible_byte_fraction_of_all_sampled_bytes": 0.5620367493715934,
+          "alive_object_fraction": 0.008375491453984073,
+          "alive_byte_fraction": 0.00828075629098284,
+          "observed_age_min": 268435809,
+          "observed_age_median": 268961121,
+          "observed_age_max": 269483725
+        }
+      ],
+      "caveats": [
+        "Conservative weak-link survival, not exact reachability or nursery promotion.",
+        "Unwrapped direct GC allocations excluded.",
+        "Weights estimate objects and requested bytes; not RSS.",
+        "Exit-after-main snapshot excluded; insufficiently aged samples right-censored.",
+        "Forced collections and weak-link bookkeeping perturb the program."
+      ],
+      "estimated_total_requested": 653932869,
+      "estimated_total_usable": 876569808,
+      "usable_to_requested_ratio": 1.3404584010900973
+    },
+    {
+      "file": "life-33554432-1729.check.0.life.tsv",
+      "config": {
+        "stride": 4096,
+        "step": 33554432,
+        "large_threshold": 4096,
+        "seed": 1729,
+        "offset": 33554432
+      },
+      "requested_bytes": 16585365504,
+      "allocations": 532681655,
+      "samples": 136993,
+      "sample_record_reserved_bytes": 8913440,
+      "in_workload_snapshots": 494,
+      "estimated_peak_live_requested_bytes": 596248871,
+      "peak_epoch": 481,
+      "horizons": [
+        {
+          "minimum_age_requested_bytes": 33554432,
+          "maximum_age_requested_bytes": 67108864,
+          "sampling_scope": "birth windows before checkpoints",
+          "samples": 136619,
+          "estimated_eligible_objects": 533367044,
+          "estimated_eligible_bytes": 16584119663,
+          "eligible_byte_fraction_of_all_sampled_bytes": 0.9969185184801033,
+          "alive_object_fraction": 0.07132869649141652,
+          "alive_byte_fraction": 0.06379524089906466,
+          "observed_age_min": 33554664,
+          "observed_age_median": 50280533,
+          "observed_age_max": 67108646
+        },
+        {
+          "minimum_age_requested_bytes": 67108864,
+          "maximum_age_requested_bytes": 100663296,
+          "sampling_scope": "birth windows before checkpoints",
+          "samples": 136381,
+          "estimated_eligible_objects": 532359436,
+          "estimated_eligible_bytes": 16547049585,
+          "eligible_byte_fraction_of_all_sampled_bytes": 0.994690130842371,
+          "alive_object_fraction": 0.05043576798740165,
+          "alive_byte_fraction": 0.04647988289690014,
+          "observed_age_min": 67109096,
+          "observed_age_median": 83828707,
+          "observed_age_max": 100663035
+        },
+        {
+          "minimum_age_requested_bytes": 268435456,
+          "maximum_age_requested_bytes": 301989888,
+          "sampling_scope": "birth windows before checkpoints",
+          "samples": 134953,
+          "estimated_eligible_objects": 526592248,
+          "estimated_eligible_bytes": 16347413945,
+          "eligible_byte_fraction_of_all_sampled_bytes": 0.9826894657176101,
+          "alive_object_fraction": 0.04124939378142915,
+          "alive_byte_fraction": 0.03831224345986303,
+          "observed_age_min": 268435713,
+          "observed_age_median": 285161339,
+          "observed_age_max": 301989633
+        }
+      ],
+      "caveats": [
+        "Conservative weak-link survival, not exact reachability or nursery promotion.",
+        "Unwrapped direct GC allocations excluded.",
+        "Weights estimate objects and requested bytes; not RSS.",
+        "Exit-after-main snapshot excluded; insufficiently aged samples right-censored.",
+        "Forced collections and weak-link bookkeeping perturb the program."
+      ],
+      "estimated_total_requested": 16635381283,
+      "estimated_total_usable": 22828381568,
+      "usable_to_requested_ratio": 1.3722788302621438
+    },
+    {
+      "file": "life-1048576-1729.lsp32.0.life.tsv",
+      "config": {
+        "stride": 4096,
+        "step": 1048576,
+        "large_threshold": 4096,
+        "seed": 1729,
+        "offset": 1048576
+      },
+      "requested_bytes": 641178060,
+      "allocations": 20751926,
+      "samples": 5813,
+      "sample_record_reserved_bytes": 524320,
+      "in_workload_snapshots": 611,
+      "estimated_peak_live_requested_bytes": 7748173,
+      "peak_epoch": 391,
+      "horizons": [
+        {
+          "minimum_age_requested_bytes": 1048576,
+          "maximum_age_requested_bytes": 2097152,
+          "sampling_scope": "birth windows before checkpoints",
+          "samples": 5724,
+          "estimated_eligible_objects": 20149029,
+          "estimated_eligible_bytes": 614866221,
+          "eligible_byte_fraction_of_all_sampled_bytes": 0.9834979145987557,
+          "alive_object_fraction": 0.18236030133263495,
+          "alive_byte_fraction": 0.1787508896183126,
+          "observed_age_min": 1048710,
+          "observed_age_median": 1553276.5,
+          "observed_age_max": 2096709
+        },
+        {
+          "minimum_age_requested_bytes": 8388608,
+          "maximum_age_requested_bytes": 9437184,
+          "sampling_scope": "birth windows before checkpoints",
+          "samples": 5675,
+          "estimated_eligible_objects": 19960610,
+          "estimated_eligible_bytes": 608612744,
+          "eligible_byte_fraction_of_all_sampled_bytes": 0.9734952808900952,
+          "alive_object_fraction": 0.04166355637427914,
+          "alive_byte_fraction": 0.044636592427318614,
+          "observed_age_min": 8388747,
+          "observed_age_median": 8898214,
+          "observed_age_max": 9436729
+        },
+        {
+          "minimum_age_requested_bytes": 67108864,
+          "maximum_age_requested_bytes": 68157440,
+          "sampling_scope": "birth windows before checkpoints",
+          "samples": 5133,
+          "estimated_eligible_objects": 18084558,
+          "estimated_eligible_bytes": 551520705,
+          "eligible_byte_fraction_of_all_sampled_bytes": 0.882174763712602,
+          "alive_object_fraction": 0.009060105311946247,
+          "alive_byte_fraction": 0.009590192991938534,
+          "observed_age_min": 67109015,
+          "observed_age_median": 67609814,
+          "observed_age_max": 68156817
+        },
+        {
+          "minimum_age_requested_bytes": 268435456,
+          "maximum_age_requested_bytes": 269484032,
+          "sampling_scope": "birth windows before checkpoints",
+          "samples": 3337,
+          "estimated_eligible_objects": 11932072,
+          "estimated_eligible_bytes": 357687520,
+          "eligible_byte_fraction_of_all_sampled_bytes": 0.5721324704191234,
+          "alive_object_fraction": 0.010298881870642417,
+          "alive_byte_fraction": 0.011841056126308237,
+          "observed_age_min": 268435576,
+          "observed_age_median": 268937009,
+          "observed_age_max": 269483553
+        }
+      ],
+      "caveats": [
+        "Conservative weak-link survival, not exact reachability or nursery promotion.",
+        "Unwrapped direct GC allocations excluded.",
+        "Weights estimate objects and requested bytes; not RSS.",
+        "Exit-after-main snapshot excluded; insufficiently aged samples right-censored.",
+        "Forced collections and weak-link bookkeeping perturb the program."
+      ],
+      "estimated_total_requested": 625183045,
+      "estimated_total_usable": 844588240,
+      "usable_to_requested_ratio": 1.3509455298807727
+    }
+  ],
+  "headroom_summary": [
+    {
+      "name": "check-lexer",
+      "mode": 0,
+      "repeats": 3,
+      "instructions_median": 4836212463,
+      "cpu_min": 1.22,
+      "rss_median": 150872
+    },
+    {
+      "name": "check-lexer",
+      "mode": 1,
+      "repeats": 3,
+      "instructions_median": 4987537444,
+      "cpu_min": 1.09,
+      "rss_median": 1032940
+    },
+    {
+      "name": "check-lexer",
+      "mode": 2,
+      "repeats": 3,
+      "instructions_median": 3562046054,
+      "cpu_min": 0.77,
+      "rss_median": 688556
+    },
+    {
+      "name": "check-lexer",
+      "mode": 3,
+      "repeats": 3,
+      "instructions_median": 4776304172,
+      "cpu_min": 1.19,
+      "rss_median": 151932
+    },
+    {
+      "name": "lsp32",
+      "mode": 0,
+      "repeats": 3,
+      "instructions_median": 3177823148,
+      "cpu_min": 0.7100000000000001,
+      "rss_median": 150416
+    },
+    {
+      "name": "lsp32",
+      "mode": 1,
+      "repeats": 3,
+      "instructions_median": 3933903397,
+      "cpu_min": 0.9500000000000001,
+      "rss_median": 912836
+    },
+    {
+      "name": "lsp32",
+      "mode": 2,
+      "repeats": 3,
+      "instructions_median": 2725633299,
+      "cpu_min": 0.69,
+      "rss_median": 633448
+    },
+    {
+      "name": "lsp32",
+      "mode": 3,
+      "repeats": 3,
+      "instructions_median": 3129564321,
+      "cpu_min": 0.74,
+      "rss_median": 150436
+    },
+    {
+      "name": "pds",
+      "mode": 0,
+      "repeats": 3,
+      "instructions_median": 979588381,
+      "cpu_min": 0.14,
+      "rss_median": 145316
+    },
+    {
+      "name": "pds",
+      "mode": 1,
+      "repeats": 3,
+      "instructions_median": 1051006309,
+      "cpu_min": 0.16,
+      "rss_median": 204964
+    },
+    {
+      "name": "pds",
+      "mode": 2,
+      "repeats": 3,
+      "instructions_median": 740796406,
+      "cpu_min": 0.1,
+      "rss_median": 134584
+    },
+    {
+      "name": "pds",
+      "mode": 3,
+      "repeats": 3,
+      "instructions_median": 967792421,
+      "cpu_min": 0.15,
+      "rss_median": 145120
+    }
+  ],
+  "headroom_runs": [
+    {
+      "name": "check-lexer",
+      "mode": 0,
+      "repeat": 0,
+      "instructions": 4836212463,
+      "cpu_seconds": 1.52,
+      "rss_kib": 150872,
+      "receipt": {
+        "mode": 0,
+        "requested_bytes": 0,
+        "events": 0,
+        "arena_reserved": 0,
+        "gc_total_bytes": 966446032,
+        "gc_collections": 10,
+        "gc_disabled": 0
+      },
+      "validated_output_sha256": "f3381db89d581c9c93977a11f12e355b1e5c5944efd44e772f60bea01327becd"
+    },
+    {
+      "name": "check-lexer",
+      "mode": 1,
+      "repeat": 0,
+      "instructions": 4987537444,
+      "cpu_seconds": 1.1500000000000001,
+      "rss_kib": 1033076,
+      "receipt": {
+        "mode": 1,
+        "requested_bytes": 0,
+        "events": 0,
+        "arena_reserved": 0,
+        "gc_total_bytes": 966452624,
+        "gc_collections": 1,
+        "gc_disabled": 1
+      },
+      "validated_output_sha256": "f3381db89d581c9c93977a11f12e355b1e5c5944efd44e772f60bea01327becd"
+    },
+    {
+      "name": "check-lexer",
+      "mode": 2,
+      "repeat": 0,
+      "instructions": 3562046054,
+      "cpu_seconds": 0.84,
+      "rss_kib": 688492,
+      "receipt": {
+        "mode": 2,
+        "requested_bytes": 0,
+        "events": 0,
+        "arena_reserved": 738197504,
+        "gc_total_bytes": 2048,
+        "gc_collections": 1,
+        "gc_disabled": 1
+      },
+      "validated_output_sha256": "f3381db89d581c9c93977a11f12e355b1e5c5944efd44e772f60bea01327becd"
+    },
+    {
+      "name": "check-lexer",
+      "mode": 3,
+      "repeat": 0,
+      "instructions": 4776304172,
+      "cpu_seconds": 1.48,
+      "rss_kib": 151948,
+      "receipt": {},
+      "validated_output_sha256": "f3381db89d581c9c93977a11f12e355b1e5c5944efd44e772f60bea01327becd"
+    },
+    {
+      "name": "lsp32",
+      "mode": 0,
+      "repeat": 0,
+      "instructions": 3180555305,
+      "cpu_seconds": 0.9299999999999999,
+      "rss_kib": 150180,
+      "receipt": {
+        "mode": 0,
+        "requested_bytes": 0,
+        "events": 0,
+        "arena_reserved": 0,
+        "gc_total_bytes": 855141152,
+        "gc_collections": 7,
+        "gc_disabled": 0
+      },
+      "validated_output_sha256": "4763372c81903b9f0f64674a0fa2ccaccd43b7d197d5a123fdea0b0a12d0adfb"
+    },
+    {
+      "name": "lsp32",
+      "mode": 1,
+      "repeat": 0,
+      "instructions": 3935699953,
+      "cpu_seconds": 1.18,
+      "rss_kib": 912836,
+      "receipt": {
+        "mode": 1,
+        "requested_bytes": 0,
+        "events": 0,
+        "arena_reserved": 0,
+        "gc_total_bytes": 855159520,
+        "gc_collections": 1,
+        "gc_disabled": 1
+      },
+      "validated_output_sha256": "4763372c81903b9f0f64674a0fa2ccaccd43b7d197d5a123fdea0b0a12d0adfb"
+    },
+    {
+      "name": "lsp32",
+      "mode": 2,
+      "repeat": 0,
+      "instructions": 2731560857,
+      "cpu_seconds": 0.69,
+      "rss_kib": 633448,
+      "receipt": {
+        "mode": 2,
+        "requested_bytes": 0,
+        "events": 0,
+        "arena_reserved": 671088640,
+        "gc_total_bytes": 2048,
+        "gc_collections": 1,
+        "gc_disabled": 1
+      },
+      "validated_output_sha256": "4763372c81903b9f0f64674a0fa2ccaccd43b7d197d5a123fdea0b0a12d0adfb"
+    },
+    {
+      "name": "lsp32",
+      "mode": 3,
+      "repeat": 0,
+      "instructions": 3133175346,
+      "cpu_seconds": 0.75,
+      "rss_kib": 150428,
+      "receipt": {},
+      "validated_output_sha256": "4763372c81903b9f0f64674a0fa2ccaccd43b7d197d5a123fdea0b0a12d0adfb"
+    },
+    {
+      "name": "pds",
+      "mode": 0,
+      "repeat": 0,
+      "instructions": 982688959,
+      "cpu_seconds": 0.14,
+      "rss_kib": 145328,
+      "receipt": {
+        "mode": 0,
+        "requested_bytes": 0,
+        "events": 0,
+        "arena_reserved": 0,
+        "gc_total_bytes": 190099568,
+        "gc_collections": 2,
+        "gc_disabled": 0
+      },
+      "validated_output_sha256": "7b70d5403b067f26fc432ad11cb3dd4fbdfdab1ccaa3cb4c38dbd87edf8069cf"
+    },
+    {
+      "name": "pds",
+      "mode": 1,
+      "repeat": 0,
+      "instructions": 1053508612,
+      "cpu_seconds": 0.16,
+      "rss_kib": 204964,
+      "receipt": {
+        "mode": 1,
+        "requested_bytes": 0,
+        "events": 0,
+        "arena_reserved": 0,
+        "gc_total_bytes": 190095584,
+        "gc_collections": 1,
+        "gc_disabled": 1
+      },
+      "validated_output_sha256": "7b70d5403b067f26fc432ad11cb3dd4fbdfdab1ccaa3cb4c38dbd87edf8069cf"
+    },
+    {
+      "name": "pds",
+      "mode": 2,
+      "repeat": 0,
+      "instructions": 740796406,
+      "cpu_seconds": 0.12000000000000001,
+      "rss_kib": 134564,
+      "receipt": {
+        "mode": 2,
+        "requested_bytes": 0,
+        "events": 0,
+        "arena_reserved": 201326592,
+        "gc_total_bytes": 2048,
+        "gc_collections": 1,
+        "gc_disabled": 1
+      },
+      "validated_output_sha256": "7b70d5403b067f26fc432ad11cb3dd4fbdfdab1ccaa3cb4c38dbd87edf8069cf"
+    },
+    {
+      "name": "pds",
+      "mode": 3,
+      "repeat": 0,
+      "instructions": 969079922,
+      "cpu_seconds": 0.16,
+      "rss_kib": 145000,
+      "receipt": {},
+      "validated_output_sha256": "7b70d5403b067f26fc432ad11cb3dd4fbdfdab1ccaa3cb4c38dbd87edf8069cf"
+    },
+    {
+      "name": "check-lexer",
+      "mode": 1,
+      "repeat": 1,
+      "instructions": 4988216116,
+      "cpu_seconds": 1.09,
+      "rss_kib": 1032940,
+      "receipt": {
+        "mode": 1,
+        "requested_bytes": 0,
+        "events": 0,
+        "arena_reserved": 0,
+        "gc_total_bytes": 966452624,
+        "gc_collections": 1,
+        "gc_disabled": 1
+      },
+      "validated_output_sha256": "f3381db89d581c9c93977a11f12e355b1e5c5944efd44e772f60bea01327becd"
+    },
+    {
+      "name": "check-lexer",
+      "mode": 2,
+      "repeat": 1,
+      "instructions": 3563557022,
+      "cpu_seconds": 0.77,
+      "rss_kib": 688680,
+      "receipt": {
+        "mode": 2,
+        "requested_bytes": 0,
+        "events": 0,
+        "arena_reserved": 738197504,
+        "gc_total_bytes": 2048,
+        "gc_collections": 1,
+        "gc_disabled": 1
+      },
+      "validated_output_sha256": "f3381db89d581c9c93977a11f12e355b1e5c5944efd44e772f60bea01327becd"
+    },
+    {
+      "name": "check-lexer",
+      "mode": 3,
+      "repeat": 1,
+      "instructions": 4776765111,
+      "cpu_seconds": 1.19,
+      "rss_kib": 151788,
+      "receipt": {},
+      "validated_output_sha256": "f3381db89d581c9c93977a11f12e355b1e5c5944efd44e772f60bea01327becd"
+    },
+    {
+      "name": "check-lexer",
+      "mode": 0,
+      "repeat": 1,
+      "instructions": 4890667706,
+      "cpu_seconds": 1.22,
+      "rss_kib": 150804,
+      "receipt": {
+        "mode": 0,
+        "requested_bytes": 0,
+        "events": 0,
+        "arena_reserved": 0,
+        "gc_total_bytes": 966445040,
+        "gc_collections": 10,
+        "gc_disabled": 0
+      },
+      "validated_output_sha256": "f3381db89d581c9c93977a11f12e355b1e5c5944efd44e772f60bea01327becd"
+    },
+    {
+      "name": "lsp32",
+      "mode": 1,
+      "repeat": 1,
+      "instructions": 3933903397,
+      "cpu_seconds": 0.9500000000000001,
+      "rss_kib": 913040,
+      "receipt": {
+        "mode": 1,
+        "requested_bytes": 0,
+        "events": 0,
+        "arena_reserved": 0,
+        "gc_total_bytes": 855159520,
+        "gc_collections": 1,
+        "gc_disabled": 1
+      },
+      "validated_output_sha256": "4763372c81903b9f0f64674a0fa2ccaccd43b7d197d5a123fdea0b0a12d0adfb"
+    },
+    {
+      "name": "lsp32",
+      "mode": 2,
+      "repeat": 1,
+      "instructions": 2721078490,
+      "cpu_seconds": 0.72,
+      "rss_kib": 633564,
+      "receipt": {
+        "mode": 2,
+        "requested_bytes": 0,
+        "events": 0,
+        "arena_reserved": 671088640,
+        "gc_total_bytes": 2048,
+        "gc_collections": 1,
+        "gc_disabled": 1
+      },
+      "validated_output_sha256": "4763372c81903b9f0f64674a0fa2ccaccd43b7d197d5a123fdea0b0a12d0adfb"
+    },
+    {
+      "name": "lsp32",
+      "mode": 3,
+      "repeat": 1,
+      "instructions": 3129564321,
+      "cpu_seconds": 0.7699999999999999,
+      "rss_kib": 150624,
+      "receipt": {},
+      "validated_output_sha256": "4763372c81903b9f0f64674a0fa2ccaccd43b7d197d5a123fdea0b0a12d0adfb"
+    },
+    {
+      "name": "lsp32",
+      "mode": 0,
+      "repeat": 1,
+      "instructions": 3176292105,
+      "cpu_seconds": 0.8700000000000001,
+      "rss_kib": 150456,
+      "receipt": {
+        "mode": 0,
+        "requested_bytes": 0,
+        "events": 0,
+        "arena_reserved": 0,
+        "gc_total_bytes": 855143184,
+        "gc_collections": 7,
+        "gc_disabled": 0
+      },
+      "validated_output_sha256": "4763372c81903b9f0f64674a0fa2ccaccd43b7d197d5a123fdea0b0a12d0adfb"
+    },
+    {
+      "name": "pds",
+      "mode": 1,
+      "repeat": 1,
+      "instructions": 1049325332,
+      "cpu_seconds": 0.18,
+      "rss_kib": 204724,
+      "receipt": {
+        "mode": 1,
+        "requested_bytes": 0,
+        "events": 0,
+        "arena_reserved": 0,
+        "gc_total_bytes": 190095584,
+        "gc_collections": 1,
+        "gc_disabled": 1
+      },
+      "validated_output_sha256": "7b70d5403b067f26fc432ad11cb3dd4fbdfdab1ccaa3cb4c38dbd87edf8069cf"
+    },
+    {
+      "name": "pds",
+      "mode": 2,
+      "repeat": 1,
+      "instructions": 741947182,
+      "cpu_seconds": 0.1,
+      "rss_kib": 134828,
+      "receipt": {
+        "mode": 2,
+        "requested_bytes": 0,
+        "events": 0,
+        "arena_reserved": 201326592,
+        "gc_total_bytes": 2048,
+        "gc_collections": 1,
+        "gc_disabled": 1
+      },
+      "validated_output_sha256": "7b70d5403b067f26fc432ad11cb3dd4fbdfdab1ccaa3cb4c38dbd87edf8069cf"
+    },
+    {
+      "name": "pds",
+      "mode": 3,
+      "repeat": 1,
+      "instructions": 967792421,
+      "cpu_seconds": 0.15,
+      "rss_kib": 145172,
+      "receipt": {},
+      "validated_output_sha256": "7b70d5403b067f26fc432ad11cb3dd4fbdfdab1ccaa3cb4c38dbd87edf8069cf"
+    },
+    {
+      "name": "pds",
+      "mode": 0,
+      "repeat": 1,
+      "instructions": 978864784,
+      "cpu_seconds": 0.14,
+      "rss_kib": 145316,
+      "receipt": {
+        "mode": 0,
+        "requested_bytes": 0,
+        "events": 0,
+        "arena_reserved": 0,
+        "gc_total_bytes": 190098464,
+        "gc_collections": 2,
+        "gc_disabled": 0
+      },
+      "validated_output_sha256": "7b70d5403b067f26fc432ad11cb3dd4fbdfdab1ccaa3cb4c38dbd87edf8069cf"
+    },
+    {
+      "name": "check-lexer",
+      "mode": 2,
+      "repeat": 2,
+      "instructions": 3552373590,
+      "cpu_seconds": 0.85,
+      "rss_kib": 688556,
+      "receipt": {
+        "mode": 2,
+        "requested_bytes": 0,
+        "events": 0,
+        "arena_reserved": 738197504,
+        "gc_total_bytes": 2048,
+        "gc_collections": 1,
+        "gc_disabled": 1
+      },
+      "validated_output_sha256": "f3381db89d581c9c93977a11f12e355b1e5c5944efd44e772f60bea01327becd"
+    },
+    {
+      "name": "check-lexer",
+      "mode": 3,
+      "repeat": 2,
+      "instructions": 4771603112,
+      "cpu_seconds": 1.27,
+      "rss_kib": 151932,
+      "receipt": {},
+      "validated_output_sha256": "f3381db89d581c9c93977a11f12e355b1e5c5944efd44e772f60bea01327becd"
+    },
+    {
+      "name": "check-lexer",
+      "mode": 0,
+      "repeat": 2,
+      "instructions": 4833941866,
+      "cpu_seconds": 1.29,
+      "rss_kib": 151176,
+      "receipt": {
+        "mode": 0,
+        "requested_bytes": 0,
+        "events": 0,
+        "arena_reserved": 0,
+        "gc_total_bytes": 966446800,
+        "gc_collections": 10,
+        "gc_disabled": 0
+      },
+      "validated_output_sha256": "f3381db89d581c9c93977a11f12e355b1e5c5944efd44e772f60bea01327becd"
+    },
+    {
+      "name": "check-lexer",
+      "mode": 1,
+      "repeat": 2,
+      "instructions": 4980050979,
+      "cpu_seconds": 1.1600000000000001,
+      "rss_kib": 1032912,
+      "receipt": {
+        "mode": 1,
+        "requested_bytes": 0,
+        "events": 0,
+        "arena_reserved": 0,
+        "gc_total_bytes": 966452624,
+        "gc_collections": 1,
+        "gc_disabled": 1
+      },
+      "validated_output_sha256": "f3381db89d581c9c93977a11f12e355b1e5c5944efd44e772f60bea01327becd"
+    },
+    {
+      "name": "lsp32",
+      "mode": 2,
+      "repeat": 2,
+      "instructions": 2725633299,
+      "cpu_seconds": 0.71,
+      "rss_kib": 633348,
+      "receipt": {
+        "mode": 2,
+        "requested_bytes": 0,
+        "events": 0,
+        "arena_reserved": 671088640,
+        "gc_total_bytes": 2048,
+        "gc_collections": 1,
+        "gc_disabled": 1
+      },
+      "validated_output_sha256": "4763372c81903b9f0f64674a0fa2ccaccd43b7d197d5a123fdea0b0a12d0adfb"
+    },
+    {
+      "name": "lsp32",
+      "mode": 3,
+      "repeat": 2,
+      "instructions": 3128803094,
+      "cpu_seconds": 0.74,
+      "rss_kib": 150436,
+      "receipt": {},
+      "validated_output_sha256": "4763372c81903b9f0f64674a0fa2ccaccd43b7d197d5a123fdea0b0a12d0adfb"
+    },
+    {
+      "name": "lsp32",
+      "mode": 0,
+      "repeat": 2,
+      "instructions": 3177823148,
+      "cpu_seconds": 0.7100000000000001,
+      "rss_kib": 150416,
+      "receipt": {
+        "mode": 0,
+        "requested_bytes": 0,
+        "events": 0,
+        "arena_reserved": 0,
+        "gc_total_bytes": 855141488,
+        "gc_collections": 7,
+        "gc_disabled": 0
+      },
+      "validated_output_sha256": "4763372c81903b9f0f64674a0fa2ccaccd43b7d197d5a123fdea0b0a12d0adfb"
+    },
+    {
+      "name": "lsp32",
+      "mode": 1,
+      "repeat": 2,
+      "instructions": 3931804737,
+      "cpu_seconds": 1.02,
+      "rss_kib": 912804,
+      "receipt": {
+        "mode": 1,
+        "requested_bytes": 0,
+        "events": 0,
+        "arena_reserved": 0,
+        "gc_total_bytes": 855159520,
+        "gc_collections": 1,
+        "gc_disabled": 1
+      },
+      "validated_output_sha256": "4763372c81903b9f0f64674a0fa2ccaccd43b7d197d5a123fdea0b0a12d0adfb"
+    },
+    {
+      "name": "pds",
+      "mode": 2,
+      "repeat": 2,
+      "instructions": 728935779,
+      "cpu_seconds": 0.1,
+      "rss_kib": 134584,
+      "receipt": {
+        "mode": 2,
+        "requested_bytes": 0,
+        "events": 0,
+        "arena_reserved": 201326592,
+        "gc_total_bytes": 2048,
+        "gc_collections": 1,
+        "gc_disabled": 1
+      },
+      "validated_output_sha256": "7b70d5403b067f26fc432ad11cb3dd4fbdfdab1ccaa3cb4c38dbd87edf8069cf"
+    },
+    {
+      "name": "pds",
+      "mode": 3,
+      "repeat": 2,
+      "instructions": 964129179,
+      "cpu_seconds": 0.16,
+      "rss_kib": 145120,
+      "receipt": {},
+      "validated_output_sha256": "7b70d5403b067f26fc432ad11cb3dd4fbdfdab1ccaa3cb4c38dbd87edf8069cf"
+    },
+    {
+      "name": "pds",
+      "mode": 0,
+      "repeat": 2,
+      "instructions": 979588381,
+      "cpu_seconds": 0.17,
+      "rss_kib": 145292,
+      "receipt": {
+        "mode": 0,
+        "requested_bytes": 0,
+        "events": 0,
+        "arena_reserved": 0,
+        "gc_total_bytes": 190098464,
+        "gc_collections": 2,
+        "gc_disabled": 0
+      },
+      "validated_output_sha256": "7b70d5403b067f26fc432ad11cb3dd4fbdfdab1ccaa3cb4c38dbd87edf8069cf"
+    },
+    {
+      "name": "pds",
+      "mode": 1,
+      "repeat": 2,
+      "instructions": 1051006309,
+      "cpu_seconds": 0.18,
+      "rss_kib": 205160,
+      "receipt": {
+        "mode": 1,
+        "requested_bytes": 0,
+        "events": 0,
+        "arena_reserved": 0,
+        "gc_total_bytes": 190095584,
+        "gc_collections": 1,
+        "gc_disabled": 1
+      },
+      "validated_output_sha256": "7b70d5403b067f26fc432ad11cb3dd4fbdfdab1ccaa3cb4c38dbd87edf8069cf"
+    }
+  ],
+  "cpu_profile": {
+    "samples": 4502,
+    "weighted_cycles": 141222065208,
+    "leaf_gc_fraction": 0.47869654002319767,
+    "any_gc_frame_fraction": 0.8245706430683428,
+    "mark_reclaim_collection_frame_fraction": 0.44474223202651525,
+    "leaf_mdk_alloc_fraction": 0.04473412970342348,
+    "top_leaf": [
+      {
+        "symbol": "GC_mark_from",
+        "fraction": 0.1681658457268806
+      },
+      {
+        "symbol": "GC_header_cache_miss",
+        "fraction": 0.0924496058938841
+      },
+      {
+        "symbol": "GC_push_contents_hdr.isra.0",
+        "fraction": 0.07533958668802475
+      },
+      {
+        "symbol": "GC_reclaim_generic",
+        "fraction": 0.051553886209472946
+      },
+      {
+        "symbol": "mdk_alloc",
+        "fraction": 0.04473412970342348
+      },
+      {
+        "symbol": "mdk.user.6d3636373236663665373436353665363432653631373337345f5f7461624b65794571",
+        "fraction": 0.041720717802293084
+      },
+      {
+        "symbol": "__memcmp_evex_movbe",
+        "fraction": 0.032357215278431876
+      },
+      {
+        "symbol": "mdk.user.247370656369616c697a652431323a6d3664363137305f5f73657431373a636f72653a3a4f72647c537472696e677c31393a31363a636f72653a3a45717c537472696e677c",
+        "fraction": 0.024605068704257695
+      },
+      {
+        "symbol": "mdk.gen.eta.6d6f64756c652e37343739373036353733326537343633356637333666366337363635.6d373437393730363537333265373436333566373336663663373636355f5f72657475726e506f734f664465636c.61",
+        "fraction": 0.017070085467518283
+      },
+      {
+        "symbol": "mdk.user.247370656369616c697a652431323a6d3664363137305f5f67657431373a636f72653a3a4f72647c537472696e677c31393a31363a636f72653a3a45717c537472696e677c",
+        "fraction": 0.016981638963201814
+      },
+      {
+        "symbol": "GC_build_fl",
+        "fraction": 0.013737155437733272
+      },
+      {
+        "symbol": "mdk.user.6d373437393730363537333265373436333566373336333666373036355f5f6465636c43746f724e616d6564",
+        "fraction": 0.013557558517360782
+      },
+      {
+        "symbol": "mdk.user.6d3733373537303730366637323734326537353734363936635f5f6c6f6f6b75704173736f63",
+        "fraction": 0.011556661819073487
+      },
+      {
+        "symbol": "GC_push_marked",
+        "fraction": 0.01087449827148544
+      },
+      {
+        "symbol": "mdk.user.6d3636373236663665373436353665363432653631373337345f5f6c6f6f6b7570546162",
+        "fraction": 0.010456448613926292
+      },
+      {
+        "symbol": "mdk.gen.namedpap.6d6f64756c652e373437393730363537333265373436333566366436663634373536633635.6d646b2e757365722e36643337333433373339333733303336333533373333333236353337333433363333333536363336363433363636333633343337333533363633333633353566356636643635366436323635373234663736363537323663363137393434363536333663.150",
+        "fraction": 0.009684839419290133
+      },
+      {
+        "symbol": "lll_mutex_unlock_optimized",
+        "fraction": 0.009657907636396304
+      },
+      {
+        "symbol": "GC_clear_hdr_marks",
+        "fraction": 0.009296283332681569
+      },
+      {
+        "symbol": "GC_mark_some",
+        "fraction": 0.00917846562497779
+      },
+      {
+        "symbol": "mdk.gen.eta.6d6f64756c652e37343739373036353733326537343633356636343635363336633733.6d373437393730363537333265373436333566363436353633366337335f5f6973446972656374496e746572666163654465636c.115",
+        "fraction": 0.00793029333872507
+      },
+      {
+        "symbol": "___pthread_mutex_trylock",
+        "fraction": 0.007819799245772831
+      },
+      {
+        "symbol": "mdk_append",
+        "fraction": 0.007472714114792723
+      },
+      {
+        "symbol": "mdk.gen.eta.6d6f64756c652e37343739373036353733326537343633356637333734363136643730.6d373437393730363537333265373436333566373337343631366437305f5f6973496e746572666163654465636c.38",
+        "fraction": 0.007295241338402677
+      },
+      {
+        "symbol": "GC_malloc_kind",
+        "fraction": 0.007247549980893634
+      },
+      {
+        "symbol": "asm_sysvec_apic_timer_interrupt",
+        "fraction": 0.006724366469229378
+      },
+      {
+        "symbol": "mdk.user.6d373437393730363537333265373436333566373336663663373636353566363336383635363336625f5f6465647570507265646963617465536c6f74735461626c65",
+        "fraction": 0.0063957759127065495
+      },
+      {
+        "symbol": "mdk.user.6d3664363137305f5f62616c616e63654c",
+        "fraction": 0.006104836023536365
+      },
+      {
+        "symbol": "mdk.user.6d3733373537303730366637323734326537353734363936635f5f6c656e4b6579",
+        "fraction": 0.005872658240611954
+      },
+      {
+        "symbol": "mdk.user.6d3664363137305f5f62616c616e636552",
+        "fraction": 0.005829413404962475
+      },
+      {
+        "symbol": "GC_allochblk_nth",
+        "fraction": 0.005824332817881814
+      }
+    ],
+    "caveats": [
+      "One production 2 GiB initial-heap CPU-cycle sample with DWARF unwinding; shared host contention.",
+      "Inclusive frame categories overlap and must not be added. Reclamation includes lazy sweep on allocation; this is not a collection-only fraction.",
+      "GC_ includes allocation as well as collection; leaf mdk_alloc excludes time in callees."
+    ]
+  },
+  "probe_controls": {
+    "positive_control": "passed",
+    "scanned_weak_storage_mutation": "rejected",
+    "registration_failure_mutation": "rejected",
+    "sampling_controls": [
+      {
+        "seed": 1729,
+        "small_samples": 314,
+        "estimated_small_allocations": 20096,
+        "actual_small_allocations": 20004
+      },
+      {
+        "seed": 9981,
+        "small_samples": 314,
+        "estimated_small_allocations": 20096,
+        "actual_small_allocations": 20004
+      },
+      {
+        "seed": 55103,
+        "small_samples": 328,
+        "estimated_small_allocations": 20992,
+        "actual_small_allocations": 20004
+      }
+    ]
+  },
+  "headroom_controls": [
+    {
+      "mode": 0,
+      "rc": 0
+    },
+    {
+      "mode": 1,
+      "rc": 0
+    },
+    {
+      "mode": 2,
+      "rc": 0
+    },
+    {
+      "arena_cap_rejected": true
+    },
+    {
+      "empty_mode_rejected": true
+    },
+    {
+      "dirty_allocator_mutant_rejected": true
+    }
+  ],
+  "plan": {
+    "baseline": "9377ca5942cf4ff54c8486cce6379730fc0b4726",
+    "scope": "Evidence and one capped headroom screen; no production collector migration.",
+    "production": {
+      "repeats": 3,
+      "heap_initial_bytes": 2147483648,
+      "gc_markers": 1,
+      "workloads": [
+        "full compiler check",
+        "LSP initialize",
+        "LSP 32 edits",
+        "full emitter",
+        "seed inflate",
+        "PDS MST insert 1000"
+      ],
+      "metrics": [
+        "instructions median",
+        "CPU minimum",
+        "peak RSS",
+        "output validation"
+      ]
+    },
+    "lifetime": {
+      "small_sample_probability": "1/4096",
+      "large_threshold_bytes": 4096,
+      "check_interval_requested_bytes": 8388608,
+      "small_workload_interval_requested_bytes": 1048576,
+      "instrumentation": "GC weak links in atomic uncollectable records, forced full collections; no production timing claim",
+      "primary_age_band": "8\u201316 MiB of subsequent intercepted requested allocation",
+      "coverage_required": "report actual coverage and replicate spread; do not extrapolate sparse windows"
+    },
+    "headroom": {
+      "arms": [
+        "ordinary current inline Boehm",
+        "same allocator, GC disabled",
+        "8-byte-aligned zeroed arena, GC disabled, no reclamation or object metadata"
+      ],
+      "heap_initial_bytes": 134217728,
+      "requested_or_arena_cap_bytes": 4294967296,
+      "repeats": 3,
+      "order": "cyclic by repetition",
+      "workloads": [
+        "CLI check lexer closure",
+        "LSP 32 edits",
+        "PDS MST insert 1000"
+      ],
+      "correctness": "exact stdout and stderr except documented allocation counter fields; independently expect 32 empty diagnostics and exactly 1000 MST entries",
+      "interpretation": "optimistic diagnostic headroom only; omits roots, metadata, copying, barriers and mature collection; compare instrumented baseline against ordinary production as an observer-cost control"
+    },
+    "decision": "No-go for a production replacement unless a later rooted, barrier-correct end-to-end trial earns roughly 20% representative CPU/instruction savings or a substantial agreed memory reduction. Use present measurements to recommend whether that integration investment is justified and specify its bounds; the optimistic screen cannot satisfy the migration gate."
+  },
+  "amendments": {
+    "initial_dense_check": "Stopped explicitly at 819.98 seconds before workload completion; excluded from all survival summaries. Replaced by 32 MiB checkpoints and explicit 32\u201364 MiB reporting.",
+    "emitter_interval": "16 MiB; primary dense reporting band 16\u201332 MiB. No claim these match LSP nursery-age bands.",
+    "initial_headroom_screen": "Retained as observer-cost diagnostic; per-allocation accounting and owner checks added ~20\u201327% instructions. Do not treat instrumented gains as production gains.",
+    "lean_headroom": "One branch in existing allocation entry points; no per-allocation counters or pthread checks. Same 3 modes plus independently compiled ordinary production; mode order rotates over all 4 arms. Single-mutator workload restriction. 4 GiB reserved arena cap; all arms additionally get RLIMIT_AS=6 GiB. Not a requested-byte cap in lean mode. Receipt requested/events=0 means unmeasured, not zero allocation.",
+    "scope": "No collector replacement, no language changes.",
+    "headroom_interpretation": "Optimistic diagnostic screen, not a mathematical upper bound: omits relocation/root/barrier costs, but unreclaimed arena can have worse locality and peak memory than a collecting nursery.",
+    "comparison_contract": {
+      "production_baseline": "Fresh ordinary ./medaka and medaka_emitter with shipped prelude cache; ordinary native gzip/PDS applications.",
+      "cli_lifetime_and_census": "Generic CLI, non-LTO instrumentation, dynamic Boehm, prelude recheck fallback; compare only to matching generic controls.",
+      "cli_headroom": "Four arms use the same generic-CLI generated IR; all recheck the prelude. Mode3 is ordinarily linked generic CLI, not the shipped-prelude ./medaka. Observed reductions are not production-CLI predictions or ceilings.",
+      "pds_headroom": "Same native application generated IR across the diagnostic modes and ordinary-link control; output oracle checks entry count only."
+    }
+  },
+  "local_raw_evidence": {
+    "path": "/var/tmp/medaka-scratch/gc-direction-9377ca594-evidence.tar.gz",
+    "bytes": 6619582,
+    "sha256": "69afa150926e325f6ef0013bf7ffa463cd0b542a93c0d5bc07d0bb3ef91ee805"
+  },
+  "comparison_contract": {
+    "production_baseline": "Fresh ordinary ./medaka and medaka_emitter with shipped prelude cache; ordinary native gzip/PDS applications.",
+    "cli_lifetime_and_census": "Generic CLI, non-LTO instrumentation, dynamic Boehm, prelude recheck fallback; compare only to matching generic controls.",
+    "cli_headroom": "Four arms use the same generic-CLI generated IR; all recheck the prelude. Mode3 is ordinarily linked generic CLI, not the shipped-prelude ./medaka. Observed reductions are not production-CLI predictions or ceilings.",
+    "pds_headroom": "Same native application generated IR across the diagnostic modes and ordinary-link control; output oracle checks entry count only."
+  }
+}
