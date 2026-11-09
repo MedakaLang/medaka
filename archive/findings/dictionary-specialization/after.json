@@ -1,0 +1,147 @@
+{
+  "compiler": "/tmp/medaka-dict-specialized-codex/medaka",
+  "version": "medaka 0.1.0-preview (de9858aa0, built 2026-11-09)",
+  "compiler_sha256": "9e2abbff378037167c9279fc9e4aaba5583c0cd1709c860281f34e553e187e8f",
+  "emitter_sha256": "d829c771c57367e76e0da220884448a15f7f3def28ff7a8b72909e32b7c75f3e",
+  "compiler_source_commit": "de9858aa06cf6a01ce237585514cc4d40e372ecf",
+  "compiler_source_tree": "11cc6cf59f159b86f0d7eb583502fe202e9f0f8e",
+  "compiler_source_status": "",
+  "source_root": "/tmp/medaka-dict-baseline-codex",
+  "source_commit": "de9858aa06cf6a01ce237585514cc4d40e372ecf",
+  "source_tree": "11cc6cf59f159b86f0d7eb583502fe202e9f0f8e",
+  "source_status": " M compiler/ir/core_ir_lower.mdk\n",
+  "compiler_stamps": {
+    ".medaka.srcstamp": "1444c9d7e12ed0c7d44c57639d73eb186fc696c4207e68fef1fc5044fbc1ca5a",
+    ".medaka_emitter.srcstamp": "84d2707c5e2c913af31176c68e72888ba303f690a16dc52174bf014dbbb915f4"
+  },
+  "tools": {
+    "clang": "Debian clang version 19.1.7 (3+b1)",
+    "clang_path": "/usr/lib/llvm-19/bin/clang",
+    "clang_sha256": "0a3c55936ac43954fbe4914e6e73b577ca9e35e75d89ef13d3e28c187f41ca1a",
+    "llvm_bindir": "/usr/lib/llvm-19/bin",
+    "tool_sha256": {
+      "/usr/lib/llvm-19/bin/clang": "0a3c55936ac43954fbe4914e6e73b577ca9e35e75d89ef13d3e28c187f41ca1a",
+      "/usr/lib/llvm-19/bin/lld": "7a2fd87d82662beac4371a1a21067b37cd4b7d43777aa61c089d85c45f772f6e",
+      "/usr/lib/llvm-19/bin/llvm-as": "b160dc936a8c7b81fee9acbded6334c40e2c6134e7d22061003cc102e3b589e7",
+      "/usr/lib/llvm-19/bin/llvm-link": "79362d49d7a10ef05ffcb1403b87d26b88106d2f863797b9eea21948ffc9e1c1",
+      "/usr/lib/llvm-19/bin/llvm-lto2": "967f43f3f302e7abe6d5051b53f1cd5beeea9656d38a4856a011e42a61503525",
+      "/usr/lib/llvm-19/bin/llvm-split": "77aeb770d6d7d6fe393af66fdf71e455c20496a6d3e8c0f24536ba3a89fbba59",
+      "/usr/lib/llvm-19/bin/opt": "6d32545b2590f82c9b2d5021b8c13236225b1241728ffb123f77956940f9f87a"
+    },
+    "valgrind": "valgrind-3.24.0",
+    "python": "3.13.5",
+    "platform": "Linux-6.12.95+deb13-amd64-x86_64-with-glibc2.41"
+  },
+  "expected_workers": "some",
+  "compiler_driver_sha256": "4659571b3358915841403c024d2b6c29a25d07e77c532e7b893322a1044f0557",
+  "compiler_target_sha256": "c91a98793ce15412afad055e19ddf7f2370b70d21121a590d981188fd77cb372",
+  "application_driver_sha256": "e1f8073aa1e75acf4a3eae8ea9d562592bb4645a5cfcbdca37894e9425fbe3cc",
+  "environment": {
+    "MEDAKA_ROOT": "/tmp/medaka-dict-specialized-codex",
+    "MEDAKA_EMITTER": "/tmp/medaka-dict-specialized-codex/medaka_emitter",
+    "MEDAKA_STRICT": "1",
+    "MEDAKA_LLVM_BINDIR": "/usr/lib/llvm-19/bin",
+    "CC": "/usr/lib/llvm-19/bin/clang",
+    "PATH": "/usr/lib/llvm-19/bin:/root/.codex/packages/app-server-daemon/releases/0.167.0-x86_64-unknown-linux-musl/codex-path:/root/.local/bin:/root/.local/bin:/root/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
+    "GC_INITIAL_HEAP_SIZE": "2147483648"
+  },
+  "locale": {
+    "LANG": "en_US.UTF-8",
+    "LC_ALL": "C.UTF-8",
+    "TZ": null,
+    "LD_PRELOAD": null
+  },
+  "compiler_workload": {
+    "entry": "/tmp/medaka-dict-baseline-codex/compiler/frontend/lexer.mdk",
+    "build": {
+      "seconds": 125.01673155091703,
+      "binary_bytes": 4857432,
+      "binary_sha256": "3919b3d63769858aebc2d2fde3d774b464778f53463c1adcab70c9805774e888",
+      "ir_bytes": 33765034,
+      "ir_sha256": "e47e00e72e5400ce8771506efd97fb192553d10fbed288364439fb407b53ea02",
+      "specialization_worker_definitions": 10,
+      "warm_builds": [
+        {
+          "seconds": 214.50203549512662,
+          "binary_bytes": 4857432,
+          "binary_sha256": "3919b3d63769858aebc2d2fde3d774b464778f53463c1adcab70c9805774e888",
+          "ir_bytes": 33765034,
+          "ir_sha256": "e47e00e72e5400ce8771506efd97fb192553d10fbed288364439fb407b53ea02",
+          "specialization_worker_definitions": 10
+        },
+        {
+          "seconds": 171.71490040188655,
+          "binary_bytes": 4857432,
+          "binary_sha256": "3919b3d63769858aebc2d2fde3d774b464778f53463c1adcab70c9805774e888",
+          "ir_bytes": 33765034,
+          "ir_sha256": "e47e00e72e5400ce8771506efd97fb192553d10fbed288364439fb407b53ea02",
+          "specialization_worker_definitions": 10
+        },
+        {
+          "seconds": 120.5364913539961,
+          "binary_bytes": 4857432,
+          "binary_sha256": "3919b3d63769858aebc2d2fde3d774b464778f53463c1adcab70c9805774e888",
+          "ir_bytes": 33765034,
+          "ir_sha256": "e47e00e72e5400ce8771506efd97fb192553d10fbed288364439fb407b53ea02",
+          "specialization_worker_definitions": 10
+        }
+      ],
+      "measured_executable": {
+        "path": "/var/tmp/medaka-scratch/dictionary-benchmark-controlled-after/profile_modules",
+        "binary_bytes": 4857432,
+        "binary_sha256": "3919b3d63769858aebc2d2fde3d774b464778f53463c1adcab70c9805774e888",
+        "ir_sha256": "e47e00e72e5400ce8771506efd97fb192553d10fbed288364439fb407b53ea02"
+      }
+    },
+    "instructions": 6868810390,
+    "profile_allocated_mib": 1421.7310180664062,
+    "check_stdout_sha256": "65b515a5565efe27b5bd6300ee9ac5d544e78c672b1ac26fb9a57717bea11454",
+    "check_normalized_sha256": "11ecc537d94a513cc67233775ed690ac54a85810b4c932968d58fd24e8b1421c",
+    "check_normalization": "Remove the exact common source-root prefix from file fields only; preserve all diagnostics and ranges."
+  },
+  "pds_mst_insert_1000": {
+    "build": {
+      "seconds": 28.90016454597935,
+      "binary_bytes": 1047120,
+      "binary_sha256": "472cef6883da7780d3e917a06d897c4f554807e1861fc82cf01b9c2f71508a3e",
+      "ir_bytes": 7225557,
+      "ir_sha256": "3035d4b5d16b91488e8875d89ca10549933c19c13b0a98bba9ecf5fcaa4b5c77",
+      "specialization_worker_definitions": 7,
+      "warm_builds": [
+        {
+          "seconds": 22.277556777000427,
+          "binary_bytes": 1047120,
+          "binary_sha256": "472cef6883da7780d3e917a06d897c4f554807e1861fc82cf01b9c2f71508a3e",
+          "ir_bytes": 7225557,
+          "ir_sha256": "3035d4b5d16b91488e8875d89ca10549933c19c13b0a98bba9ecf5fcaa4b5c77",
+          "specialization_worker_definitions": 7
+        },
+        {
+          "seconds": 22.814941740129143,
+          "binary_bytes": 1047120,
+          "binary_sha256": "472cef6883da7780d3e917a06d897c4f554807e1861fc82cf01b9c2f71508a3e",
+          "ir_bytes": 7225557,
+          "ir_sha256": "3035d4b5d16b91488e8875d89ca10549933c19c13b0a98bba9ecf5fcaa4b5c77",
+          "specialization_worker_definitions": 7
+        },
+        {
+          "seconds": 22.715935574145988,
+          "binary_bytes": 1047120,
+          "binary_sha256": "472cef6883da7780d3e917a06d897c4f554807e1861fc82cf01b9c2f71508a3e",
+          "ir_bytes": 7225557,
+          "ir_sha256": "3035d4b5d16b91488e8875d89ca10549933c19c13b0a98bba9ecf5fcaa4b5c77",
+          "specialization_worker_definitions": 7
+        }
+      ],
+      "measured_executable": {
+        "path": "/var/tmp/medaka-scratch/dictionary-benchmark-controlled-after/pds_resource",
+        "binary_bytes": 1047120,
+        "binary_sha256": "472cef6883da7780d3e917a06d897c4f554807e1861fc82cf01b9c2f71508a3e",
+        "ir_sha256": "3035d4b5d16b91488e8875d89ca10549933c19c13b0a98bba9ecf5fcaa4b5c77"
+      }
+    },
+    "instructions": 921234703,
+    "allocated_bytes": 189406400,
+    "entries": 1000
+  }
+}

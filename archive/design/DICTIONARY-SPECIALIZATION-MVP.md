@@ -88,3 +88,39 @@ The dispatch-shape gate checks generated worker bodies and executes the scalar,
 recursive and partial-call cases. The engine fixture pins its answer independently
 as `True`, exercising native, eval and Wasm. Self-compilation must reproduce its
 IR; instruction counts, allocation, code size and build cost judge usefulness.
+
+## Developer report
+
+Run `MEDAKA_SPECIALIZE_REPORT=1 ./medaka build program.mdk -o /tmp/program`.
+The LLVM and Wasm module emit entries write the report to stderr; normal output
+and generated code are unchanged. Unset or `0` avoids collecting events; other
+values fail with a usage diagnostic. Library callers can use
+`specializeWithReport` or `lowerProgramEmitReported` to receive the report as a
+value without IO.
+
+The versioned text frame lists limits in the order body expressions, workers per
+function, total workers, total added expressions. Each decision names its
+caller, target, full dictionary routes (including prerequisites and superclass
+trees), worker if any, expressions added at that event, and cumulative workers
+and expressions consumed. `selected` consumes budget; `reused` does not. Names
+are quoted using the Core serializer's escaping. Events retain the selector's
+order: original bindings and clauses in list order, expressions postorder,
+children left to right. No timing, addresses or map iteration order enter the
+report.
+
+The report covers original dictionary **application sites**, plus one
+`prelude-body` event per untouched prelude binding. It does not enumerate
+first-class dictionary values, original impl bodies, calls removed before this
+pass, or calls inside newly generated workers. Counts are static selection
+counts, not dynamic call frequencies or retained machine-code counts.
+
+The first applicable rejection is reported: `shadowed-target`,
+`body-unavailable`, then function eligibility (`noinline`,
+`dictionary-parameters`, `body-limit`, `clause-arity`, `not-self-recursive`,
+`no-given-method`), call evidence (`dictionary-arguments`,
+`open-or-required-dictionary`, `unsaturated-call`), and selection limits
+(`worker-limit`, `per-function-limit`, `added-expression-limit`,
+`worker-name-collision`). Reuse precedes budget checks. A skipped event adds
+zero expressions, even if a candidate body exists. `missing-origins` and
+`untyped-lowering` explain whole-pass skips. These reasons describe today's
+policy; they do not imply that broadening eligibility would be profitable.

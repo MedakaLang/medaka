@@ -30,6 +30,8 @@ import test.{
   expectEqual,
   expectAll,
   expectFalse,
+  expectTextContainsAll,
+  expectLineContainsAll,
 }
 import string.{join, contains, startsWith, indexOf, take, drop, lines}
 import list.{filter, span}
@@ -255,3 +257,101 @@ specializationIn dir = match irOf dir "specialize"
 
 test "dictionary workers retain scalar returns, recursion and generic partial applications" =
   withScratchDir specializationIn
+
+-- Reuse the same input and output paths in each run: emitted source locations
+-- and the CLI status line must not differ merely because a probe was renamed.
+reportBuild : String ->
+  List String ->
+  <Exec, IO, FileRead, FileWrite> Result String (String, String, String, String)
+reportBuild dir envArgs =
+  let output = "\{dir}/report-probe"
+  let source = underRoot "test/engine_fixtures/dictionary_specialize.mdk"
+  let cmd =
+    envArgs ++ [medakaBin (), "build", "--keep-ir", source, "-o", output]
+  match boundedInTree 300 "env" cmd
+    Err e => Err "report probe build could not spawn: \{e}"
+    Ok (code, out, err) =>
+      if code /= 0 then
+        Err "report probe build exited \{intToString code}: \{out}\{err}"
+      else match readFile "\{output}.ll"
+        Err e => Err "report probe IR could not be read: \{e}"
+        Ok ir => match boundedInTree 300 output []
+          Err e => Err "report probe could not execute: \{e}"
+          Ok (runCode, runOut, runErr) =>
+            if runCode /= 0 then
+              Err
+                "report probe exited \{intToString runCode}: \{runOut}\{runErr}"
+            else if runErr /= "" then
+              Err "report probe stderr: \{runErr}"
+            else
+              Ok (out, err, ir, runOut)
+
+reportChecks : (String, String, String, String) ->
+  (String, String, String, String) ->
+  (String, String, String, String) ->
+  (String, String, String, String) ->
+  Expectation
+reportChecks (plainOut, plainErr, plainIr, plainRun) (offOut, offErr, offIr, offRun) (onOut, onErr, onIr, onRun) (againOut, againErr, againIr, againRun) = expectAll
+  [
+    expectFalse (contains "[dictionary-specialization" plainErr),
+    expectEqual plainErr offErr,
+    expectEqual plainOut offOut,
+    expectEqual plainOut onOut,
+    expectEqual onOut againOut,
+    expectEqual plainIr offIr,
+    expectEqual plainIr onIr,
+    expectEqual onIr againIr,
+    expectEqual "True\n" plainRun,
+    expectEqual plainRun offRun,
+    expectEqual plainRun onRun,
+    expectEqual onRun againRun,
+    expectEqual onErr againErr,
+    expectTextContainsAll
+      [
+        "[dictionary-specialization v1]",
+        "limits body,per-function,workers,added-expressions=", "total workers=",
+        "[/dictionary-specialization]"
+      ]
+      onErr,
+    expectLineContainsAll
+      ["selected", "walk", "RKey", "worker=", "added=", "used="]
+      onErr,
+    expectLineContainsAll ["reused", "RKey", "worker=", "used="] onErr,
+  ]
+
+invalidReportSwitch : String -> <Exec, IO> Expectation
+invalidReportSwitch dir =
+  let source = underRoot "test/engine_fixtures/dictionary_specialize.mdk"
+  match boundedInTree 300 "env" [
+    "MEDAKA_SPECIALIZE_REPORT=invalid",
+    medakaBin (),
+    "build",
+    source,
+    "-o",
+    "\{dir}/invalid",
+  ]
+    Err e => fail "invalid report switch could not spawn: \{e}"
+    Ok (code, out, err) =>
+      if code == 0 then
+        fail "invalid report switch unexpectedly succeeded: \{out}\{err}"
+      else
+        expectTextContainsAll
+          ["MEDAKA_SPECIALIZE_REPORT", "valid values: 0, 1"]
+          (out ++ err)
+
+reportIn : String -> <Exec, IO, FileRead, FileWrite> Expectation
+reportIn dir = match reportBuild dir ["-u", "MEDAKA_SPECIALIZE_REPORT"]
+  Err e => fail e
+  Ok plain => match reportBuild dir ["MEDAKA_SPECIALIZE_REPORT=0"]
+    Err e => fail e
+    Ok off => match reportBuild dir ["MEDAKA_SPECIALIZE_REPORT=1"]
+      Err e => fail e
+      Ok on => match reportBuild dir ["MEDAKA_SPECIALIZE_REPORT=1"]
+        Err e => fail e
+        Ok again => expectAll [
+          reportChecks plain off on again,
+          invalidReportSwitch dir,
+        ]
+
+test "specialization report is opt-in, deterministic, and preserves emitted code" =
+  withScratchDir reportIn
