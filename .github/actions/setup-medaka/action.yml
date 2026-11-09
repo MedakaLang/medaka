@@ -92,12 +92,23 @@ runs:
       run: |
         # if/then, NOT `[ … ] && pkgs=…`: Actions runs this with `bash -e`, where a
         # false test as the last command of an `&&` list aborts the whole step.
-        pkgs="clang libgc-dev"
+        pkgs="clang-21 lld-21 llvm-21 libgc-dev"
         if [ "${{ inputs.sqlite }}" = "true" ]; then pkgs="$pkgs sqlite3"; fi
         if [ "${{ inputs.valgrind }}" = "true" ]; then pkgs="$pkgs valgrind"; fi
         sudo apt-get update -qq
         # shellcheck disable=SC2086
         sudo apt-get install -y $pkgs
+        export PATH="/usr/lib/llvm-21/bin:$PATH"
+        export CC=/usr/lib/llvm-21/bin/clang
+        export MEDAKA_LLVM_BINDIR=/usr/lib/llvm-21/bin
+        "$CC" --version
+        ld.lld --version
+        test "$("$CC" -dumpversion | cut -d. -f1)" = 21
+        ld.lld --version | grep -Eq 'LLD 21\.'
+        test "$("$CC" -print-prog-name=ld.lld)" = "$MEDAKA_LLVM_BINDIR/ld.lld"
+        echo "$MEDAKA_LLVM_BINDIR" >> "$GITHUB_PATH"
+        echo "CC=$CC" >> "$GITHUB_ENV"
+        echo "MEDAKA_LLVM_BINDIR=$MEDAKA_LLVM_BINDIR" >> "$GITHUB_ENV"
 
     - name: Set up Node.js ${{ inputs.wasm-node-version }} (wasm arm)
       if: inputs.wasm == 'true'
@@ -180,6 +191,19 @@ runs:
         # non-executable ./medaka surfaces as a baffling "not found"-shaped failure
         # deep inside a gate rather than here.
         chmod +x ./medaka ./medaka_emitter
+        sed -n '/^hash_stream() {/,/^}/p; /^toolchain_fingerprint() {/,/^}/p; /^toolchain_matches() {/,/^}/p' \
+          test/build_native_medaka.sh > "$RUNNER_TEMP/toolchain-provenance.sh"
+        source "$RUNNER_TEMP/toolchain-provenance.sh"
+        HASH_KIND=sha256sum
+        PCG_BIN="$MEDAKA_LLVM_BINDIR"
+        PCG_NEED_LLD=1
+        FP_TOOLCHAIN="$(toolchain_fingerprint)"
+        for stamp in .medaka/emitter-toolchain.srcstamp .medaka/cli-toolchain.srcstamp; do
+          toolchain_matches "$stamp" || {
+            echo "::error::$stamp is missing or differs from the installed toolchain."
+            exit 1
+          }
+        done
         ls -l ./medaka ./medaka_emitter .medaka_emitter.srcstamp
 
         # MEDAKA_STRICT=1 turns ./medaka's baked-fingerprint-vs-disk staleness check
