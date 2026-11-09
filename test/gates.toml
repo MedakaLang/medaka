@@ -1727,7 +1727,7 @@ link = "differential"
 [[gate]]
 name = "diff_compiler_dict_semantics_ir"
 area = "infra"
-shard = "gates_4"
+shard = "gates_2"
 project = "compiler"
 tiers = ["merge"]
 cost = "medium"
@@ -1941,7 +1941,7 @@ link = "differential"
 [[gate]]
 name = "diff_compiler_eval_scaling"
 area = "eval"
-shard = "gates_2"
+shard = "gates_7"
 project = "compiler"
 tiers = ["merge"]
 cost = "heavy"
@@ -2713,7 +2713,7 @@ kind = "native"
 migration = "done"
 run = "test/process_authority_test.mdk"
 oracles = []
-sources = ["scripts/mcp_bench/prototypes/stdio_descriptor_probe.py", "scripts/mcp_bench/prototypes/stdio_descriptor_fixture.c", "scripts/mcp_bench/prototypes/stdio_descriptor_census.py", "scripts/mcp_bench/prototypes/ownership_probe.py", "scripts/mcp_bench/prototypes/ownership_fixture.c", "scripts/mcp_bench/prototypes/stdio_authority_probe.py", "scripts/mcp_bench/prototypes/stdio_authority_fixture.c", "runtime/medaka_rt.c", "runtime/medaka_process.c", "stdlib/runtime.mdk", "compiler/backend/llvm_emit.mdk", "compiler/backend/llvm_preamble.mdk", "compiler/frontend/resolve.mdk"]
+sources = ["compiler/*", "stdlib/*", "runtime/*", "scripts/mcp_bench/prototypes/*"]
 corpus = ["test/process_authority_fixtures"]
 toolchain = ["clang"]
 link = "production"
@@ -2802,7 +2802,7 @@ link = "differential"
 [[gate]]
 name = "diff_compiler_selfproc"
 area = "backend"
-shard = "gates_4"
+shard = "gates_2"
 project = "compiler"
 tiers = ["merge"]
 cost = "cheap"
@@ -2882,7 +2882,7 @@ link = "production"
 [[gate]]
 name = "diff_compiler_snapshot_wasm_input"
 area = "frontend"
-shard = "gates_2"
+shard = "gates_4"
 project = "compiler"
 tiers = ["merge"]
 cost = "medium"
