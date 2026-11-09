@@ -1039,6 +1039,46 @@ test "a test sibling's private names resolve under medaka test on both engines" 
       ])
       ["eval", "native"])
 
+injectionProbe : String ->
+  List String ->
+  <Exec, IO> Result String (Int, String, String)
+injectionProbe engine extra =
+  runVerb
+    "env"
+    ([
+        "MEDAKA_PERF=1",
+        medakaBin (),
+        "test",
+        "--engines",
+        engine,
+        "--filter",
+        "bump is step",
+        "--cases",
+        "1",
+      ]
+      ++ extra
+      ++ [underRoot "test/sibling_view_fixtures/runners_test.mdk"])
+
+test "native property planning reuses the checked graph; eval keeps doctest injection" =
+  match (
+    injectionProbe "native" [],
+    injectionProbe "native" ["--json"],
+    injectionProbe "eval" [],
+  )
+    (Ok (nativeCode, nativeOut, nativeErr), Ok (jsonCode, jsonOut, jsonErr), Ok (evalCode, evalOut, evalErr)) => expectAll
+      [
+        expectEqual 0 nativeCode,
+        expectTextContainsAll ["bump is step", "OK"] nativeOut,
+        expectFalse (contains "[perf] test-elab\t" nativeErr),
+        expectEqual 0 jsonCode,
+        expectTextContainsAll ["bump is step", "\"ok\":true"] jsonOut,
+        expectFalse (contains "[perf] test-elab\t" jsonErr),
+        expectEqual 0 evalCode,
+        expectTextContainsAll ["bump is step", "OK"] evalOut,
+        expectTrue (contains "[perf] test-elab\t" evalErr),
+      ]
+    _ => fail "could not spawn medaka test"
+
 -- The front-end gate judges an entry by its own path, so naming a real sibling
 -- in the environment does not make `other.mdk` buildable.
 test "a forged real-target variable grants nothing to an unrelated entry" = withScratchDir
