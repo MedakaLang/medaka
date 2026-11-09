@@ -17,7 +17,7 @@
    Runs under `medaka test --native`: it spawns subprocesses and reads goldens,
    neither of which the interpreter binds. -}
 
-import compiler_cli_test_support.{boundedInTree, inFreshDirOf}
+import compiler_cli_test_support.{boundedInTree, inFreshDirOf, writeEach}
 import regex.{mustCompile, isMatch}
 import fs.{mkdirAll}
 import string.{contains, lines, replaceAll, startsWith, unwords}
@@ -293,12 +293,6 @@ fixableSrc = "f : Int -> Bool\nf x = not (x == 1)\n"
 cleanFixSrc : String
 cleanFixSrc = "f : Int -> Bool\nf x = x /= 1\n"
 
-writeEachFile : List (String, String) -> <FileWrite> Result String Unit
-writeEachFile [] = Ok ()
-writeEachFile ((path, text) :: rest) = match writeFile path text
-  Err e => Err e
-  Ok () => writeEachFile rest
-
 pinnedFixIn : Bool -> String -> <Exec, FileWrite, FileRead, IO> Expectation
 pinnedFixIn withList dir =
   let p = "\{dir}/pinned.mdk"
@@ -312,7 +306,7 @@ pinnedFixIn withList dir =
   match mkdirAll "\{dir}/test"
     Err e => fail "mkdir: \{e}"
     Ok () =>
-      match (writeEachFile
+      match (writeEach
         (listRow ++ [(p, fixableSrc), (c, cleanFixSrc), (f, fixableSrc)]))
         Err e => fail "setup: \{e}"
         Ok () => match runLint ["lint", "--fix", p, c, f]

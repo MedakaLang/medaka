@@ -1233,17 +1233,22 @@ lintOneFileFix idx unsafeMode onlyNames disableNames target =
           True
         Ok run => writeFixed target src run
 
--- A run that stopped at the pass limit still writes what it fixed; it exits
--- non-zero (C3: everything but clean) so a script sees the file is not done.
+-- A run that stopped at the pass limit still writes what it fixed, unless the
+-- file is byte-pinned; it exits non-zero (C3: everything but clean) so a script
+-- sees the file is not done.  "Run again" is only offered when the write went
+-- through: a refused file would be refused again.
 writeFixed : String -> String -> FixRun -> <IO> Bool
 writeFixed target src run =
   let (newSrc, n) = runParts run
   let failed = writeFixedSource target src newSrc n
   match run
     Capped _ _ =>
-      ePutStrLn
-        "\{target}: stopped after \{intToString fixPassLimit} passes; run again"
-      True
+      if failed then
+        True
+      else
+        ePutStrLn
+          "\{target}: stopped after \{intToString fixPassLimit} passes; run again"
+        True
     Settled _ _ => failed
 
 writeFixedSource : String -> String -> String -> Int -> <IO> Bool

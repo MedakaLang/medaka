@@ -1,3 +1,49 @@
+-- Formatting a byte-pinned file answers a JSON-RPC error instead of edits; a
+-- document that needs no edit, and an unlisted file, are answered as before.
+test "formatting a byte-pinned file answers an error, not edits" = withScratchDir
+  (dir => match mkdirAll (dir ++ "/test")
+    Err e => fail e
+    Ok _ => match (
+      writeFile (dir ++ "/test/pinned_paths.txt") "pinned.mdk\nclean.mdk\n",
+      writeFile (dir ++ "/pinned.mdk") "main=1\n",
+      writeFile (dir ++ "/clean.mdk") "main = 1\n",
+      writeFile (dir ++ "/free.mdk") "main=1\n",
+    )
+      (Ok _, Ok _, Ok _, Ok _) =>
+        let pinned = "file://" ++ dir ++ "/pinned.mdk"
+        let clean = "file://" ++ dir ++ "/clean.mdk"
+        let free = "file://" ++ dir ++ "/free.mdk"
+        let (errors, out) = drive [
+          didOpenMsg pinned "main=1\n",
+          rpc 1 "textDocument/formatting" (docParams pinned),
+          didOpenMsg clean "main = 1\n",
+          rpc 2 "textDocument/formatting" (docParams clean),
+          didOpenMsg free "main=1\n",
+          rpc 3 "textDocument/formatting" (docParams free),
+          bye,
+        ]
+        match decodeFrames out
+          Err e => fail e
+          Ok objs => expectEach [
+            ("process", expectEqual [] errors),
+            (
+              "pinned answers an error",
+              expectTextContainsAll
+                ["byte-pinned", "not rewritten"]
+                (stringify (optionOr JNull (replyTo 1 objs))),
+            ),
+            ("pinned has no result", expectEqual None (resultTo 1 objs)),
+            (
+              "clean pinned file earns no edit",
+              expectEqual (Some (jArray [])) (resultTo 2 objs),
+            ),
+            (
+              "unlisted file is edited",
+              expectEqual (Some (formatEdit 1 0 "main = 1\n")) (resultTo 3 objs),
+            ),
+          ]
+      _ => fail "fixture write failed")
+
 {- | The LSP differential suite — every request set, every golden — as one
    runner over a table of properties.
 

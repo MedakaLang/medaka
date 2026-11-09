@@ -6,7 +6,6 @@
 -- in it.  Runs native: `medaka test compiler/support/pinned_paths_test.mdk`.
 
 import test.{
-  Expectation(..),
   expectEqual,
   expectSome,
   expectNone,
@@ -14,6 +13,7 @@ import test.{
   expectTextContainsAll,
   expectAll,
   fail,
+  pass,
 }
 import test_process.{withScratchDir}
 import io.{runVerb}
@@ -187,3 +187,101 @@ test "spellings of an unlisted file all pass" = withScratchDir (dir =>
       expectNone (pinnedRefusal "\{dir}/sub/link2.mdk"),
     ),
   ])
+
+-- ── fail closed when the list cannot be located ─────────────────────────────
+
+test "a dangling-symlink list fails closed" = withScratchDir (dir =>
+  mk "\{dir}/test"
+  put "\{dir}/x.mdk" "x = 1\n"
+  link "\{dir}/nowhere" "\{dir}/test/pinned_paths.txt"
+  match pinnedRefusal "\{dir}/x.mdk"
+    Some m => expectTextContainsAll ["cannot read", "not rewritten"] m
+    None => fail "expected a fail-closed refusal")
+
+-- Root can list any directory, so mode 000 only bites for another user.
+test "an unlistable test/ directory fails closed" = withScratchDir (dir =>
+  setup dir "x.mdk\n"
+  let uid = match runVerb "id" ["-u"]
+    Ok (0, out, _) => trim out
+    _ => "unknown"
+  match runVerb "chmod" ["000", "\{dir}/test"]
+    Ok (0, _, _) =>
+      if uid == "0" then
+        pass
+      else match pinnedRefusal "\{dir}/a/y.mdk"
+        Some m => expectTextContainsAll ["cannot look in", "not rewritten"] m
+        None => fail "expected a fail-closed refusal"
+    other => panic "test setup: chmod: \{debug other}")
+
+test "a target that does not exist cannot be resolved and refuses" = withScratchDir
+  (dir =>
+    setup dir listed
+    match pinnedRefusal "\{dir}/a/missing.mdk"
+      Some m => expectTextContainsAll ["cannot resolve", "not rewritten"] m
+      None => fail "expected a fail-closed refusal")
+
+test "an ancestor whose name is not UTF-8 refuses" = withScratchDir (dir =>
+  setup dir listed
+  match runVerb "sh" [
+    "-c",
+    "d=\"$1/b$(printf '\\377')d\" && mkdir -p \"$d/test\" \"$d/src\" && printf 'src/p.mdk\\n' > \"$d/test/pinned_paths.txt\" && printf 'p = 1\\n' > \"$d/src/p.mdk\" && ln -s \"$d\" \"$1/odd\"",
+    "sh",
+    dir,
+  ]
+    Ok (0, _, _) => expectSome (pinnedRefusal "\{dir}/odd/src/p.mdk")
+    other => panic "test setup: non-UTF-8 dir: \{debug other}")
+
+-- ── every list above the file is consulted ──────────────────────────────────
+
+test "a nested unrelated list does not unpin the subtree" = withScratchDir
+  (dir =>
+    setup dir listed
+    mk "\{dir}/sub/test"
+    put "\{dir}/sub/test/pinned_paths.txt" "other.txt\n"
+    expectEach [
+      (
+        "listed by the outer list",
+        expectSome (pinnedRefusal "\{dir}/sub/deep/z.mdk"),
+      ),
+      ("unlisted by both", expectNone (pinnedRefusal "\{dir}/sub/x.mdk")),
+    ])
+
+test "a nested list's entries are relative to its own directory" = withScratchDir
+  (dir =>
+    setup dir listed
+    mk "\{dir}/sub/test"
+    put "\{dir}/sub/test/pinned_paths.txt" "x.mdk\n"
+    put "\{dir}/sub/deep/w.mdk" "w = 1\n"
+    expectEach [
+      (
+        "listed by the nested list",
+        expectSome (pinnedRefusal "\{dir}/sub/x.mdk"),
+      ),
+      (
+        "same name above the nested list",
+        expectSome (pinnedRefusal "\{dir}/x.mdk"),
+      ),
+      (
+        "not listed anywhere",
+        expectNone (pinnedRefusal "\{dir}/sub/deep/w.mdk"),
+      ),
+    ])
+
+test "an unreadable nested list refuses even when the outer list is fine" = withScratchDir
+  (dir =>
+    setup dir listed
+    mk "\{dir}/sub/test"
+    mk "\{dir}/sub/test/pinned_paths.txt"
+    expectSome (pinnedRefusal "\{dir}/sub/x.mdk"))
+
+test "a test entry that is a file is not a list directory" = withScratchDir
+  (dir =>
+    setup dir listed
+    put "\{dir}/sub/test" "not a directory\n"
+    expectEach [
+      (
+        "outer list still applies",
+        expectSome (pinnedRefusal "\{dir}/sub/deep/z.mdk"),
+      ),
+      ("unlisted stays free", expectNone (pinnedRefusal "\{dir}/sub/x.mdk")),
+    ])

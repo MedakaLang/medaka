@@ -9,7 +9,9 @@
    Runs under `medaka test --native`: it spawns subprocesses and reads goldens,
    neither of which the interpreter binds. -}
 
-import compiler_cli_test_support.{fixtureStems}
+import compiler_cli_test_support.{
+  fixtureStems, readText, writeEach, PinFiles(..), pinFilesIn
+}
 import test_process.{
   medakaBin, medakaRoot, underRoot, boundedVerb, withScratchDir
 }
@@ -92,36 +94,14 @@ renameSrc = "bail : Int -> <Panic> Int\nbail x = x\n"
 cleanSrc : String
 cleanSrc = "id1 : Int -> Int\nid1 x = x\n"
 
-putText : String -> String -> <Exec> Result String String
-putText path text =
-  match boundedVerb "sh" ["-c", "printf '%s' \"$2\" > \"$1\"", "sh", path, text]
-    Err e => Err e
-    Ok (code, _, _) =>
-      if code /= 0 then
-        Err "write \{path} exited \{intToString code}"
-      else
-        Ok path
-
-getText : String -> <Exec> Result String String
-getText path = match boundedVerb "cat" [path]
-  Err e => Err e
-  Ok (code, out, _) =>
-    if code /= 0 then Err "cat \{path} exited \{intToString code}" else Ok out
-
-putEach : List (String, String) -> <Exec> Result String Unit
-putEach [] = Ok ()
-putEach ((path, text) :: rest) = match putText path text
-  Err e => Err e
-  Ok _ => putEach rest
-
-setupPinned : String -> Bool -> <Exec> Result String (String, String, String)
+setupPinned : String -> Bool -> <Exec> Result String PinFiles
 setupPinned dir withList = match boundedVerb "mkdir" ["-p", "\{dir}/test"]
   Err e => Err e
   Ok (code, _, _) if code /= 0 => Err "mkdir exited \{intToString code}"
   Ok _ =>
     map
-      (_ => ("\{dir}/pinned.mdk", "\{dir}/clean.mdk", "\{dir}/free.mdk"))
-      (putEach
+      (_ => pinFilesIn dir)
+      (writeEach
         ((if withList then
             [("\{dir}/test/pinned_paths.txt", "pinned.mdk\nclean.mdk\n")]
           else
@@ -139,11 +119,11 @@ setupPinned dir withList = match boundedVerb "mkdir" ["-p", "\{dir}/test"]
 pinnedWrite : String -> Bool -> <Exec, IO> Expectation
 pinnedWrite dir withList = match setupPinned dir withList
   Err e => fail "setup: \{e}"
-  Ok (p, c, f) => match (getText p, getText c, getText f)
+  Ok (PinFiles p c f) => match (readText p, readText c, readText f)
     (Ok p0, Ok c0, Ok f0) =>
       match runCodemod ["--rename", "Panic=Exit", "--write", dir]
         Err e => fail "could not spawn codemod --write: \{e}"
-        Ok (code, _, err) => match (getText p, getText c, getText f)
+        Ok (code, _, err) => match (readText p, readText c, readText f)
           (Ok p1, Ok c1, Ok f1) =>
             if withList then
               expectAll [
@@ -178,3 +158,29 @@ test "diff_compiler_codemod: --write refuses a pinned file, rewrites the rest (C
 
 test "diff_compiler_codemod: --write with no pinned list rewrites everything (C4)" =
   withScratchDir (dir => pinnedWrite dir False)
+
+-- A listed file whose rewrite is byte-identical to the source needs no change,
+-- so it is not refused: `--rename IO=IO` reports a rewrite that changes nothing.
+identitySrc : String
+identitySrc = "g : Unit -> <IO> Unit\ng _ = println \"hi\"\n"
+
+identityWrite : String -> <Exec, IO> Expectation
+identityWrite dir = match boundedVerb "mkdir" ["-p", "\{dir}/test"]
+  Err e => fail "setup: \{e}"
+  Ok _ => match writeEach [
+    ("\{dir}/test/pinned_paths.txt", "ident.mdk\n"),
+    ("\{dir}/ident.mdk", identitySrc),
+  ]
+    Err e => fail "setup: \{e}"
+    Ok _ => match runCodemod ["--rename", "IO=IO", "--write", "\{dir}/ident.mdk"]
+      Err e => fail "could not spawn codemod --write: \{e}"
+      Ok (code, _, err) => match readText "\{dir}/ident.mdk"
+        Err e => fail "read after: \{e}"
+        Ok after => expectAll [
+          expectEqual 0 code,
+          expectEqual "" err,
+          expectEqual identitySrc after,
+        ]
+
+test "diff_compiler_codemod: --write on a listed file with an identity rewrite is not refused" =
+  withScratchDir identityWrite
