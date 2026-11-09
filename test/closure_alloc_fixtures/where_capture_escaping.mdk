@@ -1,0 +1,20 @@
+-- WHERE, CAPTURING, ESCAPING: `adder` returns its where-local `go`, which
+-- closes over `k`, so `go` is a value and is not lifted. Each iteration passes
+-- its `go` on to the next one, which applies it, so a cell is still live when
+-- the next one is built and the probe allocates one cell per iteration.
+adder : Int -> Int -> Int
+adder k = go
+  where
+    go x = x + k
+
+loop : Int -> Int -> (Int -> Int) -> Int -> Int
+loop n k f acc
+  | n <= 0 = f acc
+  | otherwise = loop (n - 1) (k + 1) (adder k) (f acc)
+
+main =
+  let a0 = allocBytes ()
+  let r = loop 2000000 0 (x => x) 0
+  let a1 = allocBytes ()
+  println "where-capture-escaping result=\{debug r}"
+  println "where-capture-escaping allocBytes=\{debug (a1 - a0)}"

@@ -132,6 +132,20 @@ check_indirect_ir() {
   fi
 }
 
+# check_tmc_ir NAME FN -- the kept IR at $WORK/$name.ll carries the emitter's
+# census marker `; tmc: <fn> trmc` (test/tmc_census.sh reads the same marker)
+# for the function whose name matches the regex FN: a lifted where-local is a
+# tail-recursion-modulo-cons loop like any top-level builder.
+check_tmc_ir() {
+  name="$1"
+  fn="$2"
+  if grep -Eq "^; tmc: $fn[^ ]* trmc$" "$WORK/$name.ll" 2>/dev/null; then
+    ok "$name-tmc"
+  else
+    bad "$name-tmc" "no '; tmc: $fn... trmc' marker in $WORK/$name.ll"
+  fi
+}
+
 # check_probe NAME LABEL EXPECTED_RESULT — runs the built probe, asserts the
 # printed result matches EXPECTED_RESULT (equivalence sanity: a divergent
 # result means the probe isn't measuring the same computation), and writes
@@ -217,6 +231,20 @@ build_one lambda_value_nocapture &&
 build_one lambda_value_capture &&
   check_probe lambda_value_capture lambda-capture 1999999000000
 
+# LIFTED WHERE-LOCALS (#4878): `lift-local-functions` turns a capturing
+# where-local whose every use is a saturated call into a top-level function
+# that takes its captures as parameters. The `map.set` shape (a non-tail
+# recursion that captures an `Ord` dictionary) then builds no cell per call;
+# an escaping where-local is not lifted and still allocates one per
+# iteration; a lifted list builder gets the TRMC loop.
+build_one where_capture_dict &&
+  check_probe where_capture_dict where-capture-dict 10000015
+build_one where_capture_escaping &&
+  check_probe where_capture_escaping where-capture-escaping 1999999000000
+build_indirect where_list_builder &&
+  check_result where_list_builder where-list-builder 1000000 &&
+  check_tmc_ir where_list_builder 'go[$]where_list_builder[$]'
+
 # NOESCAPE ALLOC ATTRIBUTES (#3368 match-get Some, #2729 match-tuple, #3369
 # tuple-carried loop state): the preamble declares mdk_alloc with noalias/
 # allockind, which lets -O2 delete cells whose fields were already forwarded.
@@ -247,6 +275,8 @@ check_threshold getsome getsome-alloc
 check_threshold tupleloop tupleloop-alloc
 check_threshold matchtuple matchtuple-alloc
 check_min_alloc lambda_value_capture lambda-capture-alloc
+check_threshold where_capture_dict where-capture-dict-alloc
+check_min_alloc where_capture_escaping where-capture-escaping-alloc
 
 if [ "$checked" -lt 10 ]; then
   echo "FAIL anti-rot floor: checked $checked, expected at least 10"

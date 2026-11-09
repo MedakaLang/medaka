@@ -18,6 +18,7 @@ import types.symbol_origins.{
 import ir.extern_lower.{lowerExterns}
 import ir.core_walk.{patBinders}
 import ir.core_opt_inline.{inlineSmallCalls}
+import ir.core_opt_lift.{liftLocalFunctions}
 import ir.core_opt_simplify.{simplifyProgram}
 import ir.core_opt_unfold.{
   inlineTrivialCalls,
@@ -1644,6 +1645,8 @@ emitPassesWith specialize =
           p),
       namedPass "simplify" (c p =>
         typedOnly c.pcLowering (simplifyProgram c.pcFacts.pfBinders) p),
+      namedPass "lift-local-functions" (c p =>
+        typedOnly c.pcLowering liftLocalFunctions p),
     ]
     ++ finishPasses
     ++ [namedPass "lower-externs" (c p => lowerExterns c.pcFacts c.pcDecls p)]

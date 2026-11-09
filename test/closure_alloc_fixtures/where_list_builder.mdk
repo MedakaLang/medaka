@@ -1,0 +1,11 @@
+-- WHERE, CAPTURING, LIST BUILDER: `go` captures `lim` and conses onto its own
+-- recursive call. Lifted to a top-level function, it is a tail-recursion-
+-- modulo-cons candidate like any top-level builder.
+upTo : Int -> List Int
+upTo lim = go 0
+  where
+    go d = if d >= lim then [] else d :: go (d + 1)
+
+main =
+  let xs = upTo 1000000
+  println "where-list-builder result=\{debug (length xs)}"

@@ -1,0 +1,545 @@
+import frontend.ast.{Addr(..), Pat(..), RecPatField(..)}
+import ir.core_ir.{
+  CArm(..),
+  CBind(..),
+  CClause(..),
+  CExpr(..),
+  CField(..),
+  CGuard(..),
+  CImplBody(..),
+  CImplEntry(..),
+  CProgram(..),
+  CStmt(..),
+  DeclFacts,
+  MethodEvidence(..),
+  givenNames,
+  leadingDictParams,
+}
+import ir.core_walk.{bindName, bindNames, bindPats, foldExpr, rewriteExpr}
+import list.{reverse}
+import support.ordmap.{
+  OrdMap,
+  omEmpty,
+  omFromNames,
+  omFromPairs,
+  omHasKey,
+  omInsert,
+  omKeys,
+  omLookup,
+  restrictedPairs,
+}
+import types.symbol_origins.{SymbolOrigin(..)}
+-- Core IR lambda lifting of local functions, as GHC's late lambda lifting does
+-- for a binding its goodToLift test admits: a let-group function becomes a top-level
+-- function under its own name, its binder id and clauses kept, with one trailing
+-- parameter per local it captures, and every call passes those locals.  The
+-- emitters then see a direct call of a top-level function: no closure is built
+-- on entry to the enclosing function, and a self call can be a tail call.
+--
+-- A member of a let-group is lifted when:
+-- - every occurrence, in the group's body and in its own clauses, is the head of
+--   an application of exactly its clause arity, counted from the arguments;
+-- - no occurrence is under a lambda, inside a sibling's clauses or inside a
+--   function of a nested group, so no cycle and no sibling reaches it;
+-- - it takes at least one parameter and no dictionary of its own, and it is
+--   never the head of a `CDict`;
+-- - its parameters and captures number at most `liftArityCap`;
+-- - at no call does a binder between the group and the call rebind a captured
+--   name, since the call passes each capture by name;
+-- - it names no captured local as a `CDict` head, which only a function in
+--   scope can answer;
+-- - the program defines its name once, so the lifted name is unique.
+--
+-- A capture is a name its clauses read and the scope at the group binds: a
+-- variable, a sibling or an enclosing local function, or a dictionary named
+-- by a route (`givenNames`).  Every `CVar` carries `AGlobal` at this point, so
+-- the scope is tracked here, by the rules of `core_walk.rewriteExprScoped`.  A
+-- capture parameter is a `PVar` that takes the captured binder's id, so it keeps
+-- that binder's runtime type, and a call passes it as a `CVar` of the same name.
+
+-- The most parameters plus captures a lifted function takes: the six argument
+-- registers of the SysV calling convention.
+export
+liftArityCap : Int
+liftArityCap = 6
+
+-- What a lifting walk carries: the names the program binds more than once and
+-- the lifted functions, newest first.
+data Lifter = Lifter { copied : OrdMap Unit, lifted : Ref (List CBind) }
+
+-- An admitted member and its captures, each with the parameter that binds it.
+data Lifted = Lifted { source : CBind, captures : List (String, Pat) }
+
+-- Lift every admitted local function of [prog].  Each lifted function gets a
+-- generated symbol origin, since `core_validate` requires one of every
+-- top-level function.
+export
+liftLocalFunctions : CProgram -> CProgram
+liftLocalFunctions (CProgram binds ctorArs ctorTypes impls mctx facts) =
+  let lf = Lifter { copied = copiedNames binds impls, lifted = Ref [] }
+  let binds2 = map (liftMember lf omEmpty) binds
+  let impls2 = map (liftImpl lf) impls
+  let lifted = reverse !lf.lifted
+  CProgram
+    (binds2 ++ lifted)
+    ctorArs
+    ctorTypes
+    impls2
+    mctx
+    (withLiftedOrigins lifted facts)
+
+-- Whether [b] is lifted from its group inside [root], where the only locals
+-- in scope outside [root] are the ones [root] binds: a top-level clause is
+-- passed as a `CLam` of its parameters and body.  The pass also refuses a name
+-- the program defines twice, which one expression cannot show.
+export
+liftable : CBind -> CExpr -> Bool
+liftable b root = foldScoped (admittedAt b) rootCtx False root
+
+admittedAt : CBind -> Ctx -> Bool -> CExpr -> Bool
+admittedAt b c found (CLetGroup binds body) =
+  found
+    || elem (bindName b) (bindNames binds)
+      && isSome
+        (admit (omFromNames (bindNames binds) c.bound) omEmpty b binds body)
+admittedAt _ _ found _ = found
+
+withLiftedOrigins : List CBind -> DeclFacts -> DeclFacts
+withLiftedOrigins lifted facts = match facts.factSymbolOrigins
+  None => facts
+  Some origins =>
+    let functions =
+      fold
+        (acc b =>
+          let name = bindName b
+          omInsert name (GeneratedOrigin "lifted-local" [name]) acc)
+        origins.functions
+        lifted
+    { facts | factSymbolOrigins = Some ({ origins | functions = functions }) }
+
+-- ── admission ─────────────────────────────────────────────────────────────
+
+-- The captures of [b], a member of the group [binds] over [body], if it is
+-- lifted; [scope] holds the locals bound at the group, its members included.
+admit : OrdMap a ->
+  OrdMap Unit ->
+  CBind ->
+  List CBind ->
+  CExpr ->
+  Option (List String)
+admit scope copied (CBind name clauses _ _) binds body = do
+  arity <- clauseArity clauses
+  let free = freeNames clauses
+  let captures = filter (x => x /= name && omHasKey x scope) (omKeys free)
+  if arity == 0
+    || omHasKey name copied
+    || ownDictionaries clauses
+    || arity + length captures > liftArityCap
+    || any (x => omLookup x free == Some True) captures
+    || not (callsOnly name arity captures binds body) then
+    None
+  else
+    Some captures
+
+-- The pattern count every clause shares, if they share one.
+clauseArity : List CClause -> Option Int
+clauseArity [] = None
+clauseArity ((CClause pats _) :: rest) =
+  let arity = length pats
+  if all ((CClause ps _) => length ps == arity) rest then Some arity else None
+
+ownDictionaries : List CClause -> Bool
+ownDictionaries ((CClause pats _) :: _) = leadingDictParams pats > 0
+ownDictionaries [] = False
+
+-- Every name [clauses] read and do not bind themselves, `True` for one that is
+-- the head of a `CDict`.
+freeNames : List CClause -> OrdMap Bool
+freeNames clauses =
+  fold
+    (acc (CClause pats body) =>
+      foldScoped noteFree { rootCtx | bound = bindPats pats omEmpty } acc body)
+    omEmpty
+    clauses
+
+noteFree : Ctx -> OrdMap Bool -> CExpr -> OrdMap Bool
+noteFree c acc (CVar x _) = noteName c False acc x
+noteFree c acc (CMethod _ ev) =
+  fold
+    (noteName c False)
+    acc
+    (flatMap givenNames (ev.meDispatch :: ev.mePrereqs ++ ev.meContext))
+noteFree c acc (CDict x routes) =
+  fold (noteName c False) (noteName c True acc x) (flatMap givenNames routes)
+noteFree _ acc _ = acc
+
+noteName : Ctx -> Bool -> OrdMap Bool -> String -> OrdMap Bool
+noteName c dictHead acc x =
+  if omHasKey x c.bound then
+    acc
+  else
+    omInsert x (dictHead || omLookup x acc == Some True) acc
+
+-- How a member's occurrences in its group stand: the saturated calls, the
+-- variables, and whether one occurrence refuses the lift outright.
+data Uses = Uses { calls : Int, vars : Int, refused : Bool }
+
+-- Every occurrence of [name] in [body] and in the clauses of [binds] is a call
+-- of [arity] arguments that the lift may rewrite.  A sibling's clauses count as
+-- a function of their own, so an occurrence there refuses.
+callsOnly : String -> Int -> List String -> List CBind -> CExpr -> Bool
+callsOnly name arity captures binds body =
+  let note = noteUse name arity captures
+  let inMembers =
+    fold
+      (acc (CBind member clauses _ _) =>
+        fold
+          (u (CClause pats clauseBody) =>
+            foldScoped
+              note
+              { rootCtx |
+                bound = bindPats pats omEmpty,
+                inFunction = member /= name,
+              }
+              u
+              clauseBody)
+          acc
+          clauses)
+      Uses { calls = 0, vars = 0, refused = False }
+      binds
+  let uses = foldScoped note rootCtx inMembers body
+  not uses.refused && uses.vars == uses.calls
+
+noteUse : String -> Int -> List String -> Ctx -> Uses -> CExpr -> Uses
+noteUse name _ _ c u (CVar x _) =
+  if x == name then
+    { u | vars = u.vars + 1, refused = u.refused || omHasKey x c.bound }
+  else
+    u
+noteUse name arity captures c u (CApp (CVar x _) args _) =
+  if x /= name then
+    u
+  else if length args == arity
+    && not c.underLambda
+    && not c.inFunction
+    && not (any (y => omHasKey y c.bound) captures) then
+    { u | calls = u.calls + 1 }
+  else
+    { u | refused = True }
+noteUse name _ _ _ u (CDict x _) =
+  if x == name then { u | refused = True } else u
+noteUse _ _ _ _ u _ = u
+
+-- The names copied passes left defined more than once.
+copiedNames : List CBind -> List CImplEntry -> OrdMap Unit
+copiedNames binds impls =
+  let bodies =
+    flatMap (b => map clauseBodyOf (bindClauses b)) binds ++ map implBody impls
+  let counts = fold (foldExpr countMembers) omEmpty bodies
+  omFromNames
+    (filter (x => omLookup x counts /= Some 1) (omKeys counts))
+    omEmpty
+
+countMembers : OrdMap Int -> CExpr -> OrdMap Int
+countMembers acc (CLetGroup binds _) =
+  fold
+    (counts x => omInsert x (1 + optionOr 0 (omLookup x counts)) counts)
+    acc
+    (bindNames binds)
+countMembers acc _ = acc
+
+bindClauses : CBind -> List CClause
+bindClauses (CBind _ clauses _ _) = clauses
+
+clauseBodyOf : CClause -> CExpr
+clauseBodyOf (CClause _ body) = body
+
+implBody : CImplEntry -> CExpr
+implBody (CImplEntry _ _ _ (CImplTagged _ _ _ _ _ _ body)) = body
+implBody (CImplEntry _ _ _ (CImplDefault _ _ _ _ _ _ body)) = body
+
+-- ── the scoped fold ───────────────────────────────────────────────────────
+
+-- Where a node sits, counted from where the fold started: the names bound on
+-- the way, and whether a lambda or a let-group function lies between.
+data Ctx = Ctx { bound : OrdMap Unit, underLambda : Bool, inFunction : Bool }
+
+rootCtx : Ctx
+rootCtx = Ctx { bound = omEmpty, underLambda = False, inFunction = False }
+
+within : List Pat -> Ctx -> Ctx
+within pats c = { c | bound = bindPats pats c.bound }
+
+-- Fold [f] over every node, a node before its children, each with its context.
+foldScoped : (Ctx -> a -> CExpr -> a) -> Ctx -> a -> CExpr -> a
+foldScoped f c acc e =
+  fold
+    (acc2 (c2, child) => foldScoped f c2 acc2 child)
+    (f c acc e)
+    (scopedChildren c e)
+
+-- The immediate sub-expressions with the context each one sees.  The scope
+-- rules are `core_walk.rewriteExprScoped`'s, and an assignment rebinds its name
+-- for the statements after it.
+scopedChildren : Ctx -> CExpr -> List (Ctx, CExpr)
+scopedChildren _ (CLit _) = []
+scopedChildren _ (CVar _ _) = []
+scopedChildren c (CApp h args _) = at c (h :: args)
+scopedChildren c (CLam pats body) =
+  let inner = within pats c
+  [({ inner | underLambda = True }, body)]
+scopedChildren c (CLet isRec pat rhs body) =
+  let inner = within [pat] c
+  [(if isRec then inner else c, rhs), (inner, body)]
+scopedChildren c (CLetGroup binds body) =
+  let inner = { c | bound = omFromNames (bindNames binds) c.bound }
+  flatMap (memberChildren { inner | inFunction = True }) binds
+    ++ [(inner, body)]
+scopedChildren c (CMatch scrut arms) =
+  (c, scrut) :: flatMap (armChildren c) arms
+scopedChildren c (CDecision scrut arms _) =
+  (c, scrut) :: flatMap (armChildren c) arms
+scopedChildren c (CIf cond t e) = at c [cond, t, e]
+scopedChildren c (CBinPrim _ l r _ _) = at c [l, r]
+scopedChildren c (CUnOp _ x) = [(c, x)]
+scopedChildren c (CTuple es) = at c es
+scopedChildren c (CList es) = at c es
+scopedChildren c (CRecord _ fields) = at c (map fieldExpr fields)
+scopedChildren c (CFieldAccess x _ _ _) = [(c, x)]
+scopedChildren c (CRecordUpdate _ base fields) =
+  at c (base :: map fieldExpr fields)
+scopedChildren c (CVariantUpdate _ base fields) =
+  at c (base :: map fieldExpr fields)
+scopedChildren c (CArray es) = at c es
+scopedChildren c (CRangeList lo hi _) = at c [lo, hi]
+scopedChildren c (CRangeArray lo hi _) = at c [lo, hi]
+scopedChildren c (CBlock stmts) = stmtChildren c stmts
+scopedChildren _ (CMethod _ _) = []
+scopedChildren _ (CDict _ _) = []
+
+at : Ctx -> List CExpr -> List (Ctx, CExpr)
+at c es = map (e => (c, e)) es
+
+fieldExpr : CField -> CExpr
+fieldExpr (CField _ _ e) = e
+
+memberChildren : Ctx -> CBind -> List (Ctx, CExpr)
+memberChildren c (CBind _ clauses _ _) =
+  map ((CClause pats body) => (within pats c, body)) clauses
+
+armChildren : Ctx -> CArm -> List (Ctx, CExpr)
+armChildren c (CArm pat guards body) =
+  let (guarded, inner) = guardChildren (within [pat] c) guards
+  guarded ++ [(inner, body)]
+armChildren c (CArmAlt pat guards _) =
+  fst (guardChildren (within [pat] c) guards)
+
+guardChildren : Ctx -> List CGuard -> (List (Ctx, CExpr), Ctx)
+guardChildren c [] = ([], c)
+guardChildren c ((CGBool e) :: rest) =
+  let (more, out) = guardChildren c rest
+  ((c, e) :: more, out)
+guardChildren c ((CGBind p e) :: rest) =
+  let (more, out) = guardChildren (within [p] c) rest
+  ((c, e) :: more, out)
+
+stmtChildren : Ctx -> List CStmt -> List (Ctx, CExpr)
+stmtChildren _ [] = []
+stmtChildren c ((CSExpr e) :: rest) = (c, e) :: stmtChildren c rest
+stmtChildren c ((CSAssign x e) :: rest) =
+  (c, e) :: stmtChildren { c | bound = omInsert x () c.bound } rest
+stmtChildren c ((CSLet isRec pat e) :: rest) =
+  let inner = within [pat] c
+  (if isRec then inner else c, e) :: stmtChildren inner rest
+
+-- ── the rewrite ───────────────────────────────────────────────────────────
+
+-- [s] maps each local in scope to the parameter a capture of it would take.
+liftMember : Lifter -> OrdMap Pat -> CBind -> CBind
+liftMember lf s (CBind name clauses site bid) =
+  CBind name (map (liftClause lf s) clauses) site bid
+
+liftClause : Lifter -> OrdMap Pat -> CClause -> CClause
+liftClause lf s (CClause pats body) =
+  CClause pats (liftIn lf (withBinders pats s) body)
+
+liftImpl : Lifter -> CImplEntry -> CImplEntry
+liftImpl lf (CImplEntry n score arity (CImplTagged tag key iface sym ps pats body)) =
+  CImplEntry
+    n
+    score
+    arity
+    (CImplTagged
+      tag
+      key
+      iface
+      sym
+      ps
+      pats
+      (liftIn lf (withBinders pats omEmpty) body))
+liftImpl lf (CImplEntry n score arity (CImplDefault iface tag key sym ps pats body)) =
+  CImplEntry
+    n
+    score
+    arity
+    (CImplDefault
+      iface
+      tag
+      key
+      sym
+      ps
+      pats
+      (liftIn lf (withBinders pats omEmpty) body))
+
+-- Lift the admitted members of a group, then the groups inside it.  Only the
+-- group's body and the lifted members' own clauses can call a lifted member.
+liftGroup : Lifter -> OrdMap Pat -> List CBind -> CExpr -> CExpr
+liftGroup lf s binds body =
+  let inner = omFromPairs (map memberParam binds) s
+  let lifts =
+    filterMap
+      (b =>
+        map
+          (captures => Lifted {
+            source = b,
+            captures = restrictedPairs captures inner,
+          })
+          (admit inner lf.copied b binds body))
+      binds
+  match lifts
+    [] => CLetGroup (map (liftMember lf inner) binds) (liftIn lf inner body)
+    _ =>
+      let pass =
+        rewriteExpr (passCaptures (omFromPairs (map captureArgs lifts) omEmpty))
+      each (emitLifted lf pass) lifts
+      let gone = omFromNames (map (l => bindName l.source) lifts) omEmpty
+      let kept = filter (b => not (omHasKey (bindName b) gone)) binds
+      let scope = omFromPairs (map memberParam kept) s
+      let body2 = liftIn lf scope (pass body)
+      match kept
+        [] => body2
+        _ => CLetGroup (map (liftMember lf scope) kept) body2
+
+-- The lifted function, its own groups lifted in turn, with each capture a
+-- trailing parameter of every clause.
+emitLifted : Lifter -> (CExpr -> CExpr) -> Lifted -> Unit
+emitLifted lf pass (Lifted (CBind name clauses site bid) captures) =
+  let params = map snd captures
+  let top =
+    liftMember
+      lf
+      omEmpty
+      (CBind
+        name
+        (map
+          ((CClause pats body) => CClause (pats ++ params) (pass body))
+          clauses)
+        site
+        bid)
+  lf.lifted := top :: !lf.lifted
+
+captureArgs : Lifted -> (String, List CExpr)
+captureArgs l = (bindName l.source, map ((x, _) => CVar x AGlobal) l.captures)
+
+passCaptures : OrdMap (List CExpr) -> CExpr -> CExpr
+passCaptures extra (e@(CApp (CVar f addr) args site)) = match omLookup f extra
+  Some more => CApp (CVar f addr) (args ++ more) site
+  None => e
+passCaptures _ e = e
+
+memberParam : CBind -> (String, Pat)
+memberParam (CBind name _ site bid) = (name, PVar name site bid)
+
+withBinders : List Pat -> OrdMap Pat -> OrdMap Pat
+withBinders pats s = omFromPairs (flatMap binderParams pats) s
+
+-- Each name [p] binds, with a variable pattern that has its site and id.
+binderParams : Pat -> List (String, Pat)
+binderParams (p@(PVar x _ _)) = [(x, p)]
+binderParams (PAs x site bid p) = (x, PVar x site bid) :: binderParams p
+binderParams (PCon _ ps) = flatMap binderParams ps
+binderParams (PCons a b) = binderParams a ++ binderParams b
+binderParams (PTuple ps) = flatMap binderParams ps
+binderParams (PList ps) = flatMap binderParams ps
+binderParams (POr (p :: _)) = binderParams p
+binderParams (POr []) = []
+binderParams (PRec _ fields _) = flatMap fieldParams fields
+binderParams (PAnn p _) = binderParams p
+binderParams PWild = []
+binderParams (PLit _) = []
+binderParams (PRng _ _ _) = []
+
+fieldParams : RecPatField -> List (String, Pat)
+fieldParams (RecPatField label site bid None) = [(label, PVar label site bid)]
+fieldParams (RecPatField _ _ _ (Some p)) = binderParams p
+
+-- The scoped rebuild; a let-group is where the lifting happens.
+liftIn : Lifter -> OrdMap Pat -> CExpr -> CExpr
+liftIn _ _ (CLit l) = CLit l
+liftIn _ _ (CVar x addr) = CVar x addr
+liftIn lf s (CApp h args site) =
+  CApp (liftIn lf s h) (map (liftIn lf s) args) site
+liftIn lf s (CLam pats body) = CLam pats (liftIn lf (withBinders pats s) body)
+liftIn lf s (CLet isRec pat rhs body) =
+  let inner = withBinders [pat] s
+  CLet
+    isRec
+    pat
+    (liftIn lf (if isRec then inner else s) rhs)
+    (liftIn lf inner body)
+liftIn lf s (CLetGroup binds body) = liftGroup lf s binds body
+liftIn lf s (CMatch scrut arms) =
+  CMatch (liftIn lf s scrut) (map (liftArm lf s) arms)
+liftIn lf s (CDecision scrut arms tree) =
+  CDecision (liftIn lf s scrut) (map (liftArm lf s) arms) tree
+liftIn lf s (CIf c t e) = CIf (liftIn lf s c) (liftIn lf s t) (liftIn lf s e)
+liftIn lf s (CBinPrim op l r tag site) =
+  CBinPrim op (liftIn lf s l) (liftIn lf s r) tag site
+liftIn lf s (CUnOp op x) = CUnOp op (liftIn lf s x)
+liftIn lf s (CTuple es) = CTuple (map (liftIn lf s) es)
+liftIn lf s (CList es) = CList (map (liftIn lf s) es)
+liftIn lf s (CRecord name fields) = CRecord name (map (liftField lf s) fields)
+liftIn lf s (CFieldAccess x label name ord) =
+  CFieldAccess (liftIn lf s x) label name ord
+liftIn lf s (CRecordUpdate name base fields) =
+  CRecordUpdate name (liftIn lf s base) (map (liftField lf s) fields)
+liftIn lf s (CVariantUpdate con base fields) =
+  CVariantUpdate con (liftIn lf s base) (map (liftField lf s) fields)
+liftIn lf s (CArray es) = CArray (map (liftIn lf s) es)
+liftIn lf s (CRangeList lo hi incl) =
+  CRangeList (liftIn lf s lo) (liftIn lf s hi) incl
+liftIn lf s (CRangeArray lo hi incl) =
+  CRangeArray (liftIn lf s lo) (liftIn lf s hi) incl
+liftIn lf s (CBlock stmts) = CBlock (liftStmts lf s stmts)
+liftIn _ _ (CMethod name ev) = CMethod name ev
+liftIn _ _ (CDict name routes) = CDict name routes
+
+liftField : Lifter -> OrdMap Pat -> CField -> CField
+liftField lf s (CField label ord e) = CField label ord (liftIn lf s e)
+
+liftArm : Lifter -> OrdMap Pat -> CArm -> CArm
+liftArm lf s (CArm pat guards body) =
+  let (guards2, inner) = liftGuards lf (withBinders [pat] s) guards
+  CArm pat guards2 (liftIn lf inner body)
+liftArm lf s (CArmAlt pat guards owner) =
+  CArmAlt pat (fst (liftGuards lf (withBinders [pat] s) guards)) owner
+
+liftGuards : Lifter -> OrdMap Pat -> List CGuard -> (List CGuard, OrdMap Pat)
+liftGuards _ s [] = ([], s)
+liftGuards lf s ((CGBool e) :: rest) =
+  let (more, out) = liftGuards lf s rest
+  (CGBool (liftIn lf s e) :: more, out)
+liftGuards lf s ((CGBind p e) :: rest) =
+  let (more, out) = liftGuards lf (withBinders [p] s) rest
+  (CGBind p (liftIn lf s e) :: more, out)
+
+liftStmts : Lifter -> OrdMap Pat -> List CStmt -> List CStmt
+liftStmts _ _ [] = []
+liftStmts lf s ((CSExpr e) :: rest) =
+  CSExpr (liftIn lf s e) :: liftStmts lf s rest
+liftStmts lf s ((CSAssign x e) :: rest) =
+  CSAssign x (liftIn lf s e) :: liftStmts lf s rest
+liftStmts lf s ((CSLet isRec pat e) :: rest) =
+  let inner = withBinders [pat] s
+  CSLet isRec pat (liftIn lf (if isRec then inner else s) e)
+    :: liftStmts lf inner rest
