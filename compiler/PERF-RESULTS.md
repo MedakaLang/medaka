@@ -28,6 +28,206 @@ gate state, and the numbers (min-of-N, single-threaded, quiet machine).
 
 ---
 
+## 2026-11-09 — Allocation lifetime and allocator headroom
+
+**Recommendation: pursue one compiler-integrated precise generational-GC pilot;
+keep Boehm in production until that pilot pays for roots, relocation and barriers.**
+Continue eliminating measured allocation hot spots alongside it. These results
+justify the pilot, not a collector replacement or a promised speedup. Medaka
+source syntax, ownership rules and user-written lifetime annotations need not
+change. C-runtime helpers and foreign-call wrappers do need a new internal
+memory-management contract.
+
+The source is pinned at `9377ca5942cf4ff54c8486cce6379730fc0b4726`, after the
+prelude-index fix and dictionary specialization/report integration. Clang and LLD
+are 21.1.8. Two forced ordinary compiler rebuilds completed before measurement.
+The ordinary baseline uses ThinLTO and static Boehm; lifetime/site probes use
+separately built, optimized LLVM with non-LTO instrumentation and dynamic Boehm.
+The generic CLI probes also recheck the prelude: their stderr reports
+`prelude interface stale: checking stdlib/core.mdk (compiler)`. They do not use
+the shipped prelude cache of the separately measured production `./medaka`.
+This applies to check/LSP lifetime probes and all four CLI headroom arms; the
+fallback is held constant within each comparison. Probe times and instruction
+deltas are not production-CLI results. Raw artifacts, commands, controls and
+binary hashes are retained at
+`/var/tmp/medaka-scratch/gc-direction-9377ca594/`; the compact durable measurements
+are in [results.json](../archive/findings/allocation-direction/results.json).
+
+The refreshed production baseline uses three repeats, one marker and a 2 GiB
+initial heap. These numbers calibrate this pinned source/toolchain; they are not
+before/after claims about LLVM versions. Minimum CPU time and median RSS are
+reported alongside median hardware instructions. Runs shared the host with other
+work, including some diagnostics, so latency and small instruction differences
+are not isolated-machine results.
+
+| Workload | Instructions | CPU seconds, minimum | Peak RSS KiB, median |
+|---|---:|---:|---:|
+| Full check | 148.739 B | 43.75 | 2,431,824 |
+| LSP initialize/shutdown | 0.180 B | 0.05 | 23,232 |
+| LSP 32 versions | 3.598 B | 1.02 | 817,672 |
+| Full LLVM emission | 135.545 B | 39.60 | 4,235,480 |
+| Seed inflation | 30.943 B | 4.31 | 2,270,980 |
+| MST insertion, 1000 entries | 1.048 B | 0.14 | 204,800 |
+
+A separate 99 Hz DWARF profile of full checking observes 47.87% of sampled cycles
+at a `GC_*` leaf and 44.47% with a marking/reclamation/collection-named frame.
+These categories overlap; reclamation can run during allocation, so neither is
+collection-pause time. The allocator/collector remains a major CPU cost after
+the previous source-level optimizations.
+
+### Allocation and lifetime
+
+The refreshed full-check census observes **532,681,655 allocation events,
+16,585,365,501 requested bytes and 22,769,882,416 Boehm-accounted bytes**.
+Weighted `GC_size` samples independently estimate 1.372 usable bytes per requested
+byte. Thus allocator rounding is a substantial cost; subtracting requested bytes
+from Boehm's total does not identify direct C allocation. These are cumulative
+quantities, not retained memory. `map.balanceL` and `map.balanceR` alone account
+for 3.701 GB of requests (22.31%). These totals assign each allocation to its
+containing optimized function, without counting it again through callers. They
+do not prove unique ownership or justify destructive updates to shared maps.
+
+Weak links in atomic, uncollectable metadata observe sampled object retention
+after forced collections. Small objects are sampled with probability 1/4096;
+requests of at least 4096 bytes are all observed. Ages count subsequent intercepted
+requested bytes from **allocation completion**, not elapsed time or physical
+nursery size. Exit collections are excluded and insufficiently aged samples are
+censored. The large workloads have one sampling seed; LSP and MST have two.
+
+| Complete workload | Age band | Sampled-byte survival | Eligible sampled-byte coverage |
+|---|---:|---:|---:|
+| Full compiler check | 32–64 MiB | 6.38% | 99.69% |
+| Full LLVM emission, excluding clang | 16–32 MiB | 19.79% | 99.42% |
+| LSP open plus 31 changes | 1–2 MiB | 17.55–17.88% | 98.35–98.54% |
+| Same LSP session | 8–9 MiB | 4.46–4.53% | 97.35–97.83% |
+| Persistent MST insertion, 1000 entries | 1–2 MiB | 0.36–0.37% | 98.77–99.19% |
+| Seed gzip inflation | 8–16 MiB | 2.98% | 90.70% |
+
+These are conservative weak-link observations, not exact reachability or measured
+nursery promotion rates. The bands differ and must not be ranked as equal-age
+measurements. Forced collection, metadata and allocation instrumentation perturb
+the process; unwrapped direct allocations are outside the census. An initial
+8 MiB-checkpoint full check was stopped at 820 seconds, before completion, and
+excluded; the completed replacement uses 32 MiB checkpoints. The lifetime
+analyzer rejects missing totals, and controls cover birth-size accounting,
+censoring, exit exclusion, rooted/dropped objects, atomic allocations, parent-child
+retention, large objects, sampling frequency, accidentally scanned weak storage
+and registration failure.
+
+The emitter is an important adverse case: at 256–272 MiB, 15.79% of eligible
+sampled bytes still survive. Its sampled peak retained requested storage is
+1.856 GB, versus 0.596 GB for checking. These weighted observations exclude
+unwrapped allocation and are not RSS or exact live-set sizes. A nursery cannot
+reclaim genuinely retained data; any pilot must include emission and
+large live data, rather than extrapolating from the tiny surviving MST population.
+
+### One bounded allocator screen
+
+The same generated program switches between ordinary Boehm, the same allocator
+with collection disabled, and an eight-byte-aligned zeroed bump arena that never
+reclaims. An independent, ordinarily linked executable from the same generated IR measures
+observer cost. For CLI workloads this is the generic/prelude-rechecking build;
+for MST it is the ordinary native application build.
+All arms use one marker, a 128 MiB initial heap (not a heap limit), and a 6 GiB
+virtual-address-space limit. Arena reservation alone is capped at 4 GiB. Three
+rotated rounds across four arms are not a fully counterbalanced design. These
+selected workloads have a single allocating mutator; this is not a threaded
+allocator experiment.
+
+The first version's per-allocation counters and thread checks added 20–27% to
+instructions. Those results are retained as an observer-cost diagnostic, not a
+speedup estimate for the ordinarily linked program. The corrected version adds only one dispatch branch
+to the original allocator bodies and has no per-allocation accounting. Its Boehm
+arm is 1.22–1.54% above the independent ordinary-link instruction count.
+
+| Workload | Ordinary-link control Ir | Same binary, Boehm Ir | Same binary, GC disabled Ir | Arena Ir | Arena vs ordinary link |
+|---|---:|---:|---:|---:|---:|
+| Check lexer/import closure | 4.776 B | 4.836 B | 4.988 B | 3.562 B | −25.42% |
+| LSP open plus 31 changes | 3.130 B | 3.178 B | 3.934 B | 2.726 B | −12.91% |
+| Persistent MST insertion, 1000 entries | 0.968 B | 0.980 B | 1.051 B | 0.741 B | −23.46% |
+
+All 36 runs exit successfully and compare stdout/stderr, excluding only the MST
+allocation counter. LSP independently validates 32 empty diagnostic publications
+and shutdown. The MST oracle validates the entry count, not all keys, values or
+tree shape; it is a performance/count smoke, not a full semantic-equivalence
+proof. Arena controls verify alignment, zero fill, retained contents and the cap;
+a dirty-memory mutant fails. Sampled and counted full checks match the corresponding diagnostic control on
+stdout/stderr, as does sampled emission. Decoded gzip bytes match system gzip.
+
+The arena's median peak RSS rises from 151,932 to 688,556 KiB for the lexer check
+and from 150,436 to 633,448 KiB for LSP. MST goes from 145,120 to 134,584 KiB.
+Retaining everything is therefore not a usable memory strategy. Disabling
+collection alone does not reduce instructions here: allocation/reuse and locality
+also change, so this arm is not a pure subtraction of collector cost. CPU times
+are descriptive on a shared host; instructions are the primary screen metric.
+The arena omits roots, object descriptors, barriers, copying and mature collection,
+and zeroes atomic payloads too. It is an optimistic diagnostic, not a prediction
+or mathematical upper bound: a collecting nursery may have better locality than
+an ever-growing arena, while paying costs this screen omits.
+
+### What the investment actually entails
+
+The desired mechanism is cheap young allocation plus tracing/copying of the
+surviving minority, with a mature heap and correct old-to-young references.
+OCaml is a relevant precedent, including its explicit C-root and mutation-barrier
+contract ([OCaml 5.4 C interface](https://ocaml.org/manual/5.4/intfc.html)). LLVM
+statepoints provide relocation machinery, but require the compiler to expose live
+managed references and base/derived relationships; current opaque `i64` values
+are not automatically a root map ([LLVM 21 statepoints](https://releases.llvm.org/21.1.0/docs/Statepoints.html)).
+
+The code audit identifies six dependent implementation slices, not an allocator
+swap:
+
+1. Preserve physical object layouts and distinguish managed values from raw
+   integers/code pointers through temporaries and field loads. Core binder types
+   and constructor arity alone do not supply this information.
+2. Track values live across allocating calls, including earlier arguments and
+   branch joins; relocate/reload them and preserve tail-call frame handoff.
+3. Define the collector ABI, descriptors, young allocation/promotion and mature
+   heap. No untracked references may cross between managed and Boehm objects.
+4. Update runtime helpers and stores: refs, arrays, fill/blit, allocation-capable
+   callbacks, and tail-recursion-modulo-constructor destination pointers.
+5. Cover globals, TLS, signal-safe buffered output, foreign string/array borrows,
+   callbacks and worker-thread safepoints. Interior pointers need rooted bases
+   plus offsets, pinning or copying appropriate to their contract.
+6. Integrate the ordinary multi-module build and self-hosting fixpoint, then run
+   semantic and whole-workload performance checks with all those costs enabled.
+
+Concrete audit anchors are `compiler/backend/llvm_emit.mdk` (argument sequencing,
+field/array loads, `arrayMakeWith`, `setRef`, `arraySetUnsafe`, TRMC and `musttail`),
+`compiler/types/runtime_types.mdk` (`RTValue`), `compiler/ir/constructor_facts.mdk`,
+`runtime/medaka_rt.c` (array mutation, stdout interior-pointer stash and threads),
+`compiler/backend/llvm_preamble.mdk` (allocator effects) and
+`compiler/FFI-ABI.md` (borrowed strings/array copyback). Allocator/LLVM effect
+attributes must remain truthful when collection relocates other reachable data.
+
+Select one integration path first: compiler-owned layouts and live-root facts,
+with an explicit root/reload protocol and a minimal copying collector for a
+fail-closed immutable, direct-call subset. It must survive forced collections
+between argument evaluations and across branches, and stale-root/layout mutants
+must fail. This first slice establishes correctness and rooting cost; it is not
+the evidence required to migrate production. Avoid another independent LLVM
+text parser or a collection of standalone collector microbenchmarks.
+
+Proceed to replacement only after a real generated-code workload pays the full
+root/barrier/runtime cost and earns roughly 20% representative CPU/instruction
+savings, or a substantial agreed memory reduction, with acceptable latency and
+no semantic regressions. Include full checking, emission, sustained LSP edits
+and retained application data before adopting it. The present screen cannot
+satisfy that gate. In particular, the 13% reduction describes the generic CLI
+with prelude rechecking; it is neither a production-LSP gain nor a hard ceiling
+on one.
+
+Compiler-inserted reference counting/reuse remains a credible alternative:
+[Perceus](https://www.microsoft.com/en-us/research/publication/perceus-garbage-free-reference-counting-with-reuse-2/)
+shows that users need not write ownership annotations. This study measures
+lifetime, not uniqueness or reference-update cost, so it does not disprove RC.
+Generational tracing is the first candidate because short-lived allocation is
+measured directly; a separate RC implementation would require an additional
+ownership/reuse case that these data do not establish. Whole-request arenas are
+likewise not justified by these measurements: they do not establish escape
+boundaries, and LSP/stateful applications retain values across requests.
+
 ## 2026-11-08 — Prepare prelude bindings once per name scope
 
 `frontend/name_scope.mdk` rebuilt `declsByName` on every prelude lookup and
