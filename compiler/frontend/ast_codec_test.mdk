@@ -40,6 +40,12 @@ sampleSize = 40
 sampleSeed : Int
 sampleSeed = 4396
 
+-- Fixtures always in the engine sample, so the constructors only they reach
+-- (`records.mdk` carries the `EvHead` field-access and record-update evidence)
+-- do not depend on how the seeded walk lands for the directory's size.
+pinnedFixtures : List String
+pinnedFixtures = ["\{fixtureDir}/records.mdk"]
+
 -- A linear congruential step; the sample is a function of the seed and the
 -- directory listing, so a failure replays.
 nextSeed : Int -> Int
@@ -180,7 +186,10 @@ engineSamples _ =
   let (rt, core) = preludeDecls ()
   flatMap
     (engineSample rt core)
-    (pickSeeded sampleSeed sampleSize (listMdk fixtureDir))
+    (pinnedFixtures
+      ++ filter
+        (f => not (elem f pinnedFixtures))
+        (pickSeeded sampleSeed sampleSize (listMdk fixtureDir)))
 
 -- The parser's output for every fixture of the directories that spell out
 -- syntax, which is where the sugar the desugared corpora no longer hold lives.
