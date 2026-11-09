@@ -34,14 +34,11 @@ recordMethodGrantOcc : ModuleCtx -> String -> EvId -> Scheme -> List (Int, Autho
 recordMethodGrants : GraphCtx -> List MethodSchemeRow -> Unit
 recordOccWith : ModuleCtx -> String -> EvId -> Scheme -> List (Int, Authority) -> Option Int -> Bool -> Unit
 recordRecursiveGrants : GraphCtx -> String -> String -> List (String, List Int) -> Expr -> Unit
-recordStandaloneAt : ModuleCtx -> String -> Expr -> SelectedValueOccurrence -> Unit
-recordStandaloneGrantOcc : ModuleCtx -> String -> EvId -> Scheme -> List (Int, Authority) -> Int -> Unit
 recordTopGrants : GraphCtx -> String -> List (String, Scheme) -> Map String (List (List Pat, Expr)) -> Unit
 recordValueFileBound : ModuleCtx -> Expr -> Mono -> Unit
 registerLocalGrants : GraphCtx -> String -> Scheme -> Unit
 scopeFileBoundModule : ModuleCtx -> Unit -> String
 setGrantOcc : GraphCtx -> EvId -> GrantOcc -> Unit
-spineHeadEv : Expr -> Option EvId
 unsettledFileRow : EffRow -> EffRow -> Bool
 unsettledFileValueFlow : (Option Loc, Mono, Mono) -> Bool
 unsettledPackedFileBound : Bool -> Mono -> Mono -> Bool

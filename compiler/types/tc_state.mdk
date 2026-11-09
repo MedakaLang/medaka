@@ -192,34 +192,6 @@ enterStampCtx saved ctx =
 -- module cannot name is unreachable by construction rather than merely unqueried.
 -- Survives per-module `freshModuleCtx`; cleared per
 -- RUN by `mintGraphCtx`; seeded by the core pass (also Module mode).
--- C5: arg-position method occurrences whose name is a standalone-shadow, recorded
--- UNGATED (the ordinary arg-stamp machinery is emit-path-only, but eval also
--- arg-tag-dispatches and panics on a receiver with no impl — box's `toList b`).
--- Each entry is (name, route ref, the discriminating-argument mono CELL);
--- resolveRLocalSites reads the cell post-inference and stamps RLocal when the
--- receiver grounds to a head with no impl.
--- Reset by `freshModuleCtx`.
--- (name, routeRef, receiverMono, mangledSym, forceLocal) — mangledSym (P0-18) is the
--- mangled standalone symbol read off the marked route at record time; resolveRLocalSite
--- stamps `RLocal mangledSym` for a no-impl receiver.  "" on the un-mangled path.
--- P0-20: forceLocal — the definer-shadow APP path (inferDefinerShadowApp) has ALREADY
--- committed the site's TYPE to the standalone's scheme, so its route is not open to
--- re-derivation: post-inference the receiver can ground to a head that HAS an impl (Num
--- defaulting on an unsignatured standalone) and resolveRLocalSite would dispatch a site
--- typed as the standalone — check says one thing, the binary does another.  True pins
--- the route to RLocal.  recordRLocalSite (value position / importer shadows) pushes
--- False and keeps the per-receiver re-derivation.
--- The dict monos and ifaces are the SHADOWING STANDALONE's own `=>`-constraint
--- slots (slot-parallel, expanded-supers, from shadowStandaloneDicts), carried here so
--- the stamp can turn them into dict Routes.  They are read INSIDE resolveRLocalSites
--- via routesOfMonosTop — a PURE function of the union-find-solved monos — rather than
--- pushed through pendingDictApps, because resolveRLocalSites runs BEFORE
--- resolveDictApps in elabModuleStamp: routing them through pendingDictApps would read
--- `[]` and reproduce the S-1 bug with more code.  This way the fix is ordering-immune
--- and the route has a single writer.  Empty for an unconstrained standalone.
--- These fields now live in `PendingEntry`'s `SKRLocal` kind (the mangled symbol,
--- the force-local flag, the dict monos and the dict ifaces);
--- the name/route/receiver-mono/enclosing-fn are the shared PendingEntry fields.
 
 -- INITIAL construction only, exactly as `initialGraphCtx` is: a driver that never
 -- calls `buildDeclEnvs` reads an empty graph, on which every `declEnvsOrdOf`
@@ -367,8 +339,6 @@ initialGraphCtx ctors run = GraphCtx {
   argDispatchIdxByIdRef = Ref [],
   dictEligibleRef = Ref [],
   dictEligibleSetRef = Ref omEmpty,
-  mangledShadowMapRef = Ref [],
-  mangledFunDefsPresentRef = Ref False,
   builtinExternNamesRef = Ref omEmpty,
   promotionHarvestRef = Ref [],
   mainSchemeRef = Ref None,
@@ -854,8 +824,6 @@ freshModuleCells seed mid = ModuleCells {
   dataParamRowAtomsRef = Ref [],
   aliasTableRef = Ref [],
   numLitFromIntAnchorRef = Ref None,
-  definerShadowNamesRef = Ref omEmpty,
-  definerShadowSigsRef = Ref omEmpty,
   bodyImplEnvRef = Ref emptyImplEnv,
   methodAliasEntriesRef = Ref omEmpty,
   methodScopeCtxRef = Ref None,
@@ -1031,7 +999,6 @@ freshGrantState _ = GrantState {
   gsBodies = Ref Tip,
   gsLastInst = Ref None,
   gsLastMethodInst = Ref None,
-  gsLastStandalone = Ref None,
   gsSourceless = Ref Tip,
   gsTakers = Ref omEmpty,
   gsFresh = Ref 0,

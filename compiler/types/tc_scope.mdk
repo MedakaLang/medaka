@@ -1,9 +1,9 @@
 -- tc_scope: name visibility across imports, read off the envelopes: the method-scope ladder (the
 -- own, imported and undecided rungs, admission, the method scheme rows it selects
--- (`pickSchemesByDecl`, `admittedRowFor`, `admittedSchemeFor`, `undecidedSchemeFor`,
--- `annotateImportedMethodRows`), the dispatch-index and impl-existence reads scoped by it), the
+-- (`admittedRowFor`, `annotateImportedMethodRows`), the dispatch-index and impl-existence reads scoped by it), the
 -- ctor and record scoped views (candidates, overrides, scoped entries), the interface rows an import
--- makes visible (`importedIfaceRows`), and the alias-qualified
+-- makes visible (`importedIfaceRows`) and the interface methods nameable in a module
+-- (`nameableIfaceMethodSet`, `nameableIfaceRows`), and the alias-qualified
 -- supply (`import m as A` rows, keys, spellings, ambiguity message, dictionary names and constraint
 -- entries).
 --
@@ -26,7 +26,6 @@ import types.tc_types.{
   UObligation(..),
   Windowed(..),
   DeclEnvs,
-  EnvBinding,
   GraphCtx,
   ImplEnv,
   Kind,
@@ -46,7 +45,9 @@ import types.tc_env.{
   extendMethodRow,
   graphAmbigValues,
   ieImplExistsForHeadOf,
+  ifaceExportsIndex,
   ifaceMethodNames,
+  ifaceMethodRows,
   importedBindings,
   importTableMid,
   lookupBinding,
@@ -54,8 +55,6 @@ import types.tc_env.{
   lookupIdxById,
   lookupMethodRowById,
   lookupRecordByName,
-  lookupSchemeById,
-  methodEnvBinding,
   methodExportsIndex,
   methodPreludeRow,
   methodRowById,
@@ -63,7 +62,6 @@ import types.tc_env.{
   methodRowCand,
   methodRowIface,
   namesToSet,
-  ordinaryEnvBinding,
   originMethodName,
   recordCandInfo,
   variantNamed,
@@ -253,9 +251,8 @@ methodCandsAt n cur env =
     (optionOr [] (omLookup n env.meByName))
 
 -- Is [n] the spelling of an interface method some module at or before ordinal [cur]
--- declares, whatever its export or `pub`?  The membership test S1's shadow builders
--- take (`definerShadowsFromSet`, `standaloneShadowsFromSet`): a point query on the
--- whole-graph table, so no per-module set is ever built.
+-- declares, whatever its export or `pub`?  A point query on the whole-graph table, so no
+-- per-module set is ever built.
 export
 methodNameDeclaredAt : Int -> MethodEnv -> String -> Bool
 methodNameDeclaredAt cur env n = isNonEmptyL (methodCandsAt n cur env)
@@ -508,7 +505,7 @@ methodAdmittedHere mctx n = match methodScopeHere mctx n
 -- one goal, built from one declaration's receiver position, so no row of the admitted
 -- set is answerable for it by the set alone: the union would admit an impl of the
 -- other declaration's interface (S2-DECL (b)).  The per-declaration queries S2-DECL (d)
--- asks pass their declaration explicitly (`admittedDeclHits`).  `None` only when this
+-- asks pass their declaration explicitly.  `None` only when this
 -- module's scope admits nothing for [n], which `ieRowAdmittedBy` reads as the
 -- bare-name answer.
 export
@@ -553,8 +550,7 @@ argDispatchOf mctx name =
 -- on all three arms).
 --
 -- Both readers go through ONE accessor on purpose.  `argDispatchOf` has THREE callers
--- (`inferMethodAt`'s return-route decision, `inferDefinerShadowApp`'s arg-stamp push, and
--- the stamp-worthiness predicate) and `methodDispatchIdx` has one (`recordRLocalSite`).
+-- (`inferMethodAt`'s return-route decision and the stamp-worthiness predicate).
 -- They answer ONE question, so they move as a SET (RUN-METHID-004/093); one shared accessor
 -- makes a partial move unrepresentable.
 --
@@ -566,8 +562,7 @@ argDispatchOf mctx name =
 --     one declaration, `None` when none is visible or nameable, and `None` when two or
 --     more are admitted.  The last case has no single declaration whose index could
 --     be the answer, and a bare-name table would only pick one by decl-walk order;
---     an importer-shadow occurrence of such a name reads each admitted declaration's
---     own index instead (`importerDispatchIdxOuter`, `admittedDeclHits`).
+--     the admitted-set occurrence check reads each admitted declaration's own index.
 --   * `argNames`' consumer is already scoped: `moduleMarkCtx` keeps only
 --     `filterList keep argNames` (keep = `nameableIfaceMethodSet` of the module's own
 --     decls) for the group marker, so a name this module cannot name is never marked
@@ -607,18 +602,8 @@ dispatchIdxScoped mctx name byId = do
 -- the loaded graph (SHADOW-SEMANTICS.md:226), never filtered by what the querying
 -- module can name.
 --
--- The three existence reads (`inferShadowApp`, `definerReceiverDispatches`,
--- `resolveRLocalSite`) form ONE scoping decision and must move together: they must
--- name ONE population and ask ONE question. Threading the scope through three call
--- sites would let a future edit give them three, which would let typecheck and the
--- route resolver disagree on whether an impl exists for the same occurrence. The
--- admitted declaration is read HERE, inside the one query, from `name` alone, so
--- `inferShadowApp`, `definerReceiverDispatches` and `resolveRLocalSite` are not edited
--- at all and a partial move is unrepresentable.
---
--- Reaches the DEFINER arm from neither shadow caller: both short-circuit on
--- `isDefinerShadow` first (S2's inversion routes a definer shadow to the standalone
--- unconditionally), so this widening cannot re-erase a user's own top-level function.
+-- The admitted declaration is read HERE, inside the one query, from `name` alone, so every
+-- caller names ONE population and asks ONE question.
 --
 -- The query is scoped to a DECLARATION (S2-DECL (b), `docs/spec/SHADOW-SEMANTICS.md`):
 -- the importer arm's one declaration supplies both the receiver argument and the impl
@@ -1426,68 +1411,6 @@ recordCandImported : GraphCtx ->
 recordCandImported gctx prog n (ident, owner, _) =
   anyUsePathBindsCtor gctx prog n owner ident
 
--- ── the IDENTITY-SCOPED picker for the shadow layer ──
---
--- The scheme pick above answers "which scheme does the bare name [n] have" with
--- `lookupAssoc` — FIRST MATCH over the method-row decl-walk order.  When two
--- interfaces declare the same method name, that order is module-processing order, so
--- the scheme an importer shadow is CHECKED AGAINST is decided by import-clause order.
--- MEASURED six-for-six (RUN-METHID-058): on `#1351`'s corpus the accept/reject split
--- tracks this row's identity with zero exceptions — `IA.mth : a -> Int -> Int`
--- unifies at `a := String` and accepts (wrongly, silently, value `7`); `IZ.mth : Int
--- -> b -> Int` does not and rejects loudly.  This is Leg 2b.
---
--- The successor asks `methodScopeAt`'s ALREADY-RESOLVED answer — the
--- declaration THIS module's own import scope admits for [n] — and takes that
--- declaration's own scheme row out of L1's identity-keyed table.  It is a LOOKUP, not
--- a second resolver: the resolution happened at `methodEntryHere`'s population
--- site and is only consulted here (the named prohibition in this leaf's packet).
---
--- Miss falls back to the scheme pick's OWN ANSWER, deliberately.  Both misses are
--- real: `methodEntryHere` holds no entry for [n] (not an interface method at
--- all), or the admitted declaration contributes no method row
--- (its interface is not among the impl decls).  A miss must not DROP the binding — that
--- would remove a name from the shadow layer, i.e. turn a checked occurrence into an
--- unchecked one, `exit 1 → exit 0`, a severity INCREASE.  Falling back keeps exactly
--- today's answer for every shape this leaf does not decide.
---
--- Two or more admitted declarations are not a miss.  The scope decides none of them,
--- so the first match would be one declaration's scheme picked by decl-walk order; the
--- name is bound to the imported standalone's scheme ([sources]) instead.  An applied
--- occurrence is then decided by S2-DECL (d)'s verdict (`importerAdmittedVerdict`),
--- which types it as the standalone or rejects it, and a value occurrence is the
--- standalone already.
-export
-pickSchemesByDecl : ModuleCtx ->
-  List String ->
-  List (String, Scheme) ->
-  Registry MethodSchemeRow ->
-  OrdMap Scheme ->
-  List (String, EnvBinding)
-pickSchemesByDecl mctx xs0 table byId sources = go xs0
-  where
-    go [] = []
-    go (n :: ns) =
-      let rest = go ns
-      match admittedRowFor mctx n byId
-        Some row => (n, methodEnvBinding row) :: rest
-        None => match admittedSchemeFor mctx n byId
-          Some s => (n, ordinaryEnvBinding s) :: rest
-          None => match undecidedSchemeFor mctx n table sources
-            Some s => (n, ordinaryEnvBinding s) :: rest
-            None => rest
-
-undecidedSchemeFor : ModuleCtx ->
-  String ->
-  List (String, Scheme) ->
-  OrdMap Scheme ->
-  Option Scheme
-undecidedSchemeFor mctx n table sources =
-  if isEmptyL (methodAdmittedHere mctx n) then
-    lookupAssoc n table
-  else
-    omLookup n sources
-
 export
 importedMemberBindingNames : List Decl -> List String
 importedMemberBindingNames [] = []
@@ -1502,17 +1425,15 @@ export
 annotateImportedMethodRows : TcEnv ->
   List String ->
   OrdMap Unit ->
-  OrdMap Unit ->
   Registry MethodSchemeRow ->
   TcEnv
-annotateImportedMethodRows env0 xs0 nameable shadows rows = go env0 xs0
+annotateImportedMethodRows env0 xs0 nameable rows = go env0 xs0
   where
     go env [] = env
     go env (name :: rest) =
       let originName = originMethodName env.teDyn.dcModule name
       let env2 =
         if omHasKey originName nameable
-          && not (omHasKey name shadows)
           && isSome
             (lookupBinding
               env
@@ -1534,24 +1455,6 @@ admittedRowFor mctx n byId =
     (iface, _, _, _) <- methodEntryHere mctx n
     row <- lookupMethodRowById iface (originMethodName mctx n) byId
     if methodRowCanCarry row then Some row else None
-
--- The declaration `methodScopeAt` resolved for [n] in this module, then
--- that declaration's own scheme row.  `None` at either step means "this module's
--- scope does not decide it", and the caller answers without a declaration (the
--- bare-name scheme when nothing is admitted, the standalone when two or more are;
--- `pickSchemesByDecl`) — never a guess, the same discipline `methodScopeAt` states
--- for the table itself.
-admittedSchemeFor : ModuleCtx ->
-  String ->
-  Registry MethodSchemeRow ->
-  Option Scheme
--- #1386: the row half is keyed by the method's OWN declared name, the same asymmetry
--- `dispatchIdxScoped` carries — an alias-qualified occurrence resolves its interface
--- from the spelling and its row from the origin.  Both projections are read HERE, off
--- the one name, so they cannot be given two different scopes.
-admittedSchemeFor mctx n byId = do
-  (iface, _, _, _) <- methodEntryHere mctx n
-  lookupSchemeById iface (originMethodName mctx n) byId
 
 export
 schemeOblEntriesFor : String ->
@@ -1841,3 +1744,51 @@ importedIfaceRows idx ((DUse _ path _) :: rest) =
       Some src => selectIfaceRows path src)
     ++ importedIfaceRows idx rest
 importedIfaceRows idx (_ :: rest) = importedIfaceRows idx rest
+
+-- True for either spelling of the prelude's module id.  The export indexes
+-- (`meExports`, `deCtorExports`) key the prelude under "core", but the `mid` the core
+-- pass receives is "" on both output selections, so a test of one spelling alone never
+-- fires on either.
+export
+isPreludeMid : String -> Bool
+isPreludeMid mid = mid == "core" || mid == ""
+
+-- The bare method names of every interface NAMEABLE in module [prog]: the implicit prelude
+-- (`core`'s row), this module's own interfaces, and, for each `DUse`, the interfaces THAT
+-- USE-PATH ADMITS out of the dependency's row (which already carries what the dependency
+-- re-exports, at any chain depth).
+--
+-- The use-path filter is the point: taking a dependency's WHOLE row on any import would make
+-- `import smod.{sf}` -- one unrelated function -- enough to make smod's interface nameable,
+-- and `impl Sizeable Blob` in that module would then be rejected `Unknown interface`.
+-- `selectIfaceRows` is shared with the re-export side so the import and chain answers
+-- cannot drift apart.
+--
+-- Name-level rather than identity-level on purpose: which declaration an occurrence means
+-- is `methodScopeAt`'s question about a different table (`MethodEnv`'s rows), and answering
+-- it here would be a second resolver free to disagree with that one.
+--
+-- This is the only predicate in the compiler that answers "nameable in M"; the mark pass
+-- filters every dispatch input by it, so the sets cannot split `run` from the built binary.
+-- Do not introduce a second, wider set for marking.
+export
+nameableIfaceMethodSet : GraphCtx -> List Decl -> OrdMap Unit
+nameableIfaceMethodSet gctx prog =
+  namesToSet (flatMap snd (nameableIfaceRows gctx prog)) omEmpty
+
+-- The same operand one level less flattened: the (interface name, its method names) rows.
+-- `nameableIfaceMethodSet` is defined as this list's flattening, so there is exactly one
+-- derivation of the operand.
+export
+nameableIfaceRows : GraphCtx -> List Decl -> List (String, List String)
+nameableIfaceRows gctx prog =
+  nameableIfaceRowsIn (ifaceExportsIndex gctx ()) prog
+
+-- `nameableIfaceRows` over the interface-row index [idx].
+nameableIfaceRowsIn : OrdMap (List (String, List String)) ->
+  List Decl ->
+  List (String, List String)
+nameableIfaceRowsIn idx prog =
+  optionOr [] (omLookup "core" idx)
+    ++ ifaceMethodRows prog
+    ++ importedIfaceRows idx prog

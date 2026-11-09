@@ -317,7 +317,7 @@ signatureOf src = match firstSig src
 
 -- A group record holding the walk's findings [pending], newest first.
 groupWith : List (String, Option Loc, String) -> GroupCtx
-groupWith pending = GroupCtx { gcMonos = [], gcPendingEscapes = Ref pending }
+groupWith pending = GroupCtx { gcPendingEscapes = Ref pending }
 
 test "a finding the solver said nothing about is reported when the group closes, oldest first" =
   let m = fresh ()

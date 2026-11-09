@@ -94,7 +94,6 @@ allKinds : List GoalKind
 allKinds = [
   GKReturnSite,
   GKArgStamp,
-  GKRLocalSite,
   GKBinopSite,
   GKUnopSite,
   GKArithSite,
@@ -109,7 +108,6 @@ test "every goal kind has its own tag" =
 test "a goal kind's name is its constructor's spelling" = expectEach [
   ("return", expectEqual "GKReturnSite" (goalKindName GKReturnSite)),
   ("arg", expectEqual "GKArgStamp" (goalKindName GKArgStamp)),
-  ("rlocal", expectEqual "GKRLocalSite" (goalKindName GKRLocalSite)),
   ("binop", expectEqual "GKBinopSite" (goalKindName GKBinopSite)),
   ("unop", expectEqual "GKUnopSite" (goalKindName GKUnopSite)),
   ("arith", expectEqual "GKArithSite" (goalKindName GKArithSite)),

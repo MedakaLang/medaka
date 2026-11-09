@@ -1,16 +1,11 @@
 argRwOf : MarkCtx -> Map String Unit -> (String -> EvId -> Unit) -> (String -> Bool) -> ArgRw
-bareLocalBound : BareLocals -> String -> Bool
 beginModuleMarking : ModuleCtx -> String -> List Decl -> Map String Int -> ModuleSeed -> Unit
 bindsRename : GraphCtx -> List LetBind -> Map String String -> (List LetBind, Map String String)
 boundInsert : List String -> Map String String -> Map String String
 boundOfList : List String -> Map String String
-buildStandaloneShadowsGraph : List (String, String) -> List Decl -> List Decl -> List String
-computeMangledShadowMap : List Decl -> List (String, List Decl) -> List (String, String)
+buildStandaloneShadowsGraph : List Decl -> List Decl -> List String
 constrainedSigNames : List Decl -> List String
-coreShadowMapFor : GraphCtx -> List Decl -> List (String, String) -> List (String, String)
-declBareLocals : GraphCtx -> List Decl -> BareLocals -> BareLocals
 finishModuleMarking : ModuleMarking -> TcEnv -> Map String (List (List Pat, Expr)) -> List Decl -> List Decl
-formBareLocals : GraphCtx -> UsePath -> BareLocals -> BareLocals
 freshLocalAbsName : GraphCtx -> String -> String
 isCoreUnit : (String, List Decl) -> Bool
 ladderMarkCtx : (String -> ScopeClass) -> MarkCtx -> MarkCtx
@@ -32,13 +27,12 @@ mintDictAt : ModuleCtx -> (String -> EvId -> Unit) -> String -> Expr
 mintGrantOnly : ModuleCtx -> String -> Expr
 mintHeadSite : ModuleCtx -> Unit -> EvId
 mintLitSite : ModuleCtx -> Unit -> EvId
-mintMethodCell : ModuleCtx -> String -> EvId
+mintMethodCell : ModuleCtx -> EvId
 mintOpSite : ModuleCtx -> Unit -> EvId
 mintSite : ModuleCtx -> SiteCell -> EvId
 mintedOr : (Unit -> EvId) -> EvId -> EvId
 moduleDictNames : List String -> List (String, List Decl) -> List String
-moduleMarkCtx : GraphCtx -> MarkSets -> String -> List Decl -> Map String Scheme -> MarkCtx
-moduleSpellsShadowBare : SpellCtx -> String -> String -> Bool
+moduleMarkCtx : GraphCtx -> MarkSets -> String -> List Decl -> MarkCtx
 noDictHook : String -> EvId -> Unit
 placeholderMonoOf : String -> List (String, Mono) -> Mono
 popMarkedClause : Map String (List (List Pat, Expr)) -> Map String (List (List Pat, Expr)) -> String -> ((List Pat, Expr), Map String (List (List Pat, Expr)))
@@ -66,9 +60,5 @@ scopeClassIn : GraphCtx -> String -> String -> ScopeClass
 scopeClassOf : Option NameBinding -> ScopeClass
 scopeClassesOf : List SiblingPair -> List (String, List Decl) -> String -> String -> ScopeClass
 scopeOfUnit : Map String ModuleExports -> ModuleExports -> (String, List Decl) -> (String, NameScope)
-shadowBareName : List (String, String) -> String -> String
-shadowSymSpelledBare : SpellCtx -> List (String, String) -> String -> Bool
-spellCtxOf : GraphCtx -> List Decl -> SpellCtx
-unitMangledShadows : List String -> (String, List Decl) -> List (String, String)
 unitScope : Map String ModuleExports -> ModuleExports -> List Decl -> NameScope
 unmarkGrantOnly : GraphCtx -> EvId -> Unit

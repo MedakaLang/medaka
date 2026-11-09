@@ -40,6 +40,7 @@ import types.tc_scope.{
   ifaceSortKey,
   importFormRows,
   insertCtorPop,
+  isPreludeMid,
   memberAliasCands,
   memberBindsCtorName,
   methodAdmissionHere,
@@ -434,3 +435,10 @@ test "two imports that both witness a constructor leave the environment's entry"
     expectEqual "Base" (ctorAfter ""),
     expectEqual "Base" (ctorAfter "import mb.{other}\n"),
   ]
+
+test "only the empty module id and core are the implicit prelude" = expectAll [
+  expectTrue (isPreludeMid "core"),
+  expectTrue (isPreludeMid ""),
+  expectFalse (isPreludeMid "map"),
+  expectFalse (isPreludeMid "core2"),
+]

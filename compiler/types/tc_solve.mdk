@@ -258,7 +258,6 @@ export
 goalKindTag : GoalKind -> Int
 goalKindTag GKReturnSite = 0
 goalKindTag GKArgStamp = 1
-goalKindTag GKRLocalSite = 2
 goalKindTag GKBinopSite = 3
 goalKindTag GKUnopSite = 4
 goalKindTag GKArithSite = 5
@@ -567,7 +566,6 @@ export
 goalKindName : GoalKind -> String
 goalKindName GKReturnSite = "GKReturnSite"
 goalKindName GKArgStamp = "GKArgStamp"
-goalKindName GKRLocalSite = "GKRLocalSite"
 goalKindName GKBinopSite = "GKBinopSite"
 goalKindName GKUnopSite = "GKUnopSite"
 goalKindName GKArithSite = "GKArithSite"
@@ -2122,7 +2120,6 @@ siteKindMonos (SKNumReturn _ m) = [m]
 siteKindMonos (SKArg _ m omitted) = m :: map snd omitted
 siteKindMonos (SKOp _) = []
 siteKindMonos (SKPredicateOp _ _) = []
-siteKindMonos (SKRLocal _ _ ms _ vecs) = ms ++ flatMap identity vecs
 
 -- Observation declarations exported for readers outside this module: the method-slot and
 -- method-return probes that `tc_occurrence` (its own probe section), `tc_occurrence_test`,

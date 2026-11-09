@@ -1,11 +1,11 @@
 # META
-source_lines=761
+source_lines=698
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_stamp: the graph-end stamp queue: enqueue a module's stamping context, drain it after the
 -- graph, and report what the drain found (`enqueueStampCtx`, `stampCtxOf`, `drainStampQueue`,
 -- `DrainFinding`'s verdicts); the stamper order and its plural site resolution (`moduleStampOrder`,
--- `stampNoting`, `stampEach`, `resolveSites`, `resolveRLocalSites`, `resolveArithSites`,
+-- `stampNoting`, `stampEach`, `resolveSites`, `resolveArithSites`,
 -- `resolveOpSites`), the evidence-observation writer (`noteEvidenceObservation` and its entry
 -- builders), the live-goal and evidence judgments, and binder-type materialization.
 --
@@ -60,13 +60,13 @@ import types.tc_occurrence.{evIdModule}
 import types.tc_solve.{
   arithEntry, currentModuleMarks, dictAppEntry, goalKindName, goalKindTag,
   goalMonos, goalsOfKindIn, goalsSince, methodDictEntry, recDictAppEntry,
-  refileDeterminedRows, returnPosMethodNames, routesOfMonosTopV, siteEntry
+  refileDeterminedRows, returnPosMethodNames, siteEntry
 }
 import types.tc_state.{
   blankModuleCtx, enterStampCtx, moduleCtxFrom, moduleWindow, wMark, wWindow
 }
 import types.tc_solve_check.{defaultLiveNumRoots, undeterminedVectorVerdict}
-import types.tc_shadow.{checkAdmittedOccObls, resolveRLocalSite}
+import types.tc_shadow.{checkAdmittedOccObls}
 import types.tc_groups.{nestedRequireGoals}
 import types.tc_diag_text.{locGoalKey, locKey}
 import list.{sortOn}
@@ -219,64 +219,6 @@ resolveSites sx rpNames ((PendingEntry name tagRef resultMono encl kind loc scop
     _ => ()
   resolveSites sx rpNames rest
 
--- C5: stamp RLocal on each recorded standalone-shadow arg-position site whose
--- receiver mono now grounds to a concrete head tycon with NO impl of the method.
--- The receiver HAS an impl (the genuine-method case, e.g. `toList (Some 7)`) → leave
--- the route untouched (RNone → eval arg-tag-dispatches to the real impl).  An
--- ungrounded receiver (still a tyvar) → leave it (polymorphic, deferred).
--- RLocal only when no impl exists.
--- S-1: the stamp calls routesOfMonosTop — a PURE
--- function of the (union-find-solved) constraint monos — to fill the standalone's own
--- dict routes IN PLACE.  Deliberately NOT routed through pendingDictApps: that list is
--- resolved by resolveDictApps, which runs AFTER this in `moduleStampOrder`, so the stamp
--- would read `[]`.  Resolving inside the stamp is ordering-immune.  An unconstrained
--- standalone has no monos ⇒ routesOfMonosTop returns [] immediately (it cannot even
--- reach its AmbiguousImpl arm) ⇒ `RLocal sym []` ⇒ byte-identical to the pre-S1 stamp.
--- resolveRLocalSites is DELIBERATELY NOT routed through `entail`, and DICT-
--- SEMANTICS §3 conformance REQUIRES that, rather than merely permitting it.  This pass
--- implements §4 `(var)`'s FIRST premise — binding selection: does this occurrence denote the
--- module's own standalone `sym` or a shadowed interface method?  (Keyed on the solved receiver
--- mono, which is why it runs post-inference.)  That decision reads shadow facts — isDefinerShadow,
--- definerShadowNamesRef — that are NOT components of entailment's domain `(IE, CE, P, π)` (§3
--- resolution-determinism); they are facts about Γ.  Folding them into the one entailment function
--- would make it depend on inputs outside its spec-given domain — violating the very law a merge
--- would invoke.  The tell: the `Some tag` arm treats "a live impl exists" as DO-NOTHING (the name
--- is a genuine method, dispatched elsewhere) and emits RLocal for the NO-impl case — the inverse of
--- `entailInst`'s success condition.  "No π to discharge; the name denotes another binding" is not an
--- evidence statement.  §4 `(var)`'s SECOND premise — the chosen standalone's actual entailment
--- obligations — IS routed through the one engine: every RLocal payload is filled by routesOfMonosTop
--- → entail (EKNestedTop).  So the single-entailment-function law holds at 4-of-5 BY CONSTRUCTION; what
--- stays out is exactly the binding-selection axis §3 never claimed (cf. §8 I1: identity keyed by
--- binding, not bare name).  "Does an impl exist" and "which impl entails" must agree on ONE
--- impl table — a drift between them would be a real dispatch bug.  The agreement is
--- STRUCTURAL, not a standing obligation: both reads name ONE population, the graph-global
--- `ModuleCells.mcCells.bodyImplEnvRef`.  `ieImplExistsForHead …bodyImplEnvRef…` answers
--- existence directly, and `keyForSite` (also on `bodyImplEnvRef`) selects via
--- routesOfMonosTop → routeOf → entail (EKNestedTop) → entailInst.  It is enforced by a
--- shared REF, not by a threaded parameter: no impl list is threaded through this signature
--- or through `routesOfMonosTop`'s subtree.  The check on any edit here is "does the thing I
--- am reading answer over the same population `keyForSite` selects from?".  A split is
--- observable: existence answered True off the whole graph while `routesOfMonosTop` had no
--- row to select turns a located reject into exit 0 printing a garbage pointer.
--- The inference-time existence reads in `inferShadowApp` / `definerReceiverDispatches` are
--- the same decision at an earlier PHASE and read the same ref: a phase split of one decision
--- is as fatal as a table split.
--- Do not describe the population as "GLOBAL by design — local ∪ imported ∪ prelude":
--- `SHADOW-SEMANTICS.md:242-245` retires that phrase as a false synonym for graph-global.
-resolveRLocalSites : SiteCtx -> List PendingEntry -> Unit
-resolveRLocalSites _sx [] = ()
-resolveRLocalSites sx ((PendingEntry name tagRef am encl kind loc scope _) :: rest) =
-  let sx = { sx | sxSite = loc }
-  match kind
-    SKRLocal sym forceLocal monos ifaces argVecs =>
-      if forceLocal then
-        tagRef :=
-          RLocal sym (routesOfMonosTopV sx encl scope monos ifaces argVecs)
-      else
-        resolveRLocalSite sx name tagRef am encl scope sym monos ifaces argVecs
-    _ => ()
-  resolveRLocalSites sx rest
-
 -- After the module is inferred, classify each recorded arithmetic operand mono and
 -- stamp the supported concrete scalar tag on the node's route. Grounded-only,
 -- exactly like resolveBinopSite: a still-
@@ -397,8 +339,6 @@ cutRanges lo hi ((a, b) :: rest) =
   (if a > lo then [(lo, a)] else []) ++ cutRanges (max lo b) hi rest
 
 -- THE stamper order, run once per module by `drainStampQueue`.
--- `SSRLocalSites` must stay after `SSReturnSites` and `SSArgStamps`: it overwrites the route
--- they stamp on the same ref with the receiver-grounded RLocal/RNone a standalone-shadow site needs.
 moduleStampOrder : List StampStep
 moduleStampOrder = [
   SSNumlitFloats,
@@ -407,7 +347,6 @@ moduleStampOrder = [
   SSUnopSites,
   SSArithSites,
   SSArgStamps,
-  SSRLocalSites,
   SSRecDictApps,
   SSDictApps,
   SSMethodDicts,
@@ -516,8 +455,6 @@ runStampStep stamp ctx SSArithSites =
   stampEach stamp (_ o => resolveArithSites (arithEntry o)) GKArithSite ctx
 runStampStep stamp ctx SSArgStamps =
   stampEach stamp (sx o => resolveArgStamps sx (siteEntry o)) GKArgStamp ctx
-runStampStep stamp ctx SSRLocalSites =
-  stampEach stamp (sx o => resolveRLocalSites sx (siteEntry o)) GKRLocalSite ctx
 runStampStep stamp ctx SSRecDictApps =
   stampEach
     stamp
@@ -779,10 +716,10 @@ evValueOf (EvRoutes rs) = EvMany !rs
 (DUse false (UseGroup ("types" "tc_mono") ((mem "monoUnboundIds" false) (mem "resultAfterArrows" false))))
 (DUse false (UseGroup ("support" "util") ((mem "anyList" false) (mem "dedupBy" false) (mem "filterList" false) (mem "isEmptyL" false) (mem "joinWith" false) (mem "lenKey" false) (mem "listLen" false) (mem "reverseL" false))))
 (DUse false (UseGroup ("types" "tc_occurrence") ((mem "evIdModule" false))))
-(DUse false (UseGroup ("types" "tc_solve") ((mem "arithEntry" false) (mem "currentModuleMarks" false) (mem "dictAppEntry" false) (mem "goalKindName" false) (mem "goalKindTag" false) (mem "goalMonos" false) (mem "goalsOfKindIn" false) (mem "goalsSince" false) (mem "methodDictEntry" false) (mem "recDictAppEntry" false) (mem "refileDeterminedRows" false) (mem "returnPosMethodNames" false) (mem "routesOfMonosTopV" false) (mem "siteEntry" false))))
+(DUse false (UseGroup ("types" "tc_solve") ((mem "arithEntry" false) (mem "currentModuleMarks" false) (mem "dictAppEntry" false) (mem "goalKindName" false) (mem "goalKindTag" false) (mem "goalMonos" false) (mem "goalsOfKindIn" false) (mem "goalsSince" false) (mem "methodDictEntry" false) (mem "recDictAppEntry" false) (mem "refileDeterminedRows" false) (mem "returnPosMethodNames" false) (mem "siteEntry" false))))
 (DUse false (UseGroup ("types" "tc_state") ((mem "blankModuleCtx" false) (mem "enterStampCtx" false) (mem "moduleCtxFrom" false) (mem "moduleWindow" false) (mem "wMark" false) (mem "wWindow" false))))
 (DUse false (UseGroup ("types" "tc_solve_check") ((mem "defaultLiveNumRoots" false) (mem "undeterminedVectorVerdict" false))))
-(DUse false (UseGroup ("types" "tc_shadow") ((mem "checkAdmittedOccObls" false) (mem "resolveRLocalSite" false))))
+(DUse false (UseGroup ("types" "tc_shadow") ((mem "checkAdmittedOccObls" false))))
 (DUse false (UseGroup ("types" "tc_groups") ((mem "nestedRequireGoals" false))))
 (DUse false (UseGroup ("types" "tc_diag_text") ((mem "locGoalKey" false) (mem "locKey" false))))
 (DUse false (UseGroup ("list") ((mem "sortOn" false))))
@@ -830,9 +767,6 @@ evValueOf (EvRoutes rs) = EvMany !rs
 (DTypeSig false "resolveSites" (TyFun (TyCon "SiteCtx") (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyApp (TyCon "List") (TyCon "PendingEntry")) (TyCon "Unit")))))
 (DFunDef false "resolveSites" ((PVar "_sx") PWild (PList)) (ELit LUnit))
 (DFunDef false "resolveSites" ((PVar "sx") (PVar "rpNames") (PCons (PCon "PendingEntry" (PVar "name") (PVar "tagRef") (PVar "resultMono") (PVar "encl") (PVar "kind") (PVar "loc") (PVar "scope") PWild) (PVar "rest"))) (EBlock (DoLet false false (PVar "sx") (ERecordUpdate (EVar "sx") ((fa "sxSite" (EVar "loc"))))) (DoExpr (EMatch (EVar "kind") (arm (PCon "SKReturn" (PVar "implRef") (PVar "fullMono")) () (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "resolveSite") (EVar "sx")) (EVar "rpNames")) (EVar "name")) (EVar "tagRef")) (EVar "implRef")) (EVar "resultMono")) (EVar "fullMono")) (EVar "encl")) (EVar "loc")) (EVar "scope"))) (arm (PCon "SKAdmittedReturn" (PVar "ifaceRef") (PVar "implRef") (PVar "fullMono")) () (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "resolveAdmittedSite") (EVar "sx")) (EVar "name")) (EVar "ifaceRef")) (EVar "tagRef")) (EVar "implRef")) (EVar "fullMono")) (EVar "encl")) (EVar "scope"))) (arm (PCon "SKExactReturn" (PVar "implRef") (PVar "request")) () (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "resolveExactReturnSite") (EVar "sx")) (EVar "rpNames")) (EVar "name")) (EVar "tagRef")) (EVar "implRef")) (EVar "resultMono")) (EVar "request")) (EVar "encl")) (EVar "loc")) (EVar "scope"))) (arm (PCon "SKNumReturn" (PVar "predicate") (PVar "fullMono")) () (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "resolveNumLitSite") (EVar "sx")) (EVar "rpNames")) (EVar "name")) (EVar "tagRef")) (EVar "resultMono")) (EVar "fullMono")) (EVar "predicate")) (EVar "encl")) (EVar "loc")) (EVar "scope"))) (arm PWild () (ELit LUnit)))) (DoExpr (EApp (EApp (EApp (EVar "resolveSites") (EVar "sx")) (EVar "rpNames")) (EVar "rest")))))
-(DTypeSig false "resolveRLocalSites" (TyFun (TyCon "SiteCtx") (TyFun (TyApp (TyCon "List") (TyCon "PendingEntry")) (TyCon "Unit"))))
-(DFunDef false "resolveRLocalSites" ((PVar "_sx") (PList)) (ELit LUnit))
-(DFunDef false "resolveRLocalSites" ((PVar "sx") (PCons (PCon "PendingEntry" (PVar "name") (PVar "tagRef") (PVar "am") (PVar "encl") (PVar "kind") (PVar "loc") (PVar "scope") PWild) (PVar "rest"))) (EBlock (DoLet false false (PVar "sx") (ERecordUpdate (EVar "sx") ((fa "sxSite" (EVar "loc"))))) (DoExpr (EMatch (EVar "kind") (arm (PCon "SKRLocal" (PVar "sym") (PVar "forceLocal") (PVar "monos") (PVar "ifaces") (PVar "argVecs")) () (EIf (EVar "forceLocal") (EApp (EApp (EVar "setRef") (EVar "tagRef")) (EApp (EApp (EVar "RLocal") (EVar "sym")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "routesOfMonosTopV") (EVar "sx")) (EVar "encl")) (EVar "scope")) (EVar "monos")) (EVar "ifaces")) (EVar "argVecs")))) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "resolveRLocalSite") (EVar "sx")) (EVar "name")) (EVar "tagRef")) (EVar "am")) (EVar "encl")) (EVar "scope")) (EVar "sym")) (EVar "monos")) (EVar "ifaces")) (EVar "argVecs")))) (arm PWild () (ELit LUnit)))) (DoExpr (EApp (EApp (EVar "resolveRLocalSites") (EVar "sx")) (EVar "rest")))))
 (DTypeSig false "resolveArithSites" (TyFun (TyApp (TyCon "List") (TyTuple (TyApp (TyCon "Ref") (TyCon "Route")) (TyCon "Mono"))) (TyCon "Unit")))
 (DFunDef false "resolveArithSites" ((PList)) (ELit LUnit))
 (DFunDef false "resolveArithSites" ((PCons (PTuple (PVar "dref") (PVar "m")) (PVar "rest"))) (EBlock (DoExpr (EApp (EApp (EVar "resolveArithSite") (EVar "dref")) (EVar "m"))) (DoExpr (EApp (EVar "resolveArithSites") (EVar "rest")))))
@@ -852,7 +786,7 @@ evValueOf (EvRoutes rs) = EvMany !rs
 (DFunDef false "cutRanges" ((PVar "lo") (PVar "hi") (PList)) (EIf (EBinOp "<" (EVar "lo") (EVar "hi")) (EListLit (ETuple (EVar "lo") (EVar "hi"))) (EListLit)))
 (DFunDef false "cutRanges" ((PVar "lo") (PVar "hi") (PCons (PTuple (PVar "a") (PVar "b")) (PVar "rest"))) (EBinOp "++" (EIf (EBinOp ">" (EVar "a") (EVar "lo")) (EListLit (ETuple (EVar "lo") (EVar "a"))) (EListLit)) (EApp (EApp (EApp (EVar "cutRanges") (EApp (EApp (EVar "max") (EVar "lo")) (EVar "b"))) (EVar "hi")) (EVar "rest"))))
 (DTypeSig false "moduleStampOrder" (TyApp (TyCon "List") (TyCon "StampStep")))
-(DFunDef false "moduleStampOrder" () (EListLit (EVar "SSNumlitFloats") (EVar "SSReturnSites") (EVar "SSBinopSites") (EVar "SSUnopSites") (EVar "SSArithSites") (EVar "SSArgStamps") (EVar "SSRLocalSites") (EVar "SSRecDictApps") (EVar "SSDictApps") (EVar "SSMethodDicts")))
+(DFunDef false "moduleStampOrder" () (EListLit (EVar "SSNumlitFloats") (EVar "SSReturnSites") (EVar "SSBinopSites") (EVar "SSUnopSites") (EVar "SSArithSites") (EVar "SSArgStamps") (EVar "SSRecDictApps") (EVar "SSDictApps") (EVar "SSMethodDicts")))
 (DTypeSig false "isLiveSpan" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyCon "Bool"))))
 (DFunDef false "isLiveSpan" (PWild (PCon "None")) (EVar "False"))
 (DFunDef false "isLiveSpan" ((PVar "live") (PVar "loc")) (EApp (EApp (EVar "omHasKey") (EApp (EVar "locKey") (EVar "loc"))) (EVar "live")))
@@ -883,7 +817,6 @@ evValueOf (EvRoutes rs) = EvMany !rs
 (DFunDef false "runStampStep" ((PVar "stamp") (PVar "ctx") (PCon "SSUnopSites")) (EApp (EApp (EApp (EApp (EVar "stampEach") (EVar "stamp")) (ELam ((PVar "sx") (PVar "o")) (EApp (EApp (EApp (EVar "resolveOpSites") (EVar "sx")) (EVar "False")) (EApp (EVar "siteEntry") (EVar "o"))))) (EVar "GKUnopSite")) (EVar "ctx")))
 (DFunDef false "runStampStep" ((PVar "stamp") (PVar "ctx") (PCon "SSArithSites")) (EApp (EApp (EApp (EApp (EVar "stampEach") (EVar "stamp")) (ELam (PWild (PVar "o")) (EApp (EVar "resolveArithSites") (EApp (EVar "arithEntry") (EVar "o"))))) (EVar "GKArithSite")) (EVar "ctx")))
 (DFunDef false "runStampStep" ((PVar "stamp") (PVar "ctx") (PCon "SSArgStamps")) (EApp (EApp (EApp (EApp (EVar "stampEach") (EVar "stamp")) (ELam ((PVar "sx") (PVar "o")) (EApp (EApp (EVar "resolveArgStamps") (EVar "sx")) (EApp (EVar "siteEntry") (EVar "o"))))) (EVar "GKArgStamp")) (EVar "ctx")))
-(DFunDef false "runStampStep" ((PVar "stamp") (PVar "ctx") (PCon "SSRLocalSites")) (EApp (EApp (EApp (EApp (EVar "stampEach") (EVar "stamp")) (ELam ((PVar "sx") (PVar "o")) (EApp (EApp (EVar "resolveRLocalSites") (EVar "sx")) (EApp (EVar "siteEntry") (EVar "o"))))) (EVar "GKRLocalSite")) (EVar "ctx")))
 (DFunDef false "runStampStep" ((PVar "stamp") (PVar "ctx") (PCon "SSRecDictApps")) (EApp (EApp (EApp (EApp (EVar "stampEach") (EVar "stamp")) (ELam ((PVar "sx") (PVar "o")) (EApp (EApp (EVar "realizeRecDictApps") (EVar "sx")) (EApp (EVar "recDictAppEntry") (EVar "o"))))) (EVar "GKRecDictApp")) (EVar "ctx")))
 (DFunDef false "runStampStep" ((PVar "stamp") (PVar "ctx") (PCon "SSDictApps")) (EApp (EApp (EApp (EApp (EVar "stampEach") (EVar "stamp")) (ELam ((PVar "sx") (PVar "o")) (EApp (EApp (EVar "resolveDictApps") (EVar "sx")) (EApp (EVar "dictAppEntry") (EVar "o"))))) (EVar "GKDictApp")) (EVar "ctx")))
 (DFunDef false "runStampStep" ((PVar "stamp") (PVar "ctx") (PCon "SSMethodDicts")) (EApp (EApp (EApp (EApp (EVar "stampEach") (EVar "stamp")) (ELam ((PVar "sx") (PVar "o")) (EApp (EApp (EVar "resolveMethodDicts") (EVar "sx")) (EApp (EVar "methodDictEntry") (EVar "o"))))) (EVar "GKMethodDict")) (EVar "ctx")))
@@ -947,10 +880,10 @@ evValueOf (EvRoutes rs) = EvMany !rs
 (DUse false (UseGroup ("types" "tc_mono") ((mem "monoUnboundIds" false) (mem "resultAfterArrows" false))))
 (DUse false (UseGroup ("support" "util") ((mem "anyList" false) (mem "dedupBy" false) (mem "filterList" false) (mem "isEmptyL" false) (mem "joinWith" false) (mem "lenKey" false) (mem "listLen" false) (mem "reverseL" false))))
 (DUse false (UseGroup ("types" "tc_occurrence") ((mem "evIdModule" false))))
-(DUse false (UseGroup ("types" "tc_solve") ((mem "arithEntry" false) (mem "currentModuleMarks" false) (mem "dictAppEntry" false) (mem "goalKindName" false) (mem "goalKindTag" false) (mem "goalMonos" false) (mem "goalsOfKindIn" false) (mem "goalsSince" false) (mem "methodDictEntry" false) (mem "recDictAppEntry" false) (mem "refileDeterminedRows" false) (mem "returnPosMethodNames" false) (mem "routesOfMonosTopV" false) (mem "siteEntry" false))))
+(DUse false (UseGroup ("types" "tc_solve") ((mem "arithEntry" false) (mem "currentModuleMarks" false) (mem "dictAppEntry" false) (mem "goalKindName" false) (mem "goalKindTag" false) (mem "goalMonos" false) (mem "goalsOfKindIn" false) (mem "goalsSince" false) (mem "methodDictEntry" false) (mem "recDictAppEntry" false) (mem "refileDeterminedRows" false) (mem "returnPosMethodNames" false) (mem "siteEntry" false))))
 (DUse false (UseGroup ("types" "tc_state") ((mem "blankModuleCtx" false) (mem "enterStampCtx" false) (mem "moduleCtxFrom" false) (mem "moduleWindow" false) (mem "wMark" false) (mem "wWindow" false))))
 (DUse false (UseGroup ("types" "tc_solve_check") ((mem "defaultLiveNumRoots" false) (mem "undeterminedVectorVerdict" false))))
-(DUse false (UseGroup ("types" "tc_shadow") ((mem "checkAdmittedOccObls" false) (mem "resolveRLocalSite" false))))
+(DUse false (UseGroup ("types" "tc_shadow") ((mem "checkAdmittedOccObls" false))))
 (DUse false (UseGroup ("types" "tc_groups") ((mem "nestedRequireGoals" false))))
 (DUse false (UseGroup ("types" "tc_diag_text") ((mem "locGoalKey" false) (mem "locKey" false))))
 (DUse false (UseGroup ("list") ((mem "sortOn" false))))
@@ -998,9 +931,6 @@ evValueOf (EvRoutes rs) = EvMany !rs
 (DTypeSig false "resolveSites" (TyFun (TyCon "SiteCtx") (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyApp (TyCon "List") (TyCon "PendingEntry")) (TyCon "Unit")))))
 (DFunDef false "resolveSites" ((PVar "_sx") PWild (PList)) (ELit LUnit))
 (DFunDef false "resolveSites" ((PVar "sx") (PVar "rpNames") (PCons (PCon "PendingEntry" (PVar "name") (PVar "tagRef") (PVar "resultMono") (PVar "encl") (PVar "kind") (PVar "loc") (PVar "scope") PWild) (PVar "rest"))) (EBlock (DoLet false false (PVar "sx") (ERecordUpdate (EVar "sx") ((fa "sxSite" (EVar "loc"))))) (DoExpr (EMatch (EVar "kind") (arm (PCon "SKReturn" (PVar "implRef") (PVar "fullMono")) () (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "resolveSite") (EVar "sx")) (EVar "rpNames")) (EVar "name")) (EVar "tagRef")) (EVar "implRef")) (EVar "resultMono")) (EVar "fullMono")) (EVar "encl")) (EVar "loc")) (EVar "scope"))) (arm (PCon "SKAdmittedReturn" (PVar "ifaceRef") (PVar "implRef") (PVar "fullMono")) () (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "resolveAdmittedSite") (EVar "sx")) (EVar "name")) (EVar "ifaceRef")) (EVar "tagRef")) (EVar "implRef")) (EVar "fullMono")) (EVar "encl")) (EVar "scope"))) (arm (PCon "SKExactReturn" (PVar "implRef") (PVar "request")) () (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "resolveExactReturnSite") (EVar "sx")) (EVar "rpNames")) (EVar "name")) (EVar "tagRef")) (EVar "implRef")) (EVar "resultMono")) (EVar "request")) (EVar "encl")) (EVar "loc")) (EVar "scope"))) (arm (PCon "SKNumReturn" (PVar "predicate") (PVar "fullMono")) () (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "resolveNumLitSite") (EVar "sx")) (EVar "rpNames")) (EVar "name")) (EVar "tagRef")) (EVar "resultMono")) (EVar "fullMono")) (EVar "predicate")) (EVar "encl")) (EVar "loc")) (EVar "scope"))) (arm PWild () (ELit LUnit)))) (DoExpr (EApp (EApp (EApp (EVar "resolveSites") (EVar "sx")) (EVar "rpNames")) (EVar "rest")))))
-(DTypeSig false "resolveRLocalSites" (TyFun (TyCon "SiteCtx") (TyFun (TyApp (TyCon "List") (TyCon "PendingEntry")) (TyCon "Unit"))))
-(DFunDef false "resolveRLocalSites" ((PVar "_sx") (PList)) (ELit LUnit))
-(DFunDef false "resolveRLocalSites" ((PVar "sx") (PCons (PCon "PendingEntry" (PVar "name") (PVar "tagRef") (PVar "am") (PVar "encl") (PVar "kind") (PVar "loc") (PVar "scope") PWild) (PVar "rest"))) (EBlock (DoLet false false (PVar "sx") (ERecordUpdate (EVar "sx") ((fa "sxSite" (EVar "loc"))))) (DoExpr (EMatch (EVar "kind") (arm (PCon "SKRLocal" (PVar "sym") (PVar "forceLocal") (PVar "monos") (PVar "ifaces") (PVar "argVecs")) () (EIf (EVar "forceLocal") (EApp (EApp (EVar "setRef") (EVar "tagRef")) (EApp (EApp (EVar "RLocal") (EVar "sym")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "routesOfMonosTopV") (EVar "sx")) (EVar "encl")) (EVar "scope")) (EVar "monos")) (EVar "ifaces")) (EVar "argVecs")))) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "resolveRLocalSite") (EVar "sx")) (EVar "name")) (EVar "tagRef")) (EVar "am")) (EVar "encl")) (EVar "scope")) (EVar "sym")) (EVar "monos")) (EVar "ifaces")) (EVar "argVecs")))) (arm PWild () (ELit LUnit)))) (DoExpr (EApp (EApp (EVar "resolveRLocalSites") (EVar "sx")) (EVar "rest")))))
 (DTypeSig false "resolveArithSites" (TyFun (TyApp (TyCon "List") (TyTuple (TyApp (TyCon "Ref") (TyCon "Route")) (TyCon "Mono"))) (TyCon "Unit")))
 (DFunDef false "resolveArithSites" ((PList)) (ELit LUnit))
 (DFunDef false "resolveArithSites" ((PCons (PTuple (PVar "dref") (PVar "m")) (PVar "rest"))) (EBlock (DoExpr (EApp (EApp (EVar "resolveArithSite") (EVar "dref")) (EVar "m"))) (DoExpr (EApp (EVar "resolveArithSites") (EVar "rest")))))
@@ -1020,7 +950,7 @@ evValueOf (EvRoutes rs) = EvMany !rs
 (DFunDef false "cutRanges" ((PVar "lo") (PVar "hi") (PList)) (EIf (EBinOp "<" (EVar "lo") (EVar "hi")) (EListLit (ETuple (EVar "lo") (EVar "hi"))) (EListLit)))
 (DFunDef false "cutRanges" ((PVar "lo") (PVar "hi") (PCons (PTuple (PVar "a") (PVar "b")) (PVar "rest"))) (EBinOp "++" (EIf (EBinOp ">" (EVar "a") (EVar "lo")) (EListLit (ETuple (EVar "lo") (EVar "a"))) (EListLit)) (EApp (EApp (EApp (EVar "cutRanges") (EApp (EApp (EMethodRef "max") (EVar "lo")) (EVar "b"))) (EVar "hi")) (EVar "rest"))))
 (DTypeSig false "moduleStampOrder" (TyApp (TyCon "List") (TyCon "StampStep")))
-(DFunDef false "moduleStampOrder" () (EListLit (EVar "SSNumlitFloats") (EVar "SSReturnSites") (EVar "SSBinopSites") (EVar "SSUnopSites") (EVar "SSArithSites") (EVar "SSArgStamps") (EVar "SSRLocalSites") (EVar "SSRecDictApps") (EVar "SSDictApps") (EVar "SSMethodDicts")))
+(DFunDef false "moduleStampOrder" () (EListLit (EVar "SSNumlitFloats") (EVar "SSReturnSites") (EVar "SSBinopSites") (EVar "SSUnopSites") (EVar "SSArithSites") (EVar "SSArgStamps") (EVar "SSRecDictApps") (EVar "SSDictApps") (EVar "SSMethodDicts")))
 (DTypeSig false "isLiveSpan" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyCon "Bool"))))
 (DFunDef false "isLiveSpan" (PWild (PCon "None")) (EVar "False"))
 (DFunDef false "isLiveSpan" ((PVar "live") (PVar "loc")) (EApp (EApp (EVar "omHasKey") (EApp (EVar "locKey") (EVar "loc"))) (EVar "live")))
@@ -1051,7 +981,6 @@ evValueOf (EvRoutes rs) = EvMany !rs
 (DFunDef false "runStampStep" ((PVar "stamp") (PVar "ctx") (PCon "SSUnopSites")) (EApp (EApp (EApp (EApp (EVar "stampEach") (EVar "stamp")) (ELam ((PVar "sx") (PVar "o")) (EApp (EApp (EApp (EVar "resolveOpSites") (EVar "sx")) (EVar "False")) (EApp (EVar "siteEntry") (EVar "o"))))) (EVar "GKUnopSite")) (EVar "ctx")))
 (DFunDef false "runStampStep" ((PVar "stamp") (PVar "ctx") (PCon "SSArithSites")) (EApp (EApp (EApp (EApp (EVar "stampEach") (EVar "stamp")) (ELam (PWild (PVar "o")) (EApp (EVar "resolveArithSites") (EApp (EVar "arithEntry") (EVar "o"))))) (EVar "GKArithSite")) (EVar "ctx")))
 (DFunDef false "runStampStep" ((PVar "stamp") (PVar "ctx") (PCon "SSArgStamps")) (EApp (EApp (EApp (EApp (EVar "stampEach") (EVar "stamp")) (ELam ((PVar "sx") (PVar "o")) (EApp (EApp (EVar "resolveArgStamps") (EVar "sx")) (EApp (EVar "siteEntry") (EVar "o"))))) (EVar "GKArgStamp")) (EVar "ctx")))
-(DFunDef false "runStampStep" ((PVar "stamp") (PVar "ctx") (PCon "SSRLocalSites")) (EApp (EApp (EApp (EApp (EVar "stampEach") (EVar "stamp")) (ELam ((PVar "sx") (PVar "o")) (EApp (EApp (EVar "resolveRLocalSites") (EVar "sx")) (EApp (EVar "siteEntry") (EVar "o"))))) (EVar "GKRLocalSite")) (EVar "ctx")))
 (DFunDef false "runStampStep" ((PVar "stamp") (PVar "ctx") (PCon "SSRecDictApps")) (EApp (EApp (EApp (EApp (EVar "stampEach") (EVar "stamp")) (ELam ((PVar "sx") (PVar "o")) (EApp (EApp (EVar "realizeRecDictApps") (EVar "sx")) (EApp (EVar "recDictAppEntry") (EVar "o"))))) (EVar "GKRecDictApp")) (EVar "ctx")))
 (DFunDef false "runStampStep" ((PVar "stamp") (PVar "ctx") (PCon "SSDictApps")) (EApp (EApp (EApp (EApp (EVar "stampEach") (EVar "stamp")) (ELam ((PVar "sx") (PVar "o")) (EApp (EApp (EVar "resolveDictApps") (EVar "sx")) (EApp (EVar "dictAppEntry") (EVar "o"))))) (EVar "GKDictApp")) (EVar "ctx")))
 (DFunDef false "runStampStep" ((PVar "stamp") (PVar "ctx") (PCon "SSMethodDicts")) (EApp (EApp (EApp (EApp (EVar "stampEach") (EVar "stamp")) (ELam ((PVar "sx") (PVar "o")) (EApp (EApp (EVar "resolveMethodDicts") (EVar "sx")) (EApp (EVar "methodDictEntry") (EVar "o"))))) (EVar "GKMethodDict")) (EVar "ctx")))

@@ -2,7 +2,6 @@ frontend.ast
 frontend.ast_walk
 frontend.desugar
 frontend.exhaust
-frontend.marker
 frontend.name_scope
 frontend.resolve
 frontend.visibility

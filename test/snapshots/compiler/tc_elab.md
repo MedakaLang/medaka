@@ -1,5 +1,5 @@
 # META
-source_lines=2044
+source_lines=2030
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_elab: dict-passing elaboration (`dictPass`), the grant rewrite (`grantWholeDomain`),
@@ -382,14 +382,9 @@ resolveArgStamps sx ((PendingEntry name tagRef am encl kind loc scope _) :: rest
 -- tag` narrows to the FIRST impl (eval's hasTag matches the head `t`).  `keyForSite`
 -- (inside entailInst) upgrades to the canonical full-type impl key so eval's hasTag
 -- matches the right impl's `k`.  No collision → bare head, unchanged.
--- tagRef is NOT always RNone-seeded: rewriteArgScoped (~7438) seeds a standalone-shadow
--- arg site to `RLocal <sym> []`.  At an `EKArg` site, `resolveRLocalSites` leaves that
--- importer seed untouched only for an ungrounded receiver or a grounded receiver with a
--- visible impl; a no-impl grounded receiver is restamped `RLocal`.  So the pre-S3c None
--- arm's `()` was load-bearing: it PRESERVED the seed until that receiver decision.  For
--- EKArg `entail` yields RNone ONLY from its fallback (assum→RDict,
--- inst→RKey), so guarding the stamp on RNone reproduces that do-nothing None arm exactly
--- and never clobbers an RLocal seed.  implRef is []-seeded everywhere (every EMethodAt
+-- For EKArg `entail` yields RNone ONLY from its fallback (assum→RDict, inst→RKey), so
+-- guarding the stamp on RNone reproduces the pre-S3c do-nothing None arm exactly and
+-- never clobbers a route a cell already carries.  implRef is []-seeded everywhere (every EMethodAt
 -- construction — 7313/7355/7356/7438/7441/7443 — uses `(Ref [])`, and only this resolver
 -- ever writes an arg-site's implRef), so []-over-[] needs no guard (matches resolveSite).
 resolveArgStamp : SiteCtx ->
@@ -427,10 +422,6 @@ resolveArgStamp sx name tagRef implRef am fullMono omitted encl _origin scope =
 -- head tycon (Pair Int Bool vs Pair Bool Int) route to distinct keys; eval's
 -- narrowMethod then matches the right VTypedImpl by its key field.  No selected
 -- row → no route (`RNone`).
--- C5 NOTE: standalone-shadow RLocal routing is NOT done here — a return-position
--- site keys off the RESULT mono (`isEmpty`'s `Bool`), which never names the receiver's
--- impl, so this gate would mis-route every shadow method.  RLocal is stamped by the
--- arg-position resolveRLocalSites (keyed on the RECEIVER mono) AFTER resolveSites.
 export
 resolveSite : SiteCtx ->
   OrdMap Unit ->
@@ -447,14 +438,9 @@ resolveSite : SiteCtx ->
 -- `(primaryRoute, elementRoutes)`; stamp them into (tagRef, implRef).  Reproduces the
 -- pre-S3b arm-by-arm body: assum → `(RDictFwd/RDict, [])`, inst → `(RKey key [],
 -- selected-row prerequisite routes)`, fallback → `(RNone, [])`.
--- tagRef is NOT always RNone-seeded: a P0-18 standalone-shadow site seeds it to
--- `RLocal <sym> []` at rewriteArgScoped (~7438).  A return-position standalone value
--- shadow is then force-stamped `RLocal` by `resolveRLocalSites`; an argument-position
--- importer shadow is the separate receiver-sensitive case described at `resolveArgStamp`.
--- The pre-S3b None arm's `()` was load-bearing: it PRESERVED that RLocal seed.  For
--- EKReturn `entail` yields RNone ONLY from its fallback (assum→RDict/RDictFwd, inst→RKey),
--- so guarding the stamp on RNone reproduces that do-nothing None arm exactly and never
--- clobbers an RLocal seed.  implRef is []-seeded everywhere, so []-over-[] needs no guard.
+-- For EKReturn `entail` yields RNone ONLY from its fallback (assum→RDict/RDictFwd,
+-- inst→RKey), so guarding the stamp on RNone reproduces the pre-S3b do-nothing None arm
+-- exactly and never clobbers a route a cell already carries.  implRef is []-seeded everywhere, so []-over-[] needs no guard.
 resolveSite sx rpNames name tagRef implRef resultMono fullMono encl _origin scope =
   let (route, routes) =
     entail

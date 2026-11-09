@@ -1,9 +1,9 @@
 -- Tests of `types.tc_grants`'s own API: grant order and the grants a use records
--- (`grantOrder`, `recordGrantOcc`, `recordStandaloneGrantOcc`, `markSourceless`), the file-bound
+-- (`grantOrder`, `recordGrantOcc`, `markSourceless`), the file-bound
 -- values (`narrowFileAtom`, `hasFileBoundValue`, `fileBodyLoc`, `fileBoundSite`, `fileValueKey`,
 -- `recordFileBound`, `recordClauseFileBound`, `recordValueFileBound`), the method grants an
 -- interface records (`recordMethodGrants`), and the small projections the grant rows read
--- (`evOrdinal`, `spineHeadEv`, `appSpineArgCount`, `clausesAt`, `clausesOf`).  Each test builds the
+-- (`evOrdinal`, `appSpineArgCount`, `clausesAt`, `clausesOf`).  Each test builds the
 -- module record, group record and tables it reads; none reaches the inference recursion.  The
 -- fixtures shared with the effect tests are read from `tc_effects_test`.
 
@@ -48,11 +48,9 @@ import types.tc_grants.{
   recordFileBound,
   recordGrantOcc,
   recordMethodGrants,
-  recordStandaloneGrantOcc,
   recordTopGrants,
   recordValueFileBound,
   registerLocalGrants,
-  spineHeadEv,
 }
 import types.tc_effects_test.{
   arrowOver,
@@ -69,19 +67,6 @@ test "the ordinal of an evidence id is its index" = expectAll [
   expectEqual 7 (evOrdinal (EvId "m" 7)),
   expectEqual 0 (evOrdinal (EvId "other" 0)),
 ]
-
-test "an application spine's head is the method occurrence under any located or applied wrapper" =
-  let ev = EvId "m" 4
-  let head = EMethodAt "size" "" ev
-  expectAll [
-    expectEqual (Some 4) (map evOrdinal (spineHeadEv head)),
-    expectEqual
-      (Some 4)
-      (map
-        evOrdinal
-        (spineHeadEv (ELoc here (EApp (EApp head (EVar "x")) (EVar "y"))))),
-    expectEqual None (map evOrdinal (spineHeadEv (EApp (EVar "f") (EVar "x")))),
-  ]
 
 test "a spine's argument count is the applications under located, annotated and do wrappers" =
   let f = EVar "f"
@@ -153,14 +138,6 @@ test "a use whose scheme quantifies no authority records nothing" =
   let ev = EvId "probe" 5
   recordGrantOcc m "f" ev (twoGrantScheme []) []
   expectEqual None (map (o => o.goCallee) (grantOccOf m.mcGraph ev))
-
-test "a method occurrence typed as the standalone it shadows records the standalone's arity" =
-  let m = scoped ()
-  let ev = EvId "probe" 6
-  recordStandaloneGrantOcc m "size" ev (twoGrantScheme [1, 2]) [] 2
-  expectEqual
-    (Some (True, Some 2))
-    (map (o => (o.goStandalone, o.goTrailing)) (grantOccOf m.mcGraph ev))
 
 test "an authority variable marked sourceless is in the graph's sourceless table" =
   let gctx = probeGraphCtx ()
@@ -354,7 +331,6 @@ grantingGraph _ =
     msMarkSharedNames = [],
     msGraphShadowNames = [],
     msArgNames = [],
-    msCoreShadowMap = [],
     msBareDictNames = [],
     msUnits = [],
     msScopeClass = _ _ => ScopeOther,
