@@ -21,7 +21,7 @@
 -- or it is the enclosing definition, the finding is reported without a fix.
 --
 -- Rows are compiled once per process, on first use; a rule module holds its
--- compiled rows in a top-level value, so a run with no hint rule active never
+-- compiled rows in an explicit memo, so a run with no hint rule active never
 -- parses one.  A row that does not compile panics there, and
 -- `lint_hints_test.mdk` compiles every registered row.
 

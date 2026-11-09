@@ -1,5 +1,5 @@
 # META
-source_lines=71
+source_lines=82
 stages=DESUGAR,MARK
 # SOURCE
 -- lint rule rule-not-eq: a negated equality `not (a == b)` / `not (a /= b)`; prefer the operator.
@@ -9,12 +9,15 @@ import tools.lint_core.{
   Applicability(..),
   Category(..),
   Fixability(..),
+  Memo,
   Need(..),
   Ratchet(..),
   Rule,
   RuleMeta(..),
   Scope(..),
   mkVisitorRule,
+  memoGet,
+  memoNew,
 }
 import tools.lint_hints.{
   Hint,
@@ -43,7 +46,15 @@ rule =
       needs = [NeedsScopes, NeedsWildIndex],
     }
     (idx path facts pos decls =>
-      hintVisitors ruleNameNotEq SevWarning hints idx path facts pos decls)
+      hintVisitors
+        ruleNameNotEq
+        SevWarning
+        (memoGet hints)
+        idx
+        path
+        facts
+        pos
+        decls)
     None
 
 -- ── rule: not-eq ──────────────────────────────────────────────────────────────
@@ -71,27 +82,27 @@ hintRows = [
   },
 ]
 
-hints : List Hint
-hints = compileHints hintRows
+hints : Memo (List Hint)
+hints = memoNew (_ => compileHints hintRows)
 # DESUGAR
 (DUse false (UseGroup ("driver" "diagnostics") ((mem "Severity" true))))
-(DUse false (UseGroup ("tools" "lint_core") ((mem "Applicability" true) (mem "Category" true) (mem "Fixability" true) (mem "Need" true) (mem "Ratchet" true) (mem "Rule" false) (mem "RuleMeta" true) (mem "Scope" true) (mem "mkVisitorRule" false))))
+(DUse false (UseGroup ("tools" "lint_core") ((mem "Applicability" true) (mem "Category" true) (mem "Fixability" true) (mem "Memo" false) (mem "Need" true) (mem "Ratchet" true) (mem "Rule" false) (mem "RuleMeta" true) (mem "Scope" true) (mem "mkVisitorRule" false) (mem "memoGet" false) (mem "memoNew" false))))
 (DUse false (UseGroup ("tools" "lint_hints") ((mem "Hint" false) (mem "HintCond" true) (mem "HintRow" true) (mem "compileHints" false) (mem "hintVisitors" false))))
 (DUse false (UseGroup ("tools" "lint_shared") ((mem "ruleNameNotEq" false))))
 (DTypeSig true "rule" (TyCon "Rule"))
-(DFunDef false "rule" () (EApp (EApp (EApp (EVar "mkVisitorRule") (ERecordCreate "RuleMeta" ((fa "name" (EVar "ruleNameNotEq")) (fa "summary" (ELit (LString "negated equality `not (a == b)` / `not (a /= b)`. Prefer `a /= b` / `a == b`"))) (fa "doc" (ELit (LString "A negated equality test has a direct operator.\n\nBefore:\n  not (a == b)\nAfter:\n  a /= b"))) (fa "category" (EVar "Style")) (fa "scope" (EVar "Universal")) (fa "ratchet" (EVar "Gated")) (fa "defaultSeverity" (EVar "SevWarning")) (fa "fixability" (EVar "Fixable")) (fa "needs" (EListLit (EVar "NeedsScopes") (EVar "NeedsWildIndex")))))) (ELam ((PVar "idx") (PVar "path") (PVar "facts") (PVar "pos") (PVar "decls")) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "hintVisitors") (EVar "ruleNameNotEq")) (EVar "SevWarning")) (EVar "hints")) (EVar "idx")) (EVar "path")) (EVar "facts")) (EVar "pos")) (EVar "decls")))) (EVar "None")))
+(DFunDef false "rule" () (EApp (EApp (EApp (EVar "mkVisitorRule") (ERecordCreate "RuleMeta" ((fa "name" (EVar "ruleNameNotEq")) (fa "summary" (ELit (LString "negated equality `not (a == b)` / `not (a /= b)`. Prefer `a /= b` / `a == b`"))) (fa "doc" (ELit (LString "A negated equality test has a direct operator.\n\nBefore:\n  not (a == b)\nAfter:\n  a /= b"))) (fa "category" (EVar "Style")) (fa "scope" (EVar "Universal")) (fa "ratchet" (EVar "Gated")) (fa "defaultSeverity" (EVar "SevWarning")) (fa "fixability" (EVar "Fixable")) (fa "needs" (EListLit (EVar "NeedsScopes") (EVar "NeedsWildIndex")))))) (ELam ((PVar "idx") (PVar "path") (PVar "facts") (PVar "pos") (PVar "decls")) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "hintVisitors") (EVar "ruleNameNotEq")) (EVar "SevWarning")) (EApp (EVar "memoGet") (EVar "hints"))) (EVar "idx")) (EVar "path")) (EVar "facts")) (EVar "pos")) (EVar "decls")))) (EVar "None")))
 (DTypeSig true "hintRows" (TyApp (TyCon "List") (TyCon "HintRow")))
 (DFunDef false "hintRows" () (EListLit (ERecordCreate "HintRow" ((fa "rowText" (ELit (LString "not (a == b) ==> a /= b"))) (fa "rowMessage" (ELit (LString "negated equality"))) (fa "rowFix" (ELit (LString "use the operator"))) (fa "rowApplicability" (EVar "Safe")) (fa "rowConds" (EListLit (EApp (EVar "NotInDefOf") (EListLit (ELit (LString "==")) (ELit (LString "/=")))))))) (ERecordCreate "HintRow" ((fa "rowText" (ELit (LString "not (a /= b) ==> a == b"))) (fa "rowMessage" (ELit (LString "negated equality"))) (fa "rowFix" (ELit (LString "use the operator"))) (fa "rowApplicability" (EVar "Safe")) (fa "rowConds" (EListLit (EApp (EVar "NotInDefOf") (EListLit (ELit (LString "==")) (ELit (LString "/="))))))))))
-(DTypeSig false "hints" (TyApp (TyCon "List") (TyCon "Hint")))
-(DFunDef false "hints" () (EApp (EVar "compileHints") (EVar "hintRows")))
+(DTypeSig false "hints" (TyApp (TyCon "Memo") (TyApp (TyCon "List") (TyCon "Hint"))))
+(DFunDef false "hints" () (EApp (EVar "memoNew") (ELam (PWild) (EApp (EVar "compileHints") (EVar "hintRows")))))
 # MARK
 (DUse false (UseGroup ("driver" "diagnostics") ((mem "Severity" true))))
-(DUse false (UseGroup ("tools" "lint_core") ((mem "Applicability" true) (mem "Category" true) (mem "Fixability" true) (mem "Need" true) (mem "Ratchet" true) (mem "Rule" false) (mem "RuleMeta" true) (mem "Scope" true) (mem "mkVisitorRule" false))))
+(DUse false (UseGroup ("tools" "lint_core") ((mem "Applicability" true) (mem "Category" true) (mem "Fixability" true) (mem "Memo" false) (mem "Need" true) (mem "Ratchet" true) (mem "Rule" false) (mem "RuleMeta" true) (mem "Scope" true) (mem "mkVisitorRule" false) (mem "memoGet" false) (mem "memoNew" false))))
 (DUse false (UseGroup ("tools" "lint_hints") ((mem "Hint" false) (mem "HintCond" true) (mem "HintRow" true) (mem "compileHints" false) (mem "hintVisitors" false))))
 (DUse false (UseGroup ("tools" "lint_shared") ((mem "ruleNameNotEq" false))))
 (DTypeSig true "rule" (TyCon "Rule"))
-(DFunDef false "rule" () (EApp (EApp (EApp (EVar "mkVisitorRule") (ERecordCreate "RuleMeta" ((fa "name" (EVar "ruleNameNotEq")) (fa "summary" (ELit (LString "negated equality `not (a == b)` / `not (a /= b)`. Prefer `a /= b` / `a == b`"))) (fa "doc" (ELit (LString "A negated equality test has a direct operator.\n\nBefore:\n  not (a == b)\nAfter:\n  a /= b"))) (fa "category" (EVar "Style")) (fa "scope" (EVar "Universal")) (fa "ratchet" (EVar "Gated")) (fa "defaultSeverity" (EVar "SevWarning")) (fa "fixability" (EVar "Fixable")) (fa "needs" (EListLit (EVar "NeedsScopes") (EVar "NeedsWildIndex")))))) (ELam ((PVar "idx") (PVar "path") (PVar "facts") (PVar "pos") (PVar "decls")) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "hintVisitors") (EVar "ruleNameNotEq")) (EVar "SevWarning")) (EVar "hints")) (EVar "idx")) (EVar "path")) (EVar "facts")) (EVar "pos")) (EVar "decls")))) (EVar "None")))
+(DFunDef false "rule" () (EApp (EApp (EApp (EVar "mkVisitorRule") (ERecordCreate "RuleMeta" ((fa "name" (EVar "ruleNameNotEq")) (fa "summary" (ELit (LString "negated equality `not (a == b)` / `not (a /= b)`. Prefer `a /= b` / `a == b`"))) (fa "doc" (ELit (LString "A negated equality test has a direct operator.\n\nBefore:\n  not (a == b)\nAfter:\n  a /= b"))) (fa "category" (EVar "Style")) (fa "scope" (EVar "Universal")) (fa "ratchet" (EVar "Gated")) (fa "defaultSeverity" (EVar "SevWarning")) (fa "fixability" (EVar "Fixable")) (fa "needs" (EListLit (EVar "NeedsScopes") (EVar "NeedsWildIndex")))))) (ELam ((PVar "idx") (PVar "path") (PVar "facts") (PVar "pos") (PVar "decls")) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "hintVisitors") (EVar "ruleNameNotEq")) (EVar "SevWarning")) (EApp (EVar "memoGet") (EVar "hints"))) (EVar "idx")) (EVar "path")) (EVar "facts")) (EVar "pos")) (EVar "decls")))) (EVar "None")))
 (DTypeSig true "hintRows" (TyApp (TyCon "List") (TyCon "HintRow")))
 (DFunDef false "hintRows" () (EListLit (ERecordCreate "HintRow" ((fa "rowText" (ELit (LString "not (a == b) ==> a /= b"))) (fa "rowMessage" (ELit (LString "negated equality"))) (fa "rowFix" (ELit (LString "use the operator"))) (fa "rowApplicability" (EVar "Safe")) (fa "rowConds" (EListLit (EApp (EVar "NotInDefOf") (EListLit (ELit (LString "==")) (ELit (LString "/=")))))))) (ERecordCreate "HintRow" ((fa "rowText" (ELit (LString "not (a /= b) ==> a == b"))) (fa "rowMessage" (ELit (LString "negated equality"))) (fa "rowFix" (ELit (LString "use the operator"))) (fa "rowApplicability" (EVar "Safe")) (fa "rowConds" (EListLit (EApp (EVar "NotInDefOf") (EListLit (ELit (LString "==")) (ELit (LString "/="))))))))))
-(DTypeSig false "hints" (TyApp (TyCon "List") (TyCon "Hint")))
-(DFunDef false "hints" () (EApp (EVar "compileHints") (EVar "hintRows")))
+(DTypeSig false "hints" (TyApp (TyCon "Memo") (TyApp (TyCon "List") (TyCon "Hint"))))
+(DFunDef false "hints" () (EApp (EVar "memoNew") (ELam (PWild) (EApp (EVar "compileHints") (EVar "hintRows")))))

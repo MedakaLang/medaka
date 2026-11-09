@@ -5,12 +5,15 @@ import tools.lint_core.{
   Applicability(..),
   Category(..),
   Fixability(..),
+  Memo,
   Need(..),
   Ratchet(..),
   Rule,
   RuleMeta(..),
   Scope(..),
   mkVisitorRule,
+  memoGet,
+  memoNew,
 }
 import tools.lint_hints.{
   Hint,
@@ -42,7 +45,7 @@ rule =
       hintVisitors
         ruleNameFuseListPipeline
         SevWarning
-        hints
+        (memoGet hints)
         idx
         path
         facts
@@ -175,5 +178,5 @@ hintRows = [
   },
 ]
 
-hints : List Hint
-hints = compileHints hintRows
+hints : Memo (List Hint)
+hints = memoNew (_ => compileHints hintRows)

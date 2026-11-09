@@ -10,6 +10,7 @@ import frontend.ast.{Lit(..), Pat(..)}
 import frontend.exhaust.{
   Oracle,
   buildOracle,
+  builtinOracle,
   desugarPat,
   exhaustToLines,
   patHasRange,
@@ -23,10 +24,12 @@ import list.{sort}
 import path.{dirname, stem}
 import string.{endsWith, indexOf, lines, trim, unlines}
 import support.util.{joinWith}
+import support.ordmap.{omKeys, omLookup}
 import test.{
   Expectation,
   expectAll,
   expectAtLeast,
+  expectAtMost,
   expectEqual,
   expectNoFindings,
   expectNone,
@@ -61,6 +64,40 @@ check () = match fixtureFiles "test/exhaust_fixtures"
     ]
 
 test "exhaust: guard warnings match each fixture's .expected" = check ()
+
+readBuiltinOracle : Int -> Int -> Int
+readBuiltinOracle 0 found = found
+readBuiltinOracle n found =
+  let oracle = builtinOracle ()
+  readBuiltinOracle (n - 1) (found + (if oracle.scanOr then 1 else 0))
+
+test "the builtin oracle is shared without retaining user declarations" =
+  let first = builtinOracle ()
+  let user = buildOracle (parse "data Added = Extra Int\n")
+  let before = allocBytes ()
+  let reads = readBuiltinOracle 128 0
+  let allocated = allocBytes () - before
+  let again = builtinOracle ()
+  expectAll [
+    expectEqual ["()", "::", "False", "True", "[]"] (omKeys first.ctorArity),
+    expectEqual (Some 2) (omLookup "::" first.ctorArity),
+    expectEqual (Some 1) (omLookup "Extra" user.ctorArity),
+    expectNone (omLookup "Extra" again.ctorArity),
+    expectEqual 128 reads,
+    expectAtMost 16384.0 allocated,
+    expectNone
+      (map
+        (map renderWitness)
+        (usefulWitness first None [[PCon "True" []], [PCon "False" []]] 1)),
+    expectNone
+      (map
+        (map renderWitness)
+        (usefulWitness
+          again
+          None
+          [[PCon "[]" []], [PCon "::" [PWild, PWild]]]
+          1)),
+  ]
 
 -- ── or-patterns, read natively ────────────────────────────────────────────
 

@@ -6,6 +6,8 @@ bucketFor : String -> Map String (List (List Pat, Expr)) -> List (List Pat, Expr
 buildOracle : List Decl -> Oracle
 builtinArity : List (String, Int)
 builtinCtorType : List (String, TabKey)
+builtinOracle : Unit -> Oracle
+builtinOracleCache : Ref (Option Oracle)
 builtinTypeCtors : List (TabKey, List String)
 charsPrefixTuple : Array Char -> Bool
 charsSuffixUnder : Array Char -> Int -> Bool

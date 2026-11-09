@@ -9,10 +9,11 @@ import frontend.ast.{Decl(..), Expr}
 import frontend.parser.{parseResult}
 import tools.lint.{emptyStdlibIndex, lintParseSource, lintProgram}
 import tools.lint_core.{
-  Applicability(..), Ctx(..), Finding(..), Rule, findingFixOf
+  Applicability(..), Ctx(..), Finding(..), Rule, findingFixOf, memoNew, memoGet
 }
 import tools.lint_hints.{
-  HintCond(..), HintRow(..), compileHint, inOwnDefinition, matchHint
+  HintCond(..), HintRow(..), compileHint, compileHints, inOwnDefinition,
+  matchHint
 }
 import tools.lint_rule_double_reverse as DoubleReverse
 import tools.lint_rule_fuse_list_pipeline as FuseListPipeline
@@ -78,6 +79,21 @@ test "every registered row compiles" =
     (map
       (r => (r.rowText, expectOk (compiled r)))
       (NotEq.hintRows ++ DoubleReverse.hintRows ++ FuseListPipeline.hintRows))
+
+test "hint compilation waits for demand and shares its result" =
+  let compilations = Ref 0
+  let hints = memoNew (_ =>
+    compilations := !compilations + 1
+    compileHints [rowOf "reverse (reverse a) ==> a" []])
+  let before = !compilations
+  let first = memoGet hints
+  let second = memoGet hints
+  expectEach [
+    ("unused", expectEqual 0 before),
+    ("shared", expectEqual 1 !compilations),
+    ("first", expectEqual ["reverse"] (map (h => h.hintKey) first)),
+    ("again", expectEqual ["reverse"] (map (h => h.hintKey) second)),
+  ]
 
 test "a row that does not compile is an error, not a no-op" = expectEach [
   ("unbalanced bracket", expectErr (compiled (rowOf "not (a == b ==> a" []))),

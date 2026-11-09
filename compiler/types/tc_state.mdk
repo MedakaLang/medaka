@@ -35,7 +35,7 @@ import types.scopes.{
   DefaultBodyIdentity(..), ScopeCursor(..), ScopeOwner(..), ScopeStore
 }
 import types.scopes as Scopes
-import frontend.exhaust.{buildOracle, Oracle}
+import frontend.exhaust.{buildOracle, builtinOracle}
 import support.ordmap.{omEmpty, omInsert, OrdMap}
 import types.registry.{mregEmpty, regEmpty, spEmpty, spFromFloor}
 import types.runtime_types.{emptyBinderTypes}
@@ -933,13 +933,8 @@ blankModuleCtx : GraphCtx -> String -> ModuleCtx
 blankModuleCtx gctx mid =
   freshModuleCtx
     gctx
-    CheckRunSeed { crsOracle = emptyOracle, crsWarnings = [] }
+    CheckRunSeed { crsOracle = builtinOracle (), crsWarnings = [] }
     mid
-
--- Built once: a stamp context keeps no oracle, and building one per stamp is
--- counted by `exhaust.oracle` in the per-verb stage counts.
-emptyOracle : Oracle
-emptyOracle = buildOracle []
 
 -- The module-field partition, written once: every field of `ModuleCtx` and of its
 -- `ModuleCells` by class, each taken from the argument its class names (the cells field

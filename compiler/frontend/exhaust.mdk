@@ -172,6 +172,20 @@ public export data Oracle = Oracle {
   scanOr : Bool,
 }
 
+-- The declaration-free oracle is immutable and shared across graph drives.
+-- Construct it only when a blank typechecking context first needs it.
+builtinOracleCache : Ref (Option Oracle)
+builtinOracleCache = Ref None
+
+export
+builtinOracle : Unit -> Oracle
+builtinOracle () = match !builtinOracleCache
+  Some oracle => oracle
+  None =>
+    let oracle = buildOracle []
+    builtinOracleCache := Some oracle
+    oracle
+
 export
 buildOracle : List Decl -> Oracle
 buildOracle prog =

@@ -340,6 +340,7 @@ IMPLEMENTED or SUPERSEDED work, kept for provenance. Links inside these docs are
 | [`test-gap-analysis.md`](../archive/findings/qa-beta-2026-07-07/reports/test-gap-analysis.md) | Test-gap analysis (area: test-gap-analysis) | CLOSED RECORD |
 | [`tooling-cli.md`](../archive/findings/qa-beta-2026-07-07/reports/tooling-cli.md) | QA findings — tooling-cli | CLOSED RECORD |
 | [`type-system.md`](../archive/findings/qa-beta-2026-07-07/reports/type-system.md) | Type-system findings (adversarial QA, 2026-07-07) | CLOSED RECORD |
+| [`FINDINGS.md`](../archive/findings/startup-init/FINDINGS.md) | Demand-driven compiler startup (#4984) | — |
 
 ### archive/ (flat) — closed conformance audits/roadmaps + the Phase archive
 

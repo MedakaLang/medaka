@@ -16,7 +16,6 @@ emptyDeclEnvs : DeclEnvs
 emptyImplEnv : ImplEnv
 emptyImplUniverse : ImplUniverse
 emptyMethodEnv : MethodEnv
-emptyOracle : Oracle
 emptyShadowDicts : ShadowDicts
 emptySigVars : SigVars
 emptyTcConfig : TcConfig

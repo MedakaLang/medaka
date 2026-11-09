@@ -5,12 +5,15 @@ import tools.lint_core.{
   Applicability(..),
   Category(..),
   Fixability(..),
+  Memo,
   Need(..),
   Ratchet(..),
   Rule,
   RuleMeta(..),
   Scope(..),
   mkVisitorRule,
+  memoGet,
+  memoNew,
 }
 import tools.lint_hints.{
   Hint,
@@ -39,7 +42,15 @@ rule =
       needs = [NeedsScopes, NeedsWildIndex],
     }
     (idx path facts pos decls =>
-      hintVisitors ruleNameNotEq SevWarning hints idx path facts pos decls)
+      hintVisitors
+        ruleNameNotEq
+        SevWarning
+        (memoGet hints)
+        idx
+        path
+        facts
+        pos
+        decls)
     None
 
 -- ── rule: not-eq ──────────────────────────────────────────────────────────────
@@ -67,5 +78,5 @@ hintRows = [
   },
 ]
 
-hints : List Hint
-hints = compileHints hintRows
+hints : Memo (List Hint)
+hints = memoNew (_ => compileHints hintRows)
