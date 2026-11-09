@@ -1,0 +1,80 @@
+-- compiler/support/pinned_paths.mdk — the one reader of `test/pinned_paths.txt`.
+--
+-- Some files are byte-pinned: a golden or a hash names their exact bytes, so a
+-- verb that rewrites source (`lint --fix`, `fmt --write`, `codemod`) must leave
+-- them alone.  The pinned list is a repo-relative path per line; three verbs ask
+-- the same question of it, so the lookup and the refusal wording live here
+-- rather than beside any one of them.
+--
+-- The repo root is found by walking up from the target looking for
+-- `test/pinned_paths.txt`, not by `medaka.toml`: the list spans `compiler/`,
+-- `pds/`, `stdlib/` and more, and the nearest manifest is a sub-project's.
+--
+-- No argv and no verb names live here; flag vocabulary stays with each verb.
+
+import string.{lines, stripPrefix, trim}
+import support.path.{dirOf}
+import support.ordmap.{OrdMap, omEmpty, omFromNames, omHasKey}
+
+export
+pinnedListPath : String
+pinnedListPath = "test/pinned_paths.txt"
+
+-- One repo-relative path per non-blank line.  The file has no comment syntax.
+export
+parsePinnedList : String -> List String
+parsePinnedList text = filter (/= "") (map trim (lines text))
+
+pinnedSet : List String -> OrdMap Unit
+pinnedSet paths = omFromNames paths omEmpty
+
+-- Why the target is not rewritten, or `None` when it may be.  `target` must
+-- exist: a missing path comes back from `canonicalizePath` unchanged, so it is
+-- looked up as spelled.  A list that is present but unreadable refuses
+-- (fail closed).
+export
+pinnedRefusal : String -> <IO> Option String
+pinnedRefusal target =
+  let canon = canonicalizePath target
+  -- The Some arm reads a file, an effect an Option bind cannot carry.
+  -- lint-disable-next-line rule-passthrough-arm
+  match findRoot (parentDir canon)
+    None => None
+    Some root => match readFile "\{rootPrefix root}\{pinnedListPath}"
+      Err e => Some (unreadableMessage target e)
+      Ok text =>
+        let rel = relativeTo root canon
+        if omHasKey rel (pinnedSet (parsePinnedList text)) then
+          Some (pinnedMessage target)
+        else
+          None
+
+-- The directory holding `test/pinned_paths.txt`, walking up to `/`.
+findRoot : String -> <IO> Option String
+findRoot dir =
+  if fileExists "\{rootPrefix dir}\{pinnedListPath}" then
+    Some dir
+  else if dir == "/" then
+    None
+  else
+    findRoot (parentDir dir)
+
+-- `dirOf "/x"` is "", which stands for the root.
+parentDir : String -> String
+parentDir p = match dirOf p
+  "" => "/"
+  d => d
+
+rootPrefix : String -> String
+rootPrefix root = if root == "/" then "/" else "\{root}/"
+
+relativeTo : String -> String -> String
+relativeTo root canon = optionOr canon (stripPrefix (rootPrefix root) canon)
+
+pinnedMessage : String -> String
+pinnedMessage target =
+  "\{target} is byte-pinned (listed in \{pinnedListPath}) and was not rewritten. Edit it by hand, then re-pin it with test/pinned_paths.sh."
+
+unreadableMessage : String -> String -> String
+unreadableMessage target err =
+  "cannot read \{pinnedListPath} (\{err}), so \{target} was not rewritten. Fix the list, or edit the file by hand and re-pin it with test/pinned_paths.sh."

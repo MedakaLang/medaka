@@ -18,6 +18,7 @@ algorithm, the late-bound hooks seam (A6) and the process-wide counters (A7).
 | `scc.mdk` | Tarjan's strongly connected components, used to order top-level groups and effect equalities | `tarjanSCCs` |
 | `manifest.mdk` | Typed accessors for `medaka.toml`'s own schema; not in `stdlib/toml.mdk` on purpose | `packageName`, `packageVersion` |
 | `cli_targets.mdk` | The shared walk from a CLI path argument to the `.mdk` files a verb works on (lint, fmt, codemod, test, snapshot) | `expandLintTarget` |
+| `pinned_paths.mdk` | The one reader of `test/pinned_paths.txt`: whether a target is byte-pinned, and the shared refusal message | `pinnedRefusal`, `parsePinnedList` |
 | `sexp_value.mdk` | S-expression values, one rendering, a fail-closed reader | `renderSExp`, `parseSExp` |
 | `symbol_origin.mdk` | Where an emitter wrote or used a physical symbol, shared by both backends' symbol registries and the emit driver | `SymbolOrigin`, `placeOf` |
 | `diag_codes.mdk` | The closed `DiagCode` type: one constructor per live diagnostic code, its text, its family (`DiagKind`) and the inverse lookup | `DiagCode`, `codeText`, `codeOfText` |
@@ -50,7 +51,7 @@ counting on or off. Counting is on when `MEDAKA_STAGE_COUNTS` is non-empty; the 
 - `test/arch_boundaries_test.mdk`: layering, cells and the hooks reader allowlist.
 - `test/arch_goldens/hooks.golden` (`hooks.fields`), raised only with a `Hooks-Field:` commit trailer via `test/arch_ratchet.sh`.
 - `test/stage_counts_test.mdk` with `test/arch_goldens/stage_counts.golden`.
-- Module tests: `util_test.mdk`, `ordmap_test.mdk`, `scc_test.mdk`, `sexp_value_test.mdk`, `symbol_origin_test.mdk`, `diag_codes_test.mdk`.
+- Module tests: `util_test.mdk`, `ordmap_test.mdk`, `scc_test.mdk`, `sexp_value_test.mdk`, `symbol_origin_test.mdk`, `diag_codes_test.mdk`, `pinned_paths_test.mdk`.
 
 ## Where the design lives
 - `ARCHITECTURE.md` A6 and A7; `ARCHITECTURE-PLAYBOOK.md` decision D2 and the G2b row.
