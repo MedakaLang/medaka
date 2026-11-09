@@ -50,3 +50,4 @@ created; each had one recorded incident behind it.
   ceiling of 3.68 (zero headroom), so the worker refused correctly and bought nothing. Scope: perf-pin
   packets (sprint-families, "pass/IR-node migration"). Would land in: `sprint-packet` §3 (pin
   re-derivation). Expires: 2026-12-16.
+- **A fix round that adds logic (a new derivation rule, an exit-code path), not only comment or typo edits, gets one cheap re-read of that diff before the PR is armed.** First sighting: lint-followups, 2026-11-08, where F-review-1 added rule (iv) and the census exit-status path and landed unreviewed with a known `--write` truncation wart. Would land in: `sprint-orchestrator` end-of-sprint step 3 (fix round). Expires: 2026-12-20.
