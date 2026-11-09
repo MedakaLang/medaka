@@ -132,7 +132,7 @@ into every caller.
 - ⚠️ **Dispatch is OUTLINED, not inlined at the site.** Debugging a dispatch miscompile? **The arm you want is in
   `@mdk_disp_*`, not at the call site.** `test/diff_compiler_dispatch_shape_test.mdk` pins this — and pins that prelude
   bodies stay **program-independent**, the precondition for `prelude.o`.
-- ⚠️ **`soleImplDirect` is a live silent-miscompile hazard for anything CACHED.** A site may shortcut to a direct
+- ⚠️ **The `direct-sole-impl` Core pass (`compiler/ir/core_opt_devirt.mdk`) is a live silent-miscompile hazard for anything CACHED.** A site may shortcut to a direct
   call when a method has exactly **one** impl — true of the prelude alone, **FALSE the moment a user program adds
   one.** Baking that into a cached `prelude.o` would direct-call the wrong impl in every program that links it,
   and **no fixture would catch it.** Under `MEDAKA_PRELUDE_OBJ` the shortcut lives **inside the dispatcher**

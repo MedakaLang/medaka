@@ -21,7 +21,8 @@ import support.util.{dedupBy, lenKey}
 -- parameter: every well-typed call reaches that entry, whatever the dictionary
 -- holds.
 --
--- That also holds where the dictionary is null: a return-position superclass
+-- That also holds where the dictionary is null (pinned by
+-- test/build_diff_fixtures/super_returnpos.mdk): a return-position superclass
 -- constraint nothing grounds (`build : Sub a => Int -> a`) passes no real
 -- dictionary, and a slot load from it traps.  An inherited default always
 -- receives its instance as a leading dictionary parameter, so it never

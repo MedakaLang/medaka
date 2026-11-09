@@ -573,20 +573,6 @@ implEntryIfaceWord (CImplEntry _ _ _ (CImplTagged _ _ iface _ _ _ _)) = iface
 implEntryIfaceWord (CImplEntry _ _ _ (CImplDefault ifaceWord _ _ _ _ _ _)) =
   ifaceWord
 
--- #1034: the SOURCE value arity of a TAGGED impl's method clause -- its pattern
--- count less the leading `$dict_*` witnesses dict_pass prepended.  `methodArgTys`
--- walks the method type's WHOLE arrow spine, so `act : a -> (Unit -> Unit)` reports
--- arity 2 against a source arity of 1, and the true arity is NOT recoverable from
--- the type (`a -> (Unit -> Unit)` and `a -> Unit -> Unit` are the same `Ty`).  The
--- impl clause's own `List Pat` -- the very field eval's `implMethodValue` reads to
--- build `VClosure env pats body`, which is WHY eval is right on #1034 -- carries it.
--- An inherited default's per-instance entry follows the same rule, exactly as the
--- same default does when desugar specializes it into a same-module impl.
-implSrcValueArity : CImplEntry -> Int
-implSrcValueArity ent =
-  let pats = implPats ent
-  listLen pats - leadingDictParams pats
-
 -- ── constructor → DECLARED field type-head names (native backend, Gap E2) ────
 -- The ctor → declared-field-type-head-name table from core_ir_lower's
 -- `ctorFieldTypeNames` (e.g. `Rect Float Float` → ("Rect", ["Float","Float"])).
@@ -7429,39 +7415,8 @@ emitMethodDispatch : Emit ->
   List Route ->
   List String ->
   (String, LTy)
-emitMethodDispatch e env name iface siteArity dict methRoutes argOps =
-  match soleImplDirectSite e name iface siteArity
-    Some ent =>
-      -- WS-1b: the selected interface method has exactly ONE impl with no `requires`
-      -- element dicts, so a well-typed call always reaches that impl regardless of the
-      -- runtime dict (mirrors eval's `narrowMethod (VMulti vs) ""` → sole-impl pick, and
-      -- the arg-position single-impl-group DIRECT-call optimization).  Emitting a direct
-      -- call here avoids LOADING the dict head tag — which, under an AMBIGUOUS
-      -- return-position superclass constraint (`build : Sub a => Int -> a; build n = mk n`,
-      -- where `mk`'s `Sup` dict stays ungrounded → the caller passes a NULL dict), would
-      -- dereference null → the run≠build SIGTRAP.  Concrete-grounded callers (a real dict)
-      -- are unaffected: the direct call is the same impl the dictionary's slot would
-      -- select.
-      -- F10: saturate against the impl's own parameters (see `emitArityCall`).
-      emitArityCall
-        e
-        (implEntryFnName e name ent)
-        argOps
-        (implSrcValueArity ent)
-        LTInt
-    _ => emitSlotCall e env name iface dict methRoutes argOps
-
--- WS-1b: Some impl iff the occurrence's interface has exactly one entry for [name]
--- AND that entry takes no leading `requires` element-dict params (reqCount 0) — the
--- case where a direct call needs nothing from the runtime dict.  Every instance that
--- inherits the method has its own entry (an inherited default's per-instance body),
--- so "one entry" is "one possible callee".  A multi-entry method, or a sole entry
--- WITH requires (whose element dicts live in the dictionary), still loads its slot
--- from the dictionary.
-soleImplDirect : Emit -> String -> String -> Int -> Option CImplEntry
-soleImplDirect e name iface siteArity = match siteImpls e name iface siteArity
-  [ent] => if implReqCount e name ent <= 0 then Some ent else None
-  _ => None
+emitMethodDispatch e env name iface _siteArity dict methRoutes argOps =
+  emitSlotCall e env name iface dict methRoutes argOps
 
 -- the entries a site of [name] can reach: its interface's, at its arity
 siteImpls : Emit -> String -> String -> Int -> List CImplEntry
@@ -7471,25 +7426,6 @@ siteImpls e name iface siteArity =
     name
     (narrowImplsByIface iface (implsOf e name))
     siteArity
-
--- The SITE-level form of the same test.  In prelude-object mode a dict-routed
--- site must NOT bake an impl decision into its enclosing define, because that
--- define may be a PRELUDE body destined for the shared `prelude.o` — and the sole
--- impl of a method in the prelude ALONE is not the sole impl in a program that
--- adds one (`impl Bimappable MyPair`).  Baking it there would be a silent
--- miscompile: `prelude.o` would direct-call the wrong impl forever.
---
--- So under `MEDAKA_PRELUDE_OBJ` every such site loads its slot from the dictionary,
--- which reaches whatever impl the program supplies, and a null dictionary traps
--- loudly at the load (`loadSlot`) instead of being read.
---
--- Mode 0 (every ordinary `medaka build`) keeps the direct call at the site.
-soleImplDirectSite : Emit -> String -> String -> Int -> Option CImplEntry
-soleImplDirectSite e name iface siteArity =
-  if e.input.emitHalf == emitHalfWhole then
-    soleImplDirect e name iface siteArity
-  else
-    None
 
 -- ── issue #118 step 3: the shared prelude object (MEDAKA_PRELUDE_OBJ) ────────
 -- 88% of a small program's emitted IR is the PRELUDE (270 of 281 defines, 9,935
@@ -7701,9 +7637,8 @@ slotApplication : Emit ->
 slotApplication e ex =
   let (hd, args, _) = appParts ex
   match hd
-    CMethod name (evidence@(MethodEvidence iface siteArity route _ _)) =>
-      let direct = soleImplDirectSite e name iface siteArity
-      if isGivenRooted route && isNone direct then
+    CMethod name (evidence@(MethodEvidence iface _ route _ _)) =>
+      if isGivenRooted route then
         let slots = interfaceSlots e.methodTables iface
         map ((i, slot) => (name, evidence, args, i, slot)) (slotOf name slots 0)
       else
