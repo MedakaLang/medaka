@@ -1,0 +1,273 @@
+{
+  "base_commit": "9377ca5942cf4ff54c8486cce6379730fc0b4726",
+  "native": {
+    "before": {
+      "medaka": "/tmp/medaka-startup-baseline-codex/medaka",
+      "medaka_sha256": "ba3530ee3b8da6bc348bfd9fb9317c0ec0fd149097aaa7194ed0f9ea24930619",
+      "emitter_sha256": "2d86fbe2d553eb4163416c6d0806cfc6fc460344aa82a256671ac88ac72d8d79",
+      "fixture": "/tmp/medaka-startup-baseline-codex/test/native_cli_fixtures/run/hello.mdk",
+      "fixture_sha256": "cfca99ad739fa79135271ae666e1b855b5a7219f2a256a74128718f7a0fe3474",
+      "environment": {
+        "PATH": "/usr/lib/llvm-21/bin:/usr/bin:/bin",
+        "MEDAKA_ROOT": "/tmp/medaka-startup-baseline-codex",
+        "MEDAKA_STRICT": "1",
+        "GC_MARKERS": "1"
+      },
+      "cases": {
+        "version-default": {
+          "instructions": 9026482,
+          "stdout": "medaka 0.1.0-preview (9377ca594, built 2026-11-09)\n",
+          "stderr": "",
+          "exit": 0,
+          "profile_sha256": "389ebc8cede08e2e01c9da902e6aa6fd718cb5c9578146773c2be624e97b4c70"
+        },
+        "hello-default": {
+          "instructions": 186639850,
+          "stdout": "hello, medaka\n",
+          "stderr": "",
+          "exit": 0,
+          "profile_sha256": "c51c778f4b760fec9cacf1629ab7bc99ec2cc91e2e32f16cca8fa04dd37a4c48"
+        },
+        "version-fixed": {
+          "instructions": 15298094,
+          "stdout": "medaka 0.1.0-preview (9377ca594, built 2026-11-09)\n",
+          "stderr": "",
+          "exit": 0,
+          "profile_sha256": "03677cce0e349ba768841d882c281284c6a67b27457b84cdde225e10cfaac173"
+        },
+        "hello-fixed": {
+          "instructions": 192905396,
+          "stdout": "hello, medaka\n",
+          "stderr": "",
+          "exit": 0,
+          "profile_sha256": "ffbcb5ccbed93e5903849cbc5c721c3ece08cfb8719bdbdcb0799675eb257c17"
+        }
+      }
+    },
+    "after": {
+      "medaka": "/root/.codex/worktrees/ea55/medaka/medaka",
+      "medaka_sha256": "2471c64c01e1d41e3323fa8d392dae472ae9171f55cc888d680447bbcdf8e553",
+      "emitter_sha256": "bcc26b2a3bd9f9a0036ac08dca6612d6df0b0d2cfce7dd4aa9a51b737d01d089",
+      "fixture": "/root/.codex/worktrees/ea55/medaka/test/native_cli_fixtures/run/hello.mdk",
+      "fixture_sha256": "cfca99ad739fa79135271ae666e1b855b5a7219f2a256a74128718f7a0fe3474",
+      "environment": {
+        "PATH": "/usr/lib/llvm-21/bin:/usr/bin:/bin",
+        "MEDAKA_ROOT": "/root/.codex/worktrees/ea55/medaka",
+        "MEDAKA_STRICT": "1",
+        "GC_MARKERS": "1"
+      },
+      "cases": {
+        "version-default": {
+          "instructions": 6355281,
+          "stdout": "medaka 0.1.0-preview (9377ca594-dirty, built 2026-11-09)\n",
+          "stderr": "",
+          "exit": 0,
+          "profile_sha256": "05eb5943b01e74c88d6c3096f5f32af0b8d105584d7fca119637ce587243a117"
+        },
+        "hello-default": {
+          "instructions": 184006189,
+          "stdout": "hello, medaka\n",
+          "stderr": "",
+          "exit": 0,
+          "profile_sha256": "2e9426be9dff1f8dd330cbd2d89f580a5fb1165e7c29a329401d8bfa6be23c00"
+        },
+        "version-fixed": {
+          "instructions": 12626760,
+          "stdout": "medaka 0.1.0-preview (9377ca594-dirty, built 2026-11-09)\n",
+          "stderr": "",
+          "exit": 0,
+          "profile_sha256": "048853183e88d9ca8c10405a2251f943252b03c7d5651b4e33c35dc04114588a"
+        },
+        "hello-fixed": {
+          "instructions": 190277396,
+          "stdout": "hello, medaka\n",
+          "stderr": "",
+          "exit": 0,
+          "profile_sha256": "12bfcf4057a0008d27c5144b72104aade52477204cec711cf80985303aa69a7c"
+        }
+      }
+    }
+  },
+  "allocation": {
+    "before": {
+      "tree": "/tmp/medaka-startup-baseline-codex",
+      "compiler_sha256": "ba3530ee3b8da6bc348bfd9fb9317c0ec0fd149097aaa7194ed0f9ea24930619",
+      "fingerprint": "057ecfdc880f53d04c9efac7cc811cb27cad209360cf336d2440231460b54865",
+      "ir_sha256": "07e5bb29eaeefe127775068ddc4027d71b40d9a5990133d521855b5a1095a2ad",
+      "plain_sha256": "3a8c5382d840156e5f1fd5a3e74ea7febb3e3f4d14d2daf35600776cb046e33e",
+      "counted_sha256": "b63150cc0fd66135e1034fd307ed20ef77d8a5a207fa8739471b9c03cf22d8db",
+      "profile": "non-LTO -O2, original runtime allocators, GC_get_total_bytes at exit",
+      "cases": {
+        "version": {
+          "bytes": [
+            2293760,
+            2293760,
+            2293760
+          ],
+          "stdout": "medaka 0.1.0-preview\n",
+          "stderr": ""
+        },
+        "hello": {
+          "bytes": [
+            37077552,
+            37077552,
+            37077552
+          ],
+          "stdout": "hello, medaka\n",
+          "stderr": ""
+        }
+      }
+    },
+    "after": {
+      "tree": "/root/.codex/worktrees/ea55/medaka",
+      "compiler_sha256": "2471c64c01e1d41e3323fa8d392dae472ae9171f55cc888d680447bbcdf8e553",
+      "fingerprint": "a49aa896f2602473588f679db445a2c32901dc96873db92a0349f778fc23744a",
+      "ir_sha256": "ee8a2893c5904f3d1bdea9f7d561a8998e8f7b33ba27930bee483c784a86c55b",
+      "plain_sha256": "9d14a5cf787bd8658acea885502cb3f6eb04358b9de2d859e460f5beb3c0f3d6",
+      "counted_sha256": "b676fc0dc6729c5296c2d3d53a57aa8ef6e2ad971f211af64b8c3b44d6fd9eae",
+      "profile": "non-LTO -O2, original runtime allocators, GC_get_total_bytes at exit",
+      "cases": {
+        "version": {
+          "bytes": [
+            1458608,
+            1458608,
+            1458608
+          ],
+          "stdout": "medaka 0.1.0-preview\n",
+          "stderr": ""
+        },
+        "hello": {
+          "bytes": [
+            36251120,
+            36251120,
+            36251120
+          ],
+          "stdout": "hello, medaka\n",
+          "stderr": ""
+        }
+      }
+    }
+  },
+  "wasm": {
+    "before": {
+      "runner": "/tmp/medaka-startup-baseline-codex/test/wasm/run.js",
+      "runner_sha256": "e8a121e436b55f07f51e461ba3cf6c82b063fee1586da6b66acc1e6a150e83eb",
+      "wasm": "/var/tmp/medaka-scratch/startup-perf-baseline/playground.wasm",
+      "wasm_sha256": "7123648c666522c1d99df60e426b9ef9d061eb4e94828b060174bd4a1d656775",
+      "wasm_bytes": 8826793,
+      "emitter_sha256": "689af8c558ced36a680bf0d0845b3899eb21548dbbc38f175bbc0ec6288b3ae4",
+      "tools": {
+        "/usr/bin/node": "904a6d3484241d466989f9df9ba3aab822b1496191bdb28230eb491a55c32a52",
+        "/usr/bin/perf": "40bba1aa615cb1903d137627c55cbf7b858c135e798b3cb458ff62c68dbe93ad",
+        "/usr/local/bin/wasm-tools": "dd6d8c3f76340c4dcaffa80aa206a6f3990c8e555e1aca66376db1058dfe7319"
+      },
+      "node_version": "v24.22.2",
+      "wasm_tools_version": "wasm-tools 1.219.1 (91be0bbc8 2024-10-10)",
+      "cases": [
+        {
+          "instructions": 566017577,
+          "task_clock_ms": 149.65,
+          "exit": 0
+        },
+        {
+          "instructions": 557431455,
+          "task_clock_ms": 105.73,
+          "exit": 0
+        },
+        {
+          "instructions": 562958688,
+          "task_clock_ms": 113.56,
+          "exit": 0
+        },
+        {
+          "instructions": 559861161,
+          "task_clock_ms": 102.21,
+          "exit": 0
+        },
+        {
+          "instructions": 560526748,
+          "task_clock_ms": 115.55,
+          "exit": 0
+        }
+      ],
+      "minimum_instructions": 557431455
+    },
+    "after": {
+      "runner": "/root/.codex/worktrees/ea55/medaka/test/wasm/run.js",
+      "runner_sha256": "e8a121e436b55f07f51e461ba3cf6c82b063fee1586da6b66acc1e6a150e83eb",
+      "wasm": "/var/tmp/medaka-scratch/startup-perf-after/playground.wasm",
+      "wasm_sha256": "6e18d86612bf8090933fb199d204ae13975678040d1c6dac3036d9454a0541e8",
+      "wasm_bytes": 8827214,
+      "emitter_sha256": "583f9342755266c20558e1de29d5d43c052deb0a718d4520876ec2f1ad9dd18e",
+      "tools": {
+        "/usr/bin/node": "904a6d3484241d466989f9df9ba3aab822b1496191bdb28230eb491a55c32a52",
+        "/usr/bin/perf": "40bba1aa615cb1903d137627c55cbf7b858c135e798b3cb458ff62c68dbe93ad",
+        "/usr/local/bin/wasm-tools": "dd6d8c3f76340c4dcaffa80aa206a6f3990c8e555e1aca66376db1058dfe7319"
+      },
+      "node_version": "v24.22.2",
+      "wasm_tools_version": "wasm-tools 1.219.1 (91be0bbc8 2024-10-10)",
+      "cases": [
+        {
+          "instructions": 565472521,
+          "task_clock_ms": 157.15,
+          "exit": 0
+        },
+        {
+          "instructions": 560683601,
+          "task_clock_ms": 128.89,
+          "exit": 0
+        },
+        {
+          "instructions": 562962206,
+          "task_clock_ms": 122.72,
+          "exit": 0
+        },
+        {
+          "instructions": 560395264,
+          "task_clock_ms": 103.09,
+          "exit": 0
+        },
+        {
+          "instructions": 560197326,
+          "task_clock_ms": 115.23,
+          "exit": 0
+        }
+      ],
+      "minimum_instructions": 560197326
+    }
+  },
+  "lint": {
+    "before": {
+      "active": {
+        "instructions": 36084795,
+        "exit": 0,
+        "stdout_sha256": "cf8ab6962ed4628b8ed6c6c9f01f9e9e447e5f25a0331acf44a56d56b4bdec6e",
+        "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "disabled": {
+        "instructions": 30020060,
+        "exit": 0,
+        "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      }
+    },
+    "after": {
+      "active": {
+        "instructions": 36073827,
+        "exit": 0,
+        "stdout_sha256": "cf8ab6962ed4628b8ed6c6c9f01f9e9e447e5f25a0331acf44a56d56b4bdec6e",
+        "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "disabled": {
+        "instructions": 27346866,
+        "exit": 0,
+        "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      }
+    }
+  },
+  "native_bytes": {
+    "before": 15517608,
+    "after": 15520712
+  }
+}

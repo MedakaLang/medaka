@@ -1,5 +1,5 @@
 # META
-source_lines=1044
+source_lines=1039
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_state: mints, copies and carries of the state records (including `emptyShadowDicts`, the
@@ -39,7 +39,7 @@ import types.scopes.{
   DefaultBodyIdentity(..), ScopeCursor(..), ScopeOwner(..), ScopeStore
 }
 import types.scopes as Scopes
-import frontend.exhaust.{buildOracle, Oracle}
+import frontend.exhaust.{buildOracle, builtinOracle}
 import support.ordmap.{omEmpty, omInsert, OrdMap}
 import types.registry.{mregEmpty, regEmpty, spEmpty, spFromFloor}
 import types.runtime_types.{emptyBinderTypes}
@@ -881,13 +881,8 @@ blankModuleCtx : GraphCtx -> String -> ModuleCtx
 blankModuleCtx gctx mid =
   freshModuleCtx
     gctx
-    CheckRunSeed { crsOracle = emptyOracle, crsWarnings = [] }
+    CheckRunSeed { crsOracle = builtinOracle (), crsWarnings = [] }
     mid
-
--- Built once: a stamp context keeps no oracle, and building one per stamp is
--- counted by `exhaust.oracle` in the per-verb stage counts.
-emptyOracle : Oracle
-emptyOracle = buildOracle []
 
 -- The module-field partition, written once: every field of `ModuleCtx` and of its
 -- `ModuleCells` by class, each taken from the argument its class names (the cells field
@@ -1058,7 +1053,7 @@ mintGraphCtx inputs admitted =
 (DUse false (UseGroup ("types" "evidence") ((mem "EvidenceBinderId" true) (mem "ScopeId" true))))
 (DUse false (UseGroup ("types" "scopes") ((mem "DefaultBodyIdentity" true) (mem "ScopeCursor" true) (mem "ScopeOwner" true) (mem "ScopeStore" false))))
 (DUse false (UseAlias ("types" "scopes") "Scopes"))
-(DUse false (UseGroup ("frontend" "exhaust") ((mem "buildOracle" false) (mem "Oracle" false))))
+(DUse false (UseGroup ("frontend" "exhaust") ((mem "buildOracle" false) (mem "builtinOracle" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "omEmpty" false) (mem "omInsert" false) (mem "OrdMap" false))))
 (DUse false (UseGroup ("types" "registry") ((mem "mregEmpty" false) (mem "regEmpty" false) (mem "spEmpty" false) (mem "spFromFloor" false))))
 (DUse false (UseGroup ("types" "runtime_types") ((mem "emptyBinderTypes" false))))
@@ -1160,9 +1155,7 @@ mintGraphCtx inputs admitted =
 (DTypeSig true "initialModuleCtx" (TyFun (TyCon "GraphCtx") (TyCon "ModuleCtx")))
 (DFunDef false "initialModuleCtx" ((PVar "gctx")) (EApp (EApp (EVar "blankModuleCtx") (EVar "gctx")) (ELit (LString ""))))
 (DTypeSig true "blankModuleCtx" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "String") (TyCon "ModuleCtx"))))
-(DFunDef false "blankModuleCtx" ((PVar "gctx") (PVar "mid")) (EApp (EApp (EApp (EVar "freshModuleCtx") (EVar "gctx")) (ERecordCreate "CheckRunSeed" ((fa "crsOracle" (EVar "emptyOracle")) (fa "crsWarnings" (EListLit))))) (EVar "mid")))
-(DTypeSig false "emptyOracle" (TyCon "Oracle"))
-(DFunDef false "emptyOracle" () (EApp (EVar "buildOracle") (EListLit)))
+(DFunDef false "blankModuleCtx" ((PVar "gctx") (PVar "mid")) (EApp (EApp (EApp (EVar "freshModuleCtx") (EVar "gctx")) (ERecordCreate "CheckRunSeed" ((fa "crsOracle" (EApp (EVar "builtinOracle") (ELit LUnit))) (fa "crsWarnings" (EListLit))))) (EVar "mid")))
 (DTypeSig true "moduleCtxFrom" (TyFun (TyCon "Bool") (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "ModuleCtx") (TyCon "ModuleCtx")))))))
 (DFunDef false "moduleCtxFrom" ((PVar "detach") (PVar "run") (PVar "tables") (PVar "drain") (PVar "ident")) (ERecordCreate "ModuleCtx" ((fa "mcCells" (EApp (EApp (EApp (EApp (EApp (EVar "moduleCellsFrom") (EVar "detach")) (EFieldAccess (EVar "run") "mcCells")) (EFieldAccess (EVar "tables") "mcCells")) (EFieldAccess (EVar "drain") "mcCells")) (EFieldAccess (EVar "ident") "mcCells"))) (fa "mcGraph" (EFieldAccess (EVar "run") "mcGraph")) (fa "mcLoc" (EFieldAccess (EVar "run") "mcLoc")))))
 (DTypeSig false "moduleCellsFrom" (TyFun (TyCon "Bool") (TyFun (TyCon "ModuleCells") (TyFun (TyCon "ModuleCells") (TyFun (TyCon "ModuleCells") (TyFun (TyCon "ModuleCells") (TyCon "ModuleCells")))))))
@@ -1201,7 +1194,7 @@ mintGraphCtx inputs admitted =
 (DUse false (UseGroup ("types" "evidence") ((mem "EvidenceBinderId" true) (mem "ScopeId" true))))
 (DUse false (UseGroup ("types" "scopes") ((mem "DefaultBodyIdentity" true) (mem "ScopeCursor" true) (mem "ScopeOwner" true) (mem "ScopeStore" false))))
 (DUse false (UseAlias ("types" "scopes") "Scopes"))
-(DUse false (UseGroup ("frontend" "exhaust") ((mem "buildOracle" false) (mem "Oracle" false))))
+(DUse false (UseGroup ("frontend" "exhaust") ((mem "buildOracle" false) (mem "builtinOracle" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "omEmpty" false) (mem "omInsert" false) (mem "OrdMap" false))))
 (DUse false (UseGroup ("types" "registry") ((mem "mregEmpty" false) (mem "regEmpty" false) (mem "spEmpty" false) (mem "spFromFloor" false))))
 (DUse false (UseGroup ("types" "runtime_types") ((mem "emptyBinderTypes" false))))
@@ -1303,9 +1296,7 @@ mintGraphCtx inputs admitted =
 (DTypeSig true "initialModuleCtx" (TyFun (TyCon "GraphCtx") (TyCon "ModuleCtx")))
 (DFunDef false "initialModuleCtx" ((PVar "gctx")) (EApp (EApp (EVar "blankModuleCtx") (EVar "gctx")) (ELit (LString ""))))
 (DTypeSig true "blankModuleCtx" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "String") (TyCon "ModuleCtx"))))
-(DFunDef false "blankModuleCtx" ((PVar "gctx") (PVar "mid")) (EApp (EApp (EApp (EVar "freshModuleCtx") (EVar "gctx")) (ERecordCreate "CheckRunSeed" ((fa "crsOracle" (EVar "emptyOracle")) (fa "crsWarnings" (EListLit))))) (EVar "mid")))
-(DTypeSig false "emptyOracle" (TyCon "Oracle"))
-(DFunDef false "emptyOracle" () (EApp (EVar "buildOracle") (EListLit)))
+(DFunDef false "blankModuleCtx" ((PVar "gctx") (PVar "mid")) (EApp (EApp (EApp (EVar "freshModuleCtx") (EVar "gctx")) (ERecordCreate "CheckRunSeed" ((fa "crsOracle" (EApp (EVar "builtinOracle") (ELit LUnit))) (fa "crsWarnings" (EListLit))))) (EVar "mid")))
 (DTypeSig true "moduleCtxFrom" (TyFun (TyCon "Bool") (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "ModuleCtx") (TyCon "ModuleCtx")))))))
 (DFunDef false "moduleCtxFrom" ((PVar "detach") (PVar "run") (PVar "tables") (PVar "drain") (PVar "ident")) (ERecordCreate "ModuleCtx" ((fa "mcCells" (EApp (EApp (EApp (EApp (EApp (EVar "moduleCellsFrom") (EVar "detach")) (EFieldAccess (EVar "run") "mcCells")) (EFieldAccess (EVar "tables") "mcCells")) (EFieldAccess (EVar "drain") "mcCells")) (EFieldAccess (EVar "ident") "mcCells"))) (fa "mcGraph" (EFieldAccess (EVar "run") "mcGraph")) (fa "mcLoc" (EFieldAccess (EVar "run") "mcLoc")))))
 (DTypeSig false "moduleCellsFrom" (TyFun (TyCon "Bool") (TyFun (TyCon "ModuleCells") (TyFun (TyCon "ModuleCells") (TyFun (TyCon "ModuleCells") (TyFun (TyCon "ModuleCells") (TyCon "ModuleCells")))))))

@@ -6,6 +6,7 @@ entries.playground_main	1
 eval.eval	18
 frontend.desugar	1
 frontend.desugar_cache	2
+frontend.exhaust	1
 frontend.parse_cache	1
 frontend.resolve	3
 support.opcount	2

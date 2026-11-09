@@ -214,8 +214,10 @@ HintRow {
 }
 ```
 
-and `hints = compileHints hintRows`, `mkVisitorRule meta (idx path facts pos decls => hintVisitors <ruleName> SevWarning hints idx path facts pos decls) None`
-(the lambda keeps the rows unparsed until the rule runs).
+and `hints = memoNew (_ => compileHints hintRows)`, with `hints : Memo (List Hint)`.
+Use `mkVisitorRule meta (idx path facts pos decls => hintVisitors <ruleName> SevWarning (memoGet hints) idx path facts pos decls) None`.
+Import `Memo`, `memoNew` and `memoGet` from `lint_core`. Top-level values are strict;
+the explicit memo keeps rows unparsed until the rule runs and shares them across files.
 
 - **Metavariables:** a single lowercase letter, optionally followed by digits (`a`, `b`, `x1`). It
   binds any subexpression; a repeated one must match structurally equal subexpressions. Any other

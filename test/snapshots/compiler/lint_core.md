@@ -1,5 +1,5 @@
 # META
-source_lines=730
+source_lines=729
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/tools/lint_core.mdk — the lint framework's data types: `Finding`,
@@ -85,10 +85,9 @@ fixToDiagFix fx =
     (map (e => (e.feSpan, e.feText)) fx.fixEdits)
 
 -- A write-once cell holding a derived value, forced on first demand.  Rules run
--- under a pure `check`, and a cell is private to one file's run (its
--- `FileFacts`, or the state a rule builds for that file's visitors), so two
--- readers of the same derived value share one computation without any table
--- keyed by source text.
+-- under a pure `check`. A cell follows its input's lifetime: one file's facts
+-- or visitor state, or a process's immutable hint rows. Readers share one
+-- computation without any table keyed by source text.
 export data Memo a = Memo (Ref (Option a)) (Unit -> a)
 
 export
