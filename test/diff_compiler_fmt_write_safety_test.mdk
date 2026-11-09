@@ -317,6 +317,8 @@ test "fmt write safety: -w <file> refuses a pinned file, passes a clean one (C1,
 pinnedSummaryRun : String -> <Exec, IO, FileRead> Expectation
 pinnedSummaryRun dir = match boundedVerb "mkdir" ["-p", "\{dir}/test"]
   Err e => fail "setup: \{e}"
+  Ok (code, _, err) if code /= 0 =>
+    fail "setup: mkdir exited \{intToString code}: \{err}"
   Ok _ => match writeEach [
     ("\{dir}/test/pinned_paths.txt", "pinned.mdk\n"),
     ("\{dir}/pinned.mdk", unformatted),
