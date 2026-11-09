@@ -42,8 +42,10 @@ import types.runtime_types.{
 -- so it keeps the parameter's representation, and every binder the body brings is
 -- renamed to a name no other site uses.  So an argument is evaluated exactly
 -- once, before the body, in order, and no name changes what it refers to:
--- `renameCapturingLocals` runs first, so no local binder spells a top-level name,
--- and a call whose callee reads a name a binder at the site rebinds is left alone.
+-- `renameCapturingLocals` runs first, but it renames only a local binder that
+-- spells a top-level binding, an impl method or a name an unfolding head reads,
+-- so a local may still spell an extern no unfolding forwards to.  A call whose
+-- callee reads a name a binder at the site rebinds is therefore left alone.
 --
 -- A guard chain that fails reads the fall-through sentinel, which resumes the
 -- enclosing function's next clause; at a call site that is the caller's.  So a

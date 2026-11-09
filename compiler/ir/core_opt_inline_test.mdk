@@ -371,3 +371,21 @@ g 0 = h 3
 g _ = 42
 main = 0
 """)
+
+-- `u32ToInt` is an extern that no unfolding forwards to, so `renameCapturingLocals`
+-- leaves a caller's parameter spelled `u32ToInt`; inlining `bp` there would make
+-- its call read that parameter, so the scope check keeps the call.
+test "a callee reading an extern a caller local spells keeps its call" =
+  expectKept
+    "(CApp (CVar \"bp\" AGlobal) ((CLit (LInt 0))) CallExact true)"
+    "0"
+    (passCase
+      inlineSmallCalls
+      "g4"
+      """
+bp : Int -> Int
+bp k = if k > 0 then 1 else u32ToInt (u32Truncate k)
+g4 : Int -> Int
+g4 u32ToInt = bp 0
+main = 0
+""")
