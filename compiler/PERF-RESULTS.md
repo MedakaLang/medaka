@@ -28,6 +28,33 @@ gate state, and the numbers (min-of-N, single-threaded, quiet machine).
 
 ---
 
+## 2026-11-09 — Reuse exhaustiveness witness constructor buckets
+
+`witnessSig` built `headBuckets` for coverage, then discarded the result and
+rescanned the entire pattern matrix for every constructor. It now reuses those
+rows for constructor-only matrices, reversing each bucket to preserve row order.
+Wildcard-headed matrices retain specialization against the full matrix. Missing
+constructor lookup also reuses the bucket keys instead of scanning `headCtors`
+once per constructor.
+
+Native probe, clang 21.1.8 at the default build optimization, minimum of three
+runs with `GC_INITIAL_HEAP_SIZE=2147483648`. Input: one ADT with N constructors,
+each carrying Bool; rows cover True and False for every constructor except the
+last, which covers only True. Oracle construction and parsing are outside the
+measurement of `usefulWitness oracle None rows 1`. Both versions return the last
+constructor applied to False. Baseline source: `9a18bc00d1f7d95fed423ded8876048e828f4bb3`.
+
+| Constructors | Before ms | After ms | Before bytes | After bytes |
+|---|---:|---:|---:|---:|
+| 256 | 0.672 | 0.467 | 655040 | 663232 |
+| 512 | 2.462 | 0.755 | 1396080 | 1412464 |
+| 1024 | 8.147 | 1.673 | 3001040 | 3033808 |
+| 2048 | 38.165 | 3.428 | 6407744 | 6473280 |
+
+This is a traversal-time improvement (11.1× at N=2048), with about 1% more
+allocation from the branch-row adapter and bucket reversals. It is a witness-path
+microbenchmark, not a whole-compiler latency claim.
+
 ## 2026-11-09 — Allocation lifetime and allocator headroom
 
 **Recommendation: pursue one compiler-integrated precise generational-GC pilot;
