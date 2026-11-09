@@ -64,7 +64,7 @@ mayReachOver : Map String (List String) -> List InitNode -> MayReach
 mention : String -> InitEdgeKind -> InitPosition -> InitMention
 methodIfacesOf : MethodEnv -> Map String (List String)
 methodKeys : InitWalk -> String -> Option (List String)
-methodRef : InitWalk -> WalkCtx -> Map String Unit -> String -> String -> List InitMention -> List InitMention
+methodRef : InitWalk -> WalkCtx -> Map String Unit -> String -> List InitMention -> List InitMention
 namePos : WalkCtx -> InitPosition
 nameRef : InitWalk -> WalkCtx -> Map String Unit -> String -> List InitMention -> List InitMention
 nameShape : InitWalk -> WalkCtx -> Map String Unit -> String -> Int -> AppShape

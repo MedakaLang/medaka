@@ -1,5 +1,5 @@
 # META
-source_lines=3028
+source_lines=3041
 stages=DESUGAR,MARK
 # SOURCE
 -- Medaka AST — the surface (pre-desugar) nodes,
@@ -807,16 +807,29 @@ effAtomBare l = EffAtomTy {
 -- The names a pattern binds, in source order.
 export
 patBoundNames : Pat -> List String
-patBoundNames (PVar x _ _) = [x]
-patBoundNames (PCon _ args) = flatMap patBoundNames args
-patBoundNames (PCons h t) = patBoundNames h ++ patBoundNames t
-patBoundNames (PTuple ps) = flatMap patBoundNames ps
-patBoundNames (PList ps) = flatMap patBoundNames ps
-patBoundNames (PAs x _ _ p) = x :: patBoundNames p
-patBoundNames (POr (p :: _)) = patBoundNames p
-patBoundNames (PRec _ fields _) = flatMap recPatFieldNames fields
-patBoundNames (PAnn p _) = patBoundNames p
-patBoundNames (PWild | PLit _ | PRng _ _ _ | POr []) = []
+patBoundNames p = patNamesOnto p []
+
+patNamesOnto : Pat -> List String -> List String
+patNamesOnto (PVar x _ _) names = x :: names
+patNamesOnto (PCon _ ps | PTuple ps | PList ps) names =
+  patListNamesOnto ps names
+patNamesOnto (PCons h t) names = patNamesOnto h (patNamesOnto t names)
+patNamesOnto (PAs x _ _ p) names = x :: patNamesOnto p names
+patNamesOnto (POr (p :: _) | PAnn p _) names = patNamesOnto p names
+patNamesOnto (PRec _ fields _) names = recPatNamesOnto fields names
+patNamesOnto (PWild | PLit _ | PRng _ _ _ | POr []) names = names
+
+patListNamesOnto : List Pat -> List String -> List String
+patListNamesOnto [] names = names
+patListNamesOnto (p :: rest) names =
+  patNamesOnto p (patListNamesOnto rest names)
+
+recPatNamesOnto : List RecPatField -> List String -> List String
+recPatNamesOnto [] names = names
+recPatNamesOnto ((RecPatField label _ _ None) :: rest) names =
+  label :: recPatNamesOnto rest names
+recPatNamesOnto ((RecPatField _ _ _ (Some p)) :: rest) names =
+  patNamesOnto p (recPatNamesOnto rest names)
 
 recPatFieldNames : RecPatField -> List String
 recPatFieldNames (RecPatField label _ _ None) = [label]
@@ -3103,16 +3116,22 @@ public export data SiblingPair = SiblingPair {
 (DTypeSig true "effAtomBare" (TyFun (TyCon "String") (TyCon "EffAtomTy")))
 (DFunDef false "effAtomBare" ((PVar "l")) (ERecordCreate "EffAtomTy" ((fa "eatLabel" (EVar "l")) (fa "eatOrigin" (EVar "OriginUnresolved")) (fa "eatParam" (EVar "EPTop")) (fa "eatLoc" (EVar "None")) (fa "eatPattern" (EVar "False")))))
 (DTypeSig true "patBoundNames" (TyFun (TyCon "Pat") (TyApp (TyCon "List") (TyCon "String"))))
-(DFunDef false "patBoundNames" ((PCon "PVar" (PVar "x") PWild PWild)) (EListLit (EVar "x")))
-(DFunDef false "patBoundNames" ((PCon "PCon" PWild (PVar "args"))) (EApp (EApp (EVar "flatMap") (EVar "patBoundNames")) (EVar "args")))
-(DFunDef false "patBoundNames" ((PCon "PCons" (PVar "h") (PVar "t"))) (EBinOp "++" (EApp (EVar "patBoundNames") (EVar "h")) (EApp (EVar "patBoundNames") (EVar "t"))))
-(DFunDef false "patBoundNames" ((PCon "PTuple" (PVar "ps"))) (EApp (EApp (EVar "flatMap") (EVar "patBoundNames")) (EVar "ps")))
-(DFunDef false "patBoundNames" ((PCon "PList" (PVar "ps"))) (EApp (EApp (EVar "flatMap") (EVar "patBoundNames")) (EVar "ps")))
-(DFunDef false "patBoundNames" ((PCon "PAs" (PVar "x") PWild PWild (PVar "p"))) (EBinOp "::" (EVar "x") (EApp (EVar "patBoundNames") (EVar "p"))))
-(DFunDef false "patBoundNames" ((PCon "POr" (PCons (PVar "p") PWild))) (EApp (EVar "patBoundNames") (EVar "p")))
-(DFunDef false "patBoundNames" ((PCon "PRec" PWild (PVar "fields") PWild)) (EApp (EApp (EVar "flatMap") (EVar "recPatFieldNames")) (EVar "fields")))
-(DFunDef false "patBoundNames" ((PCon "PAnn" (PVar "p") PWild)) (EApp (EVar "patBoundNames") (EVar "p")))
-(DFunDef false "patBoundNames" ((POr (PCon "PWild") (PCon "PLit" PWild) (PCon "PRng" PWild PWild PWild) (PCon "POr" (PList)))) (EListLit))
+(DFunDef false "patBoundNames" ((PVar "p")) (EApp (EApp (EVar "patNamesOnto") (EVar "p")) (EListLit)))
+(DTypeSig false "patNamesOnto" (TyFun (TyCon "Pat") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String")))))
+(DFunDef false "patNamesOnto" ((PCon "PVar" (PVar "x") PWild PWild) (PVar "names")) (EBinOp "::" (EVar "x") (EVar "names")))
+(DFunDef false "patNamesOnto" ((POr (PCon "PCon" PWild (PVar "ps")) (PCon "PTuple" (PVar "ps")) (PCon "PList" (PVar "ps"))) (PVar "names")) (EApp (EApp (EVar "patListNamesOnto") (EVar "ps")) (EVar "names")))
+(DFunDef false "patNamesOnto" ((PCon "PCons" (PVar "h") (PVar "t")) (PVar "names")) (EApp (EApp (EVar "patNamesOnto") (EVar "h")) (EApp (EApp (EVar "patNamesOnto") (EVar "t")) (EVar "names"))))
+(DFunDef false "patNamesOnto" ((PCon "PAs" (PVar "x") PWild PWild (PVar "p")) (PVar "names")) (EBinOp "::" (EVar "x") (EApp (EApp (EVar "patNamesOnto") (EVar "p")) (EVar "names"))))
+(DFunDef false "patNamesOnto" ((POr (PCon "POr" (PCons (PVar "p") PWild)) (PCon "PAnn" (PVar "p") PWild)) (PVar "names")) (EApp (EApp (EVar "patNamesOnto") (EVar "p")) (EVar "names")))
+(DFunDef false "patNamesOnto" ((PCon "PRec" PWild (PVar "fields") PWild) (PVar "names")) (EApp (EApp (EVar "recPatNamesOnto") (EVar "fields")) (EVar "names")))
+(DFunDef false "patNamesOnto" ((POr (PCon "PWild") (PCon "PLit" PWild) (PCon "PRng" PWild PWild PWild) (PCon "POr" (PList))) (PVar "names")) (EVar "names"))
+(DTypeSig false "patListNamesOnto" (TyFun (TyApp (TyCon "List") (TyCon "Pat")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String")))))
+(DFunDef false "patListNamesOnto" ((PList) (PVar "names")) (EVar "names"))
+(DFunDef false "patListNamesOnto" ((PCons (PVar "p") (PVar "rest")) (PVar "names")) (EApp (EApp (EVar "patNamesOnto") (EVar "p")) (EApp (EApp (EVar "patListNamesOnto") (EVar "rest")) (EVar "names"))))
+(DTypeSig false "recPatNamesOnto" (TyFun (TyApp (TyCon "List") (TyCon "RecPatField")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String")))))
+(DFunDef false "recPatNamesOnto" ((PList) (PVar "names")) (EVar "names"))
+(DFunDef false "recPatNamesOnto" ((PCons (PCon "RecPatField" (PVar "label") PWild PWild (PCon "None")) (PVar "rest")) (PVar "names")) (EBinOp "::" (EVar "label") (EApp (EApp (EVar "recPatNamesOnto") (EVar "rest")) (EVar "names"))))
+(DFunDef false "recPatNamesOnto" ((PCons (PCon "RecPatField" PWild PWild PWild (PCon "Some" (PVar "p"))) (PVar "rest")) (PVar "names")) (EApp (EApp (EVar "patNamesOnto") (EVar "p")) (EApp (EApp (EVar "recPatNamesOnto") (EVar "rest")) (EVar "names"))))
 (DTypeSig false "recPatFieldNames" (TyFun (TyCon "RecPatField") (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "recPatFieldNames" ((PCon "RecPatField" (PVar "label") PWild PWild (PCon "None"))) (EListLit (EVar "label")))
 (DFunDef false "recPatFieldNames" ((PCon "RecPatField" PWild PWild PWild (PCon "Some" (PVar "p")))) (EApp (EVar "patBoundNames") (EVar "p")))
@@ -3720,16 +3739,22 @@ public export data SiblingPair = SiblingPair {
 (DTypeSig true "effAtomBare" (TyFun (TyCon "String") (TyCon "EffAtomTy")))
 (DFunDef false "effAtomBare" ((PVar "l")) (ERecordCreate "EffAtomTy" ((fa "eatLabel" (EVar "l")) (fa "eatOrigin" (EVar "OriginUnresolved")) (fa "eatParam" (EVar "EPTop")) (fa "eatLoc" (EVar "None")) (fa "eatPattern" (EVar "False")))))
 (DTypeSig true "patBoundNames" (TyFun (TyCon "Pat") (TyApp (TyCon "List") (TyCon "String"))))
-(DFunDef false "patBoundNames" ((PCon "PVar" (PVar "x") PWild PWild)) (EListLit (EVar "x")))
-(DFunDef false "patBoundNames" ((PCon "PCon" PWild (PVar "args"))) (EApp (EApp (EDictApp "flatMap") (EVar "patBoundNames")) (EVar "args")))
-(DFunDef false "patBoundNames" ((PCon "PCons" (PVar "h") (PVar "t"))) (EBinOp "++" (EApp (EVar "patBoundNames") (EVar "h")) (EApp (EVar "patBoundNames") (EVar "t"))))
-(DFunDef false "patBoundNames" ((PCon "PTuple" (PVar "ps"))) (EApp (EApp (EDictApp "flatMap") (EVar "patBoundNames")) (EVar "ps")))
-(DFunDef false "patBoundNames" ((PCon "PList" (PVar "ps"))) (EApp (EApp (EDictApp "flatMap") (EVar "patBoundNames")) (EVar "ps")))
-(DFunDef false "patBoundNames" ((PCon "PAs" (PVar "x") PWild PWild (PVar "p"))) (EBinOp "::" (EVar "x") (EApp (EVar "patBoundNames") (EVar "p"))))
-(DFunDef false "patBoundNames" ((PCon "POr" (PCons (PVar "p") PWild))) (EApp (EVar "patBoundNames") (EVar "p")))
-(DFunDef false "patBoundNames" ((PCon "PRec" PWild (PVar "fields") PWild)) (EApp (EApp (EDictApp "flatMap") (EVar "recPatFieldNames")) (EVar "fields")))
-(DFunDef false "patBoundNames" ((PCon "PAnn" (PVar "p") PWild)) (EApp (EVar "patBoundNames") (EVar "p")))
-(DFunDef false "patBoundNames" ((POr (PCon "PWild") (PCon "PLit" PWild) (PCon "PRng" PWild PWild PWild) (PCon "POr" (PList)))) (EListLit))
+(DFunDef false "patBoundNames" ((PVar "p")) (EApp (EApp (EVar "patNamesOnto") (EVar "p")) (EListLit)))
+(DTypeSig false "patNamesOnto" (TyFun (TyCon "Pat") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String")))))
+(DFunDef false "patNamesOnto" ((PCon "PVar" (PVar "x") PWild PWild) (PVar "names")) (EBinOp "::" (EVar "x") (EVar "names")))
+(DFunDef false "patNamesOnto" ((POr (PCon "PCon" PWild (PVar "ps")) (PCon "PTuple" (PVar "ps")) (PCon "PList" (PVar "ps"))) (PVar "names")) (EApp (EApp (EVar "patListNamesOnto") (EVar "ps")) (EVar "names")))
+(DFunDef false "patNamesOnto" ((PCon "PCons" (PVar "h") (PVar "t")) (PVar "names")) (EApp (EApp (EVar "patNamesOnto") (EVar "h")) (EApp (EApp (EVar "patNamesOnto") (EVar "t")) (EVar "names"))))
+(DFunDef false "patNamesOnto" ((PCon "PAs" (PVar "x") PWild PWild (PVar "p")) (PVar "names")) (EBinOp "::" (EVar "x") (EApp (EApp (EVar "patNamesOnto") (EVar "p")) (EVar "names"))))
+(DFunDef false "patNamesOnto" ((POr (PCon "POr" (PCons (PVar "p") PWild)) (PCon "PAnn" (PVar "p") PWild)) (PVar "names")) (EApp (EApp (EVar "patNamesOnto") (EVar "p")) (EVar "names")))
+(DFunDef false "patNamesOnto" ((PCon "PRec" PWild (PVar "fields") PWild) (PVar "names")) (EApp (EApp (EVar "recPatNamesOnto") (EVar "fields")) (EVar "names")))
+(DFunDef false "patNamesOnto" ((POr (PCon "PWild") (PCon "PLit" PWild) (PCon "PRng" PWild PWild PWild) (PCon "POr" (PList))) (PVar "names")) (EVar "names"))
+(DTypeSig false "patListNamesOnto" (TyFun (TyApp (TyCon "List") (TyCon "Pat")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String")))))
+(DFunDef false "patListNamesOnto" ((PList) (PVar "names")) (EVar "names"))
+(DFunDef false "patListNamesOnto" ((PCons (PVar "p") (PVar "rest")) (PVar "names")) (EApp (EApp (EVar "patNamesOnto") (EVar "p")) (EApp (EApp (EVar "patListNamesOnto") (EVar "rest")) (EVar "names"))))
+(DTypeSig false "recPatNamesOnto" (TyFun (TyApp (TyCon "List") (TyCon "RecPatField")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String")))))
+(DFunDef false "recPatNamesOnto" ((PList) (PVar "names")) (EVar "names"))
+(DFunDef false "recPatNamesOnto" ((PCons (PCon "RecPatField" (PVar "label") PWild PWild (PCon "None")) (PVar "rest")) (PVar "names")) (EBinOp "::" (EVar "label") (EApp (EApp (EVar "recPatNamesOnto") (EVar "rest")) (EVar "names"))))
+(DFunDef false "recPatNamesOnto" ((PCons (PCon "RecPatField" PWild PWild PWild (PCon "Some" (PVar "p"))) (PVar "rest")) (PVar "names")) (EApp (EApp (EVar "patNamesOnto") (EVar "p")) (EApp (EApp (EVar "recPatNamesOnto") (EVar "rest")) (EVar "names"))))
 (DTypeSig false "recPatFieldNames" (TyFun (TyCon "RecPatField") (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "recPatFieldNames" ((PCon "RecPatField" (PVar "label") PWild PWild (PCon "None"))) (EListLit (EVar "label")))
 (DFunDef false "recPatFieldNames" ((PCon "RecPatField" PWild PWild PWild (PCon "Some" (PVar "p")))) (EApp (EVar "patBoundNames") (EVar "p")))
