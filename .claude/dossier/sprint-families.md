@@ -36,6 +36,6 @@ vs ~34). The packet's refusal ceiling is a re-plan trigger, not a failure.
 
 **Byte-pinned files are not drainable.** Every drain packet lists them: the
 `pds/test/constant_time_*.sh` manifests and the `source_pins` in `docs/findings/*/summary.json`
-pin source bytes, and `test/lint_path_exempt.toml` is not the list of them (#4977). A drain that
+pin source bytes; the list is `test/pinned_paths.txt` (derived, drift-gated). A drain that
 commits with `--no-verify` also skips hook check 6, so run it by hand. (lint-rules-6-comments: four
 pinned files edited, `constant_time_signing` and `constant_time_public_key` red.)
