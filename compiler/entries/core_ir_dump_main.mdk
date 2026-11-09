@@ -15,10 +15,7 @@
 import frontend.parser.{parse}
 import frontend.desugar.{desugar}
 import types.annotate.{annotateProgram}
-import ir.core_ir_lower.{lowerProgramWithFactsConfigured}
-import entries.entry_support.{programOfRun}
-import ir.core_pass.{defaultPassConfig}
-import types.program_facts.{emptyFacts}
+import entries.entry_support.{lowerWithoutFacts}
 import ir.core_ir_sexp.{cprogramToSexp}
 
 main = match args ()
@@ -30,12 +27,6 @@ main = match args ()
 withTarget : String -> <IO> Unit
 withTarget targetPath = match readFile targetPath
   Ok src =>
-    let config = defaultPassConfig
-    let cp =
-      programOfRun
-        (lowerProgramWithFactsConfigured
-          config
-          emptyFacts
-          (annotateProgram (desugar (parse src))))
+    let cp = lowerWithoutFacts (parse src |> desugar |> annotateProgram)
     putStrLn (cprogramToSexp cp)
   Err msg => ePutStrLn msg

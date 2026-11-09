@@ -12,9 +12,7 @@
 import frontend.parser.{parse}
 import frontend.desugar.{desugar}
 import types.annotate.{annotateProgram}
-import ir.core_ir_lower.{lowerProgramWithFactsConfigured}
-import entries.entry_support.{programOfRun}
-import ir.core_pass.{defaultPassConfig}
+import entries.entry_support.{lowerWithoutFacts}
 import types.program_facts.{emptyFacts}
 import ir.core_ir_eval.{cevalMainOf}
 
@@ -37,9 +35,7 @@ withTarget : String -> <IO> Unit
 withTarget targetPath = match readFile targetPath
   Ok targetSrc =>
     let decls = annotateProgram (desugar (parse targetSrc))
-    let config = defaultPassConfig
-    let cp =
-      programOfRun (lowerProgramWithFactsConfigured config emptyFacts decls)
+    let cp = lowerWithoutFacts decls
     putStrLn (cevalMainOf emptyFacts decls cp)
   Err msg => ePutStrLn msg
 
