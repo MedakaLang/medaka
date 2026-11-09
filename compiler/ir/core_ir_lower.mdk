@@ -18,7 +18,9 @@ import types.symbol_origins.{
 import ir.extern_lower.{lowerExterns}
 import ir.core_walk.{patBinders}
 import ir.core_opt_unfold.{inlineTrivialCalls, propagateLiteralGlobals}
-import ir.core_specialize.{specializeDictionaries}
+import ir.core_specialize.{
+  specializeDictionaries, specializeWithReport, defaultSpecializeBudget
+}
 import ir.core_pass.{
   CorePass(..), PassConfig(..), PassRun(..), PassFault(..), defaultPassConfig,
   runPasses
@@ -1276,7 +1278,35 @@ lowerProgramEmitConfigured : PassConfig ->
   List (String, String, String) ->
   List Decl ->
   PassRun
-lowerProgramEmitConfigured config facts pins prog =
+lowerProgramEmitConfigured = lowerProgramEmitPasses emitPasses
+
+-- Reporting uses the same selector at the same pipeline position; only the
+-- invocation-local result sink differs. No report state enters the Core IR.
+export
+lowerProgramEmitReported : PassConfig ->
+  ProgramFacts ->
+  List (String, String, String) ->
+  List Decl ->
+  (PassRun, String)
+lowerProgramEmitReported config facts pins prog =
+  let report =
+    Ref
+      "[dictionary-specialization v1]\nskipped: untyped-lowering\n[/dictionary-specialization]"
+  let specialize excluded p =
+    let (out, text) = specializeWithReport defaultSpecializeBudget excluded p
+    report := text
+    out
+  let run =
+    lowerProgramEmitPasses (emitPassesWith specialize) config facts pins prog
+  (run, !report)
+
+lowerProgramEmitPasses : List (CorePass PassCtx) ->
+  PassConfig ->
+  ProgramFacts ->
+  List (String, String, String) ->
+  List Decl ->
+  PassRun
+lowerProgramEmitPasses passes config facts pins prog =
   let sited = siteTrapCalls facts prog
   let dispositions = facts.pfDispositions
   -- An emitting lowering is untyped exactly when no elaboration published the
@@ -1294,7 +1324,7 @@ lowerProgramEmitConfigured config facts pins prog =
       pcFieldOrders = declaredRecordFieldOrders prog,
       pcNoInline = noInlineFnNames prog,
     }
-    emitPasses
+    passes
     (lowerProgramWith facts dispositions pins sited)
 
 -- The declaration facts an emitting lowering publishes (see `DeclFacts`): every
@@ -1545,7 +1575,11 @@ interpPasses =
 --   record patterns it resolves;
 -- - `finishPasses` end the list before the externs, which only add rows.
 emitPasses : List (CorePass PassCtx)
-emitPasses =
+emitPasses = emitPassesWith specializeDictionaries
+
+emitPassesWith : (List String -> CProgram -> CProgram) ->
+  List (CorePass PassCtx)
+emitPassesWith specialize =
   [
       namedPass "decl-facts" (c p =>
         withDeclFacts
@@ -1565,7 +1599,7 @@ emitPasses =
       -- deletes that evidence.  The rewrite preserves meaning only when
       -- elaboration typed every node.
       namedPass "specialize-dictionaries" (c p =>
-        typedOnly c.pcLowering (specializeDictionaries c.pcNoInline) p),
+        typedOnly c.pcLowering (specialize c.pcNoInline) p),
       namedPass "inline-trivial-calls" (c p =>
         typedOnly c.pcLowering (inlineTrivialCalls c.pcNoInline) p),
       namedPass "propagate-literal-globals" (c p =>

@@ -1,0 +1,13 @@
+diff --git a/compiler/ir/core_ir_lower.mdk b/compiler/ir/core_ir_lower.mdk
+index c8354d55f..bf54a332f 100644
+--- a/compiler/ir/core_ir_lower.mdk
++++ b/compiler/ir/core_ir_lower.mdk
+@@ -1565,7 +1565,7 @@ emitPasses =
+       -- deletes that evidence.  The rewrite preserves meaning only when
+       -- elaboration typed every node.
+       namedPass "specialize-dictionaries" (c p =>
+-        typedOnly c.pcLowering (specializeDictionaries c.pcNoInline) p),
++        p),
+       namedPass "inline-trivial-calls" (c p =>
+         typedOnly c.pcLowering (inlineTrivialCalls c.pcNoInline) p),
+       namedPass "propagate-literal-globals" (c p =>

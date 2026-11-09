@@ -326,6 +326,7 @@ IMPLEMENTED or SUPERSEDED work, kept for provenance. Links inside these docs are
 | [`report-ghc.md`](../archive/findings/architecture-evaluation-2026-10-15/report-ghc.md) | GHC architecture vs Medaka: a sourced comparison | CLOSED RECORD |
 | [`report-ocaml.md`](../archive/findings/architecture-evaluation-2026-10-15/report-ocaml.md) | The OCaml compiler as an architectural reference for Medaka | CLOSED RECORD |
 | [`report-rustc.md`](../archive/findings/architecture-evaluation-2026-10-15/report-rustc.md) | rustc architecture vs Medaka: a sourced comparison | CLOSED RECORD |
+| [`FINDINGS.md`](../archive/findings/dictionary-specialization/FINDINGS.md) | Dictionary specialization on compiler and PDS workloads | — |
 | [`FINDINGS.md`](../archive/findings/qa-beta-2026-07-07/FINDINGS.md) | Beta-hardening QA findings — 2026-07-07 | CLOSED RECORD |
 | [`FIXTURES.md`](../archive/findings/qa-beta-2026-07-07/FIXTURES.md) | Regression fixtures to add — beta hardening, 2026-07-07 | CLOSED RECORD |
 | [`P0-18-BUILD-PATH-DESIGN.md`](../archive/findings/qa-beta-2026-07-07/P0-18-BUILD-PATH-DESIGN.md) | P0-18 build-path soundness hole — design & scoping | CLOSED RECORD |
