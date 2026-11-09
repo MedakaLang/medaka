@@ -1,5 +1,8 @@
 import frontend.ast.{Pat(..), Route(..)}
 import list.{reverse}
+import ir.core_specialize_report.{
+  SpecializeDecision(..), renderSpecializeReport
+}
 import ir.core_ir.{
   CBind(..),
   CClause(..),
@@ -50,6 +53,8 @@ data Selection = Selection {
   counts : OrdMap Int,
   usedWorkers : Int,
   usedExpressions : Int,
+  reporting : Bool,
+  decisions : List SpecializeDecision,
 }
 
 export
@@ -60,20 +65,53 @@ specializeDictionaries = specializeWith defaultSpecializeBudget
 -- The prelude's original bodies and impl bodies remain program-independent.
 export
 specializeWith : SpecializeBudget -> List String -> CProgram -> CProgram
-specializeWith budget excluded (prog@(CProgram binds ca ct impls mc facts)) =
+specializeWith budget excluded prog =
+  fst (specializeRun False budget excluded prog)
+
+export
+specializeWithReport : SpecializeBudget ->
+  List String ->
+  CProgram ->
+  (CProgram, String)
+specializeWithReport budget excluded prog =
+  let (out, state) = specializeRun True budget excluded prog
+  (
+    out,
+    renderSpecializeReport
+      [
+        budget.maxBodyExpressions,
+        budget.maxWorkersPerFunction,
+        budget.maxWorkers,
+        budget.maxAddedExpressions,
+      ]
+      state.usedWorkers
+      state.usedExpressions
+      (reverse state.decisions),
+  )
+
+specializeRun : Bool ->
+  SpecializeBudget ->
+  List String ->
+  CProgram ->
+  (CProgram, Selection)
+specializeRun reporting budget excluded (prog@(CProgram binds ca ct impls mc facts)) =
+  let state = Ref Selection {
+    workers = [],
+    names = omEmpty,
+    counts = omEmpty,
+    usedWorkers = 0,
+    usedExpressions = 0,
+    reporting = reporting,
+    decisions = [],
+  }
   match facts.factSymbolOrigins
-    None => prog
+    None =>
+      noteDecision state "" "" [] "missing-origins" "" 0
+      (prog, !state)
     Some origins =>
       let denied = omFromNames excluded omEmpty
-      let candidates = fold (candidateRow budget denied) omEmpty binds
+      let candidates = fold (candidateRow reporting budget denied) omEmpty binds
       let occupied = omFromNames (map bindName binds ++ map fst ca) omEmpty
-      let state = Ref Selection {
-        workers = [],
-        names = omEmpty,
-        counts = omEmpty,
-        usedWorkers = 0,
-        usedExpressions = 0,
-      }
       let rewritten =
         map (rewriteCaller budget candidates occupied state facts) binds
       let workers = reverse (!state).workers
@@ -84,40 +122,54 @@ specializeWith budget excluded (prog@(CProgram binds ca ct impls mc facts)) =
             omInsert name (GeneratedOrigin "dictionary-worker" [name]) acc)
           origins.functions
           workers
-      CProgram (rewritten ++ workers) ca ct impls mc { facts |
-        factSymbolOrigins = Some ({ origins | functions = functions }),
-      }
+      (
+        CProgram (rewritten ++ workers) ca ct impls mc { facts |
+          factSymbolOrigins = Some ({ origins | functions = functions }),
+        },
+        !state,
+      )
 
-candidateRow : SpecializeBudget ->
+candidateRow : Bool ->
+  SpecializeBudget ->
   OrdMap Unit ->
-  OrdMap Candidate ->
+  OrdMap (Result String Candidate) ->
   CBind ->
-  OrdMap Candidate
-candidateRow budget denied acc (b@(CBind name clauses _ _)) =
+  OrdMap (Result String Candidate)
+candidateRow reporting budget denied acc (b@(CBind name _ _ _)) =
+  let assessed = assessCandidate budget denied b
+  match assessed
+    Ok _ => omInsert name assessed acc
+    Err _ => if reporting then omInsert name assessed acc else acc
+
+assessCandidate : SpecializeBudget ->
+  OrdMap Unit ->
+  CBind ->
+  Result String Candidate
+assessCandidate budget denied (b@(CBind name clauses _ _)) =
   if omHasKey name denied then
-    acc
+    Err "noinline"
   else match clauses
     (CClause pats _) :: _ if leadingDictParams pats == 1 && length pats > 1 =>
       let arity = length pats - 1
       let expressions =
         fold (n (CClause _ body) => foldExpr (k _ => k + 1) n body) 0 clauses
-      if expressions <= budget.maxBodyExpressions
-        && all (eligibleClause arity) clauses then
-        let opportunities = map (clauseOpportunities name) clauses
-        if any fst opportunities && any snd opportunities then
-          omInsert
-            name
-            Candidate {
-              source = b,
-              valueArity = arity,
-              expressions = expressions,
-            }
-            acc
-        else
-          acc
+      if expressions > budget.maxBodyExpressions then
+        Err "body-limit"
+      else if not (all (eligibleClause arity) clauses) then
+        Err "clause-arity"
       else
-        acc
-    _ => acc
+        let opportunities = map (clauseOpportunities name) clauses
+        if not (any fst opportunities) then
+          Err "not-self-recursive"
+        else if not (any snd opportunities) then
+          Err "no-given-method"
+        else
+          Ok Candidate {
+            source = b,
+            valueArity = arity,
+            expressions = expressions,
+          }
+    _ => Err "dictionary-parameters"
 
 eligibleClause : Int -> CClause -> Bool
 eligibleClause arity (CClause pats _) =
@@ -152,7 +204,7 @@ closedKey (RKey word [] supers) = do
 closedKey _ = None
 
 rewriteCaller : SpecializeBudget ->
-  OrdMap Candidate ->
+  OrdMap (Result String Candidate) ->
   OrdMap Unit ->
   Ref Selection ->
   DeclFacts ->
@@ -160,12 +212,13 @@ rewriteCaller : SpecializeBudget ->
   CBind
 rewriteCaller budget candidates occupied state facts (b@(CBind name clauses site bid)) =
   if originModule facts name == preludeModuleId then
+    noteDecision state name name [] "prelude-body" "" 0
     b
   else
     CBind
       name
       (map
-        (rewriteClause (selectSite budget candidates occupied state))
+        (rewriteClause (selectSite budget candidates occupied state name))
         clauses)
       site
       bid
@@ -175,49 +228,110 @@ rewriteClause f (CClause pats body) =
   CClause pats (rewriteExprScoped f (bindPats pats omEmpty) body)
 
 selectSite : SpecializeBudget ->
-  OrdMap Candidate ->
+  OrdMap (Result String Candidate) ->
   OrdMap Unit ->
   Ref Selection ->
+  String ->
   OrdMap Unit ->
   CExpr ->
   CExpr
-selectSite budget candidates occupied state scope (e@(CApp (CDict name [route]) args site)) =
-  if omHasKey name scope then
+selectSite budget candidates occupied state caller scope (e@(CApp (CDict name routes) args site)) =
+  let skip reason =
+    noteDecision state caller name routes reason "" 0
     e
-  else match (omLookup name candidates, closedKey route)
-    (Some candidate, Some key) if length args == candidate.valueArity =>
-      let identity = lenKey name ++ key
-      match omLookup identity (!state).names
-        Some worker => CApp (CDict worker [route]) args site
-        None =>
-          let worker = "$specialize$" ++ identity
-          if admits budget candidate name !state
-            && not (omHasKey worker occupied) then
-            let clone = specializeWorker worker route candidate.source
-            let old = !state
-            state := { old |
-              workers = clone :: old.workers,
-              names = omInsert identity worker old.names,
-              counts =
-                omInsert
-                  name
-                  (1 + optionOr 0 (omLookup name old.counts))
-                  old.counts,
-              usedWorkers = old.usedWorkers + 1,
-              usedExpressions = old.usedExpressions + candidate.expressions,
-            }
-            CApp (CDict worker [route]) args site
+  if omHasKey name scope then
+    skip "shadowed-target"
+  else match omLookup name candidates
+    None => skip "body-unavailable"
+    Some (Err reason) => skip reason
+    Some (Ok candidate) => match routes
+      [route] => match closedKey route
+        None => skip "open-or-required-dictionary"
+        Some key =>
+          if length args /= candidate.valueArity then
+            skip "unsaturated-call"
           else
-            e
-    _ => e
-selectSite _ _ _ _ _ e = e
+            let identity = lenKey name ++ key
+            match omLookup identity (!state).names
+              Some worker =>
+                noteDecision state caller name routes "reused" worker 0
+                CApp (CDict worker [route]) args site
+              None =>
+                let worker = "$specialize$" ++ identity
+                match budgetRejection budget candidate name !state
+                  Some reason => skip reason
+                  None =>
+                    if omHasKey worker occupied then
+                      skip "worker-name-collision"
+                    else
+                      let clone = specializeWorker worker route candidate.source
+                      let old = !state
+                      state := { old |
+                        workers = clone :: old.workers,
+                        names = omInsert identity worker old.names,
+                        counts =
+                          omInsert
+                            name
+                            (1 + optionOr 0 (omLookup name old.counts))
+                            old.counts,
+                        usedWorkers = old.usedWorkers + 1,
+                        usedExpressions =
+                          old.usedExpressions + candidate.expressions,
+                      }
+                      noteDecision
+                        state
+                        caller
+                        name
+                        routes
+                        "selected"
+                        worker
+                        candidate.expressions
+                      CApp (CDict worker [route]) args site
+      _ => skip "dictionary-arguments"
+selectSite _ _ _ _ _ _ e = e
 
-admits : SpecializeBudget -> Candidate -> String -> Selection -> Bool
-admits budget candidate name state =
-  state.usedWorkers < budget.maxWorkers
-    && optionOr 0 (omLookup name state.counts) < budget.maxWorkersPerFunction
-    && state.usedExpressions + candidate.expressions
-      <= budget.maxAddedExpressions
+budgetRejection : SpecializeBudget ->
+  Candidate ->
+  String ->
+  Selection ->
+  Option String
+budgetRejection budget candidate name state =
+  if state.usedWorkers >= budget.maxWorkers then
+    Some "worker-limit"
+  else if optionOr 0 (omLookup name state.counts)
+    >= budget.maxWorkersPerFunction then
+    Some "per-function-limit"
+  else if state.usedExpressions + candidate.expressions
+    > budget.maxAddedExpressions then
+    Some "added-expression-limit"
+  else
+    None
+
+noteDecision : Ref Selection ->
+  String ->
+  String ->
+  List Route ->
+  String ->
+  String ->
+  Int ->
+  Unit
+noteDecision state caller target routes reason worker added =
+  if (!state).reporting then
+    let old = !state
+    state := { old |
+      decisions =
+        SpecializeDecision {
+            caller = caller,
+            target = target,
+            dictionaries = routes,
+            reason = reason,
+            worker = worker,
+            addedExpressions = added,
+            usedWorkers = old.usedWorkers,
+            usedExpressions = old.usedExpressions,
+          }
+          :: old.decisions,
+    }
 
 specializeWorker : String -> Route -> CBind -> CBind
 specializeWorker worker route (CBind name clauses site bid) =

@@ -1,4 +1,7 @@
-import test.{expectAll, expectEqual, expectTrue}
+import test.{
+  expectAll, expectEqual, expectTrue, expectLineContainsAll,
+  expectTextContainsAll
+}
 import frontend.ast.{
   Addr(..), BinderId(..), Lit(..), Pat(..), Route(..), noBinderId, noDeclLoc
 }
@@ -20,6 +23,7 @@ import ir.core_specialize.{
   defaultSpecializeBudget,
   specializeDictionaries,
   specializeWith,
+  specializeWithReport,
 }
 import types.symbol_origins.{CoreSymbolOrigins(..), SymbolOrigin(..)}
 import support.ordmap.{omEmpty, omInsert}
@@ -403,3 +407,106 @@ test "repeated identical sites reuse a worker and never recursively expand it" =
   let p = programWith [oneCall, oneCall]
   let out = run p
   expectEqual 1 (length (workers out))
+
+report : SpecializeBudget -> List String -> CProgram -> String
+report budget excluded p = snd (specializeWithReport budget excluded p)
+
+test "report preserves full evidence, reuse, accounting and exact Core output" =
+  let p = programWith [oneCall, oneCall]
+  let (out, text) = specializeWithReport defaultSpecializeBudget [] p
+  expectAll [
+    expectEqual (cprogramToSexp (run p)) (cprogramToSexp out),
+    expectEqual text (report defaultSpecializeBudget [] p),
+    expectLineContainsAll
+      [
+        "selected", "target=\"walk\"", "Step|Int|", "Parent|Int|", "added=8",
+        "used=1,8"
+      ]
+      text,
+    expectLineContainsAll
+      ["reused", "target=\"walk\"", "added=0", "used=1,8"]
+      text,
+    expectTextContainsAll ["total workers=1 added-expressions=8"] text,
+  ]
+
+test "report distinguishes the three selection budgets and body eligibility" =
+  let budgets = [
+    ("worker-limit", { defaultSpecializeBudget | maxWorkers = 0 }),
+    (
+      "per-function-limit",
+      { defaultSpecializeBudget | maxWorkersPerFunction = 0 },
+    ),
+    (
+      "added-expression-limit",
+      { defaultSpecializeBudget | maxAddedExpressions = 0 },
+    ),
+    ("body-limit", { defaultSpecializeBudget | maxBodyExpressions = 0 }),
+  ]
+  expectAll
+    (map
+      ((reason, budget) =>
+        let (out, text) = specializeWithReport budget [] base
+        expectAll [
+          expectLineContainsAll
+            [reason, "caller=\"main\"", "target=\"walk\""]
+            text,
+          expectTextContainsAll ["total workers=0 added-expressions=0"] text,
+          expectEqual
+            (cprogramToSexp (specializeWith budget [] base))
+            (cprogramToSexp out),
+        ])
+      budgets)
+
+test "report identifies unsupported evidence, partial calls and explicit exclusion" =
+  let p = programWith [
+    callWalk (RDict "callerDict") [CLit (LInt 1), CLit (LInt 2)],
+    callWalk (RKey "Step|Int|" [superRoute] []) [CLit (LInt 1), CLit (LInt 2)],
+    callWalk closed [CLit (LInt 1)],
+  ]
+  let text = report defaultSpecializeBudget [] p
+  expectAll [
+    expectLineContainsAll
+      ["open-or-required-dictionary", "caller=\"main\"", "RDict", "callerDict"]
+      text,
+    expectLineContainsAll
+      ["open-or-required-dictionary", "caller=\"main\"", "RKey", "Parent|Int|"]
+      text,
+    expectLineContainsAll
+      ["unsaturated-call", "caller=\"main\"", "Step|Int|"]
+      text,
+    expectLineContainsAll
+      ["noinline", "caller=\"main\"", "target=\"walk\""]
+      (report defaultSpecializeBudget ["walk"] base),
+  ]
+
+test "report records budget rejection in original selection order" =
+  let p = programWith [
+    oneCall,
+    callWalk (RKey "Step|Bool|" [] []) [CLit (LInt 1), CLit (LInt 2)],
+    oneCall,
+  ]
+  let budget = { defaultSpecializeBudget | maxWorkers = 1 }
+  let (out, text) = specializeWithReport budget [] p
+  expectAll [
+    expectEqual
+      (cprogramToSexp (specializeWith budget [] p))
+      (cprogramToSexp out),
+    expectLineContainsAll ["selected", "Step|Int|", "used=1,8"] text,
+    expectLineContainsAll ["worker-limit", "Step|Bool|", "used=1,8"] text,
+    expectLineContainsAll ["reused", "Step|Int|", "used=1,8"] text,
+  ]
+
+test "report names missing origins and untouched prelude bodies" =
+  let (CProgram bs ca ct im mc facts) = base
+  let noOrigins = CProgram bs ca ct im mc { facts | factSymbolOrigins = None }
+  expectAll [
+    expectTextContainsAll
+      ["missing-origins", "total workers=0 added-expressions=0"]
+      (report defaultSpecializeBudget [] noOrigins),
+    expectLineContainsAll
+      ["prelude-body", "caller=\"main\""]
+      (report
+        defaultSpecializeBudget
+        []
+        (programWithCallerOrigin "core" (RDict "$dict") [oneCall])),
+  ]

@@ -332,6 +332,7 @@ emitter child, so they work on a build with no CLI flag.
 |---|---|
 | `MEDAKA_CORE_LINT` | `1` checks the Core IR after every lowering pass (and the input), and a finding aborts the emit naming the pass; `0` disables. The default is on in the two emit entries behind `medaka build` (measured at under 2% of its CPU), so a finding aborts every build; library callers of the lowerings (tests, tools, the interpreter's lowerings) never lint unless they pass a config with `lint = True`. Any value other than `1` or `0` is a usage error (exit 1) naming the valid values. |
 | `MEDAKA_DUMP_CORE_AFTER` | A comma-separated list of lowering pass names, `input`, or `all`; the program after each named pass is written to stderr under a `[core-after <pass>]` line. `input` is the program before the first pass (the one the lint checks under that name), and `all` means every pass but not `input`. An unknown name is a usage error (exit 1) naming the valid names. |
+| `MEDAKA_SPECIALIZE_REPORT` | `1` writes a deterministic dictionary-specialization report to stderr during emitting lowering; unset or `0` collects no report. Other values are usage errors. The report names selected/reused workers, full dictionary evidence, budget usage and the first applicable rejection reason for original dictionary application sites. See [the specialization design](../../archive/design/DICTIONARY-SPECIALIZATION-MVP.md#developer-report). |
 
 ---
 

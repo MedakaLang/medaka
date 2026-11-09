@@ -1,0 +1,44 @@
+import frontend.ast.{Route}
+import ir.core_ir_sexp.{routeSexp, faithfulSexpMode}
+import string.{join}
+import support.util.{escStr}
+
+public export data SpecializeDecision = SpecializeDecision {
+  caller : String,
+  target : String,
+  dictionaries : List Route,
+  reason : String,
+  worker : String,
+  addedExpressions : Int,
+  usedWorkers : Int,
+  usedExpressions : Int,
+}
+
+-- Events follow the selector's postorder walk of original application sites.
+-- Dictionary values outside applications are outside this report's scope.
+export
+renderSpecializeReport : List Int ->
+  Int ->
+  Int ->
+  List SpecializeDecision ->
+  String
+renderSpecializeReport limits workers expressions decisions =
+  join
+    "\n"
+    ([
+        "[dictionary-specialization v1]",
+        "limits body,per-function,workers,added-expressions="
+          ++ join "," (map intToString limits),
+      ]
+      ++ map renderDecision decisions
+      ++ [
+        "total workers=\{intToString workers} added-expressions=\{intToString expressions}",
+        "[/dictionary-specialization]",
+      ])
+
+renderDecision : SpecializeDecision -> String
+renderDecision d =
+  "\{d.reason} caller=\{escStr d.caller} target=\{escStr d.target}"
+    ++ " dictionaries=[\{join "," (map (routeSexp faithfulSexpMode) d.dictionaries)}]"
+    ++ " worker=\{escStr d.worker} added=\{intToString d.addedExpressions}"
+    ++ " used=\{intToString d.usedWorkers},\{intToString d.usedExpressions}"
