@@ -705,6 +705,9 @@ jobs:
             medaka_emitter
             .medaka_emitter.srcstamp
             .medaka.srcstamp
+            .medaka/emitter-toolchain.srcstamp
+            .medaka/cli-toolchain.srcstamp
+            .medaka/cli-runtime.srcstamp
           include-hidden-files: true
           if-no-files-found: error
           retention-days: 1
