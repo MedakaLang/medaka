@@ -54,6 +54,7 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('--root', required=True, type=Path)
     parser.add_argument('--out', required=True, type=Path)
+    parser.add_argument('--current-candidate', action='store_true')
     args = parser.parse_args()
     root, out = args.root.resolve(), args.out.resolve()
     if not args.root.is_absolute() or not args.out.is_absolute() or out == root or root in out.parents:
@@ -84,15 +85,15 @@ def main():
             for key, pattern in compiled.items():
                 for hit in pattern.finditer(line):
                     found = True
-                    observation = OBSERVATIONS.get((rel, number, key, hit.group()))
+                    observation = None if args.current_candidate else OBSERVATIONS.get((rel, number, key, hit.group()))
                     matches.append({'path': rel, 'line': number, 'class': key, 'token': hit.group(), 'classification': 'inspected route example' if observation else 'unknown lexical candidate', 'reason': observation or 'uninspected token; could be a call, declaration, comment, string, or unrelated identifier'})
         if not found:
             excluded.append({'path': rel, 'reason': 'no listed lexical token; indirect, generated and dynamic uses remain unknown'})
     counts = {key: sum(m['class'] == key for m in matches) for key in RULES}
     observed = {key: sum(m['class'] == key and m['classification'] == 'inspected route example' for m in matches) for key in RULES}
-    if sum(observed.values()) != len(OBSERVATIONS):
+    if not args.current_candidate and sum(observed.values()) != len(OBSERVATIONS):
         raise ValueError('an inspected source observation moved or no longer matches')
-    result = {'schema': 1, 'receipt_exclusions': sorted(RECEIPT_PATHS), 'source_pins': pins, 'carrier_pins': carriers,
+    result = {'schema': 1, 'mode': 'current-candidate' if args.current_candidate else 'historical', 'receipt_exclusions': sorted(RECEIPT_PATHS), 'source_pins': pins, 'carrier_pins': carriers,
               'numbered_classes': {k: {'description': v[0], 'enforcement': v[1], 'candidate_count': counts[k], 'inspected_example_count': observed[k], 'unknown_candidate_count': counts[k] - observed[k], 'routes': ROUTES[k]} for k, v in RULES.items()},
               'candidates': matches, 'excluded': excluded,
               'unknowns': ['Uninspected lexical hits, including comments and strings, require semantic inspection; unknown dynamic uses have no defensible count.', 'Indirect calls, imported aliases, generated programs, dynamic paths and external native code are not resolved by lexical scanning.', 'Every native main may print automatically or flush on abort, including programs without a matching token.', 'No count proves compatibility or route enforcement; resolver/NSS and descriptor history require executable controls.'],

@@ -52,7 +52,7 @@ instead.
    PR early (`scripts/pr.sh` helpers; body = the contract's §1/§3) so CI's
    narrowed `pull_request` run gives ambient signal on every push. When you
    want that signal, wait with `sh scripts/pr.sh watch --number N` in the
-   background, never a hand-rolled poll.
+   background.
 2. Copy the contract's expected-red block (if any) to `EXPECTED-RED.md`.
    Before ever diagnosing a red gate: `gh issue list --label known-red` — it
    is usually not your break.

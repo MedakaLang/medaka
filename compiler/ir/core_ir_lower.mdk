@@ -24,6 +24,7 @@ import ir.core_opt_unfold.{
   propagateLiteralGlobals,
   renameCapturingLocals,
 }
+import ir.core_specialize.{specializeDictionaries}
 import ir.core_pass.{
   CorePass(..), PassConfig(..), PassRun(..), PassFault(..), defaultPassConfig,
   runPasses
@@ -1593,6 +1594,8 @@ emitPasses =
       -- `stampDeclaredSignatures` writes), so a rewrite that deletes a call head
       -- deletes that evidence.  The rewrite preserves meaning only when
       -- elaboration typed every node.
+      namedPass "specialize-dictionaries" (c p =>
+        typedOnly c.pcLowering (specializeDictionaries c.pcNoInline) p),
       namedPass "rename-capturing-locals" (c p =>
         typedOnly c.pcLowering renameCapturingLocals p),
       namedPass "inline-trivial-calls" (c p =>
