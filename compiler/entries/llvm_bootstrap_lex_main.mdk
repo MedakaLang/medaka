@@ -67,8 +67,7 @@ runEmit inputs runtimeDecls coreDecls modules =
   let evTable = elab.erEvidence
   let externFacts =
     factsOfElabSources checkedFfiExternTypeNamesModules outputs elab evTable
-  let (coreD, modules2, evTableM, origins) =
-    mangleUnitsEv evTable coreE modulesE
+  let (coreD, modules2, origins) = mangleUnitsEv coreE modulesE
   let allDecls = coreD ++ flatMap snd modules2
   let _ =
     preludeReturnPosDictNames coreD allDecls
@@ -92,7 +91,7 @@ runEmit inputs runtimeDecls coreDecls modules =
     programOfRun
       (lowerProgramEmitConfigured
         config
-        (withSymbolOrigins origins (factsWithEvidence evTableM externFacts))
+        (withSymbolOrigins origins (factsWithEvidence evTable externFacts))
         []
         allDecls)
   let emitted =

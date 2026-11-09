@@ -3185,8 +3185,8 @@ elabFactsOf outputs binders = ElabFacts {
 -- to this call.
 -- `erEvidence` is the EVIDENCE TABLE: the whole table this elaboration produced, keyed
 -- by `EvId`: every goal it solved, every method occurrence and every minted site.  It
--- is the table before `mangleUnitsEv` renames the trees, so a caller that lowers
--- mangled trees lowers against the table that call returns.
+-- is unchanged by `mangleUnitsEv`, so a caller that lowers mangled trees lowers
+-- against this same table.
 -- `erDispositions` is the whole-graph per-method DISPOSITION TABLE
 -- (`compiler/types/disposition.mdk`).  `erFacts` bundles the binder-type table and the
 -- selected entry outcome (`ElabFacts`).

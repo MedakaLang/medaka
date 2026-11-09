@@ -293,11 +293,10 @@ typedProgram modules = do
       outputs
       elab
       elab.erEvidence
-  let (coreD, mangled, evTable, origins) =
-    mangleUnitsEv elab.erEvidence elab.erCore elab.erModules
+  let (coreD, mangled, origins) = mangleUnitsEv elab.erCore elab.erModules
   Ok
     (lowerProgramEmitWith
-      (withSymbolOrigins origins (factsWithEvidence evTable facts))
+      (withSymbolOrigins origins (factsWithEvidence elab.erEvidence facts))
       (coreD ++ flatMap snd mangled))
 
 -- The Core name of the source value [src], whatever its module's mangle id.
