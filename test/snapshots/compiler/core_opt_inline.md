@@ -1,5 +1,5 @@
 # META
-source_lines=415
+source_lines=417
 stages=DESUGAR,MARK
 # SOURCE
 import frontend.ast.{Pat(..)}
@@ -46,8 +46,10 @@ import types.runtime_types.{
 -- so it keeps the parameter's representation, and every binder the body brings is
 -- renamed to a name no other site uses.  So an argument is evaluated exactly
 -- once, before the body, in order, and no name changes what it refers to:
--- `renameCapturingLocals` runs first, so no local binder spells a top-level name,
--- and a call whose callee reads a name a binder at the site rebinds is left alone.
+-- `renameCapturingLocals` runs first, but it renames only a local binder that
+-- spells a top-level binding, an impl method or a name an unfolding head reads,
+-- so a local may still spell an extern no unfolding forwards to.  A call whose
+-- callee reads a name a binder at the site rebinds is therefore left alone.
 --
 -- A guard chain that fails reads the fall-through sentinel, which resumes the
 -- enclosing function's next clause; at a call site that is the caller's.  So a
@@ -122,12 +124,12 @@ profitable : Option BinderTypeTable ->
   List CExpr ->
   Bool
 profitable table destructured callee args =
-  returnsWord32 callee
+  returnsRaw32 callee
     || isSome destructured && tupleArity callee.ceBody == destructured
     || settledByLiterals table callee args
 
-returnsWord32 : Callee -> Bool
-returnsWord32 callee = match callee.ceSigned
+returnsRaw32 : Callee -> Bool
+returnsRaw32 callee = match callee.ceSigned
   Some RTU32 => True
   Some RTI32 => True
   _ => False
@@ -440,9 +442,9 @@ stmtExprs ((CSAssign _ x) :: rest) = x :: stmtExprs rest
 (DTypeSig true "inlineSmallCalls" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "Option") (TyCon "BinderTypeTable")) (TyFun (TyCon "CProgram") (TyCon "CProgram")))))
 (DFunDef false "inlineSmallCalls" ((PVar "noInline") (PVar "table") (PVar "prog")) (EBlock (DoLet false false (PVar "inliner") (ERecordCreate "Inliner" ((fa "inCallees" (EApp (EApp (EApp (EVar "calleeTable") (EVar "noInline")) (EVar "table")) (EVar "prog"))) (fa "inTable" (EVar "table")) (fa "inFresh" (EApp (EVar "Ref") (ELit (LInt 0))))))) (DoExpr (EApp (EApp (EVar "rewriteProgramScoped") (EApp (EApp (EApp (EVar "visit") (EVar "inliner")) (ELit (LInt 0))) (EApp (EVar "Ref") (ELit (LInt 0))))) (EVar "prog")))))
 (DTypeSig false "profitable" (TyFun (TyApp (TyCon "Option") (TyCon "BinderTypeTable")) (TyFun (TyApp (TyCon "Option") (TyCon "Int")) (TyFun (TyCon "Callee") (TyFun (TyApp (TyCon "List") (TyCon "CExpr")) (TyCon "Bool"))))))
-(DFunDef false "profitable" ((PVar "table") (PVar "destructured") (PVar "callee") (PVar "args")) (EBinOp "||" (EBinOp "||" (EApp (EVar "returnsWord32") (EVar "callee")) (EBinOp "&&" (EApp (EVar "isSome") (EVar "destructured")) (EBinOp "==" (EApp (EVar "tupleArity") (EFieldAccess (EVar "callee") "ceBody")) (EVar "destructured")))) (EApp (EApp (EApp (EVar "settledByLiterals") (EVar "table")) (EVar "callee")) (EVar "args"))))
-(DTypeSig false "returnsWord32" (TyFun (TyCon "Callee") (TyCon "Bool")))
-(DFunDef false "returnsWord32" ((PVar "callee")) (EMatch (EFieldAccess (EVar "callee") "ceSigned") (arm (PCon "Some" (PCon "RTU32")) () (EVar "True")) (arm (PCon "Some" (PCon "RTI32")) () (EVar "True")) (arm PWild () (EVar "False"))))
+(DFunDef false "profitable" ((PVar "table") (PVar "destructured") (PVar "callee") (PVar "args")) (EBinOp "||" (EBinOp "||" (EApp (EVar "returnsRaw32") (EVar "callee")) (EBinOp "&&" (EApp (EVar "isSome") (EVar "destructured")) (EBinOp "==" (EApp (EVar "tupleArity") (EFieldAccess (EVar "callee") "ceBody")) (EVar "destructured")))) (EApp (EApp (EApp (EVar "settledByLiterals") (EVar "table")) (EVar "callee")) (EVar "args"))))
+(DTypeSig false "returnsRaw32" (TyFun (TyCon "Callee") (TyCon "Bool")))
+(DFunDef false "returnsRaw32" ((PVar "callee")) (EMatch (EFieldAccess (EVar "callee") "ceSigned") (arm (PCon "Some" (PCon "RTU32")) () (EVar "True")) (arm (PCon "Some" (PCon "RTI32")) () (EVar "True")) (arm PWild () (EVar "False"))))
 (DTypeSig false "tupleArity" (TyFun (TyCon "CExpr") (TyApp (TyCon "Option") (TyCon "Int"))))
 (DFunDef false "tupleArity" ((PCon "CTuple" (PVar "es"))) (EApp (EVar "Some") (EApp (EVar "length") (EVar "es"))))
 (DFunDef false "tupleArity" ((PCon "CBlock" (PVar "stmts"))) (EMatch (EApp (EVar "last") (EVar "stmts")) (arm (PCon "Some" (PCon "CSExpr" (PCon "CTuple" (PVar "es")))) () (EApp (EVar "Some") (EApp (EVar "length") (EVar "es")))) (arm PWild () (EVar "None"))))
@@ -564,9 +566,9 @@ stmtExprs ((CSAssign _ x) :: rest) = x :: stmtExprs rest
 (DTypeSig true "inlineSmallCalls" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "Option") (TyCon "BinderTypeTable")) (TyFun (TyCon "CProgram") (TyCon "CProgram")))))
 (DFunDef false "inlineSmallCalls" ((PVar "noInline") (PVar "table") (PVar "prog")) (EBlock (DoLet false false (PVar "inliner") (ERecordCreate "Inliner" ((fa "inCallees" (EApp (EApp (EApp (EVar "calleeTable") (EVar "noInline")) (EVar "table")) (EVar "prog"))) (fa "inTable" (EVar "table")) (fa "inFresh" (EApp (EVar "Ref") (ELit (LInt 0))))))) (DoExpr (EApp (EApp (EVar "rewriteProgramScoped") (EApp (EApp (EApp (EVar "visit") (EVar "inliner")) (ELit (LInt 0))) (EApp (EVar "Ref") (ELit (LInt 0))))) (EVar "prog")))))
 (DTypeSig false "profitable" (TyFun (TyApp (TyCon "Option") (TyCon "BinderTypeTable")) (TyFun (TyApp (TyCon "Option") (TyCon "Int")) (TyFun (TyCon "Callee") (TyFun (TyApp (TyCon "List") (TyCon "CExpr")) (TyCon "Bool"))))))
-(DFunDef false "profitable" ((PVar "table") (PVar "destructured") (PVar "callee") (PVar "args")) (EBinOp "||" (EBinOp "||" (EApp (EVar "returnsWord32") (EVar "callee")) (EBinOp "&&" (EApp (EVar "isSome") (EVar "destructured")) (EBinOp "==" (EApp (EVar "tupleArity") (EFieldAccess (EVar "callee") "ceBody")) (EVar "destructured")))) (EApp (EApp (EApp (EVar "settledByLiterals") (EVar "table")) (EVar "callee")) (EVar "args"))))
-(DTypeSig false "returnsWord32" (TyFun (TyCon "Callee") (TyCon "Bool")))
-(DFunDef false "returnsWord32" ((PVar "callee")) (EMatch (EFieldAccess (EVar "callee") "ceSigned") (arm (PCon "Some" (PCon "RTU32")) () (EVar "True")) (arm (PCon "Some" (PCon "RTI32")) () (EVar "True")) (arm PWild () (EVar "False"))))
+(DFunDef false "profitable" ((PVar "table") (PVar "destructured") (PVar "callee") (PVar "args")) (EBinOp "||" (EBinOp "||" (EApp (EVar "returnsRaw32") (EVar "callee")) (EBinOp "&&" (EApp (EVar "isSome") (EVar "destructured")) (EBinOp "==" (EApp (EVar "tupleArity") (EFieldAccess (EVar "callee") "ceBody")) (EVar "destructured")))) (EApp (EApp (EApp (EVar "settledByLiterals") (EVar "table")) (EVar "callee")) (EVar "args"))))
+(DTypeSig false "returnsRaw32" (TyFun (TyCon "Callee") (TyCon "Bool")))
+(DFunDef false "returnsRaw32" ((PVar "callee")) (EMatch (EFieldAccess (EVar "callee") "ceSigned") (arm (PCon "Some" (PCon "RTU32")) () (EVar "True")) (arm (PCon "Some" (PCon "RTI32")) () (EVar "True")) (arm PWild () (EVar "False"))))
 (DTypeSig false "tupleArity" (TyFun (TyCon "CExpr") (TyApp (TyCon "Option") (TyCon "Int"))))
 (DFunDef false "tupleArity" ((PCon "CTuple" (PVar "es"))) (EApp (EVar "Some") (EApp (EMethodRef "length") (EVar "es"))))
 (DFunDef false "tupleArity" ((PCon "CBlock" (PVar "stmts"))) (EMatch (EApp (EVar "last") (EVar "stmts")) (arm (PCon "Some" (PCon "CSExpr" (PCon "CTuple" (PVar "es")))) () (EApp (EVar "Some") (EApp (EMethodRef "length") (EVar "es")))) (arm PWild () (EVar "None"))))

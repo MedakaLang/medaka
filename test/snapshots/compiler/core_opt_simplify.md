@@ -1,5 +1,5 @@
 # META
-source_lines=250
+source_lines=245
 stages=DESUGAR,MARK
 # SOURCE
 import frontend.ast.{Addr(..), BinderId, Lit(..), Pat(..)}
@@ -38,30 +38,24 @@ maxRounds = 4
 -- (`pfBinders`); with none, no literal is substituted.
 export
 simplifyProgram : Option BinderTypeTable -> CProgram -> CProgram
-simplifyProgram table prog = settleProgram table maxRounds prog
-
-settleProgram : Option BinderTypeTable -> Int -> CProgram -> CProgram
-settleProgram table rounds prog =
-  if rounds <= 0 then
-    prog
-  else
-    let fires = Ref 0
-    let out = rewriteProgram (step table fires) prog
-    if !fires == 0 then out else settleProgram table (rounds - 1) out
+simplifyProgram table prog =
+  settle (fires => rewriteProgram (step table fires)) maxRounds prog
 
 -- [e] simplified, for a pass that instantiates a body and wants it settled.
 export
 simplifyExpr : Option BinderTypeTable -> CExpr -> CExpr
-simplifyExpr table e = settleExpr table maxRounds e
+simplifyExpr table e =
+  settle (fires => rewriteExpr (step table fires)) maxRounds e
 
-settleExpr : Option BinderTypeTable -> Int -> CExpr -> CExpr
-settleExpr table rounds e =
+-- [x] rewritten by [rewrite] until a round fires no rule, or [rounds] run out.
+settle : (Ref Int -> a -> a) -> Int -> a -> a
+settle rewrite rounds x =
   if rounds <= 0 then
-    e
+    x
   else
     let fires = Ref 0
-    let out = rewriteExpr (step table fires) e
-    if !fires == 0 then out else settleExpr table (rounds - 1) out
+    let out = rewrite fires x
+    if !fires == 0 then out else settle rewrite (rounds - 1) out
 
 -- [x] after counting one rule firing in [fires].
 fired : Ref Int -> a -> a
@@ -91,8 +85,9 @@ step table fires (CBlock stmts) = CBlock (stepStmts table fires stmts)
 step _ _ e = e
 
 -- The Bool a condition is known to be: a literal, or the lowered constructor
--- `True`/`False`, which a local binder cannot spell, so `AGlobal` is the scope
--- guard.
+-- `True`/`False`.  Typed lowering stamps every `CVar` `AGlobal`, locals included,
+-- so the stamp proves nothing; the rule is sound because no local binder can
+-- spell a capitalised constructor name.
 knownBool : CExpr -> Option Bool
 knownBool (CLit (LBool b)) = Some b
 knownBool (CVar "True" AGlobal) = Some True
@@ -264,13 +259,11 @@ touches _ _ = False
 (DTypeSig false "maxRounds" (TyCon "Int"))
 (DFunDef false "maxRounds" () (ELit (LInt 4)))
 (DTypeSig true "simplifyProgram" (TyFun (TyApp (TyCon "Option") (TyCon "BinderTypeTable")) (TyFun (TyCon "CProgram") (TyCon "CProgram"))))
-(DFunDef false "simplifyProgram" ((PVar "table") (PVar "prog")) (EApp (EApp (EApp (EVar "settleProgram") (EVar "table")) (EVar "maxRounds")) (EVar "prog")))
-(DTypeSig false "settleProgram" (TyFun (TyApp (TyCon "Option") (TyCon "BinderTypeTable")) (TyFun (TyCon "Int") (TyFun (TyCon "CProgram") (TyCon "CProgram")))))
-(DFunDef false "settleProgram" ((PVar "table") (PVar "rounds") (PVar "prog")) (EIf (EBinOp "<=" (EVar "rounds") (ELit (LInt 0))) (EVar "prog") (EBlock (DoLet false false (PVar "fires") (EApp (EVar "Ref") (ELit (LInt 0)))) (DoLet false false (PVar "out") (EApp (EApp (EVar "rewriteProgram") (EApp (EApp (EVar "step") (EVar "table")) (EVar "fires"))) (EVar "prog"))) (DoExpr (EIf (EBinOp "==" (EUnOp "!" (EVar "fires")) (ELit (LInt 0))) (EVar "out") (EApp (EApp (EApp (EVar "settleProgram") (EVar "table")) (EBinOp "-" (EVar "rounds") (ELit (LInt 1)))) (EVar "out")))))))
+(DFunDef false "simplifyProgram" ((PVar "table") (PVar "prog")) (EApp (EApp (EApp (EVar "settle") (ELam ((PVar "fires")) (EApp (EVar "rewriteProgram") (EApp (EApp (EVar "step") (EVar "table")) (EVar "fires"))))) (EVar "maxRounds")) (EVar "prog")))
 (DTypeSig true "simplifyExpr" (TyFun (TyApp (TyCon "Option") (TyCon "BinderTypeTable")) (TyFun (TyCon "CExpr") (TyCon "CExpr"))))
-(DFunDef false "simplifyExpr" ((PVar "table") (PVar "e")) (EApp (EApp (EApp (EVar "settleExpr") (EVar "table")) (EVar "maxRounds")) (EVar "e")))
-(DTypeSig false "settleExpr" (TyFun (TyApp (TyCon "Option") (TyCon "BinderTypeTable")) (TyFun (TyCon "Int") (TyFun (TyCon "CExpr") (TyCon "CExpr")))))
-(DFunDef false "settleExpr" ((PVar "table") (PVar "rounds") (PVar "e")) (EIf (EBinOp "<=" (EVar "rounds") (ELit (LInt 0))) (EVar "e") (EBlock (DoLet false false (PVar "fires") (EApp (EVar "Ref") (ELit (LInt 0)))) (DoLet false false (PVar "out") (EApp (EApp (EVar "rewriteExpr") (EApp (EApp (EVar "step") (EVar "table")) (EVar "fires"))) (EVar "e"))) (DoExpr (EIf (EBinOp "==" (EUnOp "!" (EVar "fires")) (ELit (LInt 0))) (EVar "out") (EApp (EApp (EApp (EVar "settleExpr") (EVar "table")) (EBinOp "-" (EVar "rounds") (ELit (LInt 1)))) (EVar "out")))))))
+(DFunDef false "simplifyExpr" ((PVar "table") (PVar "e")) (EApp (EApp (EApp (EVar "settle") (ELam ((PVar "fires")) (EApp (EVar "rewriteExpr") (EApp (EApp (EVar "step") (EVar "table")) (EVar "fires"))))) (EVar "maxRounds")) (EVar "e")))
+(DTypeSig false "settle" (TyFun (TyFun (TyApp (TyCon "Ref") (TyCon "Int")) (TyFun (TyVar "a") (TyVar "a"))) (TyFun (TyCon "Int") (TyFun (TyVar "a") (TyVar "a")))))
+(DFunDef false "settle" ((PVar "rewrite") (PVar "rounds") (PVar "x")) (EIf (EBinOp "<=" (EVar "rounds") (ELit (LInt 0))) (EVar "x") (EBlock (DoLet false false (PVar "fires") (EApp (EVar "Ref") (ELit (LInt 0)))) (DoLet false false (PVar "out") (EApp (EApp (EVar "rewrite") (EVar "fires")) (EVar "x"))) (DoExpr (EIf (EBinOp "==" (EUnOp "!" (EVar "fires")) (ELit (LInt 0))) (EVar "out") (EApp (EApp (EApp (EVar "settle") (EVar "rewrite")) (EBinOp "-" (EVar "rounds") (ELit (LInt 1)))) (EVar "out")))))))
 (DTypeSig false "fired" (TyFun (TyApp (TyCon "Ref") (TyCon "Int")) (TyFun (TyVar "a") (TyVar "a"))))
 (DFunDef false "fired" ((PVar "fires") (PVar "x")) (EBlock (DoExpr (EApp (EApp (EVar "setRef") (EVar "fires")) (EBinOp "+" (EUnOp "!" (EVar "fires")) (ELit (LInt 1))))) (DoExpr (EVar "x"))))
 (DTypeSig false "step" (TyFun (TyApp (TyCon "Option") (TyCon "BinderTypeTable")) (TyFun (TyApp (TyCon "Ref") (TyCon "Int")) (TyFun (TyCon "CExpr") (TyCon "CExpr")))))
@@ -363,13 +356,11 @@ touches _ _ = False
 (DTypeSig false "maxRounds" (TyCon "Int"))
 (DFunDef false "maxRounds" () (ELit (LInt 4)))
 (DTypeSig true "simplifyProgram" (TyFun (TyApp (TyCon "Option") (TyCon "BinderTypeTable")) (TyFun (TyCon "CProgram") (TyCon "CProgram"))))
-(DFunDef false "simplifyProgram" ((PVar "table") (PVar "prog")) (EApp (EApp (EApp (EVar "settleProgram") (EVar "table")) (EVar "maxRounds")) (EVar "prog")))
-(DTypeSig false "settleProgram" (TyFun (TyApp (TyCon "Option") (TyCon "BinderTypeTable")) (TyFun (TyCon "Int") (TyFun (TyCon "CProgram") (TyCon "CProgram")))))
-(DFunDef false "settleProgram" ((PVar "table") (PVar "rounds") (PVar "prog")) (EIf (EBinOp "<=" (EVar "rounds") (ELit (LInt 0))) (EVar "prog") (EBlock (DoLet false false (PVar "fires") (EApp (EVar "Ref") (ELit (LInt 0)))) (DoLet false false (PVar "out") (EApp (EApp (EVar "rewriteProgram") (EApp (EApp (EVar "step") (EVar "table")) (EVar "fires"))) (EVar "prog"))) (DoExpr (EIf (EBinOp "==" (EUnOp "!" (EVar "fires")) (ELit (LInt 0))) (EVar "out") (EApp (EApp (EApp (EVar "settleProgram") (EVar "table")) (EBinOp "-" (EVar "rounds") (ELit (LInt 1)))) (EVar "out")))))))
+(DFunDef false "simplifyProgram" ((PVar "table") (PVar "prog")) (EApp (EApp (EApp (EVar "settle") (ELam ((PVar "fires")) (EApp (EVar "rewriteProgram") (EApp (EApp (EVar "step") (EVar "table")) (EVar "fires"))))) (EVar "maxRounds")) (EVar "prog")))
 (DTypeSig true "simplifyExpr" (TyFun (TyApp (TyCon "Option") (TyCon "BinderTypeTable")) (TyFun (TyCon "CExpr") (TyCon "CExpr"))))
-(DFunDef false "simplifyExpr" ((PVar "table") (PVar "e")) (EApp (EApp (EApp (EVar "settleExpr") (EVar "table")) (EVar "maxRounds")) (EVar "e")))
-(DTypeSig false "settleExpr" (TyFun (TyApp (TyCon "Option") (TyCon "BinderTypeTable")) (TyFun (TyCon "Int") (TyFun (TyCon "CExpr") (TyCon "CExpr")))))
-(DFunDef false "settleExpr" ((PVar "table") (PVar "rounds") (PVar "e")) (EIf (EBinOp "<=" (EVar "rounds") (ELit (LInt 0))) (EVar "e") (EBlock (DoLet false false (PVar "fires") (EApp (EVar "Ref") (ELit (LInt 0)))) (DoLet false false (PVar "out") (EApp (EApp (EVar "rewriteExpr") (EApp (EApp (EVar "step") (EVar "table")) (EVar "fires"))) (EVar "e"))) (DoExpr (EIf (EBinOp "==" (EUnOp "!" (EVar "fires")) (ELit (LInt 0))) (EVar "out") (EApp (EApp (EApp (EVar "settleExpr") (EVar "table")) (EBinOp "-" (EVar "rounds") (ELit (LInt 1)))) (EVar "out")))))))
+(DFunDef false "simplifyExpr" ((PVar "table") (PVar "e")) (EApp (EApp (EApp (EVar "settle") (ELam ((PVar "fires")) (EApp (EVar "rewriteExpr") (EApp (EApp (EVar "step") (EVar "table")) (EVar "fires"))))) (EVar "maxRounds")) (EVar "e")))
+(DTypeSig false "settle" (TyFun (TyFun (TyApp (TyCon "Ref") (TyCon "Int")) (TyFun (TyVar "a") (TyVar "a"))) (TyFun (TyCon "Int") (TyFun (TyVar "a") (TyVar "a")))))
+(DFunDef false "settle" ((PVar "rewrite") (PVar "rounds") (PVar "x")) (EIf (EBinOp "<=" (EVar "rounds") (ELit (LInt 0))) (EVar "x") (EBlock (DoLet false false (PVar "fires") (EApp (EVar "Ref") (ELit (LInt 0)))) (DoLet false false (PVar "out") (EApp (EApp (EVar "rewrite") (EVar "fires")) (EVar "x"))) (DoExpr (EIf (EBinOp "==" (EUnOp "!" (EVar "fires")) (ELit (LInt 0))) (EVar "out") (EApp (EApp (EApp (EVar "settle") (EVar "rewrite")) (EBinOp "-" (EVar "rounds") (ELit (LInt 1)))) (EVar "out")))))))
 (DTypeSig false "fired" (TyFun (TyApp (TyCon "Ref") (TyCon "Int")) (TyFun (TyVar "a") (TyVar "a"))))
 (DFunDef false "fired" ((PVar "fires") (PVar "x")) (EBlock (DoExpr (EApp (EApp (EVar "setRef") (EVar "fires")) (EBinOp "+" (EUnOp "!" (EVar "fires")) (ELit (LInt 1))))) (DoExpr (EVar "x"))))
 (DTypeSig false "step" (TyFun (TyApp (TyCon "Option") (TyCon "BinderTypeTable")) (TyFun (TyApp (TyCon "Ref") (TyCon "Int")) (TyFun (TyCon "CExpr") (TyCon "CExpr")))))

@@ -3896,8 +3896,8 @@ intRawBitOp _ = None
 
 -- Is `ex` statically a U32 or an I32 that `emitU32Raw` computes on `i32`s, and
 -- which?  Arithmetic stamped with either head, a local holding an `i32`, an `if`
--- whose arms agree, `u32Truncate`/`i32Truncate`, and
--- a call of a worker with an `i32` result.  RawWord when it is neither.
+-- whose arms agree, `u32Truncate`/`i32Truncate`, and a call of a worker with an
+-- `i32` result.  RawWord when it is neither.
 static32Kind : Emit -> OrdMap (String, LTy) -> CExpr -> RawKind
 static32Kind e env ex0 = go ex0
   where
