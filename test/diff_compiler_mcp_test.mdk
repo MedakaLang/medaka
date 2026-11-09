@@ -27,7 +27,7 @@ import test.{
   Expectation, expectAll, expectAtLeast, expectEach, expectEqual, expectGolden,
   expectTextContainsAll, expectFalse, fail, pass
 }
-import fs.{fixtureFiles}
+import fs.{fixtureFiles, mkdirAll}
 import path.{stem}
 import json.{Json(..), jObject, jArray, stringify, parse, get, asString}
 import string.{split, endsWith, join, contains, repeat}
@@ -1022,6 +1022,52 @@ test "mcp repeats symbols and local definition in one session" = withScratchDir
             ]
           _ => fail "expected four MCP responses"
       _ => fail "repeat fixture write failed")
+
+-- `medaka_fmt` on a listed file that formatting would change is an error
+-- carrying the refusal; `check` and an unlisted file are answered as before.
+test "mcp medaka_fmt refuses the rewrite of a byte-pinned file" = withScratchDir
+  (dir =>
+    let pinned = dir ++ "/pinned.mdk"
+    let free = dir ++ "/free.mdk"
+    let request = dir ++ "/fmt.jsonl"
+    let calls = [
+      coordinateCall 1 "medaka_fmt" (coordinateFile pinned),
+      coordinateCall
+        2
+        "medaka_fmt"
+        (jObject [("file", JString pinned), ("check", JBool True)]),
+      coordinateCall 3 "medaka_fmt" (coordinateFile free),
+    ]
+    match mkdirAll (dir ++ "/test")
+      Err e => fail e
+      Ok () => match (
+        writeOk (dir ++ "/test/pinned_paths.txt") "pinned.mdk\n",
+        writeOk pinned "main=1\n",
+        writeOk free "main=1\n",
+        writeOk request (join "\n" calls ++ "\n"),
+      )
+        (Ok _, Ok _, Ok _, Ok _) => match mcpRun 30 request "" []
+          Err e => fail e
+          Ok (code, out, _) => match split "\n" out
+            refused :: check :: plain :: _ => expectEach [
+              ("exit", expectEqual 0 code),
+              (
+                "pinned file is an error naming the refusal",
+                expectTextContainsAll
+                  ["\"isError\":true", "byte-pinned", "not rewritten"]
+                  refused,
+              ),
+              (
+                "check is a verdict",
+                expectTextContainsAll ["clean\\\":false"] check,
+              ),
+              (
+                "unlisted file returns the text",
+                expectTextContainsAll ["main = 1"] plain,
+              ),
+            ]
+            _ => fail "expected three MCP responses"
+        _ => fail "fmt fixture write failed")
 
 telemetryTranscript : String
 telemetryTranscript =

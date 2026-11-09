@@ -6,9 +6,18 @@
 -- the same question of it, so the lookup and the refusal wording live here
 -- rather than beside any one of them.
 --
--- The repo root is found by walking up from the target looking for
--- `test/pinned_paths.txt`, not by `medaka.toml`: the list spans `compiler/`,
--- `pds/`, `stdlib/` and more, and the nearest manifest is a sub-project's.
+-- Every `test/pinned_paths.txt` on the way up from the target to `/` is
+-- consulted, each list's entries relative to its own directory, so a nested
+-- unrelated list cannot unpin a subtree.  The nearest manifest is not the
+-- anchor: the lists span `compiler/`, `pds/`, `stdlib/` and more.
+--
+-- The guard fails closed wherever it cannot establish where the lists are: an
+-- unreadable list, a `test/` directory it cannot look into, and a target
+-- `canonicalizePath` cannot resolve all refuse.
+--
+-- The guard compares paths, not files: a hard link or a bind mount to a listed
+-- file has its own canonical path and is not covered, because `statFile`
+-- reports no inode or device.
 --
 -- No argv and no verb names live here; flag vocabulary stays with each verb.
 
@@ -29,35 +38,52 @@ pinnedSet : List String -> OrdMap Unit
 pinnedSet paths = omFromNames paths omEmpty
 
 -- Why the target is not rewritten, or `None` when it may be.  `target` must
--- exist: a missing path comes back from `canonicalizePath` unchanged, so it is
--- looked up as spelled.  A list that is present but unreadable refuses
--- (fail closed).
+-- exist: `canonicalizePath` hands back a missing path unchanged, and a path
+-- the guard cannot resolve is refused rather than looked up as spelled.
 export
 pinnedRefusal : String -> <IO> Option String
 pinnedRefusal target =
   let canon = canonicalizePath target
-  -- The Some arm reads a file, an effect an Option bind cannot carry.
-  -- lint-disable-next-line rule-passthrough-arm
-  match findRoot (parentDir canon)
-    None => None
-    Some root => match readFile "\{rootPrefix root}\{pinnedListPath}"
-      Err e => Some (unreadableMessage target e)
-      Ok text =>
-        let rel = relativeTo root canon
-        if omHasKey rel (pinnedSet (parsePinnedList text)) then
-          Some (pinnedMessage target)
-        else
-          None
-
--- The directory holding `test/pinned_paths.txt`, walking up to `/`.
-findRoot : String -> <IO> Option String
-findRoot dir =
-  if fileExists "\{rootPrefix dir}\{pinnedListPath}" then
-    Some dir
-  else if dir == "/" then
-    None
+  if fileExists canon then
+    refusalAbove target canon (parentDir canon)
   else
-    findRoot (parentDir dir)
+    Some (unresolvedMessage target)
+
+refusalAbove : String -> String -> String -> <IO> Option String
+refusalAbove target canon start = go start
+  where
+    go dir = match refusalAt target canon dir
+      Some m => Some m
+      None => if dir == "/" then None else go (parentDir dir)
+
+-- The verdict of the list in `dir/test`, if there is one.
+refusalAt : String -> String -> String -> <IO> Option String
+refusalAt target canon dir =
+  let testDir = "\{rootPrefix dir}test"
+  if not (fileExists testDir) then
+    None
+  else match statFile testDir
+    Err _ => Some (unlistableMessage target testDir)
+    Ok (_, isDir, _, _) =>
+      if not isDir then
+        None
+      else match listDir testDir
+        Err _ => Some (unlistableMessage target testDir)
+        Ok names =>
+          if elem "pinned_paths.txt" names then
+            listVerdict target canon dir
+          else
+            None
+
+listVerdict : String -> String -> String -> <IO> Option String
+listVerdict target canon dir =
+  match readFile "\{rootPrefix dir}\{pinnedListPath}"
+    Err e => Some (unreadableMessage target e)
+    Ok text =>
+      if omHasKey (relativeTo dir canon) (pinnedSet (parsePinnedList text)) then
+        Some (pinnedMessage target)
+      else
+        None
 
 -- `dirOf "/x"` is "", which stands for the root.
 parentDir : String -> String
@@ -78,3 +104,11 @@ pinnedMessage target =
 unreadableMessage : String -> String -> String
 unreadableMessage target err =
   "cannot read \{pinnedListPath} (\{err}), so \{target} was not rewritten. Fix the list, or edit the file by hand and re-pin it with test/pinned_paths.sh."
+
+unlistableMessage : String -> String -> String
+unlistableMessage target testDir =
+  "cannot look in \{testDir} for \{pinnedListPath}, so \{target} was not rewritten. Fix the directory, or edit the file by hand and re-pin it with test/pinned_paths.sh."
+
+unresolvedMessage : String -> String
+unresolvedMessage target =
+  "cannot resolve \{target}, so whether it is listed in \{pinnedListPath} is unknown and it was not rewritten."
