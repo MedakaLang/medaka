@@ -120,12 +120,12 @@ profitable : Option BinderTypeTable ->
   List CExpr ->
   Bool
 profitable table destructured callee args =
-  returnsWord32 callee
+  returnsRaw32 callee
     || isSome destructured && tupleArity callee.ceBody == destructured
     || settledByLiterals table callee args
 
-returnsWord32 : Callee -> Bool
-returnsWord32 callee = match callee.ceSigned
+returnsRaw32 : Callee -> Bool
+returnsRaw32 callee = match callee.ceSigned
   Some RTU32 => True
   Some RTI32 => True
   _ => False
