@@ -123,8 +123,8 @@ workerBody _ = CLit LUnit
 workerName : CBind -> String
 workerName = bindName
 
-hasMethod : Route -> CExpr -> Int
-hasMethod route =
+countClosedMethods : Route -> CExpr -> Int
+countClosedMethods route =
   foldExpr
     (count e =>
       count
@@ -191,7 +191,7 @@ hasGenericMethod =
 test "closed saturated site adds one worker with full superclass route and worker recursion" =
   match workers (run base)
     [worker] => expectAll [
-      expectEqual 1 (hasMethod closed (workerBody worker)),
+      expectEqual 1 (countClosedMethods closed (workerBody worker)),
       expectEqual
         1
         (hasRecursiveWorkerCall (workerName worker) (workerBody worker)),
