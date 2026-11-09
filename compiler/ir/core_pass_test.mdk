@@ -5,7 +5,6 @@ import frontend.desugar.{desugar}
 import types.program_facts.{emptyFacts}
 import ir.core_ir_lower.{lowerProgramEmitConfigured}
 import ir.core_ir.{
-  CBind(..),
   CClause(..),
   CExpr(..),
   CProgram(..),

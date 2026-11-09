@@ -6,8 +6,6 @@ import types.tc_elab.{grantWholeDomain}
 import types.runtime_types.{BinderTypeTable}
 import frontend.ast.{Addr(..), Lit(..), Pat(..), noBinderId, noDeclLoc}
 import ir.core_ir.{
-  CBind(..),
-  CClause(..),
   CExpr(..),
   CProgram(..),
   CStmt(..),
