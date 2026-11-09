@@ -1,5 +1,5 @@
 # META
-source_lines=3599
+source_lines=3598
 stages=DESUGAR,MARK
 # SOURCE
 -- typecheck: the entry module: the graph drive (`driveGraphK`), the chain and core memos and
@@ -113,7 +113,6 @@ import types.effect_rows.{
 import types.effect_solver as EffectSolver
 import types.effect_invocation.{InvocationOps(..)}
 import types.tc_types.{
-  StandaloneOrigin(..),
   SiteKind(..),
   ServeStep(..),
   Provenance(..),
@@ -2133,7 +2132,7 @@ cmFold runtimeSeed coreSchemes coreCtx modules =
 -- `accAll` (see `checkModuleFullImpl`'s E5 note: "a caller that needs this module's own
 -- decls too must fold [prog] in itself"), so the readers of `checkBodyImpl`'s
 -- `implDecls` on this arm — the visible-method-rows reader, `inferUserImplBodies`' field-type
--- universe, the super decls and the importer-shadows emptiness test — see this
+-- universe and the super decls — see this
 -- module's own declarations only through this fold.  Return-only dispatch on an
 -- own-module impl (`test/engine_fixtures/return_only_param_dispatch.mdk`, and
 -- `test/run_check_agreement_fixtures/accept_own_module_impl_return_only_dispatch.mdk`
@@ -3611,7 +3610,7 @@ schemeLines ((n, p) :: rest) = "\{n} : \{ppPubScheme p}" :: schemeLines rest
 (DUse false (UseGroup ("types" "effect_rows") ((mem "Atom" true) (mem "builtinLabel" false) (mem "atomWith" false) (mem "pureRow" false))))
 (DUse false (UseAlias ("types" "effect_solver") "EffectSolver"))
 (DUse false (UseGroup ("types" "effect_invocation") ((mem "InvocationOps" true))))
-(DUse false (UseGroup ("types" "tc_types") ((mem "StandaloneOrigin" true) (mem "SiteKind" true) (mem "ServeStep" true) (mem "Provenance" true) (mem "NumBoundaryDisposition" true) (mem "GoalPayload" true) (mem "DeclaringBinder" true) (mem "Accumulate" true) (mem "ModulePlace" true) (mem "FoldPlan" true) (mem "siteFor" false) (mem "DeclEnvModule" true) (mem "DeclEnvs" true) (mem "ImplRow" true) (mem "ImplEnv" true) (mem "ClassEnv" true) (mem "GraphCtx" true) (mem "TcConfig" true) (mem "DriveInputs" true) (mem "DriveArgs" true) (mem "DriveOutputs" true) (mem "withPublishedManifests" false) (mem "manifestDriverFor" false) (mem "Predicate" true) (mem "GraphRun" true) (mem "ModuleCtx" true) (mem "InvocationView" true) (mem "ModuleBindings" true) (mem "ExportBinding" true) (mem "ModuleSeed" true) (mem "PreludePreamble" true) (mem "GraphOut" true) (mem "ModuleServe" true) (mem "GraphDrive" true) (mem "GraphPreamble" true) (mem "ElabResult" true) (mem "elabFactsOf" false) (mem "DrainFinding" true) (mem "MarkSets" true) (mem "PreludeMarkFacts" true))))
+(DUse false (UseGroup ("types" "tc_types") ((mem "SiteKind" true) (mem "ServeStep" true) (mem "Provenance" true) (mem "NumBoundaryDisposition" true) (mem "GoalPayload" true) (mem "DeclaringBinder" true) (mem "Accumulate" true) (mem "ModulePlace" true) (mem "FoldPlan" true) (mem "siteFor" false) (mem "DeclEnvModule" true) (mem "DeclEnvs" true) (mem "ImplRow" true) (mem "ImplEnv" true) (mem "ClassEnv" true) (mem "GraphCtx" true) (mem "TcConfig" true) (mem "DriveInputs" true) (mem "DriveArgs" true) (mem "DriveOutputs" true) (mem "withPublishedManifests" false) (mem "manifestDriverFor" false) (mem "Predicate" true) (mem "GraphRun" true) (mem "ModuleCtx" true) (mem "InvocationView" true) (mem "ModuleBindings" true) (mem "ExportBinding" true) (mem "ModuleSeed" true) (mem "PreludePreamble" true) (mem "GraphOut" true) (mem "ModuleServe" true) (mem "GraphDrive" true) (mem "GraphPreamble" true) (mem "ElabResult" true) (mem "elabFactsOf" false) (mem "DrainFinding" true) (mem "MarkSets" true) (mem "PreludeMarkFacts" true))))
 (DUse false (UseAlias ("map") "IdMap"))
 (DUse false (UseGroup ("types" "evidence") ((mem "ScopeId" true))))
 (DUse false (UseGroup ("types" "scopes") ((mem "ScopeOwner" true))))
@@ -4014,7 +4013,7 @@ schemeLines ((n, p) :: rest) = "\{n} : \{ppPubScheme p}" :: schemeLines rest
 (DUse false (UseGroup ("types" "effect_rows") ((mem "Atom" true) (mem "builtinLabel" false) (mem "atomWith" false) (mem "pureRow" false))))
 (DUse false (UseAlias ("types" "effect_solver") "EffectSolver"))
 (DUse false (UseGroup ("types" "effect_invocation") ((mem "InvocationOps" true))))
-(DUse false (UseGroup ("types" "tc_types") ((mem "StandaloneOrigin" true) (mem "SiteKind" true) (mem "ServeStep" true) (mem "Provenance" true) (mem "NumBoundaryDisposition" true) (mem "GoalPayload" true) (mem "DeclaringBinder" true) (mem "Accumulate" true) (mem "ModulePlace" true) (mem "FoldPlan" true) (mem "siteFor" false) (mem "DeclEnvModule" true) (mem "DeclEnvs" true) (mem "ImplRow" true) (mem "ImplEnv" true) (mem "ClassEnv" true) (mem "GraphCtx" true) (mem "TcConfig" true) (mem "DriveInputs" true) (mem "DriveArgs" true) (mem "DriveOutputs" true) (mem "withPublishedManifests" false) (mem "manifestDriverFor" false) (mem "Predicate" true) (mem "GraphRun" true) (mem "ModuleCtx" true) (mem "InvocationView" true) (mem "ModuleBindings" true) (mem "ExportBinding" true) (mem "ModuleSeed" true) (mem "PreludePreamble" true) (mem "GraphOut" true) (mem "ModuleServe" true) (mem "GraphDrive" true) (mem "GraphPreamble" true) (mem "ElabResult" true) (mem "elabFactsOf" false) (mem "DrainFinding" true) (mem "MarkSets" true) (mem "PreludeMarkFacts" true))))
+(DUse false (UseGroup ("types" "tc_types") ((mem "SiteKind" true) (mem "ServeStep" true) (mem "Provenance" true) (mem "NumBoundaryDisposition" true) (mem "GoalPayload" true) (mem "DeclaringBinder" true) (mem "Accumulate" true) (mem "ModulePlace" true) (mem "FoldPlan" true) (mem "siteFor" false) (mem "DeclEnvModule" true) (mem "DeclEnvs" true) (mem "ImplRow" true) (mem "ImplEnv" true) (mem "ClassEnv" true) (mem "GraphCtx" true) (mem "TcConfig" true) (mem "DriveInputs" true) (mem "DriveArgs" true) (mem "DriveOutputs" true) (mem "withPublishedManifests" false) (mem "manifestDriverFor" false) (mem "Predicate" true) (mem "GraphRun" true) (mem "ModuleCtx" true) (mem "InvocationView" true) (mem "ModuleBindings" true) (mem "ExportBinding" true) (mem "ModuleSeed" true) (mem "PreludePreamble" true) (mem "GraphOut" true) (mem "ModuleServe" true) (mem "GraphDrive" true) (mem "GraphPreamble" true) (mem "ElabResult" true) (mem "elabFactsOf" false) (mem "DrainFinding" true) (mem "MarkSets" true) (mem "PreludeMarkFacts" true))))
 (DUse false (UseAlias ("map") "IdMap"))
 (DUse false (UseGroup ("types" "evidence") ((mem "ScopeId" true))))
 (DUse false (UseGroup ("types" "scopes") ((mem "ScopeOwner" true))))

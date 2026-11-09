@@ -33,8 +33,8 @@ import types.tc_types.{
   GroupCtx(..), ImplEnv(..), ImplRow, LiveGoal(..), MethodPredicateSlot(..),
   ModuleBindings(..), ModuleCtx(..), ModuleMarking(..), ModuleSeed(..),
   NumBoundary(..), NumBoundaryDisposition(..), NumGuard(..), ObligationSite(..),
-  RecordInfo(..), ScopedMember(..), ScopedScheme(..), StampCtx(..),
-  StandaloneOrigin(..), TcEnv(..), dynFor
+  RecordInfo(..), ScopedMember(..), ScopedScheme(..), StampCtx(..), TcEnv(..),
+  dynFor
 }
 import types.repr.{IfaceRef(..), Mono(..), Scheme(..), VecObl(..)}
 import map.{Map(..)}
@@ -736,9 +736,8 @@ checkBodyImpl gctx runSeed moduleSeed mid implDecls prog0 =
   -- The Module arm is a pointer copy of the env `buildDeclEnvs` already built; it
   -- deliberately does NOT re-derive, for the reason `moduleImplUniv` gives above.
   mctx.mcCells.bodyImplEnvRef := gctx.declEnvsRef.value.deImpls
-  -- (#4 + #3-restore) mode-specific pre-inference ref setup (all pure/independent of the
-  -- register+globalS block below, so order-safe).  Module installs importer-shadow state and restores the cross-module dict
-  -- accumulators `freshModuleCtx` just wiped.
+  -- Pre-inference ref setup (all pure/independent of the register+globalS block below,
+  -- so order-safe): restore the cross-module dict accumulators `freshModuleCtx` just wiped.
 
   -- #1425 site 2: `mid` is BOUND here now — the three lockstep re-keys at the end of this
   -- arm need this module's identity, and the arm can no longer discard it.
@@ -1908,7 +1907,7 @@ scopedMemberBinding member =
       member.smRecursive.value
   (
     member.smName,
-    bindingWithStandalone binding (LocalStandalone, binding.ebValue),
+    bindingWithStandalone binding binding.ebValue,
   )
 
 scopeMembers : ModuleCtx ->
@@ -3044,13 +3043,8 @@ checkModuleFullDiags gctx mid seedVars accData accAll prog =
           (declEnvsOrdOf mid declEnvsHere)
           declEnvsHere.deModules
         ++ accData)
-  -- Bug C: pass the cumulative full impl universe (core + earlier modules) as
-  -- implDecls so buildStandaloneShadowsGraph sees
-  -- an imported standalone funDef that shadows an interface method (`map`'s `isEmpty`
-  -- vs Foldable's): without it the importer-shadow set is EMPTY on the CHECK path and
-  -- `isEmpty m` routes to method dispatch rather than to the standalone the importer
-  -- named.
-  -- It feeds the shadow/dispatch-index/key tables and the impl-body inference
+  -- Pass the cumulative full impl universe (core + earlier modules) as implDecls.
+  -- It feeds the dispatch-index/key tables and the impl-body inference
   -- universe alike, matching the eval path's elabModuleStamp (which passes
   -- accAll ++ prog too).
   -- #749: thread the REAL module id (not "") so this module's constrained fns are

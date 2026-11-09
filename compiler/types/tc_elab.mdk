@@ -431,12 +431,12 @@ resolveSite : SiteCtx ->
   ScopeId ->
   Unit
 -- A thin adapter over `entail` (EKReturn kind).  `entail` returns
--- `(primaryRoute, elementRoutes)`; stamp them into (tagRef, implRef).  Reproduces the
--- pre-S3b arm-by-arm body: assum → `(RDictFwd/RDict, [])`, inst → `(RKey key [],
+-- `(primaryRoute, elementRoutes)`; stamp them into (tagRef, implRef):
+-- assum → `(RDictFwd/RDict, [])`, inst → `(RKey key [],
 -- selected-row prerequisite routes)`, fallback → `(RNone, [])`.
 -- For EKReturn `entail` yields RNone ONLY from its fallback (assum→RDict/RDictFwd,
--- inst→RKey), so guarding the stamp on RNone reproduces the pre-S3b do-nothing None arm
--- exactly and never clobbers a route a cell already carries.  implRef is []-seeded everywhere, so []-over-[] needs no guard.
+-- inst→RKey), so guarding the stamp on RNone leaves the None arm a no-op
+-- and never clobbers a route a cell already carries.  implRef is []-seeded everywhere, so []-over-[] needs no guard.
 resolveSite sx rpNames name tagRef implRef resultMono fullMono encl _origin scope =
   let (route, routes) =
     entail
@@ -989,11 +989,7 @@ methodGrantUse gctx pe n ev =
   let use = match methodGrantOf gctx iface n
     None => NoGrants
     Some mg => match recorded
-      Some occ =>
-        if occ.goStandalone then
-          MethodGrants mg.mgArity (map (_ => bottomGrant) mg.mgNames)
-        else
-          MethodGrants mg.mgArity (methodTerms gctx n mg occ)
+      Some occ => MethodGrants mg.mgArity (methodTerms gctx n mg occ)
       None => MethodGrants mg.mgArity (map (_ => bottomGrant) mg.mgNames)
   match use
     MethodGrants arity grants =>

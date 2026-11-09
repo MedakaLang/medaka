@@ -1,5 +1,5 @@
 # META
-source_lines=4366
+source_lines=4357
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_env: construction of `ImplEnv`, `ClassEnv`, `MethodEnv` and lookup in every declaration
@@ -102,7 +102,6 @@ import types.tc_types.{
   MethodSchemeRow(..),
   ModuleCtx(..),
   RecordInfo(..),
-  StandaloneOrigin(..),
   TcEnv(..),
   ValueScheme(..),
   AliasDecl,
@@ -1751,15 +1750,10 @@ extendBindings env ((n, binding) :: rest) =
 -- under its spelling. Keep both descriptors in the lexical environment. A local
 -- binder replaces the complete entry, so no hidden outer initializer survives.
 export
-lookupStandaloneVar : TcEnv -> String -> Option Scheme
-lookupStandaloneVar env name =
-  map (value => value.vsScheme) (lookupStandaloneValue env name)
-
-export
 lookupStandaloneValue : TcEnv -> String -> Option ValueScheme
 lookupStandaloneValue env name = do
   binding <- lookupBinding env name
-  map snd binding.ebStandalone
+  binding.ebStandalone
 
 -- #739: is [name] an explicitly-imported value (has a known source module)?  A miss in
 -- the qual constraint table for such a name is authoritative ("unconstrained in its
@@ -1771,9 +1765,7 @@ hasImportDefiner mctx name =
   isSome (omLookup name mctx.mcCells.currentImportDefinersRef.value)
 
 export
-bindingWithStandalone : EnvBinding ->
-  (StandaloneOrigin, ValueScheme) ->
-  EnvBinding
+bindingWithStandalone : EnvBinding -> ValueScheme -> EnvBinding
 bindingWithStandalone binding source = EnvBinding {
   ebValue = binding.ebValue,
   ebMethodRow = binding.ebMethodRow,
@@ -1788,10 +1780,9 @@ extendTermBindings env ((name, scheme) :: rest) =
     (extendBindings env [
       (
         name,
-        bindingWithStandalone (ordinaryEnvBinding scheme) (
-          LocalStandalone,
-          ordinaryValueScheme scheme,
-        ),
+        bindingWithStandalone
+          (ordinaryEnvBinding scheme)
+          (ordinaryValueScheme scheme),
       ),
     ])
     rest
@@ -2793,9 +2784,9 @@ headTabOf None = None
 headTabOf (Some hk) = Some (dispHeadTab hk)
 
 -- #2188: the SAME query with the admitted declaration supplied by the CALLER rather than
--- projected from the single-winner table.  The one caller that supplies it is S2-DECL
--- (d)'s cardinality decision (`checkAdmittedOccObls`), which must ask the query once
--- PER admitted declaration — `methodIfaceHere` cannot express that, because it is a
+-- projected from the single-winner table.  The one caller that supplies it is the
+-- admitted-set cardinality decision (`checkAdmittedOccObls`), which must ask the query
+-- once per admitted declaration — `methodIfaceHere` cannot express that, because it is a
 -- cardinality-1 projection by construction.  The body is `ieImplExistsForHead`'s former
 -- body verbatim; the three existence READS above are unchanged and still route through
 -- the single-argument spelling, so no read has been split off from the set.
@@ -4378,7 +4369,7 @@ methodRowSameNameView rows =
 (DUse false (UseGroup ("types" "effect_domain") ((mem "Param" true))))
 (DUse false (UseGroup ("types" "effect_rows") ((mem "EffLabel" true) (mem "labelKey" false))))
 (DUse false (UseGroup ("types" "effect_infer") ((mem "AlphaBinder" true))))
-(DUse false (UseGroup ("types" "tc_types") ((mem "CeRow" true) (mem "ClassEnv" true) (mem "DeclEnvAcc" true) (mem "DeclEnvModule" true) (mem "DeclEnvs" true) (mem "EnvBinding" true) (mem "GraphCtx" true) (mem "ImplAcc" true) (mem "ImplEnv" true) (mem "ImplRow" true) (mem "ImplUniverse" true) (mem "InstRef" true) (mem "KeyEntry" true) (mem "Kind" true) (mem "MethodEnv" true) (mem "MethodPredicateSlot" true) (mem "MethodRow" true) (mem "MethodSchemeRow" true) (mem "ModuleCtx" true) (mem "RecordInfo" true) (mem "StandaloneOrigin" true) (mem "TcEnv" true) (mem "ValueScheme" true) (mem "AliasDecl" false) (mem "CDeclared" false) (mem "BuiltinClass" true) (mem "dynFor" false) (mem "MethodEntry" false))))
+(DUse false (UseGroup ("types" "tc_types") ((mem "CeRow" true) (mem "ClassEnv" true) (mem "DeclEnvAcc" true) (mem "DeclEnvModule" true) (mem "DeclEnvs" true) (mem "EnvBinding" true) (mem "GraphCtx" true) (mem "ImplAcc" true) (mem "ImplEnv" true) (mem "ImplRow" true) (mem "ImplUniverse" true) (mem "InstRef" true) (mem "KeyEntry" true) (mem "Kind" true) (mem "MethodEnv" true) (mem "MethodPredicateSlot" true) (mem "MethodRow" true) (mem "MethodSchemeRow" true) (mem "ModuleCtx" true) (mem "RecordInfo" true) (mem "TcEnv" true) (mem "ValueScheme" true) (mem "AliasDecl" false) (mem "CDeclared" false) (mem "BuiltinClass" true) (mem "dynFor" false) (mem "MethodEntry" false))))
 (DUse false (UseGroup ("frontend" "visibility") ((mem "useModId" false) (mem "pubUsePaths" false) (mem "declExportsIn" false) (mem "declExportsCtors" false) (mem "nsInterfaces" false) (mem "nsTypes" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "omEmpty" false) (mem "omFromNames" false) (mem "omHasKey" false) (mem "omInsert" false) (mem "omLookup" false) (mem "OrdMap" false))))
 (DUse false (UseGroup ("list") ((mem "drop" false) (mem "filterMap" false) (mem "findMap" false) (mem "last" false) (mem "partition" false) (mem "somes" false))))
@@ -4646,17 +4637,15 @@ methodRowSameNameView rows =
 (DTypeSig true "extendBindings" (TyFun (TyCon "TcEnv") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "EnvBinding"))) (TyCon "TcEnv"))))
 (DFunDef false "extendBindings" ((PVar "env") (PList)) (EVar "env"))
 (DFunDef false "extendBindings" ((PVar "env") (PCons (PTuple (PVar "n") (PVar "binding")) (PVar "rest"))) (EApp (EApp (EVar "extendBindings") (ERecordUpdate (EVar "env") ((fa "teVars" (EApp (EApp (EApp (EVar "omInsert") (EVar "n")) (EVar "binding")) (EFieldAccess (EVar "env") "teVars")))))) (EVar "rest")))
-(DTypeSig true "lookupStandaloneVar" (TyFun (TyCon "TcEnv") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "Scheme")))))
-(DFunDef false "lookupStandaloneVar" ((PVar "env") (PVar "name")) (EApp (EApp (EVar "map") (ELam ((PVar "value")) (EFieldAccess (EVar "value") "vsScheme"))) (EApp (EApp (EVar "lookupStandaloneValue") (EVar "env")) (EVar "name"))))
 (DTypeSig true "lookupStandaloneValue" (TyFun (TyCon "TcEnv") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "ValueScheme")))))
-(DFunDef false "lookupStandaloneValue" ((PVar "env") (PVar "name")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "lookupBinding") (EVar "env")) (EVar "name"))) (ELam ((PVar "binding")) (EApp (EApp (EVar "map") (EVar "snd")) (EFieldAccess (EVar "binding") "ebStandalone")))))
+(DFunDef false "lookupStandaloneValue" ((PVar "env") (PVar "name")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "lookupBinding") (EVar "env")) (EVar "name"))) (ELam ((PVar "binding")) (EFieldAccess (EVar "binding") "ebStandalone"))))
 (DTypeSig true "hasImportDefiner" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "String") (TyCon "Bool"))))
 (DFunDef false "hasImportDefiner" ((PVar "mctx") (PVar "name")) (EApp (EVar "isSome") (EApp (EApp (EVar "omLookup") (EVar "name")) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "currentImportDefinersRef") "value"))))
-(DTypeSig true "bindingWithStandalone" (TyFun (TyCon "EnvBinding") (TyFun (TyTuple (TyCon "StandaloneOrigin") (TyCon "ValueScheme")) (TyCon "EnvBinding"))))
+(DTypeSig true "bindingWithStandalone" (TyFun (TyCon "EnvBinding") (TyFun (TyCon "ValueScheme") (TyCon "EnvBinding"))))
 (DFunDef false "bindingWithStandalone" ((PVar "binding") (PVar "source")) (ERecordCreate "EnvBinding" ((fa "ebValue" (EFieldAccess (EVar "binding") "ebValue")) (fa "ebMethodRow" (EFieldAccess (EVar "binding") "ebMethodRow")) (fa "ebStandalone" (EApp (EVar "Some") (EVar "source"))))))
 (DTypeSig true "extendTermBindings" (TyFun (TyCon "TcEnv") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Scheme"))) (TyCon "TcEnv"))))
 (DFunDef false "extendTermBindings" ((PVar "env") (PList)) (EVar "env"))
-(DFunDef false "extendTermBindings" ((PVar "env") (PCons (PTuple (PVar "name") (PVar "scheme")) (PVar "rest"))) (EApp (EApp (EVar "extendTermBindings") (EApp (EApp (EVar "extendBindings") (EVar "env")) (EListLit (ETuple (EVar "name") (EApp (EApp (EVar "bindingWithStandalone") (EApp (EVar "ordinaryEnvBinding") (EVar "scheme"))) (ETuple (EVar "LocalStandalone") (EApp (EVar "ordinaryValueScheme") (EVar "scheme")))))))) (EVar "rest")))
+(DFunDef false "extendTermBindings" ((PVar "env") (PCons (PTuple (PVar "name") (PVar "scheme")) (PVar "rest"))) (EApp (EApp (EVar "extendTermBindings") (EApp (EApp (EVar "extendBindings") (EVar "env")) (EListLit (ETuple (EVar "name") (EApp (EApp (EVar "bindingWithStandalone") (EApp (EVar "ordinaryEnvBinding") (EVar "scheme"))) (EApp (EVar "ordinaryValueScheme") (EVar "scheme"))))))) (EVar "rest")))
 (DTypeSig true "extendLocalVar" (TyFun (TyCon "TcEnv") (TyFun (TyCon "String") (TyFun (TyCon "Scheme") (TyCon "TcEnv")))))
 (DFunDef false "extendLocalVar" ((PVar "env") (PVar "n") (PVar "s")) (ERecordUpdate (EVar "env") ((fa "teVars" (EApp (EApp (EApp (EVar "omInsert") (EVar "n")) (EApp (EVar "ordinaryEnvBinding") (EVar "s"))) (EFieldAccess (EVar "env") "teVars"))) (fa "teAlphaLets" (EBinOp "::" (ETuple (EVar "n") (EVar "AParam")) (EFieldAccess (EVar "env") "teAlphaLets"))) (fa "teIsLocal" (EApp (EApp (EApp (EVar "omInsert") (EVar "n")) (EVar "True")) (EFieldAccess (EVar "env") "teIsLocal"))))))
 (DTypeSig true "extendLocalVars" (TyFun (TyCon "TcEnv") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Scheme"))) (TyCon "TcEnv"))))
@@ -5208,7 +5197,7 @@ methodRowSameNameView rows =
 (DUse false (UseGroup ("types" "effect_domain") ((mem "Param" true))))
 (DUse false (UseGroup ("types" "effect_rows") ((mem "EffLabel" true) (mem "labelKey" false))))
 (DUse false (UseGroup ("types" "effect_infer") ((mem "AlphaBinder" true))))
-(DUse false (UseGroup ("types" "tc_types") ((mem "CeRow" true) (mem "ClassEnv" true) (mem "DeclEnvAcc" true) (mem "DeclEnvModule" true) (mem "DeclEnvs" true) (mem "EnvBinding" true) (mem "GraphCtx" true) (mem "ImplAcc" true) (mem "ImplEnv" true) (mem "ImplRow" true) (mem "ImplUniverse" true) (mem "InstRef" true) (mem "KeyEntry" true) (mem "Kind" true) (mem "MethodEnv" true) (mem "MethodPredicateSlot" true) (mem "MethodRow" true) (mem "MethodSchemeRow" true) (mem "ModuleCtx" true) (mem "RecordInfo" true) (mem "StandaloneOrigin" true) (mem "TcEnv" true) (mem "ValueScheme" true) (mem "AliasDecl" false) (mem "CDeclared" false) (mem "BuiltinClass" true) (mem "dynFor" false) (mem "MethodEntry" false))))
+(DUse false (UseGroup ("types" "tc_types") ((mem "CeRow" true) (mem "ClassEnv" true) (mem "DeclEnvAcc" true) (mem "DeclEnvModule" true) (mem "DeclEnvs" true) (mem "EnvBinding" true) (mem "GraphCtx" true) (mem "ImplAcc" true) (mem "ImplEnv" true) (mem "ImplRow" true) (mem "ImplUniverse" true) (mem "InstRef" true) (mem "KeyEntry" true) (mem "Kind" true) (mem "MethodEnv" true) (mem "MethodPredicateSlot" true) (mem "MethodRow" true) (mem "MethodSchemeRow" true) (mem "ModuleCtx" true) (mem "RecordInfo" true) (mem "TcEnv" true) (mem "ValueScheme" true) (mem "AliasDecl" false) (mem "CDeclared" false) (mem "BuiltinClass" true) (mem "dynFor" false) (mem "MethodEntry" false))))
 (DUse false (UseGroup ("frontend" "visibility") ((mem "useModId" false) (mem "pubUsePaths" false) (mem "declExportsIn" false) (mem "declExportsCtors" false) (mem "nsInterfaces" false) (mem "nsTypes" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "omEmpty" false) (mem "omFromNames" false) (mem "omHasKey" false) (mem "omInsert" false) (mem "omLookup" false) (mem "OrdMap" false))))
 (DUse false (UseGroup ("list") ((mem "drop" false) (mem "filterMap" false) (mem "findMap" false) (mem "last" false) (mem "partition" false) (mem "somes" false))))
@@ -5476,17 +5465,15 @@ methodRowSameNameView rows =
 (DTypeSig true "extendBindings" (TyFun (TyCon "TcEnv") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "EnvBinding"))) (TyCon "TcEnv"))))
 (DFunDef false "extendBindings" ((PVar "env") (PList)) (EVar "env"))
 (DFunDef false "extendBindings" ((PVar "env") (PCons (PTuple (PVar "n") (PVar "binding")) (PVar "rest"))) (EApp (EApp (EVar "extendBindings") (ERecordUpdate (EVar "env") ((fa "teVars" (EApp (EApp (EApp (EVar "omInsert") (EVar "n")) (EVar "binding")) (EFieldAccess (EVar "env") "teVars")))))) (EVar "rest")))
-(DTypeSig true "lookupStandaloneVar" (TyFun (TyCon "TcEnv") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "Scheme")))))
-(DFunDef false "lookupStandaloneVar" ((PVar "env") (PVar "name")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "value")) (EFieldAccess (EVar "value") "vsScheme"))) (EApp (EApp (EVar "lookupStandaloneValue") (EVar "env")) (EVar "name"))))
 (DTypeSig true "lookupStandaloneValue" (TyFun (TyCon "TcEnv") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "ValueScheme")))))
-(DFunDef false "lookupStandaloneValue" ((PVar "env") (PVar "name")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "lookupBinding") (EVar "env")) (EVar "name"))) (ELam ((PVar "binding")) (EApp (EApp (EMethodRef "map") (EVar "snd")) (EFieldAccess (EVar "binding") "ebStandalone")))))
+(DFunDef false "lookupStandaloneValue" ((PVar "env") (PVar "name")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "lookupBinding") (EVar "env")) (EVar "name"))) (ELam ((PVar "binding")) (EFieldAccess (EVar "binding") "ebStandalone"))))
 (DTypeSig true "hasImportDefiner" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "String") (TyCon "Bool"))))
 (DFunDef false "hasImportDefiner" ((PVar "mctx") (PVar "name")) (EApp (EVar "isSome") (EApp (EApp (EVar "omLookup") (EVar "name")) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "currentImportDefinersRef") "value"))))
-(DTypeSig true "bindingWithStandalone" (TyFun (TyCon "EnvBinding") (TyFun (TyTuple (TyCon "StandaloneOrigin") (TyCon "ValueScheme")) (TyCon "EnvBinding"))))
+(DTypeSig true "bindingWithStandalone" (TyFun (TyCon "EnvBinding") (TyFun (TyCon "ValueScheme") (TyCon "EnvBinding"))))
 (DFunDef false "bindingWithStandalone" ((PVar "binding") (PVar "source")) (ERecordCreate "EnvBinding" ((fa "ebValue" (EFieldAccess (EVar "binding") "ebValue")) (fa "ebMethodRow" (EFieldAccess (EVar "binding") "ebMethodRow")) (fa "ebStandalone" (EApp (EVar "Some") (EVar "source"))))))
 (DTypeSig true "extendTermBindings" (TyFun (TyCon "TcEnv") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Scheme"))) (TyCon "TcEnv"))))
 (DFunDef false "extendTermBindings" ((PVar "env") (PList)) (EVar "env"))
-(DFunDef false "extendTermBindings" ((PVar "env") (PCons (PTuple (PVar "name") (PVar "scheme")) (PVar "rest"))) (EApp (EApp (EVar "extendTermBindings") (EApp (EApp (EVar "extendBindings") (EVar "env")) (EListLit (ETuple (EVar "name") (EApp (EApp (EVar "bindingWithStandalone") (EApp (EVar "ordinaryEnvBinding") (EVar "scheme"))) (ETuple (EVar "LocalStandalone") (EApp (EVar "ordinaryValueScheme") (EVar "scheme")))))))) (EVar "rest")))
+(DFunDef false "extendTermBindings" ((PVar "env") (PCons (PTuple (PVar "name") (PVar "scheme")) (PVar "rest"))) (EApp (EApp (EVar "extendTermBindings") (EApp (EApp (EVar "extendBindings") (EVar "env")) (EListLit (ETuple (EVar "name") (EApp (EApp (EVar "bindingWithStandalone") (EApp (EVar "ordinaryEnvBinding") (EVar "scheme"))) (EApp (EVar "ordinaryValueScheme") (EVar "scheme"))))))) (EVar "rest")))
 (DTypeSig true "extendLocalVar" (TyFun (TyCon "TcEnv") (TyFun (TyCon "String") (TyFun (TyCon "Scheme") (TyCon "TcEnv")))))
 (DFunDef false "extendLocalVar" ((PVar "env") (PVar "n") (PVar "s")) (ERecordUpdate (EVar "env") ((fa "teVars" (EApp (EApp (EApp (EVar "omInsert") (EVar "n")) (EApp (EVar "ordinaryEnvBinding") (EVar "s"))) (EFieldAccess (EVar "env") "teVars"))) (fa "teAlphaLets" (EBinOp "::" (ETuple (EVar "n") (EVar "AParam")) (EFieldAccess (EVar "env") "teAlphaLets"))) (fa "teIsLocal" (EApp (EApp (EApp (EVar "omInsert") (EVar "n")) (EVar "True")) (EFieldAccess (EVar "env") "teIsLocal"))))))
 (DTypeSig true "extendLocalVars" (TyFun (TyCon "TcEnv") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Scheme"))) (TyCon "TcEnv"))))

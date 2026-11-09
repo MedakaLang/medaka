@@ -124,10 +124,8 @@ test "a use of a source binding records the instantiation of each grant in grant
   ]
   expectAll [
     expectEqual
-      (Some ("f", ["const", "join"], False))
-      (map
-        (o => (o.goCallee, cellKinds o, o.goStandalone))
-        (grantOccOf m.mcGraph ev)),
+      (Some ("f", ["const", "join"]))
+      (map (o => (o.goCallee, cellKinds o)) (grantOccOf m.mcGraph ev)),
     expectEqual
       None
       (map (o => o.goCallee) (grantOccOf m.mcGraph (EvId "probe" 4))),

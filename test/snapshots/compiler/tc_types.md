@@ -1,5 +1,5 @@
 # META
-source_lines=3505
+source_lines=3456
 stages=DESUGAR,MARK
 # SOURCE
 -- Typechecker data declarations and state records: every `data` and `type`
@@ -709,7 +709,7 @@ public export data ImplAcc = ImplAcc {
 --
 -- EXCLUDES `universeMethodDispatchIdxByIdRef`, lifted bare and unchanged and NEVER
 -- keyed here.  The method-name membership the shadow builders take is not built
--- here either: it is `methodNameDeclaredAt`, a read of `deMethods` at the
+-- here either: it is `methodCandsAt`, a read of `deMethods` at the
 -- reader's ordinal, and the nameable-interface filter (`nameableIfaceMethodSet`) applies
 -- at the read, so a copy here would be a second, differently-shaped answer to a
 -- question that already has one live decision point.  `universeMethodDispatchIdxByIdRef`
@@ -2148,6 +2148,17 @@ public export data SigVars = SigVars {
   svAuths : List (String, Ref Authvar),
 }
 
+public export data ValueScheme = ValueScheme {
+  vsScheme : Scheme,
+  vsDeclared : Option CDeclared,
+}
+
+public export data EnvBinding = EnvBinding {
+  ebValue : ValueScheme,
+  ebMethodRow : Option MethodSchemeRow,
+  ebStandalone : Option ValueScheme,
+}
+
 -- ── environment ───────────────────────────────────────────────────────────
 -- The type environment uses the shared `OrdMap` (support.ordmap): a persistent
 -- String-keyed weight-balanced tree.  The env is looked up on EVERY variable
@@ -2164,7 +2175,7 @@ public export data SigVars = SigVars {
 -- zero-arg only, mirroring α's own binding rule); read at the fill site via α's
 -- initial lets.  A literal laundered through a helper stays ⊤ (spec §5
 -- non-goal).  Sound: only turns over-rejections into acceptances.
--- #837 incr2 (Axis A): the 4th field is a name→is-local channel — a FAITHFUL
+-- The 4th field (`teIsLocal`) is a name→is-local channel — a FAITHFUL
 -- lexical-scope carrier for "does this name currently denote a body-local
 -- binding?", in place of a table reset at body entry.  It
 -- is immutable and restored on inference return, so an out-of-scope local is
@@ -2172,19 +2183,6 @@ public export data SigVars = SigVars {
 -- old `(name, schemeIds)` key worked around).  Only `extendLocalVar[s]` set it;
 -- top-level / interface-method / ctor / SCC seeds use `extendVar[s]` and leave
 -- it absent.  Read by `lookupLocalFlag` at the two `recordImplObligation` guards.
-public export data StandaloneOrigin = LocalStandalone | ImportedStandalone
-
-public export data ValueScheme = ValueScheme {
-  vsScheme : Scheme,
-  vsDeclared : Option CDeclared,
-}
-
-public export data EnvBinding = EnvBinding {
-  ebValue : ValueScheme,
-  ebMethodRow : Option MethodSchemeRow,
-  ebStandalone : Option (StandaloneOrigin, ValueScheme),
-}
-
 public export data TcEnv = TcEnv {
   teVars : OrdMap EnvBinding,
   teCtors : OrdMap Scheme,
@@ -2340,17 +2338,13 @@ public export data GrantBinder =
 -- One recorded use: its callee, the authority cells it instantiated (in grant
 -- order), or, for a use inside the callee's own recursive group, the callee's
 -- own quantified ids; the value arity after which a file extern or a method
--- takes its grants; the binders enclosing the use, innermost first; and whether
--- the use is a method occurrence that instantiated the standalone binding its
--- name shadows, whose grants lead its arguments as a source binding's do (its
--- value arity is then the occurrence's, which its published arity adds them to).
+-- takes its grants; and the binders enclosing the use, innermost first.
 public export data GrantOcc = GrantOcc {
   goCallee : String,
   goCells : List Authority,
   goRecIds : List Int,
   goTrailing : Option Int,
   goChain : List GrantBinder,
-  goStandalone : Bool,
 }
 
 -- An interface method whose type quantifies authorities: the value arity its
@@ -2589,49 +2583,6 @@ public export data ArmedGuard = ArmedGuard {
 -- needs a grant identity (`mintGrantOnly`).
 public export data ArgRw =
   ArgRw (OrdMap Unit) (OrdMap Unit) (OrdMap Unit) (String -> EvId -> Unit) (String -> Bool)
-
--- ══ S2-DECL (d): The choice, by cardinality of the admitted set (#2188) ═══════
---
--- `methodIfaceHere` above is a cardinality-1 projection: one `Option` per bare
--- name, from `methodEntryHere`, and `None` when two or more declarations are
--- admitted.  The admitted set is `methodAdmittedHere`, and no reader may pick one
--- member of it by any order: S2-DECL (e), "A resolution rule whose answer moves when
--- two `import` clauses are swapped is non-conformant whatever value it produces".
---
--- This is the decision the projection cannot express, and it is asked ONCE, at the
--- importer-shadow application arms, over the whole admitted set:
---
---   * fewer than two admitted → `AdDefer`.  (d)'s "exactly one" and "none" arms are
---     what `methodIfaceHere` + `ieImplExistsForHead` implement between them.
---   * two or more, and NONE of their own impl queries hits → `AdStandalone`.  (d)'s
---     bullet 2: they agree, and what they agree on is the standalone.
---   * two or more, and at least one hits → `AdReject`.  (d)'s bullet 3.
---   * two or more, and some declaration's query cannot be asked → `AdReject` as well;
---     see the second note below.
---
--- WHY "at least one hit" is the whole of the disagreement test, not a shortcut.
--- (d) bullet 2 admits "two or more that yield the SAME denotation (all the standalone,
--- or all the same impl)".  Two DISTINCT interfaces can never yield the same impl — an
--- `impl IA String` and an `impl IZ String` are different bodies — and the admitted set
--- is a set of distinct declarations (`methodRowsOfIface` upserts by identity).  So for
--- a set of size ≥ 2 the "same impl" half of bullet 2 is uninhabited, and "they agree"
--- reduces to "they all fall to the standalone", i.e. zero hits.  One hit alongside a
--- miss is bullet 3; two hits is two different impls, also bullet 3.
---
--- An unanswerable receiver is an ambiguity, not a deferral.  If any admitted
--- declaration's own receiver argument is missing from the applied prefix
--- (under-application, `g = mth "abc"` for a declaration that dispatches at argument 1),
--- has no recorded dispatch index, or is still ungrounded after
--- receiver grounding, no rule decides between the declarations at this
--- occurrence, and nothing later does either: the scope holds no single declaration to
--- fall back to, so any type or row chosen here would be one declaration picked by the
--- compiler, and which one would track module order (S2-DECL (e)).  The occurrence is
--- the located reject bullet 3 already produces, in every import order
--- (`docs/spec/SHADOW-SEMANTICS.md` S2-DECL (d) bullet 2).
-public export data AdmittedVerdict =
-  | AdDefer
-  | AdStandalone
-  | AdReject (List IfaceRef)
 
 public export data MethodTemplateGivenResult =
   | MethodTemplateGivenNone
@@ -3647,9 +3598,8 @@ public export data FoldPlan e acc = FoldPlan {
 (DData Public "PublishedInvocationView" () ((variant "PublishedInvocationView" (ConPos (TyApp (TyCon "List") (TyCon "PubScheme")) (TyApp (TyCon "List") (TyTuple (TyCon "TabKey") (TyApp (TyCon "List") (TyCon "Polarity")))) (TyApp (TyCon "List") (TyTuple (TyCon "TabKey") (TyApp (TyCon "List") (TyCon "Kind"))))))) ())
 (DData Public "InvocationView" () ((variant "InvocationView" (ConPos (TyApp (TyCon "List") (TyCon "Scheme")) (TyApp (TyCon "List") (TyTuple (TyCon "TabKey") (TyApp (TyCon "List") (TyCon "Polarity")))) (TyApp (TyCon "List") (TyTuple (TyCon "TabKey") (TyApp (TyCon "List") (TyCon "Kind"))))))) ())
 (DData Public "SigVars" () ((variant "SigVars" (ConNamed (field "svRows" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "Ref") (TyCon "Effvar"))))) (field "svAuths" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "Ref") (TyCon "Authvar")))))))) ())
-(DData Public "StandaloneOrigin" () ((variant "LocalStandalone" (ConPos)) (variant "ImportedStandalone" (ConPos))) ())
 (DData Public "ValueScheme" () ((variant "ValueScheme" (ConNamed (field "vsScheme" (TyCon "Scheme")) (field "vsDeclared" (TyApp (TyCon "Option") (TyCon "CDeclared")))))) ())
-(DData Public "EnvBinding" () ((variant "EnvBinding" (ConNamed (field "ebValue" (TyCon "ValueScheme")) (field "ebMethodRow" (TyApp (TyCon "Option") (TyCon "MethodSchemeRow"))) (field "ebStandalone" (TyApp (TyCon "Option") (TyTuple (TyCon "StandaloneOrigin") (TyCon "ValueScheme"))))))) ())
+(DData Public "EnvBinding" () ((variant "EnvBinding" (ConNamed (field "ebValue" (TyCon "ValueScheme")) (field "ebMethodRow" (TyApp (TyCon "Option") (TyCon "MethodSchemeRow"))) (field "ebStandalone" (TyApp (TyCon "Option") (TyCon "ValueScheme")))))) ())
 (DData Public "TcEnv" () ((variant "TcEnv" (ConNamed (field "teVars" (TyApp (TyCon "OrdMap") (TyCon "EnvBinding"))) (field "teCtors" (TyApp (TyCon "OrdMap") (TyCon "Scheme"))) (field "teAlphaLets" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "AlphaBinder")))) (field "teIsLocal" (TyApp (TyCon "OrdMap") (TyCon "Bool"))) (field "teDyn" (TyCon "DynCtx"))))) ())
 (DData Public "DoCtx" () ((variant "DoCtx" (ConNamed (field "doLoc" (TyCon "Loc")) (field "doDeferred" (TyCon "Bool")) (field "doReported" (TyApp (TyCon "Ref") (TyCon "Bool")))))) ())
 (DData Public "GroupCtx" () ((variant "GroupCtx" (ConNamed (field "gcPendingEscapes" (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "Option") (TyCon "Loc")) (TyCon "String")))))))) ())
@@ -3662,7 +3612,7 @@ public export data FoldPlan e acc = FoldPlan {
 (DData Public "LocalAbs" () ((variant "LocalAbs" (ConNamed (field "laScope" (TyCon "ScopeId")) (field "laSlots" (TyApp (TyCon "List") (TyCon "PredicateSlot"))) (field "laParams" (TyApp (TyCon "List") (TyCon "String")))))) ())
 (DData Public "LocalAbsState" () ((variant "LocalAbsState" (ConNamed (field "lasBinders" (TyApp (TyCon "Ref") (TyApp (TyCon "OrdMap") (TyApp (TyCon "Option") (TyCon "LocalAbs"))))) (field "lasRecOccs" (TyApp (TyCon "Ref") (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyTuple (TyCon "EvId") (TyCon "ScopeId")))))) (field "lasNext" (TyApp (TyCon "Ref") (TyTuple (TyCon "String") (TyCon "Int")))) (field "lasMinted" (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyCon "String")))) (field "lasQuantified" (TyApp (TyCon "Ref") (TyApp (TyCon "OrdMap") (TyCon "Unit"))))))) ())
 (DData Public "GrantBinder" () ((variant "TopGrantBinder" (ConPos (TyCon "String") (TyCon "String"))) (variant "LocalGrantBinder" (ConPos (TyCon "String"))) (variant "BodyGrantBinder" (ConPos (TyCon "String") (TyApp (TyCon "List") (TyCon "Int"))))) ())
-(DData Public "GrantOcc" () ((variant "GrantOcc" (ConNamed (field "goCallee" (TyCon "String")) (field "goCells" (TyApp (TyCon "List") (TyCon "Authority"))) (field "goRecIds" (TyApp (TyCon "List") (TyCon "Int"))) (field "goTrailing" (TyApp (TyCon "Option") (TyCon "Int"))) (field "goChain" (TyApp (TyCon "List") (TyCon "GrantBinder"))) (field "goStandalone" (TyCon "Bool"))))) ())
+(DData Public "GrantOcc" () ((variant "GrantOcc" (ConNamed (field "goCallee" (TyCon "String")) (field "goCells" (TyApp (TyCon "List") (TyCon "Authority"))) (field "goRecIds" (TyApp (TyCon "List") (TyCon "Int"))) (field "goTrailing" (TyApp (TyCon "Option") (TyCon "Int"))) (field "goChain" (TyApp (TyCon "List") (TyCon "GrantBinder")))))) ())
 (DData Public "MethodGrant" () ((variant "MethodGrant" (ConNamed (field "mgArity" (TyCon "Int")) (field "mgNames" (TyApp (TyCon "List") (TyCon "String")))))) ())
 (DData Public "GrantCallee" () ((variant "SourceCallee" (ConPos)) (variant "FileExternCallee" (ConPos)) (variant "NoGrantCallee" (ConPos))) ())
 (DData Public "GrantState" () ((variant "GrantState" (ConNamed (field "gsOccs" (TyApp (TyCon "Ref") (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyCon "GrantOcc")))) (field "gsGrantOnly" (TyApp (TyCon "Ref") (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyCon "Unit")))) (field "gsTopIds" (TyApp (TyCon "Ref") (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "Int"))))) (field "gsLocalIds" (TyApp (TyCon "Ref") (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "Int"))))) (field "gsMethods" (TyApp (TyCon "Ref") (TyApp (TyCon "OrdMap") (TyCon "MethodGrant")))) (field "gsBodies" (TyApp (TyCon "Ref") (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyCon "GrantBinder")))) (field "gsLastInst" (TyApp (TyCon "Ref") (TyApp (TyCon "Option") (TyTuple (TyCon "Scheme") (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Authority"))))))) (field "gsLastMethodInst" (TyApp (TyCon "Ref") (TyApp (TyCon "Option") (TyTuple (TyCon "Scheme") (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Authority"))))))) (field "gsSourceless" (TyApp (TyCon "Ref") (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyCon "Unit")))) (field "gsTakers" (TyApp (TyCon "Ref") (TyApp (TyCon "OrdMap") (TyCon "Unit")))) (field "gsFresh" (TyApp (TyCon "Ref") (TyCon "Int"))) (field "gsBounds" (TyApp (TyCon "Ref") (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyTuple (TyCon "EffRow") (TyApp (TyCon "List") (TyCon "GrantBinder"))))))) (field "gsValueBounds" (TyApp (TyCon "Ref") (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyTuple (TyCon "Mono") (TyApp (TyCon "List") (TyCon "GrantBinder"))))))) (field "gsPassingModule" (TyApp (TyCon "Ref") (TyCon "String")))))) ())
@@ -3685,7 +3635,6 @@ public export data FoldPlan e acc = FoldPlan {
 (DData Public "NumGuard" () ((variant "NumGuard" (ConNamed (field "ngGoals" (TyApp (TyCon "List") (TyCon "UObligation"))) (field "ngRigidIds" (TyApp (TyCon "OrdMap") (TyCon "Unit"))) (field "ngOuterBelow" (TyApp (TyCon "Option") (TyCon "Int")))))) ())
 (DData Public "ArmedGuard" () ((variant "ArmedGuard" (ConNamed (field "agWindow" (TyCon "GoalWindow")) (field "agRigidIds" (TyApp (TyCon "OrdMap") (TyCon "Unit"))) (field "agOuterBelow" (TyApp (TyCon "Option") (TyCon "Int"))) (field "agWithheld" (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyCon "Mono"))))))) ())
 (DData Public "ArgRw" () ((variant "ArgRw" (ConPos (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "String") (TyFun (TyCon "EvId") (TyCon "Unit"))) (TyFun (TyCon "String") (TyCon "Bool"))))) ())
-(DData Public "AdmittedVerdict" () ((variant "AdDefer" (ConPos)) (variant "AdStandalone" (ConPos)) (variant "AdReject" (ConPos (TyApp (TyCon "List") (TyCon "IfaceRef"))))) ())
 (DData Public "MethodTemplateGivenResult" () ((variant "MethodTemplateGivenNone" (ConPos)) (variant "MethodTemplateGivenOne" (ConPos (TyCon "GivenEntry"))) (variant "MethodTemplateGivenMany" (ConPos))) ())
 (DData Public "CohImpl" () ((variant "CohImpl" (ConPos (TyCon "IfaceRef") (TyApp (TyCon "List") (TyCon "Mono")) (TyCon "String") (TyApp (TyCon "Option") (TyCon "Loc"))))) ())
 (DData Public "MStep" ("k" "g" "s") ((variant "MVar" (ConPos (TyVar "k"))) (variant "MKids" (ConPos (TyApp (TyCon "List") (TyTuple (TyVar "g") (TyVar "s"))))) (variant "MOk" (ConPos)) (variant "MFail" (ConPos))) ())
@@ -3880,9 +3829,8 @@ public export data FoldPlan e acc = FoldPlan {
 (DData Public "PublishedInvocationView" () ((variant "PublishedInvocationView" (ConPos (TyApp (TyCon "List") (TyCon "PubScheme")) (TyApp (TyCon "List") (TyTuple (TyCon "TabKey") (TyApp (TyCon "List") (TyCon "Polarity")))) (TyApp (TyCon "List") (TyTuple (TyCon "TabKey") (TyApp (TyCon "List") (TyCon "Kind"))))))) ())
 (DData Public "InvocationView" () ((variant "InvocationView" (ConPos (TyApp (TyCon "List") (TyCon "Scheme")) (TyApp (TyCon "List") (TyTuple (TyCon "TabKey") (TyApp (TyCon "List") (TyCon "Polarity")))) (TyApp (TyCon "List") (TyTuple (TyCon "TabKey") (TyApp (TyCon "List") (TyCon "Kind"))))))) ())
 (DData Public "SigVars" () ((variant "SigVars" (ConNamed (field "svRows" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "Ref") (TyCon "Effvar"))))) (field "svAuths" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "Ref") (TyCon "Authvar")))))))) ())
-(DData Public "StandaloneOrigin" () ((variant "LocalStandalone" (ConPos)) (variant "ImportedStandalone" (ConPos))) ())
 (DData Public "ValueScheme" () ((variant "ValueScheme" (ConNamed (field "vsScheme" (TyCon "Scheme")) (field "vsDeclared" (TyApp (TyCon "Option") (TyCon "CDeclared")))))) ())
-(DData Public "EnvBinding" () ((variant "EnvBinding" (ConNamed (field "ebValue" (TyCon "ValueScheme")) (field "ebMethodRow" (TyApp (TyCon "Option") (TyCon "MethodSchemeRow"))) (field "ebStandalone" (TyApp (TyCon "Option") (TyTuple (TyCon "StandaloneOrigin") (TyCon "ValueScheme"))))))) ())
+(DData Public "EnvBinding" () ((variant "EnvBinding" (ConNamed (field "ebValue" (TyCon "ValueScheme")) (field "ebMethodRow" (TyApp (TyCon "Option") (TyCon "MethodSchemeRow"))) (field "ebStandalone" (TyApp (TyCon "Option") (TyCon "ValueScheme")))))) ())
 (DData Public "TcEnv" () ((variant "TcEnv" (ConNamed (field "teVars" (TyApp (TyCon "OrdMap") (TyCon "EnvBinding"))) (field "teCtors" (TyApp (TyCon "OrdMap") (TyCon "Scheme"))) (field "teAlphaLets" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "AlphaBinder")))) (field "teIsLocal" (TyApp (TyCon "OrdMap") (TyCon "Bool"))) (field "teDyn" (TyCon "DynCtx"))))) ())
 (DData Public "DoCtx" () ((variant "DoCtx" (ConNamed (field "doLoc" (TyCon "Loc")) (field "doDeferred" (TyCon "Bool")) (field "doReported" (TyApp (TyCon "Ref") (TyCon "Bool")))))) ())
 (DData Public "GroupCtx" () ((variant "GroupCtx" (ConNamed (field "gcPendingEscapes" (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "Option") (TyCon "Loc")) (TyCon "String")))))))) ())
@@ -3895,7 +3843,7 @@ public export data FoldPlan e acc = FoldPlan {
 (DData Public "LocalAbs" () ((variant "LocalAbs" (ConNamed (field "laScope" (TyCon "ScopeId")) (field "laSlots" (TyApp (TyCon "List") (TyCon "PredicateSlot"))) (field "laParams" (TyApp (TyCon "List") (TyCon "String")))))) ())
 (DData Public "LocalAbsState" () ((variant "LocalAbsState" (ConNamed (field "lasBinders" (TyApp (TyCon "Ref") (TyApp (TyCon "OrdMap") (TyApp (TyCon "Option") (TyCon "LocalAbs"))))) (field "lasRecOccs" (TyApp (TyCon "Ref") (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyTuple (TyCon "EvId") (TyCon "ScopeId")))))) (field "lasNext" (TyApp (TyCon "Ref") (TyTuple (TyCon "String") (TyCon "Int")))) (field "lasMinted" (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyCon "String")))) (field "lasQuantified" (TyApp (TyCon "Ref") (TyApp (TyCon "OrdMap") (TyCon "Unit"))))))) ())
 (DData Public "GrantBinder" () ((variant "TopGrantBinder" (ConPos (TyCon "String") (TyCon "String"))) (variant "LocalGrantBinder" (ConPos (TyCon "String"))) (variant "BodyGrantBinder" (ConPos (TyCon "String") (TyApp (TyCon "List") (TyCon "Int"))))) ())
-(DData Public "GrantOcc" () ((variant "GrantOcc" (ConNamed (field "goCallee" (TyCon "String")) (field "goCells" (TyApp (TyCon "List") (TyCon "Authority"))) (field "goRecIds" (TyApp (TyCon "List") (TyCon "Int"))) (field "goTrailing" (TyApp (TyCon "Option") (TyCon "Int"))) (field "goChain" (TyApp (TyCon "List") (TyCon "GrantBinder"))) (field "goStandalone" (TyCon "Bool"))))) ())
+(DData Public "GrantOcc" () ((variant "GrantOcc" (ConNamed (field "goCallee" (TyCon "String")) (field "goCells" (TyApp (TyCon "List") (TyCon "Authority"))) (field "goRecIds" (TyApp (TyCon "List") (TyCon "Int"))) (field "goTrailing" (TyApp (TyCon "Option") (TyCon "Int"))) (field "goChain" (TyApp (TyCon "List") (TyCon "GrantBinder")))))) ())
 (DData Public "MethodGrant" () ((variant "MethodGrant" (ConNamed (field "mgArity" (TyCon "Int")) (field "mgNames" (TyApp (TyCon "List") (TyCon "String")))))) ())
 (DData Public "GrantCallee" () ((variant "SourceCallee" (ConPos)) (variant "FileExternCallee" (ConPos)) (variant "NoGrantCallee" (ConPos))) ())
 (DData Public "GrantState" () ((variant "GrantState" (ConNamed (field "gsOccs" (TyApp (TyCon "Ref") (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyCon "GrantOcc")))) (field "gsGrantOnly" (TyApp (TyCon "Ref") (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyCon "Unit")))) (field "gsTopIds" (TyApp (TyCon "Ref") (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "Int"))))) (field "gsLocalIds" (TyApp (TyCon "Ref") (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "Int"))))) (field "gsMethods" (TyApp (TyCon "Ref") (TyApp (TyCon "OrdMap") (TyCon "MethodGrant")))) (field "gsBodies" (TyApp (TyCon "Ref") (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyCon "GrantBinder")))) (field "gsLastInst" (TyApp (TyCon "Ref") (TyApp (TyCon "Option") (TyTuple (TyCon "Scheme") (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Authority"))))))) (field "gsLastMethodInst" (TyApp (TyCon "Ref") (TyApp (TyCon "Option") (TyTuple (TyCon "Scheme") (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Authority"))))))) (field "gsSourceless" (TyApp (TyCon "Ref") (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyCon "Unit")))) (field "gsTakers" (TyApp (TyCon "Ref") (TyApp (TyCon "OrdMap") (TyCon "Unit")))) (field "gsFresh" (TyApp (TyCon "Ref") (TyCon "Int"))) (field "gsBounds" (TyApp (TyCon "Ref") (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyTuple (TyCon "EffRow") (TyApp (TyCon "List") (TyCon "GrantBinder"))))))) (field "gsValueBounds" (TyApp (TyCon "Ref") (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyTuple (TyCon "Mono") (TyApp (TyCon "List") (TyCon "GrantBinder"))))))) (field "gsPassingModule" (TyApp (TyCon "Ref") (TyCon "String")))))) ())
@@ -3918,7 +3866,6 @@ public export data FoldPlan e acc = FoldPlan {
 (DData Public "NumGuard" () ((variant "NumGuard" (ConNamed (field "ngGoals" (TyApp (TyCon "List") (TyCon "UObligation"))) (field "ngRigidIds" (TyApp (TyCon "OrdMap") (TyCon "Unit"))) (field "ngOuterBelow" (TyApp (TyCon "Option") (TyCon "Int")))))) ())
 (DData Public "ArmedGuard" () ((variant "ArmedGuard" (ConNamed (field "agWindow" (TyCon "GoalWindow")) (field "agRigidIds" (TyApp (TyCon "OrdMap") (TyCon "Unit"))) (field "agOuterBelow" (TyApp (TyCon "Option") (TyCon "Int"))) (field "agWithheld" (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyCon "Mono"))))))) ())
 (DData Public "ArgRw" () ((variant "ArgRw" (ConPos (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "String") (TyFun (TyCon "EvId") (TyCon "Unit"))) (TyFun (TyCon "String") (TyCon "Bool"))))) ())
-(DData Public "AdmittedVerdict" () ((variant "AdDefer" (ConPos)) (variant "AdStandalone" (ConPos)) (variant "AdReject" (ConPos (TyApp (TyCon "List") (TyCon "IfaceRef"))))) ())
 (DData Public "MethodTemplateGivenResult" () ((variant "MethodTemplateGivenNone" (ConPos)) (variant "MethodTemplateGivenOne" (ConPos (TyCon "GivenEntry"))) (variant "MethodTemplateGivenMany" (ConPos))) ())
 (DData Public "CohImpl" () ((variant "CohImpl" (ConPos (TyCon "IfaceRef") (TyApp (TyCon "List") (TyCon "Mono")) (TyCon "String") (TyApp (TyCon "Option") (TyCon "Loc"))))) ())
 (DData Public "MStep" ("k" "g" "s") ((variant "MVar" (ConPos (TyVar "k"))) (variant "MKids" (ConPos (TyApp (TyCon "List") (TyTuple (TyVar "g") (TyVar "s"))))) (variant "MOk" (ConPos)) (variant "MFail" (ConPos))) ())

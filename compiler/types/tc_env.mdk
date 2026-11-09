@@ -98,7 +98,6 @@ import types.tc_types.{
   MethodSchemeRow(..),
   ModuleCtx(..),
   RecordInfo(..),
-  StandaloneOrigin(..),
   TcEnv(..),
   ValueScheme(..),
   AliasDecl,
@@ -1747,15 +1746,10 @@ extendBindings env ((n, binding) :: rest) =
 -- under its spelling. Keep both descriptors in the lexical environment. A local
 -- binder replaces the complete entry, so no hidden outer initializer survives.
 export
-lookupStandaloneVar : TcEnv -> String -> Option Scheme
-lookupStandaloneVar env name =
-  map (value => value.vsScheme) (lookupStandaloneValue env name)
-
-export
 lookupStandaloneValue : TcEnv -> String -> Option ValueScheme
 lookupStandaloneValue env name = do
   binding <- lookupBinding env name
-  map snd binding.ebStandalone
+  binding.ebStandalone
 
 -- #739: is [name] an explicitly-imported value (has a known source module)?  A miss in
 -- the qual constraint table for such a name is authoritative ("unconstrained in its
@@ -1767,9 +1761,7 @@ hasImportDefiner mctx name =
   isSome (omLookup name mctx.mcCells.currentImportDefinersRef.value)
 
 export
-bindingWithStandalone : EnvBinding ->
-  (StandaloneOrigin, ValueScheme) ->
-  EnvBinding
+bindingWithStandalone : EnvBinding -> ValueScheme -> EnvBinding
 bindingWithStandalone binding source = EnvBinding {
   ebValue = binding.ebValue,
   ebMethodRow = binding.ebMethodRow,
@@ -1784,10 +1776,9 @@ extendTermBindings env ((name, scheme) :: rest) =
     (extendBindings env [
       (
         name,
-        bindingWithStandalone (ordinaryEnvBinding scheme) (
-          LocalStandalone,
-          ordinaryValueScheme scheme,
-        ),
+        bindingWithStandalone
+          (ordinaryEnvBinding scheme)
+          (ordinaryValueScheme scheme),
       ),
     ])
     rest
@@ -2789,9 +2780,9 @@ headTabOf None = None
 headTabOf (Some hk) = Some (dispHeadTab hk)
 
 -- #2188: the SAME query with the admitted declaration supplied by the CALLER rather than
--- projected from the single-winner table.  The one caller that supplies it is S2-DECL
--- (d)'s cardinality decision (`checkAdmittedOccObls`), which must ask the query once
--- PER admitted declaration — `methodIfaceHere` cannot express that, because it is a
+-- projected from the single-winner table.  The one caller that supplies it is the
+-- admitted-set cardinality decision (`checkAdmittedOccObls`), which must ask the query
+-- once per admitted declaration — `methodIfaceHere` cannot express that, because it is a
 -- cardinality-1 projection by construction.  The body is `ieImplExistsForHead`'s former
 -- body verbatim; the three existence READS above are unchanged and still route through
 -- the single-argument spelling, so no read has been split off from the set.

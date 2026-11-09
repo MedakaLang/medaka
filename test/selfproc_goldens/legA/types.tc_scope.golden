@@ -75,7 +75,6 @@ methodDispatchIdx : ModuleCtx -> String -> Option Int
 methodEntryHere : ModuleCtx -> String -> Option (IfaceRef, List String, Ty, List (String, List Kind))
 methodIfaceHere : ModuleCtx -> String -> Option IfaceRef
 methodImportedScope : GraphCtx -> Bool -> List Decl -> String -> List MethodRow -> MethodScope
-methodNameDeclaredAt : Int -> MethodEnv -> String -> Bool
 methodOwnScope : GraphCtx -> Bool -> List Decl -> String -> List MethodRow -> MethodScope
 methodRungOne : GraphCtx -> List Decl -> String -> List MethodRow -> List MethodRow
 methodScopeAt : GraphCtx -> Bool -> List Decl -> String -> Int -> DeclEnvs -> MethodScope

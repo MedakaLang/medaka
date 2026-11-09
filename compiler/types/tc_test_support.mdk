@@ -76,7 +76,6 @@ import types.tc_types.{
   Predicate(..),
   PreludeMarkFacts(..),
   Provenance(..),
-  StandaloneOrigin(..),
   TcEnv,
   UObligation(..),
   ValueScheme(..),

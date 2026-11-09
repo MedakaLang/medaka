@@ -3,9 +3,9 @@ source_lines=370
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_shadow: the standalone value a method-spelled name denotes, the declared-constraint
--- slots of a callee, and the admitted-set occurrence checks (S2-DECL (d)).
+-- slots of a callee, and the admitted-set occurrence checks.
 --
--- Spec: SHADOW-SEMANTICS section 1, S2-DECL (d); language ladder L5.
+-- Spec: `docs/spec/SHADOW-SEMANTICS.md` section 1 (the ladder, L1-L9).
 --
 -- Placement: declarations are placed by R1-R6 of the Phase 4 module table,
 -- compiler/ARCHITECTURE-PLAYBOOK.md section 6.
@@ -271,7 +271,7 @@ admittedReceiverMono mctx name (ir :: _) mono = do
 -- parameter -- the receiver-directed case the per-receiver IMPORTER rule (Fork 1) is
 -- scoped to.  When two or more declarations are admitted it answers over the whole
 -- set (every admitted interface takes one), never by the absence of a single winner:
--- `False` would skip the cardinality decision S2-DECL (d) makes.
+-- `False` would skip the cardinality decision the admitted-set check makes.
 --
 -- It counts interface TYPE PARAMS, not method params (SHADOW-SEMANTICS.md S8, #54): a
 -- two-PARAM method of a one-typaram interface (`comb : a -> a -> Int`, cell d7) passes.

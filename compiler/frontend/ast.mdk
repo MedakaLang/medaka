@@ -1798,21 +1798,17 @@ public export data Expr =
   -- `n`, lower/mangle strip it to `EVar n`, so all dump/IR gates stay byte-identical.
   -- Only ever lives in the transient tree typecheck infers; never reaches emit/eval.
   | EVarId String Int
-  -- Method occurrence (return-position `pure`/`empty`/…, arg-position dispatch,
-  -- or a standalone shadow) rewritten by the self-hosted typecheck's pre-pass:
+  -- Method occurrence (return-position `pure`/`empty`/… or arg-position dispatch)
+  -- rewritten by the self-hosted typecheck's pre-pass:
   -- the method name, the pre-pass SEED, and the identity under which the solver
   -- publishes this occurrence's answer (`EvMethod`, read through `evMethodRoutesIn`
   -- in `compiler/types/route_key.mdk`).  Only appears in the typed eval pipeline,
   -- never in parse/mark output.
   --
   -- The seed is a pre-pass INPUT, not solver output, which is why it rides the
-  -- node rather than the table: on the emit path the mark pass rewrites a MANGLED
-  -- definer-shadow standalone `<mid>__x` into `EMethodAt "x" "<mid>__x" ev`, so the
-  -- typechecker can dispatch on the bare name where the receiver has an impl and
-  -- fall back to the standalone symbol where it has none, and the DCE reference
-  -- walk (`compiler/frontend/marker.mdk`) can keep that symbol alive without
-  -- consulting the solver.  "" everywhere else.  It is only ever a symbol or "",
-  -- never a route.
+  -- node rather than the table.  Every producer passes "": it is a symbol the
+  -- DCE reference walk (`compiler/frontend/marker.mdk`) would keep alive without
+  -- consulting the solver, never a route.
   --
   -- The published answer has three parts, in this order.  The dispatch route:
   -- RKey = the concrete impl's head type — or, when two impls share that head type

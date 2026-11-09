@@ -109,7 +109,6 @@ import types.effect_rows.{
 import types.effect_solver as EffectSolver
 import types.effect_invocation.{InvocationOps(..)}
 import types.tc_types.{
-  StandaloneOrigin(..),
   SiteKind(..),
   ServeStep(..),
   Provenance(..),
@@ -2129,7 +2128,7 @@ cmFold runtimeSeed coreSchemes coreCtx modules =
 -- `accAll` (see `checkModuleFullImpl`'s E5 note: "a caller that needs this module's own
 -- decls too must fold [prog] in itself"), so the readers of `checkBodyImpl`'s
 -- `implDecls` on this arm — the visible-method-rows reader, `inferUserImplBodies`' field-type
--- universe, the super decls and the importer-shadows emptiness test — see this
+-- universe and the super decls — see this
 -- module's own declarations only through this fold.  Return-only dispatch on an
 -- own-module impl (`test/engine_fixtures/return_only_param_dispatch.mdk`, and
 -- `test/run_check_agreement_fixtures/accept_own_module_impl_return_only_dispatch.mdk`

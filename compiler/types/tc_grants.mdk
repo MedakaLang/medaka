@@ -199,9 +199,9 @@ recordGrantOcc : ModuleCtx ->
 recordGrantOcc mctx name ev (scheme@(Forall _ _ _ _ _ body)) subst =
   match grantCalleeOf mctx name
     NoGrantCallee => ()
-    SourceCallee => recordOccWith mctx name ev scheme subst None False
+    SourceCallee => recordOccWith mctx name ev scheme subst None
     FileExternCallee =>
-      recordOccWith mctx name ev scheme subst (Some (arrowArity body)) False
+      recordOccWith mctx name ev scheme subst (Some (arrowArity body))
 
 -- A method candidate's use: its grants follow its value arguments.
 export
@@ -212,7 +212,7 @@ recordMethodGrantOcc : ModuleCtx ->
   List (Int, Authority) ->
   Unit
 recordMethodGrantOcc mctx name ev (scheme@(Forall _ _ _ _ _ body)) subst =
-  recordOccWith mctx name ev scheme subst (Some (arrowArity body)) False
+  recordOccWith mctx name ev scheme subst (Some (arrowArity body))
 
 recordOccWith : ModuleCtx ->
   String ->
@@ -220,19 +220,16 @@ recordOccWith : ModuleCtx ->
   Scheme ->
   List (Int, Authority) ->
   Option Int ->
-  Bool ->
   Unit
-recordOccWith mctx name ev scheme subst trailing standalone =
-  match grantOrder scheme
-    [] => ()
-    ids => setGrantOcc mctx.mcGraph ev GrantOcc {
-      goCallee = name,
-      goCells = map (i => optionOr (AJoin []) (lookupAssocI i subst)) ids,
-      goRecIds = [],
-      goTrailing = trailing,
-      goChain = grantChainAt mctx.mcGraph (captureScope mctx ()),
-      goStandalone = standalone,
-    }
+recordOccWith mctx name ev scheme subst trailing = match grantOrder scheme
+  [] => ()
+  ids => setGrantOcc mctx.mcGraph ev GrantOcc {
+    goCallee = name,
+    goCells = map (i => optionOr (AJoin []) (lookupAssocI i subst)) ids,
+    goRecIds = [],
+    goTrailing = trailing,
+    goChain = grantChainAt mctx.mcGraph (captureScope mctx ()),
+  }
 
 export
 methodGrantOf : GraphCtx -> String -> String -> Option MethodGrant
@@ -349,7 +346,6 @@ recordRecursiveGrants gctx mid m taking body =
             goRecIds = ids,
             goTrailing = None,
             goChain = [TopGrantBinder mid m],
-            goStandalone = False,
           }
           e
         _ => e
@@ -375,7 +371,6 @@ registerLocalGrants gctx name sch = match grantOrder sch
         goRecIds = ids,
         goTrailing = None,
         goChain = grantChainAt gctx (snd occ),
-        goStandalone = False,
       })
       recOccs
 

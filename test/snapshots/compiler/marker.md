@@ -1,5 +1,5 @@
 # META
-source_lines=554
+source_lines=553
 stages=DESUGAR,MARK
 # SOURCE
 -- Self-hosted method_marker stage.
@@ -354,11 +354,10 @@ collectVars (ESection (SecLeft e0 _)) = collectVars e0
 -- fns EDictAt, and resolved vars EVarAt).  Missing one here would silently drop a
 -- still-reachable binding.
 collectVars (EVarAt x _) = [x]
--- A definer-shadow EMethodAt carries the BARE dispatch name `x` AND, as its pre-pass
--- seed, a standalone symbol.  Emit BOTH as references so DCE keeps that standalone
--- define alive.  The seed is read, not the solved route: this walk is pure and runs
--- whether or not a solve has published.  "" (a site that is no shadow) contributes
--- nothing.
+-- An EMethodAt carries the BARE dispatch name `x` AND, as its pre-pass seed, a symbol
+-- (always "" today).  Emit BOTH as references so DCE keeps that symbol's define alive.
+-- The seed is read, not the solved route: this walk is pure and runs whether or not a
+-- solve has published.  "" contributes nothing.
 collectVars (EMethodAt x seed _) = x :: seedExtraRefs seed
 collectVars (EDictAt x _) = [x]
 -- Remaining reference-bearing forms (for soundness as a DCE reference walk; some
@@ -375,8 +374,8 @@ collectVars (EVarId x _) = [x]
 collectVars (ELit _ | ESection (SecBare _) | ENumLit _ _ _ | EWideLit _ _ _ _) =
   []
 
--- The extra symbol an EMethodAt references beyond its bare name — the standalone
--- symbol its pre-pass seed carries.
+-- The extra symbol an EMethodAt references beyond its bare name — the symbol its
+-- pre-pass seed carries.
 seedExtraRefs : String -> List String
 seedExtraRefs "" = []
 seedExtraRefs s = [s]

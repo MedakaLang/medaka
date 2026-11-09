@@ -550,7 +550,10 @@ diagSpan _ = (0, 0, 0, 0)
 
 test "imported lazy standalone forcing survives a method layer and local shadows" =
   let provider = "export value : Unit\nvalue = emitAudit ()\n"
-  let entry = "import provider.{value}\nquiet : Unit -> Unit\n"
+  let entry = """
+import provider.{value}
+quiet : Unit -> Unit
+"""
   expectAll [
     expectTrue
       (contains
@@ -563,21 +566,27 @@ test "imported lazy standalone forcing survives a method layer and local shadows
         (entry ++ "quiet _ =\n  let value = ()\n  value\n")),
   ]
 
-test "a public method cannot export a private standalone with the same name" =
+test "an own method answers its name over a wildcard-imported standalone and charges nothing" =
   let provider =
-    "export interface Sizeable a where\n  size : a -> Bool\nsize : Bool -> Bool\nsize =\n  let _ = emitAudit ()\n  x => x\n"
+    "export size : Bool -> Bool\nsize =\n  let _ = emitAudit ()\n  x => x\n"
+  let entry =
+    """
+import provider.*
+interface Sizeable a where
+  size : a -> Bool
+data Box = Box Bool
+impl Sizeable Box where
+  size (Box x) = x
+quiet : Unit -> Bool
+"""
   expectAll [
+    expectEqual
+      []
+      (moduleErrors provider (entry ++ "quiet _ = size (Box True)\n")),
     expectTrue
       (contains
         "T-NO-IMPL"
-        (moduleErrors
-          provider
-          "import provider.{Sizeable, size}\nquiet : Unit -> <> Bool\nquiet _ = size True\n")),
-    expectEqual
-      []
-      (moduleErrors
-        provider
-        "import provider.{Sizeable, size}\ndata Box = Box Bool\nimpl Sizeable Box where\n  size (Box x) = x\nquiet : Unit -> <> Bool\nquiet _ = size (Box True)\n"),
+        (moduleErrors provider (entry ++ "quiet _ = size True\n"))),
   ]
 
 test "an alias import's method never outranks an explicit standalone, in either import order (L2)" =
@@ -636,9 +645,17 @@ test "a k>0 shadow-selected standalone attributes a missing impl to its callee" 
 test "standalone forcing survives named and wildcard re-export paths" =
   let provider = "export value : Unit\nvalue = emitAudit ()\n"
   let entryViaWildcard =
-    "import relay.*\nquiet : Unit -> Unit\nquiet _ = value\n"
+    """
+import relay.*
+quiet : Unit -> Unit
+quiet _ = value
+"""
   let entryViaName =
-    "import relay.{value}\nquiet : Unit -> Unit\nquiet _ = value\n"
+    """
+import relay.{value}
+quiet : Unit -> Unit
+quiet _ = value
+"""
   let namedReexport = moduleErrorsChain [
     ("provider", provider),
     ("relay", "export import provider.{value}\n"),
@@ -660,7 +677,11 @@ test "keyed supplier-tag prefixes preserve changed suffix diagnostics" =
     ("relay", "export import provider.{value}\n"),
     (
       "entry",
-      "import relay.*\nquiet : Unit -> Unit\nquiet _ = value\n",
+      """
+import relay.*
+quiet : Unit -> Unit
+quiet _ = value
+""",
     ),
   ]
   let pureSources = [
@@ -668,7 +689,13 @@ test "keyed supplier-tag prefixes preserve changed suffix diagnostics" =
     ("relay", "export import provider.{value}\n"),
     (
       "entry",
-      "import relay.*\nquiet : Unit -> Unit\nquiet _ =\n  let value = ()\n  value\n",
+      """
+import relay.*
+quiet : Unit -> Unit
+quiet _ =
+  let value = ()
+  value
+""",
     ),
   ]
   let cold = keyedModuleErrors "named-reexport-v1" badSources
