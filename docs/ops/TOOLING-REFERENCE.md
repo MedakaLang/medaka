@@ -7,8 +7,14 @@ is the detail behind it.
 
 ## Building
 
-`make medaka` needs only clang and the Boehm GC. Debian / Ubuntu: `clang
-libgc-dev`. macOS: `brew install bdw-gc`. A warm tree (`./medaka_emitter`
+`make medaka` needs clang and the Boehm GC. Linux development and CI use
+`clang-21 lld-21 llvm-21 libgc-dev`, with `/usr/lib/llvm-21/bin` first on `PATH`,
+`CC=/usr/lib/llvm-21/bin/clang`, and `MEDAKA_LLVM_BINDIR=/usr/lib/llvm-21/bin`.
+Use [LLVM's package repository](https://apt.llvm.org/) when the distribution
+does not provide version 21. macOS uses Apple Clang and `brew install bdw-gc`.
+The build cache and rebuild stamps distinguish compiler and linker versions,
+so switching toolchains rebuilds both emitter and CLI.
+A warm tree (`./medaka_emitter`
 present) rebuilds in two stages from current source; a cold tree bootstraps the
 emitter from `compiler/seed/emitter.ll.gz` first. The checked-in seed carries no
 LLVM target triple, so a cold build works on x86_64 or arm64 from the same

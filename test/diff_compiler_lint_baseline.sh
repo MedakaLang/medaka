@@ -72,6 +72,13 @@ CROSS_ROOTS="compiler stdlib sqlite"
 # invocation of it -- this gate's and the hook's -- runs at the repo root.
 cd "$ROOT" || exit 2
 
+# The project index shards go under a scratch directory, not into every linted
+# root's .medaka/ (gitignored, so a leftover is invisible to git status).
+LINT_CACHE_SCRATCH="$(mktemp -d)"
+trap 'rm -rf "$LINT_CACHE_SCRATCH"' EXIT INT TERM
+MEDAKA_LINT_CACHE_DIR="$LINT_CACHE_SCRATCH"
+export MEDAKA_LINT_CACHE_DIR
+
 rule_names() { "$MEDAKA" lint --list-rules --names "$@" 2>/dev/null; }
 . "$ROOT/test/lint_rule_lists.sh"
 
@@ -183,6 +190,30 @@ if [ "$exempt_bad" -ne 0 ]; then
   echo "  silence it inline with '-- lint-disable-next-line <rule>' instead."
   exit 1
 fi
+
+# ── assertion 0b: the derived list of byte-pinned paths is current ──────────
+# test/pinned_paths.txt is what a drain's census (test/pinned_paths.sh --census)
+# reads; a stale list is a census that silently misses a pinned file.
+sh "$ROOT/test/pinned_paths.sh" || exit 1
+# Census mode against the real table must be clean and silent for a gated rule,
+# and must refuse (non-zero) when the lint run itself fails.
+census_rule="${LINT_DENY%%,*}"
+census_out="$(sh "$ROOT/test/pinned_paths.sh" --census "$census_rule" 2>&1)"
+census_status=$?
+if [ "$census_status" -ne 0 ] || [ -n "$census_out" ]; then
+  echo "FAIL: pinned_paths.sh --census $census_rule exited $census_status with output:"
+  echo "$census_out"
+  exit 1
+fi
+census_wrap="$(mktemp)"
+printf '#!/bin/sh\ncase "$1" in\n  lint) case "$2" in --list-rules) exec "%s" "$@" ;; *) exit 3 ;; esac ;;\n  *) exec "%s" "$@" ;;\nesac\n' "$MEDAKA" "$MEDAKA" >"$census_wrap"
+chmod +x "$census_wrap"
+if MEDAKA="$census_wrap" sh "$ROOT/test/pinned_paths.sh" --census "$census_rule" >/dev/null 2>&1; then
+  echo "FAIL: pinned_paths.sh --census reported success when lint exited 3"
+  rm -f "$census_wrap"
+  exit 1
+fi
+rm -f "$census_wrap"
 
 # ── assertion 1: count-baseline ratchet + the max-ratchet CI twin ───────────
 log="$(mktemp)"

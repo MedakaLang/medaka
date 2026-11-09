@@ -1,9 +1,12 @@
 # META
-source_lines=267
+source_lines=381
 stages=DESUGAR,MARK
 # SOURCE
 import frontend.ast.{Pat(..), Route(..)}
 import list.{reverse}
+import ir.core_specialize_report.{
+  SpecializeDecision(..), renderSpecializeReport
+}
 import ir.core_ir.{
   CBind(..),
   CClause(..),
@@ -54,6 +57,8 @@ data Selection = Selection {
   counts : OrdMap Int,
   usedWorkers : Int,
   usedExpressions : Int,
+  reporting : Bool,
+  decisions : List SpecializeDecision,
 }
 
 export
@@ -64,20 +69,53 @@ specializeDictionaries = specializeWith defaultSpecializeBudget
 -- The prelude's original bodies and impl bodies remain program-independent.
 export
 specializeWith : SpecializeBudget -> List String -> CProgram -> CProgram
-specializeWith budget excluded (prog@(CProgram binds ca ct impls mc facts)) =
+specializeWith budget excluded prog =
+  fst (specializeRun False budget excluded prog)
+
+export
+specializeWithReport : SpecializeBudget ->
+  List String ->
+  CProgram ->
+  (CProgram, String)
+specializeWithReport budget excluded prog =
+  let (out, state) = specializeRun True budget excluded prog
+  (
+    out,
+    renderSpecializeReport
+      [
+        budget.maxBodyExpressions,
+        budget.maxWorkersPerFunction,
+        budget.maxWorkers,
+        budget.maxAddedExpressions,
+      ]
+      state.usedWorkers
+      state.usedExpressions
+      (reverse state.decisions),
+  )
+
+specializeRun : Bool ->
+  SpecializeBudget ->
+  List String ->
+  CProgram ->
+  (CProgram, Selection)
+specializeRun reporting budget excluded (prog@(CProgram binds ca ct impls mc facts)) =
+  let state = Ref Selection {
+    workers = [],
+    names = omEmpty,
+    counts = omEmpty,
+    usedWorkers = 0,
+    usedExpressions = 0,
+    reporting = reporting,
+    decisions = [],
+  }
   match facts.factSymbolOrigins
-    None => prog
+    None =>
+      noteDecision state "" "" [] "missing-origins" "" 0
+      (prog, !state)
     Some origins =>
       let denied = omFromNames excluded omEmpty
-      let candidates = fold (candidateRow budget denied) omEmpty binds
+      let candidates = fold (candidateRow reporting budget denied) omEmpty binds
       let occupied = omFromNames (map bindName binds ++ map fst ca) omEmpty
-      let state = Ref Selection {
-        workers = [],
-        names = omEmpty,
-        counts = omEmpty,
-        usedWorkers = 0,
-        usedExpressions = 0,
-      }
       let rewritten =
         map (rewriteCaller budget candidates occupied state facts) binds
       let workers = reverse (!state).workers
@@ -88,40 +126,54 @@ specializeWith budget excluded (prog@(CProgram binds ca ct impls mc facts)) =
             omInsert name (GeneratedOrigin "dictionary-worker" [name]) acc)
           origins.functions
           workers
-      CProgram (rewritten ++ workers) ca ct impls mc { facts |
-        factSymbolOrigins = Some ({ origins | functions = functions }),
-      }
+      (
+        CProgram (rewritten ++ workers) ca ct impls mc { facts |
+          factSymbolOrigins = Some ({ origins | functions = functions }),
+        },
+        !state,
+      )
 
-candidateRow : SpecializeBudget ->
+candidateRow : Bool ->
+  SpecializeBudget ->
   OrdMap Unit ->
-  OrdMap Candidate ->
+  OrdMap (Result String Candidate) ->
   CBind ->
-  OrdMap Candidate
-candidateRow budget denied acc (b@(CBind name clauses _ _)) =
+  OrdMap (Result String Candidate)
+candidateRow reporting budget denied acc (b@(CBind name _ _ _)) =
+  let assessed = assessCandidate budget denied b
+  match assessed
+    Ok _ => omInsert name assessed acc
+    Err _ => if reporting then omInsert name assessed acc else acc
+
+assessCandidate : SpecializeBudget ->
+  OrdMap Unit ->
+  CBind ->
+  Result String Candidate
+assessCandidate budget denied (b@(CBind name clauses _ _)) =
   if omHasKey name denied then
-    acc
+    Err "noinline"
   else match clauses
     (CClause pats _) :: _ if leadingDictParams pats == 1 && length pats > 1 =>
       let arity = length pats - 1
       let expressions =
         fold (n (CClause _ body) => foldExpr (k _ => k + 1) n body) 0 clauses
-      if expressions <= budget.maxBodyExpressions
-        && all (eligibleClause arity) clauses then
-        let opportunities = map (clauseOpportunities name) clauses
-        if any fst opportunities && any snd opportunities then
-          omInsert
-            name
-            Candidate {
-              source = b,
-              valueArity = arity,
-              expressions = expressions,
-            }
-            acc
-        else
-          acc
+      if expressions > budget.maxBodyExpressions then
+        Err "body-limit"
+      else if not (all (eligibleClause arity) clauses) then
+        Err "clause-arity"
       else
-        acc
-    _ => acc
+        let opportunities = map (clauseOpportunities name) clauses
+        if not (any fst opportunities) then
+          Err "not-self-recursive"
+        else if not (any snd opportunities) then
+          Err "no-given-method"
+        else
+          Ok Candidate {
+            source = b,
+            valueArity = arity,
+            expressions = expressions,
+          }
+    _ => Err "dictionary-parameters"
 
 eligibleClause : Int -> CClause -> Bool
 eligibleClause arity (CClause pats _) =
@@ -156,7 +208,7 @@ closedKey (RKey word [] supers) = do
 closedKey _ = None
 
 rewriteCaller : SpecializeBudget ->
-  OrdMap Candidate ->
+  OrdMap (Result String Candidate) ->
   OrdMap Unit ->
   Ref Selection ->
   DeclFacts ->
@@ -164,12 +216,13 @@ rewriteCaller : SpecializeBudget ->
   CBind
 rewriteCaller budget candidates occupied state facts (b@(CBind name clauses site bid)) =
   if originModule facts name == preludeModuleId then
+    noteDecision state name name [] "prelude-body" "" 0
     b
   else
     CBind
       name
       (map
-        (rewriteClause (selectSite budget candidates occupied state))
+        (rewriteClause (selectSite budget candidates occupied state name))
         clauses)
       site
       bid
@@ -179,49 +232,110 @@ rewriteClause f (CClause pats body) =
   CClause pats (rewriteExprScoped f (bindPats pats omEmpty) body)
 
 selectSite : SpecializeBudget ->
-  OrdMap Candidate ->
+  OrdMap (Result String Candidate) ->
   OrdMap Unit ->
   Ref Selection ->
+  String ->
   OrdMap Unit ->
   CExpr ->
   CExpr
-selectSite budget candidates occupied state scope (e@(CApp (CDict name [route]) args site)) =
-  if omHasKey name scope then
+selectSite budget candidates occupied state caller scope (e@(CApp (CDict name routes) args site)) =
+  let skip reason =
+    noteDecision state caller name routes reason "" 0
     e
-  else match (omLookup name candidates, closedKey route)
-    (Some candidate, Some key) if length args == candidate.valueArity =>
-      let identity = lenKey name ++ key
-      match omLookup identity (!state).names
-        Some worker => CApp (CDict worker [route]) args site
-        None =>
-          let worker = "$specialize$" ++ identity
-          if admits budget candidate name !state
-            && not (omHasKey worker occupied) then
-            let clone = specializeWorker worker route candidate.source
-            let old = !state
-            state := { old |
-              workers = clone :: old.workers,
-              names = omInsert identity worker old.names,
-              counts =
-                omInsert
-                  name
-                  (1 + optionOr 0 (omLookup name old.counts))
-                  old.counts,
-              usedWorkers = old.usedWorkers + 1,
-              usedExpressions = old.usedExpressions + candidate.expressions,
-            }
-            CApp (CDict worker [route]) args site
+  if omHasKey name scope then
+    skip "shadowed-target"
+  else match omLookup name candidates
+    None => skip "body-unavailable"
+    Some (Err reason) => skip reason
+    Some (Ok candidate) => match routes
+      [route] => match closedKey route
+        None => skip "open-or-required-dictionary"
+        Some key =>
+          if length args /= candidate.valueArity then
+            skip "unsaturated-call"
           else
-            e
-    _ => e
-selectSite _ _ _ _ _ e = e
+            let identity = lenKey name ++ key
+            match omLookup identity (!state).names
+              Some worker =>
+                noteDecision state caller name routes "reused" worker 0
+                CApp (CDict worker [route]) args site
+              None =>
+                let worker = "$specialize$" ++ identity
+                match budgetRejection budget candidate name !state
+                  Some reason => skip reason
+                  None =>
+                    if omHasKey worker occupied then
+                      skip "worker-name-collision"
+                    else
+                      let clone = specializeWorker worker route candidate.source
+                      let old = !state
+                      state := { old |
+                        workers = clone :: old.workers,
+                        names = omInsert identity worker old.names,
+                        counts =
+                          omInsert
+                            name
+                            (1 + optionOr 0 (omLookup name old.counts))
+                            old.counts,
+                        usedWorkers = old.usedWorkers + 1,
+                        usedExpressions =
+                          old.usedExpressions + candidate.expressions,
+                      }
+                      noteDecision
+                        state
+                        caller
+                        name
+                        routes
+                        "selected"
+                        worker
+                        candidate.expressions
+                      CApp (CDict worker [route]) args site
+      _ => skip "dictionary-arguments"
+selectSite _ _ _ _ _ _ e = e
 
-admits : SpecializeBudget -> Candidate -> String -> Selection -> Bool
-admits budget candidate name state =
-  state.usedWorkers < budget.maxWorkers
-    && optionOr 0 (omLookup name state.counts) < budget.maxWorkersPerFunction
-    && state.usedExpressions + candidate.expressions
-      <= budget.maxAddedExpressions
+budgetRejection : SpecializeBudget ->
+  Candidate ->
+  String ->
+  Selection ->
+  Option String
+budgetRejection budget candidate name state =
+  if state.usedWorkers >= budget.maxWorkers then
+    Some "worker-limit"
+  else if optionOr 0 (omLookup name state.counts)
+    >= budget.maxWorkersPerFunction then
+    Some "per-function-limit"
+  else if state.usedExpressions + candidate.expressions
+    > budget.maxAddedExpressions then
+    Some "added-expression-limit"
+  else
+    None
+
+noteDecision : Ref Selection ->
+  String ->
+  String ->
+  List Route ->
+  String ->
+  String ->
+  Int ->
+  Unit
+noteDecision state caller target routes reason worker added =
+  if (!state).reporting then
+    let old = !state
+    state := { old |
+      decisions =
+        SpecializeDecision {
+            caller = caller,
+            target = target,
+            dictionaries = routes,
+            reason = reason,
+            worker = worker,
+            addedExpressions = added,
+            usedWorkers = old.usedWorkers,
+            usedExpressions = old.usedExpressions,
+          }
+          :: old.decisions,
+    }
 
 specializeWorker : String -> Route -> CBind -> CBind
 specializeWorker worker route (CBind name clauses site bid) =
@@ -273,6 +387,7 @@ workerSite _ _ _ _ _ e = e
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Pat" true) (mem "Route" true))))
 (DUse false (UseGroup ("list") ((mem "reverse" false))))
+(DUse false (UseGroup ("ir" "core_specialize_report") ((mem "SpecializeDecision" true) (mem "renderSpecializeReport" false))))
 (DUse false (UseGroup ("ir" "core_ir") ((mem "CBind" true) (mem "CClause" true) (mem "CExpr" true) (mem "CProgram" true) (mem "DeclFacts" false) (mem "MethodEvidence" true) (mem "leadingDictParams" false) (mem "originModule" false))))
 (DUse false (UseGroup ("ir" "core_walk") ((mem "bindName" false) (mem "bindPats" false) (mem "foldExpr" false) (mem "rewriteExprScoped" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omFromNames" false) (mem "omHasKey" false) (mem "omInsert" false) (mem "omLookup" false))))
@@ -282,13 +397,19 @@ workerSite _ _ _ _ _ e = e
 (DTypeSig true "defaultSpecializeBudget" (TyCon "SpecializeBudget"))
 (DFunDef false "defaultSpecializeBudget" () (ERecordCreate "SpecializeBudget" ((fa "maxBodyExpressions" (ELit (LInt 96))) (fa "maxWorkers" (ELit (LInt 16))) (fa "maxWorkersPerFunction" (ELit (LInt 2))) (fa "maxAddedExpressions" (ELit (LInt 768))))))
 (DData Private "Candidate" () ((variant "Candidate" (ConNamed (field "source" (TyCon "CBind")) (field "valueArity" (TyCon "Int")) (field "expressions" (TyCon "Int"))))) ())
-(DData Private "Selection" () ((variant "Selection" (ConNamed (field "workers" (TyApp (TyCon "List") (TyCon "CBind"))) (field "names" (TyApp (TyCon "OrdMap") (TyCon "String"))) (field "counts" (TyApp (TyCon "OrdMap") (TyCon "Int"))) (field "usedWorkers" (TyCon "Int")) (field "usedExpressions" (TyCon "Int"))))) ())
+(DData Private "Selection" () ((variant "Selection" (ConNamed (field "workers" (TyApp (TyCon "List") (TyCon "CBind"))) (field "names" (TyApp (TyCon "OrdMap") (TyCon "String"))) (field "counts" (TyApp (TyCon "OrdMap") (TyCon "Int"))) (field "usedWorkers" (TyCon "Int")) (field "usedExpressions" (TyCon "Int")) (field "reporting" (TyCon "Bool")) (field "decisions" (TyApp (TyCon "List") (TyCon "SpecializeDecision")))))) ())
 (DTypeSig true "specializeDictionaries" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "CProgram") (TyCon "CProgram"))))
 (DFunDef false "specializeDictionaries" () (EApp (EVar "specializeWith") (EVar "defaultSpecializeBudget")))
 (DTypeSig true "specializeWith" (TyFun (TyCon "SpecializeBudget") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "CProgram") (TyCon "CProgram")))))
-(DFunDef false "specializeWith" ((PVar "budget") (PVar "excluded") (PAs "prog" (PCon "CProgram" (PVar "binds") (PVar "ca") (PVar "ct") (PVar "impls") (PVar "mc") (PVar "facts")))) (EMatch (EFieldAccess (EVar "facts") "factSymbolOrigins") (arm (PCon "None") () (EVar "prog")) (arm (PCon "Some" (PVar "origins")) () (EBlock (DoLet false false (PVar "denied") (EApp (EApp (EVar "omFromNames") (EVar "excluded")) (EVar "omEmpty"))) (DoLet false false (PVar "candidates") (EApp (EApp (EApp (EVar "fold") (EApp (EApp (EVar "candidateRow") (EVar "budget")) (EVar "denied"))) (EVar "omEmpty")) (EVar "binds"))) (DoLet false false (PVar "occupied") (EApp (EApp (EVar "omFromNames") (EBinOp "++" (EApp (EApp (EVar "map") (EVar "bindName")) (EVar "binds")) (EApp (EApp (EVar "map") (EVar "fst")) (EVar "ca")))) (EVar "omEmpty"))) (DoLet false false (PVar "state") (EApp (EVar "Ref") (ERecordCreate "Selection" ((fa "workers" (EListLit)) (fa "names" (EVar "omEmpty")) (fa "counts" (EVar "omEmpty")) (fa "usedWorkers" (ELit (LInt 0))) (fa "usedExpressions" (ELit (LInt 0))))))) (DoLet false false (PVar "rewritten") (EApp (EApp (EVar "map") (EApp (EApp (EApp (EApp (EApp (EVar "rewriteCaller") (EVar "budget")) (EVar "candidates")) (EVar "occupied")) (EVar "state")) (EVar "facts"))) (EVar "binds"))) (DoLet false false (PVar "workers") (EApp (EVar "reverse") (EFieldAccess (EUnOp "!" (EVar "state")) "workers"))) (DoLet false false (PVar "functions") (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "acc") (PVar "worker")) (EBlock (DoLet false false (PVar "name") (EApp (EVar "bindName") (EVar "worker"))) (DoExpr (EApp (EApp (EApp (EVar "omInsert") (EVar "name")) (EApp (EApp (EVar "GeneratedOrigin") (ELit (LString "dictionary-worker"))) (EListLit (EVar "name")))) (EVar "acc")))))) (EFieldAccess (EVar "origins") "functions")) (EVar "workers"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EVar "CProgram") (EBinOp "++" (EVar "rewritten") (EVar "workers"))) (EVar "ca")) (EVar "ct")) (EVar "impls")) (EVar "mc")) (ERecordUpdate (EVar "facts") ((fa "factSymbolOrigins" (EApp (EVar "Some") (ERecordUpdate (EVar "origins") ((fa "functions" (EVar "functions"))))))))))))))
-(DTypeSig false "candidateRow" (TyFun (TyCon "SpecializeBudget") (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Candidate")) (TyFun (TyCon "CBind") (TyApp (TyCon "OrdMap") (TyCon "Candidate")))))))
-(DFunDef false "candidateRow" ((PVar "budget") (PVar "denied") (PVar "acc") (PAs "b" (PCon "CBind" (PVar "name") (PVar "clauses") PWild PWild))) (EIf (EApp (EApp (EVar "omHasKey") (EVar "name")) (EVar "denied")) (EVar "acc") (EMatch (EVar "clauses") (arm (PCons (PCon "CClause" (PVar "pats") PWild) PWild) ((GBool (EBinOp "&&" (EBinOp "==" (EApp (EVar "leadingDictParams") (EVar "pats")) (ELit (LInt 1))) (EBinOp ">" (EApp (EVar "length") (EVar "pats")) (ELit (LInt 1)))))) (EBlock (DoLet false false (PVar "arity") (EBinOp "-" (EApp (EVar "length") (EVar "pats")) (ELit (LInt 1)))) (DoLet false false (PVar "expressions") (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "n") (PCon "CClause" PWild (PVar "body"))) (EApp (EApp (EApp (EVar "foldExpr") (ELam ((PVar "k") PWild) (EBinOp "+" (EVar "k") (ELit (LInt 1))))) (EVar "n")) (EVar "body")))) (ELit (LInt 0))) (EVar "clauses"))) (DoExpr (EIf (EBinOp "&&" (EBinOp "<=" (EVar "expressions") (EFieldAccess (EVar "budget") "maxBodyExpressions")) (EApp (EApp (EVar "all") (EApp (EVar "eligibleClause") (EVar "arity"))) (EVar "clauses"))) (EBlock (DoLet false false (PVar "opportunities") (EApp (EApp (EVar "map") (EApp (EVar "clauseOpportunities") (EVar "name"))) (EVar "clauses"))) (DoExpr (EIf (EBinOp "&&" (EApp (EApp (EVar "any") (EVar "fst")) (EVar "opportunities")) (EApp (EApp (EVar "any") (EVar "snd")) (EVar "opportunities"))) (EApp (EApp (EApp (EVar "omInsert") (EVar "name")) (ERecordCreate "Candidate" ((fa "source" (EVar "b")) (fa "valueArity" (EVar "arity")) (fa "expressions" (EVar "expressions"))))) (EVar "acc")) (EVar "acc")))) (EVar "acc"))))) (arm PWild () (EVar "acc")))))
+(DFunDef false "specializeWith" ((PVar "budget") (PVar "excluded") (PVar "prog")) (EApp (EVar "fst") (EApp (EApp (EApp (EApp (EVar "specializeRun") (EVar "False")) (EVar "budget")) (EVar "excluded")) (EVar "prog"))))
+(DTypeSig true "specializeWithReport" (TyFun (TyCon "SpecializeBudget") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "CProgram") (TyTuple (TyCon "CProgram") (TyCon "String"))))))
+(DFunDef false "specializeWithReport" ((PVar "budget") (PVar "excluded") (PVar "prog")) (EBlock (DoLet false false (PTuple (PVar "out") (PVar "state")) (EApp (EApp (EApp (EApp (EVar "specializeRun") (EVar "True")) (EVar "budget")) (EVar "excluded")) (EVar "prog"))) (DoExpr (ETuple (EVar "out") (EApp (EApp (EApp (EApp (EVar "renderSpecializeReport") (EListLit (EFieldAccess (EVar "budget") "maxBodyExpressions") (EFieldAccess (EVar "budget") "maxWorkersPerFunction") (EFieldAccess (EVar "budget") "maxWorkers") (EFieldAccess (EVar "budget") "maxAddedExpressions"))) (EFieldAccess (EVar "state") "usedWorkers")) (EFieldAccess (EVar "state") "usedExpressions")) (EApp (EVar "reverse") (EFieldAccess (EVar "state") "decisions")))))))
+(DTypeSig false "specializeRun" (TyFun (TyCon "Bool") (TyFun (TyCon "SpecializeBudget") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "CProgram") (TyTuple (TyCon "CProgram") (TyCon "Selection")))))))
+(DFunDef false "specializeRun" ((PVar "reporting") (PVar "budget") (PVar "excluded") (PAs "prog" (PCon "CProgram" (PVar "binds") (PVar "ca") (PVar "ct") (PVar "impls") (PVar "mc") (PVar "facts")))) (EBlock (DoLet false false (PVar "state") (EApp (EVar "Ref") (ERecordCreate "Selection" ((fa "workers" (EListLit)) (fa "names" (EVar "omEmpty")) (fa "counts" (EVar "omEmpty")) (fa "usedWorkers" (ELit (LInt 0))) (fa "usedExpressions" (ELit (LInt 0))) (fa "reporting" (EVar "reporting")) (fa "decisions" (EListLit)))))) (DoExpr (EMatch (EFieldAccess (EVar "facts") "factSymbolOrigins") (arm (PCon "None") () (EBlock (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "noteDecision") (EVar "state")) (ELit (LString ""))) (ELit (LString ""))) (EListLit)) (ELit (LString "missing-origins"))) (ELit (LString ""))) (ELit (LInt 0)))) (DoExpr (ETuple (EVar "prog") (EUnOp "!" (EVar "state")))))) (arm (PCon "Some" (PVar "origins")) () (EBlock (DoLet false false (PVar "denied") (EApp (EApp (EVar "omFromNames") (EVar "excluded")) (EVar "omEmpty"))) (DoLet false false (PVar "candidates") (EApp (EApp (EApp (EVar "fold") (EApp (EApp (EApp (EVar "candidateRow") (EVar "reporting")) (EVar "budget")) (EVar "denied"))) (EVar "omEmpty")) (EVar "binds"))) (DoLet false false (PVar "occupied") (EApp (EApp (EVar "omFromNames") (EBinOp "++" (EApp (EApp (EVar "map") (EVar "bindName")) (EVar "binds")) (EApp (EApp (EVar "map") (EVar "fst")) (EVar "ca")))) (EVar "omEmpty"))) (DoLet false false (PVar "rewritten") (EApp (EApp (EVar "map") (EApp (EApp (EApp (EApp (EApp (EVar "rewriteCaller") (EVar "budget")) (EVar "candidates")) (EVar "occupied")) (EVar "state")) (EVar "facts"))) (EVar "binds"))) (DoLet false false (PVar "workers") (EApp (EVar "reverse") (EFieldAccess (EUnOp "!" (EVar "state")) "workers"))) (DoLet false false (PVar "functions") (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "acc") (PVar "worker")) (EBlock (DoLet false false (PVar "name") (EApp (EVar "bindName") (EVar "worker"))) (DoExpr (EApp (EApp (EApp (EVar "omInsert") (EVar "name")) (EApp (EApp (EVar "GeneratedOrigin") (ELit (LString "dictionary-worker"))) (EListLit (EVar "name")))) (EVar "acc")))))) (EFieldAccess (EVar "origins") "functions")) (EVar "workers"))) (DoExpr (ETuple (EApp (EApp (EApp (EApp (EApp (EApp (EVar "CProgram") (EBinOp "++" (EVar "rewritten") (EVar "workers"))) (EVar "ca")) (EVar "ct")) (EVar "impls")) (EVar "mc")) (ERecordUpdate (EVar "facts") ((fa "factSymbolOrigins" (EApp (EVar "Some") (ERecordUpdate (EVar "origins") ((fa "functions" (EVar "functions"))))))))) (EUnOp "!" (EVar "state"))))))))))
+(DTypeSig false "candidateRow" (TyFun (TyCon "Bool") (TyFun (TyCon "SpecializeBudget") (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Candidate"))) (TyFun (TyCon "CBind") (TyApp (TyCon "OrdMap") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Candidate")))))))))
+(DFunDef false "candidateRow" ((PVar "reporting") (PVar "budget") (PVar "denied") (PVar "acc") (PAs "b" (PCon "CBind" (PVar "name") PWild PWild PWild))) (EBlock (DoLet false false (PVar "assessed") (EApp (EApp (EApp (EVar "assessCandidate") (EVar "budget")) (EVar "denied")) (EVar "b"))) (DoExpr (EMatch (EVar "assessed") (arm (PCon "Ok" PWild) () (EApp (EApp (EApp (EVar "omInsert") (EVar "name")) (EVar "assessed")) (EVar "acc"))) (arm (PCon "Err" PWild) () (EIf (EVar "reporting") (EApp (EApp (EApp (EVar "omInsert") (EVar "name")) (EVar "assessed")) (EVar "acc")) (EVar "acc")))))))
+(DTypeSig false "assessCandidate" (TyFun (TyCon "SpecializeBudget") (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "CBind") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Candidate"))))))
+(DFunDef false "assessCandidate" ((PVar "budget") (PVar "denied") (PAs "b" (PCon "CBind" (PVar "name") (PVar "clauses") PWild PWild))) (EIf (EApp (EApp (EVar "omHasKey") (EVar "name")) (EVar "denied")) (EApp (EVar "Err") (ELit (LString "noinline"))) (EMatch (EVar "clauses") (arm (PCons (PCon "CClause" (PVar "pats") PWild) PWild) ((GBool (EBinOp "&&" (EBinOp "==" (EApp (EVar "leadingDictParams") (EVar "pats")) (ELit (LInt 1))) (EBinOp ">" (EApp (EVar "length") (EVar "pats")) (ELit (LInt 1)))))) (EBlock (DoLet false false (PVar "arity") (EBinOp "-" (EApp (EVar "length") (EVar "pats")) (ELit (LInt 1)))) (DoLet false false (PVar "expressions") (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "n") (PCon "CClause" PWild (PVar "body"))) (EApp (EApp (EApp (EVar "foldExpr") (ELam ((PVar "k") PWild) (EBinOp "+" (EVar "k") (ELit (LInt 1))))) (EVar "n")) (EVar "body")))) (ELit (LInt 0))) (EVar "clauses"))) (DoExpr (EIf (EBinOp ">" (EVar "expressions") (EFieldAccess (EVar "budget") "maxBodyExpressions")) (EApp (EVar "Err") (ELit (LString "body-limit"))) (EIf (EApp (EVar "not") (EApp (EApp (EVar "all") (EApp (EVar "eligibleClause") (EVar "arity"))) (EVar "clauses"))) (EApp (EVar "Err") (ELit (LString "clause-arity"))) (EBlock (DoLet false false (PVar "opportunities") (EApp (EApp (EVar "map") (EApp (EVar "clauseOpportunities") (EVar "name"))) (EVar "clauses"))) (DoExpr (EIf (EApp (EVar "not") (EApp (EApp (EVar "any") (EVar "fst")) (EVar "opportunities"))) (EApp (EVar "Err") (ELit (LString "not-self-recursive"))) (EIf (EApp (EVar "not") (EApp (EApp (EVar "any") (EVar "snd")) (EVar "opportunities"))) (EApp (EVar "Err") (ELit (LString "no-given-method"))) (EApp (EVar "Ok") (ERecordCreate "Candidate" ((fa "source" (EVar "b")) (fa "valueArity" (EVar "arity")) (fa "expressions" (EVar "expressions")))))))))))))) (arm PWild () (EApp (EVar "Err") (ELit (LString "dictionary-parameters")))))))
 (DTypeSig false "eligibleClause" (TyFun (TyCon "Int") (TyFun (TyCon "CClause") (TyCon "Bool"))))
 (DFunDef false "eligibleClause" ((PVar "arity") (PCon "CClause" (PVar "pats") PWild)) (EBinOp "&&" (EBinOp "==" (EApp (EVar "leadingDictParams") (EVar "pats")) (ELit (LInt 1))) (EBinOp "==" (EApp (EVar "length") (EVar "pats")) (EBinOp "+" (EVar "arity") (ELit (LInt 1))))))
 (DTypeSig false "clauseOpportunities" (TyFun (TyCon "String") (TyFun (TyCon "CClause") (TyTuple (TyCon "Bool") (TyCon "Bool")))))
@@ -297,15 +418,17 @@ workerSite _ _ _ _ _ e = e
 (DTypeSig false "closedKey" (TyFun (TyCon "Route") (TyApp (TyCon "Option") (TyCon "String"))))
 (DFunDef false "closedKey" ((PCon "RKey" (PVar "word") (PList) (PVar "supers"))) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "traverse") (EVar "closedKey")) (EVar "supers"))) (ELam ((PVar "keys")) (EApp (EVar "Some") (EBinOp "++" (EApp (EVar "lenKey") (EVar "word")) (EApp (EApp (EVar "joinWith") (ELit (LString ""))) (EApp (EApp (EVar "map") (EVar "lenKey")) (EVar "keys"))))))))
 (DFunDef false "closedKey" (PWild) (EVar "None"))
-(DTypeSig false "rewriteCaller" (TyFun (TyCon "SpecializeBudget") (TyFun (TyApp (TyCon "OrdMap") (TyCon "Candidate")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyApp (TyCon "Ref") (TyCon "Selection")) (TyFun (TyCon "DeclFacts") (TyFun (TyCon "CBind") (TyCon "CBind"))))))))
-(DFunDef false "rewriteCaller" ((PVar "budget") (PVar "candidates") (PVar "occupied") (PVar "state") (PVar "facts") (PAs "b" (PCon "CBind" (PVar "name") (PVar "clauses") (PVar "site") (PVar "bid")))) (EIf (EBinOp "==" (EApp (EApp (EVar "originModule") (EVar "facts")) (EVar "name")) (EVar "preludeModuleId")) (EVar "b") (EApp (EApp (EApp (EApp (EVar "CBind") (EVar "name")) (EApp (EApp (EVar "map") (EApp (EVar "rewriteClause") (EApp (EApp (EApp (EApp (EVar "selectSite") (EVar "budget")) (EVar "candidates")) (EVar "occupied")) (EVar "state")))) (EVar "clauses"))) (EVar "site")) (EVar "bid"))))
+(DTypeSig false "rewriteCaller" (TyFun (TyCon "SpecializeBudget") (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Candidate"))) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyApp (TyCon "Ref") (TyCon "Selection")) (TyFun (TyCon "DeclFacts") (TyFun (TyCon "CBind") (TyCon "CBind"))))))))
+(DFunDef false "rewriteCaller" ((PVar "budget") (PVar "candidates") (PVar "occupied") (PVar "state") (PVar "facts") (PAs "b" (PCon "CBind" (PVar "name") (PVar "clauses") (PVar "site") (PVar "bid")))) (EIf (EBinOp "==" (EApp (EApp (EVar "originModule") (EVar "facts")) (EVar "name")) (EVar "preludeModuleId")) (EBlock (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "noteDecision") (EVar "state")) (EVar "name")) (EVar "name")) (EListLit)) (ELit (LString "prelude-body"))) (ELit (LString ""))) (ELit (LInt 0)))) (DoExpr (EVar "b"))) (EApp (EApp (EApp (EApp (EVar "CBind") (EVar "name")) (EApp (EApp (EVar "map") (EApp (EVar "rewriteClause") (EApp (EApp (EApp (EApp (EApp (EVar "selectSite") (EVar "budget")) (EVar "candidates")) (EVar "occupied")) (EVar "state")) (EVar "name")))) (EVar "clauses"))) (EVar "site")) (EVar "bid"))))
 (DTypeSig false "rewriteClause" (TyFun (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "CExpr") (TyCon "CExpr"))) (TyFun (TyCon "CClause") (TyCon "CClause"))))
 (DFunDef false "rewriteClause" ((PVar "f") (PCon "CClause" (PVar "pats") (PVar "body"))) (EApp (EApp (EVar "CClause") (EVar "pats")) (EApp (EApp (EApp (EVar "rewriteExprScoped") (EVar "f")) (EApp (EApp (EVar "bindPats") (EVar "pats")) (EVar "omEmpty"))) (EVar "body"))))
-(DTypeSig false "selectSite" (TyFun (TyCon "SpecializeBudget") (TyFun (TyApp (TyCon "OrdMap") (TyCon "Candidate")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyApp (TyCon "Ref") (TyCon "Selection")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "CExpr") (TyCon "CExpr"))))))))
-(DFunDef false "selectSite" ((PVar "budget") (PVar "candidates") (PVar "occupied") (PVar "state") (PVar "scope") (PAs "e" (PCon "CApp" (PCon "CDict" (PVar "name") (PList (PVar "route"))) (PVar "args") (PVar "site")))) (EIf (EApp (EApp (EVar "omHasKey") (EVar "name")) (EVar "scope")) (EVar "e") (EMatch (ETuple (EApp (EApp (EVar "omLookup") (EVar "name")) (EVar "candidates")) (EApp (EVar "closedKey") (EVar "route"))) (arm (PTuple (PCon "Some" (PVar "candidate")) (PCon "Some" (PVar "key"))) ((GBool (EBinOp "==" (EApp (EVar "length") (EVar "args")) (EFieldAccess (EVar "candidate") "valueArity")))) (EBlock (DoLet false false (PVar "identity") (EBinOp "++" (EApp (EVar "lenKey") (EVar "name")) (EVar "key"))) (DoExpr (EMatch (EApp (EApp (EVar "omLookup") (EVar "identity")) (EFieldAccess (EUnOp "!" (EVar "state")) "names")) (arm (PCon "Some" (PVar "worker")) () (EApp (EApp (EApp (EVar "CApp") (EApp (EApp (EVar "CDict") (EVar "worker")) (EListLit (EVar "route")))) (EVar "args")) (EVar "site"))) (arm (PCon "None") () (EBlock (DoLet false false (PVar "worker") (EBinOp "++" (ELit (LString "$specialize$")) (EVar "identity"))) (DoExpr (EIf (EBinOp "&&" (EApp (EApp (EApp (EApp (EVar "admits") (EVar "budget")) (EVar "candidate")) (EVar "name")) (EUnOp "!" (EVar "state"))) (EApp (EVar "not") (EApp (EApp (EVar "omHasKey") (EVar "worker")) (EVar "occupied")))) (EBlock (DoLet false false (PVar "clone") (EApp (EApp (EApp (EVar "specializeWorker") (EVar "worker")) (EVar "route")) (EFieldAccess (EVar "candidate") "source"))) (DoLet false false (PVar "old") (EUnOp "!" (EVar "state"))) (DoExpr (EApp (EApp (EVar "setRef") (EVar "state")) (ERecordUpdate (EVar "old") ((fa "workers" (EBinOp "::" (EVar "clone") (EFieldAccess (EVar "old") "workers"))) (fa "names" (EApp (EApp (EApp (EVar "omInsert") (EVar "identity")) (EVar "worker")) (EFieldAccess (EVar "old") "names"))) (fa "counts" (EApp (EApp (EApp (EVar "omInsert") (EVar "name")) (EBinOp "+" (ELit (LInt 1)) (EApp (EApp (EVar "optionOr") (ELit (LInt 0))) (EApp (EApp (EVar "omLookup") (EVar "name")) (EFieldAccess (EVar "old") "counts"))))) (EFieldAccess (EVar "old") "counts"))) (fa "usedWorkers" (EBinOp "+" (EFieldAccess (EVar "old") "usedWorkers") (ELit (LInt 1)))) (fa "usedExpressions" (EBinOp "+" (EFieldAccess (EVar "old") "usedExpressions") (EFieldAccess (EVar "candidate") "expressions"))))))) (DoExpr (EApp (EApp (EApp (EVar "CApp") (EApp (EApp (EVar "CDict") (EVar "worker")) (EListLit (EVar "route")))) (EVar "args")) (EVar "site")))) (EVar "e"))))))))) (arm PWild () (EVar "e")))))
-(DFunDef false "selectSite" (PWild PWild PWild PWild PWild (PVar "e")) (EVar "e"))
-(DTypeSig false "admits" (TyFun (TyCon "SpecializeBudget") (TyFun (TyCon "Candidate") (TyFun (TyCon "String") (TyFun (TyCon "Selection") (TyCon "Bool"))))))
-(DFunDef false "admits" ((PVar "budget") (PVar "candidate") (PVar "name") (PVar "state")) (EBinOp "&&" (EBinOp "&&" (EBinOp "<" (EFieldAccess (EVar "state") "usedWorkers") (EFieldAccess (EVar "budget") "maxWorkers")) (EBinOp "<" (EApp (EApp (EVar "optionOr") (ELit (LInt 0))) (EApp (EApp (EVar "omLookup") (EVar "name")) (EFieldAccess (EVar "state") "counts"))) (EFieldAccess (EVar "budget") "maxWorkersPerFunction"))) (EBinOp "<=" (EBinOp "+" (EFieldAccess (EVar "state") "usedExpressions") (EFieldAccess (EVar "candidate") "expressions")) (EFieldAccess (EVar "budget") "maxAddedExpressions"))))
+(DTypeSig false "selectSite" (TyFun (TyCon "SpecializeBudget") (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Candidate"))) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyApp (TyCon "Ref") (TyCon "Selection")) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "CExpr") (TyCon "CExpr")))))))))
+(DFunDef false "selectSite" ((PVar "budget") (PVar "candidates") (PVar "occupied") (PVar "state") (PVar "caller") (PVar "scope") (PAs "e" (PCon "CApp" (PCon "CDict" (PVar "name") (PVar "routes")) (PVar "args") (PVar "site")))) (EBlock (DoLet false true (PVar "skip") (ELam ((PVar "reason")) (EBlock (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "noteDecision") (EVar "state")) (EVar "caller")) (EVar "name")) (EVar "routes")) (EVar "reason")) (ELit (LString ""))) (ELit (LInt 0)))) (DoExpr (EVar "e"))))) (DoExpr (EIf (EApp (EApp (EVar "omHasKey") (EVar "name")) (EVar "scope")) (EApp (EVar "skip") (ELit (LString "shadowed-target"))) (EMatch (EApp (EApp (EVar "omLookup") (EVar "name")) (EVar "candidates")) (arm (PCon "None") () (EApp (EVar "skip") (ELit (LString "body-unavailable")))) (arm (PCon "Some" (PCon "Err" (PVar "reason"))) () (EApp (EVar "skip") (EVar "reason"))) (arm (PCon "Some" (PCon "Ok" (PVar "candidate"))) () (EMatch (EVar "routes") (arm (PList (PVar "route")) () (EMatch (EApp (EVar "closedKey") (EVar "route")) (arm (PCon "None") () (EApp (EVar "skip") (ELit (LString "open-or-required-dictionary")))) (arm (PCon "Some" (PVar "key")) () (EIf (EBinOp "/=" (EApp (EVar "length") (EVar "args")) (EFieldAccess (EVar "candidate") "valueArity")) (EApp (EVar "skip") (ELit (LString "unsaturated-call"))) (EBlock (DoLet false false (PVar "identity") (EBinOp "++" (EApp (EVar "lenKey") (EVar "name")) (EVar "key"))) (DoExpr (EMatch (EApp (EApp (EVar "omLookup") (EVar "identity")) (EFieldAccess (EUnOp "!" (EVar "state")) "names")) (arm (PCon "Some" (PVar "worker")) () (EBlock (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "noteDecision") (EVar "state")) (EVar "caller")) (EVar "name")) (EVar "routes")) (ELit (LString "reused"))) (EVar "worker")) (ELit (LInt 0)))) (DoExpr (EApp (EApp (EApp (EVar "CApp") (EApp (EApp (EVar "CDict") (EVar "worker")) (EListLit (EVar "route")))) (EVar "args")) (EVar "site"))))) (arm (PCon "None") () (EBlock (DoLet false false (PVar "worker") (EBinOp "++" (ELit (LString "$specialize$")) (EVar "identity"))) (DoExpr (EMatch (EApp (EApp (EApp (EApp (EVar "budgetRejection") (EVar "budget")) (EVar "candidate")) (EVar "name")) (EUnOp "!" (EVar "state"))) (arm (PCon "Some" (PVar "reason")) () (EApp (EVar "skip") (EVar "reason"))) (arm (PCon "None") () (EIf (EApp (EApp (EVar "omHasKey") (EVar "worker")) (EVar "occupied")) (EApp (EVar "skip") (ELit (LString "worker-name-collision"))) (EBlock (DoLet false false (PVar "clone") (EApp (EApp (EApp (EVar "specializeWorker") (EVar "worker")) (EVar "route")) (EFieldAccess (EVar "candidate") "source"))) (DoLet false false (PVar "old") (EUnOp "!" (EVar "state"))) (DoExpr (EApp (EApp (EVar "setRef") (EVar "state")) (ERecordUpdate (EVar "old") ((fa "workers" (EBinOp "::" (EVar "clone") (EFieldAccess (EVar "old") "workers"))) (fa "names" (EApp (EApp (EApp (EVar "omInsert") (EVar "identity")) (EVar "worker")) (EFieldAccess (EVar "old") "names"))) (fa "counts" (EApp (EApp (EApp (EVar "omInsert") (EVar "name")) (EBinOp "+" (ELit (LInt 1)) (EApp (EApp (EVar "optionOr") (ELit (LInt 0))) (EApp (EApp (EVar "omLookup") (EVar "name")) (EFieldAccess (EVar "old") "counts"))))) (EFieldAccess (EVar "old") "counts"))) (fa "usedWorkers" (EBinOp "+" (EFieldAccess (EVar "old") "usedWorkers") (ELit (LInt 1)))) (fa "usedExpressions" (EBinOp "+" (EFieldAccess (EVar "old") "usedExpressions") (EFieldAccess (EVar "candidate") "expressions"))))))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "noteDecision") (EVar "state")) (EVar "caller")) (EVar "name")) (EVar "routes")) (ELit (LString "selected"))) (EVar "worker")) (EFieldAccess (EVar "candidate") "expressions"))) (DoExpr (EApp (EApp (EApp (EVar "CApp") (EApp (EApp (EVar "CDict") (EVar "worker")) (EListLit (EVar "route")))) (EVar "args")) (EVar "site"))))))))))))))))) (arm PWild () (EApp (EVar "skip") (ELit (LString "dictionary-arguments")))))))))))
+(DFunDef false "selectSite" (PWild PWild PWild PWild PWild PWild (PVar "e")) (EVar "e"))
+(DTypeSig false "budgetRejection" (TyFun (TyCon "SpecializeBudget") (TyFun (TyCon "Candidate") (TyFun (TyCon "String") (TyFun (TyCon "Selection") (TyApp (TyCon "Option") (TyCon "String")))))))
+(DFunDef false "budgetRejection" ((PVar "budget") (PVar "candidate") (PVar "name") (PVar "state")) (EIf (EBinOp ">=" (EFieldAccess (EVar "state") "usedWorkers") (EFieldAccess (EVar "budget") "maxWorkers")) (EApp (EVar "Some") (ELit (LString "worker-limit"))) (EIf (EBinOp ">=" (EApp (EApp (EVar "optionOr") (ELit (LInt 0))) (EApp (EApp (EVar "omLookup") (EVar "name")) (EFieldAccess (EVar "state") "counts"))) (EFieldAccess (EVar "budget") "maxWorkersPerFunction")) (EApp (EVar "Some") (ELit (LString "per-function-limit"))) (EIf (EBinOp ">" (EBinOp "+" (EFieldAccess (EVar "state") "usedExpressions") (EFieldAccess (EVar "candidate") "expressions")) (EFieldAccess (EVar "budget") "maxAddedExpressions")) (EApp (EVar "Some") (ELit (LString "added-expression-limit"))) (EVar "None")))))
+(DTypeSig false "noteDecision" (TyFun (TyApp (TyCon "Ref") (TyCon "Selection")) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Route")) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyCon "Unit")))))))))
+(DFunDef false "noteDecision" ((PVar "state") (PVar "caller") (PVar "target") (PVar "routes") (PVar "reason") (PVar "worker") (PVar "added")) (EIf (EFieldAccess (EUnOp "!" (EVar "state")) "reporting") (EBlock (DoLet false false (PVar "old") (EUnOp "!" (EVar "state"))) (DoExpr (EApp (EApp (EVar "setRef") (EVar "state")) (ERecordUpdate (EVar "old") ((fa "decisions" (EBinOp "::" (ERecordCreate "SpecializeDecision" ((fa "caller" (EVar "caller")) (fa "target" (EVar "target")) (fa "dictionaries" (EVar "routes")) (fa "reason" (EVar "reason")) (fa "worker" (EVar "worker")) (fa "addedExpressions" (EVar "added")) (fa "usedWorkers" (EFieldAccess (EVar "old") "usedWorkers")) (fa "usedExpressions" (EFieldAccess (EVar "old") "usedExpressions")))) (EFieldAccess (EVar "old") "decisions")))))))) (ELit LUnit)))
 (DTypeSig false "specializeWorker" (TyFun (TyCon "String") (TyFun (TyCon "Route") (TyFun (TyCon "CBind") (TyCon "CBind")))))
 (DFunDef false "specializeWorker" ((PVar "worker") (PVar "route") (PCon "CBind" (PVar "name") (PVar "clauses") (PVar "site") (PVar "bid"))) (EApp (EApp (EApp (EApp (EVar "CBind") (EVar "worker")) (EApp (EApp (EVar "map") (EApp (EApp (EApp (EVar "workerClause") (EVar "name")) (EVar "worker")) (EVar "route"))) (EVar "clauses"))) (EVar "site")) (EVar "bid")))
 (DTypeSig false "workerClause" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "Route") (TyFun (TyCon "CClause") (TyCon "CClause"))))))
@@ -327,6 +450,7 @@ workerSite _ _ _ _ _ e = e
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Pat" true) (mem "Route" true))))
 (DUse false (UseGroup ("list") ((mem "reverse" false))))
+(DUse false (UseGroup ("ir" "core_specialize_report") ((mem "SpecializeDecision" true) (mem "renderSpecializeReport" false))))
 (DUse false (UseGroup ("ir" "core_ir") ((mem "CBind" true) (mem "CClause" true) (mem "CExpr" true) (mem "CProgram" true) (mem "DeclFacts" false) (mem "MethodEvidence" true) (mem "leadingDictParams" false) (mem "originModule" false))))
 (DUse false (UseGroup ("ir" "core_walk") ((mem "bindName" false) (mem "bindPats" false) (mem "foldExpr" false) (mem "rewriteExprScoped" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omFromNames" false) (mem "omHasKey" false) (mem "omInsert" false) (mem "omLookup" false))))
@@ -336,13 +460,19 @@ workerSite _ _ _ _ _ e = e
 (DTypeSig true "defaultSpecializeBudget" (TyCon "SpecializeBudget"))
 (DFunDef false "defaultSpecializeBudget" () (ERecordCreate "SpecializeBudget" ((fa "maxBodyExpressions" (ELit (LInt 96))) (fa "maxWorkers" (ELit (LInt 16))) (fa "maxWorkersPerFunction" (ELit (LInt 2))) (fa "maxAddedExpressions" (ELit (LInt 768))))))
 (DData Private "Candidate" () ((variant "Candidate" (ConNamed (field "source" (TyCon "CBind")) (field "valueArity" (TyCon "Int")) (field "expressions" (TyCon "Int"))))) ())
-(DData Private "Selection" () ((variant "Selection" (ConNamed (field "workers" (TyApp (TyCon "List") (TyCon "CBind"))) (field "names" (TyApp (TyCon "OrdMap") (TyCon "String"))) (field "counts" (TyApp (TyCon "OrdMap") (TyCon "Int"))) (field "usedWorkers" (TyCon "Int")) (field "usedExpressions" (TyCon "Int"))))) ())
+(DData Private "Selection" () ((variant "Selection" (ConNamed (field "workers" (TyApp (TyCon "List") (TyCon "CBind"))) (field "names" (TyApp (TyCon "OrdMap") (TyCon "String"))) (field "counts" (TyApp (TyCon "OrdMap") (TyCon "Int"))) (field "usedWorkers" (TyCon "Int")) (field "usedExpressions" (TyCon "Int")) (field "reporting" (TyCon "Bool")) (field "decisions" (TyApp (TyCon "List") (TyCon "SpecializeDecision")))))) ())
 (DTypeSig true "specializeDictionaries" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "CProgram") (TyCon "CProgram"))))
 (DFunDef false "specializeDictionaries" () (EApp (EVar "specializeWith") (EVar "defaultSpecializeBudget")))
 (DTypeSig true "specializeWith" (TyFun (TyCon "SpecializeBudget") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "CProgram") (TyCon "CProgram")))))
-(DFunDef false "specializeWith" ((PVar "budget") (PVar "excluded") (PAs "prog" (PCon "CProgram" (PVar "binds") (PVar "ca") (PVar "ct") (PVar "impls") (PVar "mc") (PVar "facts")))) (EMatch (EFieldAccess (EVar "facts") "factSymbolOrigins") (arm (PCon "None") () (EVar "prog")) (arm (PCon "Some" (PVar "origins")) () (EBlock (DoLet false false (PVar "denied") (EApp (EApp (EVar "omFromNames") (EVar "excluded")) (EVar "omEmpty"))) (DoLet false false (PVar "candidates") (EApp (EApp (EApp (EMethodRef "fold") (EApp (EApp (EVar "candidateRow") (EVar "budget")) (EVar "denied"))) (EVar "omEmpty")) (EVar "binds"))) (DoLet false false (PVar "occupied") (EApp (EApp (EVar "omFromNames") (EBinOp "++" (EApp (EApp (EMethodRef "map") (EVar "bindName")) (EVar "binds")) (EApp (EApp (EMethodRef "map") (EVar "fst")) (EVar "ca")))) (EVar "omEmpty"))) (DoLet false false (PVar "state") (EApp (EVar "Ref") (ERecordCreate "Selection" ((fa "workers" (EListLit)) (fa "names" (EVar "omEmpty")) (fa "counts" (EVar "omEmpty")) (fa "usedWorkers" (ELit (LInt 0))) (fa "usedExpressions" (ELit (LInt 0))))))) (DoLet false false (PVar "rewritten") (EApp (EApp (EMethodRef "map") (EApp (EApp (EApp (EApp (EApp (EVar "rewriteCaller") (EVar "budget")) (EVar "candidates")) (EVar "occupied")) (EVar "state")) (EVar "facts"))) (EVar "binds"))) (DoLet false false (PVar "workers") (EApp (EVar "reverse") (EFieldAccess (EUnOp "!" (EVar "state")) "workers"))) (DoLet false false (PVar "functions") (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "acc") (PVar "worker")) (EBlock (DoLet false false (PVar "name") (EApp (EVar "bindName") (EVar "worker"))) (DoExpr (EApp (EApp (EApp (EVar "omInsert") (EVar "name")) (EApp (EApp (EVar "GeneratedOrigin") (ELit (LString "dictionary-worker"))) (EListLit (EVar "name")))) (EVar "acc")))))) (EFieldAccess (EVar "origins") "functions")) (EVar "workers"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EVar "CProgram") (EBinOp "++" (EVar "rewritten") (EVar "workers"))) (EVar "ca")) (EVar "ct")) (EVar "impls")) (EVar "mc")) (ERecordUpdate (EVar "facts") ((fa "factSymbolOrigins" (EApp (EVar "Some") (ERecordUpdate (EVar "origins") ((fa "functions" (EVar "functions"))))))))))))))
-(DTypeSig false "candidateRow" (TyFun (TyCon "SpecializeBudget") (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Candidate")) (TyFun (TyCon "CBind") (TyApp (TyCon "OrdMap") (TyCon "Candidate")))))))
-(DFunDef false "candidateRow" ((PVar "budget") (PVar "denied") (PVar "acc") (PAs "b" (PCon "CBind" (PVar "name") (PVar "clauses") PWild PWild))) (EIf (EApp (EApp (EVar "omHasKey") (EVar "name")) (EVar "denied")) (EVar "acc") (EMatch (EVar "clauses") (arm (PCons (PCon "CClause" (PVar "pats") PWild) PWild) ((GBool (EBinOp "&&" (EBinOp "==" (EApp (EVar "leadingDictParams") (EVar "pats")) (ELit (LInt 1))) (EBinOp ">" (EApp (EMethodRef "length") (EVar "pats")) (ELit (LInt 1)))))) (EBlock (DoLet false false (PVar "arity") (EBinOp "-" (EApp (EMethodRef "length") (EVar "pats")) (ELit (LInt 1)))) (DoLet false false (PVar "expressions") (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "n") (PCon "CClause" PWild (PVar "body"))) (EApp (EApp (EApp (EVar "foldExpr") (ELam ((PVar "k") PWild) (EBinOp "+" (EVar "k") (ELit (LInt 1))))) (EVar "n")) (EVar "body")))) (ELit (LInt 0))) (EVar "clauses"))) (DoExpr (EIf (EBinOp "&&" (EBinOp "<=" (EVar "expressions") (EFieldAccess (EVar "budget") "maxBodyExpressions")) (EApp (EApp (EDictApp "all") (EApp (EVar "eligibleClause") (EVar "arity"))) (EVar "clauses"))) (EBlock (DoLet false false (PVar "opportunities") (EApp (EApp (EMethodRef "map") (EApp (EVar "clauseOpportunities") (EVar "name"))) (EVar "clauses"))) (DoExpr (EIf (EBinOp "&&" (EApp (EApp (EDictApp "any") (EVar "fst")) (EVar "opportunities")) (EApp (EApp (EDictApp "any") (EVar "snd")) (EVar "opportunities"))) (EApp (EApp (EApp (EVar "omInsert") (EVar "name")) (ERecordCreate "Candidate" ((fa "source" (EVar "b")) (fa "valueArity" (EVar "arity")) (fa "expressions" (EVar "expressions"))))) (EVar "acc")) (EVar "acc")))) (EVar "acc"))))) (arm PWild () (EVar "acc")))))
+(DFunDef false "specializeWith" ((PVar "budget") (PVar "excluded") (PVar "prog")) (EApp (EVar "fst") (EApp (EApp (EApp (EApp (EVar "specializeRun") (EVar "False")) (EVar "budget")) (EVar "excluded")) (EVar "prog"))))
+(DTypeSig true "specializeWithReport" (TyFun (TyCon "SpecializeBudget") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "CProgram") (TyTuple (TyCon "CProgram") (TyCon "String"))))))
+(DFunDef false "specializeWithReport" ((PVar "budget") (PVar "excluded") (PVar "prog")) (EBlock (DoLet false false (PTuple (PVar "out") (PVar "state")) (EApp (EApp (EApp (EApp (EVar "specializeRun") (EVar "True")) (EVar "budget")) (EVar "excluded")) (EVar "prog"))) (DoExpr (ETuple (EVar "out") (EApp (EApp (EApp (EApp (EVar "renderSpecializeReport") (EListLit (EFieldAccess (EVar "budget") "maxBodyExpressions") (EFieldAccess (EVar "budget") "maxWorkersPerFunction") (EFieldAccess (EVar "budget") "maxWorkers") (EFieldAccess (EVar "budget") "maxAddedExpressions"))) (EFieldAccess (EVar "state") "usedWorkers")) (EFieldAccess (EVar "state") "usedExpressions")) (EApp (EVar "reverse") (EFieldAccess (EVar "state") "decisions")))))))
+(DTypeSig false "specializeRun" (TyFun (TyCon "Bool") (TyFun (TyCon "SpecializeBudget") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "CProgram") (TyTuple (TyCon "CProgram") (TyCon "Selection")))))))
+(DFunDef false "specializeRun" ((PVar "reporting") (PVar "budget") (PVar "excluded") (PAs "prog" (PCon "CProgram" (PVar "binds") (PVar "ca") (PVar "ct") (PVar "impls") (PVar "mc") (PVar "facts")))) (EBlock (DoLet false false (PVar "state") (EApp (EVar "Ref") (ERecordCreate "Selection" ((fa "workers" (EListLit)) (fa "names" (EVar "omEmpty")) (fa "counts" (EVar "omEmpty")) (fa "usedWorkers" (ELit (LInt 0))) (fa "usedExpressions" (ELit (LInt 0))) (fa "reporting" (EVar "reporting")) (fa "decisions" (EListLit)))))) (DoExpr (EMatch (EFieldAccess (EVar "facts") "factSymbolOrigins") (arm (PCon "None") () (EBlock (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "noteDecision") (EVar "state")) (ELit (LString ""))) (ELit (LString ""))) (EListLit)) (ELit (LString "missing-origins"))) (ELit (LString ""))) (ELit (LInt 0)))) (DoExpr (ETuple (EVar "prog") (EUnOp "!" (EVar "state")))))) (arm (PCon "Some" (PVar "origins")) () (EBlock (DoLet false false (PVar "denied") (EApp (EApp (EVar "omFromNames") (EVar "excluded")) (EVar "omEmpty"))) (DoLet false false (PVar "candidates") (EApp (EApp (EApp (EMethodRef "fold") (EApp (EApp (EApp (EVar "candidateRow") (EVar "reporting")) (EVar "budget")) (EVar "denied"))) (EVar "omEmpty")) (EVar "binds"))) (DoLet false false (PVar "occupied") (EApp (EApp (EVar "omFromNames") (EBinOp "++" (EApp (EApp (EMethodRef "map") (EVar "bindName")) (EVar "binds")) (EApp (EApp (EMethodRef "map") (EVar "fst")) (EVar "ca")))) (EVar "omEmpty"))) (DoLet false false (PVar "rewritten") (EApp (EApp (EMethodRef "map") (EApp (EApp (EApp (EApp (EApp (EVar "rewriteCaller") (EVar "budget")) (EVar "candidates")) (EVar "occupied")) (EVar "state")) (EVar "facts"))) (EVar "binds"))) (DoLet false false (PVar "workers") (EApp (EVar "reverse") (EFieldAccess (EUnOp "!" (EVar "state")) "workers"))) (DoLet false false (PVar "functions") (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "acc") (PVar "worker")) (EBlock (DoLet false false (PVar "name") (EApp (EVar "bindName") (EVar "worker"))) (DoExpr (EApp (EApp (EApp (EVar "omInsert") (EVar "name")) (EApp (EApp (EVar "GeneratedOrigin") (ELit (LString "dictionary-worker"))) (EListLit (EVar "name")))) (EVar "acc")))))) (EFieldAccess (EVar "origins") "functions")) (EVar "workers"))) (DoExpr (ETuple (EApp (EApp (EApp (EApp (EApp (EApp (EVar "CProgram") (EBinOp "++" (EVar "rewritten") (EVar "workers"))) (EVar "ca")) (EVar "ct")) (EVar "impls")) (EVar "mc")) (ERecordUpdate (EVar "facts") ((fa "factSymbolOrigins" (EApp (EVar "Some") (ERecordUpdate (EVar "origins") ((fa "functions" (EVar "functions"))))))))) (EUnOp "!" (EVar "state"))))))))))
+(DTypeSig false "candidateRow" (TyFun (TyCon "Bool") (TyFun (TyCon "SpecializeBudget") (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Candidate"))) (TyFun (TyCon "CBind") (TyApp (TyCon "OrdMap") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Candidate")))))))))
+(DFunDef false "candidateRow" ((PVar "reporting") (PVar "budget") (PVar "denied") (PVar "acc") (PAs "b" (PCon "CBind" (PVar "name") PWild PWild PWild))) (EBlock (DoLet false false (PVar "assessed") (EApp (EApp (EApp (EVar "assessCandidate") (EVar "budget")) (EVar "denied")) (EVar "b"))) (DoExpr (EMatch (EVar "assessed") (arm (PCon "Ok" PWild) () (EApp (EApp (EApp (EVar "omInsert") (EVar "name")) (EVar "assessed")) (EVar "acc"))) (arm (PCon "Err" PWild) () (EIf (EVar "reporting") (EApp (EApp (EApp (EVar "omInsert") (EVar "name")) (EVar "assessed")) (EVar "acc")) (EVar "acc")))))))
+(DTypeSig false "assessCandidate" (TyFun (TyCon "SpecializeBudget") (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "CBind") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Candidate"))))))
+(DFunDef false "assessCandidate" ((PVar "budget") (PVar "denied") (PAs "b" (PCon "CBind" (PVar "name") (PVar "clauses") PWild PWild))) (EIf (EApp (EApp (EVar "omHasKey") (EVar "name")) (EVar "denied")) (EApp (EVar "Err") (ELit (LString "noinline"))) (EMatch (EVar "clauses") (arm (PCons (PCon "CClause" (PVar "pats") PWild) PWild) ((GBool (EBinOp "&&" (EBinOp "==" (EApp (EVar "leadingDictParams") (EVar "pats")) (ELit (LInt 1))) (EBinOp ">" (EApp (EMethodRef "length") (EVar "pats")) (ELit (LInt 1)))))) (EBlock (DoLet false false (PVar "arity") (EBinOp "-" (EApp (EMethodRef "length") (EVar "pats")) (ELit (LInt 1)))) (DoLet false false (PVar "expressions") (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "n") (PCon "CClause" PWild (PVar "body"))) (EApp (EApp (EApp (EVar "foldExpr") (ELam ((PVar "k") PWild) (EBinOp "+" (EVar "k") (ELit (LInt 1))))) (EVar "n")) (EVar "body")))) (ELit (LInt 0))) (EVar "clauses"))) (DoExpr (EIf (EBinOp ">" (EVar "expressions") (EFieldAccess (EVar "budget") "maxBodyExpressions")) (EApp (EVar "Err") (ELit (LString "body-limit"))) (EIf (EApp (EVar "not") (EApp (EApp (EDictApp "all") (EApp (EVar "eligibleClause") (EVar "arity"))) (EVar "clauses"))) (EApp (EVar "Err") (ELit (LString "clause-arity"))) (EBlock (DoLet false false (PVar "opportunities") (EApp (EApp (EMethodRef "map") (EApp (EVar "clauseOpportunities") (EVar "name"))) (EVar "clauses"))) (DoExpr (EIf (EApp (EVar "not") (EApp (EApp (EDictApp "any") (EVar "fst")) (EVar "opportunities"))) (EApp (EVar "Err") (ELit (LString "not-self-recursive"))) (EIf (EApp (EVar "not") (EApp (EApp (EDictApp "any") (EVar "snd")) (EVar "opportunities"))) (EApp (EVar "Err") (ELit (LString "no-given-method"))) (EApp (EVar "Ok") (ERecordCreate "Candidate" ((fa "source" (EVar "b")) (fa "valueArity" (EVar "arity")) (fa "expressions" (EVar "expressions")))))))))))))) (arm PWild () (EApp (EVar "Err") (ELit (LString "dictionary-parameters")))))))
 (DTypeSig false "eligibleClause" (TyFun (TyCon "Int") (TyFun (TyCon "CClause") (TyCon "Bool"))))
 (DFunDef false "eligibleClause" ((PVar "arity") (PCon "CClause" (PVar "pats") PWild)) (EBinOp "&&" (EBinOp "==" (EApp (EVar "leadingDictParams") (EVar "pats")) (ELit (LInt 1))) (EBinOp "==" (EApp (EMethodRef "length") (EVar "pats")) (EBinOp "+" (EVar "arity") (ELit (LInt 1))))))
 (DTypeSig false "clauseOpportunities" (TyFun (TyCon "String") (TyFun (TyCon "CClause") (TyTuple (TyCon "Bool") (TyCon "Bool")))))
@@ -351,15 +481,17 @@ workerSite _ _ _ _ _ e = e
 (DTypeSig false "closedKey" (TyFun (TyCon "Route") (TyApp (TyCon "Option") (TyCon "String"))))
 (DFunDef false "closedKey" ((PCon "RKey" (PVar "word") (PList) (PVar "supers"))) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EMethodRef "traverse") (EVar "closedKey")) (EVar "supers"))) (ELam ((PVar "keys")) (EApp (EVar "Some") (EBinOp "++" (EApp (EVar "lenKey") (EVar "word")) (EApp (EApp (EVar "joinWith") (ELit (LString ""))) (EApp (EApp (EMethodRef "map") (EVar "lenKey")) (EVar "keys"))))))))
 (DFunDef false "closedKey" (PWild) (EVar "None"))
-(DTypeSig false "rewriteCaller" (TyFun (TyCon "SpecializeBudget") (TyFun (TyApp (TyCon "OrdMap") (TyCon "Candidate")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyApp (TyCon "Ref") (TyCon "Selection")) (TyFun (TyCon "DeclFacts") (TyFun (TyCon "CBind") (TyCon "CBind"))))))))
-(DFunDef false "rewriteCaller" ((PVar "budget") (PVar "candidates") (PVar "occupied") (PVar "state") (PVar "facts") (PAs "b" (PCon "CBind" (PVar "name") (PVar "clauses") (PVar "site") (PVar "bid")))) (EIf (EBinOp "==" (EApp (EApp (EVar "originModule") (EVar "facts")) (EVar "name")) (EVar "preludeModuleId")) (EVar "b") (EApp (EApp (EApp (EApp (EVar "CBind") (EVar "name")) (EApp (EApp (EMethodRef "map") (EApp (EVar "rewriteClause") (EApp (EApp (EApp (EApp (EVar "selectSite") (EVar "budget")) (EVar "candidates")) (EVar "occupied")) (EVar "state")))) (EVar "clauses"))) (EVar "site")) (EVar "bid"))))
+(DTypeSig false "rewriteCaller" (TyFun (TyCon "SpecializeBudget") (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Candidate"))) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyApp (TyCon "Ref") (TyCon "Selection")) (TyFun (TyCon "DeclFacts") (TyFun (TyCon "CBind") (TyCon "CBind"))))))))
+(DFunDef false "rewriteCaller" ((PVar "budget") (PVar "candidates") (PVar "occupied") (PVar "state") (PVar "facts") (PAs "b" (PCon "CBind" (PVar "name") (PVar "clauses") (PVar "site") (PVar "bid")))) (EIf (EBinOp "==" (EApp (EApp (EVar "originModule") (EVar "facts")) (EVar "name")) (EVar "preludeModuleId")) (EBlock (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "noteDecision") (EVar "state")) (EVar "name")) (EVar "name")) (EListLit)) (ELit (LString "prelude-body"))) (ELit (LString ""))) (ELit (LInt 0)))) (DoExpr (EVar "b"))) (EApp (EApp (EApp (EApp (EVar "CBind") (EVar "name")) (EApp (EApp (EMethodRef "map") (EApp (EVar "rewriteClause") (EApp (EApp (EApp (EApp (EApp (EVar "selectSite") (EVar "budget")) (EVar "candidates")) (EVar "occupied")) (EVar "state")) (EVar "name")))) (EVar "clauses"))) (EVar "site")) (EVar "bid"))))
 (DTypeSig false "rewriteClause" (TyFun (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "CExpr") (TyCon "CExpr"))) (TyFun (TyCon "CClause") (TyCon "CClause"))))
 (DFunDef false "rewriteClause" ((PVar "f") (PCon "CClause" (PVar "pats") (PVar "body"))) (EApp (EApp (EVar "CClause") (EVar "pats")) (EApp (EApp (EApp (EVar "rewriteExprScoped") (EVar "f")) (EApp (EApp (EVar "bindPats") (EVar "pats")) (EVar "omEmpty"))) (EVar "body"))))
-(DTypeSig false "selectSite" (TyFun (TyCon "SpecializeBudget") (TyFun (TyApp (TyCon "OrdMap") (TyCon "Candidate")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyApp (TyCon "Ref") (TyCon "Selection")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "CExpr") (TyCon "CExpr"))))))))
-(DFunDef false "selectSite" ((PVar "budget") (PVar "candidates") (PVar "occupied") (PVar "state") (PVar "scope") (PAs "e" (PCon "CApp" (PCon "CDict" (PVar "name") (PList (PVar "route"))) (PVar "args") (PVar "site")))) (EIf (EApp (EApp (EVar "omHasKey") (EVar "name")) (EVar "scope")) (EVar "e") (EMatch (ETuple (EApp (EApp (EVar "omLookup") (EVar "name")) (EVar "candidates")) (EApp (EVar "closedKey") (EVar "route"))) (arm (PTuple (PCon "Some" (PVar "candidate")) (PCon "Some" (PVar "key"))) ((GBool (EBinOp "==" (EApp (EMethodRef "length") (EVar "args")) (EFieldAccess (EVar "candidate") "valueArity")))) (EBlock (DoLet false false (PVar "identity") (EBinOp "++" (EApp (EVar "lenKey") (EVar "name")) (EVar "key"))) (DoExpr (EMatch (EApp (EApp (EVar "omLookup") (EVar "identity")) (EFieldAccess (EUnOp "!" (EVar "state")) "names")) (arm (PCon "Some" (PVar "worker")) () (EApp (EApp (EApp (EVar "CApp") (EApp (EApp (EVar "CDict") (EVar "worker")) (EListLit (EVar "route")))) (EVar "args")) (EVar "site"))) (arm (PCon "None") () (EBlock (DoLet false false (PVar "worker") (EBinOp "++" (ELit (LString "$specialize$")) (EVar "identity"))) (DoExpr (EIf (EBinOp "&&" (EApp (EApp (EApp (EApp (EVar "admits") (EVar "budget")) (EVar "candidate")) (EVar "name")) (EUnOp "!" (EVar "state"))) (EApp (EVar "not") (EApp (EApp (EVar "omHasKey") (EVar "worker")) (EVar "occupied")))) (EBlock (DoLet false false (PVar "clone") (EApp (EApp (EApp (EVar "specializeWorker") (EVar "worker")) (EVar "route")) (EFieldAccess (EVar "candidate") "source"))) (DoLet false false (PVar "old") (EUnOp "!" (EVar "state"))) (DoExpr (EApp (EApp (EVar "setRef") (EVar "state")) (ERecordUpdate (EVar "old") ((fa "workers" (EBinOp "::" (EVar "clone") (EFieldAccess (EVar "old") "workers"))) (fa "names" (EApp (EApp (EApp (EVar "omInsert") (EVar "identity")) (EVar "worker")) (EFieldAccess (EVar "old") "names"))) (fa "counts" (EApp (EApp (EApp (EVar "omInsert") (EVar "name")) (EBinOp "+" (ELit (LInt 1)) (EApp (EApp (EVar "optionOr") (ELit (LInt 0))) (EApp (EApp (EVar "omLookup") (EVar "name")) (EFieldAccess (EVar "old") "counts"))))) (EFieldAccess (EVar "old") "counts"))) (fa "usedWorkers" (EBinOp "+" (EFieldAccess (EVar "old") "usedWorkers") (ELit (LInt 1)))) (fa "usedExpressions" (EBinOp "+" (EFieldAccess (EVar "old") "usedExpressions") (EFieldAccess (EVar "candidate") "expressions"))))))) (DoExpr (EApp (EApp (EApp (EVar "CApp") (EApp (EApp (EVar "CDict") (EVar "worker")) (EListLit (EVar "route")))) (EVar "args")) (EVar "site")))) (EVar "e"))))))))) (arm PWild () (EVar "e")))))
-(DFunDef false "selectSite" (PWild PWild PWild PWild PWild (PVar "e")) (EVar "e"))
-(DTypeSig false "admits" (TyFun (TyCon "SpecializeBudget") (TyFun (TyCon "Candidate") (TyFun (TyCon "String") (TyFun (TyCon "Selection") (TyCon "Bool"))))))
-(DFunDef false "admits" ((PVar "budget") (PVar "candidate") (PVar "name") (PVar "state")) (EBinOp "&&" (EBinOp "&&" (EBinOp "<" (EFieldAccess (EVar "state") "usedWorkers") (EFieldAccess (EVar "budget") "maxWorkers")) (EBinOp "<" (EApp (EApp (EVar "optionOr") (ELit (LInt 0))) (EApp (EApp (EVar "omLookup") (EVar "name")) (EFieldAccess (EVar "state") "counts"))) (EFieldAccess (EVar "budget") "maxWorkersPerFunction"))) (EBinOp "<=" (EBinOp "+" (EFieldAccess (EVar "state") "usedExpressions") (EFieldAccess (EVar "candidate") "expressions")) (EFieldAccess (EVar "budget") "maxAddedExpressions"))))
+(DTypeSig false "selectSite" (TyFun (TyCon "SpecializeBudget") (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Candidate"))) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyApp (TyCon "Ref") (TyCon "Selection")) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "CExpr") (TyCon "CExpr")))))))))
+(DFunDef false "selectSite" ((PVar "budget") (PVar "candidates") (PVar "occupied") (PVar "state") (PVar "caller") (PVar "scope") (PAs "e" (PCon "CApp" (PCon "CDict" (PVar "name") (PVar "routes")) (PVar "args") (PVar "site")))) (EBlock (DoLet false true (PVar "skip") (ELam ((PVar "reason")) (EBlock (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "noteDecision") (EVar "state")) (EVar "caller")) (EVar "name")) (EVar "routes")) (EVar "reason")) (ELit (LString ""))) (ELit (LInt 0)))) (DoExpr (EVar "e"))))) (DoExpr (EIf (EApp (EApp (EVar "omHasKey") (EVar "name")) (EVar "scope")) (EApp (EVar "skip") (ELit (LString "shadowed-target"))) (EMatch (EApp (EApp (EVar "omLookup") (EVar "name")) (EVar "candidates")) (arm (PCon "None") () (EApp (EVar "skip") (ELit (LString "body-unavailable")))) (arm (PCon "Some" (PCon "Err" (PVar "reason"))) () (EApp (EVar "skip") (EVar "reason"))) (arm (PCon "Some" (PCon "Ok" (PVar "candidate"))) () (EMatch (EVar "routes") (arm (PList (PVar "route")) () (EMatch (EApp (EVar "closedKey") (EVar "route")) (arm (PCon "None") () (EApp (EVar "skip") (ELit (LString "open-or-required-dictionary")))) (arm (PCon "Some" (PVar "key")) () (EIf (EBinOp "/=" (EApp (EMethodRef "length") (EVar "args")) (EFieldAccess (EVar "candidate") "valueArity")) (EApp (EVar "skip") (ELit (LString "unsaturated-call"))) (EBlock (DoLet false false (PVar "identity") (EBinOp "++" (EApp (EVar "lenKey") (EVar "name")) (EVar "key"))) (DoExpr (EMatch (EApp (EApp (EVar "omLookup") (EVar "identity")) (EFieldAccess (EUnOp "!" (EVar "state")) "names")) (arm (PCon "Some" (PVar "worker")) () (EBlock (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "noteDecision") (EVar "state")) (EVar "caller")) (EVar "name")) (EVar "routes")) (ELit (LString "reused"))) (EVar "worker")) (ELit (LInt 0)))) (DoExpr (EApp (EApp (EApp (EVar "CApp") (EApp (EApp (EVar "CDict") (EVar "worker")) (EListLit (EVar "route")))) (EVar "args")) (EVar "site"))))) (arm (PCon "None") () (EBlock (DoLet false false (PVar "worker") (EBinOp "++" (ELit (LString "$specialize$")) (EVar "identity"))) (DoExpr (EMatch (EApp (EApp (EApp (EApp (EVar "budgetRejection") (EVar "budget")) (EVar "candidate")) (EVar "name")) (EUnOp "!" (EVar "state"))) (arm (PCon "Some" (PVar "reason")) () (EApp (EVar "skip") (EVar "reason"))) (arm (PCon "None") () (EIf (EApp (EApp (EVar "omHasKey") (EVar "worker")) (EVar "occupied")) (EApp (EVar "skip") (ELit (LString "worker-name-collision"))) (EBlock (DoLet false false (PVar "clone") (EApp (EApp (EApp (EVar "specializeWorker") (EVar "worker")) (EVar "route")) (EFieldAccess (EVar "candidate") "source"))) (DoLet false false (PVar "old") (EUnOp "!" (EVar "state"))) (DoExpr (EApp (EApp (EVar "setRef") (EVar "state")) (ERecordUpdate (EVar "old") ((fa "workers" (EBinOp "::" (EVar "clone") (EFieldAccess (EVar "old") "workers"))) (fa "names" (EApp (EApp (EApp (EVar "omInsert") (EVar "identity")) (EVar "worker")) (EFieldAccess (EVar "old") "names"))) (fa "counts" (EApp (EApp (EApp (EVar "omInsert") (EVar "name")) (EBinOp "+" (ELit (LInt 1)) (EApp (EApp (EVar "optionOr") (ELit (LInt 0))) (EApp (EApp (EVar "omLookup") (EVar "name")) (EFieldAccess (EVar "old") "counts"))))) (EFieldAccess (EVar "old") "counts"))) (fa "usedWorkers" (EBinOp "+" (EFieldAccess (EVar "old") "usedWorkers") (ELit (LInt 1)))) (fa "usedExpressions" (EBinOp "+" (EFieldAccess (EVar "old") "usedExpressions") (EFieldAccess (EVar "candidate") "expressions"))))))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "noteDecision") (EVar "state")) (EVar "caller")) (EVar "name")) (EVar "routes")) (ELit (LString "selected"))) (EVar "worker")) (EFieldAccess (EVar "candidate") "expressions"))) (DoExpr (EApp (EApp (EApp (EVar "CApp") (EApp (EApp (EVar "CDict") (EVar "worker")) (EListLit (EVar "route")))) (EVar "args")) (EVar "site"))))))))))))))))) (arm PWild () (EApp (EVar "skip") (ELit (LString "dictionary-arguments")))))))))))
+(DFunDef false "selectSite" (PWild PWild PWild PWild PWild PWild (PVar "e")) (EVar "e"))
+(DTypeSig false "budgetRejection" (TyFun (TyCon "SpecializeBudget") (TyFun (TyCon "Candidate") (TyFun (TyCon "String") (TyFun (TyCon "Selection") (TyApp (TyCon "Option") (TyCon "String")))))))
+(DFunDef false "budgetRejection" ((PVar "budget") (PVar "candidate") (PVar "name") (PVar "state")) (EIf (EBinOp ">=" (EFieldAccess (EVar "state") "usedWorkers") (EFieldAccess (EVar "budget") "maxWorkers")) (EApp (EVar "Some") (ELit (LString "worker-limit"))) (EIf (EBinOp ">=" (EApp (EApp (EVar "optionOr") (ELit (LInt 0))) (EApp (EApp (EVar "omLookup") (EVar "name")) (EFieldAccess (EVar "state") "counts"))) (EFieldAccess (EVar "budget") "maxWorkersPerFunction")) (EApp (EVar "Some") (ELit (LString "per-function-limit"))) (EIf (EBinOp ">" (EBinOp "+" (EFieldAccess (EVar "state") "usedExpressions") (EFieldAccess (EVar "candidate") "expressions")) (EFieldAccess (EVar "budget") "maxAddedExpressions")) (EApp (EVar "Some") (ELit (LString "added-expression-limit"))) (EVar "None")))))
+(DTypeSig false "noteDecision" (TyFun (TyApp (TyCon "Ref") (TyCon "Selection")) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Route")) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyCon "Unit")))))))))
+(DFunDef false "noteDecision" ((PVar "state") (PVar "caller") (PVar "target") (PVar "routes") (PVar "reason") (PVar "worker") (PVar "added")) (EIf (EFieldAccess (EUnOp "!" (EVar "state")) "reporting") (EBlock (DoLet false false (PVar "old") (EUnOp "!" (EVar "state"))) (DoExpr (EApp (EApp (EVar "setRef") (EVar "state")) (ERecordUpdate (EVar "old") ((fa "decisions" (EBinOp "::" (ERecordCreate "SpecializeDecision" ((fa "caller" (EVar "caller")) (fa "target" (EVar "target")) (fa "dictionaries" (EVar "routes")) (fa "reason" (EVar "reason")) (fa "worker" (EVar "worker")) (fa "addedExpressions" (EVar "added")) (fa "usedWorkers" (EFieldAccess (EVar "old") "usedWorkers")) (fa "usedExpressions" (EFieldAccess (EVar "old") "usedExpressions")))) (EFieldAccess (EVar "old") "decisions")))))))) (ELit LUnit)))
 (DTypeSig false "specializeWorker" (TyFun (TyCon "String") (TyFun (TyCon "Route") (TyFun (TyCon "CBind") (TyCon "CBind")))))
 (DFunDef false "specializeWorker" ((PVar "worker") (PVar "route") (PCon "CBind" (PVar "name") (PVar "clauses") (PVar "site") (PVar "bid"))) (EApp (EApp (EApp (EApp (EVar "CBind") (EVar "worker")) (EApp (EApp (EMethodRef "map") (EApp (EApp (EApp (EVar "workerClause") (EVar "name")) (EVar "worker")) (EVar "route"))) (EVar "clauses"))) (EVar "site")) (EVar "bid")))
 (DTypeSig false "workerClause" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "Route") (TyFun (TyCon "CClause") (TyCon "CClause"))))))

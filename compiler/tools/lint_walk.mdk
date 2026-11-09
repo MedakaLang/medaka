@@ -54,7 +54,8 @@ import tools.lint_index.{
   emptyProjectIndex,
   fileRows,
   stdlibShardDir,
-  projectShardDir,
+  projectShardDirOf,
+  lintCacheOverride,
 }
 import driver.diagnostics.{
   Severity(..),
@@ -968,7 +969,8 @@ stdlibRowsGo dir stamp sdir xs0 = go xs0
 projectRowsOf : String -> <IO> (String, List String, List IndexRow)
 projectRowsOf root =
   let stamp = indexStamp ()
-  let dir = if stamp == "" then "" else projectShardDir root
+  let dir =
+    if stamp == "" then "" else projectShardDirOf (lintCacheOverride ()) root
   let files = map (projectFileRows dir stamp root) (collectMdkFiles root)
   (root, map fst files, flatMap snd files)
 

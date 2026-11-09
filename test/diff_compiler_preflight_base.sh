@@ -211,7 +211,8 @@ for pair in \
   'lex_layout lexer' \
   'parse_engine parser' \
   'parse_positions parser' \
-  'parse_result parser'
+  'parse_result parser' \
+  'name_scope resolve'
 do
   set -- $pair
   printf 'compiler/frontend/%s.mdk\n' "$1" > "$WORK/helper_changed.txt"
@@ -235,4 +236,4 @@ if [ "$fails" -ne 0 ]; then
   echo "diff_compiler_preflight_base: $fails assertion(s) FAILED"
   exit 1
 fi
-echo "diff_compiler_preflight_base: PASS (6 assertions and 6 frontend selectors)"
+echo "diff_compiler_preflight_base: PASS (base selection and frontend selector parity)"

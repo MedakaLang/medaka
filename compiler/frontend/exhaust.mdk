@@ -16,6 +16,7 @@ import support.stage_count.{stageBump}
 import frontend.ast.{
   patHasOr,
   variantName,
+  variantArity,
   fieldName,
   Lit(..),
   Loc,
@@ -325,10 +326,6 @@ newtypeCtorType : Decl -> List (String, TabKey)
 newtypeCtorType (DNewtype { newtypeName = tyname, newtypeOrigin = origin, newtypeCtor = c }) =
   [(c, tabKeyOf NsType origin tyname)]
 newtypeCtorType _ = []
-
-variantArity : Variant -> (String, Int)
-variantArity (Variant n (ConPos tys)) = (n, listLen tys)
-variantArity (Variant n (ConNamed fs _)) = (n, listLen fs)
 
 variantCtorType : TabKey -> Variant -> (String, TabKey)
 variantCtorType tykey (Variant n _) = (n, tykey)

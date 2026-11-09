@@ -10,6 +10,7 @@ import frontend.ast.{
   Lit(..),
   Loc,
   Pat(..),
+  variantArity,
   ConPayload(..),
   Variant(..),
   orElseLoc,
@@ -434,10 +435,6 @@ declSum c (DData { dataName = n, dataCtors = vs, ... }) =
     None
 declSum c (DAttrib _ d) = declSum c d
 declSum _ _ = None
-
-variantArity : Variant -> (String, Int)
-variantArity (Variant n (ConPos tys)) = (n, listLen tys)
-variantArity (Variant n (ConNamed fields _)) = (n, listLen fields)
 
 -- A constructor name declared once across the project and the stdlib resolves;
 -- a name declared more than once, or not at all, does not.  The siblings come

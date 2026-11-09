@@ -669,7 +669,7 @@ while IFS= read -r f; do
     # binds and attributes each to a module — the fact every import-clause ordering
     # defect in the tracker (#733/#1253/#1284) is decided by. Goldens cannot see an
     # over-widening there; the permutation differential can.
-    compiler/frontend/resolve.mdk|compiler/frontend/visibility.mdk|compiler/frontend/marker.mdk)
+    compiler/frontend/resolve.mdk|compiler/frontend/visibility.mdk|compiler/frontend/marker.mdk|compiler/frontend/name_scope.mdk)
       add 'diff_compiler_snapshot*'; add 'diff_compiler_check*'
       add 'diff_compiler_import_order'
       # G-0: the SAME argument on a different axis. resolve/marker decide which
@@ -681,6 +681,7 @@ while IFS= read -r f; do
       # all, so it owns the one gate that grades route CONSUMPTION on the typed
       # multi-module path.
       add 'diff_compiler_core_ir_typed_modules'
+      add 'diff_compiler_shadow_semantics'; add 'diff_compiler_prelude_shadow_census'
       add 'diff_compiler_dict_semantics'; add 'diff_compiler_dict_semantics_ir'; add 'diff_compiler_dict_semantics_permute' ;;
     compiler/frontend/exhaust.mdk)
       # diff_compiler_check_match's match-exhaustiveness corpus is a leg of

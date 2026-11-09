@@ -159,7 +159,7 @@ mkEnv dir = Env {
   proj = "\{dir}/proj",
   std = "\{dir}/std",
   shards = "\{dir}/shards",
-  cacheDir = cacheDirOf "\{dir}/proj",
+  cacheDir = cacheDirOf "" "\{dir}/proj",
 }
 
 stampOf : String
@@ -1546,3 +1546,20 @@ test "(w4) without recording, a deleted module is served stale" = withScratchDir
   (dir =>
     isFail
       (relintsA (wildCase unrecorded (Some mSource) [Edit mPath None] dir)))
+
+test "the answer cache moves under MEDAKA_LINT_CACHE_DIR, one subdirectory per root" = expectEach
+  [
+    ("unset", expectEqual "/r/.medaka/lint-cache" (cacheDirOf "" "/r")),
+    (
+      "relative ignored",
+      expectEqual "/r/.medaka/lint-cache" (cacheDirOf "rel" "/r"),
+    ),
+    (
+      "set, under the override and not the root",
+      expectEqual "/o/\{hashStringHex "/r"}/lint-cache" (cacheDirOf "/o" "/r"),
+    ),
+    (
+      "two roots do not share",
+      expectNotEqual (cacheDirOf "/o" "/r") (cacheDirOf "/o" "/s"),
+    ),
+  ]

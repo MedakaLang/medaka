@@ -699,6 +699,10 @@ inlang-frontend-visibility-test:
 inlang-frontend-name-scope-test:
 	./medaka test --engines eval,native compiler/frontend/name_scope_test.mdk
 
+## Native allocation budget for repeated prelude lookups, outside entry closures.
+inlang-frontend-name-scope-alloc-test:
+	./medaka test compiler/frontend/name_scope_alloc_test.mdk
+
 ## compiler/driver/loader_test.mdk is a `*_test.mdk` sibling, outside every
 ## entry's import closure ([W-MODULE-BLIND]): it pins the test-sibling relation.
 inlang-driver-loader-test:

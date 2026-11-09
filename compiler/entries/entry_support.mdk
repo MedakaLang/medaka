@@ -34,7 +34,12 @@ import ir.core_pass.{
   dumpSwitch,
   lintSwitch,
 }
-import ir.core_ir_lower.{emitPassNames, lowerProgramWithFactsConfigured}
+import ir.core_ir_lower.{
+  emitPassNames,
+  lowerProgramEmitConfigured,
+  lowerProgramEmitReported,
+  lowerProgramWithFactsConfigured,
+}
 import frontend.desugar.{desugar, desugarIn, mapProg}
 import frontend.desugar_cache.{desugaredPrelude, preludeGeneration}
 import driver.build_cmd.{
@@ -1029,6 +1034,27 @@ switchOrFail _ (Ok value) _ = value
 switchOrFail switch (Err message) unused =
   failWith "\{switch}: \{message}"
   unused
+
+-- Read the developer switch only at the IO boundary. Unset and 0 do not
+-- collect events; malformed values fail just like the Core dump switches.
+export
+lowerForEmit : PassConfig ->
+  ProgramFacts ->
+  List (String, String, String) ->
+  List Decl ->
+  <IO> CProgram
+lowerForEmit config facts pins decls =
+  let enabled =
+    switchOrFail
+      "MEDAKA_SPECIALIZE_REPORT"
+      (lintSwitch (Some (optionOr "0" (getEnv "MEDAKA_SPECIALIZE_REPORT"))))
+      False
+  if enabled then
+    let (run, report) = lowerProgramEmitReported config facts pins decls
+    ePutStrLn report
+    programOfRun run
+  else
+    programOfRun (lowerProgramEmitConfigured config facts pins decls)
 
 -- The program of a pass run, after writing each requested dump to stderr framed
 -- `[core-after <pass>]`.  A lint finding is an internal compiler error that
