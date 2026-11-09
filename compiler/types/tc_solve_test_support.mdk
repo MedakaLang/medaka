@@ -111,7 +111,6 @@ routeWords RNone = []
 routeWords (RKey word a b) = word :: flatMap routeWords (a ++ b)
 routeWords (RDict name) = ["dict:\{name}"]
 routeWords (RDictFwd name) = ["dictfwd:\{name}"]
-routeWords (RLocal name rs) = "local:\{name}" :: flatMap routeWords rs
 routeWords (RScalar name) = ["scalar:\{name}"]
 routeWords (RProj r _path) = routeWords r
 
@@ -234,7 +233,6 @@ routeText RNone = "none"
 routeText (RKey w ds sups) = "key(\{w};\{routesText ds};\{routesText sups})"
 routeText (RDict d) = "dict(\{d})"
 routeText (RDictFwd d) = "fwd(\{d})"
-routeText (RLocal s ds) = "local(\{s};\{routesText ds})"
 routeText (RScalar s) = "scalar(\{s})"
 routeText (RProj r path) = "proj(\{routeText r};\{debug path})"
 

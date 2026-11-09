@@ -40,12 +40,12 @@ import types.tc_scope.{
   ifaceSortKey,
   importFormRows,
   insertCtorPop,
+  isPreludeMid,
   memberAliasCands,
   memberBindsCtorName,
   methodAdmissionHere,
   methodAdmittedHere,
   methodIfaceHere,
-  methodNameDeclaredAt,
   methodVisibleHere,
   resolveMemberRows,
   sortIfaceRefs,
@@ -194,16 +194,6 @@ test "a constructor name is bound by the member that names it or by its type's c
   ]
 
 -- ── the method-scope ladder ───────────────────────────────────────────────
-
-test "a declaration is visible from its own ordinal onward and not before" =
-  let m = readTwo ""
-  let env = m.mcGraph.declEnvsRef.value.deMethods
-  expectAll [
-    expectFalse (methodNameDeclaredAt 0 env "mth"),
-    expectTrue (methodNameDeclaredAt 1 env "mth"),
-    expectTrue (methodNameDeclaredAt 3 env "mth"),
-    expectFalse (methodNameDeclaredAt 3 env "other"),
-  ]
 
 test "the visible declarations of a spelling are the ordinal prefix, in ordinal order" =
   let m = readTwo ""
@@ -434,3 +424,10 @@ test "two imports that both witness a constructor leave the environment's entry"
     expectEqual "Base" (ctorAfter ""),
     expectEqual "Base" (ctorAfter "import mb.{other}\n"),
   ]
+
+test "only the empty module id and core are the implicit prelude" = expectAll [
+  expectTrue (isPreludeMid "core"),
+  expectTrue (isPreludeMid ""),
+  expectFalse (isPreludeMid "map"),
+  expectFalse (isPreludeMid "core2"),
+]

@@ -1,5 +1,5 @@
 # META
-source_lines=2697
+source_lines=2690
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_solve_entail: entailment as routes: the judgment `P ⊢ π ⇝ e` at a site (`entail` and its
@@ -746,9 +746,7 @@ isCompareMethod m = contains m ["eq", "lt", "gt", "lte", "gte"]
 -- at this site (recovered by `ifaceParamMonos`), or the singleton result mono when
 -- the caller has none.  A general winner's word is its own key, so the
 -- dictionary names the instance actually selected.  `None` when no row is selected:
--- the arg-position caller then stamps no route word.  A definer-shadow site reaches
--- that stamp and is restamped `RLocal` afterwards by `resolveRLocalSites`
--- (`moduleStampOrder`).
+-- the arg-position caller then stamps no route word.
 --
 -- An ambiguous method goal is the boundary verdict's to reject (`goalReach`, through
 -- `rejectUndeterminedVectors`): the occurrence's obligation carries the vector selected
@@ -1162,8 +1160,6 @@ siteMentionsHead heads (SKArg _ full omitted) =
 siteMentionsHead _ (SKOp _) = False
 siteMentionsHead heads (SKPredicateOp _ predicate) =
   monosMentionHead heads predicate.predicateArguments
-siteMentionsHead heads (SKRLocal _ _ monos _ vecs) =
-  monosMentionHead heads monos || vectorsMentionHead heads vecs
 
 monosMentionHead : OrdMap Unit -> List Mono -> Bool
 monosMentionHead heads monos = any (monoMentionsHead heads) monos
@@ -1225,8 +1221,6 @@ siteRequests mctx name m (SKArg _ full omitted) =
 siteRequests _ name m (SKOp _) = [ByMethod name [m]]
 siteRequests _ _ _ (SKPredicateOp _ predicate) =
   [ByIface predicate.predicateInterface predicate.predicateArguments]
-siteRequests _ _ _ (SKRLocal _ _ monos ifaces vecs) =
-  slotRequests monos ifaces vecs
 
 -- One request per dictionary slot, on the slot's recorded vector, or on its own type
 -- when it has none (`routesOfMonosTopV`).
@@ -1931,8 +1925,7 @@ entailInst sx name m encl useScope tag (EKArg fullMono omitted) =
     g :: _ => g
     [] => m
   -- No instance answers the vector: the site keeps no route word, and its
-  -- obligation is the verdict.  A standalone occurrence that reaches here is
-  -- restamped `RLocal` (`resolveRLocalSites`).
+  -- obligation is the verdict.
   let word = match siteKey
     Some routeKey =>
       RKey routeKey [] (selectedCallSupers sx name selected encl useScope goals)
@@ -2839,7 +2832,6 @@ implHeadMatchesArgs mctx tys args = isSome (implHeadSubst mctx tys args)
 (DFunDef false "siteMentionsHead" ((PVar "heads") (PCon "SKArg" PWild (PVar "full") (PVar "omitted"))) (EBinOp "||" (EApp (EApp (EVar "monoMentionsHead") (EVar "heads")) (EVar "full")) (EApp (EApp (EVar "omittedMentionHead") (EVar "heads")) (EVar "omitted"))))
 (DFunDef false "siteMentionsHead" (PWild (PCon "SKOp" PWild)) (EVar "False"))
 (DFunDef false "siteMentionsHead" ((PVar "heads") (PCon "SKPredicateOp" PWild (PVar "predicate"))) (EApp (EApp (EVar "monosMentionHead") (EVar "heads")) (EFieldAccess (EVar "predicate") "predicateArguments")))
-(DFunDef false "siteMentionsHead" ((PVar "heads") (PCon "SKRLocal" PWild PWild (PVar "monos") PWild (PVar "vecs"))) (EBinOp "||" (EApp (EApp (EVar "monosMentionHead") (EVar "heads")) (EVar "monos")) (EApp (EApp (EVar "vectorsMentionHead") (EVar "heads")) (EVar "vecs"))))
 (DTypeSig false "monosMentionHead" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyCon "Bool"))))
 (DFunDef false "monosMentionHead" ((PVar "heads") (PVar "monos")) (EApp (EApp (EVar "any") (EApp (EVar "monoMentionsHead") (EVar "heads"))) (EVar "monos")))
 (DTypeSig false "vectorsMentionHead" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "Mono"))) (TyCon "Bool"))))
@@ -2862,7 +2854,6 @@ implHeadMatchesArgs mctx tys args = isSome (implHeadSubst mctx tys args)
 (DFunDef false "siteRequests" ((PVar "mctx") (PVar "name") (PVar "m") (PCon "SKArg" PWild (PVar "full") (PVar "omitted"))) (EListLit (EApp (EApp (EVar "ByMethod") (EVar "name")) (EApp (EApp (EVar "optionOr") (EListLit (EVar "m"))) (EApp (EApp (EApp (EApp (EVar "occurrenceParamMonos") (EVar "mctx")) (EVar "name")) (EVar "full")) (EVar "omitted"))))))
 (DFunDef false "siteRequests" (PWild (PVar "name") (PVar "m") (PCon "SKOp" PWild)) (EListLit (EApp (EApp (EVar "ByMethod") (EVar "name")) (EListLit (EVar "m")))))
 (DFunDef false "siteRequests" (PWild PWild PWild (PCon "SKPredicateOp" PWild (PVar "predicate"))) (EListLit (EApp (EApp (EVar "ByIface") (EFieldAccess (EVar "predicate") "predicateInterface")) (EFieldAccess (EVar "predicate") "predicateArguments"))))
-(DFunDef false "siteRequests" (PWild PWild PWild (PCon "SKRLocal" PWild PWild (PVar "monos") (PVar "ifaces") (PVar "vecs"))) (EApp (EApp (EApp (EVar "slotRequests") (EVar "monos")) (EVar "ifaces")) (EVar "vecs")))
 (DTypeSig false "slotRequests" (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyFun (TyApp (TyCon "List") (TyCon "IfaceRef")) (TyFun (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "Mono"))) (TyApp (TyCon "List") (TyCon "SelectionRequest"))))))
 (DFunDef false "slotRequests" ((PCons (PVar "m") (PVar "ms")) (PCons (PVar "iface") (PVar "ifaces")) (PVar "vecs")) (EBlock (DoLet false false (PTuple (PVar "vec") (PVar "rest")) (EMatch (EVar "vecs") (arm (PCons (PAs "v" (PCons PWild PWild)) (PVar "more")) () (ETuple (EVar "v") (EVar "more"))) (arm (PCons (PList) (PVar "more")) () (ETuple (EListLit (EVar "m")) (EVar "more"))) (arm (PList) () (ETuple (EListLit (EVar "m")) (EListLit))))) (DoExpr (EBinOp "::" (EApp (EApp (EVar "ByIface") (EVar "iface")) (EVar "vec")) (EApp (EApp (EApp (EVar "slotRequests") (EVar "ms")) (EVar "ifaces")) (EVar "rest"))))))
 (DFunDef false "slotRequests" (PWild PWild PWild) (EListLit))
@@ -3200,7 +3191,6 @@ implHeadMatchesArgs mctx tys args = isSome (implHeadSubst mctx tys args)
 (DFunDef false "siteMentionsHead" ((PVar "heads") (PCon "SKArg" PWild (PVar "full") (PVar "omitted"))) (EBinOp "||" (EApp (EApp (EVar "monoMentionsHead") (EVar "heads")) (EVar "full")) (EApp (EApp (EVar "omittedMentionHead") (EVar "heads")) (EVar "omitted"))))
 (DFunDef false "siteMentionsHead" (PWild (PCon "SKOp" PWild)) (EVar "False"))
 (DFunDef false "siteMentionsHead" ((PVar "heads") (PCon "SKPredicateOp" PWild (PVar "predicate"))) (EApp (EApp (EVar "monosMentionHead") (EVar "heads")) (EFieldAccess (EVar "predicate") "predicateArguments")))
-(DFunDef false "siteMentionsHead" ((PVar "heads") (PCon "SKRLocal" PWild PWild (PVar "monos") PWild (PVar "vecs"))) (EBinOp "||" (EApp (EApp (EVar "monosMentionHead") (EVar "heads")) (EVar "monos")) (EApp (EApp (EVar "vectorsMentionHead") (EVar "heads")) (EVar "vecs"))))
 (DTypeSig false "monosMentionHead" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyCon "Bool"))))
 (DFunDef false "monosMentionHead" ((PVar "heads") (PVar "monos")) (EApp (EApp (EDictApp "any") (EApp (EVar "monoMentionsHead") (EVar "heads"))) (EVar "monos")))
 (DTypeSig false "vectorsMentionHead" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "Mono"))) (TyCon "Bool"))))
@@ -3223,7 +3213,6 @@ implHeadMatchesArgs mctx tys args = isSome (implHeadSubst mctx tys args)
 (DFunDef false "siteRequests" ((PVar "mctx") (PVar "name") (PVar "m") (PCon "SKArg" PWild (PVar "full") (PVar "omitted"))) (EListLit (EApp (EApp (EVar "ByMethod") (EVar "name")) (EApp (EApp (EVar "optionOr") (EListLit (EVar "m"))) (EApp (EApp (EApp (EApp (EVar "occurrenceParamMonos") (EVar "mctx")) (EVar "name")) (EVar "full")) (EVar "omitted"))))))
 (DFunDef false "siteRequests" (PWild (PVar "name") (PVar "m") (PCon "SKOp" PWild)) (EListLit (EApp (EApp (EVar "ByMethod") (EVar "name")) (EListLit (EVar "m")))))
 (DFunDef false "siteRequests" (PWild PWild PWild (PCon "SKPredicateOp" PWild (PVar "predicate"))) (EListLit (EApp (EApp (EVar "ByIface") (EFieldAccess (EVar "predicate") "predicateInterface")) (EFieldAccess (EVar "predicate") "predicateArguments"))))
-(DFunDef false "siteRequests" (PWild PWild PWild (PCon "SKRLocal" PWild PWild (PVar "monos") (PVar "ifaces") (PVar "vecs"))) (EApp (EApp (EApp (EVar "slotRequests") (EVar "monos")) (EVar "ifaces")) (EVar "vecs")))
 (DTypeSig false "slotRequests" (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyFun (TyApp (TyCon "List") (TyCon "IfaceRef")) (TyFun (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "Mono"))) (TyApp (TyCon "List") (TyCon "SelectionRequest"))))))
 (DFunDef false "slotRequests" ((PCons (PVar "m") (PVar "ms")) (PCons (PVar "iface") (PVar "ifaces")) (PVar "vecs")) (EBlock (DoLet false false (PTuple (PVar "vec") (PVar "rest")) (EMatch (EVar "vecs") (arm (PCons (PAs "v" (PCons PWild PWild)) (PVar "more")) () (ETuple (EVar "v") (EVar "more"))) (arm (PCons (PList) (PVar "more")) () (ETuple (EListLit (EVar "m")) (EVar "more"))) (arm (PList) () (ETuple (EListLit (EVar "m")) (EListLit))))) (DoExpr (EBinOp "::" (EApp (EApp (EVar "ByIface") (EVar "iface")) (EVar "vec")) (EApp (EApp (EApp (EVar "slotRequests") (EVar "ms")) (EVar "ifaces")) (EVar "rest"))))))
 (DFunDef false "slotRequests" (PWild PWild PWild) (EListLit))

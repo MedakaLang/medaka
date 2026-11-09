@@ -1,6 +1,5 @@
 admittedIfaceWord : ModuleCtx -> String -> String
 admittedRowFor : ModuleCtx -> String -> Registry MethodSchemeRow -> Option MethodSchemeRow
-admittedSchemeFor : ModuleCtx -> String -> Registry MethodSchemeRow -> Option Scheme
 aliasAmbiguityMsg : String -> List (String, String, String, Ident, Loc) -> String
 aliasConstraintEntries : (String -> List (String, (String, String))) -> List Decl -> List ((String, String), a) -> List (String, a)
 aliasDictNames : (String -> String -> List (String, (String, String))) -> List String -> List (String, List Decl) -> List (String, List Decl) -> List String
@@ -25,7 +24,7 @@ aliasRowModule : (String, String, String, Ident, Loc) -> String
 aliasRowSpelling : (String, String, String, Ident, Loc) -> (String, String)
 aliasWitnessesMethod : GraphCtx -> List AliasSite -> String -> Ident -> Bool
 ambiguousAdmitted : Map String Unit -> UsePath -> List (String, List String) -> List (String, List String)
-annotateImportedMethodRows : TcEnv -> List String -> Map String Unit -> Map String Unit -> Registry MethodSchemeRow -> TcEnv
+annotateImportedMethodRows : TcEnv -> List String -> Map String Unit -> Registry MethodSchemeRow -> TcEnv
 anyMemberBindsCtor : String -> String -> List UseMember -> Bool
 anyUsePathBinds : GraphCtx -> List Decl -> Bool -> String -> (Ident, (IfaceRef, List String, Ty, List (String, List Kind))) -> Bool
 anyUsePathBindsCtor : GraphCtx -> List Decl -> String -> String -> Ident -> Bool
@@ -57,6 +56,7 @@ insertCtorVariants : TcEnv -> String -> TyConOrigin -> List Variant -> SpellingP
 insertRecordPop : ModuleCtx -> List Decl -> SpellingPop RecordInfo -> SpellingPop RecordInfo
 insertRecordRow : ModuleCtx -> String -> TyConOrigin -> String -> SpellingPop RecordInfo -> SpellingPop RecordInfo
 insertRecordVariants : ModuleCtx -> String -> TyConOrigin -> List Variant -> SpellingPop RecordInfo -> SpellingPop RecordInfo
+isPreludeMid : String -> Bool
 memberAliasCands : GraphCtx -> List Decl -> List (String, String, String, Ident, Loc)
 memberAliasEntry : String -> List ((String, String), a) -> UseMember -> List (String, a)
 memberAliasKeys : GraphCtx -> UsePath -> Loc -> List (String, String, String, Ident, Loc)
@@ -75,7 +75,6 @@ methodDispatchIdx : ModuleCtx -> String -> Option Int
 methodEntryHere : ModuleCtx -> String -> Option (IfaceRef, List String, Ty, List (String, List Kind))
 methodIfaceHere : ModuleCtx -> String -> Option IfaceRef
 methodImportedScope : GraphCtx -> Bool -> List Decl -> String -> List MethodRow -> MethodScope
-methodNameDeclaredAt : Int -> MethodEnv -> String -> Bool
 methodOwnScope : GraphCtx -> Bool -> List Decl -> String -> List MethodRow -> MethodScope
 methodRungOne : GraphCtx -> List Decl -> String -> List MethodRow -> List MethodRow
 methodScopeAt : GraphCtx -> Bool -> List Decl -> String -> Int -> DeclEnvs -> MethodScope
@@ -84,10 +83,12 @@ methodUndecided : GraphCtx -> List Decl -> String -> List MethodRow -> List Meth
 methodVisibleHere : ModuleCtx -> String -> List MethodRow
 moduleAliasEntry : String -> String -> ((String, String), a) -> List (String, a)
 moduleAliasKeys : GraphCtx -> UsePath -> Loc -> List (String, String, String, Ident, Loc)
+nameableIfaceMethodSet : GraphCtx -> List Decl -> Map String Unit
+nameableIfaceRows : GraphCtx -> List Decl -> List (String, List String)
+nameableIfaceRowsIn : Map String (List (String, List String)) -> List Decl -> List (String, List String)
 overrideScopedCtors : List Decl -> Map String (List (Ident, String, Scheme)) -> List String -> TcEnv -> TcEnv
 overrideScopedRecords : ModuleCtx -> List Decl -> Map String (List (Ident, String, RecordInfo)) -> List String -> Unit
 ownMethodIdent : List Decl -> String -> Option Ident
-pickSchemesByDecl : ModuleCtx -> List String -> List (String, Scheme) -> Registry MethodSchemeRow -> Map String Scheme -> List (String, EnvBinding)
 pushAmbiguousImports : ModuleCtx -> String -> Loc -> List (String, List String) -> Unit
 recordCandImported : GraphCtx -> List Decl -> String -> (Ident, String, RecordInfo) -> Bool
 reportAmbiguousImport : ModuleCtx -> Map String Unit -> String -> UsePath -> Loc -> Unit
@@ -101,7 +102,6 @@ seededRow : (String, (Bool, Option a)) -> List a
 sortIfaceRefs : List IfaceRef -> List IfaceRef
 sortIfaceRefsGo : List IfaceRef -> List IfaceRef -> List IfaceRef
 sortInsertIfaceRef : IfaceRef -> List IfaceRef -> List IfaceRef
-undecidedSchemeFor : ModuleCtx -> String -> List (String, Scheme) -> Map String Scheme -> Option Scheme
 useKeyCands : (UsePath -> Loc -> List (String, String, String, Ident, Loc)) -> List Decl -> List (String, String, String, Ident, Loc)
 usePathAdmitsDecl : UsePath -> Bool -> String -> IfaceRef -> Bool
 usePathBindsCtor : UsePath -> String -> String -> Bool

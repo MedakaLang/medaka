@@ -1,0 +1,11 @@
+-- L2 rung 2 over rung 4: the own method `size` beats the wildcard-imported
+-- `size : String -> Int`, so `size 1` is the Int impl's 101
+import lib.*
+
+interface Sz a where
+  size : a -> Int
+
+impl Sz Int where
+  size n = n + 100
+
+main = println (size 1)

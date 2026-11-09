@@ -1,81 +1,31 @@
--- Tests of `types.tc_shadow`'s own API: the route and arity stamps a recorded shadow site
--- receives, the recovered shadow symbol, the importer-side collision
--- report (`importedStandaloneShadowsIn`), the method-cell lookup, the application heads of
--- an imported shadow (`shadowStandaloneHead`, `plainAppHeadVar`), and the recorded-site
--- resolution `resolveRLocalSite` for a receiver no impl answers and for one a live impl
--- does.  The occurrence spelling, the shadow tables and the mark sets are `tc_mark`'s, tested in
--- `tc_mark_test`, which reuses the fixtures here.  Each test builds the module record,
--- interface scope and impl environment it reads; none reaches the inference recursion.
+-- Tests of `types.tc_shadow`'s own API: the method-cell lookup and the monos a call
+-- instantiates for a callee's declared constraint ids.  The mark sets are `tc_mark`'s, tested
+-- in `tc_mark_test`, which reuses the fixtures here.  Each test builds the module record it
+-- reads; none reaches the inference recursion.
 
 import test.{
   expectAll,
   expectEqual,
-  expectFalse,
-  expectTrue,
 }
 import frontend.ast.{
-  Decl(..),
   EvId(..),
-  Expr(..),
-  Loc(..),
-  Route(..),
-  Ty,
-}
-import frontend.parser.{
-  parse,
-}
-import types.evidence.{
-  ScopeId(..),
-}
-import types.private_mangle.{
-  mangledName,
 }
 import types.repr.{
-  Mono,
   ppMono,
-  ppTy,
-}
-import types.tc_env.{
-  envFor,
-}
-import types.tc_mono.{
-  monoScheme,
 }
 import types.tc_shadow.{
   constraintMonosOf,
-  importedStandaloneShadowsIn,
-  isPreludeMid,
   methodCellLookup,
-  plainAppHeadVar,
-  recoveredShadowSym,
-  resolveRLocalSite,
-  shadowStandaloneHead,
-  stampMethodArities,
-  stampRoutes,
 }
 import types.tc_state.{
   probeGraphCtx,
 }
 import types.tc_test_support.{
   boolM,
-  fresh,
   intM,
-  methodOccurrence,
-  readerOfLib,
-  shadowEnvOf,
-  varM,
 }
 import types.tc_types.{
-  BareLocals(..),
   EvCell(..),
-  ModuleCtx(..),
-  SpellCtx(..),
-  TcEnv,
-  siteFor,
-}
-import support.ordmap.{
-  omEmpty,
-  omInsert,
 }
 import support.util.{
   joinNl,
@@ -100,52 +50,6 @@ export
 standalone : String -> String
 standalone name = joinNl ["\{name} : Int -> Int", "\{name} n = n"]
 
-localName : Route -> Option String
-localName (RLocal s []) = Some s
-localName _ = None
-
--- A spelling context with the given top-level functions and bare locals.
-export
-spellOf : List String -> BareLocals -> SpellCtx
-spellOf fns bare =
-  SpellCtx { scTopFns = fns, scBare = bare, scCorePfx = mangledName "core" "" }
-
-export
-noBare : BareLocals
-noBare = BareLocals { blAll = False, blSet = [] }
-
--- ── the stamps ────────────────────────────────────────────────────────────
-
-test "stampRoutes makes each queued route a local route that keeps its mangled symbol" =
-  let a = Ref (RLocal "f$m" [RDict "d"])
-  let b = Ref RNone
-  stampRoutes [a, b]
-  expectEqual [Some "f$m", Some ""] [localName a.value, localName b.value]
-
-test "stampMethodArities writes the arity into every queued cell" =
-  let a = Ref None
-  let b = Ref (Some 9)
-  stampMethodArities [a, b] 2
-  expectEqual [Some 2, Some 2] [a.value, b.value]
-
--- ── symbols and names ─────────────────────────────────────────────────────
-
-test "the recovered shadow symbol is empty when the route's symbol is the bare name or no symbol" = expectAll
-  [
-    expectEqual "" (recoveredShadowSym "size" (Ref (RLocal "size" []))),
-    expectEqual "" (recoveredShadowSym "size" (Ref RNone)),
-    expectEqual
-      "m__size"
-      (recoveredShadowSym "size" (Ref (RLocal "m__size" []))),
-  ]
-
-test "only the empty module id and core are the implicit prelude" = expectAll [
-  expectTrue (isPreludeMid "core"),
-  expectTrue (isPreludeMid ""),
-  expectFalse (isPreludeMid "map"),
-  expectFalse (isPreludeMid "core2"),
-]
-
 test "a constraint's mono is the instantiation of its id, and an id the call did not instantiate is left out" =
   let subst = [(1, intM), (3, boolM)]
   let shown = ids => map ppMono (constraintMonosOf ids subst)
@@ -155,146 +59,6 @@ test "a constraint's mono is the instantiation of its id, and an id the call did
     expectEqual [] (shown []),
     expectEqual [] (shown [7]),
   ]
-
--- ── the importer-side collision report ────────────────────────────────────
-
--- The (bound name, interface) of each collision [found] reports.
-collidingPairs : List (String, String, Option Ty, Ty, a) ->
-  List (String, String)
-collidingPairs found =
-  map
-    (r => match r
-      (local, iface, _, _, _) => (local, iface))
-    found
-
--- The collisions of a module [importer] against the modules [graph], by (bound name,
--- interface); the index carries the one interface set of `importer`'s own declarations.
-collisionsIn : List (String, List Decl) -> String -> List (String, String)
-collisionsIn graph importer =
-  collidingPairs
-    (importedStandaloneShadowsIn
-      (omInsert "core" [] omEmpty)
-      graph
-      (parse importer))
-
--- The collisions of a module [importer] against a dependency [lib].
-collisions : String -> String -> List (String, String)
-collisions lib importer = collisionsIn [("lib", parse lib)] importer
-
-sizeMethod : String
-sizeMethod = """
-interface Sizeable a where
-  size : a -> Int
-"""
-
--- An importer that selects `size` from `lib` and declares the interface that has it.
-importsSize : String
-importsSize = joinNl ["import lib.{size}", sizeMethod]
-
-test "a selectively imported standalone whose scheme differs from a nameable method is reported" =
-  expectEqual
-    [("size", "Sizeable")]
-    (collisions (standalone "size") importsSize)
-
-test "an alpha-equal standalone and method are not reported" =
-  expectEqual
-    []
-    (collisions (joinNl ["size : b -> Int", "size x = 1"]) importsSize)
-
--- An importer that selects `size` from `lib` and declares an interface whose method
--- writes [sig].
-importsSizeOf : String -> String
-importsSizeOf sig = joinNl [
-  "import lib.{size}",
-  "interface Sizeable a where",
-  "  size : \{sig}",
-]
-
--- The collisions of `size : [standalone]` against an interface method `size : [method]`.
-collisionsOfSigs : String -> String -> List (String, String)
-collisionsOfSigs standaloneSig methodSig =
-  collisions
-    (joinNl ["size : \{standaloneSig}", "size x = x"])
-    (importsSizeOf methodSig)
-
-test "an alpha-equal standalone and method that name an argument are not reported" = expectAll
-  [
-    expectEqual
-      []
-      (collisionsOfSigs "b -> (n : Int) -> Int" "a -> (n : Int) -> Int"),
-    expectEqual
-      [("size", "Sizeable")]
-      (collisionsOfSigs "b -> (k : Int) -> Int" "a -> (n : Int) -> Int"),
-  ]
-
-test "an alpha-equal standalone and method that qualify a result are not reported" = expectAll
-  [
-    expectEqual
-      []
-      (collisionsOfSigs
-        "b -> (p : String @FileRead) -> String @p"
-        "a -> (p : String @FileRead) -> String @p"),
-    expectEqual
-      [("size", "Sizeable")]
-      (collisionsOfSigs
-        "b -> (p : String @FileRead) -> String @\"x/*\""
-        "a -> (p : String @FileRead) -> String @p"),
-  ]
-
-test "a standalone declared without a signature counts as differing" =
-  expectEqual [("size", "Sizeable")] (collisions "size x = 1" importsSize)
-
-test "an aliased import is reported under the name it binds here" =
-  expectEqual
-    [("sz", "Sizeable")]
-    (collisions
-      (standalone "size")
-      """
-import lib.{size as sz}
-interface Sizeable a where
-  sz : a -> Int
-""")
-
-test "a wildcard import and a name no interface declares report nothing" = expectAll
-  [
-    expectEqual
-      []
-      (collisions (standalone "size") (joinNl ["import lib.*", sizeMethod])),
-    expectEqual
-      []
-      (collisions
-        (standalone "helper")
-        (joinNl ["import lib.{helper}", sizeMethod])),
-  ]
-
-test "a standalone reached through a re-export is reported" =
-  let graph = [
-    ("lib", parse "export import deep.{size}"),
-    ("deep", parse (standalone "size")),
-  ]
-  expectEqual [("size", "Sizeable")] (collisionsIn graph importsSize)
-
-test "an empty interface index answers no collision" =
-  expectEqual
-    []
-    (collidingPairs
-      (importedStandaloneShadowsIn
-        omEmpty
-        [("lib", parse (standalone "size"))]
-        (parse importsSize)))
-
-test "the reported method signature is the one the interface declares" =
-  let found =
-    importedStandaloneShadowsIn
-      (omInsert "core" [] omEmpty)
-      [("lib", parse (standalone "size"))]
-      (parse importsSize)
-  expectEqual
-    [(Some "Int -> Int", "a -> Int")]
-    (map
-      (r => match r
-        (_, _, sty, mty, _) => (map ppTy sty, ppTy mty))
-      found)
 
 -- ── the method-cell lookup ────────────────────────────────────────────────
 
@@ -320,104 +84,3 @@ test "a method cell below the graph's first ordinal is from an earlier graph" =
   expectEqual
     (Some "method cell m#3 is from an earlier graph")
     (reasonOf (methodCellLookup later (EvId "m" 3)))
-
--- ── the recorded site ─────────────────────────────────────────────────────
-
--- The symbol of the `RLocal` stamp [resolveRLocalSite] leaves on a `size` site whose receiver
--- is [receiver] in the module [m], or `None` when it left the site's route untouched.
-stampedAt : ModuleCtx -> Mono -> Option String
-stampedAt m receiver =
-  let tag = Ref RNone
-  resolveRLocalSite
-    (siteFor m)
-    "size"
-    tag
-    receiver
-    "enc"
-    (ScopeId 0)
-    "m__size"
-    []
-    []
-    []
-  localName tag.value
-
-test "an ungrounded receiver of a name that is no definer shadow leaves the route untouched" =
-  expectEqual None (stampedAt (fresh ()) (varM 1))
-
-test "an ungrounded receiver of a definer shadow is stamped as the standalone" =
-  let m = fresh ()
-  m.mcCells.definerShadowNamesRef := omInsert "size" () omEmpty
-  expectEqual (Some "m__size") (stampedAt m (varM 1))
-
-test "a grounded receiver no impl of the method answers is stamped as the standalone" =
-  expectEqual (Some "m__size") (stampedAt (fresh ()) intM)
-
-test "an importer shadow whose receiver head has a live impl keeps the method's route" =
-  expectEqual None (stampedAt (readerOfLib ()) intM)
-
-test "an importer shadow whose receiver head has no impl is stamped as the standalone" =
-  expectEqual (Some "m__size") (stampedAt (readerOfLib ()) boolM)
-
-test "a definer shadow is stamped as the standalone even where a live impl answers at the receiver head" =
-  let m = readerOfLib ()
-  m.mcCells.definerShadowNamesRef := omInsert "size" () omEmpty
-  expectEqual (Some "m__size") (stampedAt m intM)
-
--- ── the heads of an imported shadow ───────────────────────────────────────
-
--- The reader of `lib` with `size` also bound as a standalone `Int` imported from another
--- module.
-shadowEnv : ModuleCtx -> TcEnv
-shadowEnv m = shadowEnvOf (monoScheme intM) (monoScheme intM) m
-
--- The name `shadowStandaloneHead` finds at the head of [e], with how many arity and route
--- cells it hands back to stamp.
-headOf : TcEnv -> Expr -> Option (String, Int, Int)
-headOf env e =
-  map
-    (r => match r
-      (name, arities, routes) => (name, length arities, length routes))
-    (shadowStandaloneHead env e)
-
-test "an unmarked head naming an importer shadow hands back no cell to stamp, under any located wrapper" =
-  let env = shadowEnv (readerOfLib ())
-  expectAll [
-    expectEqual (Some ("size", 0, 0)) (headOf env (EVar "size")),
-    expectEqual (Some ("size", 0, 0)) (headOf env (EVarId "size" 4)),
-    expectEqual
-      (Some ("size", 0, 0))
-      (headOf env (ELoc (Loc "m.mdk" 1 1 1 5) (EVar "size"))),
-  ]
-
-test "a marked head naming an importer shadow hands back its occurrence's arity and route cells" =
-  let m = readerOfLib ()
-  let env = shadowEnv m
-  expectEqual (Some ("size", 1, 1)) (headOf env (methodOccurrence m "size"))
-
-test "a head that names no importer shadow is not a standalone head" =
-  let env = shadowEnv (readerOfLib ())
-  expectAll [
-    expectEqual None (headOf env (EVar "other")),
-    expectEqual None (headOf env (EApp (EVar "size") (EVar "x"))),
-  ]
-
-test "a name with no imported standalone in the environment is not an importer shadow" =
-  let m = readerOfLib ()
-  m.mcCells.standaloneValuesRef := omInsert "size" () omEmpty
-  expectEqual None (headOf (envFor m) (EVar "size"))
-
-test "a plain application head is neither an importer shadow nor a definer shadow" =
-  let m = readerOfLib ()
-  let env = shadowEnv m
-  expectAll [
-    expectTrue (plainAppHeadVar env (EVar "other")),
-    expectFalse (plainAppHeadVar env (EVar "size")),
-  ]
-
-test "a head that only a definer shadow names is not plain" =
-  let m = readerOfLib ()
-  m.mcCells.definerShadowNamesRef := omInsert "size" () omEmpty
-  expectAll [
-    expectFalse (plainAppHeadVar (envFor m) (EVar "size")),
-    expectTrue (plainAppHeadVar (envFor m) (EVar "other")),
-  ]

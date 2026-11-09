@@ -1,5 +1,5 @@
 # META
-source_lines=5537
+source_lines=5510
 stages=DESUGAR,MARK
 # SOURCE
 -- Self-hosted eval stage — Stage-1 capstone, the tree-walking
@@ -1321,7 +1321,6 @@ routeTag env (RDictFwd d) = match lookupEnv env d
 routeTag env (RProj r path) = match dictOfRoute env (RProj r path)
   VDict key _ _ => key
   _ => ""
-routeTag _ (RLocal _ _) = ""
 -- RScalar tags an EBinOp with its grounded scalar type (primitive arithmetic or
 -- an allowed comparison tag) for the backend; it is never a typeclass dispatch route, so eval
 -- never routes a method through it.
@@ -1366,12 +1365,6 @@ dictOfRoute env (RProj r path) = projectDict (dictOfRoute env r) path
 dictOfRoute _ RNone =
   panic
     "an unrouted dictionary slot reached evaluation: the program does not type-check (T-UNROUTED-DISPATCH, #3715)"
--- S-1: an RLocal route's OWN dicts (the shadowing standalone's `=>` constraints) are
--- applied by evalMethodAt's RLocal arm via applyDicts — they are the call's leading
--- dict ARGS, not a dict witness FOR this route.  So as a *witness* RLocal is still the
--- no-op dict.  (Pre-S1 this arm's comment claimed "RLocal never carries a dict"; that
--- invariant was the S-1 bug and is now false — see ast.mdk's Route doc + S9.)
-dictOfRoute _ (RLocal _ _) = VDict "" [] []
 -- RScalar is a scalar-type binop tag (primitive arithmetic / comparison),
 -- never a dict route.
 dictOfRoute _ (RScalar _) =
@@ -1419,10 +1412,6 @@ methodAtNarrow env method v (RProj r path) =
   match dictOfRoute env (RProj r path)
     VDict key reqs _ => (narrowMethod env method v key, reqs)
     _ => (v, [])
--- RLocal: not a method dispatch — the EMethodAt arm resolves the standalone
--- directly (lookupEnv) and never calls methodAtNarrow with RLocal.  This arm
--- exists only to keep the match exhaustive; it returns the value unnarrowed.
-methodAtNarrow _ _ v (RLocal _ _) = (v, [])
 -- RScalar is a scalar-type binop tag (primitive arithmetic / comparison),
 -- never a dispatch route.
 methodAtNarrow _ _ _ (RScalar _) =
@@ -1704,12 +1693,7 @@ applySpine f (node :: nodes) (v :: vs) =
   applySpine (apply f v) nodes vs
 applySpine f _ _ = f
 
--- C5: an RLocal route is NOT a method dispatch — the typechecker found no impl
--- of this interface for the concrete receiver but the name has an explicitly-
--- imported/local standalone (which the import frame binds ahead of the global
--- method VMulti).  Resolve the standalone with a plain lookupEnv, unnarrowed and
--- with no dict folding.  Every other
--- route is a genuine method dispatch: resolve the VMulti past any nearer same-
+-- Every route is a genuine method dispatch: resolve the VMulti past any nearer same-
 -- named standalone shadow with lookupMethod (C5), then narrow.
 evalMethodAt : EvalEnv (Value e) ->
   String ->
@@ -1718,15 +1702,6 @@ evalMethodAt : EvalEnv (Value e) ->
   List Route ->
   List Route ->
   <e> Value e
--- P0-18: the carried String is the MANGLED standalone symbol on the emit path;
--- "" (the un-mangled run/check path) falls back to the bare method name.
--- S-1: apply the standalone's OWN constraint dicts as leading args (`dicts` is empty
--- for an unconstrained standalone ⇒ applyDicts is the identity ⇒ byte-identical to
--- the pre-S1 bare lookupEnv).  A CONSTRAINED standalone was given leading dict PARAMS
--- by dictPassDecl, so without this the call under-applies by exactly one word per
--- constraint and the first real argument lands in the dict slot.  This is literally
--- the EDictAt arm's body (`applyDicts env (lookupEnv env name) routes`) — the same
--- machinery, now reachable from the shadow arm that the marking prePass consumes.
 evalMethodAtEv : EvalEnv (Value e) ->
   String ->
   (String, Int, Route, List Route, List Route) ->
@@ -1734,8 +1709,6 @@ evalMethodAtEv : EvalEnv (Value e) ->
 evalMethodAtEv env name (iface, _, route, implRoutes, methodRoutes) =
   evalMethodAt env name iface route implRoutes methodRoutes
 
-evalMethodAt env name _ (RLocal sym dicts) _ _ =
-  applyDicts env (lookupEnv env (if sym == "" then name else sym)) dicts
 evalMethodAt env name iface route implRoutes methodRoutes =
   let lm = narrowToIface iface (lookupMethod env name)
   let routed = requireMethodRoute name iface route
@@ -5996,7 +5969,6 @@ oneModuleFacts facts preludeDecls rootId = match facts.pfInitOrders
 (DFunDef false "routeTag" ((PVar "env") (PCon "RDict" (PVar "d"))) (EMatch (EApp (EApp (EVar "lookupEnv") (EVar "env")) (EVar "d")) (arm (PCon "VDict" (PVar "key") PWild PWild) () (EVar "key")) (arm PWild () (ELit (LString "")))))
 (DFunDef false "routeTag" ((PVar "env") (PCon "RDictFwd" (PVar "d"))) (EMatch (EApp (EApp (EVar "lookupEnv") (EVar "env")) (EVar "d")) (arm (PCon "VDict" (PVar "key") PWild PWild) () (EVar "key")) (arm PWild () (ELit (LString "")))))
 (DFunDef false "routeTag" ((PVar "env") (PCon "RProj" (PVar "r") (PVar "path"))) (EMatch (EApp (EApp (EVar "dictOfRoute") (EVar "env")) (EApp (EApp (EVar "RProj") (EVar "r")) (EVar "path"))) (arm (PCon "VDict" (PVar "key") PWild PWild) () (EVar "key")) (arm PWild () (ELit (LString "")))))
-(DFunDef false "routeTag" (PWild (PCon "RLocal" PWild PWild)) (ELit (LString "")))
 (DFunDef false "routeTag" (PWild (PCon "RScalar" PWild)) (EApp (EVar "panic") (ELit (LString "unreachable: RScalar is a scalar-type binop tag, not a dispatch route"))))
 (DTypeSig true "applyDicts" (TyFun (TyApp (TyCon "EvalEnv") (TyApp (TyCon "Value") (TyVar "e"))) (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyFun (TyApp (TyCon "List") (TyCon "Route")) (TyEffect () (Some "e") (TyApp (TyCon "Value") (TyVar "e")))))))
 (DFunDef false "applyDicts" (PWild (PVar "v") (PList)) (EVar "v"))
@@ -6010,7 +5982,6 @@ oneModuleFacts facts preludeDecls rootId = match facts.pfInitOrders
 (DFunDef false "dictOfRoute" ((PVar "env") (PCon "RDictFwd" (PVar "d"))) (EMatch (EApp (EApp (EVar "lookupEnv") (EVar "env")) (EVar "d")) (arm (PCon "VDict" (PVar "key") (PVar "reqs") (PVar "sups")) () (EApp (EApp (EApp (EVar "VDict") (EVar "key")) (EVar "reqs")) (EVar "sups"))) (arm PWild () (EApp (EApp (EApp (EVar "VDict") (ELit (LString ""))) (EListLit)) (EListLit)))))
 (DFunDef false "dictOfRoute" ((PVar "env") (PCon "RProj" (PVar "r") (PVar "path"))) (EApp (EApp (EVar "projectDict") (EApp (EApp (EVar "dictOfRoute") (EVar "env")) (EVar "r"))) (EVar "path")))
 (DFunDef false "dictOfRoute" (PWild (PCon "RNone")) (EApp (EVar "panic") (ELit (LString "an unrouted dictionary slot reached evaluation: the program does not type-check (T-UNROUTED-DISPATCH, #3715)"))))
-(DFunDef false "dictOfRoute" (PWild (PCon "RLocal" PWild PWild)) (EApp (EApp (EApp (EVar "VDict") (ELit (LString ""))) (EListLit)) (EListLit)))
 (DFunDef false "dictOfRoute" (PWild (PCon "RScalar" PWild)) (EApp (EVar "panic") (ELit (LString "unreachable: RScalar is a scalar-type binop tag, not a dispatch route"))))
 (DTypeSig false "projectDict" (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyApp (TyCon "Value") (TyVar "e")))))
 (DFunDef false "projectDict" ((PVar "d") (PList)) (EVar "d"))
@@ -6022,7 +5993,6 @@ oneModuleFacts facts preludeDecls rootId = match facts.pfInitOrders
 (DFunDef false "methodAtNarrow" ((PVar "env") (PVar "method") (PVar "v") (PCon "RDict" (PVar "d"))) (EMatch (EApp (EApp (EVar "lookupEnv") (EVar "env")) (EVar "d")) (arm (PCon "VDict" (PVar "key") (PVar "reqs") PWild) () (ETuple (EApp (EApp (EApp (EApp (EVar "narrowMethod") (EVar "env")) (EVar "method")) (EVar "v")) (EVar "key")) (EVar "reqs"))) (arm PWild () (ETuple (EVar "v") (EListLit)))))
 (DFunDef false "methodAtNarrow" ((PVar "env") (PVar "method") (PVar "v") (PCon "RDictFwd" (PVar "d"))) (EMatch (EApp (EApp (EVar "lookupEnv") (EVar "env")) (EVar "d")) (arm (PCon "VDict" (PVar "key") (PVar "reqs") PWild) () (ETuple (EApp (EApp (EApp (EApp (EVar "narrowMethod") (EVar "env")) (EVar "method")) (EVar "v")) (EVar "key")) (EVar "reqs"))) (arm PWild () (ETuple (EVar "v") (EListLit)))))
 (DFunDef false "methodAtNarrow" ((PVar "env") (PVar "method") (PVar "v") (PCon "RProj" (PVar "r") (PVar "path"))) (EMatch (EApp (EApp (EVar "dictOfRoute") (EVar "env")) (EApp (EApp (EVar "RProj") (EVar "r")) (EVar "path"))) (arm (PCon "VDict" (PVar "key") (PVar "reqs") PWild) () (ETuple (EApp (EApp (EApp (EApp (EVar "narrowMethod") (EVar "env")) (EVar "method")) (EVar "v")) (EVar "key")) (EVar "reqs"))) (arm PWild () (ETuple (EVar "v") (EListLit)))))
-(DFunDef false "methodAtNarrow" (PWild PWild (PVar "v") (PCon "RLocal" PWild PWild)) (ETuple (EVar "v") (EListLit)))
 (DFunDef false "methodAtNarrow" (PWild PWild PWild (PCon "RScalar" PWild)) (EApp (EVar "panic") (ELit (LString "unreachable: RScalar is a scalar-type binop tag, not a dispatch route"))))
 (DTypeSig true "requireMethodRoute" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "Route") (TyCon "Route")))))
 (DFunDef false "requireMethodRoute" ((PVar "name") (PVar "iface") (PCon "RNone")) (EIf (EBinOp "==" (EVar "iface") (ELit (LString ""))) (EVar "RNone") (EApp (EVar "panic") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "method `")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "` of `"))) (EApp (EVar "$core.display") (EVar "iface"))) (ELit (LString "` reached evaluation with no route: the program is ill-typed, and check rejects it (T-UNROUTED-DISPATCH, #3715)"))))))
@@ -6140,7 +6110,6 @@ oneModuleFacts facts preludeDecls rootId = match facts.pfInitOrders
 (DTypeSig false "evalMethodAt" (TyFun (TyApp (TyCon "EvalEnv") (TyApp (TyCon "Value") (TyVar "e"))) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "Route") (TyFun (TyApp (TyCon "List") (TyCon "Route")) (TyFun (TyApp (TyCon "List") (TyCon "Route")) (TyEffect () (Some "e") (TyApp (TyCon "Value") (TyVar "e"))))))))))
 (DTypeSig false "evalMethodAtEv" (TyFun (TyApp (TyCon "EvalEnv") (TyApp (TyCon "Value") (TyVar "e"))) (TyFun (TyCon "String") (TyFun (TyTuple (TyCon "String") (TyCon "Int") (TyCon "Route") (TyApp (TyCon "List") (TyCon "Route")) (TyApp (TyCon "List") (TyCon "Route"))) (TyEffect () (Some "e") (TyApp (TyCon "Value") (TyVar "e")))))))
 (DFunDef false "evalMethodAtEv" ((PVar "env") (PVar "name") (PTuple (PVar "iface") PWild (PVar "route") (PVar "implRoutes") (PVar "methodRoutes"))) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "evalMethodAt") (EVar "env")) (EVar "name")) (EVar "iface")) (EVar "route")) (EVar "implRoutes")) (EVar "methodRoutes")))
-(DFunDef false "evalMethodAt" ((PVar "env") (PVar "name") PWild (PCon "RLocal" (PVar "sym") (PVar "dicts")) PWild PWild) (EApp (EApp (EApp (EVar "applyDicts") (EVar "env")) (EApp (EApp (EVar "lookupEnv") (EVar "env")) (EIf (EBinOp "==" (EVar "sym") (ELit (LString ""))) (EVar "name") (EVar "sym")))) (EVar "dicts")))
 (DFunDef false "evalMethodAt" ((PVar "env") (PVar "name") (PVar "iface") (PVar "route") (PVar "implRoutes") (PVar "methodRoutes")) (EBlock (DoLet false false (PVar "lm") (EApp (EApp (EVar "narrowToIface") (EVar "iface")) (EApp (EApp (EVar "lookupMethod") (EVar "env")) (EVar "name")))) (DoLet false false (PVar "routed") (EApp (EApp (EApp (EVar "requireMethodRoute") (EVar "name")) (EVar "iface")) (EVar "route"))) (DoLet false false (PTuple (PVar "narrowed") (PVar "fwdReqs0")) (EApp (EApp (EApp (EApp (EVar "methodAtNarrow") (EVar "env")) (EVar "name")) (EVar "lm")) (EVar "routed"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "applyMethodDicts") (EVar "env")) (EVar "name")) (EVar "routed")) (EVar "narrowed")) (EVar "fwdReqs0")) (EVar "implRoutes")) (EVar "methodRoutes")))))
 (DTypeSig true "narrowToIface" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyApp (TyCon "Value") (TyVar "e")))))
 (DFunDef false "narrowToIface" ((PLit (LString "")) (PVar "v")) (EVar "v"))
@@ -7778,7 +7747,6 @@ oneModuleFacts facts preludeDecls rootId = match facts.pfInitOrders
 (DFunDef false "routeTag" ((PVar "env") (PCon "RDict" (PVar "d"))) (EMatch (EApp (EApp (EVar "lookupEnv") (EVar "env")) (EVar "d")) (arm (PCon "VDict" (PVar "key") PWild PWild) () (EVar "key")) (arm PWild () (ELit (LString "")))))
 (DFunDef false "routeTag" ((PVar "env") (PCon "RDictFwd" (PVar "d"))) (EMatch (EApp (EApp (EVar "lookupEnv") (EVar "env")) (EVar "d")) (arm (PCon "VDict" (PVar "key") PWild PWild) () (EVar "key")) (arm PWild () (ELit (LString "")))))
 (DFunDef false "routeTag" ((PVar "env") (PCon "RProj" (PVar "r") (PVar "path"))) (EMatch (EApp (EApp (EVar "dictOfRoute") (EVar "env")) (EApp (EApp (EVar "RProj") (EVar "r")) (EVar "path"))) (arm (PCon "VDict" (PVar "key") PWild PWild) () (EVar "key")) (arm PWild () (ELit (LString "")))))
-(DFunDef false "routeTag" (PWild (PCon "RLocal" PWild PWild)) (ELit (LString "")))
 (DFunDef false "routeTag" (PWild (PCon "RScalar" PWild)) (EApp (EVar "panic") (ELit (LString "unreachable: RScalar is a scalar-type binop tag, not a dispatch route"))))
 (DTypeSig true "applyDicts" (TyFun (TyApp (TyCon "EvalEnv") (TyApp (TyCon "Value") (TyVar "e"))) (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyFun (TyApp (TyCon "List") (TyCon "Route")) (TyEffect () (Some "e") (TyApp (TyCon "Value") (TyVar "e")))))))
 (DFunDef false "applyDicts" (PWild (PVar "v") (PList)) (EVar "v"))
@@ -7792,7 +7760,6 @@ oneModuleFacts facts preludeDecls rootId = match facts.pfInitOrders
 (DFunDef false "dictOfRoute" ((PVar "env") (PCon "RDictFwd" (PVar "d"))) (EMatch (EApp (EApp (EVar "lookupEnv") (EVar "env")) (EVar "d")) (arm (PCon "VDict" (PVar "key") (PVar "reqs") (PVar "sups")) () (EApp (EApp (EApp (EVar "VDict") (EVar "key")) (EVar "reqs")) (EVar "sups"))) (arm PWild () (EApp (EApp (EApp (EVar "VDict") (ELit (LString ""))) (EListLit)) (EListLit)))))
 (DFunDef false "dictOfRoute" ((PVar "env") (PCon "RProj" (PVar "r") (PVar "path"))) (EApp (EApp (EVar "projectDict") (EApp (EApp (EVar "dictOfRoute") (EVar "env")) (EVar "r"))) (EVar "path")))
 (DFunDef false "dictOfRoute" (PWild (PCon "RNone")) (EApp (EVar "panic") (ELit (LString "an unrouted dictionary slot reached evaluation: the program does not type-check (T-UNROUTED-DISPATCH, #3715)"))))
-(DFunDef false "dictOfRoute" (PWild (PCon "RLocal" PWild PWild)) (EApp (EApp (EApp (EVar "VDict") (ELit (LString ""))) (EListLit)) (EListLit)))
 (DFunDef false "dictOfRoute" (PWild (PCon "RScalar" PWild)) (EApp (EVar "panic") (ELit (LString "unreachable: RScalar is a scalar-type binop tag, not a dispatch route"))))
 (DTypeSig false "projectDict" (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyApp (TyCon "Value") (TyVar "e")))))
 (DFunDef false "projectDict" ((PVar "d") (PList)) (EVar "d"))
@@ -7804,7 +7771,6 @@ oneModuleFacts facts preludeDecls rootId = match facts.pfInitOrders
 (DFunDef false "methodAtNarrow" ((PVar "env") (PVar "method") (PVar "v") (PCon "RDict" (PVar "d"))) (EMatch (EApp (EApp (EVar "lookupEnv") (EVar "env")) (EVar "d")) (arm (PCon "VDict" (PVar "key") (PVar "reqs") PWild) () (ETuple (EApp (EApp (EApp (EApp (EVar "narrowMethod") (EVar "env")) (EVar "method")) (EVar "v")) (EVar "key")) (EVar "reqs"))) (arm PWild () (ETuple (EVar "v") (EListLit)))))
 (DFunDef false "methodAtNarrow" ((PVar "env") (PVar "method") (PVar "v") (PCon "RDictFwd" (PVar "d"))) (EMatch (EApp (EApp (EVar "lookupEnv") (EVar "env")) (EVar "d")) (arm (PCon "VDict" (PVar "key") (PVar "reqs") PWild) () (ETuple (EApp (EApp (EApp (EApp (EVar "narrowMethod") (EVar "env")) (EVar "method")) (EVar "v")) (EVar "key")) (EVar "reqs"))) (arm PWild () (ETuple (EVar "v") (EListLit)))))
 (DFunDef false "methodAtNarrow" ((PVar "env") (PVar "method") (PVar "v") (PCon "RProj" (PVar "r") (PVar "path"))) (EMatch (EApp (EApp (EVar "dictOfRoute") (EVar "env")) (EApp (EApp (EVar "RProj") (EVar "r")) (EVar "path"))) (arm (PCon "VDict" (PVar "key") (PVar "reqs") PWild) () (ETuple (EApp (EApp (EApp (EApp (EVar "narrowMethod") (EVar "env")) (EVar "method")) (EVar "v")) (EVar "key")) (EVar "reqs"))) (arm PWild () (ETuple (EVar "v") (EListLit)))))
-(DFunDef false "methodAtNarrow" (PWild PWild (PVar "v") (PCon "RLocal" PWild PWild)) (ETuple (EVar "v") (EListLit)))
 (DFunDef false "methodAtNarrow" (PWild PWild PWild (PCon "RScalar" PWild)) (EApp (EVar "panic") (ELit (LString "unreachable: RScalar is a scalar-type binop tag, not a dispatch route"))))
 (DTypeSig true "requireMethodRoute" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "Route") (TyCon "Route")))))
 (DFunDef false "requireMethodRoute" ((PVar "name") (PVar "iface") (PCon "RNone")) (EIf (EBinOp "==" (EVar "iface") (ELit (LString ""))) (EVar "RNone") (EApp (EVar "panic") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "method `")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "` of `"))) (EApp (EVar "$core.display") (EVar "iface"))) (ELit (LString "` reached evaluation with no route: the program is ill-typed, and check rejects it (T-UNROUTED-DISPATCH, #3715)"))))))
@@ -7922,7 +7888,6 @@ oneModuleFacts facts preludeDecls rootId = match facts.pfInitOrders
 (DTypeSig false "evalMethodAt" (TyFun (TyApp (TyCon "EvalEnv") (TyApp (TyCon "Value") (TyVar "e"))) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "Route") (TyFun (TyApp (TyCon "List") (TyCon "Route")) (TyFun (TyApp (TyCon "List") (TyCon "Route")) (TyEffect () (Some "e") (TyApp (TyCon "Value") (TyVar "e"))))))))))
 (DTypeSig false "evalMethodAtEv" (TyFun (TyApp (TyCon "EvalEnv") (TyApp (TyCon "Value") (TyVar "e"))) (TyFun (TyCon "String") (TyFun (TyTuple (TyCon "String") (TyCon "Int") (TyCon "Route") (TyApp (TyCon "List") (TyCon "Route")) (TyApp (TyCon "List") (TyCon "Route"))) (TyEffect () (Some "e") (TyApp (TyCon "Value") (TyVar "e")))))))
 (DFunDef false "evalMethodAtEv" ((PVar "env") (PVar "name") (PTuple (PVar "iface") PWild (PVar "route") (PVar "implRoutes") (PVar "methodRoutes"))) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "evalMethodAt") (EVar "env")) (EVar "name")) (EVar "iface")) (EVar "route")) (EVar "implRoutes")) (EVar "methodRoutes")))
-(DFunDef false "evalMethodAt" ((PVar "env") (PVar "name") PWild (PCon "RLocal" (PVar "sym") (PVar "dicts")) PWild PWild) (EApp (EApp (EApp (EVar "applyDicts") (EVar "env")) (EApp (EApp (EVar "lookupEnv") (EVar "env")) (EIf (EBinOp "==" (EVar "sym") (ELit (LString ""))) (EVar "name") (EVar "sym")))) (EVar "dicts")))
 (DFunDef false "evalMethodAt" ((PVar "env") (PVar "name") (PVar "iface") (PVar "route") (PVar "implRoutes") (PVar "methodRoutes")) (EBlock (DoLet false false (PVar "lm") (EApp (EApp (EVar "narrowToIface") (EVar "iface")) (EApp (EApp (EVar "lookupMethod") (EVar "env")) (EVar "name")))) (DoLet false false (PVar "routed") (EApp (EApp (EApp (EVar "requireMethodRoute") (EVar "name")) (EVar "iface")) (EVar "route"))) (DoLet false false (PTuple (PVar "narrowed") (PVar "fwdReqs0")) (EApp (EApp (EApp (EApp (EVar "methodAtNarrow") (EVar "env")) (EVar "name")) (EVar "lm")) (EVar "routed"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "applyMethodDicts") (EVar "env")) (EVar "name")) (EVar "routed")) (EVar "narrowed")) (EVar "fwdReqs0")) (EVar "implRoutes")) (EVar "methodRoutes")))))
 (DTypeSig true "narrowToIface" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyApp (TyCon "Value") (TyVar "e")))))
 (DFunDef false "narrowToIface" ((PLit (LString "")) (PVar "v")) (EVar "v"))

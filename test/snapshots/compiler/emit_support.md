@@ -1,5 +1,5 @@
 # META
-source_lines=633
+source_lines=613
 stages=DESUGAR,MARK
 # SOURCE
 -- BACKEND-NEUTRAL EMIT SUPPORT — helpers shared verbatim by BOTH the LLVM
@@ -155,9 +155,8 @@ eagerVarsBinds b (_ :: rest) = eagerVarsBinds b rest
 
 -- ── may-reach mentions ───────────────────────────────────────────────────────
 -- What a body may reach at some point, as `global_plan` orders initialisers by
--- it: every free name it mentions, lambda bodies included, the top-level symbol
--- a `RLocal` route calls, and every method it dispatches on (a method reaches
--- each impl entry of that method).  Unlike `eagerVars` it follows no
+-- it: every free name it mentions, lambda bodies included, and every method it
+-- dispatches on (a method reaches each impl entry of that method).  Unlike `eagerVars` it follows no
 -- saturation: a closure's body counts, because a later initialiser may call the
 -- closure a value holds.  Local binders still shadow, so a local never forges an
 -- edge to a global of the same name.  The match is exhaustive over `CExpr`, so a
@@ -219,30 +218,11 @@ mayMentions b (CArray es) = flatMap (mayMentions b) es
 mayMentions b (CRangeList lo hi _) = mayMentions b lo ++ mayMentions b hi
 mayMentions b (CRangeArray lo hi _) = mayMentions b lo ++ mayMentions b hi
 mayMentions b (CBlock stmts) = stmtMentions b stmts
-mayMentions _ (CMethod name (MethodEvidence _ _ route prereqs context)) =
-  MentionMethod name :: flatMap routeMentions (route :: prereqs ++ context)
-mayMentions b (CDict name routes) =
-  nameMention b name ++ flatMap routeMentions routes
+mayMentions _ (CMethod name _) = [MentionMethod name]
+mayMentions b (CDict name _) = nameMention b name
 
 nameMention : OrdMap Unit -> String -> List Mention
 nameMention b x = if omHasKey x b then [] else [MentionName x]
-
--- A route names a top-level function only through `RLocal`: its carried symbol is a
--- function the emitter calls directly (wasm_emit's emitMethodRef RLocal arm).  RKey's
--- tag and RDict/RDictFwd's dict parameter name no top-level definition; RKey's nested
--- requires-routes can still carry an RLocal, so recurse.
-export
-refsRoute : Route -> List String
-refsRoute RNone = []
-refsRoute (RKey _ reqs sups) = flatMap refsRoute (reqs ++ sups)
-refsRoute (RDict _) = []
-refsRoute (RDictFwd _) = []
-refsRoute (RLocal sym reqs) = sym :: flatMap refsRoute reqs
-refsRoute (RScalar _) = []
-refsRoute (RProj r _) = refsRoute r
-
-routeMentions : Route -> List Mention
-routeMentions r = map MentionName (refsRoute r)
 
 armMentions : OrdMap Unit -> CArm -> List Mention
 armMentions b (CArm pat guards body) =
@@ -723,20 +703,10 @@ bindingOrigin name (Loc f line col _ _) = SymbolOrigin name f line col
 (DFunDef false "mayMentions" ((PVar "b") (PCon "CRangeList" (PVar "lo") (PVar "hi") PWild)) (EBinOp "++" (EApp (EApp (EVar "mayMentions") (EVar "b")) (EVar "lo")) (EApp (EApp (EVar "mayMentions") (EVar "b")) (EVar "hi"))))
 (DFunDef false "mayMentions" ((PVar "b") (PCon "CRangeArray" (PVar "lo") (PVar "hi") PWild)) (EBinOp "++" (EApp (EApp (EVar "mayMentions") (EVar "b")) (EVar "lo")) (EApp (EApp (EVar "mayMentions") (EVar "b")) (EVar "hi"))))
 (DFunDef false "mayMentions" ((PVar "b") (PCon "CBlock" (PVar "stmts"))) (EApp (EApp (EVar "stmtMentions") (EVar "b")) (EVar "stmts")))
-(DFunDef false "mayMentions" (PWild (PCon "CMethod" (PVar "name") (PCon "MethodEvidence" PWild PWild (PVar "route") (PVar "prereqs") (PVar "context")))) (EBinOp "::" (EApp (EVar "MentionMethod") (EVar "name")) (EApp (EApp (EVar "flatMap") (EVar "routeMentions")) (EBinOp "::" (EVar "route") (EBinOp "++" (EVar "prereqs") (EVar "context"))))))
-(DFunDef false "mayMentions" ((PVar "b") (PCon "CDict" (PVar "name") (PVar "routes"))) (EBinOp "++" (EApp (EApp (EVar "nameMention") (EVar "b")) (EVar "name")) (EApp (EApp (EVar "flatMap") (EVar "routeMentions")) (EVar "routes"))))
+(DFunDef false "mayMentions" (PWild (PCon "CMethod" (PVar "name") PWild)) (EListLit (EApp (EVar "MentionMethod") (EVar "name"))))
+(DFunDef false "mayMentions" ((PVar "b") (PCon "CDict" (PVar "name") PWild)) (EApp (EApp (EVar "nameMention") (EVar "b")) (EVar "name")))
 (DTypeSig false "nameMention" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "Mention")))))
 (DFunDef false "nameMention" ((PVar "b") (PVar "x")) (EIf (EApp (EApp (EVar "omHasKey") (EVar "x")) (EVar "b")) (EListLit) (EListLit (EApp (EVar "MentionName") (EVar "x")))))
-(DTypeSig true "refsRoute" (TyFun (TyCon "Route") (TyApp (TyCon "List") (TyCon "String"))))
-(DFunDef false "refsRoute" ((PCon "RNone")) (EListLit))
-(DFunDef false "refsRoute" ((PCon "RKey" PWild (PVar "reqs") (PVar "sups"))) (EApp (EApp (EVar "flatMap") (EVar "refsRoute")) (EBinOp "++" (EVar "reqs") (EVar "sups"))))
-(DFunDef false "refsRoute" ((PCon "RDict" PWild)) (EListLit))
-(DFunDef false "refsRoute" ((PCon "RDictFwd" PWild)) (EListLit))
-(DFunDef false "refsRoute" ((PCon "RLocal" (PVar "sym") (PVar "reqs"))) (EBinOp "::" (EVar "sym") (EApp (EApp (EVar "flatMap") (EVar "refsRoute")) (EVar "reqs"))))
-(DFunDef false "refsRoute" ((PCon "RScalar" PWild)) (EListLit))
-(DFunDef false "refsRoute" ((PCon "RProj" (PVar "r") PWild)) (EApp (EVar "refsRoute") (EVar "r")))
-(DTypeSig false "routeMentions" (TyFun (TyCon "Route") (TyApp (TyCon "List") (TyCon "Mention"))))
-(DFunDef false "routeMentions" ((PVar "r")) (EApp (EApp (EVar "map") (EVar "MentionName")) (EApp (EVar "refsRoute") (EVar "r"))))
 (DTypeSig false "armMentions" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "CArm") (TyApp (TyCon "List") (TyCon "Mention")))))
 (DFunDef false "armMentions" ((PVar "b") (PCon "CArm" (PVar "pat") (PVar "guards") (PVar "body"))) (EApp (EApp (EApp (EVar "guardMentions") (EApp (EApp (EVar "omFromNames") (EApp (EVar "patBinders") (EVar "pat"))) (EVar "b"))) (EVar "guards")) (EVar "body")))
 (DFunDef false "armMentions" ((PVar "b") (PCon "CArmAlt" (PVar "pat") (PVar "guards") PWild)) (EApp (EApp (EApp (EVar "guardMentions") (EApp (EApp (EVar "omFromNames") (EApp (EVar "patBinders") (EVar "pat"))) (EVar "b"))) (EVar "guards")) (EApp (EVar "CLit") (EVar "LUnit"))))
@@ -938,20 +908,10 @@ bindingOrigin name (Loc f line col _ _) = SymbolOrigin name f line col
 (DFunDef false "mayMentions" ((PVar "b") (PCon "CRangeList" (PVar "lo") (PVar "hi") PWild)) (EBinOp "++" (EApp (EApp (EVar "mayMentions") (EVar "b")) (EVar "lo")) (EApp (EApp (EVar "mayMentions") (EVar "b")) (EVar "hi"))))
 (DFunDef false "mayMentions" ((PVar "b") (PCon "CRangeArray" (PVar "lo") (PVar "hi") PWild)) (EBinOp "++" (EApp (EApp (EVar "mayMentions") (EVar "b")) (EVar "lo")) (EApp (EApp (EVar "mayMentions") (EVar "b")) (EVar "hi"))))
 (DFunDef false "mayMentions" ((PVar "b") (PCon "CBlock" (PVar "stmts"))) (EApp (EApp (EVar "stmtMentions") (EVar "b")) (EVar "stmts")))
-(DFunDef false "mayMentions" (PWild (PCon "CMethod" (PVar "name") (PCon "MethodEvidence" PWild PWild (PVar "route") (PVar "prereqs") (PVar "context")))) (EBinOp "::" (EApp (EVar "MentionMethod") (EVar "name")) (EApp (EApp (EDictApp "flatMap") (EVar "routeMentions")) (EBinOp "::" (EVar "route") (EBinOp "++" (EVar "prereqs") (EVar "context"))))))
-(DFunDef false "mayMentions" ((PVar "b") (PCon "CDict" (PVar "name") (PVar "routes"))) (EBinOp "++" (EApp (EApp (EVar "nameMention") (EVar "b")) (EVar "name")) (EApp (EApp (EDictApp "flatMap") (EVar "routeMentions")) (EVar "routes"))))
+(DFunDef false "mayMentions" (PWild (PCon "CMethod" (PVar "name") PWild)) (EListLit (EApp (EVar "MentionMethod") (EVar "name"))))
+(DFunDef false "mayMentions" ((PVar "b") (PCon "CDict" (PVar "name") PWild)) (EApp (EApp (EVar "nameMention") (EVar "b")) (EVar "name")))
 (DTypeSig false "nameMention" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "Mention")))))
 (DFunDef false "nameMention" ((PVar "b") (PVar "x")) (EIf (EApp (EApp (EVar "omHasKey") (EVar "x")) (EVar "b")) (EListLit) (EListLit (EApp (EVar "MentionName") (EVar "x")))))
-(DTypeSig true "refsRoute" (TyFun (TyCon "Route") (TyApp (TyCon "List") (TyCon "String"))))
-(DFunDef false "refsRoute" ((PCon "RNone")) (EListLit))
-(DFunDef false "refsRoute" ((PCon "RKey" PWild (PVar "reqs") (PVar "sups"))) (EApp (EApp (EDictApp "flatMap") (EVar "refsRoute")) (EBinOp "++" (EVar "reqs") (EVar "sups"))))
-(DFunDef false "refsRoute" ((PCon "RDict" PWild)) (EListLit))
-(DFunDef false "refsRoute" ((PCon "RDictFwd" PWild)) (EListLit))
-(DFunDef false "refsRoute" ((PCon "RLocal" (PVar "sym") (PVar "reqs"))) (EBinOp "::" (EVar "sym") (EApp (EApp (EDictApp "flatMap") (EVar "refsRoute")) (EVar "reqs"))))
-(DFunDef false "refsRoute" ((PCon "RScalar" PWild)) (EListLit))
-(DFunDef false "refsRoute" ((PCon "RProj" (PVar "r") PWild)) (EApp (EVar "refsRoute") (EVar "r")))
-(DTypeSig false "routeMentions" (TyFun (TyCon "Route") (TyApp (TyCon "List") (TyCon "Mention"))))
-(DFunDef false "routeMentions" ((PVar "r")) (EApp (EApp (EMethodRef "map") (EVar "MentionName")) (EApp (EVar "refsRoute") (EVar "r"))))
 (DTypeSig false "armMentions" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "CArm") (TyApp (TyCon "List") (TyCon "Mention")))))
 (DFunDef false "armMentions" ((PVar "b") (PCon "CArm" (PVar "pat") (PVar "guards") (PVar "body"))) (EApp (EApp (EApp (EVar "guardMentions") (EApp (EApp (EVar "omFromNames") (EApp (EVar "patBinders") (EVar "pat"))) (EVar "b"))) (EVar "guards")) (EVar "body")))
 (DFunDef false "armMentions" ((PVar "b") (PCon "CArmAlt" (PVar "pat") (PVar "guards") PWild)) (EApp (EApp (EApp (EVar "guardMentions") (EApp (EApp (EVar "omFromNames") (EApp (EVar "patBinders") (EVar "pat"))) (EVar "b"))) (EVar "guards")) (EApp (EVar "CLit") (EVar "LUnit"))))

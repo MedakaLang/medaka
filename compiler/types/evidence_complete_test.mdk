@@ -81,7 +81,6 @@ test "complete evidence and the legitimate RNone shapes are not holes" =
       SiteRow RNone,
       SiteRow (RScalar "Int"),
       DictAppRow "pick" [] [],
-      OccurrenceRow "add" "" (RLocal "m__add" []) [] [],
       OccurrenceRow "add" "" RNone [] [],
       OccurrenceRow "k" "m::K" (RDict "$dict_f_0") [] [],
       OccurrenceRow "k" "m::K" (RDictFwd "$dict_f_0") [] [],
@@ -201,7 +200,7 @@ test "every child's own word is judged without a summary" =
       holeKindsWith
         innerNone
         (DictAppRow "f" ["K"] [RKey "m::K|m.Box|" [] [RKey "Int" [] []]]),
-      holeKindsWith innerNone (SiteRow (RLocal "m__eq" [RNone])),
+      holeKindsWith innerNone (SiteRow (RKey "m::Eq|m.Box|" [RNone] [])),
     ]
 
 test "what lies below the children comes from the summary" =

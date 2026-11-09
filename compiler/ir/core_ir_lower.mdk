@@ -1531,7 +1531,7 @@ cprogramCtorTypes (CProgram _ _ ctorTypes _ _ _) = ctorTypes
 -- ── call modes: every application is read against its head's defined arity ────
 -- A head's defined arity is the parameter count of the clause the lowering
 -- emits for it: a binding's clause, the impl entry an `RKey` route selects, the
--- binding an `RLocal` route or a `CDict` names (less the dictionaries the
+-- binding a `CDict` names (less the dictionaries the
 -- occurrence supplies), a constructor's field count.  Each public lowering ends
 -- with `finishPasses`: one eta pass, which may lengthen a clause, then
 -- `stampCallModes`, which writes the mode into every application from the
@@ -1696,8 +1696,6 @@ definedArityOf env scope (CVar x _) = match omLookup x scope
   None => globalArityOf env x
 definedArityOf (ArityEnv _ _ entries _) _ (CMethod name (MethodEvidence _ _ (RKey key _ _) _ _)) =
   omLookup (entryArityKey name key) entries
-definedArityOf env _ (CMethod name (MethodEvidence _ _ (RLocal sym dicts) _ _)) =
-  lessDicts (listLen dicts) (topArityOf env (if sym == "" then name else sym))
 definedArityOf env scope (CDict name routes) =
   lessDicts (listLen routes) (definedArityOf env scope (CVar name AGlobal))
 definedArityOf _ _ (CMethod _ _ | CLit _ | CApp _ _ _ | CLam _ _ | CLet _ _ _ _ | CLetGroup _ _ | CMatch _ _ | CDecision _ _ _ | CIf _ _ _ | CBinPrim _ _ _ _ _ | CUnOp _ _ | CTuple _ | CList _ | CRecord _ _ | CFieldAccess _ _ _ _ | CRecordUpdate _ _ _ | CVariantUpdate _ _ _ | CArray _ | CRangeList _ _ _ | CRangeArray _ _ _ | CBlock _) =
@@ -3366,8 +3364,6 @@ renameReceiver row (RDictFwd d) =
 renameReceiver row (RKey k reqs sups) =
   RKey k (map (renameReceiver row) reqs) (map (renameReceiver row) sups)
 renameReceiver row (RProj r path) = RProj (renameReceiver row r) path
-renameReceiver row (RLocal sym dicts) =
-  RLocal sym (map (renameReceiver row) dicts)
 renameReceiver _ RNone = RNone
 renameReceiver _ (RScalar t) = RScalar t
 

@@ -155,14 +155,13 @@ public export data MethodEvidence = MethodEvidence {
 
 -- Every given dictionary name [r] reads, in order: a given's own name, the givens
 -- a dictionary built at the site nests in its requires and supers, the given a
--- projection reads, and the givens a shadowing standalone is applied to.
+-- projection reads.
 export
 givenNames : Route -> List String
 givenNames (RDict d) = [d]
 givenNames (RDictFwd d) = [d]
 givenNames (RKey _ reqs sups) = flatMap givenNames (reqs ++ sups)
 givenNames (RProj r _) = givenNames r
-givenNames (RLocal _ dicts) = flatMap givenNames dicts
 givenNames RNone = []
 givenNames (RScalar _) = []
 
@@ -175,7 +174,6 @@ isGivenRooted (RDict _) = True
 isGivenRooted (RDictFwd _) = True
 isGivenRooted (RProj _ _) = True
 isGivenRooted (RKey _ _ _) = False
-isGivenRooted (RLocal _ _) = False
 isGivenRooted RNone = False
 isGivenRooted (RScalar _) = False
 

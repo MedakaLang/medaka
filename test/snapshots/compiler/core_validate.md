@@ -1,5 +1,5 @@
 # META
-source_lines=1814
+source_lines=1809
 stages=DESUGAR,MARK
 # SOURCE
 import backend.package_identity.{validateIdentityPlan, renderIdentityDefect}
@@ -24,7 +24,7 @@ import backend.wasm_demand.{validateWasmDemand}
 -- gives it (`core_ir_lower.definedArityOf`, the helper the lowering's stamp
 -- reads).  A known head's defined arity is the pattern count of the clause it
 -- names (a top-level or let-group binding, the entry an `RKey` route selects,
--- the binding an `RLocal` route or a `CDict` names, less the dictionaries the
+-- the binding a `CDict` names, less the dictionaries the
 -- occurrence supplies) or a constructor's field count; any other head is
 -- dynamic.  An application with no arguments, or whose head is itself an
 -- application, is refused too: a spine is one node.  So are impl entries of
@@ -966,8 +966,6 @@ routeProjectionFaults bound (RProj r path) =
   rootProjectionFaults bound r path ++ routeProjectionFaults bound r
 routeProjectionFaults bound (RKey _ reqs sups) =
   flatMap (routeProjectionFaults bound) (reqs ++ sups)
-routeProjectionFaults bound (RLocal _ ds) =
-  flatMap (routeProjectionFaults bound) ds
 routeProjectionFaults _ (RNone | RDict _ | RDictFwd _ | RScalar _) = []
 
 rootProjectionFaults : ProjBound -> Route -> List Int -> List String
@@ -1189,7 +1187,6 @@ evidenceFaults _ _ _ _ _ = []
 -- interface's super count; what it is built from is.
 headParts : Route -> List Route
 headParts (RKey _ reqs sups) = reqs ++ sups
-headParts (RLocal _ ds) = ds
 headParts (RProj r _) = [r]
 headParts _ = []
 
@@ -1215,7 +1212,6 @@ builtDictFaults facts (RKey key reqs sups) =
         "builds instance `\{key}` with \{intToString (listLen sups)} super dictionaries, `\{word}` has \{intToString k}",
       ])
     ++ flatMap (builtDictFaults facts) (reqs ++ sups)
-builtDictFaults facts (RLocal _ ds) = flatMap (builtDictFaults facts) ds
 builtDictFaults facts (RProj r _) = builtDictFaults facts r
 builtDictFaults _ (RNone | RDict _ | RDictFwd _ | RScalar _) = []
 
@@ -1260,7 +1256,6 @@ routeShapeFaults (RProj r _) =
       ["projects from a route that is not a given dictionary"])
     ++ routeShapeFaults r
 routeShapeFaults (RKey _ reqs sups) = flatMap routeShapeFaults (reqs ++ sups)
-routeShapeFaults (RLocal _ ds) = flatMap routeShapeFaults ds
 routeShapeFaults (RNone | RDict _ | RDictFwd _) = []
 
 -- Stricter than core_ir.isGivenRooted, which accepts any projection: a projection
@@ -2033,7 +2028,6 @@ validatePhysicalDemand _ _ _ = []
 (DTypeSig false "routeProjectionFaults" (TyFun (TyCon "ProjBound") (TyFun (TyCon "Route") (TyApp (TyCon "List") (TyCon "String")))))
 (DFunDef false "routeProjectionFaults" ((PVar "bound") (PCon "RProj" (PVar "r") (PVar "path"))) (EBinOp "++" (EApp (EApp (EApp (EVar "rootProjectionFaults") (EVar "bound")) (EVar "r")) (EVar "path")) (EApp (EApp (EVar "routeProjectionFaults") (EVar "bound")) (EVar "r"))))
 (DFunDef false "routeProjectionFaults" ((PVar "bound") (PCon "RKey" PWild (PVar "reqs") (PVar "sups"))) (EApp (EApp (EVar "flatMap") (EApp (EVar "routeProjectionFaults") (EVar "bound"))) (EBinOp "++" (EVar "reqs") (EVar "sups"))))
-(DFunDef false "routeProjectionFaults" ((PVar "bound") (PCon "RLocal" PWild (PVar "ds"))) (EApp (EApp (EVar "flatMap") (EApp (EVar "routeProjectionFaults") (EVar "bound"))) (EVar "ds")))
 (DFunDef false "routeProjectionFaults" (PWild (POr (PCon "RNone") (PCon "RDict" PWild) (PCon "RDictFwd" PWild) (PCon "RScalar" PWild))) (EListLit))
 (DTypeSig false "rootProjectionFaults" (TyFun (TyCon "ProjBound") (TyFun (TyCon "Route") (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyApp (TyCon "List") (TyCon "String"))))))
 (DFunDef false "rootProjectionFaults" ((PCon "ProjBound" (PVar "recv") (PVar "limit") (PVar "cap")) (PCon "RDict" (PVar "d")) (PCons (PVar "i") (PVar "rest"))) (EBinOp "++" (EApp (EApp (EApp (EVar "projectionIndexFaults") (EIf (EBinOp "==" (EVar "d") (EVar "recv")) (EVar "limit") (EVar "cap"))) (EVar "d")) (EVar "i")) (EApp (EApp (EVar "flatMap") (EApp (EApp (EVar "projectionIndexFaults") (EVar "cap")) (EVar "d"))) (EVar "rest"))))
@@ -2108,12 +2102,10 @@ validatePhysicalDemand _ _ _ = []
 (DFunDef false "evidenceFaults" (PWild PWild PWild PWild PWild) (EListLit))
 (DTypeSig false "headParts" (TyFun (TyCon "Route") (TyApp (TyCon "List") (TyCon "Route"))))
 (DFunDef false "headParts" ((PCon "RKey" PWild (PVar "reqs") (PVar "sups"))) (EBinOp "++" (EVar "reqs") (EVar "sups")))
-(DFunDef false "headParts" ((PCon "RLocal" PWild (PVar "ds"))) (EVar "ds"))
 (DFunDef false "headParts" ((PCon "RProj" (PVar "r") PWild)) (EListLit (EVar "r")))
 (DFunDef false "headParts" (PWild) (EListLit))
 (DTypeSig false "builtDictFaults" (TyFun (TyCon "EvFacts") (TyFun (TyCon "Route") (TyApp (TyCon "List") (TyCon "String")))))
 (DFunDef false "builtDictFaults" ((PVar "facts") (PCon "RKey" (PVar "key") (PVar "reqs") (PVar "sups"))) (EBlock (DoLet false false (PVar "n") (EApp (EApp (EVar "optionOr") (ELit (LInt 0))) (EApp (EApp (EVar "omLookup") (EVar "key")) (EFieldAccess (EVar "facts") "efRequires")))) (DoLet false false (PVar "word") (EApp (EVar "ifaceWordOfKey") (EVar "key"))) (DoLet false false (PVar "k") (EApp (EApp (EVar "optionOr") (ELit (LInt 0))) (EApp (EApp (EVar "omLookup") (EVar "word")) (EFieldAccess (EVar "facts") "efSupers")))) (DoExpr (EBinOp "++" (EBinOp "++" (EIf (EBinOp "==" (EApp (EVar "listLen") (EVar "reqs")) (EVar "n")) (EListLit) (EListLit (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "builds instance `")) (EApp (EVar "$core.display") (EVar "key"))) (ELit (LString "` from "))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EApp (EVar "listLen") (EVar "reqs"))))) (ELit (LString " prerequisite dictionaries, it requires "))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "n")))) (ELit (LString ""))))) (EIf (EBinOp "==" (EApp (EVar "listLen") (EVar "sups")) (EVar "k")) (EListLit) (EListLit (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "builds instance `")) (EApp (EVar "$core.display") (EVar "key"))) (ELit (LString "` with "))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EApp (EVar "listLen") (EVar "sups"))))) (ELit (LString " super dictionaries, `"))) (EApp (EVar "$core.display") (EVar "word"))) (ELit (LString "` has "))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "k")))) (ELit (LString "")))))) (EApp (EApp (EVar "flatMap") (EApp (EVar "builtDictFaults") (EVar "facts"))) (EBinOp "++" (EVar "reqs") (EVar "sups")))))))
-(DFunDef false "builtDictFaults" ((PVar "facts") (PCon "RLocal" PWild (PVar "ds"))) (EApp (EApp (EVar "flatMap") (EApp (EVar "builtDictFaults") (EVar "facts"))) (EVar "ds")))
 (DFunDef false "builtDictFaults" ((PVar "facts") (PCon "RProj" (PVar "r") PWild)) (EApp (EApp (EVar "builtDictFaults") (EVar "facts")) (EVar "r")))
 (DFunDef false "builtDictFaults" (PWild (POr (PCon "RNone") (PCon "RDict" PWild) (PCon "RDictFwd" PWild) (PCon "RScalar" PWild))) (EListLit))
 (DTypeSig false "ifaceWordFaults" (TyFun (TyCon "String") (TyFun (TyCon "Route") (TyApp (TyCon "List") (TyCon "String")))))
@@ -2135,7 +2127,6 @@ validatePhysicalDemand _ _ _ = []
 (DFunDef false "routeShapeFaults" ((PCon "RScalar" (PVar "tag"))) (EListLit (EBinOp "++" (EBinOp "++" (ELit (LString "carries scalar route `")) (EApp (EVar "$core.display") (EVar "tag"))) (ELit (LString "`")))))
 (DFunDef false "routeShapeFaults" ((PCon "RProj" (PVar "r") PWild)) (EBinOp "++" (EIf (EApp (EVar "givenRooted") (EVar "r")) (EListLit) (EListLit (ELit (LString "projects from a route that is not a given dictionary")))) (EApp (EVar "routeShapeFaults") (EVar "r"))))
 (DFunDef false "routeShapeFaults" ((PCon "RKey" PWild (PVar "reqs") (PVar "sups"))) (EApp (EApp (EVar "flatMap") (EVar "routeShapeFaults")) (EBinOp "++" (EVar "reqs") (EVar "sups"))))
-(DFunDef false "routeShapeFaults" ((PCon "RLocal" PWild (PVar "ds"))) (EApp (EApp (EVar "flatMap") (EVar "routeShapeFaults")) (EVar "ds")))
 (DFunDef false "routeShapeFaults" ((POr (PCon "RNone") (PCon "RDict" PWild) (PCon "RDictFwd" PWild))) (EListLit))
 (DTypeSig false "givenRooted" (TyFun (TyCon "Route") (TyCon "Bool")))
 (DFunDef false "givenRooted" ((PCon "RDict" PWild)) (EVar "True"))
@@ -2533,7 +2524,6 @@ validatePhysicalDemand _ _ _ = []
 (DTypeSig false "routeProjectionFaults" (TyFun (TyCon "ProjBound") (TyFun (TyCon "Route") (TyApp (TyCon "List") (TyCon "String")))))
 (DFunDef false "routeProjectionFaults" ((PVar "bound") (PCon "RProj" (PVar "r") (PVar "path"))) (EBinOp "++" (EApp (EApp (EApp (EVar "rootProjectionFaults") (EVar "bound")) (EVar "r")) (EVar "path")) (EApp (EApp (EVar "routeProjectionFaults") (EVar "bound")) (EVar "r"))))
 (DFunDef false "routeProjectionFaults" ((PVar "bound") (PCon "RKey" PWild (PVar "reqs") (PVar "sups"))) (EApp (EApp (EDictApp "flatMap") (EApp (EVar "routeProjectionFaults") (EVar "bound"))) (EBinOp "++" (EVar "reqs") (EVar "sups"))))
-(DFunDef false "routeProjectionFaults" ((PVar "bound") (PCon "RLocal" PWild (PVar "ds"))) (EApp (EApp (EDictApp "flatMap") (EApp (EVar "routeProjectionFaults") (EVar "bound"))) (EVar "ds")))
 (DFunDef false "routeProjectionFaults" (PWild (POr (PCon "RNone") (PCon "RDict" PWild) (PCon "RDictFwd" PWild) (PCon "RScalar" PWild))) (EListLit))
 (DTypeSig false "rootProjectionFaults" (TyFun (TyCon "ProjBound") (TyFun (TyCon "Route") (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyApp (TyCon "List") (TyCon "String"))))))
 (DFunDef false "rootProjectionFaults" ((PCon "ProjBound" (PVar "recv") (PVar "limit") (PVar "cap")) (PCon "RDict" (PVar "d")) (PCons (PVar "i") (PVar "rest"))) (EBinOp "++" (EApp (EApp (EApp (EVar "projectionIndexFaults") (EIf (EBinOp "==" (EVar "d") (EVar "recv")) (EVar "limit") (EVar "cap"))) (EVar "d")) (EVar "i")) (EApp (EApp (EDictApp "flatMap") (EApp (EApp (EVar "projectionIndexFaults") (EVar "cap")) (EVar "d"))) (EVar "rest"))))
@@ -2608,12 +2598,10 @@ validatePhysicalDemand _ _ _ = []
 (DFunDef false "evidenceFaults" (PWild PWild PWild PWild PWild) (EListLit))
 (DTypeSig false "headParts" (TyFun (TyCon "Route") (TyApp (TyCon "List") (TyCon "Route"))))
 (DFunDef false "headParts" ((PCon "RKey" PWild (PVar "reqs") (PVar "sups"))) (EBinOp "++" (EVar "reqs") (EVar "sups")))
-(DFunDef false "headParts" ((PCon "RLocal" PWild (PVar "ds"))) (EVar "ds"))
 (DFunDef false "headParts" ((PCon "RProj" (PVar "r") PWild)) (EListLit (EVar "r")))
 (DFunDef false "headParts" (PWild) (EListLit))
 (DTypeSig false "builtDictFaults" (TyFun (TyCon "EvFacts") (TyFun (TyCon "Route") (TyApp (TyCon "List") (TyCon "String")))))
 (DFunDef false "builtDictFaults" ((PVar "facts") (PCon "RKey" (PVar "key") (PVar "reqs") (PVar "sups"))) (EBlock (DoLet false false (PVar "n") (EApp (EApp (EVar "optionOr") (ELit (LInt 0))) (EApp (EApp (EVar "omLookup") (EVar "key")) (EFieldAccess (EVar "facts") "efRequires")))) (DoLet false false (PVar "word") (EApp (EVar "ifaceWordOfKey") (EVar "key"))) (DoLet false false (PVar "k") (EApp (EApp (EVar "optionOr") (ELit (LInt 0))) (EApp (EApp (EVar "omLookup") (EVar "word")) (EFieldAccess (EVar "facts") "efSupers")))) (DoExpr (EBinOp "++" (EBinOp "++" (EIf (EBinOp "==" (EApp (EVar "listLen") (EVar "reqs")) (EVar "n")) (EListLit) (EListLit (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "builds instance `")) (EApp (EVar "$core.display") (EVar "key"))) (ELit (LString "` from "))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EApp (EVar "listLen") (EVar "reqs"))))) (ELit (LString " prerequisite dictionaries, it requires "))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "n")))) (ELit (LString ""))))) (EIf (EBinOp "==" (EApp (EVar "listLen") (EVar "sups")) (EVar "k")) (EListLit) (EListLit (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "builds instance `")) (EApp (EVar "$core.display") (EVar "key"))) (ELit (LString "` with "))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EApp (EVar "listLen") (EVar "sups"))))) (ELit (LString " super dictionaries, `"))) (EApp (EVar "$core.display") (EVar "word"))) (ELit (LString "` has "))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "k")))) (ELit (LString "")))))) (EApp (EApp (EDictApp "flatMap") (EApp (EVar "builtDictFaults") (EVar "facts"))) (EBinOp "++" (EVar "reqs") (EVar "sups")))))))
-(DFunDef false "builtDictFaults" ((PVar "facts") (PCon "RLocal" PWild (PVar "ds"))) (EApp (EApp (EDictApp "flatMap") (EApp (EVar "builtDictFaults") (EVar "facts"))) (EVar "ds")))
 (DFunDef false "builtDictFaults" ((PVar "facts") (PCon "RProj" (PVar "r") PWild)) (EApp (EApp (EVar "builtDictFaults") (EVar "facts")) (EVar "r")))
 (DFunDef false "builtDictFaults" (PWild (POr (PCon "RNone") (PCon "RDict" PWild) (PCon "RDictFwd" PWild) (PCon "RScalar" PWild))) (EListLit))
 (DTypeSig false "ifaceWordFaults" (TyFun (TyCon "String") (TyFun (TyCon "Route") (TyApp (TyCon "List") (TyCon "String")))))
@@ -2635,7 +2623,6 @@ validatePhysicalDemand _ _ _ = []
 (DFunDef false "routeShapeFaults" ((PCon "RScalar" (PVar "tag"))) (EListLit (EBinOp "++" (EBinOp "++" (ELit (LString "carries scalar route `")) (EApp (EVar "$core.display") (EVar "tag"))) (ELit (LString "`")))))
 (DFunDef false "routeShapeFaults" ((PCon "RProj" (PVar "r") PWild)) (EBinOp "++" (EIf (EApp (EVar "givenRooted") (EVar "r")) (EListLit) (EListLit (ELit (LString "projects from a route that is not a given dictionary")))) (EApp (EVar "routeShapeFaults") (EVar "r"))))
 (DFunDef false "routeShapeFaults" ((PCon "RKey" PWild (PVar "reqs") (PVar "sups"))) (EApp (EApp (EDictApp "flatMap") (EVar "routeShapeFaults")) (EBinOp "++" (EVar "reqs") (EVar "sups"))))
-(DFunDef false "routeShapeFaults" ((PCon "RLocal" PWild (PVar "ds"))) (EApp (EApp (EDictApp "flatMap") (EVar "routeShapeFaults")) (EVar "ds")))
 (DFunDef false "routeShapeFaults" ((POr (PCon "RNone") (PCon "RDict" PWild) (PCon "RDictFwd" PWild))) (EListLit))
 (DTypeSig false "givenRooted" (TyFun (TyCon "Route") (TyCon "Bool")))
 (DFunDef false "givenRooted" ((PCon "RDict" PWild)) (EVar "True"))
