@@ -28,6 +28,157 @@ gate state, and the numbers (min-of-N, single-threaded, quiet machine).
 
 ---
 
+## 2026-11-09 — Compiler-generated managed references retain the LLVM result
+
+**Recommendation: keep late LLVM statepoints as the leading precise-root
+direction. Next prove a representation for generic values before widening the
+compiler integration. Keep production Boehm.** The previous hand-authored LLVM
+result now survives a bounded integration into Medaka's existing emitter:
+allocation elimination is preserved, forced relocation works, and tracking with
+the production Boehm allocator stays within 0.5% of ordinary instruction cost on
+the measured kernels. The copying prototype remains slower and is not a candidate
+for production adoption in its current form.
+
+The [compiler patch](../archive/findings/managed-compiler-pilot/experiment.patch)
+applies to `bc63204fa8875efe90a82b93a5f1cb28098df229`. A default-off typed-probe
+switch selects a closed physical-representation plan. It follows actual record
+constructions through variables, fields, calls and branch joins; `RTCon` alone
+never establishes a pointer. Each called function must have one consistent
+parameter/result representation, each record identity one consistent field
+layout, and binder/result stamps must agree with those representations. Calls
+are memoized and recursion is rejected. Unreachable functions and global values
+are rejected rather than emitted outside the proof. This is bounded allocation
+provenance analysis, not a new semantic typechecker or a general solution for
+polymorphism and separate compilation.
+
+The existing emitter gains a managed physical value kind. It emits address-space-1
+pointers for record results, parameters, fields and branch joins, while retaining
+tagged `i64` Int/Bool values and its existing checked integer arithmetic. Calls
+still go through the physical-symbol registry and output audit. Static record
+hoisting and alternate worker/tail-call paths are bypassed in the pilot. The
+normal path remains unchanged; the original kernel's ordinary LLVM output is
+byte-identical to the earlier archived baseline
+([ordinary-parity.json](../archive/findings/managed-compiler-pilot/ordinary-parity.json)).
+No source-language annotations or ownership rules were added.
+
+### Cost on actual compiler output
+
+After two forced emitter rebuilds, a freshly built typed probe emitted four
+Medaka source fixtures. LLVM 21.1.8 runs `default<O2>` followed by
+`rewrite-statepoints-for-gc` for the managed arms, then verification and `llc -O2`.
+The harness exports the selected kernel, routes allocation calls through the
+same counted entry bridge, and optionally marks definitions `noinline`. It does
+not rewrite values from integers to pointers or supply hand-authored kernel IR.
+
+Callgrind 3.24 measures 200,000 calls with `n = i % 256`, including a common C
+loop and assembly entry bridge but excluding startup and output. Boehm calls
+the production `mdk_alloc` with a 2 GiB initial heap; copying uses the previous
+1 MiB semispace prototype without forced collection. Both sides use separate C
+objects without LTO. The original kernel returns `2*n + 2`; the branch kernel
+returns `n + (n >= 128) + 3` and retains allocations even with normal optimization.
+
+| Kernel / optimization | Ordinary Boehm Ir | Managed Boehm Ir | Managed copying Ir | Allocations per arm |
+|---|---:|---:|---:|---:|
+| Original, normal inlining | 5,200,018 | 5,200,018 | 5,200,018 | 0 |
+| Original, all functions `noinline` | 136,148,789 | 135,548,789 | 155,627,631 | 1,400,000 |
+| Branch, normal inlining | 38,851,169 | 38,751,201 | 44,304,395 | 400,000 |
+| Branch, all functions `noinline` | 78,489,325 | 78,489,325 | 114,438,329 | 800,000 |
+
+Managed Boehm ranges from identical cost to 0.44% fewer instructions. These are
+whole-loop deltas including code-generation differences, not isolated intrinsic
+root costs. The copying prototype ranges from roughly **14% to 46% more
+instructions** when allocations remain. Its debug metadata, clearing, counters,
+out-of-line allocation and stack walker are still present. This strengthens the
+case for the compiler strategy without establishing a competitive collector.
+
+The [full measurements](../archive/findings/managed-compiler-pilot/benchmark.json)
+include 20,000-call controls, allocation counts and binary hashes. The normal
+collection schedule copies only 1,504 bytes in the original noinline kernel and
+none in either branch kernel at 200,000 calls. Those schedules miss live roots
+that forced collection exercises; they are not representative collection or RSS
+benchmarks. No whole-compiler speedup or memory reduction is claimed.
+
+### Correctness, refusal and build controls
+
+The original kernel survives **7,000 forced collections** over 1,000 varying
+inputs, returning checksum `251432`. Separate graph, branch and Boolean-field
+fixtures return independently computed checksums `146716`, `128204` and `512`.
+The optimized branch and Boolean fixtures each perform 2,000 allocations and
+2,000 forced collections with nonzero root visits, so relocation is tested even
+when ordinary optimization remains enabled. Evacuated semispaces are protected.
+See [correctness.json](../archive/findings/managed-compiler-pilot/correctness.json).
+
+Removing stack-root relocation or substituting pre-collection SSA values for
+`gc.relocate` results makes all three noinline mutation victims fail. Skipping
+the first traced payload field fails the parent–child graph case, while the
+simpler cases pass. Fifteen unsupported source controls reject before LLVM
+output, including generic calls, inconsistent generic-record layouts, recursive
+calls, foreign calls, nullary values and unsupported code in an untaken branch
+or unused function. See
+[controls.json](../archive/findings/managed-compiler-pilot/controls.json) and
+[refusals.json](../archive/findings/managed-compiler-pilot/refusals.json).
+
+Memcheck reports zero errors and no leaked malloc blocks for both the
+[noinline graph](../archive/findings/managed-compiler-pilot/graph-memcheck.log)
+and [optimized branch](../archive/findings/managed-compiler-pilot/branch-memcheck.log)
+under forced collection. The copying arm substitutes scalar output/overflow
+support for `medaka_rt.c` and does not initialize Boehm (the link command still
+includes `libgc`). An initial harness unnecessarily linked Boehm startup, whose
+conservative stack scan produced uninitialized-value reports before the kernel.
+No broad Memcheck suppression was added. The Boehm measurement arm retains its
+production runtime.
+
+Both forced rebuilds completed, and the patched compiler passed
+[C3a and C3b byte-for-byte](../archive/findings/managed-compiler-pilot/fixpoint.log).
+The emitter import closure typechecked without errors. Read-only source review
+found no concrete admission or representation defect in the tested subset.
+The evidence archive preserves the tested patch; production sources were restored.
+
+### Boundary and next decision
+
+The successful subset is physically monomorphic records, Int/Bool fields, plain
+locals, same-layout joins and closed acyclic direct calls. The copying harness
+currently handles one- and two-field records. It is single-mutator and retains
+the preceding experiment's Linux x86-64 SysV, fixed-frame, RSP-spill, non-PIE
+stack-walking restrictions. The test driver enters the compiled kernel through
+an explicit unmanaged boundary. This is not a completed CLI startup, FFI,
+closure, mutation, exception, recursive-call or generic-value ABI. Scalar
+arithmetic is the real checked emitter path, although measured inputs avoid
+overflow; the copying arm's overflow support aborts and is not a diagnostic
+conformance implementation.
+
+The next experiment should establish how a **generic value that may be either
+an immediate or a heap object** retains reference identity through calls and
+fields. Test that representation under late lowering, forced movement and
+ordinary optimization, measuring extra root spills and instruction cost. A
+successful small ABI experiment should precede broad metadata plumbing or a
+collector rewrite. Production representation planning should consume resolved
+type/layout identities and handle generic instantiation explicitly; this
+closed-graph shape inference is not the intended general compiler architecture.
+The representation remains a compiler/runtime concern, with no user-written
+lifetimes or ownership annotations.
+
+### Reproduction
+
+Apply the archived patch at its pinned base in a dedicated worktree and run
+`FORCE_EMITTER_REBUILD=1 make medaka` twice there. Run the driver from the evidence
+checkout, pointing `--root` at the patched worktree; the pinned base predates
+this evidence directory:
+
+```sh
+python3 /absolute/path/to/evidence/archive/findings/managed-compiler-pilot/reproduce.py \
+  --root /absolute/path/to/patched/medaka \
+  --work /var/tmp/medaka-scratch/managed-compiler-replay
+```
+
+The [driver](../archive/findings/managed-compiler-pilot/reproduce.py) builds the
+typed emitter and checks the patch before replaying all cases. The
+[manifest](../archive/findings/managed-compiler-pilot/manifest.json) records LLVM
+and Valgrind versions plus source, binary and output hashes. The final clean
+replay reused the typed probe built after both forced rebuilds via `--emitter`;
+it regenerated all kernel LLVM, binaries and measurements in an empty directory.
+This archive is experimental evidence, not an enrolled production gate.
+
 ## 2026-11-09 — Late LLVM statepoints preserve allocation elimination
 
 **Recommendation: advance late statepoint lowering to a bounded compiler

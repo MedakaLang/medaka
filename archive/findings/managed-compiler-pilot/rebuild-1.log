@@ -1,0 +1,16 @@
+sh test/build_native_medaka.sh
+build toolchain: Debian clang version 21.1.8 (++20251221033036+2078da43e25a-1~exp1~20251221153213.50) (fca78fb4dff911de106b5681298a748dd75862c4cddffcdfe56eb5d9cf41f9d8)
+stage A: FORCE_EMITTER_REBUILD=1 — rebuilding emitter from current source ...
+stage A: thinlto-mod-auto codegen (8 jobs, /usr/local/bin) -> /root/.codex/worktrees/ed09/medaka/medaka_emitter ...
+stage A: link done (thinlto-mod-auto, 881 partitions, 21s).
+stage A: rebuilt /root/.codex/worktrees/ed09/medaka/medaka_emitter from current source (thinlto-mod-auto, 57s for emit + link).
+  build cache: stored emitter-9ec96e537e26b65ac972dbb2d58267abb564634f2aecf52742245049a7d54d02--O2-thinlto-mod-auto-gcstatic-fca78fb4dff911de106b5681298a748dd75862c4cddffcdfe56eb5d9cf41f9d8.
+  build cache: evicted medaka-a49aa896f2602473588f679db445a2c32901dc96873db92a0349f778fc23744a-c70b9aadaa1b097b8b00dc448ef3e6a86e9404bbd73917f43014278f25a27f78--O2-thinlto-mod-auto-gcstatic-7584fa385-2026-11-09 (cache is capped at 32 entries).
+stage B: medaka_emitter -> medaka_cli.ll ...
+stage B: thinlto-mod-auto codegen (8 jobs, /usr/local/bin) -> /root/.codex/worktrees/ed09/medaka/medaka ...
+stage B: link done (thinlto-mod-auto, 1114 partitions, 35s).
+stage B: built /root/.codex/worktrees/ed09/medaka/medaka (thinlto-mod-auto, 100s for emit + link).
+  build cache: stored medaka-c7115f40a77eba904299341598614405f0f31d79d2b5ce9410a27d5471607633-c70b9aadaa1b097b8b00dc448ef3e6a86e9404bbd73917f43014278f25a27f78--O2-thinlto-mod-auto-gcstatic-bc63204fa-dirty-2026-11-09.
+  build cache: evicted medaka-37edb60fc7fd0ecf9a7e6fe88a616537c8eb7b587d24a6a244f74481437a90ca-c70b9aadaa1b097b8b00dc448ef3e6a86e9404bbd73917f43014278f25a27f78--O2-thinlto-mod-auto-gcstatic-fc989d9bd-dirty-2026-11-09 (cache is capped at 32 entries).
+
+BUILT /root/.codex/worktrees/ed09/medaka/medaka
