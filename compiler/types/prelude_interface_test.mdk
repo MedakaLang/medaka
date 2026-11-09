@@ -114,7 +114,6 @@ renderInterface pi =
   map (row => "\{fst row} : \{ppPubScheme (snd row)}") pi.piCore
     ++ map (row => "ctor \{fst row} : \{ppPubScheme (snd row)}") (ctorRows pi)
     ++ [
-      "funNames \{omKeys pi.piFunNames}",
       "dispatch \{map renderDispatch pi.piMethodDispatchIdx}",
       "dataCtors \{map renderDataCtor pi.piDataCtors}",
       "records \{map renderRecord (M.entries (spFloor pi.piRecordPop))}",

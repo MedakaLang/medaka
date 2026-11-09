@@ -1,7 +1,7 @@
 aliasOverlayDecls : Int -> List DeclEnvModule -> Decl -> List Decl
 alignScopedSchemes : List ScopedMember -> List (String, Scheme) -> List ScopedScheme
 appendDataUniverse : ModuleCtx -> String -> List Decl -> Unit
-appendUniverseAccums : GraphCtx -> String -> List Decl -> Unit
+appendUniverseAccums : GraphCtx -> List Decl -> Unit
 attributeMethodModulePredicateSlots : String -> List Decl -> List (String, List MethodPredicateSlot) -> List ((String, String), List MethodPredicateSlot)
 attributeModuleEntries : String -> List Decl -> List (String, a) -> List ((String, String), a)
 attributeModuleSchemeObls : String -> List Decl -> List ((String, String), List VecObl) -> List ((String, Int), List VecObl) -> List ((String, String), List VecObl)

@@ -128,9 +128,6 @@ roundTripRows mi seed = match decodeModuleInterface (encodeModuleInterface mi)
           (map renderFrozenBinding mi.miPrivate)
           (map renderFrozenBinding back.miPrivate)),
       labelFail
-        "the function names"
-        (expectEqual mi.miFunNames back.miFunNames),
-      labelFail
         "the binder rows"
         (expectEqual
           (map binderFacts mi.miBinders)
@@ -154,7 +151,6 @@ withExtras mi = { mi |
   miMethodGrants =
     [("area", MethodGrant { mgArity = 2, mgNames = ["p", "q"] })],
   miTopIds = [("total", [3, 4]), ("none", [])],
-  miTakers = ["total", "birthday"],
   miSticky = [
     (
       "lib",
@@ -304,7 +300,15 @@ test "a reader refuses every file that is not whole and true" =
             "format 2"
             (verdict
               (decodeModuleInterface
-                (S.replace "(medaka-module 5" "(medaka-module 2" good))),
+                (S.replace "(medaka-module 6" "(medaka-module 2" good))),
+        ),
+        (
+          "the previous format version",
+          expectEqual
+            "format 5"
+            (verdict
+              (decodeModuleInterface
+                (S.replace "(medaka-module 6" "(medaka-module 5" good))),
         ),
         (
           "an unknown section tag",
@@ -335,7 +339,7 @@ test "a reader refuses every file that is not whole and true" =
         (
           "a truncated list",
           expectEqual
-            "malformed file/0/section.2: module-interface: expected 27 field(s)"
+            "malformed file/0/section.2: module-interface: expected 25 field(s)"
             (verdict (decodeModuleInterface (truncatedList good))),
         ),
         (
@@ -413,7 +417,7 @@ test "a module basis is mandatory and uses the shared view grammar" =
                 (SList [
                   section,
                   joins,
-                  SList (tag :: take 24 fields ++ basis ++ drop 25 fields),
+                  SList (tag :: take 22 fields ++ basis ++ drop 23 fields),
                 ])
               ++ "\n")
         _ => good
@@ -421,13 +425,13 @@ test "a module basis is mandatory and uses the shared view grammar" =
         (
           "missing basis",
           expectEqual
-            "malformed file/0/section.2: module-interface: expected 27 field(s)"
+            "malformed file/0/section.2: module-interface: expected 25 field(s)"
             (verdict (decodeModuleInterface (alter []))),
         ),
         (
           "malformed basis",
           expectEqual
-            "malformed file/0/section.2/module-interface.25/invocation-view: invocation-view: expected 3 field(s)"
+            "malformed file/0/section.2/module-interface.23/invocation-view: invocation-view: expected 3 field(s)"
             (verdict (decodeModuleInterface (alter [SAtom "invocation-view"]))),
         ),
       ]
