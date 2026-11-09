@@ -75,8 +75,7 @@ runEmit inputs runtimeDecls coreDecls modules =
   let evTable = elab.erEvidence
   let externFacts =
     factsOfElabSources checkedFfiExternTypeNamesModules outputs elab evTable
-  let (coreD, modules2, evTableM, origins) =
-    mangleUnitsEv evTable coreE modulesE
+  let (coreD, modules2, origins) = mangleUnitsEv coreE modulesE
   let allDecls0 = coreD ++ flatMap snd modules2
   -- GAP CENSUS: do NOT run dceFilter.  DCE roots reachability from `main`, and the
   -- census input (all_modules_entry) has NO main — DCE would prune EVERY plain
@@ -94,7 +93,7 @@ runEmit inputs runtimeDecls coreDecls modules =
     programOfRun
       (lowerProgramEmitConfigured
         config
-        (withSymbolOrigins origins (factsWithEvidence evTableM externFacts))
+        (withSymbolOrigins origins (factsWithEvidence evTable externFacts))
         []
         allDecls)
   let (plan, prepared) =
