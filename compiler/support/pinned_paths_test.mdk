@@ -1,0 +1,189 @@
+-- compiler/support/pinned_paths_test.mdk: sibling test for pinned_paths.mdk
+-- (`[P-TEST-SIBLING]`, AGENTS.md).
+--
+-- `parsePinnedList` is pure.  `pinnedRefusal` walks the filesystem, so each case
+-- builds a scratch tree holding a `test/pinned_paths.txt` and asks about files
+-- in it.  Runs native: `medaka test compiler/support/pinned_paths_test.mdk`.
+
+import test.{
+  Expectation(..),
+  expectEqual,
+  expectSome,
+  expectNone,
+  expectEach,
+  expectTextContainsAll,
+  expectAll,
+  fail,
+}
+import test_process.{withScratchDir}
+import io.{runVerb}
+import string.{trim, split, stripPrefix}
+import support.pinned_paths.{pinnedListPath, parsePinnedList, pinnedRefusal}
+
+-- ── parse ───────────────────────────────────────────────────────────────────
+
+test "parse: one path per non-blank line, trimmed" =
+  expectEqual
+    ["a/x.mdk", "b.txt", "c/d.sh"]
+    (parsePinnedList "a/x.mdk\n\n  b.txt \nc/d.sh\n")
+
+test "parse: no trailing newline, and the empty file" = expectAll [
+  expectEqual ["a", "b"] (parsePinnedList "a\nb"),
+  expectEqual [] (parsePinnedList ""),
+  expectEqual [] (parsePinnedList "\n\n"),
+]
+
+test "parse: the list path is the repo-relative one" =
+  expectEqual "test/pinned_paths.txt" pinnedListPath
+
+-- ── scratch trees ───────────────────────────────────────────────────────────
+
+setup : String -> String -> <IO, FileRead, FileWrite, Exec> Unit
+setup dir list =
+  mk "\{dir}/test"
+  mk "\{dir}/a"
+  mk "\{dir}/sub"
+  mk "\{dir}/sub/deep"
+  put "\{dir}/test/pinned_paths.txt" list
+  put "\{dir}/x.mdk" "x = 1\n"
+  put "\{dir}/a/y.mdk" "y = 1\n"
+  put "\{dir}/sub/x.mdk" "x = 2\n"
+  put "\{dir}/sub/deep/z.mdk" "z = 1\n"
+
+mk : String -> <IO, FileRead, FileWrite, Exec> Unit
+mk d = resultOrPanic "test setup: makeDir \{d}" (makeDir d)
+
+put : String -> String -> <IO, FileRead, FileWrite, Exec> Unit
+put p s = resultOrPanic "test setup: writeFile \{p}" (writeFile p s)
+
+link : String -> String -> <IO, FileRead, FileWrite, Exec> Unit
+link target at = match runVerb "ln" ["-s", target, at]
+  Ok (0, _, _) => ()
+  other => panic "test setup: ln -s \{target} \{at}: \{debug other}"
+
+listed : String
+listed = "x.mdk\na/y.mdk\nsub/deep/z.mdk\n"
+
+-- The path from the test's working directory to `dir`, spelled with `..`.
+relativeFromCwd : String -> <Exec> String
+relativeFromCwd dir = match runVerb "pwd" ["-P"]
+  Ok (0, out, _) => match stripPrefix "/" dir
+    Some rest => "\{upsFor (count (/= "") (split "/" (trim out)))}\{rest}"
+    None => dir
+  _ => dir
+
+upsFor : Int -> String
+upsFor 0 = ""
+upsFor n = "../\{upsFor (n - 1)}"
+
+-- ── membership ──────────────────────────────────────────────────────────────
+
+test "listed files refuse and name target, list and pinned_paths.sh" = withScratchDir
+  (dir =>
+    setup dir listed
+    expectAll [
+      expectSome (pinnedRefusal "\{dir}/x.mdk"),
+      expectSome (pinnedRefusal "\{dir}/a/y.mdk"),
+      match pinnedRefusal "\{dir}/a/y.mdk"
+        Some m =>
+          expectTextContainsAll
+            [
+              "\{dir}/a/y.mdk",
+              "test/pinned_paths.txt",
+              "test/pinned_paths.sh",
+              "not rewritten",
+              "by hand",
+            ]
+            m
+        None => fail "no refusal",
+    ])
+
+test "membership: unlisted files and a listed name in another directory are not matched" = withScratchDir
+  (dir =>
+    setup dir listed
+    expectEach [
+      (
+        "unlisted file below a listed one",
+        expectNone (pinnedRefusal "\{dir}/sub/deep/../x.mdk"),
+      ),
+      (
+        "same base name, other directory",
+        expectNone (pinnedRefusal "\{dir}/sub/x.mdk"),
+      ),
+      (
+        "list file itself",
+        expectNone (pinnedRefusal "\{dir}/test/pinned_paths.txt"),
+      ),
+    ])
+
+test "walk-up: a file nested below the root is found" = withScratchDir (dir =>
+  setup dir listed
+  expectSome (pinnedRefusal "\{dir}/sub/deep/z.mdk"))
+
+test "walk-up: a nearer manifest without a list does not shadow the root list" = withScratchDir
+  (dir =>
+    setup dir "sub/deep/z.mdk\n"
+    put "\{dir}/sub/medaka.toml" "[package]\n"
+    expectSome (pinnedRefusal "\{dir}/sub/deep/z.mdk"))
+
+-- ── absent, empty, unreadable lists ─────────────────────────────────────────
+
+test "no list anywhere above: None" = withScratchDir (dir =>
+  mk "\{dir}/a"
+  put "\{dir}/a/y.mdk" "y = 1\n"
+  expectNone (pinnedRefusal "\{dir}/a/y.mdk"))
+
+test "empty list: None" = withScratchDir (dir =>
+  setup dir ""
+  expectNone (pinnedRefusal "\{dir}/x.mdk"))
+
+test "unreadable list (a directory) fails closed with Some" = withScratchDir
+  (dir =>
+    mk "\{dir}/test"
+    mk "\{dir}/test/pinned_paths.txt"
+    put "\{dir}/x.mdk" "x = 1\n"
+    match pinnedRefusal "\{dir}/x.mdk"
+      Some m =>
+        expectTextContainsAll
+          [
+            "cannot read",
+            "test/pinned_paths.txt",
+            "\{dir}/x.mdk",
+            "not rewritten",
+          ]
+          m
+      None => fail "expected a fail-closed refusal")
+
+-- ── spellings of one file ───────────────────────────────────────────────────
+
+test "spellings of a listed file all refuse" = withScratchDir (dir =>
+  setup dir listed
+  link "\{dir}/a/y.mdk" "\{dir}/sub/link.mdk"
+  let rel = relativeFromCwd dir
+  expectEach [
+    ("dot-slash", expectSome (pinnedRefusal "\{dir}/./x.mdk")),
+    ("dotdot", expectSome (pinnedRefusal "\{dir}/a/../x.mdk")),
+    ("double slash", expectSome (pinnedRefusal "\{dir}//a//y.mdk")),
+    ("relative to cwd", expectSome (pinnedRefusal "\{rel}/x.mdk")),
+    (
+      "relative with dotdot",
+      expectSome (pinnedRefusal "\{rel}/sub/../a/y.mdk"),
+    ),
+    (
+      "symlink to a listed file",
+      expectSome (pinnedRefusal "\{dir}/sub/link.mdk"),
+    ),
+  ])
+
+test "spellings of an unlisted file all pass" = withScratchDir (dir =>
+  setup dir listed
+  link "\{dir}/sub/x.mdk" "\{dir}/sub/link2.mdk"
+  let rel = relativeFromCwd dir
+  expectEach [
+    ("dotdot", expectNone (pinnedRefusal "\{dir}/a/../sub/x.mdk")),
+    ("relative", expectNone (pinnedRefusal "\{rel}/sub/x.mdk")),
+    (
+      "symlink to an unlisted file",
+      expectNone (pinnedRefusal "\{dir}/sub/link2.mdk"),
+    ),
+  ])

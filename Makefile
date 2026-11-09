@@ -229,6 +229,9 @@ inlang-support-diag-codes-test:
 inlang-support-diag-codes-doc-test:
 	./medaka test compiler/support/diag_codes_doc_test.mdk
 
+inlang-support-pinned-paths-test:
+	./medaka test compiler/support/pinned_paths_test.mdk
+
 inlang-ir-dce-test:
 	./medaka test compiler/ir/dce_test.mdk
 	./medaka test compiler/ir/constructor_facts_test.mdk
