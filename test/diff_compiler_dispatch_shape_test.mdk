@@ -30,7 +30,6 @@ import test.{
   expectEqual,
   expectAll,
   expectFalse,
-  expectNotEqual,
   expectTextContainsAll,
   expectLineContainsAll,
 }
@@ -332,12 +331,13 @@ invalidReportSwitch dir =
     "\{dir}/invalid",
   ]
     Err e => fail "invalid report switch could not spawn: \{e}"
-    Ok (code, out, err) => expectAll [
-      expectNotEqual 0 code,
-      expectTextContainsAll
-        ["MEDAKA_SPECIALIZE_REPORT", "valid values: 0, 1"]
-        (out ++ err),
-    ]
+    Ok (code, out, err) =>
+      if code == 0 then
+        fail "invalid report switch unexpectedly succeeded: \{out}\{err}"
+      else
+        expectTextContainsAll
+          ["MEDAKA_SPECIALIZE_REPORT", "valid values: 0, 1"]
+          (out ++ err)
 
 reportIn : String -> <Exec, IO, FileRead, FileWrite> Expectation
 reportIn dir = match reportBuild dir ["-u", "MEDAKA_SPECIALIZE_REPORT"]
