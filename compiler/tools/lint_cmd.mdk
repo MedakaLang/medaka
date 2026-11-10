@@ -27,6 +27,7 @@ import support.util.{
   lookupAssoc,
 }
 import support.path.{dirOf}
+import support.pinned_paths.{pinnedRefusal}
 import support.ordmap.{OrdMap, omEmpty, omInsert, omLookup}
 import string as Str
 import json.{Json(..), jArray, jObject, stringify}
@@ -1232,17 +1233,22 @@ lintOneFileFix idx unsafeMode onlyNames disableNames target =
           True
         Ok run => writeFixed target src run
 
--- A run that stopped at the pass limit still writes what it fixed; it exits
--- non-zero (C3: everything but clean) so a script sees the file is not done.
+-- A run that stopped at the pass limit still writes what it fixed, unless the
+-- file is byte-pinned; it exits non-zero (C3: everything but clean) so a script
+-- sees the file is not done.  "Run again" is only offered when the write went
+-- through: a refused file would be refused again.
 writeFixed : String -> String -> FixRun -> <IO> Bool
 writeFixed target src run =
   let (newSrc, n) = runParts run
   let failed = writeFixedSource target src newSrc n
   match run
     Capped _ _ =>
-      ePutStrLn
-        "\{target}: stopped after \{intToString fixPassLimit} passes; run again"
-      True
+      if failed then
+        True
+      else
+        ePutStrLn
+          "\{target}: stopped after \{intToString fixPassLimit} passes; run again"
+        True
     Settled _ _ => failed
 
 writeFixedSource : String -> String -> String -> Int -> <IO> Bool
@@ -1250,11 +1256,15 @@ writeFixedSource target src newSrc n =
   if n == 0 && newSrc == src then
     putStrLn ("fixed 0 finding(s) in " ++ target)
     False
-  else match writeFile target newSrc
-    Err msg =>
-      ePutStrLn "\{target}: \{msg}"
-      stageExit 1
+  else match pinnedRefusal target
+    Some refusal =>
+      ePutStrLn refusal
       True
-    Ok _ =>
-      putStrLn "fixed \{intToString n} finding(s) in \{target}"
-      False
+    None => match writeFile target newSrc
+      Err msg =>
+        ePutStrLn "\{target}: \{msg}"
+        stageExit 1
+        True
+      Ok _ =>
+        putStrLn "fixed \{intToString n} finding(s) in \{target}"
+        False

@@ -75,6 +75,7 @@ import support.opcount.{setOpCounting, opSnap}
 import support.stage_count.{stageCountInit, stageDump, stageExit}
 import support.ordmap.{OrdMap, omEmpty, omHasKey, omFromNames}
 import support.path.{baseOf, chopExt, dirOf, joinPath}
+import support.pinned_paths.{pinnedRefusal}
 import support.timer.{
   perfEnabled,
   now,
@@ -2011,33 +2012,38 @@ fmtManyTargets mode targets =
   match files
     [] => dieMsg "medaka fmt: no .mdk files found"
     _ =>
-      let (hadErr, changed) = fmtFilesGo mode files (False, 0)
+      let (failed, changed) = fmtFilesGo mode files (0, 0)
       let _ = match mode
-        FmtWrite => putStrLn (fmtWriteSummaryLine changed)
+        FmtWrite => putStrLn (fmtWriteSummaryLine changed failed)
         _ => ()
-      if hadErr then stageExit 1
+      if failed > 0 then stageExit 1
 
 -- Fold over an expanded file list, formatting each and aggregating whether
--- any error occurred (read failure, parse error, or --check finding
--- unformatted output — mirrors `lintFilesGo`'s aggregation) AND, for
+-- how many files had an error (read failure, parse error, a byte-pinned
+-- refusal, or a --check finding unformatted output — mirrors
+-- `lintFilesGo`'s aggregation) AND, for
 -- `--write`, how many files were actually rewritten (so the caller can print
 -- the "#1348" summary line once for the whole batch rather than per file).
-fmtFilesGo : FmtMode -> List String -> (Bool, Int) -> <IO> (Bool, Int)
+fmtFilesGo : FmtMode -> List String -> (Int, Int) -> <IO> (Int, Int)
 fmtFilesGo _ [] acc = acc
-fmtFilesGo mode (f :: rest) (errAcc, changedAcc) =
+fmtFilesGo mode (f :: rest) (failedAcc, changedAcc) =
   let (hadErr, changed) = fmtOneReport mode f
   fmtFilesGo mode rest (
-    errAcc || hadErr,
+    failedAcc + (if hadErr then 1 else 0),
     changedAcc + (if changed then 1 else 0),
   )
 
 -- One line summarizing a `--write` run over N files: 0 changed reads as
 -- "already formatted" (mirrors `fmtOne`'s single-file wording), one file
--- changed keeps the singular, more than one pluralizes.
-fmtWriteSummaryLine : Int -> String
-fmtWriteSummaryLine 0 = "already formatted"
-fmtWriteSummaryLine 1 = "formatted 1 file"
-fmtWriteSummaryLine n = "formatted \{intToString n} files"
+-- changed keeps the singular, more than one pluralizes.  A file that failed
+-- (refused as byte-pinned, unparseable, unwritable) is counted after the
+-- semicolon, so the line never claims a tree is formatted when it is not.
+fmtWriteSummaryLine : Int -> Int -> String
+fmtWriteSummaryLine 0 0 = "already formatted"
+fmtWriteSummaryLine 1 0 = "formatted 1 file"
+fmtWriteSummaryLine n 0 = "formatted \{intToString n} files"
+fmtWriteSummaryLine n failed =
+  "formatted \{intToString n} \{if n == 1 then "file" else "files"}; \{intToString failed} not rewritten (see above)"
 
 -- The line `fmt` and the codemods print for a file they could not read: the
 -- encoding refusal carries its own path, any other failure is prefixed with it.
@@ -2074,11 +2080,15 @@ fmtOneReport mode file = match readSourceE file
         FmtWrite =>
           if formatted == src then
             (False, False)
-          else match writeFile file formatted
-            Err msg =>
-              ePutStrLn "\{file}: \{msg}"
+          else match pinnedRefusal file
+            Some refusal =>
+              ePutStrLn refusal
               (True, False)
-            Ok _ => (False, True)
+            None => match writeFile file formatted
+              Err msg =>
+                ePutStrLn "\{file}: \{msg}"
+                (True, False)
+              Ok _ => (False, True)
 
 fmtArgSpec : ArgSpec
 fmtArgSpec = spec "fmt" [
@@ -2117,9 +2127,11 @@ fmtOne mode file = match readSourceE file
         FmtWrite =>
           if formatted == src then
             putStrLn "already formatted"
-          else match writeFile file formatted
-            Err msg => dieMsg "\{file}: \{msg}"
-            Ok _ => putStrLn "formatted 1 file"
+          else match pinnedRefusal file
+            Some refusal => dieMsg refusal
+            None => match writeFile file formatted
+              Err msg => dieMsg "\{file}: \{msg}"
+              Ok _ => putStrLn "formatted 1 file"
 
 -- ── codemod ────────────────────────────────────────────────────────────────
 -- `medaka codemod <name> [codemod-flags] [--write|--stdout] <paths...>`.
@@ -2296,12 +2308,17 @@ codemodOneReport mode xf warnFn file = match readSourceE file
       emitCodemodWarns warnFn file src
       match result
         None => False
+        Some out if out == src => False
         Some out => match mode
-          CmWrite => match writeFile file out
-            Err msg =>
-              ePutStrLn "\{file}: \{msg}"
+          CmWrite => match pinnedRefusal file
+            Some refusal =>
+              ePutStrLn refusal
               True
-            Ok _ => False
+            None => match writeFile file out
+              Err msg =>
+                ePutStrLn "\{file}: \{msg}"
+                True
+              Ok _ => False
           _ =>
             putStrLn "would rewrite: \{file}"
             True

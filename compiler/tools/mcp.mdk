@@ -38,9 +38,8 @@ import frontend.recovery_result.{
 --
 -- The json layer (parse/stringify/ctors) IS imported — it is already exported
 -- and drags no new type surface.  A few tiny helpers (responseMsg, the
--- fieldOr/fieldStr/methodOf accessors, unit) are IMPORTED from lsp.mdk, which
--- exports them.  `errorMsg` is ORIGINAL to this file — LSP never emits a
--- JSON-RPC error object over its transport, so there is no lsp.mdk copy.
+-- fieldOr/fieldStr/methodOf accessors, errorMsg, unit) are IMPORTED from
+-- lsp.mdk, which exports them.
 
 import json.{
   Json(..),
@@ -82,6 +81,7 @@ import tools.lsp.{
   docsPut,
   uriOfPath,
   responseMsg,
+  errorMsg,
   fieldOr,
   fieldStr,
   methodOf,
@@ -106,6 +106,7 @@ import frontend.parser.{
 }
 import frontend.lexer.{tokenizeWithOffsetPairs}
 import tools.fmt.{formatSourceChecked}
+import support.pinned_paths.{pinnedRefusal}
 import tools.lint.{
   Finding,
   allProjectRules,
@@ -188,17 +189,7 @@ negotiateVersion msg =
     Some v => if elem v mcpSupportedVersions then v else mcpLatestVersion
     None => mcpLatestVersion
 
--- ── JSON-RPC envelopes (responseMsg: lsp.mdk) ────────────────────────────────
-
--- A JSON-RPC error envelope: { jsonrpc, id, error: { code, message } }.
-errorMsg : Json -> Int -> String -> Json
-errorMsg idJson code message = jObject [
-  ("jsonrpc", JString "2.0"),
-  ("id", idJson),
-  ("error", jObject [("code", JInt code), ("message", JString message)]),
-]
-
--- ── field accessors (fieldOr, fieldStr, methodOf: lsp.mdk) ───────────────────
+-- ── field accessors (fieldOr, fieldStr, methodOf, responseMsg, errorMsg: lsp.mdk)
 
 -- Integer field accessor (for tool args like `line`/`col`).  None when absent or
 -- not a JInt — the caller reports the missing/invalid argument as an isError result.
@@ -1336,7 +1327,19 @@ fieldBoolOr key dflt j = match get key j
 -- unparseable source returns the located parse diagnostic as an explicit isError
 -- result (never a silent no-op, and never the panicking `formatSource` path).
 fmtResult : Bool -> String -> Json
-fmtResult check src = match tokenizeWithOffsetPairs src
+fmtResult check src = match fmtOutcome src
+  Err failure => failure
+  Ok formatted =>
+    if check then
+      toolTextResult
+        (stringify (jObject [("clean", JBool (formatted == src))]))
+        False
+    else
+      toolTextResult formatted False
+
+-- The formatted text, or the tool error for a source that does not parse.
+fmtOutcome : String -> Result Json String
+fmtOutcome src = match tokenizeWithOffsetPairs src
   (toks, pairs) => match formatSourceChecked src toks pairs
     Err e =>
       let index = indexSource src
@@ -1346,20 +1349,25 @@ fmtResult check src = match tokenizeWithOffsetPairs src
         Some (line, col) =>
           stringConcat ["line ", intToString line, ", col ", intToString col]
         None => "unknown position"
-      toolArgError
-        (stringConcat [
-          "medaka_fmt: source does not parse (",
-          loc,
-          "): ",
-          parseErrorMessage e,
-        ])
-    Ok formatted =>
-      if check then
-        toolTextResult
-          (stringify (jObject [("clean", JBool (formatted == src))]))
-          False
-      else
-        toolTextResult formatted False
+      Err
+        (toolArgError
+          (stringConcat [
+            "medaka_fmt: source does not parse (",
+            loc,
+            "): ",
+            parseErrorMessage e,
+          ]))
+    Ok formatted => Ok formatted
+
+-- A byte-pinned file's formatted text is not handed back for the caller to
+-- apply: the refusal comes back instead, but only when formatting would change
+-- the text.  `check` only reports a verdict, so it is never refused.
+fmtFileResult : Bool -> String -> String -> <IO> Json
+fmtFileResult check path src = match pinnedRefusal path
+  Some refusal if not check => match fmtOutcome src
+    Ok formatted if formatted /= src => toolArgError refusal
+    _ => fmtResult check src
+  _ => fmtResult check src
 
 -- medaka_fmt handler: format `file` XOR `source` and return either the
 -- formatted text (default) or a `{"clean": bool}` verdict (`check: true`).
@@ -1382,7 +1390,7 @@ runFmtTool _runtimeSrc _coreSrc _stdlibDir args =
       Err e =>
         toolArgError
           (stringConcat ["medaka_fmt: cannot read file '", path, "': ", e])
-      Ok src => fmtResult check src
+      Ok src => fmtFileResult check path src
     (None, Some src) => fmtResult check src
 
 -- ── medaka_lint tool ──────────────────────────────────────────────────────────

@@ -17,7 +17,7 @@
    Runs under `medaka test --native`: it spawns subprocesses and reads goldens,
    neither of which the interpreter binds. -}
 
-import compiler_cli_test_support.{boundedInTree, inFreshDirOf}
+import compiler_cli_test_support.{boundedInTree, inFreshDirOf, writeEach}
 import regex.{mustCompile, isMatch}
 import fs.{mkdirAll}
 import string.{contains, lines, replaceAll, startsWith, unwords}
@@ -283,3 +283,56 @@ oracleMalformedStdlibIn dir = match boundedInTree 120 "cp" [
 
 test "lint oracle rejects an unimported malformed stdlib member" =
   inFreshDirOf oracleMalformedStdlibIn (e => fail e)
+
+-- Pinned refusal for `lint --fix`. A scratch repo lists pinned.mdk and
+-- clean.mdk in `test/pinned_paths.txt`; free.mdk is unlisted. pinned.mdk and
+-- free.mdk carry a fixable `not (x == 1)`; clean.mdk has no finding.
+fixableSrc : String
+fixableSrc = "f : Int -> Bool\nf x = not (x == 1)\n"
+
+cleanFixSrc : String
+cleanFixSrc = "f : Int -> Bool\nf x = x /= 1\n"
+
+pinnedFixIn : Bool -> String -> <Exec, FileWrite, FileRead, IO> Expectation
+pinnedFixIn withList dir =
+  let p = "\{dir}/pinned.mdk"
+  let c = "\{dir}/clean.mdk"
+  let f = "\{dir}/free.mdk"
+  let listRow =
+    if withList then
+      [("\{dir}/test/pinned_paths.txt", "pinned.mdk\nclean.mdk\n")]
+    else
+      []
+  match mkdirAll "\{dir}/test"
+    Err e => fail "mkdir: \{e}"
+    Ok () =>
+      match (writeEach
+        (listRow ++ [(p, fixableSrc), (c, cleanFixSrc), (f, fixableSrc)]))
+        Err e => fail "setup: \{e}"
+        Ok () => match runLint ["lint", "--fix", p, c, f]
+          Err e => fail "could not run lint --fix: \{e}"
+          Ok (code, _, err) => match (readFile p, readFile c, readFile f)
+            (Ok p1, Ok c1, Ok f1) =>
+              if withList then
+                expectAll [
+                  expectEqual 1 code,
+                  expectEqual fixableSrc p1,
+                  expectEqual cleanFixSrc c1,
+                  expectTextContainsAll [p, "test/pinned_paths.sh"] err,
+                  expectEqual cleanFixSrc f1,
+                ]
+              else
+                expectAll [
+                  expectEqual 0 code,
+                  expectEqual "" err,
+                  expectEqual cleanFixSrc p1,
+                  expectEqual cleanFixSrc c1,
+                  expectEqual cleanFixSrc f1,
+                ]
+            _ => fail "read after failed"
+
+test "lint --fix refuses a pinned file and fixes the rest (C1-C3)" =
+  inFreshDirOf (pinnedFixIn True) (e => fail e)
+
+test "lint --fix with no pinned list fixes everything (C4)" =
+  inFreshDirOf (pinnedFixIn False) (e => fail e)

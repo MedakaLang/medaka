@@ -6,35 +6,23 @@
    Runs under `medaka test --native`: it spawns the ./medaka binary and writes
    temp files, neither of which the interpreter binds. -}
 
+import compiler_cli_test_support.{
+  readText, writeText, writeEach, PinFiles(..), pinFilesIn
+}
 import test_process.{medakaBin, boundedVerb, withScratchDir}
 import test.{
-  Expectation, expectAll, expectEach, expectEqual, expectTextContainsAll, fail,
-  pass
+  Expectation, expectAll, expectEach, expectEqual, expectFalse,
+  expectTextContainsAll, fail, pass
 }
+import string.{contains}
 
 -- Full text comparison replaces the script's md5sum checksum helper; it is
 -- strictly stronger than a checksum for "byte-identical" and needs no shim.
-readText : String -> <Exec> Result String String
-readText path = match boundedVerb "cat" [path]
-  Err e => Err e
-  Ok (code, out, _) =>
-    if code /= 0 then Err "cat \{path} exited \{intToString code}" else Ok out
-
 readAll : List String -> <Exec> Result String (List String)
 readAll [] = Ok []
 readAll (p :: rest) = match readText p
   Err e => Err e
   Ok t => map (t :: _) (readAll rest)
-
-writeText : String -> String -> <Exec> Result String String
-writeText path text =
-  match boundedVerb "sh" ["-c", "printf '%s' \"$2\" > \"$1\"", "sh", path, text]
-    Err e => Err e
-    Ok (code, _, _) =>
-      if code /= 0 then
-        Err "write \{path} exited \{intToString code}"
-      else
-        Ok path
 
 fmtRun : List String -> <Exec, IO, FileRead> Result String (Int, String, String)
 fmtRun args = boundedVerb (medakaBin ()) (["fmt"] ++ args)
@@ -249,3 +237,100 @@ test "fmt write safety: --stdout and --check are read-only (checks 6a-6b)" =
 
 test "fmt write safety: directory arm matches the file arm (checks 7a-7e)" =
   withScratchDir (dir => dirArm dir)
+
+-- A scratch repo whose `test/pinned_paths.txt` lists pinned.mdk (would change)
+-- and clean.mdk (already formatted); free.mdk is unlisted.
+pinSetup : String -> <Exec, IO, FileRead> Result String PinFiles
+pinSetup dir = match boundedVerb "mkdir" ["-p", "\{dir}/test"]
+  Err e => Err e
+  Ok _ =>
+    map
+      (_ => pinFilesIn dir)
+      (writeEach [
+        ("\{dir}/test/pinned_paths.txt", "pinned.mdk\nclean.mdk\n"),
+        ("\{dir}/pinned.mdk", unformatted),
+        ("\{dir}/clean.mdk", "main = println 1\n"),
+        ("\{dir}/free.mdk", unformatted),
+      ])
+
+-- C1..C3, directory run: pinned.mdk is refused (bytes kept, stderr names it
+-- and test/pinned_paths.sh, exit 1), clean.mdk needs no change, free.mdk is
+-- still rewritten.
+pinnedDirRun : String -> <Exec, IO, FileRead> Expectation
+pinnedDirRun dir = match pinSetup dir
+  Err e => fail "setup: \{e}"
+  Ok (PinFiles p c f) => match readAll [p, c, f]
+    Err e => fail "read before: \{e}"
+    Ok before => match fmtRun ["-w", dir]
+      Err e => fail "could not spawn -w <dir>: \{e}"
+      Ok (code, _, err) => match readAll [p, c, f]
+        Err e => fail "read after: \{e}"
+        Ok after => match (before, after)
+          ([p0, c0, f0], [p1, c1, f1]) =>
+            if code /= 1 then
+              fail "-w <dir> exited \{intToString code}, want 1"
+            else
+              expectAll [
+                expectEqual p0 p1,
+                expectEqual c0 c1,
+                expectTextContainsAll [p, "test/pinned_paths.sh"] err,
+                if f0 /= f1 then
+                  pass
+                else
+                  fail "unlisted free.mdk was not rewritten",
+              ]
+          _ => fail "read: unexpected file count"
+
+-- C1 and C2, single-file run (`fmtOne`): refused with exit 1; a listed file
+-- that is already formatted is not refused.
+pinnedFileRun : String -> <Exec, IO, FileRead> Expectation
+pinnedFileRun dir = match pinSetup dir
+  Err e => fail "setup: \{e}"
+  Ok (PinFiles p c _) => match readText p
+    Err e => fail "read before: \{e}"
+    Ok before => match fmtRun ["-w", p]
+      Err e => fail "could not spawn -w <file>: \{e}"
+      Ok (code, _, err) => match readText p
+        Err e => fail "read after: \{e}"
+        Ok after => match fmtRun ["--write", c]
+          Err e => fail "could not spawn --write clean: \{e}"
+          Ok (code2, out2, err2) =>
+            if code /= 1 then
+              fail "-w <pinned file> exited \{intToString code}, want 1"
+            else
+              expectAll [
+                expectEqual before after,
+                expectTextContainsAll [p, "test/pinned_paths.sh"] err,
+                expectEqual 0 code2,
+                expectEqual "" err2,
+                expectTextContainsAll ["already formatted"] out2,
+              ]
+
+test "fmt write safety: -w <dir> refuses a pinned file, rewrites the rest (C1-C3)" =
+  withScratchDir (dir => pinnedDirRun dir)
+
+test "fmt write safety: -w <file> refuses a pinned file, passes a clean one (C1, C2)" =
+  withScratchDir (dir => pinnedFileRun dir)
+
+-- A directory run whose only file needing formatting is refused must not claim
+-- the tree is formatted; the summary counts the file that was not rewritten.
+pinnedSummaryRun : String -> <Exec, IO, FileRead> Expectation
+pinnedSummaryRun dir = match boundedVerb "mkdir" ["-p", "\{dir}/test"]
+  Err e => fail "setup: \{e}"
+  Ok (code, _, err) if code /= 0 =>
+    fail "setup: mkdir exited \{intToString code}: \{err}"
+  Ok _ => match writeEach [
+    ("\{dir}/test/pinned_paths.txt", "pinned.mdk\n"),
+    ("\{dir}/pinned.mdk", unformatted),
+  ]
+    Err e => fail "setup: \{e}"
+    Ok _ => match fmtRun ["-w", dir]
+      Err e => fail "could not spawn -w <dir>: \{e}"
+      Ok (code, out, _) => expectAll [
+        expectEqual 1 code,
+        expectTextContainsAll ["formatted 0 files", "1 not rewritten"] out,
+        expectFalse (contains "already formatted" out),
+      ]
+
+test "fmt write safety: -w <dir> with a refused file does not say already formatted" =
+  withScratchDir (dir => pinnedSummaryRun dir)
