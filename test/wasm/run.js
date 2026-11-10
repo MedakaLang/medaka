@@ -46,6 +46,13 @@ if (argv[0] === '--profile') {
 const path = argv[0];
 if (!path) { console.error('usage: run.js [--profile <name>] <module.wasm> [bindings.mjs]'); process.exit(2); }
 const bytes = fs.readFileSync(path);
+// The wasm binary magic `\0asm`: a source file or a .wat passed by mistake fails here,
+// before the engine reports it as a framing error.
+const WASM_MAGIC = [0x00, 0x61, 0x73, 0x6d];
+if (bytes.length < 4 || WASM_MAGIC.some((b, i) => bytes[i] !== b)) {
+  console.error(`run.js: ${path} is not a wasm module (bad magic)`);
+  process.exit(2);
+}
 const hostUrl = pathToFileURL(nodePath.join(__dirname, '..', '..', 'playground', 'medaka_host.mjs')).href;
 
 // The file source: Node fs.  A failure's message is the guest's Err text.
