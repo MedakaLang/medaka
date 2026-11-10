@@ -98,11 +98,194 @@ def patch_mut_ptrfree_head_only(src):
 }""", MUT_ATOMIC)
 
 
+PTRFREE_KIND_ATOMIC = """#if GC_VERSION_MAJOR == 8 && GC_VERSION_MINOR == 2
+
+static __thread void **mdk_atomic_freelists;
+
+static __attribute__((noinline)) void *mdk_alloc_atomic_refill(long long n) {
+  size_t size = (size_t)n;
+  mdk_gc_stress_tick();
+  if (size >= MDK_ALLOC_INLINE_LIMIT || !mdk_inline_alloc_ok || mdk_atomic_kind < 0)
+    return GC_malloc_atomic(size);
+  size_t granules = (size + GC_GRANULE_BYTES - 1) / GC_GRANULE_BYTES;
+  if (granules == 0) granules = 1;
+  void **fl = mdk_atomic_freelists;
+  void *r;
+  if (fl == NULL) {
+    fl = GC_malloc_uncollectable(GC_TINY_FREELISTS * sizeof(void *));
+    if (fl == NULL) return GC_malloc_atomic(size);
+    mdk_atomic_freelists = fl;
+  }
+  GC_FAST_MALLOC_GRANS(r, granules, fl, 0, mdk_atomic_kind, GC_malloc_atomic(size),
+                       *(void **)r = 0);
+  return r;
+}
+
+__attribute__((noinline)) void *mdk_alloc_atomic(long long n) {
+  size_t size = (size_t)n;
+  void **fl = mdk_atomic_freelists;
+  if (__builtin_expect(fl != NULL && size < MDK_ALLOC_INLINE_LIMIT, 1)) {
+    void **slot = fl + (size + GC_GRANULE_BYTES - 1) / GC_GRANULE_BYTES;
+    void *r = *slot;
+    if (__builtin_expect((GC_word)r > GC_TINY_FREELISTS + 1, 1)) {
+      void *next = *(void **)r;
+      *slot = next;
+      *(void **)r = 0;
+      GC_PREFETCH_FOR_WRITE(next);
+      GC_reachable_here(next);
+      return r;
+    }
+  }
+  return mdk_alloc_atomic_refill(n);
+}
+
+#else
+void *mdk_alloc_atomic(long long n) {
+  mdk_gc_stress_tick();
+  return GC_malloc_atomic((size_t)n);
+}
+#endif"""
+
+PTRFREE_KIND_INIT = """  mdk_inline_alloc_ok = GC_get_all_interior_pointers() == 0;
+#if GC_VERSION_MAJOR == 8 && GC_VERSION_MINOR == 2
+  mdk_atomic_kind = (int)GC_new_kind(GC_new_free_list(), (GC_word)sizeof(void *) | GC_DS_LENGTH, 0, 0);
+#endif
+"""
+
+
+def patch_ptrfree_kind(src):
+    """Candidate (b) of #5060: pointer-free cells below MDK_ALLOC_INLINE_LIMIT come
+    from per-thread inline free lists of a private kind (GC_new_kind) whose mark
+    descriptor is a GC_DS_LENGTH of one word: the collector traces word 0 (the
+    free-list link while the cell is on a list, a header word or 0 once it is
+    handed out) and never the payload. The list heads sit in an uncollectable
+    block, as mdk_alloc's do, so every cell on a list is reachable. The hit path
+    is mdk_alloc's, word 0 cleared; MDK_GC_STRESS counts refills only."""
+    src = sub(src, "#include <gc/gc_inline.h>\n", "#include <gc/gc_inline.h>\n#include <gc/gc_mark.h>\n")
+    src = sub(src, "static int mdk_inline_alloc_ok = 0;\n",
+              "static int mdk_inline_alloc_ok = 0;\nstatic int mdk_atomic_kind = -1;\n")
+    src = sub(src, "  mdk_inline_alloc_ok = GC_get_all_interior_pointers() == 0;\n", PTRFREE_KIND_INIT)
+    return sub(src, """void *mdk_alloc_atomic(long long n) {
+  mdk_gc_stress_tick();
+  return GC_malloc_atomic((size_t)n);
+}""", PTRFREE_KIND_ATOMIC)
+
+
+def patch_mut_ptrfree_kind_untraced(src):
+    """Seeded unsound runtime: ptrfree_kind with its private kind replaced by
+    GC_I_PTRFREE, so the list link is not traced. Same hit path and the same
+    refill-only MDK_GC_STRESS cadence as ptrfree_kind: the gate going red here is
+    what shows the knob still exercises that arm's retention."""
+    return sub(patch_ptrfree_kind(src), PTRFREE_KIND_INIT.splitlines()[2] + "\n",
+               "  mdk_atomic_kind = GC_I_PTRFREE;\n")
+
+
+PTRFREE_ROOTS_ATOMIC = """#if GC_VERSION_MAJOR == 8 && GC_VERSION_MINOR == 2
+
+static __thread void **mdk_atomic_freelists;
+static void **mdk_atomic_blocks;
+static GC_push_other_roots_proc mdk_prev_push_other_roots;
+
+static void GC_CALLBACK mdk_push_atomic_lists(void) {
+  if (mdk_prev_push_other_roots) mdk_prev_push_other_roots();
+  for (void **b = __atomic_load_n(&mdk_atomic_blocks, __ATOMIC_ACQUIRE); b != NULL;
+       b = (void **)b[GC_TINY_FREELISTS])
+    for (int g = 0; g < GC_TINY_FREELISTS; g++)
+      for (void *p = b[g]; (GC_word)p > GC_TINY_FREELISTS + 1; p = *(void **)p)
+        GC_push_all_eager(p, (char *)p + sizeof(void *));
+}
+
+static __attribute__((noinline)) void *mdk_alloc_atomic_refill(long long n) {
+  size_t size = (size_t)n;
+  mdk_gc_stress_tick();
+  if (size >= MDK_ALLOC_INLINE_LIMIT || !mdk_inline_alloc_ok) return GC_malloc_atomic(size);
+  size_t granules = (size + GC_GRANULE_BYTES - 1) / GC_GRANULE_BYTES;
+  if (granules == 0) granules = 1;
+  void **fl = mdk_atomic_freelists;
+  void *r;
+  if (fl == NULL) {
+    fl = GC_malloc_uncollectable((GC_TINY_FREELISTS + 1) * sizeof(void *));
+    if (fl == NULL) return GC_malloc_atomic(size);
+    void **old = __atomic_load_n(&mdk_atomic_blocks, __ATOMIC_RELAXED);
+    do fl[GC_TINY_FREELISTS] = old;
+    while (!__atomic_compare_exchange_n(&mdk_atomic_blocks, &old, fl, 1, __ATOMIC_RELEASE,
+                                        __ATOMIC_RELAXED));
+    mdk_atomic_freelists = fl;
+  }
+  GC_FAST_MALLOC_GRANS(r, granules, fl, 0, GC_I_PTRFREE, GC_malloc_atomic(size), (void)0);
+  return r;
+}
+
+__attribute__((noinline)) void *mdk_alloc_atomic(long long n) {
+  size_t size = (size_t)n;
+  void **fl = mdk_atomic_freelists;
+  if (__builtin_expect(fl != NULL && size < MDK_ALLOC_INLINE_LIMIT, 1)) {
+    void **slot = fl + (size + GC_GRANULE_BYTES - 1) / GC_GRANULE_BYTES;
+    void *r = *slot;
+    if (__builtin_expect((GC_word)r > GC_TINY_FREELISTS + 1, 1)) {
+      void *next = *(void **)r;
+      *slot = next;
+      GC_PREFETCH_FOR_WRITE(next);
+      return r;
+    }
+  }
+  return mdk_alloc_atomic_refill(n);
+}
+
+#else
+void *mdk_alloc_atomic(long long n) {
+  mdk_gc_stress_tick();
+  return GC_malloc_atomic((size_t)n);
+}
+#endif"""
+
+PTRFREE_ROOTS_INIT = """  mdk_inline_alloc_ok = GC_get_all_interior_pointers() == 0;
+#if GC_VERSION_MAJOR == 8 && GC_VERSION_MINOR == 2
+  mdk_prev_push_other_roots = GC_get_push_other_roots();
+  GC_set_push_other_roots(mdk_push_atomic_lists);
+#endif
+"""
+
+
+def patch_ptrfree_roots(src):
+    """Candidate (c) of #5060: pointer-free cells below MDK_ALLOC_INLINE_LIMIT come
+    from per-thread inline free lists of the ordinary PTRFREE kind. Each thread's
+    list heads sit in an uncollectable block (so every head is marked), and the
+    blocks are chained on a global list that a GC_set_push_other_roots callback
+    walks while the world is stopped, scanning each listed cell's link word with
+    GC_push_all_eager, so every later cell is marked too. The callback chains to
+    the previous one, which pushes the thread stacks. The hit path is mdk_alloc's
+    without the word-0 clear: the popped cell keeps its link until the caller
+    overwrites it, so a thread stopped between the pop's two steps still leaves
+    every list cell reachable from its slot. MDK_GC_STRESS counts refills only."""
+    src = sub(src, "#include <gc/gc_inline.h>\n", "#include <gc/gc_inline.h>\n#include <gc/gc_mark.h>\n")
+    src = sub(src, """void *mdk_alloc_atomic(long long n) {
+  mdk_gc_stress_tick();
+  return GC_malloc_atomic((size_t)n);
+}""", PTRFREE_ROOTS_ATOMIC)
+    src = sub(src, "static void mdk_gc_warn(char *msg, GC_word arg);\n",
+              "static void mdk_gc_warn(char *msg, GC_word arg);\n"
+              "#if GC_VERSION_MAJOR == 8 && GC_VERSION_MINOR == 2\n"
+              "static GC_push_other_roots_proc mdk_prev_push_other_roots;\n"
+              "static void GC_CALLBACK mdk_push_atomic_lists(void);\n#endif\n")
+    src = sub(src, "static GC_push_other_roots_proc mdk_prev_push_other_roots;\n\nstatic void GC_CALLBACK",
+              "\nstatic void GC_CALLBACK")
+    return sub(src, "  mdk_inline_alloc_ok = GC_get_all_interior_pointers() == 0;\n", PTRFREE_ROOTS_INIT)
+
+
+def patch_mut_ptrfree_roots_unpushed(src):
+    """Seeded unsound runtime: ptrfree_roots without its push-other-roots callback,
+    so only each list's head is marked (from the uncollectable block). Same hit path
+    and refill-only MDK_GC_STRESS cadence: the gate going red here is what shows
+    the knob still exercises that arm's retention."""
+    return sub(patch_ptrfree_roots(src), "  GC_set_push_other_roots(mdk_push_atomic_lists);\n", "")
+
+
 def registry():
     return {k[len("patch_"):]: v for k, v in globals().items() if k.startswith("patch_")}
 
 
-def build(wt, out, arm, patch, jobs):
+def build(wt, out, arm, patch, jobs, progs_only=False):
     root = out / arm / "root"
     if root.exists():
         shutil.rmtree(root)
@@ -116,7 +299,8 @@ def build(wt, out, arm, patch, jobs):
                MEDAKA_CODEGEN_JOBS=str(jobs), GC_MARKERS="1")
     progs = out / arm / "progs"
     progs.mkdir(exist_ok=True)
-    jobs_ = [(wt / COMPILER_ENTRY, out / arm / "medaka"), (wt / EMITTER_ENTRY, out / arm / "medaka_emitter")]
+    jobs_ = [] if progs_only else [(wt / COMPILER_ENTRY, out / arm / "medaka"),
+                                   (wt / EMITTER_ENTRY, out / arm / "medaka_emitter")]
     src_dir = out / arm / "src"
     src_dir.mkdir(exist_ok=True)
     for p in sorted((HERE / "workloads").glob("*.mdk.txt")):
@@ -138,6 +322,8 @@ def main():
     ap.add_argument("--work")
     ap.add_argument("--jobs", default="4", help="MEDAKA_CODEGEN_JOBS for the builds")
     ap.add_argument("--list", action="store_true")
+    ap.add_argument("--progs-only", action="store_true",
+                    help="build the root and the workload programs, not the compiler or emitter")
     ap.add_argument("arms", nargs="*", default=["preflip", "base"])
     a = ap.parse_args()
     if a.list:
@@ -150,7 +336,7 @@ def main():
             ap.error("unknown arm %r (have: %s)" % (arm, ", ".join(sorted(reg))))
     wt, out = pathlib.Path(a.root).resolve(), pathlib.Path(a.work).resolve()
     for arm in a.arms:
-        build(wt, out, arm, reg[arm], a.jobs)
+        build(wt, out, arm, reg[arm], a.jobs, a.progs_only)
 
 
 main()

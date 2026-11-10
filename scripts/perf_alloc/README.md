@@ -22,7 +22,9 @@ python3 scripts/perf_alloc/arms.py --root /abs/tree --work /abs/empty/scratch pr
 python3 scripts/perf_alloc/measure.py --root /abs/tree --work /abs/empty/scratch --rounds 3 base nopad
 ```
 
-The first arm named is the reference. A full build of three arms is a few minutes; a 3-round
+`--progs-only` builds an arm's root and its workload programs but not its compiler or emitter:
+enough for the program workloads and for pointing the stress gate at the arm. The first arm named
+is the reference. A full build of three arms is a few minutes; a 3-round
 measurement of the five workloads is about 15 minutes. On the shared box prefix with `nice` and set
 `MEDAKA_CODEGEN_JOBS` (`arms.py --jobs`, default 4).
 
@@ -34,6 +36,11 @@ one `test/diff_compiler_gc_stress.sh` is shown red against:
 MEDAKA_ROOT=/abs/scratch/mut_ptrfree_head_only/root MEDAKA_BIN=/abs/tree/medaka \
   sh test/diff_compiler_gc_stress.sh
 ```
+
+`ptrfree_kind` and `ptrfree_roots` are the two inline pointer-free allocators of #5060 (a private
+kind tracing word 0, and PTRFREE lists marked from a push-other-roots callback); each has a
+refill-cadence mutant, `mut_ptrfree_kind_untraced` and `mut_ptrfree_roots_unpushed`, that the gate
+must show red. The comparison is `archive/perf/2026-11-10-ptrfree-design.2xItWz/REPORT.md`.
 
 ## Workloads (fixed)
 
