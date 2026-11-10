@@ -1,5 +1,5 @@
 # META
-source_lines=14656
+source_lines=14655
 stages=DESUGAR,MARK
 # SOURCE
 import backend.package_identity.{IdentityPlan(..), IdentityDefect, packSite}
@@ -19,7 +19,7 @@ import types.symbol_origins as SO
 import backend.llvm_symbol_names as LN
 import support.symbol_encoding.{encodeComponent}
 import support.symbol_encoding.{encodePair}
-import ir.core_walk.{patBinders}
+import ir.core_walk.{guardBinders, patBinders}
 import backend.trmc_analysis.{TrmcVerdicts, isTrmcFn, isTrmcImpl}
 -- Core IR -> textual LLVM IR, the native backend (STAGE2-DESIGN.md §2.4).  It
 -- emits text and shells out to clang; there is no llc/opt step and no C++
@@ -284,7 +284,6 @@ import list.{zip}
 import backend.emit_support.{
   bindNameMap,
   moduleInitBinds,
-  guardVars,
   ftPrefix,
   ftLabelOf,
   labelFallthrough,
@@ -10321,7 +10320,7 @@ orBound e env x = match omLookup x env
 -- The variables arm [owner]'s pattern and guards bind, in binding order.
 orOwnerVars : List CArm -> Int -> List String
 orOwnerVars arms owner = match nthArm arms owner
-  Some (CArm pat guards _) => patBinders pat ++ flatMap guardVars guards
+  Some (CArm pat guards _) => patBinders pat ++ flatMap guardBinders guards
   _ => []
 
 -- [joins] with the edge added to [owner]'s block, opening the block on its first
@@ -14669,7 +14668,7 @@ runtimeName e symbol = optionOr "" (externRuntimeKey e.externFacts symbol)
 (DUse false (UseAlias ("backend" "llvm_symbol_names") "LN"))
 (DUse false (UseGroup ("support" "symbol_encoding") ((mem "encodeComponent" false))))
 (DUse false (UseGroup ("support" "symbol_encoding") ((mem "encodePair" false))))
-(DUse false (UseGroup ("ir" "core_walk") ((mem "patBinders" false))))
+(DUse false (UseGroup ("ir" "core_walk") ((mem "guardBinders" false) (mem "patBinders" false))))
 (DUse false (UseGroup ("backend" "trmc_analysis") ((mem "TrmcVerdicts" false) (mem "isTrmcFn" false) (mem "isTrmcImpl" false))))
 (DUse false (UseGroup ("types" "extern_source") ((mem "ExternBindingKind" true))))
 (DUse false (UseGroup ("backend" "extern_requirements") ((mem "ExternRequirements" false) (mem "requirementFacts" false))))
@@ -14696,7 +14695,7 @@ runtimeName e symbol = optionOr "" (externRuntimeKey e.externFacts symbol)
 (DUse false (UseGroup ("backend" "global_plan") ((mem "ModuleInit" true) (mem "initialisedModules" false))))
 (DUse false (UseGroup ("backend" "emit_plan") ((mem "EmitPlan" true) (mem "MethodSlot" true) (mem "MethodTables" true) (mem "InstanceTable" true) (mem "SlotCallee" true) (mem "interfaceSlots" false) (mem "lookupMethodResult" false) (mem "planEntryMainIsUnit" false) (mem "planEntryMainIsFloat" false))))
 (DUse false (UseGroup ("list") ((mem "zip" false))))
-(DUse false (UseGroup ("backend" "emit_support") ((mem "bindNameMap" false) (mem "moduleInitBinds" false) (mem "guardVars" false) (mem "ftPrefix" false) (mem "ftLabelOf" false) (mem "labelFallthrough" false) (mem "rngBound" false) (mem "appParts" false) (mem "isExactCall" false) (mem "isTailCall" false) (mem "implEntryDeclaredArity" false) (mem "nthArm" false) (mem "bindingOrigin" false))))
+(DUse false (UseGroup ("backend" "emit_support") ((mem "bindNameMap" false) (mem "moduleInitBinds" false) (mem "ftPrefix" false) (mem "ftLabelOf" false) (mem "labelFallthrough" false) (mem "rngBound" false) (mem "appParts" false) (mem "isExactCall" false) (mem "isTailCall" false) (mem "implEntryDeclaredArity" false) (mem "nthArm" false) (mem "bindingOrigin" false))))
 (DData Private "GapMode" () ((variant "Strict" (ConPos)) (variant "Record" (ConPos))) ())
 (DTypeSig false "isFallthroughVar" (TyFun (TyCon "String") (TyCon "Bool")))
 (DFunDef false "isFallthroughVar" ((PVar "x")) (EBinOp "||" (EBinOp "==" (EVar "x") (EVar "fallthroughName")) (EApp (EApp (EVar "startsWith") (EVar "ftPrefix")) (EVar "x"))))
@@ -16372,7 +16371,7 @@ runtimeName e symbol = optionOr "" (externRuntimeKey e.externFacts symbol)
 (DTypeSig false "orBound" (TyFun (TyCon "Emit") (TyFun (TyApp (TyCon "OrdMap") (TyTuple (TyCon "String") (TyCon "LTy"))) (TyFun (TyCon "String") (TyTuple (TyCon "String") (TyCon "LTy"))))))
 (DFunDef false "orBound" ((PVar "e") (PVar "env") (PVar "x")) (EMatch (EApp (EApp (EVar "omLookup") (EVar "x")) (EVar "env")) (arm (PCon "Some" (PVar "b")) () (EVar "b")) (arm (PCon "None") () (EBlock (DoExpr (EApp (EApp (EVar "gapU") (EVar "e")) (EBinOp "++" (EBinOp "++" (ELit (LString "or-pattern candidate leaves `")) (EApp (EVar "$core.display") (EVar "x"))) (ELit (LString "` unbound"))))) (DoExpr (ETuple (ELit (LString "0")) (EVar "LTUnknown")))))))
 (DTypeSig false "orOwnerVars" (TyFun (TyApp (TyCon "List") (TyCon "CArm")) (TyFun (TyCon "Int") (TyApp (TyCon "List") (TyCon "String")))))
-(DFunDef false "orOwnerVars" ((PVar "arms") (PVar "owner")) (EMatch (EApp (EApp (EVar "nthArm") (EVar "arms")) (EVar "owner")) (arm (PCon "Some" (PCon "CArm" (PVar "pat") (PVar "guards") PWild)) () (EBinOp "++" (EApp (EVar "patBinders") (EVar "pat")) (EApp (EApp (EVar "flatMap") (EVar "guardVars")) (EVar "guards")))) (arm PWild () (EListLit))))
+(DFunDef false "orOwnerVars" ((PVar "arms") (PVar "owner")) (EMatch (EApp (EApp (EVar "nthArm") (EVar "arms")) (EVar "owner")) (arm (PCon "Some" (PCon "CArm" (PVar "pat") (PVar "guards") PWild)) () (EBinOp "++" (EApp (EVar "patBinders") (EVar "pat")) (EApp (EApp (EVar "flatMap") (EVar "guardBinders")) (EVar "guards")))) (arm PWild () (EListLit))))
 (DTypeSig false "addOrEdge" (TyFun (TyCon "Emit") (TyFun (TyApp (TyCon "List") (TyCon "OrJoin")) (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "LTy"))) (TyFun (TyApp (TyCon "OrdMap") (TyTuple (TyCon "String") (TyCon "LTy"))) (TyFun (TyCon "CExpr") (TyFun (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String"))) (TyTuple (TyApp (TyCon "List") (TyCon "OrJoin")) (TyCon "String")))))))))))
 (DFunDef false "addOrEdge" ((PVar "e") (PVar "js0") (PVar "owner") (PVar "names") (PVar "bound") (PVar "env") (PVar "body") (PVar "edge")) (ELetGroup ((lgb "go" (clause ((PList)) (EBlock (DoLet false false (PVar "label") (EBinOp "++" (ELit (LString "orjoin")) (EApp (EVar "intToString") (EApp (EVar "freshLocal") (EVar "e"))))) (DoLet false false (PVar "j") (ERecordCreate "OrJoin" ((fa "ojOwner" (EVar "owner")) (fa "ojLabel" (EVar "label")) (fa "ojNames" (EVar "names")) (fa "ojTys" (EApp (EApp (EVar "map") (EVar "snd")) (EVar "bound"))) (fa "ojEnv" (EVar "env")) (fa "ojBody" (EVar "body")) (fa "ojEdges" (EListLit (EVar "edge")))))) (DoExpr (ETuple (EListLit (EVar "j")) (EVar "label"))))) (clause ((PCons (PVar "j") (PVar "rest"))) (EIf (EBinOp "==" (EFieldAccess (EVar "j") "ojOwner") (EVar "owner")) (ETuple (EBinOp "::" (ERecordUpdate (EVar "j") ((fa "ojEdges" (EBinOp "::" (EVar "edge") (EFieldAccess (EVar "j") "ojEdges"))))) (EVar "rest")) (EFieldAccess (EVar "j") "ojLabel")) (EIf (EVar "otherwise") (EBlock (DoLet false false (PTuple (PVar "rest2") (PVar "label")) (EApp (EVar "go") (EVar "rest"))) (DoExpr (ETuple (EBinOp "::" (EVar "j") (EVar "rest2")) (EVar "label")))) (EApp (EVar "__fallthrough__") (ELit LUnit))))))) (EApp (EVar "go") (EVar "js0"))))
 (DTypeSig false "emitOrJoin" (TyFun (TyCon "Emit") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Ref") (TyCon "LTy")) (TyFun (TyCon "OrJoin") (TyCon "Unit")))))))
@@ -17159,7 +17158,7 @@ runtimeName e symbol = optionOr "" (externRuntimeKey e.externFacts symbol)
 (DUse false (UseAlias ("backend" "llvm_symbol_names") "LN"))
 (DUse false (UseGroup ("support" "symbol_encoding") ((mem "encodeComponent" false))))
 (DUse false (UseGroup ("support" "symbol_encoding") ((mem "encodePair" false))))
-(DUse false (UseGroup ("ir" "core_walk") ((mem "patBinders" false))))
+(DUse false (UseGroup ("ir" "core_walk") ((mem "guardBinders" false) (mem "patBinders" false))))
 (DUse false (UseGroup ("backend" "trmc_analysis") ((mem "TrmcVerdicts" false) (mem "isTrmcFn" false) (mem "isTrmcImpl" false))))
 (DUse false (UseGroup ("types" "extern_source") ((mem "ExternBindingKind" true))))
 (DUse false (UseGroup ("backend" "extern_requirements") ((mem "ExternRequirements" false) (mem "requirementFacts" false))))
@@ -17186,7 +17185,7 @@ runtimeName e symbol = optionOr "" (externRuntimeKey e.externFacts symbol)
 (DUse false (UseGroup ("backend" "global_plan") ((mem "ModuleInit" true) (mem "initialisedModules" false))))
 (DUse false (UseGroup ("backend" "emit_plan") ((mem "EmitPlan" true) (mem "MethodSlot" true) (mem "MethodTables" true) (mem "InstanceTable" true) (mem "SlotCallee" true) (mem "interfaceSlots" false) (mem "lookupMethodResult" false) (mem "planEntryMainIsUnit" false) (mem "planEntryMainIsFloat" false))))
 (DUse false (UseGroup ("list") ((mem "zip" false))))
-(DUse false (UseGroup ("backend" "emit_support") ((mem "bindNameMap" false) (mem "moduleInitBinds" false) (mem "guardVars" false) (mem "ftPrefix" false) (mem "ftLabelOf" false) (mem "labelFallthrough" false) (mem "rngBound" false) (mem "appParts" false) (mem "isExactCall" false) (mem "isTailCall" false) (mem "implEntryDeclaredArity" false) (mem "nthArm" false) (mem "bindingOrigin" false))))
+(DUse false (UseGroup ("backend" "emit_support") ((mem "bindNameMap" false) (mem "moduleInitBinds" false) (mem "ftPrefix" false) (mem "ftLabelOf" false) (mem "labelFallthrough" false) (mem "rngBound" false) (mem "appParts" false) (mem "isExactCall" false) (mem "isTailCall" false) (mem "implEntryDeclaredArity" false) (mem "nthArm" false) (mem "bindingOrigin" false))))
 (DData Private "GapMode" () ((variant "Strict" (ConPos)) (variant "Record" (ConPos))) ())
 (DTypeSig false "isFallthroughVar" (TyFun (TyCon "String") (TyCon "Bool")))
 (DFunDef false "isFallthroughVar" ((PVar "x")) (EBinOp "||" (EBinOp "==" (EVar "x") (EVar "fallthroughName")) (EApp (EApp (EVar "startsWith") (EVar "ftPrefix")) (EVar "x"))))
@@ -18862,7 +18861,7 @@ runtimeName e symbol = optionOr "" (externRuntimeKey e.externFacts symbol)
 (DTypeSig false "orBound" (TyFun (TyCon "Emit") (TyFun (TyApp (TyCon "OrdMap") (TyTuple (TyCon "String") (TyCon "LTy"))) (TyFun (TyCon "String") (TyTuple (TyCon "String") (TyCon "LTy"))))))
 (DFunDef false "orBound" ((PVar "e") (PVar "env") (PVar "x")) (EMatch (EApp (EApp (EVar "omLookup") (EVar "x")) (EVar "env")) (arm (PCon "Some" (PVar "b")) () (EVar "b")) (arm (PCon "None") () (EBlock (DoExpr (EApp (EApp (EVar "gapU") (EVar "e")) (EBinOp "++" (EBinOp "++" (ELit (LString "or-pattern candidate leaves `")) (EApp (EVar "$core.display") (EVar "x"))) (ELit (LString "` unbound"))))) (DoExpr (ETuple (ELit (LString "0")) (EVar "LTUnknown")))))))
 (DTypeSig false "orOwnerVars" (TyFun (TyApp (TyCon "List") (TyCon "CArm")) (TyFun (TyCon "Int") (TyApp (TyCon "List") (TyCon "String")))))
-(DFunDef false "orOwnerVars" ((PVar "arms") (PVar "owner")) (EMatch (EApp (EApp (EVar "nthArm") (EVar "arms")) (EVar "owner")) (arm (PCon "Some" (PCon "CArm" (PVar "pat") (PVar "guards") PWild)) () (EBinOp "++" (EApp (EVar "patBinders") (EVar "pat")) (EApp (EApp (EDictApp "flatMap") (EVar "guardVars")) (EVar "guards")))) (arm PWild () (EListLit))))
+(DFunDef false "orOwnerVars" ((PVar "arms") (PVar "owner")) (EMatch (EApp (EApp (EVar "nthArm") (EVar "arms")) (EVar "owner")) (arm (PCon "Some" (PCon "CArm" (PVar "pat") (PVar "guards") PWild)) () (EBinOp "++" (EApp (EVar "patBinders") (EVar "pat")) (EApp (EApp (EDictApp "flatMap") (EVar "guardBinders")) (EVar "guards")))) (arm PWild () (EListLit))))
 (DTypeSig false "addOrEdge" (TyFun (TyCon "Emit") (TyFun (TyApp (TyCon "List") (TyCon "OrJoin")) (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "LTy"))) (TyFun (TyApp (TyCon "OrdMap") (TyTuple (TyCon "String") (TyCon "LTy"))) (TyFun (TyCon "CExpr") (TyFun (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String"))) (TyTuple (TyApp (TyCon "List") (TyCon "OrJoin")) (TyCon "String")))))))))))
 (DFunDef false "addOrEdge" ((PVar "e") (PVar "js0") (PVar "owner") (PVar "names") (PVar "bound") (PVar "env") (PVar "body") (PVar "edge")) (ELetGroup ((lgb "go" (clause ((PList)) (EBlock (DoLet false false (PVar "label") (EBinOp "++" (ELit (LString "orjoin")) (EApp (EVar "intToString") (EApp (EVar "freshLocal") (EVar "e"))))) (DoLet false false (PVar "j") (ERecordCreate "OrJoin" ((fa "ojOwner" (EVar "owner")) (fa "ojLabel" (EVar "label")) (fa "ojNames" (EVar "names")) (fa "ojTys" (EApp (EApp (EMethodRef "map") (EVar "snd")) (EVar "bound"))) (fa "ojEnv" (EVar "env")) (fa "ojBody" (EVar "body")) (fa "ojEdges" (EListLit (EVar "edge")))))) (DoExpr (ETuple (EListLit (EVar "j")) (EVar "label"))))) (clause ((PCons (PVar "j") (PVar "rest"))) (EIf (EBinOp "==" (EFieldAccess (EVar "j") "ojOwner") (EVar "owner")) (ETuple (EBinOp "::" (ERecordUpdate (EVar "j") ((fa "ojEdges" (EBinOp "::" (EVar "edge") (EFieldAccess (EVar "j") "ojEdges"))))) (EVar "rest")) (EFieldAccess (EVar "j") "ojLabel")) (EIf (EVar "otherwise") (EBlock (DoLet false false (PTuple (PVar "rest2") (PVar "label")) (EApp (EVar "go") (EVar "rest"))) (DoExpr (ETuple (EBinOp "::" (EVar "j") (EVar "rest2")) (EVar "label")))) (EApp (EVar "__fallthrough__") (ELit LUnit))))))) (EApp (EVar "go") (EVar "js0"))))
 (DTypeSig false "emitOrJoin" (TyFun (TyCon "Emit") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Ref") (TyCon "LTy")) (TyFun (TyCon "OrJoin") (TyCon "Unit")))))))

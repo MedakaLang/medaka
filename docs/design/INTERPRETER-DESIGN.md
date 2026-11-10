@@ -94,6 +94,41 @@ The BCO has a serialised form so that it can be cached on disk later (GHC added 
 bytecode objects in 2025 for exactly this). V2 to V5 keep BCOs in memory; the cache is a
 V6 measurement, not a commitment (§11, D5).
 
+#### BCO binary framing
+
+`backend.bc_object` defines format version 1. The envelope is `MDKB`, followed by
+little-endian u32 format, ISA and native-ABI versions, a length-prefixed UTF-8 module
+identity, counted constant/reference/function/source-site tables, and an optional
+initializer function index. Strings and code blobs have u32 byte lengths; table counts
+and indices are u32. Variant tags are one byte. No process pointer is serialized.
+
+Numeric constants carry a representation kind and eight little-endian payload bytes.
+These are source-value bits, not tagged runtime words: signed integers use two's
+complement, and floats retain their exact IEEE bits, including signed zero and NaN
+payloads. Text, Unicode scalar, boolean and unit constants have distinct variants.
+Constructor constants index symbolic references. Switch constants contain ordered
+constant-index/byte-target pairs and an explicit default byte target.
+
+The unified reference table distinguishes local bytecode functions, native functions,
+runtime extern catalog names, type and constructor identities, dictionary identities
+with prerequisite references, dictionary definitions with ordered method-function,
+super-dictionary and required-dictionary reference lists, and global definitions/imports. Imported identities are
+module-qualified. Dictionary keys are canonical interface and instance identities,
+not bare method names. Function records carry a name, argument-prefix size, local-slot
+count, capture count and code bytes. Captures occupy a separate flat closure vector.
+Source sites are either an explicit no-location variant or a UTF-8 file, one-based
+line and zero-based column (the Core location convention). Synthetic traps index a
+no-location row. Method slots follow the canonical interface layout; dictionary
+definitions retain slot and witness partitions so VM-defined impls can be linked.
+
+The codec validates framing, tags, UTF-8, scalar spelling, frame-prefix shape and
+complete consumption. Counts are bounded by the remaining input before list creation.
+It preserves ISA/ABI identities for the consumer to check. It does **not** certify
+executability: instruction decoding, table bounds and kinds, numeric representation
+ranges, per-function switch destinations, control-flow stack consistency and linker
+identity resolution belong to subsequent consumers. A pooled switch must be validated
+against every function that uses it. Format changes require a version change.
+
 ### 3.2 The machine
 
 A **stack machine** over tagged words, the shape of GHC's `interpretBCO` and OCaml's ZAM.
@@ -124,6 +159,48 @@ it is declined for the first version and can be revisited with numbers (§11, D4
 - **Panics** print and exit as today; there is no unwinding on either engine.
 - **Async** imposes nothing: the scheduler is pure Medaka over a `poll` extern
   (`docs/design/ASYNC-RUNTIME-DESIGN.md` R1), so the VM only needs closures and externs.
+
+### 3.2.1 Instruction encoding
+
+`compiler/backend/bc_isa.mdk` owns the initial instruction table and renders
+`runtime/vm/opcodes.h`. This defines the wire format and stack effects; execution
+belongs to the later VM loop. The format has its own version, independent of the
+native closure ABI. Changing an existing ordinal or its operand interpretation
+requires changing that version.
+
+An instruction is one opcode byte followed by zero or more unsigned, four-byte,
+little-endian operands. Each row names the operand kinds. Slot, function, global,
+extern, constant and site operands index their respective BCO tables; a constant
+can hold a full-width integer, float, string, constructor header or switch table.
+Counts and field ordinals are also u32. Primitive representation operands use the
+generated `MDK_BC_KIND_*` enumeration. No host pointer occurs in an instruction.
+
+Branch targets are absolute byte offsets at instruction starts. The encoder and
+decoder reject unknown opcodes, wrong operand counts, out-of-range operands,
+truncated operands and targets outside that set (including the end of the stream).
+BCO validation must additionally check table indices, switch-table targets, slot
+bounds, operation/representation compatibility and control-flow stack heights.
+The byte decoder alone does not certify an executable object.
+
+Stack operands are evaluated and pushed left to right. Rows record consumption
+and production separately. `Counted i base` consumes the count in operand `i`
+plus `base`: indirect calls consume the closure below their arguments, whereas
+known-function calls name the function in an operand. Ordinary calls produce one
+word on return; tail transfers and returns terminate the current frame. Partial
+and over-application counts describe supplied arguments, with function arity
+coming from the function table. Dynamic tail application must replace the frame
+even when it encounters a PAP or over-application.
+
+Tests consume one subject and produce a Boolean; a conditional branch consumes
+that Boolean. A header switch consumes its subject and dispatches through its
+constant-pool table. The emitter retains any subject needed for field extraction
+in a slot. `FIELD_UPDATE` copies a cell with one field replaced;
+`VARIANT_CHECK` preserves its subject after checking the expected header, before
+updates. `MATCH_FAIL` and `LET_REFUTED` carry distinct trap meanings. Checked
+arithmetic rows carry a source-site index; their VM implementation must preserve
+the native overflow and division checks. `ARRAY_MAKE_WITH` has a two-word input
+and one-word result but requires a resumable callback continuation, not a C loop
+that recursively invokes the VM.
 
 ### 3.3 Closures: the GHCi rule
 
@@ -272,7 +349,7 @@ Planned files are named without extensions; they do not exist yet.
 | module | layer | owns | may import | precedent | tests |
 |---|---|---|---|---|---|
 | `backend/bc_isa` | backend, leaf | the instruction set as data: opcode rows (name, ordinal, operand shape, stack effect); renders the generated C opcode header | `support/` | OCaml `bytecomp/instruct.ml` + generated `instruct.h`; GHC `GHC.ByteCode.Instr` | ordinals unique, encoding round-trips, header text equals the checked-in file |
-| `backend/bc_frames` | backend | frame layout per function: consumes the dormant `Addr` (frame, slot), computes slot counts and capture lists (flat closure conversion) | `ir/core_ir`, `support/` | GHC `StgToByteCode`'s `BCEnv`; OCaml `bytegen` stack discipline | slot assignment on nested lets, lambdas, letrec groups, or-patterns |
+| `backend/bc_frames` | backend | resolves the final Core tree into local/capture/global reads, frame slots and flat closure captures | `ir/core_ir`, `ir/core_walk`, stdlib collections | GHC `StgToByteCode`'s `BCEnv`; OCaml `bytegen` stack discipline | nested lets, shadowing, transitive captures, recursive cells, guards and shared or-pattern bodies |
 | `backend/bc_emit` | backend | Core IR + Plan to instructions: expressions, calls by `CallMode`, decision trees, prims, extern references | `bc_isa`, `bc_frames`, `bc_object`, `ir/`, `emit_plan`, `extern_catalog` | GHC `GHC.StgToByteCode`; OCaml `bytegen.ml` | per-construct emission goldens; every `CExpr` arm covered (`[T-GLOBAL-TABLE]`) |
 | `backend/bc_object` | backend, leaf | the BCO: constant pool, code, reference table; encode and decode | `support/` | GHC `GHC.ByteCode.Asm`/`Types`; OCaml `emitcode.ml` | round-trip, malformed input refused with a located fault |
 | `backend/package_plan` | backend | the package facts: export set, symbol-table rows, type-id and site ranges, module initialisation order; a Plan extension, one producer | `ir/`, `emit_plan`, `global_plan` | rustc crate metadata; OCaml `.cmx` export info | ranges disjoint, exports closed over references |
@@ -283,6 +360,30 @@ Planned files are named without extensions; they do not exist yet.
 | `tools/repl_session` | tools | the session as a value: ordered input modules, bindings, `it`, redefinition rules (§8) | `driver/`, `backend/bc_*` | GHCi `GHC.Runtime.Eval`; Scala's per-line wrapper objects | shadowing, instance redefinition refused, `it` |
 | `tools/repl` | tools | commands, prompt, multi-line reading, rendering; rewritten over `repl_session` | `repl_session` | GHCi `GHCi.UI` | command parsing, the six open REPL issues as pinned cases |
 | `entries/vm_main`, `entries/vm_modules_main` | entries | thin probes: argv, one pipeline call, print | — | the `eval_*_main` probes | driven by the gates |
+
+`bc_frames.layoutFunction` plans one coalesced function's clauses after Core
+optimization. Its result owns the annotated tree that bytecode emission consumes;
+the input Core is unchanged. Existing `Addr` values are deliberately ignored:
+typed lowering emits `AGlobal` for local reads too, and inlining/lifting changes
+scope without recomputing frontend addresses. The dormant evaluator address path
+therefore stays separate until the evaluator replacement.
+
+Every clause shares an incoming-argument prefix, including wildcard and structured
+parameters. Pattern binders receive distinct local slots after that prefix.
+Function identities are relative to one `layoutFunction` result. Capture identity
+is the owning function and local slot, not a spelling or a possibly synthetic
+`BinderId`. A child that reads a grandparent binding causes intermediate closures
+to forward it. Recursive lets and every let-group binding use shared cells;
+closures capture those cells, while reads dereference them. Nullary single-clause
+group values remain eager initializers in the enclosing frame.
+
+Node children have explicit structural roles. A consumer walks those children and
+their attached reads/binders, rather than independently walking the source tree
+and trying to align a second traversal. Pattern alternatives reuse their owner's
+pattern and guard slots by name, and the shared body is represented once. A
+statement assignment creates a subsequent lexical binding, preserving captures
+made before it. The pass reuses `core_walk.patBinders` for pattern-name semantics;
+dictionary routes contribute lexical reads through `core_ir.givenNames`.
 
 `bc_emit` is the module most likely to grow. Its named split points, to be taken before it
 crosses the A8 line: decision-tree emission to `bc_emit_match`, dictionary and impl

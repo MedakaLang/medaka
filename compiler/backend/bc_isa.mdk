@@ -1,0 +1,338 @@
+import array as A
+import bytes as B
+import bytebuilder as BB
+import byteparser as BP
+import map as M
+import list.{reverse, zip}
+
+-- Instructions use one opcode byte followed by unsigned little-endian u32
+-- operands. Literals live in the constant pool, including full-width words.
+-- Targets are absolute byte offsets into this stream, at instruction starts.
+public export data OperandKind =
+  | Slot
+  | Count
+  | Constant
+  | Function
+  | Global
+  | Extern
+  | Target
+  | Site
+  | Field
+  | ValueKind
+  deriving (Eq, Debug)
+
+public export data StackUse = Fixed Int | Counted Int Int deriving (Eq, Debug)
+public export data Flow =
+  | Next
+  | Jump
+  | Branch
+  | Return
+  | Tail
+  | Trap
+  | Dispatch
+  deriving (Eq, Debug)
+
+public export data OpcodeRow = OpcodeRow {
+  ordinal : Int,
+  name : String,
+  operands : List OperandKind,
+  consumes : StackUse,
+  produces : Int,
+  flow : Flow,
+  inlineExtern : Option String,
+}
+
+public export data Instruction = Instruction Int (List Int) deriving (Eq, Debug)
+public export data DecodeFault =
+  | UnknownOpcode Int Int
+  | OperandCount Int Int Int
+  | OperandRange Int Int Int
+  | TruncatedOperand Int
+  | InvalidTarget Int Int
+  deriving (Eq, Debug, Display)
+
+export
+isaVersion : Int
+isaVersion = 1
+
+-- Value-kind ordinals select representations, not source-level type IDs.
+export
+valueKinds : List String
+valueKinds = [
+  "INT", "FLOAT", "U8", "U16", "U32", "U64", "I32", "I64", "CHAR", "BOOL",
+  "STRING", "UNIT"
+]
+
+-- Counted's first field is a zero-based operand index; its second field is
+-- an additional pop count (the closure of an indirect application, for example).
+row : Int ->
+  String ->
+  List OperandKind ->
+  StackUse ->
+  Int ->
+  Flow ->
+  Option String ->
+  OpcodeRow
+row ordinal name operands consumes produces flow inlineExtern = OpcodeRow {
+  ordinal = ordinal,
+  name = name,
+  operands = operands,
+  consumes = consumes,
+  produces = produces,
+  flow = flow,
+  inlineExtern = inlineExtern,
+}
+
+export
+opcodeRows : List OpcodeRow
+opcodeRows = [
+  row 0 "CONST" [Constant] (Fixed 0) 1 Next None,
+  row 1 "LOAD_SLOT" [Slot] (Fixed 0) 1 Next None,
+  row 2 "STORE_SLOT" [Slot] (Fixed 1) 0 Next None,
+  row 3 "DROP" [] (Fixed 1) 0 Next None,
+  row 4 "DUP" [] (Fixed 1) 2 Next None,
+  row 5 "GLOBAL_GET" [Global] (Fixed 0) 1 Next None,
+  row 6 "GLOBAL_INIT" [Global] (Fixed 1) 0 Next None,
+  row 7 "CLOSURE" [Function, Count] (Counted 1 0) 1 Next None,
+  row 8 "CELL_NEW" [] (Fixed 0) 1 Next None,
+  row 9 "CELL_GET" [] (Fixed 1) 1 Next None,
+  row 10 "CELL_SET" [] (Fixed 2) 0 Next None,
+  row 11 "CONSTRUCTOR" [Constant, Count] (Counted 1 0) 1 Next None,
+  row 12 "TUPLE" [Count] (Counted 0 0) 1 Next None,
+  row 13 "CONS" [] (Fixed 2) 1 Next None,
+  row 14 "NIL" [] (Fixed 0) 1 Next None,
+  row 15 "ARRAY" [Count] (Counted 0 0) 1 Next None,
+  row 16 "FIELD_GET" [Field] (Fixed 1) 1 Next None,
+  row 17 "FIELD_UPDATE" [Field] (Fixed 2) 1 Next None,
+  row 18 "VARIANT_CHECK" [Constant, Site] (Fixed 1) 1 Next None,
+  row 19 "JUMP" [Target] (Fixed 0) 0 Jump None,
+  row 20 "BRANCH_FALSE" [Target] (Fixed 1) 0 Branch None,
+  row 21 "TEST_TAG" [Constant] (Fixed 1) 1 Next None,
+  row 22 "TEST_LITERAL" [Constant] (Fixed 1) 1 Next None,
+  row 23 "TEST_TUPLE" [Count] (Fixed 1) 1 Next None,
+  row 24 "TEST_CONS" [] (Fixed 1) 1 Next None,
+  row 25 "TEST_NIL" [] (Fixed 1) 1 Next None,
+  row 26 "TEST_UNIT" [] (Fixed 1) 1 Next None,
+  row 27 "MATCH_FAIL" [Site] (Fixed 0) 0 Trap None,
+  row 28 "LET_REFUTED" [Site] (Fixed 0) 0 Trap None,
+  row 29 "CALL_EXACT" [Function, Count] (Counted 1 0) 1 Next None,
+  row 30 "CALL_PARTIAL" [Function, Count] (Counted 1 0) 1 Next None,
+  row 31 "CALL_OVER" [Function, Count] (Counted 1 0) 1 Next None,
+  row 32 "CALL_DYNAMIC" [Count] (Counted 0 1) 1 Next None,
+  row 33 "TAIL_EXACT" [Function, Count] (Counted 1 0) 0 Tail None,
+  row 34 "TAIL_DYNAMIC" [Count] (Counted 0 1) 0 Tail None,
+  row 35 "RETURN" [] (Fixed 1) 0 Return None,
+  row 36 "EXTERN_CALL" [Extern, Count, Site] (Counted 1 0) 1 Next None,
+  row 37 "ADD" [ValueKind] (Fixed 2) 1 Next None,
+  row 38 "ADD_CHECKED" [ValueKind, Site] (Fixed 2) 1 Next None,
+  row 39 "SUB" [ValueKind] (Fixed 2) 1 Next None,
+  row 40 "SUB_CHECKED" [ValueKind, Site] (Fixed 2) 1 Next None,
+  row 41 "MUL" [ValueKind] (Fixed 2) 1 Next None,
+  row 42 "MUL_CHECKED" [ValueKind, Site] (Fixed 2) 1 Next None,
+  row 43 "DIV" [ValueKind] (Fixed 2) 1 Next None,
+  row 44 "DIV_CHECKED" [ValueKind, Site] (Fixed 2) 1 Next None,
+  row 45 "REM" [ValueKind] (Fixed 2) 1 Next None,
+  row 46 "REM_CHECKED" [ValueKind, Site] (Fixed 2) 1 Next None,
+  row 47 "EQ" [ValueKind] (Fixed 2) 1 Next None,
+  row 48 "NE" [ValueKind] (Fixed 2) 1 Next None,
+  row 49 "LT" [ValueKind] (Fixed 2) 1 Next None,
+  row 50 "LE" [ValueKind] (Fixed 2) 1 Next None,
+  row 51 "GT" [ValueKind] (Fixed 2) 1 Next None,
+  row 52 "GE" [ValueKind] (Fixed 2) 1 Next None,
+  row 53 "NEGATE" [ValueKind] (Fixed 1) 1 Next None,
+  row 54 "NEGATE_CHECKED" [ValueKind, Site] (Fixed 1) 1 Next None,
+  row 55 "NOT" [] (Fixed 1) 1 Next None,
+  row 56 "APPEND" [ValueKind] (Fixed 2) 1 Next None,
+  row 57 "REF" [] (Fixed 1) 1 Next (Some "Ref"),
+  row 58 "SET_REF" [] (Fixed 2) 1 Next (Some "setRef"),
+  row 59 "FALLTHROUGH" [] (Fixed 0) 0 Trap (Some "__fallthrough__"),
+  row 60 "SOCKET_FD" [] (Fixed 1) 1 Next (Some "socketFd"),
+  row 61 "LISTEN_SOCKET_FD" [] (Fixed 1) 1 Next (Some "listenSocketFd"),
+  row 62 "PI" [] (Fixed 0) 1 Next (Some "pi"),
+  row 63 "E" [] (Fixed 0) 1 Next (Some "e"),
+  row 64 "INT_MIN" [] (Fixed 0) 1 Next (Some "intMinBound"),
+  row 65 "INT_MAX" [] (Fixed 0) 1 Next (Some "intMaxBound"),
+  row 66 "CHAR_MIN" [] (Fixed 0) 1 Next (Some "charMinBound"),
+  row 67 "CHAR_MAX" [] (Fixed 0) 1 Next (Some "charMaxBound"),
+  row 68 "INT_TO_FLOAT" [] (Fixed 1) 1 Next (Some "intToFloat"),
+  row 69 "FLOAT_TO_INT" [Site] (Fixed 1) 1 Next (Some "floatToInt"),
+  row 70 "ARRAY_LENGTH" [] (Fixed 1) 1 Next (Some "arrayLength"),
+  row 71 "CHAR_CODE" [] (Fixed 1) 1 Next (Some "charCode"),
+  row 72 "STRING_LENGTH" [] (Fixed 1) 1 Next (Some "stringLength"),
+  row 73 "STRING_BYTE_LENGTH" [] (Fixed 1) 1 Next (Some "stringByteLength"),
+  row 74 "ARRAY_GET_UNSAFE" [] (Fixed 2) 1 Next (Some "arrayGetUnsafe"),
+  row 75 "ARRAY_SET_UNSAFE" [] (Fixed 3) 1 Next (Some "arraySetUnsafe"),
+  row 76 "ARRAY_MAKE_WITH" [] (Fixed 2) 1 Next (Some "arrayMakeWith"),
+  row 77 "U8_TRUNCATE" [] (Fixed 1) 1 Next (Some "u8Truncate"),
+  row 78 "U8_TO_INT" [] (Fixed 1) 1 Next (Some "u8ToInt"),
+  row 79 "U16_TRUNCATE" [] (Fixed 1) 1 Next (Some "u16Truncate"),
+  row 80 "U16_TO_INT" [] (Fixed 1) 1 Next (Some "u16ToInt"),
+  row 81 "U32_TRUNCATE" [] (Fixed 1) 1 Next (Some "u32Truncate"),
+  row 82 "U32_TO_INT" [] (Fixed 1) 1 Next (Some "u32ToInt"),
+  row 83 "I32_TRUNCATE" [] (Fixed 1) 1 Next (Some "i32Truncate"),
+  row 84 "I32_TO_INT" [] (Fixed 1) 1 Next (Some "i32ToInt"),
+  row 85 "U64_TRUNCATE" [] (Fixed 1) 1 Next (Some "u64Truncate"),
+  row 86 "U64_TO_INT" [] (Fixed 1) 1 Next (Some "u64TruncateToInt"),
+  row 87 "U64_AND" [] (Fixed 2) 1 Next (Some "u64BitAnd"),
+  row 88 "U64_OR" [] (Fixed 2) 1 Next (Some "u64BitOr"),
+  row 89 "U64_XOR" [] (Fixed 2) 1 Next (Some "u64BitXor"),
+  row 90 "U64_SHL" [] (Fixed 2) 1 Next (Some "u64ShiftLeft"),
+  row 91 "U64_SHR" [] (Fixed 2) 1 Next (Some "u64ShiftRight"),
+  row 92 "U64_MUL_HIGH" [] (Fixed 2) 1 Next (Some "u64MulHigh"),
+  row 93 "I64_FROM_BITS" [] (Fixed 1) 1 Next (Some "i64FromBits"),
+  row 94 "I64_TO_BITS" [] (Fixed 1) 1 Next (Some "i64ToBits"),
+  row 95 "SWITCH_HEADER" [Constant] (Fixed 1) 0 Dispatch None,
+]
+
+rowsByNumber : M.Map Int OpcodeRow
+rowsByNumber = M.fromList (map (r => (r.ordinal, r)) opcodeRows)
+
+rowsByName : M.Map String OpcodeRow
+rowsByName = M.fromList (map (r => (r.name, r)) opcodeRows)
+
+export
+opcodeAt : Int -> Option OpcodeRow
+opcodeAt n = M.get n rowsByNumber
+
+export
+opcodeNamed : String -> Option OpcodeRow
+opcodeNamed name = M.get name rowsByName
+
+validOperand : OperandKind -> Int -> Bool
+validOperand ValueKind n = n >= 0 && n < length valueKinds
+validOperand _ n = n >= 0 && n <= 4294967295
+
+checkOperands : Int -> List OperandKind -> List Int -> Result DecodeFault Unit
+checkOperands at kinds values = go 0 kinds values
+  where
+    go _ [] [] = Ok ()
+    go i (kind :: rest) (value :: remaining) =
+      if validOperand kind value then
+        go (i + 1) rest remaining
+      else
+        Err (OperandRange at i value)
+    go _ _ _ = Err (OperandCount at (length kinds) (length values))
+
+instructionRow : Int -> Instruction -> Result DecodeFault OpcodeRow
+instructionRow at (Instruction code operands) = match opcodeAt code
+  None => Err (UnknownOpcode at code)
+  Some r => do
+    checkOperands at r.operands operands
+    Ok r
+
+export
+instructionSize : Instruction -> Result DecodeFault Int
+instructionSize instruction = do
+  r <- instructionRow 0 instruction
+  Ok (1 + 4 * length r.operands)
+
+export
+stackEffect : Instruction -> Result DecodeFault (Int, Int, Flow)
+stackEffect (instruction@(Instruction _ operands)) = do
+  r <- instructionRow 0 instruction
+  let consumed = match r.consumes
+    Fixed n => n
+    Counted index base => base + (A.fromList operands)[index]
+  Ok (consumed, r.produces, r.flow)
+
+writeInstructions : BB.Builder ->
+  Int ->
+  List Instruction ->
+  Result DecodeFault Unit
+writeInstructions _ _ [] = Ok ()
+writeInstructions builder at ((instruction@(Instruction code operands)) :: rest) =
+  match instructionRow at instruction
+    Err fault => Err fault
+    Ok r =>
+      BB.emitU8 (u8Truncate code) builder
+      each (value => BB.emitU32LE (u32Truncate value) builder) operands
+      writeInstructions builder (at + 1 + 4 * length r.operands) rest
+
+export
+encodeInstructions : List Instruction -> Result DecodeFault B.Bytes
+encodeInstructions instructions = do
+  let builder = BB.newBuilder ()
+  writeInstructions builder 0 instructions
+  let encoded = BB.buildBytes builder
+  _ <- decodeInstructions encoded
+  Ok encoded
+
+readOperands : B.Bytes ->
+  Int ->
+  List OperandKind ->
+  Result DecodeFault (List Int, Int)
+readOperands _ at [] = Ok ([], at)
+readOperands bytes at (_ :: rest) =
+  match BP.runBP BP.leU32 bytes at (B.length bytes)
+    BP.BErr _ _ => Err (TruncatedOperand at)
+    BP.BOk word next => do
+      (values, end) <- readOperands bytes next rest
+      Ok (u32ToInt word :: values, end)
+
+readInstructions : B.Bytes ->
+  Int ->
+  List (Int, Instruction) ->
+  Result DecodeFault (List (Int, Instruction))
+readInstructions bytes at acc =
+  if at == B.length bytes then
+    Ok (reverse acc)
+  else
+    let code = u8ToInt bytes[at]
+    match opcodeAt code
+      None => Err (UnknownOpcode at code)
+      Some r => do
+        (operands, next) <- readOperands bytes (at + 1) r.operands
+        checkOperands at r.operands operands
+        readInstructions bytes next ((at, Instruction code operands) :: acc)
+
+checkTargets : M.Map Int Unit ->
+  Int ->
+  List OperandKind ->
+  List Int ->
+  Result DecodeFault Unit
+checkTargets starts at kinds values = go kinds values
+  where
+    go [] [] = Ok ()
+    go (kind :: rest) (value :: remaining) =
+      if kind == Target && not (M.has value starts) then
+        Err (InvalidTarget at value)
+      else
+        go rest remaining
+    go remaining values =
+      Err (OperandCount at (length remaining) (length values))
+
+checkStreamTargets : M.Map Int Unit ->
+  List (Int, Instruction) ->
+  Result DecodeFault Unit
+checkStreamTargets _ [] = Ok ()
+checkStreamTargets starts ((at, instruction@(Instruction _ operands)) :: rest) =
+  do
+    r <- instructionRow at instruction
+    checkTargets starts at r.operands operands
+    checkStreamTargets starts rest
+
+export
+decodeInstructions : B.Bytes -> Result DecodeFault (List Instruction)
+decodeInstructions bytes = do
+  positioned <- readInstructions bytes 0 []
+  let starts = M.fromList (map ((at, _) => (at, ())) positioned)
+  checkStreamTargets starts positioned
+  Ok (map snd positioned)
+
+export
+renderOpcodeHeader : Unit -> String
+renderOpcodeHeader _ = stringConcat [
+  "/* Generated by compiler/entries/bc_isa_gen_main.mdk. */\n",
+  "#ifndef MEDAKA_VM_OPCODES_H\n#define MEDAKA_VM_OPCODES_H\n",
+  "#define MDK_BC_ISA_VERSION \{intToString isaVersion}\n",
+  "enum mdk_bc_opcode {\n",
+  stringConcat
+    (map (r => "  MDK_BC_\{r.name} = \{intToString r.ordinal},\n") opcodeRows),
+  "  MDK_BC_OPCODE_COUNT = \{intToString (length opcodeRows)}\n};\n",
+  "enum mdk_bc_value_kind {\n",
+  stringConcat
+    (map
+      ((n, name) => "  MDK_BC_KIND_\{name} = \{intToString n},\n")
+      (zip [0..length valueKinds] valueKinds)),
+  "};\n#endif\n",
+]

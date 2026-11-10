@@ -23,7 +23,7 @@ import backend.wasm_demand as WD
 import backend.wasm_demand.{JsImport(..), WasmDemand(..)}
 import backend.trmc_analysis.{TrmcVerdicts, isTrmcFn, isTrmcImpl}
 import backend.global_plan.{ModuleInit(..), initialisedModules}
-import ir.core_walk.{patBinders}
+import ir.core_walk.{guardBinders, patBinders}
 -- lint-disable-file rule-prefer-assign-op
 -- ⚠️ The `setRef r v` -> `r := v` migration DELIBERATELY SKIPS this file (#1746).
 -- `test/wasm/diff_wasm_typed.sh` pins ~60 of this file's `setRef` call sites as
@@ -363,7 +363,6 @@ import backend.emit_support.{
   implEntryDeclaredArity,
   forEachU,
   bindingOrigin,
-  guardVars,
 }
 import backend.wasm_symbols.{
   SymbolDefect,
@@ -9496,7 +9495,7 @@ orArmsFrom prefix owners i ((CArm pat guards body) :: rest)
     let a = OrArm {
       oaIndex = i,
       oaLabel = "\{prefix}_\{intToString i}",
-      oaVars = patBinders pat ++ flatMap guardVars guards,
+      oaVars = patBinders pat ++ flatMap guardBinders guards,
       oaPat = pat,
       oaGuards = guards,
       oaBody = body,

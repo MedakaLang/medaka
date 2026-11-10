@@ -722,6 +722,15 @@ test "arch_boundaries: backend.runtime_c_abi closure matches its golden" =
 test "arch_boundaries: backend.runtime_layout closure matches its golden" =
   closurePin "backend.runtime_layout"
 
+test "arch_boundaries: backend.bc_object remains a leaf" =
+  closurePin "backend.bc_object"
+
+test "arch_boundaries: backend.bc_isa remains a leaf" =
+  closurePin "backend.bc_isa"
+
+test "arch_boundaries: backend.bc_frames remains a Core consumer" =
+  closurePin "backend.bc_frames"
+
 test "arch_boundaries: backend.package_identity closure matches its golden" =
   closurePin "backend.package_identity"
 

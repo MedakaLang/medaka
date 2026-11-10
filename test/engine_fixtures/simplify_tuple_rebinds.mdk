@@ -1,0 +1,48 @@
+-- A variable alias read after a tuple let that rebinds the alias's name, or
+-- the aliased name, keeps the value it had before the tuple let.
+-- Expected, derived from the source:
+-- `f 1`: y = 1, (x, z) = (10, 11), so 1000 + 1000 + 11 = `2011`;
+-- `g 2`: s0 = 2, (s, n) = (20, 21), so 2000 + 200 + 21 = `2221`;
+-- `k 1 5`: y = 1, (x, z) = (10, 11), t = 5, so 1000 + 1000 + 11 + 5 = `2016`;
+-- `r 1`: saved = 10, st = 100, x = 11, y = 101, so 10000000 + 100000 + 112 = `10100112`.
+step : Int -> (Int, Int)
+step s =
+  let t = s * 10
+  (t, t + 1)
+
+f : Int -> Int
+f x =
+  let y = x
+  let (x, z) =
+    let t = x * 10
+    (t, t + 1)
+  y * 1000 + x * 100 + z
+
+g : Int -> Int
+g s =
+  let s0 = s
+  let (s, n) = step s
+  s0 * 1000 + s * 10 + n
+
+-- The tuple let stays: its continuation reads the parameter `t`, which the
+-- leading `let` of the right-hand side would capture.
+k : Int -> Int -> Int
+k x t =
+  let y = x
+  let (x, z) =
+    let t = x * 10
+    (t, t + 1)
+  y * 1000 + x * 100 + z + t
+
+r : Int -> Int
+r st0 =
+  let (st, x) = step st0
+  let saved = st
+  let (st, y) = step st
+  saved * 1000000 + st * 1000 + x + y
+
+main =
+  println (f 1)
+  println (g 2)
+  println (k 1 5)
+  println (r 1)
