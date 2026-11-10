@@ -14223,6 +14223,7 @@ emitModuleInit e bindMap row =
   let _ = beginDefine e
   defineHeader e TopLevelDefine sym (FuncProto "void" [] "")
   emit e "entry:"
+  if e.input.emitHalf == emitHalfPrelude then emitAbiRead e LN.LRuntimeAbi
   emitTopGlobals e (moduleInitBinds bindMap row.values)
   emit e "  ret void"
   closeDefine e

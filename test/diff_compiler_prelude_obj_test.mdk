@@ -11,7 +11,7 @@
    Runs under `medaka test --native`: it spawns clang-backed builds and runs the
    produced binaries, which the interpreter does not bind. -}
 
-import string.{startsWith, lines}
+import string.{startsWith, lines, words}
 import hex.{encodeString}
 import path.{stem}
 import regex.{Regex, mustCompile, isMatch}
@@ -427,3 +427,39 @@ test "strict init: one initialiser per module, called in module order, no lazy s
 
 test "strict init: the program half declares the prelude's initialiser and calls it first" =
   withScratchDir halfInitRow
+
+preludeRuntimeGuard : String -> <Exec, IO, FileRead> Expectation
+preludeRuntimeGuard dir =
+  let obj = "\{dir}/guarded.o"
+  match readFile (underRoot "runtime/medaka_abi.h")
+    Err e => fail e
+    Ok header =>
+      let symbols =
+        flatMap
+          (line => match words line
+            ["#define", "MDK_ABI_SYMBOL", symbol] => [symbol]
+            _ => [])
+          (lines header)
+      match symbols
+        [symbol] => match buildExit [
+          "MEDAKA_NO_LTO=1",
+          medakaBin (),
+          "build",
+          "--emit-prelude-obj",
+          obj,
+        ]
+          Err e => fail e
+          Ok code =>
+            if code /= 0 then
+              fail "prelude ABI probe build failed"
+            else match boundedVerb "nm" ["-u", obj]
+              Err e => fail e
+              Ok (status, out, err) => expectAll [
+                expectEqual 0 status,
+                expectEqual "" err,
+                expectTextContainsAll [symbol] out,
+              ]
+        _ => fail "runtime header must name exactly one ABI symbol"
+
+test "prelude_obj: prelude retains a link dependency on its runtime ABI" =
+  withScratchDir preludeRuntimeGuard
