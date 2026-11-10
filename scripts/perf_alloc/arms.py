@@ -14,7 +14,10 @@ written. Outputs per arm, read by measure.py:
     <work>/<arm>/progs/<name>     each workloads/*.mdk, built once
 
 To add an arm, write `patch_<name>` and nothing else; `--list` shows the registry.
-`preflip` is the runtime of the pre-flip commit; it is a reference, not a patch. Mutant arms (`mut_*`)
+`preflip` is the runtime of the pre-flip commit and `ptrfree_prechange` the runtime before the
+pointer-free free lists landed (#5060); both are references, not patches. The `proto_*` arms and
+`mut_ptrfree_head_only` are measurement history: each applies to the `ptrfree_prechange` text, because
+the live runtime already holds the final pointer-free allocator. Mutant arms (`mut_*`)
 are deliberately unsound: they exist to prove a gate can go red.
 """
 import argparse
@@ -47,6 +50,25 @@ def patch_preflip(src):
     r = subprocess.run(["git", "-C", str(HERE), "show", PREFLIP_SHA + ":runtime/medaka_rt.c"],
                        capture_output=True, text=True, check=True)
     return r.stdout
+
+
+PRECHANGE_SHA = "7fb8a80e4"
+
+
+def patch_ptrfree_prechange(src):
+    """The runtime before the pointer-free free lists (#5060), from git history,
+    whatever the live tree holds. Reference arm for measuring them."""
+    r = subprocess.run(["git", "-C", str(HERE), "show", PRECHANGE_SHA + ":runtime/medaka_rt.c"],
+                       capture_output=True, text=True, check=True)
+    return r.stdout
+
+
+def on_prechange(patch):
+    """Make an arm's patch apply to the ptrfree_prechange text instead of the live one."""
+    def wrapped(src):
+        return patch(patch_ptrfree_prechange(src))
+    wrapped.__doc__ = patch.__doc__
+    return wrapped
 
 
 def patch_mut_interior_pap(src):
@@ -87,11 +109,14 @@ void *mdk_alloc_atomic(long long n) {
 }"""
 
 
-def patch_mut_ptrfree_head_only(src):
+def _mut_ptrfree_head_only(src):
     """Seeded unsound runtime: pointer-free cells come from an inline free list kept
     by its head only. The link word of a pointer-free cell is never traced, so every
     cell after the head is unreachable and a collection frees it while it is still
-    on the list; it is then handed out again while another object owns it."""
+    on the list; it is then handed out again while another object owns it.
+    Applies to the ptrfree_prechange text (the live runtime's mdk_alloc_atomic is
+    the final allocator, which this patch's anchor no longer matches); the final
+    code's own retention mutant is mut_ptrfree_roots_unpushed."""
     return sub(src, """void *mdk_alloc_atomic(long long n) {
   mdk_gc_stress_tick();
   return GC_malloc_atomic((size_t)n);
@@ -153,7 +178,7 @@ PTRFREE_KIND_INIT = """  mdk_inline_alloc_ok = GC_get_all_interior_pointers() ==
 """
 
 
-def patch_ptrfree_kind(src):
+def _proto_ptrfree_kind(src):
     """Candidate (b) of #5060: pointer-free cells below MDK_ALLOC_INLINE_LIMIT come
     from per-thread inline free lists of a private kind (GC_new_kind) whose mark
     descriptor is a GC_DS_LENGTH of one word: the collector traces word 0 (the
@@ -171,12 +196,12 @@ def patch_ptrfree_kind(src):
 }""", PTRFREE_KIND_ATOMIC)
 
 
-def patch_mut_ptrfree_kind_untraced(src):
+def _proto_mut_ptrfree_kind_untraced(src):
     """Seeded unsound runtime: ptrfree_kind with its private kind replaced by
     GC_I_PTRFREE, so the list link is not traced. Same hit path and the same
     refill-only MDK_GC_STRESS cadence as ptrfree_kind: the gate going red here is
     what shows the knob still exercises that arm's retention."""
-    return sub(patch_ptrfree_kind(src), PTRFREE_KIND_INIT.splitlines()[2] + "\n",
+    return sub(_proto_ptrfree_kind(src), PTRFREE_KIND_INIT.splitlines()[2] + "\n",
                "  mdk_atomic_kind = GC_I_PTRFREE;\n")
 
 
@@ -247,7 +272,7 @@ PTRFREE_ROOTS_INIT = """  mdk_inline_alloc_ok = GC_get_all_interior_pointers() =
 """
 
 
-def patch_ptrfree_roots(src):
+def _proto_ptrfree_roots(src):
     """Candidate (c) of #5060: pointer-free cells below MDK_ALLOC_INLINE_LIMIT come
     from per-thread inline free lists of the ordinary PTRFREE kind. Each thread's
     list heads sit in an uncollectable block (so every head is marked), and the
@@ -273,12 +298,28 @@ def patch_ptrfree_roots(src):
     return sub(src, "  mdk_inline_alloc_ok = GC_get_all_interior_pointers() == 0;\n", PTRFREE_ROOTS_INIT)
 
 
-def patch_mut_ptrfree_roots_unpushed(src):
+def _proto_mut_ptrfree_roots_unpushed(src):
     """Seeded unsound runtime: ptrfree_roots without its push-other-roots callback,
     so only each list's head is marked (from the uncollectable block). Same hit path
     and refill-only MDK_GC_STRESS cadence: the gate going red here is what shows
     the knob still exercises that arm's retention."""
-    return sub(patch_ptrfree_roots(src), "  GC_set_push_other_roots(mdk_push_atomic_lists);\n", "")
+    return sub(_proto_ptrfree_roots(src), "  GC_set_push_other_roots(mdk_push_atomic_lists);\n", "")
+
+
+patch_mut_ptrfree_head_only = on_prechange(_mut_ptrfree_head_only)
+patch_proto_ptrfree_kind = on_prechange(_proto_ptrfree_kind)
+patch_proto_mut_ptrfree_kind_untraced = on_prechange(_proto_mut_ptrfree_kind_untraced)
+patch_proto_ptrfree_roots = on_prechange(_proto_ptrfree_roots)
+patch_proto_mut_ptrfree_roots_unpushed = on_prechange(_proto_mut_ptrfree_roots_unpushed)
+
+
+def patch_mut_ptrfree_roots_unpushed(src):
+    """Seeded unsound runtime: the live runtime without its push-other-roots
+    callback, so only each pointer-free list's head is marked (from the
+    uncollectable block) and every later listed cell is freed while still on the
+    list. Same hit path and refill-only MDK_GC_STRESS cadence as the live runtime:
+    the gate going red here shows the knob still exercises the retention."""
+    return sub(src, "  GC_set_push_other_roots(mdk_push_atomic_lists);\n", "")
 
 
 def registry():
