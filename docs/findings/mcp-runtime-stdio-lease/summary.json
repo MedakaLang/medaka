@@ -7,7 +7,7 @@
     "compiler/medaka.toml": "71e3b0f835a66dbbbd249d91241c006a978d0e5f0f9b760b4eff9f98cf31a5e1",
     "runtime/medaka_runtime.h": "ba247ac2ee795ab257abcb51662d14a4633aa792f6060e395b120e87488f16ed",
     "runtime/medaka_process.h": "26c92d0355c48a996d20f7d43549100561b55fa50ed05a096b2d84316f1e2c09",
-    "runtime/medaka_abi.h": "4c2d81ed1a910f6a306c268060ca2202384c53268ee21f23e601f161eb463be9",
+    "runtime/medaka_abi.h": "f7f95d06f011bfcb5091468da5ccab5e9093351debb968b3ed88d1a55cfdc68a",
     "scripts/mcp_bench/prototypes/stdio_lease_fixture.c": "a99872a781484c00e719d27c57bd30c4d04d04d1161b4fc682ec04391105fa68",
     "scripts/mcp_bench/prototypes/stdio_lease_probe.py": "27e9c71de053679e0330da120ed890ed47c74345005085fa447855441c37e14a",
     "scripts/mcp_bench/prototypes/stdio_descriptor_census.py": "dc0d9c2a8b6b37d224f95695772d25cdb0c8eef4889113ba046fdc2fab69ccac",
@@ -106,5 +106,6 @@
       ]
     },
     "inventory_sha256": "14a08ebe431d36bc044b31fda40edbba5eeb35a89e46f64f63e2e0b0d3a39b8a"
-  }
+  },
+  "record_sha256": "c8eddc87fae250a568be26097f3da44331bc09e2b477eedf6bd6b4355dbea793"
 }
