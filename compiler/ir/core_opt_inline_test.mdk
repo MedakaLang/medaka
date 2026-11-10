@@ -7,7 +7,8 @@ import types.runtime_types.{
   addBinderRow,
   emptyBinderTypes,
 }
-import ir.core_ir.{CExpr(..), CProgram, mkApp}
+import ir.constructor_facts.{planConstructors}
+import ir.core_ir.{CExpr(..), CProgram(..), mkApp, noDeclFacts}
 import ir.core_ir_lower.{noInlineFnNames}
 import ir.core_ir_sexp.{cexprSexp, defaultSexpMode}
 import ir.core_opt_inline.{
@@ -19,7 +20,7 @@ import ir.core_opt_inline.{
   settledByLiterals,
   skipOtherwise,
 }
-import ir.core_opt_simplify.{simplifyProgram}
+import ir.core_opt_simplify.{SimplifyFacts(..), simplifyProgram}
 import ir.core_opt_unfold.{
   inlineTrivialCalls,
   propagateLiteralGlobals,
@@ -326,17 +327,21 @@ intRow x n = BinderRow {
 amountThree : List CExpr
 amountThree = [CVar "y" AGlobal, CLit (LInt 3)]
 
+intFacts : SimplifyFacts
+intFacts =
+  SimplifyFacts intRows (planConstructors (CProgram [] [] [] [] [] noDeclFacts))
+
 test "an otherwise arm is decided, so a literal settles the guard" = expectAll [
   expectEqual
     "(CIf (CBinPrim \"<\" (CVar \"k\" AGlobal) (CLit (LInt 0)) \"Int\") (CApp (CVar \"panic\" AGlobal) ((CLit (LString \"negative shift\"))) CallDynamic false) (CApp (CVar \"kern\" AGlobal) ((CVar \"x\" AGlobal) (CVar \"k\" AGlobal)) CallDynamic false))"
     (cexprSexp defaultSexpMode (skipOtherwise shiftBody)),
   expectTrue
     (settledByLiterals
-      intRows
+      intFacts
       (shiftWith (skipOtherwise shiftBody))
       amountThree),
   expectFalse
-    (settledByLiterals intRows (shiftWith (skipOtherwise shiftBody)) [
+    (settledByLiterals intFacts (shiftWith (skipOtherwise shiftBody)) [
       CVar "y" AGlobal,
       CVar "j" AGlobal,
     ]),
@@ -345,9 +350,9 @@ test "an otherwise arm is decided, so a literal settles the guard" = expectAll [
 -- Without the otherwise arm decided, the settled body still reaches the
 -- sentinel, which at a call site would resume the caller's next clause.
 test "a body that can still fall through is not inlined" = expectAll [
-  expectTrue (fallsThrough intRows (shiftWith shiftBody) amountThree),
+  expectTrue (fallsThrough intFacts (shiftWith shiftBody) amountThree),
   expectFalse
-    (fallsThrough intRows (shiftWith (skipOtherwise shiftBody)) amountThree),
+    (fallsThrough intFacts (shiftWith (skipOtherwise shiftBody)) amountThree),
 ]
 
 -- `h 3` fails `h`'s only guard; inlined, the sentinel would resume `g`'s second

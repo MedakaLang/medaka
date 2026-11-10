@@ -1,14 +1,22 @@
 import test.{Expectation, expectAll, expectEqual}
 import types.runtime_types.{BinderTypeTable}
 import frontend.ast.{Addr(..), Lit(..), Pat(..), noBinderId, noDeclLoc}
+import ir.constructor_facts.{planConstructors}
 import ir.core_ir.{
+  CArm(..),
   CExpr(..),
+  CGuard(..),
+  CHead(..),
   CProgram(..),
   CStmt(..),
+  CTBranch(..),
+  CTree(..),
+  FailSite(..),
   mkApp,
+  noDeclFacts,
 }
 import ir.core_ir_sexp.{cexprSexp, defaultSexpMode}
-import ir.core_opt_simplify.{simplifyExpr, simplifyProgram}
+import ir.core_opt_simplify.{SimplifyFacts(..), simplifyExpr, simplifyProgram}
 import ir.core_opt_unfold.{inlineTrivialCalls}
 import ir.core_opt_unfold_test.{expectCase, passCaseWith}
 -- Sibling test module for `compiler/ir/core_opt_simplify.mdk` ([P-TEST-SIBLING]).
@@ -331,7 +339,21 @@ sexpOf : CExpr -> String
 sexpOf = cexprSexp defaultSexpMode
 
 simplified : CExpr -> String
-simplified e = sexpOf (simplifyExpr None e)
+simplified e = sexpOf (simplifyExpr testFacts e)
+
+-- Facts over a program that declares `Some`, `None` and `Pair`.
+testFacts : SimplifyFacts
+testFacts =
+  SimplifyFacts
+    None
+    (planConstructors
+      (CProgram
+        []
+        [("Some", 1), ("None", 0), ("Pair", 2)]
+        [("Some", "Option"), ("None", "Option"), ("Pair", "Pair")]
+        []
+        []
+        noDeclFacts))
 
 test "R1: a read under a rebinding of the name is another variable" =
   expectEqual
@@ -439,3 +461,231 @@ test "R1: a block let kept for capture leaves the lets after it substituted" =
         CSLet False (pvar "k") (name "z"),
         CSExpr (CTuple [CLam [pvar "n"] (name "m"), name "k"]),
       ]))
+
+-- ── R5: case of a known constructor ────────────────────────────────────────
+
+some : CExpr -> CExpr
+some x = mkApp (name "Some") [x]
+
+pair : CExpr -> CExpr -> CExpr
+pair a b = mkApp (name "Pair") [a, b]
+
+-- The decision on `Some`/`None` that routes to arm 0 and arm 1.
+optionTree : CTree
+optionTree =
+  CTSwitch
+    [CTBranch (HCon "Some" 1) (CTLeaf 0), CTBranch (HCon "None" 0) (CTLeaf 1)]
+    (CTFail (NoArm noDeclLoc))
+
+someArm : Pat -> CExpr -> CArm
+someArm p body = CArm (PCon "Some" [p]) [] body
+
+noneArm : CExpr -> CArm
+noneArm body = CArm (PCon "None" []) [] body
+
+optionDecision : CExpr -> CExpr
+optionDecision scrut =
+  CDecision
+    scrut
+    [someArm (pvar "x") (name "x"), noneArm (CLit (LInt 0))]
+    optionTree
+
+test "R5: a unary constructor selects its arm and binds the field" =
+  expectEqual
+    (sexpOf (CBlock [CSExpr (name "n")]))
+    (simplified (optionDecision (some (name "n"))))
+
+test "R5: a nullary constructor selects its arm" =
+  expectEqual
+    (sexpOf (CBlock [CSExpr (CLit (LInt 0))]))
+    (simplified (optionDecision (name "None")))
+
+test "R5: a binary constructor binds its fields in order" =
+  let e =
+    CDecision
+      (pair (name "a") (name "b"))
+      [CArm (PCon "Pair" [pvar "x", pvar "y"]) [] (CTuple [name "y", name "x"])]
+      (CTSwitch
+        [CTBranch (HCon "Pair" 2) (CTLeaf 0)]
+        (CTFail (NoArm noDeclLoc)))
+  expectEqual
+    (sexpOf (CBlock [CSExpr (CTuple [name "b", name "a"])]))
+    (simplified e)
+
+test "R5: a wildcard field is still evaluated" =
+  let e =
+    CDecision
+      (pair (name "a") (mkApp (name "g") [name "b"]))
+      [CArm (PCon "Pair" [pvar "x", PWild]) [] (name "x")]
+      (CTSwitch
+        [CTBranch (HCon "Pair" 2) (CTLeaf 0)]
+        (CTFail (NoArm noDeclLoc)))
+  expectEqual
+    (sexpOf
+      (CBlock [
+        CSLet False PWild (mkApp (name "g") [name "b"]),
+        CSExpr (name "a"),
+      ]))
+    (simplified e)
+
+test "R5: a test of a field keeps the decision" =
+  let e =
+    CDecision
+      (some (name "n"))
+      [
+        CArm (PCon "Some" [PCon "None" []]) [] (CLit (LInt 1)),
+        someArm (pvar "x") (name "x"),
+      ]
+      (CTSwitch
+        [
+          CTBranch
+            (HCon "Some" 1)
+            (CTSwitch [CTBranch (HCon "None" 0) (CTLeaf 0)] (CTLeaf 1)),
+        ]
+        (CTFail (NoArm noDeclLoc)))
+  expectEqual (sexpOf e) (simplified e)
+
+test "R5: a guarded arm keeps the decision" =
+  let e =
+    CDecision
+      (some (name "n"))
+      [
+        CArm
+          (PCon "Some" [pvar "x"])
+          [CGBool (mkApp (name "p") [name "x"])]
+          (name "x"),
+        someArm PWild (CLit (LInt 0)),
+      ]
+      (CTSwitch
+        [CTBranch (HCon "Some" 1) (CTGuard 0 (CTLeaf 1))]
+        (CTFail (NoArm noDeclLoc)))
+  expectEqual (sexpOf e) (simplified e)
+
+test "R5: an as-pattern arm keeps the decision" =
+  let e =
+    CDecision
+      (some (name "n"))
+      [
+        CArm
+          (PAs "y" noDeclLoc noBinderId (PCon "Some" [pvar "x"]))
+          []
+          (name "y"),
+      ]
+      (CTSwitch
+        [CTBranch (HCon "Some" 1) (CTLeaf 0)]
+        (CTFail (NoArm noDeclLoc)))
+  expectEqual (sexpOf e) (simplified e)
+
+test "R5: an arm that binds the constructor whole keeps the decision" =
+  let e = CDecision (some (name "n")) [CArm (pvar "w") [] (name "w")] (CTLeaf 0)
+  expectEqual (sexpOf e) (simplified e)
+
+test "R5: a walk that ends in a failure keeps the decision" =
+  let e =
+    CDecision
+      (name "None")
+      [someArm (pvar "x") (name "x")]
+      (CTSwitch
+        [CTBranch (HCon "Some" 1) (CTLeaf 0)]
+        (CTFail (NoArm noDeclLoc)))
+  expectEqual (sexpOf e) (simplified e)
+
+test "R5: a literal scrutinee keeps the decision" =
+  let e =
+    CDecision
+      (CLit (LInt 1))
+      [CArm (PLit (LInt 1)) [] (CLit (LInt 2))]
+      (CTSwitch [] (CTLeaf 0))
+  expectEqual (sexpOf e) (simplified e)
+
+test "R5: a field read by a later field keeps the decision" =
+  let e =
+    CDecision
+      (pair (name "n") (name "a"))
+      [CArm (PCon "Pair" [pvar "a", pvar "b"]) [] (name "b")]
+      (CTSwitch
+        [CTBranch (HCon "Pair" 2) (CTLeaf 0)]
+        (CTFail (NoArm noDeclLoc)))
+  expectEqual (sexpOf e) (simplified e)
+
+test "R5: a constructor applied short of its arity keeps the decision" =
+  let e =
+    CDecision
+      (mkApp (name "Pair") [name "n"])
+      [someArm PWild (CLit (LInt 0))]
+      (CTLeaf 0)
+  expectEqual (sexpOf e) (simplified e)
+
+test "R5 source: a match on a unary constructor selects its arm" =
+  expectCase
+    "(CDecision (CApp (CVar \"Sm\" AGlobal) (\{n1}) CallExact false) ((arm (PCon \"Sm\" (PVar \"x\")) () (CBinPrim \"+\" (CVar \"x\" AGlobal) \{lit 1} \"Int\")) (arm (PCon \"Nn\") () \{lit 0})) (CTSwitch ((CTBranch (HCon \"Sm\" 1) (CTLeaf 0)) (CTBranch (HCon \"Nn\" 0) (CTLeaf 1))) CTFail))"
+    "(CBlock (CSExpr (CBinPrim \"+\" \{n1} \{lit 1} \"Int\")))"
+    "5"
+    (passCase
+      simplify
+      "f"
+      """
+data Opt = Sm Int | Nn
+f : Int -> Int
+f n = match Sm n
+  Sm x => x + 1
+  Nn => 0
+main = f 4
+""")
+
+test "R5 source: a match on a nullary constructor selects its arm" =
+  expectCase
+    "(CDecision (CVar \"Nn\" AGlobal) ((arm (PCon \"Sm\" (PVar \"x\")) () (CBinPrim \"+\" (CVar \"x\" AGlobal) \{n1} \"Int\")) (arm (PCon \"Nn\") () \{lit 0})) (CTSwitch ((CTBranch (HCon \"Sm\" 1) (CTLeaf 0)) (CTBranch (HCon \"Nn\" 0) (CTLeaf 1))) CTFail))"
+    "(CBlock (CSExpr \{lit 0}))"
+    "0"
+    (passCase
+      simplify
+      "f"
+      """
+data Opt = Sm Int | Nn
+f : Int -> Int
+f n = match Nn
+  Sm x => x + n
+  Nn => 0
+main = f 4
+""")
+
+test "R5 source: a wildcard field is still evaluated" =
+  expectCase
+    "(CDecision (CApp (CVar \"Pair\" AGlobal) (\{n1} (CBinPrim \"+\" \{n1} \{lit 1} \"Int\")) CallExact false) ((arm (PCon \"Pair\" (PVar \"a\") PWild) () (CVar \"a\" AGlobal))) (CTSwitch ((CTBranch (HCon \"Pair\" 2) (CTLeaf 0))) CTFail))"
+    "(CBlock (CSLet false PWild (CBinPrim \"+\" \{n1} \{lit 1} \"Int\")) (CSExpr \{n1}))"
+    "4"
+    (passCase
+      simplify
+      "f"
+      """
+data Pair = Pair Int Int
+f : Int -> Int
+f n = match Pair n (n + 1)
+  Pair a _ => a
+main = f 4
+""")
+
+-- Each field appends its digit to a counter, so fields evaluated out of order
+-- would read 21.
+test "R5 source: the fields are evaluated once, in order" =
+  expectCase
+    "(CBlock (CSLet false (PVar \"r\") \{refNew}) (CSExpr (CDecision (CApp (CVar \"Pair\" AGlobal) ((CApp (CVar \"tick\" AGlobal) ((CVar \"r\" AGlobal) \{lit 1}) CallExact false) (CApp (CVar \"tick\" AGlobal) ((CVar \"r\" AGlobal) \{lit 2}) CallExact false)) CallExact false) ((arm (PCon \"Pair\" PWild PWild) () \{readRef})) (CTSwitch ((CTBranch (HCon \"Pair\" 2) (CTLeaf 0))) CTFail))))"
+    "(CBlock (CSLet false (PVar \"r\") \{refNew}) (CSExpr (CBlock (CSLet false PWild (CApp (CVar \"tick\" AGlobal) ((CVar \"r\" AGlobal) \{lit 1}) CallExact false)) (CSLet false PWild (CApp (CVar \"tick\" AGlobal) ((CVar \"r\" AGlobal) \{lit 2}) CallExact false)) (CSExpr \{readRef}))))"
+    "12"
+    (passCase
+      simplify
+      "f"
+      """
+data Pair = Pair Int Int
+tick : Ref Int -> Int -> Int
+tick r d =
+  r := !r * 10 + d
+  d
+f : Int -> Int
+f n =
+  let r = Ref 0
+  match Pair (tick r 1) (tick r 2)
+    Pair _ _ => !r
+main = f 4
+""")

@@ -1,9 +1,23 @@
 # META
-source_lines=447
+source_lines=538
 stages=DESUGAR,MARK
 # SOURCE
 import frontend.ast.{Addr(..), BinderId, Lit(..), Pat(..)}
-import ir.core_ir.{CExpr(..), CProgram, CStmt(..), litRuntimeType}
+import ir.constructor_facts.{
+  ConstructorFacts,
+  declaredCtorArity,
+  planConstructors,
+}
+import ir.core_ir.{
+  CArm(..),
+  CExpr(..),
+  CHead(..),
+  CProgram,
+  CStmt(..),
+  CTBranch(..),
+  CTree(..),
+  litRuntimeType,
+}
 import ir.core_walk.{
   foldExpr,
   patBinders,
@@ -11,7 +25,7 @@ import ir.core_walk.{
   rewriteExprScoped,
   rewriteProgram,
 }
-import list.{zipWith}
+import list.{findMap, get, zipWith}
 import support.ordmap.{
   OrdMap,
   omEmpty,
@@ -31,7 +45,10 @@ import types.runtime_types.{BinderRow(..), BinderTypeTable, binderRowIn}
 -- - a comparison of two `Int` literals folds to a `Bool` literal;
 -- - an `if` on a `Bool` literal, or on the lowered constructor `True`/`False`, becomes the branch it takes;
 -- - a non-recursive `let` of a tuple of variables and wildcards to a tuple
---   becomes one `let` per component, as GHC's case-of-known-constructor does.
+--   becomes one `let` per component, as GHC's case-of-known-constructor does;
+-- - a `match` on a saturated constructor application, or a nullary constructor,
+--   becomes the arm its decision tree selects, the fields bound by one `let` each
+--   in order, when that arm binds them by variables and wildcards alone.
 --
 -- The rules run to a fixpoint, bounded at `maxRounds` rounds.  Arithmetic is not
 -- folded: a fixed-width wrap and an `Int` overflow are obligations of the
@@ -41,18 +58,26 @@ import types.runtime_types.{BinderRow(..), BinderTypeTable, binderRowIn}
 maxRounds : Int
 maxRounds = 4
 
--- [prog] simplified.  [table] is the binder table of the program's facts
--- (`pfBinders`); with none, no literal is substituted.
+-- What the rules read: [binders] is the binder table of the program's facts
+-- (`pfBinders`), with none no literal is substituted; [ctors] answers a
+-- constructor's declared arity.
+public export data SimplifyFacts = SimplifyFacts {
+  binders : Option BinderTypeTable,
+  ctors : ConstructorFacts,
+}
+
+-- [prog] simplified; [table] is the binder table of the program's facts.
 export
 simplifyProgram : Option BinderTypeTable -> CProgram -> CProgram
 simplifyProgram table prog =
-  settle (fires => rewriteProgram (step table fires)) maxRounds prog
+  let facts = SimplifyFacts table (planConstructors prog)
+  settle (fires => rewriteProgram (step facts fires)) maxRounds prog
 
 -- [e] simplified, for a pass that instantiates a body and wants it settled.
 export
-simplifyExpr : Option BinderTypeTable -> CExpr -> CExpr
-simplifyExpr table e =
-  settle (fires => rewriteExpr (step table fires)) maxRounds e
+simplifyExpr : SimplifyFacts -> CExpr -> CExpr
+simplifyExpr facts e =
+  settle (fires => rewriteExpr (step facts fires)) maxRounds e
 
 -- [x] rewritten by [rewrite] until a round fires no rule, or [rounds] run out.
 settle : (Ref Int -> a -> a) -> Int -> a -> a
@@ -71,15 +96,15 @@ fired fires x =
   x
 
 -- One rule at the root of [e].
-step : Option BinderTypeTable -> Ref Int -> CExpr -> CExpr
+step : SimplifyFacts -> Ref Int -> CExpr -> CExpr
 step _ fires (CIf cond yes no)
   | (Some taken) <- knownBool cond = fired fires (if taken then yes else no)
 step _ fires (e@(CBinPrim op (CLit (LInt a)) (CLit (LInt b)) "Int" _)) =
   optionOr
     e
     (map (answer => fired fires (CLit (LBool answer))) (compareInts op a b))
-step table fires (e@(CLet False (PVar y _ bid) rhs body)) = optionOr e (do
-  atom <- atomFor table bid rhs
+step facts fires (e@(CLet False (PVar y _ bid) rhs body)) = optionOr e (do
+  atom <- atomFor facts.binders bid rhs
   body2 <- substitute y atom body
   Some (fired fires body2))
 step _ fires (e@(CLet False (PTuple pats) rhs body)) =
@@ -88,7 +113,11 @@ step _ fires (e@(CLet False (PTuple pats) rhs body)) =
     (map
       (stmts => fired fires (CBlock (stmts ++ [CSExpr body])))
       (splitTuple pats rhs body))
-step table fires (CBlock stmts) = CBlock (stepStmts table fires stmts)
+step facts fires (CBlock stmts) = CBlock (stepStmts facts.binders fires stmts)
+step facts fires (e@(CDecision scrut arms tree)) =
+  optionOr
+    e
+    (map (known => fired fires known) (knownDecision facts scrut arms tree))
 step _ _ e = e
 
 -- The Bool a condition is known to be: a literal, or the lowered constructor
@@ -100,6 +129,68 @@ knownBool (CLit (LBool b)) = Some b
 knownBool (CVar "True" AGlobal) = Some True
 knownBool (CVar "False" AGlobal) = Some False
 knownBool _ = None
+
+-- ── case of a known constructor ───────────────────────────────────────────
+
+-- The arm [tree] selects for a scrutinee that is a saturated application of a
+-- constructor, or a nullary one, as the block that binds the arm's fields.  `None`
+-- when the scrutinee is not known, the walk meets a test of a field, a guard or a
+-- failure, or the selected arm binds more than variables and wildcards.
+knownDecision : SimplifyFacts -> CExpr -> List CArm -> CTree -> Option CExpr
+knownDecision facts scrut arms tree = do
+  (ctor, args) <- knownCtor facts scrut
+  i <- selectedLeaf ctor tree
+  arm <- get i arms
+  fieldsBlock ctor args arm
+
+-- The constructor of a scrutinee and its arguments, when it is applied to exactly
+-- its declared arity.  A local cannot spell a capitalised name, so the stamp on the
+-- `CVar` is not consulted (see `knownBool`).
+knownCtor : SimplifyFacts -> CExpr -> Option (String, List CExpr)
+knownCtor facts (CVar c _) = match declaredCtorArity facts.ctors c
+  Some 0 => Some (c, [])
+  _ => None
+knownCtor facts (CApp (CVar c _) args _)
+  | declaredCtorArity facts.ctors c == Some (length args)
+    && not (isEmpty args) = Some (c, args)
+knownCtor _ _ = None
+
+-- The leaf [ctor] reaches: the matching branch of a switch on its head, else the
+-- switch's default; a dropped column is skipped.
+selectedLeaf : String -> CTree -> Option Int
+selectedLeaf ctor (CTSwitch branches dflt) =
+  if all conBranch branches then
+    leafOf (optionOr dflt (findMap (branchFor ctor) branches))
+  else
+    None
+selectedLeaf ctor (CTDrop t) = selectedLeaf ctor t
+selectedLeaf _ (CTLeaf i) = Some i
+selectedLeaf _ _ = None
+
+-- The leaf of the tree under the head's switch.  A guard, a failure or a switch
+-- on a field is a test this pass does not decide.
+leafOf : CTree -> Option Int
+leafOf (CTLeaf i) = Some i
+leafOf (CTDrop t) = leafOf t
+leafOf _ = None
+
+conBranch : CTBranch -> Bool
+conBranch (CTBranch (HCon _ _) _) = True
+conBranch _ = False
+
+branchFor : String -> CTBranch -> Option CTree
+branchFor ctor (CTBranch (HCon c _) t) = if c == ctor then Some t else None
+branchFor _ _ = None
+
+-- The block that binds the fields of [arm] to [args] in order and ends in its body.
+fieldsBlock : String -> List CExpr -> CArm -> Option CExpr
+fieldsBlock ctor args (CArm (PCon c pats) [] body)
+  | c == ctor
+    && length pats == length args
+    && all simpleComponent pats
+    && laterFree pats args =
+    Some (CBlock (zipWith (CSLet False) pats args ++ [CSExpr body]))
+fieldsBlock _ _ _ = None
 
 -- The comparison operators `CBinPrim` carries (`llvm_emit.intPred`).
 compareInts : String -> Int -> Int -> Option Bool
@@ -452,34 +543,61 @@ touches _ _ = False
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Addr" true) (mem "BinderId" false) (mem "Lit" true) (mem "Pat" true))))
-(DUse false (UseGroup ("ir" "core_ir") ((mem "CExpr" true) (mem "CProgram" false) (mem "CStmt" true) (mem "litRuntimeType" false))))
+(DUse false (UseGroup ("ir" "constructor_facts") ((mem "ConstructorFacts" false) (mem "declaredCtorArity" false) (mem "planConstructors" false))))
+(DUse false (UseGroup ("ir" "core_ir") ((mem "CArm" true) (mem "CExpr" true) (mem "CHead" true) (mem "CProgram" false) (mem "CStmt" true) (mem "CTBranch" true) (mem "CTree" true) (mem "litRuntimeType" false))))
 (DUse false (UseGroup ("ir" "core_walk") ((mem "foldExpr" false) (mem "patBinders" false) (mem "rewriteExpr" false) (mem "rewriteExprScoped" false) (mem "rewriteProgram" false))))
-(DUse false (UseGroup ("list") ((mem "zipWith" false))))
+(DUse false (UseGroup ("list") ((mem "findMap" false) (mem "get" false) (mem "zipWith" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omHasKey" false) (mem "omInsert" false) (mem "omLookup" false) (mem "omSize" false))))
 (DUse false (UseGroup ("support" "util") ((mem "reverseL" false))))
 (DUse false (UseGroup ("types" "runtime_types") ((mem "BinderRow" true) (mem "BinderTypeTable" false) (mem "binderRowIn" false))))
 (DTypeSig false "maxRounds" (TyCon "Int"))
 (DFunDef false "maxRounds" () (ELit (LInt 4)))
+(DData Public "SimplifyFacts" () ((variant "SimplifyFacts" (ConNamed (field "binders" (TyApp (TyCon "Option") (TyCon "BinderTypeTable"))) (field "ctors" (TyCon "ConstructorFacts"))))) ())
 (DTypeSig true "simplifyProgram" (TyFun (TyApp (TyCon "Option") (TyCon "BinderTypeTable")) (TyFun (TyCon "CProgram") (TyCon "CProgram"))))
-(DFunDef false "simplifyProgram" ((PVar "table") (PVar "prog")) (EApp (EApp (EApp (EVar "settle") (ELam ((PVar "fires")) (EApp (EVar "rewriteProgram") (EApp (EApp (EVar "step") (EVar "table")) (EVar "fires"))))) (EVar "maxRounds")) (EVar "prog")))
-(DTypeSig true "simplifyExpr" (TyFun (TyApp (TyCon "Option") (TyCon "BinderTypeTable")) (TyFun (TyCon "CExpr") (TyCon "CExpr"))))
-(DFunDef false "simplifyExpr" ((PVar "table") (PVar "e")) (EApp (EApp (EApp (EVar "settle") (ELam ((PVar "fires")) (EApp (EVar "rewriteExpr") (EApp (EApp (EVar "step") (EVar "table")) (EVar "fires"))))) (EVar "maxRounds")) (EVar "e")))
+(DFunDef false "simplifyProgram" ((PVar "table") (PVar "prog")) (EBlock (DoLet false false (PVar "facts") (EApp (EApp (EVar "SimplifyFacts") (EVar "table")) (EApp (EVar "planConstructors") (EVar "prog")))) (DoExpr (EApp (EApp (EApp (EVar "settle") (ELam ((PVar "fires")) (EApp (EVar "rewriteProgram") (EApp (EApp (EVar "step") (EVar "facts")) (EVar "fires"))))) (EVar "maxRounds")) (EVar "prog")))))
+(DTypeSig true "simplifyExpr" (TyFun (TyCon "SimplifyFacts") (TyFun (TyCon "CExpr") (TyCon "CExpr"))))
+(DFunDef false "simplifyExpr" ((PVar "facts") (PVar "e")) (EApp (EApp (EApp (EVar "settle") (ELam ((PVar "fires")) (EApp (EVar "rewriteExpr") (EApp (EApp (EVar "step") (EVar "facts")) (EVar "fires"))))) (EVar "maxRounds")) (EVar "e")))
 (DTypeSig false "settle" (TyFun (TyFun (TyApp (TyCon "Ref") (TyCon "Int")) (TyFun (TyVar "a") (TyVar "a"))) (TyFun (TyCon "Int") (TyFun (TyVar "a") (TyVar "a")))))
 (DFunDef false "settle" ((PVar "rewrite") (PVar "rounds") (PVar "x")) (EIf (EBinOp "<=" (EVar "rounds") (ELit (LInt 0))) (EVar "x") (EBlock (DoLet false false (PVar "fires") (EApp (EVar "Ref") (ELit (LInt 0)))) (DoLet false false (PVar "out") (EApp (EApp (EVar "rewrite") (EVar "fires")) (EVar "x"))) (DoExpr (EIf (EBinOp "==" (EUnOp "!" (EVar "fires")) (ELit (LInt 0))) (EVar "out") (EApp (EApp (EApp (EVar "settle") (EVar "rewrite")) (EBinOp "-" (EVar "rounds") (ELit (LInt 1)))) (EVar "out")))))))
 (DTypeSig false "fired" (TyFun (TyApp (TyCon "Ref") (TyCon "Int")) (TyFun (TyVar "a") (TyVar "a"))))
 (DFunDef false "fired" ((PVar "fires") (PVar "x")) (EBlock (DoExpr (EApp (EApp (EVar "setRef") (EVar "fires")) (EBinOp "+" (EUnOp "!" (EVar "fires")) (ELit (LInt 1))))) (DoExpr (EVar "x"))))
-(DTypeSig false "step" (TyFun (TyApp (TyCon "Option") (TyCon "BinderTypeTable")) (TyFun (TyApp (TyCon "Ref") (TyCon "Int")) (TyFun (TyCon "CExpr") (TyCon "CExpr")))))
+(DTypeSig false "step" (TyFun (TyCon "SimplifyFacts") (TyFun (TyApp (TyCon "Ref") (TyCon "Int")) (TyFun (TyCon "CExpr") (TyCon "CExpr")))))
 (DFunDef false "step" (PWild (PVar "fires") (PCon "CIf" (PVar "cond") (PVar "yes") (PVar "no"))) (EMatch (EApp (EVar "knownBool") (EVar "cond")) (arm (PCon "Some" (PVar "taken")) () (EApp (EApp (EVar "fired") (EVar "fires")) (EIf (EVar "taken") (EVar "yes") (EVar "no")))) (arm PWild () (EApp (EVar "__fallthrough__") (ELit LUnit)))))
 (DFunDef false "step" (PWild (PVar "fires") (PAs "e" (PCon "CBinPrim" (PVar "op") (PCon "CLit" (PCon "LInt" (PVar "a"))) (PCon "CLit" (PCon "LInt" (PVar "b"))) (PLit (LString "Int")) PWild))) (EApp (EApp (EVar "optionOr") (EVar "e")) (EApp (EApp (EVar "map") (ELam ((PVar "answer")) (EApp (EApp (EVar "fired") (EVar "fires")) (EApp (EVar "CLit") (EApp (EVar "LBool") (EVar "answer")))))) (EApp (EApp (EApp (EVar "compareInts") (EVar "op")) (EVar "a")) (EVar "b")))))
-(DFunDef false "step" ((PVar "table") (PVar "fires") (PAs "e" (PCon "CLet" (PCon "False") (PCon "PVar" (PVar "y") PWild (PVar "bid")) (PVar "rhs") (PVar "body")))) (EApp (EApp (EVar "optionOr") (EVar "e")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "atomFor") (EVar "table")) (EVar "bid")) (EVar "rhs"))) (ELam ((PVar "atom")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "substitute") (EVar "y")) (EVar "atom")) (EVar "body"))) (ELam ((PVar "body2")) (EApp (EVar "Some") (EApp (EApp (EVar "fired") (EVar "fires")) (EVar "body2")))))))))
+(DFunDef false "step" ((PVar "facts") (PVar "fires") (PAs "e" (PCon "CLet" (PCon "False") (PCon "PVar" (PVar "y") PWild (PVar "bid")) (PVar "rhs") (PVar "body")))) (EApp (EApp (EVar "optionOr") (EVar "e")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "atomFor") (EFieldAccess (EVar "facts") "binders")) (EVar "bid")) (EVar "rhs"))) (ELam ((PVar "atom")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "substitute") (EVar "y")) (EVar "atom")) (EVar "body"))) (ELam ((PVar "body2")) (EApp (EVar "Some") (EApp (EApp (EVar "fired") (EVar "fires")) (EVar "body2")))))))))
 (DFunDef false "step" (PWild (PVar "fires") (PAs "e" (PCon "CLet" (PCon "False") (PCon "PTuple" (PVar "pats")) (PVar "rhs") (PVar "body")))) (EApp (EApp (EVar "optionOr") (EVar "e")) (EApp (EApp (EVar "map") (ELam ((PVar "stmts")) (EApp (EApp (EVar "fired") (EVar "fires")) (EApp (EVar "CBlock") (EBinOp "++" (EVar "stmts") (EListLit (EApp (EVar "CSExpr") (EVar "body")))))))) (EApp (EApp (EApp (EVar "splitTuple") (EVar "pats")) (EVar "rhs")) (EVar "body")))))
-(DFunDef false "step" ((PVar "table") (PVar "fires") (PCon "CBlock" (PVar "stmts"))) (EApp (EVar "CBlock") (EApp (EApp (EApp (EVar "stepStmts") (EVar "table")) (EVar "fires")) (EVar "stmts"))))
+(DFunDef false "step" ((PVar "facts") (PVar "fires") (PCon "CBlock" (PVar "stmts"))) (EApp (EVar "CBlock") (EApp (EApp (EApp (EVar "stepStmts") (EFieldAccess (EVar "facts") "binders")) (EVar "fires")) (EVar "stmts"))))
+(DFunDef false "step" ((PVar "facts") (PVar "fires") (PAs "e" (PCon "CDecision" (PVar "scrut") (PVar "arms") (PVar "tree")))) (EApp (EApp (EVar "optionOr") (EVar "e")) (EApp (EApp (EVar "map") (ELam ((PVar "known")) (EApp (EApp (EVar "fired") (EVar "fires")) (EVar "known")))) (EApp (EApp (EApp (EApp (EVar "knownDecision") (EVar "facts")) (EVar "scrut")) (EVar "arms")) (EVar "tree")))))
 (DFunDef false "step" (PWild PWild (PVar "e")) (EVar "e"))
 (DTypeSig false "knownBool" (TyFun (TyCon "CExpr") (TyApp (TyCon "Option") (TyCon "Bool"))))
 (DFunDef false "knownBool" ((PCon "CLit" (PCon "LBool" (PVar "b")))) (EApp (EVar "Some") (EVar "b")))
 (DFunDef false "knownBool" ((PCon "CVar" (PLit (LString "True")) (PCon "AGlobal"))) (EApp (EVar "Some") (EVar "True")))
 (DFunDef false "knownBool" ((PCon "CVar" (PLit (LString "False")) (PCon "AGlobal"))) (EApp (EVar "Some") (EVar "False")))
 (DFunDef false "knownBool" (PWild) (EVar "None"))
+(DTypeSig false "knownDecision" (TyFun (TyCon "SimplifyFacts") (TyFun (TyCon "CExpr") (TyFun (TyApp (TyCon "List") (TyCon "CArm")) (TyFun (TyCon "CTree") (TyApp (TyCon "Option") (TyCon "CExpr")))))))
+(DFunDef false "knownDecision" ((PVar "facts") (PVar "scrut") (PVar "arms") (PVar "tree")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "knownCtor") (EVar "facts")) (EVar "scrut"))) (ELam ((PVar "__do_x")) (EMatch (EVar "__do_x") (arm (PTuple (PVar "ctor") (PVar "args")) () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "selectedLeaf") (EVar "ctor")) (EVar "tree"))) (ELam ((PVar "i")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "get") (EVar "i")) (EVar "arms"))) (ELam ((PVar "arm")) (EApp (EApp (EApp (EVar "fieldsBlock") (EVar "ctor")) (EVar "args")) (EVar "arm")))))))))))
+(DTypeSig false "knownCtor" (TyFun (TyCon "SimplifyFacts") (TyFun (TyCon "CExpr") (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "CExpr")))))))
+(DFunDef false "knownCtor" ((PVar "facts") (PCon "CVar" (PVar "c") PWild)) (EMatch (EApp (EApp (EVar "declaredCtorArity") (EFieldAccess (EVar "facts") "ctors")) (EVar "c")) (arm (PCon "Some" (PLit (LInt 0))) () (EApp (EVar "Some") (ETuple (EVar "c") (EListLit)))) (arm PWild () (EVar "None"))))
+(DFunDef false "knownCtor" ((PVar "facts") (PCon "CApp" (PCon "CVar" (PVar "c") PWild) (PVar "args") PWild)) (EIf (EBinOp "&&" (EBinOp "==" (EApp (EApp (EVar "declaredCtorArity") (EFieldAccess (EVar "facts") "ctors")) (EVar "c")) (EApp (EVar "Some") (EApp (EVar "length") (EVar "args")))) (EApp (EVar "not") (EApp (EVar "isEmpty") (EVar "args")))) (EApp (EVar "Some") (ETuple (EVar "c") (EVar "args"))) (EApp (EVar "__fallthrough__") (ELit LUnit))))
+(DFunDef false "knownCtor" (PWild PWild) (EVar "None"))
+(DTypeSig false "selectedLeaf" (TyFun (TyCon "String") (TyFun (TyCon "CTree") (TyApp (TyCon "Option") (TyCon "Int")))))
+(DFunDef false "selectedLeaf" ((PVar "ctor") (PCon "CTSwitch" (PVar "branches") (PVar "dflt"))) (EIf (EApp (EApp (EVar "all") (EVar "conBranch")) (EVar "branches")) (EApp (EVar "leafOf") (EApp (EApp (EVar "optionOr") (EVar "dflt")) (EApp (EApp (EVar "findMap") (EApp (EVar "branchFor") (EVar "ctor"))) (EVar "branches")))) (EVar "None")))
+(DFunDef false "selectedLeaf" ((PVar "ctor") (PCon "CTDrop" (PVar "t"))) (EApp (EApp (EVar "selectedLeaf") (EVar "ctor")) (EVar "t")))
+(DFunDef false "selectedLeaf" (PWild (PCon "CTLeaf" (PVar "i"))) (EApp (EVar "Some") (EVar "i")))
+(DFunDef false "selectedLeaf" (PWild PWild) (EVar "None"))
+(DTypeSig false "leafOf" (TyFun (TyCon "CTree") (TyApp (TyCon "Option") (TyCon "Int"))))
+(DFunDef false "leafOf" ((PCon "CTLeaf" (PVar "i"))) (EApp (EVar "Some") (EVar "i")))
+(DFunDef false "leafOf" ((PCon "CTDrop" (PVar "t"))) (EApp (EVar "leafOf") (EVar "t")))
+(DFunDef false "leafOf" (PWild) (EVar "None"))
+(DTypeSig false "conBranch" (TyFun (TyCon "CTBranch") (TyCon "Bool")))
+(DFunDef false "conBranch" ((PCon "CTBranch" (PCon "HCon" PWild PWild) PWild)) (EVar "True"))
+(DFunDef false "conBranch" (PWild) (EVar "False"))
+(DTypeSig false "branchFor" (TyFun (TyCon "String") (TyFun (TyCon "CTBranch") (TyApp (TyCon "Option") (TyCon "CTree")))))
+(DFunDef false "branchFor" ((PVar "ctor") (PCon "CTBranch" (PCon "HCon" (PVar "c") PWild) (PVar "t"))) (EIf (EBinOp "==" (EVar "c") (EVar "ctor")) (EApp (EVar "Some") (EVar "t")) (EVar "None")))
+(DFunDef false "branchFor" (PWild PWild) (EVar "None"))
+(DTypeSig false "fieldsBlock" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "CExpr")) (TyFun (TyCon "CArm") (TyApp (TyCon "Option") (TyCon "CExpr"))))))
+(DFunDef false "fieldsBlock" ((PVar "ctor") (PVar "args") (PCon "CArm" (PCon "PCon" (PVar "c") (PVar "pats")) (PList) (PVar "body"))) (EIf (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "==" (EVar "c") (EVar "ctor")) (EBinOp "==" (EApp (EVar "length") (EVar "pats")) (EApp (EVar "length") (EVar "args")))) (EApp (EApp (EVar "all") (EVar "simpleComponent")) (EVar "pats"))) (EApp (EApp (EVar "laterFree") (EVar "pats")) (EVar "args"))) (EApp (EVar "Some") (EApp (EVar "CBlock") (EBinOp "++" (EApp (EApp (EApp (EVar "zipWith") (EApp (EVar "CSLet") (EVar "False"))) (EVar "pats")) (EVar "args")) (EListLit (EApp (EVar "CSExpr") (EVar "body")))))) (EApp (EVar "__fallthrough__") (ELit LUnit))))
+(DFunDef false "fieldsBlock" (PWild PWild PWild) (EVar "None"))
 (DTypeSig false "compareInts" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyApp (TyCon "Option") (TyCon "Bool"))))))
 (DFunDef false "compareInts" ((PLit (LString "==")) (PVar "a") (PVar "b")) (EApp (EVar "Some") (EBinOp "==" (EVar "a") (EVar "b"))))
 (DFunDef false "compareInts" ((PLit (LString "/=")) (PVar "a") (PVar "b")) (EApp (EVar "Some") (EBinOp "/=" (EVar "a") (EVar "b"))))
@@ -598,34 +716,61 @@ touches _ _ = False
 # MARK
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Addr" true) (mem "BinderId" false) (mem "Lit" true) (mem "Pat" true))))
-(DUse false (UseGroup ("ir" "core_ir") ((mem "CExpr" true) (mem "CProgram" false) (mem "CStmt" true) (mem "litRuntimeType" false))))
+(DUse false (UseGroup ("ir" "constructor_facts") ((mem "ConstructorFacts" false) (mem "declaredCtorArity" false) (mem "planConstructors" false))))
+(DUse false (UseGroup ("ir" "core_ir") ((mem "CArm" true) (mem "CExpr" true) (mem "CHead" true) (mem "CProgram" false) (mem "CStmt" true) (mem "CTBranch" true) (mem "CTree" true) (mem "litRuntimeType" false))))
 (DUse false (UseGroup ("ir" "core_walk") ((mem "foldExpr" false) (mem "patBinders" false) (mem "rewriteExpr" false) (mem "rewriteExprScoped" false) (mem "rewriteProgram" false))))
-(DUse false (UseGroup ("list") ((mem "zipWith" false))))
+(DUse false (UseGroup ("list") ((mem "findMap" false) (mem "get" false) (mem "zipWith" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omHasKey" false) (mem "omInsert" false) (mem "omLookup" false) (mem "omSize" false))))
 (DUse false (UseGroup ("support" "util") ((mem "reverseL" false))))
 (DUse false (UseGroup ("types" "runtime_types") ((mem "BinderRow" true) (mem "BinderTypeTable" false) (mem "binderRowIn" false))))
 (DTypeSig false "maxRounds" (TyCon "Int"))
 (DFunDef false "maxRounds" () (ELit (LInt 4)))
+(DData Public "SimplifyFacts" () ((variant "SimplifyFacts" (ConNamed (field "binders" (TyApp (TyCon "Option") (TyCon "BinderTypeTable"))) (field "ctors" (TyCon "ConstructorFacts"))))) ())
 (DTypeSig true "simplifyProgram" (TyFun (TyApp (TyCon "Option") (TyCon "BinderTypeTable")) (TyFun (TyCon "CProgram") (TyCon "CProgram"))))
-(DFunDef false "simplifyProgram" ((PVar "table") (PVar "prog")) (EApp (EApp (EApp (EVar "settle") (ELam ((PVar "fires")) (EApp (EVar "rewriteProgram") (EApp (EApp (EVar "step") (EVar "table")) (EVar "fires"))))) (EVar "maxRounds")) (EVar "prog")))
-(DTypeSig true "simplifyExpr" (TyFun (TyApp (TyCon "Option") (TyCon "BinderTypeTable")) (TyFun (TyCon "CExpr") (TyCon "CExpr"))))
-(DFunDef false "simplifyExpr" ((PVar "table") (PVar "e")) (EApp (EApp (EApp (EVar "settle") (ELam ((PVar "fires")) (EApp (EVar "rewriteExpr") (EApp (EApp (EVar "step") (EVar "table")) (EVar "fires"))))) (EVar "maxRounds")) (EVar "e")))
+(DFunDef false "simplifyProgram" ((PVar "table") (PVar "prog")) (EBlock (DoLet false false (PVar "facts") (EApp (EApp (EVar "SimplifyFacts") (EVar "table")) (EApp (EVar "planConstructors") (EVar "prog")))) (DoExpr (EApp (EApp (EApp (EVar "settle") (ELam ((PVar "fires")) (EApp (EVar "rewriteProgram") (EApp (EApp (EVar "step") (EVar "facts")) (EVar "fires"))))) (EVar "maxRounds")) (EVar "prog")))))
+(DTypeSig true "simplifyExpr" (TyFun (TyCon "SimplifyFacts") (TyFun (TyCon "CExpr") (TyCon "CExpr"))))
+(DFunDef false "simplifyExpr" ((PVar "facts") (PVar "e")) (EApp (EApp (EApp (EVar "settle") (ELam ((PVar "fires")) (EApp (EVar "rewriteExpr") (EApp (EApp (EVar "step") (EVar "facts")) (EVar "fires"))))) (EVar "maxRounds")) (EVar "e")))
 (DTypeSig false "settle" (TyFun (TyFun (TyApp (TyCon "Ref") (TyCon "Int")) (TyFun (TyVar "a") (TyVar "a"))) (TyFun (TyCon "Int") (TyFun (TyVar "a") (TyVar "a")))))
 (DFunDef false "settle" ((PVar "rewrite") (PVar "rounds") (PVar "x")) (EIf (EBinOp "<=" (EVar "rounds") (ELit (LInt 0))) (EVar "x") (EBlock (DoLet false false (PVar "fires") (EApp (EVar "Ref") (ELit (LInt 0)))) (DoLet false false (PVar "out") (EApp (EApp (EVar "rewrite") (EVar "fires")) (EVar "x"))) (DoExpr (EIf (EBinOp "==" (EUnOp "!" (EVar "fires")) (ELit (LInt 0))) (EVar "out") (EApp (EApp (EApp (EVar "settle") (EVar "rewrite")) (EBinOp "-" (EVar "rounds") (ELit (LInt 1)))) (EVar "out")))))))
 (DTypeSig false "fired" (TyFun (TyApp (TyCon "Ref") (TyCon "Int")) (TyFun (TyVar "a") (TyVar "a"))))
 (DFunDef false "fired" ((PVar "fires") (PVar "x")) (EBlock (DoExpr (EApp (EApp (EVar "setRef") (EVar "fires")) (EBinOp "+" (EUnOp "!" (EVar "fires")) (ELit (LInt 1))))) (DoExpr (EVar "x"))))
-(DTypeSig false "step" (TyFun (TyApp (TyCon "Option") (TyCon "BinderTypeTable")) (TyFun (TyApp (TyCon "Ref") (TyCon "Int")) (TyFun (TyCon "CExpr") (TyCon "CExpr")))))
+(DTypeSig false "step" (TyFun (TyCon "SimplifyFacts") (TyFun (TyApp (TyCon "Ref") (TyCon "Int")) (TyFun (TyCon "CExpr") (TyCon "CExpr")))))
 (DFunDef false "step" (PWild (PVar "fires") (PCon "CIf" (PVar "cond") (PVar "yes") (PVar "no"))) (EMatch (EApp (EVar "knownBool") (EVar "cond")) (arm (PCon "Some" (PVar "taken")) () (EApp (EApp (EVar "fired") (EVar "fires")) (EIf (EVar "taken") (EVar "yes") (EVar "no")))) (arm PWild () (EApp (EVar "__fallthrough__") (ELit LUnit)))))
 (DFunDef false "step" (PWild (PVar "fires") (PAs "e" (PCon "CBinPrim" (PVar "op") (PCon "CLit" (PCon "LInt" (PVar "a"))) (PCon "CLit" (PCon "LInt" (PVar "b"))) (PLit (LString "Int")) PWild))) (EApp (EApp (EVar "optionOr") (EVar "e")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "answer")) (EApp (EApp (EVar "fired") (EVar "fires")) (EApp (EVar "CLit") (EApp (EVar "LBool") (EVar "answer")))))) (EApp (EApp (EApp (EVar "compareInts") (EVar "op")) (EVar "a")) (EVar "b")))))
-(DFunDef false "step" ((PVar "table") (PVar "fires") (PAs "e" (PCon "CLet" (PCon "False") (PCon "PVar" (PVar "y") PWild (PVar "bid")) (PVar "rhs") (PVar "body")))) (EApp (EApp (EVar "optionOr") (EVar "e")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "atomFor") (EVar "table")) (EVar "bid")) (EVar "rhs"))) (ELam ((PVar "atom")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "substitute") (EVar "y")) (EVar "atom")) (EVar "body"))) (ELam ((PVar "body2")) (EApp (EVar "Some") (EApp (EApp (EVar "fired") (EVar "fires")) (EVar "body2")))))))))
+(DFunDef false "step" ((PVar "facts") (PVar "fires") (PAs "e" (PCon "CLet" (PCon "False") (PCon "PVar" (PVar "y") PWild (PVar "bid")) (PVar "rhs") (PVar "body")))) (EApp (EApp (EVar "optionOr") (EVar "e")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "atomFor") (EFieldAccess (EVar "facts") "binders")) (EVar "bid")) (EVar "rhs"))) (ELam ((PVar "atom")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "substitute") (EVar "y")) (EVar "atom")) (EVar "body"))) (ELam ((PVar "body2")) (EApp (EVar "Some") (EApp (EApp (EVar "fired") (EVar "fires")) (EVar "body2")))))))))
 (DFunDef false "step" (PWild (PVar "fires") (PAs "e" (PCon "CLet" (PCon "False") (PCon "PTuple" (PVar "pats")) (PVar "rhs") (PVar "body")))) (EApp (EApp (EVar "optionOr") (EVar "e")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "stmts")) (EApp (EApp (EVar "fired") (EVar "fires")) (EApp (EVar "CBlock") (EBinOp "++" (EVar "stmts") (EListLit (EApp (EVar "CSExpr") (EVar "body")))))))) (EApp (EApp (EApp (EVar "splitTuple") (EVar "pats")) (EVar "rhs")) (EVar "body")))))
-(DFunDef false "step" ((PVar "table") (PVar "fires") (PCon "CBlock" (PVar "stmts"))) (EApp (EVar "CBlock") (EApp (EApp (EApp (EVar "stepStmts") (EVar "table")) (EVar "fires")) (EVar "stmts"))))
+(DFunDef false "step" ((PVar "facts") (PVar "fires") (PCon "CBlock" (PVar "stmts"))) (EApp (EVar "CBlock") (EApp (EApp (EApp (EVar "stepStmts") (EFieldAccess (EVar "facts") "binders")) (EVar "fires")) (EVar "stmts"))))
+(DFunDef false "step" ((PVar "facts") (PVar "fires") (PAs "e" (PCon "CDecision" (PVar "scrut") (PVar "arms") (PVar "tree")))) (EApp (EApp (EVar "optionOr") (EVar "e")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "known")) (EApp (EApp (EVar "fired") (EVar "fires")) (EVar "known")))) (EApp (EApp (EApp (EApp (EVar "knownDecision") (EVar "facts")) (EVar "scrut")) (EVar "arms")) (EVar "tree")))))
 (DFunDef false "step" (PWild PWild (PVar "e")) (EVar "e"))
 (DTypeSig false "knownBool" (TyFun (TyCon "CExpr") (TyApp (TyCon "Option") (TyCon "Bool"))))
 (DFunDef false "knownBool" ((PCon "CLit" (PCon "LBool" (PVar "b")))) (EApp (EVar "Some") (EVar "b")))
 (DFunDef false "knownBool" ((PCon "CVar" (PLit (LString "True")) (PCon "AGlobal"))) (EApp (EVar "Some") (EVar "True")))
 (DFunDef false "knownBool" ((PCon "CVar" (PLit (LString "False")) (PCon "AGlobal"))) (EApp (EVar "Some") (EVar "False")))
 (DFunDef false "knownBool" (PWild) (EVar "None"))
+(DTypeSig false "knownDecision" (TyFun (TyCon "SimplifyFacts") (TyFun (TyCon "CExpr") (TyFun (TyApp (TyCon "List") (TyCon "CArm")) (TyFun (TyCon "CTree") (TyApp (TyCon "Option") (TyCon "CExpr")))))))
+(DFunDef false "knownDecision" ((PVar "facts") (PVar "scrut") (PVar "arms") (PVar "tree")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "knownCtor") (EVar "facts")) (EVar "scrut"))) (ELam ((PVar "__do_x")) (EMatch (EVar "__do_x") (arm (PTuple (PVar "ctor") (PVar "args")) () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "selectedLeaf") (EVar "ctor")) (EVar "tree"))) (ELam ((PVar "i")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "get") (EVar "i")) (EVar "arms"))) (ELam ((PVar "arm")) (EApp (EApp (EApp (EVar "fieldsBlock") (EVar "ctor")) (EVar "args")) (EVar "arm")))))))))))
+(DTypeSig false "knownCtor" (TyFun (TyCon "SimplifyFacts") (TyFun (TyCon "CExpr") (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "CExpr")))))))
+(DFunDef false "knownCtor" ((PVar "facts") (PCon "CVar" (PVar "c") PWild)) (EMatch (EApp (EApp (EVar "declaredCtorArity") (EFieldAccess (EVar "facts") "ctors")) (EVar "c")) (arm (PCon "Some" (PLit (LInt 0))) () (EApp (EVar "Some") (ETuple (EVar "c") (EListLit)))) (arm PWild () (EVar "None"))))
+(DFunDef false "knownCtor" ((PVar "facts") (PCon "CApp" (PCon "CVar" (PVar "c") PWild) (PVar "args") PWild)) (EIf (EBinOp "&&" (EBinOp "==" (EApp (EApp (EVar "declaredCtorArity") (EFieldAccess (EVar "facts") "ctors")) (EVar "c")) (EApp (EVar "Some") (EApp (EMethodRef "length") (EVar "args")))) (EApp (EVar "not") (EApp (EMethodRef "isEmpty") (EVar "args")))) (EApp (EVar "Some") (ETuple (EVar "c") (EVar "args"))) (EApp (EVar "__fallthrough__") (ELit LUnit))))
+(DFunDef false "knownCtor" (PWild PWild) (EVar "None"))
+(DTypeSig false "selectedLeaf" (TyFun (TyCon "String") (TyFun (TyCon "CTree") (TyApp (TyCon "Option") (TyCon "Int")))))
+(DFunDef false "selectedLeaf" ((PVar "ctor") (PCon "CTSwitch" (PVar "branches") (PVar "dflt"))) (EIf (EApp (EApp (EDictApp "all") (EVar "conBranch")) (EVar "branches")) (EApp (EVar "leafOf") (EApp (EApp (EVar "optionOr") (EVar "dflt")) (EApp (EApp (EVar "findMap") (EApp (EVar "branchFor") (EVar "ctor"))) (EVar "branches")))) (EVar "None")))
+(DFunDef false "selectedLeaf" ((PVar "ctor") (PCon "CTDrop" (PVar "t"))) (EApp (EApp (EVar "selectedLeaf") (EVar "ctor")) (EVar "t")))
+(DFunDef false "selectedLeaf" (PWild (PCon "CTLeaf" (PVar "i"))) (EApp (EVar "Some") (EVar "i")))
+(DFunDef false "selectedLeaf" (PWild PWild) (EVar "None"))
+(DTypeSig false "leafOf" (TyFun (TyCon "CTree") (TyApp (TyCon "Option") (TyCon "Int"))))
+(DFunDef false "leafOf" ((PCon "CTLeaf" (PVar "i"))) (EApp (EVar "Some") (EVar "i")))
+(DFunDef false "leafOf" ((PCon "CTDrop" (PVar "t"))) (EApp (EVar "leafOf") (EVar "t")))
+(DFunDef false "leafOf" (PWild) (EVar "None"))
+(DTypeSig false "conBranch" (TyFun (TyCon "CTBranch") (TyCon "Bool")))
+(DFunDef false "conBranch" ((PCon "CTBranch" (PCon "HCon" PWild PWild) PWild)) (EVar "True"))
+(DFunDef false "conBranch" (PWild) (EVar "False"))
+(DTypeSig false "branchFor" (TyFun (TyCon "String") (TyFun (TyCon "CTBranch") (TyApp (TyCon "Option") (TyCon "CTree")))))
+(DFunDef false "branchFor" ((PVar "ctor") (PCon "CTBranch" (PCon "HCon" (PVar "c") PWild) (PVar "t"))) (EIf (EBinOp "==" (EVar "c") (EVar "ctor")) (EApp (EVar "Some") (EVar "t")) (EVar "None")))
+(DFunDef false "branchFor" (PWild PWild) (EVar "None"))
+(DTypeSig false "fieldsBlock" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "CExpr")) (TyFun (TyCon "CArm") (TyApp (TyCon "Option") (TyCon "CExpr"))))))
+(DFunDef false "fieldsBlock" ((PVar "ctor") (PVar "args") (PCon "CArm" (PCon "PCon" (PVar "c") (PVar "pats")) (PList) (PVar "body"))) (EIf (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "==" (EVar "c") (EVar "ctor")) (EBinOp "==" (EApp (EMethodRef "length") (EVar "pats")) (EApp (EMethodRef "length") (EVar "args")))) (EApp (EApp (EDictApp "all") (EVar "simpleComponent")) (EVar "pats"))) (EApp (EApp (EVar "laterFree") (EVar "pats")) (EVar "args"))) (EApp (EVar "Some") (EApp (EVar "CBlock") (EBinOp "++" (EApp (EApp (EApp (EVar "zipWith") (EApp (EVar "CSLet") (EVar "False"))) (EVar "pats")) (EVar "args")) (EListLit (EApp (EVar "CSExpr") (EVar "body")))))) (EApp (EVar "__fallthrough__") (ELit LUnit))))
+(DFunDef false "fieldsBlock" (PWild PWild PWild) (EVar "None"))
 (DTypeSig false "compareInts" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyApp (TyCon "Option") (TyCon "Bool"))))))
 (DFunDef false "compareInts" ((PLit (LString "==")) (PVar "a") (PVar "b")) (EApp (EVar "Some") (EBinOp "==" (EVar "a") (EVar "b"))))
 (DFunDef false "compareInts" ((PLit (LString "/=")) (PVar "a") (PVar "b")) (EApp (EVar "Some") (EBinOp "/=" (EVar "a") (EVar "b"))))
