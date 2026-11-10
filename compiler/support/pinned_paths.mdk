@@ -99,15 +99,15 @@ relativeTo root canon = optionOr canon (stripPrefix (rootPrefix root) canon)
 
 pinnedMessage : String -> String
 pinnedMessage target =
-  "\{target} is byte-pinned (listed in \{pinnedListPath}) and was not rewritten. Edit it by hand, then re-pin it with test/pinned_paths.sh."
+  "\{target} is byte-pinned (listed in \{pinnedListPath}) and was not rewritten. Edit it by hand, then update the pin in the gate or receipt that names it (test/pinned_paths.sh derives the list)."
 
 unreadableMessage : String -> String -> String
 unreadableMessage target err =
-  "cannot read \{pinnedListPath} (\{err}), so \{target} was not rewritten. Fix the list, or edit the file by hand and re-pin it with test/pinned_paths.sh."
+  "cannot read \{pinnedListPath} (\{err}), so \{target} was not rewritten. Fix the list, or edit the file by hand and update the pin in the gate or receipt that names it (test/pinned_paths.sh derives the list)."
 
 unlistableMessage : String -> String -> String
 unlistableMessage target testDir =
-  "cannot look in \{testDir} for \{pinnedListPath}, so \{target} was not rewritten. Fix the directory, or edit the file by hand and re-pin it with test/pinned_paths.sh."
+  "cannot look in \{testDir} for \{pinnedListPath}, so \{target} was not rewritten. Fix the directory, or edit the file by hand and update the pin in the gate or receipt that names it (test/pinned_paths.sh derives the list)."
 
 unresolvedMessage : String -> String
 unresolvedMessage target =
