@@ -1,0 +1,18 @@
+#!/bin/sh
+# Run the forced-collection gate against the nopad runtime farm, then again with
+# GC_ALL_INTERIOR_POINTERS=1 in the environment (libgc re-enables interior
+# pointers at GC_INIT, so the arm's hard-coded no-byte granule formula then
+# disagrees with the collector's last-word-skipping descriptor).
+WT="${WT:?absolute path of the audited worktree}"
+PAD="${PAD:?scratch directory holding the farm nopad_root made by mkfarm.py}"
+export MEDAKA_CODEGEN_JOBS=4
+export TMPDIR="$PAD"
+echo "=== nopad arm, plain environment"
+MEDAKA_ROOT="$PAD/nopad_root" MEDAKA_BIN="$WT/medaka" nice sh "$WT/test/diff_compiler_gc_stress.sh"
+echo "exit=$?"
+echo "=== nopad arm, GC_ALL_INTERIOR_POINTERS=1"
+GC_ALL_INTERIOR_POINTERS=1 MEDAKA_ROOT="$PAD/nopad_root" MEDAKA_BIN="$WT/medaka" nice sh "$WT/test/diff_compiler_gc_stress.sh"
+echo "exit=$?"
+echo "=== base runtime, GC_ALL_INTERIOR_POINTERS=1 (control)"
+GC_ALL_INTERIOR_POINTERS=1 MEDAKA_BIN="$WT/medaka" nice sh "$WT/test/diff_compiler_gc_stress.sh"
+echo "exit=$?"
