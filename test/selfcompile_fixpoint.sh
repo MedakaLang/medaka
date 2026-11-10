@@ -46,7 +46,8 @@
 #   clang(IR1)     = emitC
 #       --emit D-->  IR2
 #   C3b (fixpoint):      IR1 == IR2 byte-for-byte — the compiled compiler
-#                        reproduces its own output.  FIXPOINT.
+#                        reproduces its own output.  FIXPOINT.  Run only when C3a
+#                        fails; when C3a holds, emitC is emitB and C3b is implied.
 #
 # STACK.  arm64 macOS HARD-CAPS -Wl,-stack_size at 0x20000000 (512 MiB — the linker
 # rejects anything larger).  The whole-emitter emit still FITS within 512 MiB, so the
@@ -76,7 +77,7 @@ CC="${CC:-clang}"
 
 STACK_SIZE="${STACK_SIZE:-0x20000000}"
 
-# The fixpoint does three big SELF-COMPILE emits (REF, IR1, IR2) one after another
+# The fixpoint does up to three big SELF-COMPILE emits (REF, IR1, IR2) one after another
 # — the emitter churns ~15 GB transient garbage over a ~100 MB live set, so a large
 # GC heap defers collections (~110→9) and cuts each emit ~30%. These runs are
 # serial (no concurrency), so the extra RSS doesn't contend. Measured 27s→22s.
