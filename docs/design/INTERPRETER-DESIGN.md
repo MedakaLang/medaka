@@ -125,6 +125,48 @@ it is declined for the first version and can be revisited with numbers (§11, D4
 - **Async** imposes nothing: the scheduler is pure Medaka over a `poll` extern
   (`docs/design/ASYNC-RUNTIME-DESIGN.md` R1), so the VM only needs closures and externs.
 
+### 3.2.1 Instruction encoding
+
+`compiler/backend/bc_isa.mdk` owns the initial instruction table and renders
+`runtime/vm/opcodes.h`. This defines the wire format and stack effects; execution
+belongs to the later VM loop. The format has its own version, independent of the
+native closure ABI. Changing an existing ordinal or its operand interpretation
+requires changing that version.
+
+An instruction is one opcode byte followed by zero or more unsigned, four-byte,
+little-endian operands. Each row names the operand kinds. Slot, function, global,
+extern, constant and site operands index their respective BCO tables; a constant
+can hold a full-width integer, float, string, constructor header or switch table.
+Counts and field ordinals are also u32. Primitive representation operands use the
+generated `MDK_BC_KIND_*` enumeration. No host pointer occurs in an instruction.
+
+Branch targets are absolute byte offsets at instruction starts. The encoder and
+decoder reject unknown opcodes, wrong operand counts, out-of-range operands,
+truncated operands and targets outside that set (including the end of the stream).
+BCO validation must additionally check table indices, switch-table targets, slot
+bounds, operation/representation compatibility and control-flow stack heights.
+The byte decoder alone does not certify an executable object.
+
+Stack operands are evaluated and pushed left to right. Rows record consumption
+and production separately. `Counted i base` consumes the count in operand `i`
+plus `base`: indirect calls consume the closure below their arguments, whereas
+known-function calls name the function in an operand. Ordinary calls produce one
+word on return; tail transfers and returns terminate the current frame. Partial
+and over-application counts describe supplied arguments, with function arity
+coming from the function table. Dynamic tail application must replace the frame
+even when it encounters a PAP or over-application.
+
+Tests consume one subject and produce a Boolean; a conditional branch consumes
+that Boolean. A header switch consumes its subject and dispatches through its
+constant-pool table. The emitter retains any subject needed for field extraction
+in a slot. `FIELD_UPDATE` copies a cell with one field replaced;
+`VARIANT_CHECK` preserves its subject after checking the expected header, before
+updates. `MATCH_FAIL` and `LET_REFUTED` carry distinct trap meanings. Checked
+arithmetic rows carry a source-site index; their VM implementation must preserve
+the native overflow and division checks. `ARRAY_MAKE_WITH` has a two-word input
+and one-word result but requires a resumable callback continuation, not a C loop
+that recursively invokes the VM.
+
 ### 3.3 Closures: the GHCi rule
 
 The native ABI v2 closure cell is

@@ -1,0 +1,145 @@
+import backend.bc_isa.{
+  OpcodeRow, OperandKind(..), StackUse(..), Flow(..), Instruction(..),
+  DecodeFault(..), opcodeRows, opcodeAt, opcodeNamed, encodeInstructions,
+  decodeInstructions, instructionSize, stackEffect, renderOpcodeHeader,
+  valueKinds
+}
+import backend.extern_catalog.{catalogRows, rowName, rowLlvm, Disposition(..)}
+import bytes as B
+import array as A
+import set as S
+import list.{sort}
+import test.{
+  Expectation, expectAll, expectEach, expectEqual, expectOkThen, expectSome,
+  expectTrue, pass
+}
+import test_process.{medakaRoot}
+
+forRows : (OpcodeRow -> Expectation) -> Expectation
+forRows f = expectEach (map (r => ((r : OpcodeRow).name, f r)) opcodeRows)
+
+test "bytecode ordinals are dense and names are unique" = expectAll [
+  expectEqual [0..length opcodeRows] (map (r => r.ordinal) opcodeRows),
+  expectEqual
+    (length opcodeRows)
+    (S.size (S.fromList (map (r => (r : OpcodeRow).name) opcodeRows))),
+  forRows (r => expectSome (map (r => r.ordinal) (opcodeAt r.ordinal))),
+]
+
+test "bytecode covers every LLVM inline extern exactly once" =
+  let expected =
+    filterMap
+      (r => match rowLlvm r
+        Inline _ => Some (rowName r)
+        _ => None)
+      catalogRows
+  expectEqual
+    (sort expected)
+    (sort (filterMap (r => r.inlineExtern) opcodeRows))
+
+test "every opcode shape round trips through its byte encoding" = forRows (r =>
+  let instruction = Instruction r.ordinal (map (_ => 0) r.operands)
+  expectOkThen
+    (encoded => expectAll [
+      expectEqual (Ok [instruction]) (decodeInstructions encoded),
+      expectEqual (Ok (B.length encoded)) (instructionSize instruction),
+    ])
+    (encodeInstructions [instruction]))
+
+test "bytecode u32 operands have explicit little endian bytes" = expectAll [
+  expectOkThen
+    (encoded => expectEqual [|0, 4, 3, 2, 1|] (B.toArray encoded))
+    (encodeInstructions [Instruction 0 [16909060]]),
+  expectOkThen
+    (encoded =>
+      expectEqual
+        (Ok [Instruction 0 [4294967295]])
+        (decodeInstructions encoded))
+    (encodeInstructions [Instruction 0 [4294967295]]),
+]
+
+test "bytecode refuses unknown opcodes and malformed operands" = expectAll [
+  expectEqual
+    (Err (UnknownOpcode 0 255))
+    (decodeInstructions (B.fromArrayAssumeByteDomain [|255|])),
+  expectEqual
+    (Err (TruncatedOperand 1))
+    (decodeInstructions (B.fromArrayAssumeByteDomain [|0, 1, 2, 3|])),
+  expectEqual
+    (Err (OperandRange 0 0 12))
+    (decodeInstructions (B.fromArrayAssumeByteDomain [|37, 12, 0, 0, 0|])),
+  expectEqual
+    (Err (OperandRange 0 0 (-1)))
+    (instructionSize (Instruction 0 [-1])),
+  expectEqual
+    (Err (OperandRange 0 0 4294967296))
+    (instructionSize (Instruction 0 [4294967296])),
+  expectEqual (Err (OperandCount 0 1 0)) (instructionSize (Instruction 0 [])),
+  expectEqual
+    (Err (OperandCount 0 1 2))
+    (instructionSize (Instruction 0 [0, 0])),
+  expectEqual (Err (OperandCount 0 2 1)) (instructionSize (Instruction 7 [0])),
+  expectEqual
+    (Err (OperandCount 0 2 3))
+    (instructionSize (Instruction 7 [0, 0, 0])),
+]
+
+test "bytecode branches target instruction starts within the stream" = expectAll
+  [
+    expectOkThen
+      (encoded =>
+        expectEqual
+          (Ok [Instruction 19 [5], Instruction 19 [0]])
+          (decodeInstructions encoded))
+      (encodeInstructions [Instruction 19 [5], Instruction 19 [0]]),
+    expectEqual
+      (Err (InvalidTarget 0 1))
+      (encodeInstructions [Instruction 19 [1]]),
+    expectEqual
+      (Err (InvalidTarget 0 5))
+      (encodeInstructions [Instruction 19 [5]]),
+    expectEqual
+      (Err (InvalidTarget 0 1))
+      (decodeInstructions (B.fromArrayAssumeByteDomain [|19, 1, 0, 0, 0|])),
+  ]
+
+stackFor : String -> List Int -> Result DecodeFault (Int, Int, Flow)
+stackFor name operands = match opcodeNamed name
+  Some r => stackEffect (Instruction r.ordinal operands)
+  None => Err (UnknownOpcode 0 (-1))
+
+test "bytecode stack effects distinguish arguments, closures and terminal transfers" = expectAll
+  [
+    expectEqual (Ok (0, 1, Next)) (stackFor "CONST" [0]),
+    expectEqual (Ok (2, 1, Next)) (stackFor "ADD" [0]),
+    expectEqual (Ok (3, 1, Next)) (stackFor "CONSTRUCTOR" [0, 3]),
+    expectEqual (Ok (3, 1, Next)) (stackFor "CALL_EXACT" [0, 3]),
+    expectEqual (Ok (4, 1, Next)) (stackFor "CALL_DYNAMIC" [3]),
+    expectEqual (Ok (4, 0, Tail)) (stackFor "TAIL_DYNAMIC" [3]),
+    expectEqual (Ok (1, 0, Return)) (stackFor "RETURN" []),
+    expectEqual (Ok (1, 0, Branch)) (stackFor "BRANCH_FALSE" [0]),
+    expectEqual (Ok (1, 0, Dispatch)) (stackFor "SWITCH_HEADER" [0]),
+  ]
+
+test "bytecode counted stack effects name count operands" = forRows
+  (r => match r.consumes
+    Fixed n => expectTrue (n >= 0)
+    Counted index base => expectAll [
+      expectTrue (base >= 0),
+      expectEqual (Some Count) (A.get index (A.fromList r.operands)),
+    ])
+
+test "bytecode primitive representation tags are bounded" = forRows (r =>
+  let values =
+    map (kind => if kind == ValueKind then length valueKinds else 0) r.operands
+  if elem ValueKind r.operands then
+    expectEqual
+      (Err (OperandRange 0 0 (length valueKinds)))
+      (instructionSize (Instruction r.ordinal values))
+  else
+    pass)
+
+test "bytecode C opcode header matches its producer" =
+  expectOkThen
+    (header => expectEqual (renderOpcodeHeader ()) header)
+    (readFile "\{medakaRoot ()}/runtime/vm/opcodes.h")
