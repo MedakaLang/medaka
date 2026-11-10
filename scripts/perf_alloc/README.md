@@ -29,18 +29,22 @@ measurement of the five workloads is about 15 minutes. On the shared box prefix 
 `MEDAKA_CODEGEN_JOBS` (`arms.py --jobs`, default 4).
 
 To add an arm, write `patch_<name>` in `arms.py` (use `sub`, which asserts the text it replaces
-occurs exactly once). Arms named `mut_*` are seeded unsound runtimes; `mut_ptrfree_head_only` is the
-one `test/diff_compiler_gc_stress.sh` is shown red against:
+occurs exactly once). Arms named `mut_*` are seeded unsound runtimes; `mut_ptrfree_roots_unpushed`
+(the live runtime without its push-other-roots callback) is the one `test/diff_compiler_gc_stress.sh`
+is shown red against for the pointer-free free lists, `mut_interior_pap` for interior pointers:
 
 ```sh
-MEDAKA_ROOT=/abs/scratch/mut_ptrfree_head_only/root MEDAKA_BIN=/abs/tree/medaka \
+MEDAKA_ROOT=/abs/scratch/mut_ptrfree_roots_unpushed/root MEDAKA_BIN=/abs/tree/medaka \
   sh test/diff_compiler_gc_stress.sh
 ```
 
-`ptrfree_kind` and `ptrfree_roots` are the two inline pointer-free allocators of #5060 (a private
-kind tracing word 0, and PTRFREE lists marked from a push-other-roots callback); each has a
-refill-cadence mutant, `mut_ptrfree_kind_untraced` and `mut_ptrfree_roots_unpushed`, that the gate
-must show red. The comparison is `archive/perf/2026-11-10-ptrfree-design.2xItWz/REPORT.md`.
+`ptrfree_prechange` is the runtime before the pointer-free free lists of #5060 landed, the reference
+for measuring them. `proto_ptrfree_kind` and `proto_ptrfree_roots` are the two prototypes of that work
+(a private kind tracing word 0, and PTRFREE lists marked from a push-other-roots callback; the live
+runtime is the second), each with a refill-cadence mutant, `proto_mut_ptrfree_kind_untraced` and
+`proto_mut_ptrfree_roots_unpushed`. `mut_ptrfree_head_only` (a head-only free list) is history too.
+The prototype arms and it apply to the `ptrfree_prechange` text. The comparison is
+`archive/perf/2026-11-10-ptrfree-design.2xItWz/REPORT.md`.
 
 ## Workloads (fixed)
 

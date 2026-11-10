@@ -35,6 +35,11 @@
 # GC_INIT; the runtime must then keep its inline allocator off, or libgc stops
 # tracing each cell's last word and live data is freed.
 #
+# Seeded mutants (scripts/perf_alloc/arms.py) that this gate must show RED:
+# mut_ptrfree_roots_unpushed (pointer-free free lists without the push-other-roots
+# callback), mut_ptrfree_head_only (history: head-only list on the pre-#5060
+# runtime) and mut_interior_pap.
+#
 # Overrides: MEDAKA_BIN (compiler, default ./medaka), MEDAKA_ROOT (runtime tree the
 # compiler builds against: the seeded-mutant check in scripts/perf_alloc points it
 # at an unsound arm and expects this gate to go RED).
