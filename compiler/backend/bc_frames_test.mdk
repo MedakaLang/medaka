@@ -1,0 +1,299 @@
+import backend.bc_frames.{
+  FrameAccess(..), FrameRead(..), Capture(..), ChildRole(..), BindingSite(..),
+  FramedNode, FunctionFrame, FrameDefect(..), layoutFunction
+}
+import ir.core_ir.{
+  CExpr(..), CClause(..), CBind(..), CArm(..), CGuard(..), CStmt(..), CTree(..),
+  MethodEvidence(..), synthBind
+}
+import frontend.ast.{
+  Pat(..), Lit(..), Addr(..), Route(..), noDeclLoc, noBinderId
+}
+import test.{Expectation, expectAll, expectEqual, expectOkThen, fail}
+
+p : String -> Pat
+p name = PVar name noDeclLoc noBinderId
+v : String -> CExpr
+v name = CVar name AGlobal
+n : Int -> CExpr
+n value = CLit (LInt value)
+
+local : String -> Int -> FrameRead
+local name slot =
+  FrameRead { name = name, access = LocalSlot slot, cell = False }
+
+withBody : List Pat ->
+  CExpr ->
+  (FunctionFrame -> FramedNode -> Expectation) ->
+  Expectation
+withBody pats body check =
+  expectOkThen
+    (frame => match frame.clauses
+      [clause] => check frame clause.body
+      _ => fail "expected one planned clause")
+    (layoutFunction [CClause pats body])
+
+child : ChildRole -> FramedNode -> Option FramedNode
+child role value = map snd (find ((key, _) => key == role) value.children)
+
+readsAt : List ChildRole -> FramedNode -> Option (List FrameRead)
+readsAt [] value = Some value.reads
+readsAt (role :: rest) value = do
+  next <- child role value
+  readsAt rest next
+
+test "frame slots resolve final Core names despite global address placeholders" =
+  withBody
+    [p "x"]
+    (CLet False (p "y") (v "x") (CTuple [v "x", v "y", v "outside"]))
+    (frame body => expectAll [
+      expectEqual 1 frame.argumentCount,
+      expectEqual 3 frame.slotCount,
+      expectEqual (Some [local "x" 1]) (readsAt [LetRhs] body),
+      expectEqual (Some [local "x" 1]) (readsAt [LetBody, Element 0] body),
+      expectEqual (Some [local "y" 2]) (readsAt [LetBody, Element 1] body),
+      expectEqual
+        (Some [
+          FrameRead {
+            name = "outside",
+            access = GlobalName "outside",
+            cell = False,
+          },
+        ])
+        (readsAt [LetBody, Element 2] body),
+    ])
+
+test "frame captures forward across two function boundaries" =
+  withBody
+    [p "x"]
+    (CLam [p "y"] (CLam [p "z"] (v "x")))
+    (_ body => match (body : FramedNode).functions
+      [(0, middle)] => match middle.clauses
+        [clause] => match clause.body.functions
+          [(0, inner)] => match inner.clauses
+            [leaf] => expectAll [
+              expectEqual
+                [Capture { name = "x", source = LocalSlot 1, cell = False }]
+                middle.captures,
+              expectEqual
+                [Capture { name = "x", source = CaptureSlot 0, cell = False }]
+                inner.captures,
+              expectEqual
+                [FrameRead { name = "x", access = CaptureSlot 0, cell = False }]
+                leaf.body.reads,
+            ]
+            _ => fail "missing inner clause"
+          _ => fail "missing inner lambda"
+        _ => fail "missing middle clause"
+      _ => fail "missing outer lambda")
+
+test "frame assignment shadows without changing an earlier closure capture" = withBody
+  []
+  (CBlock [
+    CSLet False (p "x") (n 1),
+    CSLet False (p "f") (CLam [] (v "x")),
+    CSAssign "x" (n 2),
+    CSExpr (CTuple [v "f", v "x"]),
+  ])
+  (frame body => match child (StatementValue 1) body
+    Some closure => match closure.functions
+      [(0, fnFrame)] => expectAll [
+        expectEqual 3 frame.slotCount,
+        expectEqual
+          [Capture { name = "x", source = LocalSlot 0, cell = False }]
+          fnFrame.captures,
+        expectEqual
+          (Some [local "f" 1])
+          (readsAt [StatementValue 3, Element 0] body),
+        expectEqual
+          (Some [local "x" 2])
+          (readsAt [StatementValue 3, Element 1] body),
+      ]
+      _ => fail "missing captured closure"
+    None => fail "missing closure statement")
+
+test "frame let groups share recursive cells and keep nullary initializers eager" =
+  let binds = [
+    synthBind "f" [CClause [p "x"] (v "g")],
+    synthBind "g" [CClause [p "x"] (v "f")],
+    synthBind "value" [CClause [] (v "g")],
+  ]
+  withBody [] (CLetGroup
+    binds
+    (v "value")) (frame body => match (body : FramedNode).functions
+    [(0, f), (1, g)] => expectAll [
+      expectEqual 3 frame.slotCount,
+      expectEqual
+        [Capture { name = "g", source = LocalSlot 1, cell = True }]
+        f.captures,
+      expectEqual
+        [Capture { name = "f", source = LocalSlot 0, cell = True }]
+        g.captures,
+      expectEqual
+        (Some [FrameRead { name = "g", access = LocalSlot 1, cell = True }])
+        (readsAt [GroupInitializer 2] body),
+      expectEqual
+        (Some [FrameRead { name = "value", access = LocalSlot 2, cell = True }])
+        (readsAt [LetBody] body),
+    ]
+    _ => fail "group must have two functions and one eager initializer")
+
+test "frame captures include dictionary routes without variable nodes" =
+  let evidence = MethodEvidence {
+    meIface = "Eq",
+    meArity = 2,
+    meDispatch = RDict "d",
+    mePrereqs = [],
+    meContext = [],
+  }
+  withBody
+    [p "d"]
+    (CLam [] (CMethod "equal" evidence))
+    (_ body => match (body : FramedNode).functions
+      [(0, fnFrame)] =>
+        expectEqual
+          [Capture { name = "d", source = LocalSlot 1, cell = False }]
+          fnFrame.captures
+      _ => fail "missing method closure")
+
+test "frame or-pattern candidates share owner pattern and guard slots by name" =
+  let arms = [
+    CArm
+      (PTuple [p "x", p "y"])
+      [CGBind (p "z") (v "x")]
+      (CTuple [v "x", v "y", v "z"]),
+    CArmAlt (PTuple [p "y", p "x"]) [CGBind (p "z") (v "x")] 0,
+  ]
+  withBody [] (CDecision
+    (CTuple [n 1, n 2])
+    arms
+    (CTLeaf 0)) (frame body => expectAll [
+    expectEqual 3 frame.slotCount,
+    expectEqual (Some [local "x" 0]) (readsAt [ArmGuard 1 0] body),
+    expectEqual (Some [local "x" 0]) (readsAt [ArmBody 0, Element 0] body),
+    expectEqual (Some [local "y" 1]) (readsAt [ArmBody 0, Element 1] body),
+    expectEqual (Some [local "z" 2]) (readsAt [ArmBody 0, Element 2] body),
+    expectEqual
+      []
+      (map fst (filter ((role, _) => role == ArmBody 1) body.children)),
+  ])
+
+test "frame parameter prefixes include wildcards and structured patterns" =
+  withBody
+    [PWild, PTuple [p "a", p "b"]]
+    (v "b")
+    (frame body => expectAll [
+      expectEqual 2 frame.argumentCount,
+      expectEqual 4 frame.slotCount,
+      expectEqual [local "b" 3] body.reads,
+    ])
+
+test "frame raw or-pattern binders use the common pattern binding helper" =
+  let pat = POr [PTuple [p "a", p "b"], PTuple [p "b", p "a"]]
+  withBody [] (CLet
+    False
+    pat
+    (CTuple [n 1, n 2])
+    (v "b")) (frame body => expectAll [
+    expectEqual 2 frame.slotCount,
+    expectEqual (Some [local "b" 1]) (readsAt [LetBody] body),
+  ])
+
+test "frame malformed clause and alternative contracts are refused" = expectAll
+  [
+    expectEqual (Err [EmptyFunction 0]) (map (_ => ()) (layoutFunction [])),
+    expectEqual
+      (Err [ClauseArity 0 1 0])
+      (map
+        (_ => ())
+        (layoutFunction [CClause [p "x"] (v "x"), CClause [] (n 1)])),
+    expectEqual
+      (Err [InvalidArmOwner 0 4])
+      (map
+        (_ => ())
+        (layoutFunction [CClause [] (CMatch (n 1) [CArmAlt PWild [] 4])])),
+  ]
+
+test "frame captures used only in guards are retained" =
+  withBody
+    [p "guard"]
+    (CLam [] (CMatch (n 1) [CArm PWild [CGBool (v "guard")] (n 2)]))
+    (_ body => match (body : FramedNode).functions
+      [(0, nested)] =>
+        expectEqual
+          [Capture { name = "guard", source = LocalSlot 1, cell = False }]
+          nested.captures
+      _ => fail "missing guarded closure")
+
+test "frame coalesced clauses share argument slots but isolate local binders" =
+  expectOkThen
+    (frame => match frame.clauses
+      [first, second] => expectAll [
+        expectEqual 1 frame.argumentCount,
+        expectEqual 3 frame.slotCount,
+        expectEqual [local "x" 1] first.body.reads,
+        expectEqual [local "y" 2] second.body.reads,
+      ]
+      _ => fail "expected two coalesced clauses")
+    (layoutFunction [CClause [p "x"] (v "x"), CClause [p "y"] (v "y")])
+
+test "frame alternatives cannot omit a guard binding used by their shared body" =
+  let body = CMatch (n 1) [
+    CArm PWild [CGBind (p "x") (n 2)] (v "x"),
+    CArmAlt PWild [] 0,
+  ]
+  expectEqual
+    (Err [AlternativeGuardCount 1 1 0])
+    (map (_ => ()) (layoutFunction [CClause [] body]))
+
+test "frame recursive lets capture their shared cell" = withBody [] (CLet
+  True
+  (p "f")
+  (CLam [] (v "f"))
+  (v "f")) (_ body => match child LetRhs body
+  Some rhs => match rhs.functions
+    [(0, nested)] =>
+      expectEqual
+        [Capture { name = "f", source = LocalSlot 0, cell = True }]
+        nested.captures
+    _ => fail "missing recursive lambda"
+  None => fail "missing recursive RHS")
+
+test "frame lambda parameters shadow outer bindings without capturing them" =
+  withBody
+    [p "x"]
+    (CLam [p "x"] (v "x"))
+    (_ body => match (body : FramedNode).functions
+      [(0, nested)] => match nested.clauses
+        [clause] => expectAll [
+          expectEqual [] nested.captures,
+          expectEqual [local "x" 1] clause.body.reads,
+        ]
+        _ => fail "missing shadowing clause"
+      _ => fail "missing shadowing lambda")
+
+frameSummary : FunctionFrame -> String
+frameSummary frame =
+  debug (frame.identity, frame.argumentCount, frame.slotCount, frame.captures)
+    ++ stringConcat
+      (map
+        (clause => debug clause.parameters ++ nodeSummary clause.body)
+        frame.clauses)
+
+nodeSummary : FramedNode -> String
+nodeSummary node =
+  debug (node.reads, node.bindings)
+    ++ stringConcat
+      (map ((role, child) => debug role ++ nodeSummary child) node.children)
+    ++ stringConcat
+      (map ((index, child) => debug index ++ frameSummary child) node.functions)
+
+test "frame planning is deterministic across independent invocations" =
+  let clauses = [CClause [p "x"] (CLam [] (CLam [] (v "x")))]
+  let first = map frameSummary (layoutFunction clauses)
+  let unrelated =
+    layoutFunction [CClause [] (CLet False (p "other") (n 1) (v "other"))]
+  expectAll [
+    expectEqual (Ok ()) (map (_ => ()) unrelated),
+    expectEqual first (map frameSummary (layoutFunction clauses)),
+  ]
