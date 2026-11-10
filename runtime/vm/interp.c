@@ -3,6 +3,7 @@
 #include "integer.h"
 #include "closure.h"
 #include "apply.h"
+#include "number.h"
 #include <gc.h>
 #include <limits.h>
 #include <string.h>
@@ -94,6 +95,9 @@ static int execute(const mdk_vm_program *program, uint32_t entry, mdk_vm_word cl
 
   static void *const dispatch[MDK_BC_OPCODE_COUNT] = {
     [MDK_BC_CONST] = &&constant,
+    [MDK_BC_INT_TO_FLOAT] = &&number_conversion, [MDK_BC_FLOAT_TO_INT] = &&number_conversion,
+    [MDK_BC_PI] = &&number_conversion, [MDK_BC_E] = &&number_conversion,
+    [MDK_BC_CHAR_MIN] = &&char_bound, [MDK_BC_CHAR_MAX] = &&char_bound,
     [MDK_BC_CELL_NEW] = &&new_cell, [MDK_BC_REF] = &&new_cell,
     [MDK_BC_CELL_GET] = &&get_cell,
     [MDK_BC_CELL_SET] = &&set_cell, [MDK_BC_SET_REF] = &&set_cell,
@@ -269,8 +273,13 @@ test_literal:
   value = pop(&stack);
   if (program->constants[args[0]] & 1)
     value = value == program->constants[args[0]] ? 3 : 1;
-  else
+  else if (mdk_vm_string(program->constants[args[0]]))
     value = mdk_vm_string(value) ? mdk_string_eq(value, program->constants[args[0]]) : 1;
+  else {
+    mdk_vm_word header = ((mdk_vm_word *)(uintptr_t)program->constants[args[0]])[0];
+    unsigned kind = header == MDK_FLOAT_TAG ? MDK_BC_KIND_FLOAT : header == MDK_U64_TAG ? MDK_BC_KIND_U64 : MDK_BC_KIND_I64;
+    if (!mdk_vm_number_binary(MDK_BC_EQ, kind, value, program->constants[args[0]], &value)) value = 1;
+  }
   goto push;
 test_unit:
   value = pop(&stack) == 1 ? 3 : 1;
@@ -281,6 +290,13 @@ logical_not:
   value ^= 2;
   goto push;
 negate:
+  if (args[0] != MDK_BC_KIND_INT) {
+    if (!mdk_vm_number_negate(args[0], stack.words[stack.word_count - 1], &value)) {
+      reason = "invalid numeric negation operand or allocation failure"; goto failed;
+    }
+    (void)pop(&stack);
+    goto push;
+  }
   value = pop(&stack);
   if (!(value & 1)) { reason = "arithmetic operand is not scalar"; goto failed; }
   {
@@ -290,6 +306,14 @@ negate:
   }
   goto push;
 binary:
+  if (args[0] != MDK_BC_KIND_INT && args[0] <= MDK_BC_KIND_I64) {
+    size_t base = stack.word_count - 2;
+    if (!mdk_vm_number_binary(opcode, args[0], stack.words[base], stack.words[base + 1], &value)) {
+      reason = "invalid numeric operands or allocation failure"; goto failed;
+    }
+    if (!mdk_vm_stack_resize(&stack, base)) goto failed;
+    goto push;
+  }
   {
     mdk_vm_word right = pop(&stack), left = pop(&stack);
     if (args[0] == MDK_BC_KIND_STRING) {
@@ -385,6 +409,18 @@ string_length:
   value = pop(&stack);
   if (!mdk_vm_string(value)) { reason = "length operand is not String"; goto failed; }
   value = tag(((mdk_vm_word *)(uintptr_t)value)[opcode == MDK_BC_STRING_LENGTH ? 2 : 1]);
+  goto push;
+number_conversion:
+  {
+    size_t base = stack.word_count - (size_t)shape->pops;
+    if (!mdk_vm_number_conversion(opcode, shape->pops ? stack.words[base] : 1, &value)) {
+      reason = "invalid numeric conversion operand or allocation failure"; goto failed;
+    }
+    if (!mdk_vm_stack_resize(&stack, base)) goto failed;
+  }
+  goto push;
+char_bound:
+  value = tag(opcode == MDK_BC_CHAR_MIN ? 0 : 0x10ffff);
   goto push;
 char_code:
   value = pop(&stack);

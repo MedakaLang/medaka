@@ -1,4 +1,5 @@
 #include "object.h"
+#include "number.h"
 #include <gc.h>
 #include <stdlib.h>
 #include <string.h>
@@ -127,13 +128,15 @@ static int constants(reader *r, mdk_vm_program *p) {
     unsigned tag = byte(r);
     uint64_t value;
     switch (tag) {
-      case 0:
-        if (byte(r) != 0) return reject(r, "unsupported numeric representation");
+      case 0: {
+        unsigned kind = byte(r);
         value = wide(r);
-        if (value > UINT64_C(0x3fffffffffffffff) && value < UINT64_C(0xc000000000000000))
-          return reject(r, "Int constant exceeds its representation");
-        p->constants[i] = tagged(value);
+        if (kind > MDK_BC_KIND_I64) return reject(r, "unsupported numeric representation");
+        if (!mdk_vm_number_fits(kind, value)) return reject(r, "numeric constant exceeds its representation");
+        p->constants[i] = mdk_vm_number(kind, value);
+        if (!p->constants[i]) return reject(r, "numeric constant allocation failed");
         break;
+      }
       case 1: {
         uint32_t length;
         const unsigned char *text = blob(r, &length);
@@ -248,6 +251,8 @@ int mdk_vm_opcode_supported(unsigned op) {
     case MDK_BC_APPEND: case MDK_BC_ARRAY_LENGTH: case MDK_BC_ARRAY_GET_UNSAFE:
     case MDK_BC_ARRAY_SET_UNSAFE: case MDK_BC_STRING_LENGTH: case MDK_BC_STRING_BYTE_LENGTH:
     case MDK_BC_CHAR_CODE: case MDK_BC_INT_MIN: case MDK_BC_INT_MAX:
+    case MDK_BC_INT_TO_FLOAT: case MDK_BC_FLOAT_TO_INT: case MDK_BC_PI: case MDK_BC_E:
+    case MDK_BC_CHAR_MIN: case MDK_BC_CHAR_MAX:
       return 1;
     default: return 0;
   }
@@ -293,20 +298,24 @@ static int operands(const mdk_vm_program *p, uint32_t owner, uint32_t at,
       break;
     case MDK_BC_ADD: case MDK_BC_SUB: case MDK_BC_MUL: case MDK_BC_DIV:
     case MDK_BC_REM: case MDK_BC_NEGATE:
-      if (args[0] != MDK_BC_KIND_INT) reason = "unsupported arithmetic representation";
+      if (args[0] > MDK_BC_KIND_I64) reason = "unsupported arithmetic representation";
       break;
     case MDK_BC_ADD_CHECKED: case MDK_BC_SUB_CHECKED: case MDK_BC_MUL_CHECKED:
     case MDK_BC_DIV_CHECKED: case MDK_BC_REM_CHECKED: case MDK_BC_NEGATE_CHECKED:
-      if (args[0] != MDK_BC_KIND_INT) reason = "unsupported arithmetic representation";
+      if (args[0] > MDK_BC_KIND_I64 || args[0] == MDK_BC_KIND_FLOAT)
+        reason = "unsupported arithmetic representation";
       else if (args[1] >= p->site_count) reason = "source site out of bounds";
       break;
     case MDK_BC_EQ: case MDK_BC_NE:
       if (args[0] == MDK_BC_KIND_UNIT) break;
       /* fall through */
     case MDK_BC_LT: case MDK_BC_LE: case MDK_BC_GT: case MDK_BC_GE:
-      if (args[0] != MDK_BC_KIND_INT && args[0] != MDK_BC_KIND_CHAR &&
+      if (args[0] > MDK_BC_KIND_I64 && args[0] != MDK_BC_KIND_CHAR &&
           args[0] != MDK_BC_KIND_BOOL && args[0] != MDK_BC_KIND_STRING)
         reason = "unsupported comparison representation";
+      break;
+    case MDK_BC_FLOAT_TO_INT:
+      if (args[0] >= p->site_count) reason = "source site out of bounds";
       break;
     case MDK_BC_APPEND:
       if (args[0] != MDK_BC_KIND_STRING) reason = "unsupported append representation";
