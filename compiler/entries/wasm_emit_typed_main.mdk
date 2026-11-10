@@ -213,11 +213,10 @@ typedElaboratedFacts runtimeDecls preludeDecls userDecls =
   let evTable = elab.erEvidence
   let externFacts =
     factsOfElabSources checkedFfiExternTypeNamesModules outputs elab evTable
-  let (coreD, modules2, evTableM, origins) =
-    mangleUnitsEv evTable coreE modulesE
+  let (coreD, modules2, origins) = mangleUnitsEv coreE modulesE
   (
     coreD ++ flatMap snd modules2,
-    withSymbolOrigins origins (factsWithEvidence evTableM externFacts),
+    withSymbolOrigins origins (factsWithEvidence evTable externFacts),
   )
 
 typedInput : List Decl -> List Decl -> List Decl -> WasmEmitInput

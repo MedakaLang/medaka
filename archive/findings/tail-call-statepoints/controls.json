@@ -1,0 +1,79 @@
+[
+  {
+    "shape": "self",
+    "mutation": "roots",
+    "exit": -11,
+    "stdout": "",
+    "stderr": ""
+  },
+  {
+    "shape": "self",
+    "mutation": "caller",
+    "exit": -11,
+    "stdout": "",
+    "stderr": ""
+  },
+  {
+    "shape": "self",
+    "mutation": "reloads",
+    "exit": -11,
+    "stdout": "",
+    "stderr": ""
+  },
+  {
+    "shape": "mutual",
+    "mutation": "roots",
+    "exit": -11,
+    "stdout": "",
+    "stderr": ""
+  },
+  {
+    "shape": "mutual",
+    "mutation": "caller",
+    "exit": -11,
+    "stdout": "",
+    "stderr": ""
+  },
+  {
+    "shape": "mutual",
+    "mutation": "reloads",
+    "exit": -11,
+    "stdout": "",
+    "stderr": ""
+  },
+  {
+    "shape": "indirect",
+    "mutation": "roots",
+    "exit": -11,
+    "stdout": "",
+    "stderr": ""
+  },
+  {
+    "shape": "indirect",
+    "mutation": "caller",
+    "exit": -11,
+    "stdout": "",
+    "stderr": ""
+  },
+  {
+    "shape": "indirect",
+    "mutation": "reloads",
+    "exit": -11,
+    "stdout": "",
+    "stderr": ""
+  },
+  {
+    "shape": "self",
+    "mutation": "old-constant-base",
+    "exit": 97,
+    "stdout": "",
+    "stderr": "GC pilot: root or field is not a managed record base\n"
+  },
+  {
+    "shape": "self",
+    "mutation": "null-field",
+    "exit": 97,
+    "stdout": "",
+    "stderr": "GC pilot: root or field is not a managed record base\n"
+  }
+]

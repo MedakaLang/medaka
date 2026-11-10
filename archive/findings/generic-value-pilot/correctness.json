@@ -1,0 +1,422 @@
+[
+  {
+    "arm": "inline-ordinary-boehm",
+    "case": "scalar",
+    "edge": false,
+    "stdout": "250432\n",
+    "stats": "allocations=0\n"
+  },
+  {
+    "arm": "inline-ordinary-boehm",
+    "case": "scalar",
+    "edge": true,
+    "stdout": "0\n",
+    "stats": "allocations=0\n"
+  },
+  {
+    "arm": "inline-ordinary-boehm",
+    "case": "immediate",
+    "edge": false,
+    "stdout": "250432\n",
+    "stats": "allocations=0\n"
+  },
+  {
+    "arm": "inline-ordinary-boehm",
+    "case": "immediate",
+    "edge": true,
+    "stdout": "0\n",
+    "stats": "allocations=0\n"
+  },
+  {
+    "arm": "inline-ordinary-boehm",
+    "case": "mixed",
+    "edge": false,
+    "stdout": "250432\n",
+    "stats": "allocations=500\n"
+  },
+  {
+    "arm": "inline-ordinary-boehm",
+    "case": "mixed",
+    "edge": true,
+    "stdout": "0\n",
+    "stats": "allocations=500\n"
+  },
+  {
+    "arm": "inline-ordinary-boehm",
+    "case": "field",
+    "edge": false,
+    "stdout": "250432\n",
+    "stats": "allocations=1500\n"
+  },
+  {
+    "arm": "inline-ordinary-boehm",
+    "case": "field",
+    "edge": true,
+    "stdout": "0\n",
+    "stats": "allocations=1500\n"
+  },
+  {
+    "arm": "inline-ordinary-boehm",
+    "case": "eliminate",
+    "edge": false,
+    "stdout": "250432\n",
+    "stats": "allocations=0\n"
+  },
+  {
+    "arm": "inline-ordinary-boehm",
+    "case": "eliminate",
+    "edge": true,
+    "stdout": "0\n",
+    "stats": "allocations=0\n"
+  },
+  {
+    "arm": "inline-late-boehm",
+    "case": "scalar",
+    "edge": false,
+    "stdout": "250432\n",
+    "stats": "allocations=0\n"
+  },
+  {
+    "arm": "inline-late-boehm",
+    "case": "scalar",
+    "edge": true,
+    "stdout": "0\n",
+    "stats": "allocations=0\n"
+  },
+  {
+    "arm": "inline-late-boehm",
+    "case": "immediate",
+    "edge": false,
+    "stdout": "250432\n",
+    "stats": "allocations=0\n"
+  },
+  {
+    "arm": "inline-late-boehm",
+    "case": "immediate",
+    "edge": true,
+    "stdout": "0\n",
+    "stats": "allocations=0\n"
+  },
+  {
+    "arm": "inline-late-boehm",
+    "case": "mixed",
+    "edge": false,
+    "stdout": "250432\n",
+    "stats": "allocations=500\n"
+  },
+  {
+    "arm": "inline-late-boehm",
+    "case": "mixed",
+    "edge": true,
+    "stdout": "0\n",
+    "stats": "allocations=500\n"
+  },
+  {
+    "arm": "inline-late-boehm",
+    "case": "field",
+    "edge": false,
+    "stdout": "250432\n",
+    "stats": "allocations=1500\n"
+  },
+  {
+    "arm": "inline-late-boehm",
+    "case": "field",
+    "edge": true,
+    "stdout": "0\n",
+    "stats": "allocations=1500\n"
+  },
+  {
+    "arm": "inline-late-boehm",
+    "case": "eliminate",
+    "edge": false,
+    "stdout": "250432\n",
+    "stats": "allocations=0\n"
+  },
+  {
+    "arm": "inline-late-boehm",
+    "case": "eliminate",
+    "edge": true,
+    "stdout": "0\n",
+    "stats": "allocations=0\n"
+  },
+  {
+    "arm": "inline-late-copy",
+    "case": "scalar",
+    "edge": false,
+    "stdout": "250432\n",
+    "stats": "allocations=0 collections=1000 copied=0 roots=0 frames=2000\n"
+  },
+  {
+    "arm": "inline-late-copy",
+    "case": "scalar",
+    "edge": true,
+    "stdout": "0\n",
+    "stats": "allocations=0 collections=1000 copied=0 roots=0 frames=2000\n"
+  },
+  {
+    "arm": "inline-late-copy",
+    "case": "immediate",
+    "edge": false,
+    "stdout": "250432\n",
+    "stats": "allocations=0 collections=1000 copied=0 roots=2000 frames=2000\n"
+  },
+  {
+    "arm": "inline-late-copy",
+    "case": "immediate",
+    "edge": true,
+    "stdout": "0\n",
+    "stats": "allocations=0 collections=1000 copied=0 roots=2000 frames=2000\n"
+  },
+  {
+    "arm": "inline-late-copy",
+    "case": "mixed",
+    "edge": false,
+    "stdout": "250432\n",
+    "stats": "allocations=500 collections=1500 copied=16000 roots=2000 frames=2500\n"
+  },
+  {
+    "arm": "inline-late-copy",
+    "case": "mixed",
+    "edge": true,
+    "stdout": "0\n",
+    "stats": "allocations=500 collections=1500 copied=16000 roots=2000 frames=2500\n"
+  },
+  {
+    "arm": "inline-late-copy",
+    "case": "field",
+    "edge": false,
+    "stdout": "250432\n",
+    "stats": "allocations=1500 collections=3500 copied=80000 roots=5000 frames=5500\n"
+  },
+  {
+    "arm": "inline-late-copy",
+    "case": "field",
+    "edge": true,
+    "stdout": "0\n",
+    "stats": "allocations=1500 collections=3500 copied=80000 roots=5000 frames=5500\n"
+  },
+  {
+    "arm": "inline-late-copy",
+    "case": "eliminate",
+    "edge": false,
+    "stdout": "250432\n",
+    "stats": "allocations=0 collections=0 copied=0 roots=0 frames=0\n"
+  },
+  {
+    "arm": "inline-late-copy",
+    "case": "eliminate",
+    "edge": true,
+    "stdout": "0\n",
+    "stats": "allocations=0 collections=0 copied=0 roots=0 frames=0\n"
+  },
+  {
+    "arm": "noinline-ordinary-boehm",
+    "case": "scalar",
+    "edge": false,
+    "stdout": "250432\n",
+    "stats": "allocations=0\n"
+  },
+  {
+    "arm": "noinline-ordinary-boehm",
+    "case": "scalar",
+    "edge": true,
+    "stdout": "0\n",
+    "stats": "allocations=0\n"
+  },
+  {
+    "arm": "noinline-ordinary-boehm",
+    "case": "immediate",
+    "edge": false,
+    "stdout": "250432\n",
+    "stats": "allocations=0\n"
+  },
+  {
+    "arm": "noinline-ordinary-boehm",
+    "case": "immediate",
+    "edge": true,
+    "stdout": "0\n",
+    "stats": "allocations=0\n"
+  },
+  {
+    "arm": "noinline-ordinary-boehm",
+    "case": "mixed",
+    "edge": false,
+    "stdout": "250432\n",
+    "stats": "allocations=500\n"
+  },
+  {
+    "arm": "noinline-ordinary-boehm",
+    "case": "mixed",
+    "edge": true,
+    "stdout": "0\n",
+    "stats": "allocations=500\n"
+  },
+  {
+    "arm": "noinline-ordinary-boehm",
+    "case": "field",
+    "edge": false,
+    "stdout": "250432\n",
+    "stats": "allocations=1500\n"
+  },
+  {
+    "arm": "noinline-ordinary-boehm",
+    "case": "field",
+    "edge": true,
+    "stdout": "0\n",
+    "stats": "allocations=1500\n"
+  },
+  {
+    "arm": "noinline-ordinary-boehm",
+    "case": "eliminate",
+    "edge": false,
+    "stdout": "250432\n",
+    "stats": "allocations=1000\n"
+  },
+  {
+    "arm": "noinline-ordinary-boehm",
+    "case": "eliminate",
+    "edge": true,
+    "stdout": "0\n",
+    "stats": "allocations=1000\n"
+  },
+  {
+    "arm": "noinline-late-boehm",
+    "case": "scalar",
+    "edge": false,
+    "stdout": "250432\n",
+    "stats": "allocations=0\n"
+  },
+  {
+    "arm": "noinline-late-boehm",
+    "case": "scalar",
+    "edge": true,
+    "stdout": "0\n",
+    "stats": "allocations=0\n"
+  },
+  {
+    "arm": "noinline-late-boehm",
+    "case": "immediate",
+    "edge": false,
+    "stdout": "250432\n",
+    "stats": "allocations=0\n"
+  },
+  {
+    "arm": "noinline-late-boehm",
+    "case": "immediate",
+    "edge": true,
+    "stdout": "0\n",
+    "stats": "allocations=0\n"
+  },
+  {
+    "arm": "noinline-late-boehm",
+    "case": "mixed",
+    "edge": false,
+    "stdout": "250432\n",
+    "stats": "allocations=500\n"
+  },
+  {
+    "arm": "noinline-late-boehm",
+    "case": "mixed",
+    "edge": true,
+    "stdout": "0\n",
+    "stats": "allocations=500\n"
+  },
+  {
+    "arm": "noinline-late-boehm",
+    "case": "field",
+    "edge": false,
+    "stdout": "250432\n",
+    "stats": "allocations=1500\n"
+  },
+  {
+    "arm": "noinline-late-boehm",
+    "case": "field",
+    "edge": true,
+    "stdout": "0\n",
+    "stats": "allocations=1500\n"
+  },
+  {
+    "arm": "noinline-late-boehm",
+    "case": "eliminate",
+    "edge": false,
+    "stdout": "250432\n",
+    "stats": "allocations=1000\n"
+  },
+  {
+    "arm": "noinline-late-boehm",
+    "case": "eliminate",
+    "edge": true,
+    "stdout": "0\n",
+    "stats": "allocations=1000\n"
+  },
+  {
+    "arm": "noinline-late-copy",
+    "case": "scalar",
+    "edge": false,
+    "stdout": "250432\n",
+    "stats": "allocations=0 collections=1000 copied=0 roots=0 frames=2000\n"
+  },
+  {
+    "arm": "noinline-late-copy",
+    "case": "scalar",
+    "edge": true,
+    "stdout": "0\n",
+    "stats": "allocations=0 collections=1000 copied=0 roots=0 frames=2000\n"
+  },
+  {
+    "arm": "noinline-late-copy",
+    "case": "immediate",
+    "edge": false,
+    "stdout": "250432\n",
+    "stats": "allocations=0 collections=1000 copied=0 roots=2000 frames=2000\n"
+  },
+  {
+    "arm": "noinline-late-copy",
+    "case": "immediate",
+    "edge": true,
+    "stdout": "0\n",
+    "stats": "allocations=0 collections=1000 copied=0 roots=2000 frames=2000\n"
+  },
+  {
+    "arm": "noinline-late-copy",
+    "case": "mixed",
+    "edge": false,
+    "stdout": "250432\n",
+    "stats": "allocations=500 collections=1500 copied=16000 roots=2000 frames=3000\n"
+  },
+  {
+    "arm": "noinline-late-copy",
+    "case": "mixed",
+    "edge": true,
+    "stdout": "0\n",
+    "stats": "allocations=500 collections=1500 copied=16000 roots=2000 frames=3000\n"
+  },
+  {
+    "arm": "noinline-late-copy",
+    "case": "field",
+    "edge": false,
+    "stdout": "250432\n",
+    "stats": "allocations=1500 collections=3500 copied=80000 roots=6000 frames=7000\n"
+  },
+  {
+    "arm": "noinline-late-copy",
+    "case": "field",
+    "edge": true,
+    "stdout": "0\n",
+    "stats": "allocations=1500 collections=3500 copied=80000 roots=6000 frames=7000\n"
+  },
+  {
+    "arm": "noinline-late-copy",
+    "case": "eliminate",
+    "edge": false,
+    "stdout": "250432\n",
+    "stats": "allocations=1000 collections=1000 copied=0 roots=2000 frames=2000\n"
+  },
+  {
+    "arm": "noinline-late-copy",
+    "case": "eliminate",
+    "edge": true,
+    "stdout": "0\n",
+    "stats": "allocations=1000 collections=1000 copied=0 roots=2000 frames=2000\n"
+  }
+]

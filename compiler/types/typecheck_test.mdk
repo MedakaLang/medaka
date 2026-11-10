@@ -5391,7 +5391,7 @@ wantedArgumentStrings : Wanted -> List String
 wantedArgumentStrings wanted = map ppMono wanted.predicate.predicateArguments
 
 methodEvInExpr : String -> Expr -> Option EvId
-methodEvInExpr target (EMethodAt name _ ev)
+methodEvInExpr target (EMethodAt name ev)
   | target == name = Some ev
   | otherwise = None
 methodEvInExpr target (ELoc _ expr) = methodEvInExpr target expr

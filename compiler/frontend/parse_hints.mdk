@@ -831,7 +831,7 @@ export
 prescanDiagnostic : (Unit -> SourceIndex) ->
   Array Token ->
   Array Int ->
-  Array Int ->
+  (Unit -> Array Int) ->
   Int ->
   Option ParseDiagnostic
 prescanDiagnostic index toks offs ends srcLen =
@@ -858,17 +858,18 @@ prescanDiagnostic index toks offs ends srcLen =
       let leMsg2 = match leMsg
         UnexpectedCharacter ";" => semicolonMsg
         _ => leMsg
-      Some (locateTokenDiagnostic index toks offs ends srcLen leMsg2 leIdx)
+      Some (locateTokenDiagnostic index toks offs (ends ()) srcLen leMsg2 leIdx)
     None =>
       if beIdx >= 0 then
-        Some (locateTokenDiagnostic index toks offs ends srcLen BadNeq beIdx)
+        Some
+          (locateTokenDiagnostic index toks offs (ends ()) srcLen BadNeq beIdx)
       else if lmIdx >= 0 then
         Some
           (locateTokenDiagnostic
             index
             toks
             offs
-            ends
+            (ends ())
             srcLen
             (GenericParse letMutRemovedMsg)
             lmIdx)
@@ -878,7 +879,7 @@ prescanDiagnostic index toks offs ends srcLen =
             index
             toks
             offs
-            ends
+            (ends ())
             srcLen
             (GenericParse recordRemovedMsg)
             recIdx)
@@ -888,7 +889,7 @@ prescanDiagnostic index toks offs ends srcLen =
             index
             toks
             offs
-            ends
+            (ends ())
             srcLen
             (ReservedKeyword (contextualKwName (peekTok toks ckIdx)))
             ckIdx)
@@ -898,7 +899,7 @@ prescanDiagnostic index toks offs ends srcLen =
             index
             toks
             offs
-            ends
+            (ends ())
             srcLen
             (GenericParse functionRemovedMsg)
             fnIdx)
@@ -908,33 +909,47 @@ prescanDiagnostic index toks offs ends srcLen =
             index
             toks
             offs
-            ends
+            (ends ())
             srcLen
             (GenericParse inlineLetMissingInMsg)
             ilIdx)
       else if coIdx >= 0 then
         Some
-          (locateTokenDiagnostic index toks offs ends srcLen hsCaseOfMsg coIdx)
+          (locateTokenDiagnostic
+            index
+            toks
+            offs
+            (ends ())
+            srcLen
+            hsCaseOfMsg
+            coIdx)
       else if btIdx >= 0 then
         Some
           (locateTokenDiagnostic
             index
             toks
             offs
-            ends
+            (ends ())
             srcLen
             (GenericParse backtickInfixMsg)
             btIdx)
       else if mwIdx >= 0 then
         Some
-          (locateTokenDiagnostic index toks offs ends srcLen matchWithMsg mwIdx)
+          (locateTokenDiagnostic
+            index
+            toks
+            offs
+            (ends ())
+            srcLen
+            matchWithMsg
+            mwIdx)
       else if wiIdx >= 0 then
         Some
           (locateTokenDiagnostic
             index
             toks
             offs
-            ends
+            (ends ())
             srcLen
             (GenericParse letRecWithRemovedMsg)
             wiIdx)
@@ -946,22 +961,37 @@ prescanDiagnostic index toks offs ends srcLen =
             index
             toks
             offs
-            ends
+            (ends ())
             srcLen
             blockCommentMsg
             bcIdx)
       else if ssIdx >= 0 then
         Some
-          (locateTokenDiagnostic index toks offs ends srcLen starStarMsg ssIdx)
+          (locateTokenDiagnostic
+            index
+            toks
+            offs
+            (ends ())
+            srcLen
+            starStarMsg
+            ssIdx)
       else if sigIdx >= 0 then
-        Some (locateTokenDiagnostic index toks offs ends srcLen hsSigMsg sigIdx)
+        Some
+          (locateTokenDiagnostic
+            index
+            toks
+            offs
+            (ends ())
+            srcLen
+            hsSigMsg
+            sigIdx)
       else if bbIdx >= 0 then
         Some
           (locateTokenDiagnostic
             index
             toks
             offs
-            ends
+            (ends ())
             srcLen
             braceBlockMsg
             bbIdx)
@@ -971,12 +1001,19 @@ prescanDiagnostic index toks offs ends srcLen =
             index
             toks
             offs
-            ends
+            (ends ())
             srcLen
             (foreignKwMsg (peekTok toks fkwIdx))
             fkwIdx)
       else if forIdx >= 0 then
         Some
-          (locateTokenDiagnostic index toks offs ends srcLen forLoopMsg forIdx)
+          (locateTokenDiagnostic
+            index
+            toks
+            offs
+            (ends ())
+            srcLen
+            forLoopMsg
+            forIdx)
       else
         None

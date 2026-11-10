@@ -202,7 +202,9 @@ agent who does not know that will burn a session:
 - **Indirect closure calls are not inlineable** (`:242`) — *"STRUCTURAL, not -O2 fixable."* The real fix
   is compile-time specialization, or closure conversion with known targets.
 
-`compiler/PERF-RESULTS.md` is the measured log **including every dead end** — read the dead ends. The
+Read the [performance reports](../../archive/perf/README.md) and the historical
+`compiler/PERF-RESULTS.md` **including every dead end**. File new measurements in
+an independent report directory using that guide. The
 segment-emit attempt is recorded there as a failure, which means the doc's own "highest-value remaining
 work" line above it is stale.
 

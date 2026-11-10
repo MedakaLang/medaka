@@ -1002,7 +1002,7 @@ checkExpr _ _ _ (EDictApp _) = []
 -- these arms are unreachable.
 checkExpr _ _ _ (EVarAt _ _) =
   panic "unreachable: EVarAt is introduced by annotateProgram after resolve"
-checkExpr _ _ _ (EMethodAt _ _ _) =
+checkExpr _ _ _ (EMethodAt _ _) =
   panic
     "unreachable: EMethodAt is introduced by typecheck elaboration after resolve"
 checkExpr _ _ _ (EDictAt _ _) =
@@ -2240,13 +2240,15 @@ buildEnv runtimeDecls preludeDecls prog internalGuard =
   let pIfaces = whenL seed (interfaceList preludeDecls)
   let pValues = whenL seed (preludeValueNames preludeDecls)
   let pFieldOwners = whenL seed (fieldOwnersOf preludeDecls)
+  let owners = pFieldOwners ++ fieldOwnersOf prog
+  let ownValues = userValueNames prog
   let uIfaces = interfaceList prog
   let imported =
     importedNames prog
       ++ whenL seed (coreAliasImports (coreAliasableValues preludeDecls) prog)
   let valuesM =
     omFromNames
-      (externNames runtimeDecls ++ pValues ++ userValueNames prog ++ imported)
+      (externNames runtimeDecls ++ pValues ++ ownValues ++ imported)
       omEmpty
   let typesM =
     omFromNames
@@ -2259,9 +2261,9 @@ buildEnv runtimeDecls preludeDecls prog internalGuard =
     values = valuesM,
     types = typesM,
     ctors = ctorsM,
-    fields = map fst pFieldOwners ++ map fst (fieldOwnersOf prog),
-    fieldOwners = pFieldOwners ++ fieldOwnersOf prog,
-    fieldOwnersIdx = buildFieldOwnerIndex (pFieldOwners ++ fieldOwnersOf prog),
+    fields = map fst owners,
+    fieldOwners = owners,
+    fieldOwnersIdx = buildFieldOwnerIndex owners,
     interfaces = map fst pIfaces ++ map fst uIfaces,
     ifaceMethods = pIfaces ++ uIfaces,
     effects = effectNames prog,
@@ -2277,7 +2279,7 @@ buildEnv runtimeDecls preludeDecls prog internalGuard =
     internalGuard = omFromNames internalGuard omEmpty,
     sugValuesMemo = Ref None,
     sugTypesMemo = Ref None,
-    localValues = omFromNames (userValueNames prog) omEmpty,
+    localValues = omFromNames ownValues omEmpty,
   }
 
 whenL : Bool -> List a -> List a
@@ -2586,7 +2588,7 @@ firstExprLoc (ESlice e0 lo hi _) =
 firstExprLoc (EBlock stmts) = firstStmtLoc stmts
 firstExprLoc (EDo _ stmts) = firstStmtLoc stmts
 firstExprLoc (EDoOrigin _ e) = firstExprLoc e
-firstExprLoc (ELit _ | EVar _ | ESection _ | EStringInterp _ | EGuards _ | ERecordCreate _ _ | ERecordUpdate _ _ _ | EVariantUpdate _ _ _ | EMapLit _ _ | ESetLit _ _ | EAsPat _ _ | EOrPat _ | EMethodRef _ | EDictApp _ | EVarAt _ _ | EVarId _ _ | EMethodAt _ _ _ | EDictAt _ _ | ENumLit _ _ _ | EWideLit _ _ _ _) =
+firstExprLoc (ELit _ | EVar _ | ESection _ | EStringInterp _ | EGuards _ | ERecordCreate _ _ | ERecordUpdate _ _ _ | EVariantUpdate _ _ _ | EMapLit _ _ | ESetLit _ _ | EAsPat _ _ | EOrPat _ | EMethodRef _ | EDictApp _ | EVarAt _ _ | EVarId _ _ | EMethodAt _ _ | EDictAt _ _ | ENumLit _ _ _ | EWideLit _ _ _ _) =
   None
 
 firstLocList : List Expr -> Option Loc
@@ -4238,11 +4240,13 @@ buildEnvMM ps known prog internalGuard =
   let pFieldOwners = whenL seed ps.psFieldOwners
   let uIfaces = interfaceList prog
   let adds = collectImports known prog
+  let owners = pFieldOwners ++ fieldOwnersOf prog ++ adds.iaFieldOwners
+  let ownValues = userValueNames prog
   let baseIfaces = map fst pIfaces ++ map fst uIfaces ++ adds.iaIfaces
   let impIfaceMethods = importedIfaceMethods known prog
   let impEffects = importedEffects known prog
   let impModValues = importedModuleValueSets known prog
-  let valuesM = omFromNames (userValueNames prog ++ adds.iaValues) (if seed then
+  let valuesM = omFromNames (ownValues ++ adds.iaValues) (if seed then
     ps.psValuesM
   else
     ps.psExternsM)
@@ -4266,14 +4270,9 @@ buildEnvMM ps known prog internalGuard =
     values = valuesM,
     types = typesM,
     ctors = ctorsM,
-    fields =
-      map fst pFieldOwners
-        ++ map fst (fieldOwnersOf prog)
-        ++ map fst adds.iaFieldOwners,
-    fieldOwners = pFieldOwners ++ fieldOwnersOf prog ++ adds.iaFieldOwners,
-    fieldOwnersIdx =
-      buildFieldOwnerIndex
-        (pFieldOwners ++ fieldOwnersOf prog ++ adds.iaFieldOwners),
+    fields = map fst owners,
+    fieldOwners = owners,
+    fieldOwnersIdx = buildFieldOwnerIndex owners,
     interfaces = baseIfaces,
     ifaceMethods = pIfaces ++ uIfaces ++ impIfaceMethods,
     effects = effectNames prog ++ impEffects,
@@ -4289,7 +4288,7 @@ buildEnvMM ps known prog internalGuard =
     internalGuard = omFromNames internalGuard omEmpty,
     sugValuesMemo = Ref None,
     sugTypesMemo = Ref None,
-    localValues = omFromNames (userValueNames prog) omEmpty,
+    localValues = omFromNames ownValues omEmpty,
   }
   (env, adds.iaErrors ++ importOwnNameErrors scope)
 
@@ -4661,7 +4660,7 @@ stampExpr _ (ENumLit n d lx) = ENumLit n d lx
 stampExpr _ (EWideLit hi lo d lx) = EWideLit hi lo d lx
 stampExpr _ (EMethodRef m) = EMethodRef m
 stampExpr _ (EDictApp d) = EDictApp d
-stampExpr _ (EMethodAt name seed ev) = EMethodAt name seed ev
+stampExpr _ (EMethodAt name ev) = EMethodAt name ev
 stampExpr _ (EDictAt name r) = EDictAt name r
 stampExpr _ (EVarAt n a) = EVarAt n a
 stampExpr _ (EVarId n i) = EVarId n i
@@ -5630,7 +5629,7 @@ unqualExpr _ (ENumLit n d lx) = ENumLit n d lx
 unqualExpr _ (EWideLit hi lo d lx) = EWideLit hi lo d lx
 unqualExpr _ (EMethodRef m) = EMethodRef m
 unqualExpr _ (EDictApp d) = EDictApp d
-unqualExpr _ (EMethodAt name seed ev) = EMethodAt name seed ev
+unqualExpr _ (EMethodAt name ev) = EMethodAt name ev
 unqualExpr _ (EDictAt name r) = EDictAt name r
 unqualExpr ctx (EVarAt n a) = EVarAt (unqualCtor ctx n) a
 unqualExpr ctx (EVarId n i) = EVarId (unqualCtor ctx n) i

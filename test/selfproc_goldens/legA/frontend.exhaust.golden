@@ -44,9 +44,9 @@ expandOrHeads : Oracle -> List (List Pat) -> List (List Pat)
 expandOrRows : List (List Pat) -> List (List Pat)
 fieldAssignBinds : FieldAssign -> List LetBind
 findRecField : String -> List RecPatField -> Option (Option Pat)
-firstMissing : List String -> List String -> Option String
+firstMissing : List String -> Map String (List (List Pat)) -> Option String
 firstSeenNames : List (String, (List Pat, Expr)) -> Map String Unit -> List String
-firstWitnessBranch : Oracle -> List String -> List (List Pat) -> Int -> Option (List Pat)
+firstWitnessBranch : Oracle -> List String -> (String -> List (List Pat)) -> Int -> Option (List Pat)
 funClauseBinds : FunClause -> List LetBind
 funClauseToClause : FunClause -> (List Pat, Expr)
 groupArity : List (List Pat, Expr) -> Int
@@ -78,7 +78,7 @@ listConsCtor : String
 listNilCtor : String
 litEq : Lit -> Lit -> Bool
 lookupRecField : Oracle -> List RecPatField -> String -> Pat
-missingCtorPat : Oracle -> List String -> List String -> Pat
+missingCtorPat : Oracle -> List String -> Map String (List (List Pat)) -> Pat
 newtypeArity : Decl -> List (String, Int)
 newtypeCtorType : Decl -> List (String, TabKey)
 newtypeSiblings : Decl -> List (String, List String)

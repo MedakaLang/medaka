@@ -64,7 +64,6 @@ import support.ordmap.{
   omFromPairs,
 }
 import support.util.{
-  contains,
   allList,
   anyList,
   listLen,
@@ -763,34 +762,42 @@ witnessSig : Oracle ->
   List (List Pat) ->
   Int ->
   Option (List Pat)
-witnessSig oracle ctors pmat ncols
-  | allCovered ctors (headBuckets pmat omEmpty) =
-    firstWitnessBranch oracle ctors pmat ncols
-  | otherwise =
+witnessSig oracle ctors pmat ncols =
+  let buckets = headBuckets pmat omEmpty
+  if allCovered ctors buckets then
+    -- Wildcard rows belong to every branch; constructor-only matrices can reuse
+    -- the rows already bucketed for coverage, in their original order.
+    let branchRows =
+      if anyWildHead pmat then
+        c => specializeCon c (oGetArity oracle c) pmat
+      else
+        c => reverseL (optionOr [] (omLookup c buckets))
+    firstWitnessBranch oracle ctors branchRows ncols
+  else
     map
-      (missingCtorPat oracle ctors (headCtors pmat) :: _)
+      (missingCtorPat oracle ctors buckets :: _)
       (usefulWitness oracle None (defaultMatrix pmat) (ncols - 1))
 
 -- Complete signature at this column: the first constructor branch that is still
 -- useful yields the (possibly nested) witness.
 firstWitnessBranch : Oracle ->
   List String ->
-  List (List Pat) ->
+  (String -> List (List Pat)) ->
   Int ->
   Option (List Pat)
-firstWitnessBranch oracle xs0 pmat ncols = go xs0
+firstWitnessBranch oracle xs0 branchRows ncols = go xs0
   where
     go [] = None
-    go (c :: cs) = match witnessBranch oracle c pmat ncols
+    go (c :: cs) = match witnessBranch oracle c (branchRows c) ncols
       Some w => Some w
       None => go cs
 
 witnessBranch : Oracle -> String -> List (List Pat) -> Int -> Option (List Pat)
-witnessBranch oracle c pmat ncols =
+witnessBranch oracle c rows ncols =
   let a = oGetArity oracle c
   map
     (ws => PCon c (take a ws) :: drop a ws)
-    (usefulWitness oracle None (specializeCon c a pmat) (a + ncols - 1))
+    (usefulWitness oracle None rows (a + ncols - 1))
 
 witnessPrepend : Pat -> Option (List Pat) -> Option (List Pat)
 witnessPrepend _ None = None
@@ -799,15 +806,15 @@ witnessPrepend p (Some ws) = Some (p :: ws)
 -- The first constructor of the signature not present at the column head, wrapped
 -- with wildcard arguments (its arity).  Falls back to a bare wildcard if every
 -- listed constructor is present (shouldn't happen on the incomplete branch).
-missingCtorPat : Oracle -> List String -> List String -> Pat
+missingCtorPat : Oracle -> List String -> OrdMap (List (List Pat)) -> Pat
 missingCtorPat oracle ctors present = match firstMissing ctors present
   None => PWild
   Some c => PCon c (replicate (oGetArity oracle c) PWild)
 
-firstMissing : List String -> List String -> Option String
+firstMissing : List String -> OrdMap (List (List Pat)) -> Option String
 firstMissing [] _ = None
 firstMissing (c :: cs) present =
-  if contains c present then firstMissing cs present else Some c
+  if omHasKey c present then firstMissing cs present else Some c
 
 -- ── witness → compact surface syntax ──────────────────────────────────────
 -- Render a witness pattern for the diagnostic message.  Witnesses only ever
@@ -1126,7 +1133,7 @@ collectLetBinds (EHeadAnnot e0 _) = collectLetBinds e0
 collectLetBinds (EMapLit _ kvs) =
   flatMap (kv => collectLetBinds (fst kv) ++ collectLetBinds (snd kv)) kvs
 collectLetBinds (ESetLit _ es) = flatMap collectLetBinds es
-collectLetBinds (ELit _ | EVar _ | EAsPat _ _ | EOrPat _ | ESection (SecBare _) | EMethodRef _ | EDictApp _ | EVarAt _ _ | EVarId _ _ | EMethodAt _ _ _ | EDictAt _ _ | ENumLit _ _ _ | EWideLit _ _ _ _) =
+collectLetBinds (ELit _ | EVar _ | EAsPat _ _ | EOrPat _ | ESection (SecBare _) | EMethodRef _ | EDictApp _ | EVarAt _ _ | EVarId _ _ | EMethodAt _ _ | EDictAt _ _ | ENumLit _ _ _ | EWideLit _ _ _ _) =
   []
 
 collectLetBindInner : LetBind -> List LetBind

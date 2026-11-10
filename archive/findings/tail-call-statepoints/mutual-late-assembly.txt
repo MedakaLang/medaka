@@ -1,0 +1,76 @@
+
+/var/tmp/medaka-scratch/gc-tailcall-replay/mutual-generic-auto-O2/late.o:	file format elf64-x86-64
+
+Disassembly of section .text:
+
+0000000000000000 <worker>:
+       0: 53                           	pushq	%rbx
+       1: 48 83 ec 10                  	subq	$0x10, %rsp
+       5: 48 89 f3                     	movq	%rsi, %rbx
+       8: 48 89 7c 24 08               	movq	%rdi, 0x8(%rsp)
+       d: e8 00 00 00 00               	callq	0x12 <worker+0x12>
+      12: 48 8b 44 24 08               	movq	0x8(%rsp), %rax
+      17: 48 85 db                     	testq	%rbx, %rbx
+      1a: 74 0e                        	je	0x2a <worker+0x2a>
+      1c: 48 ff cb                     	decq	%rbx
+      1f: 48 89 c7                     	movq	%rax, %rdi
+      22: 48 89 de                     	movq	%rbx, %rsi
+      25: e8 00 00 00 00               	callq	0x2a <worker+0x2a>
+      2a: 48 83 c4 10                  	addq	$0x10, %rsp
+      2e: 5b                           	popq	%rbx
+      2f: c3                           	retq
+
+0000000000000030 <other>:
+      30: 53                           	pushq	%rbx
+      31: 48 83 ec 10                  	subq	$0x10, %rsp
+      35: 48 89 f3                     	movq	%rsi, %rbx
+      38: 48 89 7c 24 08               	movq	%rdi, 0x8(%rsp)
+      3d: e8 00 00 00 00               	callq	0x42 <other+0x12>
+      42: 48 8b 44 24 08               	movq	0x8(%rsp), %rax
+      47: 48 85 db                     	testq	%rbx, %rbx
+      4a: 74 0e                        	je	0x5a <other+0x2a>
+      4c: 48 ff cb                     	decq	%rbx
+      4f: 48 89 c7                     	movq	%rax, %rdi
+      52: 48 89 de                     	movq	%rbx, %rsi
+      55: e8 00 00 00 00               	callq	0x5a <other+0x2a>
+      5a: 48 83 c4 10                  	addq	$0x10, %rsp
+      5e: 5b                           	popq	%rbx
+      5f: c3                           	retq
+
+0000000000000060 <entry>:
+      60: 53                           	pushq	%rbx
+      61: 48 83 ec 20                  	subq	$0x20, %rsp
+      65: 48 89 fb                     	movq	%rdi, %rbx
+      68: bf 10 00 00 00               	movl	$0x10, %edi
+      6d: e8 00 00 00 00               	callq	0x72 <entry+0x12>
+      72: 48 c7 00 00 00 00 00         	movq	$0x0, (%rax)
+      79: 48 c7 40 08 11 00 00 00      	movq	$0x11, 0x8(%rax)
+      81: 48 89 c7                     	movq	%rax, %rdi
+      84: e8 00 00 00 00               	callq	0x89 <entry+0x29>
+      89: 48 8b 0d 00 00 00 00         	movq	(%rip), %rcx            # 0x90 <entry+0x30>
+      90: 83 39 00                     	cmpl	$0x0, (%rcx)
+      93: 74 2b                        	je	0xc0 <entry+0x60>
+      95: 48 89 44 24 08               	movq	%rax, 0x8(%rsp)
+      9a: bf 10 00 00 00               	movl	$0x10, %edi
+      9f: e8 00 00 00 00               	callq	0xa4 <entry+0x44>
+      a4: 48 89 c1                     	movq	%rax, %rcx
+      a7: 48 8b 44 24 08               	movq	0x8(%rsp), %rax
+      ac: 48 c7 01 00 00 00 00         	movq	$0x0, (%rcx)
+      b3: 48 c7 41 08 03 00 00 00      	movq	$0x3, 0x8(%rcx)
+      bb: 48 89 cf                     	movq	%rcx, %rdi
+      be: eb 07                        	jmp	0xc7 <entry+0x67>
+      c0: bf 03 00 00 00               	movl	$0x3, %edi
+      c5: 31 c9                        	xorl	%ecx, %ecx
+      c7: 48 89 4c 24 18               	movq	%rcx, 0x18(%rsp)
+      cc: 48 89 7c 24 08               	movq	%rdi, 0x8(%rsp)
+      d1: 48 89 44 24 10               	movq	%rax, 0x10(%rsp)
+      d6: 48 89 de                     	movq	%rbx, %rsi
+      d9: e8 00 00 00 00               	callq	0xde <entry+0x7e>
+      de: 48 8b 4c 24 10               	movq	0x10(%rsp), %rcx
+      e3: a8 01                        	testb	$0x1, %al
+      e5: 75 04                        	jne	0xeb <entry+0x8b>
+      e7: 48 8b 40 08                  	movq	0x8(%rax), %rax
+      eb: 48 03 41 08                  	addq	0x8(%rcx), %rax
+      ef: 48 83 c4 20                  	addq	$0x20, %rsp
+      f3: 5b                           	popq	%rbx
+      f4: c3                           	retq

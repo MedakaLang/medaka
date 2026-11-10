@@ -828,12 +828,6 @@ field name enc dec view x = FieldLaw {
 fieldLaws : PreludeInterface -> List FieldLaw
 fieldLaws pi = [
   field
-    "piFunNames"
-    (ordMapSExp unitSExp)
-    (ordMapOfSExp unitOfSExp)
-    omKeys
-    pi.piFunNames,
-  field
     "piMethodDispatchIdx"
     (listSExp (pairSExp (pairSExp ifaceRefSExp SAtom) intAtom))
     (listOfSExp
@@ -960,7 +954,7 @@ fieldLaws pi = [
 ]
 
 -- A field that holds no component although the prelude's value fills it, so
--- its law would pass on an empty walk.  The prelude leaves `piFunNames` and
+-- its law would pass on an empty walk.  The prelude leaves
 -- `piCtorExistentials` empty.
 emptyButFilled : FieldLaw -> Option String
 emptyButFilled f =
@@ -970,7 +964,7 @@ emptyButFilled f =
     None
 
 unfilledFields : List String
-unfilledFields = ["piFunNames", "piCtorExistentials"]
+unfilledFields = ["piCtorExistentials"]
 
 test "every field of the prelude's interface round-trips" =
   match preludeInterface ()
@@ -978,7 +972,7 @@ test "every field of the prelude's interface round-trips" =
     Ok pi =>
       let laws = fieldLaws pi
       expectAll [
-        labelFail "fields" (expectEqual 20 (length laws)),
+        labelFail "fields" (expectEqual 19 (length laws)),
         labelFail
           "fields the prelude fills"
           (expectEqual [] (filterMap emptyButFilled laws)),
@@ -1705,10 +1699,10 @@ test "a malformed file is refused" = match preludeInterface ()
         expectEqual
           (Some (
             "header/medaka-interface.1",
-            "6: format version 6, this compiler reads 5",
+            "7: format version 7, this compiler reads 6",
           ))
           (failureOf
-            "(medaka-interface 6 (sources ()) (compiler c) (sections 0))\n"),
+            "(medaka-interface 7 (sources ()) (compiler c) (sections 0))\n"),
       ),
       (
         "truncated in the header",
@@ -1779,7 +1773,7 @@ test "a malformed file is refused" = match preludeInterface ()
       (
         "too few fields",
         expectEqual
-          (Some ("file/0/section.2", "interface: expected 21 field(s)"))
+          (Some ("file/0/section.2", "interface: expected 20 field(s)"))
           (failureOf (withSection "x")),
       ),
     ]
@@ -1866,7 +1860,7 @@ test "a missing or malformed owning declaration basis refuses the interface" =
               SList [
                 section,
                 joins,
-                SList (tag :: take 19 fields ++ basis ++ drop 20 fields),
+                SList (tag :: take 18 fields ++ basis ++ drop 19 fields),
               ],
             ])
         _ => good
@@ -1874,14 +1868,14 @@ test "a missing or malformed owning declaration basis refuses the interface" =
         (
           "missing basis",
           expectEqual
-            (Some ("file/0/section.2", "interface: expected 21 field(s)"))
+            (Some ("file/0/section.2", "interface: expected 20 field(s)"))
             (failureOf (alter [])),
         ),
         (
           "malformed basis",
           expectEqual
             (Some (
-              "file/0/section.2/interface.20",
+              "file/0/section.2/interface.19",
               "invocation-view: expected 3 field(s)",
             ))
             (failureOf (alter [SAtom "invocation-view"])),

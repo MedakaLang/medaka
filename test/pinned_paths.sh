@@ -3,6 +3,9 @@
 # and JSON (docs/findings/*/summary.json); the native toolchain has no parser
 # for the first and the second is three keys of awk away from done here.
 #
+# `compiler/support/pinned_paths.mdk` reads the list this script writes: one repo-relative
+# path per line is a format both depend on.
+#
 # ONE derived list of byte-pinned paths: test/pinned_paths.txt (sorted, one
 # repo-relative path per line). A path is on the list when it is tracked and
 #   (i)  it is a key of a "source_pins" object in any docs/findings/*/summary.json, or

@@ -184,13 +184,13 @@ litBodyAt (f, route) body = bodyOver [EvEntry site0 (EvLit f route)] body
 
 -- A method occurrence of [name] as the pass mints it, its cell erased.
 methodAt : String -> Expr
-methodAt name = EMethodAt name "" (EvId "" 0)
+methodAt name = EMethodAt name (EvId "" 0)
 
 -- [e] as text, a method occurrence by its method name alone, so a minted cell compares by
 -- what the pass rewrote the node to.
 shape : Expr -> String
 shape (EApp f x) = "(\{shape f} \{shape x})"
-shape (EMethodAt n _ _) = "method \{n}"
+shape (EMethodAt n _) = "method \{n}"
 shape (EDictAt n _) = "dict \{n}"
 shape (ELoc _ e) = shape e
 shape e = exprSexp e
@@ -835,7 +835,7 @@ impl Sizeable (Box a) requires Sizeable a where
 
 -- The method clause `size b` whose body is the method occurrence of cell `m#0`.
 sizeUsingCell : ImplMethod
-sizeUsingCell = ImplMethod "size" [pvar "b"] (EMethodAt "size" "" site0)
+sizeUsingCell = ImplMethod "size" [pvar "b"] (EMethodAt "size" site0)
 
 -- The parameters of the impl's `size` once the pass has run, the cell `m#0` having been routed
 -- to [route] with the element-dictionary routes [impls].
@@ -1151,7 +1151,7 @@ evModulesOf decls =
         EUnOp _ _ ev => note ev
         EFieldAccess _ _ ev => note ev
         ERecordUpdate _ _ ev => note ev
-        EMethodAt _ _ ev => note ev
+        EMethodAt _ ev => note ev
         EDictAt _ ev => note ev
         ENumLit _ ev _ => note ev
         EWideLit _ _ ev _ => note ev

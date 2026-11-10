@@ -127,6 +127,7 @@ import types.publish.{
 import types.typecheck.{driveInputsFor, checkOneReportK, entrySplit}
 import types.target_profile.{selectedProfile}
 import tools.fmt.{formatSourceChecked}
+import support.pinned_paths.{pinnedRefusal}
 import tools.refindex.{
   RefIndex, buildRefIndexProjectWithParsed, binderAt, usesOf, defsOf
 }
@@ -1255,6 +1256,15 @@ responseMsg : Json -> Json -> Json
 responseMsg idJson result =
   jObject [("jsonrpc", JString "2.0"), ("id", idJson), ("result", result)]
 
+-- A JSON-RPC error response: { jsonrpc, id, error: { code, message } }.
+export
+errorMsg : Json -> Int -> String -> Json
+errorMsg idJson code message = jObject [
+  ("jsonrpc", JString "2.0"),
+  ("id", idJson),
+  ("error", jObject [("code", JInt code), ("message", JString message)]),
+]
+
 -- A JSON-RPC notification envelope: { jsonrpc, method, params }.
 notificationMsg : String -> Json -> Json
 notificationMsg meth params = jObject [
@@ -1966,14 +1976,28 @@ handleCodeAction id params docs =
 -- the OCaml handlers returning None, which the rpc layer renders as null).
 
 -- textDocument/formatting → TextEdit[] (or [] when already formatted).
+-- A byte-pinned file is answered with an error instead of edits, because the
+-- client applies the edits on save; a document that needs no edit is never
+-- refused.
 handleFormatting : Json -> Json -> Docs -> <IO> Unit
-handleFormatting idJson params docs =
-  let result = match requestUri params
-    None => JNull
-    Some uri => match docsGet uri docs
-      None => JNull
-      Some src => jArray (formattingEdits src)
-  writeMessage (responseMsg idJson result)
+handleFormatting idJson params docs = match requestUri params
+  None => writeMessage (responseMsg idJson JNull)
+  Some uri => match docsGet uri docs
+    None => writeMessage (responseMsg idJson JNull)
+    Some src => match formattingEdits src
+      [] => writeMessage (responseMsg idJson (jArray []))
+      edits => match pinnedFormatRefusal uri
+        Some refusal => writeMessage (errorMsg idJson (-32803) refusal)
+        None => writeMessage (responseMsg idJson (jArray edits))
+
+-- The refusal for a `file://` document whose path is byte-pinned.  A path that
+-- is not on disk yet cannot be listed, so it is not consulted.
+pinnedFormatRefusal : String -> <IO> Option String
+pinnedFormatRefusal uri =
+  if startsWith "file://" uri && fileExists (pathOfUri uri) then
+    pinnedRefusal (pathOfUri uri)
+  else
+    None
 
 -- textDocument/documentSymbol → DocumentSymbol[].
 handleDocumentSymbol : Json -> Json -> Docs -> <IO> Unit

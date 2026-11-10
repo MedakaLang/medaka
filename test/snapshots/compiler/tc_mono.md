@@ -1,5 +1,5 @@
 # META
-source_lines=2267
+source_lines=2272
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_mono: operations over `Mono`/`Scheme`, pure except for minting effect-variable ids from the
@@ -1163,15 +1163,13 @@ schemeMono (Forall _ _ _ _ _ t) = t
 
 export
 monoUnboundIds : Mono -> List Int
-monoUnboundIds t = match normalize t
-  TVar cell => [tyvarId cell]
-  TCon _ _ => []
-  TRigid _ => []
-  TApp a b => monoUnboundIds a ++ monoUnboundIds b
-  TFun a _ b => monoUnboundIds a ++ monoUnboundIds b
-  TEff _ => []
-  TAuth _ => []
-  TQual a _ => monoUnboundIds a
+monoUnboundIds t = go t []
+  where
+    go t ids = match normalize t
+      TVar cell => tyvarId cell :: ids
+      TApp a b | TFun a _ b => go a (go b ids)
+      TQual a _ => go a ids
+      TCon _ _ | TRigid _ | TEff _ | TAuth _ => ids
 
 -- PLAN.md #11 (locked §0.2): monomorphism-for-Num defaulting.  Before a type [t]
 -- is generalized at a let-binding boundary, ground every *ambiguous* tyvar carrying
@@ -1958,12 +1956,13 @@ rigidSigPairs gctx sigIds pairs =
 
 export
 monoVarCells : Mono -> List (Ref Tyvar)
-monoVarCells t = match normalize t
-  TVar cell => [cell]
-  TApp a b => monoVarCells a ++ monoVarCells b
-  TFun a _ b => monoVarCells a ++ monoVarCells b
-  TQual a _ => monoVarCells a
-  TCon _ _ | TRigid _ | TEff _ | TAuth _ => []
+monoVarCells t = go t []
+  where
+    go t cells = match normalize t
+      TVar cell => cell :: cells
+      TApp a b | TFun a _ b => go a (go b cells)
+      TQual a _ => go a cells
+      TCon _ _ | TRigid _ | TEff _ | TAuth _ => cells
 
 export
 spineHeadMono : Mono -> Mono
@@ -1998,12 +1997,23 @@ allConcreteHeads (m :: rest) = isSome (headTyconMono m) && allConcreteHeads rest
 -- its `e` as a `TEff` argument of the head application.
 export
 monoIndexEffvarIds : Mono -> List Int
-monoIndexEffvarIds m = match normalize m
-  TApp a b => monoIndexEffvarIds a ++ monoIndexEffvarIds b
-  TFun a r b => monoIndexEffvarIds a ++ rowTailId r ++ monoIndexEffvarIds b
-  TEff r => rowTailId r
-  TQual a _ => monoIndexEffvarIds a
-  TVar _ | TCon _ _ | TRigid _ | TAuth _ => []
+monoIndexEffvarIds m = monoIndexEffvarIdsOnto m []
+
+monoIndexEffvarIdsOnto : Mono -> List Int -> List Int
+monoIndexEffvarIdsOnto m ids = match normalize m
+  TApp a b => monoIndexEffvarIdsOnto a (monoIndexEffvarIdsOnto b ids)
+  TFun a r b =>
+    monoIndexEffvarIdsOnto a (rowTailIdsOnto r (monoIndexEffvarIdsOnto b ids))
+  TEff r => rowTailIdsOnto r ids
+  TQual a _ => monoIndexEffvarIdsOnto a ids
+  TVar _ | TCon _ _ | TRigid _ | TAuth _ => ids
+
+rowTailIdsOnto : EffRow -> List Int -> List Int
+rowTailIdsOnto row ids = effvarIdsOnto (snd (rowFlat row)) ids
+
+effvarIdsOnto : List (Ref Effvar) -> List Int -> List Int
+effvarIdsOnto [] ids = ids
+effvarIdsOnto (cell :: rest) ids = effvarId cell :: effvarIdsOnto rest ids
 
 -- every unbound tail id the row reaches — a join contributes each member.
 export
@@ -2068,12 +2078,7 @@ monoVecSameGiven _ _ = False
 -- the tyvar ids in a (normalized) mono — single var for a bare constraint arg
 export
 monoTyvarIds : Mono -> List Int
-monoTyvarIds m = match normalize m
-  TVar cell => [tyvarId cell]
-  TApp a b => monoTyvarIds a ++ monoTyvarIds b
-  TFun a _ b => monoTyvarIds a ++ monoTyvarIds b
-  TQual a _ => monoTyvarIds a
-  TCon _ _ | TRigid _ | TEff _ | TAuth _ => []
+monoTyvarIds = monoUnboundIds
 
 -- peel up to [n] arrow domains off [t], normalizing at each level.  A signature
 -- with fewer arrows than the clause has params stops early and returns fewer
@@ -2589,7 +2594,7 @@ implDeclWithReqs _ = []
 (DTypeSig true "schemeMono" (TyFun (TyCon "Scheme") (TyCon "Mono")))
 (DFunDef false "schemeMono" ((PCon "Forall" PWild PWild PWild PWild PWild (PVar "t"))) (EVar "t"))
 (DTypeSig true "monoUnboundIds" (TyFun (TyCon "Mono") (TyApp (TyCon "List") (TyCon "Int"))))
-(DFunDef false "monoUnboundIds" ((PVar "t")) (EMatch (EApp (EVar "normalize") (EVar "t")) (arm (PCon "TVar" (PVar "cell")) () (EListLit (EApp (EVar "tyvarId") (EVar "cell")))) (arm (PCon "TCon" PWild PWild) () (EListLit)) (arm (PCon "TRigid" PWild) () (EListLit)) (arm (PCon "TApp" (PVar "a") (PVar "b")) () (EBinOp "++" (EApp (EVar "monoUnboundIds") (EVar "a")) (EApp (EVar "monoUnboundIds") (EVar "b")))) (arm (PCon "TFun" (PVar "a") PWild (PVar "b")) () (EBinOp "++" (EApp (EVar "monoUnboundIds") (EVar "a")) (EApp (EVar "monoUnboundIds") (EVar "b")))) (arm (PCon "TEff" PWild) () (EListLit)) (arm (PCon "TAuth" PWild) () (EListLit)) (arm (PCon "TQual" (PVar "a") PWild) () (EApp (EVar "monoUnboundIds") (EVar "a")))))
+(DFunDef false "monoUnboundIds" ((PVar "t")) (ELetGroup ((lgb "go" (clause ((PVar "t") (PVar "ids")) (EMatch (EApp (EVar "normalize") (EVar "t")) (arm (PCon "TVar" (PVar "cell")) () (EBinOp "::" (EApp (EVar "tyvarId") (EVar "cell")) (EVar "ids"))) (arm (POr (PCon "TApp" (PVar "a") (PVar "b")) (PCon "TFun" (PVar "a") PWild (PVar "b"))) () (EApp (EApp (EVar "go") (EVar "a")) (EApp (EApp (EVar "go") (EVar "b")) (EVar "ids")))) (arm (PCon "TQual" (PVar "a") PWild) () (EApp (EApp (EVar "go") (EVar "a")) (EVar "ids"))) (arm (POr (PCon "TCon" PWild PWild) (PCon "TRigid" PWild) (PCon "TEff" PWild) (PCon "TAuth" PWild)) () (EVar "ids")))))) (EApp (EApp (EVar "go") (EVar "t")) (EListLit))))
 (DTypeSig true "monoArgUnboundIds" (TyFun (TyCon "Mono") (TyApp (TyCon "List") (TyCon "Int"))))
 (DFunDef false "monoArgUnboundIds" ((PVar "t")) (EMatch (EApp (EVar "normalize") (EVar "t")) (arm (PCon "TFun" (PVar "a") PWild (PVar "b")) () (EBinOp "++" (EApp (EVar "monoUnboundIds") (EVar "a")) (EApp (EVar "monoArgUnboundIds") (EVar "b")))) (arm PWild () (EListLit))))
 (DTypeSig true "monoRootIdSet" (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyApp (TyCon "OrdMap") (TyCon "Unit"))))
@@ -2800,7 +2805,7 @@ implDeclWithReqs _ = []
 (DTypeSig true "rigidSigPairs" (TyFun (TyCon "GraphCtx") (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Mono") (TyCon "Mono"))) (TyApp (TyCon "List") (TyTuple (TyCon "Mono") (TyCon "Mono")))))))
 (DFunDef false "rigidSigPairs" ((PVar "gctx") (PVar "sigIds") (PVar "pairs")) (EBlock (DoLet false false (PVar "cells") (EApp (EApp (EVar "flatMap") (ELam ((PVar "p")) (EBinOp "++" (EApp (EVar "monoVarCells") (EApp (EVar "fst") (EVar "p"))) (EApp (EVar "monoVarCells") (EApp (EVar "snd") (EVar "p")))))) (EVar "pairs"))) (DoExpr (EMatch (EApp (EApp (EVar "sigRigidBindings") (EVar "sigIds")) (EVar "cells")) (arm (PList) () (EVar "pairs")) (arm (PVar "toRigid") () (EApp (EApp (EVar "map") (ELam ((PVar "p")) (ETuple (EApp (EApp (EApp (EApp (EApp (EVar "substMono") (EVar "gctx")) (EVar "toRigid")) (EListLit)) (EListLit)) (EApp (EVar "fst") (EVar "p"))) (EApp (EApp (EApp (EApp (EApp (EVar "substMono") (EVar "gctx")) (EVar "toRigid")) (EListLit)) (EListLit)) (EApp (EVar "snd") (EVar "p")))))) (EVar "pairs")))))))
 (DTypeSig true "monoVarCells" (TyFun (TyCon "Mono") (TyApp (TyCon "List") (TyApp (TyCon "Ref") (TyCon "Tyvar")))))
-(DFunDef false "monoVarCells" ((PVar "t")) (EMatch (EApp (EVar "normalize") (EVar "t")) (arm (PCon "TVar" (PVar "cell")) () (EListLit (EVar "cell"))) (arm (PCon "TApp" (PVar "a") (PVar "b")) () (EBinOp "++" (EApp (EVar "monoVarCells") (EVar "a")) (EApp (EVar "monoVarCells") (EVar "b")))) (arm (PCon "TFun" (PVar "a") PWild (PVar "b")) () (EBinOp "++" (EApp (EVar "monoVarCells") (EVar "a")) (EApp (EVar "monoVarCells") (EVar "b")))) (arm (PCon "TQual" (PVar "a") PWild) () (EApp (EVar "monoVarCells") (EVar "a"))) (arm (POr (PCon "TCon" PWild PWild) (PCon "TRigid" PWild) (PCon "TEff" PWild) (PCon "TAuth" PWild)) () (EListLit))))
+(DFunDef false "monoVarCells" ((PVar "t")) (ELetGroup ((lgb "go" (clause ((PVar "t") (PVar "cells")) (EMatch (EApp (EVar "normalize") (EVar "t")) (arm (PCon "TVar" (PVar "cell")) () (EBinOp "::" (EVar "cell") (EVar "cells"))) (arm (POr (PCon "TApp" (PVar "a") (PVar "b")) (PCon "TFun" (PVar "a") PWild (PVar "b"))) () (EApp (EApp (EVar "go") (EVar "a")) (EApp (EApp (EVar "go") (EVar "b")) (EVar "cells")))) (arm (PCon "TQual" (PVar "a") PWild) () (EApp (EApp (EVar "go") (EVar "a")) (EVar "cells"))) (arm (POr (PCon "TCon" PWild PWild) (PCon "TRigid" PWild) (PCon "TEff" PWild) (PCon "TAuth" PWild)) () (EVar "cells")))))) (EApp (EApp (EVar "go") (EVar "t")) (EListLit))))
 (DTypeSig true "spineHeadMono" (TyFun (TyCon "Mono") (TyCon "Mono")))
 (DFunDef false "spineHeadMono" ((PVar "t")) (EMatch (EApp (EVar "peelQual") (EVar "t")) (arm (PCon "TApp" (PVar "f") PWild) () (EApp (EVar "spineHeadMono") (EVar "f"))) (arm (PVar "other") () (EVar "other"))))
 (DTypeSig true "locEq" (TyFun (TyCon "Loc") (TyFun (TyCon "Loc") (TyCon "Bool"))))
@@ -2813,7 +2818,14 @@ implDeclWithReqs _ = []
 (DFunDef false "allConcreteHeads" ((PList)) (EVar "True"))
 (DFunDef false "allConcreteHeads" ((PCons (PVar "m") (PVar "rest"))) (EBinOp "&&" (EApp (EVar "isSome") (EApp (EVar "headTyconMono") (EVar "m"))) (EApp (EVar "allConcreteHeads") (EVar "rest"))))
 (DTypeSig true "monoIndexEffvarIds" (TyFun (TyCon "Mono") (TyApp (TyCon "List") (TyCon "Int"))))
-(DFunDef false "monoIndexEffvarIds" ((PVar "m")) (EMatch (EApp (EVar "normalize") (EVar "m")) (arm (PCon "TApp" (PVar "a") (PVar "b")) () (EBinOp "++" (EApp (EVar "monoIndexEffvarIds") (EVar "a")) (EApp (EVar "monoIndexEffvarIds") (EVar "b")))) (arm (PCon "TFun" (PVar "a") (PVar "r") (PVar "b")) () (EBinOp "++" (EBinOp "++" (EApp (EVar "monoIndexEffvarIds") (EVar "a")) (EApp (EVar "rowTailId") (EVar "r"))) (EApp (EVar "monoIndexEffvarIds") (EVar "b")))) (arm (PCon "TEff" (PVar "r")) () (EApp (EVar "rowTailId") (EVar "r"))) (arm (PCon "TQual" (PVar "a") PWild) () (EApp (EVar "monoIndexEffvarIds") (EVar "a"))) (arm (POr (PCon "TVar" PWild) (PCon "TCon" PWild PWild) (PCon "TRigid" PWild) (PCon "TAuth" PWild)) () (EListLit))))
+(DFunDef false "monoIndexEffvarIds" ((PVar "m")) (EApp (EApp (EVar "monoIndexEffvarIdsOnto") (EVar "m")) (EListLit)))
+(DTypeSig false "monoIndexEffvarIdsOnto" (TyFun (TyCon "Mono") (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyApp (TyCon "List") (TyCon "Int")))))
+(DFunDef false "monoIndexEffvarIdsOnto" ((PVar "m") (PVar "ids")) (EMatch (EApp (EVar "normalize") (EVar "m")) (arm (PCon "TApp" (PVar "a") (PVar "b")) () (EApp (EApp (EVar "monoIndexEffvarIdsOnto") (EVar "a")) (EApp (EApp (EVar "monoIndexEffvarIdsOnto") (EVar "b")) (EVar "ids")))) (arm (PCon "TFun" (PVar "a") (PVar "r") (PVar "b")) () (EApp (EApp (EVar "monoIndexEffvarIdsOnto") (EVar "a")) (EApp (EApp (EVar "rowTailIdsOnto") (EVar "r")) (EApp (EApp (EVar "monoIndexEffvarIdsOnto") (EVar "b")) (EVar "ids"))))) (arm (PCon "TEff" (PVar "r")) () (EApp (EApp (EVar "rowTailIdsOnto") (EVar "r")) (EVar "ids"))) (arm (PCon "TQual" (PVar "a") PWild) () (EApp (EApp (EVar "monoIndexEffvarIdsOnto") (EVar "a")) (EVar "ids"))) (arm (POr (PCon "TVar" PWild) (PCon "TCon" PWild PWild) (PCon "TRigid" PWild) (PCon "TAuth" PWild)) () (EVar "ids"))))
+(DTypeSig false "rowTailIdsOnto" (TyFun (TyCon "EffRow") (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyApp (TyCon "List") (TyCon "Int")))))
+(DFunDef false "rowTailIdsOnto" ((PVar "row") (PVar "ids")) (EApp (EApp (EVar "effvarIdsOnto") (EApp (EVar "snd") (EApp (EVar "rowFlat") (EVar "row")))) (EVar "ids")))
+(DTypeSig false "effvarIdsOnto" (TyFun (TyApp (TyCon "List") (TyApp (TyCon "Ref") (TyCon "Effvar"))) (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyApp (TyCon "List") (TyCon "Int")))))
+(DFunDef false "effvarIdsOnto" ((PList) (PVar "ids")) (EVar "ids"))
+(DFunDef false "effvarIdsOnto" ((PCons (PVar "cell") (PVar "rest")) (PVar "ids")) (EBinOp "::" (EApp (EVar "effvarId") (EVar "cell")) (EApp (EApp (EVar "effvarIdsOnto") (EVar "rest")) (EVar "ids"))))
 (DTypeSig true "rowTailId" (TyFun (TyCon "EffRow") (TyApp (TyCon "List") (TyCon "Int"))))
 (DFunDef false "rowTailId" ((PVar "row")) (EApp (EApp (EVar "map") (EVar "effvarId")) (EApp (EVar "snd") (EApp (EVar "rowFlat") (EVar "row")))))
 (DTypeSig true "monoSameGiven" (TyFun (TyCon "Mono") (TyFun (TyCon "Mono") (TyCon "Bool"))))
@@ -2823,7 +2835,7 @@ implDeclWithReqs _ = []
 (DFunDef false "monoVecSameGiven" ((PCons (PVar "a") (PVar "arest")) (PCons (PVar "b") (PVar "brest"))) (EBinOp "&&" (EApp (EApp (EVar "monoSameGiven") (EVar "a")) (EVar "b")) (EApp (EApp (EVar "monoVecSameGiven") (EVar "arest")) (EVar "brest"))))
 (DFunDef false "monoVecSameGiven" (PWild PWild) (EVar "False"))
 (DTypeSig true "monoTyvarIds" (TyFun (TyCon "Mono") (TyApp (TyCon "List") (TyCon "Int"))))
-(DFunDef false "monoTyvarIds" ((PVar "m")) (EMatch (EApp (EVar "normalize") (EVar "m")) (arm (PCon "TVar" (PVar "cell")) () (EListLit (EApp (EVar "tyvarId") (EVar "cell")))) (arm (PCon "TApp" (PVar "a") (PVar "b")) () (EBinOp "++" (EApp (EVar "monoTyvarIds") (EVar "a")) (EApp (EVar "monoTyvarIds") (EVar "b")))) (arm (PCon "TFun" (PVar "a") PWild (PVar "b")) () (EBinOp "++" (EApp (EVar "monoTyvarIds") (EVar "a")) (EApp (EVar "monoTyvarIds") (EVar "b")))) (arm (PCon "TQual" (PVar "a") PWild) () (EApp (EVar "monoTyvarIds") (EVar "a"))) (arm (POr (PCon "TCon" PWild PWild) (PCon "TRigid" PWild) (PCon "TEff" PWild) (PCon "TAuth" PWild)) () (EListLit))))
+(DFunDef false "monoTyvarIds" () (EVar "monoUnboundIds"))
 (DTypeSig true "peelArrows" (TyFun (TyCon "Int") (TyFun (TyCon "Mono") (TyApp (TyCon "List") (TyCon "Mono")))))
 (DFunDef false "peelArrows" ((PVar "n") (PVar "t")) (EIf (EBinOp "<=" (EVar "n") (ELit (LInt 0))) (EListLit) (EIf (EVar "otherwise") (EMatch (EApp (EVar "normalize") (EVar "t")) (arm (PCon "TFun" (PVar "a") PWild (PVar "b")) () (EBinOp "::" (EVar "a") (EApp (EApp (EVar "peelArrows") (EBinOp "-" (EVar "n") (ELit (LInt 1)))) (EVar "b")))) (arm PWild () (EListLit))) (EApp (EVar "__fallthrough__") (ELit LUnit)))))
 (DTypeSig true "isBareTyvarMono" (TyFun (TyCon "Mono") (TyCon "Bool")))
@@ -3185,7 +3197,7 @@ implDeclWithReqs _ = []
 (DTypeSig true "schemeMono" (TyFun (TyCon "Scheme") (TyCon "Mono")))
 (DFunDef false "schemeMono" ((PCon "Forall" PWild PWild PWild PWild PWild (PVar "t"))) (EVar "t"))
 (DTypeSig true "monoUnboundIds" (TyFun (TyCon "Mono") (TyApp (TyCon "List") (TyCon "Int"))))
-(DFunDef false "monoUnboundIds" ((PVar "t")) (EMatch (EApp (EVar "normalize") (EVar "t")) (arm (PCon "TVar" (PVar "cell")) () (EListLit (EApp (EVar "tyvarId") (EVar "cell")))) (arm (PCon "TCon" PWild PWild) () (EListLit)) (arm (PCon "TRigid" PWild) () (EListLit)) (arm (PCon "TApp" (PVar "a") (PVar "b")) () (EBinOp "++" (EApp (EVar "monoUnboundIds") (EVar "a")) (EApp (EVar "monoUnboundIds") (EVar "b")))) (arm (PCon "TFun" (PVar "a") PWild (PVar "b")) () (EBinOp "++" (EApp (EVar "monoUnboundIds") (EVar "a")) (EApp (EVar "monoUnboundIds") (EVar "b")))) (arm (PCon "TEff" PWild) () (EListLit)) (arm (PCon "TAuth" PWild) () (EListLit)) (arm (PCon "TQual" (PVar "a") PWild) () (EApp (EVar "monoUnboundIds") (EVar "a")))))
+(DFunDef false "monoUnboundIds" ((PVar "t")) (ELetGroup ((lgb "go" (clause ((PVar "t") (PVar "ids")) (EMatch (EApp (EVar "normalize") (EVar "t")) (arm (PCon "TVar" (PVar "cell")) () (EBinOp "::" (EApp (EVar "tyvarId") (EVar "cell")) (EVar "ids"))) (arm (POr (PCon "TApp" (PVar "a") (PVar "b")) (PCon "TFun" (PVar "a") PWild (PVar "b"))) () (EApp (EApp (EVar "go") (EVar "a")) (EApp (EApp (EVar "go") (EVar "b")) (EVar "ids")))) (arm (PCon "TQual" (PVar "a") PWild) () (EApp (EApp (EVar "go") (EVar "a")) (EVar "ids"))) (arm (POr (PCon "TCon" PWild PWild) (PCon "TRigid" PWild) (PCon "TEff" PWild) (PCon "TAuth" PWild)) () (EVar "ids")))))) (EApp (EApp (EVar "go") (EVar "t")) (EListLit))))
 (DTypeSig true "monoArgUnboundIds" (TyFun (TyCon "Mono") (TyApp (TyCon "List") (TyCon "Int"))))
 (DFunDef false "monoArgUnboundIds" ((PVar "t")) (EMatch (EApp (EVar "normalize") (EVar "t")) (arm (PCon "TFun" (PVar "a") PWild (PVar "b")) () (EBinOp "++" (EApp (EVar "monoUnboundIds") (EVar "a")) (EApp (EVar "monoArgUnboundIds") (EVar "b")))) (arm PWild () (EListLit))))
 (DTypeSig true "monoRootIdSet" (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyApp (TyCon "OrdMap") (TyCon "Unit"))))
@@ -3396,7 +3408,7 @@ implDeclWithReqs _ = []
 (DTypeSig true "rigidSigPairs" (TyFun (TyCon "GraphCtx") (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Mono") (TyCon "Mono"))) (TyApp (TyCon "List") (TyTuple (TyCon "Mono") (TyCon "Mono")))))))
 (DFunDef false "rigidSigPairs" ((PVar "gctx") (PVar "sigIds") (PVar "pairs")) (EBlock (DoLet false false (PVar "cells") (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "p")) (EBinOp "++" (EApp (EVar "monoVarCells") (EApp (EVar "fst") (EVar "p"))) (EApp (EVar "monoVarCells") (EApp (EVar "snd") (EVar "p")))))) (EVar "pairs"))) (DoExpr (EMatch (EApp (EApp (EVar "sigRigidBindings") (EVar "sigIds")) (EVar "cells")) (arm (PList) () (EVar "pairs")) (arm (PVar "toRigid") () (EApp (EApp (EMethodRef "map") (ELam ((PVar "p")) (ETuple (EApp (EApp (EApp (EApp (EApp (EVar "substMono") (EVar "gctx")) (EVar "toRigid")) (EListLit)) (EListLit)) (EApp (EVar "fst") (EVar "p"))) (EApp (EApp (EApp (EApp (EApp (EVar "substMono") (EVar "gctx")) (EVar "toRigid")) (EListLit)) (EListLit)) (EApp (EVar "snd") (EVar "p")))))) (EVar "pairs")))))))
 (DTypeSig true "monoVarCells" (TyFun (TyCon "Mono") (TyApp (TyCon "List") (TyApp (TyCon "Ref") (TyCon "Tyvar")))))
-(DFunDef false "monoVarCells" ((PVar "t")) (EMatch (EApp (EVar "normalize") (EVar "t")) (arm (PCon "TVar" (PVar "cell")) () (EListLit (EVar "cell"))) (arm (PCon "TApp" (PVar "a") (PVar "b")) () (EBinOp "++" (EApp (EVar "monoVarCells") (EVar "a")) (EApp (EVar "monoVarCells") (EVar "b")))) (arm (PCon "TFun" (PVar "a") PWild (PVar "b")) () (EBinOp "++" (EApp (EVar "monoVarCells") (EVar "a")) (EApp (EVar "monoVarCells") (EVar "b")))) (arm (PCon "TQual" (PVar "a") PWild) () (EApp (EVar "monoVarCells") (EVar "a"))) (arm (POr (PCon "TCon" PWild PWild) (PCon "TRigid" PWild) (PCon "TEff" PWild) (PCon "TAuth" PWild)) () (EListLit))))
+(DFunDef false "monoVarCells" ((PVar "t")) (ELetGroup ((lgb "go" (clause ((PVar "t") (PVar "cells")) (EMatch (EApp (EVar "normalize") (EVar "t")) (arm (PCon "TVar" (PVar "cell")) () (EBinOp "::" (EVar "cell") (EVar "cells"))) (arm (POr (PCon "TApp" (PVar "a") (PVar "b")) (PCon "TFun" (PVar "a") PWild (PVar "b"))) () (EApp (EApp (EVar "go") (EVar "a")) (EApp (EApp (EVar "go") (EVar "b")) (EVar "cells")))) (arm (PCon "TQual" (PVar "a") PWild) () (EApp (EApp (EVar "go") (EVar "a")) (EVar "cells"))) (arm (POr (PCon "TCon" PWild PWild) (PCon "TRigid" PWild) (PCon "TEff" PWild) (PCon "TAuth" PWild)) () (EVar "cells")))))) (EApp (EApp (EVar "go") (EVar "t")) (EListLit))))
 (DTypeSig true "spineHeadMono" (TyFun (TyCon "Mono") (TyCon "Mono")))
 (DFunDef false "spineHeadMono" ((PVar "t")) (EMatch (EApp (EVar "peelQual") (EVar "t")) (arm (PCon "TApp" (PVar "f") PWild) () (EApp (EVar "spineHeadMono") (EVar "f"))) (arm (PVar "other") () (EVar "other"))))
 (DTypeSig true "locEq" (TyFun (TyCon "Loc") (TyFun (TyCon "Loc") (TyCon "Bool"))))
@@ -3409,7 +3421,14 @@ implDeclWithReqs _ = []
 (DFunDef false "allConcreteHeads" ((PList)) (EVar "True"))
 (DFunDef false "allConcreteHeads" ((PCons (PVar "m") (PVar "rest"))) (EBinOp "&&" (EApp (EVar "isSome") (EApp (EVar "headTyconMono") (EVar "m"))) (EApp (EVar "allConcreteHeads") (EVar "rest"))))
 (DTypeSig true "monoIndexEffvarIds" (TyFun (TyCon "Mono") (TyApp (TyCon "List") (TyCon "Int"))))
-(DFunDef false "monoIndexEffvarIds" ((PVar "m")) (EMatch (EApp (EVar "normalize") (EVar "m")) (arm (PCon "TApp" (PVar "a") (PVar "b")) () (EBinOp "++" (EApp (EVar "monoIndexEffvarIds") (EVar "a")) (EApp (EVar "monoIndexEffvarIds") (EVar "b")))) (arm (PCon "TFun" (PVar "a") (PVar "r") (PVar "b")) () (EBinOp "++" (EBinOp "++" (EApp (EVar "monoIndexEffvarIds") (EVar "a")) (EApp (EVar "rowTailId") (EVar "r"))) (EApp (EVar "monoIndexEffvarIds") (EVar "b")))) (arm (PCon "TEff" (PVar "r")) () (EApp (EVar "rowTailId") (EVar "r"))) (arm (PCon "TQual" (PVar "a") PWild) () (EApp (EVar "monoIndexEffvarIds") (EVar "a"))) (arm (POr (PCon "TVar" PWild) (PCon "TCon" PWild PWild) (PCon "TRigid" PWild) (PCon "TAuth" PWild)) () (EListLit))))
+(DFunDef false "monoIndexEffvarIds" ((PVar "m")) (EApp (EApp (EVar "monoIndexEffvarIdsOnto") (EVar "m")) (EListLit)))
+(DTypeSig false "monoIndexEffvarIdsOnto" (TyFun (TyCon "Mono") (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyApp (TyCon "List") (TyCon "Int")))))
+(DFunDef false "monoIndexEffvarIdsOnto" ((PVar "m") (PVar "ids")) (EMatch (EApp (EVar "normalize") (EVar "m")) (arm (PCon "TApp" (PVar "a") (PVar "b")) () (EApp (EApp (EVar "monoIndexEffvarIdsOnto") (EVar "a")) (EApp (EApp (EVar "monoIndexEffvarIdsOnto") (EVar "b")) (EVar "ids")))) (arm (PCon "TFun" (PVar "a") (PVar "r") (PVar "b")) () (EApp (EApp (EVar "monoIndexEffvarIdsOnto") (EVar "a")) (EApp (EApp (EVar "rowTailIdsOnto") (EVar "r")) (EApp (EApp (EVar "monoIndexEffvarIdsOnto") (EVar "b")) (EVar "ids"))))) (arm (PCon "TEff" (PVar "r")) () (EApp (EApp (EVar "rowTailIdsOnto") (EVar "r")) (EVar "ids"))) (arm (PCon "TQual" (PVar "a") PWild) () (EApp (EApp (EVar "monoIndexEffvarIdsOnto") (EVar "a")) (EVar "ids"))) (arm (POr (PCon "TVar" PWild) (PCon "TCon" PWild PWild) (PCon "TRigid" PWild) (PCon "TAuth" PWild)) () (EVar "ids"))))
+(DTypeSig false "rowTailIdsOnto" (TyFun (TyCon "EffRow") (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyApp (TyCon "List") (TyCon "Int")))))
+(DFunDef false "rowTailIdsOnto" ((PVar "row") (PVar "ids")) (EApp (EApp (EVar "effvarIdsOnto") (EApp (EVar "snd") (EApp (EVar "rowFlat") (EVar "row")))) (EVar "ids")))
+(DTypeSig false "effvarIdsOnto" (TyFun (TyApp (TyCon "List") (TyApp (TyCon "Ref") (TyCon "Effvar"))) (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyApp (TyCon "List") (TyCon "Int")))))
+(DFunDef false "effvarIdsOnto" ((PList) (PVar "ids")) (EVar "ids"))
+(DFunDef false "effvarIdsOnto" ((PCons (PVar "cell") (PVar "rest")) (PVar "ids")) (EBinOp "::" (EApp (EVar "effvarId") (EVar "cell")) (EApp (EApp (EVar "effvarIdsOnto") (EVar "rest")) (EVar "ids"))))
 (DTypeSig true "rowTailId" (TyFun (TyCon "EffRow") (TyApp (TyCon "List") (TyCon "Int"))))
 (DFunDef false "rowTailId" ((PVar "row")) (EApp (EApp (EMethodRef "map") (EVar "effvarId")) (EApp (EVar "snd") (EApp (EVar "rowFlat") (EVar "row")))))
 (DTypeSig true "monoSameGiven" (TyFun (TyCon "Mono") (TyFun (TyCon "Mono") (TyCon "Bool"))))
@@ -3419,7 +3438,7 @@ implDeclWithReqs _ = []
 (DFunDef false "monoVecSameGiven" ((PCons (PVar "a") (PVar "arest")) (PCons (PVar "b") (PVar "brest"))) (EBinOp "&&" (EApp (EApp (EVar "monoSameGiven") (EVar "a")) (EVar "b")) (EApp (EApp (EVar "monoVecSameGiven") (EVar "arest")) (EVar "brest"))))
 (DFunDef false "monoVecSameGiven" (PWild PWild) (EVar "False"))
 (DTypeSig true "monoTyvarIds" (TyFun (TyCon "Mono") (TyApp (TyCon "List") (TyCon "Int"))))
-(DFunDef false "monoTyvarIds" ((PVar "m")) (EMatch (EApp (EVar "normalize") (EVar "m")) (arm (PCon "TVar" (PVar "cell")) () (EListLit (EApp (EVar "tyvarId") (EVar "cell")))) (arm (PCon "TApp" (PVar "a") (PVar "b")) () (EBinOp "++" (EApp (EVar "monoTyvarIds") (EVar "a")) (EApp (EVar "monoTyvarIds") (EVar "b")))) (arm (PCon "TFun" (PVar "a") PWild (PVar "b")) () (EBinOp "++" (EApp (EVar "monoTyvarIds") (EVar "a")) (EApp (EVar "monoTyvarIds") (EVar "b")))) (arm (PCon "TQual" (PVar "a") PWild) () (EApp (EVar "monoTyvarIds") (EVar "a"))) (arm (POr (PCon "TCon" PWild PWild) (PCon "TRigid" PWild) (PCon "TEff" PWild) (PCon "TAuth" PWild)) () (EListLit))))
+(DFunDef false "monoTyvarIds" () (EVar "monoUnboundIds"))
 (DTypeSig true "peelArrows" (TyFun (TyCon "Int") (TyFun (TyCon "Mono") (TyApp (TyCon "List") (TyCon "Mono")))))
 (DFunDef false "peelArrows" ((PVar "n") (PVar "t")) (EIf (EBinOp "<=" (EVar "n") (ELit (LInt 0))) (EListLit) (EIf (EVar "otherwise") (EMatch (EApp (EVar "normalize") (EVar "t")) (arm (PCon "TFun" (PVar "a") PWild (PVar "b")) () (EBinOp "::" (EVar "a") (EApp (EApp (EVar "peelArrows") (EBinOp "-" (EVar "n") (ELit (LInt 1)))) (EVar "b")))) (arm PWild () (EListLit))) (EApp (EVar "__fallthrough__") (ELit LUnit)))))
 (DTypeSig true "isBareTyvarMono" (TyFun (TyCon "Mono") (TyCon "Bool")))

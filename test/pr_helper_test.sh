@@ -393,6 +393,7 @@ MOCK_STATE=OPEN run_contains "complete times out waiting for MERGED" 1 "did not 
 q_row() { prrow OPEN MERGEABLE CLEAN "$C1" true AWAITING_CHECKS ''; }
 green_row() { prrow OPEN MERGEABLE CLEAN "$C1" false '' "${1:-armed}"; }
 merged_row() { prrow MERGED UNKNOWN UNKNOWN "$C1" false '' ''; }
+removed_row() { printf 'removal\t%s\t%s\t%s\n' "${2:-$(date -u +%Y-%m-%dT%H:%M:%SZ)}" "$1" "${3:-event1}"; }
 
 : >"$MOCK_LOG"
 { green_row; ck a COMPLETED SUCCESS; echo --
@@ -417,6 +418,78 @@ MOCK_SNAPS="$WORK/s" MOCK_REPO_URL="$BARE" run_contains "land reports a merged h
 MOCK_SNAPS="$WORK/s" MOCK_QUEUE_RUN="901	completed	failure" MOCK_JOBS="gates_3=failure" run_contains \
   "land reports a failed merge-queue run" 3 "merge_group run 901 concluded failure: gates_3=failure" \
   land --number 7 --required a $W
+
+# A rejected candidate need not create a workflow. No retry is useful until
+# its merge/dependency problem is resolved, even with green head checks.
+for reason in invalid_merge_commit stack_out_of_order; do
+  : >"$MOCK_LOG"
+  { green_row; ck a COMPLETED SUCCESS; echo --
+    q_row; ck a COMPLETED SUCCESS; echo --
+    green_row ''; ck a COMPLETED SUCCESS; removed_row "$reason"; } >"$WORK/s"
+  MOCK_SNAPS="$WORK/s" run_contains "land stops on $reason without a run" 6 \
+    "merge queue rejected this attempt: $reason; not re-arming" land --number 7 --required a $W
+  if [ "$(grep -c 'pr merge 7' "$MOCK_LOG")" -eq 1 ]; then
+    pass=$((pass + 1))
+  else
+    fail=$((fail + 1)); echo "FAIL: land re-armed after $reason" >&2
+  fi
+done
+
+# Queue membership may already exist on entry, or last less than one poll.
+for observation in queued missed; do
+  : >"$MOCK_LOG"
+  { if [ "$observation" = queued ]; then q_row; else green_row; fi
+    ck a COMPLETED SUCCESS; echo --
+    green_row ''; ck a COMPLETED SUCCESS; removed_row invalid_merge_commit; } >"$WORK/s"
+  MOCK_SNAPS="$WORK/s" run_contains "land catches $observation queue rejection" 6 \
+    "invalid_merge_commit; not re-arming" land --number 7 --required a $W
+  arms="$(grep -c 'pr merge 7' "$MOCK_LOG" || true)"
+  if { [ "$observation" = queued ] && [ "$arms" -eq 0 ]; } ||
+     { [ "$observation" = missed ] && [ "$arms" -eq 1 ]; }; then
+    pass=$((pass + 1))
+  else
+    fail=$((fail + 1)); echo "FAIL: unexpected arm count for $observation rejection: $arms" >&2
+  fi
+done
+
+# An earlier rejection cannot veto a fresh explicit attempt or a later lapse.
+: >"$MOCK_LOG"
+{ green_row; ck a COMPLETED SUCCESS; removed_row invalid_merge_commit 2020-01-01T00:00:00Z; echo --
+  q_row; ck a COMPLETED SUCCESS; echo --
+  green_row ''; ck a COMPLETED SUCCESS; removed_row invalid_merge_commit 2020-01-01T00:00:00Z; echo --
+  merged_row; } >"$WORK/s"
+MOCK_SNAPS="$WORK/s" MOCK_REPO_URL="$BARE" run_contains "land ignores stale rejection" 0 \
+  "is an ancestor of MedakaLang/medaka main" land --number 7 --required a $W
+if [ "$(grep -c 'pr merge 7' "$MOCK_LOG")" -eq 2 ] &&
+   grep -q 'REMOVED_FROM_MERGE_QUEUE_EVENT' "$MOCK_LOG"; then
+  pass=$((pass + 1))
+else
+  fail=$((fail + 1)); echo "FAIL: stale rejection blocked re-arm or removal event was not queried" >&2
+fi
+
+# A previous removal and a fresh enqueue can share a timestamp. Only a new
+# event identity may reject this attempt; a same-second new event must stop it.
+for event in old new; do
+  : >"$MOCK_LOG"
+  { q_row; ck a COMPLETED SUCCESS; removed_row invalid_merge_commit 2026-10-22T00:00:00Z old; echo --
+    green_row ''; ck a COMPLETED SUCCESS; removed_row invalid_merge_commit 2026-10-22T00:00:00Z "$event"; echo --
+    merged_row; } >"$WORK/s"
+  if [ "$event" = old ]; then
+    MOCK_SNAPS="$WORK/s" MOCK_REPO_URL="$BARE" run_contains "land ignores same-second prior removal" 0 \
+      "is an ancestor of MedakaLang/medaka main" land --number 7 --required a $W
+    expected_arms=1
+  else
+    MOCK_SNAPS="$WORK/s" run_contains "land catches same-second new removal" 6 \
+      "invalid_merge_commit; not re-arming" land --number 7 --required a $W
+    expected_arms=0
+  fi
+  arms="$(grep -c 'pr merge 7' "$MOCK_LOG" || true)"
+  if [ "$arms" -eq "$expected_arms" ]; then
+    pass=$((pass + 1))
+  else
+    fail=$((fail + 1)); echo "FAIL: same-second $event event caused $arms arm requests" >&2
+  fi
+done
 
 # Out of the queue with a run still finishing: keep waiting, do not re-arm.
 { green_row; ck a COMPLETED SUCCESS; echo --

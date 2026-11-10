@@ -1952,9 +1952,9 @@ test "a chain is deferred exactly when its callee is deferThen, unmarked or mark
     [
       doChainIsDeferred (loweredChain (EVar "deferThen")),
       doChainIsDeferred (loweredChain (EVarId "deferThen" 1)),
-      doChainIsDeferred (loweredChain (EMethodAt "deferThen" "deferThen" ev)),
+      doChainIsDeferred (loweredChain (EMethodAt "deferThen" ev)),
       doChainIsDeferred (loweredChain (EDictAt "deferThen" ev)),
       doChainIsDeferred (loweredChain (EVar "andThen")),
-      doChainIsDeferred (loweredChain (EMethodAt "andThen" "andThen" ev)),
+      doChainIsDeferred (loweredChain (EMethodAt "andThen" ev)),
       doChainIsDeferred (loweredChain (EDictAt "andThen" ev)),
     ]

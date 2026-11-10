@@ -1,5 +1,5 @@
 # META
-source_lines=1039
+source_lines=1035
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_state: mints, copies and carries of the state records (including `emptyShadowDicts`, the
@@ -102,8 +102,6 @@ enterStampCtx saved ctx =
 -- and are seeded by the core pass.
 --   * interface-method names: not an accumulator; `methodCandsAt` reads
 --     `deMethods` at the reader's ordinal.
---   * top-level funDef name SET (`universeFunNamesRef`; persisted in the
---     interface, read by no checker)
 --     (Do not add an impl KEY-BUCKET accumulator beside this list: all three
 --     boolean existence reads read the graph-global `bodyImplEnvRef` instead
 --     (`ieImplExistsForHead`), and a cumulative topological PREFIX is the wrong
@@ -580,7 +578,6 @@ emptyShadowDicts = ShadowDicts { sdMonos = [], sdIfaces = [], sdArgVecs = [] }
 -- (`initialGraphCtx builtinCtors`).
 freshCrossRun : OrdMap Scheme -> CrossRun
 freshCrossRun ctors = CrossRun {
-  universeFunNamesRef = Ref omEmpty,
   universeMethodDispatchIdxByIdRef = Ref [],
   universeDataCtors = Ref [],
   universeCtorPop = Ref (spFromFloor ctors),
@@ -975,7 +972,6 @@ freshGrantState _ = GrantState {
   gsLastInst = Ref None,
   gsLastMethodInst = Ref None,
   gsSourceless = Ref Tip,
-  gsTakers = Ref omEmpty,
   gsFresh = Ref 0,
   gsBounds = Ref omEmpty,
   gsValueBounds = Ref omEmpty,
@@ -1119,7 +1115,7 @@ mintGraphCtx inputs admitted =
 (DTypeSig true "emptyShadowDicts" (TyCon "ShadowDicts"))
 (DFunDef false "emptyShadowDicts" () (ERecordCreate "ShadowDicts" ((fa "sdMonos" (EListLit)) (fa "sdIfaces" (EListLit)) (fa "sdArgVecs" (EListLit)))))
 (DTypeSig false "freshCrossRun" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Scheme")) (TyCon "CrossRun")))
-(DFunDef false "freshCrossRun" ((PVar "ctors")) (ERecordCreate "CrossRun" ((fa "universeFunNamesRef" (EApp (EVar "Ref") (EVar "omEmpty"))) (fa "universeMethodDispatchIdxByIdRef" (EApp (EVar "Ref") (EListLit))) (fa "universeDataCtors" (EApp (EVar "Ref") (EListLit))) (fa "universeCtorPop" (EApp (EVar "Ref") (EApp (EVar "spFromFloor") (EVar "ctors")))) (fa "universeRecordPop" (EApp (EVar "Ref") (EVar "spEmpty"))) (fa "builtinClassesRef" (EApp (EVar "Ref") (EVar "emptyBuiltinClasses"))) (fa "crossModuleFunPredicateSlotsRef" (EApp (EVar "Ref") (EListLit))) (fa "crossModuleFunPredicateSlotsQualRef" (EApp (EVar "Ref") (EListLit))) (fa "crossModuleFunConstraintDeclaredRef" (EApp (EVar "Ref") (EListLit))) (fa "crossModuleFunConstraintDeclaredQualRef" (EApp (EVar "Ref") (EListLit))) (fa "crossModuleMethodPredicateSlotsRef" (EApp (EVar "Ref") (EListLit))) (fa "crossModuleMethodPredicateSlotsQualRef" (EApp (EVar "Ref") (EListLit))) (fa "coreSchemeObligationsRef" (EApp (EVar "Ref") (EVar "omEmpty"))) (fa "crossModuleSchemeOblsQualRef" (EApp (EVar "Ref") (EListLit))) (fa "initOrdersRef" (EApp (EVar "Ref") (EListLit))) (fa "initReachRef" (EApp (EVar "Ref") (EListLit))))))
+(DFunDef false "freshCrossRun" ((PVar "ctors")) (ERecordCreate "CrossRun" ((fa "universeMethodDispatchIdxByIdRef" (EApp (EVar "Ref") (EListLit))) (fa "universeDataCtors" (EApp (EVar "Ref") (EListLit))) (fa "universeCtorPop" (EApp (EVar "Ref") (EApp (EVar "spFromFloor") (EVar "ctors")))) (fa "universeRecordPop" (EApp (EVar "Ref") (EVar "spEmpty"))) (fa "builtinClassesRef" (EApp (EVar "Ref") (EVar "emptyBuiltinClasses"))) (fa "crossModuleFunPredicateSlotsRef" (EApp (EVar "Ref") (EListLit))) (fa "crossModuleFunPredicateSlotsQualRef" (EApp (EVar "Ref") (EListLit))) (fa "crossModuleFunConstraintDeclaredRef" (EApp (EVar "Ref") (EListLit))) (fa "crossModuleFunConstraintDeclaredQualRef" (EApp (EVar "Ref") (EListLit))) (fa "crossModuleMethodPredicateSlotsRef" (EApp (EVar "Ref") (EListLit))) (fa "crossModuleMethodPredicateSlotsQualRef" (EApp (EVar "Ref") (EListLit))) (fa "coreSchemeObligationsRef" (EApp (EVar "Ref") (EVar "omEmpty"))) (fa "crossModuleSchemeOblsQualRef" (EApp (EVar "Ref") (EListLit))) (fa "initOrdersRef" (EApp (EVar "Ref") (EListLit))) (fa "initReachRef" (EApp (EVar "Ref") (EListLit))))))
 (DTypeSig true "mctxAt" (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyCon "ModuleCtx") (TyCon "ModuleCtx"))))
 (DFunDef false "mctxAt" ((PVar "loc") (PVar "mctx")) (EIf (EApp (EApp (EVar "sameSpan") (EVar "loc")) (EFieldAccess (EVar "mctx") "mcLoc")) (EVar "mctx") (ERecordUpdate (EVar "mctx") ((fa "mcLoc" (EVar "loc"))))))
 (DTypeSig false "sameSpan" (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyCon "Bool"))))
@@ -1169,7 +1165,7 @@ mintGraphCtx inputs admitted =
 (DTypeSig false "freshLocalAbsState" (TyFun (TyCon "Unit") (TyCon "LocalAbsState")))
 (DFunDef false "freshLocalAbsState" (PWild) (ERecordCreate "LocalAbsState" ((fa "lasBinders" (EApp (EVar "Ref") (EVar "omEmpty"))) (fa "lasRecOccs" (EApp (EVar "Ref") (EVar "omEmpty"))) (fa "lasNext" (EApp (EVar "Ref") (ETuple (ELit (LString "")) (ELit (LInt 0))))) (fa "lasMinted" (EApp (EVar "Ref") (EListLit))) (fa "lasQuantified" (EApp (EVar "Ref") (EVar "omEmpty"))))))
 (DTypeSig false "freshGrantState" (TyFun (TyCon "Unit") (TyCon "GrantState")))
-(DFunDef false "freshGrantState" (PWild) (ERecordCreate "GrantState" ((fa "gsOccs" (EApp (EVar "Ref") (EVar "Tip"))) (fa "gsGrantOnly" (EApp (EVar "Ref") (EVar "Tip"))) (fa "gsTopIds" (EApp (EVar "Ref") (EVar "omEmpty"))) (fa "gsLocalIds" (EApp (EVar "Ref") (EVar "omEmpty"))) (fa "gsMethods" (EApp (EVar "Ref") (EVar "omEmpty"))) (fa "gsBodies" (EApp (EVar "Ref") (EVar "Tip"))) (fa "gsLastInst" (EApp (EVar "Ref") (EVar "None"))) (fa "gsLastMethodInst" (EApp (EVar "Ref") (EVar "None"))) (fa "gsSourceless" (EApp (EVar "Ref") (EVar "Tip"))) (fa "gsTakers" (EApp (EVar "Ref") (EVar "omEmpty"))) (fa "gsFresh" (EApp (EVar "Ref") (ELit (LInt 0)))) (fa "gsBounds" (EApp (EVar "Ref") (EVar "omEmpty"))) (fa "gsValueBounds" (EApp (EVar "Ref") (EVar "omEmpty"))) (fa "gsPassingModule" (EApp (EVar "Ref") (ELit (LString "")))))))
+(DFunDef false "freshGrantState" (PWild) (ERecordCreate "GrantState" ((fa "gsOccs" (EApp (EVar "Ref") (EVar "Tip"))) (fa "gsGrantOnly" (EApp (EVar "Ref") (EVar "Tip"))) (fa "gsTopIds" (EApp (EVar "Ref") (EVar "omEmpty"))) (fa "gsLocalIds" (EApp (EVar "Ref") (EVar "omEmpty"))) (fa "gsMethods" (EApp (EVar "Ref") (EVar "omEmpty"))) (fa "gsBodies" (EApp (EVar "Ref") (EVar "Tip"))) (fa "gsLastInst" (EApp (EVar "Ref") (EVar "None"))) (fa "gsLastMethodInst" (EApp (EVar "Ref") (EVar "None"))) (fa "gsSourceless" (EApp (EVar "Ref") (EVar "Tip"))) (fa "gsFresh" (EApp (EVar "Ref") (ELit (LInt 0)))) (fa "gsBounds" (EApp (EVar "Ref") (EVar "omEmpty"))) (fa "gsValueBounds" (EApp (EVar "Ref") (EVar "omEmpty"))) (fa "gsPassingModule" (EApp (EVar "Ref") (ELit (LString "")))))))
 (DTypeSig true "emptyBuiltinClasses" (TyCon "BuiltinClasses"))
 (DFunDef false "emptyBuiltinClasses" () (ERecordCreate "BuiltinClasses" ((fa "bcNum" (EVar "OriginUnresolved")) (fa "bcEq" (EVar "OriginUnresolved")) (fa "bcOrd" (EVar "OriginUnresolved")) (fa "bcSemigroup" (EVar "OriginUnresolved")) (fa "bcNumPresent" (EVar "False")) (fa "bcEqPresent" (EVar "False")) (fa "bcOrdPresent" (EVar "False")) (fa "bcSemigroupPresent" (EVar "False")) (fa "bcPreludeSeeded" (EVar "False")))))
 (DTypeSig true "dictParamName" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyCon "String"))))
@@ -1260,7 +1256,7 @@ mintGraphCtx inputs admitted =
 (DTypeSig true "emptyShadowDicts" (TyCon "ShadowDicts"))
 (DFunDef false "emptyShadowDicts" () (ERecordCreate "ShadowDicts" ((fa "sdMonos" (EListLit)) (fa "sdIfaces" (EListLit)) (fa "sdArgVecs" (EListLit)))))
 (DTypeSig false "freshCrossRun" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Scheme")) (TyCon "CrossRun")))
-(DFunDef false "freshCrossRun" ((PVar "ctors")) (ERecordCreate "CrossRun" ((fa "universeFunNamesRef" (EApp (EVar "Ref") (EVar "omEmpty"))) (fa "universeMethodDispatchIdxByIdRef" (EApp (EVar "Ref") (EListLit))) (fa "universeDataCtors" (EApp (EVar "Ref") (EListLit))) (fa "universeCtorPop" (EApp (EVar "Ref") (EApp (EVar "spFromFloor") (EVar "ctors")))) (fa "universeRecordPop" (EApp (EVar "Ref") (EVar "spEmpty"))) (fa "builtinClassesRef" (EApp (EVar "Ref") (EVar "emptyBuiltinClasses"))) (fa "crossModuleFunPredicateSlotsRef" (EApp (EVar "Ref") (EListLit))) (fa "crossModuleFunPredicateSlotsQualRef" (EApp (EVar "Ref") (EListLit))) (fa "crossModuleFunConstraintDeclaredRef" (EApp (EVar "Ref") (EListLit))) (fa "crossModuleFunConstraintDeclaredQualRef" (EApp (EVar "Ref") (EListLit))) (fa "crossModuleMethodPredicateSlotsRef" (EApp (EVar "Ref") (EListLit))) (fa "crossModuleMethodPredicateSlotsQualRef" (EApp (EVar "Ref") (EListLit))) (fa "coreSchemeObligationsRef" (EApp (EVar "Ref") (EVar "omEmpty"))) (fa "crossModuleSchemeOblsQualRef" (EApp (EVar "Ref") (EListLit))) (fa "initOrdersRef" (EApp (EVar "Ref") (EListLit))) (fa "initReachRef" (EApp (EVar "Ref") (EListLit))))))
+(DFunDef false "freshCrossRun" ((PVar "ctors")) (ERecordCreate "CrossRun" ((fa "universeMethodDispatchIdxByIdRef" (EApp (EVar "Ref") (EListLit))) (fa "universeDataCtors" (EApp (EVar "Ref") (EListLit))) (fa "universeCtorPop" (EApp (EVar "Ref") (EApp (EVar "spFromFloor") (EVar "ctors")))) (fa "universeRecordPop" (EApp (EVar "Ref") (EVar "spEmpty"))) (fa "builtinClassesRef" (EApp (EVar "Ref") (EVar "emptyBuiltinClasses"))) (fa "crossModuleFunPredicateSlotsRef" (EApp (EVar "Ref") (EListLit))) (fa "crossModuleFunPredicateSlotsQualRef" (EApp (EVar "Ref") (EListLit))) (fa "crossModuleFunConstraintDeclaredRef" (EApp (EVar "Ref") (EListLit))) (fa "crossModuleFunConstraintDeclaredQualRef" (EApp (EVar "Ref") (EListLit))) (fa "crossModuleMethodPredicateSlotsRef" (EApp (EVar "Ref") (EListLit))) (fa "crossModuleMethodPredicateSlotsQualRef" (EApp (EVar "Ref") (EListLit))) (fa "coreSchemeObligationsRef" (EApp (EVar "Ref") (EVar "omEmpty"))) (fa "crossModuleSchemeOblsQualRef" (EApp (EVar "Ref") (EListLit))) (fa "initOrdersRef" (EApp (EVar "Ref") (EListLit))) (fa "initReachRef" (EApp (EVar "Ref") (EListLit))))))
 (DTypeSig true "mctxAt" (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyCon "ModuleCtx") (TyCon "ModuleCtx"))))
 (DFunDef false "mctxAt" ((PVar "loc") (PVar "mctx")) (EIf (EApp (EApp (EVar "sameSpan") (EVar "loc")) (EFieldAccess (EVar "mctx") "mcLoc")) (EVar "mctx") (ERecordUpdate (EVar "mctx") ((fa "mcLoc" (EVar "loc"))))))
 (DTypeSig false "sameSpan" (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyCon "Bool"))))
@@ -1310,7 +1306,7 @@ mintGraphCtx inputs admitted =
 (DTypeSig false "freshLocalAbsState" (TyFun (TyCon "Unit") (TyCon "LocalAbsState")))
 (DFunDef false "freshLocalAbsState" (PWild) (ERecordCreate "LocalAbsState" ((fa "lasBinders" (EApp (EVar "Ref") (EVar "omEmpty"))) (fa "lasRecOccs" (EApp (EVar "Ref") (EVar "omEmpty"))) (fa "lasNext" (EApp (EVar "Ref") (ETuple (ELit (LString "")) (ELit (LInt 0))))) (fa "lasMinted" (EApp (EVar "Ref") (EListLit))) (fa "lasQuantified" (EApp (EVar "Ref") (EVar "omEmpty"))))))
 (DTypeSig false "freshGrantState" (TyFun (TyCon "Unit") (TyCon "GrantState")))
-(DFunDef false "freshGrantState" (PWild) (ERecordCreate "GrantState" ((fa "gsOccs" (EApp (EVar "Ref") (EVar "Tip"))) (fa "gsGrantOnly" (EApp (EVar "Ref") (EVar "Tip"))) (fa "gsTopIds" (EApp (EVar "Ref") (EVar "omEmpty"))) (fa "gsLocalIds" (EApp (EVar "Ref") (EVar "omEmpty"))) (fa "gsMethods" (EApp (EVar "Ref") (EVar "omEmpty"))) (fa "gsBodies" (EApp (EVar "Ref") (EVar "Tip"))) (fa "gsLastInst" (EApp (EVar "Ref") (EVar "None"))) (fa "gsLastMethodInst" (EApp (EVar "Ref") (EVar "None"))) (fa "gsSourceless" (EApp (EVar "Ref") (EVar "Tip"))) (fa "gsTakers" (EApp (EVar "Ref") (EVar "omEmpty"))) (fa "gsFresh" (EApp (EVar "Ref") (ELit (LInt 0)))) (fa "gsBounds" (EApp (EVar "Ref") (EVar "omEmpty"))) (fa "gsValueBounds" (EApp (EVar "Ref") (EVar "omEmpty"))) (fa "gsPassingModule" (EApp (EVar "Ref") (ELit (LString "")))))))
+(DFunDef false "freshGrantState" (PWild) (ERecordCreate "GrantState" ((fa "gsOccs" (EApp (EVar "Ref") (EVar "Tip"))) (fa "gsGrantOnly" (EApp (EVar "Ref") (EVar "Tip"))) (fa "gsTopIds" (EApp (EVar "Ref") (EVar "omEmpty"))) (fa "gsLocalIds" (EApp (EVar "Ref") (EVar "omEmpty"))) (fa "gsMethods" (EApp (EVar "Ref") (EVar "omEmpty"))) (fa "gsBodies" (EApp (EVar "Ref") (EVar "Tip"))) (fa "gsLastInst" (EApp (EVar "Ref") (EVar "None"))) (fa "gsLastMethodInst" (EApp (EVar "Ref") (EVar "None"))) (fa "gsSourceless" (EApp (EVar "Ref") (EVar "Tip"))) (fa "gsFresh" (EApp (EVar "Ref") (ELit (LInt 0)))) (fa "gsBounds" (EApp (EVar "Ref") (EVar "omEmpty"))) (fa "gsValueBounds" (EApp (EVar "Ref") (EVar "omEmpty"))) (fa "gsPassingModule" (EApp (EVar "Ref") (ELit (LString "")))))))
 (DTypeSig true "emptyBuiltinClasses" (TyCon "BuiltinClasses"))
 (DFunDef false "emptyBuiltinClasses" () (ERecordCreate "BuiltinClasses" ((fa "bcNum" (EVar "OriginUnresolved")) (fa "bcEq" (EVar "OriginUnresolved")) (fa "bcOrd" (EVar "OriginUnresolved")) (fa "bcSemigroup" (EVar "OriginUnresolved")) (fa "bcNumPresent" (EVar "False")) (fa "bcEqPresent" (EVar "False")) (fa "bcOrdPresent" (EVar "False")) (fa "bcSemigroupPresent" (EVar "False")) (fa "bcPreludeSeeded" (EVar "False")))))
 (DTypeSig true "dictParamName" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyCon "String"))))

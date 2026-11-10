@@ -1,0 +1,21 @@
+import frontend.ast.{Pat(..)}
+import frontend.exhaust.{buildOracle, usefulWitness, renderWitness}
+import frontend.parser.{parse}
+import list.{take}
+import support.util.{joinWith}
+
+measure n =
+  let names = map (i => "C\{intToString i}") [1..=n]
+  let oracle = buildOracle (parse ("data Wide = " ++ joinWith " | " (map (++ " Bool") names)))
+  let rows = flatMap (c => [[PCon c [PCon "True" []]], [PCon c [PCon "False" []]]]) (take (n - 1) names)
+    ++ [[PCon "C\{intToString n}" [PCon "True" []]]]
+  let before = allocBytes ()
+  let started = monotonicSec ()
+  let result = usefulWitness oracle None rows 1
+  let elapsed = monotonicSec () - started
+  let allocated = allocBytes () - before
+  putStrLn "\{intToString n} \{debug elapsed} \{debug allocated} \{debug (map (map renderWitness) result)}"
+
+main =
+  let _ = map measure [256, 512, 1024, 2048]
+  ()

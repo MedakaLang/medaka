@@ -894,21 +894,21 @@ grantExprInner gctx pe (e@(EApp _ _)) = match grantSpine e []
           (map (grantExpr gctx pe) args)
       None => mapChildren (grantExpr gctx pe) e
     None => mapChildren (grantExpr gctx pe) e
-  (EMethodAt n seed ev, args) => match methodGrantUse gctx pe n ev
+  (EMethodAt n ev, args) => match methodGrantUse gctx pe n ev
     MethodGrants arity grants =>
       saturateGrants
         gctx.graphRun.grants
-        (EMethodAt n seed ev)
+        (EMethodAt n ev)
         arity
         grants
         (map (grantExpr gctx pe) args)
     NoGrants => mapChildren (grantExpr gctx pe) e
   _ => mapChildren (grantExpr gctx pe) e
 grantExprInner gctx _ (EDictAt n ev) = grantUse gctx n ev
-grantExprInner gctx pe (EMethodAt n seed ev) = match methodGrantUse gctx pe n ev
+grantExprInner gctx pe (EMethodAt n ev) = match methodGrantUse gctx pe n ev
   MethodGrants arity grants =>
-    saturateGrants gctx.graphRun.grants (EMethodAt n seed ev) arity grants []
-  NoGrants => EMethodAt n seed ev
+    saturateGrants gctx.graphRun.grants (EMethodAt n ev) arity grants []
+  NoGrants => EMethodAt n ev
 grantExprInner gctx pe (ELet m r (PVar x xloc bid) e1 e2) =
   ELet
     m
@@ -1263,7 +1263,6 @@ rewriteBinopExpr mctx pe (ENumLit n ev _) = match evSiteLitIn (passIndex pe) ev
       EApp
         (EMethodAt
           "fromInt"
-          ""
           (mintMethodCellWith
             mctx
             pe
@@ -1304,7 +1303,7 @@ rewriteBinopExpr _mctx _ e = e
 negatedI32Lit : Expr -> Option Int
 negatedI32Lit (ELoc _ e) = negatedI32Lit e
 negatedI32Lit (ELit (LInt n)) = negatedInI32 n
-negatedI32Lit (EApp (EMethodAt "fromInt" _ _) (ELit (LInt n))) = negatedInI32 n
+negatedI32Lit (EApp (EMethodAt "fromInt" _) (ELit (LInt n))) = negatedInI32 n
 -- Every other operand is ordinary negation, which `Num I32` wraps.
 negatedI32Lit _ = None
 
@@ -1363,7 +1362,6 @@ binopMethodApp mctx pe op l r route =
       (EApp
         (EMethodAt
           method
-          ""
           (mintMethodCellWith
             mctx
             pe
@@ -1385,7 +1383,6 @@ unopMethodApp mctx pe op e route =
   EApp
     (EMethodAt
       method
-      ""
       (mintMethodCellWith
         mctx
         pe
@@ -1596,7 +1593,7 @@ routeRDictName (RNone | RScalar _) = []
 collectDictSites : PassEvidence -> Expr -> List String
 collectDictSites pe (EDictAt _ ev) =
   siteRDictNamesL (evDictRoutesIn (passIndex pe) ev)
-collectDictSites pe (EMethodAt _ _ ev) =
+collectDictSites pe (EMethodAt _ ev) =
   let (PassMethod _ tag dicts) = passMethodOf pe ev
   siteRDictName tag ++ siteRDictNamesL dicts
 collectDictSites pe (ELoc _ e) = collectDictSites pe e

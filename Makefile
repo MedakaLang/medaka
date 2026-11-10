@@ -195,7 +195,7 @@ inlang-types:
 	./medaka test compiler/types
 
 inlang-extern-core-test:
-	./medaka test compiler/types/runtime_abi_test.mdk compiler/types/extern_source_test.mdk compiler/ir/extern_lower_test.mdk
+	./medaka test compiler/ir/extern_lower_test.mdk
 
 ## Support property siblings have no production entry and require explicit discovery.
 inlang-support-ordmap-test:
@@ -228,6 +228,9 @@ inlang-support-diag-codes-test:
 
 inlang-support-diag-codes-doc-test:
 	./medaka test compiler/support/diag_codes_doc_test.mdk
+
+inlang-support-pinned-paths-test:
+	./medaka test compiler/support/pinned_paths_test.mdk
 
 inlang-ir-dce-test:
 	./medaka test compiler/ir/dce_test.mdk
@@ -277,11 +280,6 @@ inlang-eval-eval-test:
 ## for compiler/types and otherwise has no runner.
 inlang-backend-trmc-analysis-test:
 	./medaka test compiler/backend/trmc_analysis_test.mdk
-
-## #3306: private_mangle.mdk's ctor-export table (incl. the #1359 re-export
-## definer) is private; its sibling drives the exported mangleUnits.
-inlang-types-private-mangle-test:
-	./medaka test compiler/types/private_mangle_test.mdk compiler/types/symbol_origins_test.mdk
 
 ## support/hooks.mdk has no importer until the first hooks consumer lands, so
 ## no entry's closure reaches it.
@@ -679,6 +677,10 @@ inlang-frontend-parser-test:
 inlang-frontend-ast-codec-test:
 	./medaka test compiler/frontend/ast_codec_test.mdk
 
+## The AST sibling pins pattern-name ordering and allocation growth.
+inlang-frontend-ast-test:
+	./medaka test compiler/frontend/ast_test.mdk
+
 ## compiler/frontend/ast_walk_test.mdk is a `*_test.mdk` sibling, outside every
 ## entry's import closure ([W-MODULE-BLIND]): it is what turns a constructor
 ## missing from ast_walk's enumerations into a failure.
@@ -709,16 +711,6 @@ inlang-frontend-name-scope-alloc-test:
 ## entry's import closure ([W-MODULE-BLIND]): it pins the test-sibling relation.
 inlang-driver-loader-test:
 	./medaka test compiler/driver/loader_test.mdk
-
-## compiler/types/prelude_elab.mdk is imported by types.typecheck and
-## driver.build_cmd; this step runs its own sibling test by name.
-inlang-types-prelude-elab-test:
-	./medaka test compiler/types/prelude_elab_test.mdk
-
-## compiler/types/prelude_decls.mdk is imported by tools.interface_cmd and
-## driver.build_cmd; this step runs its own sibling test by name.
-inlang-types-prelude-decls-test:
-	./medaka test compiler/types/prelude_decls_test.mdk
 
 ## S-the-libraries-nobody-runs (#2984-adjacent): `gzip/`'s whole
 ## in-language suite (lib + main) has no floor gate of any kind, and a

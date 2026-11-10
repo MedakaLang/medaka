@@ -1,0 +1,608 @@
+diff --git a/compiler/backend/llvm_emit.mdk b/compiler/backend/llvm_emit.mdk
+index 7ed36c07e..8abdc9476 100644
+--- a/compiler/backend/llvm_emit.mdk
++++ b/compiler/backend/llvm_emit.mdk
+@@ -1,3 +1,5 @@
++import backend.llvm_managed_plan as MP
++import backend.llvm_preamble.{RuntimeDecl(..)}
+ import backend.package_identity.{IdentityPlan(..), IdentityDefect, packSite}
+ import backend.runtime_layout.{
+   ctorTagShift, reservedTypeBase, runtimeCallArgMax, closureCodeSlot,
+@@ -731,6 +733,7 @@ data LTy =
+   -- LTI32U: LTU32U's `i32` holding an `I32`.  The bits are read the same way;
+   -- `lookupVarG` sign-extends where LTU32U zero-extends.
+   | LTI32U
++  | LTManaged MP.Shape
+ 
+ -- emitter state: the per-scope fresh-name counters, the output lines (accumulated in REVERSE
+ -- — prepend is O(1); reverseL'd once at the end restores program order), the
+@@ -791,6 +794,7 @@ data EmitInputData = EmitInputData {
+   runtimeExterns : RuntimeExternDomain,
+   -- the top-level functions `@noinline` marks (`withNoInlineFns`)
+   noInlineFns : OrdMap Unit,
++  managedPlan : Option MP.Plan,
+ }
+ 
+ -- The constructor is intentionally private: callers supply raw declaration facts
+@@ -815,8 +819,112 @@ makeEmitInput requirement domain ctorFieldTypes emitHalf preludeBinds preludeImp
+   srcName = srcName,
+   runtimeExterns = domain,
+   noInlineFns = omEmpty,
++  managedPlan = None,
+ }
+ 
++export
++withManagedPilot : CProgram -> EmitInput -> EmitInput
++withManagedPilot cp input =
++  if input.emitHalf /= 0 then
++    panic "managed pilot: split emission is unsupported"
++  { input | managedPlan = Some (result panic (p => p) (MP.planManaged cp)) }
++
++managedPilot : Emit -> Bool
++managedPilot e = isSome e.input.managedPlan
++
++managedLTy : MP.Shape -> LTy
++managedLTy MP.ScalarInt = LTInt
++managedLTy MP.ScalarBool = LTBool
++managedLTy shape = LTManaged shape
++
++physicalType : LTy -> String
++physicalType (LTManaged _) = "ptr addrspace(1)"
++physicalType _ = "i64"
++
++managedShape : LTy -> MP.Shape
++managedShape LTInt = MP.ScalarInt
++managedShape LTBool = MP.ScalarBool
++managedShape (LTManaged shape) = shape
++managedShape _ = panic "managed pilot: unplanned physical value"
++
++managedSignature : Emit -> String -> MP.Signature
++managedSignature e name =
++  let plan = optionOr omEmpty e.input.managedPlan
++  optionOrPanic "managed pilot: unplanned function" (omLookup name plan)
++
++managedParams : List MP.Shape -> Int -> List LlvmParam
++managedParams [] _ = []
++managedParams (shape :: rest) n =
++  LlvmParam (MP.llvmType shape) ("%arg" ++ intToString n)
++    :: managedParams rest (n + 1)
++
++emitManagedCall : Emit ->
++  OrdMap (String, LTy) ->
++  String ->
++  List CExpr ->
++  (String, LTy)
++emitManagedCall e env name args =
++  let values = map (emitExpr e env) args
++  let (MP.Signature _ ret) = managedSignature e name
++  let ops = map ((v, ty) => (physicalType ty, v)) values
++  let r = freshReg e
++  let call =
++    directCall
++      e
++      (Generated (LN.llvmName (LN.LUserFunction name)))
++      (MP.llvmType ret)
++      ops
++  emit e "  \{r} = \{call}"
++  (r, managedLTy ret)
++
++emitManagedRecord : Emit ->
++  OrdMap (String, LTy) ->
++  String ->
++  List CField ->
++  (String, LTy)
++emitManagedRecord e env name fields =
++  let values = map ((CField _ _ ex) => emitExpr e env ex) fields
++  let p = freshReg e
++  emit
++    e
++    (rtLine
++      e
++      p
++      "ptr addrspace(1)"
++      "mdk_managed_alloc"
++      (i64Ops [intToString (8 * (listLen fields + 1))]))
++  emit e "  store i64 \{intToString (cellTag e name)}, ptr addrspace(1) \{p}"
++  storeManagedFields e p values 0
++  (p, LTManaged (MP.Managed name (map ((_, ty) => managedShape ty) values)))
++
++storeManagedFields : Emit -> String -> List (String, LTy) -> Int -> Unit
++storeManagedFields _ _ [] _ = ()
++storeManagedFields e p ((v, ty) :: rest) n =
++  let slot = freshReg e
++  emit
++    e
++    "  \{slot} = getelementptr i8, ptr addrspace(1) \{p}, i64 \{intToString (8 * (n + 1))}"
++  emit e "  store \{physicalType ty} \{v}, ptr addrspace(1) \{slot}"
++  storeManagedFields e p rest (n + 1)
++
++emitManagedField : Emit ->
++  OrdMap (String, LTy) ->
++  CExpr ->
++  String ->
++  Int ->
++  (String, LTy)
++emitManagedField e env ex owner ordinal =
++  let (base, baseTy) = emitExpr e env ex
++  let shape =
++    result panic (s => s) (MP.fieldShape (managedShape baseTy) owner ordinal)
++  let slot = freshReg e
++  let value = freshReg e
++  emit
++    e
++    "  \{slot} = getelementptr i8, ptr addrspace(1) \{base}, i64 \{intToString (8 * (ordinal + 1))}"
++  emit e "  \{value} = load \{MP.llvmType shape}, ptr addrspace(1) \{slot}"
++  (value, managedLTy shape)
++
+ -- The input with the top-level functions a `@noinline` attribute marks, by bind
+ -- name (`ir.core_ir_lower.noInlineFnNames`).
+ export
+@@ -1772,13 +1880,18 @@ emitExpr e env (CIf c t f) = emitIf e env c t f
+ emitExpr e env (CLet recF pat e1 e2) = emitLet e env recF pat e1 e2
+ emitExpr e env (CLetGroup binds body) = emitLetGroup e env binds body
+ emitExpr e env (CBlock stmts) = emitBlock e env stmts
++emitExpr e env (app@(CApp (CVar name _) args _)) =
++  if managedPilot e then emitManagedCall e env name args else emitApp e env app
+ emitExpr e env (app@(CApp _ _ _)) = emitApp e env app
+ emitExpr e env (CLam pats body) = emitLam e env pats body
+ emitExpr e env (CDecision scrut arms tree) = emitDecision e env scrut arms tree
+ emitExpr e env (CTuple es) = emitTuple e env es
+ emitExpr e env (CRecord name fields) = emitRecordCreate e env name fields
+-emitExpr e env (CFieldAccess ex label _ ord) =
+-  emitFieldAccess e env ex label ord
++emitExpr e env (CFieldAccess ex label owner ord) =
++  if managedPilot e then
++    emitManagedField e env ex owner ord
++  else
++    emitFieldAccess e env ex label ord
+ emitExpr e env (CRecordUpdate name base updates) =
+   emitRecordUpdate e env name base updates
+ emitExpr e env (CVariantUpdate con base updates) =
+@@ -6239,19 +6352,21 @@ emitIf e env c t f =
+   let elseL = "else" ++ n
+   let endL = "end" ++ n
+   let slot = freshReg e
+-  emit e ("  " ++ slot ++ " = alloca i64")
++  if not (managedPilot e) then emit e ("  " ++ slot ++ " = alloca i64")
+   emit e "  br i1 \{cb}, label %\{thenL}, label %\{elseL}"
+   emit e (thenL ++ ":")
+   let (tv, tty) = emitExpr e env t
+-  emit e "  store i64 \{tv}, ptr \{slot}"
++  let ty = physicalType tty
++  if managedPilot e then emitEntryAlloca e "  \{slot} = alloca \{ty}"
++  emit e "  store \{ty} \{tv}, ptr \{slot}"
+   emit e ("  br label %" ++ endL)
+   emit e (elseL ++ ":")
+   let (fv, _) = emitExpr e env f
+-  emit e "  store i64 \{fv}, ptr \{slot}"
++  emit e "  store \{ty} \{fv}, ptr \{slot}"
+   emit e ("  br label %" ++ endL)
+   emit e (endL ++ ":")
+   let r = freshReg e
+-  emit e "  \{r} = load i64, ptr \{slot}"
++  emit e "  \{r} = load \{ty}, ptr \{slot}"
+   (r, tty)
+ 
+ emitLet : Emit ->
+@@ -11706,7 +11821,9 @@ emitFns e ((b@(CBind name _ site _)) :: rest) =
+ -- group define at its own bind position (deterministic emission order).
+ emitFn : Emit -> CBind -> Unit
+ emitFn e (CBind name [CClause pats body] site _) =
+-  match dispGroupOf !e.gDispGroups name
++  if managedPilot e then
++    emitFnClause e name pats (siteFtBody e site body)
++  else match dispGroupOf !e.gDispGroups name
+     Some grp => if dispRootOf grp == name then emitGDispGroup e grp
+     None => match omLookup name !e.rawWorkers
+       Some w => emitRawWorkerFn e name pats (siteFtBody e site body) w
+@@ -13190,17 +13307,25 @@ emitFnClauseW : Emit -> String -> List Pat -> List LTy -> CExpr -> Unit
+ emitFnClauseW e name pats ptys body =
+   let env = paramEnv pats ptys 0
+   let _ = beginDefine e
+-  defineHeader
+-    e
+-    TopLevelDefine
+-    (LN.llvmName (LN.LUserFunction name))
+-    (FuncProto "i64" (paramDecls pats 0) (fnAttrs e name))
++  let proto =
++    if managedPilot e then
++      let (MP.Signature params ret) = managedSignature e name
++      FuncProto
++        (MP.llvmType ret)
++        (managedParams params 0)
++        (fnAttrs e name ++ " gc \"statepoint-example\"")
++    else
++      FuncProto "i64" (paramDecls pats 0) (fnAttrs e name)
++  defineHeader e TopLevelDefine (LN.llvmName (LN.LUserFunction name)) proto
+   emit e "entry:"
+-  emitFnBody
+-    e
+-    env
+-    (TailDefine (LN.llvmName (LN.LUserFunction name)) (listLen pats) False)
+-    body
++  if managedPilot e then
++    emitValueRet e env body
++  else
++    emitFnBody
++      e
++      env
++      (TailDefine (LN.llvmName (LN.LUserFunction name)) (listLen pats) False)
++      body
+   closeDefine e
+   emit e ""
+ 
+@@ -13487,8 +13612,8 @@ fillsTailDefine _ _ _ = False
+ 
+ emitValueRet : Emit -> OrdMap (String, LTy) -> CExpr -> Unit
+ emitValueRet e env ex =
+-  let (v, _) = emitExpr e env ex
+-  emit e ("  ret i64 " ++ v)
++  let (v, ty) = emitExpr e env ex
++  emit e "  ret \{physicalType ty} \{v}"
+ 
+ -- ── classifying top-level bindings ──────────────────────────────────────────
+ -- a function binding = non-`main`, first clause has at least one parameter.
+@@ -13656,8 +13781,12 @@ programSigs e binds = map (b => (bindName b, bindSig e b)) binds
+ -- first clause that binds a variable there, else by the first clause that does
+ -- not ignore it.
+ bindSig : Emit -> CBind -> FnSig
+-bindSig e (CBind _ clauses _ bid) =
+-  FnSig (clauseParamTys e clauses 0 (clauseArityC clauses)) (returnLTy e bid)
++bindSig e (CBind name clauses _ bid) =
++  if managedPilot e then
++    let (MP.Signature params ret) = managedSignature e name
++    FnSig (map managedLTy params) (managedLTy ret)
++  else
++    FnSig (clauseParamTys e clauses 0 (clauseArityC clauses)) (returnLTy e bid)
+ 
+ clauseParamTys : Emit -> List CClause -> Int -> Int -> List LTy
+ -- Bound: list built in tail position modulo cons: a where-local go loses the constant-stack loop until the lambda-lift pass (#4878); convert then.
+@@ -13894,11 +14023,14 @@ emitRecordCreate : Emit ->
+   List CField ->
+   (String, LTy)
+ emitRecordCreate e env name fields =
+-  let words = emitFieldExprs e env fields
+-  if allConstWords words then
+-    (emitConstDictCell e (cellTag e name) words, LTCon)
++  if managedPilot e then
++    emitManagedRecord e env name fields
+   else
+-    emitCtorAlloc e name words
++    let words = emitFieldExprs e env fields
++    if allConstWords words then
++      (emitConstDictCell e (cellTag e name) words, LTCon)
++    else
++      emitCtorAlloc e name words
+ 
+ emitFieldAccess : Emit ->
+   OrdMap (String, LTy) ->
+@@ -14717,7 +14849,10 @@ emitProgramMain e plan groups mainRhs =
+     "define"
+     TopLevelDefine
+     "mdk_program_main"
+-    (FuncProto "i32" [LlvmParam "i32" "%argc", LlvmParam "ptr" "%argv"] "")
++    (FuncProto
++      "i32"
++      [LlvmParam "i32" "%argc", LlvmParam "ptr" "%argv"]
++      (if managedPilot e then " gc \"statepoint-example\"" else ""))
+   emit e "entry:"
+   emit
+     e
+@@ -14749,8 +14884,23 @@ emitProgramMain e plan groups mainRhs =
+ 
+ emitPreamble : Emit -> Unit
+ emitPreamble e =
++  if managedPilot e then
++    emit
++      e
++      "target datalayout = \"e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128-ni:1\""
+   registerL e (declareRuntime moduleOrigin runtimeDecls)
+   emitLines e preambleLines
++  if managedPilot e then
++    let declarations = [
++      RuntimeDecl
++        "noalias align 8 "
++        "ptr addrspace(1)"
++        "mdk_managed_alloc"
++        ["i64"]
++        " allockind(\"alloc,uninitialized\") allocsize(0) \"alloc-family\"=\"managed_pilot\"",
++    ]
++    registerL e (declareRuntime moduleOrigin declarations)
++    emitLines e (map declareLine declarations)
+   emitDiscNoneCell e
+ 
+ -- emit each constant preamble line in order; the strings live in
+diff --git a/compiler/backend/llvm_managed_plan.mdk b/compiler/backend/llvm_managed_plan.mdk
+new file mode 100644
+index 000000000..d8ef197b6
+--- /dev/null
++++ b/compiler/backend/llvm_managed_plan.mdk
+@@ -0,0 +1,236 @@
++-- A closed allocation-provenance domain for the statepoint experiment. RTCon
++-- alone never establishes a managed pointer; only a record construction does.
++import frontend.ast.{Lit(..), Pat(..), BinderId(..)}
++import ir.core_ir.{
++  CProgram(..), CBind(..), CClause(..), CExpr(..), CField(..), CStmt(..),
++  CallSite(..), CallMode(..)
++}
++import types.runtime_types.{RuntimeType(..), BinderRow(..), binderOrdinal}
++import map as BM
++import support.ordmap.{
++  OrdMap, omEmpty, omInsert, omLookup, omHasKey, omFromPairs
++}
++import support.util.{contains}
++
++public export data Shape = ScalarInt | ScalarBool | Managed String (List Shape)
++public export data Signature = Signature (List Shape) Shape
++export type Plan = OrdMap Signature
++
++data Analysis = Analysis {
++  functions : OrdMap CBind,
++  rows : BM.Map Int BinderRow,
++  signatures : Ref Plan,
++  layouts : Ref (OrdMap Shape),
++}
++
++export
++sameShape : Shape -> Shape -> Bool
++sameShape ScalarInt ScalarInt = True
++sameShape ScalarBool ScalarBool = True
++sameShape (Managed a xs) (Managed b ys) = a == b && sameShapes xs ys
++sameShape _ _ = False
++
++export
++sameShapes : List Shape -> List Shape -> Bool
++sameShapes [] [] = True
++sameShapes (x :: xs) (y :: ys) = sameShape x y && sameShapes xs ys
++sameShapes _ _ = False
++
++export
++llvmType : Shape -> String
++llvmType (Managed _ _) = "ptr addrspace(1)"
++llvmType _ = "i64"
++
++export
++fieldShape : Shape -> String -> Int -> Result String Shape
++fieldShape (Managed owner fields) head ordinal =
++  if owner /= head || ordinal < 0 then
++    Err "managed pilot: field owner or ordinal mismatch"
++  else
++    fieldAt fields ordinal
++fieldShape _ _ _ = Err "managed pilot: field base is not a managed record"
++
++fieldAt : List Shape -> Int -> Result String Shape
++fieldAt (x :: _) 0 = Ok x
++fieldAt (_ :: xs) n = fieldAt xs (n - 1)
++fieldAt [] _ = Err "managed pilot: field ordinal outside record"
++
++compatible : RuntimeType -> Shape -> Bool
++compatible RTInt ScalarInt = True
++compatible RTBool ScalarBool = True
++compatible RTCon (Managed _ _) = True
++compatible _ _ = False
++
++checkBinder : Analysis -> BinderId -> Shape -> Result String Unit
++checkBinder a bid shape = match BM.get (binderOrdinal bid) a.rows
++  Some row =>
++    if compatible row.brType shape then
++      Ok ()
++    else
++      Err "managed pilot: unsupported or inconsistent binder representation"
++  None => Err "managed pilot: missing binder fact"
++
++bindParams : Analysis -> List Pat -> List Shape -> Result String (OrdMap Shape)
++bindParams _ [] [] = Ok omEmpty
++bindParams a ((PVar name _ bid) :: ps) (s :: ss) = do
++  checkBinder a bid s
++  env <- bindParams a ps ss
++  Ok (omInsert name s env)
++bindParams _ _ _ =
++  Err "managed pilot: only saturated variable parameters are supported"
++
++export
++planManaged : CProgram -> Result String Plan
++planManaged (CProgram groups _ _ impls methods facts) =
++  if not (isEmpty impls) || not (isEmpty methods) then
++    Err "managed pilot: interfaces are unsupported"
++  else
++    let a = Analysis {
++      functions =
++        omFromPairs (map ((b@(CBind name _ _ _)) => (name, b)) groups) omEmpty,
++      rows =
++        BM.fromList (map (r => (binderOrdinal r.brId, r)) facts.factBinders),
++      signatures = Ref omEmpty,
++      layouts = Ref omEmpty,
++    }
++    do
++      result <- analyzeCall a omEmpty "main" []
++      if not (sameShape result ScalarInt || sameShape result ScalarBool) then
++        Err "managed pilot: main must return a scalar"
++      else if any
++        ((CBind n _ _ _) => not (omHasKey n !a.signatures))
++        groups then
++        Err "managed pilot: unreachable functions or globals are unsupported"
++      else
++        Ok !a.signatures
++
++analyzeCall : Analysis ->
++  OrdMap Unit ->
++  String ->
++  List Shape ->
++  Result String Shape
++analyzeCall a active name args =
++  if omHasKey name active then
++    Err "managed pilot: recursive calls are unsupported"
++  else match omLookup name !a.signatures
++    Some (Signature params ret) =>
++      if sameShapes params args then
++        Ok ret
++      else
++        Err "managed pilot: call has inconsistent physical signature"
++    None => match omLookup name a.functions
++      Some (CBind _ [CClause pats body] _ bid) =>
++        if name /= "main" && isEmpty pats then
++          Err "managed pilot: global values are unsupported"
++        else do
++          env <- bindParams a pats args
++          ret <- analyzeExpr a (omInsert name () active) env body
++          row <- toResult
++            "managed pilot: missing result fact"
++            (BM.get (binderOrdinal bid) a.rows)
++          stamp <- toResult
++            "managed pilot: missing result representation"
++            row.brReturns
++          if compatible stamp ret then
++            a.signatures := omInsert name (Signature args ret) !a.signatures
++            Ok ret
++          else
++            Err
++              "managed pilot: unsupported or inconsistent result representation"
++      _ => Err "managed pilot: unknown function or multiple clauses"
++
++analyzeExpr : Analysis ->
++  OrdMap Unit ->
++  OrdMap Shape ->
++  CExpr ->
++  Result String Shape
++analyzeExpr _ _ _ (CLit (LInt _)) = Ok ScalarInt
++analyzeExpr _ _ _ (CLit (LBool _)) = Ok ScalarBool
++analyzeExpr _ _ env (CVar name _) = match omLookup name env
++  Some s => Ok s
++  None =>
++    if name == "True" || name == "False" then
++      Ok ScalarBool
++    else
++      Err "managed pilot: nonlocal values are unsupported"
++analyzeExpr a active env (CIf c t f) = do
++  condition <- analyzeExpr a active env c
++  left <- analyzeExpr a active env t
++  right <- analyzeExpr a active env f
++  if sameShape condition ScalarBool && sameShape left right then
++    Ok left
++  else
++    Err "managed pilot: incompatible branch representations"
++analyzeExpr a active env (CLet False (PVar name _ bid) rhs body) = do
++  shape <- analyzeExpr a active env rhs
++  checkBinder a bid shape
++  analyzeExpr a active (omInsert name shape env) body
++analyzeExpr a active env (CLet False PWild rhs body) = do
++  _ <- analyzeExpr a active env rhs
++  analyzeExpr a active env body
++analyzeExpr a active env (CBlock stmts) = analyzeBlock a active env stmts
++analyzeExpr a active env (CRecord name fields) =
++  if isEmpty fields then
++    Err "managed pilot: empty records are unsupported"
++  else do
++    shapes <- analyzeExprs a active env (map ((CField _ _ ex) => ex) fields)
++    let shape = Managed name shapes
++    let consistent = match omLookup name !a.layouts
++      Some previous => sameShape previous shape
++      None => True
++    if consistent then
++      a.layouts := omInsert name shape !a.layouts
++      Ok shape
++    else
++      Err "managed pilot: inconsistent record layout"
++analyzeExpr a active env (CFieldAccess ex label owner ordinal) = do
++  shape <- analyzeExpr a active env ex
++  if label == "value" || owner == "" then
++    Err "managed pilot: mutable or unknown field access"
++  else
++    fieldShape shape owner ordinal
++analyzeExpr a active env (CBinPrim op l r tag _) = do
++  left <- analyzeExpr a active env l
++  right <- analyzeExpr a active env r
++  if tag /= "Int"
++    || not (sameShape left ScalarInt && sameShape right ScalarInt) then
++    Err "managed pilot: only stamped integer primitives are supported"
++  else if contains op ["+", "-", "*"] then
++    Ok ScalarInt
++  else if contains op ["==", "/=", "<", ">", "<=", ">="] then
++    Ok ScalarBool
++  else
++    Err "managed pilot: unsupported primitive"
++analyzeExpr a active env (CApp (CVar name _) args (CallSite CallExact _)) =
++  if name == "main" || omHasKey name env then
++    Err "managed pilot: indirect or entry calls are unsupported"
++  else do
++    shapes <- analyzeExprs a active env args
++    analyzeCall a active name shapes
++analyzeExpr _ _ _ _ = Err "managed pilot: unsupported expression"
++
++analyzeExprs : Analysis ->
++  OrdMap Unit ->
++  OrdMap Shape ->
++  List CExpr ->
++  Result String (List Shape)
++analyzeExprs _ _ _ [] = Ok []
++analyzeExprs a active env (x :: xs) = do
++  shape <- analyzeExpr a active env x
++  rest <- analyzeExprs a active env xs
++  Ok (shape :: rest)
++
++analyzeBlock : Analysis ->
++  OrdMap Unit ->
++  OrdMap Shape ->
++  List CStmt ->
++  Result String Shape
++analyzeBlock a active env [CSExpr ex] = analyzeExpr a active env ex
++analyzeBlock a active env ((CSLet False (PVar name _ bid) rhs) :: rest) = do
++  shape <- analyzeExpr a active env rhs
++  checkBinder a bid shape
++  analyzeBlock a active (omInsert name shape env) rest
++analyzeBlock a active env ((CSExpr ex) :: rest) = do
++  _ <- analyzeExpr a active env ex
++  analyzeBlock a active env rest
++analyzeBlock _ _ _ _ = Err "managed pilot: unsupported block"
+diff --git a/compiler/entries/llvm_emit_typed_main.mdk b/compiler/entries/llvm_emit_typed_main.mdk
+index a59dd6a24..b68ecd887 100644
+--- a/compiler/entries/llvm_emit_typed_main.mdk
++++ b/compiler/entries/llvm_emit_typed_main.mdk
+@@ -43,7 +43,9 @@ import ir.core_ir.{
+   CProgram(..), CBind(..), CClause(..), CExpr(..), DeclFacts(..), noDeclFacts
+ }
+ import types.runtime_types.{BinderRow(..), RuntimeType(..)}
+-import backend.llvm_emit.{emitProgram, emitProgramRecord, makeEmitInput}
++import backend.llvm_emit.{
++  emitProgram, emitProgramRecord, makeEmitInput, withManagedPilot
++}
+ import backend.emit_plan.{buildEmitPlan}
+ import backend.llvm_symbols.{SymbolDefect}
+ import driver.emit_diagnostics.{refuseLlvmSymbolDefects}
+@@ -140,7 +142,11 @@ emitGapIsolation () =
+ 
+ emit : List Decl -> List Decl -> List Decl -> <IO> Unit
+ emit runtimeDecls preludeDecls userDecls =
+-  match runEmit runtimeDecls preludeDecls userDecls
++  match (runEmitWith
++    (getEnv "MEDAKA_MANAGED_PILOT" == Some "1")
++    runtimeDecls
++    preludeDecls
++    userDecls)
+     Ok text => putStr text
+     Err defects => refuseLlvmSymbolDefects "" defects
+ 
+@@ -149,6 +155,14 @@ runEmit : List Decl ->
+   List Decl ->
+   Result (List SymbolDefect) String
+ runEmit runtimeDecls preludeDecls userDecls =
++  runEmitWith False runtimeDecls preludeDecls userDecls
++
++runEmitWith : Bool ->
++  List Decl ->
++  List Decl ->
++  List Decl ->
++  Result (List SymbolDefect) String
++runEmitWith pilot runtimeDecls preludeDecls userDecls =
+   let livePrelude = dropShadowedExp (funNamesOf userDecls) preludeDecls
+   let (elab, _, outputs) = elaborateModulesWithReport
+     defaultDriveInputs
+@@ -183,7 +197,7 @@ runEmit runtimeDecls preludeDecls userDecls =
+       (withSymbolOrigins origins (factsWithEvidence evTableM externFacts))
+       mangled
+   emitProgram
+-    input
++    (if pilot then withManagedPilot cp input else input)
+     (buildEmitPlan LlvmBackend (runtimeDomain (externDecls runtimeDecls)) cp)
+     cp
+ 

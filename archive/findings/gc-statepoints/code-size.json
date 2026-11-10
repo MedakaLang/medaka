@@ -1,0 +1,19 @@
+[
+  {
+    "mode": "ordinary",
+    "ir_bytes": 7230,
+    "object_bytes": 2720
+  },
+  {
+    "mode": "early",
+    "ir_bytes": 17516,
+    "object_bytes": 5680,
+    "stackmap_bytes": 2432
+  },
+  {
+    "mode": "late",
+    "ir_bytes": 19415,
+    "object_bytes": 6000,
+    "stackmap_bytes": 2720
+  }
+]

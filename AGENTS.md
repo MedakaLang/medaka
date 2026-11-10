@@ -316,6 +316,8 @@ playground is the site: static Cloudflare Pages, compiler in WasmGC. Deploy:
   after a codegen change.
 - ⚠️ **[T-PERF-HUNT]** Slow stage or red `perf_scaling`: read `perf-hunt` and profile
   **allocation**. `whenL False (expensiveCall …)` still evaluates its argument.
+- **[T-PERF-REPORT]** New measurements and dead ends use an independent report directory:
+  [filing guide](archive/perf/README.md). List: `rg --files archive/perf -g REPORT.md`.
 - ⚠️ **[T-DISPATCH-LOADER]** A dispatch bug that shows only via the loader is usually the
   EVAL DRIVER. Regressions go in the `eval_modules_fixtures` rows of
   `test/diff_compiler_eval_test.mdk`.

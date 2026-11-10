@@ -478,11 +478,10 @@ loweredEntry runtimeDecls coreDecls entry roots =
       let evTable = elab.erEvidence
       let externFacts =
         factsOfElabSources checkedFfiExternTypeNamesModules outputs elab evTable
-      let (coreD, modules2, evTableM, origins) =
-        mangleUnitsEv evTable coreE modulesE
+      let (coreD, modules2, origins) = mangleUnitsEv coreE modulesE
       Ok
         (lowerProgramEmitWith
-          (withSymbolOrigins origins (factsWithEvidence evTableM externFacts))
+          (withSymbolOrigins origins (factsWithEvidence evTable externFacts))
           (dceFilter (coreD ++ flatMap snd modules2)))
 
 -- Each binder occurrence's row, in the binder walk's order, as text: what an

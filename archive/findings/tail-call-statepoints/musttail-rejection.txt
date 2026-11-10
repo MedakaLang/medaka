@@ -1,0 +1,3 @@
+cannot guarantee tail call due to mismatched varargs
+  %statepoint_token = musttail call token (i64, i32, ptr, i32, i32, ...) @llvm.experimental.gc.statepoint.p0(i64 2882400000, i32 0, ptr elementtype(ptr addrspace(1) (ptr addrspace(1), i64)) @callee, i32 2, i32 0, ptr addrspace(1) %v, i64 %n, i32 0, i32 0) [ "gc-live"(ptr addrspace(1) %v) ]
+LLVM ERROR: Broken module found, compilation aborted!

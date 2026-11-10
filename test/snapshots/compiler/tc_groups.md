@@ -259,7 +259,7 @@ isNonexpansive _env (EVarId _ _) = True
 -- predicate must answer as it does for the `EVar` that `check` sees — otherwise
 -- `callMin = min` is a value under one verb and expansive under another
 -- (check green, build panics on an unbound dictionary witness).
-isNonexpansive _env (EMethodAt _ _ _) = True
+isNonexpansive _env (EMethodAt _ _) = True
 isNonexpansive _env (EDictAt _ _) = True
 isNonexpansive _env (EMethodRef _) = True
 isNonexpansive _env (ELam _ _) = True
@@ -321,7 +321,7 @@ isCtorAppSpine env (EDoOrigin _ e) = isCtorAppSpine env e
 isCtorAppSpine env (EApp f x) = isCtorAppSpine env f && isNonexpansive env x
 isCtorAppSpine env (EVar name) = isDeclaredCtorHead env name
 isCtorAppSpine env (EVarId name _) = isDeclaredCtorHead env name
-isCtorAppSpine _env (ELit _ | ELam _ _ | ELet _ _ _ _ _ | EMatch _ _ | EIf _ _ _ | EBinOp _ _ _ _ | EUnOp _ _ _ | EInfix _ _ _ | EFieldAccess _ _ _ | ETuple _ | EListLit _ | EArrayLit _ | ERangeList _ _ _ | ERangeArray _ _ _ | ESlice _ _ _ _ | ELetGroup _ _ | ESection _ | EIndex _ _ | EAnnot _ _ | EHeadAnnot _ _ | EBlock _ | EDo _ _ | EStringInterp _ | EGuards _ | ERecordCreate _ _ | ERecordUpdate _ _ _ | EVariantUpdate _ _ _ | EMapLit _ _ | ESetLit _ _ | EAsPat _ _ | EOrPat _ | EMethodRef _ | EDictApp _ | EVarAt _ _ | EMethodAt _ _ _ | EDictAt _ _ | ENumLit _ _ _ | EWideLit _ _ _ _) =
+isCtorAppSpine _env (ELit _ | ELam _ _ | ELet _ _ _ _ _ | EMatch _ _ | EIf _ _ _ | EBinOp _ _ _ _ | EUnOp _ _ _ | EInfix _ _ _ | EFieldAccess _ _ _ | ETuple _ | EListLit _ | EArrayLit _ | ERangeList _ _ _ | ERangeArray _ _ _ | ESlice _ _ _ _ | ELetGroup _ _ | ESection _ | EIndex _ _ | EAnnot _ _ | EHeadAnnot _ _ | EBlock _ | EDo _ _ | EStringInterp _ | EGuards _ | ERecordCreate _ _ | ERecordUpdate _ _ _ | EVariantUpdate _ _ _ | EMapLit _ _ | ESetLit _ _ | EAsPat _ _ | EOrPat _ | EMethodRef _ | EDictApp _ | EVarAt _ _ | EMethodAt _ _ | EDictAt _ _ | ENumLit _ _ _ | EWideLit _ _ _ _) =
   False
 
 -- The head test itself: `name` is a real, declared constructor and is not the
@@ -587,7 +587,7 @@ eagerRefs (EVarId x _) = [x]
 -- #2705: a marked occurrence is still a reference to the name (every driver marks
 -- before inference now); dropping it here would make this check more permissive
 -- than the un-marked tree it mirrors.
-eagerRefs (EMethodAt x _ _) = [x]
+eagerRefs (EMethodAt x _) = [x]
 eagerRefs (EDictAt x _) = [x]
 eagerRefs (EApp a b) = eagerRefs a ++ eagerRefs b
 eagerRefs (ELam _ _) = []
@@ -961,7 +961,7 @@ export
 allEVars : Expr -> List String
 allEVars (EVar x) = [x]
 allEVars (EVarId x _) = [x]
-allEVars (EMethodAt n _ _) = [n]
+allEVars (EMethodAt n _) = [n]
 allEVars (EDictAt n _) = [n]
 allEVars (ELit _) = []
 allEVars (EApp f x) = allEVars f ++ allEVars x
@@ -1062,7 +1062,7 @@ fieldAssignEVars (FieldAssign _ e) = allEVars e
 freeEVars : OrdMap Unit -> Expr -> List String
 freeEVars bound (EVar x) = freeName bound x
 freeEVars bound (EVarId x _) = freeName bound x
-freeEVars _ (EMethodAt n _ _) = [n]
+freeEVars _ (EMethodAt n _) = [n]
 freeEVars _ (EDictAt n _) = [n]
 freeEVars bound (EApp f x) = freeEVars bound f ++ freeEVars bound x
 freeEVars bound (ELam ps b) = freeEVars (namesToSet (patVarsListTc ps) bound) b
@@ -2261,7 +2261,7 @@ ifaceMethodEVars (IfaceMethod _ _ d _) = match d
 (DFunDef false "isNonexpansive" ((PVar "_env") (PCon "ELit" PWild)) (EVar "True"))
 (DFunDef false "isNonexpansive" ((PVar "_env") (PCon "EVar" PWild)) (EVar "True"))
 (DFunDef false "isNonexpansive" ((PVar "_env") (PCon "EVarId" PWild PWild)) (EVar "True"))
-(DFunDef false "isNonexpansive" ((PVar "_env") (PCon "EMethodAt" PWild PWild PWild)) (EVar "True"))
+(DFunDef false "isNonexpansive" ((PVar "_env") (PCon "EMethodAt" PWild PWild)) (EVar "True"))
 (DFunDef false "isNonexpansive" ((PVar "_env") (PCon "EDictAt" PWild PWild)) (EVar "True"))
 (DFunDef false "isNonexpansive" ((PVar "_env") (PCon "EMethodRef" PWild)) (EVar "True"))
 (DFunDef false "isNonexpansive" ((PVar "_env") (PCon "ELam" PWild PWild)) (EVar "True"))
@@ -2278,7 +2278,7 @@ ifaceMethodEVars (IfaceMethod _ _ d _) = match d
 (DFunDef false "isCtorAppSpine" ((PVar "env") (PCon "EApp" (PVar "f") (PVar "x"))) (EBinOp "&&" (EApp (EApp (EVar "isCtorAppSpine") (EVar "env")) (EVar "f")) (EApp (EApp (EVar "isNonexpansive") (EVar "env")) (EVar "x"))))
 (DFunDef false "isCtorAppSpine" ((PVar "env") (PCon "EVar" (PVar "name"))) (EApp (EApp (EVar "isDeclaredCtorHead") (EVar "env")) (EVar "name")))
 (DFunDef false "isCtorAppSpine" ((PVar "env") (PCon "EVarId" (PVar "name") PWild)) (EApp (EApp (EVar "isDeclaredCtorHead") (EVar "env")) (EVar "name")))
-(DFunDef false "isCtorAppSpine" ((PVar "_env") (POr (PCon "ELit" PWild) (PCon "ELam" PWild PWild) (PCon "ELet" PWild PWild PWild PWild PWild) (PCon "EMatch" PWild PWild) (PCon "EIf" PWild PWild PWild) (PCon "EBinOp" PWild PWild PWild PWild) (PCon "EUnOp" PWild PWild PWild) (PCon "EInfix" PWild PWild PWild) (PCon "EFieldAccess" PWild PWild PWild) (PCon "ETuple" PWild) (PCon "EListLit" PWild) (PCon "EArrayLit" PWild) (PCon "ERangeList" PWild PWild PWild) (PCon "ERangeArray" PWild PWild PWild) (PCon "ESlice" PWild PWild PWild PWild) (PCon "ELetGroup" PWild PWild) (PCon "ESection" PWild) (PCon "EIndex" PWild PWild) (PCon "EAnnot" PWild PWild) (PCon "EHeadAnnot" PWild PWild) (PCon "EBlock" PWild) (PCon "EDo" PWild PWild) (PCon "EStringInterp" PWild) (PCon "EGuards" PWild) (PCon "ERecordCreate" PWild PWild) (PCon "ERecordUpdate" PWild PWild PWild) (PCon "EVariantUpdate" PWild PWild PWild) (PCon "EMapLit" PWild PWild) (PCon "ESetLit" PWild PWild) (PCon "EAsPat" PWild PWild) (PCon "EOrPat" PWild) (PCon "EMethodRef" PWild) (PCon "EDictApp" PWild) (PCon "EVarAt" PWild PWild) (PCon "EMethodAt" PWild PWild PWild) (PCon "EDictAt" PWild PWild) (PCon "ENumLit" PWild PWild PWild) (PCon "EWideLit" PWild PWild PWild PWild))) (EVar "False"))
+(DFunDef false "isCtorAppSpine" ((PVar "_env") (POr (PCon "ELit" PWild) (PCon "ELam" PWild PWild) (PCon "ELet" PWild PWild PWild PWild PWild) (PCon "EMatch" PWild PWild) (PCon "EIf" PWild PWild PWild) (PCon "EBinOp" PWild PWild PWild PWild) (PCon "EUnOp" PWild PWild PWild) (PCon "EInfix" PWild PWild PWild) (PCon "EFieldAccess" PWild PWild PWild) (PCon "ETuple" PWild) (PCon "EListLit" PWild) (PCon "EArrayLit" PWild) (PCon "ERangeList" PWild PWild PWild) (PCon "ERangeArray" PWild PWild PWild) (PCon "ESlice" PWild PWild PWild PWild) (PCon "ELetGroup" PWild PWild) (PCon "ESection" PWild) (PCon "EIndex" PWild PWild) (PCon "EAnnot" PWild PWild) (PCon "EHeadAnnot" PWild PWild) (PCon "EBlock" PWild) (PCon "EDo" PWild PWild) (PCon "EStringInterp" PWild) (PCon "EGuards" PWild) (PCon "ERecordCreate" PWild PWild) (PCon "ERecordUpdate" PWild PWild PWild) (PCon "EVariantUpdate" PWild PWild PWild) (PCon "EMapLit" PWild PWild) (PCon "ESetLit" PWild PWild) (PCon "EAsPat" PWild PWild) (PCon "EOrPat" PWild) (PCon "EMethodRef" PWild) (PCon "EDictApp" PWild) (PCon "EVarAt" PWild PWild) (PCon "EMethodAt" PWild PWild) (PCon "EDictAt" PWild PWild) (PCon "ENumLit" PWild PWild PWild) (PCon "EWideLit" PWild PWild PWild PWild))) (EVar "False"))
 (DTypeSig false "isDeclaredCtorHead" (TyFun (TyCon "TcEnv") (TyFun (TyCon "String") (TyCon "Bool"))))
 (DFunDef false "isDeclaredCtorHead" ((PVar "env") (PVar "name")) (EBinOp "&&" (EBinOp "&&" (EBinOp "/=" (EVar "name") (ELit (LString "Ref"))) (EApp (EVar "ctorHeadShaped") (EVar "name"))) (EApp (EVar "isSome") (EApp (EApp (EVar "lookupCtor") (EVar "env")) (EVar "name")))))
 (DTypeSig true "genBindingRestricted" (TyFun (TyCon "DynCtx") (TyFun (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyCon "Unit")) (TyFun (TyApp (TyCon "List") (TyCon "AuthResidual")) (TyFun (TyCon "Bool") (TyFun (TyCon "EffRow") (TyFun (TyCon "Mono") (TyCon "Scheme"))))))))
@@ -2333,7 +2333,7 @@ ifaceMethodEVars (IfaceMethod _ _ d _) = match d
 (DTypeSig false "eagerRefs" (TyFun (TyCon "Expr") (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "eagerRefs" ((PCon "EVar" (PVar "x"))) (EListLit (EVar "x")))
 (DFunDef false "eagerRefs" ((PCon "EVarId" (PVar "x") PWild)) (EListLit (EVar "x")))
-(DFunDef false "eagerRefs" ((PCon "EMethodAt" (PVar "x") PWild PWild)) (EListLit (EVar "x")))
+(DFunDef false "eagerRefs" ((PCon "EMethodAt" (PVar "x") PWild)) (EListLit (EVar "x")))
 (DFunDef false "eagerRefs" ((PCon "EDictAt" (PVar "x") PWild)) (EListLit (EVar "x")))
 (DFunDef false "eagerRefs" ((PCon "EApp" (PVar "a") (PVar "b"))) (EBinOp "++" (EApp (EVar "eagerRefs") (EVar "a")) (EApp (EVar "eagerRefs") (EVar "b"))))
 (DFunDef false "eagerRefs" ((PCon "ELam" PWild PWild)) (EListLit))
@@ -2434,7 +2434,7 @@ ifaceMethodEVars (IfaceMethod _ _ d _) = match d
 (DTypeSig true "allEVars" (TyFun (TyCon "Expr") (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "allEVars" ((PCon "EVar" (PVar "x"))) (EListLit (EVar "x")))
 (DFunDef false "allEVars" ((PCon "EVarId" (PVar "x") PWild)) (EListLit (EVar "x")))
-(DFunDef false "allEVars" ((PCon "EMethodAt" (PVar "n") PWild PWild)) (EListLit (EVar "n")))
+(DFunDef false "allEVars" ((PCon "EMethodAt" (PVar "n") PWild)) (EListLit (EVar "n")))
 (DFunDef false "allEVars" ((PCon "EDictAt" (PVar "n") PWild)) (EListLit (EVar "n")))
 (DFunDef false "allEVars" ((PCon "ELit" PWild)) (EListLit))
 (DFunDef false "allEVars" ((PCon "EApp" (PVar "f") (PVar "x"))) (EBinOp "++" (EApp (EVar "allEVars") (EVar "f")) (EApp (EVar "allEVars") (EVar "x"))))
@@ -2502,7 +2502,7 @@ ifaceMethodEVars (IfaceMethod _ _ d _) = match d
 (DTypeSig false "freeEVars" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "Expr") (TyApp (TyCon "List") (TyCon "String")))))
 (DFunDef false "freeEVars" ((PVar "bound") (PCon "EVar" (PVar "x"))) (EApp (EApp (EVar "freeName") (EVar "bound")) (EVar "x")))
 (DFunDef false "freeEVars" ((PVar "bound") (PCon "EVarId" (PVar "x") PWild)) (EApp (EApp (EVar "freeName") (EVar "bound")) (EVar "x")))
-(DFunDef false "freeEVars" (PWild (PCon "EMethodAt" (PVar "n") PWild PWild)) (EListLit (EVar "n")))
+(DFunDef false "freeEVars" (PWild (PCon "EMethodAt" (PVar "n") PWild)) (EListLit (EVar "n")))
 (DFunDef false "freeEVars" (PWild (PCon "EDictAt" (PVar "n") PWild)) (EListLit (EVar "n")))
 (DFunDef false "freeEVars" ((PVar "bound") (PCon "EApp" (PVar "f") (PVar "x"))) (EBinOp "++" (EApp (EApp (EVar "freeEVars") (EVar "bound")) (EVar "f")) (EApp (EApp (EVar "freeEVars") (EVar "bound")) (EVar "x"))))
 (DFunDef false "freeEVars" ((PVar "bound") (PCon "ELam" (PVar "ps") (PVar "b"))) (EApp (EApp (EVar "freeEVars") (EApp (EApp (EVar "namesToSet") (EApp (EVar "patVarsListTc") (EVar "ps"))) (EVar "bound"))) (EVar "b")))
@@ -2791,7 +2791,7 @@ ifaceMethodEVars (IfaceMethod _ _ d _) = match d
 (DFunDef false "isNonexpansive" ((PVar "_env") (PCon "ELit" PWild)) (EVar "True"))
 (DFunDef false "isNonexpansive" ((PVar "_env") (PCon "EVar" PWild)) (EVar "True"))
 (DFunDef false "isNonexpansive" ((PVar "_env") (PCon "EVarId" PWild PWild)) (EVar "True"))
-(DFunDef false "isNonexpansive" ((PVar "_env") (PCon "EMethodAt" PWild PWild PWild)) (EVar "True"))
+(DFunDef false "isNonexpansive" ((PVar "_env") (PCon "EMethodAt" PWild PWild)) (EVar "True"))
 (DFunDef false "isNonexpansive" ((PVar "_env") (PCon "EDictAt" PWild PWild)) (EVar "True"))
 (DFunDef false "isNonexpansive" ((PVar "_env") (PCon "EMethodRef" PWild)) (EVar "True"))
 (DFunDef false "isNonexpansive" ((PVar "_env") (PCon "ELam" PWild PWild)) (EVar "True"))
@@ -2808,7 +2808,7 @@ ifaceMethodEVars (IfaceMethod _ _ d _) = match d
 (DFunDef false "isCtorAppSpine" ((PVar "env") (PCon "EApp" (PVar "f") (PVar "x"))) (EBinOp "&&" (EApp (EApp (EVar "isCtorAppSpine") (EVar "env")) (EVar "f")) (EApp (EApp (EVar "isNonexpansive") (EVar "env")) (EVar "x"))))
 (DFunDef false "isCtorAppSpine" ((PVar "env") (PCon "EVar" (PVar "name"))) (EApp (EApp (EVar "isDeclaredCtorHead") (EVar "env")) (EVar "name")))
 (DFunDef false "isCtorAppSpine" ((PVar "env") (PCon "EVarId" (PVar "name") PWild)) (EApp (EApp (EVar "isDeclaredCtorHead") (EVar "env")) (EVar "name")))
-(DFunDef false "isCtorAppSpine" ((PVar "_env") (POr (PCon "ELit" PWild) (PCon "ELam" PWild PWild) (PCon "ELet" PWild PWild PWild PWild PWild) (PCon "EMatch" PWild PWild) (PCon "EIf" PWild PWild PWild) (PCon "EBinOp" PWild PWild PWild PWild) (PCon "EUnOp" PWild PWild PWild) (PCon "EInfix" PWild PWild PWild) (PCon "EFieldAccess" PWild PWild PWild) (PCon "ETuple" PWild) (PCon "EListLit" PWild) (PCon "EArrayLit" PWild) (PCon "ERangeList" PWild PWild PWild) (PCon "ERangeArray" PWild PWild PWild) (PCon "ESlice" PWild PWild PWild PWild) (PCon "ELetGroup" PWild PWild) (PCon "ESection" PWild) (PCon "EIndex" PWild PWild) (PCon "EAnnot" PWild PWild) (PCon "EHeadAnnot" PWild PWild) (PCon "EBlock" PWild) (PCon "EDo" PWild PWild) (PCon "EStringInterp" PWild) (PCon "EGuards" PWild) (PCon "ERecordCreate" PWild PWild) (PCon "ERecordUpdate" PWild PWild PWild) (PCon "EVariantUpdate" PWild PWild PWild) (PCon "EMapLit" PWild PWild) (PCon "ESetLit" PWild PWild) (PCon "EAsPat" PWild PWild) (PCon "EOrPat" PWild) (PCon "EMethodRef" PWild) (PCon "EDictApp" PWild) (PCon "EVarAt" PWild PWild) (PCon "EMethodAt" PWild PWild PWild) (PCon "EDictAt" PWild PWild) (PCon "ENumLit" PWild PWild PWild) (PCon "EWideLit" PWild PWild PWild PWild))) (EVar "False"))
+(DFunDef false "isCtorAppSpine" ((PVar "_env") (POr (PCon "ELit" PWild) (PCon "ELam" PWild PWild) (PCon "ELet" PWild PWild PWild PWild PWild) (PCon "EMatch" PWild PWild) (PCon "EIf" PWild PWild PWild) (PCon "EBinOp" PWild PWild PWild PWild) (PCon "EUnOp" PWild PWild PWild) (PCon "EInfix" PWild PWild PWild) (PCon "EFieldAccess" PWild PWild PWild) (PCon "ETuple" PWild) (PCon "EListLit" PWild) (PCon "EArrayLit" PWild) (PCon "ERangeList" PWild PWild PWild) (PCon "ERangeArray" PWild PWild PWild) (PCon "ESlice" PWild PWild PWild PWild) (PCon "ELetGroup" PWild PWild) (PCon "ESection" PWild) (PCon "EIndex" PWild PWild) (PCon "EAnnot" PWild PWild) (PCon "EHeadAnnot" PWild PWild) (PCon "EBlock" PWild) (PCon "EDo" PWild PWild) (PCon "EStringInterp" PWild) (PCon "EGuards" PWild) (PCon "ERecordCreate" PWild PWild) (PCon "ERecordUpdate" PWild PWild PWild) (PCon "EVariantUpdate" PWild PWild PWild) (PCon "EMapLit" PWild PWild) (PCon "ESetLit" PWild PWild) (PCon "EAsPat" PWild PWild) (PCon "EOrPat" PWild) (PCon "EMethodRef" PWild) (PCon "EDictApp" PWild) (PCon "EVarAt" PWild PWild) (PCon "EMethodAt" PWild PWild) (PCon "EDictAt" PWild PWild) (PCon "ENumLit" PWild PWild PWild) (PCon "EWideLit" PWild PWild PWild PWild))) (EVar "False"))
 (DTypeSig false "isDeclaredCtorHead" (TyFun (TyCon "TcEnv") (TyFun (TyCon "String") (TyCon "Bool"))))
 (DFunDef false "isDeclaredCtorHead" ((PVar "env") (PVar "name")) (EBinOp "&&" (EBinOp "&&" (EBinOp "/=" (EVar "name") (ELit (LString "Ref"))) (EApp (EVar "ctorHeadShaped") (EVar "name"))) (EApp (EVar "isSome") (EApp (EApp (EVar "lookupCtor") (EVar "env")) (EVar "name")))))
 (DTypeSig true "genBindingRestricted" (TyFun (TyCon "DynCtx") (TyFun (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyCon "Unit")) (TyFun (TyApp (TyCon "List") (TyCon "AuthResidual")) (TyFun (TyCon "Bool") (TyFun (TyCon "EffRow") (TyFun (TyCon "Mono") (TyCon "Scheme"))))))))
@@ -2863,7 +2863,7 @@ ifaceMethodEVars (IfaceMethod _ _ d _) = match d
 (DTypeSig false "eagerRefs" (TyFun (TyCon "Expr") (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "eagerRefs" ((PCon "EVar" (PVar "x"))) (EListLit (EVar "x")))
 (DFunDef false "eagerRefs" ((PCon "EVarId" (PVar "x") PWild)) (EListLit (EVar "x")))
-(DFunDef false "eagerRefs" ((PCon "EMethodAt" (PVar "x") PWild PWild)) (EListLit (EVar "x")))
+(DFunDef false "eagerRefs" ((PCon "EMethodAt" (PVar "x") PWild)) (EListLit (EVar "x")))
 (DFunDef false "eagerRefs" ((PCon "EDictAt" (PVar "x") PWild)) (EListLit (EVar "x")))
 (DFunDef false "eagerRefs" ((PCon "EApp" (PVar "a") (PVar "b"))) (EBinOp "++" (EApp (EVar "eagerRefs") (EVar "a")) (EApp (EVar "eagerRefs") (EVar "b"))))
 (DFunDef false "eagerRefs" ((PCon "ELam" PWild PWild)) (EListLit))
@@ -2964,7 +2964,7 @@ ifaceMethodEVars (IfaceMethod _ _ d _) = match d
 (DTypeSig true "allEVars" (TyFun (TyCon "Expr") (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "allEVars" ((PCon "EVar" (PVar "x"))) (EListLit (EVar "x")))
 (DFunDef false "allEVars" ((PCon "EVarId" (PVar "x") PWild)) (EListLit (EVar "x")))
-(DFunDef false "allEVars" ((PCon "EMethodAt" (PVar "n") PWild PWild)) (EListLit (EVar "n")))
+(DFunDef false "allEVars" ((PCon "EMethodAt" (PVar "n") PWild)) (EListLit (EVar "n")))
 (DFunDef false "allEVars" ((PCon "EDictAt" (PVar "n") PWild)) (EListLit (EVar "n")))
 (DFunDef false "allEVars" ((PCon "ELit" PWild)) (EListLit))
 (DFunDef false "allEVars" ((PCon "EApp" (PVar "f") (PVar "x"))) (EBinOp "++" (EApp (EVar "allEVars") (EVar "f")) (EApp (EVar "allEVars") (EVar "x"))))
@@ -3032,7 +3032,7 @@ ifaceMethodEVars (IfaceMethod _ _ d _) = match d
 (DTypeSig false "freeEVars" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "Expr") (TyApp (TyCon "List") (TyCon "String")))))
 (DFunDef false "freeEVars" ((PVar "bound") (PCon "EVar" (PVar "x"))) (EApp (EApp (EVar "freeName") (EVar "bound")) (EVar "x")))
 (DFunDef false "freeEVars" ((PVar "bound") (PCon "EVarId" (PVar "x") PWild)) (EApp (EApp (EVar "freeName") (EVar "bound")) (EVar "x")))
-(DFunDef false "freeEVars" (PWild (PCon "EMethodAt" (PVar "n") PWild PWild)) (EListLit (EVar "n")))
+(DFunDef false "freeEVars" (PWild (PCon "EMethodAt" (PVar "n") PWild)) (EListLit (EVar "n")))
 (DFunDef false "freeEVars" (PWild (PCon "EDictAt" (PVar "n") PWild)) (EListLit (EVar "n")))
 (DFunDef false "freeEVars" ((PVar "bound") (PCon "EApp" (PVar "f") (PVar "x"))) (EBinOp "++" (EApp (EApp (EVar "freeEVars") (EVar "bound")) (EVar "f")) (EApp (EApp (EVar "freeEVars") (EVar "bound")) (EVar "x"))))
 (DFunDef false "freeEVars" ((PVar "bound") (PCon "ELam" (PVar "ps") (PVar "b"))) (EApp (EApp (EVar "freeEVars") (EApp (EApp (EVar "namesToSet") (EApp (EVar "patVarsListTc") (EVar "ps"))) (EVar "bound"))) (EVar "b")))

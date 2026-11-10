@@ -22,6 +22,7 @@ import string.{
 }
 import regex.{Regex, mustCompile, isMatch}
 import test_process.{
+  boundedVerb,
   boundedVerbSeconds,
   medakaBin,
   medakaRoot,
@@ -38,6 +39,48 @@ import test.{
   fail,
   pass,
 }
+
+-- Whole-file text I/O for scratch fixtures, through the shell so a caller
+-- needs no FileRead or FileWrite effect.
+export
+readText : String -> <Exec> Result String String
+readText path = match boundedVerb "cat" [path]
+  Err e => Err e
+  Ok (code, out, _) =>
+    if code /= 0 then Err "cat \{path} exited \{intToString code}" else Ok out
+
+export
+writeText : String -> String -> <Exec> Result String String
+writeText path text =
+  match boundedVerb "sh" ["-c", "printf '%s' \"$2\" > \"$1\"", "sh", path, text]
+    Err e => Err e
+    Ok (code, _, _) =>
+      if code /= 0 then
+        Err "write \{path} exited \{intToString code}"
+      else
+        Ok path
+
+-- Writes each (path, text) pair in order and stops at the first failure.
+export
+writeEach : List (String, String) -> <Exec> Result String Unit
+writeEach [] = Ok ()
+writeEach ((path, text) :: rest) = match writeText path text
+  Err e => Err e
+  Ok _ => writeEach rest
+
+-- The three files of a byte-pinned-refusal scratch repo: one the list pins
+-- and the verb would change, one the list pins that needs no change, one the
+-- list does not name.
+public export data PinFiles = PinFiles {
+  pinnedFile : String,
+  cleanFile : String,
+  freeFile : String,
+}
+
+export
+pinFilesIn : String -> PinFiles
+pinFilesIn dir =
+  PinFiles "\{dir}/pinned.mdk" "\{dir}/clean.mdk" "\{dir}/free.mdk"
 
 export
 fixtureIn : String -> String -> <IO> String

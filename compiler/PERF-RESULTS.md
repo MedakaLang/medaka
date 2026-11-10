@@ -1,12 +1,13 @@
 # PERF-RESULTS.md — native-backend performance log
 
-**Status:** PARTIAL — live, actively-updated log, but its own numbers have drifted
-through at least three self-corrections (2.12s original → 1.72s → the 2026-07-02 banner's
-~5.4s) and AGENTS.md now cites a still-newer ~3.7s figure not reflected here. Trust
-AGENTS.md's summary line over the numbers in this file's body; this doc still needs a
-fresh dated entry to reconcile them (not done in this pass — this is a documentation-status
-pass, not a benchmarking one; see AGENTS.md's own "two rebuilds" warning before
-re-measuring an emitter change).
+**Status:** FROZEN historical log. New measurements use
+[one report per investigation](../archive/perf/README.md).
+
+Keep existing entries and anchors here for historical references. New reports
+and their evidence live in independent directories under `archive/perf/`; filing
+one requires no shared-log or index edit. Search both locations for earlier
+attempts, including dead ends. These historical entries contain superseded
+measurements; use each entry's pinned source and method when comparing results.
 
 Running log of measured native-backend performance. Companion to
 `archive/design/PERF-SCOPE.md` (the scoping/plan). Each entry: what changed, the
@@ -27,6 +28,553 @@ gate state, and the numbers (min-of-N, single-threaded, quiet machine).
 > `test/run_gates.sh`): oracle build 327→55 s, diff-gate suite 125→~34 s.
 
 ---
+
+## 2026-11-09 — Late statepoints need a tail-call compatibility boundary
+
+**Recommendation: keep late statepoints as the leading research direction, but
+resolve tail lowering before widening the generic compiler pilot. Keep production
+Boehm.** LLVM 21.1.8 preserves the tested self recursion when O2 first turns it
+into a loop. A `musttail` call that reaches statepoint rewriting instead produces
+invalid IR. Mutual and indirect calls without `musttail` compile, but lose their
+tail jumps and grow the stack. This is an experimental integration blocker, not
+a regression in the unchanged production compiler.
+
+Medaka's [native contract](../docs/spec/EMITTER-SEMANTICS.md) guarantees constant
+stack for self tail calls and accepted tail recursion modulo constructors (TRMC),
+but does not promise general mutual/indirect TCO. The matrix establishes the
+boundary for these particular self-recursive fixtures; it does not establish
+compatibility for every guaranteed form, and does not exercise TRMC.
+
+### Compilation and stack safety
+
+The [generator](../archive/findings/tail-call-statepoints/generate.py) produces
+hand-authored LLVM with scalar or one-word generic arguments, direct self,
+mutual and indirect calls, and either optimizer-derived tail calls or explicit
+`musttail`. Entry and worker modules are optimized separately, then LLVM-linked
+before statepoint rewriting. This prevents cross-module inlining from hiding
+the mutual/indirect boundary. It is not a separately linked native-object ABI
+test. The indirect call uses an opaque code pointer; it does not implement
+Medaka's full closure ABI. The logical value is unchanged through the recursive
+chain, while its physical address changes during moving collection.
+
+Of [30 compilation arms](../archive/findings/tail-call-statepoints/builds.json),
+25 compile and five late-statepoint arms refuse verification: mutual and indirect
+`musttail` for both value kinds, plus generic self `musttail` when IR loop
+optimization is disabled. All ordinary arms compile. The seven-line
+[minimal reproducer](../archive/findings/tail-call-statepoints/musttail.ll) is
+accepted ordinarily and emits a jump; rewriting reports
+`cannot guarantee tail call due to mismatched varargs`.
+
+LLVM's pass copies the original tail-call kind onto a variadic, token-returning
+statepoint, then extracts its result. That does not satisfy the ordinary
+`musttail` signature/return constraints.
+([LLVM 21.1.8 rewrite source](https://github.com/llvm/llvm-project/blob/llvmorg-21.1.8/llvm/lib/Transforms/Scalar/RewriteStatepointsForGC.cpp),
+[LLVM 21 call contract](https://releases.llvm.org/21.1.0/docs/LangRef.html#call-instruction))
+The [diagnostic](../archive/findings/tail-call-statepoints/musttail-rejection.txt)
+and ordinary/late assembly are archived beside the reproducer.
+
+For generic heap arguments, measured managed stack span at each worker poll is:
+
+| Shape | Ordinary, depth 8 / 32 | Late statepoints, depth 8 / 32 |
+|---|---:|---:|
+| Self | 64 / 64 B | 80 / 80 B |
+| Mutual | 64 / 64 B | 336 / 1,104 B |
+| Indirect | 64 / 64 B | 352 / 1,120 B |
+
+This measures boundary stack pointer minus managed worker stack pointer, excluding
+the C poll/collector frames; it is not process peak stack usage. Mutual and
+indirect late arms add 32 bytes per recursive hop. The
+[deep matrix](../archive/findings/tail-call-statepoints/deep.json) runs 38 Boehm
+cases at 500,000 steps under a 256 KiB stack limit: 26 pass and 12 overflow as
+expected, including deliberate non-tail controls. Three additional late-copying
+self-loop cases pass 50,000 steps and 50,001 collections with constant measured
+span (64 B scalar; 80 B generic immediate/heap).
+
+### Relocation and failure controls
+
+All [159 shallow cases](../archive/findings/tail-call-statepoints/correctness.json)
+pass across depths 0, 8 and 32, ordinary Boehm, statepoint Boehm and statepoint
+copying arms. Each result is checked individually. A returning outer caller
+retains a separate heap object across the entire recursive chain, so worker-local
+roots alone cannot make the test pass. The copying arm collects at every worker
+poll, uses 4 KiB semispaces and protects evacuated space. Allocations do not force
+collection in this experiment.
+
+The constant-immediate branch uncovered another ABI requirement: LLVM infers a
+null synthetic base for an immediate at a mixed immediate/object phi. The earlier
+experimental walker rejects this base. A scratch-only adaptation preserves the
+null base and derived offset; it still rejects null heap fields. This convention
+must be covered by a future generic-value ABI, beyond the preceding dynamic-input
+experiment.
+
+All [11 failure controls](../archive/findings/tail-call-statepoints/controls.json)
+fail as required: disabled forwarding, omitted older caller roots and stale SSA
+uses for all three call shapes, plus the old walker's constant-base rejection and
+the adapted walker's null-heap-field rejection. Memcheck reports zero errors and
+no live malloc blocks for the
+[self](../archive/findings/tail-call-statepoints/self-memcheck.log) and
+[mutual](../archive/findings/tail-call-statepoints/mutual-memcheck.log) copying runs.
+The walker retains its Linux x86-64 SysV, non-PIE, single-mutator, fixed-frame and
+RSP-spill restrictions; exceptions, FFI and arbitrary closure layouts remain open.
+
+### Instruction cost
+
+Callgrind measures 200,000 entries at depth 8 (nine polls each), with a pinned
+2 GiB Boehm initial heap. The cost executables use the same LLVM objects as the
+correctness arm but an empty out-of-line C poll, without stack instrumentation.
+Costs include the C entry loop, bridge and counted production allocator; startup
+and output are excluded. Generic values are heap objects in this table.
+
+| Shape / value | Ordinary Ir | Late-statepoint Ir | Change | Allocations, either arm |
+|---|---:|---:|---:|---:|
+| Self / scalar | 36,630,233 | 36,430,233 | −0.55% | 200,000 |
+| Self / generic | 53,451,190 | 57,251,190 | +7.11% | 400,000 |
+| Mutual / scalar | 55,430,233 | 60,030,233 | +8.30% | 200,000 |
+| Mutual / generic | 72,251,190 | 72,651,190 | +0.55% | 400,000 |
+| Indirect / scalar | 59,630,233 | 64,830,233 | +8.72% | 200,000 |
+| Indirect / generic | 76,651,190 | 82,051,190 | +7.04% | 400,000 |
+
+The [24 cost runs](../archive/findings/tail-call-statepoints/benchmark.json) include
+20,000-entry controls. Mutual generic's small instruction increase hides its
+linear stack growth: instruction cost alone cannot establish stack safety. These
+are kernel costs, not isolated root-intrinsic costs or whole-compiler results.
+No allocation reduction, RSS improvement or copying throughput claim follows.
+
+### Next proof and reproduction
+
+Before extending compiler metadata, prove a bounded lowering that preserves
+guaranteed tail transfers and relocation of both callee arguments and roots in
+older returning callers. Deterministic self-tail-to-loop lowering may cover part
+of the contract; surviving `musttail` transfers need an explicit solution. Do not
+silently drop `musttail` or classify a collecting callee as GC-leaf to bypass the
+rewrite. These are compiler/runtime obligations, requiring no user ownership or
+lifetime syntax. This checkpoint does not select or implement that solution.
+
+At recorded base `faa486a75511050b68fad434cd2713a4ac94d458`, with this directory
+available, replay without a compiler patch or rebuild:
+
+```sh
+python3 /absolute/path/to/evidence/archive/findings/tail-call-statepoints/reproduce.py \
+  --root /absolute/path/to/medaka \
+  --work /var/tmp/medaka-scratch/tail-call-replay
+```
+
+The driver requires an empty work directory, checks the runtime hash and LLVM 21
+tools, and runs compilation, correctness, deep-stack, mutation, Callgrind and
+Memcheck checks. [manifest.json](../archive/findings/tail-call-statepoints/manifest.json)
+records versions and source/artifact hashes. A clean end-to-end replay passed.
+
+## 2026-11-09 — Generic values survive opaque calls and moving collection
+
+**Recommendation: retain late statepoints as the leading investigation, with a
+one-word generic-value candidate. Keep production Boehm. Test tail calls before
+widening the compiler pilot.** A hand-authored LLVM 21 experiment carries either
+an odd tagged immediate or an exact managed object base in `ptr addrspace(1)`.
+Both survive opaque calls, mixed branch joins, generic heap fields and forced
+relocation. Immediates require no boxing allocation. This establishes bounded
+feasibility, not a portable LLVM contract or a production collector decision.
+
+The [probe](../archive/findings/generic-value-pilot/probe.ll) and
+[callee](../archive/findings/generic-value-pilot/callee.ll) are optimized separately
+with `default<O2>,verify`, then linked as LLVM modules. Only then does the managed
+arm run `rewrite-statepoints-for-gc,verify`. This prevents LLVM from deleting the
+generic argument/result through interprocedural identity-function optimization.
+It tests an optimization boundary, not independently linked native objects.
+Known scalar values remain `i64`; generic fields are consistently pointer-typed.
+The collector preserves odd words and forwards aligned managed bases.
+
+### Instruction and allocation cost
+
+Callgrind 3.24 measures a common C loop and entry bridge over 200,000 tagged
+inputs, excluding startup/output. Both arms use production `mdk_alloc`, counted
+allocations and a pinned 2 GiB Boehm initial heap. Every returned word is checked
+against its input. The copying arm is used for correctness, not this cost table.
+
+| Case, normal optimization | Ordinary Boehm Ir | Late-statepoint Boehm Ir | Allocations in either arm |
+|---|---:|---:|---:|
+| Scalar opaque call | 7,600,022 | 8,200,022 | 0 |
+| Immediate generic opaque call | 7,600,022 | 8,400,022 | 0 |
+| Half immediate, half heap object | 17,019,786 | 17,619,786 | 100,000 |
+| Generic field, two opaque calls | 35,140,654 | 36,340,654 | 300,000 |
+| Eliminable box, no opaque call | 5,800,022 | 5,800,022 | 0 |
+
+The immediate loop costs **10.53% more instructions**, but its scalar control
+also costs **7.89% more**. In the
+[ordinary assembly](../archive/findings/generic-value-pilot/ordinary-assembly.txt)
+both wrappers are a tail jump. In the
+[late assembly](../archive/findings/generic-value-pilot/late-assembly.txt), the
+scalar wrapper becomes push/call/pop/return; the generic wrapper additionally
+spills its argument. Thus the measured increase is three instructions per scalar
+call and four per generic-immediate call. Generic carriage adds one instruction
+per call relative to the statepoint scalar control, or 2.44% of that loop's cost.
+This is a concrete code-generation result, not an intrinsic or universal GC tax.
+The mixed and field loops increase by 3.53% and 3.41%, respectively.
+
+[Full measurements](../archive/findings/generic-value-pilot/benchmark.json)
+include 20,000-call controls and a variant marking caller definitions `noinline`.
+The latter retains 200,000 boxes in the elimination case and increases its cost
+from 22,630,216 to 23,030,216 instructions. Ordinary optimization removes those
+allocations in both arms. No whole-compiler speedup or memory reduction is claimed.
+
+### Correctness and limits
+
+All [60 positive cases](../archive/findings/generic-value-pilot/correctness.json)
+pass: five cases, three runtime/lowering arms, two inlining variants and two
+input sets. Besides varying positive integers, edge inputs cover tagged zero,
+one, negative one, negative two and the minimum/maximum tagged integer bit
+patterns. Assertions compare each exact returned word, not only a checksum.
+
+With 1,000 calls and forced collection, the immediate case visits 2,000 roots
+without allocating. The mixed case copies 16,000 bytes in 1,500 collections;
+the field case copies 80,000 bytes in 3,500 collections. Evacuated semispaces are
+protected. The [24 mutation runs](../archive/findings/generic-value-pilot/controls.json)
+show the required failures when roots are not relocated, relocated SSA results
+are replaced by old values, generic fields are not traced, or odd immediate bits
+are changed. Scalar/immediate-only cases appropriately survive mutations that
+affect only moving heap references. Memcheck reports zero errors and no leaked
+malloc blocks for both the
+[immediate](../archive/findings/generic-value-pilot/immediate-memcheck.log) and
+[field](../archive/findings/generic-value-pilot/field-memcheck.log) edge-input runs.
+
+This retains the preceding stack walker's Linux x86-64 SysV, fixed-frame,
+RSP-spill, single-mutator and non-PIE restrictions. It does not establish closure,
+FFI, mutation, exception or separate-object integration. LLVM documents
+nonintegral pointer representations and casts as environment-dependent; the
+tested tagged-word mapping is therefore a target-specific candidate, not a
+guarantee for every backend.
+([LLVM 21 LangRef](https://releases.llvm.org/21.1.0/docs/LangRef.html#non-integral-pointer-type))
+Statepoint base inference also cannot generally recover managed identity through
+arbitrary integer/pointer round trips. A future ABI must preserve managed pointer
+identity and consistently typed generic slots, rather than reinterpret existing
+opaque `i64` storage after optimization.
+([LLVM 21 Statepoints](https://releases.llvm.org/21.1.0/docs/Statepoints.html))
+
+The scalar control exposes a next decision: can Medaka's required tail-call
+behavior coexist with this lowering? Prove direct and indirect tail calls,
+including live generic arguments, before extending the archived compiler pilot
+to generic calls and fields. Losing tail calls can change stack safety as well
+as instruction count. These are compiler/runtime obligations; user-written
+lifetimes, ownership annotations and new syntax remain unnecessary.
+
+### Reproduction
+
+No compiler patch or rebuild is required. At recorded base
+`262dc8f7470267e29b15a89fa8ffe763518e2844`, with this evidence directory available:
+
+```sh
+python3 /absolute/path/to/evidence/archive/findings/generic-value-pilot/reproduce.py \
+  --root /absolute/path/to/medaka \
+  --work /var/tmp/medaka-scratch/generic-value-replay
+```
+
+The [driver](../archive/findings/generic-value-pilot/reproduce.py) requires an empty
+output directory, verifies the runtime hash and LLVM 21 tools, then rebuilds and
+runs all correctness, mutation, Callgrind and Memcheck cases. It reuses the earlier
+archived statepoint runtime and records source, binary and artifact hashes in
+[manifest.json](../archive/findings/generic-value-pilot/manifest.json). A clean
+end-to-end replay passed. Production compiler/runtime sources remain unchanged.
+
+## 2026-11-09 — Compiler-generated managed references retain the LLVM result
+
+**Recommendation: keep late LLVM statepoints as the leading precise-root
+direction. Next prove a representation for generic values before widening the
+compiler integration. Keep production Boehm.** The previous hand-authored LLVM
+result now survives a bounded integration into Medaka's existing emitter:
+allocation elimination is preserved, forced relocation works, and tracking with
+the production Boehm allocator stays within 0.5% of ordinary instruction cost on
+the measured kernels. The copying prototype remains slower and is not a candidate
+for production adoption in its current form.
+
+The [compiler patch](../archive/findings/managed-compiler-pilot/experiment.patch)
+applies to `bc63204fa8875efe90a82b93a5f1cb28098df229`. A default-off typed-probe
+switch selects a closed physical-representation plan. It follows actual record
+constructions through variables, fields, calls and branch joins; `RTCon` alone
+never establishes a pointer. Each called function must have one consistent
+parameter/result representation, each record identity one consistent field
+layout, and binder/result stamps must agree with those representations. Calls
+are memoized and recursion is rejected. Unreachable functions and global values
+are rejected rather than emitted outside the proof. This is bounded allocation
+provenance analysis, not a new semantic typechecker or a general solution for
+polymorphism and separate compilation.
+
+The existing emitter gains a managed physical value kind. It emits address-space-1
+pointers for record results, parameters, fields and branch joins, while retaining
+tagged `i64` Int/Bool values and its existing checked integer arithmetic. Calls
+still go through the physical-symbol registry and output audit. Static record
+hoisting and alternate worker/tail-call paths are bypassed in the pilot. The
+normal path remains unchanged; the original kernel's ordinary LLVM output is
+byte-identical to the earlier archived baseline
+([ordinary-parity.json](../archive/findings/managed-compiler-pilot/ordinary-parity.json)).
+No source-language annotations or ownership rules were added.
+
+### Cost on actual compiler output
+
+After two forced emitter rebuilds, a freshly built typed probe emitted four
+Medaka source fixtures. LLVM 21.1.8 runs `default<O2>` followed by
+`rewrite-statepoints-for-gc` for the managed arms, then verification and `llc -O2`.
+The harness exports the selected kernel, routes allocation calls through the
+same counted entry bridge, and optionally marks definitions `noinline`. It does
+not rewrite values from integers to pointers or supply hand-authored kernel IR.
+
+Callgrind 3.24 measures 200,000 calls with `n = i % 256`, including a common C
+loop and assembly entry bridge but excluding startup and output. Boehm calls
+the production `mdk_alloc` with a 2 GiB initial heap; copying uses the previous
+1 MiB semispace prototype without forced collection. Both sides use separate C
+objects without LTO. The original kernel returns `2*n + 2`; the branch kernel
+returns `n + (n >= 128) + 3` and retains allocations even with normal optimization.
+
+| Kernel / optimization | Ordinary Boehm Ir | Managed Boehm Ir | Managed copying Ir | Allocations per arm |
+|---|---:|---:|---:|---:|
+| Original, normal inlining | 5,200,018 | 5,200,018 | 5,200,018 | 0 |
+| Original, all functions `noinline` | 136,148,789 | 135,548,789 | 155,627,631 | 1,400,000 |
+| Branch, normal inlining | 38,851,169 | 38,751,201 | 44,304,395 | 400,000 |
+| Branch, all functions `noinline` | 78,489,325 | 78,489,325 | 114,438,329 | 800,000 |
+
+Managed Boehm ranges from identical cost to 0.44% fewer instructions. These are
+whole-loop deltas including code-generation differences, not isolated intrinsic
+root costs. The copying prototype ranges from roughly **14% to 46% more
+instructions** when allocations remain. Its debug metadata, clearing, counters,
+out-of-line allocation and stack walker are still present. This strengthens the
+case for the compiler strategy without establishing a competitive collector.
+
+The [full measurements](../archive/findings/managed-compiler-pilot/benchmark.json)
+include 20,000-call controls, allocation counts and binary hashes. The normal
+collection schedule copies only 1,504 bytes in the original noinline kernel and
+none in either branch kernel at 200,000 calls. Those schedules miss live roots
+that forced collection exercises; they are not representative collection or RSS
+benchmarks. No whole-compiler speedup or memory reduction is claimed.
+
+### Correctness, refusal and build controls
+
+The original kernel survives **7,000 forced collections** over 1,000 varying
+inputs, returning checksum `251432`. Separate graph, branch and Boolean-field
+fixtures return independently computed checksums `146716`, `128204` and `512`.
+The optimized branch and Boolean fixtures each perform 2,000 allocations and
+2,000 forced collections with nonzero root visits, so relocation is tested even
+when ordinary optimization remains enabled. Evacuated semispaces are protected.
+See [correctness.json](../archive/findings/managed-compiler-pilot/correctness.json).
+
+Removing stack-root relocation or substituting pre-collection SSA values for
+`gc.relocate` results makes all three noinline mutation victims fail. Skipping
+the first traced payload field fails the parent–child graph case, while the
+simpler cases pass. Fifteen unsupported source controls reject before LLVM
+output, including generic calls, inconsistent generic-record layouts, recursive
+calls, foreign calls, nullary values and unsupported code in an untaken branch
+or unused function. See
+[controls.json](../archive/findings/managed-compiler-pilot/controls.json) and
+[refusals.json](../archive/findings/managed-compiler-pilot/refusals.json).
+
+Memcheck reports zero errors and no leaked malloc blocks for both the
+[noinline graph](../archive/findings/managed-compiler-pilot/graph-memcheck.log)
+and [optimized branch](../archive/findings/managed-compiler-pilot/branch-memcheck.log)
+under forced collection. The copying arm substitutes scalar output/overflow
+support for `medaka_rt.c` and does not initialize Boehm (the link command still
+includes `libgc`). An initial harness unnecessarily linked Boehm startup, whose
+conservative stack scan produced uninitialized-value reports before the kernel.
+No broad Memcheck suppression was added. The Boehm measurement arm retains its
+production runtime.
+
+Both forced rebuilds completed, and the patched compiler passed
+[C3a and C3b byte-for-byte](../archive/findings/managed-compiler-pilot/fixpoint.log).
+The emitter import closure typechecked without errors. Read-only source review
+found no concrete admission or representation defect in the tested subset.
+The evidence archive preserves the tested patch; production sources were restored.
+
+### Boundary and next decision
+
+The successful subset is physically monomorphic records, Int/Bool fields, plain
+locals, same-layout joins and closed acyclic direct calls. The copying harness
+currently handles one- and two-field records. It is single-mutator and retains
+the preceding experiment's Linux x86-64 SysV, fixed-frame, RSP-spill, non-PIE
+stack-walking restrictions. The test driver enters the compiled kernel through
+an explicit unmanaged boundary. This is not a completed CLI startup, FFI,
+closure, mutation, exception, recursive-call or generic-value ABI. Scalar
+arithmetic is the real checked emitter path, although measured inputs avoid
+overflow; the copying arm's overflow support aborts and is not a diagnostic
+conformance implementation.
+
+The next experiment should establish how a **generic value that may be either
+an immediate or a heap object** retains reference identity through calls and
+fields. Test that representation under late lowering, forced movement and
+ordinary optimization, measuring extra root spills and instruction cost. A
+successful small ABI experiment should precede broad metadata plumbing or a
+collector rewrite. Production representation planning should consume resolved
+type/layout identities and handle generic instantiation explicitly; this
+closed-graph shape inference is not the intended general compiler architecture.
+The representation remains a compiler/runtime concern, with no user-written
+lifetimes or ownership annotations.
+
+### Reproduction
+
+Apply the archived patch at its pinned base in a dedicated worktree and run
+`FORCE_EMITTER_REBUILD=1 make medaka` twice there. Run the driver from the evidence
+checkout, pointing `--root` at the patched worktree; the pinned base predates
+this evidence directory:
+
+```sh
+python3 /absolute/path/to/evidence/archive/findings/managed-compiler-pilot/reproduce.py \
+  --root /absolute/path/to/patched/medaka \
+  --work /var/tmp/medaka-scratch/managed-compiler-replay
+```
+
+The [driver](../archive/findings/managed-compiler-pilot/reproduce.py) builds the
+typed emitter and checks the patch before replaying all cases. The
+[manifest](../archive/findings/managed-compiler-pilot/manifest.json) records LLVM
+and Valgrind versions plus source, binary and output hashes. The final clean
+replay reused the typed probe built after both forced rebuilds via `--emitter`;
+it regenerated all kernel LLVM, binaries and measurements in an empty directory.
+This archive is experimental evidence, not an enrolled production gate.
+
+## 2026-11-09 — Late LLVM statepoints preserve allocation elimination
+
+**Recommendation: advance late statepoint lowering to a bounded compiler
+integration experiment; retain Boehm in production.** The previous shadow-root
+pilot exposed an optimization barrier. This follow-up shows that LLVM can keep
+managed references abstract during optimization and introduce relocation afterward,
+preserving allocation elimination on the same seven-allocation computation.
+Where allocations remain, the measured instruction cost with Boehm is within
+half a percent of the ordinary arm. That justifies testing the compiler approach;
+it does not establish a faster collector or a whole-compiler speedup.
+
+This is **hand-authored LLVM, not Medaka compiler output**. The archived
+[probe.ll](../archive/findings/gc-statepoints/probe.ll) separates tagged scalar
+`i64` values from `ptr addrspace(1)` managed references and declares address
+space 1 non-integral. Its kernel computes `2*n + 2` through immutable records and
+closed calls. Arithmetic is unchecked tagged-integer arithmetic, exercised only
+for `n = 0..255`; it does not implement all Medaka overflow behavior. Compare
+arms within this experiment, not absolute instruction counts against the earlier
+compiler-generated pilot. No production compiler or runtime source changed.
+
+### Optimization and cost
+
+Three pipelines use LLVM 21.1.8, `llc -O2`, and separately compiled C runtimes
+without LTO: ordinary `default<O2>`, early
+`rewrite-statepoints-for-gc,default<O2>`, and late
+`default<O2>,rewrite-statepoints-for-gc`. Each ends with LLVM verification.
+The late pass produces stack maps and `gc.relocate` uses after calls that may
+collect. This follows LLVM's documented
+[statepoint approach](https://releases.llvm.org/21.1.0/docs/Statepoints.html).
+
+Callgrind 3.24 counts the common C loop and assembly entry bridge, excluding
+startup and output. All arms return checksum `51387712` for 200,000 calls.
+The Boehm arms call **the production `mdk_alloc` fast path**, compiled from the
+pinned runtime, with a 2 GiB initial Boehm heap. The copying arms use a 1 MiB
+semispace without forced collection. Allocation counters independently verify
+elimination. See [benchmark.json](../archive/findings/gc-statepoints/benchmark.json)
+for the 20,000-call scaling control and binary hashes.
+
+| Optimization / runtime | Instructions, 200,000 calls | Allocations |
+|---|---:|---:|
+| Ordinary inlining, Boehm | 3,800,018 | 0 |
+| Late statepoints, inlining, Boehm | 3,800,018 | 0 |
+| Late statepoints, inlining, copying prototype | 3,800,018 | 0 |
+| Early statepoints, inlining allowed, Boehm | 131,947,227 | 1,400,000 |
+| Ordinary, all functions `noinline`, Boehm | 133,347,227 | 1,400,000 |
+| Late statepoints, all functions `noinline`, Boehm | 132,747,227 | 1,400,000 |
+| Late statepoints, all functions `noinline`, copying prototype | 152,824,556 | 1,400,000 |
+
+Late lowering preserves zero allocations and exactly the ordinary instruction
+count when inlining is allowed. Early statepoint lowering retains all seven
+allocations per call, reproducing the pass-placement problem without shadow roots.
+In the forced-allocation comparison, late statepoints with Boehm use 0.45% fewer
+instructions. This is a whole-loop delta, including code-generation differences
+and common harness overhead, not a claim that root tracking has negative cost.
+
+The copying prototype uses **14.61% more instructions** than ordinary Boehm.
+It still has per-object debug metadata, clearing, counters and a bounded stack
+walker; it is not a tuned nursery. Its 47 collections copy just 1,504 bytes in
+this run. The tiny retained graph and unequal heap budgets cannot establish
+representative collection throughput, memory savings, or a collector winner.
+
+There is also a size cost. Across the noinline probe object, LLVM IR grows from
+7,224 to 19,409 bytes and the object from 2,720 to 6,000 bytes, including 2,720
+bytes of stack maps. These are probe measurements, not compiler build-time or
+application code-size predictions. See
+[code-size.json](../archive/findings/gc-statepoints/code-size.json).
+
+### Relocation correctness and the representation boundary
+
+With collection before every allocation and the evacuated space protected,
+1,000 noinline kernel calls survive **7,000 collections** and return `251432`.
+Separate positive cases retain a leaf over an explicit collection, keep children
+alive through a parent, merge references through a branch, and pass a reference
+into and back out of a collecting function. These also pass with ordinary
+inlining enabled and report nonzero root visits; the fully eliminated kernel
+alone would prove nothing about relocation. The branch case retains a pointer
+phi in the noinline late-lowered IR. See
+[correctness.json](../archive/findings/gc-statepoints/correctness.json).
+
+The negative boundary case converts the reference to `i64`, passes it through
+an opaque identity function, collects, then converts it back. It faults under
+the moving runtime and passes with nonmoving Boehm. The pointer-preserving call
+case passes under movement. **A generic word cannot simply be reinterpreted as
+a managed reference at the last minute.** This tests loss of reference identity;
+it does not implement or validate a complete polymorphic tagged-value ABI.
+
+Removing stack-root relocation or replacing relocated SSA values with their old
+values makes the kernel, graph and leaf cases fault. The latter mutant still
+passes LLVM's verifier. Skipping the first traced payload field makes the graph
+case fault while the simpler cases still pass, documenting that coverage gap.
+See [controls.json](../archive/findings/gc-statepoints/controls.json).
+[Memcheck](../archive/findings/gc-statepoints/memcheck.log) reports zero errors
+and no leaked malloc blocks for 1,000 inline graph calls under forced collection;
+the mmap semispaces are explicitly unmapped as well.
+
+### Scope and next compiler experiment
+
+The runtime reads LLVM's
+[version 3 stack maps](https://releases.llvm.org/21.1.0/docs/StackMaps.html).
+The assembly bridge and walker are deliberately limited to Linux x86-64 SysV,
+non-PIE linkage, fixed stack frames and RSP spill locations. They use an explicit
+unmanaged stack boundary, snapshot base/derived pairs before changing aliased
+slots, and reject unsupported maps. Nonzero derived offsets, register roots,
+dynamic frames, exceptions, tail calls, closures, mutation, threads, reentry and
+general FFI are not validated. The leaf observer borrows a pointer without
+collecting or retaining it; this is not a general native-call contract.
+
+The compiler audit found semantic type facts, but not enough physical
+representation facts for general moving GC. `RuntimeType` distinguishes useful
+scalar cases, while `RTCon` can describe both allocated objects and immediate
+nullary constructors, and `RTValue` is unresolved or generic. Record field access
+retains its record identity and ordinal but lacks the solved field type and
+physical reference kind. The existing constructor field type-head strings are
+not sufficient for a GC layout or generic instantiation.
+
+The next bounded implementation should therefore preserve managed-reference
+identity for **known nonempty monomorphic records, scalar fields, plain lets,
+same-kind branch joins, and closed acyclic direct calls**. Derive references
+from known allocation provenance, not from `RTCon` alone; reject ambiguous,
+generic, static and external values. Semantic field/type identity belongs in
+typecheck/Core facts; the native backend derives its physical representation.
+Use a field computed from a runtime input so LLVM cannot satisfy the test by
+hoisting a constant record. No new ownership or lifetime syntax is needed.
+
+Advance only if actual compiler-generated code preserves allocation elimination,
+passes the relocation mutations, and keeps tracking cost small against the
+production allocator. Then measure representation coverage and compile-time
+cost on representative compiler code before widening the ABI or choosing a
+collector. Mixed generic values remain an explicit open design question.
+
+### Reproduction
+
+The [driver](../archive/findings/gc-statepoints/reproduce.py) needs LLVM 21,
+Valgrind headers and Boehm development files. It checks the production runtime
+hash against base `d9b163c050df141e2c944e89d94a946293553df1`, builds every arm,
+runs stress tests and mutations, measures instructions, and records tool versions
+and source/artifact hashes in
+[manifest.json](../archive/findings/gc-statepoints/manifest.json). Use an empty
+scratch directory:
+
+```sh
+python3 archive/findings/gc-statepoints/reproduce.py \
+  --root /absolute/path/to/medaka \
+  --work /var/tmp/medaka-scratch/gc-statepoints-replay
+```
+
+The replay passed from a fresh directory. This experiment consumes hand-authored
+LLVM and the unchanged C runtime, so compiler rebuild/fixpoint timings would not
+validate its generated code; no such claim is made. The archive is evidence,
+not an enrolled production gate or an enabled compiler feature.
 
 ## 2026-11-09 — Precise relocation pilot: reject early shadow-root lowering
 
@@ -2682,3 +3230,141 @@ The same change replaces the duplicate pattern-binder walks in `ast`, `tc_mono`
 and `private_mangle` with `ast.patBoundNames`, keeping the public adapters, and
 shares immutable extended scopes between a recursive binding's RHS and following
 body in resolve and name mangling. No mutable type-state result is cached.
+
+## 2026-11-09: linear monotype application spine collection
+
+`repr.spineParts` recursively appended each argument to the already-collected
+list. An arity-N application therefore copied N(N-1)/2 list cells. Walking
+the left spine with a cons accumulator instead collects arguments in their
+original order in O(N) time and allocation. Normalization still occurs at
+each spine node, and argument nodes are returned untouched.
+
+A native probe built `TApp` spines before measurement, then measured
+`spineParts` and consumption of the result length with `allocBytes` and
+`monotonicSec`. Both arms used the same emitter and default optimization;
+timings below are the minimum of three runs with
+`GC_INITIAL_HEAP_SIZE=2147483648`.
+
+| Arguments | Before bytes | After bytes | Before seconds | After seconds |
+|---:|---:|---:|---:|---:|
+| 1,000 | 20,176,896 | 32,768 | 0.01003 | 0.0000177 |
+| 2,000 | 80,142,592 | 61,440 | 0.03808 | 0.0000310 |
+| 4,000 | 320,256,896 | 126,976 | 0.16555 | 0.0000641 |
+
+Whole-probe Callgrind instruction counts fell from 1,068,312,877 to 9,824,852.
+The profiles and compiled probes are temporary artifacts under
+`/tmp/medaka-spine-{before,after}*`. These are isolated helper measurements;
+ordinary programs have much shorter application spines, so this is not an
+end-to-end compiler speed claim.
+
+A second native probe compiled the original helper and the replacement into
+one binary and invoked each 200,000 times per arity, consuming the returned
+length each time. At arities 0/1/2/4, allocation per call was respectively
+32/96/208/560 bytes before and 32/64/96/160 bytes after (rounded; the counter
+reports GC allocation in blocks). Observed batch times were
+6.88/10.56/28.77/61.36 ms before and 4.23/6.44/9.62/14.89 ms after. These
+single timing samples are not a budget, but show no small-case regression;
+the zero-argument case keeps the same allocation and each nonempty spine
+allocates less. Source and binary: `/tmp/medaka-spine-small/`.
+
+The sibling regression compares allocation at 256 and 1,024 arguments,
+allowing 6x growth plus 4 KiB for 4x input. It failed on the old implementation
+(21,059,744 bytes against an 8,640,832-byte envelope) and passes on the fix.
+Behavior tests cover argument order, nested arguments, zero arguments and
+normalization of links at the outer node, intermediate application and head,
+while preserving linked argument nodes.
+
+This is an implementation defect in a shared representation helper. Its
+contract is decomposition of left-associated application; no language
+semantics, inference rules, acceptance boundaries, context state or levels
+change. A larger typechecker redesign is unnecessary: every existing caller
+gets the corrected complexity through the same helper. The analogous syntax
+helper `tc_mono.tyAppSpine` already uses an accumulator. No adjacent semantic
+defect was found, and there are no newly accepted programs to exercise.
+
+## 2026-11-09: four more linear collectors, with small-case checks
+
+Four additional collectors copied growing lists at each enclosing node:
+
+1. `tc_mono.monoUnboundIds` (and its equivalent `monoTyvarIds` API),
+2. `tc_mono.monoVarCells`,
+3. `tc_mono.monoIndexEffvarIds`,
+4. `ast.patBoundNames`.
+
+Each now threads an output suffix rather than appending subtree results.
+Occurrences, including duplicates, remain in source order. The two identical
+variable-ID APIs share the implementation; they count as one optimization.
+Cells retain identity, qualifiers are transparent, and effect joins still go
+through `rowFlat`. Pattern names still read only the first or-alternative and
+include record puns and aliases. Only traversal and normalization order change:
+siblings are read right-to-left to build the same left-to-right result. The
+normalizers' only mutations are answer-preserving link compression.
+
+The probe constructs left-associated `TApp` spines with variable/effect-row
+leaves and nested `PTuple [previous, variable]` patterns before measurement.
+It consumes the result length during the measured interval. Native binaries
+before and after use the same compiler/emitter; time is min-of-three with
+`GC_INITIAL_HEAP_SIZE=2147483648`. Numbers at 1,024 occurrences:
+
+| Collector | Before bytes | After bytes | Before seconds | After seconds |
+|---|---:|---:|---:|---:|
+| Unbound variable IDs | 21,036,656 | 32,768 | 0.011417 | 0.00002091 |
+| Variable IDs, second API | 21,036,464 | 32,768 | 0.011750 | 0.00001995 |
+| Variable cells | 21,036,352 | 32,768 | 0.011920 | 0.00001843 |
+| Effect index IDs | 21,269,824 | 262,144 | 0.012144 | 0.00012695 |
+| Pattern names | 33,701,696 | 32,768 | 0.017421 | 0.00004318 |
+
+At 256/512/1,024 occurrences, after-allocation is 8/16/32 KiB for
+variable IDs, cells and names; effect IDs use 64/128/256 KiB. Baseline
+allocation grows approximately fourfold at each doubling. Callgrind over
+the entire fixed suite (small and large cases) drops from 6,367,524,087 to
+2,953,119,486 instructions. Recursive clone inclusive counts in Callgrind
+can exceed 100%; the program totals above do not double-count recursion.
+
+The common-case screen runs 100,000 calls each at sizes 0/1/2/4/8, plus
+bare leaves and a closed two-leaf arrow. Empty inputs allocate 0 bytes in
+both versions. Bare variable and pattern leaves allocate 32 bytes in both;
+an effect-row leaf allocates 256 bytes in both. Closed variable/cell walks
+remain allocation-free; the closed effect-ID arrow retains its 64-byte
+`rowFlat` cost. For two occurrences, variable IDs/cells go from 112 to 64
+bytes, effect IDs from 560 to 512, and nested pattern names from 416 to 64.
+Timings for bare leaves and closed arrows remain comparable or improve;
+the sub-millisecond 100,000-call empty cases are too small to establish a
+timing regression. No wall-clock ceilings are added.
+
+Rejected draft: mutually dependent where-local workers allocated helper
+closures on every call, adding 96 bytes for effect IDs and 112 bytes for
+pattern names even on empty inputs. Moving those workers to private module
+functions removes the regression. Permanent tests bound repeated empty/leaf
+allocation as well as scaling, so this draft cannot return unnoticed.
+
+Evidence: `/tmp/medaka-collectors/` contains the unchanged benchmark source,
+the min-of-three driver, `before` and `final` native binaries, JSON samples
+and Callgrind profiles. `after` and `after.json` retain the rejected draft.
+These measurements establish helper complexity and small-case costs, not a
+whole-compiler speedup. The sibling tests construct the same growing input
+families, making the allocation measurements repeatable without the probes.
+
+The four allocation regressions were observed failing on the old code:
+variable IDs 21,028,480 > 8,470,048 bytes; cells 21,043,008 > 8,080,960;
+effect IDs 21,299,936 > 8,562,880; pattern names 33,700,864 > 12,813,088.
+Semantic checks passed before and after. The monotype sibling also checks
+ten model properties with 100 cases each; the new AST sibling is explicitly
+enrolled in `make test`.
+
+Typechecker standing questions: these are implementation defects, not
+architectural gaps or changes to formal typing rules. The desired behavior
+is the existing structural projection, checked independently by the model
+and explicit ordering/identity fixtures. Suffix collection is the shared
+principle across the sites; adjacent identical ID APIs are consolidated
+rather than repaired separately. No inference state, generalization,
+diagnostic, acceptance boundary or downstream program behavior is widened.
+
+Whole-compiler common-case cross-check: a standalone file importing
+`list.sort`, folding tuple-pattern pairs and calling the result, checked with
+fresh binaries in the original and modified worktrees. Callgrind records
+390,298,137 instructions before and 389,453,729 after (0.22% fewer). Both use
+`MEDAKA_STRICT=1` and a pinned 2 GiB GC heap. The native wall-clock samples
+under simultaneous builds were noisier than this difference, so they do not
+establish a speedup or a slowdown. This checks the ordinary front-end path,
+including startup, rather than extrapolating from wide synthetic inputs.

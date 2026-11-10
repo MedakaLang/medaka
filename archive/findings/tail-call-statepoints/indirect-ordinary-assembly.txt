@@ -1,0 +1,66 @@
+
+/var/tmp/medaka-scratch/gc-tailcall-replay/indirect-generic-auto-O2/ordinary.o:	file format elf64-x86-64
+
+Disassembly of section .text:
+
+0000000000000000 <worker>:
+       0: 41 57                        	pushq	%r15
+       2: 41 56                        	pushq	%r14
+       4: 53                           	pushq	%rbx
+       5: 49 89 d7                     	movq	%rdx, %r15
+       8: 49 89 f6                     	movq	%rsi, %r14
+       b: 48 89 fb                     	movq	%rdi, %rbx
+       e: e8 00 00 00 00               	callq	0x13 <worker+0x13>
+      13: 4d 85 f6                     	testq	%r14, %r14
+      16: 74 13                        	je	0x2b <worker+0x2b>
+      18: 49 ff ce                     	decq	%r14
+      1b: 48 89 df                     	movq	%rbx, %rdi
+      1e: 4c 89 f6                     	movq	%r14, %rsi
+      21: 4c 89 fa                     	movq	%r15, %rdx
+      24: 5b                           	popq	%rbx
+      25: 41 5e                        	popq	%r14
+      27: 41 5f                        	popq	%r15
+      29: ff e2                        	jmpq	*%rdx
+      2b: 48 89 d8                     	movq	%rbx, %rax
+      2e: 5b                           	popq	%rbx
+      2f: 41 5e                        	popq	%r14
+      31: 41 5f                        	popq	%r15
+      33: c3                           	retq
+      34: 66 2e 0f 1f 84 00 00 00 00 00	nopw	%cs:(%rax,%rax)
+      3e: 66 90                        	nop
+
+0000000000000040 <entry>:
+      40: 41 57                        	pushq	%r15
+      42: 41 56                        	pushq	%r14
+      44: 53                           	pushq	%rbx
+      45: 49 89 fe                     	movq	%rdi, %r14
+      48: bf 10 00 00 00               	movl	$0x10, %edi
+      4d: e8 00 00 00 00               	callq	0x52 <entry+0x12>
+      52: 48 c7 00 00 00 00 00         	movq	$0x0, (%rax)
+      59: 48 c7 40 08 11 00 00 00      	movq	$0x11, 0x8(%rax)
+      61: 48 89 c7                     	movq	%rax, %rdi
+      64: e8 00 00 00 00               	callq	0x69 <entry+0x29>
+      69: 48 89 c3                     	movq	%rax, %rbx
+      6c: 48 8b 05 00 00 00 00         	movq	(%rip), %rax            # 0x73 <entry+0x33>
+      73: 83 38 00                     	cmpl	$0x0, (%rax)
+      76: 74 1e                        	je	0x96 <entry+0x56>
+      78: bf 10 00 00 00               	movl	$0x10, %edi
+      7d: e8 00 00 00 00               	callq	0x82 <entry+0x42>
+      82: 49 89 c7                     	movq	%rax, %r15
+      85: 48 c7 00 00 00 00 00         	movq	$0x0, (%rax)
+      8c: 48 c7 40 08 03 00 00 00      	movq	$0x3, 0x8(%rax)
+      94: eb 06                        	jmp	0x9c <entry+0x5c>
+      96: 41 bf 03 00 00 00            	movl	$0x3, %r15d
+      9c: e8 00 00 00 00               	callq	0xa1 <entry+0x61>
+      a1: 4c 89 ff                     	movq	%r15, %rdi
+      a4: 4c 89 f6                     	movq	%r14, %rsi
+      a7: 48 89 c2                     	movq	%rax, %rdx
+      aa: ff d0                        	callq	*%rax
+      ac: a8 01                        	testb	$0x1, %al
+      ae: 75 04                        	jne	0xb4 <entry+0x74>
+      b0: 48 8b 40 08                  	movq	0x8(%rax), %rax
+      b4: 48 03 43 08                  	addq	0x8(%rbx), %rax
+      b8: 5b                           	popq	%rbx
+      b9: 41 5e                        	popq	%r14
+      bb: 41 5f                        	popq	%r15
+      bd: c3                           	retq

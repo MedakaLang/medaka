@@ -1,0 +1,6 @@
+{
+  "comparison": "prior precise-gc-pilot ordinary bench vs current ordinary bench",
+  "prior_base": "1365f981bb12488ace6a62dd7659a8cb5f0390e6",
+  "sha256": "9c3e5a821d34b6116fccb16fee996241532e4c5d0255cd1c109da686310ab0c0",
+  "byte_identical": true
+}

@@ -1,0 +1,569 @@
+[
+  {
+    "name": "self-scalar-auto-O2",
+    "mode": "ordinary",
+    "runtime": "boehm",
+    "heap": 0,
+    "depth": 500000,
+    "stack_limit": 262144,
+    "exit": 0,
+    "stats": {
+      "continuations": 0,
+      "allocations": 1,
+      "polls": 500001,
+      "max_stack": 64
+    }
+  },
+  {
+    "name": "self-scalar-auto-O2",
+    "mode": "late",
+    "runtime": "boehm",
+    "heap": 0,
+    "depth": 500000,
+    "stack_limit": 262144,
+    "exit": 0,
+    "stats": {
+      "continuations": 0,
+      "allocations": 1,
+      "polls": 500001,
+      "max_stack": 64
+    }
+  },
+  {
+    "name": "self-scalar-auto-O2",
+    "mode": "late",
+    "runtime": "copy",
+    "heap": 0,
+    "depth": 50000,
+    "stack_limit": 262144,
+    "exit": 0,
+    "stats": {
+      "continuations": 0,
+      "allocations": 1,
+      "collections": 50001,
+      "copied": 1600032,
+      "roots": 50001,
+      "frames": 100002,
+      "polls": 50001,
+      "max_stack": 64
+    }
+  },
+  {
+    "name": "self-scalar-musttail-O2",
+    "mode": "ordinary",
+    "runtime": "boehm",
+    "heap": 0,
+    "depth": 500000,
+    "stack_limit": 262144,
+    "exit": 0,
+    "stats": {
+      "continuations": 0,
+      "allocations": 1,
+      "polls": 500001,
+      "max_stack": 64
+    }
+  },
+  {
+    "name": "self-scalar-musttail-O2",
+    "mode": "late",
+    "runtime": "boehm",
+    "heap": 0,
+    "depth": 500000,
+    "stack_limit": 262144,
+    "exit": 0,
+    "stats": {
+      "continuations": 0,
+      "allocations": 1,
+      "polls": 500001,
+      "max_stack": 64
+    }
+  },
+  {
+    "name": "self-generic-auto-O2",
+    "mode": "ordinary",
+    "runtime": "boehm",
+    "heap": 0,
+    "depth": 500000,
+    "stack_limit": 262144,
+    "exit": 0,
+    "stats": {
+      "continuations": 0,
+      "allocations": 1,
+      "polls": 500001,
+      "max_stack": 64
+    }
+  },
+  {
+    "name": "self-generic-auto-O2",
+    "mode": "ordinary",
+    "runtime": "boehm",
+    "heap": 1,
+    "depth": 500000,
+    "stack_limit": 262144,
+    "exit": 0,
+    "stats": {
+      "continuations": 0,
+      "allocations": 2,
+      "polls": 500001,
+      "max_stack": 64
+    }
+  },
+  {
+    "name": "self-generic-auto-O2",
+    "mode": "late",
+    "runtime": "boehm",
+    "heap": 0,
+    "depth": 500000,
+    "stack_limit": 262144,
+    "exit": 0,
+    "stats": {
+      "continuations": 0,
+      "allocations": 1,
+      "polls": 500001,
+      "max_stack": 80
+    }
+  },
+  {
+    "name": "self-generic-auto-O2",
+    "mode": "late",
+    "runtime": "boehm",
+    "heap": 1,
+    "depth": 500000,
+    "stack_limit": 262144,
+    "exit": 0,
+    "stats": {
+      "continuations": 0,
+      "allocations": 2,
+      "polls": 500001,
+      "max_stack": 80
+    }
+  },
+  {
+    "name": "self-generic-auto-O2",
+    "mode": "late",
+    "runtime": "copy",
+    "heap": 0,
+    "depth": 50000,
+    "stack_limit": 262144,
+    "exit": 0,
+    "stats": {
+      "continuations": 0,
+      "allocations": 1,
+      "collections": 50001,
+      "copied": 1600032,
+      "roots": 200004,
+      "frames": 100002,
+      "polls": 50001,
+      "max_stack": 80
+    }
+  },
+  {
+    "name": "self-generic-auto-O2",
+    "mode": "late",
+    "runtime": "copy",
+    "heap": 1,
+    "depth": 50000,
+    "stack_limit": 262144,
+    "exit": 0,
+    "stats": {
+      "continuations": 0,
+      "allocations": 2,
+      "collections": 50001,
+      "copied": 3200064,
+      "roots": 200004,
+      "frames": 100002,
+      "polls": 50001,
+      "max_stack": 80
+    }
+  },
+  {
+    "name": "self-generic-musttail-O2",
+    "mode": "ordinary",
+    "runtime": "boehm",
+    "heap": 0,
+    "depth": 500000,
+    "stack_limit": 262144,
+    "exit": 0,
+    "stats": {
+      "continuations": 0,
+      "allocations": 1,
+      "polls": 500001,
+      "max_stack": 64
+    }
+  },
+  {
+    "name": "self-generic-musttail-O2",
+    "mode": "ordinary",
+    "runtime": "boehm",
+    "heap": 1,
+    "depth": 500000,
+    "stack_limit": 262144,
+    "exit": 0,
+    "stats": {
+      "continuations": 0,
+      "allocations": 2,
+      "polls": 500001,
+      "max_stack": 64
+    }
+  },
+  {
+    "name": "self-generic-musttail-O2",
+    "mode": "late",
+    "runtime": "boehm",
+    "heap": 0,
+    "depth": 500000,
+    "stack_limit": 262144,
+    "exit": 0,
+    "stats": {
+      "continuations": 0,
+      "allocations": 1,
+      "polls": 500001,
+      "max_stack": 80
+    }
+  },
+  {
+    "name": "self-generic-musttail-O2",
+    "mode": "late",
+    "runtime": "boehm",
+    "heap": 1,
+    "depth": 500000,
+    "stack_limit": 262144,
+    "exit": 0,
+    "stats": {
+      "continuations": 0,
+      "allocations": 2,
+      "polls": 500001,
+      "max_stack": 80
+    }
+  },
+  {
+    "name": "mutual-scalar-auto-O2",
+    "mode": "ordinary",
+    "runtime": "boehm",
+    "heap": 0,
+    "depth": 500000,
+    "stack_limit": 262144,
+    "exit": 0,
+    "stats": {
+      "continuations": 0,
+      "allocations": 1,
+      "polls": 500001,
+      "max_stack": 64
+    }
+  },
+  {
+    "name": "mutual-scalar-auto-O2",
+    "mode": "late",
+    "runtime": "boehm",
+    "heap": 0,
+    "depth": 500000,
+    "stack_limit": 262144,
+    "exit": -11,
+    "stats": {}
+  },
+  {
+    "name": "mutual-scalar-musttail-O2",
+    "mode": "ordinary",
+    "runtime": "boehm",
+    "heap": 0,
+    "depth": 500000,
+    "stack_limit": 262144,
+    "exit": 0,
+    "stats": {
+      "continuations": 0,
+      "allocations": 1,
+      "polls": 500001,
+      "max_stack": 64
+    }
+  },
+  {
+    "name": "mutual-generic-auto-O2",
+    "mode": "ordinary",
+    "runtime": "boehm",
+    "heap": 0,
+    "depth": 500000,
+    "stack_limit": 262144,
+    "exit": 0,
+    "stats": {
+      "continuations": 0,
+      "allocations": 1,
+      "polls": 500001,
+      "max_stack": 64
+    }
+  },
+  {
+    "name": "mutual-generic-auto-O2",
+    "mode": "ordinary",
+    "runtime": "boehm",
+    "heap": 1,
+    "depth": 500000,
+    "stack_limit": 262144,
+    "exit": 0,
+    "stats": {
+      "continuations": 0,
+      "allocations": 2,
+      "polls": 500001,
+      "max_stack": 64
+    }
+  },
+  {
+    "name": "mutual-generic-auto-O2",
+    "mode": "late",
+    "runtime": "boehm",
+    "heap": 0,
+    "depth": 500000,
+    "stack_limit": 262144,
+    "exit": -11,
+    "stats": {}
+  },
+  {
+    "name": "mutual-generic-auto-O2",
+    "mode": "late",
+    "runtime": "boehm",
+    "heap": 1,
+    "depth": 500000,
+    "stack_limit": 262144,
+    "exit": -11,
+    "stats": {}
+  },
+  {
+    "name": "mutual-generic-musttail-O2",
+    "mode": "ordinary",
+    "runtime": "boehm",
+    "heap": 0,
+    "depth": 500000,
+    "stack_limit": 262144,
+    "exit": 0,
+    "stats": {
+      "continuations": 0,
+      "allocations": 1,
+      "polls": 500001,
+      "max_stack": 64
+    }
+  },
+  {
+    "name": "mutual-generic-musttail-O2",
+    "mode": "ordinary",
+    "runtime": "boehm",
+    "heap": 1,
+    "depth": 500000,
+    "stack_limit": 262144,
+    "exit": 0,
+    "stats": {
+      "continuations": 0,
+      "allocations": 2,
+      "polls": 500001,
+      "max_stack": 64
+    }
+  },
+  {
+    "name": "indirect-scalar-auto-O2",
+    "mode": "ordinary",
+    "runtime": "boehm",
+    "heap": 0,
+    "depth": 500000,
+    "stack_limit": 262144,
+    "exit": 0,
+    "stats": {
+      "continuations": 0,
+      "allocations": 1,
+      "polls": 500001,
+      "max_stack": 64
+    }
+  },
+  {
+    "name": "indirect-scalar-auto-O2",
+    "mode": "late",
+    "runtime": "boehm",
+    "heap": 0,
+    "depth": 500000,
+    "stack_limit": 262144,
+    "exit": -11,
+    "stats": {}
+  },
+  {
+    "name": "indirect-scalar-musttail-O2",
+    "mode": "ordinary",
+    "runtime": "boehm",
+    "heap": 0,
+    "depth": 500000,
+    "stack_limit": 262144,
+    "exit": 0,
+    "stats": {
+      "continuations": 0,
+      "allocations": 1,
+      "polls": 500001,
+      "max_stack": 64
+    }
+  },
+  {
+    "name": "indirect-generic-auto-O2",
+    "mode": "ordinary",
+    "runtime": "boehm",
+    "heap": 0,
+    "depth": 500000,
+    "stack_limit": 262144,
+    "exit": 0,
+    "stats": {
+      "continuations": 0,
+      "allocations": 1,
+      "polls": 500001,
+      "max_stack": 64
+    }
+  },
+  {
+    "name": "indirect-generic-auto-O2",
+    "mode": "ordinary",
+    "runtime": "boehm",
+    "heap": 1,
+    "depth": 500000,
+    "stack_limit": 262144,
+    "exit": 0,
+    "stats": {
+      "continuations": 0,
+      "allocations": 2,
+      "polls": 500001,
+      "max_stack": 64
+    }
+  },
+  {
+    "name": "indirect-generic-auto-O2",
+    "mode": "late",
+    "runtime": "boehm",
+    "heap": 0,
+    "depth": 500000,
+    "stack_limit": 262144,
+    "exit": -11,
+    "stats": {}
+  },
+  {
+    "name": "indirect-generic-auto-O2",
+    "mode": "late",
+    "runtime": "boehm",
+    "heap": 1,
+    "depth": 500000,
+    "stack_limit": 262144,
+    "exit": -11,
+    "stats": {}
+  },
+  {
+    "name": "indirect-generic-musttail-O2",
+    "mode": "ordinary",
+    "runtime": "boehm",
+    "heap": 0,
+    "depth": 500000,
+    "stack_limit": 262144,
+    "exit": 0,
+    "stats": {
+      "continuations": 0,
+      "allocations": 1,
+      "polls": 500001,
+      "max_stack": 64
+    }
+  },
+  {
+    "name": "indirect-generic-musttail-O2",
+    "mode": "ordinary",
+    "runtime": "boehm",
+    "heap": 1,
+    "depth": 500000,
+    "stack_limit": 262144,
+    "exit": 0,
+    "stats": {
+      "continuations": 0,
+      "allocations": 2,
+      "polls": 500001,
+      "max_stack": 64
+    }
+  },
+  {
+    "name": "self-scalar-non-tail-O2",
+    "mode": "ordinary",
+    "runtime": "boehm",
+    "heap": 0,
+    "depth": 500000,
+    "stack_limit": 262144,
+    "exit": -11,
+    "stats": {}
+  },
+  {
+    "name": "self-scalar-non-tail-O2",
+    "mode": "late",
+    "runtime": "boehm",
+    "heap": 0,
+    "depth": 500000,
+    "stack_limit": 262144,
+    "exit": -11,
+    "stats": {}
+  },
+  {
+    "name": "self-generic-non-tail-O2",
+    "mode": "ordinary",
+    "runtime": "boehm",
+    "heap": 0,
+    "depth": 500000,
+    "stack_limit": 262144,
+    "exit": -11,
+    "stats": {}
+  },
+  {
+    "name": "self-generic-non-tail-O2",
+    "mode": "ordinary",
+    "runtime": "boehm",
+    "heap": 1,
+    "depth": 500000,
+    "stack_limit": 262144,
+    "exit": -11,
+    "stats": {}
+  },
+  {
+    "name": "self-generic-non-tail-O2",
+    "mode": "late",
+    "runtime": "boehm",
+    "heap": 0,
+    "depth": 500000,
+    "stack_limit": 262144,
+    "exit": -11,
+    "stats": {}
+  },
+  {
+    "name": "self-generic-non-tail-O2",
+    "mode": "late",
+    "runtime": "boehm",
+    "heap": 1,
+    "depth": 500000,
+    "stack_limit": 262144,
+    "exit": -11,
+    "stats": {}
+  },
+  {
+    "name": "self-generic-musttail-verify-only",
+    "mode": "ordinary",
+    "runtime": "boehm",
+    "heap": 0,
+    "depth": 500000,
+    "stack_limit": 262144,
+    "exit": 0,
+    "stats": {
+      "continuations": 0,
+      "allocations": 1,
+      "polls": 500001,
+      "max_stack": 64
+    }
+  },
+  {
+    "name": "self-generic-musttail-verify-only",
+    "mode": "ordinary",
+    "runtime": "boehm",
+    "heap": 1,
+    "depth": 500000,
+    "stack_limit": 262144,
+    "exit": 0,
+    "stats": {
+      "continuations": 0,
+      "allocations": 2,
+      "polls": 500001,
+      "max_stack": 64
+    }
+  }
+]

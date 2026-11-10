@@ -118,7 +118,7 @@ and does not end the wait.
 | 3 | `QUEUE_FAILED` | (`land`) the PR left the queue while OPEN and its own `merge_group` run concluded `failure`/`timed_out`/`startup_failure`; prints the failed jobs |
 | 4 | `HEAD_MOVED` | the head SHA changed; the verdict so far was for the old one |
 | 5 | `CLOSED` | closed without merging |
-| 6 | `STUCK` | a draft (`land`); no checks registered within `--no-checks-grace` (default 600s); every check finished but a required one never reported; or the re-arm budget is spent |
+| 6 | `STUCK` | a draft (`land`); candidate rejected with `invalid_merge_commit` or `stack_out_of_order`; no checks registered within `--no-checks-grace` (default 600s); every check finished but a required one never reported; or the re-arm budget is spent |
 | 7 | `TIMEOUT` | no verdict within `--timeout` (default 5400s for `watch`, 7200s for `land`) |
 | 8 | `NOT_ON_MAIN` | (`land`) merged, but the head is not on `main`: the #1213 push-after-enqueue race |
 | 9 | `ERROR` | ten consecutive failed reads, or bad arguments |
@@ -126,7 +126,14 @@ and does not end the wait.
 **Queue handling in `land`.** It arms auto-merge with `gh pr merge --auto --merge` (exit code
 ignored), then follows the PR:
 - **Queued.** It records `mergeQueueEntry.enqueuedAt`.
-- **Out of the queue while OPEN.** It finds the PR's own run: `merge_group` runs on
+- **Rejected merge candidate.** The PR snapshot includes the latest queue-removal
+  event. An `invalid_merge_commit` or `stack_out_of_order` event since the observed
+  enqueue (or this wait's start if queue membership was missed between polls)
+  stops with `STUCK`, prints the reason and does not re-arm. It compares event IDs
+  with the preceding snapshot: a pre-existing event cannot veto a fresh attempt,
+  even when removal and enqueue share a timestamp. For dependent PRs, let the predecessor
+  actually merge before enqueueing its child.
+- **Otherwise out of the queue while OPEN.** It finds the PR's own run: `merge_group` runs on
   `gh-readonly-queue/main/pr-N-…`, created since that enqueue. Never "the latest merge_group run".
   - Still running: it waits.
   - Failed: `QUEUE_FAILED`.

@@ -647,12 +647,11 @@ emitBoth root sel runtimeDecls userDecls =
   let evTable = elab.erEvidence
   let externFacts =
     factsOfElabSources checkedFfiExternTypeNamesModules outputs elab evTable
-  let (coreD, modules2, evTableM, origins) =
-    mangleUnitsEv evTable coreE modulesE
+  let (coreD, modules2, origins) = mangleUnitsEv coreE modulesE
   let allDecls = coreD ++ flatMap snd modules2
   let cp =
     lowerProgramEmitWith
-      (withSymbolOrigins origins (factsWithEvidence evTableM externFacts))
+      (withSymbolOrigins origins (factsWithEvidence evTable externFacts))
       allDecls
   let _ =
     if wants sel "LLVM" then

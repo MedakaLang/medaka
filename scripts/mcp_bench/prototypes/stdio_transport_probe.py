@@ -181,14 +181,19 @@ def main():
             # The source compiler stays fresh; scratch is deliberately different.
             run(command, root, 'scratch-' + verb + '-' + str(index))
     save('formatted_scratch_pins', sha256={str(p.relative_to(scratch)): digest(p) for p in touched})
-    # The frozen seed does not know the extra catalog rows. Build that bridge
-    # against the original declaration domain before exposing the new externs.
+    # The frozen seed does not know the extra catalog rows. Bootstrap a bridge
+    # emitter against the original declarations before exposing the new externs.
+    # The bridge CLI is never used, so building it would repeat a full compiler
+    # build without contributing to the private emitter or its observations.
     runtime_declarations = scratch / 'stdlib/runtime.mdk'
     private_declarations = runtime_declarations.read_text()
     runtime_declarations.write_text((root / 'stdlib/runtime.mdk').read_text())
-    run(['make', '-C', str(scratch), 'medaka'], scratch, 'bridge-bootstrap', timeout=600)
+    run(['sh', str(scratch / 'test/bootstrap_from_seed.sh'),
+         str(scratch / 'medaka_emitter'), 'tolerant'], scratch, 'bridge-bootstrap', timeout=600)
     runtime_declarations.write_text(private_declarations)
-    run(['make', '-C', str(scratch), 'medaka'], scratch, 'scratch-build', timeout=600)
+    # This CLI only drives the builds below; the emitter and observed target
+    # binaries retain their normal optimization settings.
+    run(['make', '-C', str(scratch), 'CLI_OPT=-O0', 'medaka'], scratch, 'scratch-build', timeout=600)
     save('scratch_toolchain_pins', sha256={p: digest(scratch / p) for p in (
         'medaka', 'medaka_emitter', '.medaka.srcstamp', '.medaka_emitter.srcstamp') if (scratch / p).exists()})
 

@@ -20,7 +20,7 @@ import frontend.exhaust.{
 }
 import frontend.parser.{parse}
 import fs.{fixtureFiles}
-import list.{sort}
+import list.{sort, take}
 import path.{dirname, stem}
 import string.{endsWith, indexOf, lines, trim, unlines}
 import support.util.{joinWith}
@@ -139,6 +139,48 @@ test "the witness for a nested or-pattern names the constructor it leaves out" =
       witnessOf [con "Empty", full (POr [con "Red", con "Green"])],
       witnessOf [full (POr [con "Red", con "Green", con "Blue"])],
     )
+
+test "a wide complete signature finds the missing field of its last constructor" =
+  let names = map (n => "C\{intToString n}") [1..=128]
+  let oracle =
+    buildOracle
+      (parse ("data Wide = " ++ joinWith " | " (map (++ " Bool") names)))
+  let rows =
+    flatMap
+        (c => [[PCon c [con "True"]], [PCon c [con "False"]]])
+        (take 127 names)
+      ++ [[PCon "C128" [con "True"]]]
+  expectEqual
+    (Some ["C128 False"])
+    (map (map renderWitness) (usefulWitness oracle None rows 1))
+
+branchOracle : Oracle
+branchOracle =
+  buildOracle (parse "data Choice = Zebra Bool | Apple Bool | Mango Bool")
+
+test "missing constructors follow declaration order rather than bucket key order" =
+  expectEqual
+    (Some ["Zebra _"])
+    (map
+      (map renderWitness)
+      (usefulWitness branchOracle None [[PCon "Mango" [PWild]]] 1))
+
+test "wildcard rows contribute to every witness branch across multiple columns" =
+  let rows = [
+    [PWild, con "True"],
+    [PCon "Zebra" [PWild], con "False"],
+    [PCon "Apple" [con "True"], con "False"],
+    [PCon "Mango" [PWild], con "False"],
+  ]
+  expectAll [
+    expectEqual
+      (Some ["Apple False", "False"])
+      (map (map renderWitness) (usefulWitness branchOracle None rows 2)),
+    expectNone
+      (map
+        (map renderWitness)
+        (usefulWitness branchOracle None ([PWild, PWild] :: rows) 2)),
+  ]
 
 test "an alternative already covered by an earlier arm is unreachable" =
   let prec = orRows [con "Red"]

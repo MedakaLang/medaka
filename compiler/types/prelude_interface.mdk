@@ -39,7 +39,6 @@ import types.tc_types.{
 -- ── the interface value ─────────────────────────────────────────────────────
 
 public export data PreludeInterface = PreludeInterface {
-  piFunNames : OrdMap Unit,
   piMethodDispatchIdx : List ((IfaceRef, String), Int),
   piDataCtors : List (TabKey, (DataVis, List String, List Variant)),
   piCtorPop : SpellingPop PubScheme,
@@ -125,7 +124,6 @@ freezeInterface : CrossRun ->
   InvocationView ->
   PreludeInterface
 freezeInterface cross run externs core standalone invocation = PreludeInterface {
-  piFunNames = cross.universeFunNamesRef.value,
   piMethodDispatchIdx = cross.universeMethodDispatchIdxByIdRef.value,
   piDataCtors = cross.universeDataCtors.value,
   piCtorPop = spMap freezeScheme cross.universeCtorPop.value,
@@ -193,7 +191,6 @@ thawInterface _ctx pi =
     mbStandaloneSchemes = standaloneRows pi.piStandaloneNames live,
   }
   let cross = CrossRun {
-    universeFunNamesRef = Ref pi.piFunNames,
     universeMethodDispatchIdxByIdRef = Ref pi.piMethodDispatchIdx,
     universeDataCtors = Ref pi.piDataCtors,
     universeCtorPop = Ref (spMap thawScheme pi.piCtorPop),

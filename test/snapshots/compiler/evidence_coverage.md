@@ -220,7 +220,7 @@ exprFaults _ (EMethodRef _) acc = acc
 exprFaults _ (EDictApp _) acc = acc
 exprFaults _ (EVarAt _ _) acc = acc
 exprFaults _ (EVarId _ _) acc = acc
-exprFaults idx (EMethodAt _ _ ev) acc = site idx ev ShapeMethod acc
+exprFaults idx (EMethodAt _ ev) acc = site idx ev ShapeMethod acc
 exprFaults idx (EDictAt _ ev) acc = site idx ev ShapeMany acc
 exprFaults idx (ELoc _ e0) acc = exprFaults idx e0 acc
 exprFaults idx (EDoOrigin _ e0) acc = exprFaults idx e0 acc
@@ -370,7 +370,7 @@ kvsFaults idx ((k, v) :: rest) acc =
 (DFunDef false "exprFaults" (PWild (PCon "EDictApp" PWild) (PVar "acc")) (EVar "acc"))
 (DFunDef false "exprFaults" (PWild (PCon "EVarAt" PWild PWild) (PVar "acc")) (EVar "acc"))
 (DFunDef false "exprFaults" (PWild (PCon "EVarId" PWild PWild) (PVar "acc")) (EVar "acc"))
-(DFunDef false "exprFaults" ((PVar "idx") (PCon "EMethodAt" PWild PWild (PVar "ev")) (PVar "acc")) (EApp (EApp (EApp (EApp (EVar "site") (EVar "idx")) (EVar "ev")) (EVar "ShapeMethod")) (EVar "acc")))
+(DFunDef false "exprFaults" ((PVar "idx") (PCon "EMethodAt" PWild (PVar "ev")) (PVar "acc")) (EApp (EApp (EApp (EApp (EVar "site") (EVar "idx")) (EVar "ev")) (EVar "ShapeMethod")) (EVar "acc")))
 (DFunDef false "exprFaults" ((PVar "idx") (PCon "EDictAt" PWild (PVar "ev")) (PVar "acc")) (EApp (EApp (EApp (EApp (EVar "site") (EVar "idx")) (EVar "ev")) (EVar "ShapeMany")) (EVar "acc")))
 (DFunDef false "exprFaults" ((PVar "idx") (PCon "ELoc" PWild (PVar "e0")) (PVar "acc")) (EApp (EApp (EApp (EVar "exprFaults") (EVar "idx")) (EVar "e0")) (EVar "acc")))
 (DFunDef false "exprFaults" ((PVar "idx") (PCon "EDoOrigin" PWild (PVar "e0")) (PVar "acc")) (EApp (EApp (EApp (EVar "exprFaults") (EVar "idx")) (EVar "e0")) (EVar "acc")))
@@ -493,7 +493,7 @@ kvsFaults idx ((k, v) :: rest) acc =
 (DFunDef false "exprFaults" (PWild (PCon "EDictApp" PWild) (PVar "acc")) (EVar "acc"))
 (DFunDef false "exprFaults" (PWild (PCon "EVarAt" PWild PWild) (PVar "acc")) (EVar "acc"))
 (DFunDef false "exprFaults" (PWild (PCon "EVarId" PWild PWild) (PVar "acc")) (EVar "acc"))
-(DFunDef false "exprFaults" ((PVar "idx") (PCon "EMethodAt" PWild PWild (PVar "ev")) (PVar "acc")) (EApp (EApp (EApp (EApp (EVar "site") (EVar "idx")) (EVar "ev")) (EVar "ShapeMethod")) (EVar "acc")))
+(DFunDef false "exprFaults" ((PVar "idx") (PCon "EMethodAt" PWild (PVar "ev")) (PVar "acc")) (EApp (EApp (EApp (EApp (EVar "site") (EVar "idx")) (EVar "ev")) (EVar "ShapeMethod")) (EVar "acc")))
 (DFunDef false "exprFaults" ((PVar "idx") (PCon "EDictAt" PWild (PVar "ev")) (PVar "acc")) (EApp (EApp (EApp (EApp (EVar "site") (EVar "idx")) (EVar "ev")) (EVar "ShapeMany")) (EVar "acc")))
 (DFunDef false "exprFaults" ((PVar "idx") (PCon "ELoc" PWild (PVar "e0")) (PVar "acc")) (EApp (EApp (EApp (EVar "exprFaults") (EVar "idx")) (EVar "e0")) (EVar "acc")))
 (DFunDef false "exprFaults" ((PVar "idx") (PCon "EDoOrigin" PWild (PVar "e0")) (PVar "acc")) (EApp (EApp (EApp (EVar "exprFaults") (EVar "idx")) (EVar "e0")) (EVar "acc")))

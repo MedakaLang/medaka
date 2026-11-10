@@ -266,6 +266,8 @@ such a consumer, copy the decls it receives. (#2325)
 ## Bookkeeping
 
 Open perf work: `gh issue list --label "ws:perf" --state open`.
-Measured log **including every dead end** (read the dead ends): `compiler/PERF-RESULTS.md`.
+Measured reports **including dead ends**: [filing guide](../archive/perf/README.md).
+Search new reports and the historical log:
+`rg -n -g '*.md' '<topic>' archive/perf compiler/PERF-RESULTS.md`.
 Ranked hot paths, and which ones are **structural** and not fixable by tuning:
 `archive/design/PERF-SCOPE.md`.

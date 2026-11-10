@@ -55,6 +55,7 @@ effectRoots : Mono -> Map Int Unit -> Map Int Unit
 effectRowCells : EffRow -> Map Int (Ref Effvar) -> Map Int (Ref Effvar)
 effectRowRoots : EffRow -> Map Int Unit -> Map Int Unit
 effvarIdOf : (String, Ref Effvar) -> Int
+effvarIdsOnto : List (Ref Effvar) -> List Int -> List Int
 effvarLevel : Ref Effvar -> Int
 entryHeadMatches : Ty -> List Ty -> List Mono -> Bool
 exactReturnRequestOfGoal : Obligation -> Option MethodReturnRequest
@@ -110,6 +111,7 @@ monoHasArrow : Mono -> Bool
 monoHasArrowInSlot : Mono -> Bool
 monoHeadIsDecl : Mono -> Bool
 monoIndexEffvarIds : Mono -> List Int
+monoIndexEffvarIdsOnto : Mono -> List Int -> List Int
 monoIsApp : Mono -> Bool
 monoIsBool : Mono -> Bool
 monoIsTyvarId : Mono -> Int -> Bool
@@ -152,6 +154,7 @@ rowMintedBefore : Int -> EffRow -> Bool
 rowOfMembers : GraphCtx -> List Atom -> List (Ref Effvar) -> EffRow
 rowSame : EffRow -> EffRow -> Bool
 rowTailId : EffRow -> List Int
+rowTailIdsOnto : EffRow -> List Int -> List Int
 sameRootId : Int -> Mono -> Bool
 schemeAuthIds : Scheme -> List Int
 schemeBodyOf : Scheme -> Mono
