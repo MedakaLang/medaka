@@ -1,7 +1,10 @@
 # META
-source_lines=14657
+source_lines=14520
 stages=DESUGAR,MARK
 # SOURCE
+import backend.native_call_plan.{
+  NativeArgument(..), NativeResult(..), nativeCall
+}
 import backend.package_identity.{IdentityPlan(..), IdentityDefect, packSite}
 import backend.runtime_layout.{
   abiVersion, ctorTagShift, reservedTypeBase, closureCodeSlot,
@@ -1972,30 +1975,6 @@ emitStrExtern : Emit ->
   String ->
   List CExpr ->
   (String, LTy)
-emitStrExtern e env "intToString" args = match emitArgs e env args
-  [a] =>
-    let r = freshReg e
-    emit e (rtLine e r "i64" "mdk_int_to_string" (i64Ops [a]))
-    (r, LTStr)
-  _ => panic "llvm: intToString takes exactly one argument"
-emitStrExtern e env "stringConcat" args = match emitArgs e env args
-  [a] =>
-    let r = freshReg e
-    emit e (rtLine e r "i64" "mdk_string_concat" (i64Ops [a]))
-    (r, LTStr)
-  _ => panic "llvm: stringConcat takes one argument"
-emitStrExtern e env "stringReverse" args = match emitArgs e env args
-  [a] =>
-    let r = freshReg e
-    emit e (rtLine e r "i64" "mdk_string_reverse" (i64Ops [a]))
-    (r, LTStr)
-  _ => panic "llvm: stringReverse takes one argument"
-emitStrExtern e env "stringJoin" args = match emitArgs e env args
-  [sep, parts] =>
-    let r = freshReg e
-    emit e (rtLine e r "i64" "mdk_string_join" (i64Ops [sep, parts]))
-    (r, LTStr)
-  _ => panic "llvm: stringJoin takes two arguments"
 emitStrExtern e env "stringLength" args = match emitArgs e env args
   [a] =>
     let p = freshReg e
@@ -2017,61 +1996,10 @@ emitStrExtern e env "stringByteLength" args = match emitArgs e env args
     emit e "  \{n} = load i64, ptr \{bp}"
     (tagInt e n, LTInt)
   _ => panic "llvm: stringByteLength takes one argument"
-emitStrExtern e env "stringStartsWith" args = match emitArgs e env args
-  [p, s] =>
-    let r = freshReg e
-    emit e (rtLine e r "i64" "mdk_string_starts_with" (i64Ops [p, s]))
-    (tagInt e r, LTBool)
-  _ => panic "llvm: stringStartsWith takes two arguments"
-emitStrExtern e env "stringEndsWith" args = match emitArgs e env args
-  [p, s] =>
-    let r = freshReg e
-    emit e (rtLine e r "i64" "mdk_string_ends_with" (i64Ops [p, s]))
-    (tagInt e r, LTBool)
-  _ => panic "llvm: stringEndsWith takes two arguments"
-emitStrExtern e env "stringCountOccurrences" args = match emitArgs e env args
-  [n, h] =>
-    let r = freshReg e
-    emit e (rtLine e r "i64" "mdk_string_count_occurrences" (i64Ops [n, h]))
-    (tagInt e r, LTInt)
-  _ => panic "llvm: stringCountOccurrences takes two arguments"
--- INTRINSIC: load cp_count@16, tag it
-
-emitStrExtern e _ name _ = gapE e ("unsupported string extern " ++ name)
+emitStrExtern e env name args = emitPlannedNative e env name args
 
 -- numeric conversion externs.
 -- intToFloat / floatToInt are INTRINSIC: inline sitofp / fptosi + box/untag.
--- floatToString is a LEAF: delegates to mdk_float_to_string (mirrors mdk_print_float's
--- %.12g+dot logic but returns a mdk_str_lit box instead of printf-ing).
--- libm one-arg Float -> Float externs (native/LLVM only).  Each emits a
--- direct `call double @mdk_<name>(double x)`, unbox in / rebox out.
-isMathUnary : String -> Bool
-isMathUnary name = contains name [
-  "sqrt",
-  "cbrt",
-  "exp",
-  "log",
-  "log2",
-  "log10",
-  "sin",
-  "cos",
-  "tan",
-  "asin",
-  "acos",
-  "atan",
-  "sinh",
-  "cosh",
-  "tanh",
-  "floor",
-  "ceil",
-  "round",
-  "trunc",
-]
-
--- libm two-arg Float -> Float -> Float externs (native/LLVM only).
-isMathBinary : String -> Bool
-isMathBinary name = contains name ["pow", "atan2", "hypot"]
-
 emitNumExtern : Emit ->
   OrdMap (String, LTy) ->
   String ->
@@ -2114,82 +2042,47 @@ emitNumExtern e env "floatToInt" args = match emitArgs e env args
     emit e "  \{rlo} = select i1 \{lo}, i64 -4611686018427387904, i64 \{rhi}"
     (tagInt e rlo, LTInt)
   _ => panic "llvm: floatToInt takes exactly one argument"
-emitNumExtern e env "floatToString" args = match emitArgs e env args
-  [a] =>
-    let d = unboxFloat e a
-    let r = freshReg e
-    emit e (rtLine e r "i64" "mdk_float_to_string" [("double", d)])
-    (r, LTStr)
-  _ => panic "llvm: floatToString takes exactly one argument"
-emitNumExtern e env "floatToFixed" args = match emitArgs e env args
-  [n, a] =>
-    let k = untagInt e n
-    let d = unboxFloat e a
-    let r = freshReg e
-    emit e (rtLine e r "i64" "mdk_float_to_fixed" [("i64", k), ("double", d)])
-    (r, LTStr)
-  _ => panic "llvm: floatToFixed takes exactly two arguments"
-emitNumExtern e env "intBitsToFloat" args = match emitArgs e env args
-  [a] =>
-    let i = untagInt e a
-    let r = freshReg e
-    emit e (rtLine e r "i64" "mdk_int_bits_to_float" (i64Ops [i]))
-    (r, LTFloat)
-  _ => panic "llvm: intBitsToFloat takes one argument"
-emitNumExtern e env "bytesToFloat64" args = match emitArgs e env args
-  [arr, off] =>
-    let oi = untagInt e off
-    let r = freshReg e
-    emit e (rtLine e r "i64" "mdk_bytes_to_float64" (i64Ops [arr, oi]))
-    (r, LTFloat)
-  _ => panic "llvm: bytesToFloat64 takes two arguments"
--- floatToBytes64 d — encode a Float as 8 big-endian IEEE 754 bytes → Array Int.
--- The Float is unboxed to `double` then passed to mdk_float_to_bytes64; the result
--- is a freshly-allocated Array cell (LTCon, a heap-pointer word).
-emitNumExtern e env "floatToBytes64" args = match emitArgs e env args
-  [a] =>
-    let d = unboxFloat e a
-    let r = freshReg e
-    emit e (rtLine e r "i64" "mdk_float_to_bytes64" [("double", d)])
-    (r, LTCon)
-  _ => panic "llvm: floatToBytes64 takes one argument"
--- floatRem a b = fmod(a, b); both operands unbox to double, result reboxes.
--- Same value as the inline `frem` the `Float % Float` operator emits.
-emitNumExtern e env "floatRem" args = match emitArgs e env args
-  [a, b] =>
-    let da = unboxFloat e a
-    let db = unboxFloat e b
-    let r = freshReg e
-    emit
-      e
-      (rtLine e r "double" "mdk_float_rem" [("double", da), ("double", db)])
-    (boxFloat e r, LTFloat)
-  _ => panic "llvm: floatRem takes two arguments"
--- libm one-arg math externs: unbox one double, call mdk_<name>, rebox.
-emitNumExtern e env name args
-  | isMathUnary name = match emitArgs e env args
-    [a] =>
-      let d = unboxFloat e a
-      let r = freshReg e
-      emit e (rtLine e r "double" ("mdk_" ++ name) [("double", d)])
-      (boxFloat e r, LTFloat)
-    _ => panic "llvm: unary math extern takes one argument"
--- libm two-arg math externs: unbox two doubles, call mdk_<name>, rebox.
-emitNumExtern e env name args
-  | isMathBinary name = match emitArgs e env args
-    [a, b] =>
-      let da = unboxFloat e a
-      let db = unboxFloat e b
-      let r = freshReg e
-      emit
-        e
-        (rtLine e r "double" ("mdk_" ++ name) [
-          ("double", da),
-          ("double", db),
-        ])
-      (boxFloat e r, LTFloat)
-    _ => panic "llvm: binary math extern takes two arguments"
-emitNumExtern e _ name _ = gapE e ("unsupported numeric extern " ++ name)
+emitNumExtern e env name args = emitPlannedNative e env name args
+
+plannedArgument : Emit -> (NativeArgument, String) -> (String, String)
+plannedArgument _ (PassWord | StringList, value) = ("i64", value)
+plannedArgument e (UntagInt, value) = ("i64", untagInt e value)
+plannedArgument e (UnboxFloat, value) = ("double", unboxFloat e value)
+
+emitPlannedNative : Emit ->
+  OrdMap (String, LTy) ->
+  String ->
+  List CExpr ->
+  (String, LTy)
+emitPlannedNative e env name args = match nativeCall name
+  Err fault => gapE e (display fault)
+  Ok None => gapE e ("missing native call plan for " ++ name)
+  Ok (Some plan) =>
+    if lengthS args /= plan.shape.loweredCoreArity then
+      gapE e ("native call arity mismatch for " ++ name)
+    else
+      let arguments =
+        map (plannedArgument e) (zip plan.arguments (emitArgs e env args))
+      let ty =
+        option LTCon (value => value) (fieldNameToLTy plan.shape.resultHead)
+      match plan.result
+        ReturnUnit =>
+          emit e (rtLine e "" "void" plan.symbol arguments)
+          ("1", LTUnit)
+        ReturnWord | TagInt | BoxFloat =>
+          let result = freshReg e
+          emit
+            e
+            (rtLine
+              e
+              result
+              (if plan.result == BoxFloat then "double" else "i64")
+              plan.symbol
+              arguments)
+          match plan.result
+            TagInt => (tagInt e result, ty)
+            BoxFloat => (boxFloat e result, LTFloat)
+            _ => (result, ty)
 
 -- IO-output externs.
 -- putStr/putStrLn write to stdout; ePutStr/ePutStrLn write to stderr.
@@ -2351,37 +2244,7 @@ emitArrLeafExtern : Emit ->
   String ->
   List CExpr ->
   (String, LTy)
-emitArrLeafExtern e env "arrayMake" args = match emitArgs e env args
-  [n, x] =>
-    let r = freshReg e
-    emit e (rtLine e r "i64" "mdk_array_make" (i64Ops [n, x]))
-    (r, LTCon)
-  _ => panic "llvm: arrayMake takes two arguments"
-emitArrLeafExtern e env "arrayCopy" args = match emitArgs e env args
-  [a] =>
-    let r = freshReg e
-    emit e (rtLine e r "i64" "mdk_array_copy" (i64Ops [a]))
-    (r, LTCon)
-  _ => panic "llvm: arrayCopy takes one argument"
-emitArrLeafExtern e env "arrayFromList" args = match emitArgs e env args
-  [l] =>
-    let r = freshReg e
-    emit e (rtLine e r "i64" "mdk_array_from_list" (i64Ops [l]))
-    (r, LTCon)
-  _ => panic "llvm: arrayFromList takes one argument"
-emitArrLeafExtern e env "arrayBlit" args = match emitArgs e env args
-  [src, so, dst, dof, len] =>
-    emit
-      e
-      (rtLine e "" "void" "mdk_array_blit" (i64Ops [src, so, dst, dof, len]))
-    ("1", LTUnit)
-  _ => panic "llvm: arrayBlit takes five arguments"
-emitArrLeafExtern e env "arrayFill" args = match emitArgs e env args
-  [x, arr] =>
-    emit e (rtLine e "" "void" "mdk_array_fill" (i64Ops [x, arr]))
-    ("1", LTUnit)
-  _ => panic "llvm: arrayFill takes two arguments"
-emitArrLeafExtern e _ name _ = gapE e ("unsupported array leaf extern " ++ name)
+emitArrLeafExtern e env name args = emitPlannedNative e env name args
 
 -- byte-block leaf externs (the `ByteBlock` builtin).
 -- C helpers in runtime/medaka_rt.c; byte-block cell = [i64 tag | i64 count |
@@ -14661,6 +14524,7 @@ runtimeName : Emit -> String -> String
 runtimeName e symbol = optionOr "" (externRuntimeKey e.externFacts symbol)
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
+(DUse false (UseGroup ("backend" "native_call_plan") ((mem "NativeArgument" true) (mem "NativeResult" true) (mem "nativeCall" false))))
 (DUse false (UseGroup ("backend" "package_identity") ((mem "IdentityPlan" true) (mem "IdentityDefect" false) (mem "packSite" false))))
 (DUse false (UseGroup ("backend" "runtime_layout") ((mem "abiVersion" false) (mem "ctorTagShift" false) (mem "reservedTypeBase" false) (mem "closureCodeSlot" false) (mem "closureCaptureStart" false))))
 (DUse false (UseGroup ("ir" "constructor_facts") ((mem "ConstructorFacts" false) (mem "declaredCtorArity" false) (mem "declaredCtorOwner" false) (mem "declaredCtorOrdinal" false))))
@@ -15031,32 +14895,19 @@ runtimeName e symbol = optionOr "" (externRuntimeKey e.externFacts symbol)
 (DTypeSig false "hexDigit" (TyFun (TyCon "Int") (TyCon "String")))
 (DFunDef false "hexDigit" ((PVar "d")) (EIf (EBinOp "<" (EVar "d") (ELit (LInt 10))) (EApp (EVar "intToString") (EVar "d")) (EIf (EBinOp "==" (EVar "d") (ELit (LInt 10))) (ELit (LString "A")) (EIf (EBinOp "==" (EVar "d") (ELit (LInt 11))) (ELit (LString "B")) (EIf (EBinOp "==" (EVar "d") (ELit (LInt 12))) (ELit (LString "C")) (EIf (EBinOp "==" (EVar "d") (ELit (LInt 13))) (ELit (LString "D")) (EIf (EBinOp "==" (EVar "d") (ELit (LInt 14))) (ELit (LString "E")) (EIf (EVar "otherwise") (ELit (LString "F")) (EApp (EVar "__fallthrough__") (ELit LUnit))))))))))
 (DTypeSig false "emitStrExtern" (TyFun (TyCon "Emit") (TyFun (TyApp (TyCon "OrdMap") (TyTuple (TyCon "String") (TyCon "LTy"))) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "CExpr")) (TyTuple (TyCon "String") (TyCon "LTy")))))))
-(DFunDef false "emitStrExtern" ((PVar "e") (PVar "env") (PLit (LString "intToString")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "a")) () (EBlock (DoLet false false (PVar "r") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "r")) (ELit (LString "i64"))) (ELit (LString "mdk_int_to_string"))) (EApp (EVar "i64Ops") (EListLit (EVar "a")))))) (DoExpr (ETuple (EVar "r") (EVar "LTStr"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: intToString takes exactly one argument"))))))
-(DFunDef false "emitStrExtern" ((PVar "e") (PVar "env") (PLit (LString "stringConcat")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "a")) () (EBlock (DoLet false false (PVar "r") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "r")) (ELit (LString "i64"))) (ELit (LString "mdk_string_concat"))) (EApp (EVar "i64Ops") (EListLit (EVar "a")))))) (DoExpr (ETuple (EVar "r") (EVar "LTStr"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: stringConcat takes one argument"))))))
-(DFunDef false "emitStrExtern" ((PVar "e") (PVar "env") (PLit (LString "stringReverse")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "a")) () (EBlock (DoLet false false (PVar "r") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "r")) (ELit (LString "i64"))) (ELit (LString "mdk_string_reverse"))) (EApp (EVar "i64Ops") (EListLit (EVar "a")))))) (DoExpr (ETuple (EVar "r") (EVar "LTStr"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: stringReverse takes one argument"))))))
-(DFunDef false "emitStrExtern" ((PVar "e") (PVar "env") (PLit (LString "stringJoin")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "sep") (PVar "parts")) () (EBlock (DoLet false false (PVar "r") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "r")) (ELit (LString "i64"))) (ELit (LString "mdk_string_join"))) (EApp (EVar "i64Ops") (EListLit (EVar "sep") (EVar "parts")))))) (DoExpr (ETuple (EVar "r") (EVar "LTStr"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: stringJoin takes two arguments"))))))
 (DFunDef false "emitStrExtern" ((PVar "e") (PVar "env") (PLit (LString "stringLength")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "a")) () (EBlock (DoLet false false (PVar "p") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "  ")) (EApp (EVar "$core.display") (EVar "p"))) (ELit (LString " = inttoptr i64 "))) (EApp (EVar "$core.display") (EVar "a"))) (ELit (LString " to ptr"))))) (DoLet false false (PVar "cpp") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "  ")) (EApp (EVar "$core.display") (EVar "cpp"))) (ELit (LString " = getelementptr i8, ptr "))) (EApp (EVar "$core.display") (EVar "p"))) (ELit (LString ", i64 16"))))) (DoLet false false (PVar "n") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "  ")) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString " = load i64, ptr "))) (EApp (EVar "$core.display") (EVar "cpp"))) (ELit (LString ""))))) (DoExpr (ETuple (EApp (EApp (EVar "tagInt") (EVar "e")) (EVar "n")) (EVar "LTInt"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: stringLength takes one argument"))))))
 (DFunDef false "emitStrExtern" ((PVar "e") (PVar "env") (PLit (LString "stringByteLength")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "a")) () (EBlock (DoLet false false (PVar "p") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "  ")) (EApp (EVar "$core.display") (EVar "p"))) (ELit (LString " = inttoptr i64 "))) (EApp (EVar "$core.display") (EVar "a"))) (ELit (LString " to ptr"))))) (DoLet false false (PVar "bp") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "  ")) (EApp (EVar "$core.display") (EVar "bp"))) (ELit (LString " = getelementptr i8, ptr "))) (EApp (EVar "$core.display") (EVar "p"))) (ELit (LString ", i64 8"))))) (DoLet false false (PVar "n") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "  ")) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString " = load i64, ptr "))) (EApp (EVar "$core.display") (EVar "bp"))) (ELit (LString ""))))) (DoExpr (ETuple (EApp (EApp (EVar "tagInt") (EVar "e")) (EVar "n")) (EVar "LTInt"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: stringByteLength takes one argument"))))))
-(DFunDef false "emitStrExtern" ((PVar "e") (PVar "env") (PLit (LString "stringStartsWith")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "p") (PVar "s")) () (EBlock (DoLet false false (PVar "r") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "r")) (ELit (LString "i64"))) (ELit (LString "mdk_string_starts_with"))) (EApp (EVar "i64Ops") (EListLit (EVar "p") (EVar "s")))))) (DoExpr (ETuple (EApp (EApp (EVar "tagInt") (EVar "e")) (EVar "r")) (EVar "LTBool"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: stringStartsWith takes two arguments"))))))
-(DFunDef false "emitStrExtern" ((PVar "e") (PVar "env") (PLit (LString "stringEndsWith")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "p") (PVar "s")) () (EBlock (DoLet false false (PVar "r") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "r")) (ELit (LString "i64"))) (ELit (LString "mdk_string_ends_with"))) (EApp (EVar "i64Ops") (EListLit (EVar "p") (EVar "s")))))) (DoExpr (ETuple (EApp (EApp (EVar "tagInt") (EVar "e")) (EVar "r")) (EVar "LTBool"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: stringEndsWith takes two arguments"))))))
-(DFunDef false "emitStrExtern" ((PVar "e") (PVar "env") (PLit (LString "stringCountOccurrences")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "n") (PVar "h")) () (EBlock (DoLet false false (PVar "r") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "r")) (ELit (LString "i64"))) (ELit (LString "mdk_string_count_occurrences"))) (EApp (EVar "i64Ops") (EListLit (EVar "n") (EVar "h")))))) (DoExpr (ETuple (EApp (EApp (EVar "tagInt") (EVar "e")) (EVar "r")) (EVar "LTInt"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: stringCountOccurrences takes two arguments"))))))
-(DFunDef false "emitStrExtern" ((PVar "e") PWild (PVar "name") PWild) (EApp (EApp (EVar "gapE") (EVar "e")) (EBinOp "++" (ELit (LString "unsupported string extern ")) (EVar "name"))))
-(DTypeSig false "isMathUnary" (TyFun (TyCon "String") (TyCon "Bool")))
-(DFunDef false "isMathUnary" ((PVar "name")) (EApp (EApp (EVar "contains") (EVar "name")) (EListLit (ELit (LString "sqrt")) (ELit (LString "cbrt")) (ELit (LString "exp")) (ELit (LString "log")) (ELit (LString "log2")) (ELit (LString "log10")) (ELit (LString "sin")) (ELit (LString "cos")) (ELit (LString "tan")) (ELit (LString "asin")) (ELit (LString "acos")) (ELit (LString "atan")) (ELit (LString "sinh")) (ELit (LString "cosh")) (ELit (LString "tanh")) (ELit (LString "floor")) (ELit (LString "ceil")) (ELit (LString "round")) (ELit (LString "trunc")))))
-(DTypeSig false "isMathBinary" (TyFun (TyCon "String") (TyCon "Bool")))
-(DFunDef false "isMathBinary" ((PVar "name")) (EApp (EApp (EVar "contains") (EVar "name")) (EListLit (ELit (LString "pow")) (ELit (LString "atan2")) (ELit (LString "hypot")))))
+(DFunDef false "emitStrExtern" ((PVar "e") (PVar "env") (PVar "name") (PVar "args")) (EApp (EApp (EApp (EApp (EVar "emitPlannedNative") (EVar "e")) (EVar "env")) (EVar "name")) (EVar "args")))
 (DTypeSig false "emitNumExtern" (TyFun (TyCon "Emit") (TyFun (TyApp (TyCon "OrdMap") (TyTuple (TyCon "String") (TyCon "LTy"))) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "CExpr")) (TyTuple (TyCon "String") (TyCon "LTy")))))))
 (DFunDef false "emitNumExtern" ((PVar "e") (PVar "env") (PLit (LString "intToFloat")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "a")) () (EBlock (DoLet false false (PVar "i") (EApp (EApp (EVar "untagInt") (EVar "e")) (EVar "a"))) (DoLet false false (PVar "r") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "  ")) (EApp (EVar "$core.display") (EVar "r"))) (ELit (LString " = sitofp i64 "))) (EApp (EVar "$core.display") (EVar "i"))) (ELit (LString " to double"))))) (DoExpr (ETuple (EApp (EApp (EVar "boxFloat") (EVar "e")) (EVar "r")) (EVar "LTFloat"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: intToFloat takes exactly one argument"))))))
 (DFunDef false "emitNumExtern" ((PVar "e") (PVar "env") (PLit (LString "floatToInt")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "a")) () (EBlock (DoLet false false (PVar "d") (EApp (EApp (EVar "unboxFloat") (EVar "e")) (EVar "a"))) (DoLet false false (PVar "r") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "r")) (ELit (LString "i64"))) (ELit (LString "llvm.fptosi.sat.i64.f64"))) (EListLit (ETuple (ELit (LString "double")) (EVar "d")))))) (DoLet false false (PVar "hi") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "  ")) (EApp (EVar "$core.display") (EVar "hi"))) (ELit (LString " = icmp sgt i64 "))) (EApp (EVar "$core.display") (EVar "r"))) (ELit (LString ", 4611686018427387903"))))) (DoLet false false (PVar "rhi") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "  ")) (EApp (EVar "$core.display") (EVar "rhi"))) (ELit (LString " = select i1 "))) (EApp (EVar "$core.display") (EVar "hi"))) (ELit (LString ", i64 4611686018427387903, i64 "))) (EApp (EVar "$core.display") (EVar "r"))) (ELit (LString ""))))) (DoLet false false (PVar "lo") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "  ")) (EApp (EVar "$core.display") (EVar "lo"))) (ELit (LString " = icmp slt i64 "))) (EApp (EVar "$core.display") (EVar "rhi"))) (ELit (LString ", -4611686018427387904"))))) (DoLet false false (PVar "rlo") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "  ")) (EApp (EVar "$core.display") (EVar "rlo"))) (ELit (LString " = select i1 "))) (EApp (EVar "$core.display") (EVar "lo"))) (ELit (LString ", i64 -4611686018427387904, i64 "))) (EApp (EVar "$core.display") (EVar "rhi"))) (ELit (LString ""))))) (DoExpr (ETuple (EApp (EApp (EVar "tagInt") (EVar "e")) (EVar "rlo")) (EVar "LTInt"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: floatToInt takes exactly one argument"))))))
-(DFunDef false "emitNumExtern" ((PVar "e") (PVar "env") (PLit (LString "floatToString")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "a")) () (EBlock (DoLet false false (PVar "d") (EApp (EApp (EVar "unboxFloat") (EVar "e")) (EVar "a"))) (DoLet false false (PVar "r") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "r")) (ELit (LString "i64"))) (ELit (LString "mdk_float_to_string"))) (EListLit (ETuple (ELit (LString "double")) (EVar "d")))))) (DoExpr (ETuple (EVar "r") (EVar "LTStr"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: floatToString takes exactly one argument"))))))
-(DFunDef false "emitNumExtern" ((PVar "e") (PVar "env") (PLit (LString "floatToFixed")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "n") (PVar "a")) () (EBlock (DoLet false false (PVar "k") (EApp (EApp (EVar "untagInt") (EVar "e")) (EVar "n"))) (DoLet false false (PVar "d") (EApp (EApp (EVar "unboxFloat") (EVar "e")) (EVar "a"))) (DoLet false false (PVar "r") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "r")) (ELit (LString "i64"))) (ELit (LString "mdk_float_to_fixed"))) (EListLit (ETuple (ELit (LString "i64")) (EVar "k")) (ETuple (ELit (LString "double")) (EVar "d")))))) (DoExpr (ETuple (EVar "r") (EVar "LTStr"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: floatToFixed takes exactly two arguments"))))))
-(DFunDef false "emitNumExtern" ((PVar "e") (PVar "env") (PLit (LString "intBitsToFloat")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "a")) () (EBlock (DoLet false false (PVar "i") (EApp (EApp (EVar "untagInt") (EVar "e")) (EVar "a"))) (DoLet false false (PVar "r") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "r")) (ELit (LString "i64"))) (ELit (LString "mdk_int_bits_to_float"))) (EApp (EVar "i64Ops") (EListLit (EVar "i")))))) (DoExpr (ETuple (EVar "r") (EVar "LTFloat"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: intBitsToFloat takes one argument"))))))
-(DFunDef false "emitNumExtern" ((PVar "e") (PVar "env") (PLit (LString "bytesToFloat64")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "arr") (PVar "off")) () (EBlock (DoLet false false (PVar "oi") (EApp (EApp (EVar "untagInt") (EVar "e")) (EVar "off"))) (DoLet false false (PVar "r") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "r")) (ELit (LString "i64"))) (ELit (LString "mdk_bytes_to_float64"))) (EApp (EVar "i64Ops") (EListLit (EVar "arr") (EVar "oi")))))) (DoExpr (ETuple (EVar "r") (EVar "LTFloat"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: bytesToFloat64 takes two arguments"))))))
-(DFunDef false "emitNumExtern" ((PVar "e") (PVar "env") (PLit (LString "floatToBytes64")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "a")) () (EBlock (DoLet false false (PVar "d") (EApp (EApp (EVar "unboxFloat") (EVar "e")) (EVar "a"))) (DoLet false false (PVar "r") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "r")) (ELit (LString "i64"))) (ELit (LString "mdk_float_to_bytes64"))) (EListLit (ETuple (ELit (LString "double")) (EVar "d")))))) (DoExpr (ETuple (EVar "r") (EVar "LTCon"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: floatToBytes64 takes one argument"))))))
-(DFunDef false "emitNumExtern" ((PVar "e") (PVar "env") (PLit (LString "floatRem")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "a") (PVar "b")) () (EBlock (DoLet false false (PVar "da") (EApp (EApp (EVar "unboxFloat") (EVar "e")) (EVar "a"))) (DoLet false false (PVar "db") (EApp (EApp (EVar "unboxFloat") (EVar "e")) (EVar "b"))) (DoLet false false (PVar "r") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "r")) (ELit (LString "double"))) (ELit (LString "mdk_float_rem"))) (EListLit (ETuple (ELit (LString "double")) (EVar "da")) (ETuple (ELit (LString "double")) (EVar "db")))))) (DoExpr (ETuple (EApp (EApp (EVar "boxFloat") (EVar "e")) (EVar "r")) (EVar "LTFloat"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: floatRem takes two arguments"))))))
-(DFunDef false "emitNumExtern" ((PVar "e") (PVar "env") (PVar "name") (PVar "args")) (EIf (EApp (EVar "isMathUnary") (EVar "name")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "a")) () (EBlock (DoLet false false (PVar "d") (EApp (EApp (EVar "unboxFloat") (EVar "e")) (EVar "a"))) (DoLet false false (PVar "r") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "r")) (ELit (LString "double"))) (EBinOp "++" (ELit (LString "mdk_")) (EVar "name"))) (EListLit (ETuple (ELit (LString "double")) (EVar "d")))))) (DoExpr (ETuple (EApp (EApp (EVar "boxFloat") (EVar "e")) (EVar "r")) (EVar "LTFloat"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: unary math extern takes one argument"))))) (EApp (EVar "__fallthrough__") (ELit LUnit))))
-(DFunDef false "emitNumExtern" ((PVar "e") (PVar "env") (PVar "name") (PVar "args")) (EIf (EApp (EVar "isMathBinary") (EVar "name")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "a") (PVar "b")) () (EBlock (DoLet false false (PVar "da") (EApp (EApp (EVar "unboxFloat") (EVar "e")) (EVar "a"))) (DoLet false false (PVar "db") (EApp (EApp (EVar "unboxFloat") (EVar "e")) (EVar "b"))) (DoLet false false (PVar "r") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "r")) (ELit (LString "double"))) (EBinOp "++" (ELit (LString "mdk_")) (EVar "name"))) (EListLit (ETuple (ELit (LString "double")) (EVar "da")) (ETuple (ELit (LString "double")) (EVar "db")))))) (DoExpr (ETuple (EApp (EApp (EVar "boxFloat") (EVar "e")) (EVar "r")) (EVar "LTFloat"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: binary math extern takes two arguments"))))) (EApp (EVar "__fallthrough__") (ELit LUnit))))
-(DFunDef false "emitNumExtern" ((PVar "e") PWild (PVar "name") PWild) (EApp (EApp (EVar "gapE") (EVar "e")) (EBinOp "++" (ELit (LString "unsupported numeric extern ")) (EVar "name"))))
+(DFunDef false "emitNumExtern" ((PVar "e") (PVar "env") (PVar "name") (PVar "args")) (EApp (EApp (EApp (EApp (EVar "emitPlannedNative") (EVar "e")) (EVar "env")) (EVar "name")) (EVar "args")))
+(DTypeSig false "plannedArgument" (TyFun (TyCon "Emit") (TyFun (TyTuple (TyCon "NativeArgument") (TyCon "String")) (TyTuple (TyCon "String") (TyCon "String")))))
+(DFunDef false "plannedArgument" (PWild (PTuple (POr (PCon "PassWord") (PCon "StringList")) (PVar "value"))) (ETuple (ELit (LString "i64")) (EVar "value")))
+(DFunDef false "plannedArgument" ((PVar "e") (PTuple (PCon "UntagInt") (PVar "value"))) (ETuple (ELit (LString "i64")) (EApp (EApp (EVar "untagInt") (EVar "e")) (EVar "value"))))
+(DFunDef false "plannedArgument" ((PVar "e") (PTuple (PCon "UnboxFloat") (PVar "value"))) (ETuple (ELit (LString "double")) (EApp (EApp (EVar "unboxFloat") (EVar "e")) (EVar "value"))))
+(DTypeSig false "emitPlannedNative" (TyFun (TyCon "Emit") (TyFun (TyApp (TyCon "OrdMap") (TyTuple (TyCon "String") (TyCon "LTy"))) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "CExpr")) (TyTuple (TyCon "String") (TyCon "LTy")))))))
+(DFunDef false "emitPlannedNative" ((PVar "e") (PVar "env") (PVar "name") (PVar "args")) (EMatch (EApp (EVar "nativeCall") (EVar "name")) (arm (PCon "Err" (PVar "fault")) () (EApp (EApp (EVar "gapE") (EVar "e")) (EApp (EVar "display") (EVar "fault")))) (arm (PCon "Ok" (PCon "None")) () (EApp (EApp (EVar "gapE") (EVar "e")) (EBinOp "++" (ELit (LString "missing native call plan for ")) (EVar "name")))) (arm (PCon "Ok" (PCon "Some" (PVar "plan"))) () (EIf (EBinOp "/=" (EApp (EVar "lengthS") (EVar "args")) (EFieldAccess (EFieldAccess (EVar "plan") "shape") "loweredCoreArity")) (EApp (EApp (EVar "gapE") (EVar "e")) (EBinOp "++" (ELit (LString "native call arity mismatch for ")) (EVar "name"))) (EBlock (DoLet false false (PVar "arguments") (EApp (EApp (EVar "map") (EApp (EVar "plannedArgument") (EVar "e"))) (EApp (EApp (EVar "zip") (EFieldAccess (EVar "plan") "arguments")) (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args"))))) (DoLet false false (PVar "ty") (EApp (EApp (EApp (EVar "option") (EVar "LTCon")) (ELam ((PVar "value")) (EVar "value"))) (EApp (EVar "fieldNameToLTy") (EFieldAccess (EFieldAccess (EVar "plan") "shape") "resultHead")))) (DoExpr (EMatch (EFieldAccess (EVar "plan") "result") (arm (PCon "ReturnUnit") () (EBlock (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (ELit (LString ""))) (ELit (LString "void"))) (EFieldAccess (EVar "plan") "symbol")) (EVar "arguments")))) (DoExpr (ETuple (ELit (LString "1")) (EVar "LTUnit"))))) (arm (POr (PCon "ReturnWord") (PCon "TagInt") (PCon "BoxFloat")) () (EBlock (DoLet false false (PVar "result") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "result")) (EIf (EBinOp "==" (EFieldAccess (EVar "plan") "result") (EVar "BoxFloat")) (ELit (LString "double")) (ELit (LString "i64")))) (EFieldAccess (EVar "plan") "symbol")) (EVar "arguments")))) (DoExpr (EMatch (EFieldAccess (EVar "plan") "result") (arm (PCon "TagInt") () (ETuple (EApp (EApp (EVar "tagInt") (EVar "e")) (EVar "result")) (EVar "ty"))) (arm (PCon "BoxFloat") () (ETuple (EApp (EApp (EVar "boxFloat") (EVar "e")) (EVar "result")) (EVar "LTFloat"))) (arm PWild () (ETuple (EVar "result") (EVar "ty"))))))))))))))
 (DTypeSig false "emitIoExtern" (TyFun (TyCon "Emit") (TyFun (TyApp (TyCon "OrdMap") (TyTuple (TyCon "String") (TyCon "LTy"))) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "CExpr")) (TyTuple (TyCon "String") (TyCon "LTy")))))))
 (DFunDef false "emitIoExtern" ((PVar "e") (PVar "env") (PLit (LString "putStr")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "s")) () (EBlock (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (ELit (LString ""))) (ELit (LString "void"))) (ELit (LString "mdk_putstr"))) (EApp (EVar "i64Ops") (EListLit (EVar "s")))))) (DoExpr (ETuple (ELit (LString "1")) (EVar "LTUnit"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: putStr takes exactly one argument"))))))
 (DFunDef false "emitIoExtern" ((PVar "e") (PVar "env") (PLit (LString "putStrLn")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "s")) () (EBlock (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (ELit (LString ""))) (ELit (LString "void"))) (ELit (LString "mdk_putstrln"))) (EApp (EVar "i64Ops") (EListLit (EVar "s")))))) (DoExpr (ETuple (ELit (LString "1")) (EVar "LTUnit"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: putStrLn takes exactly one argument"))))))
@@ -15077,12 +14928,7 @@ runtimeName e symbol = optionOr "" (externRuntimeKey e.externFacts symbol)
 (DFunDef false "emitArrIntrinsic" ((PVar "e") (PVar "env") (PLit (LString "arraySetUnsafe")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "i") (PVar "x") (PVar "arr")) () (EBlock (DoLet false false (PVar "idx_raw") (EApp (EApp (EVar "untagInt") (EVar "e")) (EVar "i"))) (DoExpr (EApp (EApp (EApp (EApp (EVar "storeFieldDyn") (EVar "e")) (EVar "arr")) (EVar "idx_raw")) (EVar "x"))) (DoExpr (ETuple (ELit (LString "1")) (EVar "LTUnit"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: arraySetUnsafe takes three arguments"))))))
 (DFunDef false "emitArrIntrinsic" ((PVar "e") PWild (PVar "name") PWild) (EApp (EApp (EVar "gapE") (EVar "e")) (EBinOp "++" (ELit (LString "unsupported array intrinsic ")) (EVar "name"))))
 (DTypeSig false "emitArrLeafExtern" (TyFun (TyCon "Emit") (TyFun (TyApp (TyCon "OrdMap") (TyTuple (TyCon "String") (TyCon "LTy"))) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "CExpr")) (TyTuple (TyCon "String") (TyCon "LTy")))))))
-(DFunDef false "emitArrLeafExtern" ((PVar "e") (PVar "env") (PLit (LString "arrayMake")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "n") (PVar "x")) () (EBlock (DoLet false false (PVar "r") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "r")) (ELit (LString "i64"))) (ELit (LString "mdk_array_make"))) (EApp (EVar "i64Ops") (EListLit (EVar "n") (EVar "x")))))) (DoExpr (ETuple (EVar "r") (EVar "LTCon"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: arrayMake takes two arguments"))))))
-(DFunDef false "emitArrLeafExtern" ((PVar "e") (PVar "env") (PLit (LString "arrayCopy")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "a")) () (EBlock (DoLet false false (PVar "r") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "r")) (ELit (LString "i64"))) (ELit (LString "mdk_array_copy"))) (EApp (EVar "i64Ops") (EListLit (EVar "a")))))) (DoExpr (ETuple (EVar "r") (EVar "LTCon"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: arrayCopy takes one argument"))))))
-(DFunDef false "emitArrLeafExtern" ((PVar "e") (PVar "env") (PLit (LString "arrayFromList")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "l")) () (EBlock (DoLet false false (PVar "r") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "r")) (ELit (LString "i64"))) (ELit (LString "mdk_array_from_list"))) (EApp (EVar "i64Ops") (EListLit (EVar "l")))))) (DoExpr (ETuple (EVar "r") (EVar "LTCon"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: arrayFromList takes one argument"))))))
-(DFunDef false "emitArrLeafExtern" ((PVar "e") (PVar "env") (PLit (LString "arrayBlit")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "src") (PVar "so") (PVar "dst") (PVar "dof") (PVar "len")) () (EBlock (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (ELit (LString ""))) (ELit (LString "void"))) (ELit (LString "mdk_array_blit"))) (EApp (EVar "i64Ops") (EListLit (EVar "src") (EVar "so") (EVar "dst") (EVar "dof") (EVar "len")))))) (DoExpr (ETuple (ELit (LString "1")) (EVar "LTUnit"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: arrayBlit takes five arguments"))))))
-(DFunDef false "emitArrLeafExtern" ((PVar "e") (PVar "env") (PLit (LString "arrayFill")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "x") (PVar "arr")) () (EBlock (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (ELit (LString ""))) (ELit (LString "void"))) (ELit (LString "mdk_array_fill"))) (EApp (EVar "i64Ops") (EListLit (EVar "x") (EVar "arr")))))) (DoExpr (ETuple (ELit (LString "1")) (EVar "LTUnit"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: arrayFill takes two arguments"))))))
-(DFunDef false "emitArrLeafExtern" ((PVar "e") PWild (PVar "name") PWild) (EApp (EApp (EVar "gapE") (EVar "e")) (EBinOp "++" (ELit (LString "unsupported array leaf extern ")) (EVar "name"))))
+(DFunDef false "emitArrLeafExtern" ((PVar "e") (PVar "env") (PVar "name") (PVar "args")) (EApp (EApp (EApp (EApp (EVar "emitPlannedNative") (EVar "e")) (EVar "env")) (EVar "name")) (EVar "args")))
 (DTypeSig false "emitByteBlockExtern" (TyFun (TyCon "Emit") (TyFun (TyApp (TyCon "OrdMap") (TyTuple (TyCon "String") (TyCon "LTy"))) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "CExpr")) (TyTuple (TyCon "String") (TyCon "LTy")))))))
 (DFunDef false "emitByteBlockExtern" ((PVar "e") (PVar "env") (PLit (LString "byteBlockMake")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "n")) () (EBlock (DoLet false false (PVar "r") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "r")) (ELit (LString "i64"))) (ELit (LString "mdk_byteblock_make"))) (EApp (EVar "i64Ops") (EListLit (EVar "n")))))) (DoExpr (ETuple (EVar "r") (EVar "LTCon"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: byteBlockMake takes one argument"))))))
 (DFunDef false "emitByteBlockExtern" ((PVar "e") (PVar "env") (PLit (LString "byteBlockLength")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "bb")) () (EBlock (DoLet false false (PVar "r") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "r")) (ELit (LString "i64"))) (ELit (LString "mdk_byteblock_length"))) (EApp (EVar "i64Ops") (EListLit (EVar "bb")))))) (DoExpr (ETuple (EVar "r") (EVar "LTInt"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: byteBlockLength takes one argument"))))))
@@ -17151,6 +16997,7 @@ runtimeName e symbol = optionOr "" (externRuntimeKey e.externFacts symbol)
 (DFunDef false "runtimeName" ((PVar "e") (PVar "symbol")) (EApp (EApp (EVar "optionOr") (ELit (LString ""))) (EApp (EApp (EVar "externRuntimeKey") (EFieldAccess (EVar "e") "externFacts")) (EVar "symbol"))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
+(DUse false (UseGroup ("backend" "native_call_plan") ((mem "NativeArgument" true) (mem "NativeResult" true) (mem "nativeCall" false))))
 (DUse false (UseGroup ("backend" "package_identity") ((mem "IdentityPlan" true) (mem "IdentityDefect" false) (mem "packSite" false))))
 (DUse false (UseGroup ("backend" "runtime_layout") ((mem "abiVersion" false) (mem "ctorTagShift" false) (mem "reservedTypeBase" false) (mem "closureCodeSlot" false) (mem "closureCaptureStart" false))))
 (DUse false (UseGroup ("ir" "constructor_facts") ((mem "ConstructorFacts" false) (mem "declaredCtorArity" false) (mem "declaredCtorOwner" false) (mem "declaredCtorOrdinal" false))))
@@ -17521,32 +17368,19 @@ runtimeName e symbol = optionOr "" (externRuntimeKey e.externFacts symbol)
 (DTypeSig false "hexDigit" (TyFun (TyCon "Int") (TyCon "String")))
 (DFunDef false "hexDigit" ((PVar "d")) (EIf (EBinOp "<" (EVar "d") (ELit (LInt 10))) (EApp (EVar "intToString") (EVar "d")) (EIf (EBinOp "==" (EVar "d") (ELit (LInt 10))) (ELit (LString "A")) (EIf (EBinOp "==" (EVar "d") (ELit (LInt 11))) (ELit (LString "B")) (EIf (EBinOp "==" (EVar "d") (ELit (LInt 12))) (ELit (LString "C")) (EIf (EBinOp "==" (EVar "d") (ELit (LInt 13))) (ELit (LString "D")) (EIf (EBinOp "==" (EVar "d") (ELit (LInt 14))) (ELit (LString "E")) (EIf (EVar "otherwise") (ELit (LString "F")) (EApp (EVar "__fallthrough__") (ELit LUnit))))))))))
 (DTypeSig false "emitStrExtern" (TyFun (TyCon "Emit") (TyFun (TyApp (TyCon "OrdMap") (TyTuple (TyCon "String") (TyCon "LTy"))) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "CExpr")) (TyTuple (TyCon "String") (TyCon "LTy")))))))
-(DFunDef false "emitStrExtern" ((PVar "e") (PVar "env") (PLit (LString "intToString")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "a")) () (EBlock (DoLet false false (PVar "r") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "r")) (ELit (LString "i64"))) (ELit (LString "mdk_int_to_string"))) (EApp (EVar "i64Ops") (EListLit (EVar "a")))))) (DoExpr (ETuple (EVar "r") (EVar "LTStr"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: intToString takes exactly one argument"))))))
-(DFunDef false "emitStrExtern" ((PVar "e") (PVar "env") (PLit (LString "stringConcat")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "a")) () (EBlock (DoLet false false (PVar "r") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "r")) (ELit (LString "i64"))) (ELit (LString "mdk_string_concat"))) (EApp (EVar "i64Ops") (EListLit (EVar "a")))))) (DoExpr (ETuple (EVar "r") (EVar "LTStr"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: stringConcat takes one argument"))))))
-(DFunDef false "emitStrExtern" ((PVar "e") (PVar "env") (PLit (LString "stringReverse")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "a")) () (EBlock (DoLet false false (PVar "r") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "r")) (ELit (LString "i64"))) (ELit (LString "mdk_string_reverse"))) (EApp (EVar "i64Ops") (EListLit (EVar "a")))))) (DoExpr (ETuple (EVar "r") (EVar "LTStr"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: stringReverse takes one argument"))))))
-(DFunDef false "emitStrExtern" ((PVar "e") (PVar "env") (PLit (LString "stringJoin")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "sep") (PVar "parts")) () (EBlock (DoLet false false (PVar "r") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "r")) (ELit (LString "i64"))) (ELit (LString "mdk_string_join"))) (EApp (EVar "i64Ops") (EListLit (EVar "sep") (EVar "parts")))))) (DoExpr (ETuple (EVar "r") (EVar "LTStr"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: stringJoin takes two arguments"))))))
 (DFunDef false "emitStrExtern" ((PVar "e") (PVar "env") (PLit (LString "stringLength")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "a")) () (EBlock (DoLet false false (PVar "p") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "  ")) (EApp (EVar "$core.display") (EVar "p"))) (ELit (LString " = inttoptr i64 "))) (EApp (EVar "$core.display") (EVar "a"))) (ELit (LString " to ptr"))))) (DoLet false false (PVar "cpp") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "  ")) (EApp (EVar "$core.display") (EVar "cpp"))) (ELit (LString " = getelementptr i8, ptr "))) (EApp (EVar "$core.display") (EVar "p"))) (ELit (LString ", i64 16"))))) (DoLet false false (PVar "n") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "  ")) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString " = load i64, ptr "))) (EApp (EVar "$core.display") (EVar "cpp"))) (ELit (LString ""))))) (DoExpr (ETuple (EApp (EApp (EVar "tagInt") (EVar "e")) (EVar "n")) (EVar "LTInt"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: stringLength takes one argument"))))))
 (DFunDef false "emitStrExtern" ((PVar "e") (PVar "env") (PLit (LString "stringByteLength")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "a")) () (EBlock (DoLet false false (PVar "p") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "  ")) (EApp (EVar "$core.display") (EVar "p"))) (ELit (LString " = inttoptr i64 "))) (EApp (EVar "$core.display") (EVar "a"))) (ELit (LString " to ptr"))))) (DoLet false false (PVar "bp") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "  ")) (EApp (EVar "$core.display") (EVar "bp"))) (ELit (LString " = getelementptr i8, ptr "))) (EApp (EVar "$core.display") (EVar "p"))) (ELit (LString ", i64 8"))))) (DoLet false false (PVar "n") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "  ")) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString " = load i64, ptr "))) (EApp (EVar "$core.display") (EVar "bp"))) (ELit (LString ""))))) (DoExpr (ETuple (EApp (EApp (EVar "tagInt") (EVar "e")) (EVar "n")) (EVar "LTInt"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: stringByteLength takes one argument"))))))
-(DFunDef false "emitStrExtern" ((PVar "e") (PVar "env") (PLit (LString "stringStartsWith")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "p") (PVar "s")) () (EBlock (DoLet false false (PVar "r") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "r")) (ELit (LString "i64"))) (ELit (LString "mdk_string_starts_with"))) (EApp (EVar "i64Ops") (EListLit (EVar "p") (EVar "s")))))) (DoExpr (ETuple (EApp (EApp (EVar "tagInt") (EVar "e")) (EVar "r")) (EVar "LTBool"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: stringStartsWith takes two arguments"))))))
-(DFunDef false "emitStrExtern" ((PVar "e") (PVar "env") (PLit (LString "stringEndsWith")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "p") (PVar "s")) () (EBlock (DoLet false false (PVar "r") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "r")) (ELit (LString "i64"))) (ELit (LString "mdk_string_ends_with"))) (EApp (EVar "i64Ops") (EListLit (EVar "p") (EVar "s")))))) (DoExpr (ETuple (EApp (EApp (EVar "tagInt") (EVar "e")) (EVar "r")) (EVar "LTBool"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: stringEndsWith takes two arguments"))))))
-(DFunDef false "emitStrExtern" ((PVar "e") (PVar "env") (PLit (LString "stringCountOccurrences")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "n") (PVar "h")) () (EBlock (DoLet false false (PVar "r") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "r")) (ELit (LString "i64"))) (ELit (LString "mdk_string_count_occurrences"))) (EApp (EVar "i64Ops") (EListLit (EVar "n") (EVar "h")))))) (DoExpr (ETuple (EApp (EApp (EVar "tagInt") (EVar "e")) (EVar "r")) (EVar "LTInt"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: stringCountOccurrences takes two arguments"))))))
-(DFunDef false "emitStrExtern" ((PVar "e") PWild (PVar "name") PWild) (EApp (EApp (EVar "gapE") (EVar "e")) (EBinOp "++" (ELit (LString "unsupported string extern ")) (EVar "name"))))
-(DTypeSig false "isMathUnary" (TyFun (TyCon "String") (TyCon "Bool")))
-(DFunDef false "isMathUnary" ((PVar "name")) (EApp (EApp (EVar "contains") (EVar "name")) (EListLit (ELit (LString "sqrt")) (ELit (LString "cbrt")) (ELit (LString "exp")) (ELit (LString "log")) (ELit (LString "log2")) (ELit (LString "log10")) (ELit (LString "sin")) (ELit (LString "cos")) (ELit (LString "tan")) (ELit (LString "asin")) (ELit (LString "acos")) (ELit (LString "atan")) (ELit (LString "sinh")) (ELit (LString "cosh")) (ELit (LString "tanh")) (ELit (LString "floor")) (ELit (LString "ceil")) (ELit (LString "round")) (ELit (LString "trunc")))))
-(DTypeSig false "isMathBinary" (TyFun (TyCon "String") (TyCon "Bool")))
-(DFunDef false "isMathBinary" ((PVar "name")) (EApp (EApp (EVar "contains") (EVar "name")) (EListLit (ELit (LString "pow")) (ELit (LString "atan2")) (ELit (LString "hypot")))))
+(DFunDef false "emitStrExtern" ((PVar "e") (PVar "env") (PVar "name") (PVar "args")) (EApp (EApp (EApp (EApp (EVar "emitPlannedNative") (EVar "e")) (EVar "env")) (EVar "name")) (EVar "args")))
 (DTypeSig false "emitNumExtern" (TyFun (TyCon "Emit") (TyFun (TyApp (TyCon "OrdMap") (TyTuple (TyCon "String") (TyCon "LTy"))) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "CExpr")) (TyTuple (TyCon "String") (TyCon "LTy")))))))
 (DFunDef false "emitNumExtern" ((PVar "e") (PVar "env") (PLit (LString "intToFloat")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "a")) () (EBlock (DoLet false false (PVar "i") (EApp (EApp (EVar "untagInt") (EVar "e")) (EVar "a"))) (DoLet false false (PVar "r") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "  ")) (EApp (EVar "$core.display") (EVar "r"))) (ELit (LString " = sitofp i64 "))) (EApp (EVar "$core.display") (EVar "i"))) (ELit (LString " to double"))))) (DoExpr (ETuple (EApp (EApp (EVar "boxFloat") (EVar "e")) (EVar "r")) (EVar "LTFloat"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: intToFloat takes exactly one argument"))))))
 (DFunDef false "emitNumExtern" ((PVar "e") (PVar "env") (PLit (LString "floatToInt")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "a")) () (EBlock (DoLet false false (PVar "d") (EApp (EApp (EVar "unboxFloat") (EVar "e")) (EVar "a"))) (DoLet false false (PVar "r") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "r")) (ELit (LString "i64"))) (ELit (LString "llvm.fptosi.sat.i64.f64"))) (EListLit (ETuple (ELit (LString "double")) (EVar "d")))))) (DoLet false false (PVar "hi") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "  ")) (EApp (EVar "$core.display") (EVar "hi"))) (ELit (LString " = icmp sgt i64 "))) (EApp (EVar "$core.display") (EVar "r"))) (ELit (LString ", 4611686018427387903"))))) (DoLet false false (PVar "rhi") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "  ")) (EApp (EVar "$core.display") (EVar "rhi"))) (ELit (LString " = select i1 "))) (EApp (EVar "$core.display") (EVar "hi"))) (ELit (LString ", i64 4611686018427387903, i64 "))) (EApp (EVar "$core.display") (EVar "r"))) (ELit (LString ""))))) (DoLet false false (PVar "lo") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "  ")) (EApp (EVar "$core.display") (EVar "lo"))) (ELit (LString " = icmp slt i64 "))) (EApp (EVar "$core.display") (EVar "rhi"))) (ELit (LString ", -4611686018427387904"))))) (DoLet false false (PVar "rlo") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "  ")) (EApp (EVar "$core.display") (EVar "rlo"))) (ELit (LString " = select i1 "))) (EApp (EVar "$core.display") (EVar "lo"))) (ELit (LString ", i64 -4611686018427387904, i64 "))) (EApp (EVar "$core.display") (EVar "rhi"))) (ELit (LString ""))))) (DoExpr (ETuple (EApp (EApp (EVar "tagInt") (EVar "e")) (EVar "rlo")) (EVar "LTInt"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: floatToInt takes exactly one argument"))))))
-(DFunDef false "emitNumExtern" ((PVar "e") (PVar "env") (PLit (LString "floatToString")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "a")) () (EBlock (DoLet false false (PVar "d") (EApp (EApp (EVar "unboxFloat") (EVar "e")) (EVar "a"))) (DoLet false false (PVar "r") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "r")) (ELit (LString "i64"))) (ELit (LString "mdk_float_to_string"))) (EListLit (ETuple (ELit (LString "double")) (EVar "d")))))) (DoExpr (ETuple (EVar "r") (EVar "LTStr"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: floatToString takes exactly one argument"))))))
-(DFunDef false "emitNumExtern" ((PVar "e") (PVar "env") (PLit (LString "floatToFixed")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "n") (PVar "a")) () (EBlock (DoLet false false (PVar "k") (EApp (EApp (EVar "untagInt") (EVar "e")) (EVar "n"))) (DoLet false false (PVar "d") (EApp (EApp (EVar "unboxFloat") (EVar "e")) (EVar "a"))) (DoLet false false (PVar "r") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "r")) (ELit (LString "i64"))) (ELit (LString "mdk_float_to_fixed"))) (EListLit (ETuple (ELit (LString "i64")) (EVar "k")) (ETuple (ELit (LString "double")) (EVar "d")))))) (DoExpr (ETuple (EVar "r") (EVar "LTStr"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: floatToFixed takes exactly two arguments"))))))
-(DFunDef false "emitNumExtern" ((PVar "e") (PVar "env") (PLit (LString "intBitsToFloat")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "a")) () (EBlock (DoLet false false (PVar "i") (EApp (EApp (EVar "untagInt") (EVar "e")) (EVar "a"))) (DoLet false false (PVar "r") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "r")) (ELit (LString "i64"))) (ELit (LString "mdk_int_bits_to_float"))) (EApp (EVar "i64Ops") (EListLit (EVar "i")))))) (DoExpr (ETuple (EVar "r") (EVar "LTFloat"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: intBitsToFloat takes one argument"))))))
-(DFunDef false "emitNumExtern" ((PVar "e") (PVar "env") (PLit (LString "bytesToFloat64")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "arr") (PVar "off")) () (EBlock (DoLet false false (PVar "oi") (EApp (EApp (EVar "untagInt") (EVar "e")) (EVar "off"))) (DoLet false false (PVar "r") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "r")) (ELit (LString "i64"))) (ELit (LString "mdk_bytes_to_float64"))) (EApp (EVar "i64Ops") (EListLit (EVar "arr") (EVar "oi")))))) (DoExpr (ETuple (EVar "r") (EVar "LTFloat"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: bytesToFloat64 takes two arguments"))))))
-(DFunDef false "emitNumExtern" ((PVar "e") (PVar "env") (PLit (LString "floatToBytes64")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "a")) () (EBlock (DoLet false false (PVar "d") (EApp (EApp (EVar "unboxFloat") (EVar "e")) (EVar "a"))) (DoLet false false (PVar "r") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "r")) (ELit (LString "i64"))) (ELit (LString "mdk_float_to_bytes64"))) (EListLit (ETuple (ELit (LString "double")) (EVar "d")))))) (DoExpr (ETuple (EVar "r") (EVar "LTCon"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: floatToBytes64 takes one argument"))))))
-(DFunDef false "emitNumExtern" ((PVar "e") (PVar "env") (PLit (LString "floatRem")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "a") (PVar "b")) () (EBlock (DoLet false false (PVar "da") (EApp (EApp (EVar "unboxFloat") (EVar "e")) (EVar "a"))) (DoLet false false (PVar "db") (EApp (EApp (EVar "unboxFloat") (EVar "e")) (EVar "b"))) (DoLet false false (PVar "r") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "r")) (ELit (LString "double"))) (ELit (LString "mdk_float_rem"))) (EListLit (ETuple (ELit (LString "double")) (EVar "da")) (ETuple (ELit (LString "double")) (EVar "db")))))) (DoExpr (ETuple (EApp (EApp (EVar "boxFloat") (EVar "e")) (EVar "r")) (EVar "LTFloat"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: floatRem takes two arguments"))))))
-(DFunDef false "emitNumExtern" ((PVar "e") (PVar "env") (PVar "name") (PVar "args")) (EIf (EApp (EVar "isMathUnary") (EVar "name")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "a")) () (EBlock (DoLet false false (PVar "d") (EApp (EApp (EVar "unboxFloat") (EVar "e")) (EVar "a"))) (DoLet false false (PVar "r") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "r")) (ELit (LString "double"))) (EBinOp "++" (ELit (LString "mdk_")) (EVar "name"))) (EListLit (ETuple (ELit (LString "double")) (EVar "d")))))) (DoExpr (ETuple (EApp (EApp (EVar "boxFloat") (EVar "e")) (EVar "r")) (EVar "LTFloat"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: unary math extern takes one argument"))))) (EApp (EVar "__fallthrough__") (ELit LUnit))))
-(DFunDef false "emitNumExtern" ((PVar "e") (PVar "env") (PVar "name") (PVar "args")) (EIf (EApp (EVar "isMathBinary") (EVar "name")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "a") (PVar "b")) () (EBlock (DoLet false false (PVar "da") (EApp (EApp (EVar "unboxFloat") (EVar "e")) (EVar "a"))) (DoLet false false (PVar "db") (EApp (EApp (EVar "unboxFloat") (EVar "e")) (EVar "b"))) (DoLet false false (PVar "r") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "r")) (ELit (LString "double"))) (EBinOp "++" (ELit (LString "mdk_")) (EVar "name"))) (EListLit (ETuple (ELit (LString "double")) (EVar "da")) (ETuple (ELit (LString "double")) (EVar "db")))))) (DoExpr (ETuple (EApp (EApp (EVar "boxFloat") (EVar "e")) (EVar "r")) (EVar "LTFloat"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: binary math extern takes two arguments"))))) (EApp (EVar "__fallthrough__") (ELit LUnit))))
-(DFunDef false "emitNumExtern" ((PVar "e") PWild (PVar "name") PWild) (EApp (EApp (EVar "gapE") (EVar "e")) (EBinOp "++" (ELit (LString "unsupported numeric extern ")) (EVar "name"))))
+(DFunDef false "emitNumExtern" ((PVar "e") (PVar "env") (PVar "name") (PVar "args")) (EApp (EApp (EApp (EApp (EVar "emitPlannedNative") (EVar "e")) (EVar "env")) (EVar "name")) (EVar "args")))
+(DTypeSig false "plannedArgument" (TyFun (TyCon "Emit") (TyFun (TyTuple (TyCon "NativeArgument") (TyCon "String")) (TyTuple (TyCon "String") (TyCon "String")))))
+(DFunDef false "plannedArgument" (PWild (PTuple (POr (PCon "PassWord") (PCon "StringList")) (PVar "value"))) (ETuple (ELit (LString "i64")) (EVar "value")))
+(DFunDef false "plannedArgument" ((PVar "e") (PTuple (PCon "UntagInt") (PVar "value"))) (ETuple (ELit (LString "i64")) (EApp (EApp (EVar "untagInt") (EVar "e")) (EVar "value"))))
+(DFunDef false "plannedArgument" ((PVar "e") (PTuple (PCon "UnboxFloat") (PVar "value"))) (ETuple (ELit (LString "double")) (EApp (EApp (EVar "unboxFloat") (EVar "e")) (EVar "value"))))
+(DTypeSig false "emitPlannedNative" (TyFun (TyCon "Emit") (TyFun (TyApp (TyCon "OrdMap") (TyTuple (TyCon "String") (TyCon "LTy"))) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "CExpr")) (TyTuple (TyCon "String") (TyCon "LTy")))))))
+(DFunDef false "emitPlannedNative" ((PVar "e") (PVar "env") (PVar "name") (PVar "args")) (EMatch (EApp (EVar "nativeCall") (EVar "name")) (arm (PCon "Err" (PVar "fault")) () (EApp (EApp (EVar "gapE") (EVar "e")) (EApp (EMethodRef "display") (EVar "fault")))) (arm (PCon "Ok" (PCon "None")) () (EApp (EApp (EVar "gapE") (EVar "e")) (EBinOp "++" (ELit (LString "missing native call plan for ")) (EVar "name")))) (arm (PCon "Ok" (PCon "Some" (PVar "plan"))) () (EIf (EBinOp "/=" (EApp (EVar "lengthS") (EVar "args")) (EFieldAccess (EFieldAccess (EVar "plan") "shape") "loweredCoreArity")) (EApp (EApp (EVar "gapE") (EVar "e")) (EBinOp "++" (ELit (LString "native call arity mismatch for ")) (EVar "name"))) (EBlock (DoLet false false (PVar "arguments") (EApp (EApp (EMethodRef "map") (EApp (EVar "plannedArgument") (EVar "e"))) (EApp (EApp (EVar "zip") (EFieldAccess (EVar "plan") "arguments")) (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args"))))) (DoLet false false (PVar "ty") (EApp (EApp (EApp (EVar "option") (EVar "LTCon")) (ELam ((PVar "value")) (EVar "value"))) (EApp (EVar "fieldNameToLTy") (EFieldAccess (EFieldAccess (EVar "plan") "shape") "resultHead")))) (DoExpr (EMatch (EFieldAccess (EVar "plan") "result") (arm (PCon "ReturnUnit") () (EBlock (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (ELit (LString ""))) (ELit (LString "void"))) (EFieldAccess (EVar "plan") "symbol")) (EVar "arguments")))) (DoExpr (ETuple (ELit (LString "1")) (EVar "LTUnit"))))) (arm (POr (PCon "ReturnWord") (PCon "TagInt") (PCon "BoxFloat")) () (EBlock (DoLet false false (PVar "result") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "result")) (EIf (EBinOp "==" (EFieldAccess (EVar "plan") "result") (EVar "BoxFloat")) (ELit (LString "double")) (ELit (LString "i64")))) (EFieldAccess (EVar "plan") "symbol")) (EVar "arguments")))) (DoExpr (EMatch (EFieldAccess (EVar "plan") "result") (arm (PCon "TagInt") () (ETuple (EApp (EApp (EVar "tagInt") (EVar "e")) (EVar "result")) (EVar "ty"))) (arm (PCon "BoxFloat") () (ETuple (EApp (EApp (EVar "boxFloat") (EVar "e")) (EVar "result")) (EVar "LTFloat"))) (arm PWild () (ETuple (EVar "result") (EVar "ty"))))))))))))))
 (DTypeSig false "emitIoExtern" (TyFun (TyCon "Emit") (TyFun (TyApp (TyCon "OrdMap") (TyTuple (TyCon "String") (TyCon "LTy"))) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "CExpr")) (TyTuple (TyCon "String") (TyCon "LTy")))))))
 (DFunDef false "emitIoExtern" ((PVar "e") (PVar "env") (PLit (LString "putStr")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "s")) () (EBlock (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (ELit (LString ""))) (ELit (LString "void"))) (ELit (LString "mdk_putstr"))) (EApp (EVar "i64Ops") (EListLit (EVar "s")))))) (DoExpr (ETuple (ELit (LString "1")) (EVar "LTUnit"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: putStr takes exactly one argument"))))))
 (DFunDef false "emitIoExtern" ((PVar "e") (PVar "env") (PLit (LString "putStrLn")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "s")) () (EBlock (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (ELit (LString ""))) (ELit (LString "void"))) (ELit (LString "mdk_putstrln"))) (EApp (EVar "i64Ops") (EListLit (EVar "s")))))) (DoExpr (ETuple (ELit (LString "1")) (EVar "LTUnit"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: putStrLn takes exactly one argument"))))))
@@ -17567,12 +17401,7 @@ runtimeName e symbol = optionOr "" (externRuntimeKey e.externFacts symbol)
 (DFunDef false "emitArrIntrinsic" ((PVar "e") (PVar "env") (PLit (LString "arraySetUnsafe")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "i") (PVar "x") (PVar "arr")) () (EBlock (DoLet false false (PVar "idx_raw") (EApp (EApp (EVar "untagInt") (EVar "e")) (EVar "i"))) (DoExpr (EApp (EApp (EApp (EApp (EVar "storeFieldDyn") (EVar "e")) (EVar "arr")) (EVar "idx_raw")) (EVar "x"))) (DoExpr (ETuple (ELit (LString "1")) (EVar "LTUnit"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: arraySetUnsafe takes three arguments"))))))
 (DFunDef false "emitArrIntrinsic" ((PVar "e") PWild (PVar "name") PWild) (EApp (EApp (EVar "gapE") (EVar "e")) (EBinOp "++" (ELit (LString "unsupported array intrinsic ")) (EVar "name"))))
 (DTypeSig false "emitArrLeafExtern" (TyFun (TyCon "Emit") (TyFun (TyApp (TyCon "OrdMap") (TyTuple (TyCon "String") (TyCon "LTy"))) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "CExpr")) (TyTuple (TyCon "String") (TyCon "LTy")))))))
-(DFunDef false "emitArrLeafExtern" ((PVar "e") (PVar "env") (PLit (LString "arrayMake")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "n") (PVar "x")) () (EBlock (DoLet false false (PVar "r") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "r")) (ELit (LString "i64"))) (ELit (LString "mdk_array_make"))) (EApp (EVar "i64Ops") (EListLit (EVar "n") (EVar "x")))))) (DoExpr (ETuple (EVar "r") (EVar "LTCon"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: arrayMake takes two arguments"))))))
-(DFunDef false "emitArrLeafExtern" ((PVar "e") (PVar "env") (PLit (LString "arrayCopy")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "a")) () (EBlock (DoLet false false (PVar "r") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "r")) (ELit (LString "i64"))) (ELit (LString "mdk_array_copy"))) (EApp (EVar "i64Ops") (EListLit (EVar "a")))))) (DoExpr (ETuple (EVar "r") (EVar "LTCon"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: arrayCopy takes one argument"))))))
-(DFunDef false "emitArrLeafExtern" ((PVar "e") (PVar "env") (PLit (LString "arrayFromList")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "l")) () (EBlock (DoLet false false (PVar "r") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "r")) (ELit (LString "i64"))) (ELit (LString "mdk_array_from_list"))) (EApp (EVar "i64Ops") (EListLit (EVar "l")))))) (DoExpr (ETuple (EVar "r") (EVar "LTCon"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: arrayFromList takes one argument"))))))
-(DFunDef false "emitArrLeafExtern" ((PVar "e") (PVar "env") (PLit (LString "arrayBlit")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "src") (PVar "so") (PVar "dst") (PVar "dof") (PVar "len")) () (EBlock (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (ELit (LString ""))) (ELit (LString "void"))) (ELit (LString "mdk_array_blit"))) (EApp (EVar "i64Ops") (EListLit (EVar "src") (EVar "so") (EVar "dst") (EVar "dof") (EVar "len")))))) (DoExpr (ETuple (ELit (LString "1")) (EVar "LTUnit"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: arrayBlit takes five arguments"))))))
-(DFunDef false "emitArrLeafExtern" ((PVar "e") (PVar "env") (PLit (LString "arrayFill")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "x") (PVar "arr")) () (EBlock (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (ELit (LString ""))) (ELit (LString "void"))) (ELit (LString "mdk_array_fill"))) (EApp (EVar "i64Ops") (EListLit (EVar "x") (EVar "arr")))))) (DoExpr (ETuple (ELit (LString "1")) (EVar "LTUnit"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: arrayFill takes two arguments"))))))
-(DFunDef false "emitArrLeafExtern" ((PVar "e") PWild (PVar "name") PWild) (EApp (EApp (EVar "gapE") (EVar "e")) (EBinOp "++" (ELit (LString "unsupported array leaf extern ")) (EVar "name"))))
+(DFunDef false "emitArrLeafExtern" ((PVar "e") (PVar "env") (PVar "name") (PVar "args")) (EApp (EApp (EApp (EApp (EVar "emitPlannedNative") (EVar "e")) (EVar "env")) (EVar "name")) (EVar "args")))
 (DTypeSig false "emitByteBlockExtern" (TyFun (TyCon "Emit") (TyFun (TyApp (TyCon "OrdMap") (TyTuple (TyCon "String") (TyCon "LTy"))) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "CExpr")) (TyTuple (TyCon "String") (TyCon "LTy")))))))
 (DFunDef false "emitByteBlockExtern" ((PVar "e") (PVar "env") (PLit (LString "byteBlockMake")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "n")) () (EBlock (DoLet false false (PVar "r") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "r")) (ELit (LString "i64"))) (ELit (LString "mdk_byteblock_make"))) (EApp (EVar "i64Ops") (EListLit (EVar "n")))))) (DoExpr (ETuple (EVar "r") (EVar "LTCon"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: byteBlockMake takes one argument"))))))
 (DFunDef false "emitByteBlockExtern" ((PVar "e") (PVar "env") (PLit (LString "byteBlockLength")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "bb")) () (EBlock (DoLet false false (PVar "r") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "r")) (ELit (LString "i64"))) (ELit (LString "mdk_byteblock_length"))) (EApp (EVar "i64Ops") (EListLit (EVar "bb")))))) (DoExpr (ETuple (EVar "r") (EVar "LTInt"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: byteBlockLength takes one argument"))))))

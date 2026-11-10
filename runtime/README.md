@@ -87,3 +87,8 @@ builds link it alongside `medaka_rt.c`; `medaka_process.h` and
 `medaka_runtime.h` declare the boundary between those units. The public
 `process` module exposes lifecycle operations; byte-stream operations and
 scheduler integration remain tracked by #4854.
+
+`vm/` owns the bytecode loader, explicit VM stack and dispatch loop. Its typed
+native-extern adapters are generated from the same call-conversion plan used by
+the LLVM emitter. See [vm/README.md](vm/README.md) for the current execution scope,
+root ownership and boundary rules.

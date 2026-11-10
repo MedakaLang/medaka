@@ -4,6 +4,7 @@
 #include "vm.h"
 #include "stack.h"
 #include "opcodes.h"
+#include "externs.h"
 #include "../medaka_abi.h"
 
 typedef struct {
@@ -47,6 +48,7 @@ typedef struct {
   uint32_t function;
   mdk_vm_dictionary_template *dictionary;
   mdk_vm_global *global;
+  const mdk_vm_extern *external;
   unsigned runtime_type;
   uint32_t type_id, type_name_size;
   const unsigned char *type_name;

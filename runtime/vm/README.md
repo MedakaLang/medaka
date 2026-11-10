@@ -17,7 +17,7 @@ scalar comparisons; String concatenation and lengths; array access and mutation;
 closures, recursive local bindings, references, dictionary methods and exact dynamic calls; exact calls, exact tail calls, returns and match traps.
 Unsupported references, instructions and located sites are rejected at load time,
 including unreachable code. This is not
-yet the implementation behind `medaka run`. General extern calls and cross-module linking remain
+yet the implementation behind `medaka run`. General host-I/O extern calls and cross-module linking remain
 to be connected.
 
 The loader checks table bounds, symbolic identities, instruction boundaries,
@@ -135,3 +135,17 @@ fingerprint before values can cross that boundary. Imported user types are still
 refused. Variant updates check the receiver before rebuilding its fields; a
 mismatch currently returns the VM fault `variant update constructor mismatch`.
 That internal API fault is not yet a shared language diagnostic.
+
+Runtime extern references resolve to an admitted, generated table of typed C
+adapters. `backend.native_call_plan` owns word/raw-integer/Float conversions and
+also drives the corresponding LLVM leaves; the extern catalog, callable-shape
+table and C prototype table validate its keys, arities and types. The generated
+`externs_table.h` covers string operations, numeric conversion/math and array
+leaves. Unknown externs are refused even when referenced only by unreachable code.
+
+Arguments remain in the scanned VM stack throughout a native leaf call. These
+adapters do not call language closures. They check immediate/heap shapes, string
+list elements, finite list spines and array-copy spans before borrowing native
+helpers; generic array elements remain opaque words. Allocation results return
+to the VM stack before another instruction. A native call counts as one VM
+instruction; the step limit does not preempt work inside an admitted C leaf.

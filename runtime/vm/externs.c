@@ -1,0 +1,77 @@
+#include "externs.h"
+#include "value.h"
+#include "number.h"
+#include "opcodes.h"
+#include "../medaka_abi.h"
+#include <string.h>
+
+static int mdk_vm_native_float(mdk_vm_word value, double *result) {
+  uint64_t bits;
+  if (!mdk_vm_number_bits(MDK_BC_KIND_FLOAT, value, &bits)) return 0;
+  memcpy(result, &bits, sizeof(bits));
+  return 1;
+}
+
+static int mdk_vm_native_list(mdk_vm_word value, int strings) {
+  mdk_vm_word checkpoint = value;
+  size_t power = 1, distance = 0;
+  while (value != MDK_TAG_NIL * 2 + 1) {
+    mdk_vm_word *cell = mdk_vm_cell(value, 3);
+    if (!cell || cell[0] != MDK_TAG_CONS || (strings && !mdk_vm_string(cell[1]))) return 0;
+    value = cell[2];
+    if (value == checkpoint) return 0;
+    if (++distance == power) {
+      checkpoint = value; distance = 0;
+      if (power <= SIZE_MAX / 2) power *= 2;
+    }
+  }
+  return 1;
+}
+
+static int mdk_vm_native_word(mdk_vm_word value, const char *head) {
+  if (!strcmp(head, "Int")) return (value & 1) != 0;
+  if (!strcmp(head, "Bool")) return value == 1 || value == 3;
+  if (!strcmp(head, "String")) return mdk_vm_string(value);
+  if (!strcmp(head, "Array")) { size_t length; return mdk_vm_array(value, &length); }
+  if (!strcmp(head, "List")) return mdk_vm_native_list(value, 0);
+  /* Polymorphic array elements are opaque words, never native callbacks. */
+  return !strcmp(head, "a");
+}
+
+static int mdk_vm_native_blit(const mdk_vm_word *args) {
+  size_t source, destination;
+  if (!mdk_vm_array(args[0], &source) || !mdk_vm_array(args[2], &destination)) return 0;
+  long long from = (args[1] - 1) / 2, to = (args[3] - 1) / 2, count = (args[4] - 1) / 2;
+  return from >= 0 && to >= 0 && count >= 0 &&
+      (uint64_t)from <= source && (uint64_t)to <= destination &&
+      (uint64_t)count <= source - (size_t)from && (uint64_t)count <= destination - (size_t)to;
+}
+
+static int mdk_vm_native_tag(long long value, const char *head, mdk_vm_word *result) {
+  if (value < -INT64_C(4611686018427387904) || value > INT64_C(4611686018427387903)) return 0;
+  if (!strcmp(head, "Bool") && value != 0 && value != 1) return 0;
+  *result = (mdk_vm_word)((uint64_t)value * 2 + 1);
+  return 1;
+}
+
+static int mdk_vm_native_box(double value, mdk_vm_word *result) {
+  uint64_t bits;
+  memcpy(&bits, &value, sizeof(bits));
+  *result = mdk_vm_number(MDK_BC_KIND_FLOAT, bits);
+  return *result != 0;
+}
+
+#include "externs_table.h"
+
+const mdk_vm_extern *mdk_vm_extern_find(const unsigned char *name, size_t length) {
+  size_t lo = 0, hi = sizeof(externs) / sizeof(externs[0]);
+  while (lo < hi) {
+    size_t mid = lo + (hi - lo) / 2, n = strlen(externs[mid].name);
+    int order = memcmp(name, externs[mid].name, length < n ? length : n);
+    if (!order) order = (length > n) - (length < n);
+    if (!order) return externs + mid;
+    if (order > 0) lo = mid + 1;
+    else hi = mid;
+  }
+  return NULL;
+}

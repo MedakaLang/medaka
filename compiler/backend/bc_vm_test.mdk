@@ -127,6 +127,7 @@ buildProbe dir opt =
     root ++ "/test/vm/array_test.c",
     root ++ "/test/vm/global_test.c",
     root ++ "/test/vm/constructor_test.c",
+    root ++ "/test/vm/extern_test.c",
     root ++ "/runtime/vm/interp.c",
     root ++ "/runtime/vm/link.c",
     root ++ "/runtime/vm/stack.c",
@@ -137,6 +138,7 @@ buildProbe dir opt =
     root ++ "/runtime/vm/number.c",
     root ++ "/runtime/vm/dictionary.c",
     root ++ "/runtime/vm/constructor.c",
+    root ++ "/runtime/vm/externs.c",
     root ++ "/runtime/medaka_rt.c",
     root ++ "/runtime/medaka_process.c",
     "-o",
@@ -940,3 +942,83 @@ test "VM user constructors and records at O0" =
   withScratchDir (userConstructorSuite "-O0")
 test "VM user constructors and records at O2" =
   withScratchDir (userConstructorSuite "-O2")
+
+externSuite : String -> String -> <Exec, IO, FileRead, FileWrite> Expectation
+externSuite opt dir = match buildProbe dir opt
+  Err e => fail e
+  Ok () => expectAll [
+    checkBoundedSourceWith
+      []
+      dir
+      "main = let text = intToString (-42) in if stringStartsWith \"-42\" text && stringLength text == 3 then 42 else 0\n"
+      42
+      8,
+    checkBoundedSourceWith
+      []
+      dir
+      "main = let text = stringJoin \"|\" [\"a\", \"β\", \"c\"] in if stringStartsWith \"a|\" text && stringEndsWith \"|c\" text && (if stringStartsWith \"x\" text then False else True) then 40 + stringCountOccurrences \"|\" text else 0\n"
+      42
+      8,
+    checkGcBoundedSource
+      dir
+      "main = let text = stringReverse (stringConcat [\"世界\", \"hello\"]) in if stringStartsWith \"olleh界世\" text && stringLength text == 7 then 42 else 0\n"
+      42
+      8,
+    checkBoundedSourceWith
+      []
+      dir
+      "main = if stringStartsWith \"-1.25\" (floatToFixed 2 (-1.25)) then floatToInt (sqrt 1764.0) else 0\n"
+      42
+      8,
+    checkBoundedSourceWith
+      []
+      dir
+      "main = floatToInt (pow 2.0 5.0) + floatToInt (hypot 6.0 8.0)\n"
+      42
+      8,
+    checkBoundedSourceWith
+      []
+      dir
+      "main = floatToInt (bytesToFloat64 (floatToBytes64 42.0) 0)\n"
+      42
+      8,
+    checkBoundedSourceWith
+      []
+      dir
+      "main = floatToInt (intBitsToFloat 0) + floatToInt (floatRem 85.0 43.0)\n"
+      42
+      8,
+    checkBoundedSourceWith [] dir "main = floatToInt (sqrt (-1.0))\n" 0 8,
+    checkBoundedSourceWith
+      []
+      dir
+      "main = if floatToInt (pow 2.0 100.0) == intMaxBound then 42 else 0\n"
+      42
+      8,
+    checkBoundedSourceWith
+      []
+      dir
+      "apply : (Float -> String) -> Int\napply f = let text = f 42.0 in if stringStartsWith \"42.00\" text && stringLength text == 5 then 42 else 0\nmain = apply (floatToFixed 2)\n"
+      42
+      12,
+    checkGcBoundedSource
+      dir
+      "main = let original = arrayFromList [20, 22] in let copy = arrayCopy original in let _ = arrayFill 1 original in arrayGetUnsafe 0 copy + arrayGetUnsafe 1 copy\n"
+      42
+      8,
+    checkBoundedSourceWith
+      []
+      dir
+      "main = let source = arrayFromList [20, 22] in let dest = arrayMake 4 0 in let _ = arrayBlit source 0 dest 1 2 in arrayGetUnsafe 1 dest + arrayGetUnsafe 2 dest\n"
+      42
+      8,
+    checkBoundedSourceWith
+      []
+      dir
+      "intToString : Int -> Int\nintToString x = x + 1\nmain = intToString 41\n"
+      42
+      8,
+  ]
+
+test "VM typed native extern calls at O0" = withScratchDir (externSuite "-O0")
+test "VM typed native extern calls at O2" = withScratchDir (externSuite "-O2")

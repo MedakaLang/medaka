@@ -140,7 +140,7 @@ int vm_object_tests(void) {
   if (rejected(changed, "incompatible native ABI")) return 1;
   changed = valid; patch(&changed, changed.code + 1, 1);
   if (rejected(changed, "constant index out of bounds")) return 1;
-  changed = valid; changed.bytes[changed.code] = MDK_BC_EXTERN_CALL;
+  changed = valid; changed.bytes[changed.code] = MDK_BC_FIELD_UPDATE;
   if (rejected(changed, "unsupported opcode")) return 1;
   changed = valid; changed.bytes[changed.code] = MDK_BC_CLOSURE;
   if (rejected(changed, "truncated instruction")) return 1;

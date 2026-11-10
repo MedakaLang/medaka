@@ -181,7 +181,13 @@ static int references(reader *r, mdk_vm_program *p) {
     mdk_vm_reference *ref = p->references + i;
     ref->kind = byte(r);
     if (ref->kind == 0) ref->function = word(r);
-    else if (ref->kind == 9) {
+    else if (ref->kind == 2) {
+      uint32_t length;
+      const unsigned char *name = identity(r, &length);
+      if (r->failed) break;
+      ref->external = mdk_vm_extern_find(name, length);
+      if (!ref->external) return reject(r, "unsupported runtime extern");
+    } else if (ref->kind == 9) {
       uint32_t size;
       identity(r, &size);
       const unsigned char *key = identity(r, &size);
@@ -425,6 +431,7 @@ int mdk_vm_opcode_supported(unsigned op) {
     case MDK_BC_CONSTRUCTOR: case MDK_BC_TEST_TAG: case MDK_BC_VARIANT_CHECK: case MDK_BC_SWITCH_HEADER:
     case MDK_BC_GLOBAL_GET: case MDK_BC_GLOBAL_INIT:
     case MDK_BC_MAKE_DICT: case MDK_BC_NULL_DICT: case MDK_BC_DICT_SLOT:
+    case MDK_BC_EXTERN_CALL:
       return 1;
     default: return 0;
   }
@@ -435,6 +442,13 @@ static int operands(const mdk_vm_program *p, uint32_t owner, uint32_t at,
   const mdk_vm_function *f = p->functions + owner;
   const char *reason = NULL;
   switch (op) {
+    case MDK_BC_EXTERN_CALL:
+      if (args[0] >= p->reference_count || p->references[args[0]].kind != 2)
+        reason = "reference is not a runtime extern";
+      else if (args[1] != p->references[args[0]].external->arity)
+        reason = "runtime extern arity mismatch";
+      else if (args[2] >= p->site_count) reason = "source site out of bounds";
+      break;
     case MDK_BC_GLOBAL_GET: case MDK_BC_GLOBAL_INIT:
       if (args[0] >= p->reference_count || p->references[args[0]].kind != 6)
         reason = "reference is not a global definition";

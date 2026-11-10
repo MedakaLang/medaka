@@ -19,6 +19,8 @@ Core IR and the Plan rather than reaching for a mangling module of its own.
 | `impl_groups.mdk` | Ordered partition of Core implementation clauses by method and key, with indices into the original program list | `groupImplEntries`, `validateImplGroups` |
 | `emit_support.mdk` | Backend-neutral helpers shared by both emitters, the canonical definition | shared emit helpers |
 | `extern_catalog.mdk` | The runtime extern catalog as data: one row per `stdlib/runtime.mdk` extern, naming how each backend lowers it | catalog rows |
+| `native_call_plan.mdk` | Validated argument/result conversions for admitted native leaf externs, shared by LLVM and VM; symbols, arities and prototypes come from existing catalogs | `nativeCalls`, `nativeCall`, `buildNativeCalls` |
+| `bc_extern_table.mdk` | Typed C adapters rendered from the shared native-call plan, including VM boundary guards | `renderExternTable` |
 | `trmc_analysis.mdk` | Backend-agnostic tail-recursion-modulo-cons eligibility analysis | `trmcEligible` |
 | `llvm_emit.mdk` | Core IR to textual LLVM IR; shells out to `clang`; the canonical native backend | `emitProgram` |
 | `llvm_preamble.mdk` | The runtime declarations heading every LLVM module, as a table of `RuntimeDecl` rows: `declareLine` renders a row's text and `declareRuntime` registers its prototype, so a call is checked against the prototype the text declares; order load-bearing | `RuntimeDecl`, `declareLine`, `declareRuntime` |
