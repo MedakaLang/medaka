@@ -1,0 +1,580 @@
+import backend.bc_object.{
+  BytecodeObject, FunctionCode, Constant(..), NumberKind(..), Reference(..),
+  SourceSite(..), SwitchArm(..)
+}
+import backend.bc_isa as ISA
+import backend.bc_isa.{Instruction(..), OperandKind(..), Flow(..)}
+import backend.runtime_layout.{abiVersion}
+import array as A
+import map as M
+import string.{contains}
+import list.{zip}
+import bytes as B
+
+-- Function faults carry a function index and byte offset; metadata faults use
+-- owner (-1) and the affected table index.
+public export data ValidationFault =
+  ValidationFault Int Int String
+  deriving (Eq, Debug, Display)
+
+data Tables = Tables {
+  constants : Array Constant,
+  references : Array Reference,
+  functions : Array FunctionCode,
+  siteCount : Int,
+  switches : Array SwitchEdges,
+  switchBudget : Ref Int,
+}
+
+data SwitchEdges = SwitchEdges { targets : List Int, count : Int }
+
+switchEdges : Constant -> SwitchEdges
+switchEdges (SwitchConstant arms fallback) =
+  let unique =
+    fold
+      (seen (SwitchArm _ target) => M.set target () seen)
+      (M.set fallback () empty)
+      arms
+  let targets = M.keys unique
+  SwitchEdges targets (length targets)
+switchEdges _ = SwitchEdges [] 0
+
+chargeSwitch : Tables -> Int -> CodeNode -> Result ValidationFault Unit
+chargeSwitch tables owner node =
+  let remaining = !tables.switchBudget - tables.switches[node.operands[0]].count
+  tables.switchBudget := remaining
+  require owner node.at (remaining >= 0) "switch validation work limit exceeded"
+
+data CodeNode = CodeNode {
+  at : Int,
+  next : Int,
+  instruction : Instruction,
+  row : ISA.OpcodeRow,
+  operands : Array Int,
+}
+
+require : Int -> Int -> Bool -> String -> Result ValidationFault Unit
+require owner at condition reason =
+  if condition then Ok () else Err (ValidationFault owner at reason)
+
+unsigned : Int -> Bool
+unsigned value = value >= 0 && value <= 4294967295
+
+identityValid : String -> Bool
+identityValid name = name /= "" && not (contains "\0" name)
+
+within : Int -> Int -> Bool
+within size index = index >= 0 && index < size
+
+walk : (Int -> a -> Result ValidationFault Unit) ->
+  List a ->
+  Result ValidationFault Unit
+walk check values = go 0 values
+  where
+    go _ [] = Ok ()
+    go index (value :: rest) = do
+      check index value
+      go (index + 1) rest
+
+referenceAt : Tables -> Int -> Int -> Int -> Result ValidationFault Reference
+referenceAt tables owner at index = do
+  require
+    owner
+    at
+    (within (length tables.references) index)
+    "reference index out of bounds"
+  Ok tables.references[index]
+
+callArity : Tables -> Int -> Int -> Int -> Result ValidationFault Int
+callArity tables owner at index = do
+  reference <- referenceAt tables owner at index
+  match reference
+    BytecodeFunction target => do
+      require
+        owner
+        at
+        (within (length tables.functions) target)
+        "function index out of bounds"
+      Ok tables.functions[target].argumentCount
+    NativeFunction _ _ arity => Ok arity
+    _ => Err (ValidationFault owner at "reference is not callable")
+
+dictionaryRef : Tables -> Int -> Result ValidationFault Unit
+dictionaryRef tables index = do
+  reference <- referenceAt tables (-1) index index
+  match reference
+    DictionaryReference _ _ _ => Ok ()
+    DictionaryDefinition _ _ _ _ _ => Ok ()
+    _ => Err (ValidationFault (-1) index "reference is not a dictionary")
+
+requireClosed : Tables -> Int -> Int -> Int -> Result ValidationFault Unit
+requireClosed tables owner at index = do
+  reference <- referenceAt tables owner at index
+  match reference
+    BytecodeFunction target =>
+      require
+        owner
+        at
+        (tables.functions[target].captureCount == 0)
+        "capturing function needs a closure"
+    _ => Ok ()
+
+checkReference : Tables -> Int -> Reference -> Result ValidationFault Unit
+checkReference tables index reference =
+  let named name =
+    require (-1) index (identityValid name) "invalid symbolic identity"
+  match reference
+    BytecodeFunction target =>
+      require
+        (-1)
+        index
+        (within (length tables.functions) target)
+        "function index out of bounds"
+    NativeFunction moduleName name arity => do
+      named moduleName
+      named name
+      require (-1) index (unsigned arity) "invalid native arity"
+    RuntimeExtern name => named name
+    TypeReference moduleName name => do
+      named moduleName
+      named name
+    ConstructorReference typeRef name ordinal arity => do
+      named name
+      require
+        (-1)
+        index
+        (unsigned ordinal && unsigned arity)
+        "invalid constructor metadata"
+      target <- referenceAt tables (-1) index typeRef
+      match target
+        TypeReference _ _ => Ok ()
+        _ => Err (ValidationFault (-1) index "constructor owner is not a type")
+    DictionaryReference iface instance prerequisites => do
+      named iface
+      named instance
+      walk (_ => dictionaryRef tables) prerequisites
+    DictionaryDefinition iface instance methods supers prerequisites => do
+      named iface
+      named instance
+      walk
+        (_ target => do
+          _ <- callArity tables (-1) index target
+          requireClosed tables (-1) index target)
+        methods
+      walk (_ => dictionaryRef tables) supers
+      walk (_ => dictionaryRef tables) prerequisites
+    GlobalDefinition name => named name
+    GlobalImport moduleName name => do
+      named moduleName
+      named name
+
+numberFits : NumberKind -> U64 -> Bool
+numberFits IntBits bits =
+  bits <= 0x3fffffffffffffff || bits >= 0xc000000000000000
+numberFits FloatBits _ = True
+numberFits U8Bits bits = bits <= 255
+numberFits U16Bits bits = bits <= 65535
+numberFits U32Bits bits = bits <= 0xffffffff
+numberFits U64Bits _ = True
+numberFits I32Bits bits = bits <= 0xffffffff
+numberFits I64Bits _ = True
+
+checkConstant : Tables -> Int -> Constant -> Result ValidationFault Unit
+checkConstant _ index (NumberConstant kind bits) =
+  require
+    (-1)
+    index
+    (numberFits kind bits)
+    "numeric constant exceeds its representation"
+checkConstant _ _ (TextConstant _) = Ok ()
+checkConstant _ index (CharConstant scalar) =
+  require
+    (-1)
+    index
+    (scalar >= 0
+      && scalar <= 0x10ffff
+      && not (scalar >= 0xd800 && scalar <= 0xdfff))
+    "invalid Unicode scalar"
+checkConstant _ _ (BoolConstant _) = Ok ()
+checkConstant _ _ UnitConstant = Ok ()
+checkConstant tables index (ConstructorConstant reference) = do
+  target <- referenceAt tables (-1) index reference
+  match target
+    ConstructorReference _ _ _ _ => Ok ()
+    _ =>
+      Err
+        (ValidationFault
+          (-1)
+          index
+          "constructor constant names a non-constructor")
+checkConstant tables index (SwitchConstant arms fallback) = do
+  require (-1) index (unsigned fallback) "invalid switch default"
+  let seen = Ref empty
+  walk
+    (_ (SwitchArm key target) => do
+      require
+        (-1)
+        index
+        (within (length tables.constants) key)
+        "switch key out of bounds"
+      require (-1) index (unsigned target) "invalid switch target"
+      match tables.constants[key]
+        ConstructorConstant reference => do
+          identity <- constructorIdentity tables index reference
+          require
+            (-1)
+            index
+            (not (M.has identity !seen))
+            "duplicate switch constructor"
+          let _ = seen := M.set identity () !seen
+          Ok ()
+        _ =>
+          Err
+            (ValidationFault
+              (-1)
+              index
+              "header switch key is not a constructor"))
+    arms
+
+constructorIdentity : Tables ->
+  Int ->
+  Int ->
+  Result ValidationFault (String, String, Int)
+constructorIdentity tables index reference = do
+  constructor <- referenceAt tables (-1) index reference
+  match constructor
+    ConstructorReference typeRef _ ordinal _ => do
+      owner <- referenceAt tables (-1) index typeRef
+      match owner
+        TypeReference moduleName name => Ok (moduleName, name, ordinal)
+        _ => Err (ValidationFault (-1) index "constructor owner is not a type")
+    _ => Err (ValidationFault (-1) index "switch key names a non-constructor")
+
+checkSite : Int -> SourceSite -> Result ValidationFault Unit
+checkSite _ NoSourceSite = Ok ()
+checkSite index (SourceSite file line column) =
+  require
+    (-1)
+    index
+    (identityValid file && line > 0 && unsigned line && unsigned column)
+    "invalid source site"
+
+codeNodes : Int ->
+  List Instruction ->
+  Result ValidationFault (M.Map Int CodeNode)
+codeNodes owner instructions = go 0 instructions empty
+  where
+    go _ [] nodes = Ok nodes
+    go at ((instruction@(Instruction opcode operands)) :: rest) nodes =
+      match ISA.opcodeAt opcode
+        None => Err (ValidationFault owner at "unknown opcode")
+        Some row =>
+          let next = at + 1 + 4 * length operands
+          let node = CodeNode at next instruction row (A.fromList operands)
+          go next rest (M.set at node nodes)
+
+checkOperand : Tables ->
+  FunctionCode ->
+  Int ->
+  Int ->
+  OperandKind ->
+  Int ->
+  Result ValidationFault Unit
+checkOperand tables entry owner at kind value =
+  let bound size =
+    require owner at (within size value) "operand index out of bounds"
+  match kind
+    Slot => bound entry.slotCount
+    Capture => bound entry.captureCount
+    Constant => bound (length tables.constants)
+    Function => do
+      _ <- callArity tables owner at value
+      Ok ()
+    Global => do
+      reference <- referenceAt tables owner at value
+      match reference
+        GlobalDefinition _ => Ok ()
+        GlobalImport _ _ => Ok ()
+        _ => Err (ValidationFault owner at "global operand names a non-global")
+    Extern => do
+      reference <- referenceAt tables owner at value
+      match reference
+        RuntimeExtern _ => Ok ()
+        _ => Err (ValidationFault owner at "extern operand names a non-extern")
+    Site => bound tables.siteCount
+    Count => Ok ()
+    Target => Ok ()
+    Field => Ok ()
+    ValueKind => Ok ()
+
+checkCallNode : Tables -> Int -> CodeNode -> Result ValidationFault Unit
+checkCallNode tables owner node = do
+  arity <- callArity tables owner node.at node.operands[0]
+  let supplied = node.operands[1]
+  let countValid = match node.row.name
+    "CALL_PARTIAL" => supplied < arity
+    "CALL_OVER" => supplied > arity
+    _ => supplied == arity
+  require owner node.at countValid "call mode disagrees with function arity"
+  requireClosed tables owner node.at node.operands[0]
+
+checkNode : Tables ->
+  FunctionCode ->
+  Int ->
+  M.Map Int CodeNode ->
+  Ref (M.Map Int Unit) ->
+  CodeNode ->
+  Result ValidationFault Unit
+checkNode tables entry owner nodes checkedSwitches node = do
+  let (Instruction _ operands) = node.instruction
+  walk
+    (_ (kind, value) => do
+      checkOperand tables entry owner node.at kind value
+      require
+        owner
+        node.at
+        (kind /= ValueKind || ISA.representationAllowed node.row.name value)
+        "representation is not supported by this opcode")
+    (zip node.row.operands operands)
+  match node.row.name
+    "CLOSURE" => do
+      reference <- referenceAt tables owner node.at node.operands[0]
+      let captures = match reference
+        BytecodeFunction target => tables.functions[target].captureCount
+        _ => 0
+      require
+        owner
+        node.at
+        (node.operands[1] == captures)
+        "closure capture count disagrees with target"
+    "CALL_EXACT" => checkCallNode tables owner node
+    "CALL_PARTIAL" => checkCallNode tables owner node
+    "CALL_OVER" => checkCallNode tables owner node
+    "TAIL_EXACT" => checkCallNode tables owner node
+    "GLOBAL_INIT" => do
+      reference <- referenceAt tables owner node.at node.operands[0]
+      match reference
+        GlobalDefinition _ => Ok ()
+        _ =>
+          Err
+            (ValidationFault
+              owner
+              node.at
+              "cannot initialize an imported global")
+    "SWITCH_HEADER" => match tables.constants[node.operands[0]]
+      SwitchConstant _ _ =>
+        if M.has node.operands[0] !checkedSwitches then
+          Ok ()
+        else do
+          chargeSwitch tables owner node
+          walk
+            (_ target =>
+              require
+                owner
+                node.at
+                (M.has target nodes)
+                "switch target is not an instruction start")
+            tables.switches[node.operands[0]].targets
+          let _ = checkedSwitches := M.set node.operands[0] () !checkedSwitches
+          Ok ()
+      _ =>
+        Err
+          (ValidationFault owner node.at "switch operand is not a switch table")
+    "CONSTRUCTOR" => match tables.constants[node.operands[0]]
+      ConstructorConstant index => do
+        reference <- referenceAt tables owner node.at index
+        match reference
+          ConstructorReference _ _ _ arity =>
+            require
+              owner
+              node.at
+              (node.operands[1] == arity)
+              "constructor field count disagrees with metadata"
+          _ =>
+            Err (ValidationFault owner node.at "invalid constructor reference")
+      _ =>
+        Err
+          (ValidationFault
+            owner
+            node.at
+            "constructor operand is not a constructor constant")
+    "VARIANT_CHECK" => constructorOperand tables owner node
+    "TEST_TAG" => constructorOperand tables owner node
+    "CONST" => literalOperand tables owner node
+    "TEST_LITERAL" => literalOperand tables owner node
+    _ => Ok ()
+
+constructorOperand : Tables -> Int -> CodeNode -> Result ValidationFault Unit
+constructorOperand tables owner node = match tables.constants[node.operands[0]]
+  ConstructorConstant _ => Ok ()
+  _ => Err (ValidationFault owner node.at "expected constructor constant")
+
+literalOperand : Tables -> Int -> CodeNode -> Result ValidationFault Unit
+literalOperand tables owner node = match tables.constants[node.operands[0]]
+  ConstructorConstant _ =>
+    Err (ValidationFault owner node.at "constructor is not a literal")
+  SwitchConstant _ _ =>
+    Err (ValidationFault owner node.at "switch table is not a literal")
+  _ => Ok ()
+
+successors : Tables -> CodeNode -> List Int
+successors tables node = match node.row.flow
+  Next => [node.next]
+  Jump => [node.operands[0]]
+  Branch => [node.operands[0], node.next]
+  Return => []
+  Tail => []
+  Trap => []
+  Dispatch => tables.switches[node.operands[0]].targets
+
+checkStack : Tables -> Int -> M.Map Int CodeNode -> Result ValidationFault Unit
+checkStack tables owner nodes = go [(0, 0)] empty empty
+  where
+    go [] _ _ = Ok ()
+    go ((at, height) :: rest) seen dispatched = match M.get at seen
+      Some previous => do
+        require
+          owner
+          at
+          (height == previous)
+          "inconsistent stack height at control-flow join"
+        go rest seen dispatched
+      None => match M.get at nodes
+        None =>
+          Err
+            (ValidationFault
+              owner
+              at
+              "control flow falls outside the instruction stream")
+        Some node => match ISA.stackEffect node.instruction
+          Err _ =>
+            Err (ValidationFault owner at "invalid instruction stack effect")
+          Ok (consumes, produces, flow) => do
+            require owner at (height >= consumes) "operand stack underflow"
+            require
+              owner
+              at
+              (flow /= Return && flow /= Tail || height == consumes)
+              "return or tail transfer leaves extra operands"
+            let nextHeight = height - consumes + produces
+            let visited = M.set at height seen
+            if flow == Dispatch then match M.get node.operands[0] dispatched
+              Some previous => do
+                require
+                  owner
+                  at
+                  (previous == nextHeight)
+                  "inconsistent stack height at shared switch"
+                go rest visited dispatched
+              None => do
+                chargeSwitch tables owner node
+                let pending =
+                  map (target => (target, nextHeight)) (successors tables node)
+                go
+                  (pending ++ rest)
+                  visited
+                  (M.set node.operands[0] nextHeight dispatched)
+            else
+              let pending =
+                map (target => (target, nextHeight)) (successors tables node)
+              go (pending ++ rest) visited dispatched
+
+decodeFaultPosition : ISA.DecodeFault -> Int
+decodeFaultPosition (ISA.UnknownOpcode at _) = at
+decodeFaultPosition (ISA.OperandCount at _ _) = at
+decodeFaultPosition (ISA.OperandRange at _ _) = at
+decodeFaultPosition (ISA.TruncatedOperand at) = at
+decodeFaultPosition (ISA.InvalidTarget at _) = at
+
+checkFunctionNames : List FunctionCode -> Result ValidationFault Unit
+checkFunctionNames entries = go 0 entries empty
+  where
+    go _ [] _ = Ok ()
+    go index (entry :: rest) seen = do
+      require
+        index
+        0
+        (not (M.has (entry : FunctionCode).name seen))
+        "duplicate function identity"
+      go (index + 1) rest (M.set (entry : FunctionCode).name () seen)
+
+checkFunction : Tables -> Int -> FunctionCode -> Result ValidationFault Unit
+checkFunction tables owner entry = do
+  require owner 0 (identityValid entry.name) "invalid function identity"
+  require
+    owner
+    0
+    (unsigned entry.argumentCount
+      && unsigned entry.slotCount
+      && unsigned entry.captureCount)
+    "invalid frame count"
+  require
+    owner
+    0
+    (entry.argumentCount <= entry.slotCount)
+    "argument prefix exceeds frame slots"
+  instructions <- match ISA.decodeInstructions entry.code
+    Ok instructions => Ok instructions
+    Err fault =>
+      Err (ValidationFault owner (decodeFaultPosition fault) (display fault))
+  nodes <- codeNodes owner instructions
+  let checkedSwitches = Ref empty
+  walk
+    (_ => checkNode tables entry owner nodes checkedSwitches)
+    (M.values nodes)
+  checkStack tables owner nodes
+
+export
+validateObject : BytecodeObject -> Result ValidationFault Unit
+validateObject object = do
+  require
+    (-1)
+    0
+    (object.isaVersion == ISA.isaVersion)
+    "unsupported bytecode ISA"
+  require
+    (-1)
+    0
+    (object.nativeAbiVersion == abiVersion)
+    "incompatible native ABI"
+  require (-1) 0 (identityValid object.moduleName) "invalid module identity"
+  let switches = A.fromList (map switchEdges object.constants)
+  let inputSize =
+    1
+      + length object.constants
+      + length object.functions
+      + sum
+        (map (entry => B.length (entry : FunctionCode).code) object.functions)
+      + sum
+        (map
+          (constant => match constant
+            SwitchConstant arms _ => length arms
+            _ => 0)
+          object.constants)
+  let tables =
+    Tables
+      (A.fromList object.constants)
+      (A.fromList object.references)
+      (A.fromList object.functions)
+      (length object.sites)
+      switches
+      (Ref (8 * inputSize))
+  walk (checkReference tables) object.references
+  walk (checkConstant tables) object.constants
+  walk checkSite object.sites
+  checkFunctionNames object.functions
+  walk (checkFunction tables) object.functions
+  match object.initializer
+    None => Ok ()
+    Some index => do
+      require
+        (-1)
+        0
+        (within (length tables.functions) index)
+        "initializer index out of bounds"
+      let entry = tables.functions[index]
+      require
+        index
+        0
+        (entry.argumentCount == 0 && entry.captureCount == 0)
+        "initializer must be closed and nullary"

@@ -19,6 +19,7 @@ public export data OperandKind =
   | Site
   | Field
   | ValueKind
+  | Capture
   deriving (Eq, Debug)
 
 public export data StackUse = Fixed Int | Counted Int Int deriving (Eq, Debug)
@@ -53,7 +54,7 @@ public export data DecodeFault =
 
 export
 isaVersion : Int
-isaVersion = 1
+isaVersion = 2
 
 -- Value-kind ordinals select representations, not source-level type IDs.
 export
@@ -182,7 +183,32 @@ opcodeRows = [
   row 93 "I64_FROM_BITS" [] (Fixed 1) 1 Next (Some "i64FromBits"),
   row 94 "I64_TO_BITS" [] (Fixed 1) 1 Next (Some "i64ToBits"),
   row 95 "SWITCH_HEADER" [Constant] (Fixed 1) 0 Dispatch None,
+  row 96 "LOAD_CAPTURE" [Capture] (Fixed 0) 1 Next None,
 ]
+
+-- Primitive rows admit only representations with defined scalar operations.
+representationPairs : M.Map (String, Int) Unit
+representationPairs =
+  M.fromList
+    (flatMap
+      ((names, kinds) =>
+        flatMap (name => map (kind => ((name, kind), ())) kinds) names)
+      [
+        (["ADD", "SUB", "MUL", "DIV", "REM", "NEGATE"], [0..8]),
+        (
+          [
+            "ADD_CHECKED", "SUB_CHECKED", "MUL_CHECKED", "DIV_CHECKED",
+            "REM_CHECKED", "NEGATE_CHECKED"
+          ],
+          [0, 2, 3, 4, 5, 6, 7],
+        ),
+        (["EQ", "NE", "LT", "LE", "GT", "GE"], [0..12]),
+        (["APPEND"], [10]),
+      ])
+
+export
+representationAllowed : String -> Int -> Bool
+representationAllowed name kind = M.has (name, kind) representationPairs
 
 rowsByNumber : M.Map Int OpcodeRow
 rowsByNumber = M.fromList (map (r => (r.ordinal, r)) opcodeRows)
