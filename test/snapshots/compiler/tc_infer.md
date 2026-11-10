@@ -697,9 +697,22 @@ isExemptInPlaceSetIndex t e = match headTyconNameMono t
       && contains hd exemptInPlaceIndexMutHeads
   None => False
 
+-- A discarded `Result` or `Option` is a positive (R26): the help names the propagation or
+-- the `bestEffort` discard, not `let _ =`, which would throw the error away unread.
 pushDiscardedValueError : ModuleCtx -> Mono -> Expr -> Unit
 pushDiscardedValueError mctx nt e =
-  pushDiscardedValueDesc mctx "`\{ppMono nt}`" e
+  let help = match headTyconNameMono nt
+    Some "Result" =>
+      "propagate the error, or name the discard with `bestEffort \"<reason>\"`"
+    Some "Option" => "handle the `None` case, rather than discarding the value"
+    _ => "bind it with `let _ = ...` if dropping the value is intentional"
+  pushTypeErrorHelpFixAt
+    mctx
+    TDiscardedValue
+    (exprSpanLoc e)
+    (discardedValueMsg "`\{ppMono nt}`")
+    help
+    (discardedValueFix (exprLoc e))
 
 pushDiscardedValueDesc : ModuleCtx -> String -> Expr -> Unit
 pushDiscardedValueDesc mctx desc e =
@@ -3048,7 +3061,7 @@ peelOntoParams dyn (Some src) patTypes pats =
 (DTypeSig false "isExemptInPlaceSetIndex" (TyFun (TyCon "Mono") (TyFun (TyCon "Expr") (TyCon "Bool"))))
 (DFunDef false "isExemptInPlaceSetIndex" ((PVar "t") (PVar "e")) (EMatch (EApp (EVar "headTyconNameMono") (EVar "t")) (arm (PCon "Some" (PVar "hd")) () (EBinOp "&&" (EApp (EApp (EVar "any") (EApp (EVar "isPreludeSpelling") (ELit (LString "setIndex")))) (EApp (EVar "stmtCalleeName") (EVar "e"))) (EApp (EApp (EVar "contains") (EVar "hd")) (EVar "exemptInPlaceIndexMutHeads")))) (arm (PCon "None") () (EVar "False"))))
 (DTypeSig false "pushDiscardedValueError" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "Mono") (TyFun (TyCon "Expr") (TyCon "Unit")))))
-(DFunDef false "pushDiscardedValueError" ((PVar "mctx") (PVar "nt") (PVar "e")) (EApp (EApp (EApp (EVar "pushDiscardedValueDesc") (EVar "mctx")) (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EApp (EVar "ppMono") (EVar "nt")))) (ELit (LString "`")))) (EVar "e")))
+(DFunDef false "pushDiscardedValueError" ((PVar "mctx") (PVar "nt") (PVar "e")) (EBlock (DoLet false false (PVar "help") (EMatch (EApp (EVar "headTyconNameMono") (EVar "nt")) (arm (PCon "Some" (PLit (LString "Result"))) () (ELit (LString "propagate the error, or name the discard with `bestEffort \"<reason>\"`"))) (arm (PCon "Some" (PLit (LString "Option"))) () (ELit (LString "handle the `None` case, rather than discarding the value"))) (arm PWild () (ELit (LString "bind it with `let _ = ...` if dropping the value is intentional"))))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EVar "pushTypeErrorHelpFixAt") (EVar "mctx")) (EVar "TDiscardedValue")) (EApp (EVar "exprSpanLoc") (EVar "e"))) (EApp (EVar "discardedValueMsg") (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EApp (EVar "ppMono") (EVar "nt")))) (ELit (LString "`"))))) (EVar "help")) (EApp (EVar "discardedValueFix") (EApp (EVar "exprLoc") (EVar "e")))))))
 (DTypeSig false "pushDiscardedValueDesc" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "String") (TyFun (TyCon "Expr") (TyCon "Unit")))))
 (DFunDef false "pushDiscardedValueDesc" ((PVar "mctx") (PVar "desc") (PVar "e")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "pushTypeErrorHelpFixAt") (EVar "mctx")) (EVar "TDiscardedValue")) (EApp (EVar "exprSpanLoc") (EVar "e"))) (EApp (EVar "discardedValueMsg") (EVar "desc"))) (ELit (LString "bind it with `let _ = ...` if dropping the value is intentional"))) (EApp (EVar "discardedValueFix") (EApp (EVar "exprLoc") (EVar "e")))))
 (DTypeSig false "blockRecLet" (TyFun (TyCon "TcEnv") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyCon "BinderId") (TyFun (TyCon "Expr") (TyCon "TcEnv")))))))
@@ -3523,7 +3536,7 @@ peelOntoParams dyn (Some src) patTypes pats =
 (DTypeSig false "isExemptInPlaceSetIndex" (TyFun (TyCon "Mono") (TyFun (TyCon "Expr") (TyCon "Bool"))))
 (DFunDef false "isExemptInPlaceSetIndex" ((PVar "t") (PVar "e")) (EMatch (EApp (EVar "headTyconNameMono") (EVar "t")) (arm (PCon "Some" (PVar "hd")) () (EBinOp "&&" (EApp (EApp (EDictApp "any") (EApp (EVar "isPreludeSpelling") (ELit (LString "setIndex")))) (EApp (EVar "stmtCalleeName") (EVar "e"))) (EApp (EApp (EVar "contains") (EVar "hd")) (EVar "exemptInPlaceIndexMutHeads")))) (arm (PCon "None") () (EVar "False"))))
 (DTypeSig false "pushDiscardedValueError" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "Mono") (TyFun (TyCon "Expr") (TyCon "Unit")))))
-(DFunDef false "pushDiscardedValueError" ((PVar "mctx") (PVar "nt") (PVar "e")) (EApp (EApp (EApp (EVar "pushDiscardedValueDesc") (EVar "mctx")) (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EApp (EVar "ppMono") (EVar "nt")))) (ELit (LString "`")))) (EVar "e")))
+(DFunDef false "pushDiscardedValueError" ((PVar "mctx") (PVar "nt") (PVar "e")) (EBlock (DoLet false false (PVar "help") (EMatch (EApp (EVar "headTyconNameMono") (EVar "nt")) (arm (PCon "Some" (PLit (LString "Result"))) () (ELit (LString "propagate the error, or name the discard with `bestEffort \"<reason>\"`"))) (arm (PCon "Some" (PLit (LString "Option"))) () (ELit (LString "handle the `None` case, rather than discarding the value"))) (arm PWild () (ELit (LString "bind it with `let _ = ...` if dropping the value is intentional"))))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EVar "pushTypeErrorHelpFixAt") (EVar "mctx")) (EVar "TDiscardedValue")) (EApp (EVar "exprSpanLoc") (EVar "e"))) (EApp (EVar "discardedValueMsg") (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EApp (EVar "ppMono") (EVar "nt")))) (ELit (LString "`"))))) (EVar "help")) (EApp (EVar "discardedValueFix") (EApp (EVar "exprLoc") (EVar "e")))))))
 (DTypeSig false "pushDiscardedValueDesc" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "String") (TyFun (TyCon "Expr") (TyCon "Unit")))))
 (DFunDef false "pushDiscardedValueDesc" ((PVar "mctx") (PVar "desc") (PVar "e")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "pushTypeErrorHelpFixAt") (EVar "mctx")) (EVar "TDiscardedValue")) (EApp (EVar "exprSpanLoc") (EVar "e"))) (EApp (EVar "discardedValueMsg") (EVar "desc"))) (ELit (LString "bind it with `let _ = ...` if dropping the value is intentional"))) (EApp (EVar "discardedValueFix") (EApp (EVar "exprLoc") (EVar "e")))))
 (DTypeSig false "blockRecLet" (TyFun (TyCon "TcEnv") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyCon "BinderId") (TyFun (TyCon "Expr") (TyCon "TcEnv")))))))
