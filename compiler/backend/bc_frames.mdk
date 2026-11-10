@@ -1,0 +1,500 @@
+import ir.core_ir.{
+  CExpr(..), CClause(..), CBind(..), CField(..), CArm(..), CGuard(..),
+  CStmt(..), givenNames
+}
+import ir.core_walk.{patBinders}
+import map as M
+import list.{reverse}
+
+-- Addresses on optimized Core are not lexical answers. This VM-owned value
+-- resolves the final tree without changing it; emission consumes these facts.
+public export data FrameAccess =
+  | LocalSlot Int
+  | CaptureSlot Int
+  | GlobalName String
+  deriving (Eq, Debug)
+public export data FrameRead = FrameRead {
+  name : String,
+  access : FrameAccess,
+  cell : Bool,
+} deriving (Eq, Debug)
+public export data SlotBinding = SlotBinding {
+  name : String,
+  owner : Int,
+  slot : Int,
+  cell : Bool,
+} deriving (Eq, Debug)
+public export data Capture = Capture {
+  name : String,
+  source : FrameAccess,
+  cell : Bool,
+} deriving (Eq, Debug)
+
+public export data ChildRole =
+  | AppHead
+  | AppArgument Int
+  | LetRhs
+  | LetBody
+  | Scrutinee
+  | ArmGuard Int Int
+  | ArmBody Int
+  | Condition
+  | ThenBranch
+  | ElseBranch
+  | LeftOperand
+  | RightOperand
+  | UnaryOperand
+  | Element Int
+  | FieldValue Int
+  | Receiver
+  | RangeStart
+  | RangeEnd
+  | StatementValue Int
+  | GroupInitializer Int
+  deriving (Eq, Debug)
+public export data BindingSite =
+  | PatternSite
+  | GroupSite Int
+  | GuardSite Int Int
+  | ArmPattern Int
+  | StatementSite Int
+  deriving (Eq, Debug)
+
+public export data FramedNode = FramedNode {
+  source : CExpr,
+  reads : List FrameRead,
+  bindings : List (BindingSite, List SlotBinding),
+  children : List (ChildRole, FramedNode),
+  functions : List (Int, FunctionFrame),
+}
+public export data FramedClause = FramedClause {
+  source : CClause,
+  parameters : List (List SlotBinding),
+  body : FramedNode,
+}
+public export data FunctionFrame = FunctionFrame {
+  identity : Int,
+  argumentCount : Int,
+  slotCount : Int,
+  captures : List Capture,
+  clauses : List FramedClause,
+}
+public export data FrameDefect =
+  | EmptyFunction Int
+  | ClauseArity Int Int Int
+  | InvalidArmOwner Int Int
+  | AlternativeBindings Int Int
+  | AlternativeGuardCount Int Int Int
+  | MissingCaptureOwner String
+  deriving (Eq, Debug, Display)
+
+type Scope = M.Map String SlotBinding
+data Planning = Planning {
+  nextFunction : Ref Int,
+  defects : Ref (List FrameDefect),
+}
+data FrameState = FrameState {
+  identity : Int,
+  nextSlot : Ref Int,
+  parent : Option FrameState,
+  captures : Ref (List Capture),
+  captureIndex : Ref (M.Map (Int, Int) Int),
+  captureCount : Ref Int,
+  planning : Planning,
+}
+data ArmSlots = ArmSlots { pattern : Scope, guards : M.Map Int Scope }
+
+defect : FrameState -> FrameDefect -> Unit
+defect state fault = state.planning.defects := fault :: !state.planning.defects
+
+freshState : Planning -> Option FrameState -> Int -> FrameState
+freshState planning parent arity =
+  let identity = !planning.nextFunction
+  planning.nextFunction := identity + 1
+  FrameState {
+    identity = identity,
+    nextSlot = Ref arity,
+    parent = parent,
+    captures = Ref [],
+    captureIndex = Ref empty,
+    captureCount = Ref 0,
+    planning = planning,
+  }
+
+-- Captures retain recursive cells themselves. A variable read dereferences a
+-- cell, but constructing a closure copies its raw local/capture word.
+resolveBinding : FrameState -> SlotBinding -> FrameRead
+resolveBinding state binding =
+  let access =
+    if binding.owner == state.identity then
+      LocalSlot binding.slot
+    else match M.get (binding.owner, binding.slot) !state.captureIndex
+      Some index => CaptureSlot index
+      None => match state.parent
+        None =>
+          defect state (MissingCaptureOwner binding.name)
+          GlobalName binding.name
+        Some parent =>
+          let source = resolveBinding parent binding
+          let index = !state.captureCount
+          state.captureCount := index + 1
+          state.captureIndex :=
+            M.set (binding.owner, binding.slot) index !state.captureIndex
+          state.captures :=
+            Capture {
+                name = binding.name,
+                source = source.access,
+                cell = binding.cell,
+              }
+              :: !state.captures
+          CaptureSlot index
+  FrameRead { name = binding.name, access = access, cell = binding.cell }
+
+resolveRead : FrameState -> Scope -> String -> FrameRead
+resolveRead state scope name = match M.get name scope
+  Some binding => resolveBinding state binding
+  None => FrameRead { name = name, access = GlobalName name, cell = False }
+
+allocate : FrameState -> Bool -> String -> SlotBinding
+allocate state cell name =
+  let slot = !state.nextSlot
+  state.nextSlot := slot + 1
+  SlotBinding { name = name, owner = state.identity, slot = slot, cell = cell }
+
+extend : Scope -> List SlotBinding -> Scope
+extend =
+  fold (scope binding => M.set (binding : SlotBinding).name binding scope)
+
+bindNames : FrameState ->
+  Scope ->
+  Bool ->
+  List String ->
+  (Scope, List SlotBinding)
+bindNames state scope cell names =
+  let bindings = map (allocate state cell) names
+  (extend scope bindings, bindings)
+
+node : CExpr ->
+  List FrameRead ->
+  List (BindingSite, List SlotBinding) ->
+  List (ChildRole, FramedNode) ->
+  List (Int, FunctionFrame) ->
+  FramedNode
+node source reads bindings children functions = FramedNode {
+  source = source,
+  reads = reads,
+  bindings = bindings,
+  children = children,
+  functions = functions,
+}
+
+arityOf : List CClause -> Int
+arityOf [] = 0
+arityOf ((CClause pats _) :: _) = length pats
+
+frame : Planning -> Option FrameState -> Scope -> List CClause -> FunctionFrame
+frame planning parent scope clauses =
+  let arity = arityOf clauses
+  let state = freshState planning parent arity
+  if isEmpty clauses then defect state (EmptyFunction state.identity)
+  let framed = map (planClause state scope arity) clauses
+  FunctionFrame {
+    identity = state.identity,
+    argumentCount = arity,
+    slotCount = !state.nextSlot,
+    captures = reverse !state.captures,
+    clauses = framed,
+  }
+
+planClause : FrameState -> Scope -> Int -> CClause -> FramedClause
+planClause state scope arity (clause@(CClause pats body)) =
+  if length pats /= arity then
+    defect state (ClauseArity state.identity arity (length pats))
+  let parameters = map (pat => map (allocate state False) (patBinders pat)) pats
+  let inner = fold extend scope parameters
+  let body2 = planNode state inner body
+  FramedClause { source = clause, parameters = parameters, body = body2 }
+
+export
+layoutFunction : List CClause -> Result (List FrameDefect) FunctionFrame
+layoutFunction clauses =
+  let planning = Planning { nextFunction = Ref 0, defects = Ref [] }
+  let result = frame planning None empty clauses
+  if isEmpty !planning.defects then
+    Ok result
+  else
+    Err (reverse !planning.defects)
+
+planMany : FrameState ->
+  Scope ->
+  (Int -> ChildRole) ->
+  List CExpr ->
+  List (ChildRole, FramedNode)
+planMany state scope role expressions = go 0 expressions
+  where
+    go _ [] = []
+    go i (e :: rest) =
+      let child = planNode state scope e
+      (role i, child) :: go (i + 1) rest
+
+planFields : FrameState -> Scope -> List CField -> List (ChildRole, FramedNode)
+planFields state scope fields = go 0 fields
+  where
+    go _ [] = []
+    go i ((CField _ _ value) :: rest) =
+      let child = planNode state scope value
+      (FieldValue i, child) :: go (i + 1) rest
+
+planNode : FrameState -> Scope -> CExpr -> FramedNode
+planNode _ _ (source@(CLit _)) = node source [] [] [] []
+planNode state scope (source@(CVar name _)) =
+  node source [resolveRead state scope name] [] [] []
+planNode state scope (source@(CDict name routes)) =
+  node
+    source
+    (map (resolveRead state scope) (name :: flatMap givenNames routes))
+    []
+    []
+    []
+planNode state scope (source@(CMethod _ evidence)) =
+  let names =
+    flatMap
+      givenNames
+      (evidence.meDispatch :: evidence.mePrereqs ++ evidence.meContext)
+  node source (map (resolveRead state scope) names) [] [] []
+planNode state scope (source@(CApp head arguments _)) =
+  let hd = planNode state scope head
+  node
+    source
+    []
+    []
+    ((AppHead, hd) :: planMany state scope AppArgument arguments)
+    []
+planNode state scope (source@(CLam pats body)) =
+  let child = frame state.planning (Some state) scope [CClause pats body]
+  node source [] [] [] [(0, child)]
+planNode state scope (source@(CLet recursive pat rhs body)) =
+  let (inner, bindings) = bindNames state scope recursive (patBinders pat)
+  let rhs2 = planNode state (if recursive then inner else scope) rhs
+  let body2 = planNode state inner body
+  node source [] [(PatternSite, bindings)] [(LetRhs, rhs2), (LetBody, body2)] []
+planNode state scope (source@(CLetGroup binds body)) =
+  planGroup state scope source binds body
+planNode state scope (source@(CMatch scrut arms)) =
+  planMatch state scope source scrut arms
+planNode state scope (source@(CDecision scrut arms _)) =
+  planMatch state scope source scrut arms
+planNode state scope (source@(CIf condition yes no)) =
+  let c = planNode state scope condition
+  let y = planNode state scope yes
+  let n = planNode state scope no
+  node source [] [] [(Condition, c), (ThenBranch, y), (ElseBranch, n)] []
+planNode state scope (source@(CBinPrim _ left right _ _)) =
+  let l = planNode state scope left
+  let r = planNode state scope right
+  node source [] [] [(LeftOperand, l), (RightOperand, r)] []
+planNode state scope (source@(CUnOp _ value)) =
+  node source [] [] [(UnaryOperand, planNode state scope value)] []
+planNode state scope (source@(CTuple values)) =
+  node source [] [] (planMany state scope Element values) []
+planNode state scope (source@(CList values)) =
+  node source [] [] (planMany state scope Element values) []
+planNode state scope (source@(CArray values)) =
+  node source [] [] (planMany state scope Element values) []
+planNode state scope (source@(CRecord _ fields)) =
+  node source [] [] (planFields state scope fields) []
+planNode state scope (source@(CFieldAccess value _ _ _)) =
+  node source [] [] [(Receiver, planNode state scope value)] []
+planNode state scope (source@(CRecordUpdate _ base fields)) =
+  planUpdate state scope source base fields
+planNode state scope (source@(CVariantUpdate _ base fields)) =
+  planUpdate state scope source base fields
+planNode state scope (source@(CRangeList lo hi _)) =
+  planRange state scope source lo hi
+planNode state scope (source@(CRangeArray lo hi _)) =
+  planRange state scope source lo hi
+planNode state scope (source@(CBlock statements)) =
+  let (bindings, children) = planStatements state scope 0 statements
+  node source [] bindings children []
+
+planUpdate : FrameState -> Scope -> CExpr -> CExpr -> List CField -> FramedNode
+planUpdate state scope source base fields =
+  let receiver = planNode state scope base
+  node source [] [] ((Receiver, receiver) :: planFields state scope fields) []
+
+planRange : FrameState -> Scope -> CExpr -> CExpr -> CExpr -> FramedNode
+planRange state scope source lo hi =
+  let start = planNode state scope lo
+  let end = planNode state scope hi
+  node source [] [] [(RangeStart, start), (RangeEnd, end)] []
+
+planStatements : FrameState ->
+  Scope ->
+  Int ->
+  List CStmt ->
+  (List (BindingSite, List SlotBinding), List (ChildRole, FramedNode))
+planStatements _ _ _ [] = ([], [])
+planStatements state scope i (statement :: rest) =
+  let (expression, inner, bindings, rhsScope) = match statement
+    CSExpr e => (e, scope, [], scope)
+    CSLet recursive pat e =>
+      let (next, bindings) = bindNames state scope recursive (patBinders pat)
+      (e, next, bindings, if recursive then next else scope)
+    CSAssign name e =>
+      let (next, bindings) = bindNames state scope False [name]
+      (e, next, bindings, scope)
+  let value = planNode state rhsScope expression
+  let (moreBindings, children) = planStatements state inner (i + 1) rest
+  (
+    (StatementSite i, bindings) :: moreBindings,
+    (StatementValue i, value) :: children,
+  )
+
+planGroup : FrameState -> Scope -> CExpr -> List CBind -> CExpr -> FramedNode
+planGroup state scope source binds body =
+  let names = map ((CBind name _ _ _) => name) binds
+  let (inner, bindings) = bindNames state scope True names
+  let (children, functions) = planMembers state inner 0 binds
+  let body2 = planNode state inner body
+  node
+    source
+    []
+    (groupBindings 0 bindings)
+    (children ++ [(LetBody, body2)])
+    functions
+
+groupBindings : Int -> List SlotBinding -> List (BindingSite, List SlotBinding)
+groupBindings _ [] = []
+groupBindings i (binding :: rest) =
+  (GroupSite i, [binding]) :: groupBindings (i + 1) rest
+
+planMembers : FrameState ->
+  Scope ->
+  Int ->
+  List CBind ->
+  (List (ChildRole, FramedNode), List (Int, FunctionFrame))
+planMembers state scope start binds = go start binds
+  where
+    go _ [] = ([], [])
+    go i ((CBind _ clauses _ _) :: rest) =
+      let (values, functions) = match clauses
+        [CClause [] body] =>
+          ([(GroupInitializer i, planNode state scope body)], [])
+        _ => ([], [(i, frame state.planning (Some state) scope clauses)])
+      let (moreValues, moreFunctions) = go (i + 1) rest
+      (values ++ moreValues, functions ++ moreFunctions)
+
+reuseBindings : FrameState ->
+  Int ->
+  Int ->
+  Scope ->
+  List String ->
+  List SlotBinding
+reuseBindings state arm phase existing names =
+  let wanted = M.fromList (map (name => (name, ())) names)
+  if M.keys wanted /= M.keys existing then
+    defect state (AlternativeBindings arm phase)
+  filterMap (name => M.get name existing) names
+
+armBindings : FrameState ->
+  Scope ->
+  Int ->
+  Int ->
+  Option Scope ->
+  List String ->
+  (Scope, List SlotBinding)
+armBindings state scope _ _ None names = bindNames state scope False names
+armBindings state scope arm phase (Some existing) names =
+  let bindings = reuseBindings state arm phase existing names
+  (extend scope bindings, bindings)
+
+bindingMap : List SlotBinding -> Scope
+bindingMap bindings =
+  M.fromList (map (binding => ((binding : SlotBinding).name, binding)) bindings)
+
+planGuards : FrameState ->
+  Scope ->
+  Int ->
+  Int ->
+  Option ArmSlots ->
+  List CGuard ->
+  (Scope, List (BindingSite, List SlotBinding), List (ChildRole, FramedNode), M.Map Int Scope)
+planGuards state scope arm start reuse guards = go scope start guards
+  where
+    go scope _ [] = (scope, [], [], empty)
+    go scope i (guard :: rest) =
+      let (expression, names) = match guard
+        CGBool e => (e, [])
+        CGBind pat e => (e, patBinders pat)
+      let value = planNode state scope expression
+      let existing =
+        map
+          (slots => match M.get i slots.guards
+            Some found => found
+            None => empty)
+          reuse
+      let (inner, bindings) = armBindings state scope arm i existing names
+      let (out, moreBindings, children, maps) = go inner (i + 1) rest
+      (
+        out,
+        (GuardSite arm i, bindings) :: moreBindings,
+        (ArmGuard arm i, value) :: children,
+        M.set i (bindingMap bindings) maps,
+      )
+
+planMatch : FrameState -> Scope -> CExpr -> CExpr -> List CArm -> FramedNode
+planMatch state scope source scrut arms =
+  let value = planNode state scope scrut
+  let (bindings, children) = planArms state scope empty 0 arms
+  node source [] bindings ((Scrutinee, value) :: children) []
+
+planArms : FrameState ->
+  Scope ->
+  M.Map Int ArmSlots ->
+  Int ->
+  List CArm ->
+  (List (BindingSite, List SlotBinding), List (ChildRole, FramedNode))
+planArms state scope owners start arms = go owners start arms
+  where
+    go _ _ [] = ([], [])
+    go owners i (arm :: rest) =
+      let (pat, guards, body, reuse) = match arm
+        CArm pat guards body => (pat, guards, Some body, None)
+        CArmAlt pat guards owner =>
+          let found = M.get owner owners
+          match found
+            None => defect state (InvalidArmOwner i owner)
+            Some slots =>
+              if length guards /= M.size slots.guards then
+                defect
+                  state
+                  (AlternativeGuardCount
+                    i
+                    (M.size slots.guards)
+                    (length guards))
+          (pat, guards, None, found)
+      let (inner, bindings) =
+        armBindings
+          state
+          scope
+          i
+          (-1)
+          (map (slots => slots.pattern) reuse)
+          (patBinders pat)
+      let (bodyScope, guardBindings, guardChildren, guardMaps) =
+        planGuards state inner i 0 reuse guards
+      let bodyChild = match body
+        None => []
+        Some expression => [(ArmBody i, planNode state bodyScope expression)]
+      let owners2 = match body
+        None => owners
+        Some _ =>
+          M.set
+            i
+            ArmSlots { pattern = bindingMap bindings, guards = guardMaps }
+            owners
+      let (moreBindings, children) = go owners2 (i + 1) rest
+      (
+        (ArmPattern i, bindings) :: guardBindings ++ moreBindings,
+        guardChildren ++ bodyChild ++ children,
+      )
