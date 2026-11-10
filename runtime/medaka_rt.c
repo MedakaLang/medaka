@@ -110,11 +110,37 @@ static void *mdk_gc_oom(size_t bytes);
 static void mdk_gc_warn(char *msg, GC_word arg);
 static GC_warn_proc mdk_gc_prev_warn = 0;
 
+/* Forced-collection knob for gates and measurement: MDK_GC_STRESS=N (N >= 1)
+ * makes every Nth trip through an out-of-line allocator path run a full
+ * collection first.  Read once in mdk_gc_init; 0 means off.  The counter is
+ * process-wide and atomic so that allocating threads (the main worker and
+ * process workers) share one cadence without a data race.  A trip is
+ * mdk_alloc_refill, mdk_alloc_atomic, or the GC_malloc fallback of a libgc
+ * other than 8.2; mdk_alloc's free-list hit path never counts, so the knob adds
+ * nothing there.  A refill fires only when one size class of one thread's list
+ * ran dry, so every other class's list, and every other thread's, still holds
+ * cells at that moment: the collection runs with per-thread free lists
+ * populated, which is the state that inline free lists must keep reachable. */
+static long mdk_gc_stress_every = 0;
+static long mdk_gc_stress_count = 0;
+
+static inline void mdk_gc_stress_tick(void) {
+  if (__builtin_expect(mdk_gc_stress_every > 0, 0) &&
+      __atomic_add_fetch(&mdk_gc_stress_count, 1, __ATOMIC_RELAXED) %
+              mdk_gc_stress_every == 0)
+    GC_gcollect();
+}
+
 __attribute__((constructor)) static void mdk_gc_init(void) {
   GC_INIT();
   mdk_gc_prev_warn = GC_get_warn_proc();
   GC_set_warn_proc(mdk_gc_warn);
   GC_set_oom_fn(mdk_gc_oom);
+  const char *stress = getenv("MDK_GC_STRESS");
+  if (stress != NULL) {
+    long every = strtol(stress, NULL, 10);
+    mdk_gc_stress_every = every > 0 ? every : 0;
+  }
   if (mdk_gc_initial_heap_bytes > 0 && !getenv("GC_INITIAL_HEAP_SIZE"))
     GC_expand_hp((size_t)mdk_gc_initial_heap_bytes);
   /* Perf tuning (compiler/PERF-RESULTS.md): Medaka workloads are
@@ -177,6 +203,7 @@ static void **mdk_alloc_freelists_init(void) {
  * GC_malloc.  Kept out of line so mdk_alloc's hit path saves no registers. */
 static __attribute__((noinline)) void *mdk_alloc_refill(long long n) {
   size_t size = (size_t)n;
+  mdk_gc_stress_tick();
   if (size >= MDK_ALLOC_INLINE_LIMIT) return GC_malloc(size);
   size_t granules = (size + GC_GRANULE_BYTES) / GC_GRANULE_BYTES;
   void **fl = mdk_alloc_freelists;
@@ -221,7 +248,10 @@ __attribute__((noinline)) void *mdk_alloc(long long n) {
 }
 
 #else
-void *mdk_alloc(long long n) { return GC_malloc((size_t)n); }
+void *mdk_alloc(long long n) {
+  mdk_gc_stress_tick();
+  return GC_malloc((size_t)n);
+}
 #endif
 
 /* Allocate `n` bytes of POINTER-FREE memory (raw bytes / string cells).  Routes to
@@ -234,7 +264,10 @@ void *mdk_alloc(long long n) { return GC_malloc((size_t)n); }
  * written by mdk_str_lit; no field is a heap pointer.  The emitted IR declares this
  * with allockind("alloc,uninitialized") and noalias: LLVM assumes the contents are
  * unspecified and that the call has no side effect beyond the allocation. */
-void *mdk_alloc_atomic(long long n) { return GC_malloc_atomic((size_t)n); }
+void *mdk_alloc_atomic(long long n) {
+  mdk_gc_stress_tick();
+  return GC_malloc_atomic((size_t)n);
+}
 
 /* ---- generic arity-aware closure application (partial application / PAPs) ----
  *
