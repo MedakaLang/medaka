@@ -96,11 +96,28 @@ fi
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
 
+ABI_VERSION="$(awk '
+  /^[[:space:]]*#[[:space:]]*define[[:space:]]+MDK_ABI_VERSION([[:space:]]|$)/ {
+    count++
+    if ($0 ~ /^#define MDK_ABI_VERSION [0-9]+$/) version = $3
+    else invalid = 1
+  }
+  END { if (count == 1 && !invalid) print version }
+' "$ROOT/runtime/medaka_abi.h")"
+case "$ABI_VERSION" in ''|*[!0-9]*) echo "FAIL: invalid runtime ABI version"; exit 1 ;; esac
+abi_matches() {
+  if [ "$(head -n 1 "$1")" != "; mdk-abi-version $ABI_VERSION" ]; then
+    echo "FAIL: $1 does not match runtime ABI $ABI_VERSION"
+    return 1
+  fi
+}
+
 # Expand the gzipped committed seed to plain LLVM IR for clang.
 SEED="$WORK/seed.ll"
 if ! gunzip -c "$SEED_GZ" > "$SEED" 2>"$WORK/gz.err"; then
   echo "FAIL (gunzip seed): $(cat "$WORK/gz.err")"; exit 1
 fi
+abi_matches "$SEED" || exit 1
 
 trim_unit() {
   f="$1"
@@ -123,6 +140,7 @@ if ! "$SEED_EMITTER" "$RUNTIME" "$CORE" "$DRIVER" "$SELFHOST" "$STDLIB" > "$EMIT
   echo "FAIL (seed_emitter crashed):"; cat "$WORK/e2.err"; exit 1
 fi
 trim_unit "$EMITTER2"
+abi_matches "$EMITTER2" || exit 1
 
 # ---- STEP 3: C3a — seed reproduces from current sources --------------------
 if cmp -s "$SEED" "$EMITTER2"; then

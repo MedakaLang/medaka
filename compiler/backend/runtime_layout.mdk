@@ -2,7 +2,7 @@
 
 export
 abiVersion : Int
-abiVersion = 1
+abiVersion = 2
 
 export
 wordBytes : Int
@@ -26,11 +26,11 @@ closureCodeSlot = 1
 
 export
 closureCaptureStart : Int
-closureCaptureStart = 2
+closureCaptureStart = 3
 
 export
-runtimeCallArgMax : Int
-runtimeCallArgMax = 8
+closureVectorSlot : Int
+closureVectorSlot = 2
 
 export
 applyBufferArity : Int
@@ -68,13 +68,15 @@ renderAbiHeader _ = stringConcat [
   "#define MEDAKA_ABI_H\n",
   "\n",
   "#define MDK_ABI_VERSION \{intToString abiVersion}\n",
+  "#define MDK_ABI_SYMBOL mdk_runtime_abi_\{intToString abiVersion}\n",
+  "#define MDK_PROGRAM_ABI_SYMBOL mdk_program_abi_\{intToString abiVersion}\n",
   "#define MDK_WORD_BYTES \{intToString wordBytes}\n",
   "#define MDK_TAG_SHIFT \{intToString ctorTagShift}LL\n",
   "#define MDK_RESERVED_BASE \{intToString reservedTypeBase}LL\n",
   "#define MDK_PAP_HEADER \{intToString papHeader}\n",
   "#define MDK_CLOSURE_CODE_SLOT \{intToString closureCodeSlot}\n",
   "#define MDK_CLOSURE_CAPTURE_START \{intToString closureCaptureStart}\n",
-  "#define MDK_RUNTIME_CALL_ARG_MAX \{intToString runtimeCallArgMax}\n",
+  "#define MDK_CLOSURE_VECTOR_SLOT \{intToString closureVectorSlot}\n",
   "#define MDK_MAX_ARITY \{intToString applyBufferArity}\n",
   "#define MDK_SITE_FILE_SHIFT \{intToString siteFileShift}\n",
   "#define MDK_SITE_LINE_SHIFT \{intToString siteLineShift}\n",

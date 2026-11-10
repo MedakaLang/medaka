@@ -1,6 +1,7 @@
 import test.{Expectation, expectAll, expectAtLeast, expectEqual, fail, pass}
 import test_process.{medakaBin, medakaRoot, boundedVerb, withScratchDir}
 import list.{head, last}
+import string as S
 import string.{contains, startsWith, lines, words, split, join, replaceOnce}
 
 data CheckError =
@@ -53,11 +54,26 @@ parameterList (p :: ps) = do
   ty <- paramType p
   map (ty :: _) (parameterList ps)
 
+definitionParts : String -> String -> Result CheckError (String, String, String)
+definitionParts line suffix = match (
+  S.indexOf "(" suffix,
+  S.lastIndexOf ")" suffix,
+)
+  (Some start, Some end) =>
+    if end > start then
+      Ok (
+        S.take start suffix,
+        S.sliceClamped (start + 1) end suffix,
+        S.drop (end + 1) suffix,
+      )
+    else
+      Err (BadDefinition line)
+  _ => Err (BadDefinition line)
+
 signature : List String -> String -> Result CheckError String
 signature ls line = do
   (prefix, suffix) <- splitPair "@" line line
-  (name, tail) <- splitPair "(" line suffix
-  (params, attrs) <- splitPair ")" line tail
+  (name, params, attrs) <- definitionParts line suffix
   types <- if params == "" then Ok [] else parameterList (split "," params)
   result <- match last (words prefix)
     Some ty => Ok ty
@@ -282,3 +298,114 @@ runGate dir = match prepare dir
 
 test "runtime C definitions match every derived LLVM ABI row" =
   withScratchDir runGate
+
+wideLimitSource : String
+wideLimitSource =
+  """
+sumWide a b c d e f g h i j k l m n o p q = a + q
+call f =
+  let partial = f 1
+  partial 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17
+main = println (call sumWide)
+"""
+
+wideLimit : String -> <Exec, IO, FileRead, FileWrite> Expectation
+wideLimit dir =
+  let source = dir ++ "/wide.mdk"
+  let binary = dir ++ "/wide"
+  match writeFile source wideLimitSource
+    Err e => fail e
+    Ok _ => match boundedVerb (medakaBin ()) ["build", source, "-o", binary]
+      Ok (0, _, _) => expectEqual (Ok (0, "18\n", "")) (boundedVerb binary [])
+      Ok (_, out, err) => fail ("wide closure build failed: " ++ out ++ err)
+      Err e => fail e
+
+test "runtime vector entry applies a seventeen-argument closure" =
+  withScratchDir wideLimit
+
+borrowedVectors : String -> <Exec, IO, FileRead> Expectation
+borrowedVectors dir =
+  let binary = dir ++ "/tails"
+  let source = medakaRoot () ++ "/test/wasm/fixtures_modules/tail_sites.mdk"
+  match boundedVerb (medakaBin ()) ["build", source, "-o", binary]
+    Err e => fail e
+    Ok (0, _, _) =>
+      expectEqual
+        (Ok (
+          0,
+          "do=0\n30000000\n30000000\n30000000\nTrue\n30000000\n450000015000000\n30000000\nrdict=0\n",
+          "",
+        ))
+        (boundedVerb binary [])
+    Ok (_, out, err) => fail ("tail-call build failed: " ++ out ++ err)
+
+test "borrowed runtime argument vectors preserve native tail recursion" =
+  withScratchDir borrowedVectors
+
+test "ABI signatures accept parenthesized pointer capture attributes" =
+  expectEqual
+    (Ok "borrow|i64|i64,ptr|returns")
+    (signature [] "define i64 @borrow(i64 %n, ptr captures(none) %args) {")
+
+linkAbiProbe : String ->
+  String ->
+  String ->
+  <Exec, IO> Result String (Int, String, String)
+linkAbiProbe dir source opt = boundedVerb "sh" [
+  "-c",
+  """
+    if [ -n "${GC_PREFIX:-}" ]; then
+      set -- -I"$GC_PREFIX/include" -L"$GC_PREFIX/lib" "$@"
+    elif pkg-config --exists bdw-gc 2>/dev/null; then
+      set -- $(pkg-config --cflags --libs-only-L bdw-gc) "$@"
+    elif gc_prefix=$(brew --prefix bdw-gc 2>/dev/null) && [ -f "$gc_prefix/include/gc.h" ]; then
+      set -- -I"$gc_prefix/include" -L"$gc_prefix/lib" "$@"
+    fi
+    exec clang "$@" -lgc -lm
+    """,
+  "abi-link-probe",
+  opt,
+  "-pthread",
+  "-I\{medakaRoot ()}/runtime",
+  source,
+  "\{medakaRoot ()}/runtime/medaka_rt.c",
+  "\{medakaRoot ()}/runtime/medaka_process.c",
+  "-o",
+  "\{dir}/probe",
+]
+
+runtimeProgramAbi : String -> <Exec, IO, FileRead, FileWrite> Expectation
+runtimeProgramAbi dir =
+  let legacy = "\{dir}/legacy.c"
+  let current = "\{dir}/current.c"
+  let entry =
+    "int mdk_program_main(int argc, char **argv) { (void)argc; (void)argv; return 0; }\n"
+  let guarded =
+    "#include \"medaka_abi.h\"\nconst long long MDK_PROGRAM_ABI_SYMBOL = MDK_ABI_VERSION;\n"
+      ++ entry
+  match (writeFile legacy entry, writeFile current guarded)
+    (Err e, _) => fail e
+    (_, Err e) => fail e
+    (Ok _, Ok _) =>
+      let rejected = linkAbiProbe dir legacy "-O2"
+      let accepted = linkAbiProbe dir current "-O2"
+      expectAll [
+        match rejected
+          Err e => fail e
+          Ok (code, out, err) =>
+            if code == 0 || not (contains "mdk_program_abi_" (out ++ err)) then
+              fail
+                "legacy program was not rejected for its missing ABI symbol: \{out}\{err}"
+            else
+              pass,
+        match accepted
+          Err e => fail e
+          Ok (code, out, err) =>
+            if code /= 0 then
+              fail "current program did not link: \{out}\{err}"
+            else
+              expectEqual (Ok (0, "", "")) (boundedVerb "\{dir}/probe" []),
+      ]
+
+test "runtime refuses programs from an older native ABI" =
+  withScratchDir runtimeProgramAbi

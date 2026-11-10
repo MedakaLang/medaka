@@ -1,0 +1,20 @@
+import compiler.backend.llvm_text_coverage.{finishCheckedText, emptyCoverage, checkedCall, CallModifier(..), CoveragePolicy(..)}
+import compiler.backend.llvm_symbols.{emptyRegistry, defineSymbol, LlvmSymbol(..), LlvmParam(..), Prototype(..), ModuleScope(..), defectMessage}
+import compiler.support.symbol_origin.{SymbolOrigin(..)}
+import string.{repeat}
+
+main =
+  let at = SymbolOrigin "caller" "probe.mdk" 1 1
+  match defineSymbol (Generated "f") (FuncProto "i64" [LlvmParam "i64" "%x"] "") at (emptyRegistry WholeModule)
+    Err d => panic (defectMessage d)
+    Ok reg => match checkedCall reg OrdinaryCall (Generated "f") "i64" [("i64", "%x")] at emptyCoverage
+      Err d => panic (defectMessage d)
+      Ok (reg2, coverage, fragment) =>
+        let source = "define i64 @f(i64 %x) {\n" ++ repeat 12000 ("%r = " ++ fragment ++ "\n") ++ "ret i64 %x\n}\n"
+        let before = allocBytes ()
+        let result = finishCheckedText ClosedOutput reg2 coverage source
+        let after = allocBytes ()
+        println (after - before)
+        match result
+          Ok text => println (stringByteLength text)
+          Err ds => println (debug (map defectMessage ds))

@@ -486,7 +486,11 @@ balSetup ocs gateOrcs entries multicall =
     _ =>
       let dflt = packStat (map ((_, ms) => ms) ps)
       let js = balEntryJobs ocs entries
-      let wasm = balOracleMs balWasmOracle ocs
+      let wasm =
+        if contains balWasmOracle multicall then
+          Some 0
+        else
+          balOracleMs balWasmOracle ocs
       let mcMs = balOracleMs balMulticallOracle ocs
       Ok Setup {
         modelled = True,

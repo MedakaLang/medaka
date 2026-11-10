@@ -113,6 +113,7 @@ import types.tc_state.{
   wWindow,
 }
 import types.tc_env.{
+  tabNameLookup,
   anyKRow,
   builtinIfaceRef,
   ceLookupAt,
@@ -480,7 +481,9 @@ headRemainingKinds : ModuleCtx ->
 headRemainingKinds mctx o n nApplied
   | isSome (lookupTab key mctx.mcCells.aliasTableRef.value) = None
   | otherwise =
-    map (drop nApplied) (lookupTab key mctx.mcCells.dataParamKindsRef.value)
+    map
+      (drop nApplied)
+      (tabNameLookup mctx.mcCells.dataParamNameIndexRef.value key)
   where
     key = tyTabKey o n
 
@@ -576,7 +579,7 @@ implHeadMonos mctx tys =
 checkImplHeadIndices : ModuleCtx -> Ty -> Unit
 checkImplHeadIndices mctx (TyApp a b) = match tyAppSpine (TyApp a b)
   (TyCon { tyConName = n, tyConOrigin = o }, args) =>
-    match lookupTab (tyTabKey o n) mctx.mcCells.dataParamKindsRef.value
+    match tabNameLookup mctx.mcCells.dataParamNameIndexRef.value (tyTabKey o n)
       Some kinds if listLen kinds == listLen args =>
         fold
           (_ ka => match ka

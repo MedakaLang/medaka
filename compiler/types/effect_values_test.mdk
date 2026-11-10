@@ -220,20 +220,31 @@ appliedGo : Int -> Mono -> Mono
 appliedGo arity head =
   if arity <= 0 then head else appliedGo (arity - 1) (TApp head (arrow pureRow))
 
+repeatJoins : Int -> ValueJoinOps String -> List (String, Mono) -> Bool
+repeatJoins remaining services values = go remaining
+  where
+    go count =
+      if count <= 0 then
+        True
+      else match joinProduced services values
+        None => False
+        Some _ => go (count - 1)
+
 measure : Int -> Int -> <IO> (Int, Float)
 measure alternatives arity =
   let harness = newHarness ()
   let values =
     map (index => (intToString index, applied arity)) (range 0 alternatives)
+  let services = ops harness (replicate arity False) collectPure
   setOpCounting True
   let beforeOps = opSnap ()
   let beforeAlloc = allocBytes ()
-  let joined =
-    joinProduced (ops harness (replicate arity False) collectPure) values
+  -- The counter advances on free-list refills, so one small join can read zero.
+  let joined = repeatJoins 64 services values
   let allocation = allocBytes () - beforeAlloc
   let operations = opSnap () - beforeOps
   setOpCounting False
-  if isSome joined then
+  if joined then
     (operations, allocation)
   else
     panic "measure: joinProduced returned None for a nonempty alternative list"
@@ -245,8 +256,8 @@ measure alternatives arity =
 -- has a 16x envelope (plus fixed scope cost), so a quadratic allocation mutation
 -- cannot pass merely by keeping equality calls linear.
 test "produced joins scale linearly in alternatives and application arity" =
-  let (smallAlternativesOps, smallAlternativesAlloc) = measure 8 8
-  let (largeAlternativesOps, largeAlternativesAlloc) = measure 64 8
+  let (smallAlternativesOps, smallAlternativesAlloc) = measure 16 8
+  let (largeAlternativesOps, largeAlternativesAlloc) = measure 128 8
   let (smallArityOps, smallArityAlloc) = measure 2 8
   let (largeArityOps, largeArityAlloc) = measure 2 64
   expectAll [

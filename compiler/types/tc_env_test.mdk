@@ -217,6 +217,25 @@ prop "an index of rows in front of an index answers as the joined table" (xs : L
     (k => tabNameLookup index k == lookupTab k (front ++ back))
     (map fst (fourKeys [0, 1, 2, 3]))
 
+test "name index preserves kind-table identity and first match" =
+  let a = tyTabKey (OriginModule "a") "Same"
+  let b = tyTabKey (OriginModule "b") "Same"
+  let iface = ifaceTabKey (OriginModule "a") "Same"
+  let bare = TkBare NsType "Same"
+  let missing = tyTabKey (OriginModule "missing") "Same"
+  let rows = [(a, 1), (b, 2), (a, 3), (iface, 4), (bare, 5)]
+  let index = tabNameIndex rows
+  expectAll [
+    expectEqual (Some 1) (tabNameLookup index a),
+    expectEqual (Some 2) (tabNameLookup index b),
+    expectEqual (Some 4) (tabNameLookup index iface),
+    expectEqual (Some 5) (tabNameLookup index bare),
+    expectEqual None (tabNameLookup index missing),
+    expectEqual
+      (map (k => lookupTab k rows) [a, b, iface, bare, missing])
+      (map (tabNameLookup index) [a, b, iface, bare, missing]),
+  ]
+
 -- Law: an absent module id reads as the `-1` miss ordinal, and a present one as the
 -- ordinal it was indexed under.  Precondition: the index maps `known` once.
 prop "ordOfIndex returns the indexed ordinal and -1 for a miss" (known : String) (other : String) (ord : Int) =

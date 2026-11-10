@@ -196,7 +196,11 @@ import types.tc_mark.{constrainedSigNames}
 -- diverges at exactly ONE point (`finishClean`) so the two modes cannot drift in
 -- what diagnostics they report.
 main : <IO> Unit
-main =
+main = oracleMain ()
+
+export
+oracleMain : Unit -> <IO> Unit
+oracleMain () =
   selectPlaygroundProfile ()
   match args ()
     "compile" :: runtimeP :: coreP :: entry :: rest =>

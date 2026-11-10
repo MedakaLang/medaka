@@ -1,5 +1,5 @@
 # META
-source_lines=361
+source_lines=368
 stages=DESUGAR,MARK
 # SOURCE
 -- The runtime functions every LLVM module declares ahead of its own code: the C
@@ -46,8 +46,15 @@ runtimeName (RuntimeDecl _ _ name _ _) = name
 -- attributes before the return type are the declaration's, not the type's.
 export
 runtimePrototype : RuntimeDecl -> Prototype
-runtimePrototype (RuntimeDecl _ ret _ params attrs) =
-  FuncProto ret (map (t => LlvmParam t "") params) attrs
+runtimePrototype (RuntimeDecl _ ret name params attrs) =
+  let parameter t =
+    -- Runtime application and every closure vector entry borrow this vector.
+    -- The C indirect call cannot infer this promise from the pointer's const.
+    LlvmParam t (if name == "__mdk_apply" && t == "ptr" then
+      "nocapture readonly"
+    else
+      "")
+  FuncProto ret (map parameter params) attrs
 
 -- the row's `declare` line
 export
@@ -377,7 +384,7 @@ runtimeDecls = [
 (DTypeSig true "runtimeName" (TyFun (TyCon "RuntimeDecl") (TyCon "String")))
 (DFunDef false "runtimeName" ((PCon "RuntimeDecl" PWild PWild (PVar "name") PWild PWild)) (EVar "name"))
 (DTypeSig true "runtimePrototype" (TyFun (TyCon "RuntimeDecl") (TyCon "Prototype")))
-(DFunDef false "runtimePrototype" ((PCon "RuntimeDecl" PWild (PVar "ret") PWild (PVar "params") (PVar "attrs"))) (EApp (EApp (EApp (EVar "FuncProto") (EVar "ret")) (EApp (EApp (EVar "map") (ELam ((PVar "t")) (EApp (EApp (EVar "LlvmParam") (EVar "t")) (ELit (LString ""))))) (EVar "params"))) (EVar "attrs")))
+(DFunDef false "runtimePrototype" ((PCon "RuntimeDecl" PWild (PVar "ret") (PVar "name") (PVar "params") (PVar "attrs"))) (EBlock (DoLet false true (PVar "parameter") (ELam ((PVar "t")) (EApp (EApp (EVar "LlvmParam") (EVar "t")) (EIf (EBinOp "&&" (EBinOp "==" (EVar "name") (ELit (LString "__mdk_apply"))) (EBinOp "==" (EVar "t") (ELit (LString "ptr")))) (ELit (LString "nocapture readonly")) (ELit (LString "")))))) (DoExpr (EApp (EApp (EApp (EVar "FuncProto") (EVar "ret")) (EApp (EApp (EVar "map") (EVar "parameter")) (EVar "params"))) (EVar "attrs")))))
 (DTypeSig true "declareLine" (TyFun (TyCon "RuntimeDecl") (TyCon "String")))
 (DFunDef false "declareLine" ((PAs "d" (PCon "RuntimeDecl" (PVar "retAttrs") PWild (PVar "name") PWild PWild))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "declare ")) (EApp (EVar "$core.display") (EVar "retAttrs"))) (ELit (LString ""))) (EApp (EVar "$core.display") (EApp (EApp (EVar "prototypeText") (EVar "name")) (EApp (EVar "runtimePrototype") (EVar "d"))))) (ELit (LString ""))))
 (DTypeSig true "declareRuntime" (TyFun (TyCon "SymbolOrigin") (TyFun (TyApp (TyCon "List") (TyCon "RuntimeDecl")) (TyFun (TyCon "SymbolRegistry") (TyApp (TyApp (TyCon "Result") (TyCon "SymbolDefect")) (TyCon "SymbolRegistry"))))))
@@ -407,7 +414,7 @@ runtimeDecls = [
 (DTypeSig true "runtimeName" (TyFun (TyCon "RuntimeDecl") (TyCon "String")))
 (DFunDef false "runtimeName" ((PCon "RuntimeDecl" PWild PWild (PVar "name") PWild PWild)) (EVar "name"))
 (DTypeSig true "runtimePrototype" (TyFun (TyCon "RuntimeDecl") (TyCon "Prototype")))
-(DFunDef false "runtimePrototype" ((PCon "RuntimeDecl" PWild (PVar "ret") PWild (PVar "params") (PVar "attrs"))) (EApp (EApp (EApp (EVar "FuncProto") (EVar "ret")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "t")) (EApp (EApp (EVar "LlvmParam") (EVar "t")) (ELit (LString ""))))) (EVar "params"))) (EVar "attrs")))
+(DFunDef false "runtimePrototype" ((PCon "RuntimeDecl" PWild (PVar "ret") (PVar "name") (PVar "params") (PVar "attrs"))) (EBlock (DoLet false true (PVar "parameter") (ELam ((PVar "t")) (EApp (EApp (EVar "LlvmParam") (EVar "t")) (EIf (EBinOp "&&" (EBinOp "==" (EVar "name") (ELit (LString "__mdk_apply"))) (EBinOp "==" (EVar "t") (ELit (LString "ptr")))) (ELit (LString "nocapture readonly")) (ELit (LString "")))))) (DoExpr (EApp (EApp (EApp (EVar "FuncProto") (EVar "ret")) (EApp (EApp (EMethodRef "map") (EVar "parameter")) (EVar "params"))) (EVar "attrs")))))
 (DTypeSig true "declareLine" (TyFun (TyCon "RuntimeDecl") (TyCon "String")))
 (DFunDef false "declareLine" ((PAs "d" (PCon "RuntimeDecl" (PVar "retAttrs") PWild (PVar "name") PWild PWild))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "declare ")) (EApp (EVar "$core.display") (EVar "retAttrs"))) (ELit (LString ""))) (EApp (EVar "$core.display") (EApp (EApp (EVar "prototypeText") (EVar "name")) (EApp (EVar "runtimePrototype") (EVar "d"))))) (ELit (LString ""))))
 (DTypeSig true "declareRuntime" (TyFun (TyCon "SymbolOrigin") (TyFun (TyApp (TyCon "List") (TyCon "RuntimeDecl")) (TyFun (TyCon "SymbolRegistry") (TyApp (TyApp (TyCon "Result") (TyCon "SymbolDefect")) (TyCon "SymbolRegistry"))))))

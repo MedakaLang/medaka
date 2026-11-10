@@ -1,8 +1,9 @@
+; mdk-abi-version 2
 ; Medaka native spike (Stage 2.4) — emitted textual LLVM IR.
 ; Value rep is PROVISIONAL (uniform 64-bit tagged word); see RUNTIME-DESIGN.md.
 declare noalias align 8 ptr @mdk_alloc(i64) allockind("alloc,zeroed") allocsize(0) "alloc-family"="mdk_gc"
 declare noalias align 8 ptr @mdk_alloc_atomic(i64) allockind("alloc,uninitialized") allocsize(0) "alloc-family"="mdk_gc"
-declare i64 @__mdk_apply(i64, i64, ptr)
+declare i64 @__mdk_apply(i64, i64, ptr nocapture readonly)
 declare void @mdk_oob() noreturn
 declare void @mdk_oob_at(i64) noreturn
 declare void @mdk_oob_msg(i64) noreturn
@@ -229,27 +230,28 @@ declare void @mdk_enable_run_stdout_flush(i64)
 ; mdk-module program
 define i32 @mdk_program_main(i32 %argc, ptr %argv) {
 entry:
+  %t0 = load volatile i64, ptr @mdk_runtime_abi_2
   call void @mdk_set_args(i32 %argc, ptr %argv)
-  %t0 = call i64 @mdk.user.6d356635663735373336353732356635665f5f626c656e64(i64 ptrtoint (ptr @mdk.gen.dictcell.70726f6772616d..0 to i64))
-  %t1 = call ptr @mdk_alloc(i64 16)
-  store i64 4294967296, ptr %t1
-  %t2 = getelementptr i8, ptr %t1, i64 8
-  store i64 9, ptr %t2
-  %t3 = ptrtoint ptr %t1 to i64
-  %t4 = call i64 @mdk.user.6d356635663735373336353732356635665f5f756e626f78(i64 %t3)
-  %t5 = sub i64 %t4, 1
-  %t6 = call { i64, i1 } @llvm.sadd.with.overflow.i64(i64 %t0, i64 %t5)
-  %t7 = extractvalue { i64, i1 } %t6, 0
-  %t8 = extractvalue { i64, i1 } %t6, 1
-  br i1 %t8, label %intovf9, label %intok9
-intovf9:
-  %t10 = ashr i64 %t0, 1
-  %t11 = ashr i64 %t4, 1
-  call void @mdk_int_overflow(i64 0, i64 %t10, i64 %t11)
+  %t1 = call i64 @mdk.user.6d356635663735373336353732356635665f5f626c656e64(i64 ptrtoint (ptr @mdk.gen.dictcell.70726f6772616d..0 to i64))
+  %t2 = call ptr @mdk_alloc(i64 16)
+  store i64 4294967296, ptr %t2
+  %t3 = getelementptr i8, ptr %t2, i64 8
+  store i64 9, ptr %t3
+  %t4 = ptrtoint ptr %t2 to i64
+  %t5 = call i64 @mdk.user.6d356635663735373336353732356635665f5f756e626f78(i64 %t4)
+  %t6 = sub i64 %t5, 1
+  %t7 = call { i64, i1 } @llvm.sadd.with.overflow.i64(i64 %t1, i64 %t6)
+  %t8 = extractvalue { i64, i1 } %t7, 0
+  %t9 = extractvalue { i64, i1 } %t7, 1
+  br i1 %t9, label %intovf10, label %intok10
+intovf10:
+  %t11 = ashr i64 %t1, 1
+  %t12 = ashr i64 %t5, 1
+  call void @mdk_int_overflow(i64 0, i64 %t11, i64 %t12)
   unreachable
-intok9:
-  %t12 = ashr i64 %t7, 1
-  call void @mdk_print_int(i64 %t12)
+intok10:
+  %t13 = ashr i64 %t8, 1
+  call void @mdk_print_int(i64 %t13)
   ret i32 0
 }
 ; mdk-module module.5f5f757365725f5f
@@ -439,5 +441,9 @@ decend1:
 
 ; mdk-module program
 @mdk_disc_none = private unnamed_addr constant i64 -1
+; mdk-module program
+@mdk_runtime_abi_2 = external constant i64
+; mdk-module program
+@mdk_program_abi_2 = constant i64 2
 ; mdk-module program
 @mdk.gen.dictcell.70726f6772616d..0 = internal constant [3 x i64] [i64 8589934592, i64 11, i64 15]

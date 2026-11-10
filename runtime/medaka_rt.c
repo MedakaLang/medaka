@@ -44,6 +44,9 @@
 #define _GNU_SOURCE
 #endif
 #include "medaka_runtime.h"
+
+/* Referenced by every native program to reject incompatible runtime objects. */
+const long long MDK_ABI_SYMBOL = MDK_ABI_VERSION;
 #include <dirent.h>
 #include <errno.h>
 #include <stdio.h>
@@ -238,9 +241,10 @@ void *mdk_alloc_atomic(long long n) { return GC_malloc_atomic((size_t)n); }
 
 /* ---- generic arity-aware closure application (partial application / PAPs) ----
  *
- * A CLOSURE cell is `[ i64 arity | i64 code_ptr | captures... ]`: field 0 is the
+ * A CLOSURE cell is `[ i64 arity | i64 code_ptr | i64 vector_ptr | captures... ]`: field 0 is the
  * closure's callable arity (the number of value args its lifted `@mdk_lamN` define
- * takes AFTER the leading `%clos` word), field 1 the code pointer.  The emitter
+ * takes AFTER the leading `%clos` word). Field 1 is the native entry and field 2
+ * is the C entry `(cw, argv)`, generated for that arity. The emitter
  * calls a closure INLINE (`code_ptr(cw, args...)`) only when it can prove the
  * supplied count equals the runtime arity; otherwise it routes through __mdk_apply.
  *
@@ -253,33 +257,15 @@ void *mdk_alloc_atomic(long long n) { return GC_malloc_atomic((size_t)n); }
 
 typedef long long mdk_i64;
 
-mdk_i64 __mdk_apply(mdk_i64 cw, mdk_i64 argc, const mdk_i64 *argv);
-
-/* call `code`(cw, argv[0..argc-1]) — argc statically-typed via a small switch. */
-static mdk_i64 mdk_call_exact(mdk_i64 code, mdk_i64 cw, mdk_i64 argc,
-                              const mdk_i64 *a) {
-  switch (argc) {
-    case 0:  return ((mdk_i64(*)(mdk_i64))code)(cw);
-    case 1:  return ((mdk_i64(*)(mdk_i64,mdk_i64))code)(cw,a[0]);
-    case 2:  return ((mdk_i64(*)(mdk_i64,mdk_i64,mdk_i64))code)(cw,a[0],a[1]);
-    case 3:  return ((mdk_i64(*)(mdk_i64,mdk_i64,mdk_i64,mdk_i64))code)(cw,a[0],a[1],a[2]);
-    case 4:  return ((mdk_i64(*)(mdk_i64,mdk_i64,mdk_i64,mdk_i64,mdk_i64))code)(cw,a[0],a[1],a[2],a[3]);
-    case 5:  return ((mdk_i64(*)(mdk_i64,mdk_i64,mdk_i64,mdk_i64,mdk_i64,mdk_i64))code)(cw,a[0],a[1],a[2],a[3],a[4]);
-    case 6:  return ((mdk_i64(*)(mdk_i64,mdk_i64,mdk_i64,mdk_i64,mdk_i64,mdk_i64,mdk_i64))code)(cw,a[0],a[1],a[2],a[3],a[4],a[5]);
-    case 7:  return ((mdk_i64(*)(mdk_i64,mdk_i64,mdk_i64,mdk_i64,mdk_i64,mdk_i64,mdk_i64,mdk_i64))code)(cw,a[0],a[1],a[2],a[3],a[4],a[5],a[6]);
-    case 8:  return ((mdk_i64(*)(mdk_i64,mdk_i64,mdk_i64,mdk_i64,mdk_i64,mdk_i64,mdk_i64,mdk_i64,mdk_i64))code)(cw,a[0],a[1],a[2],a[3],a[4],a[5],a[6],a[7]);
-    default:
-      /* arity > 8: saturate 8 at a time, then apply the surplus. */
-      {
-        mdk_i64 r = ((mdk_i64(*)(mdk_i64,mdk_i64,mdk_i64,mdk_i64,mdk_i64,mdk_i64,mdk_i64,mdk_i64,mdk_i64))code)
-                      (cw,a[0],a[1],a[2],a[3],a[4],a[5],a[6],a[7]);
-        return __mdk_apply(r, argc - 8, a + 8);
-      }
-  }
-}
+/* Argument vectors are borrowed: PAPs copy their elements, never the vector.
+ * Keep this contract explicit so tail callers can prove their stack slots do
+ * not escape across the vector-entry call. */
+mdk_i64 __mdk_apply(mdk_i64 cw, mdk_i64 argc,
+                    const mdk_i64 * __attribute__((noescape)) argv);
 
 /* build a PAP capturing `cw` plus the `argc` args already supplied. */
-static mdk_i64 mdk_make_pap(mdk_i64 cw, mdk_i64 argc, const mdk_i64 *argv) {
+static mdk_i64 mdk_make_pap(mdk_i64 cw, mdk_i64 argc,
+                             const mdk_i64 * __attribute__((noescape)) argv) {
   mdk_i64 *cell = (mdk_i64 *)mdk_alloc((long long)(8 * (3 + argc)));
   cell[0] = MDK_PAP_HEADER;         /* PAP sentinel header */
   cell[MDK_PAP_CLOSURE_SLOT] = cw;         /* the original closure */
@@ -291,7 +277,8 @@ static mdk_i64 mdk_make_pap(mdk_i64 cw, mdk_i64 argc, const mdk_i64 *argv) {
 /* apply the closure/PAP word `cw` to `argc` args (a pointer to `argc` i64 words).
  * The single entry point for any application the emitter could not resolve to an
  * exact-arity inline call. */
-mdk_i64 __mdk_apply(mdk_i64 cw, mdk_i64 argc, const mdk_i64 *argv) {
+mdk_i64 __mdk_apply(mdk_i64 cw, mdk_i64 argc,
+                    const mdk_i64 * __attribute__((noescape)) argv) {
   mdk_i64 *cell = (mdk_i64 *)cw;
   if (cell[0] == MDK_PAP_HEADER) {
     /* PAP: flatten — combine already-supplied args with the new ones and
@@ -309,12 +296,13 @@ mdk_i64 __mdk_apply(mdk_i64 cw, mdk_i64 argc, const mdk_i64 *argv) {
   }
   {
     mdk_i64 arity = cell[0];
-    mdk_i64 code = cell[MDK_CLOSURE_CODE_SLOT];
-    if (argc == arity) return mdk_call_exact(code, cw, argc, argv);
+    mdk_i64 (*entry)(mdk_i64, const mdk_i64 *) =
+      (mdk_i64 (*)(mdk_i64, const mdk_i64 *))cell[MDK_CLOSURE_VECTOR_SLOT];
+    if (argc == arity) return entry(cw, argv);
     if (argc < arity) return mdk_make_pap(cw, argc, argv);
     /* over-application: saturate `arity`, then apply the surplus to the result. */
     {
-      mdk_i64 r = mdk_call_exact(code, cw, arity, argv);
+      mdk_i64 r = entry(cw, argv);
       return __mdk_apply(r, argc - arity, argv + arity);
     }
   }
@@ -4676,6 +4664,7 @@ long long mdk_net_try_send_bytes_from(long long fd_tagged, long long bb,
  * pthread_create'd thread would be invisible to the collector and its live
  * objects would be reclaimed mid-run. */
 extern int mdk_program_main(int argc, char **argv);
+extern const volatile long long MDK_PROGRAM_ABI_SYMBOL;
 
 struct mdk_main_args {
   int argc;
@@ -4793,6 +4782,8 @@ static void *mdk_main_thread(void *p) {
 }
 
 int main(int argc, char **argv) {
+  /* A stale emitter must not link its incompatible closure layout. */
+  (void)MDK_PROGRAM_ABI_SYMBOL;
   if (mdk_process_submission_init) mdk_process_submission_init();
   struct mdk_main_args a;
   a.argc = argc;

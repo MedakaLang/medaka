@@ -27,7 +27,7 @@
 import support.diag_codes.{DiagCode(..)}
 import list.{take}
 import support.util.{joinWith, joinNl, lookupAssoc}
-import string.{words, contains, startsWith, endsWith, split, trimAscii}
+import string.{words, contains, startsWith, endsWith, split, trimAscii, lines}
 import frontend.desugar_cache.{
   desugaredPrelude, preludeGeneration, registerPreludeDecls
 }
@@ -63,6 +63,7 @@ import types.target_profile.{
   TargetProfile, selectedProfile, profileName, targetProfileEnv
 }
 import backend.wasm_loader.{edgeLoader, edgeBytesLoader}
+import backend.runtime_layout.{abiVersion}
 import driver.front_gate.{
   GateAsk,
   gateAssignments,
@@ -1160,6 +1161,30 @@ ltoLinkFlags (Some linker) = "-flto=thin" :: linker
 programModuleName : String
 programModuleName = "source_filename = \"program.ll\"\n"
 
+nativeAbiDefine : String -> Bool
+nativeAbiDefine line = match words line
+  "#define" :: "MDK_ABI_VERSION" :: _ => True
+  "#" :: "define" :: "MDK_ABI_VERSION" :: _ => True
+  _ => False
+
+nativeHeaderMatchesAbi : String -> <IO> Bool
+nativeHeaderMatchesAbi root =
+  match readFile (joinPath root "runtime/medaka_abi.h")
+    Ok header => match filter nativeAbiDefine (lines header)
+      [definition] =>
+        definition == "#define MDK_ABI_VERSION \{intToString abiVersion}"
+      _ => False
+    Err _ => False
+
+nativeIrMatchesAbi : String -> String -> <IO> Bool
+nativeIrMatchesAbi root ir =
+  startsWith "; mdk-abi-version \{intToString abiVersion}\n" ir
+    && nativeHeaderMatchesAbi root
+
+nativeAbiError : String
+nativeAbiError =
+  "error: emitter output or runtime header does not match native runtime ABI \{intToString abiVersion}; rebuild with `make medaka` and check MEDAKA_ROOT"
+
 -- ---- keep-IR (--keep-ir / MEDAKA_KEEP_IR) ----
 -- Normally the emitted IR lives ONLY inside the per-process scratch dir
 -- (makeTempDir) and is gone the instant the build returns — which is exactly
@@ -1511,6 +1536,8 @@ runBuildNativeRootsGo paths tmpDir options frontGate =
         if stringLength ir == 0 then
           buildErr
             "error: emitter produced empty IR for \{inputAbs}\n\{emitErr}"
+        else if not (nativeIrMatchesAbi root ir) then
+          buildErr nativeAbiError
         else if isNone (probeClang cc) then
           buildErr (clangMissingError cc)
         else match writeFile llPath (programModuleName ++ ir)
@@ -2681,6 +2708,8 @@ emitPreludeObjIn cc root medaka outObjPath tmpDir = match detectGC cc tmpDir
               if stringLength ir == 0 then
                 buildErr
                   "error: emitter produced empty IR for the prelude object\n\{emitErr}"
+              else if not (nativeIrMatchesAbi root ir) then
+                buildErr nativeAbiError
               else match writeFile llPath ir
                 Err e => buildErr ("error: could not write prelude IR: " ++ e)
                 Ok _ =>
@@ -2718,9 +2747,12 @@ emitPreludeObjIn cc root medaka outObjPath tmpDir = match detectGC cc tmpDir
 -- the builds that link it.
 export
 emitRtObj : String -> String -> String -> <IO> Result BuildReport BuildReport
-emitRtObj cc root outObjPath = match probeClang cc
-  None => buildErr (clangMissingError cc)
-  Some _ => emitRtObjGo cc root outObjPath
+emitRtObj cc root outObjPath =
+  if not (nativeHeaderMatchesAbi root) then
+    buildErr nativeAbiError
+  else match probeClang cc
+    None => buildErr (clangMissingError cc)
+    Some _ => emitRtObjGo cc root outObjPath
 
 emitRtObjGo : String -> String -> String -> <IO> Result BuildReport BuildReport
 emitRtObjGo cc root outObjPath = match makeTempDir ()

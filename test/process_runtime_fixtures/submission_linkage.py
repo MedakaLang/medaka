@@ -64,7 +64,9 @@ run([*cc, "-c", root / "runtime/medaka_rt.c", "-o", runtime])
 run([*cc, "-c", root / "runtime/medaka_process.c", "-o", process])
 run([*cc, "-c", fixtures / "submission_startup.c", "-o", probe])
 stub = scratch / "standalone.c"
-stub.write_text("int mdk_program_main(int argc,char **argv) {(void)argc;(void)argv;return 0;}\n")
+stub.write_text('#include "medaka_abi.h"\n'
+                'const long long MDK_PROGRAM_ABI_SYMBOL = MDK_ABI_VERSION;\n'
+                'int mdk_program_main(int argc,char **argv) {(void)argc;(void)argv;return 0;}\n')
 run([*cc, runtime, stub, "-lgc", "-lm", "-o", scratch / "standalone"])
 startup(scratch / "standalone", False)
 run([*cc, runtime, process, probe, "-lgc", "-lm", "-o", scratch / "linked"])

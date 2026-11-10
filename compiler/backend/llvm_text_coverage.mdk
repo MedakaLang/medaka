@@ -21,6 +21,7 @@ import support.ordmap.{
 }
 import support.symbol_origin.{SymbolOrigin(..)}
 import support.util.{joinWith, reverseL}
+import string.{startsWith}
 
 public export data CallModifier =
   | OrdinaryCall
@@ -104,11 +105,11 @@ checkedCall reg modifier sym ret ops origin (CallCoverage next entries) = do
       "\u{1e}L\{key}:\{text}\u{1f}",
     )
 
-byte : Array Int -> Int -> Int
+byte : ByteBlock -> Int -> Int
 -- Target-local scanners retain independent token and receipt operations.
 -- lint-disable-next-line rule-duplicate-body
 byte bytes i =
-  if i < 0 || i >= arrayLength bytes then -1 else arrayGetUnsafe i bytes
+  if i < 0 || i >= byteBlockLength bytes then -1 else byteBlockGetUnsafe i bytes
 
 space : Int -> Bool
 space c = c == 0 || c == 32 || c == 9 || c == 10 || c == 13
@@ -131,7 +132,22 @@ punct c =
 boundary : Int -> Bool
 boundary c = c == -1 || space c || punct c || c == 59
 
-wordEnd : Array Int -> Int -> Int
+tokenSlice : Int -> Int -> Int -> String -> String
+tokenSlice 40 _ _ _ = "("
+tokenSlice 41 _ _ _ = ")"
+tokenSlice 91 _ _ _ = "["
+tokenSlice 93 _ _ _ = "]"
+tokenSlice 123 _ _ _ = "{"
+tokenSlice 125 _ _ _ = "}"
+tokenSlice 60 _ _ _ = "<"
+tokenSlice 62 _ _ _ = ">"
+tokenSlice 44 _ _ _ = ","
+tokenSlice 61 _ _ _ = "="
+tokenSlice 58 _ _ _ = ":"
+tokenSlice 42 _ _ _ = "*"
+tokenSlice _ start end text = stringSliceBytes start end text
+
+wordEnd : ByteBlock -> Int -> Int
 wordEnd bytes i =
   let c = byte bytes i
   if c >= 97 && c <= 122
@@ -150,7 +166,7 @@ wordEnd bytes i =
   else
     wordEnd bytes (i + 1)
 
-quotedEnd : Array Int -> Int -> Result SymbolDefect Int
+quotedEnd : ByteBlock -> Int -> Result SymbolDefect Int
 quotedEnd bytes i = match byte bytes i
   c if c == -1 => Err (UncheckedText "unterminated quoted text" moduleOrigin)
   34 => Ok (i + 1)
@@ -161,14 +177,14 @@ quotedEnd bytes i = match byte bytes i
       quotedEnd bytes (i + 2)
   _ => quotedEnd bytes (i + 1)
 
-lineEnd : Array Int -> Int -> Int
+lineEnd : ByteBlock -> Int -> Int
 -- Target-local scanners retain independent token and receipt operations.
 -- lint-disable-next-line rule-duplicate-body
 lineEnd bytes i =
   let c = byte bytes i
   if c == -1 || c == 10 || c == 13 then i else lineEnd bytes (i + 1)
 
-keyEnd : Array Int -> Int -> Int
+keyEnd : ByteBlock -> Int -> Int
 -- Target-local scanners retain independent token and receipt operations.
 -- lint-disable-next-line rule-duplicate-body
 keyEnd bytes i =
@@ -188,13 +204,22 @@ rawTokens : String -> Result SymbolDefect (List Token)
 -- Target-local scanners retain independent token and receipt operations.
 -- lint-disable-next-line rule-duplicate-body
 rawTokens text = do
-  (tokens, _) <- scan text (stringToUtf8Bytes text) omEmpty False None 0 0 [] []
+  (tokens, _) <- scan
+    text
+    (byteBlockFromString text)
+    omEmpty
+    False
+    None
+    0
+    0
+    []
+    []
   Ok tokens
 
 -- Byte offsets avoid a Unicode prefix walk at every token. Each copied slice
 -- is disjoint; receipt comparison reads only that occurrence's exact bytes.
 scan : String ->
-  Array Int ->
+  ByteBlock ->
   OrdMap Receipt ->
   Bool ->
   Option (SymbolRegistry, OrdMap Expected) ->
@@ -227,7 +252,7 @@ scan text bytes entries markers registry i copied tokens chunks =
         Some receipt =>
           let start = endKey + 1
           let end = start + stringByteLength receipt.text
-          if end >= arrayLength bytes
+          if end >= byteBlockLength bytes
             || byte bytes end /= 31
             || not (boundary (byte bytes (end + 1))) then
             Err (UncheckedText "changed or unterminated receipt" receipt.origin)
@@ -252,7 +277,7 @@ scan text bytes entries markers registry i copied tokens chunks =
     scan text bytes entries markers registry (i + 1) copied tokens chunks
   else if c == 59 then
     let end = lineEnd bytes i
-    if not markers && end == arrayLength bytes then
+    if not markers && end == byteBlockLength bytes then
       Err (UncheckedText "receipt ends inside a line comment" moduleOrigin)
     else
       scan text bytes entries markers registry end copied tokens chunks
@@ -301,7 +326,7 @@ scan text bytes entries markers registry i copied tokens chunks =
           (if c == 64 then
             canonicalName (stringSliceBytes i end text)
           else
-            stringSliceBytes i end text)
+            tokenSlice c i end text)
           False
           moduleOrigin
         :: tokens)
@@ -328,9 +353,9 @@ hex c
   | c >= 97 && c <= 102 = c - 87
   | otherwise = -1
 
-nameBytes : Array Int -> Int -> List Int -> List Int
+nameBytes : ByteBlock -> Int -> List Int -> List Int
 nameBytes bytes i acc =
-  if i >= arrayLength bytes - 1 then
+  if i >= byteBlockLength bytes - 1 then
     reverseL acc
   else if byte bytes i == 92
     && hex (byte bytes (i + 1)) >= 0
@@ -342,14 +367,14 @@ nameBytes bytes i acc =
   else
     nameBytes bytes (i + 1) (byte bytes i :: acc)
 
-sameBytes : Array Int -> List Int -> Int -> Bool
-sameBytes bytes [] i = i == arrayLength bytes
+sameBytes : ByteBlock -> List Int -> Int -> Bool
+sameBytes bytes [] i = i == byteBlockLength bytes
 sameBytes bytes (c :: rest) i =
   byte bytes i == c && sameBytes bytes rest (i + 1)
 
-escapedNameBytes : Array Int -> Int -> List String -> String
+escapedNameBytes : ByteBlock -> Int -> List String -> String
 escapedNameBytes bytes i acc =
-  if i >= arrayLength bytes then
+  if i >= byteBlockLength bytes then
     joinWith "" (reverseL acc)
   else
     let c = byte bytes i
@@ -358,16 +383,16 @@ escapedNameBytes bytes i acc =
     let lo = stringSlice (c % 16) (c % 16 + 1) digits
     escapedNameBytes bytes (i + 1) ("\\\{hi}\{lo}" :: acc)
 
-decimalTail : Array Int -> Int -> Bool
+decimalTail : ByteBlock -> Int -> Bool
 decimalTail bytes i =
-  if i >= arrayLength bytes then
+  if i >= byteBlockLength bytes then
     True
   else
     byte bytes i >= 48 && byte bytes i <= 57 && decimalTail bytes (i + 1)
 
-zeroEnd : Array Int -> Int -> Int
+zeroEnd : ByteBlock -> Int -> Int
 zeroEnd bytes i =
-  if i < arrayLength bytes - 1 && byte bytes i == 48 then
+  if i < byteBlockLength bytes - 1 && byte bytes i == 48 then
     zeroEnd bytes (i + 1)
   else
     i
@@ -376,21 +401,21 @@ zeroEnd bytes i =
 -- keys. The private colon-bearing tags cannot be lexical global identifiers.
 canonicalName : String -> String
 canonicalName name =
-  if stringSlice 0 2 name == "@\"" then
-    let decoded = nameBytes (stringToUtf8Bytes name) 2 []
-    let bytes = arrayFromList decoded
-    let value = stringFromUtf8Bytes bytes
-    if sameBytes (stringToUtf8Bytes value) decoded 0 then
+  if startsWith "@\"" name then
+    let decoded = nameBytes (byteBlockFromString name) 2 []
+    let bytes = byteBlockFromIntArray (arrayFromList decoded)
+    let value = byteBlockToString bytes
+    if sameBytes (byteBlockFromString value) decoded 0 then
       "@" ++ value
     else
       "!llvm-id:" ++ escapedNameBytes bytes 0 []
-  else if stringSlice 0 1 name == "@" then
+  else if startsWith "@" name then
     let first = stringSlice 1 2 name
     if first >= "0" && first <= "9" then
-      let bytes = stringToUtf8Bytes name
+      let bytes = byteBlockFromString name
       if decimalTail bytes 1 then
         "!llvm-slot:"
-          ++ stringSliceBytes (zeroEnd bytes 1) (arrayLength bytes) name
+          ++ stringSliceBytes (zeroEnd bytes 1) (byteBlockLength bytes) name
       else
         name
     else
@@ -400,16 +425,14 @@ canonicalName name =
 
 isGlobal : String -> Bool
 isGlobal s =
-  let prefix = stringSlice 0 1 s
-  prefix == "@"
-    || prefix == "!"
-      && (stringSlice 0 9 s == "!llvm-id:"
-        || stringSlice 0 11 s == "!llvm-slot:")
+  startsWith "@" s
+    || startsWith "!" s
+      && (startsWith "!llvm-id:" s || startsWith "!llvm-slot:" s)
 
-needsQuotes : Array Int -> Int -> Bool
+needsQuotes : ByteBlock -> Int -> Bool
 needsQuotes bytes i =
-  if i >= arrayLength bytes then
-    arrayLength bytes == 0
+  if i >= byteBlockLength bytes then
+    byteBlockLength bytes == 0
   else
     let c = byte bytes i
     let digit = c >= 48 && c <= 57
@@ -420,9 +443,9 @@ needsQuotes bytes i =
     else
       needsQuotes bytes (i + 1)
 
-needsEscape : Array Int -> Int -> Bool
+needsEscape : ByteBlock -> Int -> Bool
 needsEscape bytes i =
-  if i >= arrayLength bytes then
+  if i >= byteBlockLength bytes then
     False
   else
     let c = byte bytes i
@@ -432,13 +455,13 @@ needsEscape bytes i =
 -- bytes from a quoted identifier into a diagnostic.
 errorName : String -> String
 errorName name =
-  if stringSlice 0 9 name == "!llvm-id:" then
+  if startsWith "!llvm-id:" name then
     "\"" ++ stringSlice 9 (stringLength name) name ++ "\""
-  else if stringSlice 0 11 name == "!llvm-slot:" then
+  else if startsWith "!llvm-slot:" name then
     stringSlice 11 (stringLength name) name
   else
     let value = stringSlice 1 (stringLength name) name
-    let bytes = stringToUtf8Bytes value
+    let bytes = byteBlockFromString value
     if needsEscape bytes 0 then
       "\"" ++ escapedNameBytes bytes 0 [] ++ "\""
     else if needsQuotes bytes 0 then
@@ -447,7 +470,7 @@ errorName name =
       value
 
 isLocal : String -> Bool
-isLocal s = stringSlice 0 1 s == "%"
+isLocal s = startsWith "%" s
 
 modifierOf : String -> CallModifier
 modifierOf "tail" = TailCall
@@ -506,23 +529,6 @@ callFactsGo ((Token text _ _) :: rest) previous acc =
   else
     callFactsGo rest text acc
 
-coverageDefects : List Token -> List SymbolDefect
-coverageDefects tokens = reverseL (coverageGo tokens [])
-
-coverageGo : List Token -> List SymbolDefect -> List SymbolDefect
-coverageGo [] acc = acc
-coverageGo ((Token text checked origin) :: rest) acc =
-  let direct =
-    (text == "call" || text == "invoke" || text == "callbr")
-      && isSome (namedCallee rest)
-  let modifier = text == "tail" || text == "musttail" || text == "notail"
-  if (direct || modifier) && not checked then
-    coverageGo
-      rest
-      (UncheckedText "uncovered named call or call modifier" origin :: acc)
-  else
-    coverageGo rest acc
-
 data Expected = Expected LlvmSymbol Prototype SymbolLinkage SymbolOrigin
 
 expectedMap : List SymbolDeclaration ->
@@ -562,8 +568,8 @@ paramWords words = match reverseL words
     if not (isEmpty earlier) && isLocal last then reverseL earlier else words
   _ => words
 
-paramType : LlvmParam -> List String
-paramType (LlvmParam ty _) = typeWords ty
+paramShape : LlvmParam -> List String
+paramShape (LlvmParam ty suffix) = paramWords (typeWords "\{ty} \{suffix}")
 
 params : List Token ->
   Int ->
@@ -631,7 +637,8 @@ admitFunction name ret ps linkage expected seen =
     None => Err (UndefinedReference (errorName name) moduleOrigin)
     Some (Expected _ proto registered at) => match proto
       FuncProto r parameters _ =>
-        if not (suffix (typeWords r) ret) || ps /= map paramType parameters then
+        if not (suffix (typeWords r) ret)
+          || ps /= map paramShape parameters then
           Err (shapeDefect name proto at)
         else if linkage /= registered then
           Err (UndefinedReference (errorName name) at)
@@ -708,9 +715,6 @@ missingDeclarations expected seen gaps =
         None => [])
     (omKeys expected)
 
-referenceDefects : List Token -> OrdMap Unit -> OrdMap Unit -> List SymbolDefect
-referenceDefects tokens seen gaps = reverseL (referencesGo tokens seen gaps [])
-
 wholeDeclarations : ModuleScope ->
   List SymbolDeclaration ->
   OrdMap Unit ->
@@ -727,57 +731,60 @@ wholeDeclarations WholeModule entries gaps =
       _ => [])
     entries
 
-referencesGo : List Token ->
-  OrdMap Unit ->
-  OrdMap Unit ->
-  List SymbolDefect ->
-  List SymbolDefect
-referencesGo xs0 seen gaps acc0 = go xs0 acc0
-  where
-    go [] acc = acc
-    go ((Token name _ at) :: rest) acc =
-      if isGlobal name && not (omHasKey name seen || omHasKey name gaps) then
-        go rest (UndefinedReference (errorName name) at :: acc)
-      else
-        go rest acc
+data UseDefects = UseDefects {
+  uncovered : List SymbolDefect,
+  undefined : List SymbolDefect,
+}
 
-attributeOrigins : List Token ->
+useOrigin : String ->
+  List Token ->
   OrdMap Expected ->
   SymbolOrigin ->
-  List Token ->
-  List Token
--- Origin attribution preserves each target’s nominal token type.
--- lint-disable-next-line rule-duplicate-body
-attributeOrigins [] _ _ acc = reverseL acc
-attributeOrigins ((Token "define" covered origin) :: rest) expected current acc =
-  let next = match functionHead rest []
-    Ok (name, _, _, _) => match omLookup name expected
-      Some (Expected _ _ _ at) => at
-      None => moduleOrigin
-    Err _ => current
-  attributeOrigins
-    rest
-    expected
-    next
-    (Token "define" covered (if covered then origin else next) :: acc)
-attributeOrigins ((Token name covered origin) :: (equals@(Token "=" _ _)) :: rest) expected _current acc
-  | isGlobal name =
-    let next = match omLookup name expected
-      Some (Expected _ _ _ at) => at
-      None => moduleOrigin
-    attributeOrigins
-      (equals :: rest)
-      expected
-      next
-      (Token name covered (if covered then origin else next) :: acc)
--- Origin attribution preserves each target’s nominal token type.
--- lint-disable-next-line rule-duplicate-body
-attributeOrigins ((Token text covered origin) :: rest) expected current acc =
-  attributeOrigins
-    rest
-    expected
-    current
-    (Token text covered (if covered then origin else current) :: acc)
+  SymbolOrigin
+useOrigin "define" rest expected current = match functionHead rest []
+  Ok (name, _, _, _) => match omLookup name expected
+    Some (Expected _ _ _ at) => at
+    None => moduleOrigin
+  Err _ => current
+useOrigin name ((Token "=" _ _) :: _) expected current
+  | isGlobal name = match omLookup name expected
+    Some (Expected _ _ _ at) => at
+    None => moduleOrigin
+  | otherwise = current
+useOrigin _ _ _ current = current
+
+-- Keep the two defect streams separate: coverage precedes missing declarations,
+-- while undefined uses follow them. Receipt origins override enclosing origins.
+useDefects : List Token ->
+  OrdMap Expected ->
+  OrdMap Unit ->
+  OrdMap Unit ->
+  SymbolOrigin ->
+  List SymbolDefect ->
+  List SymbolDefect ->
+  UseDefects
+-- Bound: token traversal avoids a recursive closure until lambda lifting (#4878).
+-- lint-disable-next-line rule-threaded-invariant
+useDefects [] _ _ _ _ uncovered undefined =
+  UseDefects (reverseL uncovered) (reverseL undefined)
+useDefects ((Token text checked receiptOrigin) :: rest) expected seen gaps current uncovered undefined =
+  let next = useOrigin text rest expected current
+  let origin = if checked then receiptOrigin else next
+  let direct =
+    (text == "call" || text == "invoke" || text == "callbr")
+      && isSome (namedCallee rest)
+  let modifier = text == "tail" || text == "musttail" || text == "notail"
+  let uncoveredNext =
+    if (direct || modifier) && not checked then
+      UncheckedText "uncovered named call or call modifier" origin :: uncovered
+    else
+      uncovered
+  let undefinedNext =
+    if isGlobal text && not (omHasKey text seen || omHasKey text gaps) then
+      UndefinedReference (errorName text) origin :: undefined
+    else
+      undefined
+  useDefects rest expected seen gaps next uncoveredNext undefinedNext
 
 export
 finishCheckedText : CoveragePolicy ->
@@ -791,7 +798,7 @@ finishCheckedText policy reg (CallCoverage _ entries) text =
     Ok expected =>
       match (scan
         text
-        (stringToUtf8Bytes text)
+        (byteBlockFromString text)
         entries
         True
         (Some (reg, expected))
@@ -800,18 +807,14 @@ finishCheckedText policy reg (CallCoverage _ entries) text =
         []
         [])
         Err d => Err [d]
-        Ok (raw, stripped) =>
-          let tokens = attributeOrigins raw expected moduleOrigin []
-          match inventory tokens expected omEmpty
-            Err d => Err [d]
-            Ok seen =>
-              let gaps = gapNames policy reg
-              let defects =
-                coverageDefects tokens
-                  ++ missingDeclarations expected seen gaps
-                  ++ referenceDefects tokens seen gaps
-                  ++ wholeDeclarations
-                    (registryScope reg)
-                    (declarations reg)
-                    gaps
-              if isEmpty defects then Ok stripped else Err defects
+        Ok (raw, stripped) => match inventory raw expected omEmpty
+          Err d => Err [d]
+          Ok seen =>
+            let gaps = gapNames policy reg
+            let uses = useDefects raw expected seen gaps moduleOrigin [] []
+            let defects =
+              uses.uncovered
+                ++ missingDeclarations expected seen gaps
+                ++ uses.undefined
+                ++ wholeDeclarations (registryScope reg) (declarations reg) gaps
+            if isEmpty defects then Ok stripped else Err defects

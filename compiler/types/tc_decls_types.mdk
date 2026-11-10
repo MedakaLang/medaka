@@ -80,6 +80,7 @@ import types.tc_diag_text.{
 import types.tc_state.{emptySigVars, mctxAtIfSome, wAll}
 import types.publish.{TcDiag(..)}
 import types.tc_env.{
+  tabNameLookup,
   KindReads(..),
   ceParamKindsAt,
   kindEq,
@@ -814,7 +815,9 @@ tyVarTypeOcc mctx p x0 = go x0
     go (TyConstrained _ t) = go t
     go (TyApp a b) = match tyAppSpine (TyApp a b)
       (TyCon { tyConName = n, tyConOrigin = o }, args) =>
-        match lookupTab (tyTabKey o n) mctx.mcCells.dataParamKindsRef.value
+        match (tabNameLookup
+          mctx.mcCells.dataParamNameIndexRef.value
+          (tyTabKey o n))
           Some kinds if listLen kinds == listLen args =>
             tyVarTypeOccSlots mctx p kinds args
           _ => anyList (tyVarTypeOcc mctx p) args
@@ -1664,7 +1667,7 @@ fromAstTypeApp mctx etbl tvs o n args =
         TAliasArity
         (aliasArityMsg n (listLen params) (listLen args))
       appFallback mctx etbl tvs o n args
-    _ => match lookupTab key mctx.mcCells.dataParamKindsRef.value
+    _ => match tabNameLookup mctx.mcCells.dataParamNameIndexRef.value key
       Some kinds if listLen kinds == listLen args =>
         foldAppKinds mctx etbl tvs (tconFrom o n) kinds args
       _ => appFallback mctx etbl tvs o n args
@@ -1683,7 +1686,7 @@ aliasArgScope mctx etbl tvs key params args =
   let kinds =
     optionOrElse
       (_ => map (_ => KType) params)
-      (lookupTab key mctx.mcCells.dataParamKindsRef.value)
+      (tabNameLookup mctx.mcCells.dataParamNameIndexRef.value key)
   let bound = aliasArgBindings mctx etbl tvs params kinds args
   (sigVarsUnion (fst bound) etbl, snd bound ++ tvs)
 
@@ -2103,7 +2106,7 @@ rowArgNamesApp : ModuleCtx ->
   List Ty ->
   Option (List String)
 rowArgNamesApp mctx scope o n args =
-  match lookupTab (tyTabKey o n) mctx.mcCells.dataParamKindsRef.value
+  match tabNameLookup mctx.mcCells.dataParamNameIndexRef.value (tyTabKey o n)
     Some kinds if listLen kinds == listLen args =>
       Some
         (krowArgVarNames kinds args ++ flatMap (rowArgNamesIn mctx scope) args)
