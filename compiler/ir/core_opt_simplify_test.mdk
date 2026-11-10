@@ -476,6 +476,102 @@ test "R1: a block let kept for capture leaves the lets after it substituted" =
         CSExpr (CTuple [CLam [pvar "n"] (name "m"), name "k"]),
       ]))
 
+-- ── a tuple let in a block of atom lets ────────────────────────────────────
+
+-- `let ([a], [b]) = { let [t] = g [arg]; ([t], h [t]) }`, the shape an inlined
+-- `step` gives a state-threading `let`.
+stepLet : String -> String -> String -> String -> CStmt
+stepLet a b t arg =
+  CSLet
+    False
+    (PTuple [pvar a, pvar b])
+    (CBlock [
+      CSLet False (pvar t) (call "g" [name arg]),
+      CSExpr (CTuple [name t, call "h" [name t]]),
+    ])
+
+call : String -> List CExpr -> CExpr
+call f args = mkApp (name f) args
+
+test "R1 and R4: a read of a name a later tuple let rebinds takes the new binder" =
+  expectEqual
+    (sexpOf
+      (CBlock [
+        CSLet False (pvar "t0") (call "g" [name "s0"]),
+        CSLet False (pvar "x") (call "h" [name "t0"]),
+        CSLet False (pvar "t1") (call "g" [name "t0"]),
+        CSLet False (pvar "y") (call "h" [name "t1"]),
+        CSExpr (call "f" [name "t1", name "x", name "y"]),
+      ]))
+    (simplified
+      (CBlock [
+        stepLet "st" "x" "t0" "s0",
+        stepLet "st" "y" "t1" "st",
+        CSExpr (call "f" [name "st", name "x", name "y"]),
+      ]))
+
+test "R1 and R4: an alias of a name a later tuple let rebinds keeps the old value" =
+  expectEqual
+    (sexpOf
+      (CBlock [
+        CSLet False (pvar "t0") (call "g" [name "s0"]),
+        CSLet False (pvar "x") (call "h" [name "t0"]),
+        CSLet False (pvar "t1") (call "g" [name "t0"]),
+        CSLet False (pvar "y") (call "h" [name "t1"]),
+        CSExpr (call "f" [name "t0", name "t1", name "x", name "y"]),
+      ]))
+    (simplified
+      (CBlock [
+        stepLet "st" "x" "t0" "s0",
+        CSLet False (pvar "saved") (name "st"),
+        stepLet "st" "y" "t1" "st",
+        CSExpr (call "f" [name "saved", name "st", name "x", name "y"]),
+      ]))
+
+test "R1 and R4: an atom whose name a later tuple let rebinds is not substituted past it" =
+  expectEqual
+    (sexpOf
+      (CBlock [
+        CSLet False (pvar "t") (call "g" [name "x"]),
+        CSLet False (pvar "z") (call "h" [name "t"]),
+        CSExpr (call "f" [name "x", name "t", name "z"]),
+      ]))
+    (simplified
+      (CBlock [
+        CSLet False (pvar "y") (name "x"),
+        stepLet "x" "z" "t" "x",
+        CSExpr (call "f" [name "y", name "x", name "z"]),
+      ]))
+
+test "R1 and R4: a kept tuple let does not let an atom past its pattern" =
+  let e = CBlock [
+    CSLet False (pvar "y") (name "x"),
+    stepLet "x" "z" "t" "x",
+    CSExpr (call "f" [name "y", name "x", name "z", name "t"]),
+  ]
+  expectEqual (sexpOf e) (simplified e)
+
+test "R1 and R4 source: state threaded through two tuple lets reads the second state" =
+  expectCase
+    "(CBlock (CSLet false (PTuple (PVar \"st\") (PVar \"x\")) (CBlock (CSLet false (PVar \"t\") (CBinPrim \"*\" (CVar \"s0\" AGlobal) \{lit 10} \"Int\")) (CSExpr (CTuple (CVar \"t\" AGlobal) (CBinPrim \"+\" (CVar \"t\" AGlobal) \{lit 1} \"Int\"))))) (CSLet false (PTuple (PVar \"st\") (PVar \"y\")) (CBlock (CSLet false (PVar \"u\") (CBinPrim \"*\" (CVar \"st\" AGlobal) \{lit 10} \"Int\")) (CSExpr (CTuple (CVar \"u\" AGlobal) (CBinPrim \"+\" (CVar \"u\" AGlobal) \{lit 1} \"Int\"))))) (CSExpr (CBinPrim \"+\" (CBinPrim \"+\" (CBinPrim \"*\" (CVar \"st\" AGlobal) \{lit 1000} \"Int\") (CVar \"x\" AGlobal) \"Int\") (CVar \"y\" AGlobal) \"Int\")))"
+    "(CBlock (CSLet false (PVar \"t\") (CBinPrim \"*\" (CVar \"s0\" AGlobal) \{lit 10} \"Int\")) (CSLet false (PVar \"x\") (CBinPrim \"+\" (CVar \"t\" AGlobal) \{lit 1} \"Int\")) (CSLet false (PVar \"u\") (CBinPrim \"*\" (CVar \"t\" AGlobal) \{lit 10} \"Int\")) (CSLet false (PVar \"y\") (CBinPrim \"+\" (CVar \"u\" AGlobal) \{lit 1} \"Int\")) (CSExpr (CBinPrim \"+\" (CBinPrim \"+\" (CBinPrim \"*\" (CVar \"u\" AGlobal) \{lit 1000} \"Int\") (CVar \"x\" AGlobal) \"Int\") (CVar \"y\" AGlobal) \"Int\")))"
+    "100112"
+    (passCase
+      simplify
+      "f"
+      """
+f : Int -> Int
+f s0 =
+  let (st, x) =
+    let t = s0 * 10
+    (t, t + 1)
+  let (st, y) =
+    let u = st * 10
+    (u, u + 1)
+  st * 1000 + x + y
+main = f 1
+""")
+
 -- ── R5: case of a known constructor ────────────────────────────────────────
 
 some : CExpr -> CExpr

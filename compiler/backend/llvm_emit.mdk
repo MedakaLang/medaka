@@ -15,7 +15,7 @@ import types.symbol_origins as SO
 import backend.llvm_symbol_names as LN
 import support.symbol_encoding.{encodeComponent}
 import support.symbol_encoding.{encodePair}
-import ir.core_walk.{patBinders}
+import ir.core_walk.{guardBinders, patBinders}
 import backend.trmc_analysis.{TrmcVerdicts, isTrmcFn, isTrmcImpl}
 -- Core IR -> textual LLVM IR, the native backend (STAGE2-DESIGN.md §2.4).  It
 -- emits text and shells out to clang; there is no llc/opt step and no C++
@@ -277,7 +277,6 @@ import list.{zip}
 import backend.emit_support.{
   bindNameMap,
   moduleInitBinds,
-  guardVars,
   ftPrefix,
   ftLabelOf,
   labelFallthrough,
@@ -10145,7 +10144,7 @@ orBound e env x = match omLookup x env
 -- The variables arm [owner]'s pattern and guards bind, in binding order.
 orOwnerVars : List CArm -> Int -> List String
 orOwnerVars arms owner = match nthArm arms owner
-  Some (CArm pat guards _) => patBinders pat ++ flatMap guardVars guards
+  Some (CArm pat guards _) => patBinders pat ++ flatMap guardBinders guards
   _ => []
 
 -- [joins] with the edge added to [owner]'s block, opening the block on its first

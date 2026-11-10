@@ -1,0 +1,16 @@
+-- State threaded through two tuple lets whose right-hand side is an inlined
+-- block: the final read of `st` is the second state, not the first.
+-- Expected, derived from the source: `step 1` = (10, 11), `step 10` = (100, 101),
+-- so `run2 1` = 100 * 1000 + 11 + 101 = `100112`.
+step : Int -> (Int, Int)
+step s =
+  let t = s * 10
+  (t, t + 1)
+
+run2 : Int -> Int
+run2 st0 =
+  let (st, x) = step st0
+  let (st, y) = step st
+  st * 1000 + x + y
+
+main = println (run2 1)
