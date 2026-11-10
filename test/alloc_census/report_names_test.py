@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Controls for the actual census and retain-report routes."""
 import os
+import re
 from pathlib import Path
 import subprocess
 import tempfile
@@ -56,7 +57,8 @@ class Reports(unittest.TestCase):
             result = subprocess.run(['sh', str(runner)], text=True, capture_output=True, check=True)
             def check_dispatch(output):
                 section = output.split('OPAQUE_CALL survives:', 1)[1].split('ALLOCATION:', 1)[0]
-                lines = [line for line in section.splitlines() if 'call i64 %' in line]
+                lines = [line for line in section.splitlines()
+                         if re.search(r'\bcall (?:tailcc )?i64 %', line)]
                 self.assertEqual(2, len(lines), output)
                 self.assertIn('@mdk_int_overflow_at(', section)
             check_dispatch(result.stdout)
@@ -65,7 +67,8 @@ class Reports(unittest.TestCase):
             self.assertIn('TAG_ARITH: 3 op(s)', result.stdout)
             self.assertIn('0 BUILD_FAILED, 0 ELIMINATED', result.stdout)
             with self.assertRaises(AssertionError):
-                check_dispatch(result.stdout.replace('call i64 %', 'call i64 @hidden', 1))
+                check_dispatch(re.sub(r'(\bcall (?:tailcc )?i64 )%',
+                                      r'\1@hidden', result.stdout, count=1))
 
         assignment = next(line for line in script.splitlines() if line.strip().startswith('opaque='))
         def classify(body):
@@ -73,10 +76,13 @@ class Reports(unittest.TestCase):
                                env=dict(os.environ, body=body), text=True, capture_output=True, check=True)
             return r.stdout.strip()
         self.assertEqual('', classify('  call i64 @mdk.user.6162()'))
+        self.assertEqual('', classify('  call tailcc i64 @mdk.user.6162()'))
         self.assertEqual('', classify('  call ptr @GC_malloc(i64 8)\n  call ptr @mdk_alloc(i64 8)'))
         self.assertIn('@mdk_int_overflow_at(', classify('  call void @mdk_int_overflow_at()'))
         self.assertIn('call i64 %t4(',
                       classify('  %t5 = call i64 %t4(i64 %t4, i64 %arg0, i64 %arg1)'))
+        self.assertIn('call tailcc i64 %t4(',
+                      classify('  %t5 = call tailcc i64 %t4(i64 %t4, i64 %arg0, i64 %arg1)'))
 
     def test_census_and_selector_mutation(self):
         cmd = ['sh', str(ROOT / 'test/o2_survivor_census.sh')]
