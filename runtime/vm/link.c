@@ -200,6 +200,24 @@ static int functions(reader *r, mdk_vm_program *p) {
 
 int mdk_vm_opcode_supported(unsigned op) {
   switch (op) {
+    case MDK_BC_U8_TRUNCATE:
+    case MDK_BC_U8_TO_INT:
+    case MDK_BC_U16_TRUNCATE:
+    case MDK_BC_U16_TO_INT:
+    case MDK_BC_U32_TRUNCATE:
+    case MDK_BC_U32_TO_INT:
+    case MDK_BC_I32_TRUNCATE:
+    case MDK_BC_I32_TO_INT:
+    case MDK_BC_U64_TRUNCATE:
+    case MDK_BC_U64_TO_INT:
+    case MDK_BC_U64_AND:
+    case MDK_BC_U64_OR:
+    case MDK_BC_U64_XOR:
+    case MDK_BC_U64_SHL:
+    case MDK_BC_U64_SHR:
+    case MDK_BC_U64_MUL_HIGH:
+    case MDK_BC_I64_FROM_BITS:
+    case MDK_BC_I64_TO_BITS:
     case MDK_BC_CONST: case MDK_BC_LOAD_SLOT: case MDK_BC_STORE_SLOT:
     case MDK_BC_DROP: case MDK_BC_DUP: case MDK_BC_JUMP: case MDK_BC_BRANCH_FALSE:
     case MDK_BC_TEST_LITERAL: case MDK_BC_TEST_UNIT:

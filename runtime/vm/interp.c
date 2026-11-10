@@ -1,5 +1,6 @@
 #include "object.h"
 #include "value.h"
+#include "integer.h"
 #include <gc.h>
 #include <limits.h>
 #include <string.h>
@@ -80,6 +81,25 @@ int mdk_vm_run(const mdk_vm_program *program, uint32_t entry, mdk_vm_limits limi
 
   static void *const dispatch[MDK_BC_OPCODE_COUNT] = {
     [MDK_BC_CONST] = &&constant,
+    [MDK_BC_U8_TRUNCATE] = &&integer,
+    [MDK_BC_U8_TO_INT] = &&integer,
+    [MDK_BC_U16_TRUNCATE] = &&integer,
+    [MDK_BC_U16_TO_INT] = &&integer,
+    [MDK_BC_U32_TRUNCATE] = &&integer,
+    [MDK_BC_U32_TO_INT] = &&integer,
+    [MDK_BC_I32_TRUNCATE] = &&integer,
+    [MDK_BC_I32_TO_INT] = &&integer,
+    [MDK_BC_U64_TRUNCATE] = &&integer,
+    [MDK_BC_U64_TO_INT] = &&integer,
+    [MDK_BC_U64_AND] = &&integer,
+    [MDK_BC_U64_OR] = &&integer,
+    [MDK_BC_U64_XOR] = &&integer,
+    [MDK_BC_U64_SHL] = &&integer,
+    [MDK_BC_U64_SHR] = &&integer,
+    [MDK_BC_U64_MUL_HIGH] = &&integer,
+    [MDK_BC_I64_FROM_BITS] = &&integer,
+    [MDK_BC_I64_TO_BITS] = &&integer,
+
     [MDK_BC_LOAD_SLOT] = &&load_slot, [MDK_BC_STORE_SLOT] = &&store_slot,
     [MDK_BC_DROP] = &&drop, [MDK_BC_DUP] = &&duplicate,
     [MDK_BC_JUMP] = &&jump, [MDK_BC_BRANCH_FALSE] = &&branch,
@@ -202,6 +222,15 @@ binary:
     }
     if (!(right & 1) || !(left & 1)) { reason = "arithmetic operand is not scalar"; goto failed; }
     value = arithmetic(opcode, (left - 1) / 2, (right - 1) / 2);
+  }
+  goto push;
+integer:
+  {
+    size_t base = stack.word_count - (size_t)shape->pops;
+    if (!mdk_vm_integer(opcode, stack.words + base, &value)) {
+      reason = "invalid integer primitive operand or allocation failure"; goto failed;
+    }
+    if (!mdk_vm_stack_resize(&stack, base)) goto failed;
   }
   goto push;
 aggregate:

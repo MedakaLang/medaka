@@ -110,10 +110,12 @@ buildProbe dir opt =
     root ++ "/test/vm/object_test.c",
     root ++ "/test/vm/stack_test.c",
     root ++ "/test/vm/result_test.c",
+    root ++ "/test/vm/integer_test.c",
     root ++ "/runtime/vm/interp.c",
     root ++ "/runtime/vm/link.c",
     root ++ "/runtime/vm/stack.c",
     root ++ "/runtime/vm/value.c",
+    root ++ "/runtime/vm/integer.c",
     root ++ "/runtime/medaka_rt.c",
     root ++ "/runtime/medaka_process.c",
     "-o",
@@ -164,7 +166,7 @@ runSuite opt dir = match buildProbe dir opt
   Err e => fail e
   Ok () => expectAll [
     expectEqual
-      (Ok (0, "VM object, stack and result tests passed\n", ""))
+      (Ok (0, "VM object, stack, result and integer tests passed\n", ""))
       (boundedVerb (dir ++ "/probe") ["--self-test"]),
     expectEqual
       (Ok (0, "42 1 1\n", ""))
@@ -268,3 +270,83 @@ test "VM built-in heap values survive calls and GC at O0" =
 
 test "VM built-in heap values survive calls and GC at O2" =
   withScratchDir (heapSuite "-O2")
+
+integerSuite : String -> String -> <Exec, IO, FileRead, FileWrite> Expectation
+integerSuite opt dir = match buildProbe dir opt
+  Err e => fail e
+  Ok () => expectAll [
+    checkSource dir "main : Int\nmain = u8ToInt (u8Truncate (-1))\n" 255 2,
+    checkSource dir "main : Int\nmain = u16ToInt (u16Truncate 65578)\n" 42 2,
+    checkSource
+      dir
+      "main : Int\nmain = u32ToInt (u32Truncate (-1))\n"
+      4294967295
+      2,
+    checkSource
+      dir
+      "main : Int\nmain = i32ToInt (i32Truncate 2147483648)\n"
+      (-2147483648)
+      2,
+    checkSource
+      dir
+      "main : Int\nmain = u64TruncateToInt (u64Truncate (-42))\n"
+      (-42)
+      2,
+    checkSource
+      dir
+      "main : Int\nmain = u64TruncateToInt (u64BitAnd (u64Truncate (-1)) (u64Truncate 42))\n"
+      42
+      2,
+    checkSource
+      dir
+      "main : Int\nmain = u64TruncateToInt (u64BitOr (u64Truncate 32) (u64Truncate 10))\n"
+      42
+      2,
+    checkSource
+      dir
+      "main : Int\nmain = u64TruncateToInt (u64BitXor (u64Truncate 63) (u64Truncate 21))\n"
+      42
+      2,
+    checkSource
+      dir
+      "main : Int\nmain = u64TruncateToInt (u64ShiftRight (u64Truncate (-1)) 63)\n"
+      1
+      2,
+    checkSource
+      dir
+      "main : Int\nmain = u64TruncateToInt (u64ShiftLeft (u64Truncate 1) 63)\n"
+      0
+      2,
+    checkSource
+      dir
+      "main : Int\nmain = u64TruncateToInt (u64ShiftLeft (u64Truncate 7) 64)\n"
+      0
+      2,
+    checkSource
+      dir
+      "main : Int\nmain = u64TruncateToInt (u64ShiftRight (u64Truncate (-1)) (-1))\n"
+      0
+      2,
+    checkSource
+      dir
+      "main : Int\nmain = u64TruncateToInt (u64MulHigh (u64Truncate (-1)) (u64Truncate (-1)))\n"
+      (-2)
+      2,
+    checkSource
+      dir
+      "main : Int\nmain = u64TruncateToInt (i64ToBits (i64FromBits (u64Truncate (-42))))\n"
+      (-42)
+      2,
+    checkSourceWith
+      ["MDK_GC_STRESS=1", "GC_ALL_INTERIOR_POINTERS=1"]
+      dir
+      "main : Int\nmain = u64TruncateToInt (u64BitOr (u64ShiftLeft (u64Truncate 5) 3) (u64Truncate 2))\n"
+      42
+      2,
+  ]
+
+test "VM integer conversions and bit kernels at O0" =
+  withScratchDir (integerSuite "-O0")
+
+test "VM integer conversions and bit kernels at O2" =
+  withScratchDir (integerSuite "-O2")
