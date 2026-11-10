@@ -197,14 +197,14 @@ test "literal pools retain wide integer bits and signed zero" =
       (orderedConstants state),
   ]
 
-test "unsupported initialization and primitive bodies fail without a partial object" =
+test "unsupported ranges and primitive bodies fail without a partial object" =
   expectAll
     (map
       (source => match compile source
         Err _ => expectTrue True
         Ok _ => fail "unsupported Core produced an object")
       [
-        "value = 42\nmain = value\n",
+        "main = [1..=4]\n",
         "add x y = x + y\nmain = add 1 2\n",
       ])
 
@@ -654,5 +654,83 @@ test "recursive block lets retain their cells for later statements" = withObject
   (object => expectAll [
     expectTrue (elem (Instruction 8 []) (instructions object 0)),
     expectTrue (elem (Instruction 10 []) (instructions object 0)),
+    expectEqual (Ok ()) (validateObject object),
+  ])
+
+test "module values have global cells and a separate initializer" = withObject
+  "value = 42\nmain = value\n"
+  (object => expectAll [
+    expectEqual (Some 2) (object : BytecodeObject).initializer,
+    expectEqual (GlobalDefinition "value") (getAt 2 object.references),
+    expectEqual [Instruction 5 [2], Instruction 35 []] (instructions object 1),
+    expectEqual
+      [
+        Instruction 29 [0, 0],
+        Instruction 6 [2],
+        Instruction 0 [1],
+        Instruction 35 [],
+      ]
+      (instructions object 2),
+    expectEqual (Ok ()) (validateObject object),
+  ])
+
+test "module initializers follow the plan rather than global reference ordering" = withObject
+  "z = 42\na = z\nmain = (a, z)\n"
+  (object => expectAll [
+    expectEqual (Some 3) (object : BytecodeObject).initializer,
+    expectEqual (GlobalDefinition "a") (getAt 3 object.references),
+    expectEqual (GlobalDefinition "z") (getAt 4 object.references),
+    expectEqual
+      [
+        Instruction 29 [0, 0],
+        Instruction 6 [4],
+        Instruction 29 [1, 0],
+        Instruction 6 [3],
+        Instruction 0 [1],
+        Instruction 35 [],
+      ]
+      (instructions object 3),
+    expectEqual (Ok ()) (validateObject object),
+  ])
+
+test "a function reading a module value uses the global cell" = withObject
+  "value = 42\nread ignored = value\nmain = read ()\n"
+  (object => expectAll [
+    expectTrue (any ((Instruction op _) => op == 5) (instructions object 1)),
+    expectEqual (Some 3) (object : BytecodeObject).initializer,
+    expectEqual (Ok ()) (validateObject object),
+  ])
+
+test "module initialization never substitutes the main value entry" = withObject
+  "main = 42\n"
+  (object => expectAll [
+    expectEqual None (object : BytecodeObject).initializer,
+    expectEqual 1 (length object.functions),
+    expectEqual [BytecodeFunction 0] object.references,
+  ])
+
+test "calls through initialized global closures load the value before applying" = withObject
+  "factory x = y => x\ncached = factory 42\nmain = cached 0\n"
+  (object => expectAll [
+    expectTrue (any ((Instruction op _) => op == 5) (instructions object 3)),
+    expectTrue
+      (any
+        ((Instruction op _) => op == 32 || op == 34)
+        (instructions object 3)),
+    expectEqual
+      0
+      (count
+        ((Instruction op _) => op == 29 || op == 33)
+        (instructions object 3)),
+    expectEqual (Ok ()) (validateObject object),
+  ])
+
+test "constructor wrappers precede the initializer without reference-index confusion" = withObject
+  "data T = Box Int\ncached = Box\nmain = cached 42\n"
+  (object => expectAll [
+    expectEqual
+      (Some (length (object : BytecodeObject).functions - 1))
+      object.initializer,
+    expectTrue (any ((Instruction op _) => op == 5) (instructions object 1)),
     expectEqual (Ok ()) (validateObject object),
   ])

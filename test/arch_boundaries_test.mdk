@@ -1545,3 +1545,6 @@ test "arch_boundaries: backend.bc_emit_match owns decision trees" =
 
 test "arch_boundaries: backend.bc_emit_bindings owns recursive cells" =
   closurePin "backend.bc_emit_bindings"
+
+test "arch_boundaries: backend.bc_emit_globals owns module initialization" =
+  closurePin "backend.bc_emit_globals"

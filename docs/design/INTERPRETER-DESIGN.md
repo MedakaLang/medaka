@@ -229,13 +229,18 @@ and exact float bits. The emitter accepts a `VmBackend` plan and an explicit
 manifest requirement, runs the shared Core/Plan gateway, and validates the final
 BCO before returning it. No partial object escapes an unsupported construct.
 
-The current subset has no module initialization or imported symbols. It accepts
-ordinary functions and the nullary `main` value entry, with `initializer = None`;
-other nullary globals, cross-module owners, implementation dictionaries, ordered-arm match fallbacks, record/range
-patterns, ranges and primitives without representation
-evidence are refused. A source
-`main` is not substituted for the module initializer. `VmBackend` is an internal
-lowering target, with no CLI target profile or execution route yet.
+The current subset emits one module without imported symbols. Ordinary functions
+and nullary values have closed bytecode bodies. Non-main values additionally have
+global-cell references; reads load the cells, including when the stored value is
+a closure. A separate, closed nullary initializer calls each value body and fills
+its cell in the global initialization plan's order. It returns Unit and never
+executes or substitutes the source `main`. Value-free modules have no initializer.
+Missing, duplicate or foreign-module initialization rows are refused.
+
+Cross-module owners, implementation dictionaries, ordered-arm match fallbacks,
+record/range patterns, ranges and primitives without representation evidence
+remain unsupported. `VmBackend` is an internal lowering target, with no CLI target
+profile or execution route yet.
 
 Constructor references use the Plan's owner, ordinal and arity facts, together
 with the declaration's constructor origin. Local module origins must agree with
@@ -454,6 +459,7 @@ Planned files are named without extensions; they do not exist yet.
 | `backend/bc_emit_pattern` | backend | pattern tests, binder stores and alternative branches | `bc_emit_state`, frame slots and pattern identities | no execution dependency | shape-before-field reads, alternative binders, clause fallthrough |
 | `backend/bc_emit_match` | backend | Core decision columns, guards and shared arm bodies | `bc_emit_pattern`, frame slots, Core trees | callback to framed expression emission | nested fallback columns, alternative body sharing, failure sites |
 | `backend/bc_emit_bindings` | backend | recursive cell allocation and local group installation | frame slots, Core binding order, emitter state | callbacks to value and closure emission | all cells before initialization, eager order, shared captures |
+| `backend/bc_emit_globals` | backend | local global cells and the module initializer | `global_plan`, emitter state, BCO assembly | closed initializer body | planned order, value reads, dynamic global closures, main separation |
 | `backend/bc_emit_prim` | backend | scalar representation evidence and primitive instruction selection | `bc_isa`, `bc_emit_state`, `ir/core_ir`, `frontend/ast` | typed scalar instruction selection | checked/wrapping/Float distinctions; unknown representations rejected |
 | `backend/bc_emit_state` | backend | scoped function indices, literal interning and per-function instruction buffers | `bc_frames`, `bc_object`, `bc_asm`, `frontend/ast` | constant pools and closure-conversion environments | cross-function frame identities, capture forwarding, exact literal representations |
 | `backend/bc_object` | backend, leaf | the BCO: constant pool, code, reference table; encode and decode | `support/` | GHC `GHC.ByteCode.Asm`/`Types`; OCaml `emitcode.ml` | round-trip, malformed input refused with a located fault |

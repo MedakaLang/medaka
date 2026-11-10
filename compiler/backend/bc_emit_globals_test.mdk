@@ -1,0 +1,78 @@
+import backend.bc_emit_globals.{initializerNames, reserveGlobalValues}
+import backend.bc_emit_state.{newState}
+import backend.global_plan.{GlobalInitPlan(..), ModuleInit(..)}
+import backend.bc_object.{Reference(..)}
+import ir.core_ir.{noDeclFacts}
+import types.symbol_origins.{CoreSymbolOrigins(..), SymbolOrigin(..)}
+import map as M
+import test.{expectAll, expectEqual, expectErrContains}
+
+test "initializer names preserve planned order across local rows" =
+  let state = newState ()
+  state.globalValues := M.fromList [("a", 0), ("b", 1)]
+  expectEqual
+    (Ok ["b", "a"])
+    (initializerNames
+      state
+      "sample"
+      (GlobalInitPlan [ModuleInit "sample" ["b"], ModuleInit "sample" ["a"]]))
+
+test "initializer plans reject omitted duplicate unknown and foreign values" =
+  let state = newState ()
+  state.globalValues := M.fromList [("a", 0), ("b", 1)]
+  expectAll [
+    expectErrContains
+      "omits"
+      (initializerNames
+        state
+        "sample"
+        (GlobalInitPlan [ModuleInit "sample" ["a"]])),
+    expectErrContains
+      "duplicate or unknown"
+      (initializerNames
+        state
+        "sample"
+        (GlobalInitPlan [ModuleInit "sample" ["a", "a"]])),
+    expectErrContains
+      "duplicate or unknown"
+      (initializerNames
+        state
+        "sample"
+        (GlobalInitPlan [ModuleInit "sample" ["a", "c"]])),
+    expectErrContains
+      "another module"
+      (initializerNames
+        state
+        "sample"
+        (GlobalInitPlan [ModuleInit "foreign" ["a", "b"]])),
+  ]
+
+test "only ordinary nullary values reserve global cells" =
+  let state = newState ()
+  state.globals := M.fromList [("main", (0, 0)), ("a", (1, 0)), ("fn", (2, 1))]
+  reserveGlobalValues state noDeclFacts
+  expectAll [
+    expectEqual (M.fromList [("a", 0)]) !state.globalValues,
+    expectEqual [GlobalDefinition "a"] !state.references,
+  ]
+
+test "module-qualified main identities do not reserve global cells" =
+  let state = newState ()
+  let facts = { noDeclFacts |
+    factSymbolOrigins =
+      Some
+        (CoreSymbolOrigins
+          (M.fromList [("qualified_entry", ModuleOrigin "sample" "main")])
+          empty),
+  }
+  state.globals := M.fromList [("qualified_entry", (0, 0)), ("value", (1, 0))]
+  reserveGlobalValues state facts
+  expectAll [
+    expectEqual (M.fromList [("value", 0)]) !state.globalValues,
+    expectEqual
+      (Ok ["value"])
+      (initializerNames
+        state
+        "sample"
+        (GlobalInitPlan [ModuleInit "sample" ["value"]])),
+  ]
