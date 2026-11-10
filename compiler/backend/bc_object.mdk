@@ -1,0 +1,453 @@
+import bytes as B
+import bytebuilder as BB
+import byteparser as BP
+import list.{reverse}
+
+-- Numeric payloads are source-value bits, never tagged runtime words. Float
+-- payloads retain NaN payloads and signed zero; signed integers use two's complement.
+public export data NumberKind =
+  | IntBits
+  | FloatBits
+  | U8Bits
+  | U16Bits
+  | U32Bits
+  | U64Bits
+  | I32Bits
+  | I64Bits
+  deriving (Eq, Debug)
+
+public export data SwitchArm = SwitchArm Int Int deriving (Eq, Debug)
+public export data Constant =
+  | NumberConstant NumberKind U64
+  | TextConstant String
+  | CharConstant Int
+  | BoolConstant Bool
+  | UnitConstant
+  | ConstructorConstant Int
+  | SwitchConstant (List SwitchArm) Int
+  deriving (Eq, Debug)
+
+-- Indices name this object's tables. Symbolic identities survive serialization;
+-- the linker supplies addresses, constructor headers and dictionary witnesses.
+public export data Reference =
+  | BytecodeFunction Int
+  | NativeFunction String String Int
+  | RuntimeExtern String
+  | TypeReference String String
+  | ConstructorReference Int String Int Int
+  | DictionaryReference String String (List Int)
+  | GlobalDefinition String
+  | GlobalImport String String
+  | DictionaryDefinition String String (List Int) (List Int) (List Int)
+  deriving (Eq, Debug)
+
+public export data SourceSite =
+  | NoSourceSite
+  | SourceSite String Int Int
+  deriving (Eq, Debug)
+public export data FunctionCode = FunctionCode {
+  name : String,
+  argumentCount : Int,
+  slotCount : Int,
+  captureCount : Int,
+  code : B.Bytes,
+} deriving (Eq, Debug)
+
+public export data BytecodeObject = BytecodeObject {
+  isaVersion : Int,
+  nativeAbiVersion : Int,
+  moduleName : String,
+  constants : List Constant,
+  references : List Reference,
+  functions : List FunctionCode,
+  sites : List SourceSite,
+  initializer : Option Int,
+} deriving (Eq, Debug)
+
+public export data ObjectFault =
+  ObjectFault Int String
+  deriving (Eq, Debug, Display)
+
+export
+formatVersion : Int
+formatVersion = 1
+
+numberTag : NumberKind -> Int
+numberTag IntBits = 0
+numberTag FloatBits = 1
+numberTag U8Bits = 2
+numberTag U16Bits = 3
+numberTag U32Bits = 4
+numberTag U64Bits = 5
+numberTag I32Bits = 6
+numberTag I64Bits = 7
+
+readNumberKind : BP.ByteParser NumberKind
+readNumberKind = defer
+  tag <- BP.anyByte
+  match u8ToInt tag
+    0 => deferPure IntBits
+    1 => deferPure FloatBits
+    2 => deferPure U8Bits
+    3 => deferPure U16Bits
+    4 => deferPure U32Bits
+    5 => deferPure U64Bits
+    6 => deferPure I32Bits
+    7 => deferPure I64Bits
+    _ => BP.failWith "unknown numeric kind"
+
+readWord : BP.ByteParser Int
+readWord = deferMap u32ToInt BP.leU32
+
+readBlob : BP.ByteParser B.Bytes
+readBlob = defer
+  size <- readWord
+  BP.takeBytes size
+
+readText : BP.ByteParser String
+readText = defer
+  bytes <- readBlob
+  match B.decodeUtf8 bytes
+    Some text => deferPure text
+    None => BP.failWith "invalid UTF-8"
+
+-- Each element consumes at least minimum bytes. Reject impossible counts before
+-- constructing a list, and never allocate storage from an unchecked input count.
+readList : Int -> BP.ByteParser a -> BP.ByteParser (List a)
+readList minimum parser = BP.ByteParserE (input at end => BP.onOk (BP.runBP
+  readWord
+  input
+  at
+  end) (count next =>
+  if count > (end - next) / minimum then
+    BP.BErr "element count exceeds remaining bytes" at
+  else
+    readItems parser input end count next []))
+
+readItems : BP.ByteParser a ->
+  B.Bytes ->
+  Int ->
+  Int ->
+  Int ->
+  List a ->
+  BP.BResult (List a)
+readItems parser input end count at acc = go count at acc
+  where
+    go count at acc =
+      if count == 0 then
+        BP.BOk (reverse acc) at
+      else
+        BP.onOk (BP.runBP parser input at end) (value next =>
+          go (count - 1) next (value :: acc))
+
+readSwitchArm : BP.ByteParser SwitchArm
+readSwitchArm = defer
+  key <- readWord
+  target <- readWord
+  deferPure (SwitchArm key target)
+
+readConstant : BP.ByteParser Constant
+readConstant = defer
+  tag <- BP.anyByte
+  match u8ToInt tag
+    0 => defer
+      kind <- readNumberKind
+      bits <- BP.leU64
+      deferPure (NumberConstant kind bits)
+    1 => deferMap TextConstant readText
+    2 => defer
+      scalar <- readWord
+      if scalar > 0x10ffff || scalar >= 0xd800 && scalar <= 0xdfff then
+        BP.failWith "invalid Unicode scalar"
+      else
+        deferPure (CharConstant scalar)
+    3 => defer
+      value <- BP.anyByte
+      match u8ToInt value
+        0 => deferPure (BoolConstant False)
+        1 => deferPure (BoolConstant True)
+        _ => BP.failWith "invalid boolean"
+    4 => deferPure UnitConstant
+    5 => deferMap ConstructorConstant readWord
+    6 => defer
+      arms <- readList 8 readSwitchArm
+      fallback <- readWord
+      deferPure (SwitchConstant arms fallback)
+    _ => BP.failWith "unknown constant tag"
+
+readReference : BP.ByteParser Reference
+readReference = defer
+  tag <- BP.anyByte
+  match u8ToInt tag
+    0 => deferMap BytecodeFunction readWord
+    1 => defer
+      moduleName <- readText
+      name <- readText
+      arity <- readWord
+      deferPure (NativeFunction moduleName name arity)
+    2 => deferMap RuntimeExtern readText
+    3 => defer
+      moduleName <- readText
+      name <- readText
+      deferPure (TypeReference moduleName name)
+    4 => defer
+      typeRef <- readWord
+      name <- readText
+      ordinal <- readWord
+      arity <- readWord
+      deferPure (ConstructorReference typeRef name ordinal arity)
+    5 => defer
+      interfaceKey <- readText
+      instance <- readText
+      prerequisites <- readList 4 readWord
+      deferPure (DictionaryReference interfaceKey instance prerequisites)
+    6 => deferMap GlobalDefinition readText
+    7 => defer
+      moduleName <- readText
+      name <- readText
+      deferPure (GlobalImport moduleName name)
+    8 => defer
+      interfaceKey <- readText
+      instance <- readText
+      methods <- readList 4 readWord
+      supers <- readList 4 readWord
+      prerequisites <- readList 4 readWord
+      deferPure
+        (DictionaryDefinition
+          interfaceKey
+          instance
+          methods
+          supers
+          prerequisites)
+    _ => BP.failWith "unknown reference tag"
+
+readFunction : BP.ByteParser FunctionCode
+readFunction = defer
+  name <- readText
+  arguments <- readWord
+  slots <- readWord
+  captures <- readWord
+  code <- readBlob
+  if arguments > slots then
+    BP.failWith "argument prefix exceeds frame slots"
+  else
+    deferPure (FunctionCode name arguments slots captures code)
+
+readSite : BP.ByteParser SourceSite
+readSite = defer
+  tag <- BP.anyByte
+  match u8ToInt tag
+    0 => deferPure NoSourceSite
+    1 => defer
+      file <- readText
+      line <- readWord
+      column <- readWord
+      if file == "" || line == 0 then
+        BP.failWith "source site needs a file and positive line"
+      else
+        deferPure (SourceSite file line column)
+    _ => BP.failWith "unknown source site tag"
+
+readInitializer : BP.ByteParser (Option Int)
+readInitializer = defer
+  tag <- BP.anyByte
+  match u8ToInt tag
+    0 => deferPure None
+    1 => deferMap Some readWord
+    _ => BP.failWith "invalid initializer tag"
+
+readObject : BP.ByteParser BytecodeObject
+readObject = defer
+  _ <- BP.byte 0x4d
+  _ <- BP.byte 0x44
+  _ <- BP.byte 0x4b
+  _ <- BP.byte 0x42
+  version <- readWord
+  if version /= formatVersion then
+    BP.failWith "unsupported bytecode object format"
+  else defer
+    isa <- readWord
+    abi <- readWord
+    moduleName <- readText
+    constants <- readList 1 readConstant
+    references <- readList 5 readReference
+    functions <- readList 20 readFunction
+    sites <- readList 1 readSite
+    initializer <- readInitializer
+    deferPure
+      (BytecodeObject
+        isa
+        abi
+        moduleName
+        constants
+        references
+        functions
+        sites
+        initializer)
+
+-- Decoding proves the binary structure, not executability. Instruction/table
+-- validation and symbol resolution belong to the validator and linker consumers.
+export
+decodeObject : B.Bytes -> Result ObjectFault BytecodeObject
+decodeObject bytes = match BP.runBP readObject bytes 0 (B.length bytes)
+  BP.BErr message at => Err (ObjectFault at message)
+  BP.BOk object end =>
+    if end == B.length bytes then
+      Ok object
+    else
+      Err (ObjectFault end "trailing bytes")
+
+writeWord : BB.Builder -> Int -> Result ObjectFault Unit
+writeWord builder value =
+  if value < 0 || value > 4294967295 then
+    Err (ObjectFault 0 "field does not fit u32")
+  else
+    let _ = BB.emitU32LE (u32Truncate value) builder
+    Ok ()
+
+writeBlob : BB.Builder -> B.Bytes -> Result ObjectFault Unit
+writeBlob builder bytes = do
+  writeWord builder (B.length bytes)
+  let _ = BB.emitBytes bytes builder
+  Ok ()
+
+writeText : BB.Builder -> String -> Result ObjectFault Unit
+writeText builder text = writeBlob builder (B.encodeUtf8 text)
+
+writeList : BB.Builder ->
+  (a -> Result ObjectFault Unit) ->
+  List a ->
+  Result ObjectFault Unit
+writeList builder write values = do
+  writeWord builder (length values)
+  writeItems write values
+
+writeItems : (a -> Result ObjectFault Unit) -> List a -> Result ObjectFault Unit
+writeItems _ [] = Ok ()
+writeItems write (value :: rest) = do
+  write value
+  writeItems write rest
+
+writeTag : BB.Builder -> Int -> Unit
+writeTag builder tag = BB.emitU8 (u8Truncate tag) builder
+
+writeSwitchArm : BB.Builder -> SwitchArm -> Result ObjectFault Unit
+writeSwitchArm builder (SwitchArm key target) = do
+  writeWord builder key
+  writeWord builder target
+
+writeConstant : BB.Builder -> Constant -> Result ObjectFault Unit
+writeConstant builder (NumberConstant kind bits) =
+  writeTag builder 0
+  writeTag builder (numberTag kind)
+  let _ = BB.emitU64LE bits builder
+  Ok ()
+writeConstant builder (TextConstant text) =
+  writeTag builder 1
+  writeText builder text
+writeConstant builder (CharConstant scalar) =
+  writeTag builder 2
+  writeWord builder scalar
+writeConstant builder (BoolConstant value) =
+  writeTag builder 3
+  writeTag builder (if value then 1 else 0)
+  Ok ()
+writeConstant builder UnitConstant =
+  writeTag builder 4
+  Ok ()
+writeConstant builder (ConstructorConstant reference) =
+  writeTag builder 5
+  writeWord builder reference
+writeConstant builder (SwitchConstant arms fallback) = do
+  let _ = writeTag builder 6
+  writeList builder (writeSwitchArm builder) arms
+  writeWord builder fallback
+
+writeReference : BB.Builder -> Reference -> Result ObjectFault Unit
+writeReference builder (BytecodeFunction index) =
+  writeTag builder 0
+  writeWord builder index
+writeReference builder (NativeFunction moduleName name arity) = do
+  let _ = writeTag builder 1
+  writeText builder moduleName
+  writeText builder name
+  writeWord builder arity
+writeReference builder (RuntimeExtern name) =
+  writeTag builder 2
+  writeText builder name
+writeReference builder (TypeReference moduleName name) = do
+  let _ = writeTag builder 3
+  writeText builder moduleName
+  writeText builder name
+writeReference builder (ConstructorReference typeRef name ordinal arity) = do
+  let _ = writeTag builder 4
+  writeWord builder typeRef
+  writeText builder name
+  writeWord builder ordinal
+  writeWord builder arity
+writeReference builder (DictionaryReference interfaceKey instance prerequisites) =
+  do
+    let _ = writeTag builder 5
+    writeText builder interfaceKey
+    writeText builder instance
+    writeList builder (writeWord builder) prerequisites
+writeReference builder (GlobalDefinition name) =
+  writeTag builder 6
+  writeText builder name
+writeReference builder (GlobalImport moduleName name) = do
+  let _ = writeTag builder 7
+  writeText builder moduleName
+  writeText builder name
+
+writeReference builder (DictionaryDefinition interfaceKey instance methods supers prerequisites) =
+  do
+    let _ = writeTag builder 8
+    writeText builder interfaceKey
+    writeText builder instance
+    writeList builder (writeWord builder) methods
+    writeList builder (writeWord builder) supers
+    writeList builder (writeWord builder) prerequisites
+
+writeFunction : BB.Builder -> FunctionCode -> Result ObjectFault Unit
+writeFunction builder entry = do
+  writeText builder entry.name
+  writeWord builder entry.argumentCount
+  writeWord builder entry.slotCount
+  writeWord builder entry.captureCount
+  writeBlob builder entry.code
+
+writeSite : BB.Builder -> SourceSite -> Result ObjectFault Unit
+writeSite builder NoSourceSite =
+  writeTag builder 0
+  Ok ()
+writeSite builder (SourceSite file line column) = do
+  let _ = writeTag builder 1
+  writeText builder file
+  writeWord builder line
+  writeWord builder column
+
+writeInitializer : BB.Builder -> Option Int -> Result ObjectFault Unit
+writeInitializer builder None =
+  writeTag builder 0
+  Ok ()
+writeInitializer builder (Some index) =
+  writeTag builder 1
+  writeWord builder index
+
+export
+encodeObject : BytecodeObject -> Result ObjectFault B.Bytes
+encodeObject object = do
+  let builder = BB.newBuilder ()
+  let _ = BB.emitBytes (B.encodeUtf8 "MDKB") builder
+  writeWord builder formatVersion
+  writeWord builder object.isaVersion
+  writeWord builder object.nativeAbiVersion
+  writeText builder object.moduleName
+  writeList builder (writeConstant builder) object.constants
+  writeList builder (writeReference builder) object.references
+  writeList builder (writeFunction builder) object.functions
+  writeList builder (writeSite builder) object.sites
+  writeInitializer builder object.initializer
+  let bytes = BB.buildBytes builder
+  _ <- decodeObject bytes
+  Ok bytes

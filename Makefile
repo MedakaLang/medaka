@@ -302,6 +302,7 @@ inlang-backend-runtime-layout-test:
 
 inlang-backend-bytecode-isa-test:
 	./medaka test compiler/backend/bc_isa_test.mdk
+	./medaka test compiler/backend/bc_object_test.mdk
 
 inlang-backend-bytecode-frames-test:
 	./medaka test compiler/backend/bc_frames_test.mdk

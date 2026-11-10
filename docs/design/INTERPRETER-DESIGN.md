@@ -94,6 +94,41 @@ The BCO has a serialised form so that it can be cached on disk later (GHC added 
 bytecode objects in 2025 for exactly this). V2 to V5 keep BCOs in memory; the cache is a
 V6 measurement, not a commitment (§11, D5).
 
+#### BCO binary framing
+
+`backend.bc_object` defines format version 1. The envelope is `MDKB`, followed by
+little-endian u32 format, ISA and native-ABI versions, a length-prefixed UTF-8 module
+identity, counted constant/reference/function/source-site tables, and an optional
+initializer function index. Strings and code blobs have u32 byte lengths; table counts
+and indices are u32. Variant tags are one byte. No process pointer is serialized.
+
+Numeric constants carry a representation kind and eight little-endian payload bytes.
+These are source-value bits, not tagged runtime words: signed integers use two's
+complement, and floats retain their exact IEEE bits, including signed zero and NaN
+payloads. Text, Unicode scalar, boolean and unit constants have distinct variants.
+Constructor constants index symbolic references. Switch constants contain ordered
+constant-index/byte-target pairs and an explicit default byte target.
+
+The unified reference table distinguishes local bytecode functions, native functions,
+runtime extern catalog names, type and constructor identities, dictionary identities
+with prerequisite references, dictionary definitions with ordered method-function,
+super-dictionary and required-dictionary reference lists, and global definitions/imports. Imported identities are
+module-qualified. Dictionary keys are canonical interface and instance identities,
+not bare method names. Function records carry a name, argument-prefix size, local-slot
+count, capture count and code bytes. Captures occupy a separate flat closure vector.
+Source sites are either an explicit no-location variant or a UTF-8 file, one-based
+line and zero-based column (the Core location convention). Synthetic traps index a
+no-location row. Method slots follow the canonical interface layout; dictionary
+definitions retain slot and witness partitions so VM-defined impls can be linked.
+
+The codec validates framing, tags, UTF-8, scalar spelling, frame-prefix shape and
+complete consumption. Counts are bounded by the remaining input before list creation.
+It preserves ISA/ABI identities for the consumer to check. It does **not** certify
+executability: instruction decoding, table bounds and kinds, numeric representation
+ranges, per-function switch destinations, control-flow stack consistency and linker
+identity resolution belong to subsequent consumers. A pooled switch must be validated
+against every function that uses it. Format changes require a version change.
+
 ### 3.2 The machine
 
 A **stack machine** over tagged words, the shape of GHC's `interpretBCO` and OCaml's ZAM.

@@ -1,0 +1,181 @@
+import backend.bc_object.*
+import bytes as B
+import bytebuilder as BB
+import byteparser as BP
+import test.{
+  Expectation, expectAll, expectEach, expectEqual, expectOkThen, expectTrue,
+  fail
+}
+
+emptyObject : BytecodeObject
+emptyObject = BytecodeObject 1 2 "" [] [] [] [] None
+
+sampleObject : BytecodeObject
+sampleObject = BytecodeObject {
+  isaVersion = 1,
+  nativeAbiVersion = 2,
+  moduleName = "pkg.mod",
+  constants = [
+    NumberConstant IntBits 0xffffffffffffffff,
+    NumberConstant FloatBits 0x8000000000000000,
+    NumberConstant FloatBits 0x7ff8000000000042,
+    NumberConstant U8Bits 255,
+    NumberConstant U16Bits 65535,
+    NumberConstant U32Bits 0xffffffff,
+    NumberConstant U64Bits 0xffffffffffffffff,
+    NumberConstant I32Bits 0xffffffff,
+    NumberConstant I64Bits 0x8000000000000000,
+    TextConstant "héllo\0world",
+    CharConstant 0x10ffff,
+    BoolConstant True,
+    BoolConstant False,
+    UnitConstant,
+    ConstructorConstant 4,
+    SwitchConstant [SwitchArm 14 0] 5,
+  ],
+  references = [
+    BytecodeFunction 0,
+    NativeFunction "core" "println" 2,
+    RuntimeExtern "intToFloat",
+    TypeReference "pkg.model" "Tree",
+    ConstructorReference 3 "Leaf" 0 1,
+    DictionaryReference "pkg.iface::Show" "pkg.model.Tree" [7],
+    GlobalDefinition "answer",
+    GlobalImport "core" "unit",
+    DictionaryDefinition "pkg.iface::Show" "pkg.model.Tree" [0, 1] [5] [],
+  ],
+  functions = [
+    FunctionCode
+      "entry"
+      1
+      3
+      2
+      (B.fromArrayAssumeByteDomain [|0, 0, 0, 0, 0, 20|]),
+  ],
+  sites = [NoSourceSite, SourceSite "src/树.mdk" 12 0],
+  initializer = Some 0,
+}
+
+test "bytecode object round trips all constants, references and function metadata" =
+  expectOkThen
+    (encoded => expectEqual (Ok sampleObject) (decodeObject encoded))
+    (encodeObject sampleObject)
+
+test "empty bytecode object has a fixed little-endian envelope" =
+  expectOkThen
+    (encoded =>
+      expectEqual
+        [|
+          77, 68, 75, 66, 1, 0, 0, 0, 1, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+          0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
+        |]
+        (B.toArray encoded))
+    (encodeObject emptyObject)
+
+test "numeric constant payload bytes preserve NaN bits and unsigned high bits" =
+  let builder = BB.newBuilder ()
+  expectOkThen
+    (_ =>
+      expectEqual
+        [|
+          0, 1, 66, 0, 0, 0, 0, 0, 248, 127, 0, 5, 255, 255, 255, 255, 255, 255,
+          255, 255
+        |]
+        (B.toArray (BB.buildBytes builder)))
+    (do
+      writeConstant builder (NumberConstant FloatBits 0x7ff8000000000042)
+      writeConstant builder (NumberConstant U64Bits 0xffffffffffffffff))
+
+refuses : B.Bytes -> Expectation
+refuses bytes = match decodeObject bytes
+  Err (ObjectFault at _) => expectTrue (at >= 0 && at <= B.length bytes)
+  Ok _ => fail "malformed object was accepted"
+
+prefix : Int -> B.Bytes -> B.Bytes
+prefix count bytes = B.fromU8Array (arrayMakeWith count (i => bytes[i]))
+
+replaceByte : Int -> Int -> B.Bytes -> B.Bytes
+replaceByte at value bytes =
+  B.fromU8Array
+    (arrayMakeWith (B.length bytes) (i =>
+      if i == at then u8Truncate value else bytes[i]))
+
+test "every truncated object prefix is refused with a bounded location" =
+  expectOkThen
+    (encoded =>
+      expectEach
+        (map
+          (n => (intToString n, refuses (prefix n encoded)))
+          [0..B.length encoded]))
+    (encodeObject sampleObject)
+
+test "object decoder refuses magic, version, huge lengths, invalid UTF-8 and trailing data" =
+  expectOkThen
+    (encoded => expectAll [
+      refuses (replaceByte 0 0 encoded),
+      refuses (replaceByte 4 2 encoded),
+      refuses (replaceByte 19 255 encoded),
+      refuses (replaceByte 20 255 encoded),
+      refuses (B.concat [encoded, B.fromArrayAssumeByteDomain [|0|]]),
+    ])
+    (encodeObject sampleObject)
+
+test "impossible section counts and invalid initializer tags are refused" =
+  expectOkThen
+    (encoded => expectAll [
+      refuses (replaceByte 23 255 encoded),
+      refuses (replaceByte 27 255 encoded),
+      refuses (replaceByte 31 255 encoded),
+      refuses (replaceByte 35 255 encoded),
+      refuses (replaceByte 36 2 encoded),
+    ])
+    (encodeObject emptyObject)
+
+parseRefuses : BP.ByteParser a -> List Int -> Expectation
+parseRefuses parser bytes =
+  let input = B.fromArrayAssumeByteDomain (arrayFromList bytes)
+  match BP.runBP parser input 0 (B.length input)
+    BP.BErr _ at => expectTrue (at >= 0 && at <= B.length input)
+    BP.BOk _ _ => fail "invalid field was accepted"
+
+test "unknown variant tags and noncanonical scalar fields are refused" = expectAll
+  [
+    parseRefuses readConstant [255],
+    parseRefuses readConstant [0, 8],
+    parseRefuses readConstant [3, 2],
+    parseRefuses readConstant [2, 0, 216, 0, 0],
+    parseRefuses readConstant [2, 0, 0, 17, 0],
+    parseRefuses readReference [9],
+    parseRefuses readSite [1, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0],
+  ]
+
+encodeRefuses : BytecodeObject -> Expectation
+encodeRefuses object = match encodeObject object
+  Err _ => expectTrue True
+  Ok _ => fail "invalid object was encoded"
+
+test "encoder rejects out-of-range fields and malformed frame metadata" = expectAll
+  [
+    encodeRefuses { emptyObject | isaVersion = -1 },
+    encodeRefuses { emptyObject | nativeAbiVersion = 4294967296 },
+    encodeRefuses { emptyObject | constants = [CharConstant 0xdfff] },
+    encodeRefuses { emptyObject |
+      functions = [FunctionCode "f" 2 1 0 (B.encodeUtf8 "")],
+    },
+    encodeRefuses { emptyObject | sites = [SourceSite "x" 0 1] },
+  ]
+
+test "decoding preserves future ISA and ABI identities for the consumer to validate" =
+  let object = { emptyObject | isaVersion = 42, nativeAbiVersion = 71 }
+  expectOkThen
+    (encoded => expectEqual (Ok object) (decodeObject encoded))
+    (encodeObject object)
+
+test "large constant tables encode and decode without recursive stack growth" =
+  let object = { emptyObject | constants = map (_ => UnitConstant) [0..100000] }
+  expectOkThen
+    (encoded =>
+      expectOkThen
+        (decoded => expectEqual 100000 (length decoded.constants))
+        (decodeObject encoded))
+    (encodeObject object)
