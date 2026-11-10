@@ -351,7 +351,15 @@ linkAbiProbe : String ->
   String ->
   String ->
   <Exec, IO> Result String (Int, String, String)
-linkAbiProbe dir source opt = boundedVerb "sh" [
+linkAbiProbe dir source opt =
+  linkRuntimeProbe dir source "\{medakaRoot ()}/runtime/medaka_rt.c" opt
+
+linkRuntimeProbe : String ->
+  String ->
+  String ->
+  String ->
+  <Exec, IO> Result String (Int, String, String)
+linkRuntimeProbe dir source runtime opt = boundedVerb "sh" [
   "-c",
   """
     if [ -n "${GC_PREFIX:-}" ]; then
@@ -368,7 +376,7 @@ linkAbiProbe dir source opt = boundedVerb "sh" [
   "-pthread",
   "-I\{medakaRoot ()}/runtime",
   source,
-  "\{medakaRoot ()}/runtime/medaka_rt.c",
+  runtime,
   "\{medakaRoot ()}/runtime/medaka_process.c",
   "-o",
   "\{dir}/probe",
@@ -409,3 +417,52 @@ runtimeProgramAbi dir =
 
 test "runtime refuses programs from an older native ABI" =
   withScratchDir runtimeProgramAbi
+
+arrayAllocationCases : String -> <Exec, IO> Expectation
+arrayAllocationCases binary = expectAll [
+  expectEqual (Ok (0, "array ok\n", "")) (boundedVerb binary ["normal"]),
+  expectEqual
+    (Ok (1, "", "runtime error [E-PANIC]: arrayMake: invalid array length\n"))
+    (boundedVerb binary ["negative"]),
+  expectEqual
+    (Ok (1, "", "runtime error [E-PANIC]: arrayMake: array size overflow\n"))
+    (boundedVerb binary ["overflow"]),
+  expectEqual
+    (Ok (1, "", "runtime error [E-PANIC]: arrayMake: array size overflow\n"))
+    (boundedVerb binary ["maximum"]),
+  expectEqual
+    (Ok (1, "", "runtime error [E-PANIC]: arrayMake: allocation failed\n"))
+    (boundedVerb binary ["failure"]),
+]
+
+arrayAllocationAt : String -> String -> String -> <Exec, IO> Expectation
+arrayAllocationAt dir runtime opt =
+  match (linkRuntimeProbe
+    dir
+    "\{medakaRoot ()}/test/runtime_c_abi_fixtures/array_allocation.c"
+    runtime
+    opt)
+    Err e => fail e
+    Ok (0, _, _) => arrayAllocationCases "\{dir}/probe"
+    Ok (_, out, err) =>
+      fail ("array allocation probe did not link: " ++ out ++ err)
+
+arrayAllocation : String -> <Exec, IO> Expectation
+arrayAllocation dir =
+  let root = medakaRoot ()
+  let runtime = "\{dir}/runtime.c"
+  match (boundedVerb "sh" [
+    "\{root}/test/alloc_census/rt_copy.sh",
+    "\{root}/runtime/medaka_rt.c",
+    runtime,
+  ])
+    Err e => fail e
+    Ok (0, "", "") => expectAll [
+      arrayAllocationAt dir runtime "-O0",
+      arrayAllocationAt dir runtime "-O2",
+    ]
+    Ok (_, out, err) =>
+      fail ("array allocation runtime copy failed: " ++ out ++ err)
+
+test "array allocation rejects invalid sizes and allocator failure before writing" =
+  withScratchDir arrayAllocation
