@@ -1,6 +1,6 @@
 import backend.bc_frames.{FunctionFrame, FramedNode, FramedClause, ChildRole}
 import backend.bc_object.{
-  Constant(..), NumberKind(..), FunctionCode, SourceSite(..)
+  Constant(..), NumberKind(..), FunctionCode, SourceSite(..), Reference(..)
 }
 import backend.bc_asm.{AsmItem(..), AsmOperand(..)}
 import frontend.ast.{Lit(..), Loc(..)}
@@ -29,11 +29,15 @@ public export data EmitState = EmitState {
   sites : Ref (List SourceSite),
   siteIds : Ref (M.Map (String, Int, Int) Int),
   nextSite : Ref Int,
+  references : Ref (List Reference),
+  nextReference : Ref Int,
+  constructors : Ref (M.Map String (Int, Int)),
 }
 public export data FunctionEmit = FunctionEmit {
   unit : FunctionUnit,
   code : Ref (List AsmItem),
   nextLabel : Ref Int,
+  nextSlot : Ref Int,
 }
 
 export
@@ -51,10 +55,13 @@ newState () =
     (Ref [NoSourceSite])
     (Ref empty)
     (Ref 1)
+    (Ref [])
+    (Ref 0)
+    (Ref empty)
 
 export
 newFunction : FunctionUnit -> FunctionEmit
-newFunction unit = FunctionEmit unit (Ref []) (Ref 0)
+newFunction unit = FunctionEmit unit (Ref []) (Ref 0) (Ref unit.frame.slotCount)
 
 export
 write : FunctionEmit -> AsmItem -> Unit
@@ -220,3 +227,23 @@ sourceSite state (Loc file line column _ _) =
         state.siteIds := M.set key index !state.siteIds
         state.sites := SourceSite file line column :: !state.sites
         index
+
+export
+freshSlot : FunctionEmit -> Int
+freshSlot output =
+  let slot = !output.nextSlot
+  output.nextSlot := slot + 1
+  slot
+
+export
+reference : EmitState -> Reference -> Int
+reference state value =
+  let index = !state.nextReference
+  state.nextReference := index + 1
+  state.references := value :: !state.references
+  index
+
+export
+constructorConstant : EmitState -> Int -> Int
+constructorConstant state index =
+  intern state (9, "", u64Truncate index) (ConstructorConstant index)

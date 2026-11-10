@@ -3,7 +3,8 @@ import backend.bc_emit_state.{
   EmitFault(..), newState, literal, orderedConstants, sourceSite
 }
 import backend.bc_object.{
-  BytecodeObject, NumberKind(..), Constant(..), SourceSite(..), encodeObject
+  BytecodeObject, NumberKind(..), Constant(..), SourceSite(..), Reference(..),
+  encodeObject
 }
 import backend.bc_isa.{Instruction(..), decodeInstructions}
 import backend.bc_validate.{validateObject}
@@ -17,6 +18,7 @@ import frontend.parser.{parse}
 import frontend.desugar.{desugar}
 import frontend.ast.{Lit(..), Loc(..)}
 import ir.core_ir_lower.{lowerProgramEmitWith}
+import string.{join}
 import test.{Expectation, expectAll, expectEqual, expectTrue, fail}
 
 compile : String -> Result EmitFault BytecodeObject
@@ -390,3 +392,135 @@ test "block final bindings return Unit and lexical shadowing uses fresh slots" =
         ]
         (instructions object 0)),
   ]
+
+test "constructors retain local type identities and share callable wrappers" = withObject
+  "data Choice = Empty | Pair Int Int\nid x = x\nmain = (Empty, Pair 1 2, Pair, id 3)\n"
+  (object => expectAll [
+    expectEqual
+      [
+        BytecodeFunction 0,
+        BytecodeFunction 1,
+        TypeReference "sample" "Choice",
+        ConstructorReference 2 "Empty" 0 0,
+        ConstructorReference 2 "Pair" 1 2,
+        BytecodeFunction 2,
+      ]
+      (object : BytecodeObject).references,
+    expectEqual 3 (length object.functions),
+    expectEqual
+      [
+        Instruction 1 [0],
+        Instruction 1 [1],
+        Instruction 11 [1, 2],
+        Instruction 35 [],
+      ]
+      (instructions object 2),
+    expectEqual (Ok ()) (validateObject object),
+  ])
+
+test "record creation and field reads use declared ordinals" = withObject
+  "data R = R { a : Int, b : Int }\nmain = (R { a = 1, b = 2 }).b\n"
+  (object =>
+    expectEqual
+      [
+        Instruction 0 [1],
+        Instruction 0 [2],
+        Instruction 11 [0, 2],
+        Instruction 16 [1],
+        Instruction 35 [],
+      ]
+      (instructions object 0))
+
+test "record updates preserve the base with temporary frame slots" = withObject
+  "data R = R { a : Int, b : Int }\nmain = let r = R { a = 1, b = 2 } in { r | b = 3 }\n"
+  (object => expectAll [
+    expectEqual 3 (getAt 0 (object : BytecodeObject).functions).slotCount,
+    expectEqual
+      [
+        Instruction 0 [1],
+        Instruction 0 [2],
+        Instruction 11 [0, 2],
+        Instruction 2 [0],
+        Instruction 1 [0],
+        Instruction 2 [1],
+        Instruction 0 [3],
+        Instruction 2 [2],
+        Instruction 1 [1],
+        Instruction 16 [0],
+        Instruction 1 [2],
+        Instruction 11 [0, 2],
+        Instruction 35 [],
+      ]
+      (instructions object 0),
+  ])
+
+test "variant updates evaluate replacements before checking the receiver" = withObject
+  "data V = A { x : Int } | B { y : Int }\nkeep z = z\nmain = A { (B { y = 1 }) | x = keep 2 }\n"
+  (object =>
+    expectEqual
+      [
+        Instruction 0 [2],
+        Instruction 11 [1, 1],
+        Instruction 2 [0],
+        Instruction 0 [3],
+        Instruction 29 [0, 1],
+        Instruction 2 [1],
+        Instruction 1 [0],
+        Instruction 18 [0, 0],
+        Instruction 3 [],
+        Instruction 1 [1],
+        Instruction 11 [0, 1],
+        Instruction 35 [],
+      ]
+      (instructions object 1))
+
+test "unused constructor declarations do not synthesize wrapper functions" = withObject
+  "data Unused = Unused Int Int Int\nmain = 42\n"
+  (object => expectAll [
+    expectEqual 1 (length (object : BytecodeObject).functions),
+    expectEqual (Ok ()) (validateObject object),
+  ])
+
+test "lazy constructor references remain distinct from function indices beside lambda frames" = withObject
+  "data T = Box Int\nmake x = y => x\nmain = (Box 1, Box 2, make)\n"
+  (object => expectAll [
+    expectEqual
+      (BytecodeFunction 3)
+      (getAt 5 (object : BytecodeObject).references),
+    expectEqual 4 (length object.functions),
+    expectTrue (elem (Instruction 29 [5, 1]) (instructions object 2)),
+    expectEqual (Ok ()) (validateObject object),
+  ])
+
+test "a user Nil constructor does not replace the empty-list opcode" = withObject
+  "data T = Nil Int\nmain = (Nil 1, [])\n"
+  (object => expectAll [
+    expectEqual
+      (ConstructorReference 1 "Nil" 0 1)
+      (getAt 2 (object : BytecodeObject).references),
+    expectTrue (elem (Instruction 14 []) (instructions object 0)),
+    expectEqual 2 (length object.functions),
+    expectEqual (Ok ()) (validateObject object),
+  ])
+
+test "wide record updates allocate one result rather than copying per replacement" =
+  let labels = map (i => "f" ++ intToString i) [0..128]
+  let declarations = join ", " (map (++ " : Int") labels)
+  let initial = join ", " (map (++ " = 1") labels)
+  let updates = join ", " (map (++ " = 2") labels)
+  withObject
+    "data R = R { \{declarations} }\nmain = { (R { \{initial} }) | \{updates} }\n"
+    (object => expectAll [
+      expectEqual
+        2
+        (count
+          ((Instruction opcode _) => opcode == 11)
+          (instructions object 0)),
+      expectEqual
+        0
+        (count
+          ((Instruction opcode _) => opcode == 17)
+          (instructions object 0)),
+      expectEqual 129 (getAt 0 (object : BytecodeObject).functions).slotCount,
+      expectEqual (Ok ()) (validateObject object),
+    ])

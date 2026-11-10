@@ -1,0 +1,95 @@
+import backend.bc_emit_data.{constructorIdentity, isRuntime}
+import ir.core_ir.{DeclFacts, noDeclFacts}
+import types.symbol_origins.{CoreSymbolOrigins(..), SymbolOrigin(..)}
+import map as M
+import test.{expectAll, expectEqual, expectErrContains, expectTrue, expectFalse}
+
+facts : String -> String -> SymbolOrigin -> DeclFacts
+facts owner name origin = { noDeclFacts |
+  factSymbolOrigins =
+    Some
+      (CoreSymbolOrigins
+        empty
+        (M.fromList [(owner, M.fromList [(name, origin)])])),
+}
+
+test "constructor identities remove only the known module prefix" = expectAll [
+  expectEqual
+    (Ok ("Tree", "Leaf"))
+    (constructorIdentity
+      "pkg.model"
+      (facts "pkg.model.Tree" "mangled" (ModuleOrigin "pkg.model" "Leaf"))
+      "pkg.model.Tree"
+      "mangled"),
+  expectEqual
+    (Ok ("List", "Cons"))
+    (constructorIdentity
+      "core"
+      (facts "List" "Cons" (ModuleOrigin "core" "Cons"))
+      "List"
+      "Cons"),
+]
+
+test "single program constructor origins use the caller's module scope" =
+  expectEqual
+    (Ok ("Tree", "Leaf"))
+    (constructorIdentity
+      "sample"
+      (facts "Tree" "Leaf" (SingleOrigin "Leaf"))
+      "Tree"
+      "Leaf")
+
+test "constructor identities reject missing foreign and inconsistent origins" = expectAll
+  [
+    expectErrContains
+      "no supported local origin"
+      (constructorIdentity "sample" noDeclFacts "Tree" "Leaf"),
+    expectErrContains
+      "no supported local origin"
+      (constructorIdentity
+        "sample"
+        (facts "foreign.Tree" "Leaf" (ModuleOrigin "foreign" "Leaf"))
+        "foreign.Tree"
+        "Leaf"),
+    expectErrContains
+      "disagrees with its module origin"
+      (constructorIdentity
+        "pkg"
+        (facts "pkgExtra.Tree" "Leaf" (ModuleOrigin "pkg" "Leaf"))
+        "pkgExtra.Tree"
+        "Leaf"),
+    expectErrContains
+      "no supported local origin"
+      (constructorIdentity
+        "sample"
+        (facts "Tree" "Leaf" (GeneratedOrigin "synthetic" []))
+        "Tree"
+        "Leaf"),
+  ]
+
+test "runtime constructor recognition requires its owner as well as its name" = expectAll
+  [
+    expectTrue (isRuntime "List" "Cons"),
+    expectFalse (isRuntime "custom.List" "Cons"),
+    expectTrue (isRuntime "Bool" "True"),
+    expectFalse (isRuntime "custom.Flag" "True"),
+    expectFalse (isRuntime "List" "Other"),
+  ]
+
+test "single program origins cannot silently claim another qualified owner" =
+  expectErrContains
+    "no supported local origin"
+    (constructorIdentity
+      "sample"
+      (facts "foreign.Tree" "Leaf" (SingleOrigin "Leaf"))
+      "foreign.Tree"
+      "Leaf")
+
+test "core constructor origins cannot claim a qualified owner" =
+  expectErrContains
+    "must be unqualified"
+    (constructorIdentity
+      "core"
+      (facts "foreign.Tree" "Leaf" (ModuleOrigin "core" "Leaf"))
+      "foreign.Tree"
+      "Leaf")

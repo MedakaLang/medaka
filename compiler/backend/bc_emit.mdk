@@ -1,4 +1,5 @@
 import backend.bc_emit_state.*
+import backend.bc_emit_data.{reserveConstructors, constructorFunction}
 import backend.bc_emit_prim.{binaryPrimitive, unaryPrimitive}
 import backend.bc_frames.{
   FramedNode, FrameRead, FrameAccess(..), SlotBinding, Capture, ChildRole(..),
@@ -19,8 +20,8 @@ import types.capability_manifest.{ManifestRequirement}
 import frontend.ast.{Pat(..), Lit(..)}
 import frontend.runtime_constructors.{RuntimeCtorId(..), namedRuntimeCtor}
 import ir.core_ir.{
-  CProgram(..), CBind(..), CClause(..), CExpr(..), CStmt(..), CallSite(..),
-  CallMode(..), originModule, DeclFacts
+  CProgram(..), CBind(..), CClause(..), CExpr(..), CStmt(..), CField(..),
+  CallSite(..), CallMode(..), originModule, DeclFacts
 }
 import map as M
 import list.{reverse, zip}
@@ -54,10 +55,16 @@ emitRead state output read = match read.access
   GlobalName name => match M.get name !state.globals
     Some (index, arity) if arity > 0 => Ok (instruction output 7 [index, 0])
     Some _ => failure output "reading a nullary global value is not supported"
-    None => match namedRuntimeCtor name
-      Some RuntimeTrue => emitBool state output True
-      Some RuntimeFalse => emitBool state output False
-      _ => failure output ("unresolved global: " ++ name)
+    None => match M.get name !state.constructors
+      Some (constant, 0) => Ok (instruction output 11 [constant, 0])
+      Some (constant, arity) => do
+        index <- constructorFunction state name constant arity
+        Ok (instruction output 7 [index, 0])
+      None => match namedRuntimeCtor name
+        Some RuntimeTrue => emitBool state output True
+        Some RuntimeFalse => emitBool state output False
+        Some RuntimeNil => Ok (instruction output 14 [])
+        _ => failure output ("unresolved global: " ++ name)
   access => do
     rawAccess output access
     Ok (if read.cell then instruction output 9 [])
@@ -202,6 +209,75 @@ emitBlock state output node = start
             _ => failure output "missing assignment frame binding"
     go _ _ _ _ = failure output "incomplete block frame"
 
+emitRecord : EmitState ->
+  FunctionEmit ->
+  FramedNode ->
+  String ->
+  List CField ->
+  Result EmitFault Unit
+emitRecord state output node name fields = match M.get name !state.constructors
+  Some (constant, arity) if arity == length fields => do
+    emitMany state output node.children
+    Ok (instruction output 11 [constant, arity])
+  _ => failure output "record has no matching constructor metadata"
+
+saveUpdates : EmitState ->
+  FunctionEmit ->
+  List CField ->
+  List (ChildRole, FramedNode) ->
+  Result EmitFault (List (Int, Int))
+saveUpdates state output = go
+  where
+    go [] [] = Ok []
+    go ((CField _ ordinal _) :: fields) ((FieldValue _, value) :: children) = do
+      emitExpr state output value
+      let slot = freshSlot output
+      let _ = instruction output 2 [slot]
+      rest <- go fields children
+      Ok ((ordinal, slot) :: rest)
+    go _ _ = failure output "record update frame disagrees with fields"
+
+rebuildFields : FunctionEmit -> Int -> Int -> M.Map Int Int -> Unit
+rebuildFields output base arity updates = go 0
+  where
+    go ordinal =
+      if ordinal < arity then
+        match M.get ordinal updates
+          Some slot => instruction output 1 [slot]
+          None =>
+            instruction output 1 [base]
+            instruction output 16 [ordinal]
+        go (ordinal + 1)
+
+emitUpdate : EmitState ->
+  FunctionEmit ->
+  FramedNode ->
+  String ->
+  List CField ->
+  Bool ->
+  Result EmitFault Unit
+emitUpdate state output node name fields variant =
+  match M.get name !state.constructors
+    Some (constant, arity) if all
+      ((CField _ ordinal _) => ordinal >= 0 && ordinal < arity)
+      fields => do
+      emitChild state output node Receiver
+      let base = freshSlot output
+      let _ = instruction output 2 [base]
+      updates <- saveUpdates
+        state
+        output
+        fields
+        (filter ((role, _) => role /= Receiver) node.children)
+      let _ =
+        if variant then
+          instruction output 1 [base]
+          instruction output 18 [constant, 0]
+          instruction output 3 []
+      let _ = rebuildFields output base arity (M.fromList updates)
+      Ok (instruction output 11 [constant, arity])
+    _ => failure output "update has no matching constructor metadata"
+
 emitExpr : EmitState -> FunctionEmit -> FramedNode -> Result EmitFault Unit
 emitExpr state output node = match node.source
   CLit value => do
@@ -244,12 +320,16 @@ emitExpr state output node = match node.source
     (opcode, operands) <- unaryPrimitive op value
     emitChild state output node UnaryOperand
     Ok (instruction output opcode operands)
-  CRecord _ _ => failure output "record emission is not supported yet"
-  CFieldAccess _ _ _ _ => failure output "field emission is not supported yet"
-  CRecordUpdate _ _ _ =>
-    failure output "record update emission is not supported yet"
-  CVariantUpdate _ _ _ =>
-    failure output "variant update emission is not supported yet"
+  CRecord name fields => emitRecord state output node name fields
+  CFieldAccess _ "value" _ _ =>
+    failure output "Ref read emission is not supported yet"
+  CFieldAccess _ _ name ordinal => match M.get name !state.constructors
+    Some (_, arity) if ordinal >= 0 && ordinal < arity => do
+      emitChild state output node Receiver
+      Ok (instruction output 16 [ordinal])
+    _ => failure output "field has no matching record metadata"
+  CRecordUpdate name _ fields => emitUpdate state output node name fields False
+  CVariantUpdate name _ fields => emitUpdate state output node name fields True
   CRangeList _ _ _ => failure output "list range emission is not supported yet"
   CRangeArray _ _ _ =>
     failure output "array range emission is not supported yet"
@@ -286,7 +366,7 @@ emitUnit state unit =
           FunctionCode
             unit.name
             unit.frame.argumentCount
-            unit.frame.slotCount
+            !output.nextSlot
             (length unit.frame.captures)
             assembled.code
         Ok (state.functions := M.set unit.index code !state.functions)
@@ -363,6 +443,11 @@ emitObject requirement moduleName (cp@(CProgram binds _ _ impls _ facts)) plan =
         let state = newState ()
         do
           reserveTop state moduleName facts binds
+          let _ =
+            map
+              (unit => reference state (BytecodeFunction unit.index))
+              (orderedUnits state)
+          reserveConstructors state moduleName facts plan.constructorFacts
           emitUnits state (orderedUnits state)
           let object =
             BytecodeObject
@@ -370,7 +455,7 @@ emitObject requirement moduleName (cp@(CProgram binds _ _ impls _ facts)) plan =
               abiVersion
               moduleName
               (orderedConstants state)
-              (map (unit => BytecodeFunction unit.index) (orderedUnits state))
+              (reverse !state.references)
               (M.values !state.functions)
               (reverse !state.sites)
               None
