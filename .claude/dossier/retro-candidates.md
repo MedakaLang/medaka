@@ -28,10 +28,6 @@ created; each had one recorded incident behind it.
   arch-p2 stage 6e (rule added 2026-10-21), whose landed variant breached the +5% heap bound (+20.9%), which
   cost a carrier slice and a three-arm measurement. Would land in: `sprint-plan` step 3,
   acceptance shape. Expires: 2026-12-16.
-- **The style pass tails the `review-diff` log and never kills a run that is still printing
-  batch lines.** First sighting: one sprint (not recorded which) killed two runs at 50 minutes
-  and got nothing. `review.py` has streamed progress to stderr since PR #4376, which may already
-  prevent it. Would land in: `sprint-orchestrator` end-of-sprint step 1c. Expires: 2026-12-16.
 - **Grep the other arcs and docs for your issue numbers before scoping a slice**
   (`grep -rn '#<NNN>' docs/ .claude/`). First sighting: one sprint scoped a slice that was
   verbatim another arc's claimed work. Would land in: `sprint-plan` step 1. Expires: 2026-12-16.

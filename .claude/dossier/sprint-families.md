@@ -52,3 +52,10 @@ amendment.
 **A perf-pin packet's numeric bar is derived from the failing run's own number**, not only main
 versus sprint. (`core-pass-pipeline`: a "within 0.05 of main" bar compared 3.66 with 3.68 while the
 queue read 3.69 against a ceiling of 3.68, so the worker refused correctly and bought nothing.)
+
+**Count with the pass's own output, and state the motive as a built program.** A survey that gives
+admission counts takes them from the pass's dump, never from a separate walker. (`known-calls-are-core-facts`:
+the survey's walker skipped the first argument of every node, so its 632 admitted locals became 660 when the pass
+ran.) A contract that justifies a pass by a trap must name a program that traps on the cut binary: its "null
+dictionary" motive had none, and the sprint's value was Wasm parity. This is the existing `sprint-plan`
+relayed-premise rule applied to a survey, not a new rule.
