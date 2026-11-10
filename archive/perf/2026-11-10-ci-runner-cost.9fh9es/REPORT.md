@@ -271,8 +271,41 @@ A fresh local cold bootstrap passed in 117.22 s elapsed / 116.92 CPU-s.
 Executing the workflow artifact handlers in a scratch checkout accepted the
 intact result and rejected, separately, a wrong revision, changed seed bytes,
 changed emitter bytes, a source stamp, and a toolchain stamp. Restoring the
-original inputs passed again. CI guard and coverage checks passed; hosted
-current-source rebuild and full-cost verification remain pending.
+original inputs passed again. CI guard and coverage checks passed.
+
+[Full run 42768559175](https://github.com/MedakaLang/medaka/actions/runs/42768559175)
+at `8c7a6e9feadb3f7c8b271ee465298e587fb5dbc3` passed all 23 jobs and 183
+distinct gates without retries. It used **8,878 s (147m58s), 10.9% below
+baseline**. [seed-reuse-hosted-run.json](seed-reuse-hosted-run.json) records
+every job and gate. Both this run and the baseline restored warm ThinLTO
+intermediates and rebuilt the oracle. The build log confirms validated seed
+artifact reuse followed by both current-source rebuild stages; the build job
+took 174 s versus baseline 196 s.
+
+The latest total is worse than the previous 8,532 s observation despite removing
+duplicate work. In-language jobs alone varied from 2,104 s through 2,328 s to
+2,485 s across the three successful runs, without another test/compiler source
+change between the last two. These observations establish passing full runs
+with lower aggregate cost, not a precise recurring saving or a 20% result.
+
+## Further rejected trials
+
+Relinking identical multicall IR at `-O3` cost 203.44 CPU-s versus 178.21 at
+`-O2`. Eight evaluator fixtures repeated three times matched on status, stdout,
+and stderr, but consumed 2.913 versus 2.896 CPU-s. Callgrind's `list_ops` count
+fell only from 434,568,187 to 429,004,181 instructions (1.3%). Retain `-O2`.
+The evaluator timing overlapped a bounded link, so instruction counts are the
+stronger evidence; neither result justifies the extra link cost.
+
+A scratch scanner experiment reused common word tokens as well as punctuation.
+It reduced instructions by 5.4% on a synthetic store-heavy input but did not
+improve the receipt-heavy input. It was not applied without evidence of a
+meaningful whole-compiler benefit.
+
+Reprofiling `tc_unify_test.mdk` gave 22.76 s elapsed, 22.68 CPU-s, including
+4.54 s for the original-module typecheck and 7.61 s for probe emission. The
+original-module pass also supplies property planning and preserves a verdict
+independent of generated probe declarations. No shortcut was applied.
 
 ## Reproduction and outstanding work
 
@@ -281,5 +314,5 @@ Gate data: `gh run download 42735450549 --pattern 'gate-timings-*'`.
 Machine-local logs for the preliminary trials are `/tmp/medaka-unify-*.perf`
 and `/tmp/medaka-unify-*.out`; they are not durable repository artifacts.
 
-Still required: validate seed-bootstrap reuse, reach the aggregate target,
-and land through the merge queue.
+Still required: land through the merge queue. The self-imposed 20% stretch
+target remains unmet; the latest measured saving is 10.9%.
