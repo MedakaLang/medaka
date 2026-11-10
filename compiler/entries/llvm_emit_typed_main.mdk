@@ -48,7 +48,7 @@ import backend.emit_plan.{buildEmitPlan}
 import backend.llvm_symbols.{SymbolDefect}
 import driver.emit_diagnostics.{refuseLlvmSymbolDefects}
 
-import entries.entry_support.{driveRuntime, failWith, passConfigOfEnv}
+import entries.entry_support.{driveRuntime, failWith, wholeProgramConfigOfEnv}
 import ir.core_pass.{PassConfig}
 import support.util.{contains}
 
@@ -65,7 +65,7 @@ oracleMain () = match args ()
 -- caches/counters materially differ between emissions.
 emitIsolation : String -> String -> String -> <IO> Unit
 emitIsolation runtimePath pPath pPlusUPath =
-  let config = passConfigOfEnv ()
+  let config = wholeProgramConfigOfEnv ()
   let r = do
     runtimeSrc <- readFile runtimePath
     pSrc <- readFile pPath
@@ -142,7 +142,7 @@ emitGapIsolation () =
 
 emit : List Decl -> List Decl -> List Decl -> <IO> Unit
 emit runtimeDecls preludeDecls userDecls =
-  match runEmit (passConfigOfEnv ()) runtimeDecls preludeDecls userDecls
+  match runEmit (wholeProgramConfigOfEnv ()) runtimeDecls preludeDecls userDecls
     Ok text => putStr text
     Err defects => refuseLlvmSymbolDefects "" defects
 

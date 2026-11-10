@@ -1,0 +1,22 @@
+-- WHERE, CAPTURING, WITH A DICTIONARY (the `map.set` shape, #4878): `go` is a
+-- where-local that captures the enclosing `Ord` dictionary and two values and
+-- recurses under `+`, not in tail position. Lifted to a top-level function it
+-- takes them as parameters, so a call of `countBelow` builds no closure cell.
+countBelow : Ord k => k -> Int -> List k -> Int
+countBelow k w xs0 = go xs0
+  where
+    go [] = 0
+    go (x :: rest) = if x < k then 1 + go rest else w + go rest
+
+loop : Int -> Int -> List Int -> Int
+loop n acc xs
+  | n <= 0 = acc
+  | otherwise = loop (n - 1) (acc + countBelow n 2 xs) xs
+
+main =
+  let xs = [1, 2, 3, 4, 5]
+  let a0 = allocBytes ()
+  let r = loop 2000000 0 xs
+  let a1 = allocBytes ()
+  println "where-capture-dict result=\{debug r}"
+  println "where-capture-dict allocBytes=\{debug (a1 - a0)}"

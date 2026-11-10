@@ -12,9 +12,9 @@
 --     (exit 139), on a program `check` greens and `medaka run` prints correctly.
 --
 --   Loud/Cat+Dog — Cat OVERRIDES `loud`, Dog inherits it.  `loud` then had exactly
---     one tagged impl, so the `soleImplDirect` shortcut compiled every dict-routed
---     call — including `useLoud Dog` — into a direct call to Cat's `@mdk_impl_Cat_loud`.
---     No crash: `useLoud Dog` just returned "MEOW".  Silent wrongness.
+--     one tagged impl, so a sole-impl shortcut (the `direct-sole-impl` Core pass must not
+--     take it) would compile every dict-routed call, `useLoud Dog` included, into a
+--     direct call to Cat's `@mdk_impl_Cat_loud`: no crash, `useLoud Dog` returns "MEOW".
 --
 -- Both halves need the CONSTRAINED FORWARDER (`useSpeak`/`useLoud`): a direct
 -- `speak Dog` in `main` resolves RKey and takes emitDefaultRKey, which was always

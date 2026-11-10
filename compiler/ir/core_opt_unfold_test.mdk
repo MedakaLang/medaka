@@ -57,11 +57,7 @@ passCaseWith : String ->
   String ->
   (String, String, String, String)
 passCaseWith pre prepare pass target src =
-  let (decls, facts) = elaborateOneFacts defaultDriveInputs [] (desugar
-    (parse pre)) (
-    "passcase",
-    grantWholeDomain (desugar (parse src)),
-  )
+  let (decls, facts) = elaboratedWith pre "passcase" src
   let before = prepare facts decls (lowerTypedProgramWith facts decls)
   let after = pass facts decls before
   (
@@ -70,6 +66,23 @@ passCaseWith pre prepare pass target src =
     cevalMainOf facts decls before,
     cevalMainOf facts decls after,
   )
+
+-- The program [src], named [name], desugared and elaborated over the prelude
+-- source [pre]: the declarations and facts a lowering takes.
+export
+elaboratedWith : String -> String -> String -> (List Decl, ProgramFacts)
+elaboratedWith pre name src = elaborateOneFacts defaultDriveInputs [] (desugar
+  (parse pre)) (
+  name,
+  grantWholeDomain (desugar (parse src)),
+)
+
+-- The program [src] lowers to over the prelude source [pre], without a pass.
+export
+loweredWith : String -> String -> CProgram
+loweredWith pre src =
+  let (decls, facts) = elaboratedWith pre "passcase" src
+  lowerTypedProgramWith facts decls
 
 export
 bodyOf : String -> CProgram -> String

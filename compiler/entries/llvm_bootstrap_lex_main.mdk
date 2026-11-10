@@ -46,7 +46,11 @@ import driver.emit_diagnostics.{refuseLlvmSymbolDefects}
 
 import types.private_mangle.{mangleUnitsEv}
 import types.program_facts.{factsOfElabSources, factsWithEvidence}
-import entries.entry_support.{driveModules, passConfigOfEnv, programOfRun}
+import entries.entry_support.{
+  driveModules,
+  programOfRun,
+  wholeProgramConfigOfEnv,
+}
 import types.tc_mark.{constrainedSigNames}
 
 export
@@ -86,7 +90,7 @@ runEmit inputs runtimeDecls coreDecls modules =
       []
       ""
 
-  let config = passConfigOfEnv ()
+  let config = wholeProgramConfigOfEnv ()
   let cp =
     programOfRun
       (lowerProgramEmitConfigured

@@ -17,133 +17,49 @@ import support.symbol_encoding.{encodeComponent}
 import support.symbol_encoding.{encodePair}
 import ir.core_walk.{patBinders}
 import backend.trmc_analysis.{TrmcVerdicts, isTrmcFn, isTrmcImpl}
--- Core IR -> textual LLVM IR — Stage 2.4 NATIVE BACKEND (slices 1–8+).
+-- Core IR -> textual LLVM IR, the native backend (STAGE2-DESIGN.md §2.4).  It
+-- emits text and shells out to clang; there is no llc/opt step and no C++
+-- binding.  The emitted binary's stdout is diffed byte-for-byte against the
+-- evaluator's (test/diff_compiler_llvm.sh), so every lowering here must agree
+-- with the Core evaluator (core_ir_eval) node for node.
 --
--- This IS the canonical LLVM backend (STAGE2-DESIGN.md §2.4). Originally
--- developed as a de-risking spike AFTER the bytecode VM (§2.2, removed
--- 2026-06-10). It emits textual LLVM IR + shells out to clang (no llc/opt,
--- no C++ bindings). Consumes the Core IR (core_ir.mdk) the tree-walker-
--- validated lowering produces, and its emitted
--- binary's stdout is diffed byte-for-byte against the tree-walker oracle
--- (test/diff_compiler_llvm.sh) over prelude-free fixtures — the usual
--- equivalence-gate shape, exactly as core_ir_main.mdk gates the lowering itself.
---
--- SCOPE DISCIPLINE (matches runtime/medaka_rt.c):
---   • slice 1 — integer/float arithmetic, comparisons, unary -/!, let, if,
---     top-level value bindings, and a type-directed print of `main`.
---   • slice 2 — top-level FUNCTIONS (`name p… = …` → `define i64 @mdk_<name>`)
---     and saturated direct CALLS (`CApp` spine with a known-function head).
---     Self-recursive tail calls lower to `musttail call` + `ret` (the
---     calling-convention proof: self-recursion ⇒ caller/callee prototypes match,
---     which musttail requires; empirically TCO-correct under clang -O0).
---   • slice 2b — Bool/Float FUNCTION BOUNDARIES.  Each function's param and
---     return LTy is read off the binder stamps Core carries (`DeclFacts`, see
---     "static types from binder stamps" below): a param's type is its binder's
---     stamp, the return type the function's return stamp.  The ABI is
---     unchanged: every value is a uniform i64 word regardless (Int immediate,
---     Bool immediate, Float boxed-pointer-as-i64), so no `define`/`call`/musttail
---     prototype changes; the stamped type only selects int-vs-float
---     instructions in the body and the print routine for the result (so a
---     Bool-returning function prints `true`/`false`, a Float param
---     unboxes/reboxes).
---   • slice 3 — ALGEBRAIC DATA TYPES + PATTERN MATCHING.  A constructor lowers to
---     a BOXED heap cell (RUNTIME-DESIGN.md §8.4 Option A): a one-word header (the
---     constructor name string-hashed to an i64 tag) followed by the field words,
---     allocated via @mdk_alloc (the same boxing path slice 1 uses for Float).  A
---     `match` lowered to a decision tree (`CDecision`, the Maranget tree from
---     core_ir_lower) becomes an LLVM CFG: each `CTSwitch` tests the focus value's
---     head (load tag → icmp → br for constructors; icmp on the immediate for int
---     literals) and descends into the matched cell's fields as the new focus
---     columns; a leaf re-matches its arm's pattern against the scrutinee to bind
---     variables (getelementptr loads), evaluates the body into an alloca result
---     slot, and branches to the decision's end block.  Mirrors core_ir_eval's
---     cevalDecision/cevalTree/cevalSwitch one-to-one, value-walk → block-emit.
---   • slice 4 — CLOSURES + HIGHER-ORDER FUNCTIONS.  A `CLam` is lambda-lifted to a
---     top-level `define @mdk_lamN(i64 %clos, i64 %arg…)` and, at its site, a BOXED
---     closure cell {header, code_ptr, captured…} is allocated (the slice-3 ctor
---     alloc, reused verbatim with "fields" = [code_ptr, capture…]).  The CAPTURED
---     set is freeVars(body) − params, intersected with the live emit env.  An
---     application whose head is NOT a known fn/ctor (a closure-valued param /
---     let-binding / returned closure / immediately-applied lambda) lowers to an
---     INDIRECT call: load code_ptr, `call` it passing the closure word as the
---     leading argument (RUNTIME-DESIGN.md §8.5).  A named top-level fn used as a
---     VALUE is eta-wrapped into a captureless static closure forwarding to
---     `@mdk_<name>`.  SATURATED calls only — the type-erased Core IR can't see a
---     closure's arity at the call site; partial / over-application are OUT (the
---     real backend will carry arity in the cell).
---   • slice 5a — RECORDS, TUPLES, and MUTABLE REFS.  Records lower to boxed cells
---     exactly like ADT constructors (emitCtorAlloc/storeFields/loadField verbatim):
---     header = hashName(record-type-name), then one word per field in source
---     declaration order.  Field access looks up the positional index from a record-
---     field-order table built by scanning CRecord nodes in the program up front.
---     Record update copies all fields from the base then overwrites the named ones.
---     Tuples use the same cell layout with a fixed header (hashName "$tuple"); tuple
---     destructuring via `let (a, b, c) = t` binds elements by loadField.  Mutable
---     refs are lowered INLINE (no new runtime functions): `Ref x` allocates a 1-field
---     cell; `setRef r x` stores into its field; `r.value` loads from it.
---     SPIKE-REP NOTES (filed here per the slice-3/4 convention):
---       • Records: positional-by-declaration-order.  Name-keyed access at runtime
---         would need a name→offset map; the spike sidesteps this by reading the
---         declaration (from scanned CRecord nodes) at emit time.
---       • Tuples: fixed header hashName "$tuple".  Headerless tuples would save one
---         word but break the uniform cell discipline used for tag-testing in switches.
---       • Refs: 1-field cells over @mdk_alloc (malloc-and-leak).  The real GC will
---         need a write barrier on the `setRef` store — this is the FIRST mutation
---         site in the spike and the first place a GC would need to act.
---   • slice 5b — BUILT-IN LIST/TUPLE MATCH HEADS + RECURSIVE CLOSURES.  The
---     decision tree's built-in list heads (HCons/HNil) and tuple head (HTuple n)
---     are now treated as constructor tests: `conHeadInfo` maps HCon/HCons/HNil/
---     HTuple to a (name, arity) pair — HCons → ("Cons", 2), HNil → ("Nil", 0),
---     HTuple n → ("$tuple", n) — so emitSwitch/emitConChain compare the loaded tag
---     against `cellTag e name`, the SAME tag the constructor/tuple alloc site stamps
---     (so construction and match agree by construction).  `bindPattern` gains
---     `PCons h t` (a 2-field [head, tail] extraction) and `PList []` (binds nothing).
---     A recursive function-`let` (`let f p… = … in e2` → CLet True (PVar f) (CLam …))
---     lambda-lifts like any CLam but EXCLUDES `f` from the capture set (it is the
---     closure cell itself) and binds `f → %clos` inside the lifted body, so the
---     self-call re-enters the same cell.
---   • slice 6 — TYPECLASS DISPATCH.  The Core IR's two dispatch nodes lower here:
---     `CMethod` (a method occurrence) and `CDict` (a `=>`-constrained-fn occurrence),
---     each carrying the typechecker's resolved `Route`s.  An `RKey` route is
---     STATICALLY resolved (the concrete impl is known at compile time) → a DIRECT
---     call to that impl's lifted `@mdk_impl_<tag>_<method>`; `RDict`/`RDictFwd` read
---     a runtime dict-parameter witness word → a load of the method's slot from
---     that dictionary and a call through it (the method-table section below).
---     Mirrors core_ir_eval's methodAtNarrow/applyDicts/narrowMethod.  See the
---     "typeclass dispatch" section below for the (j)/(k)/(l) rep notes.
---   • slice 8 — ARRAYS + RANGES.  CArray allocates a length-prefixed boxed cell
---     (layout: [ i64 raw_len | elem0 | elem1 … ], reusing the slice-3 cell shape
---     but with the header word = raw element count rather than a constructor hash).
---     Array index loads the length, bounds-checks (calls @mdk_oob() on failure), then
---     GEPs to field (idx+1) dynamically.  CRangeArray and the array slice both emit an
---     alloca-counter loop (the spike's first non-recursion loop): CRangeArray fills
---     i ↦ lo+i (tagged Int word); the array slice copies elements from the source array —
---     after its own bounds check (@mdk_slice_oob; #550, see emitArraySlice).
---   • slice 9 — LISTS (CList + CRangeList).  CList [e0…en] right-folds inline into
---     Cons/Nil boxed cells (the same cells the slice-5b HCons/HNil match heads test,
---     so construction and match agree).  CRangeList lo hi incl builds an ascending
---     list via an alloca-counter back-to-front loop (initialise Nil, prepend
---     Cons(lo+i,acc) for i from count-1 downto 0) — avoids stack overflow and
---     mirrors the slice-8 loop discipline.  See the "lists" section and
---     §2.4a-6 in STAGE2-DESIGN.md for the (u)/(v) rep notes.
---   • native extern catalog slice 1 — STRINGS + minimal string/IO externs (NOT a
---     Core IR-surface slice; the first leg of the real-backend extern catalog,
---     unblocked by Boehm GC).  Locks the String rep (RUNTIME-DESIGN §4/§7 decision
---     2: UTF-8 bytes + cached codepoint count) as a boxed cell
---     [ header | byte_len | cp_count | bytes… | NUL ].  `CLit (LString _)` emits
---     that WHOLE cell as one private `@.strc.<id>` compile-time constant global
---     (`\HH`-escaped bytes, codepoints re-encoded to UTF-8 via utf8Bytes) and
---     yields `ptrtoint (ptr @.strc.<id> to i64)` — no run-time boxing call is made
---     for a literal (see `emitLit`); `intToString` lowers to a
---     direct @mdk_int_to_string call (first extern RETURNING a heap String — the
---     §2a GC-alloc contract); a String-typed `main` auto-prints via @mdk_print_str
---     (raw bytes + newline, matching pp_value (VString s) = s).  See the "string
---     literals + string externs" section and §2.4a-7 for the (w)–(z) rep notes.
--- Still OUT of scope: arg-tag dispatch on non-ADT args; nested requires dicts;
--- further string/IO externs (charToStr/stringConcat/putStr/file-IO/unicode); the
--- Char rep (gates charCode).
--- An unsupported Core IR node panics with its tag (the spike refuses to emit wrong
--- code rather than silently mis-lowering).
+-- Lowering constraints that the code below depends on:
+--   * Every value is one uniform i64 word, so function prototypes, `call` and
+--     `musttail` shapes never vary with a parameter's static type.  The stamped
+--     type (`LTy`, read off the binder stamps Core carries) only selects the
+--     int-vs-float instruction and the print routine.
+--   * A self-recursive tail call lowers to `musttail call` + `ret`; self
+--     recursion makes caller and callee prototypes match, which `musttail`
+--     requires.
+--   * A `CLam` is lifted to a top-level `define @mdk_lamN(i64 %clos, i64 %arg...)`
+--     and allocates a closure cell {header, code_ptr, captures...} at its site.
+--     The captured set is freeVars(body) minus the parameters, intersected with
+--     the live emit env.  A recursive function-`let` excludes itself from the
+--     captures and binds its name to `%clos`, so the self call re-enters the
+--     same cell.  A call whose head is not a known function or constructor is an
+--     indirect call: load code_ptr and pass the closure word as the leading
+--     argument.  A named top-level function used as a value is eta-wrapped into
+--     a captureless static closure forwarding to `@mdk_<name>`.
+--   * A `match` lowers to a Maranget decision tree (`CDecision`).  Each switch
+--     compares the loaded tag against `cellTag e name`, the same tag the
+--     constructor or tuple allocation stamps, so construction and match agree.
+--     The built-in list heads and the tuple head are constructor tests too.
+--   * Records, tuples and refs use the constructor cell layout, with fields in
+--     declaration order from the record-field table built by scanning `CRecord`
+--     nodes up front.
+--   * `CMethod` and `CDict` carry the typechecker's resolved `Route`s.  An
+--     `RKey` route names a concrete impl and lowers to a direct call of its
+--     `@mdk_impl_<tag>_<method>`; `RDict`/`RDictFwd` load the method's slot from
+--     a runtime dictionary and call through it.
+--   * Arrays are length-prefixed cells [ i64 raw_len | elem0 | elem1 ... ]; an
+--     index bounds-checks against the length and calls `@mdk_oob()` on failure,
+--     and a slice bounds-checks with `@mdk_slice_oob` (#550).  Lists are chains
+--     of Cons/Nil cells; `CRangeList` builds back to front in a counter loop so
+--     a long range cannot overflow the stack.
+--   * A string literal is one private `@.strc.<id>` constant global holding the
+--     whole String cell, so a literal costs no run-time boxing call.
+--   * An unsupported Core IR node panics with its tag: the backend refuses to
+--     emit wrong code rather than silently mis-lowering.
 --
 -- VALUE REPRESENTATION (PROVISIONAL — revisable; see RUNTIME-DESIGN.md "Value
 -- representation & calling convention").  A value is a uniform 64-bit word:
@@ -151,7 +67,7 @@ import backend.trmc_analysis.{TrmcVerdicts, isTrmcFn, isTrmcImpl}
 --            so the tagging cost is VISIBLE in the emitted IR (the point).
 --   • Bool — the immediate-int encoding 0/1 (the backend is statically typed, so the
 --            print routine is chosen by static type; the rep need not yet tell a
---            Bool from an Int — a limitation this spike deliberately exposes).
+--            Bool from an Int — a known limitation of the representation).
 --   • Float — BOXED: word is a pointer to a 16-byte cell {i64 header, double},
 --            allocated via @mdk_alloc.  Surfaces "floats don't fit a tagged-int
 --            word", which is the core input to the rep proposal.
@@ -169,7 +85,7 @@ import backend.trmc_analysis.{TrmcVerdicts, isTrmcFn, isTrmcImpl}
 --   • Closure — BOXED: word is a pointer to a heap cell
 --            [ i64 header | i64 code_ptr | capt0 | capt1 … ] (RUNTIME-DESIGN.md
 --            §8.5).  The same cell shape as an ADT (header + fields), so it reuses
---            the slice-3 alloc; calling loads code_ptr and passes the cell pointer
+--            the constructor allocation; calling loads code_ptr and passes the cell pointer
 --            as the leading argument.
 --   • Record — BOXED: word is a pointer to a heap cell
 --            [ i64 header | field0 | field1 … ], fields in declaration order.
@@ -178,7 +94,7 @@ import backend.trmc_analysis.{TrmcVerdicts, isTrmcFn, isTrmcImpl}
 --   • Ref    — BOXED: 1-field cell [ i64 header | stored_value ].
 --            header = hashName "$ref".  .value loads field 0; setRef stores into
 --            field 0.  Write barrier absent (malloc-and-leak, same as @mdk_alloc).
---   • String — BOXED (native extern catalog slice 1): word is a pointer to a heap
+--   • String — BOXED: word is a pointer to a heap
 --            cell [ i64 header | i64 byte_len | i64 cp_count | UTF-8 bytes… | NUL ]
 --            (RUNTIME-DESIGN §4, rep LOCKED 2026-06-07).  Literals are emitted as
 --            whole compile-time constant globals (`emitLit`); run-time producers
@@ -238,6 +154,10 @@ import ir.core_ir.{
   CallSite(..),
   siteSentinelName,
   leadingDictParams,
+  entryBody,
+  entryIdentity,
+  entryKey,
+  entryMethod,
 }
 import ir.core_ir_lower.{
   ArityEnv,
@@ -573,20 +493,6 @@ implEntryIfaceWord (CImplEntry _ _ _ (CImplTagged _ _ iface _ _ _ _)) = iface
 implEntryIfaceWord (CImplEntry _ _ _ (CImplDefault ifaceWord _ _ _ _ _ _)) =
   ifaceWord
 
--- #1034: the SOURCE value arity of a TAGGED impl's method clause -- its pattern
--- count less the leading `$dict_*` witnesses dict_pass prepended.  `methodArgTys`
--- walks the method type's WHOLE arrow spine, so `act : a -> (Unit -> Unit)` reports
--- arity 2 against a source arity of 1, and the true arity is NOT recoverable from
--- the type (`a -> (Unit -> Unit)` and `a -> Unit -> Unit` are the same `Ty`).  The
--- impl clause's own `List Pat` -- the very field eval's `implMethodValue` reads to
--- build `VClosure env pats body`, which is WHY eval is right on #1034 -- carries it.
--- An inherited default's per-instance entry follows the same rule, exactly as the
--- same default does when desugar specializes it into a same-module impl.
-implSrcValueArity : CImplEntry -> Int
-implSrcValueArity ent =
-  let pats = implPats ent
-  listLen pats - leadingDictParams pats
-
 -- ── constructor → DECLARED field type-head names (native backend, Gap E2) ────
 -- The ctor → declared-field-type-head-name table from core_ir_lower's
 -- `ctorFieldTypeNames` (e.g. `Rect Float Float` → ("Rect", ["Float","Float"])).
@@ -653,7 +559,7 @@ gapStr e reason = match e.gapMode
   Record => let _ = noteGap e reason in "0"
   Strict => panic reason
 
--- the static type of a slice-1/3 value, which picks the print routine and the
+-- the static type of a value, which picks the print routine and the
 -- int-vs-float instruction (Core IR is type-erased; for this subset the type is
 -- recoverable structurally as we emit).  `LTCon` is an ADT value — a
 -- boxed heap-cell pointer word; it never reaches an arithmetic/print site in the
@@ -665,11 +571,11 @@ gapStr e reason = match e.gapMode
 -- arithmetic or print site in the supported subset, so it carries no payload type.
 -- `LTRef` is a mutable ref cell pointer word.  Like `LTCon`/`LTClosure`,
 -- it never reaches an arithmetic or print site directly — so it carries no payload.
--- `LTStr` (native extern catalog slice 1) is a heap String value — a boxed cell
+-- `LTStr` is a heap String value — a boxed cell
 -- pointer word (RUNTIME-DESIGN.md §4: UTF-8 bytes + cached codepoint count).  It
 -- flows as a call argument and reaches the top-level print site (mdk_print_str);
 -- it never reaches an arithmetic site, so it carries no payload type.
--- `LTUnit` (native extern catalog slice 3) is the Unit return type of IO-output
+-- `LTUnit` is the Unit return type of IO-output
 -- externs (putStr/putStrLn/ePutStr/ePutStrLn).  Its operand word is never
 -- inspected — only auto-printed as "()" by emitPrint.
 -- `LTUnknown` tags the result of a `++` whose operand static LTy could NOT be
@@ -1331,9 +1237,6 @@ isCtor e name = isSome (declaredCtorArity e.constructorFacts name)
 -- path would have to agree with the index.  Mirrors the wasm emitter's per-method impl index.
 
 -- the interface method an impl entry implements (field 0).
-implEntryMethodOf : CImplEntry -> String
-implEntryMethodOf (CImplEntry n _ _ _) = n
-
 orEmptyEntries : Option (List CImplEntry) -> List CImplEntry
 orEmptyEntries (Some xs) = xs
 orEmptyEntries None = []
@@ -1351,7 +1254,7 @@ foldImplsByMethod : List CImplEntry ->
   OrdMap (List CImplEntry)
 foldImplsByMethod [] m = m
 foldImplsByMethod (e :: rest) m =
-  let k = implEntryMethodOf e
+  let k = entryMethod e
   foldImplsByMethod rest (omInsert k (e :: orEmptyEntries (omLookup k m)) m)
 
 installImplIndex : Emit -> List CImplEntry -> Unit
@@ -1378,20 +1281,11 @@ implsOf e method =
   dedupImplEntries (filterTagged method (methodEntries e method))
 
 dedupImplEntries : List CImplEntry -> List CImplEntry
-dedupImplEntries xs = reverseL (dedupBy implEntryDedupKey (reverseL xs))
-
--- injective per #242 (`lenKey`): (tag, key, iface) is exactly the routing
--- identity an RKey route names, so two entries collide here only when
--- they are genuinely the same impl.
-implEntryDedupKey : CImplEntry -> String
-implEntryDedupKey (CImplEntry _ _ _ (CImplTagged tag key iface _ _ _ _)) =
-  lenKey tag ++ lenKey key ++ iface
-implEntryDedupKey (CImplEntry _ _ _ (CImplDefault ifaceWord tag key _ _ _ _)) =
-  "\{lenKey tag}\{lenKey key}default \{ifaceWord}"
+dedupImplEntries xs = reverseL (dedupBy entryIdentity (reverseL xs))
 
 filterTagged : String -> List CImplEntry -> List CImplEntry
 filterTagged method entries =
-  filterList (ent => implEntryMethodOf ent == method) entries
+  filterList (ent => entryMethod ent == method) entries
 
 -- the candidates of the interface a `CMethod` resolved to (`""`: no interface was
 -- recorded, and nothing is narrowed).  Two interfaces' same-spelled methods at one
@@ -1440,7 +1334,7 @@ findByTagArity tag siteArity xs0 = go xs0
 
 -- does [entry] answer to the route word [word]?  A word names exactly one instance.
 implEntryAnswers : String -> CImplEntry -> Bool
-implEntryAnswers word entry = implEntryKey entry == word
+implEntryAnswers word entry = entryKey entry == word
 
 -- the lifted LLVM name of an inherited default's per-instance body:
 -- `mdk_default_<iface>_<method>_<instance key>`.  It is keyed by the interface that
@@ -1465,7 +1359,7 @@ implFnName tag method = LN.llvmName (LN.LImplMethod tag method)
 -- The exact impl symbols exported by a standalone prelude object: the stamps of
 -- the prelude lowered on its own.  A later program can add a same-(method, head)
 -- impl, changing the whole-program answer; the program half lowers with these rows
--- as pins (`core_ir_lower.lowerProgramEmitPinnedWith`), which is what keeps references
+-- as pins (`core_ir_lower.lowerProgramEmitChecked`), which is what keeps references
 -- to the already-compiled object linkable.  The index is built once in
 -- O(entries log entries).
 export
@@ -1490,8 +1384,8 @@ preludeImplSymbolsGo : OrdMap Unit ->
   List (String, String, String)
 preludeImplSymbolsGo _ [] _ = []
 preludeImplSymbolsGo own (ent :: rest) seen =
-  let method = implEntryMethodOf ent
-  let key = implEntryKey ent
+  let method = entryMethod ent
+  let key = entryKey ent
   let implKey = preludeImplPairKey method key
   if omHasKey implKey seen || not (preludeOwnsEntry own ent) then
     preludeImplSymbolsGo own rest seen
@@ -1554,7 +1448,7 @@ preludeImplSym e method key = do
 -- arg-dispatched methods at a call site).  `installImplMethodSet` dedups it into
 -- `e.implMethodSet`; RUN-EMIT-003 retired the `dedupS`-rebuilding list form.
 taggedMethodNames : List CImplEntry -> List String
-taggedMethodNames entries = map implEntryMethodOf entries
+taggedMethodNames entries = map entryMethod entries
 
 -- #990: the tagged-impl method NAMES as an OrdMap membership set, built once in
 -- emitProgram.  `isImplMethod` (emitVar/emitApp, PER bare-CVar / saturated-app site)
@@ -1578,10 +1472,6 @@ implPats : CImplEntry -> List Pat
 implPats (CImplEntry _ _ _ (CImplTagged _ _ _ _ _ pats _)) = pats
 implPats (CImplEntry _ _ _ (CImplDefault _ _ _ _ _ pats _)) = pats
 
-implBody : CImplEntry -> CExpr
-implBody (CImplEntry _ _ _ (CImplTagged _ _ _ _ _ _ body)) = body
-implBody (CImplEntry _ _ _ (CImplDefault _ _ _ _ _ _ body)) = body
-
 implEntryPositions : CImplEntry -> List Int
 implEntryPositions (CImplEntry _ _ _ (CImplTagged _ _ _ _ positions _ _)) =
   positions
@@ -1591,11 +1481,6 @@ implEntryPositions (CImplEntry _ _ _ (CImplDefault _ _ _ _ positions _ _)) =
 implEntryTag : CImplEntry -> String
 implEntryTag (CImplEntry _ _ _ (CImplTagged tag _ _ _ _ _ _)) = tag
 implEntryTag (CImplEntry _ _ _ (CImplDefault _ tag _ _ _ _ _)) = tag
-
--- the canonical full-type key the entry's instance is filed under
-implEntryKey : CImplEntry -> String
-implEntryKey (CImplEntry _ _ _ (CImplTagged _ key _ _ _ _ _)) = key
-implEntryKey (CImplEntry _ _ _ (CImplDefault _ _ key _ _ _ _)) = key
 
 identityOf : Emit -> IdentityPlan
 identityOf e = match e.identity
@@ -1914,7 +1799,7 @@ emitLit e (LI64 hi lo) = (emitCell64Lit e ".i64c" i64CellTag hi lo, LTI64)
 emitLit e (LFloat f) =
   let w = boxFloat e (ensureFloatDot (floatToString f))
   (w, LTFloat)
--- a String literal (native extern catalog slice 1): emit the ENTIRE boxed String
+-- a String literal: emit the ENTIRE boxed String
 -- cell — header, byte_len, cached cp_count and the NUL-terminated UTF-8 bytes — as
 -- a single private module-scope compile-time constant global, and yield
 -- `ptrtoint (ptr @.strc.<id> to i64)`.  Nothing runs at run time: no @mdk_str_lit
@@ -1957,7 +1842,7 @@ emitCell64Lit e prefix tag hi lo =
     "@\{gid} = private unnamed_addr constant { i64, i64 } { i64 \{intToString tag}, i64 u0x\{u64HalvesHex hi lo} }"
   "ptrtoint (ptr @" ++ symRef e gid ++ " to i64)"
 
--- ── string literals + string externs (native extern catalog slice 1) ─────────
+-- ── string literals + string externs ─────────
 -- emit a module-scope line (a private string-literal global) into the side buffer
 -- the lifted-lambda defines also use — LLVM module-item order is irrelevant, so a
 -- `@.str.N = … constant …` appended after @main is sound (same discipline as the
@@ -2102,7 +1987,7 @@ emitStrExtern e env "stringCountOccurrences" args = match emitArgs e env args
 
 emitStrExtern e _ name _ = gapE e ("unsupported string extern " ++ name)
 
--- numeric conversion externs (native extern catalog slice 2).
+-- numeric conversion externs.
 -- intToFloat / floatToInt are INTRINSIC: inline sitofp / fptosi + box/untag.
 -- floatToString is a LEAF: delegates to mdk_float_to_string (mirrors mdk_print_float's
 -- %.12g+dot logic but returns a mdk_str_lit box instead of printf-ing).
@@ -2254,7 +2139,7 @@ emitNumExtern e env name args
     _ => panic "llvm: binary math extern takes two arguments"
 emitNumExtern e _ name _ = gapE e ("unsupported numeric extern " ++ name)
 
--- IO-output externs (native extern catalog slice 3).
+-- IO-output externs.
 -- putStr/putStrLn write to stdout; ePutStr/ePutStrLn write to stderr.
 -- All return Unit (LTUnit); the operand "1" is an arbitrary immediate never read.
 emitIoExtern : Emit ->
@@ -2317,7 +2202,7 @@ emitIoExtern e env "byteBlockWriteStdout" args = match emitArgs e env args
   _ => panic "llvm: byteBlockWriteStdout takes exactly one argument"
 emitIoExtern e _ name _ = gapE e ("unsupported IO extern " ++ name)
 
--- abort externs (native extern catalog slice 4).
+-- abort externs.
 -- panic/exit terminate the process; the call itself never returns, so the
 -- auto-print emitted downstream is dead code.  Return ("1", LTUnit) so
 -- emitPrint sees LTUnit (safe) rather than LTCon/LTClosure (compile panic).
@@ -2378,7 +2263,7 @@ emitAbortExtern e env name args = match emitArgs e env args
       panic ("llvm: emitAbortExtern: " ++ name ++ " takes two arguments")
   _ => panic ("llvm: emitAbortExtern: " ++ name ++ " bad arity")
 
--- array intrinsics (native extern catalog slice 6).
+-- array intrinsics.
 -- pure-inline: no C helper; all three reuse loadTag/loadFieldDyn/storeFieldDyn.
 -- arrayLength: header word = raw element count; tag it as a Medaka Int.
 -- arrayGetUnsafe: array-index path minus bounds-check.
@@ -2404,7 +2289,7 @@ emitArrIntrinsic e env "arraySetUnsafe" args = match emitArgs e env args
   _ => panic "llvm: arraySetUnsafe takes three arguments"
 emitArrIntrinsic e _ name _ = gapE e ("unsupported array intrinsic " ++ name)
 
--- array leaf externs (native extern catalog slice 7).
+-- array leaf externs.
 -- C helpers in runtime/medaka_rt.c; array cell = [i64 count | elem@8 | ...].
 -- arrayMake/arrayCopy/arrayFromList return Array (LTCon); arrayBlit/arrayFill return Unit.
 -- Do NOT end a fixture with an array-returning call: emitPrint LTCon panics.
@@ -2535,7 +2420,7 @@ emitByteBlockExtern e env "sha256Native" args = match emitArgs e env args
 emitByteBlockExtern e _ name _ =
   gapE e ("unsupported byte-block extern " ++ name)
 
--- char scalar externs (native extern catalog slice 8).
+-- char scalar externs.
 -- charCode is INTRINSIC: Char and Int share the same tagged word encoding, so
 -- charCode is a pure re-type — emit the operand as-is and return LTInt.
 -- charToStr delegates to mdk_char_to_str (runtime/medaka_rt.c).
@@ -6882,13 +6767,13 @@ emitMethod e env name iface siteArity (route@(RKey tag _ _)) implRoutes methRout
         mode
         resTy
     None => gapE e "no impl of method '\{name}' for instance '\{tag}'"
-emitMethod e env name iface siteArity (RDict d) _implRoutes methRoutes argOps _ =
-  emitMethodDispatch e env name iface siteArity (RDict d) methRoutes argOps
-emitMethod e env name iface siteArity (RDictFwd d) _implRoutes methRoutes argOps _ =
-  emitMethodDispatch e env name iface siteArity (RDictFwd d) methRoutes argOps
+emitMethod e env name iface _siteArity (RDict d) _implRoutes methRoutes argOps _ =
+  emitMethodDispatch e env name iface (RDict d) methRoutes argOps
+emitMethod e env name iface _siteArity (RDictFwd d) _implRoutes methRoutes argOps _ =
+  emitMethodDispatch e env name iface (RDictFwd d) methRoutes argOps
 -- a projected super dictionary dispatches exactly as a dictionary parameter does
-emitMethod e env name iface siteArity (RProj r path) _implRoutes methRoutes argOps _ =
-  emitMethodDispatch e env name iface siteArity (RProj r path) methRoutes argOps
+emitMethod e env name iface _siteArity (RProj r path) _implRoutes methRoutes argOps _ =
+  emitMethodDispatch e env name iface (RProj r path) methRoutes argOps
 emitMethod e _env name iface siteArity RNone _implRoutes _methRoutes argOps _ =
   emitMethodArgDispatch e name iface siteArity argOps
 -- native backend: a method whose RESULT mentions the interface/self
@@ -7424,44 +7309,12 @@ emitMethodDispatch : Emit ->
   OrdMap (String, LTy) ->
   String ->
   String ->
-  Int ->
   Route ->
   List Route ->
   List String ->
   (String, LTy)
-emitMethodDispatch e env name iface siteArity dict methRoutes argOps =
-  match soleImplDirectSite e name iface siteArity
-    Some ent =>
-      -- WS-1b: the selected interface method has exactly ONE impl with no `requires`
-      -- element dicts, so a well-typed call always reaches that impl regardless of the
-      -- runtime dict (mirrors eval's `narrowMethod (VMulti vs) ""` → sole-impl pick, and
-      -- the arg-position single-impl-group DIRECT-call optimization).  Emitting a direct
-      -- call here avoids LOADING the dict head tag — which, under an AMBIGUOUS
-      -- return-position superclass constraint (`build : Sub a => Int -> a; build n = mk n`,
-      -- where `mk`'s `Sup` dict stays ungrounded → the caller passes a NULL dict), would
-      -- dereference null → the run≠build SIGTRAP.  Concrete-grounded callers (a real dict)
-      -- are unaffected: the direct call is the same impl the dictionary's slot would
-      -- select.
-      -- F10: saturate against the impl's own parameters (see `emitArityCall`).
-      emitArityCall
-        e
-        (implEntryFnName e name ent)
-        argOps
-        (implSrcValueArity ent)
-        LTInt
-    _ => emitSlotCall e env name iface dict methRoutes argOps
-
--- WS-1b: Some impl iff the occurrence's interface has exactly one entry for [name]
--- AND that entry takes no leading `requires` element-dict params (reqCount 0) — the
--- case where a direct call needs nothing from the runtime dict.  Every instance that
--- inherits the method has its own entry (an inherited default's per-instance body),
--- so "one entry" is "one possible callee".  A multi-entry method, or a sole entry
--- WITH requires (whose element dicts live in the dictionary), still loads its slot
--- from the dictionary.
-soleImplDirect : Emit -> String -> String -> Int -> Option CImplEntry
-soleImplDirect e name iface siteArity = match siteImpls e name iface siteArity
-  [ent] => if implReqCount e name ent <= 0 then Some ent else None
-  _ => None
+emitMethodDispatch e env name iface dict methRoutes argOps =
+  emitSlotCall e env name iface dict methRoutes argOps
 
 -- the entries a site of [name] can reach: its interface's, at its arity
 siteImpls : Emit -> String -> String -> Int -> List CImplEntry
@@ -7471,25 +7324,6 @@ siteImpls e name iface siteArity =
     name
     (narrowImplsByIface iface (implsOf e name))
     siteArity
-
--- The SITE-level form of the same test.  In prelude-object mode a dict-routed
--- site must NOT bake an impl decision into its enclosing define, because that
--- define may be a PRELUDE body destined for the shared `prelude.o` — and the sole
--- impl of a method in the prelude ALONE is not the sole impl in a program that
--- adds one (`impl Bimappable MyPair`).  Baking it there would be a silent
--- miscompile: `prelude.o` would direct-call the wrong impl forever.
---
--- So under `MEDAKA_PRELUDE_OBJ` every such site loads its slot from the dictionary,
--- which reaches whatever impl the program supplies, and a null dictionary traps
--- loudly at the load (`loadSlot`) instead of being read.
---
--- Mode 0 (every ordinary `medaka build`) keeps the direct call at the site.
-soleImplDirectSite : Emit -> String -> String -> Int -> Option CImplEntry
-soleImplDirectSite e name iface siteArity =
-  if e.input.emitHalf == emitHalfWhole then
-    soleImplDirect e name iface siteArity
-  else
-    None
 
 -- ── issue #118 step 3: the shared prelude object (MEDAKA_PRELUDE_OBJ) ────────
 -- 88% of a small program's emitted IR is the PRELUDE (270 of 281 defines, 9,935
@@ -7692,8 +7526,8 @@ emitSharedSlotCall e iface method dictPtr i rest =
   r
 
 -- The method, evidence, arguments, slot index and slot of [ex] when it is an
--- application `emitMethodDispatch` calls through a dictionary slot: a runtime
--- dictionary route with no sole impl to call directly.  None for any other
+-- application `emitMethodDispatch` calls through a dictionary slot: a method
+-- occurrence whose route is rooted in a given dictionary.  None for any other
 -- expression, emitting nothing.
 slotApplication : Emit ->
   CExpr ->
@@ -7701,9 +7535,8 @@ slotApplication : Emit ->
 slotApplication e ex =
   let (hd, args, _) = appParts ex
   match hd
-    CMethod name (evidence@(MethodEvidence iface siteArity route _ _)) =>
-      let direct = soleImplDirectSite e name iface siteArity
-      if isGivenRooted route && isNone direct then
+    CMethod name (evidence@(MethodEvidence iface _ route _ _)) =>
+      if isGivenRooted route then
         let slots = interfaceSlots e.methodTables iface
         map ((i, slot) => (name, evidence, args, i, slot)) (slotOf name slots 0)
       else
@@ -8245,7 +8078,7 @@ emitArgDispatchChain e tagReg xs0 argOps colliding slot endL = go xs0
         if argTagArmAmbiguous colliding tag then
           emitAmbiguousArm e
         else
-          -- F10: saturate against this group's own declared arity, the same answer the
+          -- saturate against this group's own declared arity, the same answer the
           -- single-group site above already takes (see `emitArityCall`).
           let (rv, _) =
             emitArityCall e (groupFnName g) argOps (groupArity g) LTInt
@@ -8329,8 +8162,8 @@ groupKey (ImplGroup _ _ key _ _ _ _ _) = key
 groupClauses : ImplGroup -> List (List Pat, CExpr)
 groupClauses (ImplGroup _ _ _ _ _ _ clauses _) = clauses
 
--- #1818: the arity resolved for this group's `define` — the single
--- number every F10 call site should consult rather than re-derive.  See
+-- The arity resolved for this group's `define`: the single number every
+-- saturating call site consults rather than re-derives (#1818).
 -- Callers read this field and never recompute it.
 groupArity : ImplGroup -> Int
 groupArity (ImplGroup _ _ _ _ _ arity _ _) = arity
@@ -9009,7 +8842,7 @@ resolveImplGroup e index group =
       group.indices
   match entries
     ent :: _ =>
-      let clauses = map (entry => (implPats entry, implBody entry)) entries
+      let clauses = map (entry => (implPats entry, entryBody entry)) entries
       ImplGroup
         group.method
         (implEntryTag ent)

@@ -1,0 +1,200 @@
+import test.{Expectation, expectAll, expectEqual, labelFail}
+import ir.core_opt_devirt.{directSoleImpl}
+import ir.core_ir_lower.{lowerProgramEmitChecked}
+import ir.core_opt_unfold_test.{
+  bodyOf,
+  elaboratedWith,
+  expectCase,
+  loweredWith,
+  passCaseWith,
+}
+import ir.core_pass.{PassConfig(..), defaultPassConfig}
+-- Sibling test module for `compiler/ir/core_opt_devirt.mdk` ([P-TEST-SIBLING]).
+--
+-- `devirtCase` is the shared pass vehicle over this prelude: the body of a
+-- function before and after the pass, with the interpreter's answer on each.
+-- `Shape` and `Maker` have one implementation, `Solid` requires `Shape`, `Sized`
+-- has one implementation that requires a `Shape`, `Named` has two, `Tagged` has a
+-- default that two instances inherit and `Single` one that a single instance
+-- does.  The interpreter takes only builtin heads for an interface with two
+-- implementations here, which is why `Named` and `Tagged` use `Int` and `Bool`.
+
+prelude : String
+prelude =
+  """
+data Sq = Sq Int
+data Wrap a = Wrap a
+unSq : Sq -> Int
+unSq (Sq n) = n
+interface Shape a where
+  area : a -> Int
+impl Shape Sq where
+  area (Sq n) = n * n
+interface Maker a where
+  mk : Int -> a
+impl Maker Sq where
+  mk n = Sq n
+interface Solid a requires Shape a where
+  volume : a -> Int
+impl Solid Sq where
+  volume (Sq n) = n * n * n
+interface Named a where
+  nm : a -> Int
+impl Named Int where
+  nm n = n
+impl Named Bool where
+  nm b = if b then 1 else 0
+interface Sized a where
+  size : a -> Int
+impl Sized (Wrap a) requires Shape a where
+  size (Wrap x) = area x * area x
+interface Tagged a where
+  tag : a -> Int
+  twice : a -> Int
+  twice x = tag x * tag x
+impl Tagged Int where
+  tag n = n
+impl Tagged Bool where
+  tag b = if b then 1 else 0
+interface Single a where
+  one : a -> Int
+  twiceOne : a -> Int
+  twiceOne x = one x * one x
+impl Single Sq where
+  one (Sq n) = n
+"""
+
+devirtCase : String -> String -> (String, String, String, String)
+devirtCase = passCaseWith prelude (_ _ p => p) (_ _ p => directSoleImpl p)
+
+-- The body before and after, without the interpreter, for the programs it
+-- cannot run here (an instance that requires, a default two instances share).
+bodiesCase : String -> String -> (String, String)
+bodiesCase target src =
+  let before = loweredWith prelude src
+  (bodyOf target before, bodyOf target (directSoleImpl before))
+
+expectBodies : String -> String -> (String, String) -> Expectation
+expectBodies before after (gotBefore, gotAfter) = expectAll [
+  labelFail "before" (expectEqual before gotBefore),
+  labelFail "after" (expectEqual after gotAfter),
+]
+
+test "a sole dict-free implementation is called directly" =
+  expectCase
+    "(CApp (CMethod \"area\" \"core::Shape\" 1 (RDict \"$dict_total_0\") () ()) ((CVar \"x\" AGlobal)) CallDynamic true)"
+    "(CApp (CMethod \"area\" \"core::Shape\" 1 (RKey \"core::Shape|Sq|\") () ()) ((CVar \"x\" AGlobal)) CallDynamic true)"
+    "9"
+    (devirtCase
+      "total"
+      """
+total : Shape a => a -> Int
+total x = area x
+main = total (Sq 3)
+""")
+
+test "a method with two implementations keeps its dictionary" =
+  expectCase
+    "(CApp (CMethod \"nm\" \"core::Named\" 1 (RDict \"$dict_named_0\") () ()) ((CVar \"x\" AGlobal)) CallDynamic true)"
+    "(CApp (CMethod \"nm\" \"core::Named\" 1 (RDict \"$dict_named_0\") () ()) ((CVar \"x\" AGlobal)) CallDynamic true)"
+    "3"
+    (devirtCase
+      "named"
+      """
+named : Named a => a -> Int
+named x = nm x
+main = named 3 * named True
+""")
+
+test "a sole implementation that requires a dictionary is left alone" =
+  expectBodies
+    "(CApp (CMethod \"size\" \"core::Sized\" 1 (RDict \"$dict_sized_0\") () ()) ((CVar \"x\" AGlobal)) CallDynamic true)"
+    "(CApp (CMethod \"size\" \"core::Sized\" 1 (RDict \"$dict_sized_0\") () ()) ((CVar \"x\" AGlobal)) CallDynamic true)"
+    (bodiesCase
+      "sized"
+      """
+sized : Sized a => a -> Int
+sized x = size x
+main = sized (Wrap (Sq 2))
+""")
+
+test "a superclass projection reaching a sole implementation is called directly" =
+  expectCase
+    "(CBinPrim \"*\" (CApp (CMethod \"area\" \"core::Shape\" 1 (RProj (RDict \"$dict_solid_0\") 0) () ()) ((CVar \"x\" AGlobal)) CallDynamic false) (CApp (CMethod \"volume\" \"core::Solid\" 1 (RDict \"$dict_solid_0\") () ()) ((CVar \"x\" AGlobal)) CallDynamic false) \"Int\")"
+    "(CBinPrim \"*\" (CApp (CMethod \"area\" \"core::Shape\" 1 (RKey \"core::Shape|Sq|\") () ()) ((CVar \"x\" AGlobal)) CallDynamic false) (CApp (CMethod \"volume\" \"core::Solid\" 1 (RKey \"core::Solid|Sq|\") () ()) ((CVar \"x\" AGlobal)) CallDynamic false) \"Int\")"
+    "32"
+    (devirtCase
+      "solid"
+      """
+solid : Solid a => a -> Int
+solid x = area x * volume x
+main = solid (Sq 2)
+""")
+
+test "a forwarded dictionary reaching a sole implementation is called directly" =
+  expectCase
+    "(CApp (CMethod \"mk\" \"core::Maker\" 1 (RDictFwd \"$dict_build_0\") () ()) ((CVar \"n\" AGlobal)) CallDynamic true)"
+    "(CApp (CMethod \"mk\" \"core::Maker\" 1 (RKey \"core::Maker|Sq|\") () ()) ((CVar \"n\" AGlobal)) CallDynamic true)"
+    "4"
+    (devirtCase
+      "build"
+      """
+build : Maker a => Int -> a
+build n = mk n
+main = unSq (build 4)
+""")
+
+test "an inherited default with two instances is left alone" =
+  expectBodies
+    "(CApp (CMethod \"twice\" \"core::Tagged\" 1 (RDict \"$dict_dbl_0\") () ()) ((CVar \"x\" AGlobal)) CallDynamic true)"
+    "(CApp (CMethod \"twice\" \"core::Tagged\" 1 (RDict \"$dict_dbl_0\") () ()) ((CVar \"x\" AGlobal)) CallDynamic true)"
+    (bodiesCase
+      "dbl"
+      """
+dbl : Tagged a => a -> Int
+dbl x = twice x
+main = dbl 3 * dbl True
+""")
+
+test "an inherited default with one instance is left alone" =
+  expectBodies
+    "(CApp (CMethod \"twiceOne\" \"core::Single\" 1 (RDict \"$dict_dbl1_0\") () ()) ((CVar \"x\" AGlobal)) CallDynamic true)"
+    "(CApp (CMethod \"twiceOne\" \"core::Single\" 1 (RDict \"$dict_dbl1_0\") () ()) ((CVar \"x\" AGlobal)) CallDynamic true)"
+    (bodiesCase
+      "dbl1"
+      """
+dbl1 : Single a => a -> Int
+dbl1 x = twiceOne x
+main = dbl1 (Sq 3)
+""")
+
+totalSrc : String
+totalSrc =
+  """
+total : Shape a => a -> Int
+total x = area x
+main = total (Sq 3)
+"""
+
+-- `total` in the emitting lowering, whose pass list holds the pass behind the
+-- whole-program flag.
+emittedTotal : PassConfig -> String
+emittedTotal config =
+  let (decls, facts) = elaboratedWith prelude "passcase" totalSrc
+  bodyOf "total" (lowerProgramEmitChecked config facts [] decls)
+
+partialProgram : PassConfig
+partialProgram = { defaultPassConfig | wholeProgram = False }
+
+wholeProgram : PassConfig
+wholeProgram = { defaultPassConfig | wholeProgram = True }
+
+test "a program that is only part of the whole keeps its dictionary slot" =
+  expectEqual
+    "(CApp (CMethod \"area\" \"core::Shape\" 1 (RDict \"$dict_total_0\") () ()) ((CVar \"x\" AGlobal)) CallDynamic true)"
+    (emittedTotal partialProgram)
+
+test "the emitting lowering of a whole program calls the sole implementation" =
+  expectEqual
+    "(CApp (CMethod \"area\" \"core::Shape\" 1 (RKey \"core::Shape|Sq|\") () ()) ((CVar \"x\" AGlobal)) CallExact true)"
+    (emittedTotal wholeProgram)

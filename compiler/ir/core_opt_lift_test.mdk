@@ -1,0 +1,410 @@
+import test.{Expectation, expectEqual, expectFalse, expectTrue}
+import frontend.ast.{Addr(..), Decl, Lit(..), Pat(..), noBinderId, noDeclLoc}
+import types.program_facts.{ProgramFacts}
+import string.{contains}
+import ir.core_ir.{
+  CallMode(..), CallSite(..), CBind(..), CClause(..), CExpr(..), CProgram(..)
+}
+import ir.core_ir_sexp.{cbindSexp, defaultSexpMode}
+import ir.core_opt_lift.{liftLocalFunctions, liftable}
+import ir.core_opt_unfold_test.{expectCase, loweredWith, passCaseWith}
+import ir.core_walk.{bindName}
+-- Sibling test module for `compiler/ir/core_opt_lift.mdk` ([P-TEST-SIBLING]).
+--
+-- `liftCase` is the shared pass vehicle over this prelude: the enclosing
+-- function's body before and after the lift, with the interpreter's answer on
+-- each.  `liftedBind` prints the whole lifted function, so its trailing capture
+-- parameters show.
+
+prelude : String
+prelude =
+  """
+interface Ord a where
+  lt : a -> a -> Bool
+impl Ord Int where
+  lt a b = a < b
+impl Ord Float where
+  lt a b = a < b
+data Tree a = Leaf | Node (Tree a) a (Tree a)
+size : Tree a -> Int
+size Leaf = 0
+size (Node l _ r) = size l + 1 + size r
+applyTo : (Int -> Int) -> Int -> Int
+applyTo g x = g x
+"""
+
+liftCase : String -> String -> (String, String, String, String)
+liftCase = passCaseWith prelude (_ _ p => p) (_ _ p => liftLocalFunctions p)
+
+-- The program [src] lowers to, over the prelude.
+lowered : String -> CProgram
+lowered = loweredWith prelude
+
+-- The top-level function [name] after the lift, printed whole.
+liftedBind : String -> String -> String
+liftedBind name src =
+  let (CProgram binds _ _ _ _ _) = liftLocalFunctions (lowered src)
+  match find (b => bindName b == name) binds
+    Some b => cbindSexp defaultSexpMode b
+    None => "no binding \{name}"
+
+-- The pass is its own expected output when it leaves [before] alone.
+expectKept : String -> String -> (String, String, String, String) -> Expectation
+expectKept before out = expectCase before before out
+
+tailLoop : String
+tailLoop =
+  """
+f : Int -> Int -> Int
+f n step = go 0 0
+  where
+    go i acc = if i >= n then acc else go (i + step) (acc + i)
+main = f 10 3
+"""
+
+test "a tail loop with two captures is lifted and its call passes them" =
+  expectCase
+    "(CLetGroup ((CBind \"go$passcase$0$lb\" (CClause ((PVar \"i\") (PVar \"acc\")) (CIf (CBinPrim \">=\" (CVar \"i\" AGlobal) (CVar \"n\" AGlobal) \"Int\") (CVar \"acc\" AGlobal) (CApp (CVar \"go$passcase$0$lb\" AGlobal) ((CBinPrim \"+\" (CVar \"i\" AGlobal) (CVar \"step\" AGlobal) \"Int\") (CBinPrim \"+\" (CVar \"acc\" AGlobal) (CVar \"i\" AGlobal) \"Int\")) CallExact true))))) (CApp (CVar \"go$passcase$0$lb\" AGlobal) ((CLit (LInt 0)) (CLit (LInt 0))) CallExact true))"
+    "(CApp (CVar \"go$passcase$0$lb\" AGlobal) ((CLit (LInt 0)) (CLit (LInt 0)) (CVar \"n\" AGlobal) (CVar \"step\" AGlobal)) CallExact true)"
+    "18"
+    (liftCase "f" tailLoop)
+
+test "a lifted tail loop takes its captures as trailing parameters" =
+  expectEqual
+    "(CBind \"go$passcase$0$lb\" (CClause ((PVar \"i\") (PVar \"acc\") (PVar \"n\") (PVar \"step\")) (CIf (CBinPrim \">=\" (CVar \"i\" AGlobal) (CVar \"n\" AGlobal) \"Int\") (CVar \"acc\" AGlobal) (CApp (CVar \"go$passcase$0$lb\" AGlobal) ((CBinPrim \"+\" (CVar \"i\" AGlobal) (CVar \"step\" AGlobal) \"Int\") (CBinPrim \"+\" (CVar \"acc\" AGlobal) (CVar \"i\" AGlobal) \"Int\") (CVar \"n\" AGlobal) (CVar \"step\" AGlobal)) CallExact true))))"
+    (liftedBind "go$passcase$0$lb" tailLoop)
+
+insertSrc : String
+insertSrc =
+  """
+insert : Ord a => a -> Tree a -> Tree a
+insert k t0 = go t0
+  where
+    go Leaf = Node Leaf k Leaf
+    go (Node l x r) = if lt k x then Node (go l) x r else Node l x (go r)
+main = size (insert 3 (insert 1 (insert 2 Leaf)))
+"""
+
+test "a non-tail recursion that captures an Ord dictionary is lifted" =
+  expectCase
+    "(CLetGroup ((CBind \"go$passcase$0$lb\" (CClause ((PCon \"Leaf\")) (CApp (CVar \"Node\" AGlobal) ((CVar \"Leaf\" AGlobal) (CVar \"k\" AGlobal) (CVar \"Leaf\" AGlobal)) CallExact true)) (CClause ((PCon \"Node\" (PVar \"l\") (PVar \"x\") (PVar \"r\"))) (CIf (CApp (CMethod \"lt\" \"core::Ord\" 2 (RDict \"$dict_insert_0\") () ()) ((CVar \"k\" AGlobal) (CVar \"x\" AGlobal)) CallDynamic false) (CApp (CVar \"Node\" AGlobal) ((CApp (CVar \"go$passcase$0$lb\" AGlobal) ((CVar \"l\" AGlobal)) CallExact false) (CVar \"x\" AGlobal) (CVar \"r\" AGlobal)) CallExact true) (CApp (CVar \"Node\" AGlobal) ((CVar \"l\" AGlobal) (CVar \"x\" AGlobal) (CApp (CVar \"go$passcase$0$lb\" AGlobal) ((CVar \"r\" AGlobal)) CallExact false)) CallExact true))))) (CApp (CVar \"go$passcase$0$lb\" AGlobal) ((CVar \"t0\" AGlobal)) CallExact true))"
+    "(CApp (CVar \"go$passcase$0$lb\" AGlobal) ((CVar \"t0\" AGlobal) (CVar \"$dict_insert_0\" AGlobal) (CVar \"k\" AGlobal)) CallExact true)"
+    "3"
+    (liftCase "insert" insertSrc)
+
+test "a lifted recursion passes the captured dictionary as a variable" =
+  expectEqual
+    "(CBind \"go$passcase$0$lb\" (CClause ((PCon \"Leaf\") (PVar \"$dict_insert_0\") (PVar \"k\")) (CApp (CVar \"Node\" AGlobal) ((CVar \"Leaf\" AGlobal) (CVar \"k\" AGlobal) (CVar \"Leaf\" AGlobal)) CallExact true)) (CClause ((PCon \"Node\" (PVar \"l\") (PVar \"x\") (PVar \"r\")) (PVar \"$dict_insert_0\") (PVar \"k\")) (CIf (CApp (CMethod \"lt\" \"core::Ord\" 2 (RDict \"$dict_insert_0\") () ()) ((CVar \"k\" AGlobal) (CVar \"x\" AGlobal)) CallDynamic false) (CApp (CVar \"Node\" AGlobal) ((CApp (CVar \"go$passcase$0$lb\" AGlobal) ((CVar \"l\" AGlobal) (CVar \"$dict_insert_0\" AGlobal) (CVar \"k\" AGlobal)) CallExact false) (CVar \"x\" AGlobal) (CVar \"r\" AGlobal)) CallExact true) (CApp (CVar \"Node\" AGlobal) ((CVar \"l\" AGlobal) (CVar \"x\" AGlobal) (CApp (CVar \"go$passcase$0$lb\" AGlobal) ((CVar \"r\" AGlobal) (CVar \"$dict_insert_0\" AGlobal) (CVar \"k\" AGlobal)) CallExact false)) CallExact true))))"
+    (liftedBind "go$passcase$0$lb" insertSrc)
+
+-- `go` reads `helper`, a sibling it calls, so `helper` is refused and `go`
+-- captures it; the inner `d` never reaches `helper`.
+test "a capture the caller rebinds does not reach the lifted function" =
+  expectCase
+    "(CLetGroup ((CBind \"go$passcase$0$lb\" (CClause ((PVar \"x\")) (CLet false (PVar \"d\") (CBinPrim \"+\" (CVar \"x\" AGlobal) (CLit (LInt 1)) \"Int\") (CBinPrim \"+\" (CVar \"d\" AGlobal) (CApp (CVar \"helper$passcase$1$lb\" AGlobal) ((CVar \"x\" AGlobal)) CallExact false) \"Int\")))) (CBind \"helper$passcase$1$lb\" (CClause ((PVar \"y\")) (CBinPrim \"+\" (CVar \"y\" AGlobal) (CVar \"d\" AGlobal) \"Int\")))) (CApp (CVar \"go$passcase$0$lb\" AGlobal) ((CLit (LInt 3))) CallExact true))"
+    "(CLetGroup ((CBind \"helper$passcase$1$lb\" (CClause ((PVar \"y\")) (CBinPrim \"+\" (CVar \"y\" AGlobal) (CVar \"d\" AGlobal) \"Int\")))) (CApp (CVar \"go$passcase$0$lb\" AGlobal) ((CLit (LInt 3)) (CVar \"helper$passcase$1$lb\" AGlobal)) CallExact true))"
+    "8"
+    (liftCase
+      "shadow"
+      """
+shadow : Int -> Int
+shadow d = go 3
+  where
+    go x = let d = x + 1 in d + helper x
+    helper y = y + d
+main = shadow 1
+""")
+
+test "a call under a binder that rebinds a capture is left alone" =
+  expectKept
+    "(CLetGroup ((CBind \"go$passcase$0$lb\" (CClause ((PVar \"x\")) (CBinPrim \"+\" (CVar \"x\" AGlobal) (CVar \"d\" AGlobal) \"Int\")))) (CLet false (PVar \"d\") (CLit (LInt 100)) (CApp (CVar \"go$passcase$0$lb\" AGlobal) ((CLit (LInt 1))) CallExact true)))"
+    "2"
+    (liftCase
+      "f"
+      """
+f : Int -> Int
+f d = (let d = 100 in go 1)
+  where
+    go x = x + d
+main = f 1
+""")
+
+test "an escaping local is left alone" =
+  expectKept
+    "(CLetGroup ((CBind \"go$passcase$0$lb\" (CClause ((PVar \"x\")) (CBinPrim \"+\" (CVar \"x\" AGlobal) (CVar \"d\" AGlobal) \"Int\")))) (CApp (CVar \"applyTo\" AGlobal) ((CVar \"go$passcase$0$lb\" AGlobal) (CLit (LInt 1))) CallExact true))"
+    "6"
+    (liftCase
+      "f"
+      """
+f : Int -> Int
+f d = applyTo go 1
+  where
+    go x = x + d
+main = f 5
+""")
+
+test "a partial application is left alone" =
+  expectKept
+    "(CLetGroup ((CBind \"go$passcase$0$lb\" (CClause ((PVar \"a\") (PVar \"b\")) (CBinPrim \"+\" (CBinPrim \"+\" (CVar \"a\" AGlobal) (CVar \"b\" AGlobal) \"Int\") (CVar \"d\" AGlobal) \"Int\")))) (CApp (CVar \"applyTo\" AGlobal) ((CApp (CVar \"go$passcase$0$lb\" AGlobal) ((CLit (LInt 1))) (CallPartial 1) false) (CLit (LInt 2))) CallExact true))"
+    "8"
+    (liftCase
+      "f"
+      """
+f : Int -> Int
+f d = applyTo (go 1) 2
+  where
+    go a b = a + b + d
+main = f 5
+""")
+
+test "an over-application is left alone" =
+  expectKept
+    "(CLetGroup ((CBind \"go$passcase$0$lb\" (CClause ((PVar \"a\")) (CLam ((PVar \"b\")) (CBinPrim \"+\" (CBinPrim \"+\" (CVar \"a\" AGlobal) (CVar \"b\" AGlobal) \"Int\") (CVar \"d\" AGlobal) \"Int\"))))) (CApp (CVar \"go$passcase$0$lb\" AGlobal) ((CLit (LInt 1)) (CLit (LInt 2))) (CallOver 1) true))"
+    "8"
+    (liftCase
+      "f"
+      """
+f : Int -> Int
+f d = go 1 2
+  where
+    go a = b => a + b + d
+main = f 5
+""")
+
+test "a call under a lambda is left alone" =
+  expectKept
+    "(CLetGroup ((CBind \"go$passcase$0$lb\" (CClause ((PVar \"x\")) (CBinPrim \"+\" (CVar \"x\" AGlobal) (CVar \"d\" AGlobal) \"Int\")))) (CApp (CVar \"applyTo\" AGlobal) ((CLam ((PVar \"x\")) (CApp (CVar \"go$passcase$0$lb\" AGlobal) ((CVar \"x\" AGlobal)) CallExact true)) (CLit (LInt 1))) CallExact true))"
+    "6"
+    (liftCase
+      "f"
+      """
+f : Int -> Int
+f d = applyTo (x => go x) 1
+  where
+    go x = x + d
+main = f 5
+""")
+
+test "a local called from a sibling is left in the group" =
+  expectCase
+    "(CLetGroup ((CBind \"g$passcase$0$lb\" (CClause ((PVar \"x\")) (CBinPrim \"+\" (CApp (CVar \"h$passcase$1$lb\" AGlobal) ((CVar \"x\" AGlobal)) CallExact false) (CLit (LInt 1)) \"Int\"))) (CBind \"h$passcase$1$lb\" (CClause ((PVar \"y\")) (CBinPrim \"+\" (CVar \"y\" AGlobal) (CVar \"d\" AGlobal) \"Int\")))) (CApp (CVar \"g$passcase$0$lb\" AGlobal) ((CLit (LInt 1))) CallExact true))"
+    "(CLetGroup ((CBind \"h$passcase$1$lb\" (CClause ((PVar \"y\")) (CBinPrim \"+\" (CVar \"y\" AGlobal) (CVar \"d\" AGlobal) \"Int\")))) (CApp (CVar \"g$passcase$0$lb\" AGlobal) ((CLit (LInt 1)) (CVar \"h$passcase$1$lb\" AGlobal)) CallExact true))"
+    "7"
+    (liftCase
+      "f"
+      """
+f : Int -> Int
+f d = g 1
+  where
+    g x = h x + 1
+    h y = y + d
+main = f 5
+""")
+
+-- The bound reads `n`, so the pair captures it and is not generalised.
+test "a mutual pair is lifted whole, each member taking the capture" =
+  expectCase
+    "(CLetGroup ((CBind \"isEven$passcase$0$lb\" (CClause ((PVar \"m\")) (CIf (CBinPrim \"<\" (CVar \"m\" AGlobal) (CBinPrim \"+\" (CBinPrim \"-\" (CVar \"n\" AGlobal) (CVar \"n\" AGlobal) \"Int\") (CLit (LInt 1)) \"Int\") \"Int\") (CVar \"True\" AGlobal) (CApp (CVar \"isOdd$passcase$1$lb\" AGlobal) ((CBinPrim \"-\" (CVar \"m\" AGlobal) (CLit (LInt 1)) \"Int\")) CallExact true)))) (CBind \"isOdd$passcase$1$lb\" (CClause ((PVar \"m\")) (CIf (CBinPrim \"<\" (CVar \"m\" AGlobal) (CBinPrim \"+\" (CBinPrim \"-\" (CVar \"n\" AGlobal) (CVar \"n\" AGlobal) \"Int\") (CLit (LInt 1)) \"Int\") \"Int\") (CVar \"False\" AGlobal) (CApp (CVar \"isEven$passcase$0$lb\" AGlobal) ((CBinPrim \"-\" (CVar \"m\" AGlobal) (CLit (LInt 1)) \"Int\")) CallExact true))))) (CApp (CVar \"isEven$passcase$0$lb\" AGlobal) ((CVar \"n\" AGlobal)) CallExact true))"
+    "(CApp (CVar \"isEven$passcase$0$lb\" AGlobal) ((CVar \"n\" AGlobal) (CVar \"n\" AGlobal)) CallExact true)"
+    "true"
+    (liftCase
+      "f"
+      """
+f : Int -> Bool
+f n = isEven n
+  where
+    isEven m = if m < n - n + 1 then True else isOdd (m - 1)
+    isOdd m = if m < n - n + 1 then False else isEven (m - 1)
+main = f 10
+""")
+
+test "a mutual run takes the union of its members' captures" =
+  expectCase
+    "(CLetGroup ((CBind \"isEven$passcase$0$lb\" (CClause ((PVar \"m\")) (CIf (CBinPrim \"<\" (CVar \"m\" AGlobal) (CVar \"a\" AGlobal) \"Int\") (CVar \"True\" AGlobal) (CApp (CVar \"isOdd$passcase$1$lb\" AGlobal) ((CBinPrim \"-\" (CVar \"m\" AGlobal) (CLit (LInt 1)) \"Int\")) CallExact true)))) (CBind \"isOdd$passcase$1$lb\" (CClause ((PVar \"m\")) (CIf (CBinPrim \"<\" (CVar \"m\" AGlobal) (CVar \"b\" AGlobal) \"Int\") (CVar \"False\" AGlobal) (CApp (CVar \"isEven$passcase$0$lb\" AGlobal) ((CBinPrim \"-\" (CVar \"m\" AGlobal) (CLit (LInt 1)) \"Int\")) CallExact true))))) (CApp (CVar \"isEven$passcase$0$lb\" AGlobal) ((CLit (LInt 10))) CallExact true))"
+    "(CApp (CVar \"isEven$passcase$0$lb\" AGlobal) ((CLit (LInt 10)) (CVar \"a\" AGlobal) (CVar \"b\" AGlobal)) CallExact true)"
+    "false"
+    (liftCase
+      "f"
+      """
+f : Int -> Int -> Bool
+f a b = isEven 10
+  where
+    isEven m = if m < a then True else isOdd (m - 1)
+    isOdd m = if m < b then False else isEven (m - 1)
+main = f 1 2
+""")
+
+test "a mutual run over the parameter cap is left alone" =
+  expectKept
+    "(CLetGroup ((CBind \"isEven$passcase$0$lb\" (CClause ((PVar \"m\")) (CIf (CBinPrim \"<\" (CVar \"m\" AGlobal) (CBinPrim \"+\" (CBinPrim \"+\" (CVar \"a\" AGlobal) (CVar \"b\" AGlobal) \"Int\") (CVar \"c\" AGlobal) \"Int\") \"Int\") (CVar \"True\" AGlobal) (CApp (CVar \"isOdd$passcase$1$lb\" AGlobal) ((CBinPrim \"-\" (CVar \"m\" AGlobal) (CLit (LInt 1)) \"Int\")) CallExact true)))) (CBind \"isOdd$passcase$1$lb\" (CClause ((PVar \"m\")) (CIf (CBinPrim \"<\" (CVar \"m\" AGlobal) (CBinPrim \"+\" (CBinPrim \"+\" (CVar \"d\" AGlobal) (CVar \"e\" AGlobal) \"Int\") (CVar \"g\" AGlobal) \"Int\") \"Int\") (CVar \"False\" AGlobal) (CApp (CVar \"isEven$passcase$0$lb\" AGlobal) ((CBinPrim \"-\" (CVar \"m\" AGlobal) (CLit (LInt 1)) \"Int\")) CallExact true))))) (CApp (CVar \"isEven$passcase$0$lb\" AGlobal) ((CLit (LInt 10))) CallExact true))"
+    "false"
+    (liftCase
+      "f"
+      """
+f : Int -> Int -> Int -> Int -> Int -> Int -> Bool
+f a b c d e g = isEven 10
+  where
+    isEven m = if m < a + b + c then True else isOdd (m - 1)
+    isOdd m = if m < d + e + g then False else isEven (m - 1)
+main = f 1 2 3 4 5 6
+""")
+
+test "a local with its own dictionary is lifted with it leading" =
+  expectCase
+    "(CLetGroup ((CBind \"less$passcase$0$lb\" (CClause ((PVar \"$dict_less$passcase$0$lb_0\") (PVar \"a\") (PVar \"b\")) (CApp (CMethod \"lt\" \"core::Ord\" 2 (RDict \"$dict_less$passcase$0$lb_0\") () ()) ((CVar \"a\" AGlobal) (CVar \"b\" AGlobal)) CallDynamic true)))) (CTuple (CApp (CDict \"less$passcase$0$lb\" ((RKey \"core::Ord|Int|\"))) ((CVar \"k\" AGlobal) (CLit (LInt 3))) CallExact false) (CApp (CDict \"less$passcase$0$lb\" ((RKey \"core::Ord|Float|\"))) ((CLit (LFloat 1.5)) (CLit (LFloat 2.5))) CallExact false)))"
+    "(CTuple (CApp (CDict \"less$passcase$0$lb\" ((RKey \"core::Ord|Int|\"))) ((CVar \"k\" AGlobal) (CLit (LInt 3))) CallExact false) (CApp (CDict \"less$passcase$0$lb\" ((RKey \"core::Ord|Float|\"))) ((CLit (LFloat 1.5)) (CLit (LFloat 2.5))) CallExact false))"
+    "true"
+    (liftCase
+      "f"
+      """
+f : Int -> (Bool, Bool)
+f k = (less k 3, less 1.5 2.5)
+  where
+    less a b = lt a b
+main = match f 2
+  (a, _) => a
+""")
+
+test "a lifted own-dictionary local passes its capture after its arguments" =
+  expectCase
+    "(CLetGroup ((CBind \"bigger$passcase$0$lb\" (CClause ((PVar \"$dict_bigger$passcase$0$lb_0\") (PVar \"a\") (PVar \"b\")) (CIf (CApp (CMethod \"lt\" \"core::Ord\" 2 (RDict \"$dict_bigger$passcase$0$lb_0\") () ()) ((CVar \"a\" AGlobal) (CVar \"b\" AGlobal)) CallDynamic false) (CBinPrim \">\" (CVar \"k\" AGlobal) (CLit (LInt 0)) \"Int\") (CLit (LBool false)))))) (CTuple (CApp (CDict \"bigger$passcase$0$lb\" ((RKey \"core::Ord|Int|\"))) ((CVar \"k\" AGlobal) (CLit (LInt 3))) CallExact false) (CApp (CDict \"bigger$passcase$0$lb\" ((RKey \"core::Ord|Float|\"))) ((CLit (LFloat 1.5)) (CLit (LFloat 2.5))) CallExact false)))"
+    "(CTuple (CApp (CDict \"bigger$passcase$0$lb\" ((RKey \"core::Ord|Int|\"))) ((CVar \"k\" AGlobal) (CLit (LInt 3)) (CVar \"k\" AGlobal)) CallExact false) (CApp (CDict \"bigger$passcase$0$lb\" ((RKey \"core::Ord|Float|\"))) ((CLit (LFloat 1.5)) (CLit (LFloat 2.5)) (CVar \"k\" AGlobal)) CallExact false))"
+    "true"
+    (liftCase
+      "f"
+      """
+f : Int -> (Bool, Bool)
+f k = (bigger k 3, bigger 1.5 2.5)
+  where
+    bigger a b = lt a b && k > 0
+main = match f 2
+  (a, _) => a
+""")
+
+test "a value binding is left alone" =
+  expectKept
+    "(CLetGroup ((CBind \"go\" (CClause () (CBinPrim \"*\" (CVar \"d\" AGlobal) (CLit (LInt 2)) \"Int\")))) (CBinPrim \"+\" (CVar \"go\" AGlobal) (CLit (LInt 1)) \"Int\"))"
+    "11"
+    (liftCase
+      "f"
+      """
+f : Int -> Int
+f d = go + 1
+  where
+    go = d * 2
+main = f 5
+""")
+
+test "a local over the parameter cap is left alone" =
+  expectKept
+    "(CLetGroup ((CBind \"go$passcase$0$lb\" (CClause ((PVar \"x\") (PVar \"y\")) (CBinPrim \"+\" (CBinPrim \"+\" (CBinPrim \"+\" (CBinPrim \"+\" (CBinPrim \"+\" (CBinPrim \"+\" (CVar \"x\" AGlobal) (CVar \"y\" AGlobal) \"Int\") (CVar \"a\" AGlobal) \"Int\") (CVar \"b\" AGlobal) \"Int\") (CVar \"c\" AGlobal) \"Int\") (CVar \"d\" AGlobal) \"Int\") (CVar \"e\" AGlobal) \"Int\")))) (CApp (CVar \"go$passcase$0$lb\" AGlobal) ((CLit (LInt 1)) (CLit (LInt 2))) CallExact true))"
+    "18"
+    (liftCase
+      "f"
+      """
+f : Int -> Int -> Int -> Int -> Int -> Int
+f a b c d e = go 1 2
+  where
+    go x y = x + y + a + b + c + d + e
+main = f 1 2 3 4 5
+""")
+
+-- `liftable` reads a top-level clause as a lambda of its parameters.
+clauseOf : String -> CProgram -> CExpr
+clauseOf name (CProgram binds _ _ _ _ _) =
+  match find (b => bindName b == name) binds
+    Some (CBind _ ((CClause pats body) :: _) _ _) => CLam pats body
+    _ => panic "no clause of \{name} in the lowered program"
+
+localOf : CExpr -> CBind
+localOf (CLam _ (CLetGroup (b :: _) _)) = b
+localOf _ = CBind "" [] noDeclLoc noBinderId
+
+test "liftable admits the tail loop" =
+  let root = clauseOf "f" (lowered tailLoop)
+  expectTrue (liftable (localOf root) root)
+
+test "liftable refuses an escaping local" =
+  let root =
+    clauseOf
+      "f"
+      (lowered
+        """
+f : Int -> Int
+f d = applyTo go 1
+  where
+    go x = x + d
+main = f 5
+""")
+  expectFalse (liftable (localOf root) root)
+
+test "a lifted own-dictionary local keeps its dictionary leading and captures trailing" =
+  expectTrue
+    (contains
+      "(CClause ((PVar \"$dict_bigger$passcase$0$lb_0\") (PVar \"a\") (PVar \"b\") (PVar \"k\"))"
+      (liftedBind
+        "bigger$passcase$0$lb"
+        """
+f : Int -> (Bool, Bool)
+f k = (bigger k 3, bigger 1.5 2.5)
+  where
+    bigger a b = lt a b && k > 0
+main = match f 2
+  (a, _) => a
+"""))
+
+-- `where` inside `where` does not parse, so the nested groups are written
+-- out: `outer` calls `inner`, and each reads one of the function's parameters.
+nestedBody : CExpr
+nestedBody =
+  CLetGroup
+    [
+      local
+        "outer"
+        [PVar "n" noDeclLoc noBinderId]
+        (CBinPrim
+          "+"
+          (CLetGroup
+            [
+              local
+                "inner"
+                [PVar "m" noDeclLoc noBinderId]
+                (CBinPrim "+" (var "m") (var "b") "Int" noDeclLoc),
+            ]
+            (CApp (var "inner") [var "n"] (CallSite CallExact False)))
+          (var "a")
+          "Int"
+          noDeclLoc),
+    ]
+    (CApp (var "outer") [CLit (LInt 10)] (CallSite CallExact True))
+
+var : String -> CExpr
+var x = CVar x AGlobal
+
+local : String -> List Pat -> CExpr -> CBind
+local name pats body = CBind name [CClause pats body] noDeclLoc noBinderId
+
+withNestedBody : ProgramFacts -> List Decl -> CProgram -> CProgram
+withNestedBody _ _ (CProgram binds ctorArs ctorTypes impls mctx facts) =
+  let swap (CBind name ((CClause pats body) :: rest) site bid) =
+    if name == "f" then
+      CBind name (CClause pats nestedBody :: rest) site bid
+    else
+      CBind name (CClause pats body :: rest) site bid
+  CProgram (map swap binds) ctorArs ctorTypes impls mctx facts
+
+test "a group inside a lifted local is lifted with the captures its calls pass" =
+  expectCase
+    "(CLetGroup ((CBind \"outer\" (CClause ((PVar \"n\")) (CBinPrim \"+\" (CLetGroup ((CBind \"inner\" (CClause ((PVar \"m\")) (CBinPrim \"+\" (CVar \"m\" AGlobal) (CVar \"b\" AGlobal) \"Int\")))) (CApp (CVar \"inner\" AGlobal) ((CVar \"n\" AGlobal)) CallExact false)) (CVar \"a\" AGlobal) \"Int\")))) (CApp (CVar \"outer\" AGlobal) ((CLit (LInt 10))) CallExact true))"
+    "(CApp (CVar \"outer\" AGlobal) ((CLit (LInt 10)) (CVar \"a\" AGlobal) (CVar \"b\" AGlobal)) CallExact true)"
+    "13"
+    (passCaseWith
+      prelude
+      withNestedBody
+      (_ _ p => liftLocalFunctions p)
+      "f"
+      """
+f : Int -> Int -> Int
+f a b = 0
+main = f 1 2
+""")
