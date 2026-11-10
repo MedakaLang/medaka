@@ -1,0 +1,35 @@
+#ifndef MEDAKA_VM_H
+#define MEDAKA_VM_H
+
+#include <stddef.h>
+#include <stdint.h>
+
+typedef struct mdk_vm_program mdk_vm_program;
+
+typedef struct {
+  const char *reason;
+  uint32_t function;
+  size_t offset;
+} mdk_vm_fault;
+
+typedef struct {
+  size_t words;
+  size_t frames;
+  uint64_t steps;
+} mdk_vm_limits;
+
+typedef struct {
+  long long value;
+  uint64_t steps;
+  size_t peak_words;
+  size_t peak_frames;
+} mdk_vm_result;
+
+/* The runtime/collector must already be initialized. The loader copies bytes;
+   programs are immutable until destroyed and reject unsupported BCO features. */
+mdk_vm_program *mdk_vm_load(const void *, size_t, mdk_vm_fault *);
+void mdk_vm_program_destroy(mdk_vm_program *);
+int mdk_vm_run(const mdk_vm_program *, uint32_t entry, mdk_vm_limits,
+               mdk_vm_result *, mdk_vm_fault *);
+
+#endif

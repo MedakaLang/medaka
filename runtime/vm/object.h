@@ -1,0 +1,43 @@
+#ifndef MEDAKA_VM_OBJECT_H
+#define MEDAKA_VM_OBJECT_H
+
+#include "vm.h"
+#include "stack.h"
+#include "opcodes.h"
+#include "../medaka_abi.h"
+
+typedef struct {
+  const unsigned char *name;
+  uint32_t name_size;
+  uint32_t arguments;
+  uint32_t slots;
+  const unsigned char *code;
+  uint32_t code_size;
+  unsigned char *starts;
+} mdk_vm_function;
+
+struct mdk_vm_program {
+  unsigned char *image;
+  mdk_vm_word *constants;
+  uint32_t constant_count;
+  uint32_t *references;
+  uint32_t reference_count;
+  mdk_vm_function *functions;
+  uint32_t function_count;
+  uint32_t site_count;
+};
+
+static inline uint32_t mdk_vm_u32(const unsigned char *p) {
+  return (uint32_t)p[0] | (uint32_t)p[1] << 8 |
+         (uint32_t)p[2] << 16 | (uint32_t)p[3] << 24;
+}
+
+static inline int mdk_vm_error(mdk_vm_fault *fault, uint32_t function,
+                               size_t offset, const char *reason) {
+  if (fault) *fault = (mdk_vm_fault){reason, function, offset};
+  return 0;
+}
+
+int mdk_vm_opcode_supported(unsigned opcode);
+
+#endif

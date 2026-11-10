@@ -364,5 +364,27 @@ renderOpcodeHeader _ = stringConcat [
     (map
       ((n, name) => "  MDK_BC_KIND_\{name} = \{intToString n},\n")
       (zip [0..length valueKinds] valueKinds)),
-  "};\n#endif\n",
+  "};\n",
+  "enum mdk_bc_flow { MDK_BC_FLOW_NEXT, MDK_BC_FLOW_JUMP, MDK_BC_FLOW_BRANCH, MDK_BC_FLOW_RETURN, MDK_BC_FLOW_TAIL, MDK_BC_FLOW_TRAP, MDK_BC_FLOW_DISPATCH };\n",
+  "struct mdk_bc_shape { int operands, count_operand, pops, pushes; enum mdk_bc_flow flow; };\n",
+  "static inline const struct mdk_bc_shape *mdk_bc_shape_at(unsigned opcode) {\n",
+  "  static const struct mdk_bc_shape shapes[MDK_BC_OPCODE_COUNT] = {\n",
+  stringConcat (map renderShape opcodeRows),
+  "  };\n  return opcode < MDK_BC_OPCODE_COUNT ? &shapes[opcode] : 0;\n}\n#endif\n",
 ]
+
+flowName : Flow -> String
+flowName Next = "NEXT"
+flowName Jump = "JUMP"
+flowName Branch = "BRANCH"
+flowName Return = "RETURN"
+flowName Tail = "TAIL"
+flowName Trap = "TRAP"
+flowName Dispatch = "DISPATCH"
+
+renderShape : OpcodeRow -> String
+renderShape row =
+  let (operand, fixed) = match row.consumes
+    Fixed count => (-1, count)
+    Counted index extra => (index, extra)
+  "    {\{length row.operands}, \{operand}, \{fixed}, \{row.produces}, MDK_BC_FLOW_\{flowName row.flow}},\n"
