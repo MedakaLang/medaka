@@ -1,7 +1,8 @@
 # Bytecode execution
 
 `mdk_vm_load` copies and validates a versioned BCO before exposing an immutable
-program. `mdk_vm_run` executes a nullary function by its object-local index and
+program. Objects with an initializer require `mdk_vm_initialize` before execution.
+`mdk_vm_run` executes a nullary function by its object-local index and
 returns a runtime word plus instruction and peak-stack counters. The caller
 initializes the Medaka runtime/collector and destroys its program handle after
 its direct runs finish. Destruction releases the external root; GC-managed code,
@@ -14,8 +15,8 @@ Unit and UTF-8 String constants; tuples, lists and arrays; locals and patterns;
 checked Int arithmetic, wrapping fixed-width arithmetic, Float operations and
 scalar comparisons; String concatenation and lengths; array access and mutation; fixed-width integer conversions and U64 bit kernels; capturing
 closures, recursive local bindings, references, dictionary methods and exact dynamic calls; exact calls, exact tail calls, returns and match traps.
-Unsupported references, instructions, located sites and module
-initializers are rejected at load time, including unreachable code. This is not
+Unsupported references, instructions and located sites are rejected at load time,
+including unreachable code. This is not
 yet the implementation behind `medaka run`. User constructors, general extern calls and cross-module linking remain
 to be connected.
 
@@ -96,3 +97,18 @@ initializers, partial callbacks and recursive callback calls use VM frames;
 continuations count toward the same instruction, frame and word limits. Empty
 arrays do not invoke the callback. Allocation uses the native array helper's
 length and overflow checks.
+
+Module globals live in scanned program-owned cells. Loading validates their names,
+references and initializer without executing it. `mdk_vm_initialize` runs the
+closed initializer under its own caller-supplied limits, in the emitted dependency
+order. Nested value functions can read earlier globals; only the initializer can
+write, and every cell must be written exactly once before its Unit return.
+Successful repeated initialization is a no-op. A VM-returned initialization failure
+clears partial cells and is permanent; retry requires a fresh load. Language traps
+still terminate through the native runtime. Public calls cannot enter the initializer.
+
+Load, initialization and handle destruction require exclusive ownership. Publish
+only a successfully initialized program using the host's normal synchronization;
+concurrent initialization or destruction is unsupported. After initialization,
+global bindings are fixed and each execution retains its own stack. Escaped closures
+keep their program and globals alive after the external program handle is destroyed.

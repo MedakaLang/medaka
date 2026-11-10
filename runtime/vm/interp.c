@@ -98,6 +98,7 @@ static int execute(const mdk_vm_program *program, uint32_t entry, mdk_vm_word cl
 
   static void *const dispatch[MDK_BC_OPCODE_COUNT] = {
     [MDK_BC_CONST] = &&constant,
+    [MDK_BC_GLOBAL_GET] = &&global_get, [MDK_BC_GLOBAL_INIT] = &&global_init,
     [MDK_BC_MAKE_DICT] = &&make_dictionary, [MDK_BC_NULL_DICT] = &&null_dictionary,
     [MDK_BC_DICT_SLOT] = &&dictionary_slot,
     [MDK_BC_INT_TO_FLOAT] = &&number_conversion, [MDK_BC_FLOAT_TO_INT] = &&number_conversion,
@@ -236,6 +237,23 @@ next:
   }
   goto *dispatch[opcode];
 
+global_get:
+  {
+    const mdk_vm_global *global = program->references[args[0]].global;
+    if (!global->written) { reason = "global read before initialization"; goto failed; }
+    value = global->value;
+  }
+  goto push;
+global_init:
+  {
+    mdk_vm_global *global = program->references[args[0]].global;
+    if (program->init_state != MDK_VM_INITIALIZING || owner != program->initializer || global->written) {
+      reason = "invalid or repeated global initialization"; goto failed;
+    }
+    global->value = pop(&stack);
+    global->written = 1;
+  }
+  goto next;
 constant:
   value = program->constants[args[0]];
   goto push;
@@ -547,7 +565,7 @@ dynamic_call:
     const mdk_vm_program *owner_program;
     uint32_t target, saved;
     if (!mdk_vm_callable(callable, &owner_program, &target, &callee_closure, &saved) ||
-        owner_program != program) {
+        owner_program != program || target == program->initializer) {
       reason = "dynamic target is not a local VM callable"; goto failed;
     }
     int tail = opcode == MDK_BC_TAIL_DYNAMIC;
@@ -642,8 +660,46 @@ failed:
   return 0;
 }
 
+int mdk_vm_initialize(mdk_vm_program *program, mdk_vm_limits limits, mdk_vm_fault *fault) {
+  if (fault) *fault = (mdk_vm_fault){NULL, UINT32_MAX, 0};
+  if (!program) return mdk_vm_error(fault, UINT32_MAX, 0, "invalid VM program");
+  if (program->init_state == MDK_VM_READY) return 1;
+  if (program->init_state != MDK_VM_LOADED)
+    return mdk_vm_error(fault, program->initializer, 0, "VM initialization is running or failed");
+  program->init_state = MDK_VM_INITIALIZING;
+  mdk_vm_result result = {0};
+  int ok = execute(program, program->initializer, 0, NULL, 0, limits, &result, fault);
+  if (ok && result.value != 1)
+    ok = mdk_vm_error(fault, program->initializer, 0, "initializer did not return Unit");
+  for (uint32_t i = 0; ok && i < program->reference_count; ++i)
+    if (program->references[i].global && !program->references[i].global->written)
+      ok = mdk_vm_error(fault, program->initializer, 0, "initializer left a global unset");
+  mdk_vm_result_destroy(&result);
+  if (!ok)
+    for (uint32_t i = 0; i < program->reference_count; ++i)
+      if (program->references[i].global) {
+        program->references[i].global->value = 0;
+        program->references[i].global->written = 0;
+      }
+  program->init_state = ok ? MDK_VM_READY : MDK_VM_INIT_FAILED;
+  return ok;
+}
+
+static int public_entry(const mdk_vm_program *program, uint32_t entry,
+                          mdk_vm_result *result, mdk_vm_fault *fault) {
+  if (result) memset(result, 0, sizeof(*result));
+  if (!program || entry >= program->function_count)
+    return mdk_vm_error(fault, entry, 0, "invalid VM entry");
+  if (program->init_state != MDK_VM_READY)
+    return mdk_vm_error(fault, entry, 0, "VM program is not initialized");
+  if (entry == program->initializer)
+    return mdk_vm_error(fault, entry, 0, "initializer is not a public entry");
+  return 1;
+}
+
 int mdk_vm_run(const mdk_vm_program *program, uint32_t entry, mdk_vm_limits limits,
                mdk_vm_result *result, mdk_vm_fault *fault) {
+  if (!public_entry(program, entry, result, fault)) return 0;
   return execute(program, entry, 0, NULL, 0, limits, result, fault);
 }
 
@@ -657,5 +713,6 @@ int mdk_vm_apply(long long closure, const long long *arguments, uint32_t count,
     if (result) memset(result, 0, sizeof(*result));
     return mdk_vm_error(fault, UINT32_MAX, 0, "target is not a VM callable");
   }
+  if (!public_entry(program, target, result, fault)) return 0;
   return execute(program, target, closure, arguments, count, limits, result, fault);
 }

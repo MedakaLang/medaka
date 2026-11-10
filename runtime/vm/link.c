@@ -187,6 +187,12 @@ static int references(reader *r, mdk_vm_program *p) {
       t->supers = word(r); t->requirements = word(r);
       if ((uint64_t)t->supers + t->method_count + t->requirements > UINT32_MAX)
         return reject(r, "dictionary field count overflow");
+    } else if (ref->kind == 6) {
+      mdk_vm_global *global = heap_table(r, 1, sizeof(*global), 0);
+      if (r->failed) break;
+      ref->global = global;
+      global->name = identity(r, &global->name_size);
+      ++p->global_count;
     } else return reject(r, "unsupported reference kind");
   }
   return !r->failed;
@@ -194,8 +200,12 @@ static int references(reader *r, mdk_vm_program *p) {
 
 static int link_references(reader *r, mdk_vm_program *p) {
   for (uint32_t i = 0; i < p->reference_count; ++i)
-    if (p->references[i].kind == 0 && p->references[i].function >= p->function_count)
-      return reject(r, "function reference out of bounds");
+    if (p->references[i].kind == 0) {
+      if (p->references[i].function >= p->function_count)
+        return reject(r, "function reference out of bounds");
+      if (p->references[i].function == p->initializer)
+        return reject(r, "initializer cannot be a function reference");
+    }
   for (uint32_t i = 0; i < p->reference_count && !r->failed; ++i) {
     mdk_vm_dictionary_template *t = p->references[i].dictionary;
     if (!t) continue;
@@ -218,6 +228,29 @@ static uint64_t name_hash(const unsigned char *name, size_t length) {
   uint64_t hash = UINT64_C(14695981039346656037);
   for (size_t i = 0; i < length; ++i) hash = (hash ^ name[i]) * UINT64_C(1099511628211);
   return hash;
+}
+
+static int unique_globals(reader *r, const mdk_vm_program *p) {
+  if (!p->global_count) return 1;
+  size_t capacity = 1;
+  while (capacity < (size_t)p->global_count * 2) capacity *= 2;
+  uint32_t *names = table(r, capacity, sizeof(*names));
+  if (r->failed) return 0;
+  for (uint32_t i = 0; i < p->reference_count && !r->failed; ++i) {
+    const mdk_vm_global *global = p->references[i].global;
+    if (!global) continue;
+    size_t slot = (size_t)name_hash(global->name, global->name_size) & (capacity - 1);
+    while (names[slot]) {
+      const mdk_vm_global *other = p->references[names[slot] - 1].global;
+      if (global->name_size == other->name_size && !memcmp(global->name, other->name, global->name_size)) {
+        reject(r, "duplicate global identity"); break;
+      }
+      slot = (slot + 1) & (capacity - 1);
+    }
+    names[slot] = i + 1;
+  }
+  free(names);
+  return !r->failed;
 }
 
 static int functions(reader *r, mdk_vm_program *p) {
@@ -296,6 +329,7 @@ int mdk_vm_opcode_supported(unsigned op) {
     case MDK_BC_CHAR_CODE: case MDK_BC_INT_MIN: case MDK_BC_INT_MAX:
     case MDK_BC_INT_TO_FLOAT: case MDK_BC_FLOAT_TO_INT: case MDK_BC_PI: case MDK_BC_E:
     case MDK_BC_CHAR_MIN: case MDK_BC_CHAR_MAX:
+    case MDK_BC_GLOBAL_GET: case MDK_BC_GLOBAL_INIT:
     case MDK_BC_MAKE_DICT: case MDK_BC_NULL_DICT: case MDK_BC_DICT_SLOT:
       return 1;
     default: return 0;
@@ -307,6 +341,12 @@ static int operands(const mdk_vm_program *p, uint32_t owner, uint32_t at,
   const mdk_vm_function *f = p->functions + owner;
   const char *reason = NULL;
   switch (op) {
+    case MDK_BC_GLOBAL_GET: case MDK_BC_GLOBAL_INIT:
+      if (args[0] >= p->reference_count || p->references[args[0]].kind != 6)
+        reason = "reference is not a global definition";
+      else if (op == MDK_BC_GLOBAL_INIT && owner != p->initializer)
+        reason = "global write outside module initializer";
+      break;
     case MDK_BC_MAKE_DICT:
       if (args[0] >= p->reference_count || p->references[args[0]].kind != 9)
         reason = "reference is not a dictionary template";
@@ -486,6 +526,7 @@ mdk_vm_program *mdk_vm_load(const void *bytes, size_t length, mdk_vm_fault *faul
   mdk_vm_program *p = GC_malloc(sizeof(*p));
   if (!p) { mdk_vm_error(fault, UINT32_MAX, 0, "out of memory loading object"); return NULL; }
   memset(p, 0, sizeof(*p));
+  p->initializer = UINT32_MAX;
   p->identity = &mdk_vm_program_identity;
   p->root = GC_malloc_uncollectable(sizeof(*p->root));
   if (!p->root) {
@@ -513,12 +554,28 @@ mdk_vm_program *mdk_vm_load(const void *bytes, size_t length, mdk_vm_fault *faul
     p->site_count = count(&r, 1);
     for (uint32_t i = 0; i < p->site_count && !r.failed; ++i)
       if (byte(&r) != 0) reject(&r, "located sites are not supported");
-    if (byte(&r) != 0) reject(&r, "module initializers are not supported");
+    unsigned has_initializer = byte(&r);
+    if (has_initializer == 1) {
+      p->initializer = word(&r);
+      if (!r.failed && p->initializer >= p->function_count)
+        reject(&r, "initializer function out of bounds");
+    }
+    else if (has_initializer != 0) reject(&r, "invalid initializer option");
     if (r.at != r.size) reject(&r, "trailing object bytes");
   }
+  if (!r.failed && p->initializer != UINT32_MAX) {
+    if (p->initializer >= p->function_count)
+      reject(&r, "initializer function out of bounds");
+    else if (p->functions[p->initializer].arguments || p->functions[p->initializer].captures)
+      reject(&r, "initializer must be closed and nullary");
+  }
+  if (!r.failed && p->global_count && p->initializer == UINT32_MAX)
+    reject(&r, "globals require a module initializer");
+  if (!r.failed) unique_globals(&r, p);
   if (!r.failed) link_references(&r, p);
   for (uint32_t i = 0; i < p->function_count && !r.failed; ++i)
     if (!validate_function(p, i, fault)) r.failed = 1;
   if (r.failed) { mdk_vm_program_destroy(p); return NULL; }
+  p->init_state = p->initializer == UINT32_MAX ? MDK_VM_READY : MDK_VM_LOADED;
   return p;
 }
