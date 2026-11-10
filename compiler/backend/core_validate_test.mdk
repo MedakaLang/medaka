@@ -3725,24 +3725,30 @@ test "impl groups survive the LLVM prelude and program halves" =
     (
       "whole first",
       expectTextContainsAll
-        ["define internal i64 @mdk.impl.6669727374.6d"]
+        ["define internal tailcc i64 @mdk.impl.6669727374.6d"]
         whole,
     ),
     (
       "prelude first",
-      expectTextContainsAll ["define i64 @mdk.impl.6669727374.6d"] prelude,
+      expectTextContainsAll
+        ["define tailcc i64 @mdk.impl.6669727374.6d"]
+        prelude,
     ),
     (
       "program first declared",
-      expectTextContainsAll ["declare i64 @mdk.impl.6669727374.6d"] program,
+      expectTextContainsAll
+        ["declare tailcc i64 @mdk.impl.6669727374.6d"]
+        program,
     ),
     (
       "program second defined",
-      expectTextContainsAll ["define i64 @mdk.impl.7365636f6e64.6d"] program,
+      expectTextContainsAll
+        ["define tailcc i64 @mdk.impl.7365636f6e64.6d"]
+        program,
     ),
     (
       "no first body in program",
-      expectFalse (contains "define i64 @mdk.impl.6669727374.6d" program),
+      expectFalse (contains "define tailcc i64 @mdk.impl.6669727374.6d" program),
     ),
   ]
 
