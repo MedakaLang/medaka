@@ -30,7 +30,7 @@ closureCaptureStart = 2
 
 export
 runtimeCallArgMax : Int
-runtimeCallArgMax = 8
+runtimeCallArgMax = 16
 
 export
 applyBufferArity : Int

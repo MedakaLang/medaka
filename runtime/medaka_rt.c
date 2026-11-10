@@ -253,11 +253,19 @@ void *mdk_alloc_atomic(long long n) { return GC_malloc_atomic((size_t)n); }
 
 typedef long long mdk_i64;
 
-mdk_i64 __mdk_apply(mdk_i64 cw, mdk_i64 argc, const mdk_i64 *argv);
+/* Argument vectors are borrowed: PAPs copy their elements, never the vector.
+ * Keep this contract explicit so tail callers can prove their stack slots do
+ * not escape even when capture analysis stops traversing the dispatch switch. */
+mdk_i64 __mdk_apply(mdk_i64 cw, mdk_i64 argc,
+                    const mdk_i64 * __attribute__((noescape)) argv);
+
+static noreturn void mdk_apply_arity_error(void);
+
+_Static_assert(MDK_RUNTIME_CALL_ARG_MAX == 16, "update mdk_call_exact arms with the ABI limit");
 
 /* call `code`(cw, argv[0..argc-1]) — argc statically-typed via a small switch. */
 static mdk_i64 mdk_call_exact(mdk_i64 code, mdk_i64 cw, mdk_i64 argc,
-                              const mdk_i64 *a) {
+                              const mdk_i64 * __attribute__((noescape)) a) {
   switch (argc) {
     case 0:  return ((mdk_i64(*)(mdk_i64))code)(cw);
     case 1:  return ((mdk_i64(*)(mdk_i64,mdk_i64))code)(cw,a[0]);
@@ -268,18 +276,22 @@ static mdk_i64 mdk_call_exact(mdk_i64 code, mdk_i64 cw, mdk_i64 argc,
     case 6:  return ((mdk_i64(*)(mdk_i64,mdk_i64,mdk_i64,mdk_i64,mdk_i64,mdk_i64,mdk_i64))code)(cw,a[0],a[1],a[2],a[3],a[4],a[5]);
     case 7:  return ((mdk_i64(*)(mdk_i64,mdk_i64,mdk_i64,mdk_i64,mdk_i64,mdk_i64,mdk_i64,mdk_i64))code)(cw,a[0],a[1],a[2],a[3],a[4],a[5],a[6]);
     case 8:  return ((mdk_i64(*)(mdk_i64,mdk_i64,mdk_i64,mdk_i64,mdk_i64,mdk_i64,mdk_i64,mdk_i64,mdk_i64))code)(cw,a[0],a[1],a[2],a[3],a[4],a[5],a[6],a[7]);
+    case 9: return ((mdk_i64(*)(mdk_i64,mdk_i64,mdk_i64,mdk_i64,mdk_i64,mdk_i64,mdk_i64,mdk_i64,mdk_i64,mdk_i64))code)(cw,a[0],a[1],a[2],a[3],a[4],a[5],a[6],a[7],a[8]);
+    case 10: return ((mdk_i64(*)(mdk_i64,mdk_i64,mdk_i64,mdk_i64,mdk_i64,mdk_i64,mdk_i64,mdk_i64,mdk_i64,mdk_i64,mdk_i64))code)(cw,a[0],a[1],a[2],a[3],a[4],a[5],a[6],a[7],a[8],a[9]);
+    case 11: return ((mdk_i64(*)(mdk_i64,mdk_i64,mdk_i64,mdk_i64,mdk_i64,mdk_i64,mdk_i64,mdk_i64,mdk_i64,mdk_i64,mdk_i64,mdk_i64))code)(cw,a[0],a[1],a[2],a[3],a[4],a[5],a[6],a[7],a[8],a[9],a[10]);
+    case 12: return ((mdk_i64(*)(mdk_i64,mdk_i64,mdk_i64,mdk_i64,mdk_i64,mdk_i64,mdk_i64,mdk_i64,mdk_i64,mdk_i64,mdk_i64,mdk_i64,mdk_i64))code)(cw,a[0],a[1],a[2],a[3],a[4],a[5],a[6],a[7],a[8],a[9],a[10],a[11]);
+    case 13: return ((mdk_i64(*)(mdk_i64,mdk_i64,mdk_i64,mdk_i64,mdk_i64,mdk_i64,mdk_i64,mdk_i64,mdk_i64,mdk_i64,mdk_i64,mdk_i64,mdk_i64,mdk_i64))code)(cw,a[0],a[1],a[2],a[3],a[4],a[5],a[6],a[7],a[8],a[9],a[10],a[11],a[12]);
+    case 14: return ((mdk_i64(*)(mdk_i64,mdk_i64,mdk_i64,mdk_i64,mdk_i64,mdk_i64,mdk_i64,mdk_i64,mdk_i64,mdk_i64,mdk_i64,mdk_i64,mdk_i64,mdk_i64,mdk_i64))code)(cw,a[0],a[1],a[2],a[3],a[4],a[5],a[6],a[7],a[8],a[9],a[10],a[11],a[12],a[13]);
+    case 15: return ((mdk_i64(*)(mdk_i64,mdk_i64,mdk_i64,mdk_i64,mdk_i64,mdk_i64,mdk_i64,mdk_i64,mdk_i64,mdk_i64,mdk_i64,mdk_i64,mdk_i64,mdk_i64,mdk_i64,mdk_i64))code)(cw,a[0],a[1],a[2],a[3],a[4],a[5],a[6],a[7],a[8],a[9],a[10],a[11],a[12],a[13],a[14]);
+    case 16: return ((mdk_i64(*)(mdk_i64,mdk_i64,mdk_i64,mdk_i64,mdk_i64,mdk_i64,mdk_i64,mdk_i64,mdk_i64,mdk_i64,mdk_i64,mdk_i64,mdk_i64,mdk_i64,mdk_i64,mdk_i64,mdk_i64))code)(cw,a[0],a[1],a[2],a[3],a[4],a[5],a[6],a[7],a[8],a[9],a[10],a[11],a[12],a[13],a[14],a[15]);
     default:
-      /* arity > 8: saturate 8 at a time, then apply the surplus. */
-      {
-        mdk_i64 r = ((mdk_i64(*)(mdk_i64,mdk_i64,mdk_i64,mdk_i64,mdk_i64,mdk_i64,mdk_i64,mdk_i64,mdk_i64))code)
-                      (cw,a[0],a[1],a[2],a[3],a[4],a[5],a[6],a[7]);
-        return __mdk_apply(r, argc - 8, a + 8);
-      }
+      mdk_apply_arity_error();
   }
 }
 
 /* build a PAP capturing `cw` plus the `argc` args already supplied. */
-static mdk_i64 mdk_make_pap(mdk_i64 cw, mdk_i64 argc, const mdk_i64 *argv) {
+static mdk_i64 mdk_make_pap(mdk_i64 cw, mdk_i64 argc,
+                             const mdk_i64 * __attribute__((noescape)) argv) {
   mdk_i64 *cell = (mdk_i64 *)mdk_alloc((long long)(8 * (3 + argc)));
   cell[0] = MDK_PAP_HEADER;         /* PAP sentinel header */
   cell[MDK_PAP_CLOSURE_SLOT] = cw;         /* the original closure */
@@ -291,7 +303,8 @@ static mdk_i64 mdk_make_pap(mdk_i64 cw, mdk_i64 argc, const mdk_i64 *argv) {
 /* apply the closure/PAP word `cw` to `argc` args (a pointer to `argc` i64 words).
  * The single entry point for any application the emitter could not resolve to an
  * exact-arity inline call. */
-mdk_i64 __mdk_apply(mdk_i64 cw, mdk_i64 argc, const mdk_i64 *argv) {
+mdk_i64 __mdk_apply(mdk_i64 cw, mdk_i64 argc,
+                    const mdk_i64 * __attribute__((noescape)) argv) {
   mdk_i64 *cell = (mdk_i64 *)cw;
   if (cell[0] == MDK_PAP_HEADER) {
     /* PAP: flatten — combine already-supplied args with the new ones and
@@ -1360,6 +1373,11 @@ static void mdk_gc_warn(char *msg, GC_word arg) {
    runtimePanic); mdk_panic strips that and prints verbatim, else it adds the
    E-PANIC banner.  A user panic message never begins with 0x01. */
 noreturn void mdk_panic(long long w) { mdk_panic_at(w, 0); }
+
+static noreturn void mdk_apply_arity_error(void) {
+  static const char message[] = "runtime closure application exceeds supported arity";
+  mdk_panic_at(mdk_str_lit(message, sizeof message - 1), 0);
+}
 
 /* Integer divide/modulo by zero traps (LLVM emitter guards the divisor before
    the hardware sdiv/srem, whose zero-divisor behaviour is UB → silent garbage +
