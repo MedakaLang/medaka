@@ -1,0 +1,2249 @@
+[
+  {
+    "name": "self-scalar-auto-O2",
+    "mode": "ordinary",
+    "runtime": "boehm",
+    "heap": 0,
+    "depth": 0,
+    "stats": {
+      "continuations": 0,
+      "allocations": 1,
+      "polls": 1,
+      "max_stack": 64
+    }
+  },
+  {
+    "name": "self-scalar-auto-O2",
+    "mode": "ordinary",
+    "runtime": "boehm",
+    "heap": 0,
+    "depth": 8,
+    "stats": {
+      "continuations": 0,
+      "allocations": 1,
+      "polls": 9,
+      "max_stack": 64
+    }
+  },
+  {
+    "name": "self-scalar-auto-O2",
+    "mode": "ordinary",
+    "runtime": "boehm",
+    "heap": 0,
+    "depth": 32,
+    "stats": {
+      "continuations": 0,
+      "allocations": 1,
+      "polls": 33,
+      "max_stack": 64
+    }
+  },
+  {
+    "name": "self-scalar-auto-O2",
+    "mode": "late",
+    "runtime": "boehm",
+    "heap": 0,
+    "depth": 0,
+    "stats": {
+      "continuations": 0,
+      "allocations": 1,
+      "polls": 1,
+      "max_stack": 64
+    }
+  },
+  {
+    "name": "self-scalar-auto-O2",
+    "mode": "late",
+    "runtime": "boehm",
+    "heap": 0,
+    "depth": 8,
+    "stats": {
+      "continuations": 0,
+      "allocations": 1,
+      "polls": 9,
+      "max_stack": 64
+    }
+  },
+  {
+    "name": "self-scalar-auto-O2",
+    "mode": "late",
+    "runtime": "boehm",
+    "heap": 0,
+    "depth": 32,
+    "stats": {
+      "continuations": 0,
+      "allocations": 1,
+      "polls": 33,
+      "max_stack": 64
+    }
+  },
+  {
+    "name": "self-scalar-auto-O2",
+    "mode": "late",
+    "runtime": "copy",
+    "heap": 0,
+    "depth": 0,
+    "stats": {
+      "continuations": 0,
+      "allocations": 1,
+      "collections": 1,
+      "copied": 32,
+      "roots": 1,
+      "frames": 2,
+      "polls": 1,
+      "max_stack": 64
+    }
+  },
+  {
+    "name": "self-scalar-auto-O2",
+    "mode": "late",
+    "runtime": "copy",
+    "heap": 0,
+    "depth": 8,
+    "stats": {
+      "continuations": 0,
+      "allocations": 1,
+      "collections": 9,
+      "copied": 288,
+      "roots": 9,
+      "frames": 18,
+      "polls": 9,
+      "max_stack": 64
+    }
+  },
+  {
+    "name": "self-scalar-auto-O2",
+    "mode": "late",
+    "runtime": "copy",
+    "heap": 0,
+    "depth": 32,
+    "stats": {
+      "continuations": 0,
+      "allocations": 1,
+      "collections": 33,
+      "copied": 1056,
+      "roots": 33,
+      "frames": 66,
+      "polls": 33,
+      "max_stack": 64
+    }
+  },
+  {
+    "name": "self-scalar-musttail-O2",
+    "mode": "ordinary",
+    "runtime": "boehm",
+    "heap": 0,
+    "depth": 0,
+    "stats": {
+      "continuations": 0,
+      "allocations": 1,
+      "polls": 1,
+      "max_stack": 64
+    }
+  },
+  {
+    "name": "self-scalar-musttail-O2",
+    "mode": "ordinary",
+    "runtime": "boehm",
+    "heap": 0,
+    "depth": 8,
+    "stats": {
+      "continuations": 0,
+      "allocations": 1,
+      "polls": 9,
+      "max_stack": 64
+    }
+  },
+  {
+    "name": "self-scalar-musttail-O2",
+    "mode": "ordinary",
+    "runtime": "boehm",
+    "heap": 0,
+    "depth": 32,
+    "stats": {
+      "continuations": 0,
+      "allocations": 1,
+      "polls": 33,
+      "max_stack": 64
+    }
+  },
+  {
+    "name": "self-scalar-musttail-O2",
+    "mode": "late",
+    "runtime": "boehm",
+    "heap": 0,
+    "depth": 0,
+    "stats": {
+      "continuations": 0,
+      "allocations": 1,
+      "polls": 1,
+      "max_stack": 64
+    }
+  },
+  {
+    "name": "self-scalar-musttail-O2",
+    "mode": "late",
+    "runtime": "boehm",
+    "heap": 0,
+    "depth": 8,
+    "stats": {
+      "continuations": 0,
+      "allocations": 1,
+      "polls": 9,
+      "max_stack": 64
+    }
+  },
+  {
+    "name": "self-scalar-musttail-O2",
+    "mode": "late",
+    "runtime": "boehm",
+    "heap": 0,
+    "depth": 32,
+    "stats": {
+      "continuations": 0,
+      "allocations": 1,
+      "polls": 33,
+      "max_stack": 64
+    }
+  },
+  {
+    "name": "self-scalar-musttail-O2",
+    "mode": "late",
+    "runtime": "copy",
+    "heap": 0,
+    "depth": 0,
+    "stats": {
+      "continuations": 0,
+      "allocations": 1,
+      "collections": 1,
+      "copied": 32,
+      "roots": 1,
+      "frames": 2,
+      "polls": 1,
+      "max_stack": 64
+    }
+  },
+  {
+    "name": "self-scalar-musttail-O2",
+    "mode": "late",
+    "runtime": "copy",
+    "heap": 0,
+    "depth": 8,
+    "stats": {
+      "continuations": 0,
+      "allocations": 1,
+      "collections": 9,
+      "copied": 288,
+      "roots": 9,
+      "frames": 18,
+      "polls": 9,
+      "max_stack": 64
+    }
+  },
+  {
+    "name": "self-scalar-musttail-O2",
+    "mode": "late",
+    "runtime": "copy",
+    "heap": 0,
+    "depth": 32,
+    "stats": {
+      "continuations": 0,
+      "allocations": 1,
+      "collections": 33,
+      "copied": 1056,
+      "roots": 33,
+      "frames": 66,
+      "polls": 33,
+      "max_stack": 64
+    }
+  },
+  {
+    "name": "self-generic-auto-O2",
+    "mode": "ordinary",
+    "runtime": "boehm",
+    "heap": 0,
+    "depth": 0,
+    "stats": {
+      "continuations": 0,
+      "allocations": 1,
+      "polls": 1,
+      "max_stack": 64
+    }
+  },
+  {
+    "name": "self-generic-auto-O2",
+    "mode": "ordinary",
+    "runtime": "boehm",
+    "heap": 0,
+    "depth": 8,
+    "stats": {
+      "continuations": 0,
+      "allocations": 1,
+      "polls": 9,
+      "max_stack": 64
+    }
+  },
+  {
+    "name": "self-generic-auto-O2",
+    "mode": "ordinary",
+    "runtime": "boehm",
+    "heap": 0,
+    "depth": 32,
+    "stats": {
+      "continuations": 0,
+      "allocations": 1,
+      "polls": 33,
+      "max_stack": 64
+    }
+  },
+  {
+    "name": "self-generic-auto-O2",
+    "mode": "ordinary",
+    "runtime": "boehm",
+    "heap": 1,
+    "depth": 0,
+    "stats": {
+      "continuations": 0,
+      "allocations": 2,
+      "polls": 1,
+      "max_stack": 64
+    }
+  },
+  {
+    "name": "self-generic-auto-O2",
+    "mode": "ordinary",
+    "runtime": "boehm",
+    "heap": 1,
+    "depth": 8,
+    "stats": {
+      "continuations": 0,
+      "allocations": 2,
+      "polls": 9,
+      "max_stack": 64
+    }
+  },
+  {
+    "name": "self-generic-auto-O2",
+    "mode": "ordinary",
+    "runtime": "boehm",
+    "heap": 1,
+    "depth": 32,
+    "stats": {
+      "continuations": 0,
+      "allocations": 2,
+      "polls": 33,
+      "max_stack": 64
+    }
+  },
+  {
+    "name": "self-generic-auto-O2",
+    "mode": "late",
+    "runtime": "boehm",
+    "heap": 0,
+    "depth": 0,
+    "stats": {
+      "continuations": 0,
+      "allocations": 1,
+      "polls": 1,
+      "max_stack": 80
+    }
+  },
+  {
+    "name": "self-generic-auto-O2",
+    "mode": "late",
+    "runtime": "boehm",
+    "heap": 0,
+    "depth": 8,
+    "stats": {
+      "continuations": 0,
+      "allocations": 1,
+      "polls": 9,
+      "max_stack": 80
+    }
+  },
+  {
+    "name": "self-generic-auto-O2",
+    "mode": "late",
+    "runtime": "boehm",
+    "heap": 0,
+    "depth": 32,
+    "stats": {
+      "continuations": 0,
+      "allocations": 1,
+      "polls": 33,
+      "max_stack": 80
+    }
+  },
+  {
+    "name": "self-generic-auto-O2",
+    "mode": "late",
+    "runtime": "boehm",
+    "heap": 1,
+    "depth": 0,
+    "stats": {
+      "continuations": 0,
+      "allocations": 2,
+      "polls": 1,
+      "max_stack": 80
+    }
+  },
+  {
+    "name": "self-generic-auto-O2",
+    "mode": "late",
+    "runtime": "boehm",
+    "heap": 1,
+    "depth": 8,
+    "stats": {
+      "continuations": 0,
+      "allocations": 2,
+      "polls": 9,
+      "max_stack": 80
+    }
+  },
+  {
+    "name": "self-generic-auto-O2",
+    "mode": "late",
+    "runtime": "boehm",
+    "heap": 1,
+    "depth": 32,
+    "stats": {
+      "continuations": 0,
+      "allocations": 2,
+      "polls": 33,
+      "max_stack": 80
+    }
+  },
+  {
+    "name": "self-generic-auto-O2",
+    "mode": "late",
+    "runtime": "copy",
+    "heap": 0,
+    "depth": 0,
+    "stats": {
+      "continuations": 0,
+      "allocations": 1,
+      "collections": 1,
+      "copied": 32,
+      "roots": 4,
+      "frames": 2,
+      "polls": 1,
+      "max_stack": 80
+    }
+  },
+  {
+    "name": "self-generic-auto-O2",
+    "mode": "late",
+    "runtime": "copy",
+    "heap": 0,
+    "depth": 8,
+    "stats": {
+      "continuations": 0,
+      "allocations": 1,
+      "collections": 9,
+      "copied": 288,
+      "roots": 36,
+      "frames": 18,
+      "polls": 9,
+      "max_stack": 80
+    }
+  },
+  {
+    "name": "self-generic-auto-O2",
+    "mode": "late",
+    "runtime": "copy",
+    "heap": 0,
+    "depth": 32,
+    "stats": {
+      "continuations": 0,
+      "allocations": 1,
+      "collections": 33,
+      "copied": 1056,
+      "roots": 132,
+      "frames": 66,
+      "polls": 33,
+      "max_stack": 80
+    }
+  },
+  {
+    "name": "self-generic-auto-O2",
+    "mode": "late",
+    "runtime": "copy",
+    "heap": 1,
+    "depth": 0,
+    "stats": {
+      "continuations": 0,
+      "allocations": 2,
+      "collections": 1,
+      "copied": 64,
+      "roots": 4,
+      "frames": 2,
+      "polls": 1,
+      "max_stack": 80
+    }
+  },
+  {
+    "name": "self-generic-auto-O2",
+    "mode": "late",
+    "runtime": "copy",
+    "heap": 1,
+    "depth": 8,
+    "stats": {
+      "continuations": 0,
+      "allocations": 2,
+      "collections": 9,
+      "copied": 576,
+      "roots": 36,
+      "frames": 18,
+      "polls": 9,
+      "max_stack": 80
+    }
+  },
+  {
+    "name": "self-generic-auto-O2",
+    "mode": "late",
+    "runtime": "copy",
+    "heap": 1,
+    "depth": 32,
+    "stats": {
+      "continuations": 0,
+      "allocations": 2,
+      "collections": 33,
+      "copied": 2112,
+      "roots": 132,
+      "frames": 66,
+      "polls": 33,
+      "max_stack": 80
+    }
+  },
+  {
+    "name": "self-generic-musttail-O2",
+    "mode": "ordinary",
+    "runtime": "boehm",
+    "heap": 0,
+    "depth": 0,
+    "stats": {
+      "continuations": 0,
+      "allocations": 1,
+      "polls": 1,
+      "max_stack": 64
+    }
+  },
+  {
+    "name": "self-generic-musttail-O2",
+    "mode": "ordinary",
+    "runtime": "boehm",
+    "heap": 0,
+    "depth": 8,
+    "stats": {
+      "continuations": 0,
+      "allocations": 1,
+      "polls": 9,
+      "max_stack": 64
+    }
+  },
+  {
+    "name": "self-generic-musttail-O2",
+    "mode": "ordinary",
+    "runtime": "boehm",
+    "heap": 0,
+    "depth": 32,
+    "stats": {
+      "continuations": 0,
+      "allocations": 1,
+      "polls": 33,
+      "max_stack": 64
+    }
+  },
+  {
+    "name": "self-generic-musttail-O2",
+    "mode": "ordinary",
+    "runtime": "boehm",
+    "heap": 1,
+    "depth": 0,
+    "stats": {
+      "continuations": 0,
+      "allocations": 2,
+      "polls": 1,
+      "max_stack": 64
+    }
+  },
+  {
+    "name": "self-generic-musttail-O2",
+    "mode": "ordinary",
+    "runtime": "boehm",
+    "heap": 1,
+    "depth": 8,
+    "stats": {
+      "continuations": 0,
+      "allocations": 2,
+      "polls": 9,
+      "max_stack": 64
+    }
+  },
+  {
+    "name": "self-generic-musttail-O2",
+    "mode": "ordinary",
+    "runtime": "boehm",
+    "heap": 1,
+    "depth": 32,
+    "stats": {
+      "continuations": 0,
+      "allocations": 2,
+      "polls": 33,
+      "max_stack": 64
+    }
+  },
+  {
+    "name": "self-generic-musttail-O2",
+    "mode": "late",
+    "runtime": "boehm",
+    "heap": 0,
+    "depth": 0,
+    "stats": {
+      "continuations": 0,
+      "allocations": 1,
+      "polls": 1,
+      "max_stack": 80
+    }
+  },
+  {
+    "name": "self-generic-musttail-O2",
+    "mode": "late",
+    "runtime": "boehm",
+    "heap": 0,
+    "depth": 8,
+    "stats": {
+      "continuations": 0,
+      "allocations": 1,
+      "polls": 9,
+      "max_stack": 80
+    }
+  },
+  {
+    "name": "self-generic-musttail-O2",
+    "mode": "late",
+    "runtime": "boehm",
+    "heap": 0,
+    "depth": 32,
+    "stats": {
+      "continuations": 0,
+      "allocations": 1,
+      "polls": 33,
+      "max_stack": 80
+    }
+  },
+  {
+    "name": "self-generic-musttail-O2",
+    "mode": "late",
+    "runtime": "boehm",
+    "heap": 1,
+    "depth": 0,
+    "stats": {
+      "continuations": 0,
+      "allocations": 2,
+      "polls": 1,
+      "max_stack": 80
+    }
+  },
+  {
+    "name": "self-generic-musttail-O2",
+    "mode": "late",
+    "runtime": "boehm",
+    "heap": 1,
+    "depth": 8,
+    "stats": {
+      "continuations": 0,
+      "allocations": 2,
+      "polls": 9,
+      "max_stack": 80
+    }
+  },
+  {
+    "name": "self-generic-musttail-O2",
+    "mode": "late",
+    "runtime": "boehm",
+    "heap": 1,
+    "depth": 32,
+    "stats": {
+      "continuations": 0,
+      "allocations": 2,
+      "polls": 33,
+      "max_stack": 80
+    }
+  },
+  {
+    "name": "self-generic-musttail-O2",
+    "mode": "late",
+    "runtime": "copy",
+    "heap": 0,
+    "depth": 0,
+    "stats": {
+      "continuations": 0,
+      "allocations": 1,
+      "collections": 1,
+      "copied": 32,
+      "roots": 4,
+      "frames": 2,
+      "polls": 1,
+      "max_stack": 80
+    }
+  },
+  {
+    "name": "self-generic-musttail-O2",
+    "mode": "late",
+    "runtime": "copy",
+    "heap": 0,
+    "depth": 8,
+    "stats": {
+      "continuations": 0,
+      "allocations": 1,
+      "collections": 9,
+      "copied": 288,
+      "roots": 36,
+      "frames": 18,
+      "polls": 9,
+      "max_stack": 80
+    }
+  },
+  {
+    "name": "self-generic-musttail-O2",
+    "mode": "late",
+    "runtime": "copy",
+    "heap": 0,
+    "depth": 32,
+    "stats": {
+      "continuations": 0,
+      "allocations": 1,
+      "collections": 33,
+      "copied": 1056,
+      "roots": 132,
+      "frames": 66,
+      "polls": 33,
+      "max_stack": 80
+    }
+  },
+  {
+    "name": "self-generic-musttail-O2",
+    "mode": "late",
+    "runtime": "copy",
+    "heap": 1,
+    "depth": 0,
+    "stats": {
+      "continuations": 0,
+      "allocations": 2,
+      "collections": 1,
+      "copied": 64,
+      "roots": 4,
+      "frames": 2,
+      "polls": 1,
+      "max_stack": 80
+    }
+  },
+  {
+    "name": "self-generic-musttail-O2",
+    "mode": "late",
+    "runtime": "copy",
+    "heap": 1,
+    "depth": 8,
+    "stats": {
+      "continuations": 0,
+      "allocations": 2,
+      "collections": 9,
+      "copied": 576,
+      "roots": 36,
+      "frames": 18,
+      "polls": 9,
+      "max_stack": 80
+    }
+  },
+  {
+    "name": "self-generic-musttail-O2",
+    "mode": "late",
+    "runtime": "copy",
+    "heap": 1,
+    "depth": 32,
+    "stats": {
+      "continuations": 0,
+      "allocations": 2,
+      "collections": 33,
+      "copied": 2112,
+      "roots": 132,
+      "frames": 66,
+      "polls": 33,
+      "max_stack": 80
+    }
+  },
+  {
+    "name": "mutual-scalar-auto-O2",
+    "mode": "ordinary",
+    "runtime": "boehm",
+    "heap": 0,
+    "depth": 0,
+    "stats": {
+      "continuations": 0,
+      "allocations": 1,
+      "polls": 1,
+      "max_stack": 64
+    }
+  },
+  {
+    "name": "mutual-scalar-auto-O2",
+    "mode": "ordinary",
+    "runtime": "boehm",
+    "heap": 0,
+    "depth": 8,
+    "stats": {
+      "continuations": 0,
+      "allocations": 1,
+      "polls": 9,
+      "max_stack": 64
+    }
+  },
+  {
+    "name": "mutual-scalar-auto-O2",
+    "mode": "ordinary",
+    "runtime": "boehm",
+    "heap": 0,
+    "depth": 32,
+    "stats": {
+      "continuations": 0,
+      "allocations": 1,
+      "polls": 33,
+      "max_stack": 64
+    }
+  },
+  {
+    "name": "mutual-scalar-auto-O2",
+    "mode": "late",
+    "runtime": "boehm",
+    "heap": 0,
+    "depth": 0,
+    "stats": {
+      "continuations": 0,
+      "allocations": 1,
+      "polls": 1,
+      "max_stack": 64
+    }
+  },
+  {
+    "name": "mutual-scalar-auto-O2",
+    "mode": "late",
+    "runtime": "boehm",
+    "heap": 0,
+    "depth": 8,
+    "stats": {
+      "continuations": 0,
+      "allocations": 1,
+      "polls": 9,
+      "max_stack": 320
+    }
+  },
+  {
+    "name": "mutual-scalar-auto-O2",
+    "mode": "late",
+    "runtime": "boehm",
+    "heap": 0,
+    "depth": 32,
+    "stats": {
+      "continuations": 0,
+      "allocations": 1,
+      "polls": 33,
+      "max_stack": 1088
+    }
+  },
+  {
+    "name": "mutual-scalar-auto-O2",
+    "mode": "late",
+    "runtime": "copy",
+    "heap": 0,
+    "depth": 0,
+    "stats": {
+      "continuations": 0,
+      "allocations": 1,
+      "collections": 1,
+      "copied": 32,
+      "roots": 1,
+      "frames": 2,
+      "polls": 1,
+      "max_stack": 64
+    }
+  },
+  {
+    "name": "mutual-scalar-auto-O2",
+    "mode": "late",
+    "runtime": "copy",
+    "heap": 0,
+    "depth": 8,
+    "stats": {
+      "continuations": 0,
+      "allocations": 1,
+      "collections": 9,
+      "copied": 288,
+      "roots": 9,
+      "frames": 54,
+      "polls": 9,
+      "max_stack": 320
+    }
+  },
+  {
+    "name": "mutual-scalar-auto-O2",
+    "mode": "late",
+    "runtime": "copy",
+    "heap": 0,
+    "depth": 32,
+    "stats": {
+      "continuations": 0,
+      "allocations": 1,
+      "collections": 33,
+      "copied": 1056,
+      "roots": 33,
+      "frames": 594,
+      "polls": 33,
+      "max_stack": 1088
+    }
+  },
+  {
+    "name": "mutual-scalar-musttail-O2",
+    "mode": "ordinary",
+    "runtime": "boehm",
+    "heap": 0,
+    "depth": 0,
+    "stats": {
+      "continuations": 0,
+      "allocations": 1,
+      "polls": 1,
+      "max_stack": 64
+    }
+  },
+  {
+    "name": "mutual-scalar-musttail-O2",
+    "mode": "ordinary",
+    "runtime": "boehm",
+    "heap": 0,
+    "depth": 8,
+    "stats": {
+      "continuations": 0,
+      "allocations": 1,
+      "polls": 9,
+      "max_stack": 64
+    }
+  },
+  {
+    "name": "mutual-scalar-musttail-O2",
+    "mode": "ordinary",
+    "runtime": "boehm",
+    "heap": 0,
+    "depth": 32,
+    "stats": {
+      "continuations": 0,
+      "allocations": 1,
+      "polls": 33,
+      "max_stack": 64
+    }
+  },
+  {
+    "name": "mutual-generic-auto-O2",
+    "mode": "ordinary",
+    "runtime": "boehm",
+    "heap": 0,
+    "depth": 0,
+    "stats": {
+      "continuations": 0,
+      "allocations": 1,
+      "polls": 1,
+      "max_stack": 64
+    }
+  },
+  {
+    "name": "mutual-generic-auto-O2",
+    "mode": "ordinary",
+    "runtime": "boehm",
+    "heap": 0,
+    "depth": 8,
+    "stats": {
+      "continuations": 0,
+      "allocations": 1,
+      "polls": 9,
+      "max_stack": 64
+    }
+  },
+  {
+    "name": "mutual-generic-auto-O2",
+    "mode": "ordinary",
+    "runtime": "boehm",
+    "heap": 0,
+    "depth": 32,
+    "stats": {
+      "continuations": 0,
+      "allocations": 1,
+      "polls": 33,
+      "max_stack": 64
+    }
+  },
+  {
+    "name": "mutual-generic-auto-O2",
+    "mode": "ordinary",
+    "runtime": "boehm",
+    "heap": 1,
+    "depth": 0,
+    "stats": {
+      "continuations": 0,
+      "allocations": 2,
+      "polls": 1,
+      "max_stack": 64
+    }
+  },
+  {
+    "name": "mutual-generic-auto-O2",
+    "mode": "ordinary",
+    "runtime": "boehm",
+    "heap": 1,
+    "depth": 8,
+    "stats": {
+      "continuations": 0,
+      "allocations": 2,
+      "polls": 9,
+      "max_stack": 64
+    }
+  },
+  {
+    "name": "mutual-generic-auto-O2",
+    "mode": "ordinary",
+    "runtime": "boehm",
+    "heap": 1,
+    "depth": 32,
+    "stats": {
+      "continuations": 0,
+      "allocations": 2,
+      "polls": 33,
+      "max_stack": 64
+    }
+  },
+  {
+    "name": "mutual-generic-auto-O2",
+    "mode": "late",
+    "runtime": "boehm",
+    "heap": 0,
+    "depth": 0,
+    "stats": {
+      "continuations": 0,
+      "allocations": 1,
+      "polls": 1,
+      "max_stack": 80
+    }
+  },
+  {
+    "name": "mutual-generic-auto-O2",
+    "mode": "late",
+    "runtime": "boehm",
+    "heap": 0,
+    "depth": 8,
+    "stats": {
+      "continuations": 0,
+      "allocations": 1,
+      "polls": 9,
+      "max_stack": 336
+    }
+  },
+  {
+    "name": "mutual-generic-auto-O2",
+    "mode": "late",
+    "runtime": "boehm",
+    "heap": 0,
+    "depth": 32,
+    "stats": {
+      "continuations": 0,
+      "allocations": 1,
+      "polls": 33,
+      "max_stack": 1104
+    }
+  },
+  {
+    "name": "mutual-generic-auto-O2",
+    "mode": "late",
+    "runtime": "boehm",
+    "heap": 1,
+    "depth": 0,
+    "stats": {
+      "continuations": 0,
+      "allocations": 2,
+      "polls": 1,
+      "max_stack": 80
+    }
+  },
+  {
+    "name": "mutual-generic-auto-O2",
+    "mode": "late",
+    "runtime": "boehm",
+    "heap": 1,
+    "depth": 8,
+    "stats": {
+      "continuations": 0,
+      "allocations": 2,
+      "polls": 9,
+      "max_stack": 336
+    }
+  },
+  {
+    "name": "mutual-generic-auto-O2",
+    "mode": "late",
+    "runtime": "boehm",
+    "heap": 1,
+    "depth": 32,
+    "stats": {
+      "continuations": 0,
+      "allocations": 2,
+      "polls": 33,
+      "max_stack": 1104
+    }
+  },
+  {
+    "name": "mutual-generic-auto-O2",
+    "mode": "late",
+    "runtime": "copy",
+    "heap": 0,
+    "depth": 0,
+    "stats": {
+      "continuations": 0,
+      "allocations": 1,
+      "collections": 1,
+      "copied": 32,
+      "roots": 4,
+      "frames": 2,
+      "polls": 1,
+      "max_stack": 80
+    }
+  },
+  {
+    "name": "mutual-generic-auto-O2",
+    "mode": "late",
+    "runtime": "copy",
+    "heap": 0,
+    "depth": 8,
+    "stats": {
+      "continuations": 0,
+      "allocations": 1,
+      "collections": 9,
+      "copied": 288,
+      "roots": 72,
+      "frames": 54,
+      "polls": 9,
+      "max_stack": 336
+    }
+  },
+  {
+    "name": "mutual-generic-auto-O2",
+    "mode": "late",
+    "runtime": "copy",
+    "heap": 0,
+    "depth": 32,
+    "stats": {
+      "continuations": 0,
+      "allocations": 1,
+      "collections": 33,
+      "copied": 1056,
+      "roots": 660,
+      "frames": 594,
+      "polls": 33,
+      "max_stack": 1104
+    }
+  },
+  {
+    "name": "mutual-generic-auto-O2",
+    "mode": "late",
+    "runtime": "copy",
+    "heap": 1,
+    "depth": 0,
+    "stats": {
+      "continuations": 0,
+      "allocations": 2,
+      "collections": 1,
+      "copied": 64,
+      "roots": 4,
+      "frames": 2,
+      "polls": 1,
+      "max_stack": 80
+    }
+  },
+  {
+    "name": "mutual-generic-auto-O2",
+    "mode": "late",
+    "runtime": "copy",
+    "heap": 1,
+    "depth": 8,
+    "stats": {
+      "continuations": 0,
+      "allocations": 2,
+      "collections": 9,
+      "copied": 576,
+      "roots": 72,
+      "frames": 54,
+      "polls": 9,
+      "max_stack": 336
+    }
+  },
+  {
+    "name": "mutual-generic-auto-O2",
+    "mode": "late",
+    "runtime": "copy",
+    "heap": 1,
+    "depth": 32,
+    "stats": {
+      "continuations": 0,
+      "allocations": 2,
+      "collections": 33,
+      "copied": 2112,
+      "roots": 660,
+      "frames": 594,
+      "polls": 33,
+      "max_stack": 1104
+    }
+  },
+  {
+    "name": "mutual-generic-musttail-O2",
+    "mode": "ordinary",
+    "runtime": "boehm",
+    "heap": 0,
+    "depth": 0,
+    "stats": {
+      "continuations": 0,
+      "allocations": 1,
+      "polls": 1,
+      "max_stack": 64
+    }
+  },
+  {
+    "name": "mutual-generic-musttail-O2",
+    "mode": "ordinary",
+    "runtime": "boehm",
+    "heap": 0,
+    "depth": 8,
+    "stats": {
+      "continuations": 0,
+      "allocations": 1,
+      "polls": 9,
+      "max_stack": 64
+    }
+  },
+  {
+    "name": "mutual-generic-musttail-O2",
+    "mode": "ordinary",
+    "runtime": "boehm",
+    "heap": 0,
+    "depth": 32,
+    "stats": {
+      "continuations": 0,
+      "allocations": 1,
+      "polls": 33,
+      "max_stack": 64
+    }
+  },
+  {
+    "name": "mutual-generic-musttail-O2",
+    "mode": "ordinary",
+    "runtime": "boehm",
+    "heap": 1,
+    "depth": 0,
+    "stats": {
+      "continuations": 0,
+      "allocations": 2,
+      "polls": 1,
+      "max_stack": 64
+    }
+  },
+  {
+    "name": "mutual-generic-musttail-O2",
+    "mode": "ordinary",
+    "runtime": "boehm",
+    "heap": 1,
+    "depth": 8,
+    "stats": {
+      "continuations": 0,
+      "allocations": 2,
+      "polls": 9,
+      "max_stack": 64
+    }
+  },
+  {
+    "name": "mutual-generic-musttail-O2",
+    "mode": "ordinary",
+    "runtime": "boehm",
+    "heap": 1,
+    "depth": 32,
+    "stats": {
+      "continuations": 0,
+      "allocations": 2,
+      "polls": 33,
+      "max_stack": 64
+    }
+  },
+  {
+    "name": "indirect-scalar-auto-O2",
+    "mode": "ordinary",
+    "runtime": "boehm",
+    "heap": 0,
+    "depth": 0,
+    "stats": {
+      "continuations": 0,
+      "allocations": 1,
+      "polls": 1,
+      "max_stack": 64
+    }
+  },
+  {
+    "name": "indirect-scalar-auto-O2",
+    "mode": "ordinary",
+    "runtime": "boehm",
+    "heap": 0,
+    "depth": 8,
+    "stats": {
+      "continuations": 0,
+      "allocations": 1,
+      "polls": 9,
+      "max_stack": 64
+    }
+  },
+  {
+    "name": "indirect-scalar-auto-O2",
+    "mode": "ordinary",
+    "runtime": "boehm",
+    "heap": 0,
+    "depth": 32,
+    "stats": {
+      "continuations": 0,
+      "allocations": 1,
+      "polls": 33,
+      "max_stack": 64
+    }
+  },
+  {
+    "name": "indirect-scalar-auto-O2",
+    "mode": "late",
+    "runtime": "boehm",
+    "heap": 0,
+    "depth": 0,
+    "stats": {
+      "continuations": 0,
+      "allocations": 1,
+      "polls": 1,
+      "max_stack": 64
+    }
+  },
+  {
+    "name": "indirect-scalar-auto-O2",
+    "mode": "late",
+    "runtime": "boehm",
+    "heap": 0,
+    "depth": 8,
+    "stats": {
+      "continuations": 0,
+      "allocations": 1,
+      "polls": 9,
+      "max_stack": 320
+    }
+  },
+  {
+    "name": "indirect-scalar-auto-O2",
+    "mode": "late",
+    "runtime": "boehm",
+    "heap": 0,
+    "depth": 32,
+    "stats": {
+      "continuations": 0,
+      "allocations": 1,
+      "polls": 33,
+      "max_stack": 1088
+    }
+  },
+  {
+    "name": "indirect-scalar-auto-O2",
+    "mode": "late",
+    "runtime": "copy",
+    "heap": 0,
+    "depth": 0,
+    "stats": {
+      "continuations": 0,
+      "allocations": 1,
+      "collections": 1,
+      "copied": 32,
+      "roots": 1,
+      "frames": 2,
+      "polls": 1,
+      "max_stack": 64
+    }
+  },
+  {
+    "name": "indirect-scalar-auto-O2",
+    "mode": "late",
+    "runtime": "copy",
+    "heap": 0,
+    "depth": 8,
+    "stats": {
+      "continuations": 0,
+      "allocations": 1,
+      "collections": 9,
+      "copied": 288,
+      "roots": 9,
+      "frames": 54,
+      "polls": 9,
+      "max_stack": 320
+    }
+  },
+  {
+    "name": "indirect-scalar-auto-O2",
+    "mode": "late",
+    "runtime": "copy",
+    "heap": 0,
+    "depth": 32,
+    "stats": {
+      "continuations": 0,
+      "allocations": 1,
+      "collections": 33,
+      "copied": 1056,
+      "roots": 33,
+      "frames": 594,
+      "polls": 33,
+      "max_stack": 1088
+    }
+  },
+  {
+    "name": "indirect-scalar-musttail-O2",
+    "mode": "ordinary",
+    "runtime": "boehm",
+    "heap": 0,
+    "depth": 0,
+    "stats": {
+      "continuations": 0,
+      "allocations": 1,
+      "polls": 1,
+      "max_stack": 64
+    }
+  },
+  {
+    "name": "indirect-scalar-musttail-O2",
+    "mode": "ordinary",
+    "runtime": "boehm",
+    "heap": 0,
+    "depth": 8,
+    "stats": {
+      "continuations": 0,
+      "allocations": 1,
+      "polls": 9,
+      "max_stack": 64
+    }
+  },
+  {
+    "name": "indirect-scalar-musttail-O2",
+    "mode": "ordinary",
+    "runtime": "boehm",
+    "heap": 0,
+    "depth": 32,
+    "stats": {
+      "continuations": 0,
+      "allocations": 1,
+      "polls": 33,
+      "max_stack": 64
+    }
+  },
+  {
+    "name": "indirect-generic-auto-O2",
+    "mode": "ordinary",
+    "runtime": "boehm",
+    "heap": 0,
+    "depth": 0,
+    "stats": {
+      "continuations": 0,
+      "allocations": 1,
+      "polls": 1,
+      "max_stack": 64
+    }
+  },
+  {
+    "name": "indirect-generic-auto-O2",
+    "mode": "ordinary",
+    "runtime": "boehm",
+    "heap": 0,
+    "depth": 8,
+    "stats": {
+      "continuations": 0,
+      "allocations": 1,
+      "polls": 9,
+      "max_stack": 64
+    }
+  },
+  {
+    "name": "indirect-generic-auto-O2",
+    "mode": "ordinary",
+    "runtime": "boehm",
+    "heap": 0,
+    "depth": 32,
+    "stats": {
+      "continuations": 0,
+      "allocations": 1,
+      "polls": 33,
+      "max_stack": 64
+    }
+  },
+  {
+    "name": "indirect-generic-auto-O2",
+    "mode": "ordinary",
+    "runtime": "boehm",
+    "heap": 1,
+    "depth": 0,
+    "stats": {
+      "continuations": 0,
+      "allocations": 2,
+      "polls": 1,
+      "max_stack": 64
+    }
+  },
+  {
+    "name": "indirect-generic-auto-O2",
+    "mode": "ordinary",
+    "runtime": "boehm",
+    "heap": 1,
+    "depth": 8,
+    "stats": {
+      "continuations": 0,
+      "allocations": 2,
+      "polls": 9,
+      "max_stack": 64
+    }
+  },
+  {
+    "name": "indirect-generic-auto-O2",
+    "mode": "ordinary",
+    "runtime": "boehm",
+    "heap": 1,
+    "depth": 32,
+    "stats": {
+      "continuations": 0,
+      "allocations": 2,
+      "polls": 33,
+      "max_stack": 64
+    }
+  },
+  {
+    "name": "indirect-generic-auto-O2",
+    "mode": "late",
+    "runtime": "boehm",
+    "heap": 0,
+    "depth": 0,
+    "stats": {
+      "continuations": 0,
+      "allocations": 1,
+      "polls": 1,
+      "max_stack": 96
+    }
+  },
+  {
+    "name": "indirect-generic-auto-O2",
+    "mode": "late",
+    "runtime": "boehm",
+    "heap": 0,
+    "depth": 8,
+    "stats": {
+      "continuations": 0,
+      "allocations": 1,
+      "polls": 9,
+      "max_stack": 352
+    }
+  },
+  {
+    "name": "indirect-generic-auto-O2",
+    "mode": "late",
+    "runtime": "boehm",
+    "heap": 0,
+    "depth": 32,
+    "stats": {
+      "continuations": 0,
+      "allocations": 1,
+      "polls": 33,
+      "max_stack": 1120
+    }
+  },
+  {
+    "name": "indirect-generic-auto-O2",
+    "mode": "late",
+    "runtime": "boehm",
+    "heap": 1,
+    "depth": 0,
+    "stats": {
+      "continuations": 0,
+      "allocations": 2,
+      "polls": 1,
+      "max_stack": 96
+    }
+  },
+  {
+    "name": "indirect-generic-auto-O2",
+    "mode": "late",
+    "runtime": "boehm",
+    "heap": 1,
+    "depth": 8,
+    "stats": {
+      "continuations": 0,
+      "allocations": 2,
+      "polls": 9,
+      "max_stack": 352
+    }
+  },
+  {
+    "name": "indirect-generic-auto-O2",
+    "mode": "late",
+    "runtime": "boehm",
+    "heap": 1,
+    "depth": 32,
+    "stats": {
+      "continuations": 0,
+      "allocations": 2,
+      "polls": 33,
+      "max_stack": 1120
+    }
+  },
+  {
+    "name": "indirect-generic-auto-O2",
+    "mode": "late",
+    "runtime": "copy",
+    "heap": 0,
+    "depth": 0,
+    "stats": {
+      "continuations": 0,
+      "allocations": 1,
+      "collections": 1,
+      "copied": 32,
+      "roots": 4,
+      "frames": 2,
+      "polls": 1,
+      "max_stack": 96
+    }
+  },
+  {
+    "name": "indirect-generic-auto-O2",
+    "mode": "late",
+    "runtime": "copy",
+    "heap": 0,
+    "depth": 8,
+    "stats": {
+      "continuations": 0,
+      "allocations": 1,
+      "collections": 9,
+      "copied": 288,
+      "roots": 72,
+      "frames": 54,
+      "polls": 9,
+      "max_stack": 352
+    }
+  },
+  {
+    "name": "indirect-generic-auto-O2",
+    "mode": "late",
+    "runtime": "copy",
+    "heap": 0,
+    "depth": 32,
+    "stats": {
+      "continuations": 0,
+      "allocations": 1,
+      "collections": 33,
+      "copied": 1056,
+      "roots": 660,
+      "frames": 594,
+      "polls": 33,
+      "max_stack": 1120
+    }
+  },
+  {
+    "name": "indirect-generic-auto-O2",
+    "mode": "late",
+    "runtime": "copy",
+    "heap": 1,
+    "depth": 0,
+    "stats": {
+      "continuations": 0,
+      "allocations": 2,
+      "collections": 1,
+      "copied": 64,
+      "roots": 4,
+      "frames": 2,
+      "polls": 1,
+      "max_stack": 96
+    }
+  },
+  {
+    "name": "indirect-generic-auto-O2",
+    "mode": "late",
+    "runtime": "copy",
+    "heap": 1,
+    "depth": 8,
+    "stats": {
+      "continuations": 0,
+      "allocations": 2,
+      "collections": 9,
+      "copied": 576,
+      "roots": 72,
+      "frames": 54,
+      "polls": 9,
+      "max_stack": 352
+    }
+  },
+  {
+    "name": "indirect-generic-auto-O2",
+    "mode": "late",
+    "runtime": "copy",
+    "heap": 1,
+    "depth": 32,
+    "stats": {
+      "continuations": 0,
+      "allocations": 2,
+      "collections": 33,
+      "copied": 2112,
+      "roots": 660,
+      "frames": 594,
+      "polls": 33,
+      "max_stack": 1120
+    }
+  },
+  {
+    "name": "indirect-generic-musttail-O2",
+    "mode": "ordinary",
+    "runtime": "boehm",
+    "heap": 0,
+    "depth": 0,
+    "stats": {
+      "continuations": 0,
+      "allocations": 1,
+      "polls": 1,
+      "max_stack": 64
+    }
+  },
+  {
+    "name": "indirect-generic-musttail-O2",
+    "mode": "ordinary",
+    "runtime": "boehm",
+    "heap": 0,
+    "depth": 8,
+    "stats": {
+      "continuations": 0,
+      "allocations": 1,
+      "polls": 9,
+      "max_stack": 64
+    }
+  },
+  {
+    "name": "indirect-generic-musttail-O2",
+    "mode": "ordinary",
+    "runtime": "boehm",
+    "heap": 0,
+    "depth": 32,
+    "stats": {
+      "continuations": 0,
+      "allocations": 1,
+      "polls": 33,
+      "max_stack": 64
+    }
+  },
+  {
+    "name": "indirect-generic-musttail-O2",
+    "mode": "ordinary",
+    "runtime": "boehm",
+    "heap": 1,
+    "depth": 0,
+    "stats": {
+      "continuations": 0,
+      "allocations": 2,
+      "polls": 1,
+      "max_stack": 64
+    }
+  },
+  {
+    "name": "indirect-generic-musttail-O2",
+    "mode": "ordinary",
+    "runtime": "boehm",
+    "heap": 1,
+    "depth": 8,
+    "stats": {
+      "continuations": 0,
+      "allocations": 2,
+      "polls": 9,
+      "max_stack": 64
+    }
+  },
+  {
+    "name": "indirect-generic-musttail-O2",
+    "mode": "ordinary",
+    "runtime": "boehm",
+    "heap": 1,
+    "depth": 32,
+    "stats": {
+      "continuations": 0,
+      "allocations": 2,
+      "polls": 33,
+      "max_stack": 64
+    }
+  },
+  {
+    "name": "self-scalar-non-tail-O2",
+    "mode": "ordinary",
+    "runtime": "boehm",
+    "heap": 0,
+    "depth": 0,
+    "stats": {
+      "continuations": 0,
+      "allocations": 1,
+      "polls": 1,
+      "max_stack": 64
+    }
+  },
+  {
+    "name": "self-scalar-non-tail-O2",
+    "mode": "ordinary",
+    "runtime": "boehm",
+    "heap": 0,
+    "depth": 8,
+    "stats": {
+      "continuations": 8,
+      "allocations": 1,
+      "polls": 9,
+      "max_stack": 320
+    }
+  },
+  {
+    "name": "self-scalar-non-tail-O2",
+    "mode": "ordinary",
+    "runtime": "boehm",
+    "heap": 0,
+    "depth": 32,
+    "stats": {
+      "continuations": 32,
+      "allocations": 1,
+      "polls": 33,
+      "max_stack": 1088
+    }
+  },
+  {
+    "name": "self-scalar-non-tail-O2",
+    "mode": "late",
+    "runtime": "boehm",
+    "heap": 0,
+    "depth": 0,
+    "stats": {
+      "continuations": 0,
+      "allocations": 1,
+      "polls": 1,
+      "max_stack": 64
+    }
+  },
+  {
+    "name": "self-scalar-non-tail-O2",
+    "mode": "late",
+    "runtime": "boehm",
+    "heap": 0,
+    "depth": 8,
+    "stats": {
+      "continuations": 8,
+      "allocations": 1,
+      "polls": 9,
+      "max_stack": 320
+    }
+  },
+  {
+    "name": "self-scalar-non-tail-O2",
+    "mode": "late",
+    "runtime": "boehm",
+    "heap": 0,
+    "depth": 32,
+    "stats": {
+      "continuations": 32,
+      "allocations": 1,
+      "polls": 33,
+      "max_stack": 1088
+    }
+  },
+  {
+    "name": "self-scalar-non-tail-O2",
+    "mode": "late",
+    "runtime": "copy",
+    "heap": 0,
+    "depth": 0,
+    "stats": {
+      "continuations": 0,
+      "allocations": 1,
+      "collections": 1,
+      "copied": 32,
+      "roots": 1,
+      "frames": 2,
+      "polls": 1,
+      "max_stack": 64
+    }
+  },
+  {
+    "name": "self-scalar-non-tail-O2",
+    "mode": "late",
+    "runtime": "copy",
+    "heap": 0,
+    "depth": 8,
+    "stats": {
+      "continuations": 8,
+      "allocations": 1,
+      "collections": 9,
+      "copied": 288,
+      "roots": 9,
+      "frames": 54,
+      "polls": 9,
+      "max_stack": 320
+    }
+  },
+  {
+    "name": "self-scalar-non-tail-O2",
+    "mode": "late",
+    "runtime": "copy",
+    "heap": 0,
+    "depth": 32,
+    "stats": {
+      "continuations": 32,
+      "allocations": 1,
+      "collections": 33,
+      "copied": 1056,
+      "roots": 33,
+      "frames": 594,
+      "polls": 33,
+      "max_stack": 1088
+    }
+  },
+  {
+    "name": "self-generic-non-tail-O2",
+    "mode": "ordinary",
+    "runtime": "boehm",
+    "heap": 0,
+    "depth": 0,
+    "stats": {
+      "continuations": 0,
+      "allocations": 1,
+      "polls": 1,
+      "max_stack": 64
+    }
+  },
+  {
+    "name": "self-generic-non-tail-O2",
+    "mode": "ordinary",
+    "runtime": "boehm",
+    "heap": 0,
+    "depth": 8,
+    "stats": {
+      "continuations": 8,
+      "allocations": 1,
+      "polls": 9,
+      "max_stack": 320
+    }
+  },
+  {
+    "name": "self-generic-non-tail-O2",
+    "mode": "ordinary",
+    "runtime": "boehm",
+    "heap": 0,
+    "depth": 32,
+    "stats": {
+      "continuations": 32,
+      "allocations": 1,
+      "polls": 33,
+      "max_stack": 1088
+    }
+  },
+  {
+    "name": "self-generic-non-tail-O2",
+    "mode": "ordinary",
+    "runtime": "boehm",
+    "heap": 1,
+    "depth": 0,
+    "stats": {
+      "continuations": 0,
+      "allocations": 2,
+      "polls": 1,
+      "max_stack": 64
+    }
+  },
+  {
+    "name": "self-generic-non-tail-O2",
+    "mode": "ordinary",
+    "runtime": "boehm",
+    "heap": 1,
+    "depth": 8,
+    "stats": {
+      "continuations": 8,
+      "allocations": 2,
+      "polls": 9,
+      "max_stack": 320
+    }
+  },
+  {
+    "name": "self-generic-non-tail-O2",
+    "mode": "ordinary",
+    "runtime": "boehm",
+    "heap": 1,
+    "depth": 32,
+    "stats": {
+      "continuations": 32,
+      "allocations": 2,
+      "polls": 33,
+      "max_stack": 1088
+    }
+  },
+  {
+    "name": "self-generic-non-tail-O2",
+    "mode": "late",
+    "runtime": "boehm",
+    "heap": 0,
+    "depth": 0,
+    "stats": {
+      "continuations": 0,
+      "allocations": 1,
+      "polls": 1,
+      "max_stack": 80
+    }
+  },
+  {
+    "name": "self-generic-non-tail-O2",
+    "mode": "late",
+    "runtime": "boehm",
+    "heap": 0,
+    "depth": 8,
+    "stats": {
+      "continuations": 8,
+      "allocations": 1,
+      "polls": 9,
+      "max_stack": 336
+    }
+  },
+  {
+    "name": "self-generic-non-tail-O2",
+    "mode": "late",
+    "runtime": "boehm",
+    "heap": 0,
+    "depth": 32,
+    "stats": {
+      "continuations": 32,
+      "allocations": 1,
+      "polls": 33,
+      "max_stack": 1104
+    }
+  },
+  {
+    "name": "self-generic-non-tail-O2",
+    "mode": "late",
+    "runtime": "boehm",
+    "heap": 1,
+    "depth": 0,
+    "stats": {
+      "continuations": 0,
+      "allocations": 2,
+      "polls": 1,
+      "max_stack": 80
+    }
+  },
+  {
+    "name": "self-generic-non-tail-O2",
+    "mode": "late",
+    "runtime": "boehm",
+    "heap": 1,
+    "depth": 8,
+    "stats": {
+      "continuations": 8,
+      "allocations": 2,
+      "polls": 9,
+      "max_stack": 336
+    }
+  },
+  {
+    "name": "self-generic-non-tail-O2",
+    "mode": "late",
+    "runtime": "boehm",
+    "heap": 1,
+    "depth": 32,
+    "stats": {
+      "continuations": 32,
+      "allocations": 2,
+      "polls": 33,
+      "max_stack": 1104
+    }
+  },
+  {
+    "name": "self-generic-non-tail-O2",
+    "mode": "late",
+    "runtime": "copy",
+    "heap": 0,
+    "depth": 0,
+    "stats": {
+      "continuations": 0,
+      "allocations": 1,
+      "collections": 1,
+      "copied": 32,
+      "roots": 4,
+      "frames": 2,
+      "polls": 1,
+      "max_stack": 80
+    }
+  },
+  {
+    "name": "self-generic-non-tail-O2",
+    "mode": "late",
+    "runtime": "copy",
+    "heap": 0,
+    "depth": 8,
+    "stats": {
+      "continuations": 8,
+      "allocations": 1,
+      "collections": 9,
+      "copied": 288,
+      "roots": 72,
+      "frames": 54,
+      "polls": 9,
+      "max_stack": 336
+    }
+  },
+  {
+    "name": "self-generic-non-tail-O2",
+    "mode": "late",
+    "runtime": "copy",
+    "heap": 0,
+    "depth": 32,
+    "stats": {
+      "continuations": 32,
+      "allocations": 1,
+      "collections": 33,
+      "copied": 1056,
+      "roots": 660,
+      "frames": 594,
+      "polls": 33,
+      "max_stack": 1104
+    }
+  },
+  {
+    "name": "self-generic-non-tail-O2",
+    "mode": "late",
+    "runtime": "copy",
+    "heap": 1,
+    "depth": 0,
+    "stats": {
+      "continuations": 0,
+      "allocations": 2,
+      "collections": 1,
+      "copied": 64,
+      "roots": 4,
+      "frames": 2,
+      "polls": 1,
+      "max_stack": 80
+    }
+  },
+  {
+    "name": "self-generic-non-tail-O2",
+    "mode": "late",
+    "runtime": "copy",
+    "heap": 1,
+    "depth": 8,
+    "stats": {
+      "continuations": 8,
+      "allocations": 2,
+      "collections": 9,
+      "copied": 576,
+      "roots": 72,
+      "frames": 54,
+      "polls": 9,
+      "max_stack": 336
+    }
+  },
+  {
+    "name": "self-generic-non-tail-O2",
+    "mode": "late",
+    "runtime": "copy",
+    "heap": 1,
+    "depth": 32,
+    "stats": {
+      "continuations": 32,
+      "allocations": 2,
+      "collections": 33,
+      "copied": 2112,
+      "roots": 660,
+      "frames": 594,
+      "polls": 33,
+      "max_stack": 1104
+    }
+  },
+  {
+    "name": "self-generic-musttail-verify-only",
+    "mode": "ordinary",
+    "runtime": "boehm",
+    "heap": 0,
+    "depth": 0,
+    "stats": {
+      "continuations": 0,
+      "allocations": 1,
+      "polls": 1,
+      "max_stack": 64
+    }
+  },
+  {
+    "name": "self-generic-musttail-verify-only",
+    "mode": "ordinary",
+    "runtime": "boehm",
+    "heap": 0,
+    "depth": 8,
+    "stats": {
+      "continuations": 0,
+      "allocations": 1,
+      "polls": 9,
+      "max_stack": 64
+    }
+  },
+  {
+    "name": "self-generic-musttail-verify-only",
+    "mode": "ordinary",
+    "runtime": "boehm",
+    "heap": 0,
+    "depth": 32,
+    "stats": {
+      "continuations": 0,
+      "allocations": 1,
+      "polls": 33,
+      "max_stack": 64
+    }
+  },
+  {
+    "name": "self-generic-musttail-verify-only",
+    "mode": "ordinary",
+    "runtime": "boehm",
+    "heap": 1,
+    "depth": 0,
+    "stats": {
+      "continuations": 0,
+      "allocations": 2,
+      "polls": 1,
+      "max_stack": 64
+    }
+  },
+  {
+    "name": "self-generic-musttail-verify-only",
+    "mode": "ordinary",
+    "runtime": "boehm",
+    "heap": 1,
+    "depth": 8,
+    "stats": {
+      "continuations": 0,
+      "allocations": 2,
+      "polls": 9,
+      "max_stack": 64
+    }
+  },
+  {
+    "name": "self-generic-musttail-verify-only",
+    "mode": "ordinary",
+    "runtime": "boehm",
+    "heap": 1,
+    "depth": 32,
+    "stats": {
+      "continuations": 0,
+      "allocations": 2,
+      "polls": 33,
+      "max_stack": 64
+    }
+  }
+]

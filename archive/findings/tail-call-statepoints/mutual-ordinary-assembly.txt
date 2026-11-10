@@ -1,0 +1,85 @@
+
+/var/tmp/medaka-scratch/gc-tailcall-replay/mutual-generic-auto-O2/ordinary.o:	file format elf64-x86-64
+
+Disassembly of section .text:
+
+0000000000000000 <worker>:
+       0: 41 56                        	pushq	%r14
+       2: 53                           	pushq	%rbx
+       3: 50                           	pushq	%rax
+       4: 49 89 f6                     	movq	%rsi, %r14
+       7: 48 89 fb                     	movq	%rdi, %rbx
+       a: e8 00 00 00 00               	callq	0xf <worker+0xf>
+       f: 4d 85 f6                     	testq	%r14, %r14
+      12: 74 15                        	je	0x29 <worker+0x29>
+      14: 49 ff ce                     	decq	%r14
+      17: 48 89 df                     	movq	%rbx, %rdi
+      1a: 4c 89 f6                     	movq	%r14, %rsi
+      1d: 48 83 c4 08                  	addq	$0x8, %rsp
+      21: 5b                           	popq	%rbx
+      22: 41 5e                        	popq	%r14
+      24: e9 00 00 00 00               	jmp	0x29 <worker+0x29>
+      29: 48 89 d8                     	movq	%rbx, %rax
+      2c: 48 83 c4 08                  	addq	$0x8, %rsp
+      30: 5b                           	popq	%rbx
+      31: 41 5e                        	popq	%r14
+      33: c3                           	retq
+      34: 66 2e 0f 1f 84 00 00 00 00 00	nopw	%cs:(%rax,%rax)
+      3e: 66 90                        	nop
+
+0000000000000040 <other>:
+      40: 41 56                        	pushq	%r14
+      42: 53                           	pushq	%rbx
+      43: 50                           	pushq	%rax
+      44: 49 89 f6                     	movq	%rsi, %r14
+      47: 48 89 fb                     	movq	%rdi, %rbx
+      4a: e8 00 00 00 00               	callq	0x4f <other+0xf>
+      4f: 4d 85 f6                     	testq	%r14, %r14
+      52: 74 15                        	je	0x69 <other+0x29>
+      54: 49 ff ce                     	decq	%r14
+      57: 48 89 df                     	movq	%rbx, %rdi
+      5a: 4c 89 f6                     	movq	%r14, %rsi
+      5d: 48 83 c4 08                  	addq	$0x8, %rsp
+      61: 5b                           	popq	%rbx
+      62: 41 5e                        	popq	%r14
+      64: e9 00 00 00 00               	jmp	0x69 <other+0x29>
+      69: 48 89 d8                     	movq	%rbx, %rax
+      6c: 48 83 c4 08                  	addq	$0x8, %rsp
+      70: 5b                           	popq	%rbx
+      71: 41 5e                        	popq	%r14
+      73: c3                           	retq
+      74: 66 2e 0f 1f 84 00 00 00 00 00	nopw	%cs:(%rax,%rax)
+      7e: 66 90                        	nop
+
+0000000000000080 <entry>:
+      80: 41 56                        	pushq	%r14
+      82: 53                           	pushq	%rbx
+      83: 50                           	pushq	%rax
+      84: 49 89 fe                     	movq	%rdi, %r14
+      87: bf 10 00 00 00               	movl	$0x10, %edi
+      8c: e8 00 00 00 00               	callq	0x91 <entry+0x11>
+      91: 48 c7 00 00 00 00 00         	movq	$0x0, (%rax)
+      98: 48 c7 40 08 11 00 00 00      	movq	$0x11, 0x8(%rax)
+      a0: 48 89 c7                     	movq	%rax, %rdi
+      a3: e8 00 00 00 00               	callq	0xa8 <entry+0x28>
+      a8: 48 89 c3                     	movq	%rax, %rbx
+      ab: 48 8b 05 00 00 00 00         	movq	(%rip), %rax            # 0xb2 <entry+0x32>
+      b2: 83 38 00                     	cmpl	$0x0, (%rax)
+      b5: 74 1e                        	je	0xd5 <entry+0x55>
+      b7: bf 10 00 00 00               	movl	$0x10, %edi
+      bc: e8 00 00 00 00               	callq	0xc1 <entry+0x41>
+      c1: 48 89 c7                     	movq	%rax, %rdi
+      c4: 48 c7 00 00 00 00 00         	movq	$0x0, (%rax)
+      cb: 48 c7 40 08 03 00 00 00      	movq	$0x3, 0x8(%rax)
+      d3: eb 05                        	jmp	0xda <entry+0x5a>
+      d5: bf 03 00 00 00               	movl	$0x3, %edi
+      da: 4c 89 f6                     	movq	%r14, %rsi
+      dd: e8 00 00 00 00               	callq	0xe2 <entry+0x62>
+      e2: a8 01                        	testb	$0x1, %al
+      e4: 75 04                        	jne	0xea <entry+0x6a>
+      e6: 48 8b 40 08                  	movq	0x8(%rax), %rax
+      ea: 48 03 43 08                  	addq	0x8(%rbx), %rax
+      ee: 48 83 c4 08                  	addq	$0x8, %rsp
+      f2: 5b                           	popq	%rbx
+      f3: 41 5e                        	popq	%r14
+      f5: c3                           	retq

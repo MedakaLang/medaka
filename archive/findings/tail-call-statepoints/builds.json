@@ -1,0 +1,202 @@
+[
+  {
+    "name": "self-scalar-auto-O2",
+    "mode": "ordinary",
+    "exit": 0,
+    "diagnostic": []
+  },
+  {
+    "name": "self-scalar-auto-O2",
+    "mode": "late",
+    "exit": 0,
+    "diagnostic": []
+  },
+  {
+    "name": "self-scalar-musttail-O2",
+    "mode": "ordinary",
+    "exit": 0,
+    "diagnostic": []
+  },
+  {
+    "name": "self-scalar-musttail-O2",
+    "mode": "late",
+    "exit": 0,
+    "diagnostic": []
+  },
+  {
+    "name": "self-generic-auto-O2",
+    "mode": "ordinary",
+    "exit": 0,
+    "diagnostic": []
+  },
+  {
+    "name": "self-generic-auto-O2",
+    "mode": "late",
+    "exit": 0,
+    "diagnostic": []
+  },
+  {
+    "name": "self-generic-musttail-O2",
+    "mode": "ordinary",
+    "exit": 0,
+    "diagnostic": []
+  },
+  {
+    "name": "self-generic-musttail-O2",
+    "mode": "late",
+    "exit": 0,
+    "diagnostic": []
+  },
+  {
+    "name": "mutual-scalar-auto-O2",
+    "mode": "ordinary",
+    "exit": 0,
+    "diagnostic": []
+  },
+  {
+    "name": "mutual-scalar-auto-O2",
+    "mode": "late",
+    "exit": 0,
+    "diagnostic": []
+  },
+  {
+    "name": "mutual-scalar-musttail-O2",
+    "mode": "ordinary",
+    "exit": 0,
+    "diagnostic": []
+  },
+  {
+    "name": "mutual-scalar-musttail-O2",
+    "mode": "late",
+    "exit": -6,
+    "diagnostic": [
+      "cannot guarantee tail call due to mismatched varargs",
+      "  %statepoint_token1 = musttail call token (i64, i32, ptr, i32, i32, ...) @llvm.experimental.gc.statepoint.p0(i64 2882400000, i32 0, ptr elementtype(i64 (i64, i64)) @other, i32 2, i32 0, i64 %v, i64 %next, i32 0, i32 0)",
+      "cannot guarantee tail call due to mismatched varargs"
+    ]
+  },
+  {
+    "name": "mutual-generic-auto-O2",
+    "mode": "ordinary",
+    "exit": 0,
+    "diagnostic": []
+  },
+  {
+    "name": "mutual-generic-auto-O2",
+    "mode": "late",
+    "exit": 0,
+    "diagnostic": []
+  },
+  {
+    "name": "mutual-generic-musttail-O2",
+    "mode": "ordinary",
+    "exit": 0,
+    "diagnostic": []
+  },
+  {
+    "name": "mutual-generic-musttail-O2",
+    "mode": "late",
+    "exit": -6,
+    "diagnostic": [
+      "cannot guarantee tail call due to mismatched varargs",
+      "  %statepoint_token1 = musttail call token (i64, i32, ptr, i32, i32, ...) @llvm.experimental.gc.statepoint.p0(i64 2882400000, i32 0, ptr elementtype(ptr addrspace(1) (ptr addrspace(1), i64)) @other, i32 2, i32 0, ptr addrspace(1) %v.relocated, i64 %next, i32 0, i32 0) [ \"gc-live\"(ptr addrspace(1) %v.relocated) ]",
+      "cannot guarantee tail call due to mismatched varargs"
+    ]
+  },
+  {
+    "name": "indirect-scalar-auto-O2",
+    "mode": "ordinary",
+    "exit": 0,
+    "diagnostic": []
+  },
+  {
+    "name": "indirect-scalar-auto-O2",
+    "mode": "late",
+    "exit": 0,
+    "diagnostic": []
+  },
+  {
+    "name": "indirect-scalar-musttail-O2",
+    "mode": "ordinary",
+    "exit": 0,
+    "diagnostic": []
+  },
+  {
+    "name": "indirect-scalar-musttail-O2",
+    "mode": "late",
+    "exit": -6,
+    "diagnostic": [
+      "cannot guarantee tail call due to mismatched varargs",
+      "  %statepoint_token1 = musttail call token (i64, i32, ptr, i32, i32, ...) @llvm.experimental.gc.statepoint.p0(i64 2882400000, i32 0, ptr elementtype(i64 (i64, i64, ptr)) %fn, i32 3, i32 0, i64 %v, i64 %next, ptr %fn, i32 0, i32 0)",
+      "LLVM ERROR: Broken module found, compilation aborted!"
+    ]
+  },
+  {
+    "name": "indirect-generic-auto-O2",
+    "mode": "ordinary",
+    "exit": 0,
+    "diagnostic": []
+  },
+  {
+    "name": "indirect-generic-auto-O2",
+    "mode": "late",
+    "exit": 0,
+    "diagnostic": []
+  },
+  {
+    "name": "indirect-generic-musttail-O2",
+    "mode": "ordinary",
+    "exit": 0,
+    "diagnostic": []
+  },
+  {
+    "name": "indirect-generic-musttail-O2",
+    "mode": "late",
+    "exit": -6,
+    "diagnostic": [
+      "cannot guarantee tail call due to mismatched varargs",
+      "  %statepoint_token1 = musttail call token (i64, i32, ptr, i32, i32, ...) @llvm.experimental.gc.statepoint.p0(i64 2882400000, i32 0, ptr elementtype(ptr addrspace(1) (ptr addrspace(1), i64, ptr)) %fn, i32 3, i32 0, ptr addrspace(1) %v.relocated, i64 %next, ptr %fn, i32 0, i32 0) [ \"gc-live\"(ptr addrspace(1) %v.relocated) ]",
+      "LLVM ERROR: Broken module found, compilation aborted!"
+    ]
+  },
+  {
+    "name": "self-scalar-non-tail-O2",
+    "mode": "ordinary",
+    "exit": 0,
+    "diagnostic": []
+  },
+  {
+    "name": "self-scalar-non-tail-O2",
+    "mode": "late",
+    "exit": 0,
+    "diagnostic": []
+  },
+  {
+    "name": "self-generic-non-tail-O2",
+    "mode": "ordinary",
+    "exit": 0,
+    "diagnostic": []
+  },
+  {
+    "name": "self-generic-non-tail-O2",
+    "mode": "late",
+    "exit": 0,
+    "diagnostic": []
+  },
+  {
+    "name": "self-generic-musttail-verify-only",
+    "mode": "ordinary",
+    "exit": 0,
+    "diagnostic": []
+  },
+  {
+    "name": "self-generic-musttail-verify-only",
+    "mode": "late",
+    "exit": -6,
+    "diagnostic": [
+      "cannot guarantee tail call due to mismatched varargs",
+      "  %statepoint_token1 = musttail call token (i64, i32, ptr, i32, i32, ...) @llvm.experimental.gc.statepoint.p0(i64 2882400000, i32 0, ptr elementtype(ptr addrspace(1) (ptr addrspace(1), i64)) @worker, i32 2, i32 0, ptr addrspace(1) %v.relocated, i64 %next, i32 0, i32 0) [ \"gc-live\"(ptr addrspace(1) %v.relocated) ]",
+      "LLVM ERROR: Broken module found, compilation aborted!"
+    ]
+  }
+]
