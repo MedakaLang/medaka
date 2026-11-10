@@ -54,7 +54,9 @@ import backend.wasm_emit.{emitProgramGaps, makeWasmEmitInput}
 -- lint-disable-next-line rule-unused-import
 import backend.emit_plan.{buildEmitPlan}
 
-import entries.entry_support.{driveModules, passConfigOfEnv, programOfRun}
+import entries.entry_support.{
+  driveModules, wholeProgramConfigOfEnv, programOfRun
+}
 import driver.emit_diagnostics.{refuseSymbolDefects}
 import types.tc_mark.{constrainedSigNames}
 
@@ -89,7 +91,7 @@ runEmit inputs runtimeDecls coreDecls modules =
       ++ constrainedSigNames allDecls
   let input =
     makeWasmEmitInput RawUnchecked (runtimeDomain (externDecls runtimeDecls)) []
-  let config = passConfigOfEnv ()
+  let config = wholeProgramConfigOfEnv ()
   let cp =
     programOfRun
       (lowerProgramEmitConfigured
