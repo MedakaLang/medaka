@@ -71,6 +71,14 @@ inputs:
       'build'. The default is cold; seed-health must use the default.
     required: false
     default: 'false'
+  package-artifact:
+    description: >-
+      'produce' downloads the shard package set once and uploads it within this
+      workflow run. 'consume' restores those downloads before normal apt
+      installation. Empty uses the package mirror directly. Package versions
+      are still selected by apt, and compiler toolchain provenance is checked.
+    required: false
+    default: ''
   artifact-name:
     description: >-
       Name of the artifact `binary: artifact` downloads. Must match the name
@@ -93,6 +101,13 @@ inputs:
 runs:
   using: 'composite'
   steps:
+    - name: Download shared package archives
+      if: inputs.package-artifact == 'consume'
+      uses: actions/download-artifact@v4
+      with:
+        name: medaka-toolchain-packages
+        path: ${{ runner.temp }}/medaka-apt
+
     - name: Install toolchain
       shell: bash
       run: |
@@ -102,8 +117,19 @@ runs:
         if [ "${{ inputs.sqlite }}" = "true" ]; then pkgs="$pkgs sqlite3"; fi
         if [ "${{ inputs.valgrind }}" = "true" ]; then pkgs="$pkgs valgrind"; fi
         sudo apt-get update -qq
+        apt_cache="$RUNNER_TEMP/medaka-apt"
+        mkdir -p "$apt_cache"
+        cache_args=(-o "Dir::Cache::archives=$apt_cache" -o APT::Keep-Downloaded-Packages=true)
+        if [ "${{ inputs.package-artifact }}" = "produce" ]; then
+          # Missing packages and their dependencies come from the same signed
+          # indexes apt uses during installation. Consumers retain apt's normal
+          # version selection and download any archive absent from this bundle.
+          # shellcheck disable=SC2086
+          sudo apt-get "${cache_args[@]}" --no-install-recommends --download-only install -y $pkgs sqlite3 valgrind
+          printf '%s\n' "${ImageOS:-unknown}" "${ImageVersion:-unknown}" > "$apt_cache/runner-image.txt"
+        fi
         # shellcheck disable=SC2086
-        sudo apt-get install -y $pkgs
+        sudo apt-get "${cache_args[@]}" --no-install-recommends install -y $pkgs
         export PATH="/usr/lib/llvm-21/bin:$PATH"
         export CC=/usr/lib/llvm-21/bin/clang
         export MEDAKA_LLVM_BINDIR=/usr/lib/llvm-21/bin
@@ -115,6 +141,18 @@ runs:
         echo "$MEDAKA_LLVM_BINDIR" >> "$GITHUB_PATH"
         echo "CC=$CC" >> "$GITHUB_ENV"
         echo "MEDAKA_LLVM_BINDIR=$MEDAKA_LLVM_BINDIR" >> "$GITHUB_ENV"
+
+    - name: Share package archives with this run's consumers
+      if: inputs.package-artifact == 'produce'
+      uses: actions/upload-artifact@v4
+      with:
+        name: medaka-toolchain-packages
+        path: |
+          ${{ runner.temp }}/medaka-apt/*.deb
+          ${{ runner.temp }}/medaka-apt/runner-image.txt
+        compression-level: 0
+        retention-days: 1
+        if-no-files-found: error
 
     - name: Set up Node.js ${{ inputs.wasm-node-version }} (wasm arm)
       if: inputs.wasm == 'true'

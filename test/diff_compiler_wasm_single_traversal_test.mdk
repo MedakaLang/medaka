@@ -9,7 +9,7 @@ import test_process.{
 import fs.{mkdirAll}
 import io.{runVerb}
 import string.{
-  contains, startsWith, lines, join, stripPrefix, split, replaceOnce
+  contains, startsWith, endsWith, lines, join, stripPrefix, split, replaceOnce
 }
 
 data ValueCase = ValueCase String String String
@@ -250,15 +250,31 @@ execVehicleJudge dir =
 
 buildEntry : String -> String -> <IO, Exec> Expectation
 buildEntry dir name =
-  expectSpawnOk
-    "env"
-    (strictArgs (medakaBin ()) [
-      "build",
-      "--allow-internal",
-      underRoot ("compiler/entries/" ++ name ++ ".mdk"),
-      "-o",
-      "\{dir}/\{name}",
-    ])
+  if getEnv "ORACLE_MULTICALL_PROVIDED"
+    == Some "1" then match filter (endsWith ("/" ++ name)) sharedEntries
+    [path] => expectSpawnOk "cp" [underRoot path, "\{dir}/\{name}"]
+    _ => fail ("no shared entry registered for " ++ name)
+  else
+    expectSpawnOk
+      "env"
+      (strictArgs (medakaBin ()) [
+        "build",
+        "--allow-internal",
+        underRoot ("compiler/entries/" ++ name ++ ".mdk"),
+        "-o",
+        "\{dir}/\{name}",
+      ])
+
+-- CI supplies these from the same checkout's oracle artifact. A missing
+-- supplied entry fails the copy; local runs without that contract build it.
+sharedEntries : List String
+sharedEntries = [
+  "test/bin/wasm_emit_main",
+  "test/bin/wasm_emit_typed_main",
+  "test/bin/wasm_emit_modules_main",
+  "test/bin/playground_main",
+  "test/bin/llvm_emit_typed_main",
+]
 
 entryArgs : String -> String -> <IO> List String
 entryArgs route source =

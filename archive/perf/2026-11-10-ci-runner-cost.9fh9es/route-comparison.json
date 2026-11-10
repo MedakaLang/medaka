@@ -1,0 +1,1370 @@
+[
+  {
+    "name": "wasm_emit_main",
+    "args": [],
+    "exit": 0,
+    "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "stderr_sha256": "e834695ade38aaec12386ea0d5712fd1a83480ff35086772e4c4aafc0d0d755f"
+  },
+  {
+    "name": "wasm_emit_main",
+    "args": [
+      "/nonexistent/medaka-ci-probe.mdk"
+    ],
+    "exit": 0,
+    "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "stderr_sha256": "7833838098dff21a62433384c486ade9ca1da78ee9f7995fa051640e4a6db5e4"
+  },
+  {
+    "name": "wasm_emit_main",
+    "args": [
+      "/root/.codex/worktrees/41eb/medaka/test/wasm/fixtures/adt_enum_nullary.mdk"
+    ],
+    "exit": 0,
+    "stdout_sha256": "98d1d18f340b069f61812ab482bfb0f9f3fa8a29ca7e8bc021b54f2338e5d02a",
+    "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  {
+    "name": "wasm_emit_main",
+    "args": [
+      "/root/.codex/worktrees/41eb/medaka/test/wasm/fixtures/adt_option_none.mdk"
+    ],
+    "exit": 0,
+    "stdout_sha256": "c44c3d7a23ac7c0f4a740a26dfe6787f42016cd064d43e5bf3918695a59e4e25",
+    "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  {
+    "name": "wasm_emit_main",
+    "args": [
+      "/root/.codex/worktrees/41eb/medaka/test/wasm/fixtures/arith_div_mod.mdk"
+    ],
+    "exit": 0,
+    "stdout_sha256": "a40f35f94ff2f5414445a21c2a496c864a7482445dced28d6a9600da161ad3c5",
+    "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  {
+    "name": "wasm_emit_main",
+    "args": [
+      "/root/.codex/worktrees/41eb/medaka/test/wasm/fixtures/arith_int63_div_intmin.mdk"
+    ],
+    "exit": 0,
+    "stdout_sha256": "8c0b337933086d8fc0b36503ed7e23899c7b3dd6691e6d2fbd426110a660f778",
+    "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  {
+    "name": "wasm_emit_main",
+    "args": [
+      "/root/.codex/worktrees/41eb/medaka/test/wasm/fixtures/arith_int63_mul_overflow_scalar.mdk"
+    ],
+    "exit": 0,
+    "stdout_sha256": "d15923512beaffdf9769dfdfbdaf861538b0170d6daadd08b259debeeb41100f",
+    "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  {
+    "name": "wasm_emit_main",
+    "args": [
+      "/root/.codex/worktrees/41eb/medaka/test/wasm/fixtures/bool_and.mdk"
+    ],
+    "exit": 0,
+    "stdout_sha256": "71fe495e758b80775bbfdf480681c56ba6f981b391f8c5ce967411c218a70805",
+    "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  {
+    "name": "wasm_emit_main",
+    "args": [
+      "/root/.codex/worktrees/41eb/medaka/test/wasm/fixtures/clos_multiclause_fib.mdk"
+    ],
+    "exit": 0,
+    "stdout_sha256": "4eb26b12a88ba9b54cc775a188ffb4ff38fc58f6f0f17aa2a76a457adaca6f67",
+    "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  {
+    "name": "wasm_emit_main",
+    "args": [
+      "/root/.codex/worktrees/41eb/medaka/test/wasm/fixtures/clos_returned_curry.mdk"
+    ],
+    "exit": 0,
+    "stdout_sha256": "f192c6bd9a798508ec515ec5ef1e7a132e554f191cf4921f9641cb3fcffcff77",
+    "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  {
+    "name": "wasm_emit_main",
+    "args": [
+      "/root/.codex/worktrees/41eb/medaka/test/wasm/fixtures/fn_gcd.mdk"
+    ],
+    "exit": 0,
+    "stdout_sha256": "10f402324b000dc01be790d8592af11aec1113cb5144a5429bf5ece2512b7e80",
+    "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  {
+    "name": "wasm_emit_main",
+    "args": [
+      "/root/.codex/worktrees/41eb/medaka/test/wasm/fixtures/guard_single_clause.mdk"
+    ],
+    "exit": 0,
+    "stdout_sha256": "7ff00a09fb40f3f9a3b2b0b3d667b66bc394703da7bb85de47a8e7f935056f98",
+    "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  {
+    "name": "wasm_emit_main",
+    "args": [
+      "/root/.codex/worktrees/41eb/medaka/test/wasm/fixtures/match_bool_decision.mdk"
+    ],
+    "exit": 0,
+    "stdout_sha256": "d94cb2f4e4cee45866bcfc953285bdaa66051c0b4cbf5c387667bb39849ca3f2",
+    "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  {
+    "name": "wasm_emit_main",
+    "args": [
+      "/root/.codex/worktrees/41eb/medaka/test/wasm/fixtures/polynum_div_float.mdk"
+    ],
+    "exit": 0,
+    "stdout_sha256": "01663d4f1d723bcc7666016679cccae63611e0f1e43f329a118f05dd6f8eaea6",
+    "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  {
+    "name": "wasm_emit_main",
+    "args": [
+      "/root/.codex/worktrees/41eb/medaka/test/wasm/fixtures/polynum_mod_float_large.mdk"
+    ],
+    "exit": 0,
+    "stdout_sha256": "bec7f4297146139b13819a7deb8b73ff659f418d125ca8a287b5b6d20e2532ef",
+    "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  {
+    "name": "wasm_emit_main",
+    "args": [
+      "/root/.codex/worktrees/41eb/medaka/test/wasm/fixtures/polynum_sq_sig_float.mdk"
+    ],
+    "exit": 0,
+    "stdout_sha256": "375e5dd5e83fe9895882c976f279173b85ffa3a63afb368d4725029db49d1204",
+    "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  {
+    "name": "wasm_emit_main",
+    "args": [
+      "/root/.codex/worktrees/41eb/medaka/test/wasm/fixtures/stagea_extern_probe.mdk"
+    ],
+    "exit": 0,
+    "stdout_sha256": "02a678c0f64784f65ecfe3472950503c951616cf5d1a8c6a6c349607f09e4249",
+    "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  {
+    "name": "wasm_emit_main",
+    "args": [
+      "/root/.codex/worktrees/41eb/medaka/test/wasm/fixtures/str_length_cp.mdk"
+    ],
+    "exit": 0,
+    "stdout_sha256": "32aa73646115b4781f9c7981d2183d324d217c2ed6d09fda9eea1532024c9a1f",
+    "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  {
+    "name": "wasm_emit_main",
+    "args": [
+      "/root/.codex/worktrees/41eb/medaka/test/wasm/fixtures/w10_array_copy.mdk"
+    ],
+    "exit": 0,
+    "stdout_sha256": "48a377d51980b97603f6560b539a0631d811ff02539c80ddcdad07ebb867883f",
+    "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  {
+    "name": "wasm_emit_main",
+    "args": [
+      "/root/.codex/worktrees/41eb/medaka/test/wasm/fixtures/w10_array_make_with.mdk"
+    ],
+    "exit": 0,
+    "stdout_sha256": "0da0dc40aa58f7bdec93743c3f947398340f81d60b3b6cbc3033e62dc409eb3a",
+    "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  {
+    "name": "wasm_emit_main",
+    "args": [
+      "/root/.codex/worktrees/41eb/medaka/test/wasm/fixtures/w11_char_from_code_pointfree.mdk"
+    ],
+    "exit": 0,
+    "stdout_sha256": "135073b84e8e5e3f3eef6df8cda068ad56ed6edab2952536232e55419cd1bf8f",
+    "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  {
+    "name": "wasm_emit_main",
+    "args": [
+      "/root/.codex/worktrees/41eb/medaka/test/wasm/fixtures/w11_let_tuple_destructure.mdk"
+    ],
+    "exit": 0,
+    "stdout_sha256": "1f67cffc634bbe0461f18acd2b3b31a9dc7e0a9d1a020162e8ebc630554aaa6d",
+    "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  {
+    "name": "wasm_emit_main",
+    "args": [
+      "/root/.codex/worktrees/41eb/medaka/test/wasm/fixtures/w11_str_roundtrip_euro.mdk"
+    ],
+    "exit": 0,
+    "stdout_sha256": "72caa1d56f147a09a12264388348c987f9925667f55f84f4efcb02833202eed1",
+    "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  {
+    "name": "wasm_emit_main",
+    "args": [
+      "/root/.codex/worktrees/41eb/medaka/test/wasm/fixtures/w11b_char_is_space.mdk"
+    ],
+    "exit": 0,
+    "stdout_sha256": "4f55d0a58df62356c851dd548c759ea5a009da0c6041b07cd1a996cc46f020c6",
+    "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  {
+    "name": "wasm_emit_main",
+    "args": [
+      "/root/.codex/worktrees/41eb/medaka/test/wasm/fixtures/w6_string_lit_switch.mdk"
+    ],
+    "exit": 0,
+    "stdout_sha256": "9535640b027b5c2c3f626bda372156422ba6e21b520bc3b3e19fed50b1eac6db",
+    "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  {
+    "name": "wasm_emit_main",
+    "args": [
+      "/root/.codex/worktrees/41eb/medaka/test/wasm/fixtures/w7_record_access.mdk"
+    ],
+    "exit": 0,
+    "stdout_sha256": "87c6de25a28f65dbd3399bd049e2365c9bb1361a25a9288ba2a8774f6ca03f77",
+    "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  {
+    "name": "wasm_emit_main",
+    "args": [
+      "/root/.codex/worktrees/41eb/medaka/test/wasm/fixtures/w8_char_to_str.mdk"
+    ],
+    "exit": 0,
+    "stdout_sha256": "df0dc1e6174d1f57ec0eb9c105ac7e2f63608fc2b086f3a5d7baa7a92696bfe7",
+    "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  {
+    "name": "wasm_emit_main",
+    "args": [
+      "/root/.codex/worktrees/41eb/medaka/test/wasm/fixtures/w8_hash_string.mdk"
+    ],
+    "exit": 0,
+    "stdout_sha256": "23d30ebb5260e6fe6c25d2c5c5b7f82c3855e5a4a8b3dba7cd26ea5132bd91ed",
+    "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  {
+    "name": "wasm_emit_main",
+    "args": [
+      "/root/.codex/worktrees/41eb/medaka/test/wasm/fixtures/w8_str_concat.mdk"
+    ],
+    "exit": 0,
+    "stdout_sha256": "8543ff83557d6ba13e9ae40e55255edb5bae22e457f9eb5a2e3bf02440b08f10",
+    "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  {
+    "name": "wasm_emit_main",
+    "args": [
+      "/root/.codex/worktrees/41eb/medaka/test/wasm/fixtures/w8_string_upper.mdk"
+    ],
+    "exit": 0,
+    "stdout_sha256": "eff0fa50060d98a0e198d859f50660ea63071aa230c71a87e00b12ef6871ebd4",
+    "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  {
+    "name": "wasm_emit_main",
+    "args": [
+      "/root/.codex/worktrees/41eb/medaka/test/wasm/fixtures/w8b_float_small_eform.mdk"
+    ],
+    "exit": 0,
+    "stdout_sha256": "c09a3ce13108fdc691473027b20e77ce90ac54377d649eded6cf75bd2fa8feae",
+    "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  {
+    "name": "wasm_emit_main",
+    "args": [
+      "/root/.codex/worktrees/41eb/medaka/test/wasm/fixtures/w8b_hash_float.mdk"
+    ],
+    "exit": 0,
+    "stdout_sha256": "7f541a30ff1f6c0d902763117c37226a9d15630f06c322c1dfcfda227844cb2b",
+    "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  {
+    "name": "wasm_emit_main",
+    "args": [
+      "/root/.codex/worktrees/41eb/medaka/test/wasm/fixtures/w8b_string_compare_gt.mdk"
+    ],
+    "exit": 0,
+    "stdout_sha256": "bcfaf633f771ddcc4beeadbfab3446b3d86eeeb1131de99bc07f042c55bff92a",
+    "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  {
+    "name": "wasm_emit_main",
+    "args": [
+      "/root/.codex/worktrees/41eb/medaka/test/wasm/fixtures/w8c_string_count_last_index.mdk"
+    ],
+    "exit": 0,
+    "stdout_sha256": "bfcda1777bde5244bff3efa9b04f528c4ab158c5fac106153b62e42fb913fa30",
+    "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  {
+    "name": "wasm_emit_main",
+    "args": [
+      "/root/.codex/worktrees/41eb/medaka/test/wasm/fixtures/w_deep_append.mdk"
+    ],
+    "exit": 0,
+    "stdout_sha256": "5fd39f08fb57a64cca77088ae2321392ea9997722abfffeba43c794e5e8b3416",
+    "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  {
+    "name": "wasm_emit_main",
+    "args": [
+      "/root/.codex/worktrees/41eb/medaka/test/wasm/fixtures/w_trmc_deep_cons.mdk"
+    ],
+    "exit": 0,
+    "stdout_sha256": "007894d5762fb8554c36e6c23506fe515e83c3c38a85464e600f4147225ec732",
+    "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  {
+    "name": "wasm_emit_main",
+    "args": [
+      "/root/.codex/worktrees/41eb/medaka/test/wasm/fixtures/wsqlite4_field_ctor_float.mdk"
+    ],
+    "exit": 0,
+    "stdout_sha256": "202f873a3a0aee34b7246301e2f546904ff645774c549159a25755834818082f",
+    "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  {
+    "name": "wasm_emit_typed_main",
+    "args": [],
+    "exit": 1,
+    "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "stderr_sha256": "7a96525f40fb8de96d57560ec53bceb52f4051a3e983c20ae1d280379b1f5fed"
+  },
+  {
+    "name": "wasm_emit_typed_main",
+    "args": [
+      "/nonexistent/medaka-ci-probe.mdk"
+    ],
+    "exit": 1,
+    "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "stderr_sha256": "7a96525f40fb8de96d57560ec53bceb52f4051a3e983c20ae1d280379b1f5fed"
+  },
+  {
+    "name": "wasm_emit_typed_main",
+    "args": [
+      "/root/.codex/worktrees/41eb/medaka/stdlib/runtime.mdk",
+      "/root/.codex/worktrees/41eb/medaka/test/wasm/fixtures_typed/disp_code_adt.mdk"
+    ],
+    "exit": 0,
+    "stdout_sha256": "a309a834109569c6ee58bc751f738c270dc5b53c4c27d63f35c3e87f11f8dfb0",
+    "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  {
+    "name": "wasm_emit_typed_main",
+    "args": [
+      "/root/.codex/worktrees/41eb/medaka/stdlib/runtime.mdk",
+      "/root/.codex/worktrees/41eb/medaka/test/wasm/fixtures_typed/disp_eq_adt.mdk"
+    ],
+    "exit": 0,
+    "stdout_sha256": "15c9c4cf510e57ecbca1aeec433111fc65ed8edd8d07d0fb77c1d51b80e9bd1e",
+    "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  {
+    "name": "wasm_emit_typed_main",
+    "args": [
+      "/root/.codex/worktrees/41eb/medaka/stdlib/runtime.mdk",
+      "/root/.codex/worktrees/41eb/medaka/test/wasm/fixtures_typed/disp_hof_shadows_method.mdk"
+    ],
+    "exit": 0,
+    "stdout_sha256": "9f450468b6663808f023c7bb1862e2d4a90fc9a4c3642de69b60ea60497285f4",
+    "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  {
+    "name": "wasm_emit_typed_main",
+    "args": [
+      "/root/.codex/worktrees/41eb/medaka/stdlib/runtime.mdk",
+      "/root/.codex/worktrees/41eb/medaka/test/wasm/fixtures_typed/disp_hof_value.mdk"
+    ],
+    "exit": 0,
+    "stdout_sha256": "1830c9ea13beac662d415645d19985be023332c3725737f612ecb4a3f91488b7",
+    "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  {
+    "name": "wasm_emit_typed_main",
+    "args": [
+      "/root/.codex/worktrees/41eb/medaka/stdlib/runtime.mdk",
+      "/root/.codex/worktrees/41eb/medaka/test/wasm/fixtures_typed/disp_multi_method.mdk"
+    ],
+    "exit": 0,
+    "stdout_sha256": "549359494a92c1eabf2b02b1d420f556379d9d678798c2d97908ef415d72769a",
+    "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  {
+    "name": "wasm_emit_typed_main",
+    "args": [
+      "/root/.codex/worktrees/41eb/medaka/stdlib/runtime.mdk",
+      "/root/.codex/worktrees/41eb/medaka/test/wasm/fixtures_typed/disp_num_combine.mdk"
+    ],
+    "exit": 0,
+    "stdout_sha256": "cc2c0c50986a51852c9cb651fe935e660d71797b37245fcc1c15f6b54d29cdab",
+    "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  {
+    "name": "wasm_emit_typed_main",
+    "args": [
+      "/root/.codex/worktrees/41eb/medaka/stdlib/runtime.mdk",
+      "/root/.codex/worktrees/41eb/medaka/test/wasm/fixtures_typed/disp_ord_ordering.mdk"
+    ],
+    "exit": 0,
+    "stdout_sha256": "813e5fbcb03d940ff5c43fdf8f4b8f2a124284dd7198affffe614f8b08f7c62d",
+    "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  {
+    "name": "wasm_emit_typed_main",
+    "args": [
+      "/root/.codex/worktrees/41eb/medaka/stdlib/runtime.mdk",
+      "/root/.codex/worktrees/41eb/medaka/test/wasm/fixtures_typed/disp_poly_eq.mdk"
+    ],
+    "exit": 0,
+    "stdout_sha256": "e08b5b868fda37656192efe66483bb775bb43d1f7cf7f529bfc0dbe98ed24d0f",
+    "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  {
+    "name": "wasm_emit_typed_main",
+    "args": [
+      "/root/.codex/worktrees/41eb/medaka/stdlib/runtime.mdk",
+      "/root/.codex/worktrees/41eb/medaka/test/wasm/fixtures_typed/inline_shared_binder_ids.mdk"
+    ],
+    "exit": 0,
+    "stdout_sha256": "de0c3117e1dd7f122381fbc95d817d9dea4d127eb58f97d4b4c87586d305aaed",
+    "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  {
+    "name": "wasm_emit_typed_main",
+    "args": [
+      "/root/.codex/worktrees/41eb/medaka/stdlib/runtime.mdk",
+      "/root/.codex/worktrees/41eb/medaka/test/wasm/fixtures_typed/record_update_shared_field.mdk"
+    ],
+    "exit": 0,
+    "stdout_sha256": "201f602379b2f15e92600996128cce0a066378f2169f5051523b0c1a0de51b76",
+    "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  {
+    "name": "wasm_emit_modules_main",
+    "args": [],
+    "exit": 1,
+    "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "stderr_sha256": "6193d5f22a23f65036150f281d0557e58f8fca24be355948e02e912dc0e8a849"
+  },
+  {
+    "name": "wasm_emit_modules_main",
+    "args": [
+      "/nonexistent/medaka-ci-probe.mdk"
+    ],
+    "exit": 1,
+    "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "stderr_sha256": "6193d5f22a23f65036150f281d0557e58f8fca24be355948e02e912dc0e8a849"
+  },
+  {
+    "name": "wasm_emit_modules_main",
+    "args": [
+      "/root/.codex/worktrees/41eb/medaka/stdlib/runtime.mdk",
+      "/root/.codex/worktrees/41eb/medaka/stdlib/core.mdk",
+      "/root/.codex/worktrees/41eb/medaka/test/wasm/fixtures_modules/c3_float_fold.mdk",
+      "/root/.codex/worktrees/41eb/medaka/test/wasm/fixtures_modules",
+      "/root/.codex/worktrees/41eb/medaka/stdlib"
+    ],
+    "exit": 0,
+    "stdout_sha256": "2d7341abdf1974218817b792571b396f4a873abdf400b231116c4e9e4844e418",
+    "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  {
+    "name": "wasm_emit_modules_main",
+    "args": [
+      "/root/.codex/worktrees/41eb/medaka/stdlib/runtime.mdk",
+      "/root/.codex/worktrees/41eb/medaka/stdlib/core.mdk",
+      "/root/.codex/worktrees/41eb/medaka/test/wasm/fixtures_modules/c3_float_let_literal.mdk",
+      "/root/.codex/worktrees/41eb/medaka/test/wasm/fixtures_modules",
+      "/root/.codex/worktrees/41eb/medaka/stdlib"
+    ],
+    "exit": 0,
+    "stdout_sha256": "0a13118366bd6420243ac18dd0c55dbe19ed9cf7cd1fe972c69219803c46a947",
+    "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  {
+    "name": "wasm_emit_modules_main",
+    "args": [
+      "/root/.codex/worktrees/41eb/medaka/stdlib/runtime.mdk",
+      "/root/.codex/worktrees/41eb/medaka/stdlib/core.mdk",
+      "/root/.codex/worktrees/41eb/medaka/test/wasm/fixtures_modules/c3_float_poly_hof.mdk",
+      "/root/.codex/worktrees/41eb/medaka/test/wasm/fixtures_modules",
+      "/root/.codex/worktrees/41eb/medaka/stdlib"
+    ],
+    "exit": 0,
+    "stdout_sha256": "36d73c13fa3a55236080b32d12d77b3674e1c39952e3d90c5e7085e23c51560a",
+    "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  {
+    "name": "wasm_emit_modules_main",
+    "args": [
+      "/root/.codex/worktrees/41eb/medaka/stdlib/runtime.mdk",
+      "/root/.codex/worktrees/41eb/medaka/stdlib/core.mdk",
+      "/root/.codex/worktrees/41eb/medaka/test/wasm/fixtures_modules/c3_float_tuple.mdk",
+      "/root/.codex/worktrees/41eb/medaka/test/wasm/fixtures_modules",
+      "/root/.codex/worktrees/41eb/medaka/stdlib"
+    ],
+    "exit": 0,
+    "stdout_sha256": "44e47b227f3ee1cb6fada75cd7f759982b3f10f988590069a9dff6cf9fa2bcff",
+    "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  {
+    "name": "wasm_emit_modules_main",
+    "args": [
+      "/root/.codex/worktrees/41eb/medaka/stdlib/runtime.mdk",
+      "/root/.codex/worktrees/41eb/medaka/stdlib/core.mdk",
+      "/root/.codex/worktrees/41eb/medaka/test/wasm/fixtures_modules/c4_float_main_bare.mdk",
+      "/root/.codex/worktrees/41eb/medaka/test/wasm/fixtures_modules",
+      "/root/.codex/worktrees/41eb/medaka/stdlib"
+    ],
+    "exit": 0,
+    "stdout_sha256": "23c0f830925962a19ad7a60d61360d1e9d39f6da929660549e8e5c99f12dfb65",
+    "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  {
+    "name": "wasm_emit_modules_main",
+    "args": [
+      "/root/.codex/worktrees/41eb/medaka/stdlib/runtime.mdk",
+      "/root/.codex/worktrees/41eb/medaka/stdlib/core.mdk",
+      "/root/.codex/worktrees/41eb/medaka/test/wasm/fixtures_modules/comp_list_main.mdk",
+      "/root/.codex/worktrees/41eb/medaka/test/wasm/fixtures_modules",
+      "/root/.codex/worktrees/41eb/medaka/stdlib"
+    ],
+    "exit": 0,
+    "stdout_sha256": "1fbd13756dd6f9e69344e8c32159f59726186a5cb2a6df9288e796fc5d4dea16",
+    "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  {
+    "name": "wasm_emit_modules_main",
+    "args": [
+      "/root/.codex/worktrees/41eb/medaka/stdlib/runtime.mdk",
+      "/root/.codex/worktrees/41eb/medaka/stdlib/core.mdk",
+      "/root/.codex/worktrees/41eb/medaka/test/wasm/fixtures_modules/comp_sig_tuple_main.mdk",
+      "/root/.codex/worktrees/41eb/medaka/test/wasm/fixtures_modules",
+      "/root/.codex/worktrees/41eb/medaka/stdlib"
+    ],
+    "exit": 0,
+    "stdout_sha256": "9b5a85f6f903bd85a308061c750d67b4f44c393df1cf22f6d91ccae57a184374",
+    "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  {
+    "name": "wasm_emit_modules_main",
+    "args": [
+      "/root/.codex/worktrees/41eb/medaka/stdlib/runtime.mdk",
+      "/root/.codex/worktrees/41eb/medaka/stdlib/core.mdk",
+      "/root/.codex/worktrees/41eb/medaka/test/wasm/fixtures_modules/comp_tuple_main.mdk",
+      "/root/.codex/worktrees/41eb/medaka/test/wasm/fixtures_modules",
+      "/root/.codex/worktrees/41eb/medaka/stdlib"
+    ],
+    "exit": 0,
+    "stdout_sha256": "b59fe47ec27436b9bc1df3474f48201d60f65e5f25e44f343ad9f9cf8ff1d9be",
+    "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  {
+    "name": "wasm_emit_modules_main",
+    "args": [
+      "/root/.codex/worktrees/41eb/medaka/stdlib/runtime.mdk",
+      "/root/.codex/worktrees/41eb/medaka/stdlib/core.mdk",
+      "/root/.codex/worktrees/41eb/medaka/test/wasm/fixtures_modules/eq_custom_dispatch.mdk",
+      "/root/.codex/worktrees/41eb/medaka/test/wasm/fixtures_modules",
+      "/root/.codex/worktrees/41eb/medaka/stdlib"
+    ],
+    "exit": 0,
+    "stdout_sha256": "5a99ef37d630367d05a1e0ab611c08a43ce6570121ffad1a9285151689884587",
+    "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  {
+    "name": "wasm_emit_modules_main",
+    "args": [
+      "/root/.codex/worktrees/41eb/medaka/stdlib/runtime.mdk",
+      "/root/.codex/worktrees/41eb/medaka/stdlib/core.mdk",
+      "/root/.codex/worktrees/41eb/medaka/test/wasm/fixtures_modules/fnctx_trmc_lambda_no_leak.mdk",
+      "/root/.codex/worktrees/41eb/medaka/test/wasm/fixtures_modules",
+      "/root/.codex/worktrees/41eb/medaka/stdlib"
+    ],
+    "exit": 0,
+    "stdout_sha256": "920e9b495806b0213ae950d99c7afd29e2abe4f4fafc29d8934ec3f77752d7c2",
+    "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  {
+    "name": "wasm_emit_modules_main",
+    "args": [
+      "/root/.codex/worktrees/41eb/medaka/stdlib/runtime.mdk",
+      "/root/.codex/worktrees/41eb/medaka/stdlib/core.mdk",
+      "/root/.codex/worktrees/41eb/medaka/test/wasm/fixtures_modules/physical_local_identity.mdk",
+      "/root/.codex/worktrees/41eb/medaka/test/wasm/fixtures_modules",
+      "/root/.codex/worktrees/41eb/medaka/stdlib"
+    ],
+    "exit": 0,
+    "stdout_sha256": "edddfa4bfb394563b9f220fd26d6d7d8bc2db0b2fac9e086be7d061b90c0a978",
+    "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  {
+    "name": "wasm_emit_modules_main",
+    "args": [
+      "/root/.codex/worktrees/41eb/medaka/stdlib/runtime.mdk",
+      "/root/.codex/worktrees/41eb/medaka/stdlib/core.mdk",
+      "/root/.codex/worktrees/41eb/medaka/test/wasm/fixtures_modules/rp_compare.mdk",
+      "/root/.codex/worktrees/41eb/medaka/test/wasm/fixtures_modules",
+      "/root/.codex/worktrees/41eb/medaka/stdlib"
+    ],
+    "exit": 0,
+    "stdout_sha256": "1314f4fa0681428b53ed68b4a5cf738d93add3b55cdea94e59b1f5a9d51e16e5",
+    "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  {
+    "name": "wasm_emit_modules_main",
+    "args": [
+      "/root/.codex/worktrees/41eb/medaka/stdlib/runtime.mdk",
+      "/root/.codex/worktrees/41eb/medaka/stdlib/core.mdk",
+      "/root/.codex/worktrees/41eb/medaka/test/wasm/fixtures_modules/rp_default_foldmap_user.mdk",
+      "/root/.codex/worktrees/41eb/medaka/test/wasm/fixtures_modules",
+      "/root/.codex/worktrees/41eb/medaka/stdlib"
+    ],
+    "exit": 0,
+    "stdout_sha256": "f69c01480fd8af52e48ee8db8e947593d8a430ffbc348f4f8932cac088bff682",
+    "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  {
+    "name": "wasm_emit_modules_main",
+    "args": [
+      "/root/.codex/worktrees/41eb/medaka/stdlib/runtime.mdk",
+      "/root/.codex/worktrees/41eb/medaka/stdlib/core.mdk",
+      "/root/.codex/worktrees/41eb/medaka/test/wasm/fixtures_modules/rp_eq_int.mdk",
+      "/root/.codex/worktrees/41eb/medaka/test/wasm/fixtures_modules",
+      "/root/.codex/worktrees/41eb/medaka/stdlib"
+    ],
+    "exit": 0,
+    "stdout_sha256": "75fc5af3ee44f4ab6e3ad86aa2822da36369b82885b015ec734b1e2a66aa8e38",
+    "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  {
+    "name": "wasm_emit_modules_main",
+    "args": [
+      "/root/.codex/worktrees/41eb/medaka/stdlib/runtime.mdk",
+      "/root/.codex/worktrees/41eb/medaka/stdlib/core.mdk",
+      "/root/.codex/worktrees/41eb/medaka/test/wasm/fixtures_modules/rp_filter_list.mdk",
+      "/root/.codex/worktrees/41eb/medaka/test/wasm/fixtures_modules",
+      "/root/.codex/worktrees/41eb/medaka/stdlib"
+    ],
+    "exit": 0,
+    "stdout_sha256": "5625f3475c1096b270c5f49f62451615968654420963ced362c16c4c44340338",
+    "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  {
+    "name": "wasm_emit_modules_main",
+    "args": [
+      "/root/.codex/worktrees/41eb/medaka/stdlib/runtime.mdk",
+      "/root/.codex/worktrees/41eb/medaka/stdlib/core.mdk",
+      "/root/.codex/worktrees/41eb/medaka/test/wasm/fixtures_modules/rp_fold_list.mdk",
+      "/root/.codex/worktrees/41eb/medaka/test/wasm/fixtures_modules",
+      "/root/.codex/worktrees/41eb/medaka/stdlib"
+    ],
+    "exit": 0,
+    "stdout_sha256": "945dea85215b9bc4f628c7d91fcebe3fdb4feb50438b485193b30bcf82acf20f",
+    "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  {
+    "name": "wasm_emit_modules_main",
+    "args": [
+      "/root/.codex/worktrees/41eb/medaka/stdlib/runtime.mdk",
+      "/root/.codex/worktrees/41eb/medaka/stdlib/core.mdk",
+      "/root/.codex/worktrees/41eb/medaka/test/wasm/fixtures_modules/rp_foldmap_list.mdk",
+      "/root/.codex/worktrees/41eb/medaka/test/wasm/fixtures_modules",
+      "/root/.codex/worktrees/41eb/medaka/stdlib"
+    ],
+    "exit": 0,
+    "stdout_sha256": "78cc262c75400821327d0bc48cdf6b200b2ffbb3cf471e02d24146adb9995f00",
+    "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  {
+    "name": "wasm_emit_modules_main",
+    "args": [
+      "/root/.codex/worktrees/41eb/medaka/stdlib/runtime.mdk",
+      "/root/.codex/worktrees/41eb/medaka/stdlib/core.mdk",
+      "/root/.codex/worktrees/41eb/medaka/test/wasm/fixtures_modules/rp_int_arith.mdk",
+      "/root/.codex/worktrees/41eb/medaka/test/wasm/fixtures_modules",
+      "/root/.codex/worktrees/41eb/medaka/stdlib"
+    ],
+    "exit": 0,
+    "stdout_sha256": "52b61435a51bf38e943107a21346299cf7c8546aa363e5c3cfa5f6d70512acc9",
+    "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  {
+    "name": "wasm_emit_modules_main",
+    "args": [
+      "/root/.codex/worktrees/41eb/medaka/stdlib/runtime.mdk",
+      "/root/.codex/worktrees/41eb/medaka/stdlib/core.mdk",
+      "/root/.codex/worktrees/41eb/medaka/test/wasm/fixtures_modules/rp_length_list.mdk",
+      "/root/.codex/worktrees/41eb/medaka/test/wasm/fixtures_modules",
+      "/root/.codex/worktrees/41eb/medaka/stdlib"
+    ],
+    "exit": 0,
+    "stdout_sha256": "a632efa1cf449f890d6e4c8e2783c9cb2c1025e5acd9fcee95a4fb7edbe013ed",
+    "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  {
+    "name": "wasm_emit_modules_main",
+    "args": [
+      "/root/.codex/worktrees/41eb/medaka/stdlib/runtime.mdk",
+      "/root/.codex/worktrees/41eb/medaka/stdlib/core.mdk",
+      "/root/.codex/worktrees/41eb/medaka/test/wasm/fixtures_modules/rp_println.mdk",
+      "/root/.codex/worktrees/41eb/medaka/test/wasm/fixtures_modules",
+      "/root/.codex/worktrees/41eb/medaka/stdlib"
+    ],
+    "exit": 0,
+    "stdout_sha256": "2bb048915f072da07097be26cde7bf3c9270f6856ac4a2de1f1b3e84e4d589ae",
+    "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  {
+    "name": "wasm_emit_modules_main",
+    "args": [
+      "/root/.codex/worktrees/41eb/medaka/stdlib/runtime.mdk",
+      "/root/.codex/worktrees/41eb/medaka/stdlib/core.mdk",
+      "/root/.codex/worktrees/41eb/medaka/test/wasm/fixtures_modules/rp_sum_list.mdk",
+      "/root/.codex/worktrees/41eb/medaka/test/wasm/fixtures_modules",
+      "/root/.codex/worktrees/41eb/medaka/stdlib"
+    ],
+    "exit": 0,
+    "stdout_sha256": "14e0b1fadfe19fab7e6eab86dd2aeec5ec789cedfa9dab26db93c366dc10e983",
+    "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  {
+    "name": "wasm_emit_modules_main",
+    "args": [
+      "/root/.codex/worktrees/41eb/medaka/stdlib/runtime.mdk",
+      "/root/.codex/worktrees/41eb/medaka/stdlib/core.mdk",
+      "/root/.codex/worktrees/41eb/medaka/test/wasm/fixtures_modules/tail_sites.mdk",
+      "/root/.codex/worktrees/41eb/medaka/test/wasm/fixtures_modules",
+      "/root/.codex/worktrees/41eb/medaka/stdlib"
+    ],
+    "exit": 0,
+    "stdout_sha256": "f577a267b81bf55e875d20a891aba0fee0b1d44b33752c1e3d43d354197363f6",
+    "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  {
+    "name": "wasm_emit_modules_main",
+    "args": [
+      "/root/.codex/worktrees/41eb/medaka/stdlib/runtime.mdk",
+      "/root/.codex/worktrees/41eb/medaka/stdlib/core.mdk",
+      "/root/.codex/worktrees/41eb/medaka/test/wasm/fixtures_modules/tmc_group_reentry_hof.mdk",
+      "/root/.codex/worktrees/41eb/medaka/test/wasm/fixtures_modules",
+      "/root/.codex/worktrees/41eb/medaka/stdlib"
+    ],
+    "exit": 0,
+    "stdout_sha256": "3b2a0de2982c44f67e7a5c8dfedc462b98c8651393dfdf7392c7247152e2b1c8",
+    "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  {
+    "name": "wasm_emit_modules_main",
+    "args": [
+      "/root/.codex/worktrees/41eb/medaka/stdlib/runtime.mdk",
+      "/root/.codex/worktrees/41eb/medaka/stdlib/core.mdk",
+      "/root/.codex/worktrees/41eb/medaka/test/wasm/fixtures_modules/tmc_group_reentry_nested.mdk",
+      "/root/.codex/worktrees/41eb/medaka/test/wasm/fixtures_modules",
+      "/root/.codex/worktrees/41eb/medaka/stdlib"
+    ],
+    "exit": 0,
+    "stdout_sha256": "5bd9795b16ee77281c9bdac9b3cfcf9e5a96a3787725cc0015feec762823699e",
+    "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  {
+    "name": "wasm_emit_modules_main",
+    "args": [
+      "/root/.codex/worktrees/41eb/medaka/stdlib/runtime.mdk",
+      "/root/.codex/worktrees/41eb/medaka/stdlib/core.mdk",
+      "/root/.codex/worktrees/41eb/medaka/test/wasm/fixtures_modules/w12_do_capture_record.mdk",
+      "/root/.codex/worktrees/41eb/medaka/test/wasm/fixtures_modules",
+      "/root/.codex/worktrees/41eb/medaka/stdlib"
+    ],
+    "exit": 0,
+    "stdout_sha256": "7f4dd1085ddd6a21f7f80ba031eb730ae6c1064746be360a87d5c004463e14f6",
+    "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  {
+    "name": "wasm_emit_modules_main",
+    "args": [
+      "/root/.codex/worktrees/41eb/medaka/stdlib/runtime.mdk",
+      "/root/.codex/worktrees/41eb/medaka/stdlib/core.mdk",
+      "/root/.codex/worktrees/41eb/medaka/test/wasm/fixtures_modules/w12_do_capture_tuple.mdk",
+      "/root/.codex/worktrees/41eb/medaka/test/wasm/fixtures_modules",
+      "/root/.codex/worktrees/41eb/medaka/stdlib"
+    ],
+    "exit": 0,
+    "stdout_sha256": "aace874f43cc24748965140f447eda4893a53b9b167556726dbe203e640beb4e",
+    "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  {
+    "name": "wasm_emit_modules_main",
+    "args": [
+      "/root/.codex/worktrees/41eb/medaka/stdlib/runtime.mdk",
+      "/root/.codex/worktrees/41eb/medaka/stdlib/core.mdk",
+      "/root/.codex/worktrees/41eb/medaka/test/wasm/fixtures_modules/w12_do_triple_first.mdk",
+      "/root/.codex/worktrees/41eb/medaka/test/wasm/fixtures_modules",
+      "/root/.codex/worktrees/41eb/medaka/stdlib"
+    ],
+    "exit": 0,
+    "stdout_sha256": "dd630aeacb57f37af4c4d9787c92a63ab3b5da235d73b217a39e2abfd68d532e",
+    "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  {
+    "name": "wasm_emit_modules_main",
+    "args": [
+      "/root/.codex/worktrees/41eb/medaka/stdlib/runtime.mdk",
+      "/root/.codex/worktrees/41eb/medaka/stdlib/core.mdk",
+      "/root/.codex/worktrees/41eb/medaka/test/wasm/fixtures_modules/w12_where_capture.mdk",
+      "/root/.codex/worktrees/41eb/medaka/test/wasm/fixtures_modules",
+      "/root/.codex/worktrees/41eb/medaka/stdlib"
+    ],
+    "exit": 0,
+    "stdout_sha256": "e2f976f4cdaa482d0bd1ce67df8a7b3a42321a2cd84190ca7c12f164803bf287",
+    "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  {
+    "name": "wasm_emit_modules_main",
+    "args": [
+      "/root/.codex/worktrees/41eb/medaka/stdlib/runtime.mdk",
+      "/root/.codex/worktrees/41eb/medaka/stdlib/core.mdk",
+      "/root/.codex/worktrees/41eb/medaka/test/wasm/fixtures_modules/w13_lg_capture_free_tailrec.mdk",
+      "/root/.codex/worktrees/41eb/medaka/test/wasm/fixtures_modules",
+      "/root/.codex/worktrees/41eb/medaka/stdlib"
+    ],
+    "exit": 0,
+    "stdout_sha256": "7208b0141464e5365a176967a6f4bf677a121a91b2c26910521281faf975d322",
+    "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  {
+    "name": "wasm_emit_modules_main",
+    "args": [
+      "/root/.codex/worktrees/41eb/medaka/stdlib/runtime.mdk",
+      "/root/.codex/worktrees/41eb/medaka/stdlib/core.mdk",
+      "/root/.codex/worktrees/41eb/medaka/test/wasm/fixtures_modules/w371_polynum_div_zero.mdk",
+      "/root/.codex/worktrees/41eb/medaka/test/wasm/fixtures_modules",
+      "/root/.codex/worktrees/41eb/medaka/stdlib"
+    ],
+    "exit": 0,
+    "stdout_sha256": "ebf1634e2df9006fd4c976dc7a666891e6e9703947484ffb561cab52f73289ef",
+    "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  {
+    "name": "wasm_emit_modules_main",
+    "args": [
+      "/root/.codex/worktrees/41eb/medaka/stdlib/runtime.mdk",
+      "/root/.codex/worktrees/41eb/medaka/stdlib/core.mdk",
+      "/root/.codex/worktrees/41eb/medaka/test/wasm/fixtures_modules/w371_polynum_mod_zero.mdk",
+      "/root/.codex/worktrees/41eb/medaka/test/wasm/fixtures_modules",
+      "/root/.codex/worktrees/41eb/medaka/stdlib"
+    ],
+    "exit": 0,
+    "stdout_sha256": "b2ddcbc7fb8c626da15ee6f36f00151823fcd989c9c310d07990c7a2c7a32889",
+    "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  {
+    "name": "wasm_emit_modules_main",
+    "args": [
+      "/root/.codex/worktrees/41eb/medaka/stdlib/runtime.mdk",
+      "/root/.codex/worktrees/41eb/medaka/stdlib/core.mdk",
+      "/root/.codex/worktrees/41eb/medaka/test/wasm/fixtures_modules/w7_array_index.mdk",
+      "/root/.codex/worktrees/41eb/medaka/test/wasm/fixtures_modules",
+      "/root/.codex/worktrees/41eb/medaka/stdlib"
+    ],
+    "exit": 0,
+    "stdout_sha256": "f2921dbf145d81e84246ef393272fb1f0d8cf1a1f3b9f48aa1376536079f1c7a",
+    "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  {
+    "name": "wasm_emit_modules_main",
+    "args": [
+      "/root/.codex/worktrees/41eb/medaka/stdlib/runtime.mdk",
+      "/root/.codex/worktrees/41eb/medaka/stdlib/core.mdk",
+      "/root/.codex/worktrees/41eb/medaka/test/wasm/fixtures_modules/w7_array_oob.mdk",
+      "/root/.codex/worktrees/41eb/medaka/test/wasm/fixtures_modules",
+      "/root/.codex/worktrees/41eb/medaka/stdlib"
+    ],
+    "exit": 0,
+    "stdout_sha256": "cdc303aeaf070160f2855415c94eaec1686db262d03c19233458b8f14e4d00c5",
+    "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  {
+    "name": "wasm_emit_modules_main",
+    "args": [
+      "/root/.codex/worktrees/41eb/medaka/stdlib/runtime.mdk",
+      "/root/.codex/worktrees/41eb/medaka/stdlib/core.mdk",
+      "/root/.codex/worktrees/41eb/medaka/test/wasm/fixtures_modules/w7_array_slice.mdk",
+      "/root/.codex/worktrees/41eb/medaka/test/wasm/fixtures_modules",
+      "/root/.codex/worktrees/41eb/medaka/stdlib"
+    ],
+    "exit": 0,
+    "stdout_sha256": "411762f00792d67300f57417f1360f7a0285416392def9393ef8dc0db5a584f6",
+    "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  {
+    "name": "wasm_emit_modules_main",
+    "args": [
+      "/root/.codex/worktrees/41eb/medaka/stdlib/runtime.mdk",
+      "/root/.codex/worktrees/41eb/medaka/stdlib/core.mdk",
+      "/root/.codex/worktrees/41eb/medaka/test/wasm/fixtures_modules/w7_map_key_not_found.mdk",
+      "/root/.codex/worktrees/41eb/medaka/test/wasm/fixtures_modules",
+      "/root/.codex/worktrees/41eb/medaka/stdlib"
+    ],
+    "exit": 0,
+    "stdout_sha256": "22657559b612f7f1d7e5aa045b643830e2b4b303e1d547fbde3125a5d0b70531",
+    "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  {
+    "name": "wasm_emit_modules_main",
+    "args": [
+      "/root/.codex/worktrees/41eb/medaka/stdlib/runtime.mdk",
+      "/root/.codex/worktrees/41eb/medaka/stdlib/core.mdk",
+      "/root/.codex/worktrees/41eb/medaka/test/wasm/fixtures_modules/w7_range_array.mdk",
+      "/root/.codex/worktrees/41eb/medaka/test/wasm/fixtures_modules",
+      "/root/.codex/worktrees/41eb/medaka/stdlib"
+    ],
+    "exit": 0,
+    "stdout_sha256": "fb0a9dc1691c3ddfa1c8c122ff6be678195c7fd6ff312ce7f58014daaf8f59e1",
+    "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  {
+    "name": "wasm_emit_modules_main",
+    "args": [
+      "/root/.codex/worktrees/41eb/medaka/stdlib/runtime.mdk",
+      "/root/.codex/worktrees/41eb/medaka/stdlib/core.mdk",
+      "/root/.codex/worktrees/41eb/medaka/test/wasm/fixtures_modules/w_dispatch_map_stack.mdk",
+      "/root/.codex/worktrees/41eb/medaka/test/wasm/fixtures_modules",
+      "/root/.codex/worktrees/41eb/medaka/stdlib"
+    ],
+    "exit": 0,
+    "stdout_sha256": "d221183d40ddb8b673eef8d0ff2aba5ef88199311aea5e0f7f11f7f72fa35a95",
+    "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  {
+    "name": "wasm_emit_modules_main",
+    "args": [
+      "/root/.codex/worktrees/41eb/medaka/stdlib/runtime.mdk",
+      "/root/.codex/worktrees/41eb/medaka/stdlib/core.mdk",
+      "/root/.codex/worktrees/41eb/medaka/test/wasm/fixtures_modules/w_flatmap_deep.mdk",
+      "/root/.codex/worktrees/41eb/medaka/test/wasm/fixtures_modules",
+      "/root/.codex/worktrees/41eb/medaka/stdlib"
+    ],
+    "exit": 0,
+    "stdout_sha256": "dfb25efc7774d88d36cd67f9a94f3e0b8260786a421886788c89d1d34f8a2129",
+    "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  {
+    "name": "wasm_emit_modules_main",
+    "args": [
+      "/root/.codex/worktrees/41eb/medaka/stdlib/runtime.mdk",
+      "/root/.codex/worktrees/41eb/medaka/stdlib/core.mdk",
+      "/root/.codex/worktrees/41eb/medaka/test/wasm/fixtures_modules/w_fold_length_deep.mdk",
+      "/root/.codex/worktrees/41eb/medaka/test/wasm/fixtures_modules",
+      "/root/.codex/worktrees/41eb/medaka/stdlib"
+    ],
+    "exit": 0,
+    "stdout_sha256": "facf36598b3c42ac6caa8b09dcb456d6870210956ef416ef4d4c61af35db7434",
+    "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  {
+    "name": "wasm_emit_modules_main",
+    "args": [
+      "/root/.codex/worktrees/41eb/medaka/stdlib/runtime.mdk",
+      "/root/.codex/worktrees/41eb/medaka/stdlib/core.mdk",
+      "/root/.codex/worktrees/41eb/medaka/test/wasm/fixtures_modules/w_int64_boundary.mdk",
+      "/root/.codex/worktrees/41eb/medaka/test/wasm/fixtures_modules",
+      "/root/.codex/worktrees/41eb/medaka/stdlib"
+    ],
+    "exit": 0,
+    "stdout_sha256": "9008cf9e70445e8affeee7fd23bb4d50b49450f312beca531a3ce1e487352ef4",
+    "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  {
+    "name": "wasm_emit_modules_main",
+    "args": [
+      "/root/.codex/worktrees/41eb/medaka/stdlib/runtime.mdk",
+      "/root/.codex/worktrees/41eb/medaka/stdlib/core.mdk",
+      "/root/.codex/worktrees/41eb/medaka/test/wasm/fixtures_modules/w_int_overflow_mul.mdk",
+      "/root/.codex/worktrees/41eb/medaka/test/wasm/fixtures_modules",
+      "/root/.codex/worktrees/41eb/medaka/stdlib"
+    ],
+    "exit": 0,
+    "stdout_sha256": "67ce98a70db6dd6b248738579634a81549098de5f5a4f97a69957c88d4dd5add",
+    "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  {
+    "name": "wasm_emit_modules_main",
+    "args": [
+      "/root/.codex/worktrees/41eb/medaka/stdlib/runtime.mdk",
+      "/root/.codex/worktrees/41eb/medaka/stdlib/core.mdk",
+      "/root/.codex/worktrees/41eb/medaka/test/wasm/fixtures_modules/w_int_overflow_negate.mdk",
+      "/root/.codex/worktrees/41eb/medaka/test/wasm/fixtures_modules",
+      "/root/.codex/worktrees/41eb/medaka/stdlib"
+    ],
+    "exit": 0,
+    "stdout_sha256": "b846dcdb6f2ef71844ba3b1d3b41e0a356c9f4541264c53ec3feceff8cd750a8",
+    "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  {
+    "name": "wasm_emit_modules_main",
+    "args": [
+      "/root/.codex/worktrees/41eb/medaka/stdlib/runtime.mdk",
+      "/root/.codex/worktrees/41eb/medaka/stdlib/core.mdk",
+      "/root/.codex/worktrees/41eb/medaka/test/wasm/fixtures_modules/w_int_overflow_poly_add.mdk",
+      "/root/.codex/worktrees/41eb/medaka/test/wasm/fixtures_modules",
+      "/root/.codex/worktrees/41eb/medaka/stdlib"
+    ],
+    "exit": 0,
+    "stdout_sha256": "a0e79db93b579d47b7e4533c59134b941346b2a5eb0f33dde198aecb36f23a05",
+    "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  {
+    "name": "wasm_emit_modules_main",
+    "args": [
+      "/root/.codex/worktrees/41eb/medaka/stdlib/runtime.mdk",
+      "/root/.codex/worktrees/41eb/medaka/stdlib/core.mdk",
+      "/root/.codex/worktrees/41eb/medaka/test/wasm/fixtures_modules/w_int_overflow_poly_div.mdk",
+      "/root/.codex/worktrees/41eb/medaka/test/wasm/fixtures_modules",
+      "/root/.codex/worktrees/41eb/medaka/stdlib"
+    ],
+    "exit": 0,
+    "stdout_sha256": "2bff0cba39d24592b13bb3eee4a493b9d8744a587e770b41d3b019471b1a1c5d",
+    "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  {
+    "name": "wasm_emit_modules_main",
+    "args": [
+      "/root/.codex/worktrees/41eb/medaka/stdlib/runtime.mdk",
+      "/root/.codex/worktrees/41eb/medaka/stdlib/core.mdk",
+      "/root/.codex/worktrees/41eb/medaka/test/wasm/fixtures_modules/w_int_overflow_poly_mul.mdk",
+      "/root/.codex/worktrees/41eb/medaka/test/wasm/fixtures_modules",
+      "/root/.codex/worktrees/41eb/medaka/stdlib"
+    ],
+    "exit": 0,
+    "stdout_sha256": "1cbdf82121937b66ce38a4f9625774146de6026e0762ea0dd042d4e9ce02bd93",
+    "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  {
+    "name": "wasm_emit_modules_main",
+    "args": [
+      "/root/.codex/worktrees/41eb/medaka/stdlib/runtime.mdk",
+      "/root/.codex/worktrees/41eb/medaka/stdlib/core.mdk",
+      "/root/.codex/worktrees/41eb/medaka/test/wasm/fixtures_modules/w_int_shift_left_negative.mdk",
+      "/root/.codex/worktrees/41eb/medaka/test/wasm/fixtures_modules",
+      "/root/.codex/worktrees/41eb/medaka/stdlib"
+    ],
+    "exit": 0,
+    "stdout_sha256": "9571a6dbc1bd1b4f79c608f8b74e0ce9db66ea91b20e973eb717fdd784976490",
+    "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  {
+    "name": "wasm_emit_modules_main",
+    "args": [
+      "/root/.codex/worktrees/41eb/medaka/stdlib/runtime.mdk",
+      "/root/.codex/worktrees/41eb/medaka/stdlib/core.mdk",
+      "/root/.codex/worktrees/41eb/medaka/test/wasm/fixtures_modules/w_int_shift_right_negative.mdk",
+      "/root/.codex/worktrees/41eb/medaka/test/wasm/fixtures_modules",
+      "/root/.codex/worktrees/41eb/medaka/stdlib"
+    ],
+    "exit": 0,
+    "stdout_sha256": "6eb0a6d70c41bd04a1c462854981e9a5c325f6620512e1f79c027bf32a28f7e8",
+    "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  {
+    "name": "wasm_emit_modules_main",
+    "args": [
+      "/root/.codex/worktrees/41eb/medaka/stdlib/runtime.mdk",
+      "/root/.codex/worktrees/41eb/medaka/stdlib/core.mdk",
+      "/root/.codex/worktrees/41eb/medaka/test/wasm/fixtures_modules/w_nested_dict_tuple.mdk",
+      "/root/.codex/worktrees/41eb/medaka/test/wasm/fixtures_modules",
+      "/root/.codex/worktrees/41eb/medaka/stdlib"
+    ],
+    "exit": 0,
+    "stdout_sha256": "1dc489d55613849a692a1273ae624bc65601dda0a5eead874ea22191d1194933",
+    "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  {
+    "name": "wasm_emit_modules_main",
+    "args": [
+      "/root/.codex/worktrees/41eb/medaka/stdlib/runtime.mdk",
+      "/root/.codex/worktrees/41eb/medaka/stdlib/core.mdk",
+      "/root/.codex/worktrees/41eb/medaka/test/wasm/fixtures_modules/w_polynum_tail_stack.mdk",
+      "/root/.codex/worktrees/41eb/medaka/test/wasm/fixtures_modules",
+      "/root/.codex/worktrees/41eb/medaka/stdlib"
+    ],
+    "exit": 0,
+    "stdout_sha256": "621f0f35f241d645ace4adde47f17e7feea9332fe0d5e117384ff67abc076e3e",
+    "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  {
+    "name": "wasm_emit_modules_main",
+    "args": [
+      "/root/.codex/worktrees/41eb/medaka/stdlib/runtime.mdk",
+      "/root/.codex/worktrees/41eb/medaka/stdlib/core.mdk",
+      "/root/.codex/worktrees/41eb/medaka/test/wasm/fixtures_modules/w_selftail_dict.mdk",
+      "/root/.codex/worktrees/41eb/medaka/test/wasm/fixtures_modules",
+      "/root/.codex/worktrees/41eb/medaka/stdlib"
+    ],
+    "exit": 0,
+    "stdout_sha256": "3a34afe8ab91c49316ada238cdec5853e9cde9977e6b2d14cf8278677440f51e",
+    "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  {
+    "name": "wasm_emit_modules_main",
+    "args": [
+      "/root/.codex/worktrees/41eb/medaka/stdlib/runtime.mdk",
+      "/root/.codex/worktrees/41eb/medaka/stdlib/core.mdk",
+      "/root/.codex/worktrees/41eb/medaka/test/wasm/fixtures_modules/w_string_to_float.mdk",
+      "/root/.codex/worktrees/41eb/medaka/test/wasm/fixtures_modules",
+      "/root/.codex/worktrees/41eb/medaka/stdlib"
+    ],
+    "exit": 0,
+    "stdout_sha256": "4ad19965bfd4a3c7780519e1fa623d29d3e59b22e45f3a6f72cdc3a57fc877eb",
+    "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  {
+    "name": "wasm_emit_modules_main",
+    "args": [
+      "/root/.codex/worktrees/41eb/medaka/stdlib/runtime.mdk",
+      "/root/.codex/worktrees/41eb/medaka/stdlib/core.mdk",
+      "/root/.codex/worktrees/41eb/medaka/test/wasm/fixtures_modules/w_switch_default_depth.mdk",
+      "/root/.codex/worktrees/41eb/medaka/test/wasm/fixtures_modules",
+      "/root/.codex/worktrees/41eb/medaka/stdlib"
+    ],
+    "exit": 0,
+    "stdout_sha256": "aab86bca6305faac2a26c790545b37ce25da0f190e2bd1f9c78887d6510f3e66",
+    "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  {
+    "name": "wasm_emit_typed_main",
+    "args": [
+      "--reemit-trmc-state"
+    ],
+    "exit": 0,
+    "stdout_sha256": "30c31b4887eb788a5c8bb508e39a0355848e1bd0b366c3f32480339e75589971",
+    "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  {
+    "name": "wasm_emit_typed_main",
+    "args": [
+      "--reemit-impl-self-state"
+    ],
+    "exit": 0,
+    "stdout_sha256": "d0aab06a7e45e99de144e5ee681ca5fcdf1f4775ea974021172ce81939b4b7e1",
+    "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  {
+    "name": "wasm_emit_typed_main",
+    "args": [
+      "--reemit-gap-state"
+    ],
+    "exit": 0,
+    "stdout_sha256": "360cf833592cba08490cf89528c7db733e8f4a23671baa628b6e804f289a66d8",
+    "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  {
+    "name": "wasm_emit_typed_main",
+    "args": [
+      "--reemit-string-state"
+    ],
+    "exit": 0,
+    "stdout_sha256": "64297df64140a80d4620507c559e0222a4a05e1e832996e0bc981bbed1e79790",
+    "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  {
+    "name": "wasm_emit_typed_main",
+    "args": [
+      "--reemit-default-state"
+    ],
+    "exit": 0,
+    "stdout_sha256": "660649d270ebfbe0512e1ef6fd004a0d597fe218d722d8ccf902a45b46e23710",
+    "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  {
+    "name": "wasm_emit_typed_main",
+    "args": [
+      "--reemit-lambda-state"
+    ],
+    "exit": 0,
+    "stdout_sha256": "2f76c11432ac213b1ecd0e4fddd223e95d2a9a0d5204923af93e17288304b3a0",
+    "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  {
+    "name": "wasm_emit_typed_main",
+    "args": [
+      "--reemit-trap-state"
+    ],
+    "exit": 0,
+    "stdout_sha256": "7dbf39c560112738fd9b84e842ebc02a4111946bb8ad46b2f6daf147bd772dc6",
+    "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  {
+    "name": "wasm_emit_typed_main",
+    "args": [
+      "--reemit-ref-trap-state"
+    ],
+    "exit": 0,
+    "stdout_sha256": "a2fb6d2208845399668610f0de6e11fe0dc64572d7486c0b955b9fc6c5959181",
+    "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  {
+    "name": "wasm_emit_typed_main",
+    "args": [
+      "--reemit-feature-state"
+    ],
+    "exit": 0,
+    "stdout_sha256": "1ea33f21f211204c85b7c163ed0e3b9eb2755e95fb3f5c8f635bf76b5ce45bfe",
+    "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  {
+    "name": "wasm_emit_typed_main",
+    "args": [
+      "--reemit-char-from-code-state"
+    ],
+    "exit": 0,
+    "stdout_sha256": "42eeecb88ff40234daf53c18c1d6e07c39cdfd6d847c83ace2404a7cb381b476",
+    "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  {
+    "name": "wasm_emit_typed_main",
+    "args": [
+      "--reemit-leaf-runtime-state"
+    ],
+    "exit": 0,
+    "stdout_sha256": "e047ef6a53c8a170ba99309506aff72ba1ac8789e4dea9cbdc2c97ac75ecd120",
+    "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  {
+    "name": "wasm_emit_typed_main",
+    "args": [
+      "--reemit-state",
+      "/root/.codex/worktrees/41eb/medaka/stdlib/runtime.mdk"
+    ],
+    "exit": 0,
+    "stdout_sha256": "ca08cc65600f88fa17df76edf574b1e1b9bc5ec3727e102dead3c96766031065",
+    "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  {
+    "name": "wasm_emit_typed_main",
+    "args": [
+      "--reemit-gap-strict"
+    ],
+    "exit": 1,
+    "stdout_sha256": "a8771c2e8084a9f1084c8e1dad0ac23adf3407f63376a33f4ba06bf47d075006",
+    "stderr_sha256": "d040793799af767b7c96c9c8c13eae53d105bfd8b1b334a44f69e3a4e4b61a61"
+  },
+  {
+    "name": "playground_main",
+    "args": [],
+    "exit": 0,
+    "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "stderr_sha256": "db7ea037f1fa842b525da5db5804fb46eb8b71c841a3d3c2a37d2ab24443c43e"
+  },
+  {
+    "name": "playground_main",
+    "args": [
+      "compile",
+      "/root/.codex/worktrees/41eb/medaka/stdlib/runtime.mdk",
+      "/root/.codex/worktrees/41eb/medaka/stdlib/core.mdk",
+      "/root/.codex/worktrees/41eb/medaka/test/engine_fixtures/list_ops.mdk"
+    ],
+    "exit": 0,
+    "stdout_sha256": "1432a960b0397f68b12fadeaff2018c568f05a2e0b6171321b8aacfe7141947a",
+    "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  {
+    "name": "playground_main",
+    "args": [
+      "compile",
+      "/root/.codex/worktrees/41eb/medaka/stdlib/runtime.mdk",
+      "/root/.codex/worktrees/41eb/medaka/stdlib/core.mdk",
+      "/root/.codex/worktrees/41eb/medaka/test/engine_fixtures/adt_nested.mdk"
+    ],
+    "exit": 0,
+    "stdout_sha256": "212f453da49ec975b999816751407f4881187fe0d12bb5288637e0dd5b5bbbe3",
+    "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  {
+    "name": "playground_main",
+    "args": [
+      "analyze",
+      "/root/.codex/worktrees/41eb/medaka/stdlib/runtime.mdk",
+      "/root/.codex/worktrees/41eb/medaka/stdlib/core.mdk",
+      "/root/.codex/worktrees/41eb/medaka/test/engine_fixtures/list_ops.mdk"
+    ],
+    "exit": 0,
+    "stdout_sha256": "770abdc35de162800ea75b8fcfad916b4a52eef4c914564594a82d693772861e",
+    "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  {
+    "name": "playground_main",
+    "args": [
+      "analyze",
+      "/root/.codex/worktrees/41eb/medaka/stdlib/runtime.mdk",
+      "/root/.codex/worktrees/41eb/medaka/stdlib/core.mdk",
+      "/root/.codex/worktrees/41eb/medaka/test/engine_fixtures/adt_nested.mdk"
+    ],
+    "exit": 0,
+    "stdout_sha256": "770abdc35de162800ea75b8fcfad916b4a52eef4c914564594a82d693772861e",
+    "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  {
+    "name": "playground_main",
+    "args": [
+      "hover",
+      "/root/.codex/worktrees/41eb/medaka/stdlib/runtime.mdk",
+      "/root/.codex/worktrees/41eb/medaka/stdlib/core.mdk",
+      "/root/.codex/worktrees/41eb/medaka/test/engine_fixtures/list_ops.mdk",
+      "1",
+      "1"
+    ],
+    "exit": 0,
+    "stdout_sha256": "da8228d11151adeac13a564a0ae39b3de1f818c3850e8c23af17054f9921501d",
+    "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  {
+    "name": "playground_main",
+    "args": [
+      "hover",
+      "/root/.codex/worktrees/41eb/medaka/stdlib/runtime.mdk",
+      "/root/.codex/worktrees/41eb/medaka/stdlib/core.mdk",
+      "/root/.codex/worktrees/41eb/medaka/test/engine_fixtures/adt_nested.mdk",
+      "1",
+      "1"
+    ],
+    "exit": 0,
+    "stdout_sha256": "23821e23c43cdaa15343927498d873a163427c716c12d8786f5fd92eb5888aa4",
+    "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  {
+    "name": "playground_main",
+    "args": [
+      "complete",
+      "/root/.codex/worktrees/41eb/medaka/stdlib/runtime.mdk",
+      "/root/.codex/worktrees/41eb/medaka/stdlib/core.mdk",
+      "/root/.codex/worktrees/41eb/medaka/test/engine_fixtures/list_ops.mdk",
+      "1",
+      "1"
+    ],
+    "exit": 0,
+    "stdout_sha256": "7c593752aaf7d16d411adb2ef3b0350734ade46ce7618bf84f77d898385bf875",
+    "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  {
+    "name": "playground_main",
+    "args": [
+      "complete",
+      "/root/.codex/worktrees/41eb/medaka/stdlib/runtime.mdk",
+      "/root/.codex/worktrees/41eb/medaka/stdlib/core.mdk",
+      "/root/.codex/worktrees/41eb/medaka/test/engine_fixtures/adt_nested.mdk",
+      "1",
+      "1"
+    ],
+    "exit": 0,
+    "stdout_sha256": "9626c316f13b9b1ff26006b095db06299e140965cfacd6f0552198e9af8b0e4d",
+    "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  }
+]

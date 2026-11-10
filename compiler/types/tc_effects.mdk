@@ -65,6 +65,7 @@ import types.tc_diag_text.{
 }
 import types.tc_state.{mctxAt, wSnapshot}
 import types.tc_env.{
+  tabNameLookup,
   declGradedScope,
   effTailNames,
   funClausePair,
@@ -135,7 +136,6 @@ import frontend.ast.{
   Ty(..),
   TyConOrigin(..),
   firstTyLoc,
-  lookupTab,
   orElseLoc,
   Lit(..),
 }
@@ -726,7 +726,7 @@ krowSlotOccs : ModuleCtx ->
   List Ty ->
   List (String, List Atom)
 krowSlotOccs mctx scope perf o n args =
-  match lookupTab (tyTabKey o n) mctx.mcCells.dataParamKindsRef.value
+  match tabNameLookup mctx.mcCells.dataParamNameIndexRef.value (tyTabKey o n)
     Some kinds if listLen kinds == listLen args =>
       (if perf then
           krowArgVarAtoms

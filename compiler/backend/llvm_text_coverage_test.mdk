@@ -371,6 +371,30 @@ test "LLVM half modules accept actual declares, and exact gaps never exempt cove
       at
       (emptyRegistry ModuleHalf))
 
+test "LLVM uncovered calls and undefined uses retain separate ordering and enclosing origins" =
+  let second = SymbolOrigin "second" "coverage.mdk" 20 4
+  let source =
+    moduleText "call i64 @missing()"
+      ++ "define i64 @g() { call i64 @other() ret i64 0 }\n"
+  expectStep
+    (reg =>
+      expectStep
+        (both => match finishCheckedText ClosedOutput both emptyCoverage source
+          Ok _ => fail "uncovered calls to missing symbols were accepted"
+          Err ds => expectAll [
+            expectEqual [at, second, at, second] (map defectOrigin ds),
+            expectEqual
+              [
+                "in `caller`: LLVM text has no valid checked-call receipt (uncovered named call or call modifier)",
+                "in `second`: LLVM text has no valid checked-call receipt (uncovered named call or call modifier)",
+                "in `caller`: the LLVM module refers to `@missing`, which nothing in it defines",
+                "in `second`: the LLVM module refers to `@other`, which nothing in it defines",
+              ]
+              (map defectMessage ds),
+          ])
+        (defineSymbol (Generated "g") (FuncProto "i64" [] "") second reg))
+    registry
+
 test "LLVM large receipt reuse remains stack safe with bounded allocation growth" =
   match registry
     Err d => fail (codeText (defectCode d))
