@@ -85,9 +85,7 @@ import frontend.ast.{
   Lit(..),
 }
 import map.{Map(..)}
-import support.ordmap.{
-  omDelete, omFromNames, omHasKey, omInsert, omLookup, OrdMap
-}
+import support.ordmap.{omDelete, omHasKey, omInsert, omLookup, OrdMap}
 import types.evidence.{ScopeId(..)}
 import types.effect_solver.{ScopeRoles(..)}
 import support.util.{
@@ -321,7 +319,6 @@ recordTopGrants gctx mid schemes grouped =
   match taking
     [] => ()
     _ =>
-      st.gsTakers := omFromNames (map fst taking) st.gsTakers.value
       each
         ((m, _) =>
           each

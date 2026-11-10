@@ -138,7 +138,6 @@ import frontend.ast.{
   EvVal(..),
   EvEntry(..),
   EvId(..),
-  EvTable,
 }
 import frontend.ast.{SiblingPair(..)}
 import frontend.visibility.{
@@ -202,7 +201,7 @@ mangleUnits : List Decl ->
   List (String, List Decl) ->
   (List Decl, List (String, List Decl))
 mangleUnits coreDecls modules =
-  let (coreOut, modsOut, _) = mangleUnitsWithOrigins coreDecls modules
+  let (coreOut, modsOut, _) = mangleUnitsEv coreDecls modules
   (coreOut, modsOut)
 
 -- The same rename for the target check's reach (`ir.dce.reachedExternChains`),
@@ -279,28 +278,25 @@ entryUnitMid units = match last units
   None => ""
 
 -- ── the ELABORATED-graph entry point (#2809) ──────────────────────────────────
--- What every EMIT driver calls.  The same rename as `mangleUnits`, taking the
--- elaborated evidence table along.  [table] is the elaboration's whole evidence
--- table; it is returned unchanged, because no route names a top-level function:
--- `RKey` carries an impl head TYPE tag or a canonical impl key (types are not
--- mangled), `RDict`/`RDictFwd` a dict PARAMETER name `dictPass` minted locally,
--- `RScalar` a scalar witness word.
+-- What every EMIT driver calls.  The same rename as `mangleUnits`, plus the symbol
+-- origins.  The elaboration's evidence table is not an argument and not a result:
+-- no route names a top-level function (`RKey` carries an impl head TYPE tag or a
+-- canonical impl key, `RDict`/`RDictFwd` a dict PARAMETER name `dictPass` minted
+-- locally, `RScalar` a scalar witness word), so the rename never changes it.
 export
-mangleUnitsEv : EvTable ->
-  List Decl ->
+mangleUnitsEv : List Decl ->
   List (String, List Decl) ->
-  (List Decl, List (String, List Decl), EvTable, SymbolOrigins)
+  (List Decl, List (String, List Decl), SymbolOrigins)
 mangleUnitsEv = mangleUnitsEvFor []
 
 -- `mangleUnitsEv` for a graph whose test sibling pairs are [siblings]: each sibling's unit reads its subject's full view, every other
 -- unit the exported ones.
 export
 mangleUnitsEvFor : List SiblingPair ->
-  EvTable ->
   List Decl ->
   List (String, List Decl) ->
-  (List Decl, List (String, List Decl), EvTable, SymbolOrigins)
-mangleUnitsEvFor siblings table coreDecls modules =
+  (List Decl, List (String, List Decl), SymbolOrigins)
+mangleUnitsEvFor siblings coreDecls modules =
   let allUnits = ("core", coreDecls) :: modules
   let entryMid = entryUnitMid allUnits
   let surfaces = unitSurfaces allUnits
@@ -329,14 +325,6 @@ mangleUnitsEvFor siblings table coreDecls modules =
       (acc (mid, (rm, _, decls)) => mergeOrigins acc (unitOrigins mid rm decls))
       emptyOrigins
       units
-  (coreOut, modsOut, table, origins)
-
-export
-mangleUnitsWithOrigins : List Decl ->
-  List (String, List Decl) ->
-  (List Decl, List (String, List Decl), SymbolOrigins)
-mangleUnitsWithOrigins coreDecls modules =
-  let (coreOut, modsOut, _, origins) = mangleUnitsEv [] coreDecls modules
   (coreOut, modsOut, origins)
 
 -- The three export maps, in the order `unitRenameMapEntry` takes them.
@@ -1818,14 +1806,12 @@ renameScoped rm bound (EOrPat es) = EOrPat (map (renameScoped rm bound) es)
 --   * `EDictAt f ev` names the constrained function whose dict the caller supplies;
 --     leaving it bare emits a `CDict` head no `DFunDef` defines (measured: `E-PANIC:
 --     CDict head 'debugListItems' is not a known top-level function`).
---   * `EMethodAt m seed ev`'s SECOND field is the pre-pass seed symbol (see
---     `EMethodAt` in `frontend/ast.mdk`), which `marker.collectVars` reports to
---     `dce.declRefs` as a reference; the FIRST field is an interface METHOD name, which
---     this pass never renames.  `""` is the sentinel for "no seed", not a name.
+--   * `EMethodAt m ev`'s FIRST field is an interface METHOD name, which this pass
+--     never renames.
 renameScoped rm bound (EDictAt n ev)
   | omHasKey n bound = EDictAt n ev
   | otherwise = EDictAt (renameDefName rm n) ev
-renameScoped rm _ (EMethodAt m seed ev) = EMethodAt m (renameDefName rm seed) ev
+renameScoped _ _ (EMethodAt m ev) = EMethodAt m ev
 -- ── LEAVES, AS AN EXPLICIT LIST ───────────────────────────────────────────────
 -- Not a `_ => e` catch-all: this pass now consumes elaborated trees, so a new `Expr`
 -- constructor carrying a name would be a SILENT leaf ([T-GLOBAL-TABLE]).  Listed, it is a

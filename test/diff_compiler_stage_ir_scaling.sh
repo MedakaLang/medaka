@@ -471,7 +471,7 @@ stage_symbol() {
 # Independent vectors pin both layers and the distinct driver parser entries.
 [ "$(stage_symbol frontend.parser parse)" = 'mdk.user.6d3636373236663665373436353665363432653730363137323733363537325f5f7061727365' ] || { echo 'FAIL: parse symbol vector'; exit 1; }
 [ "$(stage_symbol frontend.parser parseResult)" = 'mdk.user.6d3636373236663665373436353665363432653730363137323733363537325f5f7061727365526573756c74' ] || { echo 'FAIL: parseResult symbol vector'; exit 1; }
-# mangleUnits is a thin wrapper inlined into its caller; this callee has no other caller.
+# mangleUnitsEv is an alias of mangleUnitsEvFor []; only the latter has a body to profile.
 STAGE_SYMS="parse=$(stage_symbol frontend.parser parse) \
 exhaust=$(stage_symbol frontend.exhaust checkGuardExhaustivenessWith) \
 desugar=$(stage_symbol frontend.desugar desugar) \
@@ -481,7 +481,7 @@ typecheck=$(stage_symbol types.typecheck checkOneToLinesWithRuntime) \
 lower=$(stage_symbol ir.core_ir_lower lowerProgramEmitWith) \
 emit=$(stage_symbol backend.llvm_emit emitProgram) \
 plan=$(stage_symbol backend.emit_plan buildEmitPlan) \
-mangle=$(stage_symbol types.private_mangle mangleUnitsWithOrigins) \
+mangle=$(stage_symbol types.private_mangle mangleUnitsEvFor) \
 dce=$(stage_symbol ir.dce dceFilter) \
 trmc=$(stage_symbol backend.trmc_analysis detectDispatchGroups) \
 fmt=$(stage_symbol tools.fmt formatSource) \

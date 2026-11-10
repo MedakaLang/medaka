@@ -52,7 +52,6 @@ preludeStandaloneShadows : List Decl -> List Decl -> List (String, String, Optio
 preludeStandaloneShadowsWith : Map String Unit -> List Decl -> List (String, String, Option Loc)
 renameDecl : List String -> Decl -> Decl
 renameVar : List String -> Expr -> Expr
-seedExtraRefs : String -> List String
 shadowRename : List String -> List Decl -> List Decl
 shadowRenames : List String -> List Decl -> List String
 shadowedMethodsOf : Map String Unit -> String -> List IfaceMethod -> List (String, String, Option Loc)

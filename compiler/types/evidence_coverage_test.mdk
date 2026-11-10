@@ -28,7 +28,7 @@ ev i = EvId "m" i
 body : Expr
 body =
   EApp
-    (EApp (EMethodAt "show" "" (ev 0)) (EDictAt "f" (ev 1)))
+    (EApp (EMethodAt "show" (ev 0)) (EDictAt "f" (ev 1)))
     (EBinOp
       "+"
       (ENumLit 1 (ev 2) "1")

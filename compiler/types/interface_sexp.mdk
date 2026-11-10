@@ -1244,7 +1244,7 @@ public export data PreludeInterfaceFile = PreludeInterfaceFile {
 
 export
 interfaceFormatVersion : Int
-interfaceFormatVersion = 5
+interfaceFormatVersion = 6
 
 export
 cacheOfSections : List InterfaceSection ->
@@ -1379,10 +1379,9 @@ invocationViewOfSExp = decInvocationView "invocation-view"
 -- A constructor call over every field, so a field added to the record is a
 -- build error here until it has an arm.
 interfaceNode : PreludeInterface -> SExp
-interfaceNode (PreludeInterface funNames dispatch ctors ctorPop recordPop classes funSlots funSlotsQual declared declaredQual methodSlots methodSlotsQual ctorEx anyEx externs tyvarNext effvarNext core standalone invocation initOrder) = tagged
+interfaceNode (PreludeInterface dispatch ctors ctorPop recordPop classes funSlots funSlotsQual declared declaredQual methodSlots methodSlotsQual ctorEx anyEx externs tyvarNext effvarNext core standalone invocation initOrder) = tagged
   "interface"
   [
-    ordMapSExp unitSExp funNames,
     listSExp (pairSExp (pairSExp ifaceRefSExp SAtom) intNode) dispatch,
     listSExp
       (pairSExp
@@ -1463,14 +1462,13 @@ decPairAtoms : Reader (String, String)
 decPairAtoms = pairOfSExp expectAtom expectAtom
 
 decInterface : Reader PreludeInterface
-decInterface path (SList [SAtom "interface", n1, n2, n3, n4, n5, n6, n7, n8, n9, n10, n11, n12, n13, n14, n15, n16, n17, n18, n19, n20, n21]) =
+decInterface path (SList [SAtom "interface", n1, n2, n3, n4, n5, n6, n7, n8, n9, n10, n11, n12, n13, n14, n15, n16, n17, n18, n19, n20]) =
   do
     let p = at path "interface"
-    funNames <- ordMapOfSExp unitOfSExp (p 1) n1
     dispatch <- listOfSExp
       (pairOfSExp (pairOfSExp (nested ifaceRefOfSExp) expectAtom) atomInt)
-      (p 2)
-      n2
+      (p 1)
+      n1
     ctors <- listOfSExp
       (pairOfSExp
         (nested tabKeyOfSExp)
@@ -1478,55 +1476,54 @@ decInterface path (SList [SAtom "interface", n1, n2, n3, n4, n5, n6, n7, n8, n9,
           (nested dataVisOfSExp)
           (listOfSExp expectAtom)
           (listOfSExp (nested variantOfSExp))))
-      (p 3)
-      n3
-    ctorPop <- spellingPopOfSExp (nested pubSchemeOfSExp) (p 4) n4
-    recordPop <- spellingPopOfSExp (nested recordInfoOfSExp) (p 5) n5
-    classes <- decClasses (p 6) n6
+      (p 2)
+      n2
+    ctorPop <- spellingPopOfSExp (nested pubSchemeOfSExp) (p 3) n3
+    recordPop <- spellingPopOfSExp (nested recordInfoOfSExp) (p 4) n4
+    classes <- decClasses (p 5) n5
     funSlots <- listOfSExp
       (pairOfSExp expectAtom (listOfSExp (nested predicateSlotOfSExp)))
-      (p 7)
-      n7
+      (p 6)
+      n6
     funSlotsQual <- listOfSExp
       (pairOfSExp decPairAtoms (listOfSExp (nested predicateSlotOfSExp)))
-      (p 8)
-      n8
+      (p 7)
+      n7
     declared <- listOfSExp
       (pairOfSExp expectAtom (nested cDeclaredPrefixOfSExp))
-      (p 9)
-      n9
+      (p 8)
+      n8
     declaredQual <- listOfSExp
       (pairOfSExp decPairAtoms (nested cDeclaredPrefixOfSExp))
-      (p 10)
-      n10
+      (p 9)
+      n9
     methodSlots <- listOfSExp
       (pairOfSExp expectAtom (listOfSExp (nested methodPredicateSlotOfSExp)))
-      (p 11)
-      n11
+      (p 10)
+      n10
     methodSlotsQual <- listOfSExp
       (pairOfSExp decPairAtoms (listOfSExp (nested methodPredicateSlotOfSExp)))
-      (p 12)
-      n12
-    ctorEx <- intMapOfSExp unitOfSExp (p 13) n13
-    anyEx <- atomBool (p 14) n14
+      (p 11)
+      n11
+    ctorEx <- intMapOfSExp unitOfSExp (p 12) n12
+    anyEx <- atomBool (p 13) n13
     externs <- ordMapOfSExp
       (pairOfSExp
         (nested surfaceTyOfSExp)
         (listOfSExp (pairOfSExp expectAtom atomInt)))
-      (p 15)
-      n15
-    tyvarNext <- atomInt (p 16) n16
-    effvarNext <- atomInt (p 17) n17
+      (p 14)
+      n14
+    tyvarNext <- atomInt (p 15) n15
+    effvarNext <- atomInt (p 16) n16
     core <- listOfSExp
       (pairOfSExp expectAtom (nested pubSchemeOfSExp))
-      (p 18)
-      n18
-    standalone <- ordMapOfSExp unitOfSExp (p 19) n19
-    invocation <- decInvocationView (p 20) n20
-    initOrder <- listOfSExp expectAtom (p 21) n21
+      (p 17)
+      n17
+    standalone <- ordMapOfSExp unitOfSExp (p 18) n18
+    invocation <- decInvocationView (p 19) n19
+    initOrder <- listOfSExp expectAtom (p 20) n20
     Ok
       (PreludeInterface
-        funNames
         dispatch
         ctors
         ctorPop
@@ -1547,7 +1544,7 @@ decInterface path (SList [SAtom "interface", n1, n2, n3, n4, n5, n6, n7, n8, n9,
         standalone
         invocation
         initOrder)
-decInterface path node = misfit path [("interface", 21)] node
+decInterface path node = misfit path [("interface", 20)] node
 
 export
 decJoins : Reader (List (List Atom))

@@ -908,8 +908,8 @@ dumpExpr (EVarAt a0 a1) =
   SList [SAtom "ctor:Expr.EVarAt", dumpString a0, dumpAddr a1]
 dumpExpr (EVarId a0 a1) =
   SList [SAtom "ctor:Expr.EVarId", dumpString a0, dumpInt a1]
-dumpExpr (EMethodAt a0 a1 a2) =
-  SList [SAtom "ctor:Expr.EMethodAt", dumpString a0, dumpString a1, dumpEvId a2]
+dumpExpr (EMethodAt a0 a1) =
+  SList [SAtom "ctor:Expr.EMethodAt", dumpString a0, dumpEvId a1]
 dumpExpr (EDictAt a0 a1) =
   SList [SAtom "ctor:Expr.EDictAt", dumpString a0, dumpEvId a1]
 dumpExpr (ELoc a0 a1) = SList [SAtom "ctor:Expr.ELoc", dumpLoc a0, dumpExpr a1]

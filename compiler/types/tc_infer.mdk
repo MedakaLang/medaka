@@ -391,7 +391,7 @@ infer env (ERecordUpdate base fields ev) = inferRecordUpdate env base fields ev
 infer env (EVariantUpdate cname base fields) =
   inferVariantUpdate env cname base fields
 infer env (EBlock stmts) = inferBlock env stmts
-infer env (EMethodAt name _ ev) =
+infer env (EMethodAt name ev) =
   inferMethodAtCell env name (methodCellOf env.teDyn.dcModule.mcGraph ev)
 infer env (EDictAt name ev) = inferGrantedAt env name ev
 infer env (EArrayLit es) = inferArrayLit env es
@@ -433,7 +433,7 @@ doChainIsDeferred (EApp f _) = doChainIsDeferred f
 doChainIsDeferred (ELoc _ e) = doChainIsDeferred e
 doChainIsDeferred (EDoOrigin _ (EVar x)) = isPreludeSpelling "deferThen" x
 doChainIsDeferred (EDoOrigin _ (EVarId x _)) = isPreludeSpelling "deferThen" x
-doChainIsDeferred (EDoOrigin _ (EMethodAt x _ _)) =
+doChainIsDeferred (EDoOrigin _ (EMethodAt x _)) =
   isPreludeSpelling "deferThen" x
 doChainIsDeferred (EDoOrigin _ (EDictAt x _)) = isPreludeSpelling "deferThen" x
 doChainIsDeferred _ = False
@@ -679,7 +679,7 @@ stmtCalleeName (EVar n) = Some n
 stmtCalleeName (EVarId n _) = Some n
 stmtCalleeName (EVarAt n _) = Some n
 stmtCalleeName (EMethodRef n) = Some n
-stmtCalleeName (EMethodAt n _ _) = Some n
+stmtCalleeName (EMethodAt n _) = Some n
 stmtCalleeName (EDictAt n _) = Some n
 stmtCalleeName _ = None
 
@@ -1620,7 +1620,7 @@ isDoLoweredAndThenCalleeExpr (EDoOrigin _ (EVarId x _)) = isDoBindMethod x
 -- #2705: the mark pass runs on every driver before inference, and `andThen` /
 -- `deferThen` are interface methods, so `lowerDo`'s callee reaches `inferApp` as
 -- the marked occurrence shape; the wrapper is the same.
-isDoLoweredAndThenCalleeExpr (EDoOrigin _ (EMethodAt x _ _)) = isDoBindMethod x
+isDoLoweredAndThenCalleeExpr (EDoOrigin _ (EMethodAt x _)) = isDoBindMethod x
 isDoLoweredAndThenCalleeExpr (EDoOrigin _ (EDictAt x _)) = isDoBindMethod x
 isDoLoweredAndThenCalleeExpr _ = False
 

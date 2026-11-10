@@ -69,7 +69,7 @@ public export data ModuleSection = ModuleSection {
 
 export
 moduleFormatVersion : Int
-moduleFormatVersion = 5
+moduleFormatVersion = 6
 
 fileTag : String
 fileTag = "medaka-module"
@@ -136,13 +136,12 @@ optionList (Some x) = SList [x]
 -- file's header carries the identity) and neither is `miTrees`: an interface file
 -- carries no trees.
 interfaceNode : ModuleInterface -> SExp
-interfaceNode (ModuleInterface _key _keyText serial row exports private funNames dispatchIdx dataCtors ctorPop recordPop funSlots funSlotsQual declared declaredQual methodSlots methodSlotsQual schemeObls existentials patternAuth anyEx evTable binders topIds grants takers sticky view initReach _trees) = tagged
+interfaceNode (ModuleInterface _key _keyText serial row exports private dispatchIdx dataCtors ctorPop recordPop funSlots funSlotsQual declared declaredQual methodSlots methodSlotsQual schemeObls existentials patternAuth anyEx evTable binders topIds grants sticky view initReach _trees) = tagged
   "module-interface"
   [
     intNode serial,
     modDiagsNode row,
     listSExp (pairSExp SAtom exportNode) exports,
-    listSExp SAtom funNames,
     listSExp (pairSExp (pairSExp ifaceRefSExp SAtom) intNode) dispatchIdx,
     listSExp
       (pairSExp
@@ -167,7 +166,6 @@ interfaceNode (ModuleInterface _key _keyText serial row exports private funNames
     listSExp binderNode binders,
     listSExp (pairSExp SAtom (listSExp intNode)) topIds,
     listSExp (pairSExp SAtom grantNode) grants,
-    listSExp SAtom takers,
     listSExp (pairSExp SAtom diagNode) sticky,
     invocationViewSExp view,
     listSExp (pairSExp SAtom exportNode) private,
@@ -312,17 +310,16 @@ decEvTable path node =
     (decodeEvEntries (renderSExp node))
 
 decInterface : ModuleKey -> Reader ModuleInterface
-decInterface key path (SList [SAtom "module-interface", n1, n2, n3, n4, n5, n6, n7, n8, n9, n10, n11, n12, n13, n14, n15, n16, n17, n18, n19, n20, n21, n22, n23, n24, n25, n26, n27]) =
+decInterface key path (SList [SAtom "module-interface", n1, n2, n3, n4, n5, n6, n7, n8, n9, n10, n11, n12, n13, n14, n15, n16, n17, n18, n19, n20, n21, n22, n23, n24, n25]) =
   do
     let p = at path "module-interface"
     serial <- atomInt (p 1) n1
     row <- decModDiags (p 2) n2
     exports <- listOfSExp (pairOfSExp expectAtom decExport) (p 3) n3
-    funNames <- listOfSExp expectAtom (p 4) n4
     dispatchIdx <- listOfSExp
       (pairOfSExp (pairOfSExp (nested ifaceRefOfSExp) expectAtom) atomInt)
-      (p 5)
-      n5
+      (p 4)
+      n4
     dataCtors <- listOfSExp
       (pairOfSExp
         (nested tabKeyOfSExp)
@@ -330,57 +327,56 @@ decInterface key path (SList [SAtom "module-interface", n1, n2, n3, n4, n5, n6, 
           (nested dataVisOfSExp)
           (listOfSExp expectAtom)
           (listOfSExp (nested variantOfSExp))))
-      (p 6)
-      n6
-    ctorPop <- spellingPopOfSExp (nested pubSchemeOfSExp) (p 7) n7
-    recordPop <- spellingPopOfSExp (nested recordInfoOfSExp) (p 8) n8
+      (p 5)
+      n5
+    ctorPop <- spellingPopOfSExp (nested pubSchemeOfSExp) (p 6) n6
+    recordPop <- spellingPopOfSExp (nested recordInfoOfSExp) (p 7) n7
     funSlots <- listOfSExp
       (pairOfSExp expectAtom (listOfSExp (nested predicateSlotOfSExp)))
-      (p 9)
-      n9
+      (p 8)
+      n8
     funSlotsQual <- listOfSExp
       (pairOfSExp decPairAtoms (listOfSExp (nested predicateSlotOfSExp)))
-      (p 10)
-      n10
+      (p 9)
+      n9
     declared <- listOfSExp
       (pairOfSExp expectAtom (nested cDeclaredPrefixOfSExp))
-      (p 11)
-      n11
+      (p 10)
+      n10
     declaredQual <- listOfSExp
       (pairOfSExp decPairAtoms (nested cDeclaredPrefixOfSExp))
-      (p 12)
-      n12
+      (p 11)
+      n11
     methodSlots <- listOfSExp
       (pairOfSExp expectAtom (listOfSExp (nested methodPredicateSlotOfSExp)))
-      (p 13)
-      n13
+      (p 12)
+      n12
     methodSlotsQual <- listOfSExp
       (pairOfSExp decPairAtoms (listOfSExp (nested methodPredicateSlotOfSExp)))
-      (p 14)
-      n14
+      (p 13)
+      n13
     schemeObls <- listOfSExp
       (pairOfSExp decPairAtoms (listOfSExp (nested vecOblOfSExp)))
-      (p 15)
-      n15
-    existentials <- listOfSExp atomInt (p 16) n16
-    patternAuth <- listOfSExp atomInt (p 17) n17
-    anyEx <- atomBool (p 18) n18
-    evTable <- decEvTable (p 19) n19
-    binders <- listOfSExp decBinder (p 20) n20
-    topIds <- listOfSExp (pairOfSExp expectAtom (listOfSExp atomInt)) (p 21) n21
-    grants <- listOfSExp (pairOfSExp expectAtom decGrant) (p 22) n22
-    takers <- listOfSExp expectAtom (p 23) n23
-    sticky <- listOfSExp (pairOfSExp expectAtom decDiag) (p 24) n24
-    view <- nested invocationViewOfSExp (p 25) n25
-    private <- listOfSExp (pairOfSExp expectAtom decExport) (p 26) n26
+      (p 14)
+      n14
+    existentials <- listOfSExp atomInt (p 15) n15
+    patternAuth <- listOfSExp atomInt (p 16) n16
+    anyEx <- atomBool (p 17) n17
+    evTable <- decEvTable (p 18) n18
+    binders <- listOfSExp decBinder (p 19) n19
+    topIds <- listOfSExp (pairOfSExp expectAtom (listOfSExp atomInt)) (p 20) n20
+    grants <- listOfSExp (pairOfSExp expectAtom decGrant) (p 21) n21
+    sticky <- listOfSExp (pairOfSExp expectAtom decDiag) (p 22) n22
+    view <- nested invocationViewOfSExp (p 23) n23
+    private <- listOfSExp (pairOfSExp expectAtom decExport) (p 24) n24
     reachRows <- listOfSExp
       (listOfSExp (pairOfSExp expectAtom (listOfSExp decForeignImpl)))
-      (p 27)
-      n27
+      (p 25)
+      n25
     initReach <- match reachRows
       [] => Ok None
       [x] => Ok (Some x)
-      _ => refuse (p 27) n27 "expected at most one initialisation reach row"
+      _ => refuse (p 25) n25 "expected at most one initialisation reach row"
     Ok ModuleInterface {
       miKey = key,
       miKeyText = moduleKeyText key,
@@ -388,7 +384,6 @@ decInterface key path (SList [SAtom "module-interface", n1, n2, n3, n4, n5, n6, 
       miRow = row,
       miExports = exports,
       miPrivate = private,
-      miFunNames = funNames,
       miDispatchIdx = dispatchIdx,
       miDataCtors = dataCtors,
       miCtorPop = ctorPop,
@@ -407,13 +402,12 @@ decInterface key path (SList [SAtom "module-interface", n1, n2, n3, n4, n5, n6, 
       miBinders = binders,
       miTopIds = topIds,
       miMethodGrants = grants,
-      miTakers = takers,
       miSticky = sticky,
       miInvocationView = view,
       miInitReach = initReach,
       miTrees = None,
     }
-decInterface _ path node = misfit path [("module-interface", 27)] node
+decInterface _ path node = misfit path [("module-interface", 25)] node
 
 decSection : ModuleKey -> Reader ModuleSection
 decSection key path (SList [SAtom "section", js, i]) = do

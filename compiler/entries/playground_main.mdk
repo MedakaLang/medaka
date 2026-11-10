@@ -732,11 +732,10 @@ runEmit emit requirement outputs paths warnTriples runtimeDecls elab executed =
       coreE
       modulesE
       (factsOfElabSources checkedFfiExternTypeNamesModules outputs elab evTable)
-  let (coreD, modulesM, evTableM, origins) =
-    mangleUnitsEv evTable coreE modulesE
+  let (coreD, modulesM, origins) = mangleUnitsEv coreE modulesE
   let facts =
     factsForExecutedTrees
-      (withSymbolOrigins origins (factsWithEvidence evTableM externFacts))
+      (withSymbolOrigins origins (factsWithEvidence evTable externFacts))
       modulesE
   let modules2 = stampModulePaths paths modulesM
   let allDecls0 = coreD ++ flatMap snd modules2

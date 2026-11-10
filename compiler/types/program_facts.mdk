@@ -65,9 +65,9 @@ factsOfChecked outputs c = ProgramFacts {
   pfInitOrders = Some outputs.doInitOrders,
 }
 
--- The facts of one elaboration, as it returned them: before `mangleUnitsEv`
--- renames the trees, so a caller that lowers mangled trees takes
--- `factsOfElabWith` and the table the mangle returned.
+-- The facts of one elaboration, as it returned them.  The mangle leaves the
+-- evidence table as it is, so a caller that lowers mangled trees uses these
+-- facts too.
 export
 factsOfElab : ElabResult -> ProgramFacts
 factsOfElab elab = factsOfElabWith elab.erEvidence elab
