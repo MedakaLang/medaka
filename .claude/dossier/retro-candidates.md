@@ -40,3 +40,8 @@ created; each had one recorded incident behind it.
   "base" was a sprint commit; the review found them green at the cut `f52a37d57`. Possible form: a
   `scripts/red_on_base.sh <gate> [sha]` that reads the base from the STATUS.md header. Would land in:
   `sprint-packet` §4 (attribution line). Expires: 2026-12-16.
+- **A spike's "unproven / leans on" list becomes a numbered acceptance line in the implementing packet, with a
+  mutant that goes red without the guard.** First sighting: alloc-size-and-kind, 2026-11-10, where the
+  `S-ptrfree-design` spike left incremental-mode collection unmeasured, the implementing slice added a
+  `GC_is_incremental_mode()` guard, and the review found no gate row that fails without it (#5091). Would land
+  in: `sprint-plan` step 3, acceptance shape. Expires: 2026-12-22.
