@@ -5,6 +5,10 @@ import ir.core_ir.{
   CImplEntry(..),
   CProgram(..),
   MethodEvidence(..),
+  entryIface,
+  entryIdentity,
+  entryKey,
+  entryMethod,
   entryParts,
   isGivenRooted,
   leadingDictParams,
@@ -12,7 +16,7 @@ import ir.core_ir.{
 import ir.core_walk.{rewriteProgram}
 import list.{reverse}
 import support.ordmap.{OrdMap, omEmpty, omInsert, omLookup, omMapValues}
-import support.util.{dedupBy, lenKey}
+import support.util.{dedupBy}
 -- Core IR devirtualization of a method with one implementation, as GHC resolves
 -- a class method whose instance is known.  A method occurrence whose evidence is a
 -- runtime dictionary (a given, a forwarded given or a projection out of one)
@@ -21,12 +25,9 @@ import support.util.{dedupBy, lenKey}
 -- parameter: every well-typed call reaches that entry, whatever the dictionary
 -- holds.
 --
--- That also holds where the dictionary is null (pinned by
--- test/build_diff_fixtures/super_returnpos.mdk): a return-position superclass
--- constraint nothing grounds (`build : Sub a => Int -> a`) passes no real
--- dictionary, and a slot load from it traps.  An inherited default always
--- receives its instance as a leading dictionary parameter, so it never
--- qualifies.
+-- The call is then a direct call of that entry on both backends, and Wasm
+-- loses its slot load.  An inherited default always receives its instance as a
+-- leading dictionary parameter, so it never qualifies.
 --
 -- The count is over the program given.  A program that is only part of the final
 -- one (a prelude lowered alone) can show one entry where the whole has two, so
@@ -86,23 +87,5 @@ entriesByMethod impls =
       impls
   omMapValues (rev => reverse (dedupBy entryIdentity rev)) newestFirst
 
-entryMethod : CImplEntry -> String
-entryMethod (CImplEntry m _ _ _) = m
-
 entryDeclaredArity : CImplEntry -> Int
 entryDeclaredArity (CImplEntry _ _ declared _) = declared
-
-entryIface : CImplEntry -> String
-entryIface (CImplEntry _ _ _ (CImplTagged _ _ iface _ _ _ _)) = iface
-entryIface (CImplEntry _ _ _ (CImplDefault iface _ _ _ _ _ _)) = iface
-
-entryKey : CImplEntry -> String
-entryKey (CImplEntry _ _ _ (CImplTagged _ key _ _ _ _ _)) = key
-entryKey (CImplEntry _ _ _ (CImplDefault _ _ key _ _ _ _)) = key
-
--- Injective: the routing identity two entries share only when they are one impl.
-entryIdentity : CImplEntry -> String
-entryIdentity (CImplEntry _ _ _ (CImplTagged tag key iface _ _ _ _)) =
-  lenKey tag ++ lenKey key ++ iface
-entryIdentity (CImplEntry _ _ _ (CImplDefault iface tag key _ _ _ _)) =
-  "\{lenKey tag}\{lenKey key}default \{iface}"

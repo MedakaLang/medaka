@@ -18,8 +18,9 @@ public export data CorePass c = CorePass {
 -- runner to check the program after every pass; [dumpAfter] names the passes
 -- whose output is captured, with "all" for every pass.  [wholeProgram] says the
 -- program lowered is the entire program being compiled, which a pass that counts
--- implementations over it needs; a lowering of a part (a prelude object's half)
--- leaves it False, and so does a caller that forgets.
+-- implementations over it needs.  `defaultPassConfig` and `passConfigOfEnv` leave
+-- it False, as does a lowering of a part (a prelude object's half); only
+-- `wholeProgramConfigOfEnv` and `lowerProgramEmitWith` set it.
 public export data PassConfig = PassConfig {
   lint : Bool,
   dumpAfter : List String,

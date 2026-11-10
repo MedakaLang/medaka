@@ -1,5 +1,5 @@
 # META
-source_lines=14523
+source_lines=14421
 stages=DESUGAR,MARK
 # SOURCE
 import backend.package_identity.{IdentityPlan(..), IdentityDefect, packSite}
@@ -21,133 +21,49 @@ import support.symbol_encoding.{encodeComponent}
 import support.symbol_encoding.{encodePair}
 import ir.core_walk.{patBinders}
 import backend.trmc_analysis.{TrmcVerdicts, isTrmcFn, isTrmcImpl}
--- Core IR -> textual LLVM IR — Stage 2.4 NATIVE BACKEND (slices 1–8+).
+-- Core IR -> textual LLVM IR, the native backend (STAGE2-DESIGN.md §2.4).  It
+-- emits text and shells out to clang; there is no llc/opt step and no C++
+-- binding.  The emitted binary's stdout is diffed byte-for-byte against the
+-- evaluator's (test/diff_compiler_llvm.sh), so every lowering here must agree
+-- with the Core evaluator (core_ir_eval) node for node.
 --
--- This IS the canonical LLVM backend (STAGE2-DESIGN.md §2.4). Originally
--- developed as a de-risking spike AFTER the bytecode VM (§2.2, removed
--- 2026-06-10). It emits textual LLVM IR + shells out to clang (no llc/opt,
--- no C++ bindings). Consumes the Core IR (core_ir.mdk) the tree-walker-
--- validated lowering produces, and its emitted
--- binary's stdout is diffed byte-for-byte against the tree-walker oracle
--- (test/diff_compiler_llvm.sh) over prelude-free fixtures — the usual
--- equivalence-gate shape, exactly as core_ir_main.mdk gates the lowering itself.
---
--- SCOPE DISCIPLINE (matches runtime/medaka_rt.c):
---   • slice 1 — integer/float arithmetic, comparisons, unary -/!, let, if,
---     top-level value bindings, and a type-directed print of `main`.
---   • slice 2 — top-level FUNCTIONS (`name p… = …` → `define i64 @mdk_<name>`)
---     and saturated direct CALLS (`CApp` spine with a known-function head).
---     Self-recursive tail calls lower to `musttail call` + `ret` (the
---     calling-convention proof: self-recursion ⇒ caller/callee prototypes match,
---     which musttail requires; empirically TCO-correct under clang -O0).
---   • slice 2b — Bool/Float FUNCTION BOUNDARIES.  Each function's param and
---     return LTy is read off the binder stamps Core carries (`DeclFacts`, see
---     "static types from binder stamps" below): a param's type is its binder's
---     stamp, the return type the function's return stamp.  The ABI is
---     unchanged: every value is a uniform i64 word regardless (Int immediate,
---     Bool immediate, Float boxed-pointer-as-i64), so no `define`/`call`/musttail
---     prototype changes; the stamped type only selects int-vs-float
---     instructions in the body and the print routine for the result (so a
---     Bool-returning function prints `true`/`false`, a Float param
---     unboxes/reboxes).
---   • slice 3 — ALGEBRAIC DATA TYPES + PATTERN MATCHING.  A constructor lowers to
---     a BOXED heap cell (RUNTIME-DESIGN.md §8.4 Option A): a one-word header (the
---     constructor name string-hashed to an i64 tag) followed by the field words,
---     allocated via @mdk_alloc (the same boxing path slice 1 uses for Float).  A
---     `match` lowered to a decision tree (`CDecision`, the Maranget tree from
---     core_ir_lower) becomes an LLVM CFG: each `CTSwitch` tests the focus value's
---     head (load tag → icmp → br for constructors; icmp on the immediate for int
---     literals) and descends into the matched cell's fields as the new focus
---     columns; a leaf re-matches its arm's pattern against the scrutinee to bind
---     variables (getelementptr loads), evaluates the body into an alloca result
---     slot, and branches to the decision's end block.  Mirrors core_ir_eval's
---     cevalDecision/cevalTree/cevalSwitch one-to-one, value-walk → block-emit.
---   • slice 4 — CLOSURES + HIGHER-ORDER FUNCTIONS.  A `CLam` is lambda-lifted to a
---     top-level `define @mdk_lamN(i64 %clos, i64 %arg…)` and, at its site, a BOXED
---     closure cell {header, code_ptr, captured…} is allocated (the slice-3 ctor
---     alloc, reused verbatim with "fields" = [code_ptr, capture…]).  The CAPTURED
---     set is freeVars(body) − params, intersected with the live emit env.  An
---     application whose head is NOT a known fn/ctor (a closure-valued param /
---     let-binding / returned closure / immediately-applied lambda) lowers to an
---     INDIRECT call: load code_ptr, `call` it passing the closure word as the
---     leading argument (RUNTIME-DESIGN.md §8.5).  A named top-level fn used as a
---     VALUE is eta-wrapped into a captureless static closure forwarding to
---     `@mdk_<name>`.  SATURATED calls only — the type-erased Core IR can't see a
---     closure's arity at the call site; partial / over-application are OUT (the
---     real backend will carry arity in the cell).
---   • slice 5a — RECORDS, TUPLES, and MUTABLE REFS.  Records lower to boxed cells
---     exactly like ADT constructors (emitCtorAlloc/storeFields/loadField verbatim):
---     header = hashName(record-type-name), then one word per field in source
---     declaration order.  Field access looks up the positional index from a record-
---     field-order table built by scanning CRecord nodes in the program up front.
---     Record update copies all fields from the base then overwrites the named ones.
---     Tuples use the same cell layout with a fixed header (hashName "$tuple"); tuple
---     destructuring via `let (a, b, c) = t` binds elements by loadField.  Mutable
---     refs are lowered INLINE (no new runtime functions): `Ref x` allocates a 1-field
---     cell; `setRef r x` stores into its field; `r.value` loads from it.
---     SPIKE-REP NOTES (filed here per the slice-3/4 convention):
---       • Records: positional-by-declaration-order.  Name-keyed access at runtime
---         would need a name→offset map; the spike sidesteps this by reading the
---         declaration (from scanned CRecord nodes) at emit time.
---       • Tuples: fixed header hashName "$tuple".  Headerless tuples would save one
---         word but break the uniform cell discipline used for tag-testing in switches.
---       • Refs: 1-field cells over @mdk_alloc (malloc-and-leak).  The real GC will
---         need a write barrier on the `setRef` store — this is the FIRST mutation
---         site in the spike and the first place a GC would need to act.
---   • slice 5b — BUILT-IN LIST/TUPLE MATCH HEADS + RECURSIVE CLOSURES.  The
---     decision tree's built-in list heads (HCons/HNil) and tuple head (HTuple n)
---     are now treated as constructor tests: `conHeadInfo` maps HCon/HCons/HNil/
---     HTuple to a (name, arity) pair — HCons → ("Cons", 2), HNil → ("Nil", 0),
---     HTuple n → ("$tuple", n) — so emitSwitch/emitConChain compare the loaded tag
---     against `cellTag e name`, the SAME tag the constructor/tuple alloc site stamps
---     (so construction and match agree by construction).  `bindPattern` gains
---     `PCons h t` (a 2-field [head, tail] extraction) and `PList []` (binds nothing).
---     A recursive function-`let` (`let f p… = … in e2` → CLet True (PVar f) (CLam …))
---     lambda-lifts like any CLam but EXCLUDES `f` from the capture set (it is the
---     closure cell itself) and binds `f → %clos` inside the lifted body, so the
---     self-call re-enters the same cell.
---   • slice 6 — TYPECLASS DISPATCH.  The Core IR's two dispatch nodes lower here:
---     `CMethod` (a method occurrence) and `CDict` (a `=>`-constrained-fn occurrence),
---     each carrying the typechecker's resolved `Route`s.  An `RKey` route is
---     STATICALLY resolved (the concrete impl is known at compile time) → a DIRECT
---     call to that impl's lifted `@mdk_impl_<tag>_<method>`; `RDict`/`RDictFwd` read
---     a runtime dict-parameter witness word → a load of the method's slot from
---     that dictionary and a call through it (the method-table section below).
---     Mirrors core_ir_eval's methodAtNarrow/applyDicts/narrowMethod.  See the
---     "typeclass dispatch" section below for the (j)/(k)/(l) rep notes.
---   • slice 8 — ARRAYS + RANGES.  CArray allocates a length-prefixed boxed cell
---     (layout: [ i64 raw_len | elem0 | elem1 … ], reusing the slice-3 cell shape
---     but with the header word = raw element count rather than a constructor hash).
---     Array index loads the length, bounds-checks (calls @mdk_oob() on failure), then
---     GEPs to field (idx+1) dynamically.  CRangeArray and the array slice both emit an
---     alloca-counter loop (the spike's first non-recursion loop): CRangeArray fills
---     i ↦ lo+i (tagged Int word); the array slice copies elements from the source array —
---     after its own bounds check (@mdk_slice_oob; #550, see emitArraySlice).
---   • slice 9 — LISTS (CList + CRangeList).  CList [e0…en] right-folds inline into
---     Cons/Nil boxed cells (the same cells the slice-5b HCons/HNil match heads test,
---     so construction and match agree).  CRangeList lo hi incl builds an ascending
---     list via an alloca-counter back-to-front loop (initialise Nil, prepend
---     Cons(lo+i,acc) for i from count-1 downto 0) — avoids stack overflow and
---     mirrors the slice-8 loop discipline.  See the "lists" section and
---     §2.4a-6 in STAGE2-DESIGN.md for the (u)/(v) rep notes.
---   • native extern catalog slice 1 — STRINGS + minimal string/IO externs (NOT a
---     Core IR-surface slice; the first leg of the real-backend extern catalog,
---     unblocked by Boehm GC).  Locks the String rep (RUNTIME-DESIGN §4/§7 decision
---     2: UTF-8 bytes + cached codepoint count) as a boxed cell
---     [ header | byte_len | cp_count | bytes… | NUL ].  `CLit (LString _)` emits
---     that WHOLE cell as one private `@.strc.<id>` compile-time constant global
---     (`\HH`-escaped bytes, codepoints re-encoded to UTF-8 via utf8Bytes) and
---     yields `ptrtoint (ptr @.strc.<id> to i64)` — no run-time boxing call is made
---     for a literal (see `emitLit`); `intToString` lowers to a
---     direct @mdk_int_to_string call (first extern RETURNING a heap String — the
---     §2a GC-alloc contract); a String-typed `main` auto-prints via @mdk_print_str
---     (raw bytes + newline, matching pp_value (VString s) = s).  See the "string
---     literals + string externs" section and §2.4a-7 for the (w)–(z) rep notes.
--- Still OUT of scope: arg-tag dispatch on non-ADT args; nested requires dicts;
--- further string/IO externs (charToStr/stringConcat/putStr/file-IO/unicode); the
--- Char rep (gates charCode).
--- An unsupported Core IR node panics with its tag (the spike refuses to emit wrong
--- code rather than silently mis-lowering).
+-- Lowering constraints that the code below depends on:
+--   * Every value is one uniform i64 word, so function prototypes, `call` and
+--     `musttail` shapes never vary with a parameter's static type.  The stamped
+--     type (`LTy`, read off the binder stamps Core carries) only selects the
+--     int-vs-float instruction and the print routine.
+--   * A self-recursive tail call lowers to `musttail call` + `ret`; self
+--     recursion makes caller and callee prototypes match, which `musttail`
+--     requires.
+--   * A `CLam` is lifted to a top-level `define @mdk_lamN(i64 %clos, i64 %arg...)`
+--     and allocates a closure cell {header, code_ptr, captures...} at its site.
+--     The captured set is freeVars(body) minus the parameters, intersected with
+--     the live emit env.  A recursive function-`let` excludes itself from the
+--     captures and binds its name to `%clos`, so the self call re-enters the
+--     same cell.  A call whose head is not a known function or constructor is an
+--     indirect call: load code_ptr and pass the closure word as the leading
+--     argument.  A named top-level function used as a value is eta-wrapped into
+--     a captureless static closure forwarding to `@mdk_<name>`.
+--   * A `match` lowers to a Maranget decision tree (`CDecision`).  Each switch
+--     compares the loaded tag against `cellTag e name`, the same tag the
+--     constructor or tuple allocation stamps, so construction and match agree.
+--     The built-in list heads and the tuple head are constructor tests too.
+--   * Records, tuples and refs use the constructor cell layout, with fields in
+--     declaration order from the record-field table built by scanning `CRecord`
+--     nodes up front.
+--   * `CMethod` and `CDict` carry the typechecker's resolved `Route`s.  An
+--     `RKey` route names a concrete impl and lowers to a direct call of its
+--     `@mdk_impl_<tag>_<method>`; `RDict`/`RDictFwd` load the method's slot from
+--     a runtime dictionary and call through it.
+--   * Arrays are length-prefixed cells [ i64 raw_len | elem0 | elem1 ... ]; an
+--     index bounds-checks against the length and calls `@mdk_oob()` on failure,
+--     and a slice bounds-checks with `@mdk_slice_oob` (#550).  Lists are chains
+--     of Cons/Nil cells; `CRangeList` builds back to front in a counter loop so
+--     a long range cannot overflow the stack.
+--   * A string literal is one private `@.strc.<id>` constant global holding the
+--     whole String cell, so a literal costs no run-time boxing call.
+--   * An unsupported Core IR node panics with its tag: the backend refuses to
+--     emit wrong code rather than silently mis-lowering.
 --
 -- VALUE REPRESENTATION (PROVISIONAL — revisable; see RUNTIME-DESIGN.md "Value
 -- representation & calling convention").  A value is a uniform 64-bit word:
@@ -155,7 +71,7 @@ import backend.trmc_analysis.{TrmcVerdicts, isTrmcFn, isTrmcImpl}
 --            so the tagging cost is VISIBLE in the emitted IR (the point).
 --   • Bool — the immediate-int encoding 0/1 (the backend is statically typed, so the
 --            print routine is chosen by static type; the rep need not yet tell a
---            Bool from an Int — a limitation this spike deliberately exposes).
+--            Bool from an Int — a known limitation of the representation).
 --   • Float — BOXED: word is a pointer to a 16-byte cell {i64 header, double},
 --            allocated via @mdk_alloc.  Surfaces "floats don't fit a tagged-int
 --            word", which is the core input to the rep proposal.
@@ -173,7 +89,7 @@ import backend.trmc_analysis.{TrmcVerdicts, isTrmcFn, isTrmcImpl}
 --   • Closure — BOXED: word is a pointer to a heap cell
 --            [ i64 header | i64 code_ptr | capt0 | capt1 … ] (RUNTIME-DESIGN.md
 --            §8.5).  The same cell shape as an ADT (header + fields), so it reuses
---            the slice-3 alloc; calling loads code_ptr and passes the cell pointer
+--            the constructor allocation; calling loads code_ptr and passes the cell pointer
 --            as the leading argument.
 --   • Record — BOXED: word is a pointer to a heap cell
 --            [ i64 header | field0 | field1 … ], fields in declaration order.
@@ -182,7 +98,7 @@ import backend.trmc_analysis.{TrmcVerdicts, isTrmcFn, isTrmcImpl}
 --   • Ref    — BOXED: 1-field cell [ i64 header | stored_value ].
 --            header = hashName "$ref".  .value loads field 0; setRef stores into
 --            field 0.  Write barrier absent (malloc-and-leak, same as @mdk_alloc).
---   • String — BOXED (native extern catalog slice 1): word is a pointer to a heap
+--   • String — BOXED: word is a pointer to a heap
 --            cell [ i64 header | i64 byte_len | i64 cp_count | UTF-8 bytes… | NUL ]
 --            (RUNTIME-DESIGN §4, rep LOCKED 2026-06-07).  Literals are emitted as
 --            whole compile-time constant globals (`emitLit`); run-time producers
@@ -242,6 +158,10 @@ import ir.core_ir.{
   CallSite(..),
   siteSentinelName,
   leadingDictParams,
+  entryBody,
+  entryIdentity,
+  entryKey,
+  entryMethod,
 }
 import ir.core_ir_lower.{
   ArityEnv,
@@ -643,7 +563,7 @@ gapStr e reason = match e.gapMode
   Record => let _ = noteGap e reason in "0"
   Strict => panic reason
 
--- the static type of a slice-1/3 value, which picks the print routine and the
+-- the static type of a value, which picks the print routine and the
 -- int-vs-float instruction (Core IR is type-erased; for this subset the type is
 -- recoverable structurally as we emit).  `LTCon` is an ADT value — a
 -- boxed heap-cell pointer word; it never reaches an arithmetic/print site in the
@@ -655,11 +575,11 @@ gapStr e reason = match e.gapMode
 -- arithmetic or print site in the supported subset, so it carries no payload type.
 -- `LTRef` is a mutable ref cell pointer word.  Like `LTCon`/`LTClosure`,
 -- it never reaches an arithmetic or print site directly — so it carries no payload.
--- `LTStr` (native extern catalog slice 1) is a heap String value — a boxed cell
+-- `LTStr` is a heap String value — a boxed cell
 -- pointer word (RUNTIME-DESIGN.md §4: UTF-8 bytes + cached codepoint count).  It
 -- flows as a call argument and reaches the top-level print site (mdk_print_str);
 -- it never reaches an arithmetic site, so it carries no payload type.
--- `LTUnit` (native extern catalog slice 3) is the Unit return type of IO-output
+-- `LTUnit` is the Unit return type of IO-output
 -- externs (putStr/putStrLn/ePutStr/ePutStrLn).  Its operand word is never
 -- inspected — only auto-printed as "()" by emitPrint.
 -- `LTUnknown` tags the result of a `++` whose operand static LTy could NOT be
@@ -1321,9 +1241,6 @@ isCtor e name = isSome (declaredCtorArity e.constructorFacts name)
 -- path would have to agree with the index.  Mirrors the wasm emitter's per-method impl index.
 
 -- the interface method an impl entry implements (field 0).
-implEntryMethodOf : CImplEntry -> String
-implEntryMethodOf (CImplEntry n _ _ _) = n
-
 orEmptyEntries : Option (List CImplEntry) -> List CImplEntry
 orEmptyEntries (Some xs) = xs
 orEmptyEntries None = []
@@ -1341,7 +1258,7 @@ foldImplsByMethod : List CImplEntry ->
   OrdMap (List CImplEntry)
 foldImplsByMethod [] m = m
 foldImplsByMethod (e :: rest) m =
-  let k = implEntryMethodOf e
+  let k = entryMethod e
   foldImplsByMethod rest (omInsert k (e :: orEmptyEntries (omLookup k m)) m)
 
 installImplIndex : Emit -> List CImplEntry -> Unit
@@ -1368,20 +1285,11 @@ implsOf e method =
   dedupImplEntries (filterTagged method (methodEntries e method))
 
 dedupImplEntries : List CImplEntry -> List CImplEntry
-dedupImplEntries xs = reverseL (dedupBy implEntryDedupKey (reverseL xs))
-
--- injective per #242 (`lenKey`): (tag, key, iface) is exactly the routing
--- identity an RKey route names, so two entries collide here only when
--- they are genuinely the same impl.
-implEntryDedupKey : CImplEntry -> String
-implEntryDedupKey (CImplEntry _ _ _ (CImplTagged tag key iface _ _ _ _)) =
-  lenKey tag ++ lenKey key ++ iface
-implEntryDedupKey (CImplEntry _ _ _ (CImplDefault ifaceWord tag key _ _ _ _)) =
-  "\{lenKey tag}\{lenKey key}default \{ifaceWord}"
+dedupImplEntries xs = reverseL (dedupBy entryIdentity (reverseL xs))
 
 filterTagged : String -> List CImplEntry -> List CImplEntry
 filterTagged method entries =
-  filterList (ent => implEntryMethodOf ent == method) entries
+  filterList (ent => entryMethod ent == method) entries
 
 -- the candidates of the interface a `CMethod` resolved to (`""`: no interface was
 -- recorded, and nothing is narrowed).  Two interfaces' same-spelled methods at one
@@ -1430,7 +1338,7 @@ findByTagArity tag siteArity xs0 = go xs0
 
 -- does [entry] answer to the route word [word]?  A word names exactly one instance.
 implEntryAnswers : String -> CImplEntry -> Bool
-implEntryAnswers word entry = implEntryKey entry == word
+implEntryAnswers word entry = entryKey entry == word
 
 -- the lifted LLVM name of an inherited default's per-instance body:
 -- `mdk_default_<iface>_<method>_<instance key>`.  It is keyed by the interface that
@@ -1455,7 +1363,7 @@ implFnName tag method = LN.llvmName (LN.LImplMethod tag method)
 -- The exact impl symbols exported by a standalone prelude object: the stamps of
 -- the prelude lowered on its own.  A later program can add a same-(method, head)
 -- impl, changing the whole-program answer; the program half lowers with these rows
--- as pins (`core_ir_lower.lowerProgramEmitPinnedWith`), which is what keeps references
+-- as pins (`core_ir_lower.lowerProgramEmitChecked`), which is what keeps references
 -- to the already-compiled object linkable.  The index is built once in
 -- O(entries log entries).
 export
@@ -1480,8 +1388,8 @@ preludeImplSymbolsGo : OrdMap Unit ->
   List (String, String, String)
 preludeImplSymbolsGo _ [] _ = []
 preludeImplSymbolsGo own (ent :: rest) seen =
-  let method = implEntryMethodOf ent
-  let key = implEntryKey ent
+  let method = entryMethod ent
+  let key = entryKey ent
   let implKey = preludeImplPairKey method key
   if omHasKey implKey seen || not (preludeOwnsEntry own ent) then
     preludeImplSymbolsGo own rest seen
@@ -1544,7 +1452,7 @@ preludeImplSym e method key = do
 -- arg-dispatched methods at a call site).  `installImplMethodSet` dedups it into
 -- `e.implMethodSet`; RUN-EMIT-003 retired the `dedupS`-rebuilding list form.
 taggedMethodNames : List CImplEntry -> List String
-taggedMethodNames entries = map implEntryMethodOf entries
+taggedMethodNames entries = map entryMethod entries
 
 -- #990: the tagged-impl method NAMES as an OrdMap membership set, built once in
 -- emitProgram.  `isImplMethod` (emitVar/emitApp, PER bare-CVar / saturated-app site)
@@ -1568,10 +1476,6 @@ implPats : CImplEntry -> List Pat
 implPats (CImplEntry _ _ _ (CImplTagged _ _ _ _ _ pats _)) = pats
 implPats (CImplEntry _ _ _ (CImplDefault _ _ _ _ _ pats _)) = pats
 
-implBody : CImplEntry -> CExpr
-implBody (CImplEntry _ _ _ (CImplTagged _ _ _ _ _ _ body)) = body
-implBody (CImplEntry _ _ _ (CImplDefault _ _ _ _ _ _ body)) = body
-
 implEntryPositions : CImplEntry -> List Int
 implEntryPositions (CImplEntry _ _ _ (CImplTagged _ _ _ _ positions _ _)) =
   positions
@@ -1581,11 +1485,6 @@ implEntryPositions (CImplEntry _ _ _ (CImplDefault _ _ _ _ positions _ _)) =
 implEntryTag : CImplEntry -> String
 implEntryTag (CImplEntry _ _ _ (CImplTagged tag _ _ _ _ _ _)) = tag
 implEntryTag (CImplEntry _ _ _ (CImplDefault _ tag _ _ _ _ _)) = tag
-
--- the canonical full-type key the entry's instance is filed under
-implEntryKey : CImplEntry -> String
-implEntryKey (CImplEntry _ _ _ (CImplTagged _ key _ _ _ _ _)) = key
-implEntryKey (CImplEntry _ _ _ (CImplDefault _ _ key _ _ _ _)) = key
 
 identityOf : Emit -> IdentityPlan
 identityOf e = match e.identity
@@ -1904,7 +1803,7 @@ emitLit e (LI64 hi lo) = (emitCell64Lit e ".i64c" i64CellTag hi lo, LTI64)
 emitLit e (LFloat f) =
   let w = boxFloat e (ensureFloatDot (floatToString f))
   (w, LTFloat)
--- a String literal (native extern catalog slice 1): emit the ENTIRE boxed String
+-- a String literal: emit the ENTIRE boxed String
 -- cell — header, byte_len, cached cp_count and the NUL-terminated UTF-8 bytes — as
 -- a single private module-scope compile-time constant global, and yield
 -- `ptrtoint (ptr @.strc.<id> to i64)`.  Nothing runs at run time: no @mdk_str_lit
@@ -1947,7 +1846,7 @@ emitCell64Lit e prefix tag hi lo =
     "@\{gid} = private unnamed_addr constant { i64, i64 } { i64 \{intToString tag}, i64 u0x\{u64HalvesHex hi lo} }"
   "ptrtoint (ptr @" ++ symRef e gid ++ " to i64)"
 
--- ── string literals + string externs (native extern catalog slice 1) ─────────
+-- ── string literals + string externs ─────────
 -- emit a module-scope line (a private string-literal global) into the side buffer
 -- the lifted-lambda defines also use — LLVM module-item order is irrelevant, so a
 -- `@.str.N = … constant …` appended after @main is sound (same discipline as the
@@ -2092,7 +1991,7 @@ emitStrExtern e env "stringCountOccurrences" args = match emitArgs e env args
 
 emitStrExtern e _ name _ = gapE e ("unsupported string extern " ++ name)
 
--- numeric conversion externs (native extern catalog slice 2).
+-- numeric conversion externs.
 -- intToFloat / floatToInt are INTRINSIC: inline sitofp / fptosi + box/untag.
 -- floatToString is a LEAF: delegates to mdk_float_to_string (mirrors mdk_print_float's
 -- %.12g+dot logic but returns a mdk_str_lit box instead of printf-ing).
@@ -2244,7 +2143,7 @@ emitNumExtern e env name args
     _ => panic "llvm: binary math extern takes two arguments"
 emitNumExtern e _ name _ = gapE e ("unsupported numeric extern " ++ name)
 
--- IO-output externs (native extern catalog slice 3).
+-- IO-output externs.
 -- putStr/putStrLn write to stdout; ePutStr/ePutStrLn write to stderr.
 -- All return Unit (LTUnit); the operand "1" is an arbitrary immediate never read.
 emitIoExtern : Emit ->
@@ -2307,7 +2206,7 @@ emitIoExtern e env "byteBlockWriteStdout" args = match emitArgs e env args
   _ => panic "llvm: byteBlockWriteStdout takes exactly one argument"
 emitIoExtern e _ name _ = gapE e ("unsupported IO extern " ++ name)
 
--- abort externs (native extern catalog slice 4).
+-- abort externs.
 -- panic/exit terminate the process; the call itself never returns, so the
 -- auto-print emitted downstream is dead code.  Return ("1", LTUnit) so
 -- emitPrint sees LTUnit (safe) rather than LTCon/LTClosure (compile panic).
@@ -2368,7 +2267,7 @@ emitAbortExtern e env name args = match emitArgs e env args
       panic ("llvm: emitAbortExtern: " ++ name ++ " takes two arguments")
   _ => panic ("llvm: emitAbortExtern: " ++ name ++ " bad arity")
 
--- array intrinsics (native extern catalog slice 6).
+-- array intrinsics.
 -- pure-inline: no C helper; all three reuse loadTag/loadFieldDyn/storeFieldDyn.
 -- arrayLength: header word = raw element count; tag it as a Medaka Int.
 -- arrayGetUnsafe: array-index path minus bounds-check.
@@ -2394,7 +2293,7 @@ emitArrIntrinsic e env "arraySetUnsafe" args = match emitArgs e env args
   _ => panic "llvm: arraySetUnsafe takes three arguments"
 emitArrIntrinsic e _ name _ = gapE e ("unsupported array intrinsic " ++ name)
 
--- array leaf externs (native extern catalog slice 7).
+-- array leaf externs.
 -- C helpers in runtime/medaka_rt.c; array cell = [i64 count | elem@8 | ...].
 -- arrayMake/arrayCopy/arrayFromList return Array (LTCon); arrayBlit/arrayFill return Unit.
 -- Do NOT end a fixture with an array-returning call: emitPrint LTCon panics.
@@ -2525,7 +2424,7 @@ emitByteBlockExtern e env "sha256Native" args = match emitArgs e env args
 emitByteBlockExtern e _ name _ =
   gapE e ("unsupported byte-block extern " ++ name)
 
--- char scalar externs (native extern catalog slice 8).
+-- char scalar externs.
 -- charCode is INTRINSIC: Char and Int share the same tagged word encoding, so
 -- charCode is a pure re-type — emit the operand as-is and return LTInt.
 -- charToStr delegates to mdk_char_to_str (runtime/medaka_rt.c).
@@ -6872,13 +6771,13 @@ emitMethod e env name iface siteArity (route@(RKey tag _ _)) implRoutes methRout
         mode
         resTy
     None => gapE e "no impl of method '\{name}' for instance '\{tag}'"
-emitMethod e env name iface siteArity (RDict d) _implRoutes methRoutes argOps _ =
-  emitMethodDispatch e env name iface siteArity (RDict d) methRoutes argOps
-emitMethod e env name iface siteArity (RDictFwd d) _implRoutes methRoutes argOps _ =
-  emitMethodDispatch e env name iface siteArity (RDictFwd d) methRoutes argOps
+emitMethod e env name iface _siteArity (RDict d) _implRoutes methRoutes argOps _ =
+  emitMethodDispatch e env name iface (RDict d) methRoutes argOps
+emitMethod e env name iface _siteArity (RDictFwd d) _implRoutes methRoutes argOps _ =
+  emitMethodDispatch e env name iface (RDictFwd d) methRoutes argOps
 -- a projected super dictionary dispatches exactly as a dictionary parameter does
-emitMethod e env name iface siteArity (RProj r path) _implRoutes methRoutes argOps _ =
-  emitMethodDispatch e env name iface siteArity (RProj r path) methRoutes argOps
+emitMethod e env name iface _siteArity (RProj r path) _implRoutes methRoutes argOps _ =
+  emitMethodDispatch e env name iface (RProj r path) methRoutes argOps
 emitMethod e _env name iface siteArity RNone _implRoutes _methRoutes argOps _ =
   emitMethodArgDispatch e name iface siteArity argOps
 -- native backend: a method whose RESULT mentions the interface/self
@@ -7414,12 +7313,11 @@ emitMethodDispatch : Emit ->
   OrdMap (String, LTy) ->
   String ->
   String ->
-  Int ->
   Route ->
   List Route ->
   List String ->
   (String, LTy)
-emitMethodDispatch e env name iface _siteArity dict methRoutes argOps =
+emitMethodDispatch e env name iface dict methRoutes argOps =
   emitSlotCall e env name iface dict methRoutes argOps
 
 -- the entries a site of [name] can reach: its interface's, at its arity
@@ -7632,8 +7530,8 @@ emitSharedSlotCall e iface method dictPtr i rest =
   r
 
 -- The method, evidence, arguments, slot index and slot of [ex] when it is an
--- application `emitMethodDispatch` calls through a dictionary slot: a runtime
--- dictionary route with no sole impl to call directly.  None for any other
+-- application `emitMethodDispatch` calls through a dictionary slot: a method
+-- occurrence whose route is rooted in a given dictionary.  None for any other
 -- expression, emitting nothing.
 slotApplication : Emit ->
   CExpr ->
@@ -8184,7 +8082,7 @@ emitArgDispatchChain e tagReg xs0 argOps colliding slot endL = go xs0
         if argTagArmAmbiguous colliding tag then
           emitAmbiguousArm e
         else
-          -- F10: saturate against this group's own declared arity, the same answer the
+          -- saturate against this group's own declared arity, the same answer the
           -- single-group site above already takes (see `emitArityCall`).
           let (rv, _) =
             emitArityCall e (groupFnName g) argOps (groupArity g) LTInt
@@ -8268,8 +8166,8 @@ groupKey (ImplGroup _ _ key _ _ _ _ _) = key
 groupClauses : ImplGroup -> List (List Pat, CExpr)
 groupClauses (ImplGroup _ _ _ _ _ _ clauses _) = clauses
 
--- #1818: the arity resolved for this group's `define` — the single
--- number every F10 call site should consult rather than re-derive.  See
+-- The arity resolved for this group's `define`: the single number every
+-- saturating call site consults rather than re-derives (#1818).
 -- Callers read this field and never recompute it.
 groupArity : ImplGroup -> Int
 groupArity (ImplGroup _ _ _ _ _ arity _ _) = arity
@@ -8948,7 +8846,7 @@ resolveImplGroup e index group =
       group.indices
   match entries
     ent :: _ =>
-      let clauses = map (entry => (implPats entry, implBody entry)) entries
+      let clauses = map (entry => (implPats entry, entryBody entry)) entries
       ImplGroup
         group.method
         (implEntryTag ent)
@@ -14545,7 +14443,7 @@ runtimeName e symbol = optionOr "" (externRuntimeKey e.externFacts symbol)
 (DUse false (UseGroup ("ir" "extern_types") ((mem "ExternDeclFact" true))))
 (DUse false (UseGroup ("ir" "extern_lower") ((mem "externRuntimeKey" false))))
 (DUse false (UseGroup ("types" "runtime_abi_types") ((mem "CallableShape" true))))
-(DUse false (UseGroup ("ir" "core_ir") ((mem "CExpr" true) (mem "MethodEvidence" true) (mem "givenNames" false) (mem "isGivenRooted" false) (mem "receiverEvidence" false) (mem "CField" true) (mem "CBind" true) (mem "CClause" true) (mem "CStmt" true) (mem "CProgram" true) (mem "DeclFacts" false) (mem "MethodResultFact" false) (mem "noDeclFacts" false) (mem "CArm" true) (mem "CGuard" true) (mem "CTree" true) (mem "CTBranch" true) (mem "CHead" true) (mem "CImplEntry" true) (mem "CImplBody" true) (mem "ImplSym" true) (mem "FailSite" true) (mem "CallMode" true) (mem "CallSite" true) (mem "siteSentinelName" false) (mem "leadingDictParams" false))))
+(DUse false (UseGroup ("ir" "core_ir") ((mem "CExpr" true) (mem "MethodEvidence" true) (mem "givenNames" false) (mem "isGivenRooted" false) (mem "receiverEvidence" false) (mem "CField" true) (mem "CBind" true) (mem "CClause" true) (mem "CStmt" true) (mem "CProgram" true) (mem "DeclFacts" false) (mem "MethodResultFact" false) (mem "noDeclFacts" false) (mem "CArm" true) (mem "CGuard" true) (mem "CTree" true) (mem "CTBranch" true) (mem "CHead" true) (mem "CImplEntry" true) (mem "CImplBody" true) (mem "ImplSym" true) (mem "FailSite" true) (mem "CallMode" true) (mem "CallSite" true) (mem "siteSentinelName" false) (mem "leadingDictParams" false) (mem "entryBody" false) (mem "entryIdentity" false) (mem "entryKey" false) (mem "entryMethod" false))))
 (DUse false (UseGroup ("ir" "core_ir_lower") ((mem "ArityEnv" false) (mem "callModeFor" false) (mem "compileTree" false) (mem "canonPat" false) (mem "definedArityOf" false) (mem "ifaceWordOfKey" false) (mem "programArities" false))))
 (DUse false (UseGroup ("types" "runtime_types") ((mem "BinderRow" true) (mem "RuntimeType" true) (mem "binderOrdinal" false))))
 (DUse false (UseAlias ("map") "BM"))
@@ -14713,8 +14611,6 @@ runtimeName e symbol = optionOr "" (externRuntimeKey e.externFacts symbol)
 (DFunDef false "fnRetTy" ((PVar "e") (PVar "name")) (EMatch (EApp (EApp (EVar "sigLookup") (EVar "e")) (EVar "name")) (arm (PCon "Some" (PCon "FnSig" PWild (PVar "rty"))) () (EVar "rty")) (arm (PCon "None") () (EApp (EVar "runtimeLTy") (EVar "RTValue")))))
 (DTypeSig false "isCtor" (TyFun (TyCon "Emit") (TyFun (TyCon "String") (TyCon "Bool"))))
 (DFunDef false "isCtor" ((PVar "e") (PVar "name")) (EApp (EVar "isSome") (EApp (EApp (EVar "declaredCtorArity") (EFieldAccess (EVar "e") "constructorFacts")) (EVar "name"))))
-(DTypeSig false "implEntryMethodOf" (TyFun (TyCon "CImplEntry") (TyCon "String")))
-(DFunDef false "implEntryMethodOf" ((PCon "CImplEntry" (PVar "n") PWild PWild PWild)) (EVar "n"))
 (DTypeSig false "orEmptyEntries" (TyFun (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "CImplEntry"))) (TyApp (TyCon "List") (TyCon "CImplEntry"))))
 (DFunDef false "orEmptyEntries" ((PCon "Some" (PVar "xs"))) (EVar "xs"))
 (DFunDef false "orEmptyEntries" ((PCon "None")) (EListLit))
@@ -14722,7 +14618,7 @@ runtimeName e symbol = optionOr "" (externRuntimeKey e.externFacts symbol)
 (DFunDef false "groupImplsByMethod" ((PVar "entries")) (EApp (EApp (EVar "omMapValues") (EVar "reverseL")) (EApp (EApp (EVar "foldImplsByMethod") (EVar "entries")) (EVar "omEmpty"))))
 (DTypeSig false "foldImplsByMethod" (TyFun (TyApp (TyCon "List") (TyCon "CImplEntry")) (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "CImplEntry"))) (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "CImplEntry"))))))
 (DFunDef false "foldImplsByMethod" ((PList) (PVar "m")) (EVar "m"))
-(DFunDef false "foldImplsByMethod" ((PCons (PVar "e") (PVar "rest")) (PVar "m")) (EBlock (DoLet false false (PVar "k") (EApp (EVar "implEntryMethodOf") (EVar "e"))) (DoExpr (EApp (EApp (EVar "foldImplsByMethod") (EVar "rest")) (EApp (EApp (EApp (EVar "omInsert") (EVar "k")) (EBinOp "::" (EVar "e") (EApp (EVar "orEmptyEntries") (EApp (EApp (EVar "omLookup") (EVar "k")) (EVar "m"))))) (EVar "m"))))))
+(DFunDef false "foldImplsByMethod" ((PCons (PVar "e") (PVar "rest")) (PVar "m")) (EBlock (DoLet false false (PVar "k") (EApp (EVar "entryMethod") (EVar "e"))) (DoExpr (EApp (EApp (EVar "foldImplsByMethod") (EVar "rest")) (EApp (EApp (EApp (EVar "omInsert") (EVar "k")) (EBinOp "::" (EVar "e") (EApp (EVar "orEmptyEntries") (EApp (EApp (EVar "omLookup") (EVar "k")) (EVar "m"))))) (EVar "m"))))))
 (DTypeSig false "installImplIndex" (TyFun (TyCon "Emit") (TyFun (TyApp (TyCon "List") (TyCon "CImplEntry")) (TyCon "Unit"))))
 (DFunDef false "installImplIndex" ((PVar "e") (PVar "entries")) (EApp (EApp (EVar "setRef") (EFieldAccess (EVar "e") "implsByMethod")) (EApp (EVar "Some") (EApp (EVar "groupImplsByMethod") (EVar "entries")))))
 (DTypeSig false "methodEntries" (TyFun (TyCon "Emit") (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "CImplEntry")))))
@@ -14730,12 +14626,9 @@ runtimeName e symbol = optionOr "" (externRuntimeKey e.externFacts symbol)
 (DTypeSig false "implsOf" (TyFun (TyCon "Emit") (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "CImplEntry")))))
 (DFunDef false "implsOf" ((PVar "e") (PVar "method")) (EApp (EVar "dedupImplEntries") (EApp (EApp (EVar "filterTagged") (EVar "method")) (EApp (EApp (EVar "methodEntries") (EVar "e")) (EVar "method")))))
 (DTypeSig false "dedupImplEntries" (TyFun (TyApp (TyCon "List") (TyCon "CImplEntry")) (TyApp (TyCon "List") (TyCon "CImplEntry"))))
-(DFunDef false "dedupImplEntries" ((PVar "xs")) (EApp (EVar "reverseL") (EApp (EApp (EVar "dedupBy") (EVar "implEntryDedupKey")) (EApp (EVar "reverseL") (EVar "xs")))))
-(DTypeSig false "implEntryDedupKey" (TyFun (TyCon "CImplEntry") (TyCon "String")))
-(DFunDef false "implEntryDedupKey" ((PCon "CImplEntry" PWild PWild PWild (PCon "CImplTagged" (PVar "tag") (PVar "key") (PVar "iface") PWild PWild PWild PWild))) (EBinOp "++" (EBinOp "++" (EApp (EVar "lenKey") (EVar "tag")) (EApp (EVar "lenKey") (EVar "key"))) (EVar "iface")))
-(DFunDef false "implEntryDedupKey" ((PCon "CImplEntry" PWild PWild PWild (PCon "CImplDefault" (PVar "ifaceWord") (PVar "tag") (PVar "key") PWild PWild PWild PWild))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "lenKey") (EVar "tag")))) (ELit (LString ""))) (EApp (EVar "$core.display") (EApp (EVar "lenKey") (EVar "key")))) (ELit (LString "default "))) (EApp (EVar "$core.display") (EVar "ifaceWord"))) (ELit (LString ""))))
+(DFunDef false "dedupImplEntries" ((PVar "xs")) (EApp (EVar "reverseL") (EApp (EApp (EVar "dedupBy") (EVar "entryIdentity")) (EApp (EVar "reverseL") (EVar "xs")))))
 (DTypeSig false "filterTagged" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "CImplEntry")) (TyApp (TyCon "List") (TyCon "CImplEntry")))))
-(DFunDef false "filterTagged" ((PVar "method") (PVar "entries")) (EApp (EApp (EVar "filterList") (ELam ((PVar "ent")) (EBinOp "==" (EApp (EVar "implEntryMethodOf") (EVar "ent")) (EVar "method")))) (EVar "entries")))
+(DFunDef false "filterTagged" ((PVar "method") (PVar "entries")) (EApp (EApp (EVar "filterList") (ELam ((PVar "ent")) (EBinOp "==" (EApp (EVar "entryMethod") (EVar "ent")) (EVar "method")))) (EVar "entries")))
 (DTypeSig false "narrowImplsByIface" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "CImplEntry")) (TyApp (TyCon "List") (TyCon "CImplEntry")))))
 (DFunDef false "narrowImplsByIface" ((PLit (LString "")) (PVar "impls")) (EVar "impls"))
 (DFunDef false "narrowImplsByIface" ((PVar "iface") (PVar "impls")) (EApp (EApp (EVar "filterList") (ELam ((PVar "ent")) (EBinOp "==" (EApp (EVar "implEntryIfaceWord") (EVar "ent")) (EVar "iface")))) (EVar "impls")))
@@ -14746,7 +14639,7 @@ runtimeName e symbol = optionOr "" (externRuntimeKey e.externFacts symbol)
 (DTypeSig false "findByTagArity" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "CImplEntry")) (TyApp (TyCon "Option") (TyCon "CImplEntry"))))))
 (DFunDef false "findByTagArity" ((PVar "tag") (PVar "siteArity") (PVar "xs0")) (ELetGroup ((lgb "go" (clause ((PList)) (EVar "None")) (clause ((PCons (PVar "entry") (PVar "rest"))) (EIf (EBinOp "&&" (EApp (EApp (EVar "implEntryAnswers") (EVar "tag")) (EVar "entry")) (EBinOp "==" (EApp (EVar "implEntryDeclaredArity") (EVar "entry")) (EVar "siteArity"))) (EApp (EVar "Some") (EVar "entry")) (EApp (EVar "go") (EVar "rest")))))) (EApp (EVar "go") (EVar "xs0"))))
 (DTypeSig false "implEntryAnswers" (TyFun (TyCon "String") (TyFun (TyCon "CImplEntry") (TyCon "Bool"))))
-(DFunDef false "implEntryAnswers" ((PVar "word") (PVar "entry")) (EBinOp "==" (EApp (EVar "implEntryKey") (EVar "entry")) (EVar "word")))
+(DFunDef false "implEntryAnswers" ((PVar "word") (PVar "entry")) (EBinOp "==" (EApp (EVar "entryKey") (EVar "entry")) (EVar "word")))
 (DTypeSig false "implDefaultFnName" (TyFun (TyCon "ImplSym") (TyFun (TyCon "String") (TyCon "String"))))
 (DFunDef false "implDefaultFnName" ((PCon "ImplSym" PWild (PVar "ifaceTag") (PVar "keyTag")) (PVar "method")) (EApp (EVar "LN.llvmName") (EApp (EApp (EApp (EVar "LN.LDefaultMethod") (EVar "ifaceTag")) (EVar "method")) (EVar "keyTag"))))
 (DTypeSig false "defaultFnPrefix" (TyCon "String"))
@@ -14759,7 +14652,7 @@ runtimeName e symbol = optionOr "" (externRuntimeKey e.externFacts symbol)
 (DFunDef false "implHeadRowKey" ((PTuple PWild PWild PWild (PVar "key"))) (EVar "key"))
 (DTypeSig false "preludeImplSymbolsGo" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyApp (TyCon "List") (TyCon "CImplEntry")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyCon "String")))))))
 (DFunDef false "preludeImplSymbolsGo" (PWild (PList) PWild) (EListLit))
-(DFunDef false "preludeImplSymbolsGo" ((PVar "own") (PCons (PVar "ent") (PVar "rest")) (PVar "seen")) (EBlock (DoLet false false (PVar "method") (EApp (EVar "implEntryMethodOf") (EVar "ent"))) (DoLet false false (PVar "key") (EApp (EVar "implEntryKey") (EVar "ent"))) (DoLet false false (PVar "implKey") (EApp (EApp (EVar "preludeImplPairKey") (EVar "method")) (EVar "key"))) (DoExpr (EIf (EBinOp "||" (EApp (EApp (EVar "omHasKey") (EVar "implKey")) (EVar "seen")) (EApp (EVar "not") (EApp (EApp (EVar "preludeOwnsEntry") (EVar "own")) (EVar "ent")))) (EApp (EApp (EApp (EVar "preludeImplSymbolsGo") (EVar "own")) (EVar "rest")) (EVar "seen")) (EBinOp "::" (ETuple (EVar "method") (EVar "key") (EApp (EVar "implEntrySymTag") (EVar "ent"))) (EApp (EApp (EApp (EVar "preludeImplSymbolsGo") (EVar "own")) (EVar "rest")) (EApp (EApp (EApp (EVar "omInsert") (EVar "implKey")) (ELit LUnit)) (EVar "seen"))))))))
+(DFunDef false "preludeImplSymbolsGo" ((PVar "own") (PCons (PVar "ent") (PVar "rest")) (PVar "seen")) (EBlock (DoLet false false (PVar "method") (EApp (EVar "entryMethod") (EVar "ent"))) (DoLet false false (PVar "key") (EApp (EVar "entryKey") (EVar "ent"))) (DoLet false false (PVar "implKey") (EApp (EApp (EVar "preludeImplPairKey") (EVar "method")) (EVar "key"))) (DoExpr (EIf (EBinOp "||" (EApp (EApp (EVar "omHasKey") (EVar "implKey")) (EVar "seen")) (EApp (EVar "not") (EApp (EApp (EVar "preludeOwnsEntry") (EVar "own")) (EVar "ent")))) (EApp (EApp (EApp (EVar "preludeImplSymbolsGo") (EVar "own")) (EVar "rest")) (EVar "seen")) (EBinOp "::" (ETuple (EVar "method") (EVar "key") (EApp (EVar "implEntrySymTag") (EVar "ent"))) (EApp (EApp (EApp (EVar "preludeImplSymbolsGo") (EVar "own")) (EVar "rest")) (EApp (EApp (EApp (EVar "omInsert") (EVar "implKey")) (ELit LUnit)) (EVar "seen"))))))))
 (DTypeSig false "preludeOwnsEntry" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "CImplEntry") (TyCon "Bool"))))
 (DFunDef false "preludeOwnsEntry" (PWild (PCon "CImplEntry" PWild PWild PWild (PCon "CImplTagged" PWild PWild PWild PWild PWild PWild PWild))) (EVar "True"))
 (DFunDef false "preludeOwnsEntry" ((PVar "own") (PCon "CImplEntry" PWild PWild PWild (PCon "CImplDefault" PWild PWild (PVar "key") PWild PWild PWild PWild))) (EApp (EApp (EVar "omHasKey") (EVar "key")) (EVar "own")))
@@ -14774,7 +14667,7 @@ runtimeName e symbol = optionOr "" (externRuntimeKey e.externFacts symbol)
 (DTypeSig false "preludeImplSym" (TyFun (TyCon "Emit") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String"))))))
 (DFunDef false "preludeImplSym" ((PVar "e") (PVar "method") (PVar "key")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "omLookup") (EVar "method")) (EFieldAccess (EFieldAccess (EVar "e") "input") "preludeImplIndex"))) (ELam ((PVar "byKey")) (EApp (EApp (EVar "omLookup") (EVar "key")) (EVar "byKey")))))
 (DTypeSig false "taggedMethodNames" (TyFun (TyApp (TyCon "List") (TyCon "CImplEntry")) (TyApp (TyCon "List") (TyCon "String"))))
-(DFunDef false "taggedMethodNames" ((PVar "entries")) (EApp (EApp (EVar "map") (EVar "implEntryMethodOf")) (EVar "entries")))
+(DFunDef false "taggedMethodNames" ((PVar "entries")) (EApp (EApp (EVar "map") (EVar "entryMethod")) (EVar "entries")))
 (DTypeSig false "installImplMethodSet" (TyFun (TyCon "Emit") (TyFun (TyApp (TyCon "List") (TyCon "CImplEntry")) (TyCon "Unit"))))
 (DFunDef false "installImplMethodSet" ((PVar "e") (PVar "entries")) (EApp (EApp (EVar "setRef") (EFieldAccess (EVar "e") "implMethodSet")) (EApp (EVar "Some") (EApp (EApp (EVar "omFromNames") (EApp (EVar "taggedMethodNames") (EVar "entries"))) (EVar "omEmpty")))))
 (DTypeSig false "isImplMethod" (TyFun (TyCon "Emit") (TyFun (TyCon "String") (TyCon "Bool"))))
@@ -14782,18 +14675,12 @@ runtimeName e symbol = optionOr "" (externRuntimeKey e.externFacts symbol)
 (DTypeSig false "implPats" (TyFun (TyCon "CImplEntry") (TyApp (TyCon "List") (TyCon "Pat"))))
 (DFunDef false "implPats" ((PCon "CImplEntry" PWild PWild PWild (PCon "CImplTagged" PWild PWild PWild PWild PWild (PVar "pats") PWild))) (EVar "pats"))
 (DFunDef false "implPats" ((PCon "CImplEntry" PWild PWild PWild (PCon "CImplDefault" PWild PWild PWild PWild PWild (PVar "pats") PWild))) (EVar "pats"))
-(DTypeSig false "implBody" (TyFun (TyCon "CImplEntry") (TyCon "CExpr")))
-(DFunDef false "implBody" ((PCon "CImplEntry" PWild PWild PWild (PCon "CImplTagged" PWild PWild PWild PWild PWild PWild (PVar "body")))) (EVar "body"))
-(DFunDef false "implBody" ((PCon "CImplEntry" PWild PWild PWild (PCon "CImplDefault" PWild PWild PWild PWild PWild PWild (PVar "body")))) (EVar "body"))
 (DTypeSig false "implEntryPositions" (TyFun (TyCon "CImplEntry") (TyApp (TyCon "List") (TyCon "Int"))))
 (DFunDef false "implEntryPositions" ((PCon "CImplEntry" PWild PWild PWild (PCon "CImplTagged" PWild PWild PWild PWild (PVar "positions") PWild PWild))) (EVar "positions"))
 (DFunDef false "implEntryPositions" ((PCon "CImplEntry" PWild PWild PWild (PCon "CImplDefault" PWild PWild PWild PWild (PVar "positions") PWild PWild))) (EVar "positions"))
 (DTypeSig false "implEntryTag" (TyFun (TyCon "CImplEntry") (TyCon "String")))
 (DFunDef false "implEntryTag" ((PCon "CImplEntry" PWild PWild PWild (PCon "CImplTagged" (PVar "tag") PWild PWild PWild PWild PWild PWild))) (EVar "tag"))
 (DFunDef false "implEntryTag" ((PCon "CImplEntry" PWild PWild PWild (PCon "CImplDefault" PWild (PVar "tag") PWild PWild PWild PWild PWild))) (EVar "tag"))
-(DTypeSig false "implEntryKey" (TyFun (TyCon "CImplEntry") (TyCon "String")))
-(DFunDef false "implEntryKey" ((PCon "CImplEntry" PWild PWild PWild (PCon "CImplTagged" PWild (PVar "key") PWild PWild PWild PWild PWild))) (EVar "key"))
-(DFunDef false "implEntryKey" ((PCon "CImplEntry" PWild PWild PWild (PCon "CImplDefault" PWild PWild (PVar "key") PWild PWild PWild PWild))) (EVar "key"))
 (DTypeSig false "identityOf" (TyFun (TyCon "Emit") (TyCon "IdentityPlan")))
 (DFunDef false "identityOf" ((PVar "e")) (EMatch (EFieldAccess (EVar "e") "identity") (arm (PCon "Ok" (PVar "identity")) () (EVar "identity")) (arm (PCon "Err" PWild) () (EApp (EVar "panic") (ELit (LString "llvm: invalid identity plan"))))))
 (DTypeSig false "ctorTypeOf" (TyFun (TyCon "Emit") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String")))))
@@ -15741,9 +15628,9 @@ runtimeName e symbol = optionOr "" (externRuntimeKey e.externFacts symbol)
 (DFunDef false "argDecls" ((PCons (PVar "x") (PVar "rest"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "i64 ")) (EApp (EVar "$core.display") (EVar "x"))) (ELit (LString ", "))) (EApp (EVar "$core.display") (EApp (EVar "argDecls") (EVar "rest")))) (ELit (LString ""))))
 (DTypeSig false "emitMethod" (TyFun (TyCon "Emit") (TyFun (TyApp (TyCon "OrdMap") (TyTuple (TyCon "String") (TyCon "LTy"))) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyCon "Route") (TyFun (TyApp (TyCon "List") (TyCon "Route")) (TyFun (TyApp (TyCon "List") (TyCon "Route")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "CallMode") (TyTuple (TyCon "String") (TyCon "LTy")))))))))))))
 (DFunDef false "emitMethod" ((PVar "e") (PVar "env") (PVar "name") (PVar "iface") (PVar "siteArity") (PAs "route" (PCon "RKey" (PVar "tag") PWild PWild)) (PVar "implRoutes") (PVar "methRoutes") (PVar "argOps") (PVar "mode")) (EMatch (EApp (EApp (EApp (EApp (EApp (EVar "implForSite") (EVar "e")) (EVar "name")) (EVar "iface")) (EVar "tag")) (EVar "siteArity")) (arm (PCon "Some" (PVar "entry")) () (EBlock (DoLet false false (PVar "dictWords") (EApp (EApp (EApp (EVar "dictWordsOf") (EVar "e")) (EVar "env")) (EApp (EApp (EApp (EApp (EVar "staticEntryDictRoutes") (EVar "e")) (EVar "name")) (EVar "entry")) (EApp (EApp (EApp (EApp (EApp (EVar "MethodEvidence") (EVar "iface")) (EVar "siteArity")) (EVar "route")) (EVar "implRoutes")) (EVar "methRoutes"))))) (DoLet false false (PVar "headTag") (EApp (EVar "implEntryTag") (EVar "entry"))) (DoLet false false (PVar "resTy") (EIf (EApp (EApp (EApp (EVar "methodReturnsSelf") (EVar "e")) (EApp (EVar "implEntryIfaceWord") (EVar "entry"))) (EVar "name")) (EApp (EVar "tagToLTy") (EVar "headTag")) (EVar "LTInt"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "emitCallMode") (EVar "e")) (EApp (EApp (EApp (EVar "implEntryFnName") (EVar "e")) (EVar "name")) (EVar "entry"))) (EBinOp "++" (EVar "dictWords") (EVar "argOps"))) (EVar "mode")) (EVar "resTy"))))) (arm (PCon "None") () (EApp (EApp (EVar "gapE") (EVar "e")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "no impl of method '")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "' for instance '"))) (EApp (EVar "$core.display") (EVar "tag"))) (ELit (LString "'")))))))
-(DFunDef false "emitMethod" ((PVar "e") (PVar "env") (PVar "name") (PVar "iface") (PVar "siteArity") (PCon "RDict" (PVar "d")) (PVar "_implRoutes") (PVar "methRoutes") (PVar "argOps") PWild) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "emitMethodDispatch") (EVar "e")) (EVar "env")) (EVar "name")) (EVar "iface")) (EVar "siteArity")) (EApp (EVar "RDict") (EVar "d"))) (EVar "methRoutes")) (EVar "argOps")))
-(DFunDef false "emitMethod" ((PVar "e") (PVar "env") (PVar "name") (PVar "iface") (PVar "siteArity") (PCon "RDictFwd" (PVar "d")) (PVar "_implRoutes") (PVar "methRoutes") (PVar "argOps") PWild) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "emitMethodDispatch") (EVar "e")) (EVar "env")) (EVar "name")) (EVar "iface")) (EVar "siteArity")) (EApp (EVar "RDictFwd") (EVar "d"))) (EVar "methRoutes")) (EVar "argOps")))
-(DFunDef false "emitMethod" ((PVar "e") (PVar "env") (PVar "name") (PVar "iface") (PVar "siteArity") (PCon "RProj" (PVar "r") (PVar "path")) (PVar "_implRoutes") (PVar "methRoutes") (PVar "argOps") PWild) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "emitMethodDispatch") (EVar "e")) (EVar "env")) (EVar "name")) (EVar "iface")) (EVar "siteArity")) (EApp (EApp (EVar "RProj") (EVar "r")) (EVar "path"))) (EVar "methRoutes")) (EVar "argOps")))
+(DFunDef false "emitMethod" ((PVar "e") (PVar "env") (PVar "name") (PVar "iface") (PVar "_siteArity") (PCon "RDict" (PVar "d")) (PVar "_implRoutes") (PVar "methRoutes") (PVar "argOps") PWild) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "emitMethodDispatch") (EVar "e")) (EVar "env")) (EVar "name")) (EVar "iface")) (EApp (EVar "RDict") (EVar "d"))) (EVar "methRoutes")) (EVar "argOps")))
+(DFunDef false "emitMethod" ((PVar "e") (PVar "env") (PVar "name") (PVar "iface") (PVar "_siteArity") (PCon "RDictFwd" (PVar "d")) (PVar "_implRoutes") (PVar "methRoutes") (PVar "argOps") PWild) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "emitMethodDispatch") (EVar "e")) (EVar "env")) (EVar "name")) (EVar "iface")) (EApp (EVar "RDictFwd") (EVar "d"))) (EVar "methRoutes")) (EVar "argOps")))
+(DFunDef false "emitMethod" ((PVar "e") (PVar "env") (PVar "name") (PVar "iface") (PVar "_siteArity") (PCon "RProj" (PVar "r") (PVar "path")) (PVar "_implRoutes") (PVar "methRoutes") (PVar "argOps") PWild) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "emitMethodDispatch") (EVar "e")) (EVar "env")) (EVar "name")) (EVar "iface")) (EApp (EApp (EVar "RProj") (EVar "r")) (EVar "path"))) (EVar "methRoutes")) (EVar "argOps")))
 (DFunDef false "emitMethod" ((PVar "e") (PVar "_env") (PVar "name") (PVar "iface") (PVar "siteArity") (PCon "RNone") (PVar "_implRoutes") (PVar "_methRoutes") (PVar "argOps") PWild) (EApp (EApp (EApp (EApp (EApp (EVar "emitMethodArgDispatch") (EVar "e")) (EVar "name")) (EVar "iface")) (EVar "siteArity")) (EVar "argOps")))
 (DTypeSig false "emitMethodValue" (TyFun (TyCon "Emit") (TyFun (TyApp (TyCon "OrdMap") (TyTuple (TyCon "String") (TyCon "LTy"))) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyCon "Route") (TyFun (TyApp (TyCon "List") (TyCon "Route")) (TyFun (TyApp (TyCon "List") (TyCon "Route")) (TyTuple (TyCon "String") (TyCon "LTy")))))))))))
 (DFunDef false "emitMethodValue" ((PVar "e") (PVar "env") (PVar "name") (PVar "iface") (PVar "siteArity") (PVar "route") (PVar "implRoutes") (PVar "methRoutes")) (EBlock (DoLet false false (PVar "node") (EApp (EApp (EVar "CMethod") (EVar "name")) (EApp (EApp (EApp (EApp (EApp (EVar "MethodEvidence") (EVar "iface")) (EVar "siteArity")) (EVar "route")) (EVar "implRoutes")) (EVar "methRoutes")))) (DoLet false false (PVar "arity") (EApp (EApp (EVar "methodValueArity") (EVar "e")) (EVar "node"))) (DoExpr (EIf (EBinOp "||" (EApp (EVar "isGivenRooted") (EVar "route")) (EBinOp "<=" (EVar "arity") (ELit (LInt 0)))) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "emitMethod") (EVar "e")) (EVar "env")) (EVar "name")) (EVar "iface")) (EVar "siteArity")) (EVar "route")) (EVar "implRoutes")) (EVar "methRoutes")) (EListLit)) (EApp (EApp (EVar "callModeFor") (EApp (EApp (EVar "definedArity") (EVar "e")) (EVar "node"))) (ELit (LInt 0)))) (EBlock (DoLet false false (PVar "capNames") (EApp (EVar "dedupS") (EApp (EApp (EVar "flatMap") (EVar "givenNames")) (EBinOp "::" (EVar "route") (EBinOp "++" (EVar "implRoutes") (EVar "methRoutes")))))) (DoLet false false (PVar "capWords") (EApp (EApp (EApp (EVar "capDictWords") (EVar "e")) (EVar "env")) (EVar "capNames"))) (DoLet false false (PVar "lamName") (EApp (EApp (EApp (EVar "generatedName") (EVar "e")) (EVar "LN.GenMethodValue")) (EVar "name"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "emitMethodValDefine") (EVar "e")) (EVar "env")) (EVar "lamName")) (EVar "name")) (EVar "iface")) (EVar "siteArity")) (EVar "route")) (EVar "implRoutes")) (EVar "methRoutes")) (EVar "arity")) (EVar "capNames"))) (DoExpr (EApp (EApp (EApp (EApp (EVar "emitClosureAlloc") (EVar "e")) (EVar "lamName")) (EVar "arity")) (EVar "capWords"))))))))
@@ -15814,8 +15701,8 @@ runtimeName e symbol = optionOr "" (externRuntimeKey e.externFacts symbol)
 (DFunDef false "emitPapClosureIndirect" ((PVar "e") (PVar "cw") (PVar "argOps") (PVar "arity")) (EBlock (DoLet false false (PVar "supplied") (EApp (EVar "lengthS") (EVar "argOps"))) (DoLet false false (PVar "remaining") (EBinOp "-" (EVar "arity") (EVar "supplied"))) (DoLet false false (PVar "papName") (EApp (EApp (EApp (EVar "generatedName") (EVar "e")) (EVar "LN.GenIndirectPap")) (ELit (LString "")))) (DoExpr (EApp (EApp (EApp (EApp (EVar "emitPapDefineIndirect") (EVar "e")) (EVar "papName")) (EVar "supplied")) (EVar "remaining"))) (DoExpr (EApp (EApp (EApp (EApp (EVar "emitClosureAlloc") (EVar "e")) (EVar "papName")) (EVar "remaining")) (EBinOp "::" (EVar "cw") (EVar "argOps"))))))
 (DTypeSig false "emitPapDefineIndirect" (TyFun (TyCon "Emit") (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "Unit"))))))
 (DFunDef false "emitPapDefineIndirect" ((PVar "e") (PVar "papName") (PVar "supplied") (PVar "remaining")) (EBlock (DoLet false false (PVar "saved") (EFieldAccess (EApp (EVar "bufRef") (EVar "e")) "value")) (DoExpr (EApp (EApp (EVar "setRef") (EApp (EVar "bufRef") (EVar "e"))) (EListLit))) (DoLet false false (PVar "scope") (EApp (EVar "beginDefine") (EVar "e"))) (DoExpr (EApp (EApp (EApp (EApp (EVar "defineHeader") (EVar "e")) (EVar "LiftedDefine")) (EVar "papName")) (EApp (EVar "wordProto") (EApp (EVar "etaParamDecls") (EVar "remaining"))))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (ELit (LString "entry:")))) (DoLet false false (PVar "innerCw") (EApp (EApp (EApp (EVar "loadField") (EVar "e")) (ELit (LString "%clos"))) (EBinOp "-" (EVar "closureCaptureStart") (ELit (LInt 1))))) (DoLet false false (PVar "capOps") (EApp (EApp (EApp (EVar "loadPapCaptures") (EVar "e")) (EBinOp "+" (EVar "supplied") (ELit (LInt 1)))) (ELit (LInt 1)))) (DoLet false false (PVar "allArgs") (EBinOp "++" (EVar "capOps") (EApp (EApp (EVar "argNames") (EVar "remaining")) (ELit (LInt 0))))) (DoLet false false (PVar "cp") (EApp (EApp (EApp (EVar "loadField") (EVar "e")) (EVar "innerCw")) (EBinOp "-" (EVar "closureCodeSlot") (ELit (LInt 1))))) (DoLet false false (PVar "fp") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "  ")) (EApp (EVar "$core.display") (EVar "fp"))) (ELit (LString " = inttoptr i64 "))) (EApp (EVar "$core.display") (EVar "cp"))) (ELit (LString " to ptr"))))) (DoLet false false (PVar "r") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "  ")) (EApp (EVar "$core.display") (EVar "r"))) (ELit (LString " = call i64 "))) (EApp (EVar "$core.display") (EVar "fp"))) (ELit (LString "("))) (EApp (EVar "$core.display") (EApp (EVar "argDecls") (EBinOp "::" (EVar "innerCw") (EVar "allArgs"))))) (ELit (LString ")"))))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EBinOp "++" (ELit (LString "  ret i64 ")) (EVar "r")))) (DoExpr (EApp (EVar "closeDefine") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (ELit (LString "")))) (DoLet false false (PVar "lamLines") (EFieldAccess (EApp (EVar "bufRef") (EVar "e")) "value")) (DoExpr (EApp (EApp (EVar "setRef") (EApp (EVar "lamsRef") (EVar "e"))) (EBinOp "++" (EVar "lamLines") (EFieldAccess (EApp (EVar "lamsRef") (EVar "e")) "value")))) (DoExpr (EApp (EApp (EVar "endDefine") (EVar "e")) (EVar "scope"))) (DoExpr (EApp (EApp (EVar "setRef") (EApp (EVar "bufRef") (EVar "e"))) (EVar "saved")))))
-(DTypeSig false "emitMethodDispatch" (TyFun (TyCon "Emit") (TyFun (TyApp (TyCon "OrdMap") (TyTuple (TyCon "String") (TyCon "LTy"))) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyCon "Route") (TyFun (TyApp (TyCon "List") (TyCon "Route")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyTuple (TyCon "String") (TyCon "LTy")))))))))))
-(DFunDef false "emitMethodDispatch" ((PVar "e") (PVar "env") (PVar "name") (PVar "iface") (PVar "_siteArity") (PVar "dict") (PVar "methRoutes") (PVar "argOps")) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "emitSlotCall") (EVar "e")) (EVar "env")) (EVar "name")) (EVar "iface")) (EVar "dict")) (EVar "methRoutes")) (EVar "argOps")))
+(DTypeSig false "emitMethodDispatch" (TyFun (TyCon "Emit") (TyFun (TyApp (TyCon "OrdMap") (TyTuple (TyCon "String") (TyCon "LTy"))) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "Route") (TyFun (TyApp (TyCon "List") (TyCon "Route")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyTuple (TyCon "String") (TyCon "LTy"))))))))))
+(DFunDef false "emitMethodDispatch" ((PVar "e") (PVar "env") (PVar "name") (PVar "iface") (PVar "dict") (PVar "methRoutes") (PVar "argOps")) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "emitSlotCall") (EVar "e")) (EVar "env")) (EVar "name")) (EVar "iface")) (EVar "dict")) (EVar "methRoutes")) (EVar "argOps")))
 (DTypeSig false "siteImpls" (TyFun (TyCon "Emit") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyApp (TyCon "List") (TyCon "CImplEntry")))))))
 (DFunDef false "siteImpls" ((PVar "e") (PVar "name") (PVar "iface") (PVar "siteArity")) (EApp (EApp (EApp (EApp (EVar "narrowImplsByArity") (EVar "e")) (EVar "name")) (EApp (EApp (EVar "narrowImplsByIface") (EVar "iface")) (EApp (EApp (EVar "implsOf") (EVar "e")) (EVar "name")))) (EVar "siteArity")))
 (DTypeSig false "emitHalfWhole" (TyCon "Int"))
@@ -16076,7 +15963,7 @@ runtimeName e symbol = optionOr "" (externRuntimeKey e.externFacts symbol)
 (DFunDef false "indexImplGroupEntries" ((PList) PWild (PVar "acc")) (EVar "acc"))
 (DFunDef false "indexImplGroupEntries" ((PCons (PVar "entry") (PVar "rest")) (PVar "i") (PVar "acc")) (EApp (EApp (EApp (EVar "indexImplGroupEntries") (EVar "rest")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EApp (EApp (EApp (EVar "omInsert") (EApp (EVar "intToString") (EVar "i"))) (EVar "entry")) (EVar "acc"))))
 (DTypeSig false "resolveImplGroup" (TyFun (TyCon "Emit") (TyFun (TyApp (TyCon "OrdMap") (TyCon "CImplEntry")) (TyFun (TyCon "ImplClauseGroup") (TyCon "ImplGroup")))))
-(DFunDef false "resolveImplGroup" ((PVar "e") (PVar "index") (PVar "group")) (EBlock (DoLet false false (PVar "entries") (EApp (EApp (EVar "map") (ELam ((PVar "i")) (EApp (EApp (EVar "optionOrPanic") (ELit (LString "llvm: invalid impl group ordinal"))) (EApp (EApp (EVar "omLookup") (EApp (EVar "intToString") (EVar "i"))) (EVar "index"))))) (EFieldAccess (EVar "group") "indices"))) (DoExpr (EMatch (EVar "entries") (arm (PCons (PVar "ent") PWild) () (EBlock (DoLet false false (PVar "clauses") (EApp (EApp (EVar "map") (ELam ((PVar "entry")) (ETuple (EApp (EVar "implPats") (EVar "entry")) (EApp (EVar "implBody") (EVar "entry"))))) (EVar "entries"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "ImplGroup") (EFieldAccess (EVar "group") "method")) (EApp (EVar "implEntryTag") (EVar "ent"))) (EFieldAccess (EVar "group") "key")) (EApp (EVar "implEntrySymTag") (EVar "ent"))) (EApp (EVar "implEntryPositions") (EVar "ent"))) (EApp (EVar "clauseArity") (EVar "clauses"))) (EVar "clauses")) (EApp (EApp (EApp (EVar "implEntryFnName") (EVar "e")) (EFieldAccess (EVar "group") "method")) (EVar "ent")))))) (arm (PList) () (EApp (EVar "panic") (ELit (LString "llvm: empty impl group"))))))))
+(DFunDef false "resolveImplGroup" ((PVar "e") (PVar "index") (PVar "group")) (EBlock (DoLet false false (PVar "entries") (EApp (EApp (EVar "map") (ELam ((PVar "i")) (EApp (EApp (EVar "optionOrPanic") (ELit (LString "llvm: invalid impl group ordinal"))) (EApp (EApp (EVar "omLookup") (EApp (EVar "intToString") (EVar "i"))) (EVar "index"))))) (EFieldAccess (EVar "group") "indices"))) (DoExpr (EMatch (EVar "entries") (arm (PCons (PVar "ent") PWild) () (EBlock (DoLet false false (PVar "clauses") (EApp (EApp (EVar "map") (ELam ((PVar "entry")) (ETuple (EApp (EVar "implPats") (EVar "entry")) (EApp (EVar "entryBody") (EVar "entry"))))) (EVar "entries"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "ImplGroup") (EFieldAccess (EVar "group") "method")) (EApp (EVar "implEntryTag") (EVar "ent"))) (EFieldAccess (EVar "group") "key")) (EApp (EVar "implEntrySymTag") (EVar "ent"))) (EApp (EVar "implEntryPositions") (EVar "ent"))) (EApp (EVar "clauseArity") (EVar "clauses"))) (EVar "clauses")) (EApp (EApp (EApp (EVar "implEntryFnName") (EVar "e")) (EFieldAccess (EVar "group") "method")) (EVar "ent")))))) (arm (PList) () (EApp (EVar "panic") (ELit (LString "llvm: empty impl group"))))))))
 (DTypeSig false "numberGroups" (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "ImplGroup")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "ImplGroup"))))))
 (DFunDef false "numberGroups" (PWild (PList)) (EListLit))
 (DFunDef false "numberGroups" ((PVar "i") (PCons (PVar "g") (PVar "rest"))) (EBinOp "::" (ETuple (EApp (EVar "intToString") (EVar "i")) (EVar "g")) (EApp (EApp (EVar "numberGroups") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "rest"))))
@@ -17024,7 +16911,7 @@ runtimeName e symbol = optionOr "" (externRuntimeKey e.externFacts symbol)
 (DUse false (UseGroup ("ir" "extern_types") ((mem "ExternDeclFact" true))))
 (DUse false (UseGroup ("ir" "extern_lower") ((mem "externRuntimeKey" false))))
 (DUse false (UseGroup ("types" "runtime_abi_types") ((mem "CallableShape" true))))
-(DUse false (UseGroup ("ir" "core_ir") ((mem "CExpr" true) (mem "MethodEvidence" true) (mem "givenNames" false) (mem "isGivenRooted" false) (mem "receiverEvidence" false) (mem "CField" true) (mem "CBind" true) (mem "CClause" true) (mem "CStmt" true) (mem "CProgram" true) (mem "DeclFacts" false) (mem "MethodResultFact" false) (mem "noDeclFacts" false) (mem "CArm" true) (mem "CGuard" true) (mem "CTree" true) (mem "CTBranch" true) (mem "CHead" true) (mem "CImplEntry" true) (mem "CImplBody" true) (mem "ImplSym" true) (mem "FailSite" true) (mem "CallMode" true) (mem "CallSite" true) (mem "siteSentinelName" false) (mem "leadingDictParams" false))))
+(DUse false (UseGroup ("ir" "core_ir") ((mem "CExpr" true) (mem "MethodEvidence" true) (mem "givenNames" false) (mem "isGivenRooted" false) (mem "receiverEvidence" false) (mem "CField" true) (mem "CBind" true) (mem "CClause" true) (mem "CStmt" true) (mem "CProgram" true) (mem "DeclFacts" false) (mem "MethodResultFact" false) (mem "noDeclFacts" false) (mem "CArm" true) (mem "CGuard" true) (mem "CTree" true) (mem "CTBranch" true) (mem "CHead" true) (mem "CImplEntry" true) (mem "CImplBody" true) (mem "ImplSym" true) (mem "FailSite" true) (mem "CallMode" true) (mem "CallSite" true) (mem "siteSentinelName" false) (mem "leadingDictParams" false) (mem "entryBody" false) (mem "entryIdentity" false) (mem "entryKey" false) (mem "entryMethod" false))))
 (DUse false (UseGroup ("ir" "core_ir_lower") ((mem "ArityEnv" false) (mem "callModeFor" false) (mem "compileTree" false) (mem "canonPat" false) (mem "definedArityOf" false) (mem "ifaceWordOfKey" false) (mem "programArities" false))))
 (DUse false (UseGroup ("types" "runtime_types") ((mem "BinderRow" true) (mem "RuntimeType" true) (mem "binderOrdinal" false))))
 (DUse false (UseAlias ("map") "BM"))
@@ -17192,8 +17079,6 @@ runtimeName e symbol = optionOr "" (externRuntimeKey e.externFacts symbol)
 (DFunDef false "fnRetTy" ((PVar "e") (PVar "name")) (EMatch (EApp (EApp (EVar "sigLookup") (EVar "e")) (EVar "name")) (arm (PCon "Some" (PCon "FnSig" PWild (PVar "rty"))) () (EVar "rty")) (arm (PCon "None") () (EApp (EVar "runtimeLTy") (EVar "RTValue")))))
 (DTypeSig false "isCtor" (TyFun (TyCon "Emit") (TyFun (TyCon "String") (TyCon "Bool"))))
 (DFunDef false "isCtor" ((PVar "e") (PVar "name")) (EApp (EVar "isSome") (EApp (EApp (EVar "declaredCtorArity") (EFieldAccess (EVar "e") "constructorFacts")) (EVar "name"))))
-(DTypeSig false "implEntryMethodOf" (TyFun (TyCon "CImplEntry") (TyCon "String")))
-(DFunDef false "implEntryMethodOf" ((PCon "CImplEntry" (PVar "n") PWild PWild PWild)) (EVar "n"))
 (DTypeSig false "orEmptyEntries" (TyFun (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "CImplEntry"))) (TyApp (TyCon "List") (TyCon "CImplEntry"))))
 (DFunDef false "orEmptyEntries" ((PCon "Some" (PVar "xs"))) (EVar "xs"))
 (DFunDef false "orEmptyEntries" ((PCon "None")) (EListLit))
@@ -17201,7 +17086,7 @@ runtimeName e symbol = optionOr "" (externRuntimeKey e.externFacts symbol)
 (DFunDef false "groupImplsByMethod" ((PVar "entries")) (EApp (EApp (EVar "omMapValues") (EVar "reverseL")) (EApp (EApp (EVar "foldImplsByMethod") (EVar "entries")) (EVar "omEmpty"))))
 (DTypeSig false "foldImplsByMethod" (TyFun (TyApp (TyCon "List") (TyCon "CImplEntry")) (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "CImplEntry"))) (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "CImplEntry"))))))
 (DFunDef false "foldImplsByMethod" ((PList) (PVar "m")) (EVar "m"))
-(DFunDef false "foldImplsByMethod" ((PCons (PVar "e") (PVar "rest")) (PVar "m")) (EBlock (DoLet false false (PVar "k") (EApp (EVar "implEntryMethodOf") (EVar "e"))) (DoExpr (EApp (EApp (EVar "foldImplsByMethod") (EVar "rest")) (EApp (EApp (EApp (EVar "omInsert") (EVar "k")) (EBinOp "::" (EVar "e") (EApp (EVar "orEmptyEntries") (EApp (EApp (EVar "omLookup") (EVar "k")) (EVar "m"))))) (EVar "m"))))))
+(DFunDef false "foldImplsByMethod" ((PCons (PVar "e") (PVar "rest")) (PVar "m")) (EBlock (DoLet false false (PVar "k") (EApp (EVar "entryMethod") (EVar "e"))) (DoExpr (EApp (EApp (EVar "foldImplsByMethod") (EVar "rest")) (EApp (EApp (EApp (EVar "omInsert") (EVar "k")) (EBinOp "::" (EVar "e") (EApp (EVar "orEmptyEntries") (EApp (EApp (EVar "omLookup") (EVar "k")) (EVar "m"))))) (EVar "m"))))))
 (DTypeSig false "installImplIndex" (TyFun (TyCon "Emit") (TyFun (TyApp (TyCon "List") (TyCon "CImplEntry")) (TyCon "Unit"))))
 (DFunDef false "installImplIndex" ((PVar "e") (PVar "entries")) (EApp (EApp (EVar "setRef") (EFieldAccess (EVar "e") "implsByMethod")) (EApp (EVar "Some") (EApp (EVar "groupImplsByMethod") (EVar "entries")))))
 (DTypeSig false "methodEntries" (TyFun (TyCon "Emit") (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "CImplEntry")))))
@@ -17209,12 +17094,9 @@ runtimeName e symbol = optionOr "" (externRuntimeKey e.externFacts symbol)
 (DTypeSig false "implsOf" (TyFun (TyCon "Emit") (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "CImplEntry")))))
 (DFunDef false "implsOf" ((PVar "e") (PVar "method")) (EApp (EVar "dedupImplEntries") (EApp (EApp (EVar "filterTagged") (EVar "method")) (EApp (EApp (EVar "methodEntries") (EVar "e")) (EVar "method")))))
 (DTypeSig false "dedupImplEntries" (TyFun (TyApp (TyCon "List") (TyCon "CImplEntry")) (TyApp (TyCon "List") (TyCon "CImplEntry"))))
-(DFunDef false "dedupImplEntries" ((PVar "xs")) (EApp (EVar "reverseL") (EApp (EApp (EVar "dedupBy") (EVar "implEntryDedupKey")) (EApp (EVar "reverseL") (EVar "xs")))))
-(DTypeSig false "implEntryDedupKey" (TyFun (TyCon "CImplEntry") (TyCon "String")))
-(DFunDef false "implEntryDedupKey" ((PCon "CImplEntry" PWild PWild PWild (PCon "CImplTagged" (PVar "tag") (PVar "key") (PVar "iface") PWild PWild PWild PWild))) (EBinOp "++" (EBinOp "++" (EApp (EVar "lenKey") (EVar "tag")) (EApp (EVar "lenKey") (EVar "key"))) (EVar "iface")))
-(DFunDef false "implEntryDedupKey" ((PCon "CImplEntry" PWild PWild PWild (PCon "CImplDefault" (PVar "ifaceWord") (PVar "tag") (PVar "key") PWild PWild PWild PWild))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "lenKey") (EVar "tag")))) (ELit (LString ""))) (EApp (EVar "$core.display") (EApp (EVar "lenKey") (EVar "key")))) (ELit (LString "default "))) (EApp (EVar "$core.display") (EVar "ifaceWord"))) (ELit (LString ""))))
+(DFunDef false "dedupImplEntries" ((PVar "xs")) (EApp (EVar "reverseL") (EApp (EApp (EVar "dedupBy") (EVar "entryIdentity")) (EApp (EVar "reverseL") (EVar "xs")))))
 (DTypeSig false "filterTagged" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "CImplEntry")) (TyApp (TyCon "List") (TyCon "CImplEntry")))))
-(DFunDef false "filterTagged" ((PVar "method") (PVar "entries")) (EApp (EApp (EVar "filterList") (ELam ((PVar "ent")) (EBinOp "==" (EApp (EVar "implEntryMethodOf") (EVar "ent")) (EVar "method")))) (EVar "entries")))
+(DFunDef false "filterTagged" ((PVar "method") (PVar "entries")) (EApp (EApp (EVar "filterList") (ELam ((PVar "ent")) (EBinOp "==" (EApp (EVar "entryMethod") (EVar "ent")) (EVar "method")))) (EVar "entries")))
 (DTypeSig false "narrowImplsByIface" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "CImplEntry")) (TyApp (TyCon "List") (TyCon "CImplEntry")))))
 (DFunDef false "narrowImplsByIface" ((PLit (LString "")) (PVar "impls")) (EVar "impls"))
 (DFunDef false "narrowImplsByIface" ((PVar "iface") (PVar "impls")) (EApp (EApp (EVar "filterList") (ELam ((PVar "ent")) (EBinOp "==" (EApp (EVar "implEntryIfaceWord") (EVar "ent")) (EVar "iface")))) (EVar "impls")))
@@ -17225,7 +17107,7 @@ runtimeName e symbol = optionOr "" (externRuntimeKey e.externFacts symbol)
 (DTypeSig false "findByTagArity" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "CImplEntry")) (TyApp (TyCon "Option") (TyCon "CImplEntry"))))))
 (DFunDef false "findByTagArity" ((PVar "tag") (PVar "siteArity") (PVar "xs0")) (ELetGroup ((lgb "go" (clause ((PList)) (EVar "None")) (clause ((PCons (PVar "entry") (PVar "rest"))) (EIf (EBinOp "&&" (EApp (EApp (EVar "implEntryAnswers") (EVar "tag")) (EVar "entry")) (EBinOp "==" (EApp (EVar "implEntryDeclaredArity") (EVar "entry")) (EVar "siteArity"))) (EApp (EVar "Some") (EVar "entry")) (EApp (EVar "go") (EVar "rest")))))) (EApp (EVar "go") (EVar "xs0"))))
 (DTypeSig false "implEntryAnswers" (TyFun (TyCon "String") (TyFun (TyCon "CImplEntry") (TyCon "Bool"))))
-(DFunDef false "implEntryAnswers" ((PVar "word") (PVar "entry")) (EBinOp "==" (EApp (EVar "implEntryKey") (EVar "entry")) (EVar "word")))
+(DFunDef false "implEntryAnswers" ((PVar "word") (PVar "entry")) (EBinOp "==" (EApp (EVar "entryKey") (EVar "entry")) (EVar "word")))
 (DTypeSig false "implDefaultFnName" (TyFun (TyCon "ImplSym") (TyFun (TyCon "String") (TyCon "String"))))
 (DFunDef false "implDefaultFnName" ((PCon "ImplSym" PWild (PVar "ifaceTag") (PVar "keyTag")) (PVar "method")) (EApp (EVar "LN.llvmName") (EApp (EApp (EApp (EVar "LN.LDefaultMethod") (EVar "ifaceTag")) (EVar "method")) (EVar "keyTag"))))
 (DTypeSig false "defaultFnPrefix" (TyCon "String"))
@@ -17238,7 +17120,7 @@ runtimeName e symbol = optionOr "" (externRuntimeKey e.externFacts symbol)
 (DFunDef false "implHeadRowKey" ((PTuple PWild PWild PWild (PVar "key"))) (EVar "key"))
 (DTypeSig false "preludeImplSymbolsGo" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyApp (TyCon "List") (TyCon "CImplEntry")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyCon "String")))))))
 (DFunDef false "preludeImplSymbolsGo" (PWild (PList) PWild) (EListLit))
-(DFunDef false "preludeImplSymbolsGo" ((PVar "own") (PCons (PVar "ent") (PVar "rest")) (PVar "seen")) (EBlock (DoLet false false (PVar "method") (EApp (EVar "implEntryMethodOf") (EVar "ent"))) (DoLet false false (PVar "key") (EApp (EVar "implEntryKey") (EVar "ent"))) (DoLet false false (PVar "implKey") (EApp (EApp (EVar "preludeImplPairKey") (EVar "method")) (EVar "key"))) (DoExpr (EIf (EBinOp "||" (EApp (EApp (EVar "omHasKey") (EVar "implKey")) (EVar "seen")) (EApp (EVar "not") (EApp (EApp (EVar "preludeOwnsEntry") (EVar "own")) (EVar "ent")))) (EApp (EApp (EApp (EVar "preludeImplSymbolsGo") (EVar "own")) (EVar "rest")) (EVar "seen")) (EBinOp "::" (ETuple (EVar "method") (EVar "key") (EApp (EVar "implEntrySymTag") (EVar "ent"))) (EApp (EApp (EApp (EVar "preludeImplSymbolsGo") (EVar "own")) (EVar "rest")) (EApp (EApp (EApp (EVar "omInsert") (EVar "implKey")) (ELit LUnit)) (EVar "seen"))))))))
+(DFunDef false "preludeImplSymbolsGo" ((PVar "own") (PCons (PVar "ent") (PVar "rest")) (PVar "seen")) (EBlock (DoLet false false (PVar "method") (EApp (EVar "entryMethod") (EVar "ent"))) (DoLet false false (PVar "key") (EApp (EVar "entryKey") (EVar "ent"))) (DoLet false false (PVar "implKey") (EApp (EApp (EVar "preludeImplPairKey") (EVar "method")) (EVar "key"))) (DoExpr (EIf (EBinOp "||" (EApp (EApp (EVar "omHasKey") (EVar "implKey")) (EVar "seen")) (EApp (EVar "not") (EApp (EApp (EVar "preludeOwnsEntry") (EVar "own")) (EVar "ent")))) (EApp (EApp (EApp (EVar "preludeImplSymbolsGo") (EVar "own")) (EVar "rest")) (EVar "seen")) (EBinOp "::" (ETuple (EVar "method") (EVar "key") (EApp (EVar "implEntrySymTag") (EVar "ent"))) (EApp (EApp (EApp (EVar "preludeImplSymbolsGo") (EVar "own")) (EVar "rest")) (EApp (EApp (EApp (EVar "omInsert") (EVar "implKey")) (ELit LUnit)) (EVar "seen"))))))))
 (DTypeSig false "preludeOwnsEntry" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "CImplEntry") (TyCon "Bool"))))
 (DFunDef false "preludeOwnsEntry" (PWild (PCon "CImplEntry" PWild PWild PWild (PCon "CImplTagged" PWild PWild PWild PWild PWild PWild PWild))) (EVar "True"))
 (DFunDef false "preludeOwnsEntry" ((PVar "own") (PCon "CImplEntry" PWild PWild PWild (PCon "CImplDefault" PWild PWild (PVar "key") PWild PWild PWild PWild))) (EApp (EApp (EVar "omHasKey") (EVar "key")) (EVar "own")))
@@ -17253,7 +17135,7 @@ runtimeName e symbol = optionOr "" (externRuntimeKey e.externFacts symbol)
 (DTypeSig false "preludeImplSym" (TyFun (TyCon "Emit") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String"))))))
 (DFunDef false "preludeImplSym" ((PVar "e") (PVar "method") (PVar "key")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "omLookup") (EVar "method")) (EFieldAccess (EFieldAccess (EVar "e") "input") "preludeImplIndex"))) (ELam ((PVar "byKey")) (EApp (EApp (EVar "omLookup") (EVar "key")) (EVar "byKey")))))
 (DTypeSig false "taggedMethodNames" (TyFun (TyApp (TyCon "List") (TyCon "CImplEntry")) (TyApp (TyCon "List") (TyCon "String"))))
-(DFunDef false "taggedMethodNames" ((PVar "entries")) (EApp (EApp (EMethodRef "map") (EVar "implEntryMethodOf")) (EVar "entries")))
+(DFunDef false "taggedMethodNames" ((PVar "entries")) (EApp (EApp (EMethodRef "map") (EVar "entryMethod")) (EVar "entries")))
 (DTypeSig false "installImplMethodSet" (TyFun (TyCon "Emit") (TyFun (TyApp (TyCon "List") (TyCon "CImplEntry")) (TyCon "Unit"))))
 (DFunDef false "installImplMethodSet" ((PVar "e") (PVar "entries")) (EApp (EApp (EVar "setRef") (EFieldAccess (EVar "e") "implMethodSet")) (EApp (EVar "Some") (EApp (EApp (EVar "omFromNames") (EApp (EVar "taggedMethodNames") (EVar "entries"))) (EVar "omEmpty")))))
 (DTypeSig false "isImplMethod" (TyFun (TyCon "Emit") (TyFun (TyCon "String") (TyCon "Bool"))))
@@ -17261,18 +17143,12 @@ runtimeName e symbol = optionOr "" (externRuntimeKey e.externFacts symbol)
 (DTypeSig false "implPats" (TyFun (TyCon "CImplEntry") (TyApp (TyCon "List") (TyCon "Pat"))))
 (DFunDef false "implPats" ((PCon "CImplEntry" PWild PWild PWild (PCon "CImplTagged" PWild PWild PWild PWild PWild (PVar "pats") PWild))) (EVar "pats"))
 (DFunDef false "implPats" ((PCon "CImplEntry" PWild PWild PWild (PCon "CImplDefault" PWild PWild PWild PWild PWild (PVar "pats") PWild))) (EVar "pats"))
-(DTypeSig false "implBody" (TyFun (TyCon "CImplEntry") (TyCon "CExpr")))
-(DFunDef false "implBody" ((PCon "CImplEntry" PWild PWild PWild (PCon "CImplTagged" PWild PWild PWild PWild PWild PWild (PVar "body")))) (EVar "body"))
-(DFunDef false "implBody" ((PCon "CImplEntry" PWild PWild PWild (PCon "CImplDefault" PWild PWild PWild PWild PWild PWild (PVar "body")))) (EVar "body"))
 (DTypeSig false "implEntryPositions" (TyFun (TyCon "CImplEntry") (TyApp (TyCon "List") (TyCon "Int"))))
 (DFunDef false "implEntryPositions" ((PCon "CImplEntry" PWild PWild PWild (PCon "CImplTagged" PWild PWild PWild PWild (PVar "positions") PWild PWild))) (EVar "positions"))
 (DFunDef false "implEntryPositions" ((PCon "CImplEntry" PWild PWild PWild (PCon "CImplDefault" PWild PWild PWild PWild (PVar "positions") PWild PWild))) (EVar "positions"))
 (DTypeSig false "implEntryTag" (TyFun (TyCon "CImplEntry") (TyCon "String")))
 (DFunDef false "implEntryTag" ((PCon "CImplEntry" PWild PWild PWild (PCon "CImplTagged" (PVar "tag") PWild PWild PWild PWild PWild PWild))) (EVar "tag"))
 (DFunDef false "implEntryTag" ((PCon "CImplEntry" PWild PWild PWild (PCon "CImplDefault" PWild (PVar "tag") PWild PWild PWild PWild PWild))) (EVar "tag"))
-(DTypeSig false "implEntryKey" (TyFun (TyCon "CImplEntry") (TyCon "String")))
-(DFunDef false "implEntryKey" ((PCon "CImplEntry" PWild PWild PWild (PCon "CImplTagged" PWild (PVar "key") PWild PWild PWild PWild PWild))) (EVar "key"))
-(DFunDef false "implEntryKey" ((PCon "CImplEntry" PWild PWild PWild (PCon "CImplDefault" PWild PWild (PVar "key") PWild PWild PWild PWild))) (EVar "key"))
 (DTypeSig false "identityOf" (TyFun (TyCon "Emit") (TyCon "IdentityPlan")))
 (DFunDef false "identityOf" ((PVar "e")) (EMatch (EFieldAccess (EVar "e") "identity") (arm (PCon "Ok" (PVar "identity")) () (EVar "identity")) (arm (PCon "Err" PWild) () (EApp (EVar "panic") (ELit (LString "llvm: invalid identity plan"))))))
 (DTypeSig false "ctorTypeOf" (TyFun (TyCon "Emit") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String")))))
@@ -18220,9 +18096,9 @@ runtimeName e symbol = optionOr "" (externRuntimeKey e.externFacts symbol)
 (DFunDef false "argDecls" ((PCons (PVar "x") (PVar "rest"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "i64 ")) (EApp (EVar "$core.display") (EVar "x"))) (ELit (LString ", "))) (EApp (EVar "$core.display") (EApp (EVar "argDecls") (EVar "rest")))) (ELit (LString ""))))
 (DTypeSig false "emitMethod" (TyFun (TyCon "Emit") (TyFun (TyApp (TyCon "OrdMap") (TyTuple (TyCon "String") (TyCon "LTy"))) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyCon "Route") (TyFun (TyApp (TyCon "List") (TyCon "Route")) (TyFun (TyApp (TyCon "List") (TyCon "Route")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "CallMode") (TyTuple (TyCon "String") (TyCon "LTy")))))))))))))
 (DFunDef false "emitMethod" ((PVar "e") (PVar "env") (PVar "name") (PVar "iface") (PVar "siteArity") (PAs "route" (PCon "RKey" (PVar "tag") PWild PWild)) (PVar "implRoutes") (PVar "methRoutes") (PVar "argOps") (PVar "mode")) (EMatch (EApp (EApp (EApp (EApp (EApp (EVar "implForSite") (EVar "e")) (EVar "name")) (EVar "iface")) (EVar "tag")) (EVar "siteArity")) (arm (PCon "Some" (PVar "entry")) () (EBlock (DoLet false false (PVar "dictWords") (EApp (EApp (EApp (EVar "dictWordsOf") (EVar "e")) (EVar "env")) (EApp (EApp (EApp (EApp (EVar "staticEntryDictRoutes") (EVar "e")) (EVar "name")) (EVar "entry")) (EApp (EApp (EApp (EApp (EApp (EVar "MethodEvidence") (EVar "iface")) (EVar "siteArity")) (EVar "route")) (EVar "implRoutes")) (EVar "methRoutes"))))) (DoLet false false (PVar "headTag") (EApp (EVar "implEntryTag") (EVar "entry"))) (DoLet false false (PVar "resTy") (EIf (EApp (EApp (EApp (EVar "methodReturnsSelf") (EVar "e")) (EApp (EVar "implEntryIfaceWord") (EVar "entry"))) (EVar "name")) (EApp (EVar "tagToLTy") (EVar "headTag")) (EVar "LTInt"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "emitCallMode") (EVar "e")) (EApp (EApp (EApp (EVar "implEntryFnName") (EVar "e")) (EVar "name")) (EVar "entry"))) (EBinOp "++" (EVar "dictWords") (EVar "argOps"))) (EVar "mode")) (EVar "resTy"))))) (arm (PCon "None") () (EApp (EApp (EVar "gapE") (EVar "e")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "no impl of method '")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "' for instance '"))) (EApp (EVar "$core.display") (EVar "tag"))) (ELit (LString "'")))))))
-(DFunDef false "emitMethod" ((PVar "e") (PVar "env") (PVar "name") (PVar "iface") (PVar "siteArity") (PCon "RDict" (PVar "d")) (PVar "_implRoutes") (PVar "methRoutes") (PVar "argOps") PWild) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "emitMethodDispatch") (EVar "e")) (EVar "env")) (EVar "name")) (EVar "iface")) (EVar "siteArity")) (EApp (EVar "RDict") (EVar "d"))) (EVar "methRoutes")) (EVar "argOps")))
-(DFunDef false "emitMethod" ((PVar "e") (PVar "env") (PVar "name") (PVar "iface") (PVar "siteArity") (PCon "RDictFwd" (PVar "d")) (PVar "_implRoutes") (PVar "methRoutes") (PVar "argOps") PWild) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "emitMethodDispatch") (EVar "e")) (EVar "env")) (EVar "name")) (EVar "iface")) (EVar "siteArity")) (EApp (EVar "RDictFwd") (EVar "d"))) (EVar "methRoutes")) (EVar "argOps")))
-(DFunDef false "emitMethod" ((PVar "e") (PVar "env") (PVar "name") (PVar "iface") (PVar "siteArity") (PCon "RProj" (PVar "r") (PVar "path")) (PVar "_implRoutes") (PVar "methRoutes") (PVar "argOps") PWild) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "emitMethodDispatch") (EVar "e")) (EVar "env")) (EVar "name")) (EVar "iface")) (EVar "siteArity")) (EApp (EApp (EVar "RProj") (EVar "r")) (EVar "path"))) (EVar "methRoutes")) (EVar "argOps")))
+(DFunDef false "emitMethod" ((PVar "e") (PVar "env") (PVar "name") (PVar "iface") (PVar "_siteArity") (PCon "RDict" (PVar "d")) (PVar "_implRoutes") (PVar "methRoutes") (PVar "argOps") PWild) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "emitMethodDispatch") (EVar "e")) (EVar "env")) (EVar "name")) (EVar "iface")) (EApp (EVar "RDict") (EVar "d"))) (EVar "methRoutes")) (EVar "argOps")))
+(DFunDef false "emitMethod" ((PVar "e") (PVar "env") (PVar "name") (PVar "iface") (PVar "_siteArity") (PCon "RDictFwd" (PVar "d")) (PVar "_implRoutes") (PVar "methRoutes") (PVar "argOps") PWild) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "emitMethodDispatch") (EVar "e")) (EVar "env")) (EVar "name")) (EVar "iface")) (EApp (EVar "RDictFwd") (EVar "d"))) (EVar "methRoutes")) (EVar "argOps")))
+(DFunDef false "emitMethod" ((PVar "e") (PVar "env") (PVar "name") (PVar "iface") (PVar "_siteArity") (PCon "RProj" (PVar "r") (PVar "path")) (PVar "_implRoutes") (PVar "methRoutes") (PVar "argOps") PWild) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "emitMethodDispatch") (EVar "e")) (EVar "env")) (EVar "name")) (EVar "iface")) (EApp (EApp (EVar "RProj") (EVar "r")) (EVar "path"))) (EVar "methRoutes")) (EVar "argOps")))
 (DFunDef false "emitMethod" ((PVar "e") (PVar "_env") (PVar "name") (PVar "iface") (PVar "siteArity") (PCon "RNone") (PVar "_implRoutes") (PVar "_methRoutes") (PVar "argOps") PWild) (EApp (EApp (EApp (EApp (EApp (EVar "emitMethodArgDispatch") (EVar "e")) (EVar "name")) (EVar "iface")) (EVar "siteArity")) (EVar "argOps")))
 (DTypeSig false "emitMethodValue" (TyFun (TyCon "Emit") (TyFun (TyApp (TyCon "OrdMap") (TyTuple (TyCon "String") (TyCon "LTy"))) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyCon "Route") (TyFun (TyApp (TyCon "List") (TyCon "Route")) (TyFun (TyApp (TyCon "List") (TyCon "Route")) (TyTuple (TyCon "String") (TyCon "LTy")))))))))))
 (DFunDef false "emitMethodValue" ((PVar "e") (PVar "env") (PVar "name") (PVar "iface") (PVar "siteArity") (PVar "route") (PVar "implRoutes") (PVar "methRoutes")) (EBlock (DoLet false false (PVar "node") (EApp (EApp (EVar "CMethod") (EVar "name")) (EApp (EApp (EApp (EApp (EApp (EVar "MethodEvidence") (EVar "iface")) (EVar "siteArity")) (EVar "route")) (EVar "implRoutes")) (EVar "methRoutes")))) (DoLet false false (PVar "arity") (EApp (EApp (EVar "methodValueArity") (EVar "e")) (EVar "node"))) (DoExpr (EIf (EBinOp "||" (EApp (EVar "isGivenRooted") (EVar "route")) (EBinOp "<=" (EVar "arity") (ELit (LInt 0)))) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "emitMethod") (EVar "e")) (EVar "env")) (EVar "name")) (EVar "iface")) (EVar "siteArity")) (EVar "route")) (EVar "implRoutes")) (EVar "methRoutes")) (EListLit)) (EApp (EApp (EVar "callModeFor") (EApp (EApp (EVar "definedArity") (EVar "e")) (EVar "node"))) (ELit (LInt 0)))) (EBlock (DoLet false false (PVar "capNames") (EApp (EVar "dedupS") (EApp (EApp (EDictApp "flatMap") (EVar "givenNames")) (EBinOp "::" (EVar "route") (EBinOp "++" (EVar "implRoutes") (EVar "methRoutes")))))) (DoLet false false (PVar "capWords") (EApp (EApp (EApp (EVar "capDictWords") (EVar "e")) (EVar "env")) (EVar "capNames"))) (DoLet false false (PVar "lamName") (EApp (EApp (EApp (EVar "generatedName") (EVar "e")) (EVar "LN.GenMethodValue")) (EVar "name"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "emitMethodValDefine") (EVar "e")) (EVar "env")) (EVar "lamName")) (EVar "name")) (EVar "iface")) (EVar "siteArity")) (EVar "route")) (EVar "implRoutes")) (EVar "methRoutes")) (EVar "arity")) (EVar "capNames"))) (DoExpr (EApp (EApp (EApp (EApp (EVar "emitClosureAlloc") (EVar "e")) (EVar "lamName")) (EVar "arity")) (EVar "capWords"))))))))
@@ -18293,8 +18169,8 @@ runtimeName e symbol = optionOr "" (externRuntimeKey e.externFacts symbol)
 (DFunDef false "emitPapClosureIndirect" ((PVar "e") (PVar "cw") (PVar "argOps") (PVar "arity")) (EBlock (DoLet false false (PVar "supplied") (EApp (EVar "lengthS") (EVar "argOps"))) (DoLet false false (PVar "remaining") (EBinOp "-" (EVar "arity") (EVar "supplied"))) (DoLet false false (PVar "papName") (EApp (EApp (EApp (EVar "generatedName") (EVar "e")) (EVar "LN.GenIndirectPap")) (ELit (LString "")))) (DoExpr (EApp (EApp (EApp (EApp (EVar "emitPapDefineIndirect") (EVar "e")) (EVar "papName")) (EVar "supplied")) (EVar "remaining"))) (DoExpr (EApp (EApp (EApp (EApp (EVar "emitClosureAlloc") (EVar "e")) (EVar "papName")) (EVar "remaining")) (EBinOp "::" (EVar "cw") (EVar "argOps"))))))
 (DTypeSig false "emitPapDefineIndirect" (TyFun (TyCon "Emit") (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "Unit"))))))
 (DFunDef false "emitPapDefineIndirect" ((PVar "e") (PVar "papName") (PVar "supplied") (PVar "remaining")) (EBlock (DoLet false false (PVar "saved") (EFieldAccess (EApp (EVar "bufRef") (EVar "e")) "value")) (DoExpr (EApp (EApp (EVar "setRef") (EApp (EVar "bufRef") (EVar "e"))) (EListLit))) (DoLet false false (PVar "scope") (EApp (EVar "beginDefine") (EVar "e"))) (DoExpr (EApp (EApp (EApp (EApp (EVar "defineHeader") (EVar "e")) (EVar "LiftedDefine")) (EVar "papName")) (EApp (EVar "wordProto") (EApp (EVar "etaParamDecls") (EVar "remaining"))))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (ELit (LString "entry:")))) (DoLet false false (PVar "innerCw") (EApp (EApp (EApp (EVar "loadField") (EVar "e")) (ELit (LString "%clos"))) (EBinOp "-" (EVar "closureCaptureStart") (ELit (LInt 1))))) (DoLet false false (PVar "capOps") (EApp (EApp (EApp (EVar "loadPapCaptures") (EVar "e")) (EBinOp "+" (EVar "supplied") (ELit (LInt 1)))) (ELit (LInt 1)))) (DoLet false false (PVar "allArgs") (EBinOp "++" (EVar "capOps") (EApp (EApp (EVar "argNames") (EVar "remaining")) (ELit (LInt 0))))) (DoLet false false (PVar "cp") (EApp (EApp (EApp (EVar "loadField") (EVar "e")) (EVar "innerCw")) (EBinOp "-" (EVar "closureCodeSlot") (ELit (LInt 1))))) (DoLet false false (PVar "fp") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "  ")) (EApp (EVar "$core.display") (EVar "fp"))) (ELit (LString " = inttoptr i64 "))) (EApp (EVar "$core.display") (EVar "cp"))) (ELit (LString " to ptr"))))) (DoLet false false (PVar "r") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "  ")) (EApp (EVar "$core.display") (EVar "r"))) (ELit (LString " = call i64 "))) (EApp (EVar "$core.display") (EVar "fp"))) (ELit (LString "("))) (EApp (EVar "$core.display") (EApp (EVar "argDecls") (EBinOp "::" (EVar "innerCw") (EVar "allArgs"))))) (ELit (LString ")"))))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EBinOp "++" (ELit (LString "  ret i64 ")) (EVar "r")))) (DoExpr (EApp (EVar "closeDefine") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (ELit (LString "")))) (DoLet false false (PVar "lamLines") (EFieldAccess (EApp (EVar "bufRef") (EVar "e")) "value")) (DoExpr (EApp (EApp (EVar "setRef") (EApp (EVar "lamsRef") (EVar "e"))) (EBinOp "++" (EVar "lamLines") (EFieldAccess (EApp (EVar "lamsRef") (EVar "e")) "value")))) (DoExpr (EApp (EApp (EVar "endDefine") (EVar "e")) (EVar "scope"))) (DoExpr (EApp (EApp (EVar "setRef") (EApp (EVar "bufRef") (EVar "e"))) (EVar "saved")))))
-(DTypeSig false "emitMethodDispatch" (TyFun (TyCon "Emit") (TyFun (TyApp (TyCon "OrdMap") (TyTuple (TyCon "String") (TyCon "LTy"))) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyCon "Route") (TyFun (TyApp (TyCon "List") (TyCon "Route")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyTuple (TyCon "String") (TyCon "LTy")))))))))))
-(DFunDef false "emitMethodDispatch" ((PVar "e") (PVar "env") (PVar "name") (PVar "iface") (PVar "_siteArity") (PVar "dict") (PVar "methRoutes") (PVar "argOps")) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "emitSlotCall") (EVar "e")) (EVar "env")) (EVar "name")) (EVar "iface")) (EVar "dict")) (EVar "methRoutes")) (EVar "argOps")))
+(DTypeSig false "emitMethodDispatch" (TyFun (TyCon "Emit") (TyFun (TyApp (TyCon "OrdMap") (TyTuple (TyCon "String") (TyCon "LTy"))) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "Route") (TyFun (TyApp (TyCon "List") (TyCon "Route")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyTuple (TyCon "String") (TyCon "LTy"))))))))))
+(DFunDef false "emitMethodDispatch" ((PVar "e") (PVar "env") (PVar "name") (PVar "iface") (PVar "dict") (PVar "methRoutes") (PVar "argOps")) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "emitSlotCall") (EVar "e")) (EVar "env")) (EVar "name")) (EVar "iface")) (EVar "dict")) (EVar "methRoutes")) (EVar "argOps")))
 (DTypeSig false "siteImpls" (TyFun (TyCon "Emit") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyApp (TyCon "List") (TyCon "CImplEntry")))))))
 (DFunDef false "siteImpls" ((PVar "e") (PVar "name") (PVar "iface") (PVar "siteArity")) (EApp (EApp (EApp (EApp (EVar "narrowImplsByArity") (EVar "e")) (EVar "name")) (EApp (EApp (EVar "narrowImplsByIface") (EVar "iface")) (EApp (EApp (EVar "implsOf") (EVar "e")) (EVar "name")))) (EVar "siteArity")))
 (DTypeSig false "emitHalfWhole" (TyCon "Int"))
@@ -18555,7 +18431,7 @@ runtimeName e symbol = optionOr "" (externRuntimeKey e.externFacts symbol)
 (DFunDef false "indexImplGroupEntries" ((PList) PWild (PVar "acc")) (EVar "acc"))
 (DFunDef false "indexImplGroupEntries" ((PCons (PVar "entry") (PVar "rest")) (PVar "i") (PVar "acc")) (EApp (EApp (EApp (EVar "indexImplGroupEntries") (EVar "rest")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EApp (EApp (EApp (EVar "omInsert") (EApp (EVar "intToString") (EVar "i"))) (EVar "entry")) (EVar "acc"))))
 (DTypeSig false "resolveImplGroup" (TyFun (TyCon "Emit") (TyFun (TyApp (TyCon "OrdMap") (TyCon "CImplEntry")) (TyFun (TyCon "ImplClauseGroup") (TyCon "ImplGroup")))))
-(DFunDef false "resolveImplGroup" ((PVar "e") (PVar "index") (PVar "group")) (EBlock (DoLet false false (PVar "entries") (EApp (EApp (EMethodRef "map") (ELam ((PVar "i")) (EApp (EApp (EVar "optionOrPanic") (ELit (LString "llvm: invalid impl group ordinal"))) (EApp (EApp (EVar "omLookup") (EApp (EVar "intToString") (EVar "i"))) (EMethodRef "index"))))) (EFieldAccess (EVar "group") "indices"))) (DoExpr (EMatch (EVar "entries") (arm (PCons (PVar "ent") PWild) () (EBlock (DoLet false false (PVar "clauses") (EApp (EApp (EMethodRef "map") (ELam ((PVar "entry")) (ETuple (EApp (EVar "implPats") (EVar "entry")) (EApp (EVar "implBody") (EVar "entry"))))) (EVar "entries"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "ImplGroup") (EFieldAccess (EVar "group") "method")) (EApp (EVar "implEntryTag") (EVar "ent"))) (EFieldAccess (EVar "group") "key")) (EApp (EVar "implEntrySymTag") (EVar "ent"))) (EApp (EVar "implEntryPositions") (EVar "ent"))) (EApp (EVar "clauseArity") (EVar "clauses"))) (EVar "clauses")) (EApp (EApp (EApp (EVar "implEntryFnName") (EVar "e")) (EFieldAccess (EVar "group") "method")) (EVar "ent")))))) (arm (PList) () (EApp (EVar "panic") (ELit (LString "llvm: empty impl group"))))))))
+(DFunDef false "resolveImplGroup" ((PVar "e") (PVar "index") (PVar "group")) (EBlock (DoLet false false (PVar "entries") (EApp (EApp (EMethodRef "map") (ELam ((PVar "i")) (EApp (EApp (EVar "optionOrPanic") (ELit (LString "llvm: invalid impl group ordinal"))) (EApp (EApp (EVar "omLookup") (EApp (EVar "intToString") (EVar "i"))) (EMethodRef "index"))))) (EFieldAccess (EVar "group") "indices"))) (DoExpr (EMatch (EVar "entries") (arm (PCons (PVar "ent") PWild) () (EBlock (DoLet false false (PVar "clauses") (EApp (EApp (EMethodRef "map") (ELam ((PVar "entry")) (ETuple (EApp (EVar "implPats") (EVar "entry")) (EApp (EVar "entryBody") (EVar "entry"))))) (EVar "entries"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "ImplGroup") (EFieldAccess (EVar "group") "method")) (EApp (EVar "implEntryTag") (EVar "ent"))) (EFieldAccess (EVar "group") "key")) (EApp (EVar "implEntrySymTag") (EVar "ent"))) (EApp (EVar "implEntryPositions") (EVar "ent"))) (EApp (EVar "clauseArity") (EVar "clauses"))) (EVar "clauses")) (EApp (EApp (EApp (EVar "implEntryFnName") (EVar "e")) (EFieldAccess (EVar "group") "method")) (EVar "ent")))))) (arm (PList) () (EApp (EVar "panic") (ELit (LString "llvm: empty impl group"))))))))
 (DTypeSig false "numberGroups" (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "ImplGroup")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "ImplGroup"))))))
 (DFunDef false "numberGroups" (PWild (PList)) (EListLit))
 (DFunDef false "numberGroups" ((PVar "i") (PCons (PVar "g") (PVar "rest"))) (EBinOp "::" (ETuple (EApp (EVar "intToString") (EVar "i")) (EVar "g")) (EApp (EApp (EVar "numberGroups") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "rest"))))

@@ -208,6 +208,7 @@ stmtExpr (CSExpr e) = e
 stmtExpr (CSLet _ _ e) = e
 stmtExpr (CSAssign _ e) = e
 
+export
 fieldExpr : CField -> CExpr
 fieldExpr (CField _ _ e) = e
 

@@ -1,5 +1,5 @@
 # META
-source_lines=108
+source_lines=91
 stages=DESUGAR,MARK
 # SOURCE
 import frontend.ast.{Route(..)}
@@ -9,6 +9,10 @@ import ir.core_ir.{
   CImplEntry(..),
   CProgram(..),
   MethodEvidence(..),
+  entryIface,
+  entryIdentity,
+  entryKey,
+  entryMethod,
   entryParts,
   isGivenRooted,
   leadingDictParams,
@@ -16,7 +20,7 @@ import ir.core_ir.{
 import ir.core_walk.{rewriteProgram}
 import list.{reverse}
 import support.ordmap.{OrdMap, omEmpty, omInsert, omLookup, omMapValues}
-import support.util.{dedupBy, lenKey}
+import support.util.{dedupBy}
 -- Core IR devirtualization of a method with one implementation, as GHC resolves
 -- a class method whose instance is known.  A method occurrence whose evidence is a
 -- runtime dictionary (a given, a forwarded given or a projection out of one)
@@ -25,12 +29,9 @@ import support.util.{dedupBy, lenKey}
 -- parameter: every well-typed call reaches that entry, whatever the dictionary
 -- holds.
 --
--- That also holds where the dictionary is null (pinned by
--- test/build_diff_fixtures/super_returnpos.mdk): a return-position superclass
--- constraint nothing grounds (`build : Sub a => Int -> a`) passes no real
--- dictionary, and a slot load from it traps.  An inherited default always
--- receives its instance as a leading dictionary parameter, so it never
--- qualifies.
+-- The call is then a direct call of that entry on both backends, and Wasm
+-- loses its slot load.  An inherited default always receives its instance as a
+-- leading dictionary parameter, so it never qualifies.
 --
 -- The count is over the program given.  A program that is only part of the final
 -- one (a prelude lowered alone) can show one entry where the whole has two, so
@@ -90,34 +91,15 @@ entriesByMethod impls =
       impls
   omMapValues (rev => reverse (dedupBy entryIdentity rev)) newestFirst
 
-entryMethod : CImplEntry -> String
-entryMethod (CImplEntry m _ _ _) = m
-
 entryDeclaredArity : CImplEntry -> Int
 entryDeclaredArity (CImplEntry _ _ declared _) = declared
-
-entryIface : CImplEntry -> String
-entryIface (CImplEntry _ _ _ (CImplTagged _ _ iface _ _ _ _)) = iface
-entryIface (CImplEntry _ _ _ (CImplDefault iface _ _ _ _ _ _)) = iface
-
-entryKey : CImplEntry -> String
-entryKey (CImplEntry _ _ _ (CImplTagged _ key _ _ _ _ _)) = key
-entryKey (CImplEntry _ _ _ (CImplDefault _ _ key _ _ _ _)) = key
-
--- Injective: the routing identity two entries share only when they are one impl.
-entryIdentity : CImplEntry -> String
-entryIdentity (CImplEntry _ _ _ (CImplTagged tag key iface _ _ _ _)) =
-  lenKey tag ++ lenKey key ++ iface
-entryIdentity (CImplEntry _ _ _ (CImplDefault iface tag key _ _ _ _)) =
-  "\{lenKey tag}\{lenKey key}default \{iface}"
 # DESUGAR
-(DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Route" true))))
-(DUse false (UseGroup ("ir" "core_ir") ((mem "CExpr" true) (mem "CImplBody" true) (mem "CImplEntry" true) (mem "CProgram" true) (mem "MethodEvidence" true) (mem "entryParts" false) (mem "isGivenRooted" false) (mem "leadingDictParams" false))))
+(DUse false (UseGroup ("ir" "core_ir") ((mem "CExpr" true) (mem "CImplBody" true) (mem "CImplEntry" true) (mem "CProgram" true) (mem "MethodEvidence" true) (mem "entryIface" false) (mem "entryIdentity" false) (mem "entryKey" false) (mem "entryMethod" false) (mem "entryParts" false) (mem "isGivenRooted" false) (mem "leadingDictParams" false))))
 (DUse false (UseGroup ("ir" "core_walk") ((mem "rewriteProgram" false))))
 (DUse false (UseGroup ("list") ((mem "reverse" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omInsert" false) (mem "omLookup" false) (mem "omMapValues" false))))
-(DUse false (UseGroup ("support" "util") ((mem "dedupBy" false) (mem "lenKey" false))))
+(DUse false (UseGroup ("support" "util") ((mem "dedupBy" false))))
 (DTypeSig true "directSoleImpl" (TyFun (TyCon "CProgram") (TyCon "CProgram")))
 (DFunDef false "directSoleImpl" ((PAs "prog" (PCon "CProgram" PWild PWild PWild (PVar "impls") PWild PWild))) (EApp (EApp (EVar "rewriteProgram") (EApp (EVar "devirtSite") (EApp (EVar "entriesByMethod") (EVar "impls")))) (EVar "prog")))
 (DTypeSig false "devirtSite" (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "CImplEntry"))) (TyFun (TyCon "CExpr") (TyCon "CExpr"))))
@@ -129,27 +111,15 @@ entryIdentity (CImplEntry _ _ _ (CImplDefault iface tag key _ _ _ _)) =
 (DFunDef false "narrowedEntries" ((PVar "entries") (PVar "iface") (PVar "arity")) (EApp (EApp (EVar "filter") (ELam ((PVar "ent")) (EBinOp "==" (EApp (EVar "entryDeclaredArity") (EVar "ent")) (EVar "arity")))) (EApp (EApp (EVar "filter") (ELam ((PVar "ent")) (EBinOp "||" (EBinOp "==" (EVar "iface") (ELit (LString ""))) (EBinOp "==" (EApp (EVar "entryIface") (EVar "ent")) (EVar "iface"))))) (EVar "entries"))))
 (DTypeSig false "entriesByMethod" (TyFun (TyApp (TyCon "List") (TyCon "CImplEntry")) (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "CImplEntry")))))
 (DFunDef false "entriesByMethod" ((PVar "impls")) (EBlock (DoLet false false (PVar "newestFirst") (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "acc") (PVar "ent")) (EApp (EApp (EApp (EVar "omInsert") (EApp (EVar "entryMethod") (EVar "ent"))) (EBinOp "::" (EVar "ent") (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "omLookup") (EApp (EVar "entryMethod") (EVar "ent"))) (EVar "acc"))))) (EVar "acc")))) (EVar "omEmpty")) (EVar "impls"))) (DoExpr (EApp (EApp (EVar "omMapValues") (ELam ((PVar "rev")) (EApp (EVar "reverse") (EApp (EApp (EVar "dedupBy") (EVar "entryIdentity")) (EVar "rev"))))) (EVar "newestFirst")))))
-(DTypeSig false "entryMethod" (TyFun (TyCon "CImplEntry") (TyCon "String")))
-(DFunDef false "entryMethod" ((PCon "CImplEntry" (PVar "m") PWild PWild PWild)) (EVar "m"))
 (DTypeSig false "entryDeclaredArity" (TyFun (TyCon "CImplEntry") (TyCon "Int")))
 (DFunDef false "entryDeclaredArity" ((PCon "CImplEntry" PWild PWild (PVar "declared") PWild)) (EVar "declared"))
-(DTypeSig false "entryIface" (TyFun (TyCon "CImplEntry") (TyCon "String")))
-(DFunDef false "entryIface" ((PCon "CImplEntry" PWild PWild PWild (PCon "CImplTagged" PWild PWild (PVar "iface") PWild PWild PWild PWild))) (EVar "iface"))
-(DFunDef false "entryIface" ((PCon "CImplEntry" PWild PWild PWild (PCon "CImplDefault" (PVar "iface") PWild PWild PWild PWild PWild PWild))) (EVar "iface"))
-(DTypeSig false "entryKey" (TyFun (TyCon "CImplEntry") (TyCon "String")))
-(DFunDef false "entryKey" ((PCon "CImplEntry" PWild PWild PWild (PCon "CImplTagged" PWild (PVar "key") PWild PWild PWild PWild PWild))) (EVar "key"))
-(DFunDef false "entryKey" ((PCon "CImplEntry" PWild PWild PWild (PCon "CImplDefault" PWild PWild (PVar "key") PWild PWild PWild PWild))) (EVar "key"))
-(DTypeSig false "entryIdentity" (TyFun (TyCon "CImplEntry") (TyCon "String")))
-(DFunDef false "entryIdentity" ((PCon "CImplEntry" PWild PWild PWild (PCon "CImplTagged" (PVar "tag") (PVar "key") (PVar "iface") PWild PWild PWild PWild))) (EBinOp "++" (EBinOp "++" (EApp (EVar "lenKey") (EVar "tag")) (EApp (EVar "lenKey") (EVar "key"))) (EVar "iface")))
-(DFunDef false "entryIdentity" ((PCon "CImplEntry" PWild PWild PWild (PCon "CImplDefault" (PVar "iface") (PVar "tag") (PVar "key") PWild PWild PWild PWild))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "lenKey") (EVar "tag")))) (ELit (LString ""))) (EApp (EVar "$core.display") (EApp (EVar "lenKey") (EVar "key")))) (ELit (LString "default "))) (EApp (EVar "$core.display") (EVar "iface"))) (ELit (LString ""))))
 # MARK
-(DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Route" true))))
-(DUse false (UseGroup ("ir" "core_ir") ((mem "CExpr" true) (mem "CImplBody" true) (mem "CImplEntry" true) (mem "CProgram" true) (mem "MethodEvidence" true) (mem "entryParts" false) (mem "isGivenRooted" false) (mem "leadingDictParams" false))))
+(DUse false (UseGroup ("ir" "core_ir") ((mem "CExpr" true) (mem "CImplBody" true) (mem "CImplEntry" true) (mem "CProgram" true) (mem "MethodEvidence" true) (mem "entryIface" false) (mem "entryIdentity" false) (mem "entryKey" false) (mem "entryMethod" false) (mem "entryParts" false) (mem "isGivenRooted" false) (mem "leadingDictParams" false))))
 (DUse false (UseGroup ("ir" "core_walk") ((mem "rewriteProgram" false))))
 (DUse false (UseGroup ("list") ((mem "reverse" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omInsert" false) (mem "omLookup" false) (mem "omMapValues" false))))
-(DUse false (UseGroup ("support" "util") ((mem "dedupBy" false) (mem "lenKey" false))))
+(DUse false (UseGroup ("support" "util") ((mem "dedupBy" false))))
 (DTypeSig true "directSoleImpl" (TyFun (TyCon "CProgram") (TyCon "CProgram")))
 (DFunDef false "directSoleImpl" ((PAs "prog" (PCon "CProgram" PWild PWild PWild (PVar "impls") PWild PWild))) (EApp (EApp (EVar "rewriteProgram") (EApp (EVar "devirtSite") (EApp (EVar "entriesByMethod") (EVar "impls")))) (EVar "prog")))
 (DTypeSig false "devirtSite" (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "CImplEntry"))) (TyFun (TyCon "CExpr") (TyCon "CExpr"))))
@@ -161,16 +131,5 @@ entryIdentity (CImplEntry _ _ _ (CImplDefault iface tag key _ _ _ _)) =
 (DFunDef false "narrowedEntries" ((PVar "entries") (PVar "iface") (PVar "arity")) (EApp (EApp (EMethodRef "filter") (ELam ((PVar "ent")) (EBinOp "==" (EApp (EVar "entryDeclaredArity") (EVar "ent")) (EVar "arity")))) (EApp (EApp (EMethodRef "filter") (ELam ((PVar "ent")) (EBinOp "||" (EBinOp "==" (EVar "iface") (ELit (LString ""))) (EBinOp "==" (EApp (EVar "entryIface") (EVar "ent")) (EVar "iface"))))) (EVar "entries"))))
 (DTypeSig false "entriesByMethod" (TyFun (TyApp (TyCon "List") (TyCon "CImplEntry")) (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "CImplEntry")))))
 (DFunDef false "entriesByMethod" ((PVar "impls")) (EBlock (DoLet false false (PVar "newestFirst") (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "acc") (PVar "ent")) (EApp (EApp (EApp (EVar "omInsert") (EApp (EVar "entryMethod") (EVar "ent"))) (EBinOp "::" (EVar "ent") (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "omLookup") (EApp (EVar "entryMethod") (EVar "ent"))) (EVar "acc"))))) (EVar "acc")))) (EVar "omEmpty")) (EVar "impls"))) (DoExpr (EApp (EApp (EVar "omMapValues") (ELam ((PVar "rev")) (EApp (EVar "reverse") (EApp (EApp (EVar "dedupBy") (EVar "entryIdentity")) (EVar "rev"))))) (EVar "newestFirst")))))
-(DTypeSig false "entryMethod" (TyFun (TyCon "CImplEntry") (TyCon "String")))
-(DFunDef false "entryMethod" ((PCon "CImplEntry" (PVar "m") PWild PWild PWild)) (EVar "m"))
 (DTypeSig false "entryDeclaredArity" (TyFun (TyCon "CImplEntry") (TyCon "Int")))
 (DFunDef false "entryDeclaredArity" ((PCon "CImplEntry" PWild PWild (PVar "declared") PWild)) (EVar "declared"))
-(DTypeSig false "entryIface" (TyFun (TyCon "CImplEntry") (TyCon "String")))
-(DFunDef false "entryIface" ((PCon "CImplEntry" PWild PWild PWild (PCon "CImplTagged" PWild PWild (PVar "iface") PWild PWild PWild PWild))) (EVar "iface"))
-(DFunDef false "entryIface" ((PCon "CImplEntry" PWild PWild PWild (PCon "CImplDefault" (PVar "iface") PWild PWild PWild PWild PWild PWild))) (EVar "iface"))
-(DTypeSig false "entryKey" (TyFun (TyCon "CImplEntry") (TyCon "String")))
-(DFunDef false "entryKey" ((PCon "CImplEntry" PWild PWild PWild (PCon "CImplTagged" PWild (PVar "key") PWild PWild PWild PWild PWild))) (EVar "key"))
-(DFunDef false "entryKey" ((PCon "CImplEntry" PWild PWild PWild (PCon "CImplDefault" PWild PWild (PVar "key") PWild PWild PWild PWild))) (EVar "key"))
-(DTypeSig false "entryIdentity" (TyFun (TyCon "CImplEntry") (TyCon "String")))
-(DFunDef false "entryIdentity" ((PCon "CImplEntry" PWild PWild PWild (PCon "CImplTagged" (PVar "tag") (PVar "key") (PVar "iface") PWild PWild PWild PWild))) (EBinOp "++" (EBinOp "++" (EApp (EVar "lenKey") (EVar "tag")) (EApp (EVar "lenKey") (EVar "key"))) (EVar "iface")))
-(DFunDef false "entryIdentity" ((PCon "CImplEntry" PWild PWild PWild (PCon "CImplDefault" (PVar "iface") (PVar "tag") (PVar "key") PWild PWild PWild PWild))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "lenKey") (EVar "tag")))) (ELit (LString ""))) (EApp (EVar "$core.display") (EApp (EVar "lenKey") (EVar "key")))) (ELit (LString "default "))) (EApp (EVar "$core.display") (EVar "iface"))) (ELit (LString ""))))

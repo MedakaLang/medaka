@@ -65,7 +65,7 @@ import frontend.ast.{
 import support.ordmap.{OrdMap, omEmpty, omLookup}
 import ir.extern_types.{ExternDeclFact}
 import types.runtime_types.{BinderRow(..), RuntimeType(..)}
-import support.util.{reverseL, startsWith}
+import support.util.{lenKey, reverseL, startsWith}
 
 -- ── expressions ────────────────────────────────────────────────────────────
 public export data CExpr =
@@ -244,6 +244,37 @@ export
 entryParts : CImplEntry -> (List Pat, CExpr)
 entryParts (CImplEntry _ _ _ (CImplTagged _ _ _ _ _ pats body)) = (pats, body)
 entryParts (CImplEntry _ _ _ (CImplDefault _ _ _ _ _ pats body)) = (pats, body)
+
+-- The expression an impl entry's body evaluates.
+export
+entryBody : CImplEntry -> CExpr
+entryBody ent = snd (entryParts ent)
+
+-- The method an impl entry defines.
+export
+entryMethod : CImplEntry -> String
+entryMethod (CImplEntry m _ _ _) = m
+
+-- The interface an impl entry belongs to.
+export
+entryIface : CImplEntry -> String
+entryIface (CImplEntry _ _ _ (CImplTagged _ _ iface _ _ _ _)) = iface
+entryIface (CImplEntry _ _ _ (CImplDefault iface _ _ _ _ _ _)) = iface
+
+-- The canonical full-type key the entry's instance is filed under.
+export
+entryKey : CImplEntry -> String
+entryKey (CImplEntry _ _ _ (CImplTagged _ key _ _ _ _ _)) = key
+entryKey (CImplEntry _ _ _ (CImplDefault _ _ key _ _ _ _)) = key
+
+-- Injective (`lenKey`): the routing identity two entries share only when they
+-- are one impl, exactly what an `RKey` route names.
+export
+entryIdentity : CImplEntry -> String
+entryIdentity (CImplEntry _ _ _ (CImplTagged tag key iface _ _ _ _)) =
+  lenKey tag ++ lenKey key ++ iface
+entryIdentity (CImplEntry _ _ _ (CImplDefault iface tag key _ _ _ _)) =
+  "\{lenKey tag}\{lenKey key}default \{iface}"
 
 -- a record field assignment `field = expr`: label, declared ordinal (-1 = unstamped), expr
 public export data CField = CField String Int CExpr

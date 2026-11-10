@@ -1,5 +1,5 @@
 # META
-source_lines=463
+source_lines=464
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/ir/core_walk.mdk — exhaustive traversal of Core IR: a bottom-up
@@ -212,6 +212,7 @@ stmtExpr (CSExpr e) = e
 stmtExpr (CSLet _ _ e) = e
 stmtExpr (CSAssign _ e) = e
 
+export
 fieldExpr : CField -> CExpr
 fieldExpr (CField _ _ e) = e
 
@@ -576,7 +577,7 @@ renameStmts f s ((CSLet isRec pat e) :: rest) =
 (DFunDef false "stmtExpr" ((PCon "CSExpr" (PVar "e"))) (EVar "e"))
 (DFunDef false "stmtExpr" ((PCon "CSLet" PWild PWild (PVar "e"))) (EVar "e"))
 (DFunDef false "stmtExpr" ((PCon "CSAssign" PWild (PVar "e"))) (EVar "e"))
-(DTypeSig false "fieldExpr" (TyFun (TyCon "CField") (TyCon "CExpr")))
+(DTypeSig true "fieldExpr" (TyFun (TyCon "CField") (TyCon "CExpr")))
 (DFunDef false "fieldExpr" ((PCon "CField" PWild PWild (PVar "e"))) (EVar "e"))
 (DTypeSig true "bindPats" (TyFun (TyApp (TyCon "List") (TyCon "Pat")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyApp (TyCon "OrdMap") (TyCon "Unit")))))
 (DFunDef false "bindPats" ((PVar "pats") (PVar "scope")) (EApp (EApp (EVar "omFromNames") (EApp (EApp (EVar "flatMap") (EVar "patBinders")) (EVar "pats"))) (EVar "scope")))
@@ -799,7 +800,7 @@ renameStmts f s ((CSLet isRec pat e) :: rest) =
 (DFunDef false "stmtExpr" ((PCon "CSExpr" (PVar "e"))) (EVar "e"))
 (DFunDef false "stmtExpr" ((PCon "CSLet" PWild PWild (PVar "e"))) (EVar "e"))
 (DFunDef false "stmtExpr" ((PCon "CSAssign" PWild (PVar "e"))) (EVar "e"))
-(DTypeSig false "fieldExpr" (TyFun (TyCon "CField") (TyCon "CExpr")))
+(DTypeSig true "fieldExpr" (TyFun (TyCon "CField") (TyCon "CExpr")))
 (DFunDef false "fieldExpr" ((PCon "CField" PWild PWild (PVar "e"))) (EVar "e"))
 (DTypeSig true "bindPats" (TyFun (TyApp (TyCon "List") (TyCon "Pat")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyApp (TyCon "OrdMap") (TyCon "Unit")))))
 (DFunDef false "bindPats" ((PVar "pats") (PVar "scope")) (EApp (EApp (EVar "omFromNames") (EApp (EApp (EDictApp "flatMap") (EVar "patBinders")) (EVar "pats"))) (EVar "scope")))

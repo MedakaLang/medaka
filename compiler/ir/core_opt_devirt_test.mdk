@@ -1,13 +1,14 @@
 import test.{Expectation, expectAll, expectEqual, labelFail}
-import frontend.desugar.{desugar}
-import frontend.parser.{parse}
-import ir.core_ir_lower.{lowerTypedProgramWith}
 import ir.core_opt_devirt.{directSoleImpl}
 import ir.core_ir_lower.{lowerProgramEmitChecked}
-import ir.core_opt_unfold_test.{bodyOf, expectCase, passCaseWith}
+import ir.core_opt_unfold_test.{
+  bodyOf,
+  elaboratedWith,
+  expectCase,
+  loweredWith,
+  passCaseWith,
+}
 import ir.core_pass.{PassConfig(..), defaultPassConfig}
-import types.tc_elab.{grantWholeDomain}
-import types.typecheck.{defaultDriveInputs, elaborateOneFacts}
 -- Sibling test module for `compiler/ir/core_opt_devirt.mdk` ([P-TEST-SIBLING]).
 --
 -- `devirtCase` is the shared pass vehicle over this prelude: the body of a
@@ -70,12 +71,7 @@ devirtCase = passCaseWith prelude (_ _ p => p) (_ _ p => directSoleImpl p)
 -- cannot run here (an instance that requires, a default two instances share).
 bodiesCase : String -> String -> (String, String)
 bodiesCase target src =
-  let (decls, facts) = elaborateOneFacts defaultDriveInputs [] (desugar
-    (parse prelude)) (
-    "passcase",
-    grantWholeDomain (desugar (parse src)),
-  )
-  let before = lowerTypedProgramWith facts decls
+  let before = loweredWith prelude src
   (bodyOf target before, bodyOf target (directSoleImpl before))
 
 expectBodies : String -> String -> (String, String) -> Expectation
@@ -172,27 +168,33 @@ dbl1 x = twiceOne x
 main = dbl1 (Sq 3)
 """)
 
+totalSrc : String
+totalSrc =
+  """
+total : Shape a => a -> Int
+total x = area x
+main = total (Sq 3)
+"""
+
 -- `total` in the emitting lowering, whose pass list holds the pass behind the
 -- whole-program flag.
-emittedTotal : Bool -> String
-emittedTotal whole =
-  let (decls, facts) = elaborateOneFacts defaultDriveInputs [] (desugar
-    (parse prelude)) (
-    "passcase",
-    grantWholeDomain
-      (desugar
-        (parse
-          "total : Shape a => a -> Int\ntotal x = area x\nmain = total (Sq 3)")),
-  )
-  let config = { defaultPassConfig | wholeProgram = whole }
+emittedTotal : PassConfig -> String
+emittedTotal config =
+  let (decls, facts) = elaboratedWith prelude "passcase" totalSrc
   bodyOf "total" (lowerProgramEmitChecked config facts [] decls)
+
+partialProgram : PassConfig
+partialProgram = { defaultPassConfig | wholeProgram = False }
+
+wholeProgram : PassConfig
+wholeProgram = { defaultPassConfig | wholeProgram = True }
 
 test "a program that is only part of the whole keeps its dictionary slot" =
   expectEqual
     "(CApp (CMethod \"area\" \"core::Shape\" 1 (RDict \"$dict_total_0\") () ()) ((CVar \"x\" AGlobal)) CallDynamic true)"
-    (emittedTotal False)
+    (emittedTotal partialProgram)
 
 test "the emitting lowering of a whole program calls the sole implementation" =
   expectEqual
     "(CApp (CMethod \"area\" \"core::Shape\" 1 (RKey \"core::Shape|Sq|\") () ()) ((CVar \"x\" AGlobal)) CallExact true)"
-    (emittedTotal True)
+    (emittedTotal wholeProgram)

@@ -176,10 +176,10 @@ keep : CorePass String
 keep = CorePass { passName = "keep", passRun = _ p => p }
 
 lintOn : PassConfig
-lintOn = PassConfig { lint = True, dumpAfter = [], wholeProgram = False }
+lintOn = { defaultPassConfig | lint = True }
 
 lintOff : PassConfig
-lintOff = PassConfig { lint = False, dumpAfter = [], wholeProgram = False }
+lintOff = defaultPassConfig
 
 clean : CProgram
 clean = CProgram [synthBind "f" [CClause [] (num 1)]] [] [] [] [] noDeclFacts

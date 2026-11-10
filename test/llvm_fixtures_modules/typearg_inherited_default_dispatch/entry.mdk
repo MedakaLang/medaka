@@ -7,9 +7,9 @@
 --
 --   * `defaultReachesOtherTags` / the mixed default+impls chain diffed HEAD TAGS.
 --     `Box String`'s head is "Box", which the `Box Int` entry already covers, so
---     nothing looked uncovered — `soleImplDirect` took the sole-impl shortcut and
---     compiled every dict-routed `speak` into `call @mdk_impl_Box_speak`, never
---     reading the dict.
+--     nothing looked uncovered; the `direct-sole-impl` Core pass must not take the
+--     sole-impl shortcut and compile every dict-routed `speak` into `call
+--     @mdk_impl_Box_speak`, never reading the dict.
 --
 --   * even without that shortcut no arm could have fired: the emitter derived this
 --     impl's route key from the head tag alone, unique among CImplEntries — and the inheriting

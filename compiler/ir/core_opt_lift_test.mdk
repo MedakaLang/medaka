@@ -2,17 +2,12 @@ import test.{Expectation, expectEqual, expectFalse, expectTrue}
 import frontend.ast.{Addr(..), Decl, Lit(..), Pat(..), noBinderId, noDeclLoc}
 import types.program_facts.{ProgramFacts}
 import string.{contains}
-import frontend.parser.{parse}
-import frontend.desugar.{desugar}
-import types.typecheck.{defaultDriveInputs, elaborateOneFacts}
-import types.tc_elab.{grantWholeDomain}
 import ir.core_ir.{
   CallMode(..), CallSite(..), CBind(..), CClause(..), CExpr(..), CProgram(..)
 }
-import ir.core_ir_lower.{lowerTypedProgramWith}
 import ir.core_ir_sexp.{cbindSexp, defaultSexpMode}
 import ir.core_opt_lift.{liftLocalFunctions, liftable}
-import ir.core_opt_unfold_test.{expectCase, passCaseWith}
+import ir.core_opt_unfold_test.{expectCase, loweredWith, passCaseWith}
 import ir.core_walk.{bindName}
 -- Sibling test module for `compiler/ir/core_opt_lift.mdk` ([P-TEST-SIBLING]).
 --
@@ -43,13 +38,7 @@ liftCase = passCaseWith prelude (_ _ p => p) (_ _ p => liftLocalFunctions p)
 
 -- The program [src] lowers to, over the prelude.
 lowered : String -> CProgram
-lowered src =
-  let (decls, facts) = elaborateOneFacts defaultDriveInputs [] (desugar
-    (parse prelude)) (
-    "passcase",
-    grantWholeDomain (desugar (parse src)),
-  )
-  lowerTypedProgramWith facts decls
+lowered = loweredWith prelude
 
 -- The top-level function [name] after the lift, printed whole.
 liftedBind : String -> String -> String
@@ -325,7 +314,7 @@ clauseOf : String -> CProgram -> CExpr
 clauseOf name (CProgram binds _ _ _ _ _) =
   match find (b => bindName b == name) binds
     Some (CBind _ ((CClause pats body) :: _) _ _) => CLam pats body
-    _ => CLit (LInt 0)
+    _ => panic "no clause of \{name} in the lowered program"
 
 localOf : CExpr -> CBind
 localOf (CLam _ (CLetGroup (b :: _) _)) = b

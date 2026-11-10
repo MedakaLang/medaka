@@ -47,6 +47,8 @@ import test.{
 import frontend.parser.{parse}
 import frontend.desugar.{desugar}
 import list.{drop, take}
+import string.{endsWith}
+import ir.core_walk.{clauseBody, foldExpr}
 import support.util.{dedup, listLen, joinNl, reverseL}
 import support.ordmap.{omEmpty, omInsert}
 import frontend.marker.{declRefs}
@@ -2015,7 +2017,9 @@ sameNameSrc = joinNl [
 ]
 
 -- The functions of the top-level binding [top], inner first, as
--- (row name, return type); the Core names of the inner ones; their ids.
+-- (row name, return type); the Core names of the inner ones; their ids.  A
+-- function lifted out of [top] is a top-level binding of its own that [top]
+-- calls by its renamed `$lb` name, and counts among the inner ones.
 functionReturnsIn : String ->
   CProgram ->
   (List (String, Option RuntimeType), List String, List Int)
@@ -2023,6 +2027,31 @@ functionReturnsIn top (CProgram groups _ _ _ _ facts) =
   let rows =
     BM.fromList (map (r => (binderOrdinal r.brId, r)) facts.factBinders)
   let found = Ref []
+  let own =
+    filter
+      (b => match b
+        CBind n _ _ _ => n == top)
+      groups
+  let called =
+    flatMap
+      (b => match b
+        CBind _ clauses _ _ =>
+          flatMap
+            (c =>
+              foldExpr
+                (acc e => match e
+                  CVar x _ => x :: acc
+                  CDict x _ => x :: acc
+                  _ => acc)
+                []
+                (clauseBody c))
+            clauses)
+      own
+  let lifted =
+    filter
+      (b => match b
+        CBind n _ _ _ => elem n called && endsWith "$lb" n)
+      groups
   let _ =
     mapProgramBinders
       (site x bid =>
@@ -2030,16 +2059,7 @@ functionReturnsIn top (CProgram groups _ _ _ _ facts) =
           FunctionBinder _ => found := (x, bid) :: !found
           PatternBinder _ => ()
         bid)
-      (CProgram
-        (filter
-          (b => match b
-            CBind n _ _ _ => n == top)
-          groups)
-        []
-        []
-        []
-        []
-        noDeclFacts)
+      (CProgram (lifted ++ own) [] [] [] [] noDeclFacts)
   let fns = reverseL !found
   let inner = take (listLen fns - 1) fns
   (

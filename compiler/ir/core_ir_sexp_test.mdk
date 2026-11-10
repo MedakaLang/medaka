@@ -25,7 +25,7 @@ import test.{
 }
 import frontend.parser.{parse}
 import frontend.desugar.{desugar}
-import types.typecheck.{defaultDriveInputs, elaborateOneFacts}
+import ir.core_opt_unfold_test.{elaboratedWith}
 import types.program_facts.{factsOfElabSources, factsWithEvidence}
 import types.runtime_types.{BinderRow(..), RuntimeType(..), binderOrdinal}
 import frontend.ast.{
@@ -76,7 +76,6 @@ import types.capability_manifest.{
 }
 import types.effect_domain.{Param(..)}
 import frontend.ast.{TyConOrigin(..)}
-import types.tc_elab.{grantWholeDomain}
 
 test "manifest serialization retains protocols origins domains variables joins and product axes" =
   let top = PProduct [("Host", PPrefix None), ("Method", PSet None)]
@@ -294,11 +293,7 @@ src =
 
 typed : CProgram
 typed =
-  let (decls, facts) = elaborateOneFacts defaultDriveInputs [] (desugar
-    (parse prelude)) (
-    "sexp",
-    grantWholeDomain (desugar (parse src)),
-  )
+  let (decls, facts) = elaboratedWith prelude "sexp" src
   lowerProgramEmitWith facts decls
 
 -- The table's rows as "name type [return]" text, sorted: the original holds them
@@ -412,11 +407,7 @@ fnSrc =
 
 test "a function's return type survives the round trip" =
   let typed =
-    let (decls, facts) = elaborateOneFacts defaultDriveInputs [] (desugar
-      (parse prelude)) (
-      "sexp",
-      grantWholeDomain (desugar (parse fnSrc)),
-    )
+    let (decls, facts) = elaboratedWith prelude "sexp" fnSrc
     lowerProgramEmitWith facts decls
   let text = cprogramToSexp typed
   let back = parseCProgram text

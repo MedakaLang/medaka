@@ -63,8 +63,7 @@ test "the default config captures no dump" =
     (length (runPasses defaultPassConfig "ctx" passes emptyProgram).dumps)
 
 test "a dump is captured only for a named pass" =
-  let config =
-    PassConfig { lint = False, dumpAfter = ["second"], wholeProgram = False }
+  let config = { defaultPassConfig | dumpAfter = ["second"] }
   let run = runPasses config "ctx" passes emptyProgram
   expectAll [
     expectEqual ["second"] (map fst run.dumps),
@@ -72,8 +71,7 @@ test "a dump is captured only for a named pass" =
   ]
 
 test "a dump shows the program as it stood after its pass" =
-  let config =
-    PassConfig { lint = False, dumpAfter = ["first"], wholeProgram = False }
+  let config = { defaultPassConfig | dumpAfter = ["first"] }
   let run = runPasses config "ctx" passes emptyProgram
   expectAll [
     expectEqual 1 (length run.dumps),
@@ -88,20 +86,14 @@ test "a dump shows the program as it stood after its pass" =
   ]
 
 test "all captures a dump for every pass, in list order" =
-  let config =
-    PassConfig { lint = False, dumpAfter = ["all"], wholeProgram = False }
+  let config = { defaultPassConfig | dumpAfter = ["all"] }
   expectEqual
     ["first", "second", "third"]
     (map fst (runPasses config "ctx" passes emptyProgram).dumps)
 
 test "an input dump is the start program and all does not include it" =
-  let named = PassConfig {
-    lint = False,
-    dumpAfter = ["input", "first"],
-    wholeProgram = False,
-  }
-  let everyPass =
-    PassConfig { lint = False, dumpAfter = ["all"], wholeProgram = False }
+  let named = { defaultPassConfig | dumpAfter = ["input", "first"] }
+  let everyPass = { defaultPassConfig | dumpAfter = ["all"] }
   expectAll [
     expectEqual
       [("input", cprogramToSexp emptyProgram)]
@@ -164,7 +156,7 @@ test "a lint-on run turns a finding into a fault naming its pass" =
       _ (CProgram _ a b c d e) =>
         CProgram [synthBind "f" [CClause [] (CVar "nowhere" AGlobal)]] a b c d e,
   }
-  let config = PassConfig { lint = True, dumpAfter = [], wholeProgram = False }
+  let config = { defaultPassConfig | lint = True }
   expectEqual
     ["break"]
     (map
@@ -180,7 +172,7 @@ lowerUnbound lint =
   map
     (f => f.faultMessage)
     (lowerProgramEmitConfigured
-      PassConfig { lint = lint, dumpAfter = [], wholeProgram = False }
+      { defaultPassConfig | lint = lint }
       emptyFacts
       []
       unboundProgram).faults
