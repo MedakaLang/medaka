@@ -238,7 +238,7 @@ executes or substitutes the source `main`. Value-free modules have no initialize
 Missing, duplicate or foreign-module initialization rows are refused.
 
 Cross-module owners, implementation dictionaries, residual record patterns,
-range expressions and primitives without representation evidence
+primitives without representation evidence
 remain unsupported. `VmBackend` is an internal lowering target, with no CLI target
 profile or execution route yet.
 
@@ -278,6 +278,14 @@ a fallthrough inside a call argument or recursive initializer discards them befo
 entering the next clause. Ordinary decision-tree misses remain traps. Nested
 functions and group value initializers have independent continuation scopes, so
 a local failure cannot resume an enclosing function's clause chain.
+
+Range expressions evaluate their bounds once in source order. Lists build backward
+and stop before decrementing the lower endpoint; exclusive empty ranges branch
+before adjusting the upper bound. Arrays use checked length arithmetic and fill
+one allocation through catalog-validated `arrayMake`/`arraySetUnsafe` operations.
+The storage size `(length + 1) * 8` must fit a tagged Int before allocation, so
+this bytecode lowering rejects lengths above `2^59 - 2` without calling C.
+Reference reads consume the shared Core form for `!r` and `r.value` with `CELL_GET`.
 
 Recursive local bindings allocate every shared cell before running an initializer.
 `CELL_NEW` creates a cell holding Unit (native tagged word `1`); `CELL_SET`
@@ -482,6 +490,7 @@ Planned files are named without extensions; they do not exist yet.
 | `backend/bc_emit_data` | backend | local type/constructor references and callable constructor wrappers | `bc_emit_state`, `bc_object`, `bc_asm`, constructor and symbol-origin facts | ordinary bytecode closure entries | origin consistency, constructor identity, wrapper sharing, update effect order |
 | `backend/bc_emit_pattern` | backend | pattern tests, binder stores and alternative branches | `bc_emit_state`, frame slots and pattern identities | no execution dependency | shape-before-field reads, alternative binders, clause fallthrough |
 | `backend/bc_emit_match` | backend | Core decision columns, guards and shared arm bodies | `bc_emit_pattern`, frame slots, Core trees | callback to framed expression emission | nested fallback columns, alternative body sharing, failure sites |
+| `backend/bc_emit_range` | backend | list and array range construction loops | `bc_emit_state`, extern catalog/ABI | no execution dependency | empty and reversed ranges, endpoint arithmetic, single bound evaluation |
 | `backend/bc_emit_bindings` | backend | recursive cell allocation and local group installation | frame slots, Core binding order, emitter state | callbacks to value and closure emission | all cells before initialization, eager order, shared captures |
 | `backend/bc_emit_globals` | backend | local global cells and the module initializer | `global_plan`, emitter state, BCO assembly | closed initializer body | planned order, value reads, dynamic global closures, main separation |
 | `backend/bc_emit_extern` | backend | runtime constant values and closed extern wrappers | validated requirements, `bc_extern`, ISA and emitter state | runtime catalog identities for typed VM adapters | lowered grant arities, constants vs Unit calls, trap stack shape, aliases |

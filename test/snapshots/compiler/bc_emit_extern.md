@@ -1,5 +1,5 @@
 # META
-source_lines=121
+source_lines=122
 stages=DESUGAR,MARK
 # SOURCE
 import backend.bc_emit_state.{EmitState, EmitFault(..), reference}
@@ -14,6 +14,7 @@ import backend.extern_requirements.{
 }
 import map as M
 
+export
 inlineShape : String -> Int -> Int -> Result EmitFault (OpcodeRow, List Int)
 inlineShape key opcode arity = match opcodeAt opcode
   None => Err (EmitFault key "runtime inline opcode is missing")
@@ -132,7 +133,7 @@ reserveRuntimeExterns state requirements = go empty requirements.rows
 (DUse false (UseGroup ("backend" "bc_asm") ((mem "AsmItem" true) (mem "AsmOperand" true) (mem "assemble" false))))
 (DUse false (UseGroup ("backend" "extern_requirements") ((mem "ExternRequirements" false) (mem "ExternRequirement" false) (mem "RequirementBinding" true))))
 (DUse false (UseAlias ("map") "M"))
-(DTypeSig false "inlineShape" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyApp (TyApp (TyCon "Result") (TyCon "EmitFault")) (TyTuple (TyCon "OpcodeRow") (TyApp (TyCon "List") (TyCon "Int"))))))))
+(DTypeSig true "inlineShape" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyApp (TyApp (TyCon "Result") (TyCon "EmitFault")) (TyTuple (TyCon "OpcodeRow") (TyApp (TyCon "List") (TyCon "Int"))))))))
 (DFunDef false "inlineShape" ((PVar "key") (PVar "opcode") (PVar "arity")) (EMatch (EApp (EVar "opcodeAt") (EVar "opcode")) (arm (PCon "None") () (EApp (EVar "Err") (EApp (EApp (EVar "EmitFault") (EVar "key")) (ELit (LString "runtime inline opcode is missing"))))) (arm (PCon "Some" (PVar "row")) () (EBlock (DoLet false false (PVar "operands") (EMatch (EFieldAccess (EVar "row") "operands") (arm (PList) () (EApp (EVar "Some") (EListLit))) (arm (PList (PCon "Site")) () (EApp (EVar "Some") (EListLit (ELit (LInt 0))))) (arm PWild () (EVar "None")))) (DoLet false false (PVar "compatible") (EMatch (ETuple (EFieldAccess (EVar "row") "consumes") (EFieldAccess (EVar "row") "produces") (EFieldAccess (EVar "row") "flow")) (arm (PTuple (PCon "Fixed" (PVar "count")) (PLit (LInt 1)) (PCon "Next")) () (EBinOp "==" (EVar "count") (EVar "arity"))) (arm (PTuple (PCon "Fixed" (PLit (LInt 0))) (PLit (LInt 0)) (PCon "Trap")) () (EBinOp "&&" (EBinOp "==" (EVar "key") (ELit (LString "__fallthrough__"))) (EBinOp "==" (EVar "arity") (ELit (LInt 1))))) (arm PWild () (EVar "False")))) (DoExpr (EMatch (EVar "operands") (arm (PCon "Some" (PVar "values")) ((GBool (EBinOp "&&" (EBinOp "==" (EFieldAccess (EVar "row") "inlineExtern") (EApp (EVar "Some") (EVar "key"))) (EVar "compatible")))) (EApp (EVar "Ok") (ETuple (EVar "row") (EVar "values")))) (arm PWild () (EApp (EVar "Err") (EApp (EApp (EVar "EmitFault") (EVar "key")) (ELit (LString "runtime inline opcode disagrees with its ABI")))))))))))
 (DTypeSig false "argumentLoads" (TyFun (TyCon "Int") (TyApp (TyCon "List") (TyCon "AsmItem"))))
 (DFunDef false "argumentLoads" ((PVar "arity")) (EApp (EApp (EVar "map") (ELam ((PVar "slot")) (EApp (EApp (EVar "Emit") (ELit (LInt 1))) (EListLit (EApp (EVar "Immediate") (EVar "slot")))))) (ERangeList (ELit (LInt 0)) (EVar "arity") false)))
@@ -156,7 +157,7 @@ reserveRuntimeExterns state requirements = go empty requirements.rows
 (DUse false (UseGroup ("backend" "bc_asm") ((mem "AsmItem" true) (mem "AsmOperand" true) (mem "assemble" false))))
 (DUse false (UseGroup ("backend" "extern_requirements") ((mem "ExternRequirements" false) (mem "ExternRequirement" false) (mem "RequirementBinding" true))))
 (DUse false (UseAlias ("map") "M"))
-(DTypeSig false "inlineShape" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyApp (TyApp (TyCon "Result") (TyCon "EmitFault")) (TyTuple (TyCon "OpcodeRow") (TyApp (TyCon "List") (TyCon "Int"))))))))
+(DTypeSig true "inlineShape" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyApp (TyApp (TyCon "Result") (TyCon "EmitFault")) (TyTuple (TyCon "OpcodeRow") (TyApp (TyCon "List") (TyCon "Int"))))))))
 (DFunDef false "inlineShape" ((PVar "key") (PVar "opcode") (PVar "arity")) (EMatch (EApp (EVar "opcodeAt") (EVar "opcode")) (arm (PCon "None") () (EApp (EVar "Err") (EApp (EApp (EVar "EmitFault") (EVar "key")) (ELit (LString "runtime inline opcode is missing"))))) (arm (PCon "Some" (PVar "row")) () (EBlock (DoLet false false (PVar "operands") (EMatch (EFieldAccess (EVar "row") "operands") (arm (PList) () (EApp (EVar "Some") (EListLit))) (arm (PList (PCon "Site")) () (EApp (EVar "Some") (EListLit (ELit (LInt 0))))) (arm PWild () (EVar "None")))) (DoLet false false (PVar "compatible") (EMatch (ETuple (EFieldAccess (EVar "row") "consumes") (EFieldAccess (EVar "row") "produces") (EFieldAccess (EVar "row") "flow")) (arm (PTuple (PCon "Fixed" (PVar "count")) (PLit (LInt 1)) (PCon "Next")) () (EBinOp "==" (EDictApp "count") (EVar "arity"))) (arm (PTuple (PCon "Fixed" (PLit (LInt 0))) (PLit (LInt 0)) (PCon "Trap")) () (EBinOp "&&" (EBinOp "==" (EVar "key") (ELit (LString "__fallthrough__"))) (EBinOp "==" (EVar "arity") (ELit (LInt 1))))) (arm PWild () (EVar "False")))) (DoExpr (EMatch (EVar "operands") (arm (PCon "Some" (PVar "values")) ((GBool (EBinOp "&&" (EBinOp "==" (EFieldAccess (EVar "row") "inlineExtern") (EApp (EVar "Some") (EVar "key"))) (EVar "compatible")))) (EApp (EVar "Ok") (ETuple (EVar "row") (EVar "values")))) (arm PWild () (EApp (EVar "Err") (EApp (EApp (EVar "EmitFault") (EVar "key")) (ELit (LString "runtime inline opcode disagrees with its ABI")))))))))))
 (DTypeSig false "argumentLoads" (TyFun (TyCon "Int") (TyApp (TyCon "List") (TyCon "AsmItem"))))
 (DFunDef false "argumentLoads" ((PVar "arity")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "slot")) (EApp (EApp (EVar "Emit") (ELit (LInt 1))) (EListLit (EApp (EVar "Immediate") (EVar "slot")))))) (ERangeList (ELit (LInt 0)) (EVar "arity") false)))

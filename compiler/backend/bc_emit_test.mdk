@@ -207,16 +207,10 @@ test "literal pools retain wide integer bits and signed zero" =
       (orderedConstants state),
   ]
 
-test "unsupported ranges and primitive bodies fail without a partial object" =
-  expectAll
-    (map
-      (source => match compile source
-        Err _ => expectTrue True
-        Ok _ => fail "unsupported Core produced an object")
-      [
-        "main = [1..=4]\n",
-        "add x y = x + y\nmain = add 1 2\n",
-      ])
+test "primitive bodies without representation evidence fail without a partial object" =
+  match compile "add x y = x + y\nmain = add 1 2\n"
+    Err _ => expectTrue True
+    Ok _ => fail "unsupported Core produced an object"
 
 test "call heads are emitted before every argument and collections retain written order" = expectAll
   [
@@ -945,3 +939,48 @@ test "ordered matches share bodies and evaluate the subject once" =
       expectEqual 4 (count (== Instruction 50 [0]) (instructions object 1)),
       expectEqual (Ok ()) (validateObject object),
     ]
+
+test "reference reads use the same cell operation for bang and value" = withObject
+  "main = let r = Ref 1 in (!r, r.value)\n"
+  (object => expectAll [
+    expectEqual 2 (count (== Instruction 9 []) (instructions object 0)),
+    expectEqual (Ok ()) (validateObject object),
+  ])
+
+test "range expressions emit validated loops for lists and arrays" = withObject
+  "main = ([1..=3], [|1..3|])\n"
+  (object => expectAll [expectEqual (Ok ()) (validateObject object)])
+
+test "range bounds are evaluated once in source order" = withObject
+  "lower u = 1\nupper u = 3\nmain = ([lower ()..upper ()], [|lower ()..=upper ()|])\n"
+  (object => expectAll [
+    expectEqual 2 (count (== Instruction 29 [0, 1]) (instructions object 2)),
+    expectEqual 2 (count (== Instruction 29 [1, 1]) (instructions object 2)),
+    expectEqual (Ok ()) (validateObject object),
+  ])
+
+test "range loops accept reversed empty and endpoint ranges" = withObject
+  "main = ([3..1], [1..1], [intMinBound..intMinBound], [intMaxBound..=intMaxBound], [|3..1|], [|intMaxBound..=intMaxBound|])\n"
+  (object => expectAll [
+    expectEqual (Ok ()) (validateObject object),
+    expectTrue (elem (Instruction 64 []) (instructions object 0)),
+    expectTrue (elem (Instruction 65 []) (instructions object 0)),
+  ])
+
+test "array ranges select catalog helpers independently of user bindings" = withObject
+  "arrayMake x y = 9\narraySetUnsafe x y z = 8\nmain = ([|1..=3|], arrayMake, arraySetUnsafe)\n"
+  (object => expectAll [
+    expectTrue
+      (elem (RuntimeExtern "arrayMake") (object : BytecodeObject).references),
+    expectTrue (elem (Instruction 75 []) (instructions object 2)),
+    expectEqual (Ok ()) (validateObject object),
+  ])
+
+test "array range storage arithmetic is checked before allocation" = withObject
+  "main = [|0..=1152921504606846975|]\n"
+  (object => expectAll [
+    expectEqual 1 (count (== Instruction 42 [0, 0]) (instructions object 0)),
+    expectTrue
+      (elem (NumberConstant IntBits 8) (object : BytecodeObject).constants),
+    expectEqual (Ok ()) (validateObject object),
+  ])

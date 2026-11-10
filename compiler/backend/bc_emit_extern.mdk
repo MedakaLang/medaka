@@ -10,6 +10,7 @@ import backend.extern_requirements.{
 }
 import map as M
 
+export
 inlineShape : String -> Int -> Int -> Result EmitFault (OpcodeRow, List Int)
 inlineShape key opcode arity = match opcodeAt opcode
   None => Err (EmitFault key "runtime inline opcode is missing")

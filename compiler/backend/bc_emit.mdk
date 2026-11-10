@@ -6,6 +6,7 @@ import backend.bc_emit_match.{emitDecision, emitOrdered}
 import backend.bc_emit_pattern.{emitPattern, patternCanFail}
 import backend.bc_emit_data.{reserveConstructors, constructorFunction}
 import backend.bc_emit_prim.{binaryPrimitive, unaryPrimitive}
+import backend.bc_emit_range.{emitListRange, emitArrayRange}
 import backend.bc_frames.{
   FramedNode, FramedClause, FunctionFrame, FrameRead, FrameAccess(..),
   SlotBinding, Capture, ChildRole(..), BindingSite(..), layoutFunction
@@ -423,8 +424,9 @@ emitFramed state output node = match node.source
     emitChild state output node UnaryOperand
     Ok (instruction output opcode operands)
   CRecord name fields => emitRecord state output node name fields
-  CFieldAccess _ "value" _ _ =>
-    failure output "Ref read emission is not supported yet"
+  CFieldAccess _ "value" "" ordinal if ordinal == -1 => do
+    emitChild state output node Receiver
+    Ok (instruction output 9 [])
   CFieldAccess _ _ name ordinal => match M.get name !state.constructors
     Some (_, arity) if ordinal >= 0 && ordinal < arity => do
       emitChild state output node Receiver
@@ -432,9 +434,14 @@ emitFramed state output node = match node.source
     _ => failure output "field has no matching record metadata"
   CRecordUpdate name _ fields => emitUpdate state output node name fields False
   CVariantUpdate name _ fields => emitUpdate state output node name fields True
-  CRangeList _ _ _ => failure output "list range emission is not supported yet"
-  CRangeArray _ _ _ =>
-    failure output "array range emission is not supported yet"
+  CRangeList _ _ inclusive => do
+    emitChild state output node RangeStart
+    emitChild state output node RangeEnd
+    emitListRange state output inclusive
+  CRangeArray _ _ inclusive => do
+    emitChild state output node RangeStart
+    emitChild state output node RangeEnd
+    emitArrayRange state output inclusive
   CBlock statements => emitBlock state output node statements
   CMethod _ _ => failure output "method emission is not supported yet"
   CDict _ _ => failure output "dictionary emission is not supported yet"

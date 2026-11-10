@@ -1,0 +1,154 @@
+import backend.bc_emit_state.{
+  EmitState, FunctionEmit, EmitFault, failure, freshSlot, freshLabel,
+  instruction, write, literal, reference
+}
+import backend.bc_asm.{AsmItem(..), AsmOperand(..)}
+import backend.bc_object.{Reference(..)}
+import backend.bc_extern.{vmExtern, VmLowering(..)}
+import backend.bc_emit_extern.{inlineShape}
+import backend.bc_isa.{Flow(..)}
+import types.runtime_abi.{runtimeAbi}
+import frontend.ast.{Lit(..)}
+
+-- Bounds are already evaluated left to right. Saving both keeps every loop
+-- edge balanced above the enclosing expression's pending operands.
+saveBounds : FunctionEmit -> (Int, Int)
+saveBounds output =
+  let upper = freshSlot output
+  let lower = freshSlot output
+  instruction output 2 [upper]
+  instruction output 2 [lower]
+  (lower, upper)
+
+jump : FunctionEmit -> Int -> Unit
+jump output target = write output (Emit 19 [LabelTarget target])
+
+branchFalse : FunctionEmit -> Int -> Unit
+branchFalse output target = write output (Emit 20 [LabelTarget target])
+
+compareSlots : FunctionEmit -> Int -> Int -> Int -> Unit
+compareSlots output opcode left right =
+  instruction output 1 [left]
+  instruction output 1 [right]
+  instruction output opcode [0]
+
+subtractOne : FunctionEmit -> Int -> Int -> Unit
+subtractOne output slot one =
+  instruction output 1 [slot]
+  instruction output 0 [one]
+  instruction output 40 [0, 0]
+  instruction output 2 [slot]
+
+-- The counter reaches the lower bound before decrementing. Exclusive empty
+-- ranges branch away before upper-1, including an upper bound at Int minimum.
+export
+emitListRange : EmitState -> FunctionEmit -> Bool -> Result EmitFault Unit
+emitListRange state output inclusive = do
+  one <- literal state (LInt 1)
+  let (lower, upper) = saveBounds output
+  let result = freshSlot output
+  let loop = freshLabel output
+  let next = freshLabel output
+  let done = freshLabel output
+  let _ = instruction output 14 []
+  let _ = instruction output 2 [result]
+  let _ = compareSlots output (if inclusive then 50 else 49) lower upper
+  let _ = branchFalse output done
+  let _ = if not inclusive then subtractOne output upper one
+  let _ = write output (Label loop)
+  let _ = instruction output 1 [upper]
+  let _ = instruction output 1 [result]
+  let _ = instruction output 13 []
+  let _ = instruction output 2 [result]
+  let _ = compareSlots output 47 lower upper
+  let _ = branchFalse output next
+  let _ = jump output done
+  let _ = write output (Label next)
+  let _ = subtractOne output upper one
+  let _ = jump output loop
+  let _ = write output (Label done)
+  Ok (instruction output 1 [result])
+
+runtimeCall : EmitState ->
+  FunctionEmit ->
+  String ->
+  Int ->
+  Result EmitFault Unit
+runtimeCall state output key arity = match (vmExtern key, runtimeAbi key)
+  (Ok (VmCSymbol _), Some shape) if shape.loweredCoreArity == arity =>
+    let index = reference state (RuntimeExtern key)
+    Ok (instruction output 36 [index, arity, 0])
+  (Ok (VmOpcode opcode), Some shape) if shape.loweredCoreArity == arity => do
+    (row, operands) <- inlineShape key opcode arity
+    if row.flow == Next then
+      Ok (instruction output opcode operands)
+    else
+      failure output "range runtime helper cannot terminate control flow"
+  _ => failure output ("range runtime helper has no matching ABI: " ++ key)
+
+rangeCount : FunctionEmit -> Int -> Int -> Int -> Int -> Bool -> Int
+rangeCount output lower upper zero one inclusive =
+  let count = freshSlot output
+  let empty = freshLabel output
+  let done = freshLabel output
+  compareSlots output (if inclusive then 50 else 49) lower upper
+  branchFalse output empty
+  instruction output 1 [upper]
+  instruction output 1 [lower]
+  instruction output 40 [0, 0]
+  if inclusive then
+    instruction output 0 [one]
+    instruction output 38 [0, 0]
+  instruction output 2 [count]
+  jump output done
+  write output (Label empty)
+  instruction output 0 [zero]
+  instruction output 2 [count]
+  write output (Label done)
+  count
+
+-- Array allocation uses a checked representable length and fills in place;
+-- storage bytes must also fit Int, before the C allocator can multiply them.
+-- No temporary list or overflowing upper+1 is needed.
+export
+emitArrayRange : EmitState -> FunctionEmit -> Bool -> Result EmitFault Unit
+emitArrayRange state output inclusive = do
+  zero <- literal state (LInt 0)
+  one <- literal state (LInt 1)
+  unit <- literal state LUnit
+  wordBytes <- literal state (LInt 8)
+  let (lower, upper) = saveBounds output
+  let count = rangeCount output lower upper zero one inclusive
+  let _ = instruction output 1 [count]
+  let _ = instruction output 0 [one]
+  let _ = instruction output 38 [0, 0]
+  let _ = instruction output 0 [wordBytes]
+  let _ = instruction output 42 [0, 0]
+  let _ = instruction output 3 []
+  let result = freshSlot output
+  let index = freshSlot output
+  let loop = freshLabel output
+  let done = freshLabel output
+  let _ = instruction output 1 [count]
+  let _ = instruction output 0 [unit]
+  runtimeCall state output "arrayMake" 2
+  let _ = instruction output 2 [result]
+  let _ = instruction output 0 [zero]
+  let _ = instruction output 2 [index]
+  let _ = write output (Label loop)
+  let _ = compareSlots output 49 index count
+  let _ = branchFalse output done
+  let _ = instruction output 1 [index]
+  let _ = instruction output 1 [lower]
+  let _ = instruction output 1 [index]
+  let _ = instruction output 38 [0, 0]
+  let _ = instruction output 1 [result]
+  runtimeCall state output "arraySetUnsafe" 3
+  let _ = instruction output 3 []
+  let _ = instruction output 1 [index]
+  let _ = instruction output 0 [one]
+  let _ = instruction output 38 [0, 0]
+  let _ = instruction output 2 [index]
+  let _ = jump output loop
+  let _ = write output (Label done)
+  Ok (instruction output 1 [result])
