@@ -164,6 +164,17 @@ wideResult a b c d e f g h i =
 
 overWide f = f 1 2 3 4 5 6 7 8 9 10
 
+interface Wide a where
+  combine : a -> a -> a -> a -> a -> a -> a -> a -> a
+
+impl Wide Int where
+  combine a b c d e f g h = a + b + c + d + e + f + g + h
+
+combinePartial : Wide a => a -> a -> a -> a -> a -> a -> a -> a -> a
+combinePartial x =
+  let partial = combine x
+  partial
+
 main =
   println (call8 sum8)
   println (call9 sum9)
@@ -176,3 +187,4 @@ main =
   println (call16 sum16)
   println (call9 (makeWide 100))
   println (overWide wideResult)
+  println (combinePartial 1 2 3 4 5 6 7 8)

@@ -43,7 +43,7 @@ runExit bin =
 -- agree on them.
 pinOf : String -> String
 pinOf "arity_dynamic_wide" =
-  "204\n285\n385\n506\n650\n819\n1015\n1240\n1496\n145\n55\n"
+  "204\n285\n385\n506\n650\n819\n1015\n1240\n1496\n145\n55\n36\n"
 pinOf "arity_dynamic_nine" = "before\n45\n"
 pinOf "arity_static" = "123\n"
 pinOf "arity_dynamic_direct" = "123\n"
