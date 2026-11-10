@@ -7,7 +7,6 @@ import ir.constructor_facts.{
 import ir.core_ir.{
   CArm(..),
   CExpr(..),
-  CGuard(..),
   CHead(..),
   CProgram,
   CStmt(..),
@@ -17,6 +16,7 @@ import ir.core_ir.{
 }
 import ir.core_walk.{
   foldExpr,
+  guardBinders,
   patBinders,
   rewriteExpr,
   rewriteExprScoped,
@@ -143,8 +143,7 @@ knownBool _ = None
 -- when the scrutinee is not known, the walk meets a test of a field, a guard or a
 -- failure, or the selected arm binds more than variables and wildcards.
 knownDecision : SimplifyFacts -> CExpr -> List CArm -> CTree -> Option CExpr
-knownDecision facts scrut arms tree =
-  map (picked => snd picked) (knownArm facts scrut arms tree)
+knownDecision facts scrut arms tree = map snd (knownArm facts scrut arms tree)
 
 -- The index of the arm `knownDecision` selects, with its block.
 knownArm : SimplifyFacts -> CExpr -> List CArm -> CTree -> Option (Int, CExpr)
@@ -265,10 +264,6 @@ armBinders (CArm pat guards _) = patBinders pat ++ flatMap guardBinders guards
 armBinders (CArmAlt pat guards _) =
   patBinders pat ++ flatMap guardBinders guards
 
-guardBinders : CGuard -> List String
-guardBinders (CGBind pat _) = patBinders pat
-guardBinders (CGBool _) = []
-
 -- The selected arm's body reads a name bound on the way to its new place.
 captures : List String -> Option CArm -> Bool
 captures bound (Some (CArm _ _ body)) = mentions bound body
@@ -299,12 +294,12 @@ stepStmts : Option BinderTypeTable -> Ref Int -> List CStmt -> List CStmt
 stepStmts table fires stmts = attempt []
   where
     attempt kept =
-      let (out, count, refused) = runPass table kept stmts
-      if refused < 0 then
-        fires := !fires + count
-        out
-      else
-        attempt (refused :: kept)
+      let walk = runPass table kept stmts
+      match walk.walkRefused
+        None =>
+          fires := !fires + walk.walkFired
+          walk.walkOut
+        Some ord => attempt (ord :: kept)
 
 -- A pending atom `let`: its ordinal among the candidates, the statement tick it
 -- sat at, and the atom (already resolved through the pending atoms before it).
@@ -315,7 +310,7 @@ data Pending = Pending { atOrd : Int, atTick : Int, atAtom : CExpr }
 -- - [psBound]: the tick at which a block-level `let` last bound a name, so a
 --   read after it sees another variable and an atom named by it is captured;
 -- - [psWatch]: the pending atoms to refuse when a block assigns a name;
--- - [psRefused]: the lowest ordinal refused so far, -1 for none.
+-- - [psRefused]: the lowest ordinal refused so far.
 data Pass = Pass {
   psEnv : Ref (OrdMap Pending),
   psBound : Ref (OrdMap Int),
@@ -323,7 +318,7 @@ data Pass = Pass {
   psTick : Ref Int,
   psOrd : Ref Int,
   psFired : Ref Int,
-  psRefused : Ref Int,
+  psRefused : Ref (Option Int),
 }
 
 newPass : Unit -> Pass
@@ -335,19 +330,27 @@ newPass _ =
     (Ref 0)
     (Ref 0)
     (Ref 0)
-    (Ref (-1))
+    (Ref None)
 
--- (statements, rules fired, lowest refused ordinal or -1).  The statements are
--- the answer only when nothing was refused.  [kept] are ordinals whose `let`
--- stays, so a refusal found by an earlier walk holds again.
-runPass : Option BinderTypeTable ->
-  List Int ->
-  List CStmt ->
-  (List CStmt, Int, Int)
+-- What one walk produced: its statements, the rules it fired, and the lowest
+-- ordinal it refused.
+data Walk = Walk {
+  walkOut : List CStmt,
+  walkFired : Int,
+  walkRefused : Option Int,
+}
+
+-- A walk of [stmts] that keeps the candidate `let`s whose ordinals are in
+-- [kept].  Its statements are the answer only when it refused nothing.  Which
+-- `let`s are candidates depends on the substitutions made before them, so an
+-- ordinal can name another `let` on a later walk and a refusal found earlier need
+-- not recur; a refused ordinal is never one already kept, so each retry keeps one
+-- more and the retries end.
+runPass : Option BinderTypeTable -> List Int -> List CStmt -> Walk
 runPass table kept stmts =
   let ps = newPass ()
   let out = passStmts table kept ps stmts
-  (out, !ps.psFired, !ps.psRefused)
+  Walk out !ps.psFired !ps.psRefused
 
 -- [stmts] in order.  Each statement is rewritten by the pending atoms when it is
 -- reached, so a statement is seen as the one-`let`-at-a-time rewrite would see
@@ -385,6 +388,10 @@ passStmt table kept ps tick (s@(CSLet False (PTuple pats) rhs)) rest =
         fire ps
         passStmts table kept ps (stmts ++ rest)
       else
+        -- The rest is rewritten before the split statements are walked, so the
+        -- pattern's names are bound first: a read of one of them is another
+        -- variable, and an atom named by one is captured.
+        bindStmt ps tick s
         let rest2 = applyStmts ps rest
         if mentions leadNames (CBlock rest2) then
           keepStmt table kept ps tick s rest2
@@ -430,7 +437,7 @@ adopt ps tick ord y atom =
   let env = ps.psEnv
   env := omInsert y (Pending ord tick atom) !env
   watchName ps ord y
-  forEach (watchName ps ord) (atomNames atom)
+  each (watchName ps ord) (atomNames atom)
 
 watchName : Pass -> Int -> String -> Unit
 watchName ps ord n =
@@ -443,19 +450,13 @@ bindName ps tick n =
   b := omInsert n tick !b
 
 bindStmt : Pass -> Int -> CStmt -> Unit
-bindStmt ps tick (CSLet _ pat _) = forEach (bindName ps tick) (patBinders pat)
+bindStmt ps tick (CSLet _ pat _) = each (bindName ps tick) (patBinders pat)
 bindStmt _ _ _ = ()
-
-forEach : (a -> Unit) -> List a -> Unit
-forEach _ [] = ()
-forEach f (x :: xs) =
-  f x
-  forEach f xs
 
 refuse : Pass -> Int -> Unit
 refuse ps ord =
   let r = ps.psRefused
-  if !r < 0 || ord < !r then r := ord
+  r := Some (optionOr ord (map (min ord) !r))
 
 -- [stmts] with the pending atoms substituted, refusing those that cannot be.
 applyStmts : Pass -> List CStmt -> List CStmt
@@ -477,7 +478,7 @@ applyRead : Pass -> OrdMap Unit -> CExpr -> CExpr
 applyRead ps scope (e@(CVar v _)) = match omLookup v !ps.psEnv
   None => e
   Some p =>
-    if omHasKey v scope || reboundSince ps v p.atTick then
+    if capturing ps scope e p.atTick then
       e
     else if capturing ps scope p.atAtom p.atTick then
       refuse ps p.atOrd
@@ -485,13 +486,13 @@ applyRead ps scope (e@(CVar v _)) = match omLookup v !ps.psEnv
     else
       p.atAtom
 applyRead ps _ (e@(CBlock stmts)) =
-  forEach (noteAssign ps) stmts
+  each (noteAssign ps) stmts
   e
 applyRead _ _ e = e
 
 noteAssign : Pass -> CStmt -> Unit
 noteAssign ps (CSAssign x _) = match omLookup x !ps.psWatch
-  Some ords => forEach (refuse ps) ords
+  Some ords => each (refuse ps) ords
   None => ()
 noteAssign _ _ = ()
 
@@ -500,6 +501,9 @@ reboundSince ps n tick = match omLookup n !ps.psBound
   Some t => t > tick
   None => False
 
+-- The variable [e] names, where [scope] holds, a binder other than the one it
+-- named at [tick]: an enclosing binder or a block-level `let` after [tick].  For
+-- a read, it is another variable; for an atom, a substitution would capture it.
 capturing : Pass -> OrdMap Unit -> CExpr -> Int -> Bool
 capturing ps scope (CVar x _) tick = omHasKey x scope || reboundSince ps x tick
 capturing _ _ _ _ = False
