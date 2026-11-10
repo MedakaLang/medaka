@@ -238,23 +238,21 @@ entry:
 ; mdk-module module.5f5f757365725f5f
 define internal i64 @mdk.user.6d356635663735373336353732356635665f5f6d79436c616d70(i64 %arg0, i64 %arg1, i64 %arg2, i64 %arg3) {
 entry:
-  %t0 = call ptr @mdk_alloc(i64 40)
+  %t0 = call ptr @mdk_alloc(i64 32)
   store i64 1, ptr %t0
   %t1 = getelementptr i8, ptr %t0, i64 8
   store i64 ptrtoint (ptr @mdk.gen.lambda.6d6f64756c652e35663566373537333635373235663566..0 to i64), ptr %t1
   %t2 = getelementptr i8, ptr %t0, i64 16
   store i64 %arg1, ptr %t2
   %t3 = getelementptr i8, ptr %t0, i64 24
-  store i64 %arg0, ptr %t3
-  %t4 = getelementptr i8, ptr %t0, i64 32
-  store i64 %arg2, ptr %t4
-  %t5 = ptrtoint ptr %t0 to i64
-  %t6 = inttoptr i64 %t5 to ptr
-  %t7 = getelementptr i8, ptr %t6, i64 8
-  %t8 = load i64, ptr %t7
-  %t9 = inttoptr i64 %t8 to ptr
-  %t10 = call i64 %t9(i64 %t5, i64 %arg3)
-  ret i64 %t10
+  store i64 %arg2, ptr %t3
+  %t4 = ptrtoint ptr %t0 to i64
+  %t5 = inttoptr i64 %t4 to ptr
+  %t6 = getelementptr i8, ptr %t5, i64 8
+  %t7 = load i64, ptr %t6
+  %t8 = inttoptr i64 %t7 to ptr
+  %t9 = call i64 %t8(i64 %t4, i64 %arg3)
+  ret i64 %t9
 }
 
 ; mdk-module impl.5f5f757365725f5f3a3a4f72647c496e747c.6c74
@@ -289,22 +287,19 @@ entry:
   %t3 = inttoptr i64 %clos to ptr
   %t4 = getelementptr i8, ptr %t3, i64 24
   %t5 = load i64, ptr %t4
-  %t6 = inttoptr i64 %clos to ptr
-  %t7 = getelementptr i8, ptr %t6, i64 32
-  %t8 = load i64, ptr %t7
-  %t9 = call i64 @mdk.impl.496e74.6c74(i64 %arg0, i64 %t2)
-  %t10 = ashr i64 %t9, 1
-  %t11 = icmp ne i64 %t10, 0
-  br i1 %t11, label %then12, label %else12
-then12:
+  %t6 = call i64 @mdk.impl.496e74.6c74(i64 %arg0, i64 %t2)
+  %t7 = ashr i64 %t6, 1
+  %t8 = icmp ne i64 %t7, 0
+  br i1 %t8, label %then9, label %else9
+then9:
   ret i64 %t2
-else12:
-  %t13 = call i64 @mdk.impl.496e74.6c74(i64 %t8, i64 %arg0)
-  %t14 = ashr i64 %t13, 1
-  %t15 = icmp ne i64 %t14, 0
-  br i1 %t15, label %then16, label %else16
-then16:
-  ret i64 %t8
-else16:
+else9:
+  %t10 = call i64 @mdk.impl.496e74.6c74(i64 %t5, i64 %arg0)
+  %t11 = ashr i64 %t10, 1
+  %t12 = icmp ne i64 %t11, 0
+  br i1 %t12, label %then13, label %else13
+then13:
+  ret i64 %t5
+else13:
   ret i64 %arg0
 }
