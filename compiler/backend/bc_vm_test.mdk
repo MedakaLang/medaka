@@ -113,6 +113,8 @@ buildProbe dir opt =
     root ++ "/test/vm/integer_test.c",
     root ++ "/test/vm/closure_test.c",
     root ++ "/test/vm/apply_test.c",
+    root ++ "/test/vm/number_test.c",
+    root ++ "/test/vm/dictionary_test.c",
     root ++ "/runtime/vm/interp.c",
     root ++ "/runtime/vm/link.c",
     root ++ "/runtime/vm/stack.c",
@@ -120,6 +122,8 @@ buildProbe dir opt =
     root ++ "/runtime/vm/integer.c",
     root ++ "/runtime/vm/closure.c",
     root ++ "/runtime/vm/apply.c",
+    root ++ "/runtime/vm/number.c",
+    root ++ "/runtime/vm/dictionary.c",
     root ++ "/runtime/medaka_rt.c",
     root ++ "/runtime/medaka_process.c",
     "-o",
@@ -175,7 +179,26 @@ runSuite opt dir = match buildProbe dir opt
         "VM runtime self-tests passed\n",
         "",
       ))
-      (boundedVerb (dir ++ "/probe") ["--self-test"]),
+      (boundedVerb "env" [
+        "-u",
+        "GC_ALL_INTERIOR_POINTERS",
+        dir ++ "/probe",
+        "--self-test",
+      ]),
+    expectEqual
+      (Ok (0, "VM runtime self-tests passed\n", ""))
+      (boundedVerb "env" [
+        "GC_ALL_INTERIOR_POINTERS=1",
+        dir ++ "/probe",
+        "--self-test",
+      ]),
+    expectEqual
+      (Ok (
+        1,
+        "",
+        "runtime error [E-DISPATCH-NO-IMPL]: dispatch found no implementation matching the dict key\n",
+      ))
+      (boundedVerb (dir ++ "/probe") ["--null-dictionary"]),
     expectEqual
       (Ok (0, "42 1 2\n", ""))
       (runSource dir "id x = x\nmain = id 42\n"),
@@ -546,3 +569,123 @@ applySuite opt dir = match buildProbe dir opt
 test "VM partial and overapplication at O0" = withScratchDir (applySuite "-O0")
 
 test "VM partial and overapplication at O2" = withScratchDir (applySuite "-O2")
+
+numericSuite : String -> String -> <Exec, IO, FileRead, FileWrite> Expectation
+numericSuite opt dir = match buildProbe dir opt
+  Err e => fail e
+  Ok () => expectAll [
+    checkBoundedSourceWith [] dir "main = u8ToInt b'\\xff'\n" 255 4,
+    checkBoundedSourceWith
+      []
+      dir
+      "main = u64TruncateToInt (0xffffffffffffffff : U64)\n"
+      (-1)
+      4,
+    checkBoundedSourceWith
+      []
+      dir
+      "add64 : U64 -> U64 -> U64\nadd64 x y = x + y\nmain = u64TruncateToInt (add64 0xffffffffffffffff (u64Truncate 2))\n"
+      1
+      4,
+    checkBoundedSourceWith
+      []
+      dir
+      "less : U64 -> U64 -> Bool\nless x y = x < y\nmain = if less (u64Truncate 1) 0xffffffffffffffff then 42 else 0\n"
+      42
+      4,
+    checkBoundedSourceWith
+      []
+      dir
+      "calc : Float -> Float -> Float\ncalc x y = (x + y) * 2.0 - 0.5\nmain = floatToInt (calc 10.5 10.75)\n"
+      42
+      4,
+    checkBoundedSourceWith [] dir "main = floatToInt (5.5 % 2.0)\n" 1 4,
+    checkBoundedSourceWith [] dir "main = floatToInt (0.0 / 0.0)\n" 0 4,
+    checkBoundedSourceWith
+      []
+      dir
+      "main = floatToInt (1.0 / 0.0)\n"
+      4611686018427387903
+      4,
+    checkBoundedSourceWith
+      []
+      dir
+      "main = floatToInt (-1.0 / 0.0)\n"
+      -4611686018427387904
+      4,
+    checkBoundedSourceWith [] dir "main = floatToInt (intToFloat 42)\n" 42 4,
+    checkBoundedSourceWith
+      []
+      dir
+      "main = floatToInt (pi * 100.0) + floatToInt (e * 100.0)\n"
+      585
+      4,
+    checkBoundedSourceWith
+      []
+      dir
+      "main = charCode charMinBound + charCode charMaxBound\n"
+      1114111
+      4,
+    checkGcBoundedSource
+      dir
+      "calc : Float -> Float -> Float\ncalc x y = (x + y) * 2.0 - 0.5\nmain = floatToInt (calc 10.5 10.75)\n"
+      42
+      4,
+    checkTrap
+      dir
+      "divide : U64 -> U64 -> U64\ndivide x y = x / y\nmain = u64TruncateToInt (divide (u64Truncate 1) (u64Truncate 0))\n"
+      "E-DIV-ZERO]: division by zero",
+    checkTrap
+      dir
+      "remainder : U64 -> U64 -> U64\nremainder x y = x % y\nmain = u64TruncateToInt (remainder (u64Truncate 1) (u64Truncate 0))\n"
+      "E-MOD-ZERO]: modulo by zero",
+  ]
+
+test "VM numeric representations and Float boundaries at O0" =
+  withScratchDir (numericSuite "-O0")
+
+test "VM numeric representations and Float boundaries at O2" =
+  withScratchDir (numericSuite "-O2")
+
+dictionarySuite : String ->
+  String ->
+  <Exec, IO, FileRead, FileWrite> Expectation
+dictionarySuite opt dir = match buildProbe dir opt
+  Err e => fail e
+  Ok () => expectAll [
+    checkBoundedSourceWith
+      []
+      dir
+      "interface Identity a where\n  identity : a -> a\nimpl Identity Bool where\n  identity x = if x then False else True\nmain = if identity True then 0 else 42\n"
+      42
+      8,
+    checkBoundedSourceWith
+      []
+      dir
+      "interface Flip a where\n  flip : a -> a\n  twice : a -> a\n  twice x = flip (flip x)\nimpl Flip Bool where\n  flip True = False\n  flip False = True\nmain = if twice True then 42 else 0\n"
+      42
+      12,
+    checkGcBoundedSource
+      dir
+      "interface Flip a where\n  flip : a -> a\nimpl Flip Bool where\n  flip x = if x then False else True\napply : Flip a => a -> a\napply x = flip x\nmake : Flip a => a -> (a -> a)\nmake ignored = x => apply x\nmain = if make False True then 0 else 42\n"
+      42
+      12,
+    checkBoundedSourceWith
+      []
+      dir
+      "interface Base a where\n  base : a -> a\nimpl Base Bool where\n  base x = if x then False else True\ninterface Derived a requires Base a where\n  derived : a -> a\n  derived x = base x\nimpl Derived Bool where\nuse : Derived a => a -> a\nuse x = base x\nmain = if use True then 0 else 42\n"
+      42
+      12,
+    checkBoundedSourceWith
+      []
+      dir
+      "interface Flip a where\n  flip : a -> a\nimpl Flip Bool where\n  flip = x => if x then False else True\nargument : Bool -> Bool\n@noinline\nargument x = if x then False else True\nmain = if flip (argument True) then 42 else 0\n"
+      42
+      12,
+  ]
+
+test "VM dictionary methods and captured witnesses at O0" =
+  withScratchDir (dictionarySuite "-O0")
+
+test "VM dictionary methods and captured witnesses at O2" =
+  withScratchDir (dictionarySuite "-O2")

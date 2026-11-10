@@ -18,6 +18,23 @@ MOCK="$ROOT/test/fixtures/pr_mock_gh.sh"
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/pr-helper-test.XXXXXX")"
 trap 'rm -rf "$WORK"' EXIT
 
+# Fixture events and the helper's attempt timestamp share a clock. A fixture
+# written before a wall-clock second boundary must not become a stale event.
+PR_TEST_REAL_DATE="$(command -v date)"
+export PR_TEST_REAL_DATE
+mkdir "$WORK/clock"
+cat >"$WORK/clock/date" <<'EOF'
+#!/bin/sh
+if [ "$*" = '-u +%Y-%m-%dT%H:%M:%SZ' ]; then
+  printf '%s\n' '2026-11-10T00:00:00Z'
+else
+  exec "$PR_TEST_REAL_DATE" "$@"
+fi
+EOF
+chmod +x "$WORK/clock/date"
+PATH="$WORK/clock:$PATH"
+export PATH
+
 pass=0
 fail=0
 

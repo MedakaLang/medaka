@@ -144,7 +144,7 @@ int vm_object_tests(void) {
   if (rejected(changed, "unsupported opcode")) return 1;
   changed = valid; changed.bytes[changed.code] = MDK_BC_CLOSURE;
   if (rejected(changed, "truncated instruction")) return 1;
-  changed = valid; changed.bytes[changed.constant + 1] = 1;
+  changed = valid; changed.bytes[changed.constant + 1] = 8;
   if (rejected(changed, "unsupported numeric representation")) return 1;
   changed = valid; byte(&changed, 0);
   if (rejected(changed, "trailing object bytes")) return 1;

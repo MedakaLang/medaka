@@ -9,14 +9,14 @@ metadata and constants remain live while any escaping closure retains their owne
 reusing its result slot. It remains live after program destruction. Each run owns
 its stack, so it does not mutate the program.
 
-This execution slice accepts closed, single-module programs with Int, Char, Bool,
+This execution slice accepts closed, single-module programs with numeric, Char, Bool,
 Unit and UTF-8 String constants; tuples, lists and arrays; locals and patterns;
-Int arithmetic and scalar comparisons; String concatenation and lengths; array
-access and mutation; fixed-width integer conversions and U64 bit kernels; capturing
-closures, recursive local bindings, references and exact dynamic calls; exact calls, exact tail calls, returns and match traps.
+checked Int arithmetic, wrapping fixed-width arithmetic, Float operations and
+scalar comparisons; String concatenation and lengths; array access and mutation; fixed-width integer conversions and U64 bit kernels; capturing
+closures, recursive local bindings, references, dictionary methods and exact dynamic calls; exact calls, exact tail calls, returns and match traps.
 Unsupported references, instructions, located sites and module
 initializers are rejected at load time, including unreachable code. This is not
-yet the implementation behind `medaka run`. User constructors, dictionaries, general extern calls and cross-module linking remain
+yet the implementation behind `medaka run`. User constructors, general extern calls and cross-module linking remain
 to be connected.
 
 The loader checks table bounds, symbolic identities, instruction boundaries,
@@ -70,3 +70,22 @@ continuations. Tail application replaces the current frame, while genuinely
 pending surplus applications retain their continuations. Synthetic continuation
 dispatches count toward the instruction limit and their frames toward the frame
 limit; no application path recurses through the C interpreter.
+
+Numeric constants preserve their BCO payload bits. Float, U64 and I64 use atomic
+native boxes; U8, U16, U32 and I32 use tagged immediate words. Fixed-width
+arithmetic wraps, including signed minimum divided by minus one. Float
+comparisons use IEEE ordering, and conversion to Int saturates at the tagged
+bounds and maps NaN to zero. Real-BCO C tests cover every representation, including
+boxed literal matching. The small source integration harness omits the standard
+prelude; its U64 cases construct small boxed operands with `u64Truncate`.
+
+Dictionary templates link closed bytecode method wrappers. Instances retain the
+native `[header, supers..., methods..., requirements...]` field layout with a
+private two-word allocation prefix holding a discriminator and template pointer.
+Boehm displacement registration keeps the exposed interior pointer live even
+when arbitrary interior pointers are disabled. The template retains its owning
+program and method closures. Projections validate logical field partitions;
+header hashes alone never identify a dictionary. Null witnesses dispatch through
+the existing missing-implementation trap, and cannot be returned as public values.
+This is object-local structural validation; cross-module canonical interface and
+instance identity validation remains part of the future linker.

@@ -10,12 +10,16 @@ int vm_result_tests(void);
 int vm_integer_test(void);
 int vm_closure_tests(void);
 int vm_apply_tests(void);
+int vm_number_tests(void);
+int vm_dictionary_tests(void);
+int vm_dictionary_null(void);
 
 const long long MDK_PROGRAM_ABI_SYMBOL = MDK_ABI_VERSION;
 
 int mdk_program_main(int argc, char **argv) {
+  if (argc == 2 && !strcmp(argv[1], "--null-dictionary")) return vm_dictionary_null();
   if (argc == 2 && !strcmp(argv[1], "--self-test")) {
-    if (vm_object_tests() || vm_stack_tests() || vm_result_tests() || vm_integer_test() || vm_closure_tests() || vm_apply_tests()) return 1;
+    if (vm_object_tests() || vm_stack_tests() || vm_result_tests() || vm_integer_test() || vm_closure_tests() || vm_apply_tests() || vm_number_tests() || vm_dictionary_tests()) return 1;
     puts("VM runtime self-tests passed");
     return 0;
   }
