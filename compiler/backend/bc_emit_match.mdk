@@ -1,0 +1,251 @@
+import backend.bc_emit_state.{
+  EmitState, FunctionEmit, EmitFault, failure, instruction, write, freshSlot,
+  freshLabel, literal, sourceSite
+}
+import backend.bc_emit_pattern.{emitPattern}
+import backend.bc_emit_data.{constructorInfo}
+import backend.bc_frames.{
+  FramedNode, SlotBinding, ChildRole(..), BindingSite(..)
+}
+import backend.bc_asm.{AsmItem(..), AsmOperand(..)}
+import frontend.ast.{Pat, Lit(..), noDeclLoc}
+import frontend.runtime_constructors.{RuntimeCtorId(..), namedRuntimeCtor}
+import ir.core_ir.{
+  CArm(..), CGuard(..), CTree(..), CTBranch(..), CHead(..), FailSite(..)
+}
+import map as M
+
+-- Decision-tree columns are immutable frame slots. Guard failure resumes with
+-- the same columns; arm bodies are emitted once even when several leaves share them.
+data MatchEmit = MatchEmit {
+  state : EmitState,
+  output : FunctionEmit,
+  subject : Int,
+  arms : M.Map Int CArm,
+  bindings : M.Map (Int, Int) (List SlotBinding),
+  guards : M.Map (Int, Int) FramedNode,
+  bodies : M.Map Int (Int, FramedNode),
+  done : Int,
+  invalid : Int,
+}
+
+jump : MatchEmit -> Int -> Unit
+jump env label = write env.output (Emit 19 [LabelTarget label])
+
+label : MatchEmit -> Int -> Unit
+label env target = write env.output (Label target)
+
+literalHead : MatchEmit -> Lit -> Result EmitFault (Int, List Int, Int)
+literalHead _ LUnit = Ok (26, [], 0)
+literalHead env value = do
+  index <- literal env.state value
+  Ok (22, [index], 0)
+
+headTest : MatchEmit -> CHead -> Result EmitFault (Int, List Int, Int)
+headTest env (HLit value) = literalHead env value
+headTest _ HUnit = Ok (26, [], 0)
+headTest _ HNil = Ok (25, [], 0)
+headTest _ HCons = Ok (24, [], 2)
+headTest env (HTuple arity) =
+  if arity < 0 then
+    failure env.output "negative tuple head arity"
+  else
+    Ok (23, [arity], arity)
+headTest env (HCon name arity) = match constructorInfo env.state name
+  Some (constant, expected) if arity == expected => Ok (21, [constant], arity)
+  Some _ =>
+    failure
+      env.output
+      "decision constructor arity disagrees with its declaration"
+  None => match (namedRuntimeCtor name, arity)
+    (Some RuntimeTrue, 0) => literalHead env (LBool True)
+    (Some RuntimeFalse, 0) => literalHead env (LBool False)
+    (Some RuntimeNil, 0) => Ok (25, [], 0)
+    (Some RuntimeCons, 2) => Ok (24, [], 2)
+    _ => failure env.output "decision constructor has no supported identity"
+
+fields : MatchEmit -> Int -> Int -> List Int
+fields env input arity = go 0
+  where
+    go ordinal =
+      if ordinal >= arity then
+        []
+      else
+        let slot = freshSlot env.output
+        instruction env.output 1 [input]
+        instruction env.output 16 [ordinal]
+        instruction env.output 2 [slot]
+        slot :: go (ordinal + 1)
+
+bindPattern : MatchEmit -> Int -> Int -> Pat -> Int -> Result EmitFault Unit
+bindPattern env arm guard pattern failed = match M.get (arm, guard) env.bindings
+  None => failure env.output "missing match binder frame"
+  Some bindings => emitPattern env.state env.output pattern bindings failed
+
+emitGuards : (FramedNode -> Result EmitFault Unit) ->
+  MatchEmit ->
+  Int ->
+  Int ->
+  List CGuard ->
+  Result EmitFault Unit
+emitGuards emitValue env arm failed = go 0
+  where
+    go _ [] = Ok ()
+    go index (guard :: rest) = match M.get (arm, index) env.guards
+      None => failure env.output "missing guard frame"
+      Some node => do
+        emitValue node
+        match guard
+          CGBool _ => Ok (write env.output (Emit 20 [LabelTarget failed]))
+          CGBind pattern _ => bindPattern env arm index pattern failed
+        go (index + 1) rest
+
+emitArm : (FramedNode -> Result EmitFault Unit) ->
+  MatchEmit ->
+  Int ->
+  Int ->
+  Bool ->
+  Result EmitFault Unit
+emitArm emitValue env index failed guarded = match M.get index env.arms
+  None => failure env.output "decision arm index is out of range"
+  Some arm =>
+    let (pattern, guards, owner) = match arm
+      CArm pattern guards _ => (pattern, guards, index)
+      CArmAlt pattern guards owner => (pattern, guards, owner)
+    if not guarded && not (isEmpty guards) then
+      failure env.output "unguarded decision leaf selects guarded arm"
+    else match M.get owner env.bodies
+      None => failure env.output "decision arm has no body owner"
+      Some (target, _) => do
+        let _ = instruction env.output 1 [env.subject]
+        bindPattern env index (-1) pattern failed
+        emitGuards emitValue env index failed guards
+        Ok (jump env target)
+
+emitTree : (FramedNode -> Result EmitFault Unit) ->
+  MatchEmit ->
+  List Int ->
+  CTree ->
+  Result EmitFault Unit
+emitTree emitValue env columns = go
+  where
+    go (CTFail site) =
+      let (opcode, location) = match site
+        NoArm location => (27, location)
+        LetRefuted location => (28, location)
+      Ok (instruction env.output opcode [sourceSite env.state location])
+    go (CTLeaf index) = emitArm emitValue env index env.invalid False
+    go (CTGuard index fallback) = do
+      let failed = freshLabel env.output
+      emitArm emitValue env index failed True
+      let _ = label env failed
+      emitTree emitValue env columns fallback
+    go (CTDrop subtree) = match columns
+      [] => failure env.output "decision drop has no focus column"
+      _ :: rest => emitTree emitValue env rest subtree
+    go (CTSwitch branches fallback) = match columns
+      [] => failure env.output "decision switch has no focus column"
+      input :: rest => do
+        emitBranches emitValue env input rest branches
+        emitTree emitValue env rest fallback
+
+emitBranches : (FramedNode -> Result EmitFault Unit) ->
+  MatchEmit ->
+  Int ->
+  List Int ->
+  List CTBranch ->
+  Result EmitFault Unit
+emitBranches emitValue env input rest = go
+  where
+    go [] = Ok ()
+    go ((CTBranch head subtree) :: branches) = do
+      (opcode, operands, arity) <- headTest env head
+      let next = freshLabel env.output
+      let _ = instruction env.output 1 [input]
+      let _ = instruction env.output opcode operands
+      let _ = write env.output (Emit 20 [LabelTarget next])
+      let leading = fields env input arity
+      emitTree emitValue env (leading ++ rest) subtree
+      let _ = label env next
+      go branches
+
+indexBindings : FramedNode -> M.Map (Int, Int) (List SlotBinding)
+indexBindings node = fold add empty node.bindings
+  where
+    add out (ArmPattern arm, bindings) = M.set (arm, -1) bindings out
+    add out (GuardSite arm guard, bindings) = M.set (arm, guard) bindings out
+    add out _ = out
+
+indexChildren : FunctionEmit ->
+  FramedNode ->
+  (M.Map (Int, Int) FramedNode, M.Map Int (Int, FramedNode))
+indexChildren output node = fold add (empty, empty) node.children
+  where
+    add (guards, bodies) (ArmGuard arm guard, node) =
+      (M.set (arm, guard) node guards, bodies)
+    add (guards, bodies) (ArmBody arm, node) =
+      (guards, M.set arm (freshLabel output, node) bodies)
+    add out _ = out
+
+indexArms : List CArm -> M.Map Int CArm
+indexArms arms = go 0 empty arms
+  where
+    go _ out [] = out
+    go index out (arm :: rest) = go (index + 1) (M.set index arm out) rest
+
+emitBodies : (FramedNode -> Result EmitFault Unit) ->
+  MatchEmit ->
+  List (Int, FramedNode) ->
+  Result EmitFault Unit
+emitBodies emitValue env = go
+  where
+    go [] = Ok ()
+    go ((target, node) :: rest) = do
+      let _ = label env target
+      emitValue node
+      let _ = jump env env.done
+      go rest
+
+export
+emitDecision : (FramedNode -> Result EmitFault Unit) ->
+  EmitState ->
+  FunctionEmit ->
+  FramedNode ->
+  List CArm ->
+  CTree ->
+  Result EmitFault Unit
+emitDecision emitValue state output node arms tree =
+  let subject = freshSlot output
+  instruction output 2 [subject]
+  let (guards, bodies) = indexChildren output node
+  let env =
+    MatchEmit
+      state
+      output
+      subject
+      (indexArms arms)
+      (indexBindings node)
+      guards
+      bodies
+      (freshLabel output)
+      (freshLabel output)
+  do
+    emitTree emitValue env [subject] tree
+    emitBodies emitValue env (M.values bodies)
+    let _ = label env env.invalid
+    let _ = instruction output 27 [0]
+    Ok (label env env.done)
+
+-- Ordered Core arms share the decision emitter's bindings and body labels.
+export
+emitOrdered : (FramedNode -> Result EmitFault Unit) ->
+  EmitState ->
+  FunctionEmit ->
+  FramedNode ->
+  List CArm ->
+  Result EmitFault Unit
+emitOrdered emitValue state output node arms = start ()
+  where
+    start () = emitDecision emitValue state output node arms (chain 0 arms)
+    chain _ [] = CTFail (NoArm noDeclLoc)
+    chain index (_ :: rest) = CTGuard index (chain (index + 1) rest)

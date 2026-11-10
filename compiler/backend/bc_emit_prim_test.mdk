@@ -1,0 +1,92 @@
+import backend.bc_emit_prim.{binaryPrimitive, unaryPrimitive}
+import backend.bc_emit_state.{EmitFault(..)}
+import frontend.ast.{Lit(..), Addr(..)}
+import ir.core_ir.{CExpr(..)}
+import test.{expectAll, expectEqual, expectErrContains}
+
+int : CExpr
+int = CLit (LInt 2)
+float : CExpr
+float = CLit (LFloat 2.0)
+
+test "Int arithmetic checks overflow and division traps" = expectAll [
+  expectEqual (Ok (38, 0, True)) (binaryPrimitive "+" "Int" int int),
+  expectEqual (Ok (40, 0, True)) (binaryPrimitive "-" "Int" int int),
+  expectEqual (Ok (42, 0, True)) (binaryPrimitive "*" "Int" int int),
+  expectEqual (Ok (44, 0, True)) (binaryPrimitive "/" "Int" int int),
+  expectEqual (Ok (46, 0, True)) (binaryPrimitive "%" "Int" int int),
+]
+
+test "fixed integers wrap arithmetic but check zero divisors" = expectAll [
+  expectEqual (Ok (37, 2, False)) (binaryPrimitive "+" "U8" int int),
+  expectEqual (Ok (41, 3, False)) (binaryPrimitive "*" "U16" int int),
+  expectEqual (Ok (39, 4, False)) (binaryPrimitive "-" "U32" int int),
+  expectEqual
+    (Ok (44, 5, True))
+    (binaryPrimitive "/" "U64" (CLit (LU64 0 2)) (CLit (LU64 0 2))),
+  expectEqual (Ok (46, 6, True)) (binaryPrimitive "%" "I32" int int),
+  expectEqual
+    (Ok (44, 7, True))
+    (binaryPrimitive "/" "I64" (CLit (LI64 0 2)) (CLit (LI64 0 2))),
+]
+
+test "Float arithmetic and comparisons retain their representation" = expectAll
+  [
+    expectEqual (Ok (37, 1, False)) (binaryPrimitive "+" "Float" float float),
+    expectEqual (Ok (43, 1, False)) (binaryPrimitive "/" "" float float),
+    expectEqual (Ok (48, 1, False)) (binaryPrimitive "/=" "" float float),
+    expectEqual (Ok (49, 1, False)) (binaryPrimitive "<" "" float float),
+  ]
+
+test "unknown and inconsistent representations never default to Int" = expectAll
+  [
+    expectErrContains
+      "no scalar representation evidence"
+      (binaryPrimitive "+" "" (CVar "x" AGlobal) int),
+    expectErrContains
+      "no scalar representation evidence"
+      (binaryPrimitive "+" "" int float),
+    expectErrContains
+      "unknown scalar representation"
+      (binaryPrimitive "+" "Custom" int int),
+    expectErrContains
+      "unsupported scalar operation"
+      (binaryPrimitive "+" "String" (CLit (LString "a")) (CLit (LString "b"))),
+  ]
+
+test "append requires String evidence and cons is handled outside scalar lowering" = expectAll
+  [
+    expectEqual
+      (Ok (56, 10, False))
+      (binaryPrimitive "++" "" (CLit (LString "a")) (CLit (LString "b"))),
+    expectErrContains
+      "no scalar representation evidence"
+      (binaryPrimitive "++" "" (CList []) (CList [])),
+    expectErrContains
+      "unsupported binary operator"
+      (binaryPrimitive "::" "Int" int int),
+  ]
+
+test "unary operations use literal evidence and synthetic trap sites" = expectAll
+  [
+    expectEqual (Ok (54, [0, 0])) (unaryPrimitive "-" int),
+    expectEqual (Ok (53, [1])) (unaryPrimitive "-" float),
+    expectEqual (Ok (55, [])) (unaryPrimitive "not" (CLit (LBool True))),
+    expectErrContains
+      "no scalar representation evidence"
+      (unaryPrimitive "-" (CVar "x" AGlobal)),
+  ]
+
+test "explicit tags reject incompatible literal boxes without rejecting fixed Int words" = expectAll
+  [
+    expectErrContains
+      "conflicts with literal representation"
+      (binaryPrimitive "+" "Float" int int),
+    expectErrContains
+      "conflicts with literal representation"
+      (binaryPrimitive "+" "U64" int int),
+    expectErrContains
+      "conflicts with literal representation"
+      (binaryPrimitive "+" "I64" (CLit (LU64 0 2)) (CLit (LU64 0 3))),
+    expectEqual (Ok (37, 6, False)) (binaryPrimitive "+" "I32" int int),
+  ]

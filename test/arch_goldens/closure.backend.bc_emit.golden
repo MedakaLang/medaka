@@ -1,4 +1,12 @@
 backend.bc_asm
+backend.bc_emit_bindings
+backend.bc_emit_data
+backend.bc_emit_extern
+backend.bc_emit_globals
+backend.bc_emit_match
+backend.bc_emit_pattern
+backend.bc_emit_prim
+backend.bc_emit_range
 backend.bc_emit_state
 backend.bc_extern
 backend.bc_frames

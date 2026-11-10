@@ -1,0 +1,153 @@
+import backend.bc_emit_state.{
+  EmitState, EmitFault(..), reference, constructorConstant
+}
+import backend.bc_object.{Reference(..), FunctionCode(..)}
+import backend.bc_asm.{AsmItem(..), AsmOperand(..), assemble}
+import ir.constructor_facts.{
+  ConstructorFacts, declaredCtorArity, declaredCtorOrdinal
+}
+import ir.core_ir.{DeclFacts}
+import frontend.runtime_constructors.{
+  namedRuntimeCtor, runtimeCtorFact, runtimeOwnerWord, RuntimeOwner(..)
+}
+import types.symbol_origins.{SymbolOrigin(..)}
+import support.symbol_encoding.{encodeComponent}
+import map as M
+import string.{stripPrefix, contains}
+
+constructorIdentity : String ->
+  DeclFacts ->
+  String ->
+  String ->
+  Result EmitFault (String, String)
+constructorIdentity moduleName facts owner name =
+  let origin = do
+    origins <- facts.factSymbolOrigins
+    constructors <- M.get owner origins.constructors
+    M.get name constructors
+  match origin
+    Some (SingleOrigin original) if not (contains "." owner) =>
+      Ok (owner, original)
+    Some (ModuleOrigin declared original) if declared == moduleName =>
+      if declared == "core" then
+        if contains "." owner then
+          Err (EmitFault name "core constructor owner must be unqualified")
+        else
+          Ok (owner, original)
+      else match stripPrefix (declared ++ ".") owner
+        Some local if local /= "" => Ok (local, original)
+        _ =>
+          Err
+            (EmitFault
+              name
+              "constructor owner disagrees with its module origin")
+    _ => Err (EmitFault name "constructor has no supported local origin")
+
+isRuntime : String -> String -> Bool
+isRuntime owner name = match namedRuntimeCtor name
+  Some id => runtimeOwnerWord (runtimeCtorFact id).owner == Some owner
+  None => False
+
+export
+reserveConstructors : EmitState ->
+  String ->
+  DeclFacts ->
+  ConstructorFacts ->
+  Result EmitFault Unit
+reserveConstructors state mid facts plan = go empty rows
+  where
+    rows = M.entries plan.owners
+    go _ [] = Ok ()
+    go types ((name, owner) :: rest) =
+      if isRuntime owner name then
+        go types rest
+      else do
+        (typeName, constructorName) <- constructorIdentity mid facts owner name
+        arity <- match declaredCtorArity plan name
+          Some arity => Ok arity
+          None => Err (EmitFault name "constructor has no declared arity")
+        ordinal <- match declaredCtorOrdinal plan name
+          Some ordinal => Ok ordinal
+          None => Err (EmitFault name "constructor has no declared ordinal")
+        match M.get typeName types
+          Some (previous, _) if previous /= owner =>
+            Err
+              (EmitFault
+                name
+                "distinct constructor owners normalize to the same type identity")
+          _ => Ok ()
+        let typeRef = match M.get typeName types
+          Some (_, index) => index
+          None => reference state (TypeReference mid typeName)
+        let ctorRef =
+          reference
+            state
+            (ConstructorReference typeRef constructorName ordinal arity)
+        let constant = constructorConstant state ctorRef
+        let _ =
+          state.constructors := M.set name (constant, arity) !state.constructors
+        go (M.set typeName (owner, typeRef) types) rest
+
+-- Declared constructor ownership wins over the runtime-name fallback.
+-- Bool and List retain their dedicated value and instruction representations.
+export
+constructorInfo : EmitState -> String -> Option (Int, Int)
+constructorInfo state name = match M.get name !state.constructors
+  Some info => Some info
+  None => do
+    id <- namedRuntimeCtor name
+    let fact = runtimeCtorFact id
+    owner <- match fact.owner
+      RuntimeOption | RuntimeResult | RuntimeOrdering =>
+        runtimeOwnerWord fact.owner
+      RuntimeList | RuntimeBool | RuntimeTuple _ => None
+    let typeRef = reference state (TypeReference "core" owner)
+    let ctorRef =
+      reference
+        state
+        (ConstructorReference typeRef name fact.ordinal fact.arity)
+    let constant = constructorConstant state ctorRef
+    let info = (constant, fact.arity)
+    let _ = state.constructors := M.set name info !state.constructors
+    Some info
+
+-- A constructor used as a value has an ordinary bytecode function entry. The
+-- wrapper is created once on demand, so unused constructors add no code.
+export
+constructorFunction : EmitState -> String -> Int -> Int -> Result EmitFault Int
+constructorFunction state name constant arity = constructorWrapper
+  state
+  name
+  arity
+  [Emit 11 [Immediate constant, Immediate arity]]
+
+export
+consFunction : EmitState -> Result EmitFault Int
+consFunction state = constructorWrapper state "Cons" 2 [Emit 13 []]
+
+constructorWrapper : EmitState ->
+  String ->
+  Int ->
+  List AsmItem ->
+  Result EmitFault Int
+constructorWrapper state name arity body = match M.get name !state.globals
+  Some (index, _) => Ok index
+  None => do
+    let items =
+      map (i => Emit 1 [Immediate i]) [0..arity] ++ body ++ [Emit 35 []]
+    assembled <- match assemble items []
+      Ok code => Ok code
+      Err fault => Err (EmitFault name (display fault))
+    let index = !state.nextFunction
+    let _ = state.nextFunction := index + 1
+    let code =
+      FunctionCode
+        ("<constructor:" ++ encodeComponent name ++ ">")
+        arity
+        arity
+        0
+        assembled.code
+    let _ = state.functions := M.set index code !state.functions
+    let refIndex = reference state (BytecodeFunction index)
+    let _ = state.globals := M.set name (refIndex, arity) !state.globals
+    Ok refIndex

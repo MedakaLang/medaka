@@ -1,12 +1,20 @@
 import backend.bc_emit_state.*
+import backend.bc_emit_extern.{reserveRuntimeExterns}
+import backend.bc_emit_globals.{reserveGlobalValues, emitInitializer}
+import backend.bc_emit_bindings.{emitRecursiveValue, emitGroupValues}
+import backend.bc_emit_match.{emitDecision, emitOrdered}
+import backend.bc_emit_pattern.{emitPattern, patternCanFail}
+import backend.bc_emit_data.{
+  reserveConstructors, constructorFunction, constructorInfo, consFunction
+}
+import backend.bc_emit_prim.{binaryPrimitive, unaryPrimitive}
+import backend.bc_emit_range.{emitListRange, emitArrayRange}
 import backend.bc_frames.{
-  FramedNode, FrameRead, FrameAccess(..), SlotBinding, Capture, ChildRole(..),
-  BindingSite(..), layoutFunction
+  FramedNode, FramedClause, FunctionFrame, FrameRead, FrameAccess(..),
+  SlotBinding, Capture, ChildRole(..), BindingSite(..), layoutFunction
 }
 import backend.bc_asm.{AsmItem(..), AsmOperand(..), assemble}
-import backend.bc_object.{
-  BytecodeObject(..), FunctionCode(..), Reference(..), SourceSite(..)
-}
+import backend.bc_object.{BytecodeObject(..), FunctionCode(..), Reference(..)}
 import backend.bc_isa.{isaVersion}
 import backend.bc_validate.{validateObject}
 import backend.runtime_layout.{abiVersion}
@@ -15,19 +23,16 @@ import backend.emit_target.{Backend(..)}
 import backend.core_validate.{
   validateForEmission, coreDefectMessage, renderExternRefusal
 }
-import backend.global_plan.{initialisedModules}
 import types.capability_manifest.{ManifestRequirement}
 import frontend.ast.{Pat(..), Lit(..)}
 import frontend.runtime_constructors.{RuntimeCtorId(..), namedRuntimeCtor}
 import ir.core_ir.{
-  CProgram(..), CBind(..), CClause(..), CExpr(..), CallSite(..), CallMode(..),
-  originModule, DeclFacts
+  CProgram(..), CBind(..), CClause(..), CExpr(..), CStmt(..), CField(..),
+  CallSite(..), CallMode(..), originModule, DeclFacts
 }
 import map as M
 import list.{reverse, zip}
-
-failure : FunctionEmit -> String -> Result EmitFault a
-failure output reason = Err (EmitFault output.unit.name reason)
+import support.util.{fallthroughName}
 
 child : FunctionEmit -> FramedNode -> ChildRole -> Result EmitFault FramedNode
 child output node wanted = go node.children
@@ -52,16 +57,38 @@ rawAccess output (GlobalName _) =
 
 emitRead : EmitState -> FunctionEmit -> FrameRead -> Result EmitFault Unit
 emitRead state output read = match read.access
-  GlobalName name => match M.get name !state.globals
-    Some (index, arity) if arity > 0 => Ok (instruction output 7 [index, 0])
-    Some _ => failure output "reading a nullary global value is not supported"
-    None => match namedRuntimeCtor name
-      Some RuntimeTrue => emitBool state output True
-      Some RuntimeFalse => emitBool state output False
-      _ => failure output ("unresolved global: " ++ name)
+  GlobalName name => emitGlobalRead state output name
   access => do
     rawAccess output access
     Ok (if read.cell then instruction output 9 [])
+
+emitGlobalRead : EmitState -> FunctionEmit -> String -> Result EmitFault Unit
+emitGlobalRead state output name = match M.get name !state.runtimeConstants
+  Some (opcode, operands) => Ok (instruction output opcode operands)
+  None => emitOrdinaryGlobal state output name
+
+emitOrdinaryGlobal : EmitState ->
+  FunctionEmit ->
+  String ->
+  Result EmitFault Unit
+emitOrdinaryGlobal state output name = match M.get name !state.globalValues
+  Some index => Ok (instruction output 5 [index])
+  None => match M.get name !state.globals
+    Some (index, arity) if arity > 0 => Ok (instruction output 7 [index, 0])
+    Some _ => failure output "reading a nullary global value is not supported"
+    None => match constructorInfo state name
+      Some (constant, 0) => Ok (instruction output 11 [constant, 0])
+      Some (constant, arity) => do
+        index <- constructorFunction state name constant arity
+        Ok (instruction output 7 [index, 0])
+      None => match namedRuntimeCtor name
+        Some RuntimeTrue => emitBool state output True
+        Some RuntimeFalse => emitBool state output False
+        Some RuntimeNil => Ok (instruction output 14 [])
+        Some RuntimeCons => do
+          index <- consFunction state
+          Ok (instruction output 7 [index, 0])
+        _ => failure output ("unresolved global: " ++ name)
 
 emitBool : EmitState -> FunctionEmit -> Bool -> Result EmitFault Unit
 emitBool state output value = do
@@ -72,12 +99,12 @@ emitMany : EmitState ->
   FunctionEmit ->
   List (ChildRole, FramedNode) ->
   Result EmitFault Unit
-emitMany state output = go
+emitMany state output = go output.stackBase
   where
-    go [] = Ok ()
-    go ((_, value) :: rest) = do
-      emitExpr state output value
-      go rest
+    go _ [] = Ok ()
+    go base ((_, value) :: rest) = do
+      emitExpr state { output | stackBase = base } value
+      go (base + 1) rest
 
 emitCaptures : FunctionEmit -> List Capture -> Result EmitFault Unit
 emitCaptures output = go
@@ -87,11 +114,22 @@ emitCaptures output = go
       rawAccess output (capture : Capture).source
       go rest
 
-storePattern : FunctionEmit -> Pat -> List SlotBinding -> Result EmitFault Unit
-storePattern output (PVar _ _ _) [binding] =
-  Ok (instruction output 2 [binding.slot])
-storePattern output PWild [] = Ok (instruction output 3 [])
-storePattern output _ _ = failure output "pattern matching is not supported yet"
+storePattern : EmitState ->
+  FunctionEmit ->
+  Pat ->
+  List SlotBinding ->
+  Result EmitFault Unit
+storePattern state output pattern bindings = do
+  let failed = freshLabel output
+  emitPattern state output pattern bindings failed
+  if patternCanFail pattern then
+    let done = freshLabel output
+    write output (Emit 19 [LabelTarget done])
+    write output (Label failed)
+    instruction output 28 [0]
+    Ok (write output (Label done))
+  else
+    Ok ()
 
 patternBindings : FunctionEmit ->
   FramedNode ->
@@ -108,7 +146,7 @@ emitLet : EmitState ->
 emitLet state output node pattern = do
   emitChild state output node LetRhs
   bindings <- patternBindings output node
-  storePattern output pattern bindings
+  storePattern state output pattern bindings
   emitChild state output node LetBody
 
 emitIf : EmitState -> FunctionEmit -> FramedNode -> Result EmitFault Unit
@@ -123,12 +161,18 @@ emitIf state output node = do
   emitChild state output node ElseBranch
   Ok (write output (Label done))
 
+emitClosure : EmitState ->
+  FunctionEmit ->
+  FunctionFrame ->
+  Result EmitFault Unit
+emitClosure state output frame = do
+  index <- frameIndex state output.unit.owner frame.identity
+  emitCaptures output frame.captures
+  Ok (instruction output 7 [index, length frame.captures])
+
 emitLambda : EmitState -> FunctionEmit -> FramedNode -> Result EmitFault Unit
 emitLambda state output node = match node.functions
-  [(0, frame)] => do
-    index <- frameIndex state output.unit.owner frame.identity
-    emitCaptures output frame.captures
-    Ok (instruction output 7 [index, length frame.captures])
+  [(0, frame)] => emitClosure state output frame
   _ => failure output "missing lambda frame"
 
 emitCall : EmitState ->
@@ -141,7 +185,9 @@ emitCall state output node (CallSite mode tail) = do
   let args = filter ((role, _) => role /= AppHead) node.children
   let direct = match (head.source, head.reads)
     (CVar _ _, [read]) => match read.access
-      GlobalName name => M.get name !state.globals
+      GlobalName name => match M.get name !state.globals
+        Some (target@(_, arity)) if arity > 0 => Some target
+        _ => None
       _ => None
     _ => None
   match (direct, mode)
@@ -156,7 +202,7 @@ emitCall state output node (CallSite mode tail) = do
       Ok (instruction output 31 [index, length args])
     _ => do
       emitExpr state output head
-      emitMany state output args
+      emitMany state { output | stackBase = output.stackBase + 1 } args
       Ok (instruction output (if tail then 34 else 32) [length args])
 
 consValues : FunctionEmit -> Int -> Unit
@@ -165,20 +211,192 @@ consValues output count =
     instruction output 13 []
     consValues output (count - 1)
 
+emitBlock : EmitState ->
+  FunctionEmit ->
+  FramedNode ->
+  List CStmt ->
+  Result EmitFault Unit
+emitBlock state output node = start
+  where
+    start statements = go 0 statements node.children node.bindings
+    unit () = do
+      index <- literal state LUnit
+      Ok (instruction output 0 [index])
+    go _ [] [] [] = unit ()
+    go i (statement :: rest) ((StatementValue j, value) :: children) ((StatementSite k, bindings) :: moreBindings) =
+      if i /= j || i /= k then
+        failure output "misordered block frame"
+      else do
+        match statement
+          CSLet True pattern _ =>
+            emitRecursiveValue
+              (emitExpr state { output | stackBase = output.stackBase + 1 })
+              output
+              pattern
+              bindings
+              value
+          _ => emitExpr state output value
+        match statement
+          CSExpr _ =>
+            if isEmpty rest then
+              Ok ()
+            else
+              instruction output 3 []
+              go (i + 1) rest children moreBindings
+          CSLet recursive pattern _ => do
+            if recursive then
+              Ok ()
+            else
+              storePattern state output pattern bindings
+            go (i + 1) rest children moreBindings
+          CSAssign _ _ => match bindings
+            [binding] =>
+              instruction output 2 [binding.slot]
+              go (i + 1) rest children moreBindings
+            _ => failure output "missing assignment frame binding"
+    go _ _ _ _ = failure output "incomplete block frame"
+
+emitRecord : EmitState ->
+  FunctionEmit ->
+  FramedNode ->
+  String ->
+  List CField ->
+  Result EmitFault Unit
+emitRecord state output node name fields = match M.get name !state.constructors
+  Some (constant, arity) if arity == length fields => do
+    emitMany state output node.children
+    Ok (instruction output 11 [constant, arity])
+  _ => failure output "record has no matching constructor metadata"
+
+saveUpdates : EmitState ->
+  FunctionEmit ->
+  List CField ->
+  List (ChildRole, FramedNode) ->
+  Result EmitFault (List (Int, Int))
+saveUpdates state output = go
+  where
+    go [] [] = Ok []
+    go ((CField _ ordinal _) :: fields) ((FieldValue _, value) :: children) = do
+      emitExpr state output value
+      let slot = freshSlot output
+      let _ = instruction output 2 [slot]
+      rest <- go fields children
+      Ok ((ordinal, slot) :: rest)
+    go _ _ = failure output "record update frame disagrees with fields"
+
+rebuildFields : FunctionEmit -> Int -> Int -> M.Map Int Int -> Unit
+rebuildFields output base arity updates = go 0
+  where
+    go ordinal =
+      if ordinal < arity then
+        match M.get ordinal updates
+          Some slot => instruction output 1 [slot]
+          None =>
+            instruction output 1 [base]
+            instruction output 16 [ordinal]
+        go (ordinal + 1)
+
+emitUpdate : EmitState ->
+  FunctionEmit ->
+  FramedNode ->
+  String ->
+  List CField ->
+  Bool ->
+  Result EmitFault Unit
+emitUpdate state output node name fields variant =
+  match M.get name !state.constructors
+    Some (constant, arity) if all
+      ((CField _ ordinal _) => ordinal >= 0 && ordinal < arity)
+      fields => do
+      emitChild state output node Receiver
+      let base = freshSlot output
+      let _ = instruction output 2 [base]
+      updates <- saveUpdates
+        state
+        output
+        fields
+        (filter ((role, _) => role /= Receiver) node.children)
+      let _ =
+        if variant then
+          instruction output 1 [base]
+          instruction output 18 [constant, 0]
+          instruction output 3 []
+      let _ = rebuildFields output base arity (M.fromList updates)
+      Ok (instruction output 11 [constant, arity])
+    _ => failure output "update has no matching constructor metadata"
+
+-- The immutable target follows only the forms in the Core guard-chain walk.
+-- Match failure remains a trap; nested functions and group initializers own
+-- their own continuation scope.
+guardScope : FunctionEmit -> CExpr -> FunctionEmit
+guardScope output (CVar _ _ | CApp _ _ _ | CIf _ _ _ | CLet _ _ _ _ | CLetGroup _ _ | CBlock _ | CDecision _ _ _) =
+  output
+guardScope output (CLit _ | CLam _ _ | CMatch _ _ | CBinPrim _ _ _ _ _ | CUnOp _ _ | CTuple _ | CList _ | CRecord _ _ | CFieldAccess _ _ _ _ | CRecordUpdate _ _ _ | CVariantUpdate _ _ _ | CArray _ | CRangeList _ _ _ | CRangeArray _ _ _ | CMethod _ _ | CDict _ _) =
+  { output | fallthroughTarget = None }
+
+dropPending : FunctionEmit -> Int -> Unit
+dropPending output count =
+  if count > 0 then
+    instruction output 3 []
+    dropPending output (count - 1)
+
+emitFallthrough : FunctionEmit -> Result EmitFault Unit
+emitFallthrough output = Ok (match output.fallthroughTarget
+  Some target =>
+    dropPending output output.stackBase
+    write output (Emit 19 [LabelTarget target])
+  None => instruction output 27 [0])
+
+emitSentinelCall : EmitState ->
+  FunctionEmit ->
+  FramedNode ->
+  CallSite ->
+  Result EmitFault Unit
+emitSentinelCall state output node site = do
+  head <- child output node AppHead
+  match head.reads
+    [read] if read.access == GlobalName fallthroughName
+      && not (M.has fallthroughName !state.globals) => emitFallthrough output
+    _ => emitCall state output node site
+
 emitExpr : EmitState -> FunctionEmit -> FramedNode -> Result EmitFault Unit
-emitExpr state output node = match node.source
+emitExpr state output node =
+  emitFramed state (guardScope output node.source) node
+
+emitFramed : EmitState -> FunctionEmit -> FramedNode -> Result EmitFault Unit
+emitFramed state output node = match node.source
   CLit value => do
     index <- literal state value
     Ok (instruction output 0 [index])
   CVar _ _ => match node.reads
     [read] => emitRead state output read
     _ => failure output "variable has no unique framed read"
+  CApp (CVar name _) [CLit LUnit] site if name == fallthroughName =>
+    emitSentinelCall state output node site
   CApp _ _ site => emitCall state output node site
   CLam _ _ => emitLambda state output node
   CLet False pattern _ _ => emitLet state output node pattern
-  CLet True _ _ _ =>
-    failure output "recursive let emission is not supported yet"
-  CLetGroup _ _ => failure output "binding-group emission is not supported yet"
+  CLet True pattern _ _ => do
+    value <- child output node LetRhs
+    bindings <- patternBindings output node
+    emitRecursiveValue
+      (emitExpr state { output | stackBase = output.stackBase + 1 })
+      output
+      pattern
+      bindings
+      value
+    emitChild state output node LetBody
+  CLetGroup binds _ => do
+    emitGroupValues
+      (emitExpr state { output |
+        fallthroughTarget = None,
+        stackBase = output.stackBase + 1,
+      })
+      (emitClosure state output)
+      output
+      node
+      binds
+    emitChild state output node LetBody
   CIf _ _ _ => emitIf state output node
   CTuple values => do
     emitMany state output node.children
@@ -190,58 +408,118 @@ emitExpr state output node = match node.source
   CArray values => do
     emitMany state output node.children
     Ok (instruction output 15 [length values])
-  CMatch _ _ => failure output "match emission is not supported yet"
-  CDecision _ _ _ =>
-    failure output "decision-tree emission is not supported yet"
-  CBinPrim _ _ _ _ _ => failure output "primitive emission is not supported yet"
-  CUnOp _ _ => failure output "unary primitive emission is not supported yet"
-  CRecord _ _ => failure output "record emission is not supported yet"
-  CFieldAccess _ _ _ _ => failure output "field emission is not supported yet"
-  CRecordUpdate _ _ _ =>
-    failure output "record update emission is not supported yet"
-  CVariantUpdate _ _ _ =>
-    failure output "variant update emission is not supported yet"
-  CRangeList _ _ _ => failure output "list range emission is not supported yet"
-  CRangeArray _ _ _ =>
-    failure output "array range emission is not supported yet"
-  CBlock _ => failure output "block emission is not supported yet"
+  CMatch _ arms => do
+    emitChild state output node Scrutinee
+    emitOrdered (emitExpr state output) state output node arms
+  CDecision _ arms tree => do
+    emitChild state output node Scrutinee
+    emitDecision (emitExpr state output) state output node arms tree
+  CBinPrim "::" _ _ _ _ => do
+    emitChild state output node LeftOperand
+    emitChild state output node RightOperand
+    Ok (instruction output 13 [])
+  CBinPrim op left right tag site => do
+    (opcode, kind, checked) <- binaryPrimitive op tag left right
+    emitChild state output node LeftOperand
+    emitChild state output node RightOperand
+    let operands = if checked then [kind, sourceSite state site] else [kind]
+    Ok (instruction output opcode operands)
+  CUnOp op value => do
+    (opcode, operands) <- unaryPrimitive op value
+    emitChild state output node UnaryOperand
+    Ok (instruction output opcode operands)
+  CRecord name fields => emitRecord state output node name fields
+  CFieldAccess _ "value" "" ordinal if ordinal == -1 => do
+    emitChild state output node Receiver
+    Ok (instruction output 9 [])
+  CFieldAccess _ _ name ordinal => match M.get name !state.constructors
+    Some (_, arity) if ordinal >= 0 && ordinal < arity => do
+      emitChild state output node Receiver
+      Ok (instruction output 16 [ordinal])
+    _ => failure output "field has no matching record metadata"
+  CRecordUpdate name _ fields => emitUpdate state output node name fields False
+  CVariantUpdate name _ fields => emitUpdate state output node name fields True
+  CRangeList _ _ inclusive => do
+    emitChild state output node RangeStart
+    emitChild state output node RangeEnd
+    emitListRange state output inclusive
+  CRangeArray _ _ inclusive => do
+    emitChild state output node RangeStart
+    emitChild state output node RangeEnd
+    emitArrayRange state output inclusive
+  CBlock statements => emitBlock state output node statements
   CMethod _ _ => failure output "method emission is not supported yet"
   CDict _ _ => failure output "dictionary emission is not supported yet"
 
-parameters : FunctionEmit ->
+parameters : EmitState ->
+  FunctionEmit ->
+  Int ->
   List Pat ->
   List (List SlotBinding) ->
   Result EmitFault Unit
-parameters output patterns bindings = go 0 (zip patterns bindings)
+parameters state output failed patterns bindings = go 0 (zip patterns bindings)
   where
     go _ [] = Ok ()
     go slot ((pattern, names) :: rest) = do
       let _ = instruction output 1 [slot]
-      storePattern output pattern names
+      emitPattern state output pattern names failed
       go (slot + 1) rest
+
+emitClause : EmitState ->
+  FunctionEmit ->
+  Int ->
+  FramedClause ->
+  Result EmitFault Unit
+emitClause state output failed clause =
+  let (CClause patterns _) = clause.source
+  do
+    parameters state output failed patterns clause.parameters
+    emitExpr state { output | fallthroughTarget = Some failed } clause.body
+    Ok (instruction output 35 [])
+
+targetsLabel : Int -> List AsmItem -> Bool
+targetsLabel target = any (item => match item
+  Emit _ operands => any (== LabelTarget target) operands
+  Label _ => False)
+
+emitClauses : EmitState ->
+  FunctionEmit ->
+  List FramedClause ->
+  Result EmitFault Unit
+emitClauses state output = go
+  where
+    go [] = Ok (instruction output 27 [0])
+    go [clause] = do
+      let failed = freshLabel output
+      emitClause state output failed clause
+      let (CClause patterns _) = clause.source
+      let _ =
+        if any patternCanFail patterns || targetsLabel failed !output.code then
+          write output (Label failed)
+          instruction output 27 [0]
+      Ok ()
+    go (clause :: rest) = do
+      let failed = freshLabel output
+      emitClause state output failed clause
+      let _ = write output (Label failed)
+      go rest
 
 emitUnit : EmitState -> FunctionUnit -> Result EmitFault Unit
 emitUnit state unit =
   let output = newFunction unit
-  match unit.frame.clauses
-    [clause] =>
-      let (CClause patterns _) = clause.source
-      do
-        parameters output patterns clause.parameters
-        emitExpr state output clause.body
-        let _ = instruction output 35 []
-        assembled <- match assemble (reverse !output.code) []
-          Err fault => failure output (display fault)
-          Ok result => Ok result
-        let code =
-          FunctionCode
-            unit.name
-            unit.frame.argumentCount
-            unit.frame.slotCount
-            (length unit.frame.captures)
-            assembled.code
-        Ok (state.functions := M.set unit.index code !state.functions)
-    _ => failure output "multi-clause functions are not supported yet"
+  do
+    emitClauses state output unit.frame.clauses
+    assembled <- match assemble (reverse !output.code) []
+      Err fault => failure output (display fault)
+      Ok result => Ok result
+    let code =
+      FunctionCode
+        unit.name
+        unit.frame.argumentCount
+        !output.nextSlot
+        (length unit.frame.captures)
+        assembled.code
+    Ok (state.functions := M.set unit.index code !state.functions)
 
 reserveTop : EmitState ->
   String ->
@@ -261,15 +539,11 @@ reserveTop state moduleName facts = go
         frame <- match layoutFunction clauses
           Err faults => Err (EmitFault name (display faults))
           Ok frame => Ok frame
-        if frame.argumentCount == 0 && name /= "main" then
-          Err
-            (EmitFault name "global value initialization is not supported yet")
-        else do
-          index <- reserveFrame state name frame
-          let _ =
-            state.globals :=
-              M.set name (index, frame.argumentCount) !state.globals
-          go rest
+        index <- reserveFrame state name frame
+        let _ =
+          state.globals :=
+            M.set name (index, frame.argumentCount) !state.globals
+        go rest
 
 emitUnits : EmitState -> List FunctionUnit -> Result EmitFault Unit
 emitUnits state = go
@@ -305,26 +579,29 @@ emitObject requirement moduleName (cp@(CProgram binds _ _ impls _ facts)) plan =
           (EmitFault
             moduleName
             "implementation dictionaries are not supported yet")
-      else if not (isEmpty (initialisedModules plan.globalInit)) then
-        Err
-          (EmitFault
-            moduleName
-            "global value initialization is not supported yet")
       else
         let state = newState ()
         do
           reserveTop state moduleName facts binds
+          let _ =
+            map
+              (unit => reference state (BytecodeFunction unit.index))
+              (orderedUnits state)
+          let _ = reserveGlobalValues state facts
+          reserveConstructors state moduleName facts plan.constructorFacts
+          reserveRuntimeExterns state plan.externRequirements
           emitUnits state (orderedUnits state)
+          initializer <- emitInitializer state moduleName plan.globalInit
           let object =
             BytecodeObject
               isaVersion
               abiVersion
               moduleName
               (orderedConstants state)
-              (map (unit => BytecodeFunction unit.index) (orderedUnits state))
+              (reverse !state.references)
               (M.values !state.functions)
-              [NoSourceSite]
-              None
+              (reverse !state.sites)
+              initializer
           match validateObject object
             Err fault => Err (EmitFault moduleName (display fault))
             Ok () => Ok object

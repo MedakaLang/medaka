@@ -1530,3 +1530,27 @@ test "arch_boundaries: every forced-above and forced-below Position cell names a
       expectEqual
         []
         (layerPositionProblems (layerTableIds ls) rows (loadModules ()))
+
+test "arch_boundaries: backend.bc_emit_prim selects scalar instructions" =
+  closurePin "backend.bc_emit_prim"
+
+test "arch_boundaries: backend.bc_emit_data owns constructor references" =
+  closurePin "backend.bc_emit_data"
+
+test "arch_boundaries: backend.bc_emit_pattern owns pattern binding" =
+  closurePin "backend.bc_emit_pattern"
+
+test "arch_boundaries: backend.bc_emit_match owns decision trees" =
+  closurePin "backend.bc_emit_match"
+
+test "arch_boundaries: backend.bc_emit_bindings owns recursive cells" =
+  closurePin "backend.bc_emit_bindings"
+
+test "arch_boundaries: backend.bc_emit_globals owns module initialization" =
+  closurePin "backend.bc_emit_globals"
+
+test "arch_boundaries: backend.bc_emit_extern owns runtime wrappers" =
+  closurePin "backend.bc_emit_extern"
+
+test "arch_boundaries: backend.bc_emit_range owns range construction loops" =
+  closurePin "backend.bc_emit_range"

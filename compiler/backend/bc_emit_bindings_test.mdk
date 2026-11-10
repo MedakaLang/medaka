@@ -1,0 +1,102 @@
+import backend.bc_emit_bindings.{emitGroupValues, emitRecursiveValue}
+import backend.bc_emit_state.{newFunction, FunctionUnit(..), instruction}
+import backend.bc_frames.{
+  FunctionFrame(..), FramedNode(..), SlotBinding(..), BindingSite(..),
+  ChildRole(..)
+}
+import backend.bc_asm.{AsmItem(..), AsmOperand(..)}
+import frontend.ast.{Pat(..), Lit(..), noDeclLoc, noBinderId}
+import ir.core_ir.{CExpr(..), CBind(..), CClause(..)}
+import list.{reverse}
+import test.{expectAll, expectEqual, expectErrContains}
+
+value : FramedNode
+value = FramedNode (CLit (LInt 42)) [] [] [] []
+
+frame : FunctionFrame
+frame = FunctionFrame 1 1 2 [] []
+
+p : Pat
+p = PVar "x" noDeclLoc noBinderId
+
+binds : List CBind
+binds = [
+  CBind "value" [CClause [] (CLit (LInt 42))] noDeclLoc noBinderId,
+  CBind "function" [CClause [p] (CLit (LInt 42))] noDeclLoc noBinderId,
+]
+
+node : FramedNode
+node =
+  FramedNode
+    (CLit LUnit)
+    []
+    [
+      (GroupSite 0, [SlotBinding "value" 0 0 True]),
+      (GroupSite 1, [SlotBinding "function" 0 1 True]),
+    ]
+    [(GroupInitializer 0, value)]
+    [(1, frame)]
+
+test "group cells precede all source-ordered eager and closure initializers" =
+  let output =
+    newFunction (FunctionUnit "probe" "probe" 0 (FunctionFrame 0 0 2 [] []))
+  let emitValue _ = Ok (instruction output 0 [42])
+  let emitClosure _ = Ok (instruction output 7 [1, 0])
+  let result = emitGroupValues emitValue emitClosure output node binds
+  expectAll [
+    expectEqual (Ok ()) result,
+    expectEqual
+      [
+        Emit 8 [],
+        Emit 2 [Immediate 0],
+        Emit 8 [],
+        Emit 2 [Immediate 1],
+        Emit 1 [Immediate 0],
+        Emit 0 [Immediate 42],
+        Emit 10 [],
+        Emit 1 [Immediate 1],
+        Emit 7 [Immediate 1, Immediate 0],
+        Emit 10 [],
+      ]
+      (reverse !output.code),
+  ]
+
+test "recursive bindings reject ordinary slots and non-variable patterns" =
+  let output = newFunction (FunctionUnit "probe" "probe" 0 frame)
+  let emitValue _ = Ok (instruction output 0 [0])
+  expectAll [
+    expectErrContains
+      "no shared cell"
+      (emitRecursiveValue emitValue output p [SlotBinding "x" 0 0 False] value),
+    expectErrContains
+      "one variable"
+      (emitRecursiveValue emitValue output PWild [] value),
+  ]
+
+test "group metadata cannot omit or misname a member" =
+  let output = newFunction (FunctionUnit "probe" "probe" 0 frame)
+  let emitValue _ = Ok (instruction output 0 [0])
+  let emitClosure _ = Ok (instruction output 7 [1, 0])
+  expectAll [
+    expectErrContains
+      "frame count"
+      (emitGroupValues
+        emitValue
+        emitClosure
+        output
+        { node | functions = [] }
+        binds),
+    expectErrContains
+      "name disagrees"
+      (emitGroupValues
+        emitValue
+        emitClosure
+        output
+        { node |
+          bindings = [
+            (GroupSite 0, [SlotBinding "wrong" 0 0 True]),
+            (GroupSite 1, [SlotBinding "function" 0 1 True]),
+          ],
+        }
+        binds),
+  ]

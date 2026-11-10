@@ -1,9 +1,10 @@
 import backend.bc_emit.{emitObject}
 import backend.bc_emit_state.{
-  EmitFault(..), newState, literal, orderedConstants
+  EmitFault(..), newState, literal, orderedConstants, sourceSite
 }
 import backend.bc_object.{
-  BytecodeObject, NumberKind(..), Constant(..), encodeObject
+  BytecodeObject, NumberKind(..), Constant(..), SourceSite(..), Reference(..),
+  encodeObject
 }
 import backend.bc_isa.{Instruction(..), decodeInstructions}
 import backend.bc_validate.{validateObject}
@@ -15,14 +16,27 @@ import types.program_facts.{emptyFacts}
 import types.annotate.{annotateProgram}
 import frontend.parser.{parse}
 import frontend.desugar.{desugar}
-import frontend.ast.{Lit(..)}
+import frontend.ast.{Lit(..), Loc(..)}
 import ir.core_ir_lower.{lowerProgramEmitWith}
-import test.{Expectation, expectAll, expectEqual, expectTrue, fail}
+import ir.core_ir.{CProgram, CExpr(..)}
+import ir.core_walk.{rewriteProgram}
+import string.{join}
+import test.{
+  Expectation, expectAll, expectEqual, expectTrue, expectErrContains, fail
+}
 
 compile : String -> Result EmitFault BytecodeObject
-compile source =
+compile = compileWith (cp => cp)
+
+compileWith : (CProgram -> CProgram) ->
+  String ->
+  Result EmitFault BytecodeObject
+compileWith transform source =
   let cp =
-    lowerProgramEmitWith emptyFacts (annotateProgram (desugar (parse source)))
+    transform
+      (lowerProgramEmitWith
+        emptyFacts
+        (annotateProgram (desugar (parse source))))
   emitObject
     RawUnchecked
     "sample"
@@ -195,16 +209,10 @@ test "literal pools retain wide integer bits and signed zero" =
       (orderedConstants state),
   ]
 
-test "unsupported initialization and primitive bodies fail without a partial object" =
-  expectAll
-    (map
-      (source => match compile source
-        Err _ => expectTrue True
-        Ok _ => fail "unsupported Core produced an object")
-      [
-        "value = 42\nmain = value\n",
-        "add x y = x + y\nmain = add 1 2\n",
-      ])
+test "primitive bodies without representation evidence fail without a partial object" =
+  match compile "add x y = x + y\nmain = add 1 2\n"
+    Err _ => expectTrue True
+    Ok _ => fail "unsupported Core produced an object"
 
 test "call heads are emitted before every argument and collections retain written order" = expectAll
   [
@@ -303,3 +311,736 @@ test "literal pools preserve NaN payloads and embedded string bytes" =
       ]
       (orderedConstants state),
   ]
+
+test "sequential block drops intermediate values and returns the final expression" = withObject
+  "main =\n  17\n  42\n"
+  (object =>
+    expectEqual
+      [
+        Instruction 0 [0],
+        Instruction 3 [],
+        Instruction 0 [1],
+        Instruction 35 [],
+      ]
+      (instructions object 0))
+
+test "literal arithmetic emits checked Int and IEEE Float operations" = expectAll
+  [
+    withObject "main = 2 + 3\n" (object =>
+      expectEqual
+        [
+          Instruction 0 [0],
+          Instruction 0 [1],
+          Instruction 38 [0, 0],
+          Instruction 35 [],
+        ]
+        (instructions object 0)),
+    withObject "main = 2.0 / 0.0\n" (object =>
+      expectEqual
+        [
+          Instruction 0 [0],
+          Instruction 0 [1],
+          Instruction 43 [1],
+          Instruction 35 [],
+        ]
+        (instructions object 0)),
+  ]
+
+test "cons and String append preserve operand order" = expectAll [
+  withObject "main = 1 :: []\n" (object =>
+    expectEqual
+      [
+        Instruction 0 [0],
+        Instruction 14 [],
+        Instruction 13 [],
+        Instruction 35 [],
+      ]
+      (instructions object 0)),
+  withObject "main = \"a\" ++ \"b\"\n" (object =>
+    expectEqual
+      [
+        Instruction 0 [0],
+        Instruction 0 [1],
+        Instruction 56 [10],
+        Instruction 35 [],
+      ]
+      (instructions object 0)),
+]
+
+test "trap sites are interned by file line and column with a synthetic sentinel" =
+  let state = newState ()
+  let a = sourceSite state (Loc "first.mdk" 3 7 3 10)
+  let same = sourceSite state (Loc "first.mdk" 3 7 4 0)
+  let other = sourceSite state (Loc "second.mdk" 3 7 3 10)
+  let synthetic = sourceSite state (Loc "" 0 0 0 0)
+  expectAll [
+    expectEqual [1, 1, 2, 0] [a, same, other, synthetic],
+    expectEqual
+      [SourceSite "second.mdk" 3 7, SourceSite "first.mdk" 3 7, NoSourceSite]
+      !state.sites,
+  ]
+
+test "block final bindings return Unit and lexical shadowing uses fresh slots" = expectAll
+  [
+    withObject "main =\n  1\n  let x = 2\n" (object =>
+      expectEqual UnitConstant (getAt 2 (object : BytecodeObject).constants)),
+    withObject "main =\n  let x = 1\n  x\n  let x = 2\n  x\n" (object =>
+      expectEqual
+        [
+          Instruction 0 [0],
+          Instruction 2 [0],
+          Instruction 1 [0],
+          Instruction 3 [],
+          Instruction 0 [1],
+          Instruction 2 [1],
+          Instruction 1 [1],
+          Instruction 35 [],
+        ]
+        (instructions object 0)),
+  ]
+
+test "constructors retain local type identities and share callable wrappers" = withObject
+  "data Choice = Empty | Pair Int Int\nid x = x\nmain = (Empty, Pair 1 2, Pair, id 3)\n"
+  (object => expectAll [
+    expectEqual
+      [
+        BytecodeFunction 0,
+        BytecodeFunction 1,
+        TypeReference "sample" "Choice",
+        ConstructorReference 2 "Empty" 0 0,
+        ConstructorReference 2 "Pair" 1 2,
+        BytecodeFunction 2,
+      ]
+      (object : BytecodeObject).references,
+    expectEqual 3 (length object.functions),
+    expectEqual
+      [
+        Instruction 1 [0],
+        Instruction 1 [1],
+        Instruction 11 [1, 2],
+        Instruction 35 [],
+      ]
+      (instructions object 2),
+    expectEqual (Ok ()) (validateObject object),
+  ])
+
+test "record creation and field reads use declared ordinals" = withObject
+  "data R = R { a : Int, b : Int }\nmain = (R { a = 1, b = 2 }).b\n"
+  (object =>
+    expectEqual
+      [
+        Instruction 0 [1],
+        Instruction 0 [2],
+        Instruction 11 [0, 2],
+        Instruction 16 [1],
+        Instruction 35 [],
+      ]
+      (instructions object 0))
+
+test "record updates preserve the base with temporary frame slots" = withObject
+  "data R = R { a : Int, b : Int }\nmain = let r = R { a = 1, b = 2 } in { r | b = 3 }\n"
+  (object => expectAll [
+    expectEqual 3 (getAt 0 (object : BytecodeObject).functions).slotCount,
+    expectEqual
+      [
+        Instruction 0 [1],
+        Instruction 0 [2],
+        Instruction 11 [0, 2],
+        Instruction 2 [0],
+        Instruction 1 [0],
+        Instruction 2 [1],
+        Instruction 0 [3],
+        Instruction 2 [2],
+        Instruction 1 [1],
+        Instruction 16 [0],
+        Instruction 1 [2],
+        Instruction 11 [0, 2],
+        Instruction 35 [],
+      ]
+      (instructions object 0),
+  ])
+
+test "variant updates evaluate replacements before checking the receiver" = withObject
+  "data V = A { x : Int } | B { y : Int }\nkeep z = z\nmain = A { (B { y = 1 }) | x = keep 2 }\n"
+  (object =>
+    expectEqual
+      [
+        Instruction 0 [2],
+        Instruction 11 [1, 1],
+        Instruction 2 [0],
+        Instruction 0 [3],
+        Instruction 29 [0, 1],
+        Instruction 2 [1],
+        Instruction 1 [0],
+        Instruction 18 [0, 0],
+        Instruction 3 [],
+        Instruction 1 [1],
+        Instruction 11 [0, 1],
+        Instruction 35 [],
+      ]
+      (instructions object 1))
+
+test "unused constructor declarations do not synthesize wrapper functions" = withObject
+  "data Unused = Unused Int Int Int\nmain = 42\n"
+  (object => expectAll [
+    expectEqual 1 (length (object : BytecodeObject).functions),
+    expectEqual (Ok ()) (validateObject object),
+  ])
+
+test "lazy constructor references remain distinct from function indices beside lambda frames" = withObject
+  "data T = Box Int\nmake x = y => x\nmain = (Box 1, Box 2, make)\n"
+  (object => expectAll [
+    expectEqual
+      (BytecodeFunction 3)
+      (getAt 5 (object : BytecodeObject).references),
+    expectEqual 4 (length object.functions),
+    expectTrue (elem (Instruction 29 [5, 1]) (instructions object 2)),
+    expectEqual (Ok ()) (validateObject object),
+  ])
+
+test "a user Nil constructor does not replace the empty-list opcode" = withObject
+  "data T = Nil Int\nmain = (Nil 1, [])\n"
+  (object => expectAll [
+    expectEqual
+      (ConstructorReference 1 "Nil" 0 1)
+      (getAt 2 (object : BytecodeObject).references),
+    expectTrue (elem (Instruction 14 []) (instructions object 0)),
+    expectEqual 2 (length object.functions),
+    expectEqual (Ok ()) (validateObject object),
+  ])
+
+test "wide record updates allocate one result rather than copying per replacement" =
+  let labels = map (i => "f" ++ intToString i) [0..128]
+  let declarations = join ", " (map (++ " : Int") labels)
+  let initial = join ", " (map (++ " = 1") labels)
+  let updates = join ", " (map (++ " = 2") labels)
+  withObject
+    "data R = R { \{declarations} }\nmain = { (R { \{initial} }) | \{updates} }\n"
+    (object => expectAll [
+      expectEqual
+        2
+        (count
+          ((Instruction opcode _) => opcode == 11)
+          (instructions object 0)),
+      expectEqual
+        0
+        (count
+          ((Instruction opcode _) => opcode == 17)
+          (instructions object 0)),
+      expectEqual 129 (getAt 0 (object : BytecodeObject).functions).slotCount,
+      expectEqual (Ok ()) (validateObject object),
+    ])
+
+test "tuple parameter patterns check shape before reading fields" = withObject
+  "first (x, _) = x\nmain = first (1, 2)\n"
+  (object => expectAll [
+    expectEqual
+      [1, 2, 1, 23, 20, 1, 16, 2, 1, 2, 1, 16, 2, 1, 35, 27]
+      (map ((Instruction opcode _) => opcode) (instructions object 0)),
+    expectEqual (Ok ()) (validateObject object),
+  ])
+
+test "literal clause mismatch continues to the following clause" = withObject
+  "choose 0 = 10\nchoose x = x\nmain = choose 7\n"
+  (object => expectAll [
+    expectTrue
+      (any ((Instruction opcode _) => opcode == 22) (instructions object 0)),
+    expectEqual
+      2
+      (count ((Instruction opcode _) => opcode == 35) (instructions object 0)),
+    expectEqual
+      0
+      (count ((Instruction opcode _) => opcode == 27) (instructions object 0)),
+    expectEqual (Ok ()) (validateObject object),
+  ])
+
+test "list parameter patterns test cons and nil before decomposing" = withObject
+  "single [x] = x\nmain = single [42]\n"
+  (object => expectAll [
+    expectEqual
+      1
+      (count ((Instruction opcode _) => opcode == 24) (instructions object 0)),
+    expectEqual
+      1
+      (count ((Instruction opcode _) => opcode == 25) (instructions object 0)),
+    expectTrue (elem (Instruction 27 [0]) (instructions object 0)),
+    expectEqual (Ok ()) (validateObject object),
+  ])
+
+test "constructor parameter patterns preserve declared identity" = withObject
+  "data T = Box Int\nunbox (Box x) = x\nmain = unbox (Box 42)\n"
+  (object => expectAll [
+    expectTrue (elem (Instruction 21 [0]) (instructions object 0)),
+    expectTrue (elem (Instruction 16 [0]) (instructions object 0)),
+    expectEqual (Ok ()) (validateObject object),
+  ])
+
+test "alias parameters bind the original value alongside destructured fields" = withObject
+  "pair whole@(x, _) = (whole, x)\nmain = pair (1, 2)\n"
+  (object => expectAll [
+    expectTrue (elem (Instruction 12 [2]) (instructions object 0)),
+    expectEqual (Ok ()) (validateObject object),
+  ])
+
+test "decision trees emit nested shape tests and shared result joins" = withObject
+  "pick x = match x\n  (0, [a]) => a\n  (_, _) => 9\nmain = pick (0, [42])\n"
+  (object => expectAll [
+    expectTrue (any ((Instruction op _) => op == 23) (instructions object 0)),
+    expectTrue (any ((Instruction op _) => op == 24) (instructions object 0)),
+    expectTrue (any ((Instruction op _) => op == 25) (instructions object 0)),
+    expectEqual
+      1
+      (count ((Instruction op _) => op == 35) (instructions object 0)),
+    expectEqual (Ok ()) (validateObject object),
+  ])
+
+test "decision guards preserve nested columns for fallback" = withObject
+  "pick x = match x\n  (a, 0) if False => a\n  (a, 0) => a\n  (_, _) => 9\nmain = pick (42, 0)\n"
+  (object => expectAll [
+    expectTrue (any ((Instruction op _) => op == 20) (instructions object 0)),
+    expectEqual (Ok ()) (validateObject object),
+  ])
+
+test "or-pattern leaves reuse one arm body" = withObject
+  "pick x = match x\n  (a, 0) | (0, a) => [a, a, a]\n  (_, _) => []\nmain = pick (0, 42)\n"
+  (object => expectAll [
+    expectEqual
+      3
+      (count ((Instruction op _) => op == 13) (instructions object 0)),
+    expectEqual (Ok ()) (validateObject object),
+  ])
+
+test "refolded pattern lets retain the distinct synthetic failure opcode" = withObject
+  "pick x = let [a] = x in a\nmain = pick [42]\n"
+  (object => expectAll [
+    expectTrue (any ((Instruction op _) => op == 28) (instructions object 0)),
+    expectTrue (elem (Instruction 28 [0]) (instructions object 0)),
+    expectEqual (Ok ()) (validateObject object),
+  ])
+
+test "constructor decision tests retain the declared identity" = withObject
+  "data T = A Int | B Int\npick x = match x\n  A a => a\n  B b => b\nmain = pick (B 42)\n"
+  (object => expectAll [
+    expectTrue (elem (Instruction 21 [0]) (instructions object 0)),
+    expectTrue (elem (Instruction 21 [1]) (instructions object 0)),
+    expectEqual (Ok ()) (validateObject object),
+  ])
+
+test "pattern guards bind values before later qualifiers and the shared body" = withObject
+  "pick x = match x\n  a if [b] <- a, True => b\n  _ => 9\nmain = pick [42]\n"
+  (object => expectAll [
+    expectTrue (any ((Instruction op _) => op == 24) (instructions object 0)),
+    expectTrue (any ((Instruction op _) => op == 25) (instructions object 0)),
+    expectEqual (Ok ()) (validateObject object),
+  ])
+
+test "recursive lambda lets capture shared cells and dereference on calls" = withObject
+  "main = let rec f = x => if x then f False else 42 in f True\n"
+  (object => expectAll [
+    expectTrue (elem (Instruction 8 []) (instructions object 0)),
+    expectTrue (elem (Instruction 10 []) (instructions object 0)),
+    expectTrue (elem (Instruction 9 []) (instructions object 1)),
+    expectEqual (Ok ()) (validateObject object),
+  ])
+
+test "mutually recursive local functions share initialized cell captures" = withObject
+  "main = even True\n  where\n    even x = if x then odd False else True\n    odd x = if x then even False else False\n"
+  (object => expectAll [
+    expectEqual
+      2
+      (count ((Instruction op _) => op == 8) (instructions object 0)),
+    expectEqual
+      2
+      (count ((Instruction op _) => op == 10) (instructions object 0)),
+    expectEqual (Ok ()) (validateObject object),
+  ])
+
+test "recursive block lets retain their cells for later statements" = withObject
+  "main =\n  let rec f = x => if x then f False else 42\n  f True\n"
+  (object => expectAll [
+    expectTrue (elem (Instruction 8 []) (instructions object 0)),
+    expectTrue (elem (Instruction 10 []) (instructions object 0)),
+    expectEqual (Ok ()) (validateObject object),
+  ])
+
+test "module values have global cells and a separate initializer" = withObject
+  "value = 42\nmain = value\n"
+  (object => expectAll [
+    expectEqual (Some 2) (object : BytecodeObject).initializer,
+    expectEqual (GlobalDefinition "value") (getAt 2 object.references),
+    expectEqual [Instruction 5 [2], Instruction 35 []] (instructions object 1),
+    expectEqual
+      [
+        Instruction 29 [0, 0],
+        Instruction 6 [2],
+        Instruction 0 [1],
+        Instruction 35 [],
+      ]
+      (instructions object 2),
+    expectEqual (Ok ()) (validateObject object),
+  ])
+
+test "module initializers follow the plan rather than global reference ordering" = withObject
+  "z = 42\na = z\nmain = (a, z)\n"
+  (object => expectAll [
+    expectEqual (Some 3) (object : BytecodeObject).initializer,
+    expectEqual (GlobalDefinition "a") (getAt 3 object.references),
+    expectEqual (GlobalDefinition "z") (getAt 4 object.references),
+    expectEqual
+      [
+        Instruction 29 [0, 0],
+        Instruction 6 [4],
+        Instruction 29 [1, 0],
+        Instruction 6 [3],
+        Instruction 0 [1],
+        Instruction 35 [],
+      ]
+      (instructions object 3),
+    expectEqual (Ok ()) (validateObject object),
+  ])
+
+test "a function reading a module value uses the global cell" = withObject
+  "value = 42\nread ignored = value\nmain = read ()\n"
+  (object => expectAll [
+    expectTrue (any ((Instruction op _) => op == 5) (instructions object 1)),
+    expectEqual (Some 3) (object : BytecodeObject).initializer,
+    expectEqual (Ok ()) (validateObject object),
+  ])
+
+test "module initialization never substitutes the main value entry" = withObject
+  "main = 42\n"
+  (object => expectAll [
+    expectEqual None (object : BytecodeObject).initializer,
+    expectEqual 1 (length object.functions),
+    expectEqual [BytecodeFunction 0] object.references,
+  ])
+
+test "calls through initialized global closures load the value before applying" = withObject
+  "factory x = y => x\ncached = factory 42\nmain = cached 0\n"
+  (object => expectAll [
+    expectTrue (any ((Instruction op _) => op == 5) (instructions object 3)),
+    expectTrue
+      (any
+        ((Instruction op _) => op == 32 || op == 34)
+        (instructions object 3)),
+    expectEqual
+      0
+      (count
+        ((Instruction op _) => op == 29 || op == 33)
+        (instructions object 3)),
+    expectEqual (Ok ()) (validateObject object),
+  ])
+
+test "constructor wrappers precede the initializer without reference-index confusion" = withObject
+  "data T = Box Int\ncached = Box\nmain = cached 42\n"
+  (object => expectAll [
+    expectEqual
+      (Some (length (object : BytecodeObject).functions - 1))
+      object.initializer,
+    expectTrue (any ((Instruction op _) => op == 5) (instructions object 1)),
+    expectEqual (Ok ()) (validateObject object),
+  ])
+
+test "runtime scalar externs have closed bytecode wrappers" = withObject
+  "main = intToFloat 42\n"
+  (object => expectAll [
+    expectEqual
+      [Instruction 1 [0], Instruction 68 [], Instruction 35 []]
+      (instructions object 1),
+    expectEqual (Ok ()) (validateObject object),
+  ])
+
+test "runtime constants remain values instead of zero-argument closures" = withObject
+  "main = pi\n"
+  (object => expectAll [
+    expectEqual [Instruction 62 [], Instruction 35 []] (instructions object 0),
+    expectEqual 1 (length (object : BytecodeObject).functions),
+    expectEqual (Ok ()) (validateObject object),
+  ])
+
+test "unit-argument runtime functions retain their callable ABI" = withObject
+  "main = args ()\n"
+  (object => expectAll [
+    expectTrue
+      (elem (RuntimeExtern "args") (object : BytecodeObject).references),
+    expectEqual 1 (getAt 1 object.functions).argumentCount,
+    expectEqual
+      [Instruction 1 [0], Instruction 36 [1, 1, 0], Instruction 35 []]
+      (instructions object 1),
+    expectEqual (Ok ()) (validateObject object),
+  ])
+
+test "checked inline externs carry an honest synthetic source site" = withObject
+  "main = floatToInt 1.5\n"
+  (object => expectAll [
+    expectEqual
+      [Instruction 1 [0], Instruction 69 [0], Instruction 35 []]
+      (instructions object 1),
+    expectEqual (Ok ()) (validateObject object),
+  ])
+
+test "runtime externs can be captured and partially applied" = withObject
+  "apply f = x => f x\nmain = (apply intToFloat, bitAnd 7)\n"
+  (object => expectAll [
+    expectTrue (length (object : BytecodeObject).functions >= 5),
+    expectEqual (Ok ()) (validateObject object),
+  ])
+
+test "boolean clause guards branch to the next clause on failure" = withObject
+  "choose x\n  | x = 1\nchoose x = 2\nmain = choose False\n"
+  (object => expectAll [
+    expectEqual
+      [
+        Instruction 1 [0],
+        Instruction 2 [1],
+        Instruction 1 [1],
+        Instruction 20 [30],
+        Instruction 0 [0],
+        Instruction 19 [35],
+        Instruction 19 [36],
+        Instruction 35 [],
+        Instruction 1 [0],
+        Instruction 2 [2],
+        Instruction 0 [1],
+        Instruction 35 [],
+      ]
+      (instructions object 0),
+    expectEqual (Ok ()) (validateObject object),
+  ])
+
+test "a failed last clause guard traps as nonexhaustive" = withObject
+  "choose x\n  | x = 1\nmain = choose False\n"
+  (object => expectAll [
+    expectTrue (elem (Instruction 27 [0]) (instructions object 0)),
+    expectEqual (Ok ()) (validateObject object),
+  ])
+
+test "refutable clause guards preserve their next-clause continuation" = withObject
+  "choose x\n  | [v] <- x = v\nchoose _ = 9\nmain = choose []\n"
+  (object => expectAll [
+    expectTrue (any ((Instruction op _) => op == 24) (instructions object 0)),
+    expectEqual
+      0
+      (count ((Instruction op _) => op == 59) (instructions object 0)),
+    expectEqual
+      2
+      (count ((Instruction op _) => op == 35) (instructions object 0)),
+    expectEqual (Ok ()) (validateObject object),
+  ])
+
+test "ordinary match failures remain traps inside guarded clauses" = withObject
+  "choose x\n  | x = match []\n    [v] => v\nchoose _ = 9\nmain = choose True\n"
+  (object => expectAll [
+    expectTrue (any ((Instruction op _) => op == 27) (instructions object 0)),
+    expectEqual
+      2
+      (count ((Instruction op _) => op == 35) (instructions object 0)),
+    expectEqual (Ok ()) (validateObject object),
+  ])
+
+test "local lambdas own their nonexhaustive continuation" = withObject
+  "choose x\n  | x = y => if y then 1 else __fallthrough__ ()\nchoose _ = y => 2\nmain = choose True False\n"
+  (object => expectAll [
+    expectTrue (elem (Instruction 27 [0]) (instructions object 1)),
+    expectEqual (Ok ()) (validateObject object),
+  ])
+
+test "clause fallthrough discards pending direct-call arguments" = withObject
+  "pair a b = (a, b)\nchoose x\n  | x = pair 1 (__fallthrough__ ())\nchoose x = (2, 3)\nmain = choose True\n"
+  (object => expectAll [
+    expectTrue (elem (Instruction 3 []) (instructions object 1)),
+    expectEqual (Ok ()) (validateObject object),
+  ])
+
+test "clause fallthrough discards the dynamic head and preceding arguments" = withObject
+  "choose k x\n  | x = k 1 (__fallthrough__ ())\nchoose k x = 42\nmain = choose (a b => a) True\n"
+  (object => expectAll [
+    expectEqual
+      2
+      (count ((Instruction op _) => op == 3) (instructions object 0)),
+    expectEqual (Ok ()) (validateObject object),
+  ])
+
+test "clause fallthrough discards the pending recursive cell" = withObject
+  "choose x\n  | x =\n    let rec value = __fallthrough__ ()\n    value\nchoose x = 42\nmain = choose True\n"
+  (object => expectAll [
+    expectTrue (elem (Instruction 8 []) (instructions object 0)),
+    expectEqual
+      1
+      (count ((Instruction op _) => op == 3) (instructions object 0)),
+    expectEqual (Ok ()) (validateObject object),
+  ])
+
+test "a user function named like the guard marker remains an ordinary call" = withObject
+  "__fallthrough__ x = 42\nmain = __fallthrough__ ()\n"
+  (object => expectAll [
+    expectTrue (elem (Instruction 29 [0, 1]) (instructions object 1)),
+    expectEqual
+      0
+      (count ((Instruction op _) => op == 27) (instructions object 1)),
+    expectEqual (Ok ()) (validateObject object),
+  ])
+
+test "a group value initializer cannot fall through its enclosing clause" = withObject
+  "choose x\n  | x = value\n    where\n      value = __fallthrough__ ()\nchoose x = 42\nmain = choose True\n"
+  (object => expectAll [
+    expectTrue (elem (Instruction 27 [0]) (instructions object 0)),
+    expectEqual (Ok ()) (validateObject object),
+  ])
+
+test "range patterns emit ordered lower and upper comparisons" = withObject
+  "classify x = match x\n  1..=9 => 1\n  _ => 0\nmain = classify 5\n"
+  (object => expectAll [
+    expectEqual 2 (count (== Instruction 50 [0]) (instructions object 0)),
+    expectEqual (Ok ()) (validateObject object),
+  ])
+
+test "exclusive negative ranges use a strict upper comparison" = withObject
+  "classify x = match x\n  -9..-1 => 1\n  _ => 0\nmain = classify -1\n"
+  (object => expectAll [
+    expectEqual 1 (count (== Instruction 50 [0]) (instructions object 0)),
+    expectEqual 1 (count (== Instruction 49 [0]) (instructions object 0)),
+    expectEqual (Ok ()) (validateObject object),
+  ])
+
+test "character ranges retain scalar comparison kind" = withObject
+  "classify x = match x\n  'α'..='ω' => 1\n  _ => 0\nmain = classify 'β'\n"
+  (object => expectAll [
+    expectEqual 2 (count (== Instruction 50 [8]) (instructions object 0)),
+    expectEqual (Ok ()) (validateObject object),
+  ])
+
+test "byte ranges preserve their erased integer bounds" = withObject
+  "classify x = match x\n  b'a'..=b'z' => 1\n  _ => 0\nmain = classify b'b'\n"
+  (object => expectAll [
+    expectEqual 2 (count (== Instruction 50 [0]) (instructions object 0)),
+    expectTrue
+      (elem (NumberConstant IntBits 97) (object : BytecodeObject).constants),
+    expectTrue (elem (NumberConstant IntBits 122) object.constants),
+    expectEqual (Ok ()) (validateObject object),
+  ])
+
+test "range patterns compose with aliases alternatives and pattern guards" = withObject
+  "classify x = match x\n  (n@(1..=3), _) | (_, n@(4..=6)) if [v] <- [n] => v\n  _ => 0\nmain = classify (2, 0)\n"
+  (object => expectAll [
+    expectEqual 4 (count (== Instruction 50 [0]) (instructions object 0)),
+    expectEqual (Ok ()) (validateObject object),
+  ])
+
+ordered : CExpr -> CExpr
+ordered (CDecision value arms _) = CMatch value arms
+ordered value = value
+
+test "ordered matches share bodies and evaluate the subject once" =
+  match (compileWith
+    (rewriteProgram ordered)
+    "subject x = x\nclassify x = match subject x\n  (n@(1..=3), _) | (_, n@(4..=6)) if False => n\n  _ => 0\nmain = classify (2, 0)\n")
+    Err fault => fail (display fault)
+    Ok object => expectAll [
+      expectEqual 1 (count (== Instruction 29 [0, 1]) (instructions object 1)),
+      expectEqual 4 (count (== Instruction 50 [0]) (instructions object 1)),
+      expectEqual (Ok ()) (validateObject object),
+    ]
+
+test "reference reads use the same cell operation for bang and value" = withObject
+  "main = let r = Ref 1 in (!r, r.value)\n"
+  (object => expectAll [
+    expectEqual 2 (count (== Instruction 9 []) (instructions object 0)),
+    expectEqual (Ok ()) (validateObject object),
+  ])
+
+test "range expressions emit validated loops for lists and arrays" = withObject
+  "main = ([1..=3], [|1..3|])\n"
+  (object => expectAll [expectEqual (Ok ()) (validateObject object)])
+
+test "range bounds are evaluated once in source order" = withObject
+  "lower u = 1\nupper u = 3\nmain = ([lower ()..upper ()], [|lower ()..=upper ()|])\n"
+  (object => expectAll [
+    expectEqual 2 (count (== Instruction 29 [0, 1]) (instructions object 2)),
+    expectEqual 2 (count (== Instruction 29 [1, 1]) (instructions object 2)),
+    expectEqual (Ok ()) (validateObject object),
+  ])
+
+test "range loops accept reversed empty and endpoint ranges" = withObject
+  "main = ([3..1], [1..1], [intMinBound..intMinBound], [intMaxBound..=intMaxBound], [|3..1|], [|intMaxBound..=intMaxBound|])\n"
+  (object => expectAll [
+    expectEqual (Ok ()) (validateObject object),
+    expectTrue (elem (Instruction 64 []) (instructions object 0)),
+    expectTrue (elem (Instruction 65 []) (instructions object 0)),
+  ])
+
+test "array ranges select catalog helpers independently of user bindings" = withObject
+  "arrayMake x y = 9\narraySetUnsafe x y z = 8\nmain = ([|1..=3|], arrayMake, arraySetUnsafe)\n"
+  (object => expectAll [
+    expectTrue
+      (elem (RuntimeExtern "arrayMake") (object : BytecodeObject).references),
+    expectTrue (elem (Instruction 75 []) (instructions object 2)),
+    expectEqual (Ok ()) (validateObject object),
+  ])
+
+test "array range storage arithmetic is checked before allocation" = withObject
+  "main = [|0..=1152921504606846975|]\n"
+  (object => expectAll [
+    expectEqual 1 (count (== Instruction 42 [0, 0]) (instructions object 0)),
+    expectTrue
+      (elem (NumberConstant IntBits 8) (object : BytecodeObject).constants),
+    expectEqual (Ok ()) (validateObject object),
+  ])
+
+test "runtime option constructors share their symbolic identity with patterns" = withObject
+  "unwrap value = match value\n  Some x => x\n  None => 0\nmain = unwrap (Some 42)\n"
+  (object => expectAll [
+    expectTrue
+      (elem
+        (TypeReference "core" "Option")
+        (object : BytecodeObject).references),
+    expectEqual (Ok ()) (validateObject object),
+  ])
+
+test "runtime result constructors are first-class and ordering values are nullary" = withObject
+  "main = (Ok, Err, Lt, Eq, Gt)\n"
+  (object => expectAll [
+    expectTrue
+      (elem
+        (TypeReference "core" "Result")
+        (object : BytecodeObject).references),
+    expectTrue (elem (TypeReference "core" "Ordering") object.references),
+    expectEqual 3 (length object.functions),
+    expectEqual (Ok ()) (validateObject object),
+  ])
+
+test "first-class Cons preserves the list representation and supports partial application" = withObject
+  "main = (Cons, Cons 1, Cons 1 [])\n"
+  (object => expectAll [
+    expectEqual
+      [
+        Instruction 1 [0],
+        Instruction 1 [1],
+        Instruction 13 [],
+        Instruction 35 [],
+      ]
+      (instructions object 1),
+    expectTrue (elem (Instruction 32 [1]) (instructions object 0)),
+    expectEqual
+      [BytecodeFunction 0, BytecodeFunction 1]
+      (object : BytecodeObject).references,
+    expectEqual (Ok ()) (validateObject object),
+  ])
+
+test "conflicting reserved option owners are rejected before emission" =
+  expectErrContains
+    "runtime owner disagrees"
+    (map (_ => ()) (compile "data Doc = Some Int | None\nmain = Some 42\n"))
+
+test "declared Cons and Nil remain constructors rather than builtin list values" = withObject
+  "data Chain = Nil | Cons Int Chain\nmain = Cons 1 Nil\n"
+  (object => expectAll [
+    expectTrue
+      (elem
+        (TypeReference "sample" "Chain")
+        (object : BytecodeObject).references),
+    expectTrue
+      (any ((Instruction opcode _) => opcode == 11) (instructions object 1)),
+    expectEqual 0 (count (== Instruction 13 []) (instructions object 1)),
+    expectEqual (Ok ()) (validateObject object),
+  ])

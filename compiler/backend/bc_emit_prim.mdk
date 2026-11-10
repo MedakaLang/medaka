@@ -1,0 +1,112 @@
+import backend.bc_isa.{valueKinds, opcodeNamed, representationAllowed}
+import backend.bc_emit_state.{EmitFault(..)}
+import frontend.ast.{Lit(..)}
+import ir.core_ir.{CExpr(..)}
+import list.{findIndex}
+import string.{toUpper}
+
+literalHead : CExpr -> Option String
+literalHead (CLit (LInt _)) = Some "Int"
+literalHead (CLit (LFloat _)) = Some "Float"
+literalHead (CLit (LU64 _ _)) = Some "U64"
+literalHead (CLit (LI64 _ _)) = Some "I64"
+literalHead (CLit (LByte _)) = Some "U8"
+literalHead (CLit (LString _)) = Some "String"
+literalHead (CLit (LChar _)) = Some "Char"
+literalHead (CLit (LBool _)) = Some "Bool"
+literalHead (CLit LUnit) = Some "Unit"
+literalHead _ = None
+
+kindOf : String -> Result EmitFault Int
+kindOf tag =
+  let key = toUpper tag
+  match findIndex (== key) valueKinds
+    Some kind => Ok kind
+    None =>
+      Err (EmitFault "primitive" ("unknown scalar representation: " ++ tag))
+
+literalCompatible : String -> CExpr -> Bool
+literalCompatible tag value = match literalHead value
+  None => True
+  Some head =>
+    head == tag
+      || head == "Int"
+        && (tag == "U8" || tag == "U16" || tag == "U32" || tag == "I32")
+
+binaryName : String -> Option String
+binaryName "+" = Some "ADD"
+binaryName "-" = Some "SUB"
+binaryName "*" = Some "MUL"
+binaryName "/" = Some "DIV"
+binaryName "%" = Some "REM"
+binaryName "==" = Some "EQ"
+binaryName "/=" = Some "NE"
+binaryName "<" = Some "LT"
+binaryName "<=" = Some "LE"
+binaryName ">" = Some "GT"
+binaryName ">=" = Some "GE"
+binaryName "++" = Some "APPEND"
+binaryName _ = None
+
+-- Empty Core tags carry no representation evidence. Only identical literal
+-- heads can supply that evidence here; local and call-result types need facts.
+export
+binaryPrimitive : String ->
+  String ->
+  CExpr ->
+  CExpr ->
+  Result EmitFault (Int, Int, Bool)
+binaryPrimitive op tag left right = do
+  head <- if tag /= "" then
+    Ok tag
+  else match (literalHead left, literalHead right)
+    (Some l, Some r) if l == r => Ok l
+    _ =>
+      Err
+        (EmitFault
+          "primitive"
+          "binary operation has no scalar representation evidence")
+  kind <- kindOf head
+  if literalCompatible head left && literalCompatible head right then
+    Ok ()
+  else
+    Err
+      (EmitFault "primitive" "scalar tag conflicts with literal representation")
+  name <- match binaryName op
+    Some name => Ok name
+    None => Err (EmitFault "primitive" ("unsupported binary operator: " ++ op))
+  scalarInstruction name kind
+
+scalarInstruction : String -> Int -> Result EmitFault (Int, Int, Bool)
+scalarInstruction name kind =
+  let checked =
+    kind == 0
+        && (name == "ADD" || name == "SUB" || name == "MUL" || name == "NEGATE")
+      || kind /= 1 && (name == "DIV" || name == "REM")
+  let instructionName = name ++ (if checked then "_CHECKED" else "")
+  match opcodeNamed instructionName
+    Some row if representationAllowed instructionName kind =>
+      Ok (row.ordinal, kind, checked)
+    _ =>
+      Err
+        (EmitFault
+          "primitive"
+          ("unsupported scalar operation: " ++ instructionName))
+
+export
+unaryPrimitive : String -> CExpr -> Result EmitFault (Int, List Int)
+unaryPrimitive op value = match literalHead value
+  Some head => do
+    kind <- kindOf head
+    if op == "not" && head == "Bool" then
+      Ok (55, [])
+    else if op == "-" then do
+      (opcode, kind, checked) <- scalarInstruction "NEGATE" kind
+      Ok (opcode, if checked then [kind, 0] else [kind])
+    else
+      Err (EmitFault "primitive" ("unsupported unary operator: " ++ op))
+  None =>
+    Err
+      (EmitFault
+        "primitive"
+        "unary operation has no scalar representation evidence")

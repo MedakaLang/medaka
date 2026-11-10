@@ -1,0 +1,101 @@
+import backend.bc_emit_extern.{reserveRuntimeExterns, inlineShape, wrapperCode}
+import backend.bc_emit_state.{newState, EmitState}
+import backend.bc_extern.{VmLowering(..)}
+import backend.bc_asm.{AsmItem(..)}
+import backend.bc_object.{FunctionCode}
+import backend.bc_isa.{Instruction(..), decodeInstructions}
+import backend.extern_requirements.{planExterns}
+import backend.emit_target.{Backend(..)}
+import backend.extern_catalog.{RuntimeExternDomain(..)}
+import frontend.parser.{parse}
+import frontend.desugar.{desugar}
+import types.annotate.{annotateProgram}
+import types.program_facts.{emptyFacts}
+import ir.core_ir_lower.{lowerProgramEmitWith}
+import ir.extern_types.{ExternDeclFact}
+import map as M
+import test.{Expectation, expectAll, expectEqual, expectErrContains, fail}
+
+withRuntime : String -> (EmitState -> Expectation) -> Expectation
+withRuntime key check =
+  let cp =
+    lowerProgramEmitWith
+      emptyFacts
+      (annotateProgram (desugar (parse ("main = " ++ key))))
+  let state = newState ()
+  match (reserveRuntimeExterns
+    state
+    (planExterns VmBackend PreludeFreeRuntime cp))
+    Err fault => fail (display fault)
+    Ok () => check state
+
+test "file runtime wrappers retain trailing grant slots" = withRuntime
+  "readFile"
+  (state => match M.values !(state : EmitState).functions
+    [code] => expectAll [
+      expectEqual 2 (code : FunctionCode).argumentCount,
+      expectEqual
+        (Ok [
+          Instruction 1 [0],
+          Instruction 1 [1],
+          Instruction 36 [0, 2, 0],
+          Instruction 35 [],
+        ])
+        (decodeInstructions (code : FunctionCode).code),
+    ]
+    _ => fail "expected one readFile wrapper")
+
+test "rename wrappers retain both ordered grant arguments" = withRuntime
+  "rename"
+  (state => match M.values !(state : EmitState).functions
+    [code] => expectAll [
+      expectEqual 4 (code : FunctionCode).argumentCount,
+      expectEqual
+        (Ok [
+          Instruction 1 [0],
+          Instruction 1 [1],
+          Instruction 1 [2],
+          Instruction 1 [3],
+          Instruction 36 [0, 4, 0],
+          Instruction 35 [],
+        ])
+        (decodeInstructions (code : FunctionCode).code),
+    ]
+    _ => fail "expected one rename wrapper")
+
+test "runtime aliases share one wrapper but retain both bindings" =
+  let cp =
+    lowerProgramEmitWith
+      emptyFacts
+      (annotateProgram (desugar (parse "main = args")))
+  let requirements = planExterns VmBackend PreludeFreeRuntime cp
+  match requirements.rows
+    [row] =>
+      let fact : ExternDeclFact = row.declaration
+      let alias = { row | declaration = { fact | symbol = "other_args" } }
+      let state = newState ()
+      let result =
+        reserveRuntimeExterns state { requirements | rows = [row, alias] }
+      expectAll [
+        expectEqual (Ok ()) result,
+        expectEqual 1 (M.size !(state : EmitState).functions),
+        expectEqual 2 (M.size !state.globals),
+        expectEqual
+          (M.get row.declaration.symbol !state.globals)
+          (M.get "other_args" !state.globals),
+      ]
+    _ => fail "expected one args requirement"
+
+test "inline opcode selection rejects wrong keys and arities" = expectAll [
+  expectErrContains "disagrees" (map (_ => ()) (inlineShape "intToFloat" 68 2)),
+  expectErrContains "disagrees" (map (_ => ()) (inlineShape "floatToInt" 68 1)),
+  expectErrContains
+    "disagrees"
+    (map (_ => ()) (inlineShape "__fallthrough__" 59 0)),
+  expectErrContains "missing" (map (_ => ()) (inlineShape "missing" 999 1)),
+]
+
+test "canonical fallthrough wrappers terminate without loading the unit slot" =
+  expectEqual
+    (Ok [Emit 59 []])
+    (wrapperCode (newState ()) "__fallthrough__" 1 (VmOpcode 59))

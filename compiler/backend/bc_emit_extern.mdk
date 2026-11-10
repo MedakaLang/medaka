@@ -1,0 +1,122 @@
+import backend.bc_emit_state.{EmitState, EmitFault(..), reference}
+import backend.bc_extern.{VmLowering(..), vmExtern}
+import backend.bc_isa.{
+  OpcodeRow, OperandKind(..), StackUse(..), Flow(..), opcodeAt
+}
+import backend.bc_object.{Reference(..), FunctionCode(..)}
+import backend.bc_asm.{AsmItem(..), AsmOperand(..), assemble}
+import backend.extern_requirements.{
+  ExternRequirements, ExternRequirement, RequirementBinding(..)
+}
+import map as M
+
+export
+inlineShape : String -> Int -> Int -> Result EmitFault (OpcodeRow, List Int)
+inlineShape key opcode arity = match opcodeAt opcode
+  None => Err (EmitFault key "runtime inline opcode is missing")
+  Some row =>
+    let operands = match row.operands
+      [] => Some []
+      [Site] => Some [0]
+      _ => None
+    let compatible = match (row.consumes, row.produces, row.flow)
+      (Fixed count, 1, Next) => count == arity
+      (Fixed 0, 0, Trap) => key == "__fallthrough__" && arity == 1
+      _ => False
+    match operands
+      Some values if row.inlineExtern == Some key && compatible =>
+        Ok (row, values)
+      _ => Err (EmitFault key "runtime inline opcode disagrees with its ABI")
+
+argumentLoads : Int -> List AsmItem
+argumentLoads arity = map (slot => Emit 1 [Immediate slot]) [0..arity]
+
+wrapperCode : EmitState ->
+  String ->
+  Int ->
+  VmLowering ->
+  Result EmitFault (List AsmItem)
+wrapperCode _ key arity (VmOpcode opcode) = do
+  (row, operands) <- inlineShape key opcode arity
+  if row.flow == Trap then
+    Ok [Emit opcode (map Immediate operands)]
+  else
+    Ok
+      (argumentLoads arity
+        ++ [Emit opcode (map Immediate operands), Emit 35 []])
+wrapperCode state key arity (VmCSymbol _) =
+  let index = reference state (RuntimeExtern key)
+  Ok
+    (argumentLoads arity
+      ++ [
+        Emit 36 [Immediate index, Immediate arity, Immediate 0],
+        Emit 35 [],
+      ])
+wrapperCode _ key _ (VmUnavailable reason) = Err (EmitFault key reason)
+
+makeWrapper : EmitState -> String -> Int -> VmLowering -> Result EmitFault Int
+makeWrapper state key arity lowering = do
+  code <- wrapperCode state key arity lowering
+  assembled <- match assemble code []
+    Ok result => Ok result
+    Err fault => Err (EmitFault key (display fault))
+  let index = !state.nextFunction
+  let _ = state.nextFunction := index + 1
+  let _ =
+    state.functions :=
+      M.set
+        index
+        (FunctionCode ("<runtime:" ++ key ++ ">") arity arity 0 assembled.code)
+        !state.functions
+  Ok (reference state (BytecodeFunction index))
+
+reserveConstant : EmitState ->
+  String ->
+  String ->
+  VmLowering ->
+  Result EmitFault Unit
+reserveConstant state symbol key (VmOpcode opcode) = do
+  (row, operands) <- inlineShape key opcode 0
+  if row.flow /= Next then
+    Err (EmitFault key "runtime value is not a value-producing opcode")
+  else
+    Ok
+      (state.runtimeConstants :=
+        M.set symbol (opcode, operands) !state.runtimeConstants)
+reserveConstant _ _ key _ =
+  Err (EmitFault key "runtime constant has no inline value opcode")
+
+-- Wrappers accept the lowered Core arity, including trailing file grants.
+-- Runtime constants remain values; function references use their own indices.
+export
+reserveRuntimeExterns : EmitState -> ExternRequirements -> Result EmitFault Unit
+reserveRuntimeExterns state requirements = go empty requirements.rows
+  where
+    go _ [] = Ok ()
+    go cache (requirement :: rest) =
+      let symbol = (requirement : ExternRequirement).declaration.symbol
+      if M.has symbol !state.globals
+        || M.has symbol !state.runtimeConstants then
+        Err
+          (EmitFault symbol "runtime extern conflicts with an existing binding")
+      else match (
+        requirement.selectedBinding,
+        requirement.declaration.callableShape,
+      )
+        (RuntimeRequirement key, Some shape) => do
+          lowering <- match vmExtern key
+            Ok lowering => Ok lowering
+            Err fault => Err (EmitFault symbol (display fault))
+          let arity = shape.loweredCoreArity
+          if arity == 0 then do
+            reserveConstant state symbol key lowering
+            go cache rest
+          else do
+            index <- match M.get key cache
+              Some (index, previous) if previous == arity => Ok index
+              Some _ => Err (EmitFault key "runtime aliases disagree on arity")
+              None => makeWrapper state key arity lowering
+            let _ = state.globals := M.set symbol (index, arity) !state.globals
+            go (M.set key (index, arity) cache) rest
+        _ =>
+          Err (EmitFault symbol "runtime extern has no supported ABI selection")

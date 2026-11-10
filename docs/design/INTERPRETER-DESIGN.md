@@ -217,8 +217,11 @@ This validates structure and stack heights, not value-flow types or the existenc
 of external symbols; resolving imported identities remains the linker's job.
 
 `backend.bc_emit.emitObject` emits the initial single-module function subset:
-literals, lexical reads, nonrecursive variable/wildcard lets, conditionals,
-tuples/lists/arrays, nested closures and direct/dynamic applications. Each
+literals, lexical reads, pattern lets, recursive variable lets and local groups, conditionals,
+tuples/lists/arrays, nested closures, direct/dynamic applications, sequential
+blocks, scalar primitives with known representations, local data constructors
+and record operations, parameter patterns, multiple function clauses and Core
+decision trees for body-level matches. Each
 top-level frame tree has its own identity scope; argument-prefix slots are copied
 to the frame's lexical binder slots, and capture construction preserves the
 frame planner's raw captured values. Literal pools retain numeric representation
@@ -226,12 +229,98 @@ and exact float bits. The emitter accepts a `VmBackend` plan and an explicit
 manifest requirement, runs the shared Core/Plan gateway, and validates the final
 BCO before returning it. No partial object escapes an unsupported construct.
 
-The current subset has no module initialization or imported symbols. It accepts
-ordinary functions and the nullary `main` value entry, with `initializer = None`;
-other nullary globals, cross-module owners, implementation dictionaries, pattern
-matching, primitives, record operations, ranges and blocks are refused. A source
-`main` is not substituted for the module initializer. `VmBackend` is an internal
-lowering target, with no CLI target profile or execution route yet.
+The current subset emits one module without imported symbols. Ordinary functions
+and nullary values have closed bytecode bodies. Non-main values additionally have
+global-cell references; reads load the cells, including when the stored value is
+a closure. A separate, closed nullary initializer calls each value body and fills
+its cell in the global initialization plan's order. It returns Unit and never
+executes or substitutes the source `main`. Value-free modules have no initializer.
+Missing, duplicate or foreign-module initialization rows are refused.
+
+Cross-module owners, implementation dictionaries, residual record patterns,
+primitives without representation evidence
+remain unsupported. `VmBackend` is an internal lowering target, with no CLI target
+profile or execution route yet.
+
+Runtime extern emission consumes the validated requirement rows. The six nullary
+runtime constants emit value opcodes; callable externs use shared closed wrappers.
+Inline wrappers use ISA metadata for stack consumption and operands. C-backed
+wrappers name the runtime catalog key in `EXTERN_CALL`, retaining every lowered
+Core argument, including trailing file grants. Site-bearing instructions use the
+synthetic site because Core applications have no location. Fallthrough wrappers
+trap with an empty operand stack after the caller evaluates the Unit argument.
+Foreign bindings and unavailable runtime entries remain explicit refusals.
+
+Constructor references use the Plan's owner, ordinal and arity facts, together
+with the declaration's constructor origin. Local module origins must agree with
+the owner prefix; single-program origins use the caller's explicit module name.
+Missing or foreign origins are refused. Type and constructor references follow
+the initial function-reference prefix. First-class constructors create a shared
+bytecode wrapper on demand; unused declarations add no wrapper code. Runtime Option, Result and Ordering constructors reserve symbolic `core` type
+and constructor references on demand, shared by allocation and pattern tests.
+The linker must resolve these canonical identities to the reserved runtime tags.
+Declared constructor ownership takes precedence over a runtime-name fallback.
+Bool remains immediate; first-class `Cons` uses a closed wrapper around `CONS`,
+and `Nil` uses `NIL`. Tuple expressions keep their dedicated representation.
+
+Pattern emission saves each input in a frame slot and checks its shape before
+reading fields. Tuple, list, literal, constructor, alias and alternative patterns
+share the frame planner's binder slots. Failed parameter patterns continue at
+the next clause; exhausted clauses trap with `MATCH_FAIL`, and refuted lets use
+`LET_REFUTED`. These traps currently carry the synthetic source site. Recursive
+non-variable patterns and unstamped record patterns remain unsupported.
+Range patterns compare the saved value against an inclusive lower bound and an
+inclusive or exclusive upper bound. Int and Char bounds retain their scalar
+comparison kind; byte bounds arrive already erased to Int by Core lowering.
+No bound arithmetic is needed, including for reversed ranges or extreme values.
+
+Guarded function clauses carry an immutable next-clause target through the Core
+guard-chain forms. The compiler's bare fallthrough marker branches there; the last
+clause ends in `MATCH_FAIL`. The expression context tracks pending operands so
+a fallthrough inside a call argument or recursive initializer discards them before
+entering the next clause. Ordinary decision-tree misses remain traps. Nested
+functions and group value initializers have independent continuation scopes, so
+a local failure cannot resume an enclosing function's clause chain.
+
+Range expressions evaluate their bounds once in source order. Lists build backward
+and stop before decrementing the lower endpoint; exclusive empty ranges branch
+before adjusting the upper bound. Arrays use checked length arithmetic and fill
+one allocation through catalog-validated `arrayMake`/`arraySetUnsafe` operations.
+The storage size `(length + 1) * 8` must fit a tagged Int before allocation, so
+this bytecode lowering rejects lengths above `2^59 - 2` without calling C.
+Reference reads consume the shared Core form for `!r` and `r.value` with `CELL_GET`.
+
+Recursive local bindings allocate every shared cell before running an initializer.
+`CELL_NEW` creates a cell holding Unit (native tagged word `1`); `CELL_SET`
+consumes a cell followed by its new value and produces no value. Group members
+are installed in Core order, with nullary single-clause values evaluated eagerly.
+Closures capture the cells themselves, and reads dereference their current contents.
+
+Ordered `CMatch` arms use a linear guard chain through the same arm emitter;
+the subject is saved once and alternative arms retain their shared body labels.
+
+Decision-tree emission follows Core's column order: a successful head test
+prepends the extracted fields, a default drops the focus column, and guard
+failure resumes with the same columns. Each arm body is emitted once and
+shared by its alternative leaves. Pattern guards use the planned guard slots.
+Decision failures preserve `NoArm` versus `LetRefuted` and their source sites.
+
+Record operations consume stamped field ordinals. Functional updates save the
+base and replacement values in temporary frame slots, then construct one new
+record, loading unchanged fields from the saved base. This avoids copying the
+record once per replacement.
+Variant updates check the constructor only after replacement evaluation, so a
+wrong variant does not suppress replacement effects. Ref reads remain separate
+and unsupported; they are never interpreted as ordinary record fields.
+
+Primitive lowering uses explicit scalar tags or matching literal heads; an empty
+tag never defaults to Int. Int arithmetic checks overflow and zero divisors;
+fixed-width arithmetic wraps, with checked division/remainder; Float operations
+retain IEEE behavior. Checked binary instructions carry interned source sites.
+Unary Core nodes have no location, so their checked operations use the synthetic
+site. String append is supported; list append is refused. Sequential blocks drop
+intermediate expressions, preserve lexical shadowing, and return Unit after a
+final binding. Recursive block lets and refutable patterns remain unsupported.
 
 Stack operands are evaluated and pushed left to right. Rows record consumption
 and production separately. `Counted i base` consumes the count in operand `i`
@@ -402,6 +491,14 @@ Planned files are named without extensions; they do not exist yet.
 | `backend/bc_isa` | backend, leaf | the instruction set as data: opcode rows (name, ordinal, operand shape, stack effect); renders the generated C opcode header | `support/` | OCaml `bytecomp/instruct.ml` + generated `instruct.h`; GHC `GHC.ByteCode.Instr` | ordinals unique, encoding round-trips, header text equals the checked-in file |
 | `backend/bc_frames` | backend | resolves the final Core tree into local/capture/global reads, frame slots and flat closure captures | `ir/core_ir`, `ir/core_walk`, stdlib collections | GHC `StgToByteCode`'s `BCEnv`; OCaml `bytegen` stack discipline | nested lets, shadowing, transitive captures, recursive cells, guards and shared or-pattern bodies |
 | `backend/bc_emit` | backend | Core IR + Plan to instructions: expressions, calls by `CallMode`, decision trees, prims, extern references | `bc_isa`, `bc_frames`, `bc_object`, `ir/`, `emit_plan`, `extern_catalog` | GHC `GHC.StgToByteCode`; OCaml `bytegen.ml` | per-construct emission goldens; every `CExpr` arm covered (`[T-GLOBAL-TABLE]`) |
+| `backend/bc_emit_data` | backend | local type/constructor references and callable constructor wrappers | `bc_emit_state`, `bc_object`, `bc_asm`, constructor and symbol-origin facts | ordinary bytecode closure entries | origin consistency, constructor identity, wrapper sharing, update effect order |
+| `backend/bc_emit_pattern` | backend | pattern tests, binder stores and alternative branches | `bc_emit_state`, frame slots and pattern identities | no execution dependency | shape-before-field reads, alternative binders, clause fallthrough |
+| `backend/bc_emit_match` | backend | Core decision columns, guards and shared arm bodies | `bc_emit_pattern`, frame slots, Core trees | callback to framed expression emission | nested fallback columns, alternative body sharing, failure sites |
+| `backend/bc_emit_range` | backend | list and array range construction loops | `bc_emit_state`, extern catalog/ABI | no execution dependency | empty and reversed ranges, endpoint arithmetic, single bound evaluation |
+| `backend/bc_emit_bindings` | backend | recursive cell allocation and local group installation | frame slots, Core binding order, emitter state | callbacks to value and closure emission | all cells before initialization, eager order, shared captures |
+| `backend/bc_emit_globals` | backend | local global cells and the module initializer | `global_plan`, emitter state, BCO assembly | closed initializer body | planned order, value reads, dynamic global closures, main separation |
+| `backend/bc_emit_extern` | backend | runtime constant values and closed extern wrappers | validated requirements, `bc_extern`, ISA and emitter state | runtime catalog identities for typed VM adapters | lowered grant arities, constants vs Unit calls, trap stack shape, aliases |
+| `backend/bc_emit_prim` | backend | scalar representation evidence and primitive instruction selection | `bc_isa`, `bc_emit_state`, `ir/core_ir`, `frontend/ast` | typed scalar instruction selection | checked/wrapping/Float distinctions; unknown representations rejected |
 | `backend/bc_emit_state` | backend | scoped function indices, literal interning and per-function instruction buffers | `bc_frames`, `bc_object`, `bc_asm`, `frontend/ast` | constant pools and closure-conversion environments | cross-function frame identities, capture forwarding, exact literal representations |
 | `backend/bc_object` | backend, leaf | the BCO: constant pool, code, reference table; encode and decode | `support/` | GHC `GHC.ByteCode.Asm`/`Types`; OCaml `emitcode.ml` | round-trip, malformed input refused with a located fault |
 | `backend/bc_asm` | backend | resolves function-local labels and switch destinations to encoded byte offsets | `bc_isa`, `bc_object` | GHC `GHC.ByteCode.Asm`; OCaml `emitcode.ml` | forward/backward branches, switch relocation, malformed labels and operand kinds |
