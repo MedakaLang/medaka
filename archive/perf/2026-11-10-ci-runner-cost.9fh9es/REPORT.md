@@ -245,7 +245,34 @@ Local checks exercised producer, consumer, and standalone shell paths with a
 mock package manager, including a cache path containing spaces; these check
 command wiring, not real package installation. CI guard and coverage gates
 passed, and all eight consuming job definitions transitively depend on the
-producer. Actual archive reuse and complete hosted validation remain pending.
+producer. [Full run 42764790125](https://github.com/MedakaLang/medaka/actions/runs/42764790125)
+at `ce229d80c5c64e46dfba03cfdbd34cfb7f157c6a` passed all 23 jobs and 183 gates
+without retries. Its aggregate was **8,532 s (142m12s), 14.4% below baseline**;
+[packages-hosted-run.json](packages-hosted-run.json) contains the complete accounting.
+The producer fetched 22.1 MB in one second and uploaded a 22,069,278-byte
+artifact. A consumer reported `Need to get 0 B/266 kB of archives` and passed
+compiler provenance validation. The new action hash invalidated the ThinLTO
+cache: this run's compiler build was cold (340 s total), whereas the baseline
+restored a cache (196 s total). The oracle was rebuilt from source. These cache
+conditions and the variation across test-job timings limit precision; the
+20% target remains unmet.
+
+## Reusing the independent seed bootstrap under validation
+
+`seed-health` and `build` previously both called `bootstrap_from_seed.sh` on
+identical seed and source bytes. `seed-health` retains its independent cold
+bootstrap and now supplies that successful starting emitter to `build`.
+The consumer verifies the revision, seed hash, and emitter hash, and refuses
+transported source/toolchain stamps. The ordinary build still reconstructs
+both the current emitter and CLI. The separate self-compilation fixpoint is
+unchanged and retains its own bootstrap chain and byte comparisons.
+
+A fresh local cold bootstrap passed in 117.22 s elapsed / 116.92 CPU-s.
+Executing the workflow artifact handlers in a scratch checkout accepted the
+intact result and rejected, separately, a wrong revision, changed seed bytes,
+changed emitter bytes, a source stamp, and a toolchain stamp. Restoring the
+original inputs passed again. CI guard and coverage checks passed; hosted
+current-source rebuild and full-cost verification remain pending.
 
 ## Reproduction and outstanding work
 
@@ -254,5 +281,5 @@ Gate data: `gh run download 42735450549 --pattern 'gate-timings-*'`.
 Machine-local logs for the preliminary trials are `/tmp/medaka-unify-*.perf`
 and `/tmp/medaka-unify-*.out`; they are not durable repository artifacts.
 
-Still required: further savings, a clean complete hosted comparison after the
-harness fix, and landing through the merge queue.
+Still required: validate seed-bootstrap reuse, reach the aggregate target,
+and land through the merge queue.

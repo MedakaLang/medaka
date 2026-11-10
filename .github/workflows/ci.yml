@@ -672,11 +672,32 @@ jobs:
   # seed itself. History/measurements: dossier `ci.md`.
   build:
     name: build medaka once
-    needs: detect
+    needs: [detect, seed-health]
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
+
+      - name: Download the independently bootstrapped seed emitter
+        if: needs.detect.outputs.docs_only != 'true'
+        uses: actions/download-artifact@v4
+        with:
+          name: medaka-seed-emitter
+          path: ${{ runner.temp }}/medaka-seed
+
+      - name: Verify and install the seed emitter for the current-source rebuild
+        if: needs.detect.outputs.docs_only != 'true'
+        run: |
+          set -eu
+          bundle="$RUNNER_TEMP/medaka-seed"
+          test "$(cat "$bundle/revision")" = "$GITHUB_SHA"
+          install -m 755 "$bundle/medaka_emitter" ./medaka_emitter
+          sha256sum -c "$bundle/inputs.sha256"
+          # No source or toolchain stamps travel with this bootstrap emitter.
+          # make must rebuild the current emitter and CLI from this starting point.
+          test ! -e .medaka_emitter.srcstamp
+          test ! -e .medaka/emitter-toolchain.srcstamp
 
       - name: Setup medaka (toolchain + build)
         if: needs.detect.outputs.docs_only != 'true'
@@ -1721,6 +1742,25 @@ jobs:
           if grep -q 'C3a WARN' /tmp/seed.log; then
             echo "::warning::Seed has DRIFTED from current emission (still works). Re-mint at the next checkpoint: sh test/refresh_seed.sh"
           fi
+
+      - name: Package the successful cold-bootstrap result
+        if: needs.detect.outputs.docs_only != 'true'
+        run: |
+          set -eu
+          bundle="$RUNNER_TEMP/medaka-seed"
+          mkdir -p "$bundle"
+          cp medaka_emitter "$bundle/medaka_emitter"
+          printf '%s\n' "$GITHUB_SHA" > "$bundle/revision"
+          sha256sum medaka_emitter compiler/seed/emitter.ll.gz > "$bundle/inputs.sha256"
+
+      - name: Share the seed emitter with the compiler-build job
+        if: needs.detect.outputs.docs_only != 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: medaka-seed-emitter
+          path: ${{ runner.temp }}/medaka-seed
+          retention-days: 1
+          if-no-files-found: error
 
   # ── The in-language suite: doctests, properties, `test "..."` decls ───────────
   # `make test` runs in three shards (`INLANG_SHARD`, Makefile): shard 1 is the
