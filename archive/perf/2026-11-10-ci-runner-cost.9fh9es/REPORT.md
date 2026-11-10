@@ -167,7 +167,11 @@ defect accumulators preserve the previous diagnostic order. Inventory still
 runs before reporting use defects, and receipt origins retain precedence.
 
 The sibling suite passes 30/30, including a new two-function diagnostic-origin
-and ordering regression. Both isolated benchmark arms were built by the same
+and ordering regression. In an isolated compiler-source copy, that test passed
+unchanged and failed separately when enclosing origins were discarded and when
+coverage defects were dropped; [scanner-mutations.json](scanner-mutations.json)
+records those controls. The full targeted LLVM coverage, symbol, symbol-name,
+and preamble suites passed 54/54. Both isolated benchmark arms were built by the same
 saved baseline emitter with production ThinLTO and `-O2`. The successful
 receipt workload allocates **40,242,400 → 19,101,808 bytes** and executes
 **158,748,529 → 94,410,052 instructions** (52.5% and 40.5% reductions).
@@ -204,6 +208,44 @@ and C3b, but cost 332.62 CPU-s / 333.34 elapsed versus default `-O0` at
 265.47 CPU-s / 266.01 elapsed. The four links grew from approximately 4–5 s
 each to 37–40 s each, outweighing faster emission. No fixpoint optimization
 flag was changed.
+
+## Combined scanner and harness hosted result
+
+[Full run 42760155931](https://github.com/MedakaLang/medaka/actions/runs/42760155931)
+at `728d296c1d1675cfb0c2321b7951d51dba224fc4` passed all 23 jobs and all
+183 distinct differential gates without a retry. Aggregate execution was
+**8,764 s (146m04s), 12.0% below baseline**. The 20% target is still unmet.
+[scanner-hosted-run.json](scanner-hosted-run.json) retains every job and step,
+plus all gate timings. The shared oracle was rebuilt, not restored: its build
+step took 210 s, and the entire producer job took 306 s.
+
+The three in-language shards used 2,104 s versus baseline 2,348 s (10.4% lower).
+Compiler soundness used 574 s versus 794 s. All assertions and routes remain;
+these are single hosted observations, not repeated-sample confidence estimates.
+
+Two differential setup steps took 279 s and 233 s. The former's apt log records
+26.8 MB fetched in 4m17s, including a retried optional `libbabeltrace1` download
+pulled in by Valgrind's recommended GDB package. The test steps themselves took
+708 s and 591 s. Queue waits were substantial but excluded from all totals.
+
+## Shared package downloads under validation
+
+The build job now downloads the shard package set once into a run-local apt
+archive and shares it with the downstream jobs. Each consumer still updates
+its package indexes and performs a normal apt install, selecting current
+versions and fetching any missing archive. The existing compiler toolchain
+fingerprint checks remain. This is an archive of package downloads within one
+workflow, not a cross-run installed-toolchain cache; producer download and
+upload time counts in the aggregate. Cold seed-health stays independent.
+
+Installations omit optional recommended packages, including GDB, which no
+repository test or script invokes. Valgrind, its libc debug dependency,
+Callgrind annotation tools, and all explicitly requested tools remain installed.
+Local checks exercised producer, consumer, and standalone shell paths with a
+mock package manager, including a cache path containing spaces; these check
+command wiring, not real package installation. CI guard and coverage gates
+passed, and all eight consuming job definitions transitively depend on the
+producer. Actual archive reuse and complete hosted validation remain pending.
 
 ## Reproduction and outstanding work
 

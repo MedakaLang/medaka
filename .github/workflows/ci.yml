@@ -684,6 +684,7 @@ jobs:
         with:
           binary: build
           build-cache: 'true'
+          package-artifact: produce
 
       # Both stamps are HIDDEN files, so `include-hidden-files: true` is mandatory —
       # upload-artifact@v4 silently drops dotfiles without it (a warning in the log,
@@ -742,6 +743,7 @@ jobs:
         uses: ./.github/actions/setup-medaka
         with:
           binary: artifact
+          package-artifact: consume
 
       - name: Restore the cached multicall oracle
         id: multicall-cache
@@ -1249,6 +1251,7 @@ jobs:
           valgrind: 'true'
           wasm: ${{ matrix.wasm_arm != '' }}
           binary: artifact
+          package-artifact: consume
 
       # This shard's SINGLE oracles (the ones the multicall does not cover),
       # keyed on the compiler/build-script inputs PLUS
@@ -1602,6 +1605,7 @@ jobs:
         uses: ./.github/actions/setup-medaka
         with:
           binary: artifact
+          package-artifact: consume
 
       # ── Fingerprint mirror parity (#267, PR #263) ───────────────────────────
       # `test/build_native_medaka.sh` and `compiler/driver/medaka_cli.mdk` are
@@ -1752,6 +1756,7 @@ jobs:
         with:
           wasm: 'true'
           binary: artifact
+          package-artifact: consume
       # ⚠️ THE ONE CONSUMER JOB THAT RUNS `make`. `make test` depends on the `.PHONY`
       # `medaka` target, so it re-enters test/build_native_medaka.sh, whose stage B
       # (the clang link of ./medaka, ~55 s) is otherwise unconditional — it would
@@ -1845,6 +1850,7 @@ jobs:
         with:
           wasm: 'true'
           binary: artifact
+          package-artifact: consume
 
       - name: Download the multicall oracle
         if: ${{ needs.detect.result != 'success' || (needs.detect.outputs.docs_only != 'true' && (needs.detect.outputs.compiler_touched == 'true' || needs.detect.outputs.wasm_corpora == 'true')) }}
@@ -1926,6 +1932,7 @@ jobs:
         uses: ./.github/actions/setup-medaka
         with:
           binary: artifact
+          package-artifact: consume
 
       - name: Generated gates-matrix region must not drift or be hand-edited
         if: needs.detect.outputs.docs_only != 'true'
@@ -1983,6 +1990,7 @@ jobs:
         uses: ./.github/actions/setup-medaka
         with:
           binary: artifact
+          package-artifact: consume
 
       - name: Shard balancer — idempotence, constraints, cost refusals
         if: needs.detect.outputs.docs_only != 'true'
@@ -2044,6 +2052,7 @@ jobs:
         uses: ./.github/actions/setup-medaka
         with:
           binary: artifact
+          package-artifact: consume
 
       # Resolves the override channel BEFORE the gate runs. Every payload field
       # is read through `env:` rather than interpolated into the script body —

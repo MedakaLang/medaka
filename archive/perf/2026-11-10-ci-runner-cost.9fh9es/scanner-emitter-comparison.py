@@ -11,6 +11,7 @@ env=dict(os.environ,GC_MARKERS='1',GC_INITIAL_HEAP_SIZE='2147483648')
 env.pop('MEDAKA_STRICT',None)
 rows=[]
 fixtures=sorted((root/'test/llvm_fixtures_modules').glob('*/entry.mdk'))
+if not fixtures:raise SystemExit('No module fixtures found')
 for i,entry in enumerate(fixtures):
     outputs={}; row={'fixture':str(entry.relative_to(root))}
     for name,binary in [('baseline',options.baseline.resolve()),('candidate',root/'medaka_emitter')][::1 if i%2==0 else -1]:
