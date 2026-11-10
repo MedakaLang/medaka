@@ -1,0 +1,24 @@
+-- Backtracking search over lists: count the solutions to 12 queens.
+safe : Int -> Int -> List Int -> Bool
+safe q d qs = match qs
+  [] => True
+  x :: rest => x /= q && x /= q + d && x /= q - d && safe q (d + 1) rest
+
+solve : Int -> Int -> List Int -> Int
+solve n k qs = if k == 0 then 1 else tryCols n k qs 1 0
+
+tryCols : Int -> Int -> List Int -> Int -> Int -> Int
+tryCols n k qs c acc =
+  if c > n then
+    acc
+  else
+    tryCols n k qs (c + 1) (if safe c 1 qs then
+      acc + solve n (k - 1) (c :: qs)
+    else
+      acc)
+
+workload : Unit -> Int
+workload _ = solve 12 12 []
+
+main : <IO> Unit
+main = putStrLn (intToString (workload ()))

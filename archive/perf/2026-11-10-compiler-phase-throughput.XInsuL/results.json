@@ -1,0 +1,4176 @@
+{
+ "derived": {
+  "exponent": {
+   "ghc-O0": {
+    "10k->40k": {
+     "-fno-code (whole process)": 1.0802180153612304,
+     "CodeGen": 1.0216847360343528,
+     "Core-to-Core (all optimisation passes, tidy, prep)": 1.0927191398025824,
+     "CoreToStg": 1.0303330949717702,
+     "Desugar": 0.994657865738722,
+     "Parser": 0.9459703195228287,
+     "Renamer/typechecker": 1.311875383359046,
+     "as + link + start-up (by difference)": 1.5427209667441304,
+     "build (whole process)": 1.222993447851652
+    },
+    "2k->10k": {
+     "-fno-code (whole process)": 0.9522313560564784,
+     "CodeGen": 1.0553737726838792,
+     "Core-to-Core (all optimisation passes, tidy, prep)": 1.242443357078687,
+     "CoreToStg": 1.561424662829446,
+     "Desugar": 0.24306758298118697,
+     "Parser": 1.0167187552617523,
+     "Renamer/typechecker": 1.1358617622760405,
+     "as + link + start-up (by difference)": 1.3136100029349682,
+     "build (whole process)": 1.1248855590846722
+    }
+   },
+   "ghc-O2": {
+    "10k->40k": {
+     "-fno-code (whole process)": 1.0802180153612304,
+     "CodeGen": 1.3359946389138673,
+     "Core-to-Core (all optimisation passes, tidy, prep)": 1.150477090538538,
+     "CoreToStg": 1.070327328590512,
+     "Desugar": 1.0554248068524472,
+     "Parser": 0.9804879033764748,
+     "Renamer/typechecker": 1.2193845862564139,
+     "as + link + start-up (by difference)": 1.9301029242932173,
+     "build (whole process)": 1.284896214911724
+    },
+    "2k->10k": {
+     "-fno-code (whole process)": 0.9522313560564784,
+     "CodeGen": 1.1142799098047294,
+     "Core-to-Core (all optimisation passes, tidy, prep)": 1.1475889877438292,
+     "CoreToStg": 1.1077550805125023,
+     "Desugar": 0.2248252220330561,
+     "Parser": 0.9484191189240558,
+     "Renamer/typechecker": 1.146561215839217,
+     "as + link + start-up (by difference)": 0.9589857445904139,
+     "build (whole process)": 1.1099085056723845
+    }
+   },
+   "medaka": {
+    "10k->40k": {
+     "build (whole verb)": 1.1820433033802873,
+     "check (whole verb)": 1.5167594904912256,
+     "clang (opt+codegen+link)": 1.0833589206669267,
+     "dce": 1.6387238887609814,
+     "desugar": 1.3082538990323307,
+     "elaborate": 1.6213306600314563,
+     "emit": 1.1260120789595909,
+     "emitter process": 1.4592461777494337,
+     "exhaust-guards": 1.152742146326711,
+     "lower": 1.0395272207650568,
+     "parse": 1.1446085709903113,
+     "resolve": 1.3602758638640926,
+     "typecheck": 1.6222844504393623
+    },
+    "2k->10k": {
+     "build (whole verb)": 1.041041778427162,
+     "check (whole verb)": 1.4312689908695868,
+     "clang (opt+codegen+link)": 1.0618888749107196,
+     "dce": 1.2906563898462695,
+     "desugar": 1.5031807326095947,
+     "elaborate": 1.2289364229925506,
+     "emit": 1.105097143936523,
+     "emitter process": 1.2160023152882744,
+     "exhaust-guards": 1.3474241838963112,
+     "ir": {
+      "dce": 1.6088669490004048,
+      "desugar": 1.0000169879585536,
+      "elaborate-core": 1.1416958257491974,
+      "emit": 0.9957519253193553,
+      "exhaust-guards": 1.072010372683754,
+      "fmt": 1.0084560318199671,
+      "lex": 1.0045072816873852,
+      "lint": 1.197956923299184,
+      "lower": 0.9903936095510123,
+      "mangle": 1.0573442023000896,
+      "mark": 0.9999707049902614,
+      "parse": 1.0007767139681423,
+      "plan": 1.0216430638036695,
+      "resolve": 1.0709454304429287,
+      "typecheck": 1.147984989217465
+     },
+     "lower": 1.0332955441567628,
+     "parse": 1.2123090812592017,
+     "resolve": 1.469409067390669,
+     "typecheck": 1.3199833928115063
+    }
+   },
+   "ocaml": {
+    "10k->40k": {
+     "assemble": 1.1854624681629198,
+     "build (whole process)": 1.0905139230969385,
+     "generate (cmm..emit)": 1.1006775331985668,
+     "link (c-linker)": 1.5388074140008052,
+     "parsing": 0.9831137808362557,
+     "transl": 0.9297996482495042,
+     "typing": 1.0681792671949932,
+     "typing only (whole process)": 1.0522834181773677
+    },
+    "2k->10k": {
+     "assemble": 0.9852574340487485,
+     "build (whole process)": 1.0143398106994808,
+     "generate (cmm..emit)": 0.9935864722362253,
+     "parsing": 0.9625816986210375,
+     "transl": 1.0282347165057577,
+     "typing": 1.0556999852808149,
+     "typing only (whole process)": 1.0890252581041
+    }
+   }
+  },
+  "medaka_lex_inferred": {
+   "10k": {
+    "lex_ir_share_of_parse": 0.24152271641938433,
+    "lex_lines_per_s_inferred": 181531.21996368194,
+    "lex_s_net_inferred": 0.05143467884955551
+   },
+   "2k": {
+    "lex_ir_share_of_parse": 0.2400553794735794,
+    "lex_lines_per_s_inferred": 258353.48436893272,
+    "lex_s_net_inferred": 0.007056223779806771
+   },
+   "multi": {
+    "lex_ir_share_of_parse": 0.25464592929660557,
+    "lex_lines_per_s_inferred": 155346.89337864204,
+    "lex_s_net_inferred": 0.12067186921021045
+   }
+  },
+  "net_of_floor": {
+   "ghc-O0": {
+    "10k": {
+     "build_instructions_net_per_line": 2439466.775195459,
+     "lines": 9426,
+     "lines_net": 9337,
+     "phases": {
+      "-fno-code (whole process)": {
+       "lines_per_s_net": 6125.8967907439055,
+       "s": 1.641496,
+       "s_net": 1.5241850000000001
+      },
+      "CodeGen": {
+       "lines_per_s_net": 4401.392682289874,
+       "s": 2.1398420000000002,
+       "s_net": 2.1213740000000003
+      },
+      "Core-to-Core (all optimisation passes, tidy, prep)": {
+       "lines_per_s_net": 11487.705190321638,
+       "s": 0.8181309999999999,
+       "s_net": 0.8127819999999999
+      },
+      "CoreToStg": {
+       "lines_per_s_net": 23449.370506081465,
+       "s": 0.398875,
+       "s_net": 0.398177
+      },
+      "Desugar": {
+       "lines_per_s_net": 77231.03137381407,
+       "s": 0.12209,
+       "s_net": 0.120897
+      },
+      "Parser": {
+       "lines_per_s_net": 24551.734293279762,
+       "s": 0.383956,
+       "s_net": 0.380299
+      },
+      "Renamer/typechecker": {
+       "lines_per_s_net": 9346.346346346349,
+       "s": 1.0474469999999998,
+       "s_net": 0.9989999999999998
+      },
+      "as + link + start-up (by difference)": {
+       "lines_per_s_net": 7006.361779497329,
+       "s": 1.6828570000000003,
+       "s_net": 1.3326460000000004
+      },
+      "build (whole process)": {
+       "lines_per_s_net": 1511.877475907843,
+       "s": 6.625852,
+       "s_net": 6.175765
+      }
+     }
+    },
+    "2k": {
+     "build_instructions_net_per_line": 2249369.772353264,
+     "lines": 1912,
+     "lines_net": 1823,
+     "phases": {
+      "-fno-code (whole process)": {
+       "lines_per_s_net": 5666.065767389819,
+       "s": 0.43905099999999997,
+       "s_net": 0.32173999999999997
+      },
+      "CodeGen": {
+       "lines_per_s_net": 4818.073457780409,
+       "s": 0.396835,
+       "s_net": 0.378367
+      },
+      "Core-to-Core (all optimisation passes, tidy, prep)": {
+       "lines_per_s_net": 17069.767877374834,
+       "s": 0.112146,
+       "s_net": 0.10679699999999999
+      },
+      "CoreToStg": {
+       "lines_per_s_net": 58670.185375901136,
+       "s": 0.03177,
+       "s_net": 0.031072
+      },
+      "Desugar": {
+       "lines_per_s_net": 22428.917678613176,
+       "s": 0.08247199999999999,
+       "s_net": 0.08127899999999999
+      },
+      "Parser": {
+       "lines_per_s_net": 25231.48468533307,
+       "s": 0.075908,
+       "s_net": 0.07225100000000001
+      },
+      "Renamer/typechecker": {
+       "lines_per_s_net": 11668.768282457162,
+       "s": 0.204676,
+       "s_net": 0.156229
+      },
+      "as + link + start-up (by difference)": {
+       "lines_per_s_net": 11694.293338807338,
+       "s": 0.5060990000000001,
+       "s_net": 0.15588800000000014
+      },
+      "build (whole process)": {
+       "lines_per_s_net": 1854.0139452765864,
+       "s": 1.433359,
+       "s_net": 0.9832720000000001
+      }
+     }
+    },
+    "40k": {
+     "build_instructions_net_per_line": 2834437.2821613266,
+     "lines": 37603,
+     "lines_net": 37514,
+     "phases": {
+      "-fno-code (whole process)": {
+       "lines_per_s_net": 5479.224764331552,
+       "s": 6.9639,
+       "s_net": 6.846589
+      },
+      "CodeGen": {
+       "lines_per_s_net": 4270.638783465613,
+       "s": 8.802634,
+       "s_net": 8.784165999999999
+      },
+      "Core-to-Core (all optimisation passes, tidy, prep)": {
+       "lines_per_s_net": 10097.926794472169,
+       "s": 3.7203690000000003,
+       "s_net": 3.7150200000000004
+      },
+      "CoreToStg": {
+       "lines_per_s_net": 22480.730716633967,
+       "s": 1.669416,
+       "s_net": 1.668718
+      },
+      "Desugar": {
+       "lines_per_s_net": 77806.95313828706,
+       "s": 0.48333499999999996,
+       "s_net": 0.48214199999999996
+      },
+      "Parser": {
+       "lines_per_s_net": 26467.64779134062,
+       "s": 1.4210099999999999,
+       "s_net": 1.4173529999999999
+      },
+      "Renamer/typechecker": {
+       "lines_per_s_net": 6057.222132160275,
+       "s": 6.241715,
+       "s_net": 6.193268
+      },
+      "as + link + start-up (by difference)": {
+       "lines_per_s_net": 3293.7959000257333,
+       "s": 11.739502000000005,
+       "s_net": 11.389291000000005
+      },
+      "build (whole process)": {
+       "lines_per_s_net": 1108.7449963648214,
+       "s": 34.284738000000004,
+       "s_net": 33.834651
+      }
+     }
+    },
+    "multi": {
+     "build_instructions_net_per_line": 2048231.705073545,
+     "lines": 18920,
+     "lines_net": 18764,
+     "phases": {
+      "-fno-code (whole process)": {
+       "lines_per_s_net": 7283.406572377785,
+       "s": 2.708507,
+       "s_net": 2.576267
+      },
+      "CodeGen": {
+       "lines_per_s_net": 4224.571407729679,
+       "s": 4.477267999999999,
+       "s_net": 4.441633999999999
+      },
+      "Core-to-Core (all optimisation passes, tidy, prep)": {
+       "lines_per_s_net": 15002.834419527671,
+       "s": 1.2600339999999999,
+       "s_net": 1.250697
+      },
+      "CoreToStg": {
+       "lines_per_s_net": 51985.75960326365,
+       "s": 0.362549,
+       "s_net": 0.360945
+      },
+      "Desugar": {
+       "lines_per_s_net": 43099.46826226271,
+       "s": 0.43785299999999994,
+       "s_net": 0.43536499999999995
+      },
+      "Parser": {
+       "lines_per_s_net": 36420.80745341614,
+       "s": 0.5214030000000001,
+       "s_net": 0.5152000000000001
+      },
+      "Renamer/typechecker": {
+       "lines_per_s_net": 10562.48437918666,
+       "s": 1.8362429999999996,
+       "s_net": 1.7764759999999997
+      },
+      "as + link + start-up (by difference)": {
+       "lines_per_s_net": 14230.24419839222,
+       "s": 1.7354910000000014,
+       "s_net": 1.3186000000000013
+      },
+      "build (whole process)": {
+       "lines_per_s_net": 1852.0187290378353,
+       "s": 10.688484,
+       "s_net": 10.131647000000001
+      }
+     }
+    }
+   },
+   "ghc-O2": {
+    "10k": {
+     "build_instructions_net_per_line": 9597782.49448431,
+     "lines": 9426,
+     "lines_net": 9337,
+     "phases": {
+      "-fno-code (whole process)": {
+       "lines_per_s_net": 6125.8967907439055,
+       "s": 1.641496,
+       "s_net": 1.5241850000000001
+      },
+      "CodeGen": {
+       "lines_per_s_net": 2410.823790650538,
+       "s": 3.899089,
+       "s_net": 3.87295
+      },
+      "Core-to-Core (all optimisation passes, tidy, prep)": {
+       "lines_per_s_net": 593.1094491793752,
+       "s": 15.805785,
+       "s_net": 15.742457
+      },
+      "CoreToStg": {
+       "lines_per_s_net": 9788.720064831794,
+       "s": 0.9551989999999999,
+       "s_net": 0.953853
+      },
+      "Desugar": {
+       "lines_per_s_net": 77862.83731945694,
+       "s": 0.121242,
+       "s_net": 0.11991600000000001
+      },
+      "Parser": {
+       "lines_per_s_net": 25738.212852291268,
+       "s": 0.365636,
+       "s_net": 0.36276800000000003
+      },
+      "Renamer/typechecker": {
+       "lines_per_s_net": 9217.749968655504,
+       "s": 1.074084,
+       "s_net": 1.012937
+      },
+      "as + link + start-up (by difference)": {
+       "lines_per_s_net": 4839.290665823574,
+       "s": 2.2748510000000017,
+       "s_net": 1.9294150000000019
+      },
+      "build (whole process)": {
+       "lines_per_s_net": 388.5144363883861,
+       "s": 24.556486,
+       "s_net": 24.032569
+      }
+     }
+    },
+    "2k": {
+     "build_instructions_net_per_line": 8282375.667580911,
+     "lines": 1912,
+     "lines_net": 1823,
+     "phases": {
+      "-fno-code (whole process)": {
+       "lines_per_s_net": 5666.065767389819,
+       "s": 0.43905099999999997,
+       "s_net": 0.32173999999999997
+      },
+      "CodeGen": {
+       "lines_per_s_net": 2905.6145462427844,
+       "s": 0.6535449999999999,
+       "s_net": 0.6274059999999999
+      },
+      "Core-to-Core (all optimisation passes, tidy, prep)": {
+       "lines_per_s_net": 754.8097904171038,
+       "s": 2.478506,
+       "s_net": 2.415178
+      },
+      "CoreToStg": {
+       "lines_per_s_net": 11672.653463698241,
+       "s": 0.157523,
+       "s_net": 0.15617699999999998
+      },
+      "Desugar": {
+       "lines_per_s_net": 21948.517903152013,
+       "s": 0.084384,
+       "s_net": 0.083058
+      },
+      "Parser": {
+       "lines_per_s_net": 23658.42579975342,
+       "s": 0.07992300000000001,
+       "s_net": 0.07705500000000001
+      },
+      "Renamer/typechecker": {
+       "lines_per_s_net": 11711.12138965978,
+       "s": 0.216811,
+       "s_net": 0.155664
+      },
+      "as + link + start-up (by difference)": {
+       "lines_per_s_net": 4525.695673653404,
+       "s": 0.7482469999999997,
+       "s_net": 0.4028109999999997
+      },
+      "build (whole process)": {
+       "lines_per_s_net": 464.92032086898024,
+       "s": 4.445018999999999,
+       "s_net": 3.9211019999999994
+      }
+     }
+    },
+    "40k": {
+     "build_instructions_net_per_line": 14196202.084341846,
+     "lines": 37603,
+     "lines_net": 37514,
+     "phases": {
+      "-fno-code (whole process)": {
+       "lines_per_s_net": 5479.224764331552,
+       "s": 6.9639,
+       "s_net": 6.846589
+      },
+      "CodeGen": {
+       "lines_per_s_net": 1510.878027792278,
+       "s": 24.85541,
+       "s_net": 24.829271
+      },
+      "Core-to-Core (all optimisation passes, tidy, prep)": {
+       "lines_per_s_net": 481.11487528859647,
+       "s": 78.03639,
+       "s_net": 77.973062
+      },
+      "CoreToStg": {
+       "lines_per_s_net": 8876.651831232404,
+       "s": 4.227488999999999,
+       "s_net": 4.2261429999999995
+      },
+      "Desugar": {
+       "lines_per_s_net": 72086.57922144805,
+       "s": 0.521728,
+       "s_net": 0.5204019999999999
+      },
+      "Parser": {
+       "lines_per_s_net": 26446.208746973927,
+       "s": 1.4213699999999998,
+       "s_net": 1.4185019999999997
+      },
+      "Renamer/typechecker": {
+       "lines_per_s_net": 6793.90862723529,
+       "s": 5.582858,
+       "s_net": 5.521711
+      },
+      "as + link + start-up (by difference)": {
+       "lines_per_s_net": 1327.4328141504886,
+       "s": 28.60600000000001,
+       "s_net": 28.26056400000001
+      },
+      "build (whole process)": {
+       "lines_per_s_net": 261.41700294123746,
+       "s": 144.026442,
+       "s_net": 143.502525
+      }
+     }
+    },
+    "multi": {
+     "build_instructions_net_per_line": 6615260.440684289,
+     "lines": 18920,
+     "lines_net": 18764,
+     "phases": {
+      "-fno-code (whole process)": {
+       "lines_per_s_net": 7283.406572377785,
+       "s": 2.708507,
+       "s_net": 2.576267
+      },
+      "CodeGen": {
+       "lines_per_s_net": 2436.1791560230977,
+       "s": 7.761519999999998,
+       "s_net": 7.7022249999999985
+      },
+      "Core-to-Core (all optimisation passes, tidy, prep)": {
+       "lines_per_s_net": 810.2640470201874,
+       "s": 23.266327,
+       "s_net": 23.157883
+      },
+      "CoreToStg": {
+       "lines_per_s_net": 13087.349198012767,
+       "s": 1.4384559999999997,
+       "s_net": 1.4337509999999998
+      },
+      "Desugar": {
+       "lines_per_s_net": 44103.371684431964,
+       "s": 0.42987299999999995,
+       "s_net": 0.42545499999999997
+      },
+      "Parser": {
+       "lines_per_s_net": 33847.18619560081,
+       "s": 0.558565,
+       "s_net": 0.5543739999999999
+      },
+      "Renamer/typechecker": {
+       "lines_per_s_net": 9996.51581680655,
+       "s": 1.9386609999999997,
+       "s_net": 1.8770539999999998
+      },
+      "as + link + start-up (by difference)": {
+       "lines_per_s_net": 9338.975340605832,
+       "s": 2.4044179999999997,
+       "s_net": 2.0092139999999996
+      },
+      "build (whole process)": {
+       "lines_per_s_net": 504.076792246996,
+       "s": 37.887662,
+       "s_net": 37.224486999999996
+      }
+     }
+    }
+   },
+   "medaka": {
+    "10k": {
+     "build_instructions_net_per_line": 6310608.857341759,
+     "check_instructions_net_per_line": 580591.370675806,
+     "ir_net": {
+      "dce": 546750401,
+      "desugar": 212015073,
+      "elaborate-core": 6397812800,
+      "emit": 7733975137,
+      "exhaust-guards": 86927349,
+      "fmt": 3382841795,
+      "lex": 257153593,
+      "lint": 4200791953,
+      "lower": 934001801,
+      "mangle": 353168647,
+      "mark": 102254197,
+      "parse": 1064718039,
+      "plan": 445178066,
+      "resolve": 261483253,
+      "typecheck": 6121037881
+     },
+     "lines": 9424,
+     "lines_net": 9337,
+     "phases": {
+      "build (whole verb)": {
+       "lines_per_s_net": 762.6915816395297,
+       "s": 13.214027,
+       "s_net": 12.24217
+      },
+      "check (whole verb)": {
+       "lines_per_s_net": 7150.460640684949,
+       "s": 1.362007,
+       "s_net": 1.30579
+      },
+      "clang (opt+codegen+link)": {
+       "lines_per_s_net": 1032.0579048926088,
+       "s": 9.698735,
+       "s_net": 9.046973
+      },
+      "dce": {
+       "lines_per_s_net": 270816.3894666962,
+       "s": 0.036605119705200195,
+       "s_net": 0.03447723388671875
+      },
+      "desugar": {
+       "lines_per_s_net": 155117.54538396947,
+       "s": 0.06035900115966797,
+       "s_net": 0.06019306182861328
+      },
+      "elaborate": {
+       "lines_per_s_net": 5896.377252835175,
+       "s": 1.6912798881530762,
+       "s_net": 1.58351469039917
+      },
+      "emit": {
+       "lines_per_s_net": 4810.199065134958,
+       "s": 2.0633108615875244,
+       "s_net": 1.9410839080810547
+      },
+      "emitter process": {
+       "lines_per_s_net": 2664.3822853534307,
+       "s": 3.7292810000000003,
+       "s_net": 3.5043770000000003
+      },
+      "exhaust-guards": {
+       "lines_per_s_net": 442786.0981174741,
+       "s": 0.021216869354248047,
+       "s_net": 0.021086931228637695
+      },
+      "lower": {
+       "lines_per_s_net": 33103.960034048825,
+       "s": 0.29624199867248535,
+       "s_net": 0.28205084800720215
+      },
+      "parse": {
+       "lines_per_s_net": 43843.91336055323,
+       "s": 0.21399784088134766,
+       "s_net": 0.21296000480651855
+      },
+      "resolve": {
+       "lines_per_s_net": 168815.7548775336,
+       "s": 0.05679488182067871,
+       "s_net": 0.05530881881713867
+      },
+      "typecheck": {
+       "lines_per_s_net": 6231.417622648234,
+       "s": 1.6060869693756104,
+       "s_net": 1.4983749389648438
+      }
+     }
+    },
+    "2k": {
+     "build_instructions_net_per_line": 5984567.562808557,
+     "check_instructions_net_per_line": 368405.55512890837,
+     "ir_net": {
+      "dce": 39484406,
+      "desugar": 41393676,
+      "elaborate-core": 991034761,
+      "emit": 1520532662,
+      "exhaust-guards": 15088640,
+      "fmt": 651421538,
+      "lex": 49839577,
+      "lint": 593575198,
+      "lower": 185243081,
+      "mangle": 62788526,
+      "mark": 19965548,
+      "parse": 207616997,
+      "plan": 83899434,
+      "resolve": 45466658,
+      "typecheck": 938470799
+     },
+     "lines": 1910,
+     "lines_net": 1823,
+     "phases": {
+      "build (whole verb)": {
+       "lines_per_s_net": 815.5767554808727,
+       "s": 3.2070849999999997,
+       "s_net": 2.2352279999999998
+      },
+      "check (whole verb)": {
+       "lines_per_s_net": 14463.891842142844,
+       "s": 0.182255,
+       "s_net": 0.126038
+      },
+      "clang (opt+codegen+link)": {
+       "lines_per_s_net": 1141.8506749947226,
+       "s": 2.2482930000000003,
+       "s_net": 1.5965310000000004
+      },
+      "dce": {
+       "lines_per_s_net": 435384.13574763696,
+       "s": 0.006314992904663086,
+       "s_net": 0.004187107086181641
+      },
+      "desugar": {
+       "lines_per_s_net": 352880.5700572273,
+       "s": 0.005331993103027344,
+       "s_net": 0.005166053771972656
+      },
+      "elaborate": {
+       "lines_per_s_net": 8570.329063981986,
+       "s": 0.32047581672668457,
+       "s_net": 0.21271061897277832
+      },
+      "emit": {
+       "lines_per_s_net": 5711.11805979848,
+       "s": 0.44142889976501465,
+       "s_net": 0.3192019462585449
+      },
+      "emitter process": {
+       "lines_per_s_net": 3791.6919723454,
+       "s": 0.705692,
+       "s_net": 0.480788
+      },
+      "exhaust-guards": {
+       "lines_per_s_net": 781023.104392237,
+       "s": 0.0024640560150146484,
+       "s_net": 0.002334117889404297
+      },
+      "lower": {
+       "lines_per_s_net": 34954.290954472934,
+       "s": 0.0663449764251709,
+       "s_net": 0.052153825759887695
+      },
+      "parse": {
+       "lines_per_s_net": 62019.143728505616,
+       "s": 0.03043198585510254,
+       "s_net": 0.029394149780273438
+      },
+      "resolve": {
+       "lines_per_s_net": 363430.59042730165,
+       "s": 0.0065021514892578125,
+       "s_net": 0.0050160884857177734
+      },
+      "typecheck": {
+       "lines_per_s_net": 10509.684954779119,
+       "s": 0.2811710834503174,
+       "s_net": 0.17345905303955078
+      }
+     }
+    },
+    "40k": {
+     "build_instructions_net_per_line": 6662847.350882337,
+     "check_instructions_net_per_line": 918639.7343658367,
+     "lines": 37601,
+     "lines_net": 37514,
+     "phases": {
+      "build (whole verb)": {
+       "lines_per_s_net": 592.103111614388,
+       "s": 64.329065,
+       "s_net": 63.357208
+      },
+      "check (whole verb)": {
+       "lines_per_s_net": 3485.1262478018225,
+       "s": 10.820246,
+       "s_net": 10.764028999999999
+      },
+      "clang (opt+codegen+link)": {
+       "lines_per_s_net": 919.0866169434453,
+       "s": 41.468372,
+       "s_net": 40.816610000000004
+      },
+      "dce": {
+       "lines_per_s_net": 111402.42569295024,
+       "s": 0.3388710021972656,
+       "s_net": 0.3367431163787842
+      },
+      "desugar": {
+       "lines_per_s_net": 101036.86900951901,
+       "s": 0.3714561462402344,
+       "s_net": 0.3712902069091797
+      },
+      "elaborate": {
+       "lines_per_s_net": 2484.9075326097573,
+       "s": 15.204504013061523,
+       "s_net": 15.096738815307617
+      },
+      "emit": {
+       "lines_per_s_net": 4036.951354138359,
+       "s": 9.414882898330688,
+       "s_net": 9.292655944824219
+      },
+      "emitter process": {
+       "lines_per_s_net": 1406.7543558798275,
+       "s": 26.891962,
+       "s_net": 26.667058
+      },
+      "exhaust-guards": {
+       "lines_per_s_net": 358046.8496270372,
+       "s": 0.1049039363861084,
+       "s_net": 0.10477399826049805
+      },
+      "lower": {
+       "lines_per_s_net": 31333.294486144918,
+       "s": 1.2114479541778564,
+       "s_net": 1.1972568035125732
+      },
+      "parse": {
+       "lines_per_s_net": 35856.488529327915,
+       "s": 1.0472640991210938,
+       "s_net": 1.0462262630462646
+      },
+      "resolve": {
+       "lines_per_s_net": 102284.8686221115,
+       "s": 0.36824607849121094,
+       "s_net": 0.3667600154876709
+      },
+      "typecheck": {
+       "lines_per_s_net": 2622.6223175562914,
+       "s": 14.411715984344482,
+       "s_net": 14.304003953933716
+      }
+     }
+    },
+    "multi": {
+     "build_instructions_net_per_line": 6249985.706230663,
+     "check_instructions_net_per_line": 502044.64749813295,
+     "ir_net": {
+      "desugar": 425162829,
+      "lex": 626875606,
+      "load": 2461753886,
+      "parse": 2456873404,
+      "resolve": 759576159,
+      "typecheck": 8137698020
+     },
+     "lines": 18901,
+     "lines_net": 18746,
+     "phases": {
+      "build (whole verb)": {
+       "lines_per_s_net": 731.8842732687058,
+       "s": 26.641453,
+       "s_net": 25.613339
+      },
+      "check (whole verb)": {
+       "lines_per_s_net": 7763.7462125541915,
+       "s": 2.476132,
+       "s_net": 2.414556
+      },
+      "clang (opt+codegen+link)": {
+       "lines_per_s_net": 936.4980766969244,
+       "s": 20.672485,
+       "s_net": 20.017126
+      },
+      "desugar": {
+       "lines_per_s_net": 179807.54431132384,
+       "s": 0.10457396507263184,
+       "s_net": 0.10425591468811035
+      },
+      "emitter process": {
+       "lines_per_s_net": 2707.930758675642,
+       "s": 7.245786,
+       "s_net": 6.922629
+      },
+      "parse": {
+       "lines_per_s_net": 39558.45402774501,
+       "s": 0.47661805152893066,
+       "s_net": 0.4738810062408447
+      },
+      "resolve": {
+       "lines_per_s_net": 101470.73151039919,
+       "s": 0.19157695770263672,
+       "s_net": 0.18474292755126953
+      },
+      "typecheck": {
+       "lines_per_s_net": 8883.430127620804,
+       "s": 2.206281900405884,
+       "s_net": 2.1102209091186523
+      }
+     }
+    }
+   },
+   "ocaml": {
+    "10k": {
+     "build_instructions_net_per_line": 747958.151909831,
+     "lines": 8056,
+     "lines_net": 7985,
+     "phases": {
+      "assemble": {
+       "lines_per_s_net": 79850.0,
+       "s": 0.108,
+       "s_net": 0.1
+      },
+      "build (whole process)": {
+       "lines_per_s_net": 9659.001560439827,
+       "s": 0.9024129999999999,
+       "s_net": 0.8266899999999999
+      },
+      "generate (cmm..emit)": {
+       "lines_per_s_net": 21581.08108108108,
+       "s": 0.374,
+       "s_net": 0.37
+      },
+      "link (c-linker)": {
+       "lines_per_s_net": 1996250.0000000016,
+       "s": 0.044,
+       "s_net": 0.003999999999999997
+      },
+      "parsing": {
+       "lines_per_s_net": 150660.37735849057,
+       "s": 0.054,
+       "s_net": 0.053
+      },
+      "transl": {
+       "lines_per_s_net": 135338.98305084746,
+       "s": 0.059,
+       "s_net": 0.059
+      },
+      "typing": {
+       "lines_per_s_net": 34717.391304347824,
+       "s": 0.234,
+       "s_net": 0.23
+      },
+      "typing only (whole process)": {
+       "lines_per_s_net": 26528.591742082954,
+       "s": 0.315318,
+       "s_net": 0.300996
+      }
+     },
+     "typing_instructions_net_per_line": 233329.85648090168
+    },
+    "2k": {
+     "build_instructions_net_per_line": 720452.720974984,
+     "lines": 1630,
+     "lines_net": 1559,
+     "phases": {
+      "assemble": {
+       "lines_per_s_net": 77950.0,
+       "s": 0.028,
+       "s_net": 0.02
+      },
+      "build (whole process)": {
+       "lines_per_s_net": 9887.928355331172,
+       "s": 0.23339,
+       "s_net": 0.157667
+      },
+      "generate (cmm..emit)": {
+       "lines_per_s_net": 21356.16438356164,
+       "s": 0.07700000000000001,
+       "s_net": 0.07300000000000001
+      },
+      "link (c-linker)": {
+       "lines_per_s_net": null,
+       "s": 0.04,
+       "s_net": 0.0
+      },
+      "parsing": {
+       "lines_per_s_net": 141727.27272727274,
+       "s": 0.012,
+       "s_net": 0.011
+      },
+      "transl": {
+       "lines_per_s_net": 141727.27272727274,
+       "s": 0.011,
+       "s_net": 0.011
+      },
+      "typing": {
+       "lines_per_s_net": 38024.390243902446,
+       "s": 0.045,
+       "s_net": 0.040999999999999995
+      },
+      "typing only (whole process)": {
+       "lines_per_s_net": 30681.124908979986,
+       "s": 0.065135,
+       "s_net": 0.050813
+      }
+     },
+     "typing_instructions_net_per_line": 223593.01924310456
+    },
+    "40k": {
+     "build_instructions_net_per_line": 773110.6804438626,
+     "lines": 32153,
+     "lines_net": 32082,
+     "phases": {
+      "assemble": {
+       "lines_per_s_net": 61696.153846153844,
+       "s": 0.528,
+       "s_net": 0.52
+      },
+      "build (whole process)": {
+       "lines_per_s_net": 8516.537192223888,
+       "s": 3.842747,
+       "s_net": 3.767024
+      },
+      "generate (cmm..emit)": {
+       "lines_per_s_net": 18761.40350877193,
+       "s": 1.714,
+       "s_net": 1.71
+      },
+      "link (c-linker)": {
+       "lines_per_s_net": 943588.2352941178,
+       "s": 0.074,
+       "s_net": 0.033999999999999996
+      },
+      "parsing": {
+       "lines_per_s_net": 154240.38461538462,
+       "s": 0.209,
+       "s_net": 0.208
+      },
+      "transl": {
+       "lines_per_s_net": 149218.60465116278,
+       "s": 0.215,
+       "s_net": 0.215
+      },
+      "typing": {
+       "lines_per_s_net": 31576.771653543306,
+       "s": 1.02,
+       "s_net": 1.016
+      },
+      "typing only (whole process)": {
+       "lines_per_s_net": 24668.100936068386,
+       "s": 1.3148680000000001,
+       "s_net": 1.3005460000000002
+      }
+     },
+     "typing_instructions_net_per_line": 247617.5754940465
+    },
+    "multi": {
+     "build_instructions_net_per_line": 735102.4459611772,
+     "lines": 16087,
+     "lines_net": 15970,
+     "phases": {
+      "assemble": {
+       "lines_per_s_net": 60722.43346007603,
+       "s": 0.2800000000000001,
+       "s_net": 0.26300000000000007
+      },
+      "build (whole process)": {
+       "lines_per_s_net": 9346.259301634864,
+       "s": 1.803231,
+       "s_net": 1.7087050000000001
+      },
+      "generate (cmm..emit)": {
+       "lines_per_s_net": 21816.93989071038,
+       "s": 0.7410000000000001,
+       "s_net": 0.7320000000000001
+      },
+      "link (c-linker)": {
+       "lines_per_s_net": 725909.0909090907,
+       "s": 0.058,
+       "s_net": 0.022000000000000006
+      },
+      "parsing": {
+       "lines_per_s_net": 137672.41379310342,
+       "s": 0.11600000000000002,
+       "s_net": 0.11600000000000002
+      },
+      "transl": {
+       "lines_per_s_net": 204743.58974358966,
+       "s": 0.07900000000000003,
+       "s_net": 0.07800000000000003
+      },
+      "typing": {
+       "lines_per_s_net": 35331.858407079635,
+       "s": 0.4590000000000002,
+       "s_net": 0.4520000000000002
+      },
+      "typing only (whole process)": {
+       "lines_per_s_net": 26526.608829689867,
+       "s": 0.627121,
+       "s_net": 0.602037
+      }
+     },
+     "typing_instructions_net_per_line": 244523.94207889793
+    }
+   }
+  },
+  "rust_whole_pipeline": {
+   "10k": {
+    "-O": {
+     "cpu": 39.442664,
+     "cpu_net": 39.00485,
+     "lines_per_s_net": 368.2362577987097,
+     "maxrss_kb": 554540,
+     "medaka_build_over_rustc": 0.3138627632204713
+    },
+    "debug": {
+     "cpu": 6.7797,
+     "cpu_net": 6.540318,
+     "lines_per_s_net": 2196.0705886166393,
+     "maxrss_kb": 478944,
+     "medaka_build_over_rustc": 1.8718004231598524
+    },
+    "lines": 14470,
+    "units": 170
+   },
+   "2k": {
+    "-O": {
+     "cpu": 7.155933,
+     "cpu_net": 6.718119,
+     "lines_per_s_net": 417.2298823524859,
+     "maxrss_kb": 237264,
+     "medaka_build_over_rustc": 0.33271634515554127
+    },
+    "debug": {
+     "cpu": 1.33989,
+     "cpu_net": 1.100508,
+     "lines_per_s_net": 2547.005564702846,
+     "maxrss_kb": 231148,
+     "medaka_build_over_rustc": 2.0310874614269046
+    },
+    "lines": 2910,
+    "units": 34
+   },
+   "40k": {
+    "-O": {
+     "cpu": 259.061914,
+     "cpu_net": 258.6241,
+     "lines_per_s_net": 223.14625744468518,
+     "maxrss_kb": 1830448,
+     "medaka_build_over_rustc": 0.24497797382378517
+    },
+    "debug": {
+     "cpu": 31.309772000000002,
+     "cpu_net": 31.070390000000003,
+     "lines_per_s_net": 1857.4276022927293,
+     "maxrss_kb": 1436816,
+     "medaka_build_over_rustc": 2.039150715520468
+    },
+    "lines": 57818,
+    "units": 680
+   }
+  },
+  "same_program_cpu_ratio": {
+   "10k": {
+    "ghc-O0_s_net": {
+     "front end only, whole process": 1.5241850000000001,
+     "lex+parse": 0.380299,
+     "middle (to backend IR)": 1.331856,
+     "names+types": 0.9989999999999998,
+     "native code (emit + clang, incl. link)": 3.4540200000000008,
+     "whole build": 6.175765
+    },
+    "ghc-O2_s_net": {
+     "front end only, whole process": 1.5241850000000001,
+     "lex+parse": 0.36276800000000003,
+     "middle (to backend IR)": 16.816226,
+     "names+types": 1.012937,
+     "native code (emit + clang, incl. link)": 5.802365000000002,
+     "whole build": 24.032569
+    },
+    "medaka_over_ghc-O0": {
+     "front end only, whole process": 0.8567135879174771,
+     "lex+parse": 0.5599804490848479,
+     "middle (to backend IR)": 0.23765938802236947,
+     "names+types": 1.6366003511904241,
+     "names+types (build path: elaborate)": 1.721825327601161,
+     "native code (emit + clang, incl. link)": 3.18123719841838,
+     "whole build": 1.982292072318166
+    },
+    "medaka_over_ghc-O2": {
+     "front end only, whole process": 0.8567135879174771,
+     "lex+parse": 0.5870418692015793,
+     "middle (to backend IR)": 0.018822777589568605,
+     "names+types": 1.6140823672540676,
+     "names+types (build path: elaborate)": 1.698134733229766,
+     "native code (emit + clang, incl. link)": 1.8937203895447892,
+     "whole build": 0.5093991408076265
+    },
+    "medaka_over_ocaml": {
+     "front end only, whole process": 4.3382304083775205,
+     "lex+parse": 4.018113298236199,
+     "middle (to backend IR)": 5.3648827439647615,
+     "names+types": 7.108538047127102,
+     "names+types (build path: elaborate)": 7.478710879450259,
+     "native code (emit + clang, incl. link)": 23.18155465839885,
+     "whole build": 14.808658626571026
+    },
+    "medaka_s_net": {
+     "front end only, whole process": 1.30579,
+     "lex+parse": 0.21296000480651855,
+     "middle (to backend IR)": 0.3165280818939209,
+     "names+types": 1.6349637508392334,
+     "names+types (build path: elaborate)": 1.7201035022735596,
+     "native code (emit + clang, incl. link)": 10.988056908081054,
+     "whole build": 12.24217
+    },
+    "ocaml_s_net": {
+     "front end only, whole process": 0.300996,
+     "lex+parse": 0.053,
+     "middle (to backend IR)": 0.059,
+     "names+types": 0.23,
+     "native code (emit + clang, incl. link)": 0.474,
+     "whole build": 0.8266899999999999
+    }
+   },
+   "2k": {
+    "ghc-O0_s_net": {
+     "front end only, whole process": 0.32173999999999997,
+     "lex+parse": 0.07225100000000001,
+     "middle (to backend IR)": 0.21914799999999998,
+     "names+types": 0.156229,
+     "native code (emit + clang, incl. link)": 0.5342550000000001,
+     "whole build": 0.9832720000000001
+    },
+    "ghc-O2_s_net": {
+     "front end only, whole process": 0.32173999999999997,
+     "lex+parse": 0.07705500000000001,
+     "middle (to backend IR)": 2.654413,
+     "names+types": 0.155664,
+     "native code (emit + clang, incl. link)": 1.0302169999999995,
+     "whole build": 3.9211019999999994
+    },
+    "medaka_over_ghc-O0": {
+     "front end only, whole process": 0.391738670976565,
+     "lex+parse": 0.40683381240776506,
+     "middle (to backend IR)": 0.25709079182136885,
+     "names+types": 1.1904019944225817,
+     "names+types (build path: elaborate)": 1.4416457835604979,
+     "native code (emit + clang, incl. link)": 3.5858025591871763,
+     "whole build": 2.273255009804001
+    },
+    "medaka_over_ghc-O2": {
+     "front end only, whole process": 0.391738670976565,
+     "lex+parse": 0.38146972656249994,
+     "middle (to backend IR)": 0.021225383105820134,
+     "names+types": 1.1947226923800334,
+     "names+types (build path: elaborate)": 1.4468783991152292,
+     "native code (emit + clang, incl. link)": 1.8595431314553597,
+     "whole build": 0.5700509703649638
+    },
+    "medaka_over_ocaml": {
+     "front end only, whole process": 2.4804282368685184,
+     "lex+parse": 2.6721954345703125,
+     "middle (to backend IR)": 5.121902986006304,
+     "names+types": 4.535983248454769,
+     "names+types (build path: elaborate)": 5.493338515118856,
+     "native code (emit + clang, incl. link)": 20.599278992027365,
+     "whole build": 14.176891803611408
+    },
+    "medaka_s_net": {
+     "front end only, whole process": 0.126038,
+     "lex+parse": 0.029394149780273438,
+     "middle (to backend IR)": 0.056340932846069336,
+     "names+types": 0.1859753131866455,
+     "names+types (build path: elaborate)": 0.22522687911987305,
+     "native code (emit + clang, incl. link)": 1.9157329462585453,
+     "whole build": 2.2352279999999998
+    },
+    "ocaml_s_net": {
+     "front end only, whole process": 0.050813,
+     "lex+parse": 0.011,
+     "middle (to backend IR)": 0.011,
+     "names+types": 0.040999999999999995,
+     "native code (emit + clang, incl. link)": 0.09300000000000001,
+     "whole build": 0.157667
+    }
+   },
+   "40k": {
+    "ghc-O0_s_net": {
+     "front end only, whole process": 6.846589,
+     "lex+parse": 1.4173529999999999,
+     "middle (to backend IR)": 5.865880000000001,
+     "names+types": 6.193268,
+     "native code (emit + clang, incl. link)": 20.173457000000006,
+     "whole build": 33.834651
+    },
+    "ghc-O2_s_net": {
+     "front end only, whole process": 6.846589,
+     "lex+parse": 1.4185019999999997,
+     "middle (to backend IR)": 82.719607,
+     "names+types": 5.521711,
+     "native code (emit + clang, incl. link)": 53.08983500000001,
+     "whole build": 143.502525
+    },
+    "medaka_over_ghc-O0": {
+     "front end only, whole process": 1.5721739686725753,
+     "lex+parse": 0.7381550418606125,
+     "middle (to backend IR)": 0.2615123254978549,
+     "names+types": 2.4456923508866506,
+     "names+types (build path: elaborate)": 2.573691795020814,
+     "native code (emit + clang, incl. link)": 2.4839206262379427,
+     "whole build": 1.8725539093043992
+    },
+    "medaka_over_ghc-O2": {
+     "front end only, whole process": 1.5721739686725753,
+     "lex+parse": 0.7375571293140686,
+     "middle (to backend IR)": 0.018544574563698756,
+     "names+types": 2.7431403372235645,
+     "names+types (build path: elaborate)": 2.886707224620225,
+     "native code (emit + clang, incl. link)": 0.9438580086908203,
+     "whole build": 0.44150587594190416
+    },
+    "medaka_over_ocaml": {
+     "front end only, whole process": 8.276546158305818,
+     "lex+parse": 5.029933956953196,
+     "middle (to backend IR)": 7.134883348331895,
+     "names+types": 14.908295447432149,
+     "names+types (build path: elaborate)": 15.688546295241109,
+     "native code (emit + clang, incl. link)": 22.13306799683049,
+     "whole build": 16.81890213600975
+    },
+    "medaka_s_net": {
+     "front end only, whole process": 10.764028999999999,
+     "lex+parse": 1.0462262630462646,
+     "middle (to backend IR)": 1.5339999198913574,
+     "names+types": 15.146828174591064,
+     "names+types (build path: elaborate)": 15.939563035964966,
+     "native code (emit + clang, incl. link)": 50.10926594482422,
+     "whole build": 63.357208
+    },
+    "ocaml_s_net": {
+     "front end only, whole process": 1.3005460000000002,
+     "lex+parse": 0.208,
+     "middle (to backend IR)": 0.215,
+     "names+types": 1.016,
+     "native code (emit + clang, incl. link)": 2.264,
+     "whole build": 3.767024
+    }
+   },
+   "multi": {
+    "ghc-O0_s_net": {
+     "front end only, whole process": 2.576267,
+     "lex+parse": 0.5152000000000001,
+     "middle (to backend IR)": 2.047007,
+     "names+types": 1.7764759999999997,
+     "native code (emit + clang, incl. link)": 5.7602340000000005,
+     "whole build": 10.131647000000001
+    },
+    "ghc-O2_s_net": {
+     "front end only, whole process": 2.576267,
+     "lex+parse": 0.5543739999999999,
+     "middle (to backend IR)": 25.017089000000002,
+     "names+types": 1.8770539999999998,
+     "native code (emit + clang, incl. link)": 9.711438999999999,
+     "whole build": 37.224486999999996
+    },
+    "medaka_over_ghc-O0": {
+     "front end only, whole process": 0.9372304966837677,
+     "lex+parse": 0.9198000897531923,
+     "whole build": 2.528052842741165
+    },
+    "medaka_over_ghc-O2": {
+     "front end only, whole process": 0.9372304966837677,
+     "lex+parse": 0.8548038079723161,
+     "whole build": 0.688077689290923
+    },
+    "medaka_over_ocaml": {
+     "front end only, whole process": 4.010643864081444,
+     "lex+parse": 4.085181088283144,
+     "whole build": 14.989912828721165
+    },
+    "medaka_s_net": {
+     "front end only, whole process": 2.414556,
+     "lex+parse": 0.4738810062408447,
+     "whole build": 25.613339
+    },
+    "ocaml_s_net": {
+     "front end only, whole process": 0.602037,
+     "lex+parse": 0.11600000000000002,
+     "middle (to backend IR)": 0.07800000000000003,
+     "names+types": 0.4520000000000002,
+     "native code (emit + clang, incl. link)": 1.0170000000000001,
+     "whole build": 1.7087050000000001
+    }
+   }
+  }
+ },
+ "meta": {
+  "clang": "Debian clang version 21.1.8 (++20251221033036+2078da43e25a-1~exp1~20251221153213.50)",
+  "ghc": "9.6.6",
+  "medaka": "medaka 0.1.0-preview (db4b756c0, built 2026-11-10)",
+  "ocamlopt": "5.3.0",
+  "repeats": 3,
+  "units": {
+   "multi": {
+    "mfloor": [
+     2,
+     1
+    ],
+    "multi": [
+     20,
+     17
+    ]
+   },
+   "single": {
+    "10k": 170,
+    "2k": 34,
+    "40k": 680,
+    "floor": 1
+   }
+  }
+ },
+ "raw": {
+  "callgrind_10k": {
+   "completed": true,
+   "rc": 0,
+   "stage_ir": {
+    "dce": 566441951,
+    "desugar": 233431198,
+    "elaborate-core": 7060926611,
+    "emit": 8509903496,
+    "exhaust-guards": 87975131,
+    "fmt": 3408993614,
+    "lex": 317690160,
+    "lint": 4228135725,
+    "lower": 1057399496,
+    "mangle": 431538441,
+    "mark": 127249619,
+    "parse": 1252714680,
+    "plan": 485088890,
+    "resolve": 273578012,
+    "typecheck": 6747573311
+   },
+   "tag": "10k",
+   "total_ir": 36020200488,
+   "wall": 148.65199971199036
+  },
+  "callgrind_2k": {
+   "completed": true,
+   "rc": 0,
+   "stage_ir": {
+    "dce": 59175956,
+    "desugar": 62809801,
+    "elaborate-core": 1654148572,
+    "emit": 2296461021,
+    "exhaust-guards": 16136422,
+    "fmt": 677573357,
+    "lex": 110376144,
+    "lint": 620918970,
+    "lower": 308640776,
+    "mangle": 141158320,
+    "mark": 44960970,
+    "parse": 395613638,
+    "plan": 123810258,
+    "resolve": 57561417,
+    "typecheck": 1565006229
+   },
+   "tag": "2k",
+   "total_ir": 8344762266,
+   "wall": 35.320857763290405
+  },
+  "callgrind_floor": {
+   "completed": true,
+   "rc": 0,
+   "stage_ir": {
+    "dce": 19691550,
+    "desugar": 21416125,
+    "elaborate-core": 663113811,
+    "emit": 775928359,
+    "exhaust-guards": 1047782,
+    "fmt": 26151819,
+    "lex": 60536567,
+    "lint": 27343772,
+    "lower": 123397695,
+    "mangle": 78369794,
+    "mark": 24995422,
+    "parse": 187996641,
+    "plan": 39910824,
+    "resolve": 12094759,
+    "typecheck": 626535430
+   },
+   "tag": "floor",
+   "total_ir": 2659812807,
+   "wall": 12.875768661499023
+  },
+  "callgrind_mfloor": {
+   "completed": true,
+   "rc": 0,
+   "stage_ir": {
+    "desugar": 22693956,
+    "lex": 4674992,
+    "load": 18610063,
+    "parse": 18349565,
+    "resolve": 56720226,
+    "typecheck": 644091272
+   },
+   "tag": "mfloor",
+   "total_ir": 933565468,
+   "wall": 5.669959783554077
+  },
+  "callgrind_multi": {
+   "completed": true,
+   "rc": 0,
+   "stage_ir": {
+    "desugar": 447856785,
+    "lex": 631550598,
+    "load": 2480363949,
+    "parse": 2475222969,
+    "resolve": 816296385,
+    "typecheck": 8781789292
+   },
+   "tag": "multi",
+   "total_ir": 12718151789,
+   "wall": 54.05740141868591
+  },
+  "gcshare_10k": {
+   "gc_self_ir": 6427012344,
+   "gc_share": 0.1784280003144662,
+   "mdk_alloc_self_ir": 6697565138,
+   "tag": "10k",
+   "total_ir": 36020200488
+  },
+  "gcshare_2k": {
+   "gc_self_ir": 1404612595,
+   "gc_share": 0.16832266159612125,
+   "mdk_alloc_self_ir": 1615145391,
+   "tag": "2k",
+   "total_ir": 8344762266
+  },
+  "gcshare_floor": {
+   "gc_self_ir": 439899596,
+   "gc_share": 0.16538742683029722,
+   "mdk_alloc_self_ir": 495018888,
+   "tag": "floor",
+   "total_ir": 2659812807
+  },
+  "gcshare_mfloor": {
+   "gc_self_ir": 170664262,
+   "gc_share": 0.18280909893295239,
+   "mdk_alloc_self_ir": 205283788,
+   "tag": "mfloor",
+   "total_ir": 933565468
+  },
+  "gcshare_multi": {
+   "gc_self_ir": 2336307964,
+   "gc_share": 0.18369870109748854,
+   "mdk_alloc_self_ir": 2990583239,
+   "tag": "multi",
+   "total_ir": 12718151789
+  },
+  "ghc_10k": {
+   "-O0": {
+    "cmd": "ghc -O0 -fforce-recomp -ddump-timings -i/var/tmp/medaka-scratch/claude-0/-root-medaka/4fa52b33-8a47-4534-8da6-3ac85e63b2c7/scratchpad/phases/in/10k/haskell -outputdir /var/tmp/medaka-scratch/claude-0/-root-medaka/4fa52b33-8a47-4534-8da6-3ac85e63b2c7/scratchpad/phases/build/10k/ghc-O0 /var/tmp/medaka-scratch/claude-0/-root-medaka/4fa52b33-8a47-4534-8da6-3ac85e63b2c7/scratchpad/phases/in/10k/haskell/Main.hs -o /var/tmp/medaka-scratch/claude-0/-root-medaka/4fa52b33-8a47-4534-8da6-3ac85e63b2c7/scratchpad/phases/build/10k/ghc-O0/prog",
+    "cpu_all": [
+     6.8257,
+     6.6259,
+     7.0211
+    ],
+    "cpu_min": 6.625852,
+    "instructions": 24432570643,
+    "maxrss_kb_max": 415892,
+    "phases_alloc": {
+     "Chasing dependencies": 1969824,
+     "CodeGen": 3393488208,
+     "CorePrep": 68351536,
+     "CoreTidy": 65604632,
+     "CoreToStg": 197184520,
+     "Desugar": 141559536,
+     "Parser": 349138376,
+     "Renamer/typechecker": 1136488592,
+     "Simplifier": 600907720,
+     "WriteIface": 5340616,
+     "initializing unit database": 3863416,
+     "systool:as": 115576,
+     "systool:cc": 268384,
+     "systool:linker": 1227488
+    },
+    "phases_ms_min": {
+     "Chasing dependencies": 1.484,
+     "CodeGen": 2139.842,
+     "CorePrep": 82.958,
+     "CoreTidy": 75.951,
+     "CoreToStg": 398.875,
+     "Desugar": 122.09,
+     "Parser": 383.956,
+     "Renamer/typechecker": 1047.447,
+     "Simplifier": 659.222,
+     "WriteIface": 6.918,
+     "initializing unit database": 18.942,
+     "systool:as": 1.966,
+     "systool:cc": 1.004,
+     "systool:linker": 2.34
+    },
+    "program_output": "908757",
+    "wall_of_min": 6.665600538253784
+   },
+   "-O2": {
+    "cmd": "ghc -O2 -fforce-recomp -ddump-timings -i/var/tmp/medaka-scratch/claude-0/-root-medaka/4fa52b33-8a47-4534-8da6-3ac85e63b2c7/scratchpad/phases/in/10k/haskell -outputdir /var/tmp/medaka-scratch/claude-0/-root-medaka/4fa52b33-8a47-4534-8da6-3ac85e63b2c7/scratchpad/phases/build/10k/ghc-O2 /var/tmp/medaka-scratch/claude-0/-root-medaka/4fa52b33-8a47-4534-8da6-3ac85e63b2c7/scratchpad/phases/in/10k/haskell/Main.hs -o /var/tmp/medaka-scratch/claude-0/-root-medaka/4fa52b33-8a47-4534-8da6-3ac85e63b2c7/scratchpad/phases/build/10k/ghc-O2/prog",
+    "cpu_all": [
+     24.5565,
+     26.3778,
+     25.799
+    ],
+    "cpu_min": 24.556486,
+    "instructions": 91585692312,
+    "maxrss_kb_max": 457068,
+    "phases_alloc": {
+     "Called arity analysis": 21616,
+     "Chasing dependencies": 1969824,
+     "CodeGen": 6314107184,
+     "Common sub-expression": 43272,
+     "Constructed Product Result analysis": 44065896,
+     "CorePrep": 87721256,
+     "CoreTidy": 148117864,
+     "CoreToStg": 513095736,
+     "Demand analysis": 456982656,
+     "Desugar": 141910496,
+     "Exitification transformation": 23120,
+     "Float inwards": 39848,
+     "Float out": 663533584,
+     "Liberate case": 19960,
+     "Parser": 349138376,
+     "Renamer/typechecker": 1137213848,
+     "Simplifier": 12738641376,
+     "SpecConstr": 137045480,
+     "Specialise": 753048248,
+     "Worker Wrapper binds": 13422776,
+     "WriteIface": 11817704,
+     "initializing unit database": 3863416,
+     "systool:as": 115616,
+     "systool:cc": 268480,
+     "systool:linker": 1227488
+    },
+    "phases_ms_min": {
+     "Called arity analysis": 0.009,
+     "Chasing dependencies": 1.515,
+     "CodeGen": 3899.089,
+     "Common sub-expression": 0.036000000000000004,
+     "Constructed Product Result analysis": 51.332,
+     "CorePrep": 136.843,
+     "CoreTidy": 217.53,
+     "CoreToStg": 955.199,
+     "Demand analysis": 289.885,
+     "Desugar": 121.242,
+     "Exitification transformation": 0.016,
+     "Float inwards": 0.022,
+     "Float out": 1052.888,
+     "Liberate case": 0.014,
+     "Parser": 365.636,
+     "Renamer/typechecker": 1074.084,
+     "Simplifier": 13488.628999999999,
+     "SpecConstr": 260.333,
+     "Specialise": 290.196,
+     "Worker Wrapper binds": 18.052,
+     "WriteIface": 32.795,
+     "initializing unit database": 20.566,
+     "systool:as": 2.903,
+     "systool:cc": 1.1,
+     "systool:linker": 1.721
+    },
+    "program_output": "908757",
+    "wall_of_min": 24.56965970993042
+   },
+   "fno_code": {
+    "cpu_all": [
+     1.7719,
+     1.7135,
+     1.6415
+    ],
+    "cpu_min": 1.641496,
+    "instructions": 5689916537,
+    "maxrss_kb_max": 386624,
+    "wall_of_min": 1.660139799118042
+   },
+   "lines": 9426,
+   "tag": "10k"
+  },
+  "ghc_2k": {
+   "-O0": {
+    "cmd": "ghc -O0 -fforce-recomp -ddump-timings -i/var/tmp/medaka-scratch/claude-0/-root-medaka/4fa52b33-8a47-4534-8da6-3ac85e63b2c7/scratchpad/phases/in/2k/haskell -outputdir /var/tmp/medaka-scratch/claude-0/-root-medaka/4fa52b33-8a47-4534-8da6-3ac85e63b2c7/scratchpad/phases/build/2k/ghc-O0 /var/tmp/medaka-scratch/claude-0/-root-medaka/4fa52b33-8a47-4534-8da6-3ac85e63b2c7/scratchpad/phases/in/2k/haskell/Main.hs -o /var/tmp/medaka-scratch/claude-0/-root-medaka/4fa52b33-8a47-4534-8da6-3ac85e63b2c7/scratchpad/phases/build/2k/ghc-O0/prog",
+    "cpu_all": [
+     1.4334,
+     1.4734,
+     1.4646
+    ],
+    "cpu_min": 1.433359,
+    "instructions": 5755870458,
+    "maxrss_kb_max": 217428,
+    "phases_alloc": {
+     "Chasing dependencies": 781400,
+     "CodeGen": 680530720,
+     "CorePrep": 13719352,
+     "CoreTidy": 12777224,
+     "CoreToStg": 38829992,
+     "Desugar": 28502112,
+     "Parser": 70251704,
+     "Renamer/typechecker": 227276000,
+     "Simplifier": 120538520,
+     "WriteIface": 1938264,
+     "initializing unit database": 3863416,
+     "systool:as": 115336,
+     "systool:cc": 268416,
+     "systool:linker": 1227264
+    },
+    "phases_ms_min": {
+     "Chasing dependencies": 0.747,
+     "CodeGen": 396.835,
+     "CorePrep": 14.22,
+     "CoreTidy": 10.765,
+     "CoreToStg": 31.77,
+     "Desugar": 82.472,
+     "Parser": 75.908,
+     "Renamer/typechecker": 204.676,
+     "Simplifier": 87.161,
+     "WriteIface": 0.981,
+     "initializing unit database": 17.969,
+     "systool:as": 0.614,
+     "systool:cc": 1.157,
+     "systool:linker": 1.985
+    },
+    "program_output": "969221",
+    "wall_of_min": 1.478999137878418
+   },
+   "-O2": {
+    "cmd": "ghc -O2 -fforce-recomp -ddump-timings -i/var/tmp/medaka-scratch/claude-0/-root-medaka/4fa52b33-8a47-4534-8da6-3ac85e63b2c7/scratchpad/phases/in/2k/haskell -outputdir /var/tmp/medaka-scratch/claude-0/-root-medaka/4fa52b33-8a47-4534-8da6-3ac85e63b2c7/scratchpad/phases/build/2k/ghc-O2 /var/tmp/medaka-scratch/claude-0/-root-medaka/4fa52b33-8a47-4534-8da6-3ac85e63b2c7/scratchpad/phases/in/2k/haskell/Main.hs -o /var/tmp/medaka-scratch/claude-0/-root-medaka/4fa52b33-8a47-4534-8da6-3ac85e63b2c7/scratchpad/phases/build/2k/ghc-O2/prog",
+    "cpu_all": [
+     4.5395,
+     4.6277,
+     4.445
+    ],
+    "cpu_min": 4.445018999999999,
+    "instructions": 17069968003,
+    "maxrss_kb_max": 237116,
+    "phases_alloc": {
+     "Called arity analysis": 21624,
+     "Chasing dependencies": 781400,
+     "CodeGen": 1115897224,
+     "Common sub-expression": 43192,
+     "Constructed Product Result analysis": 8781424,
+     "CorePrep": 18407880,
+     "CoreTidy": 30020952,
+     "CoreToStg": 99465272,
+     "Demand analysis": 60873920,
+     "Desugar": 28572288,
+     "Exitification transformation": 23064,
+     "Float inwards": 39800,
+     "Float out": 121304632,
+     "Liberate case": 19912,
+     "Parser": 70251704,
+     "Renamer/typechecker": 227907632,
+     "Simplifier": 2377193608,
+     "SpecConstr": 27305272,
+     "Specialise": 50179152,
+     "Worker Wrapper binds": 2721720,
+     "WriteIface": 3238488,
+     "initializing unit database": 3863416,
+     "systool:as": 115352,
+     "systool:cc": 268360,
+     "systool:linker": 1227264
+    },
+    "phases_ms_min": {
+     "Called arity analysis": 0.008,
+     "Chasing dependencies": 0.753,
+     "CodeGen": 653.545,
+     "Common sub-expression": 0.032,
+     "Constructed Product Result analysis": 5.289,
+     "CorePrep": 17.044,
+     "CoreTidy": 21.476,
+     "CoreToStg": 157.523,
+     "Demand analysis": 50.905,
+     "Desugar": 84.384,
+     "Exitification transformation": 0.014,
+     "Float inwards": 0.023,
+     "Float out": 138.365,
+     "Liberate case": 0.013,
+     "Parser": 79.923,
+     "Renamer/typechecker": 216.811,
+     "Simplifier": 2191.292,
+     "SpecConstr": 26.87,
+     "Specialise": 25.392,
+     "Worker Wrapper binds": 1.783,
+     "WriteIface": 4.184,
+     "initializing unit database": 17.577,
+     "systool:as": 0.599,
+     "systool:cc": 1.1880000000000002,
+     "systool:linker": 1.779
+    },
+    "program_output": "969221",
+    "wall_of_min": 4.559045076370239
+   },
+   "fno_code": {
+    "cpu_all": [
+     0.4391,
+     0.4531,
+     0.4593
+    ],
+    "cpu_min": 0.43905099999999997,
+    "instructions": 1441812543,
+    "maxrss_kb_max": 204276,
+    "wall_of_min": 0.49065351486206055
+   },
+   "lines": 1912,
+   "tag": "2k"
+  },
+  "ghc_40k": {
+   "-O0": {
+    "cmd": "ghc -O0 -fforce-recomp -ddump-timings -i/var/tmp/medaka-scratch/claude-0/-root-medaka/4fa52b33-8a47-4534-8da6-3ac85e63b2c7/scratchpad/phases/in/40k/haskell -outputdir /var/tmp/medaka-scratch/claude-0/-root-medaka/4fa52b33-8a47-4534-8da6-3ac85e63b2c7/scratchpad/phases/build/40k/ghc-O0 /var/tmp/medaka-scratch/claude-0/-root-medaka/4fa52b33-8a47-4534-8da6-3ac85e63b2c7/scratchpad/phases/in/40k/haskell/Main.hs -o /var/tmp/medaka-scratch/claude-0/-root-medaka/4fa52b33-8a47-4534-8da6-3ac85e63b2c7/scratchpad/phases/build/40k/ghc-O0/prog",
+    "cpu_all": [
+     37.599,
+     35.719,
+     34.2847
+    ],
+    "cpu_min": 34.284738000000004,
+    "instructions": 107986349566,
+    "maxrss_kb_max": 1205544,
+    "phases_alloc": {
+     "Chasing dependencies": 6309472,
+     "CodeGen": 13636338496,
+     "CorePrep": 274319000,
+     "CoreTidy": 271728592,
+     "CoreToStg": 806574328,
+     "Desugar": 569230624,
+     "Parser": 1399566688,
+     "Renamer/typechecker": 5579200568,
+     "Simplifier": 2414408080,
+     "WriteIface": 19154376,
+     "initializing unit database": 3863416,
+     "systool:as": 115616,
+     "systool:cc": 268480,
+     "systool:linker": 1227512
+    },
+    "phases_ms_min": {
+     "Chasing dependencies": 6.237,
+     "CodeGen": 8802.634,
+     "CorePrep": 347.439,
+     "CoreTidy": 433.664,
+     "CoreToStg": 1669.416,
+     "Desugar": 483.335,
+     "Parser": 1421.01,
+     "Renamer/typechecker": 6241.715,
+     "Simplifier": 2939.266,
+     "WriteIface": 34.686,
+     "initializing unit database": 20.108,
+     "systool:as": 142.211,
+     "systool:cc": 1.088,
+     "systool:linker": 2.427
+    },
+    "program_output": "686219",
+    "wall_of_min": 34.193902015686035
+   },
+   "-O2": {
+    "cmd": "ghc -O2 -fforce-recomp -ddump-timings -i/var/tmp/medaka-scratch/claude-0/-root-medaka/4fa52b33-8a47-4534-8da6-3ac85e63b2c7/scratchpad/phases/in/40k/haskell -outputdir /var/tmp/medaka-scratch/claude-0/-root-medaka/4fa52b33-8a47-4534-8da6-3ac85e63b2c7/scratchpad/phases/build/40k/ghc-O2 /var/tmp/medaka-scratch/claude-0/-root-medaka/4fa52b33-8a47-4534-8da6-3ac85e63b2c7/scratchpad/phases/in/40k/haskell/Main.hs -o /var/tmp/medaka-scratch/claude-0/-root-medaka/4fa52b33-8a47-4534-8da6-3ac85e63b2c7/scratchpad/phases/build/40k/ghc-O2/prog",
+    "cpu_all": [
+     149.1845,
+     146.4703,
+     144.0264
+    ],
+    "cpu_min": 144.026442,
+    "instructions": 534527522153,
+    "maxrss_kb_max": 2601132,
+    "phases_alloc": {
+     "Called arity analysis": 21664,
+     "Chasing dependencies": 6309472,
+     "CodeGen": 48726186312,
+     "Common sub-expression": 43280,
+     "Constructed Product Result analysis": 177226872,
+     "CorePrep": 347941408,
+     "CoreTidy": 599442496,
+     "CoreToStg": 2572743592,
+     "Demand analysis": 4209523912,
+     "Desugar": 570634224,
+     "Exitification transformation": 23120,
+     "Float inwards": 39896,
+     "Float out": 3458579632,
+     "Liberate case": 19960,
+     "Parser": 1399566688,
+     "Renamer/typechecker": 5580286064,
+     "Simplifier": 66484430464,
+     "SpecConstr": 598427976,
+     "Specialise": 11022529912,
+     "Worker Wrapper binds": 53473432,
+     "WriteIface": 51538264,
+     "initializing unit database": 3863416,
+     "systool:as": 115648,
+     "systool:cc": 268592,
+     "systool:linker": 1227520
+    },
+    "phases_ms_min": {
+     "Called arity analysis": 0.01,
+     "Chasing dependencies": 5.92,
+     "CodeGen": 24855.41,
+     "Common sub-expression": 0.036000000000000004,
+     "Constructed Product Result analysis": 178.533,
+     "CorePrep": 501.302,
+     "CoreTidy": 802.506,
+     "CoreToStg": 4227.489,
+     "Demand analysis": 1678.032,
+     "Desugar": 521.728,
+     "Exitification transformation": 0.018,
+     "Float inwards": 0.025,
+     "Float out": 6917.71,
+     "Liberate case": 0.015,
+     "Parser": 1421.37,
+     "Renamer/typechecker": 5582.858,
+     "Simplifier": 63507.924,
+     "SpecConstr": 1317.734,
+     "Specialise": 3065.229,
+     "Worker Wrapper binds": 67.316,
+     "WriteIface": 135.678,
+     "initializing unit database": 19.438,
+     "systool:as": 610.955,
+     "systool:cc": 0.8759999999999999,
+     "systool:linker": 2.33
+    },
+    "program_output": "686219",
+    "wall_of_min": 144.79444003105164
+   },
+   "fno_code": {
+    "cpu_all": [
+     7.0329,
+     6.9639,
+     7.0876
+    ],
+    "cpu_min": 6.9639,
+    "instructions": 24743709398,
+    "maxrss_kb_max": 821924,
+    "wall_of_min": 6.978079795837402
+   },
+   "lines": 37603,
+   "tag": "40k"
+  },
+  "ghc_floor": {
+   "-O0": {
+    "cmd": "ghc -O0 -fforce-recomp -ddump-timings -i/var/tmp/medaka-scratch/claude-0/-root-medaka/4fa52b33-8a47-4534-8da6-3ac85e63b2c7/scratchpad/phases/in/floor/haskell -outputdir /var/tmp/medaka-scratch/claude-0/-root-medaka/4fa52b33-8a47-4534-8da6-3ac85e63b2c7/scratchpad/phases/build/floor/ghc-O0 /var/tmp/medaka-scratch/claude-0/-root-medaka/4fa52b33-8a47-4534-8da6-3ac85e63b2c7/scratchpad/phases/in/floor/haskell/Main.hs -o /var/tmp/medaka-scratch/claude-0/-root-medaka/4fa52b33-8a47-4534-8da6-3ac85e63b2c7/scratchpad/phases/build/floor/ghc-O0/prog",
+    "cpu_all": [
+     0.4824,
+     0.4501,
+     0.4727
+    ],
+    "cpu_min": 0.45008699999999996,
+    "instructions": 1655269363,
+    "maxrss_kb_max": 158572,
+    "phases_alloc": {
+     "Chasing dependencies": 545864,
+     "CodeGen": 25601768,
+     "CorePrep": 525088,
+     "CoreTidy": 564008,
+     "CoreToStg": 1445744,
+     "Desugar": 1528736,
+     "Parser": 3070632,
+     "Renamer/typechecker": 31857496,
+     "Simplifier": 4829320,
+     "WriteIface": 1210440,
+     "initializing unit database": 3863416,
+     "systool:as": 115944,
+     "systool:cc": 268232,
+     "systool:linker": 1227808
+    },
+    "phases_ms_min": {
+     "Chasing dependencies": 0.667,
+     "CodeGen": 18.468,
+     "CorePrep": 0.266,
+     "CoreTidy": 0.41,
+     "CoreToStg": 0.698,
+     "Desugar": 1.193,
+     "Parser": 3.657,
+     "Renamer/typechecker": 48.447,
+     "Simplifier": 4.673,
+     "WriteIface": 0.362,
+     "initializing unit database": 18.518,
+     "systool:as": 0.255,
+     "systool:cc": 0.949,
+     "systool:linker": 1.313
+    },
+    "program_output": "10921",
+    "wall_of_min": 0.46207308769226074
+   },
+   "-O2": {
+    "cmd": "ghc -O2 -fforce-recomp -ddump-timings -i/var/tmp/medaka-scratch/claude-0/-root-medaka/4fa52b33-8a47-4534-8da6-3ac85e63b2c7/scratchpad/phases/in/floor/haskell -outputdir /var/tmp/medaka-scratch/claude-0/-root-medaka/4fa52b33-8a47-4534-8da6-3ac85e63b2c7/scratchpad/phases/build/floor/ghc-O2 /var/tmp/medaka-scratch/claude-0/-root-medaka/4fa52b33-8a47-4534-8da6-3ac85e63b2c7/scratchpad/phases/in/floor/haskell/Main.hs -o /var/tmp/medaka-scratch/claude-0/-root-medaka/4fa52b33-8a47-4534-8da6-3ac85e63b2c7/scratchpad/phases/build/floor/ghc-O2/prog",
+    "cpu_all": [
+     0.5382,
+     0.5589,
+     0.5239
+    ],
+    "cpu_min": 0.523917,
+    "instructions": 1971197161,
+    "maxrss_kb_max": 161168,
+    "phases_alloc": {
+     "Called arity analysis": 21528,
+     "Chasing dependencies": 545864,
+     "CodeGen": 43699568,
+     "Common sub-expression": 43112,
+     "Constructed Product Result analysis": 317280,
+     "CorePrep": 700680,
+     "CoreTidy": 1374152,
+     "CoreToStg": 3553576,
+     "Demand analysis": 2200344,
+     "Desugar": 1530880,
+     "Exitification transformation": 23024,
+     "Float inwards": 39672,
+     "Float out": 3881808,
+     "Liberate case": 19872,
+     "Parser": 3070632,
+     "Renamer/typechecker": 32460640,
+     "Simplifier": 91055600,
+     "SpecConstr": 1046024,
+     "Specialise": 944264,
+     "Worker Wrapper binds": 132200,
+     "WriteIface": 1310288,
+     "initializing unit database": 3863416,
+     "systool:as": 115976,
+     "systool:cc": 268312,
+     "systool:linker": 1227824
+    },
+    "phases_ms_min": {
+     "Called arity analysis": 0.008,
+     "Chasing dependencies": 0.671,
+     "CodeGen": 26.139,
+     "Common sub-expression": 0.019,
+     "Constructed Product Result analysis": 0.158,
+     "CorePrep": 0.307,
+     "CoreTidy": 0.777,
+     "CoreToStg": 1.346,
+     "Demand analysis": 1.1139999999999999,
+     "Desugar": 1.326,
+     "Exitification transformation": 0.011,
+     "Float inwards": 0.016,
+     "Float out": 2.694,
+     "Liberate case": 0.009,
+     "Parser": 2.868,
+     "Renamer/typechecker": 61.147,
+     "Simplifier": 57.216,
+     "SpecConstr": 0.423,
+     "Specialise": 0.492,
+     "Worker Wrapper binds": 0.084,
+     "WriteIface": 0.467,
+     "initializing unit database": 18.055,
+     "systool:as": 0.405,
+     "systool:cc": 1.109,
+     "systool:linker": 1.62
+    },
+    "program_output": "10921",
+    "wall_of_min": 0.5321371555328369
+   },
+   "fno_code": {
+    "cpu_all": [
+     0.1271,
+     0.1431,
+     0.1173
+    ],
+    "cpu_min": 0.117311,
+    "instructions": 384813963,
+    "maxrss_kb_max": 150524,
+    "wall_of_min": 0.12032294273376465
+   },
+   "lines": 89,
+   "tag": "floor"
+  },
+  "ghc_mfloor": {
+   "-O0": {
+    "cmd": "ghc -O0 -fforce-recomp -ddump-timings -i/var/tmp/medaka-scratch/claude-0/-root-medaka/4fa52b33-8a47-4534-8da6-3ac85e63b2c7/scratchpad/phases/in/mfloor/haskell -outputdir /var/tmp/medaka-scratch/claude-0/-root-medaka/4fa52b33-8a47-4534-8da6-3ac85e63b2c7/scratchpad/phases/build/mfloor/ghc-O0 /var/tmp/medaka-scratch/claude-0/-root-medaka/4fa52b33-8a47-4534-8da6-3ac85e63b2c7/scratchpad/phases/in/mfloor/haskell/Main.hs -o /var/tmp/medaka-scratch/claude-0/-root-medaka/4fa52b33-8a47-4534-8da6-3ac85e63b2c7/scratchpad/phases/build/mfloor/ghc-O0/prog",
+    "cpu_all": [
+     0.5568,
+     0.5777,
+     0.6044
+    ],
+    "cpu_min": 0.556837,
+    "instructions": 1768512918,
+    "maxrss_kb_max": 159484,
+    "phases_alloc": {
+     "Chasing dependencies": 1580480,
+     "CodeGen": 48726840,
+     "CorePrep": 1022680,
+     "CoreTidy": 1040488,
+     "CoreToStg": 2699040,
+     "Desugar": 2687616,
+     "Parser": 5312400,
+     "Renamer/typechecker": 39618504,
+     "Simplifier": 8321072,
+     "WriteIface": 4783216,
+     "initializing unit database": 3863408,
+     "systool:as": 458536,
+     "systool:cc": 268968,
+     "systool:linker": 1270928
+    },
+    "phases_ms_min": {
+     "Chasing dependencies": 1.07,
+     "CodeGen": 35.634,
+     "CorePrep": 0.6339999999999999,
+     "CoreTidy": 0.897,
+     "CoreToStg": 1.604,
+     "Desugar": 2.4880000000000004,
+     "Parser": 6.203000000000001,
+     "Renamer/typechecker": 59.767,
+     "Simplifier": 7.806,
+     "WriteIface": 1.232,
+     "initializing unit database": 18.165,
+     "systool:as": 1.724,
+     "systool:cc": 0.8260000000000001,
+     "systool:linker": 1.896
+    },
+    "program_output": "53054",
+    "wall_of_min": 0.5726521015167236
+   },
+   "-O2": {
+    "cmd": "ghc -O2 -fforce-recomp -ddump-timings -i/var/tmp/medaka-scratch/claude-0/-root-medaka/4fa52b33-8a47-4534-8da6-3ac85e63b2c7/scratchpad/phases/in/mfloor/haskell -outputdir /var/tmp/medaka-scratch/claude-0/-root-medaka/4fa52b33-8a47-4534-8da6-3ac85e63b2c7/scratchpad/phases/build/mfloor/ghc-O2 /var/tmp/medaka-scratch/claude-0/-root-medaka/4fa52b33-8a47-4534-8da6-3ac85e63b2c7/scratchpad/phases/in/mfloor/haskell/Main.hs -o /var/tmp/medaka-scratch/claude-0/-root-medaka/4fa52b33-8a47-4534-8da6-3ac85e63b2c7/scratchpad/phases/build/mfloor/ghc-O2/prog",
+    "cpu_all": [
+     0.6705,
+     0.6632,
+     0.7456
+    ],
+    "cpu_min": 0.663175,
+    "instructions": 2239748594,
+    "maxrss_kb_max": 160316,
+    "phases_alloc": {
+     "Called arity analysis": 85544,
+     "Chasing dependencies": 1580480,
+     "CodeGen": 80330336,
+     "Common sub-expression": 170968,
+     "Constructed Product Result analysis": 627456,
+     "CorePrep": 1483200,
+     "CoreTidy": 2371304,
+     "CoreToStg": 7378360,
+     "Demand analysis": 3984928,
+     "Desugar": 2695840,
+     "Exitification transformation": 91424,
+     "Float inwards": 157536,
+     "Float out": 7534360,
+     "Liberate case": 78824,
+     "Parser": 5312456,
+     "Renamer/typechecker": 40261528,
+     "Simplifier": 142316456,
+     "SpecConstr": 1750760,
+     "Specialise": 1399200,
+     "Worker Wrapper binds": 381296,
+     "WriteIface": 4939664,
+     "initializing unit database": 3863408,
+     "systool:as": 458544,
+     "systool:cc": 268968,
+     "systool:linker": 1270928
+    },
+    "phases_ms_min": {
+     "Called arity analysis": 0.039,
+     "Chasing dependencies": 1.04,
+     "CodeGen": 59.294999999999995,
+     "Common sub-expression": 0.089,
+     "Constructed Product Result analysis": 0.382,
+     "CorePrep": 0.7639999999999999,
+     "CoreTidy": 1.561,
+     "CoreToStg": 4.705,
+     "Demand analysis": 2.4610000000000003,
+     "Desugar": 4.417999999999999,
+     "Exitification transformation": 0.051,
+     "Float inwards": 0.06099999999999999,
+     "Float out": 3.909,
+     "Liberate case": 0.035,
+     "Parser": 4.191000000000001,
+     "Renamer/typechecker": 61.607,
+     "Simplifier": 97.20899999999999,
+     "SpecConstr": 0.836,
+     "Specialise": 0.7749999999999999,
+     "Worker Wrapper binds": 0.272,
+     "WriteIface": 1.5699999999999998,
+     "initializing unit database": 17.988,
+     "systool:as": 1.4089999999999998,
+     "systool:cc": 0.942,
+     "systool:linker": 2.362
+    },
+    "program_output": "53054",
+    "wall_of_min": 0.6754856109619141
+   },
+   "fno_code": {
+    "cpu_all": [
+     0.1422,
+     0.141,
+     0.1322
+    ],
+    "cpu_min": 0.13224,
+    "instructions": 404587222,
+    "maxrss_kb_max": 150236,
+    "wall_of_min": 0.14224863052368164
+   },
+   "lines": 156,
+   "tag": "mfloor"
+  },
+  "ghc_multi": {
+   "-O0": {
+    "cmd": "ghc -O0 -fforce-recomp -ddump-timings -i/var/tmp/medaka-scratch/claude-0/-root-medaka/4fa52b33-8a47-4534-8da6-3ac85e63b2c7/scratchpad/phases/in/multi/haskell -outputdir /var/tmp/medaka-scratch/claude-0/-root-medaka/4fa52b33-8a47-4534-8da6-3ac85e63b2c7/scratchpad/phases/build/multi/ghc-O0 /var/tmp/medaka-scratch/claude-0/-root-medaka/4fa52b33-8a47-4534-8da6-3ac85e63b2c7/scratchpad/phases/in/multi/haskell/Main.hs -o /var/tmp/medaka-scratch/claude-0/-root-medaka/4fa52b33-8a47-4534-8da6-3ac85e63b2c7/scratchpad/phases/build/multi/ghc-O0/prog",
+    "cpu_all": [
+     11.1347,
+     10.6885,
+     10.9046
+    ],
+    "cpu_min": 10.688484,
+    "instructions": 40201532632,
+    "maxrss_kb_max": 242860,
+    "phases_alloc": {
+     "Chasing dependencies": 10756016,
+     "CodeGen": 6799694920,
+     "CorePrep": 134143864,
+     "CoreTidy": 121482440,
+     "CoreToStg": 379333048,
+     "Desugar": 281443576,
+     "Parser": 700748200,
+     "Renamer/typechecker": 2085762992,
+     "Simplifier": 1162290408,
+     "WriteIface": 33195504,
+     "initializing unit database": 3863416,
+     "systool:as": 2507216,
+     "systool:cc": 269256,
+     "systool:linker": 1519144
+    },
+    "phases_ms_min": {
+     "Chasing dependencies": 8.497,
+     "CodeGen": 4477.267999999999,
+     "CorePrep": 82.29999999999998,
+     "CoreTidy": 110.79200000000003,
+     "CoreToStg": 362.54900000000004,
+     "Desugar": 437.85299999999995,
+     "Parser": 521.403,
+     "Renamer/typechecker": 1836.2429999999997,
+     "Simplifier": 1066.9419999999998,
+     "WriteIface": 15.264000000000001,
+     "initializing unit database": 18.852,
+     "systool:as": 12.167,
+     "systool:cc": 0.884,
+     "systool:linker": 1.979
+    },
+    "program_output": "23934",
+    "wall_of_min": 10.775798559188843
+   },
+   "-O2": {
+    "cmd": "ghc -O2 -fforce-recomp -ddump-timings -i/var/tmp/medaka-scratch/claude-0/-root-medaka/4fa52b33-8a47-4534-8da6-3ac85e63b2c7/scratchpad/phases/in/multi/haskell -outputdir /var/tmp/medaka-scratch/claude-0/-root-medaka/4fa52b33-8a47-4534-8da6-3ac85e63b2c7/scratchpad/phases/build/multi/ghc-O2 /var/tmp/medaka-scratch/claude-0/-root-medaka/4fa52b33-8a47-4534-8da6-3ac85e63b2c7/scratchpad/phases/in/multi/haskell/Main.hs -o /var/tmp/medaka-scratch/claude-0/-root-medaka/4fa52b33-8a47-4534-8da6-3ac85e63b2c7/scratchpad/phases/build/multi/ghc-O2/prog",
+    "cpu_all": [
+     38.2507,
+     37.8877,
+     38.0726
+    ],
+    "cpu_min": 37.887662,
+    "instructions": 126368495503,
+    "maxrss_kb_max": 280576,
+    "phases_alloc": {
+     "Called arity analysis": 467280,
+     "Chasing dependencies": 10756016,
+     "CodeGen": 10617644808,
+     "Common sub-expression": 933584,
+     "Constructed Product Result analysis": 77326920,
+     "CorePrep": 181668560,
+     "CoreTidy": 282928256,
+     "CoreToStg": 1049355376,
+     "Demand analysis": 479022792,
+     "Desugar": 282208008,
+     "Exitification transformation": 499296,
+     "Float inwards": 859776,
+     "Float out": 1119067256,
+     "Liberate case": 430104,
+     "Parser": 700748592,
+     "Renamer/typechecker": 2092650392,
+     "Simplifier": 21651526552,
+     "SpecConstr": 234080896,
+     "Specialise": 351912336,
+     "Worker Wrapper binds": 39026256,
+     "WriteIface": 46365928,
+     "initializing unit database": 3863416,
+     "systool:as": 2507856,
+     "systool:cc": 269264,
+     "systool:linker": 1519136
+    },
+    "phases_ms_min": {
+     "Called arity analysis": 0.21900000000000008,
+     "Chasing dependencies": 10.097,
+     "CodeGen": 7761.519999999999,
+     "Common sub-expression": 0.7570000000000005,
+     "Constructed Product Result analysis": 67.115,
+     "CorePrep": 199.20000000000002,
+     "CoreTidy": 270.815,
+     "CoreToStg": 1438.4559999999997,
+     "Demand analysis": 391.64800000000014,
+     "Desugar": 429.87299999999993,
+     "Exitification transformation": 0.34300000000000014,
+     "Float inwards": 0.5160000000000002,
+     "Float out": 1157.704,
+     "Liberate case": 0.3260000000000001,
+     "Parser": 558.5649999999999,
+     "Renamer/typechecker": 1938.6609999999998,
+     "Simplifier": 20666.339,
+     "SpecConstr": 220.29100000000003,
+     "Specialise": 252.59699999999998,
+     "Worker Wrapper binds": 38.456999999999994,
+     "WriteIface": 44.335,
+     "initializing unit database": 19.886,
+     "systool:as": 12.297,
+     "systool:cc": 1.044,
+     "systool:linker": 2.183
+    },
+    "program_output": "23934",
+    "wall_of_min": 39.12162661552429
+   },
+   "fno_code": {
+    "cpu_all": [
+     3.3854,
+     2.7085,
+     3.538
+    ],
+    "cpu_min": 2.708507,
+    "instructions": 8877221216,
+    "maxrss_kb_max": 216896,
+    "wall_of_min": 3.055687665939331
+   },
+   "lines": 18920,
+   "tag": "multi"
+  },
+  "medaka_10k": {
+   "build": {
+    "cpu_all": [
+     13.409,
+     13.214,
+     13.385
+    ],
+    "cpu_min": 13.214027,
+    "instructions": 62612258086,
+    "maxrss_kb_max": 657280,
+    "perf": {
+     "clang": {
+      "mb": null,
+      "ops": null,
+      "s_min": 9.159149885177612
+     },
+     "emit": {
+      "mb": null,
+      "ops": null,
+      "s_min": 13.206744909286499
+     },
+     "emit-ir": {
+      "mb": null,
+      "ops": null,
+      "s_min": 3.557060956954956
+     },
+     "gc-probe": {
+      "mb": null,
+      "ops": null,
+      "s_min": 0.006123065948486328
+     },
+     "rt-obj": {
+      "mb": null,
+      "ops": null,
+      "s_min": 0.1181180477142334
+     },
+     "total": {
+      "mb": null,
+      "ops": null,
+      "s_min": 13.206744909286499
+     }
+    },
+    "wall_of_min": 13.232386589050293
+   },
+   "build_split": {
+    "clang_argv_tails": [
+     [
+      "--version"
+     ],
+     [
+      "--version"
+     ],
+     [
+      "-print-prog-name=ld.lld"
+     ],
+     [
+      "--version"
+     ],
+     [
+      "-print-prog-name=llvm-nm"
+     ],
+     [
+      "-c",
+      "/root/medaka/.claude/worktrees/compiled-humming-kahn/runtime/medaka_process.c",
+      "-o",
+      "/var/tmp/medaka-scratch/medaka_build_qguR8X/process.o"
+     ],
+     [
+      "-Wl,--gc-sections",
+      "-lm",
+      "-o",
+      "/var/tmp/medaka-scratch/claude-0/-root-medaka/4fa52b33-8a47-4534-8da6-3ac85e63b2c7/scratchpad/phases/build/10k/medaka_prog"
+     ]
+    ],
+    "clang_calls": 7,
+    "clang_cpu": 9.698735,
+    "clang_maxrss_kb": 154964,
+    "cpu": 13.804272000000001,
+    "driver_cpu_by_difference": 0.1795520000000015,
+    "emitter_calls": 1,
+    "emitter_cpu": 3.7292810000000003,
+    "emitter_maxrss_kb": 608316,
+    "maxrss_kb": 608316,
+    "perf": {
+     "clang": {
+      "s": 9.552206993103027
+     },
+     "emit": {
+      "s": 13.705862045288086
+     },
+     "emit-ir": {
+      "s": 3.8257060050964355
+     },
+     "gc-probe": {
+      "s": 0.006107807159423828
+     },
+     "rt-obj": {
+      "s": 0.18797707557678223
+     },
+     "total": {
+      "s": 13.705862045288086
+     }
+    },
+    "rc": 0,
+    "shim_cpu_each": 0.024588,
+    "sys": 0.583508,
+    "user": 13.220764,
+    "wall": 13.730153560638428
+   },
+   "check": {
+    "cpu_all": [
+     1.3832,
+     1.3987,
+     1.362
+    ],
+    "cpu_min": 1.362007,
+    "instructions": 5609348374,
+    "maxrss_kb_max": 177752,
+    "perf": {
+     "check": {
+      "mb": null,
+      "ops": null,
+      "s_min": 1.211974859237671
+     },
+     "load": {
+      "mb": null,
+      "ops": null,
+      "s_min": 0.1253190040588379
+     },
+     "total": {
+      "mb": null,
+      "ops": null,
+      "s_min": 1.3372938632965088
+     }
+    },
+    "wall_of_min": 1.3674266338348389
+   },
+   "lines": 9424,
+   "program_output": "908757",
+   "stages": {
+    "cpu_all": [
+     7.6122,
+     7.8324,
+     8.1208
+    ],
+    "cpu_min": 7.612183999999999,
+    "maxrss_kb_max": 1362732,
+    "perf": {
+     "dce": {
+      "mb": 26.820358276367188,
+      "ops": 0,
+      "s_min": 0.036605119705200195
+     },
+     "desugar": {
+      "mb": 22.372817993164062,
+      "ops": 0,
+      "s_min": 0.06035900115966797
+     },
+     "elaborate": {
+      "mb": 909.6279754638672,
+      "ops": 813545,
+      "s_min": 1.6912798881530762
+     },
+     "emit": {
+      "mb": 917.2809143066406,
+      "ops": 164295,
+      "s_min": 2.0633108615875244
+     },
+     "exhaust-guards": {
+      "mb": 8.60345458984375,
+      "ops": 0,
+      "s_min": 0.021216869354248047
+     },
+     "fmt": {
+      "mb": 515.5761108398438,
+      "ops": 0,
+      "s_min": 0.5235140323638916
+     },
+     "lint": {
+      "mb": 426.31349182128906,
+      "ops": 44030,
+      "s_min": 0.3998579978942871
+     },
+     "lower": {
+      "mb": 147.91268920898438,
+      "ops": 10742,
+      "s_min": 0.29624199867248535
+     },
+     "mangle": {
+      "mb": 22.094497680664062,
+      "ops": 37,
+      "s_min": 0.031603097915649414
+     },
+     "mark": {
+      "mb": 5.258331298828125,
+      "ops": 416840,
+      "s_min": 0.022344112396240234
+     },
+     "parse": {
+      "mb": 188.46156311035156,
+      "ops": 0,
+      "s_min": 0.21399784088134766
+     },
+     "parse-prelude": {
+      "mb": 31.60498046875,
+      "ops": 0,
+      "s_min": 0.028742074966430664
+     },
+     "resolve": {
+      "mb": 28.063278198242188,
+      "ops": 8560,
+      "s_min": 0.05679488182067871
+     },
+     "total": {
+      "mb": 4301.021331787109,
+      "ops": null,
+      "s_min": 7.575118064880371
+     },
+     "typecheck": {
+      "mb": 840.4537353515625,
+      "ops": 504921,
+      "s_min": 1.6060869693756104
+     }
+    },
+    "wall_of_min": 7.635278224945068
+   },
+   "tag": "10k"
+  },
+  "medaka_2k": {
+   "build": {
+    "cpu_all": [
+     3.2666,
+     3.3135,
+     3.2071
+    ],
+    "cpu_min": 3.2070849999999997,
+    "instructions": 14599969852,
+    "maxrss_kb_max": 178836,
+    "perf": {
+     "clang": {
+      "mb": null,
+      "ops": null,
+      "s_min": 2.1323277950286865
+     },
+     "emit": {
+      "mb": null,
+      "ops": null,
+      "s_min": 3.070307970046997
+     },
+     "emit-ir": {
+      "mb": null,
+      "ops": null,
+      "s_min": 0.7142040729522705
+     },
+     "gc-probe": {
+      "mb": null,
+      "ops": null,
+      "s_min": 0.0042989253997802734
+     },
+     "rt-obj": {
+      "mb": null,
+      "ops": null,
+      "s_min": 0.10605001449584961
+     },
+     "total": {
+      "mb": null,
+      "ops": null,
+      "s_min": 3.070307970046997
+     }
+    },
+    "wall_of_min": 3.0952019691467285
+   },
+   "build_split": {
+    "clang_argv_tails": [
+     [
+      "--version"
+     ],
+     [
+      "--version"
+     ],
+     [
+      "-print-prog-name=ld.lld"
+     ],
+     [
+      "--version"
+     ],
+     [
+      "-print-prog-name=llvm-nm"
+     ],
+     [
+      "-c",
+      "/root/medaka/.claude/worktrees/compiled-humming-kahn/runtime/medaka_process.c",
+      "-o",
+      "/var/tmp/medaka-scratch/medaka_build_zRLEmq/process.o"
+     ],
+     [
+      "-Wl,--gc-sections",
+      "-lm",
+      "-o",
+      "/var/tmp/medaka-scratch/claude-0/-root-medaka/4fa52b33-8a47-4534-8da6-3ac85e63b2c7/scratchpad/phases/build/2k/medaka_prog"
+     ]
+    ],
+    "clang_calls": 7,
+    "clang_cpu": 2.2482930000000003,
+    "clang_maxrss_kb": 106896,
+    "cpu": 3.299187,
+    "driver_cpu_by_difference": 0.17156999999999956,
+    "emitter_calls": 1,
+    "emitter_cpu": 0.705692,
+    "emitter_maxrss_kb": 180040,
+    "maxrss_kb": 180040,
+    "perf": {
+     "clang": {
+      "s": 2.1107239723205566
+     },
+     "emit": {
+      "s": 3.168437957763672
+     },
+     "emit-ir": {
+      "s": 0.7355320453643799
+     },
+     "gc-probe": {
+      "s": 0.006078958511352539
+     },
+     "rt-obj": {
+      "s": 0.20632314682006836
+     },
+     "total": {
+      "s": 3.168437957763672
+     }
+    },
+    "rc": 0,
+    "shim_cpu_each": 0.021704,
+    "sys": 0.33052,
+    "user": 2.968667,
+    "wall": 3.1923320293426514
+   },
+   "check": {
+    "cpu_all": [
+     0.2262,
+     0.2074,
+     0.1823
+    ],
+    "cpu_min": 0.182255,
+    "instructions": 859970073,
+    "maxrss_kb_max": 150524,
+    "perf": {
+     "check": {
+      "mb": null,
+      "ops": null,
+      "s_min": 0.12532591819763184
+     },
+     "load": {
+      "mb": null,
+      "ops": null,
+      "s_min": 0.024706125259399414
+     },
+     "total": {
+      "mb": null,
+      "ops": null,
+      "s_min": 0.1523449420928955
+     }
+    },
+    "wall_of_min": 0.17531752586364746
+   },
+   "lines": 1910,
+   "program_output": "969221",
+   "stages": {
+    "cpu_all": [
+     1.4893,
+     1.519,
+     1.7312
+    ],
+    "cpu_min": 1.48929,
+    "maxrss_kb_max": 219140,
+    "perf": {
+     "dce": {
+      "mb": 7.140045166015625,
+      "ops": 0,
+      "s_min": 0.006314992904663086
+     },
+     "desugar": {
+      "mb": 4.520538330078125,
+      "ops": 0,
+      "s_min": 0.005331993103027344
+     },
+     "elaborate": {
+      "mb": 225.1492919921875,
+      "ops": 234525,
+      "s_min": 0.32047581672668457
+     },
+     "emit": {
+      "mb": 245.31678771972656,
+      "ops": 19931,
+      "s_min": 0.44142889976501465
+     },
+     "exhaust-guards": {
+      "mb": 1.5692291259765625,
+      "ops": 0,
+      "s_min": 0.0024640560150146484
+     },
+     "fmt": {
+      "mb": 103.36627197265625,
+      "ops": 0,
+      "s_min": 0.11479806900024414
+     },
+     "lint": {
+      "mb": 85.855224609375,
+      "ops": 1870,
+      "s_min": 0.09405517578125
+     },
+     "lower": {
+      "mb": 41.38362121582031,
+      "ops": 2956,
+      "s_min": 0.0663449764251709
+     },
+     "mangle": {
+      "mb": 6.759765625,
+      "ops": 37,
+      "s_min": 0.008101940155029297
+     },
+     "mark": {
+      "mb": 1.6220550537109375,
+      "ops": 253640,
+      "s_min": 0.004541873931884766
+     },
+     "parse": {
+      "mb": 38.061126708984375,
+      "ops": 0,
+      "s_min": 0.03043198585510254
+     },
+     "parse-prelude": {
+      "mb": 31.605712890625,
+      "ops": 0,
+      "s_min": 0.02651691436767578
+     },
+     "resolve": {
+      "mb": 6.146209716796875,
+      "ops": 1760,
+      "s_min": 0.0065021514892578125
+     },
+     "total": {
+      "mb": 1046.960693359375,
+      "ops": null,
+      "s_min": 1.4960529804229736
+     },
+     "typecheck": {
+      "mb": 205.9342498779297,
+      "ops": 160977,
+      "s_min": 0.2811710834503174
+     }
+    },
+    "wall_of_min": 1.5053975582122803
+   },
+   "tag": "2k"
+  },
+  "medaka_40k": {
+   "build": {
+    "cpu_all": [
+     69.6912,
+     64.3291,
+     67.201
+    ],
+    "cpu_min": 64.329065,
+    "instructions": 253640158706,
+    "maxrss_kb_max": 2443840,
+    "perf": {
+     "clang": {
+      "mb": null,
+      "ops": null,
+      "s_min": 42.13655090332031
+     },
+     "emit": {
+      "mb": null,
+      "ops": null,
+      "s_min": 64.93307995796204
+     },
+     "emit-ir": {
+      "mb": null,
+      "ops": null,
+      "s_min": 21.19061803817749
+     },
+     "gc-probe": {
+      "mb": null,
+      "ops": null,
+      "s_min": 0.006515979766845703
+     },
+     "rt-obj": {
+      "mb": null,
+      "ops": null,
+      "s_min": 0.11860918998718262
+     },
+     "total": {
+      "mb": null,
+      "ops": null,
+      "s_min": 64.93307995796204
+     }
+    },
+    "wall_of_min": 64.96084523200989
+   },
+   "build_split": {
+    "clang_argv_tails": [
+     [
+      "--version"
+     ],
+     [
+      "--version"
+     ],
+     [
+      "-print-prog-name=ld.lld"
+     ],
+     [
+      "--version"
+     ],
+     [
+      "-print-prog-name=llvm-nm"
+     ],
+     [
+      "-c",
+      "/root/medaka/.claude/worktrees/compiled-humming-kahn/runtime/medaka_process.c",
+      "-o",
+      "/var/tmp/medaka-scratch/medaka_build_EVRHpi/process.o"
+     ],
+     [
+      "-Wl,--gc-sections",
+      "-lm",
+      "-o",
+      "/var/tmp/medaka-scratch/claude-0/-root-medaka/4fa52b33-8a47-4534-8da6-3ac85e63b2c7/scratchpad/phases/build/40k/medaka_prog"
+     ]
+    ],
+    "clang_calls": 7,
+    "clang_cpu": 41.468372,
+    "clang_maxrss_kb": 344964,
+    "cpu": 68.823001,
+    "driver_cpu_by_difference": 0.27365900000000326,
+    "emitter_calls": 1,
+    "emitter_cpu": 26.891962,
+    "emitter_maxrss_kb": 2055272,
+    "maxrss_kb": 2055272,
+    "perf": {
+     "clang": {
+      "s": 47.14405393600464
+     },
+     "emit": {
+      "s": 83.39094114303589
+     },
+     "emit-ir": {
+      "s": 35.23850703239441
+     },
+     "gc-probe": {
+      "s": 0.052323102951049805
+     },
+     "rt-obj": {
+      "s": 0.599951982498169
+     },
+     "total": {
+      "s": 83.39094114303589
+     }
+    },
+    "rc": 0,
+    "shim_cpu_each": 0.023626,
+    "sys": 1.2735319999999999,
+    "user": 67.549469,
+    "wall": 83.42752575874329
+   },
+   "check": {
+    "cpu_all": [
+     11.4637,
+     10.8202,
+     11.9059
+    ],
+    "cpu_min": 10.820246,
+    "instructions": 34650217741,
+    "maxrss_kb_max": 626588,
+    "perf": {
+     "check": {
+      "mb": null,
+      "ops": null,
+      "s_min": 9.91779613494873
+     },
+     "load": {
+      "mb": null,
+      "ops": null,
+      "s_min": 0.8607981204986572
+     },
+     "total": {
+      "mb": null,
+      "ops": null,
+      "s_min": 10.808470964431763
+     }
+    },
+    "wall_of_min": 10.914612770080566
+   },
+   "lines": 37601,
+   "program_output": "686219",
+   "stages": {
+    "cpu_all": [
+     49.1137,
+     50.1613,
+     51.2891
+    ],
+    "cpu_min": 49.113657999999994,
+    "maxrss_kb_max": 4923540,
+    "perf": {
+     "dce": {
+      "mb": 100.80166625976562,
+      "ops": 0,
+      "s_min": 0.3388710021972656
+     },
+     "desugar": {
+      "mb": 89.39158630371094,
+      "ops": 0,
+      "s_min": 0.3714561462402344
+     },
+     "elaborate": {
+      "mb": 4793.796340942383,
+      "ops": 2985055,
+      "s_min": 15.204504013061523
+     },
+     "emit": {
+      "mb": 3503.3336334228516,
+      "ops": 1940768,
+      "s_min": 9.414882898330688
+     },
+     "exhaust-guards": {
+      "mb": 38.01280212402344,
+      "ops": 0,
+      "s_min": 0.1049039363861084
+     },
+     "fmt": {
+      "mb": 2069.209442138672,
+      "ops": 0,
+      "s_min": 2.0672497749328613
+     },
+     "lint": {
+      "mb": 1715.6199188232422,
+      "ops": 696321,
+      "s_min": 2.8946900367736816
+     },
+     "lower": {
+      "mb": 564.8189239501953,
+      "ops": 39939,
+      "s_min": 1.2114479541778564
+     },
+     "mangle": {
+      "mb": 85.61415100097656,
+      "ops": 37,
+      "s_min": 0.1277451515197754
+     },
+     "mark": {
+      "mb": 18.934890747070312,
+      "ops": 1028840,
+      "s_min": 0.10877203941345215
+     },
+     "parse": {
+      "mb": 752.8262023925781,
+      "ops": 0,
+      "s_min": 1.0472640991210938
+     },
+     "parse-prelude": {
+      "mb": 31.607101440429688,
+      "ops": 0,
+      "s_min": 0.02703404426574707
+     },
+     "resolve": {
+      "mb": 119.94052124023438,
+      "ops": 34060,
+      "s_min": 0.36824607849121094
+     },
+     "total": {
+      "mb": 19250.19660949707,
+      "ops": null,
+      "s_min": 49.05467391014099
+     },
+     "typecheck": {
+      "mb": 4524.930068969727,
+      "ops": 1794883,
+      "s_min": 14.411715984344482
+     }
+    },
+    "wall_of_min": 49.22758173942566
+   },
+   "tag": "40k"
+  },
+  "medaka_floor": {
+   "build": {
+    "cpu_all": [
+     0.9902,
+     0.9816,
+     0.9719
+    ],
+    "cpu_min": 0.971857,
+    "instructions": 3690103185,
+    "maxrss_kb_max": 108208,
+    "perf": {
+     "clang": {
+      "mb": null,
+      "ops": null,
+      "s_min": 0.5015380382537842
+     },
+     "emit": {
+      "mb": null,
+      "ops": null,
+      "s_min": 0.9042060375213623
+     },
+     "emit-ir": {
+      "mb": null,
+      "ops": null,
+      "s_min": 0.18626999855041504
+     },
+     "gc-probe": {
+      "mb": null,
+      "ops": null,
+      "s_min": 0.005215883255004883
+     },
+     "rt-obj": {
+      "mb": null,
+      "ops": null,
+      "s_min": 0.09692907333374023
+     },
+     "total": {
+      "mb": null,
+      "ops": null,
+      "s_min": 0.9042060375213623
+     }
+    },
+    "wall_of_min": 0.9474711418151855
+   },
+   "build_split": {
+    "clang_argv_tails": [
+     [
+      "--version"
+     ],
+     [
+      "--version"
+     ],
+     [
+      "-print-prog-name=ld.lld"
+     ],
+     [
+      "--version"
+     ],
+     [
+      "-print-prog-name=llvm-nm"
+     ],
+     [
+      "-c",
+      "/root/medaka/.claude/worktrees/compiled-humming-kahn/runtime/medaka_process.c",
+      "-o",
+      "/var/tmp/medaka-scratch/medaka_build_JH8pSd/process.o"
+     ],
+     [
+      "-Wl,--gc-sections",
+      "-lm",
+      "-o",
+      "/var/tmp/medaka-scratch/claude-0/-root-medaka/4fa52b33-8a47-4534-8da6-3ac85e63b2c7/scratchpad/phases/build/floor/medaka_prog"
+     ]
+    ],
+    "clang_calls": 7,
+    "clang_cpu": 0.651762,
+    "clang_maxrss_kb": 106828,
+    "cpu": 1.223678,
+    "driver_cpu_by_difference": 0.1711400000000001,
+    "emitter_calls": 1,
+    "emitter_cpu": 0.224904,
+    "emitter_maxrss_kb": 55016,
+    "maxrss_kb": 108124,
+    "perf": {
+     "clang": {
+      "s": 0.5915861129760742
+     },
+     "emit": {
+      "s": 1.150576114654541
+     },
+     "emit-ir": {
+      "s": 0.2531459331512451
+     },
+     "gc-probe": {
+      "s": 0.007060050964355469
+     },
+     "rt-obj": {
+      "s": 0.18657898902893066
+     },
+     "total": {
+      "s": 1.150576114654541
+     }
+    },
+    "rc": 0,
+    "shim_cpu_each": 0.021984,
+    "sys": 0.311868,
+    "user": 0.91181,
+    "wall": 1.1721677780151367
+   },
+   "check": {
+    "cpu_all": [
+     0.0726,
+     0.0611,
+     0.0562
+    ],
+    "cpu_min": 0.056216999999999996,
+    "instructions": 188366746,
+    "maxrss_kb_max": 42508,
+    "perf": {
+     "check": {
+      "mb": null,
+      "ops": null,
+      "s_min": 0.012473106384277344
+     },
+     "load": {
+      "mb": null,
+      "ops": null,
+      "s_min": 0.009243965148925781
+     },
+     "total": {
+      "mb": null,
+      "ops": null,
+      "s_min": 0.021717071533203125
+     }
+    },
+    "wall_of_min": 0.04823803901672363
+   },
+   "lines": 87,
+   "program_output": "10921",
+   "stages": {
+    "cpu_all": [
+     0.4797,
+     0.4533,
+     0.41
+    ],
+    "cpu_min": 0.41004399999999996,
+    "maxrss_kb_max": 76688,
+    "perf": {
+     "dce": {
+      "mb": 2.46148681640625,
+      "ops": 0,
+      "s_min": 0.0021278858184814453
+     },
+     "desugar": {
+      "mb": 0.181427001953125,
+      "ops": 0,
+      "s_min": 0.0001659393310546875
+     },
+     "elaborate": {
+      "mb": 87.83674621582031,
+      "ops": 94085,
+      "s_min": 0.10776519775390625
+     },
+     "emit": {
+      "mb": 85.69049072265625,
+      "ops": 5743,
+      "s_min": 0.12222695350646973
+     },
+     "exhaust-guards": {
+      "mb": 0.093231201171875,
+      "ops": 0,
+      "s_min": 0.00012993812561035156
+     },
+     "fmt": {
+      "mb": 4.0457000732421875,
+      "ops": 0,
+      "s_min": 0.0031080245971679688
+     },
+     "lint": {
+      "mb": 4.0117034912109375,
+      "ops": 6,
+      "s_min": 0.0034041404724121094
+     },
+     "lower": {
+      "mb": 16.547378540039062,
+      "ops": 1061,
+      "s_min": 0.014191150665283203
+     },
+     "mangle": {
+      "mb": 3.4807281494140625,
+      "ops": 37,
+      "s_min": 0.008733987808227539
+     },
+     "mark": {
+      "mb": 0.72174072265625,
+      "ops": 214040,
+      "s_min": 0.0017809867858886719
+     },
+     "parse": {
+      "mb": 1.5882415771484375,
+      "ops": 0,
+      "s_min": 0.0010378360748291016
+     },
+     "parse-prelude": {
+      "mb": 31.607254028320312,
+      "ops": 0,
+      "s_min": 0.03026294708251953
+     },
+     "resolve": {
+      "mb": 1.488494873046875,
+      "ops": 110,
+      "s_min": 0.001486063003540039
+     },
+     "total": {
+      "mb": 321.6272430419922,
+      "ops": null,
+      "s_min": 0.4066751003265381
+     },
+     "typecheck": {
+      "mb": 80.09561157226562,
+      "ops": 77565,
+      "s_min": 0.1077120304107666
+     }
+    },
+    "wall_of_min": 0.41393494606018066
+   },
+   "tag": "floor"
+  },
+  "medaka_mfloor": {
+   "build": {
+    "cpu_all": [
+     1.0997,
+     1.1036,
+     1.0281
+    ],
+    "cpu_min": 1.028114,
+    "instructions": 4011339690,
+    "maxrss_kb_max": 108172,
+    "perf": {
+     "clang": {
+      "mb": null,
+      "ops": null,
+      "s_min": 0.5344409942626953
+     },
+     "emit": {
+      "mb": null,
+      "ops": null,
+      "s_min": 0.9469180107116699
+     },
+     "emit-ir": {
+      "mb": null,
+      "ops": null,
+      "s_min": 0.21852707862854004
+     },
+     "gc-probe": {
+      "mb": null,
+      "ops": null,
+      "s_min": 0.005712985992431641
+     },
+     "rt-obj": {
+      "mb": null,
+      "ops": null,
+      "s_min": 0.09018707275390625
+     },
+     "total": {
+      "mb": null,
+      "ops": null,
+      "s_min": 0.9469180107116699
+     }
+    },
+    "wall_of_min": 0.9696035385131836
+   },
+   "build_split": {
+    "clang_argv_tails": [
+     [
+      "--version"
+     ],
+     [
+      "--version"
+     ],
+     [
+      "-print-prog-name=ld.lld"
+     ],
+     [
+      "--version"
+     ],
+     [
+      "-print-prog-name=llvm-nm"
+     ],
+     [
+      "-c",
+      "/root/medaka/.claude/worktrees/compiled-humming-kahn/runtime/medaka_process.c",
+      "-o",
+      "/var/tmp/medaka-scratch/medaka_build_6c3HpC/process.o"
+     ],
+     [
+      "-Wl,--gc-sections",
+      "-lm",
+      "-o",
+      "/var/tmp/medaka-scratch/claude-0/-root-medaka/4fa52b33-8a47-4534-8da6-3ac85e63b2c7/scratchpad/phases/build/mfloor/medaka_prog"
+     ]
+    ],
+    "clang_calls": 7,
+    "clang_cpu": 0.655359,
+    "clang_maxrss_kb": 106712,
+    "cpu": 1.3305829999999998,
+    "driver_cpu_by_difference": 0.3520669999999999,
+    "emitter_calls": 1,
+    "emitter_cpu": 0.32315699999999997,
+    "emitter_maxrss_kb": 70368,
+    "maxrss_kb": 108116,
+    "perf": {
+     "clang": {
+      "s": 0.5695240497589111
+     },
+     "emit": {
+      "s": 1.2621259689331055
+     },
+     "emit-ir": {
+      "s": 0.3574948310852051
+     },
+     "gc-probe": {
+      "s": 0.006825923919677734
+     },
+     "rt-obj": {
+      "s": 0.2053520679473877
+     },
+     "total": {
+      "s": 1.2621259689331055
+     }
+    },
+    "rc": 0,
+    "sys": 0.297008,
+    "user": 1.033575,
+    "wall": 1.28829026222229
+   },
+   "check": {
+    "cpu_all": [
+     0.077,
+     0.0786,
+     0.0616
+    ],
+    "cpu_min": 0.061576,
+    "instructions": 238489307,
+    "maxrss_kb_max": 54992,
+    "perf": {
+     "check": {
+      "mb": null,
+      "ops": null,
+      "s_min": 0.021203994750976562
+     },
+     "load": {
+      "mb": null,
+      "ops": null,
+      "s_min": 0.009183883666992188
+     },
+     "total": {
+      "mb": null,
+      "ops": null,
+      "s_min": 0.03038787841796875
+     }
+    },
+    "wall_of_min": 0.05484509468078613
+   },
+   "lines": 155,
+   "program_output": "53054",
+   "stages": {
+    "cpu_all": [
+     0.1359,
+     0.1727,
+     0.1945
+    ],
+    "cpu_min": 0.135897,
+    "maxrss_kb_max": 26912,
+    "perf": {
+     "desugar": {
+      "mb": 0.3085784912109375,
+      "ops": 0,
+      "s_min": 0.0003180503845214844
+     },
+     "load": {
+      "mb": 3.152618408203125,
+      "ops": 11,
+      "s_min": 0.0027370452880859375
+     },
+     "parse": {
+      "mb": 31.640304565429688,
+      "ops": 0,
+      "s_min": 0.026645898818969727
+     },
+     "resolve": {
+      "mb": 6.5519256591796875,
+      "ops": 447,
+      "s_min": 0.0068340301513671875
+     },
+     "total": {
+      "mb": 123.77272033691406,
+      "ops": null,
+      "s_min": 0.13272619247436523
+     },
+     "typecheck": {
+      "mb": 82.1180419921875,
+      "ops": 76646,
+      "s_min": 0.09606099128723145
+     }
+    },
+    "wall_of_min": 0.13678789138793945
+   },
+   "tag": "mfloor"
+  },
+  "medaka_multi": {
+   "build": {
+    "cpu_all": [
+     26.9481,
+     26.6415,
+     27.5434
+    ],
+    "cpu_min": 26.641453,
+    "instructions": 121173571739,
+    "maxrss_kb_max": 1262840,
+    "perf": {
+     "clang": {
+      "mb": null,
+      "ops": null,
+      "s_min": 18.516879081726074
+     },
+     "emit": {
+      "mb": null,
+      "ops": null,
+      "s_min": 26.643703937530518
+     },
+     "emit-ir": {
+      "mb": null,
+      "ops": null,
+      "s_min": 7.259349822998047
+     },
+     "gc-probe": {
+      "mb": null,
+      "ops": null,
+      "s_min": 0.01430201530456543
+     },
+     "rt-obj": {
+      "mb": null,
+      "ops": null,
+      "s_min": 0.1145319938659668
+     },
+     "total": {
+      "mb": null,
+      "ops": null,
+      "s_min": 26.643703937530518
+     }
+    },
+    "wall_of_min": 26.67037034034729
+   },
+   "build_split": {
+    "clang_argv_tails": [
+     [
+      "--version"
+     ],
+     [
+      "--version"
+     ],
+     [
+      "-print-prog-name=ld.lld"
+     ],
+     [
+      "--version"
+     ],
+     [
+      "-print-prog-name=llvm-nm"
+     ],
+     [
+      "-c",
+      "/root/medaka/.claude/worktrees/compiled-humming-kahn/runtime/medaka_process.c",
+      "-o",
+      "/var/tmp/medaka-scratch/medaka_build_nyDjvt/process.o"
+     ],
+     [
+      "-Wl,--gc-sections",
+      "-lm",
+      "-o",
+      "/var/tmp/medaka-scratch/claude-0/-root-medaka/4fa52b33-8a47-4534-8da6-3ac85e63b2c7/scratchpad/phases/build/multi/medaka_prog"
+     ]
+    ],
+    "clang_calls": 7,
+    "clang_cpu": 20.672485,
+    "clang_maxrss_kb": 227080,
+    "cpu": 28.370718,
+    "driver_cpu_by_difference": 0.2617349999999994,
+    "emitter_calls": 1,
+    "emitter_cpu": 7.245786,
+    "emitter_maxrss_kb": 1002792,
+    "maxrss_kb": 1002792,
+    "perf": {
+     "clang": {
+      "s": 20.752174139022827
+     },
+     "emit": {
+      "s": 28.74735403060913
+     },
+     "emit-ir": {
+      "s": 7.5882861614227295
+     },
+     "gc-probe": {
+      "s": 0.019145965576171875
+     },
+     "rt-obj": {
+      "s": 0.23753094673156738
+     },
+     "total": {
+      "s": 28.74735403060913
+     }
+    },
+    "rc": 0,
+    "shim_cpu_each": 0.023839,
+    "sys": 0.7978,
+    "user": 27.572918,
+    "wall": 28.77734637260437
+   },
+   "check": {
+    "cpu_all": [
+     2.4761,
+     2.6677,
+     3.028
+    ],
+    "cpu_min": 2.476132,
+    "instructions": 9649818269,
+    "maxrss_kb_max": 248632,
+    "perf": {
+     "check": {
+      "mb": null,
+      "ops": null,
+      "s_min": 2.1410419940948486
+     },
+     "load": {
+      "mb": null,
+      "ops": null,
+      "s_min": 0.29166507720947266
+     },
+     "total": {
+      "mb": null,
+      "ops": null,
+      "s_min": 2.4327070713043213
+     }
+    },
+    "wall_of_min": 2.4709272384643555
+   },
+   "lines": 18901,
+   "program_output": "23934",
+   "stages": {
+    "cpu_all": [
+     2.8592,
+     2.9131,
+     2.994
+    ],
+    "cpu_min": 2.859242,
+    "maxrss_kb_max": 178108,
+    "perf": {
+     "desugar": {
+      "mb": 44.73712158203125,
+      "ops": 0,
+      "s_min": 0.10457396507263184
+     },
+     "load": {
+      "mb": 423.24632263183594,
+      "ops": 272,
+      "s_min": 0.47661805152893066
+     },
+     "parse": {
+      "mb": 31.6373291015625,
+      "ops": 0,
+      "s_min": 0.028266191482543945
+     },
+     "resolve": {
+      "mb": 84.96974182128906,
+      "ops": 19939,
+      "s_min": 0.19157695770263672
+     },
+     "total": {
+      "mb": 1768.2964782714844,
+      "ops": null,
+      "s_min": 3.0651938915252686
+     },
+     "typecheck": {
+      "mb": 1183.7056884765625,
+      "ops": 787502,
+      "s_min": 2.206281900405884
+     }
+    },
+    "wall_of_min": 3.13022780418396
+   },
+   "tag": "multi"
+  },
+  "ocaml_10k": {
+   "build": {
+    "cpu_all": [
+     0.9105,
+     0.9024,
+     0.9089
+    ],
+    "cpu_min": 0.9024129999999999,
+    "instructions": 6179209727,
+    "maxrss_kb_max": 110288,
+    "phases_min": {
+     "file": 0.833,
+     "file/generate": 0.479,
+     "file/generate/assemble": 0.105,
+     "file/generate/cmm": 0.017,
+     "file/generate/compile_phrases": 0.257,
+     "file/generate/compile_phrases/cmm_invariants": 0.002,
+     "file/generate/compile_phrases/comballoc": 0.004,
+     "file/generate/compile_phrases/cse": 0.017,
+     "file/generate/compile_phrases/deadcode": 0.008,
+     "file/generate/compile_phrases/emit": 0.016,
+     "file/generate/compile_phrases/linearize": 0.006,
+     "file/generate/compile_phrases/liveness": 0.024,
+     "file/generate/compile_phrases/other": 0.036,
+     "file/generate/compile_phrases/polling": 0.006,
+     "file/generate/compile_phrases/regalloc": 0.055,
+     "file/generate/compile_phrases/scheduling": 0.002,
+     "file/generate/compile_phrases/selection": 0.035,
+     "file/generate/compile_phrases/spill": 0.027,
+     "file/generate/compile_phrases/split": 0.018,
+     "file/generate/other": 0.094,
+     "file/parsing": 0.054,
+     "file/parsing/other": 0.001,
+     "file/parsing/parser": 0.053,
+     "file/transl": 0.059,
+     "file/typing": 0.234,
+     "link": 0.051,
+     "link/assemble": 0.003,
+     "link/c-linker": 0.044,
+     "link/other": 0.002,
+     "link/selection": 0.0,
+     "other-toplevel": 0.009
+    },
+    "wall_of_min": 0.91162109375
+   },
+   "cmd": "ocamlopt.opt -dprofile -I /var/tmp/medaka-scratch/claude-0/-root-medaka/4fa52b33-8a47-4534-8da6-3ac85e63b2c7/scratchpad/phases/build/10k/ocaml /var/tmp/medaka-scratch/claude-0/-root-medaka/4fa52b33-8a47-4534-8da6-3ac85e63b2c7/scratchpad/phases/build/10k/ocaml/prog.ml -o /var/tmp/medaka-scratch/claude-0/-root-medaka/4fa52b33-8a47-4534-8da6-3ac85e63b2c7/scratchpad/phases/build/10k/ocaml/prog",
+   "lines": 8056,
+   "program_output": "908757",
+   "tag": "10k",
+   "typing_only": {
+    "cpu_all": [
+     0.3295,
+     0.338,
+     0.3153
+    ],
+    "cpu_min": 0.315318,
+    "instructions": 1905155555,
+    "maxrss_kb_max": 74300,
+    "wall_of_min": 0.3164999485015869
+   }
+  },
+  "ocaml_2k": {
+   "build": {
+    "cpu_all": [
+     0.235,
+     0.2334,
+     0.2403
+    ],
+    "cpu_min": 0.23339,
+    "instructions": 1329949676,
+    "maxrss_kb_max": 38204,
+    "phases_min": {
+     "file": 0.171,
+     "file/generate": 0.101,
+     "file/generate/assemble": 0.024,
+     "file/generate/cmm": 0.002,
+     "file/generate/compile_phrases": 0.054,
+     "file/generate/compile_phrases/comballoc": 0.001,
+     "file/generate/compile_phrases/cse": 0.004,
+     "file/generate/compile_phrases/deadcode": 0.001,
+     "file/generate/compile_phrases/emit": 0.004,
+     "file/generate/compile_phrases/linearize": 0.001,
+     "file/generate/compile_phrases/liveness": 0.005,
+     "file/generate/compile_phrases/other": 0.007,
+     "file/generate/compile_phrases/polling": 0.001,
+     "file/generate/compile_phrases/regalloc": 0.013,
+     "file/generate/compile_phrases/selection": 0.006,
+     "file/generate/compile_phrases/spill": 0.006,
+     "file/generate/compile_phrases/split": 0.004,
+     "file/generate/other": 0.019,
+     "file/parsing": 0.012,
+     "file/parsing/parser": 0.012,
+     "file/transl": 0.011,
+     "file/typing": 0.045,
+     "link": 0.046,
+     "link/assemble": 0.004,
+     "link/c-linker": 0.04,
+     "link/liveness": 0.0,
+     "link/other": 0.001,
+     "other-toplevel": 0.009
+    },
+    "wall_of_min": 0.24021172523498535
+   },
+   "cmd": "ocamlopt.opt -dprofile -I /var/tmp/medaka-scratch/claude-0/-root-medaka/4fa52b33-8a47-4534-8da6-3ac85e63b2c7/scratchpad/phases/build/2k/ocaml /var/tmp/medaka-scratch/claude-0/-root-medaka/4fa52b33-8a47-4534-8da6-3ac85e63b2c7/scratchpad/phases/build/2k/ocaml/prog.ml -o /var/tmp/medaka-scratch/claude-0/-root-medaka/4fa52b33-8a47-4534-8da6-3ac85e63b2c7/scratchpad/phases/build/2k/ocaml/prog",
+   "lines": 1630,
+   "program_output": "969221",
+   "tag": "2k",
+   "typing_only": {
+    "cpu_all": [
+     0.0728,
+     0.0677,
+     0.0651
+    ],
+    "cpu_min": 0.065135,
+    "instructions": 390598168,
+    "maxrss_kb_max": 30896,
+    "wall_of_min": 0.06548619270324707
+   }
+  },
+  "ocaml_40k": {
+   "build": {
+    "cpu_all": [
+     3.8427,
+     3.8451,
+     4.1127
+    ],
+    "cpu_min": 3.842747,
+    "instructions": 25009700734,
+    "maxrss_kb_max": 396140,
+    "phases_min": {
+     "file": 3.731,
+     "file/generate": 2.239,
+     "file/generate/assemble": 0.525,
+     "file/generate/cmm": 0.054,
+     "file/generate/compile_phrases": 1.126,
+     "file/generate/compile_phrases/cmm_invariants": 0.009,
+     "file/generate/compile_phrases/comballoc": 0.024,
+     "file/generate/compile_phrases/cse": 0.076,
+     "file/generate/compile_phrases/deadcode": 0.036,
+     "file/generate/compile_phrases/emit": 0.072,
+     "file/generate/compile_phrases/linearize": 0.021,
+     "file/generate/compile_phrases/liveness": 0.117,
+     "file/generate/compile_phrases/other": 0.144,
+     "file/generate/compile_phrases/polling": 0.024,
+     "file/generate/compile_phrases/regalloc": 0.238,
+     "file/generate/compile_phrases/scheduling": 0.008,
+     "file/generate/compile_phrases/selection": 0.143,
+     "file/generate/compile_phrases/spill": 0.129,
+     "file/generate/compile_phrases/split": 0.082,
+     "file/generate/other": 0.507,
+     "file/parsing": 0.209,
+     "file/parsing/other": 0.003,
+     "file/parsing/parser": 0.206,
+     "file/transl": 0.215,
+     "file/typing": 1.02,
+     "link": 0.081,
+     "link/assemble": 0.003,
+     "link/c-linker": 0.074,
+     "link/other": 0.002,
+     "other-toplevel": 0.009
+    },
+    "wall_of_min": 3.8474035263061523
+   },
+   "cmd": "ocamlopt.opt -dprofile -I /var/tmp/medaka-scratch/claude-0/-root-medaka/4fa52b33-8a47-4534-8da6-3ac85e63b2c7/scratchpad/phases/build/40k/ocaml /var/tmp/medaka-scratch/claude-0/-root-medaka/4fa52b33-8a47-4534-8da6-3ac85e63b2c7/scratchpad/phases/build/40k/ocaml/prog.ml -o /var/tmp/medaka-scratch/claude-0/-root-medaka/4fa52b33-8a47-4534-8da6-3ac85e63b2c7/scratchpad/phases/build/40k/ocaml/prog",
+   "lines": 32153,
+   "program_output": "686219",
+   "tag": "40k",
+   "typing_only": {
+    "cpu_all": [
+     1.3429,
+     1.3279,
+     1.3149
+    ],
+    "cpu_min": 1.3148680000000001,
+    "instructions": 7986083708,
+    "maxrss_kb_max": 256508,
+    "wall_of_min": 1.3158173561096191
+   }
+  },
+  "ocaml_floor": {
+   "build": {
+    "cpu_all": [
+     0.0798,
+     0.0758,
+     0.0757
+    ],
+    "cpu_min": 0.075723,
+    "instructions": 206763884,
+    "maxrss_kb_max": 20692,
+    "phases_min": {
+     "file": 0.013,
+     "file/generate": 0.008,
+     "file/generate/assemble": 0.004,
+     "file/generate/compile_phrases": 0.003,
+     "file/generate/compile_phrases/regalloc": 0.001,
+     "file/generate/compile_phrases/spill": 0.001,
+     "file/generate/other": 0.001,
+     "file/parsing": 0.001,
+     "file/parsing/parser": 0.001,
+     "file/typing": 0.004,
+     "link": 0.048,
+     "link/assemble": 0.004,
+     "link/c-linker": 0.04,
+     "link/other": 0.001,
+     "link/regalloc": 0.0,
+     "other-toplevel": 0.01
+    },
+    "wall_of_min": 0.07787084579467773
+   },
+   "cmd": "ocamlopt.opt -dprofile -I /var/tmp/medaka-scratch/claude-0/-root-medaka/4fa52b33-8a47-4534-8da6-3ac85e63b2c7/scratchpad/phases/build/floor/ocaml /var/tmp/medaka-scratch/claude-0/-root-medaka/4fa52b33-8a47-4534-8da6-3ac85e63b2c7/scratchpad/phases/build/floor/ocaml/prog.ml -o /var/tmp/medaka-scratch/claude-0/-root-medaka/4fa52b33-8a47-4534-8da6-3ac85e63b2c7/scratchpad/phases/build/floor/ocaml/prog",
+   "lines": 71,
+   "program_output": "10921",
+   "tag": "floor",
+   "typing_only": {
+    "cpu_all": [
+     0.0154,
+     0.0143,
+     0.0146
+    ],
+    "cpu_min": 0.014321999999999998,
+    "instructions": 42016651,
+    "maxrss_kb_max": 20260,
+    "wall_of_min": 0.014679670333862305
+   }
+  },
+  "ocaml_mfloor": {
+   "build": {
+    "cpu_all": [
+     0.1047,
+     0.0945,
+     0.1041
+    ],
+    "cpu_min": 0.094526,
+    "instructions": 309306675,
+    "maxrss_kb_max": 23048,
+    "phases_min": {
+     "file": 0.030999999999999996,
+     "file/generate": 0.023,
+     "file/generate/assemble": 0.013999999999999999,
+     "file/generate/compile_phrases": 0.006,
+     "file/generate/compile_phrases/regalloc": 0.001,
+     "file/generate/compile_phrases/selection": 0.001,
+     "file/generate/compile_phrases/spill": 0.001,
+     "file/generate/other": 0.003,
+     "file/parsing": 0.0,
+     "file/parsing/parser": 0.0,
+     "file/transl": 0.001,
+     "file/typing": 0.007,
+     "link": 0.043,
+     "link/assemble": 0.003,
+     "link/c-linker": 0.036,
+     "link/linearize": 0.001,
+     "link/other": 0.001,
+     "link/spill": 0.001,
+     "other-toplevel": 0.016
+    },
+    "wall_of_min": 0.09609460830688477
+   },
+   "cmd": "ocamlopt.opt -dprofile -I /var/tmp/medaka-scratch/claude-0/-root-medaka/4fa52b33-8a47-4534-8da6-3ac85e63b2c7/scratchpad/phases/build/mfloor/ocaml /var/tmp/medaka-scratch/claude-0/-root-medaka/4fa52b33-8a47-4534-8da6-3ac85e63b2c7/scratchpad/phases/build/mfloor/ocaml/common.ml /var/tmp/medaka-scratch/claude-0/-root-medaka/4fa52b33-8a47-4534-8da6-3ac85e63b2c7/scratchpad/phases/build/mfloor/ocaml/m0.ml /var/tmp/medaka-scratch/claude-0/-root-medaka/4fa52b33-8a47-4534-8da6-3ac85e63b2c7/scratchpad/phases/build/mfloor/ocaml/m1.ml /var/tmp/medaka-scratch/claude-0/-root-medaka/4fa52b33-8a47-4534-8da6-3ac85e63b2c7/scratchpad/phases/build/mfloor/ocaml/main.ml -o /var/tmp/medaka-scratch/claude-0/-root-medaka/4fa52b33-8a47-4534-8da6-3ac85e63b2c7/scratchpad/phases/build/mfloor/ocaml/prog",
+   "lines": 117,
+   "program_output": "53054",
+   "tag": "mfloor",
+   "typing_only": {
+    "cpu_all": [
+     0.0254,
+     0.0251,
+     0.0268
+    ],
+    "cpu_min": 0.025084,
+    "instructions": 98861612,
+    "maxrss_kb_max": 22236,
+    "wall_of_min": 0.026760101318359375
+   }
+  },
+  "ocaml_multi": {
+   "build": {
+    "cpu_all": [
+     1.8032,
+     1.8676,
+     1.8639
+    ],
+    "cpu_min": 1.803231,
+    "instructions": 12048892737,
+    "maxrss_kb_max": 57124,
+    "phases_min": {
+     "file": 1.676,
+     "file/generate": 1.0180000000000002,
+     "file/generate/assemble": 0.2770000000000001,
+     "file/generate/cmm": 0.022000000000000013,
+     "file/generate/compile_phrases": 0.5620000000000003,
+     "file/generate/compile_phrases/cmm_invariants": 0.001,
+     "file/generate/compile_phrases/comballoc": 0.006,
+     "file/generate/compile_phrases/cse": 0.03700000000000001,
+     "file/generate/compile_phrases/deadcode": 0.02000000000000001,
+     "file/generate/compile_phrases/emit": 0.03400000000000001,
+     "file/generate/compile_phrases/linearize": 0.010000000000000002,
+     "file/generate/compile_phrases/liveness": 0.05100000000000002,
+     "file/generate/compile_phrases/other": 0.07000000000000002,
+     "file/generate/compile_phrases/polling": 0.008,
+     "file/generate/compile_phrases/regalloc": 0.12500000000000003,
+     "file/generate/compile_phrases/scheduling": 0.0,
+     "file/generate/compile_phrases/selection": 0.07500000000000001,
+     "file/generate/compile_phrases/spill": 0.06300000000000003,
+     "file/generate/compile_phrases/split": 0.04000000000000002,
+     "file/generate/other": 0.16200000000000003,
+     "file/parsing": 0.11600000000000002,
+     "file/parsing/parser": 0.11500000000000002,
+     "file/transl": 0.07900000000000003,
+     "file/typing": 0.4590000000000002,
+     "link": 0.065,
+     "link/assemble": 0.003,
+     "link/c-linker": 0.058,
+     "link/other": 0.002,
+     "link/selection": 0.0,
+     "other-toplevel": 0.048
+    },
+    "wall_of_min": 1.8384597301483154
+   },
+   "cmd": "ocamlopt.opt -dprofile -I /var/tmp/medaka-scratch/claude-0/-root-medaka/4fa52b33-8a47-4534-8da6-3ac85e63b2c7/scratchpad/phases/build/multi/ocaml /var/tmp/medaka-scratch/claude-0/-root-medaka/4fa52b33-8a47-4534-8da6-3ac85e63b2c7/scratchpad/phases/build/multi/ocaml/common.ml /var/tmp/medaka-scratch/claude-0/-root-medaka/4fa52b33-8a47-4534-8da6-3ac85e63b2c7/scratchpad/phases/build/multi/ocaml/m0.ml /var/tmp/medaka-scratch/claude-0/-root-medaka/4fa52b33-8a47-4534-8da6-3ac85e63b2c7/scratchpad/phases/build/multi/ocaml/m1.ml /var/tmp/medaka-scratch/claude-0/-root-medaka/4fa52b33-8a47-4534-8da6-3ac85e63b2c7/scratchpad/phases/build/multi/ocaml/m2.ml /var/tmp/medaka-scratch/claude-0/-root-medaka/4fa52b33-8a47-4534-8da6-3ac85e63b2c7/scratchpad/phases/build/multi/ocaml/m3.ml /var/tmp/medaka-scratch/claude-0/-root-medaka/4fa52b33-8a47-4534-8da6-3ac85e63b2c7/scratchpad/phases/build/multi/ocaml/m4.ml /var/tmp/medaka-scratch/claude-0/-root-medaka/4fa52b33-8a47-4534-8da6-3ac85e63b2c7/scratchpad/phases/build/multi/ocaml/m5.ml /var/tmp/medaka-scratch/claude-0/-root-medaka/4fa52b33-8a47-4534-8da6-3ac85e63b2c7/scratchpad/phases/build/multi/ocaml/m6.ml /var/tmp/medaka-scratch/claude-0/-root-medaka/4fa52b33-8a47-4534-8da6-3ac85e63b2c7/scratchpad/phases/build/multi/ocaml/m7.ml /var/tmp/medaka-scratch/claude-0/-root-medaka/4fa52b33-8a47-4534-8da6-3ac85e63b2c7/scratchpad/phases/build/multi/ocaml/m8.ml /var/tmp/medaka-scratch/claude-0/-root-medaka/4fa52b33-8a47-4534-8da6-3ac85e63b2c7/scratchpad/phases/build/multi/ocaml/m9.ml /var/tmp/medaka-scratch/claude-0/-root-medaka/4fa52b33-8a47-4534-8da6-3ac85e63b2c7/scratchpad/phases/build/multi/ocaml/m10.ml /var/tmp/medaka-scratch/claude-0/-root-medaka/4fa52b33-8a47-4534-8da6-3ac85e63b2c7/scratchpad/phases/build/multi/ocaml/m11.ml /var/tmp/medaka-scratch/claude-0/-root-medaka/4fa52b33-8a47-4534-8da6-3ac85e63b2c7/scratchpad/phases/build/multi/ocaml/m12.ml /var/tmp/medaka-scratch/claude-0/-root-medaka/4fa52b33-8a47-4534-8da6-3ac85e63b2c7/scratchpad/phases/build/multi/ocaml/m13.ml /var/tmp/medaka-scratch/claude-0/-root-medaka/4fa52b33-8a47-4534-8da6-3ac85e63b2c7/scratchpad/phases/build/multi/ocaml/m14.ml /var/tmp/medaka-scratch/claude-0/-root-medaka/4fa52b33-8a47-4534-8da6-3ac85e63b2c7/scratchpad/phases/build/multi/ocaml/m15.ml /var/tmp/medaka-scratch/claude-0/-root-medaka/4fa52b33-8a47-4534-8da6-3ac85e63b2c7/scratchpad/phases/build/multi/ocaml/m16.ml /var/tmp/medaka-scratch/claude-0/-root-medaka/4fa52b33-8a47-4534-8da6-3ac85e63b2c7/scratchpad/phases/build/multi/ocaml/m17.ml /var/tmp/medaka-scratch/claude-0/-root-medaka/4fa52b33-8a47-4534-8da6-3ac85e63b2c7/scratchpad/phases/build/multi/ocaml/m18.ml /var/tmp/medaka-scratch/claude-0/-root-medaka/4fa52b33-8a47-4534-8da6-3ac85e63b2c7/scratchpad/phases/build/multi/ocaml/m19.ml /var/tmp/medaka-scratch/claude-0/-root-medaka/4fa52b33-8a47-4534-8da6-3ac85e63b2c7/scratchpad/phases/build/multi/ocaml/main.ml -o /var/tmp/medaka-scratch/claude-0/-root-medaka/4fa52b33-8a47-4534-8da6-3ac85e63b2c7/scratchpad/phases/build/multi/ocaml/prog",
+   "lines": 16087,
+   "program_output": "23934",
+   "tag": "multi",
+   "typing_only": {
+    "cpu_all": [
+     0.6271,
+     0.7863,
+     0.6364
+    ],
+    "cpu_min": 0.627121,
+    "instructions": 4003908967,
+    "maxrss_kb_max": 39896,
+    "wall_of_min": 0.6294395923614502
+   }
+  },
+  "real": {
+   "medaka_build_split": {
+    "clang_argv_tails": [
+     [
+      "--version"
+     ],
+     [
+      "--version"
+     ],
+     [
+      "-print-prog-name=ld.lld"
+     ],
+     [
+      "--version"
+     ],
+     [
+      "-print-prog-name=llvm-nm"
+     ],
+     [
+      "-c",
+      "/root/medaka/.claude/worktrees/compiled-humming-kahn/runtime/medaka_process.c",
+      "-o",
+      "/var/tmp/medaka-scratch/medaka_build_G8UTmY/process.o"
+     ],
+     [
+      "-Wl,--gc-sections",
+      "-lm",
+      "-o",
+      "/var/tmp/medaka-scratch/claude-0/-root-medaka/4fa52b33-8a47-4534-8da6-3ac85e63b2c7/scratchpad/phases/build/real/medaka_cli_out"
+     ]
+    ],
+    "clang_calls": 7,
+    "clang_cpu": 159.38629699999998,
+    "clang_maxrss_kb": 886484,
+    "cpu": 233.78302000000002,
+    "driver_cpu_by_difference": 0.39118000000004427,
+    "emitter_calls": 1,
+    "emitter_cpu": 73.83771899999999,
+    "emitter_maxrss_kb": 6806700,
+    "maxrss_kb": 6806700,
+    "perf": {
+     "clang": {
+      "s": 158.59383702278137
+     },
+     "emit": {
+      "s": 233.14261507987976
+     },
+     "emit-ir": {
+      "s": 74.06871891021729
+     },
+     "gc-probe": {
+      "s": 0.009565114974975586
+     },
+     "rt-obj": {
+      "s": 0.21960186958312988
+     },
+     "total": {
+      "s": 233.14261507987976
+     }
+    },
+    "rc": 0,
+    "shim_cpu_each": 0.020978,
+    "sys": 3.390903,
+    "user": 230.392117,
+    "wall": 233.16780018806458
+   },
+   "medaka_check": {
+    "cpu_all": [
+     39.5871,
+     40.4248
+    ],
+    "cpu_min": 39.587128,
+    "instructions": 155911547327,
+    "maxrss_kb_max": 2228496,
+    "perf": {
+     "check": {
+      "mb": null,
+      "ops": null,
+      "s_min": 36.04499816894531
+     },
+     "load": {
+      "mb": null,
+      "ops": null,
+      "s_min": 3.4692909717559814
+     },
+     "total": {
+      "mb": null,
+      "ops": null,
+      "s_min": 39.514289140701294
+     }
+    },
+    "wall_of_min": 39.66259503364563
+   },
+   "medaka_closure": {
+    "compiler_files": 370,
+    "compiler_lines": 262132,
+    "stdlib_files": 47,
+    "stdlib_lines": 28963
+   },
+   "ocaml_stdlib": {
+    "cpu_sum_single_run": 2.397,
+    "files_failed": [
+     "camlinternalFormatBasics.ml",
+     "camlinternalMod.ml",
+     "ephemeron.ml",
+     "printexc.ml",
+     "semaphore.ml"
+    ],
+    "files_ok": 61,
+    "lines": 19142,
+    "note": "one process per file, -c only (no link)",
+    "typing_cpu_sum": 0.5680000000000003
+   }
+  },
+  "real_stages": {
+   "cpu_all": [
+    40.96,
+    42.9371
+   ],
+   "cpu_min": 40.959967,
+   "maxrss_kb_max": 1172488,
+   "modules_decls": [
+    "[perf] load\t5.241763114929199s\t3230.9505767822266MB\t310 modules\t290101",
+    "[perf] typecheck\t31.1233389377594s\t13032.404708862305MB\t55731 decls\t16511670"
+   ],
+   "perf": {
+    "desugar": {
+     "mb": 235.49929809570312,
+     "ops": 14081,
+     "s_min": 0.6640579700469971
+    },
+    "load": {
+     "mb": 3230.9505767822266,
+     "ops": 290101,
+     "s_min": 5.241763114929199
+    },
+    "parse": {
+     "mb": 31.634201049804688,
+     "ops": 0,
+     "s_min": 0.028100013732910156
+    },
+    "resolve": {
+     "mb": 2034.304946899414,
+     "ops": 3553659,
+     "s_min": 3.925234079360962
+    },
+    "total": {
+     "mb": 18564.793823242188,
+     "ops": null,
+     "s_min": 40.986351013183594
+    },
+    "typecheck": {
+     "mb": 13032.404708862305,
+     "ops": 16511670,
+     "s_min": 31.1233389377594
+    }
+   },
+   "sources_opened": {
+    "compiler_files": 286,
+    "compiler_lines": 248799,
+    "stdlib_files": 26,
+    "stdlib_lines": 20106
+   },
+   "wall_of_min": 41.01725101470947
+  },
+  "rust_10k": {
+   "-O": {
+    "cpu_all": [
+     40.3708,
+     39.4427,
+     42.3721
+    ],
+    "cpu_min": 39.442664,
+    "instructions": 147755644609,
+    "maxrss_kb_max": 554540,
+    "program_output": "908757",
+    "wall_of_min": 20.546244144439697
+   },
+   "debug": {
+    "cpu_all": [
+     6.981,
+     6.8845,
+     6.7797
+    ],
+    "cpu_min": 6.7797,
+    "instructions": 28349580079,
+    "maxrss_kb_max": 478944,
+    "program_output": "908757",
+    "wall_of_min": 4.88002347946167
+   },
+   "lines": 14470,
+   "tag": "10k",
+   "units": 170
+  },
+  "rust_2k": {
+   "-O": {
+    "cpu_all": [
+     7.1559,
+     7.2949,
+     7.5089
+    ],
+    "cpu_min": 7.155933,
+    "instructions": 30556925564,
+    "maxrss_kb_max": 237264,
+    "program_output": "969221",
+    "wall_of_min": 3.7096922397613525
+   },
+   "debug": {
+    "cpu_all": [
+     1.448,
+     1.3725,
+     1.3399
+    ],
+    "cpu_min": 1.33989,
+    "instructions": 6303968646,
+    "maxrss_kb_max": 231148,
+    "program_output": "969221",
+    "wall_of_min": 0.9697821140289307
+   },
+   "lines": 2910,
+   "tag": "2k",
+   "units": 34
+  },
+  "rust_40k": {
+   "-O": {
+    "cpu_all": [
+     263.9782,
+     263.5164,
+     259.0619
+    ],
+    "cpu_min": 259.061914,
+    "instructions": 592546789923,
+    "maxrss_kb_max": 1830448,
+    "program_output": "686219",
+    "wall_of_min": 150.31267929077148
+   },
+   "debug": {
+    "cpu_all": [
+     31.3098,
+     33.282,
+     33.4574
+    ],
+    "cpu_min": 31.309772000000002,
+    "instructions": 111070478020,
+    "maxrss_kb_max": 1436816,
+    "program_output": "686219",
+    "wall_of_min": 24.90722966194153
+   },
+   "lines": 57818,
+   "tag": "40k",
+   "units": 680
+  },
+  "rust_floor": {
+   "-O": {
+    "cpu_all": [
+     0.4385,
+     0.4378,
+     0.4661
+    ],
+    "cpu_min": 0.437814,
+    "instructions": 1608745634,
+    "maxrss_kb_max": 178588,
+    "program_output": "10921",
+    "wall_of_min": 0.34963226318359375
+   },
+   "debug": {
+    "cpu_all": [
+     0.2394,
+     0.2629,
+     0.2436
+    ],
+    "cpu_min": 0.23938199999999998,
+    "instructions": 930962056,
+    "maxrss_kb_max": 167716,
+    "program_output": "10921",
+    "wall_of_min": 0.24469399452209473
+   },
+   "lines": 107,
+   "tag": "floor",
+   "units": 1
+  }
+ }
+}

@@ -1,0 +1,31 @@
+-- Mutable array loops: sieve of Eratosthenes below 10,000,000.
+import array.{make, setInPlace}
+
+mark : Array Bool -> Int -> Int -> Int -> Unit
+mark arr j step n =
+  if j < n then
+    setInPlace j False arr
+    mark arr (j + step) step n
+
+sieve : Array Bool -> Int -> Int -> Unit
+sieve arr i n =
+  if i * i < n then
+    if arr[i] then mark arr (i * i) i n
+    sieve arr (i + 1) n
+
+countFrom : Array Bool -> Int -> Int -> Int -> Int
+countFrom arr i n acc =
+  if i >= n then
+    acc
+  else
+    countFrom arr (i + 1) n (if arr[i] then acc + 1 else acc)
+
+workload : Unit -> Int
+workload _ =
+  let n = 10000000
+  let arr = make n True
+  sieve arr 2 n
+  countFrom arr 2 n 0
+
+main : <IO> Unit
+main = putStrLn (intToString (workload ()))
