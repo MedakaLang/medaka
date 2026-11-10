@@ -8,6 +8,7 @@
 -- differential gates compare emitted modules byte for byte.
 
 import backend.llvm_symbols.{
+  CallConvention(..),
   LlvmParam(..),
   LlvmSymbol(..),
   Prototype(..),
@@ -50,7 +51,7 @@ runtimePrototype (RuntimeDecl _ ret name params attrs) =
       "nocapture readonly"
     else
       "")
-  FuncProto ret (map parameter params) attrs
+  FuncProto CCall ret (map parameter params) attrs
 
 -- the row's `declare` line
 export

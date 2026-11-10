@@ -30,6 +30,7 @@ import backend.llvm_emit.{
   emitProgramGaps, makeEmitInput
 }
 import backend.llvm_symbols.{
+  CallConvention(..),
   CallShape(..),
   LlvmParam(..),
   LlvmSymbol(..),
@@ -66,10 +67,10 @@ at b = SymbolOrigin b "" 0 0
 
 -- `i64 (i64 …)`, one i64 parameter per name in [regs]
 words : List String -> Prototype
-words regs = FuncProto "i64" (map (r => LlvmParam "i64" r) regs) ""
+words regs = FuncProto CCall "i64" (map (r => LlvmParam "i64" r) regs) ""
 
 wordCall : Int -> CallShape
-wordCall n = CallShape "i64" (map (_ => "i64") [1..=n])
+wordCall n = CallShape CCall "i64" (map (_ => "i64") [1..=n])
 
 -- run registry steps in order over [reg], stopping at the first defect
 stepsFrom : SymbolRegistry ->
@@ -144,19 +145,19 @@ test "a declaration contradicting an earlier one is refused; a repeated one is n
         [
           PrototypeConflict
             "mdk_ffi_f"
-            (FuncProto "double" [LlvmParam "i64" ""] "")
-            (FuncProto "i64" [LlvmParam "i64" ""] "")
+            (FuncProto CCall "double" [LlvmParam "i64" ""] "")
+            (FuncProto CCall "i64" [LlvmParam "i64" ""] "")
             (at "b")
             (at "a"),
         ]
         (verdict [
           declareSymbol
             (Foreign "mdk_ffi_f")
-            (FuncProto "i64" [LlvmParam "i64" ""] "")
+            (FuncProto CCall "i64" [LlvmParam "i64" ""] "")
             (at "a"),
           declareSymbol
             (Foreign "mdk_ffi_f")
-            (FuncProto "double" [LlvmParam "i64" ""] "")
+            (FuncProto CCall "double" [LlvmParam "i64" ""] "")
             (at "b"),
         ])),
     labelFail
@@ -167,13 +168,18 @@ test "a declaration contradicting an earlier one is refused; a repeated one is n
           declareSymbol
             (Foreign "mdk_panic_at")
             (FuncProto
+              CCall
               "void"
               [LlvmParam "i64" "", LlvmParam "i64" ""]
               " noreturn")
             (at "a"),
           declareSymbol
             (Foreign "mdk_panic_at")
-            (FuncProto "void" [LlvmParam "i64" "%x", LlvmParam "i64" "%y"] "")
+            (FuncProto
+              CCall
+              "void"
+              [LlvmParam "i64" "%x", LlvmParam "i64" "%y"]
+              "")
             (at "b"),
         ])),
     labelFail
@@ -198,14 +204,14 @@ test "a call whose shape contradicts the prototype is refused, before or after i
           ShapeMismatch
             "mdk_f__fw"
             (wordCall 1)
-            (FuncProto "double" [LlvmParam "double" "%arg0"] "")
+            (FuncProto CCall "double" [LlvmParam "double" "%arg0"] "")
             (at "caller")
             (at "f"),
         ]
         (verdict [
           defineSymbol
             (Generated "mdk_f__fw")
-            (FuncProto "double" [LlvmParam "double" "%arg0"] "")
+            (FuncProto CCall "double" [LlvmParam "double" "%arg0"] "")
             (at "f"),
           checkCall (Generated "mdk_f__fw") (wordCall 1) (at "caller"),
         ])),
@@ -314,7 +320,7 @@ test "a whole module may not leave a generated symbol only declared" = expectAll
         (verdictIn WholeModule [
           declareSymbol
             (Foreign "mdk_oob_at")
-            (FuncProto "void" [LlvmParam "i64" ""] " noreturn")
+            (FuncProto CCall "void" [LlvmParam "i64" ""] " noreturn")
             (at "module"),
         ])),
   ]
@@ -357,19 +363,19 @@ test "a foreign call whose operands contradict the extern's declaration is refus
         [
           ShapeMismatch
             "c_scale"
-            (CallShape "i64" ["double", "i64"])
-            (FuncProto "i64" [LlvmParam "i64" "", LlvmParam "i64" ""] "")
+            (CallShape CCall "i64" ["double", "i64"])
+            (FuncProto CCall "i64" [LlvmParam "i64" "", LlvmParam "i64" ""] "")
             (at "main")
             (at "module"),
         ]
         (verdict [
           declareSymbol
             (Foreign "c_scale")
-            (FuncProto "i64" [LlvmParam "i64" "", LlvmParam "i64" ""] "")
+            (FuncProto CCall "i64" [LlvmParam "i64" "", LlvmParam "i64" ""] "")
             (at "module"),
           checkCall
             (Foreign "c_scale")
-            (CallShape "i64" ["double", "i64"])
+            (CallShape CCall "i64" ["double", "i64"])
             (at "main"),
         ])),
     labelFail
@@ -379,11 +385,11 @@ test "a foreign call whose operands contradict the extern's declaration is refus
         (verdict [
           declareSymbol
             (Foreign "c_scale")
-            (FuncProto "i64" [LlvmParam "i64" "", LlvmParam "i64" ""] "")
+            (FuncProto CCall "i64" [LlvmParam "i64" "", LlvmParam "i64" ""] "")
             (at "module"),
           checkCall
             (Foreign "c_scale")
-            (CallShape "i64" ["i64", "i64"])
+            (CallShape CCall "i64" ["i64", "i64"])
             (at "main"),
         ])),
   ]
@@ -414,6 +420,7 @@ test "a prototype renders as define and declare write it" = expectAll [
     (prototypeText
       "mdk_f"
       (FuncProto
+        CCall
         "i64"
         [LlvmParam "i64" "%arg0", LlvmParam "i64" "%arg1"]
         " noinline")),
@@ -421,7 +428,11 @@ test "a prototype renders as define and declare write it" = expectAll [
     "void @mdk_panic_at(i64, i64) noreturn"
     (prototypeText
       "mdk_panic_at"
-      (FuncProto "void" [LlvmParam "i64" "", LlvmParam "i64" ""] " noreturn")),
+      (FuncProto
+        CCall
+        "void"
+        [LlvmParam "i64" "", LlvmParam "i64" ""]
+        " noreturn")),
   expectEqual "i64 @mdk_init_x()" (prototypeText "mdk_init_x" (words [])),
 ]
 
@@ -550,7 +561,8 @@ import types.tc_elab.{grantWholeDomain}
 import types.program_facts.{emptyFacts}
 import ir.core_ir_lower.{lowerProgramEmitWith}
 import backend.llvm_emit.{emitProgramGaps, makeEmitInput}
-import backend.llvm_symbols.{defectCode}
+import backend.llvm_symbols.{
+  CallConvention(..),defectCode}
 import support.diag_codes.{codeText}
 import test.{expectEqual, fail}
 
@@ -719,3 +731,23 @@ test "llvm concatenated raw call refuses complete publication" = withScratchDir
         (_, Err e) => fail e
     Ok (code, _, err) =>
       fail "copying compiler exited \{intToString code}: \{err}")
+
+test "calling conventions participate in pending and settled call signatures" =
+  let proto = FuncProto TailCC "i64" [LlvmParam "i64" "%x"] ""
+  let wrong = CallShape CCall "i64" ["i64"]
+  let right = CallShape TailCC "i64" ["i64"]
+  let define = defineSymbol (Generated "tail") proto (at "define")
+  let call shape = checkCall (Generated "tail") shape (at "call")
+  let mismatch = [ShapeMismatch "tail" wrong proto (at "call") (at "define")]
+  expectAll [
+    expectEqual mismatch (verdict [call wrong, define]),
+    expectEqual mismatch (verdict [define, call wrong]),
+    expectEqual [] (verdict [call right, define]),
+    expectEqual [] (verdict [define, call right]),
+    expectEqual
+      [PrototypeConflict "tail" (words ["%x"]) proto (at "second") (at "first")]
+      (verdictIn ModuleHalf [
+        declareSymbol (Generated "tail") proto (at "first"),
+        declareSymbol (Generated "tail") (words ["%x"]) (at "second"),
+      ]),
+  ]

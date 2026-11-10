@@ -1,4 +1,4 @@
-; mdk-abi-version 2
+; mdk-abi-version 3
 ; Medaka native spike (Stage 2.4) — emitted textual LLVM IR.
 ; Value rep is PROVISIONAL (uniform 64-bit tagged word); see RUNTIME-DESIGN.md.
 declare noalias align 8 ptr @mdk_alloc(i64) allockind("alloc,zeroed") allocsize(0) "alloc-family"="mdk_gc"
@@ -230,7 +230,7 @@ declare void @mdk_enable_run_stdout_flush(i64)
 ; mdk-module program
 define i32 @mdk_program_main(i32 %argc, ptr %argv) {
 entry:
-  %t0 = load volatile i64, ptr @mdk_runtime_abi_2
+  %t0 = load volatile i64, ptr @mdk_runtime_abi_3
   call void @mdk_set_args(i32 %argc, ptr %argv)
   %t1 = call ptr @mdk_alloc_atomic(i64 16)
   store i64 2, ptr %t1
@@ -255,7 +255,7 @@ entry:
   %t13 = getelementptr i8, ptr %t12, i64 8
   %t14 = load i64, ptr %t13
   %t15 = inttoptr i64 %t14 to ptr
-  %t16 = call i64 %t15(i64 %t8, i64 %t11)
+  %t16 = notail call tailcc i64 %t15(i64 %t8, i64 %t11)
   %t17 = inttoptr i64 %t16 to ptr
   %t18 = getelementptr i8, ptr %t17, i64 8
   %t19 = load double, ptr %t18
@@ -268,7 +268,7 @@ entry:
   %t24 = getelementptr i8, ptr %t23, i64 8
   %t25 = load i64, ptr %t24
   %t26 = inttoptr i64 %t25 to ptr
-  %t27 = call i64 %t26(i64 %t8, i64 %t22)
+  %t27 = notail call tailcc i64 %t26(i64 %t8, i64 %t22)
   %t28 = inttoptr i64 %t27 to ptr
   %t29 = getelementptr i8, ptr %t28, i64 8
   %t30 = load double, ptr %t29
@@ -288,11 +288,11 @@ entry:
 ; mdk-module program
 @mdk_disc_none = private unnamed_addr constant i64 -1
 ; mdk-module program
-@mdk_runtime_abi_2 = external constant i64
+@mdk_runtime_abi_3 = external constant i64
 ; mdk-module program
-@mdk_program_abi_2 = constant i64 2
+@mdk_program_abi_3 = constant i64 3
 ; mdk-module program
-define internal i64 @mdk.gen.lambda.70726f6772616d..0(i64 %clos, i64 %arg0) {
+define internal tailcc i64 @mdk.gen.lambda.70726f6772616d..0(i64 %clos, i64 %arg0) {
 entry:
   %t0 = inttoptr i64 %clos to ptr
   %t1 = getelementptr i8, ptr %t0, i64 24
@@ -322,6 +322,6 @@ entry:
   %t3 = getelementptr i8, ptr %t2, i64 8
   %t4 = load i64, ptr %t3
   %t5 = inttoptr i64 %t4 to ptr
-  %t6 = call i64 %t5(i64 %clos, i64 %t1)
+  %t6 = notail call tailcc i64 %t5(i64 %clos, i64 %t1)
   ret i64 %t6
 }

@@ -6,7 +6,7 @@ stages=DESUGAR,MARK
 
 export
 abiVersion : Int
-abiVersion = 2
+abiVersion = 3
 
 export
 wordBytes : Int
@@ -130,7 +130,7 @@ renderAbiHeader _ = stringConcat [
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
 (DTypeSig true "abiVersion" (TyCon "Int"))
-(DFunDef false "abiVersion" () (ELit (LInt 2)))
+(DFunDef false "abiVersion" () (ELit (LInt 3)))
 (DTypeSig true "wordBytes" (TyCon "Int"))
 (DFunDef false "wordBytes" () (ELit (LInt 8)))
 (DTypeSig true "ctorTagShift" (TyCon "Int"))
@@ -164,7 +164,7 @@ renderAbiHeader _ = stringConcat [
 # MARK
 (DUse false (UseAlias ("core") "$core"))
 (DTypeSig true "abiVersion" (TyCon "Int"))
-(DFunDef false "abiVersion" () (ELit (LInt 2)))
+(DFunDef false "abiVersion" () (ELit (LInt 3)))
 (DTypeSig true "wordBytes" (TyCon "Int"))
 (DFunDef false "wordBytes" () (ELit (LInt 8)))
 (DTypeSig true "ctorTagShift" (TyCon "Int"))

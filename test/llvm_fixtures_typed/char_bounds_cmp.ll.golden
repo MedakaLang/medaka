@@ -1,4 +1,4 @@
-; mdk-abi-version 2
+; mdk-abi-version 3
 ; Medaka native spike (Stage 2.4) — emitted textual LLVM IR.
 ; Value rep is PROVISIONAL (uniform 64-bit tagged word); see RUNTIME-DESIGN.md.
 declare noalias align 8 ptr @mdk_alloc(i64) allockind("alloc,zeroed") allocsize(0) "alloc-family"="mdk_gc"
@@ -228,34 +228,34 @@ declare void @mdk_set_abort_report(i64, i64)
 declare void @mdk_enable_run_stdout_flush(i64)
 
 ; mdk-module program
-define internal void @mdk.init.5f5f757365725f5f() {
+define internal tailcc void @mdk.init.5f5f757365725f5f() {
 entry:
   %t0 = call i64 @mdk_char_from_code(i64 1)
-  %t1 = call i64 @mdk.user.6d356635663735373336353732356635665f5f756e77726170(i64 %t0)
+  %t1 = notail call tailcc i64 @mdk.user.6d356635663735373336353732356635665f5f756e77726170(i64 %t0)
   store i64 %t1, ptr @mdk.global.6d356635663735373336353732356635665f5f6c6f
   %t2 = call i64 @mdk_char_from_code(i64 2228223)
-  %t3 = call i64 @mdk.user.6d356635663735373336353732356635665f5f756e77726170(i64 %t2)
+  %t3 = notail call tailcc i64 @mdk.user.6d356635663735373336353732356635665f5f756e77726170(i64 %t2)
   store i64 %t3, ptr @mdk.global.6d356635663735373336353732356635665f5f6869
   ret void
 }
 ; mdk-module program
 define i32 @mdk_program_main(i32 %argc, ptr %argv) {
 entry:
-  %t0 = load volatile i64, ptr @mdk_runtime_abi_2
+  %t0 = load volatile i64, ptr @mdk_runtime_abi_3
   call void @mdk_set_args(i32 %argc, ptr %argv)
-  call void @mdk.init.5f5f757365725f5f()
+  call tailcc void @mdk.init.5f5f757365725f5f()
   %t1 = load i64, ptr @mdk.global.6d356635663735373336353732356635665f5f6c6f
   %t2 = icmp sle i64 1, %t1
   %t3 = zext i1 %t2 to i64
   %t4 = shl i64 %t3, 1
   %t5 = or i64 %t4, 1
-  %t6 = call i64 @mdk.user.6d356635663735373336353732356635665f5f626974(i64 3, i64 %t5)
+  %t6 = notail call tailcc i64 @mdk.user.6d356635663735373336353732356635665f5f626974(i64 3, i64 %t5)
   %t7 = load i64, ptr @mdk.global.6d356635663735373336353732356635665f5f6c6f
   %t8 = icmp eq i64 1, %t7
   %t9 = zext i1 %t8 to i64
   %t10 = shl i64 %t9, 1
   %t11 = or i64 %t10, 1
-  %t12 = call i64 @mdk.user.6d356635663735373336353732356635665f5f626974(i64 5, i64 %t11)
+  %t12 = notail call tailcc i64 @mdk.user.6d356635663735373336353732356635665f5f626974(i64 5, i64 %t11)
   %t13 = sub i64 %t12, 1
   %t14 = call { i64, i1 } @llvm.sadd.with.overflow.i64(i64 %t6, i64 %t13)
   %t15 = extractvalue { i64, i1 } %t14, 0
@@ -272,7 +272,7 @@ intok17:
   %t22 = zext i1 %t21 to i64
   %t23 = shl i64 %t22, 1
   %t24 = or i64 %t23, 1
-  %t25 = call i64 @mdk.user.6d356635663735373336353732356635665f5f626974(i64 9, i64 %t24)
+  %t25 = notail call tailcc i64 @mdk.user.6d356635663735373336353732356635665f5f626974(i64 9, i64 %t24)
   %t26 = sub i64 %t25, 1
   %t27 = call { i64, i1 } @llvm.sadd.with.overflow.i64(i64 %t15, i64 %t26)
   %t28 = extractvalue { i64, i1 } %t27, 0
@@ -289,7 +289,7 @@ intok30:
   %t35 = zext i1 %t34 to i64
   %t36 = shl i64 %t35, 1
   %t37 = or i64 %t36, 1
-  %t38 = call i64 @mdk.user.6d356635663735373336353732356635665f5f626974(i64 17, i64 %t37)
+  %t38 = notail call tailcc i64 @mdk.user.6d356635663735373336353732356635665f5f626974(i64 17, i64 %t37)
   %t39 = sub i64 %t38, 1
   %t40 = call { i64, i1 } @llvm.sadd.with.overflow.i64(i64 %t28, i64 %t39)
   %t41 = extractvalue { i64, i1 } %t40, 0
@@ -306,7 +306,7 @@ intok43:
   ret i32 0
 }
 ; mdk-module module.5f5f757365725f5f
-define internal i64 @mdk.user.6d356635663735373336353732356635665f5f626974(i64 %arg0, i64 %arg1) {
+define internal tailcc i64 @mdk.user.6d356635663735373336353732356635665f5f626974(i64 %arg0, i64 %arg1) {
 entry:
   %t0 = ashr i64 %arg1, 1
   %t1 = icmp ne i64 %t0, 0
@@ -318,7 +318,7 @@ else2:
 }
 
 ; mdk-module module.5f5f757365725f5f
-define internal i64 @mdk.user.6d356635663735373336353732356635665f5f756e77726170(i64 %arg0) {
+define internal tailcc i64 @mdk.user.6d356635663735373336353732356635665f5f756e77726170(i64 %arg0) {
 entry:
   %t0 = alloca i64
   %t3 = icmp eq i64 %arg0, 562958543355907
@@ -365,9 +365,9 @@ decend1:
 ; mdk-module program
 @mdk_disc_none = private unnamed_addr constant i64 -1
 ; mdk-module program
-@mdk_runtime_abi_2 = external constant i64
+@mdk_runtime_abi_3 = external constant i64
 ; mdk-module program
-@mdk_program_abi_2 = constant i64 2
+@mdk_program_abi_3 = constant i64 3
 ; mdk-module module.5f5f757365725f5f
 @mdk.global.6d356635663735373336353732356635665f5f6c6f = global i64 0
 ; mdk-module module.5f5f757365725f5f

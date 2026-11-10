@@ -1,4 +1,4 @@
-; mdk-abi-version 2
+; mdk-abi-version 3
 ; Medaka native spike (Stage 2.4) — emitted textual LLVM IR.
 ; Value rep is PROVISIONAL (uniform 64-bit tagged word); see RUNTIME-DESIGN.md.
 declare noalias align 8 ptr @mdk_alloc(i64) allockind("alloc,zeroed") allocsize(0) "alloc-family"="mdk_gc"
@@ -230,10 +230,10 @@ declare void @mdk_enable_run_stdout_flush(i64)
 ; mdk-module program
 define i32 @mdk_program_main(i32 %argc, ptr %argv) {
 entry:
-  %t0 = load volatile i64, ptr @mdk_runtime_abi_2
+  %t0 = load volatile i64, ptr @mdk_runtime_abi_3
   call void @mdk_set_args(i32 %argc, ptr %argv)
-  %t1 = call i64 @mdk.user.6d356635663735373336353732356635665f5f7368616465(i64 8589934593)
-  %t2 = call i64 @mdk.user.6d356635663735373336353732356635665f5f7368616465(i64 8589934595)
+  %t1 = notail call tailcc i64 @mdk.user.6d356635663735373336353732356635665f5f7368616465(i64 8589934593)
+  %t2 = notail call tailcc i64 @mdk.user.6d356635663735373336353732356635665f5f7368616465(i64 8589934595)
   %t3 = sub i64 21, 1
   %t4 = ashr i64 %t2, 1
   %t5 = call { i64, i1 } @llvm.smul.with.overflow.i64(i64 %t4, i64 %t3)
@@ -258,7 +258,7 @@ intovf16:
   call void @mdk_int_overflow(i64 0, i64 %t17, i64 %t18)
   unreachable
 intok16:
-  %t19 = call i64 @mdk.user.6d356635663735373336353732356635665f5f7368616465(i64 8589934597)
+  %t19 = notail call tailcc i64 @mdk.user.6d356635663735373336353732356635665f5f7368616465(i64 8589934597)
   %t20 = sub i64 201, 1
   %t21 = ashr i64 %t19, 1
   %t22 = call { i64, i1 } @llvm.smul.with.overflow.i64(i64 %t21, i64 %t20)
@@ -283,7 +283,7 @@ intovf33:
   call void @mdk_int_overflow(i64 0, i64 %t34, i64 %t35)
   unreachable
 intok33:
-  %t36 = call i64 @mdk.user.6d356635663735373336353732356635665f5f72616e6b(i64 562975723225089)
+  %t36 = notail call tailcc i64 @mdk.user.6d356635663735373336353732356635665f5f72616e6b(i64 562975723225089)
   %t37 = sub i64 2001, 1
   %t38 = ashr i64 %t36, 1
   %t39 = call { i64, i1 } @llvm.smul.with.overflow.i64(i64 %t38, i64 %t37)
@@ -308,7 +308,7 @@ intovf50:
   call void @mdk_int_overflow(i64 0, i64 %t51, i64 %t52)
   unreachable
 intok50:
-  %t53 = call i64 @mdk.user.6d356635663735373336353732356635665f5f72616e6b(i64 562975723225091)
+  %t53 = notail call tailcc i64 @mdk.user.6d356635663735373336353732356635665f5f72616e6b(i64 562975723225091)
   %t54 = sub i64 20001, 1
   %t55 = ashr i64 %t53, 1
   %t56 = call { i64, i1 } @llvm.smul.with.overflow.i64(i64 %t55, i64 %t54)
@@ -333,7 +333,7 @@ intovf67:
   call void @mdk_int_overflow(i64 0, i64 %t68, i64 %t69)
   unreachable
 intok67:
-  %t70 = call i64 @mdk.user.6d356635663735373336353732356635665f5f72616e6b(i64 562975723225093)
+  %t70 = notail call tailcc i64 @mdk.user.6d356635663735373336353732356635665f5f72616e6b(i64 562975723225093)
   %t71 = sub i64 200001, 1
   %t72 = ashr i64 %t70, 1
   %t73 = call { i64, i1 } @llvm.smul.with.overflow.i64(i64 %t72, i64 %t71)
@@ -363,7 +363,7 @@ intok84:
   ret i32 0
 }
 ; mdk-module module.5f5f757365725f5f
-define internal i64 @mdk.user.6d356635663735373336353732356635665f5f7368616465(i64 %arg0) {
+define internal tailcc i64 @mdk.user.6d356635663735373336353732356635665f5f7368616465(i64 %arg0) {
 entry:
   %t0 = alloca i64
   %t3 = icmp eq i64 %arg0, 8589934593
@@ -396,7 +396,7 @@ decend1:
 }
 
 ; mdk-module module.5f5f757365725f5f
-define internal i64 @mdk.user.6d356635663735373336353732356635665f5f72616e6b(i64 %arg0) {
+define internal tailcc i64 @mdk.user.6d356635663735373336353732356635665f5f72616e6b(i64 %arg0) {
 entry:
   %t0 = alloca i64
   %t3 = icmp eq i64 %arg0, 562975723225089
@@ -431,6 +431,6 @@ decend1:
 ; mdk-module program
 @mdk_disc_none = private unnamed_addr constant i64 -1
 ; mdk-module program
-@mdk_runtime_abi_2 = external constant i64
+@mdk_runtime_abi_3 = external constant i64
 ; mdk-module program
-@mdk_program_abi_2 = constant i64 2
+@mdk_program_abi_3 = constant i64 3

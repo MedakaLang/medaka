@@ -12,7 +12,7 @@
 --   medaka test --native compiler/backend/llvm_emit_tail_call_test.mdk
 --   MEDAKA_TEST_CLANG_OPT=-O2 medaka test --native compiler/backend/llvm_emit_tail_call_test.mdk
 
-import test.{expectEqual}
+import test.{expectAll, expectEqual}
 
 depth : Int
 depth = 100000000
@@ -246,3 +246,115 @@ test "impl method self tail call below the declared arity" =
 
 test "impl method self call over-applied" =
   expectEqual 7 (rewrap (0 : Int) shallow 7)
+
+nativeTailDepth : Int
+nativeTailDepth = 10000000
+
+tailNarrow : Int -> Int
+tailNarrow n = if n == 0 then 42 else tailTwo (n - 1) 7
+tailTwo : Int -> Int -> Int
+tailTwo n acc = if n == 0 then acc else tailNarrow (n - 1)
+
+tailWideHop : (Int -> Int -> Int -> Int -> Int -> Int -> Int -> Int -> Int -> Int) ->
+  Int ->
+  Int ->
+  Int ->
+  Int ->
+  Int ->
+  Int ->
+  Int ->
+  Int ->
+  Int ->
+  Int
+tailWideHop f a b c d e g h i n =
+  if n == 0 then a + b + c + d + e + g + h + i else f a b c d e g h i (n - 1)
+tailWideStep : Int ->
+  Int ->
+  Int ->
+  Int ->
+  Int ->
+  Int ->
+  Int ->
+  Int ->
+  Int ->
+  Int
+tailWideStep a b c d e g h i n = tailWideHop tailWideStep a b c d e g h i n
+
+tailPapStep : Int ->
+  Int ->
+  Int ->
+  Int ->
+  Int ->
+  Int ->
+  Int ->
+  Int ->
+  Int ->
+  Int ->
+  Int
+tailPapStep x a b c d e g h i n =
+  if n == 0 then x else tailWideHop (tailPapStep x) a b c d e g h i n
+
+interface TailHop a where
+  tailHop : a ->
+    Int ->
+    Int ->
+    Int ->
+    Int ->
+    Int ->
+    Int ->
+    Int ->
+    Int ->
+    Int ->
+    Int
+
+applyTailHop : TailHop a =>
+  a ->
+  Int ->
+  Int ->
+  Int ->
+  Int ->
+  Int ->
+  Int ->
+  Int ->
+  Int ->
+  Int ->
+  Int
+applyTailHop x a b c d e f g h n = tailHop x a b c d e f g h n
+
+impl TailHop Int where
+  tailHop x a b c d e f g h n =
+    if n == 0 then
+      x + a + b + c + d + e + f + g + h
+    else
+      applyTailHop x a b c d e f g h (n - 1)
+
+impl TailHop Bool where
+  tailHop x a b c d e f g h n =
+    if n == 0 then 99 else applyTailHop x a b c d e f g h (n - 1)
+
+test "native tailcc mutual calls with differing arities" =
+  expectEqual 42 (tailNarrow nativeTailDepth)
+
+test "native tailcc wide closure and eta forwarding" =
+  expectEqual 36 (tailWideStep 1 2 3 4 5 6 7 8 nativeTailDepth)
+
+test "native tailcc saturated named partial application" =
+  expectEqual 99 (tailPapStep 99 1 2 3 4 5 6 7 8 nativeTailDepth)
+
+test "native tailcc wide runtime dictionary slot forwarding" =
+  expectEqual 46 (applyTailHop 10 1 2 3 4 5 6 7 8 nativeTailDepth)
+
+test "native tailcc unrelated dictionary implementation remains distinct" =
+  expectEqual 99 (applyTailHop True 1 2 3 4 5 6 7 8 10)
+
+shadowedTailFunction : Int -> Int
+shadowedTailFunction n = n + 100
+
+callShadowedTail : (Int -> Int) -> Int -> Int
+callShadowedTail shadowedTailFunction n = shadowedTailFunction n
+
+test "native tailcc local closure shadows a known top-level function" = expectAll
+  [
+    expectEqual 104 (shadowedTailFunction 4),
+    expectEqual 5 (callShadowedTail (+ 1) 4),
+  ]

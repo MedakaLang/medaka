@@ -33,9 +33,10 @@ wasmDefect file at =
 llvmDefect : String -> SymbolOrigin -> <IO> Unit
 llvmDefect file at =
   let sym = Llvm.Generated "f"
-  let proto = Llvm.FuncProto "i64" [Llvm.LlvmParam "i64" "x"] ""
+  let proto = Llvm.FuncProto Llvm.CCall "i64" [Llvm.LlvmParam "i64" "x"] ""
   match Llvm.declareSymbol sym proto at (Llvm.emptyRegistry Llvm.WholeModule)
     Err d => refuseLlvmSymbolDefects file [d]
-    Ok reg => match Llvm.checkCall sym (Llvm.CallShape "i64" []) at reg
-      Err d => refuseLlvmSymbolDefects file [d]
-      Ok _ => ePutStrLn "expected an LLVM shape defect"
+    Ok reg =>
+      match Llvm.checkCall sym (Llvm.CallShape Llvm.CCall "i64" []) at reg
+        Err d => refuseLlvmSymbolDefects file [d]
+        Ok _ => ePutStrLn "expected an LLVM shape defect"

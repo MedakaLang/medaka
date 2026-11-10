@@ -2,7 +2,7 @@
 
 export
 abiVersion : Int
-abiVersion = 2
+abiVersion = 3
 
 export
 wordBytes : Int
