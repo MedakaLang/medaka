@@ -1,5 +1,5 @@
 # META
-source_lines=249
+source_lines=253
 stages=DESUGAR,MARK
 # SOURCE
 import backend.bc_frames.{FunctionFrame, FramedNode, FramedClause, ChildRole}
@@ -251,6 +251,10 @@ export
 constructorConstant : EmitState -> Int -> Int
 constructorConstant state index =
   intern state (9, "", u64Truncate index) (ConstructorConstant index)
+
+export
+failure : FunctionEmit -> String -> Result EmitFault a
+failure output message = Err (EmitFault output.unit.name message)
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("backend" "bc_frames") ((mem "FunctionFrame" false) (mem "FramedNode" false) (mem "FramedClause" false) (mem "ChildRole" false))))
@@ -319,6 +323,8 @@ constructorConstant state index =
 (DFunDef false "reference" ((PVar "state") (PVar "value")) (EBlock (DoLet false false (PVar "index") (EUnOp "!" (EFieldAccess (EVar "state") "nextReference"))) (DoExpr (EApp (EApp (EVar "setRef") (EFieldAccess (EVar "state") "nextReference")) (EBinOp "+" (EVar "index") (ELit (LInt 1))))) (DoExpr (EApp (EApp (EVar "setRef") (EFieldAccess (EVar "state") "references")) (EBinOp "::" (EVar "value") (EUnOp "!" (EFieldAccess (EVar "state") "references"))))) (DoExpr (EVar "index"))))
 (DTypeSig true "constructorConstant" (TyFun (TyCon "EmitState") (TyFun (TyCon "Int") (TyCon "Int"))))
 (DFunDef false "constructorConstant" ((PVar "state") (PVar "index")) (EApp (EApp (EApp (EVar "intern") (EVar "state")) (ETuple (ELit (LInt 9)) (ELit (LString "")) (EApp (EVar "u64Truncate") (EVar "index")))) (EApp (EVar "ConstructorConstant") (EVar "index"))))
+(DTypeSig true "failure" (TyFun (TyCon "FunctionEmit") (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "EmitFault")) (TyVar "a")))))
+(DFunDef false "failure" ((PVar "output") (PVar "message")) (EApp (EVar "Err") (EApp (EApp (EVar "EmitFault") (EFieldAccess (EFieldAccess (EVar "output") "unit") "name")) (EVar "message"))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("backend" "bc_frames") ((mem "FunctionFrame" false) (mem "FramedNode" false) (mem "FramedClause" false) (mem "ChildRole" false))))
@@ -387,3 +393,5 @@ constructorConstant state index =
 (DFunDef false "reference" ((PVar "state") (PVar "value")) (EBlock (DoLet false false (PVar "index") (EUnOp "!" (EFieldAccess (EVar "state") "nextReference"))) (DoExpr (EApp (EApp (EVar "setRef") (EFieldAccess (EVar "state") "nextReference")) (EBinOp "+" (EMethodRef "index") (ELit (LInt 1))))) (DoExpr (EApp (EApp (EVar "setRef") (EFieldAccess (EVar "state") "references")) (EBinOp "::" (EVar "value") (EUnOp "!" (EFieldAccess (EVar "state") "references"))))) (DoExpr (EMethodRef "index"))))
 (DTypeSig true "constructorConstant" (TyFun (TyCon "EmitState") (TyFun (TyCon "Int") (TyCon "Int"))))
 (DFunDef false "constructorConstant" ((PVar "state") (PVar "index")) (EApp (EApp (EApp (EVar "intern") (EVar "state")) (ETuple (ELit (LInt 9)) (ELit (LString "")) (EApp (EVar "u64Truncate") (EMethodRef "index")))) (EApp (EVar "ConstructorConstant") (EMethodRef "index"))))
+(DTypeSig true "failure" (TyFun (TyCon "FunctionEmit") (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "EmitFault")) (TyVar "a")))))
+(DFunDef false "failure" ((PVar "output") (PVar "message")) (EApp (EVar "Err") (EApp (EApp (EVar "EmitFault") (EFieldAccess (EFieldAccess (EVar "output") "unit") "name")) (EVar "message"))))

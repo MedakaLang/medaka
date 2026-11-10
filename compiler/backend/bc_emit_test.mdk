@@ -575,3 +575,55 @@ test "alias parameters bind the original value alongside destructured fields" = 
     expectTrue (elem (Instruction 12 [2]) (instructions object 0)),
     expectEqual (Ok ()) (validateObject object),
   ])
+
+test "decision trees emit nested shape tests and shared result joins" = withObject
+  "pick x = match x\n  (0, [a]) => a\n  (_, _) => 9\nmain = pick (0, [42])\n"
+  (object => expectAll [
+    expectTrue (any ((Instruction op _) => op == 23) (instructions object 0)),
+    expectTrue (any ((Instruction op _) => op == 24) (instructions object 0)),
+    expectTrue (any ((Instruction op _) => op == 25) (instructions object 0)),
+    expectEqual
+      1
+      (count ((Instruction op _) => op == 35) (instructions object 0)),
+    expectEqual (Ok ()) (validateObject object),
+  ])
+
+test "decision guards preserve nested columns for fallback" = withObject
+  "pick x = match x\n  (a, 0) if False => a\n  (a, 0) => a\n  (_, _) => 9\nmain = pick (42, 0)\n"
+  (object => expectAll [
+    expectTrue (any ((Instruction op _) => op == 20) (instructions object 0)),
+    expectEqual (Ok ()) (validateObject object),
+  ])
+
+test "or-pattern leaves reuse one arm body" = withObject
+  "pick x = match x\n  (a, 0) | (0, a) => [a, a, a]\n  (_, _) => []\nmain = pick (0, 42)\n"
+  (object => expectAll [
+    expectEqual
+      3
+      (count ((Instruction op _) => op == 13) (instructions object 0)),
+    expectEqual (Ok ()) (validateObject object),
+  ])
+
+test "refolded pattern lets retain the distinct synthetic failure opcode" = withObject
+  "pick x = let [a] = x in a\nmain = pick [42]\n"
+  (object => expectAll [
+    expectTrue (any ((Instruction op _) => op == 28) (instructions object 0)),
+    expectTrue (elem (Instruction 28 [0]) (instructions object 0)),
+    expectEqual (Ok ()) (validateObject object),
+  ])
+
+test "constructor decision tests retain the declared identity" = withObject
+  "data T = A Int | B Int\npick x = match x\n  A a => a\n  B b => b\nmain = pick (B 42)\n"
+  (object => expectAll [
+    expectTrue (elem (Instruction 21 [0]) (instructions object 0)),
+    expectTrue (elem (Instruction 21 [1]) (instructions object 0)),
+    expectEqual (Ok ()) (validateObject object),
+  ])
+
+test "pattern guards bind values before later qualifiers and the shared body" = withObject
+  "pick x = match x\n  a if [b] <- a, True => b\n  _ => 9\nmain = pick [42]\n"
+  (object => expectAll [
+    expectTrue (any ((Instruction op _) => op == 24) (instructions object 0)),
+    expectTrue (any ((Instruction op _) => op == 25) (instructions object 0)),
+    expectEqual (Ok ()) (validateObject object),
+  ])

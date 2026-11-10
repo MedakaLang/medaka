@@ -1539,3 +1539,6 @@ test "arch_boundaries: backend.bc_emit_data owns constructor references" =
 
 test "arch_boundaries: backend.bc_emit_pattern owns pattern binding" =
   closurePin "backend.bc_emit_pattern"
+
+test "arch_boundaries: backend.bc_emit_match owns decision trees" =
+  closurePin "backend.bc_emit_match"

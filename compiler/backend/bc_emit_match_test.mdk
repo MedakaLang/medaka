@@ -1,0 +1,51 @@
+import backend.bc_emit_match.{emitDecision}
+import backend.bc_emit_state.{
+  newState, newFunction, FunctionUnit(..), EmitFault
+}
+import backend.bc_frames.{FunctionFrame(..), FramedNode(..)}
+import backend.bc_object.{SourceSite(..)}
+import backend.bc_asm.{AsmItem(..), AsmOperand(..)}
+import frontend.ast.{Lit(..), Loc(..), noDeclLoc}
+import ir.core_ir.{CExpr(..), CTree(..), FailSite(..), CTBranch(..), CHead(..)}
+import test.{expectAll, expectEqual, expectTrue, expectErrContains}
+
+probe : CTree -> (Result EmitFault Unit, List AsmItem, List SourceSite)
+probe tree =
+  let state = newState ()
+  let output =
+    newFunction (FunctionUnit "probe" "probe" 0 (FunctionFrame 0 0 0 [] []))
+  let node = FramedNode (CLit LUnit) [] [] [] []
+  let result = emitDecision (_ => Ok ()) state output node [] tree
+  (result, !output.code, !state.sites)
+
+test "decision failures retain source locations and distinct trap opcodes" =
+  let location = Loc "example.mdk" 7 3 7 9
+  let (noArm, matchCode, matchSites) = probe (CTFail (NoArm location))
+  let (letMiss, letCode, letSites) = probe (CTFail (LetRefuted location))
+  expectAll [
+    expectEqual (Ok ()) noArm,
+    expectEqual (Ok ()) letMiss,
+    expectTrue (elem (Emit 27 [Immediate 1]) matchCode),
+    expectTrue (elem (Emit 28 [Immediate 1]) letCode),
+    expectEqual [SourceSite "example.mdk" 7 3, NoSourceSite] matchSites,
+    expectEqual matchSites letSites,
+  ]
+
+test "decision trees reject exhausted columns and missing arm indices" =
+  let (dropMiss, _, _) = probe (CTDrop (CTDrop (CTFail (NoArm noDeclLoc))))
+  let (switchMiss, _, _) =
+    probe (CTDrop (CTSwitch [] (CTFail (NoArm noDeclLoc))))
+  let (armMiss, _, _) = probe (CTLeaf 0)
+  expectAll [
+    expectErrContains "no focus column" dropMiss,
+    expectErrContains "no focus column" switchMiss,
+    expectErrContains "out of range" armMiss,
+  ]
+
+test "decision constructor heads require a supported identity" =
+  let tree =
+    CTSwitch
+      [CTBranch (HCon "Missing" 0) (CTFail (NoArm noDeclLoc))]
+      (CTFail (NoArm noDeclLoc))
+  let (result, _, _) = probe tree
+  expectErrContains "no supported identity" result

@@ -1,4 +1,5 @@
 import backend.bc_emit_state.*
+import backend.bc_emit_match.{emitDecision}
 import backend.bc_emit_pattern.{emitPattern, patternCanFail}
 import backend.bc_emit_data.{reserveConstructors, constructorFunction}
 import backend.bc_emit_prim.{binaryPrimitive, unaryPrimitive}
@@ -26,9 +27,6 @@ import ir.core_ir.{
 }
 import map as M
 import list.{reverse, zip}
-
-failure : FunctionEmit -> String -> Result EmitFault a
-failure output reason = Err (EmitFault output.unit.name reason)
 
 child : FunctionEmit -> FramedNode -> ChildRole -> Result EmitFault FramedNode
 child output node wanted = go node.children
@@ -316,8 +314,9 @@ emitExpr state output node = match node.source
     emitMany state output node.children
     Ok (instruction output 15 [length values])
   CMatch _ _ => failure output "match emission is not supported yet"
-  CDecision _ _ _ =>
-    failure output "decision-tree emission is not supported yet"
+  CDecision _ arms tree => do
+    emitChild state output node Scrutinee
+    emitDecision (emitExpr state output) state output node arms tree
   CBinPrim "::" _ _ _ _ => do
     emitChild state output node LeftOperand
     emitChild state output node RightOperand

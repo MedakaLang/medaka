@@ -220,7 +220,8 @@ of external symbols; resolving imported identities remains the linker's job.
 literals, lexical reads, nonrecursive pattern lets, conditionals,
 tuples/lists/arrays, nested closures, direct/dynamic applications, sequential
 blocks, scalar primitives with known representations, local data constructors
-and record operations, parameter patterns and multiple function clauses. Each
+and record operations, parameter patterns, multiple function clauses and Core
+decision trees for body-level matches. Each
 top-level frame tree has its own identity scope; argument-prefix slots are copied
 to the frame's lexical binder slots, and capture construction preserves the
 frame planner's raw captured values. Literal pools retain numeric representation
@@ -230,7 +231,7 @@ BCO before returning it. No partial object escapes an unsupported construct.
 
 The current subset has no module initialization or imported symbols. It accepts
 ordinary functions and the nullary `main` value entry, with `initializer = None`;
-other nullary globals, cross-module owners, implementation dictionaries, body-level matches, record/range
+other nullary globals, cross-module owners, implementation dictionaries, ordered-arm match fallbacks, record/range
 patterns, ranges and primitives without representation
 evidence are refused. A source
 `main` is not substituted for the module initializer. `VmBackend` is an internal
@@ -251,6 +252,12 @@ share the frame planner's binder slots. Failed parameter patterns continue at
 the next clause; exhausted clauses trap with `MATCH_FAIL`, and refuted lets use
 `LET_REFUTED`. These traps currently carry the synthetic source site. Recursive
 pattern cells and unstamped record/range patterns remain unsupported.
+
+Decision-tree emission follows Core's column order: a successful head test
+prepends the extracted fields, a default drops the focus column, and guard
+failure resumes with the same columns. Each arm body is emitted once and
+shared by its alternative leaves. Pattern guards use the planned guard slots.
+Decision failures preserve `NoArm` versus `LetRefuted` and their source sites.
 
 Record operations consume stamped field ordinals. Functional updates save the
 base and replacement values in temporary frame slots, then construct one new
@@ -439,6 +446,7 @@ Planned files are named without extensions; they do not exist yet.
 | `backend/bc_emit` | backend | Core IR + Plan to instructions: expressions, calls by `CallMode`, decision trees, prims, extern references | `bc_isa`, `bc_frames`, `bc_object`, `ir/`, `emit_plan`, `extern_catalog` | GHC `GHC.StgToByteCode`; OCaml `bytegen.ml` | per-construct emission goldens; every `CExpr` arm covered (`[T-GLOBAL-TABLE]`) |
 | `backend/bc_emit_data` | backend | local type/constructor references and callable constructor wrappers | `bc_emit_state`, `bc_object`, `bc_asm`, constructor and symbol-origin facts | ordinary bytecode closure entries | origin consistency, constructor identity, wrapper sharing, update effect order |
 | `backend/bc_emit_pattern` | backend | pattern tests, binder stores and alternative branches | `bc_emit_state`, frame slots and pattern identities | no execution dependency | shape-before-field reads, alternative binders, clause fallthrough |
+| `backend/bc_emit_match` | backend | Core decision columns, guards and shared arm bodies | `bc_emit_pattern`, frame slots, Core trees | callback to framed expression emission | nested fallback columns, alternative body sharing, failure sites |
 | `backend/bc_emit_prim` | backend | scalar representation evidence and primitive instruction selection | `bc_isa`, `bc_emit_state`, `ir/core_ir`, `frontend/ast` | typed scalar instruction selection | checked/wrapping/Float distinctions; unknown representations rejected |
 | `backend/bc_emit_state` | backend | scoped function indices, literal interning and per-function instruction buffers | `bc_frames`, `bc_object`, `bc_asm`, `frontend/ast` | constant pools and closure-conversion environments | cross-function frame identities, capture forwarding, exact literal representations |
 | `backend/bc_object` | backend, leaf | the BCO: constant pool, code, reference table; encode and decode | `support/` | GHC `GHC.ByteCode.Asm`/`Types`; OCaml `emitcode.ml` | round-trip, malformed input refused with a located fault |

@@ -247,3 +247,7 @@ export
 constructorConstant : EmitState -> Int -> Int
 constructorConstant state index =
   intern state (9, "", u64Truncate index) (ConstructorConstant index)
+
+export
+failure : FunctionEmit -> String -> Result EmitFault a
+failure output message = Err (EmitFault output.unit.name message)

@@ -1,5 +1,5 @@
 import backend.bc_emit_state.{
-  EmitState, FunctionEmit, EmitFault(..), instruction, write, freshSlot,
+  EmitState, FunctionEmit, EmitFault, failure, instruction, write, freshSlot,
   freshLabel, literal
 }
 import backend.bc_frames.{SlotBinding}
@@ -18,9 +18,6 @@ data PatternEmit = PatternEmit {
   failure : Int,
 }
 
-fault : PatternEmit -> String -> Result EmitFault a
-fault env message = Err (EmitFault env.output.unit.name message)
-
 export
 patternCanFail : Pat -> Bool
 patternCanFail (PVar _ _ _ | PWild) = False
@@ -32,7 +29,7 @@ bindSlot env name input = match M.get name env.bindings
   Some slot =>
     instruction env.output 1 [input]
     Ok (instruction env.output 2 [slot])
-  None => fault env "pattern binder has no frame slot"
+  None => failure env.output "pattern binder has no frame slot"
 
 checkHead : PatternEmit -> Int -> Int -> List Int -> Unit
 checkHead env input opcode operands =
@@ -72,25 +69,27 @@ constructorPattern env input name patterns =
       checkHead env input 21 [constant]
       fieldPatterns env input patterns
     Some _ =>
-      fault env "constructor pattern arity disagrees with its declaration"
+      failure
+        env.output
+        "constructor pattern arity disagrees with its declaration"
     None => match (namedRuntimeCtor name, patterns)
       (Some RuntimeTrue, []) => checkLiteral env input (LBool True)
       (Some RuntimeFalse, []) => checkLiteral env input (LBool False)
       (Some RuntimeNil, []) => Ok (checkHead env input 25 [])
       (Some RuntimeCons, [head, tail]) =>
         matchPattern env input (PCons head tail)
-      _ => fault env "constructor pattern has no supported identity"
+      _ => failure env.output "constructor pattern has no supported identity"
 
 binderNames : Pat -> List String
 binderNames pattern =
   M.keys (M.fromList (map (name => (name, ())) (patBinders pattern)))
 
 alternatives : PatternEmit -> Int -> List Pat -> Result EmitFault Unit
-alternatives env _ [] = fault env "empty alternative pattern"
+alternatives env _ [] = failure env.output "empty alternative pattern"
 alternatives env input (patterns@(first :: _)) =
   let names = binderNames first
   if any (pattern => binderNames pattern /= names) patterns then
-    fault env "alternative patterns bind different names"
+    failure env.output "alternative patterns bind different names"
   else
     let done = freshLabel env.output
     do
@@ -131,8 +130,10 @@ matchPattern env input = go
       go pattern
     go (POr patterns) = alternatives env input patterns
     go (PAnn pattern _) = go pattern
-    go (PRng _ _ _) = fault env "range pattern emission is not supported yet"
-    go (PRec _ _ _) = fault env "record pattern emission is not supported yet"
+    go (PRng _ _ _) =
+      failure env.output "range pattern emission is not supported yet"
+    go (PRec _ _ _) =
+      failure env.output "record pattern emission is not supported yet"
 
 -- Consumes the value on top of the stack. On success, every binder has its
 -- planned slot; on mismatch, control jumps to the caller's failure label.
@@ -143,15 +144,15 @@ emitPattern : EmitState ->
   List SlotBinding ->
   Int ->
   Result EmitFault Unit
-emitPattern state output pattern bindings failure =
+emitPattern state output pattern bindings failed =
   let slots =
     M.fromList
       (map (binding => ((binding : SlotBinding).name, binding.slot)) bindings)
-  let env = PatternEmit state output slots failure
+  let env = PatternEmit state output slots failed
   if any (binding => (binding : SlotBinding).cell) bindings then
-    fault env "recursive pattern cells are not supported yet"
+    failure env.output "recursive pattern cells are not supported yet"
   else if M.keys slots /= binderNames pattern then
-    fault env "pattern binders disagree with frame metadata"
+    failure env.output "pattern binders disagree with frame metadata"
   else match (pattern, bindings)
     (PVar _ _ _, [binding]) => Ok (instruction output 2 [binding.slot])
     (PWild, []) => Ok (instruction output 3 [])
