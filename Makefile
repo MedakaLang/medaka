@@ -306,6 +306,7 @@ inlang-backend-bytecode-isa-test:
 	./medaka test compiler/backend/bc_asm_test.mdk
 	./medaka test compiler/backend/bc_validate_test.mdk
 	./medaka test compiler/backend/bc_extern_test.mdk
+	./medaka test compiler/backend/bc_emit_test.mdk
 
 inlang-backend-bytecode-frames-test:
 	./medaka test compiler/backend/bc_frames_test.mdk

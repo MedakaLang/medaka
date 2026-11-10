@@ -1,5 +1,5 @@
 # META
-source_lines=585
+source_lines=586
 stages=DESUGAR,MARK
 # SOURCE
 import support.diag_codes.{DiagCode(..)}
@@ -308,6 +308,7 @@ builtinRefusals profile file paths analysis =
 reachRootsOf : Backend -> ReachRoots
 reachRootsOf LlvmBackend = EmittedRoots
 reachRootsOf WasmBackend = EmittedRoots
+reachRootsOf VmBackend = EmittedRoots
 reachRootsOf EvalBackend = DispatchedRoots
 
 -- The module id the runtime's declarations are scoped under in the reach.  No
@@ -645,6 +646,7 @@ firstOr _ (x :: _) = x
 (DTypeSig false "reachRootsOf" (TyFun (TyCon "Backend") (TyCon "ReachRoots")))
 (DFunDef false "reachRootsOf" ((PCon "LlvmBackend")) (EVar "EmittedRoots"))
 (DFunDef false "reachRootsOf" ((PCon "WasmBackend")) (EVar "EmittedRoots"))
+(DFunDef false "reachRootsOf" ((PCon "VmBackend")) (EVar "EmittedRoots"))
 (DFunDef false "reachRootsOf" ((PCon "EvalBackend")) (EVar "DispatchedRoots"))
 (DTypeSig false "runtimeUnit" (TyCon "String"))
 (DFunDef false "runtimeUnit" () (ELit (LString "<runtime>")))
@@ -790,6 +792,7 @@ firstOr _ (x :: _) = x
 (DTypeSig false "reachRootsOf" (TyFun (TyCon "Backend") (TyCon "ReachRoots")))
 (DFunDef false "reachRootsOf" ((PCon "LlvmBackend")) (EVar "EmittedRoots"))
 (DFunDef false "reachRootsOf" ((PCon "WasmBackend")) (EVar "EmittedRoots"))
+(DFunDef false "reachRootsOf" ((PCon "VmBackend")) (EVar "EmittedRoots"))
 (DFunDef false "reachRootsOf" ((PCon "EvalBackend")) (EVar "DispatchedRoots"))
 (DTypeSig false "runtimeUnit" (TyCon "String"))
 (DFunDef false "runtimeUnit" () (ELit (LString "<runtime>")))

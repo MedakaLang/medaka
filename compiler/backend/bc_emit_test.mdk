@@ -1,0 +1,305 @@
+import backend.bc_emit.{emitObject}
+import backend.bc_emit_state.{
+  EmitFault(..), newState, literal, orderedConstants
+}
+import backend.bc_object.{
+  BytecodeObject, NumberKind(..), Constant(..), encodeObject
+}
+import backend.bc_isa.{Instruction(..), decodeInstructions}
+import backend.bc_validate.{validateObject}
+import backend.emit_plan.{buildEmitPlan}
+import backend.emit_target.{Backend(..)}
+import backend.extern_catalog.{RuntimeExternDomain(..)}
+import types.capability_manifest.{ManifestRequirement(..)}
+import types.program_facts.{emptyFacts}
+import types.annotate.{annotateProgram}
+import frontend.parser.{parse}
+import frontend.desugar.{desugar}
+import frontend.ast.{Lit(..)}
+import ir.core_ir_lower.{lowerProgramEmitWith}
+import test.{Expectation, expectAll, expectEqual, expectTrue, fail}
+
+compile : String -> Result EmitFault BytecodeObject
+compile source =
+  let cp =
+    lowerProgramEmitWith emptyFacts (annotateProgram (desugar (parse source)))
+  emitObject
+    RawUnchecked
+    "sample"
+    cp
+    (buildEmitPlan VmBackend PreludeFreeRuntime cp)
+
+instructions : BytecodeObject -> Int -> List Instruction
+instructions object index =
+  match (decodeInstructions
+    (getAt index (object : BytecodeObject).functions).code)
+    Ok result => result
+    Err fault => panic (display fault)
+
+getAt : Int -> List a -> a
+getAt index (value :: rest) =
+  if index == 0 then value else getAt (index - 1) rest
+getAt _ [] = panic "test index outside object"
+
+withObject : String -> (BytecodeObject -> Expectation) -> Expectation
+withObject source check = match compile source
+  Ok object => check object
+  Err fault => fail (display fault)
+
+test "bytecode emission copies argument slots and emits exact tail calls" = withObject
+  "id x = x\nforward y = id y\nmain = forward 42\n"
+  (object => expectAll [
+    expectEqual (Ok ()) (validateObject object),
+    expectEqual
+      [
+        Instruction 1 [0],
+        Instruction 2 [1],
+        Instruction 1 [1],
+        Instruction 35 [],
+      ]
+      (instructions object 0),
+    expectEqual
+      [
+        Instruction 1 [0],
+        Instruction 2 [1],
+        Instruction 1 [1],
+        Instruction 33 [0, 1],
+        Instruction 35 [],
+      ]
+      (instructions object 1),
+    expectEqual
+      [Instruction 0 [0], Instruction 29 [1, 1], Instruction 35 []]
+      (instructions object 2),
+    expectEqual [NumberConstant IntBits 42] (object : BytecodeObject).constants,
+    expectEqual None object.initializer,
+  ])
+
+test "nested closures capture lexical slots and tail overapplication stays dynamic" = withObject
+  "make x = y => (x, y)\nrun z = make z 2\nmain = run 1\n"
+  (object => expectAll [
+    expectEqual
+      [
+        Instruction 1 [0],
+        Instruction 2 [1],
+        Instruction 1 [1],
+        Instruction 7 [1, 1],
+        Instruction 35 [],
+      ]
+      (instructions object 0),
+    expectEqual
+      [
+        Instruction 1 [0],
+        Instruction 2 [1],
+        Instruction 96 [0],
+        Instruction 1 [1],
+        Instruction 12 [2],
+        Instruction 35 [],
+      ]
+      (instructions object 1),
+    expectEqual
+      [
+        Instruction 1 [0],
+        Instruction 2 [1],
+        Instruction 7 [0, 0],
+        Instruction 1 [1],
+        Instruction 0 [0],
+        Instruction 34 [2],
+        Instruction 35 [],
+      ]
+      (instructions object 2),
+    expectEqual 1 (getAt 1 (object : BytecodeObject).functions).captureCount,
+  ])
+
+test "frame identities from separate top-level functions stay distinct" = withObject
+  "left x = y => x\nright x = y => y\nmain = (left, right)\n"
+  (object => expectAll [
+    expectEqual 5 (length (object : BytecodeObject).functions),
+    expectEqual
+      [
+        Instruction 1 [0],
+        Instruction 2 [1],
+        Instruction 7 [3, 0],
+        Instruction 35 [],
+      ]
+      (instructions object 2),
+    expectEqual
+      [
+        Instruction 7 [0, 0],
+        Instruction 7 [2, 0],
+        Instruction 12 [2],
+        Instruction 35 [],
+      ]
+      (instructions object 4),
+  ])
+
+test "local shadowing chooses the framed slot instead of a global function" = withObject
+  "id x = x\nmain = let id = x => x in id 7\n"
+  (object =>
+    expectEqual
+      [
+        Instruction 7 [2, 0],
+        Instruction 2 [0],
+        Instruction 1 [0],
+        Instruction 0 [0],
+        Instruction 32 [1],
+        Instruction 35 [],
+      ]
+      (instructions object 1))
+
+test "conditional arms relocate correctly across calls" = withObject
+  "id x = x\nmain = if True then id 1 else id 2\n"
+  (object => expectAll [
+    expectEqual (Ok ()) (validateObject object),
+    expectEqual
+      [
+        Instruction 0 [0],
+        Instruction 20 [29],
+        Instruction 0 [1],
+        Instruction 29 [0, 1],
+        Instruction 19 [43],
+        Instruction 0 [2],
+        Instruction 29 [0, 1],
+        Instruction 35 [],
+      ]
+      (instructions object 1),
+  ])
+
+test "constant interning preserves literal representations and deterministic bytes" =
+  let source = "main = (1, 1, True, \"a\", 1.0)\n"
+  withObject source (object => expectAll [
+    expectEqual 4 (length (object : BytecodeObject).constants),
+    match compile source
+      Err fault => fail (display fault)
+      Ok again => expectEqual (encodeObject object) (encodeObject again),
+  ])
+
+test "literal pools retain wide integer bits and signed zero" =
+  let state = newState ()
+  let results = [
+    literal state (LInt (-1)),
+    literal state (LU64 0xffffffff 0xffffffff),
+    literal state (LI64 0x80000000 0),
+    literal state (LFloat (-0.0)),
+    literal state (LFloat 0.0),
+  ]
+  expectAll [
+    expectEqual [Ok 0, Ok 1, Ok 2, Ok 3, Ok 4] results,
+    expectEqual
+      [
+        NumberConstant IntBits 0xffffffffffffffff,
+        NumberConstant U64Bits 0xffffffffffffffff,
+        NumberConstant I64Bits 0x8000000000000000,
+        NumberConstant FloatBits 0x8000000000000000,
+        NumberConstant FloatBits 0,
+      ]
+      (orderedConstants state),
+  ]
+
+test "unsupported initialization and primitive bodies fail without a partial object" =
+  expectAll
+    (map
+      (source => match compile source
+        Err _ => expectTrue True
+        Ok _ => fail "unsupported Core produced an object")
+      [
+        "value = 42\nmain = value\n",
+        "add x y = x + y\nmain = add 1 2\n",
+      ])
+
+test "call heads are emitted before every argument and collections retain written order" = expectAll
+  [
+    withObject
+      "f x = x\nid z = z\nmain = (let _ = id 1 in f) (id 2)\n"
+      (object =>
+        expectEqual
+          [
+            Instruction 0 [0],
+            Instruction 29 [1, 1],
+            Instruction 3 [],
+            Instruction 7 [0, 0],
+            Instruction 0 [1],
+            Instruction 29 [1, 1],
+            Instruction 32 [1],
+            Instruction 35 [],
+          ]
+          (instructions object 2)),
+    withObject "id x = x\nmain = [id 1, id 2, id 3]\n" (object =>
+      expectEqual
+        [
+          Instruction 0 [0],
+          Instruction 29 [0, 1],
+          Instruction 0 [1],
+          Instruction 29 [0, 1],
+          Instruction 0 [2],
+          Instruction 29 [0, 1],
+          Instruction 14 [],
+          Instruction 13 [],
+          Instruction 13 [],
+          Instruction 13 [],
+          Instruction 35 [],
+        ]
+        (instructions object 1)),
+  ]
+
+test "partial applications produce closures without consuming missing arguments" = withObject
+  "pair x y = (x, y)\nmain = pair 7\n"
+  (object =>
+    expectEqual
+      [Instruction 0 [0], Instruction 30 [0, 1], Instruction 35 []]
+      (instructions object 1))
+
+test "nested capture forwarding uses the immediate parent's capture vector" = withObject
+  "outer x = y => z => x\nmain = outer 1\n"
+  (object => expectAll [
+    expectEqual
+      [
+        Instruction 1 [0],
+        Instruction 2 [1],
+        Instruction 96 [0],
+        Instruction 7 [2, 1],
+        Instruction 35 [],
+      ]
+      (instructions object 1),
+    expectEqual
+      [
+        Instruction 1 [0],
+        Instruction 2 [1],
+        Instruction 96 [0],
+        Instruction 35 [],
+      ]
+      (instructions object 2),
+  ])
+
+test "the VM emitter rejects a plan for another backend" =
+  let cp =
+    lowerProgramEmitWith
+      emptyFacts
+      (annotateProgram (desugar (parse "main = 1\n")))
+  match (emitObject
+    RawUnchecked
+    "sample"
+    cp
+    (buildEmitPlan LlvmBackend PreludeFreeRuntime cp))
+    Err _ => expectTrue True
+    Ok _ => fail "LLVM plan was admitted by the VM emitter"
+
+test "literal pools preserve NaN payloads and embedded string bytes" =
+  let state = newState ()
+  let nanA = bytesToFloat64 [|127, 248, 0, 0, 0, 0, 0, 1|] 0
+  let nanB = bytesToFloat64 [|127, 248, 0, 0, 0, 0, 0, 2|] 0
+  let results = [
+    literal state (LFloat nanA),
+    literal state (LFloat nanB),
+    literal state (LFloat nanA),
+    literal state (LString "a\0b"),
+  ]
+  expectAll [
+    expectEqual [Ok 0, Ok 1, Ok 0, Ok 2] results,
+    expectEqual
+      [
+        NumberConstant FloatBits 0x7ff8000000000001,
+        NumberConstant FloatBits 0x7ff8000000000002,
+        TextConstant "a\0b",
+      ]
+      (orderedConstants state),
+  ]

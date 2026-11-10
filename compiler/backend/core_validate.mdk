@@ -136,6 +136,7 @@ import backend.extern_requirements.{
 }
 import backend.global_plan.{validateGlobalInit}
 import backend.emit_target.{Backend(..), backendName}
+import backend.bc_extern.{VmLowering(..), VmExternFault(..), vmExtern}
 import backend.emit_plan.{
   EmitPlan,
   InstanceTable(..),
@@ -436,6 +437,11 @@ unprovidedOn WasmBackend name = do
 unprovidedOn EvalBackend name = do
   r <- catalogRow name
   notProvidedOf (rowEval r)
+unprovidedOn VmBackend name = match vmExtern name
+  Ok (VmUnavailable reason) => Some (GapPermanent, reason)
+  Ok _ => None
+  Err (UnknownExtern _) => None
+  Err fault => Some (GapBug, display fault)
 
 notProvidedOf : Disposition f -> Option (GapKind, String)
 notProvidedOf (NotProvided kind why) = Some (kind, why)
