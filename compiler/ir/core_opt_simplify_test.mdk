@@ -341,7 +341,7 @@ sexpOf = cexprSexp defaultSexpMode
 simplified : CExpr -> String
 simplified e = sexpOf (simplifyExpr testFacts e)
 
--- Facts over a program that declares `Some`, `None` and `Pair`.
+-- Facts over a program that declares `Some`, `None`, `Pair` and `Lo`/`Mid`/`Hi`.
 testFacts : SimplifyFacts
 testFacts =
   SimplifyFacts
@@ -349,8 +349,22 @@ testFacts =
     (planConstructors
       (CProgram
         []
-        [("Some", 1), ("None", 0), ("Pair", 2)]
-        [("Some", "Option"), ("None", "Option"), ("Pair", "Pair")]
+        [
+          ("Some", 1),
+          ("None", 0),
+          ("Pair", 2),
+          ("Lo", 0),
+          ("Mid", 0),
+          ("Hi", 0),
+        ]
+        [
+          ("Some", "Option"),
+          ("None", "Option"),
+          ("Pair", "Pair"),
+          ("Lo", "Band"),
+          ("Mid", "Band"),
+          ("Hi", "Band"),
+        ]
         []
         []
         noDeclFacts))
@@ -687,5 +701,215 @@ f n =
   let r = Ref 0
   match Pair (tick r 1) (tick r 2)
     Pair _ _ => !r
+main = f 4
+""")
+
+-- ── R7: case of case ───────────────────────────────────────────────────────
+
+-- A result block, as R5 leaves an arm once R1 has substituted its field.
+res : CExpr -> CExpr
+res e = CBlock [CSExpr e]
+
+-- The decision on `Lo`/`Mid`/`Hi` that routes to arms 0, 1 and 2.
+bandDecision : CExpr -> CExpr
+bandDecision scrut =
+  CDecision
+    scrut
+    [
+      CArm (PCon "Lo" []) [] (CLit (LInt 1)),
+      CArm (PCon "Mid" []) [] (CLit (LInt 2)),
+      CArm (PCon "Hi" []) [] (CLit (LInt 3)),
+    ]
+    (CTSwitch
+      [
+        CTBranch (HCon "Lo" 0) (CTLeaf 0),
+        CTBranch (HCon "Mid" 0) (CTLeaf 1),
+        CTBranch (HCon "Hi" 0) (CTLeaf 2),
+      ]
+      (CTFail (NoArm noDeclLoc)))
+
+-- `let t = g x` then an `if` on `c` between `Some t` and `None`.
+leadBlock : CExpr
+leadBlock = CBlock [
+  CSLet False (pvar "t") (mkApp (name "g") [name "x"]),
+  CSExpr (CIf (name "c") (some (name "t")) (name "None")),
+]
+
+test "R7: a match on an if between two constructors takes each arm in its branch" =
+  expectEqual
+    (sexpOf (CIf (name "c") (res (name "n")) (res (CLit (LInt 0)))))
+    (simplified
+      (optionDecision (CIf (name "c") (some (name "n")) (name "None"))))
+
+test "R7: a match on a match pushes into the inner arm bodies" =
+  let innerTree = CTSwitch [CTBranch (HLit (LInt 1)) (CTLeaf 0)] (CTLeaf 1)
+  let inner arm1 arm2 =
+    CDecision
+      (name "k")
+      [CArm (PLit (LInt 1)) [] arm1, CArm PWild [] arm2]
+      innerTree
+  expectEqual
+    (sexpOf (inner (res (name "a")) (res (CLit (LInt 0)))))
+    (simplified (optionDecision (inner (some (name "a")) (name "None"))))
+
+test "R7: a block scrutinee keeps its leading statement in front" =
+  expectEqual
+    (sexpOf
+      (CBlock [
+        CSLet False (pvar "t") (mkApp (name "g") [name "x"]),
+        CSExpr (CIf (name "c") (res (name "t")) (res (CLit (LInt 0)))),
+      ]))
+    (simplified (optionDecision leadBlock))
+
+test "R7: three results select three arms" =
+  expectEqual
+    (sexpOf
+      (CIf
+        (name "c1")
+        (res (CLit (LInt 3)))
+        (CIf (name "c2") (res (CLit (LInt 1))) (res (CLit (LInt 2))))))
+    (simplified
+      (bandDecision
+        (CIf
+          (name "c1")
+          (name "Hi")
+          (CIf (name "c2") (name "Lo") (name "Mid")))))
+
+test "R7: two results selecting one arm keep the decision" =
+  let e = optionDecision (CIf (name "c") (some (name "a")) (some (name "b")))
+  expectEqual (sexpOf e) (simplified e)
+
+test "R7: a result that is not a known constructor keeps the decision" =
+  let e = optionDecision (CIf (name "c") (some (name "a")) (name "o"))
+  expectEqual (sexpOf e) (simplified e)
+
+test "R7: an arm reading a leading statement's binder keeps the decision" =
+  let e =
+    CDecision
+      leadBlock
+      [someArm (pvar "y") (name "y"), noneArm (name "t")]
+      optionTree
+  expectEqual (sexpOf e) (simplified e)
+
+test "R7: an arm reading an inner pattern's binder keeps the decision" =
+  let inner =
+    CDecision
+      (name "m")
+      [someArm (pvar "y") (some (name "y")), noneArm (name "None")]
+      optionTree
+  let e =
+    CDecision
+      inner
+      [
+        someArm (pvar "x") (CTuple [name "x", name "y"]),
+        noneArm (CLit (LInt 0)),
+      ]
+      optionTree
+  expectEqual (sexpOf e) (simplified e)
+
+-- The or-pattern candidate at index 1 runs arm 0's body after its own guard
+-- binds `z`, so `z` is bound on the way to that body.
+test "R7: an arm reading a name an or-pattern guard binds keeps the decision" =
+  let inner =
+    CDecision
+      (name "m")
+      [
+        noneArm (some (name "q")),
+        CArmAlt (PCon "Some" [PWild]) [CGBind (pvar "z") (name "w")] 0,
+        someArm PWild (name "None"),
+      ]
+      (CTSwitch
+        [
+          CTBranch (HCon "None" 0) (CTLeaf 0),
+          CTBranch (HCon "Some" 1) (CTGuard 1 (CTLeaf 2)),
+        ]
+        (CTFail (NoArm noDeclLoc)))
+  let e =
+    CDecision
+      inner
+      [
+        someArm (pvar "x") (CTuple [name "x", name "z"]),
+        noneArm (CLit (LInt 0)),
+      ]
+      optionTree
+  expectEqual (sexpOf e) (simplified e)
+
+-- The inner tree routes a passing guard to arm 0, a failing one to arm 1, and
+-- `None` to its failure; only the arm bodies change.
+test "R7: an inner guard and an inner failure stay where they are" =
+  let innerTree =
+    CTSwitch
+      [CTBranch (HCon "Some" 1) (CTGuard 0 (CTLeaf 1))]
+      (CTFail (NoArm noDeclLoc))
+  let inner arm1 arm2 =
+    CDecision
+      (name "m")
+      [
+        CArm
+          (PCon "Some" [pvar "y"])
+          [CGBool (mkApp (name "p") [name "y"])]
+          arm1,
+        someArm PWild arm2,
+      ]
+      innerTree
+  expectEqual
+    (sexpOf (inner (res (name "y")) (res (CLit (LInt 0)))))
+    (simplified (optionDecision (inner (some (name "y")) (name "None"))))
+
+test "R7 source: a match on an if takes each arm in its branch" =
+  expectCase
+    "(CDecision (CIf \{bigN} (CApp (CVar \"Sm\" AGlobal) (\{n1}) CallExact false) (CVar \"Nn\" AGlobal)) ((arm (PCon \"Sm\" (PVar \"x\")) () (CBinPrim \"+\" (CVar \"x\" AGlobal) \{lit 1} \"Int\")) (arm (PCon \"Nn\") () \{lit 0})) (CTSwitch ((CTBranch (HCon \"Sm\" 1) (CTLeaf 0)) (CTBranch (HCon \"Nn\" 0) (CTLeaf 1))) CTFail))"
+    "(CIf \{bigN} (CBlock (CSExpr (CBinPrim \"+\" \{n1} \{lit 1} \"Int\"))) (CBlock (CSExpr \{lit 0})))"
+    "41"
+    (passCase
+      simplify
+      "f"
+      """
+data Opt = Sm Int | Nn
+f : Int -> Int
+f n = match (if n > 10 then Sm n else Nn)
+  Sm x => x + 1
+  Nn => 0
+main = f 40
+""")
+
+bigN : String
+bigN = "(CBinPrim \">\" \{n1} \{lit 10} \"Int\")"
+
+-- `tick r d` as the call the source lowers to.
+tickCall : Int -> String
+tickCall d =
+  "(CApp (CVar \"tick\" AGlobal) ((CVar \"r\" AGlobal) \{lit d}) CallExact false)"
+
+tickPositive : String
+tickPositive = "(CBinPrim \">\" \{tickCall 1} \{lit 0} \"Int\")"
+
+-- `!r * 10 + 4`.
+digitAfter : String
+digitAfter =
+  "(CBinPrim \"+\" (CBinPrim \"*\" \{readRef} \{lit 10} \"Int\") \{lit 4} \"Int\")"
+
+-- The condition, the two fields and the arm each append a digit to a counter,
+-- so a reordered or repeated one would not read 1234.
+test "R7 source: the condition, the fields and the arm run once, in order" =
+  expectCase
+    "(CBlock (CSLet false (PVar \"r\") \{refNew}) (CSExpr (CDecision (CIf \{tickPositive} (CApp (CVar \"Two\" AGlobal) (\{tickCall 2} \{tickCall 3}) CallExact false) (CVar \"Zero\" AGlobal)) ((arm (PCon \"Two\" PWild PWild) () \{digitAfter}) (arm (PCon \"Zero\") () \{lit 0})) (CTSwitch ((CTBranch (HCon \"Two\" 2) (CTLeaf 0)) (CTBranch (HCon \"Zero\" 0) (CTLeaf 1))) CTFail))))"
+    "(CBlock (CSLet false (PVar \"r\") \{refNew}) (CSExpr (CIf \{tickPositive} (CBlock (CSLet false PWild \{tickCall 2}) (CSLet false PWild \{tickCall 3}) (CSExpr \{digitAfter})) (CBlock (CSExpr \{lit 0})))))"
+    "1234"
+    (passCase
+      simplify
+      "f"
+      """
+data Two = Two Int Int | Zero
+tick : Ref Int -> Int -> Int
+tick r d =
+  r := !r * 10 + d
+  d
+f : Int -> Int
+f n =
+  let r = Ref 0
+  match (if tick r 1 > 0 then Two (tick r 2) (tick r 3) else Zero)
+    Two _ _ => !r * 10 + 4
+    Zero => 0
 main = f 4
 """)
