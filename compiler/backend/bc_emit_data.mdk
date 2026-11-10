@@ -53,6 +53,22 @@ isRuntime owner name = match namedRuntimeCtor name
   Some id => runtimeOwnerWord (runtimeCtorFact id).owner == Some owner
   None => False
 
+programConstructorIdentity : String ->
+  DeclFacts ->
+  String ->
+  String ->
+  Result EmitFault (String, String)
+programConstructorIdentity artifact facts owner name = do
+  let origin = do
+    origins <- facts.factSymbolOrigins
+    constructors <- M.get owner origins.constructors
+    M.get name constructors
+  let source = match origin
+    Some (ModuleOrigin declared _) => declared
+    _ => artifact
+  (_, original) <- constructorIdentity source facts owner name
+  Ok (owner, original)
+
 export
 reserveConstructors : EmitState ->
   String ->
@@ -60,7 +76,25 @@ reserveConstructors : EmitState ->
   ConstructorFacts ->
   M.Map String Int ->
   Result EmitFault Unit
-reserveConstructors state mid facts plan identities = go empty rows
+reserveConstructors = reserveCtorSet False
+
+export
+reserveProgramConstructors : EmitState ->
+  String ->
+  DeclFacts ->
+  ConstructorFacts ->
+  M.Map String Int ->
+  Result EmitFault Unit
+reserveProgramConstructors = reserveCtorSet True
+
+reserveCtorSet : Bool ->
+  EmitState ->
+  String ->
+  DeclFacts ->
+  ConstructorFacts ->
+  M.Map String Int ->
+  Result EmitFault Unit
+reserveCtorSet whole state mid facts plan identities = go empty rows
   where
     rows = M.entries plan.owners
     go _ [] = Ok ()
@@ -68,7 +102,9 @@ reserveConstructors state mid facts plan identities = go empty rows
       if isRuntime owner name then
         go types rest
       else do
-        (typeName, constructorName) <- constructorIdentity mid facts owner name
+        let identify =
+          if whole then programConstructorIdentity else constructorIdentity
+        (typeName, constructorName) <- identify mid facts owner name
         arity <- match declaredCtorArity plan name
           Some arity => Ok arity
           None => Err (EmitFault name "constructor has no declared arity")

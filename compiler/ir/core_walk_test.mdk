@@ -3,6 +3,7 @@ import string.{split}
 import support.util.{reverseL}
 import frontend.ast.{
   Addr(..),
+  BinderId(..),
   Lit(..),
   Pat(..),
   RecPatField(..),
@@ -37,6 +38,7 @@ import ir.core_walk.{
   clauseBody,
   foldExpr,
   patBinders,
+  patBinderIds,
   renameBinders,
   rewriteExpr,
   rewriteExprScoped,
@@ -291,6 +293,37 @@ test "patBinders reads a PRec pun as a binder and a field pattern by its subpatt
           "R"
           [RecPatField "a" noDeclLoc noBinderId (Some (pv "inner")), pun "z"]
           True)),
+  ]
+
+test "pattern binder identities follow source order and the first alternative" =
+  let a = BinderId "m" 1
+  let b = BinderId "m" 2
+  let c = BinderId "m" 3
+  let pat =
+    PRec
+      "R"
+      [
+        RecPatField "x" noDeclLoc a None,
+        RecPatField
+          "y"
+          noDeclLoc
+          noBinderId
+          (Some
+            (PAs
+              "all"
+              noDeclLoc
+              b
+              (POr [PVar "z" noDeclLoc c, PVar "z" noDeclLoc a]))),
+      ]
+      False
+  expectAll [
+    expectEqual
+      [("x", ("m", 1)), ("all", ("m", 2)), ("z", ("m", 3))]
+      (map
+        ((name, BinderId moduleName ordinal) => (name, (moduleName, ordinal)))
+        (patBinderIds pat)),
+    expectEqual (patBinders pat) (map fst (patBinderIds pat)),
+    expectEqual [] (map fst (patBinderIds (POr []))),
   ]
 
 -- ── scoped rewrite: the scope at each `mark` node ────────────────────────────

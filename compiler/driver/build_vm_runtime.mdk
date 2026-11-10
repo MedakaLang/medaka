@@ -1,0 +1,120 @@
+import io.{runCommandOk}
+import crypto.sha256_fast.{sha256Fast}
+import bytes.{encodeUtf8}
+import hex as Hex
+import list.{sort}
+import string.{endsWith, lines, trimAscii}
+import support.path.{joinPath, chopExt}
+
+sourceFiles : String -> <IO> Result String (List String)
+sourceFiles directory = do
+  files <- listDir directory
+  let sources = sort (filter (endsWith ".c") files)
+  if isEmpty sources then Err "VM runtime has no C sources" else Ok sources
+
+inputText : String -> List String -> <IO> Result String String
+inputText _ [] = Ok ""
+inputText directory (name :: rest) = do
+  content <- readFile (joinPath directory name)
+  tail <- inputText directory rest
+  Ok "\{name}:\{display (stringLength content)}:\{content}\{tail}"
+
+cacheKey : String -> String -> List String -> <IO> Result String String
+cacheKey cc runtime flags = do
+  let directory = joinPath runtime "vm"
+  files <- listDir directory
+  sources <- inputText
+    directory
+    (sort (filter (name => endsWith ".c" name || endsWith ".h" name) files))
+  headers <- inputText runtime ["medaka_abi.h", "medaka_runtime.h"]
+  (version, _) <- runCommandOk cc ["--version"]
+  Ok
+    (Hex.encode
+      (sha256Fast
+        (encodeUtf8 (debug (cc, version, flags) ++ sources ++ headers))))
+
+objectName : String -> String
+objectName source = "vm_" ++ chopExt source ++ ".o"
+
+compileSources : String ->
+  String ->
+  List String ->
+  String ->
+  List String ->
+  <IO> Result String (List String)
+compileSources cc directory flags temporary = go
+  where
+    go [] = Ok []
+    go (source :: rest) = do
+      let output = joinPath temporary (objectName source)
+      _ <- runCommandOk
+        cc
+        (flags ++ ["-c", joinPath directory source, "-o", output])
+      outputs <- go rest
+      Ok (output :: outputs)
+
+archiveMember : String -> Bool
+archiveMember name =
+  name /= ""
+    && name /= "__.SYMDEF"
+    && name /= "__.SYMDEF SORTED"
+    && name /= "__.SYMDEF_64"
+    && name /= "__.SYMDEF_64 SORTED"
+
+archiveValid : String -> List String -> <IO> Bool
+archiveValid path sources = match runCommandOk "ar" ["t", path]
+  Ok (output, _) =>
+    sort (filter archiveMember (map trimAscii (lines output)))
+      == sort (map objectName sources)
+  Err _ => False
+
+publishArchive : String -> String -> String -> <IO> String
+publishArchive directory destination archive =
+  let publish = do
+    _ <- runCommandOk "mkdir" ["-p", directory]
+    (temporary, _) <- runCommandOk "mktemp" [joinPath directory "vm_XXXXXX"]
+    let path = trimAscii temporary
+    let moved = do
+      _ <- runCommandOk "cp" [archive, path]
+      _ <- runCommandOk "mv" ["-f", path, destination]
+      Ok destination
+    match moved
+      Ok result => Ok result
+      Err reason =>
+        bestEffort
+          "a failed cache publication leaves only an unused temporary archive"
+          (removeFile path)
+        Err reason
+  resultOr archive publish
+
+-- VM objects have their own cache: the ordinary runtime object does not include them.
+-- Hash every C source and header, including generated adapters, before reusing an archive.
+export
+archiveVmRuntime : String ->
+  String ->
+  List String ->
+  String ->
+  String ->
+  <IO> Result String String
+archiveVmRuntime cc runtime flags cache temporary = do
+  let directory = joinPath runtime "vm"
+  sources <- sourceFiles directory
+  let destination =
+    if cache == "" then
+      ""
+    else match cacheKey cc runtime flags
+      Ok key => joinPath cache ("vm-" ++ key ++ ".a")
+      Err _ => ""
+  if destination /= ""
+    && fileExists destination
+    && archiveValid destination sources then
+    Ok destination
+  else do
+    objects <- compileSources cc directory flags temporary sources
+    let archive = joinPath temporary "vm.a"
+    _ <- if fileExists archive then removeFile archive else Ok ()
+    _ <- runCommandOk "ar" (["rcs", archive] ++ objects)
+    Ok (if destination == "" then
+      archive
+    else
+      publishArchive cache destination archive)

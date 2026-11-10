@@ -740,6 +740,15 @@ test "arch_boundaries: native extern adapters share the native call plan" =
 test "arch_boundaries: native extern adapters derive their C table" =
   closurePin "backend.bc_extern_table"
 
+test "arch_boundaries: dispatch reachability is shared by VM and Wasm" =
+  closurePin "backend.dispatch_reach"
+
+test "arch_boundaries: the VM archive cache owns native VM compilation" =
+  closurePin "driver.build_vm_runtime"
+
+test "arch_boundaries: VM probes compose typing, bytecode emission and execution" =
+  closurePin "driver.vm_probe"
+
 test "arch_boundaries: backend.bc_emit owns Core bytecode emission" =
   closurePin "backend.bc_emit"
 

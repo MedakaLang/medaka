@@ -1,0 +1,208 @@
+import support.symbol_encoding.{encodePair}
+
+-- Callers supply strict value-initializer roots and build emission plans over
+-- the filtered program. Constructor facts remain intact for stable identities.
+-- The open-program path retains all candidates of every reachable method.
+
+import frontend.ast.{Route(..)}
+import ir.core_ir.{
+  CProgram(..),
+  CExpr(..),
+  MethodEvidence(..),
+  CBind(..),
+  CClause(..),
+  CArm(..),
+  CGuard(..),
+  CStmt(..),
+  CField(..),
+  CImplEntry(..),
+  CImplBody(..),
+  entryKey,
+}
+import ir.core_walk.{foldExpr, clauseBody}
+import support.util.{filterList}
+import support.graph.{markReachable}
+import backend.emit_support.{forEachU}
+import hash_map.{HashMap, new, setInPlace, has, findWithDefault}
+
+export
+reachProgram : List String -> CProgram -> CProgram
+reachProgram valueRoots (CProgram groups ctorArs ctorTypes impls mctx facts) =
+  let reach = reachKeys valueRoots groups impls
+  CProgram
+    (filterList (b => has (bindKey b) reach) groups)
+    ctorArs
+    ctorTypes
+    (filterList (e => has (implKey e) reach) impls)
+    mctx
+    facts
+
+-- Closed VM programs construct every dictionary from an RKey in this artifact.
+-- Reaching an instance retains all its slots, including unused defaults, and
+-- their dependencies. Imported or host-created dictionaries are not supported.
+export
+reachClosedProgram : List String -> CProgram -> CProgram
+reachClosedProgram valueRoots (CProgram groups ctorArs ctorTypes impls mctx facts) =
+  let defined = definedKeys groups []
+  let graph = new ()
+  let add key refs = setInPlace key (refs ++ findWithDefault [] key graph) graph
+  forEachU
+    ((CBind name clauses _ _) =>
+      add
+        (valueKey defined name)
+        (flatMap
+          (clause => foldExpr (closedRefs defined) [] (clauseBody clause))
+          clauses))
+    groups
+  forEachU
+    (entry =>
+      let body = match entry
+        CImplEntry _ _ _ (CImplTagged _ _ _ _ _ _ expr) => expr
+        CImplEntry _ _ _ (CImplDefault _ _ _ _ _ _ expr) => expr
+      add (routeKey (entryKey entry)) (foldExpr (closedRefs defined) [] body))
+    impls
+  let seen = new ()
+  markReachable graph seen (map (valueKey defined) valueRoots)
+  CProgram
+    (filterList (b => has (valueKey defined (bindKey b)) seen) groups)
+    ctorArs
+    ctorTypes
+    (filterList (e => has (routeKey (entryKey e)) seen) impls)
+    mctx
+    facts
+
+bindKey : CBind -> String
+bindKey (CBind name _ _ _) = name
+
+implKey : CImplEntry -> String
+implKey (CImplEntry method _ _ _) = method
+
+reachKeys : List String -> List CBind -> List CImplEntry -> HashMap String Unit
+reachKeys valueRoots groups impls =
+  let defined = definedKeys groups impls
+  let graph = refGraph defined groups impls
+  let seen = new ()
+  let roots = map (canonKey defined) ("main" :: valueRoots)
+  markReachable graph seen roots
+  seen
+
+valueKey : HashMap String Unit -> String -> String
+valueKey defined name = encodePair "value" (canonKey defined name)
+
+routeKey : String -> String
+routeKey key = encodePair "instance" key
+
+routeRefs : Route -> List String
+routeRefs (RKey key reqs supers) =
+  routeKey key :: flatMap routeRefs (reqs ++ supers)
+routeRefs (RProj route _) = routeRefs route
+routeRefs RNone = []
+routeRefs (RDict _) = []
+routeRefs (RDictFwd _) = []
+routeRefs (RScalar _) = []
+
+closedRefs : HashMap String Unit -> List String -> CExpr -> List String
+closedRefs defined acc (CVar name _) = valueKey defined name :: acc
+closedRefs defined acc (CDict name routes) =
+  valueKey defined name :: flatMap routeRefs routes ++ acc
+closedRefs _ acc (CMethod _ evidence) =
+  flatMap
+      routeRefs
+      (evidence.meDispatch :: evidence.mePrereqs ++ evidence.meContext)
+    ++ acc
+closedRefs _ acc _ = acc
+
+definedKeys : List CBind -> List CImplEntry -> HashMap String Unit
+definedKeys groups impls =
+  let s = new ()
+  forEachU (b => setInPlace (bindKey b) () s) groups
+  forEachU (e => setInPlace (implKey e) () s) impls
+  s
+
+canonKey : HashMap String Unit -> String -> String
+canonKey defined n =
+  let mangled = encodePair "core" n
+  if has n defined then n else if has mangled defined then mangled else n
+
+refGraph : HashMap String Unit ->
+  List CBind ->
+  List CImplEntry ->
+  HashMap String (List String)
+refGraph defined groups impls =
+  let g = new ()
+  forEachU (b => addBindEdges defined g b) groups
+  forEachU (e => addImplEdges defined g e) impls
+  g
+
+addBindEdges : HashMap String Unit ->
+  HashMap String (List String) ->
+  CBind ->
+  Unit
+addBindEdges defined g (CBind name clauses _ _) =
+  addEdges defined g name (flatMap refsClause clauses)
+
+addImplEdges : HashMap String Unit ->
+  HashMap String (List String) ->
+  CImplEntry ->
+  Unit
+addImplEdges defined g (CImplEntry method _ _ body) =
+  addEdges defined g method (refsImplBody body)
+
+addEdges : HashMap String Unit ->
+  HashMap String (List String) ->
+  String ->
+  List String ->
+  Unit
+addEdges defined g key refs =
+  setInPlace key (map (canonKey defined) refs ++ findWithDefault [] key g) g
+
+refsE : CExpr -> List String
+refsE (CLit _) = []
+refsE (CVar x _) = [x]
+refsE (CApp f args _) = refsE f ++ flatMap refsE args
+refsE (CLam _ body) = refsE body
+refsE (CLet _ _ e1 e2) = refsE e1 ++ refsE e2
+refsE (CLetGroup binds body) = flatMap refsBind binds ++ refsE body
+refsE (CMatch scrut arms) = refsE scrut ++ flatMap refsArm arms
+refsE (CDecision scrut arms _) = refsE scrut ++ flatMap refsArm arms
+refsE (CIf c t f) = refsE c ++ refsE t ++ refsE f
+refsE (CBinPrim _ l r _ _) = refsE l ++ refsE r
+refsE (CUnOp _ x) = refsE x
+refsE (CTuple es) = flatMap refsE es
+refsE (CList es) = flatMap refsE es
+refsE (CRecord _ fields) = flatMap refsField fields
+refsE (CFieldAccess e _ _ _) = refsE e
+refsE (CRecordUpdate _ base updates) = refsE base ++ flatMap refsField updates
+refsE (CVariantUpdate _ base updates) = refsE base ++ flatMap refsField updates
+refsE (CArray es) = flatMap refsE es
+refsE (CRangeList lo hi _) = refsE lo ++ refsE hi
+refsE (CRangeArray lo hi _) = refsE lo ++ refsE hi
+refsE (CBlock stmts) = flatMap refsStmt stmts
+refsE (CMethod name _) = [name]
+refsE (CDict name _) = [name]
+
+refsBind : CBind -> List String
+refsBind (CBind _ clauses _ _) = flatMap refsClause clauses
+
+refsClause : CClause -> List String
+refsClause (CClause _ body) = refsE body
+
+refsArm : CArm -> List String
+refsArm (CArm _ guards body) = flatMap refsGuard guards ++ refsE body
+refsArm (CArmAlt _ guards _) = flatMap refsGuard guards
+
+refsGuard : CGuard -> List String
+refsGuard (CGBool e) = refsE e
+refsGuard (CGBind _ e) = refsE e
+
+refsStmt : CStmt -> List String
+refsStmt (CSExpr e) = refsE e
+refsStmt (CSLet _ _ e) = refsE e
+refsStmt (CSAssign _ e) = refsE e
+
+refsField : CField -> List String
+refsField (CField _ _ e) = refsE e
+
+refsImplBody : CImplBody -> List String
+refsImplBody (CImplTagged _ _ _ _ _ _ body) = refsE body
+refsImplBody (CImplDefault _ _ _ _ _ _ body) = refsE body

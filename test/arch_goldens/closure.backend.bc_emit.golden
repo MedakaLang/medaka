@@ -16,6 +16,7 @@ backend.bc_isa
 backend.bc_object
 backend.bc_validate
 backend.core_validate
+backend.dispatch_reach
 backend.emit_plan
 backend.emit_support
 backend.emit_target

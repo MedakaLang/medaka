@@ -1,0 +1,68 @@
+import driver.build_vm_runtime.{archiveVmRuntime, archiveValid}
+import io.{runCommandOk}
+import test_process.{withScratchDir}
+import test.{expectAll, expectEqual, expectTrue, fail}
+
+runArchive : String -> String -> <IO> Result String String
+runArchive directory archive = do
+  _ <- runCommandOk "clang" [
+    directory ++ "/main.c",
+    archive,
+    "-o",
+    directory ++ "/probe",
+  ]
+  (output, _) <- runCommandOk (directory ++ "/probe") []
+  Ok output
+
+test "VM archive cache tracks generated headers and source bytes and discards removed members" = withScratchDir
+  (directory =>
+    let check = do
+      let runtime = directory ++ "/runtime"
+      let vm = runtime ++ "/vm"
+      let temporary = directory ++ "/objects"
+      let cache = directory ++ "/cache"
+      _ <- runCommandOk "mkdir" ["-p", vm, temporary]
+      _ <- writeFile (runtime ++ "/medaka_abi.h") "#define BIAS 2\n"
+      _ <- writeFile (runtime ++ "/medaka_runtime.h") ""
+      _ <- writeFile (vm ++ "/generated.h") "#define VALUE 40\n"
+      _ <- writeFile (vm ++ "/extra.c") "int extra(void) { return 7; }\n"
+      let source =
+        "#include \"../medaka_abi.h\"\n#include \"generated.h\"\nint value(void) { return VALUE + BIAS; }\n"
+      _ <- writeFile (vm ++ "/value.c") source
+      _ <- writeFile
+        (directory ++ "/main.c")
+        "#include <stdio.h>\nextern int value(void);\nint main(void) { printf(\"%d\\n\", value()); return 0; }\n"
+      first <- archiveVmRuntime "clang" runtime ["-O0"] cache temporary
+      firstOutput <- runArchive directory first
+      hit <- archiveVmRuntime "clang" runtime ["-O0"] cache temporary
+      _ <- writeFile (vm ++ "/generated.h") "#define VALUE 41\n"
+      header <- archiveVmRuntime "clang" runtime ["-O0"] cache temporary
+      headerOutput <- runArchive directory header
+      _ <- writeFile
+        (vm ++ "/value.c")
+        "#include \"../medaka_abi.h\"\n#include \"generated.h\"\nint value(void) { return VALUE + BIAS + 1; }\n"
+      sourceChanged <- archiveVmRuntime "clang" runtime ["-O0"] cache temporary
+      sourceOutput <- runArchive directory sourceChanged
+      _ <- removeFile (vm ++ "/extra.c")
+      changed <- archiveVmRuntime "clang" runtime ["-O0"] cache temporary
+      let exactMembers = archiveValid changed ["value.c"]
+      _ <- writeFile changed "broken archive"
+      repaired <- archiveVmRuntime "clang" runtime ["-O0"] cache temporary
+      repairedOutput <- runArchive directory repaired
+      Ok
+        (expectAll [
+          expectEqual "42\n" firstOutput,
+          expectEqual first hit,
+          expectTrue
+            (first /= header
+              && header /= sourceChanged
+              && sourceChanged /= changed),
+          expectEqual "43\n" headerOutput,
+          expectEqual "44\n" sourceOutput,
+          expectTrue exactMembers,
+          expectEqual changed repaired,
+          expectEqual "44\n" repairedOutput,
+        ])
+    match check
+      Ok result => result
+      Err reason => fail reason)

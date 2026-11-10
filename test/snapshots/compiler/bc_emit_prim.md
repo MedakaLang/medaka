@@ -1,10 +1,12 @@
 # META
-source_lines=112
+source_lines=179
 stages=DESUGAR,MARK
 # SOURCE
 import backend.bc_isa.{valueKinds, opcodeNamed, representationAllowed}
-import backend.bc_emit_state.{EmitFault(..)}
-import frontend.ast.{Lit(..)}
+import backend.bc_emit_state.{EmitFault(..), EmitState}
+import backend.bc_frames.{FramedNode, FrameRead}
+import types.runtime_types.{RuntimeType(..), binderRowIn}
+import frontend.ast.{Lit(..), BinderId(..)}
 import ir.core_ir.{CExpr(..)}
 import list.{findIndex}
 import string.{toUpper}
@@ -20,6 +22,70 @@ literalHead (CLit (LChar _)) = Some "Char"
 literalHead (CLit (LBool _)) = Some "Bool"
 literalHead (CLit LUnit) = Some "Unit"
 literalHead _ = None
+
+scalarHead : RuntimeType -> Option String
+scalarHead RTInt = Some "Int"
+scalarHead RTFloat = Some "Float"
+scalarHead RTBool = Some "Bool"
+scalarHead RTChar = Some "Char"
+scalarHead RTString = Some "String"
+scalarHead RTUnit = Some "Unit"
+scalarHead RTU64 = Some "U64"
+scalarHead RTI64 = Some "I64"
+scalarHead RTU32 = Some "U32"
+scalarHead RTI32 = Some "I32"
+scalarHead RTU16 = Some "U16"
+scalarHead RTU8 = Some "U8"
+scalarHead RTCon = None
+scalarHead RTValue = None
+
+export
+operandHead : EmitState -> FramedNode -> Option String
+operandHead state node = match node.source
+  CVar _ _ => match node.reads
+    [read] => do
+      (owner, ordinal) <- (read : FrameRead).binder
+      row <- binderRowIn (Some !state.binderTypes) (BinderId owner ordinal)
+      scalarHead row.brType
+    _ => None
+  _ => literalHead node.source
+
+export
+binaryFramed : EmitState ->
+  String ->
+  String ->
+  FramedNode ->
+  FramedNode ->
+  Result EmitFault (Int, Int, Bool)
+binaryFramed state op tag left right = do
+  let l = operandHead state left
+  let r = operandHead state right
+  head <- if tag /= "" then
+    Ok tag
+  else match (l, r)
+    (Some a, Some b) if a == b => Ok a
+    _ =>
+      Err
+        (EmitFault
+          "primitive"
+          "binary operation has no scalar representation evidence")
+  let compatible node evidence = match (node : FramedNode).source
+    CLit _ => literalCompatible head node.source
+    _ => match evidence
+      Some actual => actual == head
+      None => True
+  if compatible left l && compatible right r then
+    binaryPrimitive op head left.source right.source
+  else
+    Err
+      (EmitFault "primitive" "scalar tag conflicts with binder representation")
+
+export
+unaryFramed : EmitState ->
+  String ->
+  FramedNode ->
+  Result EmitFault (Int, List Int)
+unaryFramed state op node = unaryHead op (operandHead state node)
 
 kindOf : String -> Result EmitFault Int
 kindOf tag =
@@ -52,8 +118,7 @@ binaryName ">=" = Some "GE"
 binaryName "++" = Some "APPEND"
 binaryName _ = None
 
--- Empty Core tags carry no representation evidence. Only identical literal
--- heads can supply that evidence here; local and call-result types need facts.
+-- Explicit tags are checked against literal payload representations.
 export
 binaryPrimitive : String ->
   String ->
@@ -99,26 +164,30 @@ scalarInstruction name kind =
 
 export
 unaryPrimitive : String -> CExpr -> Result EmitFault (Int, List Int)
-unaryPrimitive op value = match literalHead value
-  Some head => do
-    kind <- kindOf head
-    if op == "not" && head == "Bool" then
-      Ok (55, [])
-    else if op == "-" then do
-      (opcode, kind, checked) <- scalarInstruction "NEGATE" kind
-      Ok (opcode, if checked then [kind, 0] else [kind])
-    else
-      Err (EmitFault "primitive" ("unsupported unary operator: " ++ op))
-  None =>
-    Err
-      (EmitFault
-        "primitive"
-        "unary operation has no scalar representation evidence")
+unaryPrimitive op value = unaryHead op (literalHead value)
+
+unaryHead : String -> Option String -> Result EmitFault (Int, List Int)
+unaryHead op (Some head) = do
+  kind <- kindOf head
+  if op == "not" && head == "Bool" then
+    Ok (55, [])
+  else if op == "-" then do
+    (opcode, kind, checked) <- scalarInstruction "NEGATE" kind
+    Ok (opcode, if checked then [kind, 0] else [kind])
+  else
+    Err (EmitFault "primitive" ("unsupported unary operator: " ++ op))
+unaryHead _ None =
+  Err
+    (EmitFault
+      "primitive"
+      "unary operation has no scalar representation evidence")
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("backend" "bc_isa") ((mem "valueKinds" false) (mem "opcodeNamed" false) (mem "representationAllowed" false))))
-(DUse false (UseGroup ("backend" "bc_emit_state") ((mem "EmitFault" true))))
-(DUse false (UseGroup ("frontend" "ast") ((mem "Lit" true))))
+(DUse false (UseGroup ("backend" "bc_emit_state") ((mem "EmitFault" true) (mem "EmitState" false))))
+(DUse false (UseGroup ("backend" "bc_frames") ((mem "FramedNode" false) (mem "FrameRead" false))))
+(DUse false (UseGroup ("types" "runtime_types") ((mem "RuntimeType" true) (mem "binderRowIn" false))))
+(DUse false (UseGroup ("frontend" "ast") ((mem "Lit" true) (mem "BinderId" true))))
 (DUse false (UseGroup ("ir" "core_ir") ((mem "CExpr" true))))
 (DUse false (UseGroup ("list") ((mem "findIndex" false))))
 (DUse false (UseGroup ("string") ((mem "toUpper" false))))
@@ -133,6 +202,27 @@ unaryPrimitive op value = match literalHead value
 (DFunDef false "literalHead" ((PCon "CLit" (PCon "LBool" PWild))) (EApp (EVar "Some") (ELit (LString "Bool"))))
 (DFunDef false "literalHead" ((PCon "CLit" (PCon "LUnit"))) (EApp (EVar "Some") (ELit (LString "Unit"))))
 (DFunDef false "literalHead" (PWild) (EVar "None"))
+(DTypeSig false "scalarHead" (TyFun (TyCon "RuntimeType") (TyApp (TyCon "Option") (TyCon "String"))))
+(DFunDef false "scalarHead" ((PCon "RTInt")) (EApp (EVar "Some") (ELit (LString "Int"))))
+(DFunDef false "scalarHead" ((PCon "RTFloat")) (EApp (EVar "Some") (ELit (LString "Float"))))
+(DFunDef false "scalarHead" ((PCon "RTBool")) (EApp (EVar "Some") (ELit (LString "Bool"))))
+(DFunDef false "scalarHead" ((PCon "RTChar")) (EApp (EVar "Some") (ELit (LString "Char"))))
+(DFunDef false "scalarHead" ((PCon "RTString")) (EApp (EVar "Some") (ELit (LString "String"))))
+(DFunDef false "scalarHead" ((PCon "RTUnit")) (EApp (EVar "Some") (ELit (LString "Unit"))))
+(DFunDef false "scalarHead" ((PCon "RTU64")) (EApp (EVar "Some") (ELit (LString "U64"))))
+(DFunDef false "scalarHead" ((PCon "RTI64")) (EApp (EVar "Some") (ELit (LString "I64"))))
+(DFunDef false "scalarHead" ((PCon "RTU32")) (EApp (EVar "Some") (ELit (LString "U32"))))
+(DFunDef false "scalarHead" ((PCon "RTI32")) (EApp (EVar "Some") (ELit (LString "I32"))))
+(DFunDef false "scalarHead" ((PCon "RTU16")) (EApp (EVar "Some") (ELit (LString "U16"))))
+(DFunDef false "scalarHead" ((PCon "RTU8")) (EApp (EVar "Some") (ELit (LString "U8"))))
+(DFunDef false "scalarHead" ((PCon "RTCon")) (EVar "None"))
+(DFunDef false "scalarHead" ((PCon "RTValue")) (EVar "None"))
+(DTypeSig true "operandHead" (TyFun (TyCon "EmitState") (TyFun (TyCon "FramedNode") (TyApp (TyCon "Option") (TyCon "String")))))
+(DFunDef false "operandHead" ((PVar "state") (PVar "node")) (EMatch (EFieldAccess (EVar "node") "source") (arm (PCon "CVar" PWild PWild) () (EMatch (EFieldAccess (EVar "node") "reads") (arm (PList (PVar "read")) () (EApp (EApp (EVar "$core.andThen") (EFieldAccess (EAnnot (EVar "read") (TyCon "FrameRead")) "binder")) (ELam ((PVar "__do_x")) (EMatch (EVar "__do_x") (arm (PTuple (PVar "owner") (PVar "ordinal")) () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "binderRowIn") (EApp (EVar "Some") (EUnOp "!" (EFieldAccess (EVar "state") "binderTypes")))) (EApp (EApp (EVar "BinderId") (EVar "owner")) (EVar "ordinal")))) (ELam ((PVar "row")) (EApp (EVar "scalarHead") (EFieldAccess (EVar "row") "brType"))))))))) (arm PWild () (EVar "None")))) (arm PWild () (EApp (EVar "literalHead") (EFieldAccess (EVar "node") "source")))))
+(DTypeSig true "binaryFramed" (TyFun (TyCon "EmitState") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "FramedNode") (TyFun (TyCon "FramedNode") (TyApp (TyApp (TyCon "Result") (TyCon "EmitFault")) (TyTuple (TyCon "Int") (TyCon "Int") (TyCon "Bool")))))))))
+(DFunDef false "binaryFramed" ((PVar "state") (PVar "op") (PVar "tag") (PVar "left") (PVar "right")) (ELet false (PVar "l") (EApp (EApp (EVar "operandHead") (EVar "state")) (EVar "left")) (ELet false (PVar "r") (EApp (EApp (EVar "operandHead") (EVar "state")) (EVar "right")) (EApp (EApp (EVar "$core.andThen") (EIf (EBinOp "/=" (EVar "tag") (ELit (LString ""))) (EApp (EVar "Ok") (EVar "tag")) (EMatch (ETuple (EVar "l") (EVar "r")) (arm (PTuple (PCon "Some" (PVar "a")) (PCon "Some" (PVar "b"))) ((GBool (EBinOp "==" (EVar "a") (EVar "b")))) (EApp (EVar "Ok") (EVar "a"))) (arm PWild () (EApp (EVar "Err") (EApp (EApp (EVar "EmitFault") (ELit (LString "primitive"))) (ELit (LString "binary operation has no scalar representation evidence")))))))) (ELam ((PVar "head")) (ELet false (PVar "compatible") (ELam ((PVar "node")) (ELam ((PVar "evidence")) (EMatch (EFieldAccess (EAnnot (EVar "node") (TyCon "FramedNode")) "source") (arm (PCon "CLit" PWild) () (EApp (EApp (EVar "literalCompatible") (EVar "head")) (EFieldAccess (EVar "node") "source"))) (arm PWild () (EMatch (EVar "evidence") (arm (PCon "Some" (PVar "actual")) () (EBinOp "==" (EVar "actual") (EVar "head"))) (arm (PCon "None") () (EVar "True"))))))) (EIf (EBinOp "&&" (EApp (EApp (EVar "compatible") (EVar "left")) (EVar "l")) (EApp (EApp (EVar "compatible") (EVar "right")) (EVar "r"))) (EApp (EApp (EApp (EApp (EVar "binaryPrimitive") (EVar "op")) (EVar "head")) (EFieldAccess (EVar "left") "source")) (EFieldAccess (EVar "right") "source")) (EApp (EVar "Err") (EApp (EApp (EVar "EmitFault") (ELit (LString "primitive"))) (ELit (LString "scalar tag conflicts with binder representation")))))))))))
+(DTypeSig true "unaryFramed" (TyFun (TyCon "EmitState") (TyFun (TyCon "String") (TyFun (TyCon "FramedNode") (TyApp (TyApp (TyCon "Result") (TyCon "EmitFault")) (TyTuple (TyCon "Int") (TyApp (TyCon "List") (TyCon "Int"))))))))
+(DFunDef false "unaryFramed" ((PVar "state") (PVar "op") (PVar "node")) (EApp (EApp (EVar "unaryHead") (EVar "op")) (EApp (EApp (EVar "operandHead") (EVar "state")) (EVar "node"))))
 (DTypeSig false "kindOf" (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "EmitFault")) (TyCon "Int"))))
 (DFunDef false "kindOf" ((PVar "tag")) (EBlock (DoLet false false (PVar "key") (EApp (EVar "toUpper") (EVar "tag"))) (DoExpr (EMatch (EApp (EApp (EVar "findIndex") (ELam ((PVar "_s")) (EBinOp "==" (EVar "_s") (EVar "key")))) (EVar "valueKinds")) (arm (PCon "Some" (PVar "kind")) () (EApp (EVar "Ok") (EVar "kind"))) (arm (PCon "None") () (EApp (EVar "Err") (EApp (EApp (EVar "EmitFault") (ELit (LString "primitive"))) (EBinOp "++" (ELit (LString "unknown scalar representation: ")) (EVar "tag")))))))))
 (DTypeSig false "literalCompatible" (TyFun (TyCon "String") (TyFun (TyCon "CExpr") (TyCon "Bool"))))
@@ -156,12 +246,17 @@ unaryPrimitive op value = match literalHead value
 (DTypeSig false "scalarInstruction" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyApp (TyApp (TyCon "Result") (TyCon "EmitFault")) (TyTuple (TyCon "Int") (TyCon "Int") (TyCon "Bool"))))))
 (DFunDef false "scalarInstruction" ((PVar "name") (PVar "kind")) (EBlock (DoLet false false (PVar "checked") (EBinOp "||" (EBinOp "&&" (EBinOp "==" (EVar "kind") (ELit (LInt 0))) (EBinOp "||" (EBinOp "||" (EBinOp "||" (EBinOp "==" (EVar "name") (ELit (LString "ADD"))) (EBinOp "==" (EVar "name") (ELit (LString "SUB")))) (EBinOp "==" (EVar "name") (ELit (LString "MUL")))) (EBinOp "==" (EVar "name") (ELit (LString "NEGATE"))))) (EBinOp "&&" (EBinOp "/=" (EVar "kind") (ELit (LInt 1))) (EBinOp "||" (EBinOp "==" (EVar "name") (ELit (LString "DIV"))) (EBinOp "==" (EVar "name") (ELit (LString "REM"))))))) (DoLet false false (PVar "instructionName") (EBinOp "++" (EVar "name") (EIf (EVar "checked") (ELit (LString "_CHECKED")) (ELit (LString ""))))) (DoExpr (EMatch (EApp (EVar "opcodeNamed") (EVar "instructionName")) (arm (PCon "Some" (PVar "row")) ((GBool (EApp (EApp (EVar "representationAllowed") (EVar "instructionName")) (EVar "kind")))) (EApp (EVar "Ok") (ETuple (EFieldAccess (EVar "row") "ordinal") (EVar "kind") (EVar "checked")))) (arm PWild () (EApp (EVar "Err") (EApp (EApp (EVar "EmitFault") (ELit (LString "primitive"))) (EBinOp "++" (ELit (LString "unsupported scalar operation: ")) (EVar "instructionName")))))))))
 (DTypeSig true "unaryPrimitive" (TyFun (TyCon "String") (TyFun (TyCon "CExpr") (TyApp (TyApp (TyCon "Result") (TyCon "EmitFault")) (TyTuple (TyCon "Int") (TyApp (TyCon "List") (TyCon "Int")))))))
-(DFunDef false "unaryPrimitive" ((PVar "op") (PVar "value")) (EMatch (EApp (EVar "literalHead") (EVar "value")) (arm (PCon "Some" (PVar "head")) () (EApp (EApp (EVar "$core.andThen") (EApp (EVar "kindOf") (EVar "head"))) (ELam ((PVar "kind")) (EIf (EBinOp "&&" (EBinOp "==" (EVar "op") (ELit (LString "not"))) (EBinOp "==" (EVar "head") (ELit (LString "Bool")))) (EApp (EVar "Ok") (ETuple (ELit (LInt 55)) (EListLit))) (EIf (EBinOp "==" (EVar "op") (ELit (LString "-"))) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "scalarInstruction") (ELit (LString "NEGATE"))) (EVar "kind"))) (ELam ((PVar "__do_x")) (EMatch (EVar "__do_x") (arm (PTuple (PVar "opcode") (PVar "kind") (PVar "checked")) () (EApp (EVar "Ok") (ETuple (EVar "opcode") (EIf (EVar "checked") (EListLit (EVar "kind") (ELit (LInt 0))) (EListLit (EVar "kind"))))))))) (EApp (EVar "Err") (EApp (EApp (EVar "EmitFault") (ELit (LString "primitive"))) (EBinOp "++" (ELit (LString "unsupported unary operator: ")) (EVar "op"))))))))) (arm (PCon "None") () (EApp (EVar "Err") (EApp (EApp (EVar "EmitFault") (ELit (LString "primitive"))) (ELit (LString "unary operation has no scalar representation evidence")))))))
+(DFunDef false "unaryPrimitive" ((PVar "op") (PVar "value")) (EApp (EApp (EVar "unaryHead") (EVar "op")) (EApp (EVar "literalHead") (EVar "value"))))
+(DTypeSig false "unaryHead" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyApp (TyApp (TyCon "Result") (TyCon "EmitFault")) (TyTuple (TyCon "Int") (TyApp (TyCon "List") (TyCon "Int")))))))
+(DFunDef false "unaryHead" ((PVar "op") (PCon "Some" (PVar "head"))) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "kindOf") (EVar "head"))) (ELam ((PVar "kind")) (EIf (EBinOp "&&" (EBinOp "==" (EVar "op") (ELit (LString "not"))) (EBinOp "==" (EVar "head") (ELit (LString "Bool")))) (EApp (EVar "Ok") (ETuple (ELit (LInt 55)) (EListLit))) (EIf (EBinOp "==" (EVar "op") (ELit (LString "-"))) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "scalarInstruction") (ELit (LString "NEGATE"))) (EVar "kind"))) (ELam ((PVar "__do_x")) (EMatch (EVar "__do_x") (arm (PTuple (PVar "opcode") (PVar "kind") (PVar "checked")) () (EApp (EVar "Ok") (ETuple (EVar "opcode") (EIf (EVar "checked") (EListLit (EVar "kind") (ELit (LInt 0))) (EListLit (EVar "kind"))))))))) (EApp (EVar "Err") (EApp (EApp (EVar "EmitFault") (ELit (LString "primitive"))) (EBinOp "++" (ELit (LString "unsupported unary operator: ")) (EVar "op")))))))))
+(DFunDef false "unaryHead" (PWild (PCon "None")) (EApp (EVar "Err") (EApp (EApp (EVar "EmitFault") (ELit (LString "primitive"))) (ELit (LString "unary operation has no scalar representation evidence")))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("backend" "bc_isa") ((mem "valueKinds" false) (mem "opcodeNamed" false) (mem "representationAllowed" false))))
-(DUse false (UseGroup ("backend" "bc_emit_state") ((mem "EmitFault" true))))
-(DUse false (UseGroup ("frontend" "ast") ((mem "Lit" true))))
+(DUse false (UseGroup ("backend" "bc_emit_state") ((mem "EmitFault" true) (mem "EmitState" false))))
+(DUse false (UseGroup ("backend" "bc_frames") ((mem "FramedNode" false) (mem "FrameRead" false))))
+(DUse false (UseGroup ("types" "runtime_types") ((mem "RuntimeType" true) (mem "binderRowIn" false))))
+(DUse false (UseGroup ("frontend" "ast") ((mem "Lit" true) (mem "BinderId" true))))
 (DUse false (UseGroup ("ir" "core_ir") ((mem "CExpr" true))))
 (DUse false (UseGroup ("list") ((mem "findIndex" false))))
 (DUse false (UseGroup ("string") ((mem "toUpper" false))))
@@ -176,6 +271,27 @@ unaryPrimitive op value = match literalHead value
 (DFunDef false "literalHead" ((PCon "CLit" (PCon "LBool" PWild))) (EApp (EVar "Some") (ELit (LString "Bool"))))
 (DFunDef false "literalHead" ((PCon "CLit" (PCon "LUnit"))) (EApp (EVar "Some") (ELit (LString "Unit"))))
 (DFunDef false "literalHead" (PWild) (EVar "None"))
+(DTypeSig false "scalarHead" (TyFun (TyCon "RuntimeType") (TyApp (TyCon "Option") (TyCon "String"))))
+(DFunDef false "scalarHead" ((PCon "RTInt")) (EApp (EVar "Some") (ELit (LString "Int"))))
+(DFunDef false "scalarHead" ((PCon "RTFloat")) (EApp (EVar "Some") (ELit (LString "Float"))))
+(DFunDef false "scalarHead" ((PCon "RTBool")) (EApp (EVar "Some") (ELit (LString "Bool"))))
+(DFunDef false "scalarHead" ((PCon "RTChar")) (EApp (EVar "Some") (ELit (LString "Char"))))
+(DFunDef false "scalarHead" ((PCon "RTString")) (EApp (EVar "Some") (ELit (LString "String"))))
+(DFunDef false "scalarHead" ((PCon "RTUnit")) (EApp (EVar "Some") (ELit (LString "Unit"))))
+(DFunDef false "scalarHead" ((PCon "RTU64")) (EApp (EVar "Some") (ELit (LString "U64"))))
+(DFunDef false "scalarHead" ((PCon "RTI64")) (EApp (EVar "Some") (ELit (LString "I64"))))
+(DFunDef false "scalarHead" ((PCon "RTU32")) (EApp (EVar "Some") (ELit (LString "U32"))))
+(DFunDef false "scalarHead" ((PCon "RTI32")) (EApp (EVar "Some") (ELit (LString "I32"))))
+(DFunDef false "scalarHead" ((PCon "RTU16")) (EApp (EVar "Some") (ELit (LString "U16"))))
+(DFunDef false "scalarHead" ((PCon "RTU8")) (EApp (EVar "Some") (ELit (LString "U8"))))
+(DFunDef false "scalarHead" ((PCon "RTCon")) (EVar "None"))
+(DFunDef false "scalarHead" ((PCon "RTValue")) (EVar "None"))
+(DTypeSig true "operandHead" (TyFun (TyCon "EmitState") (TyFun (TyCon "FramedNode") (TyApp (TyCon "Option") (TyCon "String")))))
+(DFunDef false "operandHead" ((PVar "state") (PVar "node")) (EMatch (EFieldAccess (EVar "node") "source") (arm (PCon "CVar" PWild PWild) () (EMatch (EFieldAccess (EVar "node") "reads") (arm (PList (PVar "read")) () (EApp (EApp (EVar "$core.andThen") (EFieldAccess (EAnnot (EVar "read") (TyCon "FrameRead")) "binder")) (ELam ((PVar "__do_x")) (EMatch (EVar "__do_x") (arm (PTuple (PVar "owner") (PVar "ordinal")) () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "binderRowIn") (EApp (EVar "Some") (EUnOp "!" (EFieldAccess (EVar "state") "binderTypes")))) (EApp (EApp (EVar "BinderId") (EVar "owner")) (EVar "ordinal")))) (ELam ((PVar "row")) (EApp (EVar "scalarHead") (EFieldAccess (EVar "row") "brType"))))))))) (arm PWild () (EVar "None")))) (arm PWild () (EApp (EVar "literalHead") (EFieldAccess (EVar "node") "source")))))
+(DTypeSig true "binaryFramed" (TyFun (TyCon "EmitState") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "FramedNode") (TyFun (TyCon "FramedNode") (TyApp (TyApp (TyCon "Result") (TyCon "EmitFault")) (TyTuple (TyCon "Int") (TyCon "Int") (TyCon "Bool")))))))))
+(DFunDef false "binaryFramed" ((PVar "state") (PVar "op") (PVar "tag") (PVar "left") (PVar "right")) (ELet false (PVar "l") (EApp (EApp (EVar "operandHead") (EVar "state")) (EVar "left")) (ELet false (PVar "r") (EApp (EApp (EVar "operandHead") (EVar "state")) (EVar "right")) (EApp (EApp (EVar "$core.andThen") (EIf (EBinOp "/=" (EVar "tag") (ELit (LString ""))) (EApp (EVar "Ok") (EVar "tag")) (EMatch (ETuple (EVar "l") (EVar "r")) (arm (PTuple (PCon "Some" (PVar "a")) (PCon "Some" (PVar "b"))) ((GBool (EBinOp "==" (EVar "a") (EVar "b")))) (EApp (EVar "Ok") (EVar "a"))) (arm PWild () (EApp (EVar "Err") (EApp (EApp (EVar "EmitFault") (ELit (LString "primitive"))) (ELit (LString "binary operation has no scalar representation evidence")))))))) (ELam ((PVar "head")) (ELet false (PVar "compatible") (ELam ((PVar "node")) (ELam ((PVar "evidence")) (EMatch (EFieldAccess (EAnnot (EVar "node") (TyCon "FramedNode")) "source") (arm (PCon "CLit" PWild) () (EApp (EApp (EVar "literalCompatible") (EVar "head")) (EFieldAccess (EVar "node") "source"))) (arm PWild () (EMatch (EVar "evidence") (arm (PCon "Some" (PVar "actual")) () (EBinOp "==" (EVar "actual") (EVar "head"))) (arm (PCon "None") () (EVar "True"))))))) (EIf (EBinOp "&&" (EApp (EApp (EVar "compatible") (EVar "left")) (EVar "l")) (EApp (EApp (EVar "compatible") (EVar "right")) (EVar "r"))) (EApp (EApp (EApp (EApp (EVar "binaryPrimitive") (EVar "op")) (EVar "head")) (EFieldAccess (EVar "left") "source")) (EFieldAccess (EVar "right") "source")) (EApp (EVar "Err") (EApp (EApp (EVar "EmitFault") (ELit (LString "primitive"))) (ELit (LString "scalar tag conflicts with binder representation")))))))))))
+(DTypeSig true "unaryFramed" (TyFun (TyCon "EmitState") (TyFun (TyCon "String") (TyFun (TyCon "FramedNode") (TyApp (TyApp (TyCon "Result") (TyCon "EmitFault")) (TyTuple (TyCon "Int") (TyApp (TyCon "List") (TyCon "Int"))))))))
+(DFunDef false "unaryFramed" ((PVar "state") (PVar "op") (PVar "node")) (EApp (EApp (EVar "unaryHead") (EVar "op")) (EApp (EApp (EVar "operandHead") (EVar "state")) (EVar "node"))))
 (DTypeSig false "kindOf" (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "EmitFault")) (TyCon "Int"))))
 (DFunDef false "kindOf" ((PVar "tag")) (EBlock (DoLet false false (PVar "key") (EApp (EVar "toUpper") (EVar "tag"))) (DoExpr (EMatch (EApp (EApp (EVar "findIndex") (ELam ((PVar "_s")) (EBinOp "==" (EVar "_s") (EVar "key")))) (EVar "valueKinds")) (arm (PCon "Some" (PVar "kind")) () (EApp (EVar "Ok") (EVar "kind"))) (arm (PCon "None") () (EApp (EVar "Err") (EApp (EApp (EVar "EmitFault") (ELit (LString "primitive"))) (EBinOp "++" (ELit (LString "unknown scalar representation: ")) (EVar "tag")))))))))
 (DTypeSig false "literalCompatible" (TyFun (TyCon "String") (TyFun (TyCon "CExpr") (TyCon "Bool"))))
@@ -199,4 +315,7 @@ unaryPrimitive op value = match literalHead value
 (DTypeSig false "scalarInstruction" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyApp (TyApp (TyCon "Result") (TyCon "EmitFault")) (TyTuple (TyCon "Int") (TyCon "Int") (TyCon "Bool"))))))
 (DFunDef false "scalarInstruction" ((PVar "name") (PVar "kind")) (EBlock (DoLet false false (PVar "checked") (EBinOp "||" (EBinOp "&&" (EBinOp "==" (EVar "kind") (ELit (LInt 0))) (EBinOp "||" (EBinOp "||" (EBinOp "||" (EBinOp "==" (EVar "name") (ELit (LString "ADD"))) (EBinOp "==" (EVar "name") (ELit (LString "SUB")))) (EBinOp "==" (EVar "name") (ELit (LString "MUL")))) (EBinOp "==" (EVar "name") (ELit (LString "NEGATE"))))) (EBinOp "&&" (EBinOp "/=" (EVar "kind") (ELit (LInt 1))) (EBinOp "||" (EBinOp "==" (EVar "name") (ELit (LString "DIV"))) (EBinOp "==" (EVar "name") (ELit (LString "REM"))))))) (DoLet false false (PVar "instructionName") (EBinOp "++" (EVar "name") (EIf (EVar "checked") (ELit (LString "_CHECKED")) (ELit (LString ""))))) (DoExpr (EMatch (EApp (EVar "opcodeNamed") (EVar "instructionName")) (arm (PCon "Some" (PVar "row")) ((GBool (EApp (EApp (EVar "representationAllowed") (EVar "instructionName")) (EVar "kind")))) (EApp (EVar "Ok") (ETuple (EFieldAccess (EVar "row") "ordinal") (EVar "kind") (EVar "checked")))) (arm PWild () (EApp (EVar "Err") (EApp (EApp (EVar "EmitFault") (ELit (LString "primitive"))) (EBinOp "++" (ELit (LString "unsupported scalar operation: ")) (EVar "instructionName")))))))))
 (DTypeSig true "unaryPrimitive" (TyFun (TyCon "String") (TyFun (TyCon "CExpr") (TyApp (TyApp (TyCon "Result") (TyCon "EmitFault")) (TyTuple (TyCon "Int") (TyApp (TyCon "List") (TyCon "Int")))))))
-(DFunDef false "unaryPrimitive" ((PVar "op") (PVar "value")) (EMatch (EApp (EVar "literalHead") (EVar "value")) (arm (PCon "Some" (PVar "head")) () (EApp (EApp (EVar "$core.andThen") (EApp (EVar "kindOf") (EVar "head"))) (ELam ((PVar "kind")) (EIf (EBinOp "&&" (EBinOp "==" (EVar "op") (ELit (LString "not"))) (EBinOp "==" (EVar "head") (ELit (LString "Bool")))) (EApp (EVar "Ok") (ETuple (ELit (LInt 55)) (EListLit))) (EIf (EBinOp "==" (EVar "op") (ELit (LString "-"))) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "scalarInstruction") (ELit (LString "NEGATE"))) (EVar "kind"))) (ELam ((PVar "__do_x")) (EMatch (EVar "__do_x") (arm (PTuple (PVar "opcode") (PVar "kind") (PVar "checked")) () (EApp (EVar "Ok") (ETuple (EVar "opcode") (EIf (EVar "checked") (EListLit (EVar "kind") (ELit (LInt 0))) (EListLit (EVar "kind"))))))))) (EApp (EVar "Err") (EApp (EApp (EVar "EmitFault") (ELit (LString "primitive"))) (EBinOp "++" (ELit (LString "unsupported unary operator: ")) (EVar "op"))))))))) (arm (PCon "None") () (EApp (EVar "Err") (EApp (EApp (EVar "EmitFault") (ELit (LString "primitive"))) (ELit (LString "unary operation has no scalar representation evidence")))))))
+(DFunDef false "unaryPrimitive" ((PVar "op") (PVar "value")) (EApp (EApp (EVar "unaryHead") (EVar "op")) (EApp (EVar "literalHead") (EVar "value"))))
+(DTypeSig false "unaryHead" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyApp (TyApp (TyCon "Result") (TyCon "EmitFault")) (TyTuple (TyCon "Int") (TyApp (TyCon "List") (TyCon "Int")))))))
+(DFunDef false "unaryHead" ((PVar "op") (PCon "Some" (PVar "head"))) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "kindOf") (EVar "head"))) (ELam ((PVar "kind")) (EIf (EBinOp "&&" (EBinOp "==" (EVar "op") (ELit (LString "not"))) (EBinOp "==" (EVar "head") (ELit (LString "Bool")))) (EApp (EVar "Ok") (ETuple (ELit (LInt 55)) (EListLit))) (EIf (EBinOp "==" (EVar "op") (ELit (LString "-"))) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "scalarInstruction") (ELit (LString "NEGATE"))) (EVar "kind"))) (ELam ((PVar "__do_x")) (EMatch (EVar "__do_x") (arm (PTuple (PVar "opcode") (PVar "kind") (PVar "checked")) () (EApp (EVar "Ok") (ETuple (EVar "opcode") (EIf (EVar "checked") (EListLit (EVar "kind") (ELit (LInt 0))) (EListLit (EVar "kind"))))))))) (EApp (EVar "Err") (EApp (EApp (EVar "EmitFault") (ELit (LString "primitive"))) (EBinOp "++" (ELit (LString "unsupported unary operator: ")) (EVar "op")))))))))
+(DFunDef false "unaryHead" (PWild (PCon "None")) (EApp (EVar "Err") (EApp (EApp (EVar "EmitFault") (ELit (LString "primitive"))) (ELit (LString "unary operation has no scalar representation evidence")))))

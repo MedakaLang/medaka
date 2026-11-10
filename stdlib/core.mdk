@@ -2497,3 +2497,6 @@ prop "Ord Array: equal prefixes order by length" (xs : List Int) (ys : List Int)
 
 export extern data Process (p : Authority Exec)
 export extern data LaunchTicket (p : Authority Exec)
+
+-- Loaded bytecode is owned by a collector-scanned native handle.
+export extern data VmProgram

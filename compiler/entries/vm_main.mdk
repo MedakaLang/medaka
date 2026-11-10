@@ -1,0 +1,7 @@
+import driver.vm_probe.{runVmSource, printVmResult}
+
+main = match args ()
+  [runtime, core, source] => printVmResult (runVmSource runtime core source)
+  _ =>
+    ePutStrLn "usage: vm_main <runtime.mdk> <core.mdk> <source.mdk>"
+    exit 1

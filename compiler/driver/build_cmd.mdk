@@ -52,6 +52,7 @@ import types.prelude_decls.{
 }
 import support.stage_count.{forwardStageLines}
 import io.{runCommandOk}
+import driver.build_vm_runtime.{archiveVmRuntime}
 import support.timer.{perfEnabled, now, emitPhase}
 import driver.loader.{
   entrySearchRoots, findProjectRootOrSelf, readDeps, readForeignLibs
@@ -2479,12 +2480,20 @@ clangLinkTimed job libFlags provObj perfOn tLink0 =
       -- prelude functions into user code without LTO.  Proven output-identical
       -- inline-vs-prebuilt by test/diff_compiler_prelude_obj.sh.
       let preludeObj = preludeObjOf ()
-      let processInput = archiveProcessRuntime cc rtC optFlag gcCflags tmpDir
-      let objInputs process =
+      let runtimeInputs = do
+        process <- archiveProcessRuntime cc rtC optFlag gcCflags tmpDir
+        vm <- archiveVmRuntime
+          cc
+          (dirOf rtC)
+          ([optFlag, "-pthread"] ++ gcSectionsCflags ++ gcCflags)
+          (objCacheDir ())
+          tmpDir
+        Ok [process, vm]
+      let objInputs runtimes =
         if preludeObj == "" then
-          [llPath, rtInput, process]
+          [llPath, rtInput] ++ runtimes
         else
-          [llPath, preludeObj, rtInput, process]
+          [llPath, preludeObj, rtInput] ++ runtimes
       -- `--stamp-build`'s provenance object, LAST so it overrides the weak,
       -- empty definitions medaka_rt.c contributes; "" (the default) leaves the
       -- input list byte-identical to the unstamped one.
@@ -2513,7 +2522,7 @@ clangLinkTimed job libFlags provObj perfOn tLink0 =
       -- result arms.  Medaka is strict, so this runs clang exactly where the
       -- `match` would.
       let ccRes = do
-        process <- processInput
+        process <- runtimeInputs
         linkWithGcFallback cc (argsWith process) gcLibs
       let tClang = now ()
       emitPhase perfOn "clang" (tClang - tRtObj) inputAbs

@@ -3,6 +3,7 @@ backend.bc_emit_state
 backend.bc_frames
 backend.bc_isa
 backend.bc_object
+backend.dispatch_reach
 backend.emit_plan
 backend.emit_support
 backend.emit_target
