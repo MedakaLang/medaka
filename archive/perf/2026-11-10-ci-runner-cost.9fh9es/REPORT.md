@@ -1,6 +1,6 @@
 # Aggregate CI runner cost
 
-**Status:** Investigation in progress.
+**Status:** First hosted improvement measured; 20% goal not yet reached.
 **Date:** 2026-11-10 UTC.
 **Sources:** baseline checkout `bcccf751176ef095843dc92d78d6117526687dcc`;
 the completed optimization's full run used
@@ -129,6 +129,36 @@ first-trap, known-refusal, missing-executable, helper-manifest, and helper-censu
 assertions. Full-suite and snapshot-suite execution is delegated to hosted CI
 under the shared-host policy; the changed cost-model snapshot was reviewed.
 
+## First hosted result
+
+[Full run 42743620677](https://github.com/MedakaLang/medaka/actions/runs/42743620677)
+at `ccaf4f8e66ce4bd8647e2c820574c96a2b787724` ran all 183 differential gates.
+Its only failure was the exact child-reaping assertion already documented in
+issue #4969. Retrying that shard passed. The successful job set totals **8,971 s**,
+**9.9% below** the 9,962 s baseline. Including the failed 352 s shard attempt,
+the workflow actually consumed **9,323 s**, only **6.4% below** baseline.
+[first-hosted-run.json](first-hosted-run.json) preserves the accounting.
+
+The shared-oracle producer built from scratch in both compared runs: baseline
+98 s for its build step, candidate producer job 234 s including setup/upload.
+No cache hit is counted as an oracle optimization. In-language jobs and the
+compiler build varied despite receiving no relevant algorithm change; one
+hosted sample does not establish a precise recurring percentage. The 20% goal
+remains open and this branch has not yet landed.
+
+The MCP harness fix under validation waits up to two seconds for an already
+terminated child to disappear or become a zombie, retaining a live-child
+negative control. Its replacement artifact is a copy of the installed ELF
+with an inert trailer, whose changed digest is asserted; stale-digest rejection,
+successful replacement, workspace separation, and semantic delegation remain
+checked. This removes a whole compiler rebuild from a lifecycle test. It no
+longer tests rebuilding the compiler inside that lifecycle scenario; compiler
+build, cold bootstrap, and fixpoint gates retain that responsibility.
+
+A further six-fixture trial of compiler-produced runtime/prelude object reuse
+matched program outputs but did not reduce build CPU time, so no edge-corpus
+change was made from it.
+
 ## Reproduction and outstanding work
 
 Job data: `gh run view RUN --json jobs`; sum each job's `completedAt - startedAt`.
@@ -136,6 +166,5 @@ Gate data: `gh run download 42735450549 --pattern 'gate-timings-*'`.
 Machine-local logs for the preliminary trials are `/tmp/medaka-unify-*.perf`
 and `/tmp/medaka-unify-*.out`; they are not durable repository artifacts.
 
-Still required: measured implementation, coverage comparisons, targeted checks,
-complete hosted comparisons, and landing through the merge queue. No aggregate
-savings beyond PR #5043 are established yet.
+Still required: further savings, a clean complete hosted comparison after the
+harness fix, and landing through the merge queue.
