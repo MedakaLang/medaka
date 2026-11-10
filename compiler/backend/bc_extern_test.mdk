@@ -1,0 +1,109 @@
+import backend.bc_extern.*
+import backend.extern_catalog.{
+  ExternRow(..), Disposition(..), LlvmFamily(..), GapKind(..), catalogRow,
+  rowEval
+}
+import backend.bc_isa.{OpcodeRow, opcodeNamed}
+import map as M
+import test.{Expectation, expectAll, expectEqual, fail}
+
+row : String -> ExternRow
+row name = match catalogRow name
+  Some result => result
+  None => panic ("missing test extern " ++ name)
+
+opcode : String -> OpcodeRow
+opcode name = match opcodeNamed name
+  Some result => result
+  None => panic ("missing test opcode " ++ name)
+
+refuses : VmExternFault -> List ExternRow -> List OpcodeRow -> Expectation
+refuses expected rows instructions = match buildVmExterns rows instructions
+  Err fault => expectEqual expected fault
+  Ok _ => fail "invalid VM extern catalog was accepted"
+
+test "VM extern lowering distinguishes opcodes from native C symbols" = expectAll
+  [
+    expectEqual (Ok (VmOpcode 57)) (vmExtern "Ref"),
+    expectEqual (Ok (VmCSymbol "mdk_sin")) (vmExtern "sin"),
+    expectEqual (Ok (VmCSymbol "mdk_read_file")) (vmExtern "readFile"),
+    expectEqual (Err (UnknownExtern "not_an_extern")) (vmExtern "not_an_extern"),
+  ]
+
+test "VM catalog rejects missing and duplicate inline mappings" =
+  let ref = opcode "REF"
+  expectAll [
+    refuses (MissingInline "Ref") [row "Ref"] [],
+    refuses (DuplicateInline "Ref") [row "Ref"] [ref, ref],
+    refuses (DuplicateExtern "Ref") [row "Ref", row "Ref"] [ref],
+  ]
+
+test "native facilities do not inherit eval's deliberate absence" =
+  match rowEval (row "processSubmitRaw")
+    NotProvided _ _ =>
+      expectEqual
+        (Ok (VmCSymbol "mdk_process_submit"))
+        (vmExtern "processSubmitRaw")
+    _ => fail "control extern no longer distinguishes native and eval"
+
+test "inline opcode claims must name a native inline catalog row" = expectAll [
+  refuses (UnknownInline "Ref") [] [opcode "REF"],
+  refuses
+    (UnknownInline "sin")
+    [row "sin"]
+    [{ opcode "REF" | inlineExtern = Some "sin" }],
+]
+
+test "VM opcode numbers are unique across inline and ordinary instructions" = expectAll
+  [
+    refuses
+      (DuplicateOpcode 57)
+      [row "Ref", row "setRef"]
+      [opcode "REF", { opcode "SET_REF" | ordinal = 57 }],
+    refuses
+      (DuplicateOpcode 57)
+      [row "Ref"]
+      [opcode "REF", { opcode "BRANCH_FALSE" | ordinal = 57 }],
+    refuses (InvalidOpcode 256) [row "Ref"] [{ opcode "REF" | ordinal = 256 }],
+    refuses (InvalidOpcode (-1)) [row "Ref"] [{ opcode "REF" | ordinal = -1 }],
+  ]
+
+test "unavailable and placeholder native implementations remain explicit refusals" =
+  let rows = [
+    ExternRow
+      "missing"
+      (NotProvided GapPermanent "unavailable")
+      Interpreted
+      Interpreted,
+    ExternRow "stub" (TrapStub LlvmIo "trap") Interpreted Interpreted,
+    ExternRow
+      "frozen"
+      (FrozenConstant LlvmIo "placeholder")
+      Interpreted
+      Interpreted,
+    ExternRow "host" (EnvImport LlvmIo "host") Interpreted Interpreted,
+    ExternRow "evalOnly" Interpreted Interpreted Interpreted,
+  ]
+  match buildVmExterns rows []
+    Err fault => fail (display fault)
+    Ok index => expectAll [
+      expectEqual (Some (VmUnavailable "unavailable")) (M.get "missing" index),
+      expectEqual (Some (VmUnavailable "trap")) (M.get "stub" index),
+      expectEqual (Some (VmUnavailable "placeholder")) (M.get "frozen" index),
+      expectEqual
+        (Some (VmUnavailable "native extern requires a host import"))
+        (M.get "host" index),
+      expectEqual
+        (Some (VmUnavailable "native extern has only an interpreter binding"))
+        (M.get "evalOnly" index),
+    ]
+
+test "catalog names remain distinct when native symbols are shared" =
+  let a = ExternRow "a" (CSymbol LlvmIo "mdk_shared") Interpreted Interpreted
+  let b = ExternRow "b" (CSymbol LlvmIo "mdk_shared") Interpreted Interpreted
+  match buildVmExterns [a, b] []
+    Err fault => fail (display fault)
+    Ok index => expectAll [
+      expectEqual (Some (VmCSymbol "mdk_shared")) (M.get "a" index),
+      expectEqual (Some (VmCSymbol "mdk_shared")) (M.get "b" index),
+    ]
