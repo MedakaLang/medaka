@@ -1859,6 +1859,14 @@ scopeNameVisible core defs mods name =
   omHasKey name core
     || hasDefinitionOwner (optionOr [] (omLookup name defs)) mods
 
+scopeNameFacts : List String ->
+  (String -> (Bool, Bool)) ->
+  OrdMap (Bool, Bool) ->
+  OrdMap (Bool, Bool)
+scopeNameFacts [] _ facts = facts
+scopeNameFacts (name :: rest) classify facts =
+  scopeNameFacts rest classify (omInsert name (classify name) facts)
+
 scopeSlotsFor : ScopeSlotPlan ->
   List ((String, String), List PredicateSlot) ->
   OrdMap Unit ->
@@ -1869,18 +1877,30 @@ scopeSlotsFor ScopeSlotEmpty _ _ scope =
 scopeSlotsFor ScopeSlotFallback promoted mods scope =
   scopePredicateSlots promoted mods scope
 scopeSlotsFor (ScopeSlotIndexed core defs proms) promoted mods scope =
-  let visible = scopeNameVisible core defs mods
+  let facts =
+    scopeNameFacts
+      (omKeys proms)
+      (name =>
+        let visible = scopeNameVisible core defs mods name
+        (
+          visible,
+          visible && hasPromotedOwner (optionOr [] (omLookup name proms)) mods,
+        ))
+      omEmpty
   let inferredQ =
     filterList
       (entry =>
         let (owner, name) = fst entry
-        visible name
-          && (modInScope owner mods
-            || not (hasPromotedOwner (optionOr [] (omLookup name proms)) mods)))
+        match omLookup name facts
+          Some (visible, inScopeOwner) =>
+            visible && (modInScope owner mods || not inScopeOwner)
+          None => False)
       promoted
   let sigEntries =
     filterList
-      (entry => not (omHasKey (fst entry) proms && visible (fst entry)))
+      (entry => match omLookup (fst entry) facts
+        Some (visible, _) => not visible
+        None => True)
       (flatMap constrainedSigPredicateSlots scope)
   map (entry => (snd (fst entry), snd entry)) inferredQ ++ sigEntries
 

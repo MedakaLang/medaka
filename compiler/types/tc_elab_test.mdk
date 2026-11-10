@@ -75,6 +75,8 @@ import types.evidence_complete.{innerNone}
 import support.ordmap.{
   omEmpty,
   omInsert,
+  omKeys,
+  omSize,
 }
 import types.tc_elab.{
   dictPassModulesIfEnabled,
@@ -91,6 +93,7 @@ import types.tc_elab.{
   resolveOpSite,
   resolveSite,
   ScopeSlotPlan(..),
+  scopeNameFacts,
   scopePredicateSlots,
   scopeSlotPlan,
   scopeSlotsFor,
@@ -235,6 +238,7 @@ test "indexed predicate scope agrees with the name-scan reference" =
     ("importer", importer),
     ("foreign", foreign),
   ]
+
   let promoted = [
     (("foreign", "shared"), [slotA]),
     (("m", "shared"), [slotA, slotB]),
@@ -269,6 +273,25 @@ test "indexed predicate scope agrees with the name-scan reference" =
       (slotShapes (scopePredicateSlots [] mods scope))
       (slotShapes
         (scopeSlotsFor (scopeSlotPlan core modules [] allMods) [] mods scope)),
+  ]
+
+test "many same-name owners use one scope fact and preserve predicate rows" =
+  let mids = map (n => "owner\{intToString n}") (range 0 96) ++ ["zz_current"]
+  let f = defOf "f" [pvar "x"] (EVar "x")
+  let modules = map (mid => (mid, [f])) mids
+  let promoted = map (mid => ((mid, "f"), [slotOf])) mids
+  let mods = namesToSet ["zz_current"] omEmpty
+  let scope = [constrainedSig "f", f]
+  let plan = scopeSlotPlan [] modules promoted (namesToSet mids omEmpty)
+  let uniqueNames = namesToSet (map (entry => snd (fst entry)) promoted) omEmpty
+  let facts =
+    scopeNameFacts (omKeys uniqueNames) (name => (name == "f", True)) omEmpty
+  expectAll [
+    expectEqual 1 (omSize facts),
+    expectEqual
+      (slotShapes (scopePredicateSlots promoted mods scope))
+      (slotShapes (scopeSlotsFor plan promoted mods scope)),
+    expectEqual [("f", 1)] (slotWidths (scopeSlotsFor plan promoted mods scope)),
   ]
 
 -- [mods] dict-passed, [names] the dict-passed set, over a graph whose evidence table holds

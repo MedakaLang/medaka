@@ -101,6 +101,7 @@ rewriteLocalLetBind : GraphCtx -> LetBind -> LetBind
 routeRDictName : Route -> List String
 saturateGrants : GrantState -> Expr -> Int -> List Expr -> List Expr -> Expr
 scopeMethodPredicateSlots : List ((String, String), List MethodPredicateSlot) -> Map String Unit -> List (String, List MethodPredicateSlot)
+scopeNameFacts : List String -> (String -> (Bool, Bool)) -> Map String (Bool, Bool) -> Map String (Bool, Bool)
 scopeNameVisible : Map String Unit -> Map String (List String) -> Map String Unit -> String -> Bool
 scopeOwnerLists : List String -> Map String (Map String Unit) -> Map String (List String) -> Map String (List String)
 scopePredicateSlots : List ((String, String), List PredicateSlot) -> Map String Unit -> List Decl -> List (String, List PredicateSlot)

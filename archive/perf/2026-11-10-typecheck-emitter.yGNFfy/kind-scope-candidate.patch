@@ -108,7 +108,7 @@ index 318071aae..319008ac1 100644
        (if perf then
            krowArgVarAtoms
 diff --git a/compiler/types/tc_elab.mdk b/compiler/types/tc_elab.mdk
-index a9e400d85..c0b761f2f 100644
+index a9e400d85..3ca4ce007 100644
 --- a/compiler/types/tc_elab.mdk
 +++ b/compiler/types/tc_elab.mdk
 @@ -148,7 +148,9 @@ import support.ordmap.{
@@ -121,7 +121,7 @@ index a9e400d85..c0b761f2f 100644
    OrdMap,
  }
  import types.evidence.{ScopeId(..)}
-@@ -1767,6 +1769,121 @@ dictPassModulesIfEnabled mctx dictNames corePassed core2 modules2 =
+@@ -1767,6 +1769,141 @@ dictPassModulesIfEnabled mctx dictNames corePassed core2 modules2 =
    r.evTable := servedEntriesFrom idx r.evBase r.evTable.value
    (core2', modules2')
  
@@ -215,6 +215,14 @@ index a9e400d85..c0b761f2f 100644
 +  omHasKey name core
 +    || hasDefinitionOwner (optionOr [] (omLookup name defs)) mods
 +
++scopeNameFacts : List String ->
++  (String -> (Bool, Bool)) ->
++  OrdMap (Bool, Bool) ->
++  OrdMap (Bool, Bool)
++scopeNameFacts [] _ facts = facts
++scopeNameFacts (name :: rest) classify facts =
++  scopeNameFacts rest classify (omInsert name (classify name) facts)
++
 +scopeSlotsFor : ScopeSlotPlan ->
 +  List ((String, String), List PredicateSlot) ->
 +  OrdMap Unit ->
@@ -225,25 +233,37 @@ index a9e400d85..c0b761f2f 100644
 +scopeSlotsFor ScopeSlotFallback promoted mods scope =
 +  scopePredicateSlots promoted mods scope
 +scopeSlotsFor (ScopeSlotIndexed core defs proms) promoted mods scope =
-+  let visible = scopeNameVisible core defs mods
++  let facts =
++    scopeNameFacts
++      (omKeys proms)
++      (name =>
++        let visible = scopeNameVisible core defs mods name
++        (
++          visible,
++          visible && hasPromotedOwner (optionOr [] (omLookup name proms)) mods,
++        ))
++      omEmpty
 +  let inferredQ =
 +    filterList
 +      (entry =>
 +        let (owner, name) = fst entry
-+        visible name
-+          && (modInScope owner mods
-+            || not (hasPromotedOwner (optionOr [] (omLookup name proms)) mods)))
++        match omLookup name facts
++          Some (visible, inScopeOwner) =>
++            visible && (modInScope owner mods || not inScopeOwner)
++          None => False)
 +      promoted
 +  let sigEntries =
 +    filterList
-+      (entry => not (omHasKey (fst entry) proms && visible (fst entry)))
++      (entry => match omLookup (fst entry) facts
++        Some (visible, _) => not visible
++        None => True)
 +      (flatMap constrainedSigPredicateSlots scope)
 +  map (entry => (snd (fst entry), snd entry)) inferredQ ++ sigEntries
 +
  -- per-module: set funConstraintsRef to the module's importer-scoped arities, then
  -- dict-pass that module.  [allModules] is the full set (for the transitive-importer
  -- walk); [modules2] is the remaining suffix to process.  core2 is always in scope.
-@@ -1781,11 +1898,12 @@ dictPassModulesScoped : ModuleCtx ->
+@@ -1781,11 +1918,12 @@ dictPassModulesScoped : ModuleCtx ->
    List (String, List Decl) ->
    List (String, List Decl) ->
    List (String, List Decl)
@@ -258,7 +278,7 @@ index a9e400d85..c0b761f2f 100644
        let importerDecls = flatMap snd importers
        let scope = core2 ++ prog ++ importerDecls
        let scopeMods = namesToSet (mid :: map fst importers) omEmpty
-@@ -1807,7 +1925,7 @@ dictPassModulesScoped mctx idx dn pq reach core2 allModules xs0 = go xs0
+@@ -1807,7 +1945,7 @@ dictPassModulesScoped mctx idx dn pq reach core2 allModules xs0 = go xs0
            prog
            pq
            (aliasConstraintEntries (importerDefiners mctx.mcGraph mid) prog pq
@@ -267,7 +287,7 @@ index a9e400d85..c0b761f2f 100644
        -- Cleared for the same reason as in `dictPassModulesIfEnabled`: a stale
        -- prefix table is worse than an empty one, because only the empty one answers
        -- `CDPUnknown`.
-@@ -1850,6 +1968,7 @@ scopePredicateSlots : List ((String, String), List PredicateSlot) ->
+@@ -1850,6 +1988,7 @@ scopePredicateSlots : List ((String, String), List PredicateSlot) ->
    OrdMap Unit ->
    List Decl ->
    List (String, List PredicateSlot)
@@ -276,7 +296,7 @@ index a9e400d85..c0b761f2f 100644
    let scopeNames = namesToSet (declTopFnNames scope) omEmpty
    let nameInScope =
 diff --git a/compiler/types/tc_elab_test.mdk b/compiler/types/tc_elab_test.mdk
-index 8118f1482..071f4eb58 100644
+index 8118f1482..98aae486e 100644
 --- a/compiler/types/tc_elab_test.mdk
 +++ b/compiler/types/tc_elab_test.mdk
 @@ -12,7 +12,7 @@
@@ -305,18 +325,28 @@ index 8118f1482..071f4eb58 100644
  import list.{
    drop,
    sort,
-@@ -89,6 +90,10 @@ import types.tc_elab.{
+@@ -74,6 +75,8 @@ import types.evidence_complete.{innerNone}
+ import support.ordmap.{
+   omEmpty,
+   omInsert,
++  omKeys,
++  omSize,
+ }
+ import types.tc_elab.{
+   dictPassModulesIfEnabled,
+@@ -89,6 +92,11 @@ import types.tc_elab.{
    resolveMethodDicts,
    resolveOpSite,
    resolveSite,
 +  ScopeSlotPlan(..),
++  scopeNameFacts,
 +  scopePredicateSlots,
 +  scopeSlotPlan,
 +  scopeSlotsFor,
    selfDeclArities,
  }
  import types.tc_test_support.{
-@@ -132,6 +137,140 @@ slotOf = PredicateSlot {
+@@ -132,6 +140,160 @@ slotOf = PredicateSlot {
    psBoundIds = [],
  }
  
@@ -418,6 +448,7 @@ index 8118f1482..071f4eb58 100644
 +    ("importer", importer),
 +    ("foreign", foreign),
 +  ]
++
 +  let promoted = [
 +    (("foreign", "shared"), [slotA]),
 +    (("m", "shared"), [slotA, slotB]),
@@ -452,6 +483,25 @@ index 8118f1482..071f4eb58 100644
 +      (slotShapes (scopePredicateSlots [] mods scope))
 +      (slotShapes
 +        (scopeSlotsFor (scopeSlotPlan core modules [] allMods) [] mods scope)),
++  ]
++
++test "many same-name owners use one scope fact and preserve predicate rows" =
++  let mids = map (n => "owner\{intToString n}") (range 0 96) ++ ["zz_current"]
++  let f = defOf "f" [pvar "x"] (EVar "x")
++  let modules = map (mid => (mid, [f])) mids
++  let promoted = map (mid => ((mid, "f"), [slotOf])) mids
++  let mods = namesToSet ["zz_current"] omEmpty
++  let scope = [constrainedSig "f", f]
++  let plan = scopeSlotPlan [] modules promoted (namesToSet mids omEmpty)
++  let uniqueNames = namesToSet (map (entry => snd (fst entry)) promoted) omEmpty
++  let facts =
++    scopeNameFacts (omKeys uniqueNames) (name => (name == "f", True)) omEmpty
++  expectAll [
++    expectEqual 1 (omSize facts),
++    expectEqual
++      (slotShapes (scopePredicateSlots promoted mods scope))
++      (slotShapes (scopeSlotsFor plan promoted mods scope)),
++    expectEqual [("f", 1)] (slotWidths (scopeSlotsFor plan promoted mods scope)),
 +  ]
 +
  -- [mods] dict-passed, [names] the dict-passed set, over a graph whose evidence table holds
