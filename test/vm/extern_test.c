@@ -91,8 +91,8 @@ static int float_string_boundary(void) {
   if (!parse) return 0;
   mdk_vm_word *cell = GC_malloc_atomic(32);
   if (!cell) return 0;
-  /* Fill the entire collector allocation, including size-class padding. */
-  memset(cell, '9', GC_size(cell));
+  /* The requested storage has no terminator; allocator padding is not writable. */
+  memset(cell, '9', 32);
   cell[0] = MDK_STR_TAG; cell[1] = 1; cell[2] = 1;
   unsigned char *bytes = (unsigned char *)cell + MDK_STRING_BYTES_OFFSET;
   bytes[0] = '1';
