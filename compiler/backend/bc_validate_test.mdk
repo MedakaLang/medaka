@@ -1,0 +1,374 @@
+import backend.bc_validate.{validateObject, ValidationFault(..)}
+import backend.bc_object.*
+import backend.bc_isa.{Instruction(..), encodeInstructions, isaVersion}
+import backend.runtime_layout.{abiVersion}
+import bytes as B
+import test.{Expectation, expectAll, expectEqual, expectTrue, fail}
+
+code : List Instruction -> B.Bytes
+code instructions = match encodeInstructions instructions
+  Ok bytes => bytes
+  Err fault => panic (display fault)
+
+sample : BytecodeObject
+sample =
+  BytecodeObject
+    isaVersion
+    abiVersion
+    "sample"
+    [NumberConstant IntBits 42, BoolConstant True]
+    [BytecodeFunction 0]
+    [FunctionCode "main" 0 0 0 (code [Instruction 0 [0], Instruction 35 []])]
+    [NoSourceSite]
+    (Some 0)
+
+withCode : List Instruction -> BytecodeObject
+withCode instructions =
+  { sample | functions = [FunctionCode "main" 0 0 0 (code instructions)] }
+
+refuses : BytecodeObject -> Expectation
+refuses object = match validateObject object
+  Err _ => expectTrue True
+  Ok _ => fail "invalid bytecode object was accepted"
+
+test "bytecode validator accepts a closed nullary initializer" =
+  expectEqual (Ok ()) (validateObject sample)
+
+test "bytecode validator rejects incompatible versions and ambiguous identities" = expectAll
+  [
+    refuses { sample | isaVersion = isaVersion + 1 },
+    refuses { sample | nativeAbiVersion = abiVersion + 1 },
+    refuses { sample | moduleName = "bad\0name" },
+    refuses { sample | functions = sample.functions ++ sample.functions },
+    refuses { sample | references = [RuntimeExtern "bad\0name"] },
+  ]
+
+test "bytecode validator rejects malformed scalar and symbolic metadata" = expectAll
+  [
+    refuses { sample | constants = [NumberConstant U8Bits 256] },
+    refuses { sample |
+      constants = [NumberConstant IntBits 0x4000000000000000],
+    },
+    refuses { sample | constants = [CharConstant 0xd800] },
+    refuses { sample | references = [BytecodeFunction 5] },
+    refuses { sample | references = [ConstructorReference 0 "C" 0 0] },
+    refuses { sample |
+      references = [DictionaryReference "I" "T" [1], RuntimeExtern "x"],
+    },
+    refuses { sample | sites = [SourceSite "x" 0 0] },
+  ]
+
+test "operand stack validation rejects underflow, falloff and unconsumed returns" = expectAll
+  [
+    refuses (withCode [Instruction 35 []]),
+    refuses (withCode [Instruction 0 [0]]),
+    refuses
+      (withCode [Instruction 0 [0], Instruction 0 [0], Instruction 35 []]),
+    refuses (withCode [Instruction 3 [], Instruction 0 [0], Instruction 35 []]),
+    refuses (withCode []),
+  ]
+
+test "branch joins require equal operand stack heights" = expectAll [
+  expectEqual
+    (Ok ())
+    (validateObject
+      (withCode [
+        Instruction 0 [1],
+        Instruction 20 [20],
+        Instruction 0 [0],
+        Instruction 19 [25],
+        Instruction 0 [0],
+        Instruction 35 [],
+      ])),
+  refuses
+    (withCode [
+      Instruction 0 [1],
+      Instruction 20 [25],
+      Instruction 0 [0],
+      Instruction 0 [0],
+      Instruction 19 [30],
+      Instruction 0 [0],
+      Instruction 35 [],
+    ]),
+  expectEqual (Ok ()) (validateObject (withCode [Instruction 19 [0]])),
+]
+
+test "slot and capture operands occupy independent bounded spaces" =
+  let captured =
+    FunctionCode "captured" 0 0 1 (code [Instruction 96 [0], Instruction 35 []])
+  let object = { sample | initializer = None, functions = [captured] }
+  expectAll [
+    expectEqual (Ok ()) (validateObject object),
+    refuses { object | functions = [{ captured | captureCount = 0 }] },
+    refuses { object |
+      functions =
+        [{ captured | code = code [Instruction 1 [0], Instruction 35 []] }],
+    },
+    refuses { object | initializer = Some 0 },
+  ]
+
+test "function modes and capture counts agree with referenced frames" =
+  let target =
+    FunctionCode "target" 1 1 0 (code [Instruction 1 [0], Instruction 35 []])
+  let caller =
+    FunctionCode
+      "main"
+      0
+      0
+      0
+      (code [Instruction 0 [0], Instruction 29 [1, 1], Instruction 35 []])
+  let object = { sample |
+    functions = [caller, target],
+    references = [BytecodeFunction 0, BytecodeFunction 1],
+  }
+  expectAll [
+    expectEqual (Ok ()) (validateObject object),
+    refuses { object | functions = [caller, { target | captureCount = 1 }] },
+    refuses { object |
+      functions = [
+        { caller | code = code [Instruction 29 [1, 0], Instruction 35 []] },
+        target,
+      ],
+    },
+    refuses { object |
+      functions = [
+        { caller |
+          code =
+            code [Instruction 0 [0], Instruction 30 [1, 1], Instruction 35 []],
+        },
+        target,
+      ],
+    },
+    refuses { object |
+      functions = [
+        { caller |
+          code =
+            code [Instruction 0 [0], Instruction 7 [1, 1], Instruction 35 []],
+        },
+        target,
+      ],
+    },
+  ]
+
+test "reference operand kinds prevent global, extern and constant confusion" = expectAll
+  [
+    refuses (withCode [Instruction 5 [0], Instruction 35 []]),
+    refuses (withCode [Instruction 36 [0, 0, 0], Instruction 35 []]),
+    refuses (withCode [Instruction 0 [2], Instruction 35 []]),
+    refuses (withCode [Instruction 11 [0, 0], Instruction 35 []]),
+    refuses
+      { withCode [Instruction 0 [0], Instruction 6 [0], Instruction 0 [0], Instruction 35 []] |
+        references = [GlobalImport "other" "x"],
+      },
+  ]
+
+test "switch targets are checked against every function using the table" =
+  let constants = [ConstructorConstant 1, SwitchConstant [SwitchArm 0 10] 10]
+  let references = [TypeReference "m" "T", ConstructorReference 0 "C" 0 0]
+  let entry =
+    FunctionCode
+      "main"
+      0
+      0
+      0
+      (code [Instruction 11 [0, 0], Instruction 95 [1], Instruction 27 [0]])
+  let object = { sample |
+    constants = constants,
+    references = references,
+    functions = [entry],
+  }
+  -- The constructor occupies nine bytes; the switch occupies five.
+  expectAll [
+    refuses object,
+    expectEqual
+      (Ok ())
+      (validateObject { object |
+        constants = [ConstructorConstant 1, SwitchConstant [SwitchArm 0 14] 14],
+      }),
+    refuses { object |
+      constants = [ConstructorConstant 1, SwitchConstant [SwitchArm 0 14] 14],
+      functions = [
+        entry,
+        FunctionCode
+          "short"
+          0
+          0
+          0
+          (code [Instruction 95 [1], Instruction 27 [0]]),
+      ],
+    },
+  ]
+
+test "malformed instruction faults retain their function and byte location" =
+  let entry =
+    FunctionCode
+      "main"
+      0
+      0
+      0
+      (B.fromArrayAssumeByteDomain [|0, 0, 0, 0, 0, 255|])
+  match validateObject { sample | functions = [entry] }
+    Err (ValidationFault owner at _) =>
+      expectAll [expectEqual 0 owner, expectEqual 5 at]
+    Ok _ => fail "unknown opcode was accepted"
+
+test "shared switch tables propagate successors once at a consistent height" =
+  let count = 3000
+  let tags = map (i => ConstructorConstant (i + 1)) [0..count]
+  let table = SwitchConstant (map (i => SwitchArm i (14 * i)) [0..count]) 0
+  let references =
+    TypeReference "m" "T"
+      :: map (i => ConstructorReference 0 ("C" ++ intToString i) i 0) [0..count]
+  let instructions =
+    flatMap (_ => [Instruction 11 [0, 0], Instruction 95 [count]]) [0..count]
+  let entry = FunctionCode "main" 0 0 0 (code instructions)
+  expectEqual
+    (Ok ())
+    (validateObject { sample |
+      constants = tags ++ [table],
+      references = references,
+      functions = [entry],
+    })
+
+test "reusing a switch table with a different outgoing height is refused" =
+  let table = SwitchConstant [SwitchArm 0 29] 29
+  let entry =
+    FunctionCode
+      "main"
+      0
+      0
+      0
+      (code [
+        Instruction 11 [0, 0],
+        Instruction 95 [1],
+        Instruction 11 [0, 0],
+        Instruction 3 [],
+        Instruction 19 [0],
+        Instruction 0 [2],
+        Instruction 11 [0, 0],
+        Instruction 95 [1],
+      ])
+  let object = { sample |
+    constants = [ConstructorConstant 1, table, UnitConstant],
+    references = [TypeReference "m" "T", ConstructorReference 0 "C" 0 0],
+    functions = [entry],
+  }
+  refuses object
+
+test "primitive opcodes require a supported representation" =
+  let binary opcode kind = withCode [
+    Instruction 0 [0],
+    Instruction 0 [0],
+    Instruction opcode [kind],
+    Instruction 35 [],
+  ]
+  expectAll [
+    expectEqual (Ok ()) (validateObject (binary 37 0)),
+    expectEqual
+      (Ok ())
+      (validateObject { binary 56 10 | constants = [TextConstant "a"] }),
+    refuses (binary 37 10),
+    refuses (binary 56 0),
+    refuses
+      (withCode [Instruction 0 [1], Instruction 53 [8], Instruction 35 []]),
+    refuses
+      (withCode [Instruction 0 [0], Instruction 54 [1, 0], Instruction 35 []]),
+  ]
+
+test "dictionary method references must be closed functions" =
+  let method =
+    FunctionCode "method" 0 0 0 (code [Instruction 0 [0], Instruction 35 []])
+  let object = { sample |
+    initializer = None,
+    functions = [method],
+    references = [BytecodeFunction 0, DictionaryDefinition "I" "T" [0] [] []],
+  }
+  expectAll [
+    expectEqual (Ok ()) (validateObject object),
+    refuses { object | functions = [{ method | captureCount = 1 }] },
+  ]
+
+test "header switches reject duplicate constructors through aliased references" =
+  let object = { sample |
+    constants = [
+      ConstructorConstant 1,
+      ConstructorConstant 3,
+      SwitchConstant [SwitchArm 0 0, SwitchArm 1 0] 0,
+    ],
+    references = [
+      TypeReference "m" "T",
+      ConstructorReference 0 "C" 0 0,
+      TypeReference "m" "T",
+      ConstructorReference 2 "C" 0 0,
+    ],
+    functions = [],
+    initializer = None,
+  }
+  expectAll [
+    refuses object,
+    expectEqual
+      (Ok ())
+      (validateObject { object |
+        references = [
+          TypeReference "m" "T",
+          ConstructorReference 0 "C" 0 0,
+          TypeReference "other" "T",
+          ConstructorReference 2 "C" 0 0,
+        ],
+      }),
+  ]
+
+test "many functions sharing duplicate switch destinations stay compact" =
+  let count = 500
+  let constants =
+    map (i => ConstructorConstant (i + 1)) [0..count]
+      ++ [SwitchConstant (map (i => SwitchArm i 0) [0..count]) 0]
+  let references =
+    TypeReference "m" "T"
+      :: map (i => ConstructorReference 0 ("C" ++ intToString i) i 0) [0..count]
+  let functions =
+    map
+      (i =>
+        FunctionCode
+          ("f" ++ intToString i)
+          0
+          0
+          0
+          (code [Instruction 11 [0, 0], Instruction 95 [count]]))
+      [0..count]
+  expectEqual
+    (Ok ())
+    (validateObject { sample |
+      constants = constants,
+      references = references,
+      functions = functions,
+    })
+
+test "compressed dense switch graphs fail with a located work limit" =
+  let count = 100
+  let arms = map (i => SwitchArm i (14 * i)) [0..count]
+  let constants =
+    map (i => ConstructorConstant (i + 1)) [0..count]
+      ++ map (_ => SwitchConstant arms 0) [0..count]
+  let references =
+    TypeReference "m" "T"
+      :: map (i => ConstructorReference 0 ("C" ++ intToString i) i 0) [0..count]
+  let instructions =
+    flatMap
+      (i => [Instruction 11 [0, 0], Instruction 95 [count + i]])
+      [0..count]
+  let functions =
+    map
+      (i => FunctionCode ("f" ++ intToString i) 0 0 0 (code instructions))
+      [0..count]
+  match validateObject { sample |
+    constants = constants,
+    references = references,
+    functions = functions,
+  }
+    Err (ValidationFault owner at reason) => expectAll [
+      expectTrue (owner >= 0),
+      expectTrue (at >= 0),
+      expectEqual "switch validation work limit exceeded" reason,
+    ]
+    Ok _ => fail "dense graph exceeded its validation budget"
