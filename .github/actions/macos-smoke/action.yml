@@ -114,7 +114,7 @@ runs:
       shell: bash
       run: |
         if ! MEDAKA_TEST_CLANG_OPT=-O0 ./medaka test --native --filter 'native tailcc wide' compiler/backend/llvm_emit_tail_call_test.mdk; then
-          MEDAKA_TEST_CLANG_OPT=-O0 lldb --batch -o run -k 'thread backtrace all' -k 'register read' -k 'memory read --size 8 --format x --count 192 `$sp-1024`' -- ./medaka test --native --filter 'native tailcc wide' compiler/backend/llvm_emit_tail_call_test.mdk || true
+          MEDAKA_TEST_CLANG_OPT=-O0 lldb --batch -o run -k 'thread backtrace all' -k 'register read' -k 'image lookup -a 0x100519548' -k 'disassemble --start-address 0x1005194e0 --count 48' -k 'image lookup -a 0x100685578' -k 'disassemble --start-address 0x100685530 --count 32' -k 'image lookup -a 0x10068cb50' -k 'disassemble --start-address 0x10068cb00 --count 32' -- ./medaka test --native --filter 'native tailcc wide' compiler/backend/llvm_emit_tail_call_test.mdk || true
           exit 1
         fi
         MEDAKA_TEST_CLANG_OPT=-O2 ./medaka test --native --filter 'native tailcc wide' compiler/backend/llvm_emit_tail_call_test.mdk
