@@ -18,7 +18,7 @@ under `perf stat -e instructions:u,cycles:u`.
 
 ```sh
 python3 scripts/perf_alloc/arms.py --list
-python3 scripts/perf_alloc/arms.py --root /abs/tree --work /abs/empty/scratch base nopad
+python3 scripts/perf_alloc/arms.py --root /abs/tree --work /abs/empty/scratch preflip base
 python3 scripts/perf_alloc/measure.py --root /abs/tree --work /abs/empty/scratch --rounds 3 base nopad
 ```
 
@@ -59,7 +59,7 @@ if an arm's digest differs from the reference's.
 
 ## What it does NOT prove
 
-- Measurement arms such as `nopad` are not known to be sound; a faster arm is not a safe one. The
+- `preflip` is the pre-flip runtime (git history) and `base` the live tree; a faster arm is not a safe one. The
   soundness evidence is `test/diff_compiler_gc_stress.sh`, and it covers only the programs it lists.
 - Counts are for this box and this libgc (8.2); the inline free lists are libgc-8.2-only.
 - The cycle and CPU-second minima still move with box load; the instruction count does not. A

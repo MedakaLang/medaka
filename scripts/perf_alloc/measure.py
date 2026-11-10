@@ -103,7 +103,7 @@ def main():
     ap.add_argument("--rounds", type=int, default=3)
     ap.add_argument("--reps", type=int, default=5)
     ap.add_argument("--workloads", default=",".join(ALL))
-    ap.add_argument("arms", nargs="*", default=["base", "nopad"])
+    ap.add_argument("arms", nargs="*", default=["preflip", "base"])
     a = ap.parse_args()
     wt, out, arms = pathlib.Path(a.root).resolve(), pathlib.Path(a.work).resolve(), a.arms
     workloads = a.workloads.split(",")

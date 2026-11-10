@@ -1,0 +1,10 @@
+check    preflip                  instr   148196138302 (+0.0%, spread 0.9%)  cycles   135374553410 (+0.0%)  cpu_s   42.803 (+0.0%)  rss  2209.1 MiB (+0.0%)  3614192089f2:exit0
+check    base                     instr   146750761825 (-1.0%, spread 0.7%)  cycles   130713740433 (-3.4%)  cpu_s   40.630 (-5.1%)  rss  1983.7 MiB (-10.2%)  3614192089f2:exit0
+emit     preflip                  instr   238328511934 (+0.0%, spread 2.4%)  cycles   250330723705 (+0.0%)  cpu_s   79.275 (+0.0%)  rss  6456.0 MiB (+0.0%)  91c333ecd1d2:exit0
+emit     base                     instr   238040718428 (-0.1%, spread 1.9%)  cycles   236301712962 (-5.6%)  cpu_s   74.501 (-6.0%)  rss  6032.8 MiB (-6.6%)  91c333ecd1d2:exit0
+listsum  preflip                  instr     1674437504 (+0.0%, spread 0.8%)  cycles      432690462 (+0.0%)  cpu_s    0.185 (+0.0%)  rss    18.8 MiB (+0.0%)  fc31a36ba393:exit0
+listsum  base                     instr     1679723977 (+0.3%, spread 1.0%)  cycles      428650772 (-0.9%)  cpu_s    0.183 (-1.1%)  rss    18.8 MiB (+0.0%)  fc31a36ba393:exit0
+mandel   preflip                  instr     3541582604 (+0.0%, spread 0.8%)  cycles      763008605 (+0.0%)  cpu_s    0.311 (+0.0%)  rss    18.7 MiB (+0.0%)  3de1176abaa5:exit0
+mandel   base                     instr     3007425267 (-15.1%, spread 0.4%)  cycles      606350088 (-20.5%)  cpu_s    0.235 (-24.4%)  rss    18.7 MiB (+0.0%)  3de1176abaa5:exit0
+wordfreq preflip                  instr      978229304 (+0.0%, spread 0.2%)  cycles      407184455 (+0.0%)  cpu_s    0.158 (+0.0%)  rss    46.7 MiB (+0.0%)  0c275967553b:exit0
+wordfreq base                     instr     1002216666 (+2.5%, spread 0.1%)  cycles      384488756 (-5.6%)  cpu_s    0.148 (-6.3%)  rss    38.7 MiB (-17.1%)  0c275967553b:exit0

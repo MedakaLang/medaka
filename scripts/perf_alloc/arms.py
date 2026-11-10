@@ -14,7 +14,7 @@ written. Outputs per arm, read by measure.py:
     <work>/<arm>/progs/<name>     each workloads/*.mdk, built once
 
 To add an arm, write `patch_<name>` and nothing else; `--list` shows the registry.
-Measurement arms such as `nopad` are not known to be sound. Mutant arms (`mut_*`)
+`preflip` is the runtime of the pre-flip commit; it is a reference, not a patch. Mutant arms (`mut_*`)
 are deliberately unsound: they exist to prove a gate can go red.
 """
 import argparse
@@ -38,14 +38,33 @@ def patch_base(src):
     return src
 
 
-def patch_nopad(src):
-    """No interior-pointer padding byte: sizes are not rounded up by one byte."""
-    src = sub(src, "  GC_INIT();\n  mdk_gc_prev_warn",
-              "  GC_set_all_interior_pointers(0);\n  GC_INIT();\n  mdk_gc_prev_warn")
-    src = sub(src, "  size_t granules = (size + GC_GRANULE_BYTES) / GC_GRANULE_BYTES;",
-              "  size_t granules = (size + GC_GRANULE_BYTES - 1) / GC_GRANULE_BYTES + (size == 0);")
-    return sub(src, "    void **slot = fl + (size + GC_GRANULE_BYTES) / GC_GRANULE_BYTES;",
-               "    void **slot = fl + (size + GC_GRANULE_BYTES - 1) / GC_GRANULE_BYTES + (size == 0);")
+PREFLIP_SHA = "623d54e58"
+
+
+def patch_preflip(src):
+    """The runtime before the padding byte was removed, from git history, whatever
+    the live tree holds. Reference arm for measuring the flip."""
+    r = subprocess.run(["git", "-C", str(HERE), "show", PREFLIP_SHA + ":runtime/medaka_rt.c"],
+                       capture_output=True, text=True, check=True)
+    return r.stdout
+
+
+def patch_mut_interior_pap(src):
+    """Seeded unsound runtime: a partial application stores an INTERIOR pointer
+    (closure + 8) to its closure in the heap, and __mdk_apply subtracts 8 again. With
+    interior pointers off the collector does not honour a heap-stored interior
+    pointer, so the closure is freed while the PAP still needs it. The unflipped
+    runtime recognises such pointers, so the gate stays green there."""
+    src = sub(src, "  cell[MDK_PAP_CLOSURE_SLOT] = cw;         /* the original closure */",
+              "  cell[MDK_PAP_CLOSURE_SLOT] = cw + 8;")
+    return sub(src, "    mdk_i64 orig = cell[MDK_PAP_CLOSURE_SLOT];",
+               "    mdk_i64 orig = cell[MDK_PAP_CLOSURE_SLOT] - 8;")
+
+
+def patch_mut_interior_pap_preflip(src):
+    """The same seeded PAP mutant on the pre-flip runtime, where interior pointers
+    are recognised: the gate must stay green here."""
+    return patch_mut_interior_pap(patch_preflip(src))
 
 
 MUT_ATOMIC = """static __thread void **mdk_atomic_freelists;
@@ -59,7 +78,7 @@ void *mdk_alloc_atomic(long long n) {
       fl = GC_malloc_uncollectable(GC_TINY_FREELISTS * sizeof(void *));
       mdk_atomic_freelists = fl;
     }
-    size_t granules = (size + GC_GRANULE_BYTES) / GC_GRANULE_BYTES;
+    size_t granules = (size + GC_GRANULE_BYTES - 1) / GC_GRANULE_BYTES + (size == 0);
     void *r;
     GC_FAST_MALLOC_GRANS(r, granules, fl, 0, GC_I_PTRFREE, GC_malloc_atomic(size), (void)0);
     return r;
@@ -119,7 +138,7 @@ def main():
     ap.add_argument("--work")
     ap.add_argument("--jobs", default="4", help="MEDAKA_CODEGEN_JOBS for the builds")
     ap.add_argument("--list", action="store_true")
-    ap.add_argument("arms", nargs="*", default=["base", "nopad"])
+    ap.add_argument("arms", nargs="*", default=["preflip", "base"])
     a = ap.parse_args()
     if a.list:
         print("\n".join(sorted(reg)))

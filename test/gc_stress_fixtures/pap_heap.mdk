@@ -1,0 +1,33 @@
+-- Partial applications held only in a list while the collector runs.
+-- Each PAP's only reference to its heap closure is the PAP cell's own field, so a
+-- collector that stops following that field frees the closure under churn.
+-- Expected output 1000070000: sum over n = 1..20000 of (5n + 1), recomputed by hand:
+-- 5 * 20000 * 20001 / 2 + 20000.
+adder : Int -> Int -> Int -> Int -> Int
+adder k =
+  let m = k * 3
+  a b c => a * b + c + m
+
+papOf : (Int -> Int -> Int -> Int) -> Int -> Int -> Int -> Int
+papOf f x = f x
+
+mkPaps : Int -> List (Int -> Int -> Int) -> List (Int -> Int -> Int)
+mkPaps n acc = if n == 0 then acc else mkPaps (n - 1) (papOf (adder n) n :: acc)
+
+churn : Int -> List Int -> Int
+churn n acc =
+  if n == 0 then
+    length acc
+  else
+    churn (n - 1) (n :: (if n % 1000 == 0 then [] else acc))
+
+applyAll : List (Int -> Int -> Int) -> Int -> Int
+applyAll ps acc = match ps
+  [] => acc
+  p :: rest => applyAll rest (acc + p 2 1)
+
+main : <IO> Unit
+main =
+  let ps = mkPaps 20000 []
+  let _ = churn 300000 []
+  putStrLn (intToString (applyAll ps 0))
