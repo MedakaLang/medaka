@@ -169,8 +169,8 @@ lintHelpText = stringConcat [
   "  --internal             run the internal-scope rules on every target (they are\n",
   "                       otherwise on only under a manifest with [lint] internal = true)\n",
   "\n", "Target resolution: explicit file args are linted in order; a single\n",
-  "directory arg lints its top-level .mdk files (not recursive); no args\n",
-  "finds the medaka.toml project root and lints its top-level .mdk files.\n",
+  "directory arg lints every .mdk under it, recursively (dot-entries skipped);\n",
+  "no args finds the medaka.toml project root and lints every .mdk under it.\n",
   "Exit 0 unless a SevError finding exists.\n"
 ]
 
@@ -720,7 +720,7 @@ locFileOf (Some (Loc file _ _ _ _)) = file
 locFileOf None = ""
 
 -- Resolve file args to a concrete list of .mdk paths.
--- Empty args → project root mode (find medaka.toml, list top-level .mdk files).
+-- Empty args → project root mode (find medaka.toml, collect every .mdk under it).
 -- Each non-empty arg is expanded individually: a path listDir succeeds on is
 -- treated as a directory (recursively collected); else it's kept as a literal
 -- file path. This applies uniformly whether one or many targets are given, so

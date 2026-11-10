@@ -3930,9 +3930,9 @@ runManifestArgs (ManifestArgs (Some target) fn) = match analyzeTarget target fn
 --                        reason-bearing table; see lint_baseline.mdk)
 -- Target resolution:
 --   ≥1 explicit file args   → lint each in order
---   single directory arg    → lint all top-level .mdk files in that dir (sorted)
---   no file arg             → find medaka.toml project root, lint top-level .mdk files
---     (note: top-level only — subdirectory .mdk files are not walked recursively)
+--   single directory arg    → lint every .mdk under that dir, recursively (sorted)
+--   no file arg             → find medaka.toml project root, lint every .mdk under it
+--     (note: recursive — subdirectories are walked; dot-entries are skipped)
 -- Exit 0 unless a SevError finding exists (only via --deny in v1 report mode).
 -- Declaration order is the roster order, reproducing the old
 -- `lintBoolFlags ++ lintValueFlags` rendering.
