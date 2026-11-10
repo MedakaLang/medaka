@@ -1079,7 +1079,9 @@ defineHeaderAs e head site sym proto =
 wordProto : List LlvmParam -> Prototype
 wordProto ps = FuncProto TailCC "i64" ps ""
 
--- Render the checked instruction and retain its emission-local receipt.
+-- C calls cannot inherit tail position: AArch64 sibling-call lowering can
+-- omit the incoming tailcc stack-argument cleanup. Explicit native musttail
+-- transfers retain their convention and cleanup contract.
 directCallWith : Emit ->
   CallModifier ->
   LlvmSymbol ->
@@ -1089,7 +1091,7 @@ directCallWith : Emit ->
 directCallWith e requested sym ret ops =
   let modifier = match sym
     Generated _ => effectiveNativeModifier e requested
-    Foreign _ => requested
+    Foreign _ => NoTailCall
   let convention = match sym
     Generated _ => TailCC
     Foreign _ => CCall

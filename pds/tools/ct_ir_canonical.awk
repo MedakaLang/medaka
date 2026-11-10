@@ -150,6 +150,7 @@ function expandBridge(line,    fragment,parts,name,target,head,tail) {
   sub(/^define tailcc /, "define ", line)
   sub(/^declare tailcc /, "declare ", line)
   gsub(/(musttail |notail |tail )?call tailcc /, "call ", line)
+  gsub(/notail call /, "call ", line)
   rest = line; line = ""
   while (match(rest, /@mdk[._][A-Za-z0-9_.$]+/)) {
     start = RSTART; len = RLENGTH

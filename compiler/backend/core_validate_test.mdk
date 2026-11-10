@@ -3962,7 +3962,7 @@ test "(ah) a slot load tests the dictionary for null and traps through mdk_dispa
     (
       "the null branch traps and does not fall through to the load",
       expectEqual
-        ["  call void @mdk_dispatch_no_impl()", "  unreachable"]
+        ["  notail call void @mdk_dispatch_no_impl()", "  unreachable"]
         (take 2 (drop 1 (fromLabel "slotnull" (split "\n" ir)))),
     ),
   ]
