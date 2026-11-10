@@ -23,19 +23,18 @@
 # of those was never caught here (PR #465's DData re-signing merged 12/12 green
 # while fuzz_gen_main, which hand-builds AST, silently stopped typechecking;
 # caught 24h later by nightly). This gate closes THAT hole too: after the
-# medaka_cli pass, it separately typechecks EVERY compiler/entries/*.mdk file as
-# its OWN entry, through the same oracle with the same `compiler stdlib` search
-# roots, fanned out across a capped `xargs -P` pool (each entry costs ~3s; ~63
-# entries serial would be ~3 min, so parallelism is required to keep this gate
-# affordable).
+# medaka_cli pass, it also typechecks EVERY compiler/entries/*.mdk file, through
+# the same oracle with the same `compiler stdlib` search roots. Both run as ONE
+# synthetic root importing the CLI and every entry (see "Passes 1+2" below): the
+# per-entry fan-out it replaced re-checked the shared closure 73 times.
 #
 # WARNING-severity diagnostics (e.g. the internal-only `arrayGetUnsafe` notes,
 # non-exhaustive-match warnings) do NOT fail this gate — only `error`/`error@` is
 # treated as failing, mirroring the `<severity>:` convention documented in
 # compiler/entries/diagnostics_project_main.mdk's own output format.
 #
-# ⚠️ SLOW ORACLE, NOT SLOW GATE: the compiled oracle runs in ~2-4 minutes (it
-# typechecks ~35+ modules with no incremental caching) — seconds-fast relative to
+# ⚠️ SLOW ORACLE, NOT SLOW GATE: the compiled oracle runs in ~75s over the
+# aggregate closure (~400 modules, no incremental caching) — seconds-fast relative to
 # `medaka run` (the tree-walking interpreter, which never finishes over the whole
 # compiler in practice), but slow relative to the other diff_compiler_*.sh gates.
 # For that reason it is NOT picked up by run_gates.sh's default
@@ -43,10 +42,9 @@
 # run_gates.sh's EXTRA_GATES).
 #
 # Usage: sh test/typecheck_compiler_source.sh
-#        JOBS=n sh test/typecheck_compiler_source.sh   # cap the entries-fan-out pool (default 4)
 # Exit:  0 clean (zero error-severity diagnostics, entries count > 0);
-#        1 an error-severity diagnostic was found (offending FILE/entry + lines
-#          printed), or a worker crashed, or the entries glob matched zero files;
+#        1 an error-severity diagnostic was found (offending FILE + lines printed),
+#          the oracle crashed, an entry was not analysed, or the entries glob matched zero files;
 #        2 oracle missing (build it first: FORCE=1 JOBS=1 sh test/build_oracles.sh),
 #          or ./medaka + ./medaka_emitter missing for pass 3 (run `make medaka`).
 #
@@ -68,48 +66,67 @@ RT="stdlib/runtime.mdk"
 CORE="stdlib/core.mdk"
 ENTRY="compiler/driver/medaka_cli.mdk"
 
-# ── Per-entry worker (parallel fan-out target for compiler/entries/*.mdk) ─────
-# Re-invoked as `sh "$0" --one <entry-relative-path>` under an xargs -P pool.
-# Shared config (SELF/RT/CORE/ROOT/RESULTDIR) arrives via env. Writes
-# ok/FAIL(status) to $RESULTDIR/<basename>.status and the bucketed error lines
-# (if any) to $RESULTDIR/<basename>.out.
-if [ "${1:-}" = "--one" ]; then
-  entry="$2"
-  name="$(basename "$entry")"
-  out="$(cd "$ROOT" && "$SELF" "$RT" "$CORE" "$entry" compiler stdlib 2>&1)"
-  st=$?
-  if [ "$st" -ne 0 ]; then
-    {
-      echo "CRASH: diagnostics_project_main exited $st on entry $entry (not a diagnostic) — output:"
-      printf '%s\n' "$out"
-    } > "$RESULTDIR/$name.out"
-    echo 1 > "$RESULTDIR/$name.status"
-    exit 0
-  fi
-  errors="$(printf '%s\n' "$out" | awk '
-    /^## FILE / { file = $0; next }
-    /^error(@|:)/ { print file; print; next }
-  ')"
-  if [ -n "$errors" ]; then
-    {
-      echo "entry: $entry"
-      echo "$errors"
-    } > "$RESULTDIR/$name.out"
-    echo 1 > "$RESULTDIR/$name.status"
-  else
-    : > "$RESULTDIR/$name.out"
-    echo 0 > "$RESULTDIR/$name.status"
-  fi
-  exit 0
-fi
-
 [ -x "$SELF" ] || {
   echo "SKIP: build the oracle first: FORCE=1 JOBS=1 sh test/build_oracles.sh --build-one $(basename "$SELF") (missing $SELF)"
   exit 2
 }
 
-# ── Pass 1: the real top-level CLI entry (unchanged from the original gate) ──
-out="$(cd "$ROOT" && "$SELF" "$RT" "$CORE" "$ENTRY" compiler stdlib 2>&1)"
+# ── Passes 1+2: ONE aggregate closure (medaka_cli + every compiler/entries/*.mdk) ──
+# Typechecking each entry as its own root re-checked the shared ~300-module compiler
+# closure 73 times (~13 min wall, ~38 CPU-min). A module's diagnostics do not depend on
+# which root reached it, so one synthetic root that imports the CLI and every entry
+# checks the same modules once (~75s). The root lives in a temp dir passed as an extra
+# search root, so nothing is written to the tree. Completeness is asserted below: every
+# entry file must show up as a `## FILE` block, so a silently dropped entry reds the gate.
+RESULTS="$(mktemp -d)"
+elab_pid=
+trap '[ -n "$elab_pid" ] && kill "$elab_pid" 2>/dev/null; rm -rf "$RESULTS"' EXIT
+
+entries="$(cd "$ROOT" && ls compiler/entries/*.mdk 2>/dev/null)"
+n_entries=0
+if [ -n "$entries" ]; then
+  n_entries="$(printf '%s\n' "$entries" | wc -l | tr -d ' ')"
+fi
+
+if [ "$n_entries" -eq 0 ]; then
+  echo "FAIL: compiler/entries/*.mdk glob matched ZERO files — this is a mis-glob, not a clean tree (a gate that checks nothing must not pass)."
+  exit 1
+fi
+
+# Pass 3 (the elaborate-driver `medaka build`, see its header below) is independent of
+# the aggregate check, so it starts now and runs alongside it; its verdict is read at pass 3.
+MEDAKA_BIN="${MEDAKA:-$ROOT/medaka}"
+if [ ! -x "$MEDAKA_BIN" ]; then
+  echo "SKIP: the elaborate arm needs the compiler binary: run \`make medaka\` first (missing $MEDAKA_BIN)"
+  exit 2
+fi
+if [ -z "${MEDAKA_EMITTER:-}" ] && [ ! -x "$ROOT/medaka_emitter" ]; then
+  echo "SKIP: the elaborate arm needs the native emitter: run \`make medaka\` first (missing $ROOT/medaka_emitter)"
+  exit 2
+fi
+
+elab_log="$RESULTS/elaborate.log"
+# [D-BUILD-PIPE]: `medaka build`'s exit code does NOT survive a pipe — redirect
+# to a file, read $? immediately, and read the file only afterwards.
+(cd "$ROOT" && MEDAKA_STRICT=1 MEDAKA_CLANG_OPT=-O0 \
+  "$MEDAKA_BIN" build "$ENTRY" -o "$RESULTS/medaka_cli.elabprobe" > "$elab_log" 2>&1; \
+  echo $? > "$RESULTS/elaborate.status") &
+elab_pid=$!
+
+
+AGG_ROOT="$RESULTS/aggroot"
+mkdir -p "$AGG_ROOT"
+{
+  echo "import driver.medaka_cli as Cli"
+  i=0
+  for e in $entries; do
+    i=$((i + 1))
+    echo "import entries.$(basename "$e" .mdk) as E$i"
+  done
+  echo "main = 0"
+} > "$AGG_ROOT/typecheck_gate_all.mdk"
+
+out="$(cd "$ROOT" && "$SELF" "$RT" "$CORE" "$AGG_ROOT/typecheck_gate_all.mdk" compiler stdlib "$AGG_ROOT" 2>&1)"
 status=$?
 
 if [ "$status" -ne 0 ]; then
@@ -126,64 +143,24 @@ errors="$(printf '%s\n' "$out" | awk '
 ')"
 
 if [ -n "$errors" ]; then
-  echo "FAIL: compiler source has type errors (medaka_cli.mdk closure):"
+  echo "FAIL: compiler source has type errors (medaka_cli.mdk + entries closure):"
   echo "$errors"
   exit 1
 fi
 
-echo "PASS: medaka_cli.mdk closure is type-clean (0 error-severity diagnostics)."
-
-# ── Pass 2: every compiler/entries/*.mdk as its own entry (issue #472) ───────
-JOBS="${JOBS:-4}"
-
-RESULTS="$(mktemp -d)"
-trap 'rm -rf "$RESULTS"' EXIT
-
-entries="$(cd "$ROOT" && ls compiler/entries/*.mdk 2>/dev/null)"
-n_entries=0
-if [ -n "$entries" ]; then
-  n_entries="$(printf '%s\n' "$entries" | wc -l | tr -d ' ')"
-fi
-
-if [ "$n_entries" -eq 0 ]; then
-  echo "FAIL: compiler/entries/*.mdk glob matched ZERO files — this is a mis-glob, not a clean tree (a gate that checks nothing must not pass)."
-  exit 1
-fi
-
-printf '%s\n' "$entries" \
-  | SELF="$SELF" RT="$RT" CORE="$CORE" ROOT="$ROOT" RESULTDIR="$RESULTS" \
-    xargs -P "$JOBS" -I{} sh "$0" --one {}
-
-fail_count=0
-seen_count=0
-entry_errors=""
-for s in "$RESULTS"/*.status; do
-  [ -f "$s" ] || continue
-  seen_count=$((seen_count + 1))
-  if [ "$(cat "$s")" != 0 ]; then
-    fail_count=$((fail_count + 1))
-    o="${s%.status}.out"
-    entry_errors="$entry_errors$(cat "$o" 2>/dev/null)
-"
+# Completeness (#637): every entry, and the CLI entry, must have been analysed.
+seen="$(printf '%s\n' "$out" | sed -n 's/^## FILE //p')"
+missing=0
+for e in $entries "$ENTRY"; do
+  if ! printf '%s\n' "$seen" | grep -Fxq "$e"; then
+    echo "FAIL: $e produced no \`## FILE\` block — it was not typechecked; this run is INCOMPLETE, not green."
+    missing=$((missing + 1))
   fi
 done
+[ "$missing" -eq 0 ] || exit 1
 
-# Completeness check (issue #637): a worker killed mid-run (e.g. by a signal
-# under xargs -P) writes no .status file at all, so it would otherwise vanish
-# from BOTH fail_count and the printed total — a silently-shrunk "green" run.
-if [ "$seen_count" -ne "$n_entries" ]; then
-  missing=$((n_entries - seen_count))
-  echo "FAIL: $missing of $n_entries compiler/entries/*.mdk workers produced no result — a worker died/was killed; this run is INCOMPLETE, not green."
-  exit 1
-fi
-
+echo "PASS: medaka_cli.mdk closure is type-clean (0 error-severity diagnostics)."
 echo "typechecked $n_entries entries"
-
-if [ "$fail_count" -ne 0 ]; then
-  echo "FAIL: $fail_count of $n_entries compiler/entries/*.mdk failed to typecheck cleanly:"
-  printf '%s' "$entry_errors"
-  exit 1
-fi
 
 # ── shared comment-filtered-mention helper (#1237) ──────────────────────────
 # The producer/carrier ratchets below (and the two carrier-classification loops
@@ -1801,22 +1778,8 @@ fi
 # loudly rather than answer about someone else's source.  The failure branch
 # below discriminates that case, and a non-type failure generally, from the type
 # diagnostic this arm exists to surface.
-MEDAKA_BIN="${MEDAKA:-$ROOT/medaka}"
-if [ ! -x "$MEDAKA_BIN" ]; then
-  echo "SKIP: the elaborate arm needs the compiler binary: run \`make medaka\` first (missing $MEDAKA_BIN)"
-  exit 2
-fi
-if [ -z "${MEDAKA_EMITTER:-}" ] && [ ! -x "$ROOT/medaka_emitter" ]; then
-  echo "SKIP: the elaborate arm needs the native emitter: run \`make medaka\` first (missing $ROOT/medaka_emitter)"
-  exit 2
-fi
-
-elab_log="$RESULTS/elaborate.log"
-# [D-BUILD-PIPE]: `medaka build`'s exit code does NOT survive a pipe — redirect
-# to a file, read $? immediately, and read the file only afterwards.
-(cd "$ROOT" && MEDAKA_STRICT=1 MEDAKA_CLANG_OPT=-O0 \
-  "$MEDAKA_BIN" build "$ENTRY" -o "$RESULTS/medaka_cli.elabprobe") > "$elab_log" 2>&1
-elab_status=$?
+wait "$elab_pid"
+elab_status=$(cat "$RESULTS/elaborate.status" 2>/dev/null || echo 99)
 
 if [ "$elab_status" -ne 0 ]; then
   if grep -q 'may be stale; rebuild' "$elab_log"; then
