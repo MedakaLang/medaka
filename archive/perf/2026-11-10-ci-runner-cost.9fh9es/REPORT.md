@@ -54,9 +54,8 @@ oracle have different build/execution tradeoffs; the latter is the next trial.
 
 A DWARF perf sample of emitter self-emission identified typechecking, allocation,
 and LLVM physical-output scanning as costs. The recording lost 471 samples and
-is only directional evidence. No language or compiler-behavior change was made.
-The user requires approval before broad language fixes; work currently stays
-inside test infrastructure and CI. Subsequent instruction measurements use
+is only directional evidence. The user subsequently approved a bounded optimization of that LLVM audit
+scanner. No general language change is included. Subsequent instruction measurements use
 bounded Valgrind workloads.
 
 ## Shared-oracle optimization trial
@@ -158,6 +157,53 @@ build, cold bootstrap, and fixpoint gates retain that responsibility.
 A further six-fixture trial of compiler-produced runtime/prelude object reuse
 matched program outputs but did not reduce build CPU time, so no edge-corpus
 change was made from it.
+
+## LLVM audit scanner trial
+
+The scanner now reads compact `ByteBlock` storage, reuses punctuation strings,
+and checks prefixes without making substrings. One traversal attributes origins
+and collects coverage/reference defects, avoiding a rebuilt token list. Separate
+defect accumulators preserve the previous diagnostic order. Inventory still
+runs before reporting use defects, and receipt origins retain precedence.
+
+The sibling suite passes 30/30, including a new two-function diagnostic-origin
+and ordering regression. Both isolated benchmark arms were built by the same
+saved baseline emitter with production ThinLTO and `-O2`. The successful
+receipt workload allocates **40,242,400 → 19,101,808 bytes** and executes
+**158,748,529 → 94,410,052 instructions** (52.5% and 40.5% reductions).
+Both arms accept the input and return 300,037 bytes of stripped text.
+[scanner-isolated.json](scanner-isolated.json) records the measurements and
+[scanner-receipts-probe.mdk.txt](scanner-receipts-probe.mdk.txt) retains the probe.
+The probe imports the compiler through a local project dependency; allocation
+counts bracket `finishCheckedText`, while Callgrind counts the whole process.
+These are focused measurements, not whole-compiler or hosted CI savings.
+
+An earlier 12,000-line unregistered-IR workload exercised only the rejection
+path. Before traversal fusion, compact storage and string changes reduced its
+allocation 18.0% and instructions 7.8% with ThinLTO. Without LTO, compact storage
+alone increased instructions, so a nonproduction link would have misled this
+experiment. After two forced rebuilds, 89 module fixtures all produced identical exit
+status, emitted bytes, and stderr against the saved baseline emitter. Aggregate
+CPU for this single alternating-order sample was 18.770 s baseline versus
+17.031 s candidate (9.3% lower). Each invocation used one GC marker and a 2 GiB
+initial heap. [scanner-emitter-comparison.json](scanner-emitter-comparison.json)
+contains every result; [scanner-emitter-comparison.py](scanner-emitter-comparison.py)
+is the reproduction driver. The cold-seed self-compilation gate passed C3a and C3b byte-for-byte. It used
+213.21 CPU-s / 213.69 elapsed with one GC marker and a 2 GiB initial heap.
+Its candidate run overlapped a bounded sibling-test run, so this is a validation
+observation rather than a paired fixpoint speedup claim.
+
+The MCP lifecycle gate passed twice locally; its timed run used 78.55 s elapsed
+and 19.09 CPU-s. Its nine Python protocol tests include live-child rejection
+and terminated-child acceptance. Hosted validation remains necessary.
+
+## Rejected fixpoint optimization
+
+Applying clang `-O1` to the intermediate fixpoint executables passed both C3a
+and C3b, but cost 332.62 CPU-s / 333.34 elapsed versus default `-O0` at
+265.47 CPU-s / 266.01 elapsed. The four links grew from approximately 4–5 s
+each to 37–40 s each, outweighing faster emission. No fixpoint optimization
+flag was changed.
 
 ## Reproduction and outstanding work
 
