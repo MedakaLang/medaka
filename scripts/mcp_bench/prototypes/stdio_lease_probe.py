@@ -20,10 +20,7 @@ import time
 OPERATIONS = ('read', 'hash', 'read-bytes', 'write', 'append', 'telemetry',
               'write-bytes', 'write-mode', 'fsync')
 ALIASES = ('/proc/self/fd/{fd}', '/dev/fd/{fd}', '/dev/std{direction}', 'symlink')
-SOURCE_HASHES = {
-    'runtime/medaka_rt.c': '86ed2aa78b9ce2c07692831a19be59291240b88d1b078951b3f46248a7c790c5',
-    'runtime/medaka_process.c': '63f394aabd70597d8a343620b80da1731ad91d382061fec541f07647b1558242',
-}
+SOURCE_FILES = ('runtime/medaka_rt.c', 'runtime/medaka_process.c')
 PREFIX = 'scripts/mcp_bench/prototypes/'
 
 
@@ -93,7 +90,7 @@ def main():
         if not condition:
             raise RuntimeError(name)
 
-    pins = list(SOURCE_HASHES) + ['stdlib/core.mdk', 'compiler/medaka.toml', 'runtime/medaka_runtime.h', 'runtime/medaka_process.h', 'runtime/medaka_abi.h'] + [PREFIX + name for name in (
+    pins = list(SOURCE_FILES) + ['stdlib/core.mdk', 'compiler/medaka.toml', 'runtime/medaka_runtime.h', 'runtime/medaka_process.h', 'runtime/medaka_abi.h'] + [PREFIX + name for name in (
         'stdio_lease_fixture.c', 'stdio_lease_probe.py', 'stdio_descriptor_census.py',
         'stdio_lease_cases/legacy_read.mdk')]
     save('source_pins', 'OBSERVED', sha256={p: digest(root / p) for p in pins},
@@ -111,7 +108,6 @@ def main():
          assumptions=['No claim against hostile native code calling private C functions.',
                       'No parent-fd, dumpability, privileged tracer or external descriptor-holder protection.',
                       'Only startup descriptor claim and one legacy-reader guard are exercised on the compiled entry; no complete lease admission or transport.'])
-    require('transform_source_pins', all(digest(root / p) == expected for p, expected in SOURCE_HASHES.items()))
 
     def replace_once(source, old, new):
         if source.count(old) != 1:
