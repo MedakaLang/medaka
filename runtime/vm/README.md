@@ -13,7 +13,7 @@ This execution slice accepts closed, single-module programs with Int, Char, Bool
 Unit and UTF-8 String constants; tuples, lists and arrays; locals and patterns;
 Int arithmetic and scalar comparisons; String concatenation and lengths; array
 access and mutation; fixed-width integer conversions and U64 bit kernels; capturing
-closures and exact dynamic calls; exact calls, exact tail calls, returns and match traps.
+closures, recursive local bindings, references and exact dynamic calls; exact calls, exact tail calls, returns and match traps.
 Unsupported references, instructions, located sites and module
 initializers are rejected at load time, including unreachable code. This is not
 yet the implementation behind `medaka run`. User constructors, partial

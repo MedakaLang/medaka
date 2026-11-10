@@ -198,6 +198,13 @@ int vm_object_tests(void) {
     MDK_BC_ARRAY, 1, 0, 0, 0, MDK_BC_ARRAY_GET_UNSAFE, MDK_BC_RETURN
   };
   if (run_fault(make_object(bad_index, sizeof(bad_index), 0), limits, "array index out of bounds")) return 1;
+  const unsigned char empty_cell[] = {MDK_BC_CELL_NEW, MDK_BC_CELL_GET, MDK_BC_RETURN};
+  changed = make_object(empty_cell, sizeof(empty_cell), 0);
+  program = mdk_vm_load(changed.bytes, changed.size, &fault);
+  if (!program || !mdk_vm_run(program, 0, limits, &result, &fault) || result.value != 1) return 1;
+  mdk_vm_result_destroy(&result); mdk_vm_program_destroy(program);
+  const unsigned char bad_cell[] = {MDK_BC_CONST, 0, 0, 0, 0, MDK_BC_CELL_GET, MDK_BC_RETURN};
+  if (run_fault(make_object(bad_cell, sizeof(bad_cell), 0), limits, "invalid reference cell")) return 1;
   const unsigned char bad_dynamic[] = {
     MDK_BC_CONST, 0, 0, 0, 0, MDK_BC_CALL_DYNAMIC, 0, 0, 0, 0, MDK_BC_RETURN
   };

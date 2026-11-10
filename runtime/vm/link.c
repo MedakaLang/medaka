@@ -228,6 +228,8 @@ int mdk_vm_opcode_supported(unsigned op) {
     case MDK_BC_U64_MUL_HIGH:
     case MDK_BC_I64_FROM_BITS:
     case MDK_BC_I64_TO_BITS:
+    case MDK_BC_CELL_NEW: case MDK_BC_CELL_GET: case MDK_BC_CELL_SET:
+    case MDK_BC_REF: case MDK_BC_SET_REF:
     case MDK_BC_CLOSURE: case MDK_BC_LOAD_CAPTURE:
     case MDK_BC_CALL_DYNAMIC: case MDK_BC_TAIL_DYNAMIC:
     case MDK_BC_CONST: case MDK_BC_LOAD_SLOT: case MDK_BC_STORE_SLOT:

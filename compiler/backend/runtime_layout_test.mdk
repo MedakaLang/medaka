@@ -2,10 +2,16 @@ import backend.runtime_layout.{
   wordBytes, closureVectorSlot, applyBufferArity, reservedCellTag,
   closureCodeSlot, closureCaptureStart, renderAbiHeader
 }
-import test.{expectAll, expectEqual, expectOkThen}
+import types.private_mangle.{hashName}
+import string.{contains}
+import test.{expectAll, expectEqual, expectOkThen, expectTrue}
 import test_process.{medakaRoot}
 
 test "native ABI facts and generated header agree" = expectAll [
+  expectTrue
+    (contains
+      ("#define MDK_REF_TAG " ++ display (hashName "$ref") ++ "LL")
+      (renderAbiHeader ())),
   expectEqual 1 closureCodeSlot,
   expectEqual 3 closureCaptureStart,
   expectEqual 8 wordBytes,

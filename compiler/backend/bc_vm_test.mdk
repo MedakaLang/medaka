@@ -405,3 +405,56 @@ test "VM capturing closures and dynamic tail calls at O0" =
 
 test "VM capturing closures and dynamic tail calls at O2" =
   withScratchDir (closureSuite "-O2")
+
+checkGcBoundedSource : String ->
+  String ->
+  Int ->
+  Int ->
+  <Exec, IO, FileRead, FileWrite> Expectation
+checkGcBoundedSource dir source expected bound =
+  match (runSourceWith
+    ["MDK_GC_STRESS=1", "GC_ALL_INTERIOR_POINTERS=1"]
+    dir
+    source)
+    Ok (0, out, "") => match words out
+      [value, peak, _] => match toInt peak
+        Some frames => expectAll [
+          expectEqual (display expected) value,
+          expectTrue (frames > 0 && frames <= bound),
+        ]
+        None => fail "invalid peak frame count: \{peak}"
+      _ => fail "unexpected VM output: \{out}"
+    Ok (code, out, err) => fail "VM execution failed (\{code}): \{out}\{err}"
+    Err e => fail e
+
+referenceSuite : String -> String -> <Exec, IO, FileRead, FileWrite> Expectation
+referenceSuite opt dir = match buildProbe dir opt
+  Err e => fail e
+  Ok () => expectAll [
+    checkGcBoundedSource
+      dir
+      "main : Int\nmain =\n  let r = Ref 41\n  let _ = setRef r 42\n  !r\n"
+      42
+      4,
+    checkGcBoundedSource
+      dir
+      "main = let rec f = x => if x then f False else (42 : Int) in f True\n"
+      42
+      4,
+    checkGcBoundedSource
+      dir
+      "drive : Int -> Int\ndrive n = beginWork n where\n  beginWork x = if even x then (42 : Int) else 0\n  even x = if x == n - n then True else odd (x - 1)\n  odd x = if x == n - n then False else even (x - 1)\nmain = drive 1000000\n"
+      42
+      4,
+    checkGcBoundedSource
+      dir
+      "main : Int\nmain =\n  let r = Ref ([40] : List Int)\n  let read = (x : Int) => match !r\n    y :: _ => x + y\n    [] => x\n  let _ = setRef r [41]\n  read 1\n"
+      42
+      4,
+  ]
+
+test "VM reference cells and recursive local closures at O0" =
+  withScratchDir (referenceSuite "-O0")
+
+test "VM reference cells and recursive local closures at O2" =
+  withScratchDir (referenceSuite "-O2")

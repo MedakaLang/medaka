@@ -85,6 +85,9 @@ static int execute(const mdk_vm_program *program, uint32_t entry, mdk_vm_word cl
 
   static void *const dispatch[MDK_BC_OPCODE_COUNT] = {
     [MDK_BC_CONST] = &&constant,
+    [MDK_BC_CELL_NEW] = &&new_cell, [MDK_BC_REF] = &&new_cell,
+    [MDK_BC_CELL_GET] = &&get_cell,
+    [MDK_BC_CELL_SET] = &&set_cell, [MDK_BC_SET_REF] = &&set_cell,
     [MDK_BC_CLOSURE] = &&make_closure, [MDK_BC_LOAD_CAPTURE] = &&load_capture,
     [MDK_BC_CALL_DYNAMIC] = &&dynamic_call, [MDK_BC_TAIL_DYNAMIC] = &&dynamic_call,
     [MDK_BC_U8_TRUNCATE] = &&integer,
@@ -174,6 +177,32 @@ next:
 
 constant:
   value = program->constants[args[0]];
+  goto push;
+new_cell:
+  {
+    mdk_vm_word initial = opcode == MDK_BC_CELL_NEW ? 1 : stack.words[stack.word_count - 1];
+    value = mdk_vm_make_cell(MDK_REF_TAG, 1, &initial);
+    if (!value) { reason = "reference allocation failed"; goto failed; }
+    if (opcode == MDK_BC_REF) (void)pop(&stack);
+  }
+  goto push;
+get_cell:
+  {
+    mdk_vm_word *cell = mdk_vm_cell(pop(&stack), 2);
+    if (!cell || cell[0] != MDK_REF_TAG) { reason = "invalid reference cell"; goto failed; }
+    value = cell[1];
+  }
+  goto push;
+set_cell:
+  {
+    size_t base = stack.word_count - 2;
+    mdk_vm_word *cell = mdk_vm_cell(stack.words[base], 2);
+    if (!cell || cell[0] != MDK_REF_TAG) { reason = "invalid reference cell"; goto failed; }
+    cell[1] = stack.words[base + 1];
+    if (!mdk_vm_stack_resize(&stack, base)) goto failed;
+    if (opcode == MDK_BC_CELL_SET) goto next;
+    value = 1;
+  }
   goto push;
 make_closure:
   {
