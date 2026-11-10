@@ -69,8 +69,17 @@ def git(*args: str) -> str:
     return r.stdout
 
 
+def ref_exists(ref: str) -> bool:
+    r = subprocess.run(["git", "-C", str(ROOT), "rev-parse", "--verify", "--quiet", ref + "^{commit}"],
+                       capture_output=True)
+    return r.returncode == 0
+
+
 def resolve_rev(rev: str | None) -> tuple[str, str, str]:
-    """(base sha, head sha, the range as given). A bare commit means that commit alone."""
+    """(base sha, head sha, the range as given). A bare commit means that commit alone.
+    A range holding a merge commit has main's history in it (a main-merge), so its base
+    becomes merge-base(origin/main, head): the tree diff then holds only the sprint's own
+    changes. Without origin/main the range is diffed as given, and a note says so."""
     if rev is None:
         base = git("merge-base", "origin/main", "HEAD").strip()
         rev = f"{base[:12]}..HEAD"
@@ -79,6 +88,14 @@ def resolve_rev(rev: str | None) -> tuple[str, str, str]:
     a, b = rev.split("..", 1) if ".." in rev else (rev + "^", rev)
     sa = git("rev-parse", "--verify", (a or "HEAD") + "^{commit}").strip()
     sb = git("rev-parse", "--verify", (b or "HEAD") + "^{commit}").strip()
+    if git("rev-list", "--merges", f"{sa}..{sb}").strip():
+        if ref_exists("origin/main"):
+            sa = git("merge-base", "origin/main", sb).strip()
+            print(f"review: {rev} holds a merge; diffing from merge-base with origin/main {sa[:9]}",
+                  file=sys.stderr)
+        else:
+            print(f"review: {rev} holds a merge but origin/main is unavailable; diffing the range as given",
+                  file=sys.stderr)
     return sa, sb, rev
 
 

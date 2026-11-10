@@ -4,6 +4,8 @@ Run: python3 -I scripts/review_bench/review_test.py
 Each case builds a small synthetic git repo (a base commit and a head commit), points
 review.py and evidence.py at it, and asks which declarations survive into units.
 """
+import contextlib
+import io
 import subprocess
 import sys
 import tempfile
@@ -137,6 +139,65 @@ class PreexistingTest(RepoCase):
     def test_deleted_file_counts(self):
         pre = self.base_text({"a.mdk": self.OLD}, {"b.mdk": self.NEW})
         self.assertTrue(pre({}, "comment.provenance", self.COMMENT))
+
+
+class MergeRangeTest(unittest.TestCase):
+    """resolve_rev: a range holding a merge from main diffs from merge-base(origin/main, head),
+    so the changes main brought in are not reviewed as the sprint's."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        sh(self.root, "init", "-q")
+        sh(self.root, "symbolic-ref", "HEAD", "refs/heads/main")
+        sh(self.root, "config", "user.email", "t@example.com")
+        sh(self.root, "config", "user.name", "t")
+        saved = RV.ROOT
+        RV.ROOT = self.root
+        self.addCleanup(setattr, RV, "ROOT", saved)
+
+    def commit(self, files: dict) -> str:
+        for name, text in files.items():
+            (self.root / name).write_text(text)
+        sh(self.root, "add", "-A")
+        sh(self.root, "commit", "-q", "--allow-empty", "-m", "c")
+        return sh(self.root, "rev-parse", "HEAD")
+
+    def build(self) -> dict:
+        # main: F, main1, main2. sprint: F, s1, then merges of main1 and main2 (head).
+        fork = self.commit({"a.mdk": "keep x = x\n"})
+        main1 = self.commit({"main1.mdk": "one x = x\n"})
+        sh(self.root, "checkout", "-q", "-b", "sprint", fork)
+        s1 = self.commit({"s.mdk": "two x = x\n"})
+        sh(self.root, "merge", "-q", "--no-edit", main1)
+        sh(self.root, "checkout", "-q", "main")
+        main2 = self.commit({"main2.mdk": "three x = x\n"})
+        sh(self.root, "update-ref", "refs/remotes/origin/main", main2)
+        sh(self.root, "checkout", "-q", "sprint")
+        sh(self.root, "merge", "-q", "--no-edit", main2)
+        return {"fork": fork, "s1": s1, "head": sh(self.root, "rev-parse", "HEAD"), "main2": main2}
+
+    def test_range_with_main_merge_diffs_from_merge_base(self):
+        c = self.build()
+        sa, sb, _ = RV.resolve_rev(f"{c['fork']}..{c['head']}")
+        self.assertEqual(c["main2"], sa)
+        self.assertEqual(["s.mdk"], RV.changed_files(sa, sb)[0])
+
+    def test_range_without_merge_is_unchanged(self):
+        c = self.build()
+        sa, sb, _ = RV.resolve_rev(f"{c['fork']}..{c['s1']}")
+        self.assertEqual(c["fork"], sa)
+        self.assertEqual(["s.mdk"], RV.changed_files(sa, sb)[0])
+
+    def test_no_origin_main_keeps_range_and_says_so(self):
+        c = self.build()
+        sh(self.root, "update-ref", "-d", "refs/remotes/origin/main")
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            sa, _, _ = RV.resolve_rev(f"{c['fork']}..{c['head']}")
+        self.assertEqual(c["fork"], sa)
+        self.assertIn("origin/main is unavailable", err.getvalue())
 
 
 if __name__ == "__main__":
