@@ -113,7 +113,10 @@ runs:
     - name: Wide native calls preserve live values at both optimization levels
       shell: bash
       run: |
-        MEDAKA_TEST_CLANG_OPT=-O0 ./medaka test --native --filter 'native tailcc wide' compiler/backend/llvm_emit_tail_call_test.mdk
+        if ! MEDAKA_TEST_CLANG_OPT=-O0 ./medaka test --native --filter 'native tailcc wide' compiler/backend/llvm_emit_tail_call_test.mdk; then
+          MEDAKA_TEST_CLANG_OPT=-O0 lldb --batch -o run -o 'thread backtrace all' -- ./medaka test --native --filter 'native tailcc wide' compiler/backend/llvm_emit_tail_call_test.mdk || true
+          exit 1
+        fi
         MEDAKA_TEST_CLANG_OPT=-O2 ./medaka test --native --filter 'native tailcc wide' compiler/backend/llvm_emit_tail_call_test.mdk
 
     - name: Relocatable dist smoke
