@@ -20,7 +20,8 @@ requiredNames : List String
 requiredNames = [
   "medaka", "medaka_emitter", "stdlib", "stdlib/core.mdki",
   "runtime/medaka_rt.c", "runtime/medaka_abi.h", "runtime/medaka_runtime.h",
-  "runtime/medaka_process.c", "runtime/medaka_process.h", "LICENSE",
+  "runtime/medaka_process.c", "runtime/medaka_process.h", "runtime/vm/enter.c",
+  "runtime/vm/externs_table.h", "runtime/vm/opcodes.h", "LICENSE",
   "LICENSE-bdwgc", "README.md"
 ]
 

@@ -319,6 +319,7 @@ inlang-backend-bytecode-isa-test:
 	./medaka test compiler/backend/bc_vm_test.mdk
 
 inlang-backend-bytecode-frames-test:
+	./medaka test compiler/backend/dispatch_reach_test.mdk
 	./medaka test compiler/backend/bc_frames_test.mdk
 
 inlang-backend-hash-digest-test:
@@ -498,6 +499,8 @@ inlang-tools-native-probe-tco-test-o2: | inlang-tools-native-probe-tco-test
 
 inlang-driver-build-cmd-test:
 	./medaka test compiler/driver/build_cmd_test.mdk
+	./medaka test compiler/driver/build_vm_runtime_test.mdk
+	./medaka test compiler/driver/vm_probe_test.mdk
 
 inlang-tools-test-cmd-test:
 	./medaka test compiler/tools/test_cmd_test.mdk

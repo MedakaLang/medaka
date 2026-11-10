@@ -1,0 +1,129 @@
+import driver.vm_probe.{compileVmInt, runObject}
+import frontend.ast.{Decl}
+import frontend.parser.{parse}
+import frontend.desugar.{desugar}
+import test_process.{underRoot}
+import test.{Expectation, expectEqual, expectAll, expectTrue, fail}
+import string.{contains}
+
+withPrelude : (List Decl -> List Decl -> <IO> Expectation) -> <IO> Expectation
+withPrelude check = match (
+  readFile (underRoot "stdlib/runtime.mdk"),
+  readFile (underRoot "stdlib/core.mdk"),
+)
+  (Ok runtime, Ok core) => check (parse runtime) (desugar (parse core))
+  _ => fail "could not read the real prelude"
+
+execute : List Decl ->
+  List Decl ->
+  List (String, String) ->
+  <IO> Result String Int
+execute runtime core sources = do
+  object <- compileVmInt
+    runtime
+    core
+    (map ((owner, source) => (owner, desugar (parse source))) sources)
+  runObject object
+
+test "VM probe executes typed arithmetic and recursion with the real prelude" = withPrelude
+  (runtime core => expectAll [
+    expectEqual (Ok 42) (execute runtime core [("sample", "main = 6 * 7")]),
+    expectEqual
+      (Ok 1000)
+      (execute runtime core [
+        (
+          "sample",
+          "count n = if n == 0 then 0 else 1 + count (n - 1)\nmain = count 1000",
+        ),
+      ]),
+  ])
+
+test "VM probe refuses non-Int entries before interpreting their tagged bits" = withPrelude
+  (runtime core => expectAll [
+    expectEqual
+      (Err "VM probe requires main : Int")
+      (execute runtime core [("sample", "main = True")]),
+    expectEqual
+      (Err "VM probe requires main : Int")
+      (execute runtime core [("sample", "main = ()")]),
+    expectTrue (match execute runtime core [("sample", "main = missingName")]
+      Err reason => contains "missingName" reason
+      Ok _ => False),
+  ])
+
+test "VM reachability preserves unused slots, defaults and superclass dictionaries" = withPrelude
+  (runtime core =>
+    let methods =
+      "interface Flip a where\n  flip : a -> a\n  twice : a -> a\n  twice x = flip (flip x)\nimpl Flip Bool where\n  flip x = if x then False else True\n"
+    let inherited =
+      "interface Base a where\n  base : a -> a\nimpl Base Bool where\n  base x = if x then False else True\ninterface Derived a requires Base a where\n  derived : a -> a\n  derived x = base x\nimpl Derived Bool where\nuse : Derived a => a -> a\nuse x = base x\nmain = if use True then 0 else 42\n"
+    expectAll [
+      expectEqual
+        (Ok 42)
+        (execute runtime core [
+          ("sample", methods ++ "main = if flip True then 0 else 42\n"),
+        ]),
+      expectEqual
+        (Ok 42)
+        (execute runtime core [
+          ("sample", methods ++ "main = if twice True then 42 else 0\n"),
+        ]),
+      expectEqual (Ok 42) (execute runtime core [("sample", inherited)]),
+    ])
+
+test "VM closed programs retain module identities, global order and non-entry main laziness" = withPrelude
+  (runtime core =>
+    let left =
+      """
+    public export data Box = Empty | Box Int
+    export make = Box 20
+    export value x = match x
+      Empty => 0
+      Box n => n
+    main = panic "an imported main must never initialize"
+    """
+    let right =
+      """
+    import left as L
+    public export data Box = Empty | Box Int
+    export make = Box (L.value L.make + 1)
+    export value x = match x
+      Empty => 0
+      Box n => n + 1
+    """
+    let entry =
+      """
+    import left as L
+    import right as R
+    main = L.value L.make + R.value R.make
+    """
+    expectEqual
+      (Ok 42)
+      (execute runtime core [
+        ("left", left),
+        ("right", right),
+        ("sample", entry),
+      ]))
+
+test "VM real-prelude programs reverse a million values and recurse a million frames" = withPrelude
+  (runtime core => match readFile (underRoot "stdlib/list.mdk")
+    Err reason => fail reason
+    Ok lists => expectAll [
+      expectEqual
+        (Ok 1000000)
+        (execute runtime core [
+          ("list", lists),
+          (
+            "sample",
+            "import list.{reverse}\nbuild n acc = if n == 0 then acc else build (n - 1) (n :: acc)\nmain = match reverse (build 1000000 [])\n  x :: _ => x\n  [] => 0\n",
+          ),
+        ]),
+      expectEqual
+        (Ok 1000000)
+        (execute runtime core [
+          (
+            "sample",
+            "count n = if n == 0 then 0 else 1 + count (n - 1)\nmain = count 1000000\n",
+          ),
+        ]),
+    ])

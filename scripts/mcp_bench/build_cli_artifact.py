@@ -52,6 +52,8 @@ def build(repo, destination):
     (artifact / 'runtime').mkdir()
     for name in ('medaka_rt.c', 'medaka_abi.h', 'medaka_runtime.h', 'medaka_process.h', 'medaka_process.c'):
         shutil.copy2(tree / 'runtime' / name, artifact / 'runtime' / name)
+    shutil.copytree(tree / 'runtime' / 'vm', artifact / 'runtime' / 'vm',
+                    ignore=shutil.ignore_patterns('*.md', '*.o', '*.a'))
     manifest = {'base': base, 'source_delta': delta,
                 'source_patch_sha256': digest(destination / 'source.patch'),
                 'compiler_source_sha256': digest(source), 'files': fingerprint(artifact),

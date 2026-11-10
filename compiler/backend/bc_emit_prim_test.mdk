@@ -1,6 +1,8 @@
-import backend.bc_emit_prim.{binaryPrimitive, unaryPrimitive}
-import backend.bc_emit_state.{EmitFault(..)}
-import frontend.ast.{Lit(..), Addr(..)}
+import backend.bc_emit_prim.{
+  binaryPrimitive, unaryPrimitive, binaryFramed, unaryFramed
+}
+import backend.bc_emit_state.{EmitFault(..), newState}
+import frontend.ast.{Lit(..), Addr(..), BinderId(..)}
 import ir.core_ir.{CExpr(..)}
 import test.{expectAll, expectEqual, expectErrContains}
 
@@ -89,4 +91,50 @@ test "explicit tags reject incompatible literal boxes without rejecting fixed In
       "conflicts with literal representation"
       (binaryPrimitive "+" "I64" (CLit (LU64 0 2)) (CLit (LU64 0 3))),
     expectEqual (Ok (37, 6, False)) (binaryPrimitive "+" "I32" int int),
+  ]
+
+import backend.bc_frames.{FramedNode(..), FrameRead(..), FrameAccess(..)}
+import types.runtime_types.{RuntimeType(..), BinderRow(..), addBinderRow}
+
+variable : Int -> FrameAccess -> FramedNode
+variable ordinal access = FramedNode {
+  source = CVar "x" AGlobal,
+  reads = [FrameRead "x" access False (Some ("sample", ordinal))],
+  bindings = [],
+  children = [],
+  functions = [],
+}
+
+test "framed scalar evidence follows binder identity through locals and captures" =
+  let state = newState ()
+  let row ordinal kind =
+    BinderRow (BinderId "sample" ordinal) "x" kind None False
+  state.binderTypes :=
+    fold
+      (table fact => addBinderRow fact table)
+      empty
+      [
+        row 1 RTFloat,
+        row 2 RTInt,
+        row 3 RTU16,
+        row 4 RTValue,
+      ]
+  let f = variable 1 (CaptureSlot 0)
+  let i = variable 2 (LocalSlot 0)
+  let u = variable 3 (LocalSlot 1)
+  let generic = variable 4 (LocalSlot 2)
+  expectAll [
+    expectEqual (Ok (37, 1, False)) (binaryFramed state "+" "" f f),
+    expectEqual (Ok (38, 0, True)) (binaryFramed state "+" "" i i),
+    expectEqual (Ok (37, 3, False)) (binaryFramed state "+" "" u u),
+    expectEqual (Ok (53, [1])) (unaryFramed state "-" f),
+    expectErrContains
+      "no scalar representation evidence"
+      (binaryFramed state "+" "" generic generic),
+    expectErrContains
+      "no scalar representation evidence"
+      (binaryFramed state "+" "" i f),
+    expectErrContains
+      "conflicts with binder representation"
+      (binaryFramed state "+" "Int" f f),
   ]

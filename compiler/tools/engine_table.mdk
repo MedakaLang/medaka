@@ -56,6 +56,11 @@ stdoutReason =
 -- reason.  An effectful extern in no table and not here is drift.
 refusedOnRun : List (String, String)
 refusedOnRun = [
+  (
+    "vmLoadObject",
+    "internal native VM entry; the evaluator has no program handle",
+  ),
+  ("vmRunInt", "internal native VM entry; the evaluator has no program handle"),
   ("processTryReadRaw", execReason),
   ("processTryWriteRaw", execReason),
   ("processStreamFdRaw", execReason),

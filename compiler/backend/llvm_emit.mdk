@@ -3060,6 +3060,25 @@ emitPerfExtern e env "allocBytes" args = match emitArgs e env args
   _ => panic "llvm: allocBytes takes one (Unit) argument"
 emitPerfExtern e _ name _ = gapE e ("unsupported perf extern " ++ name)
 
+emitVmExtern : Emit ->
+  OrdMap (String, LTy) ->
+  String ->
+  List CExpr ->
+  (String, LTy)
+emitVmExtern e env "vmLoadObject" args = match emitArgs e env args
+  [bytes] =>
+    let result = freshReg e
+    emit e (rtLine e result "i64" "mdk_vm_load_object" (i64Ops [bytes]))
+    (result, LTCon)
+  _ => gapE e "vmLoadObject takes one argument"
+emitVmExtern e env "vmRunInt" args = match emitArgs e env args
+  [program, entry] =>
+    let result = freshReg e
+    emit e (rtLine e result "i64" "mdk_vm_run_int" (i64Ops [program, entry]))
+    (result, LTCon)
+  _ => gapE e "vmRunInt takes two arguments"
+emitVmExtern e _ name _ = gapE e ("unsupported VM extern " ++ name)
+
 -- Hashable per-type hashers.
 -- Each unpacks the native arg the C helper wants (untagged int / codepoint /
 -- unboxed double / String cell pointer) and tags the RAW Int result.  hashBool
@@ -4039,6 +4058,7 @@ externEmitter LlvmFixedWidth = Some emitFixedWidthExtern
 externEmitter LlvmU64 = Some emitU64Extern
 externEmitter LlvmDebugLit = Some emitDebugLitExtern
 externEmitter LlvmPerf = Some emitPerfExtern
+externEmitter LlvmVm = Some emitVmExtern
 externEmitter LlvmArrayMakeWith =
   Some (e env _ args => emitArrayMakeWith e env args)
 externEmitter LlvmRefCell = None

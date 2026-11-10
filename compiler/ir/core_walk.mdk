@@ -10,7 +10,7 @@
 -- refers to arms by index, and the walk keeps every arm in place, so the tree
 -- stays valid.
 
-import frontend.ast.{Pat(..), RecPatField(..), patBindings}
+import frontend.ast.{Pat(..), RecPatField(..), BinderId, patBindings}
 import support.ordmap.{OrdMap, omEmpty, omFromNames, omHasKey}
 import ir.core_ir.{
   CArm(..),
@@ -75,6 +75,24 @@ foldExpr f acc e = fold (foldExpr f) (f acc e) (children e)
 export
 patBinders : Pat -> List String
 patBinders p = patBindings p
+
+-- Binder identities follow the same order and first-alternative rule as names.
+export
+patBinderIds : Pat -> List (String, BinderId)
+patBinderIds (PVar x _ id) = [(x, id)]
+patBinderIds (PAs x _ id p) = (x, id) :: patBinderIds p
+patBinderIds (PCon _ ps) = flatMap patBinderIds ps
+patBinderIds (PCons h t) = patBinderIds h ++ patBinderIds t
+patBinderIds (PTuple ps) = flatMap patBinderIds ps
+patBinderIds (PList ps) = flatMap patBinderIds ps
+patBinderIds (PRec _ fields _) = flatMap fieldBinderIds fields
+patBinderIds (POr (p :: _)) = patBinderIds p
+patBinderIds (PAnn p _) = patBinderIds p
+patBinderIds (PWild | PLit _ | PRng _ _ _ | POr []) = []
+
+fieldBinderIds : RecPatField -> List (String, BinderId)
+fieldBinderIds (RecPatField name _ id None) = [(name, id)]
+fieldBinderIds (RecPatField _ _ _ (Some pat)) = patBinderIds pat
 
 -- Every name a guard binds: a pattern guard's pattern binders, none for a test.
 export

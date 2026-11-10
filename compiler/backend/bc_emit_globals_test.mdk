@@ -1,4 +1,4 @@
-import backend.bc_emit_globals.{initializerNames, reserveGlobalValues}
+import backend.bc_emit_globals.{initNames, reserveGlobalValues}
 import backend.bc_emit_state.{newState}
 import backend.global_plan.{GlobalInitPlan(..), ModuleInit(..)}
 import backend.bc_object.{Reference(..)}
@@ -12,7 +12,8 @@ test "initializer names preserve planned order across local rows" =
   state.globalValues := M.fromList [("a", 0), ("b", 1)]
   expectEqual
     (Ok ["b", "a"])
-    (initializerNames
+    (initNames
+      False
       state
       "sample"
       (GlobalInitPlan [ModuleInit "sample" ["b"], ModuleInit "sample" ["a"]]))
@@ -23,25 +24,29 @@ test "initializer plans reject omitted duplicate unknown and foreign values" =
   expectAll [
     expectErrContains
       "omits"
-      (initializerNames
+      (initNames
+        False
         state
         "sample"
         (GlobalInitPlan [ModuleInit "sample" ["a"]])),
     expectErrContains
       "duplicate or unknown"
-      (initializerNames
+      (initNames
+        False
         state
         "sample"
         (GlobalInitPlan [ModuleInit "sample" ["a", "a"]])),
     expectErrContains
       "duplicate or unknown"
-      (initializerNames
+      (initNames
+        False
         state
         "sample"
         (GlobalInitPlan [ModuleInit "sample" ["a", "c"]])),
     expectErrContains
       "another module"
-      (initializerNames
+      (initNames
+        False
         state
         "sample"
         (GlobalInitPlan [ModuleInit "foreign" ["a", "b"]])),
@@ -71,7 +76,8 @@ test "module-qualified main identities do not reserve global cells" =
     expectEqual (M.fromList [("value", 0)]) !state.globalValues,
     expectEqual
       (Ok ["value"])
-      (initializerNames
+      (initNames
+        False
         state
         "sample"
         (GlobalInitPlan [ModuleInit "sample" ["value"]])),

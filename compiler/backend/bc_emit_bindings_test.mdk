@@ -31,8 +31,8 @@ node =
     (CLit LUnit)
     []
     [
-      (GroupSite 0, [SlotBinding "value" 0 0 True]),
-      (GroupSite 1, [SlotBinding "function" 0 1 True]),
+      (GroupSite 0, [SlotBinding "value" 0 0 True None]),
+      (GroupSite 1, [SlotBinding "function" 0 1 True None]),
     ]
     [(GroupInitializer 0, value)]
     [(1, frame)]
@@ -67,7 +67,12 @@ test "recursive bindings reject ordinary slots and non-variable patterns" =
   expectAll [
     expectErrContains
       "no shared cell"
-      (emitRecursiveValue emitValue output p [SlotBinding "x" 0 0 False] value),
+      (emitRecursiveValue
+        emitValue
+        output
+        p
+        [SlotBinding "x" 0 0 False None]
+        value),
     expectErrContains
       "one variable"
       (emitRecursiveValue emitValue output PWild [] value),
@@ -94,8 +99,8 @@ test "group metadata cannot omit or misname a member" =
         output
         { node |
           bindings = [
-            (GroupSite 0, [SlotBinding "wrong" 0 0 True]),
-            (GroupSite 1, [SlotBinding "function" 0 1 True]),
+            (GroupSite 0, [SlotBinding "wrong" 0 0 True None]),
+            (GroupSite 1, [SlotBinding "function" 0 1 True None]),
           ],
         }
         binds),
