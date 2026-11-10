@@ -1,0 +1,575 @@
+diff --git a/compiler/types/tc_decls.mdk b/compiler/types/tc_decls.mdk
+index d62fab0b9..6ae6af2ff 100644
+--- a/compiler/types/tc_decls.mdk
++++ b/compiler/types/tc_decls.mdk
+@@ -69,6 +69,7 @@ import types.tc_state.{
+   mctxAtIfSome,
+ }
+ import types.tc_env.{
++  tabNameLookup,
+   tabNameIndexOnto,
+   addCtor,
+   aliasUniverseAt,
+@@ -1071,7 +1072,7 @@ headAnnotTy mctx ty = match tyAppSpine ty
+   -- OCCURRENCE MINT (#1110): same source as `fromAstTypeE`'s — the identity of
+   -- the annotation head being rebuilt at its declared arity.
+   (TyCon { tyConName = n, tyConOrigin = o }, _) =>
+-    match lookupTab (tyTabKey o n) mctx.mcCells.dataParamKindsRef.value
++    match tabNameLookup mctx.mcCells.dataParamNameIndexRef.value (tyTabKey o n)
+       Some kinds => applyParams (tconFrom o n) (freshVars mctx (listLen kinds))
+       None => fst (freshTblWith asWritten mctx ty)
+   _ => fst (freshTblWith asWritten mctx ty)
+@@ -1253,7 +1254,7 @@ rowArgAtomsApp : ModuleCtx ->
+   List Ty ->
+   Option (List (String, List Atom))
+ rowArgAtomsApp mctx scope o n args =
+-  match lookupTab (tyTabKey o n) mctx.mcCells.dataParamKindsRef.value
++  match tabNameLookup mctx.mcCells.dataParamNameIndexRef.value (tyTabKey o n)
+     Some kinds if listLen kinds == listLen args =>
+       Some
+         (krowArgVarAtoms
+diff --git a/compiler/types/tc_decls_types.mdk b/compiler/types/tc_decls_types.mdk
+index 5fec72d46..46971d5bc 100644
+--- a/compiler/types/tc_decls_types.mdk
++++ b/compiler/types/tc_decls_types.mdk
+@@ -80,6 +80,7 @@ import types.tc_diag_text.{
+ import types.tc_state.{emptySigVars, mctxAtIfSome, wAll}
+ import types.publish.{TcDiag(..)}
+ import types.tc_env.{
++  tabNameLookup,
+   KindReads(..),
+   ceParamKindsAt,
+   kindEq,
+@@ -814,7 +815,9 @@ tyVarTypeOcc mctx p x0 = go x0
+     go (TyConstrained _ t) = go t
+     go (TyApp a b) = match tyAppSpine (TyApp a b)
+       (TyCon { tyConName = n, tyConOrigin = o }, args) =>
+-        match lookupTab (tyTabKey o n) mctx.mcCells.dataParamKindsRef.value
++        match (tabNameLookup
++          mctx.mcCells.dataParamNameIndexRef.value
++          (tyTabKey o n))
+           Some kinds if listLen kinds == listLen args =>
+             tyVarTypeOccSlots mctx p kinds args
+           _ => anyList (tyVarTypeOcc mctx p) args
+@@ -1664,7 +1667,7 @@ fromAstTypeApp mctx etbl tvs o n args =
+         TAliasArity
+         (aliasArityMsg n (listLen params) (listLen args))
+       appFallback mctx etbl tvs o n args
+-    _ => match lookupTab key mctx.mcCells.dataParamKindsRef.value
++    _ => match tabNameLookup mctx.mcCells.dataParamNameIndexRef.value key
+       Some kinds if listLen kinds == listLen args =>
+         foldAppKinds mctx etbl tvs (tconFrom o n) kinds args
+       _ => appFallback mctx etbl tvs o n args
+@@ -1683,7 +1686,7 @@ aliasArgScope mctx etbl tvs key params args =
+   let kinds =
+     optionOrElse
+       (_ => map (_ => KType) params)
+-      (lookupTab key mctx.mcCells.dataParamKindsRef.value)
++      (tabNameLookup mctx.mcCells.dataParamNameIndexRef.value key)
+   let bound = aliasArgBindings mctx etbl tvs params kinds args
+   (sigVarsUnion (fst bound) etbl, snd bound ++ tvs)
+ 
+@@ -2103,7 +2106,7 @@ rowArgNamesApp : ModuleCtx ->
+   List Ty ->
+   Option (List String)
+ rowArgNamesApp mctx scope o n args =
+-  match lookupTab (tyTabKey o n) mctx.mcCells.dataParamKindsRef.value
++  match tabNameLookup mctx.mcCells.dataParamNameIndexRef.value (tyTabKey o n)
+     Some kinds if listLen kinds == listLen args =>
+       Some
+         (krowArgVarNames kinds args ++ flatMap (rowArgNamesIn mctx scope) args)
+diff --git a/compiler/types/tc_effects.mdk b/compiler/types/tc_effects.mdk
+index 318071aae..319008ac1 100644
+--- a/compiler/types/tc_effects.mdk
++++ b/compiler/types/tc_effects.mdk
+@@ -65,6 +65,7 @@ import types.tc_diag_text.{
+ }
+ import types.tc_state.{mctxAt, wSnapshot}
+ import types.tc_env.{
++  tabNameLookup,
+   declGradedScope,
+   effTailNames,
+   funClausePair,
+@@ -135,7 +136,6 @@ import frontend.ast.{
+   Ty(..),
+   TyConOrigin(..),
+   firstTyLoc,
+-  lookupTab,
+   orElseLoc,
+   Lit(..),
+ }
+@@ -726,7 +726,7 @@ krowSlotOccs : ModuleCtx ->
+   List Ty ->
+   List (String, List Atom)
+ krowSlotOccs mctx scope perf o n args =
+-  match lookupTab (tyTabKey o n) mctx.mcCells.dataParamKindsRef.value
++  match tabNameLookup mctx.mcCells.dataParamNameIndexRef.value (tyTabKey o n)
+     Some kinds if listLen kinds == listLen args =>
+       (if perf then
+           krowArgVarAtoms
+diff --git a/compiler/types/tc_elab.mdk b/compiler/types/tc_elab.mdk
+index a9e400d85..c0b761f2f 100644
+--- a/compiler/types/tc_elab.mdk
++++ b/compiler/types/tc_elab.mdk
+@@ -148,7 +148,9 @@ import support.ordmap.{
+   omFromNames,
+   omHasKey,
+   omInsert,
++  omKeys,
+   omLookup,
++  omSize,
+   OrdMap,
+ }
+ import types.evidence.{ScopeId(..)}
+@@ -1767,6 +1769,121 @@ dictPassModulesIfEnabled mctx dictNames corePassed core2 modules2 =
+   r.evTable := servedEntriesFrom idx r.evBase r.evTable.value
+   (core2', modules2')
+ 
++data ScopeSlotPlan =
++  | ScopeSlotEmpty
++  | ScopeSlotFallback
++  | ScopeSlotIndexed (OrdMap Unit) (OrdMap (List String)) (OrdMap (List String))
++
++addScopeOwner : String -> String -> OrdMap (OrdMap Unit) -> OrdMap (OrdMap Unit)
++addScopeOwner name owner owners =
++  omInsert
++    name
++    (omInsert owner () (optionOr omEmpty (omLookup name owners)))
++    owners
++
++addDefinitionOwners : String ->
++  List String ->
++  OrdMap (OrdMap Unit) ->
++  OrdMap (OrdMap Unit) ->
++  OrdMap (OrdMap Unit)
++addDefinitionOwners mid names promoted owners = go names owners
++  where
++    go [] acc = acc
++    go (name :: rest) acc =
++      let next =
++        if omHasKey name promoted then addScopeOwner name mid acc else acc
++      go rest next
++
++definitionOwnerSets : List (String, List Decl) ->
++  OrdMap (OrdMap Unit) ->
++  OrdMap (OrdMap Unit) ->
++  OrdMap (OrdMap Unit)
++definitionOwnerSets [] _ owners = owners
++definitionOwnerSets ((mid, decls) :: rest) promoted owners =
++  definitionOwnerSets
++    rest
++    promoted
++    (addDefinitionOwners mid (declTopFnNames decls) promoted owners)
++
++promotedOwnerSets : List ((String, String), List PredicateSlot) ->
++  OrdMap (OrdMap Unit) ->
++  OrdMap (OrdMap Unit)
++promotedOwnerSets [] owners = owners
++promotedOwnerSets (((mid, name), _) :: rest) owners =
++  promotedOwnerSets rest (addScopeOwner name mid owners)
++
++scopeOwnerLists : List String ->
++  OrdMap (OrdMap Unit) ->
++  OrdMap (List String) ->
++  OrdMap (List String)
++scopeOwnerLists [] _ out = out
++scopeOwnerLists (name :: rest) owners out =
++  scopeOwnerLists
++    rest
++    owners
++    (omInsert name (omKeys (optionOr omEmpty (omLookup name owners))) out)
++
++scopeSlotPlan : List Decl ->
++  List (String, List Decl) ->
++  List ((String, String), List PredicateSlot) ->
++  OrdMap Unit ->
++  ScopeSlotPlan
++scopeSlotPlan _ _ [] _ = ScopeSlotEmpty
++scopeSlotPlan core modules promoted allMods =
++  if omSize allMods /= listLen modules then
++    ScopeSlotFallback
++  else
++    let proms = promotedOwnerSets promoted omEmpty
++    let defs = definitionOwnerSets modules proms omEmpty
++    ScopeSlotIndexed
++      (namesToSet (declTopFnNames core) omEmpty)
++      (scopeOwnerLists (omKeys defs) defs omEmpty)
++      (scopeOwnerLists (omKeys proms) proms omEmpty)
++
++hasDefinitionOwner : List String -> OrdMap Unit -> Bool
++hasDefinitionOwner [] _ = False
++hasDefinitionOwner (mid :: rest) mods =
++  omHasKey mid mods || hasDefinitionOwner rest mods
++
++hasPromotedOwner : List String -> OrdMap Unit -> Bool
++hasPromotedOwner [] _ = False
++hasPromotedOwner (mid :: rest) mods =
++  modInScope mid mods || hasPromotedOwner rest mods
++
++scopeNameVisible : OrdMap Unit ->
++  OrdMap (List String) ->
++  OrdMap Unit ->
++  String ->
++  Bool
++scopeNameVisible core defs mods name =
++  omHasKey name core
++    || hasDefinitionOwner (optionOr [] (omLookup name defs)) mods
++
++scopeSlotsFor : ScopeSlotPlan ->
++  List ((String, String), List PredicateSlot) ->
++  OrdMap Unit ->
++  List Decl ->
++  List (String, List PredicateSlot)
++scopeSlotsFor ScopeSlotEmpty _ _ scope =
++  flatMap constrainedSigPredicateSlots scope
++scopeSlotsFor ScopeSlotFallback promoted mods scope =
++  scopePredicateSlots promoted mods scope
++scopeSlotsFor (ScopeSlotIndexed core defs proms) promoted mods scope =
++  let visible = scopeNameVisible core defs mods
++  let inferredQ =
++    filterList
++      (entry =>
++        let (owner, name) = fst entry
++        visible name
++          && (modInScope owner mods
++            || not (hasPromotedOwner (optionOr [] (omLookup name proms)) mods)))
++      promoted
++  let sigEntries =
++    filterList
++      (entry => not (omHasKey (fst entry) proms && visible (fst entry)))
++      (flatMap constrainedSigPredicateSlots scope)
++  map (entry => (snd (fst entry), snd entry)) inferredQ ++ sigEntries
++
+ -- per-module: set funConstraintsRef to the module's importer-scoped arities, then
+ -- dict-pass that module.  [allModules] is the full set (for the transitive-importer
+ -- walk); [modules2] is the remaining suffix to process.  core2 is always in scope.
+@@ -1781,11 +1898,12 @@ dictPassModulesScoped : ModuleCtx ->
+   List (String, List Decl) ->
+   List (String, List Decl) ->
+   List (String, List Decl)
+-dictPassModulesScoped mctx idx dn pq reach core2 allModules xs0 = go xs0
++dictPassModulesScoped mctx idx dn pq reach core2 mods xs = go xs
+   where
++    plan = scopeSlotPlan core2 mods pq (namesToSet (map fst mods) omEmpty)
+     go [] = []
+     go ((mid, prog) :: rest) =
+-      let importers = transitiveImporters reach mid allModules
++      let importers = transitiveImporters reach mid mods
+       let importerDecls = flatMap snd importers
+       let scope = core2 ++ prog ++ importerDecls
+       let scopeMods = namesToSet (mid :: map fst importers) omEmpty
+@@ -1807,7 +1925,7 @@ dictPassModulesScoped mctx idx dn pq reach core2 allModules xs0 = go xs0
+           prog
+           pq
+           (aliasConstraintEntries (importerDefiners mctx.mcGraph mid) prog pq
+-            ++ scopePredicateSlots pq scopeMods scope))
++            ++ scopeSlotsFor plan pq scopeMods scope))
+       -- Cleared for the same reason as in `dictPassModulesIfEnabled`: a stale
+       -- prefix table is worse than an empty one, because only the empty one answers
+       -- `CDPUnknown`.
+@@ -1850,6 +1968,7 @@ scopePredicateSlots : List ((String, String), List PredicateSlot) ->
+   OrdMap Unit ->
+   List Decl ->
+   List (String, List PredicateSlot)
++scopePredicateSlots [] _ scope = flatMap constrainedSigPredicateSlots scope
+ scopePredicateSlots promotedQ scopeMods scope =
+   let scopeNames = namesToSet (declTopFnNames scope) omEmpty
+   let nameInScope =
+diff --git a/compiler/types/tc_elab_test.mdk b/compiler/types/tc_elab_test.mdk
+index 8118f1482..071f4eb58 100644
+--- a/compiler/types/tc_elab_test.mdk
++++ b/compiler/types/tc_elab_test.mdk
+@@ -12,7 +12,7 @@
+ -- committed arm of `resolveAdmittedSite` (it needs two admitted declarations of one spelling).
+ -- What a whole check elaborates is observed through `types.typecheck` in `typecheck_test`.
+ 
+-import test.{Expectation, expectAll, expectEqual, fail}
++import test.{Expectation, expectAll, expectEqual, expectTrue, fail}
+ import test_process.{underRoot}
+ import frontend.parser.{parse, parseLocated}
+ import frontend.desugar.{desugar, desugarIn, mapProg}
+@@ -40,7 +40,7 @@ import frontend.ast.{
+   tyConBuiltin,
+ }
+ import ir.sexp.{exprSexp, programToSexp}
+-import types.repr.{IfaceRef(..), Mono(..)}
++import types.repr.{IfaceRef(..), Mono(..), ppMono}
+ import types.solver_contract.{ClassPredicate(..)}
+ import types.tc_mono.{tconBuiltin}
+ import types.tc_types.{
+@@ -62,6 +62,7 @@ import types.tc_state.{
+   currentScopeStore,
+   dictParamName,
+ }
++import types.tc_env.{namesToSet}
+ import list.{
+   drop,
+   sort,
+@@ -89,6 +90,10 @@ import types.tc_elab.{
+   resolveMethodDicts,
+   resolveOpSite,
+   resolveSite,
++  ScopeSlotPlan(..),
++  scopePredicateSlots,
++  scopeSlotPlan,
++  scopeSlotsFor,
+   selfDeclArities,
+ }
+ import types.tc_test_support.{
+@@ -132,6 +137,140 @@ slotOf = PredicateSlot {
+   psBoundIds = [],
+ }
+ 
++slotWidths : List (String, List PredicateSlot) -> List (String, Int)
++slotWidths rows = map (row => (fst row, length (snd row))) rows
++
++slotOrigin : TyConOrigin -> String
++slotOrigin OriginBuiltin = "builtin"
++slotOrigin (OriginModule mid) = "module:" ++ mid
++slotOrigin _ = "unresolved"
++
++slotArgsText : PredicateSlotArgs -> String
++slotArgsText PSArgsUnknown = "unknown"
++slotArgsText (PSArgsKnown args) = "known:" ++ joinNl (map ppMono args)
++
++slotShapes : List (String, List PredicateSlot) ->
++  List (String, List (String, String, String, List Int))
++slotShapes rows =
++  map
++    (row => (
++      fst row,
++      map
++        (slot => (
++          slot.psIface.irName,
++          slotOrigin slot.psIface.irOrigin,
++          slotArgsText slot.psArgs,
++          slot.psBoundIds,
++        ))
++        (snd row),
++    ))
++    rows
++
++test "scope predicate slots preserve prelude and importer names with collisions" =
++  let core = [
++    constrainedSig "coreonly",
++    constrainedSig "shared",
++    defOf "shared" [] (EVar "x"),
++  ]
++  let prog = [
++    DAttrib [] (constrainedSig "annotated"),
++    defOf "local" [] (EVar "x"),
++    defOf "shared" [] (EVar "x"),
++  ]
++  let importer = [defOf "imported" [] (EVar "x"), defOf "shared" [] (EVar "x")]
++  let scope = core ++ prog ++ importer
++  let mods = namesToSet ["m", "importer"] omEmpty
++  let promoted = [
++    (("foreign", "shared"), [slotOf]),
++    (("m", "shared"), [slotOf, slotOf]),
++    (("absent1", "local"), [slotOf]),
++    (("importer", "imported"), [slotOf]),
++    (("absent2", "local"), [slotOf, slotOf]),
++    (("m", "ghost"), [slotOf]),
++  ]
++  let widths = slotWidths (scopePredicateSlots promoted mods scope)
++  expectAll [
++    expectEqual
++      [
++        ("shared", 2),
++        ("local", 1),
++        ("imported", 1),
++        ("local", 2),
++        ("coreonly", 1),
++        ("annotated", 1),
++      ]
++      widths,
++    expectEqual
++      [("coreonly", 1), ("shared", 1), ("annotated", 1)]
++      (slotWidths (scopePredicateSlots [] mods scope)),
++  ]
++
++test "indexed predicate scope agrees with the name-scan reference" =
++  let slotA = PredicateSlot {
++    psIface = ifaceOf "A",
++    psArgs = PSArgsUnknown,
++    psBoundIds = [1],
++  }
++  let slotB = PredicateSlot {
++    psIface = IfaceRef { irName = "B", irOrigin = OriginBuiltin },
++    psArgs = PSArgsKnown [intM],
++    psBoundIds = [2, 3],
++  }
++  let slotC = PredicateSlot {
++    psIface = IfaceRef { irName = "C", irOrigin = OriginModule "other" },
++    psArgs = PSArgsKnown [],
++    psBoundIds = [],
++  }
++  let core = [constrainedSig "foreignOnly", defOf "shared" [] (EVar "x")]
++  let prog =
++    [DAttrib [] (constrainedSig "sigOnly"), defOf "shared" [] (EVar "x")]
++  let group =
++    DLetGroup False [LetBind "grouped" [FunClause [] (EVar "x")] at noBinderId]
++  let importer = [defOf "shared" [] (EVar "x"), group]
++  let emptyOwner = [defOf "emptyOnly" [] (EVar "x")]
++  let foreign = [defOf "foreignOnly" [] (EVar "x")]
++  let modules = [
++    ("", emptyOwner),
++    ("m", prog),
++    ("importer", importer),
++    ("foreign", foreign),
++  ]
++  let promoted = [
++    (("foreign", "shared"), [slotA]),
++    (("m", "shared"), [slotA, slotB]),
++    (("m", "shared"), [slotC]),
++    (("", "foreignOnly"), [slotB, slotA]),
++    (("foreign", "emptyOnly"), [slotB]),
++    (("missing", "grouped"), [slotA]),
++    (("other", "grouped"), [slotC]),
++  ]
++  let plan =
++    scopeSlotPlan core modules promoted (namesToSet (map fst modules) omEmpty)
++  let mods = namesToSet ["m", "importer"] omEmpty
++  let scope = core ++ prog ++ importer
++  let allMods = namesToSet ["", "m", "importer", "foreign"] omEmpty
++  let allScope = core ++ emptyOwner ++ prog ++ importer ++ foreign
++  let reference ms ds = slotShapes (scopePredicateSlots promoted ms ds)
++  let indexed ms ds = slotShapes (scopeSlotsFor plan promoted ms ds)
++  let duplicateModules = [("m", prog), ("m", foreign)]
++  let duplicatePlan =
++    scopeSlotPlan core duplicateModules promoted (namesToSet ["m", "m"] omEmpty)
++  let isFallback = match duplicatePlan
++    ScopeSlotFallback => True
++    _ => False
++  expectAll [
++    expectEqual (reference mods scope) (indexed mods scope),
++    expectEqual (reference allMods allScope) (indexed allMods allScope),
++    expectTrue isFallback,
++    expectEqual
++      (reference mods scope)
++      (slotShapes (scopeSlotsFor duplicatePlan promoted mods scope)),
++    expectEqual
++      (slotShapes (scopePredicateSlots [] mods scope))
++      (slotShapes
++        (scopeSlotsFor (scopeSlotPlan core modules [] allMods) [] mods scope)),
++  ]
++
+ -- [mods] dict-passed, [names] the dict-passed set, over a graph whose evidence table holds
+ -- [rows] and whose inference recorded one constraint for each (module, name) of [promoted].
+ passedModules : List EvEntry ->
+diff --git a/compiler/types/tc_env_test.mdk b/compiler/types/tc_env_test.mdk
+index 28ad6b6a4..57448083b 100644
+--- a/compiler/types/tc_env_test.mdk
++++ b/compiler/types/tc_env_test.mdk
+@@ -217,6 +217,25 @@ prop "an index of rows in front of an index answers as the joined table" (xs : L
+     (k => tabNameLookup index k == lookupTab k (front ++ back))
+     (map fst (fourKeys [0, 1, 2, 3]))
+ 
++test "name index preserves kind-table identity and first match" =
++  let a = tyTabKey (OriginModule "a") "Same"
++  let b = tyTabKey (OriginModule "b") "Same"
++  let iface = ifaceTabKey (OriginModule "a") "Same"
++  let bare = TkBare NsType "Same"
++  let missing = tyTabKey (OriginModule "missing") "Same"
++  let rows = [(a, 1), (b, 2), (a, 3), (iface, 4), (bare, 5)]
++  let index = tabNameIndex rows
++  expectAll [
++    expectEqual (Some 1) (tabNameLookup index a),
++    expectEqual (Some 2) (tabNameLookup index b),
++    expectEqual (Some 4) (tabNameLookup index iface),
++    expectEqual (Some 5) (tabNameLookup index bare),
++    expectEqual None (tabNameLookup index missing),
++    expectEqual
++      (map (k => lookupTab k rows) [a, b, iface, bare, missing])
++      (map (tabNameLookup index) [a, b, iface, bare, missing]),
++  ]
++
+ -- Law: an absent module id reads as the `-1` miss ordinal, and a present one as the
+ -- ordinal it was indexed under.  Precondition: the index maps `known` once.
+ prop "ordOfIndex returns the indexed ordinal and -1 for a miss" (known : String) (other : String) (ord : Int) =
+diff --git a/compiler/types/tc_global.mdk b/compiler/types/tc_global.mdk
+index df5d72b77..b582c4ccc 100644
+--- a/compiler/types/tc_global.mdk
++++ b/compiler/types/tc_global.mdk
+@@ -113,6 +113,7 @@ import types.tc_state.{
+   wWindow,
+ }
+ import types.tc_env.{
++  tabNameLookup,
+   anyKRow,
+   builtinIfaceRef,
+   ceLookupAt,
+@@ -480,7 +481,9 @@ headRemainingKinds : ModuleCtx ->
+ headRemainingKinds mctx o n nApplied
+   | isSome (lookupTab key mctx.mcCells.aliasTableRef.value) = None
+   | otherwise =
+-    map (drop nApplied) (lookupTab key mctx.mcCells.dataParamKindsRef.value)
++    map
++      (drop nApplied)
++      (tabNameLookup mctx.mcCells.dataParamNameIndexRef.value key)
+   where
+     key = tyTabKey o n
+ 
+@@ -576,7 +579,7 @@ implHeadMonos mctx tys =
+ checkImplHeadIndices : ModuleCtx -> Ty -> Unit
+ checkImplHeadIndices mctx (TyApp a b) = match tyAppSpine (TyApp a b)
+   (TyCon { tyConName = n, tyConOrigin = o }, args) =>
+-    match lookupTab (tyTabKey o n) mctx.mcCells.dataParamKindsRef.value
++    match tabNameLookup mctx.mcCells.dataParamNameIndexRef.value (tyTabKey o n)
+       Some kinds if listLen kinds == listLen args =>
+         fold
+           (_ ka => match ka
+diff --git a/compiler/types/tc_global_test.mdk b/compiler/types/tc_global_test.mdk
+index 84aa30c95..68b995172 100644
+--- a/compiler/types/tc_global_test.mdk
++++ b/compiler/types/tc_global_test.mdk
+@@ -30,7 +30,7 @@ import types.tc_global.{
+ }
+ import list.{range, take, zip}
+ import support.util.{contains, joinNl, joinWith}
+-import types.tc_env.{tyTabKey}
++import types.tc_env.{tabNameIndex, tyTabKey}
+ import types.tc_decls_types.{kindScopeOf}
+ import types.repr.{Mono, ppMono}
+ import types.tc_solve.{uOblArgs}
+@@ -469,7 +469,9 @@ gradedWith : List (List Kind) ->
+   ImplEnv ->
+   Unit
+ gradedWith recorded m ds ce _ =
+-  m.mcCells.dataParamKindsRef := flatMap (kindsOfQ ds) recorded
++  let rows = flatMap (kindsOfQ ds) recorded
++  m.mcCells.dataParamKindsRef := rows
++  m.mcCells.dataParamNameIndexRef := tabNameIndex rows
+   checkGradedImplHeads m (kindScopeOf m) ce moduleOrdinal ds
+ 
+ -- The table row naming `Q`, as the impl head of [ds] names it, with the kinds [kinds].
+diff --git a/compiler/types/tc_unify.mdk b/compiler/types/tc_unify.mdk
+index 31829faf2..d315476b1 100644
+--- a/compiler/types/tc_unify.mdk
++++ b/compiler/types/tc_unify.mdk
+@@ -85,7 +85,7 @@ import types.tc_state.{
+   wPush,
+   currentScopeStore,
+ }
+-import types.tc_env.{declTopFnNames, domainHasPatterns, tyTabKey}
++import types.tc_env.{declTopFnNames, domainHasPatterns, tabNameLookup, tyTabKey}
+ import types.tc_diag.{
+   firstTupleCallHint, pushTypeError, pushTypeErrorAt, pushTypeErrorHelpFixAt,
+   recordTypeError
+@@ -163,7 +163,6 @@ import frontend.ast.{
+   Ty(..),
+   TyConOrigin(..),
+   UsePath(..),
+-  lookupTab,
+   sameTyConHead,
+   tabKeyEq,
+   useMemberLocal,
+@@ -2036,7 +2035,7 @@ authSlotNamesIn : ModuleCtx -> (List Kind -> List Ty -> List a) -> Ty -> List a
+ -- lint-disable-next-line rule-threaded-invariant
+ authSlotNamesIn mctx readSlots (TyApp a b) = match tyAppSpine (TyApp a b)
+   (TyCon { tyConName = n, tyConOrigin = o }, args) =>
+-    match lookupTab (tyTabKey o n) mctx.mcCells.dataParamKindsRef.value
++    match tabNameLookup mctx.mcCells.dataParamNameIndexRef.value (tyTabKey o n)
+       Some kinds if listLen kinds == listLen args =>
+         readSlots kinds args ++ flatMap (authSlotNamesIn mctx readSlots) args
+       _ => authSlotNamesIn mctx readSlots a ++ authSlotNamesIn mctx readSlots b
