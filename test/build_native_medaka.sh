@@ -862,6 +862,22 @@ esac
 # on macOS — no Darwin box was available; the flags are written from ld64's
 # documented spelling, not from a measurement.
 PCG_CACHE_DIR="$MEDAKA_SCRATCH/medaka-thinlto-cache"
+PCG_OBJECT_CACHE_DIR="$MEDAKA_SCRATCH/medaka-partition-cache"
+PCG_OBJECT_CACHE_MAX="${MEDAKA_PARTITION_CACHE_MAX:-8192}"
+case "$PCG_OBJECT_CACHE_MAX" in
+  ''|*[!0-9]*) echo "MEDAKA_PARTITION_CACHE_MAX must be a non-negative integer" >&2; exit 1 ;;
+esac
+if [ "$HASH_KIND" = cksum ] || [ "$PCG_OBJECT_CACHE_MAX" = 0 ] || [ "${MEDAKA_PARTITION_CACHE:-1}" = 0 ]; then
+  PCG_OBJECT_CACHE_DIR=
+fi
+PCG_TARGET=
+if [ -n "$PCG_OBJECT_CACHE_DIR" ]; then
+  PCG_TARGET="$("$CC" -dumpmachine 2>/dev/null)" || PCG_TARGET=
+  [ -n "$PCG_TARGET" ] || PCG_OBJECT_CACHE_DIR=
+fi
+if [ -n "$PCG_OBJECT_CACHE_DIR" ]; then
+  mkdir -p "$PCG_OBJECT_CACHE_DIR" 2>/dev/null || PCG_OBJECT_CACHE_DIR=
+fi
 PCG_LTO_LDFLAGS=""
 if [ -n "$PCG_BIN" ]; then
   mkdir -p "$PCG_CACHE_DIR" 2>/dev/null || true
@@ -913,6 +929,75 @@ trap 'rm -rf "$WORK"' EXIT
 # without per-function/-data sections in the emitted objects, $GC_SECTION_LDFLAGS
 # has nothing per-symbol to strip and the section-level DCE of issue #120 quietly
 # stops working.
+# A failed hash must never produce a cache key or validate an object.
+pcg_digest() {
+  _pcg_digest_output="$(hash_stream)" || return 1
+  _pcg_digest_value="${_pcg_digest_output%% *}"
+  case "$_pcg_digest_value" in *[!0-9a-f]*|'') return 1 ;; esac
+  [ "${#_pcg_digest_value}" = 64 ] || return 1
+  printf '%s\n' "$_pcg_digest_value"
+}
+
+# Each partition's bitcode carries its input name, so both the name and the
+# complete IR belong in the key. Validate the copied object, not the shared
+# cache file: another build may replace or evict a cache entry concurrently.
+pcg_cached_compile() {
+  _pcg_input="$1"; _pcg_opt="$2"; _pcg_err="$3"
+  _pcg_obj="$_pcg_input.o"
+  set -- -x ir "$_pcg_opt" -flto=thin -c $GC_SECTION_CFLAGS "$_pcg_input" -o "$_pcg_obj"
+  _pcg_key=
+  if [ -n "$PCG_OBJECT_CACHE_DIR" ] \
+     && _pcg_input_digest="$(pcg_digest < "$_pcg_input")" \
+     && _pcg_key="$(printf '%s\n' 'partition-bitcode-v1' "$FP_TOOLCHAIN" "$CC" "$PCG_TARGET" "${MACOSX_DEPLOYMENT_TARGET:-}" "${SDKROOT:-}" "${CCC_OVERRIDE_OPTIONS:-}" "$_pcg_input_digest" "$@" | pcg_digest)"; then
+    _pcg_cached="$PCG_OBJECT_CACHE_DIR/$_pcg_key.o"
+    _pcg_sum="$PCG_OBJECT_CACHE_DIR/$_pcg_key.sha"
+    if [ -f "$_pcg_cached" ] && [ -f "$_pcg_sum" ] \
+       && _pcg_expected="$(cat "$_pcg_sum" 2>/dev/null)" \
+       && cp "$_pcg_cached" "$_pcg_obj" 2>/dev/null \
+       && [ -s "$_pcg_obj" ] \
+       && _pcg_actual="$(pcg_digest < "$_pcg_obj")" \
+       && [ "$_pcg_actual" = "$_pcg_expected" ]; then
+      touch "$_pcg_cached" 2>/dev/null || true
+      : > "$_pcg_err"
+      return 0
+    fi
+    rm -f "$_pcg_obj"
+  fi
+  if ! "$CC" "$@" 2>"$_pcg_err"; then
+    rm -f "$_pcg_obj"
+    return 1
+  fi
+  [ -s "$_pcg_obj" ] || return 1
+  if [ -n "$_pcg_key" ]; then
+    _pcg_tmp="$(mktemp "$PCG_OBJECT_CACHE_DIR/.pcg.XXXXXXXXXX" 2>/dev/null)" || _pcg_tmp=
+    if [ -n "$_pcg_tmp" ] && cp "$_pcg_obj" "$_pcg_tmp.o" 2>/dev/null \
+       && pcg_digest < "$_pcg_tmp.o" > "$_pcg_tmp.sha" \
+       && [ -s "$_pcg_tmp.sha" ]; then
+      mv -f "$_pcg_tmp.o" "$_pcg_cached" 2>/dev/null \
+        && mv -f "$_pcg_tmp.sha" "$_pcg_sum" 2>/dev/null || true
+    fi
+    if [ -n "$_pcg_tmp" ]; then
+      rm -f "$_pcg_tmp" "$_pcg_tmp.o" "$_pcg_tmp.sha" 2>/dev/null || true
+    fi
+  fi
+  return 0
+}
+
+pcg_evict_objects() {
+  [ -n "$PCG_OBJECT_CACHE_DIR" ] || return 0
+  find "$PCG_OBJECT_CACHE_DIR" -name '.pcg.*' -type f -mtime +1 -delete 2>/dev/null || true
+  ls -1t "$PCG_OBJECT_CACHE_DIR" 2>/dev/null | {
+    _pcg_n=0
+    while IFS= read -r _pcg_name; do
+      case "$_pcg_name" in *.o) ;; *) continue ;; esac
+      _pcg_n=$((_pcg_n + 1))
+      [ "$_pcg_n" -le "$PCG_OBJECT_CACHE_MAX" ] && continue
+      _pcg_file="$PCG_OBJECT_CACHE_DIR/$_pcg_name"
+      rm -f "$_pcg_file" "${_pcg_file%.o}.sha" 2>/dev/null || true
+    done
+  }
+}
+
 pcg_link() {
   _ll="$1"; _pout="$2"; _popt="$3"; _perr="$4"
   shift 4
@@ -956,8 +1041,7 @@ pcg_link() {
       (
         _k=$_j
         while [ "$_k" -lt "$PCG_PARTS_USED" ]; do
-          if "$CC" -x ir "$_popt" -flto=thin -c $GC_SECTION_CFLAGS \
-               "p$_k" -o "p$_k.o" 2>"p$_k.err"
+          if pcg_cached_compile "p$_k" "$_popt" "p$_k.err"
           then printf 'ok' > "p$_k.status"
           else printf 'fail' > "p$_k.status"
           fi
@@ -1290,6 +1374,8 @@ if [ "$CLI_STAMP_APPLIES" = "1" ]; then
   mv "$CLI_RUNTIME_STAMP_NEW" "$CLI_RUNTIME_STAMP"
   stamp_toolchain "$CLI_TOOLCHAIN_STAMP"
 fi
+
+pcg_evict_objects
 
 echo
 echo "BUILT $OUT"
