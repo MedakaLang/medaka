@@ -106,7 +106,7 @@ int vm_object_tests(void) {
   mdk_vm_limits limits = {100, 100, 100};
   int ok = mdk_vm_run(program, 0, limits, &result, &fault);
   mdk_vm_program_destroy(program);
-  if (!ok || result.value != 85 || result.peak_frames != 1 || result.peak_words != 1) {
+  if (!ok || result.value != 85 || result.peak_frames != 1 || result.peak_words != 2) {
     fprintf(stderr, "copied object did not return 42\n"); return 1;
   }
   valid = changed;
@@ -140,8 +140,10 @@ int vm_object_tests(void) {
   if (rejected(changed, "incompatible native ABI")) return 1;
   changed = valid; patch(&changed, changed.code + 1, 1);
   if (rejected(changed, "constant index out of bounds")) return 1;
-  changed = valid; changed.bytes[changed.code] = MDK_BC_CLOSURE;
+  changed = valid; changed.bytes[changed.code] = MDK_BC_EXTERN_CALL;
   if (rejected(changed, "unsupported opcode")) return 1;
+  changed = valid; changed.bytes[changed.code] = MDK_BC_CLOSURE;
+  if (rejected(changed, "truncated instruction")) return 1;
   changed = valid; changed.bytes[changed.constant + 1] = 1;
   if (rejected(changed, "unsupported numeric representation")) return 1;
   changed = valid; byte(&changed, 0);
@@ -153,7 +155,7 @@ int vm_object_tests(void) {
   changed = valid; changed.bytes[changed.reference - 1] = 1;
   if (rejected(changed, "unsupported reference kind")) return 1;
   changed = valid; patch(&changed, changed.arguments + 8, 1);
-  if (rejected(changed, "capturing functions are not supported")) return 1;
+  if (run_fault(changed, limits, "VM entry requires a closure")) return 1;
   changed = valid; patch(&changed, changed.arguments, 1);
   if (rejected(changed, "invalid function frame or empty code")) return 1;
   changed = valid; changed.bytes[changed.site] = 1;
@@ -196,6 +198,17 @@ int vm_object_tests(void) {
     MDK_BC_ARRAY, 1, 0, 0, 0, MDK_BC_ARRAY_GET_UNSAFE, MDK_BC_RETURN
   };
   if (run_fault(make_object(bad_index, sizeof(bad_index), 0), limits, "array index out of bounds")) return 1;
+  const unsigned char bad_dynamic[] = {
+    MDK_BC_CONST, 0, 0, 0, 0, MDK_BC_CALL_DYNAMIC, 0, 0, 0, 0, MDK_BC_RETURN
+  };
+  if (run_fault(make_object(bad_dynamic, sizeof(bad_dynamic), 0), limits,
+                "dynamic target is not a local VM closure")) return 1;
+  const unsigned char bad_dynamic_arity[] = {
+    MDK_BC_CLOSURE, 0, 0, 0, 0, 0, 0, 0, 0, MDK_BC_CONST, 0, 0, 0, 0,
+    MDK_BC_CALL_DYNAMIC, 1, 0, 0, 0, MDK_BC_RETURN
+  };
+  if (run_fault(make_object(bad_dynamic_arity, sizeof(bad_dynamic_arity), 0), limits,
+                "dynamic call arity mismatch")) return 1;
   const unsigned char list[] = {MDK_BC_CONST, 0, 0, 0, 0, MDK_BC_NIL, MDK_BC_CONS, MDK_BC_RETURN};
   if (native_layout(make_object(list, sizeof(list), 0), 1)) return 1;
   const unsigned char array[] = {MDK_BC_CONST, 0, 0, 0, 0, MDK_BC_ARRAY, 1, 0, 0, 0, MDK_BC_RETURN};

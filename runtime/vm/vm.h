@@ -35,5 +35,8 @@ int mdk_vm_run(const mdk_vm_program *, uint32_t entry, mdk_vm_limits,
 /* A successful result owns a GC root independently of its program and stack.
    Destroy it before reusing the result slot. Scalars need no allocated root. */
 void mdk_vm_result_destroy(mdk_vm_result *);
+/* Exact VM-only entry. The caller roots the closure and argument values. */
+int mdk_vm_apply(long long, const long long *, uint32_t, mdk_vm_limits,
+                 mdk_vm_result *, mdk_vm_fault *);
 
 #endif

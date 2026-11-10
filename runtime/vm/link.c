@@ -5,6 +5,8 @@
 
 #define BCO_FORMAT_VERSION 2
 
+const char mdk_vm_program_identity = 0;
+
 extern long long mdk_str_lit(const char *, long long);
 
 typedef struct {
@@ -96,6 +98,15 @@ static void *table(reader *r, size_t n, size_t size) {
   return result;
 }
 
+static void *heap_table(reader *r, size_t n, size_t size, int atomic) {
+  if (!n || r->failed) return NULL;
+  if (n > SIZE_MAX / size) { reject(r, "table allocation overflow"); return NULL; }
+  void *result = atomic ? GC_malloc_atomic(n * size) : GC_malloc(n * size);
+  if (!result) reject(r, "out of memory loading object");
+  else memset(result, 0, n * size);
+  return result;
+}
+
 static mdk_vm_word tagged(uint64_t value) {
   uint64_t bits = value << 1 | 1;
   mdk_vm_word result;
@@ -109,7 +120,7 @@ static int constants(reader *r, mdk_vm_program *p) {
   if (p->constant_count) {
     if ((size_t)p->constant_count > SIZE_MAX / sizeof(*p->constants))
       return reject(r, "constant allocation overflow");
-    p->constants = GC_malloc_uncollectable((size_t)p->constant_count * sizeof(*p->constants));
+    p->constants = GC_malloc((size_t)p->constant_count * sizeof(*p->constants));
     if (!p->constants) return reject(r, "out of memory loading constants");
   }
   for (uint32_t i = 0; i < p->constant_count && !r->failed; ++i) {
@@ -151,7 +162,7 @@ static int constants(reader *r, mdk_vm_program *p) {
 
 static int references(reader *r, mdk_vm_program *p) {
   p->reference_count = count(r, 5);
-  p->references = table(r, p->reference_count, sizeof(*p->references));
+  p->references = heap_table(r, p->reference_count, sizeof(*p->references), 1);
   for (uint32_t i = 0; i < p->reference_count && !r->failed; ++i) {
     if (byte(r) != 0) return reject(r, "unsupported reference kind");
     p->references[i] = word(r);
@@ -167,7 +178,7 @@ static uint64_t name_hash(const unsigned char *name, size_t length) {
 
 static int functions(reader *r, mdk_vm_program *p) {
   p->function_count = count(r, 21);
-  p->functions = table(r, p->function_count, sizeof(*p->functions));
+  p->functions = heap_table(r, p->function_count, sizeof(*p->functions), 0);
   if (r->failed) return 0;
   size_t name_capacity = 1;
   while (name_capacity < (size_t)p->function_count * 2) name_capacity *= 2;
@@ -177,10 +188,9 @@ static int functions(reader *r, mdk_vm_program *p) {
     f->name = identity(r, &f->name_size);
     f->arguments = word(r);
     f->slots = word(r);
-    uint32_t captures = word(r);
+    f->captures = word(r);
     f->code = blob(r, &f->code_size);
     if (r->failed) break;
-    if (captures) { reject(r, "capturing functions are not supported"); break; }
     if (f->arguments > f->slots || !f->code_size) {
       reject(r, "invalid function frame or empty code"); break;
     }
@@ -218,6 +228,8 @@ int mdk_vm_opcode_supported(unsigned op) {
     case MDK_BC_U64_MUL_HIGH:
     case MDK_BC_I64_FROM_BITS:
     case MDK_BC_I64_TO_BITS:
+    case MDK_BC_CLOSURE: case MDK_BC_LOAD_CAPTURE:
+    case MDK_BC_CALL_DYNAMIC: case MDK_BC_TAIL_DYNAMIC:
     case MDK_BC_CONST: case MDK_BC_LOAD_SLOT: case MDK_BC_STORE_SLOT:
     case MDK_BC_DROP: case MDK_BC_DUP: case MDK_BC_JUMP: case MDK_BC_BRANCH_FALSE:
     case MDK_BC_TEST_LITERAL: case MDK_BC_TEST_UNIT:
@@ -249,10 +261,20 @@ static int operands(const mdk_vm_program *p, uint32_t owner, uint32_t at,
     case MDK_BC_LOAD_SLOT: case MDK_BC_STORE_SLOT:
       if (args[0] >= f->slots) reason = "slot index out of bounds";
       break;
+    case MDK_BC_LOAD_CAPTURE:
+      if (args[0] >= f->captures) reason = "capture index out of bounds";
+      break;
+    case MDK_BC_CLOSURE:
+      if (args[0] >= p->reference_count) reason = "function reference out of bounds";
+      else if (args[1] != p->functions[p->references[args[0]]].captures)
+        reason = "closure capture count disagrees with target";
+      break;
     case MDK_BC_CALL_EXACT: case MDK_BC_TAIL_EXACT:
       if (args[0] >= p->reference_count) reason = "function reference out of bounds";
       else if (args[1] != p->functions[p->references[args[0]]].arguments)
         reason = "call arity disagrees with target";
+      else if (p->functions[p->references[args[0]]].captures)
+        reason = "direct call targets capturing function";
       break;
     case MDK_BC_MATCH_FAIL: case MDK_BC_LET_REFUTED:
       if (args[0] >= p->site_count) reason = "source site out of bounds";
@@ -298,8 +320,9 @@ static int edge(uint32_t target, uint32_t height, const mdk_vm_function *f,
 static int validate_function(mdk_vm_program *p, uint32_t owner, mdk_vm_fault *fault) {
   mdk_vm_function *f = p->functions + owner;
   uint32_t instructions = 0;
-  f->starts = calloc(f->code_size, 1);
+  f->starts = GC_malloc_atomic(f->code_size);
   if (!f->starts) return mdk_vm_error(fault, owner, 0, "out of memory validating code");
+  memset(f->starts, 0, f->code_size);
   for (uint32_t at = 0; at < f->code_size;) {
     unsigned op = f->code[at];
     const struct mdk_bc_shape *shape = mdk_bc_shape_at(op);
@@ -370,14 +393,11 @@ static int validate_function(mdk_vm_program *p, uint32_t owner, mdk_vm_fault *fa
 }
 
 void mdk_vm_program_destroy(mdk_vm_program *p) {
-  if (!p) return;
-  if (p->functions)
-    for (uint32_t i = 0; i < p->function_count; ++i) free(p->functions[i].starts);
-  free(p->functions);
-  free(p->references);
-  if (p->constants) GC_free(p->constants);
-  free(p->image);
-  free(p);
+  if (!p || !p->root) return;
+  mdk_vm_program **root = p->root;
+  p->root = NULL;
+  *root = NULL;
+  GC_free(root);
 }
 
 mdk_vm_program *mdk_vm_load(const void *bytes, size_t length, mdk_vm_fault *fault) {
@@ -386,9 +406,16 @@ mdk_vm_program *mdk_vm_load(const void *bytes, size_t length, mdk_vm_fault *faul
     mdk_vm_error(fault, UINT32_MAX, 0, "invalid input or collector not initialized");
     return NULL;
   }
-  mdk_vm_program *p = calloc(1, sizeof(*p));
+  mdk_vm_program *p = GC_malloc(sizeof(*p));
   if (!p) { mdk_vm_error(fault, UINT32_MAX, 0, "out of memory loading object"); return NULL; }
-  p->image = malloc(length);
+  memset(p, 0, sizeof(*p));
+  p->identity = &mdk_vm_program_identity;
+  p->root = GC_malloc_uncollectable(sizeof(*p->root));
+  if (!p->root) {
+    mdk_vm_error(fault, UINT32_MAX, 0, "out of memory rooting program"); return NULL;
+  }
+  *p->root = p;
+  p->image = GC_malloc_atomic(length);
   if (!p->image) {
     mdk_vm_error(fault, UINT32_MAX, 0, "out of memory copying object");
     mdk_vm_program_destroy(p); return NULL;

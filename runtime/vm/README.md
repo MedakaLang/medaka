@@ -3,18 +3,20 @@
 `mdk_vm_load` copies and validates a versioned BCO before exposing an immutable
 program. `mdk_vm_run` executes a nullary function by its object-local index and
 returns a runtime word plus instruction and peak-stack counters. The caller
-initializes the Medaka runtime/collector and destroys the program after all runs
-finish. A heap result owns a separate GC root: call `mdk_vm_result_destroy` before
+initializes the Medaka runtime/collector and destroys its program handle after
+its direct runs finish. Destruction releases the external root; GC-managed code,
+metadata and constants remain live while any escaping closure retains their owner. A heap result owns a separate GC root: call `mdk_vm_result_destroy` before
 reusing its result slot. It remains live after program destruction. Each run owns
 its stack, so it does not mutate the program.
 
 This execution slice accepts closed, single-module programs with Int, Char, Bool,
 Unit and UTF-8 String constants; tuples, lists and arrays; locals and patterns;
 Int arithmetic and scalar comparisons; String concatenation and lengths; array
-access and mutation; fixed-width integer conversions and U64 bit kernels; exact calls, exact tail calls, returns and match traps.
-Unsupported references, instructions, captures, located sites and module
+access and mutation; fixed-width integer conversions and U64 bit kernels; capturing
+closures and exact dynamic calls; exact calls, exact tail calls, returns and match traps.
+Unsupported references, instructions, located sites and module
 initializers are rejected at load time, including unreachable code. This is not
-yet the implementation behind `medaka run`. User constructors, closures, partial
+yet the implementation behind `medaka run`. User constructors, partial
 application, dictionaries, general extern calls and cross-module linking remain
 to be connected.
 
@@ -34,7 +36,8 @@ Calls push VM frames instead of calling the C interpreter recursively. Tail call
 move arguments into the current frame, including when arity or local capacity
 changes. Frames contain indices into the movable word buffer. Boehm scans that
 buffer through `GC_malloc_uncollectable`; resizing clears dead words and freeing
-the stack releases it explicitly. Metadata frames contain no language values.
+the stack releases it explicitly. Each frame has a hidden scanned closure word
+after its local slots. Metadata frames contain no language values.
 
 Word and frame limits must be positive. A zero instruction limit means unlimited;
 nonzero limits count dispatched instructions. Loader and resource failures return
@@ -50,3 +53,13 @@ Run the integration tests with:
 They compile the C implementation at `-O0` and `-O2`, execute compiler-emitted
 objects, and check malformed inputs, resource bounds and GC rooting. The Makefile
 includes them in the bytecode in-language test target.
+
+VM closures use the ABI3 prefix followed by their program owner, function index
+and flat capture vector. Their native entry is absent; their C vector entry is
+an explicit refusal and a VM discriminator. They must not be passed to native
+exact-call fast paths. This slice does not implement native callbacks or partial
+and over-application. `mdk_vm_apply` is an exact VM-only C entry; callers retain
+roots for the closure and arguments for the duration of the call. Dynamic calls
+within a program require a closure belonging to that same program. A returned
+closure, including one nested inside an aggregate, retains its code after the
+original program handle is destroyed.

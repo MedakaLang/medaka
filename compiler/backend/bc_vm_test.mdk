@@ -111,11 +111,13 @@ buildProbe dir opt =
     root ++ "/test/vm/stack_test.c",
     root ++ "/test/vm/result_test.c",
     root ++ "/test/vm/integer_test.c",
+    root ++ "/test/vm/closure_test.c",
     root ++ "/runtime/vm/interp.c",
     root ++ "/runtime/vm/link.c",
     root ++ "/runtime/vm/stack.c",
     root ++ "/runtime/vm/value.c",
     root ++ "/runtime/vm/integer.c",
+    root ++ "/runtime/vm/closure.c",
     root ++ "/runtime/medaka_rt.c",
     root ++ "/runtime/medaka_process.c",
     "-o",
@@ -166,10 +168,14 @@ runSuite opt dir = match buildProbe dir opt
   Err e => fail e
   Ok () => expectAll [
     expectEqual
-      (Ok (0, "VM object, stack, result and integer tests passed\n", ""))
+      (Ok (
+        0,
+        "VM object, stack, result, integer and closure tests passed\n",
+        "",
+      ))
       (boundedVerb (dir ++ "/probe") ["--self-test"]),
     expectEqual
-      (Ok (0, "42 1 1\n", ""))
+      (Ok (0, "42 1 2\n", ""))
       (runSource dir "id x = x\nmain = id 42\n"),
     checkSource
       dir
@@ -350,3 +356,52 @@ test "VM integer conversions and bit kernels at O0" =
 
 test "VM integer conversions and bit kernels at O2" =
   withScratchDir (integerSuite "-O2")
+
+closureSuite : String -> String -> <Exec, IO, FileRead, FileWrite> Expectation
+closureSuite opt dir = match buildProbe dir opt
+  Err e => fail e
+  Ok () => expectAll [
+    checkSource
+      dir
+      "count : Int -> Int\ncount n = if n == 0 then 0 else 1 + count (n - 1)\nfirst : List Int -> Int\nfirst xs = match xs\n  x :: _ => x\n  [] => 0\nmake : List Int -> (Int -> Int)\n@noinline\nmake xs = n => count n + first xs\napply : (Int -> Int) -> Int -> Int\napply f x = f x\nmain = apply (make [42]) 100000\n"
+      100042
+      100003,
+    checkSourceWith
+      ["MDK_GC_STRESS=1", "GC_ALL_INTERIOR_POINTERS=1"]
+      dir
+      "count : Int -> Int\ncount n = if n == 0 then 0 else 1 + count (n - 1)\nfirst : List Int -> Int\nfirst xs = match xs\n  x :: _ => x\n  [] => 0\nmake : List Int -> (Int -> Int)\n@noinline\nmake xs = n => count n + first xs\napply : (Int -> Int) -> Int -> Int\napply f x = f x\nmain = apply (make [42]) 200\n"
+      242
+      203,
+    checkSource
+      dir
+      "make : Int -> (Int -> (Int -> Int))\n@noinline\nmake x = y => z => x + y + z\napply2 : (Int -> (Int -> Int)) -> Int -> Int -> Int\napply2 f y z = let g = f y in g z\nmain = apply2 (make 10) 20 12\n"
+      42
+      3,
+    checkSource
+      dir
+      "make : Int -> (Int -> Int)\n@noinline\nmake x = y => x + y\napply : (Int -> Int) -> Int -> Int\napply f x = f x\nmain = apply (make 40) 2\n"
+      42
+      2,
+    checkSource
+      dir
+      "make : Int -> Int -> (Int -> Int)\n@noinline\nmake x y = z => x * 100 + y * 10 + z\napply : (Int -> Int) -> Int -> Int\napply f x = f x\nmain = apply (make 1 2) 3\n"
+      123
+      2,
+    checkSource
+      dir
+      "loop : (Int -> Int -> Int) -> Int -> Int -> Int\nloop f n acc = if n == 0 then acc else f (n - 1) (acc + 1)\ngo : Int -> Int -> Int\ngo n acc = loop go n acc\nmain = go 1000000 0\n"
+      1000000
+      2,
+    checkSourceWith
+      ["MDK_GC_STRESS=1", "GC_ALL_INTERIOR_POINTERS=1"]
+      dir
+      "make : Int -> (Int -> Int)\n@noinline\nmake x = y => x + y\napply : (Int -> Int) -> Int -> Int\napply f x = f x\nmain = apply (make 40) 2\n"
+      42
+      2,
+  ]
+
+test "VM capturing closures and dynamic tail calls at O0" =
+  withScratchDir (closureSuite "-O0")
+
+test "VM capturing closures and dynamic tail calls at O2" =
+  withScratchDir (closureSuite "-O2")
