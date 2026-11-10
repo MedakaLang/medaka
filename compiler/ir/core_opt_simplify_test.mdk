@@ -397,3 +397,45 @@ test "R4: a leading statement's binder read by the continuation keeps the tuple 
       (CBlock [lead, CSExpr (CTuple [name "t", name "t"])])
       (CTuple [name "t", name "a"])
   expectEqual (sexpOf e) (simplified e)
+
+-- ── atom lets in one block ─────────────────────────────────────────────────
+
+-- `let v1 = x`, `let v2 = v1`, ... `let vN = v(N-1)`, then a read of `vN`.
+atomChain : Int -> CExpr
+atomChain n = CBlock (map atomLet [1..=n] ++ [CSExpr (name "v\{n}")])
+
+atomLet : Int -> CStmt
+atomLet i =
+  CSLet False (pvar "v\{i}") (name (if i == 1 then "x" else "v\{i - 1}"))
+
+test "R1: a chain of 200 atom lets in one block resolves to the final atom" =
+  expectEqual (sexpOf (CBlock [CSExpr (name "x")])) (simplified (atomChain 200))
+
+test "R1: a block let read under a binder of the atom's name keeps the let" =
+  let e = CBlock [
+    CSLet False (pvar "m") (name "n"),
+    CSExpr (CLam [pvar "n"] (name "m")),
+  ]
+  expectEqual (sexpOf e) (simplified e)
+
+test "R1: a block that assigns the atom keeps the let" =
+  let e = CBlock [
+    CSLet False (pvar "m") (name "n"),
+    CSAssign "n" (CLit (LInt 1)),
+    CSExpr (name "m"),
+  ]
+  expectEqual (sexpOf e) (simplified e)
+
+test "R1: a block let kept for capture leaves the lets after it substituted" =
+  expectEqual
+    (sexpOf
+      (CBlock [
+        CSLet False (pvar "m") (name "n"),
+        CSExpr (CTuple [CLam [pvar "n"] (name "m"), name "z"]),
+      ]))
+    (simplified
+      (CBlock [
+        CSLet False (pvar "m") (name "n"),
+        CSLet False (pvar "k") (name "z"),
+        CSExpr (CTuple [CLam [pvar "n"] (name "m"), name "k"]),
+      ]))

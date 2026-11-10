@@ -8,7 +8,14 @@ import ir.core_walk.{
   rewriteProgram,
 }
 import list.{zipWith}
-import support.ordmap.{OrdMap, omEmpty, omHasKey}
+import support.ordmap.{
+  OrdMap,
+  omEmpty,
+  omHasKey,
+  omInsert,
+  omLookup,
+  omSize,
+}
 import support.util.{reverseL}
 import types.runtime_types.{BinderRow(..), BinderTypeTable, binderRowIn}
 -- Core IR simplification: the local rewrites GHC's simplifier makes that move,
@@ -101,29 +108,218 @@ compareInts ">=" a b = Some (a >= b)
 compareInts _ _ _ = None
 
 -- The statements of a block with the `let` rules applied to each statement and
--- the statements after it.
+-- the statements after it.  The atom lets of a block are substituted by one walk
+-- of its statements that carries the pending atoms (see `runPass`).  A `let` the
+-- walk finds it may not substitute is named by its ordinal among the candidate
+-- lets, and the block is walked again with that `let` kept.
 stepStmts : Option BinderTypeTable -> Ref Int -> List CStmt -> List CStmt
-stepStmts table fires = go
+stepStmts table fires stmts = attempt []
   where
-    go [] = []
-    go (s :: rest) = match stmtRule table fires s rest
-      Some stmts => go stmts
-      None => s :: go rest
+    attempt kept =
+      let (out, count, refused) = runPass table kept stmts
+      if refused < 0 then
+        fires := !fires + count
+        out
+      else
+        attempt (refused :: kept)
 
--- The statements [s] and [rest] become, when a `let` rule applies to [s].  A
--- `let` that is the last statement is left: it has no continuation to simplify.
-stmtRule : Option BinderTypeTable ->
-  Ref Int ->
+-- A pending atom `let`: its ordinal among the candidates, the statement tick it
+-- sat at, and the atom (already resolved through the pending atoms before it).
+data Pending = Pending { atOrd : Int, atTick : Int, atAtom : CExpr }
+
+-- The state of one walk over a block's statements.
+-- - [psEnv]: the newest pending atom per name;
+-- - [psBound]: the tick at which a block-level `let` last bound a name, so a
+--   read after it sees another variable and an atom named by it is captured;
+-- - [psWatch]: the pending atoms to refuse when a block assigns a name;
+-- - [psRefused]: the lowest ordinal refused so far, -1 for none.
+data Pass = Pass {
+  psEnv : Ref (OrdMap Pending),
+  psBound : Ref (OrdMap Int),
+  psWatch : Ref (OrdMap (List Int)),
+  psTick : Ref Int,
+  psOrd : Ref Int,
+  psFired : Ref Int,
+  psRefused : Ref Int,
+}
+
+newPass : Unit -> Pass
+newPass _ =
+  Pass
+    (Ref omEmpty)
+    (Ref omEmpty)
+    (Ref omEmpty)
+    (Ref 0)
+    (Ref 0)
+    (Ref 0)
+    (Ref (-1))
+
+-- (statements, rules fired, lowest refused ordinal or -1).  The statements are
+-- the answer only when nothing was refused.  [kept] are ordinals whose `let`
+-- stays, so a refusal found by an earlier walk holds again.
+runPass : Option BinderTypeTable ->
+  List Int ->
+  List CStmt ->
+  (List CStmt, Int, Int)
+runPass table kept stmts =
+  let ps = newPass ()
+  let out = passStmts table kept ps stmts
+  (out, !ps.psFired, !ps.psRefused)
+
+-- [stmts] in order.  Each statement is rewritten by the pending atoms when it is
+-- reached, so a statement is seen as the one-`let`-at-a-time rewrite would see
+-- it: every atom before it already substituted.
+passStmts : Option BinderTypeTable ->
+  List Int ->
+  Pass ->
+  List CStmt ->
+  List CStmt
+passStmts _ _ _ [] = []
+passStmts table kept ps (s0 :: rest) =
+  let tick = nextTick ps
+  passStmt table kept ps tick (applyStmt ps s0) rest
+
+passStmt : Option BinderTypeTable ->
+  List Int ->
+  Pass ->
+  Int ->
   CStmt ->
   List CStmt ->
-  Option (List CStmt)
-stmtRule table fires (CSLet False (PVar y _ bid) rhs) (rest@(_ :: _)) = do
-  atom <- atomFor table bid rhs
-  (CBlock rest2) <- substitute y atom (CBlock rest)
-  Some (fired fires rest2)
-stmtRule _ fires (CSLet False (PTuple pats) rhs) rest =
-  map (stmts => fired fires (stmts ++ rest)) (splitTuple pats rhs (CBlock rest))
-stmtRule _ _ _ _ = None
+  List CStmt
+passStmt table kept ps tick (s@(CSLet False (PVar y _ bid) rhs)) (rest@(_ :: _))
+  | (Some atom) <- atomFor table bid rhs =
+    let ord = nextOrdinal ps
+    if elem ord kept then
+      keepStmt table kept ps tick s rest
+    else
+      adopt ps tick ord y atom
+      passStmts table kept ps rest
+passStmt table kept ps tick (s@(CSLet False (PTuple pats) rhs)) rest =
+  match splitCheck pats rhs
+    None => keepStmt table kept ps tick s rest
+    Some (stmts, leadNames) =>
+      if isEmpty leadNames then
+        fire ps
+        passStmts table kept ps (stmts ++ rest)
+      else
+        let rest2 = applyStmts ps rest
+        if mentions leadNames (CBlock rest2) then
+          keepStmt table kept ps tick s rest2
+        else
+          fire ps
+          passStmts table kept ps (stmts ++ rest2)
+passStmt table kept ps tick s rest = keepStmt table kept ps tick s rest
+
+keepStmt : Option BinderTypeTable ->
+  List Int ->
+  Pass ->
+  Int ->
+  CStmt ->
+  List CStmt ->
+  List CStmt
+keepStmt table kept ps tick s rest =
+  bindStmt ps tick s
+  s :: passStmts table kept ps rest
+
+nextTick : Pass -> Int
+nextTick ps =
+  let r = ps.psTick
+  r := !r + 1
+  !r
+
+nextOrdinal : Pass -> Int
+nextOrdinal ps =
+  let r = ps.psOrd
+  r := !r + 1
+  !r
+
+fire : Pass -> Unit
+fire ps =
+  let r = ps.psFired
+  r := !r + 1
+
+-- The `let` of [y] to [atom] at [tick] is dropped; its reads are replaced as the
+-- later statements are reached.
+adopt : Pass -> Int -> Int -> String -> CExpr -> Unit
+adopt ps tick ord y atom =
+  fire ps
+  bindName ps tick y
+  let env = ps.psEnv
+  env := omInsert y (Pending ord tick atom) !env
+  watchName ps ord y
+  forEach (watchName ps ord) (atomNames atom)
+
+watchName : Pass -> Int -> String -> Unit
+watchName ps ord n =
+  let w = ps.psWatch
+  w := omInsert n (ord :: optionOr [] (omLookup n !w)) !w
+
+bindName : Pass -> Int -> String -> Unit
+bindName ps tick n =
+  let b = ps.psBound
+  b := omInsert n tick !b
+
+bindStmt : Pass -> Int -> CStmt -> Unit
+bindStmt ps tick (CSLet _ pat _) = forEach (bindName ps tick) (patBinders pat)
+bindStmt _ _ _ = ()
+
+forEach : (a -> Unit) -> List a -> Unit
+forEach _ [] = ()
+forEach f (x :: xs) =
+  f x
+  forEach f xs
+
+refuse : Pass -> Int -> Unit
+refuse ps ord =
+  let r = ps.psRefused
+  if !r < 0 || ord < !r then r := ord
+
+-- [stmts] with the pending atoms substituted, refusing those that cannot be.
+applyStmts : Pass -> List CStmt -> List CStmt
+applyStmts ps stmts =
+  if omSize !ps.psEnv == 0 then
+    stmts
+  else match rewriteExprScoped (applyRead ps) omEmpty (CBlock stmts)
+    CBlock out => out
+    _ => stmts
+
+applyStmt : Pass -> CStmt -> CStmt
+applyStmt ps s = match applyStmts ps [s]
+  s2 :: _ => s2
+  [] => s
+
+-- The pending atom of a read, or a block that assigns a watched name.  [scope]
+-- holds the binders passed since the walk began, which is the statement's.
+applyRead : Pass -> OrdMap Unit -> CExpr -> CExpr
+applyRead ps scope (e@(CVar v _)) = match omLookup v !ps.psEnv
+  None => e
+  Some p =>
+    if omHasKey v scope || reboundSince ps v p.atTick then
+      e
+    else if capturing ps scope p.atAtom p.atTick then
+      refuse ps p.atOrd
+      e
+    else
+      p.atAtom
+applyRead ps _ (e@(CBlock stmts)) =
+  forEach (noteAssign ps) stmts
+  e
+applyRead _ _ e = e
+
+noteAssign : Pass -> CStmt -> Unit
+noteAssign ps (CSAssign x _) = match omLookup x !ps.psWatch
+  Some ords => forEach (refuse ps) ords
+  None => ()
+noteAssign _ _ = ()
+
+reboundSince : Pass -> String -> Int -> Bool
+reboundSince ps n tick = match omLookup n !ps.psBound
+  Some t => t > tick
+  None => False
+
+capturing : Pass -> OrdMap Unit -> CExpr -> Int -> Bool
+capturing ps scope (CVar x _) tick = omHasKey x scope || reboundSince ps x tick
+capturing _ _ _ _ = False
 
 -- ── atom substitution ──────────────────────────────────────────────────────
 
@@ -199,12 +395,18 @@ assignsTo _ _ = False
 -- a leading statement binds (it would now see it).
 splitTuple : List Pat -> CExpr -> CExpr -> Option (List CStmt)
 splitTuple pats rhs continuation = do
+  (stmts, leadNames) <- splitCheck pats rhs
+  if mentions leadNames continuation then None else Some stmts
+
+-- The split statements and the names its leading statements bind, when the shape
+-- allows a split at all.
+splitCheck : List Pat -> CExpr -> Option (List CStmt, List String)
+splitCheck pats rhs = do
   (lead, parts) <- tupleParts rhs
   if length parts == length pats
     && all simpleComponent pats
-    && laterFree pats parts
-    && not (mentions (flatMap leadBinders lead) continuation) then
-    Some (lead ++ zipWith (CSLet False) pats parts)
+    && laterFree pats parts then
+    Some (lead ++ zipWith (CSLet False) pats parts, flatMap leadBinders lead)
   else
     None
 
