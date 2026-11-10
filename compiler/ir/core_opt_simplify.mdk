@@ -7,6 +7,7 @@ import ir.constructor_facts.{
 import ir.core_ir.{
   CArm(..),
   CExpr(..),
+  CGuard(..),
   CHead(..),
   CProgram,
   CStmt(..),
@@ -21,7 +22,7 @@ import ir.core_walk.{
   rewriteExprScoped,
   rewriteProgram,
 }
-import list.{findMap, get, zipWith}
+import list.{findMap, get, group, sort, zipWith}
 import support.ordmap.{
   OrdMap,
   omEmpty,
@@ -44,7 +45,13 @@ import types.runtime_types.{BinderRow(..), BinderTypeTable, binderRowIn}
 --   becomes one `let` per component, as GHC's case-of-known-constructor does;
 -- - a `match` on a saturated constructor application, or a nullary constructor,
 --   becomes the arm its decision tree selects, the fields bound by one `let` each
---   in order, when that arm binds them by variables and wildcards alone.
+--   in order, when that arm binds them by variables and wildcards alone;
+-- - a `match` on an `if`, a `match` or a block whose every result is such a
+--   constructor is pushed into those results, each becoming the arm it selects,
+--   when no arm is selected twice and no selected arm reads a name bound on the
+--   way to its result (GHC's case-of-case, without the join points that copying
+--   an arm would need).  A `let` of such an `if` that the `match` then reads is
+--   not rewritten: only the `if` written as the scrutinee is.
 --
 -- The rules run to a fixpoint, bounded at `maxRounds` rounds.  Arithmetic is not
 -- folded: a fixed-width wrap and an `Int` overflow are obligations of the
@@ -111,9 +118,12 @@ step _ fires (e@(CLet False (PTuple pats) rhs body)) =
       (splitTuple pats rhs body))
 step facts fires (CBlock stmts) = CBlock (stepStmts facts.binders fires stmts)
 step facts fires (e@(CDecision scrut arms tree)) =
-  optionOr
-    e
-    (map (known => fired fires known) (knownDecision facts scrut arms tree))
+  match knownDecision facts scrut arms tree
+    Some known => fired fires known
+    None =>
+      optionOr
+        e
+        (map (out => fired fires out) (caseOfCase facts arms tree scrut))
 step _ _ e = e
 
 -- The Bool a condition is known to be: a literal, or the lowered constructor
@@ -133,11 +143,17 @@ knownBool _ = None
 -- when the scrutinee is not known, the walk meets a test of a field, a guard or a
 -- failure, or the selected arm binds more than variables and wildcards.
 knownDecision : SimplifyFacts -> CExpr -> List CArm -> CTree -> Option CExpr
-knownDecision facts scrut arms tree = do
+knownDecision facts scrut arms tree =
+  map (picked => snd picked) (knownArm facts scrut arms tree)
+
+-- The index of the arm `knownDecision` selects, with its block.
+knownArm : SimplifyFacts -> CExpr -> List CArm -> CTree -> Option (Int, CExpr)
+knownArm facts scrut arms tree = do
   (ctor, args) <- knownCtor facts scrut
   i <- selectedLeaf ctor tree
   arm <- get i arms
-  fieldsBlock ctor args arm
+  out <- fieldsBlock ctor args arm
+  Some (i, out)
 
 -- The constructor of a scrutinee and its arguments, when it is applied to exactly
 -- its declared arity.  A local cannot spell a capitalised name, so the stamp on the
@@ -187,6 +203,82 @@ fieldsBlock ctor args (CArm (PCon c pats) [] body)
     && laterFree pats args =
     Some (CBlock (zipWith (CSLet False) pats args ++ [CSExpr body]))
 fieldsBlock _ _ _ = None
+
+-- ── case of case ───────────────────────────────────────────────────────────
+
+-- [scrut], an `if`, a `match` or a block, with each of its results replaced by
+-- the arm of the decision on [arms] and [tree] that the result selects.  `None`
+-- unless every result is a known constructor `knownArm` resolves, no arm is
+-- selected by two results (its body would be copied), and no selected arm reads
+-- a name bound on the way to its result (the binder would capture the read).
+-- The scrutinee's own tests, guards, failures and statements stay where they
+-- are, so everything runs in the order it did, and the arms no result selects
+-- are dropped unrun.
+caseOfCase : SimplifyFacts -> List CArm -> CTree -> CExpr -> Option CExpr
+caseOfCase facts arms tree scrut = withoutCopies (pushedRoot scrut)
+  where
+    pushedRoot e = if resultForm e then pushed [] e else None
+    -- [e] with its results replaced, and the arms they select in result order;
+    -- [bound] holds the names bound on the way from the scrutinee to [e].
+    pushed bound (CIf cond yes no) = do
+      (yes2, picksYes) <- pushed bound yes
+      (no2, picksNo) <- pushed bound no
+      Some (CIf cond yes2 no2, picksYes ++ picksNo)
+    pushed bound (CDecision s inner t) = do
+      let armBound = bound ++ flatMap armBinders inner
+      (inner2, picked) <- collect (map (pushedArm armBound) inner)
+      Some (CDecision s inner2 t, picked)
+    pushed bound (CBlock stmts) = match reverseL stmts
+      (CSExpr result) :: revLead => pushedBlock bound (reverseL revLead) result
+      _ => None
+    pushed bound leaf = do
+      (i, out) <- knownArm facts leaf arms tree
+      if captures bound (get i arms) then None else Some (out, [i])
+    pushedBlock bound lead result = do
+      (result2, picked) <- pushed (bound ++ flatMap leadBinders lead) result
+      Some (CBlock (lead ++ [CSExpr result2]), picked)
+    pushedArm bound (CArm pat guards body) = do
+      (body2, picked) <- pushed bound body
+      Some (CArm pat guards body2, picked)
+    pushedArm _ alt = Some (alt, [])
+
+resultForm : CExpr -> Bool
+resultForm (CIf _ _ _) = True
+resultForm (CDecision _ _ _) = True
+resultForm (CBlock _) = True
+resultForm _ = False
+
+-- The first parts in order and the second parts concatenated, when every one is
+-- present.
+collect : List (Option (a, List Int)) -> Option (List a, List Int)
+collect [] = Some ([], [])
+collect (x :: xs) = do
+  (a, picksHere) <- x
+  (rest, picksRest) <- collect xs
+  Some (a :: rest, picksHere ++ picksRest)
+
+-- The names an inner arm binds for the body it runs: its pattern's and its
+-- guards'.  An or-pattern candidate runs the body of the arm it shares, under
+-- its own guards, so every arm's names are counted for every body.
+armBinders : CArm -> List String
+armBinders (CArm pat guards _) = patBinders pat ++ flatMap guardBinders guards
+armBinders (CArmAlt pat guards _) =
+  patBinders pat ++ flatMap guardBinders guards
+
+guardBinders : CGuard -> List String
+guardBinders (CGBind pat _) = patBinders pat
+guardBinders (CGBool _) = []
+
+-- The selected arm's body reads a name bound on the way to its new place.
+captures : List String -> Option CArm -> Bool
+captures bound (Some (CArm _ _ body)) = mentions bound body
+captures _ _ = True
+
+-- The pushed expression, when no arm is selected by two results.
+withoutCopies : Option (CExpr, List Int) -> Option CExpr
+withoutCopies (Some (out, picked))
+  | all (same => length same == 1) (group (sort picked)) = Some out
+withoutCopies _ = None
 
 -- The comparison operators `CBinPrim` carries (`llvm_emit.intPred`).
 compareInts : String -> Int -> Int -> Option Bool
