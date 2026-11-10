@@ -14,8 +14,11 @@
 
 import test.{expectAll, expectEqual}
 
+-- Deep enough that a call left as a call overflows the 256 MiB stack (a non-tail
+-- sum overflows at this depth under -O0 and -O2); no deeper, since each test pays
+-- for the full loop.
 depth : Int
-depth = 100000000
+depth = 40000000
 
 triangle : Int
 triangle = depth * (depth + 1) / 2

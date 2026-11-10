@@ -199,28 +199,37 @@ else
   diff "$REF" "$IR1" | head -30
 fi
 
-# emitC = clang(IR1); IR2 = emitC emitting the driver — the fixpoint check.
-EMITC="$WORK/emitC"
-echo "step 3: clang IR1 -> emitC (stack $STACK_SIZE) ..."
-if ! clang_ir "$IR1" "$EMITC"; then
-  echo "FAIL (clang emitC): $(cat "$WORK/emitC.cc.err")"; exit 1
-fi
-IR2="$WORK/IR2.ll"
-echo "step 3: IR2 — emitC emitting the emitter graph ..."
-if ! emit "$EMITC" > "$IR2" 2>"$WORK/IR2.err"; then
-  echo "FAIL (emitC native-emit crashed):"; cat "$WORK/IR2.err"; exit 1
-fi
-trim_unit "$IR2"
-abi_matches "$IR2" || exit 1
-
+# C3b is implied when C3a holds: IR1 == REF byte-for-byte means emitC = clang(IR1)
+# is built from the very bytes emitB = clang(REF) was, with the same clang, flags and
+# runtime, so IR2 would be emitB's output a second time.  When C3a fails (a drifted
+# seed), IR1 is a new program and C3b is the only fixpoint evidence, so step 3 runs.
 c3b=0
-if cmp -s "$IR1" "$IR2"; then
+if [ "$c3a" -eq 1 ]; then
   c3b=1
-  echo "C3b PASS: IR1 == IR2 byte-for-byte — FIXPOINT (the compiled compiler reproduces its own output)"
+  echo "C3b PASS (implied by C3a: emitC would be clang of the bytes emitB was, so IR2 == IR1) — FIXPOINT"
 else
-  echo "C3b FAIL: IR1 differs from IR2 (no fixpoint)"
-  cmp "$IR1" "$IR2" | head -5
-  diff "$IR1" "$IR2" | head -30
+  # emitC = clang(IR1); IR2 = emitC emitting the driver — the fixpoint check.
+  EMITC="$WORK/emitC"
+  echo "step 3: clang IR1 -> emitC (stack $STACK_SIZE) ..."
+  if ! clang_ir "$IR1" "$EMITC"; then
+    echo "FAIL (clang emitC): $(cat "$WORK/emitC.cc.err")"; exit 1
+  fi
+  IR2="$WORK/IR2.ll"
+  echo "step 3: IR2 — emitC emitting the emitter graph ..."
+  if ! emit "$EMITC" > "$IR2" 2>"$WORK/IR2.err"; then
+    echo "FAIL (emitC native-emit crashed):"; cat "$WORK/IR2.err"; exit 1
+  fi
+  trim_unit "$IR2"
+  abi_matches "$IR2" || exit 1
+
+  if cmp -s "$IR1" "$IR2"; then
+    c3b=1
+    echo "C3b PASS: IR1 == IR2 byte-for-byte — FIXPOINT (the compiled compiler reproduces its own output)"
+  else
+    echo "C3b FAIL: IR1 differs from IR2 (no fixpoint)"
+    cmp "$IR1" "$IR2" | head -5
+    diff "$IR1" "$IR2" | head -30
+  fi
 fi
 
 echo
