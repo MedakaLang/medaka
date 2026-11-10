@@ -37,7 +37,8 @@ import json.{
 }
 import driver.build_cmd.{envOr, defaultMedakaRoot}
 import driver.loader.{entrySearchRoots, findProjectRootOrSelf, readDeps}
-import support.path.{dirOf, joinPath}
+import support.path.{dirOf, baseOf, joinPath}
+import path.{normalize}
 import io.{runCommandOk}
 import args.{
   ArgSpec,
@@ -2958,25 +2959,53 @@ parseExplainArgs argv = match parseArgs explainArgSpec argv
 -- globs and `corpus` dirs are repo-relative, so an absolute spelling of the
 -- same file must answer as the relative one.  A path outside the root fails
 -- closed: falling through to UNMAPPED would read as a verdict about the tree.
+-- `root` and `canon` are both canonical; `canon` is a prefix-tested string, so
+-- `/repo-other/x` is not under `/repo`.
 export
 explainRelative : String -> String -> Result String String
 explainRelative root canon =
   let prefix = if root == "/" then "/" else "\{root}/"
-  match stripPrefix prefix canon
+  if canon == root then
+    Err
+      "medaka gate explain: \{canon} is the repo root itself, not a path in it"
+  else match stripPrefix prefix canon
     Some rel => Ok rel
     None => Err "medaka gate explain: \{canon} is outside the repo root \{root}"
 
+-- The canonical form of an absolute path that may not exist.  `normalize` runs
+-- FIRST: canonicalizePath hands back an unresolvable path unchanged, so a `..`
+-- left in place would let `/repo/../etc/x` pass the prefix test as under
+-- `/repo`.  An existing path is then canonicalized whole.  A missing one (a file
+-- a diff deleted) has its PARENT canonicalized and its basename re-appended, so
+-- a symlinked spelling of the root still reaches the canonical root.  A missing
+-- parent is handed back as spelled and fails the prefix test rather than
+-- matching by accident.
+realAbsolute : String -> <IO> String
+realAbsolute tok =
+  let norm = normalize tok
+  if fileExists norm then
+    canonicalizePath norm
+  else
+    -- `dirOf "/x"` is "", which stands for the root.
+    let dir = dirOf norm
+    childOf (canonicalizePath (if dir == "" then "/" else dir)) (baseOf norm)
+
+childOf : String -> String -> String
+childOf dir name = if dir == "/" then "/\{name}" else joinPath dir name
+
 -- A relative path is left as spelled, so its output does not change.  An
--- absolute one is canonicalized on both sides, so a symlinked spelling of
--- the root still matches.
+-- absolute one goes through `realAbsolute` before the root test.  `root` must
+-- already be canonical.
+export
+explainTargetIn : String -> String -> <IO> Result String String
+explainTargetIn root tok =
+  if startsWith "/" tok then explainRelative root (realAbsolute tok) else Ok tok
+
 explainTarget : String -> <IO> Result String String
 explainTarget tok =
-  if startsWith "/" tok then
-    explainRelative
-      (canonicalizePath (envOr "MEDAKA_ROOT" (defaultMedakaRoot ())))
-      (canonicalizePath tok)
-  else
-    Ok tok
+  explainTargetIn
+    (canonicalizePath (envOr "MEDAKA_ROOT" (defaultMedakaRoot ())))
+    tok
 
 explainCmdBody : List String -> <IO> Unit
 explainCmdBody argv = match parseExplainArgs argv
