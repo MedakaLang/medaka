@@ -1,0 +1,151 @@
+import backend.bc_isa.{
+  Instruction(..), OperandKind(..), DecodeFault, opcodeAt, encodeInstructions
+}
+import backend.bc_object.{Constant(..), SwitchArm(..)}
+import bytes as B
+import map as M
+import list.{reverse, zip}
+
+-- Both alternatives are valid operands; their tags distinguish relocation
+-- from an immediate index rather than success from failure.
+-- lint-disable-next-line rule-clone-type
+public export data AsmOperand =
+  | Immediate Int
+  | LabelTarget Int
+  deriving (Eq, Debug)
+public export data AsmItem =
+  | Label Int
+  | Emit Int (List AsmOperand)
+  deriving (Eq, Debug)
+public export data SwitchCase = SwitchCase Int Int deriving (Eq, Debug)
+public export data SwitchTemplate =
+  SwitchTemplate (List SwitchCase) Int
+  deriving (Eq, Debug)
+public export data Assembly = Assembly {
+  code : B.Bytes,
+  switches : List Constant,
+}
+public export data AssemblyFault =
+  | DuplicateLabel Int
+  | MissingLabel Int
+  | LabelOutsideCode Int
+  | InvalidLabel Int
+  | InvalidOpcode Int Int
+  | WrongOperandCount Int Int Int
+  | WrongOperandKind Int Int
+  | CodeTooLarge
+  | InvalidEncoding DecodeFault
+  deriving (Eq, Debug, Display)
+
+data Layout = Layout { labels : M.Map Int Int, starts : M.Map Int Unit }
+
+layout : List AsmItem -> Result AssemblyFault Layout
+layout items = go 0 items empty empty
+  where
+    go _ [] labels starts = Ok (Layout labels starts)
+    go at ((Label label) :: rest) labels starts =
+      if label < 0 then
+        Err (InvalidLabel label)
+      else if M.has label labels then
+        Err (DuplicateLabel label)
+      else
+        go at rest (M.set label at labels) starts
+    go at ((Emit opcode operands) :: rest) labels starts = match opcodeAt opcode
+      None => Err (InvalidOpcode at opcode)
+      Some row =>
+        let expected = length row.operands
+        let actual = length operands
+        let next = at + 1 + 4 * expected
+        if expected /= actual then
+          Err (WrongOperandCount at expected actual)
+        else if next > 4294967295 then
+          Err CodeTooLarge
+        else
+          go next rest labels (M.set at () starts)
+
+labelOffset : Layout -> Int -> Result AssemblyFault Int
+labelOffset positions label =
+  if label < 0 then
+    Err (InvalidLabel label)
+  else match M.get label positions.labels
+    None => Err (MissingLabel label)
+    Some at =>
+      if M.has at positions.starts then Ok at else Err (LabelOutsideCode label)
+
+operandValue : Layout ->
+  Int ->
+  Int ->
+  OperandKind ->
+  AsmOperand ->
+  Result AssemblyFault Int
+operandValue positions at index kind operand = match (kind, operand)
+  (Target, LabelTarget label) => labelOffset positions label
+  (Target, Immediate _) => Err (WrongOperandKind at index)
+  (_, LabelTarget _) => Err (WrongOperandKind at index)
+  (_, Immediate value) => Ok value
+
+resolveOperands : Layout ->
+  Int ->
+  List OperandKind ->
+  List AsmOperand ->
+  Result AssemblyFault (List Int)
+resolveOperands positions at kinds operands = go 0 (zip kinds operands) []
+  where
+    go _ [] values = Ok (reverse values)
+    go index ((kind, operand) :: rest) values = do
+      value <- operandValue positions at index kind operand
+      go (index + 1) rest (value :: values)
+
+resolveCode : Layout -> List AsmItem -> Result AssemblyFault (List Instruction)
+resolveCode positions items = go 0 items []
+  where
+    go _ [] instructions = Ok (reverse instructions)
+    go at ((Label _) :: rest) instructions = go at rest instructions
+    go at ((Emit opcode operands) :: rest) instructions = match opcodeAt opcode
+      None => Err (InvalidOpcode at opcode)
+      Some row => do
+        values <- resolveOperands positions at row.operands operands
+        go
+          (at + 1 + 4 * length values)
+          rest
+          (Instruction opcode values :: instructions)
+
+resolveCases : Layout ->
+  List SwitchCase ->
+  Result AssemblyFault (List SwitchArm)
+resolveCases positions cases = go cases []
+  where
+    go [] arms = Ok (reverse arms)
+    go ((SwitchCase key label) :: rest) arms = do
+      target <- labelOffset positions label
+      go rest (SwitchArm key target :: arms)
+
+resolveSwitch : Layout -> SwitchTemplate -> Result AssemblyFault Constant
+resolveSwitch positions (SwitchTemplate cases fallback) = do
+  defaultOffset <- labelOffset positions fallback
+  arms <- resolveCases positions cases
+  Ok (SwitchConstant arms defaultOffset)
+
+resolveSwitches : Layout ->
+  List SwitchTemplate ->
+  Result AssemblyFault (List Constant)
+resolveSwitches positions templates = go templates []
+  where
+    go [] constants = Ok (reverse constants)
+    go (template :: rest) constants = do
+      constant <- resolveSwitch positions template
+      go rest (constant :: constants)
+
+-- Switch constants retain template order, so the caller can reserve their pool
+-- indices before emitting SWITCH_HEADER instructions. Only branch operands may
+-- name labels; every other operand remains in its own index/count space.
+export
+assemble : List AsmItem -> List SwitchTemplate -> Result AssemblyFault Assembly
+assemble items switches = do
+  positions <- layout items
+  instructions <- resolveCode positions items
+  constants <- resolveSwitches positions switches
+  code <- match encodeInstructions instructions
+    Ok bytes => Ok bytes
+    Err fault => Err (InvalidEncoding fault)
+  Ok (Assembly code constants)

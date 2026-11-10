@@ -1,0 +1,103 @@
+import backend.bc_asm.*
+import backend.bc_isa.{Instruction(..), decodeInstructions}
+import backend.bc_object.{Constant(..), SwitchArm(..)}
+import test.{Expectation, expectAll, expectEqual, fail}
+
+refuses : AssemblyFault -> List AsmItem -> List SwitchTemplate -> Expectation
+refuses expected items switches = match assemble items switches
+  Err fault => expectEqual expected fault
+  Ok _ => fail "invalid assembly was accepted"
+
+test "assembly resolves forward and backward labels across variable width instructions" =
+  let items = [
+    Label 0,
+    Emit 0 [Immediate 4],
+    Emit 20 [LabelTarget 2],
+    Emit 7 [Immediate 3, Immediate 0],
+    Emit 19 [LabelTarget 0],
+    Label 2,
+    Emit 0 [Immediate 9],
+    Emit 35 [],
+  ]
+  match assemble items []
+    Err fault => fail (display fault)
+    Ok result =>
+      expectEqual
+        (Ok [
+          Instruction 0 [4],
+          Instruction 20 [24],
+          Instruction 7 [3, 0],
+          Instruction 19 [0],
+          Instruction 0 [9],
+          Instruction 35 [],
+        ])
+        (decodeInstructions result.code)
+
+test "label aliases share instruction starts and unused end labels are legal" =
+  match assemble [Label 4, Label 5, Emit 19 [LabelTarget 5], Label 6] []
+    Err fault => fail (display fault)
+    Ok result =>
+      expectEqual (Ok [Instruction 19 [0]]) (decodeInstructions result.code)
+
+test "assembly rejects ambiguous or unresolved labels" = expectAll [
+  refuses (DuplicateLabel 1) [Label 1, Emit 35 [], Label 1] [],
+  refuses (MissingLabel 8) [Emit 19 [LabelTarget 8]] [],
+  refuses (LabelOutsideCode 2) [Emit 19 [LabelTarget 2], Label 2] [],
+  refuses (InvalidLabel (-1)) [Label (-1)] [],
+  refuses (InvalidLabel (-2)) [Emit 19 [LabelTarget (-2)]] [],
+]
+
+test "only branch operands accept symbolic labels" = expectAll [
+  refuses (WrongOperandKind 0 0) [Emit 19 [Immediate 0]] [],
+  refuses (WrongOperandKind 0 0) [Label 0, Emit 0 [LabelTarget 0]] [],
+  refuses
+    (WrongOperandKind 0 1)
+    [Label 0, Emit 7 [Immediate 0, LabelTarget 0]]
+    [],
+]
+
+test "assembly rejects unknown instructions and wrong operand counts before relocation" = expectAll
+  [
+    refuses (InvalidOpcode 5 255) [Emit 0 [Immediate 0], Emit 255 []] [],
+    refuses (WrongOperandCount 0 2 1) [Emit 7 [Immediate 0]] [],
+    refuses (WrongOperandCount 0 0 1) [Emit 35 [Immediate 0]] [],
+  ]
+
+test "switch relocation preserves pool keys, arm order and table order" =
+  let items = [Label 1, Emit 0 [Immediate 0], Label 2, Emit 35 []]
+  let switches =
+    [SwitchTemplate [SwitchCase 8 2, SwitchCase 3 1] 2, SwitchTemplate [] 1]
+  match assemble items switches
+    Err fault => fail (display fault)
+    Ok result =>
+      expectEqual
+        [SwitchConstant [SwitchArm 8 5, SwitchArm 3 0] 5, SwitchConstant [] 0]
+        result.switches
+
+test "switch targets obey the same label boundary rules as branches" = expectAll
+  [
+    refuses
+      (MissingLabel 3)
+      [Label 1, Emit 35 []]
+      [SwitchTemplate [SwitchCase 0 3] 1],
+    refuses
+      (LabelOutsideCode 2)
+      [Label 1, Emit 35 [], Label 2]
+      [SwitchTemplate [] 2],
+  ]
+
+test "operand value ranges are checked by the shared instruction encoder" =
+  match assemble [Emit 0 [Immediate (-1)]] []
+    Err (InvalidEncoding _) => expectEqual True True
+    Err fault => fail (display fault)
+    Ok _ => fail "negative constant index was accepted"
+
+test "large label streams resolve without repeated list scans" =
+  let count = 10000
+  let items =
+    flatMap (i => [Label i, Emit 19 [LabelTarget ((i + 1) % count)]]) [0..count]
+  match assemble items []
+    Err fault => fail (display fault)
+    Ok result => match decodeInstructions result.code
+      Err fault => fail (display fault)
+      Ok instructions => expectEqual count (length instructions)
