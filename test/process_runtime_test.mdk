@@ -366,3 +366,21 @@ test "idle process sessions bound scheduler polling and CPU" = withScratchDir
         ]
         "passed",
     ])
+
+test "withScratchDir removes a mode 000 subdirectory and the directory holding it" = withScratchDir
+  (outer =>
+    let record = "\{outer}/dir"
+    expectAll [
+      withScratchDir (dir =>
+        let locked = "\{dir}/locked"
+        expectAll [
+          expectSpawnOk "mkdir" [locked],
+          expectSpawnOk "chmod" ["000", locked],
+          expectSpawnOk "sh" [
+            "-c", "printf %s \"$1\" > \"$2\"", "sh", dir, record
+          ],
+        ]),
+      expectSpawnOk "sh" [
+        "-c", "test -s \"$1\" && ! test -e \"$(cat \"$1\")\"", "sh", record
+      ],
+    ])
