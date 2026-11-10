@@ -11,6 +11,7 @@ import types.private_mangle.{mangleUnitsEv}
 import types.publish.{TcReport}
 import types.tc_types.{ElabResult}
 import frontend.parser.{parse}
+import frontend.ast.{Decl(..)}
 import frontend.desugar.{desugar}
 import ir.core_ir_lower.{lowerProgramEmitWith}
 import test.{Expectation, expectEqual, expectAll, expectTrue, fail}
@@ -18,15 +19,21 @@ import test_process.{medakaRoot, boundedVerb, withScratchDir}
 import bytes as B
 import string.{words, toInt, join}
 
+runtimeTypeDecl : Decl -> Bool
+runtimeTypeDecl (DData { dataName = name }) =
+  name == "Option" || name == "Result" || name == "Ordering"
+runtimeTypeDecl _ = False
+
 compileObject : String -> <IO, FileRead> Result String BytecodeObject
 compileObject source = do
   runtimeSource <- readFile (medakaRoot () ++ "/stdlib/runtime.mdk")
+  coreSource <- readFile (medakaRoot () ++ "/stdlib/core.mdk")
   let (elab, report, _) = elaborateModulesWithReport
     defaultDriveInputs
     False
     None
     (parse runtimeSource)
-    []
+    (filter runtimeTypeDecl (parse coreSource))
     [("sample", desugar (parse source))]
   let errors =
     flatMap
@@ -119,6 +126,7 @@ buildProbe dir opt =
     root ++ "/test/vm/dictionary_test.c",
     root ++ "/test/vm/array_test.c",
     root ++ "/test/vm/global_test.c",
+    root ++ "/test/vm/constructor_test.c",
     root ++ "/runtime/vm/interp.c",
     root ++ "/runtime/vm/link.c",
     root ++ "/runtime/vm/stack.c",
@@ -128,6 +136,7 @@ buildProbe dir opt =
     root ++ "/runtime/vm/apply.c",
     root ++ "/runtime/vm/number.c",
     root ++ "/runtime/vm/dictionary.c",
+    root ++ "/runtime/vm/constructor.c",
     root ++ "/runtime/medaka_rt.c",
     root ++ "/runtime/medaka_process.c",
     "-o",
@@ -802,3 +811,64 @@ test "VM module values initialize before execution at O0" =
 
 test "VM module values initialize before execution at O2" =
   withScratchDir (globalSuite "-O2")
+
+constructorSuite : String ->
+  String ->
+  <Exec, IO, FileRead, FileWrite> Expectation
+constructorSuite opt dir = match buildProbe dir opt
+  Err e => fail e
+  Ok () => expectAll [
+    checkBoundedSourceWith
+      []
+      dir
+      "decode : Option Int -> Int\ndecode value = match value\n  Some x => x\n  None => 0\nmain = decode (Some 42)\n"
+      42
+      8,
+    checkBoundedSourceWith
+      []
+      dir
+      "decode : Option Int -> Int\ndecode value = match value\n  Some x => x\n  None => 42\nmain = decode None\n"
+      42
+      8,
+    checkBoundedSourceWith
+      []
+      dir
+      "decode : Result Int Int -> Int\ndecode value = match value\n  Ok x => x\n  Err x => x\nmain = decode (Err 42)\n"
+      42
+      8,
+    checkBoundedSourceWith
+      []
+      dir
+      "decode : Result Int Int -> Int\ndecode value = match value\n  Ok x => x\n  Err x => 0\nmain = decode (Ok 42)\n"
+      42
+      8,
+    checkBoundedSourceWith
+      []
+      dir
+      "score : Ordering -> Int\nscore value = match value\n  Lt => 1\n  Eq => 42\n  Gt => 3\nmain = score Eq\n"
+      42
+      8,
+    checkBoundedSourceWith
+      []
+      dir
+      "apply : (Int -> Option Int) -> Int\napply f = match f 42\n  Some x => x\n  None => 0\nmain = apply Some\n"
+      42
+      12,
+    checkGcBoundedSource
+      dir
+      "main = let held = Some (20, 22) in let xs = arrayMakeWith 100 (i => Some (held, i)) in match arrayGetUnsafe 99 xs\n  Some (Some (x, y), _) => x + y\n  _ => 0\n"
+      42
+      12,
+    checkBoundedSourceWith
+      []
+      dir
+      "main = match Some [20, 22]\n  Some (x :: y :: _) => x + y\n  _ => 0\n"
+      42
+      8,
+  ]
+
+test "VM built-in constructors and match switches at O0" =
+  withScratchDir (constructorSuite "-O0")
+
+test "VM built-in constructors and match switches at O2" =
+  withScratchDir (constructorSuite "-O2")

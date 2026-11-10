@@ -11,7 +11,7 @@ reusing its result slot. It remains live after program destruction. Each run own
 its stack, so it does not mutate the program.
 
 This execution slice accepts closed, single-module programs with numeric, Char, Bool,
-Unit and UTF-8 String constants; tuples, lists and arrays; locals and patterns;
+Unit and UTF-8 String constants; tuples, lists, arrays and built-in Option/Result/Ordering constructors; locals and patterns;
 checked Int arithmetic, wrapping fixed-width arithmetic, Float operations and
 scalar comparisons; String concatenation and lengths; array access and mutation; fixed-width integer conversions and U64 bit kernels; capturing
 closures, recursive local bindings, references, dictionary methods and exact dynamic calls; exact calls, exact tail calls, returns and match traps.
@@ -112,3 +112,11 @@ only a successfully initialized program using the host's normal synchronization;
 concurrent initialization or destruction is unsupported. After initialization,
 global bindings are fixed and each execution retains its own stack. Escaped closures
 keep their program and globals alive after the external program handle is destroyed.
+
+Built-in constructor references resolve only exact canonical `core` identities,
+ordinals and arities from the native ABI roster. Nullary constructors use tagged
+headers; boxed constructors share the native header/payload layout. Constructor
+constants cannot be used as ordinary literal values. Match-switch keys resolve to
+unique headers and sorted lookup tables, and every destination is checked even
+in unreachable code. Deduplicated CFG destinations share an input-size validation
+budget, so repeated switch-table references cannot expand validation without bound.

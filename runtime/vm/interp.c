@@ -5,6 +5,7 @@
 #include "apply.h"
 #include "number.h"
 #include "dictionary.h"
+#include "constructor.h"
 #include <gc.h>
 #include <limits.h>
 #include <string.h>
@@ -98,6 +99,8 @@ static int execute(const mdk_vm_program *program, uint32_t entry, mdk_vm_word cl
 
   static void *const dispatch[MDK_BC_OPCODE_COUNT] = {
     [MDK_BC_CONST] = &&constant,
+    [MDK_BC_CONSTRUCTOR] = &&constructor, [MDK_BC_TEST_TAG] = &&test_tag,
+    [MDK_BC_SWITCH_HEADER] = &&switch_header,
     [MDK_BC_GLOBAL_GET] = &&global_get, [MDK_BC_GLOBAL_INIT] = &&global_init,
     [MDK_BC_MAKE_DICT] = &&make_dictionary, [MDK_BC_NULL_DICT] = &&null_dictionary,
     [MDK_BC_DICT_SLOT] = &&dictionary_slot,
@@ -254,8 +257,24 @@ global_init:
     global->written = 1;
   }
   goto next;
+constructor:
+  {
+    size_t base = stack.word_count - args[1];
+    const mdk_vm_constructor *constructor = program->references[program->constants[args[0]].reference].constructor;
+    value = mdk_vm_construct(constructor, stack.words + base);
+    if (!value) { reason = "constructor allocation failed"; goto failed; }
+    if (!mdk_vm_stack_resize(&stack, base)) goto failed;
+  }
+  goto push;
+test_tag:
+  value = mdk_vm_constructor_test(pop(&stack),
+      program->references[program->constants[args[0]].reference].constructor) ? 3 : 1;
+  goto push;
+switch_header:
+  frame->pc = mdk_vm_switch_target(program->constants[args[0]].table, pop(&stack));
+  goto next;
 constant:
-  value = program->constants[args[0]];
+  value = program->constants[args[0]].value;
   goto push;
 new_cell:
   {
@@ -320,14 +339,14 @@ branch:
   goto next;
 test_literal:
   value = pop(&stack);
-  if (program->constants[args[0]] & 1)
-    value = value == program->constants[args[0]] ? 3 : 1;
-  else if (mdk_vm_string(program->constants[args[0]]))
-    value = mdk_vm_string(value) ? mdk_string_eq(value, program->constants[args[0]]) : 1;
+  if (program->constants[args[0]].value & 1)
+    value = value == program->constants[args[0]].value ? 3 : 1;
+  else if (mdk_vm_string(program->constants[args[0]].value))
+    value = mdk_vm_string(value) ? mdk_string_eq(value, program->constants[args[0]].value) : 1;
   else {
-    mdk_vm_word header = ((mdk_vm_word *)(uintptr_t)program->constants[args[0]])[0];
+    mdk_vm_word header = ((mdk_vm_word *)(uintptr_t)program->constants[args[0]].value)[0];
     unsigned kind = header == MDK_FLOAT_TAG ? MDK_BC_KIND_FLOAT : header == MDK_U64_TAG ? MDK_BC_KIND_U64 : MDK_BC_KIND_I64;
-    if (!mdk_vm_number_binary(MDK_BC_EQ, kind, value, program->constants[args[0]], &value)) value = 1;
+    if (!mdk_vm_number_binary(MDK_BC_EQ, kind, value, program->constants[args[0]].value, &value)) value = 1;
   }
   goto push;
 test_unit:
@@ -414,7 +433,8 @@ test_nil:
 field_get:
   value = pop(&stack);
   if (!mdk_vm_field(value, args[0], &value) &&
-      !mdk_vm_dictionary_field(value, args[0], 0, &value)) {
+      !mdk_vm_dictionary_field(value, args[0], 0, &value) &&
+      !mdk_vm_constructor_field(value, args[0], &value)) {
     reason = "invalid field projection"; goto failed;
   }
   goto push;

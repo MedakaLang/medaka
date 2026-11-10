@@ -36,19 +36,47 @@ typedef struct {
 } mdk_vm_global;
 
 typedef struct {
+  uint32_t type_ref;
+  const unsigned char *name;
+  uint32_t name_size, ordinal, arity;
+  mdk_vm_word header;
+} mdk_vm_constructor;
+
+typedef struct {
   unsigned kind;
   uint32_t function;
   mdk_vm_dictionary_template *dictionary;
   mdk_vm_global *global;
+  unsigned runtime_type;
+  mdk_vm_constructor *constructor;
 } mdk_vm_reference;
 
 enum mdk_vm_init_state { MDK_VM_LOADED, MDK_VM_INITIALIZING, MDK_VM_READY, MDK_VM_INIT_FAILED };
+
+typedef struct {
+  uint32_t key, target;
+  mdk_vm_word header;
+} mdk_vm_switch_arm;
+
+typedef struct {
+  uint32_t count, fallback;
+  mdk_vm_switch_arm *arms;
+  uint32_t *targets;
+  size_t target_count;
+} mdk_vm_switch;
+
+typedef struct {
+  unsigned kind;
+  uint32_t reference;
+  mdk_vm_word value;
+  mdk_vm_switch *table;
+} mdk_vm_constant;
 
 struct mdk_vm_program {
   const void *identity;
   struct mdk_vm_program **root;
   unsigned char *image;
-  mdk_vm_word *constants;
+  mdk_vm_constant *constants;
   uint32_t constant_count;
   mdk_vm_reference *references;
   uint32_t reference_count;
