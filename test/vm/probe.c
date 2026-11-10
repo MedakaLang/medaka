@@ -8,13 +8,15 @@ int vm_object_tests(void);
 int vm_stack_tests(void);
 int vm_result_tests(void);
 int vm_integer_test(void);
+int vm_closure_tests(void);
+int vm_apply_tests(void);
 
 const long long MDK_PROGRAM_ABI_SYMBOL = MDK_ABI_VERSION;
 
 int mdk_program_main(int argc, char **argv) {
   if (argc == 2 && !strcmp(argv[1], "--self-test")) {
-    if (vm_object_tests() || vm_stack_tests() || vm_result_tests() || vm_integer_test()) return 1;
-    puts("VM object, stack, result and integer tests passed");
+    if (vm_object_tests() || vm_stack_tests() || vm_result_tests() || vm_integer_test() || vm_closure_tests() || vm_apply_tests()) return 1;
+    puts("VM runtime self-tests passed");
     return 0;
   }
   if (argc != 3) return 64;

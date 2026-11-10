@@ -1,6 +1,8 @@
 #include "object.h"
 #include "value.h"
 #include "integer.h"
+#include "closure.h"
+#include "apply.h"
 #include <gc.h>
 #include <limits.h>
 #include <string.h>
@@ -61,26 +63,43 @@ static mdk_vm_word arithmetic(unsigned opcode, long long a, long long b) {
   return tag(result);
 }
 
+static void reverse_words(mdk_vm_word *words, size_t count) {
+  for (size_t i = 0; i < count / 2; ++i) {
+    mdk_vm_word temporary = words[i];
+    words[i] = words[count - i - 1];
+    words[count - i - 1] = temporary;
+  }
+}
+
 void mdk_vm_result_destroy(mdk_vm_result *result) {
   if (!result) return;
   if (result->root) GC_free(result->root);
   memset(result, 0, sizeof(*result));
 }
 
-int mdk_vm_run(const mdk_vm_program *program, uint32_t entry, mdk_vm_limits limits,
-               mdk_vm_result *result, mdk_vm_fault *fault) {
+static int execute(const mdk_vm_program *program, uint32_t entry, mdk_vm_word closure,
+                   const mdk_vm_word *arguments, uint32_t count, mdk_vm_limits limits,
+                   mdk_vm_result *result, mdk_vm_fault *fault) {
   if (fault) *fault = (mdk_vm_fault){NULL, UINT32_MAX, 0};
   if (result) memset(result, 0, sizeof(*result));
   if (!program || !result || entry >= program->function_count)
     return mdk_vm_error(fault, entry, 0, "invalid VM entry");
-  if (program->functions[entry].arguments)
-    return mdk_vm_error(fault, entry, 0, "VM entry must be nullary");
+  if ((!closure && program->functions[entry].arguments != count) || (count && !arguments))
+    return mdk_vm_error(fault, entry, 0, "VM entry arity mismatch");
+  if (program->functions[entry].captures && !closure)
+    return mdk_vm_error(fault, entry, 0, "VM entry requires a closure");
   mdk_vm_stack stack;
   if (!mdk_vm_stack_init(&stack, limits.words, limits.frames))
     return mdk_vm_error(fault, entry, 0, "invalid VM stack limits");
 
   static void *const dispatch[MDK_BC_OPCODE_COUNT] = {
     [MDK_BC_CONST] = &&constant,
+    [MDK_BC_CELL_NEW] = &&new_cell, [MDK_BC_REF] = &&new_cell,
+    [MDK_BC_CELL_GET] = &&get_cell,
+    [MDK_BC_CELL_SET] = &&set_cell, [MDK_BC_SET_REF] = &&set_cell,
+    [MDK_BC_CLOSURE] = &&make_closure, [MDK_BC_LOAD_CAPTURE] = &&load_capture,
+    [MDK_BC_CALL_DYNAMIC] = &&dynamic_call, [MDK_BC_TAIL_DYNAMIC] = &&dynamic_call,
+    [MDK_BC_CALL_PARTIAL] = &&apply_known, [MDK_BC_CALL_OVER] = &&apply_known,
     [MDK_BC_U8_TRUNCATE] = &&integer,
     [MDK_BC_U8_TO_INT] = &&integer,
     [MDK_BC_U16_TRUNCATE] = &&integer,
@@ -136,19 +155,38 @@ int mdk_vm_run(const mdk_vm_program *program, uint32_t entry, mdk_vm_limits limi
   mdk_vm_word *result_root = NULL;
   mdk_vm_frame *frame;
   const mdk_vm_function *function;
-  if (!mdk_vm_stack_resize(&stack, program->functions[entry].slots) ||
-      !mdk_vm_stack_frame(&stack, (mdk_vm_frame){entry, 0, 0, program->functions[entry].slots}))
+  size_t entry_words = closure ? (size_t)count + 1 : (size_t)program->functions[entry].slots + 1;
+  if (!mdk_vm_stack_resize(&stack, entry_words) ||
+      !mdk_vm_stack_frame(&stack, closure
+        ? (mdk_vm_frame){UINT32_MAX, count, 0, count}
+        : (mdk_vm_frame){entry, 0, 0, entry_words}))
     goto failed;
+  if (count) memcpy(stack.words, arguments, (size_t)count * sizeof(*arguments));
+  stack.words[entry_words - 1] = closure;
 
 next:
   frame = stack.frames + stack.frame_count - 1;
   owner = frame->function;
-  function = program->functions + owner;
-  at = (uint32_t)frame->pc;
+  at = owner == UINT32_MAX ? 0 : (uint32_t)frame->pc;
   if ((limits.steps && steps == limits.steps) || steps == UINT64_MAX) {
     reason = "VM instruction limit reached"; goto failed;
   }
   ++steps;
+  if (owner == UINT32_MAX) {
+    size_t remaining = frame->pc, base = frame->base;
+    if (stack.word_count != base + remaining + 1) {
+      reason = "invalid apply continuation"; goto failed;
+    }
+    value = stack.words[base + remaining];
+    if (remaining) memmove(stack.words + base + 1, stack.words + base,
+                            remaining * sizeof(*stack.words));
+    stack.words[base] = value;
+    frame->operands = base;
+    args[0] = (uint32_t)remaining;
+    opcode = MDK_BC_TAIL_DYNAMIC;
+    goto dynamic_call;
+  }
+  function = program->functions + owner;
   opcode = function->code[frame->pc++];
   const struct mdk_bc_shape *shape = mdk_bc_shape_at(opcode);
   if (!shape || !dispatch[opcode]) { reason = "unsupported opcode"; goto failed; }
@@ -165,6 +203,47 @@ next:
 
 constant:
   value = program->constants[args[0]];
+  goto push;
+new_cell:
+  {
+    mdk_vm_word initial = opcode == MDK_BC_CELL_NEW ? 1 : stack.words[stack.word_count - 1];
+    value = mdk_vm_make_cell(MDK_REF_TAG, 1, &initial);
+    if (!value) { reason = "reference allocation failed"; goto failed; }
+    if (opcode == MDK_BC_REF) (void)pop(&stack);
+  }
+  goto push;
+get_cell:
+  {
+    mdk_vm_word *cell = mdk_vm_cell(pop(&stack), 2);
+    if (!cell || cell[0] != MDK_REF_TAG) { reason = "invalid reference cell"; goto failed; }
+    value = cell[1];
+  }
+  goto push;
+set_cell:
+  {
+    size_t base = stack.word_count - 2;
+    mdk_vm_word *cell = mdk_vm_cell(stack.words[base], 2);
+    if (!cell || cell[0] != MDK_REF_TAG) { reason = "invalid reference cell"; goto failed; }
+    cell[1] = stack.words[base + 1];
+    if (!mdk_vm_stack_resize(&stack, base)) goto failed;
+    if (opcode == MDK_BC_CELL_SET) goto next;
+    value = 1;
+  }
+  goto push;
+make_closure:
+  {
+    size_t base = stack.word_count - args[1];
+    value = mdk_vm_closure_new(program, program->references[args[0]], stack.words + base);
+    if (!value) { reason = "closure allocation failed"; goto failed; }
+    if (!mdk_vm_stack_resize(&stack, base)) goto failed;
+  }
+  goto push;
+load_capture:
+  {
+    mdk_vm_word *cell = (mdk_vm_word *)(uintptr_t)stack.words[frame->operands - 1];
+    if (!cell) { reason = "missing frame closure"; goto failed; }
+    value = cell[MDK_VM_CAPTURE_START + args[0]];
+  }
   goto push;
 load_slot:
   value = stack.words[frame->base + args[0]];
@@ -322,9 +401,10 @@ call:
     uint32_t target = program->references[args[0]];
     const mdk_vm_function *callee = program->functions + target;
     size_t base = stack.word_count - args[1];
-    if (callee->slots > stack.word_limit - base ||
-        !mdk_vm_stack_resize(&stack, base + callee->slots) ||
-        !mdk_vm_stack_frame(&stack, (mdk_vm_frame){target, 0, base, base + callee->slots}))
+    size_t words = (size_t)callee->slots + 1;
+    if (words > stack.word_limit - base ||
+        !mdk_vm_stack_resize(&stack, base + words) ||
+        !mdk_vm_stack_frame(&stack, (mdk_vm_frame){target, 0, base, base + words}))
       goto failed;
   }
   goto next;
@@ -334,15 +414,96 @@ tail_call:
     const mdk_vm_function *callee = program->functions + target;
     size_t source = stack.word_count - args[1], base = frame->base;
     if (source != frame->operands) { reason = "tail call leaves operands"; goto failed; }
-    if (callee->slots > stack.word_limit - base) goto failed;
-    size_t end = base + callee->slots;
+    size_t words = (size_t)callee->slots + 1;
+    if (words > stack.word_limit - base) goto failed;
+    size_t end = base + words;
     if (end > stack.word_count && !mdk_vm_stack_resize(&stack, end)) goto failed;
     if (args[1])
       memmove(stack.words + base, stack.words + source, (size_t)args[1] * sizeof(*stack.words));
     if (!mdk_vm_stack_resize(&stack, end)) goto failed;
     if (callee->slots > args[1])
       memset(stack.words + base + args[1], 0, (callee->slots - args[1]) * sizeof(*stack.words));
+    stack.words[end - 1] = 0;
     *frame = (mdk_vm_frame){target, 0, base, end};
+  }
+  goto next;
+apply_known:
+  {
+    uint32_t count = args[1];
+    size_t source = stack.word_count - count;
+    value = mdk_vm_closure_new(program, program->references[args[0]], NULL);
+    if (!value || !mdk_vm_stack_push(&stack, value)) goto failed;
+    if (count) memmove(stack.words + source + 1, stack.words + source,
+                       (size_t)count * sizeof(*stack.words));
+    stack.words[source] = value;
+    args[0] = count;
+    opcode = MDK_BC_CALL_DYNAMIC;
+  }
+  goto dynamic_call;
+dynamic_call:
+  {
+    size_t source = stack.word_count - args[0] - 1;
+    mdk_vm_word callable = stack.words[source], callee_closure;
+    const mdk_vm_program *owner_program;
+    uint32_t target, saved;
+    if (!mdk_vm_callable(callable, &owner_program, &target, &callee_closure, &saved) ||
+        owner_program != program) {
+      reason = "dynamic target is not a local VM callable"; goto failed;
+    }
+    int tail = opcode == MDK_BC_TAIL_DYNAMIC;
+    if (tail && source != frame->operands) { reason = "tail call leaves operands"; goto failed; }
+    if (saved) {
+      if (saved > UINT32_MAX - args[0] || saved > stack.word_limit - stack.word_count ||
+          !mdk_vm_stack_resize(&stack, stack.word_count + saved)) goto failed;
+      mdk_vm_word *pap = (mdk_vm_word *)(uintptr_t)callable;
+      if (args[0]) memmove(stack.words + source + 1 + saved, stack.words + source + 1,
+                           (size_t)args[0] * sizeof(*stack.words));
+      memcpy(stack.words + source + 1, pap + MDK_PAP_ARGS_SLOT, (size_t)saved * sizeof(*stack.words));
+      args[0] += saved;
+    }
+    stack.words[source] = callee_closure;
+    const mdk_vm_function *callee = program->functions + target;
+    if (args[0] < callee->arguments) {
+      value = mdk_vm_pap(callee_closure, args[0], stack.words + source + 1);
+      if (!value) { reason = "partial application allocation failed"; goto failed; }
+      if (!mdk_vm_stack_resize(&stack, source)) goto failed;
+      if (tail) {
+        if (!mdk_vm_stack_push(&stack, value)) goto failed;
+        goto return_value;
+      }
+      goto push;
+    }
+    size_t base = tail ? frame->base : source;
+    if (args[0] > callee->arguments) {
+      size_t count = (size_t)args[0] + 1;
+      uint32_t remaining = args[0] - callee->arguments;
+      if (source != base) memmove(stack.words + base, stack.words + source, count * sizeof(*stack.words));
+      /* Rotate [closure, saturated args, surplus] to [surplus, closure, args].
+         The continuation's words stay below the callee's cleanup boundary. */
+      reverse_words(stack.words + base, (size_t)callee->arguments + 1);
+      reverse_words(stack.words + base + callee->arguments + 1, remaining);
+      reverse_words(stack.words + base, count);
+      if (!mdk_vm_stack_resize(&stack, base + count)) goto failed;
+      mdk_vm_frame continuation = {UINT32_MAX, remaining, base, base + remaining};
+      if (tail) *frame = continuation;
+      else if (!mdk_vm_stack_frame(&stack, continuation)) goto failed;
+      source = base + remaining;
+      base = source;
+      args[0] = callee->arguments;
+      tail = 0;
+    }
+    size_t words = (size_t)callee->slots + 1;
+    if (words > stack.word_limit - base) goto failed;
+    size_t end = base + words;
+    if (end > stack.word_count && !mdk_vm_stack_resize(&stack, end)) goto failed;
+    if (args[0]) memmove(stack.words + base, stack.words + source + 1,
+                         (size_t)args[0] * sizeof(*stack.words));
+    if (callee->slots > args[0])
+      memset(stack.words + base + args[0], 0, (callee->slots - args[0]) * sizeof(*stack.words));
+    stack.words[end - 1] = callee_closure;
+    if (!mdk_vm_stack_resize(&stack, end)) goto failed;
+    if (tail) *frame = (mdk_vm_frame){target, 0, base, end};
+    else if (!mdk_vm_stack_frame(&stack, (mdk_vm_frame){target, 0, base, end})) goto failed;
   }
   goto next;
 return_value:
@@ -379,4 +540,22 @@ failed:
   mdk_vm_error(fault, owner, at, reason);
   mdk_vm_stack_destroy(&stack);
   return 0;
+}
+
+int mdk_vm_run(const mdk_vm_program *program, uint32_t entry, mdk_vm_limits limits,
+               mdk_vm_result *result, mdk_vm_fault *fault) {
+  return execute(program, entry, 0, NULL, 0, limits, result, fault);
+}
+
+int mdk_vm_apply(long long closure, const long long *arguments, uint32_t count,
+                 mdk_vm_limits limits, mdk_vm_result *result, mdk_vm_fault *fault) {
+  const mdk_vm_program *program;
+  uint32_t target;
+  mdk_vm_word original;
+  uint32_t saved;
+  if (!mdk_vm_callable(closure, &program, &target, &original, &saved)) {
+    if (result) memset(result, 0, sizeof(*result));
+    return mdk_vm_error(fault, UINT32_MAX, 0, "target is not a VM callable");
+  }
+  return execute(program, target, closure, arguments, count, limits, result, fault);
 }

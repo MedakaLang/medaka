@@ -11,12 +11,17 @@ typedef struct {
   uint32_t name_size;
   uint32_t arguments;
   uint32_t slots;
+  uint32_t captures;
   const unsigned char *code;
   uint32_t code_size;
   unsigned char *starts;
 } mdk_vm_function;
 
+extern const char mdk_vm_program_identity;
+
 struct mdk_vm_program {
+  const void *identity;
+  struct mdk_vm_program **root;
   unsigned char *image;
   mdk_vm_word *constants;
   uint32_t constant_count;
