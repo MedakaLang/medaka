@@ -4,10 +4,12 @@
 #include "closure.h"
 #include "apply.h"
 #include "number.h"
+#include "dictionary.h"
 #include <gc.h>
 #include <limits.h>
 #include <string.h>
 
+extern _Noreturn void mdk_dispatch_no_impl(void);
 extern _Noreturn void mdk_div_zero_at(unsigned long long);
 extern _Noreturn void mdk_mod_zero_at(unsigned long long);
 extern _Noreturn void mdk_int_overflow_at(long long, long long, long long, unsigned long long);
@@ -95,6 +97,8 @@ static int execute(const mdk_vm_program *program, uint32_t entry, mdk_vm_word cl
 
   static void *const dispatch[MDK_BC_OPCODE_COUNT] = {
     [MDK_BC_CONST] = &&constant,
+    [MDK_BC_MAKE_DICT] = &&make_dictionary, [MDK_BC_NULL_DICT] = &&null_dictionary,
+    [MDK_BC_DICT_SLOT] = &&dictionary_slot,
     [MDK_BC_INT_TO_FLOAT] = &&number_conversion, [MDK_BC_FLOAT_TO_INT] = &&number_conversion,
     [MDK_BC_PI] = &&number_conversion, [MDK_BC_E] = &&number_conversion,
     [MDK_BC_CHAR_MIN] = &&char_bound, [MDK_BC_CHAR_MAX] = &&char_bound,
@@ -237,7 +241,7 @@ set_cell:
 make_closure:
   {
     size_t base = stack.word_count - args[1];
-    value = mdk_vm_closure_new(program, program->references[args[0]], stack.words + base);
+    value = mdk_vm_closure_new(program, program->references[args[0]].function, stack.words + base);
     if (!value) { reason = "closure allocation failed"; goto failed; }
     if (!mdk_vm_stack_resize(&stack, base)) goto failed;
   }
@@ -363,7 +367,9 @@ test_nil:
   value = pop(&stack) == mdk_nil() ? 3 : 1;
   goto push;
 field_get:
-  if (!mdk_vm_field(pop(&stack), args[0], &value)) {
+  value = pop(&stack);
+  if (!mdk_vm_field(value, args[0], &value) &&
+      !mdk_vm_dictionary_field(value, args[0], 0, &value)) {
     reason = "invalid field projection"; goto failed;
   }
   goto push;
@@ -410,6 +416,28 @@ string_length:
   if (!mdk_vm_string(value)) { reason = "length operand is not String"; goto failed; }
   value = tag(((mdk_vm_word *)(uintptr_t)value)[opcode == MDK_BC_STRING_LENGTH ? 2 : 1]);
   goto push;
+make_dictionary:
+  {
+    size_t base = stack.word_count - args[1];
+    for (size_t i = base; i < stack.word_count; ++i)
+      if (stack.words[i] && !mdk_vm_dictionary(stack.words[i])) {
+        reason = "invalid dictionary witness"; goto failed;
+      }
+    value = mdk_vm_dictionary_new(program->references[args[0]].dictionary, stack.words + base);
+    if (!value) { reason = "dictionary allocation failed"; goto failed; }
+    if (!mdk_vm_stack_resize(&stack, base)) goto failed;
+  }
+  goto push;
+null_dictionary:
+  value = 0;
+  goto push;
+dictionary_slot:
+  value = pop(&stack);
+  if (!value) mdk_dispatch_no_impl();
+  if (!mdk_vm_dictionary_field(value, args[0], 1, &value)) {
+    reason = "invalid dictionary method slot"; goto failed;
+  }
+  goto push;
 number_conversion:
   {
     size_t base = stack.word_count - (size_t)shape->pops;
@@ -434,7 +462,7 @@ int_bound:
   goto push;
 call:
   {
-    uint32_t target = program->references[args[0]];
+    uint32_t target = program->references[args[0]].function;
     const mdk_vm_function *callee = program->functions + target;
     size_t base = stack.word_count - args[1];
     size_t words = (size_t)callee->slots + 1;
@@ -446,7 +474,7 @@ call:
   goto next;
 tail_call:
   {
-    uint32_t target = program->references[args[0]];
+    uint32_t target = program->references[args[0]].function;
     const mdk_vm_function *callee = program->functions + target;
     size_t source = stack.word_count - args[1], base = frame->base;
     if (source != frame->operands) { reason = "tail call leaves operands"; goto failed; }
@@ -467,7 +495,7 @@ apply_known:
   {
     uint32_t count = args[1];
     size_t source = stack.word_count - count;
-    value = mdk_vm_closure_new(program, program->references[args[0]], NULL);
+    value = mdk_vm_closure_new(program, program->references[args[0]].function, NULL);
     if (!value || !mdk_vm_stack_push(&stack, value)) goto failed;
     if (count) memmove(stack.words + source + 1, stack.words + source,
                        (size_t)count * sizeof(*stack.words));
@@ -546,7 +574,7 @@ return_value:
   if (stack.word_count - frame->operands != 1) { reason = "return leaves operands"; goto failed; }
   value = stack.words[stack.word_count - 1];
   if (!(value & 1)) {
-    if (!mdk_vm_cell(value, 1)) { reason = "VM result is not a value"; goto failed; }
+    if (!mdk_vm_cell(value, 1) && !mdk_vm_dictionary(value)) { reason = "VM result is not a value"; goto failed; }
     if (stack.frame_count == 1) {
       result_root = GC_malloc_uncollectable(sizeof(*result_root));
       if (!result_root) { reason = "result root allocation failed"; goto failed; }

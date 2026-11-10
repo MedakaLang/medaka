@@ -1,5 +1,7 @@
 #include "object.h"
 #include "number.h"
+#include "dictionary.h"
+#include "closure.h"
 #include <gc.h>
 #include <stdlib.h>
 #include <string.h>
@@ -165,10 +167,49 @@ static int constants(reader *r, mdk_vm_program *p) {
 
 static int references(reader *r, mdk_vm_program *p) {
   p->reference_count = count(r, 5);
-  p->references = heap_table(r, p->reference_count, sizeof(*p->references), 1);
+  p->references = heap_table(r, p->reference_count, sizeof(*p->references), 0);
   for (uint32_t i = 0; i < p->reference_count && !r->failed; ++i) {
-    if (byte(r) != 0) return reject(r, "unsupported reference kind");
-    p->references[i] = word(r);
+    mdk_vm_reference *ref = p->references + i;
+    ref->kind = byte(r);
+    if (ref->kind == 0) ref->function = word(r);
+    else if (ref->kind == 9) {
+      uint32_t size;
+      identity(r, &size);
+      const unsigned char *key = identity(r, &size);
+      mdk_vm_dictionary_template *t = heap_table(r, 1, sizeof(*t), 0);
+      if (r->failed) break;
+      ref->dictionary = t;
+      t->owner = p; t->reference = i;
+      t->header = mdk_vm_dictionary_hash(key, size);
+      t->method_count = count(r, 4);
+      t->methods = heap_table(r, t->method_count, sizeof(*t->methods), 1);
+      for (uint32_t j = 0; j < t->method_count && !r->failed; ++j) t->methods[j] = word(r);
+      t->supers = word(r); t->requirements = word(r);
+      if ((uint64_t)t->supers + t->method_count + t->requirements > UINT32_MAX)
+        return reject(r, "dictionary field count overflow");
+    } else return reject(r, "unsupported reference kind");
+  }
+  return !r->failed;
+}
+
+static int link_references(reader *r, mdk_vm_program *p) {
+  for (uint32_t i = 0; i < p->reference_count; ++i)
+    if (p->references[i].kind == 0 && p->references[i].function >= p->function_count)
+      return reject(r, "function reference out of bounds");
+  for (uint32_t i = 0; i < p->reference_count && !r->failed; ++i) {
+    mdk_vm_dictionary_template *t = p->references[i].dictionary;
+    if (!t) continue;
+    t->closures = heap_table(r, t->method_count, sizeof(*t->closures), 0);
+    for (uint32_t j = 0; j < t->method_count && !r->failed; ++j) {
+      uint32_t ref = t->methods[j];
+      if (ref >= p->reference_count || p->references[ref].kind != 0)
+        return reject(r, "dictionary method is not a bytecode function");
+      uint32_t target = p->references[ref].function;
+      if (p->functions[target].captures || !p->functions[target].arguments)
+        return reject(r, "dictionary method needs a closed receiver function");
+      t->closures[j] = mdk_vm_closure_new(p, target, NULL);
+      if (!t->closures[j]) return reject(r, "dictionary method allocation failed");
+    }
   }
   return !r->failed;
 }
@@ -253,6 +294,7 @@ int mdk_vm_opcode_supported(unsigned op) {
     case MDK_BC_CHAR_CODE: case MDK_BC_INT_MIN: case MDK_BC_INT_MAX:
     case MDK_BC_INT_TO_FLOAT: case MDK_BC_FLOAT_TO_INT: case MDK_BC_PI: case MDK_BC_E:
     case MDK_BC_CHAR_MIN: case MDK_BC_CHAR_MAX:
+    case MDK_BC_MAKE_DICT: case MDK_BC_NULL_DICT: case MDK_BC_DICT_SLOT:
       return 1;
     default: return 0;
   }
@@ -263,6 +305,15 @@ static int operands(const mdk_vm_program *p, uint32_t owner, uint32_t at,
   const mdk_vm_function *f = p->functions + owner;
   const char *reason = NULL;
   switch (op) {
+    case MDK_BC_MAKE_DICT:
+      if (args[0] >= p->reference_count || p->references[args[0]].kind != 9)
+        reason = "reference is not a dictionary template";
+      else {
+        const mdk_vm_dictionary_template *t = p->references[args[0]].dictionary;
+        if (args[1] != (uint64_t)t->supers + t->requirements)
+          reason = "dictionary witness count disagrees with template";
+      }
+      break;
     case MDK_BC_CONST: case MDK_BC_TEST_LITERAL:
       if (args[0] >= p->constant_count) reason = "constant index out of bounds";
       break;
@@ -274,13 +325,15 @@ static int operands(const mdk_vm_program *p, uint32_t owner, uint32_t at,
       break;
     case MDK_BC_CLOSURE:
       if (args[0] >= p->reference_count) reason = "function reference out of bounds";
-      else if (args[1] != p->functions[p->references[args[0]]].captures)
+      else if (p->references[args[0]].kind != 0) reason = "reference is not a bytecode function";
+      else if (args[1] != p->functions[p->references[args[0]].function].captures)
         reason = "closure capture count disagrees with target";
       break;
     case MDK_BC_CALL_PARTIAL: case MDK_BC_CALL_OVER:
       if (args[0] >= p->reference_count) reason = "function reference out of bounds";
+      else if (p->references[args[0]].kind != 0) reason = "reference is not a bytecode function";
       else {
-        const mdk_vm_function *target = p->functions + p->references[args[0]];
+        const mdk_vm_function *target = p->functions + p->references[args[0]].function;
         if (target->captures) reason = "direct call targets capturing function";
         else if (op == MDK_BC_CALL_PARTIAL ? args[1] >= target->arguments : args[1] <= target->arguments)
           reason = "call mode disagrees with target arity";
@@ -288,9 +341,10 @@ static int operands(const mdk_vm_program *p, uint32_t owner, uint32_t at,
       break;
     case MDK_BC_CALL_EXACT: case MDK_BC_TAIL_EXACT:
       if (args[0] >= p->reference_count) reason = "function reference out of bounds";
-      else if (args[1] != p->functions[p->references[args[0]]].arguments)
+      else if (p->references[args[0]].kind != 0) reason = "reference is not a bytecode function";
+      else if (args[1] != p->functions[p->references[args[0]].function].arguments)
         reason = "call arity disagrees with target";
-      else if (p->functions[p->references[args[0]]].captures)
+      else if (p->functions[p->references[args[0]].function].captures)
         reason = "direct call targets capturing function";
       break;
     case MDK_BC_MATCH_FAIL: case MDK_BC_LET_REFUTED:
@@ -460,8 +514,7 @@ mdk_vm_program *mdk_vm_load(const void *bytes, size_t length, mdk_vm_fault *faul
     if (byte(&r) != 0) reject(&r, "module initializers are not supported");
     if (r.at != r.size) reject(&r, "trailing object bytes");
   }
-  for (uint32_t i = 0; i < p->reference_count && !r.failed; ++i)
-    if (p->references[i] >= p->function_count) reject(&r, "function reference out of bounds");
+  if (!r.failed) link_references(&r, p);
   for (uint32_t i = 0; i < p->function_count && !r.failed; ++i)
     if (!validate_function(p, i, fault)) r.failed = 1;
   if (r.failed) { mdk_vm_program_destroy(p); return NULL; }

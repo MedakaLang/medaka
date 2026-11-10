@@ -19,13 +19,28 @@ typedef struct {
 
 extern const char mdk_vm_program_identity;
 
+typedef struct mdk_vm_dictionary_template {
+  const mdk_vm_program *owner;
+  uint32_t reference;
+  uint32_t supers, requirements, method_count;
+  uint32_t *methods;
+  mdk_vm_word *closures;
+  mdk_vm_word header;
+} mdk_vm_dictionary_template;
+
+typedef struct {
+  unsigned kind;
+  uint32_t function;
+  mdk_vm_dictionary_template *dictionary;
+} mdk_vm_reference;
+
 struct mdk_vm_program {
   const void *identity;
   struct mdk_vm_program **root;
   unsigned char *image;
   mdk_vm_word *constants;
   uint32_t constant_count;
-  uint32_t *references;
+  mdk_vm_reference *references;
   uint32_t reference_count;
   mdk_vm_function *functions;
   uint32_t function_count;
