@@ -187,6 +187,7 @@ opcodeRows = [
   row 96 "LOAD_CAPTURE" [Capture] (Fixed 0) 1 Next None,
   row 97 "MAKE_DICT" [Dictionary, Count] (Counted 1 0) 1 Next None,
   row 98 "NULL_DICT" [] (Fixed 0) 1 Next None,
+  row 99 "DICT_SLOT" [Field] (Fixed 1) 1 Next None,
 ]
 
 -- Primitive rows admit only representations with defined scalar operations.

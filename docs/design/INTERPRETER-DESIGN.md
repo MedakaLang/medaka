@@ -206,7 +206,7 @@ typed runtime adapters must implement the C invocation and its source-site ABI.
 
 ISA version 2 adds `LOAD_CAPTURE` at ordinal 96. Its operand indexes the
 function's capture vector, independently of local frame slots.
-ISA version 3 adds `MAKE_DICT` (97) and `NULL_DICT` (98). `MAKE_DICT` takes a
+ISA version 3 adds `MAKE_DICT` (97), `NULL_DICT` (98), and `DICT_SLOT` (99). `MAKE_DICT` takes a
 dictionary-template reference and a count equal to its super plus require counts.
 It consumes witnesses in source push order (supers, then requires), inserts the
 template's closed method closures between those partitions, and pushes the dictionary.
@@ -215,6 +215,10 @@ canonical keys, rather than the hash alone, identify its meaning. Allocation mus
 check byte-size arithmetic and keep all witnesses and method closures rooted.
 `NULL_DICT` pushes raw word zero for an absent witness, distinct from tagged Unit
 or Int zero. It does not implement method dispatch for an unknown receiver route.
+`DICT_SLOT` consumes a receiver and takes a header-relative field index. It must
+check raw zero before reading the method closure, using `mdk_dispatch_no_impl`
+(`E-DISPATCH-NO-IMPL`, no source location) for null, as native dispatch does.
+Generic `FIELD_GET` remains the operation for non-null dictionary projections.
 These instructions specify construction; the VM executor and linker must implement
 the layout and native closure adapters before objects can execute.
 `backend.bc_validate.validateObject` checks decoded BCOs before linking:
@@ -253,10 +257,29 @@ its cell in the global initialization plan's order. It returns Unit and never
 executes or substitutes the source `main`. Value-free modules have no initializer.
 Missing, duplicate or foreign-module initialization rows are refused.
 
-Cross-module owners, implementation dictionaries, residual record patterns,
-primitives without representation evidence
+Cross-module owners, residual record patterns, unresolved receiver dispatch,
+standalone method shadows without interface slots, and primitives without representation evidence
 remain unsupported. `VmBackend` is an internal lowering target, with no CLI target
 profile or execution route yet.
+
+Dictionary emission uses the Plan's coalesced implementation groups and canonical
+method tables. Closed slot wrappers receive the selecting dictionary, method-context
+witnesses and value arguments. Supplied implementations load their required witness
+prefix after the receiver's supers and method slots; inherited defaults receive the
+receiver itself. Wrapper arity follows the implementation's actual clause parameters,
+including eta-short bodies that return functions. Default receiver projections skip
+method slots when reaching an instance requirement.
+
+`RKey` routes build templates with supers before requirements; given routes use the
+frame planner's local/captured reads. Static method receivers use Core's explicit
+prerequisite evidence, not the potentially different list nested in their dispatch
+route. Method applications and constrained-function applications evaluate value
+arguments into temporary slots before one dynamic call with all dictionary and value
+arguments. A bare method or constrained function applies just its dictionary prefix,
+producing a partial application or a value according to the actual target arity.
+Unknown receiver dispatch and scalar representation routes used as witnesses remain
+explicit refusals. The construction and slot-read instructions still require the VM
+executor's allocation, rooting and runtime-error implementation.
 
 Runtime extern emission consumes the validated requirement rows. The six nullary
 runtime constants emit value opcodes; callable externs use shared closed wrappers.
@@ -510,6 +533,8 @@ Planned files are named without extensions; they do not exist yet.
 | `backend/bc_emit_pattern` | backend | pattern tests, binder stores and alternative branches | `bc_emit_state`, frame slots and pattern identities | no execution dependency | shape-before-field reads, alternative binders, clause fallthrough |
 | `backend/bc_emit_match` | backend | Core decision columns, guards and shared arm bodies | `bc_emit_pattern`, frame slots, Core trees | callback to framed expression emission | nested fallback columns, alternative body sharing, failure sites |
 | `backend/bc_emit_range` | backend | list and array range construction loops | `bc_emit_state`, extern catalog/ABI | no execution dependency | empty and reversed ranges, endpoint arithmetic, single bound evaluation |
+| `backend/bc_emit_dicts` | backend | framed witness routes, constrained functions and method values | `bc_emit_state`, `bc_frames`, Core evidence | native dictionary partitions | explicit prerequisites, forwarded captures, receiver projections |
+| `backend/bc_emit_impls` | backend | coalesced implementation frames, slot wrappers and dictionary templates | `bc_emit_state`, `bc_frames`, `emit_plan`, Core | canonical method table plan | context/require partitions, inherited receivers, eta-short arities |
 | `backend/bc_emit_bindings` | backend | recursive cell allocation and local group installation | frame slots, Core binding order, emitter state | callbacks to value and closure emission | all cells before initialization, eager order, shared captures |
 | `backend/bc_emit_globals` | backend | local global cells and the module initializer | `global_plan`, emitter state, BCO assembly | closed initializer body | planned order, value reads, dynamic global closures, main separation |
 | `backend/bc_emit_extern` | backend | runtime constant values and closed extern wrappers | validated requirements, `bc_extern`, ISA and emitter state | runtime catalog identities for typed VM adapters | lowered grant arities, constants vs Unit calls, trap stack shape, aliases |

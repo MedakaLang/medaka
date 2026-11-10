@@ -28,6 +28,10 @@ constructorIdentity moduleName facts owner name =
   match origin
     Some (SingleOrigin original) if not (contains "." owner) =>
       Ok (owner, original)
+    Some (SingleOrigin original) if moduleName /= ""
+      && moduleName /= "core" => match stripPrefix (moduleName ++ ".") owner
+      Some local if local /= "" => Ok (local, original)
+      _ => Err (EmitFault name "constructor has no supported local origin")
     Some (ModuleOrigin declared original) if declared == moduleName =>
       if declared == "core" then
         if contains "." owner then

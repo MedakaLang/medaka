@@ -102,7 +102,8 @@ enum mdk_bc_opcode {
   MDK_BC_LOAD_CAPTURE = 96,
   MDK_BC_MAKE_DICT = 97,
   MDK_BC_NULL_DICT = 98,
-  MDK_BC_OPCODE_COUNT = 99
+  MDK_BC_DICT_SLOT = 99,
+  MDK_BC_OPCODE_COUNT = 100
 };
 enum mdk_bc_value_kind {
   MDK_BC_KIND_INT = 0,

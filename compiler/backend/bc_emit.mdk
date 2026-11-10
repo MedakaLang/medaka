@@ -1,4 +1,6 @@
 import backend.bc_emit_state.*
+import backend.bc_emit_dicts.{emitConstrained, emitMethod}
+import backend.bc_emit_impls.{reserveImplFrames, reserveDictionaryTables}
 import backend.bc_emit_extern.{reserveRuntimeExterns}
 import backend.bc_emit_globals.{reserveGlobalValues, emitInitializer}
 import backend.bc_emit_bindings.{emitRecursiveValue, emitGroupValues}
@@ -183,6 +185,51 @@ emitCall : EmitState ->
 emitCall state output node (CallSite mode tail) = do
   head <- child output node AppHead
   let args = filter ((role, _) => role /= AppHead) node.children
+  match head.source
+    CMethod name evidence => do
+      slots <- saveCallArguments state output args
+      emitMethod
+        (emitRead state output)
+        state
+        output
+        head
+        name
+        evidence
+        slots
+        tail
+    CDict _ routes => do
+      slots <- saveCallArguments state output args
+      emitConstrained
+        (emitRead state output)
+        state
+        output
+        head
+        routes
+        slots
+        tail
+    _ => emitOrdinaryCall state output head args mode tail
+
+saveCallArguments : EmitState ->
+  FunctionEmit ->
+  List (ChildRole, FramedNode) ->
+  Result EmitFault (List Int)
+saveCallArguments state output arguments = go arguments []
+  where
+    go [] slots = Ok (reverse slots)
+    go ((_, argument) :: rest) slots = do
+      emitExpr state output argument
+      let slot = freshSlot output
+      let _ = instruction output 2 [slot]
+      go rest (slot :: slots)
+
+emitOrdinaryCall : EmitState ->
+  FunctionEmit ->
+  FramedNode ->
+  List (ChildRole, FramedNode) ->
+  CallMode ->
+  Bool ->
+  Result EmitFault Unit
+emitOrdinaryCall state output head args mode tail =
   let direct = match (head.source, head.reads)
     (CVar _ _, [read]) => match read.access
       GlobalName name => match M.get name !state.globals
@@ -448,8 +495,10 @@ emitFramed state output node = match node.source
     emitChild state output node RangeEnd
     emitArrayRange state output inclusive
   CBlock statements => emitBlock state output node statements
-  CMethod _ _ => failure output "method emission is not supported yet"
-  CDict _ _ => failure output "dictionary emission is not supported yet"
+  CMethod name evidence =>
+    emitMethod (emitRead state output) state output node name evidence [] False
+  CDict _ routes =>
+    emitConstrained (emitRead state output) state output node routes [] False
 
 parameters : EmitState ->
   FunctionEmit ->
@@ -574,15 +623,11 @@ emitObject requirement moduleName (cp@(CProgram binds _ _ impls _ facts)) plan =
     [] =>
       if not (isEmpty checked.externFindings) then
         Err (EmitFault moduleName (renderExternRefusal checked.externFindings))
-      else if not (isEmpty impls) then
-        Err
-          (EmitFault
-            moduleName
-            "implementation dictionaries are not supported yet")
       else
         let state = newState ()
         do
           reserveTop state moduleName facts binds
+          implFrames <- reserveImplFrames state impls plan
           let _ =
             map
               (unit => reference state (BytecodeFunction unit.index))
@@ -590,6 +635,7 @@ emitObject requirement moduleName (cp@(CProgram binds _ _ impls _ facts)) plan =
           let _ = reserveGlobalValues state facts
           reserveConstructors state moduleName facts plan.constructorFacts
           reserveRuntimeExterns state plan.externRequirements
+          reserveDictionaryTables state facts plan implFrames
           emitUnits state (orderedUnits state)
           initializer <- emitInitializer state moduleName plan.globalInit
           let object =

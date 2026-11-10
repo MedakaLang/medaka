@@ -168,3 +168,14 @@ test "dictionary construction consumes witnesses and null is a raw witness value
         expectEqual [|97, 7, 0, 0, 0, 3, 0, 0, 0, 98|] (B.toArray encoded))
       (encodeInstructions [Instruction 97 [7, 3], Instruction 98 []]),
   ]
+
+test "dictionary slot reads are distinct from unchecked field projections" = expectAll
+  [
+    expectEqual (Ok (1, 1, Next)) (stackEffect (Instruction 99 [2])),
+    expectEqual
+      (Some [Field])
+      (map (r => r.operands) (opcodeNamed "DICT_SLOT")),
+    expectOkThen
+      (encoded => expectEqual [|99, 2, 0, 0, 0|] (B.toArray encoded))
+      (encodeInstructions [Instruction 99 [2]]),
+  ]

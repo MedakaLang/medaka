@@ -1,0 +1,141 @@
+import backend.bc_emit_state.*
+import backend.bc_frames.{FrameRead, FramedNode}
+import frontend.ast.{Route(..)}
+import ir.core_ir.{MethodEvidence, receiverEvidence}
+import map as M
+
+data Witnesses = Witnesses {
+  reads : M.Map String FrameRead,
+  emitRead : FrameRead -> Result EmitFault Unit,
+}
+
+witnesses : (FrameRead -> Result EmitFault Unit) -> List FrameRead -> Witnesses
+witnesses read reads =
+  Witnesses
+    (fold
+      (table entry => M.set (entry : FrameRead).name entry table)
+      empty
+      reads)
+    read
+
+given : FunctionEmit -> Witnesses -> String -> Result EmitFault Unit
+given output inputs name = match M.get name inputs.reads
+  Some read => inputs.emitRead read
+  None => failure output ("dictionary has no framed read: " ++ name)
+
+project : FunctionEmit -> List Int -> Result EmitFault Unit
+project _ [] = Ok ()
+project output (index :: rest) =
+  if index < 0 || index > 4294967295 then
+    failure output "invalid dictionary projection index"
+  else
+    instruction output 16 [index]
+    project output rest
+
+receiverPath : EmitState -> FunctionEmit -> Route -> List Int -> List Int
+receiverPath state output route path = match (route, path)
+  (RDict name | RDictFwd name, index :: rest) =>
+    match M.get output.unit.owner !state.receivers
+      Some (receiver, supers, slots) if name == receiver && index >= supers =>
+        index + slots :: rest
+      _ => path
+  _ => path
+
+emitRoute : EmitState ->
+  FunctionEmit ->
+  Witnesses ->
+  Route ->
+  Result EmitFault Unit
+emitRoute state output inputs route = go route
+  where
+    go RNone = Ok (instruction output 98 [])
+    go (RScalar _) =
+      failure output "scalar representation is not a dictionary witness"
+    go (RDict name | RDictFwd name) = given output inputs name
+    go (RProj parent path) = do
+      go parent
+      project output (receiverPath state output parent path)
+    go (RKey key requirements supers) = match M.get key !state.dictionaries
+      None => failure output ("dictionary template is missing: " ++ key)
+      Some layout =>
+        if length requirements /= layout.requirements
+          || length supers /= layout.supers then
+          failure
+            output
+            "dictionary route disagrees with template witness counts"
+        else do
+          emitRoutes state output inputs supers
+          emitRoutes state output inputs requirements
+          Ok
+            (instruction output 97 [
+              layout.templateRef,
+              layout.supers + layout.requirements,
+            ])
+
+emitRoutes : EmitState ->
+  FunctionEmit ->
+  Witnesses ->
+  List Route ->
+  Result EmitFault Unit
+emitRoutes state output inputs = go
+  where
+    go [] = Ok ()
+    go (route :: rest) = do
+      emitRoute state output inputs route
+      go rest
+
+export
+emitConstrained : (FrameRead -> Result EmitFault Unit) ->
+  EmitState ->
+  FunctionEmit ->
+  FramedNode ->
+  List Route ->
+  List Int ->
+  Bool ->
+  Result EmitFault Unit
+emitConstrained read state output node routes arguments tail = match node.reads
+  [] => failure output "constrained function has no framed callee"
+  callee :: rest => do
+    read callee
+    emitRoutes state output (witnesses read rest) routes
+    let _ = map (slot => instruction output 1 [slot]) arguments
+    Ok
+      (instruction
+        output
+        (if tail then 34 else 32)
+        [length routes + length arguments])
+
+export
+emitMethod : (FrameRead -> Result EmitFault Unit) ->
+  EmitState ->
+  FunctionEmit ->
+  FramedNode ->
+  String ->
+  MethodEvidence ->
+  List Int ->
+  Bool ->
+  Result EmitFault Unit
+emitMethod read state output node name evidence arguments tail =
+  match evidence.meDispatch
+    RNone | RScalar _ =>
+      failure output "method receiver dispatch is not supported yet"
+    _ => match M.get (evidence.meIface, name) !state.methods
+      None => failure output "method has no canonical dictionary slot"
+      Some layout =>
+        if length evidence.meContext /= layout.contexts then
+          failure output "method context count disagrees with its slot"
+        else do
+          let inputs = witnesses read node.reads
+          emitRoute state output inputs (receiverEvidence evidence)
+          let slot = freshSlot output
+          let _ = instruction output 2 [slot]
+          let _ = instruction output 1 [slot]
+          let _ = instruction output 99 [layout.field]
+          let _ = instruction output 1 [slot]
+          emitRoutes state output inputs evidence.meContext
+          let _ = map (slot => instruction output 1 [slot]) arguments
+          Ok
+            (instruction
+              output
+              (if tail then 34 else 32)
+              [1 + layout.contexts + length arguments])
