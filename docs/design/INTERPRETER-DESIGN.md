@@ -182,6 +182,14 @@ BCO validation must additionally check table indices, switch-table targets, slot
 bounds, operation/representation compatibility and control-flow stack heights.
 The byte decoder alone does not certify an executable object.
 
+`backend.bc_asm` assembles a function from instruction templates and integer
+labels. Branch operands require a `LabelTarget`; other operands require an
+`Immediate` in their existing index or count space. Two passes establish byte
+offsets and resolve forward/backward branches and switch templates. Duplicate,
+missing and referenced end-of-stream labels are rejected. Switch constants
+retain template order, allowing the emitter to reserve pool indices before
+assembly. Label maps avoid rescanning the instruction stream for each branch.
+
 `backend.bc_extern` derives the VM runtime-extern lowering view from the native
 catalog and the ISA's inline-extern keys. Native inline rows require exactly one
 opcode; C-symbol rows retain the native symbol as an ABI fact. Missing,
@@ -377,6 +385,7 @@ Planned files are named without extensions; they do not exist yet.
 | `backend/bc_frames` | backend | resolves the final Core tree into local/capture/global reads, frame slots and flat closure captures | `ir/core_ir`, `ir/core_walk`, stdlib collections | GHC `StgToByteCode`'s `BCEnv`; OCaml `bytegen` stack discipline | nested lets, shadowing, transitive captures, recursive cells, guards and shared or-pattern bodies |
 | `backend/bc_emit` | backend | Core IR + Plan to instructions: expressions, calls by `CallMode`, decision trees, prims, extern references | `bc_isa`, `bc_frames`, `bc_object`, `ir/`, `emit_plan`, `extern_catalog` | GHC `GHC.StgToByteCode`; OCaml `bytegen.ml` | per-construct emission goldens; every `CExpr` arm covered (`[T-GLOBAL-TABLE]`) |
 | `backend/bc_object` | backend, leaf | the BCO: constant pool, code, reference table; encode and decode | `support/` | GHC `GHC.ByteCode.Asm`/`Types`; OCaml `emitcode.ml` | round-trip, malformed input refused with a located fault |
+| `backend/bc_asm` | backend | resolves function-local labels and switch destinations to encoded byte offsets | `bc_isa`, `bc_object` | GHC `GHC.ByteCode.Asm`; OCaml `emitcode.ml` | forward/backward branches, switch relocation, malformed labels and operand kinds |
 | `backend/bc_validate` | backend | validates decoded object metadata, instruction operands and control-flow stack heights before linking | `bc_object`, `bc_isa`, `runtime_layout` | bytecode verification | malformed objects rejected; shared switch tables remain bounded |
 | `backend/bc_extern` | backend | derives VM runtime-extern lowering from native catalog facts and inline opcode keys | `extern_catalog`, `bc_isa` | typed primitive dispatch tables | missing, duplicate and orphan opcode mappings rejected; native-only facilities retained |
 | `backend/package_plan` | backend | the package facts: export set, symbol-table rows, type-id and site ranges, module initialisation order; a Plan extension, one producer | `ir/`, `emit_plan`, `global_plan` | rustc crate metadata; OCaml `.cmx` export info | ranges disjoint, exports closed over references |

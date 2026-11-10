@@ -725,6 +725,9 @@ test "arch_boundaries: backend.runtime_layout closure matches its golden" =
 test "arch_boundaries: backend.bc_object remains a leaf" =
   closurePin "backend.bc_object"
 
+test "arch_boundaries: backend.bc_asm owns label relocation" =
+  closurePin "backend.bc_asm"
+
 test "arch_boundaries: backend.bc_validate owns object verification" =
   closurePin "backend.bc_validate"
 
