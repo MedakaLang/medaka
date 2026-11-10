@@ -1,10 +1,12 @@
 import frontend.ast.{Pat(..)}
 import ir.core_ir.{
+  CArm(..),
   CBind(..),
   CClause(..),
   CExpr(..),
   CProgram(..),
   CStmt(..),
+  CTree(..),
   leadingDictParams,
 }
 import ir.core_walk.{
@@ -16,7 +18,7 @@ import ir.core_walk.{
   rewriteProgramScoped,
 }
 import ir.core_opt_unfold.{varNames}
-import ir.constructor_facts.{planConstructors}
+import ir.constructor_facts.{declaredCtorArity, planConstructors}
 import ir.core_opt_simplify.{SimplifyFacts(..), simpleComponent, simplifyExpr}
 import list.{last, zipWith}
 import support.ordmap.{
@@ -47,6 +49,9 @@ import types.runtime_types.{
 -- spells a top-level binding, an impl method or a name an unfolding head reads,
 -- so a local may still spell an extern no unfolding forwards to.  A call whose
 -- callee reads a name a binder at the site rebinds is therefore left alone.
+--
+-- A call that is the scrutinee of a decision is inlined when the constructor the
+-- body builds is then selected by `simplify`, not allocated.
 --
 -- A guard chain that fails reads the fall-through sentinel, which resumes the
 -- enclosing function's next clause; at a call site that is the caller's.  So a
@@ -106,20 +111,47 @@ inlineSmallCalls noInline table prog =
 
 -- ── profitability ─────────────────────────────────────────────────────────
 
+-- Where a call sits: taken apart by a tuple `let` of that size, the scrutinee of a
+-- decision on these arms and tree, or anywhere else.
+data Site = SiteTuple Int | SiteScrutinee (List CArm) CTree | SitePlain
+
 -- Whether a call of [callee] on [args] pays for its body, at parity with the LLVM
--- emitter's own inlining.  [destructured] is the size of the tuple a `let` of
--- variables and wildcards takes the call's result apart into, if one does.
+-- emitter's own inlining.  [site] says where the call sits.
 -- - P1: the callee is declared with a `U32` or `I32` result, which then stays in
 --   a register;
 -- - P2: the call is taken apart by a tuple `let` and the body builds a tuple of
 --   that size, so `simplify` binds the components without building the tuple;
 -- - P3: the body branches, and a literal argument lets `simplifyExpr` decide
---   every branch, as a guard refusing a negative literal amount does.
-profitable : SimplifyFacts -> Option Int -> Callee -> List CExpr -> Bool
-profitable facts destructured callee args =
+--   every branch, as a guard refusing a negative literal amount does;
+-- - P4: the call is the scrutinee of a decision and `simplify` then selects the
+--   arm, so the constructor the body builds is never allocated.
+profitable : SimplifyFacts -> Site -> Callee -> List CExpr -> Bool
+profitable facts site callee args =
   returnsRaw32 callee
-    || isSome destructured && tupleArity callee.ceBody == destructured
+    || isTupleSite site callee
     || settledByLiterals facts callee args
+    || settlesDecision facts site callee args
+
+isTupleSite : Site -> Callee -> Bool
+isTupleSite (SiteTuple n) callee = tupleArity callee.ceBody == Some n
+isTupleSite _ _ = False
+
+-- The decision the call scrutinizes no longer tests it once the body is bound to
+-- the arguments and simplified.  The trial is run only for a body that branches
+-- or is itself a constructor, the two shapes that can hand a constructor over.
+settlesDecision : SimplifyFacts -> Site -> Callee -> List CExpr -> Bool
+settlesDecision facts (SiteScrutinee arms tree) callee args =
+  (callee.ceBranches || buildsConstructor facts callee.ceBody)
+    && (match simplifyExpr facts (CDecision (trialBlock callee args) arms tree)
+      CDecision _ arms2 _ => length arms2 /= length arms
+      _ => True)
+settlesDecision _ _ _ _ = False
+
+buildsConstructor : SimplifyFacts -> CExpr -> Bool
+buildsConstructor facts (CVar c _) = isSome (declaredCtorArity facts.ctors c)
+buildsConstructor facts (CApp (CVar c _) _ _) =
+  isSome (declaredCtorArity facts.ctors c)
+buildsConstructor _ _ = False
 
 returnsRaw32 : Callee -> Bool
 returnsRaw32 callee = match callee.ceSigned
@@ -165,7 +197,7 @@ isIf _ = False
 -- enclosing outermost site has opened.
 visit : Inliner -> Int -> Ref Int -> OrdMap Unit -> CExpr -> CExpr
 visit inliner depth spent scope (e@(CApp (CVar f _) args _)) =
-  optionOr e (inlineAt inliner depth spent scope None f args)
+  optionOr e (inlineAt inliner depth spent scope SitePlain f args)
 visit inliner depth spent scope (e@(CBlock stmts)) =
   if any destructuresCall stmts then
     CBlock (destructuredStmts inliner depth spent scope stmts)
@@ -173,6 +205,10 @@ visit inliner depth spent scope (e@(CBlock stmts)) =
     e
 visit inliner depth spent scope (CLet False pat rhs body) =
   CLet False pat (destructured inliner depth spent scope pat rhs) body
+visit inliner depth spent scope (e@(CDecision (CApp (CVar f _) args _) arms tree)) =
+  match inlineAt inliner depth spent scope (SiteScrutinee arms tree) f args
+    Some block => CDecision block arms tree
+    None => e
 visit _ _ _ _ e = e
 
 -- The statements of a block with each tuple `let` of a call inlined where that
@@ -205,7 +241,7 @@ destructured inliner depth spent scope (PTuple pats) (rhs@(CApp (CVar f _) args 
   | all simpleComponent pats =
     optionOr
       rhs
-      (inlineAt inliner depth spent scope (Some (length pats)) f args)
+      (inlineAt inliner depth spent scope (SiteTuple (length pats)) f args)
 destructured _ _ _ _ _ rhs = rhs
 
 -- The block a call of [f] on [args] becomes, when [f] is a callee no binder in
@@ -216,18 +252,18 @@ inlineAt : Inliner ->
   Int ->
   Ref Int ->
   OrdMap Unit ->
-  Option Int ->
+  Site ->
   String ->
   List CExpr ->
   Option CExpr
-inlineAt inliner depth spent scope destructured f args = do
+inlineAt inliner depth spent scope site f args = do
   callee <- if omHasKey f scope || not (hasRoom depth spent) then
     None
   else
     omLookup f inliner.inCallees
   if length callee.ceParams == length args
     && not (any (x => omHasKey x scope) callee.ceFree)
-    && profitable inliner.inFacts destructured callee args
+    && profitable inliner.inFacts site callee args
     && not (fallsThrough inliner.inFacts callee args) then
     Some (expand inliner depth spent scope callee args)
   else
