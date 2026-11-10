@@ -1563,10 +1563,12 @@ Tested and **rejected** — recorded so future sessions skip them:
   a conservative collector for no reliable gain.
 - **`GC_INITIAL_HEAP_SIZE` large default** (Entry 3): real speedup but RSS scales
   1:1 → regresses tiny programs. Kept as an env knob, not a default.
-- **`GC_set_all_interior_pointers(0)`**: potential mark speedup, but unsound to
-  flip without a full audit that no pointer ever targets an object interior
-  (conservative-GC premature-free bugs are nondeterministic and won't reliably
-  surface in the small build gate). Not attempted unattended.
+- **`GC_set_all_interior_pointers(0)`**: **SHIPPED** (sprint `alloc-size-and-kind`,
+  2026-11-10) after the audit this entry asked for: no heap, static or
+  uncollectable-block location holds an interior pointer, and the flip is sound only
+  with the allocator conditions M1 and M2
+  (`archive/perf/2026-11-10-pad-audit.0wV9n0/REPORT.md`). Measurements:
+  `archive/perf/2026-11-10-pad-mech.UqzIFL/`. Gate: `test/diff_compiler_gc_stress.sh`.
 - **hash-set for typecheck/DCE membership**: the principled O(N) fix for the
   remaining O(N²) `contains` scans, but `stdlib/hash_set.mdk` is not yet in the
   emit graph and its `Hashable`/`Eq` constrained dispatch + mutable `Array`

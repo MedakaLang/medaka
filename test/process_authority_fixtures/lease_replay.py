@@ -17,6 +17,10 @@ def digest(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
+def canonical_sha256(obj):
+    return hashlib.sha256(json.dumps(obj, sort_keys=True, separators=(',', ':')).encode()).hexdigest()
+
+
 def value(row, name):
     matches = [r['value'] for r in row['reports'] if r['name'] == name]
     require(len(matches) == 1, row['name'] + '/' + name)
@@ -149,8 +153,7 @@ def verify_lease(root, out):
     summary = json.loads((root / 'docs/findings/mcp-runtime-stdio-lease/summary.json').read_text())
     pins, patches = summary['source_pins'], summary['patches']
     inventory = summary['census']['inventory']
-    encoded = json.dumps(inventory, sort_keys=True, separators=(',', ':')).encode()
-    require(hashlib.sha256(encoded).hexdigest() == summary['census']['inventory_sha256'], 'census receipt pin')
+    require(canonical_sha256(inventory) == summary['census']['inventory_sha256'], 'census receipt pin')
     classifications = [(r['path'], r['line'], r['class'], r['token'], r['classification']) for r in inventory['supplemental_classifications']]
     path = 'scripts/mcp_bench/prototypes/stdio_lease_cases/legacy_read.mdk'
     identities(classifications, [(path, 1, 'C5', 'main', 'observed compiled Unit entry; no normal output in these cases'),
@@ -164,12 +167,12 @@ def verify_lease(root, out):
     else:
         raise RuntimeError('classification substitution escaped')
     changed = dict(inventory, lexical_unknowns=-1)
-    require(hashlib.sha256(json.dumps(changed, sort_keys=True, separators=(',', ':')).encode()).hexdigest() != summary['census']['inventory_sha256'], 'census mutation escaped')
+    require(canonical_sha256(changed) != summary['census']['inventory_sha256'], 'census mutation escaped')
     print('lease census receipt mutation rejected')
-    require(hashlib.sha256(json.dumps({'source_pins': pins, 'patches': patches}, sort_keys=True, separators=(',', ':')).encode()).hexdigest() == summary['record_sha256'], 'record receipt pin')
+    require(canonical_sha256({'source_pins': pins, 'patches': patches}) == summary['record_sha256'], 'record receipt pin')
     print('lease record receipt verified')
     flipped = dict(patches, **{next(iter(patches)): dict(next(iter(patches.values())), patch='0' * 64)})
-    require(hashlib.sha256(json.dumps({'source_pins': pins, 'patches': flipped}, sort_keys=True, separators=(',', ':')).encode()).hexdigest() != summary['record_sha256'], 'record mutation escaped')
+    require(canonical_sha256({'source_pins': pins, 'patches': flipped}) != summary['record_sha256'], 'record mutation escaped')
     print('lease record mutation rejected')
     require(digest(root / 'stdlib/core.mdk') == pins['stdlib/core.mdk'], 'historical core pin')
     current_pins = {path: digest(root / path) for path in pins}
