@@ -222,6 +222,7 @@ static uint64_t name_hash(const unsigned char *name, size_t length) {
 
 static int functions(reader *r, mdk_vm_program *p) {
   p->function_count = count(r, 21);
+  if (p->function_count > MDK_VM_ARRAY_FRAME) return reject(r, "too many bytecode functions");
   p->functions = heap_table(r, p->function_count, sizeof(*p->functions), 0);
   if (r->failed) return 0;
   size_t name_capacity = 1;
@@ -289,6 +290,7 @@ int mdk_vm_opcode_supported(unsigned op) {
     case MDK_BC_NEGATE: case MDK_BC_NEGATE_CHECKED: case MDK_BC_NOT:
     case MDK_BC_TUPLE: case MDK_BC_CONS: case MDK_BC_NIL: case MDK_BC_ARRAY:
     case MDK_BC_FIELD_GET: case MDK_BC_TEST_TUPLE: case MDK_BC_TEST_CONS: case MDK_BC_TEST_NIL:
+    case MDK_BC_ARRAY_MAKE_WITH:
     case MDK_BC_APPEND: case MDK_BC_ARRAY_LENGTH: case MDK_BC_ARRAY_GET_UNSAFE:
     case MDK_BC_ARRAY_SET_UNSAFE: case MDK_BC_STRING_LENGTH: case MDK_BC_STRING_BYTE_LENGTH:
     case MDK_BC_CHAR_CODE: case MDK_BC_INT_MIN: case MDK_BC_INT_MAX:

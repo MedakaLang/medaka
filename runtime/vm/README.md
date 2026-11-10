@@ -89,3 +89,10 @@ header hashes alone never identify a dictionary. Null witnesses dispatch through
 the existing missing-implementation trap, and cannot be returned as public values.
 This is object-local structural validation; cross-module canonical interface and
 instance identity validation remains part of the future linker.
+
+`arrayMakeWith` retains its array and callback in scanned continuation slots and
+applies the callback to ascending indices through the VM application path. Nested
+initializers, partial callbacks and recursive callback calls use VM frames;
+continuations count toward the same instruction, frame and word limits. Empty
+arrays do not invoke the callback. Allocation uses the native array helper's
+length and overflow checks.

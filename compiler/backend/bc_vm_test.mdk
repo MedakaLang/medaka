@@ -115,6 +115,7 @@ buildProbe dir opt =
     root ++ "/test/vm/apply_test.c",
     root ++ "/test/vm/number_test.c",
     root ++ "/test/vm/dictionary_test.c",
+    root ++ "/test/vm/array_test.c",
     root ++ "/runtime/vm/interp.c",
     root ++ "/runtime/vm/link.c",
     root ++ "/runtime/vm/stack.c",
@@ -689,3 +690,62 @@ test "VM dictionary methods and captured witnesses at O0" =
 
 test "VM dictionary methods and captured witnesses at O2" =
   withScratchDir (dictionarySuite "-O2")
+
+arrayCallbackSuite : String ->
+  String ->
+  <Exec, IO, FileRead, FileWrite> Expectation
+arrayCallbackSuite opt dir = match buildProbe dir opt
+  Err e => fail e
+  Ok () => expectAll [
+    checkBoundedSourceWith
+      []
+      dir
+      "main = arrayGetUnsafe 41 (arrayMakeWith 42 (i => i + 1))\n"
+      42
+      8,
+    checkBoundedSourceWith
+      []
+      dir
+      "add : Int -> Int -> Int\nadd x y = x + y\nmain = arrayGetUnsafe 39 (arrayMakeWith 40 (add 3))\n"
+      42
+      8,
+    checkBoundedSourceWith
+      []
+      dir
+      "main = arrayGetUnsafe 3 (arrayGetUnsafe 2 (arrayMakeWith 3 (i => arrayMakeWith 4 (j => i * 10 + j))))\n"
+      23
+      12,
+    checkBoundedSourceWith
+      []
+      dir
+      "main = let seen = Ref 42 in let a = arrayMakeWith 0 (i => setRef seen i) in !seen + arrayLength a\n"
+      42
+      8,
+    checkBoundedSourceWith
+      []
+      dir
+      "main = let seen = Ref 0 in let a = arrayMakeWith 4 (i => let before = !seen in let _ = setRef seen (before * 10 + i) in i) in !seen + arrayLength a\n"
+      127
+      8,
+    checkGcBoundedSource
+      dir
+      "main = let captured = (20, 22) in let a = arrayMakeWith 100 (i => (captured, i)) in match arrayGetUnsafe 99 a\n  ((x, y), _) => x + y\n"
+      42
+      8,
+    checkBoundedSourceWith
+      []
+      dir
+      "nest : Int -> Int\nnest n = if n == 0 then 42 else arrayGetUnsafe 0 (arrayMakeWith 1 (i => nest (n - 1)))\nmain = nest 100000\n"
+      42
+      400010,
+    checkTrap
+      dir
+      "main = arrayLength (arrayMakeWith (-1) (i => i))\n"
+      "E-PANIC]: arrayMake: invalid array length",
+  ]
+
+test "VM array callbacks use continuation frames at O0" =
+  withScratchDir (arrayCallbackSuite "-O0")
+
+test "VM array callbacks use continuation frames at O2" =
+  withScratchDir (arrayCallbackSuite "-O2")

@@ -16,6 +16,7 @@ extern _Noreturn void mdk_int_overflow_at(long long, long long, long long, unsig
 extern _Noreturn void mdk_nonexhaustive_match_at(unsigned long long);
 extern _Noreturn void mdk_let_refute_at(unsigned long long);
 extern long long mdk_nil(void);
+extern long long mdk_array_make(long long, long long);
 extern long long mdk_string_eq(long long, long long);
 extern long long mdk_string_compare_raw(long long, long long);
 extern long long mdk_string_append(long long, long long);
@@ -150,6 +151,7 @@ static int execute(const mdk_vm_program *program, uint32_t entry, mdk_vm_word cl
     [MDK_BC_TEST_NIL] = &&test_nil, [MDK_BC_FIELD_GET] = &&field_get,
     [MDK_BC_APPEND] = &&append,
     [MDK_BC_ARRAY_LENGTH] = &&array_length,
+    [MDK_BC_ARRAY_MAKE_WITH] = &&array_make_with,
     [MDK_BC_ARRAY_GET_UNSAFE] = &&array_access, [MDK_BC_ARRAY_SET_UNSAFE] = &&array_access,
     [MDK_BC_STRING_LENGTH] = &&string_length, [MDK_BC_STRING_BYTE_LENGTH] = &&string_length,
     [MDK_BC_CHAR_CODE] = &&char_code,
@@ -166,7 +168,7 @@ static int execute(const mdk_vm_program *program, uint32_t entry, mdk_vm_word cl
   size_t entry_words = closure ? (size_t)count + 1 : (size_t)program->functions[entry].slots + 1;
   if (!mdk_vm_stack_resize(&stack, entry_words) ||
       !mdk_vm_stack_frame(&stack, closure
-        ? (mdk_vm_frame){UINT32_MAX, count, 0, count}
+        ? (mdk_vm_frame){MDK_VM_APPLY_FRAME, count, 0, count}
         : (mdk_vm_frame){entry, 0, 0, entry_words}))
     goto failed;
   if (count) memcpy(stack.words, arguments, (size_t)count * sizeof(*arguments));
@@ -175,12 +177,12 @@ static int execute(const mdk_vm_program *program, uint32_t entry, mdk_vm_word cl
 next:
   frame = stack.frames + stack.frame_count - 1;
   owner = frame->function;
-  at = owner == UINT32_MAX ? 0 : (uint32_t)frame->pc;
+  at = owner >= MDK_VM_ARRAY_FRAME ? 0 : (uint32_t)frame->pc;
   if ((limits.steps && steps == limits.steps) || steps == UINT64_MAX) {
     reason = "VM instruction limit reached"; goto failed;
   }
   ++steps;
-  if (owner == UINT32_MAX) {
+  if (owner == MDK_VM_APPLY_FRAME) {
     size_t remaining = frame->pc, base = frame->base;
     if (stack.word_count != base + remaining + 1) {
       reason = "invalid apply continuation"; goto failed;
@@ -192,6 +194,31 @@ next:
     frame->operands = base;
     args[0] = (uint32_t)remaining;
     opcode = MDK_BC_TAIL_DYNAMIC;
+    goto dynamic_call;
+  }
+  if (owner == MDK_VM_ARRAY_FRAME) {
+    size_t base = frame->base, length;
+    if (!mdk_vm_array(stack.words[base], &length) || frame->pc > length ||
+        (stack.word_count != base + 2 && stack.word_count != base + 3)) {
+      reason = "invalid array continuation"; goto failed;
+    }
+    if (stack.word_count == base + 3) {
+      if (frame->pc == length) { reason = "array callback returned past end"; goto failed; }
+      mdk_vm_word *array = (void *)(uintptr_t)stack.words[base];
+      array[frame->pc + 1] = pop(&stack);
+      ++frame->pc;
+    }
+    if (frame->pc == length) {
+      value = stack.words[base];
+      --stack.frame_count;
+      if (!mdk_vm_stack_resize(&stack, base)) goto failed;
+      goto push;
+    }
+    mdk_vm_word callback = stack.words[base + 1];
+    size_t index = frame->pc;
+    if (!mdk_vm_stack_push(&stack, callback) || !mdk_vm_stack_push(&stack, tag((long long)index))) goto failed;
+    args[0] = 1;
+    opcode = MDK_BC_CALL_DYNAMIC;
     goto dynamic_call;
   }
   function = program->functions + owner;
@@ -386,6 +413,15 @@ append:
     if (!mdk_vm_stack_resize(&stack, stack.word_count - 2)) goto failed;
   }
   goto push;
+array_make_with:
+  {
+    size_t base = stack.word_count - 2;
+    if (!(stack.words[base] & 1)) { reason = "array length is not Int"; goto failed; }
+    value = mdk_array_make(stack.words[base], 1);
+    stack.words[base] = value;
+    if (!mdk_vm_stack_frame(&stack, (mdk_vm_frame){MDK_VM_ARRAY_FRAME, 0, base, base + 2})) goto failed;
+  }
+  goto next;
 array_length:
   {
     size_t length;
@@ -548,7 +584,7 @@ dynamic_call:
       reverse_words(stack.words + base + callee->arguments + 1, remaining);
       reverse_words(stack.words + base, count);
       if (!mdk_vm_stack_resize(&stack, base + count)) goto failed;
-      mdk_vm_frame continuation = {UINT32_MAX, remaining, base, base + remaining};
+      mdk_vm_frame continuation = {MDK_VM_APPLY_FRAME, remaining, base, base + remaining};
       if (tail) *frame = continuation;
       else if (!mdk_vm_stack_frame(&stack, continuation)) goto failed;
       source = base + remaining;
