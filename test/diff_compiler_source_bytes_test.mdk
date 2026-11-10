@@ -75,7 +75,7 @@ scanAll root (f :: rest) n bad = match readFileBytes "\{root}/\{f}"
   Err _ => scanAll root rest n bad
   Ok bs => scanAll root rest (n + 1) (addBad f bs bad)
 
--- A C-quoted listing line ("docs/x.md" with the quotes) is a path git could
+-- A C-quoted listing line ("x.md" with the quotes) is a path git could
 -- not print raw. Its inner text, for the extension test, is the line minus
 -- its surrounding quotes. Plain lines give None.
 quotedInner : String -> Option String

@@ -155,6 +155,8 @@ FILE	archive/design/DISPATCH-INVENTORY.md	explicitly a GENERATED point-in-time r
 FILE	archive/design/DRIVER-COLLAPSE-PLAN.md	header: "STATUS: COMPLETE - all phases done 2026-06-13" — closed plan, historical
 FILE	docs/design/MESSAGE-AUDIT.md	a read-only, point-in-time audit of user-facing message strings — historical grading record, not a living reference
 FILE	archive/design/SQLITE-DESIGN.md	header: "design document (2026-06-23), historical … SUPERSEDED by the as-built state" — sketches a flat sqlite/*.mdk module layout (header/btree/record/schema/query/row_type) that shipped as sqlite/lib/*.mdk; rewriting its paths would make it describe a design it never proposed
+FILE	archive/design/JEV-DESIGN.md	SUPERSEDED 2026-10-18 (Jev cut, Val): a closed measured record, not a living doc; its cross-links name docs/design/JEV-LEDGER.md as it was when written — rewriting them would falsify the record
+FILE	archive/design/JEV-LEDGER.md	SUPERSEDED 2026-10-18: its own header says "the paths below are as they were"; a point-in-time index of attempts, not rewritten
 
 # ── REF: not a doc bug (a deliberately fictional example filename) ──────────
 REF	compiler/foo.mdk	fictional example filename in the gate documentation of test/check_doc_links.sh (the URL-scrub rule) and test/check_agent_doc_symbols.sh
