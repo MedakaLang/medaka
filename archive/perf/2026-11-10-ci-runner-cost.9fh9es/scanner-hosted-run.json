@@ -1,0 +1,4192 @@
+{
+  "run": 42760155931,
+  "sha": "728d296c1d1675cfb0c2321b7951d51dba224fc4",
+  "conclusion": "success",
+  "event": "workflow_dispatch",
+  "seconds": 8764,
+  "attempts": 1,
+  "gates": [
+    {
+      "name": "diff_compiler_mcp_prototypes",
+      "script": "test/diff_compiler_mcp_prototypes.sh",
+      "shell": "sh",
+      "exit": 0,
+      "timedOut": false,
+      "ms": 74857,
+      "seconds": 74.857,
+      "ok": true,
+      "spawnError": ""
+    },
+    {
+      "name": "diff_compiler_tmc_parity",
+      "script": "test/diff_compiler_tmc_parity_test.mdk",
+      "shell": "medaka",
+      "exit": 0,
+      "timedOut": false,
+      "ms": 28052,
+      "seconds": 28.052,
+      "ok": true,
+      "spawnError": ""
+    },
+    {
+      "name": "native_fixtures_run",
+      "script": "test/native_fixtures/run.sh",
+      "shell": "sh",
+      "exit": 0,
+      "timedOut": false,
+      "ms": 47241,
+      "seconds": 47.241,
+      "ok": true,
+      "spawnError": ""
+    },
+    {
+      "name": "pds_test_constant_time_reductions",
+      "script": "pds/test/constant_time_reductions.sh",
+      "shell": "sh",
+      "exit": 0,
+      "timedOut": false,
+      "ms": 35400,
+      "seconds": 35.4,
+      "ok": true,
+      "spawnError": ""
+    },
+    {
+      "name": "pds_test_mst_vectors",
+      "script": "pds/test/mst_vectors_test.mdk",
+      "shell": "medaka",
+      "exit": 0,
+      "timedOut": false,
+      "ms": 81567,
+      "seconds": 81.567,
+      "ok": true,
+      "spawnError": ""
+    },
+    {
+      "name": "pds_test_protocol_all_engines",
+      "script": "pds/test/protocol_all_engines_test.mdk",
+      "shell": "medaka",
+      "exit": 0,
+      "timedOut": false,
+      "ms": 26724,
+      "seconds": 26.724,
+      "ok": true,
+      "spawnError": ""
+    },
+    {
+      "name": "pds_test_read_routes_all_engines",
+      "script": "pds/test/read_routes_all_engines_test.mdk",
+      "shell": "medaka",
+      "exit": 0,
+      "timedOut": false,
+      "ms": 55387,
+      "seconds": 55.387,
+      "ok": true,
+      "spawnError": ""
+    },
+    {
+      "name": "pds_test_repo_vectors",
+      "script": "pds/test/repo_vectors_test.mdk",
+      "shell": "medaka",
+      "exit": 0,
+      "timedOut": false,
+      "ms": 90331,
+      "seconds": 90.331,
+      "ok": true,
+      "spawnError": ""
+    },
+    {
+      "name": "selfcompile_build_fixpoint",
+      "script": "test/selfcompile_build_fixpoint.sh",
+      "shell": "sh",
+      "exit": 0,
+      "timedOut": false,
+      "ms": 178191,
+      "seconds": 178.191,
+      "ok": true,
+      "spawnError": ""
+    },
+    {
+      "name": "check_syntax_examples",
+      "script": "test/check_syntax_examples.sh",
+      "shell": "sh",
+      "exit": 0,
+      "timedOut": false,
+      "ms": 41446,
+      "seconds": 41.446,
+      "ok": true,
+      "spawnError": ""
+    },
+    {
+      "name": "diff_compiler_check_json",
+      "script": "test/diff_compiler_check_json_test.mdk",
+      "shell": "medaka",
+      "exit": 0,
+      "timedOut": false,
+      "ms": 44846,
+      "seconds": 44.846,
+      "ok": true,
+      "spawnError": ""
+    },
+    {
+      "name": "diff_compiler_dict_semantics",
+      "script": "test/diff_compiler_dict_semantics_test.mdk",
+      "shell": "medaka",
+      "exit": 0,
+      "timedOut": false,
+      "ms": 283480,
+      "seconds": 283.48,
+      "ok": true,
+      "spawnError": ""
+    },
+    {
+      "name": "diff_compiler_eval_json",
+      "script": "test/diff_compiler_eval_json_test.mdk",
+      "shell": "medaka",
+      "exit": 0,
+      "timedOut": false,
+      "ms": 28037,
+      "seconds": 28.037,
+      "ok": true,
+      "spawnError": ""
+    },
+    {
+      "name": "diff_compiler_eval_scaling",
+      "script": "test/diff_compiler_eval_scaling.sh",
+      "shell": "sh",
+      "exit": 0,
+      "timedOut": false,
+      "ms": 10970,
+      "seconds": 10.97,
+      "ok": true,
+      "spawnError": ""
+    },
+    {
+      "name": "diff_compiler_llvm_modules",
+      "script": "test/diff_compiler_llvm_modules.sh",
+      "shell": "sh",
+      "exit": 0,
+      "timedOut": false,
+      "ms": 29943,
+      "seconds": 29.943,
+      "ok": true,
+      "spawnError": ""
+    },
+    {
+      "name": "diff_compiler_perf_scaling",
+      "script": "test/diff_compiler_perf_scaling.sh",
+      "shell": "sh",
+      "exit": 0,
+      "timedOut": false,
+      "ms": 221716,
+      "seconds": 221.716,
+      "ok": true,
+      "spawnError": ""
+    },
+    {
+      "name": "diff_compiler_snapshot_frontend",
+      "script": "test/diff_compiler_snapshot_frontend_test.mdk",
+      "shell": "medaka",
+      "exit": 0,
+      "timedOut": false,
+      "ms": 26266,
+      "seconds": 26.266,
+      "ok": true,
+      "spawnError": ""
+    },
+    {
+      "name": "diff_compiler_stage_ir_scaling",
+      "script": "test/diff_compiler_stage_ir_scaling.sh",
+      "shell": "sh",
+      "exit": 0,
+      "timedOut": false,
+      "ms": 173372,
+      "seconds": 173.372,
+      "ok": true,
+      "spawnError": ""
+    },
+    {
+      "name": "diff_compiler_test_native",
+      "script": "test/diff_compiler_test_native_test.mdk",
+      "shell": "medaka",
+      "exit": 0,
+      "timedOut": false,
+      "ms": 48002,
+      "seconds": 48.002,
+      "ok": true,
+      "spawnError": ""
+    },
+    {
+      "name": "effect_builtin_param_domain",
+      "script": "test/effect_builtin_param_domain_test.mdk",
+      "shell": "medaka",
+      "exit": 0,
+      "timedOut": false,
+      "ms": 18091,
+      "seconds": 18.091,
+      "ok": true,
+      "spawnError": ""
+    },
+    {
+      "name": "gzip_test_deflate_oracle",
+      "script": "gzip/test/deflate_oracle_test.mdk",
+      "shell": "medaka",
+      "exit": 0,
+      "timedOut": false,
+      "ms": 34753,
+      "seconds": 34.753,
+      "ok": true,
+      "spawnError": ""
+    },
+    {
+      "name": "pds_test_constant_time_signing",
+      "script": "pds/test/constant_time_signing.sh",
+      "shell": "sh",
+      "exit": 0,
+      "timedOut": false,
+      "ms": 51596,
+      "seconds": 51.596,
+      "ok": true,
+      "spawnError": ""
+    },
+    {
+      "name": "bootstrap_resolve",
+      "script": "test/bootstrap_resolve.sh",
+      "shell": "sh",
+      "exit": 0,
+      "timedOut": false,
+      "ms": 555,
+      "seconds": 0.555,
+      "ok": true,
+      "spawnError": ""
+    },
+    {
+      "name": "build_construct_coverage",
+      "script": "test/build_construct_coverage_test.mdk",
+      "shell": "medaka",
+      "exit": 0,
+      "timedOut": false,
+      "ms": 63727,
+      "seconds": 63.727,
+      "ok": true,
+      "spawnError": ""
+    },
+    {
+      "name": "diff_compiler_fixture_corpus_coverage",
+      "script": "test/diff_compiler_fixture_corpus_coverage.sh",
+      "shell": "sh",
+      "exit": 0,
+      "timedOut": false,
+      "ms": 31817,
+      "seconds": 31.817,
+      "ok": true,
+      "spawnError": ""
+    },
+    {
+      "name": "diff_compiler_flat_vs_onemodule",
+      "script": "test/diff_compiler_flat_vs_onemodule.sh",
+      "shell": "sh",
+      "exit": 0,
+      "timedOut": false,
+      "ms": 891,
+      "seconds": 0.891,
+      "ok": true,
+      "spawnError": ""
+    },
+    {
+      "name": "diff_compiler_gate_registry",
+      "script": "test/diff_compiler_gate_registry.sh",
+      "shell": "sh",
+      "exit": 0,
+      "timedOut": false,
+      "ms": 28796,
+      "seconds": 28.796,
+      "ok": true,
+      "spawnError": ""
+    },
+    {
+      "name": "diff_compiler_import_order",
+      "script": "test/diff_compiler_import_order_test.mdk",
+      "shell": "medaka",
+      "exit": 0,
+      "timedOut": false,
+      "ms": 135574,
+      "seconds": 135.574,
+      "ok": true,
+      "spawnError": ""
+    },
+    {
+      "name": "diff_compiler_ir_scaling",
+      "script": "test/diff_compiler_ir_scaling.sh",
+      "shell": "sh",
+      "exit": 0,
+      "timedOut": false,
+      "ms": 98672,
+      "seconds": 98.672,
+      "ok": true,
+      "spawnError": ""
+    },
+    {
+      "name": "diff_compiler_lint_baseline",
+      "script": "test/diff_compiler_lint_baseline.sh",
+      "shell": "sh",
+      "exit": 0,
+      "timedOut": false,
+      "ms": 45896,
+      "seconds": 45.896,
+      "ok": true,
+      "spawnError": ""
+    },
+    {
+      "name": "diff_compiler_prose_classifier",
+      "script": "test/diff_compiler_prose_classifier.sh",
+      "shell": "sh",
+      "exit": 0,
+      "timedOut": false,
+      "ms": 850,
+      "seconds": 0.85,
+      "ok": true,
+      "spawnError": ""
+    },
+    {
+      "name": "diff_compiler_selfproc",
+      "script": "test/diff_compiler_selfproc.sh",
+      "shell": "sh",
+      "exit": 0,
+      "timedOut": false,
+      "ms": 23009,
+      "seconds": 23.009,
+      "ok": true,
+      "spawnError": ""
+    },
+    {
+      "name": "diff_compiler_shadow_semantics",
+      "script": "test/diff_compiler_shadow_semantics_test.mdk",
+      "shell": "medaka",
+      "exit": 0,
+      "timedOut": false,
+      "ms": 53650,
+      "seconds": 53.65,
+      "ok": true,
+      "spawnError": ""
+    },
+    {
+      "name": "diff_compiler_source_bytes",
+      "script": "test/diff_compiler_source_bytes_test.mdk",
+      "shell": "medaka",
+      "exit": 0,
+      "timedOut": false,
+      "ms": 1728,
+      "seconds": 1.728,
+      "ok": true,
+      "spawnError": ""
+    },
+    {
+      "name": "diff_compiler_stdlib_conventions",
+      "script": "test/diff_compiler_stdlib_conventions_test.mdk",
+      "shell": "medaka",
+      "exit": 0,
+      "timedOut": false,
+      "ms": 1859,
+      "seconds": 1.859,
+      "ok": true,
+      "spawnError": ""
+    },
+    {
+      "name": "diff_interface_onoff",
+      "script": "test/diff_interface_onoff.sh",
+      "shell": "sh",
+      "exit": 0,
+      "timedOut": false,
+      "ms": 447598,
+      "seconds": 447.598,
+      "ok": true,
+      "spawnError": ""
+    },
+    {
+      "name": "diff_native_cli",
+      "script": "test/diff_native_cli.sh",
+      "shell": "sh",
+      "exit": 0,
+      "timedOut": false,
+      "ms": 34351,
+      "seconds": 34.351,
+      "ok": true,
+      "spawnError": ""
+    },
+    {
+      "name": "emit_identity_selftest",
+      "script": "test/emit_identity_selftest.sh",
+      "shell": "sh",
+      "exit": 0,
+      "timedOut": false,
+      "ms": 1238,
+      "seconds": 1.238,
+      "ok": true,
+      "spawnError": ""
+    },
+    {
+      "name": "pds_test_pbkdf2",
+      "script": "pds/test/pbkdf2_test.mdk",
+      "shell": "medaka",
+      "exit": 0,
+      "timedOut": false,
+      "ms": 26736,
+      "seconds": 26.736,
+      "ok": true,
+      "spawnError": ""
+    },
+    {
+      "name": "selfcompile_emit",
+      "script": "test/selfcompile_emit.sh",
+      "shell": "sh",
+      "exit": 0,
+      "timedOut": false,
+      "ms": 57908,
+      "seconds": 57.908,
+      "ok": true,
+      "spawnError": ""
+    },
+    {
+      "name": "selfcompile_lex",
+      "script": "test/selfcompile_lex.sh",
+      "shell": "sh",
+      "exit": 0,
+      "timedOut": false,
+      "ms": 53292,
+      "seconds": 53.292,
+      "ok": true,
+      "spawnError": ""
+    },
+    {
+      "name": "diff_compiler_argtag_matrix",
+      "script": "test/diff_compiler_argtag_matrix.sh",
+      "shell": "sh",
+      "exit": 0,
+      "timedOut": false,
+      "ms": 12613,
+      "seconds": 12.613,
+      "ok": true,
+      "spawnError": ""
+    },
+    {
+      "name": "diff_compiler_build",
+      "script": "test/diff_compiler_build_test.mdk",
+      "shell": "medaka",
+      "exit": 0,
+      "timedOut": false,
+      "ms": 38450,
+      "seconds": 38.45,
+      "ok": true,
+      "spawnError": ""
+    },
+    {
+      "name": "diff_compiler_bytes_census",
+      "script": "test/diff_compiler_bytes_census_test.mdk",
+      "shell": "medaka",
+      "exit": 0,
+      "timedOut": false,
+      "ms": 1597,
+      "seconds": 1.597,
+      "ok": true,
+      "spawnError": ""
+    },
+    {
+      "name": "diff_compiler_cli_help_conformance",
+      "script": "test/diff_compiler_cli_help_conformance_test.mdk",
+      "shell": "medaka",
+      "exit": 0,
+      "timedOut": false,
+      "ms": 18655,
+      "seconds": 18.655,
+      "ok": true,
+      "spawnError": ""
+    },
+    {
+      "name": "diff_compiler_comment_shout_diff",
+      "script": "test/diff_compiler_comment_shout_diff_test.mdk",
+      "shell": "medaka",
+      "exit": 0,
+      "timedOut": false,
+      "ms": 20765,
+      "seconds": 20.765,
+      "ok": true,
+      "spawnError": ""
+    },
+    {
+      "name": "diff_compiler_dict_semantics_permute",
+      "script": "test/diff_compiler_dict_semantics_permute_test.mdk",
+      "shell": "medaka",
+      "exit": 0,
+      "timedOut": false,
+      "ms": 212515,
+      "seconds": 212.515,
+      "ok": true,
+      "spawnError": ""
+    },
+    {
+      "name": "diff_compiler_fmt",
+      "script": "test/diff_compiler_fmt_test.mdk",
+      "shell": "medaka",
+      "exit": 0,
+      "timedOut": false,
+      "ms": 53393,
+      "seconds": 53.393,
+      "ok": true,
+      "spawnError": ""
+    },
+    {
+      "name": "diff_compiler_fmt_roundtrip",
+      "script": "test/diff_compiler_fmt_roundtrip.sh",
+      "shell": "sh",
+      "exit": 0,
+      "timedOut": false,
+      "ms": 32269,
+      "seconds": 32.269,
+      "ok": true,
+      "spawnError": ""
+    },
+    {
+      "name": "diff_compiler_llvm_typed_ir",
+      "script": "test/diff_compiler_llvm_typed_ir.sh",
+      "shell": "sh",
+      "exit": 0,
+      "timedOut": false,
+      "ms": 1685,
+      "seconds": 1.685,
+      "ok": true,
+      "spawnError": ""
+    },
+    {
+      "name": "diff_compiler_prelude_obj",
+      "script": "test/diff_compiler_prelude_obj_test.mdk",
+      "shell": "medaka",
+      "exit": 0,
+      "timedOut": false,
+      "ms": 111638,
+      "seconds": 111.638,
+      "ok": true,
+      "spawnError": ""
+    },
+    {
+      "name": "diff_compiler_prelude_shadow_census",
+      "script": "test/diff_compiler_prelude_shadow_census.sh",
+      "shell": "sh",
+      "exit": 0,
+      "timedOut": false,
+      "ms": 43375,
+      "seconds": 43.375,
+      "ok": true,
+      "spawnError": ""
+    },
+    {
+      "name": "diff_compiler_reach_fail_open",
+      "script": "test/diff_compiler_reach_fail_open.sh",
+      "shell": "sh",
+      "exit": 0,
+      "timedOut": false,
+      "ms": 1820,
+      "seconds": 1.82,
+      "ok": true,
+      "spawnError": ""
+    },
+    {
+      "name": "diff_compiler_snapshot_wasm_input",
+      "script": "test/diff_compiler_snapshot_wasm_input_test.mdk",
+      "shell": "medaka",
+      "exit": 0,
+      "timedOut": false,
+      "ms": 38618,
+      "seconds": 38.618,
+      "ok": true,
+      "spawnError": ""
+    },
+    {
+      "name": "diff_compiler_tier_drift",
+      "script": "test/diff_compiler_tier_drift.sh",
+      "shell": "sh",
+      "exit": 0,
+      "timedOut": false,
+      "ms": 64128,
+      "seconds": 64.128,
+      "ok": true,
+      "spawnError": ""
+    },
+    {
+      "name": "pds_test_inlang_test_oracle",
+      "script": "pds/test/inlang_test_oracle_test.mdk",
+      "shell": "medaka",
+      "exit": 0,
+      "timedOut": false,
+      "ms": 351322,
+      "seconds": 351.322,
+      "ok": true,
+      "spawnError": ""
+    },
+    {
+      "name": "pds_test_signing_corpus",
+      "script": "pds/test/signing_corpus.sh",
+      "shell": "sh",
+      "exit": 0,
+      "timedOut": false,
+      "ms": 1473,
+      "seconds": 1.473,
+      "ok": true,
+      "spawnError": ""
+    },
+    {
+      "name": "process_runtime",
+      "script": "test/process_runtime_test.mdk",
+      "shell": "medaka",
+      "exit": 0,
+      "timedOut": false,
+      "ms": 122687,
+      "seconds": 122.687,
+      "ok": true,
+      "spawnError": ""
+    },
+    {
+      "name": "sqlite_test_inlang_test_oracle",
+      "script": "sqlite/test/inlang_test_oracle_test.mdk",
+      "shell": "medaka",
+      "exit": 0,
+      "timedOut": false,
+      "ms": 24072,
+      "seconds": 24.072,
+      "ok": true,
+      "spawnError": ""
+    },
+    {
+      "name": "stdlib_import_profiles",
+      "script": "test/stdlib_import_profiles_test.mdk",
+      "shell": "medaka",
+      "exit": 0,
+      "timedOut": false,
+      "ms": 31941,
+      "seconds": 31.941,
+      "ok": true,
+      "spawnError": ""
+    },
+    {
+      "name": "compiler_types_target_profile_host",
+      "script": "compiler/types/target_profile_host_test.mdk",
+      "shell": "medaka",
+      "exit": 0,
+      "timedOut": false,
+      "ms": 28372,
+      "seconds": 28.372,
+      "ok": true,
+      "spawnError": ""
+    },
+    {
+      "name": "diff_async",
+      "script": "test/diff_async_test.mdk",
+      "shell": "medaka",
+      "exit": 0,
+      "timedOut": false,
+      "ms": 29293,
+      "seconds": 29.293,
+      "ok": true,
+      "spawnError": ""
+    },
+    {
+      "name": "diff_compiler_guide_render",
+      "script": "test/diff_compiler_guide_render.sh",
+      "shell": "sh",
+      "exit": 0,
+      "timedOut": false,
+      "ms": 1938,
+      "seconds": 1.938,
+      "ok": true,
+      "spawnError": ""
+    },
+    {
+      "name": "diff_compiler_llvm_symbol_collision",
+      "script": "test/diff_compiler_llvm_symbol_collision.sh",
+      "shell": "sh",
+      "exit": 0,
+      "timedOut": false,
+      "ms": 15714,
+      "seconds": 15.714,
+      "ok": true,
+      "spawnError": ""
+    },
+    {
+      "name": "diff_compiler_os_entropy",
+      "script": "test/diff_compiler_os_entropy_test.mdk",
+      "shell": "medaka",
+      "exit": 0,
+      "timedOut": false,
+      "ms": 15575,
+      "seconds": 15.575,
+      "ok": true,
+      "spawnError": ""
+    },
+    {
+      "name": "diff_compiler_package_identity",
+      "script": "test/diff_compiler_package_identity_test.mdk",
+      "shell": "medaka",
+      "exit": 0,
+      "timedOut": false,
+      "ms": 48856,
+      "seconds": 48.856,
+      "ok": true,
+      "spawnError": ""
+    },
+    {
+      "name": "diff_compiler_rejection_parity",
+      "script": "test/diff_compiler_rejection_parity.sh",
+      "shell": "sh",
+      "exit": 0,
+      "timedOut": false,
+      "ms": 6962,
+      "seconds": 6.962,
+      "ok": true,
+      "spawnError": ""
+    },
+    {
+      "name": "diff_net",
+      "script": "test/diff_net_test.mdk",
+      "shell": "medaka",
+      "exit": 0,
+      "timedOut": false,
+      "ms": 10226,
+      "seconds": 10.226,
+      "ok": true,
+      "spawnError": ""
+    },
+    {
+      "name": "pds_test_car_vectors",
+      "script": "pds/test/car_vectors_test.mdk",
+      "shell": "medaka",
+      "exit": 0,
+      "timedOut": false,
+      "ms": 37697,
+      "seconds": 37.697,
+      "ok": true,
+      "spawnError": ""
+    },
+    {
+      "name": "pds_test_constant_time_parity",
+      "script": "pds/test/constant_time_parity.sh",
+      "shell": "sh",
+      "exit": 0,
+      "timedOut": false,
+      "ms": 19838,
+      "seconds": 19.838,
+      "ok": true,
+      "spawnError": ""
+    },
+    {
+      "name": "pds_test_dagcbor_cid_vectors",
+      "script": "pds/test/dagcbor_cid_vectors_test.mdk",
+      "shell": "medaka",
+      "exit": 0,
+      "timedOut": false,
+      "ms": 10996,
+      "seconds": 10.996,
+      "ok": true,
+      "spawnError": ""
+    },
+    {
+      "name": "pds_test_did_key_all_engines",
+      "script": "pds/test/did_key_all_engines_test.mdk",
+      "shell": "medaka",
+      "exit": 0,
+      "timedOut": false,
+      "ms": 20970,
+      "seconds": 20.97,
+      "ok": true,
+      "spawnError": ""
+    },
+    {
+      "name": "pds_test_field_vectors",
+      "script": "pds/test/field_vectors_test.mdk",
+      "shell": "medaka",
+      "exit": 0,
+      "timedOut": false,
+      "ms": 12149,
+      "seconds": 12.149,
+      "ok": true,
+      "spawnError": ""
+    },
+    {
+      "name": "pds_test_scalar_vectors",
+      "script": "pds/test/scalar_vectors_test.mdk",
+      "shell": "medaka",
+      "exit": 0,
+      "timedOut": false,
+      "ms": 10229,
+      "seconds": 10.229,
+      "ok": true,
+      "spawnError": ""
+    },
+    {
+      "name": "pds_test_signing_parity",
+      "script": "pds/test/signing_parity_test.mdk",
+      "shell": "medaka",
+      "exit": 0,
+      "timedOut": false,
+      "ms": 16213,
+      "seconds": 16.213,
+      "ok": true,
+      "spawnError": ""
+    },
+    {
+      "name": "wasm_edge_corpus",
+      "script": "test/wasm_edge_corpus_test.mdk",
+      "shell": "medaka",
+      "exit": 0,
+      "timedOut": false,
+      "ms": 707767,
+      "seconds": 707.767,
+      "ok": true,
+      "spawnError": ""
+    },
+    {
+      "name": "wasm_edge_loader",
+      "script": "test/wasm_edge_loader_test.mdk",
+      "shell": "medaka",
+      "exit": 0,
+      "timedOut": false,
+      "ms": 5554,
+      "seconds": 5.554,
+      "ok": true,
+      "spawnError": ""
+    },
+    {
+      "name": "wasm_host_probes",
+      "script": "test/wasm_host_probes_test.mdk",
+      "shell": "medaka",
+      "exit": 0,
+      "timedOut": false,
+      "ms": 20676,
+      "seconds": 20.676,
+      "ok": true,
+      "spawnError": ""
+    },
+    {
+      "name": "wasm_jsffi",
+      "script": "test/wasm_jsffi_test.mdk",
+      "shell": "medaka",
+      "exit": 0,
+      "timedOut": false,
+      "ms": 15415,
+      "seconds": 15.415,
+      "ok": true,
+      "spawnError": ""
+    },
+    {
+      "name": "diff_compiler_engines_part1",
+      "script": "test/diff_compiler_engines_part1.sh",
+      "shell": "bash",
+      "exit": 0,
+      "timedOut": false,
+      "ms": 175831,
+      "seconds": 175.831,
+      "ok": true,
+      "spawnError": ""
+    },
+    {
+      "name": "diff_compiler_engines_part2",
+      "script": "test/diff_compiler_engines_part2.sh",
+      "shell": "bash",
+      "exit": 0,
+      "timedOut": false,
+      "ms": 179479,
+      "seconds": 179.479,
+      "ok": true,
+      "spawnError": ""
+    },
+    {
+      "name": "diff_compiler_engines_part3",
+      "script": "test/diff_compiler_engines_part3.sh",
+      "shell": "bash",
+      "exit": 0,
+      "timedOut": false,
+      "ms": 195100,
+      "seconds": 195.1,
+      "ok": true,
+      "spawnError": ""
+    },
+    {
+      "name": "diff_compiler_wasm_single_traversal",
+      "script": "test/diff_compiler_wasm_single_traversal_test.mdk",
+      "shell": "medaka",
+      "exit": 0,
+      "timedOut": false,
+      "ms": 128191,
+      "seconds": 128.191,
+      "ok": true,
+      "spawnError": ""
+    },
+    {
+      "name": "arch_boundaries",
+      "script": "test/arch_boundaries_test.mdk",
+      "shell": "medaka",
+      "exit": 0,
+      "timedOut": false,
+      "ms": 12814,
+      "seconds": 12.814,
+      "ok": true,
+      "spawnError": ""
+    },
+    {
+      "name": "build_cmd",
+      "script": "test/build_cmd_test.mdk",
+      "shell": "medaka",
+      "exit": 0,
+      "timedOut": false,
+      "ms": 12678,
+      "seconds": 12.678,
+      "ok": true,
+      "spawnError": ""
+    },
+    {
+      "name": "check_build_oracles_for_consistency",
+      "script": "test/check_build_oracles_for_consistency.sh",
+      "shell": "sh",
+      "exit": 0,
+      "timedOut": false,
+      "ms": 2200,
+      "seconds": 2.2,
+      "ok": true,
+      "spawnError": ""
+    },
+    {
+      "name": "cross_project_deps",
+      "script": "test/cross_project_deps_test.mdk",
+      "shell": "medaka",
+      "exit": 0,
+      "timedOut": false,
+      "ms": 5779,
+      "seconds": 5.779,
+      "ok": true,
+      "spawnError": ""
+    },
+    {
+      "name": "diff_compiler_call_arity",
+      "script": "test/diff_compiler_call_arity_test.mdk",
+      "shell": "medaka",
+      "exit": 0,
+      "timedOut": false,
+      "ms": 4048,
+      "seconds": 4.048,
+      "ok": true,
+      "spawnError": ""
+    },
+    {
+      "name": "diff_compiler_catch_all_census",
+      "script": "test/diff_compiler_catch_all_census_test.mdk",
+      "shell": "medaka",
+      "exit": 0,
+      "timedOut": false,
+      "ms": 1690,
+      "seconds": 1.69,
+      "ok": true,
+      "spawnError": ""
+    },
+    {
+      "name": "diff_compiler_check",
+      "script": "test/diff_compiler_check_test.mdk",
+      "shell": "medaka",
+      "exit": 0,
+      "timedOut": false,
+      "ms": 20196,
+      "seconds": 20.196,
+      "ok": true,
+      "spawnError": ""
+    },
+    {
+      "name": "diff_compiler_check_ir_floor",
+      "script": "test/diff_compiler_check_ir_floor.sh",
+      "shell": "sh",
+      "exit": 0,
+      "timedOut": false,
+      "ms": 9029,
+      "seconds": 9.029,
+      "ok": true,
+      "spawnError": ""
+    },
+    {
+      "name": "diff_compiler_check_policy",
+      "script": "test/diff_compiler_check_policy_test.mdk",
+      "shell": "medaka",
+      "exit": 0,
+      "timedOut": false,
+      "ms": 3528,
+      "seconds": 3.528,
+      "ok": true,
+      "spawnError": ""
+    },
+    {
+      "name": "diff_compiler_check_wrapper_callers",
+      "script": "test/diff_compiler_check_wrapper_callers_test.mdk",
+      "shell": "medaka",
+      "exit": 0,
+      "timedOut": false,
+      "ms": 3029,
+      "seconds": 3.029,
+      "ok": true,
+      "spawnError": ""
+    },
+    {
+      "name": "diff_compiler_closure_alloc",
+      "script": "test/diff_compiler_closure_alloc.sh",
+      "shell": "sh",
+      "exit": 0,
+      "timedOut": false,
+      "ms": 22221,
+      "seconds": 22.221,
+      "ok": true,
+      "spawnError": ""
+    },
+    {
+      "name": "diff_compiler_codemod",
+      "script": "test/diff_compiler_codemod_test.mdk",
+      "shell": "medaka",
+      "exit": 0,
+      "timedOut": false,
+      "ms": 3109,
+      "seconds": 3.109,
+      "ok": true,
+      "spawnError": ""
+    },
+    {
+      "name": "diff_compiler_core_ir_typed_modules",
+      "script": "test/diff_compiler_core_ir_typed_modules.sh",
+      "shell": "sh",
+      "exit": 0,
+      "timedOut": false,
+      "ms": 11417,
+      "seconds": 11.417,
+      "ok": true,
+      "spawnError": ""
+    },
+    {
+      "name": "diff_compiler_dispatch_shape",
+      "script": "test/diff_compiler_dispatch_shape_test.mdk",
+      "shell": "medaka",
+      "exit": 0,
+      "timedOut": false,
+      "ms": 7272,
+      "seconds": 7.272,
+      "ok": true,
+      "spawnError": ""
+    },
+    {
+      "name": "diff_compiler_doc",
+      "script": "test/diff_compiler_doc_test.mdk",
+      "shell": "medaka",
+      "exit": 0,
+      "timedOut": false,
+      "ms": 4058,
+      "seconds": 4.058,
+      "ok": true,
+      "spawnError": ""
+    },
+    {
+      "name": "diff_compiler_doc_stdlib_reference",
+      "script": "test/diff_compiler_doc_stdlib_reference_test.mdk",
+      "shell": "medaka",
+      "exit": 0,
+      "timedOut": false,
+      "ms": 6032,
+      "seconds": 6.032,
+      "ok": true,
+      "spawnError": ""
+    },
+    {
+      "name": "diff_compiler_effect_polarity",
+      "script": "test/diff_compiler_effect_polarity_test.mdk",
+      "shell": "medaka",
+      "exit": 0,
+      "timedOut": false,
+      "ms": 2450,
+      "seconds": 2.45,
+      "ok": true,
+      "spawnError": ""
+    },
+    {
+      "name": "diff_compiler_emitted_code_floor",
+      "script": "test/diff_compiler_emitted_code_floor.sh",
+      "shell": "sh",
+      "exit": 0,
+      "timedOut": false,
+      "ms": 13755,
+      "seconds": 13.755,
+      "ok": true,
+      "spawnError": ""
+    },
+    {
+      "name": "diff_compiler_error_quality_baseline",
+      "script": "test/diff_compiler_error_quality_baseline_test.mdk",
+      "shell": "medaka",
+      "exit": 0,
+      "timedOut": false,
+      "ms": 7267,
+      "seconds": 7.267,
+      "ok": true,
+      "spawnError": ""
+    },
+    {
+      "name": "diff_compiler_fmt_write_safety",
+      "script": "test/diff_compiler_fmt_write_safety_test.mdk",
+      "shell": "medaka",
+      "exit": 0,
+      "timedOut": false,
+      "ms": 3504,
+      "seconds": 3.504,
+      "ok": true,
+      "spawnError": ""
+    },
+    {
+      "name": "diff_compiler_iface_order",
+      "script": "test/diff_compiler_iface_order_test.mdk",
+      "shell": "medaka",
+      "exit": 0,
+      "timedOut": false,
+      "ms": 6233,
+      "seconds": 6.233,
+      "ok": true,
+      "spawnError": ""
+    },
+    {
+      "name": "diff_compiler_index",
+      "script": "test/diff_compiler_index_test.mdk",
+      "shell": "medaka",
+      "exit": 0,
+      "timedOut": false,
+      "ms": 2100,
+      "seconds": 2.1,
+      "ok": true,
+      "spawnError": ""
+    },
+    {
+      "name": "diff_compiler_index_oob",
+      "script": "test/diff_compiler_index_oob_test.mdk",
+      "shell": "medaka",
+      "exit": 0,
+      "timedOut": false,
+      "ms": 11349,
+      "seconds": 11.349,
+      "ok": true,
+      "spawnError": ""
+    },
+    {
+      "name": "diff_compiler_internal_extern",
+      "script": "test/diff_compiler_internal_extern_test.mdk",
+      "shell": "medaka",
+      "exit": 0,
+      "timedOut": false,
+      "ms": 4992,
+      "seconds": 4.992,
+      "ok": true,
+      "spawnError": ""
+    },
+    {
+      "name": "diff_compiler_ir_size",
+      "script": "test/diff_compiler_ir_size_test.mdk",
+      "shell": "medaka",
+      "exit": 0,
+      "timedOut": false,
+      "ms": 5425,
+      "seconds": 5.425,
+      "ok": true,
+      "spawnError": ""
+    },
+    {
+      "name": "diff_compiler_let_refute",
+      "script": "test/diff_compiler_let_refute_test.mdk",
+      "shell": "medaka",
+      "exit": 0,
+      "timedOut": false,
+      "ms": 3491,
+      "seconds": 3.491,
+      "ok": true,
+      "spawnError": ""
+    },
+    {
+      "name": "diff_compiler_lint_cache",
+      "script": "test/diff_compiler_lint_cache.sh",
+      "shell": "sh",
+      "exit": 0,
+      "timedOut": false,
+      "ms": 10877,
+      "seconds": 10.877,
+      "ok": true,
+      "spawnError": ""
+    },
+    {
+      "name": "diff_compiler_lint_multi",
+      "script": "test/diff_compiler_lint_multi_test.mdk",
+      "shell": "medaka",
+      "exit": 0,
+      "timedOut": false,
+      "ms": 3052,
+      "seconds": 3.052,
+      "ok": true,
+      "spawnError": ""
+    },
+    {
+      "name": "diff_compiler_llvm",
+      "script": "test/diff_compiler_llvm.sh",
+      "shell": "sh",
+      "exit": 0,
+      "timedOut": false,
+      "ms": 7423,
+      "seconds": 7.423,
+      "ok": true,
+      "spawnError": ""
+    },
+    {
+      "name": "diff_compiler_llvm_typed",
+      "script": "test/diff_compiler_llvm_typed.sh",
+      "shell": "sh",
+      "exit": 0,
+      "timedOut": false,
+      "ms": 2273,
+      "seconds": 2.273,
+      "ok": true,
+      "spawnError": ""
+    },
+    {
+      "name": "diff_compiler_lsp",
+      "script": "test/diff_compiler_lsp_test.mdk",
+      "shell": "medaka",
+      "exit": 0,
+      "timedOut": false,
+      "ms": 11900,
+      "seconds": 11.9,
+      "ok": true,
+      "spawnError": ""
+    },
+    {
+      "name": "diff_compiler_mcp",
+      "script": "test/diff_compiler_mcp_test.mdk",
+      "shell": "medaka",
+      "exit": 0,
+      "timedOut": false,
+      "ms": 12955,
+      "seconds": 12.955,
+      "ok": true,
+      "spawnError": ""
+    },
+    {
+      "name": "diff_compiler_parse_error_loc",
+      "script": "test/diff_compiler_parse_error_loc_test.mdk",
+      "shell": "medaka",
+      "exit": 0,
+      "timedOut": false,
+      "ms": 3245,
+      "seconds": 3.245,
+      "ok": true,
+      "spawnError": ""
+    },
+    {
+      "name": "diff_compiler_perf_stage_census",
+      "script": "test/diff_compiler_perf_stage_census_test.mdk",
+      "shell": "medaka",
+      "exit": 0,
+      "timedOut": false,
+      "ms": 1900,
+      "seconds": 1.9,
+      "ok": true,
+      "spawnError": ""
+    },
+    {
+      "name": "diff_compiler_ported",
+      "script": "test/diff_compiler_ported.sh",
+      "shell": "sh",
+      "exit": 0,
+      "timedOut": false,
+      "ms": 2382,
+      "seconds": 2.382,
+      "ok": true,
+      "spawnError": ""
+    },
+    {
+      "name": "diff_compiler_preflight_base",
+      "script": "test/diff_compiler_preflight_base.sh",
+      "shell": "sh",
+      "exit": 0,
+      "timedOut": false,
+      "ms": 19925,
+      "seconds": 19.925,
+      "ok": true,
+      "spawnError": ""
+    },
+    {
+      "name": "diff_compiler_project_enrolment",
+      "script": "test/diff_compiler_project_enrolment.sh",
+      "shell": "sh",
+      "exit": 0,
+      "timedOut": false,
+      "ms": 4177,
+      "seconds": 4.177,
+      "ok": true,
+      "spawnError": ""
+    },
+    {
+      "name": "diff_compiler_references_tool",
+      "script": "test/diff_compiler_references_tool_test.mdk",
+      "shell": "medaka",
+      "exit": 0,
+      "timedOut": false,
+      "ms": 2592,
+      "seconds": 2.592,
+      "ok": true,
+      "spawnError": ""
+    },
+    {
+      "name": "diff_compiler_run_entry_subdir",
+      "script": "test/diff_compiler_run_entry_subdir_test.mdk",
+      "shell": "medaka",
+      "exit": 0,
+      "timedOut": false,
+      "ms": 2755,
+      "seconds": 2.755,
+      "ok": true,
+      "spawnError": ""
+    },
+    {
+      "name": "diff_compiler_run_stdout_flush",
+      "script": "test/diff_compiler_run_stdout_flush_test.mdk",
+      "shell": "medaka",
+      "exit": 0,
+      "timedOut": false,
+      "ms": 8257,
+      "seconds": 8.257,
+      "ok": true,
+      "spawnError": ""
+    },
+    {
+      "name": "diff_compiler_runtime_c_abi",
+      "script": "test/diff_compiler_runtime_c_abi_test.mdk",
+      "shell": "medaka",
+      "exit": 0,
+      "timedOut": false,
+      "ms": 3381,
+      "seconds": 3.381,
+      "ok": true,
+      "spawnError": ""
+    },
+    {
+      "name": "diff_compiler_slice_oob",
+      "script": "test/diff_compiler_slice_oob_test.mdk",
+      "shell": "medaka",
+      "exit": 0,
+      "timedOut": false,
+      "ms": 7089,
+      "seconds": 7.089,
+      "ok": true,
+      "spawnError": ""
+    },
+    {
+      "name": "diff_compiler_snapshot_bless",
+      "script": "test/diff_compiler_snapshot_bless_test.mdk",
+      "shell": "medaka",
+      "exit": 0,
+      "timedOut": false,
+      "ms": 2474,
+      "seconds": 2.474,
+      "ok": true,
+      "spawnError": ""
+    },
+    {
+      "name": "diff_compiler_stack_overflow",
+      "script": "test/diff_compiler_stack_overflow_test.mdk",
+      "shell": "medaka",
+      "exit": 0,
+      "timedOut": false,
+      "ms": 3867,
+      "seconds": 3.867,
+      "ok": true,
+      "spawnError": ""
+    },
+    {
+      "name": "diff_compiler_test_typecheck",
+      "script": "test/diff_compiler_test_typecheck_test.mdk",
+      "shell": "medaka",
+      "exit": 0,
+      "timedOut": false,
+      "ms": 5862,
+      "seconds": 5.862,
+      "ok": true,
+      "spawnError": ""
+    },
+    {
+      "name": "diff_native_stack",
+      "script": "test/diff_native_stack.sh",
+      "shell": "sh",
+      "exit": 0,
+      "timedOut": false,
+      "ms": 9971,
+      "seconds": 9.971,
+      "ok": true,
+      "spawnError": ""
+    },
+    {
+      "name": "dist_install_smoke",
+      "script": "test/dist_install_smoke_test.mdk",
+      "shell": "medaka",
+      "exit": 0,
+      "timedOut": false,
+      "ms": 4383,
+      "seconds": 4.383,
+      "ok": true,
+      "spawnError": ""
+    },
+    {
+      "name": "effect_param_domain",
+      "script": "test/effect_param_domain_test.mdk",
+      "shell": "medaka",
+      "exit": 0,
+      "timedOut": false,
+      "ms": 3358,
+      "seconds": 3.358,
+      "ok": true,
+      "spawnError": ""
+    },
+    {
+      "name": "effect_product_domain",
+      "script": "test/effect_product_domain_test.mdk",
+      "shell": "medaka",
+      "exit": 0,
+      "timedOut": false,
+      "ms": 3128,
+      "seconds": 3.128,
+      "ok": true,
+      "spawnError": ""
+    },
+    {
+      "name": "effect_set_domain",
+      "script": "test/effect_set_domain_test.mdk",
+      "shell": "medaka",
+      "exit": 0,
+      "timedOut": false,
+      "ms": 2290,
+      "seconds": 2.29,
+      "ok": true,
+      "spawnError": ""
+    },
+    {
+      "name": "gzip_test_inflate_oracle",
+      "script": "gzip/test/inflate_oracle_test.mdk",
+      "shell": "medaka",
+      "exit": 0,
+      "timedOut": false,
+      "ms": 8056,
+      "seconds": 8.056,
+      "ok": true,
+      "spawnError": ""
+    },
+    {
+      "name": "lsp_harness",
+      "script": "test/lsp_harness_test.mdk",
+      "shell": "medaka",
+      "exit": 0,
+      "timedOut": false,
+      "ms": 4891,
+      "seconds": 4.891,
+      "ok": true,
+      "spawnError": ""
+    },
+    {
+      "name": "manifest_emit",
+      "script": "test/manifest_emit_test.mdk",
+      "shell": "medaka",
+      "exit": 0,
+      "timedOut": false,
+      "ms": 3378,
+      "seconds": 3.378,
+      "ok": true,
+      "spawnError": ""
+    },
+    {
+      "name": "parsec_test_check",
+      "script": "parsec/test/check_test.mdk",
+      "shell": "medaka",
+      "exit": 0,
+      "timedOut": false,
+      "ms": 3021,
+      "seconds": 3.021,
+      "ok": true,
+      "spawnError": ""
+    },
+    {
+      "name": "pds_test_atsyntax_vectors",
+      "script": "pds/test/atsyntax_vectors_test.mdk",
+      "shell": "medaka",
+      "exit": 0,
+      "timedOut": false,
+      "ms": 6093,
+      "seconds": 6.093,
+      "ok": true,
+      "spawnError": ""
+    },
+    {
+      "name": "pds_test_constant_time_public_key",
+      "script": "pds/test/constant_time_public_key.sh",
+      "shell": "sh",
+      "exit": 0,
+      "timedOut": false,
+      "ms": 3350,
+      "seconds": 3.35,
+      "ok": true,
+      "spawnError": ""
+    },
+    {
+      "name": "pds_test_deploy_config_lint",
+      "script": "pds/test/deploy_config_lint_test.mdk",
+      "shell": "medaka",
+      "exit": 0,
+      "timedOut": false,
+      "ms": 2556,
+      "seconds": 2.556,
+      "ok": true,
+      "spawnError": ""
+    },
+    {
+      "name": "pds_test_ecdsa_vectors",
+      "script": "pds/test/ecdsa_vectors_test.mdk",
+      "shell": "medaka",
+      "exit": 0,
+      "timedOut": false,
+      "ms": 5793,
+      "seconds": 5.793,
+      "ok": true,
+      "spawnError": ""
+    },
+    {
+      "name": "pds_test_encodings_vectors",
+      "script": "pds/test/encodings_vectors_test.mdk",
+      "shell": "medaka",
+      "exit": 0,
+      "timedOut": false,
+      "ms": 2613,
+      "seconds": 2.613,
+      "ok": true,
+      "spawnError": ""
+    },
+    {
+      "name": "pds_test_hmac_vectors",
+      "script": "pds/test/hmac_vectors_test.mdk",
+      "shell": "medaka",
+      "exit": 0,
+      "timedOut": false,
+      "ms": 3150,
+      "seconds": 3.15,
+      "ok": true,
+      "spawnError": ""
+    },
+    {
+      "name": "pds_test_lexjson_vectors",
+      "script": "pds/test/lexjson_vectors_test.mdk",
+      "shell": "medaka",
+      "exit": 0,
+      "timedOut": false,
+      "ms": 4682,
+      "seconds": 4.682,
+      "ok": true,
+      "spawnError": ""
+    },
+    {
+      "name": "pds_test_lib_boundary",
+      "script": "pds/test/lib_boundary_test.mdk",
+      "shell": "medaka",
+      "exit": 0,
+      "timedOut": false,
+      "ms": 2220,
+      "seconds": 2.22,
+      "ok": true,
+      "spawnError": ""
+    },
+    {
+      "name": "pds_test_opaque_field_scalar",
+      "script": "pds/test/opaque_field_scalar_test.mdk",
+      "shell": "medaka",
+      "exit": 0,
+      "timedOut": false,
+      "ms": 3627,
+      "seconds": 3.627,
+      "ok": true,
+      "spawnError": ""
+    },
+    {
+      "name": "pds_test_rfc6979_vectors",
+      "script": "pds/test/rfc6979_vectors_test.mdk",
+      "shell": "medaka",
+      "exit": 0,
+      "timedOut": false,
+      "ms": 3527,
+      "seconds": 3.527,
+      "ok": true,
+      "spawnError": ""
+    },
+    {
+      "name": "pds_test_secp256k1_point_vectors",
+      "script": "pds/test/secp256k1_point_vectors_test.mdk",
+      "shell": "medaka",
+      "exit": 0,
+      "timedOut": false,
+      "ms": 3502,
+      "seconds": 3.502,
+      "ok": true,
+      "spawnError": ""
+    },
+    {
+      "name": "pds_test_secp256k1_public_key",
+      "script": "pds/test/secp256k1_public_key_test.mdk",
+      "shell": "medaka",
+      "exit": 0,
+      "timedOut": false,
+      "ms": 4694,
+      "seconds": 4.694,
+      "ok": true,
+      "spawnError": ""
+    },
+    {
+      "name": "pds_test_sha256_vectors",
+      "script": "pds/test/sha256_vectors_test.mdk",
+      "shell": "medaka",
+      "exit": 0,
+      "timedOut": false,
+      "ms": 4694,
+      "seconds": 4.694,
+      "ok": true,
+      "spawnError": ""
+    },
+    {
+      "name": "pds_test_trust_boundary_guards",
+      "script": "pds/test/trust_boundary_guards_test.mdk",
+      "shell": "medaka",
+      "exit": 0,
+      "timedOut": false,
+      "ms": 2419,
+      "seconds": 2.419,
+      "ok": true,
+      "spawnError": ""
+    },
+    {
+      "name": "pds_test_vector_provenance",
+      "script": "pds/test/vector_provenance_test.mdk",
+      "shell": "medaka",
+      "exit": 0,
+      "timedOut": false,
+      "ms": 3550,
+      "seconds": 3.55,
+      "ok": true,
+      "spawnError": ""
+    },
+    {
+      "name": "pr_helper_test",
+      "script": "test/pr_helper_test.sh",
+      "shell": "sh",
+      "exit": 0,
+      "timedOut": false,
+      "ms": 10104,
+      "seconds": 10.104,
+      "ok": true,
+      "spawnError": ""
+    },
+    {
+      "name": "process_authority",
+      "script": "test/process_authority_test.mdk",
+      "shell": "medaka",
+      "exit": 0,
+      "timedOut": false,
+      "ms": 292780,
+      "seconds": 292.78,
+      "ok": true,
+      "spawnError": ""
+    },
+    {
+      "name": "run_command_sigchld",
+      "script": "test/run_command_sigchld_test.mdk",
+      "shell": "medaka",
+      "exit": 0,
+      "timedOut": false,
+      "ms": 2303,
+      "seconds": 2.303,
+      "ok": true,
+      "spawnError": ""
+    },
+    {
+      "name": "sqlite_test_overflow_oracle",
+      "script": "sqlite/test/overflow_oracle.sh",
+      "shell": "bash",
+      "exit": 0,
+      "timedOut": false,
+      "ms": 5406,
+      "seconds": 5.406,
+      "ok": true,
+      "spawnError": ""
+    },
+    {
+      "name": "sqlite_test_sql_oracle",
+      "script": "sqlite/test/sql_oracle.sh",
+      "shell": "bash",
+      "exit": 0,
+      "timedOut": false,
+      "ms": 9879,
+      "seconds": 9.879,
+      "ok": true,
+      "spawnError": ""
+    },
+    {
+      "name": "sqlite_test_writer_oracle",
+      "script": "sqlite/test/writer_oracle_test.mdk",
+      "shell": "medaka",
+      "exit": 0,
+      "timedOut": false,
+      "ms": 12210,
+      "seconds": 12.21,
+      "ok": true,
+      "spawnError": ""
+    },
+    {
+      "name": "stage_counts",
+      "script": "test/stage_counts_test.mdk",
+      "shell": "medaka",
+      "exit": 0,
+      "timedOut": false,
+      "ms": 12526,
+      "seconds": 12.526,
+      "ok": true,
+      "spawnError": ""
+    },
+    {
+      "name": "target_fixtures",
+      "script": "test/target_fixtures_test.mdk",
+      "shell": "medaka",
+      "exit": 0,
+      "timedOut": false,
+      "ms": 9037,
+      "seconds": 9.037,
+      "ok": true,
+      "spawnError": ""
+    },
+    {
+      "name": "bootstrap_eval",
+      "script": "test/bootstrap_eval.sh",
+      "shell": "sh",
+      "exit": 0,
+      "timedOut": false,
+      "ms": 235,
+      "seconds": 0.235,
+      "ok": true,
+      "spawnError": ""
+    },
+    {
+      "name": "bootstrap_lex",
+      "script": "test/bootstrap_lex.sh",
+      "shell": "sh",
+      "exit": 0,
+      "timedOut": false,
+      "ms": 597,
+      "seconds": 0.597,
+      "ok": true,
+      "spawnError": ""
+    },
+    {
+      "name": "bootstrap_typecheck",
+      "script": "test/bootstrap_typecheck.sh",
+      "shell": "sh",
+      "exit": 0,
+      "timedOut": false,
+      "ms": 163,
+      "seconds": 0.163,
+      "ok": true,
+      "spawnError": ""
+    },
+    {
+      "name": "compiler_backend_extern_catalog_gate",
+      "script": "compiler/backend/extern_catalog_gate_test.mdk",
+      "shell": "medaka",
+      "exit": 0,
+      "timedOut": false,
+      "ms": 58588,
+      "seconds": 58.588,
+      "ok": true,
+      "spawnError": ""
+    },
+    {
+      "name": "compiler_tools_lint_cache",
+      "script": "compiler/tools/lint_cache_test.mdk",
+      "shell": "medaka",
+      "exit": 0,
+      "timedOut": false,
+      "ms": 55386,
+      "seconds": 55.386,
+      "ok": true,
+      "spawnError": ""
+    },
+    {
+      "name": "compiler_tools_lint_rule_fixtures",
+      "script": "compiler/tools/lint_rule_fixtures_test.mdk",
+      "shell": "medaka",
+      "exit": 0,
+      "timedOut": false,
+      "ms": 55502,
+      "seconds": 55.502,
+      "ok": true,
+      "spawnError": ""
+    },
+    {
+      "name": "diff_compiler_check_cli_modules",
+      "script": "test/diff_compiler_check_cli_modules.sh",
+      "shell": "sh",
+      "exit": 0,
+      "timedOut": false,
+      "ms": 32769,
+      "seconds": 32.769,
+      "ok": true,
+      "spawnError": ""
+    },
+    {
+      "name": "diff_compiler_ci_guard_failsafe",
+      "script": "test/diff_compiler_ci_guard_failsafe.sh",
+      "shell": "sh",
+      "exit": 0,
+      "timedOut": false,
+      "ms": 112,
+      "seconds": 0.112,
+      "ok": true,
+      "spawnError": ""
+    },
+    {
+      "name": "diff_compiler_ci_shard_coverage",
+      "script": "test/diff_compiler_ci_shard_coverage.sh",
+      "shell": "sh",
+      "exit": 0,
+      "timedOut": false,
+      "ms": 1886,
+      "seconds": 1.886,
+      "ok": true,
+      "spawnError": ""
+    },
+    {
+      "name": "diff_compiler_cli_reject_floor",
+      "script": "test/diff_compiler_cli_reject_floor_test.mdk",
+      "shell": "medaka",
+      "exit": 0,
+      "timedOut": false,
+      "ms": 128572,
+      "seconds": 128.572,
+      "ok": true,
+      "spawnError": ""
+    },
+    {
+      "name": "diff_compiler_dict_semantics_ir",
+      "script": "test/diff_compiler_dict_semantics_ir_test.mdk",
+      "shell": "medaka",
+      "exit": 0,
+      "timedOut": false,
+      "ms": 31823,
+      "seconds": 31.823,
+      "ok": true,
+      "spawnError": ""
+    },
+    {
+      "name": "diff_compiler_eval",
+      "script": "test/diff_compiler_eval_test.mdk",
+      "shell": "medaka",
+      "exit": 0,
+      "timedOut": false,
+      "ms": 16887,
+      "seconds": 16.887,
+      "ok": true,
+      "spawnError": ""
+    },
+    {
+      "name": "diff_compiler_llvm_ffi",
+      "script": "test/diff_compiler_llvm_ffi_test.mdk",
+      "shell": "medaka",
+      "exit": 0,
+      "timedOut": false,
+      "ms": 95779,
+      "seconds": 95.779,
+      "ok": true,
+      "spawnError": ""
+    },
+    {
+      "name": "diff_compiler_mcp_collector",
+      "script": "test/diff_compiler_mcp_collector.sh",
+      "shell": "sh",
+      "exit": 0,
+      "timedOut": false,
+      "ms": 283,
+      "seconds": 0.283,
+      "ok": true,
+      "spawnError": ""
+    },
+    {
+      "name": "diff_compiler_partition_stability",
+      "script": "test/diff_compiler_partition_stability.sh",
+      "shell": "sh",
+      "exit": 0,
+      "timedOut": false,
+      "ms": 137,
+      "seconds": 0.137,
+      "ok": true,
+      "spawnError": ""
+    },
+    {
+      "name": "diff_compiler_references_scaling",
+      "script": "test/diff_compiler_references_scaling.sh",
+      "shell": "sh",
+      "exit": 0,
+      "timedOut": false,
+      "ms": 333,
+      "seconds": 0.333,
+      "ok": true,
+      "spawnError": ""
+    },
+    {
+      "name": "diff_compiler_rt_obj",
+      "script": "test/diff_compiler_rt_obj_test.mdk",
+      "shell": "medaka",
+      "exit": 0,
+      "timedOut": false,
+      "ms": 52740,
+      "seconds": 52.74,
+      "ok": true,
+      "spawnError": ""
+    },
+    {
+      "name": "diff_compiler_run_check_agreement",
+      "script": "test/diff_compiler_run_check_agreement_test.mdk",
+      "shell": "medaka",
+      "exit": 0,
+      "timedOut": false,
+      "ms": 154849,
+      "seconds": 154.849,
+      "ok": true,
+      "spawnError": ""
+    },
+    {
+      "name": "pds_test_serve_e2e",
+      "script": "pds/test/serve_e2e.sh",
+      "shell": "sh",
+      "exit": 0,
+      "timedOut": false,
+      "ms": 354057,
+      "seconds": 354.057,
+      "ok": true,
+      "spawnError": ""
+    },
+    {
+      "name": "pds_test_store_persistence",
+      "script": "pds/test/store_persistence_test.mdk",
+      "shell": "medaka",
+      "exit": 0,
+      "timedOut": false,
+      "ms": 26001,
+      "seconds": 26.001,
+      "ok": true,
+      "spawnError": ""
+    },
+    {
+      "name": "sqlite_test_dml_oracle",
+      "script": "sqlite/test/dml_oracle_test.mdk",
+      "shell": "medaka",
+      "exit": 0,
+      "timedOut": false,
+      "ms": 26722,
+      "seconds": 26.722,
+      "ok": true,
+      "spawnError": ""
+    },
+    {
+      "name": "sqlite_test_index_write_oracle",
+      "script": "sqlite/test/index_write_oracle.sh",
+      "shell": "bash",
+      "exit": 0,
+      "timedOut": false,
+      "ms": 30293,
+      "seconds": 30.293,
+      "ok": true,
+      "spawnError": ""
+    },
+    {
+      "name": "sqlite_test_oracle",
+      "script": "sqlite/test/oracle_test.mdk",
+      "shell": "medaka",
+      "exit": 0,
+      "timedOut": false,
+      "ms": 50215,
+      "seconds": 50.215,
+      "ok": true,
+      "spawnError": ""
+    }
+  ],
+  "jobs": [
+    {
+      "name": "soundness",
+      "seconds": 39,
+      "startedAt": "2026-11-10T05:07:53Z",
+      "completedAt": "2026-11-10T05:08:32Z",
+      "conclusion": "success",
+      "steps": [
+        {
+          "completedAt": "2026-11-10T05:07:54Z",
+          "conclusion": "success",
+          "name": "Set up job",
+          "number": 1,
+          "startedAt": "2026-11-10T05:07:53Z",
+          "status": "completed"
+        },
+        {
+          "completedAt": "2026-11-10T05:07:59Z",
+          "conclusion": "success",
+          "name": "Run actions/checkout@v4",
+          "number": 2,
+          "startedAt": "2026-11-10T05:07:54Z",
+          "status": "completed"
+        },
+        {
+          "completedAt": "2026-11-10T05:08:09Z",
+          "conclusion": "success",
+          "name": "Docs must not cite dead paths",
+          "number": 3,
+          "startedAt": "2026-11-10T05:07:59Z",
+          "status": "completed"
+        },
+        {
+          "completedAt": "2026-11-10T05:08:20Z",
+          "conclusion": "success",
+          "name": "Docs must not cite fabricated symbols",
+          "number": 4,
+          "startedAt": "2026-11-10T05:08:09Z",
+          "status": "completed"
+        },
+        {
+          "completedAt": "2026-11-10T05:08:20Z",
+          "conclusion": "success",
+          "name": "Spec clause citations must resolve to a same-document definition",
+          "number": 5,
+          "startedAt": "2026-11-10T05:08:20Z",
+          "status": "completed"
+        },
+        {
+          "completedAt": "2026-11-10T05:08:22Z",
+          "conclusion": "success",
+          "name": "No script may prescribe the bare build_oracles.sh",
+          "number": 6,
+          "startedAt": "2026-11-10T05:08:20Z",
+          "status": "completed"
+        },
+        {
+          "completedAt": "2026-11-10T05:08:23Z",
+          "conclusion": "success",
+          "name": "Bash scripts must preserve their interpreter when self-invoking",
+          "number": 7,
+          "startedAt": "2026-11-10T05:08:22Z",
+          "status": "completed"
+        },
+        {
+          "completedAt": "2026-11-10T05:08:29Z",
+          "conclusion": "success",
+          "name": "Mutation transactions must restore on red and interruption",
+          "number": 8,
+          "startedAt": "2026-11-10T05:08:23Z",
+          "status": "completed"
+        },
+        {
+          "completedAt": "2026-11-10T05:08:29Z",
+          "conclusion": "success",
+          "name": "Editor keyword lists must stay in sync with the lexer",
+          "number": 9,
+          "startedAt": "2026-11-10T05:08:29Z",
+          "status": "completed"
+        },
+        {
+          "completedAt": "2026-11-10T05:08:30Z",
+          "conclusion": "success",
+          "name": "Docs index must be regenerated, not hand-edited",
+          "number": 10,
+          "startedAt": "2026-11-10T05:08:29Z",
+          "status": "completed"
+        },
+        {
+          "completedAt": "2026-11-10T05:08:31Z",
+          "conclusion": "success",
+          "name": "Post Run actions/checkout@v4",
+          "number": 20,
+          "startedAt": "2026-11-10T05:08:30Z",
+          "status": "completed"
+        },
+        {
+          "completedAt": "2026-11-10T05:08:31Z",
+          "conclusion": "success",
+          "name": "Complete job",
+          "number": 21,
+          "startedAt": "2026-11-10T05:08:31Z",
+          "status": "completed"
+        }
+      ]
+    },
+    {
+      "name": "gate-cost",
+      "seconds": 12,
+      "startedAt": "2026-11-10T05:07:53Z",
+      "completedAt": "2026-11-10T05:08:05Z",
+      "conclusion": "success",
+      "steps": [
+        {
+          "completedAt": "2026-11-10T05:07:54Z",
+          "conclusion": "success",
+          "name": "Set up job",
+          "number": 1,
+          "startedAt": "2026-11-10T05:07:54Z",
+          "status": "completed"
+        },
+        {
+          "completedAt": "2026-11-10T05:07:59Z",
+          "conclusion": "success",
+          "name": "Run actions/checkout@v4",
+          "number": 2,
+          "startedAt": "2026-11-10T05:07:54Z",
+          "status": "completed"
+        },
+        {
+          "completedAt": "2026-11-10T05:08:03Z",
+          "conclusion": "success",
+          "name": "Per-gate cost transport \u2014 producer + ingest admission guard",
+          "number": 3,
+          "startedAt": "2026-11-10T05:07:59Z",
+          "status": "completed"
+        },
+        {
+          "completedAt": "2026-11-10T05:08:03Z",
+          "conclusion": "success",
+          "name": "Post Run actions/checkout@v4",
+          "number": 6,
+          "startedAt": "2026-11-10T05:08:03Z",
+          "status": "completed"
+        },
+        {
+          "completedAt": "2026-11-10T05:08:03Z",
+          "conclusion": "success",
+          "name": "Complete job",
+          "number": 7,
+          "startedAt": "2026-11-10T05:08:03Z",
+          "status": "completed"
+        }
+      ]
+    },
+    {
+      "name": "detect docs-only change",
+      "seconds": 10,
+      "startedAt": "2026-11-10T05:07:53Z",
+      "completedAt": "2026-11-10T05:08:03Z",
+      "conclusion": "success",
+      "steps": [
+        {
+          "completedAt": "2026-11-10T05:07:55Z",
+          "conclusion": "success",
+          "name": "Set up job",
+          "number": 1,
+          "startedAt": "2026-11-10T05:07:54Z",
+          "status": "completed"
+        },
+        {
+          "completedAt": "2026-11-10T05:08:00Z",
+          "conclusion": "success",
+          "name": "Run actions/checkout@v4",
+          "number": 2,
+          "startedAt": "2026-11-10T05:07:55Z",
+          "status": "completed"
+        },
+        {
+          "completedAt": "2026-11-10T05:08:00Z",
+          "conclusion": "success",
+          "name": "Classify changed files",
+          "number": 3,
+          "startedAt": "2026-11-10T05:08:00Z",
+          "status": "completed"
+        },
+        {
+          "completedAt": "2026-11-10T05:08:00Z",
+          "conclusion": "success",
+          "name": "Derive the gate set for this PR",
+          "number": 4,
+          "startedAt": "2026-11-10T05:08:00Z",
+          "status": "completed"
+        },
+        {
+          "completedAt": "2026-11-10T05:08:00Z",
+          "conclusion": "success",
+          "name": "Derive the project reach for this queue entry",
+          "number": 5,
+          "startedAt": "2026-11-10T05:08:00Z",
+          "status": "completed"
+        },
+        {
+          "completedAt": "2026-11-10T05:08:00Z",
+          "conclusion": "success",
+          "name": "Post Run actions/checkout@v4",
+          "number": 10,
+          "startedAt": "2026-11-10T05:08:00Z",
+          "status": "completed"
+        },
+        {
+          "completedAt": "2026-11-10T05:08:00Z",
+          "conclusion": "success",
+          "name": "Complete job",
+          "number": 11,
+          "startedAt": "2026-11-10T05:08:00Z",
+          "status": "completed"
+        }
+      ]
+    },
+    {
+      "name": "seed-health",
+      "seconds": 105,
+      "startedAt": "2026-11-10T05:08:05Z",
+      "completedAt": "2026-11-10T05:09:50Z",
+      "conclusion": "success",
+      "steps": [
+        {
+          "completedAt": "2026-11-10T05:08:06Z",
+          "conclusion": "success",
+          "name": "Set up job",
+          "number": 1,
+          "startedAt": "2026-11-10T05:08:06Z",
+          "status": "completed"
+        },
+        {
+          "completedAt": "2026-11-10T05:08:11Z",
+          "conclusion": "success",
+          "name": "Run actions/checkout@v4",
+          "number": 2,
+          "startedAt": "2026-11-10T05:08:06Z",
+          "status": "completed"
+        },
+        {
+          "completedAt": "2026-11-10T05:08:20Z",
+          "conclusion": "success",
+          "name": "Setup medaka (toolchain only)",
+          "number": 3,
+          "startedAt": "2026-11-10T05:08:11Z",
+          "status": "completed"
+        },
+        {
+          "completedAt": "2026-11-10T05:09:47Z",
+          "conclusion": "success",
+          "name": "Seed must still build a working emitter (drift only warns)",
+          "number": 4,
+          "startedAt": "2026-11-10T05:08:20Z",
+          "status": "completed"
+        },
+        {
+          "completedAt": "2026-11-10T05:09:47Z",
+          "conclusion": "success",
+          "name": "Post Setup medaka (toolchain only)",
+          "number": 7,
+          "startedAt": "2026-11-10T05:09:47Z",
+          "status": "completed"
+        },
+        {
+          "completedAt": "2026-11-10T05:09:47Z",
+          "conclusion": "success",
+          "name": "Post Run actions/checkout@v4",
+          "number": 8,
+          "startedAt": "2026-11-10T05:09:47Z",
+          "status": "completed"
+        },
+        {
+          "completedAt": "2026-11-10T05:09:47Z",
+          "conclusion": "success",
+          "name": "Complete job",
+          "number": 9,
+          "startedAt": "2026-11-10T05:09:47Z",
+          "status": "completed"
+        }
+      ]
+    },
+    {
+      "name": "build medaka once",
+      "seconds": 225,
+      "startedAt": "2026-11-10T05:08:06Z",
+      "completedAt": "2026-11-10T05:11:51Z",
+      "conclusion": "success",
+      "steps": [
+        {
+          "completedAt": "2026-11-10T05:08:07Z",
+          "conclusion": "success",
+          "name": "Set up job",
+          "number": 1,
+          "startedAt": "2026-11-10T05:08:06Z",
+          "status": "completed"
+        },
+        {
+          "completedAt": "2026-11-10T05:08:12Z",
+          "conclusion": "success",
+          "name": "Run actions/checkout@v4",
+          "number": 2,
+          "startedAt": "2026-11-10T05:08:07Z",
+          "status": "completed"
+        },
+        {
+          "completedAt": "2026-11-10T05:11:46Z",
+          "conclusion": "success",
+          "name": "Setup medaka (toolchain + build)",
+          "number": 3,
+          "startedAt": "2026-11-10T05:08:12Z",
+          "status": "completed"
+        },
+        {
+          "completedAt": "2026-11-10T05:11:49Z",
+          "conclusion": "success",
+          "name": "Upload ./medaka + ./medaka_emitter + provenance stamp",
+          "number": 4,
+          "startedAt": "2026-11-10T05:11:46Z",
+          "status": "completed"
+        },
+        {
+          "completedAt": "2026-11-10T05:11:49Z",
+          "conclusion": "success",
+          "name": "Post Setup medaka (toolchain + build)",
+          "number": 7,
+          "startedAt": "2026-11-10T05:11:49Z",
+          "status": "completed"
+        },
+        {
+          "completedAt": "2026-11-10T05:11:49Z",
+          "conclusion": "success",
+          "name": "Post Run actions/checkout@v4",
+          "number": 8,
+          "startedAt": "2026-11-10T05:11:49Z",
+          "status": "completed"
+        },
+        {
+          "completedAt": "2026-11-10T05:11:49Z",
+          "conclusion": "success",
+          "name": "Complete job",
+          "number": 9,
+          "startedAt": "2026-11-10T05:11:49Z",
+          "status": "completed"
+        }
+      ]
+    },
+    {
+      "name": "gate-budget",
+      "seconds": 29,
+      "startedAt": "2026-11-10T05:20:27Z",
+      "completedAt": "2026-11-10T05:20:56Z",
+      "conclusion": "success",
+      "steps": [
+        {
+          "completedAt": "2026-11-10T05:20:28Z",
+          "conclusion": "success",
+          "name": "Set up job",
+          "number": 1,
+          "startedAt": "2026-11-10T05:20:28Z",
+          "status": "completed"
+        },
+        {
+          "completedAt": "2026-11-10T05:20:38Z",
+          "conclusion": "success",
+          "name": "Run actions/checkout@v4",
+          "number": 2,
+          "startedAt": "2026-11-10T05:20:28Z",
+          "status": "completed"
+        },
+        {
+          "completedAt": "2026-11-10T05:20:51Z",
+          "conclusion": "success",
+          "name": "Setup medaka (toolchain + downloaded binary)",
+          "number": 3,
+          "startedAt": "2026-11-10T05:20:38Z",
+          "status": "completed"
+        },
+        {
+          "completedAt": "2026-11-10T05:20:51Z",
+          "conclusion": "success",
+          "name": "Resolve the authored commit message(s) \u2014 the override channel",
+          "number": 4,
+          "startedAt": "2026-11-10T05:20:51Z",
+          "status": "completed"
+        },
+        {
+          "completedAt": "2026-11-10T05:20:54Z",
+          "conclusion": "success",
+          "name": "Budget governor \u2014 uncosted / over-class / pole-floor, with override",
+          "number": 5,
+          "startedAt": "2026-11-10T05:20:51Z",
+          "status": "completed"
+        },
+        {
+          "completedAt": "2026-11-10T05:20:54Z",
+          "conclusion": "success",
+          "name": "Post Setup medaka (toolchain + downloaded binary)",
+          "number": 9,
+          "startedAt": "2026-11-10T05:20:54Z",
+          "status": "completed"
+        },
+        {
+          "completedAt": "2026-11-10T05:20:54Z",
+          "conclusion": "success",
+          "name": "Post Run actions/checkout@v4",
+          "number": 10,
+          "startedAt": "2026-11-10T05:20:54Z",
+          "status": "completed"
+        },
+        {
+          "completedAt": "2026-11-10T05:20:54Z",
+          "conclusion": "success",
+          "name": "Complete job",
+          "number": 11,
+          "startedAt": "2026-11-10T05:20:54Z",
+          "status": "completed"
+        }
+      ]
+    },
+    {
+      "name": "inlang-shard 2/3",
+      "seconds": 777,
+      "startedAt": "2026-11-10T05:20:39Z",
+      "completedAt": "2026-11-10T05:33:36Z",
+      "conclusion": "success",
+      "steps": [
+        {
+          "completedAt": "2026-11-10T05:20:39Z",
+          "conclusion": "success",
+          "name": "Set up job",
+          "number": 1,
+          "startedAt": "2026-11-10T05:20:39Z",
+          "status": "completed"
+        },
+        {
+          "completedAt": "2026-11-10T05:20:45Z",
+          "conclusion": "success",
+          "name": "Run actions/checkout@v4",
+          "number": 2,
+          "startedAt": "2026-11-10T05:20:40Z",
+          "status": "completed"
+        },
+        {
+          "completedAt": "2026-11-10T05:20:56Z",
+          "conclusion": "success",
+          "name": "Setup medaka (toolchain + wasm + downloaded binary)",
+          "number": 3,
+          "startedAt": "2026-11-10T05:20:45Z",
+          "status": "completed"
+        },
+        {
+          "completedAt": "2026-11-10T05:33:33Z",
+          "conclusion": "success",
+          "name": "Doctests, properties, and test decls",
+          "number": 4,
+          "startedAt": "2026-11-10T05:20:56Z",
+          "status": "completed"
+        },
+        {
+          "completedAt": "2026-11-10T05:33:33Z",
+          "conclusion": "success",
+          "name": "Post Setup medaka (toolchain + wasm + downloaded binary)",
+          "number": 7,
+          "startedAt": "2026-11-10T05:33:33Z",
+          "status": "completed"
+        },
+        {
+          "completedAt": "2026-11-10T05:33:34Z",
+          "conclusion": "success",
+          "name": "Post Run actions/checkout@v4",
+          "number": 8,
+          "startedAt": "2026-11-10T05:33:33Z",
+          "status": "completed"
+        },
+        {
+          "completedAt": "2026-11-10T05:33:34Z",
+          "conclusion": "success",
+          "name": "Complete job",
+          "number": 9,
+          "startedAt": "2026-11-10T05:33:34Z",
+          "status": "completed"
+        }
+      ]
+    },
+    {
+      "name": "inlang-shard 1/3",
+      "seconds": 591,
+      "startedAt": "2026-11-10T05:14:16Z",
+      "completedAt": "2026-11-10T05:24:07Z",
+      "conclusion": "success",
+      "steps": [
+        {
+          "completedAt": "2026-11-10T05:14:17Z",
+          "conclusion": "success",
+          "name": "Set up job",
+          "number": 1,
+          "startedAt": "2026-11-10T05:14:16Z",
+          "status": "completed"
+        },
+        {
+          "completedAt": "2026-11-10T05:14:22Z",
+          "conclusion": "success",
+          "name": "Run actions/checkout@v4",
+          "number": 2,
+          "startedAt": "2026-11-10T05:14:17Z",
+          "status": "completed"
+        },
+        {
+          "completedAt": "2026-11-10T05:14:32Z",
+          "conclusion": "success",
+          "name": "Setup medaka (toolchain + wasm + downloaded binary)",
+          "number": 3,
+          "startedAt": "2026-11-10T05:14:22Z",
+          "status": "completed"
+        },
+        {
+          "completedAt": "2026-11-10T05:24:05Z",
+          "conclusion": "success",
+          "name": "Doctests, properties, and test decls",
+          "number": 4,
+          "startedAt": "2026-11-10T05:14:32Z",
+          "status": "completed"
+        },
+        {
+          "completedAt": "2026-11-10T05:24:05Z",
+          "conclusion": "success",
+          "name": "Post Setup medaka (toolchain + wasm + downloaded binary)",
+          "number": 7,
+          "startedAt": "2026-11-10T05:24:05Z",
+          "status": "completed"
+        },
+        {
+          "completedAt": "2026-11-10T05:24:05Z",
+          "conclusion": "success",
+          "name": "Post Run actions/checkout@v4",
+          "number": 8,
+          "startedAt": "2026-11-10T05:24:05Z",
+          "status": "completed"
+        },
+        {
+          "completedAt": "2026-11-10T05:24:05Z",
+          "conclusion": "success",
+          "name": "Complete job",
+          "number": 9,
+          "startedAt": "2026-11-10T05:24:05Z",
+          "status": "completed"
+        }
+      ]
+    },
+    {
+      "name": "build the oracles once",
+      "seconds": 306,
+      "startedAt": "2026-11-10T05:19:27Z",
+      "completedAt": "2026-11-10T05:24:33Z",
+      "conclusion": "success",
+      "steps": [
+        {
+          "completedAt": "2026-11-10T05:19:29Z",
+          "conclusion": "success",
+          "name": "Set up job",
+          "number": 1,
+          "startedAt": "2026-11-10T05:19:28Z",
+          "status": "completed"
+        },
+        {
+          "completedAt": "2026-11-10T05:19:34Z",
+          "conclusion": "success",
+          "name": "Run actions/checkout@v4",
+          "number": 2,
+          "startedAt": "2026-11-10T05:19:29Z",
+          "status": "completed"
+        },
+        {
+          "completedAt": "2026-11-10T05:20:57Z",
+          "conclusion": "success",
+          "name": "Setup medaka (toolchain + downloaded binary)",
+          "number": 3,
+          "startedAt": "2026-11-10T05:19:34Z",
+          "status": "completed"
+        },
+        {
+          "completedAt": "2026-11-10T05:20:58Z",
+          "conclusion": "success",
+          "name": "Restore the cached multicall oracle",
+          "number": 4,
+          "startedAt": "2026-11-10T05:20:57Z",
+          "status": "completed"
+        },
+        {
+          "completedAt": "2026-11-10T05:24:28Z",
+          "conclusion": "success",
+          "name": "Build the multicall oracle",
+          "number": 5,
+          "startedAt": "2026-11-10T05:20:58Z",
+          "status": "completed"
+        },
+        {
+          "completedAt": "2026-11-10T05:24:28Z",
+          "conclusion": "success",
+          "name": "Write the oracle build timings",
+          "number": 6,
+          "startedAt": "2026-11-10T05:24:28Z",
+          "status": "completed"
+        },
+        {
+          "completedAt": "2026-11-10T05:24:30Z",
+          "conclusion": "success",
+          "name": "Upload the multicall oracle",
+          "number": 7,
+          "startedAt": "2026-11-10T05:24:28Z",
+          "status": "completed"
+        },
+        {
+          "completedAt": "2026-11-10T05:24:31Z",
+          "conclusion": "success",
+          "name": "Upload the oracle build timings",
+          "number": 8,
+          "startedAt": "2026-11-10T05:24:30Z",
+          "status": "completed"
+        },
+        {
+          "completedAt": "2026-11-10T05:24:32Z",
+          "conclusion": "success",
+          "name": "Post Restore the cached multicall oracle",
+          "number": 14,
+          "startedAt": "2026-11-10T05:24:31Z",
+          "status": "completed"
+        },
+        {
+          "completedAt": "2026-11-10T05:24:32Z",
+          "conclusion": "success",
+          "name": "Post Setup medaka (toolchain + downloaded binary)",
+          "number": 15,
+          "startedAt": "2026-11-10T05:24:32Z",
+          "status": "completed"
+        },
+        {
+          "completedAt": "2026-11-10T05:24:32Z",
+          "conclusion": "success",
+          "name": "Post Run actions/checkout@v4",
+          "number": 16,
+          "startedAt": "2026-11-10T05:24:32Z",
+          "status": "completed"
+        },
+        {
+          "completedAt": "2026-11-10T05:24:32Z",
+          "conclusion": "success",
+          "name": "Complete job",
+          "number": 17,
+          "startedAt": "2026-11-10T05:24:32Z",
+          "status": "completed"
+        }
+      ]
+    },
+    {
+      "name": "gate-balance",
+      "seconds": 70,
+      "startedAt": "2026-11-10T05:19:45Z",
+      "completedAt": "2026-11-10T05:20:55Z",
+      "conclusion": "success",
+      "steps": [
+        {
+          "completedAt": "2026-11-10T05:19:46Z",
+          "conclusion": "success",
+          "name": "Set up job",
+          "number": 1,
+          "startedAt": "2026-11-10T05:19:46Z",
+          "status": "completed"
+        },
+        {
+          "completedAt": "2026-11-10T05:19:52Z",
+          "conclusion": "success",
+          "name": "Run actions/checkout@v4",
+          "number": 2,
+          "startedAt": "2026-11-10T05:19:46Z",
+          "status": "completed"
+        },
+        {
+          "completedAt": "2026-11-10T05:20:46Z",
+          "conclusion": "success",
+          "name": "Setup medaka (toolchain + downloaded binary)",
+          "number": 3,
+          "startedAt": "2026-11-10T05:19:52Z",
+          "status": "completed"
+        },
+        {
+          "completedAt": "2026-11-10T05:20:52Z",
+          "conclusion": "success",
+          "name": "Shard balancer \u2014 idempotence, constraints, cost refusals",
+          "number": 4,
+          "startedAt": "2026-11-10T05:20:46Z",
+          "status": "completed"
+        },
+        {
+          "completedAt": "2026-11-10T05:20:52Z",
+          "conclusion": "success",
+          "name": "Post Setup medaka (toolchain + downloaded binary)",
+          "number": 7,
+          "startedAt": "2026-11-10T05:20:52Z",
+          "status": "completed"
+        },
+        {
+          "completedAt": "2026-11-10T05:20:52Z",
+          "conclusion": "success",
+          "name": "Post Run actions/checkout@v4",
+          "number": 8,
+          "startedAt": "2026-11-10T05:20:52Z",
+          "status": "completed"
+        },
+        {
+          "completedAt": "2026-11-10T05:20:52Z",
+          "conclusion": "success",
+          "name": "Complete job",
+          "number": 9,
+          "startedAt": "2026-11-10T05:20:52Z",
+          "status": "completed"
+        }
+      ]
+    },
+    {
+      "name": "ci-gen-drift",
+      "seconds": 19,
+      "startedAt": "2026-11-10T05:22:08Z",
+      "completedAt": "2026-11-10T05:22:27Z",
+      "conclusion": "success",
+      "steps": [
+        {
+          "completedAt": "2026-11-10T05:22:09Z",
+          "conclusion": "success",
+          "name": "Set up job",
+          "number": 1,
+          "startedAt": "2026-11-10T05:22:08Z",
+          "status": "completed"
+        },
+        {
+          "completedAt": "2026-11-10T05:22:14Z",
+          "conclusion": "success",
+          "name": "Run actions/checkout@v4",
+          "number": 2,
+          "startedAt": "2026-11-10T05:22:09Z",
+          "status": "completed"
+        },
+        {
+          "completedAt": "2026-11-10T05:22:24Z",
+          "conclusion": "success",
+          "name": "Setup medaka (toolchain + downloaded binary)",
+          "number": 3,
+          "startedAt": "2026-11-10T05:22:14Z",
+          "status": "completed"
+        },
+        {
+          "completedAt": "2026-11-10T05:22:26Z",
+          "conclusion": "success",
+          "name": "Generated gates-matrix region must not drift or be hand-edited",
+          "number": 4,
+          "startedAt": "2026-11-10T05:22:24Z",
+          "status": "completed"
+        },
+        {
+          "completedAt": "2026-11-10T05:22:26Z",
+          "conclusion": "success",
+          "name": "Post Setup medaka (toolchain + downloaded binary)",
+          "number": 7,
+          "startedAt": "2026-11-10T05:22:26Z",
+          "status": "completed"
+        },
+        {
+          "completedAt": "2026-11-10T05:22:26Z",
+          "conclusion": "success",
+          "name": "Post Run actions/checkout@v4",
+          "number": 8,
+          "startedAt": "2026-11-10T05:22:26Z",
+          "status": "completed"
+        },
+        {
+          "completedAt": "2026-11-10T05:22:26Z",
+          "conclusion": "success",
+          "name": "Complete job",
+          "number": 9,
+          "startedAt": "2026-11-10T05:22:26Z",
+          "status": "completed"
+        }
+      ]
+    },
+    {
+      "name": "inlang-shard 3/3",
+      "seconds": 736,
+      "startedAt": "2026-11-10T05:22:08Z",
+      "completedAt": "2026-11-10T05:34:24Z",
+      "conclusion": "success",
+      "steps": [
+        {
+          "completedAt": "2026-11-10T05:22:09Z",
+          "conclusion": "success",
+          "name": "Set up job",
+          "number": 1,
+          "startedAt": "2026-11-10T05:22:09Z",
+          "status": "completed"
+        },
+        {
+          "completedAt": "2026-11-10T05:22:15Z",
+          "conclusion": "success",
+          "name": "Run actions/checkout@v4",
+          "number": 2,
+          "startedAt": "2026-11-10T05:22:09Z",
+          "status": "completed"
+        },
+        {
+          "completedAt": "2026-11-10T05:22:29Z",
+          "conclusion": "success",
+          "name": "Setup medaka (toolchain + wasm + downloaded binary)",
+          "number": 3,
+          "startedAt": "2026-11-10T05:22:15Z",
+          "status": "completed"
+        },
+        {
+          "completedAt": "2026-11-10T05:34:21Z",
+          "conclusion": "success",
+          "name": "Doctests, properties, and test decls",
+          "number": 4,
+          "startedAt": "2026-11-10T05:22:29Z",
+          "status": "completed"
+        },
+        {
+          "completedAt": "2026-11-10T05:34:21Z",
+          "conclusion": "success",
+          "name": "Post Setup medaka (toolchain + wasm + downloaded binary)",
+          "number": 7,
+          "startedAt": "2026-11-10T05:34:21Z",
+          "status": "completed"
+        },
+        {
+          "completedAt": "2026-11-10T05:34:22Z",
+          "conclusion": "success",
+          "name": "Post Run actions/checkout@v4",
+          "number": 8,
+          "startedAt": "2026-11-10T05:34:21Z",
+          "status": "completed"
+        },
+        {
+          "completedAt": "2026-11-10T05:34:22Z",
+          "conclusion": "success",
+          "name": "Complete job",
+          "number": 9,
+          "startedAt": "2026-11-10T05:34:22Z",
+          "status": "completed"
+        }
+      ]
+    },
+    {
+      "name": "wasm",
+      "seconds": 436,
+      "startedAt": "2026-11-10T05:24:35Z",
+      "completedAt": "2026-11-10T05:31:51Z",
+      "conclusion": "success",
+      "steps": [
+        {
+          "completedAt": "2026-11-10T05:24:36Z",
+          "conclusion": "success",
+          "name": "Set up job",
+          "number": 1,
+          "startedAt": "2026-11-10T05:24:36Z",
+          "status": "completed"
+        },
+        {
+          "completedAt": "2026-11-10T05:24:42Z",
+          "conclusion": "success",
+          "name": "Run actions/checkout@v4",
+          "number": 2,
+          "startedAt": "2026-11-10T05:24:36Z",
+          "status": "completed"
+        },
+        {
+          "completedAt": "2026-11-10T05:24:53Z",
+          "conclusion": "success",
+          "name": "Setup medaka (toolchain + wasm + downloaded binary)",
+          "number": 3,
+          "startedAt": "2026-11-10T05:24:42Z",
+          "status": "completed"
+        },
+        {
+          "completedAt": "2026-11-10T05:24:54Z",
+          "conclusion": "success",
+          "name": "Download the multicall oracle",
+          "number": 4,
+          "startedAt": "2026-11-10T05:24:53Z",
+          "status": "completed"
+        },
+        {
+          "completedAt": "2026-11-10T05:24:54Z",
+          "conclusion": "success",
+          "name": "Link the wasm emitter oracles",
+          "number": 5,
+          "startedAt": "2026-11-10T05:24:54Z",
+          "status": "completed"
+        },
+        {
+          "completedAt": "2026-11-10T05:31:48Z",
+          "conclusion": "success",
+          "name": "WasmGC backend gates",
+          "number": 6,
+          "startedAt": "2026-11-10T05:24:54Z",
+          "status": "completed"
+        },
+        {
+          "completedAt": "2026-11-10T05:31:48Z",
+          "conclusion": "success",
+          "name": "Post Setup medaka (toolchain + wasm + downloaded binary)",
+          "number": 11,
+          "startedAt": "2026-11-10T05:31:48Z",
+          "status": "completed"
+        },
+        {
+          "completedAt": "2026-11-10T05:31:48Z",
+          "conclusion": "success",
+          "name": "Post Run actions/checkout@v4",
+          "number": 12,
+          "startedAt": "2026-11-10T05:31:48Z",
+          "status": "completed"
+        },
+        {
+          "completedAt": "2026-11-10T05:31:48Z",
+          "conclusion": "success",
+          "name": "Complete job",
+          "number": 13,
+          "startedAt": "2026-11-10T05:31:48Z",
+          "status": "completed"
+        }
+      ]
+    },
+    {
+      "name": "compiler-soundness",
+      "seconds": 574,
+      "startedAt": "2026-11-10T05:32:02Z",
+      "completedAt": "2026-11-10T05:41:36Z",
+      "conclusion": "success",
+      "steps": [
+        {
+          "completedAt": "2026-11-10T05:32:04Z",
+          "conclusion": "success",
+          "name": "Set up job",
+          "number": 1,
+          "startedAt": "2026-11-10T05:32:03Z",
+          "status": "completed"
+        },
+        {
+          "completedAt": "2026-11-10T05:32:13Z",
+          "conclusion": "success",
+          "name": "Run actions/checkout@v4",
+          "number": 2,
+          "startedAt": "2026-11-10T05:32:04Z",
+          "status": "completed"
+        },
+        {
+          "completedAt": "2026-11-10T05:32:33Z",
+          "conclusion": "success",
+          "name": "MCP collector privileged behavior",
+          "number": 3,
+          "startedAt": "2026-11-10T05:32:13Z",
+          "status": "completed"
+        },
+        {
+          "completedAt": "2026-11-10T05:32:42Z",
+          "conclusion": "success",
+          "name": "Setup medaka (toolchain + downloaded binary)",
+          "number": 4,
+          "startedAt": "2026-11-10T05:32:33Z",
+          "status": "completed"
+        },
+        {
+          "completedAt": "2026-11-10T05:32:54Z",
+          "conclusion": "success",
+          "name": "Fingerprint mirror must still agree (issue",
+          "number": 5,
+          "startedAt": "2026-11-10T05:32:42Z",
+          "status": "completed"
+        },
+        {
+          "completedAt": "2026-11-10T05:32:55Z",
+          "conclusion": "success",
+          "name": "Download the multicall oracle",
+          "number": 6,
+          "startedAt": "2026-11-10T05:32:54Z",
+          "status": "completed"
+        },
+        {
+          "completedAt": "2026-11-10T05:32:55Z",
+          "conclusion": "success",
+          "name": "Link the typecheck oracle",
+          "number": 7,
+          "startedAt": "2026-11-10T05:32:55Z",
+          "status": "completed"
+        },
+        {
+          "completedAt": "2026-11-10T05:33:01Z",
+          "conclusion": "success",
+          "name": "Open bugs must still reproduce (must-fail suite \u2014 a RED here means someone FIXED something)",
+          "number": 8,
+          "startedAt": "2026-11-10T05:32:55Z",
+          "status": "completed"
+        },
+        {
+          "completedAt": "2026-11-10T05:41:34Z",
+          "conclusion": "success",
+          "name": "Compiler source is well-typed and emitter reproduces itself",
+          "number": 9,
+          "startedAt": "2026-11-10T05:33:01Z",
+          "status": "completed"
+        },
+        {
+          "completedAt": "2026-11-10T05:41:34Z",
+          "conclusion": "success",
+          "name": "Post Setup medaka (toolchain + downloaded binary)",
+          "number": 17,
+          "startedAt": "2026-11-10T05:41:34Z",
+          "status": "completed"
+        },
+        {
+          "completedAt": "2026-11-10T05:41:34Z",
+          "conclusion": "success",
+          "name": "Post Run actions/checkout@v4",
+          "number": 18,
+          "startedAt": "2026-11-10T05:41:34Z",
+          "status": "completed"
+        },
+        {
+          "completedAt": "2026-11-10T05:41:34Z",
+          "conclusion": "success",
+          "name": "Complete job",
+          "number": 19,
+          "startedAt": "2026-11-10T05:41:34Z",
+          "status": "completed"
+        }
+      ]
+    },
+    {
+      "name": "gates_2",
+      "seconds": 428,
+      "startedAt": "2026-11-10T05:26:11Z",
+      "completedAt": "2026-11-10T05:33:19Z",
+      "conclusion": "success",
+      "steps": [
+        {
+          "completedAt": "2026-11-10T05:26:13Z",
+          "conclusion": "success",
+          "name": "Set up job",
+          "number": 1,
+          "startedAt": "2026-11-10T05:26:12Z",
+          "status": "completed"
+        },
+        {
+          "completedAt": "2026-11-10T05:26:18Z",
+          "conclusion": "success",
+          "name": "Run actions/checkout@v4",
+          "number": 2,
+          "startedAt": "2026-11-10T05:26:13Z",
+          "status": "completed"
+        },
+        {
+          "completedAt": "2026-11-10T05:26:18Z",
+          "conclusion": "success",
+          "name": "Plan this shard",
+          "number": 3,
+          "startedAt": "2026-11-10T05:26:18Z",
+          "status": "completed"
+        },
+        {
+          "completedAt": "2026-11-10T05:26:48Z",
+          "conclusion": "success",
+          "name": "Setup medaka (toolchain + wasm arm + downloaded binary)",
+          "number": 4,
+          "startedAt": "2026-11-10T05:26:18Z",
+          "status": "completed"
+        },
+        {
+          "completedAt": "2026-11-10T05:26:48Z",
+          "conclusion": "success",
+          "name": "Restore cached oracles for this shard",
+          "number": 5,
+          "startedAt": "2026-11-10T05:26:48Z",
+          "status": "completed"
+        },
+        {
+          "completedAt": "2026-11-10T05:26:50Z",
+          "conclusion": "success",
+          "name": "Download the multicall oracle",
+          "number": 6,
+          "startedAt": "2026-11-10T05:26:48Z",
+          "status": "completed"
+        },
+        {
+          "completedAt": "2026-11-10T05:26:50Z",
+          "conclusion": "success",
+          "name": "Link the multicall oracle",
+          "number": 7,
+          "startedAt": "2026-11-10T05:26:50Z",
+          "status": "completed"
+        },
+        {
+          "completedAt": "2026-11-10T05:26:51Z",
+          "conclusion": "success",
+          "name": "Build the single oracles this shard needs",
+          "number": 8,
+          "startedAt": "2026-11-10T05:26:50Z",
+          "status": "completed"
+        },
+        {
+          "completedAt": "2026-11-10T05:26:51Z",
+          "conclusion": "success",
+          "name": "Write this shard's oracle build timings",
+          "number": 9,
+          "startedAt": "2026-11-10T05:26:51Z",
+          "status": "completed"
+        },
+        {
+          "completedAt": "2026-11-10T05:33:13Z",
+          "conclusion": "success",
+          "name": "Gate shard \u2014 gates_2",
+          "number": 10,
+          "startedAt": "2026-11-10T05:26:51Z",
+          "status": "completed"
+        },
+        {
+          "completedAt": "2026-11-10T05:33:14Z",
+          "conclusion": "success",
+          "name": "Upload this shard's per-gate timings",
+          "number": 11,
+          "startedAt": "2026-11-10T05:33:13Z",
+          "status": "completed"
+        },
+        {
+          "completedAt": "2026-11-10T05:33:14Z",
+          "conclusion": "success",
+          "name": "The tree must not have drifted",
+          "number": 12,
+          "startedAt": "2026-11-10T05:33:14Z",
+          "status": "completed"
+        },
+        {
+          "completedAt": "2026-11-10T05:33:16Z",
+          "conclusion": "success",
+          "name": "Post Restore cached oracles for this shard",
+          "number": 22,
+          "startedAt": "2026-11-10T05:33:14Z",
+          "status": "completed"
+        },
+        {
+          "completedAt": "2026-11-10T05:33:16Z",
+          "conclusion": "success",
+          "name": "Post Setup medaka (toolchain + wasm arm + downloaded binary)",
+          "number": 23,
+          "startedAt": "2026-11-10T05:33:16Z",
+          "status": "completed"
+        },
+        {
+          "completedAt": "2026-11-10T05:33:16Z",
+          "conclusion": "success",
+          "name": "Post Run actions/checkout@v4",
+          "number": 24,
+          "startedAt": "2026-11-10T05:33:16Z",
+          "status": "completed"
+        },
+        {
+          "completedAt": "2026-11-10T05:33:16Z",
+          "conclusion": "success",
+          "name": "Complete job",
+          "number": 25,
+          "startedAt": "2026-11-10T05:33:16Z",
+          "status": "completed"
+        }
+      ]
+    },
+    {
+      "name": "gates_1",
+      "seconds": 383,
+      "startedAt": "2026-11-10T05:25:48Z",
+      "completedAt": "2026-11-10T05:32:11Z",
+      "conclusion": "success",
+      "steps": [
+        {
+          "completedAt": "2026-11-10T05:25:50Z",
+          "conclusion": "success",
+          "name": "Set up job",
+          "number": 1,
+          "startedAt": "2026-11-10T05:25:49Z",
+          "status": "completed"
+        },
+        {
+          "completedAt": "2026-11-10T05:25:55Z",
+          "conclusion": "success",
+          "name": "Run actions/checkout@v4",
+          "number": 2,
+          "startedAt": "2026-11-10T05:25:50Z",
+          "status": "completed"
+        },
+        {
+          "completedAt": "2026-11-10T05:25:55Z",
+          "conclusion": "success",
+          "name": "Plan this shard",
+          "number": 3,
+          "startedAt": "2026-11-10T05:25:55Z",
+          "status": "completed"
+        },
+        {
+          "completedAt": "2026-11-10T05:26:08Z",
+          "conclusion": "success",
+          "name": "Setup medaka (toolchain + wasm arm + downloaded binary)",
+          "number": 4,
+          "startedAt": "2026-11-10T05:25:55Z",
+          "status": "completed"
+        },
+        {
+          "completedAt": "2026-11-10T05:26:09Z",
+          "conclusion": "success",
+          "name": "Restore cached oracles for this shard",
+          "number": 5,
+          "startedAt": "2026-11-10T05:26:08Z",
+          "status": "completed"
+        },
+        {
+          "completedAt": "2026-11-10T05:26:10Z",
+          "conclusion": "success",
+          "name": "Download the multicall oracle",
+          "number": 6,
+          "startedAt": "2026-11-10T05:26:09Z",
+          "status": "completed"
+        },
+        {
+          "completedAt": "2026-11-10T05:26:10Z",
+          "conclusion": "success",
+          "name": "Link the multicall oracle",
+          "number": 7,
+          "startedAt": "2026-11-10T05:26:10Z",
+          "status": "completed"
+        },
+        {
+          "completedAt": "2026-11-10T05:26:11Z",
+          "conclusion": "success",
+          "name": "Build the single oracles this shard needs",
+          "number": 8,
+          "startedAt": "2026-11-10T05:26:10Z",
+          "status": "completed"
+        },
+        {
+          "completedAt": "2026-11-10T05:26:11Z",
+          "conclusion": "success",
+          "name": "Write this shard's oracle build timings",
+          "number": 9,
+          "startedAt": "2026-11-10T05:26:11Z",
+          "status": "completed"
+        },
+        {
+          "completedAt": "2026-11-10T05:32:06Z",
+          "conclusion": "success",
+          "name": "Gate shard \u2014 gates_1",
+          "number": 10,
+          "startedAt": "2026-11-10T05:26:11Z",
+          "status": "completed"
+        },
+        {
+          "completedAt": "2026-11-10T05:32:07Z",
+          "conclusion": "success",
+          "name": "Upload this shard's per-gate timings",
+          "number": 11,
+          "startedAt": "2026-11-10T05:32:06Z",
+          "status": "completed"
+        },
+        {
+          "completedAt": "2026-11-10T05:32:08Z",
+          "conclusion": "success",
+          "name": "The tree must not have drifted",
+          "number": 12,
+          "startedAt": "2026-11-10T05:32:07Z",
+          "status": "completed"
+        },
+        {
+          "completedAt": "2026-11-10T05:32:09Z",
+          "conclusion": "success",
+          "name": "Post Restore cached oracles for this shard",
+          "number": 22,
+          "startedAt": "2026-11-10T05:32:08Z",
+          "status": "completed"
+        },
+        {
+          "completedAt": "2026-11-10T05:32:09Z",
+          "conclusion": "success",
+          "name": "Post Setup medaka (toolchain + wasm arm + downloaded binary)",
+          "number": 23,
+          "startedAt": "2026-11-10T05:32:09Z",
+          "status": "completed"
+        },
+        {
+          "completedAt": "2026-11-10T05:32:09Z",
+          "conclusion": "success",
+          "name": "Post Run actions/checkout@v4",
+          "number": 24,
+          "startedAt": "2026-11-10T05:32:09Z",
+          "status": "completed"
+        },
+        {
+          "completedAt": "2026-11-10T05:32:10Z",
+          "conclusion": "success",
+          "name": "Complete job",
+          "number": 25,
+          "startedAt": "2026-11-10T05:32:09Z",
+          "status": "completed"
+        }
+      ]
+    },
+    {
+      "name": "gates_6",
+      "seconds": 586,
+      "startedAt": "2026-11-10T05:29:27Z",
+      "completedAt": "2026-11-10T05:39:13Z",
+      "conclusion": "success",
+      "steps": [
+        {
+          "completedAt": "2026-11-10T05:29:29Z",
+          "conclusion": "success",
+          "name": "Set up job",
+          "number": 1,
+          "startedAt": "2026-11-10T05:29:28Z",
+          "status": "completed"
+        },
+        {
+          "completedAt": "2026-11-10T05:29:35Z",
+          "conclusion": "success",
+          "name": "Run actions/checkout@v4",
+          "number": 2,
+          "startedAt": "2026-11-10T05:29:29Z",
+          "status": "completed"
+        },
+        {
+          "completedAt": "2026-11-10T05:29:35Z",
+          "conclusion": "success",
+          "name": "Plan this shard",
+          "number": 3,
+          "startedAt": "2026-11-10T05:29:35Z",
+          "status": "completed"
+        },
+        {
+          "completedAt": "2026-11-10T05:29:50Z",
+          "conclusion": "success",
+          "name": "Setup medaka (toolchain + wasm arm + downloaded binary)",
+          "number": 4,
+          "startedAt": "2026-11-10T05:29:35Z",
+          "status": "completed"
+        },
+        {
+          "completedAt": "2026-11-10T05:29:50Z",
+          "conclusion": "success",
+          "name": "Restore cached oracles for this shard",
+          "number": 5,
+          "startedAt": "2026-11-10T05:29:50Z",
+          "status": "completed"
+        },
+        {
+          "completedAt": "2026-11-10T05:29:51Z",
+          "conclusion": "success",
+          "name": "Download the multicall oracle",
+          "number": 6,
+          "startedAt": "2026-11-10T05:29:50Z",
+          "status": "completed"
+        },
+        {
+          "completedAt": "2026-11-10T05:29:51Z",
+          "conclusion": "success",
+          "name": "Link the multicall oracle",
+          "number": 7,
+          "startedAt": "2026-11-10T05:29:51Z",
+          "status": "completed"
+        },
+        {
+          "completedAt": "2026-11-10T05:29:52Z",
+          "conclusion": "success",
+          "name": "Build the single oracles this shard needs",
+          "number": 8,
+          "startedAt": "2026-11-10T05:29:51Z",
+          "status": "completed"
+        },
+        {
+          "completedAt": "2026-11-10T05:29:53Z",
+          "conclusion": "success",
+          "name": "Write this shard's oracle build timings",
+          "number": 9,
+          "startedAt": "2026-11-10T05:29:52Z",
+          "status": "completed"
+        },
+        {
+          "completedAt": "2026-11-10T05:39:09Z",
+          "conclusion": "success",
+          "name": "Gate shard \u2014 gates_6",
+          "number": 10,
+          "startedAt": "2026-11-10T05:29:53Z",
+          "status": "completed"
+        },
+        {
+          "completedAt": "2026-11-10T05:39:10Z",
+          "conclusion": "success",
+          "name": "Upload this shard's per-gate timings",
+          "number": 11,
+          "startedAt": "2026-11-10T05:39:09Z",
+          "status": "completed"
+        },
+        {
+          "completedAt": "2026-11-10T05:39:10Z",
+          "conclusion": "success",
+          "name": "The tree must not have drifted",
+          "number": 12,
+          "startedAt": "2026-11-10T05:39:10Z",
+          "status": "completed"
+        },
+        {
+          "completedAt": "2026-11-10T05:39:11Z",
+          "conclusion": "success",
+          "name": "Post Restore cached oracles for this shard",
+          "number": 22,
+          "startedAt": "2026-11-10T05:39:10Z",
+          "status": "completed"
+        },
+        {
+          "completedAt": "2026-11-10T05:39:11Z",
+          "conclusion": "success",
+          "name": "Post Setup medaka (toolchain + wasm arm + downloaded binary)",
+          "number": 23,
+          "startedAt": "2026-11-10T05:39:11Z",
+          "status": "completed"
+        },
+        {
+          "completedAt": "2026-11-10T05:39:11Z",
+          "conclusion": "success",
+          "name": "Post Run actions/checkout@v4",
+          "number": 24,
+          "startedAt": "2026-11-10T05:39:11Z",
+          "status": "completed"
+        },
+        {
+          "completedAt": "2026-11-10T05:39:12Z",
+          "conclusion": "success",
+          "name": "Complete job",
+          "number": 25,
+          "startedAt": "2026-11-10T05:39:12Z",
+          "status": "completed"
+        }
+      ]
+    },
+    {
+      "name": "gates_4",
+      "seconds": 650,
+      "startedAt": "2026-11-10T05:25:09Z",
+      "completedAt": "2026-11-10T05:35:59Z",
+      "conclusion": "success",
+      "steps": [
+        {
+          "completedAt": "2026-11-10T05:25:11Z",
+          "conclusion": "success",
+          "name": "Set up job",
+          "number": 1,
+          "startedAt": "2026-11-10T05:25:09Z",
+          "status": "completed"
+        },
+        {
+          "completedAt": "2026-11-10T05:25:20Z",
+          "conclusion": "success",
+          "name": "Run actions/checkout@v4",
+          "number": 2,
+          "startedAt": "2026-11-10T05:25:11Z",
+          "status": "completed"
+        },
+        {
+          "completedAt": "2026-11-10T05:25:21Z",
+          "conclusion": "success",
+          "name": "Plan this shard",
+          "number": 3,
+          "startedAt": "2026-11-10T05:25:20Z",
+          "status": "completed"
+        },
+        {
+          "completedAt": "2026-11-10T05:25:56Z",
+          "conclusion": "success",
+          "name": "Setup medaka (toolchain + wasm arm + downloaded binary)",
+          "number": 4,
+          "startedAt": "2026-11-10T05:25:21Z",
+          "status": "completed"
+        },
+        {
+          "completedAt": "2026-11-10T05:25:57Z",
+          "conclusion": "success",
+          "name": "Restore cached oracles for this shard",
+          "number": 5,
+          "startedAt": "2026-11-10T05:25:56Z",
+          "status": "completed"
+        },
+        {
+          "completedAt": "2026-11-10T05:25:58Z",
+          "conclusion": "success",
+          "name": "Download the multicall oracle",
+          "number": 6,
+          "startedAt": "2026-11-10T05:25:57Z",
+          "status": "completed"
+        },
+        {
+          "completedAt": "2026-11-10T05:25:58Z",
+          "conclusion": "success",
+          "name": "Link the multicall oracle",
+          "number": 7,
+          "startedAt": "2026-11-10T05:25:58Z",
+          "status": "completed"
+        },
+        {
+          "completedAt": "2026-11-10T05:25:59Z",
+          "conclusion": "success",
+          "name": "Build the single oracles this shard needs",
+          "number": 8,
+          "startedAt": "2026-11-10T05:25:58Z",
+          "status": "completed"
+        },
+        {
+          "completedAt": "2026-11-10T05:25:59Z",
+          "conclusion": "success",
+          "name": "Write this shard's oracle build timings",
+          "number": 9,
+          "startedAt": "2026-11-10T05:25:59Z",
+          "status": "completed"
+        },
+        {
+          "completedAt": "2026-11-10T05:35:53Z",
+          "conclusion": "success",
+          "name": "Gate shard \u2014 gates_4",
+          "number": 10,
+          "startedAt": "2026-11-10T05:25:59Z",
+          "status": "completed"
+        },
+        {
+          "completedAt": "2026-11-10T05:35:54Z",
+          "conclusion": "success",
+          "name": "Upload this shard's per-gate timings",
+          "number": 11,
+          "startedAt": "2026-11-10T05:35:53Z",
+          "status": "completed"
+        },
+        {
+          "completedAt": "2026-11-10T05:35:55Z",
+          "conclusion": "success",
+          "name": "The tree must not have drifted",
+          "number": 12,
+          "startedAt": "2026-11-10T05:35:54Z",
+          "status": "completed"
+        },
+        {
+          "completedAt": "2026-11-10T05:35:56Z",
+          "conclusion": "success",
+          "name": "Post Restore cached oracles for this shard",
+          "number": 22,
+          "startedAt": "2026-11-10T05:35:55Z",
+          "status": "completed"
+        },
+        {
+          "completedAt": "2026-11-10T05:35:56Z",
+          "conclusion": "success",
+          "name": "Post Setup medaka (toolchain + wasm arm + downloaded binary)",
+          "number": 23,
+          "startedAt": "2026-11-10T05:35:56Z",
+          "status": "completed"
+        },
+        {
+          "completedAt": "2026-11-10T05:35:57Z",
+          "conclusion": "success",
+          "name": "Post Run actions/checkout@v4",
+          "number": 24,
+          "startedAt": "2026-11-10T05:35:56Z",
+          "status": "completed"
+        },
+        {
+          "completedAt": "2026-11-10T05:35:57Z",
+          "conclusion": "success",
+          "name": "Complete job",
+          "number": 25,
+          "startedAt": "2026-11-10T05:35:57Z",
+          "status": "completed"
+        }
+      ]
+    },
+    {
+      "name": "gates_3",
+      "seconds": 1001,
+      "startedAt": "2026-11-10T05:26:40Z",
+      "completedAt": "2026-11-10T05:43:21Z",
+      "conclusion": "success",
+      "steps": [
+        {
+          "completedAt": "2026-11-10T05:26:42Z",
+          "conclusion": "success",
+          "name": "Set up job",
+          "number": 1,
+          "startedAt": "2026-11-10T05:26:41Z",
+          "status": "completed"
+        },
+        {
+          "completedAt": "2026-11-10T05:26:47Z",
+          "conclusion": "success",
+          "name": "Run actions/checkout@v4",
+          "number": 2,
+          "startedAt": "2026-11-10T05:26:42Z",
+          "status": "completed"
+        },
+        {
+          "completedAt": "2026-11-10T05:26:47Z",
+          "conclusion": "success",
+          "name": "Plan this shard",
+          "number": 3,
+          "startedAt": "2026-11-10T05:26:47Z",
+          "status": "completed"
+        },
+        {
+          "completedAt": "2026-11-10T05:31:26Z",
+          "conclusion": "success",
+          "name": "Setup medaka (toolchain + wasm arm + downloaded binary)",
+          "number": 4,
+          "startedAt": "2026-11-10T05:26:47Z",
+          "status": "completed"
+        },
+        {
+          "completedAt": "2026-11-10T05:31:27Z",
+          "conclusion": "success",
+          "name": "Restore cached oracles for this shard",
+          "number": 5,
+          "startedAt": "2026-11-10T05:31:26Z",
+          "status": "completed"
+        },
+        {
+          "completedAt": "2026-11-10T05:31:27Z",
+          "conclusion": "success",
+          "name": "Download the multicall oracle",
+          "number": 6,
+          "startedAt": "2026-11-10T05:31:27Z",
+          "status": "completed"
+        },
+        {
+          "completedAt": "2026-11-10T05:31:28Z",
+          "conclusion": "success",
+          "name": "Link the multicall oracle",
+          "number": 7,
+          "startedAt": "2026-11-10T05:31:27Z",
+          "status": "completed"
+        },
+        {
+          "completedAt": "2026-11-10T05:31:29Z",
+          "conclusion": "success",
+          "name": "Build the single oracles this shard needs",
+          "number": 8,
+          "startedAt": "2026-11-10T05:31:28Z",
+          "status": "completed"
+        },
+        {
+          "completedAt": "2026-11-10T05:31:29Z",
+          "conclusion": "success",
+          "name": "Write this shard's oracle build timings",
+          "number": 9,
+          "startedAt": "2026-11-10T05:31:29Z",
+          "status": "completed"
+        },
+        {
+          "completedAt": "2026-11-10T05:43:17Z",
+          "conclusion": "success",
+          "name": "Gate shard \u2014 gates_3",
+          "number": 10,
+          "startedAt": "2026-11-10T05:31:29Z",
+          "status": "completed"
+        },
+        {
+          "completedAt": "2026-11-10T05:43:18Z",
+          "conclusion": "success",
+          "name": "Upload this shard's per-gate timings",
+          "number": 11,
+          "startedAt": "2026-11-10T05:43:17Z",
+          "status": "completed"
+        },
+        {
+          "completedAt": "2026-11-10T05:43:18Z",
+          "conclusion": "success",
+          "name": "The tree must not have drifted",
+          "number": 12,
+          "startedAt": "2026-11-10T05:43:18Z",
+          "status": "completed"
+        },
+        {
+          "completedAt": "2026-11-10T05:43:20Z",
+          "conclusion": "success",
+          "name": "Post Restore cached oracles for this shard",
+          "number": 22,
+          "startedAt": "2026-11-10T05:43:18Z",
+          "status": "completed"
+        },
+        {
+          "completedAt": "2026-11-10T05:43:20Z",
+          "conclusion": "success",
+          "name": "Post Setup medaka (toolchain + wasm arm + downloaded binary)",
+          "number": 23,
+          "startedAt": "2026-11-10T05:43:20Z",
+          "status": "completed"
+        },
+        {
+          "completedAt": "2026-11-10T05:43:20Z",
+          "conclusion": "success",
+          "name": "Post Run actions/checkout@v4",
+          "number": 24,
+          "startedAt": "2026-11-10T05:43:20Z",
+          "status": "completed"
+        },
+        {
+          "completedAt": "2026-11-10T05:43:20Z",
+          "conclusion": "success",
+          "name": "Complete job",
+          "number": 25,
+          "startedAt": "2026-11-10T05:43:20Z",
+          "status": "completed"
+        }
+      ]
+    },
+    {
+      "name": "gates_5",
+      "seconds": 600,
+      "startedAt": "2026-11-10T05:29:03Z",
+      "completedAt": "2026-11-10T05:39:03Z",
+      "conclusion": "success",
+      "steps": [
+        {
+          "completedAt": "2026-11-10T05:29:05Z",
+          "conclusion": "success",
+          "name": "Set up job",
+          "number": 1,
+          "startedAt": "2026-11-10T05:29:04Z",
+          "status": "completed"
+        },
+        {
+          "completedAt": "2026-11-10T05:29:10Z",
+          "conclusion": "success",
+          "name": "Run actions/checkout@v4",
+          "number": 2,
+          "startedAt": "2026-11-10T05:29:05Z",
+          "status": "completed"
+        },
+        {
+          "completedAt": "2026-11-10T05:29:11Z",
+          "conclusion": "success",
+          "name": "Plan this shard",
+          "number": 3,
+          "startedAt": "2026-11-10T05:29:10Z",
+          "status": "completed"
+        },
+        {
+          "completedAt": "2026-11-10T05:29:23Z",
+          "conclusion": "success",
+          "name": "Setup medaka (toolchain + wasm arm + downloaded binary)",
+          "number": 4,
+          "startedAt": "2026-11-10T05:29:11Z",
+          "status": "completed"
+        },
+        {
+          "completedAt": "2026-11-10T05:29:24Z",
+          "conclusion": "success",
+          "name": "Restore cached oracles for this shard",
+          "number": 5,
+          "startedAt": "2026-11-10T05:29:23Z",
+          "status": "completed"
+        },
+        {
+          "completedAt": "2026-11-10T05:29:25Z",
+          "conclusion": "success",
+          "name": "Download the multicall oracle",
+          "number": 6,
+          "startedAt": "2026-11-10T05:29:24Z",
+          "status": "completed"
+        },
+        {
+          "completedAt": "2026-11-10T05:29:25Z",
+          "conclusion": "success",
+          "name": "Link the multicall oracle",
+          "number": 7,
+          "startedAt": "2026-11-10T05:29:25Z",
+          "status": "completed"
+        },
+        {
+          "completedAt": "2026-11-10T05:30:27Z",
+          "conclusion": "success",
+          "name": "Build the single oracles this shard needs",
+          "number": 8,
+          "startedAt": "2026-11-10T05:29:25Z",
+          "status": "completed"
+        },
+        {
+          "completedAt": "2026-11-10T05:30:27Z",
+          "conclusion": "success",
+          "name": "Write this shard's oracle build timings",
+          "number": 9,
+          "startedAt": "2026-11-10T05:30:27Z",
+          "status": "completed"
+        },
+        {
+          "completedAt": "2026-11-10T05:38:58Z",
+          "conclusion": "success",
+          "name": "Gate shard \u2014 gates_5",
+          "number": 10,
+          "startedAt": "2026-11-10T05:30:27Z",
+          "status": "completed"
+        },
+        {
+          "completedAt": "2026-11-10T05:38:59Z",
+          "conclusion": "success",
+          "name": "Upload this shard's per-gate timings",
+          "number": 11,
+          "startedAt": "2026-11-10T05:38:58Z",
+          "status": "completed"
+        },
+        {
+          "completedAt": "2026-11-10T05:39:00Z",
+          "conclusion": "success",
+          "name": "The tree must not have drifted",
+          "number": 12,
+          "startedAt": "2026-11-10T05:38:59Z",
+          "status": "completed"
+        },
+        {
+          "completedAt": "2026-11-10T05:39:01Z",
+          "conclusion": "success",
+          "name": "Post Restore cached oracles for this shard",
+          "number": 22,
+          "startedAt": "2026-11-10T05:39:00Z",
+          "status": "completed"
+        },
+        {
+          "completedAt": "2026-11-10T05:39:01Z",
+          "conclusion": "success",
+          "name": "Post Setup medaka (toolchain + wasm arm + downloaded binary)",
+          "number": 23,
+          "startedAt": "2026-11-10T05:39:01Z",
+          "status": "completed"
+        },
+        {
+          "completedAt": "2026-11-10T05:39:01Z",
+          "conclusion": "success",
+          "name": "Post Run actions/checkout@v4",
+          "number": 24,
+          "startedAt": "2026-11-10T05:39:01Z",
+          "status": "completed"
+        },
+        {
+          "completedAt": "2026-11-10T05:39:01Z",
+          "conclusion": "success",
+          "name": "Complete job",
+          "number": 25,
+          "startedAt": "2026-11-10T05:39:01Z",
+          "status": "completed"
+        }
+      ]
+    },
+    {
+      "name": "gates_7",
+      "seconds": 837,
+      "startedAt": "2026-11-10T05:29:28Z",
+      "completedAt": "2026-11-10T05:43:25Z",
+      "conclusion": "success",
+      "steps": [
+        {
+          "completedAt": "2026-11-10T05:29:30Z",
+          "conclusion": "success",
+          "name": "Set up job",
+          "number": 1,
+          "startedAt": "2026-11-10T05:29:29Z",
+          "status": "completed"
+        },
+        {
+          "completedAt": "2026-11-10T05:29:35Z",
+          "conclusion": "success",
+          "name": "Run actions/checkout@v4",
+          "number": 2,
+          "startedAt": "2026-11-10T05:29:30Z",
+          "status": "completed"
+        },
+        {
+          "completedAt": "2026-11-10T05:29:35Z",
+          "conclusion": "success",
+          "name": "Plan this shard",
+          "number": 3,
+          "startedAt": "2026-11-10T05:29:35Z",
+          "status": "completed"
+        },
+        {
+          "completedAt": "2026-11-10T05:33:28Z",
+          "conclusion": "success",
+          "name": "Setup medaka (toolchain + wasm arm + downloaded binary)",
+          "number": 4,
+          "startedAt": "2026-11-10T05:29:35Z",
+          "status": "completed"
+        },
+        {
+          "completedAt": "2026-11-10T05:33:29Z",
+          "conclusion": "success",
+          "name": "Restore cached oracles for this shard",
+          "number": 5,
+          "startedAt": "2026-11-10T05:33:28Z",
+          "status": "completed"
+        },
+        {
+          "completedAt": "2026-11-10T05:33:29Z",
+          "conclusion": "success",
+          "name": "Download the multicall oracle",
+          "number": 6,
+          "startedAt": "2026-11-10T05:33:29Z",
+          "status": "completed"
+        },
+        {
+          "completedAt": "2026-11-10T05:33:29Z",
+          "conclusion": "success",
+          "name": "Link the multicall oracle",
+          "number": 7,
+          "startedAt": "2026-11-10T05:33:29Z",
+          "status": "completed"
+        },
+        {
+          "completedAt": "2026-11-10T05:33:31Z",
+          "conclusion": "success",
+          "name": "Build the single oracles this shard needs",
+          "number": 8,
+          "startedAt": "2026-11-10T05:33:29Z",
+          "status": "completed"
+        },
+        {
+          "completedAt": "2026-11-10T05:33:31Z",
+          "conclusion": "success",
+          "name": "Write this shard's oracle build timings",
+          "number": 9,
+          "startedAt": "2026-11-10T05:33:31Z",
+          "status": "completed"
+        },
+        {
+          "completedAt": "2026-11-10T05:43:22Z",
+          "conclusion": "success",
+          "name": "Gate shard \u2014 gates_7",
+          "number": 10,
+          "startedAt": "2026-11-10T05:33:31Z",
+          "status": "completed"
+        },
+        {
+          "completedAt": "2026-11-10T05:43:22Z",
+          "conclusion": "success",
+          "name": "Upload this shard's per-gate timings",
+          "number": 11,
+          "startedAt": "2026-11-10T05:43:22Z",
+          "status": "completed"
+        },
+        {
+          "completedAt": "2026-11-10T05:43:22Z",
+          "conclusion": "success",
+          "name": "The tree must not have drifted",
+          "number": 12,
+          "startedAt": "2026-11-10T05:43:22Z",
+          "status": "completed"
+        },
+        {
+          "completedAt": "2026-11-10T05:43:23Z",
+          "conclusion": "success",
+          "name": "Post Restore cached oracles for this shard",
+          "number": 22,
+          "startedAt": "2026-11-10T05:43:22Z",
+          "status": "completed"
+        },
+        {
+          "completedAt": "2026-11-10T05:43:23Z",
+          "conclusion": "success",
+          "name": "Post Setup medaka (toolchain + wasm arm + downloaded binary)",
+          "number": 23,
+          "startedAt": "2026-11-10T05:43:23Z",
+          "status": "completed"
+        },
+        {
+          "completedAt": "2026-11-10T05:43:24Z",
+          "conclusion": "success",
+          "name": "Post Run actions/checkout@v4",
+          "number": 24,
+          "startedAt": "2026-11-10T05:43:23Z",
+          "status": "completed"
+        },
+        {
+          "completedAt": "2026-11-10T05:43:24Z",
+          "conclusion": "success",
+          "name": "Complete job",
+          "number": 25,
+          "startedAt": "2026-11-10T05:43:24Z",
+          "status": "completed"
+        }
+      ]
+    },
+    {
+      "name": "gates_8",
+      "seconds": 347,
+      "startedAt": "2026-11-10T05:24:35Z",
+      "completedAt": "2026-11-10T05:30:22Z",
+      "conclusion": "success",
+      "steps": [
+        {
+          "completedAt": "2026-11-10T05:24:37Z",
+          "conclusion": "success",
+          "name": "Set up job",
+          "number": 1,
+          "startedAt": "2026-11-10T05:24:36Z",
+          "status": "completed"
+        },
+        {
+          "completedAt": "2026-11-10T05:24:42Z",
+          "conclusion": "success",
+          "name": "Run actions/checkout@v4",
+          "number": 2,
+          "startedAt": "2026-11-10T05:24:37Z",
+          "status": "completed"
+        },
+        {
+          "completedAt": "2026-11-10T05:24:42Z",
+          "conclusion": "success",
+          "name": "Plan this shard",
+          "number": 3,
+          "startedAt": "2026-11-10T05:24:42Z",
+          "status": "completed"
+        },
+        {
+          "completedAt": "2026-11-10T05:24:53Z",
+          "conclusion": "success",
+          "name": "Setup medaka (toolchain + wasm arm + downloaded binary)",
+          "number": 4,
+          "startedAt": "2026-11-10T05:24:42Z",
+          "status": "completed"
+        },
+        {
+          "completedAt": "2026-11-10T05:24:54Z",
+          "conclusion": "success",
+          "name": "Restore cached oracles for this shard",
+          "number": 5,
+          "startedAt": "2026-11-10T05:24:53Z",
+          "status": "completed"
+        },
+        {
+          "completedAt": "2026-11-10T05:24:54Z",
+          "conclusion": "success",
+          "name": "Download the multicall oracle",
+          "number": 6,
+          "startedAt": "2026-11-10T05:24:54Z",
+          "status": "completed"
+        },
+        {
+          "completedAt": "2026-11-10T05:24:55Z",
+          "conclusion": "success",
+          "name": "Link the multicall oracle",
+          "number": 7,
+          "startedAt": "2026-11-10T05:24:54Z",
+          "status": "completed"
+        },
+        {
+          "completedAt": "2026-11-10T05:24:56Z",
+          "conclusion": "success",
+          "name": "Build the single oracles this shard needs",
+          "number": 8,
+          "startedAt": "2026-11-10T05:24:55Z",
+          "status": "completed"
+        },
+        {
+          "completedAt": "2026-11-10T05:24:56Z",
+          "conclusion": "success",
+          "name": "Write this shard's oracle build timings",
+          "number": 9,
+          "startedAt": "2026-11-10T05:24:56Z",
+          "status": "completed"
+        },
+        {
+          "completedAt": "2026-11-10T05:30:18Z",
+          "conclusion": "success",
+          "name": "Gate shard \u2014 gates_8",
+          "number": 10,
+          "startedAt": "2026-11-10T05:24:56Z",
+          "status": "completed"
+        },
+        {
+          "completedAt": "2026-11-10T05:30:19Z",
+          "conclusion": "success",
+          "name": "Upload this shard's per-gate timings",
+          "number": 11,
+          "startedAt": "2026-11-10T05:30:18Z",
+          "status": "completed"
+        },
+        {
+          "completedAt": "2026-11-10T05:30:19Z",
+          "conclusion": "success",
+          "name": "The tree must not have drifted",
+          "number": 12,
+          "startedAt": "2026-11-10T05:30:19Z",
+          "status": "completed"
+        },
+        {
+          "completedAt": "2026-11-10T05:30:20Z",
+          "conclusion": "success",
+          "name": "Post Restore cached oracles for this shard",
+          "number": 22,
+          "startedAt": "2026-11-10T05:30:19Z",
+          "status": "completed"
+        },
+        {
+          "completedAt": "2026-11-10T05:30:20Z",
+          "conclusion": "success",
+          "name": "Post Setup medaka (toolchain + wasm arm + downloaded binary)",
+          "number": 23,
+          "startedAt": "2026-11-10T05:30:20Z",
+          "status": "completed"
+        },
+        {
+          "completedAt": "2026-11-10T05:30:21Z",
+          "conclusion": "success",
+          "name": "Post Run actions/checkout@v4",
+          "number": 24,
+          "startedAt": "2026-11-10T05:30:20Z",
+          "status": "completed"
+        },
+        {
+          "completedAt": "2026-11-10T05:30:21Z",
+          "conclusion": "success",
+          "name": "Complete job",
+          "number": 25,
+          "startedAt": "2026-11-10T05:30:21Z",
+          "status": "completed"
+        }
+      ]
+    },
+    {
+      "name": "inlang",
+      "seconds": 3,
+      "startedAt": "2026-11-10T05:35:28Z",
+      "completedAt": "2026-11-10T05:35:31Z",
+      "conclusion": "success",
+      "steps": [
+        {
+          "completedAt": "2026-11-10T05:35:29Z",
+          "conclusion": "success",
+          "name": "Set up job",
+          "number": 1,
+          "startedAt": "2026-11-10T05:35:29Z",
+          "status": "completed"
+        },
+        {
+          "completedAt": "2026-11-10T05:35:29Z",
+          "conclusion": "success",
+          "name": "Every inlang shard passed",
+          "number": 2,
+          "startedAt": "2026-11-10T05:35:29Z",
+          "status": "completed"
+        },
+        {
+          "completedAt": "2026-11-10T05:35:29Z",
+          "conclusion": "success",
+          "name": "Complete job",
+          "number": 3,
+          "startedAt": "2026-11-10T05:35:29Z",
+          "status": "completed"
+        }
+      ]
+    }
+  ]
+}

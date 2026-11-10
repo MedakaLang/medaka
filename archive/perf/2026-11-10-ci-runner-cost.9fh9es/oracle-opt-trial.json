@@ -1,0 +1,434 @@
+[
+  {
+    "arm": "/tmp/medaka-ci-oracles-o0",
+    "repeat": 0,
+    "fixture": "adt_nested",
+    "elapsed": 0.13296222290955484,
+    "cpu": 0.12311599999999999,
+    "exit": 0,
+    "stdout_sha256": "ee95959f89c4ae0167299b109aa826139350bbd0e3ac8effe4bae496cc5a414f"
+  },
+  {
+    "arm": "/tmp/medaka-ci-oracles-o0",
+    "repeat": 0,
+    "fixture": "arrays_ranges",
+    "elapsed": 0.11009009298868477,
+    "cpu": 0.10901499999999999,
+    "exit": 0,
+    "stdout_sha256": "c8fd983373bcb51b340536597c0c06d15a2c1ee9f57d9e7a4bb44dd5f6393821"
+  },
+  {
+    "arm": "/tmp/medaka-ci-oracles-o0",
+    "repeat": 0,
+    "fixture": "list_ops",
+    "elapsed": 0.1075109550729394,
+    "cpu": 0.10701300000000002,
+    "exit": 0,
+    "stdout_sha256": "bab51c4e2d990c436bc31e27b463c6928e356bdf036f761815c58437537ed3a0"
+  },
+  {
+    "arm": "/tmp/medaka-ci-oracles-o0",
+    "repeat": 0,
+    "fixture": "where_dict_forward",
+    "elapsed": 0.10677373199723661,
+    "cpu": 0.106431,
+    "exit": 0,
+    "stdout_sha256": "a9ac0c3ac83c40e1b4c3416066d63d324ee9f8c144641dfeed72d140b6557245"
+  },
+  {
+    "arm": "/tmp/medaka-ci-oracles-o0",
+    "repeat": 0,
+    "fixture": "debug_dispatch",
+    "elapsed": 0.11199399502947927,
+    "cpu": 0.11161399999999995,
+    "exit": 0,
+    "stdout_sha256": "db5c981b4dfcd0907c7fddd1bc33b0cad31ae78a81959a34192e82f9e69a943d"
+  },
+  {
+    "arm": "/tmp/medaka-ci-oracles-o0",
+    "repeat": 0,
+    "fixture": "overapplied_lambda",
+    "elapsed": 0.12337225885130465,
+    "cpu": 0.11702100000000001,
+    "exit": 0,
+    "stdout_sha256": "b50d7cf6ccccd845760d2b7182446eff0da4f62592dcbf7adf39ddc0124b33a5"
+  },
+  {
+    "arm": "/tmp/medaka-ci-oracles-o0",
+    "repeat": 0,
+    "fixture": "or_pattern_match",
+    "elapsed": 0.13671615114435554,
+    "cpu": 0.1344529999999999,
+    "exit": 0,
+    "stdout_sha256": "a762cad1173e7459a8524f2732ec2c1b8192d5d8bb8c0f077c6c3adfe18bd3ca"
+  },
+  {
+    "arm": "/tmp/medaka-ci-oracles-o0",
+    "repeat": 0,
+    "fixture": "where_value_shadows_prelude",
+    "elapsed": 0.1634092340245843,
+    "cpu": 0.15510400000000008,
+    "exit": 0,
+    "stdout_sha256": "4d4387237135fde785bb110ed704c4b99fd9f425364b480ddd5cc90b43726b9e"
+  },
+  {
+    "arm": "/root/.codex/worktrees/41eb/medaka/test/bin",
+    "repeat": 0,
+    "fixture": "adt_nested",
+    "elapsed": 0.08032981003634632,
+    "cpu": 0.07924399999999993,
+    "exit": 0,
+    "stdout_sha256": "ee95959f89c4ae0167299b109aa826139350bbd0e3ac8effe4bae496cc5a414f"
+  },
+  {
+    "arm": "/root/.codex/worktrees/41eb/medaka/test/bin",
+    "repeat": 0,
+    "fixture": "arrays_ranges",
+    "elapsed": 0.10162101406604052,
+    "cpu": 0.0860860000000001,
+    "exit": 0,
+    "stdout_sha256": "c8fd983373bcb51b340536597c0c06d15a2c1ee9f57d9e7a4bb44dd5f6393821"
+  },
+  {
+    "arm": "/root/.codex/worktrees/41eb/medaka/test/bin",
+    "repeat": 0,
+    "fixture": "list_ops",
+    "elapsed": 0.10655339597724378,
+    "cpu": 0.09972299999999987,
+    "exit": 0,
+    "stdout_sha256": "bab51c4e2d990c436bc31e27b463c6928e356bdf036f761815c58437537ed3a0"
+  },
+  {
+    "arm": "/root/.codex/worktrees/41eb/medaka/test/bin",
+    "repeat": 0,
+    "fixture": "where_dict_forward",
+    "elapsed": 0.10333121102303267,
+    "cpu": 0.09881700000000004,
+    "exit": 0,
+    "stdout_sha256": "a9ac0c3ac83c40e1b4c3416066d63d324ee9f8c144641dfeed72d140b6557245"
+  },
+  {
+    "arm": "/root/.codex/worktrees/41eb/medaka/test/bin",
+    "repeat": 0,
+    "fixture": "debug_dispatch",
+    "elapsed": 0.10113319102674723,
+    "cpu": 0.09884300000000001,
+    "exit": 0,
+    "stdout_sha256": "db5c981b4dfcd0907c7fddd1bc33b0cad31ae78a81959a34192e82f9e69a943d"
+  },
+  {
+    "arm": "/root/.codex/worktrees/41eb/medaka/test/bin",
+    "repeat": 0,
+    "fixture": "overapplied_lambda",
+    "elapsed": 0.08940272382460535,
+    "cpu": 0.08906100000000006,
+    "exit": 0,
+    "stdout_sha256": "b50d7cf6ccccd845760d2b7182446eff0da4f62592dcbf7adf39ddc0124b33a5"
+  },
+  {
+    "arm": "/root/.codex/worktrees/41eb/medaka/test/bin",
+    "repeat": 0,
+    "fixture": "or_pattern_match",
+    "elapsed": 0.08526897197589278,
+    "cpu": 0.08483099999999993,
+    "exit": 0,
+    "stdout_sha256": "a762cad1173e7459a8524f2732ec2c1b8192d5d8bb8c0f077c6c3adfe18bd3ca"
+  },
+  {
+    "arm": "/root/.codex/worktrees/41eb/medaka/test/bin",
+    "repeat": 0,
+    "fixture": "where_value_shadows_prelude",
+    "elapsed": 0.0871427149977535,
+    "cpu": 0.08659299999999992,
+    "exit": 0,
+    "stdout_sha256": "4d4387237135fde785bb110ed704c4b99fd9f425364b480ddd5cc90b43726b9e"
+  },
+  {
+    "arm": "/root/.codex/worktrees/41eb/medaka/test/bin",
+    "repeat": 1,
+    "fixture": "adt_nested",
+    "elapsed": 0.10101210186257958,
+    "cpu": 0.10033300000000012,
+    "exit": 0,
+    "stdout_sha256": "ee95959f89c4ae0167299b109aa826139350bbd0e3ac8effe4bae496cc5a414f"
+  },
+  {
+    "arm": "/root/.codex/worktrees/41eb/medaka/test/bin",
+    "repeat": 1,
+    "fixture": "arrays_ranges",
+    "elapsed": 0.08174629788845778,
+    "cpu": 0.07998099999999986,
+    "exit": 0,
+    "stdout_sha256": "c8fd983373bcb51b340536597c0c06d15a2c1ee9f57d9e7a4bb44dd5f6393821"
+  },
+  {
+    "arm": "/root/.codex/worktrees/41eb/medaka/test/bin",
+    "repeat": 1,
+    "fixture": "list_ops",
+    "elapsed": 0.08313708403147757,
+    "cpu": 0.08167399999999991,
+    "exit": 0,
+    "stdout_sha256": "bab51c4e2d990c436bc31e27b463c6928e356bdf036f761815c58437537ed3a0"
+  },
+  {
+    "arm": "/root/.codex/worktrees/41eb/medaka/test/bin",
+    "repeat": 1,
+    "fixture": "where_dict_forward",
+    "elapsed": 0.08138193609192967,
+    "cpu": 0.08090999999999976,
+    "exit": 0,
+    "stdout_sha256": "a9ac0c3ac83c40e1b4c3416066d63d324ee9f8c144641dfeed72d140b6557245"
+  },
+  {
+    "arm": "/root/.codex/worktrees/41eb/medaka/test/bin",
+    "repeat": 1,
+    "fixture": "debug_dispatch",
+    "elapsed": 0.07862593093886971,
+    "cpu": 0.0763109999999999,
+    "exit": 0,
+    "stdout_sha256": "db5c981b4dfcd0907c7fddd1bc33b0cad31ae78a81959a34192e82f9e69a943d"
+  },
+  {
+    "arm": "/root/.codex/worktrees/41eb/medaka/test/bin",
+    "repeat": 1,
+    "fixture": "overapplied_lambda",
+    "elapsed": 0.07896338985301554,
+    "cpu": 0.078507,
+    "exit": 0,
+    "stdout_sha256": "b50d7cf6ccccd845760d2b7182446eff0da4f62592dcbf7adf39ddc0124b33a5"
+  },
+  {
+    "arm": "/root/.codex/worktrees/41eb/medaka/test/bin",
+    "repeat": 1,
+    "fixture": "or_pattern_match",
+    "elapsed": 0.08029378298670053,
+    "cpu": 0.07992200000000027,
+    "exit": 0,
+    "stdout_sha256": "a762cad1173e7459a8524f2732ec2c1b8192d5d8bb8c0f077c6c3adfe18bd3ca"
+  },
+  {
+    "arm": "/root/.codex/worktrees/41eb/medaka/test/bin",
+    "repeat": 1,
+    "fixture": "where_value_shadows_prelude",
+    "elapsed": 0.07670042803511024,
+    "cpu": 0.07621900000000015,
+    "exit": 0,
+    "stdout_sha256": "4d4387237135fde785bb110ed704c4b99fd9f425364b480ddd5cc90b43726b9e"
+  },
+  {
+    "arm": "/tmp/medaka-ci-oracles-o0",
+    "repeat": 1,
+    "fixture": "adt_nested",
+    "elapsed": 0.11965166497975588,
+    "cpu": 0.11371099999999967,
+    "exit": 0,
+    "stdout_sha256": "ee95959f89c4ae0167299b109aa826139350bbd0e3ac8effe4bae496cc5a414f"
+  },
+  {
+    "arm": "/tmp/medaka-ci-oracles-o0",
+    "repeat": 1,
+    "fixture": "arrays_ranges",
+    "elapsed": 0.11567829200066626,
+    "cpu": 0.11232600000000026,
+    "exit": 0,
+    "stdout_sha256": "c8fd983373bcb51b340536597c0c06d15a2c1ee9f57d9e7a4bb44dd5f6393821"
+  },
+  {
+    "arm": "/tmp/medaka-ci-oracles-o0",
+    "repeat": 1,
+    "fixture": "list_ops",
+    "elapsed": 0.1460291719995439,
+    "cpu": 0.14430000000000054,
+    "exit": 0,
+    "stdout_sha256": "bab51c4e2d990c436bc31e27b463c6928e356bdf036f761815c58437537ed3a0"
+  },
+  {
+    "arm": "/tmp/medaka-ci-oracles-o0",
+    "repeat": 1,
+    "fixture": "where_dict_forward",
+    "elapsed": 0.10642178007401526,
+    "cpu": 0.10602199999999962,
+    "exit": 0,
+    "stdout_sha256": "a9ac0c3ac83c40e1b4c3416066d63d324ee9f8c144641dfeed72d140b6557245"
+  },
+  {
+    "arm": "/tmp/medaka-ci-oracles-o0",
+    "repeat": 1,
+    "fixture": "debug_dispatch",
+    "elapsed": 0.1152018669527024,
+    "cpu": 0.11487099999999972,
+    "exit": 0,
+    "stdout_sha256": "db5c981b4dfcd0907c7fddd1bc33b0cad31ae78a81959a34192e82f9e69a943d"
+  },
+  {
+    "arm": "/tmp/medaka-ci-oracles-o0",
+    "repeat": 1,
+    "fixture": "overapplied_lambda",
+    "elapsed": 0.10875823884271085,
+    "cpu": 0.10821099999999961,
+    "exit": 0,
+    "stdout_sha256": "b50d7cf6ccccd845760d2b7182446eff0da4f62592dcbf7adf39ddc0124b33a5"
+  },
+  {
+    "arm": "/tmp/medaka-ci-oracles-o0",
+    "repeat": 1,
+    "fixture": "or_pattern_match",
+    "elapsed": 0.11751937493681908,
+    "cpu": 0.11691000000000051,
+    "exit": 0,
+    "stdout_sha256": "a762cad1173e7459a8524f2732ec2c1b8192d5d8bb8c0f077c6c3adfe18bd3ca"
+  },
+  {
+    "arm": "/tmp/medaka-ci-oracles-o0",
+    "repeat": 1,
+    "fixture": "where_value_shadows_prelude",
+    "elapsed": 0.12141741788946092,
+    "cpu": 0.1184679999999998,
+    "exit": 0,
+    "stdout_sha256": "4d4387237135fde785bb110ed704c4b99fd9f425364b480ddd5cc90b43726b9e"
+  },
+  {
+    "arm": "/tmp/medaka-ci-oracles-o0",
+    "repeat": 2,
+    "fixture": "adt_nested",
+    "elapsed": 0.12010751804336905,
+    "cpu": 0.1131580000000002,
+    "exit": 0,
+    "stdout_sha256": "ee95959f89c4ae0167299b109aa826139350bbd0e3ac8effe4bae496cc5a414f"
+  },
+  {
+    "arm": "/tmp/medaka-ci-oracles-o0",
+    "repeat": 2,
+    "fixture": "arrays_ranges",
+    "elapsed": 0.1090138980653137,
+    "cpu": 0.10833899999999963,
+    "exit": 0,
+    "stdout_sha256": "c8fd983373bcb51b340536597c0c06d15a2c1ee9f57d9e7a4bb44dd5f6393821"
+  },
+  {
+    "arm": "/tmp/medaka-ci-oracles-o0",
+    "repeat": 2,
+    "fixture": "list_ops",
+    "elapsed": 0.10714100603945553,
+    "cpu": 0.10647499999999988,
+    "exit": 0,
+    "stdout_sha256": "bab51c4e2d990c436bc31e27b463c6928e356bdf036f761815c58437537ed3a0"
+  },
+  {
+    "arm": "/tmp/medaka-ci-oracles-o0",
+    "repeat": 2,
+    "fixture": "where_dict_forward",
+    "elapsed": 0.10649766912683845,
+    "cpu": 0.10577200000000053,
+    "exit": 0,
+    "stdout_sha256": "a9ac0c3ac83c40e1b4c3416066d63d324ee9f8c144641dfeed72d140b6557245"
+  },
+  {
+    "arm": "/tmp/medaka-ci-oracles-o0",
+    "repeat": 2,
+    "fixture": "debug_dispatch",
+    "elapsed": 0.10912300902418792,
+    "cpu": 0.10808399999999985,
+    "exit": 0,
+    "stdout_sha256": "db5c981b4dfcd0907c7fddd1bc33b0cad31ae78a81959a34192e82f9e69a943d"
+  },
+  {
+    "arm": "/tmp/medaka-ci-oracles-o0",
+    "repeat": 2,
+    "fixture": "overapplied_lambda",
+    "elapsed": 0.1018137859646231,
+    "cpu": 0.10107100000000024,
+    "exit": 0,
+    "stdout_sha256": "b50d7cf6ccccd845760d2b7182446eff0da4f62592dcbf7adf39ddc0124b33a5"
+  },
+  {
+    "arm": "/tmp/medaka-ci-oracles-o0",
+    "repeat": 2,
+    "fixture": "or_pattern_match",
+    "elapsed": 0.1100574228912592,
+    "cpu": 0.10957900000000032,
+    "exit": 0,
+    "stdout_sha256": "a762cad1173e7459a8524f2732ec2c1b8192d5d8bb8c0f077c6c3adfe18bd3ca"
+  },
+  {
+    "arm": "/tmp/medaka-ci-oracles-o0",
+    "repeat": 2,
+    "fixture": "where_value_shadows_prelude",
+    "elapsed": 0.1006370431277901,
+    "cpu": 0.09952999999999979,
+    "exit": 0,
+    "stdout_sha256": "4d4387237135fde785bb110ed704c4b99fd9f425364b480ddd5cc90b43726b9e"
+  },
+  {
+    "arm": "/root/.codex/worktrees/41eb/medaka/test/bin",
+    "repeat": 2,
+    "fixture": "adt_nested",
+    "elapsed": 0.07485598884522915,
+    "cpu": 0.07424400000000031,
+    "exit": 0,
+    "stdout_sha256": "ee95959f89c4ae0167299b109aa826139350bbd0e3ac8effe4bae496cc5a414f"
+  },
+  {
+    "arm": "/root/.codex/worktrees/41eb/medaka/test/bin",
+    "repeat": 2,
+    "fixture": "arrays_ranges",
+    "elapsed": 0.06795977312140167,
+    "cpu": 0.06752799999999959,
+    "exit": 0,
+    "stdout_sha256": "c8fd983373bcb51b340536597c0c06d15a2c1ee9f57d9e7a4bb44dd5f6393821"
+  },
+  {
+    "arm": "/root/.codex/worktrees/41eb/medaka/test/bin",
+    "repeat": 2,
+    "fixture": "list_ops",
+    "elapsed": 0.08161125518381596,
+    "cpu": 0.08107399999999987,
+    "exit": 0,
+    "stdout_sha256": "bab51c4e2d990c436bc31e27b463c6928e356bdf036f761815c58437537ed3a0"
+  },
+  {
+    "arm": "/root/.codex/worktrees/41eb/medaka/test/bin",
+    "repeat": 2,
+    "fixture": "where_dict_forward",
+    "elapsed": 0.07611711299978197,
+    "cpu": 0.07568000000000086,
+    "exit": 0,
+    "stdout_sha256": "a9ac0c3ac83c40e1b4c3416066d63d324ee9f8c144641dfeed72d140b6557245"
+  },
+  {
+    "arm": "/root/.codex/worktrees/41eb/medaka/test/bin",
+    "repeat": 2,
+    "fixture": "debug_dispatch",
+    "elapsed": 0.07546308892779052,
+    "cpu": 0.07503799999999972,
+    "exit": 0,
+    "stdout_sha256": "db5c981b4dfcd0907c7fddd1bc33b0cad31ae78a81959a34192e82f9e69a943d"
+  },
+  {
+    "arm": "/root/.codex/worktrees/41eb/medaka/test/bin",
+    "repeat": 2,
+    "fixture": "overapplied_lambda",
+    "elapsed": 0.07734742108732462,
+    "cpu": 0.07696899999999984,
+    "exit": 0,
+    "stdout_sha256": "b50d7cf6ccccd845760d2b7182446eff0da4f62592dcbf7adf39ddc0124b33a5"
+  },
+  {
+    "arm": "/root/.codex/worktrees/41eb/medaka/test/bin",
+    "repeat": 2,
+    "fixture": "or_pattern_match",
+    "elapsed": 0.08426478994078934,
+    "cpu": 0.083754,
+    "exit": 0,
+    "stdout_sha256": "a762cad1173e7459a8524f2732ec2c1b8192d5d8bb8c0f077c6c3adfe18bd3ca"
+  },
+  {
+    "arm": "/root/.codex/worktrees/41eb/medaka/test/bin",
+    "repeat": 2,
+    "fixture": "where_value_shadows_prelude",
+    "elapsed": 0.0942178328987211,
+    "cpu": 0.09116699999999922,
+    "exit": 0,
+    "stdout_sha256": "4d4387237135fde785bb110ed704c4b99fd9f425364b480ddd5cc90b43726b9e"
+  }
+]

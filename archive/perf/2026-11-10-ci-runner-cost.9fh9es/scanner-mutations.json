@@ -1,0 +1,20 @@
+[
+  {
+    "case": "control",
+    "exit": 0,
+    "expected_exit": 0,
+    "output": "running doctests in /tmp/medaka-ci-scanner-mutations/compiler/backend/llvm_text_coverage_test.mdk\n  (no doctests found)\n  running /tmp/medaka-ci-scanner-mutations/compiler/backend/llvm_text_coverage_test.mdk:375: LLVM uncovered calls and undefined uses retain separate ordering and enclosing origins [native]\n  ok   /tmp/medaka-ci-scanner-mutations/compiler/backend/llvm_text_coverage_test.mdk:375: LLVM uncovered calls and undefined uses retain separate ordering and enclosing origins [native]\n\n/tmp/medaka-ci-scanner-mutations/compiler/backend/llvm_text_coverage_test.mdk: 1/1 passed\n"
+  },
+  {
+    "case": "lose_enclosing_origin",
+    "exit": 1,
+    "expected_exit": 1,
+    "output": "running doctests in /tmp/medaka-ci-scanner-mutations/compiler/backend/llvm_text_coverage_test.mdk\n  (no doctests found)\n  running /tmp/medaka-ci-scanner-mutations/compiler/backend/llvm_text_coverage_test.mdk:375: LLVM uncovered calls and undefined uses retain separate ordering and enclosing origins [native]\n  FAIL /tmp/medaka-ci-scanner-mutations/compiler/backend/llvm_text_coverage_test.mdk:375: LLVM uncovered calls and undefined uses retain separate ordering and enclosing origins [native]\n       member 1 of 2: expected [SymbolOrigin \"caller\" \"coverage.mdk\" 7 3, SymbolOrigin \"second\" \"coverage.mdk\" 20 4, SymbolOrigin \"caller\" \"coverage.mdk\" 7 3, SymbolOrigin \"second\" \"coverage.mdk\" 20 4] but got [SymbolOrigin \"module\" \"\" 0 0, SymbolOrigin \"module\" \"\" 0 0, SymbolOrigin \"module\" \"\" 0 0, SymbolOrigin \"module\" \"\" 0 0]\n\n/tmp/medaka-ci-scanner-mutations/compiler/backend/llvm_text_coverage_test.mdk: 0/1 passed (1 failed, 0 errors, 0 known-red)\nseed: 55592956016556827 (rerun with MEDAKA_SEED=55592956016556827)\n"
+  },
+  {
+    "case": "drop_coverage",
+    "exit": 1,
+    "expected_exit": 1,
+    "output": "running doctests in /tmp/medaka-ci-scanner-mutations/compiler/backend/llvm_text_coverage_test.mdk\n  (no doctests found)\n  running /tmp/medaka-ci-scanner-mutations/compiler/backend/llvm_text_coverage_test.mdk:375: LLVM uncovered calls and undefined uses retain separate ordering and enclosing origins [native]\n  FAIL /tmp/medaka-ci-scanner-mutations/compiler/backend/llvm_text_coverage_test.mdk:375: LLVM uncovered calls and undefined uses retain separate ordering and enclosing origins [native]\n       member 1 of 2: expected [SymbolOrigin \"caller\" \"coverage.mdk\" 7 3, SymbolOrigin \"second\" \"coverage.mdk\" 20 4, SymbolOrigin \"caller\" \"coverage.mdk\" 7 3, SymbolOrigin \"second\" \"coverage.mdk\" 20 4] but got [SymbolOrigin \"caller\" \"coverage.mdk\" 7 3, SymbolOrigin \"second\" \"coverage.mdk\" 20 4]\n\n/tmp/medaka-ci-scanner-mutations/compiler/backend/llvm_text_coverage_test.mdk: 0/1 passed (1 failed, 0 errors, 0 known-red)\nseed: 64992809185694563 (rerun with MEDAKA_SEED=64992809185694563)\n"
+  }
+]

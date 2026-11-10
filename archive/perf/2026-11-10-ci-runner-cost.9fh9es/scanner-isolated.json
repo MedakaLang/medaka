@@ -1,0 +1,35 @@
+{
+  "scope": "isolated audit function, same baseline emitter and ThinLTO -O2 for both arms; not whole CI",
+  "gc_markers": 1,
+  "initial_heap_bytes": 2147483648,
+  "cases": {
+    "baseline-lto": {
+      "allocated_bytes": 32439904,
+      "result": [
+        "[\"in `module`: the LLVM module refers to `@mdk.init.737472696e67`, which nothing in it defines\"]"
+      ],
+      "instructions": 110911684
+    },
+    "candidate-lto": {
+      "allocated_bytes": 26610096,
+      "result": [
+        "[\"in `module`: the LLVM module refers to `@mdk.init.737472696e67`, which nothing in it defines\"]"
+      ],
+      "instructions": 102299239
+    },
+    "receipts-baseline": {
+      "allocated_bytes": 40242400,
+      "result": [
+        "300037"
+      ],
+      "instructions": 158748529
+    },
+    "receipts-candidate": {
+      "allocated_bytes": 19101808,
+      "result": [
+        "300037"
+      ],
+      "instructions": 94410052
+    }
+  }
+}

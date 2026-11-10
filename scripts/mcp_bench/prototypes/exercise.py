@@ -9,12 +9,28 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 
 from external import digest
 from package import assemble
 from protocol import validate_sequence
 
 transcript = []
+
+
+def assert_child_exited(pid, timeout=2):
+    deadline = time.monotonic() + timeout
+    stat = Path(f'/proc/{pid}/stat')
+    while True:
+        try:
+            state = stat.read_text().rsplit(') ', 1)[1].split()[0]
+        except FileNotFoundError:
+            return
+        if state == 'Z':
+            return
+        if time.monotonic() >= deadline:
+            raise AssertionError(f'worker or child survived shutdown: {pid} (state {state})')
+        time.sleep(0.01)
 
 
 def offline():
@@ -68,7 +84,7 @@ def exercise(candidate, scenario):
     if candidate != 'paired':
         raise ValueError('expected paired experiment')
     transcript.clear()
-    bundle, supervisor, checkout = scenario['bundle'], scenario['supervisor'], scenario['checkout']
+    bundle, supervisor = scenario['bundle'], scenario['supervisor']
     if sys.platform != 'linux':
         raise RuntimeError('offline control currently requires Linux seccomp')
     control = subprocess.run([sys.executable, '-c', 'import socket; socket.socket()'], preexec_fn=offline, capture_output=True, text=True)
@@ -154,11 +170,17 @@ for line in sys.stdin:
             invalid = dict(artifact, digest='0' * 64)
             failed = exchange(process, {'type': 'replace', 'id': '6', 'workspace': 'A', 'artifact': invalid})
             assert failed['status'] == 'failed' and failed['worker'] == worker
-            replacement = root / 'installed' / 'toolchain' / 'medaka-rebuilt'
-            env = dict(os.environ, MEDAKA_BUILD_CACHE_DIR='', SKIP_CLI_LINK_IF_FRESH='0')
-            subprocess.run(['sh', str(Path(checkout) / 'test/build_native_medaka.sh')], cwd=checkout, env=env, check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
-            shutil.copy2(Path(checkout) / 'medaka', replacement)
+            replacement = root / 'installed' / 'toolchain' / 'medaka-replacement'
+            shutil.copy2(worker, replacement)
+            # ELF ignores trailing data. Change the artifact digest while keeping
+            # the semantic worker and its colocated stdlib identical.
+            with replacement.open('ab') as output:
+                output.write(b'\nMCP replacement artifact control\n')
             new = {'id': str(replacement), 'digest': digest(replacement)}
+            assert new['digest'] != artifact['digest']
+            stale = dict(new, digest=artifact['digest'])
+            refused = exchange(process, {'type': 'replace', 'id': 'stale', 'workspace': 'A', 'artifact': stale})
+            assert refused['status'] == 'failed' and refused['worker'] == worker
             switched = exchange(process, {'type': 'replace', 'id': '7', 'workspace': 'A', 'artifact': new})
             assert switched['status'] == 'switched' and switched['workspace'] == 'A'
             pids.append(exchange(process, request('new-status', 'A', 'status', {}))['result']['pid'])
@@ -171,8 +193,7 @@ for line in sys.stdin:
             child_pid = int((root / 'child-worker.pid').read_text())
             dying = {'id': str(dead), 'digest': digest(dead)}
             assert exchange(process, {'type': 'replace', 'id': 'dead', 'workspace': 'B', 'artifact': dying})['status'] == 'switched'
-            child_stat = Path(f'/proc/{child_pid}/stat')
-            assert not child_stat.exists() or child_stat.read_text().split()[2] == 'Z'
+            assert_child_exited(child_pid)
             dead_child_pid = int((root / 'dead-worker.pid').read_text())
             pids.append(exchange(process, request('dead-status', 'B', 'status', {}))['result']['pid'])
             died = exchange(process, request('dead-check', 'B', 'check', {'source': 'main = 1'}))
@@ -183,14 +204,7 @@ for line in sys.stdin:
             assert process.wait(timeout=10) == 0
             assert process.stdout.read() == '' and process.stderr.read() == ''
             for pid in pids + [child_pid, dead_child_pid]:
-                try:
-                    os.kill(pid, 0)
-                except ProcessLookupError:
-                    continue
-                stat = Path(f'/proc/{pid}/stat')
-                if stat.exists() and stat.read_text().split()[2] == 'Z':
-                    continue
-                raise AssertionError(f'worker or child survived shutdown: {pid}')
+                assert_child_exited(pid)
         finally:
             if process.poll() is None:
                 process.kill(); process.wait()
