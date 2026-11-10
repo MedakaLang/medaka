@@ -1,25 +1,41 @@
 import backend.bc_emit.{emitObject}
 import backend.bc_object.{BytecodeObject, FunctionCode, encodeObject}
+import backend.bc_isa.{decodeInstructions}
 import backend.emit_plan.{buildEmitPlan}
 import backend.emit_target.{Backend(..)}
 import backend.extern_catalog.{RuntimeExternDomain(..)}
 import types.capability_manifest.{ManifestRequirement(..)}
-import types.typecheck.{defaultDriveInputs, elaborateOneFacts}
-import types.program_facts.{ProgramFacts}
+import types.typecheck.{defaultDriveInputs, elaborateModulesWithReport, tcMsg}
+import types.program_facts.{ProgramFacts, factsOfElab}
+import types.publish.{TcReport}
+import types.tc_types.{ElabResult}
 import frontend.parser.{parse}
 import frontend.desugar.{desugar}
 import ir.core_ir_lower.{lowerProgramEmitWith}
 import test.{Expectation, expectEqual, expectAll, expectTrue, fail}
 import test_process.{medakaRoot, boundedVerb, withScratchDir}
 import bytes as B
-import string.{words, toInt}
+import string.{words, toInt, join}
 
-compileObject : String -> Result String BytecodeObject
-compileObject source =
-  let (decls, facts) = elaborateOneFacts defaultDriveInputs [] [] (
-    "sample",
-    desugar (parse source),
-  )
+compileObject : String -> <IO, FileRead> Result String BytecodeObject
+compileObject source = do
+  runtimeSource <- readFile (medakaRoot () ++ "/stdlib/runtime.mdk")
+  let (elab, report, _) = elaborateModulesWithReport
+    defaultDriveInputs
+    False
+    None
+    (parse runtimeSource)
+    []
+    [("sample", desugar (parse source))]
+  let errors =
+    flatMap
+      ((_, (_, errors, _)) => map tcMsg errors)
+      (report : TcReport).trDiagnostics
+  _ <- match errors
+    [] => Ok ()
+    _ => Err (join "\n" errors)
+  let decls = (elab : ElabResult).erCore ++ flatMap snd elab.erModules
+  let facts = factsOfElab elab
   let scalarFacts : ProgramFacts = { facts | pfInitOrders = None }
   let cp = lowerProgramEmitWith scalarFacts decls
   match (emitObject
@@ -38,17 +54,37 @@ entryIndex index (entry :: rest) =
 runSource : String ->
   String ->
   <Exec, IO, FileRead, FileWrite> Result String (Int, String, String)
-runSource dir source = do
+runSource = runSourceWith []
+
+runSourceWith : List String ->
+  String ->
+  String ->
+  <Exec, IO, FileRead, FileWrite> Result String (Int, String, String)
+runSourceWith environment dir source = do
   object <- compileObject source
   entry <- entryIndex 0 object.functions
   bytes <- match encodeObject object
     Ok bytes => Ok bytes
     Err fault => Err (display fault)
   _ <- writeFileBytes (dir ++ "/sample.bco") (B.toArray bytes)
-  boundedVerb (dir ++ "/probe") [
-    dir ++ "/sample.bco",
-    display entry,
-  ]
+  result <- boundedVerb
+    "env"
+    (environment
+      ++ [
+        dir ++ "/probe",
+        dir ++ "/sample.bco",
+        display entry,
+      ])
+  match result
+    (66, _, err) =>
+      Err
+        (err
+          ++ debug
+            (map
+              (entry =>
+                ((entry : FunctionCode).name, decodeInstructions entry.code))
+              object.functions))
+    _ => Ok result
 
 buildProbe : String -> String -> <Exec, IO> Result String Unit
 buildProbe dir opt =
@@ -73,9 +109,11 @@ buildProbe dir opt =
     root ++ "/test/vm/probe.c",
     root ++ "/test/vm/object_test.c",
     root ++ "/test/vm/stack_test.c",
+    root ++ "/test/vm/result_test.c",
     root ++ "/runtime/vm/interp.c",
     root ++ "/runtime/vm/link.c",
     root ++ "/runtime/vm/stack.c",
+    root ++ "/runtime/vm/value.c",
     root ++ "/runtime/medaka_rt.c",
     root ++ "/runtime/medaka_process.c",
     "-o",
@@ -91,17 +129,26 @@ checkSource : String ->
   Int ->
   Int ->
   <Exec, IO, FileRead, FileWrite> Expectation
-checkSource dir source expected frames = match runSource dir source
-  Ok (0, out, "") => match words out
-    [value, peak, wordCount] => match toInt wordCount
-      None => fail "invalid VM word count: \{wordCount}"
-      Some count => expectAll [
-        expectEqual [display expected, display frames] [value, peak],
-        expectTrue (count > 0 && (frames > 2 || count <= 64)),
-      ]
-    _ => fail "unexpected VM output: \{out}"
-  Ok (code, out, err) => fail "VM execution failed (\{code}): \{out}\{err}"
-  Err e => fail e
+checkSource = checkSourceWith []
+
+checkSourceWith : List String ->
+  String ->
+  String ->
+  Int ->
+  Int ->
+  <Exec, IO, FileRead, FileWrite> Expectation
+checkSourceWith environment dir source expected frames =
+  match runSourceWith environment dir source
+    Ok (0, out, "") => match words out
+      [value, peak, wordCount] => match toInt wordCount
+        None => fail "invalid VM word count: \{wordCount}"
+        Some count => expectAll [
+          expectEqual [display expected, display frames] [value, peak],
+          expectTrue (count > 0 && (frames > 2 || count <= 64)),
+        ]
+      _ => fail "unexpected VM output: \{out}"
+    Ok (code, out, err) => fail "VM execution failed (\{code}): \{out}\{err}"
+    Err e => fail e
 
 checkTrap : String ->
   String ->
@@ -117,7 +164,7 @@ runSuite opt dir = match buildProbe dir opt
   Err e => fail e
   Ok () => expectAll [
     expectEqual
-      (Ok (0, "VM object and stack tests passed\n", ""))
+      (Ok (0, "VM object, stack and result tests passed\n", ""))
       (boundedVerb (dir ++ "/probe") ["--self-test"]),
     expectEqual
       (Ok (0, "42 1 1\n", ""))
@@ -166,3 +213,58 @@ test "VM executes emitted programs and validates objects at O0" =
 
 test "VM executes emitted programs and validates objects at O2" =
   withScratchDir (runSuite "-O2")
+
+listSource : Int -> String
+listSource n =
+  "build : Int -> List Int\nbuild n = if n == 0 then [] else n :: build (n - 1)\nfirst : List Int -> Int\nfirst xs = match xs\n  x :: _ => x\n  [] => 0\nmain = first (build \{n})\n"
+
+heapSuite : String -> String -> <Exec, IO, FileRead, FileWrite> Expectation
+heapSuite opt dir = match buildProbe dir opt
+  Err e => fail e
+  Ok () => expectAll [
+    checkSource
+      dir
+      "pair : Int -> (Int, Int)\n@noinline\npair x = (x, x + 1)\nmain = let (a, b) = pair 41 in a + b\n"
+      83
+      2,
+    checkSource dir (listSource 100000) 100000 100002,
+    checkSourceWith ["MDK_GC_STRESS=1"] dir (listSource 200) 200 202,
+    checkSourceWith
+      ["MDK_GC_STRESS=1", "GC_ALL_INTERIOR_POINTERS=1"]
+      dir
+      (listSource 200)
+      200
+      202,
+    checkSource
+      dir
+      "build : Int -> List Int -> List Int\nbuild n acc = if n == 0 then acc else build (n - 1) (n :: acc)\nrev : List Int -> List Int -> List Int\nrev xs acc = match xs\n  [] => acc\n  x :: rest => rev rest (x :: acc)\nfirst : List Int -> Int\nfirst xs = match xs\n  x :: _ => x\n  [] => 0\nmain = first (rev (build 1000000 []) [])\n"
+      1000000
+      2,
+    checkSource
+      dir
+      "main : Int\nmain = arrayGetUnsafe 0 [|40, 2|] + arrayLength [|7, 8|]\n"
+      42
+      2,
+    checkSource dir "main = match \"éx\"\n  \"éx\" => 42\n  _ => 0\n" 42 1,
+    checkSource
+      dir
+      "main : Int\nmain =\n  let a = [|1, 2|]\n  let _ = arraySetUnsafe 1 42 a\n  arrayGetUnsafe 1 a\n"
+      42
+      2,
+    checkSource
+      dir
+      "main : Int\nmain = stringLength \"é🐟\" * 10 + stringByteLength \"é🐟\"\n"
+      26
+      2,
+    checkSource
+      dir
+      "main = match (\"hé\" ++ \"llo\")\n  \"héllo\" => 42\n  _ => 0\n"
+      42
+      1,
+  ]
+
+test "VM built-in heap values survive calls and GC at O0" =
+  withScratchDir (heapSuite "-O0")
+
+test "VM built-in heap values survive calls and GC at O2" =
+  withScratchDir (heapSuite "-O2")

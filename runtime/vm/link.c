@@ -5,6 +5,8 @@
 
 #define BCO_FORMAT_VERSION 2
 
+extern long long mdk_str_lit(const char *, long long);
+
 typedef struct {
   const unsigned char *bytes;
   size_t size;
@@ -40,13 +42,13 @@ static uint64_t wide(reader *r) {
   return lo | hi << 32;
 }
 
-static int utf8_identity(const unsigned char *text, size_t length) {
-  if (!length) return 0;
+static int utf8(const unsigned char *text, size_t length, int symbolic) {
+  if (symbolic && !length) return 0;
   for (size_t i = 0; i < length;) {
     unsigned c = text[i++], extra;
     uint32_t scalar, minimum;
     if (c < 128) {
-      if (!c) return 0;
+      if (symbolic && !c) return 0;
       continue;
     }
     if (c >= 0xc2 && c <= 0xdf) { extra = 1; scalar = c & 31; minimum = 128; }
@@ -75,7 +77,7 @@ static const unsigned char *blob(reader *r, uint32_t *size) {
 
 static const unsigned char *identity(reader *r, uint32_t *size) {
   const unsigned char *text = blob(r, size);
-  if (text && !utf8_identity(text, *size)) reject(r, "invalid symbolic identity");
+  if (text && !utf8(text, *size, 1)) reject(r, "invalid symbolic identity");
   return r->failed ? NULL : text;
 }
 
@@ -121,6 +123,14 @@ static int constants(reader *r, mdk_vm_program *p) {
           return reject(r, "Int constant exceeds its representation");
         p->constants[i] = tagged(value);
         break;
+      case 1: {
+        uint32_t length;
+        const unsigned char *text = blob(r, &length);
+        if (r->failed) return 0;
+        if (!utf8(text, length, 0)) return reject(r, "invalid UTF-8 string constant");
+        p->constants[i] = mdk_str_lit((const char *)text, length);
+        break;
+      }
       case 2:
         value = word(r);
         if (value > 0x10ffff || (value >= 0xd800 && value <= 0xdfff))
@@ -200,6 +210,11 @@ int mdk_vm_opcode_supported(unsigned op) {
     case MDK_BC_REM: case MDK_BC_REM_CHECKED: case MDK_BC_EQ: case MDK_BC_NE:
     case MDK_BC_LT: case MDK_BC_LE: case MDK_BC_GT: case MDK_BC_GE:
     case MDK_BC_NEGATE: case MDK_BC_NEGATE_CHECKED: case MDK_BC_NOT:
+    case MDK_BC_TUPLE: case MDK_BC_CONS: case MDK_BC_NIL: case MDK_BC_ARRAY:
+    case MDK_BC_FIELD_GET: case MDK_BC_TEST_TUPLE: case MDK_BC_TEST_CONS: case MDK_BC_TEST_NIL:
+    case MDK_BC_APPEND: case MDK_BC_ARRAY_LENGTH: case MDK_BC_ARRAY_GET_UNSAFE:
+    case MDK_BC_ARRAY_SET_UNSAFE: case MDK_BC_STRING_LENGTH: case MDK_BC_STRING_BYTE_LENGTH:
+    case MDK_BC_CHAR_CODE: case MDK_BC_INT_MIN: case MDK_BC_INT_MAX:
       return 1;
     default: return 0;
   }
@@ -238,7 +253,11 @@ static int operands(const mdk_vm_program *p, uint32_t owner, uint32_t at,
       /* fall through */
     case MDK_BC_LT: case MDK_BC_LE: case MDK_BC_GT: case MDK_BC_GE:
       if (args[0] != MDK_BC_KIND_INT && args[0] != MDK_BC_KIND_CHAR &&
-          args[0] != MDK_BC_KIND_BOOL) reason = "unsupported comparison representation";
+          args[0] != MDK_BC_KIND_BOOL && args[0] != MDK_BC_KIND_STRING)
+        reason = "unsupported comparison representation";
+      break;
+    case MDK_BC_APPEND:
+      if (args[0] != MDK_BC_KIND_STRING) reason = "unsupported append representation";
       break;
     default: break;
   }

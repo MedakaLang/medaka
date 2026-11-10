@@ -1,8 +1,14 @@
 #include "vm/vm.h"
 #include "vm/opcodes.h"
+#include "vm/value.h"
 #include "medaka_abi.h"
+#include <gc.h>
 #include <stdio.h>
 #include <string.h>
+
+extern long long mdk_str_lit(const char *, long long);
+extern long long mdk_string_eq(long long, long long);
+extern long long mdk_list_index(long long, long long);
 
 typedef struct {
   unsigned char bytes[256];
@@ -63,6 +69,24 @@ static int run_fault(object b, mdk_vm_limits limits, const char *reason) {
   return 0;
 }
 
+static int native_layout(object b, int list) {
+  mdk_vm_fault fault;
+  mdk_vm_result result;
+  mdk_vm_program *program = mdk_vm_load(b.bytes, b.size, &fault);
+  if (!program) return 1;
+  int ok = mdk_vm_run(program, 0, (mdk_vm_limits){100, 100, 100}, &result, &fault);
+  mdk_vm_program_destroy(program);
+  if (!ok) return 1;
+  GC_gcollect();
+  long long *cell = (long long *)(uintptr_t)result.value;
+  ok = result.root && cell[1] == 85;
+  if (list) ok = ok && cell[0] == MDK_TAG_CONS && mdk_list_index(result.value, 1) == 85;
+  else ok = ok && cell[MDK_ARRAY_LENGTH_SLOT] == 1 && cell[MDK_ARRAY_ELEMENTS_SLOT] == 85;
+  mdk_vm_result_destroy(&result);
+  if (!ok) fprintf(stderr, "VM aggregate disagrees with native layout\n");
+  return !ok;
+}
+
 int vm_object_tests(void) {
   const unsigned char returning[] = {MDK_BC_CONST, 0, 0, 0, 0, MDK_BC_RETURN};
   object valid = make_object(returning, sizeof(returning), 0);
@@ -86,6 +110,28 @@ int vm_object_tests(void) {
     fprintf(stderr, "copied object did not return 42\n"); return 1;
   }
   valid = changed;
+  const unsigned char text[] = {'h', 0, 0xc3, 0xa9, 'x'};
+  changed.bytes[changed.constant] = 1;
+  patch(&changed, changed.constant + 1, sizeof(text));
+  memcpy(changed.bytes + changed.constant + 5, text, sizeof(text));
+  program = mdk_vm_load(changed.bytes, changed.size, &fault);
+  if (!program || !mdk_vm_run(program, 0, limits, &result, &fault)) {
+    fprintf(stderr, "UTF-8 text object did not execute\n");
+    mdk_vm_program_destroy(program); return 1;
+  }
+  mdk_vm_program_destroy(program);
+  GC_gcollect();
+  long long native_text = mdk_str_lit((const char *)text, sizeof(text));
+  long long *text_cell = (long long *)(uintptr_t)result.value;
+  if (!result.root || !mdk_vm_string(result.value) || text_cell[1] != 5 || text_cell[2] != 4 ||
+      mdk_string_eq(result.value, native_text) != 3) {
+    fprintf(stderr, "VM string disagrees with native UTF-8 layout\n");
+    mdk_vm_result_destroy(&result); return 1;
+  }
+  mdk_vm_result_destroy(&result);
+  changed.bytes[changed.constant + 7] = 0xc0;
+  if (rejected(changed, "invalid UTF-8 string constant")) return 1;
+  changed = valid;
   patch(&changed, 4, 1);
   if (rejected(changed, "incompatible object format")) return 1;
   changed = valid; patch(&changed, 8, MDK_BC_ISA_VERSION + 1);
@@ -142,6 +188,17 @@ int vm_object_tests(void) {
   if (run_fault(make_object(returning, sizeof(returning), 2), (mdk_vm_limits){1, 1, 100},
                 "VM stack limit or allocation failure")) return 1;
   const unsigned char uninitialized[] = {MDK_BC_LOAD_SLOT, 0, 0, 0, 0, MDK_BC_RETURN};
-  if (run_fault(make_object(uninitialized, sizeof(uninitialized), 1), limits, "VM result is not scalar")) return 1;
+  if (run_fault(make_object(uninitialized, sizeof(uninitialized), 1), limits, "VM result is not a value")) return 1;
+  const unsigned char bad_field[] = {MDK_BC_CONST, 0, 0, 0, 0, MDK_BC_FIELD_GET, 0, 0, 0, 0, MDK_BC_RETURN};
+  if (run_fault(make_object(bad_field, sizeof(bad_field), 0), limits, "invalid field projection")) return 1;
+  const unsigned char bad_index[] = {
+    MDK_BC_CONST, 0, 0, 0, 0, MDK_BC_CONST, 0, 0, 0, 0,
+    MDK_BC_ARRAY, 1, 0, 0, 0, MDK_BC_ARRAY_GET_UNSAFE, MDK_BC_RETURN
+  };
+  if (run_fault(make_object(bad_index, sizeof(bad_index), 0), limits, "array index out of bounds")) return 1;
+  const unsigned char list[] = {MDK_BC_CONST, 0, 0, 0, 0, MDK_BC_NIL, MDK_BC_CONS, MDK_BC_RETURN};
+  if (native_layout(make_object(list, sizeof(list), 0), 1)) return 1;
+  const unsigned char array[] = {MDK_BC_CONST, 0, 0, 0, 0, MDK_BC_ARRAY, 1, 0, 0, 0, MDK_BC_RETURN};
+  if (native_layout(make_object(array, sizeof(array), 0), 0)) return 1;
   return 0;
 }
