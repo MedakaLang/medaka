@@ -1,19 +1,20 @@
 import backend.llvm_text_coverage.{
   CallModifier(..), CoveragePolicy(..), CallCoverage, checkedCall,
+  checkedCallWithConvention, checkedClosureCall, checkedNativeIndirectCall,
   emptyCoverage, finishCheckedText
 }
 import backend.llvm_symbols.{
-  LlvmSymbol(..), LlvmParam(..), Prototype(..), ModuleScope(..),
-  SymbolDefect(..), SymbolDeclaration(..), SymbolLinkage(..), declarations,
-  defectOrigin, defectMessage, SymbolRegistry, emptyRegistry, defineSymbol,
-  declareSymbol, excuseSymbol, defectCode
+  CallConvention(..), LlvmSymbol(..), LlvmParam(..), Prototype(..),
+  ModuleScope(..), SymbolDefect(..), SymbolDeclaration(..), SymbolLinkage(..),
+  declarations, defectOrigin, defectMessage, SymbolRegistry, emptyRegistry,
+  defineSymbol, declareSymbol, excuseSymbol, defectCode
 }
 import support.diag_codes.{codeText}
 import support.symbol_origin.{SymbolOrigin(..)}
 import string.{replace, repeat, contains}
 import test.{
   Expectation, expectAll, expectEqual, expectEach, expectErrContains,
-  expectOkThen, expectLessThan, expectGreaterThan, expectFalse, fail
+  expectOkThen, expectLessThan, expectGreaterThan, expectFalse, fail, pass
 }
 
 at : SymbolOrigin
@@ -23,7 +24,7 @@ registry : Result SymbolDefect SymbolRegistry
 registry =
   defineSymbol
     (Generated "f")
-    (FuncProto "i64" [LlvmParam "i64" "%x"] "")
+    (FuncProto CCall "i64" [LlvmParam "i64" "%x"] "")
     at
     (emptyRegistry WholeModule)
 
@@ -242,7 +243,7 @@ test "LLVM quoted escaped identifiers, multiline operands and comment lookalikes
           emptyCoverage))
     (defineSymbol
       (Generated "\"f\\20space\"")
-      (FuncProto "i64" [LlvmParam "i64" "%x"] "")
+      (FuncProto CCall "i64" [LlvmParam "i64" "%x"] "")
       at
       (emptyRegistry WholeModule))
 
@@ -315,7 +316,7 @@ test "LLVM final registry cannot replace a receipt descriptor with another shape
               ("declare double @f()\n" ++ fragment))))
       (declareSymbol
         (Foreign "f")
-        (FuncProto "double" [] "")
+        (FuncProto CCall "double" [] "")
         at
         (emptyRegistry ModuleHalf)))
 
@@ -367,7 +368,7 @@ test "LLVM half modules accept actual declares, and exact gaps never exempt cove
           emptyCoverage))
     (declareSymbol
       (Foreign "f")
-      (FuncProto "i64" [LlvmParam "i64" ""] "")
+      (FuncProto CCall "i64" [LlvmParam "i64" ""] "")
       at
       (emptyRegistry ModuleHalf))
 
@@ -392,7 +393,7 @@ test "LLVM uncovered calls and undefined uses retain separate ordering and enclo
               ]
               (map defectMessage ds),
           ])
-        (defineSymbol (Generated "g") (FuncProto "i64" [] "") second reg))
+        (defineSymbol (Generated "g") (FuncProto CCall "i64" [] "") second reg))
     registry
 
 test "LLVM large receipt reuse remains stack safe with bounded allocation growth" =
@@ -434,7 +435,7 @@ test "LLVM declaration inventory and unchecked diagnostic retain typed facts" =
         [
           SymbolDeclaration
             (Generated "f")
-            (FuncProto "i64" [LlvmParam "i64" "%x"] "")
+            (FuncProto CCall "i64" [LlvmParam "i64" "%x"] "")
             SymbolDefined
             at,
         ]
@@ -472,7 +473,7 @@ test "LLVM quoted aliases cannot hide duplicate materialized definitions" =
                 (moduleText ""))))
         (defineSymbol
           (Generated "\"f\"")
-          (FuncProto "i64" [LlvmParam "i64" ""] "")
+          (FuncProto CCall "i64" [LlvmParam "i64" ""] "")
           at
           reg),
     ])
@@ -523,7 +524,7 @@ test "LLVM whole modules require generated definitions even when a declare exist
             "declare i64 @f(i64)")))
     (declareSymbol
       (Generated "f")
-      (FuncProto "i64" [LlvmParam "i64" ""] "")
+      (FuncProto CCall "i64" [LlvmParam "i64" ""] "")
       at
       (emptyRegistry WholeModule))
 
@@ -542,7 +543,7 @@ test "LLVM quoted aliases cannot bypass final descriptor checking" = withCall
               ("declare double @\"f\"()\n" ++ fragment))))
       (declareSymbol
         (Foreign "\"f\"")
-        (FuncProto "double" [] "")
+        (FuncProto CCall "double" [] "")
         at
         (emptyRegistry ModuleHalf)))
 
@@ -582,7 +583,7 @@ test "LLVM explicit function types returning named types cannot conceal a direct
             "%T = type { i64 }\ndefine %T @f(i64 %x) { %r = call %T (i64) @f(i64 %x) ret %T %r }")))
     (defineSymbol
       (Generated "f")
-      (FuncProto "%T" [LlvmParam "i64" "%x"] "")
+      (FuncProto CCall "%T" [LlvmParam "i64" "%x"] "")
       at
       (emptyRegistry WholeModule))
 
@@ -592,7 +593,7 @@ test "LLVM indirect calls with global operands remain indirect" =
   let reg = do
     first <- defineSymbol
       (Generated "f")
-      (FuncProto "i64" [LlvmParam "ptr" "%fn"] "")
+      (FuncProto CCall "i64" [LlvmParam "ptr" "%fn"] "")
       at
       (emptyRegistry WholeModule)
     defineSymbol (Generated "g") (DataProto "i64") at first
@@ -632,12 +633,12 @@ test "LLVM unrelated definitions and declaration permutations preserve receipts"
               (f ++ g, moduleText "  %r = call i64 @f(i64 %x)" ++ g),
               (g ++ f, g ++ moduleText "  %r = call i64 @f(i64 %x)"),
             ]))
-      (defineSymbol (Generated "g") (FuncProto "i64" [] "") at reg))
+      (defineSymbol (Generated "g") (FuncProto CCall "i64" [] "") at reg))
 
 test "LLVM invalid UTF-8 names stay distinct from valid escape-looking names" =
   let bytesName = "\"\\ff\""
   let textName = "\"\\22\\5cff\\22\""
-  let proto = FuncProto "i64" [] ""
+  let proto = FuncProto CCall "i64" [] ""
   let head name body = "define i64 @\{name}() { \{body} }\n"
   let reg =
     defineSymbol (Generated bytesName) proto at (emptyRegistry WholeModule)
@@ -680,7 +681,7 @@ test "LLVM invalid UTF-8 names stay distinct from valid escape-looking names" =
     reg
 
 test "LLVM numeric slots and quoted numeric names have separate identities" =
-  let proto = FuncProto "i64" [] ""
+  let proto = FuncProto CCall "i64" [] ""
   let reg = do
     first <- defineSymbol (Generated "0") proto at (emptyRegistry WholeModule)
     defineSymbol (Generated "\"0\"") proto at first
@@ -774,6 +775,153 @@ test "LLVM materialized parameters preserve borrowed-pointer attributes" =
       ])
     (declareSymbol
       (Foreign "borrow")
-      (FuncProto "i64" [LlvmParam "ptr" "nocapture readonly"] "")
+      (FuncProto CCall "i64" [LlvmParam "ptr" "nocapture readonly"] "")
       at
       (emptyRegistry WholeModule))
+
+test "LLVM tailcc receipts and headers preserve the registered convention" =
+  expectStep
+    (reg =>
+      expectStep
+        ((registered, coverage, fragment) =>
+          let module =
+            "define tailcc i64 @f(i64 %x) {\n  %r = \{fragment}\n  ret i64 %r\n}\n"
+          let expected =
+            "define tailcc i64 @f(i64 %x) {\n  %r = musttail call tailcc i64 @f(i64 %x)\n  ret i64 %r\n}\n"
+          expectAll [
+            expectEqual
+              (Ok expected)
+              (finishCheckedText ClosedOutput registered coverage module),
+            expectErrContains
+              "E-PHYS-SHAPE"
+              (codes
+                (finishCheckedText
+                  ClosedOutput
+                  registered
+                  coverage
+                  (replace "define tailcc" "define" module))),
+            expectErrContains
+              "E-PHYS-SHAPE"
+              (codes
+                (finishCheckedText
+                  ClosedOutput
+                  registered
+                  coverage
+                  (replace "define tailcc" "define fastcc" module))),
+            expectErrContains
+              "E-PHYS-UNCHECKED"
+              (codes
+                (finishCheckedText
+                  ClosedOutput
+                  registered
+                  coverage
+                  (replace "call tailcc" "call" module))),
+          ])
+        (checkedCallWithConvention
+          reg
+          MustTailCall
+          TailCC
+          (Generated "f")
+          "i64"
+          [("i64", "%x")]
+          at
+          emptyCoverage))
+    (defineSymbol
+      (Generated "f")
+      (FuncProto TailCC "i64" [LlvmParam "i64" "%x"] "")
+      at
+      (emptyRegistry WholeModule))
+
+test "LLVM closure tail calls retain checked modifiers and native convention" =
+  expectStep
+    (reg =>
+      expectStep
+        ((coverage, fragment) =>
+          let wrap body =
+            "define tailcc i64 @f(ptr %fn, i64 %x) {\n  %r = \{body}\n  ret i64 %r\n}\n"
+          let plain = wrap "musttail call tailcc i64 %fn(i64 %x)"
+          expectAll [
+            expectEqual
+              (Ok plain)
+              (finishCheckedText ClosedOutput reg coverage (wrap fragment)),
+            expectErrContains
+              "E-PHYS-UNCHECKED"
+              (codes (finishCheckedText ClosedOutput reg emptyCoverage plain)),
+            expectErrContains
+              "E-PHYS-UNCHECKED"
+              (codes
+                (finishCheckedText
+                  ClosedOutput
+                  reg
+                  coverage
+                  (wrap (replace "tailcc" "ccc" fragment)))),
+            expectErrContains
+              "E-PHYS-UNCHECKED"
+              (codes
+                (finishCheckedText
+                  ClosedOutput
+                  reg
+                  coverage
+                  (wrap (replace "musttail " "" fragment)))),
+          ])
+        (checkedClosureCall MustTailCall "%fn" ["%x"] at emptyCoverage))
+    (defineSymbol
+      (Generated "f")
+      (FuncProto TailCC "i64" [LlvmParam "ptr" "%fn", LlvmParam "i64" "%x"] "")
+      at
+      (emptyRegistry WholeModule))
+
+test "LLVM closure receipts reject injected calls and nonlocal pointers" =
+  expectEach
+    (map
+      (pointer => (
+        pointer,
+        expectErrContains
+          "E-PHYS-UNCHECKED"
+          (match checkedClosureCall MustTailCall pointer ["1"] at emptyCoverage
+            Ok _ => Ok "accepted"
+            Err defect => Err (codeText (defectCode defect))),
+      ))
+      ["@f", "%f(i64 1) call tailcc i64 %g", "%f ; comment", "%f\n%g"])
+
+test "LLVM typed native bridges preserve raw return and operand types" =
+  expectEach
+    (map
+      (ret => (
+        ret,
+        expectStep
+          (reg =>
+            expectStep
+              ((coverage, fragment) =>
+                let body =
+                  if ret == "void" then
+                    "  \{fragment}\n  ret void\n"
+                  else
+                    "  %r = \{fragment}\n  ret \{ret} %r\n"
+                let module =
+                  "define \{ret} @bridge(ptr %fn, double %x, i32 %y) noinline {\n\{body}}\n"
+                expectOkThen
+                  (_ => pass)
+                  (codes (finishCheckedText ClosedOutput reg coverage module)))
+              (checkedNativeIndirectCall
+                NoTailCall
+                "%fn"
+                ret
+                [("double", "%x"), ("i32", "%y")]
+                at
+                emptyCoverage))
+          (defineSymbol
+            (Generated "bridge")
+            (FuncProto
+              CCall
+              ret
+              [
+                LlvmParam "ptr" "%fn",
+                LlvmParam "double" "%x",
+                LlvmParam "i32" "%y",
+              ]
+              "noinline")
+            at
+            (emptyRegistry WholeModule)),
+      ))
+      ["i64", "double", "void"])

@@ -1,4 +1,4 @@
-; mdk-abi-version 2
+; mdk-abi-version 3
 ; Medaka native spike (Stage 2.4) — emitted textual LLVM IR.
 ; Value rep is PROVISIONAL (uniform 64-bit tagged word); see RUNTIME-DESIGN.md.
 declare noalias align 8 ptr @mdk_alloc(i64) allockind("alloc,zeroed") allocsize(0) "alloc-family"="mdk_gc"
@@ -228,33 +228,33 @@ declare void @mdk_set_abort_report(i64, i64)
 declare void @mdk_enable_run_stdout_flush(i64)
 
 ; mdk-module program
-define internal void @mdk.init.5f5f757365725f5f() {
+define internal tailcc void @mdk.init.5f5f757365725f5f() {
 entry:
   store i64 ptrtoint (ptr @mdk.gen.dictcell.70726f6772616d..0 to i64), ptr @mdk.global.6d356635663735373336353732356635665f5f73656c
-  %t0 = call i64 @mdk.user.6d356635663735373336353732356635665f5f7769746847726f75704279(i64 7, i64 ptrtoint (ptr @mdk.gen.dictcell.70726f6772616d..1 to i64))
+  %t0 = notail call tailcc i64 @mdk.user.6d356635663735373336353732356635665f5f7769746847726f75704279(i64 7, i64 ptrtoint (ptr @mdk.gen.dictcell.70726f6772616d..1 to i64))
   store i64 %t0, ptr @mdk.global.6d356635663735373336353732356635665f5f616767
   ret void
 }
 ; mdk-module program
 define i32 @mdk_program_main(i32 %argc, ptr %argv) {
 entry:
-  %t0 = load volatile i64, ptr @mdk_runtime_abi_2
-  call void @mdk_set_args(i32 %argc, ptr %argv)
-  call void @mdk.init.5f5f757365725f5f()
+  %t0 = load volatile i64, ptr @mdk_runtime_abi_3
+  notail call void @mdk_set_args(i32 %argc, ptr %argv)
+  call tailcc void @mdk.init.5f5f757365725f5f()
   %t1 = load i64, ptr @mdk.global.6d356635663735373336353732356635665f5f616767
   %t2 = inttoptr i64 %t1 to ptr
   %t3 = getelementptr i8, ptr %t2, i64 8
   %t4 = load i64, ptr %t3
   %t5 = sub i64 201, 1
   %t6 = ashr i64 %t4, 1
-  %t7 = call { i64, i1 } @llvm.smul.with.overflow.i64(i64 %t6, i64 %t5)
+  %t7 = notail call { i64, i1 } @llvm.smul.with.overflow.i64(i64 %t6, i64 %t5)
   %t8 = extractvalue { i64, i1 } %t7, 0
   %t9 = extractvalue { i64, i1 } %t7, 1
   br i1 %t9, label %intovf10, label %intok10
 intovf10:
   %t11 = ashr i64 %t4, 1
   %t12 = ashr i64 201, 1
-  call void @mdk_int_overflow(i64 2, i64 %t11, i64 %t12)
+  notail call void @mdk_int_overflow(i64 2, i64 %t11, i64 %t12)
   unreachable
 intok10:
   %t13 = or i64 %t8, 1
@@ -264,26 +264,26 @@ intok10:
   %t17 = load i64, ptr %t16
   %t18 = sub i64 21, 1
   %t19 = ashr i64 %t17, 1
-  %t20 = call { i64, i1 } @llvm.smul.with.overflow.i64(i64 %t19, i64 %t18)
+  %t20 = notail call { i64, i1 } @llvm.smul.with.overflow.i64(i64 %t19, i64 %t18)
   %t21 = extractvalue { i64, i1 } %t20, 0
   %t22 = extractvalue { i64, i1 } %t20, 1
   br i1 %t22, label %intovf23, label %intok23
 intovf23:
   %t24 = ashr i64 %t17, 1
   %t25 = ashr i64 21, 1
-  call void @mdk_int_overflow(i64 2, i64 %t24, i64 %t25)
+  notail call void @mdk_int_overflow(i64 2, i64 %t24, i64 %t25)
   unreachable
 intok23:
   %t26 = or i64 %t21, 1
   %t27 = sub i64 %t26, 1
-  %t28 = call { i64, i1 } @llvm.sadd.with.overflow.i64(i64 %t13, i64 %t27)
+  %t28 = notail call { i64, i1 } @llvm.sadd.with.overflow.i64(i64 %t13, i64 %t27)
   %t29 = extractvalue { i64, i1 } %t28, 0
   %t30 = extractvalue { i64, i1 } %t28, 1
   br i1 %t30, label %intovf31, label %intok31
 intovf31:
   %t32 = ashr i64 %t13, 1
   %t33 = ashr i64 %t26, 1
-  call void @mdk_int_overflow(i64 0, i64 %t32, i64 %t33)
+  notail call void @mdk_int_overflow(i64 0, i64 %t32, i64 %t33)
   unreachable
 intok31:
   %t34 = load i64, ptr @mdk.global.6d356635663735373336353732356635665f5f73656c
@@ -291,27 +291,27 @@ intok31:
   %t36 = getelementptr i8, ptr %t35, i64 16
   %t37 = load i64, ptr %t36
   %t38 = sub i64 %t37, 1
-  %t39 = call { i64, i1 } @llvm.sadd.with.overflow.i64(i64 %t29, i64 %t38)
+  %t39 = notail call { i64, i1 } @llvm.sadd.with.overflow.i64(i64 %t29, i64 %t38)
   %t40 = extractvalue { i64, i1 } %t39, 0
   %t41 = extractvalue { i64, i1 } %t39, 1
   br i1 %t41, label %intovf42, label %intok42
 intovf42:
   %t43 = ashr i64 %t29, 1
   %t44 = ashr i64 %t37, 1
-  call void @mdk_int_overflow(i64 0, i64 %t43, i64 %t44)
+  notail call void @mdk_int_overflow(i64 0, i64 %t43, i64 %t44)
   unreachable
 intok42:
   %t45 = ashr i64 %t40, 1
-  call void @mdk_print_int(i64 %t45)
+  notail call void @mdk_print_int(i64 %t45)
   ret i32 0
 }
 ; mdk-module module.5f5f757365725f5f
-define internal i64 @mdk.user.6d356635663735373336353732356635665f5f7769746847726f75704279(i64 %arg0, i64 %arg1) {
+define internal tailcc i64 @mdk.user.6d356635663735373336353732356635665f5f7769746847726f75704279(i64 %arg0, i64 %arg1) {
 entry:
   %t0 = inttoptr i64 %arg1 to ptr
   %t1 = getelementptr i8, ptr %t0, i64 16
   %t2 = load i64, ptr %t1
-  %t3 = call ptr @mdk_alloc(i64 24)
+  %t3 = notail call ptr @mdk_alloc(i64 24)
   store i64 4294967296, ptr %t3
   %t4 = getelementptr i8, ptr %t3, i64 8
   store i64 %arg0, ptr %t4
@@ -324,9 +324,9 @@ entry:
 ; mdk-module program
 @mdk_disc_none = private unnamed_addr constant i64 -1
 ; mdk-module program
-@mdk_runtime_abi_2 = external constant i64
+@mdk_runtime_abi_3 = external constant i64
 ; mdk-module program
-@mdk_program_abi_2 = constant i64 2
+@mdk_program_abi_3 = constant i64 3
 ; mdk-module module.5f5f757365725f5f
 @mdk.global.6d356635663735373336353732356635665f5f73656c = global i64 0
 ; mdk-module module.5f5f757365725f5f

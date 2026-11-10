@@ -1,4 +1,4 @@
-; mdk-abi-version 2
+; mdk-abi-version 3
 ; Medaka native spike (Stage 2.4) — emitted textual LLVM IR.
 ; Value rep is PROVISIONAL (uniform 64-bit tagged word); see RUNTIME-DESIGN.md.
 declare noalias align 8 ptr @mdk_alloc(i64) allockind("alloc,zeroed") allocsize(0) "alloc-family"="mdk_gc"
@@ -228,20 +228,20 @@ declare void @mdk_set_abort_report(i64, i64)
 declare void @mdk_enable_run_stdout_flush(i64)
 
 ; mdk-module program
-define internal void @mdk.init.5f5f757365725f5f() {
+define internal tailcc void @mdk.init.5f5f757365725f5f() {
 entry:
-  %t0 = call i64 @mdk.impl.496e74.7a65726f()
+  %t0 = call tailcc i64 @mdk.impl.496e74.7a65726f()
   store i64 %t0, ptr @mdk.global.6d356635663735373336353732356635665f5f696e745a65726f
-  %t1 = call i64 @mdk.impl.7a5a5f35665f5f35665f757365725f35665f5f35665f5f32655f466c6167.7a65726f()
+  %t1 = call tailcc i64 @mdk.impl.7a5a5f35665f5f35665f757365725f35665f5f35665f5f32655f466c6167.7a65726f()
   store i64 %t1, ptr @mdk.global.6d356635663735373336353732356635665f5f666c61675a65726f
   ret void
 }
 ; mdk-module program
 define i32 @mdk_program_main(i32 %argc, ptr %argv) {
 entry:
-  %t0 = load volatile i64, ptr @mdk_runtime_abi_2
-  call void @mdk_set_args(i32 %argc, ptr %argv)
-  call void @mdk.init.5f5f757365725f5f()
+  %t0 = load volatile i64, ptr @mdk_runtime_abi_3
+  notail call void @mdk_set_args(i32 %argc, ptr %argv)
+  call tailcc void @mdk.init.5f5f757365725f5f()
   %t1 = load i64, ptr @mdk.global.6d356635663735373336353732356635665f5f666c61675a65726f
   %t2 = alloca i64
   %t4 = icmp eq i64 %t1, 8589934593
@@ -257,22 +257,22 @@ conyes8:
   store i64 199, ptr %t2
   br label %decend3
 connext8:
-  call void @mdk_nonexhaustive_match()
+  notail call void @mdk_nonexhaustive_match()
   unreachable
 decend3:
   %t9 = load i64, ptr %t2
   %t10 = ashr i64 %t9, 1
-  call void @mdk_print_int(i64 %t10)
+  notail call void @mdk_print_int(i64 %t10)
   ret i32 0
 }
 ; mdk-module impl.5f5f757365725f5f3a3a5a65726f7c496e747c.7a65726f
-define internal i64 @mdk.impl.496e74.7a65726f() {
+define internal tailcc i64 @mdk.impl.496e74.7a65726f() {
 entry:
   ret i64 1
 }
 
 ; mdk-module impl.5f5f757365725f5f3a3a5a65726f7c5f5f757365725f5f2e466c61677c.7a65726f
-define internal i64 @mdk.impl.7a5a5f35665f5f35665f757365725f35665f5f35665f5f32655f466c6167.7a65726f() {
+define internal tailcc i64 @mdk.impl.7a5a5f35665f5f35665f757365725f35665f5f35665f5f32655f466c6167.7a65726f() {
 entry:
   ret i64 8589934593
 }
@@ -280,9 +280,9 @@ entry:
 ; mdk-module program
 @mdk_disc_none = private unnamed_addr constant i64 -1
 ; mdk-module program
-@mdk_runtime_abi_2 = external constant i64
+@mdk_runtime_abi_3 = external constant i64
 ; mdk-module program
-@mdk_program_abi_2 = constant i64 2
+@mdk_program_abi_3 = constant i64 3
 ; mdk-module module.5f5f757365725f5f
 @mdk.global.6d356635663735373336353732356635665f5f696e745a65726f = global i64 0
 ; mdk-module module.5f5f757365725f5f

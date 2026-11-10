@@ -33,6 +33,9 @@ checked=0
 pass() { checked=$((checked + 1)); printf 'ok %s - %s\n' "$checked" "$1"; }
 fail() { printf 'not ok %s - %s\n' "$((checked + 1))" "$1" >&2; exit 1; }
 
+python3 "$ROOT/pds/tools/ct_ir_canonical_test.py" || fail 'IR canonicalizer rejects altered native bridges'
+pass 'IR canonicalizer rejects altered native bridges'
+
 # The checksums are a deliberately closed source manifest covering the
 # arithmetic secret path: ingress -> scalar -> point -> public wrapper. It
 # does not cover stdlib/bytes.mdk or the runtime's byte-block copy, which also

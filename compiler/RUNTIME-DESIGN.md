@@ -603,9 +603,11 @@ recorded inline here):
 
 ### 8.5 Calling convention
 
-Native closure calls pass the closure word before value arguments. An exact
+ABI v3 native definitions and calls use LLVM `tailcc`; runtime and foreign
+entries retain the C convention. Native closure calls pass the closure word
+before value arguments. An exact
 call may call the code pointer directly; otherwise `__mdk_apply` creates or
-flattens a PAP and handles over-application. ABI v2 closures carry a second
+flattens a PAP and handles over-application. Closures carry a second
 entry pointer with C signature `word entry(word closure, const word *arguments)`.
 The emitter generates one adapter per arity; it loads the vector elements and
 calls the native entry with individual word arguments, including leading
@@ -614,7 +616,23 @@ vectors are read-only and never retained by either runtime application or a
 vector entry; PAPs copy their elements. The LLVM runtime declaration carries
 `nocapture readonly` so callers can rely on this contract without LTO. The buffer
 constant sizes the PAP stack buffer; larger accumulated vectors use heap storage.
-No universal tail-call guarantee is implied by this ABI. Versioned runtime and
+Exact boxed native calls in tail position use `musttail`, including differing
+arities, closure calls, dictionary slots, and saturated forwarding wrappers.
+Calls with work remaining are marked `notail`: LLVM 21 can otherwise introduce
+an accumulator after another `musttail` exit when eliminating recursion. This
+classification follows Core call-site facts and the physical worker/overapplication
+steps; it does not disable optimization across the whole function. Runtime apply
+slow paths and representation-changing calls still prevent a universal tail-call
+guarantee (#4789).
+
+Non-tail native calls with more than eight operands use an internal, typed C-ABI
+bridge marked `noinline`. LLVM's AArch64 backend can reload caller spills before
+correcting the callee-pop stack adjustment of a wide `tailcc` call. The bridge has
+no live work after its native call except returning the result, and the surrounding
+caller uses ordinary C stack cleanup. The shared runtime vector adapters are also
+non-inlined direct-return bridges. Exact `musttail` transfers do not need this path.
+
+Versioned runtime and
 program symbols make the compatibility check bidirectional: new code rejects an
 old runtime, and the runtime rejects code emitted with an older closure layout.
 A separate versioned symbol protects split prelude objects.

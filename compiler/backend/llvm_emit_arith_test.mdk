@@ -322,7 +322,7 @@ test "local same-spelled intToFloat without a runtime fact keeps its closure cal
         noDeclLoc)
   let llvm = numericLlvm [] [] body
   expectAll [
-    expectTextContainsAll ["call i64 %", "fadd double"] llvm,
+    expectTextContainsAll ["call tailcc i64 %", "fadd double"] llvm,
     expectFalse (contains "sitofp i64" llvm),
   ]
 
@@ -445,22 +445,22 @@ test "default name cache keeps distinct descriptor components and an unrelated i
     expectEqual
       1
       (countOccurrences
-        "define internal i64 @mdk.default.49.6d.6669727374("
+        "define internal tailcc i64 @mdk.default.49.6d.6669727374("
         ll),
     expectEqual
       1
       (countOccurrences
-        "define internal i64 @mdk.default.49.6d.7365636f6e64("
+        "define internal tailcc i64 @mdk.default.49.6d.7365636f6e64("
         ll),
     expectEqual
       1
       (countOccurrences
-        "define internal i64 @mdk.default.4f74686572.6d.6669727374("
+        "define internal tailcc i64 @mdk.default.4f74686572.6d.6669727374("
         ll),
     expectEqual
       1
       (countOccurrences
-        "define internal i64 @mdk.impl.74616734.6e65696768626f72("
+        "define internal tailcc i64 @mdk.impl.74616734.6e65696768626f72("
         ll),
   ]
 

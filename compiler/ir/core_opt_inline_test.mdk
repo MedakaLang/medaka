@@ -7,7 +7,8 @@ import types.runtime_types.{
   addBinderRow,
   emptyBinderTypes,
 }
-import ir.core_ir.{CExpr(..), CProgram, mkApp}
+import ir.constructor_facts.{planConstructors}
+import ir.core_ir.{CExpr(..), CProgram(..), mkApp, noDeclFacts}
 import ir.core_ir_lower.{noInlineFnNames}
 import ir.core_ir_sexp.{cexprSexp, defaultSexpMode}
 import ir.core_opt_inline.{
@@ -19,7 +20,7 @@ import ir.core_opt_inline.{
   settledByLiterals,
   skipOtherwise,
 }
-import ir.core_opt_simplify.{simplifyProgram}
+import ir.core_opt_simplify.{SimplifyFacts(..), simplifyProgram}
 import ir.core_opt_unfold.{
   inlineTrivialCalls,
   propagateLiteralGlobals,
@@ -326,17 +327,21 @@ intRow x n = BinderRow {
 amountThree : List CExpr
 amountThree = [CVar "y" AGlobal, CLit (LInt 3)]
 
+intFacts : SimplifyFacts
+intFacts =
+  SimplifyFacts intRows (planConstructors (CProgram [] [] [] [] [] noDeclFacts))
+
 test "an otherwise arm is decided, so a literal settles the guard" = expectAll [
   expectEqual
     "(CIf (CBinPrim \"<\" (CVar \"k\" AGlobal) (CLit (LInt 0)) \"Int\") (CApp (CVar \"panic\" AGlobal) ((CLit (LString \"negative shift\"))) CallDynamic false) (CApp (CVar \"kern\" AGlobal) ((CVar \"x\" AGlobal) (CVar \"k\" AGlobal)) CallDynamic false))"
     (cexprSexp defaultSexpMode (skipOtherwise shiftBody)),
   expectTrue
     (settledByLiterals
-      intRows
+      intFacts
       (shiftWith (skipOtherwise shiftBody))
       amountThree),
   expectFalse
-    (settledByLiterals intRows (shiftWith (skipOtherwise shiftBody)) [
+    (settledByLiterals intFacts (shiftWith (skipOtherwise shiftBody)) [
       CVar "y" AGlobal,
       CVar "j" AGlobal,
     ]),
@@ -345,9 +350,9 @@ test "an otherwise arm is decided, so a literal settles the guard" = expectAll [
 -- Without the otherwise arm decided, the settled body still reaches the
 -- sentinel, which at a call site would resume the caller's next clause.
 test "a body that can still fall through is not inlined" = expectAll [
-  expectTrue (fallsThrough intRows (shiftWith shiftBody) amountThree),
+  expectTrue (fallsThrough intFacts (shiftWith shiftBody) amountThree),
   expectFalse
-    (fallsThrough intRows (shiftWith (skipOtherwise shiftBody)) amountThree),
+    (fallsThrough intFacts (shiftWith (skipOtherwise shiftBody)) amountThree),
 ]
 
 -- `h 3` fails `h`'s only guard; inlined, the sentinel would resume `g`'s second
@@ -385,4 +390,136 @@ bp k = if k > 0 then 1 else u32ToInt (u32Truncate k)
 g4 : Int -> Int
 g4 u32ToInt = bp 0
 main = 0
+""")
+
+test "P4: a call scrutinized by a decision that picks the arm is inlined and reduced" =
+  expectCase
+    "(CDecision (CApp (CVar \"safeDiv\" AGlobal) ((CVar \"a\" AGlobal) (CVar \"b\" AGlobal)) CallExact false) ((arm (PCon \"Som\" (PVar \"q\")) () (CVar \"q\" AGlobal)) (arm (PCon \"Non\") () (CLit (LInt 0)))) (CTSwitch ((CTBranch (HCon \"Som\" 1) (CTLeaf 0)) (CTBranch (HCon \"Non\" 0) (CTLeaf 1))) CTFail))"
+    "(CIf (CBinPrim \"==\" (CVar \"b\" AGlobal) (CLit (LInt 0)) \"Int\") (CBlock (CSExpr (CLit (LInt 0)))) (CBlock (CSLet false (PVar \"q\") (CBinPrim \"/\" (CVar \"a\" AGlobal) (CVar \"b\" AGlobal) \"Int\")) (CSExpr (CVar \"q\" AGlobal))))"
+    "3"
+    (passCase
+      inlineThenSimplify
+      "useDiv"
+      """
+data Opt = Non | Som Int
+safeDiv : Int -> Int -> Opt
+safeDiv a b = if b == 0 then Non else Som (a / b)
+useDiv : Int -> Int -> Int
+useDiv a b = match safeDiv a b
+  Som q => q
+  Non => 0
+main = useDiv 7 2
+""")
+
+test "P4: a callee with a non-constructor leaf keeps its call" =
+  expectKept
+    "(CDecision (CApp (CVar \"leafy\" AGlobal) ((CVar \"a\" AGlobal) (CVar \"b\" AGlobal)) CallExact false) ((arm (PCon \"Som\" (PVar \"q\")) () (CVar \"q\" AGlobal)) (arm (PCon \"Non\") () (CLit (LInt 0)))) (CTSwitch ((CTBranch (HCon \"Som\" 1) (CTLeaf 0)) (CTBranch (HCon \"Non\" 0) (CTLeaf 1))) CTFail))"
+    "0"
+    (passCase
+      inlineSmallCalls
+      "useDiv"
+      """
+data Opt = Non | Som Int
+other : Int -> Opt
+other a = if a == 0 then Non else other (a - 1)
+leafy : Int -> Int -> Opt
+leafy a b = if b == 0 then Non else other a
+useDiv : Int -> Int -> Int
+useDiv a b = match leafy a b
+  Som q => q
+  Non => 0
+main = useDiv 7 2
+""")
+
+test "P4: a call that is not the scrutinee keeps its call" =
+  expectKept
+    "(CBlock (CSLet false (PVar \"o\") (CApp (CVar \"safeDiv\" AGlobal) ((CVar \"a\" AGlobal) (CVar \"b\" AGlobal)) CallExact false)) (CSExpr (CDecision (CVar \"o\" AGlobal) ((arm (PCon \"Som\" (PVar \"q\")) () (CVar \"q\" AGlobal)) (arm (PCon \"Non\") () (CLit (LInt 0)))) (CTSwitch ((CTBranch (HCon \"Som\" 1) (CTLeaf 0)) (CTBranch (HCon \"Non\" 0) (CTLeaf 1))) CTFail))))"
+    "3"
+    (passCase
+      inlineSmallCalls
+      "useDiv"
+      """
+data Opt = Non | Som Int
+safeDiv : Int -> Int -> Opt
+safeDiv a b = if b == 0 then Non else Som (a / b)
+useDiv : Int -> Int -> Int
+useDiv a b =
+  let o = safeDiv a b
+  match o
+    Som q => q
+    Non => 0
+main = useDiv 7 2
+""")
+
+test "P4: a @noinline callee keeps its call" =
+  expectKept
+    "(CDecision (CApp (CVar \"safeDiv\" AGlobal) ((CVar \"a\" AGlobal) (CVar \"b\" AGlobal)) CallExact false) ((arm (PCon \"Som\" (PVar \"q\")) () (CVar \"q\" AGlobal)) (arm (PCon \"Non\") () (CLit (LInt 0)))) (CTSwitch ((CTBranch (HCon \"Som\" 1) (CTLeaf 0)) (CTBranch (HCon \"Non\" 0) (CTLeaf 1))) CTFail))"
+    "3"
+    (passCase
+      inlineSmallCalls
+      "useDiv"
+      """
+data Opt = Non | Som Int
+@noinline
+safeDiv : Int -> Int -> Opt
+safeDiv a b = if b == 0 then Non else Som (a / b)
+useDiv : Int -> Int -> Int
+useDiv a b = match safeDiv a b
+  Som q => q
+  Non => 0
+main = useDiv 7 2
+""")
+
+test "P4: a callee over the node budget keeps its call" =
+  expectKept
+    "(CDecision (CApp (CVar \"big\" AGlobal) ((CVar \"a\" AGlobal) (CVar \"b\" AGlobal)) CallExact false) ((arm (PCon \"Som\" (PVar \"q\")) () (CVar \"q\" AGlobal)) (arm (PCon \"Non\") () (CLit (LInt 0)))) (CTSwitch ((CTBranch (HCon \"Som\" 1) (CTLeaf 0)) (CTBranch (HCon \"Non\" 0) (CTLeaf 1))) CTFail))"
+    "472"
+    (passCase
+      inlineSmallCalls
+      "useDiv"
+      """
+data Opt = Non | Som Int
+big : Int -> Int -> Opt
+big a b = if b == 0 then Non else Som (a + 1 + 2 + 3 + 4 + 5 + 6 + 7 + 8 + 9 + 10 + 11 + 12 + 13 + 14 + 15 + 16 + 17 + 18 + 19 + 20 + 21 + 22 + 23 + 24 + 25 + 26 + 27 + 28 + 29 + 30)
+useDiv : Int -> Int -> Int
+useDiv a b = match big a b
+  Som q => q
+  Non => 0
+main = useDiv 7 2
+""")
+
+test "P4: a callee whose two leaves select one arm keeps its call" =
+  expectKept
+    "(CDecision (CApp (CVar \"both\" AGlobal) ((CVar \"a\" AGlobal) (CVar \"b\" AGlobal)) CallExact false) ((arm (PCon \"Som\" (PVar \"q\")) () (CVar \"q\" AGlobal)) (arm (PCon \"Non\") () (CLit (LInt 0)))) (CTSwitch ((CTBranch (HCon \"Som\" 1) (CTLeaf 0)) (CTBranch (HCon \"Non\" 0) (CTLeaf 1))) CTFail))"
+    "2"
+    (passCase
+      inlineSmallCalls
+      "useDiv"
+      """
+data Opt = Non | Som Int
+both : Int -> Int -> Opt
+both a b = if b == 0 then Som a else Som b
+useDiv : Int -> Int -> Int
+useDiv a b = match both a b
+  Som q => q
+  Non => 0
+main = useDiv 7 2
+""")
+
+test "P4: an outer arm with a guard keeps the call" =
+  expectKept
+    "(CDecision (CApp (CVar \"safeDiv\" AGlobal) ((CVar \"a\" AGlobal) (CVar \"b\" AGlobal)) CallExact false) ((arm (PCon \"Som\" (PVar \"q\")) ((CGBool (CBinPrim \">\" (CVar \"q\" AGlobal) (CLit (LInt 100)) \"Int\"))) (CVar \"q\" AGlobal)) (arm PWild () (CLit (LInt 0)))) (CTSwitch ((CTBranch (HCon \"Som\" 1) (CTGuard 0 (CTLeaf 1)))) (CTLeaf 1)))"
+    "0"
+    (passCase
+      inlineSmallCalls
+      "useDiv"
+      """
+data Opt = Non | Som Int
+safeDiv : Int -> Int -> Opt
+safeDiv a b = if b == 0 then Non else Som (a / b)
+useDiv : Int -> Int -> Int
+useDiv a b = match safeDiv a b
+  Som q if q > 100 => q
+  _ => 0
+main = useDiv 7 2
 """)

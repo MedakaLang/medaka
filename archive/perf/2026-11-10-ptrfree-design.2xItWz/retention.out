@@ -1,0 +1,47 @@
+# clang -O2 retention.c /usr/lib/x86_64-linux-gnu/libgc.a -lpthread (libgc 8.2.8); ./retention <mode> <batches>
+$ ./retention ptrfree 4
+mode ptrfree batches 4 kind 0 interior 0
+main list: 1024 cells recorded, walk after collections: BROKEN
+churned cells that were still on a live list: 664440
+worker list: 1024 cells recorded, walk after collections: BROKEN
+exit 0
+$ ./retention kind 4
+mode kind batches 4 kind 4 interior 0
+main list: 1024 cells recorded, walk after collections: intact
+churned cells that were still on a live list: 0
+worker list: 1024 cells recorded, walk after collections: intact
+exit 0
+$ ./retention kind 64
+mode kind batches 64 kind 4 interior 0
+main list: 15616 cells recorded, walk after collections: intact
+churned cells that were still on a live list: 0
+worker list: 15616 cells recorded, walk after collections: intact
+exit 0
+$ ./retention push 4
+mode push batches 4 kind 0 interior 0
+main list: 1024 cells recorded, walk after collections: intact
+churned cells that were still on a live list: 0
+worker list: 1024 cells recorded, walk after collections: intact
+exit 0
+$ ./retention push 64
+Unexpected mark stack overflow
+Aborted
+exit 134
+$ ./retention setmark 64
+mode setmark batches 64 kind 0 interior 0
+main list: 15616 cells recorded, walk after collections: intact
+churned cells that were still on a live list: 0
+worker list: 15616 cells recorded, walk after collections: intact
+exit 0
+$ ./retention eager 64
+mode eager batches 64 kind 0 interior 0
+main list: 15616 cells recorded, walk after collections: intact
+churned cells that were still on a live list: 0
+worker list: 15616 cells recorded, walk after collections: intact
+exit 0
+$ ./retention eager 1024
+mode eager batches 1024 kind 0 interior 0
+main list: 261632 cells recorded, walk after collections: intact
+churned cells that were still on a live list: 0
+worker list: 258816 cells recorded, walk after collections: intact
+exit 0

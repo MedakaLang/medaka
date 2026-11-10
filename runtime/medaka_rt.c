@@ -94,6 +94,7 @@ extern void mdk_process_submission_init(void) __attribute__((weak));
  * GC_ASSERT is already defined.  mdk_alloc's fast path must not pay it. */
 #define GC_ASSERT(expr) ((void)0)
 #include <gc/gc_inline.h>
+#include <gc/gc_mark.h>
 
 /* Initial heap to pre-expand, in bytes, for the COMPILER/CLI only: the stage-B
  * provenance object (test/build_native_medaka.sh) defines this for ./medaka. Every
@@ -113,11 +114,73 @@ static void *mdk_gc_oom(size_t bytes);
 static void mdk_gc_warn(char *msg, GC_word arg);
 static GC_warn_proc mdk_gc_prev_warn = 0;
 
+/* Forced-collection knob for gates and measurement: MDK_GC_STRESS=N (N >= 1)
+ * makes every Nth trip through an out-of-line allocator path run a full
+ * collection first.  Read once in mdk_gc_init; 0 means off.  The counter is
+ * process-wide and atomic so that allocating threads (the main worker and
+ * process workers) share one cadence without a data race.  A trip is
+ * mdk_alloc_refill, mdk_alloc_atomic_refill, or the GC_malloc fallback of a libgc
+ * other than 8.2; neither free-list hit path ever counts, so the knob adds
+ * nothing there.  A refill fires only when one size class of one thread's list
+ * ran dry, so every other class's list, and every other thread's, still holds
+ * cells at that moment: the collection runs with per-thread free lists
+ * populated, which is the state that inline free lists must keep reachable.
+ * With an inline path off (mdk_inline_alloc_ok, mdk_atomic_inline_ok == 0) every
+ * allocation on that path is a trip. */
+static long mdk_gc_stress_every = 0;
+static long mdk_gc_stress_count = 0;
+
+static inline void mdk_gc_stress_tick(void) {
+  if (__builtin_expect(mdk_gc_stress_every > 0, 0) &&
+      __atomic_add_fetch(&mdk_gc_stress_count, 1, __ATOMIC_RELAXED) %
+              mdk_gc_stress_every == 0)
+    GC_gcollect();
+}
+
+/* Nonzero when mdk_alloc may use inline free lists: only with interior
+ * pointers off, because the cell sizes below carry no padding byte. */
+static int mdk_inline_alloc_ok = 0;
+
+/* Nonzero when mdk_alloc_atomic may use inline pointer-free free lists: the
+ * conditions of mdk_inline_alloc_ok, plus incremental collection off. */
+static int mdk_atomic_inline_ok = 0;
+
+#if GC_VERSION_MAJOR == 8 && GC_VERSION_MINOR == 2
+static GC_push_other_roots_proc mdk_prev_push_other_roots;
+static void GC_CALLBACK mdk_push_atomic_lists(void);
+#endif
+
 __attribute__((constructor)) static void mdk_gc_init(void) {
+  /* Stop libgc padding every small cell by one byte for one-past-the-end
+   * pointers.  The setter must run before GC_INIT: a later call leaves the
+   * collector tracing cells as if the byte were still there.  The environment
+   * variable GC_ALL_INTERIOR_POINTERS=1 re-enables interior pointers inside
+   * GC_INIT, so the value is read back and the inline allocator stays off
+   * when it is 1.  Safe because nothing stores an interior pointer anywhere the
+   * collector scans (heap, static data, uncollectable blocks) except on a
+   * stack or in a register (those stay recognised), and because no runtime C
+   * may read a cell through a pointer that walked to its end across an
+   * allocation: with no padding byte such a pointer keeps the NEXT cell
+   * alive instead of its own. */
+  if (!GC_is_init_called()) GC_set_all_interior_pointers(0);
   GC_INIT();
+  mdk_inline_alloc_ok = GC_get_all_interior_pointers() == 0;
+  /* Incremental mode (GC_ENABLE_INCREMENTAL=1 sets it inside GC_INIT) lets a
+   * mutator run between marking a cell and the callback's scan of its link
+   * word; the callback's roots are only complete with the world stopped. */
+  mdk_atomic_inline_ok = mdk_inline_alloc_ok && !GC_is_incremental_mode();
+#if GC_VERSION_MAJOR == 8 && GC_VERSION_MINOR == 2
+  mdk_prev_push_other_roots = GC_get_push_other_roots();
+  GC_set_push_other_roots(mdk_push_atomic_lists);
+#endif
   mdk_gc_prev_warn = GC_get_warn_proc();
   GC_set_warn_proc(mdk_gc_warn);
   GC_set_oom_fn(mdk_gc_oom);
+  const char *stress = getenv("MDK_GC_STRESS");
+  if (stress != NULL) {
+    long every = strtol(stress, NULL, 10);
+    mdk_gc_stress_every = every > 0 ? every : 0;
+  }
   if (mdk_gc_initial_heap_bytes > 0 && !getenv("GC_INITIAL_HEAP_SIZE"))
     GC_expand_hp((size_t)mdk_gc_initial_heap_bytes);
   /* Perf tuning (compiler/PERF-RESULTS.md): Medaka workloads are
@@ -143,12 +206,15 @@ __attribute__((constructor)) static void mdk_gc_init(void) {
  * saves its registers, looks up libgc's thread-local lists and goes through
  * GC_malloc_kind (#503).  The contract holds the same way GC_malloc's own
  * thread-local path keeps it, which uses the same macro:
- *   - size: a request takes the granule count GC_malloc would give it, `n` plus
- *     the one byte Boehm appends when interior pointers are recognised, rounded
- *     up to 16-byte granules.  gc_inline.h leaves that byte to the caller, and the
- *     collector does not trace an object's last word on the assumption it is
- *     there.  Any `n` that is not below MDK_ALLOC_INLINE_LIMIT as an unsigned
- *     size, a negative one included, goes to GC_malloc unchanged.
+ *   - size: with interior pointers off (mdk_gc_init) a request takes `n`
+ *     rounded up to 16-byte granules, at least one; GC_malloc gives it the
+ *     same.  Were interior pointers on, libgc would append a byte and not
+ *     trace a cell's last word, so mdk_gc_init leaves the inline path off
+ *     (mdk_inline_alloc_ok) whenever GC_get_all_interior_pointers() reads 1,
+ *     as GC_ALL_INTERIOR_POINTERS=1 makes it.  Any `n` that is not below
+ *     MDK_ALLOC_INLINE_LIMIT as an unsigned size, a negative one included,
+ *     goes to GC_malloc unchanged.  Size 0 reads the never-filled list 0 and
+ *     misses into mdk_alloc_refill, which uses one granule.
  *   - zeroed: a NORMAL-kind free list holds cleared objects whose first word
  *     links to the next; the hit path clears that word.
  *   - retention: the list heads live in an uncollectable block, which the
@@ -158,15 +224,26 @@ __attribute__((constructor)) static void mdk_gc_init(void) {
  *     on every platform; the thread-local variable only finds the block.  The
  *     block is never freed, so each thread that allocates keeps one, and the
  *     cells on its lists, for the life of the process.
- * Only the NORMAL kind takes this path.  A pointer-free object's link word is
- * never traced, so a PTRFREE list kept this way would lose all but its head.
+ * Only the NORMAL kind takes this path: a PTRFREE kind never traces a cell's
+ * link word, so mdk_alloc_atomic keeps its lists reachable another way (below).
  * The hit path copies libgc 8.2's free-list encoding, so other versions use
  * GC_malloc. */
 #if GC_VERSION_MAJOR == 8 && GC_VERSION_MINOR == 2
 
-/* The smallest request that does not fit an inline free list: n + 1 rounded up
- * to granules must stay below GC_TINY_FREELISTS. */
-#define MDK_ALLOC_INLINE_LIMIT ((GC_TINY_FREELISTS - 1) * GC_GRANULE_BYTES)
+/* The smallest request that does not fit an inline free list: n rounded up to
+ * granules must stay below GC_TINY_FREELISTS. */
+#define MDK_ALLOC_INLINE_LIMIT ((GC_TINY_FREELISTS - 1) * GC_GRANULE_BYTES + 1)
+
+/* A request of `size` bytes in 16-byte granules, rounded up. */
+static inline size_t mdk_granules(size_t size) {
+  return (size + GC_GRANULE_BYTES - 1) / GC_GRANULE_BYTES;
+}
+
+/* The granule count a refill allocates: size 0 takes one granule. */
+static inline size_t mdk_refill_granules(size_t size) {
+  size_t granules = mdk_granules(size);
+  return granules == 0 ? 1 : granules;
+}
 
 static __thread void **mdk_alloc_freelists;
 
@@ -180,8 +257,10 @@ static void **mdk_alloc_freelists_init(void) {
  * GC_malloc.  Kept out of line so mdk_alloc's hit path saves no registers. */
 static __attribute__((noinline)) void *mdk_alloc_refill(long long n) {
   size_t size = (size_t)n;
+  mdk_gc_stress_tick();
   if (size >= MDK_ALLOC_INLINE_LIMIT) return GC_malloc(size);
-  size_t granules = (size + GC_GRANULE_BYTES) / GC_GRANULE_BYTES;
+  if (!mdk_inline_alloc_ok) return GC_malloc(size);
+  size_t granules = mdk_refill_granules(size);
   void **fl = mdk_alloc_freelists;
   void *r;
   if (fl == NULL) {
@@ -209,7 +288,7 @@ __attribute__((noinline)) void *mdk_alloc(long long n) {
   size_t size = (size_t)n;
   void **fl = mdk_alloc_freelists;
   if (__builtin_expect(fl != NULL && size < MDK_ALLOC_INLINE_LIMIT, 1)) {
-    void **slot = fl + (size + GC_GRANULE_BYTES) / GC_GRANULE_BYTES;
+    void **slot = fl + mdk_granules(size);
     void *r = *slot;
     if (__builtin_expect((GC_word)r > GC_TINY_FREELISTS + 1, 1)) {
       void *next = *(void **)r;
@@ -224,20 +303,108 @@ __attribute__((noinline)) void *mdk_alloc(long long n) {
 }
 
 #else
-void *mdk_alloc(long long n) { return GC_malloc((size_t)n); }
+void *mdk_alloc(long long n) {
+  mdk_gc_stress_tick();
+  return GC_malloc((size_t)n);
+}
 #endif
 
-/* Allocate `n` bytes of POINTER-FREE memory (raw bytes / string cells).  Routes to
- * Boehm's GC_malloc_atomic: the block is never scanned for pointers during mark, so
- * the GC does not waste mark time walking string contents (the emitter produces an
- * enormous volume of transient string garbage).  Callers MUST fully initialise the
- * block before any read — GC_malloc_atomic does not zero — and the block MUST contain
- * no pointers the collector needs to follow.  String cells qualify: their header is
- * three integer words (tag, byte_len, cp_count) followed by raw UTF-8 bytes, all
- * written by mdk_str_lit; no field is a heap pointer.  The emitted IR declares this
- * with allockind("alloc,uninitialized") and noalias: LLVM assumes the contents are
- * unspecified and that the call has no side effect beyond the allocation. */
-void *mdk_alloc_atomic(long long n) { return GC_malloc_atomic((size_t)n); }
+/* Allocate `n` bytes of POINTER-FREE memory (raw bytes / string cells / boxed
+ * floats).  The block is never scanned for pointers during mark, so the GC does
+ * not waste mark time walking string contents (the emitter produces an enormous
+ * volume of transient string garbage).  Callers MUST fully initialise the block
+ * before any read: the memory is NOT zeroed, and a recycled cell still holds
+ * its free-list link in word 0.  The block MUST contain no pointers the
+ * collector needs to follow.  String cells qualify: their header is three
+ * integer words (tag, byte_len, cp_count) followed by raw UTF-8 bytes, all
+ * written by mdk_str_lit; no field is a heap pointer.  The emitted IR declares
+ * this with allockind("alloc,uninitialized") and noalias: LLVM assumes the
+ * contents are unspecified and that the call has no side effect beyond the
+ * allocation.
+ *
+ * On libgc 8.2, requests below MDK_ALLOC_INLINE_LIMIT come from this thread's
+ * own GC_I_PTRFREE free lists, as mdk_alloc's do, under the same size and
+ * interior-pointer conditions (mdk_atomic_inline_ok adds: incremental mode off).
+ * The hit path is mdk_alloc's without the word-0 clear: the pop makes one store
+ * (the slot takes the next link), and the popped cell keeps its link until the
+ * caller overwrites it, so a thread stopped after that store still has every
+ * list cell reachable.
+ *   - retention: a PTRFREE object's link word is not traced, so the heads alone
+ *     would keep only each list's first cell.  Each thread's heads live in a
+ *     GC_malloc_uncollectable block (the collector scans the whole block, and
+ *     its head slots keep each list's first cell alive),
+ *     the blocks are chained on mdk_atomic_blocks, and mdk_push_atomic_lists,
+ *     installed as the push-other-roots callback with the previous callback
+ *     chained first (it pushes the thread stacks), walks every list and pushes
+ *     each listed cell's link word with GC_push_all_eager, which is what keeps
+ *     cells 2..n alive.  A block is chained BEFORE it is stored in the
+ *     thread-local, so no list can be filled while the callback cannot see it.
+ *   - lifetime: blocks are never unlinked or freed, so each thread that
+ *     allocates keeps one, and its listed cells, for the life of the process.
+ *     A thread that allocated and then exited would need its block unlinked at
+ *     thread exit; today only the main worker allocates (the process submission
+ *     worker calls no allocator, and the original main thread only creates and
+ *     joins the worker), so no block outlives its thread.
+ *   - libgc other than 8.2: GC_malloc_atomic, no callback. */
+#if GC_VERSION_MAJOR == 8 && GC_VERSION_MINOR == 2
+
+static __thread void **mdk_atomic_freelists;
+
+/* Head of the chain of per-thread list blocks; slot GC_TINY_FREELISTS of a block
+ * holds the next block. */
+static void **mdk_atomic_blocks;
+
+static void GC_CALLBACK mdk_push_atomic_lists(void) {
+  if (mdk_prev_push_other_roots) mdk_prev_push_other_roots();
+  for (void **b = __atomic_load_n(&mdk_atomic_blocks, __ATOMIC_ACQUIRE); b != NULL;
+       b = (void **)b[GC_TINY_FREELISTS])
+    for (int g = 0; g < GC_TINY_FREELISTS; g++)
+      for (void *p = b[g]; (GC_word)p > GC_TINY_FREELISTS + 1; p = *(void **)p)
+        GC_push_all_eager(p, (char *)p + sizeof(void *));
+}
+
+static __attribute__((noinline)) void *mdk_alloc_atomic_refill(long long n) {
+  size_t size = (size_t)n;
+  mdk_gc_stress_tick();
+  if (size >= MDK_ALLOC_INLINE_LIMIT || !mdk_atomic_inline_ok) return GC_malloc_atomic(size);
+  size_t granules = mdk_refill_granules(size);
+  void **fl = mdk_atomic_freelists;
+  void *r;
+  if (fl == NULL) {
+    fl = GC_malloc_uncollectable((GC_TINY_FREELISTS + 1) * sizeof(void *));
+    if (fl == NULL) return GC_malloc_atomic(size);
+    void **old = __atomic_load_n(&mdk_atomic_blocks, __ATOMIC_RELAXED);
+    do fl[GC_TINY_FREELISTS] = old;
+    while (!__atomic_compare_exchange_n(&mdk_atomic_blocks, &old, fl, 1, __ATOMIC_RELEASE,
+                                        __ATOMIC_RELAXED));
+    mdk_atomic_freelists = fl;
+  }
+  GC_FAST_MALLOC_GRANS(r, granules, fl, 0, GC_I_PTRFREE, GC_malloc_atomic(size), (void)0);
+  return r;
+}
+
+__attribute__((noinline)) void *mdk_alloc_atomic(long long n) {
+  size_t size = (size_t)n;
+  void **fl = mdk_atomic_freelists;
+  if (__builtin_expect(fl != NULL && size < MDK_ALLOC_INLINE_LIMIT, 1)) {
+    void **slot = fl + mdk_granules(size);
+    void *r = *slot;
+    if (__builtin_expect((GC_word)r > GC_TINY_FREELISTS + 1, 1)) {
+      void *next = *(void **)r;
+      *slot = next;
+      GC_PREFETCH_FOR_WRITE(next);
+      return r;
+    }
+  }
+  return mdk_alloc_atomic_refill(n);
+}
+
+#else
+void *mdk_alloc_atomic(long long n) {
+  mdk_gc_stress_tick();
+  return GC_malloc_atomic((size_t)n);
+}
+#endif
 
 /* ---- generic arity-aware closure application (partial application / PAPs) ----
  *
@@ -1709,9 +1876,21 @@ long long mdk_append(long long a, long long b) {
 /* Array cell: [i64 count | elem0@8 | ...]; total 8*(count+1) bytes.
    count is raw (untagged); Int args are tagged (>> 1 to untag).
    Native extern catalog slice 7 (array leaf). */
+static noreturn void mdk_array_make_error(const char *message) {
+  mdk_flush_run_stdout_on_abort();
+  mdk_abort_coded(0, "E-PANIC", message, 0, 0, 0);
+  exit(1);
+}
+
 long long mdk_array_make(long long n_tagged, long long x) {
   long long n = n_tagged >> 1;
-  long long *cell = (long long *)mdk_alloc(8 * (n + 1));
+  if (n < 0) mdk_array_make_error("arrayMake: invalid array length");
+  if (n > LLONG_MAX / (long long)sizeof(long long) - 1 ||
+      (unsigned long long)n > SIZE_MAX / sizeof(long long) - 1)
+    mdk_array_make_error("arrayMake: array size overflow");
+  long long bytes = (n + 1) * (long long)sizeof(long long);
+  long long *cell = (long long *)mdk_alloc(bytes);
+  if (cell == NULL) mdk_array_make_error("arrayMake: allocation failed");
   cell[0] = n;
   for (long long i = 0; i < n; i++) cell[i + 1] = x;
   return (long long)cell;

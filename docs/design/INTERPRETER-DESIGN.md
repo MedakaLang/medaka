@@ -144,8 +144,8 @@ it is declined for the first version and can be revisited with numbers (§11, D4
   A VM-to-VM call pushes a frame without C recursion. Every call Core IR marks as a tail
   call (`CallSite`'s tail flag, `compiler/ir/core_ir.mdk`) replaces the frame, so
   `list.reverse` over a million elements and `walkDir` over any tree run in constant
-  stack. The native backend only eliminates self tail calls; the VM is stricter, which is
-  permitted because the language's semantics never promised a stack overflow.
+  stack. The native backend uses `tailcc` and `musttail` for exact boxed calls;
+  runtime apply slow paths and representation-changing calls remain under #4789.
 - **Calls** follow Core IR's `CallMode`: `CallExact` to a known function is a direct call
   (native symbol or BCO function); `CallPartial` builds the runtime's partial-application
   cell; `CallOver` saturates then applies; `CallDynamic` goes through `__mdk_apply`. The
@@ -383,9 +383,10 @@ that recursively invokes the VM.
 
 ### 3.3 Closures: the GHCi rule
 
-The native ABI v2 closure cell is
+The native ABI v3 closure cell is
 `[arity | native entry | vector entry | captures…]`. Native exact calls use the
-individual-word entry; runtime applications use `word entry(word closure,
+individual-word `tailcc` entry; runtime applications use the C entry
+`word entry(word closure,
 const word *arguments)`. The vector entry must only read the borrowed argument
 vector and must not retain it. The runtime has no fixed application arity limit;
 `MDK_MAX_ARITY` sizes a temporary buffer, not a supported-arity range.
@@ -709,16 +710,13 @@ decision in §11 (D10 to D13); each changes `docs/spec/` and is filed as its own
   deciding fact was V1, whose precompiled stdlib cannot drop an unreferenced global, so
   laziness was the only zero-startup-cost design and L1 pays that cost only where chosen.
   #4787 carries it, with the spec rule and the migration census.
-- **L2. Proper tail calls are a language guarantee.** The VM gives every tail call constant
-  stack (§3.2); the native backend today guarantees only self tail calls and TRMC and
-  leaves the rest to clang. Without L2, a program that runs on `run` can overflow on
-  `build`, which is a silent engine difference of exactly the kind the engines gate
-  exists to forbid. Under L2 the native backend emits `musttail` for every Core-marked
-  tail call, which the uniform `i64 f(i64 …)` convention makes possible, and the wasm
-  backend uses `return_call`. OCaml and GHC both guarantee it on bytecode and native.
-  The spike is whether `musttail` holds across differing arities under the SysV
-  convention; if it needs `tailcc` on every Medaka function, that is an ABI change for
-  V0, not a reason to drop the guarantee.
+- **L2. Proper tail calls are a language guarantee.** The VM replaces its current
+  frame on every Core-marked tail call (§3.2). Native ABI v3 uses `tailcc` and
+  `musttail` for exact boxed calls, including differing arities and closure/dictionary
+  forwarding. SysV C calling conventions cannot provide that guarantee across
+  different prototypes. The remaining runtime-apply slow paths and representation
+  conversions are still tracked by #4789; this is not a claim that the full
+  cross-engine guarantee has shipped. The wasm implementation must use `return_call` to meet the same guarantee.
 - **L3. A session module may shadow an import.** The REPL's "each input is a module that
   imports every earlier one" needs a definition in input N to shadow the same name
   imported from input N-1, which the selective-import shadow rule (#4624) refuses in an

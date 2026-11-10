@@ -256,13 +256,14 @@ dictPrefix =
   "mdk.user.6d3634363936333734356636333631366336633566363137323639373437393566363336663665363636663732366436313665363336355f5f"
 
 adderCall : String
-adderCall = "call i64 @\{dictPrefix}616464657233("
+adderCall = "call tailcc i64 @\{dictPrefix}616464657233("
 
--- The body lines of the first `define internal i64 @sym(` header, up to its closing "}".
+-- The body lines of the first `define internal tailcc i64 @sym(` header, up to its closing "}".
 bodyLines : String -> List String -> Option String
 bodyLines sym [] = None
 bodyLines sym (l :: r) =
-  if S.startsWith "define internal i64 @\{sym}(" l && S.endsWith ") {" l then
+  if S.startsWith "define internal tailcc i64 @\{sym}(" l
+    && S.endsWith ") {" l then
     Some (S.join "\n" (untilClose r))
   else
     bodyLines sym r
@@ -292,7 +293,7 @@ shapeRow name ir ok msg = match bodyOf name ir
 -- adder3's define: the dictionary and `a`; `b => c => …` is its returned lambda.
 adderDefine : String
 adderDefine =
-  "define internal i64 @\{dictPrefix}616464657233(i64 %arg0, i64 %arg1) {"
+  "define internal tailcc i64 @\{dictPrefix}616464657233(i64 %arg0, i64 %arg1) {"
 
 defineOk : String -> Expectation
 defineOk ir =
@@ -315,11 +316,12 @@ noMusttail b = not (S.contains "musttail call" b)
 
 nonTailOk : String -> Bool
 nonTailOk b =
-  S.contains "call i64 @\{dictPrefix}6e6f6e5461696c(" b
-    && not (S.contains "musttail call i64 @\{dictPrefix}6e6f6e5461696c(" b)
+  S.contains "call tailcc i64 @\{dictPrefix}6e6f6e5461696c(" b
+    && not
+      (S.contains "musttail call tailcc i64 @\{dictPrefix}6e6f6e5461696c(" b)
 
 tailOk : String -> Bool
-tailOk b = S.contains "musttail call i64 @\{dictPrefix}7461696c(" b
+tailOk b = S.contains "musttail call tailcc i64 @\{dictPrefix}7461696c(" b
 
 -- The CDict fixture is built ONCE per process: three tests below read the same
 -- IR. The build goes into a directory that is removed as soon as its IR text
@@ -384,20 +386,20 @@ shapesCDict () = match cdictIR ()
         "over-application lacks direct prefix call plus closure apply",
     ),
     (
-      "(13) no musttail for a non-self call in exactPrefix",
+      "(13) no musttail for an over-applied prefix in exactPrefix",
       shapeRow
         "exactPrefix"
         ir
         noMusttail
-        "non-self constrained tail call was marked musttail",
+        "over-applied prefix call was marked musttail",
     ),
     (
-      "(13) no musttail for a non-self call in cross",
+      "(13) no musttail for an over-applied prefix in cross",
       shapeRow
         "cross"
         ir
         noMusttail
-        "non-self constrained tail call was marked musttail",
+        "over-applied prefix call was marked musttail",
     ),
     (
       "(14) nonTail is an ordinary self call, not musttail",

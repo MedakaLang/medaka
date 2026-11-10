@@ -1,0 +1,57 @@
+$ ./probe on
+mode=on libgc=8.2.8 GC_get_all_interior_pointers()=1
+GC_size(GC_malloc(n)): 8->16 16->32 24->32 32->48 48->64 64->80
+1 stack interior +8 (32B obj):            kept
+2 heap interior +8 (32B obj):             kept
+3 heap interior +24 (48B obj):            kept
+4 static interior +8:                     kept
+5 uncollectable-block interior +8:        kept
+6 stack one-past-end (16B obj):           kept
+7 stack one-past-end (48B obj):           kept
+8 stack interior +9000 (20000B obj):      kept
+9 register/arg interior +8:               kept (read 90)
+10 heap base (control):                   kept
+11 worker-thread stack interior +8:       kept
+12 main-thread __thread interior +8:      FREED
+13 control: stack slot cleared:           FREED
+14 control: no reference held:            FREED
+
+$ ./probe off
+mode=off libgc=8.2.8 GC_get_all_interior_pointers()=0
+GC_size(GC_malloc(n)): 8->16 16->16 24->32 32->32 48->48 64->64
+1 stack interior +8 (32B obj):            kept
+2 heap interior +8 (32B obj):             FREED
+3 heap interior +24 (48B obj):            FREED
+4 static interior +8:                     FREED
+5 uncollectable-block interior +8:        FREED
+6 stack one-past-end (16B obj):           FREED
+7 stack one-past-end (48B obj):           FREED
+8 stack interior +9000 (20000B obj):      kept
+9 register/arg interior +8:               kept (read 90)
+10 heap base (control):                   kept
+11 worker-thread stack interior +8:       kept
+12 main-thread __thread interior +8:      FREED
+13 control: stack slot cleared:           FREED
+14 control: no reference held:            FREED
+
+$ ./probe off-disp8
+mode=off-disp8 libgc=8.2.8 GC_get_all_interior_pointers()=0
+GC_size(GC_malloc(n)): 8->16 16->16 24->32 32->32 48->48 64->64
+1 stack interior +8 (32B obj):            kept
+2 heap interior +8 (32B obj):             kept
+3 heap interior +24 (48B obj):            FREED
+4 static interior +8:                     kept
+5 uncollectable-block interior +8:        kept
+6 stack one-past-end (16B obj):           FREED
+7 stack one-past-end (48B obj):           FREED
+8 stack interior +9000 (20000B obj):      kept
+9 register/arg interior +8:               kept (read 90)
+10 heap base (control):                   kept
+11 worker-thread stack interior +8:       kept
+12 main-thread __thread interior +8:      FREED
+13 control: stack slot cleared:           FREED
+14 control: no reference held:            FREED
+
+$ GC_ALL_INTERIOR_POINTERS=1 ./probe off
+mode=off libgc=8.2.8 GC_get_all_interior_pointers()=1
+GC_size(GC_malloc(n)): 8->16 16->32 24->32 32->48 48->64 64->80

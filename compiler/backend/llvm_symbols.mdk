@@ -36,21 +36,28 @@ public export data LlvmSymbol =
   | Foreign String
   deriving (Eq, Debug)
 
--- One parameter: its LLVM type and its register name ("" where a `declare`
--- names none).
+-- One parameter: its LLVM type and trailing attributes/register name,
+-- empty where a declaration names none.
 public export data LlvmParam = LlvmParam String String deriving (Eq, Debug)
 
 -- What a declaration or definition says the symbol is: a function with its
 -- return type, parameters and the attributes written after its parameter list
 -- (` noinline`, ` noreturn`, or ""), or a global variable of a value type.
+public export data CallConvention = CCall | TailCC deriving (Eq, Debug)
+
+export
+callConventionText : CallConvention -> String
+callConventionText CCall = ""
+callConventionText TailCC = "tailcc "
+
 public export data Prototype =
-  | FuncProto String (List LlvmParam) String
+  | FuncProto CallConvention String (List LlvmParam) String
   | DataProto String
   deriving (Eq, Debug)
 
 -- A direct call: the return type it expects and the types of its operands.
 public export data CallShape =
-  CallShape String (List String)
+  CallShape CallConvention String (List String)
   deriving (Eq, Debug)
 
 -- Whether the module is the only Medaka code in its link.
@@ -168,14 +175,14 @@ secondWrite name proto origin first at =
     DuplicateDefinition name origin at
 
 sameKind : Prototype -> Prototype -> Bool
-sameKind (FuncProto _ _ _) (FuncProto _ _ _) = True
+sameKind (FuncProto _ _ _ _) (FuncProto _ _ _ _) = True
 sameKind (DataProto _) (DataProto _) = True
 sameKind _ _ = False
 
 -- Two prototypes name the same LLVM type: register names and attributes aside.
 sameSignature : Prototype -> Prototype -> Bool
-sameSignature (FuncProto r1 ps1 _) (FuncProto r2 ps2 _) =
-  r1 == r2 && map paramType ps1 == map paramType ps2
+sameSignature (FuncProto cc1 r1 ps1 _) (FuncProto cc2 r2 ps2 _) =
+  cc1 == cc2 && r1 == r2 && map paramType ps1 == map paramType ps2
 sameSignature (DataProto t1) (DataProto t2) = t1 == t2
 sameSignature _ _ = False
 
@@ -208,10 +215,12 @@ judgeWaiting name entry xs0 reg = go xs0
     go ((Waiting None _) :: rest) = go rest
 
 callDefect : String -> CallShape -> SymbolOrigin -> Entry -> Option SymbolDefect
-callDefect name (shape@(CallShape ret operands)) at (Entry _ _ proto declared) =
+callDefect name (shape@(CallShape convention ret operands)) at (Entry _ _ proto declared) =
   match proto
-    FuncProto r ps _ =>
-      if r == ret && map paramType ps == operands then
+    FuncProto declaredConvention r ps _ =>
+      if convention == declaredConvention
+        && r == ret
+        && map paramType ps == operands then
         None
       else
         Some (ShapeMismatch name shape proto at declared)
@@ -291,8 +300,8 @@ declaredOnly reg name = match omLookup name reg.entries
 -- both write it.
 export
 prototypeText : String -> Prototype -> String
-prototypeText name (FuncProto ret ps attrs) =
-  "\{ret} @\{name}(\{joinWith ", " (map paramText ps)})\{attrs}"
+prototypeText name (FuncProto convention ret ps attrs) =
+  "\{callConventionText convention}\{ret} @\{name}(\{joinWith ", " (map paramText ps)})\{attrs}"
 prototypeText name (DataProto t) = "@\{name} : \{t}"
 
 paramText : LlvmParam -> String
@@ -333,7 +342,8 @@ defectMessage (UncheckedText reason at) =
   "in \{bindingOf at}: LLVM text has no valid checked-call receipt (\{reason})"
 
 shapeText : CallShape -> String
-shapeText (CallShape ret operands) = "\{ret} (\{joinWith ", " operands})"
+shapeText (CallShape convention ret operands) =
+  "\{callConventionText convention}\{ret} (\{joinWith ", " operands})"
 
 public export data SymbolLinkage =
   | SymbolDeclared

@@ -14,6 +14,7 @@ import backend.llvm_preamble.{
   runtimeDecls,
 }
 import backend.llvm_symbols.{
+  CallConvention(..),
   CallShape(..),
   LlvmParam(..),
   LlvmSymbol(..),
@@ -111,8 +112,8 @@ test "a duplicate row is refused, even one identical to the first" = expectAll [
       [
         PrototypeConflict
           "mdk_oob"
-          (FuncProto "void" [LlvmParam "i64" ""] " noreturn")
-          (FuncProto "void" [] " noreturn")
+          (FuncProto CCall "void" [LlvmParam "i64" ""] " noreturn")
+          (FuncProto CCall "void" [] " noreturn")
           (at "again")
           (at "module"),
       ]
@@ -131,12 +132,15 @@ test "a runtime call is checked against its row's prototype" = expectAll [
       (afterPreamble [
         checkCall
           (Foreign "mdk_num_add")
-          (CallShape "i64" ["i64", "i64"])
+          (CallShape CCall "i64" ["i64", "i64"])
           (at "f"),
-        checkCall (Foreign "mdk_alloc") (CallShape "ptr" ["i64"]) (at "f"),
+        checkCall
+          (Foreign "mdk_alloc")
+          (CallShape CCall "ptr" ["i64"])
+          (at "f"),
         checkCall
           (Foreign "mdk_print_float")
-          (CallShape "void" ["double"])
+          (CallShape CCall "void" ["double"])
           (at "f"),
       ])),
   labelFail
@@ -145,13 +149,16 @@ test "a runtime call is checked against its row's prototype" = expectAll [
       [
         ShapeMismatch
           "mdk_num_add"
-          (CallShape "i64" ["i64"])
-          (FuncProto "i64" [LlvmParam "i64" "", LlvmParam "i64" ""] "")
+          (CallShape CCall "i64" ["i64"])
+          (FuncProto CCall "i64" [LlvmParam "i64" "", LlvmParam "i64" ""] "")
           (at "f")
           (at "module"),
       ]
       (afterPreamble [
-        checkCall (Foreign "mdk_num_add") (CallShape "i64" ["i64"]) (at "f"),
+        checkCall
+          (Foreign "mdk_num_add")
+          (CallShape CCall "i64" ["i64"])
+          (at "f"),
       ])),
   labelFail
     "a word passed where the row takes a double"
@@ -159,15 +166,15 @@ test "a runtime call is checked against its row's prototype" = expectAll [
       [
         ShapeMismatch
           "mdk_print_float"
-          (CallShape "void" ["i64"])
-          (FuncProto "void" [LlvmParam "double" ""] "")
+          (CallShape CCall "void" ["i64"])
+          (FuncProto CCall "void" [LlvmParam "double" ""] "")
           (at "f")
           (at "module"),
       ]
       (afterPreamble [
         checkCall
           (Foreign "mdk_print_float")
-          (CallShape "void" ["i64"])
+          (CallShape CCall "void" ["i64"])
           (at "f"),
       ])),
 ]
@@ -180,7 +187,7 @@ test "a call of a runtime function no row declares is unresolved" = expectAll [
       (afterPreamble [
         checkCall
           (Foreign "mdk_string_reverse")
-          (CallShape "i64" ["i64"])
+          (CallShape CCall "i64" ["i64"])
           (at "f"),
       ])),
   labelFail
@@ -188,6 +195,9 @@ test "a call of a runtime function no row declares is unresolved" = expectAll [
     (expectEqual
       [UndefinedReference "mdk_string_rev" (at "f")]
       (afterPreamble [
-        checkCall (Foreign "mdk_string_rev") (CallShape "i64" ["i64"]) (at "f"),
+        checkCall
+          (Foreign "mdk_string_rev")
+          (CallShape CCall "i64" ["i64"])
+          (at "f"),
       ])),
 ]
