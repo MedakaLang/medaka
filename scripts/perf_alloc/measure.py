@@ -51,8 +51,8 @@ def command(wt, out, arm, workload):
     return [str(a / "progs" / workload)]
 
 
-def file_digest(path, exit_code):
-    h = hashlib.sha256(str(exit_code).encode())
+def file_digest(path):
+    h = hashlib.sha256()
     with open(path, "rb") as f:
         for chunk in iter(lambda: f.read(1 << 20), b""):
             h.update(chunk)
@@ -75,7 +75,7 @@ def perf_run(cmd, env, tmp):
             vals[f[2]] = int(f[0])
     h = hashlib.sha256()
     for part in (so, se):
-        h.update(file_digest(part, "").encode())
+        h.update(file_digest(part).encode())
     return {"exit": code, "cpu_s": ru.ru_utime + ru.ru_stime, "rss_kib": ru.ru_maxrss,
             "instr": vals.get("instructions:u"), "cycles": vals.get("cycles:u"),
             "digest": h.hexdigest()[:12] + ":exit%d" % code}

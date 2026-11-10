@@ -19,7 +19,7 @@ under `perf stat -e instructions:u,cycles:u`.
 ```sh
 python3 scripts/perf_alloc/arms.py --list
 python3 scripts/perf_alloc/arms.py --root /abs/tree --work /abs/empty/scratch preflip base
-python3 scripts/perf_alloc/measure.py --root /abs/tree --work /abs/empty/scratch --rounds 3 base nopad
+python3 scripts/perf_alloc/measure.py --root /abs/tree --work /abs/empty/scratch --rounds 3 preflip base
 ```
 
 `--progs-only` builds an arm's root and its workload programs but not its compiler or emitter:
@@ -29,22 +29,17 @@ measurement of the five workloads is about 15 minutes. On the shared box prefix 
 `MEDAKA_CODEGEN_JOBS` (`arms.py --jobs`, default 4).
 
 To add an arm, write `patch_<name>` in `arms.py` (use `sub`, which asserts the text it replaces
-occurs exactly once). Arms named `mut_*` are seeded unsound runtimes; `mut_ptrfree_roots_unpushed`
-(the live runtime without its push-other-roots callback) is the one `test/diff_compiler_gc_stress.sh`
-is shown red against for the pointer-free free lists, `mut_interior_pap` for interior pointers:
+occurs exactly once). `preflip` and `ptrfree_prechange` are the runtime before the padding byte was
+removed and before the pointer-free free lists, read from git. Arms named `mut_*` are seeded unsound
+runtimes that `test/diff_compiler_gc_stress.sh` must be shown red against:
+`mut_ptrfree_roots_unpushed` (the pointer-free lists without their push-other-roots callback) and
+`mut_ptrfree_skip_top` (the callback never pushes the 369..384 byte class) for the pointer-free free
+lists, `mut_interior_pap` for interior pointers:
 
 ```sh
 MEDAKA_ROOT=/abs/scratch/mut_ptrfree_roots_unpushed/root MEDAKA_BIN=/abs/tree/medaka \
   sh test/diff_compiler_gc_stress.sh
 ```
-
-`ptrfree_prechange` is the runtime before the pointer-free free lists of #5060 landed, the reference
-for measuring them. `proto_ptrfree_kind` and `proto_ptrfree_roots` are the two prototypes of that work
-(a private kind tracing word 0, and PTRFREE lists marked from a push-other-roots callback; the live
-runtime is the second), each with a refill-cadence mutant, `proto_mut_ptrfree_kind_untraced` and
-`proto_mut_ptrfree_roots_unpushed`. `mut_ptrfree_head_only` (a head-only free list) is history too.
-The prototype arms and it apply to the `ptrfree_prechange` text. The comparison is
-`archive/perf/2026-11-10-ptrfree-design.2xItWz/REPORT.md`.
 
 ## Workloads (fixed)
 

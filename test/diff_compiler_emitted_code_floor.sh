@@ -76,7 +76,16 @@ export MEDAKA_ROOT="$ROOT" MEDAKA_EMITTER="$EMITTER"
 # starts failing — re-measure, understand what regrew (or confirm it is
 # cross-toolchain drift), and only then adjust WITH a comment.
 CEIL_fib_bytes="${FIB_BYTES_CEIL:-23000}"
-CEIL_bintrees_bytes="${BINTREES_BYTES_CEIL:-23000}"
+# bintrees raised 23,000 -> 26,000. The binary links the runtime statically, and the
+# size/kind allocator work (inline free lists for both cell kinds, the pointer-free
+# list roots callback, the stress knob) grew it: on this box, against a shared libgc,
+# the runtime of merge-base ac3029097 gives fib 19,136 / bintrees 21,504 bytes and the
+# sprint runtime 22,216 / 24,248. `size` attributes it to text +1.9 KB / +1.8 KB (new
+# mdk_alloc_atomic 64 B, mdk_alloc_atomic_refill 352 B, mdk_push_atomic_lists 125 B,
+# mdk_gc_init +117 B, an outlined mdk_fwrite_str 520 B) and data +0.1 KB; the rest of
+# the file growth is symbol and string tables. 26,000 is 1.2 x the merge-base 21,504,
+# rounded to 1K. fib stays at 23,000 (22,216 is under it).
+CEIL_bintrees_bytes="${BINTREES_BYTES_CEIL:-26000}"
 CEIL_fib_ir="${FIB_IR_CEIL:-3500000000}"
 CEIL_bintrees_ir="${BINTREES_IR_CEIL:-2880000000}"
 

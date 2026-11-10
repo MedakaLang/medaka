@@ -8,16 +8,24 @@
 # flake. Each row builds a native program that an existing gate already pins, runs
 # it under the knob, and compares stdout with that gate's own golden byte for byte.
 #
+# The knob collects only just before a refill, and a refill is the only place libgc
+# lazily sweeps a size class into a new list. At N=1 every sweep therefore follows a
+# fresh mark, so an N=1 row cannot see a cell that was freed while it sat on a free
+# list; only rows with N > 1 exercise free-list retention. The N=1 rows cover what N=1
+# can: reuse of freed cells, zeroing, and the allocator's other paths.
+#
 # Corpus (golden owner in brackets):
 #   test/stack_fixtures      deep cons/ADT/dispatch chains, heavy NORMAL-kind churn
 #                            [<name>.eval.golden], N=200 (N=1 runs for minutes there)
-#   test/llvm_fixtures_typed strings, floats, closures, dictionaries, records;
-#                            string cells take the pointer-free path
-#                            [<name>.eval.golden], N=1
-#   test/gc_stress_fixtures  word_counts: 20k live strings in a String-keyed map; no
-#                            existing golden-bearing fixture holds enough live
-#                            pointer-free cells to expose a head-only free list
-#                            [word_counts.golden, recomputed outside Medaka], N=20
+#   test/llvm_fixtures_typed strings, floats, closures, dictionaries, records
+#                            [<name>.eval.golden], N=1; no retention coverage (above)
+#   test/gc_stress_fixtures  word_counts: 20k live strings in a String-keyed map; the
+#                            pointer-free retention row at N=20
+#                            [word_counts.golden, recomputed outside Medaka]
+#   test/gc_stress_fixtures  string_sizes: live strings of every length 0..420, so
+#                            pointer-free cells in every size class up to 384 bytes,
+#                            at N=3; red if any one class's list is not pushed
+#                            [string_sizes.golden, derived in the fixture's header]
 #   test/gc_stress_fixtures  pap_heap: 20k partial applications held only in a list
 #                            while the collector runs; each PAP cell is the sole
 #                            holder of its closure, so a heap-stored interior pointer
@@ -31,14 +39,14 @@
 #                            [expected line pinned in test/process_runtime_test.mdk], N=1
 #
 # Every row runs twice: as built, and with GC_ALL_INTERIOR_POINTERS=1 in the
-# environment (the F1 pass). That variable re-enables interior pointers inside
-# GC_INIT; the runtime must then keep its inline allocator off, or libgc stops
-# tracing each cell's last word and live data is freed.
+# environment. That variable re-enables interior pointers inside GC_INIT; the runtime
+# must then keep its inline allocators off, or libgc traces each cell's last word
+# wrongly and live data is freed.
 #
 # Seeded mutants (scripts/perf_alloc/arms.py) that this gate must show RED:
 # mut_ptrfree_roots_unpushed (pointer-free free lists without the push-other-roots
-# callback), mut_ptrfree_head_only (history: head-only list on the pre-#5060
-# runtime) and mut_interior_pap.
+# callback), mut_ptrfree_skip_top (the callback never pushes the 369..384 byte class)
+# and mut_interior_pap.
 #
 # Overrides: MEDAKA_BIN (compiler, default ./medaka), MEDAKA_ROOT (runtime tree the
 # compiler builds against: the seeded-mutant check in scripts/perf_alloc points it
@@ -64,6 +72,23 @@ run_t() { perl -e 'alarm shift; exec @ARGV or die qq(exec: $!)' "$@"; }
 fail=0
 checked=0
 
+# run_cmp <name> <label> <stress> [VAR=value ...]: run the built program under
+# MDK_GC_STRESS=<stress> and the extra variables; count a failure on a non-zero exit
+# or stdout that differs from the row's golden.
+run_cmp() {
+  name="$1"; label="$2"; stress="$3"; shift 3
+  run_t 120 env "$@" MDK_GC_STRESS="$stress" "$WORK/$name" >"$WORK/$name.out" 2>"$WORK/$name.err"
+  rc=$?
+  if [ "$rc" -ne 0 ]; then
+    fail=$((fail + 1)); echo "FAIL $name: exit $rc under $label (MDK_GC_STRESS=$stress): $(tail -1 "$WORK/$name.err")"
+  elif cmp -s "$WORK/$name.out" "$WORK/$name.want"; then
+    echo "ok   $name ($label, MDK_GC_STRESS=$stress)"
+  else
+    fail=$((fail + 1)); echo "FAIL $name: stdout differs from golden under $label (MDK_GC_STRESS=$stress)"
+    diff "$WORK/$name.want" "$WORK/$name.out" | head -6
+  fi
+}
+
 # row <name> <source> <golden file | inline:TEXT> <N>
 row() {
   name="$1"; src="$2"; golden="$3"; n="$4"
@@ -77,31 +102,10 @@ row() {
     inline:*) printf '%s\n' "${golden#inline:}" >"$WORK/$name.want" ;;
     *) cp "$golden" "$WORK/$name.want" ;;
   esac
-  MDK_GC_STRESS="$n" run_t 120 "$WORK/$name" >"$WORK/$name.out" 2>"$WORK/$name.err"
-  rc=$?
-  if [ "$rc" -ne 0 ]; then
-    fail=$((fail + 1)); echo "FAIL $name: exit $rc under MDK_GC_STRESS=$n: $(tail -1 "$WORK/$name.err")"; return
-  fi
-  if cmp -s "$WORK/$name.out" "$WORK/$name.want"; then
-    echo "ok   $name (MDK_GC_STRESS=$n)"
-  else
-    fail=$((fail + 1)); echo "FAIL $name: stdout differs from golden under MDK_GC_STRESS=$n"
-    diff "$WORK/$name.want" "$WORK/$name.out" | head -6
-  fi
-  # With the inline allocator off every allocation is a counted trip, so the same
+  run_cmp "$name" "as built" "$n"
+  # With the inline allocators off every allocation is a counted trip, so the same
   # cadence would collect hundreds of times more often; 250x keeps the pass fast.
-  n1=$((n * 250))
-  GC_ALL_INTERIOR_POINTERS=1 MDK_GC_STRESS="$n1" run_t 120 "$WORK/$name" >"$WORK/$name.out1" 2>"$WORK/$name.err1"
-  rc=$?
-  if [ "$rc" -ne 0 ]; then
-    fail=$((fail + 1)); echo "FAIL $name: exit $rc under GC_ALL_INTERIOR_POINTERS=1 (MDK_GC_STRESS=$n1): $(tail -1 "$WORK/$name.err1")"; return
-  fi
-  if cmp -s "$WORK/$name.out1" "$WORK/$name.want"; then
-    echo "ok   $name (GC_ALL_INTERIOR_POINTERS=1)"
-  else
-    fail=$((fail + 1)); echo "FAIL $name: stdout differs from golden under GC_ALL_INTERIOR_POINTERS=1"
-    diff "$WORK/$name.want" "$WORK/$name.out1" | head -6
-  fi
+  run_cmp "$name" "GC_ALL_INTERIOR_POINTERS=1" $((n * 250)) GC_ALL_INTERIOR_POINTERS=1
 }
 
 SF="$ROOT/test/stack_fixtures"
@@ -119,6 +123,8 @@ row strbuild "$BF/strbuild.mdk" "inline:20000" 50
 row bintrees "$BF/bintrees.mdk" "inline:13107000" 200
 
 row word_counts "$ROOT/test/gc_stress_fixtures/word_counts.mdk" "$ROOT/test/gc_stress_fixtures/word_counts.golden" 20
+
+row string_sizes "$ROOT/test/gc_stress_fixtures/string_sizes.mdk" "$ROOT/test/gc_stress_fixtures/string_sizes.golden" 3
 
 row pap_heap "$ROOT/test/gc_stress_fixtures/pap_heap.mdk" "$ROOT/test/gc_stress_fixtures/pap_heap.golden" 20
 
