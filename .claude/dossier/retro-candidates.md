@@ -31,9 +31,6 @@ created; each had one recorded incident behind it.
 - **Grep the other arcs and docs for your issue numbers before scoping a slice**
   (`grep -rn '#<NNN>' docs/ .claude/`). First sighting: one sprint scoped a slice that was
   verbatim another arc's claimed work. Would land in: `sprint-plan` step 1. Expires: 2026-12-16.
-- **Make scratch directories with `mktemp -d`; never write into an existing scratch directory.**
-  First sighting: param-clump-sweep, 2026-11-04, where one slice overwrote a `medaka` binary in
-  another session's tree. Would land in: `sprint-packet` §2. Expires: 2026-12-16.
 - **A "red on base" claim names a commit on `origin/main` (the sprint's cut SHA), never a sprint-branch
   commit; a packet that attributes a red states the base SHA it measured against.** First sighting:
   core-pass-pipeline, 2026-11-06, where two regressions were dismissed as red on base because the
