@@ -1,0 +1,208 @@
+sum17 a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12 a13 a14 a15 a16 a17 =
+  1 * a1
+    + 2 * a2
+    + 3 * a3
+    + 4 * a4
+    + 5 * a5
+    + 6 * a6
+    + 7 * a7
+    + 8 * a8
+    + 9 * a9
+    + 10 * a10
+    + 11 * a11
+    + 12 * a12
+    + 13 * a13
+    + 14 * a14
+    + 15 * a15
+    + 16 * a16
+    + 17 * a17
+
+call17 f =
+  let p = f 1
+  let q = p 2
+  q 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17
+
+sum33 a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12 a13 a14 a15 a16 a17 a18 a19 a20 a21 a22 a23 a24 a25 a26 a27 a28 a29 a30 a31 a32 a33 =
+  1 * a1
+    + 2 * a2
+    + 3 * a3
+    + 4 * a4
+    + 5 * a5
+    + 6 * a6
+    + 7 * a7
+    + 8 * a8
+    + 9 * a9
+    + 10 * a10
+    + 11 * a11
+    + 12 * a12
+    + 13 * a13
+    + 14 * a14
+    + 15 * a15
+    + 16 * a16
+    + 17 * a17
+    + 18 * a18
+    + 19 * a19
+    + 20 * a20
+    + 21 * a21
+    + 22 * a22
+    + 23 * a23
+    + 24 * a24
+    + 25 * a25
+    + 26 * a26
+    + 27 * a27
+    + 28 * a28
+    + 29 * a29
+    + 30 * a30
+    + 31 * a31
+    + 32 * a32
+    + 33 * a33
+
+call33 f =
+  let p = f 1
+  let q = p 2
+  q
+    3
+    4
+    5
+    6
+    7
+    8
+    9
+    10
+    11
+    12
+    13
+    14
+    15
+    16
+    17
+    18
+    19
+    20
+    21
+    22
+    23
+    24
+    25
+    26
+    27
+    28
+    29
+    30
+    31
+    32
+    33
+
+makeWide k =
+  a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12 a13 a14 a15 a16 a17 =>
+    k
+      + a1
+      + a2
+      + a3
+      + a4
+      + a5
+      + a6
+      + a7
+      + a8
+      + a9
+      + a10
+      + a11
+      + a12
+      + a13
+      + a14
+      + a15
+      + a16
+      + a17
+
+wideResult a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12 a13 a14 a15 a16 a17 =
+  let total =
+    a1
+      + a2
+      + a3
+      + a4
+      + a5
+      + a6
+      + a7
+      + a8
+      + a9
+      + a10
+      + a11
+      + a12
+      + a13
+      + a14
+      + a15
+      + a16
+      + a17
+  if total > 0 then x => total + x else x => x
+
+overWide f = f 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18
+
+interface Wide a where
+  combine : a ->
+    a ->
+    a ->
+    a ->
+    a ->
+    a ->
+    a ->
+    a ->
+    a ->
+    a ->
+    a ->
+    a ->
+    a ->
+    a ->
+    a ->
+    a ->
+    a ->
+    a
+
+impl Wide Int where
+  combine a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12 a13 a14 a15 a16 a17 =
+    a1
+      + a2
+      + a3
+      + a4
+      + a5
+      + a6
+      + a7
+      + a8
+      + a9
+      + a10
+      + a11
+      + a12
+      + a13
+      + a14
+      + a15
+      + a16
+      + a17
+
+combinePartial : Wide a =>
+  a ->
+  a ->
+  a ->
+  a ->
+  a ->
+  a ->
+  a ->
+  a ->
+  a ->
+  a ->
+  a ->
+  a ->
+  a ->
+  a ->
+  a ->
+  a ->
+  a ->
+  a
+combinePartial x =
+  let partial = combine x
+  partial
+
+main =
+  println (call17 sum17)
+  println (call33 sum33)
+  println (call17 (makeWide 100))
+  println (overWide wideResult)
+  println (combinePartial 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17)

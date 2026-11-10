@@ -1077,6 +1077,20 @@ trim_unit() {
   fi
 }
 
+# Never link an older emitter's closure layout against the current runtime.
+ABI_VERSION="$(awk '
+  /^[[:space:]]*#[[:space:]]*define[[:space:]]+MDK_ABI_VERSION([[:space:]]|$)/ {
+    count++
+    if ($0 ~ /^#define MDK_ABI_VERSION [0-9]+$/) version = $3
+    else invalid = 1
+  }
+  END { if (count == 1 && !invalid) print version }
+' "$ROOT/runtime/medaka_abi.h")"
+case "$ABI_VERSION" in ''|*[!0-9]*) echo "FAIL: invalid runtime ABI version"; exit 1 ;; esac
+abi_matches() {
+  [ "$(head -n 1 "$1")" = "; mdk-abi-version $ABI_VERSION" ]
+}
+
 # The existing $EMITTER can be too old to parse current source after a parser
 # change (it crashes with "parse error" re-emitting the graph).  The gzipped seed
 # carries the current parser, so re-bootstrap the emitter from it ONCE and retry.
@@ -1087,7 +1101,7 @@ reseed_emitter() {
   [ "$RESEEDED" = "1" ] && return 1
   RESEEDED=1
   rm -f "$EMITTER_TOOLCHAIN_STAMP" || return 1
-  echo "  existing emitter can't parse current source (likely a parser change) — re-bootstrapping the emitter from the gzipped seed ..."
+  echo "  existing emitter is incompatible with current source or runtime — re-bootstrapping from the gzipped seed ..."
   SEED_TOLERANT=1 sh "$ROOT/test/bootstrap_from_seed.sh" "$EMITTER" tolerant
   [ "$?" = 0 ] && [ -x "$EMITTER" ]
 }
@@ -1096,10 +1110,17 @@ reseed_emitter() {
 # failure, reseed once and retry. Returns the (final) emitter exit status.
 emit_graph() {
   out_ll="$1"; err_file="$2"; target="$3"
-  "$EMITTER" "$RUNTIME" "$CORE" "$target" "$SELFHOST" "$STDLIB" > "$out_ll" 2>"$err_file" && return 0
+  if "$EMITTER" "$RUNTIME" "$CORE" "$target" "$SELFHOST" "$STDLIB" > "$out_ll" 2>"$err_file"; then
+    abi_matches "$out_ll" && return 0
+    echo "emitter IR does not match runtime ABI $ABI_VERSION" >> "$err_file"
+  fi
   reseed_emitter || return 1
   echo "  retrying emit with the seed-bootstrapped emitter ..."
-  "$EMITTER" "$RUNTIME" "$CORE" "$target" "$SELFHOST" "$STDLIB" > "$out_ll" 2>"$err_file"
+  "$EMITTER" "$RUNTIME" "$CORE" "$target" "$SELFHOST" "$STDLIB" > "$out_ll" 2>"$err_file" || return 1
+  if ! abi_matches "$out_ll"; then
+    echo "seed-bootstrapped emitter IR does not match runtime ABI $ABI_VERSION" >> "$err_file"
+    return 1
+  fi
 }
 
 

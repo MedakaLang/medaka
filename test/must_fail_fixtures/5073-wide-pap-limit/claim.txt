@@ -1,9 +1,0 @@
-issue: 5073
-what: completing a seventeen-argument partial application panics instead of printing 18.
-cmd: build-run main.mdk
-exit: 1
-stdout: before
-control: build-run control.mdk
-why-verb: build-run reaches the finite native runtime bridge; eval has no arity cap.
-why-stdout: before proves execution reached the runtime call; the expected 18 is absent.
-why-control: the same partial-application shape at arity eight succeeds.

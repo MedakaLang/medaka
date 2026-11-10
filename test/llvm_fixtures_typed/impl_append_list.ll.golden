@@ -1,8 +1,9 @@
+; mdk-abi-version 2
 ; Medaka native spike (Stage 2.4) — emitted textual LLVM IR.
 ; Value rep is PROVISIONAL (uniform 64-bit tagged word); see RUNTIME-DESIGN.md.
 declare noalias align 8 ptr @mdk_alloc(i64) allockind("alloc,zeroed") allocsize(0) "alloc-family"="mdk_gc"
 declare noalias align 8 ptr @mdk_alloc_atomic(i64) allockind("alloc,uninitialized") allocsize(0) "alloc-family"="mdk_gc"
-declare i64 @__mdk_apply(i64, i64, ptr)
+declare i64 @__mdk_apply(i64, i64, ptr nocapture readonly)
 declare void @mdk_oob() noreturn
 declare void @mdk_oob_at(i64) noreturn
 declare void @mdk_oob_msg(i64) noreturn
@@ -229,148 +230,149 @@ declare void @mdk_enable_run_stdout_flush(i64)
 ; mdk-module program
 define i32 @mdk_program_main(i32 %argc, ptr %argv) {
 entry:
+  %t0 = load volatile i64, ptr @mdk_runtime_abi_2
   call void @mdk_set_args(i32 %argc, ptr %argv)
-  %t0 = call i64 @mdk.impl.4c697374.617070656e64(i64 ptrtoint (ptr @mdk.gen.dictcell.70726f6772616d..1 to i64), i64 ptrtoint (ptr @mdk.gen.dictcell.70726f6772616d..3 to i64))
-  %t1 = alloca i64
-  %t3 = icmp eq i64 %t0, 562949953421315
-  %t4 = and i64 %t0, 1
-  %t5 = icmp eq i64 %t4, 0
-  %t6 = inttoptr i64 %t0 to ptr
-  %t7 = select i1 %t5, ptr %t6, ptr @mdk_disc_none
-  %t8 = load i64, ptr %t7
-  %t9 = select i1 %t3, i64 281474976710657, i64 %t8
-  %t10 = icmp eq i64 %t9, 281474976710656
-  br i1 %t10, label %conyes11, label %connext11
-conyes11:
-  %t12 = inttoptr i64 %t0 to ptr
-  %t13 = getelementptr i8, ptr %t12, i64 8
-  %t14 = load i64, ptr %t13
-  %t15 = inttoptr i64 %t0 to ptr
-  %t16 = getelementptr i8, ptr %t15, i64 16
-  %t17 = load i64, ptr %t16
-  %t18 = icmp eq i64 %t17, 562949953421315
-  %t19 = and i64 %t17, 1
-  %t20 = icmp eq i64 %t19, 0
-  %t21 = inttoptr i64 %t17 to ptr
-  %t22 = select i1 %t20, ptr %t21, ptr @mdk_disc_none
-  %t23 = load i64, ptr %t22
-  %t24 = select i1 %t18, i64 281474976710657, i64 %t23
-  %t25 = icmp eq i64 %t24, 281474976710656
-  br i1 %t25, label %conyes26, label %connext26
-conyes26:
-  %t27 = inttoptr i64 %t17 to ptr
-  %t28 = getelementptr i8, ptr %t27, i64 8
-  %t29 = load i64, ptr %t28
-  %t30 = inttoptr i64 %t17 to ptr
-  %t31 = getelementptr i8, ptr %t30, i64 16
-  %t32 = load i64, ptr %t31
-  %t33 = icmp eq i64 %t32, 562949953421315
-  %t34 = and i64 %t32, 1
-  %t35 = icmp eq i64 %t34, 0
-  %t36 = inttoptr i64 %t32 to ptr
-  %t37 = select i1 %t35, ptr %t36, ptr @mdk_disc_none
-  %t38 = load i64, ptr %t37
-  %t39 = select i1 %t33, i64 281474976710657, i64 %t38
-  %t40 = icmp eq i64 %t39, 281474976710656
-  br i1 %t40, label %conyes41, label %connext41
-conyes41:
-  %t42 = inttoptr i64 %t32 to ptr
-  %t43 = getelementptr i8, ptr %t42, i64 8
-  %t44 = load i64, ptr %t43
-  %t45 = inttoptr i64 %t32 to ptr
-  %t46 = getelementptr i8, ptr %t45, i64 16
-  %t47 = load i64, ptr %t46
-  %t48 = icmp eq i64 %t47, 562949953421315
-  %t49 = and i64 %t47, 1
-  %t50 = icmp eq i64 %t49, 0
-  %t51 = inttoptr i64 %t47 to ptr
-  %t52 = select i1 %t50, ptr %t51, ptr @mdk_disc_none
-  %t53 = load i64, ptr %t52
-  %t54 = select i1 %t48, i64 281474976710657, i64 %t53
-  %t55 = icmp eq i64 %t54, 281474976710656
-  br i1 %t55, label %conyes56, label %connext56
-conyes56:
-  %t57 = inttoptr i64 %t47 to ptr
-  %t58 = getelementptr i8, ptr %t57, i64 8
-  %t59 = load i64, ptr %t58
-  %t60 = inttoptr i64 %t47 to ptr
-  %t61 = getelementptr i8, ptr %t60, i64 16
-  %t62 = load i64, ptr %t61
-  %t63 = inttoptr i64 %t0 to ptr
-  %t64 = getelementptr i8, ptr %t63, i64 8
-  %t65 = load i64, ptr %t64
-  %t66 = inttoptr i64 %t0 to ptr
-  %t67 = getelementptr i8, ptr %t66, i64 16
-  %t68 = load i64, ptr %t67
-  %t69 = inttoptr i64 %t68 to ptr
-  %t70 = getelementptr i8, ptr %t69, i64 8
-  %t71 = load i64, ptr %t70
-  %t72 = inttoptr i64 %t68 to ptr
-  %t73 = getelementptr i8, ptr %t72, i64 16
-  %t74 = load i64, ptr %t73
-  %t75 = inttoptr i64 %t74 to ptr
-  %t76 = getelementptr i8, ptr %t75, i64 8
-  %t77 = load i64, ptr %t76
-  %t78 = inttoptr i64 %t74 to ptr
-  %t79 = getelementptr i8, ptr %t78, i64 16
-  %t80 = load i64, ptr %t79
-  %t81 = inttoptr i64 %t80 to ptr
-  %t82 = getelementptr i8, ptr %t81, i64 8
-  %t83 = load i64, ptr %t82
-  %t84 = inttoptr i64 %t80 to ptr
-  %t85 = getelementptr i8, ptr %t84, i64 16
-  %t86 = load i64, ptr %t85
-  %t87 = sub i64 %t71, 1
-  %t88 = call { i64, i1 } @llvm.sadd.with.overflow.i64(i64 %t65, i64 %t87)
-  %t89 = extractvalue { i64, i1 } %t88, 0
-  %t90 = extractvalue { i64, i1 } %t88, 1
-  br i1 %t90, label %intovf91, label %intok91
-intovf91:
-  %t92 = ashr i64 %t65, 1
-  %t93 = ashr i64 %t71, 1
-  call void @mdk_int_overflow(i64 0, i64 %t92, i64 %t93)
+  %t1 = call i64 @mdk.impl.4c697374.617070656e64(i64 ptrtoint (ptr @mdk.gen.dictcell.70726f6772616d..1 to i64), i64 ptrtoint (ptr @mdk.gen.dictcell.70726f6772616d..3 to i64))
+  %t2 = alloca i64
+  %t4 = icmp eq i64 %t1, 562949953421315
+  %t5 = and i64 %t1, 1
+  %t6 = icmp eq i64 %t5, 0
+  %t7 = inttoptr i64 %t1 to ptr
+  %t8 = select i1 %t6, ptr %t7, ptr @mdk_disc_none
+  %t9 = load i64, ptr %t8
+  %t10 = select i1 %t4, i64 281474976710657, i64 %t9
+  %t11 = icmp eq i64 %t10, 281474976710656
+  br i1 %t11, label %conyes12, label %connext12
+conyes12:
+  %t13 = inttoptr i64 %t1 to ptr
+  %t14 = getelementptr i8, ptr %t13, i64 8
+  %t15 = load i64, ptr %t14
+  %t16 = inttoptr i64 %t1 to ptr
+  %t17 = getelementptr i8, ptr %t16, i64 16
+  %t18 = load i64, ptr %t17
+  %t19 = icmp eq i64 %t18, 562949953421315
+  %t20 = and i64 %t18, 1
+  %t21 = icmp eq i64 %t20, 0
+  %t22 = inttoptr i64 %t18 to ptr
+  %t23 = select i1 %t21, ptr %t22, ptr @mdk_disc_none
+  %t24 = load i64, ptr %t23
+  %t25 = select i1 %t19, i64 281474976710657, i64 %t24
+  %t26 = icmp eq i64 %t25, 281474976710656
+  br i1 %t26, label %conyes27, label %connext27
+conyes27:
+  %t28 = inttoptr i64 %t18 to ptr
+  %t29 = getelementptr i8, ptr %t28, i64 8
+  %t30 = load i64, ptr %t29
+  %t31 = inttoptr i64 %t18 to ptr
+  %t32 = getelementptr i8, ptr %t31, i64 16
+  %t33 = load i64, ptr %t32
+  %t34 = icmp eq i64 %t33, 562949953421315
+  %t35 = and i64 %t33, 1
+  %t36 = icmp eq i64 %t35, 0
+  %t37 = inttoptr i64 %t33 to ptr
+  %t38 = select i1 %t36, ptr %t37, ptr @mdk_disc_none
+  %t39 = load i64, ptr %t38
+  %t40 = select i1 %t34, i64 281474976710657, i64 %t39
+  %t41 = icmp eq i64 %t40, 281474976710656
+  br i1 %t41, label %conyes42, label %connext42
+conyes42:
+  %t43 = inttoptr i64 %t33 to ptr
+  %t44 = getelementptr i8, ptr %t43, i64 8
+  %t45 = load i64, ptr %t44
+  %t46 = inttoptr i64 %t33 to ptr
+  %t47 = getelementptr i8, ptr %t46, i64 16
+  %t48 = load i64, ptr %t47
+  %t49 = icmp eq i64 %t48, 562949953421315
+  %t50 = and i64 %t48, 1
+  %t51 = icmp eq i64 %t50, 0
+  %t52 = inttoptr i64 %t48 to ptr
+  %t53 = select i1 %t51, ptr %t52, ptr @mdk_disc_none
+  %t54 = load i64, ptr %t53
+  %t55 = select i1 %t49, i64 281474976710657, i64 %t54
+  %t56 = icmp eq i64 %t55, 281474976710656
+  br i1 %t56, label %conyes57, label %connext57
+conyes57:
+  %t58 = inttoptr i64 %t48 to ptr
+  %t59 = getelementptr i8, ptr %t58, i64 8
+  %t60 = load i64, ptr %t59
+  %t61 = inttoptr i64 %t48 to ptr
+  %t62 = getelementptr i8, ptr %t61, i64 16
+  %t63 = load i64, ptr %t62
+  %t64 = inttoptr i64 %t1 to ptr
+  %t65 = getelementptr i8, ptr %t64, i64 8
+  %t66 = load i64, ptr %t65
+  %t67 = inttoptr i64 %t1 to ptr
+  %t68 = getelementptr i8, ptr %t67, i64 16
+  %t69 = load i64, ptr %t68
+  %t70 = inttoptr i64 %t69 to ptr
+  %t71 = getelementptr i8, ptr %t70, i64 8
+  %t72 = load i64, ptr %t71
+  %t73 = inttoptr i64 %t69 to ptr
+  %t74 = getelementptr i8, ptr %t73, i64 16
+  %t75 = load i64, ptr %t74
+  %t76 = inttoptr i64 %t75 to ptr
+  %t77 = getelementptr i8, ptr %t76, i64 8
+  %t78 = load i64, ptr %t77
+  %t79 = inttoptr i64 %t75 to ptr
+  %t80 = getelementptr i8, ptr %t79, i64 16
+  %t81 = load i64, ptr %t80
+  %t82 = inttoptr i64 %t81 to ptr
+  %t83 = getelementptr i8, ptr %t82, i64 8
+  %t84 = load i64, ptr %t83
+  %t85 = inttoptr i64 %t81 to ptr
+  %t86 = getelementptr i8, ptr %t85, i64 16
+  %t87 = load i64, ptr %t86
+  %t88 = sub i64 %t72, 1
+  %t89 = call { i64, i1 } @llvm.sadd.with.overflow.i64(i64 %t66, i64 %t88)
+  %t90 = extractvalue { i64, i1 } %t89, 0
+  %t91 = extractvalue { i64, i1 } %t89, 1
+  br i1 %t91, label %intovf92, label %intok92
+intovf92:
+  %t93 = ashr i64 %t66, 1
+  %t94 = ashr i64 %t72, 1
+  call void @mdk_int_overflow(i64 0, i64 %t93, i64 %t94)
   unreachable
-intok91:
-  %t94 = sub i64 %t77, 1
-  %t95 = call { i64, i1 } @llvm.sadd.with.overflow.i64(i64 %t89, i64 %t94)
-  %t96 = extractvalue { i64, i1 } %t95, 0
-  %t97 = extractvalue { i64, i1 } %t95, 1
-  br i1 %t97, label %intovf98, label %intok98
-intovf98:
-  %t99 = ashr i64 %t89, 1
-  %t100 = ashr i64 %t77, 1
-  call void @mdk_int_overflow(i64 0, i64 %t99, i64 %t100)
+intok92:
+  %t95 = sub i64 %t78, 1
+  %t96 = call { i64, i1 } @llvm.sadd.with.overflow.i64(i64 %t90, i64 %t95)
+  %t97 = extractvalue { i64, i1 } %t96, 0
+  %t98 = extractvalue { i64, i1 } %t96, 1
+  br i1 %t98, label %intovf99, label %intok99
+intovf99:
+  %t100 = ashr i64 %t90, 1
+  %t101 = ashr i64 %t78, 1
+  call void @mdk_int_overflow(i64 0, i64 %t100, i64 %t101)
   unreachable
-intok98:
-  %t101 = sub i64 %t83, 1
-  %t102 = call { i64, i1 } @llvm.sadd.with.overflow.i64(i64 %t96, i64 %t101)
-  %t103 = extractvalue { i64, i1 } %t102, 0
-  %t104 = extractvalue { i64, i1 } %t102, 1
-  br i1 %t104, label %intovf105, label %intok105
-intovf105:
-  %t106 = ashr i64 %t96, 1
-  %t107 = ashr i64 %t83, 1
-  call void @mdk_int_overflow(i64 0, i64 %t106, i64 %t107)
+intok99:
+  %t102 = sub i64 %t84, 1
+  %t103 = call { i64, i1 } @llvm.sadd.with.overflow.i64(i64 %t97, i64 %t102)
+  %t104 = extractvalue { i64, i1 } %t103, 0
+  %t105 = extractvalue { i64, i1 } %t103, 1
+  br i1 %t105, label %intovf106, label %intok106
+intovf106:
+  %t107 = ashr i64 %t97, 1
+  %t108 = ashr i64 %t84, 1
+  call void @mdk_int_overflow(i64 0, i64 %t107, i64 %t108)
   unreachable
-intok105:
-  store i64 %t103, ptr %t1
-  br label %decend2
-connext56:
-  store i64 1, ptr %t1
-  br label %decend2
-connext41:
-  store i64 1, ptr %t1
-  br label %decend2
-connext26:
-  store i64 1, ptr %t1
-  br label %decend2
-connext11:
-  store i64 1, ptr %t1
-  br label %decend2
-decend2:
-  %t108 = load i64, ptr %t1
-  %t109 = ashr i64 %t108, 1
-  call void @mdk_print_int(i64 %t109)
+intok106:
+  store i64 %t104, ptr %t2
+  br label %decend3
+connext57:
+  store i64 1, ptr %t2
+  br label %decend3
+connext42:
+  store i64 1, ptr %t2
+  br label %decend3
+connext27:
+  store i64 1, ptr %t2
+  br label %decend3
+connext12:
+  store i64 1, ptr %t2
+  br label %decend3
+decend3:
+  %t109 = load i64, ptr %t2
+  %t110 = ashr i64 %t109, 1
+  call void @mdk_print_int(i64 %t110)
   ret i32 0
 }
 ; mdk-module impl.5f5f757365725f5f3a3a53656d6967726f75707c284c6973742061297c.617070656e64
@@ -382,6 +384,10 @@ entry:
 
 ; mdk-module program
 @mdk_disc_none = private unnamed_addr constant i64 -1
+; mdk-module program
+@mdk_runtime_abi_2 = external constant i64
+; mdk-module program
+@mdk_program_abi_2 = constant i64 2
 ; mdk-module program
 @mdk.gen.dictcell.70726f6772616d..0 = internal constant [3 x i64] [i64 281474976710656, i64 5, i64 562949953421315]
 ; mdk-module program

@@ -1,8 +1,9 @@
+; mdk-abi-version 2
 ; Medaka native spike (Stage 2.4) — emitted textual LLVM IR.
 ; Value rep is PROVISIONAL (uniform 64-bit tagged word); see RUNTIME-DESIGN.md.
 declare noalias align 8 ptr @mdk_alloc(i64) allockind("alloc,zeroed") allocsize(0) "alloc-family"="mdk_gc"
 declare noalias align 8 ptr @mdk_alloc_atomic(i64) allockind("alloc,uninitialized") allocsize(0) "alloc-family"="mdk_gc"
-declare i64 @__mdk_apply(i64, i64, ptr)
+declare i64 @__mdk_apply(i64, i64, ptr nocapture readonly)
 declare void @mdk_oob() noreturn
 declare void @mdk_oob_at(i64) noreturn
 declare void @mdk_oob_msg(i64) noreturn
@@ -856,36 +857,37 @@ intok422:
 ; mdk-module program
 define i32 @mdk_program_main(i32 %argc, ptr %argv) {
 entry:
+  %t0 = load volatile i64, ptr @mdk_runtime_abi_2
   call void @mdk_set_args(i32 %argc, ptr %argv)
   call void @mdk.init.5f5f757365725f5f()
-  %t0 = load i64, ptr @mdk.global.6d356635663735373336353732356635665f5f6e616e42697473
-  %t1 = sub i64 2001, 1
-  %t2 = ashr i64 %t0, 1
-  %t3 = call { i64, i1 } @llvm.smul.with.overflow.i64(i64 %t2, i64 %t1)
-  %t4 = extractvalue { i64, i1 } %t3, 0
-  %t5 = extractvalue { i64, i1 } %t3, 1
-  br i1 %t5, label %intovf6, label %intok6
-intovf6:
-  %t7 = ashr i64 %t0, 1
-  %t8 = ashr i64 2001, 1
-  call void @mdk_int_overflow(i64 2, i64 %t7, i64 %t8)
+  %t1 = load i64, ptr @mdk.global.6d356635663735373336353732356635665f5f6e616e42697473
+  %t2 = sub i64 2001, 1
+  %t3 = ashr i64 %t1, 1
+  %t4 = call { i64, i1 } @llvm.smul.with.overflow.i64(i64 %t3, i64 %t2)
+  %t5 = extractvalue { i64, i1 } %t4, 0
+  %t6 = extractvalue { i64, i1 } %t4, 1
+  br i1 %t6, label %intovf7, label %intok7
+intovf7:
+  %t8 = ashr i64 %t1, 1
+  %t9 = ashr i64 2001, 1
+  call void @mdk_int_overflow(i64 2, i64 %t8, i64 %t9)
   unreachable
-intok6:
-  %t9 = or i64 %t4, 1
-  %t10 = load i64, ptr @mdk.global.6d356635663735373336353732356635665f5f63746c42697473
-  %t11 = sub i64 %t10, 1
-  %t12 = call { i64, i1 } @llvm.sadd.with.overflow.i64(i64 %t9, i64 %t11)
-  %t13 = extractvalue { i64, i1 } %t12, 0
-  %t14 = extractvalue { i64, i1 } %t12, 1
-  br i1 %t14, label %intovf15, label %intok15
-intovf15:
-  %t16 = ashr i64 %t9, 1
+intok7:
+  %t10 = or i64 %t5, 1
+  %t11 = load i64, ptr @mdk.global.6d356635663735373336353732356635665f5f63746c42697473
+  %t12 = sub i64 %t11, 1
+  %t13 = call { i64, i1 } @llvm.sadd.with.overflow.i64(i64 %t10, i64 %t12)
+  %t14 = extractvalue { i64, i1 } %t13, 0
+  %t15 = extractvalue { i64, i1 } %t13, 1
+  br i1 %t15, label %intovf16, label %intok16
+intovf16:
   %t17 = ashr i64 %t10, 1
-  call void @mdk_int_overflow(i64 0, i64 %t16, i64 %t17)
+  %t18 = ashr i64 %t11, 1
+  call void @mdk_int_overflow(i64 0, i64 %t17, i64 %t18)
   unreachable
-intok15:
-  %t18 = ashr i64 %t13, 1
-  call void @mdk_print_int(i64 %t18)
+intok16:
+  %t19 = ashr i64 %t14, 1
+  call void @mdk_print_int(i64 %t19)
   ret i32 0
 }
 ; mdk-module module.5f5f757365725f5f
@@ -960,6 +962,10 @@ else2:
 
 ; mdk-module program
 @mdk_disc_none = private unnamed_addr constant i64 -1
+; mdk-module program
+@mdk_runtime_abi_2 = external constant i64
+; mdk-module program
+@mdk_program_abi_2 = constant i64 2
 ; mdk-module module.5f5f757365725f5f
 @mdk.global.6d356635663735373336353732356635665f5f6e616e = global i64 0
 ; mdk-module module.5f5f757365725f5f
@@ -974,7 +980,22 @@ entry:
 }
 
 ; mdk-module program
-@mdk.gen.ctorcell.70726f6772616d..1 = internal constant [2 x i64] [i64 2, i64 ptrtoint (ptr @mdk.gen.eta.70726f6772616d.6d356635663735373336353732356635665f5f636d704c74.0 to i64)]
+define internal i64 @mdk.vectorcall.2(i64 %clos, ptr %argv) {
+entry:
+  %t0 = getelementptr i64, ptr %argv, i64 0
+  %t1 = load i64, ptr %t0
+  %t2 = getelementptr i64, ptr %argv, i64 1
+  %t3 = load i64, ptr %t2
+  %t4 = inttoptr i64 %clos to ptr
+  %t5 = getelementptr i8, ptr %t4, i64 8
+  %t6 = load i64, ptr %t5
+  %t7 = inttoptr i64 %t6 to ptr
+  %t8 = call i64 %t7(i64 %clos, i64 %t1, i64 %t3)
+  ret i64 %t8
+}
+
+; mdk-module program
+@mdk.gen.ctorcell.70726f6772616d..1 = internal constant [3 x i64] [i64 2, i64 ptrtoint (ptr @mdk.gen.eta.70726f6772616d.6d356635663735373336353732356635665f5f636d704c74.0 to i64), i64 ptrtoint (ptr @mdk.vectorcall.2 to i64)]
 ; mdk-module program
 define internal i64 @mdk.gen.eta.70726f6772616d.6d356635663735373336353732356635665f5f636d704c65.2(i64 %clos, i64 %arg0, i64 %arg1) {
 entry:
@@ -983,7 +1004,7 @@ entry:
 }
 
 ; mdk-module program
-@mdk.gen.ctorcell.70726f6772616d..3 = internal constant [2 x i64] [i64 2, i64 ptrtoint (ptr @mdk.gen.eta.70726f6772616d.6d356635663735373336353732356635665f5f636d704c65.2 to i64)]
+@mdk.gen.ctorcell.70726f6772616d..3 = internal constant [3 x i64] [i64 2, i64 ptrtoint (ptr @mdk.gen.eta.70726f6772616d.6d356635663735373336353732356635665f5f636d704c65.2 to i64), i64 ptrtoint (ptr @mdk.vectorcall.2 to i64)]
 ; mdk-module program
 define internal i64 @mdk.gen.eta.70726f6772616d.6d356635663735373336353732356635665f5f636d704774.4(i64 %clos, i64 %arg0, i64 %arg1) {
 entry:
@@ -992,7 +1013,7 @@ entry:
 }
 
 ; mdk-module program
-@mdk.gen.ctorcell.70726f6772616d..5 = internal constant [2 x i64] [i64 2, i64 ptrtoint (ptr @mdk.gen.eta.70726f6772616d.6d356635663735373336353732356635665f5f636d704774.4 to i64)]
+@mdk.gen.ctorcell.70726f6772616d..5 = internal constant [3 x i64] [i64 2, i64 ptrtoint (ptr @mdk.gen.eta.70726f6772616d.6d356635663735373336353732356635665f5f636d704774.4 to i64), i64 ptrtoint (ptr @mdk.vectorcall.2 to i64)]
 ; mdk-module program
 define internal i64 @mdk.gen.eta.70726f6772616d.6d356635663735373336353732356635665f5f636d704765.6(i64 %clos, i64 %arg0, i64 %arg1) {
 entry:
@@ -1001,7 +1022,7 @@ entry:
 }
 
 ; mdk-module program
-@mdk.gen.ctorcell.70726f6772616d..7 = internal constant [2 x i64] [i64 2, i64 ptrtoint (ptr @mdk.gen.eta.70726f6772616d.6d356635663735373336353732356635665f5f636d704765.6 to i64)]
+@mdk.gen.ctorcell.70726f6772616d..7 = internal constant [3 x i64] [i64 2, i64 ptrtoint (ptr @mdk.gen.eta.70726f6772616d.6d356635663735373336353732356635665f5f636d704765.6 to i64), i64 ptrtoint (ptr @mdk.vectorcall.2 to i64)]
 ; mdk-module program
 define internal i64 @mdk.gen.eta.70726f6772616d.6d356635663735373336353732356635665f5f636d704c74.8(i64 %clos, i64 %arg0, i64 %arg1) {
 entry:
@@ -1010,7 +1031,7 @@ entry:
 }
 
 ; mdk-module program
-@mdk.gen.ctorcell.70726f6772616d..9 = internal constant [2 x i64] [i64 2, i64 ptrtoint (ptr @mdk.gen.eta.70726f6772616d.6d356635663735373336353732356635665f5f636d704c74.8 to i64)]
+@mdk.gen.ctorcell.70726f6772616d..9 = internal constant [3 x i64] [i64 2, i64 ptrtoint (ptr @mdk.gen.eta.70726f6772616d.6d356635663735373336353732356635665f5f636d704c74.8 to i64), i64 ptrtoint (ptr @mdk.vectorcall.2 to i64)]
 ; mdk-module program
 define internal i64 @mdk.gen.eta.70726f6772616d.6d356635663735373336353732356635665f5f636d704c65.10(i64 %clos, i64 %arg0, i64 %arg1) {
 entry:
@@ -1019,7 +1040,7 @@ entry:
 }
 
 ; mdk-module program
-@mdk.gen.ctorcell.70726f6772616d..11 = internal constant [2 x i64] [i64 2, i64 ptrtoint (ptr @mdk.gen.eta.70726f6772616d.6d356635663735373336353732356635665f5f636d704c65.10 to i64)]
+@mdk.gen.ctorcell.70726f6772616d..11 = internal constant [3 x i64] [i64 2, i64 ptrtoint (ptr @mdk.gen.eta.70726f6772616d.6d356635663735373336353732356635665f5f636d704c65.10 to i64), i64 ptrtoint (ptr @mdk.vectorcall.2 to i64)]
 ; mdk-module program
 define internal i64 @mdk.gen.eta.70726f6772616d.6d356635663735373336353732356635665f5f636d704774.12(i64 %clos, i64 %arg0, i64 %arg1) {
 entry:
@@ -1028,7 +1049,7 @@ entry:
 }
 
 ; mdk-module program
-@mdk.gen.ctorcell.70726f6772616d..13 = internal constant [2 x i64] [i64 2, i64 ptrtoint (ptr @mdk.gen.eta.70726f6772616d.6d356635663735373336353732356635665f5f636d704774.12 to i64)]
+@mdk.gen.ctorcell.70726f6772616d..13 = internal constant [3 x i64] [i64 2, i64 ptrtoint (ptr @mdk.gen.eta.70726f6772616d.6d356635663735373336353732356635665f5f636d704774.12 to i64), i64 ptrtoint (ptr @mdk.vectorcall.2 to i64)]
 ; mdk-module program
 define internal i64 @mdk.gen.eta.70726f6772616d.6d356635663735373336353732356635665f5f636d704765.14(i64 %clos, i64 %arg0, i64 %arg1) {
 entry:
@@ -1037,7 +1058,7 @@ entry:
 }
 
 ; mdk-module program
-@mdk.gen.ctorcell.70726f6772616d..15 = internal constant [2 x i64] [i64 2, i64 ptrtoint (ptr @mdk.gen.eta.70726f6772616d.6d356635663735373336353732356635665f5f636d704765.14 to i64)]
+@mdk.gen.ctorcell.70726f6772616d..15 = internal constant [3 x i64] [i64 2, i64 ptrtoint (ptr @mdk.gen.eta.70726f6772616d.6d356635663735373336353732356635665f5f636d704765.14 to i64), i64 ptrtoint (ptr @mdk.vectorcall.2 to i64)]
 ; mdk-module program
 define internal i64 @mdk.gen.eta.70726f6772616d.6d356635663735373336353732356635665f5f636d704c74.16(i64 %clos, i64 %arg0, i64 %arg1) {
 entry:
@@ -1046,7 +1067,7 @@ entry:
 }
 
 ; mdk-module program
-@mdk.gen.ctorcell.70726f6772616d..17 = internal constant [2 x i64] [i64 2, i64 ptrtoint (ptr @mdk.gen.eta.70726f6772616d.6d356635663735373336353732356635665f5f636d704c74.16 to i64)]
+@mdk.gen.ctorcell.70726f6772616d..17 = internal constant [3 x i64] [i64 2, i64 ptrtoint (ptr @mdk.gen.eta.70726f6772616d.6d356635663735373336353732356635665f5f636d704c74.16 to i64), i64 ptrtoint (ptr @mdk.vectorcall.2 to i64)]
 ; mdk-module program
 define internal i64 @mdk.gen.eta.70726f6772616d.6d356635663735373336353732356635665f5f636d704c65.18(i64 %clos, i64 %arg0, i64 %arg1) {
 entry:
@@ -1055,7 +1076,7 @@ entry:
 }
 
 ; mdk-module program
-@mdk.gen.ctorcell.70726f6772616d..19 = internal constant [2 x i64] [i64 2, i64 ptrtoint (ptr @mdk.gen.eta.70726f6772616d.6d356635663735373336353732356635665f5f636d704c65.18 to i64)]
+@mdk.gen.ctorcell.70726f6772616d..19 = internal constant [3 x i64] [i64 2, i64 ptrtoint (ptr @mdk.gen.eta.70726f6772616d.6d356635663735373336353732356635665f5f636d704c65.18 to i64), i64 ptrtoint (ptr @mdk.vectorcall.2 to i64)]
 ; mdk-module program
 define internal i64 @mdk.gen.eta.70726f6772616d.6d356635663735373336353732356635665f5f636d704774.20(i64 %clos, i64 %arg0, i64 %arg1) {
 entry:
@@ -1064,7 +1085,7 @@ entry:
 }
 
 ; mdk-module program
-@mdk.gen.ctorcell.70726f6772616d..21 = internal constant [2 x i64] [i64 2, i64 ptrtoint (ptr @mdk.gen.eta.70726f6772616d.6d356635663735373336353732356635665f5f636d704774.20 to i64)]
+@mdk.gen.ctorcell.70726f6772616d..21 = internal constant [3 x i64] [i64 2, i64 ptrtoint (ptr @mdk.gen.eta.70726f6772616d.6d356635663735373336353732356635665f5f636d704774.20 to i64), i64 ptrtoint (ptr @mdk.vectorcall.2 to i64)]
 ; mdk-module program
 define internal i64 @mdk.gen.eta.70726f6772616d.6d356635663735373336353732356635665f5f636d704765.22(i64 %clos, i64 %arg0, i64 %arg1) {
 entry:
@@ -1073,7 +1094,7 @@ entry:
 }
 
 ; mdk-module program
-@mdk.gen.ctorcell.70726f6772616d..23 = internal constant [2 x i64] [i64 2, i64 ptrtoint (ptr @mdk.gen.eta.70726f6772616d.6d356635663735373336353732356635665f5f636d704765.22 to i64)]
+@mdk.gen.ctorcell.70726f6772616d..23 = internal constant [3 x i64] [i64 2, i64 ptrtoint (ptr @mdk.gen.eta.70726f6772616d.6d356635663735373336353732356635665f5f636d704765.22 to i64), i64 ptrtoint (ptr @mdk.vectorcall.2 to i64)]
 ; mdk-module program
 define internal i64 @mdk.gen.eta.70726f6772616d.6d356635663735373336353732356635665f5f636d704c74.24(i64 %clos, i64 %arg0, i64 %arg1) {
 entry:
@@ -1082,7 +1103,7 @@ entry:
 }
 
 ; mdk-module program
-@mdk.gen.ctorcell.70726f6772616d..25 = internal constant [2 x i64] [i64 2, i64 ptrtoint (ptr @mdk.gen.eta.70726f6772616d.6d356635663735373336353732356635665f5f636d704c74.24 to i64)]
+@mdk.gen.ctorcell.70726f6772616d..25 = internal constant [3 x i64] [i64 2, i64 ptrtoint (ptr @mdk.gen.eta.70726f6772616d.6d356635663735373336353732356635665f5f636d704c74.24 to i64), i64 ptrtoint (ptr @mdk.vectorcall.2 to i64)]
 ; mdk-module program
 define internal i64 @mdk.gen.eta.70726f6772616d.6d356635663735373336353732356635665f5f636d704c65.26(i64 %clos, i64 %arg0, i64 %arg1) {
 entry:
@@ -1091,7 +1112,7 @@ entry:
 }
 
 ; mdk-module program
-@mdk.gen.ctorcell.70726f6772616d..27 = internal constant [2 x i64] [i64 2, i64 ptrtoint (ptr @mdk.gen.eta.70726f6772616d.6d356635663735373336353732356635665f5f636d704c65.26 to i64)]
+@mdk.gen.ctorcell.70726f6772616d..27 = internal constant [3 x i64] [i64 2, i64 ptrtoint (ptr @mdk.gen.eta.70726f6772616d.6d356635663735373336353732356635665f5f636d704c65.26 to i64), i64 ptrtoint (ptr @mdk.vectorcall.2 to i64)]
 ; mdk-module program
 define internal i64 @mdk.gen.eta.70726f6772616d.6d356635663735373336353732356635665f5f636d704c65.28(i64 %clos, i64 %arg0, i64 %arg1) {
 entry:
@@ -1100,7 +1121,7 @@ entry:
 }
 
 ; mdk-module program
-@mdk.gen.ctorcell.70726f6772616d..29 = internal constant [2 x i64] [i64 2, i64 ptrtoint (ptr @mdk.gen.eta.70726f6772616d.6d356635663735373336353732356635665f5f636d704c65.28 to i64)]
+@mdk.gen.ctorcell.70726f6772616d..29 = internal constant [3 x i64] [i64 2, i64 ptrtoint (ptr @mdk.gen.eta.70726f6772616d.6d356635663735373336353732356635665f5f636d704c65.28 to i64), i64 ptrtoint (ptr @mdk.vectorcall.2 to i64)]
 ; mdk-module program
 define internal i64 @mdk.gen.eta.70726f6772616d.6d356635663735373336353732356635665f5f636d704774.30(i64 %clos, i64 %arg0, i64 %arg1) {
 entry:
@@ -1109,7 +1130,7 @@ entry:
 }
 
 ; mdk-module program
-@mdk.gen.ctorcell.70726f6772616d..31 = internal constant [2 x i64] [i64 2, i64 ptrtoint (ptr @mdk.gen.eta.70726f6772616d.6d356635663735373336353732356635665f5f636d704774.30 to i64)]
+@mdk.gen.ctorcell.70726f6772616d..31 = internal constant [3 x i64] [i64 2, i64 ptrtoint (ptr @mdk.gen.eta.70726f6772616d.6d356635663735373336353732356635665f5f636d704774.30 to i64), i64 ptrtoint (ptr @mdk.vectorcall.2 to i64)]
 ; mdk-module program
 define internal i64 @mdk.gen.eta.70726f6772616d.6d356635663735373336353732356635665f5f636d704765.32(i64 %clos, i64 %arg0, i64 %arg1) {
 entry:
@@ -1118,7 +1139,7 @@ entry:
 }
 
 ; mdk-module program
-@mdk.gen.ctorcell.70726f6772616d..33 = internal constant [2 x i64] [i64 2, i64 ptrtoint (ptr @mdk.gen.eta.70726f6772616d.6d356635663735373336353732356635665f5f636d704765.32 to i64)]
+@mdk.gen.ctorcell.70726f6772616d..33 = internal constant [3 x i64] [i64 2, i64 ptrtoint (ptr @mdk.gen.eta.70726f6772616d.6d356635663735373336353732356635665f5f636d704765.32 to i64), i64 ptrtoint (ptr @mdk.vectorcall.2 to i64)]
 ; mdk-module program
 define internal i64 @mdk.gen.eta.70726f6772616d.6d356635663735373336353732356635665f5f636d704c65.34(i64 %clos, i64 %arg0, i64 %arg1) {
 entry:
@@ -1127,7 +1148,7 @@ entry:
 }
 
 ; mdk-module program
-@mdk.gen.ctorcell.70726f6772616d..35 = internal constant [2 x i64] [i64 2, i64 ptrtoint (ptr @mdk.gen.eta.70726f6772616d.6d356635663735373336353732356635665f5f636d704c65.34 to i64)]
+@mdk.gen.ctorcell.70726f6772616d..35 = internal constant [3 x i64] [i64 2, i64 ptrtoint (ptr @mdk.gen.eta.70726f6772616d.6d356635663735373336353732356635665f5f636d704c65.34 to i64), i64 ptrtoint (ptr @mdk.vectorcall.2 to i64)]
 ; mdk-module program
 define internal i64 @mdk.gen.eta.70726f6772616d.6d356635663735373336353732356635665f5f636d704c74.36(i64 %clos, i64 %arg0, i64 %arg1) {
 entry:
@@ -1136,7 +1157,7 @@ entry:
 }
 
 ; mdk-module program
-@mdk.gen.ctorcell.70726f6772616d..37 = internal constant [2 x i64] [i64 2, i64 ptrtoint (ptr @mdk.gen.eta.70726f6772616d.6d356635663735373336353732356635665f5f636d704c74.36 to i64)]
+@mdk.gen.ctorcell.70726f6772616d..37 = internal constant [3 x i64] [i64 2, i64 ptrtoint (ptr @mdk.gen.eta.70726f6772616d.6d356635663735373336353732356635665f5f636d704c74.36 to i64), i64 ptrtoint (ptr @mdk.vectorcall.2 to i64)]
 ; mdk-module program
 define internal i64 @mdk.gen.eta.70726f6772616d.6d356635663735373336353732356635665f5f636d704c65.38(i64 %clos, i64 %arg0, i64 %arg1) {
 entry:
@@ -1145,7 +1166,7 @@ entry:
 }
 
 ; mdk-module program
-@mdk.gen.ctorcell.70726f6772616d..39 = internal constant [2 x i64] [i64 2, i64 ptrtoint (ptr @mdk.gen.eta.70726f6772616d.6d356635663735373336353732356635665f5f636d704c65.38 to i64)]
+@mdk.gen.ctorcell.70726f6772616d..39 = internal constant [3 x i64] [i64 2, i64 ptrtoint (ptr @mdk.gen.eta.70726f6772616d.6d356635663735373336353732356635665f5f636d704c65.38 to i64), i64 ptrtoint (ptr @mdk.vectorcall.2 to i64)]
 ; mdk-module program
 define internal i64 @mdk.gen.eta.70726f6772616d.6d356635663735373336353732356635665f5f636d704765.40(i64 %clos, i64 %arg0, i64 %arg1) {
 entry:
@@ -1154,4 +1175,4 @@ entry:
 }
 
 ; mdk-module program
-@mdk.gen.ctorcell.70726f6772616d..41 = internal constant [2 x i64] [i64 2, i64 ptrtoint (ptr @mdk.gen.eta.70726f6772616d.6d356635663735373336353732356635665f5f636d704765.40 to i64)]
+@mdk.gen.ctorcell.70726f6772616d..41 = internal constant [3 x i64] [i64 2, i64 ptrtoint (ptr @mdk.gen.eta.70726f6772616d.6d356635663735373336353732356635665f5f636d704765.40 to i64), i64 ptrtoint (ptr @mdk.vectorcall.2 to i64)]

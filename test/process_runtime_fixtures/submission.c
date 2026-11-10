@@ -4,6 +4,7 @@
 #include <gc.h>
 #include "medaka_process.h"
 #include "medaka_runtime.h"
+const long long MDK_PROGRAM_ABI_SYMBOL = MDK_ABI_VERSION;
 #include <errno.h>
 #include <fcntl.h>
 #include <linux/filter.h>
