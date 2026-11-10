@@ -4205,3 +4205,19 @@ sources = ["compiler/backend/package_identity.mdk", "compiler/backend/package_id
 corpus = []
 toolchain = ["clang", "node>=24", "wasm-tools"]
 link = "production"
+
+[[gate]]
+name = "diff_compiler_gc_stress"
+area = "backend"
+shard = "gates_1"
+project = "compiler"
+tiers = ["merge"]
+cost = "cheap"
+kind = "exec"
+migration = "shell:instrumentation"
+run = "test/diff_compiler_gc_stress.sh"
+oracles = []
+sources = ["runtime/medaka_rt.c", "runtime/medaka_process.c", "test/diff_compiler_gc_stress.sh"]
+corpus = ["test/stack_fixtures", "test/llvm_fixtures_typed", "test/bench_fixtures", "test/gc_stress_fixtures", "test/process_runtime_fixtures"]
+toolchain = ["clang"]
+link = "production"

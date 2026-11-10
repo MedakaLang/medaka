@@ -1,0 +1,27 @@
+-- Live strings under forced collection: join 20k words, split them, count each in a String-keyed map.
+-- Expected output 100560: the number of distinct keys plus the sum of count * key length,
+-- recomputed outside Medaka.
+import string.{split, join}
+import map.{Map(..), insertWith, size, foldlWithKey}
+
+mkWords : Int -> List String -> List String
+mkWords n acc =
+  if n == 0 then
+    acc
+  else
+    mkWords (n - 1) ("w" ++ intToString (n * 7919 % 5000) :: acc)
+
+count : List String -> Map String Int -> Map String Int
+count ws m = match ws
+  [] => m
+  w :: rest => count rest (insertWith (+) w 1 m)
+
+workload : Unit -> Int
+workload _ =
+  let text = join " " (mkWords 20000 [])
+  let m = count (split " " text) Tip
+  let weight = foldlWithKey (a k v => a + v * stringLength k) 0 m
+  size m + weight
+
+main : <IO> Unit
+main = putStrLn (intToString (workload ()))
