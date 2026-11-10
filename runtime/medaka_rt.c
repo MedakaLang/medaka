@@ -1876,9 +1876,21 @@ long long mdk_append(long long a, long long b) {
 /* Array cell: [i64 count | elem0@8 | ...]; total 8*(count+1) bytes.
    count is raw (untagged); Int args are tagged (>> 1 to untag).
    Native extern catalog slice 7 (array leaf). */
+static noreturn void mdk_array_make_error(const char *message) {
+  mdk_flush_run_stdout_on_abort();
+  mdk_abort_coded(0, "E-PANIC", message, 0, 0, 0);
+  exit(1);
+}
+
 long long mdk_array_make(long long n_tagged, long long x) {
   long long n = n_tagged >> 1;
-  long long *cell = (long long *)mdk_alloc(8 * (n + 1));
+  if (n < 0) mdk_array_make_error("arrayMake: invalid array length");
+  if (n > LLONG_MAX / (long long)sizeof(long long) - 1 ||
+      (unsigned long long)n > SIZE_MAX / sizeof(long long) - 1)
+    mdk_array_make_error("arrayMake: array size overflow");
+  long long bytes = (n + 1) * (long long)sizeof(long long);
+  long long *cell = (long long *)mdk_alloc(bytes);
+  if (cell == NULL) mdk_array_make_error("arrayMake: allocation failed");
   cell[0] = n;
   for (long long i = 0; i < n; i++) cell[i + 1] = x;
   return (long long)cell;
