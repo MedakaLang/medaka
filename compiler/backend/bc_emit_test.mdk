@@ -1,9 +1,9 @@
 import backend.bc_emit.{emitObject}
 import backend.bc_emit_state.{
-  EmitFault(..), newState, literal, orderedConstants
+  EmitFault(..), newState, literal, orderedConstants, sourceSite
 }
 import backend.bc_object.{
-  BytecodeObject, NumberKind(..), Constant(..), encodeObject
+  BytecodeObject, NumberKind(..), Constant(..), SourceSite(..), encodeObject
 }
 import backend.bc_isa.{Instruction(..), decodeInstructions}
 import backend.bc_validate.{validateObject}
@@ -15,7 +15,7 @@ import types.program_facts.{emptyFacts}
 import types.annotate.{annotateProgram}
 import frontend.parser.{parse}
 import frontend.desugar.{desugar}
-import frontend.ast.{Lit(..)}
+import frontend.ast.{Lit(..), Loc(..)}
 import ir.core_ir_lower.{lowerProgramEmitWith}
 import test.{Expectation, expectAll, expectEqual, expectTrue, fail}
 
@@ -302,4 +302,91 @@ test "literal pools preserve NaN payloads and embedded string bytes" =
         TextConstant "a\0b",
       ]
       (orderedConstants state),
+  ]
+
+test "sequential block drops intermediate values and returns the final expression" = withObject
+  "main =\n  17\n  42\n"
+  (object =>
+    expectEqual
+      [
+        Instruction 0 [0],
+        Instruction 3 [],
+        Instruction 0 [1],
+        Instruction 35 [],
+      ]
+      (instructions object 0))
+
+test "literal arithmetic emits checked Int and IEEE Float operations" = expectAll
+  [
+    withObject "main = 2 + 3\n" (object =>
+      expectEqual
+        [
+          Instruction 0 [0],
+          Instruction 0 [1],
+          Instruction 38 [0, 0],
+          Instruction 35 [],
+        ]
+        (instructions object 0)),
+    withObject "main = 2.0 / 0.0\n" (object =>
+      expectEqual
+        [
+          Instruction 0 [0],
+          Instruction 0 [1],
+          Instruction 43 [1],
+          Instruction 35 [],
+        ]
+        (instructions object 0)),
+  ]
+
+test "cons and String append preserve operand order" = expectAll [
+  withObject "main = 1 :: []\n" (object =>
+    expectEqual
+      [
+        Instruction 0 [0],
+        Instruction 14 [],
+        Instruction 13 [],
+        Instruction 35 [],
+      ]
+      (instructions object 0)),
+  withObject "main = \"a\" ++ \"b\"\n" (object =>
+    expectEqual
+      [
+        Instruction 0 [0],
+        Instruction 0 [1],
+        Instruction 56 [10],
+        Instruction 35 [],
+      ]
+      (instructions object 0)),
+]
+
+test "trap sites are interned by file line and column with a synthetic sentinel" =
+  let state = newState ()
+  let a = sourceSite state (Loc "first.mdk" 3 7 3 10)
+  let same = sourceSite state (Loc "first.mdk" 3 7 4 0)
+  let other = sourceSite state (Loc "second.mdk" 3 7 3 10)
+  let synthetic = sourceSite state (Loc "" 0 0 0 0)
+  expectAll [
+    expectEqual [1, 1, 2, 0] [a, same, other, synthetic],
+    expectEqual
+      [SourceSite "second.mdk" 3 7, SourceSite "first.mdk" 3 7, NoSourceSite]
+      !state.sites,
+  ]
+
+test "block final bindings return Unit and lexical shadowing uses fresh slots" = expectAll
+  [
+    withObject "main =\n  1\n  let x = 2\n" (object =>
+      expectEqual UnitConstant (getAt 2 (object : BytecodeObject).constants)),
+    withObject "main =\n  let x = 1\n  x\n  let x = 2\n  x\n" (object =>
+      expectEqual
+        [
+          Instruction 0 [0],
+          Instruction 2 [0],
+          Instruction 1 [0],
+          Instruction 3 [],
+          Instruction 0 [1],
+          Instruction 2 [1],
+          Instruction 1 [1],
+          Instruction 35 [],
+        ]
+        (instructions object 0)),
   ]

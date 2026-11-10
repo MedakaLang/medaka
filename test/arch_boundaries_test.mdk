@@ -1530,3 +1530,6 @@ test "arch_boundaries: every forced-above and forced-below Position cell names a
       expectEqual
         []
         (layerPositionProblems (layerTableIds ls) rows (loadModules ()))
+
+test "arch_boundaries: backend.bc_emit_prim selects scalar instructions" =
+  closurePin "backend.bc_emit_prim"

@@ -1,7 +1,9 @@
 import backend.bc_frames.{FunctionFrame, FramedNode, FramedClause, ChildRole}
-import backend.bc_object.{Constant(..), NumberKind(..), FunctionCode}
+import backend.bc_object.{
+  Constant(..), NumberKind(..), FunctionCode, SourceSite(..)
+}
 import backend.bc_asm.{AsmItem(..), AsmOperand(..)}
-import frontend.ast.{Lit(..)}
+import frontend.ast.{Lit(..), Loc(..)}
 import map as M
 import list.{reverse}
 import support.symbol_encoding.{encodePair}
@@ -24,6 +26,9 @@ public export data EmitState = EmitState {
   constantIds : Ref (M.Map (Int, String, U64) Int),
   nextConstant : Ref Int,
   functions : Ref (M.Map Int FunctionCode),
+  sites : Ref (List SourceSite),
+  siteIds : Ref (M.Map (String, Int, Int) Int),
+  nextSite : Ref Int,
 }
 public export data FunctionEmit = FunctionEmit {
   unit : FunctionUnit,
@@ -43,6 +48,9 @@ newState () =
     (Ref empty)
     (Ref 0)
     (Ref empty)
+    (Ref [NoSourceSite])
+    (Ref empty)
+    (Ref 1)
 
 export
 newFunction : FunctionUnit -> FunctionEmit
@@ -196,3 +204,19 @@ orderedUnits state = reverse !state.units
 export
 orderedConstants : EmitState -> List Constant
 orderedConstants state = reverse !state.constants
+
+export
+sourceSite : EmitState -> Loc -> Int
+sourceSite state (Loc file line column _ _) =
+  if file == "" || line <= 0 then
+    0
+  else
+    let key = (file, line, column)
+    match M.get key !state.siteIds
+      Some index => index
+      None =>
+        let index = !state.nextSite
+        state.nextSite := index + 1
+        state.siteIds := M.set key index !state.siteIds
+        state.sites := SourceSite file line column :: !state.sites
+        index

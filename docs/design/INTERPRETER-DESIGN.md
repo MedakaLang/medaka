@@ -218,7 +218,8 @@ of external symbols; resolving imported identities remains the linker's job.
 
 `backend.bc_emit.emitObject` emits the initial single-module function subset:
 literals, lexical reads, nonrecursive variable/wildcard lets, conditionals,
-tuples/lists/arrays, nested closures and direct/dynamic applications. Each
+tuples/lists/arrays, nested closures, direct/dynamic applications, sequential
+blocks and scalar primitives with known representations. Each
 top-level frame tree has its own identity scope; argument-prefix slots are copied
 to the frame's lexical binder slots, and capture construction preserves the
 frame planner's raw captured values. Literal pools retain numeric representation
@@ -229,9 +230,19 @@ BCO before returning it. No partial object escapes an unsupported construct.
 The current subset has no module initialization or imported symbols. It accepts
 ordinary functions and the nullary `main` value entry, with `initializer = None`;
 other nullary globals, cross-module owners, implementation dictionaries, pattern
-matching, primitives, record operations, ranges and blocks are refused. A source
+matching, record operations, ranges and primitives without representation
+evidence are refused. A source
 `main` is not substituted for the module initializer. `VmBackend` is an internal
 lowering target, with no CLI target profile or execution route yet.
+
+Primitive lowering uses explicit scalar tags or matching literal heads; an empty
+tag never defaults to Int. Int arithmetic checks overflow and zero divisors;
+fixed-width arithmetic wraps, with checked division/remainder; Float operations
+retain IEEE behavior. Checked binary instructions carry interned source sites.
+Unary Core nodes have no location, so their checked operations use the synthetic
+site. String append is supported; list append is refused. Sequential blocks drop
+intermediate expressions, preserve lexical shadowing, and return Unit after a
+final binding. Recursive block lets and refutable patterns remain unsupported.
 
 Stack operands are evaluated and pushed left to right. Rows record consumption
 and production separately. `Counted i base` consumes the count in operand `i`
@@ -401,6 +412,7 @@ Planned files are named without extensions; they do not exist yet.
 | `backend/bc_isa` | backend, leaf | the instruction set as data: opcode rows (name, ordinal, operand shape, stack effect); renders the generated C opcode header | `support/` | OCaml `bytecomp/instruct.ml` + generated `instruct.h`; GHC `GHC.ByteCode.Instr` | ordinals unique, encoding round-trips, header text equals the checked-in file |
 | `backend/bc_frames` | backend | resolves the final Core tree into local/capture/global reads, frame slots and flat closure captures | `ir/core_ir`, `ir/core_walk`, stdlib collections | GHC `StgToByteCode`'s `BCEnv`; OCaml `bytegen` stack discipline | nested lets, shadowing, transitive captures, recursive cells, guards and shared or-pattern bodies |
 | `backend/bc_emit` | backend | Core IR + Plan to instructions: expressions, calls by `CallMode`, decision trees, prims, extern references | `bc_isa`, `bc_frames`, `bc_object`, `ir/`, `emit_plan`, `extern_catalog` | GHC `GHC.StgToByteCode`; OCaml `bytegen.ml` | per-construct emission goldens; every `CExpr` arm covered (`[T-GLOBAL-TABLE]`) |
+| `backend/bc_emit_prim` | backend | scalar representation evidence and primitive instruction selection | `bc_isa`, `bc_emit_state`, `ir/core_ir`, `frontend/ast` | typed scalar instruction selection | checked/wrapping/Float distinctions; unknown representations rejected |
 | `backend/bc_emit_state` | backend | scoped function indices, literal interning and per-function instruction buffers | `bc_frames`, `bc_object`, `bc_asm`, `frontend/ast` | constant pools and closure-conversion environments | cross-function frame identities, capture forwarding, exact literal representations |
 | `backend/bc_object` | backend, leaf | the BCO: constant pool, code, reference table; encode and decode | `support/` | GHC `GHC.ByteCode.Asm`/`Types`; OCaml `emitcode.ml` | round-trip, malformed input refused with a located fault |
 | `backend/bc_asm` | backend | resolves function-local labels and switch destinations to encoded byte offsets | `bc_isa`, `bc_object` | GHC `GHC.ByteCode.Asm`; OCaml `emitcode.ml` | forward/backward branches, switch relocation, malformed labels and operand kinds |

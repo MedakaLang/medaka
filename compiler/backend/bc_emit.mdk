@@ -1,12 +1,11 @@
 import backend.bc_emit_state.*
+import backend.bc_emit_prim.{binaryPrimitive, unaryPrimitive}
 import backend.bc_frames.{
   FramedNode, FrameRead, FrameAccess(..), SlotBinding, Capture, ChildRole(..),
   BindingSite(..), layoutFunction
 }
 import backend.bc_asm.{AsmItem(..), AsmOperand(..), assemble}
-import backend.bc_object.{
-  BytecodeObject(..), FunctionCode(..), Reference(..), SourceSite(..)
-}
+import backend.bc_object.{BytecodeObject(..), FunctionCode(..), Reference(..)}
 import backend.bc_isa.{isaVersion}
 import backend.bc_validate.{validateObject}
 import backend.runtime_layout.{abiVersion}
@@ -20,8 +19,8 @@ import types.capability_manifest.{ManifestRequirement}
 import frontend.ast.{Pat(..), Lit(..)}
 import frontend.runtime_constructors.{RuntimeCtorId(..), namedRuntimeCtor}
 import ir.core_ir.{
-  CProgram(..), CBind(..), CClause(..), CExpr(..), CallSite(..), CallMode(..),
-  originModule, DeclFacts
+  CProgram(..), CBind(..), CClause(..), CExpr(..), CStmt(..), CallSite(..),
+  CallMode(..), originModule, DeclFacts
 }
 import map as M
 import list.{reverse, zip}
@@ -165,6 +164,44 @@ consValues output count =
     instruction output 13 []
     consValues output (count - 1)
 
+emitBlock : EmitState ->
+  FunctionEmit ->
+  FramedNode ->
+  List CStmt ->
+  Result EmitFault Unit
+emitBlock state output node = start
+  where
+    start statements = go 0 statements node.children node.bindings
+    unit () = do
+      index <- literal state LUnit
+      Ok (instruction output 0 [index])
+    go _ [] [] [] = unit ()
+    go i (statement :: rest) ((StatementValue j, value) :: children) ((StatementSite k, bindings) :: moreBindings) =
+      if i /= j || i /= k then
+        failure output "misordered block frame"
+      else do
+        match statement
+          CSLet True _ _ =>
+            failure output "recursive block let is not supported yet"
+          _ => Ok ()
+        emitExpr state output value
+        match statement
+          CSExpr _ =>
+            if isEmpty rest then
+              Ok ()
+            else
+              instruction output 3 []
+              go (i + 1) rest children moreBindings
+          CSLet _ pattern _ => do
+            storePattern output pattern bindings
+            go (i + 1) rest children moreBindings
+          CSAssign _ _ => match bindings
+            [binding] =>
+              instruction output 2 [binding.slot]
+              go (i + 1) rest children moreBindings
+            _ => failure output "missing assignment frame binding"
+    go _ _ _ _ = failure output "incomplete block frame"
+
 emitExpr : EmitState -> FunctionEmit -> FramedNode -> Result EmitFault Unit
 emitExpr state output node = match node.source
   CLit value => do
@@ -193,8 +230,20 @@ emitExpr state output node = match node.source
   CMatch _ _ => failure output "match emission is not supported yet"
   CDecision _ _ _ =>
     failure output "decision-tree emission is not supported yet"
-  CBinPrim _ _ _ _ _ => failure output "primitive emission is not supported yet"
-  CUnOp _ _ => failure output "unary primitive emission is not supported yet"
+  CBinPrim "::" _ _ _ _ => do
+    emitChild state output node LeftOperand
+    emitChild state output node RightOperand
+    Ok (instruction output 13 [])
+  CBinPrim op left right tag site => do
+    (opcode, kind, checked) <- binaryPrimitive op tag left right
+    emitChild state output node LeftOperand
+    emitChild state output node RightOperand
+    let operands = if checked then [kind, sourceSite state site] else [kind]
+    Ok (instruction output opcode operands)
+  CUnOp op value => do
+    (opcode, operands) <- unaryPrimitive op value
+    emitChild state output node UnaryOperand
+    Ok (instruction output opcode operands)
   CRecord _ _ => failure output "record emission is not supported yet"
   CFieldAccess _ _ _ _ => failure output "field emission is not supported yet"
   CRecordUpdate _ _ _ =>
@@ -204,7 +253,7 @@ emitExpr state output node = match node.source
   CRangeList _ _ _ => failure output "list range emission is not supported yet"
   CRangeArray _ _ _ =>
     failure output "array range emission is not supported yet"
-  CBlock _ => failure output "block emission is not supported yet"
+  CBlock statements => emitBlock state output node statements
   CMethod _ _ => failure output "method emission is not supported yet"
   CDict _ _ => failure output "dictionary emission is not supported yet"
 
@@ -323,7 +372,7 @@ emitObject requirement moduleName (cp@(CProgram binds _ _ impls _ facts)) plan =
               (orderedConstants state)
               (map (unit => BytecodeFunction unit.index) (orderedUnits state))
               (M.values !state.functions)
-              [NoSourceSite]
+              (reverse !state.sites)
               None
           match validateObject object
             Err fault => Err (EmitFault moduleName (display fault))

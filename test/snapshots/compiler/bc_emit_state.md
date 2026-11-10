@@ -1,11 +1,13 @@
 # META
-source_lines=198
+source_lines=222
 stages=DESUGAR,MARK
 # SOURCE
 import backend.bc_frames.{FunctionFrame, FramedNode, FramedClause, ChildRole}
-import backend.bc_object.{Constant(..), NumberKind(..), FunctionCode}
+import backend.bc_object.{
+  Constant(..), NumberKind(..), FunctionCode, SourceSite(..)
+}
 import backend.bc_asm.{AsmItem(..), AsmOperand(..)}
-import frontend.ast.{Lit(..)}
+import frontend.ast.{Lit(..), Loc(..)}
 import map as M
 import list.{reverse}
 import support.symbol_encoding.{encodePair}
@@ -28,6 +30,9 @@ public export data EmitState = EmitState {
   constantIds : Ref (M.Map (Int, String, U64) Int),
   nextConstant : Ref Int,
   functions : Ref (M.Map Int FunctionCode),
+  sites : Ref (List SourceSite),
+  siteIds : Ref (M.Map (String, Int, Int) Int),
+  nextSite : Ref Int,
 }
 public export data FunctionEmit = FunctionEmit {
   unit : FunctionUnit,
@@ -47,6 +52,9 @@ newState () =
     (Ref empty)
     (Ref 0)
     (Ref empty)
+    (Ref [NoSourceSite])
+    (Ref empty)
+    (Ref 1)
 
 export
 newFunction : FunctionUnit -> FunctionEmit
@@ -200,12 +208,28 @@ orderedUnits state = reverse !state.units
 export
 orderedConstants : EmitState -> List Constant
 orderedConstants state = reverse !state.constants
+
+export
+sourceSite : EmitState -> Loc -> Int
+sourceSite state (Loc file line column _ _) =
+  if file == "" || line <= 0 then
+    0
+  else
+    let key = (file, line, column)
+    match M.get key !state.siteIds
+      Some index => index
+      None =>
+        let index = !state.nextSite
+        state.nextSite := index + 1
+        state.siteIds := M.set key index !state.siteIds
+        state.sites := SourceSite file line column :: !state.sites
+        index
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("backend" "bc_frames") ((mem "FunctionFrame" false) (mem "FramedNode" false) (mem "FramedClause" false) (mem "ChildRole" false))))
-(DUse false (UseGroup ("backend" "bc_object") ((mem "Constant" true) (mem "NumberKind" true) (mem "FunctionCode" false))))
+(DUse false (UseGroup ("backend" "bc_object") ((mem "Constant" true) (mem "NumberKind" true) (mem "FunctionCode" false) (mem "SourceSite" true))))
 (DUse false (UseGroup ("backend" "bc_asm") ((mem "AsmItem" true) (mem "AsmOperand" true))))
-(DUse false (UseGroup ("frontend" "ast") ((mem "Lit" true))))
+(DUse false (UseGroup ("frontend" "ast") ((mem "Lit" true) (mem "Loc" true))))
 (DUse false (UseAlias ("map") "M"))
 (DUse false (UseGroup ("list") ((mem "reverse" false))))
 (DUse false (UseGroup ("support" "symbol_encoding") ((mem "encodePair" false))))
@@ -214,10 +238,10 @@ orderedConstants state = reverse !state.constants
 (DImpl true "Debug" ((TyCon "EmitFault")) () ((im "debug" ((PVar "__x")) (EMatch (EVar "__x") (arm (PCon "EmitFault" (PVar "__a0") (PVar "__a1")) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "EmitFault ")) (EApp (EVar "$core.derivedShowWrap") (EApp (EVar "$core.debug") (EVar "__a0")))) (ELit (LString " "))) (EApp (EVar "$core.derivedShowWrap") (EApp (EVar "$core.debug") (EVar "__a1")))))))))
 (DImpl true "Display" ((TyCon "EmitFault")) () ((im "display" ((PVar "__x")) (EMatch (EVar "__x") (arm (PCon "EmitFault" (PVar "__a0") (PVar "__a1")) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "EmitFault ")) (EApp (EVar "$core.derivedShowWrap") (EApp (EVar "$core.display") (EVar "__a0")))) (ELit (LString " "))) (EApp (EVar "$core.derivedShowWrap") (EApp (EVar "$core.display") (EVar "__a1")))))))))
 (DData Public "FunctionUnit" () ((variant "FunctionUnit" (ConNamed (field "owner" (TyCon "String")) (field "name" (TyCon "String")) (field "index" (TyCon "Int")) (field "frame" (TyCon "FunctionFrame"))))) ())
-(DData Public "EmitState" () ((variant "EmitState" (ConNamed (field "units" (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyCon "FunctionUnit")))) (field "frameIds" (TyApp (TyCon "Ref") (TyApp (TyApp (TyCon "M.Map") (TyTuple (TyCon "String") (TyCon "Int"))) (TyCon "Int")))) (field "globals" (TyApp (TyCon "Ref") (TyApp (TyApp (TyCon "M.Map") (TyCon "String")) (TyTuple (TyCon "Int") (TyCon "Int"))))) (field "nextFunction" (TyApp (TyCon "Ref") (TyCon "Int"))) (field "constants" (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyCon "Constant")))) (field "constantIds" (TyApp (TyCon "Ref") (TyApp (TyApp (TyCon "M.Map") (TyTuple (TyCon "Int") (TyCon "String") (TyCon "U64"))) (TyCon "Int")))) (field "nextConstant" (TyApp (TyCon "Ref") (TyCon "Int"))) (field "functions" (TyApp (TyCon "Ref") (TyApp (TyApp (TyCon "M.Map") (TyCon "Int")) (TyCon "FunctionCode"))))))) ())
+(DData Public "EmitState" () ((variant "EmitState" (ConNamed (field "units" (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyCon "FunctionUnit")))) (field "frameIds" (TyApp (TyCon "Ref") (TyApp (TyApp (TyCon "M.Map") (TyTuple (TyCon "String") (TyCon "Int"))) (TyCon "Int")))) (field "globals" (TyApp (TyCon "Ref") (TyApp (TyApp (TyCon "M.Map") (TyCon "String")) (TyTuple (TyCon "Int") (TyCon "Int"))))) (field "nextFunction" (TyApp (TyCon "Ref") (TyCon "Int"))) (field "constants" (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyCon "Constant")))) (field "constantIds" (TyApp (TyCon "Ref") (TyApp (TyApp (TyCon "M.Map") (TyTuple (TyCon "Int") (TyCon "String") (TyCon "U64"))) (TyCon "Int")))) (field "nextConstant" (TyApp (TyCon "Ref") (TyCon "Int"))) (field "functions" (TyApp (TyCon "Ref") (TyApp (TyApp (TyCon "M.Map") (TyCon "Int")) (TyCon "FunctionCode")))) (field "sites" (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyCon "SourceSite")))) (field "siteIds" (TyApp (TyCon "Ref") (TyApp (TyApp (TyCon "M.Map") (TyTuple (TyCon "String") (TyCon "Int") (TyCon "Int"))) (TyCon "Int")))) (field "nextSite" (TyApp (TyCon "Ref") (TyCon "Int")))))) ())
 (DData Public "FunctionEmit" () ((variant "FunctionEmit" (ConNamed (field "unit" (TyCon "FunctionUnit")) (field "code" (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyCon "AsmItem")))) (field "nextLabel" (TyApp (TyCon "Ref") (TyCon "Int")))))) ())
 (DTypeSig true "newState" (TyFun (TyCon "Unit") (TyCon "EmitState")))
-(DFunDef false "newState" ((PLit LUnit)) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "EmitState") (EApp (EVar "Ref") (EListLit))) (EApp (EVar "Ref") (EVar "empty"))) (EApp (EVar "Ref") (EVar "empty"))) (EApp (EVar "Ref") (ELit (LInt 0)))) (EApp (EVar "Ref") (EListLit))) (EApp (EVar "Ref") (EVar "empty"))) (EApp (EVar "Ref") (ELit (LInt 0)))) (EApp (EVar "Ref") (EVar "empty"))))
+(DFunDef false "newState" ((PLit LUnit)) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "EmitState") (EApp (EVar "Ref") (EListLit))) (EApp (EVar "Ref") (EVar "empty"))) (EApp (EVar "Ref") (EVar "empty"))) (EApp (EVar "Ref") (ELit (LInt 0)))) (EApp (EVar "Ref") (EListLit))) (EApp (EVar "Ref") (EVar "empty"))) (EApp (EVar "Ref") (ELit (LInt 0)))) (EApp (EVar "Ref") (EVar "empty"))) (EApp (EVar "Ref") (EListLit (EVar "NoSourceSite")))) (EApp (EVar "Ref") (EVar "empty"))) (EApp (EVar "Ref") (ELit (LInt 1)))))
 (DTypeSig true "newFunction" (TyFun (TyCon "FunctionUnit") (TyCon "FunctionEmit")))
 (DFunDef false "newFunction" ((PVar "unit")) (EApp (EApp (EApp (EVar "FunctionEmit") (EVar "unit")) (EApp (EVar "Ref") (EListLit))) (EApp (EVar "Ref") (ELit (LInt 0)))))
 (DTypeSig true "write" (TyFun (TyCon "FunctionEmit") (TyFun (TyCon "AsmItem") (TyCon "Unit"))))
@@ -260,12 +284,14 @@ orderedConstants state = reverse !state.constants
 (DFunDef false "orderedUnits" ((PVar "state")) (EApp (EVar "reverse") (EUnOp "!" (EFieldAccess (EVar "state") "units"))))
 (DTypeSig true "orderedConstants" (TyFun (TyCon "EmitState") (TyApp (TyCon "List") (TyCon "Constant"))))
 (DFunDef false "orderedConstants" ((PVar "state")) (EApp (EVar "reverse") (EUnOp "!" (EFieldAccess (EVar "state") "constants"))))
+(DTypeSig true "sourceSite" (TyFun (TyCon "EmitState") (TyFun (TyCon "Loc") (TyCon "Int"))))
+(DFunDef false "sourceSite" ((PVar "state") (PCon "Loc" (PVar "file") (PVar "line") (PVar "column") PWild PWild)) (EIf (EBinOp "||" (EBinOp "==" (EVar "file") (ELit (LString ""))) (EBinOp "<=" (EVar "line") (ELit (LInt 0)))) (ELit (LInt 0)) (EBlock (DoLet false false (PVar "key") (ETuple (EVar "file") (EVar "line") (EVar "column"))) (DoExpr (EMatch (EApp (EApp (EVar "M.get") (EVar "key")) (EUnOp "!" (EFieldAccess (EVar "state") "siteIds"))) (arm (PCon "Some" (PVar "index")) () (EVar "index")) (arm (PCon "None") () (EBlock (DoLet false false (PVar "index") (EUnOp "!" (EFieldAccess (EVar "state") "nextSite"))) (DoExpr (EApp (EApp (EVar "setRef") (EFieldAccess (EVar "state") "nextSite")) (EBinOp "+" (EVar "index") (ELit (LInt 1))))) (DoExpr (EApp (EApp (EVar "setRef") (EFieldAccess (EVar "state") "siteIds")) (EApp (EApp (EApp (EVar "M.set") (EVar "key")) (EVar "index")) (EUnOp "!" (EFieldAccess (EVar "state") "siteIds"))))) (DoExpr (EApp (EApp (EVar "setRef") (EFieldAccess (EVar "state") "sites")) (EBinOp "::" (EApp (EApp (EApp (EVar "SourceSite") (EVar "file")) (EVar "line")) (EVar "column")) (EUnOp "!" (EFieldAccess (EVar "state") "sites"))))) (DoExpr (EVar "index")))))))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("backend" "bc_frames") ((mem "FunctionFrame" false) (mem "FramedNode" false) (mem "FramedClause" false) (mem "ChildRole" false))))
-(DUse false (UseGroup ("backend" "bc_object") ((mem "Constant" true) (mem "NumberKind" true) (mem "FunctionCode" false))))
+(DUse false (UseGroup ("backend" "bc_object") ((mem "Constant" true) (mem "NumberKind" true) (mem "FunctionCode" false) (mem "SourceSite" true))))
 (DUse false (UseGroup ("backend" "bc_asm") ((mem "AsmItem" true) (mem "AsmOperand" true))))
-(DUse false (UseGroup ("frontend" "ast") ((mem "Lit" true))))
+(DUse false (UseGroup ("frontend" "ast") ((mem "Lit" true) (mem "Loc" true))))
 (DUse false (UseAlias ("map") "M"))
 (DUse false (UseGroup ("list") ((mem "reverse" false))))
 (DUse false (UseGroup ("support" "symbol_encoding") ((mem "encodePair" false))))
@@ -274,10 +300,10 @@ orderedConstants state = reverse !state.constants
 (DImpl true "Debug" ((TyCon "EmitFault")) () ((im "debug" ((PVar "__x")) (EMatch (EVar "__x") (arm (PCon "EmitFault" (PVar "__a0") (PVar "__a1")) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "EmitFault ")) (EApp (EVar "$core.derivedShowWrap") (EApp (EVar "$core.debug") (EVar "__a0")))) (ELit (LString " "))) (EApp (EVar "$core.derivedShowWrap") (EApp (EVar "$core.debug") (EVar "__a1")))))))))
 (DImpl true "Display" ((TyCon "EmitFault")) () ((im "display" ((PVar "__x")) (EMatch (EVar "__x") (arm (PCon "EmitFault" (PVar "__a0") (PVar "__a1")) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "EmitFault ")) (EApp (EVar "$core.derivedShowWrap") (EApp (EVar "$core.display") (EVar "__a0")))) (ELit (LString " "))) (EApp (EVar "$core.derivedShowWrap") (EApp (EVar "$core.display") (EVar "__a1")))))))))
 (DData Public "FunctionUnit" () ((variant "FunctionUnit" (ConNamed (field "owner" (TyCon "String")) (field "name" (TyCon "String")) (field "index" (TyCon "Int")) (field "frame" (TyCon "FunctionFrame"))))) ())
-(DData Public "EmitState" () ((variant "EmitState" (ConNamed (field "units" (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyCon "FunctionUnit")))) (field "frameIds" (TyApp (TyCon "Ref") (TyApp (TyApp (TyCon "M.Map") (TyTuple (TyCon "String") (TyCon "Int"))) (TyCon "Int")))) (field "globals" (TyApp (TyCon "Ref") (TyApp (TyApp (TyCon "M.Map") (TyCon "String")) (TyTuple (TyCon "Int") (TyCon "Int"))))) (field "nextFunction" (TyApp (TyCon "Ref") (TyCon "Int"))) (field "constants" (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyCon "Constant")))) (field "constantIds" (TyApp (TyCon "Ref") (TyApp (TyApp (TyCon "M.Map") (TyTuple (TyCon "Int") (TyCon "String") (TyCon "U64"))) (TyCon "Int")))) (field "nextConstant" (TyApp (TyCon "Ref") (TyCon "Int"))) (field "functions" (TyApp (TyCon "Ref") (TyApp (TyApp (TyCon "M.Map") (TyCon "Int")) (TyCon "FunctionCode"))))))) ())
+(DData Public "EmitState" () ((variant "EmitState" (ConNamed (field "units" (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyCon "FunctionUnit")))) (field "frameIds" (TyApp (TyCon "Ref") (TyApp (TyApp (TyCon "M.Map") (TyTuple (TyCon "String") (TyCon "Int"))) (TyCon "Int")))) (field "globals" (TyApp (TyCon "Ref") (TyApp (TyApp (TyCon "M.Map") (TyCon "String")) (TyTuple (TyCon "Int") (TyCon "Int"))))) (field "nextFunction" (TyApp (TyCon "Ref") (TyCon "Int"))) (field "constants" (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyCon "Constant")))) (field "constantIds" (TyApp (TyCon "Ref") (TyApp (TyApp (TyCon "M.Map") (TyTuple (TyCon "Int") (TyCon "String") (TyCon "U64"))) (TyCon "Int")))) (field "nextConstant" (TyApp (TyCon "Ref") (TyCon "Int"))) (field "functions" (TyApp (TyCon "Ref") (TyApp (TyApp (TyCon "M.Map") (TyCon "Int")) (TyCon "FunctionCode")))) (field "sites" (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyCon "SourceSite")))) (field "siteIds" (TyApp (TyCon "Ref") (TyApp (TyApp (TyCon "M.Map") (TyTuple (TyCon "String") (TyCon "Int") (TyCon "Int"))) (TyCon "Int")))) (field "nextSite" (TyApp (TyCon "Ref") (TyCon "Int")))))) ())
 (DData Public "FunctionEmit" () ((variant "FunctionEmit" (ConNamed (field "unit" (TyCon "FunctionUnit")) (field "code" (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyCon "AsmItem")))) (field "nextLabel" (TyApp (TyCon "Ref") (TyCon "Int")))))) ())
 (DTypeSig true "newState" (TyFun (TyCon "Unit") (TyCon "EmitState")))
-(DFunDef false "newState" ((PLit LUnit)) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "EmitState") (EApp (EVar "Ref") (EListLit))) (EApp (EVar "Ref") (EMethodRef "empty"))) (EApp (EVar "Ref") (EMethodRef "empty"))) (EApp (EVar "Ref") (ELit (LInt 0)))) (EApp (EVar "Ref") (EListLit))) (EApp (EVar "Ref") (EMethodRef "empty"))) (EApp (EVar "Ref") (ELit (LInt 0)))) (EApp (EVar "Ref") (EMethodRef "empty"))))
+(DFunDef false "newState" ((PLit LUnit)) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "EmitState") (EApp (EVar "Ref") (EListLit))) (EApp (EVar "Ref") (EMethodRef "empty"))) (EApp (EVar "Ref") (EMethodRef "empty"))) (EApp (EVar "Ref") (ELit (LInt 0)))) (EApp (EVar "Ref") (EListLit))) (EApp (EVar "Ref") (EMethodRef "empty"))) (EApp (EVar "Ref") (ELit (LInt 0)))) (EApp (EVar "Ref") (EMethodRef "empty"))) (EApp (EVar "Ref") (EListLit (EVar "NoSourceSite")))) (EApp (EVar "Ref") (EMethodRef "empty"))) (EApp (EVar "Ref") (ELit (LInt 1)))))
 (DTypeSig true "newFunction" (TyFun (TyCon "FunctionUnit") (TyCon "FunctionEmit")))
 (DFunDef false "newFunction" ((PVar "unit")) (EApp (EApp (EApp (EVar "FunctionEmit") (EVar "unit")) (EApp (EVar "Ref") (EListLit))) (EApp (EVar "Ref") (ELit (LInt 0)))))
 (DTypeSig true "write" (TyFun (TyCon "FunctionEmit") (TyFun (TyCon "AsmItem") (TyCon "Unit"))))
@@ -320,3 +346,5 @@ orderedConstants state = reverse !state.constants
 (DFunDef false "orderedUnits" ((PVar "state")) (EApp (EVar "reverse") (EUnOp "!" (EFieldAccess (EVar "state") "units"))))
 (DTypeSig true "orderedConstants" (TyFun (TyCon "EmitState") (TyApp (TyCon "List") (TyCon "Constant"))))
 (DFunDef false "orderedConstants" ((PVar "state")) (EApp (EVar "reverse") (EUnOp "!" (EFieldAccess (EVar "state") "constants"))))
+(DTypeSig true "sourceSite" (TyFun (TyCon "EmitState") (TyFun (TyCon "Loc") (TyCon "Int"))))
+(DFunDef false "sourceSite" ((PVar "state") (PCon "Loc" (PVar "file") (PVar "line") (PVar "column") PWild PWild)) (EIf (EBinOp "||" (EBinOp "==" (EVar "file") (ELit (LString ""))) (EBinOp "<=" (EVar "line") (ELit (LInt 0)))) (ELit (LInt 0)) (EBlock (DoLet false false (PVar "key") (ETuple (EVar "file") (EVar "line") (EVar "column"))) (DoExpr (EMatch (EApp (EApp (EVar "M.get") (EVar "key")) (EUnOp "!" (EFieldAccess (EVar "state") "siteIds"))) (arm (PCon "Some" (PVar "index")) () (EMethodRef "index")) (arm (PCon "None") () (EBlock (DoLet false false (PVar "index") (EUnOp "!" (EFieldAccess (EVar "state") "nextSite"))) (DoExpr (EApp (EApp (EVar "setRef") (EFieldAccess (EVar "state") "nextSite")) (EBinOp "+" (EMethodRef "index") (ELit (LInt 1))))) (DoExpr (EApp (EApp (EVar "setRef") (EFieldAccess (EVar "state") "siteIds")) (EApp (EApp (EApp (EVar "M.set") (EVar "key")) (EMethodRef "index")) (EUnOp "!" (EFieldAccess (EVar "state") "siteIds"))))) (DoExpr (EApp (EApp (EVar "setRef") (EFieldAccess (EVar "state") "sites")) (EBinOp "::" (EApp (EApp (EApp (EVar "SourceSite") (EVar "file")) (EVar "line")) (EVar "column")) (EUnOp "!" (EFieldAccess (EVar "state") "sites"))))) (DoExpr (EMethodRef "index")))))))))
