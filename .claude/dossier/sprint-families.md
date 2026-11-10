@@ -49,6 +49,13 @@ will match on, dump what lowering actually produces on the cut binary, and list 
 the arms still needed; and the untyped LLVM lane lost inlining. Each cost a packet or a contract
 amendment.
 
+**A pass that substitutes or moves expressions across binders gets a rebinding matrix in its
+packet**: a pending atom whose name a later tuple-`let` rebinds, a read of a pending name that the
+pattern rebinds, and the keep path, each with an engine fixture checked on eval, native and wasm.
+Emit-identity over the self graph proves nothing about shapes the compiler's own source lacks.
+(`core-known-constructor`: the R1 block walk applied pending atoms before a tuple-`let`'s names
+were bound, so native and wasm printed 10112 for 100112; only the end review caught it.)
+
 **A perf-pin packet's numeric bar is derived from the failing run's own number**, not only main
 versus sprint. (`core-pass-pipeline`: a "within 0.05 of main" bar compared 3.66 with 3.68 while the
 queue read 3.69 against a ceiling of 3.68, so the worker refused correctly and bought nothing.)
