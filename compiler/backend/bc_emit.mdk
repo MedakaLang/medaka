@@ -1,9 +1,10 @@
 import backend.bc_emit_state.*
+import backend.bc_emit_pattern.{emitPattern, patternCanFail}
 import backend.bc_emit_data.{reserveConstructors, constructorFunction}
 import backend.bc_emit_prim.{binaryPrimitive, unaryPrimitive}
 import backend.bc_frames.{
-  FramedNode, FrameRead, FrameAccess(..), SlotBinding, Capture, ChildRole(..),
-  BindingSite(..), layoutFunction
+  FramedNode, FramedClause, FrameRead, FrameAccess(..), SlotBinding, Capture,
+  ChildRole(..), BindingSite(..), layoutFunction
 }
 import backend.bc_asm.{AsmItem(..), AsmOperand(..), assemble}
 import backend.bc_object.{BytecodeObject(..), FunctionCode(..), Reference(..)}
@@ -93,11 +94,22 @@ emitCaptures output = go
       rawAccess output (capture : Capture).source
       go rest
 
-storePattern : FunctionEmit -> Pat -> List SlotBinding -> Result EmitFault Unit
-storePattern output (PVar _ _ _) [binding] =
-  Ok (instruction output 2 [binding.slot])
-storePattern output PWild [] = Ok (instruction output 3 [])
-storePattern output _ _ = failure output "pattern matching is not supported yet"
+storePattern : EmitState ->
+  FunctionEmit ->
+  Pat ->
+  List SlotBinding ->
+  Result EmitFault Unit
+storePattern state output pattern bindings = do
+  let failed = freshLabel output
+  emitPattern state output pattern bindings failed
+  if patternCanFail pattern then
+    let done = freshLabel output
+    write output (Emit 19 [LabelTarget done])
+    write output (Label failed)
+    instruction output 28 [0]
+    Ok (write output (Label done))
+  else
+    Ok ()
 
 patternBindings : FunctionEmit ->
   FramedNode ->
@@ -114,7 +126,7 @@ emitLet : EmitState ->
 emitLet state output node pattern = do
   emitChild state output node LetRhs
   bindings <- patternBindings output node
-  storePattern output pattern bindings
+  storePattern state output pattern bindings
   emitChild state output node LetBody
 
 emitIf : EmitState -> FunctionEmit -> FramedNode -> Result EmitFault Unit
@@ -200,7 +212,7 @@ emitBlock state output node = start
               instruction output 3 []
               go (i + 1) rest children moreBindings
           CSLet _ pattern _ => do
-            storePattern output pattern bindings
+            storePattern state output pattern bindings
             go (i + 1) rest children moreBindings
           CSAssign _ _ => match bindings
             [binding] =>
@@ -337,40 +349,70 @@ emitExpr state output node = match node.source
   CMethod _ _ => failure output "method emission is not supported yet"
   CDict _ _ => failure output "dictionary emission is not supported yet"
 
-parameters : FunctionEmit ->
+parameters : EmitState ->
+  FunctionEmit ->
+  Int ->
   List Pat ->
   List (List SlotBinding) ->
   Result EmitFault Unit
-parameters output patterns bindings = go 0 (zip patterns bindings)
+parameters state output failed patterns bindings = go 0 (zip patterns bindings)
   where
     go _ [] = Ok ()
     go slot ((pattern, names) :: rest) = do
       let _ = instruction output 1 [slot]
-      storePattern output pattern names
+      emitPattern state output pattern names failed
       go (slot + 1) rest
+
+emitClause : EmitState ->
+  FunctionEmit ->
+  Int ->
+  FramedClause ->
+  Result EmitFault Unit
+emitClause state output failed clause =
+  let (CClause patterns _) = clause.source
+  do
+    parameters state output failed patterns clause.parameters
+    emitExpr state output clause.body
+    Ok (instruction output 35 [])
+
+emitClauses : EmitState ->
+  FunctionEmit ->
+  List FramedClause ->
+  Result EmitFault Unit
+emitClauses state output = go
+  where
+    go [] = Ok (instruction output 27 [0])
+    go [clause] = do
+      let failed = freshLabel output
+      emitClause state output failed clause
+      let (CClause patterns _) = clause.source
+      let _ =
+        if any patternCanFail patterns then
+          write output (Label failed)
+          instruction output 27 [0]
+      Ok ()
+    go (clause :: rest) = do
+      let failed = freshLabel output
+      emitClause state output failed clause
+      let _ = write output (Label failed)
+      go rest
 
 emitUnit : EmitState -> FunctionUnit -> Result EmitFault Unit
 emitUnit state unit =
   let output = newFunction unit
-  match unit.frame.clauses
-    [clause] =>
-      let (CClause patterns _) = clause.source
-      do
-        parameters output patterns clause.parameters
-        emitExpr state output clause.body
-        let _ = instruction output 35 []
-        assembled <- match assemble (reverse !output.code) []
-          Err fault => failure output (display fault)
-          Ok result => Ok result
-        let code =
-          FunctionCode
-            unit.name
-            unit.frame.argumentCount
-            !output.nextSlot
-            (length unit.frame.captures)
-            assembled.code
-        Ok (state.functions := M.set unit.index code !state.functions)
-    _ => failure output "multi-clause functions are not supported yet"
+  do
+    emitClauses state output unit.frame.clauses
+    assembled <- match assemble (reverse !output.code) []
+      Err fault => failure output (display fault)
+      Ok result => Ok result
+    let code =
+      FunctionCode
+        unit.name
+        unit.frame.argumentCount
+        !output.nextSlot
+        (length unit.frame.captures)
+        assembled.code
+    Ok (state.functions := M.set unit.index code !state.functions)
 
 reserveTop : EmitState ->
   String ->

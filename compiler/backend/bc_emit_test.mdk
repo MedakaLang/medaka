@@ -524,3 +524,54 @@ test "wide record updates allocate one result rather than copying per replacemen
       expectEqual 129 (getAt 0 (object : BytecodeObject).functions).slotCount,
       expectEqual (Ok ()) (validateObject object),
     ])
+
+test "tuple parameter patterns check shape before reading fields" = withObject
+  "first (x, _) = x\nmain = first (1, 2)\n"
+  (object => expectAll [
+    expectEqual
+      [1, 2, 1, 23, 20, 1, 16, 2, 1, 2, 1, 16, 2, 1, 35, 27]
+      (map ((Instruction opcode _) => opcode) (instructions object 0)),
+    expectEqual (Ok ()) (validateObject object),
+  ])
+
+test "literal clause mismatch continues to the following clause" = withObject
+  "choose 0 = 10\nchoose x = x\nmain = choose 7\n"
+  (object => expectAll [
+    expectTrue
+      (any ((Instruction opcode _) => opcode == 22) (instructions object 0)),
+    expectEqual
+      2
+      (count ((Instruction opcode _) => opcode == 35) (instructions object 0)),
+    expectEqual
+      0
+      (count ((Instruction opcode _) => opcode == 27) (instructions object 0)),
+    expectEqual (Ok ()) (validateObject object),
+  ])
+
+test "list parameter patterns test cons and nil before decomposing" = withObject
+  "single [x] = x\nmain = single [42]\n"
+  (object => expectAll [
+    expectEqual
+      1
+      (count ((Instruction opcode _) => opcode == 24) (instructions object 0)),
+    expectEqual
+      1
+      (count ((Instruction opcode _) => opcode == 25) (instructions object 0)),
+    expectTrue (elem (Instruction 27 [0]) (instructions object 0)),
+    expectEqual (Ok ()) (validateObject object),
+  ])
+
+test "constructor parameter patterns preserve declared identity" = withObject
+  "data T = Box Int\nunbox (Box x) = x\nmain = unbox (Box 42)\n"
+  (object => expectAll [
+    expectTrue (elem (Instruction 21 [0]) (instructions object 0)),
+    expectTrue (elem (Instruction 16 [0]) (instructions object 0)),
+    expectEqual (Ok ()) (validateObject object),
+  ])
+
+test "alias parameters bind the original value alongside destructured fields" = withObject
+  "pair whole@(x, _) = (whole, x)\nmain = pair (1, 2)\n"
+  (object => expectAll [
+    expectTrue (elem (Instruction 12 [2]) (instructions object 0)),
+    expectEqual (Ok ()) (validateObject object),
+  ])

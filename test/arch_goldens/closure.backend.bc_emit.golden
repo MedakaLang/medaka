@@ -1,5 +1,6 @@
 backend.bc_asm
 backend.bc_emit_data
+backend.bc_emit_pattern
 backend.bc_emit_prim
 backend.bc_emit_state
 backend.bc_extern

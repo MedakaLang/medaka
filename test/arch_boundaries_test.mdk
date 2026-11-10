@@ -1536,3 +1536,6 @@ test "arch_boundaries: backend.bc_emit_prim selects scalar instructions" =
 
 test "arch_boundaries: backend.bc_emit_data owns constructor references" =
   closurePin "backend.bc_emit_data"
+
+test "arch_boundaries: backend.bc_emit_pattern owns pattern binding" =
+  closurePin "backend.bc_emit_pattern"

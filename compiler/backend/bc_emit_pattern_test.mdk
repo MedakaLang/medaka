@@ -1,0 +1,60 @@
+import backend.bc_emit_pattern.{emitPattern, patternCanFail}
+import backend.bc_emit_state.{
+  newState, newFunction, FunctionUnit(..), EmitFault
+}
+import backend.bc_frames.{FunctionFrame(..), SlotBinding(..)}
+import frontend.ast.{Pat(..), Lit(..), noDeclLoc, noBinderId}
+import test.{expectAll, expectEqual, expectErrContains, expectTrue, expectFalse}
+
+p : String -> Pat
+p name = PVar name noDeclLoc noBinderId
+
+binding : String -> Int -> SlotBinding
+binding name slot = SlotBinding name 0 slot False
+
+probe : Pat -> List SlotBinding -> Result EmitFault Unit
+probe pattern bindings =
+  let state = newState ()
+  let frame = FunctionFrame 0 1 8 [] []
+  let output = newFunction (FunctionUnit "probe" "probe" 0 frame)
+  emitPattern state output pattern bindings 99
+
+test "alternative patterns share binder slots despite different field order" =
+  expectEqual
+    (Ok ())
+    (probe (POr [PTuple [p "a", p "b"], PTuple [p "b", p "a"]]) [
+      binding "a" 1,
+      binding "b" 2,
+    ])
+
+test "alternative patterns reject inconsistent binders and empty choices" = expectAll
+  [
+    expectErrContains
+      "different names"
+      (probe (POr [p "a", p "b"]) [binding "a" 1]),
+    expectErrContains "empty alternative" (probe (POr []) []),
+  ]
+
+test "pattern emission rejects frame mismatch and recursive cells" = expectAll [
+  expectErrContains "frame metadata" (probe (p "a") [binding "b" 1]),
+  expectErrContains
+    "recursive pattern cells"
+    (probe (p "a") [SlotBinding "a" 0 1 True]),
+]
+
+test "constructor patterns refuse unknown identities and malformed builtin arities" = expectAll
+  [
+    expectErrContains "no supported identity" (probe (PCon "Missing" []) []),
+    expectErrContains "no supported identity" (probe (PCon "True" [PWild]) []),
+    expectEqual (Ok ()) (probe (PCon "True" []) []),
+    expectEqual (Ok ()) (probe (PCons PWild PWild) []),
+  ]
+
+test "irrefutable pattern classification retains refutable aliases" = expectAll
+  [
+    expectFalse (patternCanFail (p "a")),
+    expectFalse (patternCanFail PWild),
+    expectFalse (patternCanFail (PAs "a" noDeclLoc noBinderId PWild)),
+    expectTrue (patternCanFail (PAs "a" noDeclLoc noBinderId (PLit (LInt 0)))),
+    expectTrue (patternCanFail (PTuple [])),
+  ]
