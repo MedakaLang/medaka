@@ -731,6 +731,9 @@ test "arch_boundaries: backend.bc_asm owns label relocation" =
 test "arch_boundaries: backend.bc_validate owns object verification" =
   closurePin "backend.bc_validate"
 
+test "arch_boundaries: backend.bc_extern derives VM runtime lowering" =
+  closurePin "backend.bc_extern"
+
 test "arch_boundaries: backend.bc_isa remains a leaf" =
   closurePin "backend.bc_isa"
 

@@ -1,0 +1,106 @@
+import backend.extern_catalog.{
+  ExternRow, Disposition(..), rowName, rowLlvm, catalogRows
+}
+import backend.bc_isa.{OpcodeRow, opcodeRows}
+import map as M
+
+public export data VmLowering =
+  | VmOpcode Int
+  | VmCSymbol String
+  | VmUnavailable String
+  deriving (Eq, Debug)
+public export data VmExternFault =
+  | DuplicateExtern String
+  | DuplicateInline String
+  | UnknownInline String
+  | MissingInline String
+  | UnknownExtern String
+  | DuplicateOpcode Int
+  | InvalidOpcode Int
+  deriving (Eq, Debug, Display)
+
+indexInline : List OpcodeRow -> Result VmExternFault (M.Map String Int)
+indexInline rows = go rows empty
+  where
+    go [] index = Ok index
+    go (row :: rest) index = match row.inlineExtern
+      None => go rest index
+      Some name =>
+        if M.has name index then
+          Err (DuplicateInline name)
+        else
+          go rest (M.set name row.ordinal index)
+
+checkOrdinals : List OpcodeRow -> Result VmExternFault Unit
+checkOrdinals rows = go rows empty
+  where
+    go [] _ = Ok ()
+    go (row :: rest) seen =
+      if row.ordinal < 0 || row.ordinal > 255 then
+        Err (InvalidOpcode row.ordinal)
+      else if M.has row.ordinal seen then
+        Err (DuplicateOpcode row.ordinal)
+      else
+        go rest (M.set row.ordinal () seen)
+
+lowering : M.Map String Int -> ExternRow -> Result VmExternFault VmLowering
+lowering opcodes row = match rowLlvm row
+  Inline _ => match M.get (rowName row) opcodes
+    Some opcode => Ok (VmOpcode opcode)
+    None => Err (MissingInline (rowName row))
+  CSymbol _ symbol => Ok (VmCSymbol symbol)
+  NotProvided _ reason => Ok (VmUnavailable reason)
+  EnvImport _ _ => Ok (VmUnavailable "native extern requires a host import")
+  Interpreted =>
+    Ok (VmUnavailable "native extern has only an interpreter binding")
+  TrapStub _ reason => Ok (VmUnavailable reason)
+  FrozenConstant _ reason => Ok (VmUnavailable reason)
+
+indexRows : M.Map String Int ->
+  List ExternRow ->
+  Result VmExternFault (M.Map String VmLowering)
+indexRows opcodes rows = go rows empty
+  where
+    go [] index = Ok index
+    go (row :: rest) index =
+      let name = rowName row
+      if M.has name index then
+        Err (DuplicateExtern name)
+      else do
+        selected <- lowering opcodes row
+        go rest (M.set name selected index)
+
+checkInlineOwners : M.Map String VmLowering ->
+  List String ->
+  Result VmExternFault Unit
+checkInlineOwners _ [] = Ok ()
+checkInlineOwners index (name :: rest) = match M.get name index
+  Some (VmOpcode _) => checkInlineOwners index rest
+  _ => Err (UnknownInline name)
+
+-- The VM shares the native value ABI. Its runtime extern column derives from
+-- native catalog rows; the eval column deliberately lacks native facilities.
+-- This is an emission plan, not evidence that the VM dispatcher implements it.
+export
+buildVmExterns : List ExternRow ->
+  List OpcodeRow ->
+  Result VmExternFault (M.Map String VmLowering)
+buildVmExterns rows instructions = do
+  opcodes <- indexInline instructions
+  checkOrdinals instructions
+  index <- indexRows opcodes rows
+  checkInlineOwners index (M.keys opcodes)
+  Ok index
+
+vmExternIndex : Result VmExternFault (M.Map String VmLowering)
+vmExternIndex = buildVmExterns catalogRows opcodeRows
+
+-- CSymbol names are descriptive native ABI facts. Bytecode EXTERN_CALL operands
+-- retain the catalog name; typed C adapters must supply the actual invocation.
+export
+vmExtern : String -> Result VmExternFault VmLowering
+vmExtern name = do
+  index <- vmExternIndex
+  match M.get name index
+    Some selected => Ok selected
+    None => Err (UnknownExtern name)
