@@ -46,7 +46,8 @@
 #   clang(IR1)     = emitC
 #       --emit D-->  IR2
 #   C3b (fixpoint):      IR1 == IR2 byte-for-byte — the compiled compiler
-#                        reproduces its own output.  FIXPOINT.
+#                        reproduces its own output.  FIXPOINT.  Run only when C3a
+#                        fails; when C3a holds, emitC is emitB and C3b is implied.
 #
 # STACK.  arm64 macOS HARD-CAPS -Wl,-stack_size at 0x20000000 (512 MiB — the linker
 # rejects anything larger).  The whole-emitter emit still FITS within 512 MiB, so the
@@ -76,7 +77,7 @@ CC="${CC:-clang}"
 
 STACK_SIZE="${STACK_SIZE:-0x20000000}"
 
-# The fixpoint does three big SELF-COMPILE emits (REF, IR1, IR2) one after another
+# The fixpoint does up to three big SELF-COMPILE emits (REF, IR1, IR2) one after another
 # — the emitter churns ~15 GB transient garbage over a ~100 MB live set, so a large
 # GC heap defers collections (~110→9) and cuts each emit ~30%. These runs are
 # serial (no concurrency), so the extra RSS doesn't contend. Measured 27s→22s.
@@ -199,28 +200,37 @@ else
   diff "$REF" "$IR1" | head -30
 fi
 
-# emitC = clang(IR1); IR2 = emitC emitting the driver — the fixpoint check.
-EMITC="$WORK/emitC"
-echo "step 3: clang IR1 -> emitC (stack $STACK_SIZE) ..."
-if ! clang_ir "$IR1" "$EMITC"; then
-  echo "FAIL (clang emitC): $(cat "$WORK/emitC.cc.err")"; exit 1
-fi
-IR2="$WORK/IR2.ll"
-echo "step 3: IR2 — emitC emitting the emitter graph ..."
-if ! emit "$EMITC" > "$IR2" 2>"$WORK/IR2.err"; then
-  echo "FAIL (emitC native-emit crashed):"; cat "$WORK/IR2.err"; exit 1
-fi
-trim_unit "$IR2"
-abi_matches "$IR2" || exit 1
-
+# C3b is implied when C3a holds: IR1 == REF byte-for-byte means emitC = clang(IR1)
+# is built from the very bytes emitB = clang(REF) was, with the same clang, flags and
+# runtime, so IR2 would be emitB's output a second time.  When C3a fails (a drifted
+# seed), IR1 is a new program and C3b is the only fixpoint evidence, so step 3 runs.
 c3b=0
-if cmp -s "$IR1" "$IR2"; then
+if [ "$c3a" -eq 1 ]; then
   c3b=1
-  echo "C3b PASS: IR1 == IR2 byte-for-byte — FIXPOINT (the compiled compiler reproduces its own output)"
+  echo "C3b PASS (implied by C3a: emitC would be clang of the bytes emitB was, so IR2 == IR1) — FIXPOINT"
 else
-  echo "C3b FAIL: IR1 differs from IR2 (no fixpoint)"
-  cmp "$IR1" "$IR2" | head -5
-  diff "$IR1" "$IR2" | head -30
+  # emitC = clang(IR1); IR2 = emitC emitting the driver — the fixpoint check.
+  EMITC="$WORK/emitC"
+  echo "step 3: clang IR1 -> emitC (stack $STACK_SIZE) ..."
+  if ! clang_ir "$IR1" "$EMITC"; then
+    echo "FAIL (clang emitC): $(cat "$WORK/emitC.cc.err")"; exit 1
+  fi
+  IR2="$WORK/IR2.ll"
+  echo "step 3: IR2 — emitC emitting the emitter graph ..."
+  if ! emit "$EMITC" > "$IR2" 2>"$WORK/IR2.err"; then
+    echo "FAIL (emitC native-emit crashed):"; cat "$WORK/IR2.err"; exit 1
+  fi
+  trim_unit "$IR2"
+  abi_matches "$IR2" || exit 1
+
+  if cmp -s "$IR1" "$IR2"; then
+    c3b=1
+    echo "C3b PASS: IR1 == IR2 byte-for-byte — FIXPOINT (the compiled compiler reproduces its own output)"
+  else
+    echo "C3b FAIL: IR1 differs from IR2 (no fixpoint)"
+    cmp "$IR1" "$IR2" | head -5
+    diff "$IR1" "$IR2" | head -30
+  fi
 fi
 
 echo
