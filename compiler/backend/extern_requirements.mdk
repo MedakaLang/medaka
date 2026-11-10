@@ -36,6 +36,7 @@ bindingFor backend fact =
     LlvmBackend => "c"
     WasmBackend => "js"
     EvalBackend => "eval"
+    VmBackend => "vm"
   ForeignRequirement host (hostSymbol host fact.hostBindings)
 
 useIndex : List ExternUse -> OrdMap (List ExternUse)

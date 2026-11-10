@@ -734,6 +734,12 @@ test "arch_boundaries: backend.bc_validate owns object verification" =
 test "arch_boundaries: backend.bc_extern derives VM runtime lowering" =
   closurePin "backend.bc_extern"
 
+test "arch_boundaries: backend.bc_emit owns Core bytecode emission" =
+  closurePin "backend.bc_emit"
+
+test "arch_boundaries: backend.bc_emit_state owns bytecode pools and frames" =
+  closurePin "backend.bc_emit_state"
+
 test "arch_boundaries: backend.bc_isa remains a leaf" =
   closurePin "backend.bc_isa"
 

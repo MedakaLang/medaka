@@ -1,0 +1,464 @@
+# META
+source_lines=330
+stages=DESUGAR,MARK
+# SOURCE
+import backend.bc_emit_state.*
+import backend.bc_frames.{
+  FramedNode, FrameRead, FrameAccess(..), SlotBinding, Capture, ChildRole(..),
+  BindingSite(..), layoutFunction
+}
+import backend.bc_asm.{AsmItem(..), AsmOperand(..), assemble}
+import backend.bc_object.{
+  BytecodeObject(..), FunctionCode(..), Reference(..), SourceSite(..)
+}
+import backend.bc_isa.{isaVersion}
+import backend.bc_validate.{validateObject}
+import backend.runtime_layout.{abiVersion}
+import backend.emit_plan.{EmitPlan}
+import backend.emit_target.{Backend(..)}
+import backend.core_validate.{
+  validateForEmission, coreDefectMessage, renderExternRefusal
+}
+import backend.global_plan.{initialisedModules}
+import types.capability_manifest.{ManifestRequirement}
+import frontend.ast.{Pat(..), Lit(..)}
+import frontend.runtime_constructors.{RuntimeCtorId(..), namedRuntimeCtor}
+import ir.core_ir.{
+  CProgram(..), CBind(..), CClause(..), CExpr(..), CallSite(..), CallMode(..),
+  originModule, DeclFacts
+}
+import map as M
+import list.{reverse, zip}
+
+failure : FunctionEmit -> String -> Result EmitFault a
+failure output reason = Err (EmitFault output.unit.name reason)
+
+child : FunctionEmit -> FramedNode -> ChildRole -> Result EmitFault FramedNode
+child output node wanted = go node.children
+  where
+    go [] = failure output "missing framed child"
+    go ((role, value) :: rest) = if role == wanted then Ok value else go rest
+
+emitChild : EmitState ->
+  FunctionEmit ->
+  FramedNode ->
+  ChildRole ->
+  Result EmitFault Unit
+emitChild state output node role = do
+  value <- child output node role
+  emitExpr state output value
+
+rawAccess : FunctionEmit -> FrameAccess -> Result EmitFault Unit
+rawAccess output (LocalSlot slot) = Ok (instruction output 1 [slot])
+rawAccess output (CaptureSlot slot) = Ok (instruction output 96 [slot])
+rawAccess output (GlobalName _) =
+  failure output "a capture cannot name an unresolved global"
+
+emitRead : EmitState -> FunctionEmit -> FrameRead -> Result EmitFault Unit
+emitRead state output read = match read.access
+  GlobalName name => match M.get name !state.globals
+    Some (index, arity) if arity > 0 => Ok (instruction output 7 [index, 0])
+    Some _ => failure output "reading a nullary global value is not supported"
+    None => match namedRuntimeCtor name
+      Some RuntimeTrue => emitBool state output True
+      Some RuntimeFalse => emitBool state output False
+      _ => failure output ("unresolved global: " ++ name)
+  access => do
+    rawAccess output access
+    Ok (if read.cell then instruction output 9 [])
+
+emitBool : EmitState -> FunctionEmit -> Bool -> Result EmitFault Unit
+emitBool state output value = do
+  index <- literal state (LBool value)
+  Ok (instruction output 0 [index])
+
+emitMany : EmitState ->
+  FunctionEmit ->
+  List (ChildRole, FramedNode) ->
+  Result EmitFault Unit
+emitMany state output = go
+  where
+    go [] = Ok ()
+    go ((_, value) :: rest) = do
+      emitExpr state output value
+      go rest
+
+emitCaptures : FunctionEmit -> List Capture -> Result EmitFault Unit
+emitCaptures output = go
+  where
+    go [] = Ok ()
+    go (capture :: rest) = do
+      rawAccess output (capture : Capture).source
+      go rest
+
+storePattern : FunctionEmit -> Pat -> List SlotBinding -> Result EmitFault Unit
+storePattern output (PVar _ _ _) [binding] =
+  Ok (instruction output 2 [binding.slot])
+storePattern output PWild [] = Ok (instruction output 3 [])
+storePattern output _ _ = failure output "pattern matching is not supported yet"
+
+patternBindings : FunctionEmit ->
+  FramedNode ->
+  Result EmitFault (List SlotBinding)
+patternBindings output node = match node.bindings
+  [(PatternSite, bindings)] => Ok bindings
+  _ => failure output "missing let-pattern frame bindings"
+
+emitLet : EmitState ->
+  FunctionEmit ->
+  FramedNode ->
+  Pat ->
+  Result EmitFault Unit
+emitLet state output node pattern = do
+  emitChild state output node LetRhs
+  bindings <- patternBindings output node
+  storePattern output pattern bindings
+  emitChild state output node LetBody
+
+emitIf : EmitState -> FunctionEmit -> FramedNode -> Result EmitFault Unit
+emitIf state output node = do
+  emitChild state output node Condition
+  let no = freshLabel output
+  let done = freshLabel output
+  let _ = write output (Emit 20 [LabelTarget no])
+  emitChild state output node ThenBranch
+  let _ = write output (Emit 19 [LabelTarget done])
+  let _ = write output (Label no)
+  emitChild state output node ElseBranch
+  Ok (write output (Label done))
+
+emitLambda : EmitState -> FunctionEmit -> FramedNode -> Result EmitFault Unit
+emitLambda state output node = match node.functions
+  [(0, frame)] => do
+    index <- frameIndex state output.unit.owner frame.identity
+    emitCaptures output frame.captures
+    Ok (instruction output 7 [index, length frame.captures])
+  _ => failure output "missing lambda frame"
+
+emitCall : EmitState ->
+  FunctionEmit ->
+  FramedNode ->
+  CallSite ->
+  Result EmitFault Unit
+emitCall state output node (CallSite mode tail) = do
+  head <- child output node AppHead
+  let args = filter ((role, _) => role /= AppHead) node.children
+  let direct = match (head.source, head.reads)
+    (CVar _ _, [read]) => match read.access
+      GlobalName name => M.get name !state.globals
+      _ => None
+    _ => None
+  match (direct, mode)
+    (Some (index, _), CallExact) => do
+      emitMany state output args
+      Ok (instruction output (if tail then 33 else 29) [index, length args])
+    (Some (index, _), CallPartial _) => do
+      emitMany state output args
+      Ok (instruction output 30 [index, length args])
+    (Some (index, _), CallOver _) if not tail => do
+      emitMany state output args
+      Ok (instruction output 31 [index, length args])
+    _ => do
+      emitExpr state output head
+      emitMany state output args
+      Ok (instruction output (if tail then 34 else 32) [length args])
+
+consValues : FunctionEmit -> Int -> Unit
+consValues output count =
+  if count > 0 then
+    instruction output 13 []
+    consValues output (count - 1)
+
+emitExpr : EmitState -> FunctionEmit -> FramedNode -> Result EmitFault Unit
+emitExpr state output node = match node.source
+  CLit value => do
+    index <- literal state value
+    Ok (instruction output 0 [index])
+  CVar _ _ => match node.reads
+    [read] => emitRead state output read
+    _ => failure output "variable has no unique framed read"
+  CApp _ _ site => emitCall state output node site
+  CLam _ _ => emitLambda state output node
+  CLet False pattern _ _ => emitLet state output node pattern
+  CLet True _ _ _ =>
+    failure output "recursive let emission is not supported yet"
+  CLetGroup _ _ => failure output "binding-group emission is not supported yet"
+  CIf _ _ _ => emitIf state output node
+  CTuple values => do
+    emitMany state output node.children
+    Ok (instruction output 12 [length values])
+  CList values => do
+    emitMany state output node.children
+    let _ = instruction output 14 []
+    Ok (consValues output (length values))
+  CArray values => do
+    emitMany state output node.children
+    Ok (instruction output 15 [length values])
+  CMatch _ _ => failure output "match emission is not supported yet"
+  CDecision _ _ _ =>
+    failure output "decision-tree emission is not supported yet"
+  CBinPrim _ _ _ _ _ => failure output "primitive emission is not supported yet"
+  CUnOp _ _ => failure output "unary primitive emission is not supported yet"
+  CRecord _ _ => failure output "record emission is not supported yet"
+  CFieldAccess _ _ _ _ => failure output "field emission is not supported yet"
+  CRecordUpdate _ _ _ =>
+    failure output "record update emission is not supported yet"
+  CVariantUpdate _ _ _ =>
+    failure output "variant update emission is not supported yet"
+  CRangeList _ _ _ => failure output "list range emission is not supported yet"
+  CRangeArray _ _ _ =>
+    failure output "array range emission is not supported yet"
+  CBlock _ => failure output "block emission is not supported yet"
+  CMethod _ _ => failure output "method emission is not supported yet"
+  CDict _ _ => failure output "dictionary emission is not supported yet"
+
+parameters : FunctionEmit ->
+  List Pat ->
+  List (List SlotBinding) ->
+  Result EmitFault Unit
+parameters output patterns bindings = go 0 (zip patterns bindings)
+  where
+    go _ [] = Ok ()
+    go slot ((pattern, names) :: rest) = do
+      let _ = instruction output 1 [slot]
+      storePattern output pattern names
+      go (slot + 1) rest
+
+emitUnit : EmitState -> FunctionUnit -> Result EmitFault Unit
+emitUnit state unit =
+  let output = newFunction unit
+  match unit.frame.clauses
+    [clause] =>
+      let (CClause patterns _) = clause.source
+      do
+        parameters output patterns clause.parameters
+        emitExpr state output clause.body
+        let _ = instruction output 35 []
+        assembled <- match assemble (reverse !output.code) []
+          Err fault => failure output (display fault)
+          Ok result => Ok result
+        let code =
+          FunctionCode
+            unit.name
+            unit.frame.argumentCount
+            unit.frame.slotCount
+            (length unit.frame.captures)
+            assembled.code
+        Ok (state.functions := M.set unit.index code !state.functions)
+    _ => failure output "multi-clause functions are not supported yet"
+
+reserveTop : EmitState ->
+  String ->
+  DeclFacts ->
+  List CBind ->
+  Result EmitFault Unit
+reserveTop state moduleName facts = go
+  where
+    go [] = Ok ()
+    go ((CBind name clauses _ _) :: rest) =
+      let owner = originModule facts name
+      if owner /= "" && owner /= moduleName then
+        Err (EmitFault name "cross-module emission is not supported yet")
+      else if M.has name !state.globals then
+        Err (EmitFault name "duplicate function name")
+      else do
+        frame <- match layoutFunction clauses
+          Err faults => Err (EmitFault name (display faults))
+          Ok frame => Ok frame
+        if frame.argumentCount == 0 && name /= "main" then
+          Err
+            (EmitFault name "global value initialization is not supported yet")
+        else do
+          index <- reserveFrame state name frame
+          let _ =
+            state.globals :=
+              M.set name (index, frame.argumentCount) !state.globals
+          go rest
+
+emitUnits : EmitState -> List FunctionUnit -> Result EmitFault Unit
+emitUnits state = go
+  where
+    go [] = Ok ()
+    go (unit :: rest) = do
+      emitUnit state unit
+      go rest
+
+-- No partial object escapes: shared Core/Plan checks precede emission, and
+-- structural bytecode validation follows it. Unsupported Core remains explicit.
+export
+emitObject : ManifestRequirement ->
+  String ->
+  CProgram ->
+  EmitPlan ->
+  Result EmitFault BytecodeObject
+emitObject requirement moduleName (cp@(CProgram binds _ _ impls _ facts)) plan =
+  let checked =
+    validateForEmission
+      VmBackend
+      plan.externRequirements.runtimeDomain
+      requirement
+      plan
+      cp
+  match checked.defects
+    defect :: _ => Err (EmitFault moduleName (coreDefectMessage defect))
+    [] =>
+      if not (isEmpty checked.externFindings) then
+        Err (EmitFault moduleName (renderExternRefusal checked.externFindings))
+      else if not (isEmpty impls) then
+        Err
+          (EmitFault
+            moduleName
+            "implementation dictionaries are not supported yet")
+      else if not (isEmpty (initialisedModules plan.globalInit)) then
+        Err
+          (EmitFault
+            moduleName
+            "global value initialization is not supported yet")
+      else
+        let state = newState ()
+        do
+          reserveTop state moduleName facts binds
+          emitUnits state (orderedUnits state)
+          let object =
+            BytecodeObject
+              isaVersion
+              abiVersion
+              moduleName
+              (orderedConstants state)
+              (map (unit => BytecodeFunction unit.index) (orderedUnits state))
+              (M.values !state.functions)
+              [NoSourceSite]
+              None
+          match validateObject object
+            Err fault => Err (EmitFault moduleName (display fault))
+            Ok () => Ok object
+# DESUGAR
+(DUse false (UseAlias ("core") "$core"))
+(DUse false (UseWild ("backend" "bc_emit_state")))
+(DUse false (UseGroup ("backend" "bc_frames") ((mem "FramedNode" false) (mem "FrameRead" false) (mem "FrameAccess" true) (mem "SlotBinding" false) (mem "Capture" false) (mem "ChildRole" true) (mem "BindingSite" true) (mem "layoutFunction" false))))
+(DUse false (UseGroup ("backend" "bc_asm") ((mem "AsmItem" true) (mem "AsmOperand" true) (mem "assemble" false))))
+(DUse false (UseGroup ("backend" "bc_object") ((mem "BytecodeObject" true) (mem "FunctionCode" true) (mem "Reference" true) (mem "SourceSite" true))))
+(DUse false (UseGroup ("backend" "bc_isa") ((mem "isaVersion" false))))
+(DUse false (UseGroup ("backend" "bc_validate") ((mem "validateObject" false))))
+(DUse false (UseGroup ("backend" "runtime_layout") ((mem "abiVersion" false))))
+(DUse false (UseGroup ("backend" "emit_plan") ((mem "EmitPlan" false))))
+(DUse false (UseGroup ("backend" "emit_target") ((mem "Backend" true))))
+(DUse false (UseGroup ("backend" "core_validate") ((mem "validateForEmission" false) (mem "coreDefectMessage" false) (mem "renderExternRefusal" false))))
+(DUse false (UseGroup ("backend" "global_plan") ((mem "initialisedModules" false))))
+(DUse false (UseGroup ("types" "capability_manifest") ((mem "ManifestRequirement" false))))
+(DUse false (UseGroup ("frontend" "ast") ((mem "Pat" true) (mem "Lit" true))))
+(DUse false (UseGroup ("frontend" "runtime_constructors") ((mem "RuntimeCtorId" true) (mem "namedRuntimeCtor" false))))
+(DUse false (UseGroup ("ir" "core_ir") ((mem "CProgram" true) (mem "CBind" true) (mem "CClause" true) (mem "CExpr" true) (mem "CallSite" true) (mem "CallMode" true) (mem "originModule" false) (mem "DeclFacts" false))))
+(DUse false (UseAlias ("map") "M"))
+(DUse false (UseGroup ("list") ((mem "reverse" false) (mem "zip" false))))
+(DTypeSig false "failure" (TyFun (TyCon "FunctionEmit") (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "EmitFault")) (TyVar "a")))))
+(DFunDef false "failure" ((PVar "output") (PVar "reason")) (EApp (EVar "Err") (EApp (EApp (EVar "EmitFault") (EFieldAccess (EFieldAccess (EVar "output") "unit") "name")) (EVar "reason"))))
+(DTypeSig false "child" (TyFun (TyCon "FunctionEmit") (TyFun (TyCon "FramedNode") (TyFun (TyCon "ChildRole") (TyApp (TyApp (TyCon "Result") (TyCon "EmitFault")) (TyCon "FramedNode"))))))
+(DFunDef false "child" ((PVar "output") (PVar "node") (PVar "wanted")) (ELetGroup ((lgb "go" (clause ((PList)) (EApp (EApp (EVar "failure") (EVar "output")) (ELit (LString "missing framed child")))) (clause ((PCons (PTuple (PVar "role") (PVar "value")) (PVar "rest"))) (EIf (EBinOp "==" (EVar "role") (EVar "wanted")) (EApp (EVar "Ok") (EVar "value")) (EApp (EVar "go") (EVar "rest")))))) (EApp (EVar "go") (EFieldAccess (EVar "node") "children"))))
+(DTypeSig false "emitChild" (TyFun (TyCon "EmitState") (TyFun (TyCon "FunctionEmit") (TyFun (TyCon "FramedNode") (TyFun (TyCon "ChildRole") (TyApp (TyApp (TyCon "Result") (TyCon "EmitFault")) (TyCon "Unit")))))))
+(DFunDef false "emitChild" ((PVar "state") (PVar "output") (PVar "node") (PVar "role")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "child") (EVar "output")) (EVar "node")) (EVar "role"))) (ELam ((PVar "value")) (EApp (EApp (EApp (EVar "emitExpr") (EVar "state")) (EVar "output")) (EVar "value")))))
+(DTypeSig false "rawAccess" (TyFun (TyCon "FunctionEmit") (TyFun (TyCon "FrameAccess") (TyApp (TyApp (TyCon "Result") (TyCon "EmitFault")) (TyCon "Unit")))))
+(DFunDef false "rawAccess" ((PVar "output") (PCon "LocalSlot" (PVar "slot"))) (EApp (EVar "Ok") (EApp (EApp (EApp (EVar "instruction") (EVar "output")) (ELit (LInt 1))) (EListLit (EVar "slot")))))
+(DFunDef false "rawAccess" ((PVar "output") (PCon "CaptureSlot" (PVar "slot"))) (EApp (EVar "Ok") (EApp (EApp (EApp (EVar "instruction") (EVar "output")) (ELit (LInt 96))) (EListLit (EVar "slot")))))
+(DFunDef false "rawAccess" ((PVar "output") (PCon "GlobalName" PWild)) (EApp (EApp (EVar "failure") (EVar "output")) (ELit (LString "a capture cannot name an unresolved global"))))
+(DTypeSig false "emitRead" (TyFun (TyCon "EmitState") (TyFun (TyCon "FunctionEmit") (TyFun (TyCon "FrameRead") (TyApp (TyApp (TyCon "Result") (TyCon "EmitFault")) (TyCon "Unit"))))))
+(DFunDef false "emitRead" ((PVar "state") (PVar "output") (PVar "read")) (EMatch (EFieldAccess (EVar "read") "access") (arm (PCon "GlobalName" (PVar "name")) () (EMatch (EApp (EApp (EVar "M.get") (EVar "name")) (EUnOp "!" (EFieldAccess (EVar "state") "globals"))) (arm (PCon "Some" (PTuple (PVar "index") (PVar "arity"))) ((GBool (EBinOp ">" (EVar "arity") (ELit (LInt 0))))) (EApp (EVar "Ok") (EApp (EApp (EApp (EVar "instruction") (EVar "output")) (ELit (LInt 7))) (EListLit (EVar "index") (ELit (LInt 0)))))) (arm (PCon "Some" PWild) () (EApp (EApp (EVar "failure") (EVar "output")) (ELit (LString "reading a nullary global value is not supported")))) (arm (PCon "None") () (EMatch (EApp (EVar "namedRuntimeCtor") (EVar "name")) (arm (PCon "Some" (PCon "RuntimeTrue")) () (EApp (EApp (EApp (EVar "emitBool") (EVar "state")) (EVar "output")) (EVar "True"))) (arm (PCon "Some" (PCon "RuntimeFalse")) () (EApp (EApp (EApp (EVar "emitBool") (EVar "state")) (EVar "output")) (EVar "False"))) (arm PWild () (EApp (EApp (EVar "failure") (EVar "output")) (EBinOp "++" (ELit (LString "unresolved global: ")) (EVar "name")))))))) (arm (PVar "access") () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "rawAccess") (EVar "output")) (EVar "access"))) (ELam (PWild) (EApp (EVar "Ok") (EIf (EFieldAccess (EVar "read") "cell") (EApp (EApp (EApp (EVar "instruction") (EVar "output")) (ELit (LInt 9))) (EListLit)) (ELit LUnit))))))))
+(DTypeSig false "emitBool" (TyFun (TyCon "EmitState") (TyFun (TyCon "FunctionEmit") (TyFun (TyCon "Bool") (TyApp (TyApp (TyCon "Result") (TyCon "EmitFault")) (TyCon "Unit"))))))
+(DFunDef false "emitBool" ((PVar "state") (PVar "output") (PVar "value")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "literal") (EVar "state")) (EApp (EVar "LBool") (EVar "value")))) (ELam ((PVar "index")) (EApp (EVar "Ok") (EApp (EApp (EApp (EVar "instruction") (EVar "output")) (ELit (LInt 0))) (EListLit (EVar "index")))))))
+(DTypeSig false "emitMany" (TyFun (TyCon "EmitState") (TyFun (TyCon "FunctionEmit") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "ChildRole") (TyCon "FramedNode"))) (TyApp (TyApp (TyCon "Result") (TyCon "EmitFault")) (TyCon "Unit"))))))
+(DFunDef false "emitMany" ((PVar "state") (PVar "output")) (ELetGroup ((lgb "go" (clause ((PList)) (EApp (EVar "Ok") (ELit LUnit))) (clause ((PCons (PTuple PWild (PVar "value")) (PVar "rest"))) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "emitExpr") (EVar "state")) (EVar "output")) (EVar "value"))) (ELam (PWild) (EApp (EVar "go") (EVar "rest"))))))) (EVar "go")))
+(DTypeSig false "emitCaptures" (TyFun (TyCon "FunctionEmit") (TyFun (TyApp (TyCon "List") (TyCon "Capture")) (TyApp (TyApp (TyCon "Result") (TyCon "EmitFault")) (TyCon "Unit")))))
+(DFunDef false "emitCaptures" ((PVar "output")) (ELetGroup ((lgb "go" (clause ((PList)) (EApp (EVar "Ok") (ELit LUnit))) (clause ((PCons (PVar "capture") (PVar "rest"))) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "rawAccess") (EVar "output")) (EFieldAccess (EAnnot (EVar "capture") (TyCon "Capture")) "source"))) (ELam (PWild) (EApp (EVar "go") (EVar "rest"))))))) (EVar "go")))
+(DTypeSig false "storePattern" (TyFun (TyCon "FunctionEmit") (TyFun (TyCon "Pat") (TyFun (TyApp (TyCon "List") (TyCon "SlotBinding")) (TyApp (TyApp (TyCon "Result") (TyCon "EmitFault")) (TyCon "Unit"))))))
+(DFunDef false "storePattern" ((PVar "output") (PCon "PVar" PWild PWild PWild) (PList (PVar "binding"))) (EApp (EVar "Ok") (EApp (EApp (EApp (EVar "instruction") (EVar "output")) (ELit (LInt 2))) (EListLit (EFieldAccess (EVar "binding") "slot")))))
+(DFunDef false "storePattern" ((PVar "output") (PCon "PWild") (PList)) (EApp (EVar "Ok") (EApp (EApp (EApp (EVar "instruction") (EVar "output")) (ELit (LInt 3))) (EListLit))))
+(DFunDef false "storePattern" ((PVar "output") PWild PWild) (EApp (EApp (EVar "failure") (EVar "output")) (ELit (LString "pattern matching is not supported yet"))))
+(DTypeSig false "patternBindings" (TyFun (TyCon "FunctionEmit") (TyFun (TyCon "FramedNode") (TyApp (TyApp (TyCon "Result") (TyCon "EmitFault")) (TyApp (TyCon "List") (TyCon "SlotBinding"))))))
+(DFunDef false "patternBindings" ((PVar "output") (PVar "node")) (EMatch (EFieldAccess (EVar "node") "bindings") (arm (PList (PTuple (PCon "PatternSite") (PVar "bindings"))) () (EApp (EVar "Ok") (EVar "bindings"))) (arm PWild () (EApp (EApp (EVar "failure") (EVar "output")) (ELit (LString "missing let-pattern frame bindings"))))))
+(DTypeSig false "emitLet" (TyFun (TyCon "EmitState") (TyFun (TyCon "FunctionEmit") (TyFun (TyCon "FramedNode") (TyFun (TyCon "Pat") (TyApp (TyApp (TyCon "Result") (TyCon "EmitFault")) (TyCon "Unit")))))))
+(DFunDef false "emitLet" ((PVar "state") (PVar "output") (PVar "node") (PVar "pattern")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EApp (EVar "emitChild") (EVar "state")) (EVar "output")) (EVar "node")) (EVar "LetRhs"))) (ELam (PWild) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "patternBindings") (EVar "output")) (EVar "node"))) (ELam ((PVar "bindings")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "storePattern") (EVar "output")) (EVar "pattern")) (EVar "bindings"))) (ELam (PWild) (EApp (EApp (EApp (EApp (EVar "emitChild") (EVar "state")) (EVar "output")) (EVar "node")) (EVar "LetBody")))))))))
+(DTypeSig false "emitIf" (TyFun (TyCon "EmitState") (TyFun (TyCon "FunctionEmit") (TyFun (TyCon "FramedNode") (TyApp (TyApp (TyCon "Result") (TyCon "EmitFault")) (TyCon "Unit"))))))
+(DFunDef false "emitIf" ((PVar "state") (PVar "output") (PVar "node")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EApp (EVar "emitChild") (EVar "state")) (EVar "output")) (EVar "node")) (EVar "Condition"))) (ELam (PWild) (ELet false (PVar "no") (EApp (EVar "freshLabel") (EVar "output")) (ELet false (PVar "done") (EApp (EVar "freshLabel") (EVar "output")) (ELet false PWild (EApp (EApp (EVar "write") (EVar "output")) (EApp (EApp (EVar "Emit") (ELit (LInt 20))) (EListLit (EApp (EVar "LabelTarget") (EVar "no"))))) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EApp (EVar "emitChild") (EVar "state")) (EVar "output")) (EVar "node")) (EVar "ThenBranch"))) (ELam (PWild) (ELet false PWild (EApp (EApp (EVar "write") (EVar "output")) (EApp (EApp (EVar "Emit") (ELit (LInt 19))) (EListLit (EApp (EVar "LabelTarget") (EVar "done"))))) (ELet false PWild (EApp (EApp (EVar "write") (EVar "output")) (EApp (EVar "Label") (EVar "no"))) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EApp (EVar "emitChild") (EVar "state")) (EVar "output")) (EVar "node")) (EVar "ElseBranch"))) (ELam (PWild) (EApp (EVar "Ok") (EApp (EApp (EVar "write") (EVar "output")) (EApp (EVar "Label") (EVar "done"))))))))))))))))
+(DTypeSig false "emitLambda" (TyFun (TyCon "EmitState") (TyFun (TyCon "FunctionEmit") (TyFun (TyCon "FramedNode") (TyApp (TyApp (TyCon "Result") (TyCon "EmitFault")) (TyCon "Unit"))))))
+(DFunDef false "emitLambda" ((PVar "state") (PVar "output") (PVar "node")) (EMatch (EFieldAccess (EVar "node") "functions") (arm (PList (PTuple (PLit (LInt 0)) (PVar "frame"))) () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "frameIndex") (EVar "state")) (EFieldAccess (EFieldAccess (EVar "output") "unit") "owner")) (EFieldAccess (EVar "frame") "identity"))) (ELam ((PVar "index")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "emitCaptures") (EVar "output")) (EFieldAccess (EVar "frame") "captures"))) (ELam (PWild) (EApp (EVar "Ok") (EApp (EApp (EApp (EVar "instruction") (EVar "output")) (ELit (LInt 7))) (EListLit (EVar "index") (EApp (EVar "length") (EFieldAccess (EVar "frame") "captures")))))))))) (arm PWild () (EApp (EApp (EVar "failure") (EVar "output")) (ELit (LString "missing lambda frame"))))))
+(DTypeSig false "emitCall" (TyFun (TyCon "EmitState") (TyFun (TyCon "FunctionEmit") (TyFun (TyCon "FramedNode") (TyFun (TyCon "CallSite") (TyApp (TyApp (TyCon "Result") (TyCon "EmitFault")) (TyCon "Unit")))))))
+(DFunDef false "emitCall" ((PVar "state") (PVar "output") (PVar "node") (PCon "CallSite" (PVar "mode") (PVar "tail"))) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "child") (EVar "output")) (EVar "node")) (EVar "AppHead"))) (ELam ((PVar "head")) (ELet false (PVar "args") (EApp (EApp (EVar "filter") (ELam ((PTuple (PVar "role") PWild)) (EBinOp "/=" (EVar "role") (EVar "AppHead")))) (EFieldAccess (EVar "node") "children")) (ELet false (PVar "direct") (EMatch (ETuple (EFieldAccess (EVar "head") "source") (EFieldAccess (EVar "head") "reads")) (arm (PTuple (PCon "CVar" PWild PWild) (PList (PVar "read"))) () (EMatch (EFieldAccess (EVar "read") "access") (arm (PCon "GlobalName" (PVar "name")) () (EApp (EApp (EVar "M.get") (EVar "name")) (EUnOp "!" (EFieldAccess (EVar "state") "globals")))) (arm PWild () (EVar "None")))) (arm PWild () (EVar "None"))) (EMatch (ETuple (EVar "direct") (EVar "mode")) (arm (PTuple (PCon "Some" (PTuple (PVar "index") PWild)) (PCon "CallExact")) () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "emitMany") (EVar "state")) (EVar "output")) (EVar "args"))) (ELam (PWild) (EApp (EVar "Ok") (EApp (EApp (EApp (EVar "instruction") (EVar "output")) (EIf (EVar "tail") (ELit (LInt 33)) (ELit (LInt 29)))) (EListLit (EVar "index") (EApp (EVar "length") (EVar "args")))))))) (arm (PTuple (PCon "Some" (PTuple (PVar "index") PWild)) (PCon "CallPartial" PWild)) () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "emitMany") (EVar "state")) (EVar "output")) (EVar "args"))) (ELam (PWild) (EApp (EVar "Ok") (EApp (EApp (EApp (EVar "instruction") (EVar "output")) (ELit (LInt 30))) (EListLit (EVar "index") (EApp (EVar "length") (EVar "args")))))))) (arm (PTuple (PCon "Some" (PTuple (PVar "index") PWild)) (PCon "CallOver" PWild)) ((GBool (EApp (EVar "not") (EVar "tail")))) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "emitMany") (EVar "state")) (EVar "output")) (EVar "args"))) (ELam (PWild) (EApp (EVar "Ok") (EApp (EApp (EApp (EVar "instruction") (EVar "output")) (ELit (LInt 31))) (EListLit (EVar "index") (EApp (EVar "length") (EVar "args")))))))) (arm PWild () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "emitExpr") (EVar "state")) (EVar "output")) (EVar "head"))) (ELam (PWild) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "emitMany") (EVar "state")) (EVar "output")) (EVar "args"))) (ELam (PWild) (EApp (EVar "Ok") (EApp (EApp (EApp (EVar "instruction") (EVar "output")) (EIf (EVar "tail") (ELit (LInt 34)) (ELit (LInt 32)))) (EListLit (EApp (EVar "length") (EVar "args"))))))))))))))))
+(DTypeSig false "consValues" (TyFun (TyCon "FunctionEmit") (TyFun (TyCon "Int") (TyCon "Unit"))))
+(DFunDef false "consValues" ((PVar "output") (PVar "count")) (EIf (EBinOp ">" (EVar "count") (ELit (LInt 0))) (EBlock (DoExpr (EApp (EApp (EApp (EVar "instruction") (EVar "output")) (ELit (LInt 13))) (EListLit))) (DoExpr (EApp (EApp (EVar "consValues") (EVar "output")) (EBinOp "-" (EVar "count") (ELit (LInt 1)))))) (ELit LUnit)))
+(DTypeSig false "emitExpr" (TyFun (TyCon "EmitState") (TyFun (TyCon "FunctionEmit") (TyFun (TyCon "FramedNode") (TyApp (TyApp (TyCon "Result") (TyCon "EmitFault")) (TyCon "Unit"))))))
+(DFunDef false "emitExpr" ((PVar "state") (PVar "output") (PVar "node")) (EMatch (EFieldAccess (EVar "node") "source") (arm (PCon "CLit" (PVar "value")) () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "literal") (EVar "state")) (EVar "value"))) (ELam ((PVar "index")) (EApp (EVar "Ok") (EApp (EApp (EApp (EVar "instruction") (EVar "output")) (ELit (LInt 0))) (EListLit (EVar "index"))))))) (arm (PCon "CVar" PWild PWild) () (EMatch (EFieldAccess (EVar "node") "reads") (arm (PList (PVar "read")) () (EApp (EApp (EApp (EVar "emitRead") (EVar "state")) (EVar "output")) (EVar "read"))) (arm PWild () (EApp (EApp (EVar "failure") (EVar "output")) (ELit (LString "variable has no unique framed read")))))) (arm (PCon "CApp" PWild PWild (PVar "site")) () (EApp (EApp (EApp (EApp (EVar "emitCall") (EVar "state")) (EVar "output")) (EVar "node")) (EVar "site"))) (arm (PCon "CLam" PWild PWild) () (EApp (EApp (EApp (EVar "emitLambda") (EVar "state")) (EVar "output")) (EVar "node"))) (arm (PCon "CLet" (PCon "False") (PVar "pattern") PWild PWild) () (EApp (EApp (EApp (EApp (EVar "emitLet") (EVar "state")) (EVar "output")) (EVar "node")) (EVar "pattern"))) (arm (PCon "CLet" (PCon "True") PWild PWild PWild) () (EApp (EApp (EVar "failure") (EVar "output")) (ELit (LString "recursive let emission is not supported yet")))) (arm (PCon "CLetGroup" PWild PWild) () (EApp (EApp (EVar "failure") (EVar "output")) (ELit (LString "binding-group emission is not supported yet")))) (arm (PCon "CIf" PWild PWild PWild) () (EApp (EApp (EApp (EVar "emitIf") (EVar "state")) (EVar "output")) (EVar "node"))) (arm (PCon "CTuple" (PVar "values")) () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "emitMany") (EVar "state")) (EVar "output")) (EFieldAccess (EVar "node") "children"))) (ELam (PWild) (EApp (EVar "Ok") (EApp (EApp (EApp (EVar "instruction") (EVar "output")) (ELit (LInt 12))) (EListLit (EApp (EVar "length") (EVar "values")))))))) (arm (PCon "CList" (PVar "values")) () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "emitMany") (EVar "state")) (EVar "output")) (EFieldAccess (EVar "node") "children"))) (ELam (PWild) (ELet false PWild (EApp (EApp (EApp (EVar "instruction") (EVar "output")) (ELit (LInt 14))) (EListLit)) (EApp (EVar "Ok") (EApp (EApp (EVar "consValues") (EVar "output")) (EApp (EVar "length") (EVar "values")))))))) (arm (PCon "CArray" (PVar "values")) () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "emitMany") (EVar "state")) (EVar "output")) (EFieldAccess (EVar "node") "children"))) (ELam (PWild) (EApp (EVar "Ok") (EApp (EApp (EApp (EVar "instruction") (EVar "output")) (ELit (LInt 15))) (EListLit (EApp (EVar "length") (EVar "values")))))))) (arm (PCon "CMatch" PWild PWild) () (EApp (EApp (EVar "failure") (EVar "output")) (ELit (LString "match emission is not supported yet")))) (arm (PCon "CDecision" PWild PWild PWild) () (EApp (EApp (EVar "failure") (EVar "output")) (ELit (LString "decision-tree emission is not supported yet")))) (arm (PCon "CBinPrim" PWild PWild PWild PWild PWild) () (EApp (EApp (EVar "failure") (EVar "output")) (ELit (LString "primitive emission is not supported yet")))) (arm (PCon "CUnOp" PWild PWild) () (EApp (EApp (EVar "failure") (EVar "output")) (ELit (LString "unary primitive emission is not supported yet")))) (arm (PCon "CRecord" PWild PWild) () (EApp (EApp (EVar "failure") (EVar "output")) (ELit (LString "record emission is not supported yet")))) (arm (PCon "CFieldAccess" PWild PWild PWild PWild) () (EApp (EApp (EVar "failure") (EVar "output")) (ELit (LString "field emission is not supported yet")))) (arm (PCon "CRecordUpdate" PWild PWild PWild) () (EApp (EApp (EVar "failure") (EVar "output")) (ELit (LString "record update emission is not supported yet")))) (arm (PCon "CVariantUpdate" PWild PWild PWild) () (EApp (EApp (EVar "failure") (EVar "output")) (ELit (LString "variant update emission is not supported yet")))) (arm (PCon "CRangeList" PWild PWild PWild) () (EApp (EApp (EVar "failure") (EVar "output")) (ELit (LString "list range emission is not supported yet")))) (arm (PCon "CRangeArray" PWild PWild PWild) () (EApp (EApp (EVar "failure") (EVar "output")) (ELit (LString "array range emission is not supported yet")))) (arm (PCon "CBlock" PWild) () (EApp (EApp (EVar "failure") (EVar "output")) (ELit (LString "block emission is not supported yet")))) (arm (PCon "CMethod" PWild PWild) () (EApp (EApp (EVar "failure") (EVar "output")) (ELit (LString "method emission is not supported yet")))) (arm (PCon "CDict" PWild PWild) () (EApp (EApp (EVar "failure") (EVar "output")) (ELit (LString "dictionary emission is not supported yet"))))))
+(DTypeSig false "parameters" (TyFun (TyCon "FunctionEmit") (TyFun (TyApp (TyCon "List") (TyCon "Pat")) (TyFun (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "SlotBinding"))) (TyApp (TyApp (TyCon "Result") (TyCon "EmitFault")) (TyCon "Unit"))))))
+(DFunDef false "parameters" ((PVar "output") (PVar "patterns") (PVar "bindings")) (ELetGroup ((lgb "go" (clause (PWild (PList)) (EApp (EVar "Ok") (ELit LUnit))) (clause ((PVar "slot") (PCons (PTuple (PVar "pattern") (PVar "names")) (PVar "rest"))) (ELet false PWild (EApp (EApp (EApp (EVar "instruction") (EVar "output")) (ELit (LInt 1))) (EListLit (EVar "slot"))) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "storePattern") (EVar "output")) (EVar "pattern")) (EVar "names"))) (ELam (PWild) (EApp (EApp (EVar "go") (EBinOp "+" (EVar "slot") (ELit (LInt 1)))) (EVar "rest")))))))) (EApp (EApp (EVar "go") (ELit (LInt 0))) (EApp (EApp (EVar "zip") (EVar "patterns")) (EVar "bindings")))))
+(DTypeSig false "emitUnit" (TyFun (TyCon "EmitState") (TyFun (TyCon "FunctionUnit") (TyApp (TyApp (TyCon "Result") (TyCon "EmitFault")) (TyCon "Unit")))))
+(DFunDef false "emitUnit" ((PVar "state") (PVar "unit")) (EBlock (DoLet false false (PVar "output") (EApp (EVar "newFunction") (EVar "unit"))) (DoExpr (EMatch (EFieldAccess (EFieldAccess (EVar "unit") "frame") "clauses") (arm (PList (PVar "clause")) () (EBlock (DoLet false false (PCon "CClause" (PVar "patterns") PWild) (EFieldAccess (EVar "clause") "source")) (DoExpr (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "parameters") (EVar "output")) (EVar "patterns")) (EFieldAccess (EVar "clause") "parameters"))) (ELam (PWild) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "emitExpr") (EVar "state")) (EVar "output")) (EFieldAccess (EVar "clause") "body"))) (ELam (PWild) (ELet false PWild (EApp (EApp (EApp (EVar "instruction") (EVar "output")) (ELit (LInt 35))) (EListLit)) (EApp (EApp (EVar "$core.andThen") (EMatch (EApp (EApp (EVar "assemble") (EApp (EVar "reverse") (EUnOp "!" (EFieldAccess (EVar "output") "code")))) (EListLit)) (arm (PCon "Err" (PVar "fault")) () (EApp (EApp (EVar "failure") (EVar "output")) (EApp (EVar "display") (EVar "fault")))) (arm (PCon "Ok" (PVar "result")) () (EApp (EVar "Ok") (EVar "result"))))) (ELam ((PVar "assembled")) (ELet false (PVar "code") (EApp (EApp (EApp (EApp (EApp (EVar "FunctionCode") (EFieldAccess (EVar "unit") "name")) (EFieldAccess (EFieldAccess (EVar "unit") "frame") "argumentCount")) (EFieldAccess (EFieldAccess (EVar "unit") "frame") "slotCount")) (EApp (EVar "length") (EFieldAccess (EFieldAccess (EVar "unit") "frame") "captures"))) (EFieldAccess (EVar "assembled") "code")) (EApp (EVar "Ok") (EApp (EApp (EVar "setRef") (EFieldAccess (EVar "state") "functions")) (EApp (EApp (EApp (EVar "M.set") (EFieldAccess (EVar "unit") "index")) (EVar "code")) (EUnOp "!" (EFieldAccess (EVar "state") "functions")))))))))))))))) (arm PWild () (EApp (EApp (EVar "failure") (EVar "output")) (ELit (LString "multi-clause functions are not supported yet"))))))))
+(DTypeSig false "reserveTop" (TyFun (TyCon "EmitState") (TyFun (TyCon "String") (TyFun (TyCon "DeclFacts") (TyFun (TyApp (TyCon "List") (TyCon "CBind")) (TyApp (TyApp (TyCon "Result") (TyCon "EmitFault")) (TyCon "Unit")))))))
+(DFunDef false "reserveTop" ((PVar "state") (PVar "moduleName") (PVar "facts")) (ELetGroup ((lgb "go" (clause ((PList)) (EApp (EVar "Ok") (ELit LUnit))) (clause ((PCons (PCon "CBind" (PVar "name") (PVar "clauses") PWild PWild) (PVar "rest"))) (EBlock (DoLet false false (PVar "owner") (EApp (EApp (EVar "originModule") (EVar "facts")) (EVar "name"))) (DoExpr (EIf (EBinOp "&&" (EBinOp "/=" (EVar "owner") (ELit (LString ""))) (EBinOp "/=" (EVar "owner") (EVar "moduleName"))) (EApp (EVar "Err") (EApp (EApp (EVar "EmitFault") (EVar "name")) (ELit (LString "cross-module emission is not supported yet")))) (EIf (EApp (EApp (EVar "M.has") (EVar "name")) (EUnOp "!" (EFieldAccess (EVar "state") "globals"))) (EApp (EVar "Err") (EApp (EApp (EVar "EmitFault") (EVar "name")) (ELit (LString "duplicate function name")))) (EApp (EApp (EVar "$core.andThen") (EMatch (EApp (EVar "layoutFunction") (EVar "clauses")) (arm (PCon "Err" (PVar "faults")) () (EApp (EVar "Err") (EApp (EApp (EVar "EmitFault") (EVar "name")) (EApp (EVar "display") (EVar "faults"))))) (arm (PCon "Ok" (PVar "frame")) () (EApp (EVar "Ok") (EVar "frame"))))) (ELam ((PVar "frame")) (EIf (EBinOp "&&" (EBinOp "==" (EFieldAccess (EVar "frame") "argumentCount") (ELit (LInt 0))) (EBinOp "/=" (EVar "name") (ELit (LString "main")))) (EApp (EVar "Err") (EApp (EApp (EVar "EmitFault") (EVar "name")) (ELit (LString "global value initialization is not supported yet")))) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "reserveFrame") (EVar "state")) (EVar "name")) (EVar "frame"))) (ELam ((PVar "index")) (ELet false PWild (EApp (EApp (EVar "setRef") (EFieldAccess (EVar "state") "globals")) (EApp (EApp (EApp (EVar "M.set") (EVar "name")) (ETuple (EVar "index") (EFieldAccess (EVar "frame") "argumentCount"))) (EUnOp "!" (EFieldAccess (EVar "state") "globals")))) (EApp (EVar "go") (EVar "rest"))))))))))))))) (EVar "go")))
+(DTypeSig false "emitUnits" (TyFun (TyCon "EmitState") (TyFun (TyApp (TyCon "List") (TyCon "FunctionUnit")) (TyApp (TyApp (TyCon "Result") (TyCon "EmitFault")) (TyCon "Unit")))))
+(DFunDef false "emitUnits" ((PVar "state")) (ELetGroup ((lgb "go" (clause ((PList)) (EApp (EVar "Ok") (ELit LUnit))) (clause ((PCons (PVar "unit") (PVar "rest"))) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "emitUnit") (EVar "state")) (EVar "unit"))) (ELam (PWild) (EApp (EVar "go") (EVar "rest"))))))) (EVar "go")))
+(DTypeSig true "emitObject" (TyFun (TyCon "ManifestRequirement") (TyFun (TyCon "String") (TyFun (TyCon "CProgram") (TyFun (TyCon "EmitPlan") (TyApp (TyApp (TyCon "Result") (TyCon "EmitFault")) (TyCon "BytecodeObject")))))))
+(DFunDef false "emitObject" ((PVar "requirement") (PVar "moduleName") (PAs "cp" (PCon "CProgram" (PVar "binds") PWild PWild (PVar "impls") PWild (PVar "facts"))) (PVar "plan")) (EBlock (DoLet false false (PVar "checked") (EApp (EApp (EApp (EApp (EApp (EVar "validateForEmission") (EVar "VmBackend")) (EFieldAccess (EFieldAccess (EVar "plan") "externRequirements") "runtimeDomain")) (EVar "requirement")) (EVar "plan")) (EVar "cp"))) (DoExpr (EMatch (EFieldAccess (EVar "checked") "defects") (arm (PCons (PVar "defect") PWild) () (EApp (EVar "Err") (EApp (EApp (EVar "EmitFault") (EVar "moduleName")) (EApp (EVar "coreDefectMessage") (EVar "defect"))))) (arm (PList) () (EIf (EApp (EVar "not") (EApp (EVar "isEmpty") (EFieldAccess (EVar "checked") "externFindings"))) (EApp (EVar "Err") (EApp (EApp (EVar "EmitFault") (EVar "moduleName")) (EApp (EVar "renderExternRefusal") (EFieldAccess (EVar "checked") "externFindings")))) (EIf (EApp (EVar "not") (EApp (EVar "isEmpty") (EVar "impls"))) (EApp (EVar "Err") (EApp (EApp (EVar "EmitFault") (EVar "moduleName")) (ELit (LString "implementation dictionaries are not supported yet")))) (EIf (EApp (EVar "not") (EApp (EVar "isEmpty") (EApp (EVar "initialisedModules") (EFieldAccess (EVar "plan") "globalInit")))) (EApp (EVar "Err") (EApp (EApp (EVar "EmitFault") (EVar "moduleName")) (ELit (LString "global value initialization is not supported yet")))) (EBlock (DoLet false false (PVar "state") (EApp (EVar "newState") (ELit LUnit))) (DoExpr (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EApp (EVar "reserveTop") (EVar "state")) (EVar "moduleName")) (EVar "facts")) (EVar "binds"))) (ELam (PWild) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "emitUnits") (EVar "state")) (EApp (EVar "orderedUnits") (EVar "state")))) (ELam (PWild) (ELet false (PVar "object") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "BytecodeObject") (EVar "isaVersion")) (EVar "abiVersion")) (EVar "moduleName")) (EApp (EVar "orderedConstants") (EVar "state"))) (EApp (EApp (EVar "map") (ELam ((PVar "unit")) (EApp (EVar "BytecodeFunction") (EFieldAccess (EVar "unit") "index")))) (EApp (EVar "orderedUnits") (EVar "state")))) (EApp (EVar "M.values") (EUnOp "!" (EFieldAccess (EVar "state") "functions")))) (EListLit (EVar "NoSourceSite"))) (EVar "None")) (EMatch (EApp (EVar "validateObject") (EVar "object")) (arm (PCon "Err" (PVar "fault")) () (EApp (EVar "Err") (EApp (EApp (EVar "EmitFault") (EVar "moduleName")) (EApp (EVar "display") (EVar "fault"))))) (arm (PCon "Ok" (PLit LUnit)) () (EApp (EVar "Ok") (EVar "object")))))))))))))))))))
+# MARK
+(DUse false (UseAlias ("core") "$core"))
+(DUse false (UseWild ("backend" "bc_emit_state")))
+(DUse false (UseGroup ("backend" "bc_frames") ((mem "FramedNode" false) (mem "FrameRead" false) (mem "FrameAccess" true) (mem "SlotBinding" false) (mem "Capture" false) (mem "ChildRole" true) (mem "BindingSite" true) (mem "layoutFunction" false))))
+(DUse false (UseGroup ("backend" "bc_asm") ((mem "AsmItem" true) (mem "AsmOperand" true) (mem "assemble" false))))
+(DUse false (UseGroup ("backend" "bc_object") ((mem "BytecodeObject" true) (mem "FunctionCode" true) (mem "Reference" true) (mem "SourceSite" true))))
+(DUse false (UseGroup ("backend" "bc_isa") ((mem "isaVersion" false))))
+(DUse false (UseGroup ("backend" "bc_validate") ((mem "validateObject" false))))
+(DUse false (UseGroup ("backend" "runtime_layout") ((mem "abiVersion" false))))
+(DUse false (UseGroup ("backend" "emit_plan") ((mem "EmitPlan" false))))
+(DUse false (UseGroup ("backend" "emit_target") ((mem "Backend" true))))
+(DUse false (UseGroup ("backend" "core_validate") ((mem "validateForEmission" false) (mem "coreDefectMessage" false) (mem "renderExternRefusal" false))))
+(DUse false (UseGroup ("backend" "global_plan") ((mem "initialisedModules" false))))
+(DUse false (UseGroup ("types" "capability_manifest") ((mem "ManifestRequirement" false))))
+(DUse false (UseGroup ("frontend" "ast") ((mem "Pat" true) (mem "Lit" true))))
+(DUse false (UseGroup ("frontend" "runtime_constructors") ((mem "RuntimeCtorId" true) (mem "namedRuntimeCtor" false))))
+(DUse false (UseGroup ("ir" "core_ir") ((mem "CProgram" true) (mem "CBind" true) (mem "CClause" true) (mem "CExpr" true) (mem "CallSite" true) (mem "CallMode" true) (mem "originModule" false) (mem "DeclFacts" false))))
+(DUse false (UseAlias ("map") "M"))
+(DUse false (UseGroup ("list") ((mem "reverse" false) (mem "zip" false))))
+(DTypeSig false "failure" (TyFun (TyCon "FunctionEmit") (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "EmitFault")) (TyVar "a")))))
+(DFunDef false "failure" ((PVar "output") (PVar "reason")) (EApp (EVar "Err") (EApp (EApp (EVar "EmitFault") (EFieldAccess (EFieldAccess (EVar "output") "unit") "name")) (EVar "reason"))))
+(DTypeSig false "child" (TyFun (TyCon "FunctionEmit") (TyFun (TyCon "FramedNode") (TyFun (TyCon "ChildRole") (TyApp (TyApp (TyCon "Result") (TyCon "EmitFault")) (TyCon "FramedNode"))))))
+(DFunDef false "child" ((PVar "output") (PVar "node") (PVar "wanted")) (ELetGroup ((lgb "go" (clause ((PList)) (EApp (EApp (EVar "failure") (EVar "output")) (ELit (LString "missing framed child")))) (clause ((PCons (PTuple (PVar "role") (PVar "value")) (PVar "rest"))) (EIf (EBinOp "==" (EVar "role") (EVar "wanted")) (EApp (EVar "Ok") (EVar "value")) (EApp (EVar "go") (EVar "rest")))))) (EApp (EVar "go") (EFieldAccess (EVar "node") "children"))))
+(DTypeSig false "emitChild" (TyFun (TyCon "EmitState") (TyFun (TyCon "FunctionEmit") (TyFun (TyCon "FramedNode") (TyFun (TyCon "ChildRole") (TyApp (TyApp (TyCon "Result") (TyCon "EmitFault")) (TyCon "Unit")))))))
+(DFunDef false "emitChild" ((PVar "state") (PVar "output") (PVar "node") (PVar "role")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "child") (EVar "output")) (EVar "node")) (EVar "role"))) (ELam ((PVar "value")) (EApp (EApp (EApp (EVar "emitExpr") (EVar "state")) (EVar "output")) (EVar "value")))))
+(DTypeSig false "rawAccess" (TyFun (TyCon "FunctionEmit") (TyFun (TyCon "FrameAccess") (TyApp (TyApp (TyCon "Result") (TyCon "EmitFault")) (TyCon "Unit")))))
+(DFunDef false "rawAccess" ((PVar "output") (PCon "LocalSlot" (PVar "slot"))) (EApp (EVar "Ok") (EApp (EApp (EApp (EVar "instruction") (EVar "output")) (ELit (LInt 1))) (EListLit (EVar "slot")))))
+(DFunDef false "rawAccess" ((PVar "output") (PCon "CaptureSlot" (PVar "slot"))) (EApp (EVar "Ok") (EApp (EApp (EApp (EVar "instruction") (EVar "output")) (ELit (LInt 96))) (EListLit (EVar "slot")))))
+(DFunDef false "rawAccess" ((PVar "output") (PCon "GlobalName" PWild)) (EApp (EApp (EVar "failure") (EVar "output")) (ELit (LString "a capture cannot name an unresolved global"))))
+(DTypeSig false "emitRead" (TyFun (TyCon "EmitState") (TyFun (TyCon "FunctionEmit") (TyFun (TyCon "FrameRead") (TyApp (TyApp (TyCon "Result") (TyCon "EmitFault")) (TyCon "Unit"))))))
+(DFunDef false "emitRead" ((PVar "state") (PVar "output") (PVar "read")) (EMatch (EFieldAccess (EVar "read") "access") (arm (PCon "GlobalName" (PVar "name")) () (EMatch (EApp (EApp (EVar "M.get") (EVar "name")) (EUnOp "!" (EFieldAccess (EVar "state") "globals"))) (arm (PCon "Some" (PTuple (PVar "index") (PVar "arity"))) ((GBool (EBinOp ">" (EVar "arity") (ELit (LInt 0))))) (EApp (EVar "Ok") (EApp (EApp (EApp (EVar "instruction") (EVar "output")) (ELit (LInt 7))) (EListLit (EMethodRef "index") (ELit (LInt 0)))))) (arm (PCon "Some" PWild) () (EApp (EApp (EVar "failure") (EVar "output")) (ELit (LString "reading a nullary global value is not supported")))) (arm (PCon "None") () (EMatch (EApp (EVar "namedRuntimeCtor") (EVar "name")) (arm (PCon "Some" (PCon "RuntimeTrue")) () (EApp (EApp (EApp (EVar "emitBool") (EVar "state")) (EVar "output")) (EVar "True"))) (arm (PCon "Some" (PCon "RuntimeFalse")) () (EApp (EApp (EApp (EVar "emitBool") (EVar "state")) (EVar "output")) (EVar "False"))) (arm PWild () (EApp (EApp (EVar "failure") (EVar "output")) (EBinOp "++" (ELit (LString "unresolved global: ")) (EVar "name")))))))) (arm (PVar "access") () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "rawAccess") (EVar "output")) (EVar "access"))) (ELam (PWild) (EApp (EVar "Ok") (EIf (EFieldAccess (EVar "read") "cell") (EApp (EApp (EApp (EVar "instruction") (EVar "output")) (ELit (LInt 9))) (EListLit)) (ELit LUnit))))))))
+(DTypeSig false "emitBool" (TyFun (TyCon "EmitState") (TyFun (TyCon "FunctionEmit") (TyFun (TyCon "Bool") (TyApp (TyApp (TyCon "Result") (TyCon "EmitFault")) (TyCon "Unit"))))))
+(DFunDef false "emitBool" ((PVar "state") (PVar "output") (PVar "value")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "literal") (EVar "state")) (EApp (EVar "LBool") (EVar "value")))) (ELam ((PVar "index")) (EApp (EVar "Ok") (EApp (EApp (EApp (EVar "instruction") (EVar "output")) (ELit (LInt 0))) (EListLit (EMethodRef "index")))))))
+(DTypeSig false "emitMany" (TyFun (TyCon "EmitState") (TyFun (TyCon "FunctionEmit") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "ChildRole") (TyCon "FramedNode"))) (TyApp (TyApp (TyCon "Result") (TyCon "EmitFault")) (TyCon "Unit"))))))
+(DFunDef false "emitMany" ((PVar "state") (PVar "output")) (ELetGroup ((lgb "go" (clause ((PList)) (EApp (EVar "Ok") (ELit LUnit))) (clause ((PCons (PTuple PWild (PVar "value")) (PVar "rest"))) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "emitExpr") (EVar "state")) (EVar "output")) (EVar "value"))) (ELam (PWild) (EApp (EVar "go") (EVar "rest"))))))) (EVar "go")))
+(DTypeSig false "emitCaptures" (TyFun (TyCon "FunctionEmit") (TyFun (TyApp (TyCon "List") (TyCon "Capture")) (TyApp (TyApp (TyCon "Result") (TyCon "EmitFault")) (TyCon "Unit")))))
+(DFunDef false "emitCaptures" ((PVar "output")) (ELetGroup ((lgb "go" (clause ((PList)) (EApp (EVar "Ok") (ELit LUnit))) (clause ((PCons (PVar "capture") (PVar "rest"))) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "rawAccess") (EVar "output")) (EFieldAccess (EAnnot (EVar "capture") (TyCon "Capture")) "source"))) (ELam (PWild) (EApp (EVar "go") (EVar "rest"))))))) (EVar "go")))
+(DTypeSig false "storePattern" (TyFun (TyCon "FunctionEmit") (TyFun (TyCon "Pat") (TyFun (TyApp (TyCon "List") (TyCon "SlotBinding")) (TyApp (TyApp (TyCon "Result") (TyCon "EmitFault")) (TyCon "Unit"))))))
+(DFunDef false "storePattern" ((PVar "output") (PCon "PVar" PWild PWild PWild) (PList (PVar "binding"))) (EApp (EVar "Ok") (EApp (EApp (EApp (EVar "instruction") (EVar "output")) (ELit (LInt 2))) (EListLit (EFieldAccess (EVar "binding") "slot")))))
+(DFunDef false "storePattern" ((PVar "output") (PCon "PWild") (PList)) (EApp (EVar "Ok") (EApp (EApp (EApp (EVar "instruction") (EVar "output")) (ELit (LInt 3))) (EListLit))))
+(DFunDef false "storePattern" ((PVar "output") PWild PWild) (EApp (EApp (EVar "failure") (EVar "output")) (ELit (LString "pattern matching is not supported yet"))))
+(DTypeSig false "patternBindings" (TyFun (TyCon "FunctionEmit") (TyFun (TyCon "FramedNode") (TyApp (TyApp (TyCon "Result") (TyCon "EmitFault")) (TyApp (TyCon "List") (TyCon "SlotBinding"))))))
+(DFunDef false "patternBindings" ((PVar "output") (PVar "node")) (EMatch (EFieldAccess (EVar "node") "bindings") (arm (PList (PTuple (PCon "PatternSite") (PVar "bindings"))) () (EApp (EVar "Ok") (EVar "bindings"))) (arm PWild () (EApp (EApp (EVar "failure") (EVar "output")) (ELit (LString "missing let-pattern frame bindings"))))))
+(DTypeSig false "emitLet" (TyFun (TyCon "EmitState") (TyFun (TyCon "FunctionEmit") (TyFun (TyCon "FramedNode") (TyFun (TyCon "Pat") (TyApp (TyApp (TyCon "Result") (TyCon "EmitFault")) (TyCon "Unit")))))))
+(DFunDef false "emitLet" ((PVar "state") (PVar "output") (PVar "node") (PVar "pattern")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EApp (EVar "emitChild") (EVar "state")) (EVar "output")) (EVar "node")) (EVar "LetRhs"))) (ELam (PWild) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "patternBindings") (EVar "output")) (EVar "node"))) (ELam ((PVar "bindings")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "storePattern") (EVar "output")) (EVar "pattern")) (EVar "bindings"))) (ELam (PWild) (EApp (EApp (EApp (EApp (EVar "emitChild") (EVar "state")) (EVar "output")) (EVar "node")) (EVar "LetBody")))))))))
+(DTypeSig false "emitIf" (TyFun (TyCon "EmitState") (TyFun (TyCon "FunctionEmit") (TyFun (TyCon "FramedNode") (TyApp (TyApp (TyCon "Result") (TyCon "EmitFault")) (TyCon "Unit"))))))
+(DFunDef false "emitIf" ((PVar "state") (PVar "output") (PVar "node")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EApp (EVar "emitChild") (EVar "state")) (EVar "output")) (EVar "node")) (EVar "Condition"))) (ELam (PWild) (ELet false (PVar "no") (EApp (EVar "freshLabel") (EVar "output")) (ELet false (PVar "done") (EApp (EVar "freshLabel") (EVar "output")) (ELet false PWild (EApp (EApp (EVar "write") (EVar "output")) (EApp (EApp (EVar "Emit") (ELit (LInt 20))) (EListLit (EApp (EVar "LabelTarget") (EVar "no"))))) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EApp (EVar "emitChild") (EVar "state")) (EVar "output")) (EVar "node")) (EVar "ThenBranch"))) (ELam (PWild) (ELet false PWild (EApp (EApp (EVar "write") (EVar "output")) (EApp (EApp (EVar "Emit") (ELit (LInt 19))) (EListLit (EApp (EVar "LabelTarget") (EVar "done"))))) (ELet false PWild (EApp (EApp (EVar "write") (EVar "output")) (EApp (EVar "Label") (EVar "no"))) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EApp (EVar "emitChild") (EVar "state")) (EVar "output")) (EVar "node")) (EVar "ElseBranch"))) (ELam (PWild) (EApp (EVar "Ok") (EApp (EApp (EVar "write") (EVar "output")) (EApp (EVar "Label") (EVar "done"))))))))))))))))
+(DTypeSig false "emitLambda" (TyFun (TyCon "EmitState") (TyFun (TyCon "FunctionEmit") (TyFun (TyCon "FramedNode") (TyApp (TyApp (TyCon "Result") (TyCon "EmitFault")) (TyCon "Unit"))))))
+(DFunDef false "emitLambda" ((PVar "state") (PVar "output") (PVar "node")) (EMatch (EFieldAccess (EVar "node") "functions") (arm (PList (PTuple (PLit (LInt 0)) (PVar "frame"))) () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "frameIndex") (EVar "state")) (EFieldAccess (EFieldAccess (EVar "output") "unit") "owner")) (EFieldAccess (EVar "frame") "identity"))) (ELam ((PVar "index")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "emitCaptures") (EVar "output")) (EFieldAccess (EVar "frame") "captures"))) (ELam (PWild) (EApp (EVar "Ok") (EApp (EApp (EApp (EVar "instruction") (EVar "output")) (ELit (LInt 7))) (EListLit (EMethodRef "index") (EApp (EMethodRef "length") (EFieldAccess (EVar "frame") "captures")))))))))) (arm PWild () (EApp (EApp (EVar "failure") (EVar "output")) (ELit (LString "missing lambda frame"))))))
+(DTypeSig false "emitCall" (TyFun (TyCon "EmitState") (TyFun (TyCon "FunctionEmit") (TyFun (TyCon "FramedNode") (TyFun (TyCon "CallSite") (TyApp (TyApp (TyCon "Result") (TyCon "EmitFault")) (TyCon "Unit")))))))
+(DFunDef false "emitCall" ((PVar "state") (PVar "output") (PVar "node") (PCon "CallSite" (PVar "mode") (PVar "tail"))) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "child") (EVar "output")) (EVar "node")) (EVar "AppHead"))) (ELam ((PVar "head")) (ELet false (PVar "args") (EApp (EApp (EMethodRef "filter") (ELam ((PTuple (PVar "role") PWild)) (EBinOp "/=" (EVar "role") (EVar "AppHead")))) (EFieldAccess (EVar "node") "children")) (ELet false (PVar "direct") (EMatch (ETuple (EFieldAccess (EVar "head") "source") (EFieldAccess (EVar "head") "reads")) (arm (PTuple (PCon "CVar" PWild PWild) (PList (PVar "read"))) () (EMatch (EFieldAccess (EVar "read") "access") (arm (PCon "GlobalName" (PVar "name")) () (EApp (EApp (EVar "M.get") (EVar "name")) (EUnOp "!" (EFieldAccess (EVar "state") "globals")))) (arm PWild () (EVar "None")))) (arm PWild () (EVar "None"))) (EMatch (ETuple (EVar "direct") (EVar "mode")) (arm (PTuple (PCon "Some" (PTuple (PVar "index") PWild)) (PCon "CallExact")) () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "emitMany") (EVar "state")) (EVar "output")) (EVar "args"))) (ELam (PWild) (EApp (EVar "Ok") (EApp (EApp (EApp (EVar "instruction") (EVar "output")) (EIf (EVar "tail") (ELit (LInt 33)) (ELit (LInt 29)))) (EListLit (EMethodRef "index") (EApp (EMethodRef "length") (EVar "args")))))))) (arm (PTuple (PCon "Some" (PTuple (PVar "index") PWild)) (PCon "CallPartial" PWild)) () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "emitMany") (EVar "state")) (EVar "output")) (EVar "args"))) (ELam (PWild) (EApp (EVar "Ok") (EApp (EApp (EApp (EVar "instruction") (EVar "output")) (ELit (LInt 30))) (EListLit (EMethodRef "index") (EApp (EMethodRef "length") (EVar "args")))))))) (arm (PTuple (PCon "Some" (PTuple (PVar "index") PWild)) (PCon "CallOver" PWild)) ((GBool (EApp (EVar "not") (EVar "tail")))) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "emitMany") (EVar "state")) (EVar "output")) (EVar "args"))) (ELam (PWild) (EApp (EVar "Ok") (EApp (EApp (EApp (EVar "instruction") (EVar "output")) (ELit (LInt 31))) (EListLit (EMethodRef "index") (EApp (EMethodRef "length") (EVar "args")))))))) (arm PWild () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "emitExpr") (EVar "state")) (EVar "output")) (EVar "head"))) (ELam (PWild) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "emitMany") (EVar "state")) (EVar "output")) (EVar "args"))) (ELam (PWild) (EApp (EVar "Ok") (EApp (EApp (EApp (EVar "instruction") (EVar "output")) (EIf (EVar "tail") (ELit (LInt 34)) (ELit (LInt 32)))) (EListLit (EApp (EMethodRef "length") (EVar "args"))))))))))))))))
+(DTypeSig false "consValues" (TyFun (TyCon "FunctionEmit") (TyFun (TyCon "Int") (TyCon "Unit"))))
+(DFunDef false "consValues" ((PVar "output") (PVar "count")) (EIf (EBinOp ">" (EDictApp "count") (ELit (LInt 0))) (EBlock (DoExpr (EApp (EApp (EApp (EVar "instruction") (EVar "output")) (ELit (LInt 13))) (EListLit))) (DoExpr (EApp (EApp (EVar "consValues") (EVar "output")) (EBinOp "-" (EDictApp "count") (ELit (LInt 1)))))) (ELit LUnit)))
+(DTypeSig false "emitExpr" (TyFun (TyCon "EmitState") (TyFun (TyCon "FunctionEmit") (TyFun (TyCon "FramedNode") (TyApp (TyApp (TyCon "Result") (TyCon "EmitFault")) (TyCon "Unit"))))))
+(DFunDef false "emitExpr" ((PVar "state") (PVar "output") (PVar "node")) (EMatch (EFieldAccess (EVar "node") "source") (arm (PCon "CLit" (PVar "value")) () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "literal") (EVar "state")) (EVar "value"))) (ELam ((PVar "index")) (EApp (EVar "Ok") (EApp (EApp (EApp (EVar "instruction") (EVar "output")) (ELit (LInt 0))) (EListLit (EMethodRef "index"))))))) (arm (PCon "CVar" PWild PWild) () (EMatch (EFieldAccess (EVar "node") "reads") (arm (PList (PVar "read")) () (EApp (EApp (EApp (EVar "emitRead") (EVar "state")) (EVar "output")) (EVar "read"))) (arm PWild () (EApp (EApp (EVar "failure") (EVar "output")) (ELit (LString "variable has no unique framed read")))))) (arm (PCon "CApp" PWild PWild (PVar "site")) () (EApp (EApp (EApp (EApp (EVar "emitCall") (EVar "state")) (EVar "output")) (EVar "node")) (EVar "site"))) (arm (PCon "CLam" PWild PWild) () (EApp (EApp (EApp (EVar "emitLambda") (EVar "state")) (EVar "output")) (EVar "node"))) (arm (PCon "CLet" (PCon "False") (PVar "pattern") PWild PWild) () (EApp (EApp (EApp (EApp (EVar "emitLet") (EVar "state")) (EVar "output")) (EVar "node")) (EVar "pattern"))) (arm (PCon "CLet" (PCon "True") PWild PWild PWild) () (EApp (EApp (EVar "failure") (EVar "output")) (ELit (LString "recursive let emission is not supported yet")))) (arm (PCon "CLetGroup" PWild PWild) () (EApp (EApp (EVar "failure") (EVar "output")) (ELit (LString "binding-group emission is not supported yet")))) (arm (PCon "CIf" PWild PWild PWild) () (EApp (EApp (EApp (EVar "emitIf") (EVar "state")) (EVar "output")) (EVar "node"))) (arm (PCon "CTuple" (PVar "values")) () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "emitMany") (EVar "state")) (EVar "output")) (EFieldAccess (EVar "node") "children"))) (ELam (PWild) (EApp (EVar "Ok") (EApp (EApp (EApp (EVar "instruction") (EVar "output")) (ELit (LInt 12))) (EListLit (EApp (EMethodRef "length") (EVar "values")))))))) (arm (PCon "CList" (PVar "values")) () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "emitMany") (EVar "state")) (EVar "output")) (EFieldAccess (EVar "node") "children"))) (ELam (PWild) (ELet false PWild (EApp (EApp (EApp (EVar "instruction") (EVar "output")) (ELit (LInt 14))) (EListLit)) (EApp (EVar "Ok") (EApp (EApp (EVar "consValues") (EVar "output")) (EApp (EMethodRef "length") (EVar "values")))))))) (arm (PCon "CArray" (PVar "values")) () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "emitMany") (EVar "state")) (EVar "output")) (EFieldAccess (EVar "node") "children"))) (ELam (PWild) (EApp (EVar "Ok") (EApp (EApp (EApp (EVar "instruction") (EVar "output")) (ELit (LInt 15))) (EListLit (EApp (EMethodRef "length") (EVar "values")))))))) (arm (PCon "CMatch" PWild PWild) () (EApp (EApp (EVar "failure") (EVar "output")) (ELit (LString "match emission is not supported yet")))) (arm (PCon "CDecision" PWild PWild PWild) () (EApp (EApp (EVar "failure") (EVar "output")) (ELit (LString "decision-tree emission is not supported yet")))) (arm (PCon "CBinPrim" PWild PWild PWild PWild PWild) () (EApp (EApp (EVar "failure") (EVar "output")) (ELit (LString "primitive emission is not supported yet")))) (arm (PCon "CUnOp" PWild PWild) () (EApp (EApp (EVar "failure") (EVar "output")) (ELit (LString "unary primitive emission is not supported yet")))) (arm (PCon "CRecord" PWild PWild) () (EApp (EApp (EVar "failure") (EVar "output")) (ELit (LString "record emission is not supported yet")))) (arm (PCon "CFieldAccess" PWild PWild PWild PWild) () (EApp (EApp (EVar "failure") (EVar "output")) (ELit (LString "field emission is not supported yet")))) (arm (PCon "CRecordUpdate" PWild PWild PWild) () (EApp (EApp (EVar "failure") (EVar "output")) (ELit (LString "record update emission is not supported yet")))) (arm (PCon "CVariantUpdate" PWild PWild PWild) () (EApp (EApp (EVar "failure") (EVar "output")) (ELit (LString "variant update emission is not supported yet")))) (arm (PCon "CRangeList" PWild PWild PWild) () (EApp (EApp (EVar "failure") (EVar "output")) (ELit (LString "list range emission is not supported yet")))) (arm (PCon "CRangeArray" PWild PWild PWild) () (EApp (EApp (EVar "failure") (EVar "output")) (ELit (LString "array range emission is not supported yet")))) (arm (PCon "CBlock" PWild) () (EApp (EApp (EVar "failure") (EVar "output")) (ELit (LString "block emission is not supported yet")))) (arm (PCon "CMethod" PWild PWild) () (EApp (EApp (EVar "failure") (EVar "output")) (ELit (LString "method emission is not supported yet")))) (arm (PCon "CDict" PWild PWild) () (EApp (EApp (EVar "failure") (EVar "output")) (ELit (LString "dictionary emission is not supported yet"))))))
+(DTypeSig false "parameters" (TyFun (TyCon "FunctionEmit") (TyFun (TyApp (TyCon "List") (TyCon "Pat")) (TyFun (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "SlotBinding"))) (TyApp (TyApp (TyCon "Result") (TyCon "EmitFault")) (TyCon "Unit"))))))
+(DFunDef false "parameters" ((PVar "output") (PVar "patterns") (PVar "bindings")) (ELetGroup ((lgb "go" (clause (PWild (PList)) (EApp (EVar "Ok") (ELit LUnit))) (clause ((PVar "slot") (PCons (PTuple (PVar "pattern") (PVar "names")) (PVar "rest"))) (ELet false PWild (EApp (EApp (EApp (EVar "instruction") (EVar "output")) (ELit (LInt 1))) (EListLit (EVar "slot"))) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "storePattern") (EVar "output")) (EVar "pattern")) (EVar "names"))) (ELam (PWild) (EApp (EApp (EVar "go") (EBinOp "+" (EVar "slot") (ELit (LInt 1)))) (EVar "rest")))))))) (EApp (EApp (EVar "go") (ELit (LInt 0))) (EApp (EApp (EVar "zip") (EVar "patterns")) (EVar "bindings")))))
+(DTypeSig false "emitUnit" (TyFun (TyCon "EmitState") (TyFun (TyCon "FunctionUnit") (TyApp (TyApp (TyCon "Result") (TyCon "EmitFault")) (TyCon "Unit")))))
+(DFunDef false "emitUnit" ((PVar "state") (PVar "unit")) (EBlock (DoLet false false (PVar "output") (EApp (EVar "newFunction") (EVar "unit"))) (DoExpr (EMatch (EFieldAccess (EFieldAccess (EVar "unit") "frame") "clauses") (arm (PList (PVar "clause")) () (EBlock (DoLet false false (PCon "CClause" (PVar "patterns") PWild) (EFieldAccess (EVar "clause") "source")) (DoExpr (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "parameters") (EVar "output")) (EVar "patterns")) (EFieldAccess (EVar "clause") "parameters"))) (ELam (PWild) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "emitExpr") (EVar "state")) (EVar "output")) (EFieldAccess (EVar "clause") "body"))) (ELam (PWild) (ELet false PWild (EApp (EApp (EApp (EVar "instruction") (EVar "output")) (ELit (LInt 35))) (EListLit)) (EApp (EApp (EVar "$core.andThen") (EMatch (EApp (EApp (EVar "assemble") (EApp (EVar "reverse") (EUnOp "!" (EFieldAccess (EVar "output") "code")))) (EListLit)) (arm (PCon "Err" (PVar "fault")) () (EApp (EApp (EVar "failure") (EVar "output")) (EApp (EMethodRef "display") (EVar "fault")))) (arm (PCon "Ok" (PVar "result")) () (EApp (EVar "Ok") (EVar "result"))))) (ELam ((PVar "assembled")) (ELet false (PVar "code") (EApp (EApp (EApp (EApp (EApp (EVar "FunctionCode") (EFieldAccess (EVar "unit") "name")) (EFieldAccess (EFieldAccess (EVar "unit") "frame") "argumentCount")) (EFieldAccess (EFieldAccess (EVar "unit") "frame") "slotCount")) (EApp (EMethodRef "length") (EFieldAccess (EFieldAccess (EVar "unit") "frame") "captures"))) (EFieldAccess (EVar "assembled") "code")) (EApp (EVar "Ok") (EApp (EApp (EVar "setRef") (EFieldAccess (EVar "state") "functions")) (EApp (EApp (EApp (EVar "M.set") (EFieldAccess (EVar "unit") "index")) (EVar "code")) (EUnOp "!" (EFieldAccess (EVar "state") "functions")))))))))))))))) (arm PWild () (EApp (EApp (EVar "failure") (EVar "output")) (ELit (LString "multi-clause functions are not supported yet"))))))))
+(DTypeSig false "reserveTop" (TyFun (TyCon "EmitState") (TyFun (TyCon "String") (TyFun (TyCon "DeclFacts") (TyFun (TyApp (TyCon "List") (TyCon "CBind")) (TyApp (TyApp (TyCon "Result") (TyCon "EmitFault")) (TyCon "Unit")))))))
+(DFunDef false "reserveTop" ((PVar "state") (PVar "moduleName") (PVar "facts")) (ELetGroup ((lgb "go" (clause ((PList)) (EApp (EVar "Ok") (ELit LUnit))) (clause ((PCons (PCon "CBind" (PVar "name") (PVar "clauses") PWild PWild) (PVar "rest"))) (EBlock (DoLet false false (PVar "owner") (EApp (EApp (EVar "originModule") (EVar "facts")) (EVar "name"))) (DoExpr (EIf (EBinOp "&&" (EBinOp "/=" (EVar "owner") (ELit (LString ""))) (EBinOp "/=" (EVar "owner") (EVar "moduleName"))) (EApp (EVar "Err") (EApp (EApp (EVar "EmitFault") (EVar "name")) (ELit (LString "cross-module emission is not supported yet")))) (EIf (EApp (EApp (EVar "M.has") (EVar "name")) (EUnOp "!" (EFieldAccess (EVar "state") "globals"))) (EApp (EVar "Err") (EApp (EApp (EVar "EmitFault") (EVar "name")) (ELit (LString "duplicate function name")))) (EApp (EApp (EVar "$core.andThen") (EMatch (EApp (EVar "layoutFunction") (EVar "clauses")) (arm (PCon "Err" (PVar "faults")) () (EApp (EVar "Err") (EApp (EApp (EVar "EmitFault") (EVar "name")) (EApp (EMethodRef "display") (EVar "faults"))))) (arm (PCon "Ok" (PVar "frame")) () (EApp (EVar "Ok") (EVar "frame"))))) (ELam ((PVar "frame")) (EIf (EBinOp "&&" (EBinOp "==" (EFieldAccess (EVar "frame") "argumentCount") (ELit (LInt 0))) (EBinOp "/=" (EVar "name") (ELit (LString "main")))) (EApp (EVar "Err") (EApp (EApp (EVar "EmitFault") (EVar "name")) (ELit (LString "global value initialization is not supported yet")))) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "reserveFrame") (EVar "state")) (EVar "name")) (EVar "frame"))) (ELam ((PVar "index")) (ELet false PWild (EApp (EApp (EVar "setRef") (EFieldAccess (EVar "state") "globals")) (EApp (EApp (EApp (EVar "M.set") (EVar "name")) (ETuple (EMethodRef "index") (EFieldAccess (EVar "frame") "argumentCount"))) (EUnOp "!" (EFieldAccess (EVar "state") "globals")))) (EApp (EVar "go") (EVar "rest"))))))))))))))) (EVar "go")))
+(DTypeSig false "emitUnits" (TyFun (TyCon "EmitState") (TyFun (TyApp (TyCon "List") (TyCon "FunctionUnit")) (TyApp (TyApp (TyCon "Result") (TyCon "EmitFault")) (TyCon "Unit")))))
+(DFunDef false "emitUnits" ((PVar "state")) (ELetGroup ((lgb "go" (clause ((PList)) (EApp (EVar "Ok") (ELit LUnit))) (clause ((PCons (PVar "unit") (PVar "rest"))) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "emitUnit") (EVar "state")) (EVar "unit"))) (ELam (PWild) (EApp (EVar "go") (EVar "rest"))))))) (EVar "go")))
+(DTypeSig true "emitObject" (TyFun (TyCon "ManifestRequirement") (TyFun (TyCon "String") (TyFun (TyCon "CProgram") (TyFun (TyCon "EmitPlan") (TyApp (TyApp (TyCon "Result") (TyCon "EmitFault")) (TyCon "BytecodeObject")))))))
+(DFunDef false "emitObject" ((PVar "requirement") (PVar "moduleName") (PAs "cp" (PCon "CProgram" (PVar "binds") PWild PWild (PVar "impls") PWild (PVar "facts"))) (PVar "plan")) (EBlock (DoLet false false (PVar "checked") (EApp (EApp (EApp (EApp (EApp (EVar "validateForEmission") (EVar "VmBackend")) (EFieldAccess (EFieldAccess (EVar "plan") "externRequirements") "runtimeDomain")) (EVar "requirement")) (EVar "plan")) (EVar "cp"))) (DoExpr (EMatch (EFieldAccess (EVar "checked") "defects") (arm (PCons (PVar "defect") PWild) () (EApp (EVar "Err") (EApp (EApp (EVar "EmitFault") (EVar "moduleName")) (EApp (EVar "coreDefectMessage") (EVar "defect"))))) (arm (PList) () (EIf (EApp (EVar "not") (EApp (EMethodRef "isEmpty") (EFieldAccess (EVar "checked") "externFindings"))) (EApp (EVar "Err") (EApp (EApp (EVar "EmitFault") (EVar "moduleName")) (EApp (EVar "renderExternRefusal") (EFieldAccess (EVar "checked") "externFindings")))) (EIf (EApp (EVar "not") (EApp (EMethodRef "isEmpty") (EVar "impls"))) (EApp (EVar "Err") (EApp (EApp (EVar "EmitFault") (EVar "moduleName")) (ELit (LString "implementation dictionaries are not supported yet")))) (EIf (EApp (EVar "not") (EApp (EMethodRef "isEmpty") (EApp (EVar "initialisedModules") (EFieldAccess (EVar "plan") "globalInit")))) (EApp (EVar "Err") (EApp (EApp (EVar "EmitFault") (EVar "moduleName")) (ELit (LString "global value initialization is not supported yet")))) (EBlock (DoLet false false (PVar "state") (EApp (EVar "newState") (ELit LUnit))) (DoExpr (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EApp (EVar "reserveTop") (EVar "state")) (EVar "moduleName")) (EVar "facts")) (EVar "binds"))) (ELam (PWild) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "emitUnits") (EVar "state")) (EApp (EVar "orderedUnits") (EVar "state")))) (ELam (PWild) (ELet false (PVar "object") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "BytecodeObject") (EVar "isaVersion")) (EVar "abiVersion")) (EVar "moduleName")) (EApp (EVar "orderedConstants") (EVar "state"))) (EApp (EApp (EMethodRef "map") (ELam ((PVar "unit")) (EApp (EVar "BytecodeFunction") (EFieldAccess (EVar "unit") "index")))) (EApp (EVar "orderedUnits") (EVar "state")))) (EApp (EVar "M.values") (EUnOp "!" (EFieldAccess (EVar "state") "functions")))) (EListLit (EVar "NoSourceSite"))) (EVar "None")) (EMatch (EApp (EVar "validateObject") (EVar "object")) (arm (PCon "Err" (PVar "fault")) () (EApp (EVar "Err") (EApp (EApp (EVar "EmitFault") (EVar "moduleName")) (EApp (EMethodRef "display") (EVar "fault"))))) (arm (PCon "Ok" (PLit LUnit)) () (EApp (EVar "Ok") (EVar "object")))))))))))))))))))

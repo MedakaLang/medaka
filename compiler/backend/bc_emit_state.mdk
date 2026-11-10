@@ -1,0 +1,198 @@
+import backend.bc_frames.{FunctionFrame, FramedNode, FramedClause, ChildRole}
+import backend.bc_object.{Constant(..), NumberKind(..), FunctionCode}
+import backend.bc_asm.{AsmItem(..), AsmOperand(..)}
+import frontend.ast.{Lit(..)}
+import map as M
+import list.{reverse}
+import support.symbol_encoding.{encodePair}
+
+public export data EmitFault =
+  EmitFault String String
+  deriving (Eq, Debug, Display)
+public export data FunctionUnit = FunctionUnit {
+  owner : String,
+  name : String,
+  index : Int,
+  frame : FunctionFrame,
+}
+public export data EmitState = EmitState {
+  units : Ref (List FunctionUnit),
+  frameIds : Ref (M.Map (String, Int) Int),
+  globals : Ref (M.Map String (Int, Int)),
+  nextFunction : Ref Int,
+  constants : Ref (List Constant),
+  constantIds : Ref (M.Map (Int, String, U64) Int),
+  nextConstant : Ref Int,
+  functions : Ref (M.Map Int FunctionCode),
+}
+public export data FunctionEmit = FunctionEmit {
+  unit : FunctionUnit,
+  code : Ref (List AsmItem),
+  nextLabel : Ref Int,
+}
+
+export
+newState : Unit -> EmitState
+newState () =
+  EmitState
+    (Ref [])
+    (Ref empty)
+    (Ref empty)
+    (Ref 0)
+    (Ref [])
+    (Ref empty)
+    (Ref 0)
+    (Ref empty)
+
+export
+newFunction : FunctionUnit -> FunctionEmit
+newFunction unit = FunctionEmit unit (Ref []) (Ref 0)
+
+export
+write : FunctionEmit -> AsmItem -> Unit
+write output item = output.code := item :: !output.code
+
+export
+instruction : FunctionEmit -> Int -> List Int -> Unit
+instruction output opcode operands =
+  write output (Emit opcode (map Immediate operands))
+
+export
+freshLabel : FunctionEmit -> Int
+freshLabel output =
+  let label = !output.nextLabel
+  output.nextLabel := label + 1
+  label
+
+export
+frameIndex : EmitState -> String -> Int -> Result EmitFault Int
+frameIndex state owner identity = match M.get (owner, identity) !state.frameIds
+  Some index => Ok index
+  None => Err (EmitFault owner "frame is missing from the function index")
+
+export
+reserveFrame : EmitState -> String -> FunctionFrame -> Result EmitFault Int
+reserveFrame state owner frame =
+  let key = (owner, frame.identity)
+  if M.has key !state.frameIds then
+    Err (EmitFault owner "duplicate frame identity")
+  else
+    let index = !state.nextFunction
+    let name =
+      if frame.identity == 0 then
+        owner
+      else
+        "<lambda:" ++ encodePair owner (intToString frame.identity) ++ ">"
+    state.nextFunction := index + 1
+    state.frameIds := M.set key index !state.frameIds
+    state.units := FunctionUnit owner name index frame :: !state.units
+    do
+      reserveClauses state owner frame.clauses
+      Ok index
+
+reserveClauses : EmitState ->
+  String ->
+  List FramedClause ->
+  Result EmitFault Unit
+reserveClauses state owner = go
+  where
+    go [] = Ok ()
+    go (clause :: rest) = do
+      reserveNode state owner clause.body
+      go rest
+
+reserveNode : EmitState -> String -> FramedNode -> Result EmitFault Unit
+reserveNode state owner node = do
+  reserveNested state owner node.functions
+  reserveChildren state owner node.children
+
+reserveNested : EmitState ->
+  String ->
+  List (Int, FunctionFrame) ->
+  Result EmitFault Unit
+reserveNested state owner = go
+  where
+    go [] = Ok ()
+    go ((_, frame) :: rest) = do
+      _ <- reserveFrame state owner frame
+      go rest
+
+reserveChildren : EmitState ->
+  String ->
+  List (ChildRole, FramedNode) ->
+  Result EmitFault Unit
+reserveChildren state owner = go
+  where
+    go [] = Ok ()
+    go ((_, child) :: rest) = do
+      reserveNode state owner child
+      go rest
+
+intern : EmitState -> (Int, String, U64) -> Constant -> Int
+intern state key constant = match M.get key !state.constantIds
+  Some index => index
+  None =>
+    let index = !state.nextConstant
+    state.nextConstant := index + 1
+    state.constantIds := M.set key index !state.constantIds
+    state.constants := constant :: !state.constants
+    index
+
+wideBits : Int -> Int -> U64
+wideBits high low =
+  u64BitOr (u64ShiftLeft (u64Truncate high) 32) (u64Truncate low)
+
+number : EmitState -> Int -> NumberKind -> U64 -> Int
+number state tag kind bits =
+  intern state (tag, "", bits) (NumberConstant kind bits)
+
+export
+literal : EmitState -> Lit -> Result EmitFault Int
+literal state (LInt value) = Ok (number state 0 IntBits (u64Truncate value))
+literal state (LFloat value) =
+  let bits =
+    fold
+      (acc byte => u64BitOr (u64ShiftLeft acc 8) (u64Truncate byte))
+      (u64Truncate 0)
+      (toList (floatToBytes64 value))
+  Ok (number state 1 FloatBits bits)
+literal state (LU64 high low) = wideLiteral state 2 U64Bits high low
+literal state (LI64 high low) = wideLiteral state 3 I64Bits high low
+literal state (LByte value) =
+  if value < 0 || value > 255 then
+    Err (EmitFault "literal" "byte outside U8 range")
+  else
+    Ok (number state 4 U8Bits (u64Truncate value))
+literal state (LString value) =
+  Ok (intern state (5, value, 0) (TextConstant value))
+literal state (LChar value) =
+  let chars = stringToChars value
+  if length chars /= 1 then
+    Err (EmitFault "literal" "character must contain one scalar")
+  else
+    let scalar = charCode chars[0]
+    Ok (intern state (6, "", u64Truncate scalar) (CharConstant scalar))
+literal state (LBool value) =
+  Ok (intern state (7, "", if value then 1 else 0) (BoolConstant value))
+literal state LUnit = Ok (intern state (8, "", 0) UnitConstant)
+
+wideLiteral : EmitState ->
+  Int ->
+  NumberKind ->
+  Int ->
+  Int ->
+  Result EmitFault Int
+wideLiteral state tag kind high low =
+  if high < 0 || high > 4294967295 || low < 0 || low > 4294967295 then
+    Err
+      (EmitFault "literal" "wide integer halves must be unsigned 32-bit words")
+  else
+    Ok (number state tag kind (wideBits high low))
+
+export
+orderedUnits : EmitState -> List FunctionUnit
+orderedUnits state = reverse !state.units
+
+export
+orderedConstants : EmitState -> List Constant
+orderedConstants state = reverse !state.constants

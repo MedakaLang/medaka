@@ -1,5 +1,5 @@
 # META
-source_lines=1809
+source_lines=1815
 stages=DESUGAR,MARK
 # SOURCE
 import backend.package_identity.{validateIdentityPlan, renderIdentityDefect}
@@ -140,6 +140,7 @@ import backend.extern_requirements.{
 }
 import backend.global_plan.{validateGlobalInit}
 import backend.emit_target.{Backend(..), backendName}
+import backend.bc_extern.{VmLowering(..), VmExternFault(..), vmExtern}
 import backend.emit_plan.{
   EmitPlan,
   InstanceTable(..),
@@ -440,6 +441,11 @@ unprovidedOn WasmBackend name = do
 unprovidedOn EvalBackend name = do
   r <- catalogRow name
   notProvidedOf (rowEval r)
+unprovidedOn VmBackend name = match vmExtern name
+  Ok (VmUnavailable reason) => Some (GapPermanent, reason)
+  Ok _ => None
+  Err (UnknownExtern _) => None
+  Err fault => Some (GapBug, display fault)
 
 notProvidedOf : Disposition f -> Option (GapKind, String)
 notProvidedOf (NotProvided kind why) = Some (kind, why)
@@ -1833,6 +1839,7 @@ validatePhysicalDemand _ _ _ = []
 (DUse false (UseGroup ("backend" "extern_requirements") ((mem "validateExternRequirements" false) (mem "requirementHostRows" false))))
 (DUse false (UseGroup ("backend" "global_plan") ((mem "validateGlobalInit" false))))
 (DUse false (UseGroup ("backend" "emit_target") ((mem "Backend" true) (mem "backendName" false))))
+(DUse false (UseGroup ("backend" "bc_extern") ((mem "VmLowering" true) (mem "VmExternFault" true) (mem "vmExtern" false))))
 (DUse false (UseGroup ("backend" "emit_plan") ((mem "EmitPlan" false) (mem "InstanceTable" true) (mem "MethodSlot" true) (mem "MethodTables" true) (mem "SlotCallee" true) (mem "indexMethodResults" false) (mem "interfaceSlots" false) (mem "lookupMethodResult" false))))
 (DUse false (UseGroup ("backend" "extern_catalog") ((mem "RuntimeExternDomain" true) (mem "Disposition" true) (mem "GapKind" true) (mem "catalogRow" false) (mem "gapKindName" false) (mem "rowLlvm" false) (mem "rowWasm" false) (mem "rowEval" false))))
 (DUse false (UseGroup ("list") ((mem "drop" false) (mem "range" false))))
@@ -1888,6 +1895,7 @@ validatePhysicalDemand _ _ _ = []
 (DFunDef false "unprovidedOn" ((PCon "LlvmBackend") (PVar "name")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "catalogRow") (EVar "name"))) (ELam ((PVar "r")) (EApp (EVar "notProvidedOf") (EApp (EVar "rowLlvm") (EVar "r"))))))
 (DFunDef false "unprovidedOn" ((PCon "WasmBackend") (PVar "name")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "catalogRow") (EVar "name"))) (ELam ((PVar "r")) (EApp (EVar "notProvidedOf") (EApp (EVar "rowWasm") (EVar "r"))))))
 (DFunDef false "unprovidedOn" ((PCon "EvalBackend") (PVar "name")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "catalogRow") (EVar "name"))) (ELam ((PVar "r")) (EApp (EVar "notProvidedOf") (EApp (EVar "rowEval") (EVar "r"))))))
+(DFunDef false "unprovidedOn" ((PCon "VmBackend") (PVar "name")) (EMatch (EApp (EVar "vmExtern") (EVar "name")) (arm (PCon "Ok" (PCon "VmUnavailable" (PVar "reason"))) () (EApp (EVar "Some") (ETuple (EVar "GapPermanent") (EVar "reason")))) (arm (PCon "Ok" PWild) () (EVar "None")) (arm (PCon "Err" (PCon "UnknownExtern" PWild)) () (EVar "None")) (arm (PCon "Err" (PVar "fault")) () (EApp (EVar "Some") (ETuple (EVar "GapBug") (EApp (EVar "display") (EVar "fault")))))))
 (DTypeSig false "notProvidedOf" (TyFun (TyApp (TyCon "Disposition") (TyVar "f")) (TyApp (TyCon "Option") (TyTuple (TyCon "GapKind") (TyCon "String")))))
 (DFunDef false "notProvidedOf" ((PCon "NotProvided" (PVar "kind") (PVar "why"))) (EApp (EVar "Some") (ETuple (EVar "kind") (EVar "why"))))
 (DFunDef false "notProvidedOf" (PWild) (EVar "None"))
@@ -2329,6 +2337,7 @@ validatePhysicalDemand _ _ _ = []
 (DUse false (UseGroup ("backend" "extern_requirements") ((mem "validateExternRequirements" false) (mem "requirementHostRows" false))))
 (DUse false (UseGroup ("backend" "global_plan") ((mem "validateGlobalInit" false))))
 (DUse false (UseGroup ("backend" "emit_target") ((mem "Backend" true) (mem "backendName" false))))
+(DUse false (UseGroup ("backend" "bc_extern") ((mem "VmLowering" true) (mem "VmExternFault" true) (mem "vmExtern" false))))
 (DUse false (UseGroup ("backend" "emit_plan") ((mem "EmitPlan" false) (mem "InstanceTable" true) (mem "MethodSlot" true) (mem "MethodTables" true) (mem "SlotCallee" true) (mem "indexMethodResults" false) (mem "interfaceSlots" false) (mem "lookupMethodResult" false))))
 (DUse false (UseGroup ("backend" "extern_catalog") ((mem "RuntimeExternDomain" true) (mem "Disposition" true) (mem "GapKind" true) (mem "catalogRow" false) (mem "gapKindName" false) (mem "rowLlvm" false) (mem "rowWasm" false) (mem "rowEval" false))))
 (DUse false (UseGroup ("list") ((mem "drop" false) (mem "range" false))))
@@ -2384,6 +2393,7 @@ validatePhysicalDemand _ _ _ = []
 (DFunDef false "unprovidedOn" ((PCon "LlvmBackend") (PVar "name")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "catalogRow") (EVar "name"))) (ELam ((PVar "r")) (EApp (EVar "notProvidedOf") (EApp (EVar "rowLlvm") (EVar "r"))))))
 (DFunDef false "unprovidedOn" ((PCon "WasmBackend") (PVar "name")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "catalogRow") (EVar "name"))) (ELam ((PVar "r")) (EApp (EVar "notProvidedOf") (EApp (EVar "rowWasm") (EVar "r"))))))
 (DFunDef false "unprovidedOn" ((PCon "EvalBackend") (PVar "name")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "catalogRow") (EVar "name"))) (ELam ((PVar "r")) (EApp (EVar "notProvidedOf") (EApp (EVar "rowEval") (EVar "r"))))))
+(DFunDef false "unprovidedOn" ((PCon "VmBackend") (PVar "name")) (EMatch (EApp (EVar "vmExtern") (EVar "name")) (arm (PCon "Ok" (PCon "VmUnavailable" (PVar "reason"))) () (EApp (EVar "Some") (ETuple (EVar "GapPermanent") (EVar "reason")))) (arm (PCon "Ok" PWild) () (EVar "None")) (arm (PCon "Err" (PCon "UnknownExtern" PWild)) () (EVar "None")) (arm (PCon "Err" (PVar "fault")) () (EApp (EVar "Some") (ETuple (EVar "GapBug") (EApp (EMethodRef "display") (EVar "fault")))))))
 (DTypeSig false "notProvidedOf" (TyFun (TyApp (TyCon "Disposition") (TyVar "f")) (TyApp (TyCon "Option") (TyTuple (TyCon "GapKind") (TyCon "String")))))
 (DFunDef false "notProvidedOf" ((PCon "NotProvided" (PVar "kind") (PVar "why"))) (EApp (EVar "Some") (ETuple (EVar "kind") (EVar "why"))))
 (DFunDef false "notProvidedOf" (PWild) (EVar "None"))

@@ -1,5 +1,5 @@
 # META
-source_lines=228
+source_lines=229
 stages=DESUGAR,MARK
 # SOURCE
 import backend.emit_target.{Backend(..), backendName}
@@ -40,6 +40,7 @@ bindingFor backend fact =
     LlvmBackend => "c"
     WasmBackend => "js"
     EvalBackend => "eval"
+    VmBackend => "vm"
   ForeignRequirement host (hostSymbol host fact.hostBindings)
 
 useIndex : List ExternUse -> OrdMap (List ExternUse)
@@ -252,7 +253,7 @@ validateAliases _ _ = []
 (DData Public "ExternRequirements" () ((variant "ExternRequirements" (ConNamed (field "target" (TyCon "Backend")) (field "runtimeDomain" (TyCon "RuntimeExternDomain")) (field "rows" (TyApp (TyCon "List") (TyCon "ExternRequirement"))) (field "nativePrototypes" (TyApp (TyCon "List") (TyCon "ExternDeclFact")))))) ())
 (DTypeSig false "bindingFor" (TyFun (TyCon "Backend") (TyFun (TyCon "ExternDeclFact") (TyCon "RequirementBinding"))))
 (DFunDef false "bindingFor" (PWild (PRec "ExternDeclFact" ((rf "bindingKind" (PCon "RuntimeBinding" (PVar "key")))) false)) (EApp (EVar "RuntimeRequirement") (EVar "key")))
-(DFunDef false "bindingFor" ((PVar "backend") (PVar "fact")) (EBlock (DoLet false false (PVar "host") (EMatch (EVar "backend") (arm (PCon "LlvmBackend") () (ELit (LString "c"))) (arm (PCon "WasmBackend") () (ELit (LString "js"))) (arm (PCon "EvalBackend") () (ELit (LString "eval"))))) (DoExpr (EApp (EApp (EVar "ForeignRequirement") (EVar "host")) (EApp (EApp (EVar "hostSymbol") (EVar "host")) (EFieldAccess (EVar "fact") "hostBindings"))))))
+(DFunDef false "bindingFor" ((PVar "backend") (PVar "fact")) (EBlock (DoLet false false (PVar "host") (EMatch (EVar "backend") (arm (PCon "LlvmBackend") () (ELit (LString "c"))) (arm (PCon "WasmBackend") () (ELit (LString "js"))) (arm (PCon "EvalBackend") () (ELit (LString "eval"))) (arm (PCon "VmBackend") () (ELit (LString "vm"))))) (DoExpr (EApp (EApp (EVar "ForeignRequirement") (EVar "host")) (EApp (EApp (EVar "hostSymbol") (EVar "host")) (EFieldAccess (EVar "fact") "hostBindings"))))))
 (DTypeSig false "useIndex" (TyFun (TyApp (TyCon "List") (TyCon "ExternUse")) (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "ExternUse")))))
 (DFunDef false "useIndex" () (EApp (EApp (EVar "fold") (ELam ((PVar "acc") (PVar "use")) (EApp (EApp (EApp (EVar "omInsert") (EFieldAccess (EVar "use") "useSymbol")) (EBinOp "::" (EVar "use") (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "omLookup") (EFieldAccess (EVar "use") "useSymbol")) (EVar "acc"))))) (EVar "acc")))) (EVar "omEmpty")))
 (DTypeSig true "planExterns" (TyFun (TyCon "Backend") (TyFun (TyCon "RuntimeExternDomain") (TyFun (TyCon "CProgram") (TyCon "ExternRequirements")))))
@@ -297,7 +298,7 @@ validateAliases _ _ = []
 (DData Public "ExternRequirements" () ((variant "ExternRequirements" (ConNamed (field "target" (TyCon "Backend")) (field "runtimeDomain" (TyCon "RuntimeExternDomain")) (field "rows" (TyApp (TyCon "List") (TyCon "ExternRequirement"))) (field "nativePrototypes" (TyApp (TyCon "List") (TyCon "ExternDeclFact")))))) ())
 (DTypeSig false "bindingFor" (TyFun (TyCon "Backend") (TyFun (TyCon "ExternDeclFact") (TyCon "RequirementBinding"))))
 (DFunDef false "bindingFor" (PWild (PRec "ExternDeclFact" ((rf "bindingKind" (PCon "RuntimeBinding" (PVar "key")))) false)) (EApp (EVar "RuntimeRequirement") (EVar "key")))
-(DFunDef false "bindingFor" ((PVar "backend") (PVar "fact")) (EBlock (DoLet false false (PVar "host") (EMatch (EVar "backend") (arm (PCon "LlvmBackend") () (ELit (LString "c"))) (arm (PCon "WasmBackend") () (ELit (LString "js"))) (arm (PCon "EvalBackend") () (ELit (LString "eval"))))) (DoExpr (EApp (EApp (EVar "ForeignRequirement") (EVar "host")) (EApp (EApp (EVar "hostSymbol") (EVar "host")) (EFieldAccess (EVar "fact") "hostBindings"))))))
+(DFunDef false "bindingFor" ((PVar "backend") (PVar "fact")) (EBlock (DoLet false false (PVar "host") (EMatch (EVar "backend") (arm (PCon "LlvmBackend") () (ELit (LString "c"))) (arm (PCon "WasmBackend") () (ELit (LString "js"))) (arm (PCon "EvalBackend") () (ELit (LString "eval"))) (arm (PCon "VmBackend") () (ELit (LString "vm"))))) (DoExpr (EApp (EApp (EVar "ForeignRequirement") (EVar "host")) (EApp (EApp (EVar "hostSymbol") (EVar "host")) (EFieldAccess (EVar "fact") "hostBindings"))))))
 (DTypeSig false "useIndex" (TyFun (TyApp (TyCon "List") (TyCon "ExternUse")) (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "ExternUse")))))
 (DFunDef false "useIndex" () (EApp (EApp (EMethodRef "fold") (ELam ((PVar "acc") (PVar "use")) (EApp (EApp (EApp (EVar "omInsert") (EFieldAccess (EVar "use") "useSymbol")) (EBinOp "::" (EVar "use") (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "omLookup") (EFieldAccess (EVar "use") "useSymbol")) (EVar "acc"))))) (EVar "acc")))) (EVar "omEmpty")))
 (DTypeSig true "planExterns" (TyFun (TyCon "Backend") (TyFun (TyCon "RuntimeExternDomain") (TyFun (TyCon "CProgram") (TyCon "ExternRequirements")))))

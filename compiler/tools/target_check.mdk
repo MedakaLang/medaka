@@ -304,6 +304,7 @@ builtinRefusals profile file paths analysis =
 reachRootsOf : Backend -> ReachRoots
 reachRootsOf LlvmBackend = EmittedRoots
 reachRootsOf WasmBackend = EmittedRoots
+reachRootsOf VmBackend = EmittedRoots
 reachRootsOf EvalBackend = DispatchedRoots
 
 -- The module id the runtime's declarations are scoped under in the reach.  No
