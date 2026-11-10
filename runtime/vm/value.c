@@ -22,7 +22,8 @@ int mdk_vm_string(mdk_vm_word value) {
     return 0;
   size_t capacity = GC_size(cell);
   return capacity > MDK_STRING_BYTES_OFFSET &&
-         (uint64_t)cell[1] < capacity - MDK_STRING_BYTES_OFFSET;
+         (uint64_t)cell[1] < capacity - MDK_STRING_BYTES_OFFSET &&
+         ((const unsigned char *)cell)[MDK_STRING_BYTES_OFFSET + (size_t)cell[1]] == 0;
 }
 
 int mdk_vm_array(mdk_vm_word value, size_t *length) {
@@ -38,6 +39,22 @@ int mdk_vm_tuple(mdk_vm_word value, uint32_t fields) {
   /* Native tuples have no arity word. Typing proves exact arity; this checks
      the header and storage bound, including Boehm's allocation rounding. */
   return cell && cell[0] == MDK_TUPLE_TAG;
+}
+
+int mdk_vm_list(mdk_vm_word value) {
+  mdk_vm_word checkpoint = value;
+  size_t power = 1, distance = 0;
+  while (value != MDK_TAG_NIL * 2 + 1) {
+    mdk_vm_word *cell = mdk_vm_cell(value, 3);
+    if (!cell || cell[0] != MDK_TAG_CONS) return 0;
+    value = cell[2];
+    if (value == checkpoint) return 0;
+    if (++distance == power) {
+      checkpoint = value; distance = 0;
+      if (power <= SIZE_MAX / 2) power *= 2;
+    }
+  }
+  return 1;
 }
 
 int mdk_vm_cons(mdk_vm_word value) {

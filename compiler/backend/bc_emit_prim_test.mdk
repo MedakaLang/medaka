@@ -1,5 +1,5 @@
 import backend.bc_emit_prim.{
-  binaryPrimitive, unaryPrimitive, binaryFramed, unaryFramed
+  binaryPrimitive, unaryPrimitive, binaryFramed, unaryFramed, appendFramed
 }
 import backend.bc_emit_state.{EmitFault(..), newState}
 import frontend.ast.{Lit(..), Addr(..), BinderId(..)}
@@ -137,4 +137,20 @@ test "framed scalar evidence follows binder identity through locals and captures
     expectErrContains
       "conflicts with binder representation"
       (binaryFramed state "+" "Int" f f),
+  ]
+
+test "append selects checked sequence dispatch without guessing a scalar kind" =
+  let state = newState ()
+  let unknown = variable 9 (LocalSlot 0)
+  let list = { unknown | source = CList [], reads = [] }
+  let string = { unknown | source = CLit (LString "x"), reads = [] }
+  let integer = { unknown | source = int, reads = [] }
+  expectAll [
+    expectEqual (Ok (100, [])) (appendFramed state "" list list),
+    expectEqual (Ok (100, [])) (appendFramed state "" unknown unknown),
+    expectEqual (Ok (56, [10])) (appendFramed state "" string string),
+    expectErrContains "not String or List" (appendFramed state "" integer list),
+    expectErrContains
+      "no scalar representation evidence"
+      (binaryFramed state "+" "" unknown unknown),
   ]

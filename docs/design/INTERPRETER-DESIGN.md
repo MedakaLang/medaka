@@ -228,6 +228,13 @@ check raw zero before reading the method closure, using `mdk_dispatch_no_impl`
 Generic `FIELD_GET` remains the operation for non-null dictionary projections.
 These instructions specify construction; the VM executor and linker must implement
 the layout and native closure adapters before objects can execute.
+
+ISA version 4 adds `APPEND_SEQUENCE` (100), consuming two values and producing
+one. It selects String concatenation or persistent List concatenation after
+checking that both operands have matching representations. List spines must be
+finite and well formed; the result copies the left spine and shares the right.
+The existing `APPEND` retains its explicit String representation operand.
+
 `backend.bc_validate.validateObject` checks decoded BCOs before linking:
 symbolic reference kinds, scalar ranges, frame and capture bounds, closed method
 references, call arities, supported primitive representations, unique switch

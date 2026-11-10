@@ -96,6 +96,64 @@ static int call_ceil(const mdk_vm_word *args, mdk_vm_word *result) {
   return mdk_vm_native_box(mdk_ceil(arg_0), result);
 }
 
+extern long long mdk_char_from_code(long long);
+static int call_charFromCode(const mdk_vm_word *args, mdk_vm_word *result) {
+  if (!mdk_vm_native_word(args[0], "Int")) return 0;
+  *result = mdk_char_from_code(args[0]);
+  return 1;
+}
+
+extern long long mdk_char_is_alpha(long long);
+static int call_charIsAlpha(const mdk_vm_word *args, mdk_vm_word *result) {
+  if (!mdk_vm_native_word(args[0], "Char")) return 0;
+  return mdk_vm_native_tag(mdk_char_is_alpha(args[0]), "Bool", result);
+}
+
+extern long long mdk_char_is_lower(long long);
+static int call_charIsLower(const mdk_vm_word *args, mdk_vm_word *result) {
+  if (!mdk_vm_native_word(args[0], "Char")) return 0;
+  return mdk_vm_native_tag(mdk_char_is_lower(args[0]), "Bool", result);
+}
+
+extern long long mdk_char_is_punct(long long);
+static int call_charIsPunct(const mdk_vm_word *args, mdk_vm_word *result) {
+  if (!mdk_vm_native_word(args[0], "Char")) return 0;
+  return mdk_vm_native_tag(mdk_char_is_punct(args[0]), "Bool", result);
+}
+
+extern long long mdk_char_is_space(long long);
+static int call_charIsSpace(const mdk_vm_word *args, mdk_vm_word *result) {
+  if (!mdk_vm_native_word(args[0], "Char")) return 0;
+  return mdk_vm_native_tag(mdk_char_is_space(args[0]), "Bool", result);
+}
+
+extern long long mdk_char_is_upper(long long);
+static int call_charIsUpper(const mdk_vm_word *args, mdk_vm_word *result) {
+  if (!mdk_vm_native_word(args[0], "Char")) return 0;
+  return mdk_vm_native_tag(mdk_char_is_upper(args[0]), "Bool", result);
+}
+
+extern long long mdk_char_to_lower(long long);
+static int call_charToLower(const mdk_vm_word *args, mdk_vm_word *result) {
+  if (!mdk_vm_native_word(args[0], "Char")) return 0;
+  *result = mdk_char_to_lower(args[0]);
+  return 1;
+}
+
+extern long long mdk_char_to_str(long long);
+static int call_charToStr(const mdk_vm_word *args, mdk_vm_word *result) {
+  if (!mdk_vm_native_word(args[0], "Char")) return 0;
+  *result = mdk_char_to_str(args[0]);
+  return 1;
+}
+
+extern long long mdk_char_to_upper(long long);
+static int call_charToUpper(const mdk_vm_word *args, mdk_vm_word *result) {
+  if (!mdk_vm_native_word(args[0], "Char")) return 0;
+  *result = mdk_char_to_upper(args[0]);
+  return 1;
+}
+
 extern double mdk_cos(double);
 static int call_cos(const mdk_vm_word *args, mdk_vm_word *result) {
   double arg_0;
@@ -239,6 +297,22 @@ static int call_sqrt(const mdk_vm_word *args, mdk_vm_word *result) {
   return mdk_vm_native_box(mdk_sqrt(arg_0), result);
 }
 
+extern long long mdk_string_codepoint_at_byte(long long, long long);
+static int call_stringCodepointAtByte(const mdk_vm_word *args, mdk_vm_word *result) {
+  if (!mdk_vm_native_word(args[0], "String")) return 0;
+  if (!mdk_vm_native_word(args[1], "Int")) return 0;
+  *result = mdk_string_codepoint_at_byte(args[0], args[1]);
+  return 1;
+}
+
+extern long long mdk_string_compare(long long, long long);
+static int call_stringCompare(const mdk_vm_word *args, mdk_vm_word *result) {
+  if (!mdk_vm_native_word(args[0], "String")) return 0;
+  if (!mdk_vm_native_word(args[1], "String")) return 0;
+  *result = mdk_string_compare(args[0], args[1]);
+  return 1;
+}
+
 extern long long mdk_string_concat(long long);
 static int call_stringConcat(const mdk_vm_word *args, mdk_vm_word *result) {
   if (!mdk_vm_native_list(args[0], 1)) return 0;
@@ -260,11 +334,41 @@ static int call_stringEndsWith(const mdk_vm_word *args, mdk_vm_word *result) {
   return mdk_vm_native_tag(mdk_string_ends_with(args[0], args[1]), "Bool", result);
 }
 
+extern long long mdk_string_from_chars(long long);
+static int call_stringFromChars(const mdk_vm_word *args, mdk_vm_word *result) {
+  if (!mdk_vm_native_array(args[0], 1)) return 0;
+  *result = mdk_string_from_chars(args[0]);
+  return 1;
+}
+
+extern long long mdk_string_from_utf8_bytes(long long);
+static int call_stringFromUtf8Bytes(const mdk_vm_word *args, mdk_vm_word *result) {
+  if (!mdk_vm_native_array(args[0], 0)) return 0;
+  *result = mdk_string_from_utf8_bytes(args[0]);
+  return 1;
+}
+
+extern long long mdk_string_index_of(long long, long long);
+static int call_stringIndexOf(const mdk_vm_word *args, mdk_vm_word *result) {
+  if (!mdk_vm_native_word(args[0], "String")) return 0;
+  if (!mdk_vm_native_word(args[1], "String")) return 0;
+  *result = mdk_string_index_of(args[0], args[1]);
+  return 1;
+}
+
 extern long long mdk_string_join(long long, long long);
 static int call_stringJoin(const mdk_vm_word *args, mdk_vm_word *result) {
   if (!mdk_vm_native_word(args[0], "String")) return 0;
   if (!mdk_vm_native_list(args[1], 1)) return 0;
   *result = mdk_string_join(args[0], args[1]);
+  return 1;
+}
+
+extern long long mdk_string_last_index_of(long long, long long);
+static int call_stringLastIndexOf(const mdk_vm_word *args, mdk_vm_word *result) {
+  if (!mdk_vm_native_word(args[0], "String")) return 0;
+  if (!mdk_vm_native_word(args[1], "String")) return 0;
+  *result = mdk_string_last_index_of(args[0], args[1]);
   return 1;
 }
 
@@ -275,11 +379,72 @@ static int call_stringReverse(const mdk_vm_word *args, mdk_vm_word *result) {
   return 1;
 }
 
+extern long long mdk_string_slice(long long, long long, long long);
+static int call_stringSlice(const mdk_vm_word *args, mdk_vm_word *result) {
+  if (!mdk_vm_native_word(args[0], "Int")) return 0;
+  if (!mdk_vm_native_word(args[1], "Int")) return 0;
+  if (!mdk_vm_native_word(args[2], "String")) return 0;
+  *result = mdk_string_slice(args[0], args[1], args[2]);
+  return 1;
+}
+
+extern long long mdk_string_slice_bytes(long long, long long, long long);
+static int call_stringSliceBytes(const mdk_vm_word *args, mdk_vm_word *result) {
+  if (!mdk_vm_native_word(args[0], "Int")) return 0;
+  if (!mdk_vm_native_word(args[1], "Int")) return 0;
+  if (!mdk_vm_native_word(args[2], "String")) return 0;
+  if (!mdk_vm_native_slice(args)) return 0;
+  *result = mdk_string_slice_bytes(args[0], args[1], args[2]);
+  return 1;
+}
+
 extern long long mdk_string_starts_with(long long, long long);
 static int call_stringStartsWith(const mdk_vm_word *args, mdk_vm_word *result) {
   if (!mdk_vm_native_word(args[0], "String")) return 0;
   if (!mdk_vm_native_word(args[1], "String")) return 0;
   return mdk_vm_native_tag(mdk_string_starts_with(args[0], args[1]), "Bool", result);
+}
+
+extern long long mdk_string_to_chars(long long);
+static int call_stringToChars(const mdk_vm_word *args, mdk_vm_word *result) {
+  if (!mdk_vm_native_word(args[0], "String")) return 0;
+  *result = mdk_string_to_chars(args[0]);
+  return 1;
+}
+
+extern long long mdk_string_to_float(long long);
+static int call_stringToFloat(const mdk_vm_word *args, mdk_vm_word *result) {
+  if (!mdk_vm_native_word(args[0], "String")) return 0;
+  *result = mdk_string_to_float(args[0]);
+  return 1;
+}
+
+extern long long mdk_string_to_int(long long);
+static int call_stringToInt(const mdk_vm_word *args, mdk_vm_word *result) {
+  if (!mdk_vm_native_word(args[0], "String")) return 0;
+  *result = mdk_string_to_int(args[0]);
+  return 1;
+}
+
+extern long long mdk_string_to_lower(long long);
+static int call_stringToLower(const mdk_vm_word *args, mdk_vm_word *result) {
+  if (!mdk_vm_native_word(args[0], "String")) return 0;
+  *result = mdk_string_to_lower(args[0]);
+  return 1;
+}
+
+extern long long mdk_string_to_upper(long long);
+static int call_stringToUpper(const mdk_vm_word *args, mdk_vm_word *result) {
+  if (!mdk_vm_native_word(args[0], "String")) return 0;
+  *result = mdk_string_to_upper(args[0]);
+  return 1;
+}
+
+extern long long mdk_string_to_utf8_bytes(long long);
+static int call_stringToUtf8Bytes(const mdk_vm_word *args, mdk_vm_word *result) {
+  if (!mdk_vm_native_word(args[0], "String")) return 0;
+  *result = mdk_string_to_utf8_bytes(args[0]);
+  return 1;
 }
 
 extern double mdk_tan(double);
@@ -316,6 +481,15 @@ static const mdk_vm_extern externs[] = {
   {"bytesToFloat64", 2, call_bytesToFloat64},
   {"cbrt", 1, call_cbrt},
   {"ceil", 1, call_ceil},
+  {"charFromCode", 1, call_charFromCode},
+  {"charIsAlpha", 1, call_charIsAlpha},
+  {"charIsLower", 1, call_charIsLower},
+  {"charIsPunct", 1, call_charIsPunct},
+  {"charIsSpace", 1, call_charIsSpace},
+  {"charIsUpper", 1, call_charIsUpper},
+  {"charToLower", 1, call_charToLower},
+  {"charToStr", 1, call_charToStr},
+  {"charToUpper", 1, call_charToUpper},
   {"cos", 1, call_cos},
   {"cosh", 1, call_cosh},
   {"exp", 1, call_exp},
@@ -335,12 +509,26 @@ static const mdk_vm_extern externs[] = {
   {"sin", 1, call_sin},
   {"sinh", 1, call_sinh},
   {"sqrt", 1, call_sqrt},
+  {"stringCodepointAtByte", 2, call_stringCodepointAtByte},
+  {"stringCompare", 2, call_stringCompare},
   {"stringConcat", 1, call_stringConcat},
   {"stringCountOccurrences", 2, call_stringCountOccurrences},
   {"stringEndsWith", 2, call_stringEndsWith},
+  {"stringFromChars", 1, call_stringFromChars},
+  {"stringFromUtf8Bytes", 1, call_stringFromUtf8Bytes},
+  {"stringIndexOf", 2, call_stringIndexOf},
   {"stringJoin", 2, call_stringJoin},
+  {"stringLastIndexOf", 2, call_stringLastIndexOf},
   {"stringReverse", 1, call_stringReverse},
+  {"stringSlice", 3, call_stringSlice},
+  {"stringSliceBytes", 3, call_stringSliceBytes},
   {"stringStartsWith", 2, call_stringStartsWith},
+  {"stringToChars", 1, call_stringToChars},
+  {"stringToFloat", 1, call_stringToFloat},
+  {"stringToInt", 1, call_stringToInt},
+  {"stringToLower", 1, call_stringToLower},
+  {"stringToUpper", 1, call_stringToUpper},
+  {"stringToUtf8Bytes", 1, call_stringToUtf8Bytes},
   {"tan", 1, call_tan},
   {"tanh", 1, call_tanh},
   {"trunc", 1, call_trunc},

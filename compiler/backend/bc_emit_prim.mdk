@@ -76,6 +76,29 @@ binaryFramed state op tag left right = do
     Err
       (EmitFault "primitive" "scalar tag conflicts with binder representation")
 
+-- Empty-tag append may be a String or a List, including a polymorphic list.
+-- The sequence instruction validates both runtime spines before borrowing C.
+export
+appendFramed : EmitState ->
+  String ->
+  FramedNode ->
+  FramedNode ->
+  Result EmitFault (Int, List Int)
+appendFramed state tag left right =
+  let l = operandHead state left
+  let r = operandHead state right
+  if tag /= "" || l == Some "String" && r == Some "String" then do
+    (opcode, kind, _) <- binaryFramed state "++" tag left right
+    Ok (opcode, [kind])
+  else if sequenceHead l && sequenceHead r then
+    Ok (100, [])
+  else
+    Err (EmitFault "primitive" "append operand is not String or List")
+
+sequenceHead : Option String -> Bool
+sequenceHead None = True
+sequenceHead (Some head) = head == "String"
+
 export
 unaryFramed : EmitState ->
   String ->

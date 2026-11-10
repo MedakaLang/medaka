@@ -12,7 +12,7 @@ import backend.bc_emit_data.{
   reserveConstructors, reserveProgramConstructors, constructorFunction,
   constructorInfo, consFunction
 }
-import backend.bc_emit_prim.{binaryFramed, unaryFramed}
+import backend.bc_emit_prim.{binaryFramed, unaryFramed, appendFramed}
 import types.runtime_types.{addBinderRow}
 import backend.bc_emit_range.{emitListRange, emitArrayRange}
 import backend.bc_frames.{
@@ -474,6 +474,13 @@ emitFramed state output node = match node.source
     emitChild state output node LeftOperand
     emitChild state output node RightOperand
     Ok (instruction output 13 [])
+  CBinPrim "++" _ _ tag _ => do
+    leftNode <- child output node LeftOperand
+    rightNode <- child output node RightOperand
+    (opcode, operands) <- appendFramed state tag leftNode rightNode
+    emitChild state output node LeftOperand
+    emitChild state output node RightOperand
+    Ok (instruction output opcode operands)
   CBinPrim op _ _ tag site => do
     leftNode <- child output node LeftOperand
     rightNode <- child output node RightOperand

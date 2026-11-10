@@ -55,7 +55,7 @@ public export data DecodeFault =
 
 export
 isaVersion : Int
-isaVersion = 3
+isaVersion = 4
 
 -- Value-kind ordinals select representations, not source-level type IDs.
 export
@@ -188,6 +188,7 @@ opcodeRows = [
   row 97 "MAKE_DICT" [Dictionary, Count] (Counted 1 0) 1 Next None,
   row 98 "NULL_DICT" [] (Fixed 0) 1 Next None,
   row 99 "DICT_SLOT" [Field] (Fixed 1) 1 Next None,
+  row 100 "APPEND_SEQUENCE" [] (Fixed 2) 1 Next None,
 ]
 
 -- Primitive rows admit only representations with defined scalar operations.

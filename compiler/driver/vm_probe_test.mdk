@@ -127,3 +127,69 @@ test "VM real-prelude programs reverse a million values and recurse a million fr
           ),
         ]),
     ])
+
+test "VM native character and string leaves preserve Unicode and option results" = withPrelude
+  (runtime core => expectAll [
+    expectEqual
+      (Ok 128031)
+      (execute runtime core [
+        (
+          "sample",
+          "main = match charFromCode 128031\n  Some c => charCode c\n  None => 0\n",
+        ),
+      ]),
+    expectEqual
+      (Ok 3)
+      (execute runtime core [
+        (
+          "sample",
+          "main = stringLength (stringFromChars (stringToChars \"Aé🐟\"))\n",
+        ),
+      ]),
+    expectEqual
+      (Ok 3)
+      (execute runtime core [
+        (
+          "sample",
+          "main = stringByteLength (stringFromUtf8Bytes [|65, 195, 169|])\n",
+        ),
+      ]),
+    expectEqual
+      (Ok 42)
+      (execute runtime core [
+        (
+          "sample",
+          "main = match stringToInt \"42\"\n  Some n => n\n  None => 0\n",
+        ),
+      ]),
+    expectEqual
+      (Ok 1)
+      (execute runtime core [
+        (
+          "sample",
+          "main = match stringIndexOf \"é\" \"Aé🐟\"\n  Some n => n\n  None => -1\n",
+        ),
+      ]),
+  ])
+
+test "VM sequence append preserves list order and handles nested string results" = withPrelude
+  (runtime core => expectAll [
+    expectEqual
+      (Ok 1234)
+      (execute runtime core [
+        (
+          "sample",
+          "join xs ys = xs ++ ys\nmain = match join [1, 2] [3, 4]\n  [a, b, c, d] => 1000 * a + 100 * b + 10 * c + d\n  _ => 0\n",
+        ),
+      ]),
+    expectEqual
+      (Ok 42)
+      (execute runtime core [
+        ("sample", "main = match [] ++ [42] ++ []\n  x :: _ => x\n  [] => 0\n"),
+      ]),
+    expectEqual
+      (Ok 5)
+      (execute runtime core [
+        ("sample", "main = stringLength (\"x\" ++ intToString 123 ++ \"y\")\n"),
+      ]),
+  ])

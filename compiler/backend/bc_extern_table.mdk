@@ -19,11 +19,16 @@ argumentCheck index UnboxFloat _ =
   "  double arg_\{display index};\n  if (!mdk_vm_native_float(args[\{display index}], &arg_\{display index})) return 0;\n"
 argumentCheck index StringList _ =
   "  if (!mdk_vm_native_list(args[\{display index}], 1)) return 0;\n"
+argumentCheck index CharArray _ =
+  "  if (!mdk_vm_native_array(args[\{display index}], 1)) return 0;\n"
+argumentCheck index IntArray _ =
+  "  if (!mdk_vm_native_array(args[\{display index}], 0)) return 0;\n"
 argumentCheck index _ head =
   "  if (!mdk_vm_native_word(args[\{display index}], \"\{head}\")) return 0;\n"
 
 argumentValue : (NativeArgument, Int) -> String
-argumentValue (PassWord | StringList, index) = "args[\{display index}]"
+argumentValue (PassWord | StringList | CharArray | IntArray, index) =
+  "args[\{display index}]"
 argumentValue (UntagInt, index) = "((args[\{display index}] - 1) / 2)"
 argumentValue (UnboxFloat, index) = "arg_\{display index}"
 
@@ -38,10 +43,12 @@ renderCall call =
         (zip [0..n] (zip call.arguments call.shape.parameterHeads)))
   let values = join ", " (map argumentValue (zip call.arguments [0..n]))
   let invoke = "\{call.symbol}(\{values})"
-  -- The native blit borrows a checked span; host-supplied VM words need that check here.
+  -- Native span errors must return adapter failure before the runtime can panic.
   let bounds =
     if call.key == "arrayBlit" then
       "  if (!mdk_vm_native_blit(args)) return 0;\n"
+    else if call.key == "stringSliceBytes" then
+      "  if (!mdk_vm_native_slice(args)) return 0;\n"
     else
       ""
   let body = match call.result

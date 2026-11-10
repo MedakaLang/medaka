@@ -140,12 +140,12 @@ Runtime extern references resolve to an admitted, generated table of typed C
 adapters. `backend.native_call_plan` owns word/raw-integer/Float conversions and
 also drives the corresponding LLVM leaves; the extern catalog, callable-shape
 table and C prototype table validate its keys, arities and types. The generated
-`externs_table.h` covers string operations, numeric conversion/math and array
+`externs_table.h` covers character/string operations, numeric conversion/math and array
 leaves. Unknown externs are refused even when referenced only by unreachable code.
 
 Arguments remain in the scanned VM stack throughout a native leaf call. These
 adapters do not call language closures. They check immediate/heap shapes, string
-list elements, finite list spines and array-copy spans before borrowing native
+list elements, finite list spines, Char/Int array elements and array-copy spans before borrowing native
 helpers; generic array elements remain opaque words. Allocation results return
 to the VM stack before another instruction. A native call counts as one VM
 instruction; the step limit does not preempt work inside an admitted C leaf.
@@ -168,3 +168,8 @@ canonical source owners and planned IDs. Strict global initialization preserves
 the validated module order; non-entry source mains are not initialization roots.
 This packaging does not link independently compiled BCOs or authenticate values
 against a native artifact. The ordinary module-only emission API remains strict.
+
+`APPEND_SEQUENCE` (ISA 4) checks String or finite List operands before native
+concatenation. List append copies the left spine and shares the right; malformed
+or cyclic spines are refused. Scalar arithmetic still requires representation
+evidence and does not inherit this sequence-specific dynamic dispatch.

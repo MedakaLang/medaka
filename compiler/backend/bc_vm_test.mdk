@@ -129,6 +129,7 @@ buildProbe dir opt =
     root ++ "/test/vm/constructor_test.c",
     root ++ "/test/vm/extern_test.c",
     root ++ "/test/vm/entry_test.c",
+    root ++ "/test/vm/sequence_test.c",
     root ++ "/runtime/vm/interp.c",
     root ++ "/runtime/vm/link.c",
     root ++ "/runtime/vm/stack.c",
