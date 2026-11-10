@@ -1,5 +1,19 @@
 import frontend.ast.{Addr(..), BinderId, Lit(..), Pat(..)}
-import ir.core_ir.{CExpr(..), CProgram, CStmt(..), litRuntimeType}
+import ir.constructor_facts.{
+  ConstructorFacts,
+  declaredCtorArity,
+  planConstructors,
+}
+import ir.core_ir.{
+  CArm(..),
+  CExpr(..),
+  CHead(..),
+  CProgram,
+  CStmt(..),
+  CTBranch(..),
+  CTree(..),
+  litRuntimeType,
+}
 import ir.core_walk.{
   foldExpr,
   patBinders,
@@ -7,7 +21,7 @@ import ir.core_walk.{
   rewriteExprScoped,
   rewriteProgram,
 }
-import list.{zipWith}
+import list.{findMap, get, zipWith}
 import support.ordmap.{
   OrdMap,
   omEmpty,
@@ -27,7 +41,10 @@ import types.runtime_types.{BinderRow(..), BinderTypeTable, binderRowIn}
 -- - a comparison of two `Int` literals folds to a `Bool` literal;
 -- - an `if` on a `Bool` literal, or on the lowered constructor `True`/`False`, becomes the branch it takes;
 -- - a non-recursive `let` of a tuple of variables and wildcards to a tuple
---   becomes one `let` per component, as GHC's case-of-known-constructor does.
+--   becomes one `let` per component, as GHC's case-of-known-constructor does;
+-- - a `match` on a saturated constructor application, or a nullary constructor,
+--   becomes the arm its decision tree selects, the fields bound by one `let` each
+--   in order, when that arm binds them by variables and wildcards alone.
 --
 -- The rules run to a fixpoint, bounded at `maxRounds` rounds.  Arithmetic is not
 -- folded: a fixed-width wrap and an `Int` overflow are obligations of the
@@ -37,18 +54,26 @@ import types.runtime_types.{BinderRow(..), BinderTypeTable, binderRowIn}
 maxRounds : Int
 maxRounds = 4
 
--- [prog] simplified.  [table] is the binder table of the program's facts
--- (`pfBinders`); with none, no literal is substituted.
+-- What the rules read: [binders] is the binder table of the program's facts
+-- (`pfBinders`), with none no literal is substituted; [ctors] answers a
+-- constructor's declared arity.
+public export data SimplifyFacts = SimplifyFacts {
+  binders : Option BinderTypeTable,
+  ctors : ConstructorFacts,
+}
+
+-- [prog] simplified; [table] is the binder table of the program's facts.
 export
 simplifyProgram : Option BinderTypeTable -> CProgram -> CProgram
 simplifyProgram table prog =
-  settle (fires => rewriteProgram (step table fires)) maxRounds prog
+  let facts = SimplifyFacts table (planConstructors prog)
+  settle (fires => rewriteProgram (step facts fires)) maxRounds prog
 
 -- [e] simplified, for a pass that instantiates a body and wants it settled.
 export
-simplifyExpr : Option BinderTypeTable -> CExpr -> CExpr
-simplifyExpr table e =
-  settle (fires => rewriteExpr (step table fires)) maxRounds e
+simplifyExpr : SimplifyFacts -> CExpr -> CExpr
+simplifyExpr facts e =
+  settle (fires => rewriteExpr (step facts fires)) maxRounds e
 
 -- [x] rewritten by [rewrite] until a round fires no rule, or [rounds] run out.
 settle : (Ref Int -> a -> a) -> Int -> a -> a
@@ -67,15 +92,15 @@ fired fires x =
   x
 
 -- One rule at the root of [e].
-step : Option BinderTypeTable -> Ref Int -> CExpr -> CExpr
+step : SimplifyFacts -> Ref Int -> CExpr -> CExpr
 step _ fires (CIf cond yes no)
   | (Some taken) <- knownBool cond = fired fires (if taken then yes else no)
 step _ fires (e@(CBinPrim op (CLit (LInt a)) (CLit (LInt b)) "Int" _)) =
   optionOr
     e
     (map (answer => fired fires (CLit (LBool answer))) (compareInts op a b))
-step table fires (e@(CLet False (PVar y _ bid) rhs body)) = optionOr e (do
-  atom <- atomFor table bid rhs
+step facts fires (e@(CLet False (PVar y _ bid) rhs body)) = optionOr e (do
+  atom <- atomFor facts.binders bid rhs
   body2 <- substitute y atom body
   Some (fired fires body2))
 step _ fires (e@(CLet False (PTuple pats) rhs body)) =
@@ -84,7 +109,11 @@ step _ fires (e@(CLet False (PTuple pats) rhs body)) =
     (map
       (stmts => fired fires (CBlock (stmts ++ [CSExpr body])))
       (splitTuple pats rhs body))
-step table fires (CBlock stmts) = CBlock (stepStmts table fires stmts)
+step facts fires (CBlock stmts) = CBlock (stepStmts facts.binders fires stmts)
+step facts fires (e@(CDecision scrut arms tree)) =
+  optionOr
+    e
+    (map (known => fired fires known) (knownDecision facts scrut arms tree))
 step _ _ e = e
 
 -- The Bool a condition is known to be: a literal, or the lowered constructor
@@ -96,6 +125,68 @@ knownBool (CLit (LBool b)) = Some b
 knownBool (CVar "True" AGlobal) = Some True
 knownBool (CVar "False" AGlobal) = Some False
 knownBool _ = None
+
+-- ── case of a known constructor ───────────────────────────────────────────
+
+-- The arm [tree] selects for a scrutinee that is a saturated application of a
+-- constructor, or a nullary one, as the block that binds the arm's fields.  `None`
+-- when the scrutinee is not known, the walk meets a test of a field, a guard or a
+-- failure, or the selected arm binds more than variables and wildcards.
+knownDecision : SimplifyFacts -> CExpr -> List CArm -> CTree -> Option CExpr
+knownDecision facts scrut arms tree = do
+  (ctor, args) <- knownCtor facts scrut
+  i <- selectedLeaf ctor tree
+  arm <- get i arms
+  fieldsBlock ctor args arm
+
+-- The constructor of a scrutinee and its arguments, when it is applied to exactly
+-- its declared arity.  A local cannot spell a capitalised name, so the stamp on the
+-- `CVar` is not consulted (see `knownBool`).
+knownCtor : SimplifyFacts -> CExpr -> Option (String, List CExpr)
+knownCtor facts (CVar c _) = match declaredCtorArity facts.ctors c
+  Some 0 => Some (c, [])
+  _ => None
+knownCtor facts (CApp (CVar c _) args _)
+  | declaredCtorArity facts.ctors c == Some (length args)
+    && not (isEmpty args) = Some (c, args)
+knownCtor _ _ = None
+
+-- The leaf [ctor] reaches: the matching branch of a switch on its head, else the
+-- switch's default; a dropped column is skipped.
+selectedLeaf : String -> CTree -> Option Int
+selectedLeaf ctor (CTSwitch branches dflt) =
+  if all conBranch branches then
+    leafOf (optionOr dflt (findMap (branchFor ctor) branches))
+  else
+    None
+selectedLeaf ctor (CTDrop t) = selectedLeaf ctor t
+selectedLeaf _ (CTLeaf i) = Some i
+selectedLeaf _ _ = None
+
+-- The leaf of the tree under the head's switch.  A guard, a failure or a switch
+-- on a field is a test this pass does not decide.
+leafOf : CTree -> Option Int
+leafOf (CTLeaf i) = Some i
+leafOf (CTDrop t) = leafOf t
+leafOf _ = None
+
+conBranch : CTBranch -> Bool
+conBranch (CTBranch (HCon _ _) _) = True
+conBranch _ = False
+
+branchFor : String -> CTBranch -> Option CTree
+branchFor ctor (CTBranch (HCon c _) t) = if c == ctor then Some t else None
+branchFor _ _ = None
+
+-- The block that binds the fields of [arm] to [args] in order and ends in its body.
+fieldsBlock : String -> List CExpr -> CArm -> Option CExpr
+fieldsBlock ctor args (CArm (PCon c pats) [] body)
+  | c == ctor
+    && length pats == length args
+    && all simpleComponent pats
+    && laterFree pats args =
+    Some (CBlock (zipWith (CSLet False) pats args ++ [CSExpr body]))
+fieldsBlock _ _ _ = None
 
 -- The comparison operators `CBinPrim` carries (`llvm_emit.intPred`).
 compareInts : String -> Int -> Int -> Option Bool

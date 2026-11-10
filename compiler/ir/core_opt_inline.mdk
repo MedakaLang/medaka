@@ -16,7 +16,8 @@ import ir.core_walk.{
   rewriteProgramScoped,
 }
 import ir.core_opt_unfold.{varNames}
-import ir.core_opt_simplify.{simpleComponent, simplifyExpr}
+import ir.constructor_facts.{planConstructors}
+import ir.core_opt_simplify.{SimplifyFacts(..), simpleComponent, simplifyExpr}
 import list.{last, zipWith}
 import support.ordmap.{
   OrdMap, omEmpty, omFromNames, omHasKey, omInsert, omLookup
@@ -86,7 +87,7 @@ data Callee = Callee {
 -- one's binders get their own suffix.
 data Inliner = Inliner {
   inCallees : OrdMap Callee,
-  inTable : Option BinderTypeTable,
+  inFacts : SimplifyFacts,
   inFresh : Ref Int,
 }
 
@@ -98,7 +99,7 @@ inlineSmallCalls : List String -> Option BinderTypeTable -> CProgram -> CProgram
 inlineSmallCalls noInline table prog =
   let inliner = Inliner {
     inCallees = calleeTable noInline table prog,
-    inTable = table,
+    inFacts = SimplifyFacts table (planConstructors prog),
     inFresh = Ref 0,
   }
   rewriteProgramScoped (visit inliner 0 (Ref 0)) prog
@@ -114,15 +115,11 @@ inlineSmallCalls noInline table prog =
 --   that size, so `simplify` binds the components without building the tuple;
 -- - P3: the body branches, and a literal argument lets `simplifyExpr` decide
 --   every branch, as a guard refusing a negative literal amount does.
-profitable : Option BinderTypeTable ->
-  Option Int ->
-  Callee ->
-  List CExpr ->
-  Bool
-profitable table destructured callee args =
+profitable : SimplifyFacts -> Option Int -> Callee -> List CExpr -> Bool
+profitable facts destructured callee args =
   returnsRaw32 callee
     || isSome destructured && tupleArity callee.ceBody == destructured
-    || settledByLiterals table callee args
+    || settledByLiterals facts callee args
 
 returnsRaw32 : Callee -> Bool
 returnsRaw32 callee = match callee.ceSigned
@@ -140,11 +137,11 @@ tupleArity _ = None
 
 -- The callee's body, bound to [args], has no `if` left once simplified.  The trial
 -- block is examined only, so its binders take one fixed suffix.
-settledByLiterals : Option BinderTypeTable -> Callee -> List CExpr -> Bool
-settledByLiterals table callee args =
+settledByLiterals : SimplifyFacts -> Callee -> List CExpr -> Bool
+settledByLiterals facts callee args =
   callee.ceBranches
     && any isLiteral args
-    && not (hasIf (simplifyExpr table (trialBlock callee args)))
+    && not (hasIf (simplifyExpr facts (trialBlock callee args)))
 
 trialBlock : Callee -> List CExpr -> CExpr
 trialBlock callee args =
@@ -230,8 +227,8 @@ inlineAt inliner depth spent scope destructured f args = do
     omLookup f inliner.inCallees
   if length callee.ceParams == length args
     && not (any (x => omHasKey x scope) callee.ceFree)
-    && profitable inliner.inTable destructured callee args
-    && not (fallsThrough inliner.inTable callee args) then
+    && profitable inliner.inFacts destructured callee args
+    && not (fallsThrough inliner.inFacts callee args) then
     Some (expand inliner depth spent scope callee args)
   else
     None
@@ -257,7 +254,7 @@ expand inliner depth spent scope callee args =
   let (params, body) = expansion "$inl\{intToString n}" callee
   let inner = bindPats params scope
   settle
-    inliner.inTable
+    inliner.inFacts
     (callBlock
       params
       args
@@ -267,8 +264,8 @@ expand inliner depth spent scope callee args =
 -- The LLVM emitter keeps a raw `U32`, `I32` or `U64` value in a register through
 -- operators and branches, but computes a block's value as a word, which boxes a
 -- `U64`.
-settle : Option BinderTypeTable -> CExpr -> CExpr
-settle table block = match simplifyExpr table block
+settle : SimplifyFacts -> CExpr -> CExpr
+settle facts block = match simplifyExpr facts block
   CBlock [CSExpr only] => only
   other => other
 
@@ -292,10 +289,10 @@ statements e = [CSExpr e]
 
 -- The inlined block could read the fall-through sentinel: the callee's body
 -- reads it, and its arguments do not decide every branch that leads there.
-fallsThrough : Option BinderTypeTable -> Callee -> List CExpr -> Bool
-fallsThrough table callee args =
+fallsThrough : SimplifyFacts -> Callee -> List CExpr -> Bool
+fallsThrough facts callee args =
   callee.ceFallsThrough
-    && readsFallthrough (simplifyExpr table (trialBlock callee args))
+    && readsFallthrough (simplifyExpr facts (trialBlock callee args))
 
 readsFallthrough : CExpr -> Bool
 readsFallthrough e = foldExpr (acc n => acc || isFallthrough n) False e
