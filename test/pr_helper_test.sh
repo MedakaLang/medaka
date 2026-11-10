@@ -558,6 +558,10 @@ guard A Bash 'while read l; do echo $l; done < f'
 guard A Bash 'gh run watch 123456'
 guard A Bash 'PR_WAIT_OK=1 sh -c "while true; do gh pr view 1; sleep 5; done"'
 guard A Bash 'make medaka'
+guard D Bash 'until ! pgrep -f "x"; do sleep 1; done'
+guard D Bash 'while pgrep -fa foo; do sleep 2; done'
+guard A Bash 'pgrep -f x'
+guard A Bash 'until ! pgrep x; do sleep 1; done'
 
 # ---------------------------------------------------------------------------
 echo "pr_helper_test: $pass passed, $fail failed"

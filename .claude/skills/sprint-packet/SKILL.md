@@ -60,11 +60,6 @@ write into an existing one (the scratchpad root is shared); write the commit mes
 there and commit with `git commit -F`. (A shared `msg.txt` gave one slice another slice's
 message; a slice once overwrote a `medaka` binary in another session's tree.)
 
-**Waiting, one line in every packet** (stopgap until #4881 (hook: deny
-self-matching pgrep -f wait loops) lands; then delete it): wait on a build or a
-gate in the foreground, or with `pr.sh` for a PR, never with a hand-rolled
-`until ! pgrep -f "<pattern>"` loop, which matches its own shell and never ends.
-
 **§3 Mission.** One paragraph: the transformation and what is true after it
 lands. State the classification: parity (behavior identical, IR may prove it)
 or behavior-changing (say what changes). A behavior-changing packet names the
