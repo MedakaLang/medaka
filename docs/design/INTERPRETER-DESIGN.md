@@ -190,6 +190,23 @@ missing and referenced end-of-stream labels are rejected. Switch constants
 retain template order, allowing the emitter to reserve pool indices before
 assembly. Label maps avoid rescanning the instruction stream for each branch.
 
+ISA version 2 adds `LOAD_CAPTURE` at ordinal 96. Its operand indexes the
+function's capture vector, independently of local frame slots.
+`backend.bc_validate.validateObject` checks decoded BCOs before linking:
+symbolic reference kinds, scalar ranges, frame and capture bounds, closed method
+references, call arities, supported primitive representations, unique switch
+constructor identities, and instruction-aligned branch and switch destinations.
+Reachable paths must agree on operand-stack height; returns and tail transfers
+consume the entire stack. Shared switch tables are checked once per function
+and propagate distinct successors once at a consistent height. Across an object,
+switch-edge visits are limited to eight times the sum of code bytes, constant
+and function counts, and switch-arm counts (plus one). Objects exceeding this
+work limit receive a validation fault instead of unbounded graph expansion.
+Faults identify the
+function and byte offset, or a metadata table index with function index -1.
+This validates structure and stack heights, not value-flow types or the existence
+of external symbols; resolving imported identities remains the linker's job.
+
 Stack operands are evaluated and pushed left to right. Rows record consumption
 and production separately. `Counted i base` consumes the count in operand `i`
 plus `base`: indirect calls consume the closure below their arguments, whereas
@@ -360,6 +377,7 @@ Planned files are named without extensions; they do not exist yet.
 | `backend/bc_emit` | backend | Core IR + Plan to instructions: expressions, calls by `CallMode`, decision trees, prims, extern references | `bc_isa`, `bc_frames`, `bc_object`, `ir/`, `emit_plan`, `extern_catalog` | GHC `GHC.StgToByteCode`; OCaml `bytegen.ml` | per-construct emission goldens; every `CExpr` arm covered (`[T-GLOBAL-TABLE]`) |
 | `backend/bc_object` | backend, leaf | the BCO: constant pool, code, reference table; encode and decode | `support/` | GHC `GHC.ByteCode.Asm`/`Types`; OCaml `emitcode.ml` | round-trip, malformed input refused with a located fault |
 | `backend/bc_asm` | backend | resolves function-local labels and switch destinations to encoded byte offsets | `bc_isa`, `bc_object` | GHC `GHC.ByteCode.Asm`; OCaml `emitcode.ml` | forward/backward branches, switch relocation, malformed labels and operand kinds |
+| `backend/bc_validate` | backend | validates decoded object metadata, instruction operands and control-flow stack heights before linking | `bc_object`, `bc_isa`, `runtime_layout` | bytecode verification | malformed objects rejected; shared switch tables remain bounded |
 | `backend/package_plan` | backend | the package facts: export set, symbol-table rows, type-id and site ranges, module initialisation order; a Plan extension, one producer | `ir/`, `emit_plan`, `global_plan` | rustc crate metadata; OCaml `.cmx` export info | ranges disjoint, exports closed over references |
 | `backend/emit_plan`, `core_validate`, `extern_catalog`, `emit_target` | backend | existing; gain a `vm` backend constructor, a `vm` catalog column and the package facts | unchanged | — | existing siblings extended |
 | `backend/llvm_emit`, `wasm_emit` | backend | existing; transcribe method-table dictionaries, stable ids, package linkage and initialisers | unchanged | — | existing gates; `twins.golden` may only fall |
