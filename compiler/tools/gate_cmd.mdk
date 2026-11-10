@@ -2968,9 +2968,10 @@ explainRelative root canon =
   if canon == root then
     Err
       "medaka gate explain: \{canon} is the repo root itself, not a path in it"
-  else match stripPrefix prefix canon
-    Some rel => Ok rel
-    None => Err "medaka gate explain: \{canon} is outside the repo root \{root}"
+  else
+    toResult
+      "medaka gate explain: \{canon} is outside the repo root \{root}"
+      (stripPrefix prefix canon)
 
 -- The canonical form of an absolute path that may not exist.  `normalize` runs
 -- FIRST: canonicalizePath hands back an unresolvable path unchanged, so a `..`
