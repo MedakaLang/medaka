@@ -3,6 +3,7 @@ backend.bc_emit_state
 backend.bc_frames
 backend.bc_isa
 backend.bc_object
+backend.runtime_layout
 frontend.ast
 frontend.runtime_constructors
 ir.constructor_facts
