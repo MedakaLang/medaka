@@ -26,7 +26,7 @@ import tools.gate_cost.{
 }
 import tools.gate_cmd.{
   ImportTarget(..), gradeViolations, duplicateBaselineKeyViolations,
-  verifyClasses, staleBannerLines
+  verifyClasses, staleBannerLines, explainRelative
 }
 import tools.gate_registry.{Gate, parseRegistry, renderJson}
 import string.{contains}
@@ -811,6 +811,21 @@ test "a baseline run without jobWallMs is not gradeable, never within the band" 
         ]
         head)
     (jobWallRun "")
+
+test "an absolute path under the repo root is answered as its relative form" =
+  expectEqual
+    (Ok "compiler/ir/core_opt_simplify.mdk")
+    (explainRelative
+      "/src/medaka"
+      "/src/medaka/compiler/ir/core_opt_simplify.mdk")
+
+test "an absolute path outside the repo root fails closed, not as UNMAPPED" =
+  expectErrContains
+    "outside the repo root"
+    (explainRelative "/src/medaka" "/etc/hosts")
+
+test "a filesystem-root repo keeps its single slash when stripping" =
+  expectEqual (Ok "etc/hosts") (explainRelative "/" "/etc/hosts")
 
 test "a job wall recorded for a different gate set is not gradeable, never within or outside" =
   expectOkThen
