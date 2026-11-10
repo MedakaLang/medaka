@@ -1,0 +1,8 @@
+$ ./igp nobyte
+formula=n GC_get_all_interior_pointers()=0 GC_size(cell)=16: payload of a live 16B cell kept
+$ GC_ALL_INTERIOR_POINTERS=1 ./igp nobyte
+formula=n GC_get_all_interior_pointers()=1 GC_size(cell)=16: payload of a live 16B cell FREED (premature)
+$ GC_ALL_INTERIOR_POINTERS=1 ./igp byte
+formula=n+1 GC_get_all_interior_pointers()=1 GC_size(cell)=32: payload of a live 16B cell kept
+$ ./igp byte
+formula=n+1 GC_get_all_interior_pointers()=0 GC_size(cell)=32: payload of a live 16B cell kept
