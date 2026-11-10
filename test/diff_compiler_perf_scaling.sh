@@ -2338,11 +2338,10 @@ is_known_time() {
 #
 # ⚠️ `exhaust-guards` USED TO SIT BESIDE IT ON THAT ARGUMENT AND NO LONGER DOES (#2333).
 # "The plumbing is here the day it starts scanning" is a claim about a stage that COULD
-# start scanning. `exhaust-guards` cannot on any guard-bearing input: `exhaust.mdk` calls
-# `util.contains` from exactly one site (`firstMissing`, reached only from
-# `missingCtorPat` on the missing-CONSTRUCTOR-witness path) and `util.lookupAssoc` from
-# none, while the guard-totality path — `checkGroup` -> `checkGroupCovered` -> `useful` —
-# touches neither. MEASURED, three separate guard constructs, N=200, this box:
+# start scanning. `exhaust-guards` calls neither `util.contains` nor `util.lookupAssoc`:
+# the guard-totality path — `checkGroup` -> `checkGroupCovered` -> `useful` — uses
+# constructor buckets, as does missing-constructor membership in `firstMissing`.
+# MEASURED, three separate guard constructs, N=200, this box:
 #     match-arm `if` guards       (N guarded `_` arms + catch-all)   ops 0
 #     equation guards             (one clause, N `| cond = e` arms)  ops 0
 #     N guarded-partial groups    (N functions, 2 guard arms each)   ops 0

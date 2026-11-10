@@ -8,7 +8,7 @@ import frontend.parse_diagnostic.{
 }
 import support.diag_codes.{codeText}
 import support.source_index.{indexSource}
-import test.{expectEqual, expectEach, expectNone}
+import test.{expectEqual, expectEach, expectNone, expectAll}
 
 hintSummary : String -> Option (String, String)
 hintSummary src =
@@ -18,7 +18,7 @@ hintSummary src =
       (() => indexSource src)
       (arrayFromList tokens)
       (arrayFromList (map fst pairs))
-      (arrayFromList (map snd pairs))
+      (() => arrayFromList (map snd pairs))
       (stringLength src)
   map (d => (codeText (diagnosticCode d), renderParseDiagnostic d)) result
 
@@ -29,6 +29,33 @@ test "prescan reports removed inequality" =
 
 test "prescan accepts ordinary record names" =
   expectNone (hintSummary "record = 1")
+
+test "prescan requests token ends only when it locates a diagnostic" =
+  expectEach
+    (map
+      ((src, expectedReads, expectedCode) =>
+        let (tokens, pairs) = tokenizeWithOffsetPairs src
+        let reads = Ref 0
+        let ends () =
+          reads := !reads + 1
+          arrayFromList (map snd pairs)
+        let result =
+          prescanDiagnostic
+            (() => indexSource src)
+            (arrayFromList tokens)
+            (arrayFromList (map fst pairs))
+            ends
+            (stringLength src)
+        (
+          src,
+          expectAll [
+            expectEqual expectedReads !reads,
+            expectEqual
+              expectedCode
+              (map (d => codeText (diagnosticCode d)) result),
+          ],
+        ))
+      [("main = 1", 0, None), ("main = 1 != 2", 1, Some "P-BAD-NEQ")])
 
 test "match guard arrow stops brace-block hint" =
   expectNone
