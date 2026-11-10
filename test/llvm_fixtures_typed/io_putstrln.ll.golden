@@ -231,8 +231,8 @@ declare void @mdk_enable_run_stdout_flush(i64)
 define i32 @mdk_program_main(i32 %argc, ptr %argv) {
 entry:
   %t0 = load volatile i64, ptr @mdk_runtime_abi_3
-  call void @mdk_set_args(i32 %argc, ptr %argv)
-  call void @mdk_eputstrln(i64 ptrtoint (ptr @mdk.gen.string.70726f6772616d..0 to i64))
+  notail call void @mdk_set_args(i32 %argc, ptr %argv)
+  notail call void @mdk_eputstrln(i64 ptrtoint (ptr @mdk.gen.string.70726f6772616d..0 to i64))
   ret i32 0
 }
 ; mdk-module program

@@ -231,7 +231,7 @@ declare void @mdk_enable_run_stdout_flush(i64)
 define i32 @mdk_program_main(i32 %argc, ptr %argv) {
 entry:
   %t0 = load volatile i64, ptr @mdk_runtime_abi_3
-  call void @mdk_set_args(i32 %argc, ptr %argv)
+  notail call void @mdk_set_args(i32 %argc, ptr %argv)
   %t1 = notail call tailcc i64 @mdk.user.6d356635663735373336353732356635665f5f66697273745a65726f(i64 ptrtoint (ptr @mdk.gen.dictcell.70726f6772616d..0 to i64), i64 8589934593)
   %t2 = alloca i64
   %t4 = icmp eq i64 %t1, 8589934595
@@ -247,12 +247,12 @@ conyes8:
   store i64 85, ptr %t2
   br label %decend3
 connext8:
-  call void @mdk_nonexhaustive_match()
+  notail call void @mdk_nonexhaustive_match()
   unreachable
 decend3:
   %t9 = load i64, ptr %t2
   %t10 = ashr i64 %t9, 1
-  call void @mdk_print_int(i64 %t10)
+  notail call void @mdk_print_int(i64 %t10)
   ret i32 0
 }
 ; mdk-module module.5f5f757365725f5f
@@ -323,7 +323,7 @@ entry:
   %isnull = icmp eq i64 %dict, 0
   br i1 %isnull, label %slotnull, label %slotok
 slotnull:
-  call void @mdk_dispatch_no_impl()
+  notail call void @mdk_dispatch_no_impl()
   unreachable
 slotok:
   %t0 = inttoptr i64 %dict to ptr
@@ -346,7 +346,7 @@ apfast8:
 apslow8:
   %t16 = getelementptr i64, ptr %t15, i64 0
   store i64 %dict, ptr %t16
-  %t17 = call i64 @__mdk_apply(i64 %t4, i64 1, ptr %t15)
+  %t17 = notail call i64 @__mdk_apply(i64 %t4, i64 1, ptr %t15)
   store i64 %t17, ptr %t9
   br label %apend8
 apend8:

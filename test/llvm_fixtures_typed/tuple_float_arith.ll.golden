@@ -230,11 +230,11 @@ declare void @mdk_enable_run_stdout_flush(i64)
 ; mdk-module program
 define internal tailcc void @mdk.init.5f5f757365725f5f() {
 entry:
-  %t0 = call double @llvm.arithmetic.fence.f64(double 2.0)
+  %t0 = notail call double @llvm.arithmetic.fence.f64(double 2.0)
   %t1 = fmul double %t0, 1.0
-  %t2 = call double @llvm.arithmetic.fence.f64(double 1.0)
+  %t2 = notail call double @llvm.arithmetic.fence.f64(double 1.0)
   %t3 = fadd double %t2, %t1
-  %t4 = call ptr @mdk_alloc_atomic(i64 16)
+  %t4 = notail call ptr @mdk_alloc_atomic(i64 16)
   store i64 2, ptr %t4
   %t5 = getelementptr i8, ptr %t4, i64 8
   store double %t3, ptr %t5
@@ -246,19 +246,19 @@ entry:
 define i32 @mdk_program_main(i32 %argc, ptr %argv) {
 entry:
   %t0 = load volatile i64, ptr @mdk_runtime_abi_3
-  call void @mdk_set_args(i32 %argc, ptr %argv)
+  notail call void @mdk_set_args(i32 %argc, ptr %argv)
   call tailcc void @mdk.init.5f5f757365725f5f()
-  %t1 = call ptr @mdk_alloc_atomic(i64 16)
+  %t1 = notail call ptr @mdk_alloc_atomic(i64 16)
   store i64 2, ptr %t1
   %t2 = getelementptr i8, ptr %t1, i64 8
   store double 1.5, ptr %t2
   %t3 = ptrtoint ptr %t1 to i64
-  %t4 = call ptr @mdk_alloc_atomic(i64 16)
+  %t4 = notail call ptr @mdk_alloc_atomic(i64 16)
   store i64 2, ptr %t4
   %t5 = getelementptr i8, ptr %t4, i64 8
   store double 2.5, ptr %t5
   %t6 = ptrtoint ptr %t4 to i64
-  %t7 = call ptr @mdk_alloc(i64 24)
+  %t7 = notail call ptr @mdk_alloc(i64 24)
   store i64 6950939912435, ptr %t7
   %t8 = getelementptr i8, ptr %t7, i64 8
   store i64 %t3, ptr %t8
@@ -270,9 +270,9 @@ entry:
   %t13 = inttoptr i64 %t12 to ptr
   %t14 = getelementptr i8, ptr %t13, i64 8
   %t15 = load double, ptr %t14
-  %t16 = call double @llvm.arithmetic.fence.f64(double %t11)
+  %t16 = notail call double @llvm.arithmetic.fence.f64(double %t11)
   %t17 = fadd double %t16, %t15
-  %t18 = call ptr @mdk_alloc_atomic(i64 16)
+  %t18 = notail call ptr @mdk_alloc_atomic(i64 16)
   store i64 2, ptr %t18
   %t19 = getelementptr i8, ptr %t18, i64 8
   store double %t17, ptr %t19
@@ -280,7 +280,7 @@ entry:
   %t21 = inttoptr i64 %t20 to ptr
   %t22 = getelementptr i8, ptr %t21, i64 8
   %t23 = load double, ptr %t22
-  call void @mdk_print_float(double %t23)
+  notail call void @mdk_print_float(double %t23)
   ret i32 0
 }
 ; mdk-module module.5f5f757365725f5f
@@ -313,9 +313,9 @@ conyes8:
   %t24 = inttoptr i64 %t20 to ptr
   %t25 = getelementptr i8, ptr %t24, i64 8
   %t26 = load double, ptr %t25
-  %t27 = call double @llvm.arithmetic.fence.f64(double %t23)
+  %t27 = notail call double @llvm.arithmetic.fence.f64(double %t23)
   %t28 = fadd double %t27, %t26
-  %t29 = call ptr @mdk_alloc_atomic(i64 16)
+  %t29 = notail call ptr @mdk_alloc_atomic(i64 16)
   store i64 2, ptr %t29
   %t30 = getelementptr i8, ptr %t29, i64 8
   store double %t28, ptr %t30
@@ -323,7 +323,7 @@ conyes8:
   store i64 %t31, ptr %t0
   br label %decend1
 connext8:
-  call void @mdk_nonexhaustive_match()
+  notail call void @mdk_nonexhaustive_match()
   unreachable
 decend1:
   %t32 = load i64, ptr %t0
@@ -360,9 +360,9 @@ conyes8:
   %t24 = inttoptr i64 %t20 to ptr
   %t25 = getelementptr i8, ptr %t24, i64 8
   %t26 = load double, ptr %t25
-  %t27 = call double @llvm.arithmetic.fence.f64(double %t23)
+  %t27 = notail call double @llvm.arithmetic.fence.f64(double %t23)
   %t28 = fadd double %t27, %t26
-  %t29 = call ptr @mdk_alloc_atomic(i64 16)
+  %t29 = notail call ptr @mdk_alloc_atomic(i64 16)
   store i64 2, ptr %t29
   %t30 = getelementptr i8, ptr %t29, i64 8
   store double %t28, ptr %t30
@@ -370,7 +370,7 @@ conyes8:
   store i64 %t31, ptr %t0
   br label %decend1
 connext8:
-  call void @mdk_nonexhaustive_match()
+  notail call void @mdk_nonexhaustive_match()
   unreachable
 decend1:
   %t32 = load i64, ptr %t0

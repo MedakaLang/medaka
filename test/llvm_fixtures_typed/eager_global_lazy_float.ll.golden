@@ -230,7 +230,7 @@ declare void @mdk_enable_run_stdout_flush(i64)
 ; mdk-module program
 define internal tailcc void @mdk.init.5f5f757365725f5f() {
 entry:
-  %t0 = call ptr @mdk_alloc_atomic(i64 16)
+  %t0 = notail call ptr @mdk_alloc_atomic(i64 16)
   store i64 2, ptr %t0
   %t1 = getelementptr i8, ptr %t0, i64 8
   store double 2.5, ptr %t1
@@ -244,15 +244,15 @@ entry:
 define i32 @mdk_program_main(i32 %argc, ptr %argv) {
 entry:
   %t0 = load volatile i64, ptr @mdk_runtime_abi_3
-  call void @mdk_set_args(i32 %argc, ptr %argv)
+  notail call void @mdk_set_args(i32 %argc, ptr %argv)
   call tailcc void @mdk.init.5f5f757365725f5f()
   %t1 = load i64, ptr @mdk.global.6d356635663735373336353732356635665f5f63656c6c
   %t2 = inttoptr i64 %t1 to ptr
   %t3 = getelementptr i8, ptr %t2, i64 8
   %t4 = load double, ptr %t3
-  %t5 = call double @llvm.arithmetic.fence.f64(double %t4)
+  %t5 = notail call double @llvm.arithmetic.fence.f64(double %t4)
   %t6 = fadd double %t5, 1.0
-  %t7 = call ptr @mdk_alloc_atomic(i64 16)
+  %t7 = notail call ptr @mdk_alloc_atomic(i64 16)
   store i64 2, ptr %t7
   %t8 = getelementptr i8, ptr %t7, i64 8
   store double %t6, ptr %t8
@@ -260,7 +260,7 @@ entry:
   %t10 = inttoptr i64 %t9 to ptr
   %t11 = getelementptr i8, ptr %t10, i64 8
   %t12 = load double, ptr %t11
-  call void @mdk_print_float(double %t12)
+  notail call void @mdk_print_float(double %t12)
   ret i32 0
 }
 ; mdk-module impl.5f5f757365725f5f3a3a4d6b467c496e747c.6d6b46

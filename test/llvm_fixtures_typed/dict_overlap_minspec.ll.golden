@@ -238,13 +238,13 @@ entry:
 define i32 @mdk_program_main(i32 %argc, ptr %argv) {
 entry:
   %t0 = load volatile i64, ptr @mdk_runtime_abi_3
-  call void @mdk_set_args(i32 %argc, ptr %argv)
+  notail call void @mdk_set_args(i32 %argc, ptr %argv)
   call tailcc void @mdk.init.5f5f757365725f5f()
   %t1 = load i64, ptr @mdk.global.6d356635663735373336353732356635665f5f74686556616c
   %t2 = notail call tailcc i64 @mdk.user.6d356635663735373336353732356635665f5f756e626f78(i64 %t1)
   %t3 = notail call tailcc i64 @mdk.user.6d356635663735373336353732356635665f5f756e626f78(i64 %t2)
   %t4 = ashr i64 %t3, 1
-  call void @mdk_print_int(i64 %t4)
+  notail call void @mdk_print_int(i64 %t4)
   ret i32 0
 }
 ; mdk-module module.5f5f757365725f5f
@@ -268,7 +268,7 @@ conyes8:
   store i64 %t14, ptr %t0
   br label %decend1
 connext8:
-  call void @mdk_nonexhaustive_match()
+  notail call void @mdk_nonexhaustive_match()
   unreachable
 decend1:
   %t15 = load i64, ptr %t0
@@ -285,7 +285,7 @@ entry:
 define internal tailcc i64 @mdk.impl.7a5a5f35665f5f35665f757365725f35665f5f35665f5f33615f5f33615f44656661756c745f37635f5f32385f5f35665f5f35665f757365725f35665f5f35665f5f32655f426f785f32305f615f32395f5f37635f.646566(i64 %arg0) {
 entry:
   %t0 = tail call tailcc i64 @mdk.slotcall.1(i64 %arg0, i64 0) ; slot __user__::Default.def
-  %t1 = call ptr @mdk_alloc(i64 16)
+  %t1 = notail call ptr @mdk_alloc(i64 16)
   store i64 4294967296, ptr %t1
   %t2 = getelementptr i8, ptr %t1, i64 8
   store i64 %t0, ptr %t2
@@ -296,7 +296,7 @@ entry:
 ; mdk-module impl.5f5f757365725f5f3a3a44656661756c747c285f5f757365725f5f2e426f7820496e74297c.646566
 define internal tailcc i64 @mdk.impl.7a5a5f35665f5f35665f757365725f35665f5f35665f5f33615f5f33615f44656661756c745f37635f5f32385f5f35665f5f35665f757365725f35665f5f35665f5f32655f426f785f32305f496e745f32395f5f37635f.646566() {
 entry:
-  %t0 = call ptr @mdk_alloc(i64 16)
+  %t0 = notail call ptr @mdk_alloc(i64 16)
   store i64 4294967296, ptr %t0
   %t1 = getelementptr i8, ptr %t0, i64 8
   store i64 85, ptr %t1
@@ -344,7 +344,7 @@ entry:
   %isnull = icmp eq i64 %dict, 0
   br i1 %isnull, label %slotnull, label %slotok
 slotnull:
-  call void @mdk_dispatch_no_impl()
+  notail call void @mdk_dispatch_no_impl()
   unreachable
 slotok:
   %t0 = inttoptr i64 %dict to ptr
@@ -367,7 +367,7 @@ apfast8:
 apslow8:
   %t16 = getelementptr i64, ptr %t15, i64 0
   store i64 %dict, ptr %t16
-  %t17 = call i64 @__mdk_apply(i64 %t4, i64 1, ptr %t15)
+  %t17 = notail call i64 @__mdk_apply(i64 %t4, i64 1, ptr %t15)
   store i64 %t17, ptr %t9
   br label %apend8
 apend8:

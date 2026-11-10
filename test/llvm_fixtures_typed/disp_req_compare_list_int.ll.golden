@@ -231,29 +231,29 @@ declare void @mdk_enable_run_stdout_flush(i64)
 define i32 @mdk_program_main(i32 %argc, ptr %argv) {
 entry:
   %t0 = load volatile i64, ptr @mdk_runtime_abi_3
-  call void @mdk_set_args(i32 %argc, ptr %argv)
-  %t1 = call ptr @mdk_alloc(i64 24)
+  notail call void @mdk_set_args(i32 %argc, ptr %argv)
+  %t1 = notail call ptr @mdk_alloc(i64 24)
   store i64 281474976710656, ptr %t1
   %t2 = getelementptr i8, ptr %t1, i64 8
   store i64 5, ptr %t2
   %t3 = getelementptr i8, ptr %t1, i64 16
   store i64 562949953421315, ptr %t3
   %t4 = ptrtoint ptr %t1 to i64
-  %t5 = call ptr @mdk_alloc(i64 24)
+  %t5 = notail call ptr @mdk_alloc(i64 24)
   store i64 281474976710656, ptr %t5
   %t6 = getelementptr i8, ptr %t5, i64 8
   store i64 3, ptr %t6
   %t7 = getelementptr i8, ptr %t5, i64 16
   store i64 %t4, ptr %t7
   %t8 = ptrtoint ptr %t5 to i64
-  %t9 = call ptr @mdk_alloc(i64 24)
+  %t9 = notail call ptr @mdk_alloc(i64 24)
   store i64 281474976710656, ptr %t9
   %t10 = getelementptr i8, ptr %t9, i64 8
   store i64 7, ptr %t10
   %t11 = getelementptr i8, ptr %t9, i64 16
   store i64 562949953421315, ptr %t11
   %t12 = ptrtoint ptr %t9 to i64
-  %t13 = call ptr @mdk_alloc(i64 24)
+  %t13 = notail call ptr @mdk_alloc(i64 24)
   store i64 281474976710656, ptr %t13
   %t14 = getelementptr i8, ptr %t13, i64 8
   store i64 3, ptr %t14
@@ -280,12 +280,12 @@ conyes25:
   store i64 7, ptr %t18
   br label %decend19
 connext25:
-  call void @mdk_nonexhaustive_match()
+  notail call void @mdk_nonexhaustive_match()
   unreachable
 decend19:
   %t26 = load i64, ptr %t18
   %t27 = ashr i64 %t26, 1
-  call void @mdk_print_int(i64 %t27)
+  notail call void @mdk_print_int(i64 %t27)
   ret i32 0
 }
 ; mdk-module impl.5f5f757365725f5f3a3a4f72647c496e747c.636f6d70617265
@@ -429,10 +429,10 @@ connext85:
   store i64 %t83, ptr %t0
   br label %decend1
 connext64:
-  call void @mdk_nonexhaustive_match()
+  notail call void @mdk_nonexhaustive_match()
   unreachable
 connext49:
-  call void @mdk_nonexhaustive_match()
+  notail call void @mdk_nonexhaustive_match()
   unreachable
 decend1:
   %t87 = load i64, ptr %t0
@@ -481,7 +481,7 @@ entry:
   %isnull = icmp eq i64 %dict, 0
   br i1 %isnull, label %slotnull, label %slotok
 slotnull:
-  call void @mdk_dispatch_no_impl()
+  notail call void @mdk_dispatch_no_impl()
   unreachable
 slotok:
   %t0 = inttoptr i64 %dict to ptr
@@ -508,7 +508,7 @@ apslow8:
   store i64 %arg0, ptr %t17
   %t18 = getelementptr i64, ptr %t15, i64 2
   store i64 %arg1, ptr %t18
-  %t19 = call i64 @__mdk_apply(i64 %t4, i64 3, ptr %t15)
+  %t19 = notail call i64 @__mdk_apply(i64 %t4, i64 3, ptr %t15)
   store i64 %t19, ptr %t9
   br label %apend8
 apend8:

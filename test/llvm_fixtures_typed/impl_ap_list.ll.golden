@@ -231,11 +231,11 @@ declare void @mdk_enable_run_stdout_flush(i64)
 define i32 @mdk_program_main(i32 %argc, ptr %argv) {
 entry:
   %t0 = load volatile i64, ptr @mdk_runtime_abi_3
-  call void @mdk_set_args(i32 %argc, ptr %argv)
+  notail call void @mdk_set_args(i32 %argc, ptr %argv)
   %t1 = notail call tailcc i64 @mdk.impl.4c697374.6170(i64 ptrtoint (ptr @mdk.gen.dictcell.70726f6772616d..5 to i64), i64 ptrtoint (ptr @mdk.gen.dictcell.70726f6772616d..7 to i64))
   %t2 = notail call tailcc i64 @mdk.user.6d356635663735373336353732356635665f5f73756d4c697374(i64 %t1)
   %t3 = ashr i64 %t2, 1
-  call void @mdk_print_int(i64 %t3)
+  notail call void @mdk_print_int(i64 %t3)
   ret i32 0
 }
 ; mdk-module module.5f5f757365725f5f
@@ -281,20 +281,20 @@ conyes20:
   %t32 = load i64, ptr %t31
   %t33 = notail call tailcc i64 @mdk.user.6d356635663735373336353732356635665f5f73756d4c697374(i64 %t32)
   %t34 = sub i64 %t33, 1
-  %t35 = call { i64, i1 } @llvm.sadd.with.overflow.i64(i64 %t29, i64 %t34)
+  %t35 = notail call { i64, i1 } @llvm.sadd.with.overflow.i64(i64 %t29, i64 %t34)
   %t36 = extractvalue { i64, i1 } %t35, 0
   %t37 = extractvalue { i64, i1 } %t35, 1
   br i1 %t37, label %intovf38, label %intok38
 intovf38:
   %t39 = ashr i64 %t29, 1
   %t40 = ashr i64 %t33, 1
-  call void @mdk_int_overflow(i64 0, i64 %t39, i64 %t40)
+  notail call void @mdk_int_overflow(i64 0, i64 %t39, i64 %t40)
   unreachable
 intok38:
   store i64 %t36, ptr %t0
   br label %decend1
 connext20:
-  call void @mdk_nonexhaustive_match()
+  notail call void @mdk_nonexhaustive_match()
   unreachable
 decend1:
   %t41 = load i64, ptr %t0
@@ -372,12 +372,12 @@ apfast45:
 apslow45:
   %t53 = getelementptr i64, ptr %t52, i64 0
   store i64 %t38, ptr %t53
-  %t54 = call i64 @__mdk_apply(i64 %t6, i64 1, ptr %t52)
+  %t54 = notail call i64 @__mdk_apply(i64 %t6, i64 1, ptr %t52)
   store i64 %t54, ptr %t46
   br label %apend45
 apend45:
   %t55 = load i64, ptr %t46
-  %t56 = call ptr @mdk_alloc(i64 24)
+  %t56 = notail call ptr @mdk_alloc(i64 24)
   store i64 281474976710656, ptr %t56
   %t57 = getelementptr i8, ptr %t56, i64 8
   store i64 %t55, ptr %t57
@@ -390,7 +390,7 @@ apend45:
   store i64 %t41, ptr %t3
   br label %trmcloop4
 connext29:
-  call void @mdk_nonexhaustive_match()
+  notail call void @mdk_nonexhaustive_match()
   unreachable
 decend9:
   %t61 = load i64, ptr %t8
@@ -443,11 +443,11 @@ conyes20:
   %t32 = load i64, ptr %t31
   %t33 = notail call tailcc i64 @mdk.impl.4c697374.666d6170(i64 %t29, i64 %arg1)
   %t34 = notail call tailcc i64 @mdk.impl.4c697374.6170(i64 %t32, i64 %arg1)
-  %t35 = call i64 @mdk_list_append(i64 %t33, i64 %t34)
+  %t35 = notail call i64 @mdk_list_append(i64 %t33, i64 %t34)
   store i64 %t35, ptr %t0
   br label %decend1
 connext20:
-  call void @mdk_nonexhaustive_match()
+  notail call void @mdk_nonexhaustive_match()
   unreachable
 decend1:
   %t36 = load i64, ptr %t0
@@ -464,14 +464,14 @@ decend1:
 define internal tailcc i64 @mdk.gen.lambda.70726f6772616d..0(i64 %clos, i64 %arg0) {
 entry:
   %t0 = sub i64 21, 1
-  %t1 = call { i64, i1 } @llvm.sadd.with.overflow.i64(i64 %arg0, i64 %t0)
+  %t1 = notail call { i64, i1 } @llvm.sadd.with.overflow.i64(i64 %arg0, i64 %t0)
   %t2 = extractvalue { i64, i1 } %t1, 0
   %t3 = extractvalue { i64, i1 } %t1, 1
   br i1 %t3, label %intovf4, label %intok4
 intovf4:
   %t5 = ashr i64 %arg0, 1
   %t6 = ashr i64 21, 1
-  call void @mdk_int_overflow(i64 0, i64 %t5, i64 %t6)
+  notail call void @mdk_int_overflow(i64 0, i64 %t5, i64 %t6)
   unreachable
 intok4:
   ret i64 %t2
@@ -496,14 +496,14 @@ entry:
 define internal tailcc i64 @mdk.gen.lambda.70726f6772616d..2(i64 %clos, i64 %arg0) {
 entry:
   %t0 = sub i64 41, 1
-  %t1 = call { i64, i1 } @llvm.sadd.with.overflow.i64(i64 %arg0, i64 %t0)
+  %t1 = notail call { i64, i1 } @llvm.sadd.with.overflow.i64(i64 %arg0, i64 %t0)
   %t2 = extractvalue { i64, i1 } %t1, 0
   %t3 = extractvalue { i64, i1 } %t1, 1
   br i1 %t3, label %intovf4, label %intok4
 intovf4:
   %t5 = ashr i64 %arg0, 1
   %t6 = ashr i64 41, 1
-  call void @mdk_int_overflow(i64 0, i64 %t5, i64 %t6)
+  notail call void @mdk_int_overflow(i64 0, i64 %t5, i64 %t6)
   unreachable
 intok4:
   ret i64 %t2

@@ -231,17 +231,17 @@ declare void @mdk_enable_run_stdout_flush(i64)
 define i32 @mdk_program_main(i32 %argc, ptr %argv) {
 entry:
   %t0 = load volatile i64, ptr @mdk_runtime_abi_3
-  call void @mdk_set_args(i32 %argc, ptr %argv)
+  notail call void @mdk_set_args(i32 %argc, ptr %argv)
   %t1 = notail call tailcc i64 @mdk.user.6d356635663735373336353732356635665f5f6d79436c616d70(i64 ptrtoint (ptr @mdk.gen.dictcell.70726f6772616d..0 to i64), i64 1, i64 21, i64 199)
   %t2 = ashr i64 %t1, 1
-  call void @mdk_print_int(i64 %t2)
+  notail call void @mdk_print_int(i64 %t2)
   ret i32 0
 }
 ; mdk-module module.5f5f757365725f5f
 define internal tailcc i64 @mdk.user.6d356635663735373336353732356635665f5f6d79436c616d70(i64 %arg0, i64 %arg1, i64 %arg2, i64 %arg3) {
 entry:
   %t15 = alloca i64, i64 1
-  %t0 = call ptr @mdk_alloc(i64 40)
+  %t0 = notail call ptr @mdk_alloc(i64 40)
   store i64 1, ptr %t0
   %t1 = getelementptr i8, ptr %t0, i64 8
   store i64 ptrtoint (ptr @mdk.gen.lambda.6d6f64756c652e35663566373537333635373235663566..0 to i64), ptr %t1
@@ -266,7 +266,7 @@ apfast9:
 apslow9:
   %t16 = getelementptr i64, ptr %t15, i64 0
   store i64 %arg3, ptr %t16
-  %t17 = call i64 @__mdk_apply(i64 %t5, i64 1, ptr %t15)
+  %t17 = notail call i64 @__mdk_apply(i64 %t5, i64 1, ptr %t15)
   ret i64 %t17
 }
 

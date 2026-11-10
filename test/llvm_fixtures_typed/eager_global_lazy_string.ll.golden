@@ -239,11 +239,11 @@ entry:
 define i32 @mdk_program_main(i32 %argc, ptr %argv) {
 entry:
   %t0 = load volatile i64, ptr @mdk_runtime_abi_3
-  call void @mdk_set_args(i32 %argc, ptr %argv)
+  notail call void @mdk_set_args(i32 %argc, ptr %argv)
   call tailcc void @mdk.init.5f5f757365725f5f()
   %t1 = load i64, ptr @mdk.global.6d356635663735373336353732356635665f5f63656c6c
-  %t2 = call i64 @mdk_append(i64 %t1, i64 ptrtoint (ptr @mdk.gen.string.70726f6772616d..1 to i64))
-  call void @mdk_print_str(i64 %t2)
+  %t2 = notail call i64 @mdk_append(i64 %t1, i64 ptrtoint (ptr @mdk.gen.string.70726f6772616d..1 to i64))
+  notail call void @mdk_print_str(i64 %t2)
   ret i32 0
 }
 ; mdk-module impl.5f5f757365725f5f3a3a4d6b537c496e747c.6d6b53
