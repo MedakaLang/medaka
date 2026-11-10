@@ -256,7 +256,7 @@ main = match netResolve "leasealias"
             result = subprocess.run([root/'medaka','check',path],cwd=out,env=env,capture_output=True,timeout=120)
             save(name+'_ordinary_check','OBSERVED',rc=result.returncode,
                  stdout_hex=result.stdout.hex(),stderr_hex=result.stderr.hex(),
-                 expected_security_verdict='reject internal-only extern; current acceptance is #4865 exposure')
+                 expected_security_verdict='reject internal-only extern; ordinary check rejects it, only an --allow-internal build reaches the runtime')
             command(name+'_check_allow',[root/'medaka','check','--allow-internal',path])
         if name in ('net_only','automatic'):
             command(name+'_policy',[root/'medaka','check-policy',path,'--allow',
@@ -264,7 +264,7 @@ main = match netResolve "leasealias"
         if name == 'net_only':
             command('net_policy_missing_grant',[root/'medaka','check-policy',path,'--allow','Stdout','--fn','main'],expected=1)
         native_exe = out / (name + '.exe')
-        command(name+'_build',[root/'medaka','build'] + (['--allow-internal'] if name=='internal_stdout' else [])
+        command(name+'_build',[root/'medaka','build'] + (['--allow-internal'] if name=='internal_stdout' or name.endswith('_exposure') else [])
                 + [path,'-o',native_exe])
         inp, writer = os.pipe()
         try:
