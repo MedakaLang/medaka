@@ -75,12 +75,14 @@ ENTRY="compiler/driver/medaka_cli.mdk"
 # Typechecking each entry as its own root re-checked the shared ~300-module compiler
 # closure 73 times (~13 min wall, ~38 CPU-min). A module's diagnostics do not depend on
 # which root reached it, so one synthetic root that imports the CLI and every entry
-# checks the same modules once (~75s). The root lives in a temp dir passed as an extra
+# checks the same modules once (~75s). One consequence: entries now share one scope, so
+# two entries defining the same orphan impl red here as `conflicting impl` (attributed to
+# the synthetic root) though each is fine alone; give such a probe a distinct type. The root lives in a temp dir passed as an extra
 # search root, so nothing is written to the tree. Completeness is asserted below: every
 # entry file must show up as a `## FILE` block, so a silently dropped entry reds the gate.
 RESULTS="$(mktemp -d)"
 elab_pid=
-trap '[ -n "$elab_pid" ] && kill "$elab_pid" 2>/dev/null; rm -rf "$RESULTS"' EXIT
+trap '[ -n "$elab_pid" ] && { pkill -P "$elab_pid" 2>/dev/null; kill "$elab_pid" 2>/dev/null; }; rm -rf "$RESULTS"' EXIT
 
 entries="$(cd "$ROOT" && ls compiler/entries/*.mdk 2>/dev/null)"
 n_entries=0
@@ -1736,8 +1738,8 @@ fi
 # ── Pass 3: the ELABORATE driver's view of the SAME closure (issue #1811) ───
 #
 # ⚠️ SCOPE, STATED UP FRONT: passes 1-2 cover the FULL compiler-source closure
-# (`medaka_cli.mdk` plus every entry point under compiler/entries/ — 71 closures as
-# of this writing); pass 3 covers `medaka_cli.mdk` ALONE — 1 closure, not the set.
+# (`medaka_cli.mdk` plus every entry point under compiler/entries/, checked as one aggregate
+# root); pass 3 covers `medaka_cli.mdk` ALONE — 1 closure, not the set.
 # The reason is cost, not principle: this arm
 # pays a whole `medaka build` per closure (~40s at -O0, see below) against the
 # compiler-soundness job's time budget, so running it per entry does not fit. The
@@ -1799,7 +1801,7 @@ if [ "$elab_status" -ne 0 ]; then
 fi
 
 echo "PASS: elaborate driver clean for ONE closure only: $ENTRY (medaka build's"
-echo "  elaborate + hadTypeErrors gate). The $n_entries entry closures passes 1-2 cover are NOT"
+echo "  elaborate + hadTypeErrors gate). The $n_entries entries passes 1-2 cover are NOT"
 echo "  covered by this arm — see the cost note in pass 3's header."
 
 echo "PASS: compiler source is type-clean (0 error-severity diagnostics; CHECK driver across"
