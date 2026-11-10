@@ -762,7 +762,7 @@ main =
           expectSpawnFailsAll "env" (strictArgs (medakaBin ()) [
             "build", source, "-o", binary
           ]) [
-            "E-PANIC", "llvm: floatToFixed takes exactly two arguments"
+            "E-PANIC", "native call arity mismatch for floatToFixed"
           ],
           expectFalse (fileExists binary),
           refusalRow
