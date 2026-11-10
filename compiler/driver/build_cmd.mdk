@@ -52,7 +52,7 @@ import types.prelude_decls.{
 }
 import support.stage_count.{forwardStageLines}
 import io.{runCommandOk}
-import driver.build_vm_runtime.{archiveVmRuntime}
+import driver.build_vm_runtime.{linkVmRuntime}
 import support.timer.{perfEnabled, now, emitPhase}
 import driver.loader.{
   entrySearchRoots, findProjectRootOrSelf, readDeps, readForeignLibs
@@ -2482,13 +2482,13 @@ clangLinkTimed job libFlags provObj perfOn tLink0 =
       let preludeObj = preludeObjOf ()
       let runtimeInputs = do
         process <- archiveProcessRuntime cc rtC optFlag gcCflags tmpDir
-        vm <- archiveVmRuntime
+        vm <- linkVmRuntime
           cc
           (dirOf rtC)
           ([optFlag, "-pthread"] ++ gcSectionsCflags ++ gcCflags)
           (objCacheDir ())
           tmpDir
-        Ok [process, vm]
+        Ok (process :: vm)
       let objInputs runtimes =
         if preludeObj == "" then
           [llPath, rtInput] ++ runtimes

@@ -1626,6 +1626,12 @@ extern data Process (p : Authority Exec)
 extern data LaunchTicket (p : Authority Exec)
 ```
 
+### `VmProgram`
+
+```
+extern data VmProgram
+```
+
 ## Instances
 
 - `Int`: `Eq`, `Ord`, `Debug`, `Display`, `Hashable`, `Num`, [`Bounded`](#bounded-int), [`Arbitrary`](#arbitrary-int), `Generic`
