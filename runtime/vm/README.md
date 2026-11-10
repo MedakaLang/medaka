@@ -16,8 +16,7 @@ access and mutation; fixed-width integer conversions and U64 bit kernels; captur
 closures, recursive local bindings, references and exact dynamic calls; exact calls, exact tail calls, returns and match traps.
 Unsupported references, instructions, located sites and module
 initializers are rejected at load time, including unreachable code. This is not
-yet the implementation behind `medaka run`. User constructors, partial
-application, dictionaries, general extern calls and cross-module linking remain
+yet the implementation behind `medaka run`. User constructors, dictionaries, general extern calls and cross-module linking remain
 to be connected.
 
 The loader checks table bounds, symbolic identities, instruction boundaries,
@@ -57,9 +56,17 @@ includes them in the bytecode in-language test target.
 VM closures use the ABI3 prefix followed by their program owner, function index
 and flat capture vector. Their native entry is absent; their C vector entry is
 an explicit refusal and a VM discriminator. They must not be passed to native
-exact-call fast paths. This slice does not implement native callbacks or partial
-and over-application. `mdk_vm_apply` is an exact VM-only C entry; callers retain
+exact-call fast paths. This slice does not implement native callbacks. `mdk_vm_apply` is a VM-only C entry
+for exact, partial and over-application; callers retain
 roots for the closure and arguments for the duration of the call. Dynamic calls
 within a program require a closure belonging to that same program. A returned
 closure, including one nested inside an aggregate, retains its code after the
 original program handle is destroyed.
+
+PAPs copy supplied words into the native `[-1, original closure, count, args...]`
+layout. Reapplication flattens saved arguments before newly supplied arguments.
+Surplus arguments live in scanned stack segments owned by explicit apply
+continuations. Tail application replaces the current frame, while genuinely
+pending surplus applications retain their continuations. Synthetic continuation
+dispatches count toward the instruction limit and their frames toward the frame
+limit; no application path recurses through the C interpreter.

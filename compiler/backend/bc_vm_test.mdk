@@ -112,12 +112,14 @@ buildProbe dir opt =
     root ++ "/test/vm/result_test.c",
     root ++ "/test/vm/integer_test.c",
     root ++ "/test/vm/closure_test.c",
+    root ++ "/test/vm/apply_test.c",
     root ++ "/runtime/vm/interp.c",
     root ++ "/runtime/vm/link.c",
     root ++ "/runtime/vm/stack.c",
     root ++ "/runtime/vm/value.c",
     root ++ "/runtime/vm/integer.c",
     root ++ "/runtime/vm/closure.c",
+    root ++ "/runtime/vm/apply.c",
     root ++ "/runtime/medaka_rt.c",
     root ++ "/runtime/medaka_process.c",
     "-o",
@@ -170,7 +172,7 @@ runSuite opt dir = match buildProbe dir opt
     expectEqual
       (Ok (
         0,
-        "VM object, stack, result, integer and closure tests passed\n",
+        "VM runtime self-tests passed\n",
         "",
       ))
       (boundedVerb (dir ++ "/probe") ["--self-test"]),
@@ -411,11 +413,17 @@ checkGcBoundedSource : String ->
   Int ->
   Int ->
   <Exec, IO, FileRead, FileWrite> Expectation
-checkGcBoundedSource dir source expected bound =
-  match (runSourceWith
-    ["MDK_GC_STRESS=1", "GC_ALL_INTERIOR_POINTERS=1"]
-    dir
-    source)
+checkGcBoundedSource =
+  checkBoundedSourceWith ["MDK_GC_STRESS=1", "GC_ALL_INTERIOR_POINTERS=1"]
+
+checkBoundedSourceWith : List String ->
+  String ->
+  String ->
+  Int ->
+  Int ->
+  <Exec, IO, FileRead, FileWrite> Expectation
+checkBoundedSourceWith environment dir source expected bound =
+  match runSourceWith environment dir source
     Ok (0, out, "") => match words out
       [value, peak, _] => match toInt peak
         Some frames => expectAll [
@@ -458,3 +466,83 @@ test "VM reference cells and recursive local closures at O0" =
 
 test "VM reference cells and recursive local closures at O2" =
   withScratchDir (referenceSuite "-O2")
+
+applySuite : String -> String -> <Exec, IO, FileRead, FileWrite> Expectation
+applySuite opt dir = match buildProbe dir opt
+  Err e => fail e
+  Ok () => expectAll [
+    checkBoundedSourceWith
+      []
+      dir
+      "add : Int -> Int -> Int\nadd x y = x + y\nmain = let f = add 40 in f 2\n"
+      42
+      8,
+    checkBoundedSourceWith
+      []
+      dir
+      "add : Int -> Int -> Int\nadd x y = x + y\npart : (Int -> Int -> Int) -> Int -> (Int -> Int)\npart f x = f x\nmain = let f = part add 40 in f 2\n"
+      42
+      8,
+    checkBoundedSourceWith
+      []
+      dir
+      "combine : Int -> Int -> Int -> Int\ncombine a b c = a * 100 + b * 10 + c\nmain = let f = combine 1 in let g = f 2 in g 3\n"
+      123
+      8,
+    checkBoundedSourceWith
+      []
+      dir
+      "make : Int -> (Int -> Int)\n@noinline\nmake x = y => x + y\nmain = make 40 2\n"
+      42
+      8,
+    checkBoundedSourceWith
+      []
+      dir
+      "make : Int -> (Int -> Int)\n@noinline\nmake x = y => x + y\nmain = 1 + make 40 1\n"
+      42
+      8,
+    checkBoundedSourceWith
+      []
+      dir
+      "add : Int -> Int -> Int\nadd x y = x + y\nmake : Int -> (Int -> Int)\n@noinline\nmake x = add x\nmain = make 40 2\n"
+      42
+      8,
+    checkBoundedSourceWith
+      []
+      dir
+      "make3 : Int -> (Int -> (Int -> Int))\n@noinline\nmake3 x = y => z => x * 100 + y * 10 + z\nmain = make3 1 2 3\n"
+      123
+      8,
+    checkBoundedSourceWith
+      []
+      dir
+      "make : Int -> (Int -> Int)\n@noinline\nmake x = y => x + y\nouter : Int -> (Int -> Int)\n@noinline\nouter x = let a = make x 1 in y => a + y\nmain = outer 40 1\n"
+      42
+      8,
+    checkBoundedSourceWith
+      []
+      dir
+      "step : Int -> (Int -> Int) -> Int -> Int\nstep amount f n = if n == 0 then 42 else f (n - amount)\ngo : Int -> Int\ngo n = let f = step 1 go in f n\nmain = go 1000000\n"
+      42
+      8,
+    checkBoundedSourceWith
+      []
+      dir
+      "wide : Int -> Int -> Int -> Int -> Int -> Int -> Int -> Int -> Int -> Int -> Int -> Int -> Int -> Int -> Int -> Int -> Int -> Int -> Int -> Int -> Int\nwide a b c d e f g h i j k l m n o p q r s t = a * 100 + t\nmain = let f = wide 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 in f 18 19 20\n"
+      120
+      8,
+    checkGcBoundedSource
+      dir
+      "select : List Int -> String -> Int -> Int\nselect xs text delta = match xs\n  x :: _ => x + delta + stringLength text\n  [] => 0\nmain = let f = select [40] in let g = f \"é\" in g 1\n"
+      42
+      8,
+    checkGcBoundedSource
+      dir
+      "step : Int -> (Int -> Int) -> Int -> Int\nstep amount f n = if n == 0 then 42 else f (n - amount)\ngo : Int -> Int\ngo n = let f = step 1 go in f n\nmain = go 200\n"
+      42
+      4,
+  ]
+
+test "VM partial and overapplication at O0" = withScratchDir (applySuite "-O0")
+
+test "VM partial and overapplication at O2" = withScratchDir (applySuite "-O2")

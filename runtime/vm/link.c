@@ -231,6 +231,7 @@ int mdk_vm_opcode_supported(unsigned op) {
     case MDK_BC_CELL_NEW: case MDK_BC_CELL_GET: case MDK_BC_CELL_SET:
     case MDK_BC_REF: case MDK_BC_SET_REF:
     case MDK_BC_CLOSURE: case MDK_BC_LOAD_CAPTURE:
+    case MDK_BC_CALL_PARTIAL: case MDK_BC_CALL_OVER:
     case MDK_BC_CALL_DYNAMIC: case MDK_BC_TAIL_DYNAMIC:
     case MDK_BC_CONST: case MDK_BC_LOAD_SLOT: case MDK_BC_STORE_SLOT:
     case MDK_BC_DROP: case MDK_BC_DUP: case MDK_BC_JUMP: case MDK_BC_BRANCH_FALSE:
@@ -270,6 +271,15 @@ static int operands(const mdk_vm_program *p, uint32_t owner, uint32_t at,
       if (args[0] >= p->reference_count) reason = "function reference out of bounds";
       else if (args[1] != p->functions[p->references[args[0]]].captures)
         reason = "closure capture count disagrees with target";
+      break;
+    case MDK_BC_CALL_PARTIAL: case MDK_BC_CALL_OVER:
+      if (args[0] >= p->reference_count) reason = "function reference out of bounds";
+      else {
+        const mdk_vm_function *target = p->functions + p->references[args[0]];
+        if (target->captures) reason = "direct call targets capturing function";
+        else if (op == MDK_BC_CALL_PARTIAL ? args[1] >= target->arguments : args[1] <= target->arguments)
+          reason = "call mode disagrees with target arity";
+      }
       break;
     case MDK_BC_CALL_EXACT: case MDK_BC_TAIL_EXACT:
       if (args[0] >= p->reference_count) reason = "function reference out of bounds";

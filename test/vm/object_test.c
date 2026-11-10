@@ -205,17 +205,21 @@ int vm_object_tests(void) {
   mdk_vm_result_destroy(&result); mdk_vm_program_destroy(program);
   const unsigned char bad_cell[] = {MDK_BC_CONST, 0, 0, 0, 0, MDK_BC_CELL_GET, MDK_BC_RETURN};
   if (run_fault(make_object(bad_cell, sizeof(bad_cell), 0), limits, "invalid reference cell")) return 1;
+  const unsigned char bad_partial[] = {MDK_BC_CALL_PARTIAL, 0, 0, 0, 0, 0, 0, 0, 0, MDK_BC_RETURN};
+  if (rejected(make_object(bad_partial, sizeof(bad_partial), 0), "call mode disagrees with target arity")) return 1;
+  const unsigned char bad_over[] = {MDK_BC_CALL_OVER, 0, 0, 0, 0, 0, 0, 0, 0, MDK_BC_RETURN};
+  if (rejected(make_object(bad_over, sizeof(bad_over), 0), "call mode disagrees with target arity")) return 1;
   const unsigned char bad_dynamic[] = {
     MDK_BC_CONST, 0, 0, 0, 0, MDK_BC_CALL_DYNAMIC, 0, 0, 0, 0, MDK_BC_RETURN
   };
   if (run_fault(make_object(bad_dynamic, sizeof(bad_dynamic), 0), limits,
-                "dynamic target is not a local VM closure")) return 1;
+                "dynamic target is not a local VM callable")) return 1;
   const unsigned char bad_dynamic_arity[] = {
     MDK_BC_CLOSURE, 0, 0, 0, 0, 0, 0, 0, 0, MDK_BC_CONST, 0, 0, 0, 0,
     MDK_BC_CALL_DYNAMIC, 1, 0, 0, 0, MDK_BC_RETURN
   };
   if (run_fault(make_object(bad_dynamic_arity, sizeof(bad_dynamic_arity), 0), limits,
-                "dynamic call arity mismatch")) return 1;
+                "VM instruction limit reached")) return 1;
   const unsigned char list[] = {MDK_BC_CONST, 0, 0, 0, 0, MDK_BC_NIL, MDK_BC_CONS, MDK_BC_RETURN};
   if (native_layout(make_object(list, sizeof(list), 0), 1)) return 1;
   const unsigned char array[] = {MDK_BC_CONST, 0, 0, 0, 0, MDK_BC_ARRAY, 1, 0, 0, 0, MDK_BC_RETURN};
