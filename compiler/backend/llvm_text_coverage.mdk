@@ -1,6 +1,8 @@
 -- Receipts are reusable values: their presence in a buffer, rather than the
 -- history of writes to that buffer, determines which calls are authorized.
 import backend.llvm_symbols.{
+  CallConvention(..),
+  callConventionText,
   LlvmSymbol(..),
   ModuleScope(..),
   registryScope,
@@ -39,7 +41,7 @@ public export data CoveragePolicy =
 data Token = Token String Bool SymbolOrigin
 data Receipt = Receipt {
   text : String,
-  sym : LlvmSymbol,
+  sym : Option LlvmSymbol,
   shape : CallShape,
   modifier : CallModifier,
   origin : SymbolOrigin,
@@ -74,36 +76,111 @@ checkedCall : SymbolRegistry ->
   SymbolOrigin ->
   CallCoverage ->
   Result SymbolDefect (SymbolRegistry, CallCoverage, String)
-checkedCall reg modifier sym ret ops origin (CallCoverage next entries) = do
-  let shape = CallShape ret (map fst ops)
-  reg2 <- checkCall sym shape origin reg
-  let arguments = joinWith ", " (map ((ty, operand) => "\{ty} \{operand}") ops)
-  let text =
-    "\{modifierText modifier}call \{ret} @\{symbolName sym}(\{arguments})"
-  tokens <- match rawTokens text
-    Err (UncheckedText reason _) => Err (UncheckedText reason origin)
-    result => result
-  if callFacts tokens
-    /= [(modifier, canonicalName ("@" ++ symbolName sym))] then
-    Err
-      (UncheckedText
-        "checked instruction must contain exactly one matching named call"
-        origin)
-  else
-    let key = intToString next
-    let receipt = Receipt {
-      text = text,
-      sym = sym,
-      shape = shape,
-      modifier = modifier,
-      origin = origin,
-      tokens = tokens,
-    }
-    Ok (
-      reg2,
-      CallCoverage (next + 1) (omInsert key receipt entries),
-      "\u{1e}L\{key}:\{text}\u{1f}",
-    )
+checkedCall reg modifier = checkedCallWithConvention reg modifier CCall
+
+export
+checkedCallWithConvention : SymbolRegistry ->
+  CallModifier ->
+  CallConvention ->
+  LlvmSymbol ->
+  String ->
+  List (String, String) ->
+  SymbolOrigin ->
+  CallCoverage ->
+  Result SymbolDefect (SymbolRegistry, CallCoverage, String)
+checkedCallWithConvention reg modifier convention sym ret ops origin (CallCoverage next entries) =
+  do
+    let shape = CallShape convention ret (map fst ops)
+    reg2 <- checkCall sym shape origin reg
+    let arguments =
+      joinWith ", " (map ((ty, operand) => "\{ty} \{operand}") ops)
+    let text =
+      "\{modifierText modifier}call \{callConventionText convention}\{ret} @\{symbolName sym}(\{arguments})"
+    tokens <- match rawTokens text
+      Err (UncheckedText reason _) => Err (UncheckedText reason origin)
+      result => result
+    if callFacts tokens
+      /= [
+        (modifier, Some convention, canonicalName ("@" ++ symbolName sym)),
+      ] then
+      Err
+        (UncheckedText
+          "checked instruction must contain exactly one matching named call"
+          origin)
+    else
+      let key = intToString next
+      let receipt = Receipt {
+        text = text,
+        sym = Some sym,
+        shape = shape,
+        modifier = modifier,
+        origin = origin,
+        tokens = tokens,
+      }
+      Ok (
+        reg2,
+        CallCoverage (next + 1) (omInsert key receipt entries),
+        "\u{1e}L\{key}:\{text}\u{1f}",
+      )
+
+-- A closure code pointer has the native word ABI. Its dynamic target cannot
+-- enter the symbol registry, but its call and modifier still need a receipt.
+export
+checkedClosureCall : CallModifier ->
+  String ->
+  List String ->
+  SymbolOrigin ->
+  CallCoverage ->
+  Result SymbolDefect (CallCoverage, String)
+checkedClosureCall modifier pointer words =
+  checkedNativeIndirectCall
+    modifier
+    pointer
+    "i64"
+    (map (word => ("i64", word)) words)
+
+export
+checkedNativeIndirectCall : CallModifier ->
+  String ->
+  String ->
+  List (String, String) ->
+  SymbolOrigin ->
+  CallCoverage ->
+  Result SymbolDefect (CallCoverage, String)
+checkedNativeIndirectCall modifier pointer ret ops origin (CallCoverage next entries) =
+  do
+    let arguments = joinWith ", " (map ((ty, value) => "\{ty} \{value}") ops)
+    let text =
+      "\{modifierText modifier}call tailcc \{ret} \{pointer}(\{arguments})"
+    tokens <- rawTokens text
+    pointerTokens <- rawTokens pointer
+    if map tokenText pointerTokens /= [pointer]
+      || not (isLocal pointer)
+      || not (isEmpty (callFacts tokens))
+      || count
+          (token =>
+            let text = tokenText token
+            text == "call" || text == "invoke" || text == "callbr")
+          tokens
+        /= 1 then
+      Err
+        (UncheckedText
+          "native indirect call requires one local code pointer"
+          origin)
+    else
+      let key = intToString next
+      let receipt = Receipt {
+        text = text,
+        sym = None,
+        shape = CallShape TailCC ret (map fst ops),
+        modifier = modifier,
+        origin = origin,
+        tokens = tokens,
+      }
+      Ok (
+        CallCoverage (next + 1) (omInsert key receipt entries),
+        "\u{1e}L\{key}:\{text}\u{1f}",
+      )
 
 byte : ByteBlock -> Int -> Int
 -- Target-local scanners retain independent token and receipt operations.
@@ -336,12 +413,13 @@ recheck : Option (SymbolRegistry, OrdMap Expected) ->
   Receipt ->
   Result SymbolDefect Unit
 recheck None _ = Ok ()
-recheck (Some (reg, expected)) receipt =
-  let actual =
-    match omLookup (canonicalName ("@" ++ symbolName receipt.sym)) expected
-      Some (Expected sym _ _ _) => sym
-      None => receipt.sym
-  map (_ => ()) (checkCall actual receipt.shape receipt.origin reg)
+recheck (Some (reg, expected)) receipt = match receipt.sym
+  None => Ok ()
+  Some sym =>
+    let actual = match omLookup (canonicalName ("@" ++ symbolName sym)) expected
+      Some (Expected actual _ _ _) => actual
+      None => sym
+    map (_ => ()) (checkCall actual receipt.shape receipt.origin reg)
 
 tokenText : Token -> String
 tokenText (Token text _ _) = text
@@ -478,6 +556,27 @@ modifierOf "musttail" = MustTailCall
 modifierOf "notail" = NoTailCall
 modifierOf _ = OrdinaryCall
 
+-- Only conventions supported by the native ABI are admitted. An explicit
+-- unsupported convention must not be mistaken for the implicit C convention.
+conventionOf : List String -> Option CallConvention
+conventionOf [] = Some CCall
+conventionOf ("tailcc" :: _) = Some TailCC
+conventionOf ("ccc" :: _) = Some CCall
+conventionOf (token :: rest)
+  | token == "cc" || stringEndsWith "cc" token && not (startsWith "%" token) =
+    None
+  | token == "(" || startsWith "@" token = Some CCall
+  | otherwise = conventionOf rest
+
+callConventionOf : List Token -> Option CallConvention
+callConventionOf [] = Some CCall
+callConventionOf ((Token text _ _) :: rest)
+  | text == "tailcc" = Some TailCC
+  | text == "ccc" = Some CCall
+  | text == "cc" || stringEndsWith "cc" text && not (isLocal text) = None
+  | isGlobal text || isLocal text || text == "(" = Some CCall
+  | otherwise = callConventionOf rest
+
 namedCallee : List Token -> Option String
 namedCallee [] = None
 namedCallee ((Token text _ _) :: (Token "(" _ _) :: rest)
@@ -512,19 +611,23 @@ afterParens ((Token text _ _) :: rest) depth =
       rest
       (depth + (if text == "(" then 1 else if text == ")" then -1 else 0))
 
-callFacts : List Token -> List (CallModifier, String)
+callFacts : List Token -> List (CallModifier, Option CallConvention, String)
 callFacts tokens = reverseL (callFactsGo tokens "" [])
 
 callFactsGo : List Token ->
   String ->
-  List (CallModifier, String) ->
-  List (CallModifier, String)
+  List (CallModifier, Option CallConvention, String) ->
+  List (CallModifier, Option CallConvention, String)
 callFactsGo [] _ acc = acc
 callFactsGo ((Token text _ _) :: rest) previous acc =
   if text == "call"
     || text == "invoke"
     || text == "callbr" then match namedCallee rest
-    Some name => callFactsGo rest text ((modifierOf previous, name) :: acc)
+    Some name =>
+      callFactsGo
+        rest
+        text
+        ((modifierOf previous, callConventionOf rest, name) :: acc)
     None => callFactsGo rest text acc
   else
     callFactsGo rest text acc
@@ -636,8 +739,9 @@ admitFunction name ret ps linkage expected seen =
   else match omLookup name expected
     None => Err (UndefinedReference (errorName name) moduleOrigin)
     Some (Expected _ proto registered at) => match proto
-      FuncProto r parameters _ =>
-        if not (suffix (typeWords r) ret)
+      FuncProto convention r parameters _ =>
+        if conventionOf ret /= Some convention
+          || not (suffix (typeWords r) ret)
           || ps /= map paramShape parameters then
           Err (shapeDefect name proto at)
         else if linkage /= registered then

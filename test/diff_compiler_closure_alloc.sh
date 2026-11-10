@@ -120,7 +120,7 @@ check_indirect_ir() {
     bad "$name-ir-scope" "no defines matched $pfx or @mdk_program_main in $ll"
     return 1
   fi
-  if grep -Eq 'call i64 @mdk[.]gen[.]lambda[.][A-Za-z0-9.]+\(' "$scoped"; then
+  if grep -Eq 'call tailcc i64 @mdk[.]gen[.]lambda[.][A-Za-z0-9.]+\(' "$scoped"; then
     bad "$name-ir-no-direct" "found a direct generated lambda call in this fixture's own code — escape case must stay indirect"
   else
     ok "$name-ir-no-direct"

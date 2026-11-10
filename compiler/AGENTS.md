@@ -184,21 +184,17 @@ exceeds 0.8% — the profile is *flat*, which is what "no algorithmic hot spot l
 CI's critical path is `diff_compiler_engines` = **346 small fixtures × (`medaka build` + clang)**.
 A **9-line** program used to emit **32,896 lines of IR — 271 of its 272 functions were prelude.**
 
-⛔ **`MEDAKA_CLANG_OPT=-O0` is UNSOUND** (the knob exists; its comment even says `-O2` "buys
-little"). It cuts the engines gate 40% and **regresses `wasm/clos_reftco_indirect`** — clang's
-tail-call elimination for **indirect** calls only runs at `-O1`+. **The deep-TCO trap bites
-LLVM, not just wasm.** `-O1` saves 10%. Both dead. Verified, not assumed.
-That holds for `medaka build`. The throwaway probes `medaka test` compiles default
-to `-O0` with ThinLTO off (`MEDAKA_TEST_CLANG_OPT=<level>` overrides; `-O2`
-restores the old probe build). A saturated self tail call is `musttail`, and so
-level-independent, when its tail position reaches it through `if`, `match`
-arms, clause bodies, `let`, `where` groups and blocks, in a top-level function
-or an impl or default interface method
-(`compiler/backend/llvm_emit_tail_call_test.mdk`). Known shapes that still
-depend on clang's sibling-call optimization, and so overflow the stack at -O0
-at about 1e6–1e7 frames: mutual, closure (a local `let go …` or `where go …`
-worker included) and dictionary (`length`) recursion
-(`compiler/tools/native_probe_tco_test.mdk` records the limits).
+Native exact boxed tail calls use `tailcc` and `musttail`, including mutual calls
+with differing arities, closure calls, and dictionary-slot forwarding. These
+paths are independent of clang's optimization level
+(`compiler/backend/llvm_emit_tail_call_test.mdk`). The complete proper-tail-call
+guarantee remains #4789: runtime application slow paths and representation-changing
+calls still need work. Do not lower the production build profile based solely on
+the exact-call tests.
+
+Throwaway probes compiled by `medaka test` default to `-O0` with ThinLTO off;
+`MEDAKA_TEST_CLANG_OPT=<level>` overrides it. The smaller smoke cases live in
+`compiler/tools/native_probe_tco_test.mdk`.
 
 **⇒ Making the front end faster barely moves CI. Making clang faster does nothing for the LSP.**
 Know which one you are optimising.

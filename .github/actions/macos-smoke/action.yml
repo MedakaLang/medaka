@@ -110,6 +110,13 @@ runs:
         native alloc
         echo "macOS smoke: OK"
 
+    - name: Wide native calls preserve live values at both optimization levels
+      shell: bash
+      run: |
+        MEDAKA_TEST_CLANG_OPT=-O0 ./medaka test --native --filter 'native tailcc wide' compiler/backend/llvm_emit_tail_call_test.mdk
+        MEDAKA_TEST_CLANG_OPT=-O2 ./medaka test --native --filter 'native tailcc wide' compiler/backend/llvm_emit_tail_call_test.mdk
+
     - name: Relocatable dist smoke
       shell: bash
       run: ./medaka test --native test/dist_install_smoke_test.mdk
+

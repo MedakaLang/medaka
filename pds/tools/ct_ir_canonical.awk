@@ -23,7 +23,7 @@
 #
 # First, every `define internal` becomes `define`. A whole-program build gives
 # each function internal linkage; the gates audit control shape and call
-# graphs, which linkage does not change, so their patterns name a define the
+# graphs, which linkage and calling convention do not change, so their patterns name a define the
 # same way whatever its linkage. The linked-symbol and disassembly checks read
 # the binary, not this text.
 
@@ -65,9 +65,92 @@ function translate(symbol,    x,a,n) {
   }
   return symbol
 }
+
+function operandType(part) {
+  sub(/^ +/, "", part)
+  if (part !~ /^(i[0-9]+|double|ptr)( |$)/) bad("unsupported bridge operand: " part)
+  sub(/ .*/, "", part)
+  return part
+}
+function argumentTypes(text,    i,c,depth,part,out) {
+  depth = 0; part = ""; out = ""
+  for (i = 1; i <= length(text); i++) {
+    c = substr(text, i, 1)
+    if (c == ")" && depth == 0)
+      return out (part == "" ? "" : operandType(part) "|")
+    if (c == "," && depth == 0) {
+      out = out operandType(part) "|"; part = ""
+    } else {
+      if (c == "(") depth++
+      if (c == ")") depth--
+      part = part c
+    }
+  }
+  bad("unterminated bridge argument list")
+}
+
+function collectNativeTargets(    i,header,parts,name,args,types) {
+  for (i = 1; i <= n; i++) {
+    if (!nativeHeaders[i]) continue
+    header = lines[i]; split(header, parts, " ")
+    name = parts[3]; sub(/\(.*/, "", name)
+    args = header; sub(/^[^(]*\(/, "", args)
+    types = argumentTypes(args)
+    if (name in nativeReturn && (nativeReturn[name] != parts[2] || nativeTypes[name] != types))
+      bad("conflicting native target signatures: " name)
+    nativeReturn[name] = parts[2]; nativeTypes[name] = types
+  }
+}
+
+# A native bridge is transparent only when it forwards every typed argument in
+# order and immediately returns. Dynamic calls and unknown bodies fail closed.
+function collectBridges(    i,header,name,ret,args,parts,call,result) {
+  for (i = 1; i <= n; i++) {
+    header = lines[i]
+    if (header !~ /^define (i[0-9]+|double|void) @mdk[.]nativebridge[.][0-9a-f]+\(/) continue
+    split(header, parts, " "); ret = parts[2]
+    name = parts[3]; sub(/\(.*/, "", name)
+    args = header
+    sub(/^[^(]*\(ptr %callee, /, "", args)
+    sub(/\) noinline \{$/, "", args)
+    if (header != "define " ret " " name "(ptr %callee, " args ") noinline {")
+      bad("unexpected native bridge signature: " header)
+    call = "  " (ret == "void" ? "" : "%result = ") "call " ret " %callee(" args ")"
+    result = "  ret " ret (ret == "void" ? "" : " %result")
+    if (lines[i + 1] != "entry:" || lines[i + 2] != call ||
+        lines[i + 3] != result || lines[i + 4] != "}")
+      bad("native bridge is not an exact forwarding body: " name)
+    if (name in bridgeReturn) bad("duplicate native bridge: " name)
+    bridgeReturn[name] = ret
+    bridgeTypes[name] = argumentTypes(args ")")
+  }
+}
+
+function expandBridge(line,    fragment,parts,name,target,head,tail) {
+  while (match(line, /call (i[0-9]+|double|void) @mdk[.]nativebridge[.][0-9a-f]+\(ptr @[A-Za-z0-9_.$]+, /)) {
+    head = substr(line, 1, RSTART - 1)
+    tail = substr(line, RSTART + RLENGTH)
+    fragment = substr(line, RSTART, RLENGTH)
+    split(fragment, parts, " ")
+    name = parts[3]; sub(/\(ptr$/, "", name)
+    target = parts[4]; sub(/,$/, "", target)
+    if (!(name in bridgeReturn) || bridgeReturn[name] != parts[2])
+      bad("call to an unverified native bridge: " name)
+    if (!(target in nativeReturn) || nativeReturn[target] != parts[2] ||
+        nativeTypes[target] != bridgeTypes[name] || argumentTypes(tail) != bridgeTypes[name])
+      bad("native bridge target or operand signature mismatch: " target)
+    line = head "call " parts[2] " " target "(" tail
+  }
+  return line
+}
 {
   line = $0
+  nativeHeader = line ~ /^(define (internal )?|declare )tailcc /
   sub(/^define internal /, "define ", line)
+  sub(/^define tailcc /, "define ", line)
+  sub(/^declare tailcc /, "declare ", line)
+  gsub(/(musttail |notail |tail )?call tailcc /, "call ", line)
+  gsub(/notail call /, "call ", line)
   rest = line; line = ""
   while (match(rest, /@mdk[._][A-Za-z0-9_.$]+/)) {
     start = RSTART; len = RLENGTH
@@ -80,10 +163,19 @@ function translate(symbol,    x,a,n) {
     rest = substr(rest, start + len)
   }
   lines[++n] = line rest
+  nativeHeaders[n] = nativeHeader
 }
 
 END {
   if (failed) exit 1
+  collectNativeTargets()
+  collectBridges()
+  for (i = 1; i <= n; i++) {
+    lines[i] = expandBridge(lines[i])
+    if (index(lines[i], "@mdk.nativebridge.") &&
+        lines[i] !~ /^define (i[0-9]+|double|void) @mdk[.]nativebridge[.][0-9a-f]+\(/)
+      bad("native bridge reference is not a verified direct call: " lines[i])
+  }
   twin = "@mdk_core__arrayIndexAt("
   impl = "@mdk_impl_Array_index("
   # Locate the twin's and the forwarder's definitions.

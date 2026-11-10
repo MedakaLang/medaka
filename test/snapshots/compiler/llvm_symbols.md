@@ -1,5 +1,5 @@
 # META
-source_lines=372
+source_lines=382
 stages=DESUGAR,MARK
 # SOURCE
 -- The physical symbols of one LLVM module under emission: each function and
@@ -40,21 +40,28 @@ public export data LlvmSymbol =
   | Foreign String
   deriving (Eq, Debug)
 
--- One parameter: its LLVM type and its register name ("" where a `declare`
--- names none).
+-- One parameter: its LLVM type and trailing attributes/register name,
+-- empty where a declaration names none.
 public export data LlvmParam = LlvmParam String String deriving (Eq, Debug)
 
 -- What a declaration or definition says the symbol is: a function with its
 -- return type, parameters and the attributes written after its parameter list
 -- (` noinline`, ` noreturn`, or ""), or a global variable of a value type.
+public export data CallConvention = CCall | TailCC deriving (Eq, Debug)
+
+export
+callConventionText : CallConvention -> String
+callConventionText CCall = ""
+callConventionText TailCC = "tailcc "
+
 public export data Prototype =
-  | FuncProto String (List LlvmParam) String
+  | FuncProto CallConvention String (List LlvmParam) String
   | DataProto String
   deriving (Eq, Debug)
 
 -- A direct call: the return type it expects and the types of its operands.
 public export data CallShape =
-  CallShape String (List String)
+  CallShape CallConvention String (List String)
   deriving (Eq, Debug)
 
 -- Whether the module is the only Medaka code in its link.
@@ -172,14 +179,14 @@ secondWrite name proto origin first at =
     DuplicateDefinition name origin at
 
 sameKind : Prototype -> Prototype -> Bool
-sameKind (FuncProto _ _ _) (FuncProto _ _ _) = True
+sameKind (FuncProto _ _ _ _) (FuncProto _ _ _ _) = True
 sameKind (DataProto _) (DataProto _) = True
 sameKind _ _ = False
 
 -- Two prototypes name the same LLVM type: register names and attributes aside.
 sameSignature : Prototype -> Prototype -> Bool
-sameSignature (FuncProto r1 ps1 _) (FuncProto r2 ps2 _) =
-  r1 == r2 && map paramType ps1 == map paramType ps2
+sameSignature (FuncProto cc1 r1 ps1 _) (FuncProto cc2 r2 ps2 _) =
+  cc1 == cc2 && r1 == r2 && map paramType ps1 == map paramType ps2
 sameSignature (DataProto t1) (DataProto t2) = t1 == t2
 sameSignature _ _ = False
 
@@ -212,10 +219,12 @@ judgeWaiting name entry xs0 reg = go xs0
     go ((Waiting None _) :: rest) = go rest
 
 callDefect : String -> CallShape -> SymbolOrigin -> Entry -> Option SymbolDefect
-callDefect name (shape@(CallShape ret operands)) at (Entry _ _ proto declared) =
+callDefect name (shape@(CallShape convention ret operands)) at (Entry _ _ proto declared) =
   match proto
-    FuncProto r ps _ =>
-      if r == ret && map paramType ps == operands then
+    FuncProto declaredConvention r ps _ =>
+      if convention == declaredConvention
+        && r == ret
+        && map paramType ps == operands then
         None
       else
         Some (ShapeMismatch name shape proto at declared)
@@ -295,8 +304,8 @@ declaredOnly reg name = match omLookup name reg.entries
 -- both write it.
 export
 prototypeText : String -> Prototype -> String
-prototypeText name (FuncProto ret ps attrs) =
-  "\{ret} @\{name}(\{joinWith ", " (map paramText ps)})\{attrs}"
+prototypeText name (FuncProto convention ret ps attrs) =
+  "\{callConventionText convention}\{ret} @\{name}(\{joinWith ", " (map paramText ps)})\{attrs}"
 prototypeText name (DataProto t) = "@\{name} : \{t}"
 
 paramText : LlvmParam -> String
@@ -337,7 +346,8 @@ defectMessage (UncheckedText reason at) =
   "in \{bindingOf at}: LLVM text has no valid checked-call receipt (\{reason})"
 
 shapeText : CallShape -> String
-shapeText (CallShape ret operands) = "\{ret} (\{joinWith ", " operands})"
+shapeText (CallShape convention ret operands) =
+  "\{callConventionText convention}\{ret} (\{joinWith ", " operands})"
 
 public export data SymbolLinkage =
   | SymbolDeclared
@@ -386,12 +396,18 @@ registryScope reg = reg.scope
 (DData Public "LlvmParam" () ((variant "LlvmParam" (ConPos (TyCon "String") (TyCon "String")))) ())
 (DImpl true "Eq" ((TyCon "LlvmParam")) () ((im "eq" ((PVar "__x") (PVar "__y")) (EMatch (ETuple (EVar "__x") (EVar "__y")) (arm (PTuple (PCon "LlvmParam" (PVar "__a0") (PVar "__a1")) (PCon "LlvmParam" (PVar "__b0") (PVar "__b1"))) () (EBinOp "&&" (EApp (EApp (EVar "$core.eq") (EVar "__a0")) (EVar "__b0")) (EApp (EApp (EVar "$core.eq") (EVar "__a1")) (EVar "__b1"))))))))
 (DImpl true "Debug" ((TyCon "LlvmParam")) () ((im "debug" ((PVar "__x")) (EMatch (EVar "__x") (arm (PCon "LlvmParam" (PVar "__a0") (PVar "__a1")) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "LlvmParam ")) (EApp (EVar "$core.derivedShowWrap") (EApp (EVar "$core.debug") (EVar "__a0")))) (ELit (LString " "))) (EApp (EVar "$core.derivedShowWrap") (EApp (EVar "$core.debug") (EVar "__a1")))))))))
-(DData Public "Prototype" () ((variant "FuncProto" (ConPos (TyCon "String") (TyApp (TyCon "List") (TyCon "LlvmParam")) (TyCon "String"))) (variant "DataProto" (ConPos (TyCon "String")))) ())
-(DImpl true "Eq" ((TyCon "Prototype")) () ((im "eq" ((PVar "__x") (PVar "__y")) (EMatch (ETuple (EVar "__x") (EVar "__y")) (arm (PTuple (PCon "FuncProto" (PVar "__a0") (PVar "__a1") (PVar "__a2")) (PCon "FuncProto" (PVar "__b0") (PVar "__b1") (PVar "__b2"))) () (EBinOp "&&" (EBinOp "&&" (EApp (EApp (EVar "$core.eq") (EVar "__a0")) (EVar "__b0")) (EApp (EApp (EVar "$core.eq") (EVar "__a1")) (EVar "__b1"))) (EApp (EApp (EVar "$core.eq") (EVar "__a2")) (EVar "__b2")))) (arm (PTuple (PCon "DataProto" (PVar "__a0")) (PCon "DataProto" (PVar "__b0"))) () (EApp (EApp (EVar "$core.eq") (EVar "__a0")) (EVar "__b0"))) (arm (PTuple PWild PWild) () (EVar "False"))))))
-(DImpl true "Debug" ((TyCon "Prototype")) () ((im "debug" ((PVar "__x")) (EMatch (EVar "__x") (arm (PCon "FuncProto" (PVar "__a0") (PVar "__a1") (PVar "__a2")) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "FuncProto ")) (EApp (EVar "$core.derivedShowWrap") (EApp (EVar "$core.debug") (EVar "__a0")))) (ELit (LString " "))) (EApp (EVar "$core.derivedShowWrap") (EApp (EVar "$core.debug") (EVar "__a1")))) (ELit (LString " "))) (EApp (EVar "$core.derivedShowWrap") (EApp (EVar "$core.debug") (EVar "__a2"))))) (arm (PCon "DataProto" (PVar "__a0")) () (EBinOp "++" (ELit (LString "DataProto ")) (EApp (EVar "$core.derivedShowWrap") (EApp (EVar "$core.debug") (EVar "__a0")))))))))
-(DData Public "CallShape" () ((variant "CallShape" (ConPos (TyCon "String") (TyApp (TyCon "List") (TyCon "String"))))) ())
-(DImpl true "Eq" ((TyCon "CallShape")) () ((im "eq" ((PVar "__x") (PVar "__y")) (EMatch (ETuple (EVar "__x") (EVar "__y")) (arm (PTuple (PCon "CallShape" (PVar "__a0") (PVar "__a1")) (PCon "CallShape" (PVar "__b0") (PVar "__b1"))) () (EBinOp "&&" (EApp (EApp (EVar "$core.eq") (EVar "__a0")) (EVar "__b0")) (EApp (EApp (EVar "$core.eq") (EVar "__a1")) (EVar "__b1"))))))))
-(DImpl true "Debug" ((TyCon "CallShape")) () ((im "debug" ((PVar "__x")) (EMatch (EVar "__x") (arm (PCon "CallShape" (PVar "__a0") (PVar "__a1")) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "CallShape ")) (EApp (EVar "$core.derivedShowWrap") (EApp (EVar "$core.debug") (EVar "__a0")))) (ELit (LString " "))) (EApp (EVar "$core.derivedShowWrap") (EApp (EVar "$core.debug") (EVar "__a1")))))))))
+(DData Public "CallConvention" () ((variant "CCall" (ConPos)) (variant "TailCC" (ConPos))) ())
+(DImpl true "Eq" ((TyCon "CallConvention")) () ((im "eq" ((PVar "__x") (PVar "__y")) (EMatch (ETuple (EVar "__x") (EVar "__y")) (arm (PTuple (PCon "CCall") (PCon "CCall")) () (EVar "True")) (arm (PTuple (PCon "TailCC") (PCon "TailCC")) () (EVar "True")) (arm (PTuple PWild PWild) () (EVar "False"))))))
+(DImpl true "Debug" ((TyCon "CallConvention")) () ((im "debug" ((PVar "__x")) (EMatch (EVar "__x") (arm (PCon "CCall") () (ELit (LString "CCall"))) (arm (PCon "TailCC") () (ELit (LString "TailCC")))))))
+(DTypeSig true "callConventionText" (TyFun (TyCon "CallConvention") (TyCon "String")))
+(DFunDef false "callConventionText" ((PCon "CCall")) (ELit (LString "")))
+(DFunDef false "callConventionText" ((PCon "TailCC")) (ELit (LString "tailcc ")))
+(DData Public "Prototype" () ((variant "FuncProto" (ConPos (TyCon "CallConvention") (TyCon "String") (TyApp (TyCon "List") (TyCon "LlvmParam")) (TyCon "String"))) (variant "DataProto" (ConPos (TyCon "String")))) ())
+(DImpl true "Eq" ((TyCon "Prototype")) () ((im "eq" ((PVar "__x") (PVar "__y")) (EMatch (ETuple (EVar "__x") (EVar "__y")) (arm (PTuple (PCon "FuncProto" (PVar "__a0") (PVar "__a1") (PVar "__a2") (PVar "__a3")) (PCon "FuncProto" (PVar "__b0") (PVar "__b1") (PVar "__b2") (PVar "__b3"))) () (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EApp (EApp (EVar "$core.eq") (EVar "__a0")) (EVar "__b0")) (EApp (EApp (EVar "$core.eq") (EVar "__a1")) (EVar "__b1"))) (EApp (EApp (EVar "$core.eq") (EVar "__a2")) (EVar "__b2"))) (EApp (EApp (EVar "$core.eq") (EVar "__a3")) (EVar "__b3")))) (arm (PTuple (PCon "DataProto" (PVar "__a0")) (PCon "DataProto" (PVar "__b0"))) () (EApp (EApp (EVar "$core.eq") (EVar "__a0")) (EVar "__b0"))) (arm (PTuple PWild PWild) () (EVar "False"))))))
+(DImpl true "Debug" ((TyCon "Prototype")) () ((im "debug" ((PVar "__x")) (EMatch (EVar "__x") (arm (PCon "FuncProto" (PVar "__a0") (PVar "__a1") (PVar "__a2") (PVar "__a3")) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "FuncProto ")) (EApp (EVar "$core.derivedShowWrap") (EApp (EVar "$core.debug") (EVar "__a0")))) (ELit (LString " "))) (EApp (EVar "$core.derivedShowWrap") (EApp (EVar "$core.debug") (EVar "__a1")))) (ELit (LString " "))) (EApp (EVar "$core.derivedShowWrap") (EApp (EVar "$core.debug") (EVar "__a2")))) (ELit (LString " "))) (EApp (EVar "$core.derivedShowWrap") (EApp (EVar "$core.debug") (EVar "__a3"))))) (arm (PCon "DataProto" (PVar "__a0")) () (EBinOp "++" (ELit (LString "DataProto ")) (EApp (EVar "$core.derivedShowWrap") (EApp (EVar "$core.debug") (EVar "__a0")))))))))
+(DData Public "CallShape" () ((variant "CallShape" (ConPos (TyCon "CallConvention") (TyCon "String") (TyApp (TyCon "List") (TyCon "String"))))) ())
+(DImpl true "Eq" ((TyCon "CallShape")) () ((im "eq" ((PVar "__x") (PVar "__y")) (EMatch (ETuple (EVar "__x") (EVar "__y")) (arm (PTuple (PCon "CallShape" (PVar "__a0") (PVar "__a1") (PVar "__a2")) (PCon "CallShape" (PVar "__b0") (PVar "__b1") (PVar "__b2"))) () (EBinOp "&&" (EBinOp "&&" (EApp (EApp (EVar "$core.eq") (EVar "__a0")) (EVar "__b0")) (EApp (EApp (EVar "$core.eq") (EVar "__a1")) (EVar "__b1"))) (EApp (EApp (EVar "$core.eq") (EVar "__a2")) (EVar "__b2"))))))))
+(DImpl true "Debug" ((TyCon "CallShape")) () ((im "debug" ((PVar "__x")) (EMatch (EVar "__x") (arm (PCon "CallShape" (PVar "__a0") (PVar "__a1") (PVar "__a2")) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "CallShape ")) (EApp (EVar "$core.derivedShowWrap") (EApp (EVar "$core.debug") (EVar "__a0")))) (ELit (LString " "))) (EApp (EVar "$core.derivedShowWrap") (EApp (EVar "$core.debug") (EVar "__a1")))) (ELit (LString " "))) (EApp (EVar "$core.derivedShowWrap") (EApp (EVar "$core.debug") (EVar "__a2")))))))))
 (DData Public "ModuleScope" () ((variant "WholeModule" (ConPos)) (variant "ModuleHalf" (ConPos))) ())
 (DImpl true "Eq" ((TyCon "ModuleScope")) () ((im "eq" ((PVar "__x") (PVar "__y")) (EMatch (ETuple (EVar "__x") (EVar "__y")) (arm (PTuple (PCon "WholeModule") (PCon "WholeModule")) () (EVar "True")) (arm (PTuple (PCon "ModuleHalf") (PCon "ModuleHalf")) () (EVar "True")) (arm (PTuple PWild PWild) () (EVar "False"))))))
 (DImpl true "Debug" ((TyCon "ModuleScope")) () ((im "debug" ((PVar "__x")) (EMatch (EVar "__x") (arm (PCon "WholeModule") () (ELit (LString "WholeModule"))) (arm (PCon "ModuleHalf") () (ELit (LString "ModuleHalf")))))))
@@ -419,11 +435,11 @@ registryScope reg = reg.scope
 (DTypeSig false "secondWrite" (TyFun (TyCon "String") (TyFun (TyCon "Prototype") (TyFun (TyCon "SymbolOrigin") (TyFun (TyCon "Prototype") (TyFun (TyCon "SymbolOrigin") (TyCon "SymbolDefect")))))))
 (DFunDef false "secondWrite" ((PVar "name") (PVar "proto") (PVar "origin") (PVar "first") (PVar "at")) (EIf (EBinOp "&&" (EApp (EApp (EVar "sameKind") (EVar "proto")) (EVar "first")) (EApp (EVar "not") (EApp (EApp (EVar "sameSignature") (EVar "proto")) (EVar "first")))) (EApp (EApp (EApp (EApp (EApp (EVar "PrototypeConflict") (EVar "name")) (EVar "proto")) (EVar "first")) (EVar "origin")) (EVar "at")) (EApp (EApp (EApp (EVar "DuplicateDefinition") (EVar "name")) (EVar "origin")) (EVar "at"))))
 (DTypeSig false "sameKind" (TyFun (TyCon "Prototype") (TyFun (TyCon "Prototype") (TyCon "Bool"))))
-(DFunDef false "sameKind" ((PCon "FuncProto" PWild PWild PWild) (PCon "FuncProto" PWild PWild PWild)) (EVar "True"))
+(DFunDef false "sameKind" ((PCon "FuncProto" PWild PWild PWild PWild) (PCon "FuncProto" PWild PWild PWild PWild)) (EVar "True"))
 (DFunDef false "sameKind" ((PCon "DataProto" PWild) (PCon "DataProto" PWild)) (EVar "True"))
 (DFunDef false "sameKind" (PWild PWild) (EVar "False"))
 (DTypeSig false "sameSignature" (TyFun (TyCon "Prototype") (TyFun (TyCon "Prototype") (TyCon "Bool"))))
-(DFunDef false "sameSignature" ((PCon "FuncProto" (PVar "r1") (PVar "ps1") PWild) (PCon "FuncProto" (PVar "r2") (PVar "ps2") PWild)) (EBinOp "&&" (EBinOp "==" (EVar "r1") (EVar "r2")) (EBinOp "==" (EApp (EApp (EVar "map") (EVar "paramType")) (EVar "ps1")) (EApp (EApp (EVar "map") (EVar "paramType")) (EVar "ps2")))))
+(DFunDef false "sameSignature" ((PCon "FuncProto" (PVar "cc1") (PVar "r1") (PVar "ps1") PWild) (PCon "FuncProto" (PVar "cc2") (PVar "r2") (PVar "ps2") PWild)) (EBinOp "&&" (EBinOp "&&" (EBinOp "==" (EVar "cc1") (EVar "cc2")) (EBinOp "==" (EVar "r1") (EVar "r2"))) (EBinOp "==" (EApp (EApp (EVar "map") (EVar "paramType")) (EVar "ps1")) (EApp (EApp (EVar "map") (EVar "paramType")) (EVar "ps2")))))
 (DFunDef false "sameSignature" ((PCon "DataProto" (PVar "t1")) (PCon "DataProto" (PVar "t2"))) (EBinOp "==" (EVar "t1") (EVar "t2")))
 (DFunDef false "sameSignature" (PWild PWild) (EVar "False"))
 (DTypeSig false "paramType" (TyFun (TyCon "LlvmParam") (TyCon "String")))
@@ -433,7 +449,7 @@ registryScope reg = reg.scope
 (DTypeSig false "judgeWaiting" (TyFun (TyCon "String") (TyFun (TyCon "Entry") (TyFun (TyApp (TyCon "List") (TyCon "Waiting")) (TyFun (TyCon "SymbolRegistry") (TyApp (TyApp (TyCon "Result") (TyCon "SymbolDefect")) (TyCon "SymbolRegistry")))))))
 (DFunDef false "judgeWaiting" ((PVar "name") (PVar "entry") (PVar "xs0") (PVar "reg")) (ELetGroup ((lgb "go" (clause ((PList)) (EApp (EVar "Ok") (EVar "reg"))) (clause ((PCons (PCon "Waiting" (PCon "Some" (PVar "shape")) (PVar "at")) (PVar "rest"))) (EMatch (EApp (EApp (EApp (EApp (EVar "callDefect") (EVar "name")) (EVar "shape")) (EVar "at")) (EVar "entry")) (arm (PCon "Some" (PVar "d")) () (EApp (EVar "Err") (EVar "d"))) (arm (PCon "None") () (EApp (EVar "go") (EVar "rest"))))) (clause ((PCons (PCon "Waiting" (PCon "None") PWild) (PVar "rest"))) (EApp (EVar "go") (EVar "rest"))))) (EApp (EVar "go") (EVar "xs0"))))
 (DTypeSig false "callDefect" (TyFun (TyCon "String") (TyFun (TyCon "CallShape") (TyFun (TyCon "SymbolOrigin") (TyFun (TyCon "Entry") (TyApp (TyCon "Option") (TyCon "SymbolDefect")))))))
-(DFunDef false "callDefect" ((PVar "name") (PAs "shape" (PCon "CallShape" (PVar "ret") (PVar "operands"))) (PVar "at") (PCon "Entry" PWild PWild (PVar "proto") (PVar "declared"))) (EMatch (EVar "proto") (arm (PCon "FuncProto" (PVar "r") (PVar "ps") PWild) () (EIf (EBinOp "&&" (EBinOp "==" (EVar "r") (EVar "ret")) (EBinOp "==" (EApp (EApp (EVar "map") (EVar "paramType")) (EVar "ps")) (EVar "operands"))) (EVar "None") (EApp (EVar "Some") (EApp (EApp (EApp (EApp (EApp (EVar "ShapeMismatch") (EVar "name")) (EVar "shape")) (EVar "proto")) (EVar "at")) (EVar "declared"))))) (arm (PCon "DataProto" PWild) () (EApp (EVar "Some") (EApp (EApp (EApp (EApp (EApp (EVar "ShapeMismatch") (EVar "name")) (EVar "shape")) (EVar "proto")) (EVar "at")) (EVar "declared"))))))
+(DFunDef false "callDefect" ((PVar "name") (PAs "shape" (PCon "CallShape" (PVar "convention") (PVar "ret") (PVar "operands"))) (PVar "at") (PCon "Entry" PWild PWild (PVar "proto") (PVar "declared"))) (EMatch (EVar "proto") (arm (PCon "FuncProto" (PVar "declaredConvention") (PVar "r") (PVar "ps") PWild) () (EIf (EBinOp "&&" (EBinOp "&&" (EBinOp "==" (EVar "convention") (EVar "declaredConvention")) (EBinOp "==" (EVar "r") (EVar "ret"))) (EBinOp "==" (EApp (EApp (EVar "map") (EVar "paramType")) (EVar "ps")) (EVar "operands"))) (EVar "None") (EApp (EVar "Some") (EApp (EApp (EApp (EApp (EApp (EVar "ShapeMismatch") (EVar "name")) (EVar "shape")) (EVar "proto")) (EVar "at")) (EVar "declared"))))) (arm (PCon "DataProto" PWild) () (EApp (EVar "Some") (EApp (EApp (EApp (EApp (EApp (EVar "ShapeMismatch") (EVar "name")) (EVar "shape")) (EVar "proto")) (EVar "at")) (EVar "declared"))))))
 (DTypeSig true "checkCall" (TyFun (TyCon "LlvmSymbol") (TyFun (TyCon "CallShape") (TyFun (TyCon "SymbolOrigin") (TyFun (TyCon "SymbolRegistry") (TyApp (TyApp (TyCon "Result") (TyCon "SymbolDefect")) (TyCon "SymbolRegistry")))))))
 (DFunDef false "checkCall" ((PVar "sym") (PVar "shape") (PVar "origin") (PVar "reg")) (EBlock (DoLet false false (PVar "name") (EApp (EVar "symbolName") (EVar "sym"))) (DoExpr (EMatch (EApp (EApp (EVar "omLookup") (EVar "name")) (EFieldAccess (EVar "reg") "entries")) (arm (PCon "Some" (PVar "entry")) () (EMatch (EApp (EApp (EApp (EApp (EVar "callDefect") (EVar "name")) (EVar "shape")) (EVar "origin")) (EVar "entry")) (arm (PCon "Some" (PVar "d")) () (EApp (EVar "Err") (EVar "d"))) (arm (PCon "None") () (EApp (EVar "Ok") (EVar "reg"))))) (arm (PCon "None") () (EApp (EVar "Ok") (EApp (EApp (EApp (EVar "wait") (EVar "name")) (EApp (EApp (EVar "Waiting") (EApp (EVar "Some") (EVar "shape"))) (EVar "origin"))) (EVar "reg"))))))))
 (DTypeSig true "checkRef" (TyFun (TyCon "LlvmSymbol") (TyFun (TyCon "SymbolOrigin") (TyFun (TyCon "SymbolRegistry") (TyApp (TyApp (TyCon "Result") (TyCon "SymbolDefect")) (TyCon "SymbolRegistry"))))))
@@ -449,7 +465,7 @@ registryScope reg = reg.scope
 (DTypeSig false "declaredOnly" (TyFun (TyCon "SymbolRegistry") (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "SymbolDefect")))))
 (DFunDef false "declaredOnly" ((PVar "reg") (PVar "name")) (EMatch (EApp (EApp (EVar "omLookup") (EVar "name")) (EFieldAccess (EVar "reg") "entries")) (arm (PCon "Some" (PCon "Entry" (PCon "Declared") (PCon "Generated" PWild) PWild (PVar "at"))) () (EListLit (EApp (EApp (EVar "UndefinedReference") (EVar "name")) (EVar "at")))) (arm PWild () (EListLit))))
 (DTypeSig true "prototypeText" (TyFun (TyCon "String") (TyFun (TyCon "Prototype") (TyCon "String"))))
-(DFunDef false "prototypeText" ((PVar "name") (PCon "FuncProto" (PVar "ret") (PVar "ps") (PVar "attrs"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "ret"))) (ELit (LString " @"))) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "("))) (EApp (EVar "$core.display") (EApp (EApp (EVar "joinWith") (ELit (LString ", "))) (EApp (EApp (EVar "map") (EVar "paramText")) (EVar "ps"))))) (ELit (LString ")"))) (EApp (EVar "$core.display") (EVar "attrs"))) (ELit (LString ""))))
+(DFunDef false "prototypeText" ((PVar "name") (PCon "FuncProto" (PVar "convention") (PVar "ret") (PVar "ps") (PVar "attrs"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "callConventionText") (EVar "convention")))) (ELit (LString ""))) (EApp (EVar "$core.display") (EVar "ret"))) (ELit (LString " @"))) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "("))) (EApp (EVar "$core.display") (EApp (EApp (EVar "joinWith") (ELit (LString ", "))) (EApp (EApp (EVar "map") (EVar "paramText")) (EVar "ps"))))) (ELit (LString ")"))) (EApp (EVar "$core.display") (EVar "attrs"))) (ELit (LString ""))))
 (DFunDef false "prototypeText" ((PVar "name") (PCon "DataProto" (PVar "t"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "@")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString " : "))) (EApp (EVar "$core.display") (EVar "t"))) (ELit (LString ""))))
 (DTypeSig false "paramText" (TyFun (TyCon "LlvmParam") (TyCon "String")))
 (DFunDef false "paramText" ((PCon "LlvmParam" (PVar "t") (PLit (LString "")))) (EVar "t"))
@@ -473,7 +489,7 @@ registryScope reg = reg.scope
 (DFunDef false "defectMessage" ((PCon "UndefinedReference" (PVar "name") (PVar "at"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "in ")) (EApp (EVar "$core.display") (EApp (EVar "bindingOf") (EVar "at")))) (ELit (LString ": the LLVM module refers to `@"))) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "`, which nothing in it defines"))))
 (DFunDef false "defectMessage" ((PCon "UncheckedText" (PVar "reason") (PVar "at"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "in ")) (EApp (EVar "$core.display") (EApp (EVar "bindingOf") (EVar "at")))) (ELit (LString ": LLVM text has no valid checked-call receipt ("))) (EApp (EVar "$core.display") (EVar "reason"))) (ELit (LString ")"))))
 (DTypeSig false "shapeText" (TyFun (TyCon "CallShape") (TyCon "String")))
-(DFunDef false "shapeText" ((PCon "CallShape" (PVar "ret") (PVar "operands"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "ret"))) (ELit (LString " ("))) (EApp (EVar "$core.display") (EApp (EApp (EVar "joinWith") (ELit (LString ", "))) (EVar "operands")))) (ELit (LString ")"))))
+(DFunDef false "shapeText" ((PCon "CallShape" (PVar "convention") (PVar "ret") (PVar "operands"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "callConventionText") (EVar "convention")))) (ELit (LString ""))) (EApp (EVar "$core.display") (EVar "ret"))) (ELit (LString " ("))) (EApp (EVar "$core.display") (EApp (EApp (EVar "joinWith") (ELit (LString ", "))) (EVar "operands")))) (ELit (LString ")"))))
 (DData Public "SymbolLinkage" () ((variant "SymbolDeclared" (ConPos)) (variant "SymbolDefined" (ConPos))) ())
 (DImpl true "Eq" ((TyCon "SymbolLinkage")) () ((im "eq" ((PVar "__x") (PVar "__y")) (EMatch (ETuple (EVar "__x") (EVar "__y")) (arm (PTuple (PCon "SymbolDeclared") (PCon "SymbolDeclared")) () (EVar "True")) (arm (PTuple (PCon "SymbolDefined") (PCon "SymbolDefined")) () (EVar "True")) (arm (PTuple PWild PWild) () (EVar "False"))))))
 (DImpl true "Debug" ((TyCon "SymbolLinkage")) () ((im "debug" ((PVar "__x")) (EMatch (EVar "__x") (arm (PCon "SymbolDeclared") () (ELit (LString "SymbolDeclared"))) (arm (PCon "SymbolDefined") () (ELit (LString "SymbolDefined")))))))
@@ -500,12 +516,18 @@ registryScope reg = reg.scope
 (DData Public "LlvmParam" () ((variant "LlvmParam" (ConPos (TyCon "String") (TyCon "String")))) ())
 (DImpl true "Eq" ((TyCon "LlvmParam")) () ((im "eq" ((PVar "__x") (PVar "__y")) (EMatch (ETuple (EVar "__x") (EVar "__y")) (arm (PTuple (PCon "LlvmParam" (PVar "__a0") (PVar "__a1")) (PCon "LlvmParam" (PVar "__b0") (PVar "__b1"))) () (EBinOp "&&" (EApp (EApp (EVar "$core.eq") (EVar "__a0")) (EVar "__b0")) (EApp (EApp (EVar "$core.eq") (EVar "__a1")) (EVar "__b1"))))))))
 (DImpl true "Debug" ((TyCon "LlvmParam")) () ((im "debug" ((PVar "__x")) (EMatch (EVar "__x") (arm (PCon "LlvmParam" (PVar "__a0") (PVar "__a1")) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "LlvmParam ")) (EApp (EVar "$core.derivedShowWrap") (EApp (EVar "$core.debug") (EVar "__a0")))) (ELit (LString " "))) (EApp (EVar "$core.derivedShowWrap") (EApp (EVar "$core.debug") (EVar "__a1")))))))))
-(DData Public "Prototype" () ((variant "FuncProto" (ConPos (TyCon "String") (TyApp (TyCon "List") (TyCon "LlvmParam")) (TyCon "String"))) (variant "DataProto" (ConPos (TyCon "String")))) ())
-(DImpl true "Eq" ((TyCon "Prototype")) () ((im "eq" ((PVar "__x") (PVar "__y")) (EMatch (ETuple (EVar "__x") (EVar "__y")) (arm (PTuple (PCon "FuncProto" (PVar "__a0") (PVar "__a1") (PVar "__a2")) (PCon "FuncProto" (PVar "__b0") (PVar "__b1") (PVar "__b2"))) () (EBinOp "&&" (EBinOp "&&" (EApp (EApp (EVar "$core.eq") (EVar "__a0")) (EVar "__b0")) (EApp (EApp (EVar "$core.eq") (EVar "__a1")) (EVar "__b1"))) (EApp (EApp (EVar "$core.eq") (EVar "__a2")) (EVar "__b2")))) (arm (PTuple (PCon "DataProto" (PVar "__a0")) (PCon "DataProto" (PVar "__b0"))) () (EApp (EApp (EVar "$core.eq") (EVar "__a0")) (EVar "__b0"))) (arm (PTuple PWild PWild) () (EVar "False"))))))
-(DImpl true "Debug" ((TyCon "Prototype")) () ((im "debug" ((PVar "__x")) (EMatch (EVar "__x") (arm (PCon "FuncProto" (PVar "__a0") (PVar "__a1") (PVar "__a2")) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "FuncProto ")) (EApp (EVar "$core.derivedShowWrap") (EApp (EVar "$core.debug") (EVar "__a0")))) (ELit (LString " "))) (EApp (EVar "$core.derivedShowWrap") (EApp (EVar "$core.debug") (EVar "__a1")))) (ELit (LString " "))) (EApp (EVar "$core.derivedShowWrap") (EApp (EVar "$core.debug") (EVar "__a2"))))) (arm (PCon "DataProto" (PVar "__a0")) () (EBinOp "++" (ELit (LString "DataProto ")) (EApp (EVar "$core.derivedShowWrap") (EApp (EVar "$core.debug") (EVar "__a0")))))))))
-(DData Public "CallShape" () ((variant "CallShape" (ConPos (TyCon "String") (TyApp (TyCon "List") (TyCon "String"))))) ())
-(DImpl true "Eq" ((TyCon "CallShape")) () ((im "eq" ((PVar "__x") (PVar "__y")) (EMatch (ETuple (EVar "__x") (EVar "__y")) (arm (PTuple (PCon "CallShape" (PVar "__a0") (PVar "__a1")) (PCon "CallShape" (PVar "__b0") (PVar "__b1"))) () (EBinOp "&&" (EApp (EApp (EVar "$core.eq") (EVar "__a0")) (EVar "__b0")) (EApp (EApp (EVar "$core.eq") (EVar "__a1")) (EVar "__b1"))))))))
-(DImpl true "Debug" ((TyCon "CallShape")) () ((im "debug" ((PVar "__x")) (EMatch (EVar "__x") (arm (PCon "CallShape" (PVar "__a0") (PVar "__a1")) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "CallShape ")) (EApp (EVar "$core.derivedShowWrap") (EApp (EVar "$core.debug") (EVar "__a0")))) (ELit (LString " "))) (EApp (EVar "$core.derivedShowWrap") (EApp (EVar "$core.debug") (EVar "__a1")))))))))
+(DData Public "CallConvention" () ((variant "CCall" (ConPos)) (variant "TailCC" (ConPos))) ())
+(DImpl true "Eq" ((TyCon "CallConvention")) () ((im "eq" ((PVar "__x") (PVar "__y")) (EMatch (ETuple (EVar "__x") (EVar "__y")) (arm (PTuple (PCon "CCall") (PCon "CCall")) () (EVar "True")) (arm (PTuple (PCon "TailCC") (PCon "TailCC")) () (EVar "True")) (arm (PTuple PWild PWild) () (EVar "False"))))))
+(DImpl true "Debug" ((TyCon "CallConvention")) () ((im "debug" ((PVar "__x")) (EMatch (EVar "__x") (arm (PCon "CCall") () (ELit (LString "CCall"))) (arm (PCon "TailCC") () (ELit (LString "TailCC")))))))
+(DTypeSig true "callConventionText" (TyFun (TyCon "CallConvention") (TyCon "String")))
+(DFunDef false "callConventionText" ((PCon "CCall")) (ELit (LString "")))
+(DFunDef false "callConventionText" ((PCon "TailCC")) (ELit (LString "tailcc ")))
+(DData Public "Prototype" () ((variant "FuncProto" (ConPos (TyCon "CallConvention") (TyCon "String") (TyApp (TyCon "List") (TyCon "LlvmParam")) (TyCon "String"))) (variant "DataProto" (ConPos (TyCon "String")))) ())
+(DImpl true "Eq" ((TyCon "Prototype")) () ((im "eq" ((PVar "__x") (PVar "__y")) (EMatch (ETuple (EVar "__x") (EVar "__y")) (arm (PTuple (PCon "FuncProto" (PVar "__a0") (PVar "__a1") (PVar "__a2") (PVar "__a3")) (PCon "FuncProto" (PVar "__b0") (PVar "__b1") (PVar "__b2") (PVar "__b3"))) () (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EApp (EApp (EVar "$core.eq") (EVar "__a0")) (EVar "__b0")) (EApp (EApp (EVar "$core.eq") (EVar "__a1")) (EVar "__b1"))) (EApp (EApp (EVar "$core.eq") (EVar "__a2")) (EVar "__b2"))) (EApp (EApp (EVar "$core.eq") (EVar "__a3")) (EVar "__b3")))) (arm (PTuple (PCon "DataProto" (PVar "__a0")) (PCon "DataProto" (PVar "__b0"))) () (EApp (EApp (EVar "$core.eq") (EVar "__a0")) (EVar "__b0"))) (arm (PTuple PWild PWild) () (EVar "False"))))))
+(DImpl true "Debug" ((TyCon "Prototype")) () ((im "debug" ((PVar "__x")) (EMatch (EVar "__x") (arm (PCon "FuncProto" (PVar "__a0") (PVar "__a1") (PVar "__a2") (PVar "__a3")) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "FuncProto ")) (EApp (EVar "$core.derivedShowWrap") (EApp (EVar "$core.debug") (EVar "__a0")))) (ELit (LString " "))) (EApp (EVar "$core.derivedShowWrap") (EApp (EVar "$core.debug") (EVar "__a1")))) (ELit (LString " "))) (EApp (EVar "$core.derivedShowWrap") (EApp (EVar "$core.debug") (EVar "__a2")))) (ELit (LString " "))) (EApp (EVar "$core.derivedShowWrap") (EApp (EVar "$core.debug") (EVar "__a3"))))) (arm (PCon "DataProto" (PVar "__a0")) () (EBinOp "++" (ELit (LString "DataProto ")) (EApp (EVar "$core.derivedShowWrap") (EApp (EVar "$core.debug") (EVar "__a0")))))))))
+(DData Public "CallShape" () ((variant "CallShape" (ConPos (TyCon "CallConvention") (TyCon "String") (TyApp (TyCon "List") (TyCon "String"))))) ())
+(DImpl true "Eq" ((TyCon "CallShape")) () ((im "eq" ((PVar "__x") (PVar "__y")) (EMatch (ETuple (EVar "__x") (EVar "__y")) (arm (PTuple (PCon "CallShape" (PVar "__a0") (PVar "__a1") (PVar "__a2")) (PCon "CallShape" (PVar "__b0") (PVar "__b1") (PVar "__b2"))) () (EBinOp "&&" (EBinOp "&&" (EApp (EApp (EVar "$core.eq") (EVar "__a0")) (EVar "__b0")) (EApp (EApp (EVar "$core.eq") (EVar "__a1")) (EVar "__b1"))) (EApp (EApp (EVar "$core.eq") (EVar "__a2")) (EVar "__b2"))))))))
+(DImpl true "Debug" ((TyCon "CallShape")) () ((im "debug" ((PVar "__x")) (EMatch (EVar "__x") (arm (PCon "CallShape" (PVar "__a0") (PVar "__a1") (PVar "__a2")) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "CallShape ")) (EApp (EVar "$core.derivedShowWrap") (EApp (EVar "$core.debug") (EVar "__a0")))) (ELit (LString " "))) (EApp (EVar "$core.derivedShowWrap") (EApp (EVar "$core.debug") (EVar "__a1")))) (ELit (LString " "))) (EApp (EVar "$core.derivedShowWrap") (EApp (EVar "$core.debug") (EVar "__a2")))))))))
 (DData Public "ModuleScope" () ((variant "WholeModule" (ConPos)) (variant "ModuleHalf" (ConPos))) ())
 (DImpl true "Eq" ((TyCon "ModuleScope")) () ((im "eq" ((PVar "__x") (PVar "__y")) (EMatch (ETuple (EVar "__x") (EVar "__y")) (arm (PTuple (PCon "WholeModule") (PCon "WholeModule")) () (EVar "True")) (arm (PTuple (PCon "ModuleHalf") (PCon "ModuleHalf")) () (EVar "True")) (arm (PTuple PWild PWild) () (EVar "False"))))))
 (DImpl true "Debug" ((TyCon "ModuleScope")) () ((im "debug" ((PVar "__x")) (EMatch (EVar "__x") (arm (PCon "WholeModule") () (ELit (LString "WholeModule"))) (arm (PCon "ModuleHalf") () (ELit (LString "ModuleHalf")))))))
@@ -533,11 +555,11 @@ registryScope reg = reg.scope
 (DTypeSig false "secondWrite" (TyFun (TyCon "String") (TyFun (TyCon "Prototype") (TyFun (TyCon "SymbolOrigin") (TyFun (TyCon "Prototype") (TyFun (TyCon "SymbolOrigin") (TyCon "SymbolDefect")))))))
 (DFunDef false "secondWrite" ((PVar "name") (PVar "proto") (PVar "origin") (PVar "first") (PVar "at")) (EIf (EBinOp "&&" (EApp (EApp (EVar "sameKind") (EVar "proto")) (EVar "first")) (EApp (EVar "not") (EApp (EApp (EVar "sameSignature") (EVar "proto")) (EVar "first")))) (EApp (EApp (EApp (EApp (EApp (EVar "PrototypeConflict") (EVar "name")) (EVar "proto")) (EVar "first")) (EVar "origin")) (EVar "at")) (EApp (EApp (EApp (EVar "DuplicateDefinition") (EVar "name")) (EVar "origin")) (EVar "at"))))
 (DTypeSig false "sameKind" (TyFun (TyCon "Prototype") (TyFun (TyCon "Prototype") (TyCon "Bool"))))
-(DFunDef false "sameKind" ((PCon "FuncProto" PWild PWild PWild) (PCon "FuncProto" PWild PWild PWild)) (EVar "True"))
+(DFunDef false "sameKind" ((PCon "FuncProto" PWild PWild PWild PWild) (PCon "FuncProto" PWild PWild PWild PWild)) (EVar "True"))
 (DFunDef false "sameKind" ((PCon "DataProto" PWild) (PCon "DataProto" PWild)) (EVar "True"))
 (DFunDef false "sameKind" (PWild PWild) (EVar "False"))
 (DTypeSig false "sameSignature" (TyFun (TyCon "Prototype") (TyFun (TyCon "Prototype") (TyCon "Bool"))))
-(DFunDef false "sameSignature" ((PCon "FuncProto" (PVar "r1") (PVar "ps1") PWild) (PCon "FuncProto" (PVar "r2") (PVar "ps2") PWild)) (EBinOp "&&" (EBinOp "==" (EVar "r1") (EVar "r2")) (EBinOp "==" (EApp (EApp (EMethodRef "map") (EVar "paramType")) (EVar "ps1")) (EApp (EApp (EMethodRef "map") (EVar "paramType")) (EVar "ps2")))))
+(DFunDef false "sameSignature" ((PCon "FuncProto" (PVar "cc1") (PVar "r1") (PVar "ps1") PWild) (PCon "FuncProto" (PVar "cc2") (PVar "r2") (PVar "ps2") PWild)) (EBinOp "&&" (EBinOp "&&" (EBinOp "==" (EVar "cc1") (EVar "cc2")) (EBinOp "==" (EVar "r1") (EVar "r2"))) (EBinOp "==" (EApp (EApp (EMethodRef "map") (EVar "paramType")) (EVar "ps1")) (EApp (EApp (EMethodRef "map") (EVar "paramType")) (EVar "ps2")))))
 (DFunDef false "sameSignature" ((PCon "DataProto" (PVar "t1")) (PCon "DataProto" (PVar "t2"))) (EBinOp "==" (EVar "t1") (EVar "t2")))
 (DFunDef false "sameSignature" (PWild PWild) (EVar "False"))
 (DTypeSig false "paramType" (TyFun (TyCon "LlvmParam") (TyCon "String")))
@@ -547,7 +569,7 @@ registryScope reg = reg.scope
 (DTypeSig false "judgeWaiting" (TyFun (TyCon "String") (TyFun (TyCon "Entry") (TyFun (TyApp (TyCon "List") (TyCon "Waiting")) (TyFun (TyCon "SymbolRegistry") (TyApp (TyApp (TyCon "Result") (TyCon "SymbolDefect")) (TyCon "SymbolRegistry")))))))
 (DFunDef false "judgeWaiting" ((PVar "name") (PVar "entry") (PVar "xs0") (PVar "reg")) (ELetGroup ((lgb "go" (clause ((PList)) (EApp (EVar "Ok") (EVar "reg"))) (clause ((PCons (PCon "Waiting" (PCon "Some" (PVar "shape")) (PVar "at")) (PVar "rest"))) (EMatch (EApp (EApp (EApp (EApp (EVar "callDefect") (EVar "name")) (EVar "shape")) (EVar "at")) (EVar "entry")) (arm (PCon "Some" (PVar "d")) () (EApp (EVar "Err") (EVar "d"))) (arm (PCon "None") () (EApp (EVar "go") (EVar "rest"))))) (clause ((PCons (PCon "Waiting" (PCon "None") PWild) (PVar "rest"))) (EApp (EVar "go") (EVar "rest"))))) (EApp (EVar "go") (EVar "xs0"))))
 (DTypeSig false "callDefect" (TyFun (TyCon "String") (TyFun (TyCon "CallShape") (TyFun (TyCon "SymbolOrigin") (TyFun (TyCon "Entry") (TyApp (TyCon "Option") (TyCon "SymbolDefect")))))))
-(DFunDef false "callDefect" ((PVar "name") (PAs "shape" (PCon "CallShape" (PVar "ret") (PVar "operands"))) (PVar "at") (PCon "Entry" PWild PWild (PVar "proto") (PVar "declared"))) (EMatch (EVar "proto") (arm (PCon "FuncProto" (PVar "r") (PVar "ps") PWild) () (EIf (EBinOp "&&" (EBinOp "==" (EVar "r") (EVar "ret")) (EBinOp "==" (EApp (EApp (EMethodRef "map") (EVar "paramType")) (EVar "ps")) (EVar "operands"))) (EVar "None") (EApp (EVar "Some") (EApp (EApp (EApp (EApp (EApp (EVar "ShapeMismatch") (EVar "name")) (EVar "shape")) (EVar "proto")) (EVar "at")) (EVar "declared"))))) (arm (PCon "DataProto" PWild) () (EApp (EVar "Some") (EApp (EApp (EApp (EApp (EApp (EVar "ShapeMismatch") (EVar "name")) (EVar "shape")) (EVar "proto")) (EVar "at")) (EVar "declared"))))))
+(DFunDef false "callDefect" ((PVar "name") (PAs "shape" (PCon "CallShape" (PVar "convention") (PVar "ret") (PVar "operands"))) (PVar "at") (PCon "Entry" PWild PWild (PVar "proto") (PVar "declared"))) (EMatch (EVar "proto") (arm (PCon "FuncProto" (PVar "declaredConvention") (PVar "r") (PVar "ps") PWild) () (EIf (EBinOp "&&" (EBinOp "&&" (EBinOp "==" (EVar "convention") (EVar "declaredConvention")) (EBinOp "==" (EVar "r") (EVar "ret"))) (EBinOp "==" (EApp (EApp (EMethodRef "map") (EVar "paramType")) (EVar "ps")) (EVar "operands"))) (EVar "None") (EApp (EVar "Some") (EApp (EApp (EApp (EApp (EApp (EVar "ShapeMismatch") (EVar "name")) (EVar "shape")) (EVar "proto")) (EVar "at")) (EVar "declared"))))) (arm (PCon "DataProto" PWild) () (EApp (EVar "Some") (EApp (EApp (EApp (EApp (EApp (EVar "ShapeMismatch") (EVar "name")) (EVar "shape")) (EVar "proto")) (EVar "at")) (EVar "declared"))))))
 (DTypeSig true "checkCall" (TyFun (TyCon "LlvmSymbol") (TyFun (TyCon "CallShape") (TyFun (TyCon "SymbolOrigin") (TyFun (TyCon "SymbolRegistry") (TyApp (TyApp (TyCon "Result") (TyCon "SymbolDefect")) (TyCon "SymbolRegistry")))))))
 (DFunDef false "checkCall" ((PVar "sym") (PVar "shape") (PVar "origin") (PVar "reg")) (EBlock (DoLet false false (PVar "name") (EApp (EVar "symbolName") (EVar "sym"))) (DoExpr (EMatch (EApp (EApp (EVar "omLookup") (EVar "name")) (EFieldAccess (EVar "reg") "entries")) (arm (PCon "Some" (PVar "entry")) () (EMatch (EApp (EApp (EApp (EApp (EVar "callDefect") (EVar "name")) (EVar "shape")) (EVar "origin")) (EVar "entry")) (arm (PCon "Some" (PVar "d")) () (EApp (EVar "Err") (EVar "d"))) (arm (PCon "None") () (EApp (EVar "Ok") (EVar "reg"))))) (arm (PCon "None") () (EApp (EVar "Ok") (EApp (EApp (EApp (EVar "wait") (EVar "name")) (EApp (EApp (EVar "Waiting") (EApp (EVar "Some") (EVar "shape"))) (EVar "origin"))) (EVar "reg"))))))))
 (DTypeSig true "checkRef" (TyFun (TyCon "LlvmSymbol") (TyFun (TyCon "SymbolOrigin") (TyFun (TyCon "SymbolRegistry") (TyApp (TyApp (TyCon "Result") (TyCon "SymbolDefect")) (TyCon "SymbolRegistry"))))))
@@ -563,7 +585,7 @@ registryScope reg = reg.scope
 (DTypeSig false "declaredOnly" (TyFun (TyCon "SymbolRegistry") (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "SymbolDefect")))))
 (DFunDef false "declaredOnly" ((PVar "reg") (PVar "name")) (EMatch (EApp (EApp (EVar "omLookup") (EVar "name")) (EFieldAccess (EVar "reg") "entries")) (arm (PCon "Some" (PCon "Entry" (PCon "Declared") (PCon "Generated" PWild) PWild (PVar "at"))) () (EListLit (EApp (EApp (EVar "UndefinedReference") (EVar "name")) (EVar "at")))) (arm PWild () (EListLit))))
 (DTypeSig true "prototypeText" (TyFun (TyCon "String") (TyFun (TyCon "Prototype") (TyCon "String"))))
-(DFunDef false "prototypeText" ((PVar "name") (PCon "FuncProto" (PVar "ret") (PVar "ps") (PVar "attrs"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "ret"))) (ELit (LString " @"))) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "("))) (EApp (EVar "$core.display") (EApp (EApp (EVar "joinWith") (ELit (LString ", "))) (EApp (EApp (EMethodRef "map") (EVar "paramText")) (EVar "ps"))))) (ELit (LString ")"))) (EApp (EVar "$core.display") (EVar "attrs"))) (ELit (LString ""))))
+(DFunDef false "prototypeText" ((PVar "name") (PCon "FuncProto" (PVar "convention") (PVar "ret") (PVar "ps") (PVar "attrs"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "callConventionText") (EVar "convention")))) (ELit (LString ""))) (EApp (EVar "$core.display") (EVar "ret"))) (ELit (LString " @"))) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "("))) (EApp (EVar "$core.display") (EApp (EApp (EVar "joinWith") (ELit (LString ", "))) (EApp (EApp (EMethodRef "map") (EVar "paramText")) (EVar "ps"))))) (ELit (LString ")"))) (EApp (EVar "$core.display") (EVar "attrs"))) (ELit (LString ""))))
 (DFunDef false "prototypeText" ((PVar "name") (PCon "DataProto" (PVar "t"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "@")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString " : "))) (EApp (EVar "$core.display") (EVar "t"))) (ELit (LString ""))))
 (DTypeSig false "paramText" (TyFun (TyCon "LlvmParam") (TyCon "String")))
 (DFunDef false "paramText" ((PCon "LlvmParam" (PVar "t") (PLit (LString "")))) (EVar "t"))
@@ -587,7 +609,7 @@ registryScope reg = reg.scope
 (DFunDef false "defectMessage" ((PCon "UndefinedReference" (PVar "name") (PVar "at"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "in ")) (EApp (EVar "$core.display") (EApp (EVar "bindingOf") (EVar "at")))) (ELit (LString ": the LLVM module refers to `@"))) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "`, which nothing in it defines"))))
 (DFunDef false "defectMessage" ((PCon "UncheckedText" (PVar "reason") (PVar "at"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "in ")) (EApp (EVar "$core.display") (EApp (EVar "bindingOf") (EVar "at")))) (ELit (LString ": LLVM text has no valid checked-call receipt ("))) (EApp (EVar "$core.display") (EVar "reason"))) (ELit (LString ")"))))
 (DTypeSig false "shapeText" (TyFun (TyCon "CallShape") (TyCon "String")))
-(DFunDef false "shapeText" ((PCon "CallShape" (PVar "ret") (PVar "operands"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "ret"))) (ELit (LString " ("))) (EApp (EVar "$core.display") (EApp (EApp (EVar "joinWith") (ELit (LString ", "))) (EVar "operands")))) (ELit (LString ")"))))
+(DFunDef false "shapeText" ((PCon "CallShape" (PVar "convention") (PVar "ret") (PVar "operands"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "callConventionText") (EVar "convention")))) (ELit (LString ""))) (EApp (EVar "$core.display") (EVar "ret"))) (ELit (LString " ("))) (EApp (EVar "$core.display") (EApp (EApp (EVar "joinWith") (ELit (LString ", "))) (EVar "operands")))) (ELit (LString ")"))))
 (DData Public "SymbolLinkage" () ((variant "SymbolDeclared" (ConPos)) (variant "SymbolDefined" (ConPos))) ())
 (DImpl true "Eq" ((TyCon "SymbolLinkage")) () ((im "eq" ((PVar "__x") (PVar "__y")) (EMatch (ETuple (EVar "__x") (EVar "__y")) (arm (PTuple (PCon "SymbolDeclared") (PCon "SymbolDeclared")) () (EVar "True")) (arm (PTuple (PCon "SymbolDefined") (PCon "SymbolDefined")) () (EVar "True")) (arm (PTuple PWild PWild) () (EVar "False"))))))
 (DImpl true "Debug" ((TyCon "SymbolLinkage")) () ((im "debug" ((PVar "__x")) (EMatch (EVar "__x") (arm (PCon "SymbolDeclared") () (ELit (LString "SymbolDeclared"))) (arm (PCon "SymbolDefined") () (ELit (LString "SymbolDefined")))))))

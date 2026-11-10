@@ -86,7 +86,7 @@ isDispSymbol : String -> Bool
 isDispSymbol l = contains "@mdk.dispatch." l
 
 isSlotDefine : String -> Bool
-isSlotDefine l = startsWith "define internal i64 @mdk.slot." l
+isSlotDefine l = startsWith "define internal tailcc i64 @mdk.slot." l
 
 isSlotLoad : String -> Bool
 isSlotLoad l = contains " ; slot " l

@@ -194,6 +194,7 @@ import backend.llvm_preamble.{
   runtimePrototype, siteTrapDecl
 }
 import backend.llvm_symbols.{
+  CallConvention(..),
   LlvmParam(..),
   LlvmSymbol(..),
   ModuleScope(..),
@@ -201,6 +202,8 @@ import backend.llvm_symbols.{
   SymbolDefect,
   SymbolRegistry,
   checkRef,
+  checkCall,
+  CallShape(..),
   declareSymbol,
   defineSymbol,
   emptyRegistry,
@@ -209,8 +212,8 @@ import backend.llvm_symbols.{
   unresolved,
 }
 import backend.llvm_text_coverage.{
-  CallCoverage, CallModifier(..), CoveragePolicy(..), checkedCall,
-  emptyCoverage, finishCheckedText
+  CallCoverage, CallModifier(..), CoveragePolicy(..), checkedCallWithConvention,
+  checkedNativeIndirectCall, emptyCoverage, finishCheckedText
 }
 import support.symbol_origin.{SymbolOrigin(..)}
 import backend.extern_catalog.{
@@ -801,6 +804,7 @@ data Emit = Emit {
   -- returns its result straight from the leaf (`emitArmBody`).  Saved and cleared
   -- at the same places as `trmcCtx`, and read after it and `gDispCtx`.
   selfTailCtx : Ref (Option TailDefine),
+  nativeCallModifier : Ref CallModifier,
   gDispGroups : Ref (List DispGroup),
   gDispBinds : Ref (List CBind),
   gDispBindMap : Ref (OrdMap CBind),
@@ -991,7 +995,7 @@ freshReg e = "%t" ++ intToString (freshLocal e)
 --
 -- Tail contexts contain labels and slots belonging to their own define.
 data DefScope =
-  DefScope Int (List String) (List (String, LTy)) (List (String, (String, Int))) TrmcCtx GDispCtx (Option TailDefine)
+  DefScope Int (List String) (List (String, LTy)) (List (String, (String, Int))) TrmcCtx GDispCtx (Option TailDefine) CallModifier
 
 -- Start a fresh `define` scope, returning the enclosing one (for `endDefine`).
 --
@@ -1012,6 +1016,7 @@ beginDefine e =
       !e.trmcCtx
       !e.gDispCtx
       !e.selfTailCtx
+      !e.nativeCallModifier
   markScope e
   e.defineCounter := 0
   e.entryAllocas := []
@@ -1020,12 +1025,13 @@ beginDefine e =
   e.trmcCtx := TrmcOff
   e.gDispCtx := GDispOff
   e.selfTailCtx := None
+  e.nativeCallModifier := OrdinaryCall
   saved
 
 -- restore the enclosing `define` scope (only needed where a define NESTS inside
 -- another's emission, i.e. at each bufRef save/restore swap).
 endDefine : Emit -> DefScope -> Unit
-endDefine e (DefScope n al rt df trmc gd st) =
+endDefine e (DefScope n al rt df trmc gd st modifier) =
   e.defineCounter := n
   e.entryAllocas := al
   e.closureRetTy := rt
@@ -1033,6 +1039,7 @@ endDefine e (DefScope n al rt df trmc gd st) =
   e.trmcCtx := trmc
   e.gDispCtx := gd
   e.selfTailCtx := st
+  e.nativeCallModifier := modifier
 
 emit : Emit -> String -> Unit
 emit e line = let buf = e.buf in buf := line :: !buf
@@ -1070,17 +1077,52 @@ defineHeaderAs e head site sym proto =
 
 -- A function returning an i64 word, with no attributes.
 wordProto : List LlvmParam -> Prototype
-wordProto ps = FuncProto "i64" ps ""
+wordProto ps = FuncProto TailCC "i64" ps ""
 
--- Render the checked instruction and retain its emission-local receipt.
+-- C calls cannot inherit tail position: AArch64 sibling-call lowering can
+-- omit the incoming tailcc stack-argument cleanup. Explicit native musttail
+-- transfers retain their convention and cleanup contract.
 directCallWith : Emit ->
   CallModifier ->
   LlvmSymbol ->
   String ->
   List (String, String) ->
   String
-directCallWith e modifier sym ret ops =
-  match checkedCall !e.symbols modifier sym ret ops !e.symOrigin !e.coverage
+directCallWith e requested sym ret ops =
+  let modifier = match sym
+    Generated _ => effectiveNativeModifier e requested
+    Foreign _ => NoTailCall
+  let convention = match sym
+    Generated _ => TailCC
+    Foreign _ => CCall
+  if convention == TailCC && bridgeRequired modifier ops then
+    registerL
+      e
+      (checkCall sym (CallShape TailCC ret (map fst ops)) !e.symOrigin)
+    let pointer = match sym
+      Generated name => "@" ++ symRef e name
+      Foreign name => "@" ++ name
+    nativeBridgeCall e pointer ret ops
+  else
+    checkedDirectCall e modifier convention sym ret ops
+
+checkedDirectCall : Emit ->
+  CallModifier ->
+  CallConvention ->
+  LlvmSymbol ->
+  String ->
+  List (String, String) ->
+  String
+checkedDirectCall e modifier convention sym ret ops =
+  match (checkedCallWithConvention
+    !e.symbols
+    modifier
+    convention
+    sym
+    ret
+    ops
+    !e.symOrigin
+    !e.coverage)
     Ok (reg, coverage, text) =>
       e.symbols := reg
       e.coverage := coverage
@@ -1088,6 +1130,13 @@ directCallWith e modifier sym ret ops =
     Err defect =>
       e.symbolDefects := defect :: !e.symbolDefects
       ""
+
+-- Preserve explicit musttail transfers. Non-tail source applications use
+-- notail so LLVM's accumulator-recursion pass cannot move work after another
+-- musttail exit, including when inlining first exposes the recursive edge.
+effectiveNativeModifier : Emit -> CallModifier -> CallModifier
+effectiveNativeModifier e OrdinaryCall = !e.nativeCallModifier
+effectiveNativeModifier _ modifier = modifier
 
 directCall : Emit -> LlvmSymbol -> String -> List (String, String) -> String
 directCall e sym ret ops = directCallWith e OrdinaryCall sym ret ops
@@ -3310,7 +3359,7 @@ emitU64RawApp e env ex (CVar f _, args)
     emitU64Kernel e env (runtimeName e f) args
   | isLocal env f = unboxU64 e (fst (emitExpr e env ex))
   | otherwise = match rawWorkerReturning e f (lengthS args) RawU64
-    Some (sym, w) => emitRawWorkerCall e env sym w args
+    Some (sym, w) => emitRawWorkerCall e (sourceCallModifier ex) env sym w args
     None => unboxU64 e (fst (emitExpr e env ex))
 emitU64RawApp e env ex _ = unboxU64 e (fst (emitExpr e env ex))
 
@@ -3405,15 +3454,16 @@ rawWorkerReturning e f n k = do
 -- `i32` or a word), evaluated left to right.  Returns the result register, of
 -- the worker's result kind.
 emitRawWorkerCall : Emit ->
+  CallModifier ->
   OrdMap (String, LTy) ->
   String ->
   RawWorker ->
   List CExpr ->
   String
-emitRawWorkerCall e env sym (RawWorker _ ks r) args =
+emitRawWorkerCall e modifier env sym (RawWorker _ ks r) args =
   let ops = emitRawArgs e env ks args
   let res = freshReg e
-  let call = directCall e (Generated sym) (rawKindTy r) ops
+  let call = directCallWith e modifier (Generated sym) (rawKindTy r) ops
   emit e "  \{res} = \{call}"
   res
 
@@ -3503,7 +3553,12 @@ emitRawWorkerCallW : Emit ->
   LTy ->
   (String, LTy)
 emitRawWorkerCallW e env sym w args resTy =
-  let r = emitRawWorkerCall e env sym w args
+  let modifier =
+    if sameRawKind (rawWorkerRet w) RawWord then
+      !e.nativeCallModifier
+    else
+      NoTailCall
+  let r = emitRawWorkerCall e modifier env sym w args
   match rawWorkerRet w
     RawU64 => (boxU64 e r, LTU64)
     RawU32 => (tagU32 e r, LTInt)
@@ -3606,7 +3661,8 @@ emitU32Raw e env ex = match flattenApp ex []
     if isLocal env f then
       untagU32 e (fst (emitExpr e env ex))
     else match rawWorkerReturning32 e f (lengthS args)
-      Some (sym, w) => emitRawWorkerCall e env sym w args
+      Some (sym, w) =>
+        emitRawWorkerCall e (sourceCallModifier ex) env sym w args
       None => untagU32 e (fst (emitExpr e env ex))
   _ => untagU32 e (fst (emitExpr e env ex))
 
@@ -4296,6 +4352,7 @@ emitFfiDeclareSeen e seen (fact :: rest) =
       Some shape =>
         let proto =
           FuncProto
+            CCall
             (ffiCRetTy shape.resultHead)
             (map
               (t => LlvmParam (ffiCParamTy t) "")
@@ -4974,7 +5031,12 @@ emitFloatLeafN e env ex = match flattenApp ex []
       let ops = emitWorkerArgs e env (floatFwFp e f) 0 args
       let r = freshReg e
       let call =
-        directCall e (Generated (LN.llvmName (LN.LFloatWorker f))) "double" ops
+        directCallWith
+          e
+          (sourceCallModifier ex)
+          (Generated (LN.llvmName (LN.LFloatWorker f)))
+          "double"
+          ops
       emit e "  \{r} = \{call}"
       r
     False => emitFloatLeafVar e env ex
@@ -6449,6 +6511,17 @@ emitRefutableCsLet e env pat sv = match letElseHead pat
 -- `CallMode`; no arm here measures it again.
 emitApp : Emit -> OrdMap (String, LTy) -> CExpr -> (String, LTy)
 emitApp e env app =
+  let saved = !e.nativeCallModifier
+  e.nativeCallModifier := sourceCallModifier app
+  let result = emitAppBody e env app
+  e.nativeCallModifier := saved
+  result
+
+sourceCallModifier : CExpr -> CallModifier
+sourceCallModifier ex = if isTailCall ex then TailCall else NoTailCall
+
+emitAppBody : Emit -> OrdMap (String, LTy) -> CExpr -> (String, LTy)
+emitAppBody e env app =
   let (hd, args, mode) = appParts app
   match hd
     CVar fname _ =>
@@ -6619,7 +6692,11 @@ emitIndirectMode e cw argOps _ (CallPartial missing) =
   emitPapClosureIndirect e cw argOps (lengthS argOps + missing)
 emitIndirectMode e cw argOps _ (CallOver surplus) =
   let k = lengthS argOps - surplus
-  let r0 = if k == 0 then cw else emitIndirectCallWords e cw (takeS k argOps)
+  let r0 =
+    if k == 0 then
+      cw
+    else
+      emitIndirectCallWordsWith e NoTailCall cw (takeS k argOps)
   (emitApplyAny e r0 (dropS k argOps), LTInt)
 emitIndirectMode e cw argOps hd CallDynamic =
   (emitApplyAny e cw argOps, indirectRetTy e cw hd)
@@ -6628,12 +6705,104 @@ emitIndirectMode e cw argOps hd CallDynamic =
 -- with the closure word as the leading argument followed by `argOps`.
 emitIndirectCallWords : Emit -> String -> List String -> String
 emitIndirectCallWords e cw argOps =
+  emitIndirectCallWordsWith e OrdinaryCall cw argOps
+
+emitIndirectCallWordsWith : Emit ->
+  CallModifier ->
+  String ->
+  List String ->
+  String
+emitIndirectCallWordsWith e modifier cw argOps =
   let cp = loadField e cw (closureCodeSlot - 1)
   let fp = freshReg e
   emit e "  \{fp} = inttoptr i64 \{cp} to ptr"
   let r = freshReg e
-  emit e "  \{r} = call i64 \{fp}(\{argDecls (cw :: argOps)})"
+  let call = closureCall e modifier fp (cw :: argOps)
+  emit e "  \{r} = \{call}"
   r
+
+closureCall : Emit -> CallModifier -> String -> List String -> String
+closureCall e requested pointer words =
+  let modifier = effectiveNativeModifier e requested
+  let ops = i64Ops words
+  if bridgeRequired modifier ops then
+    nativeBridgeCall e pointer "i64" ops
+  else
+    nativeIndirectCall e modifier pointer "i64" ops
+
+nativeIndirectCall : Emit ->
+  CallModifier ->
+  String ->
+  String ->
+  List (String, String) ->
+  String
+nativeIndirectCall e modifier pointer ret ops =
+  match (checkedNativeIndirectCall
+    modifier
+    pointer
+    ret
+    ops
+    !e.symOrigin
+    !e.coverage)
+    Ok (coverage, text) =>
+      e.coverage := coverage
+      text
+    Err defect =>
+      e.symbolDefects := defect :: !e.symbolDefects
+      ""
+
+-- AArch64 reloads caller spills before correcting tailcc's callee-pop stack
+-- adjustment. A non-inlined C bridge has no work after that call except return.
+bridgeRequired : CallModifier -> List (String, String) -> Bool
+bridgeRequired MustTailCall _ = False
+bridgeRequired _ ops = lengthS ops > 8
+
+nativeBridgeCall : Emit -> String -> String -> List (String, String) -> String
+nativeBridgeCall e pointer ret ops =
+  let types = map fst ops
+  let sym = LN.llvmName (LN.LNativeCallBridge (joinWith "," (ret :: types)))
+  if omHasKey sym !e.sharedCallHelpers then
+    ()
+  else
+    e.sharedCallHelpers := omInsert sym () !e.sharedCallHelpers
+    withProgramScope e (_ => emitNativeCallBridge e sym ret types)
+  checkedDirectCall
+    e
+    NoTailCall
+    CCall
+    (Generated sym)
+    ret
+    (("ptr", pointer) :: ops)
+
+emitNativeCallBridge : Emit -> String -> String -> List String -> Unit
+emitNativeCallBridge e sym ret types =
+  let saved = (bufRef e).value
+  bufRef e := []
+  let scope = beginDefine e
+  let ops =
+    map
+      ((ty, i) => (ty, "%arg" ++ intToString i))
+      (zip types [0..lengthS types])
+  let params = map ((ty, name) => LlvmParam ty name) ops
+  defineHeaderAs
+    e
+    "define internal"
+    LiftedDefine
+    sym
+    (FuncProto CCall ret (LlvmParam "ptr" "%callee" :: params) " noinline")
+  emit e "entry:"
+  let call = nativeIndirectCall e NoTailCall "%callee" ret ops
+  if ret == "void" then
+    emit e ("  " ++ call)
+    emit e "  ret void"
+  else
+    emit e ("  %result = " ++ call)
+    emit e "  ret \{ret} %result"
+  closeDefine e
+  emit e ""
+  lamsRef e := (bufRef e).value ++ (lamsRef e).value
+  endDefine e scope
+  bufRef e := saved
 
 -- the static result type of an indirect call: container when the head is a
 -- self-returning function param of the current impl, else LTInt (unchanged).
@@ -6662,12 +6831,6 @@ emitArgs _ _ [] = []
 emitArgs e env (a :: rest) =
   let (v, _) = emitExpr e env a
   v :: emitArgs e env rest
-
--- render an operand list as a comma-separated i64 argument list.
-argDecls : List String -> String
-argDecls [] = ""
-argDecls [x] = "i64 " ++ x
-argDecls (x :: rest) = "i64 \{x}, \{argDecls rest}"
 
 -- ── typeclass dispatch ────────────────────────────────────────────
 -- Core IR carries the typechecker's resolved dispatch in two structural nodes
@@ -6980,8 +7143,9 @@ emitDictValDefine e lamName name nDicts valArity =
   let synArgs = dictOps ++ etaArgOps valArity 0
   let r = freshReg e
   let call =
-    directCall
+    directCallWith
       e
+      MustTailCall
       (Generated (LN.llvmName (LN.LUserFunction name)))
       "i64"
       (i64Ops synArgs)
@@ -7022,7 +7186,16 @@ isInheritedEntry _ = False
 -- a downstream `++`/`::` types its operand correctly (native backend).
 emitImplCall : Emit -> String -> List String -> LTy -> (String, LTy)
 emitImplCall e fname argOps resTy =
-  let call = wordCall e fname argOps
+  emitImplCallWith e OrdinaryCall fname argOps resTy
+
+emitImplCallWith : Emit ->
+  CallModifier ->
+  String ->
+  List String ->
+  LTy ->
+  (String, LTy)
+emitImplCallWith e modifier fname argOps resTy =
+  let call = directCallWith e modifier (Generated fname) "i64" (i64Ops argOps)
   let r = freshReg e
   emit e "  \{r} = \{call}"
   (r, resTy)
@@ -7055,7 +7228,7 @@ emitOverApp : Emit -> String -> List String -> Int -> LTy -> (String, LTy)
 emitOverApp e sym argOps arity resTy =
   let satArgs = takeS arity argOps
   let extra = dropS arity argOps
-  let (r0, _) = emitImplCall e sym satArgs resTy
+  let (r0, _) = emitImplCallWith e NoTailCall sym satArgs resTy
   (emitApplyAny e r0 extra, LTInt)
 
 -- ARITY-AWARE application of an OPAQUE closure word `cw` to `argOps` (count N): the
@@ -7102,7 +7275,7 @@ emitApplyAnyRet e cw argOps =
   let slowL = "apslow" ++ m
   emit e "  br i1 \{cmp}, label %\{fastL}, label %\{slowL}"
   emit e (fastL ++ ":")
-  let rf = emitIndirectCallWords e cw argOps
+  let rf = emitIndirectCallWordsWith e MustTailCall cw argOps
   emit e ("  ret i64 " ++ rf)
   emit e (slowL ++ ":")
   let rs = emitApplyRuntime e cw argOps
@@ -7211,7 +7384,8 @@ emitPapDefine e papName fname supplied remaining =
   let capOps = loadPapCaptures e supplied 0
   let allArgs = capOps ++ argNames remaining 0
   let r = freshReg e
-  let call = wordCall e fname allArgs
+  let call =
+    directCallWith e MustTailCall (Generated fname) "i64" (i64Ops allArgs)
   emit e "  \{r} = \{call}"
   emit e ("  ret i64 " ++ r)
   closeDefine e
@@ -7264,7 +7438,8 @@ emitPapDefineIndirect e papName supplied remaining =
   let fp = freshReg e
   emit e "  \{fp} = inttoptr i64 \{cp} to ptr"
   let r = freshReg e
-  emit e "  \{r} = call i64 \{fp}(\{argDecls (innerCw :: allArgs)})"
+  let call = closureCall e MustTailCall fp (innerCw :: allArgs)
+  emit e "  \{r} = \{call}"
   emit e ("  ret i64 " ++ r)
   closeDefine e
   emit e ""
@@ -7578,6 +7753,7 @@ emitSlotCallHelper e sym arity =
     LiftedDefine
     sym
     (FuncProto
+      TailCC
       "i64"
       (map (r => LlvmParam "i64" r) ("%dict" :: "%field" :: args))
       " alwaysinline")
@@ -7620,11 +7796,15 @@ emitVectorCallHelper e sym arity =
     "define internal"
     LiftedDefine
     sym
-    (wordProto [closParam, LlvmParam "ptr" "%argv"])
+    (FuncProto CCall "i64" [closParam, LlvmParam "ptr" "%argv"] " noinline")
   emit e "entry:"
   let args = vectorCallArgs e arity 0
-  let r = emitIndirectCallWords e "%clos" args
-  emit e "  ret i64 \{r}"
+  let code = loadField e "%clos" (closureCodeSlot - 1)
+  emit e "  %callee = inttoptr i64 \{code} to ptr"
+  let call =
+    nativeIndirectCall e NoTailCall "%callee" "i64" (i64Ops ("%clos" :: args))
+  emit e ("  %result = " ++ call)
+  emit e "  ret i64 %result"
   closeDefine e
   emit e ""
   lamsRef e := (bufRef e).value ++ (lamsRef e).value
@@ -7837,14 +8017,23 @@ emitSlotBody e iface slot callee g values =
       ["%dict"]
     else
       loadReqDicts e "%dict" (base + slotReqCount slot g) base
-  emitArityCall
-    e
-    (groupFnName g)
-    (wordNames "%mw" slot.contextDicts 0
+  let args =
+    wordNames "%mw" slot.contextDicts 0
       ++ cellDicts
-      ++ wordNames "%arg" values 0)
-    (groupArity g)
-    LTInt
+      ++ wordNames "%arg" values 0
+  if lengthS args == groupArity g then
+    let r = freshReg e
+    let call =
+      directCallWith
+        e
+        MustTailCall
+        (Generated (groupFnName g))
+        "i64"
+        (i64Ops args)
+    emit e "  \{r} = \{call}"
+    (r, LTInt)
+  else
+    emitArityCall e (groupFnName g) args (groupArity g) LTInt
 
 -- the count of leading element-dict params a matched impl's lifted fn expects:
 -- `leadingDictParams` applied to THIS entry's own clause — a DIRECT count of the
@@ -9292,8 +9481,9 @@ emitEtaDefine e lamName fname arity =
   emit e "entry:"
   let r = freshReg e
   let call =
-    directCall
+    directCallWith
       e
+      MustTailCall
       (Generated (LN.llvmName (LN.LUserFunction fname)))
       "i64"
       (i64Ops (argNames arity 0))
@@ -11181,7 +11371,7 @@ emitMultiClauseFn e name clauses site =
     e
     TopLevelDefine
     (LN.llvmName (LN.LUserFunction name))
-    (FuncProto "i64" (implParamDecls arity 0) (fnAttrs e name))
+    (FuncProto TailCC "i64" (implParamDecls arity 0) (fnAttrs e name))
   emit e "entry:"
   emitTailClauseTree
     e
@@ -11277,7 +11467,7 @@ emitTrmcHeader e defineName arity attrs =
     e
     TopLevelDefine
     defineName
-    (FuncProto "i64" (implParamDecls arity 0) attrs)
+    (FuncProto TailCC "i64" (implParamDecls arity 0) attrs)
   emit e "entry:"
 
 -- the REUSABLE TRMC loop body (assumes `define`+`entry:` already emitted; does NOT
@@ -12217,7 +12407,7 @@ emitFloatFwOnly e name pats ptys body =
     e
     TopLevelDefine
     worker
-    (FuncProto "double" (paramDeclsD pats fp 0) (fnAttrs e name))
+    (FuncProto TailCC "double" (paramDeclsD pats fp 0) (fnAttrs e name))
   emit e "entry:"
   emitFnBodyD e wenv name worker fp arity body
   closeDefine e
@@ -12235,11 +12425,11 @@ emitFloatWorkerFn e name pats ptys body =
     e
     TopLevelDefine
     (LN.llvmName (LN.LUserFunction name))
-    (FuncProto "i64" (paramDecls pats 0) (fnAttrs e name))
+    (FuncProto TailCC "i64" (paramDecls pats 0) (fnAttrs e name))
   emit e "entry:"
   let callArgs = wrapperCallArgs e fp 0 pats
   let r = freshReg e
-  let call = directCall e (Generated worker) "double" callArgs
+  let call = directCallWith e NoTailCall (Generated worker) "double" callArgs
   emit e "  \{r} = \{call}"
   let b = boxFloat e r
   emit e ("  ret i64 " ++ b)
@@ -12416,7 +12606,7 @@ emitRawWorkerFn e name pats body (RawWorker arity ks rk) =
     e
     TopLevelDefine
     worker
-    (FuncProto rty (rawParamDecls ks 0) (fnAttrs e name))
+    (FuncProto TailCC rty (rawParamDecls ks 0) (fnAttrs e name))
   emit e "entry:"
   emitFnBodyRaw e wenv (RawTail name worker (RawWorker arity ks rk)) body
   closeDefine e
@@ -12426,11 +12616,12 @@ emitRawWorkerFn e name pats body (RawWorker arity ks rk) =
     e
     TopLevelDefine
     (LN.llvmName (LN.LUserFunction name))
-    (FuncProto "i64" (paramDecls pats 0) (fnAttrs e name))
+    (FuncProto TailCC "i64" (paramDecls pats 0) (fnAttrs e name))
   emit e "entry:"
   let ops = rawWrapperArgs e ks 0
   let r = freshReg e
-  let call = directCall e (Generated worker) rty ops
+  let modifier = if sameRawKind rk RawWord then TailCall else NoTailCall
+  let call = directCallWith e modifier (Generated worker) rty ops
   emit e "  \{r} = \{call}"
   let out = match rk
     RawU64 => boxU64 e r
@@ -12587,7 +12778,7 @@ emitFnClauseW e name pats ptys body =
     e
     TopLevelDefine
     (LN.llvmName (LN.LUserFunction name))
-    (FuncProto "i64" (paramDecls pats 0) (fnAttrs e name))
+    (FuncProto TailCC "i64" (paramDecls pats 0) (fnAttrs e name))
   emit e "entry:"
   emitFnBody
     e
@@ -12744,9 +12935,8 @@ emitTailClauseTree e env self arity clauses site =
 -- (`directCallOperands`), a call of `self` through its own closure word calls
 -- `self` directly (`ownClosureOperands`), a call through a dictionary slot is
 -- `emitSlotTailCall`'s, and any other is computed and returned at once.
--- `emitDirectTailCall` decides between `musttail call` and
--- `call`; a `call` followed by `ret` becomes a jump only where clang's calling
--- convention allows.  A leaf that is not flagged is `orValue`'s.
+-- Exact native calls use tailcc musttail; a dynamic closure tests its arity
+-- before taking that path. A leaf that is not flagged is `orValue`'s.
 emitTailLeaf : Emit ->
   OrdMap (String, LTy) ->
   TailDefine ->
@@ -12762,9 +12952,42 @@ emitTailLeaf e env self ex orValue =
       None => match slotApplication e ex
         Some (name, evidence, args, i, slot) =>
           emitSlotTailCall e env name evidence args i slot
-        None => emitValueRet e env ex
+        None => match closureTailOperands e env ex
+          Some (cw, ops) => emitApplyAnyRet e cw ops
+          None => emitValueRet e env ex
   else
     orValue ()
+
+-- Classify before emitting operands so the value fallback neither repeats
+-- effects nor bypasses builtin and worker lowering.
+closureTailOperands : Emit ->
+  OrdMap (String, LTy) ->
+  CExpr ->
+  Option (String, List String)
+closureTailOperands e env ex =
+  let (hd, args, _) = appParts ex
+  match hd
+    CVar name _ =>
+      if isLocal env name
+        && name /= "$withFileReadBound"
+        && name /= "$withFileWriteBound"
+        && name /= siteSentinelName
+        && not (isRefCellName e name) then
+        let (cw, _) = emitExpr e env hd
+        Some (cw, emitArgs e env args)
+      else
+        None
+    CDict name routes =>
+      if isLocal env name then
+        let ops = emitArgs e env args
+        let (cw, _) = lookupVarG e env name
+        Some (cw, dictWordsOf e env routes ++ ops)
+      else
+        None
+    CMethod _ _ => None
+    _ =>
+      let (cw, _) = emitExpr e env hd
+      Some (cw, emitArgs e env args)
 
 -- The callee symbol and operand words of an exact application whose head is
 -- statically known: a top-level function (one with no raw worker or `u64`
@@ -12785,14 +13008,17 @@ directCallOperands e env ex =
   else match hd
     CVar fname0 _ =>
       let fname = canonFnName e fname0
-      if isKnownFn e fname
+      if not (isLocal env fname0)
+        && isKnownFn e fname
         && hasArgs args
         && isNone (rawWorkerCall e fname (lengthS args)) then
         Some (LN.llvmName (LN.LUserFunction fname), emitArgs e env args)
       else
         None
     CDict fname routes =>
-      if isKnownFn e fname && listLen routes + lengthS args > 0 then
+      if not (isLocal env fname)
+        && isKnownFn e fname
+        && listLen routes + lengthS args > 0 then
         let dictWords = dictWordsOf e env routes
         Some (
           LN.llvmName (LN.LUserFunction fname),
@@ -12851,31 +13077,14 @@ isOwnClosure env f = match omLookup f env
 tailDefineSym : TailDefine -> String
 tailDefineSym (TailDefine sym _ _) = sym
 
--- `call` + `ret` of `sym` on `ops`: a `musttail call` when it calls the
--- enclosing define `self` with operands that fill `self`'s parameters
--- (`fillsTailDefine`), a plain `call` otherwise.  `musttail` needs caller and
--- callee prototypes to match, and only a self call guarantees that across
--- ThinLTO's inlining: a non-recursive callee may be inlined into a caller whose
--- prototype differs, and the verifier then refuses the module.
+-- Native word definitions share tailcc, which permits differing parameter
+-- counts at a musttail call. The registry checks the callee's full prototype.
 emitDirectTailCall : Emit -> TailDefine -> String -> List String -> Unit
-emitDirectTailCall e self sym ops =
-  let modifier =
-    if fillsTailDefine self sym ops then MustTailCall else OrdinaryCall
-  let call = directCallWith e modifier (Generated sym) "i64" (i64Ops ops)
+emitDirectTailCall e _ sym ops =
+  let call = directCallWith e MustTailCall (Generated sym) "i64" (i64Ops ops)
   let r = freshReg e
   emit e "  \{r} = \{call}"
   emit e ("  ret i64 " ++ r)
-
--- Does a call of `sym` on `ops` fill the define `self` word for word?  Every
--- parameter and result is an `i64`, so the operand count is the prototype.  The
--- check is the emitter's own: an unoptimized build runs no IR verifier, and a
--- `musttail` with a surplus operand writes over its caller's caller's frame.
-fillsTailDefine : TailDefine -> String -> List String -> Bool
-fillsTailDefine (TailDefine selfSym arity False) sym ops =
-  sym == selfSym && lengthS ops == arity
-fillsTailDefine (TailDefine selfSym arity True) sym ("%clos" :: rest) =
-  sym == selfSym && lengthS rest == arity
-fillsTailDefine _ _ _ = False
 
 emitValueRet : Emit -> OrdMap (String, LTy) -> CExpr -> Unit
 emitValueRet e env ex =
@@ -13580,7 +13789,8 @@ emitArrayMakeWith e env [nExpr, fExpr] =
   let fp = freshReg e
   emit e "  \{fp} = inttoptr i64 \{cp} to ptr"
   let elem = freshReg e
-  emit e "  \{elem} = call i64 \{fp}(i64 \{fw}, i64 \{ti})"
+  let call = closureCall e NoTailCall fp [fw, ti]
+  emit e "  \{elem} = \{call}"
   let off1 = freshReg e
   emit e "  \{off1} = add i64 \{iv}, 1"
   let off = freshReg e
@@ -13986,6 +14196,7 @@ buildEmitState cfg input groups ctorArs ctorTypes implEntries facts =
     trmcCtx = Ref TrmcOff,
     gDispCtx = Ref GDispOff,
     selfTailCtx = Ref None,
+    nativeCallModifier = Ref OrdinaryCall,
     gDispGroups = Ref [],
     gDispBinds = Ref [],
     gDispBindMap = Ref omEmpty,
@@ -14108,7 +14319,11 @@ emitProgramMain e plan groups mainRhs =
     "define"
     TopLevelDefine
     "mdk_program_main"
-    (FuncProto "i32" [LlvmParam "i32" "%argc", LlvmParam "ptr" "%argv"] "")
+    (FuncProto
+      CCall
+      "i32"
+      [LlvmParam "i32" "%argc", LlvmParam "ptr" "%argv"]
+      "")
   emit e "entry:"
   emitAbiRead e LN.LRuntimeAbi
   if e.input.emitHalf == emitHalfProgram then emitAbiRead e LN.LPreludeAbi
@@ -14220,7 +14435,7 @@ emitModuleInit e bindMap row =
   let sym = LN.llvmName (LN.LModuleInit row.module)
   e.symOrigin := SymbolOrigin sym "" 0 0
   let _ = beginDefine e
-  defineHeader e TopLevelDefine sym (FuncProto "void" [] "")
+  defineHeader e TopLevelDefine sym (FuncProto TailCC "void" [] "")
   emit e "entry:"
   if e.input.emitHalf == emitHalfPrelude then emitAbiRead e LN.LRuntimeAbi
   emitTopGlobals e (moduleInitBinds bindMap row.values)

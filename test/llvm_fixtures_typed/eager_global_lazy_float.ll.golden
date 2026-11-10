@@ -1,4 +1,4 @@
-; mdk-abi-version 2
+; mdk-abi-version 3
 ; Medaka native spike (Stage 2.4) — emitted textual LLVM IR.
 ; Value rep is PROVISIONAL (uniform 64-bit tagged word); see RUNTIME-DESIGN.md.
 declare noalias align 8 ptr @mdk_alloc(i64) allockind("alloc,zeroed") allocsize(0) "alloc-family"="mdk_gc"
@@ -228,31 +228,31 @@ declare void @mdk_set_abort_report(i64, i64)
 declare void @mdk_enable_run_stdout_flush(i64)
 
 ; mdk-module program
-define internal void @mdk.init.5f5f757365725f5f() {
+define internal tailcc void @mdk.init.5f5f757365725f5f() {
 entry:
-  %t0 = call ptr @mdk_alloc_atomic(i64 16)
+  %t0 = notail call ptr @mdk_alloc_atomic(i64 16)
   store i64 2, ptr %t0
   %t1 = getelementptr i8, ptr %t0, i64 8
   store double 2.5, ptr %t1
   %t2 = ptrtoint ptr %t0 to i64
   store i64 %t2, ptr @mdk.global.6d356635663735373336353732356635665f5f62617365
-  %t3 = call i64 @mdk.impl.496e74.6d6b46(i64 1)
+  %t3 = notail call tailcc i64 @mdk.impl.496e74.6d6b46(i64 1)
   store i64 %t3, ptr @mdk.global.6d356635663735373336353732356635665f5f63656c6c
   ret void
 }
 ; mdk-module program
 define i32 @mdk_program_main(i32 %argc, ptr %argv) {
 entry:
-  %t0 = load volatile i64, ptr @mdk_runtime_abi_2
-  call void @mdk_set_args(i32 %argc, ptr %argv)
-  call void @mdk.init.5f5f757365725f5f()
+  %t0 = load volatile i64, ptr @mdk_runtime_abi_3
+  notail call void @mdk_set_args(i32 %argc, ptr %argv)
+  call tailcc void @mdk.init.5f5f757365725f5f()
   %t1 = load i64, ptr @mdk.global.6d356635663735373336353732356635665f5f63656c6c
   %t2 = inttoptr i64 %t1 to ptr
   %t3 = getelementptr i8, ptr %t2, i64 8
   %t4 = load double, ptr %t3
-  %t5 = call double @llvm.arithmetic.fence.f64(double %t4)
+  %t5 = notail call double @llvm.arithmetic.fence.f64(double %t4)
   %t6 = fadd double %t5, 1.0
-  %t7 = call ptr @mdk_alloc_atomic(i64 16)
+  %t7 = notail call ptr @mdk_alloc_atomic(i64 16)
   store i64 2, ptr %t7
   %t8 = getelementptr i8, ptr %t7, i64 8
   store double %t6, ptr %t8
@@ -260,11 +260,11 @@ entry:
   %t10 = inttoptr i64 %t9 to ptr
   %t11 = getelementptr i8, ptr %t10, i64 8
   %t12 = load double, ptr %t11
-  call void @mdk_print_float(double %t12)
+  notail call void @mdk_print_float(double %t12)
   ret i32 0
 }
 ; mdk-module impl.5f5f757365725f5f3a3a4d6b467c496e747c.6d6b46
-define internal i64 @mdk.impl.496e74.6d6b46(i64 %arg0) {
+define internal tailcc i64 @mdk.impl.496e74.6d6b46(i64 %arg0) {
 entry:
   %t0 = alloca i64
   %t2 = load i64, ptr @mdk.global.6d356635663735373336353732356635665f5f62617365
@@ -278,9 +278,9 @@ decend1:
 ; mdk-module program
 @mdk_disc_none = private unnamed_addr constant i64 -1
 ; mdk-module program
-@mdk_runtime_abi_2 = external constant i64
+@mdk_runtime_abi_3 = external constant i64
 ; mdk-module program
-@mdk_program_abi_2 = constant i64 2
+@mdk_program_abi_3 = constant i64 3
 ; mdk-module module.5f5f757365725f5f
 @mdk.global.6d356635663735373336353732356635665f5f63656c6c = global i64 0
 ; mdk-module module.5f5f757365725f5f

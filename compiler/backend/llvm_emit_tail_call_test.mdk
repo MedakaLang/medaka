@@ -12,7 +12,7 @@
 --   medaka test --native compiler/backend/llvm_emit_tail_call_test.mdk
 --   MEDAKA_TEST_CLANG_OPT=-O2 medaka test --native compiler/backend/llvm_emit_tail_call_test.mdk
 
-import test.{expectEqual}
+import test.{expectAll, expectEqual}
 
 depth : Int
 depth = 100000000
@@ -246,3 +246,222 @@ test "impl method self tail call below the declared arity" =
 
 test "impl method self call over-applied" =
   expectEqual 7 (rewrap (0 : Int) shallow 7)
+
+nativeTailDepth : Int
+nativeTailDepth = 10000000
+
+tailNarrow : Int -> Int
+tailNarrow n = if n == 0 then 42 else tailTwo (n - 1) 7
+tailTwo : Int -> Int -> Int
+tailTwo n acc = if n == 0 then acc else tailNarrow (n - 1)
+
+tailWideHop : (Int -> Int -> Int -> Int -> Int -> Int -> Int -> Int -> Int -> Int) ->
+  Int ->
+  Int ->
+  Int ->
+  Int ->
+  Int ->
+  Int ->
+  Int ->
+  Int ->
+  Int ->
+  Int
+tailWideHop f a b c d e g h i n =
+  if n == 0 then a + b + c + d + e + g + h + i else f a b c d e g h i (n - 1)
+tailWideStep : Int ->
+  Int ->
+  Int ->
+  Int ->
+  Int ->
+  Int ->
+  Int ->
+  Int ->
+  Int ->
+  Int
+tailWideStep a b c d e g h i n = tailWideHop tailWideStep a b c d e g h i n
+
+tailPapStep : Int ->
+  Int ->
+  Int ->
+  Int ->
+  Int ->
+  Int ->
+  Int ->
+  Int ->
+  Int ->
+  Int ->
+  Int
+tailPapStep x a b c d e g h i n =
+  if n == 0 then x else tailWideHop (tailPapStep x) a b c d e g h i n
+
+interface TailHop a where
+  tailHop : a ->
+    Int ->
+    Int ->
+    Int ->
+    Int ->
+    Int ->
+    Int ->
+    Int ->
+    Int ->
+    Int ->
+    Int
+
+applyTailHop : TailHop a =>
+  a ->
+  Int ->
+  Int ->
+  Int ->
+  Int ->
+  Int ->
+  Int ->
+  Int ->
+  Int ->
+  Int ->
+  Int
+applyTailHop x a b c d e f g h n = tailHop x a b c d e f g h n
+
+impl TailHop Int where
+  tailHop x a b c d e f g h n =
+    if n == 0 then
+      x + a + b + c + d + e + f + g + h
+    else
+      applyTailHop x a b c d e f g h (n - 1)
+
+impl TailHop Bool where
+  tailHop x a b c d e f g h n =
+    if n == 0 then 99 else applyTailHop x a b c d e f g h (n - 1)
+
+test "native tailcc mutual calls with differing arities" =
+  expectEqual 42 (tailNarrow nativeTailDepth)
+
+test "native tailcc wide closure and eta forwarding" =
+  expectEqual 36 (tailWideStep 1 2 3 4 5 6 7 8 nativeTailDepth)
+
+test "native tailcc saturated named partial application" =
+  expectEqual 99 (tailPapStep 99 1 2 3 4 5 6 7 8 nativeTailDepth)
+
+test "native tailcc wide runtime dictionary slot forwarding" =
+  expectEqual 46 (applyTailHop 10 1 2 3 4 5 6 7 8 nativeTailDepth)
+
+test "native tailcc unrelated dictionary implementation remains distinct" =
+  expectEqual 99 (applyTailHop True 1 2 3 4 5 6 7 8 10)
+
+shadowedTailFunction : Int -> Int
+shadowedTailFunction n = n + 100
+
+callShadowedTail : (Int -> Int) -> Int -> Int
+callShadowedTail shadowedTailFunction n = shadowedTailFunction n
+
+test "native tailcc local closure shadows a known top-level function" = expectAll
+  [
+    expectEqual 104 (shadowedTailFunction 4),
+    expectEqual 5 (callShadowedTail (+ 1) 4),
+  ]
+
+@noinline
+wideSum : Int ->
+  Int ->
+  Int ->
+  Int ->
+  Int ->
+  Int ->
+  Int ->
+  Int ->
+  Int ->
+  Int ->
+  Int
+-- The argument list must stay wide to exercise native stack arguments.
+-- lint-disable-next-line rule-threaded-invariant
+wideSum n a b c d e f g h i =
+  if n == 0 then
+    a + b + c + d + e + f + g + h + i
+  else
+    wideSum (n - 1) a b c d e f g h i
+
+@noinline
+wideLive : (Int -> Int -> Int -> Int -> Int -> Int -> Int -> Int -> Int -> Int -> Int) ->
+  Int ->
+  Int
+wideLive target x =
+  let a1 = x + 1
+  let a2 = x + 2
+  let a3 = x + 3
+  let a4 = x + 4
+  let a5 = x + 5
+  let a6 = x + 6
+  let a7 = x + 7
+  let a8 = x + 8
+  let a9 = x + 9
+  let a10 = x + 10
+  let a11 = x + 11
+  let a12 = x + 12
+  let a13 = x + 13
+  let a14 = x + 14
+  let a15 = x + 15
+  let a16 = x + 16
+  let a17 = x + 17
+  let a18 = x + 18
+  let a19 = x + 19
+  let a20 = x + 20
+  let a21 = x + 21
+  let a22 = x + 22
+  let a23 = x + 23
+  let a24 = x + 24
+  let result = target 1 1 2 3 4 5 6 7 8 9
+  result
+    + a1
+    + a2
+    + a3
+    + a4
+    + a5
+    + a6
+    + a7
+    + a8
+    + a9
+    + a10
+    + a11
+    + a12
+    + a13
+    + a14
+    + a15
+    + a16
+    + a17
+    + a18
+    + a19
+    + a20
+    + a21
+    + a22
+    + a23
+    + a24
+
+@noinline
+wideDirectLive : Int -> Int
+wideDirectLive x =
+  let left = x * 3
+  let result = wideSum 1 1 2 3 4 5 6 7 8 9
+  result + left
+
+test "native tailcc wide calls preserve live values across direct and indirect calls" = expectAll
+  [
+    expectEqual 75 (wideDirectLive 10),
+    expectEqual 585 (wideLive wideSum 10),
+  ]
+
+-- Keep stack arguments live through the final runtime list allocation.
+wideAppend : Int ->
+  Int ->
+  Int ->
+  Int ->
+  Int ->
+  Int ->
+  Int ->
+  Int ->
+  Int ->
+  Int ->
+  List Int
+-- lint-disable-next-line rule-param-count
+wideAppend a b c d e f g h i j = [a, b, c, d, e] ++ [f, g, h, i, j]
+
+test "native tailcc wide final C call restores the caller stack" =
+  expectEqual [1, 2, 3, 4, 5, 6, 7, 8, 9, 10] (wideAppend 1 2 3 4 5 6 7 8 9 10)
