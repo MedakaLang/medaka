@@ -562,8 +562,8 @@ paramWords words = match reverseL words
     if not (isEmpty earlier) && isLocal last then reverseL earlier else words
   _ => words
 
-paramType : LlvmParam -> List String
-paramType (LlvmParam ty _) = typeWords ty
+paramShape : LlvmParam -> List String
+paramShape (LlvmParam ty suffix) = paramWords (typeWords "\{ty} \{suffix}")
 
 params : List Token ->
   Int ->
@@ -631,7 +631,8 @@ admitFunction name ret ps linkage expected seen =
     None => Err (UndefinedReference (errorName name) moduleOrigin)
     Some (Expected _ proto registered at) => match proto
       FuncProto r parameters _ =>
-        if not (suffix (typeWords r) ret) || ps /= map paramType parameters then
+        if not (suffix (typeWords r) ret)
+          || ps /= map paramShape parameters then
           Err (shapeDefect name proto at)
         else if linkage /= registered then
           Err (UndefinedReference (errorName name) at)

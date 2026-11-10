@@ -1,8 +1,9 @@
+; mdk-abi-version 2
 ; Medaka native spike (Stage 2.4) — emitted textual LLVM IR.
 ; Value rep is PROVISIONAL (uniform 64-bit tagged word); see RUNTIME-DESIGN.md.
 declare noalias align 8 ptr @mdk_alloc(i64) allockind("alloc,zeroed") allocsize(0) "alloc-family"="mdk_gc"
 declare noalias align 8 ptr @mdk_alloc_atomic(i64) allockind("alloc,uninitialized") allocsize(0) "alloc-family"="mdk_gc"
-declare i64 @__mdk_apply(i64, i64, ptr)
+declare i64 @__mdk_apply(i64, i64, ptr nocapture readonly)
 declare void @mdk_oob() noreturn
 declare void @mdk_oob_at(i64) noreturn
 declare void @mdk_oob_msg(i64) noreturn
@@ -229,69 +230,70 @@ declare void @mdk_enable_run_stdout_flush(i64)
 ; mdk-module program
 define i32 @mdk_program_main(i32 %argc, ptr %argv) {
 entry:
+  %t0 = load volatile i64, ptr @mdk_runtime_abi_2
   call void @mdk_set_args(i32 %argc, ptr %argv)
-  %t0 = call ptr @mdk_alloc(i64 16)
-  store i64 4294967297, ptr %t0
-  %t1 = getelementptr i8, ptr %t0, i64 8
-  store i64 11, ptr %t1
-  %t2 = ptrtoint ptr %t0 to i64
-  %t3 = call ptr @mdk_alloc(i64 24)
-  store i64 4294967298, ptr %t3
-  %t4 = getelementptr i8, ptr %t3, i64 8
-  store i64 7, ptr %t4
-  %t5 = getelementptr i8, ptr %t3, i64 16
-  store i64 9, ptr %t5
-  %t6 = ptrtoint ptr %t3 to i64
-  %t7 = call ptr @mdk_alloc(i64 16)
-  store i64 4294967297, ptr %t7
-  %t8 = getelementptr i8, ptr %t7, i64 8
-  store i64 201, ptr %t8
-  %t9 = ptrtoint ptr %t7 to i64
-  %t10 = call ptr @mdk_alloc(i64 24)
-  store i64 281474976710656, ptr %t10
-  %t11 = getelementptr i8, ptr %t10, i64 8
-  store i64 8589934593, ptr %t11
-  %t12 = getelementptr i8, ptr %t10, i64 16
-  store i64 562949953421315, ptr %t12
-  %t13 = ptrtoint ptr %t10 to i64
-  %t14 = call ptr @mdk_alloc(i64 24)
-  store i64 281474976710656, ptr %t14
-  %t15 = getelementptr i8, ptr %t14, i64 8
-  store i64 %t9, ptr %t15
-  %t16 = getelementptr i8, ptr %t14, i64 16
-  store i64 %t13, ptr %t16
-  %t17 = ptrtoint ptr %t14 to i64
-  %t18 = call ptr @mdk_alloc(i64 24)
-  store i64 281474976710656, ptr %t18
-  %t19 = getelementptr i8, ptr %t18, i64 8
-  store i64 8589934599, ptr %t19
-  %t20 = getelementptr i8, ptr %t18, i64 16
-  store i64 %t17, ptr %t20
-  %t21 = ptrtoint ptr %t18 to i64
-  %t22 = call ptr @mdk_alloc(i64 24)
-  store i64 281474976710656, ptr %t22
-  %t23 = getelementptr i8, ptr %t22, i64 8
-  store i64 %t6, ptr %t23
-  %t24 = getelementptr i8, ptr %t22, i64 16
-  store i64 %t21, ptr %t24
-  %t25 = ptrtoint ptr %t22 to i64
-  %t26 = call ptr @mdk_alloc(i64 24)
-  store i64 281474976710656, ptr %t26
-  %t27 = getelementptr i8, ptr %t26, i64 8
-  store i64 %t2, ptr %t27
-  %t28 = getelementptr i8, ptr %t26, i64 16
-  store i64 %t25, ptr %t28
-  %t29 = ptrtoint ptr %t26 to i64
-  %t30 = call ptr @mdk_alloc(i64 24)
-  store i64 281474976710656, ptr %t30
-  %t31 = getelementptr i8, ptr %t30, i64 8
-  store i64 8589934593, ptr %t31
-  %t32 = getelementptr i8, ptr %t30, i64 16
-  store i64 %t29, ptr %t32
-  %t33 = ptrtoint ptr %t30 to i64
-  %t34 = call i64 @mdk.user.6d356635663735373336353732356635665f5f746f74616c(i64 %t33)
-  %t35 = ashr i64 %t34, 1
-  call void @mdk_print_int(i64 %t35)
+  %t1 = call ptr @mdk_alloc(i64 16)
+  store i64 4294967297, ptr %t1
+  %t2 = getelementptr i8, ptr %t1, i64 8
+  store i64 11, ptr %t2
+  %t3 = ptrtoint ptr %t1 to i64
+  %t4 = call ptr @mdk_alloc(i64 24)
+  store i64 4294967298, ptr %t4
+  %t5 = getelementptr i8, ptr %t4, i64 8
+  store i64 7, ptr %t5
+  %t6 = getelementptr i8, ptr %t4, i64 16
+  store i64 9, ptr %t6
+  %t7 = ptrtoint ptr %t4 to i64
+  %t8 = call ptr @mdk_alloc(i64 16)
+  store i64 4294967297, ptr %t8
+  %t9 = getelementptr i8, ptr %t8, i64 8
+  store i64 201, ptr %t9
+  %t10 = ptrtoint ptr %t8 to i64
+  %t11 = call ptr @mdk_alloc(i64 24)
+  store i64 281474976710656, ptr %t11
+  %t12 = getelementptr i8, ptr %t11, i64 8
+  store i64 8589934593, ptr %t12
+  %t13 = getelementptr i8, ptr %t11, i64 16
+  store i64 562949953421315, ptr %t13
+  %t14 = ptrtoint ptr %t11 to i64
+  %t15 = call ptr @mdk_alloc(i64 24)
+  store i64 281474976710656, ptr %t15
+  %t16 = getelementptr i8, ptr %t15, i64 8
+  store i64 %t10, ptr %t16
+  %t17 = getelementptr i8, ptr %t15, i64 16
+  store i64 %t14, ptr %t17
+  %t18 = ptrtoint ptr %t15 to i64
+  %t19 = call ptr @mdk_alloc(i64 24)
+  store i64 281474976710656, ptr %t19
+  %t20 = getelementptr i8, ptr %t19, i64 8
+  store i64 8589934599, ptr %t20
+  %t21 = getelementptr i8, ptr %t19, i64 16
+  store i64 %t18, ptr %t21
+  %t22 = ptrtoint ptr %t19 to i64
+  %t23 = call ptr @mdk_alloc(i64 24)
+  store i64 281474976710656, ptr %t23
+  %t24 = getelementptr i8, ptr %t23, i64 8
+  store i64 %t7, ptr %t24
+  %t25 = getelementptr i8, ptr %t23, i64 16
+  store i64 %t22, ptr %t25
+  %t26 = ptrtoint ptr %t23 to i64
+  %t27 = call ptr @mdk_alloc(i64 24)
+  store i64 281474976710656, ptr %t27
+  %t28 = getelementptr i8, ptr %t27, i64 8
+  store i64 %t3, ptr %t28
+  %t29 = getelementptr i8, ptr %t27, i64 16
+  store i64 %t26, ptr %t29
+  %t30 = ptrtoint ptr %t27 to i64
+  %t31 = call ptr @mdk_alloc(i64 24)
+  store i64 281474976710656, ptr %t31
+  %t32 = getelementptr i8, ptr %t31, i64 8
+  store i64 8589934593, ptr %t32
+  %t33 = getelementptr i8, ptr %t31, i64 16
+  store i64 %t30, ptr %t33
+  %t34 = ptrtoint ptr %t31 to i64
+  %t35 = call i64 @mdk.user.6d356635663735373336353732356635665f5f746f74616c(i64 %t34)
+  %t36 = ashr i64 %t35, 1
+  call void @mdk_print_int(i64 %t36)
   ret i32 0
 }
 ; mdk-module module.5f5f757365725f5f
@@ -480,3 +482,5 @@ decend1:
 
 ; mdk-module program
 @mdk_disc_none = private unnamed_addr constant i64 -1
+; mdk-module program
+@mdk_runtime_abi_2 = external constant i64

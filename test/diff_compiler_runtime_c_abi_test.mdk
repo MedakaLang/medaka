@@ -1,7 +1,5 @@
 import test.{Expectation, expectAll, expectAtLeast, expectEqual, fail, pass}
-import test_process.{
-  medakaBin, medakaRoot, boundedVerb, withScratchDir, expectSpawnFails
-}
+import test_process.{medakaBin, medakaRoot, boundedVerb, withScratchDir}
 import list.{head, last}
 import string as S
 import string.{contains, startsWith, lines, words, split, join, replaceOnce}
@@ -318,15 +316,11 @@ wideLimit dir =
   match writeFile source wideLimitSource
     Err e => fail e
     Ok _ => match boundedVerb (medakaBin ()) ["build", source, "-o", binary]
-      Ok (0, _, _) =>
-        expectSpawnFails
-          binary
-          []
-          "runtime closure application exceeds supported arity"
+      Ok (0, _, _) => expectEqual (Ok (0, "18\n", "")) (boundedVerb binary [])
       Ok (_, out, err) => fail ("wide closure build failed: " ++ out ++ err)
       Err e => fail e
 
-test "runtime application above the ABI limit refuses before calling code" =
+test "runtime vector entry applies a seventeen-argument closure" =
   withScratchDir wideLimit
 
 borrowedVectors : String -> <Exec, IO, FileRead> Expectation

@@ -100,6 +100,22 @@ fi
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
 
+ABI_VERSION="$(awk '
+  /^[[:space:]]*#[[:space:]]*define[[:space:]]+MDK_ABI_VERSION([[:space:]]|$)/ {
+    count++
+    if ($0 ~ /^#define MDK_ABI_VERSION [0-9]+$/) version = $3
+    else invalid = 1
+  }
+  END { if (count == 1 && !invalid) print version }
+' "$ROOT/runtime/medaka_abi.h")"
+case "$ABI_VERSION" in ''|*[!0-9]*) echo "FAIL: invalid runtime ABI version"; exit 1 ;; esac
+abi_matches() {
+  if [ "$(head -n 1 "$1")" != "; mdk-abi-version $ABI_VERSION" ]; then
+    echo "FAIL: $1 does not match runtime ABI $ABI_VERSION"
+    return 1
+  fi
+}
+
 trim_unit() {
   f="$1"
   if [ "$(tail -c 3 "$f" | od -An -tx1 | tr -d ' \n')" = "28290a" ]; then
@@ -121,6 +137,7 @@ assert_string_workers() {
 # emit <binary> -> stdout : run a native emitter over the gap-tolerant driver graph.
 emit() { "$1" "$RUNTIME" "$CORE" "$DRIVER" "$SELFHOST" "$STDLIB"; }
 clang_ir() { # clang_ir <in.ll> <out-bin>  (errfile $WORK/$(basename out).cc.err)
+  abi_matches "$1" > "$WORK/$(basename "$2").cc.err" || return 1
   "$CC" -pthread $GC_CFLAGS "$1" "$RT" $GC_LIBS -lm -o "$2" 2>"$WORK/$(basename "$2").cc.err"
 }
 
@@ -194,6 +211,7 @@ if ! emit "$EMITC" > "$IR2" 2>"$WORK/IR2.err"; then
   echo "FAIL (emitC native-emit crashed):"; cat "$WORK/IR2.err"; exit 1
 fi
 trim_unit "$IR2"
+abi_matches "$IR2" || exit 1
 
 c3b=0
 if cmp -s "$IR1" "$IR2"; then

@@ -315,3 +315,155 @@ gcLinkCheck () = match gcInstall ()
 
 test "diff_compiler_build: libgc links from its archive when the prefix has one, else shared" =
   gcLinkCheck ()
+
+-- A stale emitter must be rejected before its IR can be linked with this runtime.
+abiProbeRow : String ->
+  String ->
+  String ->
+  List String ->
+  <Exec, IO, FileRead> Expectation
+abiProbeRow dir root marker buildArgs =
+  let obj = "\{dir}/out"
+  let argv =
+    [
+        "MEDAKA_ROOT=\{root}",
+        "MEDAKA_EMITTER=\{dir}/emitter",
+        "TEST_IR_MARKER=\{marker}",
+        medakaBin (),
+      ]
+      ++ buildArgs
+  match runCommand "env" argv
+    Err e => fail "ABI probe could not run: \{e}"
+    Ok (code, out, err) => expectAll [
+      expectEqual 1 code,
+      expectEqual
+        True
+        (contains "does not match native runtime ABI" (out ++ err)),
+      expectEqual False (fileExists obj),
+    ]
+
+abiProbeSetup : String -> <Exec, IO, FileRead, FileWrite> Result String Unit
+abiProbeSetup dir =
+  let emitter =
+    "#!/bin/sh\nif [ -n \"${MEDAKA_FRONT_GATE_ACK:-}\" ]; then : > \"$MEDAKA_FRONT_GATE_ACK\"; fi\nprintf '%s\\n' \"$TEST_IR_MARKER\"\nprintf 'define i64 @main() { ret i64 0 }\\n'\n"
+  match writeFile "\{dir}/emitter" emitter
+    Err e => Err e
+    Ok _ => match runCommand "chmod" ["+x", "\{dir}/emitter"]
+      Ok (0, _, _) => Ok ()
+      Ok (code, _, err) => Err "chmod exited \{intToString code}: \{err}"
+      Err e => Err e
+
+abiVersionMarker : String -> String
+abiVersionMarker header =
+  match filter (startsWith "#define MDK_ABI_VERSION ") (lines header)
+    [line] =>
+      "; mdk-abi-version " ++ replaceAll "#define MDK_ABI_VERSION " "" line
+    _ => "missing ABI version"
+
+duplicateAbiProbe : String ->
+  String ->
+  String ->
+  <Exec, IO, FileRead, FileWrite> Expectation
+duplicateAbiProbe dir header current =
+  match (writeFile
+    "\{dir}/root/runtime/medaka_abi.h"
+    (header ++ "#  define MDK_ABI_VERSION 999999\n"))
+    Err e => fail "duplicate ABI header: \{e}"
+    Ok _ => expectEach [
+      (
+        "build rejects contradictory ABI definitions",
+        abiProbeRow dir "\{dir}/root" current [
+          "build",
+          gcFixture (),
+          "-o",
+          "\{dir}/out",
+        ],
+      ),
+      (
+        "prelude rejects contradictory ABI definitions",
+        abiProbeRow dir "\{dir}/root" current [
+          "build",
+          "--emit-prelude-obj",
+          "\{dir}/out",
+        ],
+      ),
+      (
+        "runtime object rejects contradictory ABI definitions",
+        abiProbeRow dir "\{dir}/root" current [
+          "build",
+          "--emit-rt-obj",
+          "\{dir}/out",
+        ],
+      ),
+    ]
+
+abiProbe : String -> <Exec, IO, FileRead, FileWrite> Expectation
+abiProbe dir = match abiProbeSetup dir
+  Err e => fail "ABI probe setup: \{e}"
+  Ok _ => match readFile "\{medakaRoot ()}/runtime/medaka_abi.h"
+    Err e => fail "ABI header: \{e}"
+    Ok header => match mkdirAll "\{dir}/root/runtime"
+      Err e => fail "ABI root setup: \{e}"
+      Ok _ => match linkAll [
+        ("\{medakaRoot ()}/compiler", "\{dir}/root/compiler"),
+        ("\{medakaRoot ()}/stdlib", "\{dir}/root/stdlib"),
+      ]
+        Err e => fail "ABI root links: \{e}"
+        Ok _ =>
+          match (writeFile
+            "\{dir}/root/runtime/medaka_abi.h"
+            "/* test header */\n#define MDK_ABI_VERSION 999999\n")
+            Err e => fail "ABI root header: \{e}"
+            Ok _ =>
+              let buildArgs = ["build", gcFixture (), "-o", "\{dir}/out"]
+              let preludeArgs = ["build", "--emit-prelude-obj", "\{dir}/out"]
+              let current = abiVersionMarker header
+              let prior = expectAll [
+                expectEqual True (startsWith "; mdk-abi-version " current),
+                expectEach [
+                  (
+                    "build rejects an unmarked emitter",
+                    abiProbeRow dir (medakaRoot ()) "; old emitter" buildArgs,
+                  ),
+                  (
+                    "build rejects a different emitter ABI",
+                    abiProbeRow
+                      dir
+                      (medakaRoot ())
+                      "; mdk-abi-version 999999"
+                      buildArgs,
+                  ),
+                  (
+                    "prelude rejects an unmarked emitter",
+                    abiProbeRow dir (medakaRoot ()) "; old emitter" preludeArgs,
+                  ),
+                  (
+                    "prelude rejects a different emitter ABI",
+                    abiProbeRow
+                      dir
+                      (medakaRoot ())
+                      "; mdk-abi-version 999999"
+                      preludeArgs,
+                  ),
+                  (
+                    "build rejects selected root with different runtime ABI",
+                    abiProbeRow dir "\{dir}/root" current buildArgs,
+                  ),
+                  (
+                    "prelude rejects selected root with different runtime ABI",
+                    abiProbeRow dir "\{dir}/root" current preludeArgs,
+                  ),
+                  (
+                    "runtime object rejects selected root with different ABI",
+                    abiProbeRow dir "\{dir}/root" current [
+                      "build",
+                      "--emit-rt-obj",
+                      "\{dir}/out",
+                    ],
+                  ),
+                ],
+              ]
+              expectAll [prior, duplicateAbiProbe dir header current]
+
+test "native build rejects stale emitter and runtime ABI" =
+  withScratchDir abiProbe

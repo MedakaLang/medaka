@@ -1,5 +1,5 @@
 import backend.runtime_layout.{
-  wordBytes, runtimeCallArgMax, applyBufferArity, reservedCellTag,
+  wordBytes, closureVectorSlot, applyBufferArity, reservedCellTag,
   closureCodeSlot, closureCaptureStart, renderAbiHeader
 }
 import test.{expectAll, expectEqual, expectOkThen}
@@ -7,9 +7,9 @@ import test_process.{medakaRoot}
 
 test "native ABI facts and generated header agree" = expectAll [
   expectEqual 1 closureCodeSlot,
-  expectEqual 2 closureCaptureStart,
+  expectEqual 3 closureCaptureStart,
   expectEqual 8 wordBytes,
-  expectEqual 16 runtimeCallArgMax,
+  expectEqual 2 closureVectorSlot,
   expectEqual 16 applyBufferArity,
   expectEqual 281474976710656 (reservedCellTag 0 0),
   expectEqual 281492156579840 (reservedCellTag 4 0),

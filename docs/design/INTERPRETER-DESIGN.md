@@ -127,16 +127,19 @@ it is declined for the first version and can be revisited with numbers (§11, D4
 
 ### 3.3 Closures: the GHCi rule
 
-A VM closure is an ordinary native closure cell: `[arity | code_ptr | bco, captures…]`.
-Its `code_ptr` is one of a fixed set of C entry stubs, one per arity up to the runtime's
-`MDK_MAX_ARITY`, which push the arguments and re-enter the dispatch loop on the function
-the cell names. Native code therefore calls a VM closure exactly as it calls any closure
-(load field 1, call) and never knows the difference. This is GHC's `stg_BCO` info
-pointer: the interpreter is just another entry code.
+The native ABI v2 closure cell is
+`[arity | native entry | vector entry | captures…]`. Native exact calls use the
+individual-word entry; runtime applications use `word entry(word closure,
+const word *arguments)`. The vector entry must only read the borrowed argument
+vector and must not retain it. The runtime has no fixed application arity limit;
+`MDK_MAX_ARITY` sizes a temporary buffer, not a supported-arity range.
 
-Re-entry from native into the VM nests on the C stack (OCaml's `caml_callback`); the VM's
-own frames do not. The 256 MB worker stack bounds the alternation depth, not the
-recursion depth.
+A VM closure must implement this same entry contract, with its BCO reference in
+the capture area. The earlier proposal of a fixed set of entry stubs up to
+`MDK_MAX_ARITY` is insufficient: the native-entry strategy must support every
+exposed arity. The proper-tail-call work (#4789) and VM entry implementation must
+settle native/VM re-entry without introducing an arity cap or relying on C-stack
+depth as the language's recursion limit.
 
 ### 3.4 Dictionaries, globals and types across the boundary
 

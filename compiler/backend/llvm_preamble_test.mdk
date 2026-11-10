@@ -34,6 +34,8 @@ at b = SymbolOrigin b "" 0 0
 
 -- the declaration a row describes, spelled out from its parts
 expectedLine : RuntimeDecl -> String
+expectedLine (RuntimeDecl "" "i64" "__mdk_apply" ["i64", "i64", "ptr"] "") =
+  "declare i64 @__mdk_apply(i64, i64, ptr nocapture readonly)"
 expectedLine (RuntimeDecl retAttrs ret name params attrs) =
   "declare \{retAttrs}\{ret} @\{name}(\{joinWith ", " params})\{attrs}"
 
@@ -67,7 +69,7 @@ test "rows of each shape render byte for byte" = expectAll [
     (lineOf "llvm.sadd.with.overflow.i64"),
   expectEqual (Some "declare void @mdk_print_unit()") (lineOf "mdk_print_unit"),
   expectEqual
-    (Some "declare i64 @__mdk_apply(i64, i64, ptr)")
+    (Some "declare i64 @__mdk_apply(i64, i64, ptr nocapture readonly)")
     (lineOf "__mdk_apply"),
 ]
 

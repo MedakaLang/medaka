@@ -1,22 +1,22 @@
 {
   "schema": 1,
   "source_pins": {
-    "runtime/medaka_rt.c": "c78397454a5804fe79efa1de686e806488c295e86b84bd97687ba08469796948",
+    "runtime/medaka_rt.c": "1af26fbefa3747286e95d60ff5ad9966b4991b7809748750200a41ccdecfee0b",
     "runtime/medaka_process.c": "63f394aabd70597d8a343620b80da1731ad91d382061fec541f07647b1558242",
     "stdlib/core.mdk": "1287a1e1f41d960f8328f2dde3d999aefb3edd216bc5f64e03a5c697374841db",
     "compiler/medaka.toml": "71e3b0f835a66dbbbd249d91241c006a978d0e5f0f9b760b4eff9f98cf31a5e1",
     "runtime/medaka_runtime.h": "ba247ac2ee795ab257abcb51662d14a4633aa792f6060e395b120e87488f16ed",
     "runtime/medaka_process.h": "26c92d0355c48a996d20f7d43549100561b55fa50ed05a096b2d84316f1e2c09",
-    "runtime/medaka_abi.h": "31fe909a4b6d3ed76d8408b7705f33d9e5a94a2101cc1605d73b57900c26171d",
+    "runtime/medaka_abi.h": "c641e9581a80e7fbd836036f1aa1062b1dae9f06b9f3c06d3eabb3a2267ae4a2",
     "scripts/mcp_bench/prototypes/stdio_lease_fixture.c": "a99872a781484c00e719d27c57bd30c4d04d04d1161b4fc682ec04391105fa68",
-    "scripts/mcp_bench/prototypes/stdio_lease_probe.py": "8fe768c33298727bf78d4fa8154cfce9c5ad27c0141775ed7618b4364502a30f",
+    "scripts/mcp_bench/prototypes/stdio_lease_probe.py": "53214f2de906cddffdfbff70f6aa328fbac7550f1e1c5d0087999a3e6df0bcd1",
     "scripts/mcp_bench/prototypes/stdio_descriptor_census.py": "dc0d9c2a8b6b37d224f95695772d25cdb0c8eef4889113ba046fdc2fab69ccac",
     "scripts/mcp_bench/prototypes/stdio_lease_cases/legacy_read.mdk": "69be3f31c63621884395553167019b810e39ad5bffbf0a7c62aaa60f714752b7"
   },
   "patches": {
     "stdio_lease_runtime.c": {
-      "source": "abfd05ff2dad67f5bee67a2b088cf4c8f92d0825375006107b75c16f81ae24f7",
-      "patch": "5218e03c71e0b6efb9e0db46dbbcc5d45eae148ee404cfb4145a70f47012a57f"
+      "source": "341490125bd63630fd4c8c1a397f7689e9e159d741e284b49fad2890da0c10e7",
+      "patch": "4445065747ff4049fbabe3a1f08edcd76809ebdd8bbb3c5341abadf12d0cce28"
     },
     "stdio_lease_process.c": {
       "source": "edbf6be3a35185c0e046ea20dbb56ae5757cc535192c466d9cdd8367fa2c9a0b",

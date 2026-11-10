@@ -1,3 +1,4 @@
+import backend.runtime_layout.{abiVersion}
 import support.symbol_encoding.{encodeComponent}
 
 public export data GeneratedFamily =
@@ -28,6 +29,9 @@ public export data LlvmName =
   | LSlotFunction String String
   | LSlotClosure String String
   | LSlotCall Int
+  | LVectorCall Int
+  | LRuntimeAbi
+  | LPreludeAbi
   | LSuperCount String
   | LConstructor String
   | LGeneratedName GeneratedFamily String String Int
@@ -65,6 +69,9 @@ llvmName (LSlotFunction key method) =
 llvmName (LSlotClosure key method) =
   "mdk.slotclosure.\{encodeComponent key}.\{encodeComponent method}"
 llvmName (LSlotCall arity) = "mdk.slotcall." ++ intToString arity
+llvmName (LVectorCall arity) = "mdk.vectorcall." ++ intToString arity
+llvmName LRuntimeAbi = "mdk_runtime_abi_" ++ intToString abiVersion
+llvmName LPreludeAbi = "mdk.prelude.abi." ++ intToString abiVersion
 llvmName (LSuperCount iface) = "mdk.supers." ++ encodeComponent iface
 llvmName (LConstructor name) = "mdk.ctor." ++ encodeComponent name
 llvmName (LGeneratedName family scope subject ordinal) =

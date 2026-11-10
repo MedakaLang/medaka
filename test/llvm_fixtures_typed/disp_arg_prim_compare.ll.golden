@@ -1,8 +1,9 @@
+; mdk-abi-version 2
 ; Medaka native spike (Stage 2.4) — emitted textual LLVM IR.
 ; Value rep is PROVISIONAL (uniform 64-bit tagged word); see RUNTIME-DESIGN.md.
 declare noalias align 8 ptr @mdk_alloc(i64) allockind("alloc,zeroed") allocsize(0) "alloc-family"="mdk_gc"
 declare noalias align 8 ptr @mdk_alloc_atomic(i64) allockind("alloc,uninitialized") allocsize(0) "alloc-family"="mdk_gc"
-declare i64 @__mdk_apply(i64, i64, ptr)
+declare i64 @__mdk_apply(i64, i64, ptr nocapture readonly)
 declare void @mdk_oob() noreturn
 declare void @mdk_oob_at(i64) noreturn
 declare void @mdk_oob_msg(i64) noreturn
@@ -229,33 +230,34 @@ declare void @mdk_enable_run_stdout_flush(i64)
 ; mdk-module program
 define i32 @mdk_program_main(i32 %argc, ptr %argv) {
 entry:
+  %t0 = load volatile i64, ptr @mdk_runtime_abi_2
   call void @mdk_set_args(i32 %argc, ptr %argv)
-  %t0 = call i64 @mdk.impl.496e74.636f6d70617265(i64 7, i64 11)
-  %t1 = alloca i64
-  %t3 = icmp eq i64 %t0, 8589934593
-  br i1 %t3, label %conyes4, label %connext4
-conyes4:
-  store i64 3, ptr %t1
-  br label %decend2
-connext4:
-  %t5 = icmp eq i64 %t0, 8589934595
-  br i1 %t5, label %conyes6, label %connext6
-conyes6:
-  store i64 5, ptr %t1
-  br label %decend2
-connext6:
-  %t7 = icmp eq i64 %t0, 8589934597
-  br i1 %t7, label %conyes8, label %connext8
-conyes8:
-  store i64 7, ptr %t1
-  br label %decend2
-connext8:
+  %t1 = call i64 @mdk.impl.496e74.636f6d70617265(i64 7, i64 11)
+  %t2 = alloca i64
+  %t4 = icmp eq i64 %t1, 8589934593
+  br i1 %t4, label %conyes5, label %connext5
+conyes5:
+  store i64 3, ptr %t2
+  br label %decend3
+connext5:
+  %t6 = icmp eq i64 %t1, 8589934595
+  br i1 %t6, label %conyes7, label %connext7
+conyes7:
+  store i64 5, ptr %t2
+  br label %decend3
+connext7:
+  %t8 = icmp eq i64 %t1, 8589934597
+  br i1 %t8, label %conyes9, label %connext9
+conyes9:
+  store i64 7, ptr %t2
+  br label %decend3
+connext9:
   call void @mdk_nonexhaustive_match()
   unreachable
-decend2:
-  %t9 = load i64, ptr %t1
-  %t10 = ashr i64 %t9, 1
-  call void @mdk_print_int(i64 %t10)
+decend3:
+  %t10 = load i64, ptr %t2
+  %t11 = ashr i64 %t10, 1
+  call void @mdk_print_int(i64 %t11)
   ret i32 0
 }
 ; mdk-module impl.5f5f757365725f5f3a3a4f72647c496e747c.636f6d70617265
@@ -348,3 +350,5 @@ decend1:
 
 ; mdk-module program
 @mdk_disc_none = private unnamed_addr constant i64 -1
+; mdk-module program
+@mdk_runtime_abi_2 = external constant i64

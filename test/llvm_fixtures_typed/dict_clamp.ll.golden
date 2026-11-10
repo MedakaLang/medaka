@@ -1,8 +1,9 @@
+; mdk-abi-version 2
 ; Medaka native spike (Stage 2.4) — emitted textual LLVM IR.
 ; Value rep is PROVISIONAL (uniform 64-bit tagged word); see RUNTIME-DESIGN.md.
 declare noalias align 8 ptr @mdk_alloc(i64) allockind("alloc,zeroed") allocsize(0) "alloc-family"="mdk_gc"
 declare noalias align 8 ptr @mdk_alloc_atomic(i64) allockind("alloc,uninitialized") allocsize(0) "alloc-family"="mdk_gc"
-declare i64 @__mdk_apply(i64, i64, ptr)
+declare i64 @__mdk_apply(i64, i64, ptr nocapture readonly)
 declare void @mdk_oob() noreturn
 declare void @mdk_oob_at(i64) noreturn
 declare void @mdk_oob_msg(i64) noreturn
@@ -229,30 +230,33 @@ declare void @mdk_enable_run_stdout_flush(i64)
 ; mdk-module program
 define i32 @mdk_program_main(i32 %argc, ptr %argv) {
 entry:
+  %t0 = load volatile i64, ptr @mdk_runtime_abi_2
   call void @mdk_set_args(i32 %argc, ptr %argv)
-  %t0 = call i64 @mdk.user.6d356635663735373336353732356635665f5f6d79436c616d70(i64 ptrtoint (ptr @mdk.gen.dictcell.70726f6772616d..0 to i64), i64 1, i64 21, i64 199)
-  %t1 = ashr i64 %t0, 1
-  call void @mdk_print_int(i64 %t1)
+  %t1 = call i64 @mdk.user.6d356635663735373336353732356635665f5f6d79436c616d70(i64 ptrtoint (ptr @mdk.gen.dictcell.70726f6772616d..0 to i64), i64 1, i64 21, i64 199)
+  %t2 = ashr i64 %t1, 1
+  call void @mdk_print_int(i64 %t2)
   ret i32 0
 }
 ; mdk-module module.5f5f757365725f5f
 define internal i64 @mdk.user.6d356635663735373336353732356635665f5f6d79436c616d70(i64 %arg0, i64 %arg1, i64 %arg2, i64 %arg3) {
 entry:
-  %t0 = call ptr @mdk_alloc(i64 32)
+  %t0 = call ptr @mdk_alloc(i64 40)
   store i64 1, ptr %t0
   %t1 = getelementptr i8, ptr %t0, i64 8
   store i64 ptrtoint (ptr @mdk.gen.lambda.6d6f64756c652e35663566373537333635373235663566..0 to i64), ptr %t1
   %t2 = getelementptr i8, ptr %t0, i64 16
-  store i64 %arg1, ptr %t2
+  store i64 ptrtoint (ptr @mdk.vectorcall.1 to i64), ptr %t2
   %t3 = getelementptr i8, ptr %t0, i64 24
-  store i64 %arg2, ptr %t3
-  %t4 = ptrtoint ptr %t0 to i64
-  %t5 = inttoptr i64 %t4 to ptr
-  %t6 = getelementptr i8, ptr %t5, i64 8
-  %t7 = load i64, ptr %t6
-  %t8 = inttoptr i64 %t7 to ptr
-  %t9 = call i64 %t8(i64 %t4, i64 %arg3)
-  ret i64 %t9
+  store i64 %arg1, ptr %t3
+  %t4 = getelementptr i8, ptr %t0, i64 32
+  store i64 %arg2, ptr %t4
+  %t5 = ptrtoint ptr %t0 to i64
+  %t6 = inttoptr i64 %t5 to ptr
+  %t7 = getelementptr i8, ptr %t6, i64 8
+  %t8 = load i64, ptr %t7
+  %t9 = inttoptr i64 %t8 to ptr
+  %t10 = call i64 %t9(i64 %t5, i64 %arg3)
+  ret i64 %t10
 }
 
 ; mdk-module impl.5f5f757365725f5f3a3a4f72647c496e747c.6c74
@@ -268,6 +272,8 @@ entry:
 ; mdk-module program
 @mdk_disc_none = private unnamed_addr constant i64 -1
 ; mdk-module program
+@mdk_runtime_abi_2 = external constant i64
+; mdk-module program
 define internal i64 @mdk.slot.5f5f757365725f5f3a3a4f72647c496e747c.6c74(i64 %clos, i64 %dict, i64 %arg0, i64 %arg1) {
 entry:
   %t0 = call i64 @mdk.impl.496e74.6c74(i64 %arg0, i64 %arg1)
@@ -275,17 +281,34 @@ entry:
 }
 
 ; mdk-module program
-@mdk.slotclosure.5f5f757365725f5f3a3a4f72647c496e747c.6c74 = internal constant [2 x i64] [i64 3, i64 ptrtoint (ptr @mdk.slot.5f5f757365725f5f3a3a4f72647c496e747c.6c74 to i64)]
+define internal i64 @mdk.vectorcall.3(i64 %clos, ptr %argv) {
+entry:
+  %t0 = getelementptr i64, ptr %argv, i64 0
+  %t1 = load i64, ptr %t0
+  %t2 = getelementptr i64, ptr %argv, i64 1
+  %t3 = load i64, ptr %t2
+  %t4 = getelementptr i64, ptr %argv, i64 2
+  %t5 = load i64, ptr %t4
+  %t6 = inttoptr i64 %clos to ptr
+  %t7 = getelementptr i8, ptr %t6, i64 8
+  %t8 = load i64, ptr %t7
+  %t9 = inttoptr i64 %t8 to ptr
+  %t10 = call i64 %t9(i64 %clos, i64 %t1, i64 %t3, i64 %t5)
+  ret i64 %t10
+}
+
+; mdk-module program
+@mdk.slotclosure.5f5f757365725f5f3a3a4f72647c496e747c.6c74 = internal constant [3 x i64] [i64 3, i64 ptrtoint (ptr @mdk.slot.5f5f757365725f5f3a3a4f72647c496e747c.6c74 to i64), i64 ptrtoint (ptr @mdk.vectorcall.3 to i64)]
 ; mdk-module program
 @mdk.gen.dictcell.70726f6772616d..0 = internal constant [2 x i64] [i64 -54051695436414980, i64 ptrtoint (ptr @mdk.slotclosure.5f5f757365725f5f3a3a4f72647c496e747c.6c74 to i64)]
 ; mdk-module module.5f5f757365725f5f
 define internal i64 @mdk.gen.lambda.6d6f64756c652e35663566373537333635373235663566..0(i64 %clos, i64 %arg0) {
 entry:
   %t0 = inttoptr i64 %clos to ptr
-  %t1 = getelementptr i8, ptr %t0, i64 16
+  %t1 = getelementptr i8, ptr %t0, i64 24
   %t2 = load i64, ptr %t1
   %t3 = inttoptr i64 %clos to ptr
-  %t4 = getelementptr i8, ptr %t3, i64 24
+  %t4 = getelementptr i8, ptr %t3, i64 32
   %t5 = load i64, ptr %t4
   %t6 = call i64 @mdk.impl.496e74.6c74(i64 %arg0, i64 %t2)
   %t7 = ashr i64 %t6, 1
@@ -302,4 +325,17 @@ then13:
   ret i64 %t5
 else13:
   ret i64 %arg0
+}
+
+; mdk-module program
+define internal i64 @mdk.vectorcall.1(i64 %clos, ptr %argv) {
+entry:
+  %t0 = getelementptr i64, ptr %argv, i64 0
+  %t1 = load i64, ptr %t0
+  %t2 = inttoptr i64 %clos to ptr
+  %t3 = getelementptr i8, ptr %t2, i64 8
+  %t4 = load i64, ptr %t3
+  %t5 = inttoptr i64 %t4 to ptr
+  %t6 = call i64 %t5(i64 %clos, i64 %t1)
+  ret i64 %t6
 }

@@ -1,8 +1,9 @@
+; mdk-abi-version 2
 ; Medaka native spike (Stage 2.4) — emitted textual LLVM IR.
 ; Value rep is PROVISIONAL (uniform 64-bit tagged word); see RUNTIME-DESIGN.md.
 declare noalias align 8 ptr @mdk_alloc(i64) allockind("alloc,zeroed") allocsize(0) "alloc-family"="mdk_gc"
 declare noalias align 8 ptr @mdk_alloc_atomic(i64) allockind("alloc,uninitialized") allocsize(0) "alloc-family"="mdk_gc"
-declare i64 @__mdk_apply(i64, i64, ptr)
+declare i64 @__mdk_apply(i64, i64, ptr nocapture readonly)
 declare void @mdk_oob() noreturn
 declare void @mdk_oob_at(i64) noreturn
 declare void @mdk_oob_msg(i64) noreturn
@@ -229,64 +230,65 @@ declare void @mdk_enable_run_stdout_flush(i64)
 ; mdk-module program
 define i32 @mdk_program_main(i32 %argc, ptr %argv) {
 entry:
+  %t0 = load volatile i64, ptr @mdk_runtime_abi_2
   call void @mdk_set_args(i32 %argc, ptr %argv)
-  %t0 = call ptr @mdk_alloc(i64 24)
-  store i64 281474976710656, ptr %t0
-  %t1 = getelementptr i8, ptr %t0, i64 8
-  store i64 7, ptr %t1
-  %t2 = getelementptr i8, ptr %t0, i64 16
-  store i64 562949953421315, ptr %t2
-  %t3 = ptrtoint ptr %t0 to i64
-  %t4 = call ptr @mdk_alloc(i64 24)
-  store i64 281474976710656, ptr %t4
-  %t5 = getelementptr i8, ptr %t4, i64 8
-  store i64 5, ptr %t5
-  %t6 = getelementptr i8, ptr %t4, i64 16
-  store i64 %t3, ptr %t6
-  %t7 = ptrtoint ptr %t4 to i64
-  %t8 = call ptr @mdk_alloc(i64 24)
-  store i64 281474976710656, ptr %t8
-  %t9 = getelementptr i8, ptr %t8, i64 8
-  store i64 3, ptr %t9
-  %t10 = getelementptr i8, ptr %t8, i64 16
-  store i64 %t7, ptr %t10
-  %t11 = ptrtoint ptr %t8 to i64
-  %t12 = call ptr @mdk_alloc(i64 24)
-  store i64 281474976710656, ptr %t12
-  %t13 = getelementptr i8, ptr %t12, i64 8
-  store i64 7, ptr %t13
-  %t14 = getelementptr i8, ptr %t12, i64 16
-  store i64 562949953421315, ptr %t14
-  %t15 = ptrtoint ptr %t12 to i64
-  %t16 = call ptr @mdk_alloc(i64 24)
-  store i64 281474976710656, ptr %t16
-  %t17 = getelementptr i8, ptr %t16, i64 8
-  store i64 5, ptr %t17
-  %t18 = getelementptr i8, ptr %t16, i64 16
-  store i64 %t15, ptr %t18
-  %t19 = ptrtoint ptr %t16 to i64
-  %t20 = call ptr @mdk_alloc(i64 24)
-  store i64 281474976710656, ptr %t20
-  %t21 = getelementptr i8, ptr %t20, i64 8
-  store i64 3, ptr %t21
-  %t22 = getelementptr i8, ptr %t20, i64 16
-  store i64 %t19, ptr %t22
-  %t23 = ptrtoint ptr %t20 to i64
-  %t24 = call i64 @mdk.impl.7a5a5f35665f5f35665f757365725f35665f5f35665f5f32655f4d794c697374.6571(i64 ptrtoint (ptr @mdk.gen.dictcell.70726f6772616d..0 to i64), i64 %t11, i64 %t23)
-  %t25 = ashr i64 %t24, 1
-  %t26 = icmp ne i64 %t25, 0
-  %t28 = alloca i64
-  br i1 %t26, label %then27, label %else27
-then27:
-  store i64 3, ptr %t28
-  br label %end27
-else27:
-  store i64 1, ptr %t28
-  br label %end27
-end27:
-  %t29 = load i64, ptr %t28
-  %t30 = ashr i64 %t29, 1
-  call void @mdk_print_int(i64 %t30)
+  %t1 = call ptr @mdk_alloc(i64 24)
+  store i64 281474976710656, ptr %t1
+  %t2 = getelementptr i8, ptr %t1, i64 8
+  store i64 7, ptr %t2
+  %t3 = getelementptr i8, ptr %t1, i64 16
+  store i64 562949953421315, ptr %t3
+  %t4 = ptrtoint ptr %t1 to i64
+  %t5 = call ptr @mdk_alloc(i64 24)
+  store i64 281474976710656, ptr %t5
+  %t6 = getelementptr i8, ptr %t5, i64 8
+  store i64 5, ptr %t6
+  %t7 = getelementptr i8, ptr %t5, i64 16
+  store i64 %t4, ptr %t7
+  %t8 = ptrtoint ptr %t5 to i64
+  %t9 = call ptr @mdk_alloc(i64 24)
+  store i64 281474976710656, ptr %t9
+  %t10 = getelementptr i8, ptr %t9, i64 8
+  store i64 3, ptr %t10
+  %t11 = getelementptr i8, ptr %t9, i64 16
+  store i64 %t8, ptr %t11
+  %t12 = ptrtoint ptr %t9 to i64
+  %t13 = call ptr @mdk_alloc(i64 24)
+  store i64 281474976710656, ptr %t13
+  %t14 = getelementptr i8, ptr %t13, i64 8
+  store i64 7, ptr %t14
+  %t15 = getelementptr i8, ptr %t13, i64 16
+  store i64 562949953421315, ptr %t15
+  %t16 = ptrtoint ptr %t13 to i64
+  %t17 = call ptr @mdk_alloc(i64 24)
+  store i64 281474976710656, ptr %t17
+  %t18 = getelementptr i8, ptr %t17, i64 8
+  store i64 5, ptr %t18
+  %t19 = getelementptr i8, ptr %t17, i64 16
+  store i64 %t16, ptr %t19
+  %t20 = ptrtoint ptr %t17 to i64
+  %t21 = call ptr @mdk_alloc(i64 24)
+  store i64 281474976710656, ptr %t21
+  %t22 = getelementptr i8, ptr %t21, i64 8
+  store i64 3, ptr %t22
+  %t23 = getelementptr i8, ptr %t21, i64 16
+  store i64 %t20, ptr %t23
+  %t24 = ptrtoint ptr %t21 to i64
+  %t25 = call i64 @mdk.impl.7a5a5f35665f5f35665f757365725f35665f5f35665f5f32655f4d794c697374.6571(i64 ptrtoint (ptr @mdk.gen.dictcell.70726f6772616d..0 to i64), i64 %t12, i64 %t24)
+  %t26 = ashr i64 %t25, 1
+  %t27 = icmp ne i64 %t26, 0
+  %t29 = alloca i64
+  br i1 %t27, label %then28, label %else28
+then28:
+  store i64 3, ptr %t29
+  br label %end28
+else28:
+  store i64 1, ptr %t29
+  br label %end28
+end28:
+  %t30 = load i64, ptr %t29
+  %t31 = ashr i64 %t30, 1
+  call void @mdk_print_int(i64 %t31)
   ret i32 0
 }
 ; mdk-module impl.5f5f757365725f5f3a3a45717c496e747c.6571
@@ -399,6 +401,8 @@ decend1:
 ; mdk-module program
 @mdk_disc_none = private unnamed_addr constant i64 -1
 ; mdk-module program
+@mdk_runtime_abi_2 = external constant i64
+; mdk-module program
 define internal i64 @mdk.slot.5f5f757365725f5f3a3a45717c496e747c.6571(i64 %clos, i64 %dict, i64 %arg0, i64 %arg1) {
 entry:
   %t0 = call i64 @mdk.impl.496e74.6571(i64 %arg0, i64 %arg1)
@@ -406,7 +410,24 @@ entry:
 }
 
 ; mdk-module program
-@mdk.slotclosure.5f5f757365725f5f3a3a45717c496e747c.6571 = internal constant [2 x i64] [i64 3, i64 ptrtoint (ptr @mdk.slot.5f5f757365725f5f3a3a45717c496e747c.6571 to i64)]
+define internal i64 @mdk.vectorcall.3(i64 %clos, ptr %argv) {
+entry:
+  %t0 = getelementptr i64, ptr %argv, i64 0
+  %t1 = load i64, ptr %t0
+  %t2 = getelementptr i64, ptr %argv, i64 1
+  %t3 = load i64, ptr %t2
+  %t4 = getelementptr i64, ptr %argv, i64 2
+  %t5 = load i64, ptr %t4
+  %t6 = inttoptr i64 %clos to ptr
+  %t7 = getelementptr i8, ptr %t6, i64 8
+  %t8 = load i64, ptr %t7
+  %t9 = inttoptr i64 %t8 to ptr
+  %t10 = call i64 %t9(i64 %clos, i64 %t1, i64 %t3, i64 %t5)
+  ret i64 %t10
+}
+
+; mdk-module program
+@mdk.slotclosure.5f5f757365725f5f3a3a45717c496e747c.6571 = internal constant [3 x i64] [i64 3, i64 ptrtoint (ptr @mdk.slot.5f5f757365725f5f3a3a45717c496e747c.6571 to i64), i64 ptrtoint (ptr @mdk.vectorcall.3 to i64)]
 ; mdk-module program
 @mdk.gen.dictcell.70726f6772616d..0 = internal constant [2 x i64] [i64 4190803891842103885, i64 ptrtoint (ptr @mdk.slotclosure.5f5f757365725f5f3a3a45717c496e747c.6571 to i64)]
 ; mdk-module program

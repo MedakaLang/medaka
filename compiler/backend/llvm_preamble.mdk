@@ -42,8 +42,15 @@ runtimeName (RuntimeDecl _ _ name _ _) = name
 -- attributes before the return type are the declaration's, not the type's.
 export
 runtimePrototype : RuntimeDecl -> Prototype
-runtimePrototype (RuntimeDecl _ ret _ params attrs) =
-  FuncProto ret (map (t => LlvmParam t "") params) attrs
+runtimePrototype (RuntimeDecl _ ret name params attrs) =
+  let parameter t =
+    -- Runtime application and every closure vector entry borrow this vector.
+    -- The C indirect call cannot infer this promise from the pointer's const.
+    LlvmParam t (if name == "__mdk_apply" && t == "ptr" then
+      "nocapture readonly"
+    else
+      "")
+  FuncProto ret (map parameter params) attrs
 
 -- the row's `declare` line
 export

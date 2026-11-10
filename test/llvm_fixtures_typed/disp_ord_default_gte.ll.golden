@@ -1,8 +1,9 @@
+; mdk-abi-version 2
 ; Medaka native spike (Stage 2.4) — emitted textual LLVM IR.
 ; Value rep is PROVISIONAL (uniform 64-bit tagged word); see RUNTIME-DESIGN.md.
 declare noalias align 8 ptr @mdk_alloc(i64) allockind("alloc,zeroed") allocsize(0) "alloc-family"="mdk_gc"
 declare noalias align 8 ptr @mdk_alloc_atomic(i64) allockind("alloc,uninitialized") allocsize(0) "alloc-family"="mdk_gc"
-declare i64 @__mdk_apply(i64, i64, ptr)
+declare i64 @__mdk_apply(i64, i64, ptr nocapture readonly)
 declare void @mdk_oob() noreturn
 declare void @mdk_oob_at(i64) noreturn
 declare void @mdk_oob_msg(i64) noreturn
@@ -229,27 +230,28 @@ declare void @mdk_enable_run_stdout_flush(i64)
 ; mdk-module program
 define i32 @mdk_program_main(i32 %argc, ptr %argv) {
 entry:
+  %t0 = load volatile i64, ptr @mdk_runtime_abi_2
   call void @mdk_set_args(i32 %argc, ptr %argv)
-  %t0 = call i64 @mdk.default.7a5a5f35665f5f35665f757365725f35665f5f35665f5f33615f5f33615f4f7264.677465.7a5a5f35665f5f35665f757365725f35665f5f35665f5f33615f5f33615f4f72645f37635f5f35665f5f35665f757365725f35665f5f35665f5f32655f436f6c6f725f37635f(i64 ptrtoint (ptr @mdk.gen.dictcell.70726f6772616d..0 to i64), i64 17179869187, i64 17179869185)
-  %t1 = alloca i64
-  %t3 = icmp eq i64 %t0, 3
-  br i1 %t3, label %conyes4, label %connext4
-conyes4:
-  store i64 3, ptr %t1
-  br label %decend2
-connext4:
-  %t5 = icmp eq i64 %t0, 1
-  br i1 %t5, label %conyes6, label %connext6
-conyes6:
-  store i64 1, ptr %t1
-  br label %decend2
-connext6:
+  %t1 = call i64 @mdk.default.7a5a5f35665f5f35665f757365725f35665f5f35665f5f33615f5f33615f4f7264.677465.7a5a5f35665f5f35665f757365725f35665f5f35665f5f33615f5f33615f4f72645f37635f5f35665f5f35665f757365725f35665f5f35665f5f32655f436f6c6f725f37635f(i64 ptrtoint (ptr @mdk.gen.dictcell.70726f6772616d..0 to i64), i64 17179869187, i64 17179869185)
+  %t2 = alloca i64
+  %t4 = icmp eq i64 %t1, 3
+  br i1 %t4, label %conyes5, label %connext5
+conyes5:
+  store i64 3, ptr %t2
+  br label %decend3
+connext5:
+  %t6 = icmp eq i64 %t1, 1
+  br i1 %t6, label %conyes7, label %connext7
+conyes7:
+  store i64 1, ptr %t2
+  br label %decend3
+connext7:
   call void @mdk_nonexhaustive_match()
   unreachable
-decend2:
-  %t7 = load i64, ptr %t1
-  %t8 = ashr i64 %t7, 1
-  call void @mdk_print_int(i64 %t8)
+decend3:
+  %t8 = load i64, ptr %t2
+  %t9 = ashr i64 %t8, 1
+  call void @mdk_print_int(i64 %t9)
   ret i32 0
 }
 ; mdk-module impl.5f5f757365725f5f3a3a4f72647c496e747c.677465
@@ -379,6 +381,8 @@ decend1:
 ; mdk-module program
 @mdk_disc_none = private unnamed_addr constant i64 -1
 ; mdk-module program
+@mdk_runtime_abi_2 = external constant i64
+; mdk-module program
 define internal i64 @mdk.slot.5f5f757365725f5f3a3a4f72647c5f5f757365725f5f2e436f6c6f727c.636f6d70617265(i64 %clos, i64 %dict, i64 %arg0, i64 %arg1) {
 entry:
   %t0 = call i64 @mdk.impl.7a5a5f35665f5f35665f757365725f35665f5f35665f5f32655f436f6c6f72.636f6d70617265(i64 %arg0, i64 %arg1)
@@ -386,7 +390,24 @@ entry:
 }
 
 ; mdk-module program
-@mdk.slotclosure.5f5f757365725f5f3a3a4f72647c5f5f757365725f5f2e436f6c6f727c.636f6d70617265 = internal constant [2 x i64] [i64 3, i64 ptrtoint (ptr @mdk.slot.5f5f757365725f5f3a3a4f72647c5f5f757365725f5f2e436f6c6f727c.636f6d70617265 to i64)]
+define internal i64 @mdk.vectorcall.3(i64 %clos, ptr %argv) {
+entry:
+  %t0 = getelementptr i64, ptr %argv, i64 0
+  %t1 = load i64, ptr %t0
+  %t2 = getelementptr i64, ptr %argv, i64 1
+  %t3 = load i64, ptr %t2
+  %t4 = getelementptr i64, ptr %argv, i64 2
+  %t5 = load i64, ptr %t4
+  %t6 = inttoptr i64 %clos to ptr
+  %t7 = getelementptr i8, ptr %t6, i64 8
+  %t8 = load i64, ptr %t7
+  %t9 = inttoptr i64 %t8 to ptr
+  %t10 = call i64 %t9(i64 %clos, i64 %t1, i64 %t3, i64 %t5)
+  ret i64 %t10
+}
+
+; mdk-module program
+@mdk.slotclosure.5f5f757365725f5f3a3a4f72647c5f5f757365725f5f2e436f6c6f727c.636f6d70617265 = internal constant [3 x i64] [i64 3, i64 ptrtoint (ptr @mdk.slot.5f5f757365725f5f3a3a4f72647c5f5f757365725f5f2e436f6c6f727c.636f6d70617265 to i64), i64 ptrtoint (ptr @mdk.vectorcall.3 to i64)]
 ; mdk-module program
 define internal i64 @mdk.slot.5f5f757365725f5f3a3a4f72647c5f5f757365725f5f2e436f6c6f727c.677465(i64 %clos, i64 %dict, i64 %arg0, i64 %arg1) {
 entry:
@@ -395,6 +416,6 @@ entry:
 }
 
 ; mdk-module program
-@mdk.slotclosure.5f5f757365725f5f3a3a4f72647c5f5f757365725f5f2e436f6c6f727c.677465 = internal constant [2 x i64] [i64 3, i64 ptrtoint (ptr @mdk.slot.5f5f757365725f5f3a3a4f72647c5f5f757365725f5f2e436f6c6f727c.677465 to i64)]
+@mdk.slotclosure.5f5f757365725f5f3a3a4f72647c5f5f757365725f5f2e436f6c6f727c.677465 = internal constant [3 x i64] [i64 3, i64 ptrtoint (ptr @mdk.slot.5f5f757365725f5f3a3a4f72647c5f5f757365725f5f2e436f6c6f727c.677465 to i64), i64 ptrtoint (ptr @mdk.vectorcall.3 to i64)]
 ; mdk-module program
 @mdk.gen.dictcell.70726f6772616d..0 = internal constant [3 x i64] [i64 4255471835846998265, i64 ptrtoint (ptr @mdk.slotclosure.5f5f757365725f5f3a3a4f72647c5f5f757365725f5f2e436f6c6f727c.636f6d70617265 to i64), i64 ptrtoint (ptr @mdk.slotclosure.5f5f757365725f5f3a3a4f72647c5f5f757365725f5f2e436f6c6f727c.677465 to i64)]

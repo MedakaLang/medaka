@@ -1,8 +1,9 @@
+; mdk-abi-version 2
 ; Medaka native spike (Stage 2.4) — emitted textual LLVM IR.
 ; Value rep is PROVISIONAL (uniform 64-bit tagged word); see RUNTIME-DESIGN.md.
 declare noalias align 8 ptr @mdk_alloc(i64) allockind("alloc,zeroed") allocsize(0) "alloc-family"="mdk_gc"
 declare noalias align 8 ptr @mdk_alloc_atomic(i64) allockind("alloc,uninitialized") allocsize(0) "alloc-family"="mdk_gc"
-declare i64 @__mdk_apply(i64, i64, ptr)
+declare i64 @__mdk_apply(i64, i64, ptr nocapture readonly)
 declare void @mdk_oob() noreturn
 declare void @mdk_oob_at(i64) noreturn
 declare void @mdk_oob_msg(i64) noreturn
@@ -240,67 +241,68 @@ entry:
 ; mdk-module program
 define i32 @mdk_program_main(i32 %argc, ptr %argv) {
 entry:
+  %t0 = load volatile i64, ptr @mdk_runtime_abi_2
   call void @mdk_set_args(i32 %argc, ptr %argv)
   call void @mdk.init.5f5f757365725f5f()
-  %t0 = load i64, ptr @mdk.global.6d356635663735373336353732356635665f5f6c6f
-  %t1 = icmp sle i64 1, %t0
-  %t2 = zext i1 %t1 to i64
-  %t3 = shl i64 %t2, 1
-  %t4 = or i64 %t3, 1
-  %t5 = call i64 @mdk.user.6d356635663735373336353732356635665f5f626974(i64 3, i64 %t4)
-  %t6 = load i64, ptr @mdk.global.6d356635663735373336353732356635665f5f6c6f
-  %t7 = icmp eq i64 1, %t6
-  %t8 = zext i1 %t7 to i64
-  %t9 = shl i64 %t8, 1
-  %t10 = or i64 %t9, 1
-  %t11 = call i64 @mdk.user.6d356635663735373336353732356635665f5f626974(i64 5, i64 %t10)
-  %t12 = sub i64 %t11, 1
-  %t13 = call { i64, i1 } @llvm.sadd.with.overflow.i64(i64 %t5, i64 %t12)
-  %t14 = extractvalue { i64, i1 } %t13, 0
-  %t15 = extractvalue { i64, i1 } %t13, 1
-  br i1 %t15, label %intovf16, label %intok16
-intovf16:
-  %t17 = ashr i64 %t5, 1
-  %t18 = ashr i64 %t11, 1
-  call void @mdk_int_overflow(i64 0, i64 %t17, i64 %t18)
+  %t1 = load i64, ptr @mdk.global.6d356635663735373336353732356635665f5f6c6f
+  %t2 = icmp sle i64 1, %t1
+  %t3 = zext i1 %t2 to i64
+  %t4 = shl i64 %t3, 1
+  %t5 = or i64 %t4, 1
+  %t6 = call i64 @mdk.user.6d356635663735373336353732356635665f5f626974(i64 3, i64 %t5)
+  %t7 = load i64, ptr @mdk.global.6d356635663735373336353732356635665f5f6c6f
+  %t8 = icmp eq i64 1, %t7
+  %t9 = zext i1 %t8 to i64
+  %t10 = shl i64 %t9, 1
+  %t11 = or i64 %t10, 1
+  %t12 = call i64 @mdk.user.6d356635663735373336353732356635665f5f626974(i64 5, i64 %t11)
+  %t13 = sub i64 %t12, 1
+  %t14 = call { i64, i1 } @llvm.sadd.with.overflow.i64(i64 %t6, i64 %t13)
+  %t15 = extractvalue { i64, i1 } %t14, 0
+  %t16 = extractvalue { i64, i1 } %t14, 1
+  br i1 %t16, label %intovf17, label %intok17
+intovf17:
+  %t18 = ashr i64 %t6, 1
+  %t19 = ashr i64 %t12, 1
+  call void @mdk_int_overflow(i64 0, i64 %t18, i64 %t19)
   unreachable
-intok16:
-  %t19 = load i64, ptr @mdk.global.6d356635663735373336353732356635665f5f6869
-  %t20 = icmp eq i64 2228223, %t19
-  %t21 = zext i1 %t20 to i64
-  %t22 = shl i64 %t21, 1
-  %t23 = or i64 %t22, 1
-  %t24 = call i64 @mdk.user.6d356635663735373336353732356635665f5f626974(i64 9, i64 %t23)
-  %t25 = sub i64 %t24, 1
-  %t26 = call { i64, i1 } @llvm.sadd.with.overflow.i64(i64 %t14, i64 %t25)
-  %t27 = extractvalue { i64, i1 } %t26, 0
-  %t28 = extractvalue { i64, i1 } %t26, 1
-  br i1 %t28, label %intovf29, label %intok29
-intovf29:
-  %t30 = ashr i64 %t14, 1
-  %t31 = ashr i64 %t24, 1
-  call void @mdk_int_overflow(i64 0, i64 %t30, i64 %t31)
+intok17:
+  %t20 = load i64, ptr @mdk.global.6d356635663735373336353732356635665f5f6869
+  %t21 = icmp eq i64 2228223, %t20
+  %t22 = zext i1 %t21 to i64
+  %t23 = shl i64 %t22, 1
+  %t24 = or i64 %t23, 1
+  %t25 = call i64 @mdk.user.6d356635663735373336353732356635665f5f626974(i64 9, i64 %t24)
+  %t26 = sub i64 %t25, 1
+  %t27 = call { i64, i1 } @llvm.sadd.with.overflow.i64(i64 %t15, i64 %t26)
+  %t28 = extractvalue { i64, i1 } %t27, 0
+  %t29 = extractvalue { i64, i1 } %t27, 1
+  br i1 %t29, label %intovf30, label %intok30
+intovf30:
+  %t31 = ashr i64 %t15, 1
+  %t32 = ashr i64 %t25, 1
+  call void @mdk_int_overflow(i64 0, i64 %t31, i64 %t32)
   unreachable
-intok29:
-  %t32 = load i64, ptr @mdk.global.6d356635663735373336353732356635665f5f6869
-  %t33 = icmp sle i64 %t32, 2228223
-  %t34 = zext i1 %t33 to i64
-  %t35 = shl i64 %t34, 1
-  %t36 = or i64 %t35, 1
-  %t37 = call i64 @mdk.user.6d356635663735373336353732356635665f5f626974(i64 17, i64 %t36)
-  %t38 = sub i64 %t37, 1
-  %t39 = call { i64, i1 } @llvm.sadd.with.overflow.i64(i64 %t27, i64 %t38)
-  %t40 = extractvalue { i64, i1 } %t39, 0
-  %t41 = extractvalue { i64, i1 } %t39, 1
-  br i1 %t41, label %intovf42, label %intok42
-intovf42:
-  %t43 = ashr i64 %t27, 1
-  %t44 = ashr i64 %t37, 1
-  call void @mdk_int_overflow(i64 0, i64 %t43, i64 %t44)
+intok30:
+  %t33 = load i64, ptr @mdk.global.6d356635663735373336353732356635665f5f6869
+  %t34 = icmp sle i64 %t33, 2228223
+  %t35 = zext i1 %t34 to i64
+  %t36 = shl i64 %t35, 1
+  %t37 = or i64 %t36, 1
+  %t38 = call i64 @mdk.user.6d356635663735373336353732356635665f5f626974(i64 17, i64 %t37)
+  %t39 = sub i64 %t38, 1
+  %t40 = call { i64, i1 } @llvm.sadd.with.overflow.i64(i64 %t28, i64 %t39)
+  %t41 = extractvalue { i64, i1 } %t40, 0
+  %t42 = extractvalue { i64, i1 } %t40, 1
+  br i1 %t42, label %intovf43, label %intok43
+intovf43:
+  %t44 = ashr i64 %t28, 1
+  %t45 = ashr i64 %t38, 1
+  call void @mdk_int_overflow(i64 0, i64 %t44, i64 %t45)
   unreachable
-intok42:
-  %t45 = ashr i64 %t40, 1
-  call void @mdk_print_int(i64 %t45)
+intok43:
+  %t46 = ashr i64 %t41, 1
+  call void @mdk_print_int(i64 %t46)
   ret i32 0
 }
 ; mdk-module module.5f5f757365725f5f
@@ -362,6 +364,8 @@ decend1:
 
 ; mdk-module program
 @mdk_disc_none = private unnamed_addr constant i64 -1
+; mdk-module program
+@mdk_runtime_abi_2 = external constant i64
 ; mdk-module module.5f5f757365725f5f
 @mdk.global.6d356635663735373336353732356635665f5f6c6f = global i64 0
 ; mdk-module module.5f5f757365725f5f
