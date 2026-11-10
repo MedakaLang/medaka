@@ -21,7 +21,7 @@ OPERATIONS = ('read', 'hash', 'read-bytes', 'write', 'append', 'telemetry',
               'write-bytes', 'write-mode', 'fsync')
 ALIASES = ('/proc/self/fd/{fd}', '/dev/fd/{fd}', '/dev/std{direction}', 'symlink')
 SOURCE_HASHES = {
-    'runtime/medaka_rt.c': 'c78397454a5804fe79efa1de686e806488c295e86b84bd97687ba08469796948',
+    'runtime/medaka_rt.c': '500a080fb6883777bfa96b4dd022d1e67573de870d0cc6ebcde0d2d6caa3d18d',
     'runtime/medaka_process.c': '63f394aabd70597d8a343620b80da1731ad91d382061fec541f07647b1558242',
 }
 PREFIX = 'scripts/mcp_bench/prototypes/'

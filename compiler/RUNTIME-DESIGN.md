@@ -399,7 +399,7 @@ NOT separate forked language variants. The ratified middle path:
    needs a write barrier now or later. (§2b)
 4. **Closure ABI & calling convention** — **substantially RATIFIED 2026-06-07** (§8.5):
    uniform `i64`-in/`i64`-out ABI, `musttail`/`tailcc` for guaranteed TCO (spike-proven,
-   self-recursive), and the boxed closure cell `{header, code_ptr, captured…}` with the
+   self-recursive), and the boxed closure cell `{header, code_ptr, vector_ptr, captured…}` with the
    closure word passed as the leading arg. **Still open:** the `panic` **unwind model**
    (abort vs. catchable unwind, §4) and cross-function `musttail` (mutual recursion,
    the prototype-match increment). **Guaranteed tail calls are available on both
@@ -427,7 +427,7 @@ low-bit-one immediates; boxed values are pointers. Constructor headers use
 string is `[tag | byte length | codepoint count | UTF-8 bytes]`; an array is
 `[length | elements]` and therefore does not have a constructor header. Boxed
 Float, U64 and I64 cells hold a header and one payload word. Closures are
-`[arity | code pointer | captures]`; a runtime PAP is
+`[arity | native entry | vector entry | captures]`; a runtime PAP is
 `[-1 | original closure | supplied count | supplied arguments]`. Native method
 tables use `[header | supers | slots | requires]` (§8.7).
 
@@ -605,12 +605,19 @@ recorded inline here):
 
 Native closure calls pass the closure word before value arguments. An exact
 call may call the code pointer directly; otherwise `__mdk_apply` creates or
-flattens a PAP and handles over-application. Its C exact-call switch has arms
-through sixteen value arguments, including leading dictionaries. Larger calls
-through the runtime fail with a panic before invoking the code pointer. Exact
-inline calls have no such limit. The separate buffer constant sizes the PAP
-stack buffer; larger accumulated argument vectors use heap storage.
-No universal tail-call guarantee is implied by this ABI.
+flattens a PAP and handles over-application. ABI v2 closures carry a second
+entry pointer with C signature `word entry(word closure, const word *arguments)`.
+The emitter generates one adapter per arity; it loads the vector elements and
+calls the native entry with individual word arguments, including leading
+dictionaries. Runtime application therefore has no fixed arity limit. Argument
+vectors are read-only and never retained by either runtime application or a
+vector entry; PAPs copy their elements. The LLVM runtime declaration carries
+`nocapture readonly` so callers can rely on this contract without LTO. The buffer
+constant sizes the PAP stack buffer; larger accumulated vectors use heap storage.
+No universal tail-call guarantee is implied by this ABI. Versioned runtime and
+program symbols make the compatibility check bidirectional: new code rejects an
+old runtime, and the runtime rejects code emitted with an older closure layout.
+A separate versioned symbol protects split prelude objects.
 
 ### 8.6 The shared contract + the WasmGC encoding (reconciliation)
 

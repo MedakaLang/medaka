@@ -1,8 +1,9 @@
+; mdk-abi-version 2
 ; Medaka native spike (Stage 2.4) — emitted textual LLVM IR.
 ; Value rep is PROVISIONAL (uniform 64-bit tagged word); see RUNTIME-DESIGN.md.
 declare noalias align 8 ptr @mdk_alloc(i64) allockind("alloc,zeroed") allocsize(0) "alloc-family"="mdk_gc"
 declare noalias align 8 ptr @mdk_alloc_atomic(i64) allockind("alloc,uninitialized") allocsize(0) "alloc-family"="mdk_gc"
-declare i64 @__mdk_apply(i64, i64, ptr)
+declare i64 @__mdk_apply(i64, i64, ptr nocapture readonly)
 declare void @mdk_oob() noreturn
 declare void @mdk_oob_at(i64) noreturn
 declare void @mdk_oob_msg(i64) noreturn
@@ -244,20 +245,25 @@ entry:
 ; mdk-module program
 define i32 @mdk_program_main(i32 %argc, ptr %argv) {
 entry:
+  %t0 = load volatile i64, ptr @mdk_runtime_abi_2
   call void @mdk_set_args(i32 %argc, ptr %argv)
   call void @mdk.init.5f5f757365725f5f()
-  %t0 = load i64, ptr @mdk.global.6d356635663735373336353732356635665f5f617272
-  %t1 = ashr i64 3, 1
-  %t2 = inttoptr i64 %t0 to ptr
-  %t3 = add i64 %t1, 1
-  %t4 = mul i64 %t3, 8
-  %t5 = getelementptr i8, ptr %t2, i64 %t4
-  %t6 = load i64, ptr %t5
-  %t7 = ashr i64 %t6, 1
-  call void @mdk_print_int(i64 %t7)
+  %t1 = load i64, ptr @mdk.global.6d356635663735373336353732356635665f5f617272
+  %t2 = ashr i64 3, 1
+  %t3 = inttoptr i64 %t1 to ptr
+  %t4 = add i64 %t2, 1
+  %t5 = mul i64 %t4, 8
+  %t6 = getelementptr i8, ptr %t3, i64 %t5
+  %t7 = load i64, ptr %t6
+  %t8 = ashr i64 %t7, 1
+  call void @mdk_print_int(i64 %t8)
   ret i32 0
 }
 ; mdk-module program
 @mdk_disc_none = private unnamed_addr constant i64 -1
+; mdk-module program
+@mdk_runtime_abi_2 = external constant i64
+; mdk-module program
+@mdk_program_abi_2 = constant i64 2
 ; mdk-module module.5f5f757365725f5f
 @mdk.global.6d356635663735373336353732356635665f5f617272 = global i64 0

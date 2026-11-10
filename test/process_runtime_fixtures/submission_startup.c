@@ -1,5 +1,6 @@
 #include "medaka_process.h"
 #include "medaka_runtime.h"
+const long long MDK_PROGRAM_ABI_SYMBOL = MDK_ABI_VERSION;
 #include <stdio.h>
 #include <fcntl.h>
 #include <unistd.h>
