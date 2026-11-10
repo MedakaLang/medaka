@@ -249,6 +249,10 @@ typedef long long mdk_i64;
 
 mdk_i64 __mdk_apply(mdk_i64 cw, mdk_i64 argc, const mdk_i64 *argv);
 
+static noreturn void mdk_apply_arity_error(void);
+
+_Static_assert(MDK_RUNTIME_CALL_ARG_MAX == 16, "update mdk_call_exact arms with the ABI limit");
+
 /* call `code`(cw, argv[0..argc-1]) — argc statically-typed via a small switch. */
 static mdk_i64 mdk_call_exact(mdk_i64 code, mdk_i64 cw, mdk_i64 argc,
                               const mdk_i64 *a) {
@@ -262,13 +266,16 @@ static mdk_i64 mdk_call_exact(mdk_i64 code, mdk_i64 cw, mdk_i64 argc,
     case 6:  return ((mdk_i64(*)(mdk_i64,mdk_i64,mdk_i64,mdk_i64,mdk_i64,mdk_i64,mdk_i64))code)(cw,a[0],a[1],a[2],a[3],a[4],a[5]);
     case 7:  return ((mdk_i64(*)(mdk_i64,mdk_i64,mdk_i64,mdk_i64,mdk_i64,mdk_i64,mdk_i64,mdk_i64))code)(cw,a[0],a[1],a[2],a[3],a[4],a[5],a[6]);
     case 8:  return ((mdk_i64(*)(mdk_i64,mdk_i64,mdk_i64,mdk_i64,mdk_i64,mdk_i64,mdk_i64,mdk_i64,mdk_i64))code)(cw,a[0],a[1],a[2],a[3],a[4],a[5],a[6],a[7]);
+    case 9: return ((mdk_i64(*)(mdk_i64,mdk_i64,mdk_i64,mdk_i64,mdk_i64,mdk_i64,mdk_i64,mdk_i64,mdk_i64,mdk_i64))code)(cw,a[0],a[1],a[2],a[3],a[4],a[5],a[6],a[7],a[8]);
+    case 10: return ((mdk_i64(*)(mdk_i64,mdk_i64,mdk_i64,mdk_i64,mdk_i64,mdk_i64,mdk_i64,mdk_i64,mdk_i64,mdk_i64,mdk_i64))code)(cw,a[0],a[1],a[2],a[3],a[4],a[5],a[6],a[7],a[8],a[9]);
+    case 11: return ((mdk_i64(*)(mdk_i64,mdk_i64,mdk_i64,mdk_i64,mdk_i64,mdk_i64,mdk_i64,mdk_i64,mdk_i64,mdk_i64,mdk_i64,mdk_i64))code)(cw,a[0],a[1],a[2],a[3],a[4],a[5],a[6],a[7],a[8],a[9],a[10]);
+    case 12: return ((mdk_i64(*)(mdk_i64,mdk_i64,mdk_i64,mdk_i64,mdk_i64,mdk_i64,mdk_i64,mdk_i64,mdk_i64,mdk_i64,mdk_i64,mdk_i64,mdk_i64))code)(cw,a[0],a[1],a[2],a[3],a[4],a[5],a[6],a[7],a[8],a[9],a[10],a[11]);
+    case 13: return ((mdk_i64(*)(mdk_i64,mdk_i64,mdk_i64,mdk_i64,mdk_i64,mdk_i64,mdk_i64,mdk_i64,mdk_i64,mdk_i64,mdk_i64,mdk_i64,mdk_i64,mdk_i64))code)(cw,a[0],a[1],a[2],a[3],a[4],a[5],a[6],a[7],a[8],a[9],a[10],a[11],a[12]);
+    case 14: return ((mdk_i64(*)(mdk_i64,mdk_i64,mdk_i64,mdk_i64,mdk_i64,mdk_i64,mdk_i64,mdk_i64,mdk_i64,mdk_i64,mdk_i64,mdk_i64,mdk_i64,mdk_i64,mdk_i64))code)(cw,a[0],a[1],a[2],a[3],a[4],a[5],a[6],a[7],a[8],a[9],a[10],a[11],a[12],a[13]);
+    case 15: return ((mdk_i64(*)(mdk_i64,mdk_i64,mdk_i64,mdk_i64,mdk_i64,mdk_i64,mdk_i64,mdk_i64,mdk_i64,mdk_i64,mdk_i64,mdk_i64,mdk_i64,mdk_i64,mdk_i64,mdk_i64))code)(cw,a[0],a[1],a[2],a[3],a[4],a[5],a[6],a[7],a[8],a[9],a[10],a[11],a[12],a[13],a[14]);
+    case 16: return ((mdk_i64(*)(mdk_i64,mdk_i64,mdk_i64,mdk_i64,mdk_i64,mdk_i64,mdk_i64,mdk_i64,mdk_i64,mdk_i64,mdk_i64,mdk_i64,mdk_i64,mdk_i64,mdk_i64,mdk_i64,mdk_i64))code)(cw,a[0],a[1],a[2],a[3],a[4],a[5],a[6],a[7],a[8],a[9],a[10],a[11],a[12],a[13],a[14],a[15]);
     default:
-      /* arity > 8: saturate 8 at a time, then apply the surplus. */
-      {
-        mdk_i64 r = ((mdk_i64(*)(mdk_i64,mdk_i64,mdk_i64,mdk_i64,mdk_i64,mdk_i64,mdk_i64,mdk_i64,mdk_i64))code)
-                      (cw,a[0],a[1],a[2],a[3],a[4],a[5],a[6],a[7]);
-        return __mdk_apply(r, argc - 8, a + 8);
-      }
+      mdk_apply_arity_error();
   }
 }
 
@@ -1354,6 +1361,11 @@ static void mdk_gc_warn(char *msg, GC_word arg) {
    runtimePanic); mdk_panic strips that and prints verbatim, else it adds the
    E-PANIC banner.  A user panic message never begins with 0x01. */
 noreturn void mdk_panic(long long w) { mdk_panic_at(w, 0); }
+
+static noreturn void mdk_apply_arity_error(void) {
+  static const char message[] = "runtime closure application exceeds supported arity";
+  mdk_panic_at(mdk_str_lit(message, sizeof message - 1), 0);
+}
 
 /* Integer divide/modulo by zero traps (LLVM emitter guards the divisor before
    the hardware sdiv/srem, whose zero-divisor behaviour is UB → silent garbage +

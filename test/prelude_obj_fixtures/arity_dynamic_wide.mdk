@@ -1,0 +1,178 @@
+-- Each weighted sum is sum(i*i), so dropped or reordered arguments change it.
+
+sum8 a1 a2 a3 a4 a5 a6 a7 a8 =
+  1 * a1 + 2 * a2 + 3 * a3 + 4 * a4 + 5 * a5 + 6 * a6 + 7 * a7 + 8 * a8
+
+call8 f =
+  let p = f 1
+  let q = p 2
+  q 3 4 5 6 7 8
+
+sum9 a1 a2 a3 a4 a5 a6 a7 a8 a9 =
+  1 * a1 + 2 * a2 + 3 * a3 + 4 * a4 + 5 * a5 + 6 * a6 + 7 * a7 + 8 * a8 + 9 * a9
+
+call9 f =
+  let p = f 1
+  let q = p 2
+  q 3 4 5 6 7 8 9
+
+sum10 a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 =
+  1 * a1
+    + 2 * a2
+    + 3 * a3
+    + 4 * a4
+    + 5 * a5
+    + 6 * a6
+    + 7 * a7
+    + 8 * a8
+    + 9 * a9
+    + 10 * a10
+
+call10 f =
+  let p = f 1
+  let q = p 2
+  q 3 4 5 6 7 8 9 10
+
+sum11 a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 =
+  1 * a1
+    + 2 * a2
+    + 3 * a3
+    + 4 * a4
+    + 5 * a5
+    + 6 * a6
+    + 7 * a7
+    + 8 * a8
+    + 9 * a9
+    + 10 * a10
+    + 11 * a11
+
+call11 f =
+  let p = f 1
+  let q = p 2
+  q 3 4 5 6 7 8 9 10 11
+
+sum12 a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12 =
+  1 * a1
+    + 2 * a2
+    + 3 * a3
+    + 4 * a4
+    + 5 * a5
+    + 6 * a6
+    + 7 * a7
+    + 8 * a8
+    + 9 * a9
+    + 10 * a10
+    + 11 * a11
+    + 12 * a12
+
+call12 f =
+  let p = f 1
+  let q = p 2
+  q 3 4 5 6 7 8 9 10 11 12
+
+sum13 a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12 a13 =
+  1 * a1
+    + 2 * a2
+    + 3 * a3
+    + 4 * a4
+    + 5 * a5
+    + 6 * a6
+    + 7 * a7
+    + 8 * a8
+    + 9 * a9
+    + 10 * a10
+    + 11 * a11
+    + 12 * a12
+    + 13 * a13
+
+call13 f =
+  let p = f 1
+  let q = p 2
+  q 3 4 5 6 7 8 9 10 11 12 13
+
+sum14 a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12 a13 a14 =
+  1 * a1
+    + 2 * a2
+    + 3 * a3
+    + 4 * a4
+    + 5 * a5
+    + 6 * a6
+    + 7 * a7
+    + 8 * a8
+    + 9 * a9
+    + 10 * a10
+    + 11 * a11
+    + 12 * a12
+    + 13 * a13
+    + 14 * a14
+
+call14 f =
+  let p = f 1
+  let q = p 2
+  q 3 4 5 6 7 8 9 10 11 12 13 14
+
+sum15 a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12 a13 a14 a15 =
+  1 * a1
+    + 2 * a2
+    + 3 * a3
+    + 4 * a4
+    + 5 * a5
+    + 6 * a6
+    + 7 * a7
+    + 8 * a8
+    + 9 * a9
+    + 10 * a10
+    + 11 * a11
+    + 12 * a12
+    + 13 * a13
+    + 14 * a14
+    + 15 * a15
+
+call15 f =
+  let p = f 1
+  let q = p 2
+  q 3 4 5 6 7 8 9 10 11 12 13 14 15
+
+sum16 a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12 a13 a14 a15 a16 =
+  1 * a1
+    + 2 * a2
+    + 3 * a3
+    + 4 * a4
+    + 5 * a5
+    + 6 * a6
+    + 7 * a7
+    + 8 * a8
+    + 9 * a9
+    + 10 * a10
+    + 11 * a11
+    + 12 * a12
+    + 13 * a13
+    + 14 * a14
+    + 15 * a15
+    + 16 * a16
+
+call16 f =
+  let p = f 1
+  let q = p 2
+  q 3 4 5 6 7 8 9 10 11 12 13 14 15 16
+
+makeWide k = a b c d e f g h i => k + a + b + c + d + e + f + g + h + i
+
+wideResult a b c d e f g h i =
+  let total = a + b + c + d + e + f + g + h + i
+  if total > 0 then x => total + x else x => x
+
+overWide f = f 1 2 3 4 5 6 7 8 9 10
+
+main =
+  println (call8 sum8)
+  println (call9 sum9)
+  println (call10 sum10)
+  println (call11 sum11)
+  println (call12 sum12)
+  println (call13 sum13)
+  println (call14 sum14)
+  println (call15 sum15)
+  println (call16 sum16)
+  println (call9 (makeWide 100))
+  println (overWide wideResult)

@@ -1,22 +1,22 @@
 {
   "schema": 1,
   "source_pins": {
-    "runtime/medaka_rt.c": "3091ecfe2b0ee1820f7dc7718ad465d1f6fa59218e60550e4e1d79b8d6f102d9",
+    "runtime/medaka_rt.c": "e3dfa1a36bf5f28e2d7a4d7249dbc9169c04a41057c624e629db5af1e4c6797a",
     "runtime/medaka_process.c": "63f394aabd70597d8a343620b80da1731ad91d382061fec541f07647b1558242",
+    "stdlib/core.mdk": "1287a1e1f41d960f8328f2dde3d999aefb3edd216bc5f64e03a5c697374841db",
+    "compiler/medaka.toml": "71e3b0f835a66dbbbd249d91241c006a978d0e5f0f9b760b4eff9f98cf31a5e1",
     "runtime/medaka_runtime.h": "ba247ac2ee795ab257abcb51662d14a4633aa792f6060e395b120e87488f16ed",
     "runtime/medaka_process.h": "26c92d0355c48a996d20f7d43549100561b55fa50ed05a096b2d84316f1e2c09",
-    "runtime/medaka_abi.h": "c0e087ec753d0108e2faf05f625e1aafc97c459cabf589529f6133560922e35b",
-    "scripts/mcp_bench/prototypes/stdio_lease_fixture.c": "718ae92ae2d7d79a9a264c8db8a64f2990558608456d08d88b92264976861600",
-    "scripts/mcp_bench/prototypes/stdio_lease_probe.py": "937db8ecdd60d4736ec3e27695d3a555ac6fcd81f7871dee6fc52442a6cd4a70",
-    "scripts/mcp_bench/prototypes/stdio_descriptor_census.py": "a462ef03e8026cb80873da3a3885fe9f620cc6299fae3b87647ac5217dc5959d",
-    "scripts/mcp_bench/prototypes/stdio_lease_cases/legacy_read.mdk": "69be3f31c63621884395553167019b810e39ad5bffbf0a7c62aaa60f714752b7",
-    "stdlib/core.mdk": "1287a1e1f41d960f8328f2dde3d999aefb3edd216bc5f64e03a5c697374841db",
-    "compiler/medaka.toml": "71e3b0f835a66dbbbd249d91241c006a978d0e5f0f9b760b4eff9f98cf31a5e1"
+    "runtime/medaka_abi.h": "31fe909a4b6d3ed76d8408b7705f33d9e5a94a2101cc1605d73b57900c26171d",
+    "scripts/mcp_bench/prototypes/stdio_lease_fixture.c": "a99872a781484c00e719d27c57bd30c4d04d04d1161b4fc682ec04391105fa68",
+    "scripts/mcp_bench/prototypes/stdio_lease_probe.py": "2fe0d43a8f35f312a64def67310d462e02bc07bc0c244abe28be71b07a6d8e88",
+    "scripts/mcp_bench/prototypes/stdio_descriptor_census.py": "dc0d9c2a8b6b37d224f95695772d25cdb0c8eef4889113ba046fdc2fab69ccac",
+    "scripts/mcp_bench/prototypes/stdio_lease_cases/legacy_read.mdk": "69be3f31c63621884395553167019b810e39ad5bffbf0a7c62aaa60f714752b7"
   },
   "patches": {
     "stdio_lease_runtime.c": {
-      "source": "482aefc08de7b2d98d56b1e7e52b43c55086ccaff0a10a3484bcae8b254e07d7",
-      "patch": "01fd6ee1ab834484a941203c5164ed90e96bffccce656cdfeb31cf2426182bdd"
+      "source": "cf1cea8f60141fae7ce884d8a78c4f7c8405f3740f9464aa52d02ac231ce0793",
+      "patch": "ab167371810db36a55befee9fd63691fc576e330dd1fe882f79c4437501f5ab0"
     },
     "stdio_lease_process.c": {
       "source": "edbf6be3a35185c0e046ea20dbb56ae5757cc535192c466d9cdd8367fa2c9a0b",

@@ -1,5 +1,7 @@
 import test.{Expectation, expectAll, expectAtLeast, expectEqual, fail, pass}
-import test_process.{medakaBin, medakaRoot, boundedVerb, withScratchDir}
+import test_process.{
+  medakaBin, medakaRoot, boundedVerb, withScratchDir, expectSpawnFails
+}
 import list.{head, last}
 import string.{contains, startsWith, lines, words, split, join, replaceOnce}
 
@@ -282,3 +284,31 @@ runGate dir = match prepare dir
 
 test "runtime C definitions match every derived LLVM ABI row" =
   withScratchDir runGate
+
+wideLimitSource : String
+wideLimitSource =
+  """
+sumWide a b c d e f g h i j k l m n o p q = a + q
+call f =
+  let partial = f 1
+  partial 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17
+main = println (call sumWide)
+"""
+
+wideLimit : String -> <Exec, IO, FileRead, FileWrite> Expectation
+wideLimit dir =
+  let source = dir ++ "/wide.mdk"
+  let binary = dir ++ "/wide"
+  match writeFile source wideLimitSource
+    Err e => fail e
+    Ok _ => match boundedVerb (medakaBin ()) ["build", source, "-o", binary]
+      Ok (0, _, _) =>
+        expectSpawnFails
+          binary
+          []
+          "runtime closure application exceeds supported arity"
+      Ok (_, out, err) => fail ("wide closure build failed: " ++ out ++ err)
+      Err e => fail e
+
+test "runtime application above the ABI limit refuses before calling code" =
+  withScratchDir wideLimit

@@ -42,6 +42,9 @@ runExit bin =
 -- Fixtures absent here have no value pin; the inline and prebuilt links must still
 -- agree on them.
 pinOf : String -> String
+pinOf "arity_dynamic_wide" =
+  "204\n285\n385\n506\n650\n819\n1015\n1240\n1496\n145\n55\n"
+pinOf "arity_dynamic_nine" = "before\n45\n"
 pinOf "arity_static" = "123\n"
 pinOf "arity_dynamic_direct" = "123\n"
 pinOf "arity_dynamic_dispatch_first" = "1\n42\n1\n2\n53\n2\n3\n64\n"
@@ -84,6 +87,8 @@ sampleSrcs () = [
   underRoot "test/engine_fixtures/init_order_local_impl.mdk",
   underRoot "test/engine_fixtures/init_panic_before_output.mdk",
   underRoot "test/engine_fixtures/init_exit_unforced.mdk",
+  underRoot "test/prelude_obj_fixtures/arity_dynamic_wide.mdk",
+  underRoot "test/prelude_obj_fixtures/arity_dynamic_nine.mdk",
   underRoot "test/prelude_obj_fixtures/arity_static.mdk",
   underRoot "test/prelude_obj_fixtures/arity_dynamic_direct.mdk",
   underRoot "test/prelude_obj_fixtures/arity_dynamic_dispatch_first.mdk",

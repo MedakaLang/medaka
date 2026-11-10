@@ -606,9 +606,10 @@ recorded inline here):
 Native closure calls pass the closure word before value arguments. An exact
 call may call the code pointer directly; otherwise `__mdk_apply` creates or
 flattens a PAP and handles over-application. Its C exact-call switch has arms
-through eight value arguments. The separate sixteen-argument constant sizes the
-PAP stack buffer; it is not a guarantee that partial or over-application at
-that arity works. Wide dynamic partial and over calls remain tracked in #4790.
+through sixteen value arguments, including leading dictionaries. Larger calls
+through the runtime fail with a panic before invoking the code pointer. Exact
+inline calls have no such limit. The separate buffer constant sizes the PAP
+stack buffer; larger accumulated argument vectors use heap storage.
 No universal tail-call guarantee is implied by this ABI.
 
 ### 8.6 The shared contract + the WasmGC encoding (reconciliation)
