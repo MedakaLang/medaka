@@ -267,6 +267,14 @@ the next clause; exhausted clauses trap with `MATCH_FAIL`, and refuted lets use
 `LET_REFUTED`. These traps currently carry the synthetic source site. Recursive
 non-variable patterns and unstamped record/range patterns remain unsupported.
 
+Guarded function clauses carry an immutable next-clause target through the Core
+guard-chain forms. The compiler's bare fallthrough marker branches there; the last
+clause ends in `MATCH_FAIL`. The expression context tracks pending operands so
+a fallthrough inside a call argument or recursive initializer discards them before
+entering the next clause. Ordinary decision-tree misses remain traps. Nested
+functions and group value initializers have independent continuation scopes, so
+a local failure cannot resume an enclosing function's clause chain.
+
 Recursive local bindings allocate every shared cell before running an initializer.
 `CELL_NEW` creates a cell holding Unit (native tagged word `1`); `CELL_SET`
 consumes a cell followed by its new value and produces no value. Group members

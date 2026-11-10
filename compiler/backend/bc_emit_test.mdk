@@ -779,3 +779,105 @@ test "runtime externs can be captured and partially applied" = withObject
     expectTrue (length (object : BytecodeObject).functions >= 5),
     expectEqual (Ok ()) (validateObject object),
   ])
+
+test "boolean clause guards branch to the next clause on failure" = withObject
+  "choose x\n  | x = 1\nchoose x = 2\nmain = choose False\n"
+  (object => expectAll [
+    expectEqual
+      [
+        Instruction 1 [0],
+        Instruction 2 [1],
+        Instruction 1 [1],
+        Instruction 20 [30],
+        Instruction 0 [0],
+        Instruction 19 [35],
+        Instruction 19 [36],
+        Instruction 35 [],
+        Instruction 1 [0],
+        Instruction 2 [2],
+        Instruction 0 [1],
+        Instruction 35 [],
+      ]
+      (instructions object 0),
+    expectEqual (Ok ()) (validateObject object),
+  ])
+
+test "a failed last clause guard traps as nonexhaustive" = withObject
+  "choose x\n  | x = 1\nmain = choose False\n"
+  (object => expectAll [
+    expectTrue (elem (Instruction 27 [0]) (instructions object 0)),
+    expectEqual (Ok ()) (validateObject object),
+  ])
+
+test "refutable clause guards preserve their next-clause continuation" = withObject
+  "choose x\n  | [v] <- x = v\nchoose _ = 9\nmain = choose []\n"
+  (object => expectAll [
+    expectTrue (any ((Instruction op _) => op == 24) (instructions object 0)),
+    expectEqual
+      0
+      (count ((Instruction op _) => op == 59) (instructions object 0)),
+    expectEqual
+      2
+      (count ((Instruction op _) => op == 35) (instructions object 0)),
+    expectEqual (Ok ()) (validateObject object),
+  ])
+
+test "ordinary match failures remain traps inside guarded clauses" = withObject
+  "choose x\n  | x = match []\n    [v] => v\nchoose _ = 9\nmain = choose True\n"
+  (object => expectAll [
+    expectTrue (any ((Instruction op _) => op == 27) (instructions object 0)),
+    expectEqual
+      2
+      (count ((Instruction op _) => op == 35) (instructions object 0)),
+    expectEqual (Ok ()) (validateObject object),
+  ])
+
+test "local lambdas own their nonexhaustive continuation" = withObject
+  "choose x\n  | x = y => if y then 1 else __fallthrough__ ()\nchoose _ = y => 2\nmain = choose True False\n"
+  (object => expectAll [
+    expectTrue (elem (Instruction 27 [0]) (instructions object 1)),
+    expectEqual (Ok ()) (validateObject object),
+  ])
+
+test "clause fallthrough discards pending direct-call arguments" = withObject
+  "pair a b = (a, b)\nchoose x\n  | x = pair 1 (__fallthrough__ ())\nchoose x = (2, 3)\nmain = choose True\n"
+  (object => expectAll [
+    expectTrue (elem (Instruction 3 []) (instructions object 1)),
+    expectEqual (Ok ()) (validateObject object),
+  ])
+
+test "clause fallthrough discards the dynamic head and preceding arguments" = withObject
+  "choose k x\n  | x = k 1 (__fallthrough__ ())\nchoose k x = 42\nmain = choose (a b => a) True\n"
+  (object => expectAll [
+    expectEqual
+      2
+      (count ((Instruction op _) => op == 3) (instructions object 0)),
+    expectEqual (Ok ()) (validateObject object),
+  ])
+
+test "clause fallthrough discards the pending recursive cell" = withObject
+  "choose x\n  | x =\n    let rec value = __fallthrough__ ()\n    value\nchoose x = 42\nmain = choose True\n"
+  (object => expectAll [
+    expectTrue (elem (Instruction 8 []) (instructions object 0)),
+    expectEqual
+      1
+      (count ((Instruction op _) => op == 3) (instructions object 0)),
+    expectEqual (Ok ()) (validateObject object),
+  ])
+
+test "a user function named like the guard marker remains an ordinary call" = withObject
+  "__fallthrough__ x = 42\nmain = __fallthrough__ ()\n"
+  (object => expectAll [
+    expectTrue (elem (Instruction 29 [0, 1]) (instructions object 1)),
+    expectEqual
+      0
+      (count ((Instruction op _) => op == 27) (instructions object 1)),
+    expectEqual (Ok ()) (validateObject object),
+  ])
+
+test "a group value initializer cannot fall through its enclosing clause" = withObject
+  "choose x\n  | x = value\n    where\n      value = __fallthrough__ ()\nchoose x = 42\nmain = choose True\n"
+  (object => expectAll [
+    expectTrue (elem (Instruction 27 [0]) (instructions object 0)),
+    expectEqual (Ok ()) (validateObject object),
+  ])

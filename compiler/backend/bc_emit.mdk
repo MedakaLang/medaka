@@ -29,6 +29,7 @@ import ir.core_ir.{
 }
 import map as M
 import list.{reverse, zip}
+import support.util.{fallthroughName}
 
 child : FunctionEmit -> FramedNode -> ChildRole -> Result EmitFault FramedNode
 child output node wanted = go node.children
@@ -92,12 +93,12 @@ emitMany : EmitState ->
   FunctionEmit ->
   List (ChildRole, FramedNode) ->
   Result EmitFault Unit
-emitMany state output = go
+emitMany state output = go output.stackBase
   where
-    go [] = Ok ()
-    go ((_, value) :: rest) = do
-      emitExpr state output value
-      go rest
+    go _ [] = Ok ()
+    go base ((_, value) :: rest) = do
+      emitExpr state { output | stackBase = base } value
+      go (base + 1) rest
 
 emitCaptures : FunctionEmit -> List Capture -> Result EmitFault Unit
 emitCaptures output = go
@@ -195,7 +196,7 @@ emitCall state output node (CallSite mode tail) = do
       Ok (instruction output 31 [index, length args])
     _ => do
       emitExpr state output head
-      emitMany state output args
+      emitMany state { output | stackBase = output.stackBase + 1 } args
       Ok (instruction output (if tail then 34 else 32) [length args])
 
 consValues : FunctionEmit -> Int -> Unit
@@ -223,7 +224,7 @@ emitBlock state output node = start
         match statement
           CSLet True pattern _ =>
             emitRecursiveValue
-              (emitExpr state output)
+              (emitExpr state { output | stackBase = output.stackBase + 1 })
               output
               pattern
               bindings
@@ -318,25 +319,73 @@ emitUpdate state output node name fields variant =
       Ok (instruction output 11 [constant, arity])
     _ => failure output "update has no matching constructor metadata"
 
+-- The immutable target follows only the forms in the Core guard-chain walk.
+-- Match failure remains a trap; nested functions and group initializers own
+-- their own continuation scope.
+guardScope : FunctionEmit -> CExpr -> FunctionEmit
+guardScope output (CVar _ _ | CApp _ _ _ | CIf _ _ _ | CLet _ _ _ _ | CLetGroup _ _ | CBlock _ | CDecision _ _ _) =
+  output
+guardScope output (CLit _ | CLam _ _ | CMatch _ _ | CBinPrim _ _ _ _ _ | CUnOp _ _ | CTuple _ | CList _ | CRecord _ _ | CFieldAccess _ _ _ _ | CRecordUpdate _ _ _ | CVariantUpdate _ _ _ | CArray _ | CRangeList _ _ _ | CRangeArray _ _ _ | CMethod _ _ | CDict _ _) =
+  { output | fallthroughTarget = None }
+
+dropPending : FunctionEmit -> Int -> Unit
+dropPending output count =
+  if count > 0 then
+    instruction output 3 []
+    dropPending output (count - 1)
+
+emitFallthrough : FunctionEmit -> Result EmitFault Unit
+emitFallthrough output = Ok (match output.fallthroughTarget
+  Some target =>
+    dropPending output output.stackBase
+    write output (Emit 19 [LabelTarget target])
+  None => instruction output 27 [0])
+
+emitSentinelCall : EmitState ->
+  FunctionEmit ->
+  FramedNode ->
+  CallSite ->
+  Result EmitFault Unit
+emitSentinelCall state output node site = do
+  head <- child output node AppHead
+  match head.reads
+    [read] if read.access == GlobalName fallthroughName
+      && not (M.has fallthroughName !state.globals) => emitFallthrough output
+    _ => emitCall state output node site
+
 emitExpr : EmitState -> FunctionEmit -> FramedNode -> Result EmitFault Unit
-emitExpr state output node = match node.source
+emitExpr state output node =
+  emitFramed state (guardScope output node.source) node
+
+emitFramed : EmitState -> FunctionEmit -> FramedNode -> Result EmitFault Unit
+emitFramed state output node = match node.source
   CLit value => do
     index <- literal state value
     Ok (instruction output 0 [index])
   CVar _ _ => match node.reads
     [read] => emitRead state output read
     _ => failure output "variable has no unique framed read"
+  CApp (CVar name _) [CLit LUnit] site if name == fallthroughName =>
+    emitSentinelCall state output node site
   CApp _ _ site => emitCall state output node site
   CLam _ _ => emitLambda state output node
   CLet False pattern _ _ => emitLet state output node pattern
   CLet True pattern _ _ => do
     value <- child output node LetRhs
     bindings <- patternBindings output node
-    emitRecursiveValue (emitExpr state output) output pattern bindings value
+    emitRecursiveValue
+      (emitExpr state { output | stackBase = output.stackBase + 1 })
+      output
+      pattern
+      bindings
+      value
     emitChild state output node LetBody
   CLetGroup binds _ => do
     emitGroupValues
-      (emitExpr state output)
+      (emitExpr state { output |
+        fallthroughTarget = None,
+        stackBase = output.stackBase + 1,
+      })
       (emitClosure state output)
       output
       node
@@ -411,8 +460,13 @@ emitClause state output failed clause =
   let (CClause patterns _) = clause.source
   do
     parameters state output failed patterns clause.parameters
-    emitExpr state output clause.body
+    emitExpr state { output | fallthroughTarget = Some failed } clause.body
     Ok (instruction output 35 [])
+
+targetsLabel : Int -> List AsmItem -> Bool
+targetsLabel target = any (item => match item
+  Emit _ operands => any (== LabelTarget target) operands
+  Label _ => False)
 
 emitClauses : EmitState ->
   FunctionEmit ->
@@ -426,7 +480,7 @@ emitClauses state output = go
       emitClause state output failed clause
       let (CClause patterns _) = clause.source
       let _ =
-        if any patternCanFail patterns then
+        if any patternCanFail patterns || targetsLabel failed !output.code then
           write output (Label failed)
           instruction output 27 [0]
       Ok ()
