@@ -132,11 +132,26 @@ checkedClosureCall : CallModifier ->
   SymbolOrigin ->
   CallCoverage ->
   Result SymbolDefect (CallCoverage, String)
-checkedClosureCall modifier pointer words origin (CallCoverage next entries) =
+checkedClosureCall modifier pointer words =
+  checkedNativeIndirectCall
+    modifier
+    pointer
+    "i64"
+    (map (word => ("i64", word)) words)
+
+export
+checkedNativeIndirectCall : CallModifier ->
+  String ->
+  String ->
+  List (String, String) ->
+  SymbolOrigin ->
+  CallCoverage ->
+  Result SymbolDefect (CallCoverage, String)
+checkedNativeIndirectCall modifier pointer ret ops origin (CallCoverage next entries) =
   do
-    let arguments = joinWith ", " (map (word => "i64 \{word}") words)
+    let arguments = joinWith ", " (map ((ty, value) => "\{ty} \{value}") ops)
     let text =
-      "\{modifierText modifier}call tailcc i64 \{pointer}(\{arguments})"
+      "\{modifierText modifier}call tailcc \{ret} \{pointer}(\{arguments})"
     tokens <- rawTokens text
     pointerTokens <- rawTokens pointer
     if map tokenText pointerTokens /= [pointer]
@@ -150,14 +165,14 @@ checkedClosureCall modifier pointer words origin (CallCoverage next entries) =
         /= 1 then
       Err
         (UncheckedText
-          "closure call requires one indirect native word call"
+          "native indirect call requires one local code pointer"
           origin)
     else
       let key = intToString next
       let receipt = Receipt {
         text = text,
         sym = None,
-        shape = CallShape TailCC "i64" (map (_ => "i64") words),
+        shape = CallShape TailCC ret (map fst ops),
         modifier = modifier,
         origin = origin,
         tokens = tokens,

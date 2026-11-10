@@ -1,7 +1,7 @@
 import backend.llvm_text_coverage.{
   CallModifier(..), CoveragePolicy(..), CallCoverage, checkedCall,
-  checkedCallWithConvention, checkedClosureCall, emptyCoverage,
-  finishCheckedText
+  checkedCallWithConvention, checkedClosureCall, checkedNativeIndirectCall,
+  emptyCoverage, finishCheckedText
 }
 import backend.llvm_symbols.{
   CallConvention(..), LlvmSymbol(..), LlvmParam(..), Prototype(..),
@@ -14,7 +14,7 @@ import support.symbol_origin.{SymbolOrigin(..)}
 import string.{replace, repeat, contains}
 import test.{
   Expectation, expectAll, expectEqual, expectEach, expectErrContains,
-  expectOkThen, expectLessThan, expectGreaterThan, expectFalse, fail
+  expectOkThen, expectLessThan, expectGreaterThan, expectFalse, fail, pass
 }
 
 at : SymbolOrigin
@@ -883,3 +883,45 @@ test "LLVM closure receipts reject injected calls and nonlocal pointers" =
             Err defect => Err (codeText (defectCode defect))),
       ))
       ["@f", "%f(i64 1) call tailcc i64 %g", "%f ; comment", "%f\n%g"])
+
+test "LLVM typed native bridges preserve raw return and operand types" =
+  expectEach
+    (map
+      (ret => (
+        ret,
+        expectStep
+          (reg =>
+            expectStep
+              ((coverage, fragment) =>
+                let body =
+                  if ret == "void" then
+                    "  \{fragment}\n  ret void\n"
+                  else
+                    "  %r = \{fragment}\n  ret \{ret} %r\n"
+                let module =
+                  "define \{ret} @bridge(ptr %fn, double %x, i32 %y) noinline {\n\{body}}\n"
+                expectOkThen
+                  (_ => pass)
+                  (codes (finishCheckedText ClosedOutput reg coverage module)))
+              (checkedNativeIndirectCall
+                NoTailCall
+                "%fn"
+                ret
+                [("double", "%x"), ("i32", "%y")]
+                at
+                emptyCoverage))
+          (defineSymbol
+            (Generated "bridge")
+            (FuncProto
+              CCall
+              ret
+              [
+                LlvmParam "ptr" "%fn",
+                LlvmParam "double" "%x",
+                LlvmParam "i32" "%y",
+              ]
+              "noinline")
+            at
+            (emptyRegistry WholeModule)),
+      ))
+      ["i64", "double", "void"])

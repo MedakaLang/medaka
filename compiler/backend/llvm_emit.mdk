@@ -202,6 +202,8 @@ import backend.llvm_symbols.{
   SymbolDefect,
   SymbolRegistry,
   checkRef,
+  checkCall,
+  CallShape(..),
   declareSymbol,
   defineSymbol,
   emptyRegistry,
@@ -211,7 +213,7 @@ import backend.llvm_symbols.{
 }
 import backend.llvm_text_coverage.{
   CallCoverage, CallModifier(..), CoveragePolicy(..), checkedCallWithConvention,
-  checkedClosureCall, emptyCoverage, finishCheckedText
+  checkedNativeIndirectCall, emptyCoverage, finishCheckedText
 }
 import support.symbol_origin.{SymbolOrigin(..)}
 import backend.extern_catalog.{
@@ -1092,6 +1094,25 @@ directCallWith e requested sym ret ops =
   let convention = match sym
     Generated _ => TailCC
     Foreign _ => CCall
+  if convention == TailCC && bridgeRequired modifier ops then
+    registerL
+      e
+      (checkCall sym (CallShape TailCC ret (map fst ops)) !e.symOrigin)
+    let pointer = match sym
+      Generated name => "@" ++ symRef e name
+      Foreign name => "@" ++ name
+    nativeBridgeCall e pointer ret ops
+  else
+    checkedDirectCall e modifier convention sym ret ops
+
+checkedDirectCall : Emit ->
+  CallModifier ->
+  CallConvention ->
+  LlvmSymbol ->
+  String ->
+  List (String, String) ->
+  String
+checkedDirectCall e modifier convention sym ret ops =
   match (checkedCallWithConvention
     !e.symbols
     modifier
@@ -6701,10 +6722,25 @@ emitIndirectCallWordsWith e modifier cw argOps =
 
 closureCall : Emit -> CallModifier -> String -> List String -> String
 closureCall e requested pointer words =
-  match (checkedClosureCall
-    (effectiveNativeModifier e requested)
+  let modifier = effectiveNativeModifier e requested
+  let ops = i64Ops words
+  if bridgeRequired modifier ops then
+    nativeBridgeCall e pointer "i64" ops
+  else
+    nativeIndirectCall e modifier pointer "i64" ops
+
+nativeIndirectCall : Emit ->
+  CallModifier ->
+  String ->
+  String ->
+  List (String, String) ->
+  String
+nativeIndirectCall e modifier pointer ret ops =
+  match (checkedNativeIndirectCall
+    modifier
     pointer
-    words
+    ret
+    ops
     !e.symOrigin
     !e.coverage)
     Ok (coverage, text) =>
@@ -6713,6 +6749,59 @@ closureCall e requested pointer words =
     Err defect =>
       e.symbolDefects := defect :: !e.symbolDefects
       ""
+
+-- AArch64 reloads caller spills before correcting tailcc's callee-pop stack
+-- adjustment. A non-inlined C bridge has no work after that call except return.
+bridgeRequired : CallModifier -> List (String, String) -> Bool
+bridgeRequired MustTailCall _ = False
+bridgeRequired _ ops = lengthS ops > 8
+
+nativeBridgeCall : Emit -> String -> String -> List (String, String) -> String
+nativeBridgeCall e pointer ret ops =
+  let types = map fst ops
+  let sym = LN.llvmName (LN.LNativeCallBridge (joinWith "," (ret :: types)))
+  if omHasKey sym !e.sharedCallHelpers then
+    ()
+  else
+    e.sharedCallHelpers := omInsert sym () !e.sharedCallHelpers
+    withProgramScope e (_ => emitNativeCallBridge e sym ret types)
+  checkedDirectCall
+    e
+    NoTailCall
+    CCall
+    (Generated sym)
+    ret
+    (("ptr", pointer) :: ops)
+
+emitNativeCallBridge : Emit -> String -> String -> List String -> Unit
+emitNativeCallBridge e sym ret types =
+  let saved = (bufRef e).value
+  bufRef e := []
+  let scope = beginDefine e
+  let ops =
+    map
+      ((ty, i) => (ty, "%arg" ++ intToString i))
+      (zip types [0..lengthS types])
+  let params = map ((ty, name) => LlvmParam ty name) ops
+  defineHeaderAs
+    e
+    "define internal"
+    LiftedDefine
+    sym
+    (FuncProto CCall ret (LlvmParam "ptr" "%callee" :: params) " noinline")
+  emit e "entry:"
+  let call = nativeIndirectCall e NoTailCall "%callee" ret ops
+  if ret == "void" then
+    emit e ("  " ++ call)
+    emit e "  ret void"
+  else
+    emit e ("  %result = " ++ call)
+    emit e "  ret \{ret} %result"
+  closeDefine e
+  emit e ""
+  lamsRef e := (bufRef e).value ++ (lamsRef e).value
+  endDefine e scope
+  bufRef e := saved
 
 -- the static result type of an indirect call: container when the head is a
 -- self-returning function param of the current impl, else LTInt (unchanged).
@@ -7706,11 +7795,15 @@ emitVectorCallHelper e sym arity =
     "define internal"
     LiftedDefine
     sym
-    (FuncProto CCall "i64" [closParam, LlvmParam "ptr" "%argv"] "")
+    (FuncProto CCall "i64" [closParam, LlvmParam "ptr" "%argv"] " noinline")
   emit e "entry:"
   let args = vectorCallArgs e arity 0
-  let r = emitIndirectCallWordsWith e NoTailCall "%clos" args
-  emit e "  ret i64 \{r}"
+  let code = loadField e "%clos" (closureCodeSlot - 1)
+  emit e "  %callee = inttoptr i64 \{code} to ptr"
+  let call =
+    nativeIndirectCall e NoTailCall "%callee" "i64" (i64Ops ("%clos" :: args))
+  emit e ("  %result = " ++ call)
+  emit e "  ret i64 %result"
   closeDefine e
   emit e ""
   lamsRef e := (bufRef e).value ++ (lamsRef e).value

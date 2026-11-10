@@ -370,7 +370,7 @@ entry:
 }
 
 ; mdk-module program
-define internal i64 @mdk.vectorcall.2(i64 %clos, ptr %argv) {
+define internal i64 @mdk.vectorcall.2(i64 %clos, ptr %argv) noinline {
 entry:
   %t0 = getelementptr i64, ptr %argv, i64 0
   %t1 = load i64, ptr %t0
@@ -379,9 +379,9 @@ entry:
   %t4 = inttoptr i64 %clos to ptr
   %t5 = getelementptr i8, ptr %t4, i64 8
   %t6 = load i64, ptr %t5
-  %t7 = inttoptr i64 %t6 to ptr
-  %t8 = notail call tailcc i64 %t7(i64 %clos, i64 %t1, i64 %t3)
-  ret i64 %t8
+  %callee = inttoptr i64 %t6 to ptr
+  %result = notail call tailcc i64 %callee(i64 %clos, i64 %t1, i64 %t3)
+  ret i64 %result
 }
 
 ; mdk-module program
@@ -394,7 +394,7 @@ entry:
 }
 
 ; mdk-module program
-define internal i64 @mdk.vectorcall.3(i64 %clos, ptr %argv) {
+define internal i64 @mdk.vectorcall.3(i64 %clos, ptr %argv) noinline {
 entry:
   %t0 = getelementptr i64, ptr %argv, i64 0
   %t1 = load i64, ptr %t0
@@ -405,9 +405,9 @@ entry:
   %t6 = inttoptr i64 %clos to ptr
   %t7 = getelementptr i8, ptr %t6, i64 8
   %t8 = load i64, ptr %t7
-  %t9 = inttoptr i64 %t8 to ptr
-  %t10 = notail call tailcc i64 %t9(i64 %clos, i64 %t1, i64 %t3, i64 %t5)
-  ret i64 %t10
+  %callee = inttoptr i64 %t8 to ptr
+  %result = notail call tailcc i64 %callee(i64 %clos, i64 %t1, i64 %t3, i64 %t5)
+  ret i64 %result
 }
 
 ; mdk-module program

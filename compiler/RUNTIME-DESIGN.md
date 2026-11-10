@@ -625,6 +625,13 @@ steps; it does not disable optimization across the whole function. Runtime apply
 slow paths and representation-changing calls still prevent a universal tail-call
 guarantee (#4789).
 
+Non-tail native calls with more than eight operands use an internal, typed C-ABI
+bridge marked `noinline`. LLVM's AArch64 backend can reload caller spills before
+correcting the callee-pop stack adjustment of a wide `tailcc` call. The bridge has
+no live work after its native call except returning the result, and the surrounding
+caller uses ordinary C stack cleanup. The shared runtime vector adapters are also
+non-inlined direct-return bridges. Exact `musttail` transfers do not need this path.
+
 Versioned runtime and
 program symbols make the compatibility check bidirectional: new code rejects an
 old runtime, and the runtime rejects code emitted with an older closure layout.
