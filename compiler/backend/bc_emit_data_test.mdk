@@ -1,4 +1,5 @@
-import backend.bc_emit_data.{constructorIdentity, isRuntime}
+import backend.bc_emit_data.{constructorIdentity, isRuntime, constructorInfo}
+import backend.bc_emit_state.{newState}
 import ir.core_ir.{DeclFacts, noDeclFacts}
 import types.symbol_origins.{CoreSymbolOrigins(..), SymbolOrigin(..)}
 import map as M
@@ -93,3 +94,24 @@ test "core constructor origins cannot claim a qualified owner" =
       (facts "foreign.Tree" "Leaf" (ModuleOrigin "core" "Leaf"))
       "foreign.Tree"
       "Leaf")
+
+test "runtime constructor identities are reserved once on demand" =
+  let state = newState ()
+  let first = constructorInfo state "Some"
+  let second = constructorInfo state "Some"
+  expectAll [
+    expectEqual first second,
+    expectEqual (Some (0, 1)) first,
+    expectEqual 2 !state.nextReference,
+    expectEqual None (constructorInfo state "Cons"),
+    expectEqual None (constructorInfo state "True"),
+    expectEqual None (constructorInfo state "Missing"),
+  ]
+
+test "declared constructor entries take precedence over runtime spellings" =
+  let state = newState ()
+  state.constructors := M.fromList [("Some", (99, 2))]
+  expectAll [
+    expectEqual (Some (99, 2)) (constructorInfo state "Some"),
+    expectEqual 0 !state.nextReference,
+  ]

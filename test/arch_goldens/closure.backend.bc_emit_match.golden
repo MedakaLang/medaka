@@ -1,4 +1,5 @@
 backend.bc_asm
+backend.bc_emit_data
 backend.bc_emit_pattern
 backend.bc_emit_prim
 backend.bc_emit_state
@@ -7,6 +8,7 @@ backend.bc_isa
 backend.bc_object
 frontend.ast
 frontend.runtime_constructors
+ir.constructor_facts
 ir.core_ir
 ir.core_walk
 ir.extern_types

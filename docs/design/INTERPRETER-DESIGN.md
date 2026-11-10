@@ -256,9 +256,12 @@ with the declaration's constructor origin. Local module origins must agree with
 the owner prefix; single-program origins use the caller's explicit module name.
 Missing or foreign origins are refused. Type and constructor references follow
 the initial function-reference prefix. First-class constructors create a shared
-bytecode wrapper on demand; unused declarations add no wrapper code. Reserved
-runtime constructors other than the existing Bool/list literal paths remain
-unsupported.
+bytecode wrapper on demand; unused declarations add no wrapper code. Runtime Option, Result and Ordering constructors reserve symbolic `core` type
+and constructor references on demand, shared by allocation and pattern tests.
+The linker must resolve these canonical identities to the reserved runtime tags.
+Declared constructor ownership takes precedence over a runtime-name fallback.
+Bool remains immediate; first-class `Cons` uses a closed wrapper around `CONS`,
+and `Nil` uses `NIL`. Tuple expressions keep their dedicated representation.
 
 Pattern emission saves each input in a frame slot and checks its shape before
 reading fields. Tuple, list, literal, constructor, alias and alternative patterns

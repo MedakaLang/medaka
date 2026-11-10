@@ -4,6 +4,7 @@ import backend.bc_emit_state.{
 }
 import backend.bc_frames.{SlotBinding}
 import backend.bc_emit_prim.{binaryPrimitive}
+import backend.bc_emit_data.{constructorInfo}
 import ir.core_ir.{CExpr(..)}
 import backend.bc_asm.{AsmItem(..), AsmOperand(..)}
 import frontend.ast.{Pat(..), Lit(..)}
@@ -66,7 +67,7 @@ constructorPattern : PatternEmit ->
   List Pat ->
   Result EmitFault Unit
 constructorPattern env input name patterns =
-  match M.get name !env.state.constructors
+  match constructorInfo env.state name
     Some (constant, arity) if arity == length patterns =>
       checkHead env input 21 [constant]
       fieldPatterns env input patterns

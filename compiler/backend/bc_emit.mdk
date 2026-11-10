@@ -4,7 +4,9 @@ import backend.bc_emit_globals.{reserveGlobalValues, emitInitializer}
 import backend.bc_emit_bindings.{emitRecursiveValue, emitGroupValues}
 import backend.bc_emit_match.{emitDecision, emitOrdered}
 import backend.bc_emit_pattern.{emitPattern, patternCanFail}
-import backend.bc_emit_data.{reserveConstructors, constructorFunction}
+import backend.bc_emit_data.{
+  reserveConstructors, constructorFunction, constructorInfo, consFunction
+}
 import backend.bc_emit_prim.{binaryPrimitive, unaryPrimitive}
 import backend.bc_emit_range.{emitListRange, emitArrayRange}
 import backend.bc_frames.{
@@ -74,7 +76,7 @@ emitOrdinaryGlobal state output name = match M.get name !state.globalValues
   None => match M.get name !state.globals
     Some (index, arity) if arity > 0 => Ok (instruction output 7 [index, 0])
     Some _ => failure output "reading a nullary global value is not supported"
-    None => match M.get name !state.constructors
+    None => match constructorInfo state name
       Some (constant, 0) => Ok (instruction output 11 [constant, 0])
       Some (constant, arity) => do
         index <- constructorFunction state name constant arity
@@ -83,6 +85,9 @@ emitOrdinaryGlobal state output name = match M.get name !state.globalValues
         Some RuntimeTrue => emitBool state output True
         Some RuntimeFalse => emitBool state output False
         Some RuntimeNil => Ok (instruction output 14 [])
+        Some RuntimeCons => do
+          index <- consFunction state
+          Ok (instruction output 7 [index, 0])
         _ => failure output ("unresolved global: " ++ name)
 
 emitBool : EmitState -> FunctionEmit -> Bool -> Result EmitFault Unit

@@ -8,7 +8,7 @@ import ir.constructor_facts.{
 }
 import ir.core_ir.{DeclFacts}
 import frontend.runtime_constructors.{
-  namedRuntimeCtor, runtimeCtorFact, runtimeOwnerWord
+  namedRuntimeCtor, runtimeCtorFact, runtimeOwnerWord, RuntimeOwner(..)
 }
 import types.symbol_origins.{SymbolOrigin(..)}
 import support.symbol_encoding.{encodeComponent}
@@ -88,16 +88,53 @@ reserveConstructors state mid facts plan = go empty rows
           state.constructors := M.set name (constant, arity) !state.constructors
         go (M.set typeName (owner, typeRef) types) rest
 
+-- Declared constructor ownership wins over the runtime-name fallback.
+-- Bool and List retain their dedicated value and instruction representations.
+export
+constructorInfo : EmitState -> String -> Option (Int, Int)
+constructorInfo state name = match M.get name !state.constructors
+  Some info => Some info
+  None => do
+    id <- namedRuntimeCtor name
+    let fact = runtimeCtorFact id
+    owner <- match fact.owner
+      RuntimeOption | RuntimeResult | RuntimeOrdering =>
+        runtimeOwnerWord fact.owner
+      RuntimeList | RuntimeBool | RuntimeTuple _ => None
+    let typeRef = reference state (TypeReference "core" owner)
+    let ctorRef =
+      reference
+        state
+        (ConstructorReference typeRef name fact.ordinal fact.arity)
+    let constant = constructorConstant state ctorRef
+    let info = (constant, fact.arity)
+    let _ = state.constructors := M.set name info !state.constructors
+    Some info
+
 -- A constructor used as a value has an ordinary bytecode function entry. The
 -- wrapper is created once on demand, so unused constructors add no code.
 export
 constructorFunction : EmitState -> String -> Int -> Int -> Result EmitFault Int
-constructorFunction state name constant arity = match M.get name !state.globals
+constructorFunction state name constant arity = constructorWrapper
+  state
+  name
+  arity
+  [Emit 11 [Immediate constant, Immediate arity]]
+
+export
+consFunction : EmitState -> Result EmitFault Int
+consFunction state = constructorWrapper state "Cons" 2 [Emit 13 []]
+
+constructorWrapper : EmitState ->
+  String ->
+  Int ->
+  List AsmItem ->
+  Result EmitFault Int
+constructorWrapper state name arity body = match M.get name !state.globals
   Some (index, _) => Ok index
   None => do
     let items =
-      map (i => Emit 1 [Immediate i]) [0..arity]
-        ++ [Emit 11 [Immediate constant, Immediate arity], Emit 35 []]
+      map (i => Emit 1 [Immediate i]) [0..arity] ++ body ++ [Emit 35 []]
     assembled <- match assemble items []
       Ok code => Ok code
       Err fault => Err (EmitFault name (display fault))

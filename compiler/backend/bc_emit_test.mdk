@@ -21,7 +21,9 @@ import ir.core_ir_lower.{lowerProgramEmitWith}
 import ir.core_ir.{CProgram, CExpr(..)}
 import ir.core_walk.{rewriteProgram}
 import string.{join}
-import test.{Expectation, expectAll, expectEqual, expectTrue, fail}
+import test.{
+  Expectation, expectAll, expectEqual, expectTrue, expectErrContains, fail
+}
 
 compile : String -> Result EmitFault BytecodeObject
 compile = compileWith (cp => cp)
@@ -982,5 +984,63 @@ test "array range storage arithmetic is checked before allocation" = withObject
     expectEqual 1 (count (== Instruction 42 [0, 0]) (instructions object 0)),
     expectTrue
       (elem (NumberConstant IntBits 8) (object : BytecodeObject).constants),
+    expectEqual (Ok ()) (validateObject object),
+  ])
+
+test "runtime option constructors share their symbolic identity with patterns" = withObject
+  "unwrap value = match value\n  Some x => x\n  None => 0\nmain = unwrap (Some 42)\n"
+  (object => expectAll [
+    expectTrue
+      (elem
+        (TypeReference "core" "Option")
+        (object : BytecodeObject).references),
+    expectEqual (Ok ()) (validateObject object),
+  ])
+
+test "runtime result constructors are first-class and ordering values are nullary" = withObject
+  "main = (Ok, Err, Lt, Eq, Gt)\n"
+  (object => expectAll [
+    expectTrue
+      (elem
+        (TypeReference "core" "Result")
+        (object : BytecodeObject).references),
+    expectTrue (elem (TypeReference "core" "Ordering") object.references),
+    expectEqual 3 (length object.functions),
+    expectEqual (Ok ()) (validateObject object),
+  ])
+
+test "first-class Cons preserves the list representation and supports partial application" = withObject
+  "main = (Cons, Cons 1, Cons 1 [])\n"
+  (object => expectAll [
+    expectEqual
+      [
+        Instruction 1 [0],
+        Instruction 1 [1],
+        Instruction 13 [],
+        Instruction 35 [],
+      ]
+      (instructions object 1),
+    expectTrue (elem (Instruction 32 [1]) (instructions object 0)),
+    expectEqual
+      [BytecodeFunction 0, BytecodeFunction 1]
+      (object : BytecodeObject).references,
+    expectEqual (Ok ()) (validateObject object),
+  ])
+
+test "conflicting reserved option owners are rejected before emission" =
+  expectErrContains
+    "runtime owner disagrees"
+    (map (_ => ()) (compile "data Doc = Some Int | None\nmain = Some 42\n"))
+
+test "declared Cons and Nil remain constructors rather than builtin list values" = withObject
+  "data Chain = Nil | Cons Int Chain\nmain = Cons 1 Nil\n"
+  (object => expectAll [
+    expectTrue
+      (elem
+        (TypeReference "sample" "Chain")
+        (object : BytecodeObject).references),
+    expectTrue
+      (any ((Instruction opcode _) => opcode == 11) (instructions object 1)),
+    expectEqual 0 (count (== Instruction 13 []) (instructions object 1)),
     expectEqual (Ok ()) (validateObject object),
   ])

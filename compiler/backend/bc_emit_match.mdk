@@ -3,6 +3,7 @@ import backend.bc_emit_state.{
   freshLabel, literal, sourceSite
 }
 import backend.bc_emit_pattern.{emitPattern}
+import backend.bc_emit_data.{constructorInfo}
 import backend.bc_frames.{
   FramedNode, SlotBinding, ChildRole(..), BindingSite(..)
 }
@@ -50,7 +51,7 @@ headTest env (HTuple arity) =
     failure env.output "negative tuple head arity"
   else
     Ok (23, [arity], arity)
-headTest env (HCon name arity) = match M.get name !env.state.constructors
+headTest env (HCon name arity) = match constructorInfo env.state name
   Some (constant, expected) if arity == expected => Ok (21, [constant], arity)
   Some _ =>
     failure
