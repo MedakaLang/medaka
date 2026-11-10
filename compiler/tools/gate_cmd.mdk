@@ -100,6 +100,7 @@ import string.{
   isAlphaNum,
   isDigit,
   split as strSplit,
+  stripPrefix,
   trimAscii,
 }
 
@@ -2953,6 +2954,30 @@ parseExplainArgs argv = match parseArgs explainArgSpec argv
     }
     _ => Err "medaka gate explain: expected exactly one <path> argument"
 
+-- The repo-relative form of an absolute path under the repo root.  `sources`
+-- globs and `corpus` dirs are repo-relative, so an absolute spelling of the
+-- same file must answer as the relative one.  A path outside the root fails
+-- closed: falling through to UNMAPPED would read as a verdict about the tree.
+export
+explainRelative : String -> String -> Result String String
+explainRelative root canon =
+  let prefix = if root == "/" then "/" else "\{root}/"
+  match stripPrefix prefix canon
+    Some rel => Ok rel
+    None => Err "medaka gate explain: \{canon} is outside the repo root \{root}"
+
+-- A relative path is left as spelled, so its output does not change.  An
+-- absolute one is canonicalized on both sides, so a symlinked spelling of
+-- the root still matches.
+explainTarget : String -> <IO> Result String String
+explainTarget tok =
+  if startsWith "/" tok then
+    explainRelative
+      (canonicalizePath (envOr "MEDAKA_ROOT" (defaultMedakaRoot ())))
+      (canonicalizePath tok)
+  else
+    Ok tok
+
 explainCmdBody : List String -> <IO> Unit
 explainCmdBody argv = match parseExplainArgs argv
   Err m => emit (Err m)
@@ -2960,16 +2985,19 @@ explainCmdBody argv = match parseExplainArgs argv
     None =>
       emit
         (Err "usage: medaka gate explain <path> [--prose] [--registry <path>]")
-    Some tok =>
-      if a.prose then
-        putStr (proseVerdict tok)
-      else
-        let path = registryPath a.registry
-        match readFile path
-          Err m => emit (Err "medaka gate explain: cannot read registry: \{m}")
-          Ok src => match parseRegistry src
-            Err m => emit (Err "medaka gate explain: \{m}")
-            Ok gates => putStr (explainOutput tok gates)
+    Some raw => match explainTarget raw
+      Err m => emit (Err m)
+      Ok tok =>
+        if a.prose then
+          putStr (proseVerdict tok)
+        else
+          let path = registryPath a.registry
+          match readFile path
+            Err m =>
+              emit (Err "medaka gate explain: cannot read registry: \{m}")
+            Ok src => match parseRegistry src
+              Err m => emit (Err "medaka gate explain: \{m}")
+              Ok gates => putStr (explainOutput tok gates)
 
 -- ── `gate reach` — which PROJECTS must a queue entry run gates for? ─────────
 --
