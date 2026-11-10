@@ -340,3 +340,15 @@ remedy is tier-3 demotion of the wall-clock arm (`docs/ops/CI-ARCHITECTURE.md`
 the review round runs before the fix round by construction, so anything the fix
 round breaks gets only CI. Adoption 4's run fires at last-slice-landed and does
 not see it either.
+
+## v8.2 — 2026-11-10, Val's directive (not a retro round)
+
+Retros no longer wait on Val. The retro marks each proposal `adopt` (sure: a
+tool issue, a family note, a promotion with two sightings, a rewording, a
+checkable deletion, an expired candidate) or `register` (a first sighting,
+unclear relevance outside the sprint, or a per-sprint cost). At wrap the
+orchestrator opens and lands one retro PR that applies the `adopt` items and
+writes the `register` items to `.claude/dossier/retro-candidates.md` with their
+`Held:` doubt. The routing from 2026-11-04 (tool → family → second sighting) is
+unchanged. Encoded in `.claude/agents/sprint-retro.md` and the
+`sprint-orchestrator` skill, Wrap step.
