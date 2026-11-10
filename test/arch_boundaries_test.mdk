@@ -1548,3 +1548,6 @@ test "arch_boundaries: backend.bc_emit_bindings owns recursive cells" =
 
 test "arch_boundaries: backend.bc_emit_globals owns module initialization" =
   closurePin "backend.bc_emit_globals"
+
+test "arch_boundaries: backend.bc_emit_extern owns runtime wrappers" =
+  closurePin "backend.bc_emit_extern"

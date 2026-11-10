@@ -734,3 +734,48 @@ test "constructor wrappers precede the initializer without reference-index confu
     expectTrue (any ((Instruction op _) => op == 5) (instructions object 1)),
     expectEqual (Ok ()) (validateObject object),
   ])
+
+test "runtime scalar externs have closed bytecode wrappers" = withObject
+  "main = intToFloat 42\n"
+  (object => expectAll [
+    expectEqual
+      [Instruction 1 [0], Instruction 68 [], Instruction 35 []]
+      (instructions object 1),
+    expectEqual (Ok ()) (validateObject object),
+  ])
+
+test "runtime constants remain values instead of zero-argument closures" = withObject
+  "main = pi\n"
+  (object => expectAll [
+    expectEqual [Instruction 62 [], Instruction 35 []] (instructions object 0),
+    expectEqual 1 (length (object : BytecodeObject).functions),
+    expectEqual (Ok ()) (validateObject object),
+  ])
+
+test "unit-argument runtime functions retain their callable ABI" = withObject
+  "main = args ()\n"
+  (object => expectAll [
+    expectTrue
+      (elem (RuntimeExtern "args") (object : BytecodeObject).references),
+    expectEqual 1 (getAt 1 object.functions).argumentCount,
+    expectEqual
+      [Instruction 1 [0], Instruction 36 [1, 1, 0], Instruction 35 []]
+      (instructions object 1),
+    expectEqual (Ok ()) (validateObject object),
+  ])
+
+test "checked inline externs carry an honest synthetic source site" = withObject
+  "main = floatToInt 1.5\n"
+  (object => expectAll [
+    expectEqual
+      [Instruction 1 [0], Instruction 69 [0], Instruction 35 []]
+      (instructions object 1),
+    expectEqual (Ok ()) (validateObject object),
+  ])
+
+test "runtime externs can be captured and partially applied" = withObject
+  "apply f = x => f x\nmain = (apply intToFloat, bitAnd 7)\n"
+  (object => expectAll [
+    expectTrue (length (object : BytecodeObject).functions >= 5),
+    expectEqual (Ok ()) (validateObject object),
+  ])

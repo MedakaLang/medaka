@@ -1,4 +1,5 @@
 import backend.bc_emit_state.*
+import backend.bc_emit_extern.{reserveRuntimeExterns}
 import backend.bc_emit_globals.{reserveGlobalValues, emitInitializer}
 import backend.bc_emit_bindings.{emitRecursiveValue, emitGroupValues}
 import backend.bc_emit_match.{emitDecision}
@@ -58,7 +59,15 @@ emitRead state output read = match read.access
     Ok (if read.cell then instruction output 9 [])
 
 emitGlobalRead : EmitState -> FunctionEmit -> String -> Result EmitFault Unit
-emitGlobalRead state output name = match M.get name !state.globalValues
+emitGlobalRead state output name = match M.get name !state.runtimeConstants
+  Some (opcode, operands) => Ok (instruction output opcode operands)
+  None => emitOrdinaryGlobal state output name
+
+emitOrdinaryGlobal : EmitState ->
+  FunctionEmit ->
+  String ->
+  Result EmitFault Unit
+emitOrdinaryGlobal state output name = match M.get name !state.globalValues
   Some index => Ok (instruction output 5 [index])
   None => match M.get name !state.globals
     Some (index, arity) if arity > 0 => Ok (instruction output 7 [index, 0])
@@ -512,6 +521,7 @@ emitObject requirement moduleName (cp@(CProgram binds _ _ impls _ facts)) plan =
               (orderedUnits state)
           let _ = reserveGlobalValues state facts
           reserveConstructors state moduleName facts plan.constructorFacts
+          reserveRuntimeExterns state plan.externRequirements
           emitUnits state (orderedUnits state)
           initializer <- emitInitializer state moduleName plan.globalInit
           let object =

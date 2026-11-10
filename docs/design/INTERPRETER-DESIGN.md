@@ -242,6 +242,15 @@ record/range patterns, ranges and primitives without representation evidence
 remain unsupported. `VmBackend` is an internal lowering target, with no CLI target
 profile or execution route yet.
 
+Runtime extern emission consumes the validated requirement rows. The six nullary
+runtime constants emit value opcodes; callable externs use shared closed wrappers.
+Inline wrappers use ISA metadata for stack consumption and operands. C-backed
+wrappers name the runtime catalog key in `EXTERN_CALL`, retaining every lowered
+Core argument, including trailing file grants. Site-bearing instructions use the
+synthetic site because Core applications have no location. Fallthrough wrappers
+trap with an empty operand stack after the caller evaluates the Unit argument.
+Foreign bindings and unavailable runtime entries remain explicit refusals.
+
 Constructor references use the Plan's owner, ordinal and arity facts, together
 with the declaration's constructor origin. Local module origins must agree with
 the owner prefix; single-program origins use the caller's explicit module name.
@@ -460,6 +469,7 @@ Planned files are named without extensions; they do not exist yet.
 | `backend/bc_emit_match` | backend | Core decision columns, guards and shared arm bodies | `bc_emit_pattern`, frame slots, Core trees | callback to framed expression emission | nested fallback columns, alternative body sharing, failure sites |
 | `backend/bc_emit_bindings` | backend | recursive cell allocation and local group installation | frame slots, Core binding order, emitter state | callbacks to value and closure emission | all cells before initialization, eager order, shared captures |
 | `backend/bc_emit_globals` | backend | local global cells and the module initializer | `global_plan`, emitter state, BCO assembly | closed initializer body | planned order, value reads, dynamic global closures, main separation |
+| `backend/bc_emit_extern` | backend | runtime constant values and closed extern wrappers | validated requirements, `bc_extern`, ISA and emitter state | runtime catalog identities for typed VM adapters | lowered grant arities, constants vs Unit calls, trap stack shape, aliases |
 | `backend/bc_emit_prim` | backend | scalar representation evidence and primitive instruction selection | `bc_isa`, `bc_emit_state`, `ir/core_ir`, `frontend/ast` | typed scalar instruction selection | checked/wrapping/Float distinctions; unknown representations rejected |
 | `backend/bc_emit_state` | backend | scoped function indices, literal interning and per-function instruction buffers | `bc_frames`, `bc_object`, `bc_asm`, `frontend/ast` | constant pools and closure-conversion environments | cross-function frame identities, capture forwarding, exact literal representations |
 | `backend/bc_object` | backend, leaf | the BCO: constant pool, code, reference table; encode and decode | `support/` | GHC `GHC.ByteCode.Asm`/`Types`; OCaml `emitcode.ml` | round-trip, malformed input refused with a located fault |

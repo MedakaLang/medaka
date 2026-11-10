@@ -22,6 +22,7 @@ public export data EmitState = EmitState {
   frameIds : Ref (M.Map (String, Int) Int),
   globals : Ref (M.Map String (Int, Int)),
   globalValues : Ref (M.Map String Int),
+  runtimeConstants : Ref (M.Map String (Int, List Int)),
   nextFunction : Ref Int,
   constants : Ref (List Constant),
   constantIds : Ref (M.Map (Int, String, U64) Int),
@@ -46,6 +47,7 @@ newState : Unit -> EmitState
 newState () =
   EmitState
     (Ref [])
+    (Ref empty)
     (Ref empty)
     (Ref empty)
     (Ref empty)
