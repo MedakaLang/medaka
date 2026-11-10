@@ -44,4 +44,3 @@ created; each had one recorded incident behind it.
   "base" was a sprint commit; the review found them green at the cut `f52a37d57`. Possible form: a
   `scripts/red_on_base.sh <gate> [sha]` that reads the base from the STATUS.md header. Would land in:
   `sprint-packet` §4 (attribution line). Expires: 2026-12-16.
-- **A fix round that adds logic (a new derivation rule, an exit-code path), not only comment or typo edits, gets one cheap re-read of that diff before the PR is armed.** First sighting: lint-followups, 2026-11-08, where F-review-1 added rule (iv) and the census exit-status path and landed unreviewed with a known `--write` truncation wart. Would land in: `sprint-orchestrator` end-of-sprint step 3 (fix round). Expires: 2026-12-20.

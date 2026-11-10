@@ -216,11 +216,14 @@ in doubt, serial.
    is S0. Name the unresolved decision if Sol is needed.
 
    ⚠️ **A one-line fix a previous fixer already located does NOT get its own
-   dispatch.** Fold it into the packet still in flight, or make it yourself —
-   a dispatch measured 18–36 min against ~10 min for an orchestrator-direct
-   fix, and this was the fix round's most-repeated waste (nine sprints).
+   dispatch.** Fold it into the packet still in flight, or make it yourself.
    Dispatch a fix when it needs a build and a judgment call; do it yourself
    when it needs neither.
+
+   ⚠️ **A fix round that adds logic gets one cheap read-only re-read.** A new
+   rule, exit-code path or helper (not only comment or typo edits) is read once
+   at its pinned SHA by a sonnet agent, before the PR is armed. Re-run
+   `medaka gate verify` after any test helper the round added.
 4. **Land.** `medaka fmt --write` + `medaka lint` clean on touched files;
    `make preflight` if the diff touches blast-radius paths, else let CI
    answer. Mark the PR ready (`gh pr ready N`), then start

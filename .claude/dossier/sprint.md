@@ -41,6 +41,13 @@ cycle for a change the prior packet's own report had already named and located (
 `-c user.name=`, an identical one-line grep pattern in a fourth script, a golden re-bless, a
 one-line mirror), and one such chain burned 1h10 for a ~10-minute packet.
 
+**A fix round that adds logic gets one cheap read-only re-read.** Two sightings. lint-followups
+(2026-11-08): F-review-1 added a derivation rule and a census exit-status path and landed
+unreviewed with a known `--write` truncation wart. lint-pinned-refusal (2026-11-09): the re-read
+found the LSP percent-decode miss (#5044) that review and slice checks had missed, and a helper
+added in the fix round (`pinnedSummaryRun`) reached PR CI violating the gate registry's
+stdout-only grading because `medaka gate verify` was not re-run after the round.
+
 ## sprint-packet
 
 **The slice branch name is unique per slice and per re-dispatch.** Worktrees share one `.git`,
