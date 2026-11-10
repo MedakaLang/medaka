@@ -6,7 +6,15 @@ import test_process.{
   expectSpawnFails,
   expectSpawnOkLine,
 }
-import test.{Expectation, expectAll, fail, pass}
+import test.{
+  Expectation,
+  expectAll,
+  expectErr,
+  expectOk,
+  fail,
+  pass,
+}
+import fs.{isDir}
 import string.{contains}
 
 run : String -> List String -> String -> <Exec> Expectation
@@ -367,20 +375,20 @@ test "idle process sessions bound scheduler polling and CPU" = withScratchDir
         "passed",
     ])
 
+-- A mode 000 directory is unremovable only to a non-root user, so as root this
+-- test passes whether or not withScratchDir restores the permissions first.
+-- No CI lane runs this suite as a non-root user; the non-root path is checked
+-- only by a manual non-root run.
 test "withScratchDir removes a mode 000 subdirectory and the directory holding it" = withScratchDir
   (outer =>
     let record = "\{outer}/dir"
-    expectAll [
-      withScratchDir (dir =>
-        let locked = "\{dir}/locked"
-        expectAll [
-          expectSpawnOk "mkdir" [locked],
-          expectSpawnOk "chmod" ["000", locked],
-          expectSpawnOk "sh" [
-            "-c", "printf %s \"$1\" > \"$2\"", "sh", dir, record
-          ],
-        ]),
-      expectSpawnOk "sh" [
-        "-c", "test -s \"$1\" && ! test -e \"$(cat \"$1\")\"", "sh", record
-      ],
-    ])
+    let inner = withScratchDir (dir =>
+      let locked = "\{dir}/locked"
+      expectAll [
+        expectSpawnOk "mkdir" [locked],
+        expectSpawnOk "chmod" ["000", locked],
+        expectOk (writeFile record dir),
+      ])
+    match readFile record
+      Err e => fail "could not read the scratch record: \{e}"
+      Ok dir => expectAll [inner, expectErr (isDir dir)])
