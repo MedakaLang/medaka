@@ -1,0 +1,18 @@
+-- Tail-recursive integer loops with division and remainder; no heap allocation.
+steps : Int -> Int -> Int
+steps n acc =
+  if n == 1 then
+    acc
+  else if isEven n then
+    steps (n / 2) (acc + 1)
+  else
+    steps (3 * n + 1) (acc + 1)
+
+loop : Int -> Int -> Int
+loop i acc = if i == 0 then acc else loop (i - 1) (acc + steps i 0)
+
+workload : Unit -> Int
+workload _ = loop 1000000 0
+
+main : <IO> Unit
+main = putStrLn (intToString (workload ()))
