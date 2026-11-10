@@ -190,6 +190,23 @@ missing and referenced end-of-stream labels are rejected. Switch constants
 retain template order, allowing the emitter to reserve pool indices before
 assembly. Label maps avoid rescanning the instruction stream for each branch.
 
+ISA version 2 adds `LOAD_CAPTURE` at ordinal 96. Its operand indexes the
+function's capture vector, independently of local frame slots.
+`backend.bc_validate.validateObject` checks decoded BCOs before linking:
+symbolic reference kinds, scalar ranges, frame and capture bounds, closed method
+references, call arities, supported primitive representations, unique switch
+constructor identities, and instruction-aligned branch and switch destinations.
+Reachable paths must agree on operand-stack height; returns and tail transfers
+consume the entire stack. Shared switch tables are checked once per function
+and propagate distinct successors once at a consistent height. Across an object,
+switch-edge visits are limited to eight times the sum of code bytes, constant
+and function counts, and switch-arm counts (plus one). Objects exceeding this
+work limit receive a validation fault instead of unbounded graph expansion.
+Faults identify the
+function and byte offset, or a metadata table index with function index -1.
+This validates structure and stack heights, not value-flow types or the existence
+of external symbols; resolving imported identities remains the linker's job.
+
 Stack operands are evaluated and pushed left to right. Rows record consumption
 and production separately. `Counted i base` consumes the count in operand `i`
 plus `base`: indirect calls consume the closure below their arguments, whereas
@@ -356,10 +373,11 @@ Planned files are named without extensions; they do not exist yet.
 | module | layer | owns | may import | precedent | tests |
 |---|---|---|---|---|---|
 | `backend/bc_isa` | backend, leaf | the instruction set as data: opcode rows (name, ordinal, operand shape, stack effect); renders the generated C opcode header | `support/` | OCaml `bytecomp/instruct.ml` + generated `instruct.h`; GHC `GHC.ByteCode.Instr` | ordinals unique, encoding round-trips, header text equals the checked-in file |
-| `backend/bc_frames` | backend | frame layout per function: consumes the dormant `Addr` (frame, slot), computes slot counts and capture lists (flat closure conversion) | `ir/core_ir`, `support/` | GHC `StgToByteCode`'s `BCEnv`; OCaml `bytegen` stack discipline | slot assignment on nested lets, lambdas, letrec groups, or-patterns |
+| `backend/bc_frames` | backend | resolves the final Core tree into local/capture/global reads, frame slots and flat closure captures | `ir/core_ir`, `ir/core_walk`, stdlib collections | GHC `StgToByteCode`'s `BCEnv`; OCaml `bytegen` stack discipline | nested lets, shadowing, transitive captures, recursive cells, guards and shared or-pattern bodies |
 | `backend/bc_emit` | backend | Core IR + Plan to instructions: expressions, calls by `CallMode`, decision trees, prims, extern references | `bc_isa`, `bc_frames`, `bc_object`, `ir/`, `emit_plan`, `extern_catalog` | GHC `GHC.StgToByteCode`; OCaml `bytegen.ml` | per-construct emission goldens; every `CExpr` arm covered (`[T-GLOBAL-TABLE]`) |
 | `backend/bc_object` | backend, leaf | the BCO: constant pool, code, reference table; encode and decode | `support/` | GHC `GHC.ByteCode.Asm`/`Types`; OCaml `emitcode.ml` | round-trip, malformed input refused with a located fault |
 | `backend/bc_asm` | backend | resolves function-local labels and switch destinations to encoded byte offsets | `bc_isa`, `bc_object` | GHC `GHC.ByteCode.Asm`; OCaml `emitcode.ml` | forward/backward branches, switch relocation, malformed labels and operand kinds |
+| `backend/bc_validate` | backend | validates decoded object metadata, instruction operands and control-flow stack heights before linking | `bc_object`, `bc_isa`, `runtime_layout` | bytecode verification | malformed objects rejected; shared switch tables remain bounded |
 | `backend/package_plan` | backend | the package facts: export set, symbol-table rows, type-id and site ranges, module initialisation order; a Plan extension, one producer | `ir/`, `emit_plan`, `global_plan` | rustc crate metadata; OCaml `.cmx` export info | ranges disjoint, exports closed over references |
 | `backend/emit_plan`, `core_validate`, `extern_catalog`, `emit_target` | backend | existing; gain a `vm` backend constructor, a `vm` catalog column and the package facts | unchanged | — | existing siblings extended |
 | `backend/llvm_emit`, `wasm_emit` | backend | existing; transcribe method-table dictionaries, stable ids, package linkage and initialisers | unchanged | — | existing gates; `twins.golden` may only fall |
@@ -368,6 +386,30 @@ Planned files are named without extensions; they do not exist yet.
 | `tools/repl_session` | tools | the session as a value: ordered input modules, bindings, `it`, redefinition rules (§8) | `driver/`, `backend/bc_*` | GHCi `GHC.Runtime.Eval`; Scala's per-line wrapper objects | shadowing, instance redefinition refused, `it` |
 | `tools/repl` | tools | commands, prompt, multi-line reading, rendering; rewritten over `repl_session` | `repl_session` | GHCi `GHCi.UI` | command parsing, the six open REPL issues as pinned cases |
 | `entries/vm_main`, `entries/vm_modules_main` | entries | thin probes: argv, one pipeline call, print | — | the `eval_*_main` probes | driven by the gates |
+
+`bc_frames.layoutFunction` plans one coalesced function's clauses after Core
+optimization. Its result owns the annotated tree that bytecode emission consumes;
+the input Core is unchanged. Existing `Addr` values are deliberately ignored:
+typed lowering emits `AGlobal` for local reads too, and inlining/lifting changes
+scope without recomputing frontend addresses. The dormant evaluator address path
+therefore stays separate until the evaluator replacement.
+
+Every clause shares an incoming-argument prefix, including wildcard and structured
+parameters. Pattern binders receive distinct local slots after that prefix.
+Function identities are relative to one `layoutFunction` result. Capture identity
+is the owning function and local slot, not a spelling or a possibly synthetic
+`BinderId`. A child that reads a grandparent binding causes intermediate closures
+to forward it. Recursive lets and every let-group binding use shared cells;
+closures capture those cells, while reads dereference them. Nullary single-clause
+group values remain eager initializers in the enclosing frame.
+
+Node children have explicit structural roles. A consumer walks those children and
+their attached reads/binders, rather than independently walking the source tree
+and trying to align a second traversal. Pattern alternatives reuse their owner's
+pattern and guard slots by name, and the shared body is represented once. A
+statement assignment creates a subsequent lexical binding, preserving captures
+made before it. The pass reuses `core_walk.patBinders` for pattern-name semantics;
+dictionary routes contribute lexical reads through `core_ir.givenNames`.
 
 `bc_emit` is the module most likely to grow. Its named split points, to be taken before it
 crosses the A8 line: decision-tree emission to `bc_emit_match`, dictionary and impl

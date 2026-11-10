@@ -728,8 +728,14 @@ test "arch_boundaries: backend.bc_object remains a leaf" =
 test "arch_boundaries: backend.bc_asm owns label relocation" =
   closurePin "backend.bc_asm"
 
+test "arch_boundaries: backend.bc_validate owns object verification" =
+  closurePin "backend.bc_validate"
+
 test "arch_boundaries: backend.bc_isa remains a leaf" =
   closurePin "backend.bc_isa"
+
+test "arch_boundaries: backend.bc_frames remains a Core consumer" =
+  closurePin "backend.bc_frames"
 
 test "arch_boundaries: backend.package_identity closure matches its golden" =
   closurePin "backend.package_identity"

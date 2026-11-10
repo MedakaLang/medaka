@@ -1,0 +1,33 @@
+-- Live pointer-free cells in every size class: two lists of 421 strings, lengths 0..420,
+-- held while 200000 short strings churn. A string cell is a 24-byte header plus its bytes,
+-- so lengths 0..360 fill the 16-byte classes up to 384 bytes and 361..420 cross to the
+-- general allocator. Expected output "0 0 88410 1288895 1288895":
+--   0 0        strings that no longer equal their regeneration, per list;
+--   88410      sum of lengths 0..420 = 420 * 421 / 2;
+--   1288895    sum over n = 1..200000 of (digits n + 1) = 9*1 + 90*2 + 900*3 + 9000*4
+--              + 90000*5 + 100001*6 + 200000 = 1088895 + 200000, printed for both churns.
+import string.{repeat}
+
+mkS : Int -> List String -> List String
+mkS n acc = if n < 0 then acc else mkS (n - 1) (repeat n (intToString (n % 10)) :: acc)
+
+churn : Int -> Int -> Int
+churn n acc = if n == 0 then acc else churn (n - 1) (acc + stringLength (intToString n ++ "x"))
+
+check : List String -> Int -> Int -> Int
+check xs i bad = match xs
+  [] => bad
+  s :: rest => check rest (i + 1) (if s == repeat i (intToString (i % 10)) then bad else bad + 1)
+
+total : List String -> Int -> Int
+total xs acc = match xs
+  [] => acc
+  s :: rest => total rest (acc + stringLength s)
+
+main : <IO> Unit
+main =
+  let xs = mkS 420 []
+  let c = churn 200000 0
+  let ys = mkS 420 []
+  let c2 = churn 200000 0
+  putStrLn (intToString (check xs 0 0) ++ " " ++ intToString (check ys 0 0) ++ " " ++ intToString (total xs 0) ++ " " ++ intToString c ++ " " ++ intToString c2)

@@ -1,0 +1,42 @@
+-- Representative allocation shapes for the interior-pointer audit: TRMC list
+-- map/filter, closures and partial application, records, arrays (makeWith,
+-- fill, blit, sort), strings (slice, append), bytes, and a reverse array walk
+-- that builds a list.  Built with `medaka build --keep-ir` and grepped for a
+-- getelementptr result used as a stored value.
+import array as A
+import bytes as B
+
+data Point = { px : Int, py : Int, label : String }
+
+upto : Int -> Int -> List Int
+upto lo hi = if lo > hi then [] else lo :: upto (lo + 1) hi
+
+mapL : (a -> b) -> List a -> List b
+mapL f xs = match xs
+  [] => []
+  y :: ys => f y :: mapL f ys
+
+addThree : Int -> Int -> Int -> Int
+addThree a b c = a + b + c
+
+revWalk : Array Int -> Int -> List Int -> List Int
+revWalk arr i acc =
+  if i < 0 then acc else revWalk arr (i - 1) (arr.[i] :: acc)
+
+main =
+  let xs = mapL (x => x * 2) (upto 1 2000)
+  let ys = filter (x => x % 3 == 0) xs
+  let add2 = addThree 1
+  let add1 = add2 2
+  let pts = map (i => Point { px = i, py = i * i, label = "p" ++ intToString i }) ys
+  let arr = A.makeWith 100 (i => i * 7)
+  let arr2 = A.copy arr
+  A.blit arr 10 arr2 0 20
+  A.sortInPlace arr2
+  let back = revWalk arr2 99 []
+  let s = "héllo wörld, " ++ intToString (length pts)
+  let sub = s.[2..9]
+  let bs = B.fromArrayAssumeByteDomain (A.makeWith 33 (i => i))
+  let bl = B.toArray (B.drop 3 bs)
+  println (intToString (add1 3 + sum back + length ys + length bl))
+  println sub

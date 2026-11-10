@@ -143,3 +143,14 @@ test "bytecode C opcode header matches its producer" =
   expectOkThen
     (header => expectEqual (renderOpcodeHeader ()) header)
     (readFile "\{medakaRoot ()}/runtime/vm/opcodes.h")
+
+test "capture reads use a separate operand space from local slots" =
+  expectOkThen
+    (encoded => expectAll [
+      expectEqual [|96, 3, 0, 0, 0|] (B.toArray encoded),
+      expectEqual (Ok (0, 1, Next)) (stackEffect (Instruction 96 [3])),
+      expectEqual
+        (Some [Capture])
+        (map (r => r.operands) (opcodeNamed "LOAD_CAPTURE")),
+    ])
+    (encodeInstructions [Instruction 96 [3]])

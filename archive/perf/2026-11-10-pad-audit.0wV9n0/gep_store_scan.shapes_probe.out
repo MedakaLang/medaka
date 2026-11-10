@@ -1,0 +1,7 @@
+mdk.user.6d36333666373236355f5f736c6963654c697374476f: store ptr %t81, ptr %t1  ; dst %t1 = alloca ptr  [alloca]
+mdk.user.6d3733363836313730363537333566373037323666363236355f5f7570746f: store ptr %t20, ptr %t1  ; dst %t1 = alloca ptr  [alloca]
+mdk.user.6d3733363836313730363537333566373037323666363236355f5f6d61704c: store ptr %t52, ptr %t1  ; dst %t1 = alloca ptr  [alloca]
+mdk.impl.4c697374.6d6170: store ptr %t60, ptr %t1  ; dst %t1 = alloca ptr  [alloca]
+mdk.impl.4c697374.66696c7465724d6170: store ptr %t77, ptr %t1  ; dst %t1 = alloca ptr  [alloca]
+mdk.impl.4c697374.66696c746572: store ptr %t63, ptr %t1  ; dst %t1 = alloca ptr  [alloca]
+SUMMARY defines=486 derived-value-stores=6 non-alloca-destinations=0

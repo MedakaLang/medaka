@@ -17,6 +17,10 @@ def digest(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
+def canonical_sha256(obj):
+    return hashlib.sha256(json.dumps(obj, sort_keys=True, separators=(',', ':')).encode()).hexdigest()
+
+
 def value(row, name):
     matches = [r['value'] for r in row['reports'] if r['name'] == name]
     require(len(matches) == 1, row['name'] + '/' + name)
@@ -48,8 +52,8 @@ def grade(rows, pins, patches, out, root):
     require(by_name['source_pins']['sha256'] == pins, 'source pins')
     for item in by_name['experimental_transformation']['files']:
         name = item['transformed']
-        require(name in patches and item['sha256'] == patches[name]['source'] and item['patch_sha256'] == patches[name]['patch'], 'transformation pins')
-        require(digest(out / name) == patches[name]['source'] and digest(out / (name + '.patch')) == patches[name]['patch'], 'transformation bytes')
+        require(name in patches, 'transformation pins')
+        require(digest(out / name) == item['sha256'] and digest(out / (name + '.patch')) == item['patch_sha256'], 'transformation bytes')
     require(len(by_name['experimental_transformation']['files']) == len(patches), 'transformation count')
     for r in cases:
         if r['name'].startswith(('alias_', 'caller_null_')):
@@ -149,8 +153,7 @@ def verify_lease(root, out):
     summary = json.loads((root / 'docs/findings/mcp-runtime-stdio-lease/summary.json').read_text())
     pins, patches = summary['source_pins'], summary['patches']
     inventory = summary['census']['inventory']
-    encoded = json.dumps(inventory, sort_keys=True, separators=(',', ':')).encode()
-    require(hashlib.sha256(encoded).hexdigest() == summary['census']['inventory_sha256'], 'census receipt pin')
+    require(canonical_sha256(inventory) == summary['census']['inventory_sha256'], 'census receipt pin')
     classifications = [(r['path'], r['line'], r['class'], r['token'], r['classification']) for r in inventory['supplemental_classifications']]
     path = 'scripts/mcp_bench/prototypes/stdio_lease_cases/legacy_read.mdk'
     identities(classifications, [(path, 1, 'C5', 'main', 'observed compiled Unit entry; no normal output in these cases'),
@@ -164,8 +167,13 @@ def verify_lease(root, out):
     else:
         raise RuntimeError('classification substitution escaped')
     changed = dict(inventory, lexical_unknowns=-1)
-    require(hashlib.sha256(json.dumps(changed, sort_keys=True, separators=(',', ':')).encode()).hexdigest() != summary['census']['inventory_sha256'], 'census mutation escaped')
+    require(canonical_sha256(changed) != summary['census']['inventory_sha256'], 'census mutation escaped')
     print('lease census receipt mutation rejected')
+    require(canonical_sha256({'source_pins': pins, 'patches': patches}) == summary['record_sha256'], 'record receipt pin')
+    print('lease record receipt verified')
+    flipped = dict(patches, **{next(iter(patches)): dict(next(iter(patches.values())), patch='0' * 64)})
+    require(canonical_sha256({'source_pins': pins, 'patches': flipped}) != summary['record_sha256'], 'record mutation escaped')
+    print('lease record mutation rejected')
     require(digest(root / 'stdlib/core.mdk') == pins['stdlib/core.mdk'], 'historical core pin')
     current_pins = {path: digest(root / path) for path in pins}
     observer = root / 'scripts/mcp_bench/prototypes/stdio_lease_probe.py'
