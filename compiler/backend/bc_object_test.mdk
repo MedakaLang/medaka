@@ -43,6 +43,7 @@ sampleObject = BytecodeObject {
     GlobalDefinition "answer",
     GlobalImport "core" "unit",
     DictionaryDefinition "pkg.iface::Show" "pkg.model.Tree" [0, 1] [5] [],
+    DictionaryTemplate "pkg.iface::Show" "pkg.model.Tree" [0, 1] 2 3,
   ],
   functions = [
     FunctionCode
@@ -66,7 +67,7 @@ test "empty bytecode object has a fixed little-endian envelope" =
     (encoded =>
       expectEqual
         [|
-          77, 68, 75, 66, 1, 0, 0, 0, 1, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+          77, 68, 75, 66, 2, 0, 0, 0, 1, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0,
           0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
         |]
         (B.toArray encoded))
@@ -113,7 +114,8 @@ test "object decoder refuses magic, version, huge lengths, invalid UTF-8 and tra
   expectOkThen
     (encoded => expectAll [
       refuses (replaceByte 0 0 encoded),
-      refuses (replaceByte 4 2 encoded),
+      refuses (replaceByte 4 1 encoded),
+      refuses (replaceByte 4 3 encoded),
       refuses (replaceByte 19 255 encoded),
       refuses (replaceByte 20 255 encoded),
       refuses (B.concat [encoded, B.fromArrayAssumeByteDomain [|0|]]),
@@ -145,7 +147,7 @@ test "unknown variant tags and noncanonical scalar fields are refused" = expectA
     parseRefuses readConstant [3, 2],
     parseRefuses readConstant [2, 0, 216, 0, 0],
     parseRefuses readConstant [2, 0, 0, 17, 0],
-    parseRefuses readReference [9],
+    parseRefuses readReference [10],
     parseRefuses readSite [1, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0],
   ]
 
@@ -157,6 +159,12 @@ encodeRefuses object = match encodeObject object
 test "encoder rejects out-of-range fields and malformed frame metadata" = expectAll
   [
     encodeRefuses { emptyObject | isaVersion = -1 },
+    encodeRefuses { emptyObject |
+      references = [DictionaryTemplate "I" "T" [] (-1) 0],
+    },
+    encodeRefuses { emptyObject |
+      references = [DictionaryTemplate "I" "T" [] 0 4294967296],
+    },
     encodeRefuses { emptyObject | nativeAbiVersion = 4294967296 },
     encodeRefuses { emptyObject | constants = [CharConstant 0xdfff] },
     encodeRefuses { emptyObject |

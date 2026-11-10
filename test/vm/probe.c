@@ -1,0 +1,43 @@
+#include "vm/vm.h"
+#include "medaka_abi.h"
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+int vm_object_tests(void);
+int vm_stack_tests(void);
+
+const long long MDK_PROGRAM_ABI_SYMBOL = MDK_ABI_VERSION;
+
+int mdk_program_main(int argc, char **argv) {
+  if (argc == 2 && !strcmp(argv[1], "--self-test")) {
+    if (vm_object_tests() || vm_stack_tests()) return 1;
+    puts("VM object and stack tests passed");
+    return 0;
+  }
+  if (argc != 3) return 64;
+  FILE *file = fopen(argv[1], "rb");
+  if (!file || fseek(file, 0, SEEK_END)) return 65;
+  long length = ftell(file);
+  if (length < 0 || fseek(file, 0, SEEK_SET)) return 65;
+  unsigned char *bytes = malloc((size_t)length + 1);
+  if (!bytes || fread(bytes, 1, (size_t)length, file) != (size_t)length) return 65;
+  fclose(file);
+  mdk_vm_fault fault;
+  mdk_vm_program *program = mdk_vm_load(bytes, (size_t)length, &fault);
+  free(bytes);
+  if (!program) {
+    fprintf(stderr, "load: %s at %u:%zu\n", fault.reason, fault.function, fault.offset);
+    return 66;
+  }
+  mdk_vm_result result;
+  mdk_vm_limits limits = {16000000, 2000000, 100000000};
+  int ok = mdk_vm_run(program, (uint32_t)strtoul(argv[2], NULL, 10), limits, &result, &fault);
+  mdk_vm_program_destroy(program);
+  if (!ok) {
+    fprintf(stderr, "run: %s at %u:%zu\n", fault.reason, fault.function, fault.offset);
+    return 67;
+  }
+  printf("%lld %zu %zu\n", (result.value - 1) / 2, result.peak_frames, result.peak_words);
+  return 0;
+}

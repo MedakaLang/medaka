@@ -1,0 +1,168 @@
+import backend.bc_emit.{emitObject}
+import backend.bc_object.{BytecodeObject, FunctionCode, encodeObject}
+import backend.emit_plan.{buildEmitPlan}
+import backend.emit_target.{Backend(..)}
+import backend.extern_catalog.{RuntimeExternDomain(..)}
+import types.capability_manifest.{ManifestRequirement(..)}
+import types.typecheck.{defaultDriveInputs, elaborateOneFacts}
+import types.program_facts.{ProgramFacts}
+import frontend.parser.{parse}
+import frontend.desugar.{desugar}
+import ir.core_ir_lower.{lowerProgramEmitWith}
+import test.{Expectation, expectEqual, expectAll, expectTrue, fail}
+import test_process.{medakaRoot, boundedVerb, withScratchDir}
+import bytes as B
+import string.{words, toInt}
+
+compileObject : String -> Result String BytecodeObject
+compileObject source =
+  let (decls, facts) = elaborateOneFacts defaultDriveInputs [] [] (
+    "sample",
+    desugar (parse source),
+  )
+  let scalarFacts : ProgramFacts = { facts | pfInitOrders = None }
+  let cp = lowerProgramEmitWith scalarFacts decls
+  match (emitObject
+    RawUnchecked
+    "sample"
+    cp
+    (buildEmitPlan VmBackend PreludeFreeRuntime cp))
+    Ok object => Ok object
+    Err fault => Err (display fault)
+
+entryIndex : Int -> List FunctionCode -> Result String Int
+entryIndex _ [] = Err "missing main function"
+entryIndex index (entry :: rest) =
+  if entry.name == "main" then Ok index else entryIndex (index + 1) rest
+
+runSource : String ->
+  String ->
+  <Exec, IO, FileRead, FileWrite> Result String (Int, String, String)
+runSource dir source = do
+  object <- compileObject source
+  entry <- entryIndex 0 object.functions
+  bytes <- match encodeObject object
+    Ok bytes => Ok bytes
+    Err fault => Err (display fault)
+  _ <- writeFileBytes (dir ++ "/sample.bco") (B.toArray bytes)
+  boundedVerb (dir ++ "/probe") [
+    dir ++ "/sample.bco",
+    display entry,
+  ]
+
+buildProbe : String -> String -> <Exec, IO> Result String Unit
+buildProbe dir opt =
+  let root = medakaRoot ()
+  match boundedVerb "sh" [
+    "-c",
+    """
+    if [ -n "${GC_PREFIX:-}" ]; then
+      set -- -I"$GC_PREFIX/include" -L"$GC_PREFIX/lib" "$@"
+    elif pkg-config --exists bdw-gc 2>/dev/null; then
+      set -- $(pkg-config --cflags --libs-only-L bdw-gc) "$@"
+    elif gc_prefix=$(brew --prefix bdw-gc 2>/dev/null) && [ -f "$gc_prefix/include/gc.h" ]; then
+      set -- -I"$gc_prefix/include" -L"$gc_prefix/lib" "$@"
+    fi
+    exec clang "$@" -lgc -lm
+    """,
+    "vm-probe",
+    "-std=c11",
+    opt,
+    "-pthread",
+    "-I" ++ root ++ "/runtime",
+    root ++ "/test/vm/probe.c",
+    root ++ "/test/vm/object_test.c",
+    root ++ "/test/vm/stack_test.c",
+    root ++ "/runtime/vm/interp.c",
+    root ++ "/runtime/vm/link.c",
+    root ++ "/runtime/vm/stack.c",
+    root ++ "/runtime/medaka_rt.c",
+    root ++ "/runtime/medaka_process.c",
+    "-o",
+    dir ++ "/probe",
+  ]
+    Ok (0, "", "") => Ok ()
+    Ok (code, out, err) =>
+      Err "VM probe compilation failed (\{code}): \{out}\{err}"
+    Err e => Err e
+
+checkSource : String ->
+  String ->
+  Int ->
+  Int ->
+  <Exec, IO, FileRead, FileWrite> Expectation
+checkSource dir source expected frames = match runSource dir source
+  Ok (0, out, "") => match words out
+    [value, peak, wordCount] => match toInt wordCount
+      None => fail "invalid VM word count: \{wordCount}"
+      Some count => expectAll [
+        expectEqual [display expected, display frames] [value, peak],
+        expectTrue (count > 0 && (frames > 2 || count <= 64)),
+      ]
+    _ => fail "unexpected VM output: \{out}"
+  Ok (code, out, err) => fail "VM execution failed (\{code}): \{out}\{err}"
+  Err e => fail e
+
+checkTrap : String ->
+  String ->
+  String ->
+  <Exec, IO, FileRead, FileWrite> Expectation
+checkTrap dir source diagnostic =
+  expectEqual
+    (Ok (1, "", "runtime error [\{diagnostic}\n"))
+    (runSource dir source)
+
+runSuite : String -> String -> <Exec, IO, FileRead, FileWrite> Expectation
+runSuite opt dir = match buildProbe dir opt
+  Err e => fail e
+  Ok () => expectAll [
+    expectEqual
+      (Ok (0, "VM object and stack tests passed\n", ""))
+      (boundedVerb (dir ++ "/probe") ["--self-test"]),
+    expectEqual
+      (Ok (0, "42 1 1\n", ""))
+      (runSource dir "id x = x\nmain = id 42\n"),
+    checkSource
+      dir
+      "choose : Int -> Int\nchoose x = if x > 0 then x * 3 else 9\nmain = choose 14\n"
+      42
+      1,
+    checkSource
+      dir
+      "not x = if x then False else True\nmain = if not False then 42 else 0\n"
+      42
+      2,
+    checkSource dir "main = (17 / 3) * 10 + (17 % 3)\n" 52 1,
+    checkSource dir "main = (-4611686018427387904) % (-1)\n" 0 1,
+    checkTrap dir "main = 1 / 0\n" "E-DIV-ZERO]: division by zero",
+    checkTrap dir "main = 1 % 0\n" "E-MOD-ZERO]: modulo by zero",
+    checkTrap
+      dir
+      "main = 4611686018427387903 + 1\n"
+      "E-INT-OVERFLOW]: 4611686018427387903 + 1 overflows Int",
+    checkTrap
+      dir
+      "main = (-4611686018427387904) / (-1)\n"
+      "E-INT-OVERFLOW]: (-4611686018427387904) / (-1) overflows Int",
+    checkSource
+      dir
+      "a : Int -> Int\nb : Int -> Int -> Int\na n = if n == 0 then 42 else b (n - 1) 7\nb n unused = a n\nmain = a 1000000\n"
+      42
+      2,
+    checkSource
+      dir
+      "a : Int -> Int -> Int -> Int\nb : Int -> Int -> Int -> Int -> Int -> Int -> Int\na n x y = if n == 0 then x * 10 + y else b (n - 1) y x (x + y) x y\nb n x y total oldx oldy = if total == oldx + oldy && x == oldy && y == oldx then a n x y else -1\nmain = a 100001 1 2\n"
+      21
+      2,
+    checkSource
+      dir
+      "count : Int -> Int\ncount n = if n == 0 then 0 else 1 + count (n - 1)\nmain = count 1000000\n"
+      1000000
+      1000002,
+  ]
+
+test "VM executes emitted programs and validates objects at O0" =
+  withScratchDir (runSuite "-O0")
+
+test "VM executes emitted programs and validates objects at O2" =
+  withScratchDir (runSuite "-O2")

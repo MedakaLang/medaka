@@ -154,3 +154,28 @@ test "capture reads use a separate operand space from local slots" =
         (map (r => r.operands) (opcodeNamed "LOAD_CAPTURE")),
     ])
     (encodeInstructions [Instruction 96 [3]])
+
+test "dictionary construction consumes witnesses and null is a raw witness value" = expectAll
+  [
+    expectEqual (Ok (3, 1, Next)) (stackEffect (Instruction 97 [7, 3])),
+    expectEqual (Ok (0, 1, Next)) (stackEffect (Instruction 97 [7, 0])),
+    expectEqual (Ok (0, 1, Next)) (stackEffect (Instruction 98 [])),
+    expectEqual
+      (Some [Dictionary, Count])
+      (map (r => r.operands) (opcodeNamed "MAKE_DICT")),
+    expectOkThen
+      (encoded =>
+        expectEqual [|97, 7, 0, 0, 0, 3, 0, 0, 0, 98|] (B.toArray encoded))
+      (encodeInstructions [Instruction 97 [7, 3], Instruction 98 []]),
+  ]
+
+test "dictionary slot reads are distinct from unchecked field projections" = expectAll
+  [
+    expectEqual (Ok (1, 1, Next)) (stackEffect (Instruction 99 [2])),
+    expectEqual
+      (Some [Field])
+      (map (r => r.operands) (opcodeNamed "DICT_SLOT")),
+    expectOkThen
+      (encoded => expectEqual [|99, 2, 0, 0, 0|] (B.toArray encoded))
+      (encodeInstructions [Instruction 99 [2]]),
+  ]

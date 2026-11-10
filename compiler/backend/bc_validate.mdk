@@ -163,6 +163,21 @@ checkReference tables index reference =
         methods
       walk (_ => dictionaryRef tables) supers
       walk (_ => dictionaryRef tables) prerequisites
+    DictionaryTemplate iface instance methods supers prerequisites => do
+      named iface
+      named instance
+      require
+        (-1)
+        index
+        (unsigned supers
+          && unsigned prerequisites
+          && supers + prerequisites <= 4294967295)
+        "invalid dictionary witness counts"
+      walk
+        (_ target => do
+          _ <- callArity tables (-1) index target
+          requireClosed tables (-1) index target)
+        methods
     GlobalDefinition name => named name
     GlobalImport moduleName name => do
       named moduleName
@@ -286,6 +301,12 @@ checkOperand tables entry owner at kind value =
   match kind
     Slot => bound entry.slotCount
     Capture => bound entry.captureCount
+    Dictionary => do
+      reference <- referenceAt tables owner at value
+      match reference
+        DictionaryTemplate _ _ _ _ _ => Ok ()
+        _ =>
+          Err (ValidationFault owner at "dictionary operand is not a template")
     Constant => bound (length tables.constants)
     Function => do
       _ <- callArity tables owner at value
@@ -337,6 +358,16 @@ checkNode tables entry owner nodes checkedSwitches node = do
         "representation is not supported by this opcode")
     (zip node.row.operands operands)
   match node.row.name
+    "MAKE_DICT" => do
+      reference <- referenceAt tables owner node.at node.operands[0]
+      match reference
+        DictionaryTemplate _ _ _ supers prerequisites =>
+          require
+            owner
+            node.at
+            (node.operands[1] == supers + prerequisites)
+            "dictionary witness count disagrees with template"
+        _ => Err (ValidationFault owner node.at "invalid dictionary template")
     "CLOSURE" => do
       reference <- referenceAt tables owner node.at node.operands[0]
       let captures = match reference

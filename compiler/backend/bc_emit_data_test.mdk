@@ -115,3 +115,21 @@ test "declared constructor entries take precedence over runtime spellings" =
     expectEqual (Some (99, 2)) (constructorInfo state "Some"),
     expectEqual 0 !state.nextReference,
   ]
+
+test "typed single program constructor owners keep the caller's qualified module" = expectAll
+  [
+    expectEqual
+      (Ok ("Tree", "Leaf"))
+      (constructorIdentity
+        "pkg.model"
+        (facts "pkg.model.Tree" "Leaf" (SingleOrigin "Leaf"))
+        "pkg.model.Tree"
+        "Leaf"),
+    expectErrContains
+      "no supported local origin"
+      (constructorIdentity
+        "pkg"
+        (facts "pkgExtra.Tree" "Leaf" (SingleOrigin "Leaf"))
+        "pkgExtra.Tree"
+        "Leaf"),
+  ]

@@ -17,6 +17,12 @@ public export data FunctionUnit = FunctionUnit {
   index : Int,
   frame : FunctionFrame,
 }
+public export data DictionaryLayout = DictionaryLayout {
+  templateRef : Int,
+  supers : Int,
+  requirements : Int,
+}
+public export data MethodLayout = MethodLayout { field : Int, contexts : Int }
 public export data EmitState = EmitState {
   units : Ref (List FunctionUnit),
   frameIds : Ref (M.Map (String, Int) Int),
@@ -34,6 +40,9 @@ public export data EmitState = EmitState {
   references : Ref (List Reference),
   nextReference : Ref Int,
   constructors : Ref (M.Map String (Int, Int)),
+  dictionaries : Ref (M.Map String DictionaryLayout),
+  methods : Ref (M.Map (String, String) MethodLayout),
+  receivers : Ref (M.Map String (String, Int, Int)),
 }
 public export data FunctionEmit = FunctionEmit {
   unit : FunctionUnit,
@@ -63,6 +72,9 @@ newState () =
     (Ref 1)
     (Ref [])
     (Ref 0)
+    (Ref empty)
+    (Ref empty)
+    (Ref empty)
     (Ref empty)
 
 export

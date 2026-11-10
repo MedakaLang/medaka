@@ -1,0 +1,226 @@
+#include "object.h"
+#include <gc.h>
+#include <limits.h>
+#include <string.h>
+
+extern _Noreturn void mdk_div_zero_at(unsigned long long);
+extern _Noreturn void mdk_mod_zero_at(unsigned long long);
+extern _Noreturn void mdk_int_overflow_at(long long, long long, long long, unsigned long long);
+extern _Noreturn void mdk_nonexhaustive_match_at(unsigned long long);
+extern _Noreturn void mdk_let_refute_at(unsigned long long);
+
+#define INT_LOW (-(INT64_C(1) << 62))
+#define INT_HIGH ((INT64_C(1) << 62) - 1)
+
+static mdk_vm_word tag(long long value) {
+  uint64_t bits = (uint64_t)value << 1 | 1;
+  mdk_vm_word word;
+  memcpy(&word, &bits, sizeof(word));
+  return word;
+}
+
+static mdk_vm_word pop(mdk_vm_stack *stack) {
+  mdk_vm_word word = stack->words[--stack->word_count];
+  stack->words[stack->word_count] = 0;
+  return word;
+}
+
+static mdk_vm_word arithmetic(unsigned opcode, long long a, long long b) {
+  long long result = 0;
+  int overflow = 0, operation = 0;
+  switch (opcode) {
+    case MDK_BC_ADD: case MDK_BC_ADD_CHECKED:
+      overflow = __builtin_add_overflow(a, b, &result); operation = 0; break;
+    case MDK_BC_SUB: case MDK_BC_SUB_CHECKED:
+      overflow = __builtin_sub_overflow(a, b, &result); operation = 1; break;
+    case MDK_BC_MUL: case MDK_BC_MUL_CHECKED:
+      overflow = __builtin_mul_overflow(a, b, &result); operation = 2; break;
+    case MDK_BC_DIV: case MDK_BC_DIV_CHECKED:
+      if (!b) mdk_div_zero_at(0);
+      if (a == INT_LOW && b == -1) mdk_int_overflow_at(3, a, b, 0);
+      result = a / b; operation = 3; break;
+    case MDK_BC_REM: case MDK_BC_REM_CHECKED:
+      if (!b) mdk_mod_zero_at(0);
+      result = a % b; break;
+    case MDK_BC_EQ: return a == b ? 3 : 1;
+    case MDK_BC_NE: return a != b ? 3 : 1;
+    case MDK_BC_LT: return a < b ? 3 : 1;
+    case MDK_BC_LE: return a <= b ? 3 : 1;
+    case MDK_BC_GT: return a > b ? 3 : 1;
+    case MDK_BC_GE: return a >= b ? 3 : 1;
+    default: break;
+  }
+  if (overflow || result < INT_LOW || result > INT_HIGH)
+    mdk_int_overflow_at(operation, a, b, 0);
+  return tag(result);
+}
+
+int mdk_vm_run(const mdk_vm_program *program, uint32_t entry, mdk_vm_limits limits,
+               mdk_vm_result *result, mdk_vm_fault *fault) {
+  if (fault) *fault = (mdk_vm_fault){NULL, UINT32_MAX, 0};
+  if (!program || !result || entry >= program->function_count)
+    return mdk_vm_error(fault, entry, 0, "invalid VM entry");
+  if (program->functions[entry].arguments)
+    return mdk_vm_error(fault, entry, 0, "VM entry must be nullary");
+  mdk_vm_stack stack;
+  if (!mdk_vm_stack_init(&stack, limits.words, limits.frames))
+    return mdk_vm_error(fault, entry, 0, "invalid VM stack limits");
+
+  static void *const dispatch[MDK_BC_OPCODE_COUNT] = {
+    [MDK_BC_CONST] = &&constant,
+    [MDK_BC_LOAD_SLOT] = &&load_slot, [MDK_BC_STORE_SLOT] = &&store_slot,
+    [MDK_BC_DROP] = &&drop, [MDK_BC_DUP] = &&duplicate,
+    [MDK_BC_JUMP] = &&jump, [MDK_BC_BRANCH_FALSE] = &&branch,
+    [MDK_BC_TEST_LITERAL] = &&test_literal, [MDK_BC_TEST_UNIT] = &&test_unit,
+    [MDK_BC_MATCH_FAIL] = &&match_fail, [MDK_BC_LET_REFUTED] = &&let_refuted,
+    [MDK_BC_CALL_EXACT] = &&call, [MDK_BC_TAIL_EXACT] = &&tail_call,
+    [MDK_BC_RETURN] = &&return_value,
+    [MDK_BC_ADD] = &&binary, [MDK_BC_ADD_CHECKED] = &&binary,
+    [MDK_BC_SUB] = &&binary, [MDK_BC_SUB_CHECKED] = &&binary,
+    [MDK_BC_MUL] = &&binary, [MDK_BC_MUL_CHECKED] = &&binary,
+    [MDK_BC_DIV] = &&binary, [MDK_BC_DIV_CHECKED] = &&binary,
+    [MDK_BC_REM] = &&binary, [MDK_BC_REM_CHECKED] = &&binary,
+    [MDK_BC_EQ] = &&binary, [MDK_BC_NE] = &&binary,
+    [MDK_BC_LT] = &&binary, [MDK_BC_LE] = &&binary,
+    [MDK_BC_GT] = &&binary, [MDK_BC_GE] = &&binary,
+    [MDK_BC_NEGATE] = &&negate, [MDK_BC_NEGATE_CHECKED] = &&negate,
+    [MDK_BC_NOT] = &&logical_not,
+  };
+  const char *reason = "VM stack limit or allocation failure";
+  uint32_t owner = entry, at = 0, args[3] = {0, 0, 0};
+  unsigned opcode = 0;
+  uint64_t steps = 0;
+  mdk_vm_word value = 1;
+  mdk_vm_frame *frame;
+  const mdk_vm_function *function;
+  if (!mdk_vm_stack_resize(&stack, program->functions[entry].slots) ||
+      !mdk_vm_stack_frame(&stack, (mdk_vm_frame){entry, 0, 0, program->functions[entry].slots}))
+    goto failed;
+
+next:
+  frame = stack.frames + stack.frame_count - 1;
+  owner = frame->function;
+  function = program->functions + owner;
+  at = (uint32_t)frame->pc;
+  if ((limits.steps && steps == limits.steps) || steps == UINT64_MAX) {
+    reason = "VM instruction limit reached"; goto failed;
+  }
+  ++steps;
+  opcode = function->code[frame->pc++];
+  const struct mdk_bc_shape *shape = mdk_bc_shape_at(opcode);
+  if (!shape || !dispatch[opcode]) { reason = "unsupported opcode"; goto failed; }
+  for (int i = 0; i < shape->operands; ++i) {
+    args[i] = mdk_vm_u32(function->code + frame->pc);
+    frame->pc += 4;
+  }
+  uint64_t pops = (unsigned)shape->pops;
+  if (shape->count_operand >= 0) pops += args[shape->count_operand];
+  if (stack.word_count < frame->operands || pops > stack.word_count - frame->operands) {
+    reason = "VM operand stack underflow"; goto failed;
+  }
+  goto *dispatch[opcode];
+
+constant:
+  value = program->constants[args[0]];
+  goto push;
+load_slot:
+  value = stack.words[frame->base + args[0]];
+  goto push;
+store_slot:
+  stack.words[frame->base + args[0]] = pop(&stack);
+  goto next;
+drop:
+  (void)pop(&stack);
+  goto next;
+duplicate:
+  value = stack.words[stack.word_count - 1];
+  goto push;
+jump:
+  frame->pc = args[0];
+  goto next;
+branch:
+  value = pop(&stack);
+  if (value != 1 && value != 3) { reason = "branch operand is not Bool"; goto failed; }
+  if (value == 1) frame->pc = args[0];
+  goto next;
+test_literal:
+  value = pop(&stack) == program->constants[args[0]] ? 3 : 1;
+  goto push;
+test_unit:
+  value = pop(&stack) == 1 ? 3 : 1;
+  goto push;
+logical_not:
+  value = pop(&stack);
+  if (value != 1 && value != 3) { reason = "not operand is not Bool"; goto failed; }
+  value ^= 2;
+  goto push;
+negate:
+  value = pop(&stack);
+  if (!(value & 1)) { reason = "arithmetic operand is not scalar"; goto failed; }
+  {
+    long long a = (value - 1) / 2;
+    if (a == INT_LOW) mdk_int_overflow_at(4, a, 0, 0);
+    value = tag(-a);
+  }
+  goto push;
+binary:
+  {
+    mdk_vm_word right = pop(&stack), left = pop(&stack);
+    if (!(right & 1) || !(left & 1)) { reason = "arithmetic operand is not scalar"; goto failed; }
+    value = arithmetic(opcode, (left - 1) / 2, (right - 1) / 2);
+  }
+  goto push;
+call:
+  {
+    uint32_t target = program->references[args[0]];
+    const mdk_vm_function *callee = program->functions + target;
+    size_t base = stack.word_count - args[1];
+    if (callee->slots > stack.word_limit - base ||
+        !mdk_vm_stack_resize(&stack, base + callee->slots) ||
+        !mdk_vm_stack_frame(&stack, (mdk_vm_frame){target, 0, base, base + callee->slots}))
+      goto failed;
+  }
+  goto next;
+tail_call:
+  {
+    uint32_t target = program->references[args[0]];
+    const mdk_vm_function *callee = program->functions + target;
+    size_t source = stack.word_count - args[1], base = frame->base;
+    if (source != frame->operands) { reason = "tail call leaves operands"; goto failed; }
+    if (callee->slots > stack.word_limit - base) goto failed;
+    size_t end = base + callee->slots;
+    if (end > stack.word_count && !mdk_vm_stack_resize(&stack, end)) goto failed;
+    if (args[1])
+      memmove(stack.words + base, stack.words + source, (size_t)args[1] * sizeof(*stack.words));
+    if (!mdk_vm_stack_resize(&stack, end)) goto failed;
+    if (callee->slots > args[1])
+      memset(stack.words + base + args[1], 0, (callee->slots - args[1]) * sizeof(*stack.words));
+    *frame = (mdk_vm_frame){target, 0, base, end};
+  }
+  goto next;
+return_value:
+  if (stack.word_count - frame->operands != 1) { reason = "return leaves operands"; goto failed; }
+  value = pop(&stack);
+  if (!(value & 1)) { reason = "VM result is not scalar"; goto failed; }
+  {
+    size_t base = frame->base;
+    --stack.frame_count;
+    if (!mdk_vm_stack_resize(&stack, base)) goto failed;
+  }
+  if (stack.frame_count) goto push;
+  *result = (mdk_vm_result){value, steps, stack.peak_words, stack.peak_frames};
+  mdk_vm_stack_destroy(&stack);
+  GC_reachable_here((void *)(uintptr_t)value);
+  return 1;
+match_fail:
+  mdk_nonexhaustive_match_at(0);
+let_refuted:
+  mdk_let_refute_at(0);
+push:
+  if (!mdk_vm_stack_push(&stack, value)) goto failed;
+  goto next;
+failed:
+  mdk_vm_error(fault, owner, at, reason);
+  mdk_vm_stack_destroy(&stack);
+  return 0;
+}

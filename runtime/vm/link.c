@@ -1,0 +1,384 @@
+#include "object.h"
+#include <gc.h>
+#include <stdlib.h>
+#include <string.h>
+
+#define BCO_FORMAT_VERSION 2
+
+typedef struct {
+  const unsigned char *bytes;
+  size_t size;
+  size_t at;
+  mdk_vm_fault *fault;
+  int failed;
+} reader;
+
+static int reject(reader *r, const char *reason) {
+  if (!r->failed) mdk_vm_error(r->fault, UINT32_MAX, r->at, reason);
+  r->failed = 1;
+  return 0;
+}
+
+static int need(reader *r, size_t bytes) {
+  return !r->failed && (bytes <= r->size - r->at || reject(r, "truncated object"));
+}
+
+static unsigned byte(reader *r) {
+  if (!need(r, 1)) return 0;
+  return r->bytes[r->at++];
+}
+
+static uint32_t word(reader *r) {
+  if (!need(r, 4)) return 0;
+  uint32_t result = mdk_vm_u32(r->bytes + r->at);
+  r->at += 4;
+  return result;
+}
+
+static uint64_t wide(reader *r) {
+  uint64_t lo = word(r), hi = word(r);
+  return lo | hi << 32;
+}
+
+static int utf8_identity(const unsigned char *text, size_t length) {
+  if (!length) return 0;
+  for (size_t i = 0; i < length;) {
+    unsigned c = text[i++], extra;
+    uint32_t scalar, minimum;
+    if (c < 128) {
+      if (!c) return 0;
+      continue;
+    }
+    if (c >= 0xc2 && c <= 0xdf) { extra = 1; scalar = c & 31; minimum = 128; }
+    else if (c >= 0xe0 && c <= 0xef) { extra = 2; scalar = c & 15; minimum = 2048; }
+    else if (c >= 0xf0 && c <= 0xf4) { extra = 3; scalar = c & 7; minimum = 65536; }
+    else return 0;
+    if (extra > length - i) return 0;
+    while (extra--) {
+      c = text[i++];
+      if ((c & 0xc0) != 0x80) return 0;
+      scalar = scalar << 6 | (c & 63);
+    }
+    if (scalar < minimum || scalar > 0x10ffff ||
+        (scalar >= 0xd800 && scalar <= 0xdfff)) return 0;
+  }
+  return 1;
+}
+
+static const unsigned char *blob(reader *r, uint32_t *size) {
+  *size = word(r);
+  if (!need(r, *size)) return NULL;
+  const unsigned char *result = r->bytes + r->at;
+  r->at += *size;
+  return result;
+}
+
+static const unsigned char *identity(reader *r, uint32_t *size) {
+  const unsigned char *text = blob(r, size);
+  if (text && !utf8_identity(text, *size)) reject(r, "invalid symbolic identity");
+  return r->failed ? NULL : text;
+}
+
+static uint32_t count(reader *r, size_t minimum) {
+  uint32_t n = word(r);
+  if (!r->failed && n > (r->size - r->at) / minimum)
+    reject(r, "table count exceeds remaining bytes");
+  return r->failed ? 0 : n;
+}
+
+static void *table(reader *r, size_t n, size_t size) {
+  if (!n || r->failed) return NULL;
+  if (n > SIZE_MAX / size) { reject(r, "table allocation overflow"); return NULL; }
+  void *result = calloc(n, size);
+  if (!result) reject(r, "out of memory loading object");
+  return result;
+}
+
+static mdk_vm_word tagged(uint64_t value) {
+  uint64_t bits = value << 1 | 1;
+  mdk_vm_word result;
+  memcpy(&result, &bits, sizeof(result));
+  return result;
+}
+
+static int constants(reader *r, mdk_vm_program *p) {
+  p->constant_count = count(r, 1);
+  if (r->failed) return 0;
+  if (p->constant_count) {
+    if ((size_t)p->constant_count > SIZE_MAX / sizeof(*p->constants))
+      return reject(r, "constant allocation overflow");
+    p->constants = GC_malloc_uncollectable((size_t)p->constant_count * sizeof(*p->constants));
+    if (!p->constants) return reject(r, "out of memory loading constants");
+  }
+  for (uint32_t i = 0; i < p->constant_count && !r->failed; ++i) {
+    unsigned tag = byte(r);
+    uint64_t value;
+    switch (tag) {
+      case 0:
+        if (byte(r) != 0) return reject(r, "unsupported numeric representation");
+        value = wide(r);
+        if (value > UINT64_C(0x3fffffffffffffff) && value < UINT64_C(0xc000000000000000))
+          return reject(r, "Int constant exceeds its representation");
+        p->constants[i] = tagged(value);
+        break;
+      case 2:
+        value = word(r);
+        if (value > 0x10ffff || (value >= 0xd800 && value <= 0xdfff))
+          return reject(r, "invalid character constant");
+        p->constants[i] = tagged(value);
+        break;
+      case 3:
+        value = byte(r);
+        if (value > 1) return reject(r, "invalid boolean constant");
+        p->constants[i] = tagged(value);
+        break;
+      case 4: p->constants[i] = 1; break;
+      default: return reject(r, "unsupported constant kind");
+    }
+  }
+  return !r->failed;
+}
+
+static int references(reader *r, mdk_vm_program *p) {
+  p->reference_count = count(r, 5);
+  p->references = table(r, p->reference_count, sizeof(*p->references));
+  for (uint32_t i = 0; i < p->reference_count && !r->failed; ++i) {
+    if (byte(r) != 0) return reject(r, "unsupported reference kind");
+    p->references[i] = word(r);
+  }
+  return !r->failed;
+}
+
+static uint64_t name_hash(const unsigned char *name, size_t length) {
+  uint64_t hash = UINT64_C(14695981039346656037);
+  for (size_t i = 0; i < length; ++i) hash = (hash ^ name[i]) * UINT64_C(1099511628211);
+  return hash;
+}
+
+static int functions(reader *r, mdk_vm_program *p) {
+  p->function_count = count(r, 21);
+  p->functions = table(r, p->function_count, sizeof(*p->functions));
+  if (r->failed) return 0;
+  size_t name_capacity = 1;
+  while (name_capacity < (size_t)p->function_count * 2) name_capacity *= 2;
+  uint32_t *names = table(r, name_capacity, sizeof(*names));
+  for (uint32_t i = 0; i < p->function_count && !r->failed; ++i) {
+    mdk_vm_function *f = p->functions + i;
+    f->name = identity(r, &f->name_size);
+    f->arguments = word(r);
+    f->slots = word(r);
+    uint32_t captures = word(r);
+    f->code = blob(r, &f->code_size);
+    if (r->failed) break;
+    if (captures) { reject(r, "capturing functions are not supported"); break; }
+    if (f->arguments > f->slots || !f->code_size) {
+      reject(r, "invalid function frame or empty code"); break;
+    }
+    size_t slot = (size_t)name_hash(f->name, f->name_size) & (name_capacity - 1);
+    while (names[slot]) {
+      const mdk_vm_function *other = p->functions + names[slot] - 1;
+      if (other->name_size == f->name_size && !memcmp(other->name, f->name, f->name_size)) {
+        reject(r, "duplicate function identity"); break;
+      }
+      slot = (slot + 1) & (name_capacity - 1);
+    }
+    names[slot] = i + 1;
+  }
+  free(names);
+  return !r->failed;
+}
+
+int mdk_vm_opcode_supported(unsigned op) {
+  switch (op) {
+    case MDK_BC_CONST: case MDK_BC_LOAD_SLOT: case MDK_BC_STORE_SLOT:
+    case MDK_BC_DROP: case MDK_BC_DUP: case MDK_BC_JUMP: case MDK_BC_BRANCH_FALSE:
+    case MDK_BC_TEST_LITERAL: case MDK_BC_TEST_UNIT:
+    case MDK_BC_MATCH_FAIL: case MDK_BC_LET_REFUTED:
+    case MDK_BC_CALL_EXACT: case MDK_BC_TAIL_EXACT: case MDK_BC_RETURN:
+    case MDK_BC_ADD: case MDK_BC_ADD_CHECKED: case MDK_BC_SUB: case MDK_BC_SUB_CHECKED:
+    case MDK_BC_MUL: case MDK_BC_MUL_CHECKED: case MDK_BC_DIV: case MDK_BC_DIV_CHECKED:
+    case MDK_BC_REM: case MDK_BC_REM_CHECKED: case MDK_BC_EQ: case MDK_BC_NE:
+    case MDK_BC_LT: case MDK_BC_LE: case MDK_BC_GT: case MDK_BC_GE:
+    case MDK_BC_NEGATE: case MDK_BC_NEGATE_CHECKED: case MDK_BC_NOT:
+      return 1;
+    default: return 0;
+  }
+}
+
+static int operands(const mdk_vm_program *p, uint32_t owner, uint32_t at,
+                    unsigned op, const uint32_t *args, mdk_vm_fault *fault) {
+  const mdk_vm_function *f = p->functions + owner;
+  const char *reason = NULL;
+  switch (op) {
+    case MDK_BC_CONST: case MDK_BC_TEST_LITERAL:
+      if (args[0] >= p->constant_count) reason = "constant index out of bounds";
+      break;
+    case MDK_BC_LOAD_SLOT: case MDK_BC_STORE_SLOT:
+      if (args[0] >= f->slots) reason = "slot index out of bounds";
+      break;
+    case MDK_BC_CALL_EXACT: case MDK_BC_TAIL_EXACT:
+      if (args[0] >= p->reference_count) reason = "function reference out of bounds";
+      else if (args[1] != p->functions[p->references[args[0]]].arguments)
+        reason = "call arity disagrees with target";
+      break;
+    case MDK_BC_MATCH_FAIL: case MDK_BC_LET_REFUTED:
+      if (args[0] >= p->site_count) reason = "source site out of bounds";
+      break;
+    case MDK_BC_ADD: case MDK_BC_SUB: case MDK_BC_MUL: case MDK_BC_DIV:
+    case MDK_BC_REM: case MDK_BC_NEGATE:
+      if (args[0] != MDK_BC_KIND_INT) reason = "unsupported arithmetic representation";
+      break;
+    case MDK_BC_ADD_CHECKED: case MDK_BC_SUB_CHECKED: case MDK_BC_MUL_CHECKED:
+    case MDK_BC_DIV_CHECKED: case MDK_BC_REM_CHECKED: case MDK_BC_NEGATE_CHECKED:
+      if (args[0] != MDK_BC_KIND_INT) reason = "unsupported arithmetic representation";
+      else if (args[1] >= p->site_count) reason = "source site out of bounds";
+      break;
+    case MDK_BC_EQ: case MDK_BC_NE:
+      if (args[0] == MDK_BC_KIND_UNIT) break;
+      /* fall through */
+    case MDK_BC_LT: case MDK_BC_LE: case MDK_BC_GT: case MDK_BC_GE:
+      if (args[0] != MDK_BC_KIND_INT && args[0] != MDK_BC_KIND_CHAR &&
+          args[0] != MDK_BC_KIND_BOOL) reason = "unsupported comparison representation";
+      break;
+    default: break;
+  }
+  return reason ? mdk_vm_error(fault, owner, at, reason) : 1;
+}
+
+static int edge(uint32_t target, uint32_t height, const mdk_vm_function *f,
+                uint32_t *heights, uint32_t *queue, size_t *tail,
+                uint32_t owner, uint32_t at, mdk_vm_fault *fault) {
+  if (target >= f->code_size || !f->starts[target])
+    return mdk_vm_error(fault, owner, at, "target is not an instruction start");
+  if (heights[target] == UINT32_MAX) {
+    heights[target] = height;
+    queue[(*tail)++] = target;
+  } else if (heights[target] != height)
+    return mdk_vm_error(fault, owner, at, "inconsistent stack height at join");
+  return 1;
+}
+
+static int validate_function(mdk_vm_program *p, uint32_t owner, mdk_vm_fault *fault) {
+  mdk_vm_function *f = p->functions + owner;
+  uint32_t instructions = 0;
+  f->starts = calloc(f->code_size, 1);
+  if (!f->starts) return mdk_vm_error(fault, owner, 0, "out of memory validating code");
+  for (uint32_t at = 0; at < f->code_size;) {
+    unsigned op = f->code[at];
+    const struct mdk_bc_shape *shape = mdk_bc_shape_at(op);
+    if (!shape || !mdk_vm_opcode_supported(op))
+      return mdk_vm_error(fault, owner, at, "unsupported opcode");
+    if (shape->operands > 3 || (unsigned)shape->operands > (f->code_size - at - 1) / 4)
+      return mdk_vm_error(fault, owner, at, "truncated instruction");
+    uint32_t args[3] = {0, 0, 0};
+    for (int i = 0; i < shape->operands; ++i) args[i] = mdk_vm_u32(f->code + at + 1 + 4 * i);
+    if (!operands(p, owner, at, op, args, fault)) return 0;
+    f->starts[at] = 1;
+    ++instructions;
+    at += 1 + 4 * (uint32_t)shape->operands;
+  }
+  for (uint32_t at = 0; at < f->code_size;) {
+    const struct mdk_bc_shape *shape = mdk_bc_shape_at(f->code[at]);
+    if (shape->flow == MDK_BC_FLOW_JUMP || shape->flow == MDK_BC_FLOW_BRANCH) {
+      uint32_t target = mdk_vm_u32(f->code + at + 1);
+      if (target >= f->code_size || !f->starts[target])
+        return mdk_vm_error(fault, owner, at, "target is not an instruction start");
+    }
+    at += 1 + 4 * (uint32_t)shape->operands;
+  }
+  uint32_t *heights = malloc((size_t)f->code_size * sizeof(*heights));
+  uint32_t *queue = malloc((size_t)instructions * sizeof(*queue));
+  if (!heights || !queue) {
+    free(heights); free(queue);
+    return mdk_vm_error(fault, owner, 0, "out of memory validating control flow");
+  }
+  memset(heights, 0xff, (size_t)f->code_size * sizeof(*heights));
+  size_t head = 0, tail = 1;
+  heights[0] = 0; queue[0] = 0;
+  int ok = 1;
+  while (head < tail && ok) {
+    uint32_t at = queue[head++], height = heights[at];
+    const struct mdk_bc_shape *shape = mdk_bc_shape_at(f->code[at]);
+    uint32_t next = at + 1 + 4 * (uint32_t)shape->operands;
+    uint64_t pops = (unsigned)shape->pops;
+    if (shape->count_operand >= 0)
+      pops += mdk_vm_u32(f->code + at + 1 + 4 * shape->count_operand);
+    if (pops > height) {
+      ok = mdk_vm_error(fault, owner, at, "operand stack underflow"); break;
+    }
+    uint64_t after = height - pops + (unsigned)shape->pushes;
+    if (after >= UINT32_MAX) {
+      ok = mdk_vm_error(fault, owner, at, "operand stack height overflow"); break;
+    }
+    switch (shape->flow) {
+      case MDK_BC_FLOW_RETURN: case MDK_BC_FLOW_TAIL:
+        if (height != pops) ok = mdk_vm_error(fault, owner, at, "terminal instruction leaves operands");
+        break;
+      case MDK_BC_FLOW_TRAP: break;
+      case MDK_BC_FLOW_JUMP:
+        ok = edge(mdk_vm_u32(f->code + at + 1), (uint32_t)after, f, heights, queue, &tail, owner, at, fault);
+        break;
+      case MDK_BC_FLOW_BRANCH:
+        ok = edge(mdk_vm_u32(f->code + at + 1), (uint32_t)after, f, heights, queue, &tail, owner, at, fault);
+        if (!ok) break;
+        /* fall through */
+      case MDK_BC_FLOW_NEXT:
+        ok = edge(next, (uint32_t)after, f, heights, queue, &tail, owner, at, fault);
+        break;
+      default: ok = mdk_vm_error(fault, owner, at, "unsupported instruction flow"); break;
+    }
+  }
+  free(heights); free(queue);
+  return ok;
+}
+
+void mdk_vm_program_destroy(mdk_vm_program *p) {
+  if (!p) return;
+  if (p->functions)
+    for (uint32_t i = 0; i < p->function_count; ++i) free(p->functions[i].starts);
+  free(p->functions);
+  free(p->references);
+  if (p->constants) GC_free(p->constants);
+  free(p->image);
+  free(p);
+}
+
+mdk_vm_program *mdk_vm_load(const void *bytes, size_t length, mdk_vm_fault *fault) {
+  if (fault) *fault = (mdk_vm_fault){NULL, UINT32_MAX, 0};
+  if (!bytes || length < 16 || !GC_is_init_called()) {
+    mdk_vm_error(fault, UINT32_MAX, 0, "invalid input or collector not initialized");
+    return NULL;
+  }
+  mdk_vm_program *p = calloc(1, sizeof(*p));
+  if (!p) { mdk_vm_error(fault, UINT32_MAX, 0, "out of memory loading object"); return NULL; }
+  p->image = malloc(length);
+  if (!p->image) {
+    mdk_vm_error(fault, UINT32_MAX, 0, "out of memory copying object");
+    mdk_vm_program_destroy(p); return NULL;
+  }
+  memcpy(p->image, bytes, length);
+  reader r = {p->image, length, 0, fault, 0};
+  if (memcmp(p->image, "MDKB", 4)) reject(&r, "invalid object magic");
+  r.at = 4;
+  if (word(&r) != BCO_FORMAT_VERSION) reject(&r, "incompatible object format");
+  if (word(&r) != MDK_BC_ISA_VERSION) reject(&r, "incompatible instruction set");
+  if (word(&r) != MDK_ABI_VERSION) reject(&r, "incompatible native ABI");
+  uint32_t module_length;
+  identity(&r, &module_length);
+  if (!r.failed) constants(&r, p);
+  if (!r.failed) references(&r, p);
+  if (!r.failed) functions(&r, p);
+  if (!r.failed) {
+    p->site_count = count(&r, 1);
+    for (uint32_t i = 0; i < p->site_count && !r.failed; ++i)
+      if (byte(&r) != 0) reject(&r, "located sites are not supported");
+    if (byte(&r) != 0) reject(&r, "module initializers are not supported");
+    if (r.at != r.size) reject(&r, "trailing object bytes");
+  }
+  for (uint32_t i = 0; i < p->reference_count && !r.failed; ++i)
+    if (p->references[i] >= p->function_count) reject(&r, "function reference out of bounds");
+  for (uint32_t i = 0; i < p->function_count && !r.failed; ++i)
+    if (!validate_function(p, i, fault)) r.failed = 1;
+  if (r.failed) { mdk_vm_program_destroy(p); return NULL; }
+  return p;
+}

@@ -3,8 +3,8 @@ import backend.bc_emit_state.{
   EmitFault(..), newState, literal, orderedConstants, sourceSite
 }
 import backend.bc_object.{
-  BytecodeObject, NumberKind(..), Constant(..), SourceSite(..), Reference(..),
-  encodeObject
+  BytecodeObject, FunctionCode, NumberKind(..), Constant(..), SourceSite(..),
+  Reference(..), encodeObject
 }
 import backend.bc_isa.{Instruction(..), decodeInstructions}
 import backend.bc_validate.{validateObject}
@@ -14,13 +14,14 @@ import backend.extern_catalog.{RuntimeExternDomain(..)}
 import types.capability_manifest.{ManifestRequirement(..)}
 import types.program_facts.{emptyFacts}
 import types.annotate.{annotateProgram}
+import types.typecheck.{defaultDriveInputs, elaborateOneFacts}
 import frontend.parser.{parse}
 import frontend.desugar.{desugar}
 import frontend.ast.{Lit(..), Loc(..)}
 import ir.core_ir_lower.{lowerProgramEmitWith}
-import ir.core_ir.{CProgram, CExpr(..)}
+import ir.core_ir.{CProgram(..), CExpr(..)}
 import ir.core_walk.{rewriteProgram}
-import string.{join}
+import string.{join, contains}
 import test.{
   Expectation, expectAll, expectEqual, expectTrue, expectErrContains, fail
 }
@@ -1043,4 +1044,162 @@ test "declared Cons and Nil remain constructors rather than builtin list values"
       (any ((Instruction opcode _) => opcode == 11) (instructions object 1)),
     expectEqual 0 (count (== Instruction 13 []) (instructions object 1)),
     expectEqual (Ok ()) (validateObject object),
+  ])
+
+compileTyped : String -> Result EmitFault BytecodeObject
+compileTyped source =
+  let (decls, facts) = elaborateOneFacts defaultDriveInputs [] [] (
+    "sample",
+    desugar (parse source),
+  )
+  let cp = lowerProgramEmitWith { facts | pfInitOrders = None } decls
+  emitObject
+    RawUnchecked
+    "sample"
+    cp
+    (buildEmitPlan VmBackend PreludeFreeRuntime cp)
+
+test "bytecode dictionaries compile a typed supplied method through its canonical slot" =
+  match (compileTyped
+    "interface Identity a where\n  identity : a -> a\nimpl Identity Bool where\n  identity x = if x then False else True\nmain = identity True\n")
+    Err fault => fail (display fault)
+    Ok object => expectAll [
+      expectEqual (Ok ()) (validateObject object),
+      expectTrue
+        (any
+          (reference => match reference
+            DictionaryTemplate _ _ [_] 0 0 => True
+            _ => False)
+          (object : BytecodeObject).references),
+      expectTrue
+        (any
+          (index =>
+            any
+              (instruction => match instruction
+                Instruction 97 [_, 0] => True
+                _ => False)
+              (instructions object index))
+          [0..length object.functions]),
+    ]
+
+withTypedObject : String -> (BytecodeObject -> Expectation) -> Expectation
+withTypedObject source check = match compileTyped source
+  Err fault => fail (display fault)
+  Ok object => check object
+
+test "bytecode dictionaries separate instance prerequisites from method contexts" = withTypedObject
+  "data Box a = Box a\ninterface Flip a where\n  flip : a -> a\nimpl Flip Bool where\n  flip x = if x then False else True\nimpl Flip (Box a) requires Flip a where\n  flip (Box x) = Box (flip x)\ninterface Use a where\n  use : Flip a => a -> a\nimpl Use (Box a) where\n  use x = flip x\nmain = use (Box True)\n"
+  (object => expectAll [
+    expectEqual (Ok ()) (validateObject object),
+    expectEqual
+      1
+      (count
+        (reference => match reference
+          DictionaryTemplate _ _ _ 0 1 => True
+          _ => False)
+        (object : BytecodeObject).references),
+    expectTrue
+      (any
+        (index =>
+          any
+            (instruction => match instruction
+              Instruction 16 [1] => True
+              _ => False)
+            (instructions object index))
+        [0..length object.functions]),
+  ])
+
+test "bytecode dictionaries coalesce supplied method clauses and keep defaults callable" = withTypedObject
+  "interface Flip a where\n  flip : a -> a\n  twice : a -> a\n  twice x = flip (flip x)\nimpl Flip Bool where\n  flip True = False\n  flip False = True\nmain = twice True\n"
+  (object => expectAll [
+    expectEqual (Ok ()) (validateObject object),
+    expectEqual
+      1
+      (count
+        (reference => match reference
+          DictionaryTemplate _ _ [_, _] 0 0 => True
+          _ => False)
+        (object : BytecodeObject).references),
+    expectEqual 5 (length object.functions),
+  ])
+
+test "bytecode dictionaries apply constrained functions and capture forwarded givens" = withTypedObject
+  "interface Flip a where\n  flip : a -> a\nimpl Flip Bool where\n  flip x = if x then False else True\napply : Flip a => a -> a\napply x = flip x\nmake : Flip a => a -> (a -> a)\nmake ignored = x => apply x\nmain = make False True\n"
+  (object => expectAll [
+    expectEqual (Ok ()) (validateObject object),
+    expectTrue
+      (any (entry => (entry : FunctionCode).captureCount > 0) object.functions),
+    expectTrue
+      (any
+        (index =>
+          any
+            (instruction => match instruction
+              Instruction 96 [_] => True
+              _ => False)
+            (instructions object index))
+        [0..length object.functions]),
+  ])
+
+namedInstructions : BytecodeObject -> String -> List Instruction
+namedInstructions object name = go 0 object.functions
+  where
+    go _ [] = panic ("missing emitted function " ++ name)
+    go index (entry :: rest) =
+      if (entry : FunctionCode).name == name then
+        instructions object index
+      else
+        go (index + 1) rest
+
+applicationOrder : List Instruction -> List Int
+applicationOrder code =
+  filterMap
+    (instruction => match instruction
+      Instruction 29 _ => Some 29
+      Instruction 32 _ => Some 32
+      Instruction 34 _ => Some 32
+      Instruction 99 _ => Some 99
+      _ => None)
+    code
+
+test "bytecode dictionaries evaluate arguments before applying an eta-short method" = withTypedObject
+  "interface Flip a where\n  flip : a -> a\nimpl Flip Bool where\n  flip = x => if x then False else True\nargument : Bool -> Bool\n@noinline\nargument x = if x then False else True\nmain = flip (argument True)\n"
+  (object => expectAll [
+    expectEqual
+      [29, 99, 32]
+      (applicationOrder (namedInstructions object "main")),
+    expectEqual (Ok ()) (validateObject object),
+  ])
+
+test "bytecode dictionaries evaluate arguments before saturating a constrained prefix" = withTypedObject
+  "interface Flip a where\n  flip : a -> a\nimpl Flip Bool where\n  flip x = if x then False else True\napply : Flip a => a -> a\n@noinline\napply = x => flip x\nargument : Bool -> Bool\n@noinline\nargument x = if x then False else True\nmain = apply (argument True)\n"
+  (object => expectAll [
+    expectEqual [29, 32] (applicationOrder (namedInstructions object "main")),
+    expectEqual (Ok ()) (validateObject object),
+  ])
+
+test "bytecode dictionaries project inherited requirements past all method slots" = withTypedObject
+  "data Box a = Box a\ninterface Flip a where\n  flip : a -> a\n  twice : a -> a\n  twice x = flip (flip x)\nimpl Flip Bool where\n  flip x = if x then False else True\nimpl Flip (Box a) requires Flip a where\n  flip (Box x) = Box (flip x)\nmain = twice (Box True)\n"
+  (object => expectAll [
+    expectEqual (Ok ()) (validateObject object),
+    expectTrue
+      (any
+        (entry =>
+          let name = (entry : FunctionCode).name
+          contains "<impl:" name
+            && contains "twice" name
+            && any (== Instruction 16 [2]) (namedInstructions object name))
+        object.functions),
+  ])
+
+test "bytecode dictionaries project superclass witnesses before method slots" = withTypedObject
+  "interface Base a where\n  base : a -> a\nimpl Base Bool where\n  base x = if x then False else True\ninterface Derived a requires Base a where\n  derived : a -> a\n  derived x = base x\nimpl Derived Bool where\nimpl Base String where\n  base x = match x\n    \"\" => \"!\"\n    _ => \"\"\nimpl Derived String where\nuse : Derived a => a -> a\nuse x = base x\nmain = (use True, use \"a\")\n"
+  (object => expectAll [
+    expectEqual (Ok ()) (validateObject object),
+    expectTrue
+      (any
+        (reference => match reference
+          DictionaryTemplate _ _ _ 1 0 => True
+          _ => False)
+        (object : BytecodeObject).references),
+    expectTrue (any (== Instruction 16 [0]) (namedInstructions object "use")),
   ])
