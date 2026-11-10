@@ -190,7 +190,12 @@ test "full Core facts independently reject key, missing ABI and canonical runtim
           map (shape => { shape | loweredCoreArity = 1 }) fact.callableShape,
       })
       runtimeControl
-  let badKey = alterFact (fact => { fact | symbol = "wrong" }) runtimeControl
+  let badKey =
+    alterFact
+      (fact =>
+        let typed : ExternDeclFact = fact
+        { typed | symbol = "wrong" })
+      runtimeControl
   let reserved =
     walkExternVars
       (_ _ _ addr => CVar "$extern$unknown" addr)
