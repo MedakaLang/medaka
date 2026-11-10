@@ -1,12 +1,16 @@
-import backend.bc_emit_match.{emitDecision}
+import backend.bc_emit_match.{emitDecision, emitOrdered}
 import backend.bc_emit_state.{
   newState, newFunction, FunctionUnit(..), EmitFault
 }
-import backend.bc_frames.{FunctionFrame(..), FramedNode(..)}
+import backend.bc_frames.{
+  FunctionFrame(..), FramedNode(..), BindingSite(..), ChildRole(..)
+}
 import backend.bc_object.{SourceSite(..)}
 import backend.bc_asm.{AsmItem(..), AsmOperand(..)}
-import frontend.ast.{Lit(..), Loc(..), noDeclLoc}
-import ir.core_ir.{CExpr(..), CTree(..), FailSite(..), CTBranch(..), CHead(..)}
+import frontend.ast.{Lit(..), Loc(..), Pat(..), noDeclLoc}
+import ir.core_ir.{
+  CExpr(..), CTree(..), FailSite(..), CTBranch(..), CHead(..), CArm(..)
+}
 import test.{expectAll, expectEqual, expectTrue, expectErrContains}
 
 probe : CTree -> (Result EmitFault Unit, List AsmItem, List SourceSite)
@@ -49,3 +53,25 @@ test "decision constructor heads require a supported identity" =
       (CTFail (NoArm noDeclLoc))
   let (result, _, _) = probe tree
   expectErrContains "no supported identity" result
+
+test "ordered alternative candidates jump to one emitted body" =
+  let state = newState ()
+  let output =
+    newFunction (FunctionUnit "probe" "probe" 0 (FunctionFrame 0 0 0 [] []))
+  let body = FramedNode (CLit (LInt 42)) [] [] [] []
+  let arms = [CArm (PLit (LInt 1)) [] body.source, CArmAlt (PLit (LInt 2)) [] 0]
+  let node =
+    FramedNode
+      (CMatch (CLit LUnit) arms)
+      []
+      [(ArmPattern 0, []), (ArmPattern 1, [])]
+      [(ArmBody 0, body)]
+      []
+  let emitted = Ref 0
+  let result =
+    emitOrdered (_ => Ok (emitted := !emitted + 1)) state output node arms
+  expectAll [
+    expectEqual (Ok ()) result,
+    expectEqual 1 !emitted,
+    expectEqual 2 (count (== Emit 19 [LabelTarget 0]) !output.code),
+  ]

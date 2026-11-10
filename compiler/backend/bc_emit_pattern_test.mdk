@@ -1,8 +1,11 @@
 import backend.bc_emit_pattern.{emitPattern, patternCanFail}
 import backend.bc_emit_state.{
-  newState, newFunction, FunctionUnit(..), EmitFault
+  newState, newFunction, FunctionUnit(..), EmitFault, orderedConstants
 }
 import backend.bc_frames.{FunctionFrame(..), SlotBinding(..)}
+import backend.bc_asm.{AsmItem(..), AsmOperand(..)}
+import backend.bc_object.{Constant(..), NumberKind(..)}
+import list.{reverse}
 import frontend.ast.{Pat(..), Lit(..), noDeclLoc, noBinderId}
 import test.{expectAll, expectEqual, expectErrContains, expectTrue, expectFalse}
 
@@ -57,4 +60,48 @@ test "irrefutable pattern classification retains refutable aliases" = expectAll
     expectFalse (patternCanFail (PAs "a" noDeclLoc noBinderId PWild)),
     expectTrue (patternCanFail (PAs "a" noDeclLoc noBinderId (PLit (LInt 0)))),
     expectTrue (patternCanFail (PTuple [])),
+  ]
+
+test "range patterns reject mixed and unsupported bound representations" = expectAll
+  [
+    expectErrContains
+      "matching Int or Char"
+      (probe (PRng (LInt 1) (LChar "z") True) []),
+    expectErrContains
+      "matching Int or Char"
+      (probe (PRng (LFloat 1.0) (LFloat 2.0) False) []),
+    expectErrContains
+      "matching Int or Char"
+      (probe (PRng (LByte 1) (LByte 2) True) []),
+    expectEqual (Ok ()) (probe (PRng (LInt 9) (LInt 1) True) []),
+    expectEqual (Ok ()) (probe (PRng (LInt 1) (LInt 1) False) []),
+  ]
+
+test "exclusive range tests compare bounds in order and branch on each failure" =
+  let state = newState ()
+  let frame = FunctionFrame 0 1 8 [] []
+  let output = newFunction (FunctionUnit "probe" "probe" 0 frame)
+  let result =
+    emitPattern state output (PRng (LInt (-9)) (LInt (-1)) False) [] 99
+  expectAll [
+    expectEqual (Ok ()) result,
+    expectEqual
+      [
+        NumberConstant IntBits 18446744073709551607,
+        NumberConstant IntBits 18446744073709551615,
+      ]
+      (orderedConstants state),
+    expectEqual
+      [
+        Emit 2 [Immediate 8],
+        Emit 0 [Immediate 0],
+        Emit 1 [Immediate 8],
+        Emit 50 [Immediate 0],
+        Emit 20 [LabelTarget 99],
+        Emit 1 [Immediate 8],
+        Emit 0 [Immediate 1],
+        Emit 49 [Immediate 0],
+        Emit 20 [LabelTarget 99],
+      ]
+      (reverse !output.code),
   ]

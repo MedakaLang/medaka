@@ -1,5 +1,5 @@
 # META
-source_lines=236
+source_lines=250
 stages=DESUGAR,MARK
 # SOURCE
 import backend.bc_emit_state.{
@@ -11,7 +11,7 @@ import backend.bc_frames.{
   FramedNode, SlotBinding, ChildRole(..), BindingSite(..)
 }
 import backend.bc_asm.{AsmItem(..), AsmOperand(..)}
-import frontend.ast.{Pat, Lit(..)}
+import frontend.ast.{Pat, Lit(..), noDeclLoc}
 import frontend.runtime_constructors.{RuntimeCtorId(..), namedRuntimeCtor}
 import ir.core_ir.{
   CArm(..), CGuard(..), CTree(..), CTBranch(..), CHead(..), FailSite(..)
@@ -238,13 +238,27 @@ emitDecision emitValue state output node arms tree =
     let _ = label env env.invalid
     let _ = instruction output 27 [0]
     Ok (label env env.done)
+
+-- Ordered Core arms share the decision emitter's bindings and body labels.
+export
+emitOrdered : (FramedNode -> Result EmitFault Unit) ->
+  EmitState ->
+  FunctionEmit ->
+  FramedNode ->
+  List CArm ->
+  Result EmitFault Unit
+emitOrdered emitValue state output node arms = start ()
+  where
+    start () = emitDecision emitValue state output node arms (chain 0 arms)
+    chain _ [] = CTFail (NoArm noDeclLoc)
+    chain index (_ :: rest) = CTGuard index (chain (index + 1) rest)
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("backend" "bc_emit_state") ((mem "EmitState" false) (mem "FunctionEmit" false) (mem "EmitFault" false) (mem "failure" false) (mem "instruction" false) (mem "write" false) (mem "freshSlot" false) (mem "freshLabel" false) (mem "literal" false) (mem "sourceSite" false))))
 (DUse false (UseGroup ("backend" "bc_emit_pattern") ((mem "emitPattern" false))))
 (DUse false (UseGroup ("backend" "bc_frames") ((mem "FramedNode" false) (mem "SlotBinding" false) (mem "ChildRole" true) (mem "BindingSite" true))))
 (DUse false (UseGroup ("backend" "bc_asm") ((mem "AsmItem" true) (mem "AsmOperand" true))))
-(DUse false (UseGroup ("frontend" "ast") ((mem "Pat" false) (mem "Lit" true))))
+(DUse false (UseGroup ("frontend" "ast") ((mem "Pat" false) (mem "Lit" true) (mem "noDeclLoc" false))))
 (DUse false (UseGroup ("frontend" "runtime_constructors") ((mem "RuntimeCtorId" true) (mem "namedRuntimeCtor" false))))
 (DUse false (UseGroup ("ir" "core_ir") ((mem "CArm" true) (mem "CGuard" true) (mem "CTree" true) (mem "CTBranch" true) (mem "CHead" true) (mem "FailSite" true))))
 (DUse false (UseAlias ("map") "M"))
@@ -285,13 +299,15 @@ emitDecision emitValue state output node arms tree =
 (DFunDef false "emitBodies" ((PVar "emitValue") (PVar "env")) (ELetGroup ((lgb "go" (clause ((PList)) (EApp (EVar "Ok") (ELit LUnit))) (clause ((PCons (PTuple (PVar "target") (PVar "node")) (PVar "rest"))) (ELet false PWild (EApp (EApp (EVar "label") (EVar "env")) (EVar "target")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "emitValue") (EVar "node"))) (ELam (PWild) (ELet false PWild (EApp (EApp (EVar "jump") (EVar "env")) (EFieldAccess (EVar "env") "done")) (EApp (EVar "go") (EVar "rest"))))))))) (EVar "go")))
 (DTypeSig true "emitDecision" (TyFun (TyFun (TyCon "FramedNode") (TyApp (TyApp (TyCon "Result") (TyCon "EmitFault")) (TyCon "Unit"))) (TyFun (TyCon "EmitState") (TyFun (TyCon "FunctionEmit") (TyFun (TyCon "FramedNode") (TyFun (TyApp (TyCon "List") (TyCon "CArm")) (TyFun (TyCon "CTree") (TyApp (TyApp (TyCon "Result") (TyCon "EmitFault")) (TyCon "Unit")))))))))
 (DFunDef false "emitDecision" ((PVar "emitValue") (PVar "state") (PVar "output") (PVar "node") (PVar "arms") (PVar "tree")) (EBlock (DoLet false false (PVar "subject") (EApp (EVar "freshSlot") (EVar "output"))) (DoExpr (EApp (EApp (EApp (EVar "instruction") (EVar "output")) (ELit (LInt 2))) (EListLit (EVar "subject")))) (DoLet false false (PTuple (PVar "guards") (PVar "bodies")) (EApp (EApp (EVar "indexChildren") (EVar "output")) (EVar "node"))) (DoLet false false (PVar "env") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "MatchEmit") (EVar "state")) (EVar "output")) (EVar "subject")) (EApp (EVar "indexArms") (EVar "arms"))) (EApp (EVar "indexBindings") (EVar "node"))) (EVar "guards")) (EVar "bodies")) (EApp (EVar "freshLabel") (EVar "output"))) (EApp (EVar "freshLabel") (EVar "output")))) (DoExpr (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EApp (EVar "emitTree") (EVar "emitValue")) (EVar "env")) (EListLit (EVar "subject"))) (EVar "tree"))) (ELam (PWild) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "emitBodies") (EVar "emitValue")) (EVar "env")) (EApp (EVar "M.values") (EVar "bodies")))) (ELam (PWild) (ELet false PWild (EApp (EApp (EVar "label") (EVar "env")) (EFieldAccess (EVar "env") "invalid")) (ELet false PWild (EApp (EApp (EApp (EVar "instruction") (EVar "output")) (ELit (LInt 27))) (EListLit (ELit (LInt 0)))) (EApp (EVar "Ok") (EApp (EApp (EVar "label") (EVar "env")) (EFieldAccess (EVar "env") "done"))))))))))))
+(DTypeSig true "emitOrdered" (TyFun (TyFun (TyCon "FramedNode") (TyApp (TyApp (TyCon "Result") (TyCon "EmitFault")) (TyCon "Unit"))) (TyFun (TyCon "EmitState") (TyFun (TyCon "FunctionEmit") (TyFun (TyCon "FramedNode") (TyFun (TyApp (TyCon "List") (TyCon "CArm")) (TyApp (TyApp (TyCon "Result") (TyCon "EmitFault")) (TyCon "Unit"))))))))
+(DFunDef false "emitOrdered" ((PVar "emitValue") (PVar "state") (PVar "output") (PVar "node") (PVar "arms")) (ELetGroup ((lgb "start" (clause ((PLit LUnit)) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "emitDecision") (EVar "emitValue")) (EVar "state")) (EVar "output")) (EVar "node")) (EVar "arms")) (EApp (EApp (EVar "chain") (ELit (LInt 0))) (EVar "arms"))))) (lgb "chain" (clause (PWild (PList)) (EApp (EVar "CTFail") (EApp (EVar "NoArm") (EVar "noDeclLoc")))) (clause ((PVar "index") (PCons PWild (PVar "rest"))) (EApp (EApp (EVar "CTGuard") (EVar "index")) (EApp (EApp (EVar "chain") (EBinOp "+" (EVar "index") (ELit (LInt 1)))) (EVar "rest")))))) (EApp (EVar "start") (ELit LUnit))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("backend" "bc_emit_state") ((mem "EmitState" false) (mem "FunctionEmit" false) (mem "EmitFault" false) (mem "failure" false) (mem "instruction" false) (mem "write" false) (mem "freshSlot" false) (mem "freshLabel" false) (mem "literal" false) (mem "sourceSite" false))))
 (DUse false (UseGroup ("backend" "bc_emit_pattern") ((mem "emitPattern" false))))
 (DUse false (UseGroup ("backend" "bc_frames") ((mem "FramedNode" false) (mem "SlotBinding" false) (mem "ChildRole" true) (mem "BindingSite" true))))
 (DUse false (UseGroup ("backend" "bc_asm") ((mem "AsmItem" true) (mem "AsmOperand" true))))
-(DUse false (UseGroup ("frontend" "ast") ((mem "Pat" false) (mem "Lit" true))))
+(DUse false (UseGroup ("frontend" "ast") ((mem "Pat" false) (mem "Lit" true) (mem "noDeclLoc" false))))
 (DUse false (UseGroup ("frontend" "runtime_constructors") ((mem "RuntimeCtorId" true) (mem "namedRuntimeCtor" false))))
 (DUse false (UseGroup ("ir" "core_ir") ((mem "CArm" true) (mem "CGuard" true) (mem "CTree" true) (mem "CTBranch" true) (mem "CHead" true) (mem "FailSite" true))))
 (DUse false (UseAlias ("map") "M"))
@@ -332,3 +348,5 @@ emitDecision emitValue state output node arms tree =
 (DFunDef false "emitBodies" ((PVar "emitValue") (PVar "env")) (ELetGroup ((lgb "go" (clause ((PList)) (EApp (EVar "Ok") (ELit LUnit))) (clause ((PCons (PTuple (PVar "target") (PVar "node")) (PVar "rest"))) (ELet false PWild (EApp (EApp (EVar "label") (EVar "env")) (EVar "target")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "emitValue") (EVar "node"))) (ELam (PWild) (ELet false PWild (EApp (EApp (EVar "jump") (EVar "env")) (EFieldAccess (EVar "env") "done")) (EApp (EVar "go") (EVar "rest"))))))))) (EVar "go")))
 (DTypeSig true "emitDecision" (TyFun (TyFun (TyCon "FramedNode") (TyApp (TyApp (TyCon "Result") (TyCon "EmitFault")) (TyCon "Unit"))) (TyFun (TyCon "EmitState") (TyFun (TyCon "FunctionEmit") (TyFun (TyCon "FramedNode") (TyFun (TyApp (TyCon "List") (TyCon "CArm")) (TyFun (TyCon "CTree") (TyApp (TyApp (TyCon "Result") (TyCon "EmitFault")) (TyCon "Unit")))))))))
 (DFunDef false "emitDecision" ((PVar "emitValue") (PVar "state") (PVar "output") (PVar "node") (PVar "arms") (PVar "tree")) (EBlock (DoLet false false (PVar "subject") (EApp (EVar "freshSlot") (EVar "output"))) (DoExpr (EApp (EApp (EApp (EVar "instruction") (EVar "output")) (ELit (LInt 2))) (EListLit (EVar "subject")))) (DoLet false false (PTuple (PVar "guards") (PVar "bodies")) (EApp (EApp (EVar "indexChildren") (EVar "output")) (EVar "node"))) (DoLet false false (PVar "env") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "MatchEmit") (EVar "state")) (EVar "output")) (EVar "subject")) (EApp (EVar "indexArms") (EVar "arms"))) (EApp (EVar "indexBindings") (EVar "node"))) (EVar "guards")) (EVar "bodies")) (EApp (EVar "freshLabel") (EVar "output"))) (EApp (EVar "freshLabel") (EVar "output")))) (DoExpr (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EApp (EVar "emitTree") (EVar "emitValue")) (EVar "env")) (EListLit (EVar "subject"))) (EVar "tree"))) (ELam (PWild) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "emitBodies") (EVar "emitValue")) (EVar "env")) (EApp (EVar "M.values") (EVar "bodies")))) (ELam (PWild) (ELet false PWild (EApp (EApp (EVar "label") (EVar "env")) (EFieldAccess (EVar "env") "invalid")) (ELet false PWild (EApp (EApp (EApp (EVar "instruction") (EVar "output")) (ELit (LInt 27))) (EListLit (ELit (LInt 0)))) (EApp (EVar "Ok") (EApp (EApp (EVar "label") (EVar "env")) (EFieldAccess (EVar "env") "done"))))))))))))
+(DTypeSig true "emitOrdered" (TyFun (TyFun (TyCon "FramedNode") (TyApp (TyApp (TyCon "Result") (TyCon "EmitFault")) (TyCon "Unit"))) (TyFun (TyCon "EmitState") (TyFun (TyCon "FunctionEmit") (TyFun (TyCon "FramedNode") (TyFun (TyApp (TyCon "List") (TyCon "CArm")) (TyApp (TyApp (TyCon "Result") (TyCon "EmitFault")) (TyCon "Unit"))))))))
+(DFunDef false "emitOrdered" ((PVar "emitValue") (PVar "state") (PVar "output") (PVar "node") (PVar "arms")) (ELetGroup ((lgb "start" (clause ((PLit LUnit)) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "emitDecision") (EVar "emitValue")) (EVar "state")) (EVar "output")) (EVar "node")) (EVar "arms")) (EApp (EApp (EVar "chain") (ELit (LInt 0))) (EVar "arms"))))) (lgb "chain" (clause (PWild (PList)) (EApp (EVar "CTFail") (EApp (EVar "NoArm") (EVar "noDeclLoc")))) (clause ((PVar "index") (PCons PWild (PVar "rest"))) (EApp (EApp (EVar "CTGuard") (EMethodRef "index")) (EApp (EApp (EVar "chain") (EBinOp "+" (EMethodRef "index") (ELit (LInt 1)))) (EVar "rest")))))) (EApp (EVar "start") (ELit LUnit))))

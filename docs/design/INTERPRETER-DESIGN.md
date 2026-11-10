@@ -237,8 +237,8 @@ its cell in the global initialization plan's order. It returns Unit and never
 executes or substitutes the source `main`. Value-free modules have no initializer.
 Missing, duplicate or foreign-module initialization rows are refused.
 
-Cross-module owners, implementation dictionaries, ordered-arm match fallbacks,
-record/range patterns, ranges and primitives without representation evidence
+Cross-module owners, implementation dictionaries, residual record patterns,
+range expressions and primitives without representation evidence
 remain unsupported. `VmBackend` is an internal lowering target, with no CLI target
 profile or execution route yet.
 
@@ -265,7 +265,11 @@ reading fields. Tuple, list, literal, constructor, alias and alternative pattern
 share the frame planner's binder slots. Failed parameter patterns continue at
 the next clause; exhausted clauses trap with `MATCH_FAIL`, and refuted lets use
 `LET_REFUTED`. These traps currently carry the synthetic source site. Recursive
-non-variable patterns and unstamped record/range patterns remain unsupported.
+non-variable patterns and unstamped record patterns remain unsupported.
+Range patterns compare the saved value against an inclusive lower bound and an
+inclusive or exclusive upper bound. Int and Char bounds retain their scalar
+comparison kind; byte bounds arrive already erased to Int by Core lowering.
+No bound arithmetic is needed, including for reversed ranges or extreme values.
 
 Guarded function clauses carry an immutable next-clause target through the Core
 guard-chain forms. The compiler's bare fallthrough marker branches there; the last
@@ -280,6 +284,9 @@ Recursive local bindings allocate every shared cell before running an initialize
 consumes a cell followed by its new value and produces no value. Group members
 are installed in Core order, with nullary single-clause values evaluated eagerly.
 Closures capture the cells themselves, and reads dereference their current contents.
+
+Ordered `CMatch` arms use a linear guard chain through the same arm emitter;
+the subject is saved once and alternative arms retain their shared body labels.
 
 Decision-tree emission follows Core's column order: a successful head test
 prepends the extracted fields, a default drops the focus column, and guard

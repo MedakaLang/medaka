@@ -2,7 +2,7 @@ import backend.bc_emit_state.*
 import backend.bc_emit_extern.{reserveRuntimeExterns}
 import backend.bc_emit_globals.{reserveGlobalValues, emitInitializer}
 import backend.bc_emit_bindings.{emitRecursiveValue, emitGroupValues}
-import backend.bc_emit_match.{emitDecision}
+import backend.bc_emit_match.{emitDecision, emitOrdered}
 import backend.bc_emit_pattern.{emitPattern, patternCanFail}
 import backend.bc_emit_data.{reserveConstructors, constructorFunction}
 import backend.bc_emit_prim.{binaryPrimitive, unaryPrimitive}
@@ -402,7 +402,9 @@ emitFramed state output node = match node.source
   CArray values => do
     emitMany state output node.children
     Ok (instruction output 15 [length values])
-  CMatch _ _ => failure output "match emission is not supported yet"
+  CMatch _ arms => do
+    emitChild state output node Scrutinee
+    emitOrdered (emitExpr state output) state output node arms
   CDecision _ arms tree => do
     emitChild state output node Scrutinee
     emitDecision (emitExpr state output) state output node arms tree

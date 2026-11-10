@@ -7,7 +7,7 @@ import backend.bc_frames.{
   FramedNode, SlotBinding, ChildRole(..), BindingSite(..)
 }
 import backend.bc_asm.{AsmItem(..), AsmOperand(..)}
-import frontend.ast.{Pat, Lit(..)}
+import frontend.ast.{Pat, Lit(..), noDeclLoc}
 import frontend.runtime_constructors.{RuntimeCtorId(..), namedRuntimeCtor}
 import ir.core_ir.{
   CArm(..), CGuard(..), CTree(..), CTBranch(..), CHead(..), FailSite(..)
@@ -234,3 +234,17 @@ emitDecision emitValue state output node arms tree =
     let _ = label env env.invalid
     let _ = instruction output 27 [0]
     Ok (label env env.done)
+
+-- Ordered Core arms share the decision emitter's bindings and body labels.
+export
+emitOrdered : (FramedNode -> Result EmitFault Unit) ->
+  EmitState ->
+  FunctionEmit ->
+  FramedNode ->
+  List CArm ->
+  Result EmitFault Unit
+emitOrdered emitValue state output node arms = start ()
+  where
+    start () = emitDecision emitValue state output node arms (chain 0 arms)
+    chain _ [] = CTFail (NoArm noDeclLoc)
+    chain index (_ :: rest) = CTGuard index (chain (index + 1) rest)

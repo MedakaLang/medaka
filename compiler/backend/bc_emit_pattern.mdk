@@ -3,6 +3,8 @@ import backend.bc_emit_state.{
   freshLabel, literal
 }
 import backend.bc_frames.{SlotBinding}
+import backend.bc_emit_prim.{binaryPrimitive}
+import ir.core_ir.{CExpr(..)}
 import backend.bc_asm.{AsmItem(..), AsmOperand(..)}
 import frontend.ast.{Pat(..), Lit(..)}
 import frontend.runtime_constructors.{RuntimeCtorId(..), namedRuntimeCtor}
@@ -80,6 +82,27 @@ constructorPattern env input name patterns =
         matchPattern env input (PCons head tail)
       _ => failure env.output "constructor pattern has no supported identity"
 
+rangePattern : PatternEmit -> Int -> Lit -> Lit -> Bool -> Result EmitFault Unit
+rangePattern env input lo hi inclusive = match (lo, hi)
+  (LInt _, LInt _) | (LChar _, LChar _) => do
+    (lower, kind, _) <- binaryPrimitive "<=" "" (CLit lo) (CLit hi)
+    (upper, _, _) <- binaryPrimitive
+      (if inclusive then "<=" else "<")
+      ""
+      (CLit lo)
+      (CLit hi)
+    lowerIndex <- literal env.state lo
+    upperIndex <- literal env.state hi
+    let _ = instruction env.output 0 [lowerIndex]
+    let _ = instruction env.output 1 [input]
+    let _ = instruction env.output lower [kind]
+    let _ = write env.output (Emit 20 [LabelTarget env.failure])
+    let _ = instruction env.output 1 [input]
+    let _ = instruction env.output 0 [upperIndex]
+    let _ = instruction env.output upper [kind]
+    Ok (write env.output (Emit 20 [LabelTarget env.failure]))
+  _ => failure env.output "range bounds must be matching Int or Char literals"
+
 binderNames : Pat -> List String
 binderNames pattern =
   M.keys (M.fromList (map (name => (name, ())) (patBinders pattern)))
@@ -130,8 +153,7 @@ matchPattern env input = go
       go pattern
     go (POr patterns) = alternatives env input patterns
     go (PAnn pattern _) = go pattern
-    go (PRng _ _ _) =
-      failure env.output "range pattern emission is not supported yet"
+    go (PRng lo hi inclusive) = rangePattern env input lo hi inclusive
     go (PRec _ _ _) =
       failure env.output "record pattern emission is not supported yet"
 
