@@ -1,12 +1,11 @@
 #include "object.h"
 #include "number.h"
 #include "dictionary.h"
+#include "constructor.h"
 #include "closure.h"
 #include <gc.h>
 #include <stdlib.h>
 #include <string.h>
-
-#define BCO_FORMAT_VERSION 2
 
 const char mdk_vm_program_identity = 0;
 
@@ -120,14 +119,10 @@ static mdk_vm_word tagged(uint64_t value) {
 static int constants(reader *r, mdk_vm_program *p) {
   p->constant_count = count(r, 1);
   if (r->failed) return 0;
-  if (p->constant_count) {
-    if ((size_t)p->constant_count > SIZE_MAX / sizeof(*p->constants))
-      return reject(r, "constant allocation overflow");
-    p->constants = GC_malloc((size_t)p->constant_count * sizeof(*p->constants));
-    if (!p->constants) return reject(r, "out of memory loading constants");
-  }
+  p->constants = heap_table(r, p->constant_count, sizeof(*p->constants), 0);
   for (uint32_t i = 0; i < p->constant_count && !r->failed; ++i) {
     unsigned tag = byte(r);
+    p->constants[i].kind = tag;
     uint64_t value;
     switch (tag) {
       case 0: {
@@ -135,8 +130,8 @@ static int constants(reader *r, mdk_vm_program *p) {
         value = wide(r);
         if (kind > MDK_BC_KIND_I64) return reject(r, "unsupported numeric representation");
         if (!mdk_vm_number_fits(kind, value)) return reject(r, "numeric constant exceeds its representation");
-        p->constants[i] = mdk_vm_number(kind, value);
-        if (!p->constants[i]) return reject(r, "numeric constant allocation failed");
+        p->constants[i].value = mdk_vm_number(kind, value);
+        if (!p->constants[i].value) return reject(r, "numeric constant allocation failed");
         break;
       }
       case 1: {
@@ -144,21 +139,35 @@ static int constants(reader *r, mdk_vm_program *p) {
         const unsigned char *text = blob(r, &length);
         if (r->failed) return 0;
         if (!utf8(text, length, 0)) return reject(r, "invalid UTF-8 string constant");
-        p->constants[i] = mdk_str_lit((const char *)text, length);
+        p->constants[i].value = mdk_str_lit((const char *)text, length);
         break;
       }
       case 2:
         value = word(r);
         if (value > 0x10ffff || (value >= 0xd800 && value <= 0xdfff))
           return reject(r, "invalid character constant");
-        p->constants[i] = tagged(value);
+        p->constants[i].value = tagged(value);
         break;
       case 3:
         value = byte(r);
         if (value > 1) return reject(r, "invalid boolean constant");
-        p->constants[i] = tagged(value);
+        p->constants[i].value = tagged(value);
         break;
-      case 4: p->constants[i] = 1; break;
+      case 4: p->constants[i].value = 1; break;
+      case 5: p->constants[i].reference = word(r); break;
+      case 6: {
+        mdk_vm_switch *table = heap_table(r, 1, sizeof(*table), 0);
+        if (r->failed) break;
+        p->constants[i].table = table;
+        table->count = count(r, 8);
+        table->arms = heap_table(r, table->count, sizeof(*table->arms), 1);
+        for (uint32_t j = 0; j < table->count && !r->failed; ++j) {
+          table->arms[j].key = word(r);
+          table->arms[j].target = word(r);
+        }
+        table->fallback = word(r);
+        break;
+      }
       default: return reject(r, "unsupported constant kind");
     }
   }
@@ -187,6 +196,33 @@ static int references(reader *r, mdk_vm_program *p) {
       t->supers = word(r); t->requirements = word(r);
       if ((uint64_t)t->supers + t->method_count + t->requirements > UINT32_MAX)
         return reject(r, "dictionary field count overflow");
+    } else if (ref->kind == 3 || ref->kind == 10) {
+      uint32_t module_size, name_size;
+      const unsigned char *module = identity(r, &module_size);
+      const unsigned char *name = identity(r, &name_size);
+      if (r->failed) break;
+      if (ref->kind == 3) {
+        ref->runtime_type = mdk_vm_builtin_type(module, module_size, name, name_size);
+        if (!ref->runtime_type) return reject(r, "unsupported type identity");
+      } else {
+        ref->type_id = word(r); ref->type_name = name; ref->type_name_size = name_size;
+        if (module_size != p->module_size || memcmp(module, p->module, module_size))
+          return reject(r, "type definition has a foreign owner");
+        if (!ref->type_id || ref->type_id >= MDK_RESERVED_BASE)
+          return reject(r, "invalid planned type identity");
+        if (module_size == 4 && !memcmp(module, "core", 4) &&
+            (mdk_vm_builtin_type(module, module_size, name, name_size) ||
+             (name_size == 4 && (!memcmp(name, "Bool", 4) || !memcmp(name, "List", 4)))))
+          return reject(r, "runtime type cannot be redefined");
+      }
+    } else if (ref->kind == 4) {
+      mdk_vm_constructor *constructor = heap_table(r, 1, sizeof(*constructor), 0);
+      if (r->failed) break;
+      ref->constructor = constructor;
+      constructor->type_ref = word(r);
+      constructor->name = identity(r, &constructor->name_size);
+      constructor->ordinal = word(r);
+      constructor->arity = word(r);
     } else if (ref->kind == 6) {
       mdk_vm_global *global = heap_table(r, 1, sizeof(*global), 0);
       if (r->failed) break;
@@ -207,6 +243,19 @@ static int link_references(reader *r, mdk_vm_program *p) {
         return reject(r, "initializer cannot be a function reference");
     }
   for (uint32_t i = 0; i < p->reference_count && !r->failed; ++i) {
+    mdk_vm_constructor *constructor = p->references[i].constructor;
+    if (constructor) {
+      uint32_t type = constructor->type_ref;
+      if (type >= p->reference_count ||
+          (p->references[type].kind != 3 && p->references[type].kind != 10))
+        return reject(r, "constructor type reference is invalid");
+      if (p->references[type].kind == 10)
+        constructor->header = (mdk_vm_word)p->references[type].type_id * MDK_TAG_SHIFT + constructor->ordinal;
+      else if (!mdk_vm_link_constructor(p->references[type].runtime_type, constructor))
+        return reject(r, "constructor metadata disagrees with runtime ABI");
+      if (constructor->header == MDK_REF_TAG || constructor->header == MDK_TUPLE_TAG)
+        return reject(r, "constructor header collides with reserved layout");
+    }
     mdk_vm_dictionary_template *t = p->references[i].dictionary;
     if (!t) continue;
     t->closures = heap_table(r, t->method_count, sizeof(*t->closures), 0);
@@ -220,6 +269,50 @@ static int link_references(reader *r, mdk_vm_program *p) {
       t->closures[j] = mdk_vm_closure_new(p, target, NULL);
       if (!t->closures[j]) return reject(r, "dictionary method allocation failed");
     }
+  }
+  return !r->failed;
+}
+
+static int compare_header(const void *left, const void *right) {
+  mdk_vm_word a = ((const mdk_vm_switch_arm *)left)->header;
+  mdk_vm_word b = ((const mdk_vm_switch_arm *)right)->header;
+  return (a > b) - (a < b);
+}
+
+static int compare_target(const void *left, const void *right) {
+  uint32_t a = *(const uint32_t *)left, b = *(const uint32_t *)right;
+  return (a > b) - (a < b);
+}
+
+static int link_constants(reader *r, mdk_vm_program *p) {
+  for (uint32_t i = 0; i < p->constant_count; ++i)
+    if (p->constants[i].kind == 5) {
+      uint32_t ref = p->constants[i].reference;
+      if (ref >= p->reference_count || p->references[ref].kind != 4)
+        return reject(r, "constructor constant names a non-constructor");
+    }
+  for (uint32_t i = 0; i < p->constant_count && !r->failed; ++i) {
+    mdk_vm_switch *table = p->constants[i].table;
+    if (!table) continue;
+    table->targets = heap_table(r, (size_t)table->count + 1, sizeof(*table->targets), 1);
+    if (r->failed) break;
+    table->targets[0] = table->fallback;
+    for (uint32_t j = 0; j < table->count; ++j) {
+      uint32_t key = table->arms[j].key;
+      if (key >= p->constant_count || p->constants[key].kind != 5)
+        return reject(r, "switch key is not a constructor constant");
+      table->arms[j].header = p->references[p->constants[key].reference].constructor->header;
+      table->targets[(size_t)j + 1] = table->arms[j].target;
+    }
+    if (table->count) qsort(table->arms, table->count, sizeof(*table->arms), compare_header);
+    for (uint32_t j = 1; j < table->count; ++j)
+      if (table->arms[j - 1].header == table->arms[j].header)
+        return reject(r, "duplicate switch constructor");
+    qsort(table->targets, (size_t)table->count + 1, sizeof(*table->targets), compare_target);
+    table->target_count = 1;
+    for (size_t j = 1; j <= table->count; ++j)
+      if (table->targets[j] != table->targets[table->target_count - 1])
+        table->targets[table->target_count++] = table->targets[j];
   }
   return !r->failed;
 }
@@ -329,6 +422,7 @@ int mdk_vm_opcode_supported(unsigned op) {
     case MDK_BC_CHAR_CODE: case MDK_BC_INT_MIN: case MDK_BC_INT_MAX:
     case MDK_BC_INT_TO_FLOAT: case MDK_BC_FLOAT_TO_INT: case MDK_BC_PI: case MDK_BC_E:
     case MDK_BC_CHAR_MIN: case MDK_BC_CHAR_MAX:
+    case MDK_BC_CONSTRUCTOR: case MDK_BC_TEST_TAG: case MDK_BC_VARIANT_CHECK: case MDK_BC_SWITCH_HEADER:
     case MDK_BC_GLOBAL_GET: case MDK_BC_GLOBAL_INIT:
     case MDK_BC_MAKE_DICT: case MDK_BC_NULL_DICT: case MDK_BC_DICT_SLOT:
       return 1;
@@ -358,6 +452,20 @@ static int operands(const mdk_vm_program *p, uint32_t owner, uint32_t at,
       break;
     case MDK_BC_CONST: case MDK_BC_TEST_LITERAL:
       if (args[0] >= p->constant_count) reason = "constant index out of bounds";
+      else if (p->constants[args[0]].kind > 4) reason = "constant is not a literal";
+      break;
+    case MDK_BC_CONSTRUCTOR: case MDK_BC_TEST_TAG: case MDK_BC_VARIANT_CHECK:
+      if (args[0] >= p->constant_count || p->constants[args[0]].kind != 5)
+        reason = "expected constructor constant";
+      else if (op == MDK_BC_CONSTRUCTOR &&
+          args[1] != p->references[p->constants[args[0]].reference].constructor->arity)
+        reason = "constructor field count disagrees with metadata";
+      else if (op == MDK_BC_VARIANT_CHECK && args[1] >= p->site_count)
+        reason = "source site out of bounds";
+      break;
+    case MDK_BC_SWITCH_HEADER:
+      if (args[0] >= p->constant_count || p->constants[args[0]].kind != 6)
+        reason = "switch operand is not a switch table";
       break;
     case MDK_BC_LOAD_SLOT: case MDK_BC_STORE_SLOT:
       if (args[0] >= f->slots) reason = "slot index out of bounds";
@@ -434,7 +542,7 @@ static int edge(uint32_t target, uint32_t height, const mdk_vm_function *f,
   return 1;
 }
 
-static int validate_function(mdk_vm_program *p, uint32_t owner, mdk_vm_fault *fault) {
+static int validate_function(mdk_vm_program *p, uint32_t owner, size_t *switch_budget, mdk_vm_fault *fault) {
   mdk_vm_function *f = p->functions + owner;
   uint32_t instructions = 0;
   f->starts = GC_malloc_atomic(f->code_size);
@@ -460,6 +568,15 @@ static int validate_function(mdk_vm_program *p, uint32_t owner, mdk_vm_fault *fa
       uint32_t target = mdk_vm_u32(f->code + at + 1);
       if (target >= f->code_size || !f->starts[target])
         return mdk_vm_error(fault, owner, at, "target is not an instruction start");
+    }
+    if (shape->flow == MDK_BC_FLOW_DISPATCH) {
+      const mdk_vm_switch *table = p->constants[mdk_vm_u32(f->code + at + 1)].table;
+      if (table->target_count > *switch_budget)
+        return mdk_vm_error(fault, owner, at, "switch validation work limit exceeded");
+      *switch_budget -= table->target_count;
+      for (size_t j = 0; j < table->target_count; ++j)
+        if (table->targets[j] >= f->code_size || !f->starts[table->targets[j]])
+          return mdk_vm_error(fault, owner, at, "target is not an instruction start");
     }
     at += 1 + 4 * (uint32_t)shape->operands;
   }
@@ -492,6 +609,16 @@ static int validate_function(mdk_vm_program *p, uint32_t owner, mdk_vm_fault *fa
         if (height != pops) ok = mdk_vm_error(fault, owner, at, "terminal instruction leaves operands");
         break;
       case MDK_BC_FLOW_TRAP: break;
+      case MDK_BC_FLOW_DISPATCH: {
+        const mdk_vm_switch *table = p->constants[mdk_vm_u32(f->code + at + 1)].table;
+        if (table->target_count > *switch_budget) {
+          ok = mdk_vm_error(fault, owner, at, "switch validation work limit exceeded"); break;
+        }
+        *switch_budget -= table->target_count;
+        for (size_t j = 0; ok && j < table->target_count; ++j)
+          ok = edge(table->targets[j], (uint32_t)after, f, heights, queue, &tail, owner, at, fault);
+        break;
+      }
       case MDK_BC_FLOW_JUMP:
         ok = edge(mdk_vm_u32(f->code + at + 1), (uint32_t)after, f, heights, queue, &tail, owner, at, fault);
         break;
@@ -542,11 +669,10 @@ mdk_vm_program *mdk_vm_load(const void *bytes, size_t length, mdk_vm_fault *faul
   reader r = {p->image, length, 0, fault, 0};
   if (memcmp(p->image, "MDKB", 4)) reject(&r, "invalid object magic");
   r.at = 4;
-  if (word(&r) != BCO_FORMAT_VERSION) reject(&r, "incompatible object format");
+  if (word(&r) != MDK_BCO_FORMAT_VERSION) reject(&r, "incompatible object format");
   if (word(&r) != MDK_BC_ISA_VERSION) reject(&r, "incompatible instruction set");
   if (word(&r) != MDK_ABI_VERSION) reject(&r, "incompatible native ABI");
-  uint32_t module_length;
-  identity(&r, &module_length);
+  p->module = identity(&r, &p->module_size);
   if (!r.failed) constants(&r, p);
   if (!r.failed) references(&r, p);
   if (!r.failed) functions(&r, p);
@@ -573,8 +699,14 @@ mdk_vm_program *mdk_vm_load(const void *bytes, size_t length, mdk_vm_fault *faul
     reject(&r, "globals require a module initializer");
   if (!r.failed) unique_globals(&r, p);
   if (!r.failed) link_references(&r, p);
+  if (!r.failed) {
+    const char *error = mdk_vm_constructor_registry(p);
+    if (error) reject(&r, error);
+  }
+  if (!r.failed) link_constants(&r, p);
+  size_t switch_budget = length > SIZE_MAX / 16 ? SIZE_MAX : length * 16;
   for (uint32_t i = 0; i < p->function_count && !r.failed; ++i)
-    if (!validate_function(p, i, fault)) r.failed = 1;
+    if (!validate_function(p, i, &switch_budget, fault)) r.failed = 1;
   if (r.failed) { mdk_vm_program_destroy(p); return NULL; }
   p->init_state = p->initializer == UINT32_MAX ? MDK_VM_READY : MDK_VM_LOADED;
   return p;

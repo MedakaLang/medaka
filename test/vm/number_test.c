@@ -52,7 +52,7 @@ static void object_constant(numeric_object *o, unsigned kind, uint64_t value) {
 /* op == RETURN means a literal-only function; NEGATE is unary. */
 static numeric_object numeric_fixture(unsigned kind, uint64_t a, uint64_t b, unsigned op) {
   numeric_object o = {{'M', 'D', 'K', 'B'}, 4};
-  object_word(&o, 2); object_word(&o, MDK_BC_ISA_VERSION); object_word(&o, MDK_ABI_VERSION);
+  object_word(&o, MDK_BCO_FORMAT_VERSION); object_word(&o, MDK_BC_ISA_VERSION); object_word(&o, MDK_ABI_VERSION);
   object_word(&o, 1); o.data[o.size++] = 'm';
   object_word(&o, 2); object_constant(&o, kind, a); object_constant(&o, kind, b);
   object_word(&o, 0); /* references */

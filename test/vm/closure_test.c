@@ -23,7 +23,7 @@ static void word(fixture *f, uint32_t value) {
 
 static fixture make_fixture(void) {
   fixture f = {{'M', 'D', 'K', 'B'}, 4, 0, 0};
-  word(&f, 2); word(&f, MDK_BC_ISA_VERSION); word(&f, MDK_ABI_VERSION);
+  word(&f, MDK_BCO_FORMAT_VERSION); word(&f, MDK_BC_ISA_VERSION); word(&f, MDK_ABI_VERSION);
   word(&f, 1); f.bytes[f.size++] = 'm';
   word(&f, 1); f.bytes[f.size++] = 1; word(&f, 5);
   memcpy(f.bytes + f.size, "hello", 5); f.size += 5;
