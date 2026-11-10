@@ -90,13 +90,13 @@ publishArchive directory destination archive =
 -- VM objects have their own cache: the ordinary runtime object does not include them.
 -- Hash every C source and header, including generated adapters, before reusing an archive.
 export
-archiveVmRuntime : String ->
+linkVmRuntime : String ->
   String ->
   List String ->
   String ->
   String ->
-  <IO> Result String String
-archiveVmRuntime cc runtime flags cache temporary = do
+  <IO> Result String (List String)
+linkVmRuntime cc runtime flags cache temporary = do
   let directory = joinPath runtime "vm"
   sources <- sourceFiles directory
   let destination =
@@ -108,13 +108,16 @@ archiveVmRuntime cc runtime flags cache temporary = do
   if destination /= ""
     && fileExists destination
     && archiveValid destination sources then
-    Ok destination
+    Ok [destination]
   else do
     objects <- compileSources cc directory flags temporary sources
     let archive = joinPath temporary "vm.a"
     _ <- if fileExists archive then removeFile archive else Ok ()
-    _ <- runCommandOk "ar" (["rcs", archive] ++ objects)
-    Ok (if destination == "" then
-      archive
-    else
-      publishArchive cache destination archive)
+    match runCommandOk "ar" (["rcs", archive] ++ objects)
+      Err _ => Ok objects
+      Ok _ => Ok [
+        if destination == "" then
+          archive
+        else
+          publishArchive cache destination archive,
+      ]

@@ -225,6 +225,7 @@ root=$2
 bin=$3
 mkdir -p "$w/root/runtime" "$w/cache" "$w/nosha-cache" "$w/path"
 cp "$root/runtime/medaka_rt.c" "$root/runtime/medaka_abi.h" "$root/runtime/medaka_runtime.h" "$root/runtime/medaka_process.h" "$root/runtime/medaka_process.c" "$w/root/runtime/"
+cp -R "$root/runtime/vm" "$w/root/runtime/vm"
 cp "$w/root/runtime/medaka_abi.h" "$w/original.h"
 ln -s "$root/stdlib" "$w/root/stdlib"
 printf 'main = println 12345\n' > "$w/probe.mdk"
