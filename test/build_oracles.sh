@@ -301,6 +301,7 @@ core_ir_main core_ir_prelude_main core_ir_typed_main core_ir_roundtrip_main core
 core_ir_typed_modules_main \
 core_ir_dict_pp_main \
 llvm_emit_main llvm_emit_typed_main llvm_emit_modules_main \
+wasm_emit_main wasm_emit_typed_main wasm_emit_modules_main playground_main \
 llvm_bootstrap_lex_main \
 lex_main parse_main parse_result_main \
 resolve_main resolve_batch resolve_modules_main \

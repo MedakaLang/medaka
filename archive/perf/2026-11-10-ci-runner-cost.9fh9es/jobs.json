@@ -1,0 +1,232 @@
+[
+  {
+    "run": 42714487240,
+    "name": "gate-cost",
+    "seconds": 11
+  },
+  {
+    "run": 42714487240,
+    "name": "detect docs-only change",
+    "seconds": 12
+  },
+  {
+    "run": 42714487240,
+    "name": "soundness",
+    "seconds": 33
+  },
+  {
+    "run": 42714487240,
+    "name": "build medaka once",
+    "seconds": 196
+  },
+  {
+    "run": 42714487240,
+    "name": "seed-health",
+    "seconds": 134
+  },
+  {
+    "run": 42714487240,
+    "name": "ci-gen-drift",
+    "seconds": 26
+  },
+  {
+    "run": 42714487240,
+    "name": "inlang-shard 2/3",
+    "seconds": 735
+  },
+  {
+    "run": 42714487240,
+    "name": "gate-balance",
+    "seconds": 25
+  },
+  {
+    "run": 42714487240,
+    "name": "inlang-shard 3/3",
+    "seconds": 819
+  },
+  {
+    "run": 42714487240,
+    "name": "build the oracles once",
+    "seconds": 125
+  },
+  {
+    "run": 42714487240,
+    "name": "wasm",
+    "seconds": 696
+  },
+  {
+    "run": 42714487240,
+    "name": "compiler-soundness",
+    "seconds": 794
+  },
+  {
+    "run": 42714487240,
+    "name": "inlang-shard 1/3",
+    "seconds": 794
+  },
+  {
+    "run": 42714487240,
+    "name": "gate-budget",
+    "seconds": 28
+  },
+  {
+    "run": 42714487240,
+    "name": "gates_5",
+    "seconds": 574
+  },
+  {
+    "run": 42714487240,
+    "name": "gates_1",
+    "seconds": 659
+  },
+  {
+    "run": 42714487240,
+    "name": "gates_2",
+    "seconds": 582
+  },
+  {
+    "run": 42714487240,
+    "name": "gates_3",
+    "seconds": 746
+  },
+  {
+    "run": 42714487240,
+    "name": "gates_8",
+    "seconds": 767
+  },
+  {
+    "run": 42714487240,
+    "name": "gates_4",
+    "seconds": 745
+  },
+  {
+    "run": 42714487240,
+    "name": "gates_6",
+    "seconds": 770
+  },
+  {
+    "run": 42714487240,
+    "name": "gates_7",
+    "seconds": 688
+  },
+  {
+    "run": 42714487240,
+    "name": "inlang",
+    "seconds": 3
+  },
+  {
+    "run": 42735450549,
+    "name": "soundness",
+    "seconds": 33
+  },
+  {
+    "run": 42735450549,
+    "name": "detect docs-only change",
+    "seconds": 9
+  },
+  {
+    "run": 42735450549,
+    "name": "gate-cost",
+    "seconds": 13
+  },
+  {
+    "run": 42735450549,
+    "name": "seed-health",
+    "seconds": 102
+  },
+  {
+    "run": 42735450549,
+    "name": "build medaka once",
+    "seconds": 341
+  },
+  {
+    "run": 42735450549,
+    "name": "gate-budget",
+    "seconds": 29
+  },
+  {
+    "run": 42735450549,
+    "name": "gate-balance",
+    "seconds": 28
+  },
+  {
+    "run": 42735450549,
+    "name": "wasm",
+    "seconds": 485
+  },
+  {
+    "run": 42735450549,
+    "name": "ci-gen-drift",
+    "seconds": 26
+  },
+  {
+    "run": 42735450549,
+    "name": "build the oracles once",
+    "seconds": 121
+  },
+  {
+    "run": 42735450549,
+    "name": "inlang-shard 1/3",
+    "seconds": 866
+  },
+  {
+    "run": 42735450549,
+    "name": "inlang-shard 2/3",
+    "seconds": 1006
+  },
+  {
+    "run": 42735450549,
+    "name": "compiler-soundness",
+    "seconds": 1036
+  },
+  {
+    "run": 42735450549,
+    "name": "inlang-shard 3/3",
+    "seconds": 737
+  },
+  {
+    "run": 42735450549,
+    "name": "gates_4",
+    "seconds": 662
+  },
+  {
+    "run": 42735450549,
+    "name": "gates_7",
+    "seconds": 661
+  },
+  {
+    "run": 42735450549,
+    "name": "gates_2",
+    "seconds": 592
+  },
+  {
+    "run": 42735450549,
+    "name": "gates_8",
+    "seconds": 528
+  },
+  {
+    "run": 42735450549,
+    "name": "gates_5",
+    "seconds": 597
+  },
+  {
+    "run": 42735450549,
+    "name": "gates_6",
+    "seconds": 772
+  },
+  {
+    "run": 42735450549,
+    "name": "gates_3",
+    "seconds": 599
+  },
+  {
+    "run": 42735450549,
+    "name": "gates_1",
+    "seconds": 557
+  },
+  {
+    "run": 42735450549,
+    "name": "inlang",
+    "seconds": 4
+  }
+]

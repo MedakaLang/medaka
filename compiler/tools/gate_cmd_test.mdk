@@ -714,6 +714,27 @@ test "a multicall-served oracle is charged to no row, and the oracle job is pric
         [("ox", 30, 1), ("oy", 40, 1), ("oracle_multicall", 90, 1)])
       [("g1", ["ox", "oy"])])
 
+test "a shared Wasm oracle adds no per-row build charge" =
+  expectOkThen
+    ((head, _) =>
+      expectTextContainsAll
+        [
+          "w             1 gates    120.0s   jobs*1  = fixed 20.0s + wasm 0.0s + oracles 0.0s (0 built) + gates 100.0s",
+          "one build before every row starts, 90.0s",
+        ]
+        head)
+    (packRunMc
+      ["wasm_emit_modules_main"]
+      (packReg [("gw", "w", "\"wasm-tools\"")] [("w", True)])
+      (packBase
+        [("gw", 100)]
+        [
+          ("ox", 30, 1),
+          ("wasm_emit_modules_main", 70, 1),
+          ("oracle_multicall", 90, 1),
+        ])
+      [("gw", ["wasm_emit_modules_main"])])
+
 -- No oracle_multicall sample yet: twice the dearest sampled entry, said so.
 test "an unsampled multicall oracle is priced at the stated default" =
   expectOkThen

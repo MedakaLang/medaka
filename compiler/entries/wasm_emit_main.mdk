@@ -38,7 +38,11 @@ import backend.wasm_emit.{emitProgram, makeWasmEmitInput}
 import backend.emit_plan.{buildEmitPlan}
 import driver.emit_diagnostics.{refuseSymbolDefects}
 
-main = match args ()
+main = oracleMain ()
+
+export
+oracleMain : Unit -> <IO> Unit
+oracleMain () = match args ()
   [targetPath] => withTarget targetPath
   _ =>
     ePutStrLn "usage: medaka run compiler/entries/wasm_emit_main.mdk <file.mdk>"

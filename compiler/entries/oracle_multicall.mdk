@@ -41,6 +41,10 @@ import entries.core_ir_dict_pp_main.{oracleMain as core_ir_dict_pp_main}
 import entries.llvm_emit_main.{oracleMain as llvm_emit_main}
 import entries.llvm_emit_typed_main.{oracleMain as llvm_emit_typed_main}
 import entries.llvm_emit_modules_main.{oracleMain as llvm_emit_modules_main}
+import entries.wasm_emit_main.{oracleMain as wasm_emit_main}
+import entries.wasm_emit_typed_main.{oracleMain as wasm_emit_typed_main}
+import entries.wasm_emit_modules_main.{oracleMain as wasm_emit_modules_main}
+import entries.playground_main.{oracleMain as playground_main}
 import entries.llvm_bootstrap_lex_main.{oracleMain as llvm_bootstrap_lex_main}
 import entries.lex_main.{oracleMain as lex_main}
 import entries.parse_main.{oracleMain as parse_main}
@@ -89,6 +93,10 @@ main = match basename (executablePath ())
   "llvm_emit_main" => llvm_emit_main ()
   "llvm_emit_typed_main" => llvm_emit_typed_main ()
   "llvm_emit_modules_main" => llvm_emit_modules_main ()
+  "wasm_emit_main" => wasm_emit_main ()
+  "wasm_emit_typed_main" => wasm_emit_typed_main ()
+  "wasm_emit_modules_main" => wasm_emit_modules_main ()
+  "playground_main" => playground_main ()
   "llvm_bootstrap_lex_main" => llvm_bootstrap_lex_main ()
   "lex_main" => lex_main ()
   "parse_main" => parse_main ()

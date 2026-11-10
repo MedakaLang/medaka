@@ -1,0 +1,30 @@
+[
+  {
+    "arm": "o0",
+    "source": "compiler/entries/lex_main.mdk",
+    "exit": 0,
+    "elapsed": 1.5496828141622245,
+    "cpu": 1.541721
+  },
+  {
+    "arm": "o0",
+    "source": "compiler/entries/wasm_emit_modules_main.mdk",
+    "exit": 0,
+    "elapsed": 32.18749302695505,
+    "cpu": 32.118914000000004
+  },
+  {
+    "arm": "o2",
+    "source": "compiler/entries/lex_main.mdk",
+    "exit": 0,
+    "elapsed": 1.1310018061194569,
+    "cpu": 1.1284370000000001
+  },
+  {
+    "arm": "o2",
+    "source": "compiler/entries/wasm_emit_modules_main.mdk",
+    "exit": 0,
+    "elapsed": 23.22389664594084,
+    "cpu": 23.212692
+  }
+]

@@ -1,0 +1,141 @@
+# Aggregate CI runner cost
+
+**Status:** Investigation in progress.
+**Date:** 2026-11-10 UTC.
+**Sources:** baseline checkout `bcccf751176ef095843dc92d78d6117526687dcc`;
+the completed optimization's full run used
+`259f7c2a9133b6e186123706ada19f8de064642c`.
+
+## Baseline
+
+The objective is at least 20% less aggregate runner execution time than
+9,962 seconds: at most 7,969 seconds per comparable full CI run. Runner queue
+waits are excluded; setup, build, test, and artifact steps remain included.
+Adding runners or moving unchanged work to a different workflow is not a saving.
+
+[PR #5043](https://github.com/MedakaLang/medaka/pull/5043) reported a 29.1%
+execution critical-path improvement but only 1.7% aggregate runner savings.
+The Actions API's job start/end timestamps independently reproduce its final
+aggregate. [jobs.json](jobs.json) retains every job, including the small jobs.
+
+| Run | Event | Jobs | Sum of job durations |
+|---|---|---:|---:|
+| [42714487240](https://github.com/MedakaLang/medaka/actions/runs/42714487240) | workflow_dispatch | 23 | 9,962 s |
+| [42735450549](https://github.com/MedakaLang/medaka/actions/runs/42735450549) | merge_group | 23 | 9,804 s |
+
+The merge-group run spent 4,968 s in the eight differential jobs, 2,613 s in
+in-language jobs, 1,036 s in compiler soundness, 485 s in Wasm, and 702 s
+elsewhere. Its timing artifacts contain 183 gate names with 8,259.83 s of
+individual elapsed times. Gate durations overlap within each runner; that sum
+is not aggregate runner time and must not be substituted for the job metric.
+
+The two runs are corroboration, not repeated samples of an identical revision.
+Future comparisons must account for coverage, cache conditions, and concurrent
+changes, including the independently developed partition cache in PR #5049.
+
+## Preliminary local experiments
+
+The host is shared. These are single observations used to choose experiments,
+not confidence estimates or CI speedup claims. The compiler and emitter were
+built in this checkout. Each command ran `medaka test --native` on
+`compiler/types/tc_unify_test.mdk`, with `MEDAKA_STRICT=1`, `MEDAKA_PERF=1`,
+`MEDAKA_TEST_JOBS=1`, and `GC_INITIAL_HEAP_SIZE=2147483648`.
+
+| Probe settings | Elapsed s | User s | System s | Emitter s | Clang s |
+|---|---:|---:|---:|---:|---:|
+| Default `-O0` | 21.18 | 19.29 | 2.84 | 7.08 | 1.06 |
+| `MEDAKA_TEST_CLANG_OPT=-O1` | 27.71 | 25.62 | 3.21 | 7.73 | 6.42 |
+| `-O0`, `GC_MARKERS=1` | 22.82 | 19.24 | 3.13 | 8.05 | 1.19 |
+
+Increasing the disposable probe's optimization level lost on this workload.
+Changing its marker count showed no useful CPU reduction. Neither warrants a
+default change from these measurements. Native probes and the long-lived shared
+oracle have different build/execution tradeoffs; the latter is the next trial.
+
+A DWARF perf sample of emitter self-emission identified typechecking, allocation,
+and LLVM physical-output scanning as costs. The recording lost 471 samples and
+is only directional evidence. No language or compiler-behavior change was made.
+The user requires approval before broad language fixes; work currently stays
+inside test infrastructure and CI. Subsequent instruction measurements use
+bounded Valgrind workloads.
+
+## Shared-oracle optimization trial
+
+The unchanged multicall source was built with `ORACLE_OPT=-O0` and `-O2`,
+using `FORCE=1 JOBS=1 sh test/build_oracles.sh --build-multicall`.
+The optimized build's linker was limited to two workers with a local CC wrapper.
+Both binaries use the same source revision, emitter, fixtures, and runtime.
+The optimized build cost 223.43 s elapsed and 223.80 CPU-s on this shared host;
+the first build did not collect a comparable CPU total. That extra build cost
+must be included in hosted validation.
+
+Eight fixed engine fixtures ran through `eval_autoprint_main` three times per
+arm, reversing arm order in the second repetition. Every exit status, stdout,
+and stderr matched across arms and repeats. The fixture list and individual
+observations are in [oracle-opt-trial.json](oracle-opt-trial.json); the local
+measurement driver is [oracle-opt-trial.py](oracle-opt-trial.py).
+
+| Metric | `-O0` | `-O2` | Reduction |
+|---|---:|---:|---:|
+| CPU-s, all 24 runs | 2.751 | 2.003 | 27.2% |
+| Elapsed s, all 24 runs | 2.808 | 2.048 | 27.0% |
+| Callgrind Ir, `list_ops.mdk` | 806,575,156 | 468,351,564 | 41.9% |
+
+Callgrind measured the complete oracle invocation with `GC_MARKERS=1` and a
+2 GiB initial heap, using the same argv as the corresponding fixture row.
+Its stdout matched between arms. These results establish cheaper oracle
+execution on these inputs; they do not establish a whole-CI saving.
+
+## Implementation under validation
+
+The multicall adds the three Wasm entry points and the playground entry point,
+each delegating to the same exported entry function as its standalone binary.
+CI builds that shared executable with `ORACLE_OPT=-O2`. Differential shards,
+the Wasm job, and compiler soundness download the same artifact. Standalone
+profiling oracles and native test probes retain their existing optimization.
+
+The single-traversal gate uses the supplied entry binaries when CI explicitly
+sets `ORACLE_MULTICALL_PROVIDED=1`; absent files fail instead of falling back.
+Without that contract, local execution retains standalone compilation. Every
+assertion, fixture, native/Wasm comparison, and repeated-emission check remains.
+The cost model charges no per-shard Wasm build when multicall supplies it;
+the existing standalone cost test and a new shared-cost regression both pass.
+
+The derived schedule still contains 183 differential gates. Reachability checks
+report 222/224 registry entries with the same two existing exceptions and zero
+unreachable entries. CI generation and fail-safe job guards pass. The gate
+command sibling suite passes 49/49 tests. Only `gate_pack.mdk` belongs to the
+compiler snapshot corpus; entry modules are outside its eight directories.
+Its desugar/mark snapshot was refreshed after the fresh compiler build.
+
+The expanded optimized oracle built in 240.55 s elapsed, 241.11 CPU-s, with
+6.5 GB peak RSS and the same two-worker linker cap. Saved standalone binaries
+from the baseline matched it on 125 raw/typed/modules/playground cases, including
+repeated-emission state modes and failures: identical exit, stdout, and stderr.
+[route-comparison.json](route-comparison.json) records arguments and hashes.
+The original evaluator fixtures also remained identical after adding the new
+imports: 3.314 CPU-s baseline versus 2.424 CPU-s candidate over 24 invocations
+each ([expanded-eval-trial.json](expanded-eval-trial.json)).
+
+Two diagnostics-oracle comparisons also matched all three channels. Checking
+`lex_main.mdk` used 1.542 versus 1.128 CPU-s; `wasm_emit_modules_main.mdk`
+used 32.119 versus 23.213 CPU-s (O0 versus O2). These use the unchanged-source
+oracle builds, isolating optimization from the additional dispatch routes;
+[diagnostics-opt-trial.json](diagnostics-opt-trial.json) contains observations.
+
+With the supplied-oracle contract enabled, the native single-traversal gate
+passed 7/7 tests and TMC parity passed 1/1. These retained the runtime, ABI,
+first-trap, known-refusal, missing-executable, helper-manifest, and helper-census
+assertions. Full-suite and snapshot-suite execution is delegated to hosted CI
+under the shared-host policy; the changed cost-model snapshot was reviewed.
+
+## Reproduction and outstanding work
+
+Job data: `gh run view RUN --json jobs`; sum each job's `completedAt - startedAt`.
+Gate data: `gh run download 42735450549 --pattern 'gate-timings-*'`.
+Machine-local logs for the preliminary trials are `/tmp/medaka-unify-*.perf`
+and `/tmp/medaka-unify-*.out`; they are not durable repository artifacts.
+
+Still required: measured implementation, coverage comparisons, targeted checks,
+complete hosted comparisons, and landing through the merge queue. No aggregate
+savings beyond PR #5043 are established yet.
