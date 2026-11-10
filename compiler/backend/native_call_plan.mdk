@@ -1,0 +1,206 @@
+import backend.extern_catalog.{
+  ExternRow, Disposition(..), LlvmFamily(..), catalogRows, rowName, rowLlvm
+}
+import backend.llvm_preamble.{runtimeDecls}
+import backend.runtime_c_abi.{AbiType(..), RuntimeAbiRow, runtimeAbiRows}
+import types.runtime_abi_data as R
+import types.runtime_abi_types.{CallableShape}
+import map as M
+import list.{zip}
+
+public export data NativeArgument =
+  | PassWord
+  | StringList
+  | UntagInt
+  | UnboxFloat
+  deriving (Eq, Debug)
+public export data NativeResult =
+  | ReturnWord
+  | TagInt
+  | BoxFloat
+  | ReturnUnit
+  deriving (Eq, Debug)
+public export data NativeCallSpec = NativeCallSpec {
+  key : String,
+  arguments : List NativeArgument,
+  result : NativeResult,
+} deriving (Eq, Debug)
+public export data NativeCall = NativeCall {
+  key : String,
+  symbol : String,
+  arguments : List NativeArgument,
+  result : NativeResult,
+  shape : CallableShape,
+} deriving (Eq, Debug)
+public export data NativeCallFault =
+  NativeCallFault String String
+  deriving (Eq, Debug, Display)
+
+nativeSpec : String -> List NativeArgument -> NativeResult -> NativeCallSpec
+nativeSpec key arguments result = NativeCallSpec {
+  key = key,
+  arguments = arguments,
+  result = result,
+}
+
+-- Admitted leaves neither call a closure nor borrow a native static object.
+-- The catalog owns symbols; this table owns only word-to-C conversions.
+export
+nativeCallSpecs : List NativeCallSpec
+nativeCallSpecs =
+  [
+      nativeSpec "intToString" [PassWord] ReturnWord,
+      nativeSpec "stringConcat" [StringList] ReturnWord,
+      nativeSpec "stringReverse" [PassWord] ReturnWord,
+      nativeSpec "stringJoin" [PassWord, StringList] ReturnWord,
+      nativeSpec "stringStartsWith" [PassWord, PassWord] TagInt,
+      nativeSpec "stringEndsWith" [PassWord, PassWord] TagInt,
+      nativeSpec "stringCountOccurrences" [PassWord, PassWord] TagInt,
+      nativeSpec "floatToString" [UnboxFloat] ReturnWord,
+      nativeSpec "floatToFixed" [UntagInt, UnboxFloat] ReturnWord,
+      nativeSpec "intBitsToFloat" [UntagInt] ReturnWord,
+      nativeSpec "bytesToFloat64" [PassWord, UntagInt] ReturnWord,
+      nativeSpec "floatToBytes64" [UnboxFloat] ReturnWord,
+      nativeSpec "floatRem" [UnboxFloat, UnboxFloat] BoxFloat,
+      nativeSpec "arrayMake" [PassWord, PassWord] ReturnWord,
+      nativeSpec "arrayCopy" [PassWord] ReturnWord,
+      nativeSpec "arrayFromList" [PassWord] ReturnWord,
+      nativeSpec
+        "arrayBlit"
+        [PassWord, PassWord, PassWord, PassWord, PassWord]
+        ReturnUnit,
+      nativeSpec "arrayFill" [PassWord, PassWord] ReturnUnit,
+    ]
+    ++ map
+      (name => nativeSpec name [UnboxFloat] BoxFloat)
+      [
+        "sqrt", "cbrt", "exp", "log", "log2", "log10", "sin", "cos", "tan",
+        "asin", "acos", "atan", "sinh", "cosh", "tanh", "floor", "ceil",
+        "round", "trunc"
+      ]
+    ++ map
+      (name => nativeSpec name [UnboxFloat, UnboxFloat] BoxFloat)
+      ["pow", "atan2", "hypot"]
+
+export
+nativeArgumentType : NativeArgument -> AbiType
+nativeArgumentType UnboxFloat = AbiDouble
+nativeArgumentType _ = AbiWord
+
+export
+nativeResultType : NativeResult -> AbiType
+nativeResultType BoxFloat = AbiDouble
+nativeResultType ReturnUnit = AbiVoid
+nativeResultType _ = AbiWord
+
+argumentMatches : (NativeArgument, String) -> Bool
+argumentMatches (UntagInt, head) = head == "Int"
+argumentMatches (UnboxFloat, head) = head == "Float"
+argumentMatches (StringList, head) = head == "List"
+argumentMatches (PassWord, head) = head /= ""
+
+resultMatches : NativeResult -> String -> Bool
+resultMatches BoxFloat head = head == "Float"
+resultMatches ReturnUnit head = head == "Unit"
+resultMatches TagInt head = head == "Int" || head == "Bool" || head == "Char"
+resultMatches ReturnWord head = head /= "" && head /= "Unit"
+
+require : String -> Bool -> String -> Result NativeCallFault Unit
+require key valid reason =
+  if valid then Ok () else Err (NativeCallFault key reason)
+
+uniqueIndex : String ->
+  List (String, a) ->
+  Result NativeCallFault (M.Map String a)
+uniqueIndex reason pairs = go empty pairs
+  where
+    go index [] = Ok index
+    go index ((key, value) :: rest) =
+      if M.has key index then
+        Err (NativeCallFault key reason)
+      else
+        go (M.set key value index) rest
+
+export
+buildNativeCalls : List NativeCallSpec ->
+  List ExternRow ->
+  List RuntimeAbiRow ->
+  List (String, CallableShape) ->
+  Result NativeCallFault (List NativeCall)
+buildNativeCalls specs catalog prototypes shapes = do
+  rows <- uniqueIndex
+    "duplicate extern catalog row"
+    (map (row => (rowName row, row)) catalog)
+  abi <- uniqueIndex
+    "duplicate C prototype"
+    (map (row => ((row : RuntimeAbiRow).name, row)) prototypes)
+  source <- uniqueIndex "duplicate source callable shape" shapes
+  checkSpecs rows abi source specs
+
+checkSpecs : M.Map String ExternRow ->
+  M.Map String RuntimeAbiRow ->
+  M.Map String CallableShape ->
+  List NativeCallSpec ->
+  Result NativeCallFault (List NativeCall)
+checkSpecs rows abi source specs = go empty specs
+  where
+    go _ [] = Ok []
+    go seen (raw :: rest) = do
+      let spec : NativeCallSpec = raw
+      require spec.key (not (M.has spec.key seen)) "duplicate native call plan"
+      row <- match M.get spec.key rows
+        Some row => Ok row
+        None => Err (NativeCallFault spec.key "missing extern catalog row")
+      symbol <- match rowLlvm row
+        CSymbol (LlvmStr | LlvmNum | LlvmArrLeaf) symbol => Ok symbol
+        _ =>
+          Err (NativeCallFault spec.key "extern is not an admitted native leaf")
+      shape <- match M.get spec.key source
+        Some shape => Ok shape
+        None => Err (NativeCallFault spec.key "missing source callable shape")
+      prototype <- match M.get symbol abi
+        Some prototype => Ok prototype
+        None => Err (NativeCallFault spec.key "missing C prototype")
+      require
+        spec.key
+        (shape.writtenValueArity == shape.loweredCoreArity
+          && shape.loweredCoreArity == length spec.arguments
+          && length shape.parameterHeads == length spec.arguments)
+        "native call arity mismatch"
+      require
+        spec.key
+        (all argumentMatches (zip spec.arguments shape.parameterHeads)
+          && resultMatches spec.result shape.resultHead)
+        "native conversion disagrees with source type"
+      require
+        spec.key
+        (not prototype.noReturn
+          && prototype.parameters == map nativeArgumentType spec.arguments
+          && prototype.result == nativeResultType spec.result)
+        "native conversion disagrees with C prototype"
+      let call = NativeCall {
+        key = spec.key,
+        symbol = symbol,
+        arguments = spec.arguments,
+        result = spec.result,
+        shape = shape,
+      }
+      map (call :: _) (go (M.set spec.key () seen) rest)
+
+export
+nativeCalls : Result NativeCallFault (List NativeCall)
+nativeCalls = do
+  prototypes <- match runtimeAbiRows runtimeDecls
+    Ok rows => Ok rows
+    Err error => Err (NativeCallFault "runtime" (display error))
+  buildNativeCalls nativeCallSpecs catalogRows prototypes R.runtimeAbiRows
+
+nativeIndex : Result NativeCallFault (M.Map String NativeCall)
+nativeIndex =
+  map
+    (calls => M.fromList (map (call => ((call : NativeCall).key, call)) calls))
+    nativeCalls
+
+export
+nativeCall : String -> Result NativeCallFault (Option NativeCall)
+nativeCall key = map (M.get key) nativeIndex

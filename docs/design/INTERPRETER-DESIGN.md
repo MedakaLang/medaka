@@ -551,6 +551,8 @@ Planned files are named without extensions; they do not exist yet.
 | `backend/bc_object` | backend, leaf | the BCO: constant pool, code, reference table; encode and decode | `support/` | GHC `GHC.ByteCode.Asm`/`Types`; OCaml `emitcode.ml` | round-trip, malformed input refused with a located fault |
 | `backend/bc_asm` | backend | resolves function-local labels and switch destinations to encoded byte offsets | `bc_isa`, `bc_object` | GHC `GHC.ByteCode.Asm`; OCaml `emitcode.ml` | forward/backward branches, switch relocation, malformed labels and operand kinds |
 | `backend/bc_validate` | backend | validates decoded object metadata, instruction operands and control-flow stack heights before linking | `bc_object`, `bc_isa`, `runtime_layout` | bytecode verification | malformed objects rejected; shared switch tables remain bounded |
+| `backend/native_call_plan` | backend | admitted leaf call conversions shared by LLVM and VM | extern catalog, callable shapes, C ABI prototypes | typed call plan | duplicate identities, source/C type and arity disagreements rejected |
+| `backend/bc_extern_table` | backend | generated typed C adapters for the VM | native call plan | generated runtime table | byte-for-byte drift test and native/VM execution controls |
 | `backend/bc_extern` | backend | derives VM runtime-extern lowering from native catalog facts and inline opcode keys | `extern_catalog`, `bc_isa` | typed primitive dispatch tables | missing, duplicate and orphan opcode mappings rejected; native-only facilities retained |
 | `backend/package_plan` | backend | the package facts: export set, symbol-table rows, type-id and site ranges, module initialisation order; a Plan extension, one producer | `ir/`, `emit_plan`, `global_plan` | rustc crate metadata; OCaml `.cmx` export info | ranges disjoint, exports closed over references |
 | `backend/emit_plan`, `core_validate`, `extern_catalog`, `emit_target` | backend | existing; gain a `vm` backend constructor, a `vm` catalog column and the package facts | unchanged | — | existing siblings extended |
@@ -602,7 +604,7 @@ directory, each file under about 1,500 lines, with the shared layout header abov
 | `runtime/vm/stack` | the VM stack: allocation, growth, collector registration, frame layout | GHC's STG stack chunks |
 | `runtime/vm/link` | BCO loading, reference resolution against the symbol and extern tables, type-id binding, load-time refusal | OCaml `fix_code.c`; GHC `rts/Linker.c` |
 | `runtime/vm/enter` | the per-arity entry stubs that make a VM closure a native closure; VM global cells and their forcers | GHC `stg_BCO` entry; OCaml `caml_callback` |
-| `runtime/vm/externs_table` (generated) | catalog name to address, arity, float-unboxing, generated from the preamble rows | OCaml `caml_builtin_cprim` |
+| `runtime/vm/externs_table` (generated) | typed C adapters from `native_call_plan`, checked against catalog names, source arities and preamble prototypes | OCaml `caml_builtin_cprim` |
 
 The VM talks to the compiler through two internal externs (load a linked program from a
 BCO set, run `main`), declared like the other internal-only externs and refused outside

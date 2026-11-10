@@ -734,6 +734,12 @@ test "arch_boundaries: backend.bc_validate owns object verification" =
 test "arch_boundaries: backend.bc_extern derives VM runtime lowering" =
   closurePin "backend.bc_extern"
 
+test "arch_boundaries: native extern adapters share the native call plan" =
+  closurePin "backend.native_call_plan"
+
+test "arch_boundaries: native extern adapters derive their C table" =
+  closurePin "backend.bc_extern_table"
+
 test "arch_boundaries: backend.bc_emit owns Core bytecode emission" =
   closurePin "backend.bc_emit"
 

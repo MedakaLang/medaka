@@ -1,0 +1,5 @@
+import backend.bc_extern_table.{renderExternTable}
+
+main = match renderExternTable ()
+  Ok text => putStr text
+  Err fault => panic fault

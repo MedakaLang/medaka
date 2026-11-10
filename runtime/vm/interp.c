@@ -99,6 +99,7 @@ static int execute(const mdk_vm_program *program, uint32_t entry, mdk_vm_word cl
 
   static void *const dispatch[MDK_BC_OPCODE_COUNT] = {
     [MDK_BC_CONST] = &&constant,
+    [MDK_BC_EXTERN_CALL] = &&external_call,
     [MDK_BC_CONSTRUCTOR] = &&constructor, [MDK_BC_TEST_TAG] = &&test_tag,
     [MDK_BC_SWITCH_HEADER] = &&switch_header,
     [MDK_BC_VARIANT_CHECK] = &&variant_check,
@@ -258,6 +259,15 @@ global_init:
     global->written = 1;
   }
   goto next;
+external_call:
+  {
+    size_t base = stack.word_count - args[1];
+    if (!program->references[args[0]].external->invoke(stack.words + base, &value)) {
+      reason = "invalid runtime extern value"; goto failed;
+    }
+    if (!mdk_vm_stack_resize(&stack, base)) goto failed;
+    goto push;
+  }
 constructor:
   {
     size_t base = stack.word_count - args[1];
