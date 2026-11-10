@@ -1,5 +1,5 @@
 # META
-source_lines=1992
+source_lines=2111
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_elab: dict-passing elaboration (`dictPass`), the grant rewrite (`grantWholeDomain`),
@@ -152,7 +152,9 @@ import support.ordmap.{
   omFromNames,
   omHasKey,
   omInsert,
+  omKeys,
   omLookup,
+  omSize,
   OrdMap,
 }
 import types.evidence.{ScopeId(..)}
@@ -1771,6 +1773,121 @@ dictPassModulesIfEnabled mctx dictNames corePassed core2 modules2 =
   r.evTable := servedEntriesFrom idx r.evBase r.evTable.value
   (core2', modules2')
 
+data ScopeSlotPlan =
+  | ScopeSlotEmpty
+  | ScopeSlotFallback
+  | ScopeSlotIndexed (OrdMap Unit) (OrdMap (List String)) (OrdMap (List String))
+
+addScopeOwner : String -> String -> OrdMap (OrdMap Unit) -> OrdMap (OrdMap Unit)
+addScopeOwner name owner owners =
+  omInsert
+    name
+    (omInsert owner () (optionOr omEmpty (omLookup name owners)))
+    owners
+
+addDefinitionOwners : String ->
+  List String ->
+  OrdMap (OrdMap Unit) ->
+  OrdMap (OrdMap Unit) ->
+  OrdMap (OrdMap Unit)
+addDefinitionOwners mid names promoted owners = go names owners
+  where
+    go [] acc = acc
+    go (name :: rest) acc =
+      let next =
+        if omHasKey name promoted then addScopeOwner name mid acc else acc
+      go rest next
+
+definitionOwnerSets : List (String, List Decl) ->
+  OrdMap (OrdMap Unit) ->
+  OrdMap (OrdMap Unit) ->
+  OrdMap (OrdMap Unit)
+definitionOwnerSets [] _ owners = owners
+definitionOwnerSets ((mid, decls) :: rest) promoted owners =
+  definitionOwnerSets
+    rest
+    promoted
+    (addDefinitionOwners mid (declTopFnNames decls) promoted owners)
+
+promotedOwnerSets : List ((String, String), List PredicateSlot) ->
+  OrdMap (OrdMap Unit) ->
+  OrdMap (OrdMap Unit)
+promotedOwnerSets [] owners = owners
+promotedOwnerSets (((mid, name), _) :: rest) owners =
+  promotedOwnerSets rest (addScopeOwner name mid owners)
+
+scopeOwnerLists : List String ->
+  OrdMap (OrdMap Unit) ->
+  OrdMap (List String) ->
+  OrdMap (List String)
+scopeOwnerLists [] _ out = out
+scopeOwnerLists (name :: rest) owners out =
+  scopeOwnerLists
+    rest
+    owners
+    (omInsert name (omKeys (optionOr omEmpty (omLookup name owners))) out)
+
+scopeSlotPlan : List Decl ->
+  List (String, List Decl) ->
+  List ((String, String), List PredicateSlot) ->
+  OrdMap Unit ->
+  ScopeSlotPlan
+scopeSlotPlan _ _ [] _ = ScopeSlotEmpty
+scopeSlotPlan core modules promoted allMods =
+  if omSize allMods /= listLen modules then
+    ScopeSlotFallback
+  else
+    let proms = promotedOwnerSets promoted omEmpty
+    let defs = definitionOwnerSets modules proms omEmpty
+    ScopeSlotIndexed
+      (namesToSet (declTopFnNames core) omEmpty)
+      (scopeOwnerLists (omKeys defs) defs omEmpty)
+      (scopeOwnerLists (omKeys proms) proms omEmpty)
+
+hasDefinitionOwner : List String -> OrdMap Unit -> Bool
+hasDefinitionOwner [] _ = False
+hasDefinitionOwner (mid :: rest) mods =
+  omHasKey mid mods || hasDefinitionOwner rest mods
+
+hasPromotedOwner : List String -> OrdMap Unit -> Bool
+hasPromotedOwner [] _ = False
+hasPromotedOwner (mid :: rest) mods =
+  modInScope mid mods || hasPromotedOwner rest mods
+
+scopeNameVisible : OrdMap Unit ->
+  OrdMap (List String) ->
+  OrdMap Unit ->
+  String ->
+  Bool
+scopeNameVisible core defs mods name =
+  omHasKey name core
+    || hasDefinitionOwner (optionOr [] (omLookup name defs)) mods
+
+scopeSlotsFor : ScopeSlotPlan ->
+  List ((String, String), List PredicateSlot) ->
+  OrdMap Unit ->
+  List Decl ->
+  List (String, List PredicateSlot)
+scopeSlotsFor ScopeSlotEmpty _ _ scope =
+  flatMap constrainedSigPredicateSlots scope
+scopeSlotsFor ScopeSlotFallback promoted mods scope =
+  scopePredicateSlots promoted mods scope
+scopeSlotsFor (ScopeSlotIndexed core defs proms) promoted mods scope =
+  let visible = scopeNameVisible core defs mods
+  let inferredQ =
+    filterList
+      (entry =>
+        let (owner, name) = fst entry
+        visible name
+          && (modInScope owner mods
+            || not (hasPromotedOwner (optionOr [] (omLookup name proms)) mods)))
+      promoted
+  let sigEntries =
+    filterList
+      (entry => not (omHasKey (fst entry) proms && visible (fst entry)))
+      (flatMap constrainedSigPredicateSlots scope)
+  map (entry => (snd (fst entry), snd entry)) inferredQ ++ sigEntries
+
 -- per-module: set funConstraintsRef to the module's importer-scoped arities, then
 -- dict-pass that module.  [allModules] is the full set (for the transitive-importer
 -- walk); [modules2] is the remaining suffix to process.  core2 is always in scope.
@@ -1785,11 +1902,12 @@ dictPassModulesScoped : ModuleCtx ->
   List (String, List Decl) ->
   List (String, List Decl) ->
   List (String, List Decl)
-dictPassModulesScoped mctx idx dn pq reach core2 allModules xs0 = go xs0
+dictPassModulesScoped mctx idx dn pq reach core2 mods xs = go xs
   where
+    plan = scopeSlotPlan core2 mods pq (namesToSet (map fst mods) omEmpty)
     go [] = []
     go ((mid, prog) :: rest) =
-      let importers = transitiveImporters reach mid allModules
+      let importers = transitiveImporters reach mid mods
       let importerDecls = flatMap snd importers
       let scope = core2 ++ prog ++ importerDecls
       let scopeMods = namesToSet (mid :: map fst importers) omEmpty
@@ -1811,7 +1929,7 @@ dictPassModulesScoped mctx idx dn pq reach core2 allModules xs0 = go xs0
           prog
           pq
           (aliasConstraintEntries (importerDefiners mctx.mcGraph mid) prog pq
-            ++ scopePredicateSlots pq scopeMods scope))
+            ++ scopeSlotsFor plan pq scopeMods scope))
       -- Cleared for the same reason as in `dictPassModulesIfEnabled`: a stale
       -- prefix table is worse than an empty one, because only the empty one answers
       -- `CDPUnknown`.
@@ -1854,6 +1972,7 @@ scopePredicateSlots : List ((String, String), List PredicateSlot) ->
   OrdMap Unit ->
   List Decl ->
   List (String, List PredicateSlot)
+scopePredicateSlots [] _ scope = flatMap constrainedSigPredicateSlots scope
 scopePredicateSlots promotedQ scopeMods scope =
   let scopeNames = namesToSet (declTopFnNames scope) omEmpty
   let nameInScope =
@@ -2018,7 +2137,7 @@ sigPredicateSlot (iface, _) =
 (DUse false (UseGroup ("types" "effect_rows") ((mem "EffRow" true) (mem "atomAuth" false) (mem "atomLabel" false) (mem "rowFlat" false))))
 (DUse false (UseGroup ("types" "route_key") ((mem "evDictRoutesIn" false) (mem "evidenceLookup" false) (mem "EvIndex" false) (mem "evIndexOf" false) (mem "evSiteLitIn" false) (mem "evSiteRouteIn" false) (mem "ifaceWordOf" false))))
 (DUse false (UseGroup ("types" "repr") ((mem "IfaceRef" true) (mem "Mono" true) (mem "normalize" false))))
-(DUse false (UseGroup ("support" "ordmap") ((mem "omEmpty" false) (mem "omFromNames" false) (mem "omHasKey" false) (mem "omInsert" false) (mem "omLookup" false) (mem "OrdMap" false))))
+(DUse false (UseGroup ("support" "ordmap") ((mem "omEmpty" false) (mem "omFromNames" false) (mem "omHasKey" false) (mem "omInsert" false) (mem "omKeys" false) (mem "omLookup" false) (mem "omSize" false) (mem "OrdMap" false))))
 (DUse false (UseGroup ("types" "evidence") ((mem "ScopeId" true))))
 (DUse false (UseGroup ("map") ((mem "Map" true))))
 (DUse false (UseGroup ("types" "runtime_ops") ((mem "arithmeticTag" false))))
@@ -2324,9 +2443,39 @@ sigPredicateSlot (iface, _) =
 (DFunDef false "dictParamsFrom" ((PVar "n") (PVar "start") (PVar "count")) (EIf (EBinOp "<=" (EVar "count") (ELit (LInt 0))) (EListLit) (EIf (EVar "otherwise") (EBinOp "::" (EApp (EApp (EApp (EVar "PVar") (EApp (EApp (EVar "dictParamName") (EVar "n")) (EVar "start"))) (EApp (EApp (EApp (EApp (EApp (EVar "Loc") (ELit (LString ""))) (ELit (LInt 0))) (ELit (LInt 0))) (ELit (LInt 0))) (ELit (LInt 0)))) (EVar "noBinderId")) (EApp (EApp (EApp (EVar "dictParamsFrom") (EVar "n")) (EBinOp "+" (EVar "start") (ELit (LInt 1)))) (EBinOp "-" (EVar "count") (ELit (LInt 1))))) (EApp (EVar "__fallthrough__") (ELit LUnit)))))
 (DTypeSig true "dictPassModulesIfEnabled" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyTuple (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))))))))))
 (DFunDef false "dictPassModulesIfEnabled" ((PVar "mctx") (PVar "dictNames") (PVar "corePassed") (PVar "core2") (PVar "modules2")) (EBlock (DoLet false false (PVar "idx") (EApp (EVar "evIndexOf") (EApp (EApp (EVar "drivenEvidence") (EFieldAccess (EVar "mctx") "mcGraph")) (ELit LUnit)))) (DoLet false false (PVar "promotedQ") (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcGraph") "crossRun") "crossModuleFunPredicateSlotsQualRef") "value")) (DoLet false false (PVar "allMods") (EApp (EApp (EVar "namesToSet") (EApp (EApp (EVar "map") (EVar "fst")) (EVar "modules2"))) (EVar "omEmpty"))) (DoExpr (EApp (EApp (EVar "setFunPredicateSlots") (EVar "mctx")) (EApp (EApp (EApp (EVar "scopePredicateSlots") (EListLit)) (EVar "omEmpty")) (EVar "core2")))) (DoExpr (EApp (EApp (EVar "setRef") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "funConstraintDeclaredRef")) (EListLit))) (DoExpr (EApp (EApp (EVar "setRef") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "methodPredicateSlotsRef")) (EApp (EApp (EVar "scopeMethodPredicateSlots") (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcGraph") "crossRun") "crossModuleMethodPredicateSlotsQualRef") "value")) (EVar "allMods")))) (DoLet false false (PVar "core2'") (EIf (EVar "corePassed") (EVar "core2") (EApp (EApp (EApp (EApp (EApp (EVar "dictPass") (EVar "mctx")) (EVar "idx")) (ELit (LString ""))) (EApp (EVar "constrainedSigNames") (EVar "core2"))) (EVar "core2")))) (DoLet false false (PVar "importerReach") (EApp (EVar "importerReachIndex") (EVar "modules2"))) (DoLet false false (PVar "modules2'") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "dictPassModulesScoped") (EVar "mctx")) (EVar "idx")) (EVar "dictNames")) (EVar "promotedQ")) (EVar "importerReach")) (EVar "core2")) (EVar "modules2")) (EVar "modules2"))) (DoLet false false (PVar "r") (EFieldAccess (EFieldAccess (EVar "mctx") "mcGraph") "graphRun")) (DoExpr (EApp (EApp (EVar "setRef") (EFieldAccess (EVar "r") "evTable")) (EApp (EApp (EApp (EVar "servedEntriesFrom") (EVar "idx")) (EFieldAccess (EVar "r") "evBase")) (EFieldAccess (EFieldAccess (EVar "r") "evTable") "value")))) (DoExpr (ETuple (EVar "core2'") (EVar "modules2'")))))
+(DData Private "ScopeSlotPlan" () ((variant "ScopeSlotEmpty" (ConPos)) (variant "ScopeSlotFallback" (ConPos)) (variant "ScopeSlotIndexed" (ConPos (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "String"))) (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "String")))))) ())
+(DTypeSig false "addScopeOwner" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "OrdMap") (TyCon "Unit"))) (TyApp (TyCon "OrdMap") (TyApp (TyCon "OrdMap") (TyCon "Unit")))))))
+(DFunDef false "addScopeOwner" ((PVar "name") (PVar "owner") (PVar "owners")) (EApp (EApp (EApp (EVar "omInsert") (EVar "name")) (EApp (EApp (EApp (EVar "omInsert") (EVar "owner")) (ELit LUnit)) (EApp (EApp (EVar "optionOr") (EVar "omEmpty")) (EApp (EApp (EVar "omLookup") (EVar "name")) (EVar "owners"))))) (EVar "owners")))
+(DTypeSig false "addDefinitionOwners" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "OrdMap") (TyCon "Unit"))) (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "OrdMap") (TyCon "Unit"))) (TyApp (TyCon "OrdMap") (TyApp (TyCon "OrdMap") (TyCon "Unit"))))))))
+(DFunDef false "addDefinitionOwners" ((PVar "mid") (PVar "names") (PVar "promoted") (PVar "owners")) (ELetGroup ((lgb "go" (clause ((PList) (PVar "acc")) (EVar "acc")) (clause ((PCons (PVar "name") (PVar "rest")) (PVar "acc")) (EBlock (DoLet false false (PVar "next") (EIf (EApp (EApp (EVar "omHasKey") (EVar "name")) (EVar "promoted")) (EApp (EApp (EApp (EVar "addScopeOwner") (EVar "name")) (EVar "mid")) (EVar "acc")) (EVar "acc"))) (DoExpr (EApp (EApp (EVar "go") (EVar "rest")) (EVar "next"))))))) (EApp (EApp (EVar "go") (EVar "names")) (EVar "owners"))))
+(DTypeSig false "definitionOwnerSets" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "OrdMap") (TyCon "Unit"))) (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "OrdMap") (TyCon "Unit"))) (TyApp (TyCon "OrdMap") (TyApp (TyCon "OrdMap") (TyCon "Unit")))))))
+(DFunDef false "definitionOwnerSets" ((PList) PWild (PVar "owners")) (EVar "owners"))
+(DFunDef false "definitionOwnerSets" ((PCons (PTuple (PVar "mid") (PVar "decls")) (PVar "rest")) (PVar "promoted") (PVar "owners")) (EApp (EApp (EApp (EVar "definitionOwnerSets") (EVar "rest")) (EVar "promoted")) (EApp (EApp (EApp (EApp (EVar "addDefinitionOwners") (EVar "mid")) (EApp (EVar "declTopFnNames") (EVar "decls"))) (EVar "promoted")) (EVar "owners"))))
+(DTypeSig false "promotedOwnerSets" (TyFun (TyApp (TyCon "List") (TyTuple (TyTuple (TyCon "String") (TyCon "String")) (TyApp (TyCon "List") (TyCon "PredicateSlot")))) (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "OrdMap") (TyCon "Unit"))) (TyApp (TyCon "OrdMap") (TyApp (TyCon "OrdMap") (TyCon "Unit"))))))
+(DFunDef false "promotedOwnerSets" ((PList) (PVar "owners")) (EVar "owners"))
+(DFunDef false "promotedOwnerSets" ((PCons (PTuple (PTuple (PVar "mid") (PVar "name")) PWild) (PVar "rest")) (PVar "owners")) (EApp (EApp (EVar "promotedOwnerSets") (EVar "rest")) (EApp (EApp (EApp (EVar "addScopeOwner") (EVar "name")) (EVar "mid")) (EVar "owners"))))
+(DTypeSig false "scopeOwnerLists" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "OrdMap") (TyCon "Unit"))) (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "String"))) (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "String")))))))
+(DFunDef false "scopeOwnerLists" ((PList) PWild (PVar "out")) (EVar "out"))
+(DFunDef false "scopeOwnerLists" ((PCons (PVar "name") (PVar "rest")) (PVar "owners") (PVar "out")) (EApp (EApp (EApp (EVar "scopeOwnerLists") (EVar "rest")) (EVar "owners")) (EApp (EApp (EApp (EVar "omInsert") (EVar "name")) (EApp (EVar "omKeys") (EApp (EApp (EVar "optionOr") (EVar "omEmpty")) (EApp (EApp (EVar "omLookup") (EVar "name")) (EVar "owners"))))) (EVar "out"))))
+(DTypeSig false "scopeSlotPlan" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyFun (TyApp (TyCon "List") (TyTuple (TyTuple (TyCon "String") (TyCon "String")) (TyApp (TyCon "List") (TyCon "PredicateSlot")))) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyCon "ScopeSlotPlan"))))))
+(DFunDef false "scopeSlotPlan" (PWild PWild (PList) PWild) (EVar "ScopeSlotEmpty"))
+(DFunDef false "scopeSlotPlan" ((PVar "core") (PVar "modules") (PVar "promoted") (PVar "allMods")) (EIf (EBinOp "/=" (EApp (EVar "omSize") (EVar "allMods")) (EApp (EVar "listLen") (EVar "modules"))) (EVar "ScopeSlotFallback") (EBlock (DoLet false false (PVar "proms") (EApp (EApp (EVar "promotedOwnerSets") (EVar "promoted")) (EVar "omEmpty"))) (DoLet false false (PVar "defs") (EApp (EApp (EApp (EVar "definitionOwnerSets") (EVar "modules")) (EVar "proms")) (EVar "omEmpty"))) (DoExpr (EApp (EApp (EApp (EVar "ScopeSlotIndexed") (EApp (EApp (EVar "namesToSet") (EApp (EVar "declTopFnNames") (EVar "core"))) (EVar "omEmpty"))) (EApp (EApp (EApp (EVar "scopeOwnerLists") (EApp (EVar "omKeys") (EVar "defs"))) (EVar "defs")) (EVar "omEmpty"))) (EApp (EApp (EApp (EVar "scopeOwnerLists") (EApp (EVar "omKeys") (EVar "proms"))) (EVar "proms")) (EVar "omEmpty")))))))
+(DTypeSig false "hasDefinitionOwner" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyCon "Bool"))))
+(DFunDef false "hasDefinitionOwner" ((PList) PWild) (EVar "False"))
+(DFunDef false "hasDefinitionOwner" ((PCons (PVar "mid") (PVar "rest")) (PVar "mods")) (EBinOp "||" (EApp (EApp (EVar "omHasKey") (EVar "mid")) (EVar "mods")) (EApp (EApp (EVar "hasDefinitionOwner") (EVar "rest")) (EVar "mods"))))
+(DTypeSig false "hasPromotedOwner" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyCon "Bool"))))
+(DFunDef false "hasPromotedOwner" ((PList) PWild) (EVar "False"))
+(DFunDef false "hasPromotedOwner" ((PCons (PVar "mid") (PVar "rest")) (PVar "mods")) (EBinOp "||" (EApp (EApp (EVar "modInScope") (EVar "mid")) (EVar "mods")) (EApp (EApp (EVar "hasPromotedOwner") (EVar "rest")) (EVar "mods"))))
+(DTypeSig false "scopeNameVisible" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "String"))) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "String") (TyCon "Bool"))))))
+(DFunDef false "scopeNameVisible" ((PVar "core") (PVar "defs") (PVar "mods") (PVar "name")) (EBinOp "||" (EApp (EApp (EVar "omHasKey") (EVar "name")) (EVar "core")) (EApp (EApp (EVar "hasDefinitionOwner") (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "omLookup") (EVar "name")) (EVar "defs")))) (EVar "mods"))))
+(DTypeSig false "scopeSlotsFor" (TyFun (TyCon "ScopeSlotPlan") (TyFun (TyApp (TyCon "List") (TyTuple (TyTuple (TyCon "String") (TyCon "String")) (TyApp (TyCon "List") (TyCon "PredicateSlot")))) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "PredicateSlot")))))))))
+(DFunDef false "scopeSlotsFor" ((PCon "ScopeSlotEmpty") PWild PWild (PVar "scope")) (EApp (EApp (EVar "flatMap") (EVar "constrainedSigPredicateSlots")) (EVar "scope")))
+(DFunDef false "scopeSlotsFor" ((PCon "ScopeSlotFallback") (PVar "promoted") (PVar "mods") (PVar "scope")) (EApp (EApp (EApp (EVar "scopePredicateSlots") (EVar "promoted")) (EVar "mods")) (EVar "scope")))
+(DFunDef false "scopeSlotsFor" ((PCon "ScopeSlotIndexed" (PVar "core") (PVar "defs") (PVar "proms")) (PVar "promoted") (PVar "mods") (PVar "scope")) (EBlock (DoLet false false (PVar "visible") (EApp (EApp (EApp (EVar "scopeNameVisible") (EVar "core")) (EVar "defs")) (EVar "mods"))) (DoLet false false (PVar "inferredQ") (EApp (EApp (EVar "filterList") (ELam ((PVar "entry")) (EBlock (DoLet false false (PTuple (PVar "owner") (PVar "name")) (EApp (EVar "fst") (EVar "entry"))) (DoExpr (EBinOp "&&" (EApp (EVar "visible") (EVar "name")) (EBinOp "||" (EApp (EApp (EVar "modInScope") (EVar "owner")) (EVar "mods")) (EApp (EVar "not") (EApp (EApp (EVar "hasPromotedOwner") (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "omLookup") (EVar "name")) (EVar "proms")))) (EVar "mods"))))))))) (EVar "promoted"))) (DoLet false false (PVar "sigEntries") (EApp (EApp (EVar "filterList") (ELam ((PVar "entry")) (EApp (EVar "not") (EBinOp "&&" (EApp (EApp (EVar "omHasKey") (EApp (EVar "fst") (EVar "entry"))) (EVar "proms")) (EApp (EVar "visible") (EApp (EVar "fst") (EVar "entry"))))))) (EApp (EApp (EVar "flatMap") (EVar "constrainedSigPredicateSlots")) (EVar "scope")))) (DoExpr (EBinOp "++" (EApp (EApp (EVar "map") (ELam ((PVar "entry")) (ETuple (EApp (EVar "snd") (EApp (EVar "fst") (EVar "entry"))) (EApp (EVar "snd") (EVar "entry"))))) (EVar "inferredQ")) (EVar "sigEntries")))))
 (DTypeSig false "dictPassModulesScoped" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "EvIndex") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyTuple (TyTuple (TyCon "String") (TyCon "String")) (TyApp (TyCon "List") (TyCon "PredicateSlot")))) (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "OrdMap") (TyCon "Unit"))) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))))))))))))
-(DFunDef false "dictPassModulesScoped" ((PVar "mctx") (PVar "idx") (PVar "dn") (PVar "pq") (PVar "reach") (PVar "core2") (PVar "allModules") (PVar "xs0")) (ELetGroup ((lgb "go" (clause ((PList)) (EListLit)) (clause ((PCons (PTuple (PVar "mid") (PVar "prog")) (PVar "rest"))) (EBlock (DoLet false false (PVar "importers") (EApp (EApp (EApp (EVar "transitiveImporters") (EVar "reach")) (EVar "mid")) (EVar "allModules"))) (DoLet false false (PVar "importerDecls") (EApp (EApp (EVar "flatMap") (EVar "snd")) (EVar "importers"))) (DoLet false false (PVar "scope") (EBinOp "++" (EBinOp "++" (EVar "core2") (EVar "prog")) (EVar "importerDecls"))) (DoLet false false (PVar "scopeMods") (EApp (EApp (EVar "namesToSet") (EBinOp "::" (EVar "mid") (EApp (EApp (EVar "map") (EVar "fst")) (EVar "importers")))) (EVar "omEmpty"))) (DoExpr (EApp (EApp (EVar "setFunPredicateSlots") (EVar "mctx")) (EApp (EApp (EApp (EApp (EVar "selfDeclArities") (EVar "mid")) (EVar "prog")) (EVar "pq")) (EBinOp "++" (EApp (EApp (EApp (EVar "aliasConstraintEntries") (EApp (EApp (EVar "importerDefiners") (EFieldAccess (EVar "mctx") "mcGraph")) (EVar "mid"))) (EVar "prog")) (EVar "pq")) (EApp (EApp (EApp (EVar "scopePredicateSlots") (EVar "pq")) (EVar "scopeMods")) (EVar "scope")))))) (DoExpr (EApp (EApp (EVar "setRef") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "funConstraintDeclaredRef")) (EListLit))) (DoExpr (EApp (EApp (EVar "setRef") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "methodPredicateSlotsRef")) (EApp (EApp (EVar "scopeMethodPredicateSlots") (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcGraph") "crossRun") "crossModuleMethodPredicateSlotsQualRef") "value")) (EVar "scopeMods")))) (DoExpr (EBinOp "::" (ETuple (EVar "mid") (EApp (EApp (EApp (EApp (EApp (EVar "dictPass") (EVar "mctx")) (EVar "idx")) (EVar "mid")) (EVar "dn")) (EVar "prog"))) (EApp (EVar "go") (EVar "rest")))))))) (EApp (EVar "go") (EVar "xs0"))))
+(DFunDef false "dictPassModulesScoped" ((PVar "mctx") (PVar "idx") (PVar "dn") (PVar "pq") (PVar "reach") (PVar "core2") (PVar "mods") (PVar "xs")) (ELetGroup ((lgb "plan" (clause () (EApp (EApp (EApp (EApp (EVar "scopeSlotPlan") (EVar "core2")) (EVar "mods")) (EVar "pq")) (EApp (EApp (EVar "namesToSet") (EApp (EApp (EVar "map") (EVar "fst")) (EVar "mods"))) (EVar "omEmpty"))))) (lgb "go" (clause ((PList)) (EListLit)) (clause ((PCons (PTuple (PVar "mid") (PVar "prog")) (PVar "rest"))) (EBlock (DoLet false false (PVar "importers") (EApp (EApp (EApp (EVar "transitiveImporters") (EVar "reach")) (EVar "mid")) (EVar "mods"))) (DoLet false false (PVar "importerDecls") (EApp (EApp (EVar "flatMap") (EVar "snd")) (EVar "importers"))) (DoLet false false (PVar "scope") (EBinOp "++" (EBinOp "++" (EVar "core2") (EVar "prog")) (EVar "importerDecls"))) (DoLet false false (PVar "scopeMods") (EApp (EApp (EVar "namesToSet") (EBinOp "::" (EVar "mid") (EApp (EApp (EVar "map") (EVar "fst")) (EVar "importers")))) (EVar "omEmpty"))) (DoExpr (EApp (EApp (EVar "setFunPredicateSlots") (EVar "mctx")) (EApp (EApp (EApp (EApp (EVar "selfDeclArities") (EVar "mid")) (EVar "prog")) (EVar "pq")) (EBinOp "++" (EApp (EApp (EApp (EVar "aliasConstraintEntries") (EApp (EApp (EVar "importerDefiners") (EFieldAccess (EVar "mctx") "mcGraph")) (EVar "mid"))) (EVar "prog")) (EVar "pq")) (EApp (EApp (EApp (EApp (EVar "scopeSlotsFor") (EVar "plan")) (EVar "pq")) (EVar "scopeMods")) (EVar "scope")))))) (DoExpr (EApp (EApp (EVar "setRef") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "funConstraintDeclaredRef")) (EListLit))) (DoExpr (EApp (EApp (EVar "setRef") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "methodPredicateSlotsRef")) (EApp (EApp (EVar "scopeMethodPredicateSlots") (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcGraph") "crossRun") "crossModuleMethodPredicateSlotsQualRef") "value")) (EVar "scopeMods")))) (DoExpr (EBinOp "::" (ETuple (EVar "mid") (EApp (EApp (EApp (EApp (EApp (EVar "dictPass") (EVar "mctx")) (EVar "idx")) (EVar "mid")) (EVar "dn")) (EVar "prog"))) (EApp (EVar "go") (EVar "rest")))))))) (EApp (EVar "go") (EVar "xs"))))
 (DTypeSig false "scopePredicateSlots" (TyFun (TyApp (TyCon "List") (TyTuple (TyTuple (TyCon "String") (TyCon "String")) (TyApp (TyCon "List") (TyCon "PredicateSlot")))) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "PredicateSlot"))))))))
+(DFunDef false "scopePredicateSlots" ((PList) PWild (PVar "scope")) (EApp (EApp (EVar "flatMap") (EVar "constrainedSigPredicateSlots")) (EVar "scope")))
 (DFunDef false "scopePredicateSlots" ((PVar "promotedQ") (PVar "scopeMods") (PVar "scope")) (EBlock (DoLet false false (PVar "scopeNames") (EApp (EApp (EVar "namesToSet") (EApp (EVar "declTopFnNames") (EVar "scope"))) (EVar "omEmpty"))) (DoLet false false (PVar "nameInScope") (EApp (EApp (EVar "filterList") (ELam ((PVar "e")) (EApp (EApp (EVar "omHasKey") (EApp (EVar "snd") (EApp (EVar "fst") (EVar "e")))) (EVar "scopeNames")))) (EVar "promotedQ"))) (DoLet false false (PVar "resolvedNames") (EApp (EApp (EVar "namesToSet") (EApp (EApp (EVar "map") (ELam ((PVar "e")) (EApp (EVar "snd") (EApp (EVar "fst") (EVar "e"))))) (EApp (EApp (EVar "filterList") (ELam ((PVar "e")) (EApp (EApp (EVar "modInScope") (EApp (EVar "fst") (EApp (EVar "fst") (EVar "e")))) (EVar "scopeMods")))) (EVar "nameInScope")))) (EVar "omEmpty"))) (DoLet false false (PVar "inferredQ") (EApp (EApp (EVar "filterList") (ELam ((PVar "e")) (EBinOp "||" (EApp (EApp (EVar "modInScope") (EApp (EVar "fst") (EApp (EVar "fst") (EVar "e")))) (EVar "scopeMods")) (EApp (EVar "not") (EApp (EApp (EVar "omHasKey") (EApp (EVar "snd") (EApp (EVar "fst") (EVar "e")))) (EVar "resolvedNames")))))) (EVar "nameInScope"))) (DoLet false false (PVar "inferred") (EApp (EApp (EVar "map") (ELam ((PVar "e")) (ETuple (EApp (EVar "snd") (EApp (EVar "fst") (EVar "e"))) (EApp (EVar "snd") (EVar "e"))))) (EVar "inferredQ"))) (DoLet false false (PVar "inferredNames") (EApp (EApp (EVar "namesToSet") (EApp (EApp (EVar "map") (EVar "fst")) (EVar "inferred"))) (EVar "omEmpty"))) (DoLet false false (PVar "sigEntries") (EApp (EApp (EVar "filterList") (ELam ((PVar "e")) (EApp (EVar "not") (EApp (EApp (EVar "omHasKey") (EApp (EVar "fst") (EVar "e"))) (EVar "inferredNames"))))) (EApp (EApp (EVar "flatMap") (EVar "constrainedSigPredicateSlots")) (EVar "scope")))) (DoExpr (EBinOp "++" (EVar "inferred") (EVar "sigEntries")))))
 (DTypeSig true "selfDeclArities" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyTuple (TyTuple (TyCon "String") (TyCon "String")) (TyVar "a"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyVar "a"))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyVar "a"))))))))
 (DFunDef false "selfDeclArities" ((PVar "mid") (PVar "prog") (PVar "qual") (PVar "bare")) (EIf (EBinOp "==" (EVar "mid") (ELit (LString ""))) (EVar "bare") (EBlock (DoLet false false (PVar "own") (EApp (EApp (EVar "namesToSet") (EApp (EVar "declTopFnNames") (EVar "prog"))) (EVar "omEmpty"))) (DoExpr (EBinOp "++" (EApp (EApp (EApp (EVar "selfQualEntries") (EVar "mid")) (EVar "own")) (EVar "qual")) (EApp (EApp (EVar "filterList") (ELam ((PVar "e")) (EApp (EVar "not") (EApp (EApp (EVar "omHasKey") (EApp (EVar "fst") (EVar "e"))) (EVar "own"))))) (EVar "bare")))))))
@@ -2368,7 +2517,7 @@ sigPredicateSlot (iface, _) =
 (DUse false (UseGroup ("types" "effect_rows") ((mem "EffRow" true) (mem "atomAuth" false) (mem "atomLabel" false) (mem "rowFlat" false))))
 (DUse false (UseGroup ("types" "route_key") ((mem "evDictRoutesIn" false) (mem "evidenceLookup" false) (mem "EvIndex" false) (mem "evIndexOf" false) (mem "evSiteLitIn" false) (mem "evSiteRouteIn" false) (mem "ifaceWordOf" false))))
 (DUse false (UseGroup ("types" "repr") ((mem "IfaceRef" true) (mem "Mono" true) (mem "normalize" false))))
-(DUse false (UseGroup ("support" "ordmap") ((mem "omEmpty" false) (mem "omFromNames" false) (mem "omHasKey" false) (mem "omInsert" false) (mem "omLookup" false) (mem "OrdMap" false))))
+(DUse false (UseGroup ("support" "ordmap") ((mem "omEmpty" false) (mem "omFromNames" false) (mem "omHasKey" false) (mem "omInsert" false) (mem "omKeys" false) (mem "omLookup" false) (mem "omSize" false) (mem "OrdMap" false))))
 (DUse false (UseGroup ("types" "evidence") ((mem "ScopeId" true))))
 (DUse false (UseGroup ("map") ((mem "Map" true))))
 (DUse false (UseGroup ("types" "runtime_ops") ((mem "arithmeticTag" false))))
@@ -2674,9 +2823,39 @@ sigPredicateSlot (iface, _) =
 (DFunDef false "dictParamsFrom" ((PVar "n") (PVar "start") (PVar "count")) (EIf (EBinOp "<=" (EDictApp "count") (ELit (LInt 0))) (EListLit) (EIf (EVar "otherwise") (EBinOp "::" (EApp (EApp (EApp (EVar "PVar") (EApp (EApp (EVar "dictParamName") (EVar "n")) (EVar "start"))) (EApp (EApp (EApp (EApp (EApp (EVar "Loc") (ELit (LString ""))) (ELit (LInt 0))) (ELit (LInt 0))) (ELit (LInt 0))) (ELit (LInt 0)))) (EVar "noBinderId")) (EApp (EApp (EApp (EVar "dictParamsFrom") (EVar "n")) (EBinOp "+" (EVar "start") (ELit (LInt 1)))) (EBinOp "-" (EDictApp "count") (ELit (LInt 1))))) (EApp (EVar "__fallthrough__") (ELit LUnit)))))
 (DTypeSig true "dictPassModulesIfEnabled" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyTuple (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))))))))))
 (DFunDef false "dictPassModulesIfEnabled" ((PVar "mctx") (PVar "dictNames") (PVar "corePassed") (PVar "core2") (PVar "modules2")) (EBlock (DoLet false false (PVar "idx") (EApp (EVar "evIndexOf") (EApp (EApp (EVar "drivenEvidence") (EFieldAccess (EVar "mctx") "mcGraph")) (ELit LUnit)))) (DoLet false false (PVar "promotedQ") (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcGraph") "crossRun") "crossModuleFunPredicateSlotsQualRef") "value")) (DoLet false false (PVar "allMods") (EApp (EApp (EVar "namesToSet") (EApp (EApp (EMethodRef "map") (EVar "fst")) (EVar "modules2"))) (EVar "omEmpty"))) (DoExpr (EApp (EApp (EVar "setFunPredicateSlots") (EVar "mctx")) (EApp (EApp (EApp (EVar "scopePredicateSlots") (EListLit)) (EVar "omEmpty")) (EVar "core2")))) (DoExpr (EApp (EApp (EVar "setRef") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "funConstraintDeclaredRef")) (EListLit))) (DoExpr (EApp (EApp (EVar "setRef") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "methodPredicateSlotsRef")) (EApp (EApp (EVar "scopeMethodPredicateSlots") (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcGraph") "crossRun") "crossModuleMethodPredicateSlotsQualRef") "value")) (EVar "allMods")))) (DoLet false false (PVar "core2'") (EIf (EVar "corePassed") (EVar "core2") (EApp (EApp (EApp (EApp (EApp (EVar "dictPass") (EVar "mctx")) (EVar "idx")) (ELit (LString ""))) (EApp (EVar "constrainedSigNames") (EVar "core2"))) (EVar "core2")))) (DoLet false false (PVar "importerReach") (EApp (EVar "importerReachIndex") (EVar "modules2"))) (DoLet false false (PVar "modules2'") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "dictPassModulesScoped") (EVar "mctx")) (EVar "idx")) (EVar "dictNames")) (EVar "promotedQ")) (EVar "importerReach")) (EVar "core2")) (EVar "modules2")) (EVar "modules2"))) (DoLet false false (PVar "r") (EFieldAccess (EFieldAccess (EVar "mctx") "mcGraph") "graphRun")) (DoExpr (EApp (EApp (EVar "setRef") (EFieldAccess (EVar "r") "evTable")) (EApp (EApp (EApp (EVar "servedEntriesFrom") (EVar "idx")) (EFieldAccess (EVar "r") "evBase")) (EFieldAccess (EFieldAccess (EVar "r") "evTable") "value")))) (DoExpr (ETuple (EVar "core2'") (EVar "modules2'")))))
+(DData Private "ScopeSlotPlan" () ((variant "ScopeSlotEmpty" (ConPos)) (variant "ScopeSlotFallback" (ConPos)) (variant "ScopeSlotIndexed" (ConPos (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "String"))) (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "String")))))) ())
+(DTypeSig false "addScopeOwner" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "OrdMap") (TyCon "Unit"))) (TyApp (TyCon "OrdMap") (TyApp (TyCon "OrdMap") (TyCon "Unit")))))))
+(DFunDef false "addScopeOwner" ((PVar "name") (PVar "owner") (PVar "owners")) (EApp (EApp (EApp (EVar "omInsert") (EVar "name")) (EApp (EApp (EApp (EVar "omInsert") (EVar "owner")) (ELit LUnit)) (EApp (EApp (EVar "optionOr") (EVar "omEmpty")) (EApp (EApp (EVar "omLookup") (EVar "name")) (EVar "owners"))))) (EVar "owners")))
+(DTypeSig false "addDefinitionOwners" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "OrdMap") (TyCon "Unit"))) (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "OrdMap") (TyCon "Unit"))) (TyApp (TyCon "OrdMap") (TyApp (TyCon "OrdMap") (TyCon "Unit"))))))))
+(DFunDef false "addDefinitionOwners" ((PVar "mid") (PVar "names") (PVar "promoted") (PVar "owners")) (ELetGroup ((lgb "go" (clause ((PList) (PVar "acc")) (EVar "acc")) (clause ((PCons (PVar "name") (PVar "rest")) (PVar "acc")) (EBlock (DoLet false false (PVar "next") (EIf (EApp (EApp (EVar "omHasKey") (EVar "name")) (EVar "promoted")) (EApp (EApp (EApp (EVar "addScopeOwner") (EVar "name")) (EVar "mid")) (EVar "acc")) (EVar "acc"))) (DoExpr (EApp (EApp (EVar "go") (EVar "rest")) (EVar "next"))))))) (EApp (EApp (EVar "go") (EVar "names")) (EVar "owners"))))
+(DTypeSig false "definitionOwnerSets" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "OrdMap") (TyCon "Unit"))) (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "OrdMap") (TyCon "Unit"))) (TyApp (TyCon "OrdMap") (TyApp (TyCon "OrdMap") (TyCon "Unit")))))))
+(DFunDef false "definitionOwnerSets" ((PList) PWild (PVar "owners")) (EVar "owners"))
+(DFunDef false "definitionOwnerSets" ((PCons (PTuple (PVar "mid") (PVar "decls")) (PVar "rest")) (PVar "promoted") (PVar "owners")) (EApp (EApp (EApp (EVar "definitionOwnerSets") (EVar "rest")) (EVar "promoted")) (EApp (EApp (EApp (EApp (EVar "addDefinitionOwners") (EVar "mid")) (EApp (EVar "declTopFnNames") (EVar "decls"))) (EVar "promoted")) (EVar "owners"))))
+(DTypeSig false "promotedOwnerSets" (TyFun (TyApp (TyCon "List") (TyTuple (TyTuple (TyCon "String") (TyCon "String")) (TyApp (TyCon "List") (TyCon "PredicateSlot")))) (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "OrdMap") (TyCon "Unit"))) (TyApp (TyCon "OrdMap") (TyApp (TyCon "OrdMap") (TyCon "Unit"))))))
+(DFunDef false "promotedOwnerSets" ((PList) (PVar "owners")) (EVar "owners"))
+(DFunDef false "promotedOwnerSets" ((PCons (PTuple (PTuple (PVar "mid") (PVar "name")) PWild) (PVar "rest")) (PVar "owners")) (EApp (EApp (EVar "promotedOwnerSets") (EVar "rest")) (EApp (EApp (EApp (EVar "addScopeOwner") (EVar "name")) (EVar "mid")) (EVar "owners"))))
+(DTypeSig false "scopeOwnerLists" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "OrdMap") (TyCon "Unit"))) (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "String"))) (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "String")))))))
+(DFunDef false "scopeOwnerLists" ((PList) PWild (PVar "out")) (EVar "out"))
+(DFunDef false "scopeOwnerLists" ((PCons (PVar "name") (PVar "rest")) (PVar "owners") (PVar "out")) (EApp (EApp (EApp (EVar "scopeOwnerLists") (EVar "rest")) (EVar "owners")) (EApp (EApp (EApp (EVar "omInsert") (EVar "name")) (EApp (EVar "omKeys") (EApp (EApp (EVar "optionOr") (EVar "omEmpty")) (EApp (EApp (EVar "omLookup") (EVar "name")) (EVar "owners"))))) (EVar "out"))))
+(DTypeSig false "scopeSlotPlan" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyFun (TyApp (TyCon "List") (TyTuple (TyTuple (TyCon "String") (TyCon "String")) (TyApp (TyCon "List") (TyCon "PredicateSlot")))) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyCon "ScopeSlotPlan"))))))
+(DFunDef false "scopeSlotPlan" (PWild PWild (PList) PWild) (EVar "ScopeSlotEmpty"))
+(DFunDef false "scopeSlotPlan" ((PVar "core") (PVar "modules") (PVar "promoted") (PVar "allMods")) (EIf (EBinOp "/=" (EApp (EVar "omSize") (EVar "allMods")) (EApp (EVar "listLen") (EVar "modules"))) (EVar "ScopeSlotFallback") (EBlock (DoLet false false (PVar "proms") (EApp (EApp (EVar "promotedOwnerSets") (EVar "promoted")) (EVar "omEmpty"))) (DoLet false false (PVar "defs") (EApp (EApp (EApp (EVar "definitionOwnerSets") (EVar "modules")) (EVar "proms")) (EVar "omEmpty"))) (DoExpr (EApp (EApp (EApp (EVar "ScopeSlotIndexed") (EApp (EApp (EVar "namesToSet") (EApp (EVar "declTopFnNames") (EVar "core"))) (EVar "omEmpty"))) (EApp (EApp (EApp (EVar "scopeOwnerLists") (EApp (EVar "omKeys") (EVar "defs"))) (EVar "defs")) (EVar "omEmpty"))) (EApp (EApp (EApp (EVar "scopeOwnerLists") (EApp (EVar "omKeys") (EVar "proms"))) (EVar "proms")) (EVar "omEmpty")))))))
+(DTypeSig false "hasDefinitionOwner" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyCon "Bool"))))
+(DFunDef false "hasDefinitionOwner" ((PList) PWild) (EVar "False"))
+(DFunDef false "hasDefinitionOwner" ((PCons (PVar "mid") (PVar "rest")) (PVar "mods")) (EBinOp "||" (EApp (EApp (EVar "omHasKey") (EVar "mid")) (EVar "mods")) (EApp (EApp (EVar "hasDefinitionOwner") (EVar "rest")) (EVar "mods"))))
+(DTypeSig false "hasPromotedOwner" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyCon "Bool"))))
+(DFunDef false "hasPromotedOwner" ((PList) PWild) (EVar "False"))
+(DFunDef false "hasPromotedOwner" ((PCons (PVar "mid") (PVar "rest")) (PVar "mods")) (EBinOp "||" (EApp (EApp (EVar "modInScope") (EVar "mid")) (EVar "mods")) (EApp (EApp (EVar "hasPromotedOwner") (EVar "rest")) (EVar "mods"))))
+(DTypeSig false "scopeNameVisible" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "String"))) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "String") (TyCon "Bool"))))))
+(DFunDef false "scopeNameVisible" ((PVar "core") (PVar "defs") (PVar "mods") (PVar "name")) (EBinOp "||" (EApp (EApp (EVar "omHasKey") (EVar "name")) (EVar "core")) (EApp (EApp (EVar "hasDefinitionOwner") (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "omLookup") (EVar "name")) (EVar "defs")))) (EVar "mods"))))
+(DTypeSig false "scopeSlotsFor" (TyFun (TyCon "ScopeSlotPlan") (TyFun (TyApp (TyCon "List") (TyTuple (TyTuple (TyCon "String") (TyCon "String")) (TyApp (TyCon "List") (TyCon "PredicateSlot")))) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "PredicateSlot")))))))))
+(DFunDef false "scopeSlotsFor" ((PCon "ScopeSlotEmpty") PWild PWild (PVar "scope")) (EApp (EApp (EDictApp "flatMap") (EVar "constrainedSigPredicateSlots")) (EVar "scope")))
+(DFunDef false "scopeSlotsFor" ((PCon "ScopeSlotFallback") (PVar "promoted") (PVar "mods") (PVar "scope")) (EApp (EApp (EApp (EVar "scopePredicateSlots") (EVar "promoted")) (EVar "mods")) (EVar "scope")))
+(DFunDef false "scopeSlotsFor" ((PCon "ScopeSlotIndexed" (PVar "core") (PVar "defs") (PVar "proms")) (PVar "promoted") (PVar "mods") (PVar "scope")) (EBlock (DoLet false false (PVar "visible") (EApp (EApp (EApp (EVar "scopeNameVisible") (EVar "core")) (EVar "defs")) (EVar "mods"))) (DoLet false false (PVar "inferredQ") (EApp (EApp (EVar "filterList") (ELam ((PVar "entry")) (EBlock (DoLet false false (PTuple (PVar "owner") (PVar "name")) (EApp (EVar "fst") (EVar "entry"))) (DoExpr (EBinOp "&&" (EApp (EVar "visible") (EVar "name")) (EBinOp "||" (EApp (EApp (EVar "modInScope") (EVar "owner")) (EVar "mods")) (EApp (EVar "not") (EApp (EApp (EVar "hasPromotedOwner") (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "omLookup") (EVar "name")) (EVar "proms")))) (EVar "mods"))))))))) (EVar "promoted"))) (DoLet false false (PVar "sigEntries") (EApp (EApp (EVar "filterList") (ELam ((PVar "entry")) (EApp (EVar "not") (EBinOp "&&" (EApp (EApp (EVar "omHasKey") (EApp (EVar "fst") (EVar "entry"))) (EVar "proms")) (EApp (EVar "visible") (EApp (EVar "fst") (EVar "entry"))))))) (EApp (EApp (EDictApp "flatMap") (EVar "constrainedSigPredicateSlots")) (EVar "scope")))) (DoExpr (EBinOp "++" (EApp (EApp (EMethodRef "map") (ELam ((PVar "entry")) (ETuple (EApp (EVar "snd") (EApp (EVar "fst") (EVar "entry"))) (EApp (EVar "snd") (EVar "entry"))))) (EVar "inferredQ")) (EVar "sigEntries")))))
 (DTypeSig false "dictPassModulesScoped" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "EvIndex") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyTuple (TyTuple (TyCon "String") (TyCon "String")) (TyApp (TyCon "List") (TyCon "PredicateSlot")))) (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "OrdMap") (TyCon "Unit"))) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))))))))))))
-(DFunDef false "dictPassModulesScoped" ((PVar "mctx") (PVar "idx") (PVar "dn") (PVar "pq") (PVar "reach") (PVar "core2") (PVar "allModules") (PVar "xs0")) (ELetGroup ((lgb "go" (clause ((PList)) (EListLit)) (clause ((PCons (PTuple (PVar "mid") (PVar "prog")) (PVar "rest"))) (EBlock (DoLet false false (PVar "importers") (EApp (EApp (EApp (EVar "transitiveImporters") (EVar "reach")) (EVar "mid")) (EVar "allModules"))) (DoLet false false (PVar "importerDecls") (EApp (EApp (EDictApp "flatMap") (EVar "snd")) (EVar "importers"))) (DoLet false false (PVar "scope") (EBinOp "++" (EBinOp "++" (EVar "core2") (EVar "prog")) (EVar "importerDecls"))) (DoLet false false (PVar "scopeMods") (EApp (EApp (EVar "namesToSet") (EBinOp "::" (EVar "mid") (EApp (EApp (EMethodRef "map") (EVar "fst")) (EVar "importers")))) (EVar "omEmpty"))) (DoExpr (EApp (EApp (EVar "setFunPredicateSlots") (EVar "mctx")) (EApp (EApp (EApp (EApp (EVar "selfDeclArities") (EVar "mid")) (EVar "prog")) (EVar "pq")) (EBinOp "++" (EApp (EApp (EApp (EVar "aliasConstraintEntries") (EApp (EApp (EVar "importerDefiners") (EFieldAccess (EVar "mctx") "mcGraph")) (EVar "mid"))) (EVar "prog")) (EVar "pq")) (EApp (EApp (EApp (EVar "scopePredicateSlots") (EVar "pq")) (EVar "scopeMods")) (EVar "scope")))))) (DoExpr (EApp (EApp (EVar "setRef") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "funConstraintDeclaredRef")) (EListLit))) (DoExpr (EApp (EApp (EVar "setRef") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "methodPredicateSlotsRef")) (EApp (EApp (EVar "scopeMethodPredicateSlots") (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcGraph") "crossRun") "crossModuleMethodPredicateSlotsQualRef") "value")) (EVar "scopeMods")))) (DoExpr (EBinOp "::" (ETuple (EVar "mid") (EApp (EApp (EApp (EApp (EApp (EVar "dictPass") (EVar "mctx")) (EVar "idx")) (EVar "mid")) (EVar "dn")) (EVar "prog"))) (EApp (EVar "go") (EVar "rest")))))))) (EApp (EVar "go") (EVar "xs0"))))
+(DFunDef false "dictPassModulesScoped" ((PVar "mctx") (PVar "idx") (PVar "dn") (PVar "pq") (PVar "reach") (PVar "core2") (PVar "mods") (PVar "xs")) (ELetGroup ((lgb "plan" (clause () (EApp (EApp (EApp (EApp (EVar "scopeSlotPlan") (EVar "core2")) (EVar "mods")) (EVar "pq")) (EApp (EApp (EVar "namesToSet") (EApp (EApp (EMethodRef "map") (EVar "fst")) (EVar "mods"))) (EVar "omEmpty"))))) (lgb "go" (clause ((PList)) (EListLit)) (clause ((PCons (PTuple (PVar "mid") (PVar "prog")) (PVar "rest"))) (EBlock (DoLet false false (PVar "importers") (EApp (EApp (EApp (EVar "transitiveImporters") (EVar "reach")) (EVar "mid")) (EVar "mods"))) (DoLet false false (PVar "importerDecls") (EApp (EApp (EDictApp "flatMap") (EVar "snd")) (EVar "importers"))) (DoLet false false (PVar "scope") (EBinOp "++" (EBinOp "++" (EVar "core2") (EVar "prog")) (EVar "importerDecls"))) (DoLet false false (PVar "scopeMods") (EApp (EApp (EVar "namesToSet") (EBinOp "::" (EVar "mid") (EApp (EApp (EMethodRef "map") (EVar "fst")) (EVar "importers")))) (EVar "omEmpty"))) (DoExpr (EApp (EApp (EVar "setFunPredicateSlots") (EVar "mctx")) (EApp (EApp (EApp (EApp (EVar "selfDeclArities") (EVar "mid")) (EVar "prog")) (EVar "pq")) (EBinOp "++" (EApp (EApp (EApp (EVar "aliasConstraintEntries") (EApp (EApp (EVar "importerDefiners") (EFieldAccess (EVar "mctx") "mcGraph")) (EVar "mid"))) (EVar "prog")) (EVar "pq")) (EApp (EApp (EApp (EApp (EVar "scopeSlotsFor") (EVar "plan")) (EVar "pq")) (EVar "scopeMods")) (EVar "scope")))))) (DoExpr (EApp (EApp (EVar "setRef") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "funConstraintDeclaredRef")) (EListLit))) (DoExpr (EApp (EApp (EVar "setRef") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "methodPredicateSlotsRef")) (EApp (EApp (EVar "scopeMethodPredicateSlots") (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcGraph") "crossRun") "crossModuleMethodPredicateSlotsQualRef") "value")) (EVar "scopeMods")))) (DoExpr (EBinOp "::" (ETuple (EVar "mid") (EApp (EApp (EApp (EApp (EApp (EVar "dictPass") (EVar "mctx")) (EVar "idx")) (EVar "mid")) (EVar "dn")) (EVar "prog"))) (EApp (EVar "go") (EVar "rest")))))))) (EApp (EVar "go") (EVar "xs"))))
 (DTypeSig false "scopePredicateSlots" (TyFun (TyApp (TyCon "List") (TyTuple (TyTuple (TyCon "String") (TyCon "String")) (TyApp (TyCon "List") (TyCon "PredicateSlot")))) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "PredicateSlot"))))))))
+(DFunDef false "scopePredicateSlots" ((PList) PWild (PVar "scope")) (EApp (EApp (EDictApp "flatMap") (EVar "constrainedSigPredicateSlots")) (EVar "scope")))
 (DFunDef false "scopePredicateSlots" ((PVar "promotedQ") (PVar "scopeMods") (PVar "scope")) (EBlock (DoLet false false (PVar "scopeNames") (EApp (EApp (EVar "namesToSet") (EApp (EVar "declTopFnNames") (EVar "scope"))) (EVar "omEmpty"))) (DoLet false false (PVar "nameInScope") (EApp (EApp (EVar "filterList") (ELam ((PVar "e")) (EApp (EApp (EVar "omHasKey") (EApp (EVar "snd") (EApp (EVar "fst") (EVar "e")))) (EVar "scopeNames")))) (EVar "promotedQ"))) (DoLet false false (PVar "resolvedNames") (EApp (EApp (EVar "namesToSet") (EApp (EApp (EMethodRef "map") (ELam ((PVar "e")) (EApp (EVar "snd") (EApp (EVar "fst") (EVar "e"))))) (EApp (EApp (EVar "filterList") (ELam ((PVar "e")) (EApp (EApp (EVar "modInScope") (EApp (EVar "fst") (EApp (EVar "fst") (EVar "e")))) (EVar "scopeMods")))) (EVar "nameInScope")))) (EVar "omEmpty"))) (DoLet false false (PVar "inferredQ") (EApp (EApp (EVar "filterList") (ELam ((PVar "e")) (EBinOp "||" (EApp (EApp (EVar "modInScope") (EApp (EVar "fst") (EApp (EVar "fst") (EVar "e")))) (EVar "scopeMods")) (EApp (EVar "not") (EApp (EApp (EVar "omHasKey") (EApp (EVar "snd") (EApp (EVar "fst") (EVar "e")))) (EVar "resolvedNames")))))) (EVar "nameInScope"))) (DoLet false false (PVar "inferred") (EApp (EApp (EMethodRef "map") (ELam ((PVar "e")) (ETuple (EApp (EVar "snd") (EApp (EVar "fst") (EVar "e"))) (EApp (EVar "snd") (EVar "e"))))) (EVar "inferredQ"))) (DoLet false false (PVar "inferredNames") (EApp (EApp (EVar "namesToSet") (EApp (EApp (EMethodRef "map") (EVar "fst")) (EVar "inferred"))) (EVar "omEmpty"))) (DoLet false false (PVar "sigEntries") (EApp (EApp (EVar "filterList") (ELam ((PVar "e")) (EApp (EVar "not") (EApp (EApp (EVar "omHasKey") (EApp (EVar "fst") (EVar "e"))) (EVar "inferredNames"))))) (EApp (EApp (EDictApp "flatMap") (EVar "constrainedSigPredicateSlots")) (EVar "scope")))) (DoExpr (EBinOp "++" (EVar "inferred") (EVar "sigEntries")))))
 (DTypeSig true "selfDeclArities" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyTuple (TyTuple (TyCon "String") (TyCon "String")) (TyVar "a"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyVar "a"))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyVar "a"))))))))
 (DFunDef false "selfDeclArities" ((PVar "mid") (PVar "prog") (PVar "qual") (PVar "bare")) (EIf (EBinOp "==" (EVar "mid") (ELit (LString ""))) (EVar "bare") (EBlock (DoLet false false (PVar "own") (EApp (EApp (EVar "namesToSet") (EApp (EVar "declTopFnNames") (EVar "prog"))) (EVar "omEmpty"))) (DoExpr (EBinOp "++" (EApp (EApp (EApp (EVar "selfQualEntries") (EVar "mid")) (EVar "own")) (EVar "qual")) (EApp (EApp (EVar "filterList") (ELam ((PVar "e")) (EApp (EVar "not") (EApp (EApp (EVar "omHasKey") (EApp (EVar "fst") (EVar "e"))) (EVar "own"))))) (EVar "bare")))))))

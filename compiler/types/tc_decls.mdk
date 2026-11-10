@@ -69,6 +69,7 @@ import types.tc_state.{
   mctxAtIfSome,
 }
 import types.tc_env.{
+  tabNameLookup,
   tabNameIndexOnto,
   addCtor,
   aliasUniverseAt,
@@ -1071,7 +1072,7 @@ headAnnotTy mctx ty = match tyAppSpine ty
   -- OCCURRENCE MINT (#1110): same source as `fromAstTypeE`'s — the identity of
   -- the annotation head being rebuilt at its declared arity.
   (TyCon { tyConName = n, tyConOrigin = o }, _) =>
-    match lookupTab (tyTabKey o n) mctx.mcCells.dataParamKindsRef.value
+    match tabNameLookup mctx.mcCells.dataParamNameIndexRef.value (tyTabKey o n)
       Some kinds => applyParams (tconFrom o n) (freshVars mctx (listLen kinds))
       None => fst (freshTblWith asWritten mctx ty)
   _ => fst (freshTblWith asWritten mctx ty)
@@ -1253,7 +1254,7 @@ rowArgAtomsApp : ModuleCtx ->
   List Ty ->
   Option (List (String, List Atom))
 rowArgAtomsApp mctx scope o n args =
-  match lookupTab (tyTabKey o n) mctx.mcCells.dataParamKindsRef.value
+  match tabNameLookup mctx.mcCells.dataParamNameIndexRef.value (tyTabKey o n)
     Some kinds if listLen kinds == listLen args =>
       Some
         (krowArgVarAtoms

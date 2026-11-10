@@ -85,7 +85,7 @@ import types.tc_state.{
   wPush,
   currentScopeStore,
 }
-import types.tc_env.{declTopFnNames, domainHasPatterns, tyTabKey}
+import types.tc_env.{declTopFnNames, domainHasPatterns, tabNameLookup, tyTabKey}
 import types.tc_diag.{
   firstTupleCallHint, pushTypeError, pushTypeErrorAt, pushTypeErrorHelpFixAt,
   recordTypeError
@@ -163,7 +163,6 @@ import frontend.ast.{
   Ty(..),
   TyConOrigin(..),
   UsePath(..),
-  lookupTab,
   sameTyConHead,
   tabKeyEq,
   useMemberLocal,
@@ -2036,7 +2035,7 @@ authSlotNamesIn : ModuleCtx -> (List Kind -> List Ty -> List a) -> Ty -> List a
 -- lint-disable-next-line rule-threaded-invariant
 authSlotNamesIn mctx readSlots (TyApp a b) = match tyAppSpine (TyApp a b)
   (TyCon { tyConName = n, tyConOrigin = o }, args) =>
-    match lookupTab (tyTabKey o n) mctx.mcCells.dataParamKindsRef.value
+    match tabNameLookup mctx.mcCells.dataParamNameIndexRef.value (tyTabKey o n)
       Some kinds if listLen kinds == listLen args =>
         readSlots kinds args ++ flatMap (authSlotNamesIn mctx readSlots) args
       _ => authSlotNamesIn mctx readSlots a ++ authSlotNamesIn mctx readSlots b

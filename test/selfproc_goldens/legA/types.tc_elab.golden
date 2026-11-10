@@ -1,3 +1,5 @@
+addDefinitionOwners : String -> List String -> Map String (Map String Unit) -> Map String (Map String Unit) -> Map String (Map String Unit)
+addScopeOwner : String -> String -> Map String (Map String Unit) -> Map String (Map String Unit)
 applyExprs : Expr -> List Expr -> Expr
 armDictSites : PassEvidence -> Arm -> List String
 binopMethodApp : ModuleCtx -> PassEvidence -> String -> Expr -> Expr -> Route -> Expr
@@ -8,6 +10,7 @@ builtinMethodIfaceWord : GraphCtx -> String -> String
 clauseImplDictUser : ModuleCtx -> PassEvidence -> IfaceRef -> Int -> ImplMethod -> List String
 collectDictSites : PassEvidence -> Expr -> List String
 constrainedSigPredicateSlots : Decl -> List (String, List PredicateSlot)
+definitionOwnerSets : List (String, List Decl) -> Map String (Map String Unit) -> Map String (Map String Unit) -> Map String (Map String Unit)
 dictArityOf : ModuleCtx -> String -> Int
 dictParams : String -> Int -> List Pat
 dictParamsFrom : String -> Int -> Int -> List Pat
@@ -48,6 +51,8 @@ grantUse : GraphCtx -> String -> EvId -> Expr
 grantVarParams : GraphCtx -> List GrantBinder -> List (Ref Authvar) -> List String -> Option (List String)
 grantWholeDomain : List Decl -> List Decl
 guardDictSites : PassEvidence -> Guard -> List String
+hasDefinitionOwner : List String -> Map String Unit -> Bool
+hasPromotedOwner : List String -> Map String Unit -> Bool
 ifaceDictPassDefault : String -> Ty -> List Pat -> Expr -> Option Loc -> Int -> IfaceMethod
 ifaceDictPassMethod : List String -> IfaceMethod -> IfaceMethod
 implDictNames : String -> Int -> Int -> List String
@@ -76,6 +81,7 @@ prependDictClause : String -> Int -> FunClause -> FunClause
 prependImplDictIfUser : ModuleCtx -> IfaceRef -> Int -> List String -> ImplMethod -> ImplMethod
 prependLocalDictClause : List String -> FunClause -> FunClause
 prependLocalDicts : List String -> Expr -> Expr
+promotedOwnerSets : List ((String, String), List PredicateSlot) -> Map String (Map String Unit) -> Map String (Map String Unit)
 realizeRecDictApps : SiteCtx -> List RecDictApp -> Unit
 resolveAdmittedSite : SiteCtx -> String -> Ref String -> Ref Route -> Ref (List Route) -> Mono -> String -> ScopeId -> Unit
 resolveArgStamp : SiteCtx -> String -> Ref Route -> Ref (List Route) -> Mono -> Mono -> List (String, Mono) -> String -> Option Loc -> ScopeId -> Unit
@@ -95,7 +101,11 @@ rewriteLocalLetBind : GraphCtx -> LetBind -> LetBind
 routeRDictName : Route -> List String
 saturateGrants : GrantState -> Expr -> Int -> List Expr -> List Expr -> Expr
 scopeMethodPredicateSlots : List ((String, String), List MethodPredicateSlot) -> Map String Unit -> List (String, List MethodPredicateSlot)
+scopeNameVisible : Map String Unit -> Map String (List String) -> Map String Unit -> String -> Bool
+scopeOwnerLists : List String -> Map String (Map String Unit) -> Map String (List String) -> Map String (List String)
 scopePredicateSlots : List ((String, String), List PredicateSlot) -> Map String Unit -> List Decl -> List (String, List PredicateSlot)
+scopeSlotPlan : List Decl -> List (String, List Decl) -> List ((String, String), List PredicateSlot) -> Map String Unit -> ScopeSlotPlan
+scopeSlotsFor : ScopeSlotPlan -> List ((String, String), List PredicateSlot) -> Map String Unit -> List Decl -> List (String, List PredicateSlot)
 selfDeclArities : String -> List Decl -> List ((String, String), a) -> List (String, a) -> List (String, a)
 selfQualEntries : String -> Map String Unit -> List ((String, String), a) -> List (String, a)
 setOccurrenceArity : GraphCtx -> PassEvidence -> EvId -> Int -> Unit
