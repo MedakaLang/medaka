@@ -1,0 +1,113 @@
+[
+  {
+    "mode": "late",
+    "case": "kernel",
+    "stdout": "251432\n",
+    "stats": "allocations=7000 collections=7000 copied=288000 roots=23000 frames=18000\n"
+  },
+  {
+    "mode": "late",
+    "case": "live",
+    "stdout": "124716\n",
+    "stats": "allocations=1000 collections=2000 copied=32000 roots=1000 frames=3000\n"
+  },
+  {
+    "mode": "late",
+    "case": "graph",
+    "stdout": "126716\n",
+    "stats": "allocations=3000 collections=4000 copied=200000 roots=6000 frames=7000\n"
+  },
+  {
+    "mode": "late",
+    "case": "branch",
+    "stdout": "125204\n",
+    "stats": "allocations=1000 collections=2000 copied=32000 roots=1000 frames=3488\n"
+  },
+  {
+    "mode": "late",
+    "case": "reference",
+    "stdout": "124716\n",
+    "stats": "allocations=1000 collections=2000 copied=32000 roots=2000 frames=4000\n"
+  },
+  {
+    "mode": "late",
+    "case": "erased",
+    "exit": -11,
+    "stdout": "",
+    "stderr": ""
+  },
+  {
+    "mode": "early",
+    "case": "kernel",
+    "stdout": "251432\n",
+    "stats": "allocations=7000 collections=7000 copied=288000 roots=15000 frames=18000\n"
+  },
+  {
+    "mode": "early",
+    "case": "live",
+    "stdout": "124716\n",
+    "stats": "allocations=1000 collections=2000 copied=32000 roots=1000 frames=3000\n"
+  },
+  {
+    "mode": "early",
+    "case": "graph",
+    "stdout": "126716\n",
+    "stats": "allocations=3000 collections=4000 copied=200000 roots=4000 frames=7000\n"
+  },
+  {
+    "mode": "early",
+    "case": "branch",
+    "stdout": "125204\n",
+    "stats": "allocations=1000 collections=2000 copied=32000 roots=1000 frames=3488\n"
+  },
+  {
+    "mode": "early",
+    "case": "reference",
+    "stdout": "124716\n",
+    "stats": "allocations=1000 collections=2000 copied=32000 roots=1000 frames=4000\n"
+  },
+  {
+    "mode": "early",
+    "case": "erased",
+    "exit": -11,
+    "stdout": "",
+    "stderr": ""
+  },
+  {
+    "mode": "inline-late",
+    "case": "kernel",
+    "stdout": "251432\n",
+    "stats": "allocations=0 collections=0 copied=0 roots=0 frames=0\n"
+  },
+  {
+    "mode": "inline-late",
+    "case": "live",
+    "stdout": "124716\n",
+    "stats": "allocations=1000 collections=2000 copied=32000 roots=1000 frames=2000\n"
+  },
+  {
+    "mode": "inline-late",
+    "case": "graph",
+    "stdout": "126716\n",
+    "stats": "allocations=3000 collections=4000 copied=200000 roots=4000 frames=4000\n"
+  },
+  {
+    "mode": "inline-late",
+    "case": "branch",
+    "stdout": "125204\n",
+    "stats": "allocations=1000 collections=2000 copied=32000 roots=1000 frames=2000\n"
+  },
+  {
+    "mode": "inline-late",
+    "case": "reference",
+    "stdout": "124716\n",
+    "stats": "allocations=1000 collections=2000 copied=32000 roots=2000 frames=3000\n"
+  },
+  {
+    "mode": "inline-late",
+    "case": "erased",
+    "exit": -11,
+    "stdout": "",
+    "stderr": ""
+  }
+]

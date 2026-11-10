@@ -1,5 +1,5 @@
 # META
-source_lines=3033
+source_lines=3041
 stages=DESUGAR,MARK
 # SOURCE
 -- Medaka AST — the surface (pre-desugar) nodes,
@@ -807,16 +807,29 @@ effAtomBare l = EffAtomTy {
 -- The names a pattern binds, in source order.
 export
 patBoundNames : Pat -> List String
-patBoundNames (PVar x _ _) = [x]
-patBoundNames (PCon _ args) = flatMap patBoundNames args
-patBoundNames (PCons h t) = patBoundNames h ++ patBoundNames t
-patBoundNames (PTuple ps) = flatMap patBoundNames ps
-patBoundNames (PList ps) = flatMap patBoundNames ps
-patBoundNames (PAs x _ _ p) = x :: patBoundNames p
-patBoundNames (POr (p :: _)) = patBoundNames p
-patBoundNames (PRec _ fields _) = flatMap recPatFieldNames fields
-patBoundNames (PAnn p _) = patBoundNames p
-patBoundNames (PWild | PLit _ | PRng _ _ _ | POr []) = []
+patBoundNames p = patNamesOnto p []
+
+patNamesOnto : Pat -> List String -> List String
+patNamesOnto (PVar x _ _) names = x :: names
+patNamesOnto (PCon _ ps | PTuple ps | PList ps) names =
+  patListNamesOnto ps names
+patNamesOnto (PCons h t) names = patNamesOnto h (patNamesOnto t names)
+patNamesOnto (PAs x _ _ p) names = x :: patNamesOnto p names
+patNamesOnto (POr (p :: _) | PAnn p _) names = patNamesOnto p names
+patNamesOnto (PRec _ fields _) names = recPatNamesOnto fields names
+patNamesOnto (PWild | PLit _ | PRng _ _ _ | POr []) names = names
+
+patListNamesOnto : List Pat -> List String -> List String
+patListNamesOnto [] names = names
+patListNamesOnto (p :: rest) names =
+  patNamesOnto p (patListNamesOnto rest names)
+
+recPatNamesOnto : List RecPatField -> List String -> List String
+recPatNamesOnto [] names = names
+recPatNamesOnto ((RecPatField label _ _ None) :: rest) names =
+  label :: recPatNamesOnto rest names
+recPatNamesOnto ((RecPatField _ _ _ (Some p)) :: rest) names =
+  patNamesOnto p (recPatNamesOnto rest names)
 
 recPatFieldNames : RecPatField -> List String
 recPatFieldNames (RecPatField label _ _ None) = [label]
@@ -1571,8 +1584,8 @@ noBinderId = BinderId "" (0 - 1)
 -- The identity is what lets every engine keep two interfaces' same-spelled
 -- methods apart at one dispatch tag (#1265, #1619): the route alone names a
 -- type, never an interface.  The node
--- itself carries no route: its three cells are the method name, the pre-pass seed
--- and the `EvId` that addresses that cell, and a reader reaches the routes by
+-- itself carries no route: its two cells are the method name and the `EvId`
+-- that addresses that cell, and a reader reaches the routes by
 -- looking the id up (`evMethodRoutesIn`, `compiler/types/route_key.mdk`).  One node
 -- can be the destination of zero goals (the
 -- unbound-method recovery arm writes a final route without pushing one) or three
@@ -1797,15 +1810,10 @@ public export data Expr =
   | EVarId String Int
   -- Method occurrence (return-position `pure`/`empty`/… or arg-position dispatch)
   -- rewritten by the self-hosted typecheck's pre-pass:
-  -- the method name, the pre-pass SEED, and the identity under which the solver
+  -- the method name and the identity under which the solver
   -- publishes this occurrence's answer (`EvMethod`, read through `evMethodRoutesIn`
   -- in `compiler/types/route_key.mdk`).  Only appears in the typed eval pipeline,
   -- never in parse/mark output.
-  --
-  -- The seed is a pre-pass INPUT, not solver output, which is why it rides the
-  -- node rather than the table.  Every producer passes "": it is a symbol the
-  -- DCE reference walk (`compiler/frontend/marker.mdk`) would keep alive without
-  -- consulting the solver, never a route.
   --
   -- The published answer has three parts, in this order.  The dispatch route:
   -- RKey = the concrete impl's head type — or, when two impls share that head type
@@ -1832,7 +1840,7 @@ public export data Expr =
   -- dict_pass prepends to the method's default body / impl clauses, so a
   -- return-position ref inside that body (`empty` in foldMap's default) reads the
   -- caller-supplied dict.  Empty for every ordinary site — eval's fold is a no-op.
-  | EMethodAt String String EvId
+  | EMethodAt String EvId
   -- Constrained-function occurrence (`f` where `f : C a => …`) rewritten by the
   -- same pre-pass: the function name + the identity under which the solver
   -- publishes this occurrence's routes, one per `=>` constraint.  Eval applies the
@@ -2869,7 +2877,7 @@ mapTyInExpr _ (EVarAt n a) = (EVarAt n a, False)
 -- missing while this traversal lived in `tools/codemod.mdk`, where only
 -- freshly-PARSED trees — which never hold an `EVarId` — ever reached it.)
 mapTyInExpr _ (EVarId n i) = (EVarId n i, False)
-mapTyInExpr _ (EMethodAt n seed ev) = (EMethodAt n seed ev, False)
+mapTyInExpr _ (EMethodAt n ev) = (EMethodAt n ev, False)
 mapTyInExpr _ (EDictAt n r) = (EDictAt n r, False)
 mapTyInExpr f (ELoc l e) =
   let (e2, c) = mapTyInExpr f e
@@ -3108,16 +3116,22 @@ public export data SiblingPair = SiblingPair {
 (DTypeSig true "effAtomBare" (TyFun (TyCon "String") (TyCon "EffAtomTy")))
 (DFunDef false "effAtomBare" ((PVar "l")) (ERecordCreate "EffAtomTy" ((fa "eatLabel" (EVar "l")) (fa "eatOrigin" (EVar "OriginUnresolved")) (fa "eatParam" (EVar "EPTop")) (fa "eatLoc" (EVar "None")) (fa "eatPattern" (EVar "False")))))
 (DTypeSig true "patBoundNames" (TyFun (TyCon "Pat") (TyApp (TyCon "List") (TyCon "String"))))
-(DFunDef false "patBoundNames" ((PCon "PVar" (PVar "x") PWild PWild)) (EListLit (EVar "x")))
-(DFunDef false "patBoundNames" ((PCon "PCon" PWild (PVar "args"))) (EApp (EApp (EVar "flatMap") (EVar "patBoundNames")) (EVar "args")))
-(DFunDef false "patBoundNames" ((PCon "PCons" (PVar "h") (PVar "t"))) (EBinOp "++" (EApp (EVar "patBoundNames") (EVar "h")) (EApp (EVar "patBoundNames") (EVar "t"))))
-(DFunDef false "patBoundNames" ((PCon "PTuple" (PVar "ps"))) (EApp (EApp (EVar "flatMap") (EVar "patBoundNames")) (EVar "ps")))
-(DFunDef false "patBoundNames" ((PCon "PList" (PVar "ps"))) (EApp (EApp (EVar "flatMap") (EVar "patBoundNames")) (EVar "ps")))
-(DFunDef false "patBoundNames" ((PCon "PAs" (PVar "x") PWild PWild (PVar "p"))) (EBinOp "::" (EVar "x") (EApp (EVar "patBoundNames") (EVar "p"))))
-(DFunDef false "patBoundNames" ((PCon "POr" (PCons (PVar "p") PWild))) (EApp (EVar "patBoundNames") (EVar "p")))
-(DFunDef false "patBoundNames" ((PCon "PRec" PWild (PVar "fields") PWild)) (EApp (EApp (EVar "flatMap") (EVar "recPatFieldNames")) (EVar "fields")))
-(DFunDef false "patBoundNames" ((PCon "PAnn" (PVar "p") PWild)) (EApp (EVar "patBoundNames") (EVar "p")))
-(DFunDef false "patBoundNames" ((POr (PCon "PWild") (PCon "PLit" PWild) (PCon "PRng" PWild PWild PWild) (PCon "POr" (PList)))) (EListLit))
+(DFunDef false "patBoundNames" ((PVar "p")) (EApp (EApp (EVar "patNamesOnto") (EVar "p")) (EListLit)))
+(DTypeSig false "patNamesOnto" (TyFun (TyCon "Pat") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String")))))
+(DFunDef false "patNamesOnto" ((PCon "PVar" (PVar "x") PWild PWild) (PVar "names")) (EBinOp "::" (EVar "x") (EVar "names")))
+(DFunDef false "patNamesOnto" ((POr (PCon "PCon" PWild (PVar "ps")) (PCon "PTuple" (PVar "ps")) (PCon "PList" (PVar "ps"))) (PVar "names")) (EApp (EApp (EVar "patListNamesOnto") (EVar "ps")) (EVar "names")))
+(DFunDef false "patNamesOnto" ((PCon "PCons" (PVar "h") (PVar "t")) (PVar "names")) (EApp (EApp (EVar "patNamesOnto") (EVar "h")) (EApp (EApp (EVar "patNamesOnto") (EVar "t")) (EVar "names"))))
+(DFunDef false "patNamesOnto" ((PCon "PAs" (PVar "x") PWild PWild (PVar "p")) (PVar "names")) (EBinOp "::" (EVar "x") (EApp (EApp (EVar "patNamesOnto") (EVar "p")) (EVar "names"))))
+(DFunDef false "patNamesOnto" ((POr (PCon "POr" (PCons (PVar "p") PWild)) (PCon "PAnn" (PVar "p") PWild)) (PVar "names")) (EApp (EApp (EVar "patNamesOnto") (EVar "p")) (EVar "names")))
+(DFunDef false "patNamesOnto" ((PCon "PRec" PWild (PVar "fields") PWild) (PVar "names")) (EApp (EApp (EVar "recPatNamesOnto") (EVar "fields")) (EVar "names")))
+(DFunDef false "patNamesOnto" ((POr (PCon "PWild") (PCon "PLit" PWild) (PCon "PRng" PWild PWild PWild) (PCon "POr" (PList))) (PVar "names")) (EVar "names"))
+(DTypeSig false "patListNamesOnto" (TyFun (TyApp (TyCon "List") (TyCon "Pat")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String")))))
+(DFunDef false "patListNamesOnto" ((PList) (PVar "names")) (EVar "names"))
+(DFunDef false "patListNamesOnto" ((PCons (PVar "p") (PVar "rest")) (PVar "names")) (EApp (EApp (EVar "patNamesOnto") (EVar "p")) (EApp (EApp (EVar "patListNamesOnto") (EVar "rest")) (EVar "names"))))
+(DTypeSig false "recPatNamesOnto" (TyFun (TyApp (TyCon "List") (TyCon "RecPatField")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String")))))
+(DFunDef false "recPatNamesOnto" ((PList) (PVar "names")) (EVar "names"))
+(DFunDef false "recPatNamesOnto" ((PCons (PCon "RecPatField" (PVar "label") PWild PWild (PCon "None")) (PVar "rest")) (PVar "names")) (EBinOp "::" (EVar "label") (EApp (EApp (EVar "recPatNamesOnto") (EVar "rest")) (EVar "names"))))
+(DFunDef false "recPatNamesOnto" ((PCons (PCon "RecPatField" PWild PWild PWild (PCon "Some" (PVar "p"))) (PVar "rest")) (PVar "names")) (EApp (EApp (EVar "patNamesOnto") (EVar "p")) (EApp (EApp (EVar "recPatNamesOnto") (EVar "rest")) (EVar "names"))))
 (DTypeSig false "recPatFieldNames" (TyFun (TyCon "RecPatField") (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "recPatFieldNames" ((PCon "RecPatField" (PVar "label") PWild PWild (PCon "None"))) (EListLit (EVar "label")))
 (DFunDef false "recPatFieldNames" ((PCon "RecPatField" PWild PWild PWild (PCon "Some" (PVar "p")))) (EApp (EVar "patBoundNames") (EVar "p")))
@@ -3395,7 +3409,7 @@ public export data SiblingPair = SiblingPair {
 (DData Public "Section" () ((variant "SecBare" (ConPos (TyCon "String"))) (variant "SecRight" (ConPos (TyCon "String") (TyCon "Expr"))) (variant "SecLeft" (ConPos (TyCon "Expr") (TyCon "String")))) ())
 (DData Public "FunClause" () ((variant "FunClause" (ConPos (TyApp (TyCon "List") (TyCon "Pat")) (TyCon "Expr")))) ())
 (DData Public "LetBind" () ((variant "LetBind" (ConPos (TyCon "String") (TyApp (TyCon "List") (TyCon "FunClause")) (TyCon "Loc") (TyCon "BinderId")))) ())
-(DData Public "Expr" () ((variant "ELit" (ConPos (TyCon "Lit"))) (variant "EVar" (ConPos (TyCon "String"))) (variant "EApp" (ConPos (TyCon "Expr") (TyCon "Expr"))) (variant "ELam" (ConPos (TyApp (TyCon "List") (TyCon "Pat")) (TyCon "Expr"))) (variant "ELet" (ConPos (TyCon "Loc") (TyCon "Bool") (TyCon "Pat") (TyCon "Expr") (TyCon "Expr"))) (variant "EMatch" (ConPos (TyCon "Expr") (TyApp (TyCon "List") (TyCon "Arm")))) (variant "EIf" (ConPos (TyCon "Expr") (TyCon "Expr") (TyCon "Expr"))) (variant "EBinOp" (ConPos (TyCon "String") (TyCon "Expr") (TyCon "Expr") (TyCon "EvId"))) (variant "EUnOp" (ConPos (TyCon "String") (TyCon "Expr") (TyCon "EvId"))) (variant "EInfix" (ConPos (TyCon "String") (TyCon "Expr") (TyCon "Expr"))) (variant "EFieldAccess" (ConPos (TyCon "Expr") (TyCon "String") (TyCon "EvId"))) (variant "ETuple" (ConPos (TyApp (TyCon "List") (TyCon "Expr")))) (variant "EListLit" (ConPos (TyApp (TyCon "List") (TyCon "Expr")))) (variant "EArrayLit" (ConPos (TyApp (TyCon "List") (TyCon "Expr")))) (variant "ERangeList" (ConPos (TyCon "Expr") (TyCon "Expr") (TyCon "Bool"))) (variant "ERangeArray" (ConPos (TyCon "Expr") (TyCon "Expr") (TyCon "Bool"))) (variant "ESlice" (ConPos (TyCon "Expr") (TyCon "Expr") (TyCon "Expr") (TyCon "Bool"))) (variant "ELetGroup" (ConPos (TyApp (TyCon "List") (TyCon "LetBind")) (TyCon "Expr"))) (variant "ESection" (ConPos (TyCon "Section"))) (variant "EIndex" (ConPos (TyCon "Expr") (TyCon "Expr"))) (variant "EAnnot" (ConPos (TyCon "Expr") (TyCon "Ty"))) (variant "EHeadAnnot" (ConPos (TyCon "Expr") (TyCon "Ty"))) (variant "EBlock" (ConPos (TyApp (TyCon "List") (TyCon "DoStmt")))) (variant "EDo" (ConPos (TyCon "Bool") (TyApp (TyCon "List") (TyCon "DoStmt")))) (variant "EStringInterp" (ConPos (TyApp (TyCon "List") (TyCon "InterpPart")))) (variant "EGuards" (ConPos (TyApp (TyCon "List") (TyCon "GuardArm")))) (variant "ERecordCreate" (ConPos (TyCon "String") (TyApp (TyCon "List") (TyCon "FieldAssign")))) (variant "ERecordUpdate" (ConPos (TyCon "Expr") (TyApp (TyCon "List") (TyCon "FieldAssign")) (TyCon "EvId"))) (variant "EVariantUpdate" (ConPos (TyCon "String") (TyCon "Expr") (TyApp (TyCon "List") (TyCon "FieldAssign")))) (variant "EMapLit" (ConPos (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyCon "Expr") (TyCon "Expr"))))) (variant "ESetLit" (ConPos (TyCon "String") (TyApp (TyCon "List") (TyCon "Expr")))) (variant "EAsPat" (ConPos (TyCon "String") (TyCon "Expr"))) (variant "EOrPat" (ConPos (TyApp (TyCon "List") (TyCon "Expr")))) (variant "EMethodRef" (ConPos (TyCon "String"))) (variant "EDictApp" (ConPos (TyCon "String"))) (variant "EVarAt" (ConPos (TyCon "String") (TyCon "Addr"))) (variant "EVarId" (ConPos (TyCon "String") (TyCon "Int"))) (variant "EMethodAt" (ConPos (TyCon "String") (TyCon "String") (TyCon "EvId"))) (variant "EDictAt" (ConPos (TyCon "String") (TyCon "EvId"))) (variant "ELoc" (ConPos (TyCon "Loc") (TyCon "Expr"))) (variant "EDoOrigin" (ConPos (TyCon "Loc") (TyCon "Expr"))) (variant "ENumLit" (ConPos (TyCon "Int") (TyCon "EvId") (TyCon "String"))) (variant "EWideLit" (ConPos (TyCon "Int") (TyCon "Int") (TyCon "EvId") (TyCon "String")))) ())
+(DData Public "Expr" () ((variant "ELit" (ConPos (TyCon "Lit"))) (variant "EVar" (ConPos (TyCon "String"))) (variant "EApp" (ConPos (TyCon "Expr") (TyCon "Expr"))) (variant "ELam" (ConPos (TyApp (TyCon "List") (TyCon "Pat")) (TyCon "Expr"))) (variant "ELet" (ConPos (TyCon "Loc") (TyCon "Bool") (TyCon "Pat") (TyCon "Expr") (TyCon "Expr"))) (variant "EMatch" (ConPos (TyCon "Expr") (TyApp (TyCon "List") (TyCon "Arm")))) (variant "EIf" (ConPos (TyCon "Expr") (TyCon "Expr") (TyCon "Expr"))) (variant "EBinOp" (ConPos (TyCon "String") (TyCon "Expr") (TyCon "Expr") (TyCon "EvId"))) (variant "EUnOp" (ConPos (TyCon "String") (TyCon "Expr") (TyCon "EvId"))) (variant "EInfix" (ConPos (TyCon "String") (TyCon "Expr") (TyCon "Expr"))) (variant "EFieldAccess" (ConPos (TyCon "Expr") (TyCon "String") (TyCon "EvId"))) (variant "ETuple" (ConPos (TyApp (TyCon "List") (TyCon "Expr")))) (variant "EListLit" (ConPos (TyApp (TyCon "List") (TyCon "Expr")))) (variant "EArrayLit" (ConPos (TyApp (TyCon "List") (TyCon "Expr")))) (variant "ERangeList" (ConPos (TyCon "Expr") (TyCon "Expr") (TyCon "Bool"))) (variant "ERangeArray" (ConPos (TyCon "Expr") (TyCon "Expr") (TyCon "Bool"))) (variant "ESlice" (ConPos (TyCon "Expr") (TyCon "Expr") (TyCon "Expr") (TyCon "Bool"))) (variant "ELetGroup" (ConPos (TyApp (TyCon "List") (TyCon "LetBind")) (TyCon "Expr"))) (variant "ESection" (ConPos (TyCon "Section"))) (variant "EIndex" (ConPos (TyCon "Expr") (TyCon "Expr"))) (variant "EAnnot" (ConPos (TyCon "Expr") (TyCon "Ty"))) (variant "EHeadAnnot" (ConPos (TyCon "Expr") (TyCon "Ty"))) (variant "EBlock" (ConPos (TyApp (TyCon "List") (TyCon "DoStmt")))) (variant "EDo" (ConPos (TyCon "Bool") (TyApp (TyCon "List") (TyCon "DoStmt")))) (variant "EStringInterp" (ConPos (TyApp (TyCon "List") (TyCon "InterpPart")))) (variant "EGuards" (ConPos (TyApp (TyCon "List") (TyCon "GuardArm")))) (variant "ERecordCreate" (ConPos (TyCon "String") (TyApp (TyCon "List") (TyCon "FieldAssign")))) (variant "ERecordUpdate" (ConPos (TyCon "Expr") (TyApp (TyCon "List") (TyCon "FieldAssign")) (TyCon "EvId"))) (variant "EVariantUpdate" (ConPos (TyCon "String") (TyCon "Expr") (TyApp (TyCon "List") (TyCon "FieldAssign")))) (variant "EMapLit" (ConPos (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyCon "Expr") (TyCon "Expr"))))) (variant "ESetLit" (ConPos (TyCon "String") (TyApp (TyCon "List") (TyCon "Expr")))) (variant "EAsPat" (ConPos (TyCon "String") (TyCon "Expr"))) (variant "EOrPat" (ConPos (TyApp (TyCon "List") (TyCon "Expr")))) (variant "EMethodRef" (ConPos (TyCon "String"))) (variant "EDictApp" (ConPos (TyCon "String"))) (variant "EVarAt" (ConPos (TyCon "String") (TyCon "Addr"))) (variant "EVarId" (ConPos (TyCon "String") (TyCon "Int"))) (variant "EMethodAt" (ConPos (TyCon "String") (TyCon "EvId"))) (variant "EDictAt" (ConPos (TyCon "String") (TyCon "EvId"))) (variant "ELoc" (ConPos (TyCon "Loc") (TyCon "Expr"))) (variant "EDoOrigin" (ConPos (TyCon "Loc") (TyCon "Expr"))) (variant "ENumLit" (ConPos (TyCon "Int") (TyCon "EvId") (TyCon "String"))) (variant "EWideLit" (ConPos (TyCon "Int") (TyCon "Int") (TyCon "EvId") (TyCon "String")))) ())
 (DData Public "UseMember" () ((variant "UseMember" (ConPos (TyCon "String") (TyCon "Bool") (TyCon "Loc") (TyApp (TyCon "Option") (TyCon "String"))))) ())
 (DData Public "UsePath" () ((variant "UseName" (ConPos (TyApp (TyCon "List") (TyCon "String")))) (variant "UseGroup" (ConPos (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "UseMember")))) (variant "UseWild" (ConPos (TyApp (TyCon "List") (TyCon "String")))) (variant "UseAlias" (ConPos (TyApp (TyCon "List") (TyCon "String")) (TyCon "String")))) ())
 (DTypeSig true "useMemberOrigin" (TyFun (TyCon "UseMember") (TyCon "String")))
@@ -3592,7 +3606,7 @@ public export data SiblingPair = SiblingPair {
 (DFunDef false "mapTyInExpr" (PWild (PCon "EDictApp" (PVar "n"))) (ETuple (EApp (EVar "EDictApp") (EVar "n")) (EVar "False")))
 (DFunDef false "mapTyInExpr" (PWild (PCon "EVarAt" (PVar "n") (PVar "a"))) (ETuple (EApp (EApp (EVar "EVarAt") (EVar "n")) (EVar "a")) (EVar "False")))
 (DFunDef false "mapTyInExpr" (PWild (PCon "EVarId" (PVar "n") (PVar "i"))) (ETuple (EApp (EApp (EVar "EVarId") (EVar "n")) (EVar "i")) (EVar "False")))
-(DFunDef false "mapTyInExpr" (PWild (PCon "EMethodAt" (PVar "n") (PVar "seed") (PVar "ev"))) (ETuple (EApp (EApp (EApp (EVar "EMethodAt") (EVar "n")) (EVar "seed")) (EVar "ev")) (EVar "False")))
+(DFunDef false "mapTyInExpr" (PWild (PCon "EMethodAt" (PVar "n") (PVar "ev"))) (ETuple (EApp (EApp (EVar "EMethodAt") (EVar "n")) (EVar "ev")) (EVar "False")))
 (DFunDef false "mapTyInExpr" (PWild (PCon "EDictAt" (PVar "n") (PVar "r"))) (ETuple (EApp (EApp (EVar "EDictAt") (EVar "n")) (EVar "r")) (EVar "False")))
 (DFunDef false "mapTyInExpr" ((PVar "f") (PCon "ELoc" (PVar "l") (PVar "e"))) (EBlock (DoLet false false (PTuple (PVar "e2") (PVar "c")) (EApp (EApp (EVar "mapTyInExpr") (EVar "f")) (EVar "e"))) (DoExpr (ETuple (EApp (EApp (EVar "ELoc") (EVar "l")) (EVar "e2")) (EVar "c")))))
 (DFunDef false "mapTyInExpr" ((PVar "f") (PCon "EDoOrigin" (PVar "l") (PVar "e"))) (EBlock (DoLet false false (PTuple (PVar "e2") (PVar "c")) (EApp (EApp (EVar "mapTyInExpr") (EVar "f")) (EVar "e"))) (DoExpr (ETuple (EApp (EApp (EVar "EDoOrigin") (EVar "l")) (EVar "e2")) (EVar "c")))))
@@ -3725,16 +3739,22 @@ public export data SiblingPair = SiblingPair {
 (DTypeSig true "effAtomBare" (TyFun (TyCon "String") (TyCon "EffAtomTy")))
 (DFunDef false "effAtomBare" ((PVar "l")) (ERecordCreate "EffAtomTy" ((fa "eatLabel" (EVar "l")) (fa "eatOrigin" (EVar "OriginUnresolved")) (fa "eatParam" (EVar "EPTop")) (fa "eatLoc" (EVar "None")) (fa "eatPattern" (EVar "False")))))
 (DTypeSig true "patBoundNames" (TyFun (TyCon "Pat") (TyApp (TyCon "List") (TyCon "String"))))
-(DFunDef false "patBoundNames" ((PCon "PVar" (PVar "x") PWild PWild)) (EListLit (EVar "x")))
-(DFunDef false "patBoundNames" ((PCon "PCon" PWild (PVar "args"))) (EApp (EApp (EDictApp "flatMap") (EVar "patBoundNames")) (EVar "args")))
-(DFunDef false "patBoundNames" ((PCon "PCons" (PVar "h") (PVar "t"))) (EBinOp "++" (EApp (EVar "patBoundNames") (EVar "h")) (EApp (EVar "patBoundNames") (EVar "t"))))
-(DFunDef false "patBoundNames" ((PCon "PTuple" (PVar "ps"))) (EApp (EApp (EDictApp "flatMap") (EVar "patBoundNames")) (EVar "ps")))
-(DFunDef false "patBoundNames" ((PCon "PList" (PVar "ps"))) (EApp (EApp (EDictApp "flatMap") (EVar "patBoundNames")) (EVar "ps")))
-(DFunDef false "patBoundNames" ((PCon "PAs" (PVar "x") PWild PWild (PVar "p"))) (EBinOp "::" (EVar "x") (EApp (EVar "patBoundNames") (EVar "p"))))
-(DFunDef false "patBoundNames" ((PCon "POr" (PCons (PVar "p") PWild))) (EApp (EVar "patBoundNames") (EVar "p")))
-(DFunDef false "patBoundNames" ((PCon "PRec" PWild (PVar "fields") PWild)) (EApp (EApp (EDictApp "flatMap") (EVar "recPatFieldNames")) (EVar "fields")))
-(DFunDef false "patBoundNames" ((PCon "PAnn" (PVar "p") PWild)) (EApp (EVar "patBoundNames") (EVar "p")))
-(DFunDef false "patBoundNames" ((POr (PCon "PWild") (PCon "PLit" PWild) (PCon "PRng" PWild PWild PWild) (PCon "POr" (PList)))) (EListLit))
+(DFunDef false "patBoundNames" ((PVar "p")) (EApp (EApp (EVar "patNamesOnto") (EVar "p")) (EListLit)))
+(DTypeSig false "patNamesOnto" (TyFun (TyCon "Pat") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String")))))
+(DFunDef false "patNamesOnto" ((PCon "PVar" (PVar "x") PWild PWild) (PVar "names")) (EBinOp "::" (EVar "x") (EVar "names")))
+(DFunDef false "patNamesOnto" ((POr (PCon "PCon" PWild (PVar "ps")) (PCon "PTuple" (PVar "ps")) (PCon "PList" (PVar "ps"))) (PVar "names")) (EApp (EApp (EVar "patListNamesOnto") (EVar "ps")) (EVar "names")))
+(DFunDef false "patNamesOnto" ((PCon "PCons" (PVar "h") (PVar "t")) (PVar "names")) (EApp (EApp (EVar "patNamesOnto") (EVar "h")) (EApp (EApp (EVar "patNamesOnto") (EVar "t")) (EVar "names"))))
+(DFunDef false "patNamesOnto" ((PCon "PAs" (PVar "x") PWild PWild (PVar "p")) (PVar "names")) (EBinOp "::" (EVar "x") (EApp (EApp (EVar "patNamesOnto") (EVar "p")) (EVar "names"))))
+(DFunDef false "patNamesOnto" ((POr (PCon "POr" (PCons (PVar "p") PWild)) (PCon "PAnn" (PVar "p") PWild)) (PVar "names")) (EApp (EApp (EVar "patNamesOnto") (EVar "p")) (EVar "names")))
+(DFunDef false "patNamesOnto" ((PCon "PRec" PWild (PVar "fields") PWild) (PVar "names")) (EApp (EApp (EVar "recPatNamesOnto") (EVar "fields")) (EVar "names")))
+(DFunDef false "patNamesOnto" ((POr (PCon "PWild") (PCon "PLit" PWild) (PCon "PRng" PWild PWild PWild) (PCon "POr" (PList))) (PVar "names")) (EVar "names"))
+(DTypeSig false "patListNamesOnto" (TyFun (TyApp (TyCon "List") (TyCon "Pat")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String")))))
+(DFunDef false "patListNamesOnto" ((PList) (PVar "names")) (EVar "names"))
+(DFunDef false "patListNamesOnto" ((PCons (PVar "p") (PVar "rest")) (PVar "names")) (EApp (EApp (EVar "patNamesOnto") (EVar "p")) (EApp (EApp (EVar "patListNamesOnto") (EVar "rest")) (EVar "names"))))
+(DTypeSig false "recPatNamesOnto" (TyFun (TyApp (TyCon "List") (TyCon "RecPatField")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String")))))
+(DFunDef false "recPatNamesOnto" ((PList) (PVar "names")) (EVar "names"))
+(DFunDef false "recPatNamesOnto" ((PCons (PCon "RecPatField" (PVar "label") PWild PWild (PCon "None")) (PVar "rest")) (PVar "names")) (EBinOp "::" (EVar "label") (EApp (EApp (EVar "recPatNamesOnto") (EVar "rest")) (EVar "names"))))
+(DFunDef false "recPatNamesOnto" ((PCons (PCon "RecPatField" PWild PWild PWild (PCon "Some" (PVar "p"))) (PVar "rest")) (PVar "names")) (EApp (EApp (EVar "patNamesOnto") (EVar "p")) (EApp (EApp (EVar "recPatNamesOnto") (EVar "rest")) (EVar "names"))))
 (DTypeSig false "recPatFieldNames" (TyFun (TyCon "RecPatField") (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "recPatFieldNames" ((PCon "RecPatField" (PVar "label") PWild PWild (PCon "None"))) (EListLit (EVar "label")))
 (DFunDef false "recPatFieldNames" ((PCon "RecPatField" PWild PWild PWild (PCon "Some" (PVar "p")))) (EApp (EVar "patBoundNames") (EVar "p")))
@@ -4012,7 +4032,7 @@ public export data SiblingPair = SiblingPair {
 (DData Public "Section" () ((variant "SecBare" (ConPos (TyCon "String"))) (variant "SecRight" (ConPos (TyCon "String") (TyCon "Expr"))) (variant "SecLeft" (ConPos (TyCon "Expr") (TyCon "String")))) ())
 (DData Public "FunClause" () ((variant "FunClause" (ConPos (TyApp (TyCon "List") (TyCon "Pat")) (TyCon "Expr")))) ())
 (DData Public "LetBind" () ((variant "LetBind" (ConPos (TyCon "String") (TyApp (TyCon "List") (TyCon "FunClause")) (TyCon "Loc") (TyCon "BinderId")))) ())
-(DData Public "Expr" () ((variant "ELit" (ConPos (TyCon "Lit"))) (variant "EVar" (ConPos (TyCon "String"))) (variant "EApp" (ConPos (TyCon "Expr") (TyCon "Expr"))) (variant "ELam" (ConPos (TyApp (TyCon "List") (TyCon "Pat")) (TyCon "Expr"))) (variant "ELet" (ConPos (TyCon "Loc") (TyCon "Bool") (TyCon "Pat") (TyCon "Expr") (TyCon "Expr"))) (variant "EMatch" (ConPos (TyCon "Expr") (TyApp (TyCon "List") (TyCon "Arm")))) (variant "EIf" (ConPos (TyCon "Expr") (TyCon "Expr") (TyCon "Expr"))) (variant "EBinOp" (ConPos (TyCon "String") (TyCon "Expr") (TyCon "Expr") (TyCon "EvId"))) (variant "EUnOp" (ConPos (TyCon "String") (TyCon "Expr") (TyCon "EvId"))) (variant "EInfix" (ConPos (TyCon "String") (TyCon "Expr") (TyCon "Expr"))) (variant "EFieldAccess" (ConPos (TyCon "Expr") (TyCon "String") (TyCon "EvId"))) (variant "ETuple" (ConPos (TyApp (TyCon "List") (TyCon "Expr")))) (variant "EListLit" (ConPos (TyApp (TyCon "List") (TyCon "Expr")))) (variant "EArrayLit" (ConPos (TyApp (TyCon "List") (TyCon "Expr")))) (variant "ERangeList" (ConPos (TyCon "Expr") (TyCon "Expr") (TyCon "Bool"))) (variant "ERangeArray" (ConPos (TyCon "Expr") (TyCon "Expr") (TyCon "Bool"))) (variant "ESlice" (ConPos (TyCon "Expr") (TyCon "Expr") (TyCon "Expr") (TyCon "Bool"))) (variant "ELetGroup" (ConPos (TyApp (TyCon "List") (TyCon "LetBind")) (TyCon "Expr"))) (variant "ESection" (ConPos (TyCon "Section"))) (variant "EIndex" (ConPos (TyCon "Expr") (TyCon "Expr"))) (variant "EAnnot" (ConPos (TyCon "Expr") (TyCon "Ty"))) (variant "EHeadAnnot" (ConPos (TyCon "Expr") (TyCon "Ty"))) (variant "EBlock" (ConPos (TyApp (TyCon "List") (TyCon "DoStmt")))) (variant "EDo" (ConPos (TyCon "Bool") (TyApp (TyCon "List") (TyCon "DoStmt")))) (variant "EStringInterp" (ConPos (TyApp (TyCon "List") (TyCon "InterpPart")))) (variant "EGuards" (ConPos (TyApp (TyCon "List") (TyCon "GuardArm")))) (variant "ERecordCreate" (ConPos (TyCon "String") (TyApp (TyCon "List") (TyCon "FieldAssign")))) (variant "ERecordUpdate" (ConPos (TyCon "Expr") (TyApp (TyCon "List") (TyCon "FieldAssign")) (TyCon "EvId"))) (variant "EVariantUpdate" (ConPos (TyCon "String") (TyCon "Expr") (TyApp (TyCon "List") (TyCon "FieldAssign")))) (variant "EMapLit" (ConPos (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyCon "Expr") (TyCon "Expr"))))) (variant "ESetLit" (ConPos (TyCon "String") (TyApp (TyCon "List") (TyCon "Expr")))) (variant "EAsPat" (ConPos (TyCon "String") (TyCon "Expr"))) (variant "EOrPat" (ConPos (TyApp (TyCon "List") (TyCon "Expr")))) (variant "EMethodRef" (ConPos (TyCon "String"))) (variant "EDictApp" (ConPos (TyCon "String"))) (variant "EVarAt" (ConPos (TyCon "String") (TyCon "Addr"))) (variant "EVarId" (ConPos (TyCon "String") (TyCon "Int"))) (variant "EMethodAt" (ConPos (TyCon "String") (TyCon "String") (TyCon "EvId"))) (variant "EDictAt" (ConPos (TyCon "String") (TyCon "EvId"))) (variant "ELoc" (ConPos (TyCon "Loc") (TyCon "Expr"))) (variant "EDoOrigin" (ConPos (TyCon "Loc") (TyCon "Expr"))) (variant "ENumLit" (ConPos (TyCon "Int") (TyCon "EvId") (TyCon "String"))) (variant "EWideLit" (ConPos (TyCon "Int") (TyCon "Int") (TyCon "EvId") (TyCon "String")))) ())
+(DData Public "Expr" () ((variant "ELit" (ConPos (TyCon "Lit"))) (variant "EVar" (ConPos (TyCon "String"))) (variant "EApp" (ConPos (TyCon "Expr") (TyCon "Expr"))) (variant "ELam" (ConPos (TyApp (TyCon "List") (TyCon "Pat")) (TyCon "Expr"))) (variant "ELet" (ConPos (TyCon "Loc") (TyCon "Bool") (TyCon "Pat") (TyCon "Expr") (TyCon "Expr"))) (variant "EMatch" (ConPos (TyCon "Expr") (TyApp (TyCon "List") (TyCon "Arm")))) (variant "EIf" (ConPos (TyCon "Expr") (TyCon "Expr") (TyCon "Expr"))) (variant "EBinOp" (ConPos (TyCon "String") (TyCon "Expr") (TyCon "Expr") (TyCon "EvId"))) (variant "EUnOp" (ConPos (TyCon "String") (TyCon "Expr") (TyCon "EvId"))) (variant "EInfix" (ConPos (TyCon "String") (TyCon "Expr") (TyCon "Expr"))) (variant "EFieldAccess" (ConPos (TyCon "Expr") (TyCon "String") (TyCon "EvId"))) (variant "ETuple" (ConPos (TyApp (TyCon "List") (TyCon "Expr")))) (variant "EListLit" (ConPos (TyApp (TyCon "List") (TyCon "Expr")))) (variant "EArrayLit" (ConPos (TyApp (TyCon "List") (TyCon "Expr")))) (variant "ERangeList" (ConPos (TyCon "Expr") (TyCon "Expr") (TyCon "Bool"))) (variant "ERangeArray" (ConPos (TyCon "Expr") (TyCon "Expr") (TyCon "Bool"))) (variant "ESlice" (ConPos (TyCon "Expr") (TyCon "Expr") (TyCon "Expr") (TyCon "Bool"))) (variant "ELetGroup" (ConPos (TyApp (TyCon "List") (TyCon "LetBind")) (TyCon "Expr"))) (variant "ESection" (ConPos (TyCon "Section"))) (variant "EIndex" (ConPos (TyCon "Expr") (TyCon "Expr"))) (variant "EAnnot" (ConPos (TyCon "Expr") (TyCon "Ty"))) (variant "EHeadAnnot" (ConPos (TyCon "Expr") (TyCon "Ty"))) (variant "EBlock" (ConPos (TyApp (TyCon "List") (TyCon "DoStmt")))) (variant "EDo" (ConPos (TyCon "Bool") (TyApp (TyCon "List") (TyCon "DoStmt")))) (variant "EStringInterp" (ConPos (TyApp (TyCon "List") (TyCon "InterpPart")))) (variant "EGuards" (ConPos (TyApp (TyCon "List") (TyCon "GuardArm")))) (variant "ERecordCreate" (ConPos (TyCon "String") (TyApp (TyCon "List") (TyCon "FieldAssign")))) (variant "ERecordUpdate" (ConPos (TyCon "Expr") (TyApp (TyCon "List") (TyCon "FieldAssign")) (TyCon "EvId"))) (variant "EVariantUpdate" (ConPos (TyCon "String") (TyCon "Expr") (TyApp (TyCon "List") (TyCon "FieldAssign")))) (variant "EMapLit" (ConPos (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyCon "Expr") (TyCon "Expr"))))) (variant "ESetLit" (ConPos (TyCon "String") (TyApp (TyCon "List") (TyCon "Expr")))) (variant "EAsPat" (ConPos (TyCon "String") (TyCon "Expr"))) (variant "EOrPat" (ConPos (TyApp (TyCon "List") (TyCon "Expr")))) (variant "EMethodRef" (ConPos (TyCon "String"))) (variant "EDictApp" (ConPos (TyCon "String"))) (variant "EVarAt" (ConPos (TyCon "String") (TyCon "Addr"))) (variant "EVarId" (ConPos (TyCon "String") (TyCon "Int"))) (variant "EMethodAt" (ConPos (TyCon "String") (TyCon "EvId"))) (variant "EDictAt" (ConPos (TyCon "String") (TyCon "EvId"))) (variant "ELoc" (ConPos (TyCon "Loc") (TyCon "Expr"))) (variant "EDoOrigin" (ConPos (TyCon "Loc") (TyCon "Expr"))) (variant "ENumLit" (ConPos (TyCon "Int") (TyCon "EvId") (TyCon "String"))) (variant "EWideLit" (ConPos (TyCon "Int") (TyCon "Int") (TyCon "EvId") (TyCon "String")))) ())
 (DData Public "UseMember" () ((variant "UseMember" (ConPos (TyCon "String") (TyCon "Bool") (TyCon "Loc") (TyApp (TyCon "Option") (TyCon "String"))))) ())
 (DData Public "UsePath" () ((variant "UseName" (ConPos (TyApp (TyCon "List") (TyCon "String")))) (variant "UseGroup" (ConPos (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "UseMember")))) (variant "UseWild" (ConPos (TyApp (TyCon "List") (TyCon "String")))) (variant "UseAlias" (ConPos (TyApp (TyCon "List") (TyCon "String")) (TyCon "String")))) ())
 (DTypeSig true "useMemberOrigin" (TyFun (TyCon "UseMember") (TyCon "String")))
@@ -4209,7 +4229,7 @@ public export data SiblingPair = SiblingPair {
 (DFunDef false "mapTyInExpr" (PWild (PCon "EDictApp" (PVar "n"))) (ETuple (EApp (EVar "EDictApp") (EVar "n")) (EVar "False")))
 (DFunDef false "mapTyInExpr" (PWild (PCon "EVarAt" (PVar "n") (PVar "a"))) (ETuple (EApp (EApp (EVar "EVarAt") (EVar "n")) (EVar "a")) (EVar "False")))
 (DFunDef false "mapTyInExpr" (PWild (PCon "EVarId" (PVar "n") (PVar "i"))) (ETuple (EApp (EApp (EVar "EVarId") (EVar "n")) (EVar "i")) (EVar "False")))
-(DFunDef false "mapTyInExpr" (PWild (PCon "EMethodAt" (PVar "n") (PVar "seed") (PVar "ev"))) (ETuple (EApp (EApp (EApp (EVar "EMethodAt") (EVar "n")) (EVar "seed")) (EVar "ev")) (EVar "False")))
+(DFunDef false "mapTyInExpr" (PWild (PCon "EMethodAt" (PVar "n") (PVar "ev"))) (ETuple (EApp (EApp (EVar "EMethodAt") (EVar "n")) (EVar "ev")) (EVar "False")))
 (DFunDef false "mapTyInExpr" (PWild (PCon "EDictAt" (PVar "n") (PVar "r"))) (ETuple (EApp (EApp (EVar "EDictAt") (EVar "n")) (EVar "r")) (EVar "False")))
 (DFunDef false "mapTyInExpr" ((PVar "f") (PCon "ELoc" (PVar "l") (PVar "e"))) (EBlock (DoLet false false (PTuple (PVar "e2") (PVar "c")) (EApp (EApp (EVar "mapTyInExpr") (EVar "f")) (EVar "e"))) (DoExpr (ETuple (EApp (EApp (EVar "ELoc") (EVar "l")) (EVar "e2")) (EVar "c")))))
 (DFunDef false "mapTyInExpr" ((PVar "f") (PCon "EDoOrigin" (PVar "l") (PVar "e"))) (EBlock (DoLet false false (PTuple (PVar "e2") (PVar "c")) (EApp (EApp (EVar "mapTyInExpr") (EVar "f")) (EVar "e"))) (DoExpr (ETuple (EApp (EApp (EVar "EDoOrigin") (EVar "l")) (EVar "e2")) (EVar "c")))))

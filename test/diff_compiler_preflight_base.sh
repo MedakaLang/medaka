@@ -232,6 +232,89 @@ do
     fail "$1 is reported UNMAPPED"
 done
 
+# In-language paths are derived from every argv target, including descendants
+# of directory targets. Profiles and engine flags belong to each recipe.
+{
+  for name in runtime_abi_test extern_source_test private_mangle_test symbol_origins_test prelude_elab_test prelude_decls_test; do
+    printf 'compiler/types/%s.mdk\n' "$name"
+  done
+  printf '%s\n' \
+    compiler/backend/extern_requirements_test.mdk \
+    compiler/backend/wasm_demand_test.mdk \
+    compiler/backend/llvm_emit_tail_call_test.mdk \
+    compiler/frontend/desugar_test.mdk \
+    unknown_component/unmapped.mdk
+} > "$WORK/inlang_changed.txt"
+inlang_out="$(cd "$ROOT" || exit 1; PREFLIGHT_DRY=1 PREFLIGHT_CHANGED_FILE="$WORK/inlang_changed.txt" sh test/preflight.sh 2>&1)"
+for name in runtime_abi_test extern_source_test private_mangle_test symbol_origins_test prelude_elab_test prelude_decls_test; do
+  printf '%s\n' "$inlang_out" | grep -Fxq "  INLANG    ./medaka test compiler/types/$name.mdk" ||
+    fail "directory target did not select compiler/types/$name.mdk"
+done
+for name in extern_requirements_test wasm_demand_test; do
+  printf '%s\n' "$inlang_out" | grep -Fxq "  INLANG    ./medaka test --native compiler/backend/$name.mdk" ||
+    fail "multi-target native recipe did not select $name"
+done
+for command in \
+  '  INLANG    ./medaka test --native compiler/backend/llvm_emit_tail_call_test.mdk' \
+  '  INLANG    MEDAKA_TEST_CLANG_OPT=-O2 ./medaka test --native compiler/backend/llvm_emit_tail_call_test.mdk' \
+  '  INLANG    ./medaka test --engines eval,native compiler/frontend/desugar_test.mdk' \
+  '  UNMAPPED  unknown_component/unmapped.mdk'
+do
+  printf '%s\n' "$inlang_out" | grep -Fxq "$command" ||
+    fail "preflight lost expected selection: $command"
+done
+
+# A directory recipe's flags must follow the selected descendant as well.
+mkdir -p "$WORK/test/preflight_probe_dir/nested"
+printf 'main = 1\n' > "$WORK/test/preflight_probe_dir/nested/probe.mdk"
+awk '
+  /^# inlang-steps: end/ {
+    print "inlang-preflight-probe:"
+    print "\t./medaka test --engines eval,native test/preflight_probe_dir"
+  }
+  { print }
+' "$WORK/Makefile" > "$WORK/Makefile.new" && mv "$WORK/Makefile.new" "$WORK/Makefile"
+printf 'test/preflight_probe_dir/nested/probe.mdk\n' > "$WORK/inlang_changed.txt"
+dir_out="$(cd "$WORK" || exit 1; PREFLIGHT_DRY=1 PREFLIGHT_CHANGED_FILE="$WORK/inlang_changed.txt" sh test/preflight.sh 2>&1)"
+printf '%s\n' "$dir_out" | grep -Fxq '  INLANG    ./medaka test --engines eval,native test/preflight_probe_dir/nested/probe.mdk' ||
+  fail "directory recipe did not carry its engine flags to the descendant"
+cp "$WORK/Makefile" "$WORK/inlang_valid_makefile"
+
+# A new recipe option must be understood before it can be used for narrowing.
+sed 's|--engines eval,native test/preflight_probe_dir|--unknown-option test/preflight_probe_dir|' \
+  "$WORK/Makefile" > "$WORK/Makefile.new" && mv "$WORK/Makefile.new" "$WORK/Makefile"
+if (cd "$WORK" || exit 1; PREFLIGHT_DRY=1 PREFLIGHT_CHANGED_FILE="$WORK/inlang_changed.txt" sh test/preflight.sh >/dev/null 2>&1); then
+  fail "unknown in-language recipe option silently narrowed preflight"
+fi
+
+# Quoted targets are not plain recipe words and must not become literal paths.
+sed 's|--unknown-option test/preflight_probe_dir|--native "test/preflight_probe_dir"|' \
+  "$WORK/Makefile" > "$WORK/Makefile.new" && mv "$WORK/Makefile.new" "$WORK/Makefile"
+if (cd "$WORK" || exit 1; PREFLIGHT_DRY=1 PREFLIGHT_CHANGED_FILE="$WORK/inlang_changed.txt" sh test/preflight.sh >/dev/null 2>&1); then
+  fail "quoted in-language target silently narrowed preflight"
+fi
+
+# A rewritten target must resolve to the same path the Makefile names, and JSON
+# cannot be split into individual file runs without changing its validity.
+for bad in \
+  './test/preflight_probe_dir' \
+  'test/preflight_probe_dir/' \
+  'test//preflight_probe_dir' \
+  'test/../test/preflight_probe_dir' \
+  '/test/preflight_probe_dir'
+do
+  sed "s|--engines eval,native test/preflight_probe_dir|--native $bad|" \
+    "$WORK/inlang_valid_makefile" > "$WORK/Makefile"
+  if (cd "$WORK" || exit 1; PREFLIGHT_DRY=1 PREFLIGHT_CHANGED_FILE="$WORK/inlang_changed.txt" sh test/preflight.sh >/dev/null 2>&1); then
+    fail "noncanonical in-language target was accepted: $bad"
+  fi
+done
+sed 's|--engines eval,native test/preflight_probe_dir|--json test/preflight_probe_dir|' \
+  "$WORK/inlang_valid_makefile" > "$WORK/Makefile"
+if (cd "$WORK" || exit 1; PREFLIGHT_DRY=1 PREFLIGHT_CHANGED_FILE="$WORK/inlang_changed.txt" sh test/preflight.sh >/dev/null 2>&1); then
+  fail "in-language JSON recipe silently narrowed preflight"
+fi
+
 if [ "$fails" -ne 0 ]; then
   echo "diff_compiler_preflight_base: $fails assertion(s) FAILED"
   exit 1

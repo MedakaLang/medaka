@@ -294,14 +294,15 @@ cmd_enqueue() {
 # `watch` stops at GREEN (every required check passed on the current head).
 # `land` arms auto-merge and stops at MERGED, after verifying the head is an
 # ancestor of main. A PR that leaves the queue while OPEN is classified by its
-# own merge_group run: a failed run is QUEUE_FAILED; a run that did not fail
-# (or none) is a lapse, and auto-merge is re-armed a bounded number of times.
+# removal event and merge_group run. Candidate-construction rejections stop;
+# failed runs are QUEUE_FAILED; other lapses have bounded re-arming.
 
-PR_QUERY='query($owner:String!,$name:String!,$n:Int!){repository(owner:$owner,name:$name){pullRequest(number:$n){state isDraft mergeable mergeStateStatus headRefOid isInMergeQueue mergeQueueEntry{state enqueuedAt} autoMergeRequest{enabledAt} commits(last:1){nodes{commit{statusCheckRollup{contexts(first:100){nodes{__typename ... on CheckRun{name status conclusion isRequired(pullRequestNumber:$n) checkSuite{workflowRun{databaseId}}} ... on StatusContext{context state isRequired(pullRequestNumber:$n)}}}}}}}}}}'
+PR_QUERY='query($owner:String!,$name:String!,$n:Int!){repository(owner:$owner,name:$name){pullRequest(number:$n){state isDraft mergeable mergeStateStatus headRefOid isInMergeQueue mergeQueueEntry{state enqueuedAt} autoMergeRequest{enabledAt} timelineItems(last:1,itemTypes:[REMOVED_FROM_MERGE_QUEUE_EVENT]){nodes{... on RemovedFromMergeQueueEvent{id createdAt reason}}} commits(last:1){nodes{commit{statusCheckRollup{contexts(first:100){nodes{__typename ... on CheckRun{name status conclusion isRequired(pullRequestNumber:$n) checkSuite{workflowRun{databaseId}}} ... on StatusContext{context state isRequired(pullRequestNumber:$n)}}}}}}}}}}'
 
 # One `pr` row, then one `check` row per check:
 #   pr    STATE DRAFT MERGEABLE MERGESTATE HEAD INQUEUE QUEUESTATE ENQUEUEDAT ARMED
 #   check NAME STATUS CONCLUSION ISREQUIRED RUNID
+#   removal CREATEDAT REASON ID
 PR_JQ='.data.repository.pullRequest as $p
 | (["pr", $p.state, ($p.isDraft|tostring), ($p.mergeable // ""), ($p.mergeStateStatus // ""),
     $p.headRefOid, ($p.isInMergeQueue|tostring), ($p.mergeQueueEntry.state // ""),
@@ -314,7 +315,8 @@ PR_JQ='.data.repository.pullRequest as $p
            (if .state == "PENDING" or .state == "EXPECTED" then "PENDING" else "COMPLETED" end),
            (if .state == "PENDING" or .state == "EXPECTED" then "" else .state end),
            (.isRequired|tostring), ""]
-     end | @tsv)'
+     end | @tsv),
+  (($p.timelineItems.nodes // [])[] | ["removal", .createdAt, (.reason // ""), .id] | @tsv)'
 
 short() { printf '%.9s' "$1"; }
 
@@ -415,6 +417,7 @@ cmd_wait() {
   rearms=0
   armed_now=0
   waiting_run=''
+  removal_seen=''
 
   while :; do
     snap="$wdir/snap"
@@ -571,17 +574,33 @@ cmd_wait() {
         if [ "$draft" = true ]; then
           verdict 6 STUCK "PR is a draft; the queue will not take it" "gh pr ready $num, then re-run land"
         fi
-        if [ "$armed_now" = 0 ]; then
-          arm
-          armed_now=1
-        elif [ "$inqueue" = true ]; then
+        removal_id="$(awk -F "$TAB" '$1 == "removal" { print $4 }' "$snap")"
+        if [ "$armed_now" = 1 ] && [ "$inqueue" != true ] &&
+           [ -n "$removal_id" ] && [ "$removal_id" != "$removal_seen" ]; then
+          # The queue can accept and reject between polls, without a workflow.
+          removal="$(awk -F "$TAB" -v since="${enq_at:-$start_iso}" '$1 == "removal" && $2 >= since { print $3 }' "$snap")"
+          case "$removal" in
+            invalid_merge_commit|stack_out_of_order)
+              verdict 6 STUCK "merge queue rejected this attempt: $removal; not re-arming" \
+                "if this PR depends on another queued PR, let that predecessor merge first" \
+                "inspect the PR timeline and merge diff, then re-run land after resolving the rejection"
+              ;;
+          esac
+        fi
+        # Event identity disambiguates a prior removal in the same UTC second.
+        removal_seen="$removal_id"
+        if [ "$inqueue" = true ]; then
           if [ "$seen_queued" = 0 ]; then
             echo "pr $num: in the merge queue (since ${qsince:-?})"
           fi
+          armed_now=1
           seen_queued=1
           enq_at="${qsince:-$start_iso}"
           idle_green=0
           waiting_run=''
+        elif [ "$armed_now" = 0 ]; then
+          arm
+          armed_now=1
         elif [ "$seen_queued" = 1 ]; then
           # Left the queue while OPEN. The run that tested it decides why.
           qrun="$(latest_queue_run "$enq_at")"

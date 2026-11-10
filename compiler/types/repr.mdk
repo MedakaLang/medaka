@@ -699,10 +699,11 @@ tupleHeadTagTc n = "__tuple" ++ intToString n ++ "__"
 -- normalizing at each level so a linked head resolves.
 export
 spineParts : Mono -> (Mono, List Mono)
-spineParts t = match normalize t
-  TApp a b => match spineParts a
-    (h, args) => (h, args ++ [b])
-  other => (other, [])
+spineParts t = go t []
+  where
+    go t args = match normalize t
+      TApp a b => go a (b :: args)
+      other => (other, args)
 
 -- recognise a fully-saturated tuple spine (arity >= 2 — `()`/Unit stays
 -- `TCon "Unit"`, never a tuple); return its element monos in order.

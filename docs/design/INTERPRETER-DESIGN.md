@@ -381,7 +381,7 @@ V4 is met when, on the build box:
 | `list.reverse` over 1,000,000 strings; `fs.walkDir` over 100,000 entries on `run` | completes; #4655 and #1033 close |
 | `fib 25` on `run` | within 10x of native |
 | engines differential | eval, vm, native, wasm agree on every corpus |
-| `compiler/PERF-RESULTS.md` | a dated section with the method, as #4758's |
+| [Performance report](../../archive/perf/README.md) | an independent dated report with the method and results, as #4758's historical measurement |
 
 V5 is met when every scenario in the six open REPL issues passes as a pinned test and an
 agent can drive a session through `medaka mcp`.

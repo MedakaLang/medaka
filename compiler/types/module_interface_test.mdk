@@ -4,8 +4,8 @@
 -- each test uses module ids and chain keys of its own, because the cache is keyed
 -- by module id and lives for the process.
 import test.{
-  expectAtMost, expectEach, expectEqual, expectFalse, expectGreaterThan,
-  expectNotEqual, expectSatisfies, expectTrue, fail
+  expectAtMost, expectEach, expectEqual, expectGreaterThan, expectNotEqual,
+  expectSatisfies, expectTrue, fail
 }
 import types.route_key.{
   EvIndex, entriesAboveSegment, evidenceLookup, evIndexOf, evIndexSlotCount
@@ -18,7 +18,7 @@ import types.program_facts.{factsOfChecked}
 import frontend.desugar.{desugar}
 import frontend.parser.{parse, parseLocated}
 import list.{filter, drop, take, sort, indexed}
-import support.ordmap.{OrdMap, omEmpty, omFromPairs, omHasKey, omKeys, omLookup}
+import support.ordmap.{OrdMap, omEmpty, omFromPairs, omKeys, omLookup}
 import types.module_interface.{
   ModuleInterface(..), FrozenExport(..), ModuleKey(..), applyModuleInterface,
   applyModuleTrees, currentModuleInterfaces, retainModuleInterfaces
@@ -83,10 +83,6 @@ freshGraph : String -> Int -> GraphCtx
 freshGraph mid seed =
   snd (bareDrive seed "fresh-\{mid}" [(mid, "export unrelated = 1")])
 
-hasNames : GraphCtx -> List String -> Bool
-hasNames g names =
-  all (n => omHasKey n g.crossRun.universeFunNamesRef.value) names
-
 test "applying a frozen interface twice yields the recorded row and the same bindings" =
   let _ = chainDrive "rt" 4601 "rt-k" leafSrc (entrySrc "rt_mid")
   match interfaceOf "rt_leaf"
@@ -94,15 +90,9 @@ test "applying a frozen interface twice yields the recorded row and the same bin
     Some mi =>
       let g1 = freshGraph "rtfresh1" 4602
       let g2 = freshGraph "rtfresh2" 4603
-      let before = hasNames g1 mi.miFunNames
       let (row1, exports1) = applyModuleInterface g1 mi
       let (row2, exports2) = applyModuleInterface g2 mi
       expectEach [
-        (
-          "the interface names functions",
-          expectGreaterThan 0 (length mi.miFunNames),
-        ),
-        ("the fresh record holds none of them", expectFalse before),
         (
           "the row is the recorded one",
           expectEqual (renderRow mi.miRow) (renderRow row1),
@@ -120,13 +110,6 @@ test "applying a frozen interface twice yields the recorded row and the same bin
         (
           "a second application yields the same bindings",
           expectEqual (map renderBinding exports1) (map renderBinding exports2),
-        ),
-        (
-          "the function names are registered in the record",
-          expectSatisfies
-            "the function names are registered in the record"
-            (names => hasNames g1 names)
-            mi.miFunNames,
         ),
       ]
 

@@ -1709,20 +1709,74 @@ fi
 # against a preflight that spends ~1m41s building ./medaka before it runs anything. It
 # adds ZERO gates — it is a separate step, like need_fixpoint — so the `would run N
 # gate(s)` count is unchanged by design.
-# Each entry is the recipe line after `./medaka test`: optional flags (`--native`), then
-# the target as the LAST word. The flags must reach the run, or a roster the Makefile
-# grades natively runs under the interpreter here (#3302).
-inlang_lines=$(awk '/^# inlang-steps: begin/{f=1;next} /^# inlang-steps: end/{exit} f&&/^\t/{print}' "$ROOT/Makefile" \
-  | sed -n 's|^	\./medaka test ||p')
-inlang_files=$(printf '%s\n' "$inlang_lines" | awk 'NF{print $NF}')
-# Prints the flags the Makefile passes for target $1 (empty when none).
-_inlang_flags() {
-  printf '%s\n' "$inlang_lines" | awk -v t="$1" 'NF && $NF == t { $NF = ""; sub(/[ \t]+$/, ""); print; exit }'
+# One row per target: path|environment assignments|test flags. A recipe may name
+# several paths or a directory, and the same path may have several profiles.
+# Refuse an unrecognised option rather than quietly treating its argument as a
+# target. The recipe convention is plain shell words, as in the Makefile.
+inlang_rows=$(awk '
+  /^# inlang-steps: begin/ { inside=1; next }
+  /^# inlang-steps: end/ { exit }
+  inside && /^\t/ {
+    n=split($0, a, /[ \t]+/); i=2; env=""; flags=""; count=0
+    if ($0 ~ /\.\/medaka[ \t]+test([ \t]|$)/) {
+      for (k=2; k<=n; k++) {
+        if (a[k] != "" && a[k] !~ /^[A-Za-z0-9_.\/=,:+-]+$/) {
+          print "preflight: unsupported in-language recipe word " a[k] > "/dev/stderr"; exit 1
+        }
+      }
+    }
+    while (i<=n && a[i] ~ /^[A-Za-z_][A-Za-z0-9_]*=[A-Za-z0-9_.\/-]+$/) {
+      env=env (env ? " " : "") a[i++]
+    }
+    if (a[i] != "./medaka" || a[i+1] != "test") {
+      if ($0 ~ /\.\/medaka[ \t]+test([ \t]|$)/) {
+        print "preflight: unsupported in-language recipe " $0 > "/dev/stderr"; exit 1
+      }
+      next
+    }
+    i+=2
+    while (i<=n && a[i] != "") {
+      arg=a[i++]
+      if (arg == "--engines" || arg == "--cases" || arg == "--seed" || arg == "--filter") {
+        if (i>n || a[i] == "" || a[i] ~ /^--/) { print "preflight: missing argument for " arg > "/dev/stderr"; exit 1 }
+        flags=flags (flags ? " " : "") arg " " a[i++]
+      } else if (arg == "--native" || arg ~ /^--(engines|cases|seed|filter)=/) {
+        flags=flags (flags ? " " : "") arg
+      } else if (arg ~ /^-/) {
+        print "preflight: unsupported in-language test option " arg > "/dev/stderr"; exit 1
+      } else {
+        if (arg ~ /^\// || arg ~ /(^|\/)\.\.?($|\/)/ || arg ~ /\/\// || arg ~ /\/$/) {
+          print "preflight: noncanonical in-language test target " arg > "/dev/stderr"; exit 1
+        }
+        paths[++count]=arg
+      }
+    }
+    if (!count) { print "preflight: in-language test has no target" > "/dev/stderr"; exit 1 }
+    for (j=1; j<=count; j++) print paths[j] "|" env "|" flags
+  }
+' "$ROOT/Makefile") || exit 1
+inlang_files=$(printf '%s\n' "$inlang_rows" | awk -F '|' 'NF == 3 {print $1}')
+
+# Emit every distinct profile covering a file, including a directory recipe's
+# profile. The caller runs the changed descendant itself, not the entire tree.
+_inlang_configs() {
+  _target=$1
+  printf '%s\n' "$inlang_rows" | while IFS='|' read -r _path _env _flags; do
+    [ -n "$_path" ] || continue
+    if [ "$_path" != "$_target" ]; then
+      [ -d "$ROOT/$_path" ] || continue
+      case "$_target" in "$_path"/*) ;; *) continue ;; esac
+    fi
+    printf '%s|%s\n' "$_env" "$_flags"
+  done | awk '!seen[$0]++'
 }
 inlang_run=""
 while IFS= read -r f; do
   for _if in $inlang_files; do
-    [ "$f" = "$_if" ] || continue
+    if [ "$f" != "$_if" ]; then
+      [ -d "$ROOT/$_if" ] || continue
+      case "$f" in "$_if"/*) ;; *) continue ;; esac
+    fi
     # Only if it still exists — a DELETED module cannot be doctested, and `changed`
     # lists deletions (same reasoning as the gate-self-run arm above, #337).
     [ -f "$ROOT/$f" ] || continue
@@ -1904,8 +1958,13 @@ if [ -n "${PREFLIGHT_DRY:-}" ]; then
     # run will perform must appear in the dry-run's account of the real run.
     printf '── would also run the IN-LANGUAGE suite (`make test`; the `inlang` check) ─────\n'
     for _if in $inlang_run; do
-      _ifl="$(_inlang_flags "$_if")"
-      printf '  INLANG    ./medaka test %s%s\n' "${_ifl:+$_ifl }" "$_if"
+      _configs=$(_inlang_configs "$_if")
+      [ -n "$_configs" ] || { echo "preflight: no in-language profile for $_if" >&2; exit 1; }
+      while IFS='|' read -r _env _flags; do
+        printf '  INLANG    %s./medaka test %s%s\n' "${_env:+$_env }" "${_flags:+$_flags }" "$_if"
+      done <<EOF
+$_configs
+EOF
     done
   fi
   if [ -n "$unmapped" ]; then
@@ -2158,8 +2217,19 @@ if [ -n "$inlang_run" ]; then
   echo
   echo "── in-language suite (\`make test\` names these; the \`inlang\` required check) ──"
   for _if in $inlang_run; do
-    # shellcheck disable=SC2046 # flags are plain words, split on purpose
-    "$ROOT/medaka" test $(_inlang_flags "$_if") "$ROOT/$_if" || rc=1
+    _configs=$(_inlang_configs "$_if")
+    if [ -z "$_configs" ]; then
+      echo "preflight: no in-language profile for $_if" >&2
+      rc=1
+      continue
+    fi
+    while IFS='|' read -r _env _flags; do
+      # Environment assignments and flags are plain recipe words, split on purpose.
+      # shellcheck disable=SC2086
+      env $_env "$ROOT/medaka" test $_flags "$ROOT/$_if" || rc=1
+    done <<EOF
+$_configs
+EOF
   done
 fi
 

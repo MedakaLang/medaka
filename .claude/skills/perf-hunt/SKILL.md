@@ -141,5 +141,11 @@ an optimization look like a regression; it has happened, and it cost ~40 minutes
 
 ## Where the numbers live
 
-`compiler/PERF-RESULTS.md` — measured perf log, reusable patterns, and every dead end.
+File each investigation in its own directory using the
+[performance report guide and template](../../../archive/perf/README.md).
+Normal report filings change only that directory, so independent agents need no
+shared-log or generated-index edit. Record rejected and inconclusive attempts too.
+
+Search `archive/perf/` and `compiler/PERF-RESULTS.md` (the historical log) for
+earlier measurements, reusable patterns and dead ends.
 `archive/design/PERF-SCOPE.md` — ranked hot paths and scoping. Harness: `test/bench.sh`.

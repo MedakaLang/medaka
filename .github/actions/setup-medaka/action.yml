@@ -65,6 +65,12 @@ inputs:
       Empty installs the toolchain only.
     required: false
     default: ''
+  build-cache:
+    description: >-
+      'true' to reuse bounded ThinLTO intermediate objects when binary is
+      'build'. The default is cold; seed-health must use the default.
+    required: false
+    default: 'false'
   artifact-name:
     description: >-
       Name of the artifact `binary: artifact` downloads. Must match the name
@@ -143,10 +149,77 @@ runs:
         rm -rf "$d"
         wasm-tools --version
 
-    - name: Build medaka (cold bootstrap from seed)
+    # lld checks the content-derived key of each intermediate object itself.
+    # This cache never contains a compiler binary or a provenance stamp.
+    - name: Identify the ThinLTO cache toolchain
+      id: thinlto-identity
+      if: inputs.binary == 'build' && inputs.build-cache == 'true'
+      shell: bash
+      run: |
+        set -eu
+        gc_libdir="$(pkg-config --variable=libdir bdw-gc 2>/dev/null || true)"
+        gc_archive="$gc_libdir/libgc.a"
+        if [ -n "${ImageOS:-}" ] && [ -n "${ImageVersion:-}" ] && \
+           [ -f "$CC" ] && [ -f "$MEDAKA_LLVM_BINDIR/ld.lld" ] && [ -f "$gc_archive" ]; then
+          if identity="$( { printf '%s\n' "$ImageOS" "$ImageVersion" "$RUNNER_ARCH"; \
+            sha256sum "$CC" "$MEDAKA_LLVM_BINDIR/ld.lld" "$gc_archive"; } | sha256sum | cut -d' ' -f1 )"; then
+            echo "key=$identity" >> "$GITHUB_OUTPUT"
+          else
+            echo 'ThinLTO cache disabled: toolchain hashing failed.'
+          fi
+        else
+          echo 'ThinLTO cache disabled: runner or toolchain identity is unavailable.'
+        fi
+
+    - name: Restore ThinLTO intermediates
+      if: inputs.binary == 'build' && inputs.build-cache == 'true' && steps.thinlto-identity.outputs.key != ''
+      uses: actions/cache/restore@v4
+      with:
+        path: ${{ runner.temp }}/medaka-ci-thinlto/medaka-thinlto-cache
+        key: medaka-thinlto-v1-${{ steps.thinlto-identity.outputs.key }}-${{ hashFiles('test/build_native_medaka.sh', 'test/bootstrap_from_seed.sh', 'test/lib/pcg_partition.sh', '.github/actions/setup-medaka/action.yml') }}-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+        restore-keys: |
+          medaka-thinlto-v1-${{ steps.thinlto-identity.outputs.key }}-${{ hashFiles('test/build_native_medaka.sh', 'test/bootstrap_from_seed.sh', 'test/lib/pcg_partition.sh', '.github/actions/setup-medaka/action.yml') }}-
+
+    - name: Build medaka (bootstrap from seed)
       if: inputs.binary == 'build'
       shell: bash
-      run: make medaka
+      run: |
+        if [ "${{ inputs.build-cache }}" = true ] && [ -n "${{ steps.thinlto-identity.outputs.key }}" ]; then
+          MEDAKA_SCRATCH="$RUNNER_TEMP/medaka-ci-thinlto" MEDAKA_BUILD_CACHE_DIR= make medaka
+        else
+          make medaka
+        fi
+
+    # Only scheduled/default-branch and explicit runs produce archives; PR and
+    # merge-queue refs consume the default-branch archive without filling the
+    # repository's shared cache quota with one archive per change.
+    - name: Bound the ThinLTO archive
+      if: inputs.binary == 'build' && inputs.build-cache == 'true' && steps.thinlto-identity.outputs.key != '' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
+      shell: bash
+      run: |
+        python3 - <<'PY'
+        import os
+        from pathlib import Path
+
+        directory = Path(os.environ['RUNNER_TEMP']) / 'medaka-ci-thinlto/medaka-thinlto-cache'
+        files = sorted(directory.glob('llvmcache-*'), key=lambda p: p.stat().st_mtime_ns, reverse=True)
+        used = kept = 0
+        for path in files:
+            size = path.stat().st_size
+            if used + size <= 256 * 1024 * 1024:
+                used += size
+                kept += 1
+            else:
+                path.unlink()
+        print(f'ThinLTO archive: {kept} objects, {used} bytes (256 MiB limit)')
+        PY
+
+    - name: Save ThinLTO intermediates
+      if: inputs.binary == 'build' && inputs.build-cache == 'true' && steps.thinlto-identity.outputs.key != '' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
+      uses: actions/cache/save@v4
+      with:
+        path: ${{ runner.temp }}/medaka-ci-thinlto/medaka-thinlto-cache
+        key: medaka-thinlto-v1-${{ steps.thinlto-identity.outputs.key }}-${{ hashFiles('test/build_native_medaka.sh', 'test/bootstrap_from_seed.sh', 'test/lib/pcg_partition.sh', '.github/actions/setup-medaka/action.yml') }}-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
 
     # ── #1928: take what the `build:` job already built; do not rebuild it ───────
     #
