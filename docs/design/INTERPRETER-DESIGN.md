@@ -217,7 +217,7 @@ This validates structure and stack heights, not value-flow types or the existenc
 of external symbols; resolving imported identities remains the linker's job.
 
 `backend.bc_emit.emitObject` emits the initial single-module function subset:
-literals, lexical reads, nonrecursive pattern lets, conditionals,
+literals, lexical reads, pattern lets, recursive variable lets and local groups, conditionals,
 tuples/lists/arrays, nested closures, direct/dynamic applications, sequential
 blocks, scalar primitives with known representations, local data constructors
 and record operations, parameter patterns, multiple function clauses and Core
@@ -251,7 +251,13 @@ reading fields. Tuple, list, literal, constructor, alias and alternative pattern
 share the frame planner's binder slots. Failed parameter patterns continue at
 the next clause; exhausted clauses trap with `MATCH_FAIL`, and refuted lets use
 `LET_REFUTED`. These traps currently carry the synthetic source site. Recursive
-pattern cells and unstamped record/range patterns remain unsupported.
+non-variable patterns and unstamped record/range patterns remain unsupported.
+
+Recursive local bindings allocate every shared cell before running an initializer.
+`CELL_NEW` creates a cell holding Unit (native tagged word `1`); `CELL_SET`
+consumes a cell followed by its new value and produces no value. Group members
+are installed in Core order, with nullary single-clause values evaluated eagerly.
+Closures capture the cells themselves, and reads dereference their current contents.
 
 Decision-tree emission follows Core's column order: a successful head test
 prepends the extracted fields, a default drops the focus column, and guard
@@ -447,6 +453,7 @@ Planned files are named without extensions; they do not exist yet.
 | `backend/bc_emit_data` | backend | local type/constructor references and callable constructor wrappers | `bc_emit_state`, `bc_object`, `bc_asm`, constructor and symbol-origin facts | ordinary bytecode closure entries | origin consistency, constructor identity, wrapper sharing, update effect order |
 | `backend/bc_emit_pattern` | backend | pattern tests, binder stores and alternative branches | `bc_emit_state`, frame slots and pattern identities | no execution dependency | shape-before-field reads, alternative binders, clause fallthrough |
 | `backend/bc_emit_match` | backend | Core decision columns, guards and shared arm bodies | `bc_emit_pattern`, frame slots, Core trees | callback to framed expression emission | nested fallback columns, alternative body sharing, failure sites |
+| `backend/bc_emit_bindings` | backend | recursive cell allocation and local group installation | frame slots, Core binding order, emitter state | callbacks to value and closure emission | all cells before initialization, eager order, shared captures |
 | `backend/bc_emit_prim` | backend | scalar representation evidence and primitive instruction selection | `bc_isa`, `bc_emit_state`, `ir/core_ir`, `frontend/ast` | typed scalar instruction selection | checked/wrapping/Float distinctions; unknown representations rejected |
 | `backend/bc_emit_state` | backend | scoped function indices, literal interning and per-function instruction buffers | `bc_frames`, `bc_object`, `bc_asm`, `frontend/ast` | constant pools and closure-conversion environments | cross-function frame identities, capture forwarding, exact literal representations |
 | `backend/bc_object` | backend, leaf | the BCO: constant pool, code, reference table; encode and decode | `support/` | GHC `GHC.ByteCode.Asm`/`Types`; OCaml `emitcode.ml` | round-trip, malformed input refused with a located fault |

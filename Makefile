@@ -311,6 +311,7 @@ inlang-backend-bytecode-isa-test:
 	./medaka test compiler/backend/bc_emit_data_test.mdk
 	./medaka test compiler/backend/bc_emit_pattern_test.mdk
 	./medaka test compiler/backend/bc_emit_match_test.mdk
+	./medaka test compiler/backend/bc_emit_bindings_test.mdk
 
 inlang-backend-bytecode-frames-test:
 	./medaka test compiler/backend/bc_frames_test.mdk

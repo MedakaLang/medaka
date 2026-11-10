@@ -627,3 +627,32 @@ test "pattern guards bind values before later qualifiers and the shared body" = 
     expectTrue (any ((Instruction op _) => op == 25) (instructions object 0)),
     expectEqual (Ok ()) (validateObject object),
   ])
+
+test "recursive lambda lets capture shared cells and dereference on calls" = withObject
+  "main = let rec f = x => if x then f False else 42 in f True\n"
+  (object => expectAll [
+    expectTrue (elem (Instruction 8 []) (instructions object 0)),
+    expectTrue (elem (Instruction 10 []) (instructions object 0)),
+    expectTrue (elem (Instruction 9 []) (instructions object 1)),
+    expectEqual (Ok ()) (validateObject object),
+  ])
+
+test "mutually recursive local functions share initialized cell captures" = withObject
+  "main = even True\n  where\n    even x = if x then odd False else True\n    odd x = if x then even False else False\n"
+  (object => expectAll [
+    expectEqual
+      2
+      (count ((Instruction op _) => op == 8) (instructions object 0)),
+    expectEqual
+      2
+      (count ((Instruction op _) => op == 10) (instructions object 0)),
+    expectEqual (Ok ()) (validateObject object),
+  ])
+
+test "recursive block lets retain their cells for later statements" = withObject
+  "main =\n  let rec f = x => if x then f False else 42\n  f True\n"
+  (object => expectAll [
+    expectTrue (elem (Instruction 8 []) (instructions object 0)),
+    expectTrue (elem (Instruction 10 []) (instructions object 0)),
+    expectEqual (Ok ()) (validateObject object),
+  ])

@@ -1,11 +1,12 @@
 import backend.bc_emit_state.*
+import backend.bc_emit_bindings.{emitRecursiveValue, emitGroupValues}
 import backend.bc_emit_match.{emitDecision}
 import backend.bc_emit_pattern.{emitPattern, patternCanFail}
 import backend.bc_emit_data.{reserveConstructors, constructorFunction}
 import backend.bc_emit_prim.{binaryPrimitive, unaryPrimitive}
 import backend.bc_frames.{
-  FramedNode, FramedClause, FrameRead, FrameAccess(..), SlotBinding, Capture,
-  ChildRole(..), BindingSite(..), layoutFunction
+  FramedNode, FramedClause, FunctionFrame, FrameRead, FrameAccess(..),
+  SlotBinding, Capture, ChildRole(..), BindingSite(..), layoutFunction
 }
 import backend.bc_asm.{AsmItem(..), AsmOperand(..), assemble}
 import backend.bc_object.{BytecodeObject(..), FunctionCode(..), Reference(..)}
@@ -139,12 +140,18 @@ emitIf state output node = do
   emitChild state output node ElseBranch
   Ok (write output (Label done))
 
+emitClosure : EmitState ->
+  FunctionEmit ->
+  FunctionFrame ->
+  Result EmitFault Unit
+emitClosure state output frame = do
+  index <- frameIndex state output.unit.owner frame.identity
+  emitCaptures output frame.captures
+  Ok (instruction output 7 [index, length frame.captures])
+
 emitLambda : EmitState -> FunctionEmit -> FramedNode -> Result EmitFault Unit
 emitLambda state output node = match node.functions
-  [(0, frame)] => do
-    index <- frameIndex state output.unit.owner frame.identity
-    emitCaptures output frame.captures
-    Ok (instruction output 7 [index, length frame.captures])
+  [(0, frame)] => emitClosure state output frame
   _ => failure output "missing lambda frame"
 
 emitCall : EmitState ->
@@ -198,10 +205,14 @@ emitBlock state output node = start
         failure output "misordered block frame"
       else do
         match statement
-          CSLet True _ _ =>
-            failure output "recursive block let is not supported yet"
-          _ => Ok ()
-        emitExpr state output value
+          CSLet True pattern _ =>
+            emitRecursiveValue
+              (emitExpr state output)
+              output
+              pattern
+              bindings
+              value
+          _ => emitExpr state output value
         match statement
           CSExpr _ =>
             if isEmpty rest then
@@ -209,8 +220,11 @@ emitBlock state output node = start
             else
               instruction output 3 []
               go (i + 1) rest children moreBindings
-          CSLet _ pattern _ => do
-            storePattern state output pattern bindings
+          CSLet recursive pattern _ => do
+            if recursive then
+              Ok ()
+            else
+              storePattern state output pattern bindings
             go (i + 1) rest children moreBindings
           CSAssign _ _ => match bindings
             [binding] =>
@@ -299,9 +313,19 @@ emitExpr state output node = match node.source
   CApp _ _ site => emitCall state output node site
   CLam _ _ => emitLambda state output node
   CLet False pattern _ _ => emitLet state output node pattern
-  CLet True _ _ _ =>
-    failure output "recursive let emission is not supported yet"
-  CLetGroup _ _ => failure output "binding-group emission is not supported yet"
+  CLet True pattern _ _ => do
+    value <- child output node LetRhs
+    bindings <- patternBindings output node
+    emitRecursiveValue (emitExpr state output) output pattern bindings value
+    emitChild state output node LetBody
+  CLetGroup binds _ => do
+    emitGroupValues
+      (emitExpr state output)
+      (emitClosure state output)
+      output
+      node
+      binds
+    emitChild state output node LetBody
   CIf _ _ _ => emitIf state output node
   CTuple values => do
     emitMany state output node.children

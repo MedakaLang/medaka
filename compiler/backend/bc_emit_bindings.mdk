@@ -1,0 +1,103 @@
+import backend.bc_emit_state.{FunctionEmit, EmitFault, failure, instruction}
+import backend.bc_frames.{
+  FramedNode, FunctionFrame, SlotBinding, BindingSite(..), ChildRole(..)
+}
+import frontend.ast.{Pat(..)}
+import ir.core_ir.{CBind(..), CClause(..)}
+import map as M
+
+allocateCells : FunctionEmit -> List SlotBinding -> Result EmitFault Unit
+allocateCells output = go
+  where
+    go [] = Ok ()
+    go (binding :: rest) =
+      if not (binding : SlotBinding).cell then
+        failure output "recursive binding has no shared cell"
+      else
+        instruction output 8 []
+        instruction output 2 [binding.slot]
+        go rest
+
+export
+emitRecursiveValue : (FramedNode -> Result EmitFault Unit) ->
+  FunctionEmit ->
+  Pat ->
+  List SlotBinding ->
+  FramedNode ->
+  Result EmitFault Unit
+emitRecursiveValue emitValue output pattern bindings value = match (
+  pattern,
+  bindings,
+)
+  (PVar name _ _, [binding]) if name == binding.name => do
+    allocateCells output bindings
+    let _ = instruction output 1 [binding.slot]
+    emitValue value
+    Ok (instruction output 10 [])
+  _ => failure output "recursive lets require one variable binding"
+
+-- Both alternatives are successful initializers; neither represents a failure.
+-- lint-disable-next-line rule-clone-type
+data GroupValue = EagerValue FramedNode | ClosureValue FunctionFrame
+data GroupMember = GroupMember SlotBinding GroupValue
+
+members : FunctionEmit ->
+  FramedNode ->
+  List CBind ->
+  Result EmitFault (List GroupMember)
+members output node binds = start ()
+  where
+    start () =
+      let slots = fold addBinding empty node.bindings
+      let values = fold addValue empty node.children
+      let functions = M.fromList node.functions
+      if M.size slots /= length binds
+        || M.size values + M.size functions /= length binds then
+        failure output "binding group frame count disagrees with its members"
+      else
+        collect slots values functions 0 binds
+    addBinding out (GroupSite index, [binding]) = M.set index binding out
+    addBinding out _ = out
+    addValue out (GroupInitializer index, value) = M.set index value out
+    addValue out _ = out
+    collect _ _ _ _ [] = Ok []
+    collect slots values functions index ((CBind name clauses _ _) :: rest) =
+      match M.get index slots
+        Some binding if (binding : SlotBinding).name == name => do
+          value <- match (clauses, M.get index values, M.get index functions)
+            ([CClause [] _], Some value, None) => Ok (EagerValue value)
+            (_, None, Some frame) => Ok (ClosureValue frame)
+            _ => failure output "binding group member has no unique initializer"
+          more <- collect slots values functions (index + 1) rest
+          Ok (GroupMember binding value :: more)
+        _ => failure output "binding group name disagrees with its frame slot"
+
+installMembers : (FramedNode -> Result EmitFault Unit) ->
+  (FunctionFrame -> Result EmitFault Unit) ->
+  FunctionEmit ->
+  List GroupMember ->
+  Result EmitFault Unit
+installMembers emitValue emitClosure output = go
+  where
+    go [] = Ok ()
+    go ((GroupMember binding value) :: rest) = do
+      let _ = instruction output 1 [binding.slot]
+      match value
+        EagerValue node => emitValue node
+        ClosureValue frame => emitClosure frame
+      let _ = instruction output 10 []
+      go rest
+
+-- All captured cell identities exist before the first initializer executes.
+-- Installation remains in Core order, including eager nullary group values.
+export
+emitGroupValues : (FramedNode -> Result EmitFault Unit) ->
+  (FunctionFrame -> Result EmitFault Unit) ->
+  FunctionEmit ->
+  FramedNode ->
+  List CBind ->
+  Result EmitFault Unit
+emitGroupValues emitValue emitClosure output node binds = do
+  planned <- members output node binds
+  allocateCells output (map ((GroupMember binding _) => binding) planned)
+  installMembers emitValue emitClosure output planned
