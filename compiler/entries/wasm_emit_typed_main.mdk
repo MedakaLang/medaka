@@ -146,7 +146,11 @@ emitProgramGaps input cp =
       cp
   probeEmission (emitGapsWithPlan input plan prepared)
 
-main = match args ()
+main = oracleMain ()
+
+export
+oracleMain : Unit -> <IO> Unit
+oracleMain () = match args ()
   "--reemit-trmc-state" :: _ => reemitTrmcState ()
   "--reemit-impl-self-state" :: _ => reemitImplSelfState ()
   "--reemit-input" :: runtimePath :: pPath :: uPath :: _ =>

@@ -12,7 +12,7 @@
 -- committed arm of `resolveAdmittedSite` (it needs two admitted declarations of one spelling).
 -- What a whole check elaborates is observed through `types.typecheck` in `typecheck_test`.
 
-import test.{Expectation, expectAll, expectEqual, fail}
+import test.{Expectation, expectAll, expectEqual, expectTrue, fail}
 import test_process.{underRoot}
 import frontend.parser.{parse, parseLocated}
 import frontend.desugar.{desugar, desugarIn, mapProg}
@@ -40,7 +40,7 @@ import frontend.ast.{
   tyConBuiltin,
 }
 import ir.sexp.{exprSexp, programToSexp}
-import types.repr.{IfaceRef(..), Mono(..)}
+import types.repr.{IfaceRef(..), Mono(..), ppMono}
 import types.solver_contract.{ClassPredicate(..)}
 import types.tc_mono.{tconBuiltin}
 import types.tc_types.{
@@ -62,6 +62,7 @@ import types.tc_state.{
   currentScopeStore,
   dictParamName,
 }
+import types.tc_env.{namesToSet}
 import list.{
   drop,
   sort,
@@ -74,6 +75,8 @@ import types.evidence_complete.{innerNone}
 import support.ordmap.{
   omEmpty,
   omInsert,
+  omKeys,
+  omSize,
 }
 import types.tc_elab.{
   dictPassModulesIfEnabled,
@@ -89,6 +92,11 @@ import types.tc_elab.{
   resolveMethodDicts,
   resolveOpSite,
   resolveSite,
+  ScopeSlotPlan(..),
+  scopeNameFacts,
+  scopePredicateSlots,
+  scopeSlotPlan,
+  scopeSlotsFor,
   selfDeclArities,
 }
 import types.tc_test_support.{
@@ -131,6 +139,160 @@ slotOf = PredicateSlot {
   psArgs = PSArgsUnknown,
   psBoundIds = [],
 }
+
+slotWidths : List (String, List PredicateSlot) -> List (String, Int)
+slotWidths rows = map (row => (fst row, length (snd row))) rows
+
+slotOrigin : TyConOrigin -> String
+slotOrigin OriginBuiltin = "builtin"
+slotOrigin (OriginModule mid) = "module:" ++ mid
+slotOrigin _ = "unresolved"
+
+slotArgsText : PredicateSlotArgs -> String
+slotArgsText PSArgsUnknown = "unknown"
+slotArgsText (PSArgsKnown args) = "known:" ++ joinNl (map ppMono args)
+
+slotShapes : List (String, List PredicateSlot) ->
+  List (String, List (String, String, String, List Int))
+slotShapes rows =
+  map
+    (row => (
+      fst row,
+      map
+        (slot => (
+          slot.psIface.irName,
+          slotOrigin slot.psIface.irOrigin,
+          slotArgsText slot.psArgs,
+          slot.psBoundIds,
+        ))
+        (snd row),
+    ))
+    rows
+
+test "scope predicate slots preserve prelude and importer names with collisions" =
+  let core = [
+    constrainedSig "coreonly",
+    constrainedSig "shared",
+    defOf "shared" [] (EVar "x"),
+  ]
+  let prog = [
+    DAttrib [] (constrainedSig "annotated"),
+    defOf "local" [] (EVar "x"),
+    defOf "shared" [] (EVar "x"),
+  ]
+  let importer = [defOf "imported" [] (EVar "x"), defOf "shared" [] (EVar "x")]
+  let scope = core ++ prog ++ importer
+  let mods = namesToSet ["m", "importer"] omEmpty
+  let promoted = [
+    (("foreign", "shared"), [slotOf]),
+    (("m", "shared"), [slotOf, slotOf]),
+    (("absent1", "local"), [slotOf]),
+    (("importer", "imported"), [slotOf]),
+    (("absent2", "local"), [slotOf, slotOf]),
+    (("m", "ghost"), [slotOf]),
+  ]
+  let widths = slotWidths (scopePredicateSlots promoted mods scope)
+  expectAll [
+    expectEqual
+      [
+        ("shared", 2),
+        ("local", 1),
+        ("imported", 1),
+        ("local", 2),
+        ("coreonly", 1),
+        ("annotated", 1),
+      ]
+      widths,
+    expectEqual
+      [("coreonly", 1), ("shared", 1), ("annotated", 1)]
+      (slotWidths (scopePredicateSlots [] mods scope)),
+  ]
+
+test "indexed predicate scope agrees with the name-scan reference" =
+  let slotA = PredicateSlot {
+    psIface = ifaceOf "A",
+    psArgs = PSArgsUnknown,
+    psBoundIds = [1],
+  }
+  let slotB = PredicateSlot {
+    psIface = IfaceRef { irName = "B", irOrigin = OriginBuiltin },
+    psArgs = PSArgsKnown [intM],
+    psBoundIds = [2, 3],
+  }
+  let slotC = PredicateSlot {
+    psIface = IfaceRef { irName = "C", irOrigin = OriginModule "other" },
+    psArgs = PSArgsKnown [],
+    psBoundIds = [],
+  }
+  let core = [constrainedSig "foreignOnly", defOf "shared" [] (EVar "x")]
+  let prog =
+    [DAttrib [] (constrainedSig "sigOnly"), defOf "shared" [] (EVar "x")]
+  let group =
+    DLetGroup False [LetBind "grouped" [FunClause [] (EVar "x")] at noBinderId]
+  let importer = [defOf "shared" [] (EVar "x"), group]
+  let emptyOwner = [defOf "emptyOnly" [] (EVar "x")]
+  let foreign = [defOf "foreignOnly" [] (EVar "x")]
+  let modules = [
+    ("", emptyOwner),
+    ("m", prog),
+    ("importer", importer),
+    ("foreign", foreign),
+  ]
+
+  let promoted = [
+    (("foreign", "shared"), [slotA]),
+    (("m", "shared"), [slotA, slotB]),
+    (("m", "shared"), [slotC]),
+    (("", "foreignOnly"), [slotB, slotA]),
+    (("foreign", "emptyOnly"), [slotB]),
+    (("missing", "grouped"), [slotA]),
+    (("other", "grouped"), [slotC]),
+  ]
+  let plan =
+    scopeSlotPlan core modules promoted (namesToSet (map fst modules) omEmpty)
+  let mods = namesToSet ["m", "importer"] omEmpty
+  let scope = core ++ prog ++ importer
+  let allMods = namesToSet ["", "m", "importer", "foreign"] omEmpty
+  let allScope = core ++ emptyOwner ++ prog ++ importer ++ foreign
+  let reference ms ds = slotShapes (scopePredicateSlots promoted ms ds)
+  let indexed ms ds = slotShapes (scopeSlotsFor plan promoted ms ds)
+  let duplicateModules = [("m", prog), ("m", foreign)]
+  let duplicatePlan =
+    scopeSlotPlan core duplicateModules promoted (namesToSet ["m", "m"] omEmpty)
+  let isFallback = match duplicatePlan
+    ScopeSlotFallback => True
+    _ => False
+  expectAll [
+    expectEqual (reference mods scope) (indexed mods scope),
+    expectEqual (reference allMods allScope) (indexed allMods allScope),
+    expectTrue isFallback,
+    expectEqual
+      (reference mods scope)
+      (slotShapes (scopeSlotsFor duplicatePlan promoted mods scope)),
+    expectEqual
+      (slotShapes (scopePredicateSlots [] mods scope))
+      (slotShapes
+        (scopeSlotsFor (scopeSlotPlan core modules [] allMods) [] mods scope)),
+  ]
+
+test "many same-name owners use one scope fact and preserve predicate rows" =
+  let mids = map (n => "owner\{intToString n}") (range 0 96) ++ ["zz_current"]
+  let f = defOf "f" [pvar "x"] (EVar "x")
+  let modules = map (mid => (mid, [f])) mids
+  let promoted = map (mid => ((mid, "f"), [slotOf])) mids
+  let mods = namesToSet ["zz_current"] omEmpty
+  let scope = [constrainedSig "f", f]
+  let plan = scopeSlotPlan [] modules promoted (namesToSet mids omEmpty)
+  let uniqueNames = namesToSet (map (entry => snd (fst entry)) promoted) omEmpty
+  let facts =
+    scopeNameFacts (omKeys uniqueNames) (name => (name == "f", True)) omEmpty
+  expectAll [
+    expectEqual 1 (omSize facts),
+    expectEqual
+      (slotShapes (scopePredicateSlots promoted mods scope))
+      (slotShapes (scopeSlotsFor plan promoted mods scope)),
+    expectEqual [("f", 1)] (slotWidths (scopeSlotsFor plan promoted mods scope)),
+  ]
 
 -- [mods] dict-passed, [names] the dict-passed set, over a graph whose evidence table holds
 -- [rows] and whose inference recorded one constraint for each (module, name) of [promoted].

@@ -148,7 +148,9 @@ import support.ordmap.{
   omFromNames,
   omHasKey,
   omInsert,
+  omKeys,
   omLookup,
+  omSize,
   OrdMap,
 }
 import types.evidence.{ScopeId(..)}
@@ -1767,6 +1769,141 @@ dictPassModulesIfEnabled mctx dictNames corePassed core2 modules2 =
   r.evTable := servedEntriesFrom idx r.evBase r.evTable.value
   (core2', modules2')
 
+data ScopeSlotPlan =
+  | ScopeSlotEmpty
+  | ScopeSlotFallback
+  | ScopeSlotIndexed (OrdMap Unit) (OrdMap (List String)) (OrdMap (List String))
+
+addScopeOwner : String -> String -> OrdMap (OrdMap Unit) -> OrdMap (OrdMap Unit)
+addScopeOwner name owner owners =
+  omInsert
+    name
+    (omInsert owner () (optionOr omEmpty (omLookup name owners)))
+    owners
+
+addDefinitionOwners : String ->
+  List String ->
+  OrdMap (OrdMap Unit) ->
+  OrdMap (OrdMap Unit) ->
+  OrdMap (OrdMap Unit)
+addDefinitionOwners mid names promoted owners = go names owners
+  where
+    go [] acc = acc
+    go (name :: rest) acc =
+      let next =
+        if omHasKey name promoted then addScopeOwner name mid acc else acc
+      go rest next
+
+definitionOwnerSets : List (String, List Decl) ->
+  OrdMap (OrdMap Unit) ->
+  OrdMap (OrdMap Unit) ->
+  OrdMap (OrdMap Unit)
+definitionOwnerSets [] _ owners = owners
+definitionOwnerSets ((mid, decls) :: rest) promoted owners =
+  definitionOwnerSets
+    rest
+    promoted
+    (addDefinitionOwners mid (declTopFnNames decls) promoted owners)
+
+promotedOwnerSets : List ((String, String), List PredicateSlot) ->
+  OrdMap (OrdMap Unit) ->
+  OrdMap (OrdMap Unit)
+promotedOwnerSets [] owners = owners
+promotedOwnerSets (((mid, name), _) :: rest) owners =
+  promotedOwnerSets rest (addScopeOwner name mid owners)
+
+scopeOwnerLists : List String ->
+  OrdMap (OrdMap Unit) ->
+  OrdMap (List String) ->
+  OrdMap (List String)
+scopeOwnerLists [] _ out = out
+scopeOwnerLists (name :: rest) owners out =
+  scopeOwnerLists
+    rest
+    owners
+    (omInsert name (omKeys (optionOr omEmpty (omLookup name owners))) out)
+
+scopeSlotPlan : List Decl ->
+  List (String, List Decl) ->
+  List ((String, String), List PredicateSlot) ->
+  OrdMap Unit ->
+  ScopeSlotPlan
+scopeSlotPlan _ _ [] _ = ScopeSlotEmpty
+scopeSlotPlan core modules promoted allMods =
+  if omSize allMods /= listLen modules then
+    ScopeSlotFallback
+  else
+    let proms = promotedOwnerSets promoted omEmpty
+    let defs = definitionOwnerSets modules proms omEmpty
+    ScopeSlotIndexed
+      (namesToSet (declTopFnNames core) omEmpty)
+      (scopeOwnerLists (omKeys defs) defs omEmpty)
+      (scopeOwnerLists (omKeys proms) proms omEmpty)
+
+hasDefinitionOwner : List String -> OrdMap Unit -> Bool
+hasDefinitionOwner [] _ = False
+hasDefinitionOwner (mid :: rest) mods =
+  omHasKey mid mods || hasDefinitionOwner rest mods
+
+hasPromotedOwner : List String -> OrdMap Unit -> Bool
+hasPromotedOwner [] _ = False
+hasPromotedOwner (mid :: rest) mods =
+  modInScope mid mods || hasPromotedOwner rest mods
+
+scopeNameVisible : OrdMap Unit ->
+  OrdMap (List String) ->
+  OrdMap Unit ->
+  String ->
+  Bool
+scopeNameVisible core defs mods name =
+  omHasKey name core
+    || hasDefinitionOwner (optionOr [] (omLookup name defs)) mods
+
+scopeNameFacts : List String ->
+  (String -> (Bool, Bool)) ->
+  OrdMap (Bool, Bool) ->
+  OrdMap (Bool, Bool)
+scopeNameFacts [] _ facts = facts
+scopeNameFacts (name :: rest) classify facts =
+  scopeNameFacts rest classify (omInsert name (classify name) facts)
+
+scopeSlotsFor : ScopeSlotPlan ->
+  List ((String, String), List PredicateSlot) ->
+  OrdMap Unit ->
+  List Decl ->
+  List (String, List PredicateSlot)
+scopeSlotsFor ScopeSlotEmpty _ _ scope =
+  flatMap constrainedSigPredicateSlots scope
+scopeSlotsFor ScopeSlotFallback promoted mods scope =
+  scopePredicateSlots promoted mods scope
+scopeSlotsFor (ScopeSlotIndexed core defs proms) promoted mods scope =
+  let facts =
+    scopeNameFacts
+      (omKeys proms)
+      (name =>
+        let visible = scopeNameVisible core defs mods name
+        (
+          visible,
+          visible && hasPromotedOwner (optionOr [] (omLookup name proms)) mods,
+        ))
+      omEmpty
+  let inferredQ =
+    filterList
+      (entry =>
+        let (owner, name) = fst entry
+        match omLookup name facts
+          Some (visible, inScopeOwner) =>
+            visible && (modInScope owner mods || not inScopeOwner)
+          None => False)
+      promoted
+  let sigEntries =
+    filterList
+      (entry => match omLookup (fst entry) facts
+        Some (visible, _) => not visible
+        None => True)
+      (flatMap constrainedSigPredicateSlots scope)
+  map (entry => (snd (fst entry), snd entry)) inferredQ ++ sigEntries
+
 -- per-module: set funConstraintsRef to the module's importer-scoped arities, then
 -- dict-pass that module.  [allModules] is the full set (for the transitive-importer
 -- walk); [modules2] is the remaining suffix to process.  core2 is always in scope.
@@ -1781,11 +1918,12 @@ dictPassModulesScoped : ModuleCtx ->
   List (String, List Decl) ->
   List (String, List Decl) ->
   List (String, List Decl)
-dictPassModulesScoped mctx idx dn pq reach core2 allModules xs0 = go xs0
+dictPassModulesScoped mctx idx dn pq reach core2 mods xs = go xs
   where
+    plan = scopeSlotPlan core2 mods pq (namesToSet (map fst mods) omEmpty)
     go [] = []
     go ((mid, prog) :: rest) =
-      let importers = transitiveImporters reach mid allModules
+      let importers = transitiveImporters reach mid mods
       let importerDecls = flatMap snd importers
       let scope = core2 ++ prog ++ importerDecls
       let scopeMods = namesToSet (mid :: map fst importers) omEmpty
@@ -1807,7 +1945,7 @@ dictPassModulesScoped mctx idx dn pq reach core2 allModules xs0 = go xs0
           prog
           pq
           (aliasConstraintEntries (importerDefiners mctx.mcGraph mid) prog pq
-            ++ scopePredicateSlots pq scopeMods scope))
+            ++ scopeSlotsFor plan pq scopeMods scope))
       -- Cleared for the same reason as in `dictPassModulesIfEnabled`: a stale
       -- prefix table is worse than an empty one, because only the empty one answers
       -- `CDPUnknown`.
@@ -1850,6 +1988,7 @@ scopePredicateSlots : List ((String, String), List PredicateSlot) ->
   OrdMap Unit ->
   List Decl ->
   List (String, List PredicateSlot)
+scopePredicateSlots [] _ scope = flatMap constrainedSigPredicateSlots scope
 scopePredicateSlots promotedQ scopeMods scope =
   let scopeNames = namesToSet (declTopFnNames scope) omEmpty
   let nameInScope =

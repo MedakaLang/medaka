@@ -1,6 +1,9 @@
 import test.{Expectation, expectAll, expectAtLeast, expectEqual, fail, pass}
-import test_process.{medakaBin, medakaRoot, boundedVerb, withScratchDir}
+import test_process.{
+  medakaBin, medakaRoot, boundedVerb, withScratchDir, expectSpawnFails
+}
 import list.{head, last}
+import string as S
 import string.{contains, startsWith, lines, words, split, join, replaceOnce}
 
 data CheckError =
@@ -53,11 +56,26 @@ parameterList (p :: ps) = do
   ty <- paramType p
   map (ty :: _) (parameterList ps)
 
+definitionParts : String -> String -> Result CheckError (String, String, String)
+definitionParts line suffix = match (
+  S.indexOf "(" suffix,
+  S.lastIndexOf ")" suffix,
+)
+  (Some start, Some end) =>
+    if end > start then
+      Ok (
+        S.take start suffix,
+        S.sliceClamped (start + 1) end suffix,
+        S.drop (end + 1) suffix,
+      )
+    else
+      Err (BadDefinition line)
+  _ => Err (BadDefinition line)
+
 signature : List String -> String -> Result CheckError String
 signature ls line = do
   (prefix, suffix) <- splitPair "@" line line
-  (name, tail) <- splitPair "(" line suffix
-  (params, attrs) <- splitPair ")" line tail
+  (name, params, attrs) <- definitionParts line suffix
   types <- if params == "" then Ok [] else parameterList (split "," params)
   result <- match last (words prefix)
     Some ty => Ok ty
@@ -282,3 +300,55 @@ runGate dir = match prepare dir
 
 test "runtime C definitions match every derived LLVM ABI row" =
   withScratchDir runGate
+
+wideLimitSource : String
+wideLimitSource =
+  """
+sumWide a b c d e f g h i j k l m n o p q = a + q
+call f =
+  let partial = f 1
+  partial 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17
+main = println (call sumWide)
+"""
+
+wideLimit : String -> <Exec, IO, FileRead, FileWrite> Expectation
+wideLimit dir =
+  let source = dir ++ "/wide.mdk"
+  let binary = dir ++ "/wide"
+  match writeFile source wideLimitSource
+    Err e => fail e
+    Ok _ => match boundedVerb (medakaBin ()) ["build", source, "-o", binary]
+      Ok (0, _, _) =>
+        expectSpawnFails
+          binary
+          []
+          "runtime closure application exceeds supported arity"
+      Ok (_, out, err) => fail ("wide closure build failed: " ++ out ++ err)
+      Err e => fail e
+
+test "runtime application above the ABI limit refuses before calling code" =
+  withScratchDir wideLimit
+
+borrowedVectors : String -> <Exec, IO, FileRead> Expectation
+borrowedVectors dir =
+  let binary = dir ++ "/tails"
+  let source = medakaRoot () ++ "/test/wasm/fixtures_modules/tail_sites.mdk"
+  match boundedVerb (medakaBin ()) ["build", source, "-o", binary]
+    Err e => fail e
+    Ok (0, _, _) =>
+      expectEqual
+        (Ok (
+          0,
+          "do=0\n30000000\n30000000\n30000000\nTrue\n30000000\n450000015000000\n30000000\nrdict=0\n",
+          "",
+        ))
+        (boundedVerb binary [])
+    Ok (_, out, err) => fail ("tail-call build failed: " ++ out ++ err)
+
+test "borrowed runtime argument vectors preserve native tail recursion" =
+  withScratchDir borrowedVectors
+
+test "ABI signatures accept parenthesized pointer capture attributes" =
+  expectEqual
+    (Ok "borrow|i64|i64,ptr|returns")
+    (signature [] "define i64 @borrow(i64 %n, ptr captures(none) %args) {")

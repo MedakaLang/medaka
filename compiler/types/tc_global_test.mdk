@@ -30,7 +30,7 @@ import types.tc_global.{
 }
 import list.{range, take, zip}
 import support.util.{contains, joinNl, joinWith}
-import types.tc_env.{tyTabKey}
+import types.tc_env.{tabNameIndex, tyTabKey}
 import types.tc_decls_types.{kindScopeOf}
 import types.repr.{Mono, ppMono}
 import types.tc_solve.{uOblArgs}
@@ -469,7 +469,9 @@ gradedWith : List (List Kind) ->
   ImplEnv ->
   Unit
 gradedWith recorded m ds ce _ =
-  m.mcCells.dataParamKindsRef := flatMap (kindsOfQ ds) recorded
+  let rows = flatMap (kindsOfQ ds) recorded
+  m.mcCells.dataParamKindsRef := rows
+  m.mcCells.dataParamNameIndexRef := tabNameIndex rows
   checkGradedImplHeads m (kindScopeOf m) ce moduleOrdinal ds
 
 -- The table row naming `Q`, as the impl head of [ds] names it, with the kinds [kinds].

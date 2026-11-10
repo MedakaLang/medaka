@@ -34,7 +34,7 @@ closureCaptureStart = 2
 
 export
 runtimeCallArgMax : Int
-runtimeCallArgMax = 8
+runtimeCallArgMax = 16
 
 export
 applyBufferArity : Int
@@ -142,7 +142,7 @@ renderAbiHeader _ = stringConcat [
 (DTypeSig true "closureCaptureStart" (TyCon "Int"))
 (DFunDef false "closureCaptureStart" () (ELit (LInt 2)))
 (DTypeSig true "runtimeCallArgMax" (TyCon "Int"))
-(DFunDef false "runtimeCallArgMax" () (ELit (LInt 8)))
+(DFunDef false "runtimeCallArgMax" () (ELit (LInt 16)))
 (DTypeSig true "applyBufferArity" (TyCon "Int"))
 (DFunDef false "applyBufferArity" () (ELit (LInt 16)))
 (DTypeSig true "siteFileShift" (TyCon "Int"))
@@ -176,7 +176,7 @@ renderAbiHeader _ = stringConcat [
 (DTypeSig true "closureCaptureStart" (TyCon "Int"))
 (DFunDef false "closureCaptureStart" () (ELit (LInt 2)))
 (DTypeSig true "runtimeCallArgMax" (TyCon "Int"))
-(DFunDef false "runtimeCallArgMax" () (ELit (LInt 8)))
+(DFunDef false "runtimeCallArgMax" () (ELit (LInt 16)))
 (DTypeSig true "applyBufferArity" (TyCon "Int"))
 (DFunDef false "applyBufferArity" () (ELit (LInt 16)))
 (DTypeSig true "siteFileShift" (TyCon "Int"))

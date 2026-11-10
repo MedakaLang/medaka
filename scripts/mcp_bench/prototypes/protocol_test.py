@@ -2,7 +2,10 @@ import copy
 import json
 from pathlib import Path
 import unittest
+import subprocess
+import sys
 
+from exercise import assert_child_exited
 from protocol import validate_sequence
 
 
@@ -78,6 +81,27 @@ class ProtocolTest(unittest.TestCase):
             validate_sequence(self.session(dict(self.request, extra=True), self.response))
         with self.assertRaises(ValueError):
             validate_sequence(self.session(self.request, dict(self.response, id="wrong")))
+
+
+@unittest.skipUnless(sys.platform == 'linux', 'the lifecycle harness reads Linux procfs')
+class LifecycleTest(unittest.TestCase):
+    def test_live_child_is_not_accepted(self):
+        child = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)'])
+        try:
+            with self.assertRaisesRegex(AssertionError, 'survived shutdown'):
+                assert_child_exited(child.pid, timeout=0.03)
+        finally:
+            child.kill()
+            child.wait()
+
+    def test_terminating_and_reaped_children_are_accepted(self):
+        child = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)'])
+        try:
+            child.terminate()
+            assert_child_exited(child.pid)
+        finally:
+            child.wait(timeout=2)
+        assert_child_exited(child.pid)
 
 
 if __name__ == "__main__":
