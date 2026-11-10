@@ -18,10 +18,22 @@
 #                            existing golden-bearing fixture holds enough live
 #                            pointer-free cells to expose a head-only free list
 #                            [word_counts.golden, recomputed outside Medaka], N=20
+#   test/gc_stress_fixtures  pap_heap: 20k partial applications held only in a list
+#                            while the collector runs; each PAP cell is the sole
+#                            holder of its closure, so a heap-stored interior pointer
+#                            in a PAP is freed once interior pointers are off
+#                            [pap_heap.golden, computed by hand], N=20
 #   test/process_runtime_fixtures/submission_typed.mdk
 #                            launches a process through the submission worker, the
-#                            second thread kind that allocates
+#                            second GC_pthread_create thread kind; the worker itself
+#                            calls no allocator, so this row covers that thread's
+#                            existence and stack, not allocation
 #                            [expected line pinned in test/process_runtime_test.mdk], N=1
+#
+# Every row runs twice: as built, and with GC_ALL_INTERIOR_POINTERS=1 in the
+# environment (the F1 pass). That variable re-enables interior pointers inside
+# GC_INIT; the runtime must then keep its inline allocator off, or libgc stops
+# tracing each cell's last word and live data is freed.
 #
 # Overrides: MEDAKA_BIN (compiler, default ./medaka), MEDAKA_ROOT (runtime tree the
 # compiler builds against: the seeded-mutant check in scripts/perf_alloc points it
@@ -71,6 +83,20 @@ row() {
     fail=$((fail + 1)); echo "FAIL $name: stdout differs from golden under MDK_GC_STRESS=$n"
     diff "$WORK/$name.want" "$WORK/$name.out" | head -6
   fi
+  # With the inline allocator off every allocation is a counted trip, so the same
+  # cadence would collect hundreds of times more often; 250x keeps the pass fast.
+  n1=$((n * 250))
+  GC_ALL_INTERIOR_POINTERS=1 MDK_GC_STRESS="$n1" run_t 120 "$WORK/$name" >"$WORK/$name.out1" 2>"$WORK/$name.err1"
+  rc=$?
+  if [ "$rc" -ne 0 ]; then
+    fail=$((fail + 1)); echo "FAIL $name: exit $rc under GC_ALL_INTERIOR_POINTERS=1 (MDK_GC_STRESS=$n1): $(tail -1 "$WORK/$name.err1")"; return
+  fi
+  if cmp -s "$WORK/$name.out1" "$WORK/$name.want"; then
+    echo "ok   $name (GC_ALL_INTERIOR_POINTERS=1)"
+  else
+    fail=$((fail + 1)); echo "FAIL $name: stdout differs from golden under GC_ALL_INTERIOR_POINTERS=1"
+    diff "$WORK/$name.want" "$WORK/$name.out1" | head -6
+  fi
 }
 
 SF="$ROOT/test/stack_fixtures"
@@ -88,6 +114,8 @@ row strbuild "$BF/strbuild.mdk" "inline:20000" 50
 row bintrees "$BF/bintrees.mdk" "inline:13107000" 200
 
 row word_counts "$ROOT/test/gc_stress_fixtures/word_counts.mdk" "$ROOT/test/gc_stress_fixtures/word_counts.golden" 20
+
+row pap_heap "$ROOT/test/gc_stress_fixtures/pap_heap.mdk" "$ROOT/test/gc_stress_fixtures/pap_heap.golden" 20
 
 row submission_typed "$ROOT/test/process_runtime_fixtures/submission_typed.mdk" "inline:submitted native passed" 1
 
