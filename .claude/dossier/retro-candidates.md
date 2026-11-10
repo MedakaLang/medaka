@@ -3,15 +3,18 @@
 A general workflow rule enters the sprint skills only on its second independent sighting. The
 first sighting is one entry here (`.claude/agents/sprint-retro.md`, routing question 3). Each
 retro reads this list: a match from a different sprint promotes the entry into the skill named
-in its row, and the adopting PR deletes it here. An entry whose expiry date passes without a
-second sighting is dropped by the next retro's adopting PR. Expiry is six weeks after the first
+in its row, and the orchestrator's retro PR deletes it here. An entry whose expiry date passes
+without a second sighting is dropped by the next retro PR. Expiry is six weeks after the first
 sighting, which is about five sprints at the current pace.
 
 Tool fixes and sprint-family rules never come here; they go to an issue and to
 `.claude/dossier/sprint-families.md`.
 
 Row shape: **rule, in one line** — first sighting (sprint, date): the evidence. Would land in:
-skill and section. Expires: date.
+skill and section. Held: the doubt that kept it here, when it is not just a first sighting
+(`cost`: it would add a per-slice step or a build or gate run to every sprint, so a second
+sighting alone does not promote it; `relevance`: unclear outside the sprint that saw it).
+Expires: date.
 
 ## Open
 
