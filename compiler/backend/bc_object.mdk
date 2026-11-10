@@ -39,6 +39,7 @@ public export data Reference =
   | GlobalDefinition String
   | GlobalImport String String
   | DictionaryDefinition String String (List Int) (List Int) (List Int)
+  | DictionaryTemplate String String (List Int) Int Int
   deriving (Eq, Debug)
 
 public export data SourceSite =
@@ -70,7 +71,7 @@ public export data ObjectFault =
 
 export
 formatVersion : Int
-formatVersion = 1
+formatVersion = 2
 
 numberTag : NumberKind -> Int
 numberTag IntBits = 0
@@ -219,6 +220,14 @@ readReference = defer
           methods
           supers
           prerequisites)
+    9 => defer
+      interfaceKey <- readText
+      instance <- readText
+      methods <- readList 4 readWord
+      supers <- readWord
+      prerequisites <- readWord
+      deferPure
+        (DictionaryTemplate interfaceKey instance methods supers prerequisites)
     _ => BP.failWith "unknown reference tag"
 
 readFunction : BP.ByteParser FunctionCode
@@ -407,6 +416,15 @@ writeReference builder (DictionaryDefinition interfaceKey instance methods super
     writeList builder (writeWord builder) methods
     writeList builder (writeWord builder) supers
     writeList builder (writeWord builder) prerequisites
+
+writeReference builder (DictionaryTemplate interfaceKey instance methods supers prerequisites) =
+  do
+    let _ = writeTag builder 9
+    writeText builder interfaceKey
+    writeText builder instance
+    writeList builder (writeWord builder) methods
+    writeWord builder supers
+    writeWord builder prerequisites
 
 writeFunction : BB.Builder -> FunctionCode -> Result ObjectFault Unit
 writeFunction builder entry = do

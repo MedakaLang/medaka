@@ -96,7 +96,7 @@ V6 measurement, not a commitment (§11, D5).
 
 #### BCO binary framing
 
-`backend.bc_object` defines format version 1. The envelope is `MDKB`, followed by
+`backend.bc_object` defines format version 2. The envelope is `MDKB`, followed by
 little-endian u32 format, ISA and native-ABI versions, a length-prefixed UTF-8 module
 identity, counted constant/reference/function/source-site tables, and an optional
 initializer function index. Strings and code blobs have u32 byte lengths; table counts
@@ -120,6 +120,11 @@ Source sites are either an explicit no-location variant or a UTF-8 file, one-bas
 line and zero-based column (the Core location convention). Synthetic traps index a
 no-location row. Method slots follow the canonical interface layout; dictionary
 definitions retain slot and witness partitions so VM-defined impls can be linked.
+Format 2 adds dictionary templates (reference tag 9): canonical interface and instance
+keys, ordered closed method-function references, and u32 super/require witness counts.
+Templates describe construction layouts, not completed dictionary witnesses; they cannot
+appear as prerequisite references in a static dictionary definition. The linker must
+check their method order and partition sizes against the canonical interface layout.
 
 The codec validates framing, tags, UTF-8, scalar spelling, frame-prefix shape and
 complete consumption. Counts are bounded by the remaining input before list creation.
@@ -201,6 +206,17 @@ typed runtime adapters must implement the C invocation and its source-site ABI.
 
 ISA version 2 adds `LOAD_CAPTURE` at ordinal 96. Its operand indexes the
 function's capture vector, independently of local frame slots.
+ISA version 3 adds `MAKE_DICT` (97) and `NULL_DICT` (98). `MAKE_DICT` takes a
+dictionary-template reference and a count equal to its super plus require counts.
+It consumes witnesses in source push order (supers, then requires), inserts the
+template's closed method closures between those partitions, and pushes the dictionary.
+The native layout is `[hashName(instanceKey) | supers | methods | requires]`; the
+canonical keys, rather than the hash alone, identify its meaning. Allocation must
+check byte-size arithmetic and keep all witnesses and method closures rooted.
+`NULL_DICT` pushes raw word zero for an absent witness, distinct from tagged Unit
+or Int zero. It does not implement method dispatch for an unknown receiver route.
+These instructions specify construction; the VM executor and linker must implement
+the layout and native closure adapters before objects can execute.
 `backend.bc_validate.validateObject` checks decoded BCOs before linking:
 symbolic reference kinds, scalar ranges, frame and capture bounds, closed method
 references, call arities, supported primitive representations, unique switch

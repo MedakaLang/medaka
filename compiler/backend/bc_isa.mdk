@@ -20,6 +20,7 @@ public export data OperandKind =
   | Field
   | ValueKind
   | Capture
+  | Dictionary
   deriving (Eq, Debug)
 
 public export data StackUse = Fixed Int | Counted Int Int deriving (Eq, Debug)
@@ -54,7 +55,7 @@ public export data DecodeFault =
 
 export
 isaVersion : Int
-isaVersion = 2
+isaVersion = 3
 
 -- Value-kind ordinals select representations, not source-level type IDs.
 export
@@ -184,6 +185,8 @@ opcodeRows = [
   row 94 "I64_TO_BITS" [] (Fixed 1) 1 Next (Some "i64ToBits"),
   row 95 "SWITCH_HEADER" [Constant] (Fixed 1) 0 Dispatch None,
   row 96 "LOAD_CAPTURE" [Capture] (Fixed 0) 1 Next None,
+  row 97 "MAKE_DICT" [Dictionary, Count] (Counted 1 0) 1 Next None,
+  row 98 "NULL_DICT" [] (Fixed 0) 1 Next None,
 ]
 
 -- Primitive rows admit only representations with defined scalar operations.
