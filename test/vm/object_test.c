@@ -161,7 +161,7 @@ int vm_object_tests(void) {
   changed = valid; changed.bytes[changed.site] = 1;
   if (rejected(changed, "located sites are not supported")) return 1;
   changed = valid; changed.bytes[changed.size - 1] = 1;
-  if (rejected(changed, "module initializers are not supported")) return 1;
+  if (rejected(changed, "truncated object")) return 1;
 
   const unsigned char empty_return[] = {MDK_BC_RETURN};
   if (rejected(make_object(empty_return, sizeof(empty_return), 0), "operand stack underflow")) return 1;

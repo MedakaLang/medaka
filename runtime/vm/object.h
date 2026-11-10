@@ -29,10 +29,20 @@ typedef struct mdk_vm_dictionary_template {
 } mdk_vm_dictionary_template;
 
 typedef struct {
+  const unsigned char *name;
+  uint32_t name_size;
+  mdk_vm_word value;
+  int written;
+} mdk_vm_global;
+
+typedef struct {
   unsigned kind;
   uint32_t function;
   mdk_vm_dictionary_template *dictionary;
+  mdk_vm_global *global;
 } mdk_vm_reference;
+
+enum mdk_vm_init_state { MDK_VM_LOADED, MDK_VM_INITIALIZING, MDK_VM_READY, MDK_VM_INIT_FAILED };
 
 struct mdk_vm_program {
   const void *identity;
@@ -45,6 +55,9 @@ struct mdk_vm_program {
   mdk_vm_function *functions;
   uint32_t function_count;
   uint32_t site_count;
+  uint32_t initializer;
+  uint32_t global_count;
+  enum mdk_vm_init_state init_state;
 };
 
 static inline uint32_t mdk_vm_u32(const unsigned char *p) {
