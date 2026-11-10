@@ -1,0 +1,27 @@
+--- a/compiler/backend/llvm_text_coverage.mdk
++++ b/compiler/backend/llvm_text_coverage.mdk
+@@ -129,0 +130,15 @@
++
++punctText : Int -> String
++punctText 40 = "("
++punctText 41 = ")"
++punctText 91 = "["
++punctText 93 = "]"
++punctText 123 = "{"
++punctText 125 = "}"
++punctText 60 = "<"
++punctText 62 = ">"
++punctText 44 = ","
++punctText 61 = "="
++punctText 58 = ":"
++punctText 42 = "*"
++punctText _ = panic "punctText: non-punctuation byte"
+@@ -291 +306,2 @@
+-    let end = if punct c then i + 1 else wordEnd bytes i
++    let isPunct = punct c
++    let end = if isPunct then i + 1 else wordEnd bytes i
+@@ -301 +317,3 @@
+-          (if c == 64 then
++          (if isPunct then
++            punctText c
++          else if c == 64 then
