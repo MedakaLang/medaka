@@ -403,6 +403,8 @@ decend1:
 ; mdk-module program
 @mdk_runtime_abi_2 = external constant i64
 ; mdk-module program
+@mdk_program_abi_2 = constant i64 2
+; mdk-module program
 define internal i64 @mdk.slot.5f5f757365725f5f3a3a45717c496e747c.6571(i64 %clos, i64 %dict, i64 %arg0, i64 %arg1) {
 entry:
   %t0 = call i64 @mdk.impl.496e74.6571(i64 %arg0, i64 %arg1)

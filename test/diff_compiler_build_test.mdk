@@ -326,6 +326,8 @@ abiProbeRow dir root marker buildArgs =
   let obj = "\{dir}/out"
   let argv =
     [
+        "-u",
+        "MEDAKA_STRICT",
         "MEDAKA_ROOT=\{root}",
         "MEDAKA_EMITTER=\{dir}/emitter",
         "TEST_IR_MARKER=\{marker}",

@@ -622,6 +622,8 @@ decend1:
 ; mdk-module program
 @mdk_runtime_abi_2 = external constant i64
 ; mdk-module program
+@mdk_program_abi_2 = constant i64 2
+; mdk-module program
 @mdk.gen.dictcell.70726f6772616d..0 = internal constant [3 x i64] [i64 281474976710656, i64 9, i64 562949953421315]
 ; mdk-module program
 @mdk.gen.dictcell.70726f6772616d..1 = internal constant [3 x i64] [i64 281474976710656, i64 5, i64 ptrtoint (ptr @mdk.gen.dictcell.70726f6772616d..0 to i64)]

@@ -1,21 +1,21 @@
 {
   "schema": 1,
   "source_pins": {
-    "runtime/medaka_rt.c": "1af26fbefa3747286e95d60ff5ad9966b4991b7809748750200a41ccdecfee0b",
+    "runtime/medaka_rt.c": "500a080fb6883777bfa96b4dd022d1e67573de870d0cc6ebcde0d2d6caa3d18d",
     "runtime/medaka_process.c": "63f394aabd70597d8a343620b80da1731ad91d382061fec541f07647b1558242",
     "stdlib/core.mdk": "1287a1e1f41d960f8328f2dde3d999aefb3edd216bc5f64e03a5c697374841db",
     "compiler/medaka.toml": "71e3b0f835a66dbbbd249d91241c006a978d0e5f0f9b760b4eff9f98cf31a5e1",
     "runtime/medaka_runtime.h": "ba247ac2ee795ab257abcb51662d14a4633aa792f6060e395b120e87488f16ed",
     "runtime/medaka_process.h": "26c92d0355c48a996d20f7d43549100561b55fa50ed05a096b2d84316f1e2c09",
-    "runtime/medaka_abi.h": "c641e9581a80e7fbd836036f1aa1062b1dae9f06b9f3c06d3eabb3a2267ae4a2",
+    "runtime/medaka_abi.h": "f7f95d06f011bfcb5091468da5ccab5e9093351debb968b3ed88d1a55cfdc68a",
     "scripts/mcp_bench/prototypes/stdio_lease_fixture.c": "a99872a781484c00e719d27c57bd30c4d04d04d1161b4fc682ec04391105fa68",
-    "scripts/mcp_bench/prototypes/stdio_lease_probe.py": "53214f2de906cddffdfbff70f6aa328fbac7550f1e1c5d0087999a3e6df0bcd1",
+    "scripts/mcp_bench/prototypes/stdio_lease_probe.py": "27e9c71de053679e0330da120ed890ed47c74345005085fa447855441c37e14a",
     "scripts/mcp_bench/prototypes/stdio_descriptor_census.py": "dc0d9c2a8b6b37d224f95695772d25cdb0c8eef4889113ba046fdc2fab69ccac",
     "scripts/mcp_bench/prototypes/stdio_lease_cases/legacy_read.mdk": "69be3f31c63621884395553167019b810e39ad5bffbf0a7c62aaa60f714752b7"
   },
   "patches": {
     "stdio_lease_runtime.c": {
-      "source": "341490125bd63630fd4c8c1a397f7689e9e159d741e284b49fad2890da0c10e7",
+      "source": "337ac640eec1f17b4c3a0ff2bdd4804dbb79fddfddc458037b4ea860d2364ec5",
       "patch": "4445065747ff4049fbabe3a1f08edcd76809ebdd8bbb3c5341abadf12d0cce28"
     },
     "stdio_lease_process.c": {

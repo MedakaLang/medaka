@@ -4,6 +4,7 @@
 
 #define MDK_ABI_VERSION 2
 #define MDK_ABI_SYMBOL mdk_runtime_abi_2
+#define MDK_PROGRAM_ABI_SYMBOL mdk_program_abi_2
 #define MDK_WORD_BYTES 8
 #define MDK_TAG_SHIFT 4294967296LL
 #define MDK_RESERVED_BASE 65536LL

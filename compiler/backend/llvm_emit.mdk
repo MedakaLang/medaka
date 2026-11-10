@@ -14157,6 +14157,12 @@ emitAbiGlobals e =
     e
     (declareSymbol (Foreign runtimeSym) (DataProto "i64") moduleOrigin)
   emitGlobal e "@\{runtimeSym} = external constant i64"
+  if e.input.emitHalf == emitHalfPrelude then
+    ()
+  else
+    let programSym = LN.llvmName LN.LProgramAbi
+    registerGlobal e False programSym "i64"
+    emitGlobal e "@\{programSym} = constant i64 \{intToString abiVersion}"
   if e.input.emitHalf == emitHalfWhole then
     ()
   else

@@ -31,6 +31,7 @@ public export data LlvmName =
   | LSlotCall Int
   | LVectorCall Int
   | LRuntimeAbi
+  | LProgramAbi
   | LPreludeAbi
   | LSuperCount String
   | LConstructor String
@@ -71,6 +72,7 @@ llvmName (LSlotClosure key method) =
 llvmName (LSlotCall arity) = "mdk.slotcall." ++ intToString arity
 llvmName (LVectorCall arity) = "mdk.vectorcall." ++ intToString arity
 llvmName LRuntimeAbi = "mdk_runtime_abi_" ++ intToString abiVersion
+llvmName LProgramAbi = "mdk_program_abi_" ++ intToString abiVersion
 llvmName LPreludeAbi = "mdk.prelude.abi." ++ intToString abiVersion
 llvmName (LSuperCount iface) = "mdk.supers." ++ encodeComponent iface
 llvmName (LConstructor name) = "mdk.ctor." ++ encodeComponent name

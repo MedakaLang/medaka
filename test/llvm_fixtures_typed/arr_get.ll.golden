@@ -263,5 +263,7 @@ entry:
 @mdk_disc_none = private unnamed_addr constant i64 -1
 ; mdk-module program
 @mdk_runtime_abi_2 = external constant i64
+; mdk-module program
+@mdk_program_abi_2 = constant i64 2
 ; mdk-module module.5f5f757365725f5f
 @mdk.global.6d356635663735373336353732356635665f5f617272 = global i64 0

@@ -614,7 +614,10 @@ vectors are read-only and never retained by either runtime application or a
 vector entry; PAPs copy their elements. The LLVM runtime declaration carries
 `nocapture readonly` so callers can rely on this contract without LTO. The buffer
 constant sizes the PAP stack buffer; larger accumulated vectors use heap storage.
-No universal tail-call guarantee is implied by this ABI.
+No universal tail-call guarantee is implied by this ABI. Versioned runtime and
+program symbols make the compatibility check bidirectional: new code rejects an
+old runtime, and the runtime rejects code emitted with an older closure layout.
+A separate versioned symbol protects split prelude objects.
 
 ### 8.6 The shared contract + the WasmGC encoding (reconciliation)
 

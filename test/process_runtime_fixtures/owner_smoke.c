@@ -1,6 +1,7 @@
 #define _GNU_SOURCE
 #include "medaka_process.h"
 #include "medaka_runtime.h"
+const long long MDK_PROGRAM_ABI_SYMBOL = MDK_ABI_VERSION;
 #include <assert.h>
 #include <errno.h>
 #include <fcntl.h>

@@ -4664,6 +4664,7 @@ long long mdk_net_try_send_bytes_from(long long fd_tagged, long long bb,
  * pthread_create'd thread would be invisible to the collector and its live
  * objects would be reclaimed mid-run. */
 extern int mdk_program_main(int argc, char **argv);
+extern const volatile long long MDK_PROGRAM_ABI_SYMBOL;
 
 struct mdk_main_args {
   int argc;
@@ -4781,6 +4782,8 @@ static void *mdk_main_thread(void *p) {
 }
 
 int main(int argc, char **argv) {
+  /* A stale emitter must not link its incompatible closure layout. */
+  (void)MDK_PROGRAM_ABI_SYMBOL;
   if (mdk_process_submission_init) mdk_process_submission_init();
   struct mdk_main_args a;
   a.argc = argc;

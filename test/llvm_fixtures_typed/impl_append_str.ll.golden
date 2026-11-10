@@ -254,6 +254,8 @@ entry:
 ; mdk-module program
 @mdk_runtime_abi_2 = external constant i64
 ; mdk-module program
+@mdk_program_abi_2 = constant i64 2
+; mdk-module program
 @mdk.gen.string.70726f6772616d..0 = private unnamed_addr constant { i64, i64, i64, [4 x i8] } { i64 1, i64 3, i64 3, [4 x i8] c"\66\6F\6F\00" }
 ; mdk-module program
 @mdk.gen.string.70726f6772616d..1 = private unnamed_addr constant { i64, i64, i64, [4 x i8] } { i64 1, i64 3, i64 3, [4 x i8] c"\62\61\72\00" }

@@ -69,6 +69,7 @@ renderAbiHeader _ = stringConcat [
   "\n",
   "#define MDK_ABI_VERSION \{intToString abiVersion}\n",
   "#define MDK_ABI_SYMBOL mdk_runtime_abi_\{intToString abiVersion}\n",
+  "#define MDK_PROGRAM_ABI_SYMBOL mdk_program_abi_\{intToString abiVersion}\n",
   "#define MDK_WORD_BYTES \{intToString wordBytes}\n",
   "#define MDK_TAG_SHIFT \{intToString ctorTagShift}LL\n",
   "#define MDK_RESERVED_BASE \{intToString reservedTypeBase}LL\n",
