@@ -1,0 +1,25 @@
+-- Persistent ordered map with Int keys: 200k inserts, 200k lookups, one fold.
+import map.{Map(..), get, set, size, foldlWithKey}
+
+next : Int -> Int
+next x = x * 48271 % 2147483647
+
+fill : Int -> Int -> Map Int Int -> Map Int Int
+fill n x m = if n == 0 then m else fill (n - 1) (next x) (set (x % 100000) n m)
+
+probe : Int -> Int -> Map Int Int -> Int -> Int
+probe n x m acc =
+  if n == 0 then
+    acc
+  else
+    probe (n - 1) (next x) m (acc + optionOr 0 (get (x % 100000) m))
+
+workload : Unit -> Int
+workload _ =
+  let m = fill 200000 42 Tip
+  let hits = probe 200000 7 m 0
+  let keys = foldlWithKey (a k _ => a + k) 0 m
+  size m + hits + keys
+
+main : <IO> Unit
+main = putStrLn (intToString (workload ()))

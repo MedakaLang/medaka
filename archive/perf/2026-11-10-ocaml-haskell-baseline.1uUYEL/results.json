@@ -1,0 +1,2840 @@
+{
+ "bintrees": {
+  "agree": true,
+  "haskell": {
+   "alloc_bytes": 88792,
+   "copied_bytes": 3272,
+   "cpu_s": 0.0407,
+   "ir": 393870632,
+   "max_residency_bytes": 44328,
+   "mm_ir": 176051,
+   "rss_kib": 14996,
+   "stdout": "13107100",
+   "top": [
+    [
+     "stg_ret_p_info'2",
+     353920520
+    ],
+    [
+     "Main_mainzuzdszdwloop_info",
+     39324769
+    ],
+    [
+     "evacuate",
+     91429
+    ],
+    [
+     "do_lookup_x",
+     88065
+    ],
+    [
+     "scavenge_loop",
+     34906
+    ],
+    [
+     "allocNursery",
+     25703
+    ],
+    [
+     "_dl_lookup_symbol_x",
+     25187
+    ],
+    [
+     "_dl_lookup_symbol_x",
+     23144
+    ],
+    [
+     "strcmp",
+     22790
+    ],
+    [
+     "_dl_relocate_object_no_relro",
+     22322
+    ],
+    [
+     "freeHashTable",
+     18560
+    ],
+    [
+     "_dl_relocate_object_no_relro",
+     15808
+    ]
+   ],
+   "wall_s": 0.0422
+  },
+  "medaka": {
+   "alloc_bytes": 419428512,
+   "cpu_s": 0.2248,
+   "ir": 1951443589,
+   "mm_ir": 937139845,
+   "rss_kib": 14996,
+   "stdout": "13107100",
+   "top": [
+    [
+     "mdk.user.6d363236393665373437323635363537335f5f636865636b.llvm.11538340944174422572'2",
+     707781800
+    ],
+    [
+     "mdk_alloc",
+     313852853
+    ],
+    [
+     "mdk.user.6d363236393665373437323635363537335f5f6d616b65.llvm.11538340944174422572'2",
+     281799800
+    ],
+    [
+     "GC_allochblk_nth",
+     158203108
+    ],
+    [
+     "GC_build_fl",
+     120715758
+    ],
+    [
+     "GC_mark_from",
+     84079396
+    ],
+    [
+     "GC_end_stubborn_change",
+     65535505
+    ],
+    [
+     "GC_allochblk",
+     53178685
+    ],
+    [
+     "GC_push_contents_hdr.isra.0",
+     29120205
+    ],
+    [
+     "GC_clear_stack_inner'2",
+     13041790
+    ],
+    [
+     "GC_generic_malloc_many",
+     12721971
+    ],
+    [
+     "GC_clear_hdr_marks",
+     12395215
+    ]
+   ],
+   "wall_s": 0.2273
+  },
+  "ocaml": {
+   "alloc_bytes": 157285096,
+   "cpu_s": 0.1513,
+   "ir": 1903717396,
+   "major_collections": 97,
+   "minor_collections": 123,
+   "mm_ir": 866401101,
+   "promoted_bytes": 90163624,
+   "rss_kib": 14996,
+   "stdout": "13107100",
+   "top": [
+    [
+     "do_some_marking",
+     386823933
+    ],
+    [
+     "camlBintrees.check_275'2",
+     353890800
+    ],
+    [
+     "oldify_one",
+     289315452
+    ],
+    [
+     "camlBintrees.make_273'2",
+     216268342
+    ],
+    [
+     "caml_shared_try_alloc",
+     213635915
+    ],
+    [
+     "pool_sweep",
+     208386470
+    ],
+    [
+     "oldify_mopup",
+     154033976
+    ],
+    [
+     "try_update_object_header",
+     78893115
+    ],
+    [
+     "caml_sweep",
+     322166
+    ],
+    [
+     "caml_darken",
+     203521
+    ],
+    [
+     "pthread_mutex_lock@@GLIBC_2.2.5",
+     181837
+    ],
+    [
+     "caml_scan_global_roots",
+     147634
+    ]
+   ],
+   "wall_s": 0.1519
+  }
+ },
+ "closures": {
+  "agree": true,
+  "haskell": {
+   "alloc_bytes": 50232,
+   "copied_bytes": 3272,
+   "cpu_s": 0.1127,
+   "ir": 300624417,
+   "max_residency_bytes": 44328,
+   "mm_ir": 175439,
+   "rss_kib": 14996,
+   "stdout": "4005",
+   "top": [
+    [
+     "Main_zdwgo_info",
+     300000015
+    ],
+    [
+     "evacuate",
+     91429
+    ],
+    [
+     "do_lookup_x",
+     88065
+    ],
+    [
+     "scavenge_loop",
+     34906
+    ],
+    [
+     "allocNursery",
+     25703
+    ],
+    [
+     "_dl_lookup_symbol_x",
+     25187
+    ],
+    [
+     "_dl_lookup_symbol_x",
+     23144
+    ],
+    [
+     "strcmp",
+     22790
+    ],
+    [
+     "_dl_relocate_object_no_relro",
+     22322
+    ],
+    [
+     "freeHashTable",
+     18560
+    ],
+    [
+     "_dl_relocate_object_no_relro",
+     15808
+    ],
+    [
+     "_dl_relocate_object_no_relro",
+     13973
+    ]
+   ],
+   "wall_s": 0.1132
+  },
+  "medaka": {
+   "alloc_bytes": 1056,
+   "cpu_s": 0.1313,
+   "ir": 480837246,
+   "mm_ir": 390723,
+   "rss_kib": 14996,
+   "stdout": "4005",
+   "top": [
+    [
+     "mdk_program_main",
+     480000109
+    ],
+    [
+     "GC_mark_from",
+     312801
+    ],
+    [
+     "__memset_avx2_unaligned_erms",
+     114947
+    ],
+    [
+     "__vfscanf_internal",
+     48727
+    ],
+    [
+     "do_lookup_x",
+     48045
+    ],
+    [
+     "____strtoul_l_internal",
+     24708
+    ],
+    [
+     "GC_apply_to_all_blocks",
+     18474
+    ],
+    [
+     "_dl_relocate_object_no_relro",
+     17489
+    ],
+    [
+     "_dl_lookup_symbol_x",
+     16351
+    ],
+    [
+     "_dl_lookup_symbol_x",
+     14856
+    ],
+    [
+     "strcmp",
+     14489
+    ],
+    [
+     "__GI___tunables_init",
+     12685
+    ]
+   ],
+   "wall_s": 0.132
+  },
+  "ocaml": {
+   "alloc_bytes": 2400001088,
+   "cpu_s": 0.1571,
+   "ir": 2014446795,
+   "major_collections": 1,
+   "minor_collections": 1144,
+   "mm_ir": 2425363,
+   "promoted_bytes": 448,
+   "rss_kib": 14996,
+   "stdout": "4005",
+   "top": [
+    [
+     "camlClosures.go_279'2",
+     1019202652
+    ],
+    [
+     "camlClosures.fun_305",
+     480000000
+    ],
+    [
+     "camlClosures.fun_299",
+     420000000
+    ],
+    [
+     "camlClosures.fun_296",
+     90000000
+    ],
+    [
+     "camlClosures.go_279",
+     891127
+    ],
+    [
+     "caml_gc_log",
+     345824
+    ],
+    [
+     "update_major_slice_work",
+     231088
+    ],
+    [
+     "caml_empty_minor_heap_promote",
+     219754
+    ],
+    [
+     "major_collection_slice",
+     196923
+    ],
+    [
+     "caml_call_gc'2",
+     176099
+    ],
+    [
+     "caml_gc_message",
+     174040
+    ],
+    [
+     "oldify_one",
+     166073
+    ]
+   ],
+   "wall_s": 0.1578
+  }
+ },
+ "collatz": {
+  "agree": true,
+  "haskell": {
+   "alloc_bytes": 50432,
+   "copied_bytes": 3272,
+   "cpu_s": 0.2668,
+   "ir": 2079967659,
+   "max_residency_bytes": 44328,
+   "mm_ir": 175439,
+   "rss_kib": 15124,
+   "stdout": "131434424",
+   "top": [
+    [
+     "Main_zdwloop_info",
+     2079342855
+    ],
+    [
+     "evacuate",
+     91429
+    ],
+    [
+     "do_lookup_x",
+     88065
+    ],
+    [
+     "scavenge_loop",
+     34906
+    ],
+    [
+     "allocNursery",
+     25703
+    ],
+    [
+     "_dl_lookup_symbol_x",
+     25187
+    ],
+    [
+     "_dl_lookup_symbol_x",
+     23144
+    ],
+    [
+     "strcmp",
+     22790
+    ],
+    [
+     "_dl_relocate_object_no_relro",
+     22322
+    ],
+    [
+     "freeHashTable",
+     18560
+    ],
+    [
+     "_dl_relocate_object_no_relro",
+     15808
+    ],
+    [
+     "_dl_relocate_object_no_relro",
+     13973
+    ]
+   ],
+   "wall_s": 0.2673
+  },
+  "medaka": {
+   "alloc_bytes": 1072,
+   "cpu_s": 0.2475,
+   "ir": 1632047789,
+   "mm_ir": 390782,
+   "rss_kib": 15124,
+   "stdout": "131434424",
+   "top": [
+    [
+     "mdk_program_main",
+     1631210636
+    ],
+    [
+     "GC_mark_from",
+     312801
+    ],
+    [
+     "__memset_avx2_unaligned_erms",
+     114947
+    ],
+    [
+     "__vfscanf_internal",
+     48727
+    ],
+    [
+     "do_lookup_x",
+     48045
+    ],
+    [
+     "____strtoul_l_internal",
+     24708
+    ],
+    [
+     "GC_apply_to_all_blocks",
+     18474
+    ],
+    [
+     "_dl_relocate_object_no_relro",
+     17489
+    ],
+    [
+     "_dl_lookup_symbol_x",
+     16351
+    ],
+    [
+     "_dl_lookup_symbol_x",
+     14856
+    ],
+    [
+     "strcmp",
+     14489
+    ],
+    [
+     "__GI___tunables_init",
+     12685
+    ]
+   ],
+   "wall_s": 0.2479
+  },
+  "ocaml": {
+   "alloc_bytes": 1096,
+   "cpu_s": 0.3093,
+   "ir": 2693718140,
+   "major_collections": 0,
+   "minor_collections": 0,
+   "mm_ir": 21968,
+   "promoted_bytes": 0,
+   "rss_kib": 15124,
+   "stdout": "131434424",
+   "top": [
+    [
+     "camlCollatz.steps_270'2",
+     2658796440
+    ],
+    [
+     "camlCollatz.steps_270",
+     20499986
+    ],
+    [
+     "camlCollatz.loop_273",
+     14000011
+    ],
+    [
+     "do_lookup_x",
+     73922
+    ],
+    [
+     "__memset_avx2_unaligned_erms",
+     54543
+    ],
+    [
+     "strcmp",
+     27626
+    ],
+    [
+     "_dl_lookup_symbol_x",
+     26158
+    ],
+    [
+     "_dl_relocate_object_no_relro",
+     24972
+    ],
+    [
+     "_dl_lookup_symbol_x",
+     19222
+    ],
+    [
+     "check_match",
+     16292
+    ],
+    [
+     "_dl_relocate_object_no_relro",
+     14736
+    ],
+    [
+     "_dl_relocate_object_no_relro",
+     13948
+    ]
+   ],
+   "wall_s": 0.3099
+  }
+ },
+ "exprsimp": {
+  "agree": true,
+  "haskell": {
+   "alloc_bytes": 265374072,
+   "copied_bytes": 5069304,
+   "cpu_s": 0.2376,
+   "ir": 851427720,
+   "max_residency_bytes": 126392,
+   "mm_ir": 30044150,
+   "rss_kib": 15124,
+   "stdout": "630747",
+   "top": [
+    [
+     "stg_ret_p_info'2",
+     455459479
+    ],
+    [
+     "ghczmprim_GHCziTypes_Izh_con_info'2",
+     348561327
+    ],
+    [
+     "evacuate",
+     19888564
+    ],
+    [
+     "stg_ret_n_info'2",
+     15382132
+    ],
+    [
+     "scavenge_block",
+     5109796
+    ],
+    [
+     "stg_gc_noregs'2",
+     4146288
+    ],
+    [
+     "stg_ret_n_info",
+     519738
+    ],
+    [
+     "stg_ret_p_info",
+     482998
+    ],
+    [
+     "stg_gc_unpt_r1'2",
+     251376
+    ],
+    [
+     "todo_block_full",
+     240796
+    ],
+    [
+     "scavenge_loop",
+     173427
+    ],
+    [
+     "freeGroup",
+     107777
+    ]
+   ],
+   "wall_s": 0.2382
+  },
+  "medaka": {
+   "alloc_bytes": 314658704,
+   "cpu_s": 0.278,
+   "ir": 1705710253,
+   "mm_ir": 701202472,
+   "rss_kib": 15124,
+   "stdout": "630747",
+   "top": [
+    [
+     "mdk.user.6d363537383730373237333639366437305f5f73696d70.llvm.15535784541636872952'2",
+     382786429
+    ],
+    [
+     "mdk_alloc",
+     235448873
+    ],
+    [
+     "mdk.user.6d363537383730373237333639366437305f5f6576616c.llvm.15535784541636872952'2",
+     230389685
+    ],
+    [
+     "mdk.user.6d363537383730373237333639366437305f5f636f756e74.llvm.15535784541636872952'2",
+     176290448
+    ],
+    [
+     "GC_allochblk_nth",
+     103699984
+    ],
+    [
+     "mdk.user.6d363537383730373237333639366437305f5f6275696c64.llvm.15535784541636872952'2",
+     99340247
+    ],
+    [
+     "mdk.user.6d363537383730373237333639366437305f5f6465726976.llvm.15535784541636872952'2",
+     94250753
+    ],
+    [
+     "GC_build_fl",
+     89738341
+    ],
+    [
+     "GC_mark_from",
+     76608331
+    ],
+    [
+     "GC_end_stubborn_change",
+     49164715
+    ],
+    [
+     "GC_allochblk",
+     34911379
+    ],
+    [
+     "GC_push_contents_hdr.isra.0",
+     16740485
+    ]
+   ],
+   "wall_s": 0.2816
+  },
+  "ocaml": {
+   "alloc_bytes": 181478752,
+   "cpu_s": 0.2106,
+   "ir": 893009717,
+   "major_collections": 61,
+   "minor_collections": 117,
+   "mm_ir": 90104992,
+   "promoted_bytes": 9113336,
+   "rss_kib": 15124,
+   "stdout": "630747",
+   "top": [
+    [
+     "camlExprsimp.eval_320'2",
+     198328374
+    ],
+    [
+     "camlExprsimp.simp_313'2",
+     180086992
+    ],
+    [
+     "camlExprsimp.count_329'2",
+     113720848
+    ],
+    [
+     "camlExprsimp.build_276'2",
+     100953754
+    ],
+    [
+     "camlExprsimp.simp_add_288'2",
+     60842482
+    ],
+    [
+     "camlExprsimp.deriv_281'2",
+     57284924
+    ],
+    [
+     "camlExprsimp.simp_mul_298'2",
+     44174634
+    ],
+    [
+     "oldify_one",
+     32986229
+    ],
+    [
+     "pool_sweep",
+     23022077
+    ],
+    [
+     "caml_shared_try_alloc",
+     22236670
+    ],
+    [
+     "camlExprsimp.simp_neg_308'2",
+     19037899
+    ],
+    [
+     "do_some_marking",
+     17786936
+    ]
+   ],
+   "wall_s": 0.211
+  }
+ },
+ "fib": {
+  "agree": true,
+  "haskell": {
+   "alloc_bytes": 83160,
+   "copied_bytes": 3272,
+   "cpu_s": 0.1473,
+   "ir": 1771515915,
+   "max_residency_bytes": 44328,
+   "mm_ir": 175670,
+   "rss_kib": 15124,
+   "stdout": "39088169",
+   "top": [
+    [
+     "Main_zdwfib_info'2",
+     1770887579
+    ],
+    [
+     "evacuate",
+     91429
+    ],
+    [
+     "do_lookup_x",
+     88422
+    ],
+    [
+     "scavenge_loop",
+     34906
+    ],
+    [
+     "allocNursery",
+     25703
+    ],
+    [
+     "_dl_lookup_symbol_x",
+     25286
+    ],
+    [
+     "_dl_lookup_symbol_x",
+     23186
+    ],
+    [
+     "strcmp",
+     23006
+    ],
+    [
+     "_dl_relocate_object_no_relro",
+     22322
+    ],
+    [
+     "freeHashTable",
+     18560
+    ],
+    [
+     "_dl_relocate_object_no_relro",
+     15808
+    ],
+    [
+     "_dl_relocate_object_no_relro",
+     13973
+    ]
+   ],
+   "wall_s": 0.1478
+  },
+  "medaka": {
+   "alloc_bytes": 1072,
+   "cpu_s": 0.1762,
+   "ir": 1961462831,
+   "mm_ir": 390766,
+   "rss_kib": 15124,
+   "stdout": "39088169",
+   "top": [
+    [
+     "mdk.user.6d3636363936325f5f666962.llvm.13841118626508890901'2",
+     1960625524
+    ],
+    [
+     "GC_mark_from",
+     312785
+    ],
+    [
+     "__memset_avx2_unaligned_erms",
+     114947
+    ],
+    [
+     "__vfscanf_internal",
+     48727
+    ],
+    [
+     "do_lookup_x",
+     48045
+    ],
+    [
+     "____strtoul_l_internal",
+     24708
+    ],
+    [
+     "GC_apply_to_all_blocks",
+     18474
+    ],
+    [
+     "_dl_relocate_object_no_relro",
+     17489
+    ],
+    [
+     "_dl_lookup_symbol_x",
+     16351
+    ],
+    [
+     "_dl_lookup_symbol_x",
+     14856
+    ],
+    [
+     "strcmp",
+     14489
+    ],
+    [
+     "__GI___tunables_init",
+     12685
+    ]
+   ],
+   "wall_s": 0.1766
+  },
+  "ocaml": {
+   "alloc_bytes": 1096,
+   "cpu_s": 0.18,
+   "ir": 1644811813,
+   "major_collections": 0,
+   "minor_collections": 0,
+   "mm_ir": 21968,
+   "promoted_bytes": 0,
+   "rss_kib": 15124,
+   "stdout": "39088169",
+   "top": [
+    [
+     "camlFib.fib_270'2",
+     1644395600
+    ],
+    [
+     "do_lookup_x",
+     73922
+    ],
+    [
+     "__memset_avx2_unaligned_erms",
+     54543
+    ],
+    [
+     "_dl_lookup_symbol_x",
+     26158
+    ],
+    [
+     "_dl_relocate_object_no_relro",
+     24972
+    ],
+    [
+     "strcmp",
+     22271
+    ],
+    [
+     "_dl_lookup_symbol_x",
+     19222
+    ],
+    [
+     "check_match",
+     16292
+    ],
+    [
+     "_dl_relocate_object_no_relro",
+     14716
+    ],
+    [
+     "_dl_relocate_object_no_relro",
+     13916
+    ],
+    [
+     "__GI___tunables_init",
+     12468
+    ],
+    [
+     "caml_plat_mutex_init",
+     10480
+    ]
+   ],
+   "wall_s": 0.1804
+  }
+ },
+ "hashbench": {
+  "agree": true,
+  "medaka": {
+   "alloc_bytes": 33628976,
+   "cpu_s": 0.0512,
+   "ir": 176918946,
+   "mm_ir": 106362184,
+   "rss_kib": 20772,
+   "stdout": "16220896525",
+   "top": [
+    [
+     "mdk_program_main",
+     48829262
+    ],
+    [
+     "GC_mark_from",
+     28234406
+    ],
+    [
+     "mdk_alloc",
+     22523441
+    ],
+    [
+     "GC_push_contents_hdr.isra.0",
+     12272103
+    ],
+    [
+     "mdk.gen.lambda.6d6f64756c652e36383631373336383566366436313730..0",
+     11105020
+    ],
+    [
+     "GC_reclaim_generic",
+     9377217
+    ],
+    [
+     "GC_allochblk_nth",
+     7977528
+    ],
+    [
+     "GC_build_fl",
+     6212726
+    ],
+    [
+     "mdk_append",
+     5586998
+    ],
+    [
+     "GC_header_cache_miss",
+     4838746
+    ],
+    [
+     "GC_end_stubborn_change",
+     4706405
+    ],
+    [
+     "GC_allochblk",
+     2639889
+    ]
+   ],
+   "wall_s": 0.0517
+  },
+  "ocaml": {
+   "alloc_bytes": 11786008,
+   "cpu_s": 0.0571,
+   "ir": 258999625,
+   "major_collections": 7,
+   "minor_collections": 9,
+   "mm_ir": 49836250,
+   "promoted_bytes": 5625304,
+   "rss_kib": 15124,
+   "stdout": "16220896525",
+   "top": [
+    [
+     "compare_val",
+     34487901
+    ],
+    [
+     "do_some_marking",
+     24280904
+    ],
+    [
+     "camlHashbench.probe_357'2",
+     23826869
+    ],
+    [
+     "camlHashbench.fill_273'2",
+     22799799
+    ],
+    [
+     "oldify_one",
+     16413030
+    ],
+    [
+     "caml_modify",
+     14892151
+    ],
+    [
+     "camlStdlib__Hashtbl.insert_bucket_759'2",
+     13065811
+    ],
+    [
+     "caml_shared_try_alloc",
+     12002459
+    ],
+    [
+     "camlStdlib__Hashtbl.find_opt_1379'2",
+     11668028
+    ],
+    [
+     "camlStdlib__Hashtbl.key_index_1329'2",
+     10621020
+    ],
+    [
+     "camlStdlib__Hashtbl.replace_bucket_1401'2",
+     9959010
+    ],
+    [
+     "camlStdlib__Hashtbl.replace_1408'2",
+     8478773
+    ]
+   ],
+   "wall_s": 0.0575
+  }
+ },
+ "listops": {
+  "agree": true,
+  "haskell": {
+   "alloc_bytes": 50592,
+   "copied_bytes": 3272,
+   "cpu_s": 0.0028,
+   "ir": 30625144,
+   "max_residency_bytes": 44328,
+   "mm_ir": 175439,
+   "rss_kib": 15124,
+   "stdout": "3000003000000",
+   "top": [
+    [
+     "Main_zdwgo3_info",
+     30000012
+    ],
+    [
+     "evacuate",
+     91429
+    ],
+    [
+     "do_lookup_x",
+     88065
+    ],
+    [
+     "scavenge_loop",
+     34906
+    ],
+    [
+     "allocNursery",
+     25703
+    ],
+    [
+     "_dl_lookup_symbol_x",
+     25187
+    ],
+    [
+     "_dl_lookup_symbol_x",
+     23144
+    ],
+    [
+     "strcmp",
+     22790
+    ],
+    [
+     "_dl_relocate_object_no_relro",
+     22322
+    ],
+    [
+     "freeHashTable",
+     18560
+    ],
+    [
+     "_dl_relocate_object_no_relro",
+     15808
+    ],
+    [
+     "_dl_relocate_object_no_relro",
+     13973
+    ]
+   ],
+   "wall_s": 0.0031
+  },
+  "medaka": {
+   "alloc_bytes": 160003328,
+   "cpu_s": 0.1604,
+   "ir": 719638848,
+   "mm_ir": 580942013,
+   "rss_kib": 171956,
+   "stdout": "3000003000000",
+   "top": [
+    [
+     "GC_mark_from",
+     159086843
+    ],
+    [
+     "mdk_program_main",
+     130000300
+    ],
+    [
+     "mdk_alloc",
+     119726358
+    ],
+    [
+     "GC_push_contents_hdr.isra.0",
+     92304096
+    ],
+    [
+     "GC_allochblk_nth",
+     80934803
+    ],
+    [
+     "GC_build_fl",
+     46096098
+    ],
+    [
+     "GC_allochblk",
+     26536656
+    ],
+    [
+     "GC_end_stubborn_change",
+     25000005
+    ],
+    [
+     "GC_clear_stack_inner'2",
+     4973578
+    ],
+    [
+     "GC_generic_malloc_many",
+     4838769
+    ],
+    [
+     "GC_clear_hdr_marks",
+     3487559
+    ],
+    [
+     "get_index",
+     3055675
+    ]
+   ],
+   "wall_s": 0.1609
+  },
+  "ocaml": {
+   "alloc_bytes": 120001096,
+   "cpu_s": 0.1592,
+   "ir": 1933913576,
+   "major_collections": 10,
+   "minor_collections": 62,
+   "mm_ir": 1007531927,
+   "promoted_bytes": 119536072,
+   "rss_kib": 103844,
+   "stdout": "3000003000000",
+   "top": [
+    [
+     "do_some_marking",
+     561702541
+    ],
+    [
+     "oldify_one",
+     383528928
+    ],
+    [
+     "caml_shared_try_alloc",
+     289161344
+    ],
+    [
+     "oldify_mopup",
+     174326239
+    ],
+    [
+     "pool_sweep",
+     159824997
+    ],
+    [
+     "try_update_object_header",
+     104594007
+    ],
+    [
+     "camlStdlib__List.find_all_dps_1268'2",
+     56871332
+    ],
+    [
+     "caml_initialize",
+     45004729
+    ],
+    [
+     "camlStdlib__List.init_dps_1328'2",
+     44995842
+    ],
+    [
+     "camlStdlib__List.map_dps_1313'2",
+     44781560
+    ],
+    [
+     "camlListops.fun_354",
+     26000000
+    ],
+    [
+     "camlStdlib__List.fold_left_380",
+     16000012
+    ]
+   ],
+   "wall_s": 0.1596
+  }
+ },
+ "listsum": {
+  "agree": true,
+  "haskell": {
+   "alloc_bytes": 800850512,
+   "copied_bytes": 3782664,
+   "cpu_s": 0.0522,
+   "ir": 805156973,
+   "max_residency_bytes": 57216,
+   "mm_ir": 34721220,
+   "rss_kib": 15124,
+   "stdout": "10210010000",
+   "top": [
+    [
+     "ghczmprim_GHCziTypes_ZC_con_info'2",
+     509627831
+    ],
+    [
+     "stg_ap_stk_np'2",
+     249238867
+    ],
+    [
+     "evacuate",
+     13829742
+    ],
+    [
+     "stg_gc_noregs'2",
+     12540144
+    ],
+    [
+     "ghczmprim_GHCziTypes_ZC_con_info",
+     4940990
+    ],
+    [
+     "scavenge_block",
+     4288289
+    ],
+    [
+     "__stg_gc_fun'2",
+     3725558
+    ],
+    [
+     "stg_gc_fun_info'2",
+     2941230
+    ],
+    [
+     "stg_stk_save_np'2",
+     1372574
+    ],
+    [
+     "scavenge_loop",
+     251177
+    ],
+    [
+     "stg_ap_stk_np",
+     242565
+    ],
+    [
+     "todo_block_full",
+     201747
+    ]
+   ],
+   "wall_s": 0.0537
+  },
+  "medaka": {
+   "alloc_bytes": 640642848,
+   "cpu_s": 0.1645,
+   "ir": 2070744072,
+   "mm_ir": 1496681576,
+   "rss_kib": 15124,
+   "stdout": "10210010000",
+   "top": [
+    [
+     "mdk_program_main",
+     520980246
+    ],
+    [
+     "mdk_alloc",
+     479376942
+    ],
+    [
+     "GC_mark_from",
+     246189595
+    ],
+    [
+     "GC_build_fl",
+     183793838
+    ],
+    [
+     "GC_allochblk_nth",
+     177133125
+    ],
+    [
+     "GC_end_stubborn_change",
+     100100005
+    ],
+    [
+     "GC_allochblk",
+     59410122
+    ],
+    [
+     "GC_apply_to_all_blocks",
+     35208894
+    ],
+    [
+     "GC_push_contents_hdr.isra.0",
+     30661311
+    ],
+    [
+     "GC_clear_stack_inner'2",
+     20048134
+    ],
+    [
+     "__memset_avx2_unaligned_erms",
+     19999747
+    ],
+    [
+     "GC_generic_malloc_many",
+     19514862
+    ]
+   ],
+   "wall_s": 0.1712
+  },
+  "ocaml": {
+   "alloc_bytes": 480481096,
+   "cpu_s": 0.0427,
+   "ir": 453126010,
+   "major_collections": 37,
+   "minor_collections": 247,
+   "mm_ir": 27534648,
+   "promoted_bytes": 2983000,
+   "rss_kib": 15124,
+   "stdout": "10210010000",
+   "top": [
+    [
+     "camlListsum.build_270'2",
+     240080378
+    ],
+    [
+     "camlListsum.sum_list_273'2",
+     179920000
+    ],
+    [
+     "oldify_one",
+     9605926
+    ],
+    [
+     "pool_sweep",
+     6691587
+    ],
+    [
+     "caml_shared_try_alloc",
+     6216482
+    ],
+    [
+     "oldify_mopup",
+     4362832
+    ],
+    [
+     "try_update_object_header",
+     2610069
+    ],
+    [
+     "do_some_marking",
+     1389790
+    ],
+    [
+     "camlListsum.loop_278'2",
+     533234
+    ],
+    [
+     "camlListsum.sum_list_273",
+     180000
+    ],
+    [
+     "caml_gc_log",
+     85703
+    ],
+    [
+     "do_lookup_x",
+     73922
+    ]
+   ],
+   "wall_s": 0.0439
+  }
+ },
+ "mandel": {
+  "agree": true,
+  "haskell": {
+   "alloc_bytes": 1924589832,
+   "copied_bytes": 42400,
+   "cpu_s": 0.2399,
+   "ir": 1928816481,
+   "max_residency_bytes": 44328,
+   "mm_ir": 35337206,
+   "rss_kib": 15124,
+   "stdout": "74753682",
+   "top": [
+    [
+     "stg_BLACKHOLE_info'2",
+     1832582946
+    ],
+    [
+     "stg_gc_noregs'2",
+     30450128
+    ],
+    [
+     "stg_ret_p_info'2",
+     30445137
+    ],
+    [
+     "stg_upd_frame_info'2",
+     23497072
+    ],
+    [
+     "base_GHCziFloat_plusDouble_info'2",
+     3598924
+    ],
+    [
+     "stg_gc_unpt_r1'2",
+     1893376
+    ],
+    [
+     "stg_ret_p_info",
+     1477815
+    ],
+    [
+     "evacuate",
+     1085961
+    ],
+    [
+     "markStablePtrTable",
+     321540
+    ],
+    [
+     "updateStableNameTable",
+     273084
+    ],
+    [
+     "gcStableNameTable",
+     272610
+    ],
+    [
+     "rememberOldStableNameAddresses",
+     239524
+    ]
+   ],
+   "wall_s": 0.2412
+  },
+  "medaka": {
+   "alloc_bytes": 1125544944,
+   "cpu_s": 0.2537,
+   "ir": 3510779085,
+   "mm_ir": 2843206277,
+   "rss_kib": 15124,
+   "stdout": "74753682",
+   "top": [
+    [
+     "GC_malloc_kind",
+     1587761824
+    ],
+    [
+     "mdk_program_main",
+     577659168
+    ],
+    [
+     "GC_mark_from",
+     326156350
+    ],
+    [
+     "GC_allochblk_nth",
+     248830488
+    ],
+    [
+     "GC_build_fl",
+     127391350
+    ],
+    [
+     "GC_malloc_atomic",
+     105519717
+    ],
+    [
+     "GC_allochblk",
+     87583202
+    ],
+    [
+     "GC_apply_to_all_blocks",
+     59133734
+    ],
+    [
+     "GC_clear_stack_inner'2",
+     35101188
+    ],
+    [
+     "GC_generic_malloc_many",
+     34938553
+    ],
+    [
+     "__memset_avx2_unaligned_erms",
+     33507579
+    ],
+    [
+     "GC_clear_hdr_marks",
+     32100130
+    ]
+   ],
+   "wall_s": 0.2649
+  },
+  "ocaml": {
+   "alloc_bytes": 551252872,
+   "cpu_s": 0.1057,
+   "ir": 597965274,
+   "major_collections": 1,
+   "minor_collections": 263,
+   "mm_ir": 843365,
+   "promoted_bytes": 16768,
+   "rss_kib": 15124,
+   "stdout": "74753682",
+   "top": [
+    [
+     "camlMandel.escape_270'2",
+     583881612
+    ],
+    [
+     "camlMandel.row_276'2",
+     11419948
+    ],
+    [
+     "camlMandel.escape_270",
+     485692
+    ],
+    [
+     "camlMandel.row_276",
+     475464
+    ],
+    [
+     "oldify_one",
+     194853
+    ],
+    [
+     "caml_shared_try_alloc",
+     89918
+    ],
+    [
+     "caml_scan_stack",
+     88264
+    ],
+    [
+     "caml_gc_log",
+     79762
+    ],
+    [
+     "do_lookup_x",
+     73922
+    ],
+    [
+     "__memset_avx2_unaligned_erms",
+     57699
+    ],
+    [
+     "update_major_slice_work",
+     52924
+    ],
+    [
+     "caml_empty_minor_heap_promote",
+     50602
+    ]
+   ],
+   "wall_s": 0.1065
+  }
+ },
+ "mapbench": {
+  "agree": true,
+  "haskell": {
+   "alloc_bytes": 161676224,
+   "copied_bytes": 79529400,
+   "cpu_s": 0.2999,
+   "ir": 765546421,
+   "max_residency_bytes": 6938312,
+   "mm_ir": 408869054,
+   "rss_kib": 29696,
+   "stdout": "16220896525",
+   "top": [
+    [
+     "evacuate",
+     307046203
+    ],
+    [
+     "scavenge_block",
+     93455239
+    ],
+    [
+     "stg_ap_0_fast'2",
+     87755878
+    ],
+    [
+     "Main_zdsgo8zuzdszdsgo8_info'2",
+     87062398
+    ],
+    [
+     "containerszm0zi6zi7_DataziMapziInternal_balanceR_info'2",
+     66966016
+    ],
+    [
+     "containerszm0zi6zi7_DataziMapziInternal_balanceL_info'2",
+     61548885
+    ],
+    [
+     "stg_BLACKHOLE_info'2",
+     43290616
+    ],
+    [
+     "todo_block_full",
+     3915977
+    ],
+    [
+     "stg_gc_noregs'2",
+     2525424
+    ],
+    [
+     "Main_zdwgo15_info'2",
+     2333933
+    ],
+    [
+     "scavenge_loop",
+     1639648
+    ],
+    [
+     "alloc_todo_block",
+     1613049
+    ]
+   ],
+   "wall_s": 0.3003
+  },
+  "medaka": {
+   "alloc_bytes": 206926592,
+   "cpu_s": 0.214,
+   "ir": 861335758,
+   "mm_ir": 421845371,
+   "rss_kib": 20892,
+   "stdout": "16220896525",
+   "top": [
+    [
+     "mdk.user.247370656369616c697a652431323a6d3664363137305f5f73657431343a636f72653a3a4f72647c496e747c313",
+     319432270
+    ],
+    [
+     "GC_mark_from",
+     112077748
+    ],
+    [
+     "GC_reclaim_generic",
+     105767840
+    ],
+    [
+     "mdk_program_main",
+     78741967
+    ],
+    [
+     "mdk_alloc",
+     77131190
+    ],
+    [
+     "GC_push_contents_hdr.isra.0",
+     38027787
+    ],
+    [
+     "mdk.user.247370656369616c697a652431323a6d3664363137305f5f73657431343a636f72653a3a4f72647c496e747c313",
+     22386981
+    ],
+    [
+     "GC_end_stubborn_change",
+     16165935
+    ],
+    [
+     "GC_header_cache_miss",
+     14540330
+    ],
+    [
+     "GC_clear_stack_inner'2",
+     8455248
+    ],
+    [
+     "GC_allochblk_nth",
+     8340987
+    ],
+    [
+     "GC_generic_malloc_many",
+     7067888
+    ]
+   ],
+   "wall_s": 0.2151
+  },
+  "ocaml": {
+   "alloc_bytes": 156900568,
+   "cpu_s": 0.189,
+   "ir": 808742040,
+   "major_collections": 25,
+   "minor_collections": 87,
+   "mm_ir": 228437459,
+   "promoted_bytes": 44003584,
+   "rss_kib": 16048,
+   "stdout": "16220896525",
+   "top": [
+    [
+     "camlStdlib__Map.add_436'2",
+     121465095
+    ],
+    [
+     "camlStdlib__Map.bal_406'2",
+     110164274
+    ],
+    [
+     "do_some_marking",
+     102141809
+    ],
+    [
+     "oldify_one",
+     70719409
+    ],
+    [
+     "caml_apply2",
+     69468311
+    ],
+    [
+     "camlStdlib__Map.find_opt_520'2",
+     67227954
+    ],
+    [
+     "oldify_mopup",
+     63830767
+    ],
+    [
+     "camlStdlib__Int.compare_296",
+     63153010
+    ],
+    [
+     "caml_shared_try_alloc",
+     47161563
+    ],
+    [
+     "pool_sweep",
+     46135075
+    ],
+    [
+     "try_update_object_header",
+     19251624
+    ],
+    [
+     "camlMapbench.probe_545'2",
+     10006240
+    ]
+   ],
+   "wall_s": 0.1895
+  }
+ },
+ "nqueens": {
+  "agree": true,
+  "haskell": {
+   "alloc_bytes": 33762560,
+   "copied_bytes": 11808,
+   "cpu_s": 0.1386,
+   "ir": 1612535785,
+   "max_residency_bytes": 60280,
+   "mm_ir": 936489,
+   "rss_kib": 15124,
+   "stdout": "14200",
+   "top": [
+    [
+     "Main_mainzuzdszdwtryCols_info'2",
+     1610410073
+    ],
+    [
+     "stg_ret_p_info'2",
+     690021
+    ],
+    [
+     "stg_gc_noregs'2",
+     527312
+    ],
+    [
+     "evacuate",
+     215946
+    ],
+    [
+     "do_lookup_x",
+     88422
+    ],
+    [
+     "scavenge_loop",
+     72587
+    ],
+    [
+     "stg_gc_unpt_r1'2",
+     32980
+    ],
+    [
+     "allocNursery",
+     25703
+    ],
+    [
+     "_dl_lookup_symbol_x",
+     25286
+    ],
+    [
+     "_dl_lookup_symbol_x",
+     23186
+    ],
+    [
+     "strcmp",
+     23006
+    ],
+    [
+     "_dl_relocate_object_no_relro",
+     22322
+    ]
+   ],
+   "wall_s": 0.139
+  },
+  "medaka": {
+   "alloc_bytes": 27401136,
+   "cpu_s": 0.1205,
+   "ir": 1093842648,
+   "mm_ir": 58857649,
+   "rss_kib": 15124,
+   "stdout": "14200",
+   "top": [
+    [
+     "mdk.user.6d36653731373536353635366537335f5f747279436f6c73.llvm.7290957528237097736'2",
+     1032360202
+    ],
+    [
+     "mdk_alloc",
+     20501460
+    ],
+    [
+     "GC_mark_from",
+     8044722
+    ],
+    [
+     "GC_build_fl",
+     7703561
+    ],
+    [
+     "GC_allochblk_nth",
+     6568456
+    ],
+    [
+     "GC_end_stubborn_change",
+     4280945
+    ],
+    [
+     "GC_allochblk",
+     2223237
+    ],
+    [
+     "GC_apply_to_all_blocks",
+     1412154
+    ],
+    [
+     "__memset_avx2_unaligned_erms",
+     918295
+    ],
+    [
+     "GC_clear_stack_inner'2",
+     855118
+    ],
+    [
+     "GC_generic_malloc_many",
+     854415
+    ],
+    [
+     "GC_clear_hdr_marks",
+     767590
+    ]
+   ],
+   "wall_s": 0.1221
+  },
+  "ocaml": {
+   "alloc_bytes": 20549600,
+   "cpu_s": 0.1251,
+   "ir": 885312370,
+   "major_collections": 1,
+   "minor_collections": 10,
+   "mm_ir": 139704,
+   "promoted_bytes": 2296,
+   "rss_kib": 15124,
+   "stdout": "14200",
+   "top": [
+    [
+     "camlNqueens.safe_270'2",
+     616502527
+    ],
+    [
+     "camlNqueens.try_cols_277'2",
+     259588902
+    ],
+    [
+     "camlNqueens.safe_270",
+     8658845
+    ],
+    [
+     "do_lookup_x",
+     73922
+    ],
+    [
+     "__memset_avx2_unaligned_erms",
+     54663
+    ],
+    [
+     "caml_shared_try_alloc",
+     43731
+    ],
+    [
+     "pool_sweep",
+     27520
+    ],
+    [
+     "_dl_lookup_symbol_x",
+     26158
+    ],
+    [
+     "_dl_relocate_object_no_relro",
+     24972
+    ],
+    [
+     "strcmp",
+     23224
+    ],
+    [
+     "_dl_lookup_symbol_x",
+     19222
+    ],
+    [
+     "oldify_one",
+     18923
+    ]
+   ],
+   "wall_s": 0.1257
+  }
+ },
+ "sieve": {
+  "agree": true,
+  "haskell": {
+   "alloc_bytes": 1300384,
+   "copied_bytes": 3272,
+   "cpu_s": 0.0491,
+   "ir": 822710780,
+   "max_residency_bytes": 44328,
+   "mm_ir": 177156,
+   "rss_kib": 15124,
+   "stdout": "664579",
+   "top": [
+    [
+     "Main_mainzuzdszdwsieve_info",
+     571351312
+    ],
+    [
+     "Main_mainzuzdszdwcountFrom_info",
+     250664519
+    ],
+    [
+     "evacuate",
+     91429
+    ],
+    [
+     "do_lookup_x",
+     88065
+    ],
+    [
+     "__memset_avx2_unaligned_erms",
+     68695
+    ],
+    [
+     "scavenge_loop",
+     34906
+    ],
+    [
+     "allocNursery",
+     25703
+    ],
+    [
+     "_dl_lookup_symbol_x",
+     25187
+    ],
+    [
+     "_dl_lookup_symbol_x",
+     23144
+    ],
+    [
+     "strcmp",
+     22790
+    ],
+    [
+     "_dl_relocate_object_no_relro",
+     22322
+    ],
+    [
+     "freeHashTable",
+     18560
+    ]
+   ],
+   "wall_s": 0.0495
+  },
+  "medaka": {
+   "alloc_bytes": 80001072,
+   "cpu_s": 0.0919,
+   "ir": 209359636,
+   "mm_ir": 771272,
+   "rss_kib": 80992,
+   "stdout": "664579",
+   "top": [
+    [
+     "mdk_program_main",
+     203601380
+    ],
+    [
+     "__memset_avx2_unaligned_erms",
+     4654970
+    ],
+    [
+     "GC_install_counts",
+     371354
+    ],
+    [
+     "GC_mark_from",
+     312820
+    ],
+    [
+     "do_lookup_x",
+     48045
+    ],
+    [
+     "__vfscanf_internal",
+     47608
+    ],
+    [
+     "____strtoul_l_internal",
+     24112
+    ],
+    [
+     "GC_apply_to_all_blocks",
+     18474
+    ],
+    [
+     "_dl_relocate_object_no_relro",
+     17489
+    ],
+    [
+     "_dl_lookup_symbol_x",
+     16351
+    ],
+    [
+     "_dl_lookup_symbol_x",
+     14856
+    ],
+    [
+     "strcmp",
+     14489
+    ]
+   ],
+   "wall_s": 0.0924
+  },
+  "ocaml": {
+   "alloc_bytes": 80001720,
+   "cpu_s": 0.1072,
+   "ir": 543057613,
+   "major_collections": 2,
+   "minor_collections": 2,
+   "mm_ir": 251524006,
+   "promoted_bytes": 944,
+   "rss_kib": 83100,
+   "stdout": "664579",
+   "top": [
+    [
+     "camlSieve.mark_270'2",
+     251348309
+    ],
+    [
+     "camlSieve.count_from_329'2",
+     150664540
+    ],
+    [
+     "do_some_marking",
+     70220813
+    ],
+    [
+     "caml_uniform_array_make",
+     70000056
+    ],
+    [
+     "camlSieve.sieve_325",
+     86260
+    ],
+    [
+     "__memset_avx2_unaligned_erms",
+     79143
+    ],
+    [
+     "do_lookup_x",
+     73954
+    ],
+    [
+     "caml_shared_try_alloc",
+     56062
+    ],
+    [
+     "pool_sweep",
+     49841
+    ],
+    [
+     "_dl_relocate_object_no_relro",
+     26996
+    ],
+    [
+     "strcmp",
+     26624
+    ],
+    [
+     "_dl_lookup_symbol_x",
+     26158
+    ]
+   ],
+   "wall_s": 0.1077
+  }
+ },
+ "startup": {
+  "agree": true,
+  "haskell": {
+   "alloc_bytes": 50112,
+   "copied_bytes": 3272,
+   "cpu_s": 0.0015,
+   "ir": 624147,
+   "max_residency_bytes": 44328,
+   "mm_ir": 175439,
+   "rss_kib": 15124,
+   "stdout": "0",
+   "top": [
+    [
+     "evacuate",
+     91429
+    ],
+    [
+     "do_lookup_x",
+     88065
+    ],
+    [
+     "scavenge_loop",
+     34906
+    ],
+    [
+     "allocNursery",
+     25703
+    ],
+    [
+     "_dl_lookup_symbol_x",
+     25187
+    ],
+    [
+     "_dl_lookup_symbol_x",
+     23144
+    ],
+    [
+     "strcmp",
+     22790
+    ],
+    [
+     "_dl_relocate_object_no_relro",
+     22322
+    ],
+    [
+     "freeHashTable",
+     18560
+    ],
+    [
+     "_dl_relocate_object_no_relro",
+     15808
+    ],
+    [
+     "_dl_relocate_object_no_relro",
+     13973
+    ],
+    [
+     "check_match",
+     13703
+    ]
+   ],
+   "wall_s": 0.0017
+  },
+  "medaka": {
+   "alloc_bytes": 1056,
+   "cpu_s": 0.0012,
+   "ir": 836954,
+   "mm_ir": 390729,
+   "rss_kib": 15124,
+   "stdout": "0",
+   "top": [
+    [
+     "GC_mark_from",
+     312801
+    ],
+    [
+     "__memset_avx2_unaligned_erms",
+     114947
+    ],
+    [
+     "__vfscanf_internal",
+     48727
+    ],
+    [
+     "do_lookup_x",
+     48045
+    ],
+    [
+     "____strtoul_l_internal",
+     24720
+    ],
+    [
+     "GC_apply_to_all_blocks",
+     18474
+    ],
+    [
+     "_dl_relocate_object_no_relro",
+     17489
+    ],
+    [
+     "_dl_lookup_symbol_x",
+     16351
+    ],
+    [
+     "_dl_lookup_symbol_x",
+     14856
+    ],
+    [
+     "strcmp",
+     14489
+    ],
+    [
+     "__GI___tunables_init",
+     12685
+    ],
+    [
+     "getenv",
+     11272
+    ]
+   ],
+   "wall_s": 0.0014
+  },
+  "ocaml": {
+   "alloc_bytes": 1088,
+   "cpu_s": 0.0006,
+   "ir": 416751,
+   "major_collections": 0,
+   "minor_collections": 0,
+   "mm_ir": 21968,
+   "promoted_bytes": 0,
+   "rss_kib": 15124,
+   "stdout": "0",
+   "top": [
+    [
+     "do_lookup_x",
+     73929
+    ],
+    [
+     "__memset_avx2_unaligned_erms",
+     54543
+    ],
+    [
+     "_dl_lookup_symbol_x",
+     26158
+    ],
+    [
+     "_dl_relocate_object_no_relro",
+     24972
+    ],
+    [
+     "strcmp",
+     23100
+    ],
+    [
+     "_dl_lookup_symbol_x",
+     19222
+    ],
+    [
+     "check_match",
+     16292
+    ],
+    [
+     "_dl_relocate_object_no_relro",
+     14696
+    ],
+    [
+     "_dl_relocate_object_no_relro",
+     13884
+    ],
+    [
+     "__GI___tunables_init",
+     12468
+    ],
+    [
+     "caml_plat_mutex_init",
+     10480
+    ],
+    [
+     "pthread_mutex_init@@GLIBC_2.2.5",
+     9694
+    ]
+   ],
+   "wall_s": 0.001
+  }
+ },
+ "typeclass": {
+  "agree": true,
+  "haskell": {
+   "alloc_bytes": 50352,
+   "copied_bytes": 3272,
+   "cpu_s": 0.0666,
+   "ir": 255624670,
+   "max_residency_bytes": 44328,
+   "mm_ir": 175439,
+   "rss_kib": 15252,
+   "stdout": "1623369",
+   "top": [
+    [
+     "Main_mainzuzdszdwzdsrun_info",
+     145000012
+    ],
+    [
+     "Main_mainzuzdszdwzdsrun1_info",
+     110000015
+    ],
+    [
+     "evacuate",
+     91429
+    ],
+    [
+     "do_lookup_x",
+     88065
+    ],
+    [
+     "scavenge_loop",
+     34906
+    ],
+    [
+     "allocNursery",
+     25703
+    ],
+    [
+     "_dl_lookup_symbol_x",
+     25187
+    ],
+    [
+     "_dl_lookup_symbol_x",
+     23144
+    ],
+    [
+     "strcmp",
+     22790
+    ],
+    [
+     "_dl_relocate_object_no_relro",
+     22322
+    ],
+    [
+     "freeHashTable",
+     18560
+    ],
+    [
+     "_dl_relocate_object_no_relro",
+     15808
+    ]
+   ],
+   "wall_s": 0.0671
+  },
+  "medaka": {
+   "alloc_bytes": 320005120,
+   "cpu_s": 0.1258,
+   "ir": 1955860664,
+   "mm_ir": 699719611,
+   "rss_kib": 15124,
+   "stdout": "1623369",
+   "top": [
+    [
+     "mdk.user.6d3734373937303635363336633631373337335f5f72756e.llvm.2513392698440617869",
+     680000050
+    ],
+    [
+     "mdk_alloc",
+     239451040
+    ],
+    [
+     "mdk.slot.74797065636c6173733a3a5665637c74797065636c6173732e56327c.616464.llvm.2513392698440617869",
+     165000000
+    ],
+    [
+     "mdk.slot.74797065636c6173733a3a5665637c74797065636c6173732e56327c.646f74.llvm.2513392698440617869",
+     160000000
+    ],
+    [
+     "mdk.slot.74797065636c6173733a3a5665637c74797065636c6173732e56327c.7363616c654279.llvm.25133926984406",
+     145000000
+    ],
+    [
+     "GC_mark_from",
+     93220553
+    ],
+    [
+     "GC_build_fl",
+     91174458
+    ],
+    [
+     "GC_allochblk_nth",
+     87232161
+    ],
+    [
+     "GC_end_stubborn_change",
+     50000015
+    ],
+    [
+     "mdk.slot.74797065636c6173733a3a5665637c496e747c.646f74.llvm.2513392698440617869",
+     30000000
+    ],
+    [
+     "mdk.slot.74797065636c6173733a3a5665637c496e747c.7363616c654279.llvm.2513392698440617869",
+     30000000
+    ],
+    [
+     "GC_allochblk",
+     29386545
+    ]
+   ],
+   "wall_s": 0.129
+  },
+  "ocaml": {
+   "alloc_bytes": 240001464,
+   "cpu_s": 0.0834,
+   "ir": 1450964112,
+   "major_collections": 1,
+   "minor_collections": 114,
+   "mm_ir": 388097,
+   "promoted_bytes": 4952,
+   "rss_kib": 15252,
+   "stdout": "1623369",
+   "top": [
+    [
+     "camlTypeclass.run_334'2",
+     527693023
+    ],
+    [
+     "caml_apply2'2",
+     329279654
+    ],
+    [
+     "camlTypeclass.step_326'2",
+     299345130
+    ],
+    [
+     "camlTypeclass.scale_by_313'2",
+     94585473
+    ],
+    [
+     "camlTypeclass.add_297'2",
+     74672795
+    ],
+    [
+     "camlTypeclass.dot_305",
+     60000000
+    ],
+    [
+     "camlTypeclass.dot_282",
+     25000000
+    ],
+    [
+     "camlTypeclass.scale_by_286",
+     25000000
+    ],
+    [
+     "camlTypeclass.add_278",
+     10000000
+    ],
+    [
+     "camlTypeclass.run_334",
+     2314717
+    ],
+    [
+     "caml_apply2",
+     720346
+    ],
+    [
+     "camlTypeclass.step_326",
+     654870
+    ]
+   ],
+   "wall_s": 0.0838
+  }
+ },
+ "wordfreq": {
+  "agree": true,
+  "haskell": {
+   "alloc_bytes": 312676920,
+   "copied_bytes": 71602424,
+   "cpu_s": 0.1357,
+   "ir": 1020725942,
+   "max_residency_bytes": 14141088,
+   "mm_ir": 352939487,
+   "rss_kib": 43000,
+   "stdout": "960600",
+   "top": [
+    [
+     "evacuate",
+     256433163
+    ],
+    [
+     "Main_zdsgo8zuzdszdsgo1_info'2",
+     140056305
+    ],
+    [
+     "stg_upd_frame_info'2",
+     122364634
+    ],
+    [
+     "stg_ap_0_fast'2",
+     108280833
+    ],
+    [
+     "scavenge_block",
+     77332545
+    ],
+    [
+     "__memcmp_avx2_movbe",
+     49975496
+    ],
+    [
+     "containerszm0zi6zi7_DataziMapziInternal_balanceR_info'2",
+     46679033
+    ],
+    [
+     "containerszm0zi6zi7_DataziMapziInternal_balanceL_info'2",
+     44707250
+    ],
+    [
+     "textzm2zi0zi2_DataziTextziInternal_Text_con_info'2",
+     21440511
+    ],
+    [
+     "Main_zdsgo8zuzdszdsgo8_info'2",
+     14307489
+    ],
+    [
+     "base_GHCziShow_zdfShowZLz2cUZRzuitoszq_info'2",
+     13589901
+    ],
+    [
+     "textzm2zi0zi2_DataziTextziInternal_zdwouter_info'2",
+     12997595
+    ]
+   ],
+   "wall_s": 0.1361
+  },
+  "medaka": {
+   "alloc_bytes": 213089680,
+   "cpu_s": 0.1419,
+   "ir": 1093970436,
+   "mm_ir": 647532732,
+   "rss_kib": 39096,
+   "stdout": "960600",
+   "top": [
+    [
+     "mdk.user.247370656369616c697a652431393a6d3664363137305f5f696e736572745769746831373a636f72653a3a4f726",
+     235709617
+    ],
+    [
+     "GC_mark_from",
+     209456027
+    ],
+    [
+     "GC_push_contents_hdr.isra.0",
+     163115881
+    ],
+    [
+     "mdk_alloc",
+     74728751
+    ],
+    [
+     "mdk_program_main",
+     65534598
+    ],
+    [
+     "__memcmp_avx2_movbe",
+     50236182
+    ],
+    [
+     "GC_build_fl",
+     38962323
+    ],
+    [
+     "GC_allochblk_nth",
+     30853596
+    ],
+    [
+     "mdk_string_from_chars",
+     27548400
+    ],
+    [
+     "GC_malloc_kind",
+     27110450
+    ],
+    [
+     "mdk.user.247370656369616c697a652431393a6d3664363137305f5f696e736572745769746831373a636f72653a3a4f726",
+     22740649
+    ],
+    [
+     "GC_end_stubborn_change",
+     15634955
+    ]
+   ],
+   "wall_s": 0.1426
+  },
+  "ocaml": {
+   "alloc_bytes": 138837656,
+   "cpu_s": 0.1062,
+   "ir": 971564213,
+   "major_collections": 9,
+   "minor_collections": 70,
+   "mm_ir": 264531904,
+   "promoted_bytes": 27812920,
+   "rss_kib": 24180,
+   "stdout": "960600",
+   "top": [
+    [
+     "camlStdlib__Map.update_580'2",
+     148960324
+    ],
+    [
+     "do_some_marking",
+     118178094
+    ],
+    [
+     "oldify_one",
+     80919428
+    ],
+    [
+     "camlStdlib__Map.bal_406'2",
+     79138305
+    ],
+    [
+     "caml_shared_try_alloc",
+     60688663
+    ],
+    [
+     "__memcmp_avx2_movbe",
+     50510662
+    ],
+    [
+     "pool_sweep",
+     48925178
+    ],
+    [
+     "oldify_mopup",
+     34624450
+    ],
+    [
+     "__memcpy_avx_unaligned_erms",
+     26781735
+    ],
+    [
+     "caml_apply2",
+     25654145
+    ],
+    [
+     "caml_alloc_string'2",
+     24600159
+    ],
+    [
+     "__printf_buffer",
+     22200111
+    ]
+   ],
+   "wall_s": 0.1073
+  }
+ },
+ "wordfreq_hash": {
+  "agree": true,
+  "medaka": {
+   "alloc_bytes": 81070256,
+   "cpu_s": 0.0573,
+   "ir": 405303768,
+   "mm_ir": 208338920,
+   "rss_kib": 37892,
+   "stdout": "960600",
+   "top": [
+    [
+     "mdk_program_main",
+     117457741
+    ],
+    [
+     "GC_mark_from",
+     43427366
+    ],
+    [
+     "GC_push_contents_hdr.isra.0",
+     32843672
+    ],
+    [
+     "mdk_alloc",
+     31619247
+    ],
+    [
+     "mdk_string_from_chars",
+     27548400
+    ],
+    [
+     "GC_malloc_kind",
+     27110698
+    ],
+    [
+     "GC_allochblk_nth",
+     20882205
+    ],
+    [
+     "GC_build_fl",
+     15599093
+    ],
+    [
+     "mdk.user.6d3733373437323639366536375f5f7375624368617273",
+     13689200
+    ],
+    [
+     "__memcmp_avx2_movbe",
+     12530473
+    ],
+    [
+     "mdk.gen.lambda.6d6f64756c652e373337343732363936653637..1",
+     8600400
+    ],
+    [
+     "GC_allochblk",
+     6973197
+    ]
+   ],
+   "wall_s": 0.0582
+  },
+  "ocaml": {
+   "alloc_bytes": 24012616,
+   "cpu_s": 0.0571,
+   "ir": 697226991,
+   "major_collections": 6,
+   "minor_collections": 13,
+   "mm_ir": 185168235,
+   "promoted_bytes": 15503760,
+   "rss_kib": 22020,
+   "stdout": "960600",
+   "top": [
+    [
+     "do_some_marking",
+     77875173
+    ],
+    [
+     "oldify_one",
+     60114867
+    ],
+    [
+     "compare_val",
+     59540020
+    ],
+    [
+     "caml_shared_try_alloc",
+     44876100
+    ],
+    [
+     "camlWordfreq_hash.count_273'2",
+     34004897
+    ],
+    [
+     "__memcpy_avx_unaligned_erms",
+     26781770
+    ],
+    [
+     "caml_alloc_string'2",
+     24600175
+    ],
+    [
+     "__printf_buffer",
+     22200111
+    ],
+    [
+     "pool_sweep",
+     22122035
+    ],
+    [
+     "camlStdlib__String.split_on_char_568'2",
+     21733853
+    ],
+    [
+     "caml_hash_mix_string",
+     18855593
+    ],
+    [
+     "__printf_buffer",
+     18799854
+    ]
+   ],
+   "wall_s": 0.0575
+  }
+ }
+}

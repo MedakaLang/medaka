@@ -1,0 +1,32 @@
+-- The wordfreq workload on the mutable hash table.
+import string.{split, join}
+import hash_map.{HashMap, new, findWithDefault, setInPlace, size, entries}
+
+mkWords : Int -> List String -> List String
+mkWords n acc =
+  if n == 0 then
+    acc
+  else
+    mkWords (n - 1) ("w" ++ intToString (n * 7919 % 5000) :: acc)
+
+count : List String -> HashMap String Int -> Unit
+count ws m = match ws
+  [] => ()
+  w :: rest =>
+    setInPlace w (findWithDefault 0 w m + 1) m
+    count rest m
+
+weigh : List (String, Int) -> Int -> Int
+weigh es acc = match es
+  [] => acc
+  (k, v) :: rest => weigh rest (acc + v * stringLength k)
+
+workload : Unit -> Int
+workload _ =
+  let text = join " " (mkWords 200000 [])
+  let m = new ()
+  count (split " " text) m
+  size m + weigh (entries m) 0
+
+main : <IO> Unit
+main = putStrLn (intToString (workload ()))

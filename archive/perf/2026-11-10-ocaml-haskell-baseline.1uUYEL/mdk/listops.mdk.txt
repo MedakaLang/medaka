@@ -1,0 +1,8 @@
+-- Library list pipeline: map, filter and fold with lambdas over a 2M-element range.
+import list
+
+workload : Unit -> Int
+workload _ = fold (+) 0 (filter isEven (map (* 3) [1..=2000000]))
+
+main : <IO> Unit
+main = putStrLn (intToString (workload ()))

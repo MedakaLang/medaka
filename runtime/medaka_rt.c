@@ -190,8 +190,15 @@ static __attribute__((noinline)) void *mdk_alloc_refill(long long n) {
   return r;
 }
 
-/* The hit branch of GC_FAST_MALLOC_GRANS for the NORMAL kind, step for step: a
- * list entry above GC_TINY_FREELISTS + 1 is an object, not a count or NULL.
+/* The hit branch of GC_FAST_MALLOC_GRANS for the NORMAL kind: a list entry
+ * above GC_TINY_FREELISTS + 1 is an object, not a count or NULL.  It follows
+ * the macro step for step except that it omits the macro's
+ * GC_end_stubborn_change(slot).  That call records a pointer store for
+ * incremental collection in Boehm's manual-VDB mode and does nothing in any
+ * other mode.  Manual VDB requires the same call after every pointer store
+ * into a heap object, and neither emitted code nor any runtime helper makes
+ * one for its own stores, so this runtime cannot run in that mode; leaving
+ * the call out here keeps the hit path free of calls.
  * noinline: inlined, this body makes small runtime helpers that box a result
  * (mdk_num_sub) too large for ThinLTO to inline into emitted code, and keeping
  * those helpers inlinable is worth more than a call here. */
@@ -206,7 +213,6 @@ __attribute__((noinline)) void *mdk_alloc(long long n) {
       *slot = next;
       *(void **)r = 0;
       GC_PREFETCH_FOR_WRITE(next);
-      GC_end_stubborn_change(slot);
       GC_reachable_here(next);
       return r;
     }
