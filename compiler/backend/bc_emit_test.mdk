@@ -8,7 +8,8 @@ import backend.bc_object.{
 }
 import backend.bc_isa.{Instruction(..), decodeInstructions}
 import backend.bc_validate.{validateObject}
-import backend.emit_plan.{buildEmitPlan}
+import backend.emit_plan.{buildEmitPlan, buildEmitPlanWithIdentity}
+import backend.package_identity.{emptyPackage}
 import backend.emit_target.{Backend(..)}
 import backend.extern_catalog.{RuntimeExternDomain(..)}
 import types.capability_manifest.{ManifestRequirement(..)}
@@ -408,7 +409,7 @@ test "constructors retain local type identities and share callable wrappers" = w
       [
         BytecodeFunction 0,
         BytecodeFunction 1,
-        TypeReference "sample" "Choice",
+        TypeDefinition "sample" "Choice" 1,
         ConstructorReference 2 "Empty" 0 0,
         ConstructorReference 2 "Pair" 1 2,
         BytecodeFunction 2,
@@ -488,6 +489,21 @@ test "unused constructor declarations do not synthesize wrapper functions" = wit
     expectEqual 1 (length (object : BytecodeObject).functions),
     expectEqual (Ok ()) (validateObject object),
   ])
+
+test "local constructor definitions retain the imported identity high-water mark" =
+  let cp =
+    lowerProgramEmitWith
+      emptyFacts
+      (annotateProgram
+        (desugar (parse "data Tree = Leaf Int\nmain = Leaf 42\n")))
+  let package = { emptyPackage | typeHigh = 40 }
+  let plan = buildEmitPlanWithIdentity VmBackend PreludeFreeRuntime package cp
+  match emitObject RawUnchecked "sample" cp plan
+    Err fault => fail (display fault)
+    Ok object => expectAll [
+      expectTrue (elem (TypeDefinition "sample" "Tree" 41) object.references),
+      expectEqual (Ok ()) (validateObject object),
+    ]
 
 test "lazy constructor references remain distinct from function indices beside lambda frames" = withObject
   "data T = Box Int\nmake x = y => x\nmain = (Box 1, Box 2, make)\n"
@@ -1075,7 +1091,7 @@ test "declared Cons and Nil remain constructors rather than builtin list values"
   (object => expectAll [
     expectTrue
       (elem
-        (TypeReference "sample" "Chain")
+        (TypeDefinition "sample" "Chain" 1)
         (object : BytecodeObject).references),
     expectTrue
       (any ((Instruction opcode _) => opcode == 11) (instructions object 1)),

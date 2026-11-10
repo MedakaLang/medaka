@@ -101,6 +101,7 @@ static int execute(const mdk_vm_program *program, uint32_t entry, mdk_vm_word cl
     [MDK_BC_CONST] = &&constant,
     [MDK_BC_CONSTRUCTOR] = &&constructor, [MDK_BC_TEST_TAG] = &&test_tag,
     [MDK_BC_SWITCH_HEADER] = &&switch_header,
+    [MDK_BC_VARIANT_CHECK] = &&variant_check,
     [MDK_BC_GLOBAL_GET] = &&global_get, [MDK_BC_GLOBAL_INIT] = &&global_init,
     [MDK_BC_MAKE_DICT] = &&make_dictionary, [MDK_BC_NULL_DICT] = &&null_dictionary,
     [MDK_BC_DICT_SLOT] = &&dictionary_slot,
@@ -266,6 +267,13 @@ constructor:
     if (!mdk_vm_stack_resize(&stack, base)) goto failed;
   }
   goto push;
+variant_check:
+  value = stack.words[stack.word_count - 1];
+  if (!mdk_vm_constructor_test(value,
+      program->references[program->constants[args[0]].reference].constructor)) {
+    reason = "variant update constructor mismatch"; goto failed;
+  }
+  goto next;
 test_tag:
   value = mdk_vm_constructor_test(pop(&stack),
       program->references[program->constants[args[0]].reference].constructor) ? 3 : 1;
@@ -434,7 +442,7 @@ field_get:
   value = pop(&stack);
   if (!mdk_vm_field(value, args[0], &value) &&
       !mdk_vm_dictionary_field(value, args[0], 0, &value) &&
-      !mdk_vm_constructor_field(value, args[0], &value)) {
+      !mdk_vm_constructor_field(program, value, args[0], &value)) {
     reason = "invalid field projection"; goto failed;
   }
   goto push;

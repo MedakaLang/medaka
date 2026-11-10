@@ -17,7 +17,7 @@ import ir.core_ir_lower.{lowerProgramEmitWith}
 import test.{Expectation, expectEqual, expectAll, expectTrue, fail}
 import test_process.{medakaRoot, boundedVerb, withScratchDir}
 import bytes as B
-import string.{words, toInt, join}
+import string.{words, toInt, join, contains}
 
 runtimeTypeDecl : Decl -> Bool
 runtimeTypeDecl (DData { dataName = name }) =
@@ -872,3 +872,71 @@ test "VM built-in constructors and match switches at O0" =
 
 test "VM built-in constructors and match switches at O2" =
   withScratchDir (constructorSuite "-O2")
+
+userConstructorSuite : String ->
+  String ->
+  <Exec, IO, FileRead, FileWrite> Expectation
+userConstructorSuite opt dir = match buildProbe dir opt
+  Err e => fail e
+  Ok () => expectAll [
+    checkBoundedSourceWith
+      []
+      dir
+      "data Choice = First Int | Second Int | Empty\nscore v = match v\n  First x => x\n  Second x => x + 2\n  Empty => 0\nmain = score (Second 40)\n"
+      42
+      8,
+    checkBoundedSourceWith
+      []
+      dir
+      "data Choice = First Int | Second Int | Empty\nscore v = match v\n  First x => x\n  Second x => x + 2\n  Empty => 42\nmain = score Empty\n"
+      42
+      8,
+    checkBoundedSourceWith
+      []
+      dir
+      "data Box = Box Int\napply : (Int -> Box) -> Int\napply f = match f 42\n  Box x => x\nmain = apply Box\n"
+      42
+      12,
+    checkBoundedSourceWith
+      []
+      dir
+      "data Pair = Pair { left : Int, right : Int }\nmain = let old = Pair { left = 20, right = 1 } in let fresh = { old | right = 22 } in old.right + fresh.left + fresh.right - 1\n"
+      42
+      8,
+    checkBoundedSourceWith
+      []
+      dir
+      "data Event = Click { ex : Int, ey : Int } | Scroll { dx : Int, dy : Int }\nbump e = Click { e | ex = 20 }\nmain = match bump (Click { ex = 0, ey = 22 })\n  Click { ex = x, ey = y } => x + y\n  Scroll { dx = x, dy = y } => x + y\n"
+      42
+      8,
+    checkGcBoundedSource
+      dir
+      "data Tree = Leaf Int | Node Tree Tree\nscore tree = match tree\n  Leaf x => x\n  Node a b => score a + score b\nmain = let held = Node (Leaf 20) (Leaf 22) in let xs = arrayMakeWith 100 (i => Node held (Leaf i)) in match arrayGetUnsafe 99 xs\n  Node tree _ => score tree\n  _ => 0\n"
+      42
+      16,
+    checkBoundedSourceWith
+      []
+      dir
+      "data Mine = Some Int | None\nmain = match Some 42\n  Some x => x\n  None => 0\n"
+      42
+      8,
+    match (runSource
+      dir
+      "data Event = Click { ex : Int, ey : Int } | Scroll { dx : Int, dy : Int }\nbump e = Click { e | ex = 20 }\nmain = match bump (Scroll { dx = 0, dy = 22 })\n  Click { ex = x, ey = y } => x + y\n  Scroll { dx = x, dy = y } => x + y\n")
+      Ok (status, _, err) => expectAll [
+        expectEqual 67 status,
+        expectTrue (contains "variant update constructor mismatch" err),
+      ]
+      Err e => fail e,
+    checkBoundedSourceWith
+      []
+      dir
+      "data Chain = Nil | Cons Int Chain\nscore value = match value\n  Nil => 0\n  Cons x xs => x + score xs\nmain = score (Cons 20 (Cons 22 Nil))\n"
+      42
+      12,
+  ]
+
+test "VM user constructors and records at O0" =
+  withScratchDir (userConstructorSuite "-O0")
+test "VM user constructors and records at O2" =
+  withScratchDir (userConstructorSuite "-O2")

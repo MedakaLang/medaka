@@ -4,7 +4,7 @@ import backend.bc_object.{
 }
 import backend.bc_isa as ISA
 import backend.bc_isa.{Instruction(..), OperandKind(..), Flow(..)}
-import backend.runtime_layout.{abiVersion}
+import backend.runtime_layout.{abiVersion, reservedTypeBase}
 import array as A
 import map as M
 import string.{contains}
@@ -119,8 +119,12 @@ requireClosed tables owner at index = do
         "capturing function needs a closure"
     _ => Ok ()
 
-checkReference : Tables -> Int -> Reference -> Result ValidationFault Unit
-checkReference tables index reference =
+checkReference : String ->
+  Tables ->
+  Int ->
+  Reference ->
+  Result ValidationFault Unit
+checkReference moduleOwner tables index reference =
   let named name =
     require (-1) index (identityValid name) "invalid symbolic identity"
   match reference
@@ -138,6 +142,30 @@ checkReference tables index reference =
     TypeReference moduleName name => do
       named moduleName
       named name
+    TypeDefinition moduleName name identity => do
+      named moduleName
+      named name
+      require
+        (-1)
+        index
+        (moduleName == moduleOwner)
+        "type definition has a foreign owner"
+      require
+        (-1)
+        index
+        (identity > 0 && identity < reservedTypeBase)
+        "invalid planned type identity"
+      require
+        (-1)
+        index
+        (moduleName /= "core"
+          || not
+            (name == "Option"
+              || name == "Result"
+              || name == "Ordering"
+              || name == "Bool"
+              || name == "List"))
+        "runtime type cannot be redefined"
     ConstructorReference typeRef name ordinal arity => do
       named name
       require
@@ -147,7 +175,7 @@ checkReference tables index reference =
         "invalid constructor metadata"
       target <- referenceAt tables (-1) index typeRef
       match target
-        TypeReference _ _ => Ok ()
+        TypeReference _ _ | TypeDefinition _ _ _ => Ok ()
         _ => Err (ValidationFault (-1) index "constructor owner is not a type")
     DictionaryReference iface instance prerequisites => do
       named iface
@@ -182,6 +210,55 @@ checkReference tables index reference =
     GlobalImport moduleName name => do
       named moduleName
       named name
+
+checkDefinitions : Tables -> List Reference -> Result ValidationFault Unit
+checkDefinitions tables references =
+  let ids = Ref empty
+  let names = Ref empty
+  let constructorNames = Ref empty
+  let constructorOrdinals = Ref empty
+  walk
+    (index reference => match reference
+      TypeDefinition moduleName name identity => do
+        let key = (moduleName, name)
+        require
+          (-1)
+          index
+          (option True (== key) (M.get identity !ids))
+          "planned type identity names distinct types"
+        require
+          (-1)
+          index
+          (option True (== identity) (M.get key !names))
+          "type has conflicting planned identities"
+        let _ = ids := M.set identity key !ids
+        let _ = names := M.set key identity !names
+        Ok ()
+      ConstructorReference _ name ordinal arity => do
+        (moduleName, owner, _) <- constructorIdentity tables index index
+        let nameKey = (moduleName, owner, name)
+        let ordinalKey = (moduleName, owner, ordinal)
+        require
+          (-1)
+          index
+          (option True (== (ordinal, arity)) (M.get nameKey !constructorNames))
+          "constructor name has conflicting metadata"
+        require
+          (-1)
+          index
+          (option
+            True
+            (== (name, arity))
+            (M.get ordinalKey !constructorOrdinals))
+          "constructor ordinal has conflicting metadata"
+        let _ =
+          constructorNames := M.set nameKey (ordinal, arity) !constructorNames
+        let _ =
+          constructorOrdinals :=
+            M.set ordinalKey (name, arity) !constructorOrdinals
+        Ok ()
+      _ => Ok ())
+    references
 
 numberFits : NumberKind -> U64 -> Bool
 numberFits IntBits bits =
@@ -261,7 +338,8 @@ constructorIdentity tables index reference = do
     ConstructorReference typeRef _ ordinal _ => do
       owner <- referenceAt tables (-1) index typeRef
       match owner
-        TypeReference moduleName name => Ok (moduleName, name, ordinal)
+        TypeReference moduleName name | TypeDefinition moduleName name _ =>
+          Ok (moduleName, name, ordinal)
         _ => Err (ValidationFault (-1) index "constructor owner is not a type")
     _ => Err (ValidationFault (-1) index "switch key names a non-constructor")
 
@@ -590,7 +668,8 @@ validateObject object = do
       (length object.sites)
       switches
       (Ref (8 * inputSize))
-  walk (checkReference tables) object.references
+  walk (checkReference object.moduleName tables) object.references
+  checkDefinitions tables object.references
   walk (checkConstant tables) object.constants
   walk checkSite object.sites
   checkFunctionNames object.functions

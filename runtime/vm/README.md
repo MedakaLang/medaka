@@ -11,13 +11,13 @@ reusing its result slot. It remains live after program destruction. Each run own
 its stack, so it does not mutate the program.
 
 This execution slice accepts closed, single-module programs with numeric, Char, Bool,
-Unit and UTF-8 String constants; tuples, lists, arrays and built-in Option/Result/Ordering constructors; locals and patterns;
+Unit and UTF-8 String constants; tuples, lists, arrays, built-in Option/Result/Ordering and local user constructors; records, locals and patterns;
 checked Int arithmetic, wrapping fixed-width arithmetic, Float operations and
 scalar comparisons; String concatenation and lengths; array access and mutation; fixed-width integer conversions and U64 bit kernels; capturing
 closures, recursive local bindings, references, dictionary methods and exact dynamic calls; exact calls, exact tail calls, returns and match traps.
 Unsupported references, instructions and located sites are rejected at load time,
 including unreachable code. This is not
-yet the implementation behind `medaka run`. User constructors, general extern calls and cross-module linking remain
+yet the implementation behind `medaka run`. General extern calls and cross-module linking remain
 to be connected.
 
 The loader checks table bounds, symbolic identities, instruction boundaries,
@@ -120,3 +120,18 @@ constants cannot be used as ordinary literal values. Match-switch keys resolve t
 unique headers and sorted lookup tables, and every destination is checked even
 in unreachable code. Deduplicated CFG destinations share an input-size validation
 budget, so repeated switch-table references cannot expand validation without bound.
+
+Format 3 carries local type definitions with IDs from the compiler's validated
+identity plan. The loader does not assign IDs. Definitions must belong to the
+object's module, use the user-ID range, and agree across aliases. Constructor
+names, ordinals and arities must also agree; headers colliding with special native
+Ref or tuple layouts are refused. A sorted constructor registry bounds field
+projection by logical arity, rather than GC allocation rounding.
+
+These checks establish consistency inside one object. They do not authenticate
+an object's IDs against another compiled artifact. Cross-object/native linking
+must verify the package/program identity plan and its high-water mark or
+fingerprint before values can cross that boundary. Imported user types are still
+refused. Variant updates check the receiver before rebuilding its fields; a
+mismatch currently returns the VM fault `variant update constructor mismatch`.
+That internal API fault is not yet a shared language diagnostic.

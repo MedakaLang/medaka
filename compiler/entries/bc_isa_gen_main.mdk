@@ -1,3 +1,4 @@
 import backend.bc_isa.{renderOpcodeHeader}
+import backend.bc_object.{formatVersion}
 
-main = putStr (renderOpcodeHeader ())
+main = putStr (renderOpcodeHeader formatVersion)

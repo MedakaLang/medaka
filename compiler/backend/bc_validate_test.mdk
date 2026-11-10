@@ -34,6 +34,80 @@ refuses object = match validateObject object
 test "bytecode validator accepts a closed nullary initializer" =
   expectEqual (Ok ()) (validateObject sample)
 
+test "local type definitions require a valid owner and unreserved identity" = expectAll
+  [
+    expectEqual
+      (Ok ())
+      (validateObject { sample |
+        references = [TypeDefinition "sample" "T" 1],
+      }),
+    expectEqual
+      (Err (ValidationFault (-1) 0 "type definition has a foreign owner"))
+      (validateObject { sample | references = [TypeDefinition "other" "T" 1] }),
+    expectEqual
+      (Err (ValidationFault (-1) 0 "invalid planned type identity"))
+      (validateObject { sample |
+        references = [TypeDefinition "sample" "T" 0],
+      }),
+    expectEqual
+      (Err (ValidationFault (-1) 0 "invalid planned type identity"))
+      (validateObject { sample |
+        references = [TypeDefinition "sample" "T" 65536],
+      }),
+    expectEqual
+      (Err (ValidationFault (-1) 0 "runtime type cannot be redefined"))
+      (validateObject { sample |
+        moduleName = "core",
+        references = [TypeDefinition "core" "Option" 1],
+      }),
+  ]
+
+test "type and constructor aliases must agree on identity and layout" =
+  let definition = TypeDefinition "sample" "Tree" 1
+  let constructor = ConstructorReference 0 "Leaf" 0 1
+  expectAll [
+    expectEqual
+      (Ok ())
+      (validateObject { sample |
+        references = [
+          definition,
+          definition,
+          constructor,
+          ConstructorReference 1 "Leaf" 0 1,
+        ],
+      }),
+    expectEqual
+      (Err
+        (ValidationFault (-1) 1 "planned type identity names distinct types"))
+      (validateObject { sample |
+        references = [definition, TypeDefinition "sample" "Other" 1],
+      }),
+    expectEqual
+      (Err (ValidationFault (-1) 1 "type has conflicting planned identities"))
+      (validateObject { sample |
+        references = [definition, TypeDefinition "sample" "Tree" 2],
+      }),
+    expectEqual
+      (Err (ValidationFault (-1) 2 "constructor name has conflicting metadata"))
+      (validateObject { sample |
+        references =
+          [definition, constructor, ConstructorReference 0 "Leaf" 1 1],
+      }),
+    expectEqual
+      (Err (ValidationFault (-1) 2 "constructor name has conflicting metadata"))
+      (validateObject { sample |
+        references =
+          [definition, constructor, ConstructorReference 0 "Leaf" 0 2],
+      }),
+    expectEqual
+      (Err
+        (ValidationFault (-1) 2 "constructor ordinal has conflicting metadata"))
+      (validateObject { sample |
+        references =
+          [definition, constructor, ConstructorReference 0 "Branch" 0 1],
+      }),
+  ]
+
 test "bytecode validator rejects incompatible versions and ambiguous identities" = expectAll
   [
     refuses { sample | isaVersion = isaVersion + 1 },

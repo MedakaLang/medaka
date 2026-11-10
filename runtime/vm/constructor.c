@@ -1,6 +1,8 @@
 #include "constructor.h"
 #include "value.h"
 #include <string.h>
+#include <stdlib.h>
+#include <gc.h>
 
 static int named(const unsigned char *name, size_t length, const char *expected) {
   return length == strlen(expected) && !memcmp(name, expected, length);
@@ -39,12 +41,100 @@ int mdk_vm_constructor_test(mdk_vm_word value, const mdk_vm_constructor *constru
   return cell && cell[0] == constructor->header;
 }
 
-int mdk_vm_constructor_field(mdk_vm_word value, uint32_t index, mdk_vm_word *result) {
-  if (index) return 0;
-  mdk_vm_word *cell = mdk_vm_cell(value, 2);
-  if (!cell || (cell[0] != MDK_TAG_SOME && cell[0] != MDK_TAG_OK && cell[0] != MDK_TAG_ERR)) return 0;
-  *result = cell[1];
-  return 1;
+static int compare_name(const unsigned char *a, size_t an, const unsigned char *b, size_t bn) {
+  int c = memcmp(a, b, an < bn ? an : bn);
+  return c ? c : (an > bn) - (an < bn);
+}
+
+static int type_name_order(const void *a, const void *b) {
+  const mdk_vm_reference *x = *(const mdk_vm_reference *const *)a;
+  const mdk_vm_reference *y = *(const mdk_vm_reference *const *)b;
+  return compare_name(x->type_name, x->type_name_size, y->type_name, y->type_name_size);
+}
+
+static int type_id_order(const void *a, const void *b) {
+  uint32_t x = (*(const mdk_vm_reference *const *)a)->type_id;
+  uint32_t y = (*(const mdk_vm_reference *const *)b)->type_id;
+  return (x > y) - (x < y);
+}
+
+static int constructor_header_order(const void *a, const void *b) {
+  mdk_vm_word x = (*(const mdk_vm_constructor *const *)a)->header;
+  mdk_vm_word y = (*(const mdk_vm_constructor *const *)b)->header;
+  return (x > y) - (x < y);
+}
+
+static int constructor_name_order(const void *a, const void *b) {
+  const mdk_vm_constructor *x = *(const mdk_vm_constructor *const *)a;
+  const mdk_vm_constructor *y = *(const mdk_vm_constructor *const *)b;
+  mdk_vm_word xt = x->header >> 32, yt = y->header >> 32;
+  if (xt != yt) return (xt > yt) - (xt < yt);
+  return compare_name(x->name, x->name_size, y->name, y->name_size);
+}
+
+const char *mdk_vm_constructor_registry(mdk_vm_program *program) {
+  size_t types = 0, constructors = 0;
+  for (uint32_t i = 0; i < program->reference_count; ++i) {
+    types += program->references[i].kind == 10;
+    constructors += program->references[i].kind == 4;
+  }
+  if (types > SIZE_MAX / sizeof(void *) || constructors > SIZE_MAX / sizeof(void *))
+    return "constructor registry size overflow";
+  mdk_vm_reference **definitions = types ? GC_malloc(types * sizeof(*definitions)) : NULL;
+  mdk_vm_constructor **rows = constructors ? GC_malloc(constructors * sizeof(*rows)) : NULL;
+  if ((types && !definitions) || (constructors && !rows)) return "constructor registry allocation failed";
+  types = 0; constructors = 0;
+  for (uint32_t i = 0; i < program->reference_count; ++i) {
+    mdk_vm_reference *ref = program->references + i;
+    if (ref->kind == 10) definitions[types++] = ref;
+    if (ref->kind == 4) rows[constructors++] = ref->constructor;
+  }
+  if (types) {
+    qsort(definitions, types, sizeof(*definitions), type_name_order);
+    for (size_t i = 1; i < types; ++i)
+      if (!type_name_order(definitions + i - 1, definitions + i) &&
+          definitions[i - 1]->type_id != definitions[i]->type_id)
+        return "type has conflicting planned identities";
+    qsort(definitions, types, sizeof(*definitions), type_id_order);
+    for (size_t i = 1; i < types; ++i)
+      if (definitions[i - 1]->type_id == definitions[i]->type_id &&
+          type_name_order(definitions + i - 1, definitions + i))
+        return "planned type identity names distinct types";
+  }
+  if (constructors) {
+    qsort(rows, constructors, sizeof(*rows), constructor_name_order);
+    for (size_t i = 1; i < constructors; ++i)
+      if (!constructor_name_order(rows + i - 1, rows + i) &&
+          (rows[i - 1]->header != rows[i]->header || rows[i - 1]->arity != rows[i]->arity))
+        return "constructor name has conflicting metadata";
+    qsort(rows, constructors, sizeof(*rows), constructor_header_order);
+    for (size_t i = 1; i < constructors; ++i)
+      if (rows[i - 1]->header == rows[i]->header &&
+          (rows[i - 1]->arity != rows[i]->arity || constructor_name_order(rows + i - 1, rows + i)))
+        return "constructor ordinal has conflicting metadata";
+  }
+  program->constructors = rows;
+  program->constructor_count = constructors;
+  return NULL;
+}
+
+int mdk_vm_constructor_field(const mdk_vm_program *program, mdk_vm_word value,
+                              uint32_t index, mdk_vm_word *result) {
+  mdk_vm_word *cell = mdk_vm_cell(value, 1);
+  if (!cell) return 0;
+  size_t lo = 0, hi = program->constructor_count;
+  while (lo < hi) {
+    size_t mid = lo + (hi - lo) / 2;
+    const mdk_vm_constructor *constructor = program->constructors[mid];
+    if (constructor->header == cell[0]) {
+      if (index >= constructor->arity || !mdk_vm_cell(value, (size_t)constructor->arity + 1)) return 0;
+      *result = cell[(size_t)index + 1];
+      return 1;
+    }
+    if (constructor->header < cell[0]) lo = mid + 1;
+    else hi = mid;
+  }
+  return 0;
 }
 
 uint32_t mdk_vm_switch_target(const mdk_vm_switch *table, mdk_vm_word value) {

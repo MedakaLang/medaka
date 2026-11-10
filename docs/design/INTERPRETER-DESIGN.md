@@ -96,7 +96,7 @@ V6 measurement, not a commitment (§11, D5).
 
 #### BCO binary framing
 
-`backend.bc_object` defines format version 2. The envelope is `MDKB`, followed by
+`backend.bc_object` defines format version 3. The envelope is `MDKB`, followed by
 little-endian u32 format, ISA and native-ABI versions, a length-prefixed UTF-8 module
 identity, counted constant/reference/function/source-site tables, and an optional
 initializer function index. Strings and code blobs have u32 byte lengths; table counts
@@ -125,6 +125,13 @@ keys, ordered closed method-function references, and u32 super/require witness c
 Templates describe construction layouts, not completed dictionary witnesses; they cannot
 appear as prerequisite references in a static dictionary definition. The linker must
 check their method order and partition sizes against the canonical interface layout.
+Format 3 adds local type definitions (reference tag 10): module identity, type
+name and the u32 type ID assigned by the validated emission identity plan. IDs
+must be positive and below the reserved runtime namespace. Definitions cannot
+reassign runtime types, and aliases must agree on both identity and constructor
+layout. No loader-local allocator supplies these IDs. Imported type identities
+remain symbolic; eventual cross-object linking must validate all embedded IDs
+against the same package/program plan before sharing native-layout values.
 
 The codec validates framing, tags, UTF-8, scalar spelling, frame-prefix shape and
 complete consumption. Counts are bounded by the remaining input before list creation.

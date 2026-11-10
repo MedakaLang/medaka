@@ -2,6 +2,7 @@ import backend.bc_emit_state.{
   EmitState, EmitFault(..), reference, constructorConstant
 }
 import backend.bc_object.{Reference(..), FunctionCode(..)}
+import backend.runtime_layout.{reservedTypeBase}
 import backend.bc_asm.{AsmItem(..), AsmOperand(..), assemble}
 import ir.constructor_facts.{
   ConstructorFacts, declaredCtorArity, declaredCtorOrdinal
@@ -57,8 +58,9 @@ reserveConstructors : EmitState ->
   String ->
   DeclFacts ->
   ConstructorFacts ->
+  M.Map String Int ->
   Result EmitFault Unit
-reserveConstructors state mid facts plan = go empty rows
+reserveConstructors state mid facts plan identities = go empty rows
   where
     rows = M.entries plan.owners
     go _ [] = Ok ()
@@ -80,9 +82,12 @@ reserveConstructors state mid facts plan = go empty rows
                 name
                 "distinct constructor owners normalize to the same type identity")
           _ => Ok ()
+        identity <- match M.get owner identities
+          Some id if id > 0 && id < reservedTypeBase => Ok id
+          _ => Err (EmitFault owner "missing or invalid planned type identity")
         let typeRef = match M.get typeName types
           Some (_, index) => index
-          None => reference state (TypeReference mid typeName)
+          None => reference state (TypeDefinition mid typeName identity)
         let ctorRef =
           reference
             state

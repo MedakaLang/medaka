@@ -638,7 +638,16 @@ emitObject requirement moduleName (cp@(CProgram binds _ _ impls _ facts)) plan =
               (unit => reference state (BytecodeFunction unit.index))
               (orderedUnits state)
           let _ = reserveGlobalValues state facts
-          reserveConstructors state moduleName facts plan.constructorFacts
+          identity <- match plan.identity
+            Ok identity => Ok identity
+            Err _ =>
+              Err (EmitFault moduleName "invalid planned type identities")
+          reserveConstructors
+            state
+            moduleName
+            facts
+            plan.constructorFacts
+            identity.types
           reserveRuntimeExterns state plan.externRequirements
           reserveDictionaryTables state facts plan implFrames
           emitUnits state (orderedUnits state)

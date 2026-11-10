@@ -7,8 +7,6 @@
 #include <stdlib.h>
 #include <string.h>
 
-#define BCO_FORMAT_VERSION 2
-
 const char mdk_vm_program_identity = 0;
 
 extern long long mdk_str_lit(const char *, long long);
@@ -198,13 +196,25 @@ static int references(reader *r, mdk_vm_program *p) {
       t->supers = word(r); t->requirements = word(r);
       if ((uint64_t)t->supers + t->method_count + t->requirements > UINT32_MAX)
         return reject(r, "dictionary field count overflow");
-    } else if (ref->kind == 3) {
+    } else if (ref->kind == 3 || ref->kind == 10) {
       uint32_t module_size, name_size;
       const unsigned char *module = identity(r, &module_size);
       const unsigned char *name = identity(r, &name_size);
       if (r->failed) break;
-      ref->runtime_type = mdk_vm_builtin_type(module, module_size, name, name_size);
-      if (!ref->runtime_type) return reject(r, "unsupported type identity");
+      if (ref->kind == 3) {
+        ref->runtime_type = mdk_vm_builtin_type(module, module_size, name, name_size);
+        if (!ref->runtime_type) return reject(r, "unsupported type identity");
+      } else {
+        ref->type_id = word(r); ref->type_name = name; ref->type_name_size = name_size;
+        if (module_size != p->module_size || memcmp(module, p->module, module_size))
+          return reject(r, "type definition has a foreign owner");
+        if (!ref->type_id || ref->type_id >= MDK_RESERVED_BASE)
+          return reject(r, "invalid planned type identity");
+        if (module_size == 4 && !memcmp(module, "core", 4) &&
+            (mdk_vm_builtin_type(module, module_size, name, name_size) ||
+             (name_size == 4 && (!memcmp(name, "Bool", 4) || !memcmp(name, "List", 4)))))
+          return reject(r, "runtime type cannot be redefined");
+      }
     } else if (ref->kind == 4) {
       mdk_vm_constructor *constructor = heap_table(r, 1, sizeof(*constructor), 0);
       if (r->failed) break;
@@ -236,10 +246,15 @@ static int link_references(reader *r, mdk_vm_program *p) {
     mdk_vm_constructor *constructor = p->references[i].constructor;
     if (constructor) {
       uint32_t type = constructor->type_ref;
-      if (type >= p->reference_count || p->references[type].kind != 3)
+      if (type >= p->reference_count ||
+          (p->references[type].kind != 3 && p->references[type].kind != 10))
         return reject(r, "constructor type reference is invalid");
-      if (!mdk_vm_link_constructor(p->references[type].runtime_type, constructor))
+      if (p->references[type].kind == 10)
+        constructor->header = (mdk_vm_word)p->references[type].type_id * MDK_TAG_SHIFT + constructor->ordinal;
+      else if (!mdk_vm_link_constructor(p->references[type].runtime_type, constructor))
         return reject(r, "constructor metadata disagrees with runtime ABI");
+      if (constructor->header == MDK_REF_TAG || constructor->header == MDK_TUPLE_TAG)
+        return reject(r, "constructor header collides with reserved layout");
     }
     mdk_vm_dictionary_template *t = p->references[i].dictionary;
     if (!t) continue;
@@ -407,7 +422,7 @@ int mdk_vm_opcode_supported(unsigned op) {
     case MDK_BC_CHAR_CODE: case MDK_BC_INT_MIN: case MDK_BC_INT_MAX:
     case MDK_BC_INT_TO_FLOAT: case MDK_BC_FLOAT_TO_INT: case MDK_BC_PI: case MDK_BC_E:
     case MDK_BC_CHAR_MIN: case MDK_BC_CHAR_MAX:
-    case MDK_BC_CONSTRUCTOR: case MDK_BC_TEST_TAG: case MDK_BC_SWITCH_HEADER:
+    case MDK_BC_CONSTRUCTOR: case MDK_BC_TEST_TAG: case MDK_BC_VARIANT_CHECK: case MDK_BC_SWITCH_HEADER:
     case MDK_BC_GLOBAL_GET: case MDK_BC_GLOBAL_INIT:
     case MDK_BC_MAKE_DICT: case MDK_BC_NULL_DICT: case MDK_BC_DICT_SLOT:
       return 1;
@@ -439,12 +454,14 @@ static int operands(const mdk_vm_program *p, uint32_t owner, uint32_t at,
       if (args[0] >= p->constant_count) reason = "constant index out of bounds";
       else if (p->constants[args[0]].kind > 4) reason = "constant is not a literal";
       break;
-    case MDK_BC_CONSTRUCTOR: case MDK_BC_TEST_TAG:
+    case MDK_BC_CONSTRUCTOR: case MDK_BC_TEST_TAG: case MDK_BC_VARIANT_CHECK:
       if (args[0] >= p->constant_count || p->constants[args[0]].kind != 5)
         reason = "expected constructor constant";
       else if (op == MDK_BC_CONSTRUCTOR &&
           args[1] != p->references[p->constants[args[0]].reference].constructor->arity)
         reason = "constructor field count disagrees with metadata";
+      else if (op == MDK_BC_VARIANT_CHECK && args[1] >= p->site_count)
+        reason = "source site out of bounds";
       break;
     case MDK_BC_SWITCH_HEADER:
       if (args[0] >= p->constant_count || p->constants[args[0]].kind != 6)
@@ -652,11 +669,10 @@ mdk_vm_program *mdk_vm_load(const void *bytes, size_t length, mdk_vm_fault *faul
   reader r = {p->image, length, 0, fault, 0};
   if (memcmp(p->image, "MDKB", 4)) reject(&r, "invalid object magic");
   r.at = 4;
-  if (word(&r) != BCO_FORMAT_VERSION) reject(&r, "incompatible object format");
+  if (word(&r) != MDK_BCO_FORMAT_VERSION) reject(&r, "incompatible object format");
   if (word(&r) != MDK_BC_ISA_VERSION) reject(&r, "incompatible instruction set");
   if (word(&r) != MDK_ABI_VERSION) reject(&r, "incompatible native ABI");
-  uint32_t module_length;
-  identity(&r, &module_length);
+  p->module = identity(&r, &p->module_size);
   if (!r.failed) constants(&r, p);
   if (!r.failed) references(&r, p);
   if (!r.failed) functions(&r, p);
@@ -683,6 +699,10 @@ mdk_vm_program *mdk_vm_load(const void *bytes, size_t length, mdk_vm_fault *faul
     reject(&r, "globals require a module initializer");
   if (!r.failed) unique_globals(&r, p);
   if (!r.failed) link_references(&r, p);
+  if (!r.failed) {
+    const char *error = mdk_vm_constructor_registry(p);
+    if (error) reject(&r, error);
+  }
   if (!r.failed) link_constants(&r, p);
   size_t switch_budget = length > SIZE_MAX / 16 ? SIZE_MAX : length * 16;
   for (uint32_t i = 0; i < p->function_count && !r.failed; ++i)

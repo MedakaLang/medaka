@@ -48,6 +48,8 @@ typedef struct {
   mdk_vm_dictionary_template *dictionary;
   mdk_vm_global *global;
   unsigned runtime_type;
+  uint32_t type_id, type_name_size;
+  const unsigned char *type_name;
   mdk_vm_constructor *constructor;
 } mdk_vm_reference;
 
@@ -76,6 +78,10 @@ struct mdk_vm_program {
   const void *identity;
   struct mdk_vm_program **root;
   unsigned char *image;
+  const unsigned char *module;
+  uint32_t module_size;
+  mdk_vm_constructor **constructors;
+  size_t constructor_count;
   mdk_vm_constant *constants;
   uint32_t constant_count;
   mdk_vm_reference *references;
