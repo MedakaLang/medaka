@@ -1,5 +1,5 @@
 # META
-source_lines=245
+source_lines=447
 stages=DESUGAR,MARK
 # SOURCE
 import frontend.ast.{Addr(..), BinderId, Lit(..), Pat(..)}
@@ -12,7 +12,14 @@ import ir.core_walk.{
   rewriteProgram,
 }
 import list.{zipWith}
-import support.ordmap.{OrdMap, omEmpty, omHasKey}
+import support.ordmap.{
+  OrdMap,
+  omEmpty,
+  omHasKey,
+  omInsert,
+  omLookup,
+  omSize,
+}
 import support.util.{reverseL}
 import types.runtime_types.{BinderRow(..), BinderTypeTable, binderRowIn}
 -- Core IR simplification: the local rewrites GHC's simplifier makes that move,
@@ -105,29 +112,218 @@ compareInts ">=" a b = Some (a >= b)
 compareInts _ _ _ = None
 
 -- The statements of a block with the `let` rules applied to each statement and
--- the statements after it.
+-- the statements after it.  The atom lets of a block are substituted by one walk
+-- of its statements that carries the pending atoms (see `runPass`).  A `let` the
+-- walk finds it may not substitute is named by its ordinal among the candidate
+-- lets, and the block is walked again with that `let` kept.
 stepStmts : Option BinderTypeTable -> Ref Int -> List CStmt -> List CStmt
-stepStmts table fires = go
+stepStmts table fires stmts = attempt []
   where
-    go [] = []
-    go (s :: rest) = match stmtRule table fires s rest
-      Some stmts => go stmts
-      None => s :: go rest
+    attempt kept =
+      let (out, count, refused) = runPass table kept stmts
+      if refused < 0 then
+        fires := !fires + count
+        out
+      else
+        attempt (refused :: kept)
 
--- The statements [s] and [rest] become, when a `let` rule applies to [s].  A
--- `let` that is the last statement is left: it has no continuation to simplify.
-stmtRule : Option BinderTypeTable ->
-  Ref Int ->
+-- A pending atom `let`: its ordinal among the candidates, the statement tick it
+-- sat at, and the atom (already resolved through the pending atoms before it).
+data Pending = Pending { atOrd : Int, atTick : Int, atAtom : CExpr }
+
+-- The state of one walk over a block's statements.
+-- - [psEnv]: the newest pending atom per name;
+-- - [psBound]: the tick at which a block-level `let` last bound a name, so a
+--   read after it sees another variable and an atom named by it is captured;
+-- - [psWatch]: the pending atoms to refuse when a block assigns a name;
+-- - [psRefused]: the lowest ordinal refused so far, -1 for none.
+data Pass = Pass {
+  psEnv : Ref (OrdMap Pending),
+  psBound : Ref (OrdMap Int),
+  psWatch : Ref (OrdMap (List Int)),
+  psTick : Ref Int,
+  psOrd : Ref Int,
+  psFired : Ref Int,
+  psRefused : Ref Int,
+}
+
+newPass : Unit -> Pass
+newPass _ =
+  Pass
+    (Ref omEmpty)
+    (Ref omEmpty)
+    (Ref omEmpty)
+    (Ref 0)
+    (Ref 0)
+    (Ref 0)
+    (Ref (-1))
+
+-- (statements, rules fired, lowest refused ordinal or -1).  The statements are
+-- the answer only when nothing was refused.  [kept] are ordinals whose `let`
+-- stays, so a refusal found by an earlier walk holds again.
+runPass : Option BinderTypeTable ->
+  List Int ->
+  List CStmt ->
+  (List CStmt, Int, Int)
+runPass table kept stmts =
+  let ps = newPass ()
+  let out = passStmts table kept ps stmts
+  (out, !ps.psFired, !ps.psRefused)
+
+-- [stmts] in order.  Each statement is rewritten by the pending atoms when it is
+-- reached, so a statement is seen as the one-`let`-at-a-time rewrite would see
+-- it: every atom before it already substituted.
+passStmts : Option BinderTypeTable ->
+  List Int ->
+  Pass ->
+  List CStmt ->
+  List CStmt
+passStmts _ _ _ [] = []
+passStmts table kept ps (s0 :: rest) =
+  let tick = nextTick ps
+  passStmt table kept ps tick (applyStmt ps s0) rest
+
+passStmt : Option BinderTypeTable ->
+  List Int ->
+  Pass ->
+  Int ->
   CStmt ->
   List CStmt ->
-  Option (List CStmt)
-stmtRule table fires (CSLet False (PVar y _ bid) rhs) (rest@(_ :: _)) = do
-  atom <- atomFor table bid rhs
-  (CBlock rest2) <- substitute y atom (CBlock rest)
-  Some (fired fires rest2)
-stmtRule _ fires (CSLet False (PTuple pats) rhs) rest =
-  map (stmts => fired fires (stmts ++ rest)) (splitTuple pats rhs (CBlock rest))
-stmtRule _ _ _ _ = None
+  List CStmt
+passStmt table kept ps tick (s@(CSLet False (PVar y _ bid) rhs)) (rest@(_ :: _))
+  | (Some atom) <- atomFor table bid rhs =
+    let ord = nextOrdinal ps
+    if elem ord kept then
+      keepStmt table kept ps tick s rest
+    else
+      adopt ps tick ord y atom
+      passStmts table kept ps rest
+passStmt table kept ps tick (s@(CSLet False (PTuple pats) rhs)) rest =
+  match splitCheck pats rhs
+    None => keepStmt table kept ps tick s rest
+    Some (stmts, leadNames) =>
+      if isEmpty leadNames then
+        fire ps
+        passStmts table kept ps (stmts ++ rest)
+      else
+        let rest2 = applyStmts ps rest
+        if mentions leadNames (CBlock rest2) then
+          keepStmt table kept ps tick s rest2
+        else
+          fire ps
+          passStmts table kept ps (stmts ++ rest2)
+passStmt table kept ps tick s rest = keepStmt table kept ps tick s rest
+
+keepStmt : Option BinderTypeTable ->
+  List Int ->
+  Pass ->
+  Int ->
+  CStmt ->
+  List CStmt ->
+  List CStmt
+keepStmt table kept ps tick s rest =
+  bindStmt ps tick s
+  s :: passStmts table kept ps rest
+
+nextTick : Pass -> Int
+nextTick ps =
+  let r = ps.psTick
+  r := !r + 1
+  !r
+
+nextOrdinal : Pass -> Int
+nextOrdinal ps =
+  let r = ps.psOrd
+  r := !r + 1
+  !r
+
+fire : Pass -> Unit
+fire ps =
+  let r = ps.psFired
+  r := !r + 1
+
+-- The `let` of [y] to [atom] at [tick] is dropped; its reads are replaced as the
+-- later statements are reached.
+adopt : Pass -> Int -> Int -> String -> CExpr -> Unit
+adopt ps tick ord y atom =
+  fire ps
+  bindName ps tick y
+  let env = ps.psEnv
+  env := omInsert y (Pending ord tick atom) !env
+  watchName ps ord y
+  forEach (watchName ps ord) (atomNames atom)
+
+watchName : Pass -> Int -> String -> Unit
+watchName ps ord n =
+  let w = ps.psWatch
+  w := omInsert n (ord :: optionOr [] (omLookup n !w)) !w
+
+bindName : Pass -> Int -> String -> Unit
+bindName ps tick n =
+  let b = ps.psBound
+  b := omInsert n tick !b
+
+bindStmt : Pass -> Int -> CStmt -> Unit
+bindStmt ps tick (CSLet _ pat _) = forEach (bindName ps tick) (patBinders pat)
+bindStmt _ _ _ = ()
+
+forEach : (a -> Unit) -> List a -> Unit
+forEach _ [] = ()
+forEach f (x :: xs) =
+  f x
+  forEach f xs
+
+refuse : Pass -> Int -> Unit
+refuse ps ord =
+  let r = ps.psRefused
+  if !r < 0 || ord < !r then r := ord
+
+-- [stmts] with the pending atoms substituted, refusing those that cannot be.
+applyStmts : Pass -> List CStmt -> List CStmt
+applyStmts ps stmts =
+  if omSize !ps.psEnv == 0 then
+    stmts
+  else match rewriteExprScoped (applyRead ps) omEmpty (CBlock stmts)
+    CBlock out => out
+    _ => stmts
+
+applyStmt : Pass -> CStmt -> CStmt
+applyStmt ps s = match applyStmts ps [s]
+  s2 :: _ => s2
+  [] => s
+
+-- The pending atom of a read, or a block that assigns a watched name.  [scope]
+-- holds the binders passed since the walk began, which is the statement's.
+applyRead : Pass -> OrdMap Unit -> CExpr -> CExpr
+applyRead ps scope (e@(CVar v _)) = match omLookup v !ps.psEnv
+  None => e
+  Some p =>
+    if omHasKey v scope || reboundSince ps v p.atTick then
+      e
+    else if capturing ps scope p.atAtom p.atTick then
+      refuse ps p.atOrd
+      e
+    else
+      p.atAtom
+applyRead ps _ (e@(CBlock stmts)) =
+  forEach (noteAssign ps) stmts
+  e
+applyRead _ _ e = e
+
+noteAssign : Pass -> CStmt -> Unit
+noteAssign ps (CSAssign x _) = match omLookup x !ps.psWatch
+  Some ords => forEach (refuse ps) ords
+  None => ()
+noteAssign _ _ = ()
+
+reboundSince : Pass -> String -> Int -> Bool
+reboundSince ps n tick = match omLookup n !ps.psBound
+  Some t => t > tick
+  None => False
+
+capturing : Pass -> OrdMap Unit -> CExpr -> Int -> Bool
+capturing ps scope (CVar x _) tick = omHasKey x scope || reboundSince ps x tick
+capturing _ _ _ _ = False
 
 -- ── atom substitution ──────────────────────────────────────────────────────
 
@@ -203,12 +399,18 @@ assignsTo _ _ = False
 -- a leading statement binds (it would now see it).
 splitTuple : List Pat -> CExpr -> CExpr -> Option (List CStmt)
 splitTuple pats rhs continuation = do
+  (stmts, leadNames) <- splitCheck pats rhs
+  if mentions leadNames continuation then None else Some stmts
+
+-- The split statements and the names its leading statements bind, when the shape
+-- allows a split at all.
+splitCheck : List Pat -> CExpr -> Option (List CStmt, List String)
+splitCheck pats rhs = do
   (lead, parts) <- tupleParts rhs
   if length parts == length pats
     && all simpleComponent pats
-    && laterFree pats parts
-    && not (mentions (flatMap leadBinders lead) continuation) then
-    Some (lead ++ zipWith (CSLet False) pats parts)
+    && laterFree pats parts then
+    Some (lead ++ zipWith (CSLet False) pats parts, flatMap leadBinders lead)
   else
     None
 
@@ -253,7 +455,7 @@ touches _ _ = False
 (DUse false (UseGroup ("ir" "core_ir") ((mem "CExpr" true) (mem "CProgram" false) (mem "CStmt" true) (mem "litRuntimeType" false))))
 (DUse false (UseGroup ("ir" "core_walk") ((mem "foldExpr" false) (mem "patBinders" false) (mem "rewriteExpr" false) (mem "rewriteExprScoped" false) (mem "rewriteProgram" false))))
 (DUse false (UseGroup ("list") ((mem "zipWith" false))))
-(DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omHasKey" false))))
+(DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omHasKey" false) (mem "omInsert" false) (mem "omLookup" false) (mem "omSize" false))))
 (DUse false (UseGroup ("support" "util") ((mem "reverseL" false))))
 (DUse false (UseGroup ("types" "runtime_types") ((mem "BinderRow" true) (mem "BinderTypeTable" false) (mem "binderRowIn" false))))
 (DTypeSig false "maxRounds" (TyCon "Int"))
@@ -287,11 +489,58 @@ touches _ _ = False
 (DFunDef false "compareInts" ((PLit (LString ">=")) (PVar "a") (PVar "b")) (EApp (EVar "Some") (EBinOp ">=" (EVar "a") (EVar "b"))))
 (DFunDef false "compareInts" (PWild PWild PWild) (EVar "None"))
 (DTypeSig false "stepStmts" (TyFun (TyApp (TyCon "Option") (TyCon "BinderTypeTable")) (TyFun (TyApp (TyCon "Ref") (TyCon "Int")) (TyFun (TyApp (TyCon "List") (TyCon "CStmt")) (TyApp (TyCon "List") (TyCon "CStmt"))))))
-(DFunDef false "stepStmts" ((PVar "table") (PVar "fires")) (ELetGroup ((lgb "go" (clause ((PList)) (EListLit)) (clause ((PCons (PVar "s") (PVar "rest"))) (EMatch (EApp (EApp (EApp (EApp (EVar "stmtRule") (EVar "table")) (EVar "fires")) (EVar "s")) (EVar "rest")) (arm (PCon "Some" (PVar "stmts")) () (EApp (EVar "go") (EVar "stmts"))) (arm (PCon "None") () (EBinOp "::" (EVar "s") (EApp (EVar "go") (EVar "rest")))))))) (EVar "go")))
-(DTypeSig false "stmtRule" (TyFun (TyApp (TyCon "Option") (TyCon "BinderTypeTable")) (TyFun (TyApp (TyCon "Ref") (TyCon "Int")) (TyFun (TyCon "CStmt") (TyFun (TyApp (TyCon "List") (TyCon "CStmt")) (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "CStmt"))))))))
-(DFunDef false "stmtRule" ((PVar "table") (PVar "fires") (PCon "CSLet" (PCon "False") (PCon "PVar" (PVar "y") PWild (PVar "bid")) (PVar "rhs")) (PAs "rest" (PCons PWild PWild))) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "atomFor") (EVar "table")) (EVar "bid")) (EVar "rhs"))) (ELam ((PVar "atom")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "substitute") (EVar "y")) (EVar "atom")) (EApp (EVar "CBlock") (EVar "rest")))) (ELam ((PVar "__do_x")) (EMatch (EVar "__do_x") (arm (PCon "CBlock" (PVar "rest2")) () (EApp (EVar "Some") (EApp (EApp (EVar "fired") (EVar "fires")) (EVar "rest2"))))))))))
-(DFunDef false "stmtRule" (PWild (PVar "fires") (PCon "CSLet" (PCon "False") (PCon "PTuple" (PVar "pats")) (PVar "rhs")) (PVar "rest")) (EApp (EApp (EVar "map") (ELam ((PVar "stmts")) (EApp (EApp (EVar "fired") (EVar "fires")) (EBinOp "++" (EVar "stmts") (EVar "rest"))))) (EApp (EApp (EApp (EVar "splitTuple") (EVar "pats")) (EVar "rhs")) (EApp (EVar "CBlock") (EVar "rest")))))
-(DFunDef false "stmtRule" (PWild PWild PWild PWild) (EVar "None"))
+(DFunDef false "stepStmts" ((PVar "table") (PVar "fires") (PVar "stmts")) (ELetGroup ((lgb "attempt" (clause ((PVar "kept")) (EBlock (DoLet false false (PTuple (PVar "out") (PVar "count") (PVar "refused")) (EApp (EApp (EApp (EVar "runPass") (EVar "table")) (EVar "kept")) (EVar "stmts"))) (DoExpr (EIf (EBinOp "<" (EVar "refused") (ELit (LInt 0))) (EBlock (DoExpr (EApp (EApp (EVar "setRef") (EVar "fires")) (EBinOp "+" (EUnOp "!" (EVar "fires")) (EVar "count")))) (DoExpr (EVar "out"))) (EApp (EVar "attempt") (EBinOp "::" (EVar "refused") (EVar "kept"))))))))) (EApp (EVar "attempt") (EListLit))))
+(DData Private "Pending" () ((variant "Pending" (ConNamed (field "atOrd" (TyCon "Int")) (field "atTick" (TyCon "Int")) (field "atAtom" (TyCon "CExpr"))))) ())
+(DData Private "Pass" () ((variant "Pass" (ConNamed (field "psEnv" (TyApp (TyCon "Ref") (TyApp (TyCon "OrdMap") (TyCon "Pending")))) (field "psBound" (TyApp (TyCon "Ref") (TyApp (TyCon "OrdMap") (TyCon "Int")))) (field "psWatch" (TyApp (TyCon "Ref") (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "Int"))))) (field "psTick" (TyApp (TyCon "Ref") (TyCon "Int"))) (field "psOrd" (TyApp (TyCon "Ref") (TyCon "Int"))) (field "psFired" (TyApp (TyCon "Ref") (TyCon "Int"))) (field "psRefused" (TyApp (TyCon "Ref") (TyCon "Int")))))) ())
+(DTypeSig false "newPass" (TyFun (TyCon "Unit") (TyCon "Pass")))
+(DFunDef false "newPass" (PWild) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "Pass") (EApp (EVar "Ref") (EVar "omEmpty"))) (EApp (EVar "Ref") (EVar "omEmpty"))) (EApp (EVar "Ref") (EVar "omEmpty"))) (EApp (EVar "Ref") (ELit (LInt 0)))) (EApp (EVar "Ref") (ELit (LInt 0)))) (EApp (EVar "Ref") (ELit (LInt 0)))) (EApp (EVar "Ref") (EUnOp "-" (ELit (LInt 1))))))
+(DTypeSig false "runPass" (TyFun (TyApp (TyCon "Option") (TyCon "BinderTypeTable")) (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyFun (TyApp (TyCon "List") (TyCon "CStmt")) (TyTuple (TyApp (TyCon "List") (TyCon "CStmt")) (TyCon "Int") (TyCon "Int"))))))
+(DFunDef false "runPass" ((PVar "table") (PVar "kept") (PVar "stmts")) (EBlock (DoLet false false (PVar "ps") (EApp (EVar "newPass") (ELit LUnit))) (DoLet false false (PVar "out") (EApp (EApp (EApp (EApp (EVar "passStmts") (EVar "table")) (EVar "kept")) (EVar "ps")) (EVar "stmts"))) (DoExpr (ETuple (EVar "out") (EUnOp "!" (EFieldAccess (EVar "ps") "psFired")) (EUnOp "!" (EFieldAccess (EVar "ps") "psRefused"))))))
+(DTypeSig false "passStmts" (TyFun (TyApp (TyCon "Option") (TyCon "BinderTypeTable")) (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyFun (TyCon "Pass") (TyFun (TyApp (TyCon "List") (TyCon "CStmt")) (TyApp (TyCon "List") (TyCon "CStmt")))))))
+(DFunDef false "passStmts" (PWild PWild PWild (PList)) (EListLit))
+(DFunDef false "passStmts" ((PVar "table") (PVar "kept") (PVar "ps") (PCons (PVar "s0") (PVar "rest"))) (EBlock (DoLet false false (PVar "tick") (EApp (EVar "nextTick") (EVar "ps"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EVar "passStmt") (EVar "table")) (EVar "kept")) (EVar "ps")) (EVar "tick")) (EApp (EApp (EVar "applyStmt") (EVar "ps")) (EVar "s0"))) (EVar "rest")))))
+(DTypeSig false "passStmt" (TyFun (TyApp (TyCon "Option") (TyCon "BinderTypeTable")) (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyFun (TyCon "Pass") (TyFun (TyCon "Int") (TyFun (TyCon "CStmt") (TyFun (TyApp (TyCon "List") (TyCon "CStmt")) (TyApp (TyCon "List") (TyCon "CStmt")))))))))
+(DFunDef false "passStmt" ((PVar "table") (PVar "kept") (PVar "ps") (PVar "tick") (PAs "s" (PCon "CSLet" (PCon "False") (PCon "PVar" (PVar "y") PWild (PVar "bid")) (PVar "rhs"))) (PAs "rest" (PCons PWild PWild))) (EMatch (EApp (EApp (EApp (EVar "atomFor") (EVar "table")) (EVar "bid")) (EVar "rhs")) (arm (PCon "Some" (PVar "atom")) () (EBlock (DoLet false false (PVar "ord") (EApp (EVar "nextOrdinal") (EVar "ps"))) (DoExpr (EIf (EApp (EApp (EVar "elem") (EVar "ord")) (EVar "kept")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "keepStmt") (EVar "table")) (EVar "kept")) (EVar "ps")) (EVar "tick")) (EVar "s")) (EVar "rest")) (EBlock (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "adopt") (EVar "ps")) (EVar "tick")) (EVar "ord")) (EVar "y")) (EVar "atom"))) (DoExpr (EApp (EApp (EApp (EApp (EVar "passStmts") (EVar "table")) (EVar "kept")) (EVar "ps")) (EVar "rest")))))))) (arm PWild () (EApp (EVar "__fallthrough__") (ELit LUnit)))))
+(DFunDef false "passStmt" ((PVar "table") (PVar "kept") (PVar "ps") (PVar "tick") (PAs "s" (PCon "CSLet" (PCon "False") (PCon "PTuple" (PVar "pats")) (PVar "rhs"))) (PVar "rest")) (EMatch (EApp (EApp (EVar "splitCheck") (EVar "pats")) (EVar "rhs")) (arm (PCon "None") () (EApp (EApp (EApp (EApp (EApp (EApp (EVar "keepStmt") (EVar "table")) (EVar "kept")) (EVar "ps")) (EVar "tick")) (EVar "s")) (EVar "rest"))) (arm (PCon "Some" (PTuple (PVar "stmts") (PVar "leadNames"))) () (EIf (EApp (EVar "isEmpty") (EVar "leadNames")) (EBlock (DoExpr (EApp (EVar "fire") (EVar "ps"))) (DoExpr (EApp (EApp (EApp (EApp (EVar "passStmts") (EVar "table")) (EVar "kept")) (EVar "ps")) (EBinOp "++" (EVar "stmts") (EVar "rest"))))) (EBlock (DoLet false false (PVar "rest2") (EApp (EApp (EVar "applyStmts") (EVar "ps")) (EVar "rest"))) (DoExpr (EIf (EApp (EApp (EVar "mentions") (EVar "leadNames")) (EApp (EVar "CBlock") (EVar "rest2"))) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "keepStmt") (EVar "table")) (EVar "kept")) (EVar "ps")) (EVar "tick")) (EVar "s")) (EVar "rest2")) (EBlock (DoExpr (EApp (EVar "fire") (EVar "ps"))) (DoExpr (EApp (EApp (EApp (EApp (EVar "passStmts") (EVar "table")) (EVar "kept")) (EVar "ps")) (EBinOp "++" (EVar "stmts") (EVar "rest2"))))))))))))
+(DFunDef false "passStmt" ((PVar "table") (PVar "kept") (PVar "ps") (PVar "tick") (PVar "s") (PVar "rest")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "keepStmt") (EVar "table")) (EVar "kept")) (EVar "ps")) (EVar "tick")) (EVar "s")) (EVar "rest")))
+(DTypeSig false "keepStmt" (TyFun (TyApp (TyCon "Option") (TyCon "BinderTypeTable")) (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyFun (TyCon "Pass") (TyFun (TyCon "Int") (TyFun (TyCon "CStmt") (TyFun (TyApp (TyCon "List") (TyCon "CStmt")) (TyApp (TyCon "List") (TyCon "CStmt")))))))))
+(DFunDef false "keepStmt" ((PVar "table") (PVar "kept") (PVar "ps") (PVar "tick") (PVar "s") (PVar "rest")) (EBlock (DoExpr (EApp (EApp (EApp (EVar "bindStmt") (EVar "ps")) (EVar "tick")) (EVar "s"))) (DoExpr (EBinOp "::" (EVar "s") (EApp (EApp (EApp (EApp (EVar "passStmts") (EVar "table")) (EVar "kept")) (EVar "ps")) (EVar "rest"))))))
+(DTypeSig false "nextTick" (TyFun (TyCon "Pass") (TyCon "Int")))
+(DFunDef false "nextTick" ((PVar "ps")) (EBlock (DoLet false false (PVar "r") (EFieldAccess (EVar "ps") "psTick")) (DoExpr (EApp (EApp (EVar "setRef") (EVar "r")) (EBinOp "+" (EUnOp "!" (EVar "r")) (ELit (LInt 1))))) (DoExpr (EUnOp "!" (EVar "r")))))
+(DTypeSig false "nextOrdinal" (TyFun (TyCon "Pass") (TyCon "Int")))
+(DFunDef false "nextOrdinal" ((PVar "ps")) (EBlock (DoLet false false (PVar "r") (EFieldAccess (EVar "ps") "psOrd")) (DoExpr (EApp (EApp (EVar "setRef") (EVar "r")) (EBinOp "+" (EUnOp "!" (EVar "r")) (ELit (LInt 1))))) (DoExpr (EUnOp "!" (EVar "r")))))
+(DTypeSig false "fire" (TyFun (TyCon "Pass") (TyCon "Unit")))
+(DFunDef false "fire" ((PVar "ps")) (EBlock (DoLet false false (PVar "r") (EFieldAccess (EVar "ps") "psFired")) (DoExpr (EApp (EApp (EVar "setRef") (EVar "r")) (EBinOp "+" (EUnOp "!" (EVar "r")) (ELit (LInt 1)))))))
+(DTypeSig false "adopt" (TyFun (TyCon "Pass") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyFun (TyCon "CExpr") (TyCon "Unit")))))))
+(DFunDef false "adopt" ((PVar "ps") (PVar "tick") (PVar "ord") (PVar "y") (PVar "atom")) (EBlock (DoExpr (EApp (EVar "fire") (EVar "ps"))) (DoExpr (EApp (EApp (EApp (EVar "bindName") (EVar "ps")) (EVar "tick")) (EVar "y"))) (DoLet false false (PVar "env") (EFieldAccess (EVar "ps") "psEnv")) (DoExpr (EApp (EApp (EVar "setRef") (EVar "env")) (EApp (EApp (EApp (EVar "omInsert") (EVar "y")) (EApp (EApp (EApp (EVar "Pending") (EVar "ord")) (EVar "tick")) (EVar "atom"))) (EUnOp "!" (EVar "env"))))) (DoExpr (EApp (EApp (EApp (EVar "watchName") (EVar "ps")) (EVar "ord")) (EVar "y"))) (DoExpr (EApp (EApp (EVar "forEach") (EApp (EApp (EVar "watchName") (EVar "ps")) (EVar "ord"))) (EApp (EVar "atomNames") (EVar "atom"))))))
+(DTypeSig false "watchName" (TyFun (TyCon "Pass") (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyCon "Unit")))))
+(DFunDef false "watchName" ((PVar "ps") (PVar "ord") (PVar "n")) (EBlock (DoLet false false (PVar "w") (EFieldAccess (EVar "ps") "psWatch")) (DoExpr (EApp (EApp (EVar "setRef") (EVar "w")) (EApp (EApp (EApp (EVar "omInsert") (EVar "n")) (EBinOp "::" (EVar "ord") (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "omLookup") (EVar "n")) (EUnOp "!" (EVar "w")))))) (EUnOp "!" (EVar "w")))))))
+(DTypeSig false "bindName" (TyFun (TyCon "Pass") (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyCon "Unit")))))
+(DFunDef false "bindName" ((PVar "ps") (PVar "tick") (PVar "n")) (EBlock (DoLet false false (PVar "b") (EFieldAccess (EVar "ps") "psBound")) (DoExpr (EApp (EApp (EVar "setRef") (EVar "b")) (EApp (EApp (EApp (EVar "omInsert") (EVar "n")) (EVar "tick")) (EUnOp "!" (EVar "b")))))))
+(DTypeSig false "bindStmt" (TyFun (TyCon "Pass") (TyFun (TyCon "Int") (TyFun (TyCon "CStmt") (TyCon "Unit")))))
+(DFunDef false "bindStmt" ((PVar "ps") (PVar "tick") (PCon "CSLet" PWild (PVar "pat") PWild)) (EApp (EApp (EVar "forEach") (EApp (EApp (EVar "bindName") (EVar "ps")) (EVar "tick"))) (EApp (EVar "patBinders") (EVar "pat"))))
+(DFunDef false "bindStmt" (PWild PWild PWild) (ELit LUnit))
+(DTypeSig false "forEach" (TyFun (TyFun (TyVar "a") (TyCon "Unit")) (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyCon "Unit"))))
+(DFunDef false "forEach" (PWild (PList)) (ELit LUnit))
+(DFunDef false "forEach" ((PVar "f") (PCons (PVar "x") (PVar "xs"))) (EBlock (DoExpr (EApp (EVar "f") (EVar "x"))) (DoExpr (EApp (EApp (EVar "forEach") (EVar "f")) (EVar "xs")))))
+(DTypeSig false "refuse" (TyFun (TyCon "Pass") (TyFun (TyCon "Int") (TyCon "Unit"))))
+(DFunDef false "refuse" ((PVar "ps") (PVar "ord")) (EBlock (DoLet false false (PVar "r") (EFieldAccess (EVar "ps") "psRefused")) (DoExpr (EIf (EBinOp "||" (EBinOp "<" (EUnOp "!" (EVar "r")) (ELit (LInt 0))) (EBinOp "<" (EVar "ord") (EUnOp "!" (EVar "r")))) (EApp (EApp (EVar "setRef") (EVar "r")) (EVar "ord")) (ELit LUnit)))))
+(DTypeSig false "applyStmts" (TyFun (TyCon "Pass") (TyFun (TyApp (TyCon "List") (TyCon "CStmt")) (TyApp (TyCon "List") (TyCon "CStmt")))))
+(DFunDef false "applyStmts" ((PVar "ps") (PVar "stmts")) (EIf (EBinOp "==" (EApp (EVar "omSize") (EUnOp "!" (EFieldAccess (EVar "ps") "psEnv"))) (ELit (LInt 0))) (EVar "stmts") (EMatch (EApp (EApp (EApp (EVar "rewriteExprScoped") (EApp (EVar "applyRead") (EVar "ps"))) (EVar "omEmpty")) (EApp (EVar "CBlock") (EVar "stmts"))) (arm (PCon "CBlock" (PVar "out")) () (EVar "out")) (arm PWild () (EVar "stmts")))))
+(DTypeSig false "applyStmt" (TyFun (TyCon "Pass") (TyFun (TyCon "CStmt") (TyCon "CStmt"))))
+(DFunDef false "applyStmt" ((PVar "ps") (PVar "s")) (EMatch (EApp (EApp (EVar "applyStmts") (EVar "ps")) (EListLit (EVar "s"))) (arm (PCons (PVar "s2") PWild) () (EVar "s2")) (arm (PList) () (EVar "s"))))
+(DTypeSig false "applyRead" (TyFun (TyCon "Pass") (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "CExpr") (TyCon "CExpr")))))
+(DFunDef false "applyRead" ((PVar "ps") (PVar "scope") (PAs "e" (PCon "CVar" (PVar "v") PWild))) (EMatch (EApp (EApp (EVar "omLookup") (EVar "v")) (EUnOp "!" (EFieldAccess (EVar "ps") "psEnv"))) (arm (PCon "None") () (EVar "e")) (arm (PCon "Some" (PVar "p")) () (EIf (EBinOp "||" (EApp (EApp (EVar "omHasKey") (EVar "v")) (EVar "scope")) (EApp (EApp (EApp (EVar "reboundSince") (EVar "ps")) (EVar "v")) (EFieldAccess (EVar "p") "atTick"))) (EVar "e") (EIf (EApp (EApp (EApp (EApp (EVar "capturing") (EVar "ps")) (EVar "scope")) (EFieldAccess (EVar "p") "atAtom")) (EFieldAccess (EVar "p") "atTick")) (EBlock (DoExpr (EApp (EApp (EVar "refuse") (EVar "ps")) (EFieldAccess (EVar "p") "atOrd"))) (DoExpr (EVar "e"))) (EFieldAccess (EVar "p") "atAtom"))))))
+(DFunDef false "applyRead" ((PVar "ps") PWild (PAs "e" (PCon "CBlock" (PVar "stmts")))) (EBlock (DoExpr (EApp (EApp (EVar "forEach") (EApp (EVar "noteAssign") (EVar "ps"))) (EVar "stmts"))) (DoExpr (EVar "e"))))
+(DFunDef false "applyRead" (PWild PWild (PVar "e")) (EVar "e"))
+(DTypeSig false "noteAssign" (TyFun (TyCon "Pass") (TyFun (TyCon "CStmt") (TyCon "Unit"))))
+(DFunDef false "noteAssign" ((PVar "ps") (PCon "CSAssign" (PVar "x") PWild)) (EMatch (EApp (EApp (EVar "omLookup") (EVar "x")) (EUnOp "!" (EFieldAccess (EVar "ps") "psWatch"))) (arm (PCon "Some" (PVar "ords")) () (EApp (EApp (EVar "forEach") (EApp (EVar "refuse") (EVar "ps"))) (EVar "ords"))) (arm (PCon "None") () (ELit LUnit))))
+(DFunDef false "noteAssign" (PWild PWild) (ELit LUnit))
+(DTypeSig false "reboundSince" (TyFun (TyCon "Pass") (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyCon "Bool")))))
+(DFunDef false "reboundSince" ((PVar "ps") (PVar "n") (PVar "tick")) (EMatch (EApp (EApp (EVar "omLookup") (EVar "n")) (EUnOp "!" (EFieldAccess (EVar "ps") "psBound"))) (arm (PCon "Some" (PVar "t")) () (EBinOp ">" (EVar "t") (EVar "tick"))) (arm (PCon "None") () (EVar "False"))))
+(DTypeSig false "capturing" (TyFun (TyCon "Pass") (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "CExpr") (TyFun (TyCon "Int") (TyCon "Bool"))))))
+(DFunDef false "capturing" ((PVar "ps") (PVar "scope") (PCon "CVar" (PVar "x") PWild) (PVar "tick")) (EBinOp "||" (EApp (EApp (EVar "omHasKey") (EVar "x")) (EVar "scope")) (EApp (EApp (EApp (EVar "reboundSince") (EVar "ps")) (EVar "x")) (EVar "tick"))))
+(DFunDef false "capturing" (PWild PWild PWild PWild) (EVar "False"))
 (DTypeSig false "atomFor" (TyFun (TyApp (TyCon "Option") (TyCon "BinderTypeTable")) (TyFun (TyCon "BinderId") (TyFun (TyCon "CExpr") (TyApp (TyCon "Option") (TyCon "CExpr"))))))
 (DFunDef false "atomFor" (PWild PWild (PAs "rhs" (PCon "CVar" PWild PWild))) (EApp (EVar "Some") (EVar "rhs")))
 (DFunDef false "atomFor" ((PVar "table") (PVar "bid") (PAs "rhs" (PCon "CLit" (PVar "l")))) (EIf (EBinOp "&&" (EApp (EVar "sharedLit") (EVar "l")) (EApp (EApp (EApp (EVar "statesType") (EVar "table")) (EVar "bid")) (EVar "l"))) (EApp (EVar "Some") (EVar "rhs")) (EVar "None")))
@@ -320,7 +569,9 @@ touches _ _ = False
 (DFunDef false "assignsTo" ((PVar "names") (PCon "CSAssign" (PVar "x") PWild)) (EApp (EApp (EVar "elem") (EVar "x")) (EVar "names")))
 (DFunDef false "assignsTo" (PWild PWild) (EVar "False"))
 (DTypeSig false "splitTuple" (TyFun (TyApp (TyCon "List") (TyCon "Pat")) (TyFun (TyCon "CExpr") (TyFun (TyCon "CExpr") (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "CStmt")))))))
-(DFunDef false "splitTuple" ((PVar "pats") (PVar "rhs") (PVar "continuation")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "tupleParts") (EVar "rhs"))) (ELam ((PVar "__do_x")) (EMatch (EVar "__do_x") (arm (PTuple (PVar "lead") (PVar "parts")) () (EIf (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "==" (EApp (EVar "length") (EVar "parts")) (EApp (EVar "length") (EVar "pats"))) (EApp (EApp (EVar "all") (EVar "simpleComponent")) (EVar "pats"))) (EApp (EApp (EVar "laterFree") (EVar "pats")) (EVar "parts"))) (EApp (EVar "not") (EApp (EApp (EVar "mentions") (EApp (EApp (EVar "flatMap") (EVar "leadBinders")) (EVar "lead"))) (EVar "continuation")))) (EApp (EVar "Some") (EBinOp "++" (EVar "lead") (EApp (EApp (EApp (EVar "zipWith") (EApp (EVar "CSLet") (EVar "False"))) (EVar "pats")) (EVar "parts")))) (EVar "None")))))))
+(DFunDef false "splitTuple" ((PVar "pats") (PVar "rhs") (PVar "continuation")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "splitCheck") (EVar "pats")) (EVar "rhs"))) (ELam ((PVar "__do_x")) (EMatch (EVar "__do_x") (arm (PTuple (PVar "stmts") (PVar "leadNames")) () (EIf (EApp (EApp (EVar "mentions") (EVar "leadNames")) (EVar "continuation")) (EVar "None") (EApp (EVar "Some") (EVar "stmts"))))))))
+(DTypeSig false "splitCheck" (TyFun (TyApp (TyCon "List") (TyCon "Pat")) (TyFun (TyCon "CExpr") (TyApp (TyCon "Option") (TyTuple (TyApp (TyCon "List") (TyCon "CStmt")) (TyApp (TyCon "List") (TyCon "String")))))))
+(DFunDef false "splitCheck" ((PVar "pats") (PVar "rhs")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "tupleParts") (EVar "rhs"))) (ELam ((PVar "__do_x")) (EMatch (EVar "__do_x") (arm (PTuple (PVar "lead") (PVar "parts")) () (EIf (EBinOp "&&" (EBinOp "&&" (EBinOp "==" (EApp (EVar "length") (EVar "parts")) (EApp (EVar "length") (EVar "pats"))) (EApp (EApp (EVar "all") (EVar "simpleComponent")) (EVar "pats"))) (EApp (EApp (EVar "laterFree") (EVar "pats")) (EVar "parts"))) (EApp (EVar "Some") (ETuple (EBinOp "++" (EVar "lead") (EApp (EApp (EApp (EVar "zipWith") (EApp (EVar "CSLet") (EVar "False"))) (EVar "pats")) (EVar "parts"))) (EApp (EApp (EVar "flatMap") (EVar "leadBinders")) (EVar "lead")))) (EVar "None")))))))
 (DTypeSig false "tupleParts" (TyFun (TyCon "CExpr") (TyApp (TyCon "Option") (TyTuple (TyApp (TyCon "List") (TyCon "CStmt")) (TyApp (TyCon "List") (TyCon "CExpr"))))))
 (DFunDef false "tupleParts" ((PCon "CTuple" (PVar "parts"))) (EApp (EVar "Some") (ETuple (EListLit) (EVar "parts"))))
 (DFunDef false "tupleParts" ((PCon "CBlock" (PVar "stmts"))) (EMatch (EApp (EVar "reverseL") (EVar "stmts")) (arm (PCons (PCon "CSExpr" (PCon "CTuple" (PVar "parts"))) (PVar "revLead")) () (EApp (EVar "Some") (ETuple (EApp (EVar "reverseL") (EVar "revLead")) (EVar "parts")))) (arm PWild () (EVar "None"))))
@@ -350,7 +601,7 @@ touches _ _ = False
 (DUse false (UseGroup ("ir" "core_ir") ((mem "CExpr" true) (mem "CProgram" false) (mem "CStmt" true) (mem "litRuntimeType" false))))
 (DUse false (UseGroup ("ir" "core_walk") ((mem "foldExpr" false) (mem "patBinders" false) (mem "rewriteExpr" false) (mem "rewriteExprScoped" false) (mem "rewriteProgram" false))))
 (DUse false (UseGroup ("list") ((mem "zipWith" false))))
-(DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omHasKey" false))))
+(DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omHasKey" false) (mem "omInsert" false) (mem "omLookup" false) (mem "omSize" false))))
 (DUse false (UseGroup ("support" "util") ((mem "reverseL" false))))
 (DUse false (UseGroup ("types" "runtime_types") ((mem "BinderRow" true) (mem "BinderTypeTable" false) (mem "binderRowIn" false))))
 (DTypeSig false "maxRounds" (TyCon "Int"))
@@ -384,11 +635,58 @@ touches _ _ = False
 (DFunDef false "compareInts" ((PLit (LString ">=")) (PVar "a") (PVar "b")) (EApp (EVar "Some") (EBinOp ">=" (EVar "a") (EVar "b"))))
 (DFunDef false "compareInts" (PWild PWild PWild) (EVar "None"))
 (DTypeSig false "stepStmts" (TyFun (TyApp (TyCon "Option") (TyCon "BinderTypeTable")) (TyFun (TyApp (TyCon "Ref") (TyCon "Int")) (TyFun (TyApp (TyCon "List") (TyCon "CStmt")) (TyApp (TyCon "List") (TyCon "CStmt"))))))
-(DFunDef false "stepStmts" ((PVar "table") (PVar "fires")) (ELetGroup ((lgb "go" (clause ((PList)) (EListLit)) (clause ((PCons (PVar "s") (PVar "rest"))) (EMatch (EApp (EApp (EApp (EApp (EVar "stmtRule") (EVar "table")) (EVar "fires")) (EVar "s")) (EVar "rest")) (arm (PCon "Some" (PVar "stmts")) () (EApp (EVar "go") (EVar "stmts"))) (arm (PCon "None") () (EBinOp "::" (EVar "s") (EApp (EVar "go") (EVar "rest")))))))) (EVar "go")))
-(DTypeSig false "stmtRule" (TyFun (TyApp (TyCon "Option") (TyCon "BinderTypeTable")) (TyFun (TyApp (TyCon "Ref") (TyCon "Int")) (TyFun (TyCon "CStmt") (TyFun (TyApp (TyCon "List") (TyCon "CStmt")) (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "CStmt"))))))))
-(DFunDef false "stmtRule" ((PVar "table") (PVar "fires") (PCon "CSLet" (PCon "False") (PCon "PVar" (PVar "y") PWild (PVar "bid")) (PVar "rhs")) (PAs "rest" (PCons PWild PWild))) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "atomFor") (EVar "table")) (EVar "bid")) (EVar "rhs"))) (ELam ((PVar "atom")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "substitute") (EVar "y")) (EVar "atom")) (EApp (EVar "CBlock") (EVar "rest")))) (ELam ((PVar "__do_x")) (EMatch (EVar "__do_x") (arm (PCon "CBlock" (PVar "rest2")) () (EApp (EVar "Some") (EApp (EApp (EVar "fired") (EVar "fires")) (EVar "rest2"))))))))))
-(DFunDef false "stmtRule" (PWild (PVar "fires") (PCon "CSLet" (PCon "False") (PCon "PTuple" (PVar "pats")) (PVar "rhs")) (PVar "rest")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "stmts")) (EApp (EApp (EVar "fired") (EVar "fires")) (EBinOp "++" (EVar "stmts") (EVar "rest"))))) (EApp (EApp (EApp (EVar "splitTuple") (EVar "pats")) (EVar "rhs")) (EApp (EVar "CBlock") (EVar "rest")))))
-(DFunDef false "stmtRule" (PWild PWild PWild PWild) (EVar "None"))
+(DFunDef false "stepStmts" ((PVar "table") (PVar "fires") (PVar "stmts")) (ELetGroup ((lgb "attempt" (clause ((PVar "kept")) (EBlock (DoLet false false (PTuple (PVar "out") (PVar "count") (PVar "refused")) (EApp (EApp (EApp (EVar "runPass") (EVar "table")) (EVar "kept")) (EVar "stmts"))) (DoExpr (EIf (EBinOp "<" (EVar "refused") (ELit (LInt 0))) (EBlock (DoExpr (EApp (EApp (EVar "setRef") (EVar "fires")) (EBinOp "+" (EUnOp "!" (EVar "fires")) (EDictApp "count")))) (DoExpr (EVar "out"))) (EApp (EVar "attempt") (EBinOp "::" (EVar "refused") (EVar "kept"))))))))) (EApp (EVar "attempt") (EListLit))))
+(DData Private "Pending" () ((variant "Pending" (ConNamed (field "atOrd" (TyCon "Int")) (field "atTick" (TyCon "Int")) (field "atAtom" (TyCon "CExpr"))))) ())
+(DData Private "Pass" () ((variant "Pass" (ConNamed (field "psEnv" (TyApp (TyCon "Ref") (TyApp (TyCon "OrdMap") (TyCon "Pending")))) (field "psBound" (TyApp (TyCon "Ref") (TyApp (TyCon "OrdMap") (TyCon "Int")))) (field "psWatch" (TyApp (TyCon "Ref") (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "Int"))))) (field "psTick" (TyApp (TyCon "Ref") (TyCon "Int"))) (field "psOrd" (TyApp (TyCon "Ref") (TyCon "Int"))) (field "psFired" (TyApp (TyCon "Ref") (TyCon "Int"))) (field "psRefused" (TyApp (TyCon "Ref") (TyCon "Int")))))) ())
+(DTypeSig false "newPass" (TyFun (TyCon "Unit") (TyCon "Pass")))
+(DFunDef false "newPass" (PWild) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "Pass") (EApp (EVar "Ref") (EVar "omEmpty"))) (EApp (EVar "Ref") (EVar "omEmpty"))) (EApp (EVar "Ref") (EVar "omEmpty"))) (EApp (EVar "Ref") (ELit (LInt 0)))) (EApp (EVar "Ref") (ELit (LInt 0)))) (EApp (EVar "Ref") (ELit (LInt 0)))) (EApp (EVar "Ref") (EUnOp "-" (ELit (LInt 1))))))
+(DTypeSig false "runPass" (TyFun (TyApp (TyCon "Option") (TyCon "BinderTypeTable")) (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyFun (TyApp (TyCon "List") (TyCon "CStmt")) (TyTuple (TyApp (TyCon "List") (TyCon "CStmt")) (TyCon "Int") (TyCon "Int"))))))
+(DFunDef false "runPass" ((PVar "table") (PVar "kept") (PVar "stmts")) (EBlock (DoLet false false (PVar "ps") (EApp (EVar "newPass") (ELit LUnit))) (DoLet false false (PVar "out") (EApp (EApp (EApp (EApp (EVar "passStmts") (EVar "table")) (EVar "kept")) (EVar "ps")) (EVar "stmts"))) (DoExpr (ETuple (EVar "out") (EUnOp "!" (EFieldAccess (EVar "ps") "psFired")) (EUnOp "!" (EFieldAccess (EVar "ps") "psRefused"))))))
+(DTypeSig false "passStmts" (TyFun (TyApp (TyCon "Option") (TyCon "BinderTypeTable")) (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyFun (TyCon "Pass") (TyFun (TyApp (TyCon "List") (TyCon "CStmt")) (TyApp (TyCon "List") (TyCon "CStmt")))))))
+(DFunDef false "passStmts" (PWild PWild PWild (PList)) (EListLit))
+(DFunDef false "passStmts" ((PVar "table") (PVar "kept") (PVar "ps") (PCons (PVar "s0") (PVar "rest"))) (EBlock (DoLet false false (PVar "tick") (EApp (EVar "nextTick") (EVar "ps"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EVar "passStmt") (EVar "table")) (EVar "kept")) (EVar "ps")) (EVar "tick")) (EApp (EApp (EVar "applyStmt") (EVar "ps")) (EVar "s0"))) (EVar "rest")))))
+(DTypeSig false "passStmt" (TyFun (TyApp (TyCon "Option") (TyCon "BinderTypeTable")) (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyFun (TyCon "Pass") (TyFun (TyCon "Int") (TyFun (TyCon "CStmt") (TyFun (TyApp (TyCon "List") (TyCon "CStmt")) (TyApp (TyCon "List") (TyCon "CStmt")))))))))
+(DFunDef false "passStmt" ((PVar "table") (PVar "kept") (PVar "ps") (PVar "tick") (PAs "s" (PCon "CSLet" (PCon "False") (PCon "PVar" (PVar "y") PWild (PVar "bid")) (PVar "rhs"))) (PAs "rest" (PCons PWild PWild))) (EMatch (EApp (EApp (EApp (EVar "atomFor") (EVar "table")) (EVar "bid")) (EVar "rhs")) (arm (PCon "Some" (PVar "atom")) () (EBlock (DoLet false false (PVar "ord") (EApp (EVar "nextOrdinal") (EVar "ps"))) (DoExpr (EIf (EApp (EApp (EDictApp "elem") (EVar "ord")) (EVar "kept")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "keepStmt") (EVar "table")) (EVar "kept")) (EVar "ps")) (EVar "tick")) (EVar "s")) (EVar "rest")) (EBlock (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "adopt") (EVar "ps")) (EVar "tick")) (EVar "ord")) (EVar "y")) (EVar "atom"))) (DoExpr (EApp (EApp (EApp (EApp (EVar "passStmts") (EVar "table")) (EVar "kept")) (EVar "ps")) (EVar "rest")))))))) (arm PWild () (EApp (EVar "__fallthrough__") (ELit LUnit)))))
+(DFunDef false "passStmt" ((PVar "table") (PVar "kept") (PVar "ps") (PVar "tick") (PAs "s" (PCon "CSLet" (PCon "False") (PCon "PTuple" (PVar "pats")) (PVar "rhs"))) (PVar "rest")) (EMatch (EApp (EApp (EVar "splitCheck") (EVar "pats")) (EVar "rhs")) (arm (PCon "None") () (EApp (EApp (EApp (EApp (EApp (EApp (EVar "keepStmt") (EVar "table")) (EVar "kept")) (EVar "ps")) (EVar "tick")) (EVar "s")) (EVar "rest"))) (arm (PCon "Some" (PTuple (PVar "stmts") (PVar "leadNames"))) () (EIf (EApp (EMethodRef "isEmpty") (EVar "leadNames")) (EBlock (DoExpr (EApp (EVar "fire") (EVar "ps"))) (DoExpr (EApp (EApp (EApp (EApp (EVar "passStmts") (EVar "table")) (EVar "kept")) (EVar "ps")) (EBinOp "++" (EVar "stmts") (EVar "rest"))))) (EBlock (DoLet false false (PVar "rest2") (EApp (EApp (EVar "applyStmts") (EVar "ps")) (EVar "rest"))) (DoExpr (EIf (EApp (EApp (EVar "mentions") (EVar "leadNames")) (EApp (EVar "CBlock") (EVar "rest2"))) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "keepStmt") (EVar "table")) (EVar "kept")) (EVar "ps")) (EVar "tick")) (EVar "s")) (EVar "rest2")) (EBlock (DoExpr (EApp (EVar "fire") (EVar "ps"))) (DoExpr (EApp (EApp (EApp (EApp (EVar "passStmts") (EVar "table")) (EVar "kept")) (EVar "ps")) (EBinOp "++" (EVar "stmts") (EVar "rest2"))))))))))))
+(DFunDef false "passStmt" ((PVar "table") (PVar "kept") (PVar "ps") (PVar "tick") (PVar "s") (PVar "rest")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "keepStmt") (EVar "table")) (EVar "kept")) (EVar "ps")) (EVar "tick")) (EVar "s")) (EVar "rest")))
+(DTypeSig false "keepStmt" (TyFun (TyApp (TyCon "Option") (TyCon "BinderTypeTable")) (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyFun (TyCon "Pass") (TyFun (TyCon "Int") (TyFun (TyCon "CStmt") (TyFun (TyApp (TyCon "List") (TyCon "CStmt")) (TyApp (TyCon "List") (TyCon "CStmt")))))))))
+(DFunDef false "keepStmt" ((PVar "table") (PVar "kept") (PVar "ps") (PVar "tick") (PVar "s") (PVar "rest")) (EBlock (DoExpr (EApp (EApp (EApp (EVar "bindStmt") (EVar "ps")) (EVar "tick")) (EVar "s"))) (DoExpr (EBinOp "::" (EVar "s") (EApp (EApp (EApp (EApp (EVar "passStmts") (EVar "table")) (EVar "kept")) (EVar "ps")) (EVar "rest"))))))
+(DTypeSig false "nextTick" (TyFun (TyCon "Pass") (TyCon "Int")))
+(DFunDef false "nextTick" ((PVar "ps")) (EBlock (DoLet false false (PVar "r") (EFieldAccess (EVar "ps") "psTick")) (DoExpr (EApp (EApp (EVar "setRef") (EVar "r")) (EBinOp "+" (EUnOp "!" (EVar "r")) (ELit (LInt 1))))) (DoExpr (EUnOp "!" (EVar "r")))))
+(DTypeSig false "nextOrdinal" (TyFun (TyCon "Pass") (TyCon "Int")))
+(DFunDef false "nextOrdinal" ((PVar "ps")) (EBlock (DoLet false false (PVar "r") (EFieldAccess (EVar "ps") "psOrd")) (DoExpr (EApp (EApp (EVar "setRef") (EVar "r")) (EBinOp "+" (EUnOp "!" (EVar "r")) (ELit (LInt 1))))) (DoExpr (EUnOp "!" (EVar "r")))))
+(DTypeSig false "fire" (TyFun (TyCon "Pass") (TyCon "Unit")))
+(DFunDef false "fire" ((PVar "ps")) (EBlock (DoLet false false (PVar "r") (EFieldAccess (EVar "ps") "psFired")) (DoExpr (EApp (EApp (EVar "setRef") (EVar "r")) (EBinOp "+" (EUnOp "!" (EVar "r")) (ELit (LInt 1)))))))
+(DTypeSig false "adopt" (TyFun (TyCon "Pass") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyFun (TyCon "CExpr") (TyCon "Unit")))))))
+(DFunDef false "adopt" ((PVar "ps") (PVar "tick") (PVar "ord") (PVar "y") (PVar "atom")) (EBlock (DoExpr (EApp (EVar "fire") (EVar "ps"))) (DoExpr (EApp (EApp (EApp (EVar "bindName") (EVar "ps")) (EVar "tick")) (EVar "y"))) (DoLet false false (PVar "env") (EFieldAccess (EVar "ps") "psEnv")) (DoExpr (EApp (EApp (EVar "setRef") (EVar "env")) (EApp (EApp (EApp (EVar "omInsert") (EVar "y")) (EApp (EApp (EApp (EVar "Pending") (EVar "ord")) (EVar "tick")) (EVar "atom"))) (EUnOp "!" (EVar "env"))))) (DoExpr (EApp (EApp (EApp (EVar "watchName") (EVar "ps")) (EVar "ord")) (EVar "y"))) (DoExpr (EApp (EApp (EVar "forEach") (EApp (EApp (EVar "watchName") (EVar "ps")) (EVar "ord"))) (EApp (EVar "atomNames") (EVar "atom"))))))
+(DTypeSig false "watchName" (TyFun (TyCon "Pass") (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyCon "Unit")))))
+(DFunDef false "watchName" ((PVar "ps") (PVar "ord") (PVar "n")) (EBlock (DoLet false false (PVar "w") (EFieldAccess (EVar "ps") "psWatch")) (DoExpr (EApp (EApp (EVar "setRef") (EVar "w")) (EApp (EApp (EApp (EVar "omInsert") (EVar "n")) (EBinOp "::" (EVar "ord") (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "omLookup") (EVar "n")) (EUnOp "!" (EVar "w")))))) (EUnOp "!" (EVar "w")))))))
+(DTypeSig false "bindName" (TyFun (TyCon "Pass") (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyCon "Unit")))))
+(DFunDef false "bindName" ((PVar "ps") (PVar "tick") (PVar "n")) (EBlock (DoLet false false (PVar "b") (EFieldAccess (EVar "ps") "psBound")) (DoExpr (EApp (EApp (EVar "setRef") (EVar "b")) (EApp (EApp (EApp (EVar "omInsert") (EVar "n")) (EVar "tick")) (EUnOp "!" (EVar "b")))))))
+(DTypeSig false "bindStmt" (TyFun (TyCon "Pass") (TyFun (TyCon "Int") (TyFun (TyCon "CStmt") (TyCon "Unit")))))
+(DFunDef false "bindStmt" ((PVar "ps") (PVar "tick") (PCon "CSLet" PWild (PVar "pat") PWild)) (EApp (EApp (EVar "forEach") (EApp (EApp (EVar "bindName") (EVar "ps")) (EVar "tick"))) (EApp (EVar "patBinders") (EVar "pat"))))
+(DFunDef false "bindStmt" (PWild PWild PWild) (ELit LUnit))
+(DTypeSig false "forEach" (TyFun (TyFun (TyVar "a") (TyCon "Unit")) (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyCon "Unit"))))
+(DFunDef false "forEach" (PWild (PList)) (ELit LUnit))
+(DFunDef false "forEach" ((PVar "f") (PCons (PVar "x") (PVar "xs"))) (EBlock (DoExpr (EApp (EVar "f") (EVar "x"))) (DoExpr (EApp (EApp (EVar "forEach") (EVar "f")) (EVar "xs")))))
+(DTypeSig false "refuse" (TyFun (TyCon "Pass") (TyFun (TyCon "Int") (TyCon "Unit"))))
+(DFunDef false "refuse" ((PVar "ps") (PVar "ord")) (EBlock (DoLet false false (PVar "r") (EFieldAccess (EVar "ps") "psRefused")) (DoExpr (EIf (EBinOp "||" (EBinOp "<" (EUnOp "!" (EVar "r")) (ELit (LInt 0))) (EBinOp "<" (EVar "ord") (EUnOp "!" (EVar "r")))) (EApp (EApp (EVar "setRef") (EVar "r")) (EVar "ord")) (ELit LUnit)))))
+(DTypeSig false "applyStmts" (TyFun (TyCon "Pass") (TyFun (TyApp (TyCon "List") (TyCon "CStmt")) (TyApp (TyCon "List") (TyCon "CStmt")))))
+(DFunDef false "applyStmts" ((PVar "ps") (PVar "stmts")) (EIf (EBinOp "==" (EApp (EVar "omSize") (EUnOp "!" (EFieldAccess (EVar "ps") "psEnv"))) (ELit (LInt 0))) (EVar "stmts") (EMatch (EApp (EApp (EApp (EVar "rewriteExprScoped") (EApp (EVar "applyRead") (EVar "ps"))) (EVar "omEmpty")) (EApp (EVar "CBlock") (EVar "stmts"))) (arm (PCon "CBlock" (PVar "out")) () (EVar "out")) (arm PWild () (EVar "stmts")))))
+(DTypeSig false "applyStmt" (TyFun (TyCon "Pass") (TyFun (TyCon "CStmt") (TyCon "CStmt"))))
+(DFunDef false "applyStmt" ((PVar "ps") (PVar "s")) (EMatch (EApp (EApp (EVar "applyStmts") (EVar "ps")) (EListLit (EVar "s"))) (arm (PCons (PVar "s2") PWild) () (EVar "s2")) (arm (PList) () (EVar "s"))))
+(DTypeSig false "applyRead" (TyFun (TyCon "Pass") (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "CExpr") (TyCon "CExpr")))))
+(DFunDef false "applyRead" ((PVar "ps") (PVar "scope") (PAs "e" (PCon "CVar" (PVar "v") PWild))) (EMatch (EApp (EApp (EVar "omLookup") (EVar "v")) (EUnOp "!" (EFieldAccess (EVar "ps") "psEnv"))) (arm (PCon "None") () (EVar "e")) (arm (PCon "Some" (PVar "p")) () (EIf (EBinOp "||" (EApp (EApp (EVar "omHasKey") (EVar "v")) (EVar "scope")) (EApp (EApp (EApp (EVar "reboundSince") (EVar "ps")) (EVar "v")) (EFieldAccess (EVar "p") "atTick"))) (EVar "e") (EIf (EApp (EApp (EApp (EApp (EVar "capturing") (EVar "ps")) (EVar "scope")) (EFieldAccess (EVar "p") "atAtom")) (EFieldAccess (EVar "p") "atTick")) (EBlock (DoExpr (EApp (EApp (EVar "refuse") (EVar "ps")) (EFieldAccess (EVar "p") "atOrd"))) (DoExpr (EVar "e"))) (EFieldAccess (EVar "p") "atAtom"))))))
+(DFunDef false "applyRead" ((PVar "ps") PWild (PAs "e" (PCon "CBlock" (PVar "stmts")))) (EBlock (DoExpr (EApp (EApp (EVar "forEach") (EApp (EVar "noteAssign") (EVar "ps"))) (EVar "stmts"))) (DoExpr (EVar "e"))))
+(DFunDef false "applyRead" (PWild PWild (PVar "e")) (EVar "e"))
+(DTypeSig false "noteAssign" (TyFun (TyCon "Pass") (TyFun (TyCon "CStmt") (TyCon "Unit"))))
+(DFunDef false "noteAssign" ((PVar "ps") (PCon "CSAssign" (PVar "x") PWild)) (EMatch (EApp (EApp (EVar "omLookup") (EVar "x")) (EUnOp "!" (EFieldAccess (EVar "ps") "psWatch"))) (arm (PCon "Some" (PVar "ords")) () (EApp (EApp (EVar "forEach") (EApp (EVar "refuse") (EVar "ps"))) (EVar "ords"))) (arm (PCon "None") () (ELit LUnit))))
+(DFunDef false "noteAssign" (PWild PWild) (ELit LUnit))
+(DTypeSig false "reboundSince" (TyFun (TyCon "Pass") (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyCon "Bool")))))
+(DFunDef false "reboundSince" ((PVar "ps") (PVar "n") (PVar "tick")) (EMatch (EApp (EApp (EVar "omLookup") (EVar "n")) (EUnOp "!" (EFieldAccess (EVar "ps") "psBound"))) (arm (PCon "Some" (PVar "t")) () (EBinOp ">" (EVar "t") (EVar "tick"))) (arm (PCon "None") () (EVar "False"))))
+(DTypeSig false "capturing" (TyFun (TyCon "Pass") (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "CExpr") (TyFun (TyCon "Int") (TyCon "Bool"))))))
+(DFunDef false "capturing" ((PVar "ps") (PVar "scope") (PCon "CVar" (PVar "x") PWild) (PVar "tick")) (EBinOp "||" (EApp (EApp (EVar "omHasKey") (EVar "x")) (EVar "scope")) (EApp (EApp (EApp (EVar "reboundSince") (EVar "ps")) (EVar "x")) (EVar "tick"))))
+(DFunDef false "capturing" (PWild PWild PWild PWild) (EVar "False"))
 (DTypeSig false "atomFor" (TyFun (TyApp (TyCon "Option") (TyCon "BinderTypeTable")) (TyFun (TyCon "BinderId") (TyFun (TyCon "CExpr") (TyApp (TyCon "Option") (TyCon "CExpr"))))))
 (DFunDef false "atomFor" (PWild PWild (PAs "rhs" (PCon "CVar" PWild PWild))) (EApp (EVar "Some") (EVar "rhs")))
 (DFunDef false "atomFor" ((PVar "table") (PVar "bid") (PAs "rhs" (PCon "CLit" (PVar "l")))) (EIf (EBinOp "&&" (EApp (EVar "sharedLit") (EVar "l")) (EApp (EApp (EApp (EVar "statesType") (EVar "table")) (EVar "bid")) (EVar "l"))) (EApp (EVar "Some") (EVar "rhs")) (EVar "None")))
@@ -417,7 +715,9 @@ touches _ _ = False
 (DFunDef false "assignsTo" ((PVar "names") (PCon "CSAssign" (PVar "x") PWild)) (EApp (EApp (EDictApp "elem") (EVar "x")) (EVar "names")))
 (DFunDef false "assignsTo" (PWild PWild) (EVar "False"))
 (DTypeSig false "splitTuple" (TyFun (TyApp (TyCon "List") (TyCon "Pat")) (TyFun (TyCon "CExpr") (TyFun (TyCon "CExpr") (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "CStmt")))))))
-(DFunDef false "splitTuple" ((PVar "pats") (PVar "rhs") (PVar "continuation")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "tupleParts") (EVar "rhs"))) (ELam ((PVar "__do_x")) (EMatch (EVar "__do_x") (arm (PTuple (PVar "lead") (PVar "parts")) () (EIf (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "==" (EApp (EMethodRef "length") (EVar "parts")) (EApp (EMethodRef "length") (EVar "pats"))) (EApp (EApp (EDictApp "all") (EVar "simpleComponent")) (EVar "pats"))) (EApp (EApp (EVar "laterFree") (EVar "pats")) (EVar "parts"))) (EApp (EVar "not") (EApp (EApp (EVar "mentions") (EApp (EApp (EDictApp "flatMap") (EVar "leadBinders")) (EVar "lead"))) (EVar "continuation")))) (EApp (EVar "Some") (EBinOp "++" (EVar "lead") (EApp (EApp (EApp (EVar "zipWith") (EApp (EVar "CSLet") (EVar "False"))) (EVar "pats")) (EVar "parts")))) (EVar "None")))))))
+(DFunDef false "splitTuple" ((PVar "pats") (PVar "rhs") (PVar "continuation")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "splitCheck") (EVar "pats")) (EVar "rhs"))) (ELam ((PVar "__do_x")) (EMatch (EVar "__do_x") (arm (PTuple (PVar "stmts") (PVar "leadNames")) () (EIf (EApp (EApp (EVar "mentions") (EVar "leadNames")) (EVar "continuation")) (EVar "None") (EApp (EVar "Some") (EVar "stmts"))))))))
+(DTypeSig false "splitCheck" (TyFun (TyApp (TyCon "List") (TyCon "Pat")) (TyFun (TyCon "CExpr") (TyApp (TyCon "Option") (TyTuple (TyApp (TyCon "List") (TyCon "CStmt")) (TyApp (TyCon "List") (TyCon "String")))))))
+(DFunDef false "splitCheck" ((PVar "pats") (PVar "rhs")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "tupleParts") (EVar "rhs"))) (ELam ((PVar "__do_x")) (EMatch (EVar "__do_x") (arm (PTuple (PVar "lead") (PVar "parts")) () (EIf (EBinOp "&&" (EBinOp "&&" (EBinOp "==" (EApp (EMethodRef "length") (EVar "parts")) (EApp (EMethodRef "length") (EVar "pats"))) (EApp (EApp (EDictApp "all") (EVar "simpleComponent")) (EVar "pats"))) (EApp (EApp (EVar "laterFree") (EVar "pats")) (EVar "parts"))) (EApp (EVar "Some") (ETuple (EBinOp "++" (EVar "lead") (EApp (EApp (EApp (EVar "zipWith") (EApp (EVar "CSLet") (EVar "False"))) (EVar "pats")) (EVar "parts"))) (EApp (EApp (EDictApp "flatMap") (EVar "leadBinders")) (EVar "lead")))) (EVar "None")))))))
 (DTypeSig false "tupleParts" (TyFun (TyCon "CExpr") (TyApp (TyCon "Option") (TyTuple (TyApp (TyCon "List") (TyCon "CStmt")) (TyApp (TyCon "List") (TyCon "CExpr"))))))
 (DFunDef false "tupleParts" ((PCon "CTuple" (PVar "parts"))) (EApp (EVar "Some") (ETuple (EListLit) (EVar "parts"))))
 (DFunDef false "tupleParts" ((PCon "CBlock" (PVar "stmts"))) (EMatch (EApp (EVar "reverseL") (EVar "stmts")) (arm (PCons (PCon "CSExpr" (PCon "CTuple" (PVar "parts"))) (PVar "revLead")) () (EApp (EVar "Some") (ETuple (EApp (EVar "reverseL") (EVar "revLead")) (EVar "parts")))) (arm PWild () (EVar "None"))))
