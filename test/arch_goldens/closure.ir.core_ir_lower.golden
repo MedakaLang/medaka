@@ -5,6 +5,7 @@ frontend.exhaust
 frontend.marker
 frontend.runtime_constructors
 frontend.visibility
+ir.constructor_facts
 ir.core_ir
 ir.core_ir_sexp
 ir.core_lint
