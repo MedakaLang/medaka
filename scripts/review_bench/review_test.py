@@ -199,6 +199,29 @@ class MergeRangeTest(unittest.TestCase):
         self.assertEqual(c["fork"], sa)
         self.assertIn("origin/main is unavailable", err.getvalue())
 
+    def test_bare_merge_commit_is_reviewed_alone(self):
+        c = self.build()
+        sa, sb, _ = RV.resolve_rev(c["head"])
+        self.assertEqual(sh(self.root, "rev-parse", f"{c['head']}^"), sa)
+        self.assertEqual(c["head"], sb)
+
+    def test_branch_already_merged_into_main_keeps_range(self):
+        c = self.build()
+        sh(self.root, "update-ref", "refs/remotes/origin/main", c["head"])
+        sa, _, _ = RV.resolve_rev(f"{c['fork']}..{c['head']}")
+        self.assertEqual(c["fork"], sa)
+
+    def test_base_already_after_merge_base_is_kept(self):
+        c = self.build()
+        s2 = self.commit({"s2.mdk": "four x = x\n"})
+        sh(self.root, "checkout", "-q", "-b", "feature", c["fork"])
+        self.commit({"f.mdk": "five x = x\n"})
+        sh(self.root, "checkout", "-q", "sprint")
+        sh(self.root, "merge", "-q", "--no-edit", "feature")
+        s4 = sh(self.root, "rev-parse", "HEAD")
+        sa, _, _ = RV.resolve_rev(f"{s2}..{s4}")
+        self.assertEqual(s2, sa)
+
 
 if __name__ == "__main__":
     unittest.main()
