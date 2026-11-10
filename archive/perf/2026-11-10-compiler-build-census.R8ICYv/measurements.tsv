@@ -1,0 +1,6 @@
+experiment	before	after	unit	notes
+whole_emitter	253120104935	253230564575	instructions	Callgrind; scanner and grouped-codegen candidate; emitted LLVM identical
+partition_23_grouping	1018769954	105536006	instructions	Cachegrind; 23 original partitions vs one grouped partition; 45 identical definitions
+partition_23_bitcode_cache	1018769954	752372695	instructions	Cachegrind; warm sum is a conservative upper bound including shell and inherited fork counters
+thinlto_changed_function_new_entries	1	65	entries	original partition layout vs 32 buckets; same byte-identical function body
+forced_build_partition_clang_invocations	1997	0	invocations	empty private cache vs warm private cache; both stages emit and link

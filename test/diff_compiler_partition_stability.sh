@@ -295,6 +295,102 @@ else
   printf 'ok   %-16s internal define promoted to hidden, declared plainly across partitions (%s)\n' inv5_internal_promote "$inv5_info"
 fi
 
+
+# The bitcode cache is tested with a fake clang so a cache hit is observable
+# without making this trust-anchor gate depend on LLVM being installed.
+cache_ok=1
+cache_test="$WORK/bitcode-cache-test"
+mkdir -p "$cache_test/cache" "$cache_test/work"
+cat > "$cache_test/fake-clang" <<'EOF'
+#!/bin/sh
+printf 'compile\n' >> "$PCG_TEST_LOG"
+[ "${PCG_TEST_FAIL:-0}" = 0 ] || exit 1
+while [ "$#" -gt 0 ]; do
+  if [ "$1" = -o ]; then shift; output="$1"; fi
+  shift
+done
+printf 'fake bitcode\n' > "$output"
+EOF
+chmod +x "$cache_test/fake-clang"
+(
+  cd "$cache_test/work" || exit 1
+  # Extract the function under test, not a second implementation of the key.
+  eval "$(sed -n '/^pcg_digest() {/,/^}/p' "$ROOT/test/build_native_medaka.sh")"
+  eval "$(sed -n '/^pcg_cached_compile() {/,/^}/p' "$ROOT/test/build_native_medaka.sh")"
+  eval "$(sed -n '/^pcg_evict_objects() {/,/^}/p' "$ROOT/test/build_native_medaka.sh")"
+  hash_stream() { if command -v sha256sum >/dev/null 2>&1; then sha256sum; else shasum -a 256; fi; }
+  CC="$cache_test/fake-clang"
+  PCG_TEST_LOG="$cache_test/clang.log"; export PCG_TEST_LOG
+  PCG_OBJECT_CACHE_DIR="$cache_test/cache"
+  MACOSX_DEPLOYMENT_TARGET=; SDKROOT=; CCC_OVERRIDE_OPTIONS=
+  FP_TOOLCHAIN=toolchain-a; PCG_TARGET=target-a; GC_SECTION_CFLAGS='-ffunction-sections -fdata-sections'
+  : > "$PCG_TEST_LOG"
+  printf 'first IR\n' > p0
+  pcg_cached_compile p0 -O2 err || exit 1
+  pcg_cached_compile p0 -O2 err || exit 1
+  [ "$(wc -l < "$PCG_TEST_LOG" | tr -d ' ')" = 1 ] || exit 1
+  MACOSX_DEPLOYMENT_TARGET=13.0
+  pcg_cached_compile p0 -O2 err || exit 1
+  [ "$(wc -l < "$PCG_TEST_LOG" | tr -d ' ')" = 2 ] || exit 1
+  unset MACOSX_DEPLOYMENT_TARGET
+  printf 'second IR\n' > p0
+  pcg_cached_compile p0 -O2 err || exit 1
+  pcg_cached_compile p0 -O1 err || exit 1
+  FP_TOOLCHAIN=toolchain-b
+  pcg_cached_compile p0 -O1 err || exit 1
+  cp p0 p1
+  pcg_cached_compile p1 -O1 err || exit 1
+  GC_SECTION_CFLAGS='-ffunction-sections'
+  pcg_cached_compile p1 -O1 err || exit 1
+  [ "$(wc -l < "$PCG_TEST_LOG" | tr -d ' ')" = 7 ] || exit 1
+  PCG_TARGET=target-b
+  pcg_cached_compile p1 -O1 err || exit 1
+  [ "$(wc -l < "$PCG_TEST_LOG" | tr -d ' ')" = 8 ] || exit 1
+  # Corrupt every entry, so the current key must compile again.
+  for entry in "$PCG_OBJECT_CACHE_DIR"/*.o; do printf 'corrupt' > "$entry"; done
+  pcg_cached_compile p1 -O1 err || exit 1
+  [ "$(wc -l < "$PCG_TEST_LOG" | tr -d ' ')" = 9 ] || exit 1
+  printf 'failing IR\n' > p2
+  PCG_TEST_FAIL=1; export PCG_TEST_FAIL
+  if pcg_cached_compile p2 -O1 err; then exit 1; fi
+  PCG_TEST_FAIL=0; export PCG_TEST_FAIL
+  pcg_cached_compile p2 -O1 err || exit 1
+  [ "$(wc -l < "$PCG_TEST_LOG" | tr -d ' ')" = 11 ] || exit 1
+  PCG_OBJECT_CACHE_DIR=/dev/null/unavailable
+  pcg_cached_compile p2 -O1 err || exit 1
+  [ "$(wc -l < "$PCG_TEST_LOG" | tr -d ' ')" = 12 ] || exit 1
+  PCG_OBJECT_CACHE_DIR="$cache_test/cache"
+  hash_stream() { return 1; }
+  printf 'hash failure IR\n' > p3
+  pcg_cached_compile p3 -O1 err || exit 1
+  pcg_cached_compile p3 -O1 err || exit 1
+  [ "$(wc -l < "$PCG_TEST_LOG" | tr -d ' ')" = 14 ] || exit 1
+  hash_stream() {
+    data="$(cat)"
+    case "$data" in partition-bitcode-v1*) return 1 ;; esac
+    if command -v sha256sum >/dev/null 2>&1; then printf '%s' "$data" | sha256sum; else printf '%s' "$data" | shasum -a 256; fi
+  }
+  pcg_cached_compile p3 -O1 err || exit 1
+  pcg_cached_compile p3 -O1 err || exit 1
+  [ "$(wc -l < "$PCG_TEST_LOG" | tr -d ' ')" = 16 ] || exit 1
+  PCG_OBJECT_CACHE_DIR="$cache_test/evict"
+  PCG_OBJECT_CACHE_MAX=2
+  mkdir -p "$PCG_OBJECT_CACHE_DIR"
+  for item in a b c; do
+    printf x > "$PCG_OBJECT_CACHE_DIR/$item.o"
+    printf x > "$PCG_OBJECT_CACHE_DIR/$item.sha"
+  done
+  pcg_evict_objects
+  [ "$(find "$PCG_OBJECT_CACHE_DIR" -name '*.o' | wc -l | tr -d ' ')" = 2 ] || exit 1
+  [ "$(find "$PCG_OBJECT_CACHE_DIR" -name '*.sha' | wc -l | tr -d ' ')" = 2 ] || exit 1
+) || cache_ok=0
+if [ "$cache_ok" -eq 1 ]; then
+  printf 'ok   %-16s hits, invalidation, corruption and fallback\n' bitcode_cache
+else
+  printf 'FAIL %-16s hit, invalidation, corruption or fallback\n' bitcode_cache
+  fail=$((fail + 1))
+fi
+
 echo
 if [ "$fail" -eq 0 ]; then
   echo "all partition-stability cases and invariants held"
