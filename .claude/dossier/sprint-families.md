@@ -66,3 +66,26 @@ the survey's walker skipped the first argument of every node, so its 632 admitte
 ran.) A contract that justifies a pass by a trap must name a program that traps on the cut binary: its "null
 dictionary" motive had none, and the sprint's value was Wasm parity. This is the existing `sprint-plan`
 relayed-premise rule applied to a survey, not a new rule.
+
+## Runtime-edit and pinned-hash sprints
+
+Family: a sprint that edits `runtime/medaka_rt.c` (allocator, GC, stdio). First sighting:
+`alloc-size-and-kind` (#5074, PR #5078, 2026-11-10).
+
+- **Every resync conflicts on the probes' pinned hashes.** Another sprint's re-pin of
+  `scripts/mcp_bench/prototypes/stdio_lease_probe.py` (`SOURCE_HASHES`) and
+  `docs/findings/mcp-runtime-stdio-lease/summary.json` collides with a sprint that moved the runtime. Resolve
+  by taking the sprint side for the probe, then recompute `record_sha256` over the merged
+  `{source_pins, patches}`, rebuild `medaka`, and run the lease replay's `verify_lease` directly (the
+  `process_authority` parent-fd guard fails as root). Say so in the PR body. Pins left in the
+  `stdio_descriptor` / `stdio_authority` probes and `verify_lease`'s `stdlib/core.mdk` pin are tracked in #5092.
+- **A runtime slice raises `diff_compiler_emitted_code_floor`.** The runtime is statically linked, so new allocator
+  code grows the `bintrees` binary (21,504 -> 24,248 bytes here). Run that gate in the slice; if it reds, measure
+  the merge-base binary, attribute the delta to named symbols, and raise the ceiling with the reason in the gate header.
+- **An allocator or GC gate that claims a bug class names a mutant for it at a cadence that can see it.**
+  `MDK_GC_STRESS=1` collects only just before a refill, so every lazy sweep follows a fresh mark and cannot see
+  free-list retention; the rows that carry the claim run at N > 1, and a mutant (`mut_ptrfree_skip_top` style)
+  must go red on them. A mutant that goes red on one row is thin evidence for the whole gate.
+- **A new gate's cost row costs three CI cycles** (guess shard, `make gen-ci`, unnarrowed dispatch, ingest with
+  `--allow-missing-job-wall`, `medaka gate balance && make gen-ci`) until #5093 gives it a first-class path.
+  Start that dispatch as soon as the gate's rows are final, not at the end of the fix round.
