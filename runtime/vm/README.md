@@ -2,23 +2,33 @@
 
 `mdk_vm_load` copies and validates a versioned BCO before exposing an immutable
 program. `mdk_vm_run` executes a nullary function by its object-local index and
-returns a tagged runtime word plus instruction and peak-stack counters. The
-caller initializes the Medaka runtime/collector and destroys the program after
-all runs finish. Each run owns its stack, so it does not mutate the program.
+returns a runtime word plus instruction and peak-stack counters. The caller
+initializes the Medaka runtime/collector and destroys the program after all runs
+finish. A heap result owns a separate GC root: call `mdk_vm_result_destroy` before
+reusing its result slot. It remains live after program destruction. Each run owns
+its stack, so it does not mutate the program.
 
-This first execution slice accepts closed, single-module scalar programs: Int,
-Char, Bool and Unit constants; locals; branches and scalar tests; Int arithmetic;
-scalar comparisons; exact calls, exact tail calls, returns and match traps.
-Unsupported references, constants, instructions, captures, located sites and
-module initializers are rejected at load time, including unreachable code.
-This is not yet the implementation behind `medaka run`. Heap values, closures,
-partial application, dictionaries, extern calls and cross-module linking remain
+This execution slice accepts closed, single-module programs with Int, Char, Bool,
+Unit and UTF-8 String constants; tuples, lists and arrays; locals and patterns;
+Int arithmetic and scalar comparisons; String concatenation and lengths; array
+access and mutation; fixed-width integer conversions and U64 bit kernels; exact calls, exact tail calls, returns and match traps.
+Unsupported references, instructions, captures, located sites and module
+initializers are rejected at load time, including unreachable code. This is not
+yet the implementation behind `medaka run`. User constructors, closures, partial
+application, dictionaries, general extern calls and cross-module linking remain
 to be connected.
 
 The loader checks table bounds, symbolic identities, instruction boundaries,
 call arities and control-flow stack heights. Opcode sizes and stack effects come
 from the generated `opcodes.h`, whose authority is `compiler/backend/bc_isa.mdk`.
 Validation is structural; it does not replace the language typechecker.
+
+Heap cells use the native ABI layouts. Pointer checks accept only GC-managed
+cells and bound reads by their allocation size. Native constant globals require
+trusted static-cell descriptors before import. Tuple headers have no arity word:
+the tuple test checks its header and available storage, while typed Core proves
+exact arity, as it does for the native backend. Boehm's rounded allocation size
+cannot prove a tuple's logical arity or a value's language type.
 
 Calls push VM frames instead of calling the C interpreter recursively. Tail calls
 move arguments into the current frame, including when arity or local capacity

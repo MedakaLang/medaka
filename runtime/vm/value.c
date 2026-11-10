@@ -1,0 +1,64 @@
+#include "value.h"
+#include "../medaka_abi.h"
+#include <gc.h>
+#include <limits.h>
+#include <string.h>
+
+extern void *mdk_alloc(long long);
+
+/* Only GC-managed cells enter this execution slice. Native constant globals
+   need trusted static-cell descriptors before they can be imported. */
+mdk_vm_word *mdk_vm_cell(mdk_vm_word value, size_t minimum_words) {
+  if (!value || (value & 1) || minimum_words > SIZE_MAX / sizeof(mdk_vm_word)) return NULL;
+  void *pointer = (void *)(uintptr_t)value;
+  if (GC_base(pointer) != pointer || GC_size(pointer) < minimum_words * sizeof(mdk_vm_word))
+    return NULL;
+  return pointer;
+}
+
+int mdk_vm_string(mdk_vm_word value) {
+  mdk_vm_word *cell = mdk_vm_cell(value, 3);
+  if (!cell || cell[0] != MDK_STR_TAG || cell[1] < 0 || cell[2] < 0 || cell[2] > cell[1])
+    return 0;
+  size_t capacity = GC_size(cell);
+  return capacity > MDK_STRING_BYTES_OFFSET &&
+         (uint64_t)cell[1] < capacity - MDK_STRING_BYTES_OFFSET;
+}
+
+int mdk_vm_array(mdk_vm_word value, size_t *length) {
+  mdk_vm_word *cell = mdk_vm_cell(value, 1);
+  if (!cell || cell[0] < 0 || (uint64_t)cell[0] > GC_size(cell) / sizeof(*cell) - 1)
+    return 0;
+  *length = (size_t)cell[0];
+  return 1;
+}
+
+int mdk_vm_tuple(mdk_vm_word value, uint32_t fields) {
+  mdk_vm_word *cell = mdk_vm_cell(value, (size_t)fields + 1);
+  /* Native tuples have no arity word. Typing proves exact arity; this checks
+     the header and storage bound, including Boehm's allocation rounding. */
+  return cell && cell[0] == MDK_TUPLE_TAG;
+}
+
+int mdk_vm_cons(mdk_vm_word value) {
+  mdk_vm_word *cell = mdk_vm_cell(value, 3);
+  return cell && cell[0] == MDK_TAG_CONS;
+}
+
+int mdk_vm_field(mdk_vm_word value, uint32_t index, mdk_vm_word *result) {
+  mdk_vm_word *cell = mdk_vm_cell(value, (size_t)index + 2);
+  if (!cell || (cell[0] != MDK_TUPLE_TAG && (cell[0] != MDK_TAG_CONS || index >= 2)))
+    return 0;
+  *result = cell[(size_t)index + 1];
+  return 1;
+}
+
+mdk_vm_word mdk_vm_make_cell(mdk_vm_word header, size_t count, const mdk_vm_word *fields) {
+  if (count >= SIZE_MAX / sizeof(mdk_vm_word) ||
+      count >= (size_t)LLONG_MAX / sizeof(mdk_vm_word)) return 0;
+  mdk_vm_word *cell = mdk_alloc((long long)((count + 1) * sizeof(*cell)));
+  if (!cell) return 0;
+  cell[0] = header;
+  if (count) memcpy(cell + 1, fields, count * sizeof(*cell));
+  return (mdk_vm_word)(uintptr_t)cell;
+}

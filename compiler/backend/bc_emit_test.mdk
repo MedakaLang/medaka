@@ -23,7 +23,8 @@ import ir.core_ir.{CProgram(..), CExpr(..)}
 import ir.core_walk.{rewriteProgram}
 import string.{join, contains}
 import test.{
-  Expectation, expectAll, expectEqual, expectTrue, expectErrContains, fail
+  Expectation, expectAll, expectEqual, expectTrue, expectFalse,
+  expectErrContains, fail
 }
 
 compile : String -> Result EmitFault BytecodeObject
@@ -756,6 +757,42 @@ test "runtime constants remain values instead of zero-argument closures" = withO
   (object => expectAll [
     expectEqual [Instruction 62 [], Instruction 35 []] (instructions object 0),
     expectEqual 1 (length (object : BytecodeObject).functions),
+    expectEqual (Ok ()) (validateObject object),
+  ])
+
+test "saturated runtime wrappers refine dynamic Core calls to exact bytecode" = withObject
+  "main = arrayGetUnsafe 0 [|42|]\n"
+  (object => expectAll [
+    expectTrue (elem (Instruction 29 [1, 2]) (instructions object 0)),
+    expectEqual
+      0
+      (count
+        ((Instruction opcode _) => opcode == 7 || opcode == 32)
+        (instructions object 0)),
+    expectEqual (Ok ()) (validateObject object),
+  ])
+
+test "partial runtime applications retain their dynamic closure path" = withObject
+  "main = arrayGetUnsafe 0\n"
+  (object => expectAll [
+    expectTrue (elem (Instruction 7 [1, 0]) (instructions object 0)),
+    expectTrue (elem (Instruction 32 [1]) (instructions object 0)),
+    expectEqual (Ok ()) (validateObject object),
+  ])
+
+test "local runtime-name shadows keep dynamic calls" = withObject
+  "apply arrayGetUnsafe = arrayGetUnsafe 0 [|42|]\nmain = apply (i xs => 9)\n"
+  (object => expectAll [
+    expectTrue (elem (Instruction 34 [2]) (instructions object 0)),
+    expectEqual
+      0
+      (count
+        ((Instruction opcode _) => opcode == 29 || opcode == 33)
+        (instructions object 0)),
+    expectFalse
+      (any
+        (entry => (entry : FunctionCode).name == "<runtime:arrayGetUnsafe>")
+        object.functions),
     expectEqual (Ok ()) (validateObject object),
   ])
 

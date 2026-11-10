@@ -6,13 +6,15 @@
 
 int vm_object_tests(void);
 int vm_stack_tests(void);
+int vm_result_tests(void);
+int vm_integer_test(void);
 
 const long long MDK_PROGRAM_ABI_SYMBOL = MDK_ABI_VERSION;
 
 int mdk_program_main(int argc, char **argv) {
   if (argc == 2 && !strcmp(argv[1], "--self-test")) {
-    if (vm_object_tests() || vm_stack_tests()) return 1;
-    puts("VM object and stack tests passed");
+    if (vm_object_tests() || vm_stack_tests() || vm_result_tests() || vm_integer_test()) return 1;
+    puts("VM object, stack, result and integer tests passed");
     return 0;
   }
   if (argc != 3) return 64;
@@ -39,5 +41,6 @@ int mdk_program_main(int argc, char **argv) {
     return 67;
   }
   printf("%lld %zu %zu\n", (result.value - 1) / 2, result.peak_frames, result.peak_words);
+  mdk_vm_result_destroy(&result);
   return 0;
 }

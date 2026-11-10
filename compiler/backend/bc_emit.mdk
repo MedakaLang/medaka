@@ -237,7 +237,12 @@ emitOrdinaryCall state output head args mode tail =
         _ => None
       _ => None
     _ => None
-  match (direct, mode)
+  -- Runtime wrappers are reserved after Core call classification. Their closed
+  -- frame supplies exact arity even when Core left the call dynamic.
+  let resolvedMode = match (direct, mode)
+    (Some (_, arity), CallDynamic) if length args == arity => CallExact
+    _ => mode
+  match (direct, resolvedMode)
     (Some (index, _), CallExact) => do
       emitMany state output args
       Ok (instruction output (if tail then 33 else 29) [index, length args])
