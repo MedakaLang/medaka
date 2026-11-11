@@ -1,5 +1,5 @@
 # META
-source_lines=5542
+source_lines=5543
 stages=DESUGAR,MARK
 # SOURCE
 -- Self-hosted eval stage — Stage-1 capstone, the tree-walking
@@ -4513,10 +4513,11 @@ buildModInfos facts globalFrame privateCells runtimeFrame coreExports sibling fu
           (moduleCoreExports coreExports localCells decls)
           importsByModule
           decls
-      -- #1542: tag this module's env with its own file, LAST in the frame list so
-      -- an ordinary name lookup (which resolves in localCells/imports/globalCells
-      -- almost always) never reaches it — only the once-per-call lookup in
-      -- applyClosure/applyClosureF (below) ever searches this far.
+      -- Tag this module's env with its own file, so a runtime error raised in it is
+      -- located in this file rather than the entry's.  The tag is LAST in the frame
+      -- list so an ordinary name lookup (which resolves in localCells/imports/
+      -- globalCells almost always) never reaches it — only the once-per-call lookup
+      -- in applyClosure/applyClosureF (below) ever searches this far.
       let fileTagFrame =
         ScanFrame [(evalFileTagName, Ref (VString (moduleFileOf mid)))]
       let menv =

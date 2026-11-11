@@ -3754,24 +3754,16 @@ boundNames path =
 memberBinding : UseMember -> (String, String)
 memberBinding m = (useMemberOrigin m, useMemberLocal m)
 
--- The definer key every fn-side qual table uses for the implicit prelude is `""`, not
--- `"core"` (`modInScope`, `selfDeclArities`, `cmCheckWorker`), because the prelude is
--- checked with the empty module id.  An import path spells it `core`, so a prelude
--- import read under its SPELLED id matches no row at all and yields no context and no
--- dict arity.  Every other module ids identically in both, so this is the whole of the
--- translation.
---
--- The prelude therefore has two identities: the definer and export tables name it
--- `"core"` (its `demId`), while the qual tables keep `""` because single-file check and
--- the frozen prelude interface share that sentinel.
+-- The key a fn-side qual table files `origin` under when module `mid` defines it.  The
+-- prelude is checked with the empty module id, so its qual rows carry `""` (single-file
+-- check and the frozen prelude interface share that sentinel), while import paths,
+-- definer rows and export tables name it `core`.  Every other module has one id.  Any
+-- module id may be passed, and every reader that matches a qual row against a module it
+-- holds forms the key here; comparing a held id with a row's module directly misses
+-- every prelude row reached by name.
 export
-importTableMid : UsePath -> String
-importTableMid path = qualTableMid (useModId path)
-
--- `importTableMid` for a module id already in hand (a definer row's module).
-export
-qualTableMid : String -> String
-qualTableMid mid = if mid == "core" then "" else mid
+qualKey : String -> String -> (String, String)
+qualKey mid origin = (if mid == "core" then "" else mid, origin)
 
 -- ── the method-IDENTITY rows a module carries (`meExports`) ──
 -- `mid → [(name the row carries this method under, the Ident of the interface

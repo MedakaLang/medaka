@@ -1,0 +1,2 @@
+-- x36's hub: re-exports the prelude's constrained `count`. See main.mdk.
+export import core.{count}

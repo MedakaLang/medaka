@@ -86,7 +86,7 @@ import types.tc_state.{
   currentScopeStore,
 }
 import types.tc_env.{
-  declTopFnNames, domainHasPatterns, qualTableMid, tabNameLookup, tyTabKey
+  declTopFnNames, domainHasPatterns, qualKey, tabNameLookup, tyTabKey
 }
 import types.tc_diag.{
   firstTupleCallHint, pushTypeError, pushTypeErrorAt, pushTypeErrorHelpFixAt,
@@ -2157,10 +2157,12 @@ export
 qualConstraintKey : ModuleCtx -> String -> Option (String, String)
 qualConstraintKey mctx name =
   map
-    (src => (
-      qualTableMid src,
-      optionOr name (omLookup name mctx.mcCells.currentImportOriginsRef.value),
-    ))
+    (src =>
+      qualKey
+        src
+        (optionOr
+          name
+          (omLookup name mctx.mcCells.currentImportOriginsRef.value)))
     (omLookup name mctx.mcCells.currentImportDefinersRef.value)
 
 -- first-match lookup in a `(definer module, exported name)`-keyed qual table.
