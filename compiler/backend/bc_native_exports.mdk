@@ -1,9 +1,18 @@
 import backend.bc_emit_state.{EmitFault(..), EmitState, reference}
 import backend.bc_frames.{layoutFunction}
 import backend.bc_object.{Reference(..)}
-import ir.core_ir.{CBind(..), DeclFacts, originModule}
+import frontend.ast.{Pat(..), RecPatField(..), Route(..)}
+import ir.core_ir.{
+  CArm(..), CBind(..), CClause(..), CExpr(..), CGuard(..), CImplBody(..),
+  CImplEntry(..), CProgram(..), CStmt(..), DeclFacts, MethodEvidence(..),
+  entryIface, entryKey, entryMethod, entryParts, originModule
+}
+import ir.core_walk.{foldExpr}
 import map as M
 import list.{reverse}
+import string as S
+import support.ordmap.{omLookup}
+import types.symbol_origins.{CoreSymbolOrigins(..), SymbolOrigin(..)}
 
 public export data NativeSelection = NativeSelection {
   name : String,
@@ -63,3 +72,279 @@ reserveNativeReferences state (native :: rest) =
     reference state (NativeFunction native.owner native.name native.arity)
   state.globals := M.set native.name (index, native.arity) !state.globals
   reserveNativeReferences state rest
+
+-- The core names a module of [libs] owns that `partitionNativeBindings` accepts:
+-- closed functions with arguments.
+export
+nativeNamesOwnedBy : List String -> DeclFacts -> List CBind -> List String
+nativeNamesOwnedBy libs facts binds =
+  flatMap
+    ((bind@(CBind name clauses _ _)) =>
+      if isLibrary libs (originModule facts name) && acceptedShape clauses then
+        [name]
+      else
+        [])
+    binds
+
+acceptedShape : List CClause -> Bool
+acceptedShape clauses = match layoutFunction clauses
+  Ok frame => frame.argumentCount > 0 && isEmpty frame.captures
+  Err _ => False
+
+isLibrary : List String -> String -> Bool
+isLibrary libs mid = mid /= "" && elem mid libs
+
+-- One thing the bytecode half would leave to the native half: its rule class
+-- (C1..C6), the key a reference from outside L finds it by (a core name, an
+-- instance key or a type name), and a label for the report.
+public export data CensusItem = CensusItem {
+  rule : String,
+  key : String,
+  label : String,
+}
+
+-- Rule class and count, for the classes with at least one item.
+export
+splitCensus : List String -> CProgram -> List (String, Int)
+splitCensus libs program =
+  let items = censusItems libs program
+  flatMap
+    (rule => match count (item => item.rule == rule) items
+      0 => []
+      n => [(rule, n)])
+    ["C1", "C2", "C3", "C4", "C5", "C6"]
+
+-- Every L-owned binding and impl entry, and every L-owned type that code outside
+-- L constructs or matches.
+export
+censusItems : List String -> CProgram -> List CensusItem
+censusItems libs (program@(CProgram binds _ ctorTypes impls _ facts)) =
+  flatMap (classifyBind libs facts) binds
+    ++ flatMap (classifyImpl libs facts ctorTypes) impls
+    ++ typeItems libs facts ctorTypes (outsideRefs libs program)
+
+-- The items code outside L mentions directly: what blocks running the program
+-- split while the item's class cannot cross.
+export
+censusBlockers : List String -> CProgram -> List CensusItem
+censusBlockers libs program =
+  let refs = outsideRefs libs program
+  filter
+    (item => item.rule == "C5" || elem item.key refs)
+    (censusItems libs program)
+
+-- Every name code outside L mentions: bindings, instance keys and constructors.
+outsideRefs : List String -> CProgram -> List String
+outsideRefs libs (CProgram binds _ ctorTypes impls _ facts) =
+  flatMap
+      ((bind@(CBind _ clauses _ _)) =>
+        if bindOutside libs facts bind then clausesRefs clauses else [])
+      binds
+    ++ flatMap
+      (entry =>
+        if implOutside libs facts ctorTypes entry then
+          let (pats, body) = entryParts entry
+          clausesRefs [CClause pats body]
+        else
+          [])
+      impls
+
+originOfName : DeclFacts -> String -> Option SymbolOrigin
+originOfName facts name = do
+  origins <- facts.factSymbolOrigins
+  omLookup name origins.functions
+
+-- The module a generated binding was made from: a `lifted-local` name is
+-- `<local>$<module>$<k>$lb` and a dictionary worker's is `$specialize$<len>:<name>..`.
+generatedSource : DeclFacts -> String -> String -> Option String
+generatedSource _ "lifted-local" name = match reverse (S.split "$" name)
+  "lb" :: _ :: mid :: _ => Some mid
+  _ => None
+generatedSource facts "dictionary-worker" name = do
+  rest <- S.stripPrefix "$specialize$" name
+  colon <- S.indexOf ":" rest
+  width <- S.toInt (S.take colon rest)
+  Some (originModule facts (S.take width (S.drop (colon + 1) rest)))
+generatedSource _ _ _ = None
+
+-- A binding's owning module, or the module a generated binding came from.
+sourceModule : DeclFacts -> String -> Option String
+sourceModule facts name = match originOfName facts name
+  Some (ModuleOrigin mid _) => Some mid
+  Some (GeneratedOrigin family _) => generatedSource facts family name
+  _ => None
+
+bindOutside : List String -> DeclFacts -> CBind -> Bool
+bindOutside libs facts (CBind name _ _ _) = match sourceModule facts name
+  Some mid => not (isLibrary libs mid)
+  None => False
+
+classifyBind : List String -> DeclFacts -> CBind -> List CensusItem
+classifyBind libs facts (CBind name clauses _ _) =
+  let item = rule label => [CensusItem rule name label]
+  match originOfName facts name
+    Some (ModuleOrigin mid _) =>
+      if not (isLibrary libs mid) then
+        []
+      else match layoutFunction clauses
+        Err _ => item "C6" "layout fault: \{name}"
+        Ok frame =>
+          if frame.argumentCount == 0 then
+            item "C2" name
+          else if isEmpty frame.captures then
+            item "C1" name
+          else
+            item "C6" "capturing top-level: \{name}"
+    Some (GeneratedOrigin family _) => match generatedSource facts family name
+      Some mid =>
+        if isLibrary libs mid then item "C4" "\{family}: \{name}" else []
+      None => item "C6" "unattributed \{family}: \{name}"
+    Some (SingleOrigin _) => item "C6" "single-origin binding: \{name}"
+    Some (BuiltinOrigin tag) => item "C6" "builtin \{tag}: \{name}"
+    None => item "C6" "binding with no origin: \{name}"
+
+-- An impl lives in a module that sees both its interface and its head type, so
+-- it is library-owned when both are. Core keeps no impl owner: an orphan impl a
+-- user module writes for two library names is counted as library-owned.
+implModules : DeclFacts ->
+  List (String, String) ->
+  CImplEntry ->
+  (String, String)
+implModules facts ctorTypes entry =
+  (ifaceModule (entryIface entry), typeModule facts ctorTypes (entryTag entry))
+
+entryTag : CImplEntry -> String
+entryTag (CImplEntry _ _ _ (CImplTagged tag _ _ _ _ _ _)) = tag
+entryTag (CImplEntry _ _ _ (CImplDefault _ tag _ _ _ _ _)) = tag
+
+ifaceModule : String -> String
+ifaceModule word = match S.indexOf "::" word
+  Some i => S.take i word
+  None => ""
+
+-- The module of a head type: a constructor's origin, else the `module.Type`
+-- qualification, else core (a primitive or tuple).
+typeModule : DeclFacts -> List (String, String) -> String -> String
+typeModule facts ctorTypes tag = match find ((_, ty) => ty == tag) ctorTypes
+  Some (ctor, _) => optionOr "core" (constructorModule facts tag ctor)
+  None => match S.lastIndexOf "." tag
+    Some i => S.take i tag
+    None => "core"
+
+constructorModule : DeclFacts -> String -> String -> Option String
+constructorModule facts ty ctor = do
+  origins <- facts.factSymbolOrigins
+  rows <- omLookup ty origins.constructors
+  match omLookup ctor rows
+    Some (ModuleOrigin mid _) => Some mid
+    _ => None
+
+implOutside : List String ->
+  DeclFacts ->
+  List (String, String) ->
+  CImplEntry ->
+  Bool
+implOutside libs facts ctorTypes entry =
+  let (ifaceMod, typeMod) = implModules facts ctorTypes entry
+  not (isLibrary libs ifaceMod && isLibrary libs typeMod)
+
+classifyImpl : List String ->
+  DeclFacts ->
+  List (String, String) ->
+  CImplEntry ->
+  List CensusItem
+classifyImpl libs facts ctorTypes entry =
+  let (ifaceMod, _) = implModules facts ctorTypes entry
+  let label = "\{entryMethod entry} @ \{entryKey entry}"
+  let item = rule text => [CensusItem rule (entryKey entry) text]
+  if ifaceMod == "" then
+    item "C6" "impl with unqualified interface: \{label}"
+  else if implOutside libs facts ctorTypes entry then
+    []
+  else match entry
+    CImplEntry _ _ _ (CImplTagged _ _ _ _ _ _ _) => item "C3" label
+    CImplEntry _ _ _ (CImplDefault _ _ _ _ _ _ _) =>
+      item "C4" "default-method instance: \{label}"
+
+-- One C5 item per L-owned type with a constructor in [refs].
+typeItems : List String ->
+  DeclFacts ->
+  List (String, String) ->
+  List String ->
+  List CensusItem
+typeItems libs facts ctorTypes refs =
+  let hit =
+    filter
+      ((ctor, ty) =>
+        elem ctor refs && isLibrary libs (typeModule facts ctorTypes ty))
+      ctorTypes
+  map
+    (ty => CensusItem "C5" ty "type \{ty} (\{typeModule facts ctorTypes ty})")
+    (unique (map snd hit))
+
+unique : List String -> List String
+unique xs = M.keys (M.fromList (map (x => (x, ())) xs))
+
+-- ── references ───────────────────────────────────────────────────────────────
+
+clausesRefs : List CClause -> List String
+clausesRefs clauses =
+  flatMap
+    ((CClause pats body) =>
+      flatMap patRefs pats ++ foldExpr (acc e => acc ++ nodeRefs e) [] body)
+    clauses
+
+patRefs : Pat -> List String
+patRefs (PCon name ps) = name :: flatMap patRefs ps
+patRefs (PCons a b) = patRefs a ++ patRefs b
+patRefs (PTuple ps) = flatMap patRefs ps
+patRefs (PList ps) = flatMap patRefs ps
+patRefs (PAs _ _ _ p) = patRefs p
+patRefs (POr ps) = flatMap patRefs ps
+patRefs (PRec name fields _) = name :: flatMap fieldRefs fields
+patRefs (PAnn p _) = patRefs p
+patRefs (PVar _ _ _) = []
+patRefs PWild = []
+patRefs (PLit _) = []
+patRefs (PRng _ _ _) = []
+
+fieldRefs : RecPatField -> List String
+fieldRefs (RecPatField _ _ _ (Some p)) = patRefs p
+fieldRefs _ = []
+
+routeRefs : Route -> List String
+routeRefs (RKey word reqs sups) = word :: flatMap routeRefs (reqs ++ sups)
+routeRefs (RProj r _) = routeRefs r
+routeRefs _ = []
+
+armRefs : CArm -> List String
+armRefs (CArm p guards _) = patRefs p ++ flatMap guardRefs guards
+armRefs (CArmAlt p guards _) = patRefs p ++ flatMap guardRefs guards
+
+guardRefs : CGuard -> List String
+guardRefs (CGBind p _) = patRefs p
+guardRefs _ = []
+
+-- What the node itself names; foldExpr visits the children.
+nodeRefs : CExpr -> List String
+nodeRefs (CVar name _) = [name]
+nodeRefs (CLam pats _) = flatMap patRefs pats
+nodeRefs (CLet _ p _ _) = patRefs p
+nodeRefs (CLetGroup binds _) =
+  flatMap
+    ((CBind _ clauses _ _) =>
+      flatMap ((CClause pats _) => flatMap patRefs pats) clauses)
+    binds
+nodeRefs (CMatch _ arms) = flatMap armRefs arms
+nodeRefs (CDecision _ arms _) = flatMap armRefs arms
+nodeRefs (CRecord name _) = [name]
+nodeRefs (CVariantUpdate name _ _) = [name]
+nodeRefs (CBlock stmts) = flatMap stmtRefs stmts
+nodeRefs (CMethod _ ev) =
+  flatMap routeRefs (ev.meDispatch :: ev.mePrereqs ++ ev.meContext)
+nodeRefs (CDict name routes) = name :: flatMap routeRefs routes
+nodeRefs _ = []
+
+stmtRefs : CStmt -> List String
+stmtRefs (CSLet _ p _) = patRefs p
+stmtRefs _ = []
