@@ -2,6 +2,8 @@
 #include "medaka_stdio.h"
 #include "medaka_runtime.h"
 #include <errno.h>
+#include <stdio.h>
+#include <stdlib.h>
 #include <fcntl.h>
 #include <string.h>
 #include <sys/stat.h>
@@ -15,6 +17,7 @@ void mdk_flushstdout(long long);
 static long long generation, live;
 static int pins[2] = {-1, -1};
 static int saved_flags[2];
+static int exit_hook_registered;
 
 static long long box_int(long long n) { return n * 2 + 1; }
 static long long fail(int kind, int err, const char *message) {
@@ -41,11 +44,15 @@ static int same_file(int a, int b) {
   return !fstat(a, &x) && !fstat(b, &y) && x.st_dev == y.st_dev && x.st_ino == y.st_ino;
 }
 
+static void restore_at_exit(void);
+
 long long mdk_stdio_open(long long unit) {
   (void)unit;
   if (live) return fail(MDK_STDIO_BUSY, 0, "stdio channel already open");
   if (generation == 0x3fffffffffffffffLL) return fail(MDK_STDIO_FAILED, EOVERFLOW, "stdio token space exhausted");
-  int stage = 0, err = 0, null_in = -1, null_out = -1;
+  if (mdk_stdin_legacy_read) return fail(MDK_STDIO_UNSUPPORTED, 0, "stdin was already read through legacy input");
+  if (same_file(1, 2)) return fail(MDK_STDIO_UNSUPPORTED, 0, "stdout and stderr are the same file");
+  int stage = 0, err = 0, null_in = -1;
   pins[0] = fcntl(0, F_DUPFD_CLOEXEC, STDIO_PIN_FLOOR);
   if (pins[0] < 0) { err = errno; goto unwind; }
   pins[1] = fcntl(1, F_DUPFD_CLOEXEC, STDIO_PIN_FLOOR);
@@ -56,19 +63,15 @@ long long mdk_stdio_open(long long unit) {
   }
   null_in = open("/dev/null", O_RDONLY | O_CLOEXEC);
   if (null_in < 0) { err = errno; goto unwind; }
-  if (same_file(1, 2)) {
-    null_out = open("/dev/null", O_WRONLY | O_CLOEXEC);
-    if (null_out < 0) { err = errno; goto unwind; }
-  }
   stage = 1;
   for (int i = 0; i < 2; ++i)
     if (fcntl(pins[i], F_SETFL, saved_flags[i] | O_NONBLOCK) < 0) { err = errno; goto unwind; }
   stage = 2;
   if (dup2(null_in, 0) < 0) { err = errno; goto unwind; }
   stage = 3;
-  if (dup2(null_out >= 0 ? null_out : 2, 1) < 0) { err = errno; goto unwind; }
+  if (dup2(2, 1) < 0) { err = errno; goto unwind; }
   close(null_in);
-  if (null_out >= 0) close(null_out);
+  if (!exit_hook_registered) { exit_hook_registered = 1; atexit(restore_at_exit); }
   live = box_int(++generation);
   return mdk_ok(live);
 unwind:
@@ -76,7 +79,6 @@ unwind:
   if (stage >= 2) dup2(pins[0], 0);
   if (stage >= 1) put_flags();
   if (null_in >= 0) close(null_in);
-  if (null_out >= 0) close(null_out);
   drop_pins();
   return fail(MDK_STDIO_FAILED, err, "open stdio channel");
 }
@@ -119,8 +121,7 @@ long long mdk_stdio_fd(long long token, long long direction_word) {
   return mdk_ok(box_int(pins[direction]));
 }
 
-long long mdk_stdio_release(long long token) {
-  if (!live || token != live) return stale();
+static int restore(void) {
   int err = 0;
   mdk_flushstdout(0);
   if (dup2(pins[0], 0) < 0) err = errno;
@@ -129,5 +130,19 @@ long long mdk_stdio_release(long long token) {
   if (flags && !err) err = flags;
   drop_pins();
   live = 0;
+  /* Reads during the lease hit /dev/null: EOF is sticky in libc and nothing
+     real was consumed, so both are cleared for post-release legacy reads. */
+  clearerr(stdin);
+  mdk_stdin_legacy_read = 0;
+  return err;
+}
+
+static void restore_at_exit(void) {
+  if (live) restore();
+}
+
+long long mdk_stdio_release(long long token) {
+  if (!live || token != live) return stale();
+  int err = restore();
   return err ? fail(MDK_STDIO_FAILED, err, "release stdio channel") : mdk_ok(box_int(1));
 }

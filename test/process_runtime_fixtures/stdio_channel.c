@@ -10,7 +10,10 @@ const long long MDK_PROGRAM_ABI_SYMBOL = MDK_ABI_VERSION;
 #include <string.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
+#include <sys/wait.h>
 #include <unistd.h>
+
+long long mdk_read_line_opt(long long);
 
 static int checks, log_fd;
 #define CHECK(x) do { ++checks; if (!(x)) { dprintf(log_fd, "FAIL line %d: %s\n", __LINE__, #x); _exit(1); } } while (0)
@@ -143,24 +146,72 @@ static void scenario_sockets(int shared) {
 }
 
 static void scenario_merged_stderr(void) {
-  int out[2];
-  CHECK(!pipe(out));
-  CHECK(dup2(out[1], 1) == 1 && dup2(out[1], 2) == 2);
-  long long t = ok_value(mdk_stdio_open(1));
-  CHECK(!same_file(1, out[1]));
-  struct stat st;
-  CHECK(!fstat(1, &st) && S_ISCHR(st.st_mode));
-  printf("STRAY-BUFFERED\n");
-  CHECK(write(1, "STRAY-RAW\n", 10) == 10);
-  CHECK(write(2, "ERR-DIAG\n", 9) == 9);
-  long long b = block("PROTO", 5);
-  CHECK((some_value(mdk_stdio_try_write(t, b, boxed(0), boxed(5))) >> 1) == 5);
-  CHECK(is_ok(mdk_stdio_release(t)));
-  restore_std();
+  int in[2], out[2];
+  CHECK(!pipe(in) && !pipe(out));
+  CHECK(dup2(in[0], 0) == 0 && dup2(out[1], 1) == 1 && dup2(out[1], 2) == 2);
+  int flags0 = fcntl(0, F_GETFL), flags1 = fcntl(1, F_GETFL);
+  int before = fd_count();
+  /* refused before any effect: descriptors, flags and routing are as found */
+  long long r = mdk_stdio_open(1);
+  CHECK(err_kind(r) == MDK_STDIO_UNSUPPORTED);
+  CHECK(fd_count() == before && fcntl(0, F_GETFL) == flags0 && fcntl(1, F_GETFL) == flags1);
+  CHECK(same_file(0, in[0]) && same_file(1, out[1]) && same_file(1, 2));
+  CHECK(write(1, "STILL-STDOUT\n", 13) == 13);
   char text[128];
   drain(out[0], text, sizeof text);
-  expect_text(text, "ERR-DIAG\nPROTO");
-  close(out[0]); close(out[1]);
+  expect_text(text, "STILL-STDOUT\n");
+  restore_std();
+  close(in[0]); close(in[1]); close(out[0]); close(out[1]);
+}
+
+/* A legacy read during the lease hits /dev/null; its EOF must not stick. */
+static void scenario_sticky_eof(void) {
+  int in[2], out[2];
+  CHECK(!pipe(in) && !pipe(out));
+  CHECK(dup2(in[0], 0) == 0 && dup2(out[1], 1) == 1);
+  send_all(in[1], "LINE2\n");
+  long long t = ok_value(mdk_stdio_open(1));
+  CHECK(mdk_read_line_opt(1) == mdk_none());
+  CHECK(is_ok(mdk_stdio_release(t)));
+  CHECK(mdk_read_line_opt(1) != mdk_none());
+  restore_std();
+  close(in[0]); close(in[1]); close(out[0]); close(out[1]);
+}
+
+/* Normal return from main or exit() restores the borrowed descriptors. */
+static void scenario_exit_restores(void) {
+  int in[2], out[2], err[2];
+  CHECK(!pipe(in) && !pipe(out) && !pipe(err));
+  int flags_out = fcntl(out[1], F_GETFL), flags_in = fcntl(in[0], F_GETFL);
+  fflush(stdout);
+  pid_t pid = fork();
+  CHECK(pid >= 0);
+  if (pid == 0) {
+    CHECK(dup2(in[0], 0) == 0 && dup2(out[1], 1) == 1 && dup2(err[1], 2) == 2);
+    CHECK(is_ok(mdk_stdio_open(1)));
+    exit(0);
+  }
+  int status = 0;
+  CHECK(waitpid(pid, &status, 0) == pid && WIFEXITED(status) && WEXITSTATUS(status) == 0);
+  CHECK(fcntl(out[1], F_GETFL) == flags_out && fcntl(in[0], F_GETFL) == flags_in);
+  close(in[0]); close(in[1]); close(out[0]); close(out[1]); close(err[0]); close(err[1]);
+}
+
+/* After sticky_eof: any legacy read sets the process-wide flag, which only a release clears. */
+static void scenario_legacy_read_first(void) {
+  int in[2], out[2];
+  CHECK(!pipe(in) && !pipe(out));
+  CHECK(dup2(in[0], 0) == 0 && dup2(out[1], 1) == 1);
+  send_all(in[1], "LINE1\nLINE2\n");
+  CHECK(mdk_read_line_opt(1) != mdk_none());
+  int flags0 = fcntl(0, F_GETFL), flags1 = fcntl(1, F_GETFL);
+  int before = fd_count();
+  CHECK(err_kind(mdk_stdio_open(1)) == MDK_STDIO_UNSUPPORTED);
+  CHECK(fd_count() == before && fcntl(0, F_GETFL) == flags0 && fcntl(1, F_GETFL) == flags1);
+  CHECK(same_file(0, in[0]) && same_file(1, out[1]));
+  CHECK(mdk_read_line_opt(1) != mdk_none());
+  restore_std();
+  close(in[0]); close(in[1]); close(out[0]); close(out[1]);
 }
 
 static void catch_pipe(int signo) { (void)signo; }
@@ -275,6 +326,9 @@ int mdk_program_main(int argc, char **argv) {
   scenario_epipe();
   scenario_validation();
   scenario_failed_open();
+  scenario_exit_restores();
+  scenario_sticky_eof();
+  scenario_legacy_read_first();
   printf("stdio channel: %d checks passed\n", checks);
   return 0;
 }

@@ -21,8 +21,9 @@ data StdioError
   | StdioFailed Int String
 ```
 
-Why a channel operation failed. `StdioUnsupported` means the platform or
-endpoint cannot host a channel.
+Why a channel operation failed. `StdioUnsupported` means the process or
+endpoint cannot host a channel: `open` refuses it when legacy input already
+read stdin, or when stdout and stderr are the same file.
 
 ## `open`
 
@@ -31,7 +32,11 @@ open : Unit -> <Stdin, Stdout> Result StdioError Stdio
 ```
 
 Takes the process's stdin and stdout as a channel. A second open before
-`release` is `StdioBusy`.
+`release` is `StdioBusy`. Legacy stdin must not have been read, and stdout and
+stderr must be different files; otherwise the result is `StdioUnsupported` and
+nothing has changed. Bytes written to stdout before `open` are not part of the
+protocol and may reach stdout or stderr, depending on buffer state and
+endpoint; flush first if they must reach the client.
 
 ## `release`
 
@@ -60,5 +65,7 @@ writeUntil _ bytes deadline cancelToken
 
 Writes all of `bytes` in chunks, stopping on cancellation or deadline.
 The count of bytes already committed is never replayed; it is carried in every
-result and error.
+result and error. A `WriteCancelled n` or `WriteTimedOut n` with `n` equal to
+the length of `bytes` means every byte was committed, so compare the count to
+the length.
 

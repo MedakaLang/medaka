@@ -18,6 +18,7 @@ import process_async.{
   newCancelToken, readUntil, startUntil, waitUntil, writeUntil, WaitResult(..)
 }
 import string.{contains, lines, startsWith, stripPrefix, toInt}
+import string as S
 import test.{
   Expectation, expectAll, expectEqual, expectFalse, expectGreaterThan,
   expectLessThan, expectTextContainsAll, fail
@@ -282,7 +283,9 @@ test "a parked read lets other tasks tick and a cancel wakes it" = withScratchDi
       ],
   ])
 
-test "a write that commits chunk after chunk yields to other tasks" = withScratchDir
+-- Each committed chunk is already a scheduler suspension, so the extra yield
+-- buys fairness (more ticker turns), not liveness.
+test "a write that commits chunk after chunk gives other tasks more turns" = withScratchDir
   (dir => expectAll [
     buildChild dir "chan",
     match withChild "\{dir}/chan" ["starve"] bothStreams
@@ -372,3 +375,90 @@ test "writeUntil is refused without a Stdout grant and accepted with one" = expe
       "\{fixtureDir ()}/grant_present.mdk",
     ],
   ]
+
+feed : String -> Process p -> <Exec p, Clock> (Bytes, String)
+feed text p =
+  if runAsync (send p (encodeUtf8 text)) then
+    bothStreams p
+  else
+    (empty, "SEND-FAILED")
+
+test "open is refused after legacy stdin was read, and legacy input still works" = withScratchDir
+  (dir => expectAll [
+    buildChild dir "chan",
+    match withChild "\{dir}/chan" ["readfirst"] (feed "LINE1\nLINE2\n")
+      Err e => fail e
+      Ok ((out, err), status) => expectAll [
+        expectEqual 1 (countLines "read-first=ok" err),
+        expectEqual 1 (countLines "open-refused=ok" err),
+        expectEqual 1 (countLines "legacy-still-works=ok" err),
+        expectFalse (contains "=FAIL" err),
+        expectEqual "stdout-works\n" (decodeUtf8Lossy out),
+        expectEqual 0 (exitCode status),
+        expectDone err,
+      ],
+  ])
+
+test "a legacy read during the lease does not poison reads after release" = withScratchDir
+  (dir => expectAll [
+    buildChild dir "chan",
+    match withChild "\{dir}/chan" ["sticky"] (feed "LINE2\n")
+      Err e => fail e
+      Ok ((_, err), status) => expectAll [
+        expectEqual 1 (countLines "during-is-eof=ok" err),
+        expectEqual 1 (countLines "released=ok" err),
+        expectEqual 1 (countLines "after-reads-line=ok" err),
+        expectFalse (contains "=FAIL" err),
+        expectEqual 0 (exitCode status),
+        expectDone err,
+      ],
+  ])
+
+-- Runs `script` under sh with the compiled child as $0.
+viaShell : String ->
+  String ->
+  <Exec "/bin/sh", Clock> Result String ((Bytes, String), ExitStatus)
+viaShell script child = withChild "/bin/sh" ["-c", script, child] bothStreams
+
+test "open is refused when stderr is merged into stdout, and printing still works" = withScratchDir
+  (dir => expectAll [
+    buildChild dir "chan",
+    match viaShell "exec \"$0\" merged 2>&1" "\{dir}/chan"
+      Err e => fail e
+      Ok ((out, _), status) =>
+        let text = decodeUtf8Lossy out
+        expectAll [
+          expectEqual 1 (countLines "open-refused=ok" text),
+          expectEqual 1 (countLines "stderr-works=ok" text),
+          expectEqual 0 (exitCode status),
+          expectDone text,
+        ],
+  ])
+
+-- The shell keeps its stdout on the child's open file description, then asks
+-- the kernel for that description's flags once the child has returned from
+-- main with the channel still open. O_NONBLOCK is 0o4000, the fourth octal
+-- digit from the right. The kernel interface is Linux's; the portable
+-- descriptor-level check is in test/process_runtime_fixtures/stdio_channel.c.
+nonblockFlag : String -> Option Bool
+nonblockFlag text = match find (startsWith "flags:") (lines text)
+  Some l =>
+    let digits = S.trim (optionOr "" (stripPrefix "flags:" l))
+    Some
+      (optionOr 0 (toInt (S.take 1 (S.drop (S.length digits - 4) digits))) >= 4)
+  None => None
+
+flagsScript : String
+flagsScript = "\"$0\" exitopen; grep '^flags:' /proc/self/fdinfo/1"
+
+test "returning from main with the channel open restores the descriptor flags" = withScratchDir
+  (dir => expectAll [
+    buildChild dir "chan",
+    match viaShell flagsScript "\{dir}/chan"
+      Err e => fail e
+      Ok ((out, err), status) => expectAll [
+        expectEqual (Some False) (nonblockFlag (decodeUtf8Lossy out)),
+        expectEqual 0 (exitCode status),
+        expectDone err,
+      ],
+  ])
