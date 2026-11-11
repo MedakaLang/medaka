@@ -530,6 +530,64 @@ test "internal-extern setAbortReport: rejected without the flag, accepted with i
     ("check-allow", abortReportAllowed tmp),
   ])
 
+-- stashRunStdout and enableRunStdoutFlush are the run-stdout capture hooks; like
+-- setAbortReport, a user program must not reach them without the flag.
+stashRunStdoutSrc : String
+stashRunStdoutSrc = "main = stashRunStdout \"x\"\n"
+
+enableRunStdoutFlushSrc : String
+enableRunStdoutFlushSrc = "main = enableRunStdoutFlush ()\n"
+
+runStdoutCheck : String ->
+  String ->
+  List String ->
+  String ->
+  <Exec, IO, FileRead, FileWrite> Result String (Int, String)
+runStdoutCheck name src flags tmp = match writeFile "\{tmp}/\{name}.mdk" src
+  Err e => Err "could not write \{name}.mdk: \{e}"
+  Ok _ => spawn (["check"] ++ flags ++ ["\{tmp}/\{name}.mdk"])
+
+runStdoutRejected : String ->
+  String ->
+  String ->
+  <Exec, IO, FileRead, FileWrite> Expectation
+runStdoutRejected name src tmp = match runStdoutCheck name src [] tmp
+  Err e => fail e
+  Ok (code, out) =>
+    if code /= 1 then
+      fail "check without flag exited \{intToString code}, want 1: [\{out}]"
+    else
+      expectTextContainsAll ["internal-only primitive", name] out
+
+runStdoutAllowed : String ->
+  String ->
+  String ->
+  <Exec, IO, FileRead, FileWrite> Expectation
+runStdoutAllowed name src tmp =
+  match runStdoutCheck name src ["--allow-internal"] tmp
+    Err e => fail e
+    Ok (code, out) =>
+      if code /= 0 then
+        fail "check --allow-internal exited \{intToString code}: [\{out}]"
+      else if contains "internal-only primitive" out then
+        fail "still flagged with --allow-internal: [\{out}]"
+      else
+        pass
+
+test "internal-extern stashRunStdout and enableRunStdoutFlush: rejected without the flag, accepted with it" = withScratchDir
+  (tmp => expectEach [
+    ("stash-reject", runStdoutRejected "stashRunStdout" stashRunStdoutSrc tmp),
+    ("stash-allow", runStdoutAllowed "stashRunStdout" stashRunStdoutSrc tmp),
+    (
+      "flush-reject",
+      runStdoutRejected "enableRunStdoutFlush" enableRunStdoutFlushSrc tmp,
+    ),
+    (
+      "flush-allow",
+      runStdoutAllowed "enableRunStdoutFlush" enableRunStdoutFlushSrc tmp,
+    ),
+  ])
+
 test "internal-extern 11-12: a manifest alone grants nothing; the flag works on a project" = withProject
   (tmp => expectEach [
     ("11 project-reject", projectReject tmp),
