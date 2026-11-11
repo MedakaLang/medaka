@@ -221,6 +221,85 @@ buildOracle prog =
     scanOr = True,
   }
 
+-- The oracle tables of a run of decls, kept apart from `buildOracle` so a caller that
+-- builds one oracle per module over a growing accumulated prefix grows the prefix's
+-- tables a batch at a time.  `oracleAccExtend acc ds` is the tables of the prefix the
+-- batch [ds] is appended to, and `buildOracleOver acc front` is
+-- `buildOracle (front ++ prefix)`: the tables are first-match-wins, so the rows of
+-- [front] answer before the prefix's, and the builtin rows after both.  The builtin
+-- rows are left out of the prefix tables so a decl appended to them still outranks
+-- them.
+export data OracleAcc = OracleAcc {
+  oaTypeCtors : List (TabKey, List String),
+  oaArity : OrdMap Int,
+  oaCtorType : OrdMap TabKey,
+  oaFields : OrdMap (List String),
+  oaSiblings : OrdMap (List String),
+}
+
+export
+oracleAccEmpty : OracleAcc
+oracleAccEmpty = OracleAcc {
+  oaTypeCtors = [],
+  oaArity = omEmpty,
+  oaCtorType = omEmpty,
+  oaFields = omEmpty,
+  oaSiblings = omEmpty,
+}
+
+-- [acc] with the decls [ds] appended after the decls it already covers.
+export
+oracleAccExtend : OracleAcc -> List Decl -> OracleAcc
+oracleAccExtend acc ds = OracleAcc {
+  oaTypeCtors =
+    acc.oaTypeCtors ++ flatMap (d => dataTypeCtors d ++ newtypeTypeCtors d) ds,
+  oaArity =
+    addAbsent acc.oaArity (flatMap (d => dataArity d ++ newtypeArity d) ds),
+  oaCtorType =
+    addAbsent
+      acc.oaCtorType
+      (flatMap (d => dataCtorType d ++ newtypeCtorType d) ds),
+  oaFields = addAbsent acc.oaFields (flatMap dataCtorFields ds),
+  oaSiblings =
+    addAbsent
+      acc.oaSiblings
+      (flatMap (d => dataSiblings d ++ newtypeSiblings d) ds),
+}
+
+-- The pairs whose key [m] lacks, in order, the first of a repeated key winning.
+addAbsent : OrdMap a -> List (String, a) -> OrdMap a
+addAbsent m [] = m
+addAbsent m ((k, v) :: rest)
+  | omHasKey k m = addAbsent m rest
+  | otherwise = addAbsent (omInsert k v m) rest
+
+-- `buildOracle (front ++ prefix)` for the decls [acc] covers.
+export
+buildOracleOver : OracleAcc -> List Decl -> Oracle
+buildOracleOver acc front =
+  stageBump "exhaust.oracle"
+  Oracle {
+    typeCtors =
+      flatMap (d => dataTypeCtors d ++ newtypeTypeCtors d) front
+        ++ acc.oaTypeCtors
+        ++ builtinTypeCtors,
+    ctorArity =
+      omFromPairs
+        (reverseL (flatMap (d => dataArity d ++ newtypeArity d) front))
+        (addAbsent acc.oaArity builtinArity),
+    ctorType =
+      omFromPairs
+        (reverseL (flatMap (d => dataCtorType d ++ newtypeCtorType d) front))
+        (addAbsent acc.oaCtorType builtinCtorType),
+    ctorFields =
+      omFromPairs (reverseL (flatMap dataCtorFields front)) acc.oaFields,
+    ctorSiblings =
+      omFromPairs
+        (reverseL (flatMap (d => dataSiblings d ++ newtypeSiblings d) front))
+        (addAbsent acc.oaSiblings (flatMap rowSiblings builtinTypeCtors)),
+    scanOr = True,
+  }
+
 -- [oracle] for a match whose patterns are [pats]: when none holds an or-pattern,
 -- no matrix built from them can, and `expandOrHeads` is skipped.
 export

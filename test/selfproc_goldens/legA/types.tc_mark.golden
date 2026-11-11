@@ -59,6 +59,6 @@ rewriteArgStmts : ModuleCtx -> ArgRw -> Map String String -> List DoStmt -> List
 scopeClassIn : GraphCtx -> String -> String -> ScopeClass
 scopeClassOf : Option NameBinding -> ScopeClass
 scopeClassesOf : List SiblingPair -> List (String, List Decl) -> String -> String -> ScopeClass
-scopeOfUnit : Map String ModuleExports -> ModuleExports -> (String, List Decl) -> (String, NameScope)
-unitScope : Map String ModuleExports -> ModuleExports -> List Decl -> NameScope
+scopeOfUnit : Map String ModuleExports -> PreludeNames -> (String, List Decl) -> (String, NameScope)
+unitScope : Map String ModuleExports -> PreludeNames -> List Decl -> NameScope
 unmarkGrantOnly : GraphCtx -> EvId -> Unit
