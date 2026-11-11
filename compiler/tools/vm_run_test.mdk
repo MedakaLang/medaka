@@ -252,6 +252,43 @@ runCase source wanted = withScratchDir (dir =>
           ))
           ["eval", "vm"]))
 
+test "VM global negation preserves scalar kinds and local shadowing" = runCase
+  """
+  value = 7
+  floating = 1.5
+  local value = -value
+  main = (-value, -floating, local 2.5, value)
+  """
+  ["(-7, -1.5, -2.5, 7)\n"]
+
+test "VM global negation keeps same-spelled module values separate" = withScratchDir
+  (dir =>
+    let files = [
+      ("a.mdk", "value = 7\nexport\nresult = -value\n"),
+      ("b.mdk", "value = 1.5\nexport\nresult = -value\n"),
+      (
+        "main.mdk",
+        "import a as A\nimport b as B\nmain = (A.result, B.result)\n",
+      ),
+    ]
+    match writeGradeFiles dir files
+      Err reason => fail reason
+      Ok () =>
+        expectEach
+          (map
+            (engine => (
+              engine,
+              expectEqual
+                (Ok (0, "(-7, -1.5)\n", ""))
+                (boundedVerb (underRoot "medaka") [
+                  "run",
+                  "--engine",
+                  engine,
+                  dir ++ "/main.mdk",
+                ]),
+            ))
+            ["eval", "vm"]))
+
 test "VM CLI shares result printing with eval" = expectAll [
   runCase "main = 40 + 2" ["42\n"],
   runCase "main = 1.5" ["1.5\n"],

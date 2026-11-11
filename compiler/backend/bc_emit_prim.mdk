@@ -45,8 +45,12 @@ operandHead state node = match node.source
     _ => None
   CVar _ _ => match node.reads
     [read] => do
-      (owner, ordinal) <- (read : FrameRead).binder
-      row <- binderRowIn (Some !state.binderTypes) (BinderId owner ordinal)
+      binder <- match (read : FrameRead).access
+        GlobalName name if M.has name !state.globalValues =>
+          M.get name !state.globalBinders
+        GlobalName _ => None
+        _ => map ((owner, ordinal) => BinderId owner ordinal) read.binder
+      row <- binderRowIn (Some !state.binderTypes) binder
       scalarHead row.brType
     _ => None
   CApp _ arguments _ => do

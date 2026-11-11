@@ -3,7 +3,7 @@ import backend.bc_object.{
   Constant(..), NumberKind(..), FunctionCode, SourceSite(..), Reference(..)
 }
 import backend.bc_asm.{AsmItem(..), AsmOperand(..)}
-import frontend.ast.{Lit(..), Loc(..)}
+import frontend.ast.{Lit(..), Loc(..), BinderId}
 import types.runtime_types.{BinderTypeTable}
 import map as M
 import list.{reverse}
@@ -37,6 +37,7 @@ public export data EmitState = EmitState {
   frameIds : Ref (M.Map (String, Int) Int),
   globals : Ref (M.Map String (Int, Int)),
   globalValues : Ref (M.Map String Int),
+  globalBinders : Ref (M.Map String BinderId),
   runtimeConstants : Ref (M.Map String (Int, List Int)),
   runtimeResults : Ref (M.Map String (Int, String)),
   nextFunction : Ref Int,
@@ -70,6 +71,7 @@ newState () =
   EmitState
     (Ref empty)
     (Ref [])
+    (Ref empty)
     (Ref empty)
     (Ref empty)
     (Ref empty)

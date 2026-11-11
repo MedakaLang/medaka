@@ -621,7 +621,7 @@ reserveTop : Bool ->
 reserveTop whole state moduleName facts = go
   where
     go [] = Ok ()
-    go ((CBind name clauses _ _) :: rest) =
+    go ((CBind name clauses _ binder) :: rest) =
       let owner = originModule facts name
       if not whole && owner /= "" && owner /= moduleName then
         Err (EmitFault name "cross-module emission is not supported yet")
@@ -635,6 +635,7 @@ reserveTop whole state moduleName facts = go
         let _ =
           state.globals :=
             M.set name (index, frame.argumentCount) !state.globals
+        let _ = state.globalBinders := M.set name binder !state.globalBinders
         go rest
 
 emitUnits : EmitState -> List FunctionUnit -> Result EmitFault Unit
