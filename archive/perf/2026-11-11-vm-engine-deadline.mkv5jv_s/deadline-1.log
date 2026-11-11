@@ -1,0 +1,10 @@
+██████████████████████████████████████████████████████████████████████
+██  SCOPED RUN — THIS IS A SUBSET, NOT THE FULL ENGINES GATE          ██
+██    ONLY / CORPUS_GLOB = 'engine/default_deep_recursion'
+██    running 1 of 822 comparable fixtures — 821 NOT run
+██    A green here does NOT mean the gate passes.  Re-run WITHOUT ONLY= ██
+██    (the full corpus) before trusting it — #450 silent-narrowing.    ██
+██████████████████████████████████████████████████████████████████████
+VM oracle did not exit normally (termination 'signal:14', status 142)
+invalid VM worker result for engine/default_deep_recursion
+ZERO-COMPARISON: not one fixture produced a result — the gate did not run

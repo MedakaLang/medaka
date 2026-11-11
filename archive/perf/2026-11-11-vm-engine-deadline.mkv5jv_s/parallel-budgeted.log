@@ -1,0 +1,18 @@
+
+══════════════════════════════════════════════════════════════════════
+ 4-ENGINE DIFFERENTIAL — 822 fixtures (llvm ∪ llvm_typed ∪ wasm ∪ wasm_typed ∪ engine ∪ llvm_modules)
+══════════════════════════════════════════════════════════════════════
+ T1  eval   == native    766 agree    0 differ   56 n/a
+ T2  native == wasm      816 agree    3 differ    3 n/a
+ T3  all three agree     763 agree    3 differ   56 n/a
+──────────────────────────────────────────────────────────────────────
+ clean                   763
+ known (ledgered)         59   test/engine_divergence.txt
+ REGRESSIONS               0
+ PROMOTIONS (now pass)     0
+ PINFAIL (value pins)      0   test/engine_value_pins/
+ VM clean               821
+ VM known (ledgered)      1   test/engine_vm_divergence.txt
+ VM REGRESSIONS           0
+ VM PROMOTIONS            0
+══════════════════════════════════════════════════════════════════════
