@@ -71,7 +71,7 @@
 -- longer does.) The `7` is unchanged: `impl Sz (Box a)` is more specific and
 -- out-ranks the general instance at a `Box` receiver, and carries no `requires`.
 --
--- `diff_compiler_engines.sh` diffs eval/native/wasm against each other with no
+-- `lib_engines_differential.sh` diffs eval/native/wasm against each other with no
 -- golden mediating, so this comment is the only place the intended value is
 -- written down.
 

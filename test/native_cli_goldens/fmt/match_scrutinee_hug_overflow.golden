@@ -1,0 +1,18 @@
+data Opts = Opts { oa : Int, ob : Int, oc : Int }
+
+baseOpts : Opts
+baseOpts = Opts { oa = 0, ob = 0, oc = 0 }
+
+runIt : String -> String -> Opts -> Result String Int
+runIt _ _ o = Ok o.oa
+
+main =
+  match (runIt
+    "a long first argument that pushes the call across lines"
+    "another long argument"
+    { baseOpts |
+      oa = 1111111111,
+      ob = 2222222222,
+    })
+    Ok n => println n
+    Err e => println e

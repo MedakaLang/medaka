@@ -1,0 +1,35 @@
+-- Guard-only capture in a do-final match and in where-local helpers. `chk`
+-- reads its parameter `version` only in a match guard inside the final
+-- statement of a Result do-block. `direct` and `mapped` read `chosen` only in
+-- the guard of a where-local `go`; `mapped` also passes `go` as a closure to
+-- map. A free-variable walk that skips guards drops those captures, and build
+-- then panics with `unbound variable`.
+
+chk : Int -> Int -> Result String Int
+chk version n = do
+  m <- Ok n
+  match Some m
+    Some v if v /= version => Err "wrong"
+    _ => Ok 1
+
+chkVal : Int -> Int
+chkVal n = resultOr 0 (chk 3 n)
+
+direct : Int -> Int -> Int
+direct chosen x0 = go x0
+  where
+    go x = match Some x
+      None => 0
+      Some a if a == chosen => 100
+      Some a => a
+
+mapped : Int -> List Int -> List Int
+mapped chosen xs = map go xs
+  where
+    go x = match Some x
+      None => 0
+      Some a if a == chosen => 100
+      Some a => a
+
+main : <IO> Unit
+main = println (chkVal 4 :: direct 3 3 :: mapped 3 [3, 4])
