@@ -881,8 +881,8 @@ checkBodyImpl gctx runSeed moduleSeed mid implDecls prog0 =
     --     types get DIFFERENT keys and registration order cannot decide between them
     --     at all.  It is order-observable only for a decl registered twice, where it
     --     agrees.  It is NOT evidence about the bare-keyed tables above.
-    --     (`checkModuleFullDiags`: `seedCheckRun (prog ++ importedCtorTypeDeclsFirstWins prog …
-    --     ++ accData)`), from a LIST, with `oracleMap` = `omFromPairs (reverseL …)`,
+    --     (`checkModuleFullDiags`: `seedCheckRunOver … accData (prog ++ importedCtorTypeDeclsFirstWins prog …)`,
+    --     the tables of `buildOracle (front ++ accData)`), from a LIST, with `oracleMap` = `omFromPairs (reverseL …)`,
     --     i.e. FIRST-wins on that list → prog0 > overlay > universe.  Same verdict,
     --     opposite mechanism, and reached through none of the code on this line.
     --     THIS is the one a future edit can silently flip, so check it too.

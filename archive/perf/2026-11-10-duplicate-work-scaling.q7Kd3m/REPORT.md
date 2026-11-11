@@ -75,16 +75,20 @@ Peak RSS 541–547 MB → 548–565 MB.
   type-checks (`make medaka` alone does not gate on type errors).
 - `medaka test` passes for `exhaust_test.mdk` (20/20, including a new test that
   `buildOracleOver` over an accumulated prefix has the same five tables as `buildOracle` of the
-  concatenation, with constructor names colliding across front, prefix and builtins) and
-  `name_scope_test.mdk` (12/12).
+  concatenation, with constructor names colliding across front and two prefix batches; no
+  fixture collides with a builtin row, which no program constructor can) and
+  `name_scope_test.mdk`. Further tests added on review: the polarity index agrees with the table
+  list through every writer, `seedCheckRunOver` agrees with `seedCheckRun` as the accumulated list
+  grows, repeats, shrinks and restarts, and `ownCollisions`/`nameScopeWith` agree with
+  `nameScopeOf`. Breaking the index order and the cache's extend arm each turns its test red.
+- `diff_compiler_selfproc.sh` passes (58 ok, 0 failing) after `capture_goldens.sh --frozen
+  selfproc_legA`; the golden removals are the signatures this change replaces.
 - Per-function inclusive costs in the callgrind profiles were used to find candidates but not to
   size them. They double-count through recursion and move between callers from run to run (the
   oracle build read as 9% inclusive; removing it was worth 2.4% of the whole process). Only
   whole-process totals are claimed above.
-- Not run: the full gate suite (the diff touches `compiler/support`, which makes preflight the full
-  suite, left to CI) and the LEG A selfproc golden recapture
-  (`sh test/capture_goldens.sh --frozen selfproc_legA`; the touched modules include members of
-  `test/selfproc_modules.txt`). `test/snapshots/compiler/*.md` were re-blessed for the 14 changed
+- Not run locally: the full gate suite (the diff touches `compiler/support`, which makes preflight
+  the full suite, left to CI). `test/snapshots/compiler/*.md` were re-blessed for the changed
   source files.
 
 ## Limits and follow-up
@@ -100,5 +104,7 @@ Peak RSS 541–547 MB → 548–565 MB.
   (about 2.0G inclusive, a documented scan of the whole pool per imported member),
   `dedupPredicateSlotsTable` and `setFunPredicateSlots` (the cross-module slot table is re-deduped
   and re-indexed whole for every module; 0.6G after the `dedupBy` fast path), and `buildEnvMM`.
+- The oracle's `typeCtors` list is still copied per module (`++` of the accumulated rows) and
+  searched linearly; only the four map tables are incremental.
 - `checkGuardExhaustivenessWith` still builds its own oracle per module (0.16G); its decl set is
   not a prefix of anything the typechecker holds.

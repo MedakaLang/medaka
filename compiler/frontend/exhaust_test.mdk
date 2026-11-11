@@ -108,6 +108,7 @@ tableOf : OrdMap a -> List (String, Option a)
 tableOf m = map (k => (k, omLookup k m)) (omKeys m)
 
 -- The five tables of [o] as comparable values.
+export
 oracleTables : Oracle ->
   (List (TabKey, List String), List (String, Option Int), List (String, Option TabKey), List (String, Option (List String)), List (String, Option (List String)))
 oracleTables o = (

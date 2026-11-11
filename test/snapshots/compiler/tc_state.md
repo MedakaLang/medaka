@@ -1,5 +1,5 @@
 # META
-source_lines=1072
+source_lines=1073
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_state: mints, copies and carries of the state records (including `emptyShadowDicts`, the
@@ -76,8 +76,9 @@ checkRunResidue m = CheckRunSeed {
 -- #415 item 1: the seeding PREAMBLE every runtime-seeded entry point runs before its
 -- typecheck pass — the head half of the sandwich whose tail is `runFinalChecks`.
 -- [oracleDecls] is the decl set the ctor oracle is built from: the ONE axis the callers
--- legitimately differ on (the flat paths pass the program; checkModuleFullDiags passes
--- `prog ++ accData` own-module-FIRST — see the P0-9 note there, that order is load-bearing).
+-- legitimately differ on (the flat paths pass the program; checkModuleFullDiags builds its
+-- oracle over `prog ++ accData` own-module-FIRST through `seedCheckRunOver` — see the P0-9
+-- note there, that order is load-bearing).
 -- The module's mint (`checkBodyImpl`) installs the seed: this oracle and an empty
 -- warnings list.
 export
@@ -89,9 +90,9 @@ seedCheckRun oracleDecls = CheckRunSeed {
 
 -- `seedCheckRun (front ++ accData)`, for the accumulated data decls [accData] of this
 -- drive's modules so far.  The tables of `accData` are kept in the drive's `CrossRun`
--- and grown by the decls each module adds after the ones already covered, instead of
--- being rebuilt from the whole prefix for every module.  A drive's `accData` only ever
--- grows by appending; a list shorter than the covered prefix starts over.
+-- and grown by the decls each module adds after the ones already covered.  The cache is
+-- valid for one `CrossRun` fed one append-only list and is keyed on the list's length
+-- alone: a shorter list starts over, an unrelated list of the same length would be wrong.
 export
 seedCheckRunOver : CrossRun -> List Decl -> List Decl -> CheckRunSeed
 seedCheckRunOver cross accData front = CheckRunSeed {

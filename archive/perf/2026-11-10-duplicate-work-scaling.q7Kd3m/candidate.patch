@@ -89,7 +89,7 @@ index 754ba981c..274500588 100644
  -- no matrix built from them can, and `expandOrHeads` is skipped.
  export
 diff --git a/compiler/frontend/exhaust_test.mdk b/compiler/frontend/exhaust_test.mdk
-index 3117def35..b093512ec 100644
+index 3117def35..a100c78dd 100644
 --- a/compiler/frontend/exhaust_test.mdk
 +++ b/compiler/frontend/exhaust_test.mdk
 @@ -6,11 +6,14 @@
@@ -117,7 +117,7 @@ index 3117def35..b093512ec 100644
  import test.{
    Expectation,
    expectAll,
-@@ -99,6 +102,50 @@ test "the builtin oracle is shared without retaining user declarations" =
+@@ -99,6 +102,51 @@ test "the builtin oracle is shared without retaining user declarations" =
            1)),
    ]
  
@@ -127,6 +127,7 @@ index 3117def35..b093512ec 100644
 +tableOf m = map (k => (k, omLookup k m)) (omKeys m)
 +
 +-- The five tables of [o] as comparable values.
++export
 +oracleTables : Oracle ->
 +  (List (TabKey, List String), List (String, Option Int), List (String, Option TabKey), List (String, Option (List String)), List (String, Option (List String)))
 +oracleTables o = (
@@ -228,6 +229,88 @@ index a7fc4370a..2aa28ee3d 100644
  -- The binding of bare [n], if any rung binds it.
  export
  bareBinding : NameScope -> String -> Option NameBinding
+diff --git a/compiler/frontend/name_scope_test.mdk b/compiler/frontend/name_scope_test.mdk
+index 21a702108..6e550c8c6 100644
+--- a/compiler/frontend/name_scope_test.mdk
++++ b/compiler/frontend/name_scope_test.mdk
+@@ -19,6 +19,9 @@ import frontend.name_scope.{
+   bindingImporters,
+   importedSurfaces,
+   nameScopeOf,
++  nameScopeWith,
++  ownCollisions,
++  preludeNamesOf,
+   scopeCollisions,
+ }
+ import frontend.parser.{parseLocated}
+@@ -75,10 +78,11 @@ scopeOf mods src =
+ 
+ -- A collision as (name, rungs, line of its span).
+ collisionRows : NameScope -> List (String, (NameRung, NameRung), Int)
+-collisionRows scope =
+-  map
+-    (c => (c.ncName, c.ncRungs, optionOr 0 (map locLine c.ncLoc)))
+-    (scopeCollisions scope)
++collisionRows scope = collisionRowsOf (scopeCollisions scope)
++
++collisionRowsOf : List NameCollision -> List (String, (NameRung, NameRung), Int)
++collisionRowsOf =
++  map (c => (c.ncName, c.ncRungs, optionOr 0 (map locLine c.ncLoc)))
+ 
+ locLine : Loc -> Int
+ locLine (Loc _ line _ _ _) = line
+@@ -528,3 +532,51 @@ test "the first prelude origin answers even when later origins differ" =
+         (bareBinding second "alias"),
+     ),
+   ]
++
++clashSrc : String
++clashSrc =
++  """
++import a.{foo}
++interface Sized a where
++  sz : a -> Int
++sz : Int
++sz = 1
++foo : Int
++foo = 2
++"""
++
++test "ownCollisions is the own-rung collisions of a scope with no imports" =
++  let prog = declsOf clashSrc
++  let own = collisionRowsOf (ownCollisions prog)
++  expectEach [
++    ("one own clash", expectEqual 1 (length own)),
++    (
++      "as the full scope reports it",
++      expectEqual (collisionRows (nameScopeOf prog [] prelude)) own,
++    ),
++  ]
++
++test "a scope against prebuilt prelude tables is the scope nameScopeOf builds" =
++  let prog = declsOf clashSrc
++  let surfaces = surfacesOf (knownOf [("a", valueA)]) prog
++  let direct = nameScopeOf prog surfaces prelude
++  let shared = nameScopeWith (preludeNamesOf prelude) prog surfaces
++  expectEach [
++    ("collisions", expectEqual (collisionRows direct) (collisionRows shared)),
++    (
++      "own",
++      expectEqual (bareBinding direct "sz") (bareBinding shared "sz"),
++    ),
++    (
++      "explicit",
++      expectEqual (bareBinding direct "foo") (bareBinding shared "foo"),
++    ),
++    (
++      "prelude",
++      expectEqual (bareBinding direct "filter") (bareBinding shared "filter"),
++    ),
++    (
++      "prelude method",
++      expectEqual (bareBinding direct "length") (bareBinding shared "length"),
++    ),
++  ]
 diff --git a/compiler/frontend/resolve.mdk b/compiler/frontend/resolve.mdk
 index 137d7ddfb..91204565d 100644
 --- a/compiler/frontend/resolve.mdk
@@ -443,8 +526,39 @@ index 7755a9319..dab6b8ccd 100644
 +    exhaustToLinesWith
 +      (importedCtorDeclsLast coreD sibling mods mods ++ (rtD ++ coreD))
 +      prog
+diff --git a/compiler/types/CELL-LIFETIMES.md b/compiler/types/CELL-LIFETIMES.md
+index c52e8d859..cf1ce4cb5 100644
+--- a/compiler/types/CELL-LIFETIMES.md
++++ b/compiler/types/CELL-LIFETIMES.md
+@@ -2,7 +2,7 @@
+ 
+ One row per piece of mutable typechecker state: the two module-level cells (`interners` in `compiler/types/tc_state.mdk`, `preludePreambleMemoRef` in `compiler/types/typecheck.mdk`), the fields of its bundle records (`ModuleCtx`, `GraphCtx`, `GraphRun`, `CrossRun`, declared in `compiler/types/tc_types.mdk`), the fields of the process's interners (`Interners`, `Lineage`), the fields of the records that carry the drive's configuration (`TcConfig`, `DriveInputs`, `TraceSink`) and of the context records that replace the old cells (`GroupCtx`, `DynCtx`, `SiteCtx`), and the cells outside the file that a drive reads or writes. It is the inventory the state-by-lifetime split works from.
+ 
+-Counts: 2 module-level cells (`types.tc_state` 1, `types.typecheck` 1); field rows `ModuleCtx` 3, `ModuleCells` 90, `GraphRun` 29, `CrossRun` 16, `GraphCtx` 17, `Interners` 2, `Lineage` 5, `TcConfig` 6, `DriveInputs` 9, `TraceSink` 8, `GroupCtx` 1, `DynCtx` 8, `SiteCtx` 3; 199 rows in the first table (the 2 cells and 197 fields), 11 rows outside the file and 5 beside the drive. The first table is pinned to the cell census by `test/arch_boundaries_test.mdk`.
++Counts: 2 module-level cells (`types.tc_state` 1, `types.typecheck` 1); field rows `ModuleCtx` 3, `ModuleCells` 91, `GraphRun` 29, `CrossRun` 17, `GraphCtx` 17, `Interners` 2, `Lineage` 5, `TcConfig` 6, `DriveInputs` 9, `TraceSink` 8, `GroupCtx` 1, `DynCtx` 8, `SiteCtx` 3; 201 rows in the first table (the 2 cells and 199 fields), 11 rows outside the file and 5 beside the drive. The first table is pinned to the cell census by `test/arch_boundaries_test.mdk`.
+ 
+ Stage-6 denominators: met at `d111d97fc` (the sprint head after the last code slice of arch-p2-6d, the Phase 2 exit). The two module-level cells are `interners` and `preludePreambleMemoRef`; `perRun` (arch-p2-6c) and `graphCtx` (arch-p2-6d) are deleted. The module record is a parameter of its readers or comes through `DynCtx.dcModule` and `SiteCtx.sxModule`; the graph record is a parameter of the drive layer or comes through `ModuleCtx.mcGraph`. The 6c frontier counts (`graphCtx` 276 / 1457 / 463 at the head of arch-p2-6c, over `compiler/types/typecheck.mdk` with the carrier holders as stops) describe the cell that is now gone.
+ 
+@@ -78,6 +78,7 @@ Columns: `name | holds | lifetime | owner-today | writers | reset | target | int
+ | CrossRun.universeCtorPop | public constructor schemes by declaration identity, grown per module | graph | CrossRun | appendDataUniverse | mintGraphCtx | GraphCtx | yes | none | - |
+ | CrossRun.universeRecordPop | public record infos by declaration identity, grown per module | graph | CrossRun | appendDataUniverse, loadDataUniverse | mintGraphCtx | GraphCtx | yes | none | - |
+ | CrossRun.builtinClassesRef | identities and presence of the four operator and literal classes read off the prelude interfaces | graph | CrossRun | methodRowNumObservation, seedBuiltinClasses | mintGraphCtx | GraphCtx | yes | none | - |
++| CrossRun.accOracleRef | the exhaustiveness oracle's tables over the first N accumulated data decls of the drive, with N; grown by the decls each later module adds, rebuilt when the accumulated list is shorter than N | graph | CrossRun | accOracleOf (from checkModuleFullDiags) | mintGraphCtx | GraphCtx | no | - | - |
+ | CrossRun.crossModuleFunPredicateSlotsRef | per-function dictionary slots (bare table, PSArgsUnknown) | graph | CrossRun | checkBodyImpl | mintGraphCtx | GraphCtx | yes | derived(cpSchemes) | - |
+ | CrossRun.crossModuleFunPredicateSlotsQualRef | per-function dictionary slots keyed (module, name), with signature vectors | graph | CrossRun | checkBodyImpl | mintGraphCtx | GraphCtx | yes | derived(cpSchemes) | - |
+ | CrossRun.crossModuleFunConstraintDeclaredRef | declared constraint prefix per function | graph | CrossRun | checkBodyImpl | mintGraphCtx | GraphCtx | yes | none | - |
+@@ -147,7 +148,8 @@ Columns: `name | holds | lifetime | owner-today | writers | reset | target | int
+ | ModuleCells.fieldOwnersRef | field name to owning records, seeded each module | module | ModuleCtx | declEnvSeedDataUniverse, registerCachedRecord, registerRecordInfoKeyed | freshModuleCtx | ModuleCtx | no | - | - |
+ | ModuleCells.dataParamKindsRef | kinds of data type parameters, seeded each module | module | ModuleCtx | declEnvSeedDataUniverse, recordParamKinds, withDeclParamKinds | freshModuleCtx | ModuleCtx | no | - | - |
+ | ModuleCells.dataParamNameIndexRef | name-only index over dataParamKindsRef keys | module | ModuleCtx | declEnvSeedDataUniverse, recordParamKinds, withDeclParamKinds | freshModuleCtx | ModuleCtx | no | - | #2158 |
+-| ModuleCells.dataParamPolarityRef | variance twin of dataParamKindsRef | module | ModuleCtx | declEnvSeedDataUniverse, recordParamPolarities, seedParamPolarityFixpointScoped | freshModuleCtx | ModuleCtx | no | - | #1119 |
++| ModuleCells.dataParamPolarityRef | variance twin of dataParamKindsRef | module | ModuleCtx | setPolarityTable, pushPolarityEntry, pushPolarityEntries (from declEnvSeedDataUniverse, recordParamPolarities, seedParamPolarityFixpointScoped) | freshModuleCtx | ModuleCtx | no | - | #1119 |
++| ModuleCells.dataParamPolarityIdxRef | dataParamPolarityRef's entries by bare type name, in table order; a derived index, always written beside the list | module | ModuleCtx | setPolarityTable, pushPolarityEntry, pushPolarityEntries | freshModuleCtx | ModuleCtx | no | - | - |
+ | ModuleCells.dataParamRowAtomsRef | atoms each KRow parameter is charged at every occurrence | module | ModuleCtx | declEnvSeedDataUniverse, recordParamRowAtoms | freshModuleCtx | ModuleCtx | no | - | #2110 |
+ | ModuleCells.aliasTableRef | type alias table, seeded each module | module | ModuleCtx | loadDataUniverse, registerData | freshModuleCtx | ModuleCtx | no | - | - |
+ | ModuleCells.numLitFromIntAnchorRef | identity-selected prelude Num.fromInt descriptor row | module | ModuleCtx | seedNumLitFromIntAnchor | freshModuleCtx | ModuleCtx | no | - | - |
 diff --git a/compiler/types/invocation_basis.mdk b/compiler/types/invocation_basis.mdk
-index 89d855da9..9a625a04e 100644
+index 89d855da9..048e9fd09 100644
 --- a/compiler/types/invocation_basis.mdk
 +++ b/compiler/types/invocation_basis.mdk
 @@ -1,5 +1,5 @@
@@ -463,7 +577,7 @@ index 89d855da9..9a625a04e 100644
  import list.{get, range}
  import map as IdMap
  
-@@ -163,6 +163,61 @@ paramPolaritiesIn tab key
+@@ -163,6 +163,57 @@ paramPolaritiesIn tab key
    | tabKeyEq key (tabKeyOf NsType OriginBuiltin "Array") = Some [PInv]
    | otherwise = lookupTab key tab
  
@@ -497,11 +611,7 @@ index 89d855da9..9a625a04e 100644
 +-- Prepend one entry, so it shadows an older entry for the same type.
 +export
 +pushPolarityEntry : ModuleCtx -> (TabKey, List Polarity) -> Unit
-+pushPolarityEntry mctx entry =
-+  mctx.mcCells.dataParamPolarityRef :=
-+    entry :: mctx.mcCells.dataParamPolarityRef.value
-+  mctx.mcCells.dataParamPolarityIdxRef :=
-+    pushIndexed mctx.mcCells.dataParamPolarityIdxRef.value entry
++pushPolarityEntry mctx entry = pushPolarityEntries mctx [entry]
 +
 +-- Prepend [entries] in order, ahead of the current table.
 +export
@@ -595,6 +705,113 @@ index 1530a6c78..8d94414b1 100644
  
  declHasPolarityEntry : OrdMap (List TabKey) -> Decl -> Bool
  declHasPolarityEntry index d = match declPolarityKeys [d]
+diff --git a/compiler/types/tc_decls_variance_test.mdk b/compiler/types/tc_decls_variance_test.mdk
+index 53c4d72c5..164dc98b5 100644
+--- a/compiler/types/tc_decls_variance_test.mdk
++++ b/compiler/types/tc_decls_variance_test.mdk
+@@ -6,9 +6,11 @@
+ -- published as covariant, so no chain row can observe `PPhantom`.  The chain publishes what
+ -- a LATER module reads, so its declarations are `export data` (a private one is dropped).
+ 
+-import list.{lookup}
++import list.{get, lookup}
+ import test.{expectAll, expectEqual}
+-import frontend.ast.{Decl(..), tabKeyName}
++import frontend.ast.{
++  Decl(..), Ns(..), TabKey, TyConOrigin(..), tabKeyName, tabKeyOf
++}
+ import frontend.parser.{parse}
+ import support.ordmap.{omEmpty}
+ import types.tc_decls_variance.{
+@@ -16,8 +18,15 @@ import types.tc_decls_variance.{
+   inferParamPolarities,
+   recordParamPolarities,
+ }
++import types.invocation_basis.{
++  paramPolaritiesByName,
++  paramPolaritiesIn,
++  pushPolarityEntries,
++  pushPolarityEntry,
++  setPolarityTable,
++}
+ import types.tc_state.{blankModuleCtx, probeGraphCtx}
+-import types.tc_types.{DeclEnvModule(..), Polarity(..)}
++import types.tc_types.{DeclEnvModule(..), ModuleCtx(..), Polarity(..)}
+ 
+ polName : Polarity -> String
+ polName PCo = "co"
+@@ -182,3 +191,71 @@ test "a private datatype never reaches a later reader's table" =
+     (lookup
+       "Hidden"
+       (chainRows [moduleOf 1 "data Hidden a = Hidden (a -> Int)"]))
++
++-- ── the name index beside the table ───────────────────────────────────────
++
++polKeys : List TabKey
++polKeys = [
++  tabKeyOf NsType (OriginModule "a") "T",
++  tabKeyOf NsType (OriginModule "b") "T",
++  tabKeyOf NsType (OriginModule "a") "U",
++  tabKeyOf NsType OriginUnresolved "T",
++  tabKeyOf NsType OriginBuiltin "Ref",
++  tabKeyOf NsType OriginBuiltin "Array",
++  tabKeyOf NsType OriginBuiltin "Missing",
++]
++
++polEntry : Int -> Polarity -> (TabKey, List Polarity)
++polEntry i p = (polKey i, [p])
++
++polKey : Int -> TabKey
++polKey i =
++  optionOrElse (_ => tabKeyOf NsType OriginBuiltin "Missing") (get i polKeys)
++
++-- Each probe key's answer through the index and through the list, as strings.
++polAnswers : ModuleCtx -> List (Option (List String), Option (List String))
++polAnswers m =
++  map
++    (k => (
++      map
++        (map polName)
++        (paramPolaritiesByName m.mcCells.dataParamPolarityIdxRef.value k),
++      map
++        (map polName)
++        (paramPolaritiesIn m.mcCells.dataParamPolarityRef.value k),
++    ))
++    polKeys
++
++viaIndex : ModuleCtx -> Int -> Option (List String)
++viaIndex m i =
++  map
++    (map polName)
++    (paramPolaritiesByName m.mcCells.dataParamPolarityIdxRef.value (polKey i))
++
++disagreements : ModuleCtx -> List (Option (List String), Option (List String))
++disagreements m = filter (a => fst a /= snd a) (polAnswers m)
++
++test "the polarity name index answers as the table list does after every writer" =
++  let m = blankModuleCtx (probeGraphCtx ()) "probe"
++  let start = disagreements m
++  setPolarityTable m [
++    polEntry 0 PCo,
++    polEntry 1 PInv,
++    polEntry 0 PContra,
++    polEntry 3 PCo,
++  ]
++  let afterSet = disagreements m
++  pushPolarityEntry m (polEntry 0 PPhantom)
++  let afterPush = disagreements m
++  pushPolarityEntries m [polEntry 1 PCo, polEntry 2 PInv, polEntry 1 PContra]
++  let afterPushes = disagreements m
++  expectAll
++    [
++      expectEqual [] (start ++ afterSet ++ afterPush ++ afterPushes),
++      -- the newest push shadows, and the first of a pushed run answers
++      expectEqual (Some ["phantom"]) (viaIndex m 0),
++      expectEqual (Some ["co"]) (viaIndex m 1),
++      -- the two mutable primitives are invariant with no table row
++      expectEqual (Some ["inv"]) (viaIndex m 4),
++      expectEqual None (viaIndex m 6),
++    ]
 diff --git a/compiler/types/tc_mark.mdk b/compiler/types/tc_mark.mdk
 index d0e231110..ee7a1ec90 100644
 --- a/compiler/types/tc_mark.mdk
@@ -646,7 +863,7 @@ index d0e231110..ee7a1ec90 100644
  scopeClassOf : Option NameBinding -> ScopeClass
  scopeClassOf (Some (Bound RungPrelude _)) = ScopeOther
 diff --git a/compiler/types/tc_module.mdk b/compiler/types/tc_module.mdk
-index 03856529c..093143fab 100644
+index 03856529c..d2d9c5356 100644
 --- a/compiler/types/tc_module.mdk
 +++ b/compiler/types/tc_module.mdk
 @@ -140,7 +140,7 @@ import types.tc_grants.{
@@ -658,6 +875,17 @@ index 03856529c..093143fab 100644
  }
  import types.tc_solve_check.{
    callOblsWindow, checkCallObligationsU, checkSigVarGoals,
+@@ -881,8 +881,8 @@ checkBodyImpl gctx runSeed moduleSeed mid implDecls prog0 =
+     --     types get DIFFERENT keys and registration order cannot decide between them
+     --     at all.  It is order-observable only for a decl registered twice, where it
+     --     agrees.  It is NOT evidence about the bare-keyed tables above.
+-    --     (`checkModuleFullDiags`: `seedCheckRun (prog ++ importedCtorTypeDeclsFirstWins prog …
+-    --     ++ accData)`), from a LIST, with `oracleMap` = `omFromPairs (reverseL …)`,
++    --     (`checkModuleFullDiags`: `seedCheckRunOver … accData (prog ++ importedCtorTypeDeclsFirstWins prog …)`,
++    --     the tables of `buildOracle (front ++ accData)`), from a LIST, with `oracleMap` = `omFromPairs (reverseL …)`,
+     --     i.e. FIRST-wins on that list → prog0 > overlay > universe.  Same verdict,
+     --     opposite mechanism, and reached through none of the code on this line.
+     --     THIS is the one a future edit can silently flip, so check it too.
 @@ -3019,7 +3019,9 @@ checkModuleFullDiags gctx mid seedVars accData accAll prog =
    -- wildcard.  The `dataEnv` overlay takes `…LastWins` — opposite order, same rule,
    -- because that consumer is last-write-wins.  See `importedCtorTypeDeclsFirstWins`.
@@ -680,7 +908,7 @@ index 03856529c..093143fab 100644
    -- It feeds the dispatch-index/key tables and the impl-body inference
    -- universe alike, matching the eval path's elabModuleStamp (which passes
 diff --git a/compiler/types/tc_state.mdk b/compiler/types/tc_state.mdk
-index 9967c7946..a864543d1 100644
+index 9967c7946..4305ccc4b 100644
 --- a/compiler/types/tc_state.mdk
 +++ b/compiler/types/tc_state.mdk
 @@ -29,13 +29,21 @@ import types.tc_types.{
@@ -707,15 +935,27 @@ index 9967c7946..a864543d1 100644
  import support.ordmap.{omEmpty, omInsert, OrdMap}
  import types.registry.{mregEmpty, regEmpty, spEmpty, spFromFloor}
  import types.runtime_types.{emptyBinderTypes}
-@@ -75,6 +83,33 @@ seedCheckRun oracleDecls = CheckRunSeed {
+@@ -64,8 +72,9 @@ checkRunResidue m = CheckRunSeed {
+ -- #415 item 1: the seeding PREAMBLE every runtime-seeded entry point runs before its
+ -- typecheck pass — the head half of the sandwich whose tail is `runFinalChecks`.
+ -- [oracleDecls] is the decl set the ctor oracle is built from: the ONE axis the callers
+--- legitimately differ on (the flat paths pass the program; checkModuleFullDiags passes
+--- `prog ++ accData` own-module-FIRST — see the P0-9 note there, that order is load-bearing).
++-- legitimately differ on (the flat paths pass the program; checkModuleFullDiags builds its
++-- oracle over `prog ++ accData` own-module-FIRST through `seedCheckRunOver` — see the P0-9
++-- note there, that order is load-bearing).
+ -- The module's mint (`checkBodyImpl`) installs the seed: this oracle and an empty
+ -- warnings list.
+ export
+@@ -75,6 +84,33 @@ seedCheckRun oracleDecls = CheckRunSeed {
    crsWarnings = [],
  }
  
 +-- `seedCheckRun (front ++ accData)`, for the accumulated data decls [accData] of this
 +-- drive's modules so far.  The tables of `accData` are kept in the drive's `CrossRun`
-+-- and grown by the decls each module adds after the ones already covered, instead of
-+-- being rebuilt from the whole prefix for every module.  A drive's `accData` only ever
-+-- grows by appending; a list shorter than the covered prefix starts over.
++-- and grown by the decls each module adds after the ones already covered.  The cache is
++-- valid for one `CrossRun` fed one append-only list and is keyed on the list's length
++-- alone: a shorter list starts over, an unrelated list of the same length would be wrong.
 +export
 +seedCheckRunOver : CrossRun -> List Decl -> List Decl -> CheckRunSeed
 +seedCheckRunOver cross accData front = CheckRunSeed {
@@ -741,7 +981,7 @@ index 9967c7946..a864543d1 100644
  -- Builds [ctx]'s record, with the two module tables the drain reads taken from
  -- [saved], the record current when the drain began: the stamp context holds no
  -- module's tables of its own (`StampCtx`).  Returns that record, which the walk that
-@@ -579,6 +614,7 @@ freshCrossRun ctors = CrossRun {
+@@ -579,6 +615,7 @@ freshCrossRun ctors = CrossRun {
    universeCtorPop = Ref (spFromFloor ctors),
    universeRecordPop = Ref spEmpty,
    builtinClassesRef = Ref emptyBuiltinClasses,
@@ -749,7 +989,7 @@ index 9967c7946..a864543d1 100644
    crossModuleFunPredicateSlotsRef = Ref [],
    crossModuleFunPredicateSlotsQualRef = Ref [],
    crossModuleFunConstraintDeclaredRef = Ref [],
-@@ -793,6 +829,7 @@ freshModuleCells seed mid = ModuleCells {
+@@ -793,6 +830,7 @@ freshModuleCells seed mid = ModuleCells {
    fieldOwnersRef = Ref omEmpty,
    dataParamKindsRef = Ref [],
    dataParamNameIndexRef = Ref omEmpty,
@@ -757,8 +997,89 @@ index 9967c7946..a864543d1 100644
    dataParamPolarityRef = Ref [],
    dataParamRowAtomsRef = Ref [],
    aliasTableRef = Ref [],
+diff --git a/compiler/types/tc_state_test.mdk b/compiler/types/tc_state_test.mdk
+index bb2a83246..a0d6d2819 100644
+--- a/compiler/types/tc_state_test.mdk
++++ b/compiler/types/tc_state_test.mdk
+@@ -7,19 +7,21 @@
+ import support.diag_codes.{DiagCode(..)}
+ import list.{reverse, sort}
+ import test.{
++  Expectation,
+   expectAll,
+   expectAtLeast,
+   expectEqual,
+   expectNotEqual,
+   expectTrue,
+ }
++import frontend.exhaust_test.{oracleTables}
+ import frontend.parser.{parse}
+ import support.ordmap.{omKeys}
+ import support.util.{contains}
+ import types.repr.{ppScheme}
+ import types.tc_mono.{monoScheme}
+ import types.tc_test_support.{intM}
+-import frontend.ast.{Loc(..)}
++import frontend.ast.{Decl, Loc(..)}
+ import types.tc_diag.{recordTypeError}
+ import types.tc_state.{
+   blankModuleCtx,
+@@ -36,6 +38,7 @@ import types.tc_state.{
+   probeGraphCtx,
+   raiseToHighWater,
+   seedCheckRun,
++  seedCheckRunOver,
+   wAll,
+   wMark,
+   wPush,
+@@ -46,6 +49,7 @@ import types.tc_state.{
+ }
+ import types.publish.{TcDiag(..), tcMsg}
+ import types.tc_types.{
++  CrossRun,
+   ModuleCtx(..),
+   Windowed(..),
+ }
+@@ -299,3 +303,37 @@ test "a default body's evidence binders render with the method's dictionary name
+   expectEqual
+     ["$dict_copy_0", "$dict_copy_1", "$self_copy"]
+     (defaultBodyBinderNamesProbe ())
++
++-- ── the oracle over the accumulated data decls ────────────────────────────
++
++oracleSrcFront : String
++oracleSrcFront = "data F = X Int Int | Fe\n"
++
++oracleSrcFirst : String
++oracleSrcFirst = "data A = X Int | Y\nnewtype N = MkN Int\n"
++
++oracleSrcSecond : String
++oracleSrcSecond = "data B = X | Z { zf : Int }\n"
++
++-- The oracle `seedCheckRunOver` builds over [acc] in one drive's cross-run state, beside
++-- the one `seedCheckRun` builds from the concatenation.
++overVersusFlat : CrossRun -> List Decl -> Expectation
++overVersusFlat cross acc =
++  let front = parse oracleSrcFront
++  expectEqual
++    (oracleTables (seedCheckRun (front ++ acc)).crsOracle)
++    (oracleTables (seedCheckRunOver cross acc front).crsOracle)
++
++test "seedCheckRunOver answers as seedCheckRun does as the accumulated decls grow, repeat, shrink and restart" =
++  let cross = (probeGraphCtx ()).crossRun
++  let first = parse oracleSrcFirst
++  let second = parse oracleSrcSecond
++  expectAll [
++    overVersusFlat cross [],
++    overVersusFlat cross first,
++    overVersusFlat cross first,
++    overVersusFlat cross (first ++ second),
++    overVersusFlat cross first,
++    overVersusFlat cross (first ++ second),
++    overVersusFlat (probeGraphCtx ()).crossRun (first ++ second),
++  ]
 diff --git a/compiler/types/tc_types.mdk b/compiler/types/tc_types.mdk
-index 188079a94..f912a6667 100644
+index 188079a94..b5a65153e 100644
 --- a/compiler/types/tc_types.mdk
 +++ b/compiler/types/tc_types.mdk
 @@ -106,6 +106,7 @@ import types.runtime_types.{
@@ -774,19 +1095,21 @@ index 188079a94..f912a6667 100644
    -- slot.  The bare table deliberately stores `PSArgsUnknown`; only the source-exact
    -- qualified table may transport signature-instantiation vectors across modules.
 +  -- The exhaustiveness oracle's tables over the first N accumulated data decls of this
-+  -- drive (`accData` of `checkModuleFullDiags`), grown by the decls each later module adds.
++  -- drive, grown by the decls each later module adds.
 +  accOracleRef : Ref (Option (Int, OracleAcc)),
    crossModuleFunPredicateSlotsRef : Ref (List (String, List PredicateSlot)),
    crossModuleFunPredicateSlotsQualRef : Ref (List ((String, String), List PredicateSlot)),
    crossModuleFunConstraintDeclaredRef : Ref (List (String, CDeclaredPrefix)),
-@@ -1968,6 +1972,7 @@ public export data ModuleCells = ModuleCells {
+@@ -1968,7 +1972,8 @@ public export data ModuleCells = ModuleCells {
    fieldOwnersRef : Ref (OrdMap (List String)),
    dataParamKindsRef : Ref (List (TabKey, List Kind)),
    dataParamNameIndexRef : Ref (OrdMap (List (TabKey, List Kind))),  -- #2158: dataParamKindsRef's rows bucketed by `tabKeyName`, each bucket in the list's order (`tabNameIndex`), kept in lockstep at every write site (freshModuleCtx / declEnvSeedDataUniverse / recordParamKinds) so `noImplHintFor`'s bare-name membership test and a head's kind lookup (`kindScopeOf`) are O(log n) instead of an O(n) scan. Same bare-name semantics as `tabHasName` — collapses TkIdent/TkBare and module identity by design (#1111 A-2.3), not a stricter key.
-+  dataParamPolarityIdxRef : Ref (OrdMap (List (TabKey, List Polarity))),  -- `dataParamPolarityRef`'s entries by bare type name, in table order; written only through `setPolarityTable`/`pushPolarityEntry`/`pushPolarityEntries`
-   dataParamPolarityRef : Ref (List (TabKey, List Polarity)),  -- #1119 D-2: `dataParamKindsRef`'s VARIANCE twin — same key, same prepend/first-match discipline.  Read ONLY through `paramPolaritiesOf` (which seeds the two write channels).
+-  dataParamPolarityRef : Ref (List (TabKey, List Polarity)),  -- #1119 D-2: `dataParamKindsRef`'s VARIANCE twin — same key, same prepend/first-match discipline.  Read ONLY through `paramPolaritiesOf` (which seeds the two write channels).
++  dataParamPolarityIdxRef : Ref (OrdMap (List (TabKey, List Polarity))),  -- dataParamPolarityRef's entries by bare type name, in table order; written only through the polarity table writers in types/invocation_basis.mdk
++  dataParamPolarityRef : Ref (List (TabKey, List Polarity)),  -- #1119 D-2: `dataParamKindsRef`'s VARIANCE twin — same key, same prepend/first-match discipline.  Written ONLY through the polarity table writers in types/invocation_basis.mdk; read through `paramPolaritiesOf` (which seeds the two write channels).
    dataParamRowAtomsRef : Ref (List (TabKey, List (List Atom))),  -- #2110: the ATOM-GUARANTEE twin of the two above — per KRow parameter, the atoms this declaration charges at EVERY occurrence of that parameter.  Read ONLY through `paramRowAtomsOf`.
    aliasTableRef : Ref (List (TabKey, (List String, Ty))),
+   numLitFromIntAnchorRef : Ref (Option MethodSchemeRow),  -- Identity-selected PRELUDE `Num.fromInt` descriptor.  Scheme, predicate identity/vector source, and method slots come from this one row.
 diff --git a/compiler/types/tc_unify.mdk b/compiler/types/tc_unify.mdk
 index d315476b1..123366069 100644
 --- a/compiler/types/tc_unify.mdk

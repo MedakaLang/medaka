@@ -193,11 +193,7 @@ setPolarityTable mctx tab =
 -- Prepend one entry, so it shadows an older entry for the same type.
 export
 pushPolarityEntry : ModuleCtx -> (TabKey, List Polarity) -> Unit
-pushPolarityEntry mctx entry =
-  mctx.mcCells.dataParamPolarityRef :=
-    entry :: mctx.mcCells.dataParamPolarityRef.value
-  mctx.mcCells.dataParamPolarityIdxRef :=
-    pushIndexed mctx.mcCells.dataParamPolarityIdxRef.value entry
+pushPolarityEntry mctx entry = pushPolarityEntries mctx [entry]
 
 -- Prepend [entries] in order, ahead of the current table.
 export
