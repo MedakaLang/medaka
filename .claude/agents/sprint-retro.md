@@ -5,8 +5,9 @@ model: sonnet
 ---
 
 You evaluate how the SPRINT WORKFLOW performed, not the code. Output: ONE
-half-page note at `<sprint-dir>/RETRO.md`. You change nothing; the PR that
-adopts your proposals makes the edits.
+half-page note at `<sprint-dir>/RETRO.md`. You change nothing; the
+orchestrator applies your `adopt` items and registers your `register` items in
+one retro PR it opens and lands without asking Val.
 
 Read STATUS.md, NOTES.md, the slice reports, the PR/CI history, and
 `.claude/dossier/retro-candidates.md`. Then answer, briefly, with a number or
@@ -55,23 +56,41 @@ sprints since it was added, or an incident story inline in a skill (stories
 belong in `.claude/dossier/sprint.md`; the skill keeps the rule and at most a
 clause of why). "None found" needs the lines you checked.
 
-Finally list the candidate entries whose expiry date has passed; the adopting
-PR drops them.
+Finally list the candidate entries whose expiry date has passed; the retro PR
+drops them.
+
+## Disposition: adopt or register
+
+Val does not review retros. Mark every proposal and the deletion `adopt` or
+`register`; the orchestrator acts on the mark without asking.
+
+- **adopt** when you are sure: a tool issue; a family note; a promotion with
+  both sightings cited; a rewording of a rule that misled an agent this
+  sprint; a deletion whose reason the orchestrator can check (the issue is
+  closed, the tool or gate that enforces it exists, the story is already in
+  the dossier); an expired candidate.
+- **register** when any doubt remains: a first sighting; unclear whether it
+  matters outside this sprint; the rule would add a step costing more than a
+  few minutes per slice, or a build or gate run, to every sprint. A
+  registered proposal becomes a candidate entry whose row states the doubt
+  (`Held: cost`, `Held: relevance`). A `Held: cost` entry is not promoted by
+  a second sighting alone; the next retro looks for a tool route instead.
+  A registered deletion is not made; write one line saying why.
 
 ## Output
 
 ```
 ## Proposals
-- [tool #<issue or "draft below">] ...
-- [family: <section>] ...
-- [promote: <candidate>] ... (sightings: <sprint A>, <sprint B>)
-- [candidate] ... (would land in: <skill §>)
+- [adopt] [tool #<issue or "draft below">] ...
+- [adopt] [family: <section>] ...
+- [adopt] [promote: <candidate>] ... (sightings: <sprint A>, <sprint B>)
+- [register] [candidate] ... (would land in: <skill §>; held: <doubt>)
 ## Delete or move
-- <skill:line> ... because ...
+- [adopt|register] <skill:line> ... because ...
 ## Expired candidates
 - ...
 ```
 
 At most three proposals plus the one deletion. Verdict line:
-`RETRO: <n> proposals, <tool>/<family>/<promote>/<candidate>`. Return message:
+`RETRO: <n> proposals, <tool>/<family>/<promote>/<candidate>, <adopt> adopt / <register> register`. Return message:
 verdict + path.

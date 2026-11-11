@@ -163,12 +163,6 @@ re-ingest and rebalance before merging. Either way, `medaka gate balance` and `m
 are committed together — committing either alone reds the required
 `diff_compiler_ci_shard_coverage.sh` by construction.
 
-⚠️ **Running `make gen-ci` after a hand edit does NOT make it legitimate.** That only makes
-the registry and the workflow agree with each other about a row nothing derived, which
-`medaka gate ci --check` is happy with. The required `ci-gen-drift` context also runs
-`medaka gate balance --check`, which compares the committed assignment against the one the
-baseline derives — that is what catches it, and its message names the offending gate.
-
 🚨 Never trust a shard-cost ranking in prose; derive it, every time:
 ```sh
 gh run view <id> --json jobs --jq '.jobs[]|select(.name|test("^gates_[0-9]+$"))|{name,s:((.completedAt|fromdate)-(.startedAt|fromdate))}'

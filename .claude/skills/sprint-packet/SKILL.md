@@ -55,10 +55,10 @@ means the packet's base is stale — the sprint branch moved after this packet
 was authored — and that IS a BLOCKED, because the diff would be written
 against a tree the orchestrator has already moved past.
 
-**Waiting, one line in every packet** (stopgap until #4881 (hook: deny
-self-matching pgrep -f wait loops) lands; then delete it): wait on a build or a
-gate in the foreground, or with `pr.sh` for a PR, never with a hand-rolled
-`until ! pgrep -f "<pattern>"` loop, which matches its own shell and never ends.
+**Scratch, one line in every packet:** make your scratch directory with `mktemp -d` and never
+write into an existing one (the scratchpad root is shared); write the commit message to a file
+there and commit with `git commit -F`. (A shared `msg.txt` gave one slice another slice's
+message; a slice once overwrote a `medaka` binary in another session's tree.)
 
 **§3 Mission.** One paragraph: the transformation and what is true after it
 lands. State the classification: parity (behavior identical, IR may prove it)

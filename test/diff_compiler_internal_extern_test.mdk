@@ -508,42 +508,72 @@ nestedImport tmp =
       else
         fail "nested import printed [\{out}], want 7"
 
--- setAbortReport is the guest-side abort-note hook: `run` ignores it and a built
--- binary honours it, so a user program must not reach it without the flag.
+-- The internal-only hooks setAbortReport, stashRunStdout and enableRunStdoutFlush
+-- share one wall: `run` ignores them and a built binary honours them, so a user
+-- program must not reach them without the flag. One probe program per name,
+-- rejected without the flag and accepted with it.
 abortReportSrc : String
 abortReportSrc = "main = setAbortReport \"\" \"\"\n"
 
-abortReportCheck : List String ->
+stashSrc : String
+stashSrc = "main = stashRunStdout \"\"\n"
+
+flushSrc : String
+flushSrc = "main = enableRunStdoutFlush ()\n"
+
+runStdoutCheck : String ->
+  String ->
+  List String ->
   String ->
   <Exec, IO, FileRead, FileWrite> Result String (Int, String)
-abortReportCheck flags tmp = match writeFile "\{tmp}/abort.mdk" abortReportSrc
-  Err e => Err "could not write abort.mdk: \{e}"
-  Ok _ => spawn (["check"] ++ flags ++ ["\{tmp}/abort.mdk"])
+runStdoutCheck name src flags tmp = match writeFile "\{tmp}/\{name}.mdk" src
+  Err e => Err "could not write \{name}.mdk: \{e}"
+  Ok _ => spawn (["check"] ++ flags ++ ["\{tmp}/\{name}.mdk"])
 
-abortReportRejected : String -> <Exec, IO, FileRead, FileWrite> Expectation
-abortReportRejected tmp = match abortReportCheck [] tmp
+runStdoutRejected : String ->
+  String ->
+  String ->
+  <Exec, IO, FileRead, FileWrite> Expectation
+runStdoutRejected name src tmp = match runStdoutCheck name src [] tmp
   Err e => fail e
   Ok (code, out) =>
     if code /= 1 then
-      fail "check without flag exited \{intToString code}, want 1: [\{out}]"
+      fail
+        "\{name} check without flag exited \{intToString code}, want 1: [\{out}]"
     else
-      expectTextContainsAll ["internal-only primitive", "setAbortReport"] out
+      expectTextContainsAll ["internal-only primitive", name] out
 
-abortReportAllowed : String -> <Exec, IO, FileRead, FileWrite> Expectation
-abortReportAllowed tmp = match abortReportCheck ["--allow-internal"] tmp
-  Err e => fail e
-  Ok (code, out) =>
-    if code /= 0 then
-      fail "check --allow-internal exited \{intToString code}: [\{out}]"
-    else if contains "internal-only primitive" out then
-      fail "still flagged with --allow-internal: [\{out}]"
-    else
-      pass
+runStdoutAllowed : String ->
+  String ->
+  String ->
+  <Exec, IO, FileRead, FileWrite> Expectation
+runStdoutAllowed name src tmp =
+  match runStdoutCheck name src ["--allow-internal"] tmp
+    Err e => fail e
+    Ok (code, out) =>
+      if code /= 0 then
+        fail
+          "\{name} check --allow-internal exited \{intToString code}: [\{out}]"
+      else if contains "internal-only primitive" out then
+        fail "\{name} still flagged with --allow-internal: [\{out}]"
+      else
+        pass
 
 test "internal-extern setAbortReport: rejected without the flag, accepted with it" = withScratchDir
   (tmp => expectEach [
-    ("check-reject", abortReportRejected tmp),
-    ("check-allow", abortReportAllowed tmp),
+    ("check-reject", runStdoutRejected "setAbortReport" abortReportSrc tmp),
+    ("check-allow", runStdoutAllowed "setAbortReport" abortReportSrc tmp),
+  ])
+
+test "internal-extern stashRunStdout and enableRunStdoutFlush: rejected without the flag, accepted with it" = withScratchDir
+  (tmp => expectEach [
+    ("stash check-reject", runStdoutRejected "stashRunStdout" stashSrc tmp),
+    ("stash check-allow", runStdoutAllowed "stashRunStdout" stashSrc tmp),
+    (
+      "flush check-reject",
+      runStdoutRejected "enableRunStdoutFlush" flushSrc tmp,
+    ),
+    ("flush check-allow", runStdoutAllowed "enableRunStdoutFlush" flushSrc tmp),
   ])
 
 test "internal-extern 11-12: a manifest alone grants nothing; the flag works on a project" = withProject

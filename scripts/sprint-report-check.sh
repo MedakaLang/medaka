@@ -48,6 +48,7 @@ for f in "$@"; do
     continue
   fi
   miss=
+  verdict_hint=
 
   # Verdict: positional (first non-blank line) and lexical (one of the six accepted forms).
   first="$(sed -e '/^[[:space:]]*$/d' -e 'q' "$f")"
@@ -64,6 +65,11 @@ for f in "$@"; do
   if ! printf '%s\n' "$verdict_body" |
        grep -qE '^(LANDED @[0-9a-f]{7,40}|REFUSED|BLOCKED|SPIKE-DONE|REVIEW-DONE: [0-9]+ findings \([0-9]+ S0/S1\)|RETRO: [0-9]+ proposals)( .*)?$'; then
     miss="$miss [Verdict]"
+    # A `# Verdict` heading anywhere in the file means the verdict was written
+    # as a section, not as the first line; name the forms the first line takes.
+    if grep -qE '^ {0,3}#{1,4} *[Vv]erdict' "$f"; then
+      verdict_hint=1
+    fi
   fi
 
   for s in 'Evidence' 'Notes'; do
@@ -74,6 +80,9 @@ for f in "$@"; do
 
   if [ -n "$miss" ]; then
     printf '%s: BOUNCE — missing:%s\n' "$f" "$miss"
+    if [ -n "$verdict_hint" ]; then
+      printf '%s\n' '  hint: the first non-blank line must be the verdict, not a "# Verdict" heading. Expected first line: LANDED @<sha> | REFUSED | BLOCKED | SPIKE-DONE'
+    fi
     rc=1
   else
     printf '%s: ok\n' "$f"

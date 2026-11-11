@@ -1,0 +1,36 @@
+sites 4606, estimated dynamic cells 1400112 (profile has 19089285 allocation calls)
+  2541 sites   37.9% of estimated dynamic  stored in another cell
+  1502 sites   56.7% of estimated dynamic  returned
+   328 sites    0.1% of estimated dynamic  other (phi/branch result)
+   235 sites    5.4% of estimated dynamic  passed to a call
+-- top functions
+  222155  returned               mdk.user.mfrontend.lexer__tokenizeWithOffsetPairs
+   74188  returned               mdk.gen.lambda.module.frontend.lex_layout..8
+   72411  stored in another cell mdk.user.mtypes.tc_env__funDefs
+   61877  returned               mdk.user.mtypes.tc_module__processSCCs
+   57756  returned               mdk.user.mfrontend.ast__mapTyInExpr
+   46642  returned               mdk.gen.lambda.module.types.tc_solve_check..2
+   44846  returned               mdk.user.mtypes.effect_rows__rowFlatGo
+   44247  stored in another cell mdk.user.mtypes.tc_solve__walkDispatch
+   38436  stored in another cell mdk.user.mlist__zip
+   30201  stored in another cell mdk.user.mfrontend.desugar__widenLoc
+   30154  stored in another cell mdk.user.mtypes.typecheck__workModules
+   25400  stored in another cell mdk.user.mtypes.tc_mono__matchOneSided
+   25091  returned               mdk.user.mtypes.tc_pat__inferPatNode
+   24022  returned               mdk.gen.lambda.module.list..7
+   20719  passed to a call       mdk.user.mtypes.tc_solve_entail__entail
+   17663  stored in another cell mdk.user.mtypes.tc_solve_entail__reqWalkSeed
+   17582  stored in another cell mdk.user.mtypes.tc_unify__freshTvMap
+   16833  returned               mdk.user.mtypes.publish__zonkMono
+   16160  returned               mdk.gen.lambda.module.frontend.visibility..41
+   16136  stored in another cell mdk.user.msupport.sexp_value__readNode
+   13774  passed to a call       mdk.user.mtypes.tc_module__checkBodyImpl
+   13230  stored in another cell mdk.user.mtypes.tc_unify__freshSubst
+   12980  passed to a call       mdk.user.mtypes.tc_occurrence__inferNumLitVar
+   12761  returned               mdk.user.mfrontend.ast__mapTyKids
+   12395  passed to a call       mdk.user.mtypes.tc_solve__superGoalClosureGo
+   12113  returned               mdk.user.mfrontend.resolve__importedNamesMM
+   11366  stored in another cell mdk.user.mtypes.tc_pat__inferPatCon
+   11293  returned               mdk.user.mlist__mapAccumL
+   11042  stored in another cell mdk.user.mtypes.tc_pat__recordLocalBind
+   10731  stored in another cell mdk.user.mtypes.tc_occurrence__taintAndDrop

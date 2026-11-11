@@ -1,0 +1,45 @@
+data T = Leaf | Node T T
+
+data E = Num Int | Add E E
+
+@noinline
+mk : Int -> T
+mk 0 = Node Leaf Leaf
+mk d = Node (mk (d - 1)) (mk (d - 1))
+
+@noinline
+conflict : Option Int -> Option Int -> Bool
+conflict a b = match (a, b)
+  (Some i, Some j) => i /= j
+  _ => False
+
+@noinline
+cmp3 : Int -> Int -> E -> E -> Int
+cmp3 x y a b = match (a, b)
+  (Num i, Num j) => i + j + x
+  (Add _ _, Num j) => j + y
+  (_, Add _ _) => 0
+
+@noinline
+divmod : Int -> Int -> (Int, Int)
+divmod a b = (a / b, a % b)
+
+@noinline
+useDm : Int -> Int -> Int
+useDm a b =
+  let (q, r) = divmod a b
+  q + r
+
+@noinline
+zero : Int -> E
+zero _ = Add (Num 0) (Num 1)
+
+count : T -> Int
+count Leaf = 0
+count (Node l r) = 1 + count l + count r
+
+main =
+  println (count (mk 3))
+  println (conflict (Some 1) (Some 2))
+  println (cmp3 1 2 (zero 0) (Num 3))
+  println (useDm 7 2)

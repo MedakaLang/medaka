@@ -108,21 +108,29 @@ c3a=0
 if cmp -s "$REF" "$IR1"; then c3a=1; echo "C3a PASS: IR1 == seed-bootstrapped reference, byte-for-byte"
 else echo "C3a FAIL"; cmp "$REF" "$IR1" | head -3; diff "$REF" "$IR1" | head -20; fi
 
-EMITC="$WORK/emitC"
-echo "step 3: clang IR1 -> emitC ..."
-if ! clang_ir "$IR1" "$EMITC"; then
-  echo "FAIL (clang emitC): $(cat "$WORK/emitC.cc.err")"; exit 1
-fi
-IR2="$WORK/IR2.ll"
-echo "step 3: IR2 — emitC re-emitting ..."
-if ! emit "$EMITC" > "$IR2" 2>"$WORK/ir2.err"; then
-  echo "FAIL (emitC crashed):"; cat "$WORK/ir2.err"; exit 1
-fi
-trim_unit "$IR2"
-
+# C3b is implied when C3a holds: IR1 == REF byte-for-byte means emitC = clang(IR1) is
+# built from the very bytes emitB = clang(REF) was, so IR2 would be emitB's output
+# again.  When C3a fails, IR1 is a new program and step 3 is the only fixpoint evidence.
 c3b=0
-if cmp -s "$IR1" "$IR2"; then c3b=1; echo "C3b PASS: IR1 == IR2 — FIXPOINT"
-else echo "C3b FAIL"; cmp "$IR1" "$IR2" | head -3; diff "$IR1" "$IR2" | head -20; fi
+if [ "$c3a" -eq 1 ]; then
+  c3b=1
+  echo "C3b PASS (implied by C3a: emitC would be clang of the bytes emitB was, so IR2 == IR1) — FIXPOINT"
+else
+  EMITC="$WORK/emitC"
+  echo "step 3: clang IR1 -> emitC ..."
+  if ! clang_ir "$IR1" "$EMITC"; then
+    echo "FAIL (clang emitC): $(cat "$WORK/emitC.cc.err")"; exit 1
+  fi
+  IR2="$WORK/IR2.ll"
+  echo "step 3: IR2 — emitC re-emitting ..."
+  if ! emit "$EMITC" > "$IR2" 2>"$WORK/ir2.err"; then
+    echo "FAIL (emitC crashed):"; cat "$WORK/ir2.err"; exit 1
+  fi
+  trim_unit "$IR2"
+
+  if cmp -s "$IR1" "$IR2"; then c3b=1; echo "C3b PASS: IR1 == IR2 — FIXPOINT"
+  else echo "C3b FAIL"; cmp "$IR1" "$IR2" | head -3; diff "$IR1" "$IR2" | head -20; fi
+fi
 
 echo
 printf 'BUILD-DRIVER C3a (IR1==seed-ref): %s   C3b (IR1==IR2): %s\n' \

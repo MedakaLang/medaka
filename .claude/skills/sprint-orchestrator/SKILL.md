@@ -236,11 +236,18 @@ in doubt, serial.
    before touching code, then re-run `land`.
 5. **Wrap.** Close/update the tracking issue (what landed, what was filed,
    SHAs). Dispatch `sprint-retro` (half a page; it routes each proposal to a
-   tool issue, a sprint-family note or the candidate list, and proposes one
-   deletion). File its tool issues yourself, by readback. The PR that adopts
-   its proposals also updates `.claude/dossier/retro-candidates.md`: new first
-   sightings in, promoted and expired entries out. Update STATUS.md to
-   terminal states. Reap worktrees and background processes.
+   tool issue, a sprint-family note or the candidate list, proposes one
+   deletion, and marks each `adopt` or `register`). Do not bring the retro to
+   Val. File its `adopt` tool issues yourself, by readback. Then open one
+   retro PR from `main` (branch `retro/<stage>`) that applies every `adopt`
+   item, makes or skips the deletion per its mark (check a deletion's stated
+   reason first; if it does not hold, register it instead), and updates
+   `.claude/dossier/retro-candidates.md`: `register` items in with their
+   `Held:` doubt, promoted and expired entries out. Body: the RETRO.md
+   proposal list. Land it with `pr.sh land` like any PR. An `adopt` you think
+   is wrong becomes `register`, with one line in the PR body saying why.
+   Update STATUS.md to terminal states. Reap worktrees and background
+   processes.
 
 ## Standing rules — each one paid for in an incident
 
