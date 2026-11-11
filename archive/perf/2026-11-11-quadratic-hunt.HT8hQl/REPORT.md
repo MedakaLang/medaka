@@ -99,8 +99,8 @@ pattern/path pairs over `{a,b,*,?,ab,/,**,.,a/}` give 0 differences between old 
 
 ## Evidence and validation
 
-- `medaka test stdlib/path.mdk`: 59 doctests and the props pass, including two new props
-  (`joinAll` against the `joinPath` fold; the piece-wise join against the fold).
+- `medaka test stdlib/path.mdk`: 60 doctests and the props pass, including three new props
+  (`joinAll` against the `joinPath` fold; the piece-wise join against the fold; a join past the 64-segment cap with slashes at the seams).
 - `compiler/tools/lint_rule_fixtures_test.mdk` 67/67, `lint_fix_test.mdk` 14/14,
   `lint_test.mdk` 34/34, `driver/diagnostics_test.mdk` 33/33 (one new test: a file's JSON entry
   equals the diagnostics rendered one by one).

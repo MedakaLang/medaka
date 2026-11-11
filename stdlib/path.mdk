@@ -14,7 +14,7 @@
 -- `compiler/` deliberately avoids depending on `stdlib/`'s heavier surface
 -- for its own bootstrap path.
 
-import list.{reverse}
+import list.{reverse, range}
 import string.{split, startsWith, endsWith, contains, lastIndexOf, toChars}
 
 -- # Components
@@ -165,7 +165,9 @@ stripLeadingSlash s =
    `""` for the empty list.
 
    > joinAll ["a", "b", "c.txt"]
-   "a/b/c.txt" -}
+   "a/b/c.txt"
+   > joinAll ["a/", "/b", "", "/", "c"]
+   "a/b/c" -}
 export
 joinAll : List String -> String
 joinAll [] = ""
@@ -469,6 +471,12 @@ prop "normalize is idempotent" (p : String) =
 prop "joinAll folds joinPath over its segments" (xs : List String) = match xs
   [] => joinAll xs == ""
   first :: rest => joinAll xs == joinAllFold first rest
+
+prop "a long join with slashes at the seams agrees with the fold" (xs : List String) =
+  let seams = xs ++ ["/", "a/", "", "/b"]
+  match flatMap (_ => seams) (range 0 16)
+    [] => True
+    first :: rest => joinAll (first :: rest) == joinAllFold first rest
 
 prop "the piece-wise join agrees with the fold" (xs : List String) = match xs
   [] => True

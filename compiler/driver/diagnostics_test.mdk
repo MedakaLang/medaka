@@ -22,7 +22,7 @@ import driver.diagnostics.{
   FrontPolicy(..), FrontProgram(..), FrontOutput(..), Diag(..), diagIdText,
   passCacheRef, PassCaches(..), PassEntry(..), checkJsonFileParts, ppCheckJson,
   stdlibExportsReader, desugaredModPairs, ChainSteps(..), ppDiagCliSrc,
-  DiagId(..), Severity(..), cjFileEntry, cjDiagnostic
+  DiagId(..), Severity(..), Fix(..), cjFileEntry, cjDiagnostic
 }
 import frontend.ast.{Loc(..)}
 import driver.loader.{loadProgramFilesLocatedCachedSourcesE}
@@ -1453,8 +1453,31 @@ test "a file's JSON diagnostics render as each diagnostic rendered alone" =
     Diag SevWarning (LintRule "r") "b" (Some (Loc "m" 2 7 2 9)) None None,
     Diag SevError (LintRule "r") "c" (Some (Loc "m" 3 0 3 5)) (Some "h") None,
     Diag SevError (LintRule "r") "d" None None None,
+    Diag
+      SevWarning
+      (LintRule "r")
+      "e"
+      None
+      None
+      (Some (Fix (Loc "m" 2 0 2 6) "second")),
+    Diag
+      SevWarning
+      (LintRule "r")
+      "f"
+      (Some (Loc "m" 1 0 1 5))
+      None
+      (Some (FixEdits "safe" [(Loc "m" 3 1 3 2, "x"), (Loc "m" 2 8 2 9, "y")])),
   ]
-  expectEqual
-    (Some
-      (stringify (JArray (arrayFromList (map (cjDiagnostic "m" src) diags)))))
-    (map stringify (jsonGet "diagnostics" (cjFileEntry "m" src diags)))
+  expectAll [
+    expectEqual
+      (Some
+        (stringify (JArray (arrayFromList (map (cjDiagnostic "m" src) diags)))))
+      (map stringify (jsonGet "diagnostics" (cjFileEntry "m" src diags))),
+    expectEqual
+      (Some
+        (stringify
+          (JArray (arrayFromList (map (cjDiagnostic "m" src) (drop 3 diags))))))
+      (map
+        stringify
+        (jsonGet "diagnostics" (cjFileEntry "m" src (drop 3 diags)))),
+  ]

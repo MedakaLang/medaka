@@ -1,5 +1,5 @@
 # META
-source_lines=3324
+source_lines=3331
 stages=DESUGAR,MARK
 # SOURCE
 import support.diag_codes.{DiagCode(..)}
@@ -2458,7 +2458,16 @@ fixEditsJson rangeOf applicability edits = jObject [
 
 export
 cjDiagnostic : String -> String -> Diag -> Json
-cjDiagnostic _ src diag = cjDiagnosticIn (sourceIndexOf src) diag
+cjDiagnostic _ src diag = cjDiagnosticIn (indexFor src [diag]) diag
+
+-- The index [src] needs for [diags]: only a located range or a fix is
+-- rendered through it, so a diagnostic with neither costs no scan.
+indexFor : String -> List Diag -> Option SourceIndex
+indexFor src diags =
+  if any needsSourceIndex diags then sourceIndexOf src else None
+
+needsSourceIndex : Diag -> Bool
+needsSourceIndex (Diag _ _ _ loc _ fix) = isSome loc || isSome fix
 
 cjDiagnosticIn : Option SourceIndex -> Diag -> Json
 cjDiagnosticIn index (Diag sev code msg loc help fix) =
@@ -2479,9 +2488,7 @@ cjDiagnosticIn index (Diag sev code msg loc help fix) =
 export
 cjFileEntry : String -> String -> List Diag -> Json
 cjFileEntry path src diags =
-  let index = match diags
-    [] => None
-    _ => sourceIndexOf src
+  let index = indexFor src diags
   jObject [
     ("file", JString path),
     ("diagnostics", JArray (arrayFromList (map (cjDiagnosticIn index) diags))),
@@ -3702,11 +3709,15 @@ checkJsonLoadErr target src _ le = match loadErrorSite target le
 (DTypeSig true "fixEditsJson" (TyFun (TyFun (TyCon "Loc") (TyCon "Json")) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Loc") (TyCon "String"))) (TyCon "Json")))))
 (DFunDef false "fixEditsJson" ((PVar "rangeOf") (PVar "applicability") (PVar "edits")) (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "applicability")) (EApp (EVar "JString") (EVar "applicability"))) (ETuple (ELit (LString "edits")) (EApp (EVar "JArray") (EApp (EVar "arrayFromList") (EApp (EApp (EVar "map") (ELam ((PTuple (PVar "loc") (PVar "repl"))) (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "range")) (EApp (EVar "rangeOf") (EVar "loc"))) (ETuple (ELit (LString "replacement")) (EApp (EVar "JString") (EVar "repl"))))))) (EVar "edits"))))))))
 (DTypeSig true "cjDiagnostic" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "Diag") (TyCon "Json")))))
-(DFunDef false "cjDiagnostic" (PWild (PVar "src") (PVar "diag")) (EApp (EApp (EVar "cjDiagnosticIn") (EApp (EVar "sourceIndexOf") (EVar "src"))) (EVar "diag")))
+(DFunDef false "cjDiagnostic" (PWild (PVar "src") (PVar "diag")) (EApp (EApp (EVar "cjDiagnosticIn") (EApp (EApp (EVar "indexFor") (EVar "src")) (EListLit (EVar "diag")))) (EVar "diag")))
+(DTypeSig false "indexFor" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Diag")) (TyApp (TyCon "Option") (TyCon "SourceIndex")))))
+(DFunDef false "indexFor" ((PVar "src") (PVar "diags")) (EIf (EApp (EApp (EVar "any") (EVar "needsSourceIndex")) (EVar "diags")) (EApp (EVar "sourceIndexOf") (EVar "src")) (EVar "None")))
+(DTypeSig false "needsSourceIndex" (TyFun (TyCon "Diag") (TyCon "Bool")))
+(DFunDef false "needsSourceIndex" ((PCon "Diag" PWild PWild PWild (PVar "loc") PWild (PVar "fix"))) (EBinOp "||" (EApp (EVar "isSome") (EVar "loc")) (EApp (EVar "isSome") (EVar "fix"))))
 (DTypeSig false "cjDiagnosticIn" (TyFun (TyApp (TyCon "Option") (TyCon "SourceIndex")) (TyFun (TyCon "Diag") (TyCon "Json"))))
 (DFunDef false "cjDiagnosticIn" ((PVar "index") (PCon "Diag" (PVar "sev") (PVar "code") (PVar "msg") (PVar "loc") (PVar "help") (PVar "fix"))) (EApp (EVar "jObject") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EListLit (ETuple (ELit (LString "code")) (EApp (EVar "JString") (EApp (EVar "diagIdText") (EVar "code"))))) (EApp (EApp (EVar "optField") (ELit (LString "fix"))) (EApp (EApp (EVar "map") (EApp (EVar "cjFixJsonIn") (EVar "index"))) (EVar "fix")))) (EApp (EApp (EVar "optField") (ELit (LString "help"))) (EApp (EApp (EVar "map") (EVar "JString")) (EVar "help")))) (EListLit (ETuple (ELit (LString "kind")) (EApp (EVar "JString") (EApp (EApp (EVar "diagKind") (EVar "sev")) (EVar "code")))) (ETuple (ELit (LString "message")) (EApp (EVar "JString") (EVar "msg"))) (ETuple (ELit (LString "range")) (EApp (EApp (EVar "cjRangeOfLocIn") (EVar "index")) (EVar "loc"))) (ETuple (ELit (LString "severity")) (EApp (EVar "JInt") (EApp (EVar "cjSevCode") (EVar "sev")))) (ETuple (ELit (LString "source")) (EApp (EVar "JString") (ELit (LString "medaka"))))))))
 (DTypeSig true "cjFileEntry" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Diag")) (TyCon "Json")))))
-(DFunDef false "cjFileEntry" ((PVar "path") (PVar "src") (PVar "diags")) (EBlock (DoLet false false (PVar "index") (EMatch (EVar "diags") (arm (PList) () (EVar "None")) (arm PWild () (EApp (EVar "sourceIndexOf") (EVar "src"))))) (DoExpr (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "file")) (EApp (EVar "JString") (EVar "path"))) (ETuple (ELit (LString "diagnostics")) (EApp (EVar "JArray") (EApp (EVar "arrayFromList") (EApp (EApp (EVar "map") (EApp (EVar "cjDiagnosticIn") (EVar "index"))) (EVar "diags"))))))))))
+(DFunDef false "cjFileEntry" ((PVar "path") (PVar "src") (PVar "diags")) (EBlock (DoLet false false (PVar "index") (EApp (EApp (EVar "indexFor") (EVar "src")) (EVar "diags"))) (DoExpr (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "file")) (EApp (EVar "JString") (EVar "path"))) (ETuple (ELit (LString "diagnostics")) (EApp (EVar "JArray") (EApp (EVar "arrayFromList") (EApp (EApp (EVar "map") (EApp (EVar "cjDiagnosticIn") (EVar "index"))) (EVar "diags"))))))))))
 (DTypeSig false "cjTriple" (TyFun (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Diag"))) (TyCon "Json")))
 (DFunDef false "cjTriple" ((PTuple (PVar "path") (PVar "src") (PVar "diags"))) (EApp (EApp (EApp (EVar "cjFileEntry") (EVar "path")) (EVar "src")) (EVar "diags")))
 (DTypeSig true "cjAllToJson" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Diag")))) (TyCon "String")))
@@ -4241,11 +4252,15 @@ checkJsonLoadErr target src _ le = match loadErrorSite target le
 (DTypeSig true "fixEditsJson" (TyFun (TyFun (TyCon "Loc") (TyCon "Json")) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Loc") (TyCon "String"))) (TyCon "Json")))))
 (DFunDef false "fixEditsJson" ((PVar "rangeOf") (PVar "applicability") (PVar "edits")) (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "applicability")) (EApp (EVar "JString") (EVar "applicability"))) (ETuple (ELit (LString "edits")) (EApp (EVar "JArray") (EApp (EVar "arrayFromList") (EApp (EApp (EMethodRef "map") (ELam ((PTuple (PVar "loc") (PVar "repl"))) (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "range")) (EApp (EVar "rangeOf") (EVar "loc"))) (ETuple (ELit (LString "replacement")) (EApp (EVar "JString") (EVar "repl"))))))) (EVar "edits"))))))))
 (DTypeSig true "cjDiagnostic" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "Diag") (TyCon "Json")))))
-(DFunDef false "cjDiagnostic" (PWild (PVar "src") (PVar "diag")) (EApp (EApp (EVar "cjDiagnosticIn") (EApp (EVar "sourceIndexOf") (EVar "src"))) (EVar "diag")))
+(DFunDef false "cjDiagnostic" (PWild (PVar "src") (PVar "diag")) (EApp (EApp (EVar "cjDiagnosticIn") (EApp (EApp (EVar "indexFor") (EVar "src")) (EListLit (EVar "diag")))) (EVar "diag")))
+(DTypeSig false "indexFor" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Diag")) (TyApp (TyCon "Option") (TyCon "SourceIndex")))))
+(DFunDef false "indexFor" ((PVar "src") (PVar "diags")) (EIf (EApp (EApp (EDictApp "any") (EVar "needsSourceIndex")) (EVar "diags")) (EApp (EVar "sourceIndexOf") (EVar "src")) (EVar "None")))
+(DTypeSig false "needsSourceIndex" (TyFun (TyCon "Diag") (TyCon "Bool")))
+(DFunDef false "needsSourceIndex" ((PCon "Diag" PWild PWild PWild (PVar "loc") PWild (PVar "fix"))) (EBinOp "||" (EApp (EVar "isSome") (EVar "loc")) (EApp (EVar "isSome") (EVar "fix"))))
 (DTypeSig false "cjDiagnosticIn" (TyFun (TyApp (TyCon "Option") (TyCon "SourceIndex")) (TyFun (TyCon "Diag") (TyCon "Json"))))
 (DFunDef false "cjDiagnosticIn" ((PVar "index") (PCon "Diag" (PVar "sev") (PVar "code") (PVar "msg") (PVar "loc") (PVar "help") (PVar "fix"))) (EApp (EVar "jObject") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EListLit (ETuple (ELit (LString "code")) (EApp (EVar "JString") (EApp (EVar "diagIdText") (EVar "code"))))) (EApp (EApp (EVar "optField") (ELit (LString "fix"))) (EApp (EApp (EMethodRef "map") (EApp (EVar "cjFixJsonIn") (EMethodRef "index"))) (EVar "fix")))) (EApp (EApp (EVar "optField") (ELit (LString "help"))) (EApp (EApp (EMethodRef "map") (EVar "JString")) (EVar "help")))) (EListLit (ETuple (ELit (LString "kind")) (EApp (EVar "JString") (EApp (EApp (EVar "diagKind") (EVar "sev")) (EVar "code")))) (ETuple (ELit (LString "message")) (EApp (EVar "JString") (EVar "msg"))) (ETuple (ELit (LString "range")) (EApp (EApp (EVar "cjRangeOfLocIn") (EMethodRef "index")) (EVar "loc"))) (ETuple (ELit (LString "severity")) (EApp (EVar "JInt") (EApp (EVar "cjSevCode") (EVar "sev")))) (ETuple (ELit (LString "source")) (EApp (EVar "JString") (ELit (LString "medaka"))))))))
 (DTypeSig true "cjFileEntry" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Diag")) (TyCon "Json")))))
-(DFunDef false "cjFileEntry" ((PVar "path") (PVar "src") (PVar "diags")) (EBlock (DoLet false false (PVar "index") (EMatch (EVar "diags") (arm (PList) () (EVar "None")) (arm PWild () (EApp (EVar "sourceIndexOf") (EVar "src"))))) (DoExpr (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "file")) (EApp (EVar "JString") (EVar "path"))) (ETuple (ELit (LString "diagnostics")) (EApp (EVar "JArray") (EApp (EVar "arrayFromList") (EApp (EApp (EMethodRef "map") (EApp (EVar "cjDiagnosticIn") (EMethodRef "index"))) (EVar "diags"))))))))))
+(DFunDef false "cjFileEntry" ((PVar "path") (PVar "src") (PVar "diags")) (EBlock (DoLet false false (PVar "index") (EApp (EApp (EVar "indexFor") (EVar "src")) (EVar "diags"))) (DoExpr (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "file")) (EApp (EVar "JString") (EVar "path"))) (ETuple (ELit (LString "diagnostics")) (EApp (EVar "JArray") (EApp (EVar "arrayFromList") (EApp (EApp (EMethodRef "map") (EApp (EVar "cjDiagnosticIn") (EMethodRef "index"))) (EVar "diags"))))))))))
 (DTypeSig false "cjTriple" (TyFun (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Diag"))) (TyCon "Json")))
 (DFunDef false "cjTriple" ((PTuple (PVar "path") (PVar "src") (PVar "diags"))) (EApp (EApp (EApp (EVar "cjFileEntry") (EVar "path")) (EVar "src")) (EVar "diags")))
 (DTypeSig true "cjAllToJson" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Diag")))) (TyCon "String")))

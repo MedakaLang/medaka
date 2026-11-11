@@ -2454,7 +2454,16 @@ fixEditsJson rangeOf applicability edits = jObject [
 
 export
 cjDiagnostic : String -> String -> Diag -> Json
-cjDiagnostic _ src diag = cjDiagnosticIn (sourceIndexOf src) diag
+cjDiagnostic _ src diag = cjDiagnosticIn (indexFor src [diag]) diag
+
+-- The index [src] needs for [diags]: only a located range or a fix is
+-- rendered through it, so a diagnostic with neither costs no scan.
+indexFor : String -> List Diag -> Option SourceIndex
+indexFor src diags =
+  if any needsSourceIndex diags then sourceIndexOf src else None
+
+needsSourceIndex : Diag -> Bool
+needsSourceIndex (Diag _ _ _ loc _ fix) = isSome loc || isSome fix
 
 cjDiagnosticIn : Option SourceIndex -> Diag -> Json
 cjDiagnosticIn index (Diag sev code msg loc help fix) =
@@ -2475,9 +2484,7 @@ cjDiagnosticIn index (Diag sev code msg loc help fix) =
 export
 cjFileEntry : String -> String -> List Diag -> Json
 cjFileEntry path src diags =
-  let index = match diags
-    [] => None
-    _ => sourceIndexOf src
+  let index = indexFor src diags
   jObject [
     ("file", JString path),
     ("diagnostics", JArray (arrayFromList (map (cjDiagnosticIn index) diags))),
