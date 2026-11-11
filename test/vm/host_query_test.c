@@ -24,7 +24,7 @@ static const mdk_vm_extern *external(const char *name) {
   return call && call->arity == 1 ? call : NULL;
 }
 static int invoke(const mdk_vm_extern *call, mdk_vm_word arg, mdk_vm_word *result) {
-  return call && call->invoke(&arg, result);
+  return call && call->invoke(&arg, result, NULL);
 }
 static int some_string(mdk_vm_word value, const char *expected, size_t size) {
   mdk_vm_word *cell = mdk_vm_cell(value, 2);

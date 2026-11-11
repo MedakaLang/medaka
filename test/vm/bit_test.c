@@ -33,7 +33,7 @@ int vm_bit_tests(void) {
       const mdk_vm_extern *call = mdk_vm_extern_find((const unsigned char *)name, strlen(name));
       mdk_vm_word args[] = {tagged(c->left), tagged(c->right)}, result;
       size_t arity = c->operation == 3 ? 1 : 2;
-      if (!call || call->arity != arity || !call->invoke(args, &result) ||
+      if (!call || call->arity != arity || !call->invoke(args, &result, NULL) ||
           result != tagged(c->expected)) {
         fprintf(stderr, "VM bit adapter regression: %s case %zu\n", name, i);
         return 1;
@@ -41,9 +41,9 @@ int vm_bit_tests(void) {
       for (size_t argument = 0; argument < arity; ++argument) {
         mdk_vm_word saved = args[argument];
         args[argument] = 0;
-        if (call->invoke(args, &result)) return 1;
+        if (call->invoke(args, &result, NULL)) return 1;
         args[argument] = 2;
-        if (call->invoke(args, &result)) return 1;
+        if (call->invoke(args, &result, NULL)) return 1;
         args[argument] = saved;
       }
     }

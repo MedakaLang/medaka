@@ -26,12 +26,12 @@ static int some_string(mdk_vm_word value, const char *bytes, size_t length) {
   return cell && cell[0] == MDK_TAG_SOME && string_is(cell[1], bytes, length);
 }
 static int invoke(const mdk_vm_extern *call, mdk_vm_word arg, mdk_vm_word *result) {
-  return call && call->invoke(&arg, result);
+  return call && call->invoke(&arg, result, NULL);
 }
 static int malformed(const mdk_vm_extern *call, const mdk_vm_word *values, size_t count) {
   mdk_vm_word result;
   if (!call) return 0;
-  for (size_t i = 0; i < count; ++i) if (call->invoke(&values[i], &result)) return 0;
+  for (size_t i = 0; i < count; ++i) if (call->invoke(&values[i], &result, NULL)) return 0;
   return 1;
 }
 static int lines_case(void) {

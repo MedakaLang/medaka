@@ -2,6 +2,24 @@
 #define MEDAKA_RUNTIME_H
 
 #include "medaka_abi.h"
+#include <stddef.h>
+#include <stdint.h>
+
+/* Explicit locations belong to the calling program, independent of native file IDs. */
+struct mdk_source_location {
+  const char *file;
+  size_t file_size;
+  uint32_t line, column;
+};
+
+_Noreturn void mdk_div_zero_source(const struct mdk_source_location *);
+_Noreturn void mdk_mod_zero_source(const struct mdk_source_location *);
+_Noreturn void mdk_int_overflow_source(long long, long long, long long,
+                                      const struct mdk_source_location *);
+_Noreturn void mdk_nonexhaustive_match_source(const struct mdk_source_location *);
+_Noreturn void mdk_let_refute_source(const struct mdk_source_location *);
+_Noreturn void mdk_oob_at_source(long long, const struct mdk_source_location *);
+_Noreturn void mdk_panic_source(long long, const struct mdk_source_location *);
 
 void *mdk_alloc(long long n);
 long long mdk_none(void);

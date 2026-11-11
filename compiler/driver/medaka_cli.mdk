@@ -92,7 +92,7 @@ import support.timer.{
   perfSinkOn,
   flushPerfSinkProse,
 }
-import list.{sortOn, head}
+import list.{sortOn, head, last}
 import driver.profile_select.{manifestProfileOf, carryProjectProfile}
 import types.target_profile.{
   Backend(..),
@@ -142,12 +142,11 @@ import driver.loader.{
   readSource,
   readSourceE,
   readVerbTarget,
-  docSearchRoots,
+  targetSearchRoots,
   sourceNotUtf8Message,
   dropPathTriple,
   modIdToPath,
   findProjectRoot,
-  entrySearchRoots,
   projectTrustedMods,
   stdlibOwnership,
 }
@@ -824,7 +823,7 @@ runCheckCmd argv =
       carryTargetProfile (lastValue "--target" a) target
       let root = envOr "MEDAKA_ROOT" (defaultMedakaRoot ())
       let stdlibDir = root ++ "/stdlib"
-      let roots = entrySearchRoots (dirOf target) ++ [stdlibDir]
+      let roots = targetSearchRoots stdlibDir target
       match readPreludeSources stdlibDir
         Err msg => dieMsg msg
         Ok prelude =>
@@ -1238,7 +1237,7 @@ checkProjectReport rsrc csrc tsrc target sibling mods modPairs front =
           emitHiddenDiagNote hiddenCount
           -- The main-shape warning reads the entry module's raw decls alone, so its
           -- first three (ignored) parameters are passed empty.
-          let mainWarns = match lastModPair (map dropPathTriple mods)
+          let mainWarns = match last (map dropPathTriple mods)
             Some (_, edecls) => mainShapeWarnings [] [] [] edecls
             None => []
           emitLocatedWarnings tsrc target mainWarns
@@ -1247,13 +1246,6 @@ checkProjectReport rsrc csrc tsrc target sibling mods modPairs front =
 -- `check`'s warning (`mainShapeWarnings`) and `run`/`build`'s refusal
 -- (`mainEntryError`) live in `compiler/driver/diagnostics.mdk`, beside the
 -- section comment that states which verb reports which shape.
-
--- Last (String, List Decl) pair — the entry module (loader's `mods` is
--- dependency-first, entry last).
-lastModPair : List (String, List Decl) -> Option (String, List Decl)
-lastModPair [] = None
-lastModPair [p] = Some p
-lastModPair (_ :: rest) = lastModPair rest
 
 -- ── the target check ────────────────────────────────────────────────────────
 -- `check`'s refusal of a program its typecheck accepted, when a profile is
@@ -1298,7 +1290,7 @@ checkTargetInputs rsrc csrc drive =
       None
   TargetInputs {
     tiSchemes = drive.cdEntrySchemes ++ drive.cdCoreSchemes,
-    tiEntryDecls = match lastModPair drive.cdMods
+    tiEntryDecls = match last drive.cdMods
       Some (_, decls) => decls
       None => [],
     tiAutoPrintCall = printed,
@@ -1355,7 +1347,7 @@ runTargetGate : Bool ->
   EntryAnalysis ->
   <IO> Unit
 runTargetGate jsonMode rel target pathMap mods analysis =
-  let startable = match lastModPair mods
+  let startable = match last mods
     Some (_, edecls) => isNone (mainEntryError edecls)
     None => False
   let refusal =
@@ -2722,6 +2714,7 @@ finishBuildArgs _ _ _ = Err "error: medaka build takes exactly one input file"
 -- just one stack frame in.
 -- [facts] are those of the checked program whose trees `elaborated` holds.
 finishRunEval : RunEngine ->
+  List (String, String) ->
   DriveOutputs ->
   List Decl ->
   String ->
@@ -2732,9 +2725,9 @@ finishRunEval : RunEngine ->
   List (String, String, List Diag) ->
   (Unit -> <IO> Unit) ->
   <IO> Unit
-finishRunEval engine outputs runtime target jsonMode facts elaborated mods cohWarns postPerf =
+finishRunEval engine paths outputs runtime target jsonMode facts elaborated mods cohWarns postPerf =
   let tsrc = readFileSafe target
-  let _ = match lastModPair mods
+  let _ = match last mods
     Some (_, edecls) => match mainEntryError edecls
       Some d => match jsonMode
         True => runAbortJson [(target, tsrc, [d])]
@@ -2754,7 +2747,7 @@ finishRunEval engine outputs runtime target jsonMode facts elaborated mods cohWa
     EvalEngine =>
       putStr (runProgramOutput facts (fst elaborated) (snd elaborated))
     VmEngine =>
-      match runExecutedVm !progArgsRef outputs runtime facts elaborated
+      match runExecutedVm paths !progArgsRef outputs runtime facts elaborated
         Ok () => ()
         Err reason => runAbort ("VM: " ++ reason)
   -- The `eval`/`total` timings, BEFORE the envelope — see `postPerf`'s note.
@@ -2906,7 +2899,7 @@ runRunCmd argv =
       carryTargetProfile (runTargetFlag argv) target
       let root = envOr "MEDAKA_ROOT" (defaultMedakaRoot ())
       let stdlibDir = root ++ "/stdlib"
-      let roots = entrySearchRoots (dirOf target) ++ [stdlibDir]
+      let roots = targetSearchRoots stdlibDir target
       let allowInternal = runFlagGiven "--allow-internal" argv
       -- publish the args AFTER the target for the run-path `args` extern
       -- (eval.mdk's pArgs reads this Ref): `medaka run prog.mdk a b` ⇒ ["a","b"],
@@ -3036,6 +3029,7 @@ runRunCmd argv =
                     Ok trees =>
                       finishRunEval
                         engine
+                        pathMap
                         front.foOutputs
                         rtD
                         target
@@ -3125,6 +3119,7 @@ runRunCmd argv =
                     Ok trees =>
                       finishRunEval
                         engine
+                        pathMap
                         front.foOutputs
                         rtD
                         target
@@ -3524,7 +3519,7 @@ runDocTargets (target :: _) =
   carryTargetProfile None target
   let root = envOr "MEDAKA_ROOT" (defaultMedakaRoot ())
   let stdlibDir = root ++ "/stdlib"
-  let roots = docSearchRoots stdlibDir target
+  let roots = targetSearchRoots stdlibDir target
   let r = do
     prelude <- readPreludeSources stdlibDir
     let _ = seedCheckPrelude prelude
@@ -3599,7 +3594,7 @@ collectModuleDocs rsrc csrc stdlibDir xs0 = go xs0
       match docParseError target tsrc
         Some msg => Err msg
         None =>
-          let roots = docSearchRoots stdlibDir target
+          let roots = targetSearchRoots stdlibDir target
           let md = computeModuleDoc rsrc csrc tsrc target roots
           map (md :: _) (go rest)
 
@@ -3751,7 +3746,7 @@ analyzeTarget verb target fn =
   carryTargetProfile None target
   let root = envOr "MEDAKA_ROOT" (defaultMedakaRoot ())
   let stdlibDir = root ++ "/stdlib"
-  let roots = entrySearchRoots (dirOf target) ++ [stdlibDir]
+  let roots = targetSearchRoots stdlibDir target
   -- An unreadable prelude or target is not an analysis result: exit here.
   let prelude = orExit (readPreludeSources stdlibDir)
   let tsrc = orExit (readVerbTarget verb target)

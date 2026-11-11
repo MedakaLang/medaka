@@ -76,10 +76,10 @@ static int run_case(const trap_case *test, int invalid_arg) {
     arguments(test, args);
     if (invalid_arg >= 0) {
       args[invalid_arg] = test->message_arg == invalid_arg ? 3 : 0;
-      _exit(call->invoke(args, &result) ? 122 : 0);
+      _exit(call->invoke(args, &result, NULL) ? 122 : 0);
     }
     if (setvbuf(stdout, NULL, _IOFBF, 1024) || fputs("prefix", stdout) < 0) _exit(123);
-    (void)call->invoke(args, &result);
+    (void)call->invoke(args, &result, NULL);
     _exit(124);
   }
   GC_atfork_parent();

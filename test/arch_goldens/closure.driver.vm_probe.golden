@@ -62,6 +62,7 @@ frontend.parse_result
 frontend.parser
 frontend.resolve
 frontend.runtime_constructors
+frontend.source_sites
 frontend.visibility
 ir.constructor_facts
 ir.core_ir

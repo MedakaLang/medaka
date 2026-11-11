@@ -353,13 +353,13 @@ static int argument_lifetime(void) {
 static int argument_boundaries(void) {
   const mdk_vm_extern *adapter = mdk_vm_extern_find((const unsigned char *)"args", 4);
   long long unit = 1, value;
-  if (!adapter || adapter->arity != 1 || mdk_args_scope_active() || adapter->invoke(&unit, &value)) return 0;
+  if (!adapter || adapter->arity != 1 || mdk_args_scope_active() || adapter->invoke(&unit, &value, NULL)) return 0;
   long long outer_args = args_list("outer", NULL);
   struct mdk_args_scope outer;
   mdk_args_scope_enter(&outer, outer_args);
   int ok = 0;
   if (!mdk_args_scope_active() || mdk_args(1) != outer_args ||
-      !adapter->invoke(&unit, &value) || value != outer_args) goto done;
+      !adapter->invoke(&unit, &value, NULL) || value != outer_args) goto done;
   long long a = args_list("\xf0\x9f\x8d\xa3", "alpha");
   long long b = args_list("other", "beta");
   long long handle_a = args_handle(a, 0), handle_b = args_handle(b, 0);
@@ -393,7 +393,7 @@ static int argument_boundaries(void) {
   ok = 1;
 done:
   mdk_args_scope_leave(&outer);
-  if (mdk_args_scope_active() || adapter->invoke(&unit, &value)) return 0;
+  if (mdk_args_scope_active() || adapter->invoke(&unit, &value, NULL)) return 0;
   return ok;
 }
 

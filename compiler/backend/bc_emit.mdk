@@ -30,11 +30,11 @@ import backend.core_validate.{
   validateForEmission, coreDefectMessage, renderExternRefusal
 }
 import types.capability_manifest.{ManifestRequirement}
-import frontend.ast.{Pat(..), Lit(..)}
+import frontend.ast.{Pat(..), Lit(..), Loc(..)}
 import frontend.runtime_constructors.{RuntimeCtorId(..), namedRuntimeCtor}
 import ir.core_ir.{
   CProgram(..), CBind(..), CClause(..), CExpr(..), CStmt(..), CField(..),
-  CallSite(..), CallMode(..), originModule, DeclFacts
+  CallSite(..), CallMode(..), originModule, DeclFacts, siteSentinelName
 }
 import map as M
 import list.{reverse, zip}
@@ -438,6 +438,18 @@ emitFramed state output node = match node.source
     _ => failure output "variable has no unique framed read"
   CApp (CVar name _) [CLit LUnit] site if name == fallthroughName =>
     emitSentinelCall state output node site
+  CApp (CVar name _) [CLit (LString file), CLit (LInt line), CLit (LInt column)] site if name
+    == siteSentinelName => do
+    head <- child output node AppHead
+    match head.reads
+      [read] if read.access == GlobalName siteSentinelName
+        && not (M.has siteSentinelName !state.globals)
+        && not (M.has siteSentinelName !state.globalValues)
+        && not (M.has siteSentinelName !state.runtimeConstants) => do
+        let index = sourceSite state (Loc file line column line column)
+        constant <- literal state (LInt index)
+        Ok (instruction output 0 [constant])
+      _ => emitCall state output node site
   CApp _ _ site => emitCall state output node site
   CLam _ _ => emitLambda state output node
   CLet False pattern _ _ => emitLet state output node pattern
