@@ -1,7 +1,9 @@
-import backend.bc_emit.{emitObject}
+import backend.bc_emit.{emitObject, emitProgramObjectWithNatives}
 import backend.llvm_emit_test_support_test.{llOf}
 import backend.llvm_symbol_names as LN
-import backend.bc_object.{BytecodeObject, FunctionCode, encodeObject}
+import backend.bc_object.{
+  BytecodeObject, FunctionCode, Reference(..), encodeObject
+}
 import backend.bc_isa.{
   OpcodeRow, decodeInstructions, opcodeRows, opcodeImplemented
 }
@@ -31,7 +33,12 @@ runtimeTypeDecl (DData { dataName = name }) =
 runtimeTypeDecl _ = False
 
 compileObject : String -> <IO, FileRead> Result String BytecodeObject
-compileObject source = do
+compileObject = compileObjectWithNatives []
+
+compileObjectWithNatives : List String ->
+  String ->
+  <IO, FileRead> Result String BytecodeObject
+compileObjectWithNatives nativeNames source = do
   runtimeSource <- readFile (medakaRoot () ++ "/stdlib/runtime.mdk")
   coreSource <- readFile (medakaRoot () ++ "/stdlib/core.mdk")
   let (elab, report, _) = elaborateModulesWithReport
@@ -53,7 +60,12 @@ compileObject source = do
   let decls = coreDecls ++ flatMap snd modules
   let facts = withSymbolOrigins origins (factsOfElab elab)
   let cp = lowerProgramEmitWith facts decls
-  match (emitObject
+  let emit =
+    if isEmpty nativeNames then
+      emitObject
+    else
+      emitProgramObjectWithNatives nativeNames
+  match (emit
     RawUnchecked
     "sample"
     cp
@@ -162,6 +174,7 @@ buildProbeSources dir opt driver extra =
         root ++ "/runtime/vm/integer.c",
         root ++ "/runtime/vm/closure.c",
         root ++ "/runtime/vm/native.c",
+        root ++ "/runtime/vm/exports.c",
         root ++ "/runtime/vm/budget.c",
         root ++ "/runtime/vm/apply.c",
         root ++ "/runtime/vm/number.c",
@@ -1383,3 +1396,87 @@ nativeTransfers opt dir =
 
 test "native VM tail transfers share budgets at O0 and O2" = withScratchDir
   (dir => expectAll (map (opt => nativeTransfers opt dir) ["-O0", "-O2"]))
+
+nativeExportSource : String
+nativeExportSource =
+  """
+nativeAdd : Int -> Int
+nativeAdd n = n + 1
+nativeMaker : Int -> Int -> Int
+nativeMaker n = m => n + m
+nativeBounce : (Int -> Int) -> Int -> Int
+nativeBounce f n = f n
+nativeNested : (Int -> Int) -> Int -> Int
+nativeNested f n = f n + 1
+before = nativeAdd 8
+initialized = nativeNested (n => before + n) 1
+walk : Int -> Int
+walk n = if n == 0 then 0 else nativeBounce walk (n - 1)
+apply : (Int -> Int) -> Int -> Int
+apply f x = f x
+main =
+  let saved = nativeMaker 5
+  let partial = nativeBounce nativeAdd
+  (nativeAdd 20, nativeMaker 10 32, saved 7, walk 1000000, apply nativeAdd 2, partial 40, initialized)
+"""
+
+nativeExportsAt : String ->
+  String ->
+  <Exec, IO, FileRead, FileWrite> Expectation
+nativeExportsAt dir opt =
+  let names = map (mangledName "sample") [
+    "nativeAdd", "nativeMaker", "nativeBounce", "nativeNested"
+  ]
+  let prepared = do
+    object <- compileObjectWithNatives names nativeExportSource
+    entry <- entryIndex 0 object.functions
+    bytes <- mapErr display (encodeObject object)
+    _ <- writeFileBytes (dir ++ "/sample.bco") (B.toArray bytes)
+    _ <- buildProbeSources
+      dir
+      opt
+      (medakaRoot () ++ "/test/vm/native_export_test.c")
+      []
+    result <- boundedVerb
+      (dir ++ "/probe")
+      ([dir ++ "/sample.bco", display entry] ++ names)
+    Ok (object, result)
+  match prepared
+    Err e => fail e
+    Ok (object, result) => expectAll [
+      expectEqual (0, "native VM exports passed\n", "") result,
+      expectEqual
+        4
+        (count
+          (reference => match reference
+            NativeFunction _ _ _ => True
+            _ => False)
+          object.references),
+      expectTrue
+        (not
+          (any
+            (entry => elem (entry : FunctionCode).name names)
+            object.functions)),
+    ]
+
+test "selected native exports link and execute at O0 and O2" =
+  withScratchDir (dir => expectAll (map (nativeExportsAt dir) ["-O0", "-O2"]))
+
+nativeSelectionRefused : List String ->
+  String ->
+  String ->
+  <IO, FileRead> Expectation
+nativeSelectionRefused names source expected =
+  match compileObjectWithNatives names source
+    Err message => expectTextContainsAll [expected] message
+    Ok _ => fail "unexpectedly accepted native selection"
+
+test "native selection rejects unknown duplicate and value bindings" = expectAll
+  [
+    nativeSelectionRefused ["missing"] "main = 1" "not a top-level binding",
+    nativeSelectionRefused
+      ["missing", "missing"]
+      "main = 1"
+      "duplicate native selection",
+    nativeSelectionRefused ["main"] "main = 1" "closed function with arguments",
+  ]

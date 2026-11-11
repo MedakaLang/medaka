@@ -1,4 +1,7 @@
 import backend.bc_emit_state.*
+import backend.bc_native_exports.{
+  partitionNativeBindings, reserveNativeReferences
+}
 import backend.bc_emit_dicts.{emitConstrained, emitMethod}
 import backend.bc_emit_impls.{reserveImplFrames, reserveDictionaryTables}
 import backend.bc_emit_extern.{reserveRuntimeExterns}
@@ -694,7 +697,7 @@ emitObject : ManifestRequirement ->
   CProgram ->
   EmitPlan ->
   Result EmitFault BytecodeObject
-emitObject = emitObjectWith False
+emitObject = emitObjectWith False []
 
 -- A closed program owns every supplied definition in one artifact. Its local
 -- type names retain canonical source owners; no imported BCO is linked here.
@@ -704,15 +707,25 @@ emitProgramObject : ManifestRequirement ->
   CProgram ->
   EmitPlan ->
   Result EmitFault BytecodeObject
-emitProgramObject = emitObjectWith True
+emitProgramObject = emitObjectWith True []
 
-emitObjectWith : Bool ->
+export
+emitProgramObjectWithNatives : List String ->
   ManifestRequirement ->
   String ->
   CProgram ->
   EmitPlan ->
   Result EmitFault BytecodeObject
-emitObjectWith whole requirement moduleName (cp@(CProgram binds _ _ impls _ facts)) plan =
+emitProgramObjectWithNatives = emitObjectWith True
+
+emitObjectWith : Bool ->
+  List String ->
+  ManifestRequirement ->
+  String ->
+  CProgram ->
+  EmitPlan ->
+  Result EmitFault BytecodeObject
+emitObjectWith whole nativeNames requirement moduleName (cp@(CProgram binds _ _ impls _ facts)) plan =
   let checked =
     validateForEmission
       VmBackend
@@ -730,12 +743,18 @@ emitObjectWith whole requirement moduleName (cp@(CProgram binds _ _ impls _ fact
         state.binderTypes :=
           fold (table row => addBinderRow row table) empty facts.factBinders
         do
-          reserveTop whole state moduleName facts binds
+          (localBinds, natives) <- partitionNativeBindings
+            moduleName
+            facts
+            binds
+            nativeNames
+          reserveTop whole state moduleName facts localBinds
           implFrames <- reserveImplFrames state impls plan
           let _ =
             map
               (unit => reference state (BytecodeFunction unit.index))
               (orderedUnits state)
+          let _ = reserveNativeReferences state natives
           let _ = reserveGlobalValues state facts
           identity <- match plan.identity
             Ok identity => Ok identity

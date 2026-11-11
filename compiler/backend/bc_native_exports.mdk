@@ -1,0 +1,65 @@
+import backend.bc_emit_state.{EmitFault(..), EmitState, reference}
+import backend.bc_frames.{layoutFunction}
+import backend.bc_object.{Reference(..)}
+import ir.core_ir.{CBind(..), DeclFacts, originModule}
+import map as M
+import list.{reverse}
+
+public export data NativeSelection = NativeSelection {
+  name : String,
+  owner : String,
+  arity : Int,
+}
+
+export
+partitionNativeBindings : String ->
+  DeclFacts ->
+  List CBind ->
+  List String ->
+  Result EmitFault (List CBind, List NativeSelection)
+partitionNativeBindings moduleName facts binds names = start ()
+  where
+    start () =
+      if isEmpty names then
+        Ok (binds, [])
+      else do
+        selected <- selectNames names empty
+        go binds selected selected [] []
+    selectNames [] selected = Ok selected
+    selectNames (name :: rest) selected =
+      if M.has name selected then
+        Err (EmitFault name "duplicate native selection")
+      else
+        selectNames rest (M.set name () selected)
+    go [] _ remaining locals natives = match M.keys remaining
+      name :: _ =>
+        Err (EmitFault name "native selection is not a top-level binding")
+      [] => Ok (reverse locals, reverse natives)
+    go ((bind@(CBind name clauses _ _)) :: rest) selected remaining locals natives =
+      if not (M.has name selected) then
+        go rest selected remaining (bind :: locals) natives
+      else if not (M.has name remaining) then
+        Err (EmitFault name "duplicate native binding")
+      else do
+        frame <- mapErr
+          (faults => EmitFault name (display faults))
+          (layoutFunction clauses)
+        if frame.argumentCount == 0 || not (isEmpty frame.captures) then
+          Err
+            (EmitFault
+              name
+              "native selection requires a closed function with arguments")
+        else
+          let origin = originModule facts name
+          let owner = if origin == "" then moduleName else origin
+          let native = NativeSelection name owner frame.argumentCount
+          go rest selected (M.delete name remaining) locals (native :: natives)
+
+export
+reserveNativeReferences : EmitState -> List NativeSelection -> Unit
+reserveNativeReferences _ [] = ()
+reserveNativeReferences state (native :: rest) =
+  let index =
+    reference state (NativeFunction native.owner native.name native.arity)
+  state.globals := M.set native.name (index, native.arity) !state.globals
+  reserveNativeReferences state rest

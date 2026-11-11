@@ -15,6 +15,7 @@ backend.bc_emit_trmc
 backend.bc_extern
 backend.bc_frames
 backend.bc_isa
+backend.bc_native_exports
 backend.bc_object
 backend.bc_validate
 backend.core_validate

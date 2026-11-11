@@ -106,10 +106,28 @@ nested execution, and every normal or controlled failure restores the parent
 budget. Genuine non-tail C callback nesting still consumes C stack; raw functions
 must return normally rather than unwind past the VM with `longjmp`.
 
-The compiler does not yet emit these raw bridge entries or link native user
-function references from bytecode. Ordinary native closures remain refused by VM
-dynamic calls. This private runtime protocol prepares that integration without
-changing the native ABI or the bytecode format.
+`mdk_vm_load_with_exports` resolves `NativeFunction` references against an explicit
+host table of module-qualified names, physical arities and trusted raw entry
+pointers. It rejects missing symbols, duplicate identities and arity mismatches
+before executing code. The loader copies the export index for sorting and retains
+program-bound closures rather than the caller's table. Native closures, exact and
+tail calls, partial application and overapplication use the shared dispatcher.
+The default `mdk_vm_load` entry remains closed to native function references.
+During initialization, a native callback may re-enter its owning program only
+when that program has an active execution on the current thread. It still cannot
+call the initializer directly or read an unwritten global. Calls from outside the
+active initialization, including another program's execution, remain refused.
+
+`emitProgramObjectWithNatives` selects canonical top-level binding names from a
+checked Core program. It derives owners and physical arities from existing facts
+and frame plans, emits native references, and omits the selected bytecode bodies.
+Unknown selections, duplicates and nullary global values are refused. Selection
+is explicit; the ordinary emission and CLI paths keep their existing behavior.
+
+The compiler does not yet emit the raw native bridge bodies or assemble a native
+stdlib package. The embedding host must provide those entries with the matching
+value-layout and package identities. Ordinary native closures remain refused by
+VM dynamic calls. This protocol does not change the native ABI or bytecode format.
 
 PAPs copy supplied words into the native `[-1, original closure, count, args...]`
 layout. Reapplication flattens saved arguments before newly supplied arguments.

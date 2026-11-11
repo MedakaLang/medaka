@@ -7,11 +7,13 @@ static size_t ceiling(size_t base, size_t local, size_t parent) {
   return local > parent - base ? parent : base + local;
 }
 
-int mdk_vm_budget_enter(mdk_vm_budget *scope, mdk_vm_stack *stack, uint64_t steps) {
+int mdk_vm_budget_enter(mdk_vm_budget *scope, mdk_vm_stack *stack,
+                         const mdk_vm_program *program, uint64_t steps) {
   memset(scope, 0, sizeof(*scope));
   scope->parent = active;
   scope->root = active ? active->root : scope;
   scope->stack = stack;
+  scope->program = program;
   scope->start = scope->root->steps;
   scope->deadline = steps && steps < UINT64_MAX - scope->start
     ? scope->start + steps : UINT64_MAX;
@@ -31,6 +33,13 @@ int mdk_vm_budget_enter(mdk_vm_budget *scope, mdk_vm_stack *stack, uint64_t step
   stack->frame_limit = scope->frame_ceiling - scope->frame_base;
   active = scope;
   return 1;
+}
+
+int mdk_vm_budget_initializing(const mdk_vm_program *program) {
+  if (program->init_state != MDK_VM_INITIALIZING) return 0;
+  for (mdk_vm_budget *scope = active; scope; scope = scope->parent)
+    if (scope->program == program) return 1;
+  return 0;
 }
 
 int mdk_vm_budget_borrows(const mdk_vm_word *arguments) {

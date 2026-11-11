@@ -47,6 +47,7 @@ typedef struct {
 typedef struct {
   unsigned kind;
   uint32_t function;
+  mdk_vm_word native;
   mdk_vm_dictionary_template *dictionary;
   mdk_vm_global *global;
   const mdk_vm_extern *external;
