@@ -715,7 +715,7 @@ checkBodyImpl gctx runSeed moduleSeed mid implDecls prog0 =
   -- ordinal being included by `declEnvVisibleAt`).  Built ONCE per module rather than per
   -- group: rebuilding it inside the reducer would be O(decls) per SCC, i.e. quadratic.
   mctx.mcCells.residualUnivRef := moduleImplUniv
-  -- A name the module's scope binds to a value at rungs 2 to 4 is that value
+  -- A name the module's scope binds to a value at rungs 2 to 5 is that value
   -- wherever it is written (docs/spec/SHADOW-SEMANTICS.md L5): it is no shadow,
   -- and no method row is attached to its binding.
   let methodBound n = scopeClassIn gctx mid n /= ScopeValue
@@ -742,11 +742,15 @@ checkBodyImpl gctx runSeed moduleSeed mid implDecls prog0 =
   -- arm need this module's identity, and the arm can no longer discard it.
 
   -- Every name the module's scope binds to a value is a standalone here as well, so
-  -- an unmarked occurrence of it records no method obligation.
+  -- an unmarked occurrence of it records no method obligation.  The graph's method
+  -- names stand for the prelude's values: a prelude value matters to the readers
+  -- of this set only where an interface method shares its name.
   let valueBound =
     filterList
       (n => not (methodBound n))
-      (declTopFnNames prog0 ++ omKeys moduleSeed.msImportedNames)
+      (declTopFnNames prog0
+        ++ omKeys moduleSeed.msImportedNames
+        ++ omKeys gctx.declEnvsRef.value.deMethods.meByName)
   mctx.mcCells.standaloneValuesRef := namesToSet valueBound omEmpty
   -- #1351: the per-module copy of the identity-keyed dispatch-index universe, read by
   -- `methodDispatchIdx` through `dispatchIdxScoped`.  Its bare-name peer was retired at L5.
