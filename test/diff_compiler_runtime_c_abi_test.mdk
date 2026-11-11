@@ -244,7 +244,8 @@ runUnits dir out source ir processIr stdioIr =
             (filter
               (line =>
                 not
-                  (startsWith "define " line && contains "@mdk_vm_run_int(" line))
+                  (startsWith "define " line
+                    && contains "@mdk_vm_run_int(" line))
               (lines vmIr))),
       ]
   let stdioPositive = match compareRows (lines stdioIr) stdioRows
