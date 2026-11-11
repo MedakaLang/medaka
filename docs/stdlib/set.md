@@ -27,7 +27,7 @@ subtree's size, an element, and the left and right subtrees. The
 constructors are visible for pattern matching, but build sets with the
 functions in this module, which keep the tree balanced.
 
-Instances: [`Foldable`](#foldable-set), [`Eq`](#eq-set-a), [`Ord`](#ord-set-a), [`Debug`](#debug-set-a), [`Display`](#display-set-a), [`Semigroup`](#semigroup-set-a), [`FromEntries`](#fromentries-set-a-a), [`Monoid`](#monoid-set-a)
+Instances: [`Foldable`](#foldable-set), [`Eq`](#eq-set-a), [`Ord`](#ord-set-a), [`Hashable`](#hashable-set-a), [`Debug`](#debug-set-a), [`Display`](#display-set-a), [`Semigroup`](#semigroup-set-a), [`FromEntries`](#fromentries-set-a-a), [`Monoid`](#monoid-set-a)
 
 ## Construction
 
@@ -342,6 +342,19 @@ Sets compare lexicographically by their ascending element lists.
 ```medaka
 > compare (fromList [1, 2]) (fromList [1, 3])
 Lt
+```
+
+### `Hashable (Set a)`
+
+```
+impl Hashable (Set a) requires Hashable a
+```
+
+Sets hash by their ascending element list, so equal sets hash equally.
+
+```medaka
+> hash (fromList [1, 2, 3]) == hash (fromList [3, 2, 1, 2])
+True
 ```
 
 ### `Debug (Set a)`

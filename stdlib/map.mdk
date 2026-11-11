@@ -865,6 +865,13 @@ export impl Eq (Map k v) requires Eq k, Eq v where
 export impl Ord (Map k v) requires Ord k, Ord v where
   compare a b = compare (entries a) (entries b)
 
+{- | Maps hash by their ascending `(key, value)` pairs, so equal maps hash equally.
+
+   > hash (fromList [(1, 10), (2, 20)]) == hash (fromList [(2, 20), (1, 10)])
+   True -}
+export impl Hashable (Map k v) requires Hashable k, Hashable v where
+  hash m = hash (entries m)
+
 {- | `debug` renders a map as `fromList [(k, v), ...]`.
 
    > debug (fromList [(1, 10), (2, 20)])
