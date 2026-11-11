@@ -1,5 +1,5 @@
 # META
-source_lines=847
+source_lines=848
 stages=DESUGAR,MARK
 # SOURCE
 import types.symbol_origins.{SymbolOrigin(..), CoreSymbolOrigins(..)}
