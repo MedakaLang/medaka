@@ -61,6 +61,7 @@ methodConstraintNamesOfDecl	Decl	2/14
 negatedI32Lit	Expr	3/43
 overlayCachedRows	Decl	1/14
 overlayScanOne	Decl	1/14
+overlayUnattributed	Decl	1/14
 plainAppHead	Expr	4/43
 polarityDeclInfo	Decl	1/14
 prependLocalDicts	Expr	2/43
