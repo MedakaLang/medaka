@@ -67,6 +67,16 @@ ran.) A contract that justifies a pass by a trap must name a program that traps 
 dictionary" motive had none, and the sprint's value was Wasm parity. This is the existing `sprint-plan`
 relayed-premise rule applied to a survey, not a new rule.
 
+**A pass that adds a node or a data cell moves positional pins and import closures; the marking
+slice owns them.** (`core-static-data`: static data cells minted through `emitConstDictCell`
+shifted the positional `dictcell..N` pins in `test/dict_fixtures` (the grader reports only the
+first failing row per fixture, so the fix round found two more rows than the first red showed),
+and the new module entered three `test/arch_goldens` closure files. Both were left to the end
+review.) Name `diff_compiler_dict_semantics_ir` and `arch_boundaries` in the marking slice's packet
+and bless the closure goldens there (`ARCH_PINS_WRITE=1`, trailers `Arch-Growth-Override` and
+`Arch-Pin-Raise`). Archive scripts under `archive/perf/` are listed in `test/CI-COVERAGE-TOOLS.txt`
+in the commit that adds them.
+
 ## Runtime-edit and pinned-hash sprints
 
 Family: a sprint that edits `runtime/medaka_rt.c` (allocator, GC, stdio). First sighting:
