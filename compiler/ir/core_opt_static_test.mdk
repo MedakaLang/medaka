@@ -17,6 +17,7 @@ import ir.core_ir_sexp_parse.{parseCProgram}
 import ir.core_opt_static.{isStaticData, markStaticData}
 import ir.core_opt_unfold.{inlineTrivialCalls}
 import ir.core_opt_unfold_test.{expectCase, loweredWith, passCaseWith}
+import support.ordmap.{omEmpty}
 import support.util.{joinWith}
 -- Sibling test module for `compiler/ir/core_opt_static.mdk` ([P-TEST-SIBLING]).
 --
@@ -70,6 +71,9 @@ con = conAt "true"
 -- ... nested inside another expression
 inner : String -> List String -> String
 inner = conAt "false"
+
+list : List String -> String
+list es = "(CList \{joinWith " " es})"
 
 static : String -> String
 static e = "(CStatic \{e})"
@@ -236,6 +240,59 @@ f n = _ => (n, Some 2)
 main = f 4 ()
 """)
 
+test "the constant suffix of a list with a computed element is marked" =
+  expectCase
+    "(CList \{var "n"} \{str "a"} \{str "b"})"
+    "(CBinPrim \"::\" \{var "n"} \{static (list [str "a", str "b"])})"
+    "[x, a, b]"
+    (passCase "f" """
+f n = [n, "a", "b"]
+main = f "x"
+""")
+
+test "a list with a computed last element is not marked" =
+  expectKept
+    "(CList \{str "a"} \{var "n"})"
+    "[a, x]"
+    (passCase "f" """
+f n = ["a", n]
+main = f "x"
+""")
+
+test "a top-level function as a constructor argument is marked" =
+  expectCase
+    (con "Some" [var "g"])
+    (static (con "Some" [var "g"]))
+    "1"
+    (passCase
+      "f"
+      """
+g x = x
+f () = Some g
+main = match f ()
+  Some h => h 1
+""")
+
+test "a Bool inside a constructor application is marked with it" =
+  expectCase
+    (con "Some" [var "True"])
+    (static (con "Some" [var "True"]))
+    "Some true"
+    (passCase "f" """
+f () = Some True
+main = f ()
+""")
+
+test "a local that shadows a function is not data" =
+  expectKept
+    (con "Some" [var "g"])
+    "Some 4"
+    (passCase "f" """
+g x = x
+f g = Some g
+main = f 4
+""")
+
 shown : CExpr -> String
 shown = cexprSexp defaultSexpMode
 
@@ -278,12 +335,13 @@ test "isStaticData holds for a constructor of constants and not for a local" =
   expectEqual
     (True, False)
     (
-      isStaticData sampleFacts (some [CLit (LInt 1)]),
-      isStaticData sampleFacts (some [CVar "n" AGlobal]),
+      isStaticData sampleFacts omEmpty (some [CLit (LInt 1)]),
+      isStaticData sampleFacts omEmpty (some [CVar "n" AGlobal]),
     )
 
 test "isStaticData reads a marked node as the data it wraps" =
-  expectTrue (isStaticData sampleFacts (CStatic (CList [CLit (LInt 1)])))
+  expectTrue
+    (isStaticData sampleFacts omEmpty (CStatic (CList [CLit (LInt 1)])))
 
 test "a program with a marked node survives a round trip through the dump" =
   expectEqual
