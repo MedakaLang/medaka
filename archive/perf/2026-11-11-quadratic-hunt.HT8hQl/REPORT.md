@@ -17,9 +17,9 @@ have.
 
 | # | Site | Shape of the bug | Effect at the stress size |
 |---|---|---|---|
-| 1 | `rule-clause-map` (`lint_rule_clause_map.mdk`) | `clausesOf name prog` rescans the file once per top-level name | `lint --only=rule-clause-map`, 4000 functions: 1907 ms to 540 ms (of which about 450 ms is load) |
-| 2 | `rule-concat-to-interp` (`concatOperands`) | `concatOperands l ++ [r]` down a left spine is O(k²) per call and the visitor calls it at every node of the spine | 1600-part `++` chain: 8718 ms to 72 ms |
-| 3 | `check --json` (`cjRangeOfLoc`) | `indexSource src` (a scan of the whole file) once per diagnostic range and once per fix range | 1000 errors: 2363 ms to 369 ms; JSON byte-identical |
+| 1 | `rule-clause-map` (`lint_rule_clause_map.mdk`) | `clausesOf name prog` rescans the file once per top-level name | `lint --only=rule-clause-map`, 4000 functions: 1774 ms to 441 ms (10708 M to 2376 M instructions) |
+| 2 | `rule-concat-to-interp` (`concatOperands`) | `concatOperands l ++ [r]` down a left spine is O(k²) per call and the visitor calls it at every node of the spine | 1600-part `++` chain: 8115 ms to 66 ms (55410 M to 422 M instructions) |
+| 3 | `check --json` (`cjRangeOfLoc`) | `indexSource src` (a scan of the whole file) once per diagnostic range and once per fix range | 1000 errors: 2072 ms to 211 ms (13541 M to 3028 M instructions); JSON byte-identical |
 | 4 | `path.joinAll` | left fold of `joinPath` copies the accumulated string at every seam | 16000 segments: 135 ms to 1.3 ms |
 | 5 | `path.matchGlob` | state set held as pattern-suffix lists; the adjacent-duplicate test compares lists | `repeat 400 "*a"` against 800 `a`: 374 ms to 36 ms |
 
@@ -44,28 +44,38 @@ them against the stdlib's new ones in one process, including a differential.
 - Per-rule lint timing: [rules2.sh.txt](repro/rules2.sh.txt) runs `lint --internal --only=<rule>` once per
   rule in `medaka lint --list-rules`; a rule is suspect when it grows more than linearly between
   `g1k` and `g4k`.
-- Two-arm timing: [ab.sh.txt](repro/ab.sh.txt), min of 3 wall-clock runs per arm. **The box was at load
-  6 to 38 throughout**, so wall-clock numbers below are for the large effects only; the small
-  cases were judged by in-process comparison (b4) or by instruction counts.
-- Instruction counts: `perf stat -x, -e instructions:u` (deterministic, load-independent).
+- Two-arm timing: [ab.sh.txt](repro/ab.sh.txt) is the first-cut script and is superseded; the
+  tables below come from the same idea with two corrections. Each arm is a binary built with
+  `make medaka` in its own git worktree (baseline at `2d433dafb`, candidate at the PR head), min of
+  5 wall-clock runs with the arms alternating, then one `perf stat -e instructions:u` per arm. The
+  box was loaded throughout, so instruction counts are the primary figure.
+- Why two worktrees: the first cut compared a copied older binary against the rebuilt working tree.
+  Every `make medaka` re-stamps the shipped prelude artifacts (`stdlib/core.mdke` and friends), so
+  the copied binary re-elaborated `stdlib/core.mdk` on each `check` (about 270 M instructions, 0.1
+  to 0.25 s per run) and its "before" column was inflated on every `check`-based row. `lint` rows
+  and the in-process stdlib benchmark were not affected. The tables below are re-measured.
+- `lint` of a file inside the compiler project builds a project index on the first run after a
+  binary change (10 s, then 2.4 s, then 0.4 s) and alternating binaries evict each other's index;
+  those rows were run arm after arm, wall-clock only.
 - Per-stage profile: `MEDAKA_PERF=1 test/bin/profile_main stdlib/runtime.mdk stdlib/core.mdk <file>`.
 
 ## Results
 
-Scaling, before and after (wall ms, min of 3, heap pinned):
+Scaling, before and after (min of 5 wall-clock runs; instructions from one `perf stat` run):
 
 | Workload | Metric | Before | After | Change |
 |---|---|---:|---:|---:|
-| `g4k` (4000 fns, 24k decls), `lint --internal --only=rule-clause-map` | wall | 1907 | 540 | -72% |
-| `g1k`, same | wall | 171 | 115 | -33% |
-| `g4k`, full `lint` | wall | 3251 | 1978 | -39% |
-| `g1k`, full `lint` | wall | 407 | 302 | -26% |
-| `s_strs_4` (1600-part `++` chain), `lint --only=rule-concat-to-interp` | wall | 8718 | 72 | -99% |
-| `s_strs_1` (400 parts), same | wall | 186 | 28 | -85% |
-| `e_unbound_4` (1000 unbound-name errors), `check --json` | wall | 2363 | 369 | -84% |
-| `e_exhaust_4` (1000 non-exhaustive matches), `check --json` | wall | 2776 | 302 | -89% |
-| `e_type_4` (1000 type errors), `check --json` | wall | 2378 | 323 | -86% |
-| `e_type_1` (250 type errors), `check --json` | instructions | 1135 M | 326 M | -71% |
+| `g4k` (4000 fns, 24k decls), `lint --internal --only=rule-clause-map` | wall | 1774 ms | 441 ms | -75% |
+| same | instructions | 10708 M | 2376 M | -78% |
+| `g1k`, same | wall / instructions | 173 ms / 1182 M | 114 ms / 633 M | -34% / -46% |
+| `g4k`, full `lint` | wall / instructions | 4334 ms / 21626 M | 2637 ms / 13291 M | -39% / -39% |
+| `g1k`, full `lint` | wall / instructions | 403 ms / 2943 M | 371 ms / 2394 M | -8% / -19% |
+| `s_strs_4` (1600-part `++` chain), `lint --only=rule-concat-to-interp` | wall / instructions | 8115 ms / 55410 M | 66 ms / 422 M | -99% |
+| `s_strs_1` (400 parts), same | wall / instructions | 166 ms / 978 M | 28 ms / 95 M | -83% / -90% |
+| `e_unbound_4` (1000 unbound-name errors), `check --json` | wall / instructions | 2072 ms / 13541 M | 211 ms / 3028 M | -90% / -78% |
+| `e_exhaust_4` (1000 non-exhaustive matches), `check --json` | wall / instructions | 2090 ms / 11316 M | 174 ms / 901 M | -92% / -92% |
+| `e_type_4` (1000 type errors), `check --json` | wall / instructions | 1811 ms / 9605 M | 171 ms / 884 M | -91% / -91% |
+| `e_type_1` (250 type errors), `check --json` | wall / instructions | 138 ms / 860 M | 62 ms / 322 M | -55% / -63% |
 | `joinAll`, 16000 segments | per call | 135.4 ms | 1.28 ms | -99% |
 | `joinAll`, 4000 segments | per call | 5.15 ms | 0.34 ms | -93% |
 | `joinAll`, 1000 segments | per call | 0.58 ms | 0.086 ms | -85% |
@@ -73,7 +83,7 @@ Scaling, before and after (wall ms, min of 3, heap pinned):
 | `matchGlob (repeat 400 "*a") (repeat 800 "a")` | per call | 374 ms | 36 ms | -90% |
 | `matchGlob (repeat 200 "*a") (repeat 400 "a")` | per call | 47.9 ms | 8.4 ms | -82% |
 
-Common case (all within the noise of a loaded box unless stated):
+Common case:
 
 | Workload | Before | After |
 |---|---:|---:|
@@ -81,16 +91,15 @@ Common case (all within the noise of a loaded box unless stated):
 | `matchGlob "*.mdk" "lexer.mdk"` | 2443 ns | 2265 ns |
 | `matchGlob "src/**/*.mdk" "src/a/b/lexer.mdk"` | 3951 ns | 4158 ns |
 | `matchGlob "*a*a*a*a*a*b"` vs 24 `a` | 27.9 us | 22.4 us |
-| `lint compiler/frontend/lexer.mdk` | 16747 M instr | 16747 M instr |
-| `lint compiler/backend/wasm_emit.mdk` | 18352 M instr | 18313 M instr |
-| `check --json` of one type error | 441 M instr | 170 M instr |
+| `check --json` of one type error | 167 M instr | 167 M instr |
+| `check --json` of `compiler/frontend/lexer.mdk` (no diagnostics) | 2882 M instr | 2882 M instr |
+| `lint compiler/frontend/lexer.mdk` (wall, warm) | 93 ms | 91 ms |
+| `lint compiler/backend/wasm_emit.mdk` (wall, warm) | 385 ms | 337 ms |
+| `lint --internal compiler/frontend/resolve.mdk` (wall, warm) | 215 ms | 236 ms |
 
-The 16.7 G floor under the two `lint` rows is in both arms and I did not establish what it counts;
-only the difference between arms is used. The `check --json` one-error row carries a constant
-offset of about 272 M instructions that also appears on a clean file (3164 M against 2889 M, no
-diagnostics, so the changed code does not run); I attribute it to the baseline binary differing from
-the tree, not to the change, and do not claim it. The 250-error row's saving beyond that offset is
-about 537 M instructions.
+The `check --json` rows with one diagnostic and none are identical to the instruction, which is
+what the lazy index is for: a file with no located diagnostic builds no index. The three `lint`
+rows are within the noise of a loaded box.
 
 Correctness checks on the stdlib fixes (b4): 20000 random segment lists over
 `{"a","b","/","","//","x/"}` give 0 differences between old and new `joinAll`; 20000 random
@@ -114,8 +123,8 @@ pattern/path pairs over `{a,b,*,?,ab,/,**,.,a/}` give 0 differences between old 
 
 - All stress inputs are synthetic and large (1000 to 24000 declarations). Real files in this
   repository see little of it: the lint rules were already near-linear on `wasm_emit.mdk`.
-- A first `lint` of `wasm_emit.mdk` took 42 s once and 0.4 to 0.7 s on every later run; I could not
-  reproduce it and attribute it to a cold cache. Not investigated further.
+- A first `lint` of `wasm_emit.mdk` took 42 s once and 0.4 to 0.7 s afterwards. That is the project
+  index being built on the first run after a binary change (see Method), not a rule.
 - Found and not fixed:
   - `markNumlitOpTaint` (`tc_occurrence.mdk`) scans every numeric literal recorded so far in the
     module at each arithmetic operator, and `tagAllLitLocs` (`tc_unify.mdk`) does the same at each
