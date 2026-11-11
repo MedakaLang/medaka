@@ -787,7 +787,10 @@ while IFS= read -r f; do
       # mapping under-selects it and a local preflight run misses the exact
       # defect class this arm exists to catch. Q1's incidental drain reaching
       # the review round undetected by a local run is the concrete incident.
-      add 'diff_compiler_must_fail' ;;
+      add 'diff_compiler_must_fail'
+      # #2016: the registry keying ratchet reads typecheck.mdk and the tc_* layer
+      # modules, so a types/ edit can move its result without touching any gate above.
+      add 'registry_keying_ratchet' ;;
 
     # ── THE THREE ENGINES ─────────────────────────────────────────────────────
     #
@@ -1124,6 +1127,8 @@ while IFS= read -r f; do
     # The engines body is a tool (test/CI-COVERAGE-TOOLS.txt) that the three part
     # gates exec, so editing it means running them.
     test/lib_engines_differential.sh) add 'diff_compiler_engines_part*' ;;
+    # The ratchet script is the run command of the `registry_keying_ratchet` row.
+    test/registry_keying_ratchet.sh) add 'registry_keying_ratchet' ;;
     # This script itself: a tool (test/CI-COVERAGE-TOOLS.txt), run by the two
     # gates that grade its derivation, base-ref handling and project arm.
     test/preflight.sh)             add 'diff_compiler_preflight_base'

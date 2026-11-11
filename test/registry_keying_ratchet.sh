@@ -2,20 +2,10 @@
 # test/registry_keying_ratchet.sh — #1111 Stage A-2 unit A-2.8: the registry
 # keying RATCHET.
 #
-# NOT A STANDALONE GATE. Invoked from test/typecheck_compiler_source.sh (which
-# already runs in the required `soundness` CI job) rather than wired directly
-# into ci.yml. Reason: a new top-level test/*.sh matching the
-# `test/diff_compiler_*.sh` shape but absent from any shard pattern in
-# .github/workflows/ci.yml SILENTLY NEVER RUNS -- diff_compiler_ci_shard_coverage.sh
-# bounces exactly that PR shape. Folding into an already-wired gate sidesteps
-# the whole hazard: no new CI wiring, no CI-COVERAGE-*.txt row, no chance of a
-# silent no-run. Verified directly against this tree:
-#   grep -n typecheck_compiler_source .github/workflows/ci.yml
-# -> matched only inside run_gates.sh's own EXTRA_GATES wiring (which
-#    typecheck_compiler_source.sh's own header comment documents), which the
-#    `soundness` job in ci.yml invokes via `sh test/run_gates.sh` with
-#    EXTRA_GATES engaged. There is no direct `ci.yml` line naming this script,
-#    which is exactly why THIS gate must ride inside it rather than beside it.
+# An enrolled gate: the `registry_keying_ratchet` row of test/gates.toml runs it
+# (tiers = ["merge"]). It is also invoked by test/typecheck_compiler_source.sh,
+# which the `compiler-soundness` CI job runs (.github/workflows/ci.yml), so it
+# executes on both paths.
 #
 # WHAT THIS PINS. Stage A-2 (#1111) is re-keying ~15 program-global
 # cross-module tables from bare names to qualified (module, name) identity,
