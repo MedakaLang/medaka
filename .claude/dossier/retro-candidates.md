@@ -18,11 +18,6 @@ skill and section. Expires: date.
 The five entries below were demoted from the sprint skills on 2026-11-04, when this list was
 created; each had one recorded incident behind it.
 
-- **A docs-only slice's self-check is one line: every number and every "no X does Y" written
-  into a doc is the output of a command quoted in Evidence.** First sighting: vis-test-split,
-  2026-11-02, whose docs slice answered four of five self-check questions "not applicable" and
-  still wrote a tree-wide claim that was false for about 30 names. Would land in:
-  `sprint-packet`, the author self-check. Expires: 2026-12-16.
 - **A survey or decision slice that proposes a variant measures the variant's retention
   (heap rows) beside its instruction counts, before the landing slice is cut.** First sighting:
   arch-p2 stage 6e (rule added 2026-10-21), whose landed variant breached the +5% heap bound (+20.9%), which

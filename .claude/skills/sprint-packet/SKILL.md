@@ -57,8 +57,7 @@ against a tree the orchestrator has already moved past.
 
 **Scratch, one line in every packet:** make your scratch directory with `mktemp -d` and never
 write into an existing one (the scratchpad root is shared); write the commit message to a file
-there and commit with `git commit -F`. (A shared `msg.txt` gave one slice another slice's
-message; a slice once overwrote a `medaka` binary in another session's tree.)
+there and commit with `git commit -F`.
 
 **Waiting, one line in every packet** (stopgap until #4881 (hook: deny
 self-matching pgrep -f wait loops) lands; then delete it): wait on a build or a
@@ -225,6 +224,10 @@ that pass would otherwise raise a day later.
    existing gate is on record before the vehicle is defended. If none, say
    what would fail if this change were reverted — and if the honest answer is
    "nothing", say that; it is a finding, not a failure to confess.
+
+**A claim written into a doc or filed record** (a number, "no X does Y", "is noise") is the
+output of a command quoted in Evidence, and a filed record is checked against what the notes say
+it holds.
 
 The report is graded mechanically for shape (not for content) by
 `sh scripts/sprint-report-check.sh <report>`: it checks that the first line is
