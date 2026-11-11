@@ -1,0 +1,44 @@
+mdk_alloc sites 32751  all-constant ctor/record sites 693
+-- by header
+693 281474976710656
+-- by function
+139 mdk.init.backend.extern_catalog
+48 mdk.user.mmedaka_cli__buildUsage
+45 mdk.user.go$backend.wasm_emit$15$lb
+29 mdk.user.mbackend.wasm_preamble__ioStrRuntimeLines
+24 mdk.user.mbackend.wasm_preamble__appendRuntimeLines
+22 mdk.user.mbackend.wasm_preamble__strSearchRuntimeLines
+17 mdk.user.mbackend.wasm_emit__emitArrayExternRef
+13 mdk.user.mbackend.wasm_preamble__utf8LossyRuntimeLines
+13 mdk.user.mbackend.wasm_emit__emitStrExternRef
+12 mdk.user.mbackend.wasm_preamble__valueEqRuntimeLines
+11 mdk.user.mtools.gate_pack__balNewText
+10 mdk.user.meval.eval__ioHostExterns
+10 mdk.user.mdriver.build_cmd__sweepRoot
+9 mdk.user.mbackend.wasm_preamble__valueCmpNumRuntimeLines
+9 mdk.user.mdriver.build_cmd__sweepStaleObjCacheEntries
+8 mdk.user.mtools.gate_pack__budgetUncostedLines
+7 mdk.user.mbackend.wasm_emit__emitLitRef
+7 mdk.user.mtools.gate_cmd__staleBanner
+6 mdk.user.mbackend.wasm_preamble__sha256RuntimeLines
+6 mdk.user.mtools.gate_pack__balEnforce
+6 mdk.gen.lambda.module.backend.wasm_emit..1022
+6 mdk.gen.lambda.module.backend.wasm_emit..1157
+5 mdk.user.mbackend.wasm_emit__slotNullCheckW
+5 mdk.user.mbackend.wasm_emit__emitRangeArrayRef
+5 mdk.user.mtools.gate_pack__budgetPoleFloorLines
+5 mdk.user.mmedaka_cli__liveSourceFingerprint
+4 mdk.user.mbackend.wasm_emit__emitValueCmpRef
+4 mdk.user.mbackend.wasm_emit__emitValueCmpNumRef
+3 mdk.user.mbackend.wasm_preamble__intShiftHeadW
+3 mdk.user.mbackend.wasm_preamble__strToIntRuntimeLines
+3 mdk.user.mbackend.wasm_preamble__floatStrLines
+3 mdk.user.mbackend.wasm_preamble__randomFloatRuntimeLines
+3 mdk.user.mbackend.wasm_emit__emitU64BinRef
+3 mdk.user.mbackend.wasm_emit__emitI64BinRef
+3 mdk.user.mbackend.wasm_emit__emitFloatBinRef
+3 mdk.user.mbackend.wasm_emit__emitWDispBase
+3 mdk.user.mdriver.build_cmd__stampCommit
+3 mdk.user.mtools.mcp__symbolsResult
+3 mdk.user.mmedaka_cli__cjUnlocatedJson
+2 mdk.init.ir.core_lint

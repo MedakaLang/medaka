@@ -1,0 +1,60 @@
+closures 3112338 = 14.11% of cells
+   88.6%  mdk.gen.lambda
+   11.4%  mdk.gen.namedpap
+-- by owning module / impl
+19.19% (cum  19.2%)     597234  core::DeferredThenable|frontend.parse_engine.ParserE|.deferThen
+12.37% (cum  31.6%)     385034  frontend.parse_engine
+ 8.59% (cum  40.1%)     267312  frontend.parser
+ 6.20% (cum  46.4%)     193040  program
+ 6.10% (cum  52.4%)     189754  core::DeferredApplicative|frontend.parse_engine.ParserE|.deferPure
+ 6.10% (cum  58.5%)     189714  frontend.ast
+ 3.69% (cum  62.2%)     114938  types.tc_unify
+ 3.17% (cum  65.4%)      98575  types.tc_solve
+ 2.61% (cum  68.0%)      81374  core
+ 1.82% (cum  69.8%)      56575  types.tc_solve_entail
+ 1.80% (cum  71.6%)      56124  frontend.name_scope
+ 1.61% (cum  73.3%)      50208  types.tc_decls_types
+ 1.53% (cum  74.8%)      47487  string
+ 1.46% (cum  76.2%)      45579  types.effect_solver
+ 1.42% (cum  77.7%)      44349  types.tc_mono
+ 1.30% (cum  79.0%)      40378  types.tc_solve_check
+ 1.07% (cum  80.0%)      33297  frontend.desugar
+ 1.01% (cum  81.0%)      31575  types.tc_init
+ 0.98% (cum  82.0%)      30376  frontend.resolve
+ 0.94% (cum  83.0%)      29134  types.tc_groups
+ 0.69% (cum  83.7%)      21568  mdk.gen.namedpap.module.types.tc_mono.mdk.user.mtypes.tc_mono__matchEqMono.98
+ 0.61% (cum  84.3%)      19081  types.tc_module
+ 0.61% (cum  84.9%)      19077  types.tc_occurrence
+ 0.61% (cum  85.5%)      18969  types.tc_scope
+ 0.56% (cum  86.1%)      17440  types.tc_infer
+ 0.54% (cum  86.6%)      16738  types.tc_decls
+ 0.50% (cum  87.1%)      15564  types.tc_env
+ 0.49% (cum  87.6%)      15178  mdk.gen.namedpap.module.types.tc_env.mdk.user.mtypes.tc_env__ieRowIfaceMatches.175
+ 0.37% (cum  87.9%)      11549  mdk.gen.namedpap.module.types.tc_solve_entail.mdk.user.mtypes.tc_solve_entail__entryCovers.63
+ 0.37% (cum  88.3%)      11549  mdk.gen.namedpap.module.types.tc_mono.mdk.user.mtypes.tc_mono__matchEqMono.103
+-- top lambdas
+19.19%     597234  mdk.gen.lambda.impl.core::DeferredThenable|frontend.parse_engine.ParserE|.deferThen..0
+ 6.10%     189754  mdk.gen.lambda.impl.core::DeferredApplicative|frontend.parse_engine.ParserE|.deferPure..0
+ 6.10%     189714  mdk.gen.lambda.module.frontend.ast..3
+ 3.05%      94986  mdk.gen.lambda.module.frontend.parse_engine..9
+ 2.24%      69581  mdk.gen.lambda.module.frontend.parse_engine..4
+ 2.04%      63384  mdk.gen.lambda.module.core..6
+ 1.92%      59794  mdk.gen.lambda.module.frontend.parse_engine..3
+ 1.90%      59240  mdk.gen.lambda.module.frontend.parse_engine..15
+ 1.72%      53615  mdk.gen.lambda.module.types.tc_solve..158
+ 1.53%      47487  mdk.gen.lambda.module.string..14
+ 1.52%      47195  mdk.gen.lambda.module.frontend.parse_engine..2
+ 1.14%      35354  mdk.gen.lambda.module.frontend.parse_engine..10
+ 1.12%      34847  mdk.gen.lambda.module.types.tc_mono..53
+ 0.90%      28163  mdk.gen.lambda.module.frontend.parser..0
+ 0.90%      28163  mdk.gen.lambda.module.frontend.parser..1
+ 0.73%      22788  mdk.gen.lambda.module.frontend.parser..86
+ 0.69%      21568  mdk.gen.namedpap.module.types.tc_mono.mdk.user.mtypes.tc_mono__matchEqMono.98
+ 0.68%      21036  mdk.gen.lambda.module.frontend.name_scope..38
+ 0.61%      19134  mdk.gen.lambda.module.types.tc_unify..121
+ 0.57%      17642  mdk.gen.lambda.module.types.tc_unify..122
+ 0.56%      17310  mdk.gen.lambda.program..1562
+ 0.55%      17203  mdk.gen.lambda.module.frontend.desugar..0
+ 0.55%      16978  mdk.gen.lambda.module.types.tc_unify..120
+ 0.53%      16598  mdk.gen.lambda.module.types.tc_unify..118
+ 0.53%      16341  mdk.gen.lambda.module.types.tc_occurrence..80
