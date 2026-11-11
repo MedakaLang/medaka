@@ -1,5 +1,5 @@
 # META
-source_lines=123
+source_lines=131
 stages=DESUGAR,MARK
 # SOURCE
 import async.{
@@ -20,8 +20,9 @@ descriptors are fetched once at `open`, because the fd query performs both
 `Stdin` and `Stdout` and a reader or writer row carries only one. -}
 export data Stdio = Stdio StdioToken Int Int
 
-{- | Why a channel operation failed. `StdioUnsupported` means the platform or
-endpoint cannot host a channel. -}
+{- | Why a channel operation failed. `StdioUnsupported` means the process or
+endpoint cannot host a channel: `open` refuses it when legacy input already
+read stdin, or when stdout and stderr are the same file. -}
 public export data StdioError =
   | StdioUnsupported String
   | StdioBusy
@@ -34,6 +35,7 @@ decodeError (kind, errno, message) = match kind
   1 => StdioBusy
   2 => StdioClosed
   3 => StdioInvalid message
+  5 => StdioUnsupported message
   _ => StdioFailed errno message
 
 stop : Deadline e -> CancelToken -> <e> Option Bool
@@ -49,7 +51,11 @@ park deadline token extra = deferThen (deadlineAfter (millis 10)) (tick =>
   awaitAny ([deadlineWait deadline, cancelWait token, tick] ++ extra))
 
 {- | Takes the process's stdin and stdout as a channel. A second open before
-`release` is `StdioBusy`. -}
+`release` is `StdioBusy`. Legacy stdin must not have been read, and stdout and
+stderr must be different files; otherwise the result is `StdioUnsupported` and
+nothing has changed. Bytes written to stdout before `open` are not part of the
+protocol and may reach stdout or stderr, depending on buffer state and
+endpoint; flush first if they must reach the client. -}
 export
 open : Unit -> <Stdin, Stdout> Result StdioError Stdio
 open _ = match stdioOpenRaw ()
@@ -96,7 +102,9 @@ readUntil (Stdio token inFd _) limit deadline cancelToken = go ()
 
 {- | Writes all of `bytes` in chunks, stopping on cancellation or deadline.
 The count of bytes already committed is never replayed; it is carried in every
-result and error. -}
+result and error. A `WriteCancelled n` or `WriteTimedOut n` with `n` equal to
+the length of `bytes` means every byte was committed, so compare the count to
+the length. -}
 export
 writeUntil : Stdio ->
   Bytes ->
@@ -135,7 +143,7 @@ writeUntil (Stdio token _ outFd) bytes deadline cancelToken = go 0
 (DData Abstract "Stdio" () ((variant "Stdio" (ConPos (TyCon "StdioToken") (TyCon "Int") (TyCon "Int")))) ())
 (DData Public "StdioError" () ((variant "StdioUnsupported" (ConPos (TyCon "String"))) (variant "StdioBusy" (ConPos)) (variant "StdioClosed" (ConPos)) (variant "StdioInvalid" (ConPos (TyCon "String"))) (variant "StdioFailed" (ConPos (TyCon "Int") (TyCon "String")))) ())
 (DTypeSig false "decodeError" (TyFun (TyTuple (TyCon "Int") (TyCon "Int") (TyCon "String")) (TyCon "StdioError")))
-(DFunDef false "decodeError" ((PTuple (PVar "kind") (PVar "errno") (PVar "message"))) (EMatch (EVar "kind") (arm (PLit (LInt 1)) () (EVar "StdioBusy")) (arm (PLit (LInt 2)) () (EVar "StdioClosed")) (arm (PLit (LInt 3)) () (EApp (EVar "StdioInvalid") (EVar "message"))) (arm PWild () (EApp (EApp (EVar "StdioFailed") (EVar "errno")) (EVar "message")))))
+(DFunDef false "decodeError" ((PTuple (PVar "kind") (PVar "errno") (PVar "message"))) (EMatch (EVar "kind") (arm (PLit (LInt 1)) () (EVar "StdioBusy")) (arm (PLit (LInt 2)) () (EVar "StdioClosed")) (arm (PLit (LInt 3)) () (EApp (EVar "StdioInvalid") (EVar "message"))) (arm (PLit (LInt 5)) () (EApp (EVar "StdioUnsupported") (EVar "message"))) (arm PWild () (EApp (EApp (EVar "StdioFailed") (EVar "errno")) (EVar "message")))))
 (DTypeSig false "stop" (TyFun (TyApp (TyCon "Deadline") (TyVar "e")) (TyFun (TyCon "CancelToken") (TyEffect () (Some "e") (TyApp (TyCon "Option") (TyCon "Bool"))))))
 (DFunDef false "stop" ((PVar "deadline") (PVar "token")) (EMatch (EApp (EVar "cancelled") (EVar "token")) (arm (PCon "True") () (EApp (EVar "Some") (EVar "True"))) (arm (PCon "False") () (EIf (EApp (EVar "expiredNow") (EApp (EVar "deadlineWait") (EVar "deadline"))) (EApp (EVar "Some") (EVar "False")) (EVar "None")))))
 (DTypeSig false "park" (TyFun (TyApp (TyCon "Deadline") (TyRow ("Clock") (Some "e"))) (TyFun (TyCon "CancelToken") (TyFun (TyApp (TyCon "List") (TyApp (TyCon "Wait") (TyRow ("Clock") (Some "e")))) (TyApp (TyApp (TyCon "Async") (TyRow ("Clock") (Some "e"))) (TyCon "Unit"))))))
@@ -158,7 +166,7 @@ writeUntil (Stdio token _ outFd) bytes deadline cancelToken = go 0
 (DData Abstract "Stdio" () ((variant "Stdio" (ConPos (TyCon "StdioToken") (TyCon "Int") (TyCon "Int")))) ())
 (DData Public "StdioError" () ((variant "StdioUnsupported" (ConPos (TyCon "String"))) (variant "StdioBusy" (ConPos)) (variant "StdioClosed" (ConPos)) (variant "StdioInvalid" (ConPos (TyCon "String"))) (variant "StdioFailed" (ConPos (TyCon "Int") (TyCon "String")))) ())
 (DTypeSig false "decodeError" (TyFun (TyTuple (TyCon "Int") (TyCon "Int") (TyCon "String")) (TyCon "StdioError")))
-(DFunDef false "decodeError" ((PTuple (PVar "kind") (PVar "errno") (PVar "message"))) (EMatch (EVar "kind") (arm (PLit (LInt 1)) () (EVar "StdioBusy")) (arm (PLit (LInt 2)) () (EVar "StdioClosed")) (arm (PLit (LInt 3)) () (EApp (EVar "StdioInvalid") (EVar "message"))) (arm PWild () (EApp (EApp (EVar "StdioFailed") (EVar "errno")) (EVar "message")))))
+(DFunDef false "decodeError" ((PTuple (PVar "kind") (PVar "errno") (PVar "message"))) (EMatch (EVar "kind") (arm (PLit (LInt 1)) () (EVar "StdioBusy")) (arm (PLit (LInt 2)) () (EVar "StdioClosed")) (arm (PLit (LInt 3)) () (EApp (EVar "StdioInvalid") (EVar "message"))) (arm (PLit (LInt 5)) () (EApp (EVar "StdioUnsupported") (EVar "message"))) (arm PWild () (EApp (EApp (EVar "StdioFailed") (EVar "errno")) (EVar "message")))))
 (DTypeSig false "stop" (TyFun (TyApp (TyCon "Deadline") (TyVar "e")) (TyFun (TyCon "CancelToken") (TyEffect () (Some "e") (TyApp (TyCon "Option") (TyCon "Bool"))))))
 (DFunDef false "stop" ((PVar "deadline") (PVar "token")) (EMatch (EApp (EVar "cancelled") (EVar "token")) (arm (PCon "True") () (EApp (EVar "Some") (EVar "True"))) (arm (PCon "False") () (EIf (EApp (EVar "expiredNow") (EApp (EVar "deadlineWait") (EVar "deadline"))) (EApp (EVar "Some") (EVar "False")) (EVar "None")))))
 (DTypeSig false "park" (TyFun (TyApp (TyCon "Deadline") (TyRow ("Clock") (Some "e"))) (TyFun (TyCon "CancelToken") (TyFun (TyApp (TyCon "List") (TyApp (TyCon "Wait") (TyRow ("Clock") (Some "e")))) (TyApp (TyApp (TyCon "Async") (TyRow ("Clock") (Some "e"))) (TyCon "Unit"))))))

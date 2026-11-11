@@ -197,8 +197,57 @@ lease _ = match open ()
     bestEffort "the parent checks what follows" (release channel)
     println "after"
 
+flag : String -> Bool -> <Stderr> Unit
+flag name ok = ePutStrLn (name ++ (if ok then "=ok" else "=FAIL"))
+
+refused : Result StdioError Stdio -> Bool
+refused (Err (StdioUnsupported _)) = True
+refused _ = False
+
+-- Legacy stdin was read before `open`: the open is refused and legacy input
+-- still works afterwards.
+readFirst : Unit -> <Stdin, Stdout, Stderr> Unit
+readFirst _ =
+  flag "read-first" (readLineOpt () == Some "LINE1")
+  flag "open-refused" (refused (open ()))
+  flag "legacy-still-works" (readLineOpt () == Some "LINE2")
+  println "stdout-works"
+
+-- A legacy read during the lease sees /dev/null; after release the next
+-- legacy read gets the real next line.
+stickyEof : Unit -> <Stdin, Stdout, Stderr> Unit
+stickyEof _ = match open ()
+  Err _ => ePutStrLn "open-failed"
+  Ok channel =>
+    flag "during-is-eof" (readLineOpt () == None)
+    flag "released" (match release channel
+      Ok _ => True
+      Err _ => False)
+    flag "after-reads-line" (readLineOpt () == Some "LINE2")
+
+-- Run with stderr merged into stdout, so every line below is on stdout.
+mergedStderr : Unit -> <Stdin, Stdout, Stderr> Unit
+mergedStderr _ =
+  println "open-refused=\{if refused (open ()) then "ok" else "FAIL"}"
+  ePutStrLn "stderr-works=ok"
+  println "done"
+
+-- Opens the channel and returns from main without releasing.
+exitOpen : Unit -> <Stdin, Stdout, Stderr> Unit
+exitOpen _ = match open ()
+  Err _ => ePutStrLn "open-failed"
+  Ok _ => ePutStrLn "done"
+
 main : <Clock, Stdin, Stdout, Stderr> Unit
 main = match args ()
+  ["readfirst"] =>
+    readFirst ()
+    ePutStrLn "done"
+  ["sticky"] =>
+    stickyEof ()
+    ePutStrLn "done"
+  ["merged"] => mergedStderr ()
+  ["exitopen"] => exitOpen ()
   ["lease"] =>
     println "before"
     flushStdout ()

@@ -659,8 +659,11 @@ that use it.
 Behavior:
 
 - One channel per process. Error kinds are `StdioBusy` (1), `StdioClosed` (2),
-  `StdioInvalid` (3) and `StdioFailed` (4, carrying errno). `StdioUnsupported`
-  has no native producer today: other engines refuse at the extern catalog.
+  `StdioInvalid` (3), `StdioFailed` (4, carrying errno) and `StdioUnsupported`
+  (5). `open` produces `StdioUnsupported`, before any effect, when a legacy
+  stdin reader already ran (libc read-ahead may hold protocol bytes) and when
+  stdout and stderr are the same file (stray output would land on the protocol
+  descriptor). Other engines refuse at the extern catalog.
 - Each native call moves at most 4096 bytes.
 - When cancellation, deadline expiry and I/O readiness tie, cancellation wins,
   then expiry, then I/O. Sustained write readiness yields. A committed write
@@ -668,9 +671,12 @@ Behavior:
 
 Mechanism: `open` dups fd 0 and fd 1 to private close-on-exec pins at descriptor
 10 or above, saves each pin's file status flags, sets `O_NONBLOCK` on the pins
-only, then repoints fd 0 to `/dev/null` and fd 1 to fd 2 (or to `/dev/null` when
-fd 1 and fd 2 are one file). `release` flushes stdio, restores fd 0 and fd 1 and
-their saved flags, and closes the pins. A pin shares its open file description
+only, then repoints fd 0 to `/dev/null` and fd 1 to fd 2. `release` flushes
+stdio, restores fd 0 and fd 1 and their saved flags, closes the pins and clears
+libc's sticky stdin EOF (a legacy read during the lease hits `/dev/null`). An
+`atexit` handler registered at the first successful `open` performs the same
+restore when `main` returns or `exit()` runs with the channel still open; abort,
+`_exit` and fatal signals leave the descriptors repointed. A pin shares its open file description
 with fd 0 or fd 1, so the flag restore returns the borrowed descriptors to their
 original state.
 
@@ -681,7 +687,9 @@ Measured with `scripts/mcp_bench/prototypes/stdio_endpoint_launcher.py`:
 - While the channel is open, buffered `printf`, raw `write(1)`, automatic main
   output, stash and abort output, and an inherited child's stdout all land on
   stderr, not on the protocol pipe.
-- Bytes buffered before `open` are not flushed first, so they also go to stderr.
+- Bytes written to stdout before `open` are not part of the protocol and are
+  not flushed by `open`: depending on libc buffer state and endpoint they reach
+  stdout or stderr. A caller that needs them delivered flushes first.
 - A launcher that keeps another descriptor on the same open file description
   sees `O_NONBLOCK` while the channel is held. This is restored at release and
   is excluded by the trusted-supervisor model; poll-then-bounded-I/O is the
