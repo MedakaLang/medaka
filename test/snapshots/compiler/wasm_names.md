@@ -1,5 +1,5 @@
 # META
-source_lines=167
+source_lines=168
 stages=DESUGAR,MARK
 # SOURCE
 import frontend.ast.{Pat(..)}
@@ -139,6 +139,7 @@ ubExpr sc (CRangeList lo hi i) = CRangeList (ubExpr sc lo) (ubExpr sc hi) i
 ubExpr sc (CRangeArray lo hi i) = CRangeArray (ubExpr sc lo) (ubExpr sc hi) i
 ubExpr sc (CBlock stmts) = CBlock (ubStmts sc stmts)
 ubExpr _ (e@(CLit _ | CMethod _ _ | CDict _ _)) = e
+ubExpr sc (CStatic e) = CStatic (ubExpr sc e)
 
 -- a let-group member's own name, as bound in the enclosing scope
 ubRenameBind : OrdMap Int -> CBind -> CBind
@@ -233,6 +234,7 @@ ubGuards sc ((CGBind p e) :: rest) =
 (DFunDef false "ubExpr" ((PVar "sc") (PCon "CRangeArray" (PVar "lo") (PVar "hi") (PVar "i"))) (EApp (EApp (EApp (EVar "CRangeArray") (EApp (EApp (EVar "ubExpr") (EVar "sc")) (EVar "lo"))) (EApp (EApp (EVar "ubExpr") (EVar "sc")) (EVar "hi"))) (EVar "i")))
 (DFunDef false "ubExpr" ((PVar "sc") (PCon "CBlock" (PVar "stmts"))) (EApp (EVar "CBlock") (EApp (EApp (EVar "ubStmts") (EVar "sc")) (EVar "stmts"))))
 (DFunDef false "ubExpr" (PWild (PAs "e" (POr (PCon "CLit" PWild) (PCon "CMethod" PWild PWild) (PCon "CDict" PWild PWild)))) (EVar "e"))
+(DFunDef false "ubExpr" ((PVar "sc") (PCon "CStatic" (PVar "e"))) (EApp (EVar "CStatic") (EApp (EApp (EVar "ubExpr") (EVar "sc")) (EVar "e"))))
 (DTypeSig false "ubRenameBind" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Int")) (TyFun (TyCon "CBind") (TyCon "CBind"))))
 (DFunDef false "ubRenameBind" ((PVar "sc") (PCon "CBind" (PVar "n") (PVar "clauses") (PVar "loc") (PVar "bid"))) (EApp (EApp (EApp (EApp (EVar "CBind") (EApp (EApp (EVar "ubNew") (EVar "sc")) (EVar "n"))) (EVar "clauses")) (EVar "loc")) (EVar "bid")))
 (DTypeSig false "ubStmts" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Int")) (TyFun (TyApp (TyCon "List") (TyCon "CStmt")) (TyApp (TyCon "List") (TyCon "CStmt")))))
@@ -311,6 +313,7 @@ ubGuards sc ((CGBind p e) :: rest) =
 (DFunDef false "ubExpr" ((PVar "sc") (PCon "CRangeArray" (PVar "lo") (PVar "hi") (PVar "i"))) (EApp (EApp (EApp (EVar "CRangeArray") (EApp (EApp (EVar "ubExpr") (EVar "sc")) (EVar "lo"))) (EApp (EApp (EVar "ubExpr") (EVar "sc")) (EVar "hi"))) (EVar "i")))
 (DFunDef false "ubExpr" ((PVar "sc") (PCon "CBlock" (PVar "stmts"))) (EApp (EVar "CBlock") (EApp (EApp (EVar "ubStmts") (EVar "sc")) (EVar "stmts"))))
 (DFunDef false "ubExpr" (PWild (PAs "e" (POr (PCon "CLit" PWild) (PCon "CMethod" PWild PWild) (PCon "CDict" PWild PWild)))) (EVar "e"))
+(DFunDef false "ubExpr" ((PVar "sc") (PCon "CStatic" (PVar "e"))) (EApp (EVar "CStatic") (EApp (EApp (EVar "ubExpr") (EVar "sc")) (EVar "e"))))
 (DTypeSig false "ubRenameBind" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Int")) (TyFun (TyCon "CBind") (TyCon "CBind"))))
 (DFunDef false "ubRenameBind" ((PVar "sc") (PCon "CBind" (PVar "n") (PVar "clauses") (PVar "loc") (PVar "bid"))) (EApp (EApp (EApp (EApp (EVar "CBind") (EApp (EApp (EVar "ubNew") (EVar "sc")) (EVar "n"))) (EVar "clauses")) (EVar "loc")) (EVar "bid")))
 (DTypeSig false "ubStmts" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Int")) (TyFun (TyApp (TyCon "List") (TyCon "CStmt")) (TyApp (TyCon "List") (TyCon "CStmt")))))

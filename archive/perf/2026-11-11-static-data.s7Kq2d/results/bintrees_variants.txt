@@ -1,0 +1,28 @@
+bintrees instructions, four arms built from one benchmark source, same box state (2026-11-11 UTC).
+Arms: base = 4d0e0eeb9cd2a785f8082586a0a74a778ba0d4d5 (cut base, sprint branch point),
+      llvm = a1a46807b10b51f79816a15b7aef6fa09ba8c437 (merge of S-static-llvm, 8a22ec346),
+      gap  = f6ab5ac510cdcbd269fc8b5b2b99dfc08d9fc614 (merge of S-static-gap, 7c8d52fd5),
+      head = 7962920e0687331cb6542fcf243487fd0bf17e3c (sprint head, merge of S-static-wasm).
+
+(a) callgrind (valgrind --tool=callgrind, GC_MARKERS=1; the baseline report's method; deterministic)
+    base 1,819,399,915
+    llvm 1,379,296,579   -24.19%
+    gap  1,379,297,906   -24.19%
+    head 1,379,298,055   -24.19%
+
+(b) perf stat -e instructions:u, GC_MARKERS=1 (bench_arms.py, min of 5 alternating runs; micro_perf_stat.md)
+    base 1,790,414,776
+    llvm 1,365,478,191   -23.73%
+    gap  1,365,472,631   -23.73%
+    head 1,365,484,961   -23.73%
+
+(c) perf stat -e instructions:u, GC_MARKERS unset (single runs, in this order)
+    base 1,814,749,641  1,813,949,737
+    llvm 1,377,941,560  1,377,297,376
+    gap  1,377,763,653  1,377,189,794
+    head 1,377,826,030  1,377,666,201   -24.08% / -24.05% against base's two runs
+
+(d) perf stat, head and base binaries, GC_MARKERS=2,4,8: head 1,376,141,974 / 1,376,293,123 / 1,377,352,893;
+    base 1,811,671,677 / 1,812,595,156 / 1,813,195,745   (-24.04%, -24.07%, -24.04%)
+
+Bytes allocated by the program (allocBytes() after the run): base 419,432,752; llvm, gap, head 209,717,584 (-50.00%).

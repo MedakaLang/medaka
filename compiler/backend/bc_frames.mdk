@@ -274,6 +274,7 @@ planFields state scope fields = go 0 fields
 
 planNode : FrameState -> Scope -> CExpr -> FramedNode
 planNode _ _ (source@(CLit _)) = node source [] [] [] []
+planNode state scope (CStatic inner) = planNode state scope inner
 planNode state scope (source@(CVar name _)) =
   node source [resolveRead state scope name] [] [] []
 planNode state scope (source@(CDict name routes)) =

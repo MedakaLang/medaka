@@ -1,5 +1,5 @@
 # META
-source_lines=608
+source_lines=612
 stages=DESUGAR,MARK
 # SOURCE
 -- BACKEND-NEUTRAL EMIT SUPPORT — helpers shared verbatim by BOTH the LLVM
@@ -105,6 +105,7 @@ eagerVars b (CRangeArray lo hi _) = eagerVars b lo ++ eagerVars b hi
 -- callee edge (the routes it carries hold no CExpr, so nothing to descend).
 eagerVars b (CDict name _) = if omHasKey name b then [] else [name]
 eagerVars _ (CMethod _ _) = []
+eagerVars b (CStatic e) = eagerVars b e
 
 eagerVarsList : OrdMap Unit -> List CExpr -> List String
 eagerVarsList _ [] = []
@@ -220,6 +221,7 @@ mayMentions b (CRangeArray lo hi _) = mayMentions b lo ++ mayMentions b hi
 mayMentions b (CBlock stmts) = stmtMentions b stmts
 mayMentions _ (CMethod name _) = [MentionMethod name]
 mayMentions b (CDict name _) = nameMention b name
+mayMentions b (CStatic e) = mayMentions b e
 
 nameMention : OrdMap Unit -> String -> List Mention
 nameMention b x = if omHasKey x b then [] else [MentionName x]
@@ -542,7 +544,7 @@ labelFallthrough (CDecision scrut arms tree) label =
     (labelFallthrough scrut label)
     (map (a => labelFallthroughArm a label) arms)
     tree
-labelFallthrough (e@(CLit _ | CLam _ _ | CMatch _ _ | CBinPrim _ _ _ _ _ | CUnOp _ _ _ | CTuple _ | CList _ | CRecord _ _ | CFieldAccess _ _ _ _ | CRecordUpdate _ _ _ | CVariantUpdate _ _ _ | CArray _ | CRangeList _ _ _ | CRangeArray _ _ _ | CMethod _ _ | CDict _ _)) _ =
+labelFallthrough (e@(CLit _ | CLam _ _ | CMatch _ _ | CBinPrim _ _ _ _ _ | CUnOp _ _ _ | CTuple _ | CList _ | CRecord _ _ | CFieldAccess _ _ _ _ | CRecordUpdate _ _ _ | CVariantUpdate _ _ _ | CArray _ | CRangeList _ _ _ | CRangeArray _ _ _ | CMethod _ _ | CDict _ _ | CStatic _)) _ =
   e
 
 labelFallthroughStmt : CStmt -> String -> CStmt
@@ -585,6 +587,7 @@ rngBound _ = 0
 export
 appParts : CExpr -> (CExpr, List CExpr, CallMode)
 appParts (CApp hd args (CallSite mode _)) = (hd, args, mode)
+appParts (CStatic e) = appParts e
 appParts other = (other, [], CallDynamic)
 
 export
@@ -597,6 +600,7 @@ isExactCall _ = False
 export
 isTailCall : CExpr -> Bool
 isTailCall (CApp _ _ (CallSite _ flag)) = flag
+isTailCall (CStatic e) = isTailCall e
 isTailCall _ = False
 
 -- An impl entry's declared value arity: the arrows of its interface signature.
@@ -643,6 +647,7 @@ bindingOrigin name (Loc f line col _ _) = SymbolOrigin name f line col
 (DFunDef false "eagerVars" ((PVar "b") (PCon "CRangeArray" (PVar "lo") (PVar "hi") PWild)) (EBinOp "++" (EApp (EApp (EVar "eagerVars") (EVar "b")) (EVar "lo")) (EApp (EApp (EVar "eagerVars") (EVar "b")) (EVar "hi"))))
 (DFunDef false "eagerVars" ((PVar "b") (PCon "CDict" (PVar "name") PWild)) (EIf (EApp (EApp (EVar "omHasKey") (EVar "name")) (EVar "b")) (EListLit) (EListLit (EVar "name"))))
 (DFunDef false "eagerVars" (PWild (PCon "CMethod" PWild PWild)) (EListLit))
+(DFunDef false "eagerVars" ((PVar "b") (PCon "CStatic" (PVar "e"))) (EApp (EApp (EVar "eagerVars") (EVar "b")) (EVar "e")))
 (DTypeSig false "eagerVarsList" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyApp (TyCon "List") (TyCon "CExpr")) (TyApp (TyCon "List") (TyCon "String")))))
 (DFunDef false "eagerVarsList" (PWild (PList)) (EListLit))
 (DFunDef false "eagerVarsList" ((PVar "b") (PCons (PVar "e") (PVar "rest"))) (EBinOp "++" (EApp (EApp (EVar "eagerVars") (EVar "b")) (EVar "e")) (EApp (EApp (EVar "eagerVarsList") (EVar "b")) (EVar "rest"))))
@@ -700,6 +705,7 @@ bindingOrigin name (Loc f line col _ _) = SymbolOrigin name f line col
 (DFunDef false "mayMentions" ((PVar "b") (PCon "CBlock" (PVar "stmts"))) (EApp (EApp (EVar "stmtMentions") (EVar "b")) (EVar "stmts")))
 (DFunDef false "mayMentions" (PWild (PCon "CMethod" (PVar "name") PWild)) (EListLit (EApp (EVar "MentionMethod") (EVar "name"))))
 (DFunDef false "mayMentions" ((PVar "b") (PCon "CDict" (PVar "name") PWild)) (EApp (EApp (EVar "nameMention") (EVar "b")) (EVar "name")))
+(DFunDef false "mayMentions" ((PVar "b") (PCon "CStatic" (PVar "e"))) (EApp (EApp (EVar "mayMentions") (EVar "b")) (EVar "e")))
 (DTypeSig false "nameMention" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "Mention")))))
 (DFunDef false "nameMention" ((PVar "b") (PVar "x")) (EIf (EApp (EApp (EVar "omHasKey") (EVar "x")) (EVar "b")) (EListLit) (EListLit (EApp (EVar "MentionName") (EVar "x")))))
 (DTypeSig false "armMentions" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "CArm") (TyApp (TyCon "List") (TyCon "Mention")))))
@@ -783,7 +789,7 @@ bindingOrigin name (Loc f line col _ _) = SymbolOrigin name f line col
 (DFunDef false "labelFallthrough" ((PCon "CLetGroup" (PVar "binds") (PVar "b")) (PVar "label")) (EApp (EApp (EVar "CLetGroup") (EVar "binds")) (EApp (EApp (EVar "labelFallthrough") (EVar "b")) (EVar "label"))))
 (DFunDef false "labelFallthrough" ((PCon "CBlock" (PVar "stmts")) (PVar "label")) (EApp (EVar "CBlock") (EApp (EApp (EVar "map") (ELam ((PVar "s")) (EApp (EApp (EVar "labelFallthroughStmt") (EVar "s")) (EVar "label")))) (EVar "stmts"))))
 (DFunDef false "labelFallthrough" ((PCon "CDecision" (PVar "scrut") (PVar "arms") (PVar "tree")) (PVar "label")) (EApp (EApp (EApp (EVar "CDecision") (EApp (EApp (EVar "labelFallthrough") (EVar "scrut")) (EVar "label"))) (EApp (EApp (EVar "map") (ELam ((PVar "a")) (EApp (EApp (EVar "labelFallthroughArm") (EVar "a")) (EVar "label")))) (EVar "arms"))) (EVar "tree")))
-(DFunDef false "labelFallthrough" ((PAs "e" (POr (PCon "CLit" PWild) (PCon "CLam" PWild PWild) (PCon "CMatch" PWild PWild) (PCon "CBinPrim" PWild PWild PWild PWild PWild) (PCon "CUnOp" PWild PWild PWild) (PCon "CTuple" PWild) (PCon "CList" PWild) (PCon "CRecord" PWild PWild) (PCon "CFieldAccess" PWild PWild PWild PWild) (PCon "CRecordUpdate" PWild PWild PWild) (PCon "CVariantUpdate" PWild PWild PWild) (PCon "CArray" PWild) (PCon "CRangeList" PWild PWild PWild) (PCon "CRangeArray" PWild PWild PWild) (PCon "CMethod" PWild PWild) (PCon "CDict" PWild PWild))) PWild) (EVar "e"))
+(DFunDef false "labelFallthrough" ((PAs "e" (POr (PCon "CLit" PWild) (PCon "CLam" PWild PWild) (PCon "CMatch" PWild PWild) (PCon "CBinPrim" PWild PWild PWild PWild PWild) (PCon "CUnOp" PWild PWild PWild) (PCon "CTuple" PWild) (PCon "CList" PWild) (PCon "CRecord" PWild PWild) (PCon "CFieldAccess" PWild PWild PWild PWild) (PCon "CRecordUpdate" PWild PWild PWild) (PCon "CVariantUpdate" PWild PWild PWild) (PCon "CArray" PWild) (PCon "CRangeList" PWild PWild PWild) (PCon "CRangeArray" PWild PWild PWild) (PCon "CMethod" PWild PWild) (PCon "CDict" PWild PWild) (PCon "CStatic" PWild))) PWild) (EVar "e"))
 (DTypeSig false "labelFallthroughStmt" (TyFun (TyCon "CStmt") (TyFun (TyCon "String") (TyCon "CStmt"))))
 (DFunDef false "labelFallthroughStmt" ((PCon "CSExpr" (PVar "e")) (PVar "label")) (EApp (EVar "CSExpr") (EApp (EApp (EVar "labelFallthrough") (EVar "e")) (EVar "label"))))
 (DFunDef false "labelFallthroughStmt" ((PCon "CSLet" (PVar "rf") (PVar "p") (PVar "e")) (PVar "label")) (EApp (EApp (EApp (EVar "CSLet") (EVar "rf")) (EVar "p")) (EApp (EApp (EVar "labelFallthrough") (EVar "e")) (EVar "label"))))
@@ -800,12 +806,14 @@ bindingOrigin name (Loc f line col _ _) = SymbolOrigin name f line col
 (DFunDef false "rngBound" (PWild) (ELit (LInt 0)))
 (DTypeSig true "appParts" (TyFun (TyCon "CExpr") (TyTuple (TyCon "CExpr") (TyApp (TyCon "List") (TyCon "CExpr")) (TyCon "CallMode"))))
 (DFunDef false "appParts" ((PCon "CApp" (PVar "hd") (PVar "args") (PCon "CallSite" (PVar "mode") PWild))) (ETuple (EVar "hd") (EVar "args") (EVar "mode")))
+(DFunDef false "appParts" ((PCon "CStatic" (PVar "e"))) (EApp (EVar "appParts") (EVar "e")))
 (DFunDef false "appParts" ((PVar "other")) (ETuple (EVar "other") (EListLit) (EVar "CallDynamic")))
 (DTypeSig true "isExactCall" (TyFun (TyCon "CallMode") (TyCon "Bool")))
 (DFunDef false "isExactCall" ((PCon "CallExact")) (EVar "True"))
 (DFunDef false "isExactCall" (PWild) (EVar "False"))
 (DTypeSig true "isTailCall" (TyFun (TyCon "CExpr") (TyCon "Bool")))
 (DFunDef false "isTailCall" ((PCon "CApp" PWild PWild (PCon "CallSite" PWild (PVar "flag")))) (EVar "flag"))
+(DFunDef false "isTailCall" ((PCon "CStatic" (PVar "e"))) (EApp (EVar "isTailCall") (EVar "e")))
 (DFunDef false "isTailCall" (PWild) (EVar "False"))
 (DTypeSig true "implEntryDeclaredArity" (TyFun (TyCon "CImplEntry") (TyCon "Int")))
 (DFunDef false "implEntryDeclaredArity" ((PCon "CImplEntry" PWild PWild (PVar "declared") PWild)) (EVar "declared"))
@@ -845,6 +853,7 @@ bindingOrigin name (Loc f line col _ _) = SymbolOrigin name f line col
 (DFunDef false "eagerVars" ((PVar "b") (PCon "CRangeArray" (PVar "lo") (PVar "hi") PWild)) (EBinOp "++" (EApp (EApp (EVar "eagerVars") (EVar "b")) (EVar "lo")) (EApp (EApp (EVar "eagerVars") (EVar "b")) (EVar "hi"))))
 (DFunDef false "eagerVars" ((PVar "b") (PCon "CDict" (PVar "name") PWild)) (EIf (EApp (EApp (EVar "omHasKey") (EVar "name")) (EVar "b")) (EListLit) (EListLit (EVar "name"))))
 (DFunDef false "eagerVars" (PWild (PCon "CMethod" PWild PWild)) (EListLit))
+(DFunDef false "eagerVars" ((PVar "b") (PCon "CStatic" (PVar "e"))) (EApp (EApp (EVar "eagerVars") (EVar "b")) (EVar "e")))
 (DTypeSig false "eagerVarsList" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyApp (TyCon "List") (TyCon "CExpr")) (TyApp (TyCon "List") (TyCon "String")))))
 (DFunDef false "eagerVarsList" (PWild (PList)) (EListLit))
 (DFunDef false "eagerVarsList" ((PVar "b") (PCons (PVar "e") (PVar "rest"))) (EBinOp "++" (EApp (EApp (EVar "eagerVars") (EVar "b")) (EVar "e")) (EApp (EApp (EVar "eagerVarsList") (EVar "b")) (EVar "rest"))))
@@ -902,6 +911,7 @@ bindingOrigin name (Loc f line col _ _) = SymbolOrigin name f line col
 (DFunDef false "mayMentions" ((PVar "b") (PCon "CBlock" (PVar "stmts"))) (EApp (EApp (EVar "stmtMentions") (EVar "b")) (EVar "stmts")))
 (DFunDef false "mayMentions" (PWild (PCon "CMethod" (PVar "name") PWild)) (EListLit (EApp (EVar "MentionMethod") (EVar "name"))))
 (DFunDef false "mayMentions" ((PVar "b") (PCon "CDict" (PVar "name") PWild)) (EApp (EApp (EVar "nameMention") (EVar "b")) (EVar "name")))
+(DFunDef false "mayMentions" ((PVar "b") (PCon "CStatic" (PVar "e"))) (EApp (EApp (EVar "mayMentions") (EVar "b")) (EVar "e")))
 (DTypeSig false "nameMention" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "Mention")))))
 (DFunDef false "nameMention" ((PVar "b") (PVar "x")) (EIf (EApp (EApp (EVar "omHasKey") (EVar "x")) (EVar "b")) (EListLit) (EListLit (EApp (EVar "MentionName") (EVar "x")))))
 (DTypeSig false "armMentions" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "CArm") (TyApp (TyCon "List") (TyCon "Mention")))))
@@ -985,7 +995,7 @@ bindingOrigin name (Loc f line col _ _) = SymbolOrigin name f line col
 (DFunDef false "labelFallthrough" ((PCon "CLetGroup" (PVar "binds") (PVar "b")) (PVar "label")) (EApp (EApp (EVar "CLetGroup") (EVar "binds")) (EApp (EApp (EVar "labelFallthrough") (EVar "b")) (EVar "label"))))
 (DFunDef false "labelFallthrough" ((PCon "CBlock" (PVar "stmts")) (PVar "label")) (EApp (EVar "CBlock") (EApp (EApp (EMethodRef "map") (ELam ((PVar "s")) (EApp (EApp (EVar "labelFallthroughStmt") (EVar "s")) (EVar "label")))) (EVar "stmts"))))
 (DFunDef false "labelFallthrough" ((PCon "CDecision" (PVar "scrut") (PVar "arms") (PVar "tree")) (PVar "label")) (EApp (EApp (EApp (EVar "CDecision") (EApp (EApp (EVar "labelFallthrough") (EVar "scrut")) (EVar "label"))) (EApp (EApp (EMethodRef "map") (ELam ((PVar "a")) (EApp (EApp (EVar "labelFallthroughArm") (EVar "a")) (EVar "label")))) (EVar "arms"))) (EVar "tree")))
-(DFunDef false "labelFallthrough" ((PAs "e" (POr (PCon "CLit" PWild) (PCon "CLam" PWild PWild) (PCon "CMatch" PWild PWild) (PCon "CBinPrim" PWild PWild PWild PWild PWild) (PCon "CUnOp" PWild PWild PWild) (PCon "CTuple" PWild) (PCon "CList" PWild) (PCon "CRecord" PWild PWild) (PCon "CFieldAccess" PWild PWild PWild PWild) (PCon "CRecordUpdate" PWild PWild PWild) (PCon "CVariantUpdate" PWild PWild PWild) (PCon "CArray" PWild) (PCon "CRangeList" PWild PWild PWild) (PCon "CRangeArray" PWild PWild PWild) (PCon "CMethod" PWild PWild) (PCon "CDict" PWild PWild))) PWild) (EVar "e"))
+(DFunDef false "labelFallthrough" ((PAs "e" (POr (PCon "CLit" PWild) (PCon "CLam" PWild PWild) (PCon "CMatch" PWild PWild) (PCon "CBinPrim" PWild PWild PWild PWild PWild) (PCon "CUnOp" PWild PWild PWild) (PCon "CTuple" PWild) (PCon "CList" PWild) (PCon "CRecord" PWild PWild) (PCon "CFieldAccess" PWild PWild PWild PWild) (PCon "CRecordUpdate" PWild PWild PWild) (PCon "CVariantUpdate" PWild PWild PWild) (PCon "CArray" PWild) (PCon "CRangeList" PWild PWild PWild) (PCon "CRangeArray" PWild PWild PWild) (PCon "CMethod" PWild PWild) (PCon "CDict" PWild PWild) (PCon "CStatic" PWild))) PWild) (EVar "e"))
 (DTypeSig false "labelFallthroughStmt" (TyFun (TyCon "CStmt") (TyFun (TyCon "String") (TyCon "CStmt"))))
 (DFunDef false "labelFallthroughStmt" ((PCon "CSExpr" (PVar "e")) (PVar "label")) (EApp (EVar "CSExpr") (EApp (EApp (EVar "labelFallthrough") (EVar "e")) (EVar "label"))))
 (DFunDef false "labelFallthroughStmt" ((PCon "CSLet" (PVar "rf") (PVar "p") (PVar "e")) (PVar "label")) (EApp (EApp (EApp (EVar "CSLet") (EVar "rf")) (EVar "p")) (EApp (EApp (EVar "labelFallthrough") (EVar "e")) (EVar "label"))))
@@ -1002,12 +1012,14 @@ bindingOrigin name (Loc f line col _ _) = SymbolOrigin name f line col
 (DFunDef false "rngBound" (PWild) (ELit (LInt 0)))
 (DTypeSig true "appParts" (TyFun (TyCon "CExpr") (TyTuple (TyCon "CExpr") (TyApp (TyCon "List") (TyCon "CExpr")) (TyCon "CallMode"))))
 (DFunDef false "appParts" ((PCon "CApp" (PVar "hd") (PVar "args") (PCon "CallSite" (PVar "mode") PWild))) (ETuple (EVar "hd") (EVar "args") (EVar "mode")))
+(DFunDef false "appParts" ((PCon "CStatic" (PVar "e"))) (EApp (EVar "appParts") (EVar "e")))
 (DFunDef false "appParts" ((PVar "other")) (ETuple (EVar "other") (EListLit) (EVar "CallDynamic")))
 (DTypeSig true "isExactCall" (TyFun (TyCon "CallMode") (TyCon "Bool")))
 (DFunDef false "isExactCall" ((PCon "CallExact")) (EVar "True"))
 (DFunDef false "isExactCall" (PWild) (EVar "False"))
 (DTypeSig true "isTailCall" (TyFun (TyCon "CExpr") (TyCon "Bool")))
 (DFunDef false "isTailCall" ((PCon "CApp" PWild PWild (PCon "CallSite" PWild (PVar "flag")))) (EVar "flag"))
+(DFunDef false "isTailCall" ((PCon "CStatic" (PVar "e"))) (EApp (EVar "isTailCall") (EVar "e")))
 (DFunDef false "isTailCall" (PWild) (EVar "False"))
 (DTypeSig true "implEntryDeclaredArity" (TyFun (TyCon "CImplEntry") (TyCon "Int")))
 (DFunDef false "implEntryDeclaredArity" ((PCon "CImplEntry" PWild PWild (PVar "declared") PWild)) (EVar "declared"))

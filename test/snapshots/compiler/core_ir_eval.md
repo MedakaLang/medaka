@@ -1,5 +1,5 @@
 # META
-source_lines=914
+source_lines=915
 stages=DESUGAR,MARK
 # SOURCE
 -- Core IR evaluator — STAGE2-DESIGN §2.1's "trivial Core-IR tree-walker" that
@@ -176,6 +176,7 @@ ceval env (CMethod name (MethodEvidence iface _ route implRoutes methRoutes)) =
     methodAtNarrow env name (narrowToIface iface (lookupEnv env name)) routed
   applyMethodDicts env name routed narrowed fwdReqs implRoutes methRoutes
 ceval env (CDict name routes) = applyDicts env (lookupEnv env name) routes
+ceval env (CStatic e) = ceval env e
 ceval _ _ = panic "core_ir ceval: unsupported node"
 
 cevalField : EvalEnv (Value e) -> CField -> <e> (String, Value e)
@@ -954,6 +955,7 @@ cevalModulesOutputFacts facts preludeDecls modules =
 (DFunDef false "ceval" ((PVar "env") (PCon "CRangeArray" (PVar "lo") (PVar "hi") (PVar "incl"))) (EApp (EApp (EApp (EApp (EVar "evalRange") (EApp (EApp (EVar "ceval") (EVar "env")) (EVar "lo"))) (EApp (EApp (EVar "ceval") (EVar "env")) (EVar "hi"))) (EVar "incl")) (EVar "rangeArrayMk")))
 (DFunDef false "ceval" ((PVar "env") (PCon "CMethod" (PVar "name") (PCon "MethodEvidence" (PVar "iface") PWild (PVar "route") (PVar "implRoutes") (PVar "methRoutes")))) (EBlock (DoLet false false (PVar "routed") (EApp (EApp (EApp (EVar "requireMethodRoute") (EVar "name")) (EVar "iface")) (EVar "route"))) (DoLet false false (PTuple (PVar "narrowed") (PVar "fwdReqs")) (EApp (EApp (EApp (EApp (EVar "methodAtNarrow") (EVar "env")) (EVar "name")) (EApp (EApp (EVar "narrowToIface") (EVar "iface")) (EApp (EApp (EVar "lookupEnv") (EVar "env")) (EVar "name")))) (EVar "routed"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "applyMethodDicts") (EVar "env")) (EVar "name")) (EVar "routed")) (EVar "narrowed")) (EVar "fwdReqs")) (EVar "implRoutes")) (EVar "methRoutes")))))
 (DFunDef false "ceval" ((PVar "env") (PCon "CDict" (PVar "name") (PVar "routes"))) (EApp (EApp (EApp (EVar "applyDicts") (EVar "env")) (EApp (EApp (EVar "lookupEnv") (EVar "env")) (EVar "name"))) (EVar "routes")))
+(DFunDef false "ceval" ((PVar "env") (PCon "CStatic" (PVar "e"))) (EApp (EApp (EVar "ceval") (EVar "env")) (EVar "e")))
 (DFunDef false "ceval" (PWild PWild) (EApp (EVar "panic") (ELit (LString "core_ir ceval: unsupported node"))))
 (DTypeSig false "cevalField" (TyFun (TyApp (TyCon "EvalEnv") (TyApp (TyCon "Value") (TyVar "e"))) (TyFun (TyCon "CField") (TyEffect () (Some "e") (TyTuple (TyCon "String") (TyApp (TyCon "Value") (TyVar "e")))))))
 (DFunDef false "cevalField" ((PVar "env") (PCon "CField" (PVar "k") PWild (PVar "e"))) (ETuple (EVar "k") (EApp (EApp (EVar "ceval") (EVar "env")) (EVar "e"))))
@@ -1158,6 +1160,7 @@ cevalModulesOutputFacts facts preludeDecls modules =
 (DFunDef false "ceval" ((PVar "env") (PCon "CRangeArray" (PVar "lo") (PVar "hi") (PVar "incl"))) (EApp (EApp (EApp (EApp (EVar "evalRange") (EApp (EApp (EVar "ceval") (EVar "env")) (EVar "lo"))) (EApp (EApp (EVar "ceval") (EVar "env")) (EVar "hi"))) (EVar "incl")) (EVar "rangeArrayMk")))
 (DFunDef false "ceval" ((PVar "env") (PCon "CMethod" (PVar "name") (PCon "MethodEvidence" (PVar "iface") PWild (PVar "route") (PVar "implRoutes") (PVar "methRoutes")))) (EBlock (DoLet false false (PVar "routed") (EApp (EApp (EApp (EVar "requireMethodRoute") (EVar "name")) (EVar "iface")) (EVar "route"))) (DoLet false false (PTuple (PVar "narrowed") (PVar "fwdReqs")) (EApp (EApp (EApp (EApp (EVar "methodAtNarrow") (EVar "env")) (EVar "name")) (EApp (EApp (EVar "narrowToIface") (EVar "iface")) (EApp (EApp (EVar "lookupEnv") (EVar "env")) (EVar "name")))) (EVar "routed"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "applyMethodDicts") (EVar "env")) (EVar "name")) (EVar "routed")) (EVar "narrowed")) (EVar "fwdReqs")) (EVar "implRoutes")) (EVar "methRoutes")))))
 (DFunDef false "ceval" ((PVar "env") (PCon "CDict" (PVar "name") (PVar "routes"))) (EApp (EApp (EApp (EVar "applyDicts") (EVar "env")) (EApp (EApp (EVar "lookupEnv") (EVar "env")) (EVar "name"))) (EVar "routes")))
+(DFunDef false "ceval" ((PVar "env") (PCon "CStatic" (PVar "e"))) (EApp (EApp (EVar "ceval") (EVar "env")) (EVar "e")))
 (DFunDef false "ceval" (PWild PWild) (EApp (EVar "panic") (ELit (LString "core_ir ceval: unsupported node"))))
 (DTypeSig false "cevalField" (TyFun (TyApp (TyCon "EvalEnv") (TyApp (TyCon "Value") (TyVar "e"))) (TyFun (TyCon "CField") (TyEffect () (Some "e") (TyTuple (TyCon "String") (TyApp (TyCon "Value") (TyVar "e")))))))
 (DFunDef false "cevalField" ((PVar "env") (PCon "CField" (PVar "k") PWild (PVar "e"))) (ETuple (EVar "k") (EApp (EApp (EVar "ceval") (EVar "env")) (EVar "e"))))

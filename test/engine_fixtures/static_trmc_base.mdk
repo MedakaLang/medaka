@@ -1,0 +1,12 @@
+-- Static data: the base case of a tail-recursive-modulo-cons function returns a
+-- constant list, which the callers extend.  Filling a TMC hole must never write
+-- into that shared constant.  Expected (by hand): the results 0..1 followed by the
+-- base [10, 20]; the base itself is unchanged after every extension.
+upTo : Int -> Int -> List Int
+upTo i n = if i >= n then [10, 20] else i :: upTo (i + 1) n
+
+main =
+  let a = upTo 0 2
+  let b = upTo 5 5
+  let c = 99 :: b
+  (a, b, c, upTo 5 5)

@@ -1,0 +1,4 @@
+defines base 28743 head 28743; distinct keys base 20112 head 20112
+alloc sites base 35902 head 32357 (-3545)
+keys present only in head: 0; keys only in base: 0
+keys with head > base: 0; keys with head < base: 642

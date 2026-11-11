@@ -170,6 +170,12 @@ wasmFamily W7Aexbits = "aexbits"
 wasmFamily W7Rub = "rub"
 wasmFamily W7Divr = "divr"
 
+-- The name prefix of every hoisted constant global; the Wasm emitter recognises a
+-- read of one by it.
+export
+constGlobalPrefix : String
+constGlobalPrefix = "g.const."
+
 export
 wasmName : WasmName -> String
 wasmName (WUserFunction name) = "f.user." ++ encodeComponent name
@@ -186,7 +192,7 @@ wasmName (WSyntheticLocal family ordinal) =
   "s.\{wasmFamily family}.\{intToString ordinal}"
 wasmName (WJSImport name) = "f.js.import." ++ encodeComponent name
 wasmName (WJSWrapper name) = "f.js.wrapper." ++ encodeComponent name
-wasmName (WConstGlobal i) = "g.const." ++ intToString i
+wasmName (WConstGlobal i) = constGlobalPrefix ++ intToString i
 wasmName (WDispatchHead root) = "g.dispatch.head." ++ encodeComponent root
 wasmName (WDispatchDest root) = "g.dispatch.dest." ++ encodeComponent root
 wasmName (WDispatchFirst root) = "g.dispatch.first." ++ encodeComponent root

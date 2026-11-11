@@ -1,5 +1,5 @@
 # META
-source_lines=774
+source_lines=795
 stages=DESUGAR,MARK
 # SOURCE
 import types.symbol_origins.{CoreSymbolOrigins, SymbolOrigin(..)}
@@ -144,6 +144,10 @@ public export data CExpr =
   --   CDict   = a constrained-function occurrence, one Route per `=>` constraint.
   | CMethod String MethodEvidence
   | CDict String (List Route)
+  -- a marker over an expression that is immutable data fixed at compile time.
+  -- Invariant: the wrapped expression is closed (reads no local), has no effect
+  -- and contains no `CStatic`.  Every engine evaluates `CStatic e` as `e`.
+  | CStatic CExpr
 
 -- The evidence a method occurrence carries, exactly as elaboration published it
 -- (`route_key.evMethodRoutesIn`): the interface word (`""` when the occurrence
@@ -578,7 +582,23 @@ obviousRuntimeType (CLit (LInt _)) = None
 obviousRuntimeType (CLit l) = Some (litRuntimeType l)
 obviousRuntimeType (CTuple _) = Some RTCon
 obviousRuntimeType (CList _) = Some RTCon
+obviousRuntimeType (CStatic e) = obviousRuntimeType e
 obviousRuntimeType _ = None
+
+-- The expression a `CStatic` marks; any other expression as it is.
+export
+unwrapStatic : CExpr -> CExpr
+unwrapStatic (CStatic e) = e
+unwrapStatic e = e
+
+-- An Int in [-i31Bound, i31Bound) is an unboxed Wasm i31 immediate; one
+-- outside it boxes.  The Wasm backend's literal emission and the static-data
+-- marker both depend on this range, so they must agree on it.  The marker
+-- takes the open interval (-i31Bound, i31Bound): one value narrower, which is
+-- conservative.
+export
+i31Bound : Int
+i31Bound = 1073741824
 
 export
 litRuntimeType : Lit -> RuntimeType
@@ -751,6 +771,7 @@ mapExprBinders f (CRangeArray lo hi incl) =
 mapExprBinders f (CBlock stmts) = CBlock (map (mapStmtBinders f) stmts)
 mapExprBinders _ (CMethod name ev) = CMethod name ev
 mapExprBinders _ (CDict name rs) = CDict name rs
+mapExprBinders f (CStatic e) = CStatic (mapExprBinders f e)
 
 mapFieldBinders : BinderWalk -> CField -> CField
 mapFieldBinders f (CField k o e) = CField k o (mapExprBinders f e)
@@ -785,7 +806,7 @@ mapStmtBinders f (CSAssign x e) = CSAssign x (mapExprBinders f e)
 (DUse false (UseGroup ("ir" "extern_types") ((mem "ExternDeclFact" false))))
 (DUse false (UseGroup ("types" "runtime_types") ((mem "BinderRow" true) (mem "RuntimeType" true))))
 (DUse false (UseGroup ("support" "util") ((mem "lenKey" false) (mem "reverseL" false) (mem "startsWith" false))))
-(DData Public "CExpr" () ((variant "CLit" (ConPos (TyCon "Lit"))) (variant "CVar" (ConPos (TyCon "String") (TyCon "Addr"))) (variant "CApp" (ConPos (TyCon "CExpr") (TyApp (TyCon "List") (TyCon "CExpr")) (TyCon "CallSite"))) (variant "CLam" (ConPos (TyApp (TyCon "List") (TyCon "Pat")) (TyCon "CExpr"))) (variant "CLet" (ConPos (TyCon "Bool") (TyCon "Pat") (TyCon "CExpr") (TyCon "CExpr"))) (variant "CLetGroup" (ConPos (TyApp (TyCon "List") (TyCon "CBind")) (TyCon "CExpr"))) (variant "CMatch" (ConPos (TyCon "CExpr") (TyApp (TyCon "List") (TyCon "CArm")))) (variant "CDecision" (ConPos (TyCon "CExpr") (TyApp (TyCon "List") (TyCon "CArm")) (TyCon "CTree"))) (variant "CIf" (ConPos (TyCon "CExpr") (TyCon "CExpr") (TyCon "CExpr"))) (variant "CBinPrim" (ConPos (TyCon "String") (TyCon "CExpr") (TyCon "CExpr") (TyCon "String") (TyCon "Loc"))) (variant "CUnOp" (ConPos (TyCon "String") (TyCon "CExpr") (TyCon "Loc"))) (variant "CTuple" (ConPos (TyApp (TyCon "List") (TyCon "CExpr")))) (variant "CList" (ConPos (TyApp (TyCon "List") (TyCon "CExpr")))) (variant "CRecord" (ConPos (TyCon "String") (TyApp (TyCon "List") (TyCon "CField")))) (variant "CFieldAccess" (ConPos (TyCon "CExpr") (TyCon "String") (TyCon "String") (TyCon "Int"))) (variant "CRecordUpdate" (ConPos (TyCon "String") (TyCon "CExpr") (TyApp (TyCon "List") (TyCon "CField")))) (variant "CVariantUpdate" (ConPos (TyCon "String") (TyCon "CExpr") (TyApp (TyCon "List") (TyCon "CField")))) (variant "CArray" (ConPos (TyApp (TyCon "List") (TyCon "CExpr")))) (variant "CRangeList" (ConPos (TyCon "CExpr") (TyCon "CExpr") (TyCon "Bool"))) (variant "CRangeArray" (ConPos (TyCon "CExpr") (TyCon "CExpr") (TyCon "Bool"))) (variant "CBlock" (ConPos (TyApp (TyCon "List") (TyCon "CStmt")))) (variant "CMethod" (ConPos (TyCon "String") (TyCon "MethodEvidence"))) (variant "CDict" (ConPos (TyCon "String") (TyApp (TyCon "List") (TyCon "Route"))))) ())
+(DData Public "CExpr" () ((variant "CLit" (ConPos (TyCon "Lit"))) (variant "CVar" (ConPos (TyCon "String") (TyCon "Addr"))) (variant "CApp" (ConPos (TyCon "CExpr") (TyApp (TyCon "List") (TyCon "CExpr")) (TyCon "CallSite"))) (variant "CLam" (ConPos (TyApp (TyCon "List") (TyCon "Pat")) (TyCon "CExpr"))) (variant "CLet" (ConPos (TyCon "Bool") (TyCon "Pat") (TyCon "CExpr") (TyCon "CExpr"))) (variant "CLetGroup" (ConPos (TyApp (TyCon "List") (TyCon "CBind")) (TyCon "CExpr"))) (variant "CMatch" (ConPos (TyCon "CExpr") (TyApp (TyCon "List") (TyCon "CArm")))) (variant "CDecision" (ConPos (TyCon "CExpr") (TyApp (TyCon "List") (TyCon "CArm")) (TyCon "CTree"))) (variant "CIf" (ConPos (TyCon "CExpr") (TyCon "CExpr") (TyCon "CExpr"))) (variant "CBinPrim" (ConPos (TyCon "String") (TyCon "CExpr") (TyCon "CExpr") (TyCon "String") (TyCon "Loc"))) (variant "CUnOp" (ConPos (TyCon "String") (TyCon "CExpr") (TyCon "Loc"))) (variant "CTuple" (ConPos (TyApp (TyCon "List") (TyCon "CExpr")))) (variant "CList" (ConPos (TyApp (TyCon "List") (TyCon "CExpr")))) (variant "CRecord" (ConPos (TyCon "String") (TyApp (TyCon "List") (TyCon "CField")))) (variant "CFieldAccess" (ConPos (TyCon "CExpr") (TyCon "String") (TyCon "String") (TyCon "Int"))) (variant "CRecordUpdate" (ConPos (TyCon "String") (TyCon "CExpr") (TyApp (TyCon "List") (TyCon "CField")))) (variant "CVariantUpdate" (ConPos (TyCon "String") (TyCon "CExpr") (TyApp (TyCon "List") (TyCon "CField")))) (variant "CArray" (ConPos (TyApp (TyCon "List") (TyCon "CExpr")))) (variant "CRangeList" (ConPos (TyCon "CExpr") (TyCon "CExpr") (TyCon "Bool"))) (variant "CRangeArray" (ConPos (TyCon "CExpr") (TyCon "CExpr") (TyCon "Bool"))) (variant "CBlock" (ConPos (TyApp (TyCon "List") (TyCon "CStmt")))) (variant "CMethod" (ConPos (TyCon "String") (TyCon "MethodEvidence"))) (variant "CDict" (ConPos (TyCon "String") (TyApp (TyCon "List") (TyCon "Route")))) (variant "CStatic" (ConPos (TyCon "CExpr")))) ())
 (DData Public "MethodEvidence" () ((variant "MethodEvidence" (ConNamed (field "meIface" (TyCon "String")) (field "meArity" (TyCon "Int")) (field "meDispatch" (TyCon "Route")) (field "mePrereqs" (TyApp (TyCon "List") (TyCon "Route"))) (field "meContext" (TyApp (TyCon "List") (TyCon "Route")))))) ())
 (DTypeSig true "givenNames" (TyFun (TyCon "Route") (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "givenNames" ((PCon "RDict" (PVar "d"))) (EListLit (EVar "d")))
@@ -877,7 +898,13 @@ mapStmtBinders f (CSAssign x e) = CSAssign x (mapExprBinders f e)
 (DFunDef false "obviousRuntimeType" ((PCon "CLit" (PVar "l"))) (EApp (EVar "Some") (EApp (EVar "litRuntimeType") (EVar "l"))))
 (DFunDef false "obviousRuntimeType" ((PCon "CTuple" PWild)) (EApp (EVar "Some") (EVar "RTCon")))
 (DFunDef false "obviousRuntimeType" ((PCon "CList" PWild)) (EApp (EVar "Some") (EVar "RTCon")))
+(DFunDef false "obviousRuntimeType" ((PCon "CStatic" (PVar "e"))) (EApp (EVar "obviousRuntimeType") (EVar "e")))
 (DFunDef false "obviousRuntimeType" (PWild) (EVar "None"))
+(DTypeSig true "unwrapStatic" (TyFun (TyCon "CExpr") (TyCon "CExpr")))
+(DFunDef false "unwrapStatic" ((PCon "CStatic" (PVar "e"))) (EVar "e"))
+(DFunDef false "unwrapStatic" ((PVar "e")) (EVar "e"))
+(DTypeSig true "i31Bound" (TyCon "Int"))
+(DFunDef false "i31Bound" () (ELit (LInt 1073741824)))
 (DTypeSig true "litRuntimeType" (TyFun (TyCon "Lit") (TyCon "RuntimeType")))
 (DFunDef false "litRuntimeType" ((PCon "LInt" PWild)) (EVar "RTInt"))
 (DFunDef false "litRuntimeType" ((PCon "LFloat" PWild)) (EVar "RTFloat"))
@@ -944,6 +971,7 @@ mapStmtBinders f (CSAssign x e) = CSAssign x (mapExprBinders f e)
 (DFunDef false "mapExprBinders" ((PVar "f") (PCon "CBlock" (PVar "stmts"))) (EApp (EVar "CBlock") (EApp (EApp (EVar "map") (EApp (EVar "mapStmtBinders") (EVar "f"))) (EVar "stmts"))))
 (DFunDef false "mapExprBinders" (PWild (PCon "CMethod" (PVar "name") (PVar "ev"))) (EApp (EApp (EVar "CMethod") (EVar "name")) (EVar "ev")))
 (DFunDef false "mapExprBinders" (PWild (PCon "CDict" (PVar "name") (PVar "rs"))) (EApp (EApp (EVar "CDict") (EVar "name")) (EVar "rs")))
+(DFunDef false "mapExprBinders" ((PVar "f") (PCon "CStatic" (PVar "e"))) (EApp (EVar "CStatic") (EApp (EApp (EVar "mapExprBinders") (EVar "f")) (EVar "e"))))
 (DTypeSig false "mapFieldBinders" (TyFun (TyCon "BinderWalk") (TyFun (TyCon "CField") (TyCon "CField"))))
 (DFunDef false "mapFieldBinders" ((PVar "f") (PCon "CField" (PVar "k") (PVar "o") (PVar "e"))) (EApp (EApp (EApp (EVar "CField") (EVar "k")) (EVar "o")) (EApp (EApp (EVar "mapExprBinders") (EVar "f")) (EVar "e"))))
 (DTypeSig false "mapArmBinders" (TyFun (TyCon "BinderWalk") (TyFun (TyCon "CArm") (TyCon "CArm"))))
@@ -965,7 +993,7 @@ mapStmtBinders f (CSAssign x e) = CSAssign x (mapExprBinders f e)
 (DUse false (UseGroup ("ir" "extern_types") ((mem "ExternDeclFact" false))))
 (DUse false (UseGroup ("types" "runtime_types") ((mem "BinderRow" true) (mem "RuntimeType" true))))
 (DUse false (UseGroup ("support" "util") ((mem "lenKey" false) (mem "reverseL" false) (mem "startsWith" false))))
-(DData Public "CExpr" () ((variant "CLit" (ConPos (TyCon "Lit"))) (variant "CVar" (ConPos (TyCon "String") (TyCon "Addr"))) (variant "CApp" (ConPos (TyCon "CExpr") (TyApp (TyCon "List") (TyCon "CExpr")) (TyCon "CallSite"))) (variant "CLam" (ConPos (TyApp (TyCon "List") (TyCon "Pat")) (TyCon "CExpr"))) (variant "CLet" (ConPos (TyCon "Bool") (TyCon "Pat") (TyCon "CExpr") (TyCon "CExpr"))) (variant "CLetGroup" (ConPos (TyApp (TyCon "List") (TyCon "CBind")) (TyCon "CExpr"))) (variant "CMatch" (ConPos (TyCon "CExpr") (TyApp (TyCon "List") (TyCon "CArm")))) (variant "CDecision" (ConPos (TyCon "CExpr") (TyApp (TyCon "List") (TyCon "CArm")) (TyCon "CTree"))) (variant "CIf" (ConPos (TyCon "CExpr") (TyCon "CExpr") (TyCon "CExpr"))) (variant "CBinPrim" (ConPos (TyCon "String") (TyCon "CExpr") (TyCon "CExpr") (TyCon "String") (TyCon "Loc"))) (variant "CUnOp" (ConPos (TyCon "String") (TyCon "CExpr") (TyCon "Loc"))) (variant "CTuple" (ConPos (TyApp (TyCon "List") (TyCon "CExpr")))) (variant "CList" (ConPos (TyApp (TyCon "List") (TyCon "CExpr")))) (variant "CRecord" (ConPos (TyCon "String") (TyApp (TyCon "List") (TyCon "CField")))) (variant "CFieldAccess" (ConPos (TyCon "CExpr") (TyCon "String") (TyCon "String") (TyCon "Int"))) (variant "CRecordUpdate" (ConPos (TyCon "String") (TyCon "CExpr") (TyApp (TyCon "List") (TyCon "CField")))) (variant "CVariantUpdate" (ConPos (TyCon "String") (TyCon "CExpr") (TyApp (TyCon "List") (TyCon "CField")))) (variant "CArray" (ConPos (TyApp (TyCon "List") (TyCon "CExpr")))) (variant "CRangeList" (ConPos (TyCon "CExpr") (TyCon "CExpr") (TyCon "Bool"))) (variant "CRangeArray" (ConPos (TyCon "CExpr") (TyCon "CExpr") (TyCon "Bool"))) (variant "CBlock" (ConPos (TyApp (TyCon "List") (TyCon "CStmt")))) (variant "CMethod" (ConPos (TyCon "String") (TyCon "MethodEvidence"))) (variant "CDict" (ConPos (TyCon "String") (TyApp (TyCon "List") (TyCon "Route"))))) ())
+(DData Public "CExpr" () ((variant "CLit" (ConPos (TyCon "Lit"))) (variant "CVar" (ConPos (TyCon "String") (TyCon "Addr"))) (variant "CApp" (ConPos (TyCon "CExpr") (TyApp (TyCon "List") (TyCon "CExpr")) (TyCon "CallSite"))) (variant "CLam" (ConPos (TyApp (TyCon "List") (TyCon "Pat")) (TyCon "CExpr"))) (variant "CLet" (ConPos (TyCon "Bool") (TyCon "Pat") (TyCon "CExpr") (TyCon "CExpr"))) (variant "CLetGroup" (ConPos (TyApp (TyCon "List") (TyCon "CBind")) (TyCon "CExpr"))) (variant "CMatch" (ConPos (TyCon "CExpr") (TyApp (TyCon "List") (TyCon "CArm")))) (variant "CDecision" (ConPos (TyCon "CExpr") (TyApp (TyCon "List") (TyCon "CArm")) (TyCon "CTree"))) (variant "CIf" (ConPos (TyCon "CExpr") (TyCon "CExpr") (TyCon "CExpr"))) (variant "CBinPrim" (ConPos (TyCon "String") (TyCon "CExpr") (TyCon "CExpr") (TyCon "String") (TyCon "Loc"))) (variant "CUnOp" (ConPos (TyCon "String") (TyCon "CExpr") (TyCon "Loc"))) (variant "CTuple" (ConPos (TyApp (TyCon "List") (TyCon "CExpr")))) (variant "CList" (ConPos (TyApp (TyCon "List") (TyCon "CExpr")))) (variant "CRecord" (ConPos (TyCon "String") (TyApp (TyCon "List") (TyCon "CField")))) (variant "CFieldAccess" (ConPos (TyCon "CExpr") (TyCon "String") (TyCon "String") (TyCon "Int"))) (variant "CRecordUpdate" (ConPos (TyCon "String") (TyCon "CExpr") (TyApp (TyCon "List") (TyCon "CField")))) (variant "CVariantUpdate" (ConPos (TyCon "String") (TyCon "CExpr") (TyApp (TyCon "List") (TyCon "CField")))) (variant "CArray" (ConPos (TyApp (TyCon "List") (TyCon "CExpr")))) (variant "CRangeList" (ConPos (TyCon "CExpr") (TyCon "CExpr") (TyCon "Bool"))) (variant "CRangeArray" (ConPos (TyCon "CExpr") (TyCon "CExpr") (TyCon "Bool"))) (variant "CBlock" (ConPos (TyApp (TyCon "List") (TyCon "CStmt")))) (variant "CMethod" (ConPos (TyCon "String") (TyCon "MethodEvidence"))) (variant "CDict" (ConPos (TyCon "String") (TyApp (TyCon "List") (TyCon "Route")))) (variant "CStatic" (ConPos (TyCon "CExpr")))) ())
 (DData Public "MethodEvidence" () ((variant "MethodEvidence" (ConNamed (field "meIface" (TyCon "String")) (field "meArity" (TyCon "Int")) (field "meDispatch" (TyCon "Route")) (field "mePrereqs" (TyApp (TyCon "List") (TyCon "Route"))) (field "meContext" (TyApp (TyCon "List") (TyCon "Route")))))) ())
 (DTypeSig true "givenNames" (TyFun (TyCon "Route") (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "givenNames" ((PCon "RDict" (PVar "d"))) (EListLit (EVar "d")))
@@ -1057,7 +1085,13 @@ mapStmtBinders f (CSAssign x e) = CSAssign x (mapExprBinders f e)
 (DFunDef false "obviousRuntimeType" ((PCon "CLit" (PVar "l"))) (EApp (EVar "Some") (EApp (EVar "litRuntimeType") (EVar "l"))))
 (DFunDef false "obviousRuntimeType" ((PCon "CTuple" PWild)) (EApp (EVar "Some") (EVar "RTCon")))
 (DFunDef false "obviousRuntimeType" ((PCon "CList" PWild)) (EApp (EVar "Some") (EVar "RTCon")))
+(DFunDef false "obviousRuntimeType" ((PCon "CStatic" (PVar "e"))) (EApp (EVar "obviousRuntimeType") (EVar "e")))
 (DFunDef false "obviousRuntimeType" (PWild) (EVar "None"))
+(DTypeSig true "unwrapStatic" (TyFun (TyCon "CExpr") (TyCon "CExpr")))
+(DFunDef false "unwrapStatic" ((PCon "CStatic" (PVar "e"))) (EVar "e"))
+(DFunDef false "unwrapStatic" ((PVar "e")) (EVar "e"))
+(DTypeSig true "i31Bound" (TyCon "Int"))
+(DFunDef false "i31Bound" () (ELit (LInt 1073741824)))
 (DTypeSig true "litRuntimeType" (TyFun (TyCon "Lit") (TyCon "RuntimeType")))
 (DFunDef false "litRuntimeType" ((PCon "LInt" PWild)) (EVar "RTInt"))
 (DFunDef false "litRuntimeType" ((PCon "LFloat" PWild)) (EVar "RTFloat"))
@@ -1124,6 +1158,7 @@ mapStmtBinders f (CSAssign x e) = CSAssign x (mapExprBinders f e)
 (DFunDef false "mapExprBinders" ((PVar "f") (PCon "CBlock" (PVar "stmts"))) (EApp (EVar "CBlock") (EApp (EApp (EMethodRef "map") (EApp (EVar "mapStmtBinders") (EVar "f"))) (EVar "stmts"))))
 (DFunDef false "mapExprBinders" (PWild (PCon "CMethod" (PVar "name") (PVar "ev"))) (EApp (EApp (EVar "CMethod") (EVar "name")) (EVar "ev")))
 (DFunDef false "mapExprBinders" (PWild (PCon "CDict" (PVar "name") (PVar "rs"))) (EApp (EApp (EVar "CDict") (EVar "name")) (EVar "rs")))
+(DFunDef false "mapExprBinders" ((PVar "f") (PCon "CStatic" (PVar "e"))) (EApp (EVar "CStatic") (EApp (EApp (EVar "mapExprBinders") (EVar "f")) (EVar "e"))))
 (DTypeSig false "mapFieldBinders" (TyFun (TyCon "BinderWalk") (TyFun (TyCon "CField") (TyCon "CField"))))
 (DFunDef false "mapFieldBinders" ((PVar "f") (PCon "CField" (PVar "k") (PVar "o") (PVar "e"))) (EApp (EApp (EApp (EVar "CField") (EVar "k")) (EVar "o")) (EApp (EApp (EVar "mapExprBinders") (EVar "f")) (EVar "e"))))
 (DTypeSig false "mapArmBinders" (TyFun (TyCon "BinderWalk") (TyFun (TyCon "CArm") (TyCon "CArm"))))

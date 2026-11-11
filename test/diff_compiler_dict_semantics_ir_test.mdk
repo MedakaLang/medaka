@@ -380,21 +380,21 @@ table = [
   ),
   (
     "b1-p4-super-slot-colliding-heads/main.mdk",
-    "B-2.2-b1 SLOT-WORD SPLIT, RE-DERIVED UNDER #993 AND #1403: the call passes ONE constant whose cell CARRIES the super -- `@mdk_dc.program.1` is the declared `Deriv (Box Int)` dict, whose word is its canonical key even though its head is unique (-2515820251573694772 is hashName \"deriv::Deriv<pipe>(t.Box Int)<pipe>\"), with the `Base (Box Int)` cell as its field 1",
+    "B-2.2-b1 SLOT-WORD SPLIT, RE-DERIVED UNDER #993 AND #1403: the call passes ONE constant whose cell CARRIES the super -- `@mdk.gen.dictcell.program..2` is the declared `Deriv (Box Int)` dict, whose word is its canonical key even though its head is unique (-2515820251573694772 is hashName \"deriv::Deriv<pipe>(t.Box Int)<pipe>\"), with the `Base (Box Int)` cell as its field 1",
     "HAS",
-    "^@mdk\\.gen\\.dictcell\\.70726f6772616d\\.\\.1 = internal constant \\[3 x i64\\] \\[i64 -2515820251573694772, i64 ptrtoint \\(ptr @mdk\\.gen\\.dictcell\\.70726f6772616d\\.\\.0 to i64\\), i64 ptrtoint \\(ptr @mdk\\.slotclosure\\.[0-9a-f]+\\.64746167 to i64\\)\\]",
+    "^@mdk\\.gen\\.dictcell\\.70726f6772616d\\.\\.2 = internal constant \\[3 x i64\\] \\[i64 -2515820251573694772, i64 ptrtoint \\(ptr @mdk\\.gen\\.dictcell\\.70726f6772616d\\.\\.1 to i64\\), i64 ptrtoint \\(ptr @mdk\\.slotclosure\\.[0-9a-f]+\\.64746167 to i64\\)\\]",
   ),
   (
     "b1-p4-super-slot-colliding-heads/main.mdk",
     "B-2.2-b1 SLOT-WORD SPLIT, the super half: the `Base (Box Int)` cell's word is its identity-bearing canonical key (hashName \"base::Base<pipe>(t.Box Int)<pipe>\"), distinct from its sub's -- the property #1113 needs, inside one dictionary",
     "HAS",
-    "^@mdk\\.gen\\.dictcell\\.70726f6772616d\\.\\.0 = internal constant \\[2 x i64\\] \\[i64 -2615642343577690482, i64 ptrtoint \\(ptr @mdk\\.slotclosure\\.[0-9a-f]+\\.62746167 to i64\\)\\]",
+    "^@mdk\\.gen\\.dictcell\\.70726f6772616d\\.\\.1 = internal constant \\[2 x i64\\] \\[i64 -2615642343577690482, i64 ptrtoint \\(ptr @mdk\\.slotclosure\\.[0-9a-f]+\\.62746167 to i64\\)\\]",
   ),
   (
     "b1-p4-super-slot-colliding-heads/main.mdk",
     "B-2.2-b1 SLOT-WORD SPLIT, the call: `both` receives that one constant",
     "HAS",
-    "call tailcc i64 @mdk\\.user\\.6d36643631363936655f5f626f7468\\(i64 ptrtoint \\(ptr @mdk\\.gen\\.dictcell\\.70726f6772616d\\.\\.1 to i64\\),",
+    "call tailcc i64 @mdk\\.user\\.6d36643631363936655f5f626f7468\\(i64 ptrtoint \\(ptr @mdk\\.gen\\.dictcell\\.70726f6772616d\\.\\.2 to i64\\),",
   ),
   (
     "b1-xmod-same-spelled-iface-impl-selection/main.mdk",
@@ -404,15 +404,15 @@ table = [
   ),
   (
     "b1-xmod-same-spelled-iface-constrained-wrapper/main.mdk",
-    "THE SEGFAULT ASSERTION, HALF 1/3 -- amods generic call site, in `aValue`'s initialiser, is handed dict constant `@mdk.gen.dictcell.program..0` (initialisers are emitted in program scope). On the base arm BOTH wrapper calls were handed ONE constant, so the dispatcher fell through to `unreachable` and the binary faulted. This row and the next are the pair: two call sites, two DIFFERENT constants",
+    "THE SEGFAULT ASSERTION, HALF 1/3 -- amods generic call site, in `aValue`'s initialiser, is handed dict constant `@mdk.gen.dictcell.program..1` (initialisers are emitted in program scope). On the base arm BOTH wrapper calls were handed ONE constant, so the dispatcher fell through to `unreachable` and the binary faulted. This row and the next are the pair: two call sites, two DIFFERENT constants",
     "HAS",
-    "call tailcc i64 @mdk\\.user\\.6d36313664366636345f5f6157726170\\(i64 ptrtoint \\(ptr @mdk\\.gen\\.dictcell\\.70726f6772616d\\.\\.0 to i64\\),",
+    "call tailcc i64 @mdk\\.user\\.6d36313664366636345f5f6157726170\\(i64 ptrtoint \\(ptr @mdk\\.gen\\.dictcell\\.70726f6772616d\\.\\.1 to i64\\),",
   ),
   (
     "b1-xmod-same-spelled-iface-constrained-wrapper/main.mdk",
-    "THE SEGFAULT ASSERTION, HALF 2/3 -- zmods generic call site, in `zValue`'s initialiser, is handed a DIFFERENT constant, `@mdk.gen.dictcell.program..1`. Collapse the two modules same-spelled classes back onto one witness and this row is the one that reds, BEFORE the value row does",
+    "THE SEGFAULT ASSERTION, HALF 2/3 -- zmods generic call site, in `zValue`'s initialiser, is handed a DIFFERENT constant, `@mdk.gen.dictcell.program..3`. Collapse the two modules same-spelled classes back onto one witness and this row is the one that reds, BEFORE the value row does",
     "HAS",
-    "call tailcc i64 @mdk\\.user\\.6d37613664366636345f5f7a57726170\\(i64 ptrtoint \\(ptr @mdk\\.gen\\.dictcell\\.70726f6772616d\\.\\.1 to i64\\),",
+    "call tailcc i64 @mdk\\.user\\.6d37613664366636345f5f7a57726170\\(i64 ptrtoint \\(ptr @mdk\\.gen\\.dictcell\\.70726f6772616d\\.\\.3 to i64\\),",
   ),
   (
     "b1-xmod-same-spelled-iface-constrained-wrapper/main.mdk",

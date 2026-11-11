@@ -180,6 +180,7 @@ refsE (CRangeArray lo hi _) = refsE lo ++ refsE hi
 refsE (CBlock stmts) = flatMap refsStmt stmts
 refsE (CMethod name _) = [name]
 refsE (CDict name _) = [name]
+refsE (CStatic e) = refsE e
 
 refsBind : CBind -> List String
 refsBind (CBind _ clauses _ _) = flatMap refsClause clauses
