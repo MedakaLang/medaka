@@ -1,0 +1,9 @@
+import shape as M
+
+data Box = Box
+
+impl M.Shape Box where
+  area Box = 1
+
+main : Int
+main = 0

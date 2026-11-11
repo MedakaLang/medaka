@@ -359,6 +359,20 @@ test "an expression bound by let rec is rejected unless it is a lambda" =
   checkRecBindNonFunction accepted "f" (ELam [pvar "x"] (EVar "x"))
   expectEqual (["T-NONREC-VALUE-LET"], []) (codesOf rejected, codesOf accepted)
 
+test "a lambda right-hand side wrapped in a location is accepted by let rec at both levels" =
+  let wrapped = ELoc at (ELam [pvar "x"] (EVar "x"))
+  let blockLevel = fresh ()
+  let topLevel = fresh ()
+  let loop = fresh ()
+  checkRecBindNonFunction blockLevel "f" wrapped
+  checkLetRecDecls topLevel [
+    DLetGroup False [LetBind "f" [FunClause [] wrapped] at noBinderId],
+  ]
+  checkRecBindNonFunction loop "loop" (ELoc at (EVar "loop"))
+  expectEqual
+    ([], [], ["T-NONREC-VALUE-LET"])
+    (codesOf blockLevel, codesOf topLevel, codesOf loop)
+
 test "an annotation variable that grounded or collapsed is rejected with T-TYPE-TOO-GENERAL" =
   let grounded = fresh ()
   let collapsed = fresh ()

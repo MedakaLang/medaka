@@ -676,6 +676,28 @@ sumTo n = go 0 n
     go acc k = if k <= 0 then acc else go (acc + k) (k - 1)
 test "where self-rec" = expectEqual 15 (sumTo (5 : Int))
 
+-- Top-level `let rec` with a lambda right-hand side.
+-- Ported from: t_letrec_top_fact, t_letrec_top_mutual, t_letrec_inline_mutual
+-- The signatures ground the numeric literals at the call sites; Medaka does not
+-- default numeric literals.
+factLR : Int -> Int
+let rec factLR = n => if n == 0 then 1 else n * factLR (n - 1)
+test "let rec top-level fact" = expectEqual 120 (factLR 5)
+
+isEvenLR : Int -> Bool
+let rec isEvenLR = n => if n == 0 then True else isOddLR (n - 1)
+isOddLR : Int -> Bool
+let rec isOddLR = n => if n == 0 then False else isEvenLR (n - 1)
+test "let rec top-level mutual" = expectTrue (isEvenLR 8)
+
+-- "inline mutual" expressed as two separate top-level `let rec` bindings (the
+-- `with` mutual-recursion grouping has been removed).
+isELR2 : Int -> Bool
+let rec isELR2 = n => if n == 0 then True else isOLR2 (n - 1)
+isOLR2 : Int -> Bool
+let rec isOLR2 = n => if n == 0 then False else isELR2 (n - 1)
+test "let rec inline mutual" = expectTrue (isELR2 6)
+
 -- ── Field assignment (Phase 28) ──────────────────────────────────────────────
 -- REMOVED 2026-07: the t_field_assign_* cases exercised mutable-record field
 -- assignment (`p.age = 31`, `r.value = 42`) — the pre-P0-5 mutation model, since
@@ -849,12 +871,8 @@ test "function guard" = expectEqual (-1) (signFnKw (-5))
 -- ── let rec, EXPRESSION form (Phase 57) ─────────────────────────────────────
 -- Ported from: t_letrec_inline
 -- The three TOP-LEVEL `let rec` cases (t_letrec_top_fact, t_letrec_top_mutual,
--- t_letrec_inline_mutual) moved to test_eval_letrec_toplevel_ported.mdk — the
--- checker falsely rejects every top-level `let rec f = <lambda>` (#807), and
--- keeping them here would make this whole file untypecheckable for one bug.
--- The EXPRESSION-level form below is unaffected and stays: it is accepted, and
--- not because the guard is missing there (a non-lambda expression-level
--- `let rec` is correctly rejected — measured).
+-- t_letrec_inline_mutual) sit earlier in this file. A non-lambda expression-level
+-- `let rec` is correctly rejected — measured.
 
 letRecInline = fact 6
   where

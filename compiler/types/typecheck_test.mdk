@@ -74,7 +74,7 @@ import types.tc_types.{
   MethodReturnTraceStage(..),
 }
 import types.module_interface_test_support.{noValueMain}
-import types.tc_diag_text.{stickyDiagsInPushOrder}
+import types.tc_diag_text.{implGoalFixesHeadMsg, stickyDiagsInPushOrder}
 import types.tc_solve_test_support.{
   beginAssumptionTrace,
   beginEvidenceObservation,
@@ -373,6 +373,18 @@ test "numeric impl-head roots require an explicit prerequisite at nullary and re
       ]
       returns,
     expectEqual [] (fst (numericCheckObserved declared)),
+  ]
+
+test "an impl goal that fixes head variables names them and gives one remedy" = expectAll
+  [
+    expectEqual
+      "impl of `make` for `Make` requires `Show (List b)`, which fixes the instance-head type variable `b`; make the body parametric in `b`"
+      (implGoalFixesHeadMsg "impl of `make` for `Make`" "Show (List b)" ["b"]),
+    expectEqual
+      "impl of `make` for `Make` requires `Get (Box a) b`, which fixes the instance-head type variables `a`, `b`; make the body parametric in `a`, `b`"
+      (implGoalFixesHeadMsg "impl of `make` for `Make`" "Get (Box a) b" [
+        "a", "b"
+      ]),
   ]
 
 test "numeric return keeps the Num predicate through production checking and stamping" =

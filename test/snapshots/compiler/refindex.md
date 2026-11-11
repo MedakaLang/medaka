@@ -1,5 +1,5 @@
 # META
-source_lines=2110
+source_lines=2115
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/tools/refindex.mdk — cross-file reference index (#254 Stage 0).
@@ -438,8 +438,13 @@ resolveField (W ctx _ _ useEnv _) name =
 -- An impl header's interface name → its ORIGIN key, resolved in the INTERFACE
 -- namespace (#1044).  See `nsIface` for why this namespace and not `nsTy`.
 resolveIface : W -> String -> String
-resolveIface (W ctx _ _ useEnv _) name =
-  match hmGetC ctx useEnv (nsIface ++ sep ++ name)
+resolveIface (W ctx me _ useEnv aliasM) name = match splitOnChar '.' name
+  [alias, bare] => match hmGetC ctx aliasM alias
+    Some srcMod => match originFor ctx me srcMod nsIface bare
+      Some k => k
+      None => extKey nsIface bare
+    None => extKey nsIface name
+  _ => match hmGetC ctx useEnv (nsIface ++ sep ++ name)
     Some k => k
     None => extKey nsIface name
 
@@ -2206,7 +2211,7 @@ splitLastL (x :: rest) = map ((pre, last) => (x :: pre, last)) (splitLastL rest)
 (DTypeSig false "resolveField" (TyFun (TyCon "W") (TyFun (TyCon "String") (TyCon "String"))))
 (DFunDef false "resolveField" ((PCon "W" (PVar "ctx") PWild PWild (PVar "useEnv") PWild) (PVar "name")) (EMatch (EApp (EApp (EApp (EVar "hmGetC") (EVar "ctx")) (EVar "useEnv")) (EBinOp "++" (EBinOp "++" (EVar "nsField") (EVar "sep")) (EVar "name"))) (arm (PCon "Some" (PVar "k")) () (EVar "k")) (arm (PCon "None") () (EApp (EApp (EVar "extKey") (EVar "nsField")) (EVar "name")))))
 (DTypeSig false "resolveIface" (TyFun (TyCon "W") (TyFun (TyCon "String") (TyCon "String"))))
-(DFunDef false "resolveIface" ((PCon "W" (PVar "ctx") PWild PWild (PVar "useEnv") PWild) (PVar "name")) (EMatch (EApp (EApp (EApp (EVar "hmGetC") (EVar "ctx")) (EVar "useEnv")) (EBinOp "++" (EBinOp "++" (EVar "nsIface") (EVar "sep")) (EVar "name"))) (arm (PCon "Some" (PVar "k")) () (EVar "k")) (arm (PCon "None") () (EApp (EApp (EVar "extKey") (EVar "nsIface")) (EVar "name")))))
+(DFunDef false "resolveIface" ((PCon "W" (PVar "ctx") (PVar "me") PWild (PVar "useEnv") (PVar "aliasM")) (PVar "name")) (EMatch (EApp (EApp (EVar "splitOnChar") (ELit (LChar "."))) (EVar "name")) (arm (PList (PVar "alias") (PVar "bare")) () (EMatch (EApp (EApp (EApp (EVar "hmGetC") (EVar "ctx")) (EVar "aliasM")) (EVar "alias")) (arm (PCon "Some" (PVar "srcMod")) () (EMatch (EApp (EApp (EApp (EApp (EApp (EVar "originFor") (EVar "ctx")) (EVar "me")) (EVar "srcMod")) (EVar "nsIface")) (EVar "bare")) (arm (PCon "Some" (PVar "k")) () (EVar "k")) (arm (PCon "None") () (EApp (EApp (EVar "extKey") (EVar "nsIface")) (EVar "bare"))))) (arm (PCon "None") () (EApp (EApp (EVar "extKey") (EVar "nsIface")) (EVar "name"))))) (arm PWild () (EMatch (EApp (EApp (EApp (EVar "hmGetC") (EVar "ctx")) (EVar "useEnv")) (EBinOp "++" (EBinOp "++" (EVar "nsIface") (EVar "sep")) (EVar "name"))) (arm (PCon "Some" (PVar "k")) () (EVar "k")) (arm (PCon "None") () (EApp (EApp (EVar "extKey") (EVar "nsIface")) (EVar "name")))))))
 (DTypeSig false "ifaceModId" (TyFun (TyCon "W") (TyFun (TyCon "String") (TyCon "String"))))
 (DFunDef false "ifaceModId" ((PVar "w") (PVar "ifaceName")) (EApp (EVar "keyModId") (EApp (EApp (EVar "resolveIface") (EVar "w")) (EVar "ifaceName"))))
 (DTypeSig false "keyModId" (TyFun (TyCon "String") (TyCon "String")))
@@ -2680,7 +2685,7 @@ splitLastL (x :: rest) = map ((pre, last) => (x :: pre, last)) (splitLastL rest)
 (DTypeSig false "resolveField" (TyFun (TyCon "W") (TyFun (TyCon "String") (TyCon "String"))))
 (DFunDef false "resolveField" ((PCon "W" (PVar "ctx") PWild PWild (PVar "useEnv") PWild) (PVar "name")) (EMatch (EApp (EApp (EApp (EVar "hmGetC") (EVar "ctx")) (EVar "useEnv")) (EBinOp "++" (EBinOp "++" (EVar "nsField") (EVar "sep")) (EVar "name"))) (arm (PCon "Some" (PVar "k")) () (EVar "k")) (arm (PCon "None") () (EApp (EApp (EVar "extKey") (EVar "nsField")) (EVar "name")))))
 (DTypeSig false "resolveIface" (TyFun (TyCon "W") (TyFun (TyCon "String") (TyCon "String"))))
-(DFunDef false "resolveIface" ((PCon "W" (PVar "ctx") PWild PWild (PVar "useEnv") PWild) (PVar "name")) (EMatch (EApp (EApp (EApp (EVar "hmGetC") (EVar "ctx")) (EVar "useEnv")) (EBinOp "++" (EBinOp "++" (EVar "nsIface") (EVar "sep")) (EVar "name"))) (arm (PCon "Some" (PVar "k")) () (EVar "k")) (arm (PCon "None") () (EApp (EApp (EVar "extKey") (EVar "nsIface")) (EVar "name")))))
+(DFunDef false "resolveIface" ((PCon "W" (PVar "ctx") (PVar "me") PWild (PVar "useEnv") (PVar "aliasM")) (PVar "name")) (EMatch (EApp (EApp (EVar "splitOnChar") (ELit (LChar "."))) (EVar "name")) (arm (PList (PVar "alias") (PVar "bare")) () (EMatch (EApp (EApp (EApp (EVar "hmGetC") (EVar "ctx")) (EVar "aliasM")) (EVar "alias")) (arm (PCon "Some" (PVar "srcMod")) () (EMatch (EApp (EApp (EApp (EApp (EApp (EVar "originFor") (EVar "ctx")) (EVar "me")) (EVar "srcMod")) (EVar "nsIface")) (EVar "bare")) (arm (PCon "Some" (PVar "k")) () (EVar "k")) (arm (PCon "None") () (EApp (EApp (EVar "extKey") (EVar "nsIface")) (EVar "bare"))))) (arm (PCon "None") () (EApp (EApp (EVar "extKey") (EVar "nsIface")) (EVar "name"))))) (arm PWild () (EMatch (EApp (EApp (EApp (EVar "hmGetC") (EVar "ctx")) (EVar "useEnv")) (EBinOp "++" (EBinOp "++" (EVar "nsIface") (EVar "sep")) (EVar "name"))) (arm (PCon "Some" (PVar "k")) () (EVar "k")) (arm (PCon "None") () (EApp (EApp (EVar "extKey") (EVar "nsIface")) (EVar "name")))))))
 (DTypeSig false "ifaceModId" (TyFun (TyCon "W") (TyFun (TyCon "String") (TyCon "String"))))
 (DFunDef false "ifaceModId" ((PVar "w") (PVar "ifaceName")) (EApp (EVar "keyModId") (EApp (EApp (EVar "resolveIface") (EVar "w")) (EVar "ifaceName"))))
 (DTypeSig false "keyModId" (TyFun (TyCon "String") (TyCon "String")))

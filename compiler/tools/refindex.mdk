@@ -434,8 +434,13 @@ resolveField (W ctx _ _ useEnv _) name =
 -- An impl header's interface name → its ORIGIN key, resolved in the INTERFACE
 -- namespace (#1044).  See `nsIface` for why this namespace and not `nsTy`.
 resolveIface : W -> String -> String
-resolveIface (W ctx _ _ useEnv _) name =
-  match hmGetC ctx useEnv (nsIface ++ sep ++ name)
+resolveIface (W ctx me _ useEnv aliasM) name = match splitOnChar '.' name
+  [alias, bare] => match hmGetC ctx aliasM alias
+    Some srcMod => match originFor ctx me srcMod nsIface bare
+      Some k => k
+      None => extKey nsIface bare
+    None => extKey nsIface name
+  _ => match hmGetC ctx useEnv (nsIface ++ sep ++ name)
     Some k => k
     None => extKey nsIface name
 
