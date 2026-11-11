@@ -1,9 +1,11 @@
 import backend.bc_emit_prim.{
-  binaryPrimitive, unaryPrimitive, binaryFramed, unaryFramed, appendFramed
+  binaryPrimitive, unaryPrimitive, binaryFramed, unaryFramed, appendFramed,
+  operandHead
 }
 import backend.bc_emit_state.{EmitFault(..), newState}
 import frontend.ast.{Lit(..), Addr(..), BinderId(..)}
-import ir.core_ir.{CExpr(..)}
+import ir.core_ir.{CExpr(..), CallSite(..), CallMode(..)}
+import map as M
 import test.{expectAll, expectEqual, expectErrContains}
 
 int : CExpr
@@ -93,7 +95,9 @@ test "explicit tags reject incompatible literal boxes without rejecting fixed In
     expectEqual (Ok (37, 6, False)) (binaryPrimitive "+" "I32" int int),
   ]
 
-import backend.bc_frames.{FramedNode(..), FrameRead(..), FrameAccess(..)}
+import backend.bc_frames.{
+  FramedNode(..), FrameRead(..), FrameAccess(..), ChildRole(..)
+}
 import types.runtime_types.{RuntimeType(..), BinderRow(..), addBinderRow}
 
 variable : Int -> FrameAccess -> FramedNode
@@ -153,4 +157,42 @@ test "append selects checked sequence dispatch without guessing a scalar kind" =
     expectErrContains
       "no scalar representation evidence"
       (binaryFramed state "+" "" unknown unknown),
+  ]
+
+test "runtime result evidence requires an exact resolved global call" =
+  let state = newState ()
+  state.runtimeResults := M.fromList [
+    ("clock", (1, "Float")),
+    ("generic", (1, "a")),
+    ("aggregate", (1, "Array")),
+  ]
+  let call name access count =
+    let head = { variable 0 access |
+      source = CVar name AGlobal,
+      reads = [FrameRead name access False None],
+    }
+    { head |
+      source =
+        CApp
+          head.source
+          (map (_ => CLit LUnit) [0..count])
+          (CallSite CallDynamic False),
+      reads = [],
+      children = [(AppHead, head)],
+    }
+  expectAll [
+    expectEqual
+      (Some "Float")
+      (operandHead state (call "clock" (GlobalName "clock") 1)),
+    expectEqual None (operandHead state (call "clock" (LocalSlot 0) 1)),
+    expectEqual None (operandHead state (call "clock" (CaptureSlot 0) 1)),
+    expectEqual None (operandHead state (call "clock" (GlobalName "clock") 0)),
+    expectEqual None (operandHead state (call "clock" (GlobalName "clock") 2)),
+    expectEqual None (operandHead state (call "other" (GlobalName "other") 1)),
+    expectEqual
+      None
+      (operandHead state (call "generic" (GlobalName "generic") 1)),
+    expectEqual
+      None
+      (operandHead state (call "aggregate" (GlobalName "aggregate") 1)),
   ]

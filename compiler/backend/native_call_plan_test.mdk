@@ -276,3 +276,20 @@ test "file adapters reject unvalidated or missing hidden grants" =
       (Err (NativeCallFault "readFile" "native call arity mismatch"))
       (build [PassWord]),
   ]
+
+test "host query plans preserve boxed clocks and tagged sleep durations" =
+  expectAll
+    (map
+      ((key, result) =>
+        expectEqual
+          (Ok (Some ([PassWord], result)))
+          (map
+            (map (call => ((call : NativeCall).arguments, call.result)))
+            (nativeCall key)))
+      [
+        ("getEnv", ReturnWord),
+        ("executablePath", ReturnWord),
+        ("wallTimeSec", ReturnWord),
+        ("monotonicSec", ReturnWord),
+        ("sleepMs", ReturnUnit),
+      ])

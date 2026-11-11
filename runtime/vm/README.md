@@ -10,15 +10,14 @@ metadata and constants remain live while any escaping closure retains their owne
 reusing its result slot. It remains live after program destruction. Each run owns
 its stack, so it does not mutate the program.
 
-This execution slice accepts closed, single-module programs with numeric, Char, Bool,
+The VM accepts closed programs with numeric, Char, Bool,
 Unit and UTF-8 String constants; tuples, lists, arrays, built-in Option/Result/Ordering and local user constructors; records, locals and patterns;
 checked Int arithmetic, wrapping fixed-width arithmetic, Float operations and
 scalar comparisons; String concatenation and lengths; array access and mutation; fixed-width integer conversions and U64 bit kernels; capturing
 closures, recursive local bindings, references, dictionary methods and exact dynamic calls; exact calls, exact tail calls, returns and match traps.
 Unsupported references, instructions and located sites are rejected at load time,
-including unreachable code. This is not
-yet the implementation behind `medaka run`. General host-I/O extern calls and cross-module linking remain
-to be connected.
+including unreachable code. The CLI can select this engine explicitly; independent
+BCO linking and additional host-I/O operations remain to be connected.
 
 The loader checks table bounds, symbolic identities, instruction boundaries,
 call arities and control-flow stack heights. Opcode sizes and stack effects come
@@ -216,8 +215,7 @@ prints nothing. `putStr`, `putStrLn`, `ePutStr`, and `ePutStrLn` use typed nativ
 adapters and preserve their output streams.
 
 Unsupported runtime operations fail before initialization or entry execution;
-there is no evaluator fallback. The VM currently rejects `--json`; environment access, process execution, and
-async IO are not yet admitted. Program `args` contains exactly the tokens after
+there is no evaluator fallback. The VM currently rejects `--json`; process execution and async IO are not yet admitted. Program `args` contains exactly the tokens after
 the entry filename, including flag-looking tokens. Internal value probes use an
 empty argument list. The native args adapter requires an explicit active scope;
 raw C callers without one are refused. Nested raw calls inherit an active scope,
@@ -238,3 +236,10 @@ on termination. The `panicAt` and `indexErrorAtSite` adapters validate but ignor
 the packed native source-site argument: its file numbers belong to a native
 program's site table, not the VM object's source table. These errors retain their
 codes and messages but currently have no VM source location.
+
+Environment and clock adapters provide `getEnv`, `executablePath`, `wallTimeSec`,
+`monotonicSec`, and `sleepMs`. They use the native host operations after validating
+the String, Unit, or Int argument. Environment values preserve the distinction
+between unset and empty and use the runtime's lossy UTF-8 decoding. Clock results
+are already boxed Float words; sleep durations retain their tagged Int ABI.
+Sleeping counts as one native call and is not preempted by the VM step limit.

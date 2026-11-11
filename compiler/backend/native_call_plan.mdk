@@ -56,6 +56,11 @@ nativeCallSpecs : List NativeCallSpec
 nativeCallSpecs =
   [
       nativeSpec "args" [PassWord] ReturnWord,
+      nativeSpec "getEnv" [PassWord] ReturnWord,
+      nativeSpec "executablePath" [PassWord] ReturnWord,
+      nativeSpec "wallTimeSec" [PassWord] ReturnWord,
+      nativeSpec "monotonicSec" [PassWord] ReturnWord,
+      nativeSpec "sleepMs" [PassWord] ReturnUnit,
       nativeSpec "readLine" [PassWord] ReturnWord,
       nativeSpec "readLineOpt" [PassWord] ReturnWord,
       nativeSpec "readAll" [PassWord] ReturnWord,
@@ -211,7 +216,11 @@ checkSpecs rows abi source specs = go empty specs
         Some row => Ok row
         None => Err (NativeCallFault spec.key "missing extern catalog row")
       symbol <- match rowLlvm row
-        CSymbol LlvmEnv symbol if spec.key == "args" => Ok symbol
+        CSymbol LlvmEnv symbol if spec.key == "args" || spec.key == "getEnv" =>
+          Ok symbol
+        CSymbol LlvmPerf symbol if spec.key == "wallTimeSec"
+          || spec.key == "monotonicSec"
+          || spec.key == "sleepMs" => Ok symbol
         CSymbol LlvmAbort symbol if spec.result == ReturnNever => Ok symbol
         CSymbol (LlvmStr | LlvmNum | LlvmArrLeaf | LlvmChar | LlvmStrChar | LlvmUnicode | LlvmAdt | LlvmFile | LlvmIo) symbol =>
           Ok symbol

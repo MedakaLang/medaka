@@ -134,7 +134,7 @@ test "VM CLI rejects unavailable operations before effects" = withScratchDir
       """
     main =
       putStrLn "must not run"
-      println (getEnv "MEDAKA_VM_TEST_UNSET")
+      println (allocBytes ())
     """)
       Err reason => fail reason
       Ok () =>
@@ -142,7 +142,7 @@ test "VM CLI rejects unavailable operations before effects" = withScratchDir
           Ok (code, out, err) => expectAll [
             expectEqual 1 code,
             expectEqual "" out,
-            expectTextContainsAll ["VM:", "getEnv"] err,
+            expectTextContainsAll ["VM:", "allocBytes"] err,
           ]
           Err reason => fail reason)
 
@@ -301,3 +301,57 @@ test "stdin allocation failure is not reported as EOF" = withScratchDir (dir =>
               ],
           ))
           ["eval", "vm"]))
+
+test "VM CLI reads environment values without losing empty or Unicode text" = withScratchDir
+  (dir =>
+    let path = dir ++ "/main.mdk"
+    let key = "MEDAKA_VM_ENV_QUERY_TEST"
+    match writeFile path ("main = getEnv \"" ++ key ++ "\"\n")
+      Err reason => fail reason
+      Ok () =>
+        expectEach
+          (map
+            ((label, environment, expected) => (
+              label,
+              expectEach
+                (map
+                  (engine => (
+                    engine,
+                    expectEqual
+                      (Ok (0, expected, ""))
+                      (boundedVerb
+                        "env"
+                        (environment
+                          ++ [
+                            underRoot "medaka",
+                            "run",
+                            "--engine",
+                            engine,
+                            path,
+                          ])),
+                  ))
+                  ["eval", "vm"]),
+            ))
+            [
+              ("unset", ["-u", key], "None\n"),
+              ("empty", [key ++ "="], "Some \n"),
+              ("Unicode", [key ++ "=hé🐟"], "Some hé🐟\n"),
+            ]))
+
+test "VM CLI reads clocks and the executable path" = runCase
+  """
+  main =
+    let before = monotonicSec ()
+    sleepMs 0
+    sleepMs (-1)
+    sleepMs 1
+    let after = monotonicSec ()
+    (wallTimeSec () > 0.0, after >= before, executablePath () /= "")
+  """
+  ["(True, True, True)\n"]
+
+test "VM CLI compares concrete runtime call results directly" = expectAll [
+  runCase "main = intToString 42 == \"42\"" ["True\n"],
+  runCase "main = stringLength (intToString 42) == 2" ["True\n"],
+  runCase "main = sqrt 4.0 == 2.0" ["True\n"],
+]

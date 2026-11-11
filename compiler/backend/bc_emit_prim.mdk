@@ -1,10 +1,11 @@
 import backend.bc_isa.{valueKinds, opcodeNamed, representationAllowed}
 import backend.bc_emit_state.{EmitFault(..), EmitState}
-import backend.bc_frames.{FramedNode, FrameRead}
+import backend.bc_frames.{FramedNode, FrameRead, FrameAccess(..), ChildRole(..)}
 import types.runtime_types.{RuntimeType(..), binderRowIn}
 import frontend.ast.{Lit(..), BinderId(..)}
 import ir.core_ir.{CExpr(..)}
 import list.{findIndex}
+import map as M
 import string.{toUpper}
 
 literalHead : CExpr -> Option String
@@ -44,6 +45,21 @@ operandHead state node = match node.source
       row <- binderRowIn (Some !state.binderTypes) (BinderId owner ordinal)
       scalarHead row.brType
     _ => None
+  CApp _ arguments _ => do
+    head <- match node.children
+      (AppHead, head) :: _ => Some head
+      _ => None
+    symbol <- match (head.source, head.reads)
+      (CVar _ _, [read]) => match (read : FrameRead).access
+        GlobalName symbol => Some symbol
+        _ => None
+      _ => None
+    (arity, result) <- M.get symbol !state.runtimeResults
+    if length arguments == arity then match kindOf result
+      Ok _ => Some result
+      Err _ => None
+    else
+      None
   _ => literalHead node.source
 
 export
