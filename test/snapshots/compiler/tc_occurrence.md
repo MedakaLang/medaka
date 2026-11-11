@@ -1,5 +1,5 @@
 # META
-source_lines=2166
+source_lines=2176
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_occurrence: method and literal occurrence inference, operator dispatch-site recording,
@@ -1611,6 +1611,16 @@ markNumlitOpTaint mctx m =
     mctx.mcCells.numlitUntainted :=
       taintAndDrop mctx id mctx.mcCells.numlitUntainted.value
 
+-- Drops the worklist literals whose variable has resolved to a type: only an
+-- unbound variable has a root, so no later operand can share one with them.
+-- Called when a binding group is done, so the list holds the literals still
+-- unresolved instead of every literal of the module.
+export
+dropResolvedNumlits : ModuleCtx -> Unit
+dropResolvedNumlits mctx =
+  mctx.mcCells.numlitUntainted :=
+    filterList (p => rootIdOf (fst p) >= 0) mctx.mcCells.numlitUntainted.value
+
 -- True iff SOME worklist literal shares the union-find root [id].  Short-circuits via
 -- `||` and allocates nothing, so the common case (this operand taints no literal)
 -- leaves the worklist alone — rebuilding it unconditionally would put back an O(N)
@@ -2380,6 +2390,8 @@ methodReturnProbeCodes prev ownedRow impls =
 (DFunDef false "recordNumlitLoc" ((PVar "mctx") (PVar "a")) (EMatch (EFieldAccess (EVar "mctx") "mcLoc") (arm (PCon "Some" (PVar "l")) () (EBlock (DoExpr (EApp (EApp (EVar "setRef") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "numlitVarLocs")) (EBinOp "::" (ETuple (EVar "a") (EVar "l")) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "numlitVarLocs") "value")))) (DoExpr (EApp (EApp (EVar "setRef") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "numlitUntainted")) (EBinOp "::" (ETuple (EVar "a") (EVar "l")) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "numlitUntainted") "value")))))) (arm (PCon "None") () (ELit LUnit))))
 (DTypeSig true "markNumlitOpTaint" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "Mono") (TyCon "Unit"))))
 (DFunDef false "markNumlitOpTaint" ((PVar "mctx") (PVar "m")) (EBlock (DoLet false false (PVar "id") (EApp (EVar "rootIdOf") (EVar "m"))) (DoExpr (EIf (EBinOp "||" (EBinOp "<" (EVar "id") (ELit (LInt 0))) (EApp (EVar "not") (EApp (EApp (EVar "anyRootMatch") (EVar "id")) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "numlitUntainted") "value")))) (ELit LUnit) (EApp (EApp (EVar "setRef") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "numlitUntainted")) (EApp (EApp (EApp (EVar "taintAndDrop") (EVar "mctx")) (EVar "id")) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "numlitUntainted") "value")))))))
+(DTypeSig true "dropResolvedNumlits" (TyFun (TyCon "ModuleCtx") (TyCon "Unit")))
+(DFunDef false "dropResolvedNumlits" ((PVar "mctx")) (EApp (EApp (EVar "setRef") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "numlitUntainted")) (EApp (EApp (EVar "filterList") (ELam ((PVar "p")) (EBinOp ">=" (EApp (EVar "rootIdOf") (EApp (EVar "fst") (EVar "p"))) (ELit (LInt 0))))) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "numlitUntainted") "value"))))
 (DTypeSig false "anyRootMatch" (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Mono") (TyCon "Loc"))) (TyCon "Bool"))))
 (DFunDef false "anyRootMatch" (PWild (PList)) (EVar "False"))
 (DFunDef false "anyRootMatch" ((PVar "id") (PCons (PTuple (PVar "v") PWild) (PVar "rest"))) (EBinOp "||" (EApp (EApp (EVar "sameRootId") (EVar "id")) (EVar "v")) (EApp (EApp (EVar "anyRootMatch") (EVar "id")) (EVar "rest"))))
@@ -2672,6 +2684,8 @@ methodReturnProbeCodes prev ownedRow impls =
 (DFunDef false "recordNumlitLoc" ((PVar "mctx") (PVar "a")) (EMatch (EFieldAccess (EVar "mctx") "mcLoc") (arm (PCon "Some" (PVar "l")) () (EBlock (DoExpr (EApp (EApp (EVar "setRef") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "numlitVarLocs")) (EBinOp "::" (ETuple (EVar "a") (EVar "l")) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "numlitVarLocs") "value")))) (DoExpr (EApp (EApp (EVar "setRef") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "numlitUntainted")) (EBinOp "::" (ETuple (EVar "a") (EVar "l")) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "numlitUntainted") "value")))))) (arm (PCon "None") () (ELit LUnit))))
 (DTypeSig true "markNumlitOpTaint" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "Mono") (TyCon "Unit"))))
 (DFunDef false "markNumlitOpTaint" ((PVar "mctx") (PVar "m")) (EBlock (DoLet false false (PVar "id") (EApp (EVar "rootIdOf") (EVar "m"))) (DoExpr (EIf (EBinOp "||" (EBinOp "<" (EVar "id") (ELit (LInt 0))) (EApp (EVar "not") (EApp (EApp (EVar "anyRootMatch") (EVar "id")) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "numlitUntainted") "value")))) (ELit LUnit) (EApp (EApp (EVar "setRef") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "numlitUntainted")) (EApp (EApp (EApp (EVar "taintAndDrop") (EVar "mctx")) (EVar "id")) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "numlitUntainted") "value")))))))
+(DTypeSig true "dropResolvedNumlits" (TyFun (TyCon "ModuleCtx") (TyCon "Unit")))
+(DFunDef false "dropResolvedNumlits" ((PVar "mctx")) (EApp (EApp (EVar "setRef") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "numlitUntainted")) (EApp (EApp (EVar "filterList") (ELam ((PVar "p")) (EBinOp ">=" (EApp (EVar "rootIdOf") (EApp (EVar "fst") (EVar "p"))) (ELit (LInt 0))))) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "numlitUntainted") "value"))))
 (DTypeSig false "anyRootMatch" (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Mono") (TyCon "Loc"))) (TyCon "Bool"))))
 (DFunDef false "anyRootMatch" (PWild (PList)) (EVar "False"))
 (DFunDef false "anyRootMatch" ((PVar "id") (PCons (PTuple (PVar "v") PWild) (PVar "rest"))) (EBinOp "||" (EApp (EApp (EVar "sameRootId") (EVar "id")) (EVar "v")) (EApp (EApp (EVar "anyRootMatch") (EVar "id")) (EVar "rest"))))
