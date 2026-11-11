@@ -160,6 +160,8 @@ The segments joined in order with `joinPath`.
 ```medaka
 > joinAll ["a", "b", "c.txt"]
 "a/b/c.txt"
+> joinAll ["a/", "/b", "", "/", "c"]
+"a/b/c"
 ```
 
 ### `segments`
