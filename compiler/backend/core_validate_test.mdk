@@ -115,6 +115,8 @@ import backend.llvm_emit.{
   EmitInput,
   emitProgram as llvmStrictChecked,
   emitProgramWithStats as llvmStatsChecked,
+  emitProgramWithVmBridges as llvmVmBridgesChecked,
+  emitProgramForVmInterop as llvmVmInteropChecked,
   emitProgramRecord as llvmRecordChecked,
   emitProgramGaps as llvmCensusChecked,
   makeEmitInput,
@@ -161,6 +163,17 @@ llvmStats : EmitInput -> EmitPlan -> CProgram -> (String, List (String, Int))
 llvmStats li plan cp = match llvmStatsChecked li plan cp
   Ok emitted => emitted
   Err defects => (joinNl (llvmCodes defects), [])
+
+-- The VM-facing renderers refuse with a rendered message rather than codes.
+llvmVmBridges : EmitInput -> EmitPlan -> CProgram -> String
+llvmVmBridges li plan cp = match llvmVmBridgesChecked [] li plan cp
+  Ok text => text
+  Err message => message
+
+llvmVmInterop : EmitInput -> EmitPlan -> CProgram -> String
+llvmVmInterop li plan cp = match llvmVmInteropChecked li plan cp
+  Ok text => text
+  Err message => message
 
 llvmRecord : EmitInput -> EmitPlan -> CProgram -> (String, List String)
 llvmRecord li plan cp = match llvmRecordChecked li plan cp
@@ -2455,8 +2468,9 @@ globalVictims = [
 
 emissionRoutes : List String
 emissionRoutes = [
-  "llvm-stats", "llvm-strict", "llvm-record", "llvm-census", "wasm-strict",
-  "wasm-unchecked", "wasm-record", "wasm-census"
+  "llvm-stats", "llvm-strict", "llvm-vm-bridges", "llvm-vm-interop",
+  "llvm-record", "llvm-census", "wasm-strict", "wasm-unchecked", "wasm-record",
+  "wasm-census"
 ]
 
 physicalVictims : List String
@@ -2561,6 +2575,8 @@ typeMentions _ (TyVar _ | TyRow _ _ _ | TyAuth _ _) = False
 rendererRoute : String -> String
 rendererRoute "llvm-stats" = "llvm/emitProgramWithStats"
 rendererRoute "llvm-strict" = "llvm/emitProgram"
+rendererRoute "llvm-vm-bridges" = "llvm/emitProgramWithVmBridges"
+rendererRoute "llvm-vm-interop" = "llvm/emitProgramForVmInterop"
 rendererRoute "llvm-record" = "llvm/emitProgramRecord"
 rendererRoute "llvm-census" = "llvm/emitProgramGaps"
 rendererRoute "wasm-strict" = "wasm/emitProgram"
@@ -2625,6 +2641,8 @@ emissionText route victim =
       putStrLn ("EMISSION_STATS_SENTINEL" ++ intToString (listLen stats))
       text
     "llvm-strict" => llvmStrict li plan cp
+    "llvm-vm-bridges" => llvmVmBridges li plan cp
+    "llvm-vm-interop" => llvmVmInterop li plan cp
     "llvm-record" => fst (llvmRecord li plan cp)
     "llvm-census" => joinNl (llvmCensus li plan cp)
     "wasm-strict" => wasmStrict wi plan cp
