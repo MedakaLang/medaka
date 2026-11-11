@@ -445,6 +445,9 @@ data WasmEmit = WasmEmit {
   constClosIdx : Ref (OrdMap String),
   constClosCells : Ref (List ConstCell),
   nextConstClosId : Ref Int,
+  -- True while a `CStatic` root is being emitted, so a string literal takes the
+  -- constant `array.new_fixed` spelling (`array.new_data` is not a constant expression).
+  inStatic : Ref Bool,
   -- the module's physical identities so far and the defects found against them,
   -- latest first (backend/wasm_symbols.mdk).  `closureChecked` is False for the
   -- gap census, which writes no module: there a use need not find its identity.
@@ -530,6 +533,7 @@ freshWasmEmit mode = WasmEmit {
   constClosIdx = Ref omEmpty,
   constClosCells = Ref [],
   nextConstClosId = Ref 0,
+  inStatic = Ref False,
   symbols = Ref emptyRegistry,
   symbolDefects = Ref [],
   callCoverage = Ref emptyCoverage,
@@ -1650,6 +1654,41 @@ hoistConstW prog ty initBody =
         (ConstCell { global = g, ty = ty, init = initBody }
           :: !emit.constClosCells)
       [globalW prog "global.get" g]
+
+-- The longest string, in bytes, a static root spells with `array.new_fixed`: each byte
+-- is one constant instruction, so a longer string stays a runtime `array.new_data`
+-- and its root falls back to the allocating form.
+staticStringCap : Int
+staticStringCap = 256
+
+-- Whether [ins] is allowed in a global initializer: constants, `struct.new`,
+-- `array.new_fixed`, and a read of an earlier hoisted (immutable) global.
+staticOpOk : String -> Bool
+staticOpOk ins =
+  startsWith "i32.const " ins
+    || startsWith "i64.const " ins
+    || startsWith "f64.const " ins
+    || ins == "ref.i31"
+    || startsWith "struct.new " ins
+    || startsWith "array.new_fixed " ins
+    || startsWith "global.get $g.const." ins
+
+-- A `CStatic` root: when every instruction of its emission is a constant expression,
+-- one immutable global built at instantiation and a `global.get` here (the initializer
+-- one instruction per line, as in a function body); otherwise the
+-- wrapped expression exactly as an unmarked one would emit.
+emitStaticRef : Prog -> Env -> Int -> CExpr -> List String
+emitStaticRef prog env d x =
+  let emit = progEmit prog
+  setRef emit.inStatic True
+  let ins = emitRefExpr prog env d x
+  setRef emit.inStatic False
+  if all staticOpOk ins then
+    hoistConstW prog "eq" ("\n    " ++ joinWith "\n    " ins ++ "\n  ")
+  else if any (i => startsWith "array.new_fixed $u8arr" i) ins then
+    emitRefExpr prog env d x
+  else
+    ins
 
 -- the hoisted globals, in emission order.  Drained by emitRefProgram AFTER every body
 -- has been emitted (the same after-body discipline the data segments and trap import use), so
@@ -4509,7 +4548,11 @@ emitValueW prog env0 d app0 = go env0 app0
       prog
       node
       (() => emitVariantUpdateRef prog env d con base fields)
-    go env (CStatic x) = go env x
+    go env (CStatic x) =
+      if rawProgramW prog then
+        go env x
+      else
+        WasmValue WBoxEq (emitStaticRef prog env d x)
     go _env other =
       programValueW
         prog
@@ -4555,14 +4598,16 @@ emitLitRef prog (LString s) =
   let bytes = strBytesW s
   let cpc = stringLength s
   let n = listLen bytes
-  let seg = freshStrSeg prog bytes
-  [
-    "i32.const " ++ intToString cpc,
-    "i32.const 0",
-    "i32.const " ++ intToString n,
-    "array.new_data $u8arr " ++ strSegRefW prog seg,
-    "struct.new $str",
-  ]
+  if !(progEmit prog).inStatic && n <= staticStringCap then
+    ["i32.const " ++ intToString cpc]
+      ++ map (b => "i32.const " ++ intToString b) bytes
+      ++ [
+        "array.new_fixed $u8arr " ++ intToString n,
+        "struct.new $str",
+      ]
+  else
+    emitLitStrData prog bytes cpc n
+
 -- W6: a Char literal is its Unicode codepoint as an i31 immediate (matching the
 -- native rep: a Char is a tagged codepoint, not a boxed string).  `LChar` carries a
 -- one-char String, so take the codepoint of its sole char (peer to llvm_emit).
@@ -4571,6 +4616,16 @@ emitLitRef _ (LChar c) = [
   "ref.i31",
 ]
 
+emitLitStrData : Prog -> List Int -> Int -> Int -> List String
+emitLitStrData prog bytes cpc n =
+  let seg = freshStrSeg prog bytes
+  [
+    "i32.const " ++ intToString cpc,
+    "i32.const 0",
+    "i32.const " ++ intToString n,
+    "array.new_data $u8arr " ++ strSegRefW prog seg,
+    "struct.new $str",
+  ]
 -- ── W6 UTF-8 codec (compiler-local; mirrors llvm_emit.strBytes/utf8Bytes — the
 -- no-stdlib rule forbids importing `string`, so the codec is duplicated here). ──
 -- the raw UTF-8 bytes of a string, in order.
