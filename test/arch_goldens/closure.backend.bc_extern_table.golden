@@ -12,3 +12,4 @@ support.symbol_origin
 support.util
 types.runtime_abi_data
 types.runtime_abi_types
+types.runtime_grants
