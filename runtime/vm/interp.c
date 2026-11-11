@@ -40,7 +40,8 @@ static mdk_vm_word pop(mdk_vm_stack *stack) {
   return word;
 }
 
-static mdk_vm_word arithmetic(unsigned opcode, long long a, long long b) {
+static mdk_vm_word arithmetic(unsigned opcode, long long a, long long b,
+                               const struct mdk_source_location *source) {
   long long result = 0;
   int overflow = 0, operation = 0;
   switch (opcode) {
@@ -51,11 +52,11 @@ static mdk_vm_word arithmetic(unsigned opcode, long long a, long long b) {
     case MDK_BC_MUL: case MDK_BC_MUL_CHECKED:
       overflow = __builtin_mul_overflow(a, b, &result); operation = 2; break;
     case MDK_BC_DIV: case MDK_BC_DIV_CHECKED:
-      if (!b) mdk_div_zero_at(0);
-      if (a == INT_LOW && b == -1) mdk_int_overflow_at(3, a, b, 0);
+      if (!b) mdk_div_zero_source(source);
+      if (a == INT_LOW && b == -1) mdk_int_overflow_source(3, a, b, source);
       result = a / b; operation = 3; break;
     case MDK_BC_REM: case MDK_BC_REM_CHECKED:
-      if (!b) mdk_mod_zero_at(0);
+      if (!b) mdk_mod_zero_source(source);
       result = a % b; break;
     case MDK_BC_EQ: return a == b ? 3 : 1;
     case MDK_BC_NE: return a != b ? 3 : 1;
@@ -66,7 +67,7 @@ static mdk_vm_word arithmetic(unsigned opcode, long long a, long long b) {
     default: break;
   }
   if (overflow || result < INT_LOW || result > INT_HIGH)
-    mdk_int_overflow_at(operation, a, b, 0);
+    mdk_int_overflow_source(operation, a, b, source);
   return tag(result);
 }
 
@@ -281,7 +282,16 @@ global_init:
 external_call:
   {
     size_t base = stack.word_count - args[1];
-    if (!program->references[args[0]].external->invoke(stack.words + base, &value)) {
+    const mdk_vm_extern *external = program->references[args[0]].external;
+    const struct mdk_source_location *source = NULL;
+    if (external->located) {
+      mdk_vm_word site = stack.words[base];
+      if (!(site & 1) || site < 1 || (uint64_t)(site / 2) >= program->site_count) {
+        reason = "invalid runtime source site"; goto failed;
+      }
+      if (site != 1) source = &program->sites[site / 2];
+    }
+    if (!external->invoke(stack.words + base, &value, source)) {
       reason = "invalid runtime extern value"; goto failed;
     }
     if (!mdk_vm_stack_resize(&stack, base)) goto failed;
@@ -406,14 +416,16 @@ negate:
   if (!(value & 1)) { reason = "arithmetic operand is not scalar"; goto failed; }
   {
     long long a = (value - 1) / 2;
-    if (a == INT_LOW) mdk_int_overflow_at(4, a, 0, 0);
+    if (a == INT_LOW) mdk_int_overflow_source(4, a, 0,
+      shape->operands == 2 ? &program->sites[args[1]] : NULL);
     value = tag(-a);
   }
   goto push;
 binary:
   if (args[0] != MDK_BC_KIND_INT && args[0] <= MDK_BC_KIND_I64) {
     size_t base = stack.word_count - 2;
-    if (!mdk_vm_number_binary(opcode, args[0], stack.words[base], stack.words[base + 1], &value)) {
+    if (!mdk_vm_number_binary_source(opcode, args[0], stack.words[base], stack.words[base + 1], &value,
+        shape->operands == 2 ? &program->sites[args[1]] : NULL)) {
       reason = "invalid numeric operands or allocation failure"; goto failed;
     }
     if (!mdk_vm_stack_resize(&stack, base)) goto failed;
@@ -425,11 +437,12 @@ binary:
       if (!mdk_vm_string(left) || !mdk_vm_string(right)) {
         reason = "comparison operand is not String"; goto failed;
       }
-      value = arithmetic(opcode, mdk_string_compare_raw(left, right), 0);
+      value = arithmetic(opcode, mdk_string_compare_raw(left, right), 0, NULL);
       goto push;
     }
     if (!(right & 1) || !(left & 1)) { reason = "arithmetic operand is not scalar"; goto failed; }
-    value = arithmetic(opcode, (left - 1) / 2, (right - 1) / 2);
+    value = arithmetic(opcode, (left - 1) / 2, (right - 1) / 2,
+      shape->operands == 2 ? &program->sites[args[1]] : NULL);
   }
   goto push;
 integer:
@@ -743,9 +756,9 @@ return_value:
   GC_reachable_here((void *)(uintptr_t)value);
   return 1;
 match_fail:
-  mdk_nonexhaustive_match_at(0);
+  mdk_nonexhaustive_match_source(&program->sites[args[0]]);
 let_refuted:
-  mdk_let_refute_at(0);
+  mdk_let_refute_source(&program->sites[args[0]]);
 push:
   if (!mdk_vm_stack_push(&stack, value)) goto failed;
   goto next;

@@ -24,6 +24,7 @@ int vm_stdin_tests(void);
 int vm_host_query_tests(void);
 int vm_debug_hash_tests(void);
 int vm_byteblock_tests(void);
+int vm_source_location_tests(void);
 int vm_bit_tests(void);
 int vm_trap_tests(void);
 
@@ -32,7 +33,7 @@ const long long MDK_PROGRAM_ABI_SYMBOL = MDK_ABI_VERSION;
 int mdk_program_main(int argc, char **argv) {
   if (argc == 2 && !strcmp(argv[1], "--null-dictionary")) return vm_dictionary_null();
   if (argc == 2 && !strcmp(argv[1], "--self-test")) {
-    if (vm_object_tests() || vm_stack_tests() || vm_result_tests() || vm_integer_test() || vm_closure_tests() || vm_apply_tests() || vm_number_tests() || vm_dictionary_tests() || vm_array_tests() || vm_global_tests() || vm_constructor_tests() || vm_extern_tests() || vm_entry_tests() || vm_sequence_tests() || vm_file_bound_tests() || vm_stdin_tests() || vm_trap_tests() || vm_host_query_tests() || vm_debug_hash_tests() || vm_byteblock_tests() || vm_bit_tests()) return 1;
+    if (vm_object_tests() || vm_stack_tests() || vm_result_tests() || vm_integer_test() || vm_closure_tests() || vm_apply_tests() || vm_number_tests() || vm_dictionary_tests() || vm_array_tests() || vm_global_tests() || vm_constructor_tests() || vm_extern_tests() || vm_entry_tests() || vm_sequence_tests() || vm_file_bound_tests() || vm_stdin_tests() || vm_trap_tests() || vm_host_query_tests() || vm_debug_hash_tests() || vm_byteblock_tests() || vm_bit_tests() || vm_source_location_tests()) return 1;
     puts("VM runtime self-tests passed");
     return 0;
   }

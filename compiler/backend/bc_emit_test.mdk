@@ -19,9 +19,11 @@ import types.annotate.{annotateProgram}
 import types.typecheck.{defaultDriveInputs, elaborateOneFacts}
 import frontend.parser.{parse}
 import frontend.desugar.{desugar}
-import frontend.ast.{Lit(..), Loc(..), Route(..)}
+import frontend.ast.{Lit(..), Loc(..), Route(..), Addr(..)}
 import ir.core_ir_lower.{lowerProgramEmitWith}
-import ir.core_ir.{CProgram(..), CExpr(..), MethodEvidence}
+import ir.core_ir.{
+  CProgram(..), CExpr(..), MethodEvidence, CallSite(..), CallMode(..)
+}
 import ir.core_walk.{rewriteProgram}
 import string.{join, contains}
 import map as M
@@ -1318,4 +1320,30 @@ test "bytecode dictionaries project superclass witnesses before method slots" = 
           _ => False)
         (object : BytecodeObject).references),
     expectTrue (any (== Instruction 16 [0]) (namedInstructions object "use")),
+  ])
+
+test "site literals become object-local IDs without runtime calls" =
+  let replace expr = match expr
+    CLit (LInt 42) =>
+      CApp
+        (CVar "__site__" AGlobal)
+        [CLit (LString "fish.mdk"), CLit (LInt 12), CLit (LInt 3)]
+        (CallSite CallDynamic False)
+    _ => expr
+  match compileWith (rewriteProgram replace) "main = 42\n"
+    Err fault => fail (display fault)
+    Ok object => expectAll [
+      expectEqual [NoSourceSite, SourceSite "fish.mdk" 12 3] object.sites,
+      expectEqual [NumberConstant IntBits 1] object.constants,
+      expectEqual [Instruction 0 [0], Instruction 35 []] (instructions object 0),
+    ]
+
+test "a real global named like the site sentinel remains a call" = withObject
+  "__site__ s x y = 42\nmain = __site__ \"fish\" 2 3\n"
+  (object => expectAll [
+    expectEqual [NoSourceSite] (object : BytecodeObject).sites,
+    expectTrue (elem (TextConstant "fish") (object : BytecodeObject).constants),
+    expectTrue
+      (elem (Instruction 29 [0, 3]) (instructions object 1)
+        || elem (Instruction 33 [0, 3]) (instructions object 1)),
   ])

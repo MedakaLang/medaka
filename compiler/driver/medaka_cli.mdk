@@ -1,3 +1,4 @@
+import frontend.source_sites.{stampModulePaths}
 import tools.run_args.{
   RunEngine(..), runEngine, runArgvFilter, runTargetFlag, runFlagGiven
 }
@@ -2699,6 +2700,7 @@ finishBuildArgs _ _ _ = Err "error: medaka build takes exactly one input file"
 -- just one stack frame in.
 -- [facts] are those of the checked program whose trees `elaborated` holds.
 finishRunEval : RunEngine ->
+  List (String, String) ->
   DriveOutputs ->
   List Decl ->
   String ->
@@ -2709,7 +2711,7 @@ finishRunEval : RunEngine ->
   List (String, String, List Diag) ->
   (Unit -> <IO> Unit) ->
   <IO> Unit
-finishRunEval engine outputs runtime target jsonMode facts elaborated mods cohWarns postPerf =
+finishRunEval engine paths outputs runtime target jsonMode facts elaborated mods cohWarns postPerf =
   let tsrc = readFileSafe target
   let _ = match lastModPair mods
     Some (_, edecls) => match mainEntryError edecls
@@ -2731,7 +2733,12 @@ finishRunEval engine outputs runtime target jsonMode facts elaborated mods cohWa
     EvalEngine =>
       putStr (runProgramOutput facts (fst elaborated) (snd elaborated))
     VmEngine =>
-      match runExecutedVm !progArgsRef outputs runtime facts elaborated
+      match (runExecutedVm
+        !progArgsRef
+        outputs
+        runtime
+        facts
+        (fst elaborated, stampModulePaths paths (snd elaborated)))
         Ok () => ()
         Err reason => runAbort ("VM: " ++ reason)
   -- The `eval`/`total` timings, BEFORE the envelope — see `postPerf`'s note.
@@ -3016,6 +3023,7 @@ runRunCmd argv =
                     Ok trees =>
                       finishRunEval
                         engine
+                        pathMap
                         front.foOutputs
                         rtD
                         target
@@ -3105,6 +3113,7 @@ runRunCmd argv =
                     Ok trees =>
                       finishRunEval
                         engine
+                        pathMap
                         front.foOutputs
                         rtD
                         target

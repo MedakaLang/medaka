@@ -467,3 +467,80 @@ test "VM CLI compares fixed-width words without changing arithmetic wrapping" = 
   )
   """
   ["(True, True, True, True, 0)\n"]
+
+locatedTrapCase : String ->
+  Int ->
+  Int ->
+  String ->
+  <IO, Exec, FileRead, FileWrite> Expectation
+locatedTrapCase source line column message = withScratchDir (dir =>
+  let path = dir ++ "/main.mdk"
+  match writeFile path source
+    Err reason => fail reason
+    Ok () =>
+      expectEach
+        (map
+          (engine => (
+            engine,
+            expectEqual
+              (Ok (
+                1,
+                "",
+                "\{path}:\{line}:\{column}: runtime error \{message}\n",
+              ))
+              (boundedVerb (underRoot "medaka") [
+                "run", "--engine", engine, path
+              ]),
+          ))
+          ["eval", "vm"]))
+
+test "VM runtime diagnostics retain exact source locations" = expectAll [
+  locatedTrapCase "main = 1 / 0\n" 1 7 "[E-DIV-ZERO]: division by zero",
+  locatedTrapCase "main = 1 % 0\n" 1 7 "[E-MOD-ZERO]: modulo by zero",
+  locatedTrapCase
+    "main = 4611686018427387903 + 1\n"
+    1
+    7
+    "[E-INT-OVERFLOW]: 4611686018427387903 + 1 overflows Int",
+  locatedTrapCase "main = panic \"fish🐟\"\n" 1 7 "[E-PANIC]: fish🐟",
+  locatedTrapCase
+    "main = [1, 2][7]\n"
+    1
+    7
+    "[E-INDEX-OOB]: index 7 out of bounds",
+]
+
+test "VM located index sites survive imported polymorphic functions" = withScratchDir
+  (dir =>
+    let helper = dir ++ "/helper.mdk"
+    let main = dir ++ "/main.mdk"
+    let written = do
+      _ <- writeFile
+        helper
+        "export\nlookup : List a -> Int -> a\nlookup xs i = xs[i]\n"
+      writeFile main "import helper.{lookup}\nmain = lookup [10, 20] 8\n"
+    match written
+      Err reason => fail reason
+      Ok () =>
+        expectEach
+          (map
+            (engine => (
+              engine,
+              expectEqual
+                (Ok (
+                  1,
+                  "",
+                  "\{helper}:3:14: runtime error [E-INDEX-OOB]: index 8 out of bounds\n",
+                ))
+                (boundedVerb (underRoot "medaka") [
+                  "run", "--engine", engine, main
+                ]),
+            ))
+            ["eval", "vm"]))
+
+test "VM source-site literals do not capture user bindings" = expectAll [
+  runCase "main = let __site__ = s x y => x + y in __site__ \"fish\" 2 3\n" [
+    "5\n",
+  ],
+  runCase "__site__ s x y = x + y\nmain = __site__ \"fish\" 2 3\n" ["5\n"],
+]

@@ -572,6 +572,18 @@ static void mdk_abuf_operand(struct mdk_abort_buf *a, long long v) {
   }
 }
 
+static void mdk_abort_put_source(const struct mdk_source_location *source) {
+  if (!source || !source->file || !source->file_size) return;
+  struct mdk_abort_buf a = MDK_ABORT_BUF_INIT;
+  mdk_abort_write(source->file, source->file_size);
+  mdk_abuf_str(&a, ":");
+  mdk_abuf_u64(&a, source->line);
+  mdk_abuf_str(&a, ":");
+  mdk_abuf_u64(&a, source->column);
+  mdk_abuf_str(&a, ": ");
+  mdk_abort_write(a.b, a.n);
+}
+
 static void mdk_abort_put_site(unsigned long long site) {
   unsigned long long file = site >> MDK_SITE_FILE_SHIFT;
   const char *const *table = mdk_site_files;
@@ -579,14 +591,12 @@ static void mdk_abort_put_site(unsigned long long site) {
   for (unsigned long long i = 0; i + 1 < file; i++)
     if (table[i] == 0) return;
   if (table[file - 1] == 0) return;
-  struct mdk_abort_buf a = MDK_ABORT_BUF_INIT;
-  mdk_abort_write(table[file - 1], strlen(table[file - 1]));
-  mdk_abuf_str(&a, ":");
-  mdk_abuf_u64(&a, (site >> MDK_SITE_LINE_SHIFT) & MDK_SITE_LINE_MASK);
-  mdk_abuf_str(&a, ":");
-  mdk_abuf_u64(&a, site & MDK_SITE_COLUMN_MASK);
-  mdk_abuf_str(&a, ": ");
-  mdk_abort_write(a.b, a.n);
+  const struct mdk_source_location source = {
+    table[file - 1], strlen(table[file - 1]),
+    (site >> MDK_SITE_LINE_SHIFT) & MDK_SITE_LINE_MASK,
+    site & MDK_SITE_COLUMN_MASK
+  };
+  mdk_abort_put_source(&source);
 }
 
 static void mdk_abort_write_note(const char *note) {
@@ -648,7 +658,8 @@ static void mdk_abort_write_template(const char *tmpl, const char *code,
   mdk_abort_write("\n", 1);
 }
 
-static void mdk_abort_coded(unsigned long long site, const char *code,
+static void mdk_abort_coded_source(unsigned long long site,
+                            const struct mdk_source_location *source, const char *code,
                             const char *pre, const char *bytes, size_t blen,
                             const char *post) {
   char *tmpl = mdk_take_abort_slot(&mdk_abort_tmpl);
@@ -657,7 +668,8 @@ static void mdk_abort_coded(unsigned long long site, const char *code,
     mdk_abort_write_template(tmpl, code, pre, bytes, blen, post);
     return;
   }
-  mdk_abort_put_site(site);
+  if (source) mdk_abort_put_source(source);
+  else mdk_abort_put_site(site);
   mdk_abort_write("runtime error [", 15);
   mdk_abort_write(code, strlen(code));
   mdk_abort_write("]: ", 3);
@@ -666,6 +678,12 @@ static void mdk_abort_coded(unsigned long long site, const char *code,
   if (post) mdk_abort_write(post, strlen(post));
   mdk_abort_write("\n", 1);
   mdk_abort_write_note(note);
+}
+
+static void mdk_abort_coded(unsigned long long site, const char *code,
+                            const char *pre, const char *bytes, size_t blen,
+                            const char *post) {
+  mdk_abort_coded_source(site, NULL, code, pre, bytes, blen, post);
 }
 
 /* A pre-formatted line under `--json` is already the whole envelope, so only a
@@ -1600,18 +1618,29 @@ noreturn void mdk_let_refute(void) { mdk_let_refute_at(0); }
    line, as `medaka run` does.  The plain entries are the twins at site 0 and keep
    their signatures: the seed calls them. */
 
-noreturn void mdk_div_zero_at(unsigned long long site) {
+static noreturn void mdk_div_zero_located(unsigned long long site, const struct mdk_source_location *source) {
   mdk_flush_run_stdout_on_abort();
-  mdk_abort_coded(site, "E-DIV-ZERO", "division by zero", 0, 0, 0);
+  mdk_abort_coded_source(site, source, "E-DIV-ZERO", "division by zero", 0, 0, 0);
+  exit(1);
+}
+noreturn void mdk_div_zero_at(unsigned long long site) {
+  mdk_div_zero_located(site, NULL);
+}
+noreturn void mdk_div_zero_source(const struct mdk_source_location *source) {
+  mdk_div_zero_located(0, source);
+}
+static noreturn void mdk_mod_zero_located(unsigned long long site, const struct mdk_source_location *source) {
+  mdk_flush_run_stdout_on_abort();
+  mdk_abort_coded_source(site, source, "E-MOD-ZERO", "modulo by zero", 0, 0, 0);
   exit(1);
 }
 noreturn void mdk_mod_zero_at(unsigned long long site) {
-  mdk_flush_run_stdout_on_abort();
-  mdk_abort_coded(site, "E-MOD-ZERO", "modulo by zero", 0, 0, 0);
-  exit(1);
+  mdk_mod_zero_located(site, NULL);
 }
-noreturn void mdk_int_overflow_at(long long op, long long a, long long b,
-                                  unsigned long long site) {
+noreturn void mdk_mod_zero_source(const struct mdk_source_location *source) {
+  mdk_mod_zero_located(0, source);
+}
+static noreturn void mdk_int_overflow_located(long long op, long long a, long long b, unsigned long long site, const struct mdk_source_location *source) {
   static const char ops[] = "+-*/";
   struct mdk_abort_buf buf = MDK_ABORT_BUF_INIT;
   if (op == 4) {
@@ -1625,31 +1654,55 @@ noreturn void mdk_int_overflow_at(long long op, long long a, long long b,
   }
   mdk_abuf_str(&buf, " overflows Int");
   mdk_flush_run_stdout_on_abort();
-  mdk_abort_coded(site, "E-INT-OVERFLOW", buf.b, 0, 0, 0);
+  mdk_abort_coded_source(site, source, "E-INT-OVERFLOW", buf.b, 0, 0, 0);
+  exit(1);
+}
+noreturn void mdk_int_overflow_at(long long op, long long a, long long b, unsigned long long site) {
+  mdk_int_overflow_located(op, a, b, site, NULL);
+}
+noreturn void mdk_int_overflow_source(long long op, long long a, long long b, const struct mdk_source_location *source) {
+  mdk_int_overflow_located(op, a, b, 0, source);
+}
+static noreturn void mdk_nonexhaustive_match_located(unsigned long long site, const struct mdk_source_location *source) {
+  mdk_flush_run_stdout_on_abort();
+  mdk_abort_coded_source(site, source, "E-NONEXHAUSTIVE-MATCH", "non-exhaustive match", 0, 0, 0);
   exit(1);
 }
 noreturn void mdk_nonexhaustive_match_at(unsigned long long site) {
+  mdk_nonexhaustive_match_located(site, NULL);
+}
+noreturn void mdk_nonexhaustive_match_source(const struct mdk_source_location *source) {
+  mdk_nonexhaustive_match_located(0, source);
+}
+static noreturn void mdk_let_refute_located(unsigned long long site, const struct mdk_source_location *source) {
   mdk_flush_run_stdout_on_abort();
-  mdk_abort_coded(site, "E-NONEXHAUSTIVE-MATCH", "non-exhaustive match", 0, 0, 0);
+  mdk_abort_coded_source(site, source, "E-LET-REFUTE", "let pattern match failed", 0, 0, 0);
   exit(1);
 }
 noreturn void mdk_let_refute_at(unsigned long long site) {
-  mdk_flush_run_stdout_on_abort();
-  mdk_abort_coded(site, "E-LET-REFUTE", "let pattern match failed", 0, 0, 0);
-  exit(1);
+  mdk_let_refute_located(site, NULL);
 }
-noreturn void mdk_oob_at_at(long long idx, unsigned long long site) {
+noreturn void mdk_let_refute_source(const struct mdk_source_location *source) {
+  mdk_let_refute_located(0, source);
+}
+static noreturn void mdk_oob_at_located(long long idx, unsigned long long site, const struct mdk_source_location *source) {
   struct mdk_abort_buf buf = MDK_ABORT_BUF_INIT;
   mdk_abuf_str(&buf, "index ");
   mdk_abuf_int(&buf, idx);
   mdk_abuf_str(&buf, " out of bounds");
   mdk_flush_run_stdout_on_abort();
-  mdk_abort_coded(site, "E-INDEX-OOB", buf.b, 0, 0, 0);
+  mdk_abort_coded_source(site, source, "E-INDEX-OOB", buf.b, 0, 0, 0);
   exit(1);
+}
+noreturn void mdk_oob_at_at(long long idx, unsigned long long site) {
+  mdk_oob_at_located(idx, site, NULL);
+}
+noreturn void mdk_oob_at_source(long long idx, const struct mdk_source_location *source) {
+  mdk_oob_at_located(idx, 0, source);
 }
 /* A pre-formatted message (the 0x01 sentinel, see above) already carries its own
    location, so it prints verbatim. */
-noreturn void mdk_panic_at(long long w, unsigned long long site) {
+static noreturn void mdk_panic_located(long long w, unsigned long long site, const struct mdk_source_location *source) {
   const char *cell = (const char *)w;
   long long byte_len = ((const long long *)cell)[1];
   const char *bytes = cell + 24;
@@ -1657,8 +1710,14 @@ noreturn void mdk_panic_at(long long w, unsigned long long site) {
   if (byte_len > 0 && bytes[0] == '\x01')
     mdk_abort_verbatim(bytes + 1, (size_t)(byte_len - 1));
   else
-    mdk_abort_coded(site, "E-PANIC", "", bytes, (size_t)byte_len, 0);
+    mdk_abort_coded_source(site, source, "E-PANIC", "", bytes, (size_t)byte_len, 0);
   exit(1);
+}
+noreturn void mdk_panic_at(long long w, unsigned long long site) {
+  mdk_panic_located(w, site, NULL);
+}
+noreturn void mdk_panic_source(long long w, const struct mdk_source_location *source) {
+  mdk_panic_located(w, 0, source);
 }
 /* User `exit n`. Unlike the other abort paths above this carries no diagnostic
    -- it is a silent, coded-free process termination -- but it still needs the
