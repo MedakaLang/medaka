@@ -142,12 +142,11 @@ import driver.loader.{
   readSource,
   readSourceE,
   readVerbTarget,
-  docSearchRoots,
+  targetSearchRoots,
   sourceNotUtf8Message,
   dropPathTriple,
   modIdToPath,
   findProjectRoot,
-  entrySearchRoots,
   projectTrustedMods,
   stdlibOwnership,
 }
@@ -824,7 +823,7 @@ runCheckCmd argv =
       carryTargetProfile (lastValue "--target" a) target
       let root = envOr "MEDAKA_ROOT" (defaultMedakaRoot ())
       let stdlibDir = root ++ "/stdlib"
-      let roots = entrySearchRoots (dirOf target) ++ [stdlibDir]
+      let roots = targetSearchRoots stdlibDir target
       match readPreludeSources stdlibDir
         Err msg => dieMsg msg
         Ok prelude =>
@@ -2900,7 +2899,7 @@ runRunCmd argv =
       carryTargetProfile (runTargetFlag argv) target
       let root = envOr "MEDAKA_ROOT" (defaultMedakaRoot ())
       let stdlibDir = root ++ "/stdlib"
-      let roots = entrySearchRoots (dirOf target) ++ [stdlibDir]
+      let roots = targetSearchRoots stdlibDir target
       let allowInternal = runFlagGiven "--allow-internal" argv
       -- publish the args AFTER the target for the run-path `args` extern
       -- (eval.mdk's pArgs reads this Ref): `medaka run prog.mdk a b` ⇒ ["a","b"],
@@ -3520,7 +3519,7 @@ runDocTargets (target :: _) =
   carryTargetProfile None target
   let root = envOr "MEDAKA_ROOT" (defaultMedakaRoot ())
   let stdlibDir = root ++ "/stdlib"
-  let roots = docSearchRoots stdlibDir target
+  let roots = targetSearchRoots stdlibDir target
   let r = do
     prelude <- readPreludeSources stdlibDir
     let _ = seedCheckPrelude prelude
@@ -3595,7 +3594,7 @@ collectModuleDocs rsrc csrc stdlibDir xs0 = go xs0
       match docParseError target tsrc
         Some msg => Err msg
         None =>
-          let roots = docSearchRoots stdlibDir target
+          let roots = targetSearchRoots stdlibDir target
           let md = computeModuleDoc rsrc csrc tsrc target roots
           map (md :: _) (go rest)
 
@@ -3747,7 +3746,7 @@ analyzeTarget verb target fn =
   carryTargetProfile None target
   let root = envOr "MEDAKA_ROOT" (defaultMedakaRoot ())
   let stdlibDir = root ++ "/stdlib"
-  let roots = entrySearchRoots (dirOf target) ++ [stdlibDir]
+  let roots = targetSearchRoots stdlibDir target
   -- An unreadable prelude or target is not an analysis result: exit here.
   let prelude = orExit (readPreludeSources stdlibDir)
   let tsrc = orExit (readVerbTarget verb target)
