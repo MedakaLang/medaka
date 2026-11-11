@@ -1,0 +1,5 @@
+-- L3: renaming the re-exported member does not change the declaration it
+-- names, so `c` is the prelude `clamp` with its context, 5
+import hub.{clamp as c}
+
+main = println (c 0 10 5)

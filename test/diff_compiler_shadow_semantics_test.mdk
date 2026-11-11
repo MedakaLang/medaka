@@ -1182,6 +1182,83 @@ table = [
     pinned = "1\n1001\n",
     diag = "",
   },
+  Row {
+    entry = "x28_prelude_constrained_via_hub/main.mdk",
+    label =
+      "L3: the prelude's constrained `clamp` reached through `export import core.{clamp}` is the same declaration, context included, 5",
+    expCheck = "ACCEPT",
+    expRun = "ACCEPT",
+    expBuild = "ACCEPT",
+    mode = AllExact,
+    pinned = "5\n",
+    diag = "",
+  },
+  Row {
+    entry = "x29_prelude_constrained_via_hub_over_wildcard/main.mdk",
+    label =
+      "L2 rung 3 over rung 4, then L3: the named hub import of the prelude `clamp` beats a wildcard `clamp` and keeps its context, 5",
+    expCheck = "ACCEPT",
+    expRun = "ACCEPT",
+    expBuild = "ACCEPT",
+    mode = AllExact,
+    pinned = "5\n",
+    diag = "",
+  },
+  Row {
+    entry = "x30_prelude_constrained_direct_import/main.mdk",
+    label =
+      "L3: a direct `import core.{clamp}` names the prelude declaration, 5",
+    expCheck = "ACCEPT",
+    expRun = "ACCEPT",
+    expBuild = "ACCEPT",
+    mode = AllExact,
+    pinned = "5\n",
+    diag = "",
+  },
+  Row {
+    entry = "x31_prelude_method_via_hub/main.mdk",
+    label =
+      "L3: the prelude method `max` re-exported by a hub is still the method, 5",
+    expCheck = "ACCEPT",
+    expRun = "ACCEPT",
+    expBuild = "ACCEPT",
+    mode = AllExact,
+    pinned = "5\n",
+    diag = "",
+  },
+  Row {
+    entry = "x32_prelude_constrained_via_hub_wildcard/main.mdk",
+    label =
+      "L3: a wildcard import of the hub binds the prelude `clamp` with its context, 5",
+    expCheck = "ACCEPT",
+    expRun = "ACCEPT",
+    expBuild = "ACCEPT",
+    mode = AllExact,
+    pinned = "5\n",
+    diag = "",
+  },
+  Row {
+    entry = "x33_prelude_constrained_via_hub_member_alias/main.mdk",
+    label =
+      "L3: `import hub.{clamp as c}` renames the spelling, not the declaration; `c` keeps the prelude context, 5",
+    expCheck = "ACCEPT",
+    expRun = "ACCEPT",
+    expBuild = "ACCEPT",
+    mode = AllExact,
+    pinned = "5\n",
+    diag = "",
+  },
+  Row {
+    entry = "x34_prelude_constrained_via_two_hubs/main.mdk",
+    label =
+      "L3: two re-export hops still name the prelude `clamp`, context included, 5",
+    expCheck = "ACCEPT",
+    expRun = "ACCEPT",
+    expBuild = "ACCEPT",
+    mode = AllExact,
+    pinned = "5\n",
+    diag = "",
+  },
 ]
 
 {- | The diagnostic a rejecting cell owes: for `run` and for `build`, when the

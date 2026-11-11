@@ -97,10 +97,10 @@ import types.tc_decls.{
 import types.tc_scope.{
   aliasConstraintEntries, aliasMethodSpellings, aliasQualifiedMethodEntries,
   annotateImportedMethodRows, applyCtorScopeOverrides,
-  applyRecordScopeOverrides, declCtorNamed, explicitCoreLocals,
-  importedMemberBindingNames, insertCtorPop, insertRecordPop, isPreludeMid,
-  nameableIfaceMethodSet, nameableIfaceRows, reportAmbiguousImportsIn,
-  resolveMemberRows, schemeOblEntriesFor
+  applyRecordScopeOverrides, declCtorNamed, importedMemberBindingNames,
+  insertCtorPop, insertRecordPop, isPreludeMid, nameableIfaceMethodSet,
+  nameableIfaceRows, reportAmbiguousImportsIn, resolveMemberRows,
+  schemeOblEntriesFor
 }
 import types.tc_mono.{
   containsI, dedupI, findTvarInMonos, monoArgUnboundIds, monoScheme,
@@ -2311,8 +2311,7 @@ moduleRefNameSet decls = namesToSet (flatMap declRefNames decls) omEmpty
 -- decls.  Mirrors importSeed's walk but records (localName, depId) for EXPLICIT imports
 -- only (importedBindings = Some bindings); a wildcard `import mod.*` (None) is skipped —
 -- it can't enumerate names here, so those names fall back to the bare arity table at the
--- call site.  `core` is skipped (core fns route via the prelude dict machinery, never the
--- cross-module qual tables).  depId == useModId == the loader mid == the qual
+-- call site.  depId == useModId == the loader mid == the qual
 -- tables' definer key for a DIRECT import; a re-exported fn's depId is the intermediate
 -- (≠ definer), so its qual lookup misses and it too falls back to bare (correct).
 --
@@ -2792,8 +2791,7 @@ declOwnedBy mid tyName o = match mkIdent NsType (OriginModule mid) tyName
 --
 -- Order and shadowing.  Named-form rows come FIRST (every reader is first-match), and a
 -- wildcard row is dropped when the name is already spoken for — by a named import of
--- this module (one of `core` too, which contributes no row: its name keeps the
--- prelude's arity), or by this module's OWN top-level declaration, which shadows the
+-- this module (one of `core` included), or by this module's OWN top-level declaration, which shadows the
 -- wildcard binding and whose arity `selfDeclArities` answers from its own qual row.
 --
 -- The supply side does not enumerate.  Separate walks for the named and the wildcard form,
@@ -2824,10 +2822,7 @@ importDefinersOf : GraphCtx ->
 importDefinersOf gctx mid prog =
   let defs = importerDefiners gctx mid
   let named = useAdmittedRows defs False prog
-  let taken =
-    namesToSet
-      (map fst named ++ explicitCoreLocals prog ++ declTopFnNames prog)
-      omEmpty
+  let taken = namesToSet (map fst named ++ declTopFnNames prog) omEmpty
   named
     ++ filterList
       (e => not (omHasKey (fst e) taken))
@@ -2848,17 +2843,15 @@ useAdmittedRows defs wild xs0 = go xs0
     go ((DUse _ path _) :: rest) = useDefinerRows defs wild path ++ go rest
     go (_ :: rest) = go rest
 
--- `core` is skipped: the implicit prelude is never an explicit provenance (every reader
--- of these rows relies on that — see `declaredConstraintFor`).
+-- A written import of `core` is an explicit provenance like any other; only the implicit
+-- prelude, which no `DUse` names, contributes no row.
 useDefinerRows : (String -> List (String, (String, String))) ->
   Bool ->
   UsePath ->
   List (String, (String, String))
 useDefinerRows defs wild path =
   let depId = useModId path
-  if depId == "core" then
-    []
-  else match importedBindings path
+  match importedBindings path
     None => if wild then defs depId else []
     Some bindings =>
       if wild then
@@ -3143,8 +3136,8 @@ moduleUnimportedSelections gctx mid mctx = match gctx.graphRun.stampCtxs.value
 -- Masking `count` while checking `vector` (which declares an unconstrained `count`) deleted the
 -- PRELUDE's constrained `count` row from the accumulator, so every later module lost it and
 -- an ordinary `count (x => x > 1) [1, 2, 3]` in the entry panicked at `run`.  Prelude names
--- are the ones that expose it, because `importDefinersOf` skips `core` — a prelude name is
--- never an "explicit import", so it can only ever be answered by this bare table.
+-- are the ones that expose it, because a name the implicit prelude binds is never an
+-- "explicit import", so it can only ever be answered by this bare table.
 --
 -- Restores by NAME from the accumulator's own previous value (still unwritten at the
 -- snapshot, which is this ref's only writer), appended AFTER the module's rows so

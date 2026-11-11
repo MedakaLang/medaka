@@ -388,11 +388,6 @@ seededRow : (String, (Bool, Option a)) -> List a
 seededRow (_, (_, Some row)) = [row]
 seededRow _ = []
 
--- The local names [prog]'s written imports of `core` bind bare.
-export
-explicitCoreLocals : List Decl -> List String
-explicitCoreLocals prog = flatMap coreImportLocals (writtenImportsOf prog)
-
 -- The local names an import of `core` binds bare: none for a wildcard or an alias.
 coreImportLocals : Decl -> List String
 coreImportLocals (DAttrib _ d) = coreImportLocals d

@@ -85,7 +85,9 @@ import types.tc_state.{
   wPush,
   currentScopeStore,
 }
-import types.tc_env.{declTopFnNames, domainHasPatterns, tabNameLookup, tyTabKey}
+import types.tc_env.{
+  declTopFnNames, domainHasPatterns, qualTableMid, tabNameLookup, tyTabKey
+}
 import types.tc_diag.{
   firstTupleCallHint, pushTypeError, pushTypeErrorAt, pushTypeErrorHelpFixAt,
   recordTypeError
@@ -2156,7 +2158,7 @@ qualConstraintKey : ModuleCtx -> String -> Option (String, String)
 qualConstraintKey mctx name =
   map
     (src => (
-      src,
+      qualTableMid src,
       optionOr name (omLookup name mctx.mcCells.currentImportOriginsRef.value),
     ))
     (omLookup name mctx.mcCells.currentImportDefinersRef.value)
@@ -2353,9 +2355,9 @@ instantiateLegacyVarTracked mctx x id s =
 --       baz) can never be misattributed.  It also gates on the cheap currentImportDefinersRef
 --       membership, so only a genuine import pays a scan — not every unconstrained/local var.
 --   (2) coreSchemeObligationsRef — core's OWN captured schemeObligationsRef (snapshotted right
---       after the core pass, before the first module's `freshModuleCtx`).  Prelude names are
---       deliberately excluded from currentImportDefinersRef (importDefinersOf skips `core`),
---       so qualConstraintFor cannot see them; this is the source-EXACT store for exactly that
+--       after the core pass, before the first module's `freshModuleCtx`).  A name the
+--       implicit prelude binds has no `DUse`, so it never enters currentImportDefinersRef
+--       and qualConstraintFor cannot see it; this is the source-EXACT store for exactly that
 --       set (`println`/`print`), an O(log n) OrdMap lookup with ZERO wrong-module surface.
 --   (3) #1114/#845 — crossModuleSchemeOblsQualRef, the (module, name)-attributed
 --       snapshot of every USER module's own schemeObligationsRef.  Lookups (1) and (2)
@@ -2373,10 +2375,9 @@ instantiateLegacyVarTracked mctx x id s =
 -- ORDER: (1) then (3) then (2).  (1) stays first, so every SIGNED callee resolves exactly
 -- as it did.  (3) precedes (2) because (3) is IMPORT-SCOPED and (2) is a program-global
 -- bare-NAME table.  The disjointness does not come from `currentImportDefinersRef`
--- (that is (1)'s gate; (3) reads `importedSchemeOblsRef`): (3)'s table is rebuilt per module from
--- THIS module's own `DUse` decls, and `importDefinersOf` skipping `core` is irrelevant to it —
--- what keeps prelude names out of (3) is that no module writes a `DUse` for the implicit prelude
--- at all, so no arm of `importedSchemeOblEntries` ever emits one.  The populations are therefore
+-- (that is (1)'s gate; (3) reads `importedSchemeOblsRef`): (3)'s table is rebuilt per module
+-- from THIS module's own `DUse` decls, and no module writes a `DUse` for the implicit
+-- prelude, so no arm of `importedSchemeOblEntries` ever emits one.  The populations are therefore
 -- disjoint by construction, and the one case where both could answer — a user module exporting a
 -- name core also defines — is exactly the case where the import-scoped answer is the right one.
 export
