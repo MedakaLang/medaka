@@ -1,6 +1,6 @@
-import driver.vm_probe.{
-  compileVmInt, compileVmScalar, runObject, runScalarObject
-}
+import driver.vm_probe.{compileVmInt, compileVmScalar, runScalarObject}
+import backend.bc_object.{BytecodeObject, encodeObject}
+import bytes as B
 import frontend.ast.{Decl}
 import frontend.parser.{parse}
 import frontend.desugar.{desugar}
@@ -15,6 +15,12 @@ withPrelude check = match (
 )
   (Ok runtime, Ok core) => check (parse runtime) (desugar (parse core))
   _ => fail "could not read the real prelude"
+
+runObject : (BytecodeObject, Int) -> <IO> Result String Int
+runObject (object, entry) = do
+  bytes <- mapErr display (encodeObject object)
+  program <- vmLoadObject (B.lendByteBlockUnsafe bytes)
+  vmRunInt program entry
 
 execute : List Decl ->
   List Decl ->
