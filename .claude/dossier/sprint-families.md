@@ -89,3 +89,11 @@ Family: a sprint that edits `runtime/medaka_rt.c` (allocator, GC, stdio). First 
 - **A new gate's cost row costs three CI cycles** (guess shard, `make gen-ci`, unnarrowed dispatch, ingest with
   `--allow-missing-job-wall`, `medaka gate balance && make gen-ci`) until #5093 gives it a first-class path.
   Start that dispatch as soon as the gate's rows are final, not at the end of the fix round.
+- **A gate slice whose mutant no available knob can redden is a refusal by design.** The plan states the knob it
+  needs and files it first. `alloc-inline-hit-path` (2026-11-10) cut S-incr-guard-row, and `MDK_GC_STRESS` (a full
+  stop-the-world `GC_gcollect`) cannot interleave a mutator between mark and the push-other-roots scan, so
+  `mut_no_incr_guard` stayed green on every row (#5091).
+- **A codegen-changing `cpatch` arm needs a stage-C emitter, and `base` is not comparable on `check`.** `arms.py`
+  leaves `<work>/<arm>/medaka_emitter` as the stage-A copy emitted by the live emitter, so `emit` and the emitter half
+  of `build` measure an unpatched emitter until it is rebuilt by hand. `base` is unstamped (stale prelude every
+  run, single-module link, no 128 MiB heap object): use `cmt_emit` as the `check` reference.
