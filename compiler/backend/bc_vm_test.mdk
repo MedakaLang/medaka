@@ -9,7 +9,7 @@ import backend.extern_catalog.{RuntimeExternDomain(..)}
 import types.capability_manifest.{ManifestRequirement(..)}
 import types.typecheck.{defaultDriveInputs, elaborateModulesWithReport, tcMsg}
 import types.program_facts.{factsOfElab, withSymbolOrigins}
-import types.private_mangle.{mangleUnitsEv}
+import types.private_mangle.{mangleUnitsEv, mangledName}
 import types.publish.{TcReport}
 import types.tc_types.{ElabResult}
 import frontend.parser.{parse, parseLocated}
@@ -1248,3 +1248,99 @@ test "native higher-order calls enter VM closures at O0" =
 
 test "native higher-order calls enter VM closures at O2" =
   withScratchDir (nativeCallbacks "-O2")
+
+libraryNativeSource : String
+libraryNativeSource =
+  """
+import array as A
+import map as M
+nativeMap : (Int -> Int) -> List Int
+nativeMap f = map f [1, 2, 3]
+nativeFold : (Int -> Int -> Int) -> Int
+nativeFold f = fold f 0 [1, 2, 3, 4]
+nativeSort : (Int -> Int -> Ordering) -> Array Int
+nativeSort f = A.sortBy f (A.fromList [3, 17, 5, 1, 20, 8, 14, 2, 19, 6, 12, 4, 18, 7, 16, 9, 15, 10, 13, 11])
+nativeMapFold : (Int -> Int -> Int -> Int) -> Int
+nativeMapFold f = M.foldlWithKey f 0 (M.fromList [(3, 30), (1, 10), (2, 20)])
+main =
+  let a = nativeMap (x => x)
+  let b = nativeFold (x y => x + y)
+  let c = nativeSort (x y => compare x y)
+  let d = nativeMapFold (a k v => a + k + v)
+  ()
+"""
+
+libraryVmSource : String
+libraryVmSource =
+  """
+increment : Int -> Int
+increment x = x + 10
+accumulate : Int -> Int -> Int
+accumulate acc x = acc * 10 + x
+descending : Int -> Int -> Ordering
+descending x y = if x > y then Lt else if x == y then Eq else Gt
+withKey : Int -> Int -> Int -> Int
+withKey acc key value = acc * 1000 + key * 100 + value
+main = (increment, accumulate, descending, withKey)
+"""
+
+prepareLibraryNative : String ->
+  <Exec, IO, FileRead, FileWrite> Result String Unit
+prepareLibraryNative dir = do
+  _ <- writeFile (dir ++ "/callback_native.mdk") libraryNativeSource
+  (code, out, err) <- boundedVerb (medakaRoot () ++ "/medaka") [
+    "build",
+    "--keep-ir",
+    dir ++ "/callback_native.mdk",
+    "-o",
+    dir ++ "/native",
+  ]
+  _ <- if code == 0 then
+    Ok ()
+  else
+    Err "native library build failed: \{out}\{err}"
+  ir <- readFile (dir ++ "/native.ll")
+  let entries = [
+    ("native_map", "nativeMap"),
+    ("native_fold", "nativeFold"),
+    ("native_sort", "nativeSort"),
+    ("native_map_fold", "nativeMapFold"),
+  ]
+  _ <- if all
+    ((_, target) =>
+      let symbol =
+        LN.llvmName (LN.LUserFunction (mangledName "callback_native" target))
+      contains "define internal tailcc i64 @\{symbol}(i64 %arg0)" ir)
+    entries then
+    Ok ()
+  else
+    Err "native library wrapper signature is missing or changed"
+  let wrappers =
+    join
+      ""
+      (map
+        ((name, target) =>
+          callbackWrapper name (mangledName "callback_native" target) 1)
+        entries)
+  let renamed = replace "@mdk_program_main(" "@unused_program_main(" ir
+  _ <- writeFile (dir ++ "/native.ll") "\{renamed}\n\{wrappers}"
+  Ok ()
+
+libraryCallbacksAt : String ->
+  String ->
+  <Exec, IO, FileRead, FileWrite> Expectation
+libraryCallbacksAt dir opt = match buildProbeSources dir opt (medakaRoot ()
+  ++ "/test/vm/native_library_callback_test.c") [
+  "-Wno-override-module",
+  dir ++ "/native.ll",
+]
+  Err e => fail e
+  Ok _ =>
+    expectEqual
+      (Ok (0, "native library VM callbacks passed\n", ""))
+      (runSource dir libraryVmSource)
+
+test "native standard libraries call VM closures at O0 and O2" = withScratchDir
+  (dir => match prepareLibraryNative dir
+    Err e => fail e
+    Ok () => expectAll (map (libraryCallbacksAt dir) ["-O0", "-O2"]))
