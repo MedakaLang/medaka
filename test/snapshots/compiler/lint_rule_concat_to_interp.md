@@ -1,5 +1,5 @@
 # META
-source_lines=225
+source_lines=230
 stages=DESUGAR,MARK
 # SOURCE
 -- lint rule rule-concat-to-interp: a `++` chain mixing string literals and expressions. Prefer string interpolation.
@@ -85,9 +85,14 @@ rule =
 
 -- flatten a `++` spine into its operands, left-to-right (each still ELoc-wrapped).
 concatOperands : Expr -> List Expr
-concatOperands e = match unwrapLoc e
-  EBinOp "++" l r _ => concatOperands l ++ [r]
-  _ => [e]
+concatOperands e = concatOperandsOnto e []
+
+-- Walks the left spine once, consing each right operand onto the tail already
+-- collected from the operands to its right.
+concatOperandsOnto : Expr -> List Expr -> List Expr
+concatOperandsOnto e acc = match unwrapLoc e
+  EBinOp "++" l r _ => concatOperandsOnto l (r :: acc)
+  _ => e :: acc
 
 -- an operand that is a string literal (possibly under ELoc); the decoded value.
 strLitValueOf : Expr -> Option String
@@ -238,7 +243,9 @@ concatToInterpFix idx facts ctx span rewritten =
 (DTypeSig true "rule" (TyCon "Rule"))
 (DFunDef false "rule" () (EApp (EApp (EApp (EVar "mkVisitorRule") (ERecordCreate "RuleMeta" ((fa "name" (EVar "ruleNameConcatToInterp")) (fa "summary" (ELit (LString "`++` chain mixing string literals and expressions. Prefer string interpolation `\"…\\{e}…\"` (hlint 'use interpolation')"))) (fa "doc" (ELit (LString "A `++` chain mixing string literals with expressions reads better as string interpolation.\n\nBefore:\n  \"n = \" ++ show n ++ \"!\"\nAfter:\n  \"n = \\{show n}!\""))) (fa "category" (EVar "Style")) (fa "scope" (EVar "Universal")) (fa "ratchet" (EVar "Gated")) (fa "defaultSeverity" (EVar "SevWarning")) (fa "fixability" (EVar "Fixable")) (fa "needs" (EListLit (EVar "NeedsScopes") (EVar "NeedsWildIndex")))))) (EVar "ruleConcatToInterp")) (EVar "None")))
 (DTypeSig false "concatOperands" (TyFun (TyCon "Expr") (TyApp (TyCon "List") (TyCon "Expr"))))
-(DFunDef false "concatOperands" ((PVar "e")) (EMatch (EApp (EVar "unwrapLoc") (EVar "e")) (arm (PCon "EBinOp" (PLit (LString "++")) (PVar "l") (PVar "r") PWild) () (EBinOp "++" (EApp (EVar "concatOperands") (EVar "l")) (EListLit (EVar "r")))) (arm PWild () (EListLit (EVar "e")))))
+(DFunDef false "concatOperands" ((PVar "e")) (EApp (EApp (EVar "concatOperandsOnto") (EVar "e")) (EListLit)))
+(DTypeSig false "concatOperandsOnto" (TyFun (TyCon "Expr") (TyFun (TyApp (TyCon "List") (TyCon "Expr")) (TyApp (TyCon "List") (TyCon "Expr")))))
+(DFunDef false "concatOperandsOnto" ((PVar "e") (PVar "acc")) (EMatch (EApp (EVar "unwrapLoc") (EVar "e")) (arm (PCon "EBinOp" (PLit (LString "++")) (PVar "l") (PVar "r") PWild) () (EApp (EApp (EVar "concatOperandsOnto") (EVar "l")) (EBinOp "::" (EVar "r") (EVar "acc")))) (arm PWild () (EBinOp "::" (EVar "e") (EVar "acc")))))
 (DTypeSig false "strLitValueOf" (TyFun (TyCon "Expr") (TyApp (TyCon "Option") (TyCon "String"))))
 (DFunDef false "strLitValueOf" ((PVar "e")) (EMatch (EApp (EVar "unwrapLoc") (EVar "e")) (arm (PCon "ELit" (PCon "LString" (PVar "s"))) () (EApp (EVar "Some") (EVar "s"))) (arm PWild () (EVar "None"))))
 (DTypeSig false "isStrLitOperand" (TyFun (TyCon "Expr") (TyCon "Bool")))
@@ -289,7 +296,9 @@ concatToInterpFix idx facts ctx span rewritten =
 (DTypeSig true "rule" (TyCon "Rule"))
 (DFunDef false "rule" () (EApp (EApp (EApp (EVar "mkVisitorRule") (ERecordCreate "RuleMeta" ((fa "name" (EVar "ruleNameConcatToInterp")) (fa "summary" (ELit (LString "`++` chain mixing string literals and expressions. Prefer string interpolation `\"…\\{e}…\"` (hlint 'use interpolation')"))) (fa "doc" (ELit (LString "A `++` chain mixing string literals with expressions reads better as string interpolation.\n\nBefore:\n  \"n = \" ++ show n ++ \"!\"\nAfter:\n  \"n = \\{show n}!\""))) (fa "category" (EVar "Style")) (fa "scope" (EVar "Universal")) (fa "ratchet" (EVar "Gated")) (fa "defaultSeverity" (EVar "SevWarning")) (fa "fixability" (EVar "Fixable")) (fa "needs" (EListLit (EVar "NeedsScopes") (EVar "NeedsWildIndex")))))) (EVar "ruleConcatToInterp")) (EVar "None")))
 (DTypeSig false "concatOperands" (TyFun (TyCon "Expr") (TyApp (TyCon "List") (TyCon "Expr"))))
-(DFunDef false "concatOperands" ((PVar "e")) (EMatch (EApp (EVar "unwrapLoc") (EVar "e")) (arm (PCon "EBinOp" (PLit (LString "++")) (PVar "l") (PVar "r") PWild) () (EBinOp "++" (EApp (EVar "concatOperands") (EVar "l")) (EListLit (EVar "r")))) (arm PWild () (EListLit (EVar "e")))))
+(DFunDef false "concatOperands" ((PVar "e")) (EApp (EApp (EVar "concatOperandsOnto") (EVar "e")) (EListLit)))
+(DTypeSig false "concatOperandsOnto" (TyFun (TyCon "Expr") (TyFun (TyApp (TyCon "List") (TyCon "Expr")) (TyApp (TyCon "List") (TyCon "Expr")))))
+(DFunDef false "concatOperandsOnto" ((PVar "e") (PVar "acc")) (EMatch (EApp (EVar "unwrapLoc") (EVar "e")) (arm (PCon "EBinOp" (PLit (LString "++")) (PVar "l") (PVar "r") PWild) () (EApp (EApp (EVar "concatOperandsOnto") (EVar "l")) (EBinOp "::" (EVar "r") (EVar "acc")))) (arm PWild () (EBinOp "::" (EVar "e") (EVar "acc")))))
 (DTypeSig false "strLitValueOf" (TyFun (TyCon "Expr") (TyApp (TyCon "Option") (TyCon "String"))))
 (DFunDef false "strLitValueOf" ((PVar "e")) (EMatch (EApp (EVar "unwrapLoc") (EVar "e")) (arm (PCon "ELit" (PCon "LString" (PVar "s"))) () (EApp (EVar "Some") (EVar "s"))) (arm PWild () (EVar "None"))))
 (DTypeSig false "isStrLitOperand" (TyFun (TyCon "Expr") (TyCon "Bool")))

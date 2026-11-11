@@ -169,18 +169,52 @@ stripLeadingSlash s =
 export
 joinAll : List String -> String
 joinAll [] = ""
-joinAll (s :: rest) = joinAllGo s rest
+joinAll (s :: rest) =
+  if atMost joinFoldCap rest then joinAllFold s rest else joinAllPieces s rest
 
 -- > joinAll []
 -- ""
 
+-- Past this many further segments, copying the text so far at every seam costs
+-- more than keeping the pieces: a short join is faster as a plain fold.
+joinFoldCap : Int
+joinFoldCap = 64
+
+atMost : Int -> List a -> Bool
+atMost _ [] = True
+atMost n (_ :: rest) = n > 0 && atMost (n - 1) rest
+
 -- Same declared signature as `string.join`, but folds via `joinPath`'s
 -- slash-normalizing join (collapses a trailing/leading `/` at each seam)
 -- rather than `join`'s literal separator insertion — not a real duplicate.
-joinAllGo : String -> List String -> String
+joinAllFold : String -> List String -> String
 -- lint-disable-next-line rule-stdlib-reimpl
-joinAllGo acc [] = acc
-joinAllGo acc (s :: rest) = joinAllGo (joinPath acc s) rest
+joinAllFold acc [] = acc
+joinAllFold acc (s :: rest) = joinAllFold (joinPath acc s) rest
+
+-- The same join with the text kept as its pieces, last first, none empty.
+-- Same declared signature as `string.join`, but slash-normalizing — not a
+-- real duplicate.
+joinAllPieces : String -> List String -> String
+-- lint-disable-next-line rule-stdlib-reimpl
+joinAllPieces s rest =
+  stringConcat (reverse (joinPiecesGo (joinPieces [] s) rest))
+
+joinPiecesGo : List String -> List String -> List String
+joinPiecesGo acc [] = acc
+joinPiecesGo acc (s :: rest) = joinPiecesGo (joinPieces acc s) rest
+
+-- `joinPath` on the pieces: the seam drops one trailing `/` of the text so far
+-- and one leading `/` of `b`, and an empty side joins nothing.
+joinPieces : List String -> String -> List String
+joinPieces [] b = if b == "" then [] else [b]
+joinPieces (top :: older) b
+  | b == "" = top :: older
+  | otherwise =
+    let top2 = stripTrailingSlash top
+    let kept = if top2 == "" then older else top2 :: older
+    let b2 = stripLeadingSlash b
+    if b2 == "" then "/" :: kept else b2 :: "/" :: kept
 
 {- | The non-empty components of a path, split on `/`.
 
@@ -297,41 +331,46 @@ skipSegment dir ps (x :: xs) =
   (not (startsWith "." x) || isEmpty xs && not dir)
     && matchSegments dir ("**" :: ps) xs
 
--- Matches one segment by tracking every pattern suffix the text read so far
+-- Matches one segment by tracking every pattern position the text read so far
 -- can leave unmatched, so the cost is the text length times the pattern
 -- length however many `*` the pattern holds. A run of `*` counts as one.
 matchChars : List Char -> List Char -> Bool
-matchChars pat cs = matchRun (closeStars [collapseStars pat]) cs
+matchChars pat cs =
+  let pa = arrayFromList (collapseStars pat)
+  matchRun pa (closeStars pa [0]) cs
 
 collapseStars : List Char -> List Char
 collapseStars ('*' :: '*' :: ps) = collapseStars ('*' :: ps)
 collapseStars (p :: ps) = p :: collapseStars ps
 collapseStars [] = []
 
-matchRun : List (List Char) -> List Char -> Bool
-matchRun [] _ = False
-matchRun states [] = any (== []) states
-matchRun states (c :: cs) = matchRun (closeStars (stepStates c states)) cs
+matchRun : Array Char -> List Int -> List Char -> Bool
+matchRun _ [] _ = False
+matchRun pa states [] = any (== arrayLength pa) states
+matchRun pa states (c :: cs) =
+  matchRun pa (closeStars pa (stepStates pa c states)) cs
 
--- Adds, after each suffix that starts with `*`, the suffix that skips it.
-closeStars : List (List Char) -> List (List Char)
-closeStars states = dedupeRuns (flatMap skipStar states)
+-- Adds, after each position at a `*`, the position that skips it.
+closeStars : Array Char -> List Int -> List Int
+closeStars pa states = dedupeRuns (flatMap (skipStar pa) states)
 
-skipStar : List Char -> List (List Char)
-skipStar ('*' :: rest) = ['*' :: rest, rest]
-skipStar s = [s]
+skipStar : Array Char -> Int -> List Int
+skipStar pa i =
+  if i < arrayLength pa && arrayGetUnsafe i pa == '*' then [i, i + 1] else [i]
 
-stepStates : Char -> List (List Char) -> List (List Char)
-stepStates c states = dedupeRuns (flatMap (stepState c) states)
+stepStates : Array Char -> Char -> List Int -> List Int
+stepStates pa c states = dedupeRuns (flatMap (stepState pa c) states)
 
-stepState : Char -> List Char -> List (List Char)
-stepState _ [] = []
-stepState _ ('*' :: rest) = ['*' :: rest]
-stepState _ ('?' :: rest) = [rest]
-stepState c (p :: rest) = if p == c then [rest] else []
+stepState : Array Char -> Char -> Int -> List Int
+stepState pa c i
+  | i >= arrayLength pa = []
+  | otherwise = match arrayGetUnsafe i pa
+    '*' => [i]
+    '?' => [i + 1]
+    p => if p == c then [i + 1] else []
 
--- The suffixes arrive ordered by position, so equal ones are adjacent.
-dedupeRuns : List (List Char) -> List (List Char)
+-- The positions arrive in order, so equal ones are adjacent.
+dedupeRuns : List Int -> List Int
 dedupeRuns (a :: b :: rest) =
   if a == b then dedupeRuns (b :: rest) else a :: dedupeRuns (b :: rest)
 dedupeRuns xs = xs
@@ -426,6 +465,14 @@ normGo abs (s :: rest) acc = normGo abs rest (s :: acc)
 
 prop "normalize is idempotent" (p : String) =
   normalize (normalize p) == normalize p
+
+prop "joinAll folds joinPath over its segments" (xs : List String) = match xs
+  [] => joinAll xs == ""
+  first :: rest => joinAll xs == joinAllFold first rest
+
+prop "the piece-wise join agrees with the fold" (xs : List String) = match xs
+  [] => True
+  first :: rest => joinAllPieces first rest == joinAllFold first rest
 
 prop "joinPath then split recovers both non-empty segments" (a : String) (b : String) =
   if a == "" || b == "" || contains "/" a || contains "/" b then

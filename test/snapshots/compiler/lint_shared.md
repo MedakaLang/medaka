@@ -1,5 +1,5 @@
 # META
-source_lines=1192
+source_lines=1208
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/tools/lint_shared.mdk — helpers used by more than one lint module:
@@ -35,6 +35,7 @@ import tools.lint_scope.{
 export import frontend.ast_walk.{childExprs, mapChildExprs, stmtExprs}
 import frontend.ast_walk.{DeclBody(..), declBodies}
 import hash_map.{HashMap, new}
+import map as M
 import tools.printer.{exprToString}
 import ir.sexp.{exprSexp}
 import frontend.exhaust.{Oracle, oGetCtorSiblings}
@@ -504,6 +505,21 @@ clausesOf name ((DFunDef _ n ps body _ _) :: rest)
   | n == name = (ps, body) :: clausesOf name rest
   | otherwise = clausesOf name rest
 clausesOf name (_ :: rest) = clausesOf name rest
+
+-- Every top-level `DFunDef` clause keyed by function name, in source order:
+-- one pass, so a rule that asks about each name does not rescan the file per
+-- name (`clausesOf` is O(file) per call).
+export
+clauseTable : List Decl -> M.Map String (List (List Pat, Expr))
+clauseTable prog =
+  M.mapWithKey (_ cs => reverse cs) (fold clauseTableAdd (M.fromList []) prog)
+
+clauseTableAdd : M.Map String (List (List Pat, Expr)) ->
+  Decl ->
+  M.Map String (List (List Pat, Expr))
+clauseTableAdd m (DAttrib _ d) = clauseTableAdd m d
+clauseTableAdd m (DFunDef _ n ps body _ _) = M.insertWith (++) n [(ps, body)] m
+clauseTableAdd m _ = m
 
 -- The parser wraps every expr production in a transparent `ELoc` (span info
 -- for diagnostics) — mirrors `frontend/parser.mdk`'s own private `stripLoc`,
@@ -1211,6 +1227,7 @@ isCodeText l = not (trim l == "" || startsWith "--" (trim l))
 (DUse true (UseGroup ("frontend" "ast_walk") ((mem "childExprs" false) (mem "mapChildExprs" false) (mem "stmtExprs" false))))
 (DUse false (UseGroup ("frontend" "ast_walk") ((mem "DeclBody" true) (mem "declBodies" false))))
 (DUse false (UseGroup ("hash_map") ((mem "HashMap" false) (mem "new" false))))
+(DUse false (UseAlias ("map") "M"))
 (DUse false (UseGroup ("tools" "printer") ((mem "exprToString" false))))
 (DUse false (UseGroup ("ir" "sexp") ((mem "exprSexp" false))))
 (DUse false (UseGroup ("frontend" "exhaust") ((mem "Oracle" false) (mem "oGetCtorSiblings" false))))
@@ -1399,6 +1416,12 @@ isCodeText l = not (trim l == "" || startsWith "--" (trim l))
 (DFunDef false "clausesOf" ((PVar "name") (PCons (PCon "DAttrib" PWild (PVar "d")) (PVar "rest"))) (EApp (EApp (EVar "clausesOf") (EVar "name")) (EBinOp "::" (EVar "d") (EVar "rest"))))
 (DFunDef false "clausesOf" ((PVar "name") (PCons (PCon "DFunDef" PWild (PVar "n") (PVar "ps") (PVar "body") PWild PWild) (PVar "rest"))) (EIf (EBinOp "==" (EVar "n") (EVar "name")) (EBinOp "::" (ETuple (EVar "ps") (EVar "body")) (EApp (EApp (EVar "clausesOf") (EVar "name")) (EVar "rest"))) (EIf (EVar "otherwise") (EApp (EApp (EVar "clausesOf") (EVar "name")) (EVar "rest")) (EApp (EVar "__fallthrough__") (ELit LUnit)))))
 (DFunDef false "clausesOf" ((PVar "name") (PCons PWild (PVar "rest"))) (EApp (EApp (EVar "clausesOf") (EVar "name")) (EVar "rest")))
+(DTypeSig true "clauseTable" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyApp (TyCon "M.Map") (TyCon "String")) (TyApp (TyCon "List") (TyTuple (TyApp (TyCon "List") (TyCon "Pat")) (TyCon "Expr"))))))
+(DFunDef false "clauseTable" ((PVar "prog")) (EApp (EApp (EVar "M.mapWithKey") (ELam (PWild (PVar "cs")) (EApp (EVar "reverse") (EVar "cs")))) (EApp (EApp (EApp (EVar "fold") (EVar "clauseTableAdd")) (EApp (EVar "M.fromList") (EListLit))) (EVar "prog"))))
+(DTypeSig false "clauseTableAdd" (TyFun (TyApp (TyApp (TyCon "M.Map") (TyCon "String")) (TyApp (TyCon "List") (TyTuple (TyApp (TyCon "List") (TyCon "Pat")) (TyCon "Expr")))) (TyFun (TyCon "Decl") (TyApp (TyApp (TyCon "M.Map") (TyCon "String")) (TyApp (TyCon "List") (TyTuple (TyApp (TyCon "List") (TyCon "Pat")) (TyCon "Expr")))))))
+(DFunDef false "clauseTableAdd" ((PVar "m") (PCon "DAttrib" PWild (PVar "d"))) (EApp (EApp (EVar "clauseTableAdd") (EVar "m")) (EVar "d")))
+(DFunDef false "clauseTableAdd" ((PVar "m") (PCon "DFunDef" PWild (PVar "n") (PVar "ps") (PVar "body") PWild PWild)) (EApp (EApp (EApp (EApp (EVar "M.insertWith") (ELam ((PVar "_a") (PVar "_b")) (EBinOp "++" (EVar "_a") (EVar "_b")))) (EVar "n")) (EListLit (ETuple (EVar "ps") (EVar "body")))) (EVar "m")))
+(DFunDef false "clauseTableAdd" ((PVar "m") PWild) (EVar "m"))
 (DTypeSig true "stripELoc" (TyFun (TyCon "Expr") (TyCon "Expr")))
 (DFunDef false "stripELoc" ((PCon "ELoc" PWild (PVar "e"))) (EApp (EVar "stripELoc") (EVar "e")))
 (DFunDef false "stripELoc" ((PVar "e")) (EVar "e"))
@@ -1607,6 +1630,7 @@ isCodeText l = not (trim l == "" || startsWith "--" (trim l))
 (DUse true (UseGroup ("frontend" "ast_walk") ((mem "childExprs" false) (mem "mapChildExprs" false) (mem "stmtExprs" false))))
 (DUse false (UseGroup ("frontend" "ast_walk") ((mem "DeclBody" true) (mem "declBodies" false))))
 (DUse false (UseGroup ("hash_map") ((mem "HashMap" false) (mem "new" false))))
+(DUse false (UseAlias ("map") "M"))
 (DUse false (UseGroup ("tools" "printer") ((mem "exprToString" false))))
 (DUse false (UseGroup ("ir" "sexp") ((mem "exprSexp" false))))
 (DUse false (UseGroup ("frontend" "exhaust") ((mem "Oracle" false) (mem "oGetCtorSiblings" false))))
@@ -1795,6 +1819,12 @@ isCodeText l = not (trim l == "" || startsWith "--" (trim l))
 (DFunDef false "clausesOf" ((PVar "name") (PCons (PCon "DAttrib" PWild (PVar "d")) (PVar "rest"))) (EApp (EApp (EVar "clausesOf") (EVar "name")) (EBinOp "::" (EVar "d") (EVar "rest"))))
 (DFunDef false "clausesOf" ((PVar "name") (PCons (PCon "DFunDef" PWild (PVar "n") (PVar "ps") (PVar "body") PWild PWild) (PVar "rest"))) (EIf (EBinOp "==" (EVar "n") (EVar "name")) (EBinOp "::" (ETuple (EVar "ps") (EVar "body")) (EApp (EApp (EVar "clausesOf") (EVar "name")) (EVar "rest"))) (EIf (EVar "otherwise") (EApp (EApp (EVar "clausesOf") (EVar "name")) (EVar "rest")) (EApp (EVar "__fallthrough__") (ELit LUnit)))))
 (DFunDef false "clausesOf" ((PVar "name") (PCons PWild (PVar "rest"))) (EApp (EApp (EVar "clausesOf") (EVar "name")) (EVar "rest")))
+(DTypeSig true "clauseTable" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyApp (TyCon "M.Map") (TyCon "String")) (TyApp (TyCon "List") (TyTuple (TyApp (TyCon "List") (TyCon "Pat")) (TyCon "Expr"))))))
+(DFunDef false "clauseTable" ((PVar "prog")) (EApp (EApp (EVar "M.mapWithKey") (ELam (PWild (PVar "cs")) (EApp (EVar "reverse") (EVar "cs")))) (EApp (EApp (EApp (EMethodRef "fold") (EVar "clauseTableAdd")) (EApp (EVar "M.fromList") (EListLit))) (EVar "prog"))))
+(DTypeSig false "clauseTableAdd" (TyFun (TyApp (TyApp (TyCon "M.Map") (TyCon "String")) (TyApp (TyCon "List") (TyTuple (TyApp (TyCon "List") (TyCon "Pat")) (TyCon "Expr")))) (TyFun (TyCon "Decl") (TyApp (TyApp (TyCon "M.Map") (TyCon "String")) (TyApp (TyCon "List") (TyTuple (TyApp (TyCon "List") (TyCon "Pat")) (TyCon "Expr")))))))
+(DFunDef false "clauseTableAdd" ((PVar "m") (PCon "DAttrib" PWild (PVar "d"))) (EApp (EApp (EVar "clauseTableAdd") (EVar "m")) (EVar "d")))
+(DFunDef false "clauseTableAdd" ((PVar "m") (PCon "DFunDef" PWild (PVar "n") (PVar "ps") (PVar "body") PWild PWild)) (EApp (EApp (EApp (EApp (EVar "M.insertWith") (ELam ((PVar "_a") (PVar "_b")) (EBinOp "++" (EVar "_a") (EVar "_b")))) (EVar "n")) (EListLit (ETuple (EVar "ps") (EVar "body")))) (EVar "m")))
+(DFunDef false "clauseTableAdd" ((PVar "m") PWild) (EVar "m"))
 (DTypeSig true "stripELoc" (TyFun (TyCon "Expr") (TyCon "Expr")))
 (DFunDef false "stripELoc" ((PCon "ELoc" PWild (PVar "e"))) (EApp (EVar "stripELoc") (EVar "e")))
 (DFunDef false "stripELoc" ((PVar "e")) (EVar "e"))

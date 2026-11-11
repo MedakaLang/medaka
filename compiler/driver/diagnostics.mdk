@@ -2,7 +2,7 @@ import support.diag_codes.{DiagCode(..)}
 import driver.parse_diag_adapter.{parseDiagnosticToDiag}
 import driver.main_autoprint.{executedMainInputs}
 import support.source_index.{
-  indexSource, sourcePositionToOffset, offsetToUtf16Position
+  SourceIndex, indexSource, sourcePositionToOffset, offsetToUtf16Position
 }
 import types.capability_manifest.{EntryKey(..)}
 -- compiler/driver/diagnostics.mdk — structured error pipeline (Phase A.4)
@@ -2374,9 +2374,18 @@ cjRange sl sc el ec =
 -- compiler/DIAGNOSTIC-CODES-DESIGN.md.
 export
 cjRangeOfLoc : String -> Option Loc -> Json
-cjRangeOfLoc "" (Some (Loc _ sl sc el ec)) = cjRange (sl - 1) sc (el - 1) ec
-cjRangeOfLoc src (Some (Loc _ sl sc el ec)) =
-  let index = indexSource src
+cjRangeOfLoc src loc = cjRangeOfLocIn (sourceIndexOf src) loc
+
+-- The line index of [src], `None` for the empty source a caller passes when it
+-- has none.  A file's diagnostics share one index: building it is a scan of the
+-- whole source.
+sourceIndexOf : String -> Option SourceIndex
+sourceIndexOf "" = None
+sourceIndexOf src = Some (indexSource src)
+
+cjRangeOfLocIn : Option SourceIndex -> Option Loc -> Json
+cjRangeOfLocIn None (Some (Loc _ sl sc el ec)) = cjRange (sl - 1) sc (el - 1) ec
+cjRangeOfLocIn (Some index) (Some (Loc _ sl sc el ec)) =
   let positions = do
     start <- sourcePositionToOffset index sl sc
     end <- sourcePositionToOffset index el ec
@@ -2384,7 +2393,7 @@ cjRangeOfLoc src (Some (Loc _ sl sc el ec)) =
     (c, d) <- offsetToUtf16Position index end
     Some (cjRange a b c d)
   optionOr JNull positions
-cjRangeOfLoc _src None = JNull
+cjRangeOfLocIn _ None = JNull
 
 -- Severity code: Error=1, Warning=2.
 cjSevCode : Severity -> Int
@@ -2414,12 +2423,15 @@ cjFixJson : Fix -> Json
 cjFixJson = cjFixJsonWithSource ""
 
 cjFixJsonWithSource : String -> Fix -> Json
-cjFixJsonWithSource src (Fix loc repl) = jObject [
-  ("range", cjRangeOfLoc src (Some loc)),
+cjFixJsonWithSource src = cjFixJsonIn (sourceIndexOf src)
+
+cjFixJsonIn : Option SourceIndex -> Fix -> Json
+cjFixJsonIn index (Fix loc repl) = jObject [
+  ("range", cjRangeOfLocIn index (Some loc)),
   ("replacement", JString repl),
 ]
-cjFixJsonWithSource src (FixEdits applicability edits) =
-  fixEditsJson (loc => cjRangeOfLoc src (Some loc)) applicability edits
+cjFixJsonIn index (FixEdits applicability edits) =
+  fixEditsJson (loc => cjRangeOfLocIn index (Some loc)) applicability edits
 
 -- The `{applicability, edits}` object of a span-edit fix, each edit's range
 -- rendered by `rangeOf`: the CLI and the language server differ only there.
@@ -2442,15 +2454,18 @@ fixEditsJson rangeOf applicability edits = jObject [
 
 export
 cjDiagnostic : String -> String -> Diag -> Json
-cjDiagnostic _ src (Diag sev code msg loc help fix) =
+cjDiagnostic _ src diag = cjDiagnosticIn (sourceIndexOf src) diag
+
+cjDiagnosticIn : Option SourceIndex -> Diag -> Json
+cjDiagnosticIn index (Diag sev code msg loc help fix) =
   jObject
     ([("code", JString (diagIdText code))]
-      ++ optField "fix" (map (cjFixJsonWithSource src) fix)
+      ++ optField "fix" (map (cjFixJsonIn index) fix)
       ++ optField "help" (map JString help)
       ++ [
         ("kind", JString (diagKind sev code)),
         ("message", JString msg),
-        ("range", cjRangeOfLoc src loc),
+        ("range", cjRangeOfLocIn index loc),
         ("severity", JInt (cjSevCode sev)),
         ("source", JString "medaka"),
       ])
@@ -2459,10 +2474,14 @@ cjDiagnostic _ src (Diag sev code msg loc help fix) =
 -- `diags` is the List Diag from analyzeProject.
 export
 cjFileEntry : String -> String -> List Diag -> Json
-cjFileEntry path src diags = jObject [
-  ("file", JString path),
-  ("diagnostics", JArray (arrayFromList (map (cjDiagnostic path src) diags))),
-]
+cjFileEntry path src diags =
+  let index = match diags
+    [] => None
+    _ => sourceIndexOf src
+  jObject [
+    ("file", JString path),
+    ("diagnostics", JArray (arrayFromList (map (cjDiagnosticIn index) diags))),
+  ]
 
 cjTriple : (String, String, List Diag) -> Json
 cjTriple (path, src, diags) = cjFileEntry path src diags
