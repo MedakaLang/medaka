@@ -320,7 +320,7 @@ planNode state scope (source@(CBinPrim _ left right _ _)) =
   let l = planNode state scope left
   let r = planNode state scope right
   node source [] [] [(LeftOperand, l), (RightOperand, r)] []
-planNode state scope (source@(CUnOp _ value)) =
+planNode state scope (source@(CUnOp _ value _)) =
   node source [] [] [(UnaryOperand, planNode state scope value)] []
 planNode state scope (source@(CTuple values)) =
   node source [] [] (planMany state scope Element values) []

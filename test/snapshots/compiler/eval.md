@@ -1,5 +1,5 @@
 # META
-source_lines=5514
+source_lines=5521
 stages=DESUGAR,MARK
 # SOURCE
 -- Self-hosted eval stage — Stage-1 capstone, the tree-walking
@@ -1625,6 +1625,7 @@ eval env (ERangeArray lo hi incl) =
 eval env (ELoc l (EMatch scrut arms)) =
   updateEvalLoc l
   evalMatch l env (eval env scrut) arms
+eval env (ELoc l (EUnOp op e _)) = evalUnopAt l op (eval env e)
 eval env (ELoc l e) =
   updateEvalLoc l
   eval env e
@@ -2174,6 +2175,12 @@ negFloatIEEE f =
   let bs = floatToBytes64 f
   arraySetUnsafe 0 (bitXor (arrayGetUnsafe 0 bs) 128) bs
   bytesToFloat64 bs 0
+
+export
+evalUnopAt : Loc -> String -> Value e -> Value e
+evalUnopAt site op value =
+  updateEvalLoc site
+  evalUnop op value
 
 export
 evalUnop : String -> Value e -> Value e
@@ -6082,6 +6089,7 @@ oneModuleFacts facts preludeDecls rootId = match facts.pfInitOrders
 (DFunDef false "eval" ((PVar "env") (PCon "ERangeList" (PVar "lo") (PVar "hi") (PVar "incl"))) (EApp (EApp (EApp (EApp (EVar "evalRange") (EApp (EApp (EVar "eval") (EVar "env")) (EVar "lo"))) (EApp (EApp (EVar "eval") (EVar "env")) (EVar "hi"))) (EVar "incl")) (EVar "rangeListMk")))
 (DFunDef false "eval" ((PVar "env") (PCon "ERangeArray" (PVar "lo") (PVar "hi") (PVar "incl"))) (EApp (EApp (EApp (EApp (EVar "evalRange") (EApp (EApp (EVar "eval") (EVar "env")) (EVar "lo"))) (EApp (EApp (EVar "eval") (EVar "env")) (EVar "hi"))) (EVar "incl")) (EVar "rangeArrayMk")))
 (DFunDef false "eval" ((PVar "env") (PCon "ELoc" (PVar "l") (PCon "EMatch" (PVar "scrut") (PVar "arms")))) (EBlock (DoExpr (EApp (EVar "updateEvalLoc") (EVar "l"))) (DoExpr (EApp (EApp (EApp (EApp (EVar "evalMatch") (EVar "l")) (EVar "env")) (EApp (EApp (EVar "eval") (EVar "env")) (EVar "scrut"))) (EVar "arms")))))
+(DFunDef false "eval" ((PVar "env") (PCon "ELoc" (PVar "l") (PCon "EUnOp" (PVar "op") (PVar "e") PWild))) (EApp (EApp (EApp (EVar "evalUnopAt") (EVar "l")) (EVar "op")) (EApp (EApp (EVar "eval") (EVar "env")) (EVar "e"))))
 (DFunDef false "eval" ((PVar "env") (PCon "ELoc" (PVar "l") (PVar "e"))) (EBlock (DoExpr (EApp (EVar "updateEvalLoc") (EVar "l"))) (DoExpr (EApp (EApp (EVar "eval") (EVar "env")) (EVar "e")))))
 (DFunDef false "eval" ((PVar "env") (PCon "EDoOrigin" PWild (PVar "e"))) (EApp (EApp (EVar "eval") (EVar "env")) (EVar "e")))
 (DFunDef false "eval" (PWild PWild) (EApp (EVar "panic") (ELit (LString "eval: unsupported node"))))
@@ -6255,6 +6263,8 @@ oneModuleFacts facts preludeDecls rootId = match facts.pfInitOrders
 (DFunDef false "evalIf" (PWild PWild PWild PWild) (EApp (EVar "panic") (ELit (LString "if condition is not a Bool"))))
 (DTypeSig false "negFloatIEEE" (TyFun (TyCon "Float") (TyCon "Float")))
 (DFunDef false "negFloatIEEE" ((PVar "f")) (EBlock (DoLet false false (PVar "bs") (EApp (EVar "floatToBytes64") (EVar "f"))) (DoExpr (EApp (EApp (EApp (EVar "arraySetUnsafe") (ELit (LInt 0))) (EApp (EApp (EVar "bitXor") (EApp (EApp (EVar "arrayGetUnsafe") (ELit (LInt 0))) (EVar "bs"))) (ELit (LInt 128)))) (EVar "bs"))) (DoExpr (EApp (EApp (EVar "bytesToFloat64") (EVar "bs")) (ELit (LInt 0))))))
+(DTypeSig true "evalUnopAt" (TyFun (TyCon "Loc") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyApp (TyCon "Value") (TyVar "e"))))))
+(DFunDef false "evalUnopAt" ((PVar "site") (PVar "op") (PVar "value")) (EBlock (DoExpr (EApp (EVar "updateEvalLoc") (EVar "site"))) (DoExpr (EApp (EApp (EVar "evalUnop") (EVar "op")) (EVar "value")))))
 (DTypeSig true "evalUnop" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyApp (TyCon "Value") (TyVar "e")))))
 (DFunDef false "evalUnop" ((PLit (LString "-")) (PCon "VInt" (PVar "n"))) (EIf (EBinOp "==" (EVar "n") (EVar "intMinBound")) (EApp (EVar "intOverflow") (EBinOp "++" (ELit (LString "-")) (EApp (EVar "overflowOperand") (EVar "n")))) (EIf (EVar "otherwise") (EApp (EVar "VInt") (EBinOp "-" (ELit (LInt 0)) (EVar "n"))) (EApp (EVar "__fallthrough__") (ELit LUnit)))))
 (DFunDef false "evalUnop" ((PLit (LString "-")) (PCon "VFloat" (PVar "f"))) (EApp (EVar "VFloat") (EApp (EVar "negFloatIEEE") (EVar "f"))))
@@ -7858,6 +7868,7 @@ oneModuleFacts facts preludeDecls rootId = match facts.pfInitOrders
 (DFunDef false "eval" ((PVar "env") (PCon "ERangeList" (PVar "lo") (PVar "hi") (PVar "incl"))) (EApp (EApp (EApp (EApp (EVar "evalRange") (EApp (EApp (EVar "eval") (EVar "env")) (EVar "lo"))) (EApp (EApp (EVar "eval") (EVar "env")) (EVar "hi"))) (EVar "incl")) (EVar "rangeListMk")))
 (DFunDef false "eval" ((PVar "env") (PCon "ERangeArray" (PVar "lo") (PVar "hi") (PVar "incl"))) (EApp (EApp (EApp (EApp (EVar "evalRange") (EApp (EApp (EVar "eval") (EVar "env")) (EVar "lo"))) (EApp (EApp (EVar "eval") (EVar "env")) (EVar "hi"))) (EVar "incl")) (EVar "rangeArrayMk")))
 (DFunDef false "eval" ((PVar "env") (PCon "ELoc" (PVar "l") (PCon "EMatch" (PVar "scrut") (PVar "arms")))) (EBlock (DoExpr (EApp (EVar "updateEvalLoc") (EVar "l"))) (DoExpr (EApp (EApp (EApp (EApp (EVar "evalMatch") (EVar "l")) (EVar "env")) (EApp (EApp (EVar "eval") (EVar "env")) (EVar "scrut"))) (EVar "arms")))))
+(DFunDef false "eval" ((PVar "env") (PCon "ELoc" (PVar "l") (PCon "EUnOp" (PVar "op") (PVar "e") PWild))) (EApp (EApp (EApp (EVar "evalUnopAt") (EVar "l")) (EVar "op")) (EApp (EApp (EVar "eval") (EVar "env")) (EVar "e"))))
 (DFunDef false "eval" ((PVar "env") (PCon "ELoc" (PVar "l") (PVar "e"))) (EBlock (DoExpr (EApp (EVar "updateEvalLoc") (EVar "l"))) (DoExpr (EApp (EApp (EVar "eval") (EVar "env")) (EVar "e")))))
 (DFunDef false "eval" ((PVar "env") (PCon "EDoOrigin" PWild (PVar "e"))) (EApp (EApp (EVar "eval") (EVar "env")) (EVar "e")))
 (DFunDef false "eval" (PWild PWild) (EApp (EVar "panic") (ELit (LString "eval: unsupported node"))))
@@ -8031,6 +8042,8 @@ oneModuleFacts facts preludeDecls rootId = match facts.pfInitOrders
 (DFunDef false "evalIf" (PWild PWild PWild PWild) (EApp (EVar "panic") (ELit (LString "if condition is not a Bool"))))
 (DTypeSig false "negFloatIEEE" (TyFun (TyCon "Float") (TyCon "Float")))
 (DFunDef false "negFloatIEEE" ((PVar "f")) (EBlock (DoLet false false (PVar "bs") (EApp (EVar "floatToBytes64") (EVar "f"))) (DoExpr (EApp (EApp (EApp (EVar "arraySetUnsafe") (ELit (LInt 0))) (EApp (EApp (EVar "bitXor") (EApp (EApp (EVar "arrayGetUnsafe") (ELit (LInt 0))) (EVar "bs"))) (ELit (LInt 128)))) (EVar "bs"))) (DoExpr (EApp (EApp (EVar "bytesToFloat64") (EVar "bs")) (ELit (LInt 0))))))
+(DTypeSig true "evalUnopAt" (TyFun (TyCon "Loc") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyApp (TyCon "Value") (TyVar "e"))))))
+(DFunDef false "evalUnopAt" ((PVar "site") (PVar "op") (PVar "value")) (EBlock (DoExpr (EApp (EVar "updateEvalLoc") (EVar "site"))) (DoExpr (EApp (EApp (EVar "evalUnop") (EVar "op")) (EVar "value")))))
 (DTypeSig true "evalUnop" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyApp (TyCon "Value") (TyVar "e")))))
 (DFunDef false "evalUnop" ((PLit (LString "-")) (PCon "VInt" (PVar "n"))) (EIf (EBinOp "==" (EVar "n") (EVar "intMinBound")) (EApp (EVar "intOverflow") (EBinOp "++" (ELit (LString "-")) (EApp (EVar "overflowOperand") (EVar "n")))) (EIf (EVar "otherwise") (EApp (EVar "VInt") (EBinOp "-" (ELit (LInt 0)) (EVar "n"))) (EApp (EVar "__fallthrough__") (ELit LUnit)))))
 (DFunDef false "evalUnop" ((PLit (LString "-")) (PCon "VFloat" (PVar "f"))) (EApp (EVar "VFloat") (EApp (EVar "negFloatIEEE") (EVar "f"))))

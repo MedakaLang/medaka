@@ -223,7 +223,7 @@ lower facts (EInfix op l r) =
 -- The empty record-name stamp matches what `EFieldAccess e "value"` lowers with:
 -- `inferValueField` never stamps a head, because a Ref is not a record.
 lower facts (EUnOp "!" e _) = CFieldAccess (lower facts e) "value" "" (-1)
-lower facts (EUnOp op e _) = CUnOp op (lower facts e)
+lower facts (EUnOp op e _) = CUnOp op (lower facts e) noDeclLoc
 lower facts (ETuple es) = CTuple (map (lower facts) es)
 lower facts (EListLit es) = CList (map (lower facts) es)
 lower facts (EArrayLit es) = CArray (map (lower facts) es)
@@ -276,6 +276,7 @@ lower facts (EDictAt name ev) = match evDictRoutesIn facts.pfEvidence ev
 -- only the trap fields carry one.
 lower facts (ELoc l (EMatch scrut arms)) =
   lowerMatch facts l (lower facts scrut) arms
+lower facts (ELoc loc (EUnOp "-" e _)) = CUnOp "-" (lower facts e) loc
 lower facts (ELoc _ e) = lower facts e
 lower facts (EDoOrigin _ e) = lower facts e
 lower _ other = panic ("core_ir lower: unsupported node " ++ nodeTag other)
@@ -442,7 +443,7 @@ cFallsThrough (CDecision scrut arms _) =
   cFallsThrough scrut || any armFallsThrough arms
 cFallsThrough (CMatch scrut arms) =
   cFallsThrough scrut || any armFallsThrough arms
-cFallsThrough (CLit _ | CLam _ _ | CBinPrim _ _ _ _ _ | CUnOp _ _ | CTuple _ | CList _ | CRecord _ _ | CFieldAccess _ _ _ _ | CRecordUpdate _ _ _ | CVariantUpdate _ _ _ | CArray _ | CRangeList _ _ _ | CRangeArray _ _ _ | CMethod _ _ | CDict _ _) =
+cFallsThrough (CLit _ | CLam _ _ | CBinPrim _ _ _ _ _ | CUnOp _ _ _ | CTuple _ | CList _ | CRecord _ _ | CFieldAccess _ _ _ _ | CRecordUpdate _ _ _ | CVariantUpdate _ _ _ | CArray _ | CRangeList _ _ _ | CRangeArray _ _ _ | CMethod _ _ | CDict _ _) =
   False
 
 stmtFallsThrough : CStmt -> Bool
@@ -1206,7 +1207,7 @@ refoldExpr keep (CIf c t e) =
   CIf (refoldExpr keep c) (refoldExpr keep t) (refoldExpr keep e)
 refoldExpr keep (CBinPrim op l r tag site) =
   CBinPrim op (refoldExpr keep l) (refoldExpr keep r) tag site
-refoldExpr keep (CUnOp op x) = CUnOp op (refoldExpr keep x)
+refoldExpr keep (CUnOp op x loc) = CUnOp op (refoldExpr keep x) loc
 refoldExpr keep (CTuple es) = CTuple (map (refoldExpr keep) es)
 refoldExpr keep (CList es) = CList (map (refoldExpr keep) es)
 refoldExpr keep (CRecord name fields) =
@@ -1756,7 +1757,7 @@ definedArityOf (ArityEnv _ _ entries _) _ (CMethod name (MethodEvidence _ _ (RKe
   omLookup (entryArityKey name key) entries
 definedArityOf env scope (CDict name routes) =
   lessDicts (listLen routes) (definedArityOf env scope (CVar name AGlobal))
-definedArityOf _ _ (CMethod _ _ | CLit _ | CApp _ _ _ | CLam _ _ | CLet _ _ _ _ | CLetGroup _ _ | CMatch _ _ | CDecision _ _ _ | CIf _ _ _ | CBinPrim _ _ _ _ _ | CUnOp _ _ | CTuple _ | CList _ | CRecord _ _ | CFieldAccess _ _ _ _ | CRecordUpdate _ _ _ | CVariantUpdate _ _ _ | CArray _ | CRangeList _ _ _ | CRangeArray _ _ _ | CBlock _) =
+definedArityOf _ _ (CMethod _ _ | CLit _ | CApp _ _ _ | CLam _ _ | CLet _ _ _ _ | CLetGroup _ _ | CMatch _ _ | CDecision _ _ _ | CIf _ _ _ | CBinPrim _ _ _ _ _ | CUnOp _ _ _ | CTuple _ | CList _ | CRecord _ _ | CFieldAccess _ _ _ _ | CRecordUpdate _ _ _ | CVariantUpdate _ _ _ | CArray _ | CRangeList _ _ _ | CRangeArray _ _ _ | CBlock _) =
   None
 
 lessDicts : Int -> Option Int -> Option Int
@@ -2083,7 +2084,7 @@ callsExpr env scope (CIf c t e) =
   CIf (callsExpr env scope c) (callsExpr env scope t) (callsExpr env scope e)
 callsExpr env scope (CBinPrim op l r tag site) =
   CBinPrim op (callsExpr env scope l) (callsExpr env scope r) tag site
-callsExpr env scope (CUnOp op x) = CUnOp op (callsExpr env scope x)
+callsExpr env scope (CUnOp op x loc) = CUnOp op (callsExpr env scope x) loc
 callsExpr env scope (CTuple es) = CTuple (map (callsExpr env scope) es)
 callsExpr env scope (CList es) = CList (map (callsExpr env scope) es)
 callsExpr env scope (CRecord name fields) =
@@ -2213,7 +2214,7 @@ tailExpr tl (CDecision scrut arms tree) =
 tailExpr tl (CIf c t e) = CIf (tailExpr False c) (tailExpr tl t) (tailExpr tl e)
 tailExpr _ (CBinPrim op l r tag site) =
   CBinPrim op (tailExpr False l) (tailExpr False r) tag site
-tailExpr _ (CUnOp op x) = CUnOp op (tailExpr False x)
+tailExpr _ (CUnOp op x loc) = CUnOp op (tailExpr False x) loc
 tailExpr _ (CTuple es) = CTuple (map (tailExpr False) es)
 tailExpr _ (CList es) = CList (map (tailExpr False) es)
 tailExpr _ (CRecord name fields) = CRecord name (map tailField fields)
@@ -2575,7 +2576,7 @@ rewriteExprRP fo (CIf c t e) =
   CIf (rewriteExprRP fo c) (rewriteExprRP fo t) (rewriteExprRP fo e)
 rewriteExprRP fo (CBinPrim op l r tag site) =
   CBinPrim op (rewriteExprRP fo l) (rewriteExprRP fo r) tag site
-rewriteExprRP fo (CUnOp op x) = CUnOp op (rewriteExprRP fo x)
+rewriteExprRP fo (CUnOp op x loc) = CUnOp op (rewriteExprRP fo x) loc
 rewriteExprRP fo (CTuple es) = CTuple (map (rewriteExprRP fo) es)
 rewriteExprRP fo (CList es) = CList (map (rewriteExprRP fo) es)
 rewriteExprRP fo (CRecord name fields) =
@@ -3365,7 +3366,7 @@ specializeRow row (CIf c t e) =
   CIf (specializeRow row c) (specializeRow row t) (specializeRow row e)
 specializeRow row (CBinPrim op l r tag site) =
   CBinPrim op (specializeRow row l) (specializeRow row r) tag site
-specializeRow row (CUnOp op x) = CUnOp op (specializeRow row x)
+specializeRow row (CUnOp op x loc) = CUnOp op (specializeRow row x) loc
 specializeRow row (CTuple es) = CTuple (map (specializeRow row) es)
 specializeRow row (CList es) = CList (map (specializeRow row) es)
 specializeRow row (CRecord name fields) =

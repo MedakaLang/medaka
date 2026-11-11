@@ -1043,7 +1043,7 @@ walkE ctx scope (CDecision scrut arms _) w =
 walkE ctx scope (CIf c t f) w = walkList ctx scope [c, t, f] w
 walkE ctx scope (CBinPrim op l r tag _) w =
   walkList ctx scope [l, r] (noteScalarOperator ctx op tag w)
-walkE ctx scope (CUnOp _ x) w = walkE ctx scope x w
+walkE ctx scope (CUnOp _ x _) w = walkE ctx scope x w
 walkE ctx scope (CTuple es) w = walkList ctx scope es w
 walkE ctx scope (CList es) w = walkList ctx scope es w
 walkE ctx scope (CRecord name fields) w =
@@ -1538,7 +1538,7 @@ tailE b tl (CDecision scrut arms _) acc =
   tailArms b tl arms (armAltFaults b arms 0 arms (tailE b False scrut acc))
 tailE b tl (CIf c t f) acc = tailE b tl f (tailE b tl t (tailE b False c acc))
 tailE b _ (CBinPrim _ l r _ _) acc = tailList b [l, r] acc
-tailE b _ (CUnOp _ x) acc = tailE b False x acc
+tailE b _ (CUnOp _ x _) acc = tailE b False x acc
 tailE b _ (CTuple es) acc = tailList b es acc
 tailE b _ (CList es) acc = tailList b es acc
 tailE b _ (CRecord _ fields) acc = tailFields b fields acc
@@ -2068,7 +2068,7 @@ validatePhysicalDemand _ _ _ = []
 (DFunDef false "walkE" ((PVar "ctx") (PVar "scope") (PCon "CDecision" (PVar "scrut") (PVar "arms") PWild) (PVar "w")) (EApp (EApp (EApp (EApp (EVar "walkArms") (EVar "ctx")) (EVar "scope")) (EVar "arms")) (EApp (EApp (EApp (EApp (EVar "walkE") (EVar "ctx")) (EVar "scope")) (EVar "scrut")) (EVar "w"))))
 (DFunDef false "walkE" ((PVar "ctx") (PVar "scope") (PCon "CIf" (PVar "c") (PVar "t") (PVar "f")) (PVar "w")) (EApp (EApp (EApp (EApp (EVar "walkList") (EVar "ctx")) (EVar "scope")) (EListLit (EVar "c") (EVar "t") (EVar "f"))) (EVar "w")))
 (DFunDef false "walkE" ((PVar "ctx") (PVar "scope") (PCon "CBinPrim" (PVar "op") (PVar "l") (PVar "r") (PVar "tag") PWild) (PVar "w")) (EApp (EApp (EApp (EApp (EVar "walkList") (EVar "ctx")) (EVar "scope")) (EListLit (EVar "l") (EVar "r"))) (EApp (EApp (EApp (EApp (EVar "noteScalarOperator") (EVar "ctx")) (EVar "op")) (EVar "tag")) (EVar "w"))))
-(DFunDef false "walkE" ((PVar "ctx") (PVar "scope") (PCon "CUnOp" PWild (PVar "x")) (PVar "w")) (EApp (EApp (EApp (EApp (EVar "walkE") (EVar "ctx")) (EVar "scope")) (EVar "x")) (EVar "w")))
+(DFunDef false "walkE" ((PVar "ctx") (PVar "scope") (PCon "CUnOp" PWild (PVar "x") PWild) (PVar "w")) (EApp (EApp (EApp (EApp (EVar "walkE") (EVar "ctx")) (EVar "scope")) (EVar "x")) (EVar "w")))
 (DFunDef false "walkE" ((PVar "ctx") (PVar "scope") (PCon "CTuple" (PVar "es")) (PVar "w")) (EApp (EApp (EApp (EApp (EVar "walkList") (EVar "ctx")) (EVar "scope")) (EVar "es")) (EVar "w")))
 (DFunDef false "walkE" ((PVar "ctx") (PVar "scope") (PCon "CList" (PVar "es")) (PVar "w")) (EApp (EApp (EApp (EApp (EVar "walkList") (EVar "ctx")) (EVar "scope")) (EVar "es")) (EVar "w")))
 (DFunDef false "walkE" ((PVar "ctx") (PVar "scope") (PCon "CRecord" (PVar "name") (PVar "fields")) (PVar "w")) (EApp (EApp (EApp (EApp (EVar "walkFields") (EVar "ctx")) (EVar "scope")) (EVar "fields")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "noteRecord") (EVar "ctx")) (ELit (LString "CRecord"))) (EVar "name")) (EVar "True")) (EVar "fields")) (EVar "w"))))
@@ -2226,7 +2226,7 @@ validatePhysicalDemand _ _ _ = []
 (DFunDef false "tailE" ((PVar "b") (PVar "tl") (PCon "CDecision" (PVar "scrut") (PVar "arms") PWild) (PVar "acc")) (EApp (EApp (EApp (EApp (EVar "tailArms") (EVar "b")) (EVar "tl")) (EVar "arms")) (EApp (EApp (EApp (EApp (EApp (EVar "armAltFaults") (EVar "b")) (EVar "arms")) (ELit (LInt 0))) (EVar "arms")) (EApp (EApp (EApp (EApp (EVar "tailE") (EVar "b")) (EVar "False")) (EVar "scrut")) (EVar "acc")))))
 (DFunDef false "tailE" ((PVar "b") (PVar "tl") (PCon "CIf" (PVar "c") (PVar "t") (PVar "f")) (PVar "acc")) (EApp (EApp (EApp (EApp (EVar "tailE") (EVar "b")) (EVar "tl")) (EVar "f")) (EApp (EApp (EApp (EApp (EVar "tailE") (EVar "b")) (EVar "tl")) (EVar "t")) (EApp (EApp (EApp (EApp (EVar "tailE") (EVar "b")) (EVar "False")) (EVar "c")) (EVar "acc")))))
 (DFunDef false "tailE" ((PVar "b") PWild (PCon "CBinPrim" PWild (PVar "l") (PVar "r") PWild PWild) (PVar "acc")) (EApp (EApp (EApp (EVar "tailList") (EVar "b")) (EListLit (EVar "l") (EVar "r"))) (EVar "acc")))
-(DFunDef false "tailE" ((PVar "b") PWild (PCon "CUnOp" PWild (PVar "x")) (PVar "acc")) (EApp (EApp (EApp (EApp (EVar "tailE") (EVar "b")) (EVar "False")) (EVar "x")) (EVar "acc")))
+(DFunDef false "tailE" ((PVar "b") PWild (PCon "CUnOp" PWild (PVar "x") PWild) (PVar "acc")) (EApp (EApp (EApp (EApp (EVar "tailE") (EVar "b")) (EVar "False")) (EVar "x")) (EVar "acc")))
 (DFunDef false "tailE" ((PVar "b") PWild (PCon "CTuple" (PVar "es")) (PVar "acc")) (EApp (EApp (EApp (EVar "tailList") (EVar "b")) (EVar "es")) (EVar "acc")))
 (DFunDef false "tailE" ((PVar "b") PWild (PCon "CList" (PVar "es")) (PVar "acc")) (EApp (EApp (EApp (EVar "tailList") (EVar "b")) (EVar "es")) (EVar "acc")))
 (DFunDef false "tailE" ((PVar "b") PWild (PCon "CRecord" PWild (PVar "fields")) (PVar "acc")) (EApp (EApp (EApp (EVar "tailFields") (EVar "b")) (EVar "fields")) (EVar "acc")))
@@ -2566,7 +2566,7 @@ validatePhysicalDemand _ _ _ = []
 (DFunDef false "walkE" ((PVar "ctx") (PVar "scope") (PCon "CDecision" (PVar "scrut") (PVar "arms") PWild) (PVar "w")) (EApp (EApp (EApp (EApp (EVar "walkArms") (EVar "ctx")) (EVar "scope")) (EVar "arms")) (EApp (EApp (EApp (EApp (EVar "walkE") (EVar "ctx")) (EVar "scope")) (EVar "scrut")) (EVar "w"))))
 (DFunDef false "walkE" ((PVar "ctx") (PVar "scope") (PCon "CIf" (PVar "c") (PVar "t") (PVar "f")) (PVar "w")) (EApp (EApp (EApp (EApp (EVar "walkList") (EVar "ctx")) (EVar "scope")) (EListLit (EVar "c") (EVar "t") (EVar "f"))) (EVar "w")))
 (DFunDef false "walkE" ((PVar "ctx") (PVar "scope") (PCon "CBinPrim" (PVar "op") (PVar "l") (PVar "r") (PVar "tag") PWild) (PVar "w")) (EApp (EApp (EApp (EApp (EVar "walkList") (EVar "ctx")) (EVar "scope")) (EListLit (EVar "l") (EVar "r"))) (EApp (EApp (EApp (EApp (EVar "noteScalarOperator") (EVar "ctx")) (EVar "op")) (EVar "tag")) (EVar "w"))))
-(DFunDef false "walkE" ((PVar "ctx") (PVar "scope") (PCon "CUnOp" PWild (PVar "x")) (PVar "w")) (EApp (EApp (EApp (EApp (EVar "walkE") (EVar "ctx")) (EVar "scope")) (EVar "x")) (EVar "w")))
+(DFunDef false "walkE" ((PVar "ctx") (PVar "scope") (PCon "CUnOp" PWild (PVar "x") PWild) (PVar "w")) (EApp (EApp (EApp (EApp (EVar "walkE") (EVar "ctx")) (EVar "scope")) (EVar "x")) (EVar "w")))
 (DFunDef false "walkE" ((PVar "ctx") (PVar "scope") (PCon "CTuple" (PVar "es")) (PVar "w")) (EApp (EApp (EApp (EApp (EVar "walkList") (EVar "ctx")) (EVar "scope")) (EVar "es")) (EVar "w")))
 (DFunDef false "walkE" ((PVar "ctx") (PVar "scope") (PCon "CList" (PVar "es")) (PVar "w")) (EApp (EApp (EApp (EApp (EVar "walkList") (EVar "ctx")) (EVar "scope")) (EVar "es")) (EVar "w")))
 (DFunDef false "walkE" ((PVar "ctx") (PVar "scope") (PCon "CRecord" (PVar "name") (PVar "fields")) (PVar "w")) (EApp (EApp (EApp (EApp (EVar "walkFields") (EVar "ctx")) (EVar "scope")) (EVar "fields")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "noteRecord") (EVar "ctx")) (ELit (LString "CRecord"))) (EVar "name")) (EVar "True")) (EVar "fields")) (EVar "w"))))
@@ -2724,7 +2724,7 @@ validatePhysicalDemand _ _ _ = []
 (DFunDef false "tailE" ((PVar "b") (PVar "tl") (PCon "CDecision" (PVar "scrut") (PVar "arms") PWild) (PVar "acc")) (EApp (EApp (EApp (EApp (EVar "tailArms") (EVar "b")) (EVar "tl")) (EVar "arms")) (EApp (EApp (EApp (EApp (EApp (EVar "armAltFaults") (EVar "b")) (EVar "arms")) (ELit (LInt 0))) (EVar "arms")) (EApp (EApp (EApp (EApp (EVar "tailE") (EVar "b")) (EVar "False")) (EVar "scrut")) (EVar "acc")))))
 (DFunDef false "tailE" ((PVar "b") (PVar "tl") (PCon "CIf" (PVar "c") (PVar "t") (PVar "f")) (PVar "acc")) (EApp (EApp (EApp (EApp (EVar "tailE") (EVar "b")) (EVar "tl")) (EVar "f")) (EApp (EApp (EApp (EApp (EVar "tailE") (EVar "b")) (EVar "tl")) (EVar "t")) (EApp (EApp (EApp (EApp (EVar "tailE") (EVar "b")) (EVar "False")) (EVar "c")) (EVar "acc")))))
 (DFunDef false "tailE" ((PVar "b") PWild (PCon "CBinPrim" PWild (PVar "l") (PVar "r") PWild PWild) (PVar "acc")) (EApp (EApp (EApp (EVar "tailList") (EVar "b")) (EListLit (EVar "l") (EVar "r"))) (EVar "acc")))
-(DFunDef false "tailE" ((PVar "b") PWild (PCon "CUnOp" PWild (PVar "x")) (PVar "acc")) (EApp (EApp (EApp (EApp (EVar "tailE") (EVar "b")) (EVar "False")) (EVar "x")) (EVar "acc")))
+(DFunDef false "tailE" ((PVar "b") PWild (PCon "CUnOp" PWild (PVar "x") PWild) (PVar "acc")) (EApp (EApp (EApp (EApp (EVar "tailE") (EVar "b")) (EVar "False")) (EVar "x")) (EVar "acc")))
 (DFunDef false "tailE" ((PVar "b") PWild (PCon "CTuple" (PVar "es")) (PVar "acc")) (EApp (EApp (EApp (EVar "tailList") (EVar "b")) (EVar "es")) (EVar "acc")))
 (DFunDef false "tailE" ((PVar "b") PWild (PCon "CList" (PVar "es")) (PVar "acc")) (EApp (EApp (EApp (EVar "tailList") (EVar "b")) (EVar "es")) (EVar "acc")))
 (DFunDef false "tailE" ((PVar "b") PWild (PCon "CRecord" PWild (PVar "fields")) (PVar "acc")) (EApp (EApp (EApp (EVar "tailFields") (EVar "b")) (EVar "fields")) (EVar "acc")))

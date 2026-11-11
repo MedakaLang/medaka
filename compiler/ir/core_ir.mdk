@@ -107,7 +107,8 @@ public export data CExpr =
   -- of the left operand, the span `types/expr_loc.exprStartLoc` names.  An
   -- engine that cannot print a location ignores it.
   | CBinPrim String CExpr CExpr String Loc
-  | CUnOp String CExpr
+  -- A unary trap names the operator expression, after its operand has evaluated.
+  | CUnOp String CExpr Loc
   | CTuple (List CExpr)
   | CList (List CExpr)
   -- record create / field access / update (slice 3)
@@ -723,7 +724,7 @@ mapExprBinders f (CIf c t e) =
 mapExprBinders f (CBinPrim op l r tag site) =
   let l2 = mapExprBinders f l
   CBinPrim op l2 (mapExprBinders f r) tag site
-mapExprBinders f (CUnOp op x) = CUnOp op (mapExprBinders f x)
+mapExprBinders f (CUnOp op x loc) = CUnOp op (mapExprBinders f x) loc
 mapExprBinders f (CTuple es) = CTuple (map (mapExprBinders f) es)
 mapExprBinders f (CList es) = CList (map (mapExprBinders f) es)
 mapExprBinders f (CRecord name fields) =

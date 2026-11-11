@@ -395,7 +395,7 @@ emitUpdate state output node name fields variant =
 guardScope : FunctionEmit -> CExpr -> FunctionEmit
 guardScope output (CVar _ _ | CApp _ _ _ | CIf _ _ _ | CLet _ _ _ _ | CLetGroup _ _ | CBlock _ | CDecision _ _ _) =
   output
-guardScope output (CLit _ | CLam _ _ | CMatch _ _ | CBinPrim _ _ _ _ _ | CUnOp _ _ | CTuple _ | CList _ | CRecord _ _ | CFieldAccess _ _ _ _ | CRecordUpdate _ _ _ | CVariantUpdate _ _ _ | CArray _ | CRangeList _ _ _ | CRangeArray _ _ _ | CMethod _ _ | CDict _ _) =
+guardScope output (CLit _ | CLam _ _ | CMatch _ _ | CBinPrim _ _ _ _ _ | CUnOp _ _ _ | CTuple _ | CList _ | CRecord _ _ | CFieldAccess _ _ _ _ | CRecordUpdate _ _ _ | CVariantUpdate _ _ _ | CArray _ | CRangeList _ _ _ | CRangeArray _ _ _ | CMethod _ _ | CDict _ _) =
   { output | fallthroughTarget = None }
 
 dropPending : FunctionEmit -> Int -> Unit
@@ -509,11 +509,14 @@ emitFramed state output node = match node.source
     emitChild state output node RightOperand
     let operands = if checked then [kind, sourceSite state site] else [kind]
     Ok (instruction output opcode operands)
-  CUnOp op _ => do
+  CUnOp op _ loc => do
     valueNode <- child output node UnaryOperand
     (opcode, operands) <- unaryFramed state op valueNode
     emitChild state output node UnaryOperand
-    Ok (instruction output opcode operands)
+    let located = match operands
+      [kind, _] => [kind, sourceSite state loc]
+      _ => operands
+    Ok (instruction output opcode located)
   CRecord name fields => emitRecord state output node name fields
   CFieldAccess _ "value" "" ordinal if ordinal == -1 => do
     emitChild state output node Receiver

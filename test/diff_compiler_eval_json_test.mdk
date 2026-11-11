@@ -154,6 +154,17 @@ trapSites () = "\{medakaRoot ()}/test/trap_site_fixtures"
 trapSiteRows : List (String, String, String)
 trapSiteRows = [
   (
+    "unary_left_binary_overflow",
+    "1:7",
+    "[E-INT-OVERFLOW]: (-2) - 4611686018427387903 overflows Int",
+  ),
+  (
+    "unary_overflow_parenthesized",
+    "1:7",
+    "[E-INT-OVERFLOW]: -(-4611686018427387904) overflows Int",
+  ),
+  ("unary_operand_error", "1:9", "[E-DIV-ZERO]: division by zero"),
+  (
     "overflow_operand_on_another_line",
     "5:16",
     "[E-INT-OVERFLOW]: 4611686018427387903 + 1 overflows Int",
@@ -220,6 +231,12 @@ trapSiteRows = [
 -- line). The line names the raising module, not the entry.
 trapSiteImportedRows : List (String, String, String, String)
 trapSiteImportedRows = [
+  (
+    "unary_imported_overflow",
+    "xmod_unary/lib.mdk",
+    "3:20",
+    "[E-INT-OVERFLOW]: -(-4611686018427387904) overflows Int",
+  ),
   (
     "imported_guard_falls_through",
     "xmod_guard/lib.mdk",

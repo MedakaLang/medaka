@@ -382,7 +382,7 @@ scopedChildren c (CDecision scrut arms _) =
   (c, scrut) :: flatMap (armChildren c) arms
 scopedChildren c (CIf cond t e) = at c [cond, t, e]
 scopedChildren c (CBinPrim _ l r _ _) = at c [l, r]
-scopedChildren c (CUnOp _ x) = [(c, x)]
+scopedChildren c (CUnOp _ x _) = [(c, x)]
 scopedChildren c (CTuple es) = at c es
 scopedChildren c (CList es) = at c es
 scopedChildren c (CRecord _ fields) = at c (map fieldExpr fields)
@@ -587,7 +587,7 @@ liftIn lf s (CDecision scrut arms tree) =
 liftIn lf s (CIf c t e) = CIf (liftIn lf s c) (liftIn lf s t) (liftIn lf s e)
 liftIn lf s (CBinPrim op l r tag site) =
   CBinPrim op (liftIn lf s l) (liftIn lf s r) tag site
-liftIn lf s (CUnOp op x) = CUnOp op (liftIn lf s x)
+liftIn lf s (CUnOp op x loc) = CUnOp op (liftIn lf s x) loc
 liftIn lf s (CTuple es) = CTuple (map (liftIn lf s) es)
 liftIn lf s (CList es) = CList (map (liftIn lf s) es)
 liftIn lf s (CRecord name fields) = CRecord name (map (liftField lf s) fields)

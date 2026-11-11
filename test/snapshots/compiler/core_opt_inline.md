@@ -438,7 +438,7 @@ coreChildren (CLit _) = Some []
 coreChildren (CVar _ _) = Some []
 coreChildren (CApp f args _) = Some (f :: args)
 coreChildren (CBinPrim _ l r _ _) = Some [l, r]
-coreChildren (CUnOp _ x) = Some [x]
+coreChildren (CUnOp _ x _) = Some [x]
 coreChildren (CIf c t f) = Some [c, t, f]
 coreChildren (CLet _ _ e1 e2) = Some [e1, e2]
 coreChildren (CBlock stmts) = Some (stmtExprs stmts)
@@ -576,7 +576,7 @@ stmtExprs ((CSAssign _ x) :: rest) = x :: stmtExprs rest
 (DFunDef false "coreChildren" ((PCon "CVar" PWild PWild)) (EApp (EVar "Some") (EListLit)))
 (DFunDef false "coreChildren" ((PCon "CApp" (PVar "f") (PVar "args") PWild)) (EApp (EVar "Some") (EBinOp "::" (EVar "f") (EVar "args"))))
 (DFunDef false "coreChildren" ((PCon "CBinPrim" PWild (PVar "l") (PVar "r") PWild PWild)) (EApp (EVar "Some") (EListLit (EVar "l") (EVar "r"))))
-(DFunDef false "coreChildren" ((PCon "CUnOp" PWild (PVar "x"))) (EApp (EVar "Some") (EListLit (EVar "x"))))
+(DFunDef false "coreChildren" ((PCon "CUnOp" PWild (PVar "x") PWild)) (EApp (EVar "Some") (EListLit (EVar "x"))))
 (DFunDef false "coreChildren" ((PCon "CIf" (PVar "c") (PVar "t") (PVar "f"))) (EApp (EVar "Some") (EListLit (EVar "c") (EVar "t") (EVar "f"))))
 (DFunDef false "coreChildren" ((PCon "CLet" PWild PWild (PVar "e1") (PVar "e2"))) (EApp (EVar "Some") (EListLit (EVar "e1") (EVar "e2"))))
 (DFunDef false "coreChildren" ((PCon "CBlock" (PVar "stmts"))) (EApp (EVar "Some") (EApp (EVar "stmtExprs") (EVar "stmts"))))
@@ -713,7 +713,7 @@ stmtExprs ((CSAssign _ x) :: rest) = x :: stmtExprs rest
 (DFunDef false "coreChildren" ((PCon "CVar" PWild PWild)) (EApp (EVar "Some") (EListLit)))
 (DFunDef false "coreChildren" ((PCon "CApp" (PVar "f") (PVar "args") PWild)) (EApp (EVar "Some") (EBinOp "::" (EVar "f") (EVar "args"))))
 (DFunDef false "coreChildren" ((PCon "CBinPrim" PWild (PVar "l") (PVar "r") PWild PWild)) (EApp (EVar "Some") (EListLit (EVar "l") (EVar "r"))))
-(DFunDef false "coreChildren" ((PCon "CUnOp" PWild (PVar "x"))) (EApp (EVar "Some") (EListLit (EVar "x"))))
+(DFunDef false "coreChildren" ((PCon "CUnOp" PWild (PVar "x") PWild)) (EApp (EVar "Some") (EListLit (EVar "x"))))
 (DFunDef false "coreChildren" ((PCon "CIf" (PVar "c") (PVar "t") (PVar "f"))) (EApp (EVar "Some") (EListLit (EVar "c") (EVar "t") (EVar "f"))))
 (DFunDef false "coreChildren" ((PCon "CLet" PWild PWild (PVar "e1") (PVar "e2"))) (EApp (EVar "Some") (EListLit (EVar "e1") (EVar "e2"))))
 (DFunDef false "coreChildren" ((PCon "CBlock" (PVar "stmts"))) (EApp (EVar "Some") (EApp (EVar "stmtExprs") (EVar "stmts"))))

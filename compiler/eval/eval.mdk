@@ -1621,6 +1621,7 @@ eval env (ERangeArray lo hi incl) =
 eval env (ELoc l (EMatch scrut arms)) =
   updateEvalLoc l
   evalMatch l env (eval env scrut) arms
+eval env (ELoc l (EUnOp op e _)) = evalUnopAt l op (eval env e)
 eval env (ELoc l e) =
   updateEvalLoc l
   eval env e
@@ -2170,6 +2171,12 @@ negFloatIEEE f =
   let bs = floatToBytes64 f
   arraySetUnsafe 0 (bitXor (arrayGetUnsafe 0 bs) 128) bs
   bytesToFloat64 bs 0
+
+export
+evalUnopAt : Loc -> String -> Value e -> Value e
+evalUnopAt site op value =
+  updateEvalLoc site
+  evalUnop op value
 
 export
 evalUnop : String -> Value e -> Value e
