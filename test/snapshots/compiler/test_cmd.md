@@ -1,5 +1,5 @@
 # META
-source_lines=5362
+source_lines=5364
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/tools/test_cmd.mdk — `medaka test` logic (doctests + property tests),
@@ -869,17 +869,19 @@ typecheckSkipNotice engines target userDecls =
 -- runs the file untyped, so only that clause may say so.
 skipEngineClause : List Engine -> String
 skipEngineClause engines
-  | hasInterpEngine engines && hasNativeEngine engines =
+  | hasInterpEngine engines && hasNative =
     "`medaka test` runs it untyped under `--engines eval`, and the native build typechecks it strictly, so a runtime error below may be an uncaught type error"
   | hasInterpEngine engines =
     "`medaka test` runs it untyped and a runtime error below may be an uncaught type error"
   | otherwise =
     "the native build typechecks it strictly and reports a type error below as a build error"
-
-hasNativeEngine : List Engine -> Bool
-hasNativeEngine [] = False
-hasNativeEngine (EngNative :: _) = True
-hasNativeEngine (_ :: rest) = hasNativeEngine rest
+  where
+    hasNative =
+      any
+        (e => match e
+          EngNative => True
+          EngInterp => False)
+        engines
 
 -- Which disjunct of the exemption predicate fired.  Both are reported when both
 -- hold: the two are independent reasons and a reader debugging one should not be
@@ -5477,11 +5479,7 @@ testFilesReport _ _ acc = acc
 (DTypeSig false "typecheckSkipNotice" (TyFun (TyApp (TyCon "List") (TyCon "Engine")) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "String")))))
 (DFunDef false "typecheckSkipNotice" ((PVar "engines") (PVar "target") (PVar "userDecls")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "note: typechecking was skipped for ")) (EApp (EVar "$core.display") (EVar "target"))) (ELit (LString ": it declares "))) (EApp (EVar "$core.display") (EApp (EVar "skipReasonDecls") (EVar "userDecls")))) (ELit (LString " and no doctests, so "))) (EApp (EVar "$core.display") (EApp (EVar "skipEngineClause") (EVar "engines")))) (ELit (LString "; to type-check it, run `medaka check "))) (EApp (EVar "$core.display") (EVar "target"))) (ELit (LString "`"))))
 (DTypeSig false "skipEngineClause" (TyFun (TyApp (TyCon "List") (TyCon "Engine")) (TyCon "String")))
-(DFunDef false "skipEngineClause" ((PVar "engines")) (EIf (EBinOp "&&" (EApp (EVar "hasInterpEngine") (EVar "engines")) (EApp (EVar "hasNativeEngine") (EVar "engines"))) (ELit (LString "`medaka test` runs it untyped under `--engines eval`, and the native build typechecks it strictly, so a runtime error below may be an uncaught type error")) (EIf (EApp (EVar "hasInterpEngine") (EVar "engines")) (ELit (LString "`medaka test` runs it untyped and a runtime error below may be an uncaught type error")) (EIf (EVar "otherwise") (ELit (LString "the native build typechecks it strictly and reports a type error below as a build error")) (EApp (EVar "__fallthrough__") (ELit LUnit))))))
-(DTypeSig false "hasNativeEngine" (TyFun (TyApp (TyCon "List") (TyCon "Engine")) (TyCon "Bool")))
-(DFunDef false "hasNativeEngine" ((PList)) (EVar "False"))
-(DFunDef false "hasNativeEngine" ((PCons (PCon "EngNative") PWild)) (EVar "True"))
-(DFunDef false "hasNativeEngine" ((PCons PWild (PVar "rest"))) (EApp (EVar "hasNativeEngine") (EVar "rest")))
+(DFunDef false "skipEngineClause" ((PVar "engines")) (ELetGroup ((lgb "hasNative" (clause () (EApp (EApp (EVar "any") (ELam ((PVar "e")) (EMatch (EVar "e") (arm (PCon "EngNative") () (EVar "True")) (arm (PCon "EngInterp") () (EVar "False"))))) (EVar "engines"))))) (EIf (EBinOp "&&" (EApp (EVar "hasInterpEngine") (EVar "engines")) (EVar "hasNative")) (ELit (LString "`medaka test` runs it untyped under `--engines eval`, and the native build typechecks it strictly, so a runtime error below may be an uncaught type error")) (EIf (EApp (EVar "hasInterpEngine") (EVar "engines")) (ELit (LString "`medaka test` runs it untyped and a runtime error below may be an uncaught type error")) (EIf (EVar "otherwise") (ELit (LString "the native build typechecks it strictly and reports a type error below as a build error")) (EApp (EVar "__fallthrough__") (ELit LUnit)))))))
 (DTypeSig false "skipReasonDecls" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "String")))
 (DFunDef false "skipReasonDecls" ((PVar "userDecls")) (EIf (EBinOp "&&" (EApp (EVar "hasTests") (EVar "userDecls")) (EApp (EVar "hasProps") (EVar "userDecls"))) (ELit (LString "`test \"…\"` and `prop \"…\"` decls")) (EIf (EApp (EVar "hasTests") (EVar "userDecls")) (ELit (LString "`test \"…\"` decls")) (EIf (EVar "otherwise") (ELit (LString "`prop \"…\"` decls")) (EApp (EVar "__fallthrough__") (ELit LUnit))))))
 (DTypeSig true "filterMatchedNothing" (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "Bool")))))
@@ -6197,11 +6195,7 @@ testFilesReport _ _ acc = acc
 (DTypeSig false "typecheckSkipNotice" (TyFun (TyApp (TyCon "List") (TyCon "Engine")) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "String")))))
 (DFunDef false "typecheckSkipNotice" ((PVar "engines") (PVar "target") (PVar "userDecls")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "note: typechecking was skipped for ")) (EApp (EVar "$core.display") (EVar "target"))) (ELit (LString ": it declares "))) (EApp (EVar "$core.display") (EApp (EVar "skipReasonDecls") (EVar "userDecls")))) (ELit (LString " and no doctests, so "))) (EApp (EVar "$core.display") (EApp (EVar "skipEngineClause") (EVar "engines")))) (ELit (LString "; to type-check it, run `medaka check "))) (EApp (EVar "$core.display") (EVar "target"))) (ELit (LString "`"))))
 (DTypeSig false "skipEngineClause" (TyFun (TyApp (TyCon "List") (TyCon "Engine")) (TyCon "String")))
-(DFunDef false "skipEngineClause" ((PVar "engines")) (EIf (EBinOp "&&" (EApp (EVar "hasInterpEngine") (EVar "engines")) (EApp (EVar "hasNativeEngine") (EVar "engines"))) (ELit (LString "`medaka test` runs it untyped under `--engines eval`, and the native build typechecks it strictly, so a runtime error below may be an uncaught type error")) (EIf (EApp (EVar "hasInterpEngine") (EVar "engines")) (ELit (LString "`medaka test` runs it untyped and a runtime error below may be an uncaught type error")) (EIf (EVar "otherwise") (ELit (LString "the native build typechecks it strictly and reports a type error below as a build error")) (EApp (EVar "__fallthrough__") (ELit LUnit))))))
-(DTypeSig false "hasNativeEngine" (TyFun (TyApp (TyCon "List") (TyCon "Engine")) (TyCon "Bool")))
-(DFunDef false "hasNativeEngine" ((PList)) (EVar "False"))
-(DFunDef false "hasNativeEngine" ((PCons (PCon "EngNative") PWild)) (EVar "True"))
-(DFunDef false "hasNativeEngine" ((PCons PWild (PVar "rest"))) (EApp (EVar "hasNativeEngine") (EVar "rest")))
+(DFunDef false "skipEngineClause" ((PVar "engines")) (ELetGroup ((lgb "hasNative" (clause () (EApp (EApp (EDictApp "any") (ELam ((PVar "e")) (EMatch (EVar "e") (arm (PCon "EngNative") () (EVar "True")) (arm (PCon "EngInterp") () (EVar "False"))))) (EVar "engines"))))) (EIf (EBinOp "&&" (EApp (EVar "hasInterpEngine") (EVar "engines")) (EVar "hasNative")) (ELit (LString "`medaka test` runs it untyped under `--engines eval`, and the native build typechecks it strictly, so a runtime error below may be an uncaught type error")) (EIf (EApp (EVar "hasInterpEngine") (EVar "engines")) (ELit (LString "`medaka test` runs it untyped and a runtime error below may be an uncaught type error")) (EIf (EVar "otherwise") (ELit (LString "the native build typechecks it strictly and reports a type error below as a build error")) (EApp (EVar "__fallthrough__") (ELit LUnit)))))))
 (DTypeSig false "skipReasonDecls" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "String")))
 (DFunDef false "skipReasonDecls" ((PVar "userDecls")) (EIf (EBinOp "&&" (EApp (EVar "hasTests") (EVar "userDecls")) (EApp (EVar "hasProps") (EVar "userDecls"))) (ELit (LString "`test \"…\"` and `prop \"…\"` decls")) (EIf (EApp (EVar "hasTests") (EVar "userDecls")) (ELit (LString "`test \"…\"` decls")) (EIf (EVar "otherwise") (ELit (LString "`prop \"…\"` decls")) (EApp (EVar "__fallthrough__") (ELit LUnit))))))
 (DTypeSig true "filterMatchedNothing" (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "Bool")))))
