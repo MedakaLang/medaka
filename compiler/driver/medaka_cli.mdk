@@ -639,6 +639,16 @@ orExit (Err msg) =
   runAbort msg
   panic msg
 
+-- The text of a verb's target file. A file that cannot be read fails with
+-- `medaka <verb>: <path>: <reason>`: `readFile`'s reason carries no path of
+-- its own. A file that is not valid UTF-8 keeps `readSource`'s line, which
+-- already names the path.
+readVerbTarget : String -> String -> <FileRead> Result String String
+readVerbTarget verb path = match readSourceE path
+  Ok src => Ok src
+  Err None => Err "Error: \{sourceNotUtf8Message path}"
+  Err (Some e) => Err "medaka \{verb}: \{path}: \{e}"
+
 main : <IO> Unit
 main =
   stageCountInit ()
@@ -848,7 +858,7 @@ runCheckCmd argv =
               csrc
               target
               stdlibDir
-          else match readSource target
+          else match readVerbTarget "check" target
             Err msg => dieMsg msg
             -- Load with parseLocated (real ELoc spans), mirroring `run`
             -- (line ~678): plain loadProgram uses placeholder-loc `parse`,
@@ -3529,7 +3539,7 @@ runDocTargets (target :: _) =
   let r = do
     prelude <- readPreludeSources stdlibDir
     let _ = seedCheckPrelude prelude
-    tsrc <- readSource target
+    tsrc <- readVerbTarget "doc" target
     let _ = orExit (mapErr (ppParseError tsrc target) (parseResult tsrc))
     Ok
       (putStr (runDoc prelude.pnRuntimeSrc prelude.pnCoreSrc tsrc target roots))
@@ -3595,9 +3605,9 @@ collectModuleDocs : String ->
 collectModuleDocs rsrc csrc stdlibDir xs0 = go xs0
   where
     go [] = Ok []
-    go (target :: rest) = match readSource target
-      Err msg => Err "\{target}: \{msg}"
-      Ok tsrc => match docParseError target tsrc
+    go (target :: rest) = do
+      tsrc <- readVerbTarget "doc" target
+      match docParseError target tsrc
         Some msg => Err msg
         None =>
           let roots = entrySearchRoots (dirOf target) ++ [stdlibDir]
@@ -3716,7 +3726,7 @@ runCheckPolicyArgs (PolicyArgs None _ _) =
     "usage: medaka check-policy <file.mdk> [--allow L1,L2,...] [--fn name]"
   stageExit 1
 runCheckPolicyArgs (PolicyArgs (Some target) allow fn) =
-  match analyzeTarget target fn
+  match analyzeTarget "check-policy" target fn
     Err diags if diags == "no '\{fn}' entry found" =>
       dieMsg ("rejected. " ++ diags)
     -- A target `check` refuses has no row to judge: the refusal names what
@@ -3747,15 +3757,15 @@ runCheckPolicyArgs (PolicyArgs (Some target) allow fn) =
 -- (`analyzeProgramReport`), refusing on any error `check` would report for it.  The
 -- two verbs therefore read the entry's row from the same analysis, and a
 -- manifest's claim is one `check-policy` can verify.
-analyzeTarget : String -> String -> <IO> Result String EntryAnalysis
-analyzeTarget target fn =
+analyzeTarget : String -> String -> String -> <IO> Result String EntryAnalysis
+analyzeTarget verb target fn =
   carryTargetProfile None target
   let root = envOr "MEDAKA_ROOT" (defaultMedakaRoot ())
   let stdlibDir = root ++ "/stdlib"
   let roots = entrySearchRoots (dirOf target) ++ [stdlibDir]
   -- An unreadable prelude or target is not an analysis result: exit here.
   let prelude = orExit (readPreludeSources stdlibDir)
-  let tsrc = orExit (readSource target)
+  let tsrc = orExit (readVerbTarget verb target)
   match loadProgramFilesLocatedE (_ => None) target roots
     Err lerr => match parseResult tsrc
       Err e => Err (ppParseError tsrc target e)
@@ -3878,11 +3888,12 @@ runManifestCmd argv0 =
 runManifestArgs : ManifestArgs -> <IO> Unit
 runManifestArgs (ManifestArgs None _) =
   dieMsg "usage: medaka manifest <file.mdk> [--fn name]"
-runManifestArgs (ManifestArgs (Some target) fn) = match analyzeTarget target fn
-  Err diags => dieMsg diags
-  Ok analysis => match runManifest analysis fn
-    Ok toml => putStr toml
-    Err refusal => dieMsg refusal
+runManifestArgs (ManifestArgs (Some target) fn) =
+  match analyzeTarget "manifest" target fn
+    Err diags => dieMsg diags
+    Ok analysis => match runManifest analysis fn
+      Ok toml => putStr toml
+      Err refusal => dieMsg refusal
 
 -- ── lint ──────────────────────────────────────────────────────────────────
 -- Parse target file(s) and run lint rules over the raw pre-desugar AST.
