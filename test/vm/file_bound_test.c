@@ -92,7 +92,8 @@ static int outside(long long value) {
   return strstr((const char *)(uintptr_t)(result[1] + MDK_STRING_BYTES_OFFSET),
                 "outside the granted authority") != NULL;
 }
-static int observe(const mdk_vm_word *args, mdk_vm_word *result) {
+static int observe(const mdk_vm_word *args, mdk_vm_word *result, const struct mdk_source_location *source) {
+  (void)source;
   if (args[0] != 1) return 0;
   GC_gcollect();
   struct mdk_file_bound *scope = mdk_file_bound_checkpoint();
@@ -118,7 +119,7 @@ static int observe(const mdk_vm_word *args, mdk_vm_word *result) {
       read_denied != expected.read_denied || write_denied != expected.write_denied) return 0;
   *result = 85; return 1;
 }
-static const mdk_vm_extern observer = {"scope-test-observer", 1, observe};
+static const mdk_vm_extern observer = {"scope-test-observer", 1, observe, 0};
 static mdk_vm_word grant(const char *path) {
   mdk_vm_word items[] = {mdk_runtime_string(path), MDK_TAG_NIL * 2 + 1};
   return mdk_vm_make_cell(MDK_TAG_CONS, 2, items);

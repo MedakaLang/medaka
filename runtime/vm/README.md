@@ -15,7 +15,7 @@ Unit and UTF-8 String constants; tuples, lists, arrays, built-in Option/Result/O
 checked Int arithmetic, wrapping fixed-width arithmetic, Float operations and
 scalar comparisons; String concatenation and lengths; array access and mutation; fixed-width integer conversions and U64 bit kernels; capturing
 closures, recursive local bindings, references, dictionary methods and exact dynamic calls; exact calls, exact tail calls, returns and match traps.
-Unsupported references, instructions and located sites are rejected at load time,
+Unsupported references and instructions are rejected at load time,
 including unreachable code. The CLI can select this engine explicitly; independent
 BCO linking and additional host-I/O operations remain to be connected.
 
@@ -41,7 +41,7 @@ after its local slots. Metadata frames contain no language values.
 Word and frame limits must be positive. A zero instruction limit means unlimited;
 nonzero limits count dispatched instructions. Loader and resource failures return
 a fault without exiting. Language traps use the existing runtime diagnostics and
-exit behavior, currently with no source location.
+exit behavior. Located checked arithmetic and pattern failures report their object source site.
 
 Run the integration tests with:
 
@@ -232,10 +232,14 @@ Failed `readAll` or `readExactly` buffer allocations report
 
 Bounds errors, panic, and explicit exit use nonreturning native adapters. They
 validate their arguments before calling the runtime and preserve buffered output
-on termination. The `panicAt` and `indexErrorAtSite` adapters validate but ignore
-the packed native source-site argument: its file numbers belong to a native
-program's site table, not the VM object's source table. These errors retain their
-codes and messages but currently have no VM source location.
+on termination. The `panicAt` and `indexErrorAtSite` adapters resolve their tagged
+site argument against the calling object's source table before invoking the
+runtime. Site zero means unknown. Lowering turns source-site literals into local
+IDs, so imported calls retain the originating expression's location.
+Unary negation and fully generic `Index` dispatch still lack sites in Core lowering.
+The loader retains validated UTF-8 filenames and 32-bit line/column coordinates
+in GC-owned program storage. Runtime trap formatting accepts that location
+explicitly, without changing the native program's file table or process state.
 
 Environment and clock adapters provide `getEnv`, `executablePath`, `wallTimeSec`,
 `monotonicSec`, and `sleepMs`. They use the native host operations after validating

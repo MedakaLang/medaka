@@ -108,8 +108,9 @@ static int floating(unsigned op, uint64_t a, uint64_t b, mdk_vm_word *result) {
   return *result != 0;
 }
 
-int mdk_vm_number_binary(unsigned op, unsigned kind, mdk_vm_word left,
-                          mdk_vm_word right, mdk_vm_word *result) {
+int mdk_vm_number_binary_source(unsigned op, unsigned kind, mdk_vm_word left,
+                          mdk_vm_word right, mdk_vm_word *result,
+                          const struct mdk_source_location *source) {
   uint64_t a, b, bits;
   if (!mdk_vm_number_bits(kind, left, &a) || !mdk_vm_number_bits(kind, right, &b)) return 0;
   if (kind == MDK_BC_KIND_FLOAT) return floating(op, a, b, result);
@@ -125,7 +126,7 @@ int mdk_vm_number_binary(unsigned op, unsigned kind, mdk_vm_word left,
     case MDK_BC_DIV: case MDK_BC_DIV_CHECKED:
     case MDK_BC_REM: case MDK_BC_REM_CHECKED: {
       int remainder = op == MDK_BC_REM || op == MDK_BC_REM_CHECKED;
-      if (!b) { if (remainder) mdk_mod_zero_at(0); else mdk_div_zero_at(0); }
+      if (!b) { if (remainder) mdk_mod_zero_source(source); else mdk_div_zero_source(source); }
       if (!is_signed) bits = remainder ? a % b : a / b;
       else {
         long long x = signed_bits(kind == MDK_BC_KIND_I32 && (a & sign) ? a | ~UINT64_C(0xffffffff) : a);
@@ -138,6 +139,11 @@ int mdk_vm_number_binary(unsigned op, unsigned kind, mdk_vm_word left,
   }
   *result = mdk_vm_number(kind, bits & mask(kind));
   return *result != 0;
+}
+
+int mdk_vm_number_binary(unsigned op, unsigned kind, mdk_vm_word left,
+                         mdk_vm_word right, mdk_vm_word *result) {
+  return mdk_vm_number_binary_source(op, kind, left, right, result, NULL);
 }
 
 int mdk_vm_number_negate(unsigned kind, mdk_vm_word value, mdk_vm_word *result) {

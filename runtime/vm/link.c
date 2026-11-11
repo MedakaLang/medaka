@@ -694,8 +694,18 @@ mdk_vm_program *mdk_vm_load(const void *bytes, size_t length, mdk_vm_fault *faul
   if (!r.failed) functions(&r, p);
   if (!r.failed) {
     p->site_count = count(&r, 1);
-    for (uint32_t i = 0; i < p->site_count && !r.failed; ++i)
-      if (byte(&r) != 0) reject(&r, "located sites are not supported");
+    p->sites = heap_table(&r, p->site_count, sizeof(*p->sites), 0);
+    for (uint32_t i = 0; i < p->site_count && !r.failed; ++i) {
+      unsigned kind = byte(&r);
+      if (kind == 1) {
+        uint32_t size;
+        p->sites[i].file = (const char *)identity(&r, &size);
+        p->sites[i].file_size = size;
+        p->sites[i].line = word(&r);
+        p->sites[i].column = word(&r);
+        if (!r.failed && !p->sites[i].line) reject(&r, "source site needs a positive line");
+      } else if (kind != 0) reject(&r, "unknown source site tag");
+    }
     unsigned has_initializer = byte(&r);
     if (has_initializer == 1) {
       p->initializer = word(&r);

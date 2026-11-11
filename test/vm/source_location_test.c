@@ -1,0 +1,118 @@
+#if defined(__APPLE__)
+#define _DARWIN_C_SOURCE 1
+#endif
+#define _POSIX_C_SOURCE 200809L
+#include "medaka_abi.h"
+#include "vm/vm.h"
+#include "vm/opcodes.h"
+#include <errno.h>
+#include <gc.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <string.h>
+#include <sys/wait.h>
+#include <unistd.h>
+
+typedef struct { unsigned char data[512]; size_t n, site, filename, line; } object;
+static void byte(object *o, unsigned x) { o->data[o->n++] = (unsigned char)x; }
+static void word(object *o, uint32_t x) { for (int i = 0; i < 4; ++i) byte(o, x >> (8 * i)); }
+static void blob(object *o, const char *s, size_t n) { word(o, (uint32_t)n); memcpy(o->data + o->n, s, n); o->n += n; }
+static void number(object *o, int64_t n) { uint64_t b = (uint64_t)n; byte(o, 0); byte(o, 0); word(o, (uint32_t)b); word(o, (uint32_t)(b >> 32)); }
+static void cnst(object *o, unsigned n) { byte(o, MDK_BC_CONST); word(o, n); }
+static object fixture(unsigned op, const char *external, int64_t site, int even, const char *file) {
+  object o = {{'M','D','K','B'}, 4, 0, 0, 0};
+  word(&o, MDK_BCO_FORMAT_VERSION); word(&o, MDK_BC_ISA_VERSION); word(&o, MDK_ABI_VERSION); blob(&o, "m", 1);
+  word(&o, 2);
+  if (even) { byte(&o, 1); blob(&o, "x", 1); }
+  else number(&o, external ? site : op == MDK_BC_ADD_CHECKED ? INT64_C(4611686018427387903) : 1);
+  if (external && !strcmp(external, "panicAt")) { byte(&o, 1); blob(&o, "oops", 4); }
+  else number(&o, external ? -3 : op == MDK_BC_ADD_CHECKED ? 1 : 0);
+  word(&o, external ? 1 : 0);
+  if (external) { byte(&o, 2); blob(&o, external, strlen(external)); }
+  word(&o, 1); blob(&o, "main", 4); word(&o, 0); word(&o, 0); word(&o, 0);
+  size_t code_len = o.n; word(&o, 0); size_t start = o.n;
+  if (external) {
+    cnst(&o, 0); cnst(&o, 1); byte(&o, MDK_BC_EXTERN_CALL); word(&o, 0); word(&o, 2); word(&o, 0); byte(&o, MDK_BC_RETURN);
+  } else if (op == MDK_BC_MATCH_FAIL || op == MDK_BC_LET_REFUTED) {
+    byte(&o, op); word(&o, 1);
+  } else {
+    cnst(&o, 0); cnst(&o, 1); byte(&o, op); word(&o, MDK_BC_KIND_INT); word(&o, 1); byte(&o, MDK_BC_RETURN);
+  }
+  uint32_t len = (uint32_t)(o.n - start);
+  for (int i = 0; i < 4; ++i) o.data[code_len + i] = (unsigned char)(len >> (8 * i));
+  word(&o, 2); byte(&o, 0); o.site = o.n; byte(&o, 1);
+  size_t fn = strlen(file); o.filename = o.n + 4; blob(&o, file, fn); o.line = o.n;
+  word(&o, UINT32_MAX); word(&o, UINT32_MAX); byte(&o, 0);
+  return o;
+}
+static int rejected(object o, const char *why) {
+  mdk_vm_fault fault; mdk_vm_program *p = mdk_vm_load(o.data, o.n, &fault);
+  if (p) { mdk_vm_program_destroy(p); return 0; }
+  return fault.reason && !strcmp(fault.reason, why);
+}
+static int bad_site(const char *name, int64_t value, int even) {
+  object o = fixture(0, name, value, even, "魚.mdk"); mdk_vm_fault fault;
+  mdk_vm_program *p = mdk_vm_load(o.data, o.n, &fault);
+  if (!p) return 0;
+  mdk_vm_result result;
+  int ok = mdk_vm_run(p, 0, (mdk_vm_limits){100, 20, 100}, &result, &fault);
+  int rejected = !ok && fault.reason && !strcmp(fault.reason, "invalid runtime source site");
+  if (ok) mdk_vm_result_destroy(&result);
+  mdk_vm_program_destroy(p); return rejected;
+}
+static int trap(object o, const char *expected) {
+  mdk_vm_fault fault; mdk_vm_program *p = mdk_vm_load(o.data, o.n, &fault);
+  if (!p) { fprintf(stderr, "source fixture refused: %s\n", fault.reason); return 0; }
+  object second = fixture(MDK_BC_MATCH_FAIL, NULL, 0, 0, "decoy.mdk");
+  mdk_vm_program *decoy = mdk_vm_load(second.data, second.n, &fault);
+  if (!decoy) { mdk_vm_program_destroy(p); return 0; }
+  memset(second.data, 0, second.n);
+  memset(o.data, 0, o.n); GC_gcollect();
+  int fd[2]; if (pipe(fd) || fflush(NULL)) { mdk_vm_program_destroy(decoy); mdk_vm_program_destroy(p); return 0; }
+  GC_atfork_prepare(); pid_t child = fork();
+  if (child == 0) {
+    GC_atfork_child(); if (dup2(fd[1], STDERR_FILENO) < 0) _exit(2);
+    close(fd[0]); close(fd[1]); mdk_vm_result result;
+    (void)mdk_vm_run(p, 0, (mdk_vm_limits){100, 20, 100}, &result, &fault); _exit(3);
+  }
+  GC_atfork_parent(); close(fd[1]);
+  if (child < 0) { close(fd[0]); mdk_vm_program_destroy(decoy); mdk_vm_program_destroy(p); return 0; }
+  char data[512]; size_t used = 0;
+  while (used < sizeof(data)) {
+    ssize_t n = read(fd[0], data + used, sizeof(data) - used);
+    if (n < 0) { if (errno == EINTR) continue; close(fd[0]); mdk_vm_program_destroy(decoy); mdk_vm_program_destroy(p); return 0; }
+    if (!n) break; used += (size_t)n;
+  }
+  close(fd[0]); int status;
+  while (waitpid(child, &status, 0) < 0) if (errno != EINTR) { mdk_vm_program_destroy(decoy); mdk_vm_program_destroy(p); return 0; }
+  mdk_vm_program_destroy(decoy);
+  mdk_vm_program_destroy(p);
+  if (!WIFEXITED(status) || WEXITSTATUS(status) != 1 || used != strlen(expected) || memcmp(data, expected, used)) {
+    fprintf(stderr, "source trap mismatch: expected %s, got %.*s\n", expected, (int)used, data); return 0;
+  }
+  return 1;
+}
+int vm_source_location_tests(void) {
+  object o = fixture(MDK_BC_MATCH_FAIL, NULL, 0, 0, "魚.mdk"), bad;
+  bad = o; bad.data[bad.site] = 2; if (!rejected(bad, "unknown source site tag")) goto fail;
+  bad = o; memset(bad.data + bad.line, 0, 4); if (!rejected(bad, "source site needs a positive line")) goto fail;
+  bad = o; bad.data[bad.filename] = 0; if (!rejected(bad, "invalid symbolic identity")) goto fail;
+  bad = o; bad.data[bad.filename] = 0xff; if (!rejected(bad, "invalid symbolic identity")) goto fail;
+  bad = o; memset(bad.data + bad.site + 1, 0, 4); if (!rejected(bad, "invalid symbolic identity")) goto fail;
+  bad = o; bad.n = bad.line + 3; if (!rejected(bad, "truncated object")) goto fail;
+  if (!trap(o, "魚.mdk:4294967295:4294967295: runtime error [E-NONEXHAUSTIVE-MATCH]: non-exhaustive match\n") ||
+      !trap(fixture(MDK_BC_LET_REFUTED, NULL, 0, 0, "other.mdk"), "other.mdk:4294967295:4294967295: runtime error [E-LET-REFUTE]: let pattern match failed\n") ||
+      !trap(fixture(MDK_BC_ADD_CHECKED, NULL, 0, 0, "a"), "a:4294967295:4294967295: runtime error [E-INT-OVERFLOW]: 4611686018427387903 + 1 overflows Int\n") ||
+      !trap(fixture(MDK_BC_DIV_CHECKED, NULL, 0, 0, "a"), "a:4294967295:4294967295: runtime error [E-DIV-ZERO]: division by zero\n") ||
+      !trap(fixture(MDK_BC_REM_CHECKED, NULL, 0, 0, "a"), "a:4294967295:4294967295: runtime error [E-MOD-ZERO]: modulo by zero\n")) goto fail;
+  const char *names[] = {"panicAt", "indexErrorAtSite"};
+  for (size_t i = 0; i < 2; ++i)
+    if (!bad_site(names[i], -1, 0) || !bad_site(names[i], 2, 0) || !bad_site(names[i], 0, 1)) goto fail;
+  if (!trap(fixture(0, "panicAt", 1, 0, "a"), "a:4294967295:4294967295: runtime error [E-PANIC]: oops\n") ||
+      !trap(fixture(0, "panicAt", 0, 0, "a"), "runtime error [E-PANIC]: oops\n") ||
+      !trap(fixture(0, "indexErrorAtSite", 1, 0, "b"), "b:4294967295:4294967295: runtime error [E-INDEX-OOB]: index -3 out of bounds\n") ||
+      !trap(fixture(0, "indexErrorAtSite", 0, 0, "b"), "runtime error [E-INDEX-OOB]: index -3 out of bounds\n")) goto fail;
+  return 0;
+fail:
+  fputs("VM source-location regression failed\n", stderr); return 1;
+}

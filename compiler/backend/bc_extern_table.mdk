@@ -52,7 +52,14 @@ renderCall call =
         (filter
           ((argument, _) => argument /= IgnoreSite)
           (zip call.arguments [0..n])))
-  let invoke = "\{call.symbol}(\{values})"
+  let located = call.key == "panicAt" || call.key == "indexErrorAtSite"
+  let invoke =
+    if call.key == "panicAt" then
+      "mdk_panic_source(\{values}, source)"
+    else if call.key == "indexErrorAtSite" then
+      "mdk_oob_at_source(\{values}, source)"
+    else
+      "\{call.symbol}(\{values})"
   -- Native span errors must return adapter failure before the runtime can panic.
   let bounds =
     if call.key == "args" then
@@ -80,12 +87,15 @@ renderCall call =
     WrapInt =>
       "  *result = (mdk_vm_word)((uint64_t)\{invoke} * UINT64_C(2) + UINT64_C(1));\n  return 1;\n"
     BoxFloat => "  return mdk_vm_native_box(\{invoke}, result);\n"
+  let sourceUnused = if located then "" else "  (void)source;\n"
   let noReturn = if call.result == ReturnNever then "_Noreturn " else ""
-  "extern \{noReturn}\{cResultType call.result} \{call.symbol}(\{params});\nstatic int call_\{call.key}(const mdk_vm_word *args, mdk_vm_word *result) {\n\{checks}\{bounds}\{body}}\n\n"
+  "extern \{noReturn}\{cResultType call.result} \{call.symbol}(\{params});\nstatic int call_\{call.key}(const mdk_vm_word *args, mdk_vm_word *result, const struct mdk_source_location *source) {\n\{sourceUnused}\{checks}\{bounds}\{body}}\n\n"
 
 renderRow : NativeCall -> String
 renderRow call =
-  "  {\"\{call.key}\", \{display (length call.arguments)}, call_\{call.key}},\n"
+  let located =
+    if call.key == "panicAt" || call.key == "indexErrorAtSite" then 1 else 0
+  "  {\"\{call.key}\", \{display (length call.arguments)}, call_\{call.key}, \{display located}},\n"
 
 export
 renderExternTable : Unit -> Result String String

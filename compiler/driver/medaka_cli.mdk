@@ -92,7 +92,7 @@ import support.timer.{
   perfSinkOn,
   flushPerfSinkProse,
 }
-import list.{sortOn, head}
+import list.{sortOn, head, last}
 import driver.profile_select.{manifestProfileOf, carryProjectProfile}
 import types.target_profile.{
   Backend(..),
@@ -1238,7 +1238,7 @@ checkProjectReport rsrc csrc tsrc target sibling mods modPairs front =
           emitHiddenDiagNote hiddenCount
           -- The main-shape warning reads the entry module's raw decls alone, so its
           -- first three (ignored) parameters are passed empty.
-          let mainWarns = match lastModPair (map dropPathTriple mods)
+          let mainWarns = match last (map dropPathTriple mods)
             Some (_, edecls) => mainShapeWarnings [] [] [] edecls
             None => []
           emitLocatedWarnings tsrc target mainWarns
@@ -1247,13 +1247,6 @@ checkProjectReport rsrc csrc tsrc target sibling mods modPairs front =
 -- `check`'s warning (`mainShapeWarnings`) and `run`/`build`'s refusal
 -- (`mainEntryError`) live in `compiler/driver/diagnostics.mdk`, beside the
 -- section comment that states which verb reports which shape.
-
--- Last (String, List Decl) pair — the entry module (loader's `mods` is
--- dependency-first, entry last).
-lastModPair : List (String, List Decl) -> Option (String, List Decl)
-lastModPair [] = None
-lastModPair [p] = Some p
-lastModPair (_ :: rest) = lastModPair rest
 
 -- ── the target check ────────────────────────────────────────────────────────
 -- `check`'s refusal of a program its typecheck accepted, when a profile is
@@ -1298,7 +1291,7 @@ checkTargetInputs rsrc csrc drive =
       None
   TargetInputs {
     tiSchemes = drive.cdEntrySchemes ++ drive.cdCoreSchemes,
-    tiEntryDecls = match lastModPair drive.cdMods
+    tiEntryDecls = match last drive.cdMods
       Some (_, decls) => decls
       None => [],
     tiAutoPrintCall = printed,
@@ -1355,7 +1348,7 @@ runTargetGate : Bool ->
   EntryAnalysis ->
   <IO> Unit
 runTargetGate jsonMode rel target pathMap mods analysis =
-  let startable = match lastModPair mods
+  let startable = match last mods
     Some (_, edecls) => isNone (mainEntryError edecls)
     None => False
   let refusal =
@@ -2722,6 +2715,7 @@ finishBuildArgs _ _ _ = Err "error: medaka build takes exactly one input file"
 -- just one stack frame in.
 -- [facts] are those of the checked program whose trees `elaborated` holds.
 finishRunEval : RunEngine ->
+  List (String, String) ->
   DriveOutputs ->
   List Decl ->
   String ->
@@ -2732,9 +2726,9 @@ finishRunEval : RunEngine ->
   List (String, String, List Diag) ->
   (Unit -> <IO> Unit) ->
   <IO> Unit
-finishRunEval engine outputs runtime target jsonMode facts elaborated mods cohWarns postPerf =
+finishRunEval engine paths outputs runtime target jsonMode facts elaborated mods cohWarns postPerf =
   let tsrc = readFileSafe target
-  let _ = match lastModPair mods
+  let _ = match last mods
     Some (_, edecls) => match mainEntryError edecls
       Some d => match jsonMode
         True => runAbortJson [(target, tsrc, [d])]
@@ -2754,7 +2748,7 @@ finishRunEval engine outputs runtime target jsonMode facts elaborated mods cohWa
     EvalEngine =>
       putStr (runProgramOutput facts (fst elaborated) (snd elaborated))
     VmEngine =>
-      match runExecutedVm !progArgsRef outputs runtime facts elaborated
+      match runExecutedVm paths !progArgsRef outputs runtime facts elaborated
         Ok () => ()
         Err reason => runAbort ("VM: " ++ reason)
   -- The `eval`/`total` timings, BEFORE the envelope — see `postPerf`'s note.
@@ -3036,6 +3030,7 @@ runRunCmd argv =
                     Ok trees =>
                       finishRunEval
                         engine
+                        pathMap
                         front.foOutputs
                         rtD
                         target
@@ -3125,6 +3120,7 @@ runRunCmd argv =
                     Ok trees =>
                       finishRunEval
                         engine
+                        pathMap
                         front.foOutputs
                         rtD
                         target

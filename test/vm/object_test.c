@@ -159,7 +159,7 @@ int vm_object_tests(void) {
   changed = valid; patch(&changed, changed.arguments, 1);
   if (rejected(changed, "invalid function frame or empty code")) return 1;
   changed = valid; changed.bytes[changed.site] = 1;
-  if (rejected(changed, "located sites are not supported")) return 1;
+  if (rejected(changed, "truncated object")) return 1;
   changed = valid; changed.bytes[changed.size - 1] = 1;
   if (rejected(changed, "truncated object")) return 1;
 
