@@ -1,5 +1,5 @@
 # META
-source_lines=637
+source_lines=639
 stages=DESUGAR,MARK
 # SOURCE
 import frontend.ast.{Addr(..), Pat(..), RecPatField(..)}
@@ -401,6 +401,7 @@ scopedChildren c (CRangeArray lo hi _) = at c [lo, hi]
 scopedChildren c (CBlock stmts) = stmtChildren c stmts
 scopedChildren _ (CMethod _ _) = []
 scopedChildren _ (CDict _ _) = []
+scopedChildren c (CStatic e) = [(c, e)]
 
 at : Ctx -> List CExpr -> List (Ctx, CExpr)
 at c es = map (e => (c, e)) es
@@ -609,6 +610,7 @@ liftIn lf s (CRangeArray lo hi incl) =
 liftIn lf s (CBlock stmts) = CBlock (liftStmts lf s stmts)
 liftIn _ _ (CMethod name ev) = CMethod name ev
 liftIn _ _ (CDict name routes) = CDict name routes
+liftIn lf s (CStatic e) = CStatic (liftIn lf s e)
 
 liftField : Lifter -> OrdMap Pat -> CField -> CField
 liftField lf s (CField label ord e) = CField label ord (liftIn lf s e)
@@ -739,6 +741,7 @@ liftStmts lf s ((CSLet isRec pat e) :: rest) =
 (DFunDef false "scopedChildren" ((PVar "c") (PCon "CBlock" (PVar "stmts"))) (EApp (EApp (EVar "stmtChildren") (EVar "c")) (EVar "stmts")))
 (DFunDef false "scopedChildren" (PWild (PCon "CMethod" PWild PWild)) (EListLit))
 (DFunDef false "scopedChildren" (PWild (PCon "CDict" PWild PWild)) (EListLit))
+(DFunDef false "scopedChildren" ((PVar "c") (PCon "CStatic" (PVar "e"))) (EListLit (ETuple (EVar "c") (EVar "e"))))
 (DTypeSig false "at" (TyFun (TyCon "Ctx") (TyFun (TyApp (TyCon "List") (TyCon "CExpr")) (TyApp (TyCon "List") (TyTuple (TyCon "Ctx") (TyCon "CExpr"))))))
 (DFunDef false "at" ((PVar "c") (PVar "es")) (EApp (EApp (EVar "map") (ELam ((PVar "e")) (ETuple (EVar "c") (EVar "e")))) (EVar "es")))
 (DTypeSig false "memberChildren" (TyFun (TyCon "Ctx") (TyFun (TyCon "CBind") (TyApp (TyCon "List") (TyTuple (TyCon "Ctx") (TyCon "CExpr"))))))
@@ -817,6 +820,7 @@ liftStmts lf s ((CSLet isRec pat e) :: rest) =
 (DFunDef false "liftIn" ((PVar "lf") (PVar "s") (PCon "CBlock" (PVar "stmts"))) (EApp (EVar "CBlock") (EApp (EApp (EApp (EVar "liftStmts") (EVar "lf")) (EVar "s")) (EVar "stmts"))))
 (DFunDef false "liftIn" (PWild PWild (PCon "CMethod" (PVar "name") (PVar "ev"))) (EApp (EApp (EVar "CMethod") (EVar "name")) (EVar "ev")))
 (DFunDef false "liftIn" (PWild PWild (PCon "CDict" (PVar "name") (PVar "routes"))) (EApp (EApp (EVar "CDict") (EVar "name")) (EVar "routes")))
+(DFunDef false "liftIn" ((PVar "lf") (PVar "s") (PCon "CStatic" (PVar "e"))) (EApp (EVar "CStatic") (EApp (EApp (EApp (EVar "liftIn") (EVar "lf")) (EVar "s")) (EVar "e"))))
 (DTypeSig false "liftField" (TyFun (TyCon "Lifter") (TyFun (TyApp (TyCon "OrdMap") (TyCon "Pat")) (TyFun (TyCon "CField") (TyCon "CField")))))
 (DFunDef false "liftField" ((PVar "lf") (PVar "s") (PCon "CField" (PVar "label") (PVar "ord") (PVar "e"))) (EApp (EApp (EApp (EVar "CField") (EVar "label")) (EVar "ord")) (EApp (EApp (EApp (EVar "liftIn") (EVar "lf")) (EVar "s")) (EVar "e"))))
 (DTypeSig false "liftArm" (TyFun (TyCon "Lifter") (TyFun (TyApp (TyCon "OrdMap") (TyCon "Pat")) (TyFun (TyCon "CArm") (TyCon "CArm")))))
@@ -931,6 +935,7 @@ liftStmts lf s ((CSLet isRec pat e) :: rest) =
 (DFunDef false "scopedChildren" ((PVar "c") (PCon "CBlock" (PVar "stmts"))) (EApp (EApp (EVar "stmtChildren") (EVar "c")) (EVar "stmts")))
 (DFunDef false "scopedChildren" (PWild (PCon "CMethod" PWild PWild)) (EListLit))
 (DFunDef false "scopedChildren" (PWild (PCon "CDict" PWild PWild)) (EListLit))
+(DFunDef false "scopedChildren" ((PVar "c") (PCon "CStatic" (PVar "e"))) (EListLit (ETuple (EVar "c") (EVar "e"))))
 (DTypeSig false "at" (TyFun (TyCon "Ctx") (TyFun (TyApp (TyCon "List") (TyCon "CExpr")) (TyApp (TyCon "List") (TyTuple (TyCon "Ctx") (TyCon "CExpr"))))))
 (DFunDef false "at" ((PVar "c") (PVar "es")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "e")) (ETuple (EVar "c") (EVar "e")))) (EVar "es")))
 (DTypeSig false "memberChildren" (TyFun (TyCon "Ctx") (TyFun (TyCon "CBind") (TyApp (TyCon "List") (TyTuple (TyCon "Ctx") (TyCon "CExpr"))))))
@@ -1009,6 +1014,7 @@ liftStmts lf s ((CSLet isRec pat e) :: rest) =
 (DFunDef false "liftIn" ((PVar "lf") (PVar "s") (PCon "CBlock" (PVar "stmts"))) (EApp (EVar "CBlock") (EApp (EApp (EApp (EVar "liftStmts") (EVar "lf")) (EVar "s")) (EVar "stmts"))))
 (DFunDef false "liftIn" (PWild PWild (PCon "CMethod" (PVar "name") (PVar "ev"))) (EApp (EApp (EVar "CMethod") (EVar "name")) (EVar "ev")))
 (DFunDef false "liftIn" (PWild PWild (PCon "CDict" (PVar "name") (PVar "routes"))) (EApp (EApp (EVar "CDict") (EVar "name")) (EVar "routes")))
+(DFunDef false "liftIn" ((PVar "lf") (PVar "s") (PCon "CStatic" (PVar "e"))) (EApp (EVar "CStatic") (EApp (EApp (EApp (EVar "liftIn") (EVar "lf")) (EVar "s")) (EVar "e"))))
 (DTypeSig false "liftField" (TyFun (TyCon "Lifter") (TyFun (TyApp (TyCon "OrdMap") (TyCon "Pat")) (TyFun (TyCon "CField") (TyCon "CField")))))
 (DFunDef false "liftField" ((PVar "lf") (PVar "s") (PCon "CField" (PVar "label") (PVar "ord") (PVar "e"))) (EApp (EApp (EApp (EVar "CField") (EVar "label")) (EVar "ord")) (EApp (EApp (EApp (EVar "liftIn") (EVar "lf")) (EVar "s")) (EVar "e"))))
 (DTypeSig false "liftArm" (TyFun (TyCon "Lifter") (TyFun (TyApp (TyCon "OrdMap") (TyCon "Pat")) (TyFun (TyCon "CArm") (TyCon "CArm")))))

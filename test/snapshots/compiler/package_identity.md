@@ -1,5 +1,5 @@
 # META
-source_lines=357
+source_lines=358
 stages=DESUGAR,MARK
 # SOURCE
 import frontend.ast.{Loc(..), Lit(..)}
@@ -168,6 +168,7 @@ exprFiles files (CRangeArray a b _) = exprFiles (exprFiles files a) b
 exprFiles files (CBlock stmts) = fold stmtFiles files stmts
 exprFiles files (CMethod _ _) = files
 exprFiles files (CDict _ _) = files
+exprFiles files (CStatic e) = exprFiles files e
 
 programFiles : CProgram -> List String
 programFiles (CProgram binds _ _ impls _ _) =
@@ -450,6 +451,7 @@ packSite plan (loc@(Loc f line col _ _)) =
 (DFunDef false "exprFiles" ((PVar "files") (PCon "CBlock" (PVar "stmts"))) (EApp (EApp (EApp (EVar "fold") (EVar "stmtFiles")) (EVar "files")) (EVar "stmts")))
 (DFunDef false "exprFiles" ((PVar "files") (PCon "CMethod" PWild PWild)) (EVar "files"))
 (DFunDef false "exprFiles" ((PVar "files") (PCon "CDict" PWild PWild)) (EVar "files"))
+(DFunDef false "exprFiles" ((PVar "files") (PCon "CStatic" (PVar "e"))) (EApp (EApp (EVar "exprFiles") (EVar "files")) (EVar "e")))
 (DTypeSig false "programFiles" (TyFun (TyCon "CProgram") (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "programFiles" ((PCon "CProgram" (PVar "binds") PWild PWild (PVar "impls") PWild PWild)) (EApp (EApp (EVar "map") (EVar "fst")) (EApp (EVar "entries") (EApp (EApp (EApp (EVar "fold") (EVar "implFiles")) (EApp (EApp (EApp (EVar "fold") (EVar "bindFiles")) (EVar "omEmpty")) (EVar "binds"))) (EVar "impls")))))
 (DTypeSig false "assign" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "OrdMap") (TyCon "Int")) (TyTuple (TyApp (TyCon "OrdMap") (TyCon "Int")) (TyCon "Int"))))))
@@ -569,6 +571,7 @@ packSite plan (loc@(Loc f line col _ _)) =
 (DFunDef false "exprFiles" ((PVar "files") (PCon "CBlock" (PVar "stmts"))) (EApp (EApp (EApp (EMethodRef "fold") (EVar "stmtFiles")) (EVar "files")) (EVar "stmts")))
 (DFunDef false "exprFiles" ((PVar "files") (PCon "CMethod" PWild PWild)) (EVar "files"))
 (DFunDef false "exprFiles" ((PVar "files") (PCon "CDict" PWild PWild)) (EVar "files"))
+(DFunDef false "exprFiles" ((PVar "files") (PCon "CStatic" (PVar "e"))) (EApp (EApp (EVar "exprFiles") (EVar "files")) (EVar "e")))
 (DTypeSig false "programFiles" (TyFun (TyCon "CProgram") (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "programFiles" ((PCon "CProgram" (PVar "binds") PWild PWild (PVar "impls") PWild PWild)) (EApp (EApp (EMethodRef "map") (EVar "fst")) (EApp (EVar "entries") (EApp (EApp (EApp (EMethodRef "fold") (EVar "implFiles")) (EApp (EApp (EApp (EMethodRef "fold") (EVar "bindFiles")) (EVar "omEmpty")) (EVar "binds"))) (EVar "impls")))))
 (DTypeSig false "assign" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "OrdMap") (TyCon "Int")) (TyTuple (TyApp (TyCon "OrdMap") (TyCon "Int")) (TyCon "Int"))))))

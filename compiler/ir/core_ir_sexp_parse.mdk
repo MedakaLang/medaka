@@ -410,6 +410,7 @@ toCExpr (SList ((SAtom "CMethod") :: [name, iface, arity, route, SList implRoute
       (map toRoute methRoutes))
 toCExpr (SList ((SAtom "CDict") :: [name, SList routes])) =
   CDict (toStr name) (map toRoute routes)
+toCExpr (SList ((SAtom "CStatic") :: [e])) = CStatic (toCExpr e)
 toCExpr other = panic ("core_ir_sexp_parse: bad CExpr: " ++ sexprToStr other)
 
 toCClause : SExp -> CClause

@@ -1073,6 +1073,7 @@ walkE ctx scope (node@(CMethod name (MethodEvidence iface _ _ _ meths))) w =
       iface
       (noteMethodContext ctx name iface (listLen meths) w))
 walkE ctx scope (node@(CDict _ _)) w = noteEvidence ctx scope node w
+walkE ctx scope (CStatic e) w = walkE ctx scope e w
 
 noteScalarOperator : Ctx -> String -> String -> Walk -> Walk
 noteScalarOperator _ _ "" w = w
@@ -1544,6 +1545,7 @@ tailE b _ (CRangeArray lo hi _) acc = tailList b [lo, hi] acc
 tailE b tl (CBlock stmts) acc = tailStmts b tl stmts acc
 tailE _ _ (CMethod _ _) acc = acc
 tailE _ _ (CDict _ _) acc = acc
+tailE b tl (CStatic e) acc = tailE b tl e acc
 
 tailCallNote : String ->
   Bool ->
@@ -1740,12 +1742,17 @@ stampFault rows ctors arities rhs x (BinderId _ n) =
     Some row => do
       e <- rhs
       do
-        shape <- boundShape ctors arities e
+        shape <- boundShape ctors arities (unwrapStatic e)
         if stampAllows shape row.brType then
           None
         else
           Some
             "\{x} is stamped \{runtimeTypeName row.brType} but is bound to \{shapeName shape}"
+
+-- The expression a `CStatic` marks; any other expression as it is.
+unwrapStatic : CExpr -> CExpr
+unwrapStatic (CStatic e) = e
+unwrapStatic e = e
 
 -- What a `let` right-hand side is, where that fixes what its binder holds.
 data BoundShape = BoundLit RuntimeType | BoundInt | BoundCell

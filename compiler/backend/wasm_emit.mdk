@@ -2723,6 +2723,7 @@ mainBodyIsUnit prog cafs (CLet _ pat _ b) =
 mainBodyIsUnit prog cafs (CDecision _ arms _) = allArmsUnit prog cafs arms
 mainBodyIsUnit prog cafs (CMatch _ arms) = allArmsUnit prog cafs arms
 mainBodyIsUnit prog cafs (CBlock stmts) = blockTailIsUnit prog cafs stmts
+mainBodyIsUnit prog cafs (CStatic e) = mainBodyIsUnit prog cafs e
 mainBodyIsUnit _ _ (CLit _ | CLam _ _ | CLetGroup _ _ | CIf _ _ _ | CBinPrim _ _ _ _ _ | CUnOp _ _ | CTuple _ | CList _ | CRecord _ _ | CFieldAccess _ _ _ _ | CRecordUpdate _ _ _ | CVariantUpdate _ _ _ | CArray _ | CRangeList _ _ _ | CRangeArray _ _ _ | CMethod _ _) =
   False
 
@@ -4508,6 +4509,7 @@ emitValueW prog env0 d app0 = go env0 app0
       prog
       node
       (() => emitVariantUpdateRef prog env d con base fields)
+    go env (CStatic x) = go env x
     go _env other =
       programValueW
         prog
@@ -9055,6 +9057,7 @@ freeVarsExpr bound (CMethod _ (MethodEvidence _ _ route implRoutes methRoutes)) 
   freeGivens bound (route :: implRoutes ++ methRoutes)
 freeVarsExpr bound (CDict name routes) =
   (if omHasKey name bound then [] else [name]) ++ freeGivens bound routes
+freeVarsExpr bound (CStatic e) = freeVarsExpr bound e
 
 -- free vars of a CLetGroup binding's clauses (each clause's params are locally bound).
 freeVarsClauses : OrdMap Unit -> CBind -> List String
@@ -10166,6 +10169,7 @@ collectExprLocals (CLetGroup binds body) =
 -- a method dispatched on a projected super dictionary reads it through a local
 collectExprLocals (CMethod _ (MethodEvidence _ _ (RProj r path) _ _)) =
   [projLocalName r path]
+collectExprLocals (CStatic e) = collectExprLocals e
 collectExprLocals (CMethod _ _ | CLit _ | CVar _ _ | CLam _ _ | CDict _ _) = []
 
 collectFieldLocals : CField -> List String
@@ -10660,6 +10664,7 @@ maxIndexAt (CRangeList lo hi _) d =
   maxI d (maxI (maxIndexAt lo d) (maxIndexAt hi d))
 maxIndexAt (CRangeArray lo hi _) d =
   maxI d (maxI (maxIndexAt lo d) (maxIndexAt hi d))
+maxIndexAt (CStatic e) d = maxIndexAt e d
 maxIndexAt _ d = d - 1
 
 -- the deepest switch nesting in a tree (each CTSwitch increments the emit depth by
@@ -10861,6 +10866,7 @@ ctag (CRangeArray _ _ _) = "CRangeArray (W7)"
 ctag (CMethod _ _) = "CMethod (dispatch — W5)"
 ctag (CDict _ _) = "CDict (dispatch — W5)"
 ctag (CLetGroup _ _) = "CLetGroup (where/let-group — W4)"
+ctag (CStatic _) = "CStatic"
 ctag _ = "?"
 
 -- a readable tag for an unsupported pattern.

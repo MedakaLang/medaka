@@ -1,5 +1,5 @@
 # META
-source_lines=527
+source_lines=528
 stages=DESUGAR,MARK
 # SOURCE
 import ir.core_ir.{
@@ -278,6 +278,7 @@ planFields state scope fields = go 0 fields
 
 planNode : FrameState -> Scope -> CExpr -> FramedNode
 planNode _ _ (source@(CLit _)) = node source [] [] [] []
+planNode state scope (CStatic inner) = planNode state scope inner
 planNode state scope (source@(CVar name _)) =
   node source [resolveRead state scope name] [] [] []
 planNode state scope (source@(CDict name routes)) =
@@ -600,6 +601,7 @@ planArms state scope owners start arms = go owners start arms
 (DFunDef false "planFields" ((PVar "state") (PVar "scope") (PVar "fields")) (ELetGroup ((lgb "go" (clause (PWild (PList)) (EListLit)) (clause ((PVar "i") (PCons (PCon "CField" PWild PWild (PVar "value")) (PVar "rest"))) (EBlock (DoLet false false (PVar "child") (EApp (EApp (EApp (EVar "planNode") (EVar "state")) (EVar "scope")) (EVar "value"))) (DoExpr (EBinOp "::" (ETuple (EApp (EVar "FieldValue") (EVar "i")) (EVar "child")) (EApp (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "rest")))))))) (EApp (EApp (EVar "go") (ELit (LInt 0))) (EVar "fields"))))
 (DTypeSig false "planNode" (TyFun (TyCon "FrameState") (TyFun (TyCon "Scope") (TyFun (TyCon "CExpr") (TyCon "FramedNode")))))
 (DFunDef false "planNode" (PWild PWild (PAs "source" (PCon "CLit" PWild))) (EApp (EApp (EApp (EApp (EApp (EVar "node") (EVar "source")) (EListLit)) (EListLit)) (EListLit)) (EListLit)))
+(DFunDef false "planNode" ((PVar "state") (PVar "scope") (PCon "CStatic" (PVar "inner"))) (EApp (EApp (EApp (EVar "planNode") (EVar "state")) (EVar "scope")) (EVar "inner")))
 (DFunDef false "planNode" ((PVar "state") (PVar "scope") (PAs "source" (PCon "CVar" (PVar "name") PWild))) (EApp (EApp (EApp (EApp (EApp (EVar "node") (EVar "source")) (EListLit (EApp (EApp (EApp (EVar "resolveRead") (EVar "state")) (EVar "scope")) (EVar "name")))) (EListLit)) (EListLit)) (EListLit)))
 (DFunDef false "planNode" ((PVar "state") (PVar "scope") (PAs "source" (PCon "CDict" (PVar "name") (PVar "routes")))) (EApp (EApp (EApp (EApp (EApp (EVar "node") (EVar "source")) (EApp (EApp (EVar "map") (EApp (EApp (EVar "resolveRead") (EVar "state")) (EVar "scope"))) (EBinOp "::" (EVar "name") (EApp (EApp (EVar "flatMap") (EVar "givenNames")) (EVar "routes"))))) (EListLit)) (EListLit)) (EListLit)))
 (DFunDef false "planNode" ((PVar "state") (PVar "scope") (PAs "source" (PCon "CMethod" PWild (PVar "evidence")))) (EBlock (DoLet false false (PVar "names") (EApp (EApp (EVar "flatMap") (EVar "givenNames")) (EBinOp "::" (EFieldAccess (EVar "evidence") "meDispatch") (EBinOp "++" (EFieldAccess (EVar "evidence") "mePrereqs") (EFieldAccess (EVar "evidence") "meContext"))))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "node") (EVar "source")) (EApp (EApp (EVar "map") (EApp (EApp (EVar "resolveRead") (EVar "state")) (EVar "scope"))) (EVar "names"))) (EListLit)) (EListLit)) (EListLit)))))
@@ -720,6 +722,7 @@ planArms state scope owners start arms = go owners start arms
 (DFunDef false "planFields" ((PVar "state") (PVar "scope") (PVar "fields")) (ELetGroup ((lgb "go" (clause (PWild (PList)) (EListLit)) (clause ((PVar "i") (PCons (PCon "CField" PWild PWild (PVar "value")) (PVar "rest"))) (EBlock (DoLet false false (PVar "child") (EApp (EApp (EApp (EVar "planNode") (EVar "state")) (EVar "scope")) (EVar "value"))) (DoExpr (EBinOp "::" (ETuple (EApp (EVar "FieldValue") (EVar "i")) (EVar "child")) (EApp (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "rest")))))))) (EApp (EApp (EVar "go") (ELit (LInt 0))) (EVar "fields"))))
 (DTypeSig false "planNode" (TyFun (TyCon "FrameState") (TyFun (TyCon "Scope") (TyFun (TyCon "CExpr") (TyCon "FramedNode")))))
 (DFunDef false "planNode" (PWild PWild (PAs "source" (PCon "CLit" PWild))) (EApp (EApp (EApp (EApp (EApp (EVar "node") (EVar "source")) (EListLit)) (EListLit)) (EListLit)) (EListLit)))
+(DFunDef false "planNode" ((PVar "state") (PVar "scope") (PCon "CStatic" (PVar "inner"))) (EApp (EApp (EApp (EVar "planNode") (EVar "state")) (EVar "scope")) (EVar "inner")))
 (DFunDef false "planNode" ((PVar "state") (PVar "scope") (PAs "source" (PCon "CVar" (PVar "name") PWild))) (EApp (EApp (EApp (EApp (EApp (EVar "node") (EVar "source")) (EListLit (EApp (EApp (EApp (EVar "resolveRead") (EVar "state")) (EVar "scope")) (EVar "name")))) (EListLit)) (EListLit)) (EListLit)))
 (DFunDef false "planNode" ((PVar "state") (PVar "scope") (PAs "source" (PCon "CDict" (PVar "name") (PVar "routes")))) (EApp (EApp (EApp (EApp (EApp (EVar "node") (EVar "source")) (EApp (EApp (EMethodRef "map") (EApp (EApp (EVar "resolveRead") (EVar "state")) (EVar "scope"))) (EBinOp "::" (EVar "name") (EApp (EApp (EDictApp "flatMap") (EVar "givenNames")) (EVar "routes"))))) (EListLit)) (EListLit)) (EListLit)))
 (DFunDef false "planNode" ((PVar "state") (PVar "scope") (PAs "source" (PCon "CMethod" PWild (PVar "evidence")))) (EBlock (DoLet false false (PVar "names") (EApp (EApp (EDictApp "flatMap") (EVar "givenNames")) (EBinOp "::" (EFieldAccess (EVar "evidence") "meDispatch") (EBinOp "++" (EFieldAccess (EVar "evidence") "mePrereqs") (EFieldAccess (EVar "evidence") "meContext"))))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "node") (EVar "source")) (EApp (EApp (EMethodRef "map") (EApp (EApp (EVar "resolveRead") (EVar "state")) (EVar "scope"))) (EVar "names"))) (EListLit)) (EListLit)) (EListLit)))))

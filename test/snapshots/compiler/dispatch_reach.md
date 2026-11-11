@@ -1,5 +1,5 @@
 # META
-source_lines=208
+source_lines=209
 stages=DESUGAR,MARK
 # SOURCE
 import support.symbol_encoding.{encodePair}
@@ -184,6 +184,7 @@ refsE (CRangeArray lo hi _) = refsE lo ++ refsE hi
 refsE (CBlock stmts) = flatMap refsStmt stmts
 refsE (CMethod name _) = [name]
 refsE (CDict name _) = [name]
+refsE (CStatic e) = refsE e
 
 refsBind : CBind -> List String
 refsBind (CBind _ clauses _ _) = flatMap refsClause clauses
@@ -281,6 +282,7 @@ refsImplBody (CImplDefault _ _ _ _ _ _ body) = refsE body
 (DFunDef false "refsE" ((PCon "CBlock" (PVar "stmts"))) (EApp (EApp (EVar "flatMap") (EVar "refsStmt")) (EVar "stmts")))
 (DFunDef false "refsE" ((PCon "CMethod" (PVar "name") PWild)) (EListLit (EVar "name")))
 (DFunDef false "refsE" ((PCon "CDict" (PVar "name") PWild)) (EListLit (EVar "name")))
+(DFunDef false "refsE" ((PCon "CStatic" (PVar "e"))) (EApp (EVar "refsE") (EVar "e")))
 (DTypeSig false "refsBind" (TyFun (TyCon "CBind") (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "refsBind" ((PCon "CBind" PWild (PVar "clauses") PWild PWild)) (EApp (EApp (EVar "flatMap") (EVar "refsClause")) (EVar "clauses")))
 (DTypeSig false "refsClause" (TyFun (TyCon "CClause") (TyApp (TyCon "List") (TyCon "String"))))
@@ -371,6 +373,7 @@ refsImplBody (CImplDefault _ _ _ _ _ _ body) = refsE body
 (DFunDef false "refsE" ((PCon "CBlock" (PVar "stmts"))) (EApp (EApp (EDictApp "flatMap") (EVar "refsStmt")) (EVar "stmts")))
 (DFunDef false "refsE" ((PCon "CMethod" (PVar "name") PWild)) (EListLit (EVar "name")))
 (DFunDef false "refsE" ((PCon "CDict" (PVar "name") PWild)) (EListLit (EVar "name")))
+(DFunDef false "refsE" ((PCon "CStatic" (PVar "e"))) (EApp (EVar "refsE") (EVar "e")))
 (DTypeSig false "refsBind" (TyFun (TyCon "CBind") (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "refsBind" ((PCon "CBind" PWild (PVar "clauses") PWild PWild)) (EApp (EApp (EDictApp "flatMap") (EVar "refsClause")) (EVar "clauses")))
 (DTypeSig false "refsClause" (TyFun (TyCon "CClause") (TyApp (TyCon "List") (TyCon "String"))))

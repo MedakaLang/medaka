@@ -164,6 +164,7 @@ exprFiles files (CRangeArray a b _) = exprFiles (exprFiles files a) b
 exprFiles files (CBlock stmts) = fold stmtFiles files stmts
 exprFiles files (CMethod _ _) = files
 exprFiles files (CDict _ _) = files
+exprFiles files (CStatic e) = exprFiles files e
 
 programFiles : CProgram -> List String
 programFiles (CProgram binds _ _ impls _ _) =
