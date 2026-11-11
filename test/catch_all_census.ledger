@@ -54,7 +54,6 @@ isDoLoweredAndThenCalleeExpr	Expr	2/43
 isEmptyStringLit	Expr	2/43
 isInterfaceDecl	Decl	2/14
 isOmittedElse	Expr	1/43
-isSyntacticLambda	Expr	1/43
 lamUnderLoc	Expr	2/43
 leftmostPart	Expr	1/43
 methodConstraintNamesOfDecl	Decl	2/14
