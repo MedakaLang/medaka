@@ -1,0 +1,5 @@
+-- L3: `H.count` through a module alias of the hub is the prelude `count`
+-- with its context, 2
+import hub as H
+
+main = println (H.count (x => x > 1) [1, 2, 3])

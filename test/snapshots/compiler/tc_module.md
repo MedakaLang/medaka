@@ -1,5 +1,5 @@
 # META
-source_lines=3384
+source_lines=3371
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_module: the per-module check in one order: declarations, top-level groups, test and prop
@@ -82,7 +82,6 @@ import types.tc_env.{
   ifaceTabKey,
   importedBindings,
   importLocFor,
-  importTableMid,
   legacyMethodSchemes,
   methodRowsByIdentity,
   methodSlotKey,
@@ -2231,7 +2230,7 @@ importedSchemeOblEntries [] _ = []
 importedSchemeOblEntries ((DAttrib _ d) :: rest) qual =
   importedSchemeOblEntries [d] qual ++ importedSchemeOblEntries rest qual
 importedSchemeOblEntries ((DUse _ path _) :: rest) qual =
-  schemeOblEntriesFor (importTableMid path) path qual
+  schemeOblEntriesFor (useModId path) path qual
     ++ importedSchemeOblEntries rest qual
 importedSchemeOblEntries (_ :: rest) qual = importedSchemeOblEntries rest qual
 
@@ -2311,24 +2310,6 @@ reportAmbiguousImports mctx prog0 =
 moduleRefNameSet : List Decl -> OrdMap Unit
 moduleRefNameSet decls = namesToSet (flatMap declRefNames decls) omEmpty
 
--- WS-2/D2: THIS module's imported value name → import-source module id, from its DUse
--- decls.  Mirrors importSeed's walk but records (localName, depId) for EXPLICIT imports
--- only (importedBindings = Some bindings); a wildcard `import mod.*` (None) is skipped —
--- it can't enumerate names here, so those names fall back to the bare arity table at the
--- call site.  depId == useModId == the loader mid == the qual
--- tables' definer key for a DIRECT import; a re-exported fn's depId is the intermediate
--- (≠ definer), so its qual lookup misses and it too falls back to bare (correct).
---
--- Keyed by the LOCAL name, because that is the name the CALL SITE writes: under a member
--- alias (`import m.{a as b}`) the call site says `b`, so `b` is what must map to m.
---
--- A whole-module alias (`import m as A`) contributes nothing, for the same reason a
--- wildcard doesn't: its locals are one-per-export and this walk has no depEnv to
--- enumerate them.  Those call sites take the same documented bare-table fallback as
--- every wildcard import does today.  The dict ARGS themselves are unaffected — they are
--- stamped from the callee's SCHEME, which importSeed binds under the alias local — so
--- this costs only the cross-module arity DISAMBIGUATION, and only when two modules
--- export same-named constrained fns of differing dict arity.
 -- ── import-scoped constructor overlay ─────────────────────────────────────────
 -- The `data`/`newtype` decls (from the surrounding universe pool) whose
 -- CONSTRUCTORS this module binds by name, read from its own DUse decls.  They
@@ -2794,9 +2775,10 @@ declOwnedBy mid tyName o = match mkIdent NsType (OriginModule mid) tyName
 -- `selfDeclArities` takes for `mid == ""`.
 --
 -- Order and shadowing.  Named-form rows come FIRST (every reader is first-match), and a
--- wildcard row is dropped when the name is already spoken for — by a named import of
--- this module (one of `core` included), or by this module's OWN top-level declaration, which shadows the
--- wildcard binding and whose arity `selfDeclArities` answers from its own qual row.
+-- wildcard row is dropped when the name is already spoken for: by a named import in
+-- this module (`import core.{…}` included), or by this module's OWN top-level
+-- declaration, which shadows the wildcard binding and whose arity `selfDeclArities`
+-- answers from its own qual row.
 --
 -- The supply side does not enumerate.  Separate walks for the named and the wildcard form,
 -- each deciding for itself what a dependency "makes available", answer with the names a
@@ -2849,6 +2831,11 @@ useAdmittedRows defs wild xs0 = go xs0
 
 -- A written import of `core` is an explicit provenance like any other; only the implicit
 -- prelude, which no `DUse` names, contributes no row.
+--
+-- Rows are keyed by the LOCAL name, because that is the name the call site writes: under
+-- a member alias (`import m.{a as b}`) the call site says `b`.  A whole-module alias
+-- (`import m as A`) binds no bare local and contributes no row here; its dotted call
+-- sites resolve through `aliasConstraintEntries`' alias-local rows instead.
 useDefinerRows : (String -> List (String, (String, String))) ->
   Bool ->
   UsePath ->
@@ -3254,7 +3241,7 @@ attributeSchemeOblsGo mid progNames seen (e :: rest)
         (omInsert (fst (fst e)) () seen)
         rest
 
--- WS-2/D2 method analog: attribute each method whose INTERFACE is declared in [prog]
+-- The method analog of `attributeModuleEntries`: attribute each method whose INTERFACE is declared in [prog]
 -- (carrying a methodPredicateSlotsRef entry) to [mid].  Keyed by the interface's module —
 -- the arity is a property of the method signature, registered during that module's
 -- method-row construction pass.  The per-run table also holds the rows imported
@@ -3400,7 +3387,7 @@ stampTailDecl top d = stampDeclWith top d
 (DUse false (UseGroup ("types" "registry") ((mem "regEmpty" false) (mem "regKeyOfTab" false) (mem "regKeyRender" false) (mem "SpellingPop" false) (mem "spEmpty" false) (mem "spFloor" false) (mem "spLookupIdent" false))))
 (DUse false (UseGroup ("types" "effect_solver") ((mem "SummaryFailure" false))))
 (DUse false (UseGroup ("types" "publish") ((mem "TcDiag" true))))
-(DUse false (UseGroup ("types" "tc_env") ((mem "addCtor" false) (mem "bindingWithStandalone" false) (mem "ceLookupAt" false) (mem "ceRowDoneKey" false) (mem "ceRowIface" false) (mem "ceRowIfaceName" false) (mem "ceRowLoc" false) (mem "ceRowOrd" false) (mem "ceRowSupers" false) (mem "ceRowsVisibleAt" false) (mem "ctorExportsIndex" false) (mem "declEnvRowVisible" false) (mem "declEnvSiblingSees" false) (mem "declEnvVisibleTo" false) (mem "declEnvsOrdOf" false) (mem "declTopFnNames" false) (mem "emptyMethodModulePredicateSlots" false) (mem "extendBindings" false) (mem "extendLocalVar" false) (mem "extendMethodRows" false) (mem "extendTermBindings" false) (mem "extendVars" false) (mem "funDefs" false) (mem "ieUniverseAt" false) (mem "ifaceMethodNames" false) (mem "ifaceTabKey" false) (mem "importedBindings" false) (mem "importLocFor" false) (mem "importTableMid" false) (mem "legacyMethodSchemes" false) (mem "methodRowsByIdentity" false) (mem "methodSlotKey" false) (mem "namesToSet" false) (mem "ordinaryEnvBinding" false) (mem "publicDataDecl" false) (mem "publicDataDecls" false) (mem "withCtors" false))))
+(DUse false (UseGroup ("types" "tc_env") ((mem "addCtor" false) (mem "bindingWithStandalone" false) (mem "ceLookupAt" false) (mem "ceRowDoneKey" false) (mem "ceRowIface" false) (mem "ceRowIfaceName" false) (mem "ceRowLoc" false) (mem "ceRowOrd" false) (mem "ceRowSupers" false) (mem "ceRowsVisibleAt" false) (mem "ctorExportsIndex" false) (mem "declEnvRowVisible" false) (mem "declEnvSiblingSees" false) (mem "declEnvVisibleTo" false) (mem "declEnvsOrdOf" false) (mem "declTopFnNames" false) (mem "emptyMethodModulePredicateSlots" false) (mem "extendBindings" false) (mem "extendLocalVar" false) (mem "extendMethodRows" false) (mem "extendTermBindings" false) (mem "extendVars" false) (mem "funDefs" false) (mem "ieUniverseAt" false) (mem "ifaceMethodNames" false) (mem "ifaceTabKey" false) (mem "importedBindings" false) (mem "importLocFor" false) (mem "legacyMethodSchemes" false) (mem "methodRowsByIdentity" false) (mem "methodSlotKey" false) (mem "namesToSet" false) (mem "ordinaryEnvBinding" false) (mem "publicDataDecl" false) (mem "publicDataDecls" false) (mem "withCtors" false))))
 (DUse false (UseGroup ("types" "tc_decls") ((mem "addFieldOwners" false) (mem "builtinClassesGo" false) (mem "builtinClassesOf" false) (mem "declEnvSeedDataUniverse" false) (mem "ifaceMethodSchemeRows" false) (mem "importerDefiners" false) (mem "isAliasDecl" false) (mem "loadDataUniverse" false) (mem "recordDeclKinds" false) (mem "registerAllData" false) (mem "registerAllDataScoped" false) (mem "registerData" false) (mem "rejectCyclicAliases" false) (mem "seedNumLitFromIntAnchor" false) (mem "sigToScheme" false))))
 (DUse false (UseGroup ("types" "tc_scope") ((mem "aliasConstraintEntries" false) (mem "aliasMethodSpellings" false) (mem "aliasQualifiedMethodEntries" false) (mem "annotateImportedMethodRows" false) (mem "applyCtorScopeOverrides" false) (mem "applyRecordScopeOverrides" false) (mem "declCtorNamed" false) (mem "importedMemberBindingNames" false) (mem "insertCtorPop" false) (mem "insertRecordPop" false) (mem "isPreludeMid" false) (mem "nameableIfaceMethodSet" false) (mem "nameableIfaceRows" false) (mem "reportAmbiguousImportsIn" false) (mem "resolveMemberRows" false) (mem "schemeOblEntriesFor" false))))
 (DUse false (UseGroup ("types" "tc_mono") ((mem "containsI" false) (mem "dedupI" false) (mem "findTvarInMonos" false) (mem "monoArgUnboundIds" false) (mem "monoScheme" false) (mem "monoUnboundIds" false) (mem "schemeMono" false) (mem "tconBuiltin" false) (mem "tconUnresolved" false) (mem "tyVarNames" false) (mem "unquantifiedAuthIds" false))))
@@ -3583,7 +3570,7 @@ stampTailDecl top d = stampDeclWith top d
 (DTypeSig false "importedSchemeOblEntries" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyTuple (TyTuple (TyCon "String") (TyCon "String")) (TyApp (TyCon "List") (TyCon "VecObl")))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "VecObl")))))))
 (DFunDef false "importedSchemeOblEntries" ((PList) PWild) (EListLit))
 (DFunDef false "importedSchemeOblEntries" ((PCons (PCon "DAttrib" PWild (PVar "d")) (PVar "rest")) (PVar "qual")) (EBinOp "++" (EApp (EApp (EVar "importedSchemeOblEntries") (EListLit (EVar "d"))) (EVar "qual")) (EApp (EApp (EVar "importedSchemeOblEntries") (EVar "rest")) (EVar "qual"))))
-(DFunDef false "importedSchemeOblEntries" ((PCons (PCon "DUse" PWild (PVar "path") PWild) (PVar "rest")) (PVar "qual")) (EBinOp "++" (EApp (EApp (EApp (EVar "schemeOblEntriesFor") (EApp (EVar "importTableMid") (EVar "path"))) (EVar "path")) (EVar "qual")) (EApp (EApp (EVar "importedSchemeOblEntries") (EVar "rest")) (EVar "qual"))))
+(DFunDef false "importedSchemeOblEntries" ((PCons (PCon "DUse" PWild (PVar "path") PWild) (PVar "rest")) (PVar "qual")) (EBinOp "++" (EApp (EApp (EApp (EVar "schemeOblEntriesFor") (EApp (EVar "useModId") (EVar "path"))) (EVar "path")) (EVar "qual")) (EApp (EApp (EVar "importedSchemeOblEntries") (EVar "rest")) (EVar "qual"))))
 (DFunDef false "importedSchemeOblEntries" ((PCons PWild (PVar "rest")) (PVar "qual")) (EApp (EApp (EVar "importedSchemeOblEntries") (EVar "rest")) (EVar "qual")))
 (DTypeSig false "reportAmbiguousImports" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "Unit"))))
 (DFunDef false "reportAmbiguousImports" ((PVar "mctx") (PVar "prog0")) (EApp (EApp (EApp (EVar "reportAmbiguousImportsIn") (EVar "mctx")) (EApp (EVar "moduleRefNameSet") (EVar "prog0"))) (EVar "prog0")))
@@ -3698,7 +3685,7 @@ stampTailDecl top d = stampDeclWith top d
 (DUse false (UseGroup ("types" "registry") ((mem "regEmpty" false) (mem "regKeyOfTab" false) (mem "regKeyRender" false) (mem "SpellingPop" false) (mem "spEmpty" false) (mem "spFloor" false) (mem "spLookupIdent" false))))
 (DUse false (UseGroup ("types" "effect_solver") ((mem "SummaryFailure" false))))
 (DUse false (UseGroup ("types" "publish") ((mem "TcDiag" true))))
-(DUse false (UseGroup ("types" "tc_env") ((mem "addCtor" false) (mem "bindingWithStandalone" false) (mem "ceLookupAt" false) (mem "ceRowDoneKey" false) (mem "ceRowIface" false) (mem "ceRowIfaceName" false) (mem "ceRowLoc" false) (mem "ceRowOrd" false) (mem "ceRowSupers" false) (mem "ceRowsVisibleAt" false) (mem "ctorExportsIndex" false) (mem "declEnvRowVisible" false) (mem "declEnvSiblingSees" false) (mem "declEnvVisibleTo" false) (mem "declEnvsOrdOf" false) (mem "declTopFnNames" false) (mem "emptyMethodModulePredicateSlots" false) (mem "extendBindings" false) (mem "extendLocalVar" false) (mem "extendMethodRows" false) (mem "extendTermBindings" false) (mem "extendVars" false) (mem "funDefs" false) (mem "ieUniverseAt" false) (mem "ifaceMethodNames" false) (mem "ifaceTabKey" false) (mem "importedBindings" false) (mem "importLocFor" false) (mem "importTableMid" false) (mem "legacyMethodSchemes" false) (mem "methodRowsByIdentity" false) (mem "methodSlotKey" false) (mem "namesToSet" false) (mem "ordinaryEnvBinding" false) (mem "publicDataDecl" false) (mem "publicDataDecls" false) (mem "withCtors" false))))
+(DUse false (UseGroup ("types" "tc_env") ((mem "addCtor" false) (mem "bindingWithStandalone" false) (mem "ceLookupAt" false) (mem "ceRowDoneKey" false) (mem "ceRowIface" false) (mem "ceRowIfaceName" false) (mem "ceRowLoc" false) (mem "ceRowOrd" false) (mem "ceRowSupers" false) (mem "ceRowsVisibleAt" false) (mem "ctorExportsIndex" false) (mem "declEnvRowVisible" false) (mem "declEnvSiblingSees" false) (mem "declEnvVisibleTo" false) (mem "declEnvsOrdOf" false) (mem "declTopFnNames" false) (mem "emptyMethodModulePredicateSlots" false) (mem "extendBindings" false) (mem "extendLocalVar" false) (mem "extendMethodRows" false) (mem "extendTermBindings" false) (mem "extendVars" false) (mem "funDefs" false) (mem "ieUniverseAt" false) (mem "ifaceMethodNames" false) (mem "ifaceTabKey" false) (mem "importedBindings" false) (mem "importLocFor" false) (mem "legacyMethodSchemes" false) (mem "methodRowsByIdentity" false) (mem "methodSlotKey" false) (mem "namesToSet" false) (mem "ordinaryEnvBinding" false) (mem "publicDataDecl" false) (mem "publicDataDecls" false) (mem "withCtors" false))))
 (DUse false (UseGroup ("types" "tc_decls") ((mem "addFieldOwners" false) (mem "builtinClassesGo" false) (mem "builtinClassesOf" false) (mem "declEnvSeedDataUniverse" false) (mem "ifaceMethodSchemeRows" false) (mem "importerDefiners" false) (mem "isAliasDecl" false) (mem "loadDataUniverse" false) (mem "recordDeclKinds" false) (mem "registerAllData" false) (mem "registerAllDataScoped" false) (mem "registerData" false) (mem "rejectCyclicAliases" false) (mem "seedNumLitFromIntAnchor" false) (mem "sigToScheme" false))))
 (DUse false (UseGroup ("types" "tc_scope") ((mem "aliasConstraintEntries" false) (mem "aliasMethodSpellings" false) (mem "aliasQualifiedMethodEntries" false) (mem "annotateImportedMethodRows" false) (mem "applyCtorScopeOverrides" false) (mem "applyRecordScopeOverrides" false) (mem "declCtorNamed" false) (mem "importedMemberBindingNames" false) (mem "insertCtorPop" false) (mem "insertRecordPop" false) (mem "isPreludeMid" false) (mem "nameableIfaceMethodSet" false) (mem "nameableIfaceRows" false) (mem "reportAmbiguousImportsIn" false) (mem "resolveMemberRows" false) (mem "schemeOblEntriesFor" false))))
 (DUse false (UseGroup ("types" "tc_mono") ((mem "containsI" false) (mem "dedupI" false) (mem "findTvarInMonos" false) (mem "monoArgUnboundIds" false) (mem "monoScheme" false) (mem "monoUnboundIds" false) (mem "schemeMono" false) (mem "tconBuiltin" false) (mem "tconUnresolved" false) (mem "tyVarNames" false) (mem "unquantifiedAuthIds" false))))
@@ -3881,7 +3868,7 @@ stampTailDecl top d = stampDeclWith top d
 (DTypeSig false "importedSchemeOblEntries" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyTuple (TyTuple (TyCon "String") (TyCon "String")) (TyApp (TyCon "List") (TyCon "VecObl")))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "VecObl")))))))
 (DFunDef false "importedSchemeOblEntries" ((PList) PWild) (EListLit))
 (DFunDef false "importedSchemeOblEntries" ((PCons (PCon "DAttrib" PWild (PVar "d")) (PVar "rest")) (PVar "qual")) (EBinOp "++" (EApp (EApp (EVar "importedSchemeOblEntries") (EListLit (EVar "d"))) (EVar "qual")) (EApp (EApp (EVar "importedSchemeOblEntries") (EVar "rest")) (EVar "qual"))))
-(DFunDef false "importedSchemeOblEntries" ((PCons (PCon "DUse" PWild (PVar "path") PWild) (PVar "rest")) (PVar "qual")) (EBinOp "++" (EApp (EApp (EApp (EVar "schemeOblEntriesFor") (EApp (EVar "importTableMid") (EVar "path"))) (EVar "path")) (EVar "qual")) (EApp (EApp (EVar "importedSchemeOblEntries") (EVar "rest")) (EVar "qual"))))
+(DFunDef false "importedSchemeOblEntries" ((PCons (PCon "DUse" PWild (PVar "path") PWild) (PVar "rest")) (PVar "qual")) (EBinOp "++" (EApp (EApp (EApp (EVar "schemeOblEntriesFor") (EApp (EVar "useModId") (EVar "path"))) (EVar "path")) (EVar "qual")) (EApp (EApp (EVar "importedSchemeOblEntries") (EVar "rest")) (EVar "qual"))))
 (DFunDef false "importedSchemeOblEntries" ((PCons PWild (PVar "rest")) (PVar "qual")) (EApp (EApp (EVar "importedSchemeOblEntries") (EVar "rest")) (EVar "qual")))
 (DTypeSig false "reportAmbiguousImports" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "Unit"))))
 (DFunDef false "reportAmbiguousImports" ((PVar "mctx") (PVar "prog0")) (EApp (EApp (EApp (EVar "reportAmbiguousImportsIn") (EVar "mctx")) (EApp (EVar "moduleRefNameSet") (EVar "prog0"))) (EVar "prog0")))

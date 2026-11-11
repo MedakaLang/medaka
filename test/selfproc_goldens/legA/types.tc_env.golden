@@ -180,7 +180,6 @@ implRowsOf : String -> Int -> Int -> List (IfaceRef, List Ty, List Require, List
 importLocFor : Map String (Map String Unit) -> List Decl -> String -> Option Loc
 importLocOf : String -> Decl -> Option Loc
 importLocReaching : Map String (Map String Unit) -> String -> Decl -> Option Loc
-importTableMid : UsePath -> String
 importedBindings : UsePath -> Option (List (String, String))
 importerEdgeIndex : List (String, List Decl) -> Map String (List String) -> Map String (List String)
 importerReachGo : Map String (List String) -> List (String, List Decl) -> Map String (Map String Unit) -> Map String (Map String Unit)
@@ -272,7 +271,7 @@ passesHead : Ty -> Bool
 passesHeadIn : Ty -> Bool
 publicDataDecl : Decl -> Bool
 publicDataDecls : List Decl -> List Decl
-qualTableMid : String -> String
+qualKey : String -> String -> (String, String)
 rangedOver : GraphCtx -> EffLabel -> Bool -> Bool
 recordCandInfo : (Ident, String, RecordInfo) -> RecordInfo
 reexportRenamed : (String, String) -> List (String, Ident) -> List (String, Ident)

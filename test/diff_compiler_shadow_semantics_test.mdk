@@ -1259,6 +1259,50 @@ table = [
     pinned = "5\n",
     diag = "",
   },
+  Row {
+    entry = "x35_prelude_constrained_via_hub_module_alias/main.mdk",
+    label =
+      "L3: `import hub as H` names the same declaration; `H.clamp` keeps the prelude context, 10",
+    expCheck = "ACCEPT",
+    expRun = "ACCEPT",
+    expBuild = "ACCEPT",
+    mode = AllExact,
+    pinned = "10\n",
+    diag = "",
+  },
+  Row {
+    entry = "x36_prelude_count_via_hub_module_alias/main.mdk",
+    label =
+      "L3: `H.count` through a module alias of a hub is the prelude `count`, context included, 2",
+    expCheck = "ACCEPT",
+    expRun = "ACCEPT",
+    expBuild = "ACCEPT",
+    mode = AllExact,
+    pinned = "2\n",
+    diag = "",
+  },
+  Row {
+    entry = "x37_prelude_println_via_hub_module_alias/main.mdk",
+    label =
+      "L3: `H.println` through a module alias of a hub keeps its `Display` context and prints 5",
+    expCheck = "ACCEPT",
+    expRun = "ACCEPT",
+    expBuild = "ACCEPT",
+    mode = AllExact,
+    pinned = "5\n",
+    diag = "",
+  },
+  Row {
+    entry = "x38_prelude_and_own_constrained_via_hub_module_alias/main.mdk",
+    label =
+      "L3: one module alias reaches the hub's own constrained `mine` (2) and its re-exported prelude `clamp` (10)",
+    expCheck = "ACCEPT",
+    expRun = "ACCEPT",
+    expBuild = "ACCEPT",
+    mode = AllExact,
+    pinned = "2\n10\n",
+    diag = "",
+  },
 ]
 
 {- | The diagnostic a rejecting cell owes: for `run` and for `build`, when the
