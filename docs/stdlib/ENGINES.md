@@ -65,6 +65,7 @@ not bound, so the call is rejected or aborts.
 | `enableRunStdoutFlush` | real | real | real | real | refused |
 | `vmLoadObject` | refused | refused | refused | real | refused |
 | `vmRunInt` | refused | refused | refused | real | refused |
+| `vmRunScalar` | refused | refused | refused | real | refused |
 | `setAbortReport` | real | real | real | real | refused |
 | `assertSnapshot` | refused | refused | refused | refused | refused |
 | `netResolve` | refused | refused | refused | real | refused |

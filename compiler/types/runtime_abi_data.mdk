@@ -491,6 +491,17 @@ runtimeAbiRows = [
     },
   ),
   (
+    "vmRunScalar",
+    CallableShape {
+      writtenValueArity = 3,
+      loweredCoreArity = 3,
+      parameterHeads = ["VmProgram", "Int", "Int"],
+      resultHead = "Result",
+      canonicalSignature =
+        "v1:VmProgram -> Int -> Int -> <IO> Result String String",
+    },
+  ),
+  (
     "setAbortReport",
     CallableShape {
       writtenValueArity = 2,

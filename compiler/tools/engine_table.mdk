@@ -66,6 +66,10 @@ refusedOnRun = [
     "internal native VM entry; the evaluator has no program handle",
   ),
   ("vmRunInt", "internal native VM entry; the evaluator has no program handle"),
+  (
+    "vmRunScalar",
+    "internal native VM entry; the evaluator has no program handle",
+  ),
   ("processTryReadRaw", execReason),
   ("processTryWriteRaw", execReason),
   ("processStreamFdRaw", execReason),

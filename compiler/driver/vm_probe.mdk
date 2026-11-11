@@ -24,21 +24,41 @@ import string.{join}
 import map as M
 import bytes as B
 
-isInt : Mono -> Bool
-isInt ty = match normalize ty
-  TCon "Int" OriginBuiltin => True
-  TQual inner _ => isInt inner
-  _ => False
+scalarKinds : M.Map String Int
+scalarKinds = M.fromList [
+  ("Int", 0),
+  ("Float", 1),
+  ("U8", 2),
+  ("U16", 3),
+  ("U32", 4),
+  ("U64", 5),
+  ("I32", 6),
+  ("I64", 7),
+  ("Char", 8),
+  ("Bool", 9),
+  ("String", 10),
+  ("Unit", 11),
+]
 
-checkEntry : String -> CheckedProgram -> Result String Unit
-checkEntry owner checked =
+scalarKind : Mono -> Option Int
+scalarKind ty = match normalize ty
+  TCon name OriginBuiltin => M.get name scalarKinds
+  TQual inner _ => scalarKind inner
+  _ => None
+
+checkEntry : Option Int -> String -> CheckedProgram -> Result String Int
+checkEntry expected owner checked =
   let schemes = M.fromList checked.cpSchemes
   let found = do
     moduleSchemes <- M.get owner schemes
     scheme <- M.get "main" (M.fromList moduleSchemes)
     let (Forall _ _ _ _ _ ty) = (scheme : PubScheme).psScheme
-    Some (isInt ty)
-  if found == Some True then Ok () else Err "VM probe requires main : Int"
+    scalarKind ty
+  if expected == Some 0 && found /= Some 0 then
+    Err "VM probe requires main : Int"
+  else match found
+    Some kind => Ok kind
+    None => Err "VM value probe requires a builtin scalar main result"
 
 entryIndex : String -> DeclFacts -> List FunctionCode -> Result String Int
 entryIndex owner facts functions = go 0 functions None
@@ -60,6 +80,22 @@ compileVmInt : List Decl ->
   List (String, List Decl) ->
   Result String (BytecodeObject, Int)
 compileVmInt runtime core modules = do
+  (object, entry, _) <- compileVm (Some 0) runtime core modules
+  Ok (object, entry)
+
+export
+compileVmScalar : List Decl ->
+  List Decl ->
+  List (String, List Decl) ->
+  Result String (BytecodeObject, Int, Int)
+compileVmScalar = compileVm None
+
+compileVm : Option Int ->
+  List Decl ->
+  List Decl ->
+  List (String, List Decl) ->
+  Result String (BytecodeObject, Int, Int)
+compileVm expected runtime core modules = do
   (owner, _) <- match last modules
     Some entry => Ok entry
     None => Err "VM probe has no entry module"
@@ -79,7 +115,7 @@ compileVmInt runtime core modules = do
   checked <- match report.trChecked
     Some checked => Ok checked
     None => Err "VM probe requires a checked program"
-  _ <- checkEntry owner checked
+  kind <- checkEntry expected owner checked
   let (coreD, modulesD, origins) = mangleUnitsEv elab.erCore elab.erModules
   let facts = withSymbolOrigins origins (factsOfElab elab)
   let declarations = coreD ++ flatMap snd modulesD
@@ -109,43 +145,43 @@ compileVmInt runtime core modules = do
       (buildEmitPlan VmBackend domain program))
   let (CProgram _ _ _ _ _ declared) = program
   entry <- entryIndex owner declared object.functions
-  Ok (object, entry)
+  Ok (object, entry, kind)
 
-runObject : (BytecodeObject, Int) -> <IO> Result String Int
-runObject (object, entry) = do
+runScalarObject : (BytecodeObject, Int, Int) -> <IO> Result String String
+runScalarObject (object, entry, kind) = do
   bytes <- mapErr display (encodeObject object)
   program <- vmLoadObject (B.lendByteBlockUnsafe bytes)
-  vmRunInt program entry
+  vmRunScalar program entry kind
 
 export
 runVmModules : String ->
   String ->
   String ->
   List String ->
-  <IO> Result String Int
+  <IO> Result String String
 runVmModules runtimePath corePath entry roots = do
   runtime <- readFile runtimePath
   core <- readFile corePath
   modules <- loadProgram entry roots
-  object <- compileVmInt
+  object <- compileVmScalar
     (parse runtime)
     (desugar (parse core))
     (map ((owner, decls) => (owner, desugar decls)) modules)
-  runObject object
+  runScalarObject object
 
 export
-runVmSource : String -> String -> String -> <IO> Result String Int
+runVmSource : String -> String -> String -> <IO> Result String String
 runVmSource runtimePath corePath sourcePath = do
   runtime <- readFile runtimePath
   core <- readFile corePath
   source <- readFile sourcePath
-  object <- compileVmInt (parse runtime) (desugar (parse core)) [
+  object <- compileVmScalar (parse runtime) (desugar (parse core)) [
     ("sample", desugar (parse source)),
   ]
-  runObject object
+  runScalarObject object
 
 export
-printVmResult : Result String Int -> <IO> Unit
+printVmResult : Result String String -> <IO> Unit
 printVmResult (Ok value) = println value
 printVmResult (Err reason) =
   ePutStrLn reason

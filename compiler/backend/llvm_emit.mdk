@@ -2969,6 +2969,19 @@ emitVmExtern e env "vmRunInt" args = match emitArgs e env args
     emit e (rtLine e result "i64" "mdk_vm_run_int" (i64Ops [program, entry]))
     (result, LTCon)
   _ => gapE e "vmRunInt takes two arguments"
+emitVmExtern e env "vmRunScalar" args = match emitArgs e env args
+  [program, entry, kind] =>
+    let result = freshReg e
+    emit
+      e
+      (rtLine
+        e
+        result
+        "i64"
+        "mdk_vm_run_scalar"
+        (i64Ops [program, entry, kind]))
+    (result, LTCon)
+  _ => gapE e "vmRunScalar takes three arguments"
 emitVmExtern e _ name _ = gapE e ("unsupported VM extern " ++ name)
 
 -- Hashable per-type hashers.

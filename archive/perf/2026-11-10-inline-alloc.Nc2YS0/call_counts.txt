@@ -1,0 +1,18 @@
+binary | calls *_inline | calls mdk_alloc_refill | calls mdk_alloc_atomic_refill | calls mdk_alloc | calls mdk_alloc_atomic | movq $0,(reg) | bytes
+cmt_emit/medaka | 0 | 0 | 0 | 50142 | 8314 | 51 | 16012432
+inline_alloc/medaka | 0 | 41165 | 103 | 5376 | 8109 | 38917 | 18343952
+inline_alloc_atomic/medaka | 0 | 0 | 101 | 50138 | 8212 | 51 | 16018976
+cmt_emit/medaka_emitter | 0 | 0 | 0 | 27476 | 3708 | 38 | 9301416
+inline_alloc/medaka_emitter.stageA | 0 | 0 | 0 | 27476 | 3708 | 38 | 9301968
+inline_alloc/medaka_emitter | 0 | 24823 | 8 | 2512 | 3697 | 23657 | 10760064
+built.cmt_emit | 0 | 0 | 0 | 48145 | 8483 | 51 | 13668960
+built.inline_alloc | 0 | 43104 | 104 | 5476 | 8406 | 40715 | 16236456
+built.inline_alloc_atomic | 0 | 0 | 101 | 48138 | 8400 | 51 | 13682880
+linkmodes/listsum.thinlto | 0 | 2 | 0 | 0 | 1 | 33 | 203200
+linkmodes/listsum.plain | 2 | 0 | 0 | 0 | 1 | 32 | 216160
+linkmodes/listsum.O0probe | 2 | 1 | 1 | 0 | 1 | 33 | 217208
+linkmodes/listsum.barrier | 0 | 2 | 0 | 0 | 1 | 33 | 203200
+linkmodes/mandel.thinlto | 0 | 0 | 8 | 0 | 1 | 30 | 202968
+linkmodes/mandel.plain | 8 | 0 | 0 | 0 | 1 | 30 | 216024
+linkmodes/mandel.O0probe | 10 | 0 | 2 | 0 | 1 | 31 | 217008
+linkmodes/mandel.barrier | 0 | 0 | 8 | 0 | 1 | 30 | 202968

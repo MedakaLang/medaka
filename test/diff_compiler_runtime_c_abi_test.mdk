@@ -234,10 +234,10 @@ runUnits dir out source ir processIr stdioIr =
     Ok vmIr => match compareRows (lines vmIr) vmRows
       Err e => fail (display e)
       Ok n => expectAll [
-        expectEqual 2 n,
+        expectEqual 3 n,
         expectEqual (length vmRows) n,
         expectMismatch
-          "mdk_vm_run_int"
+          "mdk_vm_run_scalar"
           vmRows
           (join
             "\n"
@@ -245,7 +245,7 @@ runUnits dir out source ir processIr stdioIr =
               (line =>
                 not
                   (startsWith "define " line
-                    && contains "@mdk_vm_run_int(" line))
+                    && contains "@mdk_vm_run_scalar(" line))
               (lines vmIr))),
       ]
   let stdioPositive = match compareRows (lines stdioIr) stdioRows

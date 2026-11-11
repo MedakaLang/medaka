@@ -295,9 +295,10 @@ extern sliceError : Int -> Int -> a
 extern stashRunStdout : String -> Unit
 extern enableRunStdoutFlush : Unit -> Unit
 
--- Internal compiler probes must establish the selected entry's Int result type.
+-- Internal probes must prove the entry result type: Int or the supplied builtin scalar kind.
 extern vmLoadObject : ByteBlock -> <IO> Result String VmProgram
 extern vmRunInt : VmProgram -> Int -> <IO> Result String Int
+extern vmRunScalar : VmProgram -> Int -> Int -> <IO> Result String String
 
 -- Internal: hands the C runtime the human note and the `--json` envelope
 -- template an abort prints.  Not for general use: it only stores both
