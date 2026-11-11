@@ -1,5 +1,5 @@
 # META
-source_lines=394
+source_lines=398
 stages=DESUGAR,MARK
 # SOURCE
 {- | A mutable hash table from keys to values.
@@ -44,7 +44,11 @@ initialCapacity = 8
    requires only eq-agreement, NOT a non-negative hash, so a contract-compliant
    user impl may hand us any `Int` — and `%` on a negative dividend is negative,
    which would index the bucket array out of bounds. Clearing the sign bit maps
-   every `Int`, `intMinBound` included, into `[0, intMaxBound]` before the `%`. -}
+   every `Int`, `intMinBound` included, into `[0, intMaxBound]` before the `%`.
+   The mask keeps the low 62 bits, and two's-complement wrap preserves low
+   bits, so a hash that wraps at native's 63-bit width and at wasm's 64-bit
+   width (#368) selects the same bucket. Do not simplify the mask to `abs`: it
+   overflows at `intMinBound` and drops that property. -}
 slotOf : Hashable k => k -> Int -> Int
 slotOf key cap = bitAnd (hash key) intMaxBound % cap
 

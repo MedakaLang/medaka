@@ -1,15 +1,15 @@
 running doctests in stdlib/hash_set.mdk
-  ok   stdlib/hash_set.mdk:49: size (new () : HashSet Int)
-  ok   stdlib/hash_set.mdk:57: size (fromList [1, 2, 3, 2, 1])
-  ok   stdlib/hash_set.mdk:66: size (fromList [1, 2, 3, 4, 5, 6, 7, 8, 8, 1])
-  ok   stdlib/hash_set.mdk:79: size (fromList [1, 2, 3])
-  ok   stdlib/hash_set.mdk:93: has 2 (fromList [1, 2, 3])
-  ok   stdlib/hash_set.mdk:95: has 9 (fromList [1, 2, 3])
-  ok   stdlib/hash_set.mdk:222: length (fromList [3, 1, 2, 1])
-  ok   stdlib/hash_set.mdk:231: toList (fromList [1, 1, 2]) /= []
-  ok   stdlib/hash_set.mdk:243: eq (fromList [1, 2, 3]) (fromList [3, 2, 1, 2])
-  ok   stdlib/hash_set.mdk:267: display (fromList [3, 1, 2])
-  ok   stdlib/hash_set.mdk:269: display (new () : HashSet Int)
+  ok   stdlib/hash_set.mdk:53: size (new () : HashSet Int)
+  ok   stdlib/hash_set.mdk:61: size (fromList [1, 2, 3, 2, 1])
+  ok   stdlib/hash_set.mdk:70: size (fromList [1, 2, 3, 4, 5, 6, 7, 8, 8, 1])
+  ok   stdlib/hash_set.mdk:83: size (fromList [1, 2, 3])
+  ok   stdlib/hash_set.mdk:97: has 2 (fromList [1, 2, 3])
+  ok   stdlib/hash_set.mdk:99: has 9 (fromList [1, 2, 3])
+  ok   stdlib/hash_set.mdk:226: length (fromList [3, 1, 2, 1])
+  ok   stdlib/hash_set.mdk:235: toList (fromList [1, 1, 2]) /= []
+  ok   stdlib/hash_set.mdk:247: eq (fromList [1, 2, 3]) (fromList [3, 2, 1, 2])
+  ok   stdlib/hash_set.mdk:271: display (fromList [3, 1, 2])
+  ok   stdlib/hash_set.mdk:273: display (new () : HashSet Int)
 
 stdlib/hash_set.mdk: 11/11 passed
 Testing "Display HashSet is layout-independent" [eval] ... OK (100 tests passed)
