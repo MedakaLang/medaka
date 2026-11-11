@@ -1,5 +1,5 @@
 # META
-source_lines=211
+source_lines=205
 stages=DESUGAR,MARK
 # SOURCE
 -- Composed self-hosted front-end LOGIC — wires the stage ports into one
@@ -32,12 +32,13 @@ import frontend.ast.{SiblingPair}
 import frontend.parser.{parse}
 import frontend.parse_cache.{parsePrelude}
 import frontend.desugar.{desugar}
+import list.{last}
 import support.util.{joinNl}
 import frontend.resolve.{
   resolveToLines,
   singleFileImportErrors,
   ppResError,
-  importedCtorDecls,
+  importedCtorDeclsLast,
 }
 import frontend.exhaust.{exhaustToLinesWith}
 import frontend.desugar_cache.{desugaredPrelude, preludeGeneration}
@@ -200,19 +201,12 @@ entryExhaust : List Decl ->
   List SiblingPair ->
   List (String, List Decl) ->
   String
-entryExhaust rtD coreD sibling mods =
-  entryExhaustGo (rtD ++ coreD) (importedCtorDecls coreD sibling mods mods) mods
-
-entryExhaustGo : List Decl ->
-  List (String, List Decl) ->
-  List (String, List Decl) ->
-  String
-entryExhaustGo _ _ [] = ""
-entryExhaustGo preludeDecls [(_, imported)] [(_, prog)] =
-  exhaustToLinesWith (imported ++ preludeDecls) prog
-entryExhaustGo preludeDecls (_ :: scopes) (_ :: rest) =
-  entryExhaustGo preludeDecls scopes rest
-entryExhaustGo _ [] (_ :: _) = ""
+entryExhaust rtD coreD sibling mods = match last mods
+  None => ""
+  Some (_, prog) =>
+    exhaustToLinesWith
+      (importedCtorDeclsLast coreD sibling mods mods ++ (rtD ++ coreD))
+      prog
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Decl" false))))
@@ -220,8 +214,9 @@ entryExhaustGo _ [] (_ :: _) = ""
 (DUse false (UseGroup ("frontend" "parser") ((mem "parse" false))))
 (DUse false (UseGroup ("frontend" "parse_cache") ((mem "parsePrelude" false))))
 (DUse false (UseGroup ("frontend" "desugar") ((mem "desugar" false))))
+(DUse false (UseGroup ("list") ((mem "last" false))))
 (DUse false (UseGroup ("support" "util") ((mem "joinNl" false))))
-(DUse false (UseGroup ("frontend" "resolve") ((mem "resolveToLines" false) (mem "singleFileImportErrors" false) (mem "ppResError" false) (mem "importedCtorDecls" false))))
+(DUse false (UseGroup ("frontend" "resolve") ((mem "resolveToLines" false) (mem "singleFileImportErrors" false) (mem "ppResError" false) (mem "importedCtorDeclsLast" false))))
 (DUse false (UseGroup ("frontend" "exhaust") ((mem "exhaustToLinesWith" false))))
 (DUse false (UseGroup ("frontend" "desugar_cache") ((mem "desugaredPrelude" false) (mem "preludeGeneration" false))))
 (DUse false (UseGroup ("types" "typecheck") ((mem "defaultDriveInputs" false) (mem "checkOneToLinesWithRuntimeK" false) (mem "checkOneErrorsWithRuntime" false) (mem "entryReportFromDiags" false) (mem "ModDiags" false))))
@@ -246,12 +241,7 @@ entryExhaustGo _ [] (_ :: _) = ""
 (DTypeSig true "checkModulesReport" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "ModDiags")) (TyCon "String"))))
 (DFunDef false "checkModulesReport" ((PVar "exWarns") (PVar "perMod")) (EApp (EApp (EVar "joinNonEmpty") (EVar "exWarns")) (EApp (EVar "entryReportFromDiags") (EVar "perMod"))))
 (DTypeSig true "entryExhaust" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "SiblingPair")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyCon "String"))))))
-(DFunDef false "entryExhaust" ((PVar "rtD") (PVar "coreD") (PVar "sibling") (PVar "mods")) (EApp (EApp (EApp (EVar "entryExhaustGo") (EBinOp "++" (EVar "rtD") (EVar "coreD"))) (EApp (EApp (EApp (EApp (EVar "importedCtorDecls") (EVar "coreD")) (EVar "sibling")) (EVar "mods")) (EVar "mods"))) (EVar "mods")))
-(DTypeSig false "entryExhaustGo" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyCon "String")))))
-(DFunDef false "entryExhaustGo" (PWild PWild (PList)) (ELit (LString "")))
-(DFunDef false "entryExhaustGo" ((PVar "preludeDecls") (PList (PTuple PWild (PVar "imported"))) (PList (PTuple PWild (PVar "prog")))) (EApp (EApp (EVar "exhaustToLinesWith") (EBinOp "++" (EVar "imported") (EVar "preludeDecls"))) (EVar "prog")))
-(DFunDef false "entryExhaustGo" ((PVar "preludeDecls") (PCons PWild (PVar "scopes")) (PCons PWild (PVar "rest"))) (EApp (EApp (EApp (EVar "entryExhaustGo") (EVar "preludeDecls")) (EVar "scopes")) (EVar "rest")))
-(DFunDef false "entryExhaustGo" (PWild (PList) (PCons PWild PWild)) (ELit (LString "")))
+(DFunDef false "entryExhaust" ((PVar "rtD") (PVar "coreD") (PVar "sibling") (PVar "mods")) (EMatch (EApp (EVar "last") (EVar "mods")) (arm (PCon "None") () (ELit (LString ""))) (arm (PCon "Some" (PTuple PWild (PVar "prog"))) () (EApp (EApp (EVar "exhaustToLinesWith") (EBinOp "++" (EApp (EApp (EApp (EApp (EVar "importedCtorDeclsLast") (EVar "coreD")) (EVar "sibling")) (EVar "mods")) (EVar "mods")) (EBinOp "++" (EVar "rtD") (EVar "coreD")))) (EVar "prog")))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Decl" false))))
@@ -259,8 +249,9 @@ entryExhaustGo _ [] (_ :: _) = ""
 (DUse false (UseGroup ("frontend" "parser") ((mem "parse" false))))
 (DUse false (UseGroup ("frontend" "parse_cache") ((mem "parsePrelude" false))))
 (DUse false (UseGroup ("frontend" "desugar") ((mem "desugar" false))))
+(DUse false (UseGroup ("list") ((mem "last" false))))
 (DUse false (UseGroup ("support" "util") ((mem "joinNl" false))))
-(DUse false (UseGroup ("frontend" "resolve") ((mem "resolveToLines" false) (mem "singleFileImportErrors" false) (mem "ppResError" false) (mem "importedCtorDecls" false))))
+(DUse false (UseGroup ("frontend" "resolve") ((mem "resolveToLines" false) (mem "singleFileImportErrors" false) (mem "ppResError" false) (mem "importedCtorDeclsLast" false))))
 (DUse false (UseGroup ("frontend" "exhaust") ((mem "exhaustToLinesWith" false))))
 (DUse false (UseGroup ("frontend" "desugar_cache") ((mem "desugaredPrelude" false) (mem "preludeGeneration" false))))
 (DUse false (UseGroup ("types" "typecheck") ((mem "defaultDriveInputs" false) (mem "checkOneToLinesWithRuntimeK" false) (mem "checkOneErrorsWithRuntime" false) (mem "entryReportFromDiags" false) (mem "ModDiags" false))))
@@ -285,9 +276,4 @@ entryExhaustGo _ [] (_ :: _) = ""
 (DTypeSig true "checkModulesReport" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "ModDiags")) (TyCon "String"))))
 (DFunDef false "checkModulesReport" ((PVar "exWarns") (PVar "perMod")) (EApp (EApp (EVar "joinNonEmpty") (EVar "exWarns")) (EApp (EVar "entryReportFromDiags") (EVar "perMod"))))
 (DTypeSig true "entryExhaust" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "SiblingPair")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyCon "String"))))))
-(DFunDef false "entryExhaust" ((PVar "rtD") (PVar "coreD") (PVar "sibling") (PVar "mods")) (EApp (EApp (EApp (EVar "entryExhaustGo") (EBinOp "++" (EVar "rtD") (EVar "coreD"))) (EApp (EApp (EApp (EApp (EVar "importedCtorDecls") (EVar "coreD")) (EVar "sibling")) (EVar "mods")) (EVar "mods"))) (EVar "mods")))
-(DTypeSig false "entryExhaustGo" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyCon "String")))))
-(DFunDef false "entryExhaustGo" (PWild PWild (PList)) (ELit (LString "")))
-(DFunDef false "entryExhaustGo" ((PVar "preludeDecls") (PList (PTuple PWild (PVar "imported"))) (PList (PTuple PWild (PVar "prog")))) (EApp (EApp (EVar "exhaustToLinesWith") (EBinOp "++" (EVar "imported") (EVar "preludeDecls"))) (EVar "prog")))
-(DFunDef false "entryExhaustGo" ((PVar "preludeDecls") (PCons PWild (PVar "scopes")) (PCons PWild (PVar "rest"))) (EApp (EApp (EApp (EVar "entryExhaustGo") (EVar "preludeDecls")) (EVar "scopes")) (EVar "rest")))
-(DFunDef false "entryExhaustGo" (PWild (PList) (PCons PWild PWild)) (ELit (LString "")))
+(DFunDef false "entryExhaust" ((PVar "rtD") (PVar "coreD") (PVar "sibling") (PVar "mods")) (EMatch (EApp (EVar "last") (EVar "mods")) (arm (PCon "None") () (ELit (LString ""))) (arm (PCon "Some" (PTuple PWild (PVar "prog"))) () (EApp (EApp (EVar "exhaustToLinesWith") (EBinOp "++" (EApp (EApp (EApp (EApp (EVar "importedCtorDeclsLast") (EVar "coreD")) (EVar "sibling")) (EVar "mods")) (EVar "mods")) (EBinOp "++" (EVar "rtD") (EVar "coreD")))) (EVar "prog")))))

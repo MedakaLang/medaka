@@ -28,6 +28,10 @@ long long mdk_ok(long long value);
 long long mdk_err(long long value);
 long long mdk_runtime_string(const char *value);
 
+/* Nonzero once any legacy stdin reader (readLine, readLineOpt, readExactly,
+   readAll) has run; defined in medaka_rt.c. */
+extern int mdk_stdin_legacy_read;
+
 struct mdk_file_bound {
   int write;
   long long grant;

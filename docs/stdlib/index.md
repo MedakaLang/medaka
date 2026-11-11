@@ -1078,6 +1078,12 @@ The host primitives.
 - [`processTryReadRaw`](runtime.md#processtryreadraw)
 - [`processTryWriteRaw`](runtime.md#processtrywriteraw)
 - [`processStreamFdRaw`](runtime.md#processstreamfdraw)
+- [`StdioToken`](runtime.md#stdiotoken)
+- [`stdioOpenRaw`](runtime.md#stdioopenraw)
+- [`stdioTryReadRaw`](runtime.md#stdiotryreadraw)
+- [`stdioTryWriteRaw`](runtime.md#stdiotrywriteraw)
+- [`stdioFdRaw`](runtime.md#stdiofdraw)
+- [`stdioReleaseRaw`](runtime.md#stdioreleaseraw)
 
 ## [`set`](set.md)
 
@@ -1101,6 +1107,15 @@ An immutable set of distinct elements, ordered by `Ord`.
 - [`difference`](set.md#difference)
 - [`isSubsetOf`](set.md#issubsetof)
 - [`wellFormed`](set.md#wellformed)
+
+## [`stdio_async`](stdio_async.md)
+
+- [`Stdio`](stdio_async.md#stdio)
+- [`StdioError`](stdio_async.md#stdioerror)
+- [`open`](stdio_async.md#open)
+- [`release`](stdio_async.md#release)
+- [`readUntil`](stdio_async.md#readuntil)
+- [`writeUntil`](stdio_async.md#writeuntil)
 
 ## [`string`](string.md)
 
