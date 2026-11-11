@@ -1,0 +1,13 @@
+-- Static data: an array literal of constants is written to.  Each evaluation of
+-- the literal is a fresh array.  Expected: first array reads [100, 2, 3] after the
+-- write; the second evaluation still reads [1, 2, 3].
+import array.{setInPlace}
+
+fresh : Int -> Array Int
+fresh _ = [|1, 2, 3|]
+
+main =
+  let a = fresh 0
+  let _ = setInPlace 0 100 a
+  let b = fresh 0
+  (a, b)

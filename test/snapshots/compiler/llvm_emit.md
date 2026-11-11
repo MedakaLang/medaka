@@ -1,5 +1,5 @@
 # META
-source_lines=14410
+source_lines=14431
 stages=DESUGAR,MARK
 # SOURCE
 import backend.native_call_plan.{
@@ -22,7 +22,7 @@ import types.symbol_origins as SO
 import backend.llvm_symbol_names as LN
 import support.symbol_encoding.{encodeComponent}
 import support.symbol_encoding.{encodePair}
-import ir.core_walk.{guardBinders, patBinders}
+import ir.core_walk.{fieldExpr, guardBinders, patBinders}
 import backend.trmc_analysis.{TrmcVerdicts, isTrmcFn, isTrmcImpl}
 -- Core IR -> textual LLVM IR, the native backend (STAGE2-DESIGN.md §2.4).  It
 -- emits text and shells out to clang; there is no llc/opt step and no C++
@@ -1728,9 +1728,30 @@ emitExpr e env (CStatic x) = emitStaticData e env x
 emitExpr e env (CRangeList lo hi incl) = emitRangeList e env lo hi incl
 emitExpr e _ other = gapE e ("unsupported Core IR node " ++ ctag other)
 
--- A marked node emits as the data it wraps; the marker adds no emission.
+-- A marked node is closed, immutable data: every cell becomes an `internal constant`
+-- global (deduped by `emitConstDictCell`) and the word is a constant expression, so
+-- nothing is allocated.  The layouts are those of `emitCtorAlloc`, `emitTuple`,
+-- `emitConstList` and `emitRecordCreate`.  The globals carry no `unnamed_addr`:
+-- `mdk_value_eq` compares addresses of boxed values whose type was lost.
 emitStaticData : Emit -> OrdMap (String, LTy) -> CExpr -> (String, LTy)
-emitStaticData e env x = emitExpr e env x
+emitStaticData e env (CApp (CVar c _) args _) =
+  (emitConstDictCell e (cellTag e c) (staticWords e env args), LTCon)
+emitStaticData e env (CTuple es) =
+  (emitConstDictCell e (cellTag e "$tuple") (staticWords e env es), LTCon)
+emitStaticData e env (CList es) = emitConstList e (staticWords e env es)
+emitStaticData e env (CBinPrim "::" l r _ _) =
+  (emitConstDictCell e (cellTag e "Cons") (staticWords e env [l, r]), LTCon)
+emitStaticData e env (CRecord name fields) = (
+  emitConstDictCell
+    e
+    (cellTag e name)
+    (staticWords e env (map fieldExpr fields)),
+  LTCon,
+)
+emitStaticData e env leaf = emitExpr e env leaf
+
+staticWords : Emit -> OrdMap (String, LTy) -> List CExpr -> List String
+staticWords e env xs = map (x => fst (emitStaticData e env x)) xs
 
 -- a variable occurrence: a bare constructor name is a NULLARY ADT value
 -- → allocate its heap cell; a bare KNOWN top-level FUNCTION name used as a VALUE
@@ -14424,7 +14445,7 @@ runtimeName e symbol = optionOr "" (externRuntimeKey e.externFacts symbol)
 (DUse false (UseAlias ("backend" "llvm_symbol_names") "LN"))
 (DUse false (UseGroup ("support" "symbol_encoding") ((mem "encodeComponent" false))))
 (DUse false (UseGroup ("support" "symbol_encoding") ((mem "encodePair" false))))
-(DUse false (UseGroup ("ir" "core_walk") ((mem "guardBinders" false) (mem "patBinders" false))))
+(DUse false (UseGroup ("ir" "core_walk") ((mem "fieldExpr" false) (mem "guardBinders" false) (mem "patBinders" false))))
 (DUse false (UseGroup ("backend" "trmc_analysis") ((mem "TrmcVerdicts" false) (mem "isTrmcFn" false) (mem "isTrmcImpl" false))))
 (DUse false (UseGroup ("types" "extern_source") ((mem "ExternBindingKind" true))))
 (DUse false (UseGroup ("backend" "extern_requirements") ((mem "ExternRequirements" false) (mem "requirementFacts" false))))
@@ -14743,7 +14764,14 @@ runtimeName e symbol = optionOr "" (externRuntimeKey e.externFacts symbol)
 (DFunDef false "emitExpr" ((PVar "e") (PVar "env") (PCon "CRangeList" (PVar "lo") (PVar "hi") (PVar "incl"))) (EApp (EApp (EApp (EApp (EApp (EVar "emitRangeList") (EVar "e")) (EVar "env")) (EVar "lo")) (EVar "hi")) (EVar "incl")))
 (DFunDef false "emitExpr" ((PVar "e") PWild (PVar "other")) (EApp (EApp (EVar "gapE") (EVar "e")) (EBinOp "++" (ELit (LString "unsupported Core IR node ")) (EApp (EVar "ctag") (EVar "other")))))
 (DTypeSig false "emitStaticData" (TyFun (TyCon "Emit") (TyFun (TyApp (TyCon "OrdMap") (TyTuple (TyCon "String") (TyCon "LTy"))) (TyFun (TyCon "CExpr") (TyTuple (TyCon "String") (TyCon "LTy"))))))
-(DFunDef false "emitStaticData" ((PVar "e") (PVar "env") (PVar "x")) (EApp (EApp (EApp (EVar "emitExpr") (EVar "e")) (EVar "env")) (EVar "x")))
+(DFunDef false "emitStaticData" ((PVar "e") (PVar "env") (PCon "CApp" (PCon "CVar" (PVar "c") PWild) (PVar "args") PWild)) (ETuple (EApp (EApp (EApp (EVar "emitConstDictCell") (EVar "e")) (EApp (EApp (EVar "cellTag") (EVar "e")) (EVar "c"))) (EApp (EApp (EApp (EVar "staticWords") (EVar "e")) (EVar "env")) (EVar "args"))) (EVar "LTCon")))
+(DFunDef false "emitStaticData" ((PVar "e") (PVar "env") (PCon "CTuple" (PVar "es"))) (ETuple (EApp (EApp (EApp (EVar "emitConstDictCell") (EVar "e")) (EApp (EApp (EVar "cellTag") (EVar "e")) (ELit (LString "$tuple")))) (EApp (EApp (EApp (EVar "staticWords") (EVar "e")) (EVar "env")) (EVar "es"))) (EVar "LTCon")))
+(DFunDef false "emitStaticData" ((PVar "e") (PVar "env") (PCon "CList" (PVar "es"))) (EApp (EApp (EVar "emitConstList") (EVar "e")) (EApp (EApp (EApp (EVar "staticWords") (EVar "e")) (EVar "env")) (EVar "es"))))
+(DFunDef false "emitStaticData" ((PVar "e") (PVar "env") (PCon "CBinPrim" (PLit (LString "::")) (PVar "l") (PVar "r") PWild PWild)) (ETuple (EApp (EApp (EApp (EVar "emitConstDictCell") (EVar "e")) (EApp (EApp (EVar "cellTag") (EVar "e")) (ELit (LString "Cons")))) (EApp (EApp (EApp (EVar "staticWords") (EVar "e")) (EVar "env")) (EListLit (EVar "l") (EVar "r")))) (EVar "LTCon")))
+(DFunDef false "emitStaticData" ((PVar "e") (PVar "env") (PCon "CRecord" (PVar "name") (PVar "fields"))) (ETuple (EApp (EApp (EApp (EVar "emitConstDictCell") (EVar "e")) (EApp (EApp (EVar "cellTag") (EVar "e")) (EVar "name"))) (EApp (EApp (EApp (EVar "staticWords") (EVar "e")) (EVar "env")) (EApp (EApp (EVar "map") (EVar "fieldExpr")) (EVar "fields")))) (EVar "LTCon")))
+(DFunDef false "emitStaticData" ((PVar "e") (PVar "env") (PVar "leaf")) (EApp (EApp (EApp (EVar "emitExpr") (EVar "e")) (EVar "env")) (EVar "leaf")))
+(DTypeSig false "staticWords" (TyFun (TyCon "Emit") (TyFun (TyApp (TyCon "OrdMap") (TyTuple (TyCon "String") (TyCon "LTy"))) (TyFun (TyApp (TyCon "List") (TyCon "CExpr")) (TyApp (TyCon "List") (TyCon "String"))))))
+(DFunDef false "staticWords" ((PVar "e") (PVar "env") (PVar "xs")) (EApp (EApp (EVar "map") (ELam ((PVar "x")) (EApp (EVar "fst") (EApp (EApp (EApp (EVar "emitStaticData") (EVar "e")) (EVar "env")) (EVar "x"))))) (EVar "xs")))
 (DTypeSig false "emitVar" (TyFun (TyCon "Emit") (TyFun (TyApp (TyCon "OrdMap") (TyTuple (TyCon "String") (TyCon "LTy"))) (TyFun (TyCon "String") (TyTuple (TyCon "String") (TyCon "LTy"))))))
 (DFunDef false "emitVar" ((PVar "e") (PVar "env") (PVar "x")) (EIf (EBinOp "==" (EVar "x") (ELit (LString "True"))) (ETuple (ELit (LString "3")) (EVar "LTBool")) (EIf (EBinOp "==" (EVar "x") (ELit (LString "False"))) (ETuple (ELit (LString "1")) (EVar "LTBool")) (EIf (EBinOp "==" (EVar "x") (ELit (LString "otherwise"))) (ETuple (ELit (LString "3")) (EVar "LTBool")) (EIf (EApp (EApp (EVar "isLocal") (EVar "env")) (EVar "x")) (EApp (EApp (EApp (EVar "lookupVarG") (EVar "e")) (EVar "env")) (EVar "x")) (EIf (EApp (EApp (EVar "isConstantName") (EVar "e")) (EVar "x")) (EApp (EApp (EVar "emitConstantVar") (EVar "e")) (EApp (EApp (EVar "runtimeName") (EVar "e")) (EVar "x"))) (EIf (EApp (EApp (EVar "isCtor") (EVar "e")) (EVar "x")) (EIf (EBinOp "==" (EApp (EApp (EVar "ctorArity") (EVar "e")) (EVar "x")) (ELit (LInt 0))) (EApp (EApp (EApp (EVar "emitCtorAlloc") (EVar "e")) (EVar "x")) (EListLit)) (EApp (EApp (EVar "emitCtorEtaClosure") (EVar "e")) (EVar "x"))) (EIf (EApp (EApp (EVar "isKnownFn") (EVar "e")) (EVar "x")) (EApp (EApp (EVar "emitEtaClosure") (EVar "e")) (EVar "x")) (EIf (EApp (EApp (EVar "isKnownFn") (EVar "e")) (EApp (EApp (EVar "canonFnName") (EVar "e")) (EVar "x"))) (EApp (EApp (EVar "emitEtaClosure") (EVar "e")) (EApp (EApp (EVar "canonFnName") (EVar "e")) (EVar "x"))) (EIf (EApp (EApp (EVar "isAnyExtern") (EVar "e")) (EVar "x")) (EApp (EApp (EVar "emitExternEtaClosure") (EVar "e")) (EVar "x")) (EIf (EApp (EApp (EVar "isFfiExtern") (EVar "e")) (EVar "x")) (EApp (EApp (EVar "emitFfiEtaClosure") (EVar "e")) (EVar "x")) (EIf (EApp (EApp (EVar "isImplMethod") (EVar "e")) (EVar "x")) (EApp (EApp (EVar "emitMethodEtaClosure") (EVar "e")) (EVar "x")) (EApp (EApp (EApp (EVar "lookupVarG") (EVar "e")) (EVar "env")) (EVar "x"))))))))))))))
 (DTypeSig false "emitConstantVar" (TyFun (TyCon "Emit") (TyFun (TyCon "String") (TyTuple (TyCon "String") (TyCon "LTy")))))
@@ -16884,7 +16912,7 @@ runtimeName e symbol = optionOr "" (externRuntimeKey e.externFacts symbol)
 (DUse false (UseAlias ("backend" "llvm_symbol_names") "LN"))
 (DUse false (UseGroup ("support" "symbol_encoding") ((mem "encodeComponent" false))))
 (DUse false (UseGroup ("support" "symbol_encoding") ((mem "encodePair" false))))
-(DUse false (UseGroup ("ir" "core_walk") ((mem "guardBinders" false) (mem "patBinders" false))))
+(DUse false (UseGroup ("ir" "core_walk") ((mem "fieldExpr" false) (mem "guardBinders" false) (mem "patBinders" false))))
 (DUse false (UseGroup ("backend" "trmc_analysis") ((mem "TrmcVerdicts" false) (mem "isTrmcFn" false) (mem "isTrmcImpl" false))))
 (DUse false (UseGroup ("types" "extern_source") ((mem "ExternBindingKind" true))))
 (DUse false (UseGroup ("backend" "extern_requirements") ((mem "ExternRequirements" false) (mem "requirementFacts" false))))
@@ -17203,7 +17231,14 @@ runtimeName e symbol = optionOr "" (externRuntimeKey e.externFacts symbol)
 (DFunDef false "emitExpr" ((PVar "e") (PVar "env") (PCon "CRangeList" (PVar "lo") (PVar "hi") (PVar "incl"))) (EApp (EApp (EApp (EApp (EApp (EVar "emitRangeList") (EVar "e")) (EVar "env")) (EVar "lo")) (EVar "hi")) (EVar "incl")))
 (DFunDef false "emitExpr" ((PVar "e") PWild (PVar "other")) (EApp (EApp (EVar "gapE") (EVar "e")) (EBinOp "++" (ELit (LString "unsupported Core IR node ")) (EApp (EVar "ctag") (EVar "other")))))
 (DTypeSig false "emitStaticData" (TyFun (TyCon "Emit") (TyFun (TyApp (TyCon "OrdMap") (TyTuple (TyCon "String") (TyCon "LTy"))) (TyFun (TyCon "CExpr") (TyTuple (TyCon "String") (TyCon "LTy"))))))
-(DFunDef false "emitStaticData" ((PVar "e") (PVar "env") (PVar "x")) (EApp (EApp (EApp (EVar "emitExpr") (EVar "e")) (EVar "env")) (EVar "x")))
+(DFunDef false "emitStaticData" ((PVar "e") (PVar "env") (PCon "CApp" (PCon "CVar" (PVar "c") PWild) (PVar "args") PWild)) (ETuple (EApp (EApp (EApp (EVar "emitConstDictCell") (EVar "e")) (EApp (EApp (EVar "cellTag") (EVar "e")) (EVar "c"))) (EApp (EApp (EApp (EVar "staticWords") (EVar "e")) (EVar "env")) (EVar "args"))) (EVar "LTCon")))
+(DFunDef false "emitStaticData" ((PVar "e") (PVar "env") (PCon "CTuple" (PVar "es"))) (ETuple (EApp (EApp (EApp (EVar "emitConstDictCell") (EVar "e")) (EApp (EApp (EVar "cellTag") (EVar "e")) (ELit (LString "$tuple")))) (EApp (EApp (EApp (EVar "staticWords") (EVar "e")) (EVar "env")) (EVar "es"))) (EVar "LTCon")))
+(DFunDef false "emitStaticData" ((PVar "e") (PVar "env") (PCon "CList" (PVar "es"))) (EApp (EApp (EVar "emitConstList") (EVar "e")) (EApp (EApp (EApp (EVar "staticWords") (EVar "e")) (EVar "env")) (EVar "es"))))
+(DFunDef false "emitStaticData" ((PVar "e") (PVar "env") (PCon "CBinPrim" (PLit (LString "::")) (PVar "l") (PVar "r") PWild PWild)) (ETuple (EApp (EApp (EApp (EVar "emitConstDictCell") (EVar "e")) (EApp (EApp (EVar "cellTag") (EVar "e")) (ELit (LString "Cons")))) (EApp (EApp (EApp (EVar "staticWords") (EVar "e")) (EVar "env")) (EListLit (EVar "l") (EVar "r")))) (EVar "LTCon")))
+(DFunDef false "emitStaticData" ((PVar "e") (PVar "env") (PCon "CRecord" (PVar "name") (PVar "fields"))) (ETuple (EApp (EApp (EApp (EVar "emitConstDictCell") (EVar "e")) (EApp (EApp (EVar "cellTag") (EVar "e")) (EVar "name"))) (EApp (EApp (EApp (EVar "staticWords") (EVar "e")) (EVar "env")) (EApp (EApp (EMethodRef "map") (EVar "fieldExpr")) (EVar "fields")))) (EVar "LTCon")))
+(DFunDef false "emitStaticData" ((PVar "e") (PVar "env") (PVar "leaf")) (EApp (EApp (EApp (EVar "emitExpr") (EVar "e")) (EVar "env")) (EVar "leaf")))
+(DTypeSig false "staticWords" (TyFun (TyCon "Emit") (TyFun (TyApp (TyCon "OrdMap") (TyTuple (TyCon "String") (TyCon "LTy"))) (TyFun (TyApp (TyCon "List") (TyCon "CExpr")) (TyApp (TyCon "List") (TyCon "String"))))))
+(DFunDef false "staticWords" ((PVar "e") (PVar "env") (PVar "xs")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "x")) (EApp (EVar "fst") (EApp (EApp (EApp (EVar "emitStaticData") (EVar "e")) (EVar "env")) (EVar "x"))))) (EVar "xs")))
 (DTypeSig false "emitVar" (TyFun (TyCon "Emit") (TyFun (TyApp (TyCon "OrdMap") (TyTuple (TyCon "String") (TyCon "LTy"))) (TyFun (TyCon "String") (TyTuple (TyCon "String") (TyCon "LTy"))))))
 (DFunDef false "emitVar" ((PVar "e") (PVar "env") (PVar "x")) (EIf (EBinOp "==" (EVar "x") (ELit (LString "True"))) (ETuple (ELit (LString "3")) (EVar "LTBool")) (EIf (EBinOp "==" (EVar "x") (ELit (LString "False"))) (ETuple (ELit (LString "1")) (EVar "LTBool")) (EIf (EBinOp "==" (EVar "x") (ELit (LString "otherwise"))) (ETuple (ELit (LString "3")) (EVar "LTBool")) (EIf (EApp (EApp (EVar "isLocal") (EVar "env")) (EVar "x")) (EApp (EApp (EApp (EVar "lookupVarG") (EVar "e")) (EVar "env")) (EVar "x")) (EIf (EApp (EApp (EVar "isConstantName") (EVar "e")) (EVar "x")) (EApp (EApp (EVar "emitConstantVar") (EVar "e")) (EApp (EApp (EVar "runtimeName") (EVar "e")) (EVar "x"))) (EIf (EApp (EApp (EVar "isCtor") (EVar "e")) (EVar "x")) (EIf (EBinOp "==" (EApp (EApp (EVar "ctorArity") (EVar "e")) (EVar "x")) (ELit (LInt 0))) (EApp (EApp (EApp (EVar "emitCtorAlloc") (EVar "e")) (EVar "x")) (EListLit)) (EApp (EApp (EVar "emitCtorEtaClosure") (EVar "e")) (EVar "x"))) (EIf (EApp (EApp (EVar "isKnownFn") (EVar "e")) (EVar "x")) (EApp (EApp (EVar "emitEtaClosure") (EVar "e")) (EVar "x")) (EIf (EApp (EApp (EVar "isKnownFn") (EVar "e")) (EApp (EApp (EVar "canonFnName") (EVar "e")) (EVar "x"))) (EApp (EApp (EVar "emitEtaClosure") (EVar "e")) (EApp (EApp (EVar "canonFnName") (EVar "e")) (EVar "x"))) (EIf (EApp (EApp (EVar "isAnyExtern") (EVar "e")) (EVar "x")) (EApp (EApp (EVar "emitExternEtaClosure") (EVar "e")) (EVar "x")) (EIf (EApp (EApp (EVar "isFfiExtern") (EVar "e")) (EVar "x")) (EApp (EApp (EVar "emitFfiEtaClosure") (EVar "e")) (EVar "x")) (EIf (EApp (EApp (EVar "isImplMethod") (EVar "e")) (EVar "x")) (EApp (EApp (EVar "emitMethodEtaClosure") (EVar "e")) (EVar "x")) (EApp (EApp (EApp (EVar "lookupVarG") (EVar "e")) (EVar "env")) (EVar "x"))))))))))))))
 (DTypeSig false "emitConstantVar" (TyFun (TyCon "Emit") (TyFun (TyCon "String") (TyTuple (TyCon "String") (TyCon "LTy")))))

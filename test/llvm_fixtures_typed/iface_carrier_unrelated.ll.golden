@@ -235,25 +235,20 @@ entry:
   %t0 = load volatile i64, ptr @mdk_runtime_abi_3
   notail call void @mdk_set_args(i32 %argc, ptr %argv)
   %t1 = notail call tailcc i64 @mdk.user.6d356635663735373336353732356635665f5f626c656e64(i64 ptrtoint (ptr @mdk.gen.dictcell.70726f6772616d..0 to i64))
-  %t2 = notail call ptr @mdk_alloc(i64 16)
-  store i64 4294967296, ptr %t2
-  %t3 = getelementptr i8, ptr %t2, i64 8
-  store i64 9, ptr %t3
-  %t4 = ptrtoint ptr %t2 to i64
-  %t5 = notail call tailcc i64 @mdk.user.6d356635663735373336353732356635665f5f756e626f78(i64 %t4)
-  %t6 = sub i64 %t5, 1
-  %t7 = notail call { i64, i1 } @llvm.sadd.with.overflow.i64(i64 %t1, i64 %t6)
-  %t8 = extractvalue { i64, i1 } %t7, 0
-  %t9 = extractvalue { i64, i1 } %t7, 1
-  br i1 %t9, label %intovf10, label %intok10
-intovf10:
-  %t11 = ashr i64 %t1, 1
-  %t12 = ashr i64 %t5, 1
-  notail call void @mdk_int_overflow(i64 0, i64 %t11, i64 %t12)
+  %t2 = notail call tailcc i64 @mdk.user.6d356635663735373336353732356635665f5f756e626f78(i64 ptrtoint (ptr @mdk.gen.dictcell.70726f6772616d..1 to i64))
+  %t3 = sub i64 %t2, 1
+  %t4 = notail call { i64, i1 } @llvm.sadd.with.overflow.i64(i64 %t1, i64 %t3)
+  %t5 = extractvalue { i64, i1 } %t4, 0
+  %t6 = extractvalue { i64, i1 } %t4, 1
+  br i1 %t6, label %intovf7, label %intok7
+intovf7:
+  %t8 = ashr i64 %t1, 1
+  %t9 = ashr i64 %t2, 1
+  notail call void @mdk_int_overflow(i64 0, i64 %t8, i64 %t9)
   unreachable
-intok10:
-  %t13 = ashr i64 %t8, 1
-  notail call void @mdk_print_int(i64 %t13)
+intok7:
+  %t10 = ashr i64 %t5, 1
+  notail call void @mdk_print_int(i64 %t10)
   ret i32 0
 }
 ; mdk-module module.5f5f757365725f5f
@@ -449,3 +444,5 @@ decend1:
 @mdk_program_abi_3 = constant i64 3
 ; mdk-module program
 @mdk.gen.dictcell.70726f6772616d..0 = internal constant [3 x i64] [i64 8589934592, i64 11, i64 15]
+; mdk-module program
+@mdk.gen.dictcell.70726f6772616d..1 = internal constant [2 x i64] [i64 4294967296, i64 9]

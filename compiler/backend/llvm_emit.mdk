@@ -18,7 +18,7 @@ import types.symbol_origins as SO
 import backend.llvm_symbol_names as LN
 import support.symbol_encoding.{encodeComponent}
 import support.symbol_encoding.{encodePair}
-import ir.core_walk.{guardBinders, patBinders}
+import ir.core_walk.{fieldExpr, guardBinders, patBinders}
 import backend.trmc_analysis.{TrmcVerdicts, isTrmcFn, isTrmcImpl}
 -- Core IR -> textual LLVM IR, the native backend (STAGE2-DESIGN.md §2.4).  It
 -- emits text and shells out to clang; there is no llc/opt step and no C++
@@ -1724,9 +1724,30 @@ emitExpr e env (CStatic x) = emitStaticData e env x
 emitExpr e env (CRangeList lo hi incl) = emitRangeList e env lo hi incl
 emitExpr e _ other = gapE e ("unsupported Core IR node " ++ ctag other)
 
--- A marked node emits as the data it wraps; the marker adds no emission.
+-- A marked node is closed, immutable data: every cell becomes an `internal constant`
+-- global (deduped by `emitConstDictCell`) and the word is a constant expression, so
+-- nothing is allocated.  The layouts are those of `emitCtorAlloc`, `emitTuple`,
+-- `emitConstList` and `emitRecordCreate`.  The globals carry no `unnamed_addr`:
+-- `mdk_value_eq` compares addresses of boxed values whose type was lost.
 emitStaticData : Emit -> OrdMap (String, LTy) -> CExpr -> (String, LTy)
-emitStaticData e env x = emitExpr e env x
+emitStaticData e env (CApp (CVar c _) args _) =
+  (emitConstDictCell e (cellTag e c) (staticWords e env args), LTCon)
+emitStaticData e env (CTuple es) =
+  (emitConstDictCell e (cellTag e "$tuple") (staticWords e env es), LTCon)
+emitStaticData e env (CList es) = emitConstList e (staticWords e env es)
+emitStaticData e env (CBinPrim "::" l r _ _) =
+  (emitConstDictCell e (cellTag e "Cons") (staticWords e env [l, r]), LTCon)
+emitStaticData e env (CRecord name fields) = (
+  emitConstDictCell
+    e
+    (cellTag e name)
+    (staticWords e env (map fieldExpr fields)),
+  LTCon,
+)
+emitStaticData e env leaf = emitExpr e env leaf
+
+staticWords : Emit -> OrdMap (String, LTy) -> List CExpr -> List String
+staticWords e env xs = map (x => fst (emitStaticData e env x)) xs
 
 -- a variable occurrence: a bare constructor name is a NULLARY ADT value
 -- → allocate its heap cell; a bare KNOWN top-level FUNCTION name used as a VALUE

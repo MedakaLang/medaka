@@ -234,71 +234,59 @@ define i32 @mdk_program_main(i32 %argc, ptr %argv) {
 entry:
   %t0 = load volatile i64, ptr @mdk_runtime_abi_3
   notail call void @mdk_set_args(i32 %argc, ptr %argv)
-  %t1 = notail call ptr @mdk_alloc(i64 16)
-  store i64 4294967296, ptr %t1
-  %t2 = getelementptr i8, ptr %t1, i64 8
-  store i64 5, ptr %t2
-  %t3 = ptrtoint ptr %t1 to i64
-  %t4 = notail call tailcc i64 @mdk.user.6d356635663735373336353732356635665f5f61726561(i64 %t3)
-  %t5 = notail call ptr @mdk_alloc(i64 24)
-  store i64 4294967297, ptr %t5
-  %t6 = getelementptr i8, ptr %t5, i64 8
-  store i64 7, ptr %t6
-  %t7 = getelementptr i8, ptr %t5, i64 16
-  store i64 9, ptr %t7
-  %t8 = ptrtoint ptr %t5 to i64
-  %t9 = notail call tailcc i64 @mdk.user.6d356635663735373336353732356635665f5f61726561(i64 %t8)
-  %t10 = sub i64 21, 1
-  %t11 = ashr i64 %t9, 1
-  %t12 = notail call { i64, i1 } @llvm.smul.with.overflow.i64(i64 %t11, i64 %t10)
-  %t13 = extractvalue { i64, i1 } %t12, 0
-  %t14 = extractvalue { i64, i1 } %t12, 1
-  br i1 %t14, label %intovf15, label %intok15
-intovf15:
-  %t16 = ashr i64 %t9, 1
-  %t17 = ashr i64 21, 1
-  notail call void @mdk_int_overflow(i64 2, i64 %t16, i64 %t17)
+  %t1 = notail call tailcc i64 @mdk.user.6d356635663735373336353732356635665f5f61726561(i64 ptrtoint (ptr @mdk.gen.dictcell.70726f6772616d..0 to i64))
+  %t2 = notail call tailcc i64 @mdk.user.6d356635663735373336353732356635665f5f61726561(i64 ptrtoint (ptr @mdk.gen.dictcell.70726f6772616d..1 to i64))
+  %t3 = sub i64 21, 1
+  %t4 = ashr i64 %t2, 1
+  %t5 = notail call { i64, i1 } @llvm.smul.with.overflow.i64(i64 %t4, i64 %t3)
+  %t6 = extractvalue { i64, i1 } %t5, 0
+  %t7 = extractvalue { i64, i1 } %t5, 1
+  br i1 %t7, label %intovf8, label %intok8
+intovf8:
+  %t9 = ashr i64 %t2, 1
+  %t10 = ashr i64 21, 1
+  notail call void @mdk_int_overflow(i64 2, i64 %t9, i64 %t10)
   unreachable
-intok15:
-  %t18 = or i64 %t13, 1
-  %t19 = sub i64 %t18, 1
-  %t20 = notail call { i64, i1 } @llvm.sadd.with.overflow.i64(i64 %t4, i64 %t19)
-  %t21 = extractvalue { i64, i1 } %t20, 0
-  %t22 = extractvalue { i64, i1 } %t20, 1
-  br i1 %t22, label %intovf23, label %intok23
-intovf23:
-  %t24 = ashr i64 %t4, 1
-  %t25 = ashr i64 %t18, 1
-  notail call void @mdk_int_overflow(i64 0, i64 %t24, i64 %t25)
+intok8:
+  %t11 = or i64 %t6, 1
+  %t12 = sub i64 %t11, 1
+  %t13 = notail call { i64, i1 } @llvm.sadd.with.overflow.i64(i64 %t1, i64 %t12)
+  %t14 = extractvalue { i64, i1 } %t13, 0
+  %t15 = extractvalue { i64, i1 } %t13, 1
+  br i1 %t15, label %intovf16, label %intok16
+intovf16:
+  %t17 = ashr i64 %t1, 1
+  %t18 = ashr i64 %t11, 1
+  notail call void @mdk_int_overflow(i64 0, i64 %t17, i64 %t18)
   unreachable
-intok23:
-  %t26 = notail call tailcc i64 @mdk.user.6d356635663735373336353732356635665f5f73756d50616972(i64 ptrtoint (ptr @mdk.gen.dictcell.70726f6772616d..0 to i64))
-  %t27 = sub i64 2001, 1
-  %t28 = ashr i64 %t26, 1
-  %t29 = notail call { i64, i1 } @llvm.smul.with.overflow.i64(i64 %t28, i64 %t27)
-  %t30 = extractvalue { i64, i1 } %t29, 0
-  %t31 = extractvalue { i64, i1 } %t29, 1
-  br i1 %t31, label %intovf32, label %intok32
-intovf32:
-  %t33 = ashr i64 %t26, 1
-  %t34 = ashr i64 2001, 1
-  notail call void @mdk_int_overflow(i64 2, i64 %t33, i64 %t34)
+intok16:
+  %t19 = notail call tailcc i64 @mdk.user.6d356635663735373336353732356635665f5f73756d50616972(i64 ptrtoint (ptr @mdk.gen.dictcell.70726f6772616d..2 to i64))
+  %t20 = sub i64 2001, 1
+  %t21 = ashr i64 %t19, 1
+  %t22 = notail call { i64, i1 } @llvm.smul.with.overflow.i64(i64 %t21, i64 %t20)
+  %t23 = extractvalue { i64, i1 } %t22, 0
+  %t24 = extractvalue { i64, i1 } %t22, 1
+  br i1 %t24, label %intovf25, label %intok25
+intovf25:
+  %t26 = ashr i64 %t19, 1
+  %t27 = ashr i64 2001, 1
+  notail call void @mdk_int_overflow(i64 2, i64 %t26, i64 %t27)
   unreachable
-intok32:
-  %t35 = or i64 %t30, 1
-  %t36 = sub i64 %t35, 1
-  %t37 = notail call { i64, i1 } @llvm.sadd.with.overflow.i64(i64 %t21, i64 %t36)
-  %t38 = extractvalue { i64, i1 } %t37, 0
-  %t39 = extractvalue { i64, i1 } %t37, 1
-  br i1 %t39, label %intovf40, label %intok40
-intovf40:
-  %t41 = ashr i64 %t21, 1
-  %t42 = ashr i64 %t35, 1
-  notail call void @mdk_int_overflow(i64 0, i64 %t41, i64 %t42)
+intok25:
+  %t28 = or i64 %t23, 1
+  %t29 = sub i64 %t28, 1
+  %t30 = notail call { i64, i1 } @llvm.sadd.with.overflow.i64(i64 %t14, i64 %t29)
+  %t31 = extractvalue { i64, i1 } %t30, 0
+  %t32 = extractvalue { i64, i1 } %t30, 1
+  br i1 %t32, label %intovf33, label %intok33
+intovf33:
+  %t34 = ashr i64 %t14, 1
+  %t35 = ashr i64 %t28, 1
+  notail call void @mdk_int_overflow(i64 0, i64 %t34, i64 %t35)
   unreachable
-intok40:
-  %t43 = ashr i64 %t38, 1
-  notail call void @mdk_print_int(i64 %t43)
+intok33:
+  %t36 = ashr i64 %t31, 1
+  notail call void @mdk_print_int(i64 %t36)
   ret i32 0
 }
 ; mdk-module module.5f5f757365725f5f
@@ -445,4 +433,8 @@ decend1:
 ; mdk-module program
 @mdk_program_abi_3 = constant i64 3
 ; mdk-module program
-@mdk.gen.dictcell.70726f6772616d..0 = internal constant [3 x i64] [i64 6950939912435, i64 15, i64 19]
+@mdk.gen.dictcell.70726f6772616d..0 = internal constant [2 x i64] [i64 4294967296, i64 5]
+; mdk-module program
+@mdk.gen.dictcell.70726f6772616d..1 = internal constant [3 x i64] [i64 4294967297, i64 7, i64 9]
+; mdk-module program
+@mdk.gen.dictcell.70726f6772616d..2 = internal constant [3 x i64] [i64 6950939912435, i64 15, i64 19]
