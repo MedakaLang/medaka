@@ -840,7 +840,14 @@ runCheckCmd argv =
               if typesMode then
                 ePutStrLn
                   "medaka check: --types has no effect under --json; the envelope carries no scheme dump"
-            runCheckJsonCmd allowInternal rsrc csrc target stdlibDir
+            runCheckJsonCmd
+              perfOn
+              perfT0
+              allowInternal
+              rsrc
+              csrc
+              target
+              stdlibDir
           else match readSource target
             Err msg => dieMsg msg
             -- Load with parseLocated (real ELoc spans), mirroring `run`
@@ -1454,10 +1461,18 @@ requireArgs sp argv = match parseArgs sp argv
 -- swallows the error as `""`). This guard only validates readability; the
 -- content it reads is discarded and `checkJsonFile` re-reads `target` for the
 -- real run with full import resolution.
-runCheckJsonCmd : Bool -> String -> String -> String -> String -> <IO> Unit
-runCheckJsonCmd allowInternal rsrc csrc target stdlibDir =
+runCheckJsonCmd : Bool ->
+  Float ->
+  Bool ->
+  String ->
+  String ->
+  String ->
+  String ->
+  <IO> Unit
+runCheckJsonCmd perfOn perfT0 allowInternal rsrc csrc target stdlibDir =
   match readSourceE target
     Err e =>
+      emitAbortTotal ()
       println (cjSourceReadJson target e)
       stageExit 1
     Ok _ =>
@@ -1468,6 +1483,12 @@ runCheckJsonCmd allowInternal rsrc csrc target stdlibDir =
           None
         else
           checkTargetJson rsrc csrc target stdlibDir cj drive
+      -- `checkJsonFileParts` loads and checks in one call, so this arm has no
+      -- load row to time: its one `check` row covers the whole JSON check, and
+      -- stdout keeps the envelope alone.
+      let perfTCheck = now ()
+      emitPhase perfOn "check" (perfTCheck - perfT0) target
+      emitTotal perfOn (perfTCheck - perfT0)
       match refused
         Some refusedCj =>
           println (ppCheckJson refusedCj)
