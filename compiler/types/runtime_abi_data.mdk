@@ -503,6 +503,18 @@ runtimeAbiRows = [
     },
   ),
   (
+    "vmExecuteReported",
+    CallableShape {
+      writtenValueArity = 7,
+      loweredCoreArity = 7,
+      parameterHeads =
+        ["ByteBlock", "List", "Int", "Array", "String", "String", "String"],
+      resultHead = "Result",
+      canonicalSignature =
+        "v1:ByteBlock -> List String -> Int -> Array String -> String -> String -> String -> <IO> Result String Unit",
+    },
+  ),
+  (
     "setAbortReport",
     CallableShape {
       writtenValueArity = 2,

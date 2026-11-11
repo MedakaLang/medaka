@@ -1,5 +1,5 @@
 # META
-source_lines=241
+source_lines=245
 stages=DESUGAR,MARK
 # SOURCE
 -- Per-stage wall-clock timing helpers for the self-hosted pipeline.
@@ -59,6 +59,10 @@ takePerfSink _ =
   let ls = !perfSinkLines
   perfSinkLines := []
   revLines ls []
+
+export
+peekPerfSink : Unit -> <e> List String
+peekPerfSink _ = revLines !perfSinkLines []
 
 revLines : List String -> List String -> List String
 revLines [] acc = acc
@@ -253,6 +257,8 @@ emitPhaseAO True label elapsed allocDelta ops opDelta =
 (DFunDef false "emitTimerLine" ((PVar "line")) (EIf (EUnOp "!" (EVar "perfSinkOn")) (EApp (EApp (EVar "setRef") (EVar "perfSinkLines")) (EBinOp "::" (EVar "line") (EUnOp "!" (EVar "perfSinkLines")))) (EApp (EVar "ePutStrLn") (EVar "line"))))
 (DTypeSig true "takePerfSink" (TyFun (TyCon "Unit") (TyEffect () (Some "e") (TyApp (TyCon "List") (TyCon "String")))))
 (DFunDef false "takePerfSink" (PWild) (EBlock (DoLet false false (PVar "ls") (EUnOp "!" (EVar "perfSinkLines"))) (DoExpr (EApp (EApp (EVar "setRef") (EVar "perfSinkLines")) (EListLit))) (DoExpr (EApp (EApp (EVar "revLines") (EVar "ls")) (EListLit)))))
+(DTypeSig true "peekPerfSink" (TyFun (TyCon "Unit") (TyEffect () (Some "e") (TyApp (TyCon "List") (TyCon "String")))))
+(DFunDef false "peekPerfSink" (PWild) (EApp (EApp (EVar "revLines") (EUnOp "!" (EVar "perfSinkLines"))) (EListLit)))
 (DTypeSig false "revLines" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String")))))
 (DFunDef false "revLines" ((PList) (PVar "acc")) (EVar "acc"))
 (DFunDef false "revLines" ((PCons (PVar "x") (PVar "xs")) (PVar "acc")) (EApp (EApp (EVar "revLines") (EVar "xs")) (EBinOp "::" (EVar "x") (EVar "acc"))))
@@ -311,6 +317,8 @@ emitPhaseAO True label elapsed allocDelta ops opDelta =
 (DFunDef false "emitTimerLine" ((PVar "line")) (EIf (EUnOp "!" (EVar "perfSinkOn")) (EApp (EApp (EVar "setRef") (EVar "perfSinkLines")) (EBinOp "::" (EVar "line") (EUnOp "!" (EVar "perfSinkLines")))) (EApp (EVar "ePutStrLn") (EVar "line"))))
 (DTypeSig true "takePerfSink" (TyFun (TyCon "Unit") (TyEffect () (Some "e") (TyApp (TyCon "List") (TyCon "String")))))
 (DFunDef false "takePerfSink" (PWild) (EBlock (DoLet false false (PVar "ls") (EUnOp "!" (EVar "perfSinkLines"))) (DoExpr (EApp (EApp (EVar "setRef") (EVar "perfSinkLines")) (EListLit))) (DoExpr (EApp (EApp (EVar "revLines") (EVar "ls")) (EListLit)))))
+(DTypeSig true "peekPerfSink" (TyFun (TyCon "Unit") (TyEffect () (Some "e") (TyApp (TyCon "List") (TyCon "String")))))
+(DFunDef false "peekPerfSink" (PWild) (EApp (EApp (EVar "revLines") (EUnOp "!" (EVar "perfSinkLines"))) (EListLit)))
 (DTypeSig false "revLines" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String")))))
 (DFunDef false "revLines" ((PList) (PVar "acc")) (EVar "acc"))
 (DFunDef false "revLines" ((PCons (PVar "x") (PVar "xs")) (PVar "acc")) (EApp (EApp (EVar "revLines") (EVar "xs")) (EBinOp "::" (EVar "x") (EVar "acc"))))

@@ -215,13 +215,21 @@ prints nothing. `putStr`, `putStrLn`, `ePutStr`, and `ePutStrLn` use typed nativ
 adapters and preserve their output streams.
 
 Unsupported runtime operations fail before initialization or entry execution;
-there is no evaluator fallback. The VM currently rejects `--json`; process execution and async IO are not yet admitted. Program `args` contains exactly the tokens after
+there is no evaluator fallback. Process execution and async IO are not yet
+admitted. Program `args` contains exactly the tokens after
 the entry filename, including flag-looking tokens. Internal value probes use an
 empty argument list. The native args adapter requires an explicit active scope;
 raw C callers without one are refused. Nested raw calls inherit an active scope,
 while handle-based calls install their own retained arguments. Native runtime traps terminate the process; operations without source metadata
 report an unlocated diagnostic. This option does not change the REPL or
 the test runner's engine selection.
+
+`--json` uses the usual diagnostic envelope on stderr, including pending warnings
+and performance notices, while preserving program stdout and exit status. Runtime
+errors carry their full source range when available; otherwise the target file
+has a null range. Successful execution emits an envelope only when warnings or
+notices are pending. VM preparation failures use `E-VM-FAILURE` before program
+effects run.
 
 The stdin adapters `readLine`, `readLineOpt`, `readAll`, and `readExactly`
 share the native stream and text-decoding semantics. `flushStdout` flushes the
@@ -239,7 +247,7 @@ IDs, so imported calls retain the originating expression's location.
 Checked unary negation retains the operator expression’s location; errors raised
 while evaluating its operand retain the operand’s location. Fully generic `Index`
 dispatch still lacks sites in Core lowering.
-The loader retains validated UTF-8 filenames and 32-bit line/column coordinates
+The loader retains validated UTF-8 filenames and 32-bit start/end coordinates
 in GC-owned program storage. Runtime trap formatting accepts that location
 explicitly, without changing the native program's file table or process state.
 

@@ -96,11 +96,14 @@ V6 measurement, not a commitment (§11, D5).
 
 #### BCO binary framing
 
-`backend.bc_object` defines format version 3. The envelope is `MDKB`, followed by
+`backend.bc_object` defines format version 4. The envelope is `MDKB`, followed by
 little-endian u32 format, ISA and native-ABI versions, a length-prefixed UTF-8 module
 identity, counted constant/reference/function/source-site tables, and an optional
 initializer function index. Strings and code blobs have u32 byte lengths; table counts
 and indices are u32. Variant tags are one byte. No process pointer is serialized.
+Located source sites carry a UTF-8 filename and four u32 coordinates: start line,
+start column, end line and end column. Lines are one-based, columns zero-based;
+the end must not precede the start. Interning includes the complete range.
 
 Numeric constants carry a representation kind and eight little-endian payload bytes.
 These are source-value bits, not tagged runtime words: signed integers use two's

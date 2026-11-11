@@ -2309,18 +2309,20 @@ siteTrapExpr _ _ _ e = e
 sitedCall : Loc -> Expr -> List Expr -> Expr -> Expr
 sitedCall (Loc "" _ _ _ _) _ _ orig = orig
 sitedCall (Loc _ 1 0 1 0) _ _ orig = orig
-sitedCall (Loc f sl sc _ _) fn args _ =
-  applyAll (EApp fn (siteLiteral f sl sc)) args
+sitedCall loc fn args _ = applyAll (EApp fn (siteLiteral loc)) args
 
 applyAll : Expr -> List Expr -> Expr
 applyAll f [] = f
 applyAll f (x :: rest) = applyAll (EApp f x) rest
 
-siteLiteral : String -> Int -> Int -> Expr
-siteLiteral f line col =
-  EApp
-    (EApp (EApp (EVar siteSentinelName) (ELit (LString f))) (ELit (LInt line)))
-    (ELit (LInt col))
+siteLiteral : Loc -> Expr
+siteLiteral (Loc f line col endLine endCol) = applyAll (EVar siteSentinelName) [
+  ELit (LString f),
+  ELit (LInt line),
+  ELit (LInt col),
+  ELit (LInt endLine),
+  ELit (LInt endCol),
+]
 
 isPanicHead : Expr -> Bool
 isPanicHead (ELoc _ e) = isPanicHead e

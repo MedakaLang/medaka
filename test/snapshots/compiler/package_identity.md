@@ -139,9 +139,9 @@ implFiles files (CImplEntry _ _ _ (CImplDefault _ _ _ _ _ _ body)) =
 exprFiles : OrdMap Int -> CExpr -> OrdMap Int
 exprFiles files (CLit _) = files
 exprFiles files (CVar _ _) = files
-exprFiles files (CApp (CVar name _) [CLit (LString f), CLit (LInt line), CLit (LInt col)] _) =
+exprFiles files (CApp (CVar name _) [CLit (LString f), CLit (LInt line), CLit (LInt col), CLit (LInt endLine), CLit (LInt endCol)] _) =
   if name == siteSentinelName then
-    fileOf (Loc f line col line (col + 1)) files
+    fileOf (Loc f line col endLine endCol) files
   else
     files
 exprFiles files (CApp head args _) = fold exprFiles (exprFiles files head) args
@@ -429,7 +429,7 @@ packSite plan (loc@(Loc f line col _ _)) =
 (DTypeSig false "exprFiles" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Int")) (TyFun (TyCon "CExpr") (TyApp (TyCon "OrdMap") (TyCon "Int")))))
 (DFunDef false "exprFiles" ((PVar "files") (PCon "CLit" PWild)) (EVar "files"))
 (DFunDef false "exprFiles" ((PVar "files") (PCon "CVar" PWild PWild)) (EVar "files"))
-(DFunDef false "exprFiles" ((PVar "files") (PCon "CApp" (PCon "CVar" (PVar "name") PWild) (PList (PCon "CLit" (PCon "LString" (PVar "f"))) (PCon "CLit" (PCon "LInt" (PVar "line"))) (PCon "CLit" (PCon "LInt" (PVar "col")))) PWild)) (EIf (EBinOp "==" (EVar "name") (EVar "siteSentinelName")) (EApp (EApp (EVar "fileOf") (EApp (EApp (EApp (EApp (EApp (EVar "Loc") (EVar "f")) (EVar "line")) (EVar "col")) (EVar "line")) (EBinOp "+" (EVar "col") (ELit (LInt 1))))) (EVar "files")) (EVar "files")))
+(DFunDef false "exprFiles" ((PVar "files") (PCon "CApp" (PCon "CVar" (PVar "name") PWild) (PList (PCon "CLit" (PCon "LString" (PVar "f"))) (PCon "CLit" (PCon "LInt" (PVar "line"))) (PCon "CLit" (PCon "LInt" (PVar "col"))) (PCon "CLit" (PCon "LInt" (PVar "endLine"))) (PCon "CLit" (PCon "LInt" (PVar "endCol")))) PWild)) (EIf (EBinOp "==" (EVar "name") (EVar "siteSentinelName")) (EApp (EApp (EVar "fileOf") (EApp (EApp (EApp (EApp (EApp (EVar "Loc") (EVar "f")) (EVar "line")) (EVar "col")) (EVar "endLine")) (EVar "endCol"))) (EVar "files")) (EVar "files")))
 (DFunDef false "exprFiles" ((PVar "files") (PCon "CApp" (PVar "head") (PVar "args") PWild)) (EApp (EApp (EApp (EVar "fold") (EVar "exprFiles")) (EApp (EApp (EVar "exprFiles") (EVar "files")) (EVar "head"))) (EVar "args")))
 (DFunDef false "exprFiles" ((PVar "files") (PCon "CLam" PWild (PVar "body"))) (EApp (EApp (EVar "exprFiles") (EVar "files")) (EVar "body")))
 (DFunDef false "exprFiles" ((PVar "files") (PCon "CLet" PWild PWild (PVar "rhs") (PVar "body"))) (EApp (EApp (EVar "exprFiles") (EApp (EApp (EVar "exprFiles") (EVar "files")) (EVar "rhs"))) (EVar "body")))
@@ -549,7 +549,7 @@ packSite plan (loc@(Loc f line col _ _)) =
 (DTypeSig false "exprFiles" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Int")) (TyFun (TyCon "CExpr") (TyApp (TyCon "OrdMap") (TyCon "Int")))))
 (DFunDef false "exprFiles" ((PVar "files") (PCon "CLit" PWild)) (EVar "files"))
 (DFunDef false "exprFiles" ((PVar "files") (PCon "CVar" PWild PWild)) (EVar "files"))
-(DFunDef false "exprFiles" ((PVar "files") (PCon "CApp" (PCon "CVar" (PVar "name") PWild) (PList (PCon "CLit" (PCon "LString" (PVar "f"))) (PCon "CLit" (PCon "LInt" (PVar "line"))) (PCon "CLit" (PCon "LInt" (PVar "col")))) PWild)) (EIf (EBinOp "==" (EVar "name") (EVar "siteSentinelName")) (EApp (EApp (EVar "fileOf") (EApp (EApp (EApp (EApp (EApp (EVar "Loc") (EVar "f")) (EVar "line")) (EVar "col")) (EVar "line")) (EBinOp "+" (EVar "col") (ELit (LInt 1))))) (EVar "files")) (EVar "files")))
+(DFunDef false "exprFiles" ((PVar "files") (PCon "CApp" (PCon "CVar" (PVar "name") PWild) (PList (PCon "CLit" (PCon "LString" (PVar "f"))) (PCon "CLit" (PCon "LInt" (PVar "line"))) (PCon "CLit" (PCon "LInt" (PVar "col"))) (PCon "CLit" (PCon "LInt" (PVar "endLine"))) (PCon "CLit" (PCon "LInt" (PVar "endCol")))) PWild)) (EIf (EBinOp "==" (EVar "name") (EVar "siteSentinelName")) (EApp (EApp (EVar "fileOf") (EApp (EApp (EApp (EApp (EApp (EVar "Loc") (EVar "f")) (EVar "line")) (EVar "col")) (EVar "endLine")) (EVar "endCol"))) (EVar "files")) (EVar "files")))
 (DFunDef false "exprFiles" ((PVar "files") (PCon "CApp" (PVar "head") (PVar "args") PWild)) (EApp (EApp (EApp (EMethodRef "fold") (EVar "exprFiles")) (EApp (EApp (EVar "exprFiles") (EVar "files")) (EVar "head"))) (EVar "args")))
 (DFunDef false "exprFiles" ((PVar "files") (PCon "CLam" PWild (PVar "body"))) (EApp (EApp (EVar "exprFiles") (EVar "files")) (EVar "body")))
 (DFunDef false "exprFiles" ((PVar "files") (PCon "CLet" PWild PWild (PVar "rhs") (PVar "body"))) (EApp (EApp (EVar "exprFiles") (EApp (EApp (EVar "exprFiles") (EVar "files")) (EVar "rhs"))) (EVar "body")))

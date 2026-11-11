@@ -1,5 +1,5 @@
 # META
-source_lines=134
+source_lines=154
 stages=DESUGAR,MARK
 # SOURCE
 import frontend.source_sites.{stampModulePaths}
@@ -30,6 +30,7 @@ import ir.core_ir.{
 }
 import ir.dce.{dceFilter, valueRoots}
 import bytes as B
+import tools.vm_report.{VmReportSpec, prepareVmReport}
 
 entryIndex : String -> DeclFacts -> List FunctionCode -> Result String Int
 entryIndex owner facts functions = go 0 functions None
@@ -93,40 +94,59 @@ runScalarWithArgs : List String ->
   (BytecodeObject, Int, Int) ->
   <IO> Result String String
 runScalarWithArgs arguments (object, entry, kind) = do
-  available <- mapErr display nativeCalls
-  let names = M.fromList (map ((call : NativeCall) => (call.key, ())) available)
-  _ <- checkRuntimeExterns names object.references
-  bytes <- mapErr display (encodeObject object)
+  bytes <- runtimeObjectBytes object
   program <- vmLoadObject (B.lendByteBlockUnsafe bytes) arguments
   vmRunScalar program entry kind
 
+runtimeObjectBytes : BytecodeObject -> Result String B.Bytes
+runtimeObjectBytes object = do
+  available <- mapErr display nativeCalls
+  let names = M.fromList (map ((call : NativeCall) => (call.key, ())) available)
+  _ <- checkRuntimeExterns names object.references
+  mapErr display (encodeObject object)
+
 export
 runExecutedVm : List (String, String) ->
+  Option VmReportSpec ->
   List String ->
   DriveOutputs ->
   List Decl ->
   ProgramFacts ->
   (List Decl, List (String, List Decl)) ->
   <IO> Result String Unit
-runExecutedVm paths arguments outputs runtime facts (core, unstamped) = do
-  let modules = stampModulePaths paths unstamped
-  let externFacts =
-    withCheckedExternSources
-      checkedFfiExternTypeNamesModules
-      outputs
+runExecutedVm paths reporting arguments outputs runtime facts (core, unstamped) =
+  do
+    let modules = stampModulePaths paths unstamped
+    let externFacts =
+      withCheckedExternSources
+        checkedFfiExternTypeNamesModules
+        outputs
+        core
+        modules
+        facts
+    let (EntryKey owner _) = mainEntryKey modules
+    (object, entry) <- compilePreparedVm
+      (executedMainRequirement modules)
+      owner
+      runtime
+      (factsForExecutedTrees externFacts modules)
       core
       modules
-      facts
-  let (EntryKey owner _) = mainEntryKey modules
-  (object, entry) <- compilePreparedVm
-    (executedMainRequirement modules)
-    owner
-    runtime
-    (factsForExecutedTrees externFacts modules)
-    core
-    modules
-  _ <- runScalarWithArgs arguments (object, entry, 11)
-  Ok ()
+    match reporting
+      None => do
+        _ <- runScalarWithArgs arguments (object, entry, 11)
+        Ok ()
+      Some spec => do
+        bytes <- runtimeObjectBytes object
+        let report = prepareVmReport spec object.sites
+        vmExecuteReported
+          (B.lendByteBlockUnsafe bytes)
+          arguments
+          entry
+          report.entries
+          report.fallback
+          report.envelope
+          report.clean
 
 checkRuntimeExterns : M.Map String Unit -> List Reference -> Result String Unit
 checkRuntimeExterns _ [] = Ok ()
@@ -160,6 +180,7 @@ checkRuntimeExterns names (_ :: rest) = checkRuntimeExterns names rest
 (DUse false (UseGroup ("ir" "core_ir") ((mem "CProgram" true) (mem "CBind" true) (mem "DeclFacts" false) (mem "originModule" false) (mem "isModuleMain" false))))
 (DUse false (UseGroup ("ir" "dce") ((mem "dceFilter" false) (mem "valueRoots" false))))
 (DUse false (UseAlias ("bytes") "B"))
+(DUse false (UseGroup ("tools" "vm_report") ((mem "VmReportSpec" false) (mem "prepareVmReport" false))))
 (DTypeSig false "entryIndex" (TyFun (TyCon "String") (TyFun (TyCon "DeclFacts") (TyFun (TyApp (TyCon "List") (TyCon "FunctionCode")) (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Int"))))))
 (DFunDef false "entryIndex" ((PVar "owner") (PVar "facts") (PVar "functions")) (ELetGroup ((lgb "go" (clause (PWild (PList) (PCon "None")) (EApp (EVar "Err") (ELit (LString "VM object has no main entry")))) (clause (PWild (PList) (PCon "Some" (PVar "index"))) (EApp (EVar "Ok") (EVar "index"))) (clause ((PVar "index") (PCons (PVar "entry") (PVar "rest")) (PVar "found")) (EBlock (DoLet false false (PVar "name") (EFieldAccess (EAnnot (EVar "entry") (TyCon "FunctionCode")) "name")) (DoExpr (EIf (EBinOp "&&" (EApp (EApp (EVar "isModuleMain") (EVar "facts")) (EVar "name")) (EBinOp "==" (EApp (EApp (EVar "originModule") (EVar "facts")) (EVar "name")) (EVar "owner"))) (EMatch (EVar "found") (arm (PCon "Some" PWild) () (EApp (EVar "Err") (ELit (LString "VM object has ambiguous main origins")))) (arm (PCon "None") () (EApp (EApp (EApp (EVar "go") (EBinOp "+" (EVar "index") (ELit (LInt 1)))) (EVar "rest")) (EApp (EVar "Some") (EVar "index"))))) (EApp (EApp (EApp (EVar "go") (EBinOp "+" (EVar "index") (ELit (LInt 1)))) (EVar "rest")) (EVar "found")))))))) (EApp (EApp (EApp (EVar "go") (ELit (LInt 0))) (EVar "functions")) (EVar "None"))))
 (DTypeSig true "compilePreparedVm" (TyFun (TyCon "ManifestRequirement") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyCon "ProgramFacts") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyTuple (TyCon "BytecodeObject") (TyCon "Int"))))))))))
@@ -167,9 +188,11 @@ checkRuntimeExterns names (_ :: rest) = checkRuntimeExterns names rest
 (DTypeSig true "runScalarObject" (TyFun (TyTuple (TyCon "BytecodeObject") (TyCon "Int") (TyCon "Int")) (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "String")))))
 (DFunDef false "runScalarObject" () (EApp (EVar "runScalarWithArgs") (EListLit)))
 (DTypeSig false "runScalarWithArgs" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyTuple (TyCon "BytecodeObject") (TyCon "Int") (TyCon "Int")) (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "String"))))))
-(DFunDef false "runScalarWithArgs" ((PVar "arguments") (PTuple (PVar "object") (PVar "entry") (PVar "kind"))) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "mapErr") (EVar "display")) (EVar "nativeCalls"))) (ELam ((PVar "available")) (ELet false (PVar "names") (EApp (EVar "M.fromList") (EApp (EApp (EVar "map") (ELam ((PVar "call")) (ELet false PWild (EAnnot (EVar "call") (TyCon "NativeCall")) (ETuple (EFieldAccess (EVar "call") "key") (ELit LUnit))))) (EVar "available"))) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "checkRuntimeExterns") (EVar "names")) (EFieldAccess (EVar "object") "references"))) (ELam (PWild) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "mapErr") (EVar "display")) (EApp (EVar "encodeObject") (EVar "object")))) (ELam ((PVar "bytes")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "vmLoadObject") (EApp (EVar "B.lendByteBlockUnsafe") (EVar "bytes"))) (EVar "arguments"))) (ELam ((PVar "program")) (EApp (EApp (EApp (EVar "vmRunScalar") (EVar "program")) (EVar "entry")) (EVar "kind"))))))))))))
-(DTypeSig true "runExecutedVm" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "DriveOutputs") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyCon "ProgramFacts") (TyFun (TyTuple (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl"))))) (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit"))))))))))
-(DFunDef false "runExecutedVm" ((PVar "paths") (PVar "arguments") (PVar "outputs") (PVar "runtime") (PVar "facts") (PTuple (PVar "core") (PVar "unstamped"))) (ELet false (PVar "modules") (EApp (EApp (EVar "stampModulePaths") (EVar "paths")) (EVar "unstamped")) (ELet false (PVar "externFacts") (EApp (EApp (EApp (EApp (EApp (EVar "withCheckedExternSources") (EVar "checkedFfiExternTypeNamesModules")) (EVar "outputs")) (EVar "core")) (EVar "modules")) (EVar "facts")) (ELet false (PCon "EntryKey" (PVar "owner") PWild) (EApp (EVar "mainEntryKey") (EVar "modules")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "compilePreparedVm") (EApp (EVar "executedMainRequirement") (EVar "modules"))) (EVar "owner")) (EVar "runtime")) (EApp (EApp (EVar "factsForExecutedTrees") (EVar "externFacts")) (EVar "modules"))) (EVar "core")) (EVar "modules"))) (ELam ((PVar "__do_x")) (EMatch (EVar "__do_x") (arm (PTuple (PVar "object") (PVar "entry")) () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "runScalarWithArgs") (EVar "arguments")) (ETuple (EVar "object") (EVar "entry") (ELit (LInt 11))))) (ELam (PWild) (EApp (EVar "Ok") (ELit LUnit))))))))))))
+(DFunDef false "runScalarWithArgs" ((PVar "arguments") (PTuple (PVar "object") (PVar "entry") (PVar "kind"))) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "runtimeObjectBytes") (EVar "object"))) (ELam ((PVar "bytes")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "vmLoadObject") (EApp (EVar "B.lendByteBlockUnsafe") (EVar "bytes"))) (EVar "arguments"))) (ELam ((PVar "program")) (EApp (EApp (EApp (EVar "vmRunScalar") (EVar "program")) (EVar "entry")) (EVar "kind")))))))
+(DTypeSig false "runtimeObjectBytes" (TyFun (TyCon "BytecodeObject") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "B.Bytes"))))
+(DFunDef false "runtimeObjectBytes" ((PVar "object")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "mapErr") (EVar "display")) (EVar "nativeCalls"))) (ELam ((PVar "available")) (ELet false (PVar "names") (EApp (EVar "M.fromList") (EApp (EApp (EVar "map") (ELam ((PVar "call")) (ELet false PWild (EAnnot (EVar "call") (TyCon "NativeCall")) (ETuple (EFieldAccess (EVar "call") "key") (ELit LUnit))))) (EVar "available"))) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "checkRuntimeExterns") (EVar "names")) (EFieldAccess (EVar "object") "references"))) (ELam (PWild) (EApp (EApp (EVar "mapErr") (EVar "display")) (EApp (EVar "encodeObject") (EVar "object")))))))))
+(DTypeSig true "runExecutedVm" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyFun (TyApp (TyCon "Option") (TyCon "VmReportSpec")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "DriveOutputs") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyCon "ProgramFacts") (TyFun (TyTuple (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl"))))) (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit")))))))))))
+(DFunDef false "runExecutedVm" ((PVar "paths") (PVar "reporting") (PVar "arguments") (PVar "outputs") (PVar "runtime") (PVar "facts") (PTuple (PVar "core") (PVar "unstamped"))) (ELet false (PVar "modules") (EApp (EApp (EVar "stampModulePaths") (EVar "paths")) (EVar "unstamped")) (ELet false (PVar "externFacts") (EApp (EApp (EApp (EApp (EApp (EVar "withCheckedExternSources") (EVar "checkedFfiExternTypeNamesModules")) (EVar "outputs")) (EVar "core")) (EVar "modules")) (EVar "facts")) (ELet false (PCon "EntryKey" (PVar "owner") PWild) (EApp (EVar "mainEntryKey") (EVar "modules")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "compilePreparedVm") (EApp (EVar "executedMainRequirement") (EVar "modules"))) (EVar "owner")) (EVar "runtime")) (EApp (EApp (EVar "factsForExecutedTrees") (EVar "externFacts")) (EVar "modules"))) (EVar "core")) (EVar "modules"))) (ELam ((PVar "__do_x")) (EMatch (EVar "__do_x") (arm (PTuple (PVar "object") (PVar "entry")) () (EMatch (EVar "reporting") (arm (PCon "None") () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "runScalarWithArgs") (EVar "arguments")) (ETuple (EVar "object") (EVar "entry") (ELit (LInt 11))))) (ELam (PWild) (EApp (EVar "Ok") (ELit LUnit))))) (arm (PCon "Some" (PVar "spec")) () (EApp (EApp (EVar "$core.andThen") (EApp (EVar "runtimeObjectBytes") (EVar "object"))) (ELam ((PVar "bytes")) (ELet false (PVar "report") (EApp (EApp (EVar "prepareVmReport") (EVar "spec")) (EFieldAccess (EVar "object") "sites")) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "vmExecuteReported") (EApp (EVar "B.lendByteBlockUnsafe") (EVar "bytes"))) (EVar "arguments")) (EVar "entry")) (EFieldAccess (EVar "report") "entries")) (EFieldAccess (EVar "report") "fallback")) (EFieldAccess (EVar "report") "envelope")) (EFieldAccess (EVar "report") "clean")))))))))))))))
 (DTypeSig false "checkRuntimeExterns" (TyFun (TyApp (TyApp (TyCon "M.Map") (TyCon "String")) (TyCon "Unit")) (TyFun (TyApp (TyCon "List") (TyCon "Reference")) (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit")))))
 (DFunDef false "checkRuntimeExterns" (PWild (PList)) (EApp (EVar "Ok") (ELit LUnit)))
 (DFunDef false "checkRuntimeExterns" ((PVar "names") (PCons (PCon "RuntimeExtern" (PVar "name")) (PVar "rest"))) (EIf (EApp (EApp (EVar "M.has") (EVar "name")) (EVar "names")) (EApp (EApp (EVar "checkRuntimeExterns") (EVar "names")) (EVar "rest")) (EApp (EVar "Err") (EBinOp "++" (ELit (LString "unsupported runtime extern: ")) (EVar "name")))))
@@ -198,6 +221,7 @@ checkRuntimeExterns names (_ :: rest) = checkRuntimeExterns names rest
 (DUse false (UseGroup ("ir" "core_ir") ((mem "CProgram" true) (mem "CBind" true) (mem "DeclFacts" false) (mem "originModule" false) (mem "isModuleMain" false))))
 (DUse false (UseGroup ("ir" "dce") ((mem "dceFilter" false) (mem "valueRoots" false))))
 (DUse false (UseAlias ("bytes") "B"))
+(DUse false (UseGroup ("tools" "vm_report") ((mem "VmReportSpec" false) (mem "prepareVmReport" false))))
 (DTypeSig false "entryIndex" (TyFun (TyCon "String") (TyFun (TyCon "DeclFacts") (TyFun (TyApp (TyCon "List") (TyCon "FunctionCode")) (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Int"))))))
 (DFunDef false "entryIndex" ((PVar "owner") (PVar "facts") (PVar "functions")) (ELetGroup ((lgb "go" (clause (PWild (PList) (PCon "None")) (EApp (EVar "Err") (ELit (LString "VM object has no main entry")))) (clause (PWild (PList) (PCon "Some" (PVar "index"))) (EApp (EVar "Ok") (EMethodRef "index"))) (clause ((PVar "index") (PCons (PVar "entry") (PVar "rest")) (PVar "found")) (EBlock (DoLet false false (PVar "name") (EFieldAccess (EAnnot (EVar "entry") (TyCon "FunctionCode")) "name")) (DoExpr (EIf (EBinOp "&&" (EApp (EApp (EVar "isModuleMain") (EVar "facts")) (EVar "name")) (EBinOp "==" (EApp (EApp (EVar "originModule") (EVar "facts")) (EVar "name")) (EVar "owner"))) (EMatch (EVar "found") (arm (PCon "Some" PWild) () (EApp (EVar "Err") (ELit (LString "VM object has ambiguous main origins")))) (arm (PCon "None") () (EApp (EApp (EApp (EVar "go") (EBinOp "+" (EMethodRef "index") (ELit (LInt 1)))) (EVar "rest")) (EApp (EVar "Some") (EMethodRef "index"))))) (EApp (EApp (EApp (EVar "go") (EBinOp "+" (EMethodRef "index") (ELit (LInt 1)))) (EVar "rest")) (EVar "found")))))))) (EApp (EApp (EApp (EVar "go") (ELit (LInt 0))) (EVar "functions")) (EVar "None"))))
 (DTypeSig true "compilePreparedVm" (TyFun (TyCon "ManifestRequirement") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyCon "ProgramFacts") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyTuple (TyCon "BytecodeObject") (TyCon "Int"))))))))))
@@ -205,9 +229,11 @@ checkRuntimeExterns names (_ :: rest) = checkRuntimeExterns names rest
 (DTypeSig true "runScalarObject" (TyFun (TyTuple (TyCon "BytecodeObject") (TyCon "Int") (TyCon "Int")) (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "String")))))
 (DFunDef false "runScalarObject" () (EApp (EVar "runScalarWithArgs") (EListLit)))
 (DTypeSig false "runScalarWithArgs" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyTuple (TyCon "BytecodeObject") (TyCon "Int") (TyCon "Int")) (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "String"))))))
-(DFunDef false "runScalarWithArgs" ((PVar "arguments") (PTuple (PVar "object") (PVar "entry") (PVar "kind"))) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "mapErr") (EMethodRef "display")) (EVar "nativeCalls"))) (ELam ((PVar "available")) (ELet false (PVar "names") (EApp (EVar "M.fromList") (EApp (EApp (EMethodRef "map") (ELam ((PVar "call")) (ELet false PWild (EAnnot (EVar "call") (TyCon "NativeCall")) (ETuple (EFieldAccess (EVar "call") "key") (ELit LUnit))))) (EVar "available"))) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "checkRuntimeExterns") (EVar "names")) (EFieldAccess (EVar "object") "references"))) (ELam (PWild) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "mapErr") (EMethodRef "display")) (EApp (EVar "encodeObject") (EVar "object")))) (ELam ((PVar "bytes")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "vmLoadObject") (EApp (EVar "B.lendByteBlockUnsafe") (EVar "bytes"))) (EVar "arguments"))) (ELam ((PVar "program")) (EApp (EApp (EApp (EVar "vmRunScalar") (EVar "program")) (EVar "entry")) (EVar "kind"))))))))))))
-(DTypeSig true "runExecutedVm" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "DriveOutputs") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyCon "ProgramFacts") (TyFun (TyTuple (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl"))))) (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit"))))))))))
-(DFunDef false "runExecutedVm" ((PVar "paths") (PVar "arguments") (PVar "outputs") (PVar "runtime") (PVar "facts") (PTuple (PVar "core") (PVar "unstamped"))) (ELet false (PVar "modules") (EApp (EApp (EVar "stampModulePaths") (EVar "paths")) (EVar "unstamped")) (ELet false (PVar "externFacts") (EApp (EApp (EApp (EApp (EApp (EVar "withCheckedExternSources") (EVar "checkedFfiExternTypeNamesModules")) (EVar "outputs")) (EVar "core")) (EVar "modules")) (EVar "facts")) (ELet false (PCon "EntryKey" (PVar "owner") PWild) (EApp (EVar "mainEntryKey") (EVar "modules")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "compilePreparedVm") (EApp (EVar "executedMainRequirement") (EVar "modules"))) (EVar "owner")) (EVar "runtime")) (EApp (EApp (EVar "factsForExecutedTrees") (EVar "externFacts")) (EVar "modules"))) (EVar "core")) (EVar "modules"))) (ELam ((PVar "__do_x")) (EMatch (EVar "__do_x") (arm (PTuple (PVar "object") (PVar "entry")) () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "runScalarWithArgs") (EVar "arguments")) (ETuple (EVar "object") (EVar "entry") (ELit (LInt 11))))) (ELam (PWild) (EApp (EVar "Ok") (ELit LUnit))))))))))))
+(DFunDef false "runScalarWithArgs" ((PVar "arguments") (PTuple (PVar "object") (PVar "entry") (PVar "kind"))) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "runtimeObjectBytes") (EVar "object"))) (ELam ((PVar "bytes")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "vmLoadObject") (EApp (EVar "B.lendByteBlockUnsafe") (EVar "bytes"))) (EVar "arguments"))) (ELam ((PVar "program")) (EApp (EApp (EApp (EVar "vmRunScalar") (EVar "program")) (EVar "entry")) (EVar "kind")))))))
+(DTypeSig false "runtimeObjectBytes" (TyFun (TyCon "BytecodeObject") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "B.Bytes"))))
+(DFunDef false "runtimeObjectBytes" ((PVar "object")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "mapErr") (EMethodRef "display")) (EVar "nativeCalls"))) (ELam ((PVar "available")) (ELet false (PVar "names") (EApp (EVar "M.fromList") (EApp (EApp (EMethodRef "map") (ELam ((PVar "call")) (ELet false PWild (EAnnot (EVar "call") (TyCon "NativeCall")) (ETuple (EFieldAccess (EVar "call") "key") (ELit LUnit))))) (EVar "available"))) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "checkRuntimeExterns") (EVar "names")) (EFieldAccess (EVar "object") "references"))) (ELam (PWild) (EApp (EApp (EVar "mapErr") (EMethodRef "display")) (EApp (EVar "encodeObject") (EVar "object")))))))))
+(DTypeSig true "runExecutedVm" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyFun (TyApp (TyCon "Option") (TyCon "VmReportSpec")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "DriveOutputs") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyCon "ProgramFacts") (TyFun (TyTuple (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl"))))) (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit")))))))))))
+(DFunDef false "runExecutedVm" ((PVar "paths") (PVar "reporting") (PVar "arguments") (PVar "outputs") (PVar "runtime") (PVar "facts") (PTuple (PVar "core") (PVar "unstamped"))) (ELet false (PVar "modules") (EApp (EApp (EVar "stampModulePaths") (EVar "paths")) (EVar "unstamped")) (ELet false (PVar "externFacts") (EApp (EApp (EApp (EApp (EApp (EVar "withCheckedExternSources") (EVar "checkedFfiExternTypeNamesModules")) (EVar "outputs")) (EVar "core")) (EVar "modules")) (EVar "facts")) (ELet false (PCon "EntryKey" (PVar "owner") PWild) (EApp (EVar "mainEntryKey") (EVar "modules")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "compilePreparedVm") (EApp (EVar "executedMainRequirement") (EVar "modules"))) (EVar "owner")) (EVar "runtime")) (EApp (EApp (EVar "factsForExecutedTrees") (EVar "externFacts")) (EVar "modules"))) (EVar "core")) (EVar "modules"))) (ELam ((PVar "__do_x")) (EMatch (EVar "__do_x") (arm (PTuple (PVar "object") (PVar "entry")) () (EMatch (EVar "reporting") (arm (PCon "None") () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "runScalarWithArgs") (EVar "arguments")) (ETuple (EVar "object") (EVar "entry") (ELit (LInt 11))))) (ELam (PWild) (EApp (EVar "Ok") (ELit LUnit))))) (arm (PCon "Some" (PVar "spec")) () (EApp (EApp (EVar "$core.andThen") (EApp (EVar "runtimeObjectBytes") (EVar "object"))) (ELam ((PVar "bytes")) (ELet false (PVar "report") (EApp (EApp (EVar "prepareVmReport") (EVar "spec")) (EFieldAccess (EVar "object") "sites")) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "vmExecuteReported") (EApp (EVar "B.lendByteBlockUnsafe") (EVar "bytes"))) (EVar "arguments")) (EVar "entry")) (EFieldAccess (EVar "report") "entries")) (EFieldAccess (EVar "report") "fallback")) (EFieldAccess (EVar "report") "envelope")) (EFieldAccess (EVar "report") "clean")))))))))))))))
 (DTypeSig false "checkRuntimeExterns" (TyFun (TyApp (TyApp (TyCon "M.Map") (TyCon "String")) (TyCon "Unit")) (TyFun (TyApp (TyCon "List") (TyCon "Reference")) (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit")))))
 (DFunDef false "checkRuntimeExterns" (PWild (PList)) (EApp (EVar "Ok") (ELit LUnit)))
 (DFunDef false "checkRuntimeExterns" ((PVar "names") (PCons (PCon "RuntimeExtern" (PVar "name")) (PVar "rest"))) (EIf (EApp (EApp (EVar "M.has") (EVar "name")) (EVar "names")) (EApp (EApp (EVar "checkRuntimeExterns") (EVar "names")) (EVar "rest")) (EApp (EVar "Err") (EBinOp "++" (ELit (LString "unsupported runtime extern: ")) (EVar "name")))))

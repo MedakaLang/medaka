@@ -1,7 +1,9 @@
 import test_process.{underRoot, withScratchDir, boundedVerb}
 import test.{
-  Expectation, expectEqual, expectAll, expectEach, expectTextContainsAll, fail
+  Expectation, expectEqual, expectAll, expectEach, expectTextContainsAll, fail,
+  expectOkThen, pass
 }
+import json.{parse}
 
 runCase : String -> List String -> <IO, Exec, FileRead, FileWrite> Expectation
 runCase source wanted = withScratchDir (dir =>
@@ -191,7 +193,6 @@ test "VM CLI retains type errors and target policy refusals" = withScratchDir
         "main = readFile \"denied.txt\""
         ["--target=wasmgc/edge"]
         "does not grant FileRead",
-      check "main = 42" ["--json"] "does not yet support --json",
     ])
 
 test "VM CLI owns only trailing program arguments" = withScratchDir (dir =>
@@ -539,10 +540,12 @@ test "VM located index sites survive imported polymorphic functions" = withScrat
             ["eval", "vm"]))
 
 test "VM source-site literals do not capture user bindings" = expectAll [
-  runCase "main = let __site__ = s x y => x + y in __site__ \"fish\" 2 3\n" [
+  runCase
+    "main = let __site__ = s x y ex ey => x + y in __site__ \"fish\" 2 3 4 5\n"
+    ["5\n"],
+  runCase "__site__ s x y ex ey = x + y\nmain = __site__ \"fish\" 2 3 4 5\n" [
     "5\n",
   ],
-  runCase "__site__ s x y = x + y\nmain = __site__ \"fish\" 2 3\n" ["5\n"],
 ]
 
 test "unary traps name the operator after evaluating their operands" = expectAll
@@ -568,3 +571,117 @@ test "unary location metadata preserves successful numeric operations" = expectA
     runCase "main = (-1.5, -7)\n" ["(-1.5, -7)\n"],
     runCase "main = -(-4611686018427387903)\n" ["4611686018427387903\n"],
   ]
+
+jsonPathCase : String -> Int -> String -> List String -> <IO, Exec> Expectation
+jsonPathCase path status output messages =
+  let execute engine =
+    boundedVerb (underRoot "medaka") ["run", "--engine", engine, "--json", path]
+  match (execute "eval", execute "vm")
+    (Ok reference, Ok (code, out, err)) => expectAll [
+      expectEqual status code,
+      expectEqual output out,
+      expectEqual reference (code, out, err),
+      expectTextContainsAll messages err,
+      if err == "" then pass else expectOkThen (_ => pass) (parse err),
+    ]
+    (Err reason, _) | (_, Err reason) => fail reason
+
+jsonCase : String ->
+  Int ->
+  String ->
+  List String ->
+  <IO, Exec, FileRead, FileWrite> Expectation
+jsonCase source status output messages = withScratchDir (dir =>
+  let path = dir ++ "/main.mdk"
+  match writeFile path source
+    Err reason => fail reason
+    Ok () => jsonPathCase path status output messages)
+
+test "VM JSON preserves clean output and explicit exit status" = expectAll [
+  jsonCase "main = 42\n" 0 "42\n" [],
+  jsonCase "main = putStrLn \"hé🐟\"\n" 0 "hé🐟\n" [],
+  jsonCase "main = exit 7\n" 7 "" [],
+]
+
+test "VM JSON runtime diagnostics preserve ranges and escaping" = expectAll [
+  jsonCase "main = 1 / 0\n" 1 "" [
+    "E-DIV-ZERO", "\"range\":{", "\"character\":8"
+  ],
+  jsonCase "main = -(-4611686018427387904)\n" 1 "" [
+    "E-INT-OVERFLOW", "\"character\":30"
+  ],
+  jsonCase "main = [|1|][3]\n" 1 "" ["E-INDEX-OOB", "index 3 out of bounds"],
+  jsonCase "main = panic \"fish🐟\\n\\\"\\\\\"\n" 1 "" ["E-PANIC", "fish🐟"],
+  jsonCase "main = panic \"\\u{01}raw\"\n" 1 "" ["E-PANIC", "\\u0001raw"],
+]
+
+test "VM JSON warnings accompany success traps and exits once" = expectAll [
+  jsonCase "f True = 1\nmain = 42\n" 0 "42\n" ["W-NONEXHAUSTIVE-CLAUSES"],
+  jsonCase "f True = 1\nmain = panic \"bad\"\n" 1 "" [
+    "W-NONEXHAUSTIVE-CLAUSES", "E-PANIC"
+  ],
+  jsonCase "f True = 1\nmain = exit 7\n" 7 "" ["W-NONEXHAUSTIVE-CLAUSES"],
+]
+
+test "VM JSON covers module initialization and static errors" = expectAll [
+  jsonCase "saved : Int\nsaved = panic \"initializer\"\nmain = saved\n" 1 "" [
+    "E-PANIC", "initializer"
+  ],
+  jsonCase "main : Int\nmain = True\n" 1 "" ["type mismatch"],
+]
+
+test "VM JSON preserves imported and multiline source ranges" = withScratchDir
+  (dir =>
+    let path = dir ++ "/main.mdk"
+    let setup = do
+      _ <- writeFile
+        (dir ++ "/lib.mdk")
+        "export\ncrash : Int -> Int\ncrash n = -(\n  n\n)\n"
+      writeFile path "import lib.{crash}\nmain = crash -4611686018427387904\n"
+    match setup
+      Err reason => fail reason
+      Ok () =>
+        jsonPathCase path 1 "" ["lib.mdk", "E-INT-OVERFLOW", "\"line\":4"])
+
+test "VM JSON refusals precede program effects" = withScratchDir (dir =>
+  let path = dir ++ "/main.mdk"
+  match (writeFile
+    path
+    "main =\n  putStrLn \"must not run\"\n  println (allocBytes ())\n")
+    Err reason => fail reason
+    Ok () =>
+      match (boundedVerb (underRoot "medaka") [
+        "run", "--engine=vm", "--json", path
+      ])
+        Err reason => fail reason
+        Ok (code, out, err) => expectAll [
+          expectEqual 1 code,
+          expectEqual "" out,
+          expectTextContainsAll ["E-VM-FAILURE", "allocBytes"] err,
+          expectOkThen (_ => pass) (parse err),
+        ])
+
+test "VM JSON perf notices survive success and abort without prose" = withScratchDir
+  (dir =>
+    let path = dir ++ "/main.mdk"
+    let check source status output = match writeFile path source
+      Err reason => fail reason
+      Ok () => match boundedVerb "env" [
+        "MEDAKA_PERF=1",
+        underRoot "medaka",
+        "run",
+        "--engine=vm",
+        "--json",
+        path,
+      ]
+        Err reason => fail reason
+        Ok (code, out, err) => expectAll [
+          expectEqual status code,
+          expectEqual output out,
+          expectTextContainsAll ["\"perf\":", "[perf]"] err,
+          expectOkThen (_ => pass) (parse err),
+        ]
+    expectAll [
+      check "main = 42\n" 0 "42\n",
+      check "main = panic \"bad\"\n" 1 "",
+    ])

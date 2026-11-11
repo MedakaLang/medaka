@@ -139,7 +139,7 @@ import support.util.{
   lenKey,
   reverseL,
 }
-import support.timer.{takePerfSink}
+import support.timer.{takePerfSink, peekPerfSink}
 import backend.wasm_symbols.{
   SymbolDefect,
   defectCode,
@@ -337,9 +337,8 @@ fixOfLocRepl (l, r) = Fix l r
 -- `emitLocatedWarnings` and `medaka build` had no warning surface at all, so a
 -- diagnostic demoted onto this channel became INVISIBLE on both — turning a
 -- loud reject into a silent accept on exactly the two verbs that execute
--- code.  F-3d threads them (`finishRunEval`'s `tcWarns`, the typecheck-gate
--- `Ok` payload, `compiler/driver/medaka_cli.mdk`).  A future demotion should re-check that all
--- three verbs still surface it rather than assume this stays fixed.
+-- code. The checked warnings reach compiler/tools/run_finish.mdk through the
+-- typecheck result. A future demotion must preserve reporting in all three verbs.
 diagOfTypeWarning : TcDiag -> Diag
 diagOfTypeWarning (TcDiag code _ loc w help _) =
   Diag SevWarning (Coded code) (stripWarnPrefix w) loc help None
@@ -2531,8 +2530,15 @@ pendingEnvelopeExtras = Ref []
 -- neither fired ⇒ the envelope is byte-identical to today's.
 export
 runEnvelopeFields : Unit -> <e> List (String, Json)
-runEnvelopeFields _ =
-  let perfF = match takePerfSink ()
+runEnvelopeFields _ = envelopeFieldsFor (takePerfSink ())
+
+export
+peekRunEnvelopeFields : Unit -> <e> List (String, Json)
+peekRunEnvelopeFields _ = envelopeFieldsFor (peekPerfSink ())
+
+envelopeFieldsFor : List String -> <e> List (String, Json)
+envelopeFieldsFor lines =
+  let perfF = match lines
     [] => []
     ls => [("perf", JArray (arrayFromList (map (l => JString l) ls)))]
   staleNoticeFields () ++ perfF ++ !pendingEnvelopeExtras

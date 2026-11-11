@@ -1,5 +1,5 @@
 # META
-source_lines=1172
+source_lines=1180
 stages=DESUGAR,MARK
 # SOURCE
 {- | The host primitives.
@@ -303,6 +303,14 @@ extern enableRunStdoutFlush : Unit -> Unit
 extern vmLoadObject : ByteBlock -> List String -> <IO> Result String VmProgram
 extern vmRunInt : VmProgram -> Int -> <IO> Result String Int
 extern vmRunScalar : VmProgram -> Int -> Int -> <IO> Result String String
+extern vmExecuteReported : ByteBlock ->
+  List String ->
+  Int ->
+  Array String ->
+  String ->
+  String ->
+  String ->
+  <IO> Result String Unit
 
 -- Internal: hands the C runtime the human note and the `--json` envelope
 -- template an abort prints.  Not for general use: it only stores both
@@ -1223,6 +1231,7 @@ extern stdioReleaseRaw : StdioToken ->
 (DExtern false "vmLoadObject" (TyFun (TyCon "ByteBlock") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "VmProgram"))))))
 (DExtern false "vmRunInt" (TyFun (TyCon "VmProgram") (TyFun (TyCon "Int") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Int"))))))
 (DExtern false "vmRunScalar" (TyFun (TyCon "VmProgram") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "String")))))))
+(DExtern false "vmExecuteReported" (TyFun (TyCon "ByteBlock") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "Array") (TyCon "String")) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit")))))))))))
 (DExtern false "setAbortReport" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "Unit"))))
 (DExtern false "__fallthrough__" (TyFun (TyCon "Unit") (TyVar "a")))
 (DExtern false "assertSnapshot" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Unit")))))
@@ -1462,6 +1471,7 @@ extern stdioReleaseRaw : StdioToken ->
 (DExtern false "vmLoadObject" (TyFun (TyCon "ByteBlock") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "VmProgram"))))))
 (DExtern false "vmRunInt" (TyFun (TyCon "VmProgram") (TyFun (TyCon "Int") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Int"))))))
 (DExtern false "vmRunScalar" (TyFun (TyCon "VmProgram") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "String")))))))
+(DExtern false "vmExecuteReported" (TyFun (TyCon "ByteBlock") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "Array") (TyCon "String")) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit")))))))))))
 (DExtern false "setAbortReport" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "Unit"))))
 (DExtern false "__fallthrough__" (TyFun (TyCon "Unit") (TyVar "a")))
 (DExtern false "assertSnapshot" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Unit")))))

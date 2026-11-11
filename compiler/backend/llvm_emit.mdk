@@ -3015,6 +3015,19 @@ emitVmExtern e env "vmRunScalar" args = match emitArgs e env args
         (i64Ops [program, entry, kind]))
     (result, LTCon)
   _ => gapE e "vmRunScalar takes three arguments"
+emitVmExtern e env "vmExecuteReported" args = match emitArgs e env args
+  [bytes, arguments, entry, reports, fallback, envelope, clean] =>
+    let result = freshReg e
+    emit
+      e
+      (rtLine
+        e
+        result
+        "i64"
+        "mdk_vm_execute_reported"
+        (i64Ops [bytes, arguments, entry, reports, fallback, envelope, clean]))
+    (result, LTCon)
+  _ => gapE e "vmExecuteReported takes seven arguments"
 emitVmExtern e _ name _ = gapE e ("unsupported VM extern " ++ name)
 
 -- Hashable per-type hashers.
@@ -5248,12 +5261,11 @@ sitePacked : Emit -> Loc -> Int
 sitePacked e loc =
   if e.input.emitHalf == emitHalfPrelude then 0 else packSite (identityOf e) loc
 
--- A trap-site literal (`siteSentinelName` applied to a file, a line and a
--- column) is the packed site as an Int word, 0 when it does not pack.
+-- Native packed sites retain the start of the literal's full source range.
 emitSiteLiteral : Emit -> List CExpr -> (String, LTy)
 emitSiteLiteral e args = match siteLiteralLocOf args
   Some l => emitLit e (LInt (sitePacked e l))
-  None => gapE e "a trap-site literal takes a file, a line and a column"
+  None => gapE e "a trap-site literal takes a file and four range coordinates"
 
 -- the site a trap-site literal names, if [x] is one.
 siteLiteralLoc : CExpr -> Option Loc
@@ -5263,8 +5275,8 @@ siteLiteralLoc x = match flattenApp x []
   _ => None
 
 siteLiteralLocOf : List CExpr -> Option Loc
-siteLiteralLocOf [CLit (LString f), CLit (LInt line), CLit (LInt col)] =
-  Some (Loc f line col line (col + 1))
+siteLiteralLocOf [CLit (LString f), CLit (LInt line), CLit (LInt col), CLit (LInt endLine), CLit (LInt endCol)] =
+  Some (Loc f line col endLine endCol)
 siteLiteralLocOf _ = None
 
 -- `call void @<fn>(<args>)` on i64 words, or its `_at` twin with the packed

@@ -26,6 +26,7 @@ import ir.core_ir.{
 }
 import ir.dce.{dceFilter, valueRoots}
 import bytes as B
+import tools.vm_report.{VmReportSpec, prepareVmReport}
 
 entryIndex : String -> DeclFacts -> List FunctionCode -> Result String Int
 entryIndex owner facts functions = go 0 functions None
@@ -89,40 +90,59 @@ runScalarWithArgs : List String ->
   (BytecodeObject, Int, Int) ->
   <IO> Result String String
 runScalarWithArgs arguments (object, entry, kind) = do
-  available <- mapErr display nativeCalls
-  let names = M.fromList (map ((call : NativeCall) => (call.key, ())) available)
-  _ <- checkRuntimeExterns names object.references
-  bytes <- mapErr display (encodeObject object)
+  bytes <- runtimeObjectBytes object
   program <- vmLoadObject (B.lendByteBlockUnsafe bytes) arguments
   vmRunScalar program entry kind
 
+runtimeObjectBytes : BytecodeObject -> Result String B.Bytes
+runtimeObjectBytes object = do
+  available <- mapErr display nativeCalls
+  let names = M.fromList (map ((call : NativeCall) => (call.key, ())) available)
+  _ <- checkRuntimeExterns names object.references
+  mapErr display (encodeObject object)
+
 export
 runExecutedVm : List (String, String) ->
+  Option VmReportSpec ->
   List String ->
   DriveOutputs ->
   List Decl ->
   ProgramFacts ->
   (List Decl, List (String, List Decl)) ->
   <IO> Result String Unit
-runExecutedVm paths arguments outputs runtime facts (core, unstamped) = do
-  let modules = stampModulePaths paths unstamped
-  let externFacts =
-    withCheckedExternSources
-      checkedFfiExternTypeNamesModules
-      outputs
+runExecutedVm paths reporting arguments outputs runtime facts (core, unstamped) =
+  do
+    let modules = stampModulePaths paths unstamped
+    let externFacts =
+      withCheckedExternSources
+        checkedFfiExternTypeNamesModules
+        outputs
+        core
+        modules
+        facts
+    let (EntryKey owner _) = mainEntryKey modules
+    (object, entry) <- compilePreparedVm
+      (executedMainRequirement modules)
+      owner
+      runtime
+      (factsForExecutedTrees externFacts modules)
       core
       modules
-      facts
-  let (EntryKey owner _) = mainEntryKey modules
-  (object, entry) <- compilePreparedVm
-    (executedMainRequirement modules)
-    owner
-    runtime
-    (factsForExecutedTrees externFacts modules)
-    core
-    modules
-  _ <- runScalarWithArgs arguments (object, entry, 11)
-  Ok ()
+    match reporting
+      None => do
+        _ <- runScalarWithArgs arguments (object, entry, 11)
+        Ok ()
+      Some spec => do
+        bytes <- runtimeObjectBytes object
+        let report = prepareVmReport spec object.sites
+        vmExecuteReported
+          (B.lendByteBlockUnsafe bytes)
+          arguments
+          entry
+          report.entries
+          report.fallback
+          report.envelope
+          report.clean
 
 checkRuntimeExterns : M.Map String Unit -> List Reference -> Result String Unit
 checkRuntimeExterns _ [] = Ok ()

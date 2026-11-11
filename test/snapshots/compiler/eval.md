@@ -3111,7 +3111,7 @@ runJsonMode = Ref False
 -- contract as *"`medaka run --json` … emit[s] the SAME `Diag` JSON envelope"* —
 -- singular.  So the driver stages them here instead: if the program panics,
 -- `runtimePanic` merges them into its own envelope; if it does not, the driver
--- flushes them after `runProgramOutput` returns.  Either way stderr holds one
+-- flushes them after `evalModulesOutputRunFacts` returns.  Either way stderr holds one
 -- document.  Triples, not a flat `List Diag`, because `cjAllToJson`'s unit is
 -- (path, src, diags) and a multi-module run's warnings belong to different files.
 -- Inert (default []) on every non-`--json` path.
@@ -5116,7 +5116,7 @@ pExit : Value e -> <Stderr | e> Value e
 pExit (VInt n) =
   -- C4: a user program that calls `exit` mid-run is the ONE path to process
   -- exit that reaches NEITHER envelope emitter (`flushPendingRunDiags` needs
-  -- `runProgramOutput` to return; `runtimePanic` needs a panic).  Flush here so
+  -- `evalModulesOutputRunFacts` to return; `runtimePanic` needs a panic).  Flush here so
   -- a `run --json` staleness/perf notice is RELOCATED into the envelope rather
   -- than dropped ([W-QUIETER]).  No-op unless `--json` armed it, and no-op when
   -- there is nothing staged, so every other caller is byte-identical.

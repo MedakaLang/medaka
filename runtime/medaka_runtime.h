@@ -10,7 +10,20 @@ struct mdk_source_location {
   const char *file;
   size_t file_size;
   uint32_t line, column;
+  uint32_t end_line, end_column;
 };
+
+/* Report strings and the entry table must remain in malloc-owned storage while
+   active: fatal-signal reporting cannot depend on GC reachability. */
+struct mdk_abort_scope {
+  struct mdk_abort_scope *previous;
+  const char *envelope, *fallback, *clean;
+  const char *const *entries;
+  uintptr_t source_base;
+  size_t source_count;
+};
+void mdk_abort_scope_enter(struct mdk_abort_scope *);
+void mdk_abort_scope_leave(struct mdk_abort_scope *);
 
 _Noreturn void mdk_div_zero_source(const struct mdk_source_location *);
 _Noreturn void mdk_mod_zero_source(const struct mdk_source_location *);

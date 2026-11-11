@@ -9,6 +9,7 @@
 #include <stdint.h>
 #include <inttypes.h>
 #include <string.h>
+#include <stdlib.h>
 
 static const char handle_identity;
 typedef struct {
@@ -134,5 +135,92 @@ long long mdk_vm_run_scalar(long long word, long long entry, long long tagged_ki
   long long text = scalar_text((unsigned)((tagged_kind - 1) / 2), value.value);
   long long result = text ? mdk_ok(text) : error("VM entry returned an invalid scalar representation");
   mdk_vm_result_destroy(&value);
+  return result;
+}
+
+static char *report_text(long long word, const char **reason) {
+  if (!mdk_vm_string(word)) {
+    *reason = "invalid VM diagnostic template";
+    return NULL;
+  }
+  const long long *cell = (const long long *)(uintptr_t)word;
+  size_t length = (size_t)cell[1];
+  const char *bytes = (const char *)cell + MDK_STRING_BYTES_OFFSET;
+  if (memchr(bytes, 0, length)) {
+    *reason = "VM diagnostic template contains NUL";
+    return NULL;
+  }
+  char *copy = malloc(length + 1);
+  if (!copy) {
+    *reason = "could not allocate VM diagnostic template";
+    return NULL;
+  }
+  memcpy(copy, bytes, length + 1);
+  return copy;
+}
+
+long long mdk_vm_execute_reported(long long bytes, long long arguments, long long entry,
+                                long long reports, long long fallback,
+                                long long envelope, long long clean) {
+  long long *block = mdk_vm_cell(bytes, 2);
+  if (!block || block[0] != MDK_BYTEBLOCK_TAG || block[1] < 0 ||
+      (uint64_t)block[1] > GC_size(block) - 2 * sizeof(*block))
+    return error("invalid VM bytecode buffer");
+  if (!mdk_vm_string_list(arguments)) return error("invalid VM program arguments");
+  if (!(entry & 1) || entry < 1 || (uint64_t)(entry / 2) > UINT32_MAX)
+    return error("invalid VM entry index");
+  size_t count;
+  if (!mdk_vm_array(reports, &count) || count > SIZE_MAX / sizeof(char *) - 3)
+    return error("invalid VM diagnostic table");
+  char **texts = calloc(count + 3, sizeof(*texts));
+  if (!texts) return error("could not allocate VM diagnostic table");
+  const char *reason = NULL;
+  const long long *array = (const long long *)(uintptr_t)reports;
+  for (size_t i = 0; i < count && !reason; ++i) texts[i] = report_text(array[i + 1], &reason);
+  if (!reason) texts[count] = report_text(fallback, &reason);
+  if (!reason) texts[count + 1] = report_text(envelope, &reason);
+  if (!reason) texts[count + 2] = report_text(clean, &reason);
+  long long result;
+  if (reason) result = error(reason);
+  else {
+    struct mdk_abort_scope report = {
+      .envelope = texts[count + 1], .fallback = texts[count], .clean = texts[count + 2],
+      .entries = (const char *const *)texts
+    };
+    mdk_abort_scope_enter(&report);
+    mdk_vm_fault fault;
+    mdk_vm_program *program = mdk_vm_load(block + 2, (size_t)block[1], &fault);
+    if (!program) result = fault_result("load", &fault);
+    else {
+      uint32_t selected = (uint32_t)(entry / 2);
+      if (selected >= program->function_count) result = error("invalid VM entry");
+      else if (selected == program->initializer) result = error("initializer is not a public entry");
+      else if (program->functions[selected].arguments) result = error("VM entry arity mismatch");
+      else if (program->functions[selected].captures) result = error("VM entry requires a closure");
+      else if (count != program->site_count) result = error("VM diagnostic table does not match source sites");
+      else {
+        report.source_base = (uintptr_t)program->sites;
+        report.source_count = count;
+        struct mdk_args_scope args;
+        mdk_args_scope_enter(&args, arguments);
+        mdk_vm_result value = {0};
+        if (!mdk_vm_initialize(program, limits, &fault)) result = fault_result("initialize", &fault);
+        else if (!mdk_vm_run(program, selected, limits, &value, &fault))
+          result = fault_result("run", &fault);
+        else {
+          result = value.value == 1 ? mdk_ok(1) : error("VM reported entry did not return Unit");
+          mdk_vm_result_destroy(&value);
+        }
+        mdk_args_scope_leave(&args);
+      }
+      mdk_vm_program_destroy(program);
+    }
+    mdk_abort_scope_leave(&report);
+  }
+  for (size_t i = 0; i < count + 3; ++i) free(texts[i]);
+  free(texts);
+  GC_reachable_here(bytes);
+  GC_reachable_here(arguments);
+  GC_reachable_here(reports);
   return result;
 }

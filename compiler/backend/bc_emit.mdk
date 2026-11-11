@@ -438,7 +438,7 @@ emitFramed state output node = match node.source
     _ => failure output "variable has no unique framed read"
   CApp (CVar name _) [CLit LUnit] site if name == fallthroughName =>
     emitSentinelCall state output node site
-  CApp (CVar name _) [CLit (LString file), CLit (LInt line), CLit (LInt column)] site if name
+  CApp (CVar name _) [CLit (LString file), CLit (LInt line), CLit (LInt column), CLit (LInt endLine), CLit (LInt endColumn)] site if name
     == siteSentinelName => do
     head <- child output node AppHead
     match head.reads
@@ -446,7 +446,7 @@ emitFramed state output node = match node.source
         && not (M.has siteSentinelName !state.globals)
         && not (M.has siteSentinelName !state.globalValues)
         && not (M.has siteSentinelName !state.runtimeConstants) => do
-        let index = sourceSite state (Loc file line column line column)
+        let index = sourceSite state (Loc file line column endLine endColumn)
         constant <- literal state (LInt index)
         Ok (instruction output 0 [constant])
       _ => emitCall state output node site

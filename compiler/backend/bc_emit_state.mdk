@@ -45,7 +45,7 @@ public export data EmitState = EmitState {
   nextConstant : Ref Int,
   functions : Ref (M.Map Int FunctionCode),
   sites : Ref (List SourceSite),
-  siteIds : Ref (M.Map (String, Int, Int) Int),
+  siteIds : Ref (M.Map (String, Int, Int, Int, Int) Int),
   nextSite : Ref Int,
   references : Ref (List Reference),
   nextReference : Ref Int,
@@ -247,18 +247,19 @@ orderedConstants state = reverse !state.constants
 
 export
 sourceSite : EmitState -> Loc -> Int
-sourceSite state (Loc file line column _ _) =
+sourceSite state (Loc file line column endLine endColumn) =
   if file == "" || line <= 0 then
     0
   else
-    let key = (file, line, column)
+    let key = (file, line, column, endLine, endColumn)
     match M.get key !state.siteIds
       Some index => index
       None =>
         let index = !state.nextSite
         state.nextSite := index + 1
         state.siteIds := M.set key index !state.siteIds
-        state.sites := SourceSite file line column :: !state.sites
+        state.sites :=
+          SourceSite file line column endLine endColumn :: !state.sites
         index
 
 export

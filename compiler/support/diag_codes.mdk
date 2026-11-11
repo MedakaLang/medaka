@@ -47,6 +47,7 @@ public export data DiagCode =
   | EPhysUnchecked
   | ESliceOob
   | EStackOverflow
+  | EVmFailure
   | EWasmNoBinding
   | LBadByteLiteral
   | LBadChar
@@ -254,6 +255,7 @@ codeText EPhysUndefined = "E-PHYS-UNDEFINED"
 codeText EPhysUnchecked = "E-PHYS-UNCHECKED"
 codeText ESliceOob = "E-SLICE-OOB"
 codeText EStackOverflow = "E-STACK-OVERFLOW"
+codeText EVmFailure = "E-VM-FAILURE"
 codeText EWasmNoBinding = "E-WASM-NO-BINDING"
 codeText LBadByteLiteral = "L-BAD-BYTE-LITERAL"
 codeText LBadChar = "L-BAD-CHAR"
@@ -470,51 +472,52 @@ allDiagCodes = [
   EMainAsyncPayload, EModZero, ENoMain, ENonexhaustiveMatch, ENotAFunction,
   EPanic, EPhysDuplicate, EPhysShape, EPhysUndeclaredFuncref,
   EPhysUndeclaredType, EPhysUndefined, EPhysUnchecked, ESliceOob,
-  EStackOverflow, EWasmNoBinding, LBadByteLiteral, LBadChar, LBadCharLiteral,
-  LBadEscape, LBadUnicodeEscape, LBareUnicodeEscape, LBlockcomment,
-  LByteLiteralIdent, LByteNonAscii, LFloatOverflow, LHsDollar, LHsLambda,
-  LIntOverflow, LMalformedFloat, LMalformedRadix, LNestedInterpolation,
-  LSemicolon, LUnterminatedComment, LUnterminatedString, PBadNeq, PBraceBlock,
-  PDefKeyword, PDoEndsInBinding, PForWhile, PGuardBarInMatch,
-  PGuardIfInEquation, PHsCase, PHsSig, PMissingWhere, PNoPowOperator,
-  POcamlMatchWith, PParse, PRawStringAfterDot, PReservedKeyword, PUnexpectedEof,
-  PWhereBodySameLine, RAbstractCtorImport, RAbstractField, RAmbiguousCtor,
-  RAmbiguousEffect, RAmbiguousInterface, RAmbiguousOccurrence, RAmbiguousType,
-  RAsPatternMisplaced, RBareCtorImport, RBuildFailed, RCannotDerive, RDupBinder,
-  RDupBinding, RDuplicateBinding, RDuplicateDef, RDuplicateIfaceMethod,
-  RDuplicateMethodValue, RDuplicateSignature, REffectLabelNoMembers,
-  RExternWithBody, RFieldNotInRecord, RFileNotFound, RFileNotUtf8,
-  RImmutableAssign, RImportOwnName, RInternalExtern, RMethodNotInInterface,
-  RMisplacedAuthorityBinder, RModuleLoad, RNewtypeCtorPrivate, RNoExportedCtors,
-  RNonrecValueLet, ROrPatternBinders, ROrPatternMisplaced, ROrphanSignature,
-  RPrivateName, RPrivilegedReexport, RTestModuleImport, RUnbound,
-  RUnboundAuthority, RUnknownCtor, RUnknownEffect, RUnknownField,
-  RUnknownInterface, RUnknownModule, RUnknownType, TAbstractField, TAliasArity,
-  TAmbiguousAliasMethod, TAmbiguousField, TAmbiguousInstance, TAmbiguousMethod,
-  TAmbiguousReexport, TAuthority, TAuthorityBinder, TAuthorityDomain,
-  TAuthorityEscape, TAuthorityExistentialScope, TAuthorityIndexMismatch,
-  TAuthorityKind, TAuthorityPattern, TAuthorityPhantomExport, TBangOnBool,
-  TBindOutsideDo, TConflictingImpl, TCyclicSuperinterface, TCyclicValue,
-  TDiscardedValue, TDoNotMonad, TEffectArgUncovered, TEffectIndexEager,
-  TEffectIndexMismatch, TEffectKindMismatch, TEffectLaunder, TEffectLeak,
-  TEffectParam, TEffectParamVariance, TEffectUndetermined,
-  TExportUnsolvedAuthority, TFfiBuiltinBind, TFfiBuiltinShadow,
-  TFfiCatalogNarrow, TFfiCSymbol, TFfiDuplicateHost, TFfiJsName, TFfiNoHost,
-  TFfiNoncrossable, TFfiNullary, TFfiReservedName, TFfiUnboundHost,
-  TFfiUnknownHost, TFfiUnlabelled, TFieldNotInAllCtors, TFieldPositionDiffers,
-  TFieldTypeDiffers, TFileBoundValue, TImplKindMismatch, TImplMissingRequires,
-  TImplTooSpecific, TIncompleteImpl, TInfiniteType, TInitUnimportedImpl,
-  TInternalOrdinal, TMainUsed, TManifestEntry, TManifestInvalid,
-  TManifestWrapper, TMethodMismatch, TMissingConstraint, TMissingField,
-  TMissingSuperImpl, TNoImpl, TNonrecValueLet, TNotAFunction,
-  TOrPatternBinderTypes, TOrPatternTooMany, TPhantomMethod, TRecursiveAlias,
-  TRequiresCycle, TRequiresDepth, TRequiresUnrouted, TResidual,
-  TSigOverExpansive, TTargetCapability, TTargetNoBinding, TTargetNotProvided,
-  TToplevelEffect, TTypeMismatch, TTypeTooGeneral, TUnbound, TUnknownCtor,
-  TUnknownField, TUnknownRecord, TUnroutedDispatch, TUpdateMultiCtor,
-  TWrittenKindMismatch, WGuardInexhaustive, WIncomparableImpls, WKeepIrFailed,
-  WMainMissing, WMainShape, WNonexhaustive, WNonexhaustiveClauses,
-  WPreludeMethodShadow, WUnreachableAlt, WUnreachableArm
+  EStackOverflow, EVmFailure, EWasmNoBinding, LBadByteLiteral, LBadChar,
+  LBadCharLiteral, LBadEscape, LBadUnicodeEscape, LBareUnicodeEscape,
+  LBlockcomment, LByteLiteralIdent, LByteNonAscii, LFloatOverflow, LHsDollar,
+  LHsLambda, LIntOverflow, LMalformedFloat, LMalformedRadix,
+  LNestedInterpolation, LSemicolon, LUnterminatedComment, LUnterminatedString,
+  PBadNeq, PBraceBlock, PDefKeyword, PDoEndsInBinding, PForWhile,
+  PGuardBarInMatch, PGuardIfInEquation, PHsCase, PHsSig, PMissingWhere,
+  PNoPowOperator, POcamlMatchWith, PParse, PRawStringAfterDot, PReservedKeyword,
+  PUnexpectedEof, PWhereBodySameLine, RAbstractCtorImport, RAbstractField,
+  RAmbiguousCtor, RAmbiguousEffect, RAmbiguousInterface, RAmbiguousOccurrence,
+  RAmbiguousType, RAsPatternMisplaced, RBareCtorImport, RBuildFailed,
+  RCannotDerive, RDupBinder, RDupBinding, RDuplicateBinding, RDuplicateDef,
+  RDuplicateIfaceMethod, RDuplicateMethodValue, RDuplicateSignature,
+  REffectLabelNoMembers, RExternWithBody, RFieldNotInRecord, RFileNotFound,
+  RFileNotUtf8, RImmutableAssign, RImportOwnName, RInternalExtern,
+  RMethodNotInInterface, RMisplacedAuthorityBinder, RModuleLoad,
+  RNewtypeCtorPrivate, RNoExportedCtors, RNonrecValueLet, ROrPatternBinders,
+  ROrPatternMisplaced, ROrphanSignature, RPrivateName, RPrivilegedReexport,
+  RTestModuleImport, RUnbound, RUnboundAuthority, RUnknownCtor, RUnknownEffect,
+  RUnknownField, RUnknownInterface, RUnknownModule, RUnknownType,
+  TAbstractField, TAliasArity, TAmbiguousAliasMethod, TAmbiguousField,
+  TAmbiguousInstance, TAmbiguousMethod, TAmbiguousReexport, TAuthority,
+  TAuthorityBinder, TAuthorityDomain, TAuthorityEscape,
+  TAuthorityExistentialScope, TAuthorityIndexMismatch, TAuthorityKind,
+  TAuthorityPattern, TAuthorityPhantomExport, TBangOnBool, TBindOutsideDo,
+  TConflictingImpl, TCyclicSuperinterface, TCyclicValue, TDiscardedValue,
+  TDoNotMonad, TEffectArgUncovered, TEffectIndexEager, TEffectIndexMismatch,
+  TEffectKindMismatch, TEffectLaunder, TEffectLeak, TEffectParam,
+  TEffectParamVariance, TEffectUndetermined, TExportUnsolvedAuthority,
+  TFfiBuiltinBind, TFfiBuiltinShadow, TFfiCatalogNarrow, TFfiCSymbol,
+  TFfiDuplicateHost, TFfiJsName, TFfiNoHost, TFfiNoncrossable, TFfiNullary,
+  TFfiReservedName, TFfiUnboundHost, TFfiUnknownHost, TFfiUnlabelled,
+  TFieldNotInAllCtors, TFieldPositionDiffers, TFieldTypeDiffers,
+  TFileBoundValue, TImplKindMismatch, TImplMissingRequires, TImplTooSpecific,
+  TIncompleteImpl, TInfiniteType, TInitUnimportedImpl, TInternalOrdinal,
+  TMainUsed, TManifestEntry, TManifestInvalid, TManifestWrapper,
+  TMethodMismatch, TMissingConstraint, TMissingField, TMissingSuperImpl,
+  TNoImpl, TNonrecValueLet, TNotAFunction, TOrPatternBinderTypes,
+  TOrPatternTooMany, TPhantomMethod, TRecursiveAlias, TRequiresCycle,
+  TRequiresDepth, TRequiresUnrouted, TResidual, TSigOverExpansive,
+  TTargetCapability, TTargetNoBinding, TTargetNotProvided, TToplevelEffect,
+  TTypeMismatch, TTypeTooGeneral, TUnbound, TUnknownCtor, TUnknownField,
+  TUnknownRecord, TUnroutedDispatch, TUpdateMultiCtor, TWrittenKindMismatch,
+  WGuardInexhaustive, WIncomparableImpls, WKeepIrFailed, WMainMissing,
+  WMainShape, WNonexhaustive, WNonexhaustiveClauses, WPreludeMethodShadow,
+  WUnreachableAlt, WUnreachableArm
 ]
 
 -- The code whose text is [t], or `None` when [t] is no live code.

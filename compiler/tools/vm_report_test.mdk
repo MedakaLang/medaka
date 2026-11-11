@@ -1,0 +1,61 @@
+import tools.vm_report.{VmReportSpec(..), VmReport(..), prepareVmReport}
+import backend.bc_object.{SourceSite(..)}
+import driver.diagnostics.{mkDiag, Severity(..), cjAllToJsonWith}
+import frontend.ast.{Loc(..)}
+import support.diag_codes.{DiagCode(..)}
+import json.{Json(..), jObject}
+import string.{replaceAll}
+import test.{expectEqual, expectAll, expectTextContainsAll}
+
+render : VmReport -> Int -> String
+render report index =
+  report.envelope
+    |> replaceAll "\u{03}" report.entries[index]
+    |> replaceAll "\u{01}" "E-PANIC"
+    |> replaceAll "\u{02}" "bad"
+
+test "VM reports preserve complete ranges and unknown-site fallback" =
+  let spec = VmReportSpec "main.mdk" [] []
+  let report = prepareVmReport spec [
+    NoSourceSite,
+    SourceSite "lib.mdk" 2 3 4 5,
+    SourceSite "lib.mdk" 2 3 4 9,
+  ]
+  expectAll [
+    expectEqual "" report.clean,
+    expectTextContainsAll
+      [
+        "\"file\":\"main.mdk\"",
+        "\"range\":null",
+      ]
+      (render report 0),
+    expectTextContainsAll
+      [
+        "\"file\":\"lib.mdk\"",
+        "\"start\":{\"character\":3,\"line\":1}",
+        "\"end\":{\"character\":5,\"line\":3}",
+      ]
+      (render report 1),
+    expectTextContainsAll
+      ["\"end\":{\"character\":9,\"line\":3}"]
+      (render report 2),
+  ]
+
+test "VM warning and notice envelopes match the diagnostic serializer" =
+  let warning = mkDiag SevWarning WNonexhaustive "notice" None
+  let warnings = [("main.mdk", "", [warning])]
+  let notices = [("nested", jObject [("files", JArray [||])])]
+  let spec = VmReportSpec "main.mdk" warnings notices
+  let report = prepareVmReport spec [SourceSite "main.mdk" 3 2 3 8]
+  let failure = mkDiag SevError EPanic "bad" (Some (Loc "main.mdk" 3 2 3 8))
+  expectAll [
+    expectEqual (cjAllToJsonWith notices warnings) report.clean,
+    expectEqual
+      (cjAllToJsonWith notices (warnings ++ [("main.mdk", "", [failure])]))
+      (render report 0),
+  ]
+
+test "notice-only successful VM runs retain their envelope" =
+  let notices = [("perf", JString "measured")]
+  let report = prepareVmReport (VmReportSpec "main.mdk" [] notices) []
+  expectEqual (cjAllToJsonWith notices []) report.clean

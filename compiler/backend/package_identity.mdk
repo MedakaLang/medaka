@@ -135,9 +135,9 @@ implFiles files (CImplEntry _ _ _ (CImplDefault _ _ _ _ _ _ body)) =
 exprFiles : OrdMap Int -> CExpr -> OrdMap Int
 exprFiles files (CLit _) = files
 exprFiles files (CVar _ _) = files
-exprFiles files (CApp (CVar name _) [CLit (LString f), CLit (LInt line), CLit (LInt col)] _) =
+exprFiles files (CApp (CVar name _) [CLit (LString f), CLit (LInt line), CLit (LInt col), CLit (LInt endLine), CLit (LInt endCol)] _) =
   if name == siteSentinelName then
-    fileOf (Loc f line col line (col + 1)) files
+    fileOf (Loc f line col endLine endCol) files
   else
     files
 exprFiles files (CApp head args _) = fold exprFiles (exprFiles files head) args

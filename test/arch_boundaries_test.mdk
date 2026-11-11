@@ -1575,3 +1575,9 @@ test "arch_boundaries: backend.bc_emit_dicts owns witness routes and method valu
 
 test "arch_boundaries: backend.bc_emit_impls owns implementation frames and dictionary layouts" =
   closurePin "backend.bc_emit_impls"
+
+test "arch_boundaries: tools.run_finish owns checked execution and reporting" =
+  closurePin "tools.run_finish"
+
+test "arch_boundaries: tools.vm_report owns native diagnostic templates" =
+  closurePin "tools.vm_report"

@@ -39,6 +39,8 @@ set of entries (#4141).
 | `mcp.mdk` | `medaka mcp`: the MCP server over stdio and its tool registry | tool registry |
 | `refindex.mdk` | The whole-project binder-keyed reference index under references and rename | reference index |
 | `run_args.mdk` | Run prefix flags, engine selection, and program argument boundary | `runEngine`, `runArgvFilter`, `runTargetFlag`, `runFlagGiven` |
+| `run_finish.mdk` | Checked program execution and diagnostic-envelope completion | `finishRun` |
+| `vm_report.mdk` | Pre-rendered VM runtime diagnostic templates | `VmReportSpec`, `VmReport`, `prepareVmReport` |
 | `vm_run.mdk` | Closed bytecode compilation and execution of checked run trees | `compilePreparedVm`, `runExecutedVm`, `runScalarObject` |
 | `repl.mdk` | The self-hosted REPL | REPL loop |
 | `new_cmd.mdk` | `medaka new`: project scaffolding | `newProject` |

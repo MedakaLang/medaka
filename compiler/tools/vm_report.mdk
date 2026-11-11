@@ -1,0 +1,60 @@
+import backend.bc_object.{SourceSite(..)}
+import driver.diagnostics.{
+  Diag, Severity(..), mkDiag, cjFileEntry, cjAllToJsonWith
+}
+import frontend.ast.{Loc(..)}
+import support.diag_codes.{DiagCode(..)}
+import json.{Json, stringify}
+import string.{replace, replaceAll}
+
+public export data VmReportSpec = VmReportSpec {
+  target : String,
+  warnings : List (String, String, List Diag),
+  notices : List (String, Json),
+}
+
+public export data VmReport = VmReport {
+  entries : Array String,
+  fallback : String,
+  envelope : String,
+  clean : String,
+}
+
+entryTemplate : String -> Option Loc -> String
+entryTemplate file location =
+  stringify (cjFileEntry file "" [mkDiag SevError EPanic "\u{02}" location])
+    |> replaceAll "\"code\":\"E-PANIC\"" "\"code\":\"\u{01}\""
+    |> replaceAll "\"message\":\"\\u0002\"" "\"message\":\"\u{02}\""
+
+siteTemplate : String -> SourceSite -> String
+siteTemplate fallback NoSourceSite = fallback
+siteTemplate _ (SourceSite file line column endLine endColumn) =
+  entryTemplate file (Some (Loc file line column endLine endColumn))
+
+export
+prepareVmReport : VmReportSpec -> List SourceSite -> VmReport
+prepareVmReport spec sites =
+  let fallback = entryTemplate spec.target None
+  let warnings =
+    stringJoin
+      ","
+      (map
+        ((file, source, diags) => stringify (cjFileEntry file source diags))
+        spec.warnings)
+  let prefix = if warnings == "" then "" else warnings ++ ","
+  -- The serializer places the root files field first. Replace only that field;
+  -- notices may themselves contain JSON objects with an empty files member.
+  let envelope =
+    cjAllToJsonWith spec.notices []
+      |> replace "\"files\":[]" ("\"files\":[" ++ prefix ++ "\u{03}]")
+  VmReport {
+    entries = arrayFromList (map (siteTemplate fallback) sites),
+    fallback = fallback,
+    envelope = envelope,
+    clean =
+      if isEmpty spec.warnings && isEmpty spec.notices then
+        -- Native VM ingress admits GC-owned cells, including the empty report.
+        stringConcat []
+      else
+        cjAllToJsonWith spec.notices spec.warnings,
+  }
