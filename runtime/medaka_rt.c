@@ -672,7 +672,7 @@ static void mdk_abort_write_template(const char *tmpl, const char *code,
   mdk_abort_write(run, (size_t)(p - run));
 }
 
-static void mdk_abort_coded_source(unsigned long long site,
+static __attribute__((cold)) void mdk_abort_coded_source(unsigned long long site,
                             const struct mdk_source_location *source, const char *code,
                             const char *pre, const char *bytes, size_t blen,
                             const char *post) {
