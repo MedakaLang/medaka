@@ -39,6 +39,7 @@ static int mdk_vm_native_word(mdk_vm_word value, const char *head) {
   if (!strcmp(head, "Bool")) return value == 1 || value == 3;
   if (!strcmp(head, "String")) return mdk_vm_string(value);
   if (!strcmp(head, "Array")) { size_t length; return mdk_vm_array(value, &length); }
+  if (!strcmp(head, "ByteBlock")) { size_t length; return mdk_vm_byteblock(value, &length); }
   if (!strcmp(head, "List")) return mdk_vm_native_list(value, 0);
   /* Polymorphic array elements are opaque words, never native callbacks. */
   return !strcmp(head, "a");
@@ -61,6 +62,14 @@ static int mdk_vm_native_blit(const mdk_vm_word *args) {
   return from >= 0 && to >= 0 && count >= 0 &&
       (uint64_t)from <= source && (uint64_t)to <= destination &&
       (uint64_t)count <= source - (size_t)from && (uint64_t)count <= destination - (size_t)to;
+}
+
+static int mdk_vm_native_byteblock_span(mdk_vm_word block, mdk_vm_word offset,
+                                        mdk_vm_word count) {
+  size_t length;
+  long long start = (offset - 1) / 2, size = (count - 1) / 2;
+  return mdk_vm_byteblock(block, &length) && start >= 0 && size >= 0 &&
+      (uint64_t)start <= length && (uint64_t)size <= length - (size_t)start;
 }
 
 static int mdk_vm_native_tag(long long value, const char *head, mdk_vm_word *result) {

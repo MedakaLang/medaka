@@ -1,5 +1,5 @@
 # META
-source_lines=5510
+source_lines=5514
 stages=DESUGAR,MARK
 # SOURCE
 -- Self-hosted eval stage — Stage-1 capstone, the tree-walking
@@ -4113,7 +4113,11 @@ lowByte n = bitAnd n 255
 
 -- byteBlockMake : Int -> ByteBlock — a fresh block of n zero bytes.
 pByteBlockMake : Value e -> <e> Value e
-pByteBlockMake (VInt n) = VByteBlock (arrayMake n 0)
+pByteBlockMake (VInt n) =
+  if n < 0 then
+    panic "byteBlockMake: invalid buffer length"
+  else
+    VByteBlock (arrayMake n 0)
 pByteBlockMake _ = panic "byteBlockMake: bad operands"
 
 pByteBlockLength : Value e -> <e> Value e
@@ -6945,7 +6949,7 @@ oneModuleFacts facts preludeDecls rootId = match facts.pfInitOrders
 (DTypeSig false "lowByte" (TyFun (TyCon "Int") (TyCon "Int")))
 (DFunDef false "lowByte" ((PVar "n")) (EApp (EApp (EVar "bitAnd") (EVar "n")) (ELit (LInt 255))))
 (DTypeSig false "pByteBlockMake" (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyEffect () (Some "e") (TyApp (TyCon "Value") (TyVar "e")))))
-(DFunDef false "pByteBlockMake" ((PCon "VInt" (PVar "n"))) (EApp (EVar "VByteBlock") (EApp (EApp (EVar "arrayMake") (EVar "n")) (ELit (LInt 0)))))
+(DFunDef false "pByteBlockMake" ((PCon "VInt" (PVar "n"))) (EIf (EBinOp "<" (EVar "n") (ELit (LInt 0))) (EApp (EVar "panic") (ELit (LString "byteBlockMake: invalid buffer length"))) (EApp (EVar "VByteBlock") (EApp (EApp (EVar "arrayMake") (EVar "n")) (ELit (LInt 0))))))
 (DFunDef false "pByteBlockMake" (PWild) (EApp (EVar "panic") (ELit (LString "byteBlockMake: bad operands"))))
 (DTypeSig false "pByteBlockLength" (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyEffect () (Some "e") (TyApp (TyCon "Value") (TyVar "e")))))
 (DFunDef false "pByteBlockLength" ((PCon "VByteBlock" (PVar "b"))) (EApp (EVar "VInt") (EApp (EVar "arrayLength") (EVar "b"))))
@@ -8721,7 +8725,7 @@ oneModuleFacts facts preludeDecls rootId = match facts.pfInitOrders
 (DTypeSig false "lowByte" (TyFun (TyCon "Int") (TyCon "Int")))
 (DFunDef false "lowByte" ((PVar "n")) (EApp (EApp (EVar "bitAnd") (EVar "n")) (ELit (LInt 255))))
 (DTypeSig false "pByteBlockMake" (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyEffect () (Some "e") (TyApp (TyCon "Value") (TyVar "e")))))
-(DFunDef false "pByteBlockMake" ((PCon "VInt" (PVar "n"))) (EApp (EVar "VByteBlock") (EApp (EApp (EVar "arrayMake") (EVar "n")) (ELit (LInt 0)))))
+(DFunDef false "pByteBlockMake" ((PCon "VInt" (PVar "n"))) (EIf (EBinOp "<" (EVar "n") (ELit (LInt 0))) (EApp (EVar "panic") (ELit (LString "byteBlockMake: invalid buffer length"))) (EApp (EVar "VByteBlock") (EApp (EApp (EVar "arrayMake") (EVar "n")) (ELit (LInt 0))))))
 (DFunDef false "pByteBlockMake" (PWild) (EApp (EVar "panic") (ELit (LString "byteBlockMake: bad operands"))))
 (DTypeSig false "pByteBlockLength" (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyEffect () (Some "e") (TyApp (TyCon "Value") (TyVar "e")))))
 (DFunDef false "pByteBlockLength" ((PCon "VByteBlock" (PVar "b"))) (EApp (EVar "VInt") (EApp (EVar "arrayLength") (EVar "b"))))

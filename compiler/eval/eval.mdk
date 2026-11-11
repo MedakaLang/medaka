@@ -4109,7 +4109,11 @@ lowByte n = bitAnd n 255
 
 -- byteBlockMake : Int -> ByteBlock — a fresh block of n zero bytes.
 pByteBlockMake : Value e -> <e> Value e
-pByteBlockMake (VInt n) = VByteBlock (arrayMake n 0)
+pByteBlockMake (VInt n) =
+  if n < 0 then
+    panic "byteBlockMake: invalid buffer length"
+  else
+    VByteBlock (arrayMake n 0)
 pByteBlockMake _ = panic "byteBlockMake: bad operands"
 
 pByteBlockLength : Value e -> <e> Value e
