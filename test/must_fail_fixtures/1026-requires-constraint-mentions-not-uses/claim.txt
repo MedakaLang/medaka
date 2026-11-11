@@ -13,8 +13,8 @@ stdout: {"jsonrpc":"2.0","id":2,"result":{"content":[{"type":"text","text":"[{\"
 control: check-json main.mdk
 why-control: the program itself must check diagnostic-free at exit 0 (it also RUNS and
 why-control: prints 7 — verified by hand) — the defect is purely in the reference INDEX,
-why-control: not in typechecking or evaluation, so a broken control means the ENVIRONMENT
-why-control: moved, not that #1026 drained.
+why-control: not in typechecking or evaluation, so a broken control means either the
+why-control: environment moved, or the control encodes behaviour the fix changed. Verify which.
 why-stdout: the fix is additive (the `requires`/constraint mentions gain use entries), so
 why-stdout: the pinned response text changes SHAPE the day #1026 is fixed, and nothing
 why-stdout: else in this tiny self-contained program can move that JSON string.

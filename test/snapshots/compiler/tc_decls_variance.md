@@ -1,5 +1,5 @@
 # META
-source_lines=578
+source_lines=581
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_decls_variance: polarity and variance of declared types: occurrence polarity, polarity joins
@@ -44,7 +44,11 @@ import support.ordmap.{
 }
 import support.util.{anyList, filterList, listLen, reverseL, zipL}
 import list.{indexed, sortOn}
-import types.invocation_basis.{paramPolaritiesIn}
+import types.invocation_basis.{
+  paramPolaritiesIn,
+  pushPolarityEntries,
+  pushPolarityEntry,
+}
 import support.scc.{tarjanSCCs}
 
 -- ── the VARIANCE seed chain (#1098, #1121) ────────────────────
@@ -362,8 +366,7 @@ recordParamPolarities : ModuleCtx ->
   Unit
 recordParamPolarities mctx o name pols =
   let entry = (tyTabKey o name, map publishedPolarity pols)
-  mctx.mcCells.dataParamPolarityRef :=
-    entry :: mctx.mcCells.dataParamPolarityRef.value
+  pushPolarityEntry mctx entry
 
 -- Per-parameter variance, inferred from constructor field occurrences.  Mirrors
 -- the kind pass's shape: one pass over `payloadAstTypes`, positional result.
@@ -561,7 +564,7 @@ seedParamPolarityFixpointScoped mctx ds allDs =
   let full = declEnvPolarityEntriesFix cur fresh
   let keyIndex = tabKeyIndex (declPolarityKeys ds)
   let kept = filterList (e => tabKeyIndexHas keyIndex (fst e)) full
-  mctx.mcCells.dataParamPolarityRef := kept ++ cur
+  pushPolarityEntries mctx kept
 
 declHasPolarityEntry : OrdMap (List TabKey) -> Decl -> Bool
 declHasPolarityEntry index d = match declPolarityKeys [d]
@@ -590,7 +593,7 @@ declPolarityKeys (_ :: rest) = declPolarityKeys rest
 (DUse false (UseGroup ("support" "ordmap") ((mem "omEmpty" false) (mem "omFromNames" false) (mem "omHasKey" false) (mem "omInsert" false) (mem "omLookup" false) (mem "OrdMap" false))))
 (DUse false (UseGroup ("support" "util") ((mem "anyList" false) (mem "filterList" false) (mem "listLen" false) (mem "reverseL" false) (mem "zipL" false))))
 (DUse false (UseGroup ("list") ((mem "indexed" false) (mem "sortOn" false))))
-(DUse false (UseGroup ("types" "invocation_basis") ((mem "paramPolaritiesIn" false))))
+(DUse false (UseGroup ("types" "invocation_basis") ((mem "paramPolaritiesIn" false) (mem "pushPolarityEntries" false) (mem "pushPolarityEntry" false))))
 (DUse false (UseGroup ("support" "scc") ((mem "tarjanSCCs" false))))
 (DTypeSig true "declEnvPolarityChain" (TyFun (TyApp (TyCon "List") (TyCon "DeclEnvModule")) (TyFun (TyTuple (TyApp (TyCon "List") (TyTuple (TyCon "TabKey") (TyApp (TyCon "List") (TyCon "Polarity")))) (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyTuple (TyCon "TabKey") (TyApp (TyCon "List") (TyCon "Polarity")))))) (TyTuple (TyApp (TyCon "List") (TyTuple (TyCon "TabKey") (TyApp (TyCon "List") (TyCon "Polarity")))) (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyTuple (TyCon "TabKey") (TyApp (TyCon "List") (TyCon "Polarity")))))))))
 (DFunDef false "declEnvPolarityChain" ((PList) (PVar "s")) (EVar "s"))
@@ -659,7 +662,7 @@ declPolarityKeys (_ :: rest) = declPolarityKeys rest
 (DFunDef false "declEnvPolarityEntries" ((PVar "tab") (PCons (PRec "DTypeAlias" ((rf "tyAliasName" (PVar "n")) (rf "tyAliasParams" (PVar "ps")) (rf "tyAliasParamKinds" (PVar "ks")) (rf "tyAliasRhs" (PVar "rhs")) (rf "tyAliasOrigin" (PVar "o"))) false) (PVar "rest"))) (EBlock (DoLet false false (PVar "entry") (ETuple (EApp (EApp (EVar "tyTabKey") (EVar "o")) (EVar "n")) (EApp (EApp (EApp (EApp (EVar "inferParamPolarities") (EVar "tab")) (EVar "ps")) (EVar "ks")) (EListLit (EApp (EApp (EVar "Variant") (EVar "n")) (EApp (EVar "ConPos") (EListLit (EVar "rhs")))))))) (DoExpr (EBinOp "::" (EVar "entry") (EApp (EApp (EVar "declEnvPolarityEntries") (EBinOp "::" (EVar "entry") (EVar "tab"))) (EVar "rest"))))))
 (DFunDef false "declEnvPolarityEntries" ((PVar "tab") (PCons PWild (PVar "rest"))) (EApp (EApp (EVar "declEnvPolarityEntries") (EVar "tab")) (EVar "rest")))
 (DTypeSig true "recordParamPolarities" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "TyConOrigin") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Polarity")) (TyCon "Unit"))))))
-(DFunDef false "recordParamPolarities" ((PVar "mctx") (PVar "o") (PVar "name") (PVar "pols")) (EBlock (DoLet false false (PVar "entry") (ETuple (EApp (EApp (EVar "tyTabKey") (EVar "o")) (EVar "name")) (EApp (EApp (EVar "map") (EVar "publishedPolarity")) (EVar "pols")))) (DoExpr (EApp (EApp (EVar "setRef") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "dataParamPolarityRef")) (EBinOp "::" (EVar "entry") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "dataParamPolarityRef") "value"))))))
+(DFunDef false "recordParamPolarities" ((PVar "mctx") (PVar "o") (PVar "name") (PVar "pols")) (EBlock (DoLet false false (PVar "entry") (ETuple (EApp (EApp (EVar "tyTabKey") (EVar "o")) (EVar "name")) (EApp (EApp (EVar "map") (EVar "publishedPolarity")) (EVar "pols")))) (DoExpr (EApp (EApp (EVar "pushPolarityEntry") (EVar "mctx")) (EVar "entry")))))
 (DTypeSig true "inferParamPolarities" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "TabKey") (TyApp (TyCon "List") (TyCon "Polarity")))) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyApp (TyCon "Option") (TyCon "KindAnn"))) (TyFun (TyApp (TyCon "List") (TyCon "Variant")) (TyApp (TyCon "List") (TyCon "Polarity")))))))
 (DFunDef false "inferParamPolarities" ((PVar "tab") (PVar "params") (PVar "anns") (PVar "variants")) (EBlock (DoLet false false (PVar "fieldTys") (EApp (EApp (EVar "flatMap") (ELam ((PVar "v")) (EApp (EVar "payloadAstTypes") (EApp (EVar "variantPayload") (EVar "v"))))) (EVar "variants"))) (DoExpr (EApp (EApp (EVar "map") (ELam ((PVar "pk")) (EMatch (EApp (EVar "snd") (EVar "pk")) (arm (PCon "Some" (PCon "KindAuthority" PWild PWild PWild PWild)) () (EVar "PInv")) (arm PWild () (EApp (EVar "joinPolarities") (EApp (EApp (EVar "flatMap") (ELam ((PVar "t")) (EApp (EApp (EApp (EApp (EVar "paramOccPolarities") (EVar "tab")) (EApp (EVar "fst") (EVar "pk"))) (EVar "PCo")) (EVar "t")))) (EVar "fieldTys"))))))) (EApp (EApp (EVar "zipL") (EVar "params")) (EApp (EApp (EVar "padAnns") (EVar "params")) (EVar "anns")))))))
 (DTypeSig true "variantPayload" (TyFun (TyCon "Variant") (TyCon "ConPayload")))
@@ -698,7 +701,7 @@ declPolarityKeys (_ :: rest) = declPolarityKeys rest
 (DTypeSig false "fieldTyOf" (TyFun (TyCon "Field") (TyCon "Ty")))
 (DFunDef false "fieldTyOf" ((PCon "Field" PWild (PVar "ty"))) (EVar "ty"))
 (DTypeSig true "seedParamPolarityFixpointScoped" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "Unit")))))
-(DFunDef false "seedParamPolarityFixpointScoped" ((PVar "mctx") (PVar "ds") (PVar "allDs")) (EBlock (DoLet false false (PVar "cur") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "dataParamPolarityRef") "value")) (DoLet false false (PVar "allKeyIndex") (EApp (EVar "tabKeyIndex") (EApp (EVar "declPolarityKeys") (EVar "allDs")))) (DoLet false false (PVar "curIndex") (EApp (EVar "tabKeyIndex") (EApp (EApp (EVar "map") (EVar "fst")) (EApp (EApp (EVar "filterList") (ELam ((PVar "e")) (EApp (EApp (EVar "tabKeyIndexHas") (EVar "allKeyIndex")) (EApp (EVar "fst") (EVar "e"))))) (EVar "cur"))))) (DoLet false false (PVar "fresh") (EApp (EApp (EVar "filterList") (ELam ((PVar "d")) (EApp (EVar "not") (EApp (EApp (EVar "declHasPolarityEntry") (EVar "curIndex")) (EVar "d"))))) (EVar "allDs"))) (DoLet false false (PVar "full") (EApp (EApp (EVar "declEnvPolarityEntriesFix") (EVar "cur")) (EVar "fresh"))) (DoLet false false (PVar "keyIndex") (EApp (EVar "tabKeyIndex") (EApp (EVar "declPolarityKeys") (EVar "ds")))) (DoLet false false (PVar "kept") (EApp (EApp (EVar "filterList") (ELam ((PVar "e")) (EApp (EApp (EVar "tabKeyIndexHas") (EVar "keyIndex")) (EApp (EVar "fst") (EVar "e"))))) (EVar "full"))) (DoExpr (EApp (EApp (EVar "setRef") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "dataParamPolarityRef")) (EBinOp "++" (EVar "kept") (EVar "cur"))))))
+(DFunDef false "seedParamPolarityFixpointScoped" ((PVar "mctx") (PVar "ds") (PVar "allDs")) (EBlock (DoLet false false (PVar "cur") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "dataParamPolarityRef") "value")) (DoLet false false (PVar "allKeyIndex") (EApp (EVar "tabKeyIndex") (EApp (EVar "declPolarityKeys") (EVar "allDs")))) (DoLet false false (PVar "curIndex") (EApp (EVar "tabKeyIndex") (EApp (EApp (EVar "map") (EVar "fst")) (EApp (EApp (EVar "filterList") (ELam ((PVar "e")) (EApp (EApp (EVar "tabKeyIndexHas") (EVar "allKeyIndex")) (EApp (EVar "fst") (EVar "e"))))) (EVar "cur"))))) (DoLet false false (PVar "fresh") (EApp (EApp (EVar "filterList") (ELam ((PVar "d")) (EApp (EVar "not") (EApp (EApp (EVar "declHasPolarityEntry") (EVar "curIndex")) (EVar "d"))))) (EVar "allDs"))) (DoLet false false (PVar "full") (EApp (EApp (EVar "declEnvPolarityEntriesFix") (EVar "cur")) (EVar "fresh"))) (DoLet false false (PVar "keyIndex") (EApp (EVar "tabKeyIndex") (EApp (EVar "declPolarityKeys") (EVar "ds")))) (DoLet false false (PVar "kept") (EApp (EApp (EVar "filterList") (ELam ((PVar "e")) (EApp (EApp (EVar "tabKeyIndexHas") (EVar "keyIndex")) (EApp (EVar "fst") (EVar "e"))))) (EVar "full"))) (DoExpr (EApp (EApp (EVar "pushPolarityEntries") (EVar "mctx")) (EVar "kept")))))
 (DTypeSig false "declHasPolarityEntry" (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "TabKey"))) (TyFun (TyCon "Decl") (TyCon "Bool"))))
 (DFunDef false "declHasPolarityEntry" ((PVar "index") (PVar "d")) (EMatch (EApp (EVar "declPolarityKeys") (EListLit (EVar "d"))) (arm (PList) () (EVar "False")) (arm (PCons (PVar "k") PWild) () (EApp (EApp (EVar "tabKeyIndexHas") (EVar "index")) (EVar "k")))))
 (DTypeSig false "declPolarityKeys" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "TabKey"))))
@@ -718,7 +721,7 @@ declPolarityKeys (_ :: rest) = declPolarityKeys rest
 (DUse false (UseGroup ("support" "ordmap") ((mem "omEmpty" false) (mem "omFromNames" false) (mem "omHasKey" false) (mem "omInsert" false) (mem "omLookup" false) (mem "OrdMap" false))))
 (DUse false (UseGroup ("support" "util") ((mem "anyList" false) (mem "filterList" false) (mem "listLen" false) (mem "reverseL" false) (mem "zipL" false))))
 (DUse false (UseGroup ("list") ((mem "indexed" false) (mem "sortOn" false))))
-(DUse false (UseGroup ("types" "invocation_basis") ((mem "paramPolaritiesIn" false))))
+(DUse false (UseGroup ("types" "invocation_basis") ((mem "paramPolaritiesIn" false) (mem "pushPolarityEntries" false) (mem "pushPolarityEntry" false))))
 (DUse false (UseGroup ("support" "scc") ((mem "tarjanSCCs" false))))
 (DTypeSig true "declEnvPolarityChain" (TyFun (TyApp (TyCon "List") (TyCon "DeclEnvModule")) (TyFun (TyTuple (TyApp (TyCon "List") (TyTuple (TyCon "TabKey") (TyApp (TyCon "List") (TyCon "Polarity")))) (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyTuple (TyCon "TabKey") (TyApp (TyCon "List") (TyCon "Polarity")))))) (TyTuple (TyApp (TyCon "List") (TyTuple (TyCon "TabKey") (TyApp (TyCon "List") (TyCon "Polarity")))) (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyTuple (TyCon "TabKey") (TyApp (TyCon "List") (TyCon "Polarity")))))))))
 (DFunDef false "declEnvPolarityChain" ((PList) (PVar "s")) (EVar "s"))
@@ -787,7 +790,7 @@ declPolarityKeys (_ :: rest) = declPolarityKeys rest
 (DFunDef false "declEnvPolarityEntries" ((PVar "tab") (PCons (PRec "DTypeAlias" ((rf "tyAliasName" (PVar "n")) (rf "tyAliasParams" (PVar "ps")) (rf "tyAliasParamKinds" (PVar "ks")) (rf "tyAliasRhs" (PVar "rhs")) (rf "tyAliasOrigin" (PVar "o"))) false) (PVar "rest"))) (EBlock (DoLet false false (PVar "entry") (ETuple (EApp (EApp (EVar "tyTabKey") (EVar "o")) (EVar "n")) (EApp (EApp (EApp (EApp (EVar "inferParamPolarities") (EVar "tab")) (EVar "ps")) (EVar "ks")) (EListLit (EApp (EApp (EVar "Variant") (EVar "n")) (EApp (EVar "ConPos") (EListLit (EVar "rhs")))))))) (DoExpr (EBinOp "::" (EVar "entry") (EApp (EApp (EVar "declEnvPolarityEntries") (EBinOp "::" (EVar "entry") (EVar "tab"))) (EVar "rest"))))))
 (DFunDef false "declEnvPolarityEntries" ((PVar "tab") (PCons PWild (PVar "rest"))) (EApp (EApp (EVar "declEnvPolarityEntries") (EVar "tab")) (EVar "rest")))
 (DTypeSig true "recordParamPolarities" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "TyConOrigin") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Polarity")) (TyCon "Unit"))))))
-(DFunDef false "recordParamPolarities" ((PVar "mctx") (PVar "o") (PVar "name") (PVar "pols")) (EBlock (DoLet false false (PVar "entry") (ETuple (EApp (EApp (EVar "tyTabKey") (EVar "o")) (EVar "name")) (EApp (EApp (EMethodRef "map") (EVar "publishedPolarity")) (EVar "pols")))) (DoExpr (EApp (EApp (EVar "setRef") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "dataParamPolarityRef")) (EBinOp "::" (EVar "entry") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "dataParamPolarityRef") "value"))))))
+(DFunDef false "recordParamPolarities" ((PVar "mctx") (PVar "o") (PVar "name") (PVar "pols")) (EBlock (DoLet false false (PVar "entry") (ETuple (EApp (EApp (EVar "tyTabKey") (EVar "o")) (EVar "name")) (EApp (EApp (EMethodRef "map") (EVar "publishedPolarity")) (EVar "pols")))) (DoExpr (EApp (EApp (EVar "pushPolarityEntry") (EVar "mctx")) (EVar "entry")))))
 (DTypeSig true "inferParamPolarities" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "TabKey") (TyApp (TyCon "List") (TyCon "Polarity")))) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyApp (TyCon "Option") (TyCon "KindAnn"))) (TyFun (TyApp (TyCon "List") (TyCon "Variant")) (TyApp (TyCon "List") (TyCon "Polarity")))))))
 (DFunDef false "inferParamPolarities" ((PVar "tab") (PVar "params") (PVar "anns") (PVar "variants")) (EBlock (DoLet false false (PVar "fieldTys") (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "v")) (EApp (EVar "payloadAstTypes") (EApp (EVar "variantPayload") (EVar "v"))))) (EVar "variants"))) (DoExpr (EApp (EApp (EMethodRef "map") (ELam ((PVar "pk")) (EMatch (EApp (EVar "snd") (EVar "pk")) (arm (PCon "Some" (PCon "KindAuthority" PWild PWild PWild PWild)) () (EVar "PInv")) (arm PWild () (EApp (EVar "joinPolarities") (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "t")) (EApp (EApp (EApp (EApp (EVar "paramOccPolarities") (EVar "tab")) (EApp (EVar "fst") (EVar "pk"))) (EVar "PCo")) (EVar "t")))) (EVar "fieldTys"))))))) (EApp (EApp (EVar "zipL") (EVar "params")) (EApp (EApp (EVar "padAnns") (EVar "params")) (EVar "anns")))))))
 (DTypeSig true "variantPayload" (TyFun (TyCon "Variant") (TyCon "ConPayload")))
@@ -826,7 +829,7 @@ declPolarityKeys (_ :: rest) = declPolarityKeys rest
 (DTypeSig false "fieldTyOf" (TyFun (TyCon "Field") (TyCon "Ty")))
 (DFunDef false "fieldTyOf" ((PCon "Field" PWild (PVar "ty"))) (EVar "ty"))
 (DTypeSig true "seedParamPolarityFixpointScoped" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "Unit")))))
-(DFunDef false "seedParamPolarityFixpointScoped" ((PVar "mctx") (PVar "ds") (PVar "allDs")) (EBlock (DoLet false false (PVar "cur") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "dataParamPolarityRef") "value")) (DoLet false false (PVar "allKeyIndex") (EApp (EVar "tabKeyIndex") (EApp (EVar "declPolarityKeys") (EVar "allDs")))) (DoLet false false (PVar "curIndex") (EApp (EVar "tabKeyIndex") (EApp (EApp (EMethodRef "map") (EVar "fst")) (EApp (EApp (EVar "filterList") (ELam ((PVar "e")) (EApp (EApp (EVar "tabKeyIndexHas") (EVar "allKeyIndex")) (EApp (EVar "fst") (EVar "e"))))) (EVar "cur"))))) (DoLet false false (PVar "fresh") (EApp (EApp (EVar "filterList") (ELam ((PVar "d")) (EApp (EVar "not") (EApp (EApp (EVar "declHasPolarityEntry") (EVar "curIndex")) (EVar "d"))))) (EVar "allDs"))) (DoLet false false (PVar "full") (EApp (EApp (EVar "declEnvPolarityEntriesFix") (EVar "cur")) (EVar "fresh"))) (DoLet false false (PVar "keyIndex") (EApp (EVar "tabKeyIndex") (EApp (EVar "declPolarityKeys") (EVar "ds")))) (DoLet false false (PVar "kept") (EApp (EApp (EVar "filterList") (ELam ((PVar "e")) (EApp (EApp (EVar "tabKeyIndexHas") (EVar "keyIndex")) (EApp (EVar "fst") (EVar "e"))))) (EVar "full"))) (DoExpr (EApp (EApp (EVar "setRef") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "dataParamPolarityRef")) (EBinOp "++" (EVar "kept") (EVar "cur"))))))
+(DFunDef false "seedParamPolarityFixpointScoped" ((PVar "mctx") (PVar "ds") (PVar "allDs")) (EBlock (DoLet false false (PVar "cur") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "dataParamPolarityRef") "value")) (DoLet false false (PVar "allKeyIndex") (EApp (EVar "tabKeyIndex") (EApp (EVar "declPolarityKeys") (EVar "allDs")))) (DoLet false false (PVar "curIndex") (EApp (EVar "tabKeyIndex") (EApp (EApp (EMethodRef "map") (EVar "fst")) (EApp (EApp (EVar "filterList") (ELam ((PVar "e")) (EApp (EApp (EVar "tabKeyIndexHas") (EVar "allKeyIndex")) (EApp (EVar "fst") (EVar "e"))))) (EVar "cur"))))) (DoLet false false (PVar "fresh") (EApp (EApp (EVar "filterList") (ELam ((PVar "d")) (EApp (EVar "not") (EApp (EApp (EVar "declHasPolarityEntry") (EVar "curIndex")) (EVar "d"))))) (EVar "allDs"))) (DoLet false false (PVar "full") (EApp (EApp (EVar "declEnvPolarityEntriesFix") (EVar "cur")) (EVar "fresh"))) (DoLet false false (PVar "keyIndex") (EApp (EVar "tabKeyIndex") (EApp (EVar "declPolarityKeys") (EVar "ds")))) (DoLet false false (PVar "kept") (EApp (EApp (EVar "filterList") (ELam ((PVar "e")) (EApp (EApp (EVar "tabKeyIndexHas") (EVar "keyIndex")) (EApp (EVar "fst") (EVar "e"))))) (EVar "full"))) (DoExpr (EApp (EApp (EVar "pushPolarityEntries") (EVar "mctx")) (EVar "kept")))))
 (DTypeSig false "declHasPolarityEntry" (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "TabKey"))) (TyFun (TyCon "Decl") (TyCon "Bool"))))
 (DFunDef false "declHasPolarityEntry" ((PVar "index") (PVar "d")) (EMatch (EApp (EVar "declPolarityKeys") (EListLit (EVar "d"))) (arm (PList) () (EVar "False")) (arm (PCons (PVar "k") PWild) () (EApp (EApp (EVar "tabKeyIndexHas") (EMethodRef "index")) (EVar "k")))))
 (DTypeSig false "declPolarityKeys" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "TabKey"))))

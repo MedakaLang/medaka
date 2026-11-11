@@ -19,6 +19,9 @@ import frontend.name_scope.{
   bindingImporters,
   importedSurfaces,
   nameScopeOf,
+  nameScopeWith,
+  ownCollisions,
+  preludeNamesOf,
   scopeCollisions,
 }
 import frontend.parser.{parseLocated}
@@ -75,10 +78,11 @@ scopeOf mods src =
 
 -- A collision as (name, rungs, line of its span).
 collisionRows : NameScope -> List (String, (NameRung, NameRung), Int)
-collisionRows scope =
-  map
-    (c => (c.ncName, c.ncRungs, optionOr 0 (map locLine c.ncLoc)))
-    (scopeCollisions scope)
+collisionRows scope = collisionRowsOf (scopeCollisions scope)
+
+collisionRowsOf : List NameCollision -> List (String, (NameRung, NameRung), Int)
+collisionRowsOf =
+  map (c => (c.ncName, c.ncRungs, optionOr 0 (map locLine c.ncLoc)))
 
 locLine : Loc -> Int
 locLine (Loc _ line _ _ _) = line
@@ -526,5 +530,53 @@ test "the first prelude origin answers even when later origins differ" =
       expectEqual
         (Some (Bound RungPrelude (TargetValue "other" "value")))
         (bareBinding second "alias"),
+    ),
+  ]
+
+clashSrc : String
+clashSrc =
+  """
+import a.{foo}
+interface Sized a where
+  sz : a -> Int
+sz : Int
+sz = 1
+foo : Int
+foo = 2
+"""
+
+test "ownCollisions is the own-rung collisions of a scope with no imports" =
+  let prog = declsOf clashSrc
+  let own = collisionRowsOf (ownCollisions prog)
+  expectEach [
+    ("one own clash", expectEqual 1 (length own)),
+    (
+      "as the full scope reports it",
+      expectEqual (collisionRows (nameScopeOf prog [] prelude)) own,
+    ),
+  ]
+
+test "a scope against prebuilt prelude tables is the scope nameScopeOf builds" =
+  let prog = declsOf clashSrc
+  let surfaces = surfacesOf (knownOf [("a", valueA)]) prog
+  let direct = nameScopeOf prog surfaces prelude
+  let shared = nameScopeWith (preludeNamesOf prelude) prog surfaces
+  expectEach [
+    ("collisions", expectEqual (collisionRows direct) (collisionRows shared)),
+    (
+      "own",
+      expectEqual (bareBinding direct "sz") (bareBinding shared "sz"),
+    ),
+    (
+      "explicit",
+      expectEqual (bareBinding direct "foo") (bareBinding shared "foo"),
+    ),
+    (
+      "prelude",
+      expectEqual (bareBinding direct "filter") (bareBinding shared "filter"),
+    ),
+    (
+      "prelude method",
+      expectEqual (bareBinding direct "length") (bareBinding shared "length"),
     ),
   ]

@@ -189,6 +189,14 @@ trailer. It still produced a CRC error, so the gate read green, and the bug only
 sibling ISIZE test case failed with a CRC message that made no sense. Measured: appending the
 literal-character form to a 219-byte file produced 235 bytes, not 223.
 
+## [WT-AWK-INTERVAL] Awk interval expressions depend on the awk build
+
+Whether an awk regex honours `{n}` / `{n,m}` depends on the awk build, so gate scripts avoid
+interval expressions and repeat the atom instead. The precedent comment in
+`test/check_spec_clause_labels.sh` (~l.224-242) records one build that matched `[A-Z]{1,2}[0-9]+`
+against `WH4` as `H4`; `[A-Z][A-Z]?` matched `WH4` on the same input. The repo runs under
+mawk-as-awk boxes and macOS's non-gawk `awk`, so the portable form is the default.
+
 ## [T-PERRUN-COMMENTS] — full rule text
 
 *Full `AGENTS.md` text as of 2026-10-03, moved here verbatim when AGENTS.md was slimmed; AGENTS.md keeps the rule and the command.*
@@ -288,7 +296,8 @@ a free choice. Epic #2600; design `docs/ops/TESTING-ARCHITECTURE.md`.
 
 🛠️ **[WT-SKILL] Once `write-tests` has said a gate is the right vehicle, load the `gates`
 skill** for the authoring half — fixture/golden steps (`[WT-STEPS]`), the CI shard
-registration rule, and the dash-not-bash shell half (`[WT-DASH-PRINTF]`, `[WT-TIMEOUT]`).
+registration rule, and the dash-not-bash shell half (`[WT-DASH-PRINTF]`, `[WT-TIMEOUT]`,
+`[WT-AWK-INTERVAL]`).
 Add cases to the gate matching the stage changed (parser → `diff_compiler_parse*.sh`) —
 that is where a case goes, never the answer to which vehicle to use.
 

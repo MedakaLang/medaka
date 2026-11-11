@@ -16,6 +16,7 @@ collectLibsIn : String -> List String -> List (String, String)
 cycleChain : String -> List String -> List String
 cycleSite : List (String, String) -> List String -> String -> String -> <IO> Option (String, Loc)
 directImports : List Decl -> List String
+docSearchRoots : String -> String -> <IO> List String
 dropPathTriple : (String, String, List Decl) -> (String, List Decl)
 dropPrefix : Int -> String -> String
 entryModIdOf : List (String, List Decl) -> String
@@ -71,6 +72,7 @@ readModuleProgF : (String -> String -> Result ParseError (List Decl)) -> (String
 readSource : String -> <FileRead> Result String String
 readSourceE : String -> <FileRead> Result (Option String) String
 readStdinProgram : Unit -> <Stdin> Result String String
+readVerbTarget : String -> String -> <FileRead> Result String String
 relUnderRoots : List String -> String -> String
 resolveDepFile : List (String, String) -> String -> <IO> Option (String, String)
 retainParsed : Ref (Map String (List Decl)) -> List String -> Unit

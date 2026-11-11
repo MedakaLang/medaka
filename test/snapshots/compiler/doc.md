@@ -1,5 +1,5 @@
 # META
-source_lines=1843
+source_lines=1836
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/tools/doc.mdk — the native `medaka doc` documentation extractor.
@@ -1344,22 +1344,15 @@ mdName (ModuleDoc n _ _ _) = n
 -- extract entries + the module header, in one place so both modes see
 -- identical resolution behavior (S-doc-multimodule's per-module scheme fix
 -- included).
--- D-6 (#2306): the reference must not publish a name the RESOLVER rejects.
--- `resolve.internalExterns` is the guard list — a module that is neither part
--- of the standard library nor built with `--allow-internal` gets
--- `'<name>' is an internal-only primitive` for any of them — yet they were
--- rendered on the `runtime` page with signature and doc comment, telling the
--- reader to do something the compiler forbids.  The list is IMPORTED, not
--- copied: one source of truth, so a name added to the guard disappears from
--- the page in the same commit.  The filter applies only where the guard does
--- (the prelude-only `runtime` page), so a fixture that legitimately shows an
--- internal name on some other page is unaffected.
--- Extern names the reference page omits, in addition to `internalExterns`
--- (`isInternalExtern` checks both). Each is a compiler or harness internal
--- that the resolver does not guard. `__fallthrough__` appears in user programs
--- after desugar, so the guard must not cover it. This list is doc-only: it is
--- never imported by `resolve.mdk`, and it only trims what the reference page
--- renders.
+-- Extern names the prelude-only `runtime` page omits, on top of the resolver's
+-- `internalExterns`. `isInternalExtern` drops an extern found in either list.
+-- `dropInternalExterns` applies that test only when `primitiveLayer` holds,
+-- so every other page keeps these names.
+-- `internalExterns` is imported, not copied: a name added to the resolver
+-- guard leaves the page in the same change. Each name here is a compiler or
+-- harness internal that the resolver does not guard. `__fallthrough__` must
+-- stay out of the resolver guard, because desugar emits it into user programs.
+-- This list is doc-only: `resolve.mdk` never imports it.
 docOnlyExcluded : List String
 docOnlyExcluded = [
   "__fallthrough__",

@@ -935,7 +935,8 @@ resolveFieldAmbiguous mctx te fname owners =
 --     an `Oth` receiver and the filter lands on `Zed` with full confidence.
 --     Measured on `ada2bd57`: `(Oth …).x` went from a base-arm `exit 1` on
 --     check/run/build to `check` exit 0 and a BUILT BINARY printing `99` — a
---     loud→silent transition.  `narrowingBlockedByCtorSibling` below is the repair.
+--     loud→silent transition.  `fieldSelectionWellTyped` is the repair: the access selects the
+--     receiver's own type and that check rejects the withheld field.
 --   * It cannot turn nothing into something.  Every candidate is built by a
 --     SUCCESSFUL `lookupRecordByName`, and the fall-through is byte-for-byte the
 --     old expression, so no program that resolved to `None` here can now resolve to
@@ -956,35 +957,28 @@ resolveFieldOwnersNarrowed : ModuleCtx ->
   String ->
   List String ->
   Option (String, RecordInfo)
-resolveFieldOwnersNarrowed mctx te fname owners =
+resolveFieldOwnersNarrowed mctx te _fname owners =
   let rk = headTyconMono te
   narrowedPick
     mctx
-    rk
-    fname
     owners
     (dedupBy
       fieldDeclTypeKey
       (filterList (recordCandIsReceiverDecl rk) (ownerCandidates mctx owners)))
 
--- The singleton gate, plus the guard the comparator's granularity requires.  A
--- lone survivor is trusted ONLY when the receiver's type does not also have a
--- named-field constructor that withholds this field: a value of type `T` carries no
--- static constructor tag, so where two constructors of `T` disagree about `fname`
--- the receiver's TYPE cannot say which layout applies, and selecting is guessing.
--- Anything else — zero survivors, several survivors, or a blocked singleton —
--- returns the pre-narrowing answer byte-for-byte, the same `_ =>` fall-through the
--- original arm had.
+-- The singleton gate.  A lone survivor IS the receiver's declaring type, so it is
+-- the answer even when a sibling constructor of that type withholds the field: the
+-- choice among owners is made by the receiver's type alone, never by how an
+-- unrelated owner is spelled, and `fieldSelectionWellTyped` then rejects the
+-- withheld field at that type.  Zero or several survivors return the
+-- pre-narrowing answer byte-for-byte, the same `_ =>` fall-through the original
+-- arm had.
 narrowedPick : ModuleCtx ->
-  Option HeadKey ->
-  String ->
   List String ->
   List (String, RecordInfo) ->
   Option (String, RecordInfo)
-narrowedPick mctx rk fname _ [(k, ri)]
-  | not (narrowingBlockedByCtorSibling mctx rk fname k) = Some (k, ri)
-narrowedPick mctx _ _ owners _ =
-  pairRecordByName mctx (optionOr "" (head owners))
+narrowedPick _ _ [(k, ri)] = Some (k, ri)
+narrowedPick mctx owners _ = pairRecordByName mctx (optionOr "" (head owners))
 
 -- Is there ANOTHER registered named-field constructor sharing the survivor's
 -- RESULT head that does NOT declare `fname`?  That is precisely the

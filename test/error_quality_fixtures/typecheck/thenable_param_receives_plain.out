@@ -5,3 +5,4 @@ error: test/error_quality_fixtures/typecheck/thenable_param_receives_plain.mdk:7
   |
 7 | main = println (g discard)
   |                   ^
+  help: `a Unit` is a value whose type implements `Thenable`, and `Unit` is not

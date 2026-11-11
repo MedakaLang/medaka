@@ -40,7 +40,11 @@ import support.ordmap.{
 }
 import support.util.{anyList, filterList, listLen, reverseL, zipL}
 import list.{indexed, sortOn}
-import types.invocation_basis.{paramPolaritiesIn}
+import types.invocation_basis.{
+  paramPolaritiesIn,
+  pushPolarityEntries,
+  pushPolarityEntry,
+}
 import support.scc.{tarjanSCCs}
 
 -- ── the VARIANCE seed chain (#1098, #1121) ────────────────────
@@ -358,8 +362,7 @@ recordParamPolarities : ModuleCtx ->
   Unit
 recordParamPolarities mctx o name pols =
   let entry = (tyTabKey o name, map publishedPolarity pols)
-  mctx.mcCells.dataParamPolarityRef :=
-    entry :: mctx.mcCells.dataParamPolarityRef.value
+  pushPolarityEntry mctx entry
 
 -- Per-parameter variance, inferred from constructor field occurrences.  Mirrors
 -- the kind pass's shape: one pass over `payloadAstTypes`, positional result.
@@ -557,7 +560,7 @@ seedParamPolarityFixpointScoped mctx ds allDs =
   let full = declEnvPolarityEntriesFix cur fresh
   let keyIndex = tabKeyIndex (declPolarityKeys ds)
   let kept = filterList (e => tabKeyIndexHas keyIndex (fst e)) full
-  mctx.mcCells.dataParamPolarityRef := kept ++ cur
+  pushPolarityEntries mctx kept
 
 declHasPolarityEntry : OrdMap (List TabKey) -> Decl -> Bool
 declHasPolarityEntry index d = match declPolarityKeys [d]
