@@ -1,5 +1,5 @@
 # META
-source_lines=4816
+source_lines=4815
 stages=DESUGAR,MARK
 # SOURCE
 import support.diag_codes.{DiagCode(..), codeText}
@@ -1373,7 +1373,7 @@ runTargetGate jsonMode rel target pathMap mods analysis =
         True => runAbortJson (map rel (foldTargetDiags target src ds []))
         False => runAbort (joinNl (map (ppTargetDiag target src) ds))
 
--- ── `run`'s pre-positional flags: ONE roster (#4058) ─────────────────────────
+-- ── `run`'s pre-positional flags: ONE roster ─────────────────────────────────
 -- Every reader of `run`'s prefix (`runArgvFilter`, `runTargetGo`, `runFlagGiven`)
 -- goes through `runPreHead`, so a flag is spelled here and nowhere else. An
 -- entry is (name, takes a value): a valued flag is spelled `NAME VALUE` or
@@ -1403,10 +1403,9 @@ runPreHead (x :: rest) = match lookupAssoc x runPreFlags
 -- The `NAME=VALUE` spelling of a valued flag, split into its name and value.
 runPreGlued : String -> Option (String, String)
 runPreGlued x =
-  match filter (p => snd p && startsWith (fst p ++ "=") x) runPreFlags
-    (nm, _) :: _ =>
-      Some (nm, stringSlice (stringLength nm + 1) (stringLength x) x)
-    [] => None
+  map
+    ((nm, _) => (nm, stringSlice (stringLength nm + 1) (stringLength x) x))
+    (find (p => snd p && startsWith (fst p ++ "=") x) runPreFlags)
 
 -- ── `run`'s argv filter — TrailingRaw semantics (S-5, #2355 residual B) ────
 -- S-cli-onto-args (#2355) migrated every other verb onto `stdlib/args.mdk`.
@@ -4994,7 +4993,7 @@ runMcpServerFromEnv _ =
 (DFunDef false "runPreHead" ((PList)) (EVar "None"))
 (DFunDef false "runPreHead" ((PCons (PVar "x") (PVar "rest"))) (EMatch (EApp (EApp (EVar "lookupAssoc") (EVar "x")) (EVar "runPreFlags")) (arm (PCon "Some" (PCon "False")) () (EApp (EVar "Some") (ETuple (EVar "x") (EVar "None") (EVar "rest")))) (arm (PCon "Some" (PCon "True")) () (EMatch (EVar "rest") (arm (PCons (PVar "v") (PVar "after")) () (EApp (EVar "Some") (ETuple (EVar "x") (EApp (EVar "Some") (EVar "v")) (EVar "after")))) (arm (PList) () (EVar "None")))) (arm (PCon "None") () (EApp (EApp (EVar "map") (ELam ((PTuple (PVar "nm") (PVar "v"))) (ETuple (EVar "nm") (EApp (EVar "Some") (EVar "v")) (EVar "rest")))) (EApp (EVar "runPreGlued") (EVar "x"))))))
 (DTypeSig false "runPreGlued" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyCon "String")))))
-(DFunDef false "runPreGlued" ((PVar "x")) (EMatch (EApp (EApp (EVar "filter") (ELam ((PVar "p")) (EBinOp "&&" (EApp (EVar "snd") (EVar "p")) (EApp (EApp (EVar "startsWith") (EBinOp "++" (EApp (EVar "fst") (EVar "p")) (ELit (LString "=")))) (EVar "x"))))) (EVar "runPreFlags")) (arm (PCons (PTuple (PVar "nm") PWild) PWild) () (EApp (EVar "Some") (ETuple (EVar "nm") (EApp (EApp (EApp (EVar "stringSlice") (EBinOp "+" (EApp (EVar "stringLength") (EVar "nm")) (ELit (LInt 1)))) (EApp (EVar "stringLength") (EVar "x"))) (EVar "x"))))) (arm (PList) () (EVar "None"))))
+(DFunDef false "runPreGlued" ((PVar "x")) (EApp (EApp (EVar "map") (ELam ((PTuple (PVar "nm") PWild)) (ETuple (EVar "nm") (EApp (EApp (EApp (EVar "stringSlice") (EBinOp "+" (EApp (EVar "stringLength") (EVar "nm")) (ELit (LInt 1)))) (EApp (EVar "stringLength") (EVar "x"))) (EVar "x"))))) (EApp (EApp (EVar "find") (ELam ((PVar "p")) (EBinOp "&&" (EApp (EVar "snd") (EVar "p")) (EApp (EApp (EVar "startsWith") (EBinOp "++" (EApp (EVar "fst") (EVar "p")) (ELit (LString "=")))) (EVar "x"))))) (EVar "runPreFlags"))))
 (DTypeSig false "runArgvFilter" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "runArgvFilter" ((PVar "argv")) (EMatch (EApp (EVar "runPreHead") (EVar "argv")) (arm (PCon "Some" (PTuple PWild PWild (PVar "rest"))) () (EApp (EVar "runArgvFilter") (EVar "rest"))) (arm (PCon "None") () (EVar "argv"))))
 (DTypeSig false "runTargetFlag" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "Option") (TyCon "String"))))
@@ -5556,7 +5555,7 @@ runMcpServerFromEnv _ =
 (DFunDef false "runPreHead" ((PList)) (EVar "None"))
 (DFunDef false "runPreHead" ((PCons (PVar "x") (PVar "rest"))) (EMatch (EApp (EApp (EVar "lookupAssoc") (EVar "x")) (EVar "runPreFlags")) (arm (PCon "Some" (PCon "False")) () (EApp (EVar "Some") (ETuple (EVar "x") (EVar "None") (EVar "rest")))) (arm (PCon "Some" (PCon "True")) () (EMatch (EVar "rest") (arm (PCons (PVar "v") (PVar "after")) () (EApp (EVar "Some") (ETuple (EVar "x") (EApp (EVar "Some") (EVar "v")) (EVar "after")))) (arm (PList) () (EVar "None")))) (arm (PCon "None") () (EApp (EApp (EMethodRef "map") (ELam ((PTuple (PVar "nm") (PVar "v"))) (ETuple (EVar "nm") (EApp (EVar "Some") (EVar "v")) (EVar "rest")))) (EApp (EVar "runPreGlued") (EVar "x"))))))
 (DTypeSig false "runPreGlued" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyCon "String")))))
-(DFunDef false "runPreGlued" ((PVar "x")) (EMatch (EApp (EApp (EMethodRef "filter") (ELam ((PVar "p")) (EBinOp "&&" (EApp (EVar "snd") (EVar "p")) (EApp (EApp (EVar "startsWith") (EBinOp "++" (EApp (EVar "fst") (EVar "p")) (ELit (LString "=")))) (EVar "x"))))) (EVar "runPreFlags")) (arm (PCons (PTuple (PVar "nm") PWild) PWild) () (EApp (EVar "Some") (ETuple (EVar "nm") (EApp (EApp (EApp (EVar "stringSlice") (EBinOp "+" (EApp (EVar "stringLength") (EVar "nm")) (ELit (LInt 1)))) (EApp (EVar "stringLength") (EVar "x"))) (EVar "x"))))) (arm (PList) () (EVar "None"))))
+(DFunDef false "runPreGlued" ((PVar "x")) (EApp (EApp (EMethodRef "map") (ELam ((PTuple (PVar "nm") PWild)) (ETuple (EVar "nm") (EApp (EApp (EApp (EVar "stringSlice") (EBinOp "+" (EApp (EVar "stringLength") (EVar "nm")) (ELit (LInt 1)))) (EApp (EVar "stringLength") (EVar "x"))) (EVar "x"))))) (EApp (EApp (EDictApp "find") (ELam ((PVar "p")) (EBinOp "&&" (EApp (EVar "snd") (EVar "p")) (EApp (EApp (EVar "startsWith") (EBinOp "++" (EApp (EVar "fst") (EVar "p")) (ELit (LString "=")))) (EVar "x"))))) (EVar "runPreFlags"))))
 (DTypeSig false "runArgvFilter" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "runArgvFilter" ((PVar "argv")) (EMatch (EApp (EVar "runPreHead") (EVar "argv")) (arm (PCon "Some" (PTuple PWild PWild (PVar "rest"))) () (EApp (EVar "runArgvFilter") (EVar "rest"))) (arm (PCon "None") () (EVar "argv"))))
 (DTypeSig false "runTargetFlag" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "Option") (TyCon "String"))))
