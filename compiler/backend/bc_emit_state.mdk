@@ -24,6 +24,13 @@ public export data DictionaryLayout = DictionaryLayout {
   requirements : Int,
 }
 public export data MethodLayout = MethodLayout { field : Int, contexts : Int }
+public export data StaticMethod = StaticMethod {
+  iface : String,
+  arity : Int,
+  target : Int,
+  contexts : Int,
+  requirements : Int,
+}
 public export data EmitState = EmitState {
   binderTypes : Ref BinderTypeTable,
   units : Ref (List FunctionUnit),
@@ -44,6 +51,7 @@ public export data EmitState = EmitState {
   constructors : Ref (M.Map String (Int, Int)),
   dictionaries : Ref (M.Map String DictionaryLayout),
   methods : Ref (M.Map (String, String) MethodLayout),
+  staticMethods : Ref (M.Map (String, String) StaticMethod),
   receivers : Ref (M.Map String (String, Int, Int)),
 }
 public export data FunctionEmit = FunctionEmit {
@@ -75,6 +83,7 @@ newState () =
     (Ref 1)
     (Ref [])
     (Ref 0)
+    (Ref empty)
     (Ref empty)
     (Ref empty)
     (Ref empty)

@@ -128,8 +128,20 @@ slotWrapper state groups key iface supers requirements slots slot callee =
     else do
       if callee.inherited then
         receiver state info slot.contextDicts supers slots
+      else if M.has (key, slot.method) !state.staticMethods then
+        fault key "duplicate static method implementation"
       else
-        Ok ()
+        Ok
+          (state.staticMethods :=
+            M.set
+              (key, slot.method)
+              (StaticMethod
+                iface
+                slot.valueArity
+                info.target
+                slot.contextDicts
+                cells)
+              !state.staticMethods)
       let arity = 1 + slot.contextDicts + values
       let cellLoads =
         if callee.inherited then

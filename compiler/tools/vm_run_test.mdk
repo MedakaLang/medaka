@@ -42,6 +42,41 @@ test "VM CLI executes output effects once" =
     putStrLn "🐟"
   """ ["hé🐟\n"]
 
+test "VM CLI calls concrete methods without unused superclass witnesses" = expectAll
+  [
+    runCase "main = filter (x => x % 2 == 1) [1, 2, 3, 4, 5]" ["[1, 3, 5]\n"],
+    runCase
+      """
+    import list.{sortBy}
+    main = (sortBy compare [3, 1, 4, 1], sortBy compare ["pear", "apple"])
+    """
+      ["([1, 1, 3, 4], [apple, pear])\n"],
+    runCase """
+    below = compare 3
+    main = (below 4, below 3, below 2)
+    """ [
+      "(Lt, Eq, Gt)\n",
+    ],
+  ]
+
+test "VM static methods separate context and instance prerequisites" = runCase
+  """
+  data Box a = Box a
+  interface Flip a where
+    invert : a -> a
+  impl Flip Bool where
+    invert x = not x
+  impl Flip Int where
+    invert x = x + 10
+  interface Mix a where
+    mix : Flip b => a -> b -> (a, b)
+  impl Mix (Box a) requires Flip a where
+    mix (Box x) y = (Box (invert x), invert y)
+  main = match mix (Box True) 2
+    (Box x, y) => (x, y)
+  """
+  ["(False, 12)\n"]
+
 test "VM CLI rejects unavailable operations before effects" = withScratchDir
   (dir =>
     let path = dir ++ "/main.mdk"

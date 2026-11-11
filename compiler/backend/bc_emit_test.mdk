@@ -19,9 +19,9 @@ import types.annotate.{annotateProgram}
 import types.typecheck.{defaultDriveInputs, elaborateOneFacts}
 import frontend.parser.{parse}
 import frontend.desugar.{desugar}
-import frontend.ast.{Lit(..), Loc(..)}
+import frontend.ast.{Lit(..), Loc(..), Route(..)}
 import ir.core_ir_lower.{lowerProgramEmitWith}
-import ir.core_ir.{CProgram(..), CExpr(..)}
+import ir.core_ir.{CProgram(..), CExpr(..), MethodEvidence}
 import ir.core_walk.{rewriteProgram}
 import string.{join, contains}
 import map as M
@@ -1129,19 +1129,25 @@ test "declared Cons and Nil remain constructors rather than builtin list values"
   ])
 
 compileTyped : String -> Result EmitFault BytecodeObject
-compileTyped source =
+compileTyped = compileTypedWith (cp => cp)
+
+compileTypedWith : (CProgram -> CProgram) ->
+  String ->
+  Result EmitFault BytecodeObject
+compileTypedWith transform source =
   let (decls, facts) = elaborateOneFacts defaultDriveInputs [] [] (
     "sample",
     desugar (parse source),
   )
-  let cp = lowerProgramEmitWith { facts | pfInitOrders = None } decls
+  let cp =
+    transform (lowerProgramEmitWith { facts | pfInitOrders = None } decls)
   emitObject
     RawUnchecked
     "sample"
     cp
     (buildEmitPlan VmBackend PreludeFreeRuntime cp)
 
-test "bytecode dictionaries compile a typed supplied method through its canonical slot" =
+test "bytecode supplied methods call their selected implementation directly" =
   match (compileTyped
     "interface Identity a where\n  identity : a -> a\nimpl Identity Bool where\n  identity x = if x then False else True\nmain = identity True\n")
     Err fault => fail (display fault)
@@ -1153,21 +1159,51 @@ test "bytecode dictionaries compile a typed supplied method through its canonica
             DictionaryTemplate _ _ [_] 0 0 => True
             _ => False)
           (object : BytecodeObject).references),
-      expectTrue
+      expectFalse
         (any
-          (index =>
-            any
-              (instruction => match instruction
-                Instruction 97 [_, 0] => True
-                _ => False)
-              (instructions object index))
-          [0..length object.functions]),
+          (instruction => match instruction
+            Instruction 97 _ | Instruction 99 _ => True
+            _ => False)
+          (namedInstructions object "main")),
     ]
 
 withTypedObject : String -> (BytecodeObject -> Expectation) -> Expectation
 withTypedObject source check = match compileTyped source
   Err fault => fail (display fault)
   Ok object => check object
+
+test "static methods refuse mismatched identity, arity and missing prerequisites" =
+  let source =
+    "data Box a = Box a\ninterface Flip a where\n  flip : a -> a\nimpl Flip Bool where\n  flip x = if x then False else True\nimpl Flip (Box a) requires Flip a where\n  flip (Box x) = Box (flip x)\nmain = flip (Box True)\n"
+  let corrupt change = compileTypedWith (rewriteMethodEvidence change) source
+  expectAll [
+    expectErrContains
+      "missing declaration fact [wrong#flip]"
+      (corrupt (evidence => { evidence | meIface = "wrong" })),
+    expectErrContains
+      "static method evidence disagrees"
+      (corrupt (evidence => { evidence | meArity = evidence.meArity + 1 })),
+    expectErrContains
+      "static method evidence disagrees"
+      (corrupt (evidence => { evidence | mePrereqs = [] })),
+  ]
+
+rewriteMethodEvidence : (MethodEvidence -> MethodEvidence) ->
+  CProgram ->
+  CProgram
+rewriteMethodEvidence change = rewriteProgram (expr => match expr
+  CMethod name evidence => CMethod name (change evidence)
+  _ => expr)
+
+test "inherited defaults still require their superclass witnesses" =
+  let source =
+    "interface Base a where\n  base : a -> a\nimpl Base Bool where\n  base x = if x then False else True\ninterface Derived a requires Base a where\n  derived : a -> a\n  derived x = base x\nimpl Derived Bool where\nmain = derived True\n"
+  let corrupt = rewriteMethodEvidence (evidence => match evidence.meDispatch
+    RKey key reqs _ => { evidence | meDispatch = RKey key reqs [] }
+    _ => evidence)
+  expectErrContains
+    "dictionary route disagrees with template witness counts"
+    (compileTypedWith corrupt source)
 
 test "bytecode dictionaries separate instance prerequisites from method contexts" = withTypedObject
   "data Box a = Box a\ninterface Flip a where\n  flip : a -> a\nimpl Flip Bool where\n  flip x = if x then False else True\nimpl Flip (Box a) requires Flip a where\n  flip (Box x) = Box (flip x)\ninterface Use a where\n  use : Flip a => a -> a\nimpl Use (Box a) where\n  use x = flip x\nmain = use (Box True)\n"
@@ -1246,9 +1282,7 @@ applicationOrder code =
 test "bytecode dictionaries evaluate arguments before applying an eta-short method" = withTypedObject
   "interface Flip a where\n  flip : a -> a\nimpl Flip Bool where\n  flip = x => if x then False else True\nargument : Bool -> Bool\n@noinline\nargument x = if x then False else True\nmain = flip (argument True)\n"
   (object => expectAll [
-    expectEqual
-      [29, 99, 32]
-      (applicationOrder (namedInstructions object "main")),
+    expectEqual [29, 32] (applicationOrder (namedInstructions object "main")),
     expectEqual (Ok ()) (validateObject object),
   ])
 

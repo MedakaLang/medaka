@@ -3,6 +3,7 @@ import backend.bc_frames.{FrameRead, FramedNode}
 import frontend.ast.{Route(..)}
 import ir.core_ir.{MethodEvidence, receiverEvidence}
 import map as M
+import list.{take}
 
 data Witnesses = Witnesses {
   reads : M.Map String FrameRead,
@@ -116,6 +117,53 @@ emitMethod : (FrameRead -> Result EmitFault Unit) ->
   Bool ->
   Result EmitFault Unit
 emitMethod read state output node name evidence arguments tail =
+  match evidence.meDispatch
+    RKey key _ _ => match M.get (key, name) !state.staticMethods
+      Some target =>
+        emitStaticMethod read state output node target evidence arguments tail
+      None =>
+        emitDictionaryMethod read state output node name evidence arguments tail
+    _ =>
+      emitDictionaryMethod read state output node name evidence arguments tail
+
+emitStaticMethod : (FrameRead -> Result EmitFault Unit) ->
+  EmitState ->
+  FunctionEmit ->
+  FramedNode ->
+  StaticMethod ->
+  MethodEvidence ->
+  List Int ->
+  Bool ->
+  Result EmitFault Unit
+emitStaticMethod read state output node target evidence arguments tail =
+  if target.iface /= evidence.meIface
+    || target.arity /= evidence.meArity
+    || target.contexts /= length evidence.meContext
+    || target.requirements > length evidence.mePrereqs then
+    failure output "static method evidence disagrees with implementation"
+  else do
+    let inputs = witnesses read node.reads
+    let routes =
+      evidence.meContext ++ take target.requirements evidence.mePrereqs
+    let _ = instruction output 7 [target.target, 0]
+    emitRoutes state output inputs routes
+    let _ = map (slot => instruction output 1 [slot]) arguments
+    Ok
+      (instruction
+        output
+        (if tail then 34 else 32)
+        [length routes + length arguments])
+
+emitDictionaryMethod : (FrameRead -> Result EmitFault Unit) ->
+  EmitState ->
+  FunctionEmit ->
+  FramedNode ->
+  String ->
+  MethodEvidence ->
+  List Int ->
+  Bool ->
+  Result EmitFault Unit
+emitDictionaryMethod read state output node name evidence arguments tail =
   match evidence.meDispatch
     RNone | RScalar _ =>
       failure output "method receiver dispatch is not supported yet"
