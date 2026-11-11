@@ -25,8 +25,12 @@ backend.extern_catalog
 backend.extern_requirements
 backend.global_plan
 backend.impl_groups
+backend.llvm_preamble
 backend.llvm_symbol_names
+backend.llvm_symbols
+backend.native_call_plan
 backend.package_identity
+backend.runtime_c_abi
 backend.runtime_layout
 backend.trmc_analysis
 backend.wasm_demand
@@ -36,6 +40,7 @@ backend.wasm_reach
 backend.wasm_symbol_names
 backend.wasm_symbols
 driver.loader
+driver.main_autoprint
 frontend.ast
 frontend.ast_codec
 frontend.ast_walk
@@ -90,6 +95,7 @@ support.stage_count
 support.symbol_encoding
 support.symbol_origin
 support.util
+tools.vm_run
 types.capability_manifest
 types.chain_key
 types.dispatch_keys

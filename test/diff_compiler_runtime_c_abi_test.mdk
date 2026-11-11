@@ -1,4 +1,7 @@
-import test.{Expectation, expectAll, expectAtLeast, expectEqual, fail, pass}
+import test.{
+  Expectation, expectAll, expectAtLeast, expectEqual, expectEach,
+  expectTextContainsAll, fail, pass
+}
 import test_process.{medakaBin, medakaRoot, boundedVerb, withScratchDir}
 import list.{head, last}
 import string as S
@@ -450,21 +453,43 @@ test "runtime refuses programs from an older native ABI" =
   withScratchDir runtimeProgramAbi
 
 arrayAllocationCases : String -> <Exec, IO> Expectation
-arrayAllocationCases binary = expectAll [
-  expectEqual (Ok (0, "array ok\n", "")) (boundedVerb binary ["normal"]),
-  expectEqual
-    (Ok (1, "", "runtime error [E-PANIC]: arrayMake: invalid array length\n"))
-    (boundedVerb binary ["negative"]),
-  expectEqual
-    (Ok (1, "", "runtime error [E-PANIC]: arrayMake: array size overflow\n"))
-    (boundedVerb binary ["overflow"]),
-  expectEqual
-    (Ok (1, "", "runtime error [E-PANIC]: arrayMake: array size overflow\n"))
-    (boundedVerb binary ["maximum"]),
-  expectEqual
-    (Ok (1, "", "runtime error [E-PANIC]: arrayMake: allocation failed\n"))
-    (boundedVerb binary ["failure"]),
-]
+arrayAllocationCases binary =
+  expectAll
+    (map
+      (prefix => expectAll [
+        expectEqual
+          (Ok (0, "array ok\n", ""))
+          (boundedVerb binary [prefix ++ "normal"]),
+        expectEqual
+          (Ok (
+            1,
+            "",
+            "runtime error [E-PANIC]: arrayMake: invalid array length\n",
+          ))
+          (boundedVerb binary [prefix ++ "negative"]),
+        expectEqual
+          (Ok (
+            1,
+            "",
+            "runtime error [E-PANIC]: arrayMake: array size overflow\n",
+          ))
+          (boundedVerb binary [prefix ++ "overflow"]),
+        expectEqual
+          (Ok (
+            1,
+            "",
+            "runtime error [E-PANIC]: arrayMake: array size overflow\n",
+          ))
+          (boundedVerb binary [prefix ++ "maximum"]),
+        expectEqual
+          (Ok (
+            1,
+            "",
+            "runtime error [E-PANIC]: arrayMake: allocation failed\n",
+          ))
+          (boundedVerb binary [prefix ++ "failure"]),
+      ])
+      ["", "raw-"])
 
 arrayAllocationAt : String -> String -> String -> <Exec, IO> Expectation
 arrayAllocationAt dir runtime opt =
@@ -497,3 +522,73 @@ arrayAllocation dir =
 
 test "array allocation rejects invalid sizes and allocator failure before writing" =
   withScratchDir arrayAllocation
+
+arrayBuilderCase : String ->
+  Int ->
+  String ->
+  List String ->
+  <Exec, IO, FileRead, FileWrite> Expectation
+arrayBuilderCase source status output messages = withScratchDir (dir =>
+  let path = dir ++ "/main.mdk"
+  let binary = dir ++ "/program"
+  let grade result = match result
+    Err error => fail error
+    Ok (code, out, err) => expectAll [
+      expectEqual status code,
+      expectEqual output out,
+      if isEmpty messages then
+        expectEqual "" err
+      else
+        expectTextContainsAll messages err,
+    ]
+  match writeFile path source
+    Err error => fail error
+    Ok () =>
+      let interpreted =
+        map
+          (engine => (
+            engine,
+            grade (boundedVerb (medakaBin ()) ["run", "--engine", engine, path]),
+          ))
+          ["eval", "vm"]
+      let native =
+        match boundedVerb (medakaBin ()) ["build", path, "-o", binary]
+          Err error => fail error
+          Ok (0, _, "") => grade (boundedVerb binary [])
+          Ok (code, out, err) =>
+            fail "array builder did not compile: \{code}: \{out}\{err}"
+      expectEach (interpreted ++ [("native", native)]))
+
+test "array builders validate lengths before callbacks on every native engine" = expectAll
+  [
+    arrayBuilderCase
+      "main = arrayLength (arrayMakeWith (-1) (i => panic \"callback ran\"))"
+      1
+      ""
+      ["E-PANIC", "arrayMake: invalid array length"],
+    arrayBuilderCase
+      "main = arrayLength (arrayMakeWith 2305843009213693952 (i => panic \"callback ran\"))"
+      1
+      ""
+      ["E-PANIC", "arrayMake: array size overflow"],
+    arrayBuilderCase
+      "main = arrayLength (arrayMakeWith 0 (i => panic \"callback ran\"))"
+      0
+      "0\n"
+      [],
+    arrayBuilderCase
+      "main = let seen = Ref 0 in let xs = arrayMakeWith 4 (i => let _ = setRef seen (!seen * 10 + i) in i + 10) in (!seen, toList xs)"
+      0
+      "(123, [10, 11, 12, 13])\n"
+      [],
+    arrayBuilderCase
+      "import array as A\nmain = length (A.makeWith (-1) (i => i))"
+      0
+      "0\n"
+      [],
+    arrayBuilderCase
+      "main = (arrayLength [|3..2|], arrayLength [|3..=2|], toList [|2..=4|])"
+      0
+      "(0, 0, [2, 3, 4])\n"
+      [],
+  ]

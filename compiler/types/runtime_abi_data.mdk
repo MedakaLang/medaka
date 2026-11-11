@@ -473,11 +473,12 @@ runtimeAbiRows = [
   (
     "vmLoadObject",
     CallableShape {
-      writtenValueArity = 1,
-      loweredCoreArity = 1,
-      parameterHeads = ["ByteBlock"],
+      writtenValueArity = 2,
+      loweredCoreArity = 2,
+      parameterHeads = ["ByteBlock", "List"],
       resultHead = "Result",
-      canonicalSignature = "v1:ByteBlock -> <IO> Result String VmProgram",
+      canonicalSignature =
+        "v1:ByteBlock -> List String -> <IO> Result String VmProgram",
     },
   ),
   (

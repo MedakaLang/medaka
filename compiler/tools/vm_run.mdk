@@ -1,0 +1,131 @@
+import backend.native_call_plan.{nativeCalls, NativeCall}
+import map as M
+import driver.main_autoprint.{
+  mainEntryKey, executedMainRequirement, factsForExecutedTrees
+}
+import types.typecheck.{checkedFfiExternTypeNamesModules}
+import types.tc_types.{DriveOutputs}
+import types.program_facts.{withCheckedExternSources}
+import types.capability_manifest.{EntryKey(..)}
+import backend.bc_emit.{emitProgramObject}
+import backend.bc_object.{
+  BytecodeObject, FunctionCode, Reference(..), encodeObject
+}
+import backend.emit_plan.{buildEmitPlan}
+import backend.emit_target.{Backend(..)}
+import backend.dispatch_reach.{reachClosedProgram}
+import backend.extern_catalog.{runtimeDomain}
+import frontend.ast.{Decl, externDecls}
+import types.program_facts.{ProgramFacts(..), withSymbolOrigins}
+import types.private_mangle.{mangleUnitsEvFor}
+import types.capability_manifest.{ManifestRequirement}
+import ir.core_ir_lower.{lowerProgramEmitWith}
+import ir.core_ir.{
+  CProgram(..), CBind(..), DeclFacts, originModule, isModuleMain
+}
+import ir.dce.{dceFilter, valueRoots}
+import bytes as B
+
+entryIndex : String -> DeclFacts -> List FunctionCode -> Result String Int
+entryIndex owner facts functions = go 0 functions None
+  where
+    go _ [] None = Err "VM object has no main entry"
+    go _ [] (Some index) = Ok index
+    go index (entry :: rest) found =
+      let name = (entry : FunctionCode).name
+      if isModuleMain facts name
+        && originModule facts name == owner then match found
+        Some _ => Err "VM object has ambiguous main origins"
+        None => go (index + 1) rest (Some index)
+      else
+        go (index + 1) rest found
+
+export
+compilePreparedVm : ManifestRequirement ->
+  String ->
+  List Decl ->
+  ProgramFacts ->
+  List Decl ->
+  List (String, List Decl) ->
+  Result String (BytecodeObject, Int)
+compilePreparedVm requirement owner runtime facts core modules = do
+  let (coreD, modulesD, origins) = mangleUnitsEvFor facts.pfSibling core modules
+  let loweredFacts = withSymbolOrigins origins facts
+  let declarations = coreD ++ flatMap snd modulesD
+  let unreached = lowerProgramEmitWith loweredFacts (dceFilter declarations)
+  let (CProgram bindings _ _ _ _ sourceFacts) = unreached
+  let entries =
+    flatMap
+      ((CBind name _ _ _) =>
+        if isModuleMain sourceFacts name
+          && originModule sourceFacts name == owner then
+          [name]
+        else
+          [])
+      bindings
+  let initializers =
+    filter
+      (name => not (isModuleMain sourceFacts name))
+      (valueRoots declarations)
+  let program = reachClosedProgram (entries ++ initializers) unreached
+  let domain = runtimeDomain (externDecls runtime)
+  object <- mapErr
+    display
+    (emitProgramObject
+      requirement
+      owner
+      program
+      (buildEmitPlan VmBackend domain program))
+  let (CProgram _ _ _ _ _ declared) = program
+  entry <- entryIndex owner declared object.functions
+  Ok (object, entry)
+
+export
+runScalarObject : (BytecodeObject, Int, Int) -> <IO> Result String String
+runScalarObject = runScalarWithArgs []
+
+runScalarWithArgs : List String ->
+  (BytecodeObject, Int, Int) ->
+  <IO> Result String String
+runScalarWithArgs arguments (object, entry, kind) = do
+  available <- mapErr display nativeCalls
+  let names = M.fromList (map ((call : NativeCall) => (call.key, ())) available)
+  _ <- checkRuntimeExterns names object.references
+  bytes <- mapErr display (encodeObject object)
+  program <- vmLoadObject (B.lendByteBlockUnsafe bytes) arguments
+  vmRunScalar program entry kind
+
+export
+runExecutedVm : List String ->
+  DriveOutputs ->
+  List Decl ->
+  ProgramFacts ->
+  (List Decl, List (String, List Decl)) ->
+  <IO> Result String Unit
+runExecutedVm arguments outputs runtime facts (core, modules) = do
+  let externFacts =
+    withCheckedExternSources
+      checkedFfiExternTypeNamesModules
+      outputs
+      core
+      modules
+      facts
+  let (EntryKey owner _) = mainEntryKey modules
+  (object, entry) <- compilePreparedVm
+    (executedMainRequirement modules)
+    owner
+    runtime
+    (factsForExecutedTrees externFacts modules)
+    core
+    modules
+  _ <- runScalarWithArgs arguments (object, entry, 11)
+  Ok ()
+
+checkRuntimeExterns : M.Map String Unit -> List Reference -> Result String Unit
+checkRuntimeExterns _ [] = Ok ()
+checkRuntimeExterns names ((RuntimeExtern name) :: rest) =
+  if M.has name names then
+    checkRuntimeExterns names rest
+  else
+    Err ("unsupported runtime extern: " ++ name)
+checkRuntimeExterns names (_ :: rest) = checkRuntimeExterns names rest

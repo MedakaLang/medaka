@@ -1,3 +1,7 @@
+import tools.run_args.{
+  RunEngine(..), runEngine, runArgvFilter, runTargetFlag, runFlagGiven
+}
+import tools.vm_run.{runExecutedVm}
 import support.diag_codes.{DiagCode(..), codeText}
 import driver.main_autoprint.{executedMainInputs}
 import types.capability_manifest.{
@@ -702,7 +706,7 @@ usage _ =
     (stringConcat [
       "medaka. A functional language compiler\n", "\n", "Usage:\n",
       "  medaka                    Show this message\n",
-      "  medaka run [--json] [--allow-internal] [--release] <file.mdk | -> [args...]   Type-check and run a program\n",
+      "  medaka run [--json] [--allow-internal] [--release] [--engine eval|vm] <file.mdk | -> [args...]   Type-check and run a program\n",
       "  medaka build <file.mdk> [-o <out>] [--keep-ir]  Compile to a native binary (LLVM + clang)\n",
       "  medaka check [--json] [--types] [--allow-internal] <file.mdk>    Type-check without running\n",
       "  medaka test [--native | --engines eval,native] [--filter <substring>] [--seed <n>] [--cases <n>] [file.mdk]    Run doctests + prop tests (--native runs doctests through a compiled native binary INSTEAD of the interpreter; --engines runs the listed set, exit is the AND)\n",
@@ -836,7 +840,14 @@ runCheckCmd argv =
               if typesMode then
                 ePutStrLn
                   "medaka check: --types has no effect under --json; the envelope carries no scheme dump"
-            runCheckJsonCmd allowInternal rsrc csrc target stdlibDir
+            runCheckJsonCmd
+              perfOn
+              perfT0
+              allowInternal
+              rsrc
+              csrc
+              target
+              stdlibDir
           else match readSource target
             Err msg => dieMsg msg
             -- Load with parseLocated (real ELoc spans), mirroring `run`
@@ -1362,76 +1373,12 @@ runTargetGate jsonMode rel target pathMap mods analysis =
         True => runAbortJson (map rel (foldTargetDiags target src ds []))
         False => runAbort (joinNl (map (ppTargetDiag target src) ds))
 
--- ── `run`'s argv filter — TrailingRaw semantics (S-5, #2355 residual B) ────
--- S-cli-onto-args (#2355) migrated every other verb onto `stdlib/args.mdk`.
--- `run` keeps a LOCAL filter (not `args.mdk`'s own `TrailingRaw`) because
--- `run` still needs its own C2 rejection wording/ordering (the leading-dash
--- check in `runRunCmd`), but the SEMANTICS are now `args.mdk`'s TrailingRaw:
--- flag scanning stops at the first token that isn't one of run's own known
--- flags, and everything from there on — the entry file plus every token
--- after it — passes through completely untouched.
---
--- `runArgvFilter` must not filter the WHOLE argv: a `--json`/`--release`/
--- `--allow-internal`/`--types` token belonging to the USER PROGRAM
--- (`medaka run argv.mdk --json`) would be eaten before it reached
--- `progArgsRef`, contradicting docs/ops/CLI-CONFORMANCE.md §4 D-2(b)
--- ("everything after the first positional is the program's argv"). It stops
--- recursing at the first non-flag token and returns the remainder verbatim,
--- so `medaka run argv.mdk --json a b` delivers `["--json", "a", "b"]` to the
--- program.
---
--- `--types` is `check`'s flag, not `run`'s (`runRunCmd` never reads it), but
--- it was in the shared filter's arm list before the entry file and removing
--- it here would be a behaviour change on the PRE-positional prefix, so it
--- stays consumed there.
-runArgvFilter : List String -> List String
-runArgvFilter [] = []
-runArgvFilter ("--json" :: rest) = runArgvFilter rest
-runArgvFilter ("--release" :: rest) = runArgvFilter rest
-runArgvFilter ("--allow-internal" :: rest) = runArgvFilter rest
-runArgvFilter ("--types" :: rest) = runArgvFilter rest
-runArgvFilter ("--target" :: _ :: rest) = runArgvFilter rest
-runArgvFilter (x :: rest)
-  | startsWith "--target=" x = runArgvFilter rest
-runArgvFilter argv = argv
-
--- `--target`'s value in `run`'s pre-positional prefix, last one winning.
-runTargetFlag : List String -> Option String
-runTargetFlag argv = runTargetGo None argv
-
-runTargetGo : Option String -> List String -> Option String
-runTargetGo _ ("--target" :: v :: rest) = runTargetGo (Some v) rest
-runTargetGo acc (x :: rest)
-  | startsWith "--target=" x =
-    runTargetGo (Some (stringSlice 9 (stringLength x) x)) rest
-  | x == "--json"
-    || x == "--release"
-    || x == "--allow-internal"
-    || x == "--types" = runTargetGo acc rest
-  | otherwise = acc
-runTargetGo acc [] = acc
-
 -- Resolve `--target` (over the manifest) and carry the profile; a name the
 -- table does not know aborts.
 carryTargetProfile : Option String -> String -> <IO> Unit
 carryTargetProfile flagValue entry = match carryProjectProfile flagValue entry
   Ok _ => ()
   Err m => dieMsg ("error: " ++ m)
-
--- True if the flag appears in `run`'s PRE-positional prefix ONLY — the same
--- prefix `runArgvFilter` consumes, program passthrough args (after the first
--- positional) excluded.  `envelopeOnStderrInvocation` is required to match this
--- byte-for-byte (see its note); both now agree on the fixed, precise scope.
-runFlagGiven : String -> List String -> Bool
-runFlagGiven _ [] = False
-runFlagGiven nm ("--target" :: _ :: rest) = runFlagGiven nm rest
-runFlagGiven nm (x :: rest)
-  | x == "--json"
-    || x == "--release"
-    || x == "--allow-internal"
-    || x == "--types"
-    || startsWith "--target=" x = x == nm || runFlagGiven nm rest
-  | otherwise = False
 
 -- ── C1/C2: the one flag floor every verb shares ────────────────────────────
 -- docs/ops/CLI-CONFORMANCE.md §2 (RATIFIED).  Every verb rejects an
@@ -1514,10 +1461,18 @@ requireArgs sp argv = match parseArgs sp argv
 -- swallows the error as `""`). This guard only validates readability; the
 -- content it reads is discarded and `checkJsonFile` re-reads `target` for the
 -- real run with full import resolution.
-runCheckJsonCmd : Bool -> String -> String -> String -> String -> <IO> Unit
-runCheckJsonCmd allowInternal rsrc csrc target stdlibDir =
+runCheckJsonCmd : Bool ->
+  Float ->
+  Bool ->
+  String ->
+  String ->
+  String ->
+  String ->
+  <IO> Unit
+runCheckJsonCmd perfOn perfT0 allowInternal rsrc csrc target stdlibDir =
   match readSourceE target
     Err e =>
+      emitAbortTotal ()
       println (cjSourceReadJson target e)
       stageExit 1
     Ok _ =>
@@ -1528,6 +1483,12 @@ runCheckJsonCmd allowInternal rsrc csrc target stdlibDir =
           None
         else
           checkTargetJson rsrc csrc target stdlibDir cj drive
+      -- `checkJsonFileParts` loads and checks in one call, so this arm has no
+      -- load row to time: its one `check` row covers the whole JSON check, and
+      -- stdout keeps the envelope alone.
+      let perfTCheck = now ()
+      emitPhase perfOn "check" (perfTCheck - perfT0) target
+      emitTotal perfOn (perfTCheck - perfT0)
       match refused
         Some refusedCj =>
           println (ppCheckJson refusedCj)
@@ -2758,7 +2719,10 @@ finishBuildArgs _ _ _ = Err "error: medaka build takes exactly one input file"
 -- and lose them.  Under plain `run` it is the same two calls in the same order,
 -- just one stack frame in.
 -- [facts] are those of the checked program whose trees `elaborated` holds.
-finishRunEval : String ->
+finishRunEval : RunEngine ->
+  DriveOutputs ->
+  List Decl ->
+  String ->
   Bool ->
   ProgramFacts ->
   (List Decl, List (String, List Decl)) ->
@@ -2766,7 +2730,7 @@ finishRunEval : String ->
   List (String, String, List Diag) ->
   (Unit -> <IO> Unit) ->
   <IO> Unit
-finishRunEval target jsonMode facts elaborated mods cohWarns postPerf =
+finishRunEval engine outputs runtime target jsonMode facts elaborated mods cohWarns postPerf =
   let tsrc = readFileSafe target
   let _ = match lastModPair mods
     Some (_, edecls) => match mainEntryError edecls
@@ -2784,7 +2748,13 @@ finishRunEval target jsonMode facts elaborated mods cohWarns postPerf =
       emitWarningLines (flatMap renderTripleWarnings cohWarns)
   currentEvalFile := target
   runJsonMode := jsonMode
-  putStr (runProgramOutput facts (fst elaborated) (snd elaborated))
+  match engine
+    EvalEngine =>
+      putStr (runProgramOutput facts (fst elaborated) (snd elaborated))
+    VmEngine =>
+      match runExecutedVm !progArgsRef outputs runtime facts elaborated
+        Ok () => ()
+        Err reason => runAbort ("VM: " ++ reason)
   -- The `eval`/`total` timings, BEFORE the envelope — see `postPerf`'s note.
   let _ = postPerf ()
   -- Reached only when the program did NOT panic (`panic` is a noreturn C abort), so
@@ -2803,7 +2773,7 @@ flushPendingRunDiags True = flushRunEnvelope !pendingRunDiags
 runHelpText : String
 runHelpText = stringConcat [
   "medaka run — Type-check and run a program (interpreter)\n", "\n", "Usage:\n",
-  "  medaka run [--json] [--allow-internal] [--release] <file.mdk | -> [args...]\n",
+  "  medaka run [--json] [--allow-internal] [--release] [--engine eval|vm] <file.mdk | -> [args...]\n",
   "\n",
   "  --json            emit the Diag JSON envelope on stderr instead of human\n",
   "                    text, for a runtime panic, a static (resolve/type) error\n",
@@ -2815,6 +2785,7 @@ runHelpText = stringConcat [
   "                    failure (bad import, malformed source) still prints human\n",
   "                    text on stderr and exits 1 with no envelope, so a\n",
   "                    consumer must handle both.\n",
+  "  --engine <name>   eval (default) or vm (experimental; no --json)\n",
   "  --allow-internal  permit internal-only externs outside stdlib/\n",
   "  --target <name>   target profile `main` must also fit; every run is\n",
   "                    checked against eval/run (default: [target] profile in\n",
@@ -2845,6 +2816,7 @@ runArgSpec = spec "run" [
   switch ["--allow-internal"] "permit internal-only externs outside stdlib/",
   switch ["--release"] "accepted and ignored (eval is never optimized)",
   value ["--target"] "NAME" "target profile `main` must also fit",
+  value ["--engine"] "eval|vm" "interpreter engine (default: eval)",
 ]
 
 -- The clock, allocation and op-count readings taken when `run`'s check phase
@@ -2878,6 +2850,14 @@ runRunCmd argv =
   setOpCounting perfOn
   let perfT0 = now ()
   let jsonMode = runFlagGiven "--json" argv
+  let engine = match runEngine argv
+    Ok engine => engine
+    Err reason =>
+      runAbort reason
+      EvalEngine
+  let _ = match engine
+    VmEngine if jsonMode => runAbort "VM execution does not yet support --json"
+    _ => ()
   -- C4: under `--json` stderr is this verb's MACHINE channel, so `MEDAKA_PERF`'s
   -- `[perf]` lines must not be written to it as prose.  Arm `timer.mdk`'s sink
   -- and they are buffered instead, then folded into the ONE envelope as a "perf"
@@ -2887,7 +2867,7 @@ runRunCmd argv =
   match runArgvFilter argv
     [] =>
       runAbort
-        "usage: medaka run [--json] [--allow-internal] [--release] [--target <profile>] <file.mdk | -> [args...]"
+        "usage: medaka run [--json] [--allow-internal] [--release] [--target <profile>] [--engine eval|vm] <file.mdk | -> [args...]"
     -- A leading-`-` token the flag scan didn't recognize (e.g. `-e`) must not
     -- fall through as the entry `target`: the loader would reject it as
     -- "unknown module: -e" — a message that sends the reader debugging a
@@ -3056,6 +3036,9 @@ runRunCmd argv =
                     Err msg => runAbort msg
                     Ok trees =>
                       finishRunEval
+                        engine
+                        front.foOutputs
+                        rtD
                         target
                         jsonMode
                         (withSibling
@@ -3142,6 +3125,9 @@ runRunCmd argv =
                     Err msg => runAbort msg
                     Ok trees =>
                       finishRunEval
+                        engine
+                        front.foOutputs
+                        rtD
                         target
                         jsonMode
                         (withSibling

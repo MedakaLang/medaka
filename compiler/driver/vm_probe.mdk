@@ -1,28 +1,23 @@
-import backend.bc_emit.{emitProgramObject}
-import backend.bc_object.{BytecodeObject, FunctionCode, encodeObject}
-import backend.emit_plan.{buildEmitPlan}
-import backend.emit_target.{Backend(..)}
-import backend.dispatch_reach.{reachClosedProgram}
-import backend.extern_catalog.{runtimeDomain}
-import frontend.ast.{Decl, TyConOrigin(..), externDecls}
-import frontend.parser.{parse}
-import frontend.desugar.{desugar}
+import tools.vm_run.{compilePreparedVm, runScalarObject}
+import backend.bc_object.{BytecodeObject}
+import frontend.ast.{Decl, TyConOrigin(..)}
+import frontend.parser.{parseLocated}
+import frontend.desugar.{desugar, desugarIn}
 import types.typecheck.{defaultDriveInputs, elaborateModulesWithReport, tcMsg}
-import types.program_facts.{factsOfElab, withSymbolOrigins}
-import types.private_mangle.{mangleUnitsEv}
+import types.tc_types.{DriveInputs(..)}
+import types.program_facts.{factsOfElab}
 import types.publish.{TcReport, CheckedProgram, PubScheme}
 import types.repr.{Mono(..), Scheme(..), normalize}
-import types.capability_manifest.{ManifestRequirement(..)}
-import ir.core_ir_lower.{lowerProgramEmitWith}
-import ir.core_ir.{
-  CProgram(..), CBind(..), DeclFacts, originModule, isModuleMain
+import types.capability_manifest.{
+  EntryKey(..), ManifestRequirement(..), ManifestSelector(..),
+  InvocationProtocol(..)
 }
-import ir.dce.{dceFilter, valueRoots}
-import driver.loader.{loadProgram}
+import driver.loader.{
+  loadProgramFilesLocatedE, loadErrorMessage, dropPathTriple
+}
 import list.{last}
 import string.{join}
 import map as M
-import bytes as B
 
 scalarKinds : M.Map String Int
 scalarKinds = M.fromList [
@@ -60,20 +55,6 @@ checkEntry expected owner checked =
     Some kind => Ok kind
     None => Err "VM value probe requires a builtin scalar main result"
 
-entryIndex : String -> DeclFacts -> List FunctionCode -> Result String Int
-entryIndex owner facts functions = go 0 functions None
-  where
-    go _ [] None = Err "VM object has no main entry"
-    go _ [] (Some index) = Ok index
-    go index (entry :: rest) found =
-      let name = (entry : FunctionCode).name
-      if isModuleMain facts name
-        && originModule facts name == owner then match found
-        Some _ => Err "VM object has ambiguous main origins"
-        None => go (index + 1) rest (Some index)
-      else
-        go (index + 1) rest found
-
 export
 compileVmInt : List Decl ->
   List Decl ->
@@ -99,14 +80,12 @@ compileVm expected runtime core modules = do
   (owner, _) <- match last modules
     Some entry => Ok entry
     None => Err "VM probe has no entry module"
+  let entryKey = EntryKey owner "main"
+  let inputs = { defaultDriveInputs |
+    diManifestRequests = [ExactEntry entryKey HostInvocation],
+  }
   let (elab, report, _) =
-    elaborateModulesWithReport
-      defaultDriveInputs
-      False
-      None
-      runtime
-      core
-      modules
+    elaborateModulesWithReport inputs False None runtime core modules
   let errors =
     flatMap
       ((_, (_, errors, _)) => map tcMsg errors)
@@ -116,42 +95,14 @@ compileVm expected runtime core modules = do
     Some checked => Ok checked
     None => Err "VM probe requires a checked program"
   kind <- checkEntry expected owner checked
-  let (coreD, modulesD, origins) = mangleUnitsEv elab.erCore elab.erModules
-  let facts = withSymbolOrigins origins (factsOfElab elab)
-  let declarations = coreD ++ flatMap snd modulesD
-  let unreached = lowerProgramEmitWith facts (dceFilter declarations)
-  let (CProgram bindings _ _ _ _ sourceFacts) = unreached
-  let entries =
-    flatMap
-      ((CBind name _ _ _) =>
-        if isModuleMain sourceFacts name
-          && originModule sourceFacts name == owner then
-          [name]
-        else
-          [])
-      bindings
-  let initializers =
-    filter
-      (name => not (isModuleMain sourceFacts name))
-      (valueRoots declarations)
-  let program = reachClosedProgram (entries ++ initializers) unreached
-  let domain = runtimeDomain (externDecls runtime)
-  object <- mapErr
-    display
-    (emitProgramObject
-      RawUnchecked
-      owner
-      program
-      (buildEmitPlan VmBackend domain program))
-  let (CProgram _ _ _ _ _ declared) = program
-  entry <- entryIndex owner declared object.functions
+  (object, entry) <- compilePreparedVm
+    (CheckedEntry entryKey HostInvocation)
+    owner
+    runtime
+    (factsOfElab elab)
+    elab.erCore
+    elab.erModules
   Ok (object, entry, kind)
-
-runScalarObject : (BytecodeObject, Int, Int) -> <IO> Result String String
-runScalarObject (object, entry, kind) = do
-  bytes <- mapErr display (encodeObject object)
-  program <- vmLoadObject (B.lendByteBlockUnsafe bytes)
-  vmRunScalar program entry kind
 
 export
 runVmModules : String ->
@@ -162,11 +113,14 @@ runVmModules : String ->
 runVmModules runtimePath corePath entry roots = do
   runtime <- readFile runtimePath
   core <- readFile corePath
-  modules <- loadProgram entry roots
+  loaded <- mapErr
+    loadErrorMessage
+    (loadProgramFilesLocatedE (_ => None) entry roots)
+  let modules = map dropPathTriple loaded
   object <- compileVmScalar
-    (parse runtime)
-    (desugar (parse core))
-    (map ((owner, decls) => (owner, desugar decls)) modules)
+    (parseLocated runtime)
+    (desugar (parseLocated core))
+    (map ((owner, decls) => (owner, desugarIn owner decls)) modules)
   runScalarObject object
 
 export
@@ -175,8 +129,9 @@ runVmSource runtimePath corePath sourcePath = do
   runtime <- readFile runtimePath
   core <- readFile corePath
   source <- readFile sourcePath
-  object <- compileVmScalar (parse runtime) (desugar (parse core)) [
-    ("sample", desugar (parse source)),
+  object <- compileVmScalar (parseLocated runtime) (desugar
+    (parseLocated core)) [
+    ("sample", desugarIn "sample" (parseLocated source)),
   ]
   runScalarObject object
 

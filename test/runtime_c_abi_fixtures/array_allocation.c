@@ -7,6 +7,7 @@
 
 const long long MDK_PROGRAM_ABI_SYMBOL = MDK_ABI_VERSION;
 extern long long mdk_array_make(long long, long long);
+extern void *mdk_array_alloc(long long);
 static int armed;
 static int fail_next;
 
@@ -29,6 +30,23 @@ void *mdk_alloc_atomic(long long bytes) {
 int mdk_program_main(int argc, char **argv) {
   if (argc != 2) return 80;
   armed = 1;
+  if (strcmp(argv[1], "raw-normal") == 0) {
+    const long long *empty = mdk_array_alloc(0);
+    const long long *three = mdk_array_alloc(3);
+    if (empty[0] != 0 || three[0] != 3) return 81;
+    puts("array ok");
+    return 0;
+  }
+  if (strcmp(argv[1], "raw-negative") == 0) {
+    (void)mdk_array_alloc(-1);
+  } else if (strcmp(argv[1], "raw-overflow") == 0) {
+    (void)mdk_array_alloc(1152921504606846975LL);
+  } else if (strcmp(argv[1], "raw-maximum") == 0) {
+    (void)mdk_array_alloc(LLONG_MAX);
+  } else if (strcmp(argv[1], "raw-failure") == 0) {
+    fail_next = 1;
+    (void)mdk_array_alloc(3);
+  }
   if (strcmp(argv[1], "normal") == 0) {
     const long long *empty = (const long long *)mdk_array_make(1, 85);
     const long long *three = (const long long *)mdk_array_make(7, 85);

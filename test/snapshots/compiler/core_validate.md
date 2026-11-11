@@ -1,5 +1,5 @@
 # META
-source_lines=1815
+source_lines=1820
 stages=DESUGAR,MARK
 # SOURCE
 import backend.package_identity.{validateIdentityPlan, renderIdentityDefect}
@@ -1100,7 +1100,12 @@ scalarOperatorTagAllowed op tag =
   if scalarArithmeticOperator op then
     tag == "Int" || tag == "Float" || isFixedIntHead tag
   else if scalarComparisonOperator op then
-    tag == "Int" || tag == "Char" || isBoxed64Head tag
+    tag == "Int"
+      || tag == "Float"
+      || tag == "String"
+      || tag == "Char"
+      || isBoxed64Head tag
+      || tag == "Bool" && (op == "==" || op == "/=")
   else
     False
 
@@ -2080,7 +2085,7 @@ validatePhysicalDemand _ _ _ = []
 (DFunDef false "noteScalarOperator" (PWild PWild (PLit (LString "")) (PVar "w")) (EVar "w"))
 (DFunDef false "noteScalarOperator" ((PCon "Ctx" PWild PWild PWild PWild PWild PWild (PVar "binding") PWild) (PVar "op") (PVar "tag") (PCon "Walk" (PVar "seen") (PVar "found") (PVar "records") (PVar "scalar") (PVar "calls") (PVar "ctxs") (PVar "evs") (PVar "results"))) (EIf (EApp (EApp (EVar "scalarOperatorTagAllowed") (EVar "op")) (EVar "tag")) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "Walk") (EVar "seen")) (EVar "found")) (EVar "records")) (EVar "scalar")) (EVar "calls")) (EVar "ctxs")) (EVar "evs")) (EVar "results")) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "Walk") (EVar "seen")) (EVar "found")) (EVar "records")) (EBinOp "::" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "scalar binop: operator `")) (EApp (EVar "$core.display") (EVar "op"))) (ELit (LString "` cannot carry scalar tag `"))) (EApp (EVar "$core.display") (EVar "tag"))) (ELit (LString "` [in "))) (EApp (EVar "$core.display") (EVar "binding"))) (ELit (LString "]"))) (EVar "scalar"))) (EVar "calls")) (EVar "ctxs")) (EVar "evs")) (EVar "results"))))
 (DTypeSig false "scalarOperatorTagAllowed" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "Bool"))))
-(DFunDef false "scalarOperatorTagAllowed" ((PVar "op") (PVar "tag")) (EIf (EApp (EVar "scalarArithmeticOperator") (EVar "op")) (EBinOp "||" (EBinOp "||" (EBinOp "==" (EVar "tag") (ELit (LString "Int"))) (EBinOp "==" (EVar "tag") (ELit (LString "Float")))) (EApp (EVar "isFixedIntHead") (EVar "tag"))) (EIf (EApp (EVar "scalarComparisonOperator") (EVar "op")) (EBinOp "||" (EBinOp "||" (EBinOp "==" (EVar "tag") (ELit (LString "Int"))) (EBinOp "==" (EVar "tag") (ELit (LString "Char")))) (EApp (EVar "isBoxed64Head") (EVar "tag"))) (EVar "False"))))
+(DFunDef false "scalarOperatorTagAllowed" ((PVar "op") (PVar "tag")) (EIf (EApp (EVar "scalarArithmeticOperator") (EVar "op")) (EBinOp "||" (EBinOp "||" (EBinOp "==" (EVar "tag") (ELit (LString "Int"))) (EBinOp "==" (EVar "tag") (ELit (LString "Float")))) (EApp (EVar "isFixedIntHead") (EVar "tag"))) (EIf (EApp (EVar "scalarComparisonOperator") (EVar "op")) (EBinOp "||" (EBinOp "||" (EBinOp "||" (EBinOp "||" (EBinOp "||" (EBinOp "==" (EVar "tag") (ELit (LString "Int"))) (EBinOp "==" (EVar "tag") (ELit (LString "Float")))) (EBinOp "==" (EVar "tag") (ELit (LString "String")))) (EBinOp "==" (EVar "tag") (ELit (LString "Char")))) (EApp (EVar "isBoxed64Head") (EVar "tag"))) (EBinOp "&&" (EBinOp "==" (EVar "tag") (ELit (LString "Bool"))) (EBinOp "||" (EBinOp "==" (EVar "op") (ELit (LString "=="))) (EBinOp "==" (EVar "op") (ELit (LString "/=")))))) (EVar "False"))))
 (DTypeSig false "scalarArithmeticOperator" (TyFun (TyCon "String") (TyCon "Bool")))
 (DFunDef false "scalarArithmeticOperator" ((PLit (LString "+"))) (EVar "True"))
 (DFunDef false "scalarArithmeticOperator" ((PLit (LString "-"))) (EVar "True"))
@@ -2578,7 +2583,7 @@ validatePhysicalDemand _ _ _ = []
 (DFunDef false "noteScalarOperator" (PWild PWild (PLit (LString "")) (PVar "w")) (EVar "w"))
 (DFunDef false "noteScalarOperator" ((PCon "Ctx" PWild PWild PWild PWild PWild PWild (PVar "binding") PWild) (PVar "op") (PVar "tag") (PCon "Walk" (PVar "seen") (PVar "found") (PVar "records") (PVar "scalar") (PVar "calls") (PVar "ctxs") (PVar "evs") (PVar "results"))) (EIf (EApp (EApp (EVar "scalarOperatorTagAllowed") (EVar "op")) (EVar "tag")) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "Walk") (EVar "seen")) (EVar "found")) (EVar "records")) (EVar "scalar")) (EVar "calls")) (EVar "ctxs")) (EVar "evs")) (EVar "results")) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "Walk") (EVar "seen")) (EVar "found")) (EVar "records")) (EBinOp "::" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "scalar binop: operator `")) (EApp (EVar "$core.display") (EVar "op"))) (ELit (LString "` cannot carry scalar tag `"))) (EApp (EVar "$core.display") (EVar "tag"))) (ELit (LString "` [in "))) (EApp (EVar "$core.display") (EVar "binding"))) (ELit (LString "]"))) (EVar "scalar"))) (EVar "calls")) (EVar "ctxs")) (EVar "evs")) (EVar "results"))))
 (DTypeSig false "scalarOperatorTagAllowed" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "Bool"))))
-(DFunDef false "scalarOperatorTagAllowed" ((PVar "op") (PVar "tag")) (EIf (EApp (EVar "scalarArithmeticOperator") (EVar "op")) (EBinOp "||" (EBinOp "||" (EBinOp "==" (EVar "tag") (ELit (LString "Int"))) (EBinOp "==" (EVar "tag") (ELit (LString "Float")))) (EApp (EVar "isFixedIntHead") (EVar "tag"))) (EIf (EApp (EVar "scalarComparisonOperator") (EVar "op")) (EBinOp "||" (EBinOp "||" (EBinOp "==" (EVar "tag") (ELit (LString "Int"))) (EBinOp "==" (EVar "tag") (ELit (LString "Char")))) (EApp (EVar "isBoxed64Head") (EVar "tag"))) (EVar "False"))))
+(DFunDef false "scalarOperatorTagAllowed" ((PVar "op") (PVar "tag")) (EIf (EApp (EVar "scalarArithmeticOperator") (EVar "op")) (EBinOp "||" (EBinOp "||" (EBinOp "==" (EVar "tag") (ELit (LString "Int"))) (EBinOp "==" (EVar "tag") (ELit (LString "Float")))) (EApp (EVar "isFixedIntHead") (EVar "tag"))) (EIf (EApp (EVar "scalarComparisonOperator") (EVar "op")) (EBinOp "||" (EBinOp "||" (EBinOp "||" (EBinOp "||" (EBinOp "||" (EBinOp "==" (EVar "tag") (ELit (LString "Int"))) (EBinOp "==" (EVar "tag") (ELit (LString "Float")))) (EBinOp "==" (EVar "tag") (ELit (LString "String")))) (EBinOp "==" (EVar "tag") (ELit (LString "Char")))) (EApp (EVar "isBoxed64Head") (EVar "tag"))) (EBinOp "&&" (EBinOp "==" (EVar "tag") (ELit (LString "Bool"))) (EBinOp "||" (EBinOp "==" (EVar "op") (ELit (LString "=="))) (EBinOp "==" (EVar "op") (ELit (LString "/=")))))) (EVar "False"))))
 (DTypeSig false "scalarArithmeticOperator" (TyFun (TyCon "String") (TyCon "Bool")))
 (DFunDef false "scalarArithmeticOperator" ((PLit (LString "+"))) (EVar "True"))
 (DFunDef false "scalarArithmeticOperator" ((PLit (LString "-"))) (EVar "True"))

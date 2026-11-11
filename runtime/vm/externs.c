@@ -3,6 +3,7 @@
 #include "number.h"
 #include "opcodes.h"
 #include "../medaka_abi.h"
+#include "../medaka_runtime.h"
 #include <string.h>
 
 static int mdk_vm_native_float(mdk_vm_word value, double *result) {
@@ -28,16 +29,11 @@ static int mdk_vm_native_array(mdk_vm_word value, int characters) {
 }
 
 static int mdk_vm_native_list(mdk_vm_word value, int strings) {
-  if (!mdk_vm_list(value)) return 0;
-  if (strings) while (value != MDK_TAG_NIL * 2 + 1) {
-    const mdk_vm_word *cell = (const mdk_vm_word *)(uintptr_t)value;
-    if (!mdk_vm_string(cell[1])) return 0;
-    value = cell[2];
-  }
-  return 1;
+  return strings ? mdk_vm_string_list(value) : mdk_vm_list(value);
 }
 
 static int mdk_vm_native_word(mdk_vm_word value, const char *head) {
+  if (!strcmp(head, "Unit")) return value == 1;
   if (!strcmp(head, "Int")) return (value & 1) != 0;
   if (!strcmp(head, "Char")) return mdk_vm_native_char(value);
   if (!strcmp(head, "Bool")) return value == 1 || value == 3;

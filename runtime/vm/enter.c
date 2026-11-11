@@ -11,7 +11,11 @@
 #include <string.h>
 
 static const char handle_identity;
-typedef struct { const void *identity; mdk_vm_program *program; } program_handle;
+typedef struct {
+  const void *identity;
+  mdk_vm_program *program;
+  long long arguments;
+} program_handle;
 static const mdk_vm_limits limits = {64000000, 4000000, 1000000000};
 
 static long long error(const char *reason) {
@@ -25,21 +29,28 @@ static long long fault_result(const char *phase, const mdk_vm_fault *fault) {
   return error(message);
 }
 
-long long mdk_vm_load_object(long long bytes) {
+long long mdk_vm_load_object(long long bytes, long long arguments) {
   long long *block = mdk_vm_cell(bytes, 2);
   if (!block || block[0] != MDK_BYTEBLOCK_TAG || block[1] < 0 ||
       (uint64_t)block[1] > GC_size(block) - 2 * sizeof(*block))
     return error("invalid VM bytecode buffer");
+  if (!mdk_vm_string_list(arguments)) return error("invalid VM program arguments");
   mdk_vm_fault fault;
   mdk_vm_program *program = mdk_vm_load(block + 2, (size_t)block[1], &fault);
   if (!program) return fault_result("load", &fault);
-  if (!mdk_vm_initialize(program, limits, &fault)) {
+  struct mdk_args_scope scope;
+  mdk_args_scope_enter(&scope, arguments);
+  int initialized = mdk_vm_initialize(program, limits, &fault);
+  mdk_args_scope_leave(&scope);
+  GC_reachable_here(arguments);
+  if (!initialized) {
     mdk_vm_program_destroy(program);
     return fault_result("initialize", &fault);
   }
   program_handle *handle = mdk_alloc(sizeof(*handle));
   handle->identity = &handle_identity;
   handle->program = program;
+  handle->arguments = arguments;
   /* The scanned handle now owns reachability; no permanent C root remains. */
   mdk_vm_program_destroy(program);
   long long result = mdk_ok((long long)(uintptr_t)handle);
@@ -48,7 +59,7 @@ long long mdk_vm_load_object(long long bytes) {
 }
 
 static long long run_entry(long long word, long long entry, mdk_vm_result *value) {
-  program_handle *handle = (program_handle *)mdk_vm_cell(word, 2);
+  program_handle *handle = (program_handle *)mdk_vm_cell(word, 3);
   if (!handle || handle->identity != &handle_identity)
     return error("invalid VM program handle");
   mdk_vm_program *program = handle->program;
@@ -58,7 +69,10 @@ static long long run_entry(long long word, long long entry, mdk_vm_result *value
   if (!(entry & 1) || entry < 1 || (uint64_t)((entry - 1) / 2) > UINT32_MAX)
     return error("invalid VM entry index");
   mdk_vm_fault fault;
+  struct mdk_args_scope scope;
+  mdk_args_scope_enter(&scope, handle->arguments);
   int ok = mdk_vm_run(program, (uint32_t)((entry - 1) / 2), limits, value, &fault);
+  mdk_args_scope_leave(&scope);
   GC_reachable_here(handle);
   if (!ok) return fault_result("run", &fault);
   return 0;

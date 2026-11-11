@@ -56,6 +56,7 @@ import types.tc_infer.{
   inferBindingChecked,
   inferMemberClauses,
   preunifySigsEx,
+  pushDiscardedValueError,
   valueSpanLoc,
 }
 import types.tc_diag_text.{locKey}
@@ -67,6 +68,7 @@ import types.tc_mark.{markGroupClauses}
 import types.tc_mono.{
   tconBuiltin,
   tconFrom,
+  tconUnresolved,
 }
 import types.tc_unify.{captureScope, freshVar, closeScope, openScope}
 import types.tc_test_support.{
@@ -547,6 +549,32 @@ main =
   "Bool"
   [
     "this statement's value (`Char`) is discarded; only a `Unit` expression may stand alone as a statement",
+  ]
+
+-- The help of each diagnostic a discarded value of type [t] pushes, in order.
+discardHelps : Mono -> List (Option String)
+discardHelps t =
+  let m = scoped ()
+  pushDiscardedValueError m t (EVar "x")
+  map tcHelp (reverse (wAll m.mcCells.typeErrors))
+
+test "a discarded Result, Option or Int names the fix its type calls for" = expectAll
+  [
+    expectEqual
+      [
+        Some
+          "propagate the error, or name the discard with `bestEffort \"<reason>\"`",
+      ]
+      (discardHelps
+        (TApp
+          (TApp (tconUnresolved "Result") (tconBuiltin "String"))
+          (tconBuiltin "Unit"))),
+    expectEqual
+      [Some "handle the `None` case, rather than discarding the value"]
+      (discardHelps (TApp (tconUnresolved "Option") (tconBuiltin "Int"))),
+    expectEqual
+      [Some "bind it with `let _ = ...` if dropping the value is intentional"]
+      (discardHelps (tconBuiltin "Int")),
   ]
 
 test "a record-free block of lets and a final expression has the final expression's type" =

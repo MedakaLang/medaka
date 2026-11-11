@@ -199,7 +199,7 @@ always.
 `make medaka` is a pure function of the checkout: at one SHA it produces byte-identical binaries
 no matter which job runs it. It used to run in TEN jobs (the 7 `gates` shards + `soundness` +
 `inlang` + `wasm`) — ~27% of all CI job-seconds spent recomputing the same answer. Now it runs in
-the `build:` job, once, and those ten take `binary: artifact` on the same setup action.
+the `build:` job, once, and each job that consumes it takes `binary: artifact` on the same setup action: `oracles`, `gates` (one row per shard), `compiler-soundness`, `inlang-shard` (one row per shard), `wasm`, `ci-gen-drift`, `gate-balance` and `gate-budget`. Those are the jobs whose `binary: artifact` line `grep -n "binary: artifact" .github/workflows/ci.yml` finds.
 
 The `build:` job is NOT one of the required contexts (derive them: `gh api …`, see T-4b above),
 and must not become one — that would

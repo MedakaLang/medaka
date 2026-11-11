@@ -296,7 +296,7 @@ extern stashRunStdout : String -> Unit
 extern enableRunStdoutFlush : Unit -> Unit
 
 -- Internal probes must prove the entry result type: Int or the supplied builtin scalar kind.
-extern vmLoadObject : ByteBlock -> <IO> Result String VmProgram
+extern vmLoadObject : ByteBlock -> List String -> <IO> Result String VmProgram
 extern vmRunInt : VmProgram -> Int -> <IO> Result String Int
 extern vmRunScalar : VmProgram -> Int -> Int -> <IO> Result String String
 

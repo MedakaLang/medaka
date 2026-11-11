@@ -69,16 +69,44 @@ def git(*args: str) -> str:
     return r.stdout
 
 
+def ref_exists(ref: str) -> bool:
+    r = subprocess.run(["git", "-C", str(ROOT), "rev-parse", "--verify", "--quiet", ref + "^{commit}"],
+                       capture_output=True)
+    return r.returncode == 0
+
+
+def is_ancestor(anc: str, desc: str) -> bool:
+    r = subprocess.run(["git", "-C", str(ROOT), "merge-base", "--is-ancestor", anc, desc],
+                       capture_output=True)
+    return r.returncode == 0
+
+
 def resolve_rev(rev: str | None) -> tuple[str, str, str]:
-    """(base sha, head sha, the range as given). A bare commit means that commit alone."""
+    """(base sha, head sha, the range as given). A bare commit means that commit alone.
+    An explicit A..B holding a merge commit has main's history in it (a main-merge), so its
+    base moves to merge-base(origin/main, head) when A is strictly before that point: the
+    tree diff then holds only the sprint's own changes. A head already merged into main, or
+    an A already past the merge-base, keeps A. Without origin/main the range is diffed as
+    given, and a note says so."""
     if rev is None:
         base = git("merge-base", "origin/main", "HEAD").strip()
         rev = f"{base[:12]}..HEAD"
     if "..." in rev:
         sys.exit("--rev takes A..B (a tree diff between two commits), not A...B")
-    a, b = rev.split("..", 1) if ".." in rev else (rev + "^", rev)
+    explicit = ".." in rev
+    a, b = rev.split("..", 1) if explicit else (rev + "^", rev)
     sa = git("rev-parse", "--verify", (a or "HEAD") + "^{commit}").strip()
     sb = git("rev-parse", "--verify", (b or "HEAD") + "^{commit}").strip()
+    if explicit and git("rev-list", "--merges", f"{sa}..{sb}").strip():
+        if not ref_exists("origin/main"):
+            print(f"review: {rev} holds a merge but origin/main is unavailable; diffing the range as given",
+                  file=sys.stderr)
+        else:
+            mb = git("merge-base", "origin/main", sb).strip()
+            if mb != sb and not is_ancestor(mb, sa):
+                sa = mb
+                print(f"review: {rev} holds a merge; diffing from merge-base with origin/main {sa[:9]}",
+                      file=sys.stderr)
     return sa, sb, rev
 
 

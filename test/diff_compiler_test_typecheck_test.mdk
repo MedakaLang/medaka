@@ -325,7 +325,7 @@ test "medaka test type-checks its target: cells a-h" = inTree
     ],
   ])
 
-test "medaka test announces the exemption (issue #1680): cells i, k, l" = inTree
+test "medaka test announces the exemption (issue #1680): cells i, k, l, y" = inTree
   fixtures
   (dir => expectAll [
     expectEach [
@@ -363,6 +363,18 @@ test "medaka test announces the exemption (issue #1680): cells i, k, l" = inTree
             "may be an uncaught type error",
             "runtime error [E-PANIC]: unknown op '+'"
           ],
+      ),
+      (
+        "y announcement on the native arm: the strict build, not the untyped run",
+        gateCase
+          "\{dir}/e_exempt_via_testdecl.mdk"
+          []
+          1
+          [
+            "note: typechecking was skipped for",
+            "the native build typechecks it strictly"
+          ]
+          ["runs it untyped"],
       ),
     ],
   ])
