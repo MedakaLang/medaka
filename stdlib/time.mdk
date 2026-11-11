@@ -368,11 +368,11 @@ export
 sleep : Duration -> <Clock> Unit
 sleep d = sleepMs (toMillis d)
 
--- Round-trip: epoch → civil → epoch is the identity (n constrained ≥ 0 to a
--- sane band; negatives are supported too, see the `fromEpochSeconds (0 - 1)`
--- doctest).
+-- Round-trip: epoch → civil → epoch is the identity. The generator is signed
+-- (`%` keeps the dividend's sign), so pre-epoch seconds reach `floorDiv`'s
+-- negative branch.
 prop "epoch round-trips through the civil calendar" (n : Int) =
-  let s = 1000000 + (if n < 0 then 0 - n else n) % 3000000000
+  let s = n % 3000000000
   toEpochSeconds (fromEpochSeconds s) == s
 
 -- A civil-range epoch second, for the DateTime laws below.
