@@ -1,9 +1,238 @@
 import test_process.{underRoot, withScratchDir, boundedVerb}
 import test.{
   Expectation, expectEqual, expectAll, expectEach, expectTextContainsAll, fail,
-  expectOkThen, pass
+  expectOkThen, expectNotEqual, pass
 }
 import json.{parse}
+
+writeGradeFiles : String ->
+  List (String, String) ->
+  <FileWrite> Result String Unit
+writeGradeFiles _ [] = Ok ()
+writeGradeFiles dir ((name, text) :: rest) = do
+  _ <- writeFile "\{dir}/\{name}" text
+  writeGradeFiles dir rest
+
+withGradeFiles : List (String, String) ->
+  (String -> <IO, Exec, FileRead, FileWrite> Expectation) ->
+  <IO, Exec, FileRead, FileWrite> Expectation
+withGradeFiles extra body = withScratchDir (dir =>
+  let files = [
+    ("vm.phase", "execution\n"),
+    ("vm.termination", "exited\n"),
+    ("vm.out", "42\n"),
+    ("vm.err", ""),
+    ("native.out", "42\n"),
+    ("native.err", ""),
+    ("eval.out", "42\n"),
+  ]
+  match writeGradeFiles dir (files ++ extra)
+    Err reason => fail reason
+    Ok () => body dir)
+
+gradeVm : String ->
+  List String ->
+  <IO, Exec> Result String (Int, String, String)
+gradeVm dir statuses =
+  boundedVerb
+    "bash"
+    ([underRoot "test/lib_engines_differential.sh", "--vm-verdict", dir]
+      ++ statuses
+      ++ [dir ++ "/pin"])
+
+gradeCase : List (String, String) ->
+  List String ->
+  (Int, String, String) ->
+  <IO, Exec, FileRead, FileWrite> Expectation
+gradeCase files statuses expected =
+  withGradeFiles files (dir => expectEqual (Ok expected) (gradeVm dir statuses))
+
+test "VM differential rejects wrong output, wrong exit status and runtime crashes" = expectAll
+  [
+    gradeCase
+      []
+      ["ran", "ran", "0", "0"]
+      (0, "execution:eq:eq:eq:eq:0\t1\tnone\n", ""),
+    gradeCase
+      [("vm.out", "43\n")]
+      ["ran", "ran", "0", "0"]
+      (1, "execution:ne:ne:eq:eq:0\t0\tnone\n", ""),
+    gradeCase
+      []
+      ["ran", "ran", "1", "0"]
+      (1, "execution:eq:eq:ne:eq:1\t0\tnone\n", ""),
+    gradeCase
+      []
+      ["ran", "ran", "139", "0"]
+      (1, "execution:eq:eq:ne:eq:139\t0\tnone\n", ""),
+  ]
+
+test "VM differential grades abnormal exits and trap codes as execution" = expectAll
+  [
+    gradeCase
+      [
+        ("vm.err", "runtime error [E-PANIC]: stopped\n"),
+        ("native.err", "runtime error [E-PANIC]: stopped\n"),
+      ]
+      ["na", "ran", "1", "1"]
+      (0, "execution:eq:na:eq:eq:1\t1\tnone\n", ""),
+    gradeCase
+      [
+        ("vm.err", "runtime error [E-DIV-ZERO]: division by zero\n"),
+        ("native.err", "runtime error [E-PANIC]: stopped\n"),
+      ]
+      ["na", "ran", "1", "1"]
+      (1, "execution:eq:na:eq:ne:1\t0\tnone\n", ""),
+  ]
+
+test "VM differential keeps value pins live without another executing engine" = expectAll
+  [
+    gradeCase
+      [("pin", "42\n")]
+      ["na", "na", "0", "na"]
+      (0, "execution:na:na:na:na:0\t1\tok\n", ""),
+    gradeCase
+      [("pin", "43\n")]
+      ["na", "na", "0", "na"]
+      (1, "execution:na:na:na:na:0\t0\twrong\n", ""),
+    gradeCase
+      []
+      ["na", "na", "0", "na"]
+      (
+        2,
+        "",
+        "executed VM result has no native/eval comparator or absolute value pin\n",
+      ),
+  ]
+
+test "VM differential refuses incomplete phase reports and timeouts" = expectAll
+  [
+    gradeCase
+      [("vm.phase", "checking\n")]
+      ["ran", "ran", "1", "0"]
+      (
+        2,
+        "",
+        "VM oracle did not report execution or an explicit refusal (phase 'checking', status 1)\n",
+      ),
+    gradeCase
+      [("vm.termination", "signal:14\n")]
+      ["ran", "ran", "142", "0"]
+      (
+        2,
+        "",
+        "VM oracle did not exit normally (termination 'signal:14', status 142)\n",
+      ),
+    gradeCase
+      [("vm.termination", "signal:11\n")]
+      ["ran", "ran", "139", "139"]
+      (
+        2,
+        "",
+        "VM oracle did not exit normally (termination 'signal:11', status 139)\n",
+      ),
+    gradeCase
+      [("vm.phase", "failed:runtime\n"), ("vm.err", "VM: runtime fault\n")]
+      ["ran", "ran", "1", "1"]
+      (
+        2,
+        "",
+        "invalid VM failure report (failed:runtime, status 1)\n",
+      ),
+  ]
+
+test "VM differential fingerprints explicit refusals so changed failures cannot hide" =
+  withGradeFiles
+    [
+      ("vm.phase", "refused:bytecode\n"),
+      ("vm.out", ""),
+      ("vm.err", "unsupported first extern\n"),
+    ]
+    (dir => match gradeVm dir ["ran", "ran", "1", "0"]
+      Err reason => fail reason
+      Ok (code, first, err) =>
+        match writeFile (dir ++ "/vm.err") "unsupported second extern\n"
+          Err reason => fail reason
+          Ok () => match gradeVm dir ["ran", "ran", "1", "0"]
+            Err reason => fail reason
+            Ok (code2, second, err2) => expectAll [
+              expectEqual (1, "", 1, "") (code, err, code2, err2),
+              expectTextContainsAll
+                ["refused:bytecode:1:", "\t0\tnone\n"]
+                first,
+              expectNotEqual first second,
+            ])
+
+test "VM differential never treats a returned runtime fault as a matching user exit" =
+  withGradeFiles
+    [
+      ("vm.phase", "failed:runtime\n"),
+      ("vm.out", ""),
+      ("native.out", ""),
+      ("vm.err", "VM: run: VM instruction limit reached at 7:84\n"),
+    ]
+    (dir => match gradeVm dir ["na", "ran", "1", "1"]
+      Err reason => fail reason
+      Ok (code, first, err) =>
+        match (writeFile
+          (dir ++ "/vm.err")
+          "VM: run: unexpected internal fault\n")
+          Err reason => fail reason
+          Ok () => match gradeVm dir ["na", "ran", "1", "1"]
+            Err reason => fail reason
+            Ok (code2, second, err2) => expectAll [
+              expectEqual (1, "", 1, "") (code, err, code2, err2),
+              expectTextContainsAll ["failed:runtime:1:", "\t0\tnone\n"] first,
+              expectNotEqual first second,
+            ])
+
+test "VM differential distinguishes a signal from an explicit exit status" = withGradeFiles
+  []
+  (dir =>
+    let report = dir ++ "/termination"
+    let run program = boundedVerb "bash" [
+      underRoot "test/lib_engines_differential.sh",
+      "--vm-process",
+      "10",
+      report,
+      "perl",
+      "-e",
+      program,
+    ]
+    let exited = run "exit 139"
+    let exitReport = readFile report
+    let signaled = run "kill 15, $$"
+    let signalReport = readFile report
+    expectAll [
+      expectEqual (Ok (139, "", "")) exited,
+      expectEqual (Ok "exited\n") exitReport,
+      expectEqual (Ok (143, "", "")) signaled,
+      expectEqual (Ok "signal:15\n") signalReport,
+    ])
+
+test "VM differential ledger rejects duplicate and orphaned rows" = withGradeFiles
+  []
+  (dir =>
+    let row = "llvmT/a execution:ne:eq:eq:eq:0 engine:pending wrong result\n"
+    let keys = "llvmT/a\nllvmT/b\n"
+    let run rows = do
+      _ <- writeGradeFiles dir [("ledger", rows), ("keys", keys)]
+      boundedVerb "bash" [
+        underRoot "test/lib_engines_differential.sh",
+        "--vm-ledger-check",
+        dir ++ "/ledger",
+        dir ++ "/keys",
+      ]
+    expectAll [
+      expectEqual (Ok (0, "", "")) (run row),
+      expectEqual
+        (Ok (1, "", "invalid or duplicate VM ledger row: " ++ row))
+        (run (row ++ row)),
+      expectEqual
+        (Ok (1, "", "orphan VM ledger row: llvmT/missing\n"))
+        (run
+          "llvmT/missing execution:ne:eq:eq:eq:0 engine:pending absent fixture\n"),
+    ])
 
 runCase : String -> List String -> <IO, Exec, FileRead, FileWrite> Expectation
 runCase source wanted = withScratchDir (dir =>
