@@ -1,5 +1,5 @@
 # META
-source_lines=4797
+source_lines=4816
 stages=DESUGAR,MARK
 # SOURCE
 import support.diag_codes.{DiagCode(..), codeText}
@@ -1373,6 +1373,41 @@ runTargetGate jsonMode rel target pathMap mods analysis =
         True => runAbortJson (map rel (foldTargetDiags target src ds []))
         False => runAbort (joinNl (map (ppTargetDiag target src) ds))
 
+-- ── `run`'s pre-positional flags: ONE roster (#4058) ─────────────────────────
+-- Every reader of `run`'s prefix (`runArgvFilter`, `runTargetGo`, `runFlagGiven`)
+-- goes through `runPreHead`, so a flag is spelled here and nowhere else. An
+-- entry is (name, takes a value): a valued flag is spelled `NAME VALUE` or
+-- `NAME=VALUE`, a switch is spelled `NAME` alone. `--types` is `check`'s flag,
+-- kept consumed here (see `runArgvFilter`'s note).
+runPreFlags : List (String, Bool)
+runPreFlags = [
+  ("--json", False),
+  ("--release", False),
+  ("--allow-internal", False),
+  ("--types", False),
+  ("--target", True),
+]
+
+-- The head of a run prefix: the flag, its value when it takes one, and the argv
+-- after it. None at the first token that is not one of these flags, or at a
+-- valued flag spelled `NAME` with nothing after it (the entry check rejects it).
+runPreHead : List String -> Option (String, Option String, List String)
+runPreHead [] = None
+runPreHead (x :: rest) = match lookupAssoc x runPreFlags
+  Some False => Some (x, None, rest)
+  Some True => match rest
+    v :: after => Some (x, Some v, after)
+    [] => None
+  None => map ((nm, v) => (nm, Some v, rest)) (runPreGlued x)
+
+-- The `NAME=VALUE` spelling of a valued flag, split into its name and value.
+runPreGlued : String -> Option (String, String)
+runPreGlued x =
+  match filter (p => snd p && startsWith (fst p ++ "=") x) runPreFlags
+    (nm, _) :: _ =>
+      Some (nm, stringSlice (stringLength nm + 1) (stringLength x) x)
+    [] => None
+
 -- ── `run`'s argv filter — TrailingRaw semantics (S-5, #2355 residual B) ────
 -- S-cli-onto-args (#2355) migrated every other verb onto `stdlib/args.mdk`.
 -- `run` keeps a LOCAL filter (not `args.mdk`'s own `TrailingRaw`) because
@@ -1396,31 +1431,20 @@ runTargetGate jsonMode rel target pathMap mods analysis =
 -- it here would be a behaviour change on the PRE-positional prefix, so it
 -- stays consumed there.
 runArgvFilter : List String -> List String
-runArgvFilter [] = []
-runArgvFilter ("--json" :: rest) = runArgvFilter rest
-runArgvFilter ("--release" :: rest) = runArgvFilter rest
-runArgvFilter ("--allow-internal" :: rest) = runArgvFilter rest
-runArgvFilter ("--types" :: rest) = runArgvFilter rest
-runArgvFilter ("--target" :: _ :: rest) = runArgvFilter rest
-runArgvFilter (x :: rest)
-  | startsWith "--target=" x = runArgvFilter rest
-runArgvFilter argv = argv
+runArgvFilter argv = match runPreHead argv
+  Some (_, _, rest) => runArgvFilter rest
+  None => argv
 
 -- `--target`'s value in `run`'s pre-positional prefix, last one winning.
 runTargetFlag : List String -> Option String
 runTargetFlag argv = runTargetGo None argv
 
+-- `--target` is the only valued entry in `runPreFlags`, so a valued head is its value.
 runTargetGo : Option String -> List String -> Option String
-runTargetGo _ ("--target" :: v :: rest) = runTargetGo (Some v) rest
-runTargetGo acc (x :: rest)
-  | startsWith "--target=" x =
-    runTargetGo (Some (stringSlice 9 (stringLength x) x)) rest
-  | x == "--json"
-    || x == "--release"
-    || x == "--allow-internal"
-    || x == "--types" = runTargetGo acc rest
-  | otherwise = acc
-runTargetGo acc [] = acc
+runTargetGo acc argv = match runPreHead argv
+  Some (_, Some v, rest) => runTargetGo (Some v) rest
+  Some (_, None, rest) => runTargetGo acc rest
+  None => acc
 
 -- Resolve `--target` (over the manifest) and carry the profile; a name the
 -- table does not know aborts.
@@ -1434,15 +1458,10 @@ carryTargetProfile flagValue entry = match carryProjectProfile flagValue entry
 -- positional) excluded.  `envelopeOnStderrInvocation` is required to match this
 -- byte-for-byte (see its note); both now agree on the fixed, precise scope.
 runFlagGiven : String -> List String -> Bool
-runFlagGiven _ [] = False
-runFlagGiven nm ("--target" :: _ :: rest) = runFlagGiven nm rest
-runFlagGiven nm (x :: rest)
-  | x == "--json"
-    || x == "--release"
-    || x == "--allow-internal"
-    || x == "--types"
-    || startsWith "--target=" x = x == nm || runFlagGiven nm rest
-  | otherwise = False
+runFlagGiven nm argv = match runPreHead argv
+  Some (x, None, rest) => x == nm || runFlagGiven nm rest
+  Some (_, Some _, rest) => runFlagGiven nm rest
+  None => False
 
 -- ── C1/C2: the one flag floor every verb shares ────────────────────────────
 -- docs/ops/CLI-CONFORMANCE.md §2 (RATIFIED).  Every verb rejects an
@@ -4969,27 +4988,23 @@ runMcpServerFromEnv _ =
 (DFunDef false "reportKey" (PWild PWild (PVar "path")) (EVar "path"))
 (DTypeSig false "runTargetGate" (TyFun (TyCon "Bool") (TyFun (TyFun (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Diag"))) (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Diag")))) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyFun (TyCon "EntryAnalysis") (TyEffect ("IO") None (TyCon "Unit")))))))))
 (DFunDef false "runTargetGate" ((PVar "jsonMode") (PVar "rel") (PVar "target") (PVar "pathMap") (PVar "mods") (PVar "analysis")) (EBlock (DoLet false false (PVar "startable") (EMatch (EApp (EVar "lastModPair") (EVar "mods")) (arm (PCon "Some" (PTuple PWild (PVar "edecls"))) () (EApp (EVar "isNone") (EApp (EVar "mainEntryError") (EVar "edecls")))) (arm (PCon "None") () (EVar "False")))) (DoLet false false (PVar "refusal") (EIf (EVar "startable") (EApp (EApp (EApp (EApp (EVar "targetRefusal") (EApp (EVar "runProfile") (EUnOp "!" (EVar "selectedProfile")))) (EVar "target")) (EVar "pathMap")) (EFieldAccess (EVar "analysis") "eaTarget")) (EListLit))) (DoExpr (EMatch (EVar "refusal") (arm (PList) () (ELit LUnit)) (arm (PVar "ds") () (EBlock (DoLet false false (PVar "src") (EApp (EVar "readFileSafe") (EVar "target"))) (DoExpr (EMatch (EVar "jsonMode") (arm (PCon "True") () (EApp (EVar "runAbortJson") (EApp (EApp (EVar "map") (EVar "rel")) (EApp (EApp (EApp (EApp (EVar "foldTargetDiags") (EVar "target")) (EVar "src")) (EVar "ds")) (EListLit))))) (arm (PCon "False") () (EApp (EVar "runAbort") (EApp (EVar "joinNl") (EApp (EApp (EVar "map") (EApp (EApp (EVar "ppTargetDiag") (EVar "target")) (EVar "src"))) (EVar "ds")))))))))))))
+(DTypeSig false "runPreFlags" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Bool"))))
+(DFunDef false "runPreFlags" () (EListLit (ETuple (ELit (LString "--json")) (EVar "False")) (ETuple (ELit (LString "--release")) (EVar "False")) (ETuple (ELit (LString "--allow-internal")) (EVar "False")) (ETuple (ELit (LString "--types")) (EVar "False")) (ETuple (ELit (LString "--target")) (EVar "True"))))
+(DTypeSig false "runPreHead" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyApp (TyCon "Option") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String"))))))
+(DFunDef false "runPreHead" ((PList)) (EVar "None"))
+(DFunDef false "runPreHead" ((PCons (PVar "x") (PVar "rest"))) (EMatch (EApp (EApp (EVar "lookupAssoc") (EVar "x")) (EVar "runPreFlags")) (arm (PCon "Some" (PCon "False")) () (EApp (EVar "Some") (ETuple (EVar "x") (EVar "None") (EVar "rest")))) (arm (PCon "Some" (PCon "True")) () (EMatch (EVar "rest") (arm (PCons (PVar "v") (PVar "after")) () (EApp (EVar "Some") (ETuple (EVar "x") (EApp (EVar "Some") (EVar "v")) (EVar "after")))) (arm (PList) () (EVar "None")))) (arm (PCon "None") () (EApp (EApp (EVar "map") (ELam ((PTuple (PVar "nm") (PVar "v"))) (ETuple (EVar "nm") (EApp (EVar "Some") (EVar "v")) (EVar "rest")))) (EApp (EVar "runPreGlued") (EVar "x"))))))
+(DTypeSig false "runPreGlued" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyCon "String")))))
+(DFunDef false "runPreGlued" ((PVar "x")) (EMatch (EApp (EApp (EVar "filter") (ELam ((PVar "p")) (EBinOp "&&" (EApp (EVar "snd") (EVar "p")) (EApp (EApp (EVar "startsWith") (EBinOp "++" (EApp (EVar "fst") (EVar "p")) (ELit (LString "=")))) (EVar "x"))))) (EVar "runPreFlags")) (arm (PCons (PTuple (PVar "nm") PWild) PWild) () (EApp (EVar "Some") (ETuple (EVar "nm") (EApp (EApp (EApp (EVar "stringSlice") (EBinOp "+" (EApp (EVar "stringLength") (EVar "nm")) (ELit (LInt 1)))) (EApp (EVar "stringLength") (EVar "x"))) (EVar "x"))))) (arm (PList) () (EVar "None"))))
 (DTypeSig false "runArgvFilter" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String"))))
-(DFunDef false "runArgvFilter" ((PList)) (EListLit))
-(DFunDef false "runArgvFilter" ((PCons (PLit (LString "--json")) (PVar "rest"))) (EApp (EVar "runArgvFilter") (EVar "rest")))
-(DFunDef false "runArgvFilter" ((PCons (PLit (LString "--release")) (PVar "rest"))) (EApp (EVar "runArgvFilter") (EVar "rest")))
-(DFunDef false "runArgvFilter" ((PCons (PLit (LString "--allow-internal")) (PVar "rest"))) (EApp (EVar "runArgvFilter") (EVar "rest")))
-(DFunDef false "runArgvFilter" ((PCons (PLit (LString "--types")) (PVar "rest"))) (EApp (EVar "runArgvFilter") (EVar "rest")))
-(DFunDef false "runArgvFilter" ((PCons (PLit (LString "--target")) (PCons PWild (PVar "rest")))) (EApp (EVar "runArgvFilter") (EVar "rest")))
-(DFunDef false "runArgvFilter" ((PCons (PVar "x") (PVar "rest"))) (EIf (EApp (EApp (EVar "startsWith") (ELit (LString "--target="))) (EVar "x")) (EApp (EVar "runArgvFilter") (EVar "rest")) (EApp (EVar "__fallthrough__") (ELit LUnit))))
-(DFunDef false "runArgvFilter" ((PVar "argv")) (EVar "argv"))
+(DFunDef false "runArgvFilter" ((PVar "argv")) (EMatch (EApp (EVar "runPreHead") (EVar "argv")) (arm (PCon "Some" (PTuple PWild PWild (PVar "rest"))) () (EApp (EVar "runArgvFilter") (EVar "rest"))) (arm (PCon "None") () (EVar "argv"))))
 (DTypeSig false "runTargetFlag" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "Option") (TyCon "String"))))
 (DFunDef false "runTargetFlag" ((PVar "argv")) (EApp (EApp (EVar "runTargetGo") (EVar "None")) (EVar "argv")))
 (DTypeSig false "runTargetGo" (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "Option") (TyCon "String")))))
-(DFunDef false "runTargetGo" (PWild (PCons (PLit (LString "--target")) (PCons (PVar "v") (PVar "rest")))) (EApp (EApp (EVar "runTargetGo") (EApp (EVar "Some") (EVar "v"))) (EVar "rest")))
-(DFunDef false "runTargetGo" ((PVar "acc") (PCons (PVar "x") (PVar "rest"))) (EIf (EApp (EApp (EVar "startsWith") (ELit (LString "--target="))) (EVar "x")) (EApp (EApp (EVar "runTargetGo") (EApp (EVar "Some") (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 9))) (EApp (EVar "stringLength") (EVar "x"))) (EVar "x")))) (EVar "rest")) (EIf (EBinOp "||" (EBinOp "||" (EBinOp "||" (EBinOp "==" (EVar "x") (ELit (LString "--json"))) (EBinOp "==" (EVar "x") (ELit (LString "--release")))) (EBinOp "==" (EVar "x") (ELit (LString "--allow-internal")))) (EBinOp "==" (EVar "x") (ELit (LString "--types")))) (EApp (EApp (EVar "runTargetGo") (EVar "acc")) (EVar "rest")) (EIf (EVar "otherwise") (EVar "acc") (EApp (EVar "__fallthrough__") (ELit LUnit))))))
-(DFunDef false "runTargetGo" ((PVar "acc") (PList)) (EVar "acc"))
+(DFunDef false "runTargetGo" ((PVar "acc") (PVar "argv")) (EMatch (EApp (EVar "runPreHead") (EVar "argv")) (arm (PCon "Some" (PTuple PWild (PCon "Some" (PVar "v")) (PVar "rest"))) () (EApp (EApp (EVar "runTargetGo") (EApp (EVar "Some") (EVar "v"))) (EVar "rest"))) (arm (PCon "Some" (PTuple PWild (PCon "None") (PVar "rest"))) () (EApp (EApp (EVar "runTargetGo") (EVar "acc")) (EVar "rest"))) (arm (PCon "None") () (EVar "acc"))))
 (DTypeSig false "carryTargetProfile" (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Unit")))))
 (DFunDef false "carryTargetProfile" ((PVar "flagValue") (PVar "entry")) (EMatch (EApp (EApp (EVar "carryProjectProfile") (EVar "flagValue")) (EVar "entry")) (arm (PCon "Ok" PWild) () (ELit LUnit)) (arm (PCon "Err" (PVar "m")) () (EApp (EVar "dieMsg") (EBinOp "++" (ELit (LString "error: ")) (EVar "m"))))))
 (DTypeSig false "runFlagGiven" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "Bool"))))
-(DFunDef false "runFlagGiven" (PWild (PList)) (EVar "False"))
-(DFunDef false "runFlagGiven" ((PVar "nm") (PCons (PLit (LString "--target")) (PCons PWild (PVar "rest")))) (EApp (EApp (EVar "runFlagGiven") (EVar "nm")) (EVar "rest")))
-(DFunDef false "runFlagGiven" ((PVar "nm") (PCons (PVar "x") (PVar "rest"))) (EIf (EBinOp "||" (EBinOp "||" (EBinOp "||" (EBinOp "||" (EBinOp "==" (EVar "x") (ELit (LString "--json"))) (EBinOp "==" (EVar "x") (ELit (LString "--release")))) (EBinOp "==" (EVar "x") (ELit (LString "--allow-internal")))) (EBinOp "==" (EVar "x") (ELit (LString "--types")))) (EApp (EApp (EVar "startsWith") (ELit (LString "--target="))) (EVar "x"))) (EBinOp "||" (EBinOp "==" (EVar "x") (EVar "nm")) (EApp (EApp (EVar "runFlagGiven") (EVar "nm")) (EVar "rest"))) (EIf (EVar "otherwise") (EVar "False") (EApp (EVar "__fallthrough__") (ELit LUnit)))))
+(DFunDef false "runFlagGiven" ((PVar "nm") (PVar "argv")) (EMatch (EApp (EVar "runPreHead") (EVar "argv")) (arm (PCon "Some" (PTuple (PVar "x") (PCon "None") (PVar "rest"))) () (EBinOp "||" (EBinOp "==" (EVar "x") (EVar "nm")) (EApp (EApp (EVar "runFlagGiven") (EVar "nm")) (EVar "rest")))) (arm (PCon "Some" (PTuple PWild (PCon "Some" PWild) (PVar "rest"))) () (EApp (EApp (EVar "runFlagGiven") (EVar "nm")) (EVar "rest"))) (arm (PCon "None") () (EVar "False"))))
 (DTypeSig false "requireArgs" (TyFun (TyCon "ArgSpec") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyCon "Args")))))
 (DFunDef false "requireArgs" ((PVar "sp") (PVar "argv")) (EMatch (EApp (EApp (EVar "parseArgs") (EVar "sp")) (EVar "argv")) (arm (PCon "Ok" (PVar "a")) () (EVar "a")) (arm (PCon "Err" (PVar "msg")) () (EBlock (DoExpr (EApp (EVar "ePutStrLn") (EVar "msg"))) (DoExpr (EApp (EVar "stageExit") (EVar "usageExitCode"))) (DoExpr (ERecordCreate "Args" ((fa "given" (EListLit)) (fa "positionals" (EListLit)) (fa "rest" (EListLit)))))))))
 (DTypeSig false "runCheckJsonCmd" (TyFun (TyCon "Bool") (TyFun (TyCon "Float") (TyFun (TyCon "Bool") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Unit"))))))))))
@@ -5535,27 +5550,23 @@ runMcpServerFromEnv _ =
 (DFunDef false "reportKey" (PWild PWild (PVar "path")) (EVar "path"))
 (DTypeSig false "runTargetGate" (TyFun (TyCon "Bool") (TyFun (TyFun (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Diag"))) (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Diag")))) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyFun (TyCon "EntryAnalysis") (TyEffect ("IO") None (TyCon "Unit")))))))))
 (DFunDef false "runTargetGate" ((PVar "jsonMode") (PVar "rel") (PVar "target") (PVar "pathMap") (PVar "mods") (PVar "analysis")) (EBlock (DoLet false false (PVar "startable") (EMatch (EApp (EVar "lastModPair") (EVar "mods")) (arm (PCon "Some" (PTuple PWild (PVar "edecls"))) () (EApp (EVar "isNone") (EApp (EVar "mainEntryError") (EVar "edecls")))) (arm (PCon "None") () (EVar "False")))) (DoLet false false (PVar "refusal") (EIf (EVar "startable") (EApp (EApp (EApp (EApp (EVar "targetRefusal") (EApp (EVar "runProfile") (EUnOp "!" (EVar "selectedProfile")))) (EVar "target")) (EVar "pathMap")) (EFieldAccess (EVar "analysis") "eaTarget")) (EListLit))) (DoExpr (EMatch (EVar "refusal") (arm (PList) () (ELit LUnit)) (arm (PVar "ds") () (EBlock (DoLet false false (PVar "src") (EApp (EVar "readFileSafe") (EVar "target"))) (DoExpr (EMatch (EVar "jsonMode") (arm (PCon "True") () (EApp (EVar "runAbortJson") (EApp (EApp (EMethodRef "map") (EVar "rel")) (EApp (EApp (EApp (EApp (EVar "foldTargetDiags") (EVar "target")) (EVar "src")) (EVar "ds")) (EListLit))))) (arm (PCon "False") () (EApp (EVar "runAbort") (EApp (EVar "joinNl") (EApp (EApp (EMethodRef "map") (EApp (EApp (EVar "ppTargetDiag") (EVar "target")) (EVar "src"))) (EVar "ds")))))))))))))
+(DTypeSig false "runPreFlags" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Bool"))))
+(DFunDef false "runPreFlags" () (EListLit (ETuple (ELit (LString "--json")) (EVar "False")) (ETuple (ELit (LString "--release")) (EVar "False")) (ETuple (ELit (LString "--allow-internal")) (EVar "False")) (ETuple (ELit (LString "--types")) (EVar "False")) (ETuple (ELit (LString "--target")) (EVar "True"))))
+(DTypeSig false "runPreHead" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyApp (TyCon "Option") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String"))))))
+(DFunDef false "runPreHead" ((PList)) (EVar "None"))
+(DFunDef false "runPreHead" ((PCons (PVar "x") (PVar "rest"))) (EMatch (EApp (EApp (EVar "lookupAssoc") (EVar "x")) (EVar "runPreFlags")) (arm (PCon "Some" (PCon "False")) () (EApp (EVar "Some") (ETuple (EVar "x") (EVar "None") (EVar "rest")))) (arm (PCon "Some" (PCon "True")) () (EMatch (EVar "rest") (arm (PCons (PVar "v") (PVar "after")) () (EApp (EVar "Some") (ETuple (EVar "x") (EApp (EVar "Some") (EVar "v")) (EVar "after")))) (arm (PList) () (EVar "None")))) (arm (PCon "None") () (EApp (EApp (EMethodRef "map") (ELam ((PTuple (PVar "nm") (PVar "v"))) (ETuple (EVar "nm") (EApp (EVar "Some") (EVar "v")) (EVar "rest")))) (EApp (EVar "runPreGlued") (EVar "x"))))))
+(DTypeSig false "runPreGlued" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyCon "String")))))
+(DFunDef false "runPreGlued" ((PVar "x")) (EMatch (EApp (EApp (EMethodRef "filter") (ELam ((PVar "p")) (EBinOp "&&" (EApp (EVar "snd") (EVar "p")) (EApp (EApp (EVar "startsWith") (EBinOp "++" (EApp (EVar "fst") (EVar "p")) (ELit (LString "=")))) (EVar "x"))))) (EVar "runPreFlags")) (arm (PCons (PTuple (PVar "nm") PWild) PWild) () (EApp (EVar "Some") (ETuple (EVar "nm") (EApp (EApp (EApp (EVar "stringSlice") (EBinOp "+" (EApp (EVar "stringLength") (EVar "nm")) (ELit (LInt 1)))) (EApp (EVar "stringLength") (EVar "x"))) (EVar "x"))))) (arm (PList) () (EVar "None"))))
 (DTypeSig false "runArgvFilter" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String"))))
-(DFunDef false "runArgvFilter" ((PList)) (EListLit))
-(DFunDef false "runArgvFilter" ((PCons (PLit (LString "--json")) (PVar "rest"))) (EApp (EVar "runArgvFilter") (EVar "rest")))
-(DFunDef false "runArgvFilter" ((PCons (PLit (LString "--release")) (PVar "rest"))) (EApp (EVar "runArgvFilter") (EVar "rest")))
-(DFunDef false "runArgvFilter" ((PCons (PLit (LString "--allow-internal")) (PVar "rest"))) (EApp (EVar "runArgvFilter") (EVar "rest")))
-(DFunDef false "runArgvFilter" ((PCons (PLit (LString "--types")) (PVar "rest"))) (EApp (EVar "runArgvFilter") (EVar "rest")))
-(DFunDef false "runArgvFilter" ((PCons (PLit (LString "--target")) (PCons PWild (PVar "rest")))) (EApp (EVar "runArgvFilter") (EVar "rest")))
-(DFunDef false "runArgvFilter" ((PCons (PVar "x") (PVar "rest"))) (EIf (EApp (EApp (EVar "startsWith") (ELit (LString "--target="))) (EVar "x")) (EApp (EVar "runArgvFilter") (EVar "rest")) (EApp (EVar "__fallthrough__") (ELit LUnit))))
-(DFunDef false "runArgvFilter" ((PVar "argv")) (EVar "argv"))
+(DFunDef false "runArgvFilter" ((PVar "argv")) (EMatch (EApp (EVar "runPreHead") (EVar "argv")) (arm (PCon "Some" (PTuple PWild PWild (PVar "rest"))) () (EApp (EVar "runArgvFilter") (EVar "rest"))) (arm (PCon "None") () (EVar "argv"))))
 (DTypeSig false "runTargetFlag" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "Option") (TyCon "String"))))
 (DFunDef false "runTargetFlag" ((PVar "argv")) (EApp (EApp (EVar "runTargetGo") (EVar "None")) (EVar "argv")))
 (DTypeSig false "runTargetGo" (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "Option") (TyCon "String")))))
-(DFunDef false "runTargetGo" (PWild (PCons (PLit (LString "--target")) (PCons (PVar "v") (PVar "rest")))) (EApp (EApp (EVar "runTargetGo") (EApp (EVar "Some") (EVar "v"))) (EVar "rest")))
-(DFunDef false "runTargetGo" ((PVar "acc") (PCons (PVar "x") (PVar "rest"))) (EIf (EApp (EApp (EVar "startsWith") (ELit (LString "--target="))) (EVar "x")) (EApp (EApp (EVar "runTargetGo") (EApp (EVar "Some") (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 9))) (EApp (EVar "stringLength") (EVar "x"))) (EVar "x")))) (EVar "rest")) (EIf (EBinOp "||" (EBinOp "||" (EBinOp "||" (EBinOp "==" (EVar "x") (ELit (LString "--json"))) (EBinOp "==" (EVar "x") (ELit (LString "--release")))) (EBinOp "==" (EVar "x") (ELit (LString "--allow-internal")))) (EBinOp "==" (EVar "x") (ELit (LString "--types")))) (EApp (EApp (EVar "runTargetGo") (EVar "acc")) (EVar "rest")) (EIf (EVar "otherwise") (EVar "acc") (EApp (EVar "__fallthrough__") (ELit LUnit))))))
-(DFunDef false "runTargetGo" ((PVar "acc") (PList)) (EVar "acc"))
+(DFunDef false "runTargetGo" ((PVar "acc") (PVar "argv")) (EMatch (EApp (EVar "runPreHead") (EVar "argv")) (arm (PCon "Some" (PTuple PWild (PCon "Some" (PVar "v")) (PVar "rest"))) () (EApp (EApp (EVar "runTargetGo") (EApp (EVar "Some") (EVar "v"))) (EVar "rest"))) (arm (PCon "Some" (PTuple PWild (PCon "None") (PVar "rest"))) () (EApp (EApp (EVar "runTargetGo") (EVar "acc")) (EVar "rest"))) (arm (PCon "None") () (EVar "acc"))))
 (DTypeSig false "carryTargetProfile" (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Unit")))))
 (DFunDef false "carryTargetProfile" ((PVar "flagValue") (PVar "entry")) (EMatch (EApp (EApp (EVar "carryProjectProfile") (EVar "flagValue")) (EVar "entry")) (arm (PCon "Ok" PWild) () (ELit LUnit)) (arm (PCon "Err" (PVar "m")) () (EApp (EVar "dieMsg") (EBinOp "++" (ELit (LString "error: ")) (EVar "m"))))))
 (DTypeSig false "runFlagGiven" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "Bool"))))
-(DFunDef false "runFlagGiven" (PWild (PList)) (EVar "False"))
-(DFunDef false "runFlagGiven" ((PVar "nm") (PCons (PLit (LString "--target")) (PCons PWild (PVar "rest")))) (EApp (EApp (EVar "runFlagGiven") (EVar "nm")) (EVar "rest")))
-(DFunDef false "runFlagGiven" ((PVar "nm") (PCons (PVar "x") (PVar "rest"))) (EIf (EBinOp "||" (EBinOp "||" (EBinOp "||" (EBinOp "||" (EBinOp "==" (EVar "x") (ELit (LString "--json"))) (EBinOp "==" (EVar "x") (ELit (LString "--release")))) (EBinOp "==" (EVar "x") (ELit (LString "--allow-internal")))) (EBinOp "==" (EVar "x") (ELit (LString "--types")))) (EApp (EApp (EVar "startsWith") (ELit (LString "--target="))) (EVar "x"))) (EBinOp "||" (EBinOp "==" (EVar "x") (EVar "nm")) (EApp (EApp (EVar "runFlagGiven") (EVar "nm")) (EVar "rest"))) (EIf (EVar "otherwise") (EVar "False") (EApp (EVar "__fallthrough__") (ELit LUnit)))))
+(DFunDef false "runFlagGiven" ((PVar "nm") (PVar "argv")) (EMatch (EApp (EVar "runPreHead") (EVar "argv")) (arm (PCon "Some" (PTuple (PVar "x") (PCon "None") (PVar "rest"))) () (EBinOp "||" (EBinOp "==" (EVar "x") (EVar "nm")) (EApp (EApp (EVar "runFlagGiven") (EVar "nm")) (EVar "rest")))) (arm (PCon "Some" (PTuple PWild (PCon "Some" PWild) (PVar "rest"))) () (EApp (EApp (EVar "runFlagGiven") (EVar "nm")) (EVar "rest"))) (arm (PCon "None") () (EVar "False"))))
 (DTypeSig false "requireArgs" (TyFun (TyCon "ArgSpec") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyCon "Args")))))
 (DFunDef false "requireArgs" ((PVar "sp") (PVar "argv")) (EMatch (EApp (EApp (EVar "parseArgs") (EVar "sp")) (EVar "argv")) (arm (PCon "Ok" (PVar "a")) () (EVar "a")) (arm (PCon "Err" (PVar "msg")) () (EBlock (DoExpr (EApp (EVar "ePutStrLn") (EVar "msg"))) (DoExpr (EApp (EVar "stageExit") (EVar "usageExitCode"))) (DoExpr (ERecordCreate "Args" ((fa "given" (EListLit)) (fa "positionals" (EListLit)) (fa "rest" (EListLit)))))))))
 (DTypeSig false "runCheckJsonCmd" (TyFun (TyCon "Bool") (TyFun (TyCon "Float") (TyFun (TyCon "Bool") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Unit"))))))))))
