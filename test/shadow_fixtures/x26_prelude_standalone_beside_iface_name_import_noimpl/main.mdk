@@ -1,0 +1,5 @@
+-- L2 rung 5: `import pickc.{Pick}` binds no bare method name, so `fst` is the
+-- prelude standalone and `fst ("x", 1)` is "x", not a missing `Pick` impl
+import pickc.{Pick}
+
+main = println (fst ("x", 1))
