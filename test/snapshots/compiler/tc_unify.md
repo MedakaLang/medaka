@@ -203,7 +203,7 @@ import types.target_profile.{hostLabels}
 import types.disposition.{MethodDisposition(..)}
 import list.{drop, replicate}
 import support.ordmap.{omHasKey, omInsert, omLookup}
-import types.invocation_basis.{paramPolaritiesIn}
+import types.invocation_basis.{paramPolaritiesByName}
 import types.effect_infer.{recordEffect, typeAuthority}
 import types.effect_solver as EffectSolver
 import types.scopes as Scopes
@@ -1490,7 +1490,7 @@ paramVarianceGuard dyn hd b1 b2
 -- entry would be a second, unkeyed source of the same fact.
 paramPolaritiesOf : ModuleCtx -> TabKey -> Option (List Polarity)
 paramPolaritiesOf mctx key =
-  paramPolaritiesIn mctx.mcCells.dataParamPolarityRef.value key
+  paramPolaritiesByName mctx.mcCells.dataParamPolarityIdxRef.value key
 
 unifyVars : DynCtx -> Ref Tyvar -> Ref Tyvar -> Unit
 unifyVars dyn c1 c2 =
@@ -3053,7 +3053,7 @@ zipBindFrom _dyn _ _ = ()
 (DUse false (UseGroup ("types" "disposition") ((mem "MethodDisposition" true))))
 (DUse false (UseGroup ("list") ((mem "drop" false) (mem "replicate" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "omHasKey" false) (mem "omInsert" false) (mem "omLookup" false))))
-(DUse false (UseGroup ("types" "invocation_basis") ((mem "paramPolaritiesIn" false))))
+(DUse false (UseGroup ("types" "invocation_basis") ((mem "paramPolaritiesByName" false))))
 (DUse false (UseGroup ("types" "effect_infer") ((mem "recordEffect" false) (mem "typeAuthority" false))))
 (DUse false (UseAlias ("types" "effect_solver") "EffectSolver"))
 (DUse false (UseAlias ("types" "scopes") "Scopes"))
@@ -3279,7 +3279,7 @@ zipBindFrom _dyn _ _ = ()
 (DTypeSig false "paramVarianceGuard" (TyFun (TyCon "DynCtx") (TyFun (TyCon "Mono") (TyFun (TyCon "Mono") (TyFun (TyCon "Mono") (TyCon "Unit"))))))
 (DFunDef false "paramVarianceGuard" ((PVar "dyn") (PVar "hd") (PVar "b1") (PVar "b2")) (EIf (EApp (EApp (EVar "monoSlotNonCovariant") (EFieldAccess (EVar "dyn") "dcModule")) (EVar "hd")) (EApp (EApp (EApp (EVar "unifyStruct") (ERecordUpdate (EVar "dyn") ((fa "dcNonCovariant" (EVar "True"))))) (EVar "b1")) (EVar "b2")) (EIf (EVar "otherwise") (EApp (EApp (EApp (EVar "unifyStruct") (EVar "dyn")) (EVar "b1")) (EVar "b2")) (EApp (EVar "__fallthrough__") (ELit LUnit)))))
 (DTypeSig false "paramPolaritiesOf" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "TabKey") (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "Polarity"))))))
-(DFunDef false "paramPolaritiesOf" ((PVar "mctx") (PVar "key")) (EApp (EApp (EVar "paramPolaritiesIn") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "dataParamPolarityRef") "value")) (EVar "key")))
+(DFunDef false "paramPolaritiesOf" ((PVar "mctx") (PVar "key")) (EApp (EApp (EVar "paramPolaritiesByName") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "dataParamPolarityIdxRef") "value")) (EVar "key")))
 (DTypeSig false "unifyVars" (TyFun (TyCon "DynCtx") (TyFun (TyApp (TyCon "Ref") (TyCon "Tyvar")) (TyFun (TyApp (TyCon "Ref") (TyCon "Tyvar")) (TyCon "Unit")))))
 (DFunDef false "unifyVars" ((PVar "dyn") (PVar "c1") (PVar "c2")) (EIf (EBinOp "==" (EApp (EVar "tyvarId") (EVar "c1")) (EApp (EVar "tyvarId") (EVar "c2"))) (ELit LUnit) (EApp (EApp (EApp (EVar "bindVar") (EVar "dyn")) (EVar "c1")) (EApp (EVar "TVar") (EVar "c2")))))
 (DTypeSig false "bindVar" (TyFun (TyCon "DynCtx") (TyFun (TyApp (TyCon "Ref") (TyCon "Tyvar")) (TyFun (TyCon "Mono") (TyCon "Unit")))))
@@ -3603,7 +3603,7 @@ zipBindFrom _dyn _ _ = ()
 (DUse false (UseGroup ("types" "disposition") ((mem "MethodDisposition" true))))
 (DUse false (UseGroup ("list") ((mem "drop" false) (mem "replicate" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "omHasKey" false) (mem "omInsert" false) (mem "omLookup" false))))
-(DUse false (UseGroup ("types" "invocation_basis") ((mem "paramPolaritiesIn" false))))
+(DUse false (UseGroup ("types" "invocation_basis") ((mem "paramPolaritiesByName" false))))
 (DUse false (UseGroup ("types" "effect_infer") ((mem "recordEffect" false) (mem "typeAuthority" false))))
 (DUse false (UseAlias ("types" "effect_solver") "EffectSolver"))
 (DUse false (UseAlias ("types" "scopes") "Scopes"))
@@ -3829,7 +3829,7 @@ zipBindFrom _dyn _ _ = ()
 (DTypeSig false "paramVarianceGuard" (TyFun (TyCon "DynCtx") (TyFun (TyCon "Mono") (TyFun (TyCon "Mono") (TyFun (TyCon "Mono") (TyCon "Unit"))))))
 (DFunDef false "paramVarianceGuard" ((PVar "dyn") (PVar "hd") (PVar "b1") (PVar "b2")) (EIf (EApp (EApp (EVar "monoSlotNonCovariant") (EFieldAccess (EVar "dyn") "dcModule")) (EVar "hd")) (EApp (EApp (EApp (EVar "unifyStruct") (ERecordUpdate (EVar "dyn") ((fa "dcNonCovariant" (EVar "True"))))) (EVar "b1")) (EVar "b2")) (EIf (EVar "otherwise") (EApp (EApp (EApp (EVar "unifyStruct") (EVar "dyn")) (EVar "b1")) (EVar "b2")) (EApp (EVar "__fallthrough__") (ELit LUnit)))))
 (DTypeSig false "paramPolaritiesOf" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "TabKey") (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "Polarity"))))))
-(DFunDef false "paramPolaritiesOf" ((PVar "mctx") (PVar "key")) (EApp (EApp (EVar "paramPolaritiesIn") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "dataParamPolarityRef") "value")) (EVar "key")))
+(DFunDef false "paramPolaritiesOf" ((PVar "mctx") (PVar "key")) (EApp (EApp (EVar "paramPolaritiesByName") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "dataParamPolarityIdxRef") "value")) (EVar "key")))
 (DTypeSig false "unifyVars" (TyFun (TyCon "DynCtx") (TyFun (TyApp (TyCon "Ref") (TyCon "Tyvar")) (TyFun (TyApp (TyCon "Ref") (TyCon "Tyvar")) (TyCon "Unit")))))
 (DFunDef false "unifyVars" ((PVar "dyn") (PVar "c1") (PVar "c2")) (EIf (EBinOp "==" (EApp (EVar "tyvarId") (EVar "c1")) (EApp (EVar "tyvarId") (EVar "c2"))) (ELit LUnit) (EApp (EApp (EApp (EVar "bindVar") (EVar "dyn")) (EVar "c1")) (EApp (EVar "TVar") (EVar "c2")))))
 (DTypeSig false "bindVar" (TyFun (TyCon "DynCtx") (TyFun (TyApp (TyCon "Ref") (TyCon "Tyvar")) (TyFun (TyCon "Mono") (TyCon "Unit")))))

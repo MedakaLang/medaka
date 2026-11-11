@@ -12,7 +12,7 @@ control: check-json main.mdk
 why-control: the program itself must check diagnostic-free at exit 0 (it also RUNS and
 why-control: prints 1 — verified by hand) — the defect is purely a coverage gap in the
 why-control: reference index, not in typechecking or evaluation, so a broken control
-why-control: means the ENVIRONMENT moved, not that #1027 drained.
+why-control: means either the environment moved, or the control encodes behaviour the fix changed. Verify which before draining.
 why-stdout: the fix must make the response NON-EMPTY (at minimum the effect's own
 why-stdout: declaration), so the pinned `[]` changes shape the day #1027 is fixed, and
 why-stdout: nothing else in this tiny self-contained program can move that JSON string.

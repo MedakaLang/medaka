@@ -5,3 +5,4 @@ warning: test/error_quality_fixtures/exhaust/nonexhaustive_list.mdk:2:13: non-ex
   |
 2 | firstOf xs = match xs
   |              ^
+  help: add a `[] => ...` arm or a `_` wildcard

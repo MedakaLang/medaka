@@ -5,3 +5,4 @@ error: test/error_quality_fixtures/resolve/haskell_monad.mdk:1:4: unknown type `
   |
 1 | f : Monad -> Int
   |     ^
+  help: did you mean `Thenable`?

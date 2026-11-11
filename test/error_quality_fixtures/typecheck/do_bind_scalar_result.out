@@ -5,3 +5,4 @@ error: test/error_quality_fixtures/typecheck/do_bind_scalar_result.mdk:10:9: thi
   |
 10 |     x <- b
   |          ^
+  help: bind a plain `Bool` with `let` instead of `<-`

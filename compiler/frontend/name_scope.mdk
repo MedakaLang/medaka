@@ -114,14 +114,36 @@ data Brought = Brought { brTarget : NameTarget, brModule : String }
 -- A name an import rung binds, with the declarations it denotes there.
 data RungRow = RungRow { rrName : String, rrBrought : List Brought }
 
+-- The part of a scope that depends on the prelude's surface alone: its methods
+-- by name and its bare-name bindings.  A caller scoping several modules against
+-- one prelude builds it once.
+export data PreludeNames = PreludeNames {
+  pnMethods : OrdMap (List MethodOrigin),
+  pnBindings : OrdMap NameBinding,
+}
+
+export
+preludeNamesOf : ModuleExports -> PreludeNames
+preludeNamesOf prelude =
+  let methods = methodOrigins prelude
+  PreludeNames {
+    pnMethods = methods,
+    pnBindings = preludeBindings prelude methods,
+  }
+
 -- The scope of a module from its declarations, its import declarations with
 -- the surfaces they name, and the prelude's surface.
 export
 nameScopeOf : List Decl -> List ImportedSurface -> ModuleExports -> NameScope
 nameScopeOf prog surfaces prelude =
+  nameScopeWith (preludeNamesOf prelude) prog surfaces
+
+-- `nameScopeOf` against prelude tables built by `preludeNamesOf`.
+export
+nameScopeWith : PreludeNames -> List Decl -> List ImportedSurface -> NameScope
+nameScopeWith prelude prog surfaces =
   let (own, ownClashes) = ownBindings prog
-  let preludeMethods = methodOrigins prelude
-  let binds = flatMap (surfaceBinds preludeMethods) surfaces
+  let binds = flatMap (surfaceBinds prelude.pnMethods) surfaces
   let explicit = rungTargets RungExplicit binds
   let wild = rungTargets RungWild binds
   -- Each inner rung is inserted over the outer one, so it answers.
@@ -137,8 +159,14 @@ nameScopeOf prog surfaces prelude =
     scBound = bound,
     scImporters = importers,
     scCollisions = ownClashes ++ importClashes bound binds,
-    scPrelude = preludeBindings prelude preludeMethods,
+    scPrelude = prelude.pnBindings,
   }
+
+-- The collisions among the module's own declarations alone: `nameScopeOf`'s
+-- `scopeCollisions` for a module with no imports, without the prelude tables.
+export
+ownCollisions : List Decl -> List NameCollision
+ownCollisions prog = snd (ownBindings prog)
 
 -- The binding of bare [n], if any rung binds it.
 export

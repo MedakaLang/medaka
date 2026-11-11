@@ -5,3 +5,4 @@ warning: test/error_quality_fixtures/exhaust/nonexhaustive_custom.mdk:3:9: non-e
   |
 3 | area s = match s
   |          ^
+  help: add a `Triangle _ => ...` arm or a `_` wildcard

@@ -932,7 +932,7 @@ jobs:
             # is a ruleset change, not an edit here. It is a bare executor number by
             # construction (#2178): a name that cannot describe contents cannot lie
             # about them. What failed is reported by AREA, from the registry.
-            pattern: "'pds/test/car_vectors' 'pds/test/constant_time_parity' 'pds/test/dagcbor_cid_vectors' 'pds/test/did_key_all_engines' 'pds/test/field_vectors' 'pds/test/protocol_all_engines' 'pds/test/scalar_vectors' 'pds/test/signing_parity' 'diff_compiler_llvm_symbol_collision' 'diff_compiler_os_entropy' 'wasm_jsffi' 'wasm_edge_loader' 'wasm_edge_corpus' 'diff_compiler_rejection_parity' 'wasm_host_profile_agreement' 'wasm_host_probes' 'diff_net' 'diff_async' 'diff_compiler_guide_render' 'diff_compiler_package_identity'"
+            pattern: "'diff_compiler_ci_shard_coverage' 'pds/test/car_vectors' 'pds/test/constant_time_parity' 'pds/test/dagcbor_cid_vectors' 'pds/test/did_key_all_engines' 'pds/test/field_vectors' 'pds/test/protocol_all_engines' 'pds/test/scalar_vectors' 'pds/test/signing_parity' 'bootstrap_eval' 'bootstrap_lex' 'bootstrap_typecheck' 'diff_compiler_ci_guard_failsafe' 'diff_compiler_eval' 'diff_compiler_llvm_symbol_collision' 'diff_compiler_os_entropy' 'wasm_jsffi' 'wasm_edge_loader' 'wasm_edge_corpus' 'diff_compiler_references_scaling' 'diff_compiler_rejection_parity' 'wasm_host_profile_agreement' 'wasm_host_probes' 'diff_net' 'diff_async' 'diff_compiler_guide_render' 'diff_compiler_partition_stability' 'diff_compiler_mcp_collector' 'diff_compiler_package_identity'"
             wasm_arm: "1"
           - name: gates_4
             # ROW IDENTITY, NOT PLACEMENT. Which gates run here is DERIVED
@@ -965,7 +965,7 @@ jobs:
             # is a ruleset change, not an edit here. It is a bare executor number by
             # construction (#2178): a name that cannot describe contents cannot lie
             # about them. What failed is reported by AREA, from the registry.
-            pattern: "'sqlite/test/index_write_oracle' 'check_syntax_examples' 'diff_compiler_dict_semantics' 'diff_compiler_eval_json' 'diff_compiler_eval_scaling' 'diff_compiler_llvm_modules' 'diff_compiler_perf_scaling' 'diff_compiler_run_check_agreement' 'diff_compiler_snapshot_frontend' 'diff_compiler_stage_ir_scaling' 'effect_builtin_param_domain'"
+            pattern: "'sqlite/test/dml_oracle' 'sqlite/test/index_write_oracle' 'check_syntax_examples' 'diff_compiler_dict_semantics' 'diff_compiler_eval_json' 'diff_compiler_eval_scaling' 'diff_compiler_llvm_modules' 'diff_compiler_perf_scaling' 'diff_compiler_run_check_agreement' 'diff_compiler_snapshot_frontend' 'diff_compiler_stage_ir_scaling' 'effect_builtin_param_domain'"
           - name: gates_6
             # ROW IDENTITY, NOT PLACEMENT. Which gates run here is DERIVED
             # (`medaka gate balance`, #2178) from test/gate_cost_baseline.json and
@@ -997,7 +997,7 @@ jobs:
             # is a ruleset change, not an edit here. It is a bare executor number by
             # construction (#2178): a name that cannot describe contents cannot lie
             # about them. What failed is reported by AREA, from the registry.
-            pattern: "'diff_compiler_ci_shard_coverage' 'pds/test/store_persistence' 'sqlite/test/dml_oracle' 'sqlite/test/oracle' 'bootstrap_eval' 'bootstrap_lex' 'bootstrap_typecheck' 'diff_compiler_capability_matrix' 'diff_compiler_check_cli_modules' 'diff_compiler_ci_guard_failsafe' 'diff_compiler_dict_semantics_ir' 'diff_compiler_dict_semantics_permute' 'diff_compiler_eval' 'diff_compiler_llvm_ffi' 'diff_compiler_references_scaling' 'process_runtime' 'diff_compiler_rt_obj' 'diff_compiler_test_native' 'diff_compiler_cli_reject_floor' 'pds/test/serve_e2e' 'diff_compiler_partition_stability' 'diff_compiler_mcp_collector' 'diff_compiler_gc_stress'"
+            pattern: "'pds/test/store_persistence' 'sqlite/test/oracle' 'diff_compiler_capability_matrix' 'diff_compiler_check_cli_modules' 'diff_compiler_dict_semantics_ir' 'diff_compiler_dict_semantics_permute' 'diff_compiler_llvm_ffi' 'process_runtime' 'stdio_async_runtime' 'diff_compiler_rt_obj' 'diff_compiler_test_native' 'diff_compiler_cli_reject_floor' 'pds/test/serve_e2e' 'diff_compiler_gc_stress'"
           - name: gates_8
             # ROW IDENTITY, NOT PLACEMENT. Which gates run here is DERIVED
             # (`medaka gate balance`, #2178) from test/gate_cost_baseline.json and

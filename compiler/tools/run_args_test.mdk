@@ -1,7 +1,10 @@
 import tools.run_args.{
   RunEngine(..), runEngine, runArgvFilter, runTargetFlag, runFlagGiven
 }
-import test.{expectAll, expectEqual, expectTrue, expectFalse, expectErrContains}
+import test.{
+  Expectation, expectAll, expectEach, expectEqual, expectTrue, expectFalse,
+  expectErrContains
+}
 
 engineName : List String -> Result String String
 engineName argv =
@@ -43,3 +46,539 @@ test "run target and diagnostics scans share the engine prefix" = expectAll [
   expectEqual None (runTargetFlag ["main.mdk", "--target=host"]),
   expectEqual ["--engine"] (runArgvFilter ["--engine"]),
 ]
+
+-- Pin of the three pre-positional readers over one argv matrix. Each row
+-- records what the readers do TODAY, surprising rows included: a valued flag
+-- swallows the next token even when it looks like a flag, a trailing bare
+-- valued flag is not consumed, `--json=1` is not a glued form, and
+-- `runFlagGiven` never reports a valued flag. Every row is spelled out per
+-- reader so a failure names the reader and the argv that broke it.
+
+-- Which switches the scan reports as given. The valued flags are in the list
+-- so the pin also says they are never reported.
+presentSwitches : List String -> List String
+presentSwitches argv =
+  filter
+    (wanted => runFlagGiven wanted argv)
+    [
+      "--json", "--release", "--allow-internal", "--types", "--target",
+      "--engine"
+    ]
+
+filterCase : (String, List String, List String) -> (String, Expectation)
+filterCase (label, argv, want) = (label, expectEqual want (runArgvFilter argv))
+
+targetCase : (String, List String, Option String) -> (String, Expectation)
+targetCase (label, argv, want) = (label, expectEqual want (runTargetFlag argv))
+
+engineCase : (String, List String, Result String String) ->
+  (String, Expectation)
+engineCase (label, argv, want) = (label, expectEqual want (engineName argv))
+
+switchCase : (String, List String, List String) -> (String, Expectation)
+switchCase (label, argv, want) =
+  (label, expectEqual want (presentSwitches argv))
+
+test "run argv filter matrix" =
+  expectEach
+    (map filterCase [
+      ("no args", [], []),
+      ("bare --json", ["--json"], []),
+      ("--release then positional", ["--release", "main.mdk"], ["main.mdk"]),
+      (
+        "--allow-internal, positional, flag progarg",
+        ["--allow-internal", "main.mdk", "--json"],
+        ["main.mdk", "--json"],
+      ),
+      (
+        "--types, positional, flag progarg",
+        ["--types", "main.mdk", "--release"],
+        ["main.mdk", "--release"],
+      ),
+      ("--target value", ["--target", "host"], []),
+      (
+        "--target value then positional",
+        ["--target", "host", "main.mdk"],
+        ["main.mdk"],
+      ),
+      (
+        "--target= then positional",
+        ["--target=host", "main.mdk"],
+        ["main.mdk"],
+      ),
+      ("--target= alone", ["--target=host"], []),
+      ("--engine vm alone", ["--engine", "vm"], []),
+      (
+        "--engine vm then positional",
+        ["--engine", "vm", "main.mdk"],
+        ["main.mdk"],
+      ),
+      (
+        "--engine eval then positional",
+        ["--engine", "eval", "main.mdk"],
+        ["main.mdk"],
+      ),
+      (
+        "--engine bogus then positional",
+        ["--engine", "bogus", "main.mdk"],
+        ["main.mdk"],
+      ),
+      (
+        "--engine= vm then positional",
+        ["--engine=vm", "main.mdk"],
+        ["main.mdk"],
+      ),
+      (
+        "--engine= eval then positional",
+        ["--engine=eval", "main.mdk"],
+        ["main.mdk"],
+      ),
+      (
+        "--engine= bogus then positional",
+        ["--engine=bogus", "main.mdk"],
+        ["main.mdk"],
+      ),
+      (
+        "--engine= empty then positional",
+        ["--engine=", "main.mdk"],
+        ["main.mdk"],
+      ),
+      ("trailing bare --target", ["--target"], ["--target"]),
+      ("trailing bare --engine", ["--engine"], ["--engine"]),
+      ("--target swallows positional", ["--target", "main.mdk"], []),
+      (
+        "--target swallows flag-looking token",
+        ["--target", "--json", "main.mdk"],
+        ["main.mdk"],
+      ),
+      (
+        "--engine swallows flag-looking token",
+        ["--engine", "--release", "main.mdk"],
+        ["main.mdk"],
+      ),
+      (
+        "--json=1 is not glued",
+        ["--json=1", "main.mdk"],
+        ["--json=1", "main.mdk"],
+      ),
+      (
+        "unknown flag stops the scan",
+        ["--frob", "main.mdk", "--json"],
+        ["--frob", "main.mdk", "--json"],
+      ),
+      (
+        "unknown flag before switch",
+        ["--frob", "--json"],
+        ["--frob", "--json"],
+      ),
+      (
+        "positional first, flags after",
+        ["main.mdk", "--json", "--target", "host"],
+        ["main.mdk", "--json", "--target", "host"],
+      ),
+      (
+        "positional first, engine after",
+        ["main.mdk", "--engine", "vm"],
+        ["main.mdk", "--engine", "vm"],
+      ),
+      (
+        "last --target wins",
+        ["--target", "a", "--target", "b", "main.mdk"],
+        ["main.mdk"],
+      ),
+      ("glued then bare target", ["--target=a", "--target", "b"], []),
+      ("empty glued target", ["--target=", "main.mdk"], ["main.mdk"]),
+      (
+        "last --engine wins",
+        ["--engine", "vm", "--engine", "eval", "main.mdk"],
+        ["main.mdk"],
+      ),
+      (
+        "mixed valued flags, progargs",
+        ["--target", "x", "--engine", "vm", "--json", "main.mdk", "--json"],
+        ["main.mdk", "--json"],
+      ),
+      (
+        "switch before valued flags",
+        [
+          "--json", "--target", "host", "--engine", "vm", "--release",
+          "main.mdk"
+        ],
+        ["main.mdk"],
+      ),
+      (
+        "--target swallows --engine",
+        ["--target", "--engine", "vm", "main.mdk"],
+        ["vm", "main.mdk"],
+      ),
+      (
+        "--engine swallows --target",
+        ["--engine", "--target", "host", "main.mdk"],
+        ["host", "main.mdk"],
+      ),
+      (
+        "all glued forms, then switch",
+        ["--target=host", "--engine=vm", "--json", "main.mdk"],
+        ["main.mdk"],
+      ),
+      (
+        "every switch, no positional",
+        ["--json", "--release", "--allow-internal", "--types"],
+        [],
+      ),
+      (
+        "engine, target, positional, engine",
+        ["--engine", "eval", "--target", "host", "main.mdk", "--engine", "vm"],
+        ["main.mdk", "--engine", "vm"],
+      ),
+    ])
+
+test "run target flag matrix" =
+  expectEach
+    (map targetCase [
+      ("no args", [], None),
+      ("bare --json", ["--json"], None),
+      ("--release then positional", ["--release", "main.mdk"], None),
+      (
+        "--allow-internal, positional, flag progarg",
+        ["--allow-internal", "main.mdk", "--json"],
+        None,
+      ),
+      (
+        "--types, positional, flag progarg",
+        ["--types", "main.mdk", "--release"],
+        None,
+      ),
+      ("--target value", ["--target", "host"], Some "host"),
+      (
+        "--target value then positional",
+        ["--target", "host", "main.mdk"],
+        Some "host",
+      ),
+      ("--target= then positional", ["--target=host", "main.mdk"], Some "host"),
+      ("--target= alone", ["--target=host"], Some "host"),
+      ("--engine vm alone", ["--engine", "vm"], None),
+      ("--engine vm then positional", ["--engine", "vm", "main.mdk"], None),
+      ("--engine eval then positional", ["--engine", "eval", "main.mdk"], None),
+      (
+        "--engine bogus then positional",
+        ["--engine", "bogus", "main.mdk"],
+        None,
+      ),
+      ("--engine= vm then positional", ["--engine=vm", "main.mdk"], None),
+      ("--engine= eval then positional", ["--engine=eval", "main.mdk"], None),
+      ("--engine= bogus then positional", ["--engine=bogus", "main.mdk"], None),
+      ("--engine= empty then positional", ["--engine=", "main.mdk"], None),
+      ("trailing bare --target", ["--target"], None),
+      ("trailing bare --engine", ["--engine"], None),
+      (
+        "--target swallows positional",
+        ["--target", "main.mdk"],
+        Some "main.mdk",
+      ),
+      (
+        "--target swallows flag-looking token",
+        ["--target", "--json", "main.mdk"],
+        Some "--json",
+      ),
+      (
+        "--engine swallows flag-looking token",
+        ["--engine", "--release", "main.mdk"],
+        None,
+      ),
+      ("--json=1 is not glued", ["--json=1", "main.mdk"], None),
+      ("unknown flag stops the scan", ["--frob", "main.mdk", "--json"], None),
+      ("unknown flag before switch", ["--frob", "--json"], None),
+      (
+        "positional first, flags after",
+        ["main.mdk", "--json", "--target", "host"],
+        None,
+      ),
+      ("positional first, engine after", ["main.mdk", "--engine", "vm"], None),
+      (
+        "last --target wins",
+        ["--target", "a", "--target", "b", "main.mdk"],
+        Some "b",
+      ),
+      ("glued then bare target", ["--target=a", "--target", "b"], Some "b"),
+      (
+        "last --engine wins",
+        ["--engine", "vm", "--engine", "eval", "main.mdk"],
+        None,
+      ),
+      ("empty glued target", ["--target=", "main.mdk"], Some ""),
+      (
+        "mixed valued flags, progargs",
+        ["--target", "x", "--engine", "vm", "--json", "main.mdk", "--json"],
+        Some "x",
+      ),
+      (
+        "switch before valued flags",
+        [
+          "--json", "--target", "host", "--engine", "vm", "--release",
+          "main.mdk"
+        ],
+        Some "host",
+      ),
+      (
+        "--target swallows --engine",
+        ["--target", "--engine", "vm", "main.mdk"],
+        Some "--engine",
+      ),
+      (
+        "--engine swallows --target",
+        ["--engine", "--target", "host", "main.mdk"],
+        None,
+      ),
+      (
+        "all glued forms, then switch",
+        ["--target=host", "--engine=vm", "--json", "main.mdk"],
+        Some "host",
+      ),
+      (
+        "every switch, no positional",
+        ["--json", "--release", "--allow-internal", "--types"],
+        None,
+      ),
+      (
+        "engine, target, positional, engine",
+        ["--engine", "eval", "--target", "host", "main.mdk", "--engine", "vm"],
+        Some "host",
+      ),
+    ])
+
+test "run engine matrix" =
+  expectEach
+    (map engineCase [
+      ("no args", [], Ok "eval"),
+      ("bare --json", ["--json"], Ok "eval"),
+      ("--release then positional", ["--release", "main.mdk"], Ok "eval"),
+      (
+        "--allow-internal, positional, flag progarg",
+        ["--allow-internal", "main.mdk", "--json"],
+        Ok "eval",
+      ),
+      (
+        "--types, positional, flag progarg",
+        ["--types", "main.mdk", "--release"],
+        Ok "eval",
+      ),
+      ("--target value", ["--target", "host"], Ok "eval"),
+      (
+        "--target value then positional",
+        ["--target", "host", "main.mdk"],
+        Ok "eval",
+      ),
+      ("--target= then positional", ["--target=host", "main.mdk"], Ok "eval"),
+      ("--target= alone", ["--target=host"], Ok "eval"),
+      ("--engine vm alone", ["--engine", "vm"], Ok "vm"),
+      ("--engine vm then positional", ["--engine", "vm", "main.mdk"], Ok "vm"),
+      (
+        "--engine eval then positional",
+        ["--engine", "eval", "main.mdk"],
+        Ok "eval",
+      ),
+      (
+        "--engine bogus then positional",
+        ["--engine", "bogus", "main.mdk"],
+        Err "unknown run engine: bogus; expected eval or vm",
+      ),
+      ("--engine= vm then positional", ["--engine=vm", "main.mdk"], Ok "vm"),
+      (
+        "--engine= eval then positional",
+        ["--engine=eval", "main.mdk"],
+        Ok "eval",
+      ),
+      (
+        "--engine= bogus then positional",
+        ["--engine=bogus", "main.mdk"],
+        Err "unknown run engine: bogus; expected eval or vm",
+      ),
+      (
+        "--engine= empty then positional",
+        ["--engine=", "main.mdk"],
+        Err "unknown run engine: ; expected eval or vm",
+      ),
+      ("trailing bare --target", ["--target"], Ok "eval"),
+      ("trailing bare --engine", ["--engine"], Ok "eval"),
+      ("--target swallows positional", ["--target", "main.mdk"], Ok "eval"),
+      (
+        "--target swallows flag-looking token",
+        ["--target", "--json", "main.mdk"],
+        Ok "eval",
+      ),
+      (
+        "--engine swallows flag-looking token",
+        ["--engine", "--release", "main.mdk"],
+        Err "unknown run engine: --release; expected eval or vm",
+      ),
+      ("--json=1 is not glued", ["--json=1", "main.mdk"], Ok "eval"),
+      (
+        "unknown flag stops the scan",
+        ["--frob", "main.mdk", "--json"],
+        Ok "eval",
+      ),
+      ("unknown flag before switch", ["--frob", "--json"], Ok "eval"),
+      (
+        "positional first, flags after",
+        ["main.mdk", "--json", "--target", "host"],
+        Ok "eval",
+      ),
+      (
+        "positional first, engine after",
+        ["main.mdk", "--engine", "vm"],
+        Ok "eval",
+      ),
+      (
+        "last --target wins",
+        ["--target", "a", "--target", "b", "main.mdk"],
+        Ok "eval",
+      ),
+      ("glued then bare target", ["--target=a", "--target", "b"], Ok "eval"),
+      (
+        "last --engine wins",
+        ["--engine", "vm", "--engine", "eval", "main.mdk"],
+        Ok "eval",
+      ),
+      ("empty glued target", ["--target=", "main.mdk"], Ok "eval"),
+      (
+        "mixed valued flags, progargs",
+        ["--target", "x", "--engine", "vm", "--json", "main.mdk", "--json"],
+        Ok "vm",
+      ),
+      (
+        "switch before valued flags",
+        [
+          "--json", "--target", "host", "--engine", "vm", "--release",
+          "main.mdk"
+        ],
+        Ok "vm",
+      ),
+      (
+        "--target swallows --engine",
+        ["--target", "--engine", "vm", "main.mdk"],
+        Ok "eval",
+      ),
+      (
+        "--engine swallows --target",
+        ["--engine", "--target", "host", "main.mdk"],
+        Err "unknown run engine: --target; expected eval or vm",
+      ),
+      (
+        "all glued forms, then switch",
+        ["--target=host", "--engine=vm", "--json", "main.mdk"],
+        Ok "vm",
+      ),
+      (
+        "every switch, no positional",
+        ["--json", "--release", "--allow-internal", "--types"],
+        Ok "eval",
+      ),
+      (
+        "engine, target, positional, engine",
+        ["--engine", "eval", "--target", "host", "main.mdk", "--engine", "vm"],
+        Ok "eval",
+      ),
+    ])
+
+test "run switch scan matrix" =
+  expectEach
+    (map switchCase [
+      ("no args", [], []),
+      ("bare --json", ["--json"], ["--json"]),
+      ("--release then positional", ["--release", "main.mdk"], ["--release"]),
+      (
+        "--allow-internal, positional, flag progarg",
+        ["--allow-internal", "main.mdk", "--json"],
+        ["--allow-internal"],
+      ),
+      (
+        "--types, positional, flag progarg",
+        ["--types", "main.mdk", "--release"],
+        ["--types"],
+      ),
+      ("--target value", ["--target", "host"], []),
+      ("--target value then positional", ["--target", "host", "main.mdk"], []),
+      ("--target= then positional", ["--target=host", "main.mdk"], []),
+      ("--target= alone", ["--target=host"], []),
+      ("--engine vm alone", ["--engine", "vm"], []),
+      ("--engine vm then positional", ["--engine", "vm", "main.mdk"], []),
+      ("--engine eval then positional", ["--engine", "eval", "main.mdk"], []),
+      ("--engine bogus then positional", ["--engine", "bogus", "main.mdk"], []),
+      ("--engine= vm then positional", ["--engine=vm", "main.mdk"], []),
+      ("--engine= eval then positional", ["--engine=eval", "main.mdk"], []),
+      ("--engine= bogus then positional", ["--engine=bogus", "main.mdk"], []),
+      ("--engine= empty then positional", ["--engine=", "main.mdk"], []),
+      ("trailing bare --target", ["--target"], []),
+      ("trailing bare --engine", ["--engine"], []),
+      ("--target swallows positional", ["--target", "main.mdk"], []),
+      (
+        "--target swallows flag-looking token",
+        ["--target", "--json", "main.mdk"],
+        [],
+      ),
+      (
+        "--engine swallows flag-looking token",
+        ["--engine", "--release", "main.mdk"],
+        [],
+      ),
+      ("--json=1 is not glued", ["--json=1", "main.mdk"], []),
+      ("unknown flag stops the scan", ["--frob", "main.mdk", "--json"], []),
+      ("unknown flag before switch", ["--frob", "--json"], []),
+      (
+        "positional first, flags after",
+        ["main.mdk", "--json", "--target", "host"],
+        [],
+      ),
+      ("positional first, engine after", ["main.mdk", "--engine", "vm"], []),
+      (
+        "last --target wins",
+        ["--target", "a", "--target", "b", "main.mdk"],
+        [],
+      ),
+      ("glued then bare target", ["--target=a", "--target", "b"], []),
+      (
+        "last --engine wins",
+        ["--engine", "vm", "--engine", "eval", "main.mdk"],
+        [],
+      ),
+      ("empty glued target", ["--target=", "main.mdk"], []),
+      (
+        "mixed valued flags, progargs",
+        ["--target", "x", "--engine", "vm", "--json", "main.mdk", "--json"],
+        ["--json"],
+      ),
+      (
+        "switch before valued flags",
+        [
+          "--json", "--target", "host", "--engine", "vm", "--release",
+          "main.mdk"
+        ],
+        ["--json", "--release"],
+      ),
+      (
+        "--target swallows --engine",
+        ["--target", "--engine", "vm", "main.mdk"],
+        [],
+      ),
+      (
+        "--engine swallows --target",
+        ["--engine", "--target", "host", "main.mdk"],
+        [],
+      ),
+      (
+        "all glued forms, then switch",
+        ["--target=host", "--engine=vm", "--json", "main.mdk"],
+        ["--json"],
+      ),
+      (
+        "every switch, no positional",
+        ["--json", "--release", "--allow-internal", "--types"],
+        ["--json", "--release", "--allow-internal", "--types"],
+      ),
+      (
+        "engine, target, positional, engine",
+        ["--engine", "eval", "--target", "host", "main.mdk", "--engine", "vm"],
+        [],
+      ),
+    ])

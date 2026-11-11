@@ -120,9 +120,11 @@ import frontend.name_scope.{
   NameRung(..),
   NameScope,
   NameTarget(..),
+  PreludeNames,
   bareBinding,
   importedSurfaces,
-  nameScopeOf,
+  nameScopeWith,
+  preludeNamesOf,
 }
 import types.tc_foreign.{
   declExternNames,
@@ -719,7 +721,8 @@ scopeClassesOf siblings units =
     subj <- subjectOf siblings mid
     map (decls => (subj, decls)) (lookupAssoc subj units)
   let viewsOf mid = withSubjectView prelude byMid (subjectUnit mid)
-  let scopeOf unit = scopeOfUnit (viewsOf (fst unit)) outer unit
+  let outerNames = preludeNamesOf outer
+  let scopeOf unit = scopeOfUnit (viewsOf (fst unit)) outerNames unit
   let scopes =
     omFromPairs (map scopeOf (filterList (not << isCoreUnit) units)) omEmpty
   mid n => match omLookup mid scopes
@@ -730,18 +733,18 @@ isCoreUnit : (String, List Decl) -> Bool
 isCoreUnit (mid, _) = mid == "core"
 
 scopeOfUnit : OrdMap ModuleExports ->
-  ModuleExports ->
+  PreludeNames ->
   (String, List Decl) ->
   (String, NameScope)
 scopeOfUnit byMid outer (mid, decls) = (mid, unitScope byMid outer decls)
 
-unitScope : OrdMap ModuleExports -> ModuleExports -> List Decl -> NameScope
+unitScope : OrdMap ModuleExports -> PreludeNames -> List Decl -> NameScope
 unitScope byMid prelude decls =
   let written = writtenImportsOf decls
-  nameScopeOf
+  nameScopeWith
+    prelude
     written
     (flatMap (importedSurfaces (mid => omLookup mid byMid)) written)
-    prelude
 
 scopeClassOf : Option NameBinding -> ScopeClass
 scopeClassOf (Some (Bound RungPrelude _)) = ScopeOther

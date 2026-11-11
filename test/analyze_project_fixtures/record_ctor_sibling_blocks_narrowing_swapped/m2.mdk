@@ -1,0 +1,4 @@
+public export data T = Zed { x : Int } | Oth { y : Int }
+
+export mkOth : T
+mkOth = Oth { y = 99 }

@@ -92,7 +92,7 @@ import support.timer.{
   perfSinkOn,
   flushPerfSinkProse,
 }
-import list.{sortOn, head}
+import list.{sortOn, head, last}
 import driver.profile_select.{manifestProfileOf, carryProjectProfile}
 import types.target_profile.{
   Backend(..),
@@ -141,6 +141,8 @@ import driver.loader.{
   stdinReadOverride,
   readSource,
   readSourceE,
+  readVerbTarget,
+  docSearchRoots,
   sourceNotUtf8Message,
   dropPathTriple,
   modIdToPath,
@@ -845,7 +847,7 @@ runCheckCmd argv =
               csrc
               target
               stdlibDir
-          else match readSource target
+          else match readVerbTarget "check" target
             Err msg => dieMsg msg
             -- Load with parseLocated (real ELoc spans), mirroring `run`
             -- (line ~678): plain loadProgram uses placeholder-loc `parse`,
@@ -1233,7 +1235,7 @@ checkProjectReport rsrc csrc tsrc target sibling mods modPairs front =
           emitHiddenDiagNote hiddenCount
           -- The main-shape warning reads the entry module's raw decls alone, so its
           -- first three (ignored) parameters are passed empty.
-          let mainWarns = match lastModPair (map dropPathTriple mods)
+          let mainWarns = match last (map dropPathTriple mods)
             Some (_, edecls) => mainShapeWarnings [] [] [] edecls
             None => []
           emitLocatedWarnings tsrc target mainWarns
@@ -1242,13 +1244,6 @@ checkProjectReport rsrc csrc tsrc target sibling mods modPairs front =
 -- `check`'s warning (`mainShapeWarnings`) and `run`/`build`'s refusal
 -- (`mainEntryError`) live in `compiler/driver/diagnostics.mdk`, beside the
 -- section comment that states which verb reports which shape.
-
--- Last (String, List Decl) pair — the entry module (loader's `mods` is
--- dependency-first, entry last).
-lastModPair : List (String, List Decl) -> Option (String, List Decl)
-lastModPair [] = None
-lastModPair [p] = Some p
-lastModPair (_ :: rest) = lastModPair rest
 
 -- ── the target check ────────────────────────────────────────────────────────
 -- `check`'s refusal of a program its typecheck accepted, when a profile is
@@ -1293,7 +1288,7 @@ checkTargetInputs rsrc csrc drive =
       None
   TargetInputs {
     tiSchemes = drive.cdEntrySchemes ++ drive.cdCoreSchemes,
-    tiEntryDecls = match lastModPair drive.cdMods
+    tiEntryDecls = match last drive.cdMods
       Some (_, decls) => decls
       None => [],
     tiAutoPrintCall = printed,
@@ -1350,7 +1345,7 @@ runTargetGate : Bool ->
   EntryAnalysis ->
   <IO> Unit
 runTargetGate jsonMode rel target pathMap mods analysis =
-  let startable = match lastModPair mods
+  let startable = match last mods
     Some (_, edecls) => isNone (mainEntryError edecls)
     None => False
   let refusal =
@@ -2653,20 +2648,20 @@ finishBuildArgs [input] out target = Ok (input, out, target)
 finishBuildArgs _ _ _ = Err "error: medaka build takes exactly one input file"
 
 -- ── run ───────────────────────────────────────────────────────────────────
--- Mirrors bin/main.ml's `run` arm + eval_typed_modules_main.mdk: load the entry
+-- Load the entry
 -- + its transitive imports (dependency-first), desugar each, elaborateModules
 -- (marker + typecheck route-stamping over the module graph), then evalModulesWith
 -- forces `main` for IO and returns the captured stdout.  `main` must be a
 -- zero-arg value (`main = …`); every top-level value is initialised before
 -- `main` runs, so a failing or effectful initialiser runs even when unreferenced.  Roots: the entry's dir (user modules
--- shadow stdlib) then MEDAKA_ROOT/stdlib — same priority as the OCaml loader.
--- `--release`/`--json` are accepted-but-ignored (dropFlags), matching `check`.
+-- shadow stdlib) then MEDAKA_ROOT/stdlib.
+-- `--release`/`--json` are accepted-but-ignored (runArgvFilter), matching `check`.
 --
 -- ARGS NOTE.  `medaka run FILE a b c` passes a/b/c as the program's args.  The
 -- native runtime's `args` extern returns the WHOLE process argv[1..] (set once in
--- @main's prologue), so a program run this way observes the CLI's own argv —
--- unlike the OCaml driver, which slices argv[3..].  This only matters for
--- programs that read `args ()`; the common `main = …` case is unaffected.  The
+-- @main's prologue), so a program run this way observes the CLI's own argv.
+-- This only matters for programs that read `args ()`; the common `main = …`
+-- case is unaffected.  The
 -- first positional after `runArgvFilter` is the entry; any further positionals are
 -- the program's intended args (passthrough; observed via the native extern).
 --
@@ -2878,13 +2873,10 @@ runRunCmd argv =
       -- output rather than from a second, check-only pass.
       -- S-3/#164 (F-converge): a single module is analysed from the loader's
       -- own raw, real-span decls (its guard-exhaustiveness/`checkDerives` passes
-      -- need the RAW tree).  That arm's guard never consulted the `trusted` set,
-      -- only the bare `--allow-internal` flag, unlike `build`'s single-module
-      -- gate (`driver/front_gate.frontGate`).  That asymmetry is pre-existing;
-      -- this parity slice does not change it.
-      let (program, frontTrusted) = match modsWithPath
-        [m] => (FrontFile m, [])
-        _ => (FrontGraph modsWithPath modsD, trusted)
+      -- need the RAW tree).  Both arms carry `trusted`, as `check` and `build` do.
+      let program = match modsWithPath
+        [m] => FrontFile m
+        _ => FrontGraph modsWithPath modsD
       let executionDriver =
         EntryKey { moduleId = "async", binding = "runAsyncMain" }
       let front =
@@ -2894,7 +2886,7 @@ runRunCmd argv =
           FrontInput {
             fiInputs = inputs,
             fiAllowInternal = allowInternal,
-            fiTrusted = frontTrusted,
+            fiTrusted = trusted,
             fiRuntimeSrc = rsrc,
             fiCoreSrc = csrc,
             fiPolicy = NeverDriveRejected,
@@ -2950,7 +2942,7 @@ runRunCmd argv =
                           inputs.diSibling
                           (checkedFacts front.foOutputs report))
                         trees
-                        (lastModPair mods)
+                        (last mods)
                         (allWarnTriples tsrc target diags)
                         runAbort
                         runAbortJson
@@ -3043,7 +3035,7 @@ runRunCmd argv =
                           inputs.diSibling
                           (checkedFacts front.foOutputs report))
                         trees
-                        (lastModPair mods)
+                        (last mods)
                         projWarns
                         runAbort
                         runAbortJson
@@ -3426,11 +3418,11 @@ runDocTargets (target :: _) =
   carryTargetProfile None target
   let root = envOr "MEDAKA_ROOT" (defaultMedakaRoot ())
   let stdlibDir = root ++ "/stdlib"
-  let roots = entrySearchRoots (dirOf target) ++ [stdlibDir]
+  let roots = docSearchRoots stdlibDir target
   let r = do
     prelude <- readPreludeSources stdlibDir
     let _ = seedCheckPrelude prelude
-    tsrc <- readSource target
+    tsrc <- readVerbTarget "doc" target
     let _ = orExit (mapErr (ppParseError tsrc target) (parseResult tsrc))
     Ok
       (putStr (runDoc prelude.pnRuntimeSrc prelude.pnCoreSrc tsrc target roots))
@@ -3496,12 +3488,12 @@ collectModuleDocs : String ->
 collectModuleDocs rsrc csrc stdlibDir xs0 = go xs0
   where
     go [] = Ok []
-    go (target :: rest) = match readSource target
-      Err msg => Err "\{target}: \{msg}"
-      Ok tsrc => match docParseError target tsrc
+    go (target :: rest) = do
+      tsrc <- readVerbTarget "doc" target
+      match docParseError target tsrc
         Some msg => Err msg
         None =>
-          let roots = entrySearchRoots (dirOf target) ++ [stdlibDir]
+          let roots = docSearchRoots stdlibDir target
           let md = computeModuleDoc rsrc csrc tsrc target roots
           map (md :: _) (go rest)
 
@@ -3617,7 +3609,7 @@ runCheckPolicyArgs (PolicyArgs None _ _) =
     "usage: medaka check-policy <file.mdk> [--allow L1,L2,...] [--fn name]"
   stageExit 1
 runCheckPolicyArgs (PolicyArgs (Some target) allow fn) =
-  match analyzeTarget target fn
+  match analyzeTarget "check-policy" target fn
     Err diags if diags == "no '\{fn}' entry found" =>
       dieMsg ("rejected. " ++ diags)
     -- A target `check` refuses has no row to judge: the refusal names what
@@ -3648,15 +3640,15 @@ runCheckPolicyArgs (PolicyArgs (Some target) allow fn) =
 -- (`analyzeProgramReport`), refusing on any error `check` would report for it.  The
 -- two verbs therefore read the entry's row from the same analysis, and a
 -- manifest's claim is one `check-policy` can verify.
-analyzeTarget : String -> String -> <IO> Result String EntryAnalysis
-analyzeTarget target fn =
+analyzeTarget : String -> String -> String -> <IO> Result String EntryAnalysis
+analyzeTarget verb target fn =
   carryTargetProfile None target
   let root = envOr "MEDAKA_ROOT" (defaultMedakaRoot ())
   let stdlibDir = root ++ "/stdlib"
   let roots = entrySearchRoots (dirOf target) ++ [stdlibDir]
   -- An unreadable prelude or target is not an analysis result: exit here.
   let prelude = orExit (readPreludeSources stdlibDir)
-  let tsrc = orExit (readSource target)
+  let tsrc = orExit (readVerbTarget verb target)
   match loadProgramFilesLocatedE (_ => None) target roots
     Err lerr => match parseResult tsrc
       Err e => Err (ppParseError tsrc target e)
@@ -3779,11 +3771,12 @@ runManifestCmd argv0 =
 runManifestArgs : ManifestArgs -> <IO> Unit
 runManifestArgs (ManifestArgs None _) =
   dieMsg "usage: medaka manifest <file.mdk> [--fn name]"
-runManifestArgs (ManifestArgs (Some target) fn) = match analyzeTarget target fn
-  Err diags => dieMsg diags
-  Ok analysis => match runManifest analysis fn
-    Ok toml => putStr toml
-    Err refusal => dieMsg refusal
+runManifestArgs (ManifestArgs (Some target) fn) =
+  match analyzeTarget "manifest" target fn
+    Err diags => dieMsg diags
+    Ok analysis => match runManifest analysis fn
+      Ok toml => putStr toml
+      Err refusal => dieMsg refusal
 
 -- ── lint ──────────────────────────────────────────────────────────────────
 -- Parse target file(s) and run lint rules over the raw pre-desugar AST.

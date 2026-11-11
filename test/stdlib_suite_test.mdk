@@ -269,6 +269,7 @@ zeroAssertionModules = [
   ("crypto/sha256_fast", Eval),
   ("net_async", Eval),
   ("process_async", NativeCapability),
+  ("stdio_async", NativeCapability),
 ]
 
 zeroAssertionNames : List String
@@ -633,6 +634,8 @@ test "stdlib/net_async.mdk runs 0 assertions" = zeroExpectation "net_async"
 
 test "stdlib/process_async.mdk runs 0 assertions" =
   zeroExpectation "process_async"
+
+test "stdlib/stdio_async.mdk runs 0 assertions" = zeroExpectation "stdio_async"
 
 -- # Non-vacuity
 

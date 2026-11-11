@@ -28,12 +28,13 @@ import frontend.ast.{SiblingPair}
 import frontend.parser.{parse}
 import frontend.parse_cache.{parsePrelude}
 import frontend.desugar.{desugar}
+import list.{last}
 import support.util.{joinNl}
 import frontend.resolve.{
   resolveToLines,
   singleFileImportErrors,
   ppResError,
-  importedCtorDecls,
+  importedCtorDeclsLast,
 }
 import frontend.exhaust.{exhaustToLinesWith}
 import frontend.desugar_cache.{desugaredPrelude, preludeGeneration}
@@ -196,16 +197,9 @@ entryExhaust : List Decl ->
   List SiblingPair ->
   List (String, List Decl) ->
   String
-entryExhaust rtD coreD sibling mods =
-  entryExhaustGo (rtD ++ coreD) (importedCtorDecls coreD sibling mods mods) mods
-
-entryExhaustGo : List Decl ->
-  List (String, List Decl) ->
-  List (String, List Decl) ->
-  String
-entryExhaustGo _ _ [] = ""
-entryExhaustGo preludeDecls [(_, imported)] [(_, prog)] =
-  exhaustToLinesWith (imported ++ preludeDecls) prog
-entryExhaustGo preludeDecls (_ :: scopes) (_ :: rest) =
-  entryExhaustGo preludeDecls scopes rest
-entryExhaustGo _ [] (_ :: _) = ""
+entryExhaust rtD coreD sibling mods = match last mods
+  None => ""
+  Some (_, prog) =>
+    exhaustToLinesWith
+      (importedCtorDeclsLast coreD sibling mods mods ++ (rtD ++ coreD))
+      prog
