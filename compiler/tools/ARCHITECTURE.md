@@ -38,6 +38,8 @@ set of entries (#4141).
 | `lsp_harness.mdk` | A native harness driving the `medaka lsp` binary over JSON-RPC | test harness |
 | `mcp.mdk` | `medaka mcp`: the MCP server over stdio and its tool registry | tool registry |
 | `refindex.mdk` | The whole-project binder-keyed reference index under references and rename | reference index |
+| `run_args.mdk` | Run prefix flags, engine selection, and program argument boundary | `runEngine`, `runArgvFilter`, `runTargetFlag`, `runFlagGiven` |
+| `vm_run.mdk` | Closed bytecode compilation and execution of checked run trees | `compilePreparedVm`, `runExecutedVm`, `runScalarObject` |
 | `repl.mdk` | The self-hosted REPL | REPL loop |
 | `new_cmd.mdk` | `medaka new`: project scaffolding | `newProject` |
 | `syntax_cache.mdk` | Session-owned bounded FIFO reuse of exact prepared syntax | `lookupSyntax`, `insertSyntax`, `invalidateSyntax` |

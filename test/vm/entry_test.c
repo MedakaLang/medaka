@@ -3,6 +3,7 @@
 #endif
 #include "medaka_runtime.h"
 #include "vm/enter.h"
+#include "vm/externs.h"
 #include "vm/object.h"
 #include "vm/opcodes.h"
 #include "vm/value.h"
@@ -11,6 +12,8 @@
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
+
+static long long no_args(void) { return MDK_TAG_NIL * 2 + 1; }
 
 static void word(unsigned char *bytes, size_t *at, uint32_t value) {
   for (unsigned i = 0; i < 4; ++i) bytes[(*at)++] = (unsigned char)(value >> (8 * i));
@@ -65,14 +68,14 @@ static long long scalar_fixture(unsigned number_kind, uint64_t bits, const char 
 }
 
 static long long scalar_handle(unsigned number_kind, uint64_t bits, const char *text, size_t length) {
-  long long *loaded = (long long *)(uintptr_t)mdk_vm_load_object(scalar_fixture(number_kind, bits, text, length));
+  long long *loaded = (long long *)(uintptr_t)mdk_vm_load_object(scalar_fixture(number_kind, bits, text, length), no_args());
   return loaded && loaded[0] == MDK_TAG_OK ? loaded[1] : 0;
 }
 
-static int scalar_render(long long handle, unsigned kind, const char *expected, size_t length) {
+static int scalar_render_at(long long handle, unsigned index, unsigned kind, const char *expected, size_t length) {
   void **root = GC_malloc_uncollectable(sizeof(*root));
   if (!root) return 0;
-  *root = (void *)(uintptr_t)mdk_vm_run_scalar(handle, 1, (long long)(kind * 2 + 1));
+  *root = (void *)(uintptr_t)mdk_vm_run_scalar(handle, (long long)(index * 2 + 1), (long long)(kind * 2 + 1));
   GC_gcollect();
   long long *result = *root;
   long long *text = result && result[0] == MDK_TAG_OK ? mdk_vm_cell(result[1], 3) : NULL;
@@ -81,6 +84,10 @@ static int scalar_render(long long handle, unsigned kind, const char *expected, 
   *root = NULL;
   GC_free(root);
   return ok;
+}
+
+static int scalar_render(long long handle, unsigned kind, const char *expected, size_t length) {
+  return scalar_render_at(handle, 0, kind, expected, length);
 }
 
 static int is_error(long long result, const char *message) {
@@ -146,6 +153,95 @@ static int scalar_boundaries(void) {
   return 1;
 }
 
+static void args_function(unsigned char *bytes, size_t *at, const char *name,
+                          const unsigned char *code, size_t length) {
+  word(bytes, at, (uint32_t)strlen(name));
+  memcpy(bytes + *at, name, strlen(name)); *at += strlen(name);
+  word(bytes, at, 0); word(bytes, at, 0); word(bytes, at, 0);
+  word(bytes, at, (uint32_t)length);
+  memcpy(bytes + *at, code, length); *at += length;
+}
+/* mode 0 captures args in initialization, 1 faults, 2 stores Nil instead. */
+static long long args_fixture(unsigned mode) {
+  unsigned char bytes[512] = {'M', 'D', 'K', 'B'};
+  size_t at = 4;
+  word(bytes, &at, MDK_BCO_FORMAT_VERSION); word(bytes, &at, MDK_BC_ISA_VERSION);
+  word(bytes, &at, MDK_ABI_VERSION); word(bytes, &at, 1); bytes[at++] = 'm';
+  word(bytes, &at, 1); bytes[at++] = 4; /* Unit constant */
+  word(bytes, &at, 2);
+  bytes[at++] = 2; word(bytes, &at, 4); memcpy(bytes + at, "args", 4); at += 4;
+  bytes[at++] = 6; word(bytes, &at, 5); memcpy(bytes + at, "saved", 5); at += 5;
+  word(bytes, &at, 8);
+  const unsigned char dynamic_first[] = {
+    MDK_BC_CONST, 0,0,0,0, MDK_BC_EXTERN_CALL, 0,0,0,0, 1,0,0,0, 0,0,0,0,
+    MDK_BC_FIELD_GET, 0,0,0,0, MDK_BC_RETURN,
+  };
+  const unsigned char init_capture[] = {
+    MDK_BC_CONST, 0,0,0,0, MDK_BC_EXTERN_CALL, 0,0,0,0, 1,0,0,0, 0,0,0,0,
+    MDK_BC_GLOBAL_INIT, 1,0,0,0, MDK_BC_CONST, 0,0,0,0, MDK_BC_RETURN,
+  };
+  const unsigned char init_failure[] = {
+    MDK_BC_CONST, 0,0,0,0, MDK_BC_FIELD_GET, 0,0,0,0, MDK_BC_RETURN,
+  };
+  const unsigned char init_nil[] = {
+    MDK_BC_NIL, MDK_BC_GLOBAL_INIT, 1,0,0,0, MDK_BC_CONST, 0,0,0,0, MDK_BC_RETURN,
+  };
+  const unsigned char captured_first[] = {
+    MDK_BC_GLOBAL_GET, 1,0,0,0, MDK_BC_FIELD_GET, 0,0,0,0, MDK_BC_RETURN,
+  };
+  const unsigned char dynamic_empty[] = {
+    MDK_BC_CONST, 0,0,0,0, MDK_BC_EXTERN_CALL, 0,0,0,0, 1,0,0,0, 0,0,0,0,
+    MDK_BC_TEST_NIL, MDK_BC_RETURN,
+  };
+  const unsigned char failure[] = {
+    MDK_BC_CONST, 0,0,0,0, MDK_BC_FIELD_GET, 0,0,0,0, MDK_BC_RETURN,
+  };
+  const unsigned char dynamic_second[] = {
+    MDK_BC_CONST, 0,0,0,0, MDK_BC_EXTERN_CALL, 0,0,0,0, 1,0,0,0, 0,0,0,0,
+    MDK_BC_FIELD_GET, 1,0,0,0, MDK_BC_FIELD_GET, 0,0,0,0, MDK_BC_RETURN,
+  };
+  const unsigned char captured_second[] = {
+    MDK_BC_GLOBAL_GET, 1,0,0,0, MDK_BC_FIELD_GET, 1,0,0,0,
+    MDK_BC_FIELD_GET, 0,0,0,0, MDK_BC_RETURN,
+  };
+  const unsigned char captured_empty[] = {
+    MDK_BC_GLOBAL_GET, 1,0,0,0, MDK_BC_TEST_NIL, MDK_BC_RETURN,
+  };
+  args_function(bytes, &at, "main", dynamic_first, sizeof(dynamic_first));
+  if (mode == 1) args_function(bytes, &at, "init", init_failure, sizeof(init_failure));
+  else if (mode == 2) args_function(bytes, &at, "init", init_nil, sizeof(init_nil));
+  else args_function(bytes, &at, "init", init_capture, sizeof(init_capture));
+  args_function(bytes, &at, "captured", captured_first, sizeof(captured_first));
+  args_function(bytes, &at, "empty", dynamic_empty, sizeof(dynamic_empty));
+  args_function(bytes, &at, "failure", failure, sizeof(failure));
+  args_function(bytes, &at, "second", dynamic_second, sizeof(dynamic_second));
+  args_function(bytes, &at, "captured2", captured_second, sizeof(captured_second));
+  args_function(bytes, &at, "savedEmpty", captured_empty, sizeof(captured_empty));
+  word(bytes, &at, 1); bytes[at++] = 0; bytes[at++] = 1; word(bytes, &at, 1);
+  long long *block = mdk_alloc((long long)(16 + at));
+  block[0] = MDK_BYTEBLOCK_TAG; block[1] = (long long)at;
+  memcpy(block + 2, bytes, at);
+  return (long long)(uintptr_t)block;
+}
+static long long args_list(const char *first, const char *second) {
+  long long tail = no_args();
+  if (second) {
+    long long fields[] = {mdk_runtime_string(second), tail};
+    tail = mdk_vm_make_cell(MDK_TAG_CONS, 2, fields);
+  }
+  if (!first) return tail;
+  long long fields[] = {mdk_runtime_string(first), tail};
+  return mdk_vm_make_cell(MDK_TAG_CONS, 2, fields);
+}
+static long long args_handle(long long args, unsigned mode) {
+  long long *result = (long long *)(uintptr_t)mdk_vm_load_object(args_fixture(mode), args);
+  return result && result[0] == MDK_TAG_OK ? result[1] : 0;
+}
+static int is_error_tag(long long result) {
+  mdk_vm_word *cell = mdk_vm_cell(result, 2);
+  return cell && cell[0] == MDK_TAG_ERR;
+}
+
 typedef struct {
   void **handle_root;
   void **weak_program;
@@ -158,7 +254,7 @@ static void *install_handle(void *arg) {
   if (GC_get_stack_base(&base) != GC_SUCCESS) return NULL;
   int registered = GC_register_my_thread(&base);
   if (registered != GC_SUCCESS && registered != GC_DUPLICATE) return NULL;
-  long long *loaded = (long long *)(uintptr_t)mdk_vm_load_object(fixture(0));
+  long long *loaded = (long long *)(uintptr_t)mdk_vm_load_object(fixture(0), no_args());
   if (loaded && loaded[0] == MDK_TAG_OK) {
     long long *handle = (long long *)(uintptr_t)loaded[1];
     mdk_vm_program *program = (mdk_vm_program *)(uintptr_t)handle[1];
@@ -223,10 +319,88 @@ fail:
   return 0;
 }
 
+extern long long mdk_args(long long);
+typedef struct { void **root; int ok; } args_root_test;
+static void *install_argument_handle(void *raw) {
+  args_root_test *test = raw;
+  struct GC_stack_base base;
+  if (GC_get_stack_base(&base) != GC_SUCCESS) return NULL;
+  int registered = GC_register_my_thread(&base);
+  if (registered != GC_SUCCESS && registered != GC_DUPLICATE) return NULL;
+  long long list = args_list("worker", "\xf0\x9f\x8d\xa3");
+  *test->root = (void *)(uintptr_t)args_handle(list, 2);
+  test->ok = *test->root != NULL;
+  if (registered == GC_SUCCESS) GC_unregister_my_thread();
+  return NULL;
+}
+static int argument_lifetime(void) {
+  args_root_test test = {0}; pthread_t worker;
+  test.root = GC_malloc_uncollectable(sizeof(*test.root));
+  if (!test.root) return 0;
+  *test.root = NULL;
+  GC_allow_register_threads();
+  int ok = pthread_create(&worker, NULL, install_argument_handle, &test) == 0;
+  if (ok) ok = pthread_join(worker, NULL) == 0 && test.ok;
+  if (ok) {
+    GC_gcollect();
+    long long handle = (long long)(uintptr_t)*test.root;
+    ok = scalar_render_at(handle, 0, MDK_BC_KIND_STRING, "worker", 6) &&
+      scalar_render_at(handle, 5, MDK_BC_KIND_STRING, "\xf0\x9f\x8d\xa3", 4);
+  }
+  *test.root = NULL; GC_free(test.root);
+  return ok;
+}
+static int argument_boundaries(void) {
+  const mdk_vm_extern *adapter = mdk_vm_extern_find((const unsigned char *)"args", 4);
+  long long unit = 1, value;
+  if (!adapter || adapter->arity != 1 || mdk_args_scope_active() || adapter->invoke(&unit, &value)) return 0;
+  long long outer_args = args_list("outer", NULL);
+  struct mdk_args_scope outer;
+  mdk_args_scope_enter(&outer, outer_args);
+  int ok = 0;
+  if (!mdk_args_scope_active() || mdk_args(1) != outer_args ||
+      !adapter->invoke(&unit, &value) || value != outer_args) goto done;
+  long long a = args_list("\xf0\x9f\x8d\xa3", "alpha");
+  long long b = args_list("other", "beta");
+  long long handle_a = args_handle(a, 0), handle_b = args_handle(b, 0);
+  long long handle_empty = args_handle(no_args(), 0);
+  if (!handle_a || !handle_b || !handle_empty || mdk_args(1) != outer_args) goto done;
+  if (!scalar_render_at(handle_a, 0, MDK_BC_KIND_STRING, "\xf0\x9f\x8d\xa3", 4) ||
+      !scalar_render_at(handle_a, 2, MDK_BC_KIND_STRING, "\xf0\x9f\x8d\xa3", 4) ||
+      !scalar_render_at(handle_a, 5, MDK_BC_KIND_STRING, "alpha", 5) ||
+      !scalar_render_at(handle_a, 6, MDK_BC_KIND_STRING, "alpha", 5) ||
+      !scalar_render_at(handle_b, 0, MDK_BC_KIND_STRING, "other", 5) ||
+      !scalar_render_at(handle_b, 2, MDK_BC_KIND_STRING, "other", 5) ||
+      !scalar_render_at(handle_b, 5, MDK_BC_KIND_STRING, "beta", 4) ||
+      !scalar_render_at(handle_a, 0, MDK_BC_KIND_STRING, "\xf0\x9f\x8d\xa3", 4) ||
+      !scalar_render_at(handle_empty, 3, MDK_BC_KIND_BOOL, "true", 4) ||
+      !scalar_render_at(handle_empty, 7, MDK_BC_KIND_BOOL, "true", 4) ||
+      mdk_args(1) != outer_args) goto done;
+  if (!is_error_tag(mdk_vm_run_scalar(handle_a, 9, 1)) || mdk_args(1) != outer_args ||
+      !is_error_tag(mdk_vm_load_object(args_fixture(1), a)) || mdk_args(1) != outer_args) goto done;
+  long long fields[] = {3, no_args()};
+  long long non_string = mdk_vm_make_cell(MDK_TAG_CONS, 2, fields);
+  fields[0] = mdk_runtime_string("valid"); fields[1] = 3;
+  long long improper = mdk_vm_make_cell(MDK_TAG_CONS, 2, fields);
+  long long cyclic = args_list("cycle", NULL);
+  mdk_vm_word *cycle = mdk_vm_cell(cyclic, 3);
+  if (!cycle) goto done;
+  cycle[2] = cyclic;
+  const long long invalid[] = {0, 2, 3, non_string, improper, cyclic};
+  for (size_t i = 0; i < sizeof(invalid) / sizeof(invalid[0]); ++i)
+    if (!is_error_tag(mdk_vm_load_object(fixture(0), invalid[i])) || mdk_args(1) != outer_args) goto done;
+  if (!argument_lifetime() || mdk_args(1) != outer_args) goto done;
+  ok = 1;
+done:
+  mdk_args_scope_leave(&outer);
+  if (mdk_args_scope_active() || adapter->invoke(&unit, &value)) return 0;
+  return ok;
+}
+
 int vm_entry_tests(void) {
-  if (!handle_lifetime() || !scalar_boundaries()) goto failed;
+  if (!handle_lifetime() || !scalar_boundaries() || !argument_boundaries()) goto failed;
   long long bytes = fixture(0);
-  long long *loaded = (long long *)(uintptr_t)mdk_vm_load_object(bytes);
+  long long *loaded = (long long *)(uintptr_t)mdk_vm_load_object(bytes, no_args());
   if (loaded[0] != MDK_TAG_OK) goto failed;
   long long handle = loaded[1];
   /* The loader copies bytes and the handle owns the program after C-root release. */
@@ -238,9 +412,9 @@ int vm_entry_tests(void) {
       !is_error(mdk_vm_run_int(handle, 0), "invalid VM entry index") ||
       !is_error(mdk_vm_run_int(handle, 3), "entry") ||
       !is_error(mdk_vm_run_int(bytes, 1), "invalid VM program handle") ||
-      !is_error(mdk_vm_load_object(1), "invalid VM bytecode buffer") ||
-      !is_error(mdk_vm_load_object(bytes), "load:")) goto failed;
-  loaded = (long long *)(uintptr_t)mdk_vm_load_object(fixture(1));
+      !is_error(mdk_vm_load_object(1, no_args()), "invalid VM bytecode buffer") ||
+      !is_error(mdk_vm_load_object(bytes, no_args()), "load:")) goto failed;
+  loaded = (long long *)(uintptr_t)mdk_vm_load_object(fixture(1), no_args());
   if (loaded[0] != MDK_TAG_OK ||
       !is_error(mdk_vm_run_int(loaded[1], 1), "did not return an Int")) goto failed;
   return 0;

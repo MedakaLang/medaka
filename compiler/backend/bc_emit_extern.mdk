@@ -108,6 +108,9 @@ reserveRuntimeExterns state requirements = go empty requirements.rows
             Ok lowering => Ok lowering
             Err fault => Err (EmitFault symbol (display fault))
           let arity = shape.loweredCoreArity
+          let _ =
+            state.runtimeResults :=
+              M.set symbol (arity, shape.resultHead) !state.runtimeResults
           if arity == 0 then do
             reserveConstant state symbol key lowering
             go cache rest

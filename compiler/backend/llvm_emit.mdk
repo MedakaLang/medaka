@@ -2045,6 +2045,8 @@ plannedArgument _ (PassWord | StringList | CharArray | IntArray, value) =
   ("i64", value)
 plannedArgument e (UntagInt, value) = ("i64", untagInt e value)
 plannedArgument e (UnboxFloat, value) = ("double", unboxFloat e value)
+plannedArgument _ (IgnoreSite, _) =
+  panic "llvm: site tokens require abort lowering"
 
 emitPlannedNative : Emit ->
   OrdMap (String, LTy) ->
@@ -2063,6 +2065,7 @@ emitPlannedNative e env name args = match nativeCall name
       let ty =
         option LTCon (value => value) (fieldNameToLTy plan.shape.resultHead)
       match plan.result
+        ReturnNever => gapE e "nonreturning native calls require abort lowering"
         ReturnUnit =>
           emit e (rtLine e "" "void" plan.symbol arguments)
           ("1", LTUnit)
@@ -2958,11 +2961,13 @@ emitVmExtern : Emit ->
   List CExpr ->
   (String, LTy)
 emitVmExtern e env "vmLoadObject" args = match emitArgs e env args
-  [bytes] =>
+  [bytes, arguments] =>
     let result = freshReg e
-    emit e (rtLine e result "i64" "mdk_vm_load_object" (i64Ops [bytes]))
+    emit
+      e
+      (rtLine e result "i64" "mdk_vm_load_object" (i64Ops [bytes, arguments]))
     (result, LTCon)
-  _ => gapE e "vmLoadObject takes one argument"
+  _ => gapE e "vmLoadObject takes two arguments"
 emitVmExtern e env "vmRunInt" args = match emitArgs e env args
   [program, entry] =>
     let result = freshReg e
@@ -13444,13 +13449,8 @@ emitArrayAlloc e n fields =
 -- returns the raw ptr register (caller fills element fields).
 emitArrayDynAlloc : Emit -> String -> String
 emitArrayDynAlloc e len_raw =
-  let sz = freshReg e
-  emit e "  \{sz} = add i64 \{len_raw}, 1"
-  let bytes = freshReg e
-  emit e "  \{bytes} = mul i64 \{sz}, 8"
   let p = freshReg e
-  emit e (rtLine e p "ptr" "mdk_alloc" (i64Ops [bytes]))
-  emit e "  store i64 \{len_raw}, ptr \{p}"
+  emit e (rtLine e p "ptr" "mdk_array_alloc" (i64Ops [len_raw]))
   p
 
 -- CArray [e0, e1, …]: allocate a static-size array cell, emit each element,
@@ -13510,8 +13510,12 @@ emitRangeArray e env lo hi incl =
       r
     else
       hi_raw
+  let rawCount = freshReg e
+  emit e "  \{rawCount} = sub i64 \{hi_adj}, \{lo_raw}"
+  let empty = freshReg e
+  emit e "  \{empty} = icmp sle i64 \{hi_adj}, \{lo_raw}"
   let count = freshReg e
-  emit e "  \{count} = sub i64 \{hi_adj}, \{lo_raw}"
+  emit e "  \{count} = select i1 \{empty}, i64 0, i64 \{rawCount}"
   let p = emitArrayDynAlloc e count
   let n = intToString (freshLocal e)
   let condL = "rng_cond" ++ n

@@ -10,15 +10,14 @@ metadata and constants remain live while any escaping closure retains their owne
 reusing its result slot. It remains live after program destruction. Each run owns
 its stack, so it does not mutate the program.
 
-This execution slice accepts closed, single-module programs with numeric, Char, Bool,
+The VM accepts closed programs with numeric, Char, Bool,
 Unit and UTF-8 String constants; tuples, lists, arrays, built-in Option/Result/Ordering and local user constructors; records, locals and patterns;
 checked Int arithmetic, wrapping fixed-width arithmetic, Float operations and
 scalar comparisons; String concatenation and lengths; array access and mutation; fixed-width integer conversions and U64 bit kernels; capturing
 closures, recursive local bindings, references, dictionary methods and exact dynamic calls; exact calls, exact tail calls, returns and match traps.
 Unsupported references, instructions and located sites are rejected at load time,
-including unreachable code. This is not
-yet the implementation behind `medaka run`. General host-I/O extern calls and cross-module linking remain
-to be connected.
+including unreachable code. The CLI can select this engine explicitly; independent
+BCO linking and additional host-I/O operations remain to be connected.
 
 The loader checks table bounds, symbolic identities, instruction boundaries,
 call arities and control-flow stack heights. Opcode sizes and stack effects come
@@ -98,6 +97,16 @@ continuations count toward the same instruction, frame and word limits. Empty
 arrays do not invoke the callback. Allocation uses the native array helper's
 length and overflow checks.
 
+Declared file bounds invoke their Unit thunk through VM continuations. Scope
+records have stable GC-managed addresses and scanned stack roots; normal return
+restores the parent scope, and recoverable VM faults restore the invocation's
+entry checkpoint before releasing its stack. Outer native scopes therefore remain
+active across VM calls. Read and write bounds remain separate, nested bounds
+intersect, and empty or repeated equal grants add no scope. Tail calls through
+an existing bound reuse the current frame. Grants must be finite proper lists of
+validated Strings before entering the native authority machinery. These scope
+instructions do not themselves admit file-operation externs or select host grants.
+
 Module globals live in scanned program-owned cells. Loading validates their names,
 references and initializer without executing it. `mdk_vm_initialize` runs the
 closed initializer under its own caller-supplied limits, in the emitted dependency
@@ -140,8 +149,17 @@ Runtime extern references resolve to an admitted, generated table of typed C
 adapters. `backend.native_call_plan` owns word/raw-integer/Float conversions and
 also drives the corresponding LLVM leaves; the extern catalog, callable-shape
 table and C prototype table validate its keys, arities and types. The generated
-`externs_table.h` covers character/string operations, numeric conversion/math and array
-leaves. Unknown externs are refused even when referenced only by unreachable code.
+`externs_table.h` covers character/string operations, numeric conversion/math, array
+leaves, and selected file operations. Unknown externs are refused even when
+referenced only by unreachable code.
+
+File adapters forward the lowered grant arguments to the existing native
+confinement checks. Every hidden grant is validated as a finite List String;
+rename keeps its separate source and destination grants. The admitted operations
+are `readFile`, `writeFile`, `appendFile`, `rename`, `listDir`, `makeDir`,
+`removeFile`, and `removeDir`, all of which return their native Result values.
+BCOs are trusted executable inputs: structural loading does not authorize host
+effects, and an empty grant has the native runtime's unrestricted meaning.
 
 Arguments remain in the scanned VM stack throughout a native leaf call. These
 adapters do not call language closures. They check immediate/heap shapes, string
@@ -152,7 +170,9 @@ instruction; the step limit does not preempt work inside an admitted C leaf.
 
 `enter.c` exposes the internal `vmLoadObject`, `vmRunInt`, and `vmRunScalar` operations. A
 collector-scanned opaque `VmProgram` handle owns the loaded program after its
-temporary C root is released. Dropping the handle permits collection; no global
+temporary C root is released. The handle also owns its validated program-argument
+list; initialization and each entry call install that list in a thread-local
+scope and restore the previous scope on return. Dropping the handle permits collection; no global
 handle registry or manual language-level disposal is required. Loading copies
 and validates the ByteBlock, then initializes the program before publishing it.
 
@@ -163,6 +183,12 @@ alone cannot establish it because immediate and boxed representations overlap.
 The probes render values as `eval.ppValue` does: raw String/Char text, lowercase
 Bool, and `()` for Unit. They are value probes, not the shipping CLI auto-print
 route, which suppresses Unit. `compileVmInt` retains its stricter Int contract.
+Compilation requires the exact entry's checked `HostInvocation` manifest.
+This validates manifest carriage; production CLI target-profile enforcement is
+separate and is not implemented by these internal value probes.
+Source and module probes retain real expression locations, which identify
+declared file-bound bodies during elaboration. Callers supplying declarations
+directly to `compileVmInt` or `compileVmScalar` must likewise use located trees.
 These internal operations are not provided by the tree evaluator or Wasm.
 
 A closed-program BCO can contain definitions from multiple source modules.
@@ -176,3 +202,44 @@ against a native artifact. The ordinary module-only emission API remains strict.
 concatenation. List append copies the left spine and shares the right; malformed
 or cyclic spines are refused. Scalar arithmetic still requires representation
 evidence and does not inherit this sequence-specific dynamic dispatch.
+
+## CLI execution
+
+`medaka run --engine vm program.mdk` selects the experimental VM. The default
+remains `--engine eval`. Engine flags belong before the filename; tokens after
+it remain program arguments. VM execution uses the same located loader, resolve
+and type checks, target-profile refusal, and checked `ExecutedMain` manifest as
+the normal run path. It lowers the checked automatic-print wrapper, so aggregate
+and user-defined results use their ordinary `Display` implementation and Unit
+prints nothing. `putStr`, `putStrLn`, `ePutStr`, and `ePutStrLn` use typed native
+adapters and preserve their output streams.
+
+Unsupported runtime operations fail before initialization or entry execution;
+there is no evaluator fallback. The VM currently rejects `--json`; process execution and async IO are not yet admitted. Program `args` contains exactly the tokens after
+the entry filename, including flag-looking tokens. Internal value probes use an
+empty argument list. The native args adapter requires an explicit active scope;
+raw C callers without one are refused. Nested raw calls inherit an active scope,
+while handle-based calls install their own retained arguments. Native runtime traps can terminate the process without
+source-located interpreter diagnostics. This option does not change the REPL or
+the test runner's engine selection.
+
+The stdin adapters `readLine`, `readLineOpt`, `readAll`, and `readExactly`
+share the native stream and text-decoding semantics. `flushStdout` flushes the
+native output stream. Loading a program from `medaka run --engine vm -`
+consumes standard input as source, leaving EOF for that program's input calls.
+Failed `readAll` or `readExactly` buffer allocations report
+`E-OUT-OF-MEMORY`; they do not stand in for EOF or a short exact read.
+
+Bounds errors, panic, and explicit exit use nonreturning native adapters. They
+validate their arguments before calling the runtime and preserve buffered output
+on termination. The `panicAt` and `indexErrorAtSite` adapters validate but ignore
+the packed native source-site argument: its file numbers belong to a native
+program's site table, not the VM object's source table. These errors retain their
+codes and messages but currently have no VM source location.
+
+Environment and clock adapters provide `getEnv`, `executablePath`, `wallTimeSec`,
+`monotonicSec`, and `sleepMs`. They use the native host operations after validating
+the String, Unit, or Int argument. Environment values preserve the distinction
+between unset and empty and use the runtime's lossy UTF-8 decoding. Clock results
+are already boxed Float words; sleep durations retain their tagged Int ABI.
+Sleeping counts as one native call and is not preempted by the VM step limit.
