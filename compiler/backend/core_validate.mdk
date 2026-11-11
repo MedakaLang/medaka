@@ -81,6 +81,7 @@ import ir.extern_types.{ExternDeclFact(..), ExternUse(..)}
 import ir.extern_uses.{collectExternUses}
 import ir.extern_lower.{externRuntimeKey}
 import ir.core_ir.{
+  unwrapStatic,
   CExpr(..),
   CField(..),
   CArm(..),
@@ -1753,11 +1754,6 @@ stampFault rows ctors arities rhs x (BinderId _ n) =
         else
           Some
             "\{x} is stamped \{runtimeTypeName row.brType} but is bound to \{shapeName shape}"
-
--- The expression a `CStatic` marks; any other expression as it is.
-unwrapStatic : CExpr -> CExpr
-unwrapStatic (CStatic e) = e
-unwrapStatic e = e
 
 -- What a `let` right-hand side is, where that fixes what its binder holds.
 data BoundShape = BoundLit RuntimeType | BoundInt | BoundCell

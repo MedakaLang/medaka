@@ -1,4 +1,4 @@
-import test.{Expectation, expectEqual, expectFalse, expectTrue}
+import test.{expectEqual, expectFalse, expectTrue}
 import frontend.ast.{Addr(..), Decl, Lit(..), Pat(..), noBinderId, noDeclLoc}
 import types.program_facts.{ProgramFacts}
 import string.{contains}
@@ -7,7 +7,9 @@ import ir.core_ir.{
 }
 import ir.core_ir_sexp.{cbindSexp, defaultSexpMode}
 import ir.core_opt_lift.{liftLocalFunctions, liftable}
-import ir.core_opt_unfold_test.{expectCase, loweredWith, passCaseWith}
+import ir.core_opt_unfold_test.{
+  expectCase, expectKept, loweredWith, passCaseWith
+}
 import ir.core_walk.{bindName}
 -- Sibling test module for `compiler/ir/core_opt_lift.mdk` ([P-TEST-SIBLING]).
 --
@@ -47,10 +49,6 @@ liftedBind name src =
   match find (b => bindName b == name) binds
     Some b => cbindSexp defaultSexpMode b
     None => "no binding \{name}"
-
--- The pass is its own expected output when it leaves [before] alone.
-expectKept : String -> String -> (String, String, String, String) -> Expectation
-expectKept before out = expectCase before before out
 
 tailLoop : String
 tailLoop =

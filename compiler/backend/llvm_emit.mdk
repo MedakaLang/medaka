@@ -1727,8 +1727,10 @@ emitExpr e _ other = gapE e ("unsupported Core IR node " ++ ctag other)
 -- A marked node is closed, immutable data: every cell becomes an `internal constant`
 -- global (deduped by `emitConstDictCell`) and the word is a constant expression, so
 -- nothing is allocated.  The layouts are those of `emitCtorAlloc`, `emitTuple`,
--- `emitConstList` and `emitRecordCreate`.  The globals carry no `unnamed_addr`:
--- `mdk_value_eq` compares addresses of boxed values whose type was lost.
+-- `emitConstList` and `emitRecordCreate`.  Equal constants in one scope share a
+-- cell.  The globals carry no `unnamed_addr`, so the linker cannot merge cells
+-- across scopes.  The address-compare fallbacks in `mdk_value_eq` and its
+-- relatives are reachable only by values whose type was lost.
 emitStaticData : Emit -> OrdMap (String, LTy) -> CExpr -> (String, LTy)
 emitStaticData e env (CApp (CVar c _) args _) =
   (emitConstDictCell e (cellTag e c) (staticWords e env args), LTCon)
@@ -8366,8 +8368,9 @@ emitConstDictCell e headTag reqWords =
 -- edit to `frontend/desugar.mdk` moved 25 of 77 partitions.  Prefixing the scope
 -- word confines a cell to the scope that minted it: a duplicate `internal
 -- constant` per scope instead of one shared global.  Sound because consumers
--- LOAD the cell's fields and nothing compares cell addresses (the layout is
--- byte-identical to `emitDictCell`'s heap cell, which is per-call anyway).
+-- LOAD the cell's fields (the layout is byte-identical to `emitDictCell`'s heap
+-- cell).  Cells carry no `unnamed_addr` (see `emitStaticData`), so the linker
+-- does not merge the per-scope copies either.
 -- `|` is outside `private_mangle.safeChar`'s alphabet, so it cannot occur in a
 -- scope word and the two components can never blur.
 constCellKey : Emit -> String -> String

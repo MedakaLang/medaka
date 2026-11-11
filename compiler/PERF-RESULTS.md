@@ -3370,14 +3370,3 @@ fresh binaries in the original and modified worktrees. Callgrind records
 under simultaneous builds were noisier than this difference, so they do not
 establish a speedup or a slowdown. This checks the ordinary front-end path,
 including startup, rather than extrapolating from wide synthetic inputs.
-
-## 2026-11-11: static constant constructors (sprint core-static-data)
-
-Constant constructor trees are built at compile time on both backends (`CStatic` marker, `mark-static-data` pass, LLVM
-`internal constant` cells, Wasm immutable globals). Two-arm record, cut base `4d0e0eeb9` against sprint head `7962920e0`,
-instruction counts primary: `bintrees` 1,819,399,915 -> 1,379,298,055 callgrind Ir (-24.19%; `perf stat` -23.7% to -24.1% by
-harness) and bytes allocated halved (419,432,752 -> 209,717,584); `exprsimp` -5.4%; cells of
-`check compiler/frontend/lexer.mdk` 22,064,018 -> 21,563,521 (-2.268%); all-constant allocation sites in the CLI's LLVM
-4,144 -> 69; CLI binary +2.4%, playground Wasm +1.6%. The emitter-CPU gate (+1%) is not decidable at the shared box's
-noise (CPU +1.9%, instructions +0.27%, medians of 4). Report, scripts and raw outputs:
-[archive/perf/2026-11-11-static-data.s7Kq2d/](../archive/perf/2026-11-11-static-data.s7Kq2d/).

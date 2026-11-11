@@ -580,6 +580,19 @@ obviousRuntimeType (CList _) = Some RTCon
 obviousRuntimeType (CStatic e) = obviousRuntimeType e
 obviousRuntimeType _ = None
 
+-- The expression a `CStatic` marks; any other expression as it is.
+export
+unwrapStatic : CExpr -> CExpr
+unwrapStatic (CStatic e) = e
+unwrapStatic e = e
+
+-- An Int in [-i31Bound, i31Bound) is an unboxed Wasm i31 immediate; one
+-- outside it boxes.  The Wasm backend's literal emission and the static-data
+-- marker both depend on this range, so they must agree on it.
+export
+i31Bound : Int
+i31Bound = 1073741824
+
 export
 litRuntimeType : Lit -> RuntimeType
 litRuntimeType (LInt _) = RTInt
