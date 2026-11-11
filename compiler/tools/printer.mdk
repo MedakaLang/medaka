@@ -1860,12 +1860,13 @@ printMatch sc arms =
 matchScrutineeDoc : Expr -> Doc
 matchScrutineeDoc sc =
   let d = printExpr precTop sc
+  let wrapped = Cat (text "(") (Cat d (text ")"))
   if exprPrec sc >= precAtom then
     d
   else match exprSpan sc
     (s, scol, en, ec) =>
       if s > 0 && pendingInside s scol en ec then
-        Cat (text "(") (Cat d (text ")"))
+        wrapped
       else if docHasHardline d then
         -- a forced break (a magic-comma literal, a preserved blank line) must
         -- not be flattened into text; a hugged last argument keeps its opener
@@ -1873,13 +1874,13 @@ matchScrutineeDoc sc =
         -- application whose hug form overflows explodes one argument per line,
         -- which needs the parentheses.
         if appHugsLast sc then
-          Alt d (Cat (text "(") (Cat d (text ")")))
+          Alt d wrapped
         else if isDelimitedBody sc then
           d
         else
-          Cat (text "(") (Cat d (text ")"))
+          wrapped
       else
-        Alt (text (renderFlat d)) (Cat (text "(") (Cat d (text ")")))
+        Alt (text (renderFlat d)) wrapped
 
 -- Does the document contain a break that no layout can remove?
 docHasHardline : Doc -> Bool
