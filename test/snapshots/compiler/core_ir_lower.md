@@ -1282,8 +1282,8 @@ isSomeLoc None = False
 -- PRec reaches canonPat / bindPattern, so the emitter needs no record-specific code.
 --
 -- This is an EMIT-ONLY transform: the tree-walking core_ir_eval evaluates a record
--- to a by-name `VRecord` and matches `PRec` by label, so it must NOT see the
--- positional `PCon` rewrite (a `PCon` would not match a `VRecord`).  Hence it lives
+-- to a by-name `VRecord`, and a positional `PCon` cannot match a `VRecord` value at
+-- all, so it must NOT see the rewrite.  Hence it lives
 -- in `lowerProgramEmitWith` — which the LLVM emit drivers call — NOT in the shared
 -- `lowerProgramWithFacts` that core_ir_main / core_ir_eval use.  The field-order map is
 -- DECLARED order (DData named-field variants), the same order
