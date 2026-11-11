@@ -2971,13 +2971,10 @@ runRunCmd argv =
       -- output rather than from a second, check-only pass.
       -- S-3/#164 (F-converge): a single module is analysed from the loader's
       -- own raw, real-span decls (its guard-exhaustiveness/`checkDerives` passes
-      -- need the RAW tree).  That arm's guard never consulted the `trusted` set,
-      -- only the bare `--allow-internal` flag, unlike `build`'s single-module
-      -- gate (`driver/front_gate.frontGate`).  That asymmetry is pre-existing;
-      -- this parity slice does not change it.
-      let (program, frontTrusted) = match modsWithPath
-        [m] => (FrontFile m, [])
-        _ => (FrontGraph modsWithPath modsD, trusted)
+      -- need the RAW tree).  Both arms carry `trusted`, as `check` and `build` do.
+      let program = match modsWithPath
+        [m] => FrontFile m
+        _ => FrontGraph modsWithPath modsD
       let executionDriver =
         EntryKey { moduleId = "async", binding = "runAsyncMain" }
       let front =
@@ -2987,7 +2984,7 @@ runRunCmd argv =
           FrontInput {
             fiInputs = inputs,
             fiAllowInternal = allowInternal,
-            fiTrusted = frontTrusted,
+            fiTrusted = trusted,
             fiRuntimeSrc = rsrc,
             fiCoreSrc = csrc,
             fiPolicy = NeverDriveRejected,
