@@ -1,0 +1,16 @@
+#!/bin/sh
+R=/root/medaka/.claude/worktrees/agent-ab0bb23048d9c26ea
+D=/var/tmp/medaka-scratch/kindmeasure.ZLOjOh/ep
+mkdir -p $D
+cd $R
+emit() { ./medaka_emitter $R/stdlib/runtime.mdk $R/stdlib/core.mdk "$1" $R/compiler $R/stdlib > "$2"; }
+emit $R/compiler/driver/medaka_cli.mdk $D/c0.ll
+sed -i '113s/.*/joinNl xs = joinWith ("\\n" ++ "") xs/' compiler/support/util.mdk
+emit $R/compiler/driver/medaka_cli.mdk $D/hub.ll
+git -C $R checkout -- compiler/support/util.mdk
+sed -i '214s/.*/logMcp s = ePutStrLn (stringConcat ["[mcp] ", s, ""])/' compiler/tools/mcp.mdk
+emit $R/compiler/driver/medaka_cli.mdk $D/leaf.ll
+git -C $R checkout -- compiler/tools/mcp.mdk
+for f in hub leaf; do echo $f; diff $D/c0.ll $D/$f.ll | grep -c '^[<>]'; done
+wc -l $D/c0.ll
+git -C $R status --short

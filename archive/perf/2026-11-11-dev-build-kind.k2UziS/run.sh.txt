@@ -1,0 +1,124 @@
+#!/bin/sh
+# Two-arm-plus interleaved measurement of the compiler build kind (#5062).
+# Usage: nice -n 10 sh run.sh   (all state under $S)
+set -u
+R=/root/medaka/.claude/worktrees/agent-ab0bb23048d9c26ea
+S=/var/tmp/medaka-scratch/kindmeasure.ZLOjOh
+DATA=$S/data
+mkdir -p "$DATA" "$S/bins" "$S/sc" "$S/tmp" "$S/ir" "$S/logs"
+TSV=$DATA/results.tsv
+[ -f "$TSV" ] || printf 'arm\trep\tworkload\trc\tuser_s\tsys_s\twall_s\tmaxrss_kb\tinstr_user\tload1\n' > "$TSV"
+
+arm_env() {
+  case "$1" in
+    R)   echo "" ;;
+    A1)  echo "EMITTER_OPT=-O1" ;;
+    D1)  echo "EMITTER_OPT=-O1 CLI_OPT=-O1" ;;
+    D1p) echo "EMITTER_OPT=-O1 CLI_OPT=-O1 MEDAKA_PARALLEL_CODEGEN=0" ;;
+    D0p) echo "EMITTER_OPT=-O0 CLI_OPT=-O0 MEDAKA_PARALLEL_CODEGEN=0" ;;
+  esac
+}
+
+# run_m ARM REP WORKLOAD STDOUT_FILE CMD... : measure CPU (user+sys incl. children),
+# wall, max RSS of the largest process, user-mode instructions.
+run_m() {
+  _arm=$1; _rep=$2; _wl=$3; _out=$4; shift 4
+  _tf=$S/tmp/time.$$; _pf=$S/tmp/perf.$$
+  _load=$(cut -d' ' -f1 /proc/loadavg)
+  /usr/bin/time -f '%U %S %e %M' -o "$_tf" perf stat -x, -e instructions:u -o "$_pf" -- "$@" > "$_out" 2> "$_out.err"
+  _rc=$?
+  _t=$(tail -n 1 "$_tf")
+  _in=$(grep instructions "$_pf" | cut -d, -f1)
+  # shellcheck disable=SC2086
+  set -- $_t
+  printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$_arm" "$_rep" "$_wl" "$_rc" "$1" "$2" "$3" "$4" "$_in" "$_load" >> "$TSV"
+  echo "[$(date +%T)] $_arm rep$_rep $_wl rc=$_rc user=$1 sys=$2 wall=$3" >> "$S/progress.txt"
+}
+
+install_bins() { # ARM : put the arm's saved binaries at the tree root
+  cp -p "$S/bins/$1/medaka" "$R/medaka.new" && mv -f "$R/medaka.new" "$R/medaka"
+  cp -p "$S/bins/$1/medaka_emitter" "$R/medaka_emitter.new" && mv -f "$R/medaka_emitter.new" "$R/medaka_emitter"
+}
+
+build() { # ARM REP WORKLOAD SCRATCH [FORCE]
+  _force=${5:-0}
+  # shellcheck disable=SC2046
+  run_m "$1" "$2" "$3" "$S/logs/$1.$2.$3.log" \
+    env $(arm_env "$1") MEDAKA_SCRATCH="$4" TMPDIR="$4/tmp" MEDAKA_CODEGEN_JOBS=4 FORCE_EMITTER_REBUILD="$_force" \
+    sh "$R/test/build_native_medaka.sh"
+}
+
+emit() { # ARM REP WORKLOAD TARGET OUTLL
+  run_m "$1" "$2" "$3" "$5" "$R/medaka_emitter" "$R/stdlib/runtime.mdk" "$R/stdlib/core.mdk" "$4" "$R/compiler" "$R/stdlib"
+}
+
+edit_hub()  { sed -i "s/^joinNl xs = joinWith \"\\\\n\" xs\$/joinNl xs = joinWith (\"\\\\n\"$1) xs/" "$R/compiler/support/util.mdk"; }
+edit_leaf() { sed -i "s/^logMcp s = ePutStrLn (stringConcat \[\"\[mcp\] \", s\])\$/logMcp s = ePutStrLn (stringConcat ($1\[\"[mcp] \"] ++ [s]))/" "$R/compiler/tools/mcp.mdk"; }
+
+# k copies of ' ++ ""' / '[] ++ '
+rep_str() { _s=""; _i=0; while [ "$_i" -lt "$2" ]; do _s="$_s$1"; _i=$((_i+1)); done; printf '%s' "$_s"; }
+
+do_arm() { # ARM REP
+  A=$1; K=$2
+  SC=$S/sc/$A.$K; rm -rf "$SC"; mkdir -p "$SC/tmp"
+  echo "[$(date +%T)] === $A rep$K start" >> "$S/progress.txt"
+  # B_full: cold caches (fresh scratch), forced; stage A emitted by the reference (R) emitter
+  cp -p "$S/bins/ref/medaka_emitter" "$R/medaka_emitter.new" && mv -f "$R/medaka_emitter.new" "$R/medaka_emitter"
+  build "$A" "$K" B_full "$SC" 1
+  mkdir -p "$S/bins/$A"
+  cp -p "$R/medaka" "$S/bins/$A/medaka"; cp -p "$R/medaka_emitter" "$S/bins/$A/medaka_emitter"
+  # emitter usage + IR identity (own emitter)
+  emit "$A" "$K" U_emit_cli "$R/compiler/driver/medaka_cli.mdk" "$S/ir/$A.$K.cli.ll"
+  emit "$A" "$K" U_emit_drv "$R/compiler/entries/llvm_emit_modules_main.mdk" "$S/ir/$A.$K.drv.ll"
+  emit "$A" "$K" U_emit_pm  "$R/compiler/entries/parse_main.mdk" "$S/ir/$A.$K.pm.ll"
+  for g in cli drv; do
+    if [ "$A.$K" = "R.ref" ] || [ ! -f "$S/ir/R.1.$g.ll" ]; then :; fi
+    if cmp -s "$S/ir/$A.$K.$g.ll" "$S/ir/R.1.$g.ll"; then r=IDENTICAL; else r="DIFFERS"; fi
+    echo "$A rep$K $g.ll vs R.1: $r $(sha256sum < "$S/ir/$A.$K.$g.ll" | cut -c1-16) $(wc -c < "$S/ir/$A.$K.$g.ll") bytes" >> "$DATA/ir_identity.txt"
+    if [ "$A.$K" != "R.1" ]; then rm -f "$S/ir/$A.$K.$g.ll"; fi
+  done
+  rm -f "$S/ir/$A.$K.pm.ll"
+  if [ "$A" != D0p ]; then
+    export MEDAKA_STRICT=1
+    run_m "$A" "$K" U_check "$S/logs/$A.$K.check.out" "$R/medaka" check "$R/compiler/driver/medaka_cli.mdk"
+    run_m "$A" "$K" U_build "$S/logs/$A.$K.build.out" "$R/medaka" build "$R/compiler/entries/parse_main.mdk" -o "$S/tmp/pm.out"
+    run_m "$A" "$K" U_probe "$S/logs/$A.$K.probe.out" sh -c "cd $R; for i in 1 2 3 4 5; do ./medaka test stdlib/csv_test.mdk || exit 1; done"
+    run_m "$A" "$K" U_gates "$S/logs/$A.$K.gates.out" sh -c "cd $R; JOBS=1 sh test/run_gates.sh diff_compiler_lint_cache diff_native_cli"
+    unset MEDAKA_STRICT
+    # B_edit hub then leaf, on the warm cache $SC
+    install_bins "$A"
+    edit_hub "$(rep_str ' ++ ""' "$K")"
+    git -C "$R" diff --stat >> "$DATA/edit_diffstat.txt"
+    build "$A" "$K" B_edit_hub "$SC" 0
+    git -C "$R" checkout -- compiler/support/util.mdk
+    install_bins "$A"
+    edit_leaf "$(rep_str '[] ++ ' "$K")"
+    git -C "$R" diff --stat >> "$DATA/edit_diffstat.txt"
+    build "$A" "$K" B_edit_leaf "$SC" 0
+    git -C "$R" checkout -- compiler/tools/mcp.mdk
+    install_bins "$A"
+  fi
+  rm -rf "$SC"
+  echo "[$(date +%T)] === $A rep$K done" >> "$S/progress.txt"
+}
+
+if [ "${SOURCE_ONLY:-}" = 1 ]; then return 0 2>/dev/null || exit 0; fi
+# ---- reference binaries: the cache-served R build at the sprint base ----
+if [ ! -d "$S/bins/ref" ]; then
+  mkdir -p "$S/bins/ref"
+  cp -p "$R/medaka" "$S/bins/ref/medaka"; cp -p "$R/medaka_emitter" "$S/bins/ref/medaka_emitter"
+fi
+
+# rep 1: R must run first to define the IR reference
+for K in 1 2 3; do
+  case $K in
+    1) ORDER="R A1 D1 D1p D0p" ;;
+    2) ORDER="A1 D1 D1p R D0p" ;;
+    3) ORDER="D1 D1p R A1 D0p" ;;
+  esac
+  for A in $ORDER; do
+    if grep -q "=== $A rep$K done" "$S/progress.txt" 2>/dev/null; then continue; fi
+    do_arm "$A" "$K"
+  done
+done
+echo ALLDONE >> "$S/progress.txt"

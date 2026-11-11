@@ -1,0 +1,88 @@
+import csv, statistics, sys, collections
+path = sys.argv[1]
+rows = list(csv.DictReader(open(path), delimiter='\t'))
+d = collections.defaultdict(list)  # (arm, wl) -> [cpu]
+w = collections.defaultdict(list)
+ins = collections.defaultdict(list)
+rss = collections.defaultdict(list)
+for r in rows:
+    k = (r['arm'], r['workload'])
+    d[k].append(float(r['user_s']) + float(r['sys_s']))
+    w[k].append(float(r['wall_s']))
+    rss[k].append(int(r['maxrss_kb']))
+    try:
+        ins[k].append(int(r['instr_user']))
+    except ValueError:
+        pass
+arms = ['R', 'A1', 'D1', 'D1p', 'D0p']
+wls = ['B_full', 'B_edit_hub', 'B_edit_leaf', 'U_check', 'U_build', 'U_probe', 'U_gates',
+       'U_emit_cli', 'U_emit_drv', 'U_emit_pm']
+def med(x): return statistics.median(x)
+def spread(x): return max(x) - min(x)
+def line(a, wl, series, fmt='%.1f'):
+    v = series.get((a, wl))
+    if not v: return '-'
+    return (fmt + ' (n=%d, spread %s)') % (med(v), len(v), fmt % spread(v))
+print('## CPU-s (user+sys incl. children): median (n, rep-to-rep spread = max-min)')
+print('| workload | ' + ' | '.join(arms) + ' |')
+print('|---|' + '---|' * len(arms))
+for wl in wls:
+    print('| %s | ' % wl + ' | '.join(line(a, wl, d) for a in arms) + ' |')
+print()
+print('## Wall-s')
+print('| workload | ' + ' | '.join(arms) + ' |')
+print('|---|' + '---|' * len(arms))
+for wl in wls:
+    print('| %s | ' % wl + ' | '.join(line(a, wl, w) for a in arms) + ' |')
+print()
+print('## user-mode instructions (G), median')
+print('| workload | ' + ' | '.join(arms) + ' |')
+print('|---|' + '---|' * len(arms))
+for wl in wls:
+    cells = []
+    for a in arms:
+        v = ins.get((a, wl))
+        cells.append('%.1f' % (med(v) / 1e9) if v else '-')
+    print('| %s | ' % wl + ' | '.join(cells) + ' |')
+print()
+print('## peak RSS of largest process (MB), median')
+print('| workload | ' + ' | '.join(arms) + ' |')
+print('|---|' + '---|' * len(arms))
+for wl in wls:
+    cells = []
+    for a in arms:
+        v = rss.get((a, wl))
+        cells.append('%.0f' % (med(v) / 1024) if v else '-')
+    print('| %s | ' % wl + ' | '.join(cells) + ' |')
+print()
+# decision rules
+def m(a, wl): return med(d[(a, wl)]) if d.get((a, wl)) else None
+def sp(a, wl): return spread(d[(a, wl)]) if d.get((a, wl)) else None
+print('## Rules R1-R3 (CPU-s)')
+Rb = m('R', 'B_full')
+for a in ['A1', 'D1', 'D1p']:
+    if not m(a, 'B_full'): continue
+    ratio = m(a, 'B_full') / Rb
+    r1a = ratio <= 0.75
+    ok_edit = True
+    notes = []
+    for wl in ['B_edit_hub', 'B_edit_leaf']:
+        if m(a, wl) is None: ok_edit = False; continue
+        diff = m(a, wl) - m('R', wl)
+        noise = max(sp(a, wl), sp('R', wl))
+        worse = diff > noise
+        notes.append('%s: %+.1f vs noise %.1f -> %s' % (wl, diff, noise, 'WORSE' if worse else 'not worse'))
+        if worse: ok_edit = False
+    def L(x):
+        try: return sum(m(x, k) for k in ['B_edit_hub', 'U_check', 'U_probe', 'U_gates'])
+        except TypeError: return None
+    Lx, Lr = L(a), L('R')
+    print('- %s: B_full %.1f / R %.1f = %.3f (R1a %s); IR identity checked separately; edit: %s; L(%s)=%.1f L(R)=%.1f' % (
+        a, m(a, 'B_full'), Rb, ratio, 'PASS' if r1a else 'FAIL', '; '.join(notes), a, Lx or -1, Lr or -1))
+    if Lx and Lr:
+        noiseL = max(sum(sp(a, k) for k in ['B_edit_hub', 'U_check', 'U_probe', 'U_gates']),
+                     sum(sp('R', k) for k in ['B_edit_hub', 'U_check', 'U_probe', 'U_gates']))
+        print('  R2: L(X)-L(R) = %+.1f vs summed-spread noise %.1f' % (Lx - Lr, noiseL))
+    for wl in ['U_check', 'U_gates']:
+        if m(a, wl):
+            print('  R3 %s: %+.1f%% (X %.1f vs R %.1f)' % (wl, 100 * (m(a, wl) / m('R', wl) - 1), m(a, wl), m('R', wl)))
