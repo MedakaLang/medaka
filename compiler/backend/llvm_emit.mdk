@@ -192,9 +192,10 @@ import support.util.{
   u64HalvesHex,
   joinWith,
 }
+import backend.llvm_vm_bridge.{VmBridge, planVmBridges}
 import backend.llvm_preamble.{
-  declareLine, declareRuntime, ffiRuntimeDecls, preambleLines, runtimeDecls,
-  runtimePrototype, siteTrapDecl
+  RuntimeDecl(..), declareLine, declareRuntime, ffiRuntimeDecls, preambleLines,
+  runtimeDecls, runtimePrototype, siteTrapDecl
 }
 import backend.llvm_symbols.{
   CallConvention(..),
@@ -13803,6 +13804,95 @@ programEmitConfig gapMode input plan groups = EmitStateConfig {
   methodTables = plan.methodTables,
 }
 
+emitVmBridges : Emit -> List VmBridge -> Unit
+emitVmBridges _ [] = ()
+emitVmBridges e bridges =
+  let declarations = [
+    RuntimeDecl "" "void" "mdk_vm_native_value" ["ptr", "i64"] "",
+    RuntimeDecl
+      ""
+      "void"
+      "mdk_vm_native_transfer"
+      ["ptr", "i64", "i32", "ptr"]
+      "",
+  ]
+  registerL e (declareRuntime moduleOrigin declarations)
+  emitLines e (map declareLine declarations)
+  each (emitVmBridge e) bridges
+
+emitVmBridge : Emit -> VmBridge -> Unit
+emitVmBridge e bridge =
+  setScopeOfBind e bridge.name
+  setSymOrigin e bridge.name bridge.site
+  let types = match sigLookup e bridge.name
+    Some (FnSig parameters _) => parameters
+    None => allInt bridge.parameters
+  let env = paramEnv bridge.parameters types 0
+  let scope = beginDefine e
+  defineHeaderAs
+    e
+    "define"
+    TopLevelDefine
+    (LN.llvmName (LN.LVmBridge bridge.name))
+    (FuncProto
+      CCall
+      "void"
+      [closParam, LlvmParam "ptr" "%argv", LlvmParam "ptr" "%out"]
+      "")
+  emit e "entry:"
+  emitVmBridgeArguments e (lengthS bridge.parameters) 0
+  emitVmBridgeBody e env bridge.body
+  closeDefine e
+  emit e ""
+  endDefine e scope
+
+emitVmBridgeArguments : Emit -> Int -> Int -> Unit
+emitVmBridgeArguments e count = go
+  where
+    go index =
+      if index < count then
+        let pointer = freshReg e
+        emit
+          e
+          "  \{pointer} = getelementptr i64, ptr %argv, i64 \{intToString index}"
+        emit e "  %arg\{intToString index} = load i64, ptr \{pointer}"
+        go (index + 1)
+
+emitVmBridgeBody : Emit -> OrdMap (String, LTy) -> CExpr -> Unit
+emitVmBridgeBody e env = go
+  where
+    go (CIf condition yes no) =
+      let (thenLabel, elseLabel) = emitTailIfHead e env condition
+      emit e "\{thenLabel}:"
+      go yes
+      emit e "\{elseLabel}:"
+      go no
+    go (CApp head arguments _) =
+      let (closure, _) = emitExpr e env head
+      let words = emitArgs e env arguments
+      let count = lengthS words
+      let vector = freshReg e
+      emitEntryAlloca e "  \{vector} = alloca i64, i64 \{intToString count}"
+      storeArgv e vector words 0
+      emit
+        e
+        (rtLine e "" "void" "mdk_vm_native_transfer" [
+          ("ptr", "%out"),
+          ("i64", closure),
+          ("i32", intToString count),
+          ("ptr", vector),
+        ])
+      emit e "  ret void"
+    go expression =
+      let (word, _) = emitExpr e env expression
+      emit
+        e
+        (rtLine e "" "void" "mdk_vm_native_value" [
+          ("ptr", "%out"),
+          ("i64", word),
+        ])
+      emit e "  ret void"
+
 -- The Strict-mode emission body, factored out of `emitProgramMode` so
 -- `emitProgramWithStats` can share the exact emit-step sequence without
 -- duplicating it. Byte-identical to the inline body `emitProgramMode` ran
@@ -13818,7 +13908,16 @@ runStrictEmission : Emit ->
   List CBind ->
   List CImplEntry ->
   Result (List SymbolDefect) String
-runStrictEmission e input plan groups implEntries =
+runStrictEmission = runStrictEmissionBridges []
+
+runStrictEmissionBridges : List VmBridge ->
+  Emit ->
+  EmitInput ->
+  EmitPlan ->
+  List CBind ->
+  List CImplEntry ->
+  Result (List SymbolDefect) String
+runStrictEmissionBridges bridges e input plan groups implEntries =
   emitPreamble e
   -- #2074: the user-declared externs' `declare`s.  No user extern ⇒ no lines.
   emitFfiDeclares e
@@ -13835,6 +13934,7 @@ runStrictEmission e input plan groups implEntries =
     None => ()
   emitFns e (fnBinds groups)
   emitImpls e implEntries
+  emitVmBridges e bridges
   preludeIdSpaceGuard e
   -- every call has met its symbol, or the module is refused before it is text
   let siteFiles = siteFileTable e
@@ -13890,6 +13990,25 @@ emitProgram : EmitInput ->
   CProgram ->
   Result (List SymbolDefect) String
 emitProgram input plan cp = map fst (emitProgramMode Strict input plan cp)
+
+export
+emitProgramWithVmBridges : List String ->
+  EmitInput ->
+  EmitPlan ->
+  CProgram ->
+  Result String String
+emitProgramWithVmBridges names input plan (cp@(CProgram groups ctorArs ctorTypes implEntries _ facts)) =
+  if input.emitHalf /= emitHalfWhole then
+    Err "native VM bridges require whole-program emission"
+  else do
+    bridges <- planVmBridges names cp
+    let found = unprovidedExterns Strict input plan cp
+    let cfg = programEmitConfig Strict input plan groups
+    let e = buildEmitState cfg input groups ctorArs ctorTypes implEntries facts
+    let _ = noteUnprovidedExterns e found
+    mapErr
+      debug
+      (runStrictEmissionBridges bridges e input plan groups implEntries)
 
 -- Record-mode emission is self-contained: callers receive both the rendered LLVM and
 -- the gap events, so no state can leak across emissions in one process.

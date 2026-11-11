@@ -124,10 +124,18 @@ and frame plans, emits native references, and omits the selected bytecode bodies
 Unknown selections, duplicates and nullary global values are refused. Selection
 is explicit; the ordinary emission and CLI paths keep their existing behavior.
 
-The compiler does not yet emit the raw native bridge bodies or assemble a native
-stdlib package. The embedding host must provide those entries with the matching
-value-layout and package identities. Ordinary native closures remain refused by
-VM dynamic calls. This protocol does not change the native ABI or bytecode format.
+`emitProgramWithVmBridges` emits an additional raw entry for explicitly selected
+captureless, single-clause functions with plain parameters. Its initial subset
+supports parameter values, Int arithmetic/comparisons, Bool and Unit constants,
+conditionals, and tail calls to callback parameters. Other bodies are refused.
+Ordinary native entries retain their value-returning ABI. Empty selection emits
+exactly the ordinary program IR. The bytecode and LLVM selections must use the
+same checked Core program and matching emission plans.
+
+The embedding host still supplies the export table with matching value-layout
+and package identities; native stdlib package assembly is not implemented.
+Ordinary native closures remain refused by VM dynamic calls. This protocol does
+not change the native ABI or bytecode format.
 
 PAPs copy supplied words into the native `[-1, original closure, count, args...]`
 layout. Reapplication flattens saved arguments before newly supplied arguments.

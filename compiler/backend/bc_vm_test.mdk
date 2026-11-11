@@ -1,5 +1,8 @@
 import backend.bc_emit.{emitObject, emitProgramObjectWithNatives}
 import backend.llvm_emit_test_support_test.{llOf}
+import backend.llvm_emit.{emitProgram, emitProgramWithVmBridges, makeEmitInput}
+import backend.llvm_vm_bridge.{planVmBridges}
+import ir.core_ir.{CProgram}
 import backend.llvm_symbol_names as LN
 import backend.bc_object.{
   BytecodeObject, FunctionCode, Reference(..), encodeObject
@@ -35,19 +38,24 @@ runtimeTypeDecl _ = False
 compileObject : String -> <IO, FileRead> Result String BytecodeObject
 compileObject = compileObjectWithNatives []
 
-compileObjectWithNatives : List String ->
-  String ->
-  <IO, FileRead> Result String BytecodeObject
-compileObjectWithNatives nativeNames source = do
+compileCheckedCore : String -> <IO, FileRead> Result String CProgram
+compileCheckedCore source = compileCheckedModules [("sample", source)]
+
+compileCheckedModules : List (String, String) ->
+  <IO, FileRead> Result String CProgram
+compileCheckedModules sources = do
   runtimeSource <- readFile (medakaRoot () ++ "/stdlib/runtime.mdk")
   coreSource <- readFile (medakaRoot () ++ "/stdlib/core.mdk")
-  let (elab, report, _) = elaborateModulesWithReport
-    defaultDriveInputs
-    False
-    None
-    (parse runtimeSource)
-    (filter runtimeTypeDecl (parse coreSource))
-    [("sample", desugarIn "sample" (parseLocated source))]
+  let (elab, report, _) =
+    elaborateModulesWithReport
+      defaultDriveInputs
+      False
+      None
+      (parse runtimeSource)
+      (filter runtimeTypeDecl (parse coreSource))
+      (map
+        ((name, source) => (name, desugarIn name (parseLocated source)))
+        sources)
   let errors =
     flatMap
       ((_, (_, errors, _)) => map tcMsg errors)
@@ -59,7 +67,13 @@ compileObjectWithNatives nativeNames source = do
     mangleUnitsEv (elab : ElabResult).erCore elab.erModules
   let decls = coreDecls ++ flatMap snd modules
   let facts = withSymbolOrigins origins (factsOfElab elab)
-  let cp = lowerProgramEmitWith facts decls
+  Ok (lowerProgramEmitWith facts decls)
+
+compileObjectWithNatives : List String ->
+  String ->
+  <IO, FileRead> Result String BytecodeObject
+compileObjectWithNatives nativeNames source = do
+  cp <- compileCheckedCore source
   let emit =
     if isEmpty nativeNames then
       emitObject
@@ -1480,3 +1494,153 @@ test "native selection rejects unknown duplicate and value bindings" = expectAll
       "duplicate native selection",
     nativeSelectionRefused ["main"] "main = 1" "closed function with arguments",
   ]
+
+compiledBridgeSource : String
+compiledBridgeSource =
+  let parameters = join " " (map (n => "a\{n}") [0..=32])
+  let wideType = join " -> " (map (_ => "Int") [0..=33])
+
+  """
+nativeStep : (Int -> Int) -> Int -> Int
+nativeStep callback n = if n == 0 then 42 else callback (if n > 0 then n - 1 else 0)
+nativeWide : (Int -> Int) -> \{wideType}
+nativeWide f \{parameters} = f a32
+nonTail : (Int -> Int) -> Int -> Int
+nonTail f n = f n + 1
+nonTailArg : (Int -> Int) -> Int -> Int
+nonTailArg f n = f (f n)
+nonTailCondition : (Int -> Int) -> Int -> Int
+nonTailCondition f n = if f n == 0 then 42 else f n
+walk : Int -> Int
+walk n = nativeStep walk n
+identity : Int -> Int
+identity n = n
+main = walk 1000000
+"""
+
+test "native VM bridges refuse global and parameter identity collisions" =
+  let prepared = compileCheckedModules [
+    ("lib", "@noinline\nexport apply : Int -> Int\napply x = x + 1"),
+    (
+      "sample",
+      """
+import lib as Lib
+bridge : (Int -> Int) -> Int -> Int
+bridge m6c6962__apply n = Lib.apply n
+globalCall : (Int -> Int) -> Int -> Int
+globalCall callback n = Lib.apply n
+shadow : (Int -> Int) -> Int -> Int
+shadow apply n = apply n
+main = bridge (x => x + 10) 1
+""",
+    ),
+  ]
+  match prepared
+    Err e => fail e
+    Ok cp => expectAll [
+      match planVmBridges [mangledName "sample" "bridge"] cp
+        Err e => expectTextContainsAll ["collides with a global"] e
+        Ok _ => fail "accepted a qualified global as a callback parameter",
+      match planVmBridges [mangledName "sample" "globalCall"] cp
+        Err _ => expectTrue True
+        Ok _ => fail "accepted a global tail call",
+      match planVmBridges [mangledName "sample" "shadow"] cp
+        Ok _ => expectTrue True
+        Err e => fail e,
+    ]
+
+bridgeWrapper : String -> String -> String
+bridgeWrapper publicName binding =
+  let target = LN.llvmName (LN.LVmBridge binding)
+
+  """
+define void @\{publicName}(i64 %closure, ptr %arguments, ptr %result) {
+  call void @\{target}(i64 %closure, ptr %arguments, ptr %result)
+  ret void
+}
+"""
+
+compiledBridgesAt : String ->
+  List String ->
+  Int ->
+  String ->
+  <Exec, IO> Expectation
+compiledBridgesAt dir names entry opt =
+  match buildProbeSources dir opt (medakaRoot ()
+    ++ "/test/vm/compiled_bridge_test.c") [
+    "-Wno-override-module",
+    dir ++ "/native.ll",
+  ]
+    Err e => fail e
+    Ok () =>
+      expectEqual
+        (Ok (0, "compiled native VM bridges passed\n", ""))
+        (boundedVerb
+          (dir ++ "/probe")
+          ([dir ++ "/sample.bco", display entry]
+            ++ names
+            ++ map (mangledName "sample") ["walk", "identity"]))
+
+test "compiler generated VM bridges transfer on a bounded C stack" = withScratchDir
+  (dir =>
+    let names = map (mangledName "sample") ["nativeStep", "nativeWide"]
+    let prepared = do
+      cp <- compileCheckedCore compiledBridgeSource
+      let input = makeEmitInput RawUnchecked PreludeFreeRuntime [] 0 [] [] ""
+      let nativePlan = buildEmitPlan LlvmBackend PreludeFreeRuntime cp
+      ir <- emitProgramWithVmBridges names input nativePlan cp
+      ordinary <- mapErr debug (emitProgram input nativePlan cp)
+      empty <- emitProgramWithVmBridges [] input nativePlan cp
+      object <- mapErr
+        display
+        (emitProgramObjectWithNatives
+          names
+          RawUnchecked
+          "sample"
+          cp
+          (buildEmitPlan VmBackend PreludeFreeRuntime cp))
+      entry <- entryIndex 0 object.functions
+      bytes <- mapErr display (encodeObject object)
+      _ <- writeFileBytes (dir ++ "/sample.bco") (B.toArray bytes)
+      let renamed = replace "@mdk_program_main(" "@unused_program_main(" ir
+      let wrappers = join "\n" [
+        bridgeWrapper "raw_step" (mangledName "sample" "nativeStep"),
+        bridgeWrapper "raw_wide" (mangledName "sample" "nativeWide"),
+        callbackWrapper "ordinary_step" (mangledName "sample" "nativeStep") 2,
+      ]
+      _ <- writeFile (dir ++ "/native.ll") "\{renamed}\n\{wrappers}"
+      Ok (cp, input, nativePlan, ir, ordinary, empty, entry)
+    match prepared
+      Err e => fail e
+      Ok (cp, input, nativePlan, ir, ordinary, empty, entry) => expectAll [
+        expectEqual ordinary empty,
+        expectTextContainsAll
+          [
+            "call void @mdk_vm_native_transfer(",
+            "call void @mdk_vm_native_value("
+          ]
+          ir,
+        expectAll
+          (map
+            (name =>
+              match (emitProgramWithVmBridges
+                [mangledName "sample" name]
+                input
+                nativePlan
+                cp)
+                Err e => expectTextContainsAll ["outside the supported"] e
+                Ok _ => fail "accepted non-tail callback in \{name}")
+            ["nonTail", "nonTailArg", "nonTailCondition"]),
+        match planVmBridges ["unknown"] cp
+          Err e => expectTextContainsAll ["unknown native"] e
+          Ok _ => fail "accepted unknown bridge selection",
+        match (planVmBridges
+          [mangledName "sample" "nativeStep", mangledName "sample" "nativeStep"]
+          cp)
+          Err e => expectTextContainsAll ["duplicate native"] e
+          Ok _ => fail "accepted duplicate bridge selection",
+        match planVmBridges ["main"] cp
+          Err e => expectTextContainsAll ["at least one parameter"] e
+          Ok _ => fail "accepted a global value as a bridge",
+        expectAll (map (compiledBridgesAt dir names entry) ["-O0", "-O2"]),
+      ])

@@ -42,6 +42,10 @@ int mdk_vm_native_target(mdk_vm_word value, const mdk_vm_program **owner,
   return 1;
 }
 
+void mdk_vm_native_value(mdk_vm_native_result *result, mdk_vm_word value) {
+  *result = (mdk_vm_native_result){.kind = MDK_VM_NATIVE_VALUE, .value = value};
+}
+
 void mdk_vm_native_transfer(mdk_vm_native_result *result, mdk_vm_word closure,
                             uint32_t count, const mdk_vm_word *arguments) {
   *result = (mdk_vm_native_result){0};

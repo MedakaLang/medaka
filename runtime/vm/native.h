@@ -23,6 +23,7 @@ typedef void (*mdk_vm_native_fn)(mdk_vm_word, const mdk_vm_word *, mdk_vm_native
 mdk_vm_word mdk_vm_native_new(const mdk_vm_program *, uint32_t, mdk_vm_native_fn,
                               uint32_t, const mdk_vm_word *);
 int mdk_vm_native_target(mdk_vm_word, const mdk_vm_program **, uint32_t *, mdk_vm_native_fn *);
+void mdk_vm_native_value(mdk_vm_native_result *, mdk_vm_word);
 void mdk_vm_native_transfer(mdk_vm_native_result *, mdk_vm_word, uint32_t, const mdk_vm_word *);
 mdk_vm_word mdk_vm_enter_native(mdk_vm_word, const mdk_vm_word *);
 

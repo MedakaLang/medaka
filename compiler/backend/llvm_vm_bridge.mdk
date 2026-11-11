@@ -1,0 +1,129 @@
+import ir.core_ir.{CProgram(..), CBind(..), CClause(..), CExpr(..)}
+import frontend.ast.{Pat(..), Lit(..), Loc}
+import types.runtime_types.{BinderRow, binderOrdinal}
+import map as M
+import list.{reverse}
+
+public export data VmBridge = VmBridge {
+  name : String,
+  parameters : List Pat,
+  body : CExpr,
+  site : Loc,
+}
+
+parameterNames : M.Map String Unit ->
+  M.Map Int Unit ->
+  List Pat ->
+  M.Map String Unit ->
+  Result String (M.Map String Unit)
+parameterNames globals ambiguousBinders = go
+  where
+    go [] names = Ok names
+    go ((PVar name _ bid) :: rest) names =
+      if M.has name globals || M.has (binderOrdinal bid) ambiguousBinders then
+        Err "native VM bridge parameter collides with a global"
+      else if M.has name names then
+        Err "duplicate bridge parameter"
+      else
+        go rest (M.set name () names)
+    go _ _ = Err "native VM bridge parameters must be plain variables"
+
+valueSupported : M.Map String Unit -> CExpr -> Bool
+valueSupported _ (CLit (LInt _)) = True
+valueSupported _ (CLit (LBool _)) = True
+valueSupported _ (CTuple []) = True
+valueSupported names (CVar name _) = M.has name names
+valueSupported names (CBinPrim op left right kind _) =
+  kind == "Int"
+    && (op == "+"
+      || op == "-"
+      || op == "*"
+      || op == "/"
+      || op == "%"
+      || op == "=="
+      || op == "!="
+      || op == "<"
+      || op == ">"
+      || op == "<="
+      || op == ">=")
+    && valueSupported names left
+    && valueSupported names right
+valueSupported names (CIf condition yes no) =
+  valueSupported names condition
+    && valueSupported names yes
+    && valueSupported names no
+valueSupported _ (CLit _ | CTuple _ | CApp _ _ _ | CLam _ _ | CLet _ _ _ _ | CLetGroup _ _ | CMatch _ _ | CDecision _ _ _ | CUnOp _ _ _ | CList _ | CRecord _ _ | CFieldAccess _ _ _ _ | CRecordUpdate _ _ _ | CVariantUpdate _ _ _ | CArray _ | CRangeList _ _ _ | CRangeArray _ _ _ | CBlock _ | CMethod _ _ | CDict _ _) =
+  False
+
+bodySupported : M.Map String Unit -> CExpr -> Bool
+bodySupported names (CIf condition yes no) =
+  valueSupported names condition
+    && bodySupported names yes
+    && bodySupported names no
+bodySupported names (CApp (CVar target _) arguments _) =
+  M.has target names
+    && not (isEmpty arguments)
+    && all (valueSupported names) arguments
+bodySupported names expression = valueSupported names expression
+
+bridgeOf : M.Map String Unit ->
+  M.Map Int Unit ->
+  CBind ->
+  Result String VmBridge
+bridgeOf globals ambiguousBinders (CBind name [CClause parameters body] site _) =
+  do
+    names <- parameterNames globals ambiguousBinders parameters empty
+    if isEmpty parameters then
+      Err "native VM bridge needs at least one parameter"
+    else if bodySupported names body then
+      Ok (VmBridge name parameters body site)
+    else
+      Err
+        "native VM bridge body is outside the supported value and tail-callback subset"
+bridgeOf _ _ _ = Err "native VM bridge needs a single clause"
+
+selectVmBridges : M.Map String CBind ->
+  M.Map String Unit ->
+  M.Map Int Unit ->
+  List String ->
+  Result String (List VmBridge)
+selectVmBridges table globals ambiguousBinders = go empty []
+  where
+    go _ plans [] = Ok (reverse plans)
+    go seen plans (name :: rest) =
+      if M.has name seen then
+        Err "duplicate native VM bridge selection"
+      else match M.get name table
+        None => Err "unknown native VM bridge binding: \{name}"
+        Some binding => do
+          plan <- mapErr
+            (message => "\{name}: \{message}")
+            (bridgeOf globals ambiguousBinders binding)
+          go (M.set name () seen) (plan :: plans) rest
+
+export
+planVmBridges : List String -> CProgram -> Result String (List VmBridge)
+planVmBridges [] _ = Ok []
+planVmBridges selected (CProgram bindings constructors _ _ _ facts) =
+  let table =
+    fold
+      (table (binding@(CBind name _ _ _)) => M.set name binding table)
+      empty
+      bindings
+  -- Lowering erases variable binder ids and may rename a colliding local before
+  -- emission. Its published binder row preserves the original source spelling.
+  let globals =
+    fold
+      (names name => M.set name () names)
+      empty
+      (M.keys table ++ map fst constructors ++ M.keys facts.factExterns)
+  let ambiguousBinders =
+    fold
+      (ids (row : BinderRow) =>
+        if M.has row.brName globals then
+          M.set (binderOrdinal row.brId) () ids
+        else
+          ids)
+      empty
+      facts.factBinders
+  selectVmBridges table globals ambiguousBinders selected

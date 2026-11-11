@@ -31,6 +31,7 @@ public export data LlvmName =
   | LSlotCall Int
   | LVectorCall Int
   | LNativeCallBridge String
+  | LVmBridge String
   | LRuntimeAbi
   | LProgramAbi
   | LPreludeAbi
@@ -74,6 +75,7 @@ llvmName (LSlotCall arity) = "mdk.slotcall." ++ intToString arity
 llvmName (LVectorCall arity) = "mdk.vectorcall." ++ intToString arity
 llvmName (LNativeCallBridge signature) =
   "mdk.nativebridge." ++ encodeComponent signature
+llvmName (LVmBridge name) = "mdk.vmbridge." ++ encodeComponent name
 llvmName LRuntimeAbi = "mdk_runtime_abi_" ++ intToString abiVersion
 llvmName LProgramAbi = "mdk_program_abi_" ++ intToString abiVersion
 llvmName LPreludeAbi = "mdk.prelude.abi." ++ intToString abiVersion

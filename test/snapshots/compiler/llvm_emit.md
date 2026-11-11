@@ -1,5 +1,5 @@
 # META
-source_lines=14456
+source_lines=14575
 stages=DESUGAR,MARK
 # SOURCE
 import backend.native_call_plan.{
@@ -196,9 +196,10 @@ import support.util.{
   u64HalvesHex,
   joinWith,
 }
+import backend.llvm_vm_bridge.{VmBridge, planVmBridges}
 import backend.llvm_preamble.{
-  declareLine, declareRuntime, ffiRuntimeDecls, preambleLines, runtimeDecls,
-  runtimePrototype, siteTrapDecl
+  RuntimeDecl(..), declareLine, declareRuntime, ffiRuntimeDecls, preambleLines,
+  runtimeDecls, runtimePrototype, siteTrapDecl
 }
 import backend.llvm_symbols.{
   CallConvention(..),
@@ -13807,6 +13808,95 @@ programEmitConfig gapMode input plan groups = EmitStateConfig {
   methodTables = plan.methodTables,
 }
 
+emitVmBridges : Emit -> List VmBridge -> Unit
+emitVmBridges _ [] = ()
+emitVmBridges e bridges =
+  let declarations = [
+    RuntimeDecl "" "void" "mdk_vm_native_value" ["ptr", "i64"] "",
+    RuntimeDecl
+      ""
+      "void"
+      "mdk_vm_native_transfer"
+      ["ptr", "i64", "i32", "ptr"]
+      "",
+  ]
+  registerL e (declareRuntime moduleOrigin declarations)
+  emitLines e (map declareLine declarations)
+  each (emitVmBridge e) bridges
+
+emitVmBridge : Emit -> VmBridge -> Unit
+emitVmBridge e bridge =
+  setScopeOfBind e bridge.name
+  setSymOrigin e bridge.name bridge.site
+  let types = match sigLookup e bridge.name
+    Some (FnSig parameters _) => parameters
+    None => allInt bridge.parameters
+  let env = paramEnv bridge.parameters types 0
+  let scope = beginDefine e
+  defineHeaderAs
+    e
+    "define"
+    TopLevelDefine
+    (LN.llvmName (LN.LVmBridge bridge.name))
+    (FuncProto
+      CCall
+      "void"
+      [closParam, LlvmParam "ptr" "%argv", LlvmParam "ptr" "%out"]
+      "")
+  emit e "entry:"
+  emitVmBridgeArguments e (lengthS bridge.parameters) 0
+  emitVmBridgeBody e env bridge.body
+  closeDefine e
+  emit e ""
+  endDefine e scope
+
+emitVmBridgeArguments : Emit -> Int -> Int -> Unit
+emitVmBridgeArguments e count = go
+  where
+    go index =
+      if index < count then
+        let pointer = freshReg e
+        emit
+          e
+          "  \{pointer} = getelementptr i64, ptr %argv, i64 \{intToString index}"
+        emit e "  %arg\{intToString index} = load i64, ptr \{pointer}"
+        go (index + 1)
+
+emitVmBridgeBody : Emit -> OrdMap (String, LTy) -> CExpr -> Unit
+emitVmBridgeBody e env = go
+  where
+    go (CIf condition yes no) =
+      let (thenLabel, elseLabel) = emitTailIfHead e env condition
+      emit e "\{thenLabel}:"
+      go yes
+      emit e "\{elseLabel}:"
+      go no
+    go (CApp head arguments _) =
+      let (closure, _) = emitExpr e env head
+      let words = emitArgs e env arguments
+      let count = lengthS words
+      let vector = freshReg e
+      emitEntryAlloca e "  \{vector} = alloca i64, i64 \{intToString count}"
+      storeArgv e vector words 0
+      emit
+        e
+        (rtLine e "" "void" "mdk_vm_native_transfer" [
+          ("ptr", "%out"),
+          ("i64", closure),
+          ("i32", intToString count),
+          ("ptr", vector),
+        ])
+      emit e "  ret void"
+    go expression =
+      let (word, _) = emitExpr e env expression
+      emit
+        e
+        (rtLine e "" "void" "mdk_vm_native_value" [
+          ("ptr", "%out"),
+          ("i64", word),
+        ])
+      emit e "  ret void"
+
 -- The Strict-mode emission body, factored out of `emitProgramMode` so
 -- `emitProgramWithStats` can share the exact emit-step sequence without
 -- duplicating it. Byte-identical to the inline body `emitProgramMode` ran
@@ -13822,7 +13912,16 @@ runStrictEmission : Emit ->
   List CBind ->
   List CImplEntry ->
   Result (List SymbolDefect) String
-runStrictEmission e input plan groups implEntries =
+runStrictEmission = runStrictEmissionBridges []
+
+runStrictEmissionBridges : List VmBridge ->
+  Emit ->
+  EmitInput ->
+  EmitPlan ->
+  List CBind ->
+  List CImplEntry ->
+  Result (List SymbolDefect) String
+runStrictEmissionBridges bridges e input plan groups implEntries =
   emitPreamble e
   -- #2074: the user-declared externs' `declare`s.  No user extern ⇒ no lines.
   emitFfiDeclares e
@@ -13839,6 +13938,7 @@ runStrictEmission e input plan groups implEntries =
     None => ()
   emitFns e (fnBinds groups)
   emitImpls e implEntries
+  emitVmBridges e bridges
   preludeIdSpaceGuard e
   -- every call has met its symbol, or the module is refused before it is text
   let siteFiles = siteFileTable e
@@ -13894,6 +13994,25 @@ emitProgram : EmitInput ->
   CProgram ->
   Result (List SymbolDefect) String
 emitProgram input plan cp = map fst (emitProgramMode Strict input plan cp)
+
+export
+emitProgramWithVmBridges : List String ->
+  EmitInput ->
+  EmitPlan ->
+  CProgram ->
+  Result String String
+emitProgramWithVmBridges names input plan (cp@(CProgram groups ctorArs ctorTypes implEntries _ facts)) =
+  if input.emitHalf /= emitHalfWhole then
+    Err "native VM bridges require whole-program emission"
+  else do
+    bridges <- planVmBridges names cp
+    let found = unprovidedExterns Strict input plan cp
+    let cfg = programEmitConfig Strict input plan groups
+    let e = buildEmitState cfg input groups ctorArs ctorTypes implEntries facts
+    let _ = noteUnprovidedExterns e found
+    mapErr
+      debug
+      (runStrictEmissionBridges bridges e input plan groups implEntries)
 
 -- Record-mode emission is self-contained: callers receive both the rendered LLVM and
 -- the gap events, so no state can leak across emissions in one process.
@@ -14484,7 +14603,8 @@ runtimeName e symbol = optionOr "" (externRuntimeKey e.externFacts symbol)
 (DUse false (UseGroup ("types" "runtime_types") ((mem "BinderRow" true) (mem "RuntimeType" true) (mem "binderOrdinal" false))))
 (DUse false (UseAlias ("map") "BM"))
 (DUse false (UseGroup ("support" "util") ((mem "preludeModuleId" false) (mem "reverseL" false) (mem "joinNl" false) (mem "lookupAssoc" false) (mem "listLen" false) (mem "contains" false) (mem "filterList" false) (mem "anyList" false) (mem "startsWith" false) (mem "fallthroughName" false) (mem "dedup" false) (mem "dedupBy" false) (mem "lenKey" false) (mem "isNonEmptyL" false) (mem "isEmptyL" false) (mem "u64HalvesHex" false) (mem "joinWith" false))))
-(DUse false (UseGroup ("backend" "llvm_preamble") ((mem "declareLine" false) (mem "declareRuntime" false) (mem "ffiRuntimeDecls" false) (mem "preambleLines" false) (mem "runtimeDecls" false) (mem "runtimePrototype" false) (mem "siteTrapDecl" false))))
+(DUse false (UseGroup ("backend" "llvm_vm_bridge") ((mem "VmBridge" false) (mem "planVmBridges" false))))
+(DUse false (UseGroup ("backend" "llvm_preamble") ((mem "RuntimeDecl" true) (mem "declareLine" false) (mem "declareRuntime" false) (mem "ffiRuntimeDecls" false) (mem "preambleLines" false) (mem "runtimeDecls" false) (mem "runtimePrototype" false) (mem "siteTrapDecl" false))))
 (DUse false (UseGroup ("backend" "llvm_symbols") ((mem "CallConvention" true) (mem "LlvmParam" true) (mem "LlvmSymbol" true) (mem "ModuleScope" true) (mem "Prototype" true) (mem "SymbolDefect" false) (mem "SymbolRegistry" false) (mem "checkRef" false) (mem "checkCall" false) (mem "CallShape" true) (mem "declareSymbol" false) (mem "defineSymbol" false) (mem "emptyRegistry" false) (mem "excuseSymbol" false) (mem "prototypeText" false) (mem "unresolved" false))))
 (DUse false (UseGroup ("backend" "llvm_text_coverage") ((mem "CallCoverage" false) (mem "CallModifier" true) (mem "CoveragePolicy" true) (mem "checkedCallWithConvention" false) (mem "checkedNativeIndirectCall" false) (mem "emptyCoverage" false) (mem "finishCheckedText" false))))
 (DUse false (UseGroup ("support" "symbol_origin") ((mem "SymbolOrigin" true))))
@@ -16817,12 +16937,25 @@ runtimeName e symbol = optionOr "" (externRuntimeKey e.externFacts symbol)
 (DFunDef false "tableStats" ((PVar "e")) (EListLit (ETuple (ELit (LString "implEntries")) (EApp (EVar "listLen") (EUnOp "!" (EFieldAccess (EVar "e") "implEntries")))) (ETuple (ELit (LString "globalsReg")) (EApp (EVar "listLen") (EUnOp "!" (EFieldAccess (EVar "e") "globalsReg")))) (ETuple (ELit (LString "ctorType")) (EApp (EVar "omSize") (EFieldAccess (EFieldAccess (EVar "e") "constructorFacts") "owners"))) (ETuple (ELit (LString "externArity")) (EApp (EVar "omSize") (EFieldAccess (EVar "e") "externFacts"))) (ETuple (ELit (LString "knownFnMap")) (EApp (EVar "optOmSize") (EUnOp "!" (EFieldAccess (EVar "e") "knownFnMap")))) (ETuple (ELit (LString "sigMap")) (EApp (EVar "optOmSize") (EUnOp "!" (EFieldAccess (EVar "e") "sigMap"))))))
 (DTypeSig false "programEmitConfig" (TyFun (TyCon "GapMode") (TyFun (TyCon "EmitInput") (TyFun (TyCon "EmitPlan") (TyFun (TyApp (TyCon "List") (TyCon "CBind")) (TyCon "EmitStateConfig"))))))
 (DFunDef false "programEmitConfig" ((PVar "gapMode") (PVar "input") (PVar "plan") (PVar "groups")) (ERecordCreate "EmitStateConfig" ((fa "counter0" (EIf (EBinOp "==" (EFieldAccess (EVar "input") "emitHalf") (EVar "emitHalfProgram")) (EVar "programHalfIdBase") (ELit (LInt 0)))) (fa "globalsReg0" (EApp (EVar "initGlobalsReg") (EApp (EVar "valBinds") (EVar "groups")))) (fa "gapMode" (EVar "gapMode")) (fa "trmc" (EFieldAccess (EVar "plan") "trmc")) (fa "methodResults" (EFieldAccess (EVar "plan") "methodResults")) (fa "constructorFacts" (EFieldAccess (EVar "plan") "constructorFacts")) (fa "identity" (EFieldAccess (EVar "plan") "identity")) (fa "externRequirements" (EFieldAccess (EVar "plan") "externRequirements")) (fa "dispGroups" (EApp (EVar "Some") (EFieldAccess (EVar "plan") "dispGroups"))) (fa "implGroups" (EFieldAccess (EVar "plan") "implGroups")) (fa "methodTables" (EFieldAccess (EVar "plan") "methodTables")))))
+(DTypeSig false "emitVmBridges" (TyFun (TyCon "Emit") (TyFun (TyApp (TyCon "List") (TyCon "VmBridge")) (TyCon "Unit"))))
+(DFunDef false "emitVmBridges" (PWild (PList)) (ELit LUnit))
+(DFunDef false "emitVmBridges" ((PVar "e") (PVar "bridges")) (EBlock (DoLet false false (PVar "declarations") (EListLit (EApp (EApp (EApp (EApp (EApp (EVar "RuntimeDecl") (ELit (LString ""))) (ELit (LString "void"))) (ELit (LString "mdk_vm_native_value"))) (EListLit (ELit (LString "ptr")) (ELit (LString "i64")))) (ELit (LString ""))) (EApp (EApp (EApp (EApp (EApp (EVar "RuntimeDecl") (ELit (LString ""))) (ELit (LString "void"))) (ELit (LString "mdk_vm_native_transfer"))) (EListLit (ELit (LString "ptr")) (ELit (LString "i64")) (ELit (LString "i32")) (ELit (LString "ptr")))) (ELit (LString ""))))) (DoExpr (EApp (EApp (EVar "registerL") (EVar "e")) (EApp (EApp (EVar "declareRuntime") (EVar "moduleOrigin")) (EVar "declarations")))) (DoExpr (EApp (EApp (EVar "emitLines") (EVar "e")) (EApp (EApp (EVar "map") (EVar "declareLine")) (EVar "declarations")))) (DoExpr (EApp (EApp (EVar "each") (EApp (EVar "emitVmBridge") (EVar "e"))) (EVar "bridges")))))
+(DTypeSig false "emitVmBridge" (TyFun (TyCon "Emit") (TyFun (TyCon "VmBridge") (TyCon "Unit"))))
+(DFunDef false "emitVmBridge" ((PVar "e") (PVar "bridge")) (EBlock (DoExpr (EApp (EApp (EVar "setScopeOfBind") (EVar "e")) (EFieldAccess (EVar "bridge") "name"))) (DoExpr (EApp (EApp (EApp (EVar "setSymOrigin") (EVar "e")) (EFieldAccess (EVar "bridge") "name")) (EFieldAccess (EVar "bridge") "site"))) (DoLet false false (PVar "types") (EMatch (EApp (EApp (EVar "sigLookup") (EVar "e")) (EFieldAccess (EVar "bridge") "name")) (arm (PCon "Some" (PCon "FnSig" (PVar "parameters") PWild)) () (EVar "parameters")) (arm (PCon "None") () (EApp (EVar "allInt") (EFieldAccess (EVar "bridge") "parameters"))))) (DoLet false false (PVar "env") (EApp (EApp (EApp (EVar "paramEnv") (EFieldAccess (EVar "bridge") "parameters")) (EVar "types")) (ELit (LInt 0)))) (DoLet false false (PVar "scope") (EApp (EVar "beginDefine") (EVar "e"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "defineHeaderAs") (EVar "e")) (ELit (LString "define"))) (EVar "TopLevelDefine")) (EApp (EVar "LN.llvmName") (EApp (EVar "LN.LVmBridge") (EFieldAccess (EVar "bridge") "name")))) (EApp (EApp (EApp (EApp (EVar "FuncProto") (EVar "CCall")) (ELit (LString "void"))) (EListLit (EVar "closParam") (EApp (EApp (EVar "LlvmParam") (ELit (LString "ptr"))) (ELit (LString "%argv"))) (EApp (EApp (EVar "LlvmParam") (ELit (LString "ptr"))) (ELit (LString "%out"))))) (ELit (LString ""))))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (ELit (LString "entry:")))) (DoExpr (EApp (EApp (EApp (EVar "emitVmBridgeArguments") (EVar "e")) (EApp (EVar "lengthS") (EFieldAccess (EVar "bridge") "parameters"))) (ELit (LInt 0)))) (DoExpr (EApp (EApp (EApp (EVar "emitVmBridgeBody") (EVar "e")) (EVar "env")) (EFieldAccess (EVar "bridge") "body"))) (DoExpr (EApp (EVar "closeDefine") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (ELit (LString "")))) (DoExpr (EApp (EApp (EVar "endDefine") (EVar "e")) (EVar "scope")))))
+(DTypeSig false "emitVmBridgeArguments" (TyFun (TyCon "Emit") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "Unit")))))
+(DFunDef false "emitVmBridgeArguments" ((PVar "e") (PVar "count")) (ELetGroup ((lgb "go" (clause ((PVar "index")) (EIf (EBinOp "<" (EVar "index") (EVar "count")) (EBlock (DoLet false false (PVar "pointer") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "  ")) (EApp (EVar "$core.display") (EVar "pointer"))) (ELit (LString " = getelementptr i64, ptr %argv, i64 "))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "index")))) (ELit (LString ""))))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "  %arg")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "index")))) (ELit (LString " = load i64, ptr "))) (EApp (EVar "$core.display") (EVar "pointer"))) (ELit (LString ""))))) (DoExpr (EApp (EVar "go") (EBinOp "+" (EVar "index") (ELit (LInt 1)))))) (ELit LUnit))))) (EVar "go")))
+(DTypeSig false "emitVmBridgeBody" (TyFun (TyCon "Emit") (TyFun (TyApp (TyCon "OrdMap") (TyTuple (TyCon "String") (TyCon "LTy"))) (TyFun (TyCon "CExpr") (TyCon "Unit")))))
+(DFunDef false "emitVmBridgeBody" ((PVar "e") (PVar "env")) (ELetGroup ((lgb "go" (clause ((PCon "CIf" (PVar "condition") (PVar "yes") (PVar "no"))) (EBlock (DoLet false false (PTuple (PVar "thenLabel") (PVar "elseLabel")) (EApp (EApp (EApp (EVar "emitTailIfHead") (EVar "e")) (EVar "env")) (EVar "condition"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "thenLabel"))) (ELit (LString ":"))))) (DoExpr (EApp (EVar "go") (EVar "yes"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "elseLabel"))) (ELit (LString ":"))))) (DoExpr (EApp (EVar "go") (EVar "no"))))) (clause ((PCon "CApp" (PVar "head") (PVar "arguments") PWild)) (EBlock (DoLet false false (PTuple (PVar "closure") PWild) (EApp (EApp (EApp (EVar "emitExpr") (EVar "e")) (EVar "env")) (EVar "head"))) (DoLet false false (PVar "words") (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "arguments"))) (DoLet false false (PVar "count") (EApp (EVar "lengthS") (EVar "words"))) (DoLet false false (PVar "vector") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emitEntryAlloca") (EVar "e")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "  ")) (EApp (EVar "$core.display") (EVar "vector"))) (ELit (LString " = alloca i64, i64 "))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "count")))) (ELit (LString ""))))) (DoExpr (EApp (EApp (EApp (EApp (EVar "storeArgv") (EVar "e")) (EVar "vector")) (EVar "words")) (ELit (LInt 0)))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (ELit (LString ""))) (ELit (LString "void"))) (ELit (LString "mdk_vm_native_transfer"))) (EListLit (ETuple (ELit (LString "ptr")) (ELit (LString "%out"))) (ETuple (ELit (LString "i64")) (EVar "closure")) (ETuple (ELit (LString "i32")) (EApp (EVar "intToString") (EVar "count"))) (ETuple (ELit (LString "ptr")) (EVar "vector")))))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (ELit (LString "  ret void")))))) (clause ((PVar "expression")) (EBlock (DoLet false false (PTuple (PVar "word") PWild) (EApp (EApp (EApp (EVar "emitExpr") (EVar "e")) (EVar "env")) (EVar "expression"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (ELit (LString ""))) (ELit (LString "void"))) (ELit (LString "mdk_vm_native_value"))) (EListLit (ETuple (ELit (LString "ptr")) (ELit (LString "%out"))) (ETuple (ELit (LString "i64")) (EVar "word")))))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (ELit (LString "  ret void")))))))) (EVar "go")))
 (DTypeSig false "runStrictEmission" (TyFun (TyCon "Emit") (TyFun (TyCon "EmitInput") (TyFun (TyCon "EmitPlan") (TyFun (TyApp (TyCon "List") (TyCon "CBind")) (TyFun (TyApp (TyCon "List") (TyCon "CImplEntry")) (TyApp (TyApp (TyCon "Result") (TyApp (TyCon "List") (TyCon "SymbolDefect"))) (TyCon "String"))))))))
-(DFunDef false "runStrictEmission" ((PVar "e") (PVar "input") (PVar "plan") (PVar "groups") (PVar "implEntries")) (EBlock (DoExpr (EApp (EVar "emitPreamble") (EVar "e"))) (DoExpr (EApp (EVar "emitFfiDeclares") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emitGlobalDecls") (EVar "e")) (EApp (EVar "valBinds") (EVar "groups")))) (DoLet false false (PVar "mainRhs") (EIf (EBinOp "==" (EFieldAccess (EVar "input") "emitHalf") (EVar "emitHalfPrelude")) (EVar "None") (EApp (EVar "Some") (EApp (EApp (EVar "mainBody") (EVar "e")) (EVar "groups"))))) (DoExpr (EApp (EApp (EApp (EVar "emitModuleInits") (EVar "e")) (EApp (EVar "initialisedModules") (EFieldAccess (EVar "plan") "globalInit"))) (EVar "groups"))) (DoLet false false PWild (EMatch (EVar "mainRhs") (arm (PCon "Some" (PVar "rhs")) () (EApp (EApp (EApp (EApp (EVar "emitProgramMain") (EVar "e")) (EVar "plan")) (EVar "groups")) (EVar "rhs"))) (arm (PCon "None") () (ELit LUnit)))) (DoExpr (EApp (EApp (EVar "emitFns") (EVar "e")) (EApp (EVar "fnBinds") (EVar "groups")))) (DoExpr (EApp (EApp (EVar "emitImpls") (EVar "e")) (EVar "implEntries"))) (DoExpr (EApp (EVar "preludeIdSpaceGuard") (EVar "e"))) (DoLet false false (PVar "siteFiles") (EApp (EVar "siteFileTable") (EVar "e"))) (DoExpr (EMatch (EApp (EApp (EVar "symbolDefectsL") (EVar "e")) (EVar "True")) (arm (PList) () (EApp (EApp (EApp (EApp (EVar "finishCheckedText") (EApp (EVar "RecordedGaps") (EUnOp "!" (EFieldAccess (EVar "e") "excusedCalls")))) (EUnOp "!" (EFieldAccess (EVar "e") "symbols"))) (EUnOp "!" (EFieldAccess (EVar "e") "coverage"))) (EApp (EVar "joinNl") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EListLit (EBinOp "++" (EBinOp "++" (ELit (LString "; mdk-abi-version ")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "abiVersion")))) (ELit (LString "")))) (EApp (EVar "siteTrapDeclares") (EVar "e"))) (EBinOp "++" (EApp (EVar "reverseL") (EUnOp "!" (EFieldAccess (EVar "e") "buf"))) (EApp (EVar "reverseL") (EUnOp "!" (EFieldAccess (EVar "e") "lams"))))) (EVar "siteFiles"))))) (arm (PVar "defects") () (EApp (EVar "Err") (EVar "defects")))))))
+(DFunDef false "runStrictEmission" () (EApp (EVar "runStrictEmissionBridges") (EListLit)))
+(DTypeSig false "runStrictEmissionBridges" (TyFun (TyApp (TyCon "List") (TyCon "VmBridge")) (TyFun (TyCon "Emit") (TyFun (TyCon "EmitInput") (TyFun (TyCon "EmitPlan") (TyFun (TyApp (TyCon "List") (TyCon "CBind")) (TyFun (TyApp (TyCon "List") (TyCon "CImplEntry")) (TyApp (TyApp (TyCon "Result") (TyApp (TyCon "List") (TyCon "SymbolDefect"))) (TyCon "String")))))))))
+(DFunDef false "runStrictEmissionBridges" ((PVar "bridges") (PVar "e") (PVar "input") (PVar "plan") (PVar "groups") (PVar "implEntries")) (EBlock (DoExpr (EApp (EVar "emitPreamble") (EVar "e"))) (DoExpr (EApp (EVar "emitFfiDeclares") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emitGlobalDecls") (EVar "e")) (EApp (EVar "valBinds") (EVar "groups")))) (DoLet false false (PVar "mainRhs") (EIf (EBinOp "==" (EFieldAccess (EVar "input") "emitHalf") (EVar "emitHalfPrelude")) (EVar "None") (EApp (EVar "Some") (EApp (EApp (EVar "mainBody") (EVar "e")) (EVar "groups"))))) (DoExpr (EApp (EApp (EApp (EVar "emitModuleInits") (EVar "e")) (EApp (EVar "initialisedModules") (EFieldAccess (EVar "plan") "globalInit"))) (EVar "groups"))) (DoLet false false PWild (EMatch (EVar "mainRhs") (arm (PCon "Some" (PVar "rhs")) () (EApp (EApp (EApp (EApp (EVar "emitProgramMain") (EVar "e")) (EVar "plan")) (EVar "groups")) (EVar "rhs"))) (arm (PCon "None") () (ELit LUnit)))) (DoExpr (EApp (EApp (EVar "emitFns") (EVar "e")) (EApp (EVar "fnBinds") (EVar "groups")))) (DoExpr (EApp (EApp (EVar "emitImpls") (EVar "e")) (EVar "implEntries"))) (DoExpr (EApp (EApp (EVar "emitVmBridges") (EVar "e")) (EVar "bridges"))) (DoExpr (EApp (EVar "preludeIdSpaceGuard") (EVar "e"))) (DoLet false false (PVar "siteFiles") (EApp (EVar "siteFileTable") (EVar "e"))) (DoExpr (EMatch (EApp (EApp (EVar "symbolDefectsL") (EVar "e")) (EVar "True")) (arm (PList) () (EApp (EApp (EApp (EApp (EVar "finishCheckedText") (EApp (EVar "RecordedGaps") (EUnOp "!" (EFieldAccess (EVar "e") "excusedCalls")))) (EUnOp "!" (EFieldAccess (EVar "e") "symbols"))) (EUnOp "!" (EFieldAccess (EVar "e") "coverage"))) (EApp (EVar "joinNl") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EListLit (EBinOp "++" (EBinOp "++" (ELit (LString "; mdk-abi-version ")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "abiVersion")))) (ELit (LString "")))) (EApp (EVar "siteTrapDeclares") (EVar "e"))) (EBinOp "++" (EApp (EVar "reverseL") (EUnOp "!" (EFieldAccess (EVar "e") "buf"))) (EApp (EVar "reverseL") (EUnOp "!" (EFieldAccess (EVar "e") "lams"))))) (EVar "siteFiles"))))) (arm (PVar "defects") () (EApp (EVar "Err") (EVar "defects")))))))
 (DTypeSig true "emitProgramWithStats" (TyFun (TyCon "EmitInput") (TyFun (TyCon "EmitPlan") (TyFun (TyCon "CProgram") (TyApp (TyApp (TyCon "Result") (TyApp (TyCon "List") (TyCon "SymbolDefect"))) (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Int")))))))))
 (DFunDef false "emitProgramWithStats" ((PVar "input") (PVar "plan") (PAs "cp" (PCon "CProgram" (PVar "groups") (PVar "ctorArs") (PVar "ctorTypes") (PVar "implEntries") PWild (PVar "facts")))) (EBlock (DoLet false false PWild (EApp (EApp (EApp (EApp (EVar "unprovidedExterns") (EVar "Strict")) (EVar "input")) (EVar "plan")) (EVar "cp"))) (DoLet false false (PVar "cfg") (EApp (EApp (EApp (EApp (EVar "programEmitConfig") (EVar "Strict")) (EVar "input")) (EVar "plan")) (EVar "groups"))) (DoLet false false (PVar "e") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "buildEmitState") (EVar "cfg")) (EVar "input")) (EVar "groups")) (EVar "ctorArs")) (EVar "ctorTypes")) (EVar "implEntries")) (EVar "facts"))) (DoLet false false (PVar "stats") (EApp (EVar "tableStats") (EVar "e"))) (DoExpr (EApp (EApp (EVar "map") (ELam ((PVar "text")) (ETuple (EVar "text") (EVar "stats")))) (EApp (EApp (EApp (EApp (EApp (EVar "runStrictEmission") (EVar "e")) (EVar "input")) (EVar "plan")) (EVar "groups")) (EVar "implEntries"))))))
 (DTypeSig true "emitProgram" (TyFun (TyCon "EmitInput") (TyFun (TyCon "EmitPlan") (TyFun (TyCon "CProgram") (TyApp (TyApp (TyCon "Result") (TyApp (TyCon "List") (TyCon "SymbolDefect"))) (TyCon "String"))))))
 (DFunDef false "emitProgram" ((PVar "input") (PVar "plan") (PVar "cp")) (EApp (EApp (EVar "map") (EVar "fst")) (EApp (EApp (EApp (EApp (EVar "emitProgramMode") (EVar "Strict")) (EVar "input")) (EVar "plan")) (EVar "cp"))))
+(DTypeSig true "emitProgramWithVmBridges" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "EmitInput") (TyFun (TyCon "EmitPlan") (TyFun (TyCon "CProgram") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "String")))))))
+(DFunDef false "emitProgramWithVmBridges" ((PVar "names") (PVar "input") (PVar "plan") (PAs "cp" (PCon "CProgram" (PVar "groups") (PVar "ctorArs") (PVar "ctorTypes") (PVar "implEntries") PWild (PVar "facts")))) (EIf (EBinOp "/=" (EFieldAccess (EVar "input") "emitHalf") (EVar "emitHalfWhole")) (EApp (EVar "Err") (ELit (LString "native VM bridges require whole-program emission"))) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "planVmBridges") (EVar "names")) (EVar "cp"))) (ELam ((PVar "bridges")) (ELet false (PVar "found") (EApp (EApp (EApp (EApp (EVar "unprovidedExterns") (EVar "Strict")) (EVar "input")) (EVar "plan")) (EVar "cp")) (ELet false (PVar "cfg") (EApp (EApp (EApp (EApp (EVar "programEmitConfig") (EVar "Strict")) (EVar "input")) (EVar "plan")) (EVar "groups")) (ELet false (PVar "e") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "buildEmitState") (EVar "cfg")) (EVar "input")) (EVar "groups")) (EVar "ctorArs")) (EVar "ctorTypes")) (EVar "implEntries")) (EVar "facts")) (ELet false PWild (EApp (EApp (EVar "noteUnprovidedExterns") (EVar "e")) (EVar "found")) (EApp (EApp (EVar "mapErr") (EVar "debug")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "runStrictEmissionBridges") (EVar "bridges")) (EVar "e")) (EVar "input")) (EVar "plan")) (EVar "groups")) (EVar "implEntries")))))))))))
 (DTypeSig true "emitProgramRecord" (TyFun (TyCon "EmitInput") (TyFun (TyCon "EmitPlan") (TyFun (TyCon "CProgram") (TyApp (TyApp (TyCon "Result") (TyApp (TyCon "List") (TyCon "SymbolDefect"))) (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String"))))))))
 (DFunDef false "emitProgramRecord" ((PVar "input") (PVar "plan") (PVar "cp")) (EApp (EApp (EApp (EApp (EVar "emitProgramMode") (EVar "Record")) (EVar "input")) (EVar "plan")) (EVar "cp")))
 (DData Private "EmitStateConfig" () ((variant "EmitStateConfig" (ConNamed (field "counter0" (TyCon "Int")) (field "globalsReg0" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyTuple (TyCon "Bool") (TyCon "LTy"))))) (field "gapMode" (TyCon "GapMode")) (field "trmc" (TyCon "TrmcVerdicts")) (field "methodResults" (TyApp (TyCon "OrdMap") (TyApp (TyCon "OrdMap") (TyCon "MethodResultFact")))) (field "constructorFacts" (TyCon "ConstructorFacts")) (field "identity" (TyApp (TyApp (TyCon "Result") (TyApp (TyCon "List") (TyCon "IdentityDefect"))) (TyCon "IdentityPlan"))) (field "externRequirements" (TyCon "ExternRequirements")) (field "dispGroups" (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "DispGroup")))) (field "implGroups" (TyApp (TyCon "List") (TyCon "ImplClauseGroup"))) (field "methodTables" (TyCon "MethodTables"))))) ())
@@ -16951,7 +17084,8 @@ runtimeName e symbol = optionOr "" (externRuntimeKey e.externFacts symbol)
 (DUse false (UseGroup ("types" "runtime_types") ((mem "BinderRow" true) (mem "RuntimeType" true) (mem "binderOrdinal" false))))
 (DUse false (UseAlias ("map") "BM"))
 (DUse false (UseGroup ("support" "util") ((mem "preludeModuleId" false) (mem "reverseL" false) (mem "joinNl" false) (mem "lookupAssoc" false) (mem "listLen" false) (mem "contains" false) (mem "filterList" false) (mem "anyList" false) (mem "startsWith" false) (mem "fallthroughName" false) (mem "dedup" false) (mem "dedupBy" false) (mem "lenKey" false) (mem "isNonEmptyL" false) (mem "isEmptyL" false) (mem "u64HalvesHex" false) (mem "joinWith" false))))
-(DUse false (UseGroup ("backend" "llvm_preamble") ((mem "declareLine" false) (mem "declareRuntime" false) (mem "ffiRuntimeDecls" false) (mem "preambleLines" false) (mem "runtimeDecls" false) (mem "runtimePrototype" false) (mem "siteTrapDecl" false))))
+(DUse false (UseGroup ("backend" "llvm_vm_bridge") ((mem "VmBridge" false) (mem "planVmBridges" false))))
+(DUse false (UseGroup ("backend" "llvm_preamble") ((mem "RuntimeDecl" true) (mem "declareLine" false) (mem "declareRuntime" false) (mem "ffiRuntimeDecls" false) (mem "preambleLines" false) (mem "runtimeDecls" false) (mem "runtimePrototype" false) (mem "siteTrapDecl" false))))
 (DUse false (UseGroup ("backend" "llvm_symbols") ((mem "CallConvention" true) (mem "LlvmParam" true) (mem "LlvmSymbol" true) (mem "ModuleScope" true) (mem "Prototype" true) (mem "SymbolDefect" false) (mem "SymbolRegistry" false) (mem "checkRef" false) (mem "checkCall" false) (mem "CallShape" true) (mem "declareSymbol" false) (mem "defineSymbol" false) (mem "emptyRegistry" false) (mem "excuseSymbol" false) (mem "prototypeText" false) (mem "unresolved" false))))
 (DUse false (UseGroup ("backend" "llvm_text_coverage") ((mem "CallCoverage" false) (mem "CallModifier" true) (mem "CoveragePolicy" true) (mem "checkedCallWithConvention" false) (mem "checkedNativeIndirectCall" false) (mem "emptyCoverage" false) (mem "finishCheckedText" false))))
 (DUse false (UseGroup ("support" "symbol_origin") ((mem "SymbolOrigin" true))))
@@ -19284,12 +19418,25 @@ runtimeName e symbol = optionOr "" (externRuntimeKey e.externFacts symbol)
 (DFunDef false "tableStats" ((PVar "e")) (EListLit (ETuple (ELit (LString "implEntries")) (EApp (EVar "listLen") (EUnOp "!" (EFieldAccess (EVar "e") "implEntries")))) (ETuple (ELit (LString "globalsReg")) (EApp (EVar "listLen") (EUnOp "!" (EFieldAccess (EVar "e") "globalsReg")))) (ETuple (ELit (LString "ctorType")) (EApp (EVar "omSize") (EFieldAccess (EFieldAccess (EVar "e") "constructorFacts") "owners"))) (ETuple (ELit (LString "externArity")) (EApp (EVar "omSize") (EFieldAccess (EVar "e") "externFacts"))) (ETuple (ELit (LString "knownFnMap")) (EApp (EVar "optOmSize") (EUnOp "!" (EFieldAccess (EVar "e") "knownFnMap")))) (ETuple (ELit (LString "sigMap")) (EApp (EVar "optOmSize") (EUnOp "!" (EFieldAccess (EVar "e") "sigMap"))))))
 (DTypeSig false "programEmitConfig" (TyFun (TyCon "GapMode") (TyFun (TyCon "EmitInput") (TyFun (TyCon "EmitPlan") (TyFun (TyApp (TyCon "List") (TyCon "CBind")) (TyCon "EmitStateConfig"))))))
 (DFunDef false "programEmitConfig" ((PVar "gapMode") (PVar "input") (PVar "plan") (PVar "groups")) (ERecordCreate "EmitStateConfig" ((fa "counter0" (EIf (EBinOp "==" (EFieldAccess (EVar "input") "emitHalf") (EVar "emitHalfProgram")) (EVar "programHalfIdBase") (ELit (LInt 0)))) (fa "globalsReg0" (EApp (EVar "initGlobalsReg") (EApp (EVar "valBinds") (EVar "groups")))) (fa "gapMode" (EVar "gapMode")) (fa "trmc" (EFieldAccess (EVar "plan") "trmc")) (fa "methodResults" (EFieldAccess (EVar "plan") "methodResults")) (fa "constructorFacts" (EFieldAccess (EVar "plan") "constructorFacts")) (fa "identity" (EFieldAccess (EVar "plan") "identity")) (fa "externRequirements" (EFieldAccess (EVar "plan") "externRequirements")) (fa "dispGroups" (EApp (EVar "Some") (EFieldAccess (EVar "plan") "dispGroups"))) (fa "implGroups" (EFieldAccess (EVar "plan") "implGroups")) (fa "methodTables" (EFieldAccess (EVar "plan") "methodTables")))))
+(DTypeSig false "emitVmBridges" (TyFun (TyCon "Emit") (TyFun (TyApp (TyCon "List") (TyCon "VmBridge")) (TyCon "Unit"))))
+(DFunDef false "emitVmBridges" (PWild (PList)) (ELit LUnit))
+(DFunDef false "emitVmBridges" ((PVar "e") (PVar "bridges")) (EBlock (DoLet false false (PVar "declarations") (EListLit (EApp (EApp (EApp (EApp (EApp (EVar "RuntimeDecl") (ELit (LString ""))) (ELit (LString "void"))) (ELit (LString "mdk_vm_native_value"))) (EListLit (ELit (LString "ptr")) (ELit (LString "i64")))) (ELit (LString ""))) (EApp (EApp (EApp (EApp (EApp (EVar "RuntimeDecl") (ELit (LString ""))) (ELit (LString "void"))) (ELit (LString "mdk_vm_native_transfer"))) (EListLit (ELit (LString "ptr")) (ELit (LString "i64")) (ELit (LString "i32")) (ELit (LString "ptr")))) (ELit (LString ""))))) (DoExpr (EApp (EApp (EVar "registerL") (EVar "e")) (EApp (EApp (EVar "declareRuntime") (EVar "moduleOrigin")) (EVar "declarations")))) (DoExpr (EApp (EApp (EVar "emitLines") (EVar "e")) (EApp (EApp (EMethodRef "map") (EVar "declareLine")) (EVar "declarations")))) (DoExpr (EApp (EApp (EVar "each") (EApp (EVar "emitVmBridge") (EVar "e"))) (EVar "bridges")))))
+(DTypeSig false "emitVmBridge" (TyFun (TyCon "Emit") (TyFun (TyCon "VmBridge") (TyCon "Unit"))))
+(DFunDef false "emitVmBridge" ((PVar "e") (PVar "bridge")) (EBlock (DoExpr (EApp (EApp (EVar "setScopeOfBind") (EVar "e")) (EFieldAccess (EVar "bridge") "name"))) (DoExpr (EApp (EApp (EApp (EVar "setSymOrigin") (EVar "e")) (EFieldAccess (EVar "bridge") "name")) (EFieldAccess (EVar "bridge") "site"))) (DoLet false false (PVar "types") (EMatch (EApp (EApp (EVar "sigLookup") (EVar "e")) (EFieldAccess (EVar "bridge") "name")) (arm (PCon "Some" (PCon "FnSig" (PVar "parameters") PWild)) () (EVar "parameters")) (arm (PCon "None") () (EApp (EVar "allInt") (EFieldAccess (EVar "bridge") "parameters"))))) (DoLet false false (PVar "env") (EApp (EApp (EApp (EVar "paramEnv") (EFieldAccess (EVar "bridge") "parameters")) (EVar "types")) (ELit (LInt 0)))) (DoLet false false (PVar "scope") (EApp (EVar "beginDefine") (EVar "e"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "defineHeaderAs") (EVar "e")) (ELit (LString "define"))) (EVar "TopLevelDefine")) (EApp (EVar "LN.llvmName") (EApp (EVar "LN.LVmBridge") (EFieldAccess (EVar "bridge") "name")))) (EApp (EApp (EApp (EApp (EVar "FuncProto") (EVar "CCall")) (ELit (LString "void"))) (EListLit (EVar "closParam") (EApp (EApp (EVar "LlvmParam") (ELit (LString "ptr"))) (ELit (LString "%argv"))) (EApp (EApp (EVar "LlvmParam") (ELit (LString "ptr"))) (ELit (LString "%out"))))) (ELit (LString ""))))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (ELit (LString "entry:")))) (DoExpr (EApp (EApp (EApp (EVar "emitVmBridgeArguments") (EVar "e")) (EApp (EVar "lengthS") (EFieldAccess (EVar "bridge") "parameters"))) (ELit (LInt 0)))) (DoExpr (EApp (EApp (EApp (EVar "emitVmBridgeBody") (EVar "e")) (EVar "env")) (EFieldAccess (EVar "bridge") "body"))) (DoExpr (EApp (EVar "closeDefine") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (ELit (LString "")))) (DoExpr (EApp (EApp (EVar "endDefine") (EVar "e")) (EVar "scope")))))
+(DTypeSig false "emitVmBridgeArguments" (TyFun (TyCon "Emit") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "Unit")))))
+(DFunDef false "emitVmBridgeArguments" ((PVar "e") (PVar "count")) (ELetGroup ((lgb "go" (clause ((PVar "index")) (EIf (EBinOp "<" (EMethodRef "index") (EDictApp "count")) (EBlock (DoLet false false (PVar "pointer") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "  ")) (EApp (EVar "$core.display") (EVar "pointer"))) (ELit (LString " = getelementptr i64, ptr %argv, i64 "))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EMethodRef "index")))) (ELit (LString ""))))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "  %arg")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EMethodRef "index")))) (ELit (LString " = load i64, ptr "))) (EApp (EVar "$core.display") (EVar "pointer"))) (ELit (LString ""))))) (DoExpr (EApp (EVar "go") (EBinOp "+" (EMethodRef "index") (ELit (LInt 1)))))) (ELit LUnit))))) (EVar "go")))
+(DTypeSig false "emitVmBridgeBody" (TyFun (TyCon "Emit") (TyFun (TyApp (TyCon "OrdMap") (TyTuple (TyCon "String") (TyCon "LTy"))) (TyFun (TyCon "CExpr") (TyCon "Unit")))))
+(DFunDef false "emitVmBridgeBody" ((PVar "e") (PVar "env")) (ELetGroup ((lgb "go" (clause ((PCon "CIf" (PVar "condition") (PVar "yes") (PVar "no"))) (EBlock (DoLet false false (PTuple (PVar "thenLabel") (PVar "elseLabel")) (EApp (EApp (EApp (EVar "emitTailIfHead") (EVar "e")) (EVar "env")) (EVar "condition"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "thenLabel"))) (ELit (LString ":"))))) (DoExpr (EApp (EVar "go") (EVar "yes"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "elseLabel"))) (ELit (LString ":"))))) (DoExpr (EApp (EVar "go") (EVar "no"))))) (clause ((PCon "CApp" (PVar "head") (PVar "arguments") PWild)) (EBlock (DoLet false false (PTuple (PVar "closure") PWild) (EApp (EApp (EApp (EVar "emitExpr") (EVar "e")) (EVar "env")) (EVar "head"))) (DoLet false false (PVar "words") (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "arguments"))) (DoLet false false (PVar "count") (EApp (EVar "lengthS") (EVar "words"))) (DoLet false false (PVar "vector") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emitEntryAlloca") (EVar "e")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "  ")) (EApp (EVar "$core.display") (EVar "vector"))) (ELit (LString " = alloca i64, i64 "))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EDictApp "count")))) (ELit (LString ""))))) (DoExpr (EApp (EApp (EApp (EApp (EVar "storeArgv") (EVar "e")) (EVar "vector")) (EVar "words")) (ELit (LInt 0)))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (ELit (LString ""))) (ELit (LString "void"))) (ELit (LString "mdk_vm_native_transfer"))) (EListLit (ETuple (ELit (LString "ptr")) (ELit (LString "%out"))) (ETuple (ELit (LString "i64")) (EVar "closure")) (ETuple (ELit (LString "i32")) (EApp (EVar "intToString") (EDictApp "count"))) (ETuple (ELit (LString "ptr")) (EVar "vector")))))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (ELit (LString "  ret void")))))) (clause ((PVar "expression")) (EBlock (DoLet false false (PTuple (PVar "word") PWild) (EApp (EApp (EApp (EVar "emitExpr") (EVar "e")) (EVar "env")) (EVar "expression"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (ELit (LString ""))) (ELit (LString "void"))) (ELit (LString "mdk_vm_native_value"))) (EListLit (ETuple (ELit (LString "ptr")) (ELit (LString "%out"))) (ETuple (ELit (LString "i64")) (EVar "word")))))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (ELit (LString "  ret void")))))))) (EVar "go")))
 (DTypeSig false "runStrictEmission" (TyFun (TyCon "Emit") (TyFun (TyCon "EmitInput") (TyFun (TyCon "EmitPlan") (TyFun (TyApp (TyCon "List") (TyCon "CBind")) (TyFun (TyApp (TyCon "List") (TyCon "CImplEntry")) (TyApp (TyApp (TyCon "Result") (TyApp (TyCon "List") (TyCon "SymbolDefect"))) (TyCon "String"))))))))
-(DFunDef false "runStrictEmission" ((PVar "e") (PVar "input") (PVar "plan") (PVar "groups") (PVar "implEntries")) (EBlock (DoExpr (EApp (EVar "emitPreamble") (EVar "e"))) (DoExpr (EApp (EVar "emitFfiDeclares") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emitGlobalDecls") (EVar "e")) (EApp (EVar "valBinds") (EVar "groups")))) (DoLet false false (PVar "mainRhs") (EIf (EBinOp "==" (EFieldAccess (EVar "input") "emitHalf") (EVar "emitHalfPrelude")) (EVar "None") (EApp (EVar "Some") (EApp (EApp (EVar "mainBody") (EVar "e")) (EVar "groups"))))) (DoExpr (EApp (EApp (EApp (EVar "emitModuleInits") (EVar "e")) (EApp (EVar "initialisedModules") (EFieldAccess (EVar "plan") "globalInit"))) (EVar "groups"))) (DoLet false false PWild (EMatch (EVar "mainRhs") (arm (PCon "Some" (PVar "rhs")) () (EApp (EApp (EApp (EApp (EVar "emitProgramMain") (EVar "e")) (EVar "plan")) (EVar "groups")) (EVar "rhs"))) (arm (PCon "None") () (ELit LUnit)))) (DoExpr (EApp (EApp (EVar "emitFns") (EVar "e")) (EApp (EVar "fnBinds") (EVar "groups")))) (DoExpr (EApp (EApp (EVar "emitImpls") (EVar "e")) (EVar "implEntries"))) (DoExpr (EApp (EVar "preludeIdSpaceGuard") (EVar "e"))) (DoLet false false (PVar "siteFiles") (EApp (EVar "siteFileTable") (EVar "e"))) (DoExpr (EMatch (EApp (EApp (EVar "symbolDefectsL") (EVar "e")) (EVar "True")) (arm (PList) () (EApp (EApp (EApp (EApp (EVar "finishCheckedText") (EApp (EVar "RecordedGaps") (EUnOp "!" (EFieldAccess (EVar "e") "excusedCalls")))) (EUnOp "!" (EFieldAccess (EVar "e") "symbols"))) (EUnOp "!" (EFieldAccess (EVar "e") "coverage"))) (EApp (EVar "joinNl") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EListLit (EBinOp "++" (EBinOp "++" (ELit (LString "; mdk-abi-version ")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "abiVersion")))) (ELit (LString "")))) (EApp (EVar "siteTrapDeclares") (EVar "e"))) (EBinOp "++" (EApp (EVar "reverseL") (EUnOp "!" (EFieldAccess (EVar "e") "buf"))) (EApp (EVar "reverseL") (EUnOp "!" (EFieldAccess (EVar "e") "lams"))))) (EVar "siteFiles"))))) (arm (PVar "defects") () (EApp (EVar "Err") (EVar "defects")))))))
+(DFunDef false "runStrictEmission" () (EApp (EVar "runStrictEmissionBridges") (EListLit)))
+(DTypeSig false "runStrictEmissionBridges" (TyFun (TyApp (TyCon "List") (TyCon "VmBridge")) (TyFun (TyCon "Emit") (TyFun (TyCon "EmitInput") (TyFun (TyCon "EmitPlan") (TyFun (TyApp (TyCon "List") (TyCon "CBind")) (TyFun (TyApp (TyCon "List") (TyCon "CImplEntry")) (TyApp (TyApp (TyCon "Result") (TyApp (TyCon "List") (TyCon "SymbolDefect"))) (TyCon "String")))))))))
+(DFunDef false "runStrictEmissionBridges" ((PVar "bridges") (PVar "e") (PVar "input") (PVar "plan") (PVar "groups") (PVar "implEntries")) (EBlock (DoExpr (EApp (EVar "emitPreamble") (EVar "e"))) (DoExpr (EApp (EVar "emitFfiDeclares") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emitGlobalDecls") (EVar "e")) (EApp (EVar "valBinds") (EVar "groups")))) (DoLet false false (PVar "mainRhs") (EIf (EBinOp "==" (EFieldAccess (EVar "input") "emitHalf") (EVar "emitHalfPrelude")) (EVar "None") (EApp (EVar "Some") (EApp (EApp (EVar "mainBody") (EVar "e")) (EVar "groups"))))) (DoExpr (EApp (EApp (EApp (EVar "emitModuleInits") (EVar "e")) (EApp (EVar "initialisedModules") (EFieldAccess (EVar "plan") "globalInit"))) (EVar "groups"))) (DoLet false false PWild (EMatch (EVar "mainRhs") (arm (PCon "Some" (PVar "rhs")) () (EApp (EApp (EApp (EApp (EVar "emitProgramMain") (EVar "e")) (EVar "plan")) (EVar "groups")) (EVar "rhs"))) (arm (PCon "None") () (ELit LUnit)))) (DoExpr (EApp (EApp (EVar "emitFns") (EVar "e")) (EApp (EVar "fnBinds") (EVar "groups")))) (DoExpr (EApp (EApp (EVar "emitImpls") (EVar "e")) (EVar "implEntries"))) (DoExpr (EApp (EApp (EVar "emitVmBridges") (EVar "e")) (EVar "bridges"))) (DoExpr (EApp (EVar "preludeIdSpaceGuard") (EVar "e"))) (DoLet false false (PVar "siteFiles") (EApp (EVar "siteFileTable") (EVar "e"))) (DoExpr (EMatch (EApp (EApp (EVar "symbolDefectsL") (EVar "e")) (EVar "True")) (arm (PList) () (EApp (EApp (EApp (EApp (EVar "finishCheckedText") (EApp (EVar "RecordedGaps") (EUnOp "!" (EFieldAccess (EVar "e") "excusedCalls")))) (EUnOp "!" (EFieldAccess (EVar "e") "symbols"))) (EUnOp "!" (EFieldAccess (EVar "e") "coverage"))) (EApp (EVar "joinNl") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EListLit (EBinOp "++" (EBinOp "++" (ELit (LString "; mdk-abi-version ")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "abiVersion")))) (ELit (LString "")))) (EApp (EVar "siteTrapDeclares") (EVar "e"))) (EBinOp "++" (EApp (EVar "reverseL") (EUnOp "!" (EFieldAccess (EVar "e") "buf"))) (EApp (EVar "reverseL") (EUnOp "!" (EFieldAccess (EVar "e") "lams"))))) (EVar "siteFiles"))))) (arm (PVar "defects") () (EApp (EVar "Err") (EVar "defects")))))))
 (DTypeSig true "emitProgramWithStats" (TyFun (TyCon "EmitInput") (TyFun (TyCon "EmitPlan") (TyFun (TyCon "CProgram") (TyApp (TyApp (TyCon "Result") (TyApp (TyCon "List") (TyCon "SymbolDefect"))) (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Int")))))))))
 (DFunDef false "emitProgramWithStats" ((PVar "input") (PVar "plan") (PAs "cp" (PCon "CProgram" (PVar "groups") (PVar "ctorArs") (PVar "ctorTypes") (PVar "implEntries") PWild (PVar "facts")))) (EBlock (DoLet false false PWild (EApp (EApp (EApp (EApp (EVar "unprovidedExterns") (EVar "Strict")) (EVar "input")) (EVar "plan")) (EVar "cp"))) (DoLet false false (PVar "cfg") (EApp (EApp (EApp (EApp (EVar "programEmitConfig") (EVar "Strict")) (EVar "input")) (EVar "plan")) (EVar "groups"))) (DoLet false false (PVar "e") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "buildEmitState") (EVar "cfg")) (EVar "input")) (EVar "groups")) (EVar "ctorArs")) (EVar "ctorTypes")) (EVar "implEntries")) (EVar "facts"))) (DoLet false false (PVar "stats") (EApp (EVar "tableStats") (EVar "e"))) (DoExpr (EApp (EApp (EMethodRef "map") (ELam ((PVar "text")) (ETuple (EVar "text") (EVar "stats")))) (EApp (EApp (EApp (EApp (EApp (EVar "runStrictEmission") (EVar "e")) (EVar "input")) (EVar "plan")) (EVar "groups")) (EVar "implEntries"))))))
 (DTypeSig true "emitProgram" (TyFun (TyCon "EmitInput") (TyFun (TyCon "EmitPlan") (TyFun (TyCon "CProgram") (TyApp (TyApp (TyCon "Result") (TyApp (TyCon "List") (TyCon "SymbolDefect"))) (TyCon "String"))))))
 (DFunDef false "emitProgram" ((PVar "input") (PVar "plan") (PVar "cp")) (EApp (EApp (EMethodRef "map") (EVar "fst")) (EApp (EApp (EApp (EApp (EVar "emitProgramMode") (EVar "Strict")) (EVar "input")) (EVar "plan")) (EVar "cp"))))
+(DTypeSig true "emitProgramWithVmBridges" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "EmitInput") (TyFun (TyCon "EmitPlan") (TyFun (TyCon "CProgram") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "String")))))))
+(DFunDef false "emitProgramWithVmBridges" ((PVar "names") (PVar "input") (PVar "plan") (PAs "cp" (PCon "CProgram" (PVar "groups") (PVar "ctorArs") (PVar "ctorTypes") (PVar "implEntries") PWild (PVar "facts")))) (EIf (EBinOp "/=" (EFieldAccess (EVar "input") "emitHalf") (EVar "emitHalfWhole")) (EApp (EVar "Err") (ELit (LString "native VM bridges require whole-program emission"))) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "planVmBridges") (EVar "names")) (EVar "cp"))) (ELam ((PVar "bridges")) (ELet false (PVar "found") (EApp (EApp (EApp (EApp (EVar "unprovidedExterns") (EVar "Strict")) (EVar "input")) (EVar "plan")) (EVar "cp")) (ELet false (PVar "cfg") (EApp (EApp (EApp (EApp (EVar "programEmitConfig") (EVar "Strict")) (EVar "input")) (EVar "plan")) (EVar "groups")) (ELet false (PVar "e") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "buildEmitState") (EVar "cfg")) (EVar "input")) (EVar "groups")) (EVar "ctorArs")) (EVar "ctorTypes")) (EVar "implEntries")) (EVar "facts")) (ELet false PWild (EApp (EApp (EVar "noteUnprovidedExterns") (EVar "e")) (EVar "found")) (EApp (EApp (EVar "mapErr") (EMethodRef "debug")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "runStrictEmissionBridges") (EVar "bridges")) (EVar "e")) (EVar "input")) (EVar "plan")) (EVar "groups")) (EVar "implEntries")))))))))))
 (DTypeSig true "emitProgramRecord" (TyFun (TyCon "EmitInput") (TyFun (TyCon "EmitPlan") (TyFun (TyCon "CProgram") (TyApp (TyApp (TyCon "Result") (TyApp (TyCon "List") (TyCon "SymbolDefect"))) (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String"))))))))
 (DFunDef false "emitProgramRecord" ((PVar "input") (PVar "plan") (PVar "cp")) (EApp (EApp (EApp (EApp (EVar "emitProgramMode") (EVar "Record")) (EVar "input")) (EVar "plan")) (EVar "cp")))
 (DData Private "EmitStateConfig" () ((variant "EmitStateConfig" (ConNamed (field "counter0" (TyCon "Int")) (field "globalsReg0" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyTuple (TyCon "Bool") (TyCon "LTy"))))) (field "gapMode" (TyCon "GapMode")) (field "trmc" (TyCon "TrmcVerdicts")) (field "methodResults" (TyApp (TyCon "OrdMap") (TyApp (TyCon "OrdMap") (TyCon "MethodResultFact")))) (field "constructorFacts" (TyCon "ConstructorFacts")) (field "identity" (TyApp (TyApp (TyCon "Result") (TyApp (TyCon "List") (TyCon "IdentityDefect"))) (TyCon "IdentityPlan"))) (field "externRequirements" (TyCon "ExternRequirements")) (field "dispGroups" (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "DispGroup")))) (field "implGroups" (TyApp (TyCon "List") (TyCon "ImplClauseGroup"))) (field "methodTables" (TyCon "MethodTables"))))) ())

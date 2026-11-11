@@ -422,10 +422,13 @@ arguments. The private bridge currently requires the same program owner.
 
 Nested synchronous VM entries share the outer instruction deadline and account
 for suspended ancestor stacks when enforcing word/frame limits. Genuine non-tail
-C callbacks still consume C stack. Compiler emission of raw bridge entries and
-package linking remain outstanding; ordinary native user closures and function
-references are still refused. This runtime protocol is groundwork for the reverse
-edge, not the complete proper-tail-call guarantee (#4789).
+C callbacks still consume C stack. Explicit host export tables now link native
+function references by module, name and physical arity. The compiler emits raw
+bridge entries for a restricted captureless value/conditional/tail-callback
+subset, alongside unchanged ordinary native entries. Other bodies are refused.
+Native stdlib package assembly remains outstanding, and ordinary native user
+closures are still refused by VM dynamic calls. This is not the complete
+proper-tail-call guarantee (#4789).
 
 ### 3.4 Dictionaries, globals and types across the boundary
 
