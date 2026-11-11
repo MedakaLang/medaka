@@ -106,6 +106,7 @@ import types.runtime_types.{
 }
 import frontend.exhaust.{
   Oracle,
+  OracleAcc,
 }
 import types.capability_manifest.{
   EntryKey(..), ManifestSelector, ManifestRequest, CapabilityManifest
@@ -1415,6 +1416,9 @@ public export data CrossRun = CrossRun {
   -- B-4 (#1318): one cross-run row per function, one carrier element per dictionary
   -- slot.  The bare table deliberately stores `PSArgsUnknown`; only the source-exact
   -- qualified table may transport signature-instantiation vectors across modules.
+  -- The exhaustiveness oracle's tables over the first N accumulated data decls of this
+  -- drive, grown by the decls each later module adds.
+  accOracleRef : Ref (Option (Int, OracleAcc)),
   crossModuleFunPredicateSlotsRef : Ref (List (String, List PredicateSlot)),
   crossModuleFunPredicateSlotsQualRef : Ref (List ((String, String), List PredicateSlot)),
   crossModuleFunConstraintDeclaredRef : Ref (List (String, CDeclaredPrefix)),
@@ -1968,6 +1972,7 @@ public export data ModuleCells = ModuleCells {
   fieldOwnersRef : Ref (OrdMap (List String)),
   dataParamKindsRef : Ref (List (TabKey, List Kind)),
   dataParamNameIndexRef : Ref (OrdMap (List (TabKey, List Kind))),  -- #2158: dataParamKindsRef's rows bucketed by `tabKeyName`, each bucket in the list's order (`tabNameIndex`), kept in lockstep at every write site (freshModuleCtx / declEnvSeedDataUniverse / recordParamKinds) so `noImplHintFor`'s bare-name membership test and a head's kind lookup (`kindScopeOf`) are O(log n) instead of an O(n) scan. Same bare-name semantics as `tabHasName` — collapses TkIdent/TkBare and module identity by design (#1111 A-2.3), not a stricter key.
+  dataParamPolarityIdxRef : Ref (OrdMap (List (TabKey, List Polarity))),  -- dataParamPolarityRef's entries by bare type name, in table order; written only through the polarity table writers in types/invocation_basis.mdk
   dataParamPolarityRef : Ref (List (TabKey, List Polarity)),  -- #1119 D-2: `dataParamKindsRef`'s VARIANCE twin — same key, same prepend/first-match discipline.  Read ONLY through `paramPolaritiesOf` (which seeds the two write channels).
   dataParamRowAtomsRef : Ref (List (TabKey, List (List Atom))),  -- #2110: the ATOM-GUARANTEE twin of the two above — per KRow parameter, the atoms this declaration charges at EVERY occurrence of that parameter.  Read ONLY through `paramRowAtomsOf`.
   aliasTableRef : Ref (List (TabKey, (List String, Ty))),

@@ -6,11 +6,14 @@
    fixture's warnings are sorted and compared against its `.expected`. Does
    NOT cover the same fixtures' `.analyze.golden` (the diagnostics row). -}
 
-import frontend.ast.{Lit(..), Pat(..)}
+import frontend.ast.{Lit(..), Pat(..), TabKey}
 import frontend.exhaust.{
   Oracle,
   buildOracle,
+  buildOracleOver,
   builtinOracle,
+  oracleAccEmpty,
+  oracleAccExtend,
   desugarPat,
   exhaustToLines,
   patHasRange,
@@ -24,7 +27,7 @@ import list.{sort, take}
 import path.{dirname, stem}
 import string.{endsWith, indexOf, lines, trim, unlines}
 import support.util.{joinWith}
-import support.ordmap.{omKeys, omLookup}
+import support.ordmap.{OrdMap, omKeys, omLookup}
 import test.{
   Expectation,
   expectAll,
@@ -97,6 +100,50 @@ test "the builtin oracle is shared without retaining user declarations" =
           None
           [[PCon "[]" []], [PCon "::" [PWild, PWild]]]
           1)),
+  ]
+
+-- ── the layered oracle ────────────────────────────────────────────────────
+
+tableOf : OrdMap a -> List (String, Option a)
+tableOf m = map (k => (k, omLookup k m)) (omKeys m)
+
+-- The five tables of [o] as comparable values.
+oracleTables : Oracle ->
+  (List (TabKey, List String), List (String, Option Int), List (String, Option TabKey), List (String, Option (List String)), List (String, Option (List String)))
+oracleTables o = (
+  o.typeCtors,
+  tableOf o.ctorArity,
+  tableOf o.ctorType,
+  tableOf o.ctorFields,
+  tableOf o.ctorSiblings,
+)
+
+layerFront : String
+layerFront = "data T = Bin Int Int | Leaf\nnewtype W = MkW Int\n"
+
+layerFirst : String
+layerFirst = "data Other = Bin Int | Z\ndata Rec = Rec { a : Int, b : Bool }\n"
+
+layerSecond : String
+layerSecond = "data Late = Bin Int Int Int | Late2\nnewtype W2 = Leaf Int\n"
+
+test "an oracle built over an accumulated prefix is the oracle of the concatenation" =
+  let front = parse layerFront
+  let first = parse layerFirst
+  let second = parse layerSecond
+  let acc = oracleAccExtend (oracleAccExtend oracleAccEmpty first) second
+  expectAll [
+    expectEqual
+      (oracleTables (buildOracle (front ++ first ++ second)))
+      (oracleTables (buildOracleOver acc front)),
+    expectEqual
+      (oracleTables (buildOracle (first ++ second)))
+      (oracleTables (buildOracleOver acc [])),
+    expectEqual
+      (oracleTables (buildOracle []))
+      (oracleTables (buildOracleOver oracleAccEmpty [])),
+    expectEqual (Some 2) (omLookup "Bin" (buildOracleOver acc front).ctorArity),
+    expectEqual (Some 1) (omLookup "Bin" (buildOracleOver acc []).ctorArity),
   ]
 
 -- ── or-patterns, read natively ────────────────────────────────────────────

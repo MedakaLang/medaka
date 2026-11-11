@@ -140,7 +140,7 @@ import types.tc_grants.{
 }
 import types.tc_state.{
   callUOblsWindow, checkRunResidue, currentScopeStore, dynAtIfSome, envAtIfSome,
-  freshModuleCtx, mctxAt, plainModuleSeed, seedCheckRun, wMark, wWindow
+  freshModuleCtx, mctxAt, plainModuleSeed, seedCheckRunOver, wMark, wWindow
 }
 import types.tc_solve_check.{
   callOblsWindow, checkCallObligationsU, checkSigVarGoals,
@@ -3019,7 +3019,9 @@ checkModuleFullDiags gctx mid seedVars accData accAll prog =
   -- wildcard.  The `dataEnv` overlay takes `…LastWins` — opposite order, same rule,
   -- because that consumer is last-write-wins.  See `importedCtorTypeDeclsFirstWins`.
   let runSeed =
-    seedCheckRun
+    seedCheckRunOver
+      gctx.crossRun
+      accData
       (prog
         ++ importedCtorTypeDeclsFirstWins
           prog
@@ -3029,8 +3031,7 @@ checkModuleFullDiags gctx mid seedVars accData accAll prog =
           gctx
           prog
           (declEnvsOrdOf mid declEnvsHere)
-          declEnvsHere.deModules
-        ++ accData)
+          declEnvsHere.deModules)
   -- Pass the cumulative full impl universe (core + earlier modules) as implDecls.
   -- It feeds the dispatch-index/key tables and the impl-body inference
   -- universe alike, matching the eval path's elabModuleStamp (which passes

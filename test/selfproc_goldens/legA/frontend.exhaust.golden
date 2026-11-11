@@ -1,9 +1,11 @@
+addAbsent : Map String a -> List (String, a) -> Map String a
 allCovered : List String -> Map String (List (List Pat)) -> Bool
 anyWildHead : List (List Pat) -> Bool
 boolAlwaysTrue : Expr -> Bool
 bucketClauses : List (String, (List Pat, Expr)) -> Map String (List (List Pat, Expr)) -> Map String (List (List Pat, Expr))
 bucketFor : String -> Map String (List (List Pat, Expr)) -> List (List Pat, Expr)
 buildOracle : List Decl -> Oracle
+buildOracleOver : OracleAcc -> List Decl -> Oracle
 builtinArity : List (String, Int)
 builtinCtorType : List (String, TabKey)
 builtinOracle : Unit -> Oracle
@@ -89,6 +91,8 @@ oGetCtorFields : Oracle -> String -> Option (List String)
 oGetCtorSiblings : Oracle -> String -> Option (List String)
 oGetCtorType : Oracle -> String -> Option TabKey
 oGetCtors : Oracle -> TabKey -> Option (List String)
+oracleAccEmpty : OracleAcc
+oracleAccExtend : OracleAcc -> List Decl -> OracleAcc
 oracleCtorName : Oracle -> String -> String
 oracleForPats : Oracle -> List Pat -> Oracle
 oracleKnownName : Oracle -> String -> String -> String

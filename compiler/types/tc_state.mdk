@@ -29,13 +29,21 @@ import types.tc_types.{
   TcEnv(..), TraceSink(..), Windowed(..), StampCtx, UObligation
 }
 import map.{Map(..)}
-import list.{take}
+import list.{drop, take}
 import types.evidence.{EvidenceBinderId(..), ScopeId(..)}
 import types.scopes.{
   DefaultBodyIdentity(..), ScopeCursor(..), ScopeOwner(..), ScopeStore
 }
 import types.scopes as Scopes
-import frontend.exhaust.{buildOracle, builtinOracle}
+import frontend.exhaust.{
+  OracleAcc,
+  buildOracle,
+  buildOracleOver,
+  builtinOracle,
+  oracleAccEmpty,
+  oracleAccExtend,
+}
+import support.util.{listLen}
 import support.ordmap.{omEmpty, omInsert, OrdMap}
 import types.registry.{mregEmpty, regEmpty, spEmpty, spFromFloor}
 import types.runtime_types.{emptyBinderTypes}
@@ -74,6 +82,33 @@ seedCheckRun oracleDecls = CheckRunSeed {
   crsOracle = buildOracle oracleDecls,
   crsWarnings = [],
 }
+
+-- `seedCheckRun (front ++ accData)`, for the accumulated data decls [accData] of this
+-- drive's modules so far.  The tables of `accData` are kept in the drive's `CrossRun`
+-- and grown by the decls each module adds after the ones already covered, instead of
+-- being rebuilt from the whole prefix for every module.  A drive's `accData` only ever
+-- grows by appending; a list shorter than the covered prefix starts over.
+export
+seedCheckRunOver : CrossRun -> List Decl -> List Decl -> CheckRunSeed
+seedCheckRunOver cross accData front = CheckRunSeed {
+  crsOracle = buildOracleOver (accOracleOf cross accData) front,
+  crsWarnings = [],
+}
+
+accOracleOf : CrossRun -> List Decl -> OracleAcc
+accOracleOf cross accData =
+  let n = listLen accData
+  let acc = match cross.accOracleRef.value
+    Some (covered, tables) =>
+      if covered == n then
+        tables
+      else if covered < n then
+        oracleAccExtend tables (drop covered accData)
+      else
+        oracleAccExtend oracleAccEmpty accData
+    None => oracleAccExtend oracleAccEmpty accData
+  cross.accOracleRef := Some (n, acc)
+  acc
 
 -- Builds [ctx]'s record, with the two module tables the drain reads taken from
 -- [saved], the record current when the drain began: the stamp context holds no
@@ -579,6 +614,7 @@ freshCrossRun ctors = CrossRun {
   universeCtorPop = Ref (spFromFloor ctors),
   universeRecordPop = Ref spEmpty,
   builtinClassesRef = Ref emptyBuiltinClasses,
+  accOracleRef = Ref None,
   crossModuleFunPredicateSlotsRef = Ref [],
   crossModuleFunPredicateSlotsQualRef = Ref [],
   crossModuleFunConstraintDeclaredRef = Ref [],
@@ -793,6 +829,7 @@ freshModuleCells seed mid = ModuleCells {
   fieldOwnersRef = Ref omEmpty,
   dataParamKindsRef = Ref [],
   dataParamNameIndexRef = Ref omEmpty,
+  dataParamPolarityIdxRef = Ref omEmpty,
   dataParamPolarityRef = Ref [],
   dataParamRowAtomsRef = Ref [],
   aliasTableRef = Ref [],

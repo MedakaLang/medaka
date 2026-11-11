@@ -1,0 +1,811 @@
+diff --git a/compiler/frontend/exhaust.mdk b/compiler/frontend/exhaust.mdk
+index 754ba981c..274500588 100644
+--- a/compiler/frontend/exhaust.mdk
++++ b/compiler/frontend/exhaust.mdk
+@@ -221,6 +221,85 @@ buildOracle prog =
+     scanOr = True,
+   }
+ 
++-- The oracle tables of a run of decls, kept apart from `buildOracle` so a caller that
++-- builds one oracle per module over a growing accumulated prefix grows the prefix's
++-- tables a batch at a time.  `oracleAccExtend acc ds` is the tables of the prefix the
++-- batch [ds] is appended to, and `buildOracleOver acc front` is
++-- `buildOracle (front ++ prefix)`: the tables are first-match-wins, so the rows of
++-- [front] answer before the prefix's, and the builtin rows after both.  The builtin
++-- rows are left out of the prefix tables so a decl appended to them still outranks
++-- them.
++export data OracleAcc = OracleAcc {
++  oaTypeCtors : List (TabKey, List String),
++  oaArity : OrdMap Int,
++  oaCtorType : OrdMap TabKey,
++  oaFields : OrdMap (List String),
++  oaSiblings : OrdMap (List String),
++}
++
++export
++oracleAccEmpty : OracleAcc
++oracleAccEmpty = OracleAcc {
++  oaTypeCtors = [],
++  oaArity = omEmpty,
++  oaCtorType = omEmpty,
++  oaFields = omEmpty,
++  oaSiblings = omEmpty,
++}
++
++-- [acc] with the decls [ds] appended after the decls it already covers.
++export
++oracleAccExtend : OracleAcc -> List Decl -> OracleAcc
++oracleAccExtend acc ds = OracleAcc {
++  oaTypeCtors =
++    acc.oaTypeCtors ++ flatMap (d => dataTypeCtors d ++ newtypeTypeCtors d) ds,
++  oaArity =
++    addAbsent acc.oaArity (flatMap (d => dataArity d ++ newtypeArity d) ds),
++  oaCtorType =
++    addAbsent
++      acc.oaCtorType
++      (flatMap (d => dataCtorType d ++ newtypeCtorType d) ds),
++  oaFields = addAbsent acc.oaFields (flatMap dataCtorFields ds),
++  oaSiblings =
++    addAbsent
++      acc.oaSiblings
++      (flatMap (d => dataSiblings d ++ newtypeSiblings d) ds),
++}
++
++-- The pairs whose key [m] lacks, in order, the first of a repeated key winning.
++addAbsent : OrdMap a -> List (String, a) -> OrdMap a
++addAbsent m [] = m
++addAbsent m ((k, v) :: rest)
++  | omHasKey k m = addAbsent m rest
++  | otherwise = addAbsent (omInsert k v m) rest
++
++-- `buildOracle (front ++ prefix)` for the decls [acc] covers.
++export
++buildOracleOver : OracleAcc -> List Decl -> Oracle
++buildOracleOver acc front =
++  stageBump "exhaust.oracle"
++  Oracle {
++    typeCtors =
++      flatMap (d => dataTypeCtors d ++ newtypeTypeCtors d) front
++        ++ acc.oaTypeCtors
++        ++ builtinTypeCtors,
++    ctorArity =
++      omFromPairs
++        (reverseL (flatMap (d => dataArity d ++ newtypeArity d) front))
++        (addAbsent acc.oaArity builtinArity),
++    ctorType =
++      omFromPairs
++        (reverseL (flatMap (d => dataCtorType d ++ newtypeCtorType d) front))
++        (addAbsent acc.oaCtorType builtinCtorType),
++    ctorFields =
++      omFromPairs (reverseL (flatMap dataCtorFields front)) acc.oaFields,
++    ctorSiblings =
++      omFromPairs
++        (reverseL (flatMap (d => dataSiblings d ++ newtypeSiblings d) front))
++        (addAbsent acc.oaSiblings (flatMap rowSiblings builtinTypeCtors)),
++    scanOr = True,
++  }
++
+ -- [oracle] for a match whose patterns are [pats]: when none holds an or-pattern,
+ -- no matrix built from them can, and `expandOrHeads` is skipped.
+ export
+diff --git a/compiler/frontend/exhaust_test.mdk b/compiler/frontend/exhaust_test.mdk
+index 3117def35..b093512ec 100644
+--- a/compiler/frontend/exhaust_test.mdk
++++ b/compiler/frontend/exhaust_test.mdk
+@@ -6,11 +6,14 @@
+    fixture's warnings are sorted and compared against its `.expected`. Does
+    NOT cover the same fixtures' `.analyze.golden` (the diagnostics row). -}
+ 
+-import frontend.ast.{Lit(..), Pat(..)}
++import frontend.ast.{Lit(..), Pat(..), TabKey}
+ import frontend.exhaust.{
+   Oracle,
+   buildOracle,
++  buildOracleOver,
+   builtinOracle,
++  oracleAccEmpty,
++  oracleAccExtend,
+   desugarPat,
+   exhaustToLines,
+   patHasRange,
+@@ -24,7 +27,7 @@ import list.{sort, take}
+ import path.{dirname, stem}
+ import string.{endsWith, indexOf, lines, trim, unlines}
+ import support.util.{joinWith}
+-import support.ordmap.{omKeys, omLookup}
++import support.ordmap.{OrdMap, omKeys, omLookup}
+ import test.{
+   Expectation,
+   expectAll,
+@@ -99,6 +102,50 @@ test "the builtin oracle is shared without retaining user declarations" =
+           1)),
+   ]
+ 
++-- ── the layered oracle ────────────────────────────────────────────────────
++
++tableOf : OrdMap a -> List (String, Option a)
++tableOf m = map (k => (k, omLookup k m)) (omKeys m)
++
++-- The five tables of [o] as comparable values.
++oracleTables : Oracle ->
++  (List (TabKey, List String), List (String, Option Int), List (String, Option TabKey), List (String, Option (List String)), List (String, Option (List String)))
++oracleTables o = (
++  o.typeCtors,
++  tableOf o.ctorArity,
++  tableOf o.ctorType,
++  tableOf o.ctorFields,
++  tableOf o.ctorSiblings,
++)
++
++layerFront : String
++layerFront = "data T = Bin Int Int | Leaf\nnewtype W = MkW Int\n"
++
++layerFirst : String
++layerFirst = "data Other = Bin Int | Z\ndata Rec = Rec { a : Int, b : Bool }\n"
++
++layerSecond : String
++layerSecond = "data Late = Bin Int Int Int | Late2\nnewtype W2 = Leaf Int\n"
++
++test "an oracle built over an accumulated prefix is the oracle of the concatenation" =
++  let front = parse layerFront
++  let first = parse layerFirst
++  let second = parse layerSecond
++  let acc = oracleAccExtend (oracleAccExtend oracleAccEmpty first) second
++  expectAll [
++    expectEqual
++      (oracleTables (buildOracle (front ++ first ++ second)))
++      (oracleTables (buildOracleOver acc front)),
++    expectEqual
++      (oracleTables (buildOracle (first ++ second)))
++      (oracleTables (buildOracleOver acc [])),
++    expectEqual
++      (oracleTables (buildOracle []))
++      (oracleTables (buildOracleOver oracleAccEmpty [])),
++    expectEqual (Some 2) (omLookup "Bin" (buildOracleOver acc front).ctorArity),
++    expectEqual (Some 1) (omLookup "Bin" (buildOracleOver acc []).ctorArity),
++  ]
++
+ -- ── or-patterns, read natively ────────────────────────────────────────────
+ 
+ colourOracle : Oracle
+diff --git a/compiler/frontend/name_scope.mdk b/compiler/frontend/name_scope.mdk
+index a7fc4370a..2aa28ee3d 100644
+--- a/compiler/frontend/name_scope.mdk
++++ b/compiler/frontend/name_scope.mdk
+@@ -114,14 +114,36 @@ data Brought = Brought { brTarget : NameTarget, brModule : String }
+ -- A name an import rung binds, with the declarations it denotes there.
+ data RungRow = RungRow { rrName : String, rrBrought : List Brought }
+ 
++-- The part of a scope that depends on the prelude's surface alone: its methods
++-- by name and its bare-name bindings.  A caller scoping several modules against
++-- one prelude builds it once.
++export data PreludeNames = PreludeNames {
++  pnMethods : OrdMap (List MethodOrigin),
++  pnBindings : OrdMap NameBinding,
++}
++
++export
++preludeNamesOf : ModuleExports -> PreludeNames
++preludeNamesOf prelude =
++  let methods = methodOrigins prelude
++  PreludeNames {
++    pnMethods = methods,
++    pnBindings = preludeBindings prelude methods,
++  }
++
+ -- The scope of a module from its declarations, its import declarations with
+ -- the surfaces they name, and the prelude's surface.
+ export
+ nameScopeOf : List Decl -> List ImportedSurface -> ModuleExports -> NameScope
+ nameScopeOf prog surfaces prelude =
++  nameScopeWith (preludeNamesOf prelude) prog surfaces
++
++-- `nameScopeOf` against prelude tables built by `preludeNamesOf`.
++export
++nameScopeWith : PreludeNames -> List Decl -> List ImportedSurface -> NameScope
++nameScopeWith prelude prog surfaces =
+   let (own, ownClashes) = ownBindings prog
+-  let preludeMethods = methodOrigins prelude
+-  let binds = flatMap (surfaceBinds preludeMethods) surfaces
++  let binds = flatMap (surfaceBinds prelude.pnMethods) surfaces
+   let explicit = rungTargets RungExplicit binds
+   let wild = rungTargets RungWild binds
+   -- Each inner rung is inserted over the outer one, so it answers.
+@@ -137,9 +159,15 @@ nameScopeOf prog surfaces prelude =
+     scBound = bound,
+     scImporters = importers,
+     scCollisions = ownClashes ++ importClashes bound binds,
+-    scPrelude = preludeBindings prelude preludeMethods,
++    scPrelude = prelude.pnBindings,
+   }
+ 
++-- The collisions among the module's own declarations alone: `nameScopeOf`'s
++-- `scopeCollisions` for a module with no imports, without the prelude tables.
++export
++ownCollisions : List Decl -> List NameCollision
++ownCollisions prog = snd (ownBindings prog)
++
+ -- The binding of bare [n], if any rung binds it.
+ export
+ bareBinding : NameScope -> String -> Option NameBinding
+diff --git a/compiler/frontend/resolve.mdk b/compiler/frontend/resolve.mdk
+index 137d7ddfb..91204565d 100644
+--- a/compiler/frontend/resolve.mdk
++++ b/compiler/frontend/resolve.mdk
+@@ -165,7 +165,10 @@ import frontend.name_scope.{
+   bareBinding,
+   bindingImporters,
+   importedSurfaces,
+-  nameScopeOf,
++  PreludeNames,
++  nameScopeWith,
++  ownCollisions,
++  preludeNamesOf,
+   scopeCollisions,
+ }
+ import test.{expectAll, expectNone, expectTrue}
+@@ -2312,7 +2315,7 @@ buildErrors preludeDecls coreExp prog =
+   let contigErrs = filterOutNamesIn sigDupNames dbName (contiguityErrors prog)
+   externWithBodyErrors (externNames prog) prog
+     ++ duplicateErrors preludeDecls prog
+-    ++ methodValueCollisions coreExp prog
++    ++ methodValueCollisions prog
+     ++ coreUseErrors coreExp prog
+     ++ sigDups
+     ++ orphanSignatureErrors prog
+@@ -2781,8 +2784,8 @@ addIfaceMethods iname (m :: rest) seen
+ -- the later declaration (`frontend/name_scope.mdk`, two declarations at the
+ -- module's own rung).  Imports never enter, so the single-file path reports it
+ -- too.
+-methodValueCollisions : ModuleExports -> List Decl -> List ResError
+-methodValueCollisions coreExp prog =
++methodValueCollisions : List Decl -> List ResError
++methodValueCollisions prog =
+   flatMap
+     (c => match (c.ncRungs, c.ncFirst, c.ncSecond)
+       ((RungOwn, RungOwn), TargetMethod _ i _, _) =>
+@@ -2790,7 +2793,7 @@ methodValueCollisions coreExp prog =
+       ((RungOwn, RungOwn), _, TargetMethod _ i _) =>
+         [DuplicateMethodValue c.ncName i c.ncLoc]
+       _ => [])
+-    (scopeCollisions (nameScopeOf prog [] coreExp))
++    (ownCollisions prog)
+ 
+ -- `interfaceList`, made attribute-aware — see ifaceMethodCollisions for why this
+ -- is a separate walk and not an arm added to `interfaceList`.
+@@ -3573,7 +3576,7 @@ strippedCtorKey p collisions n =
+     None => []
+ 
+ -- ── the constructor declarations a module can name (#1185) ─────────────────
+--- For each module of a dependency-first graph, the `data` and `newtype` decls
++-- For a module of a dependency-first graph, the `data` and `newtype` decls
+ -- declaring a constructor that module's imports bind, keyed by declaration
+ -- through `expCtorOrigins` exactly as `ctorAmbiguousSet` keys them, so a
+ -- re-exported constructor is found in the module that declares it.  `pool`
+@@ -3585,25 +3588,28 @@ strippedCtorKey p collisions n =
+ -- An alias import's decls come after every other import's.  The oracle sees an
+ -- alias-qualified constructor by its bare name, and a bare occurrence means the
+ -- unaliased import's constructor (`strippedCtorAmbiguity`).
++--
++-- `importedCtorDeclsLast` answers for the LAST of [mods]; the modules before it
++-- only contribute their exports.
+ export
+-importedCtorDecls : List Decl ->
++importedCtorDeclsLast : List Decl ->
+   List SiblingPair ->
+   List (String, List Decl) ->
+   List (String, List Decl) ->
+-  List (String, List Decl)
+-importedCtorDecls preludeDecls sibling mods pool = go omEmpty mods
++  List Decl
++importedCtorDeclsLast preludeDecls sibling mods pool = go omEmpty mods
+   where
+-    step =
+-      importedCtorDeclsStep
+-        (coreExports preludeDecls)
+-        (omFromPairs pool omEmpty)
++    coreExp = coreExports preludeDecls
++    poolM = omFromPairs pool omEmpty
+     subjectOf = importerSubject sibling mods
+     go _ [] = []
++    go known [(mid, prog)] =
++      fst
++        (importedCtorDeclsStep coreExp poolM (subjectOf mid) known (mid, prog))
+     go known ((mid, prog) :: rest) =
+-      let (decls, exp) = step (subjectOf mid) known (mid, prog)
+-      (mid, decls) :: go (omInsert exp.modId exp known) rest
++      go (omInsert mid (importedCtorExports coreExp known mid prog) known) rest
+ 
+--- One module of `importedCtorDecls`: the decls declaring a constructor its imports
++-- One module of the walk: the decls declaring a constructor its imports
+ -- bind, and its exports, which the modules after it read through [known].  A test
+ -- sibling's imports bind through its [subject]'s full view (`resolveModuleG`).
+ export
+@@ -3619,9 +3625,18 @@ importedCtorDeclsStep coreExp pool subject known (mid, prog) =
+   let decls =
+     ctorDeclsBoundBy pool seen (filterList (p => not (isAliasPath p)) paths)
+       ++ ctorDeclsBoundBy pool seen (filterList isAliasPath paths)
+-  -- values are left without interface methods: they are read through `env`,
+-  -- and nothing a constructor answer reads depends on them
+-  (decls, buildExportsWith coreExp known mid prog [])
++  (decls, importedCtorExports coreExp known mid prog)
++
++-- A module's exports as `importedCtorDeclsStep` hands them on: values are left
++-- without interface methods, which are read through `env`, and nothing a
++-- constructor answer reads depends on them.
++importedCtorExports : ModuleExports ->
++  OrdMap ModuleExports ->
++  String ->
++  List Decl ->
++  ModuleExports
++importedCtorExports coreExp known mid prog =
++  buildExportsWith coreExp known mid prog []
+ 
+ isAliasPath : UsePath -> Bool
+ isAliasPath (UseAlias _ _) = True
+@@ -4173,6 +4188,7 @@ data PreludeScope = PreludeScope {
+   psCtorsM : OrdMap Unit,
+   psExternsM : OrdMap Unit,
+   psCoreExports : ModuleExports,
++  psNames : PreludeNames,
+   -- what a `core` ALIAS may bind — the visibility-filtered surface, deliberately
+   -- narrower than `psCoreExports` (see `coreAliasNames`).
+   psCoreAliasValues : List String,
+@@ -4186,6 +4202,7 @@ preludeScopeOf runtimeDecls preludeDecls =
+   let tys = dataRecordNames preludeDecls
+   let cts = ctorNames preludeDecls
+   let vls = preludeValueNames preludeDecls
++  let coreExp = coreExports preludeDecls
+   PreludeScope {
+     psTypes = tys,
+     psCtors = cts,
+@@ -4196,7 +4213,8 @@ preludeScopeOf runtimeDecls preludeDecls =
+     psTypesM = omFromNames (primitiveTypes ++ tys) omEmpty,
+     psCtorsM = omFromNames (primitiveConstructors ++ cts) omEmpty,
+     psExternsM = omFromNames (externNames runtimeDecls) omEmpty,
+-    psCoreExports = coreExports preludeDecls,
++    psCoreExports = coreExp,
++    psNames = preludeNamesOf coreExp,
+     psCoreAliasValues = coreAliasableValues preludeDecls,
+   }
+ 
+@@ -4264,10 +4282,10 @@ buildEnvMM ps known prog internalGuard =
+   let coreAliased = whenL seed (coreAliasImports ps.psCoreAliasValues prog)
+   let importedM = omFromNames (adds.iaImported ++ coreAliased) omEmpty
+   let scope =
+-    nameScopeOf
++    nameScopeWith
++      ps.psNames
+       prog
+       (flatMap (importedSurfaces (surfaceOfModule ps known)) prog)
+-      ps.psCoreExports
+   let env = Env {
+     values = valuesM,
+     types = typesM,
+diff --git a/compiler/support/util.mdk b/compiler/support/util.mdk
+index 631ef7b48..c00300d8f 100644
+--- a/compiler/support/util.mdk
++++ b/compiler/support/util.mdk
+@@ -176,8 +176,14 @@ joinDot xs = joinWith "." xs
+ -- TWICE for every KEPT element — free when the key is `identity`/`fst`, but a
+ -- doubled heap allocation for any key that BUILDS a string (`lenKey …`,
+ -- `intToString …`).  Every such projection is on a `check`-path caller.
++--
++-- A list of fewer than two elements has nothing to dedup, so it is returned as it
++-- is and `key` is never called: most callers hold empty or singleton lists, and for
++-- them the key projection is the whole cost.
+ export
+ dedupBy : (a -> String) -> List a -> List a
++dedupBy _ [] = []
++dedupBy _ (xs@[_]) = xs
+ dedupBy key xs = dedupByGo key xs omEmpty
+ 
+ dedupByGo : (a -> String) -> List a -> OrdMap Unit -> List a
+diff --git a/compiler/tools/check.mdk b/compiler/tools/check.mdk
+index 7755a9319..dab6b8ccd 100644
+--- a/compiler/tools/check.mdk
++++ b/compiler/tools/check.mdk
+@@ -28,12 +28,13 @@ import frontend.ast.{SiblingPair}
+ import frontend.parser.{parse}
+ import frontend.parse_cache.{parsePrelude}
+ import frontend.desugar.{desugar}
++import list.{last}
+ import support.util.{joinNl}
+ import frontend.resolve.{
+   resolveToLines,
+   singleFileImportErrors,
+   ppResError,
+-  importedCtorDecls,
++  importedCtorDeclsLast,
+ }
+ import frontend.exhaust.{exhaustToLinesWith}
+ import frontend.desugar_cache.{desugaredPrelude, preludeGeneration}
+@@ -196,16 +197,9 @@ entryExhaust : List Decl ->
+   List SiblingPair ->
+   List (String, List Decl) ->
+   String
+-entryExhaust rtD coreD sibling mods =
+-  entryExhaustGo (rtD ++ coreD) (importedCtorDecls coreD sibling mods mods) mods
+-
+-entryExhaustGo : List Decl ->
+-  List (String, List Decl) ->
+-  List (String, List Decl) ->
+-  String
+-entryExhaustGo _ _ [] = ""
+-entryExhaustGo preludeDecls [(_, imported)] [(_, prog)] =
+-  exhaustToLinesWith (imported ++ preludeDecls) prog
+-entryExhaustGo preludeDecls (_ :: scopes) (_ :: rest) =
+-  entryExhaustGo preludeDecls scopes rest
+-entryExhaustGo _ [] (_ :: _) = ""
++entryExhaust rtD coreD sibling mods = match last mods
++  None => ""
++  Some (_, prog) =>
++    exhaustToLinesWith
++      (importedCtorDeclsLast coreD sibling mods mods ++ (rtD ++ coreD))
++      prog
+diff --git a/compiler/types/invocation_basis.mdk b/compiler/types/invocation_basis.mdk
+index 89d855da9..9a625a04e 100644
+--- a/compiler/types/invocation_basis.mdk
++++ b/compiler/types/invocation_basis.mdk
+@@ -1,5 +1,5 @@
+ import frontend.ast.{
+-  TabKey, Ns(..), TyConOrigin(..), tabKeyOf, tabKeyEq, lookupTab
++  TabKey, Ns(..), TyConOrigin(..), tabKeyOf, tabKeyEq, tabKeyName, lookupTab
+ }
+ import types.tc_types.{
+   TcEnv(..), ModuleCtx(..), InvocationView(..), PublishedInvocationView(..),
+@@ -15,7 +15,7 @@ import types.capability_manifest.{
+   ManifestSelector(..), EntryKey, InvocationProtocol(..)
+ }
+ import support.ordmap.{OrdMap, omEmpty, omInsert, omLookup}
+-import support.util.{listLen, maxI}
++import support.util.{listLen, maxI, reverseL}
+ import list.{get, range}
+ import map as IdMap
+ 
+@@ -163,6 +163,61 @@ paramPolaritiesIn tab key
+   | tabKeyEq key (tabKeyOf NsType OriginBuiltin "Array") = Some [PInv]
+   | otherwise = lookupTab key tab
+ 
++-- `paramPolaritiesIn` over the table's name index (`dataParamPolarityIdxRef`):
++-- only the entries spelled like [key] are scanned, in table order, so the
++-- answer is the first match of the full table.
++export
++paramPolaritiesByName : OrdMap (List (TabKey, List Polarity)) ->
++  TabKey ->
++  Option (List Polarity)
++paramPolaritiesByName idx key
++  | tabKeyEq key refKey = Some [PInv]
++  | tabKeyEq key arrayKey = Some [PInv]
++  | otherwise = lookupTab key (optionOr [] (omLookup (tabKeyName key) idx))
++
++refKey : TabKey
++refKey = tabKeyOf NsType OriginBuiltin "Ref"
++
++arrayKey : TabKey
++arrayKey = tabKeyOf NsType OriginBuiltin "Array"
++
++-- The one whole-table writer for `dataParamPolarityRef`: it keeps the name index
++-- in step with the list.
++export
++setPolarityTable : ModuleCtx -> List (TabKey, List Polarity) -> Unit
++setPolarityTable mctx tab =
++  mctx.mcCells.dataParamPolarityRef := tab
++  mctx.mcCells.dataParamPolarityIdxRef :=
++    fold pushIndexed omEmpty (reverseL tab)
++
++-- Prepend one entry, so it shadows an older entry for the same type.
++export
++pushPolarityEntry : ModuleCtx -> (TabKey, List Polarity) -> Unit
++pushPolarityEntry mctx entry =
++  mctx.mcCells.dataParamPolarityRef :=
++    entry :: mctx.mcCells.dataParamPolarityRef.value
++  mctx.mcCells.dataParamPolarityIdxRef :=
++    pushIndexed mctx.mcCells.dataParamPolarityIdxRef.value entry
++
++-- Prepend [entries] in order, ahead of the current table.
++export
++pushPolarityEntries : ModuleCtx -> List (TabKey, List Polarity) -> Unit
++pushPolarityEntries mctx entries =
++  mctx.mcCells.dataParamPolarityRef :=
++    entries ++ mctx.mcCells.dataParamPolarityRef.value
++  mctx.mcCells.dataParamPolarityIdxRef :=
++    fold
++      pushIndexed
++      mctx.mcCells.dataParamPolarityIdxRef.value
++      (reverseL entries)
++
++pushIndexed : OrdMap (List (TabKey, List Polarity)) ->
++  (TabKey, List Polarity) ->
++  OrdMap (List (TabKey, List Polarity))
++pushIndexed idx entry =
++  let name = tabKeyName (fst entry)
++  omInsert name (entry :: optionOr [] (omLookup name idx)) idx
++
+ export
+ frozenInvocationOps : (DriveOutputs -> InvocationOps) ->
+   DriveOutputs ->
+diff --git a/compiler/types/prelude_interface.mdk b/compiler/types/prelude_interface.mdk
+index 90283a5ee..f92773425 100644
+--- a/compiler/types/prelude_interface.mdk
++++ b/compiler/types/prelude_interface.mdk
+@@ -196,6 +196,7 @@ thawInterface _ctx pi =
+     universeCtorPop = Ref (spMap thawScheme pi.piCtorPop),
+     universeRecordPop = Ref (spMap zonkRecord pi.piRecordPop),
+     builtinClassesRef = Ref pi.piBuiltinClasses,
++    accOracleRef = Ref None,
+     crossModuleFunPredicateSlotsRef =
+       Ref (mapSlots zonkSlot pi.piFunPredicateSlots),
+     crossModuleFunPredicateSlotsQualRef =
+diff --git a/compiler/types/tc_decls.mdk b/compiler/types/tc_decls.mdk
+index 6ae6af2ff..d9d3f9ec1 100644
+--- a/compiler/types/tc_decls.mdk
++++ b/compiler/types/tc_decls.mdk
+@@ -123,6 +123,7 @@ import types.tc_unify.{
+   namedArgDomains,
+   freshVars,
+ }
++import types.invocation_basis.{setPolarityTable}
+ import types.tc_decls_variance.{
+   declEnvPolarityChain,
+   inferParamPolarities,
+@@ -613,8 +614,7 @@ declEnvSeedDataUniverse mctx mid envs =
+   -- MISS here is fail-SILENT in the same direction the kind half is (an absent
+   -- row makes `unifyN`'s variance gate abstain, i.e. today's leniency) — it can
+   -- lose a rejection, never manufacture one.
+-  mctx.mcCells.dataParamPolarityRef :=
+-    optionOr [] (omLookup mid envs.dePolaritiesBefore)
++  setPolarityTable mctx (optionOr [] (omLookup mid envs.dePolaritiesBefore))
+   -- The ATOM-GUARANTEE half of the same seed, read under the same
+   -- key.  A MISS here is fail-LOUD, not fail-silent like the two above: an
+   -- absent row reads as "this declaration guarantees nothing", which is the
+diff --git a/compiler/types/tc_decls_variance.mdk b/compiler/types/tc_decls_variance.mdk
+index 1530a6c78..8d94414b1 100644
+--- a/compiler/types/tc_decls_variance.mdk
++++ b/compiler/types/tc_decls_variance.mdk
+@@ -40,7 +40,11 @@ import support.ordmap.{
+ }
+ import support.util.{anyList, filterList, listLen, reverseL, zipL}
+ import list.{indexed, sortOn}
+-import types.invocation_basis.{paramPolaritiesIn}
++import types.invocation_basis.{
++  paramPolaritiesIn,
++  pushPolarityEntries,
++  pushPolarityEntry,
++}
+ import support.scc.{tarjanSCCs}
+ 
+ -- ── the VARIANCE seed chain (#1098, #1121) ────────────────────
+@@ -358,8 +362,7 @@ recordParamPolarities : ModuleCtx ->
+   Unit
+ recordParamPolarities mctx o name pols =
+   let entry = (tyTabKey o name, map publishedPolarity pols)
+-  mctx.mcCells.dataParamPolarityRef :=
+-    entry :: mctx.mcCells.dataParamPolarityRef.value
++  pushPolarityEntry mctx entry
+ 
+ -- Per-parameter variance, inferred from constructor field occurrences.  Mirrors
+ -- the kind pass's shape: one pass over `payloadAstTypes`, positional result.
+@@ -557,7 +560,7 @@ seedParamPolarityFixpointScoped mctx ds allDs =
+   let full = declEnvPolarityEntriesFix cur fresh
+   let keyIndex = tabKeyIndex (declPolarityKeys ds)
+   let kept = filterList (e => tabKeyIndexHas keyIndex (fst e)) full
+-  mctx.mcCells.dataParamPolarityRef := kept ++ cur
++  pushPolarityEntries mctx kept
+ 
+ declHasPolarityEntry : OrdMap (List TabKey) -> Decl -> Bool
+ declHasPolarityEntry index d = match declPolarityKeys [d]
+diff --git a/compiler/types/tc_mark.mdk b/compiler/types/tc_mark.mdk
+index d0e231110..ee7a1ec90 100644
+--- a/compiler/types/tc_mark.mdk
++++ b/compiler/types/tc_mark.mdk
+@@ -120,9 +120,11 @@ import frontend.name_scope.{
+   NameRung(..),
+   NameScope,
+   NameTarget(..),
++  PreludeNames,
+   bareBinding,
+   importedSurfaces,
+-  nameScopeOf,
++  nameScopeWith,
++  preludeNamesOf,
+ }
+ import types.tc_foreign.{
+   declExternNames,
+@@ -719,7 +721,8 @@ scopeClassesOf siblings units =
+     subj <- subjectOf siblings mid
+     map (decls => (subj, decls)) (lookupAssoc subj units)
+   let viewsOf mid = withSubjectView prelude byMid (subjectUnit mid)
+-  let scopeOf unit = scopeOfUnit (viewsOf (fst unit)) outer unit
++  let outerNames = preludeNamesOf outer
++  let scopeOf unit = scopeOfUnit (viewsOf (fst unit)) outerNames unit
+   let scopes =
+     omFromPairs (map scopeOf (filterList (not << isCoreUnit) units)) omEmpty
+   mid n => match omLookup mid scopes
+@@ -730,18 +733,18 @@ isCoreUnit : (String, List Decl) -> Bool
+ isCoreUnit (mid, _) = mid == "core"
+ 
+ scopeOfUnit : OrdMap ModuleExports ->
+-  ModuleExports ->
++  PreludeNames ->
+   (String, List Decl) ->
+   (String, NameScope)
+ scopeOfUnit byMid outer (mid, decls) = (mid, unitScope byMid outer decls)
+ 
+-unitScope : OrdMap ModuleExports -> ModuleExports -> List Decl -> NameScope
++unitScope : OrdMap ModuleExports -> PreludeNames -> List Decl -> NameScope
+ unitScope byMid prelude decls =
+   let written = writtenImportsOf decls
+-  nameScopeOf
++  nameScopeWith
++    prelude
+     written
+     (flatMap (importedSurfaces (mid => omLookup mid byMid)) written)
+-    prelude
+ 
+ scopeClassOf : Option NameBinding -> ScopeClass
+ scopeClassOf (Some (Bound RungPrelude _)) = ScopeOther
+diff --git a/compiler/types/tc_module.mdk b/compiler/types/tc_module.mdk
+index 03856529c..093143fab 100644
+--- a/compiler/types/tc_module.mdk
++++ b/compiler/types/tc_module.mdk
+@@ -140,7 +140,7 @@ import types.tc_grants.{
+ }
+ import types.tc_state.{
+   callUOblsWindow, checkRunResidue, currentScopeStore, dynAtIfSome, envAtIfSome,
+-  freshModuleCtx, mctxAt, plainModuleSeed, seedCheckRun, wMark, wWindow
++  freshModuleCtx, mctxAt, plainModuleSeed, seedCheckRunOver, wMark, wWindow
+ }
+ import types.tc_solve_check.{
+   callOblsWindow, checkCallObligationsU, checkSigVarGoals,
+@@ -3019,7 +3019,9 @@ checkModuleFullDiags gctx mid seedVars accData accAll prog =
+   -- wildcard.  The `dataEnv` overlay takes `…LastWins` — opposite order, same rule,
+   -- because that consumer is last-write-wins.  See `importedCtorTypeDeclsFirstWins`.
+   let runSeed =
+-    seedCheckRun
++    seedCheckRunOver
++      gctx.crossRun
++      accData
+       (prog
+         ++ importedCtorTypeDeclsFirstWins
+           prog
+@@ -3029,8 +3031,7 @@ checkModuleFullDiags gctx mid seedVars accData accAll prog =
+           gctx
+           prog
+           (declEnvsOrdOf mid declEnvsHere)
+-          declEnvsHere.deModules
+-        ++ accData)
++          declEnvsHere.deModules)
+   -- Pass the cumulative full impl universe (core + earlier modules) as implDecls.
+   -- It feeds the dispatch-index/key tables and the impl-body inference
+   -- universe alike, matching the eval path's elabModuleStamp (which passes
+diff --git a/compiler/types/tc_state.mdk b/compiler/types/tc_state.mdk
+index 9967c7946..a864543d1 100644
+--- a/compiler/types/tc_state.mdk
++++ b/compiler/types/tc_state.mdk
+@@ -29,13 +29,21 @@ import types.tc_types.{
+   TcEnv(..), TraceSink(..), Windowed(..), StampCtx, UObligation
+ }
+ import map.{Map(..)}
+-import list.{take}
++import list.{drop, take}
+ import types.evidence.{EvidenceBinderId(..), ScopeId(..)}
+ import types.scopes.{
+   DefaultBodyIdentity(..), ScopeCursor(..), ScopeOwner(..), ScopeStore
+ }
+ import types.scopes as Scopes
+-import frontend.exhaust.{buildOracle, builtinOracle}
++import frontend.exhaust.{
++  OracleAcc,
++  buildOracle,
++  buildOracleOver,
++  builtinOracle,
++  oracleAccEmpty,
++  oracleAccExtend,
++}
++import support.util.{listLen}
+ import support.ordmap.{omEmpty, omInsert, OrdMap}
+ import types.registry.{mregEmpty, regEmpty, spEmpty, spFromFloor}
+ import types.runtime_types.{emptyBinderTypes}
+@@ -75,6 +83,33 @@ seedCheckRun oracleDecls = CheckRunSeed {
+   crsWarnings = [],
+ }
+ 
++-- `seedCheckRun (front ++ accData)`, for the accumulated data decls [accData] of this
++-- drive's modules so far.  The tables of `accData` are kept in the drive's `CrossRun`
++-- and grown by the decls each module adds after the ones already covered, instead of
++-- being rebuilt from the whole prefix for every module.  A drive's `accData` only ever
++-- grows by appending; a list shorter than the covered prefix starts over.
++export
++seedCheckRunOver : CrossRun -> List Decl -> List Decl -> CheckRunSeed
++seedCheckRunOver cross accData front = CheckRunSeed {
++  crsOracle = buildOracleOver (accOracleOf cross accData) front,
++  crsWarnings = [],
++}
++
++accOracleOf : CrossRun -> List Decl -> OracleAcc
++accOracleOf cross accData =
++  let n = listLen accData
++  let acc = match cross.accOracleRef.value
++    Some (covered, tables) =>
++      if covered == n then
++        tables
++      else if covered < n then
++        oracleAccExtend tables (drop covered accData)
++      else
++        oracleAccExtend oracleAccEmpty accData
++    None => oracleAccExtend oracleAccEmpty accData
++  cross.accOracleRef := Some (n, acc)
++  acc
++
+ -- Builds [ctx]'s record, with the two module tables the drain reads taken from
+ -- [saved], the record current when the drain began: the stamp context holds no
+ -- module's tables of its own (`StampCtx`).  Returns that record, which the walk that
+@@ -579,6 +614,7 @@ freshCrossRun ctors = CrossRun {
+   universeCtorPop = Ref (spFromFloor ctors),
+   universeRecordPop = Ref spEmpty,
+   builtinClassesRef = Ref emptyBuiltinClasses,
++  accOracleRef = Ref None,
+   crossModuleFunPredicateSlotsRef = Ref [],
+   crossModuleFunPredicateSlotsQualRef = Ref [],
+   crossModuleFunConstraintDeclaredRef = Ref [],
+@@ -793,6 +829,7 @@ freshModuleCells seed mid = ModuleCells {
+   fieldOwnersRef = Ref omEmpty,
+   dataParamKindsRef = Ref [],
+   dataParamNameIndexRef = Ref omEmpty,
++  dataParamPolarityIdxRef = Ref omEmpty,
+   dataParamPolarityRef = Ref [],
+   dataParamRowAtomsRef = Ref [],
+   aliasTableRef = Ref [],
+diff --git a/compiler/types/tc_types.mdk b/compiler/types/tc_types.mdk
+index 188079a94..f912a6667 100644
+--- a/compiler/types/tc_types.mdk
++++ b/compiler/types/tc_types.mdk
+@@ -106,6 +106,7 @@ import types.runtime_types.{
+ }
+ import frontend.exhaust.{
+   Oracle,
++  OracleAcc,
+ }
+ import types.capability_manifest.{
+   EntryKey(..), ManifestSelector, ManifestRequest, CapabilityManifest
+@@ -1415,6 +1416,9 @@ public export data CrossRun = CrossRun {
+   -- B-4 (#1318): one cross-run row per function, one carrier element per dictionary
+   -- slot.  The bare table deliberately stores `PSArgsUnknown`; only the source-exact
+   -- qualified table may transport signature-instantiation vectors across modules.
++  -- The exhaustiveness oracle's tables over the first N accumulated data decls of this
++  -- drive (`accData` of `checkModuleFullDiags`), grown by the decls each later module adds.
++  accOracleRef : Ref (Option (Int, OracleAcc)),
+   crossModuleFunPredicateSlotsRef : Ref (List (String, List PredicateSlot)),
+   crossModuleFunPredicateSlotsQualRef : Ref (List ((String, String), List PredicateSlot)),
+   crossModuleFunConstraintDeclaredRef : Ref (List (String, CDeclaredPrefix)),
+@@ -1968,6 +1972,7 @@ public export data ModuleCells = ModuleCells {
+   fieldOwnersRef : Ref (OrdMap (List String)),
+   dataParamKindsRef : Ref (List (TabKey, List Kind)),
+   dataParamNameIndexRef : Ref (OrdMap (List (TabKey, List Kind))),  -- #2158: dataParamKindsRef's rows bucketed by `tabKeyName`, each bucket in the list's order (`tabNameIndex`), kept in lockstep at every write site (freshModuleCtx / declEnvSeedDataUniverse / recordParamKinds) so `noImplHintFor`'s bare-name membership test and a head's kind lookup (`kindScopeOf`) are O(log n) instead of an O(n) scan. Same bare-name semantics as `tabHasName` — collapses TkIdent/TkBare and module identity by design (#1111 A-2.3), not a stricter key.
++  dataParamPolarityIdxRef : Ref (OrdMap (List (TabKey, List Polarity))),  -- `dataParamPolarityRef`'s entries by bare type name, in table order; written only through `setPolarityTable`/`pushPolarityEntry`/`pushPolarityEntries`
+   dataParamPolarityRef : Ref (List (TabKey, List Polarity)),  -- #1119 D-2: `dataParamKindsRef`'s VARIANCE twin — same key, same prepend/first-match discipline.  Read ONLY through `paramPolaritiesOf` (which seeds the two write channels).
+   dataParamRowAtomsRef : Ref (List (TabKey, List (List Atom))),  -- #2110: the ATOM-GUARANTEE twin of the two above — per KRow parameter, the atoms this declaration charges at EVERY occurrence of that parameter.  Read ONLY through `paramRowAtomsOf`.
+   aliasTableRef : Ref (List (TabKey, (List String, Ty))),
+diff --git a/compiler/types/tc_unify.mdk b/compiler/types/tc_unify.mdk
+index d315476b1..123366069 100644
+--- a/compiler/types/tc_unify.mdk
++++ b/compiler/types/tc_unify.mdk
+@@ -199,7 +199,7 @@ import types.target_profile.{hostLabels}
+ import types.disposition.{MethodDisposition(..)}
+ import list.{drop, replicate}
+ import support.ordmap.{omHasKey, omInsert, omLookup}
+-import types.invocation_basis.{paramPolaritiesIn}
++import types.invocation_basis.{paramPolaritiesByName}
+ import types.effect_infer.{recordEffect, typeAuthority}
+ import types.effect_solver as EffectSolver
+ import types.scopes as Scopes
+@@ -1486,7 +1486,7 @@ paramVarianceGuard dyn hd b1 b2
+ -- entry would be a second, unkeyed source of the same fact.
+ paramPolaritiesOf : ModuleCtx -> TabKey -> Option (List Polarity)
+ paramPolaritiesOf mctx key =
+-  paramPolaritiesIn mctx.mcCells.dataParamPolarityRef.value key
++  paramPolaritiesByName mctx.mcCells.dataParamPolarityIdxRef.value key
+ 
+ unifyVars : DynCtx -> Ref Tyvar -> Ref Tyvar -> Unit
+ unifyVars dyn c1 c2 =

@@ -1,5 +1,5 @@
 import frontend.ast.{
-  TabKey, Ns(..), TyConOrigin(..), tabKeyOf, tabKeyEq, lookupTab
+  TabKey, Ns(..), TyConOrigin(..), tabKeyOf, tabKeyEq, tabKeyName, lookupTab
 }
 import types.tc_types.{
   TcEnv(..), ModuleCtx(..), InvocationView(..), PublishedInvocationView(..),
@@ -15,7 +15,7 @@ import types.capability_manifest.{
   ManifestSelector(..), EntryKey, InvocationProtocol(..)
 }
 import support.ordmap.{OrdMap, omEmpty, omInsert, omLookup}
-import support.util.{listLen, maxI}
+import support.util.{listLen, maxI, reverseL}
 import list.{get, range}
 import map as IdMap
 
@@ -162,6 +162,61 @@ paramPolaritiesIn tab key
   | tabKeyEq key (tabKeyOf NsType OriginBuiltin "Ref") = Some [PInv]
   | tabKeyEq key (tabKeyOf NsType OriginBuiltin "Array") = Some [PInv]
   | otherwise = lookupTab key tab
+
+-- `paramPolaritiesIn` over the table's name index (`dataParamPolarityIdxRef`):
+-- only the entries spelled like [key] are scanned, in table order, so the
+-- answer is the first match of the full table.
+export
+paramPolaritiesByName : OrdMap (List (TabKey, List Polarity)) ->
+  TabKey ->
+  Option (List Polarity)
+paramPolaritiesByName idx key
+  | tabKeyEq key refKey = Some [PInv]
+  | tabKeyEq key arrayKey = Some [PInv]
+  | otherwise = lookupTab key (optionOr [] (omLookup (tabKeyName key) idx))
+
+refKey : TabKey
+refKey = tabKeyOf NsType OriginBuiltin "Ref"
+
+arrayKey : TabKey
+arrayKey = tabKeyOf NsType OriginBuiltin "Array"
+
+-- The one whole-table writer for `dataParamPolarityRef`: it keeps the name index
+-- in step with the list.
+export
+setPolarityTable : ModuleCtx -> List (TabKey, List Polarity) -> Unit
+setPolarityTable mctx tab =
+  mctx.mcCells.dataParamPolarityRef := tab
+  mctx.mcCells.dataParamPolarityIdxRef :=
+    fold pushIndexed omEmpty (reverseL tab)
+
+-- Prepend one entry, so it shadows an older entry for the same type.
+export
+pushPolarityEntry : ModuleCtx -> (TabKey, List Polarity) -> Unit
+pushPolarityEntry mctx entry =
+  mctx.mcCells.dataParamPolarityRef :=
+    entry :: mctx.mcCells.dataParamPolarityRef.value
+  mctx.mcCells.dataParamPolarityIdxRef :=
+    pushIndexed mctx.mcCells.dataParamPolarityIdxRef.value entry
+
+-- Prepend [entries] in order, ahead of the current table.
+export
+pushPolarityEntries : ModuleCtx -> List (TabKey, List Polarity) -> Unit
+pushPolarityEntries mctx entries =
+  mctx.mcCells.dataParamPolarityRef :=
+    entries ++ mctx.mcCells.dataParamPolarityRef.value
+  mctx.mcCells.dataParamPolarityIdxRef :=
+    fold
+      pushIndexed
+      mctx.mcCells.dataParamPolarityIdxRef.value
+      (reverseL entries)
+
+pushIndexed : OrdMap (List (TabKey, List Polarity)) ->
+  (TabKey, List Polarity) ->
+  OrdMap (List (TabKey, List Polarity))
+pushIndexed idx entry =
+  let name = tabKeyName (fst entry)
+  omInsert name (entry :: optionOr [] (omLookup name idx)) idx
 
 export
 frozenInvocationOps : (DriveOutputs -> InvocationOps) ->
