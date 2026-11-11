@@ -640,8 +640,9 @@ source per unit of work**:
     constructor switch). **EMIT-ONLY**: it lives in `lowerProgramEmitWith` (called by the four
     LLVM emit drivers — `llvm_emit_main`/`_modules_main`/`_gaps_main`/`_typed_main`), NOT
     the shared `lowerProgramWithFacts` that `core_ir_main`/`core_ir_eval` use — because the
-    tree-walker evaluates a record to a by-name `VRecord` and matches `PRec` by label, so
-    a positional `PCon` must never reach it (core_ir/eval gates stay 20/20 byte-identical).
+    tree-walker evaluates a record to a by-name `VRecord`, and a positional `PCon` cannot
+    match a `VRecord` value at all, so it must never reach it (core_ir/eval gates stay
+    20/20 byte-identical).
     **B: PRec 43→0 + field-cluster ~80→0 = 127 events. B TOTAL 215 → 88.** Fixtures
     `pat_record` (→34), `pat_record_partial` (→12), `pat_record_variant` (→311),
     byte-identical native/oracle (164/164 llvm gate; typed 33, modules 5 all green).
