@@ -56,6 +56,11 @@ stdoutReason =
 -- reason.  An effectful extern in no table and not here is drift.
 refusedOnRun : List (String, String)
 refusedOnRun = [
+  ("stdioOpenRaw", stdioReason),
+  ("stdioTryReadRaw", stdioReason),
+  ("stdioTryWriteRaw", stdioReason),
+  ("stdioFdRaw", stdioReason),
+  ("stdioReleaseRaw", stdioReason),
   ("processTryReadRaw", execReason),
   ("processTryWriteRaw", execReason),
   ("processStreamFdRaw", execReason),
@@ -105,6 +110,10 @@ refusedOnRun = [
 execReason : String
 execReason =
   "`run` refuses subprocess execution on purpose; `medaka build` provides it"
+
+stdioReason : String
+stdioReason =
+  "`run` refuses the process stdio byte channel on purpose: the channel takes over the descriptors that carry `run`'s own output; `medaka build` provides it"
 
 netReason : String
 netReason =

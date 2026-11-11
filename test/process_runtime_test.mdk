@@ -32,6 +32,7 @@ fixture dir name modes =
     "-I\{underRoot "runtime"}",
     underRoot "runtime/medaka_rt.c",
     underRoot "runtime/medaka_process.c",
+    underRoot "runtime/medaka_stdio.c",
     underRoot "test/process_runtime_fixtures/\{name}.c",
     "-lgc",
     "-lm",
@@ -88,6 +89,28 @@ test "real process owner and launch tickets retain resources through failures" =
     ],
     fixture dir "submission" [None, Some "gc", Some "signal", Some "wait"],
   ])
+
+test "stdio channel pins, repoints and restores descriptors and refuses misuse" =
+  withScratchDir (dir => fixture dir "stdio_channel" [None])
+
+test "typed stdio channel externs build natively and explicitly refuse eval and wasm" = withScratchDir
+  (dir =>
+    let source = underRoot "test/process_runtime_fixtures/stdio_typed.mdk"
+    let compiler = underRoot "medaka"
+    let binary = "\{dir}/stdio_typed"
+    expectAll [
+      expectSpawnOk compiler ["check", source],
+      expectSpawnOk compiler ["build", source, "-o", binary],
+      expectSpawnOk binary [],
+      expectSpawnFails
+        compiler
+        ["run", source]
+        "the stdio byte channel is unavailable in eval",
+      expectSpawnFails
+        compiler
+        ["check", "--target", "wasm", source]
+        "the stdio byte channel is unavailable on wasm",
+    ])
 
 test "submission controls reject missing roots and GC-active construction" = withScratchDir
   (dir =>

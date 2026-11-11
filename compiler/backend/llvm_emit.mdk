@@ -2798,6 +2798,36 @@ emitNetExtern e env "processStreamFdRaw" args = match emitArgs e env args
     emit e (rtLine e r "i64" "mdk_process_stream_fd" (i64Ops [a, b]))
     (r, LTCon)
   _ => panic "llvm: processStreamFdRaw takes 2 arguments"
+emitNetExtern e env "stdioOpenRaw" args = match emitArgs e env args
+  [a] =>
+    let r = freshReg e
+    emit e (rtLine e r "i64" "mdk_stdio_open" (i64Ops [a]))
+    (r, LTCon)
+  _ => panic "llvm: stdioOpenRaw takes 1 arguments"
+emitNetExtern e env "stdioTryReadRaw" args = match emitArgs e env args
+  [a, b] =>
+    let r = freshReg e
+    emit e (rtLine e r "i64" "mdk_stdio_try_read" (i64Ops [a, b]))
+    (r, LTCon)
+  _ => panic "llvm: stdioTryReadRaw takes 2 arguments"
+emitNetExtern e env "stdioTryWriteRaw" args = match emitArgs e env args
+  [a, b, c, d] =>
+    let r = freshReg e
+    emit e (rtLine e r "i64" "mdk_stdio_try_write" (i64Ops [a, b, c, d]))
+    (r, LTCon)
+  _ => panic "llvm: stdioTryWriteRaw takes 4 arguments"
+emitNetExtern e env "stdioFdRaw" args = match emitArgs e env args
+  [a, b] =>
+    let r = freshReg e
+    emit e (rtLine e r "i64" "mdk_stdio_fd" (i64Ops [a, b]))
+    (r, LTCon)
+  _ => panic "llvm: stdioFdRaw takes 2 arguments"
+emitNetExtern e env "stdioReleaseRaw" args = match emitArgs e env args
+  [a] =>
+    let r = freshReg e
+    emit e (rtLine e r "i64" "mdk_stdio_release" (i64Ops [a]))
+    (r, LTCon)
+  _ => panic "llvm: stdioReleaseRaw takes 1 arguments"
 emitNetExtern e env "netResolve" args = match emitArgs e env args
   [h] =>
     let r = freshReg e

@@ -2479,12 +2479,15 @@ clangLinkTimed job libFlags provObj perfOn tLink0 =
       -- prelude functions into user code without LTO.  Proven output-identical
       -- inline-vs-prebuilt by test/diff_compiler_prelude_obj.sh.
       let preludeObj = preludeObjOf ()
-      let processInput = archiveProcessRuntime cc rtC optFlag gcCflags tmpDir
+      let processInput = do
+        process <- archiveRuntimeUnit cc rtC optFlag gcCflags tmpDir "process"
+        stdio <- archiveRuntimeUnit cc rtC optFlag gcCflags tmpDir "stdio"
+        Ok [process, stdio]
       let objInputs process =
         if preludeObj == "" then
-          [llPath, rtInput, process]
+          [llPath, rtInput] ++ process
         else
-          [llPath, preludeObj, rtInput, process]
+          [llPath, preludeObj, rtInput] ++ process
       -- `--stamp-build`'s provenance object, LAST so it overrides the weak,
       -- empty definitions medaka_rt.c contributes; "" (the default) leaves the
       -- input list byte-identical to the unstamped one.
@@ -2521,30 +2524,32 @@ clangLinkTimed job libFlags provObj perfOn tLink0 =
         Err e => buildErr "error: linking \{inputAbs} failed\n\{e}"
         Ok _ => buildOk "built \{inputAbs} -> \{outPath}"
 
--- Only a strong process API reference extracts this archive member. The runtime's
+-- Only a strong process API reference extracts a process archive member, and
+-- likewise a stdio API reference for the stdio member. The runtime's
 -- weak startup hook then initializes it before Medaka code; unrelated programs
 -- retain neither the worker nor its queue. Keep the member native so the system
 -- archiver needs no LLVM bitcode plugin, including on installed toolchains.
-archiveProcessRuntime : String ->
+archiveRuntimeUnit : String ->
   String ->
   String ->
   List String ->
   String ->
+  String ->
   <IO> Result String String
-archiveProcessRuntime cc rtC optFlag gcCflags tmpDir =
-  let processC = joinPath (dirOf rtC) "medaka_process.c"
-  let processObj = joinPath tmpDir "process.o"
-  let processLib = joinPath tmpDir "process.a"
+archiveRuntimeUnit cc rtC optFlag gcCflags tmpDir unit =
+  let unitC = joinPath (dirOf rtC) "medaka_\{unit}.c"
+  let unitObj = joinPath tmpDir "\{unit}.o"
+  let unitLib = joinPath tmpDir "\{unit}.a"
   let args =
     [optFlag, "-pthread"]
       ++ gcSectionsCflags
       ++ gcCflags
-      ++ ["-c", processC, "-o", processObj]
+      ++ ["-c", unitC, "-o", unitObj]
   do
     _ <- runCommandOk cc args
-    match runCommandOk "ar" ["rcs", processLib, processObj]
-      Ok _ => Ok processLib
-      Err _ => Ok processObj
+    match runCommandOk "ar" ["rcs", unitLib, unitObj]
+      Ok _ => Ok unitLib
+      Err _ => Ok unitObj
 
 -- A link against libgc.a that fails is retried once against the shared library,
 -- so an archive this toolchain cannot link (non-PIC, or another compiler's LTO
