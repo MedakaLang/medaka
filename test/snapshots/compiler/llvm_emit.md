@@ -1,5 +1,5 @@
 # META
-source_lines=14402
+source_lines=14415
 stages=DESUGAR,MARK
 # SOURCE
 import backend.native_call_plan.{
@@ -2943,6 +2943,19 @@ emitVmExtern e env "vmRunInt" args = match emitArgs e env args
     emit e (rtLine e result "i64" "mdk_vm_run_int" (i64Ops [program, entry]))
     (result, LTCon)
   _ => gapE e "vmRunInt takes two arguments"
+emitVmExtern e env "vmRunScalar" args = match emitArgs e env args
+  [program, entry, kind] =>
+    let result = freshReg e
+    emit
+      e
+      (rtLine
+        e
+        result
+        "i64"
+        "mdk_vm_run_scalar"
+        (i64Ops [program, entry, kind]))
+    (result, LTCon)
+  _ => gapE e "vmRunScalar takes three arguments"
 emitVmExtern e _ name _ = gapE e ("unsupported VM extern " ++ name)
 
 -- Hashable per-type hashers.
@@ -14927,6 +14940,7 @@ runtimeName e symbol = optionOr "" (externRuntimeKey e.externFacts symbol)
 (DTypeSig false "emitVmExtern" (TyFun (TyCon "Emit") (TyFun (TyApp (TyCon "OrdMap") (TyTuple (TyCon "String") (TyCon "LTy"))) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "CExpr")) (TyTuple (TyCon "String") (TyCon "LTy")))))))
 (DFunDef false "emitVmExtern" ((PVar "e") (PVar "env") (PLit (LString "vmLoadObject")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "bytes")) () (EBlock (DoLet false false (PVar "result") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "result")) (ELit (LString "i64"))) (ELit (LString "mdk_vm_load_object"))) (EApp (EVar "i64Ops") (EListLit (EVar "bytes")))))) (DoExpr (ETuple (EVar "result") (EVar "LTCon"))))) (arm PWild () (EApp (EApp (EVar "gapE") (EVar "e")) (ELit (LString "vmLoadObject takes one argument"))))))
 (DFunDef false "emitVmExtern" ((PVar "e") (PVar "env") (PLit (LString "vmRunInt")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "program") (PVar "entry")) () (EBlock (DoLet false false (PVar "result") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "result")) (ELit (LString "i64"))) (ELit (LString "mdk_vm_run_int"))) (EApp (EVar "i64Ops") (EListLit (EVar "program") (EVar "entry")))))) (DoExpr (ETuple (EVar "result") (EVar "LTCon"))))) (arm PWild () (EApp (EApp (EVar "gapE") (EVar "e")) (ELit (LString "vmRunInt takes two arguments"))))))
+(DFunDef false "emitVmExtern" ((PVar "e") (PVar "env") (PLit (LString "vmRunScalar")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "program") (PVar "entry") (PVar "kind")) () (EBlock (DoLet false false (PVar "result") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "result")) (ELit (LString "i64"))) (ELit (LString "mdk_vm_run_scalar"))) (EApp (EVar "i64Ops") (EListLit (EVar "program") (EVar "entry") (EVar "kind")))))) (DoExpr (ETuple (EVar "result") (EVar "LTCon"))))) (arm PWild () (EApp (EApp (EVar "gapE") (EVar "e")) (ELit (LString "vmRunScalar takes three arguments"))))))
 (DFunDef false "emitVmExtern" ((PVar "e") PWild (PVar "name") PWild) (EApp (EApp (EVar "gapE") (EVar "e")) (EBinOp "++" (ELit (LString "unsupported VM extern ")) (EVar "name"))))
 (DTypeSig false "emitBitBin" (TyFun (TyCon "Emit") (TyFun (TyApp (TyCon "OrdMap") (TyTuple (TyCon "String") (TyCon "LTy"))) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "CExpr")) (TyTuple (TyCon "String") (TyCon "LTy")))))))
 (DFunDef false "emitBitBin" ((PVar "e") (PVar "env") (PVar "sym") (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "a") (PVar "b")) () (EBlock (DoLet false false (PVar "x") (EApp (EApp (EVar "untagInt") (EVar "e")) (EVar "a"))) (DoLet false false (PVar "y") (EApp (EApp (EVar "untagInt") (EVar "e")) (EVar "b"))) (DoLet false false (PVar "r") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "r")) (ELit (LString "i64"))) (EVar "sym")) (EApp (EVar "i64Ops") (EListLit (EVar "x") (EVar "y")))))) (DoExpr (ETuple (EApp (EApp (EVar "tagInt") (EVar "e")) (EVar "r")) (EVar "LTInt"))))) (arm PWild () (EApp (EVar "panic") (EBinOp "++" (EBinOp "++" (ELit (LString "llvm: ")) (EVar "sym")) (ELit (LString " takes two arguments")))))))
@@ -17382,6 +17396,7 @@ runtimeName e symbol = optionOr "" (externRuntimeKey e.externFacts symbol)
 (DTypeSig false "emitVmExtern" (TyFun (TyCon "Emit") (TyFun (TyApp (TyCon "OrdMap") (TyTuple (TyCon "String") (TyCon "LTy"))) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "CExpr")) (TyTuple (TyCon "String") (TyCon "LTy")))))))
 (DFunDef false "emitVmExtern" ((PVar "e") (PVar "env") (PLit (LString "vmLoadObject")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "bytes")) () (EBlock (DoLet false false (PVar "result") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "result")) (ELit (LString "i64"))) (ELit (LString "mdk_vm_load_object"))) (EApp (EVar "i64Ops") (EListLit (EVar "bytes")))))) (DoExpr (ETuple (EVar "result") (EVar "LTCon"))))) (arm PWild () (EApp (EApp (EVar "gapE") (EVar "e")) (ELit (LString "vmLoadObject takes one argument"))))))
 (DFunDef false "emitVmExtern" ((PVar "e") (PVar "env") (PLit (LString "vmRunInt")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "program") (PVar "entry")) () (EBlock (DoLet false false (PVar "result") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "result")) (ELit (LString "i64"))) (ELit (LString "mdk_vm_run_int"))) (EApp (EVar "i64Ops") (EListLit (EVar "program") (EVar "entry")))))) (DoExpr (ETuple (EVar "result") (EVar "LTCon"))))) (arm PWild () (EApp (EApp (EVar "gapE") (EVar "e")) (ELit (LString "vmRunInt takes two arguments"))))))
+(DFunDef false "emitVmExtern" ((PVar "e") (PVar "env") (PLit (LString "vmRunScalar")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "program") (PVar "entry") (PVar "kind")) () (EBlock (DoLet false false (PVar "result") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "result")) (ELit (LString "i64"))) (ELit (LString "mdk_vm_run_scalar"))) (EApp (EVar "i64Ops") (EListLit (EVar "program") (EVar "entry") (EVar "kind")))))) (DoExpr (ETuple (EVar "result") (EVar "LTCon"))))) (arm PWild () (EApp (EApp (EVar "gapE") (EVar "e")) (ELit (LString "vmRunScalar takes three arguments"))))))
 (DFunDef false "emitVmExtern" ((PVar "e") PWild (PVar "name") PWild) (EApp (EApp (EVar "gapE") (EVar "e")) (EBinOp "++" (ELit (LString "unsupported VM extern ")) (EVar "name"))))
 (DTypeSig false "emitBitBin" (TyFun (TyCon "Emit") (TyFun (TyApp (TyCon "OrdMap") (TyTuple (TyCon "String") (TyCon "LTy"))) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "CExpr")) (TyTuple (TyCon "String") (TyCon "LTy")))))))
 (DFunDef false "emitBitBin" ((PVar "e") (PVar "env") (PVar "sym") (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "a") (PVar "b")) () (EBlock (DoLet false false (PVar "x") (EApp (EApp (EVar "untagInt") (EVar "e")) (EVar "a"))) (DoLet false false (PVar "y") (EApp (EApp (EVar "untagInt") (EVar "e")) (EVar "b"))) (DoLet false false (PVar "r") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "r")) (ELit (LString "i64"))) (EVar "sym")) (EApp (EVar "i64Ops") (EListLit (EVar "x") (EVar "y")))))) (DoExpr (ETuple (EApp (EApp (EVar "tagInt") (EVar "e")) (EVar "r")) (EVar "LTInt"))))) (arm PWild () (EApp (EVar "panic") (EBinOp "++" (EBinOp "++" (ELit (LString "llvm: ")) (EVar "sym")) (ELit (LString " takes two arguments")))))))

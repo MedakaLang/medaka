@@ -13,6 +13,22 @@ import test_process.{medakaBin, medakaRoot, withScratchDir, boundedVerb}
 import test.{Expectation, expectEach, expectTextContainsAll, fail, pass}
 import string.{contains, startsWith}
 
+test "VM scalar entry requires explicit internal access" = withScratchDir
+  (tmp =>
+    let path = "\{tmp}/vm_entry.mdk"
+    match writeFile path "execute p = vmRunScalar p 0 0\nmain = 42\n"
+      Err reason => fail reason
+      Ok _ => match spawn ["check", path]
+        Err reason => fail reason
+        Ok (code, output) =>
+          if code /= 1 || not (contains "internal-only primitive" output) then
+            fail "VM entry escaped internal access checking: \{output}"
+          else match spawn ["check", "--allow-internal", path]
+            Ok (0, _) => pass
+            Ok (_, output) =>
+              fail "allowed VM entry did not typecheck: \{output}"
+            Err reason => fail reason)
+
 -- Run a command; stdout then stderr, as the script's `2>&1` read them.
 runWith : String ->
   List String ->

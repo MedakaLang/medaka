@@ -671,6 +671,22 @@ UPPER "String"
 UPPER "Int"
 NEWLINE
 EXTERN
+IDENT "vmRunScalar"
+COLON
+UPPER "VmProgram"
+ARROW
+UPPER "Int"
+ARROW
+UPPER "Int"
+ARROW
+LT
+UPPER "IO"
+GT
+UPPER "Result"
+UPPER "String"
+UPPER "String"
+NEWLINE
+EXTERN
 IDENT "setAbortReport"
 COLON
 UPPER "String"

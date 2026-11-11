@@ -150,17 +150,20 @@ helpers; generic array elements remain opaque words. Allocation results return
 to the VM stack before another instruction. A native call counts as one VM
 instruction; the step limit does not preempt work inside an admitted C leaf.
 
-`enter.c` exposes the internal `vmLoadObject` and `vmRunInt` operations. A
+`enter.c` exposes the internal `vmLoadObject`, `vmRunInt`, and `vmRunScalar` operations. A
 collector-scanned opaque `VmProgram` handle owns the loaded program after its
 temporary C root is released. Dropping the handle permits collection; no global
 handle registry or manual language-level disposal is required. Loading copies
 and validates the ByteBlock, then initializes the program before publishing it.
 
 The compiled `vm_main` and `vm_modules_main` probes use the real prelude and
-require a checked built-in `Int` entry type before interpreting the returned
-word. Bool and Unit share tagged representations with Int, so the native boundary
-alone cannot establish that source-level fact. These internal operations are not
-provided by the tree evaluator or Wasm.
+require a checked builtin scalar entry type before interpreting the returned
+word. The compiler supplies that result kind to `vmRunScalar`; native headers
+alone cannot establish it because immediate and boxed representations overlap.
+The probes render values as `eval.ppValue` does: raw String/Char text, lowercase
+Bool, and `()` for Unit. They are value probes, not the shipping CLI auto-print
+route, which suppresses Unit. `compileVmInt` retains its stricter Int contract.
+These internal operations are not provided by the tree evaluator or Wasm.
 
 A closed-program BCO can contain definitions from multiple source modules.
 Functions retain their mangled names, and artifact-local type names retain their

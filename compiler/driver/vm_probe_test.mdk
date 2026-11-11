@@ -1,4 +1,6 @@
-import driver.vm_probe.{compileVmInt, runObject}
+import driver.vm_probe.{
+  compileVmInt, compileVmScalar, runObject, runScalarObject
+}
 import frontend.ast.{Decl}
 import frontend.parser.{parse}
 import frontend.desugar.{desugar}
@@ -24,6 +26,52 @@ execute runtime core sources = do
     core
     (map ((owner, source) => (owner, desugar (parse source))) sources)
   runObject object
+
+executeScalar : List Decl -> List Decl -> String -> <IO> Result String String
+executeScalar runtime core source = do
+  object <- compileVmScalar runtime core [("sample", desugar (parse source))]
+  runScalarObject object
+
+test "VM value results preserve their checked builtin scalar type" = withPrelude
+  (runtime core =>
+    expectAll
+      (map
+        ((source, expected) =>
+          expectEqual (Ok expected) (executeScalar runtime core source))
+        [
+          ("main = 42", "42"),
+          ("main = True", "true"),
+          ("main = False", "false"),
+          ("main = ()", "()"),
+          ("main = 1.5", "1.5"),
+          ("main = \"Aé🐟\"", "Aé🐟"),
+          ("main = '🐟'", "🐟"),
+          ("main = u8Truncate 255", "255"),
+          ("main = u16Truncate 65535", "65535"),
+          ("main = u32Truncate 4294967295", "4294967295"),
+          ("main = u64Truncate (-1)", "18446744073709551615"),
+          ("main = i32Truncate (-2147483648)", "-2147483648"),
+          (
+            "main = i64FromBits (u64ShiftLeft (u64Truncate 1) 63)",
+            "-9223372036854775808",
+          ),
+        ]))
+
+test "VM scalar result proof rejects aggregate and shadowed builtin types" = withPrelude
+  (runtime core =>
+    expectAll
+      (map
+        (source => expectTrue (match executeScalar runtime core source
+          Err reason => contains "builtin scalar main result" reason
+          Ok _ => False))
+        [
+          "main = [1, 2]",
+          "main = (1, True)",
+          "main x = x",
+          "data Int = LocalInt\nmain = LocalInt",
+          "data Float = LocalFloat\nmain = LocalFloat",
+          "data String = LocalString\nmain = LocalString",
+        ]))
 
 test "VM probe executes typed arithmetic and recursion with the real prelude" = withPrelude
   (runtime core => expectAll [
