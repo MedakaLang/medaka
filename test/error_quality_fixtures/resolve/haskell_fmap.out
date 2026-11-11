@@ -5,3 +5,4 @@ error: test/error_quality_fixtures/resolve/haskell_fmap.mdk:1:16: unbound variab
   |
 1 | main = println (fmap (x => x + 1) [1, 2, 3])
   |                 ^
+  help: did you mean `map`?

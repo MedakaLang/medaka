@@ -5,3 +5,4 @@ error: test/error_quality_fixtures/typecheck/do_bind_nested_explicit_andthen.mdk
   |
 15 |   x <- andThen badBool (y => Ok 1)
   |                ^
+  help: convert the `Bool` to a `List` first

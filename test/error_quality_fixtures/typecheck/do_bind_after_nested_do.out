@@ -5,3 +5,4 @@ error: test/error_quality_fixtures/typecheck/do_bind_after_nested_do.mdk:17:7: t
   |
 17 |   x <- badBool
   |        ^
+  help: bind a plain `Bool` with `let` instead of `<-`

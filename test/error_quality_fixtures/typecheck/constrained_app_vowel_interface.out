@@ -5,3 +5,4 @@ error: test/error_quality_fixtures/typecheck/constrained_app_vowel_interface.mdk
   |
 7 | main = println (use (x => x))
   |                     ^
+  help: `a Int` is a value whose type implements `Eff`, and `Int` is not

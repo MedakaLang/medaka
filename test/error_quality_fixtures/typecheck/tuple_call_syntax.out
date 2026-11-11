@@ -9,3 +9,4 @@ error: test/error_quality_fixtures/typecheck/tuple_call_syntax.mdk:2:7: no impl 
   |
 2 | main = println (add(1, 2))
   |        ^
+  help: Medaka calls functions with spaces, not parentheses: `add(1, 2)` passes the single tuple `(1, 2)`; did you mean `add 1 2`?

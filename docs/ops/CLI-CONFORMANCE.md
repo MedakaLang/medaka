@@ -243,6 +243,9 @@ verb (`sh test/cli_conformance_census.sh`, "usage-error exit code + stream" and
 > **stderr carries everything else** — diagnostics, usage errors, unknown-flag rejections,
 > warnings, progress, timing.
 >
+> A plain-text diagnostic carrying a `help` ends with a `  help: <text>` line after its caret block;
+> under `--json` the same text is the diagnostic's `help` field.
+>
 > **Under `--json`, the answer channel carries exactly one JSON document and nothing else.**
 > For fifteen verbs the answer channel is stdout. `medaka run` is the single deliberate
 > exception: its stdout belongs to the user program, so `run --json`'s envelope goes to

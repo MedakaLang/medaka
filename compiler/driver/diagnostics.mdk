@@ -420,13 +420,13 @@ ppDiagCliSrc src file diag = ppDiagCliLines (srcLinesArr src) file diag
 -- kept it.  One renderer, one normalisation, and no call site can be missed.
 export
 ppDiagCliLines : SrcLines -> String -> Diag -> String
-ppDiagCliLines srcLines file (Diag sev _ msg (Some (Loc _ sl sc _ _)) _ _) =
+ppDiagCliLines srcLines file (Diag sev _ msg (Some (Loc _ sl sc _ _)) help _) =
   let header =
     "\{ppSeverity sev}: \{displayPath file}:\{intToString sl}:\{intToString sc}: \{msg}"
   match nthLineArr srcLines sl
-    None => header
+    None => header ++ helpLine help
     Some lineText =>
-      "\{header}\n  |\n\{intToString sl} | \{lineText}\n  | \{spaces sc}^"
+      "\{header}\n  |\n\{intToString sl} | \{lineText}\n  | \{spaces sc}^\{helpLine help}"
 -- An unlocated diagnostic keeps `<unknown location>` in the POSITION
 -- a `file:L:C:` would occupy, but takes the severity prefix like every other
 -- human diagnostic — so `grep -E '^(error|warning):'` over stderr finds ALL of
@@ -434,8 +434,14 @@ ppDiagCliLines srcLines file (Diag sev _ msg (Some (Loc _ sl sc _ _)) _ _) =
 -- duplicate-definition error genuinely has none (`resolve.dupErr` hard-codes
 -- `None` because `dataRecordNames`/`ctorNames` return bare `List String` and the
 -- `Decl` carries no `Loc` at all), and `--json` still reports `"range":null`.
-ppDiagCliLines _ _ (Diag sev _ msg None _ _) =
-  "\{ppSeverity sev}: <unknown location>: \{msg}"
+ppDiagCliLines _ _ (Diag sev _ msg None help _) =
+  "\{ppSeverity sev}: <unknown location>: \{msg}\{helpLine help}"
+
+-- The structured `help` as a trailing line of the plain output, as `--json`
+-- carries it in its `help` field; absent when the diagnostic has none.
+helpLine : Option String -> String
+helpLine None = ""
+helpLine (Some h) = "\n  help: \{h}"
 
 -- #2544 (M4): render the residual an elaboration returned — the `run`/`build`
 -- verbs and the emit driver's #2089 gate print these where they would otherwise print a
