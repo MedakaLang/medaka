@@ -1,0 +1,4 @@
+fr : Ref (Int -> Int)
+fr = Ref (x => x + 1)
+
+main = println ((!fr) 41)

@@ -1414,6 +1414,15 @@ collectionDoc open_ close_ loc es =
   else
     delimitedPieces open_ close_ forced ps
 
+-- An operand that prints with its own leading `-`: after a prefix `-` it would
+-- lex as the line comment `--`, so the operand is parenthesised.
+startsWithMinus : Expr -> Bool
+startsWithMinus e = match stripLocE e
+  EUnOp op _ _ => op == "-"
+  ENumLit n _ _ => n < 0
+  ELit l => isNegLit l
+  _ => False
+
 printExpr : Int -> Expr -> Doc
 printExpr minPrec e =
   let ep = exprPrec e
@@ -1444,7 +1453,11 @@ printExprRaw _ (ELet _ isf pat rhs e2) = printELet isf pat rhs e2
 printExprRaw _ (ELetGroup bindings body) = letRecInDoc bindings body
 printExprRaw _ (EIf c t e) = printIf c t e
 printExprRaw _ (EBinOp op l r rf) = printBinOp (EBinOp op l r rf)
-printExprRaw _ (EUnOp op e _) = Cat (text op) (printExpr precUnary e)
+printExprRaw _ (EUnOp op e _) =
+  if op == "-" && startsWithMinus e then
+    Cat (text op) (Cat (text "(") (Cat (printExpr precUnary e) (text ")")))
+  else
+    Cat (text op) (printExpr precUnary e)
 printExprRaw _ (EFieldAccess e f _) =
   Cat (printExpr precPostfix e) (Cat (text ".") (text f))
 printExprRaw loc (ERecordCreate n fs) =
@@ -2124,7 +2137,8 @@ printAppSpine : Expr -> Doc
 printAppSpine e = match collectApp [] e
   (head, []) => printExpr precApp head
   (head, args) =>
-    let headD = printExpr precApp head
+    -- A prefix-operator head keeps its parens: `!fr 41` reads as `!(fr 41)`.
+    let headD = printExpr precPostfix head
     let ps = argPiecesIndexed head args
     if appHugsLast e && not (anyCommented ps) then
       let initOuts = pieceDocs noSep (argPiecesIndexed head (initOf args))
