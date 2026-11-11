@@ -293,3 +293,18 @@ test "host query plans preserve boxed clocks and tagged sleep durations" =
         ("monotonicSec", ReturnWord),
         ("sleepMs", ReturnUnit),
       ])
+
+test "native scalar untagging requires the exact source head" = expectAll [
+  rejects
+    "native conversion disagrees with source type"
+    [{ spec | arguments = [UntagChar, UnboxFloat] }]
+    [row]
+    [prototype]
+    [("probe", shape)],
+  rejects
+    "native conversion disagrees with source type"
+    [{ spec | arguments = [UntagBool, UnboxFloat] }]
+    [row]
+    [prototype]
+    [("probe", shape)],
+]
