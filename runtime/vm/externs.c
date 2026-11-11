@@ -3,6 +3,7 @@
 #include "number.h"
 #include "opcodes.h"
 #include "../medaka_abi.h"
+#include "../medaka_runtime.h"
 #include <string.h>
 
 static int mdk_vm_native_float(mdk_vm_word value, double *result) {
@@ -28,21 +29,17 @@ static int mdk_vm_native_array(mdk_vm_word value, int characters) {
 }
 
 static int mdk_vm_native_list(mdk_vm_word value, int strings) {
-  if (!mdk_vm_list(value)) return 0;
-  if (strings) while (value != MDK_TAG_NIL * 2 + 1) {
-    const mdk_vm_word *cell = (const mdk_vm_word *)(uintptr_t)value;
-    if (!mdk_vm_string(cell[1])) return 0;
-    value = cell[2];
-  }
-  return 1;
+  return strings ? mdk_vm_string_list(value) : mdk_vm_list(value);
 }
 
 static int mdk_vm_native_word(mdk_vm_word value, const char *head) {
+  if (!strcmp(head, "Unit")) return value == 1;
   if (!strcmp(head, "Int")) return (value & 1) != 0;
   if (!strcmp(head, "Char")) return mdk_vm_native_char(value);
   if (!strcmp(head, "Bool")) return value == 1 || value == 3;
   if (!strcmp(head, "String")) return mdk_vm_string(value);
   if (!strcmp(head, "Array")) { size_t length; return mdk_vm_array(value, &length); }
+  if (!strcmp(head, "ByteBlock")) { size_t length; return mdk_vm_byteblock(value, &length); }
   if (!strcmp(head, "List")) return mdk_vm_native_list(value, 0);
   /* Polymorphic array elements are opaque words, never native callbacks. */
   return !strcmp(head, "a");
@@ -65,6 +62,14 @@ static int mdk_vm_native_blit(const mdk_vm_word *args) {
   return from >= 0 && to >= 0 && count >= 0 &&
       (uint64_t)from <= source && (uint64_t)to <= destination &&
       (uint64_t)count <= source - (size_t)from && (uint64_t)count <= destination - (size_t)to;
+}
+
+static int mdk_vm_native_byteblock_span(mdk_vm_word block, mdk_vm_word offset,
+                                        mdk_vm_word count) {
+  size_t length;
+  long long start = (offset - 1) / 2, size = (count - 1) / 2;
+  return mdk_vm_byteblock(block, &length) && start >= 0 && size >= 0 &&
+      (uint64_t)start <= length && (uint64_t)size <= length - (size_t)start;
 }
 
 static int mdk_vm_native_tag(long long value, const char *head, mdk_vm_word *result) {

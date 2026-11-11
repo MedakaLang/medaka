@@ -1,10 +1,11 @@
 import backend.bc_isa.{valueKinds, opcodeNamed, representationAllowed}
 import backend.bc_emit_state.{EmitFault(..), EmitState}
-import backend.bc_frames.{FramedNode, FrameRead}
+import backend.bc_frames.{FramedNode, FrameRead, FrameAccess(..), ChildRole(..)}
 import types.runtime_types.{RuntimeType(..), binderRowIn}
-import frontend.ast.{Lit(..), BinderId(..)}
+import frontend.ast.{Lit(..), BinderId(..), isTaggedFixedHead}
 import ir.core_ir.{CExpr(..)}
 import list.{findIndex}
+import map as M
 import string.{toUpper}
 
 literalHead : CExpr -> Option String
@@ -44,6 +45,21 @@ operandHead state node = match node.source
       row <- binderRowIn (Some !state.binderTypes) (BinderId owner ordinal)
       scalarHead row.brType
     _ => None
+  CApp _ arguments _ => do
+    head <- match node.children
+      (AppHead, head) :: _ => Some head
+      _ => None
+    symbol <- match (head.source, head.reads)
+      (CVar _ _, [read]) => match (read : FrameRead).access
+        GlobalName symbol => Some symbol
+        _ => None
+      _ => None
+    (arity, result) <- M.get symbol !state.runtimeResults
+    if length arguments == arity then match kindOf result
+      Ok _ => Some result
+      Err _ => None
+    else
+      None
   _ => literalHead node.source
 
 export
@@ -66,9 +82,9 @@ binaryFramed state op tag left right = do
           "primitive"
           "binary operation has no scalar representation evidence")
   let compatible node evidence = match (node : FramedNode).source
-    CLit _ => literalCompatible head node.source
+    CLit _ => literalCompatible op head node.source
     _ => match evidence
-      Some actual => actual == head
+      Some actual => representationCompatible op head actual
       None => True
   if compatible left l && compatible right r then
     binaryPrimitive op head left.source right.source
@@ -114,13 +130,22 @@ kindOf tag =
     None =>
       Err (EmitFault "primitive" ("unknown scalar representation: " ++ tag))
 
-literalCompatible : String -> CExpr -> Bool
-literalCompatible tag value = match literalHead value
+representationCompatible : String -> String -> String -> Bool
+representationCompatible op tag actual =
+  if actual == tag then
+    True
+  else if tag == "Int" && isTaggedFixedHead actual then match binaryName op
+    Some ("EQ" | "NE" | "LT" | "LE" | "GT" | "GE") => True
+    _ => False
+  else
+    False
+
+literalCompatible : String -> String -> CExpr -> Bool
+literalCompatible op tag value = match literalHead value
   None => True
   Some head =>
-    head == tag
-      || head == "Int"
-        && (tag == "U8" || tag == "U16" || tag == "U32" || tag == "I32")
+    representationCompatible op tag head
+      || head == "Int" && isTaggedFixedHead tag
 
 binaryName : String -> Option String
 binaryName "+" = Some "ADD"
@@ -155,7 +180,7 @@ binaryPrimitive op tag left right = do
           "primitive"
           "binary operation has no scalar representation evidence")
   kind <- kindOf head
-  if literalCompatible head left && literalCompatible head right then
+  if literalCompatible op head left && literalCompatible op head right then
     Ok ()
   else
     Err

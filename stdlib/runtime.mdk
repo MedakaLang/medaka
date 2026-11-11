@@ -295,9 +295,10 @@ extern sliceError : Int -> Int -> a
 extern stashRunStdout : String -> Unit
 extern enableRunStdoutFlush : Unit -> Unit
 
--- Internal compiler probes must establish the selected entry's Int result type.
-extern vmLoadObject : ByteBlock -> <IO> Result String VmProgram
+-- Internal probes must prove the entry result type: Int or the supplied builtin scalar kind.
+extern vmLoadObject : ByteBlock -> List String -> <IO> Result String VmProgram
 extern vmRunInt : VmProgram -> Int -> <IO> Result String Int
+extern vmRunScalar : VmProgram -> Int -> Int -> <IO> Result String String
 
 -- Internal: hands the C runtime the human note and the `--json` envelope
 -- template an abort prints.  Not for general use: it only stores both
@@ -1148,3 +1149,24 @@ extern processTryWriteRaw : Process p ->
 extern processStreamFdRaw : Process p ->
   Int ->
   <Exec p> Result (Int, Int, String) Int
+
+-- A lease on the process's stdin/stdout byte channel; `stdioOpenRaw` is the
+-- only producer and `stdioReleaseRaw` ends it. Err payloads are
+-- (kind, errno, message); kinds are listed in `runtime/medaka_stdio.h`.
+export extern data StdioToken
+
+extern stdioOpenRaw : Unit ->
+  <Stdin, Stdout> Result (Int, Int, String) StdioToken
+extern stdioTryReadRaw : StdioToken ->
+  Int ->
+  <Stdin> Result (Int, Int, String) (Option ByteBlock)
+extern stdioTryWriteRaw : StdioToken ->
+  ByteBlock ->
+  Int ->
+  Int ->
+  <Stdout> Result (Int, Int, String) (Option Int)
+extern stdioFdRaw : StdioToken ->
+  Int ->
+  <Stdin, Stdout> Result (Int, Int, String) Int
+extern stdioReleaseRaw : StdioToken ->
+  <Stdin, Stdout> Result (Int, Int, String) Unit

@@ -4,6 +4,7 @@
 declare noalias align 8 ptr @mdk_alloc(i64) allockind("alloc,zeroed") allocsize(0) "alloc-family"="mdk_gc"
 declare noalias align 8 ptr @mdk_alloc_atomic(i64) allockind("alloc,uninitialized") allocsize(0) "alloc-family"="mdk_gc"
 declare i64 @__mdk_apply(i64, i64, ptr nocapture readonly)
+declare ptr @mdk_array_alloc(i64)
 declare void @mdk_oob() noreturn
 declare void @mdk_oob_at(i64) noreturn
 declare void @mdk_oob_msg(i64) noreturn
@@ -170,6 +171,11 @@ declare i64 @mdk_process_dispose(i64)
 declare i64 @mdk_process_try_read(i64, i64, i64)
 declare i64 @mdk_process_try_write(i64, i64, i64, i64)
 declare i64 @mdk_process_stream_fd(i64, i64)
+declare i64 @mdk_stdio_open(i64)
+declare i64 @mdk_stdio_try_read(i64, i64)
+declare i64 @mdk_stdio_try_write(i64, i64, i64, i64)
+declare i64 @mdk_stdio_fd(i64, i64)
+declare i64 @mdk_stdio_release(i64)
 declare i64 @mdk_net_resolve(i64)
 declare i64 @mdk_net_tcp_connect(i64, i64)
 declare i64 @mdk_net_tcp_listen(i64, i64)
@@ -223,8 +229,9 @@ declare i64 @mdk_wall_time_sec(i64)
 declare i64 @mdk_monotonic_sec(i64)
 declare void @mdk_sleep_ms(i64)
 declare i64 @mdk_alloc_bytes(i64)
-declare i64 @mdk_vm_load_object(i64)
+declare i64 @mdk_vm_load_object(i64, i64)
 declare i64 @mdk_vm_run_int(i64, i64)
+declare i64 @mdk_vm_run_scalar(i64, i64, i64)
 declare void @mdk_stash_run_stdout(i64)
 declare void @mdk_set_abort_report(i64, i64)
 declare void @mdk_enable_run_stdout_flush(i64)

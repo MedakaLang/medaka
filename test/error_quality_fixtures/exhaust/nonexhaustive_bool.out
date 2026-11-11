@@ -5,3 +5,4 @@ warning: test/error_quality_fixtures/exhaust/nonexhaustive_bool.mdk:2:13: non-ex
   |
 2 | describe b = match b
   |              ^
+  help: add a `False => ...` arm or a `_` wildcard

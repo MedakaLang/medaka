@@ -136,7 +136,7 @@ test "formatting a byte-pinned file answers an error, not edits" = withScratchDi
 
 import array as A
 import compiler_cli_test_support.{
-  boundedInTree, chompNewlines, summarizeSweep, sweepUnits
+  between, boundedInTree, chompNewlines, summarizeSweep, sweepUnits
 }
 import fs.{mkdirAll}
 import json.{
@@ -2070,16 +2070,6 @@ toolGoldens () = match readFile "\{medakaRoot ()}/test/lsp_bless.sh"
 
 isName : String -> Bool
 isName l = l /= "" && not (startsWith "#" l)
-
-between : String -> String -> List String -> List String
-between _ _ [] = []
-between from to (l :: rest) =
-  if startsWith from l then untilLine to rest else between from to rest
-
-untilLine : String -> List String -> List String
-untilLine _ [] = []
-untilLine to (l :: rest) =
-  if startsWith to l then [] else l :: untilLine to rest
 
 -- | The goldens the rows above read, each once. Three rows share the B.10.3
 -- session dump, so the list is deduplicated before it is compared.

@@ -9,3 +9,4 @@ error: test/error_quality_fixtures/typecheck/record_missing_field.mdk:2:16: no i
   |
 2 | main = println (debug (Person { name = "Alice" }))
   |                 ^
+  help: add `deriving Debug` to `Person` or write `impl Debug Person`

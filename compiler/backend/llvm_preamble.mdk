@@ -128,6 +128,7 @@ runtimeDecls = [
     ["i64"]
     " allockind(\"alloc,uninitialized\") allocsize(0) \"alloc-family\"=\"mdk_gc\"",
   fn "i64" "__mdk_apply" ["i64", "i64", "ptr"],
+  fn "ptr" "mdk_array_alloc" ["i64"],
   noReturn "mdk_oob" [],
   -- #1787: the same coded E-INDEX-OOB abort, carrying the offending index (raw
   -- i64, as in @mdk_slice_oob) so the message matches what `run` prints.
@@ -310,6 +311,11 @@ runtimeDecls = [
   fn "i64" "mdk_process_try_read" ["i64", "i64", "i64"],
   fn "i64" "mdk_process_try_write" ["i64", "i64", "i64", "i64"],
   fn "i64" "mdk_process_stream_fd" ["i64", "i64"],
+  fn "i64" "mdk_stdio_open" ["i64"],
+  fn "i64" "mdk_stdio_try_read" ["i64", "i64"],
+  fn "i64" "mdk_stdio_try_write" ["i64", "i64", "i64", "i64"],
+  fn "i64" "mdk_stdio_fd" ["i64", "i64"],
+  fn "i64" "mdk_stdio_release" ["i64"],
   fn "i64" "mdk_net_resolve" ["i64"],
   fn "i64" "mdk_net_tcp_connect" ["i64", "i64"],
   fn "i64" "mdk_net_tcp_listen" ["i64", "i64"],
@@ -363,8 +369,9 @@ runtimeDecls = [
   fn "i64" "mdk_monotonic_sec" ["i64"],
   fn "void" "mdk_sleep_ms" ["i64"],
   fn "i64" "mdk_alloc_bytes" ["i64"],
-  fn "i64" "mdk_vm_load_object" ["i64"],
+  fn "i64" "mdk_vm_load_object" ["i64", "i64"],
   fn "i64" "mdk_vm_run_int" ["i64", "i64"],
+  fn "i64" "mdk_vm_run_scalar" ["i64", "i64", "i64"],
   fn "void" "mdk_stash_run_stdout" ["i64"],
   fn "void" "mdk_set_abort_report" ["i64", "i64"],
   fn "void" "mdk_enable_run_stdout_flush" ["i64"],

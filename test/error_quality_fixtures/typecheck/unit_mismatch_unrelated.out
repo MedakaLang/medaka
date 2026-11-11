@@ -13,3 +13,4 @@ error: test/error_quality_fixtures/typecheck/unit_mismatch_unrelated.mdk:4:16: `
   |
 4 | k b = if b then 1 else ()
   |                 ^
+  help: 

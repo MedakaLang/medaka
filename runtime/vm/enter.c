@@ -1,13 +1,21 @@
 #include "enter.h"
 #include "object.h"
 #include "value.h"
+#include "number.h"
+#include "opcodes.h"
 #include "../medaka_runtime.h"
 #include <gc.h>
 #include <stdio.h>
 #include <stdint.h>
+#include <inttypes.h>
+#include <string.h>
 
 static const char handle_identity;
-typedef struct { const void *identity; mdk_vm_program *program; } program_handle;
+typedef struct {
+  const void *identity;
+  mdk_vm_program *program;
+  long long arguments;
+} program_handle;
 static const mdk_vm_limits limits = {64000000, 4000000, 1000000000};
 
 static long long error(const char *reason) {
@@ -21,21 +29,28 @@ static long long fault_result(const char *phase, const mdk_vm_fault *fault) {
   return error(message);
 }
 
-long long mdk_vm_load_object(long long bytes) {
+long long mdk_vm_load_object(long long bytes, long long arguments) {
   long long *block = mdk_vm_cell(bytes, 2);
   if (!block || block[0] != MDK_BYTEBLOCK_TAG || block[1] < 0 ||
       (uint64_t)block[1] > GC_size(block) - 2 * sizeof(*block))
     return error("invalid VM bytecode buffer");
+  if (!mdk_vm_string_list(arguments)) return error("invalid VM program arguments");
   mdk_vm_fault fault;
   mdk_vm_program *program = mdk_vm_load(block + 2, (size_t)block[1], &fault);
   if (!program) return fault_result("load", &fault);
-  if (!mdk_vm_initialize(program, limits, &fault)) {
+  struct mdk_args_scope scope;
+  mdk_args_scope_enter(&scope, arguments);
+  int initialized = mdk_vm_initialize(program, limits, &fault);
+  mdk_args_scope_leave(&scope);
+  GC_reachable_here(arguments);
+  if (!initialized) {
     mdk_vm_program_destroy(program);
     return fault_result("initialize", &fault);
   }
   program_handle *handle = mdk_alloc(sizeof(*handle));
   handle->identity = &handle_identity;
   handle->program = program;
+  handle->arguments = arguments;
   /* The scanned handle now owns reachability; no permanent C root remains. */
   mdk_vm_program_destroy(program);
   long long result = mdk_ok((long long)(uintptr_t)handle);
@@ -43,8 +58,8 @@ long long mdk_vm_load_object(long long bytes) {
   return result;
 }
 
-long long mdk_vm_run_int(long long word, long long entry) {
-  program_handle *handle = (program_handle *)mdk_vm_cell(word, 2);
+static long long run_entry(long long word, long long entry, mdk_vm_result *value) {
+  program_handle *handle = (program_handle *)mdk_vm_cell(word, 3);
   if (!handle || handle->identity != &handle_identity)
     return error("invalid VM program handle");
   mdk_vm_program *program = handle->program;
@@ -54,12 +69,70 @@ long long mdk_vm_run_int(long long word, long long entry) {
   if (!(entry & 1) || entry < 1 || (uint64_t)((entry - 1) / 2) > UINT32_MAX)
     return error("invalid VM entry index");
   mdk_vm_fault fault;
-  mdk_vm_result value = {0};
-  int ok = mdk_vm_run(program, (uint32_t)((entry - 1) / 2), limits, &value, &fault);
+  struct mdk_args_scope scope;
+  mdk_args_scope_enter(&scope, handle->arguments);
+  int ok = mdk_vm_run(program, (uint32_t)((entry - 1) / 2), limits, value, &fault);
+  mdk_args_scope_leave(&scope);
   GC_reachable_here(handle);
   if (!ok) return fault_result("run", &fault);
+  return 0;
+}
+
+long long mdk_vm_run_int(long long word, long long entry) {
+  mdk_vm_result value = {0};
+  long long failure = run_entry(word, entry, &value);
+  if (failure) return failure;
   /* The compiler must prove main : Int; tagging alone cannot distinguish Bool. */
   long long result = (value.value & 1) ? mdk_ok(value.value) : error("VM entry did not return an Int");
+  mdk_vm_result_destroy(&value);
+  return result;
+}
+
+
+static long long scalar_text(unsigned kind, mdk_vm_word value) {
+  extern long long mdk_int_to_string(long long);
+  extern long long mdk_float_to_string(double);
+  extern long long mdk_char_to_str(long long);
+  if (kind == MDK_BC_KIND_STRING) return mdk_vm_string(value) ? value : 0;
+  if (kind == MDK_BC_KIND_UNIT) return value == 1 ? mdk_runtime_string("()") : 0;
+  if (kind == MDK_BC_KIND_BOOL)
+    return value == 1 ? mdk_runtime_string("false") : value == 3 ? mdk_runtime_string("true") : 0;
+  if (kind == MDK_BC_KIND_CHAR) {
+    if (!(value & 1) || value < 1) return 0;
+    uint64_t code = (uint64_t)value >> 1;
+    if (code > 0x10ffff || (code >= 0xd800 && code <= 0xdfff)) return 0;
+    return mdk_char_to_str(value);
+  }
+  uint64_t bits;
+  if (!mdk_vm_number_bits(kind, value, &bits)) return 0;
+  if (kind == MDK_BC_KIND_FLOAT) {
+    double number;
+    memcpy(&number, &bits, sizeof(number));
+    return mdk_float_to_string(number);
+  }
+  if (kind == MDK_BC_KIND_U64 || kind == MDK_BC_KIND_I64) {
+    char text[32];
+    if (kind == MDK_BC_KIND_U64) snprintf(text, sizeof(text), "%" PRIu64, bits);
+    else {
+      int64_t number;
+      memcpy(&number, &bits, sizeof(number));
+      snprintf(text, sizeof(text), "%" PRId64, number);
+    }
+    return mdk_runtime_string(text);
+  }
+  return mdk_int_to_string(value);
+}
+
+long long mdk_vm_run_scalar(long long word, long long entry, long long tagged_kind) {
+  if (!(tagged_kind & 1) || tagged_kind < 1 ||
+      (uint64_t)((tagged_kind - 1) / 2) > MDK_BC_KIND_UNIT)
+    return error("invalid VM result kind");
+  mdk_vm_result value = {0};
+  long long failure = run_entry(word, entry, &value);
+  if (failure) return failure;
+  /* The checked entry type supplies the kind; native value headers overlap. */
+  long long text = scalar_text((unsigned)((tagged_kind - 1) / 2), value.value);
+  long long result = text ? mdk_ok(text) : error("VM entry returned an invalid scalar representation");
   mdk_vm_result_destroy(&value);
   return result;
 }

@@ -1,0 +1,67 @@
+import string.{startsWith}
+
+public export data RunEngine = EvalEngine | VmEngine
+
+isSwitch : String -> Bool
+isSwitch name =
+  name == "--json"
+    || name == "--release"
+    || name == "--allow-internal"
+    || name == "--types"
+
+-- The one roster of valued flags. Each takes the next token as its value, and
+-- also has a glued `--flag=value` form. Adding a valued flag is one line here.
+valuedFlags : List String
+valuedFlags = ["--target", "--engine"]
+
+isValuedFlag : String -> Bool
+isValuedFlag name = elem name valuedFlags
+
+isGluedValued : String -> Bool
+isGluedValued name = any (flag => startsWith (flag ++ "=") name) valuedFlags
+
+-- The first positional ends flag parsing; subsequent tokens belong to the program.
+export
+runArgvFilter : List String -> List String
+runArgvFilter (name :: _ :: rest)
+  | isValuedFlag name = runArgvFilter rest
+runArgvFilter (name :: rest)
+  | isSwitch name || isGluedValued name = runArgvFilter rest
+runArgvFilter argv = argv
+
+prefixValue : String -> List String -> Option String
+prefixValue wanted = go None
+  where
+    go acc (name :: value :: rest)
+      | isValuedFlag name = go (if name == wanted then Some value else acc) rest
+    go acc (name :: rest)
+      | startsWith (wanted ++ "=") name =
+        go
+          (Some
+            (stringSlice (stringLength wanted + 1) (stringLength name) name))
+          rest
+      | isSwitch name || isGluedValued name = go acc rest
+      | otherwise = acc
+    go acc [] = acc
+
+export
+runTargetFlag : List String -> Option String
+runTargetFlag = prefixValue "--target"
+
+export
+runEngine : List String -> Result String RunEngine
+runEngine argv = match prefixValue "--engine" argv
+  None => Ok EvalEngine
+  Some "eval" => Ok EvalEngine
+  Some "vm" => Ok VmEngine
+  Some other => Err ("unknown run engine: " ++ other ++ "; expected eval or vm")
+
+export
+runFlagGiven : String -> List String -> Bool
+runFlagGiven _ [] = False
+runFlagGiven wanted (name :: _ :: rest)
+  | isValuedFlag name = runFlagGiven wanted rest
+runFlagGiven wanted (name :: rest)
+  | isSwitch name || isGluedValued name =
+    name == wanted || runFlagGiven wanted rest
+  | otherwise = False

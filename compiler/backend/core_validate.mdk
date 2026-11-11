@@ -1097,7 +1097,12 @@ scalarOperatorTagAllowed op tag =
   if scalarArithmeticOperator op then
     tag == "Int" || tag == "Float" || isFixedIntHead tag
   else if scalarComparisonOperator op then
-    tag == "Int" || tag == "Char" || isBoxed64Head tag
+    tag == "Int"
+      || tag == "Float"
+      || tag == "String"
+      || tag == "Char"
+      || isBoxed64Head tag
+      || tag == "Bool" && (op == "==" || op == "/=")
   else
     False
 

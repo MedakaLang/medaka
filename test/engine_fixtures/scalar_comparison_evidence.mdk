@@ -1,0 +1,52 @@
+hold : Int -> a -> a
+hold n x = if n == 0 then x else hold (n - 1) x
+
+same : Eq a => a -> a -> Bool
+same x y = x == y
+
+data Parity = Parity Int
+impl Eq Parity where
+  eq (Parity x) (Parity y) = x % 2 == y % 2
+
+main =
+  let nan = 0.0 / 0.0
+  println [
+    hold 2 1.5 == 2.5,
+    hold 2 1.5 /= 2.5,
+    hold 2 1.5 < 2.5,
+    hold 2 1.5 <= 2.5,
+    hold 2 1.5 > 2.5,
+    hold 2 1.5 >= 2.5,
+  ]
+  println [
+    hold 2 nan == 0.0,
+    hold 2 nan /= 0.0,
+    hold 2 nan < 0.0,
+    hold 2 nan <= 0.0,
+    hold 2 nan > 0.0,
+    hold 2 nan >= 0.0,
+  ]
+  println [
+    hold 2 (-0.0) == 0.0,
+    hold 2 (-0.0) /= 0.0,
+    hold 2 (-0.0) < 0.0,
+    hold 2 (-0.0) <= 0.0,
+    hold 2 (-0.0) > 0.0,
+    hold 2 (-0.0) >= 0.0,
+  ]
+  println [
+    hold 2 "a" == "b",
+    hold 2 "a" /= "b",
+    hold 2 "a" < "b",
+    hold 2 "a" <= "b",
+    hold 2 "a" > "b",
+    hold 2 "a" >= "b",
+  ]
+  println [hold 2 False == True, hold 2 False /= True]
+  println [
+    same nan nan,
+    same "hé🐟" "hé🐟",
+    same (Parity 1) (Parity 3),
+    Parity 1 == Parity 3,
+    hold 2 (Some 7) == Some 7,
+  ]

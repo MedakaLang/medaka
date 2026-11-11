@@ -1,11 +1,11 @@
--- #1617/#1618 BYSTANDER — the new machinery is PRESENT and nothing asserted
--- here uses it.
+-- #1617/#1618 REGRESSION REPRO — the new machinery is PRESENT, and this fixture
+-- reproduces #1618 directly. It is not a bystander; do not simplify or delete it.
 --
--- "The feature works" is what the sibling fixtures test. This one tests the
--- question no gate normally asks: is the code that has NOTHING to do with the
--- change still correct? The change adds a new head-tag bucket (`__fun__`) and
--- makes `headTyNode` peel effect rows, both of which are consulted by EVERY
--- dispatch in the program, not only by the ones that need them.
+-- "The feature works" is what the sibling fixtures test. This one asks whether
+-- code the change perturbs is still correct. The change adds a new head-tag bucket
+-- (`__fun__`) and makes `headTyNode` peel effect rows. Both are consulted by EVERY
+-- dispatch in the program, not only by the ones that need them. The impls marked
+-- "never dispatched to" below are read by acceptance, not by routing.
 --
 -- 🚨 AN EARLIER VERSION OF THIS FIXTURE COULD NOT FAIL, and an adversarial
 -- reviewer falsified it by adding ONE method to its own interface. It declared
@@ -20,14 +20,14 @@
 -- counted there would be two matches and `b` would stay undetermined — on an
 -- impl that is never dispatched to.
 --
--- 🚨 MEASURED ON THE COMMIT THAT HAD THE NARROWING (`a8a226cb`), THIS FILE
--- SEGFAULTS — and the shape of that failure is why this fixture is worth more
--- than a rejection would be. There: `check` exits 0, `run` prints the right
--- `(48, True, True)`, `build` exits 0, and the BUILT BINARY dies with
--- `E-FATAL-SIGNAL: fatal memory fault (segmentation fault)`, reproducibly. The
--- ungrounded obligation is also a missing dict parameter, so the front end
--- accepts a program the emitter then mis-elaborates. On base `aaa43716` and on
--- the amended branch all four cells agree on `(48, True, True)`.
+-- Measured on the commit that had the narrowing (`a8a226cb`), this file segfaults, and the
+-- shape of that failure is why this fixture is worth more than a rejection would be. There:
+-- `check` exits 0, `run` prints the right `(48, True, True)`, `build` exits 0, and the BUILT
+-- BINARY dies with `E-FATAL-SIGNAL: fatal memory fault (segmentation fault)`, reproducibly.
+-- The ungrounded obligation is also a missing dict parameter, so the front end accepts a
+-- program the emitter then mis-elaborates. On base `aaa43716` the program builds, but the
+-- BUILT binary segfaults (`E-FATAL-SIGNAL`, exit 139). After the #1618 fix all four cells
+-- agree on `(48, True, True)`.
 --
 -- ⚠️ THE SECOND ACCEPTANCE READER — the impl-head COUNT behind
 -- `T-AMBIGUOUS-INSTANCE` on an UNDETERMINED constraint — is NOT asserted here,
@@ -41,8 +41,8 @@
 -- `test/check_json_fixtures/impl_head_census_acceptance.mdk`, whose golden is
 -- an EMPTY diagnostics array and which `a8a226cb` reddens.
 --
--- Expected `(48, True, True)`, hand-derived slot by slot, and byte-identical to
--- what the pre-change compiler printed:
+-- Expected `(48, True, True)`, hand-derived slot by slot. The built binary on base
+-- `aaa43716` segfaulted instead (see above):
 --   1. `unwrap (Box 41)` = 41; `sz True` = 7 via `impl Sz Bool` (NOT the arrow
 --      impl, which `Bool` cannot match, and NOT the effect impl, whose head
 --      peels to `Float`); 41 + 7 = 48.

@@ -5,3 +5,4 @@ warning: test/error_quality_fixtures/exhaust/nonexhaustive_option.mdk:2:11: non-
   |
 2 | unwrap o = match o
   |            ^
+  help: add a `None => ...` arm or a `_` wildcard

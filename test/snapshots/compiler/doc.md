@@ -1,5 +1,5 @@
 # META
-source_lines=1847
+source_lines=1836
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/tools/doc.mdk — the native `medaka doc` documentation extractor.
@@ -1344,30 +1344,19 @@ mdName (ModuleDoc n _ _ _) = n
 -- extract entries + the module header, in one place so both modes see
 -- identical resolution behavior (S-doc-multimodule's per-module scheme fix
 -- included).
--- D-6 (#2306): the reference must not publish a name the RESOLVER rejects.
--- `resolve.internalExterns` is the guard list — a module that is neither part
--- of the standard library nor built with `--allow-internal` gets
--- `'<name>' is an internal-only primitive` for any of them — yet they were
--- rendered on the `runtime` page with signature and doc comment, telling the
--- reader to do something the compiler forbids.  The list is IMPORTED, not
--- copied: one source of truth, so a name added to the guard disappears from
--- the page in the same commit.  The filter applies only where the guard does
--- (the prelude-only `runtime` page), so a fixture that legitimately shows an
--- internal name on some other page is unaffected.
--- D-7 (#2432): a SECOND, doc-only exclusion list — compiler/harness internals
--- that a user program can already call (the resolver's `internalExterns`
--- guard does not cover them), so they must NOT be added to that guard: doing
--- so would reject ordinary programs (`__fallthrough__` backs every match
--- guard) and red 6 fixtures for the other 9 names (measured in #2432). This
--- list is doc-only — never imported by/into `resolve.mdk` — and only trims
--- what the reference page renders.
+-- Extern names the prelude-only `runtime` page omits, on top of the resolver's
+-- `internalExterns`. `isInternalExtern` drops an extern found in either list.
+-- `dropInternalExterns` applies that test only when `primitiveLayer` holds,
+-- so every other page keeps these names.
+-- `internalExterns` is imported, not copied: a name added to the resolver
+-- guard leaves the page in the same change. Each name here is a compiler or
+-- harness internal that the resolver does not guard. `__fallthrough__` must
+-- stay out of the resolver guard, because desugar emits it into user programs.
+-- This list is doc-only: `resolve.mdk` never imports it.
 docOnlyExcluded : List String
 docOnlyExcluded = [
   "__fallthrough__",
   "setRef",
-  "stashRunStdout",
-  "setAbortReport",
-  "enableRunStdoutFlush",
   "assertSnapshot",
   "indexError",
   "indexErrorAt",
@@ -2191,7 +2180,7 @@ docSchemesFor runtimeSrc coreSrc filename roots _rawUser =
 (DTypeSig true "mdName" (TyFun (TyCon "ModuleDoc") (TyCon "String")))
 (DFunDef false "mdName" ((PCon "ModuleDoc" (PVar "n") PWild PWild PWild)) (EVar "n"))
 (DTypeSig false "docOnlyExcluded" (TyApp (TyCon "List") (TyCon "String")))
-(DFunDef false "docOnlyExcluded" () (EListLit (ELit (LString "__fallthrough__")) (ELit (LString "setRef")) (ELit (LString "stashRunStdout")) (ELit (LString "setAbortReport")) (ELit (LString "enableRunStdoutFlush")) (ELit (LString "assertSnapshot")) (ELit (LString "indexError")) (ELit (LString "indexErrorAt")) (ELit (LString "sliceError")) (ELit (LString "debugStringLit")) (ELit (LString "debugCharLit")) (ELit (LString "buildFingerprint")) (ELit (LString "buildCommit")) (ELit (LString "buildDate"))))
+(DFunDef false "docOnlyExcluded" () (EListLit (ELit (LString "__fallthrough__")) (ELit (LString "setRef")) (ELit (LString "assertSnapshot")) (ELit (LString "indexError")) (ELit (LString "indexErrorAt")) (ELit (LString "sliceError")) (ELit (LString "debugStringLit")) (ELit (LString "debugCharLit")) (ELit (LString "buildFingerprint")) (ELit (LString "buildCommit")) (ELit (LString "buildDate"))))
 (DTypeSig false "dropInternalExterns" (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "List") (TyCon "DocEntry")) (TyApp (TyCon "List") (TyCon "DocEntry")))))
 (DFunDef false "dropInternalExterns" ((PCon "False") (PVar "entries")) (EVar "entries"))
 (DFunDef false "dropInternalExterns" ((PCon "True") (PVar "entries")) (EApp (EApp (EVar "filter") (ELam ((PVar "e")) (EApp (EVar "not") (EApp (EVar "isInternalExtern") (EVar "e"))))) (EVar "entries")))
@@ -2644,7 +2633,7 @@ docSchemesFor runtimeSrc coreSrc filename roots _rawUser =
 (DTypeSig true "mdName" (TyFun (TyCon "ModuleDoc") (TyCon "String")))
 (DFunDef false "mdName" ((PCon "ModuleDoc" (PVar "n") PWild PWild PWild)) (EVar "n"))
 (DTypeSig false "docOnlyExcluded" (TyApp (TyCon "List") (TyCon "String")))
-(DFunDef false "docOnlyExcluded" () (EListLit (ELit (LString "__fallthrough__")) (ELit (LString "setRef")) (ELit (LString "stashRunStdout")) (ELit (LString "setAbortReport")) (ELit (LString "enableRunStdoutFlush")) (ELit (LString "assertSnapshot")) (ELit (LString "indexError")) (ELit (LString "indexErrorAt")) (ELit (LString "sliceError")) (ELit (LString "debugStringLit")) (ELit (LString "debugCharLit")) (ELit (LString "buildFingerprint")) (ELit (LString "buildCommit")) (ELit (LString "buildDate"))))
+(DFunDef false "docOnlyExcluded" () (EListLit (ELit (LString "__fallthrough__")) (ELit (LString "setRef")) (ELit (LString "assertSnapshot")) (ELit (LString "indexError")) (ELit (LString "indexErrorAt")) (ELit (LString "sliceError")) (ELit (LString "debugStringLit")) (ELit (LString "debugCharLit")) (ELit (LString "buildFingerprint")) (ELit (LString "buildCommit")) (ELit (LString "buildDate"))))
 (DTypeSig false "dropInternalExterns" (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "List") (TyCon "DocEntry")) (TyApp (TyCon "List") (TyCon "DocEntry")))))
 (DFunDef false "dropInternalExterns" ((PCon "False") (PVar "entries")) (EVar "entries"))
 (DFunDef false "dropInternalExterns" ((PCon "True") (PVar "entries")) (EApp (EApp (EMethodRef "filter") (ELam ((PVar "e")) (EApp (EVar "not") (EApp (EVar "isInternalExtern") (EVar "e"))))) (EVar "entries")))

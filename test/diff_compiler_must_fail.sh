@@ -48,9 +48,9 @@
 #   2. EVERY FIXTURE SHIPS A CONTROL — a near-identical program isolating the bug's ONE
 #      distinguishing feature, which must stay GREEN. #508 pins "a guard in an impl
 #      method body is a parse error" and its control is the SAME GUARD standalone, which
-#      must parse clean. If the control breaks, the ENVIRONMENT broke, not the bug, and
-#      this gate says CONTROL-BROKE — a verdict distinct from both PASS and DRAINED, so
-#      "you broke the prelude" can never be read as "you fixed #508".
+#      must parse clean. If the control breaks, either the environment moved or the
+#      control encodes behaviour the fix changed. This gate says CONTROL-BROKE, a verdict
+#      distinct from both PASS and DRAINED, so "you broke the prelude" can never be read as "you fixed #508".
 #      A fixture with no sensible control must say `control: none <reason>` OUT LOUD.
 #      Silence is not an option; declining a control is a deliberate, visible act.
 #   3. `checked N fixtures` is printed, and N == 0 IS A FAILURE. "This didn't run" must
@@ -700,8 +700,9 @@ for dir in "$FIXDIR"/*/; do
   if [ -n "$ctl_broke" ]; then
     broke=$((broke+1))
     printf 'CONTROL-BROKE  %-42s (issue #%s)\n' "$name" "$issue"
-    printf '  ⚠️  This is NOT a drain — do not close #%s. Your change broke the CONTROL,\n' "$issue"
-    printf '      which means the ENVIRONMENT moved, not the bug.\n'
+    printf '  ⚠️  This is NOT a drain — do not close #%s on this signal alone.\n' "$issue"
+    printf '      The CONTROL now fails: either the environment moved, or the control\n'
+    printf '      encoded behaviour your change intentionally altered. Verify which before draining or reverting.\n'
     printf '      %s\n' "$ctl_broke"
     echo
     continue

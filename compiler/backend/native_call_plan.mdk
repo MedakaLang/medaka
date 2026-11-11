@@ -5,6 +5,7 @@ import backend.llvm_preamble.{runtimeDecls}
 import backend.runtime_c_abi.{AbiType(..), RuntimeAbiRow, runtimeAbiRows}
 import types.runtime_abi_data as R
 import types.runtime_abi_types.{CallableShape}
+import types.runtime_grants.{runtimePathCount}
 import map as M
 import list.{zip}
 
@@ -14,13 +15,18 @@ public export data NativeArgument =
   | CharArray
   | IntArray
   | UntagInt
+  | UntagChar
+  | UntagBool
   | UnboxFloat
+  | IgnoreSite
   deriving (Eq, Debug)
 public export data NativeResult =
   | ReturnWord
   | TagInt
+  | WrapInt
   | BoxFloat
   | ReturnUnit
+  | ReturnNever
   deriving (Eq, Debug)
 public export data NativeCallSpec = NativeCallSpec {
   key : String,
@@ -33,6 +39,7 @@ public export data NativeCall = NativeCall {
   arguments : List NativeArgument,
   result : NativeResult,
   shape : CallableShape,
+  argumentHeads : List String,
 } deriving (Eq, Debug)
 public export data NativeCallFault =
   NativeCallFault String String
@@ -51,7 +58,48 @@ export
 nativeCallSpecs : List NativeCallSpec
 nativeCallSpecs =
   [
+      nativeSpec "args" [PassWord] ReturnWord,
+      nativeSpec "getEnv" [PassWord] ReturnWord,
+      nativeSpec "executablePath" [PassWord] ReturnWord,
+      nativeSpec "wallTimeSec" [PassWord] ReturnWord,
+      nativeSpec "monotonicSec" [PassWord] ReturnWord,
+      nativeSpec "sleepMs" [PassWord] ReturnUnit,
+      nativeSpec "readLine" [PassWord] ReturnWord,
+      nativeSpec "readLineOpt" [PassWord] ReturnWord,
+      nativeSpec "readAll" [PassWord] ReturnWord,
+      nativeSpec "readExactly" [PassWord] ReturnWord,
+      nativeSpec "flushStdout" [PassWord] ReturnUnit,
+      nativeSpec "panic" [PassWord] ReturnNever,
+      nativeSpec "panicAt" [IgnoreSite, PassWord] ReturnNever,
+      nativeSpec "indexError" [PassWord] ReturnNever,
+      nativeSpec "indexErrorAt" [UntagInt] ReturnNever,
+      nativeSpec "indexErrorAtSite" [IgnoreSite, UntagInt] ReturnNever,
+      nativeSpec "sliceError" [UntagInt, UntagInt] ReturnNever,
+      nativeSpec "exit" [PassWord] ReturnNever,
+      nativeSpec "debugStringLit" [PassWord] ReturnWord,
+      nativeSpec "debugCharLit" [UntagChar] ReturnWord,
+      nativeSpec "hashInt" [UntagInt] TagInt,
+      nativeSpec "hashChar" [UntagChar] TagInt,
+      nativeSpec "hashBool" [UntagBool] TagInt,
+      nativeSpec "hashFloat" [UnboxFloat] TagInt,
+      nativeSpec "hashString" [PassWord] TagInt,
+      nativeSpec "hashStringHex" [PassWord] ReturnWord,
       nativeSpec "intToString" [PassWord] ReturnWord,
+      nativeSpec "putStr" [PassWord] ReturnUnit,
+      nativeSpec "putStrLn" [PassWord] ReturnUnit,
+      nativeSpec "ePutStr" [PassWord] ReturnUnit,
+      nativeSpec "ePutStrLn" [PassWord] ReturnUnit,
+      nativeSpec "readFile" [PassWord, StringList] ReturnWord,
+      nativeSpec "writeFile" [PassWord, PassWord, StringList] ReturnWord,
+      nativeSpec "appendFile" [PassWord, PassWord, StringList] ReturnWord,
+      nativeSpec
+        "rename"
+        [PassWord, PassWord, StringList, StringList]
+        ReturnWord,
+      nativeSpec "removeFile" [PassWord, StringList] ReturnWord,
+      nativeSpec "makeDir" [PassWord, StringList] ReturnWord,
+      nativeSpec "removeDir" [PassWord, StringList] ReturnWord,
+      nativeSpec "listDir" [PassWord, StringList] ReturnWord,
       nativeSpec "charToStr" [PassWord] ReturnWord,
       nativeSpec "charFromCode" [PassWord] ReturnWord,
       nativeSpec "stringToChars" [PassWord] ReturnWord,
@@ -87,6 +135,33 @@ nativeCallSpecs =
       nativeSpec "bytesToFloat64" [PassWord, UntagInt] ReturnWord,
       nativeSpec "floatToBytes64" [UnboxFloat] ReturnWord,
       nativeSpec "floatRem" [UnboxFloat, UnboxFloat] BoxFloat,
+      nativeSpec "bitAnd" [UntagInt, UntagInt] WrapInt,
+      nativeSpec "bitOr" [UntagInt, UntagInt] WrapInt,
+      nativeSpec "bitXor" [UntagInt, UntagInt] WrapInt,
+      nativeSpec "shiftLeft" [UntagInt, UntagInt] WrapInt,
+      nativeSpec "shiftRight" [UntagInt, UntagInt] WrapInt,
+      nativeSpec "intBitAnd" [UntagInt, UntagInt] WrapInt,
+      nativeSpec "intBitOr" [UntagInt, UntagInt] WrapInt,
+      nativeSpec "intBitXor" [UntagInt, UntagInt] WrapInt,
+      nativeSpec "intShiftLeft" [UntagInt, UntagInt] WrapInt,
+      nativeSpec "intShiftRight" [UntagInt, UntagInt] WrapInt,
+      nativeSpec "bitNot" [UntagInt] WrapInt,
+      nativeSpec "intBitNot" [UntagInt] WrapInt,
+      nativeSpec "byteBlockMake" [PassWord] ReturnWord,
+      nativeSpec "byteBlockLength" [PassWord] ReturnWord,
+      nativeSpec "byteBlockGetUnsafe" [PassWord, PassWord] ReturnWord,
+      nativeSpec "byteBlockSetUnsafe" [PassWord, PassWord, PassWord] ReturnUnit,
+      nativeSpec "byteBlockCopyUnsafe" [PassWord, PassWord] ReturnWord,
+      nativeSpec
+        "byteBlockBlit"
+        [PassWord, PassWord, PassWord, PassWord, PassWord]
+        ReturnUnit,
+      nativeSpec "byteBlockFromIntArray" [IntArray] ReturnWord,
+      nativeSpec "byteBlockToIntArray" [PassWord] ReturnWord,
+      nativeSpec "byteBlockFromString" [PassWord] ReturnWord,
+      nativeSpec "byteBlockToString" [PassWord] ReturnWord,
+      nativeSpec "byteBlockWriteStdout" [PassWord] ReturnUnit,
+      nativeSpec "sha256Native" [PassWord] ReturnWord,
       nativeSpec "arrayMake" [PassWord, PassWord] ReturnWord,
       nativeSpec "arrayCopy" [PassWord] ReturnWord,
       nativeSpec "arrayFromList" [PassWord] ReturnWord,
@@ -115,11 +190,13 @@ nativeArgumentType _ = AbiWord
 export
 nativeResultType : NativeResult -> AbiType
 nativeResultType BoxFloat = AbiDouble
-nativeResultType ReturnUnit = AbiVoid
+nativeResultType (ReturnUnit | ReturnNever) = AbiVoid
 nativeResultType _ = AbiWord
 
 argumentMatches : (NativeArgument, String) -> Bool
-argumentMatches (UntagInt, head) = head == "Int"
+argumentMatches (UntagInt | IgnoreSite, head) = head == "Int"
+argumentMatches (UntagChar, head) = head == "Char"
+argumentMatches (UntagBool, head) = head == "Bool"
 argumentMatches (UnboxFloat, head) = head == "Float"
 argumentMatches (StringList, head) = head == "List"
 argumentMatches (IntArray | CharArray, head) = head == "Array"
@@ -129,7 +206,9 @@ resultMatches : NativeResult -> String -> Bool
 resultMatches BoxFloat head = head == "Float"
 resultMatches ReturnUnit head = head == "Unit"
 resultMatches TagInt head = head == "Int" || head == "Bool" || head == "Char"
+resultMatches WrapInt head = head == "Int"
 resultMatches ReturnWord head = head /= "" && head /= "Unit"
+resultMatches ReturnNever head = head /= ""
 
 require : String -> Bool -> String -> Result NativeCallFault Unit
 require key valid reason =
@@ -178,7 +257,13 @@ checkSpecs rows abi source specs = go empty specs
         Some row => Ok row
         None => Err (NativeCallFault spec.key "missing extern catalog row")
       symbol <- match rowLlvm row
-        CSymbol (LlvmStr | LlvmNum | LlvmArrLeaf | LlvmChar | LlvmStrChar | LlvmUnicode | LlvmAdt) symbol =>
+        CSymbol LlvmEnv symbol if spec.key == "args" || spec.key == "getEnv" =>
+          Ok symbol
+        CSymbol LlvmPerf symbol if spec.key == "wallTimeSec"
+          || spec.key == "monotonicSec"
+          || spec.key == "sleepMs" => Ok symbol
+        CSymbol LlvmAbort symbol if spec.result == ReturnNever => Ok symbol
+        CSymbol (LlvmStr | LlvmNum | LlvmArrLeaf | LlvmChar | LlvmStrChar | LlvmUnicode | LlvmAdt | LlvmFile | LlvmIo | LlvmHash | LlvmDebugLit | LlvmByteBlock | LlvmBit) symbol =>
           Ok symbol
         _ =>
           Err (NativeCallFault spec.key "extern is not an admitted native leaf")
@@ -188,21 +273,34 @@ checkSpecs rows abi source specs = go empty specs
       prototype <- match M.get symbol abi
         Some prototype => Ok prototype
         None => Err (NativeCallFault spec.key "missing C prototype")
+      let grants = runtimePathCount spec.key
+      let heads = shape.parameterHeads ++ map (_ => "List") [0..grants]
       require
         spec.key
-        (shape.writtenValueArity == shape.loweredCoreArity
+        (shape.writtenValueArity + grants == shape.loweredCoreArity
           && shape.loweredCoreArity == length spec.arguments
-          && length shape.parameterHeads == length spec.arguments)
+          && length shape.parameterHeads == shape.writtenValueArity)
         "native call arity mismatch"
       require
         spec.key
-        (all argumentMatches (zip spec.arguments shape.parameterHeads)
+        (all argumentMatches (zip spec.arguments heads)
+          && all
+            ((index, argument) =>
+              index < shape.writtenValueArity || argument == StringList)
+            (zip [0..length spec.arguments] spec.arguments)
+          && all
+            ((index, argument) =>
+              argument /= IgnoreSite
+                || index == 0
+                  && (spec.key == "panicAt" || spec.key == "indexErrorAtSite"))
+            (zip [0..length spec.arguments] spec.arguments)
           && resultMatches spec.result shape.resultHead)
         "native conversion disagrees with source type"
       require
         spec.key
-        (not prototype.noReturn
-          && prototype.parameters == map nativeArgumentType spec.arguments
+        (prototype.noReturn == (spec.result == ReturnNever)
+          && prototype.parameters
+            == map nativeArgumentType (filter (/= IgnoreSite) spec.arguments)
           && prototype.result == nativeResultType spec.result)
         "native conversion disagrees with C prototype"
       let call = NativeCall {
@@ -211,6 +309,7 @@ checkSpecs rows abi source specs = go empty specs
         arguments = spec.arguments,
         result = spec.result,
         shape = shape,
+        argumentHeads = heads,
       }
       map (call :: _) (go (M.set spec.key () seen) rest)
 

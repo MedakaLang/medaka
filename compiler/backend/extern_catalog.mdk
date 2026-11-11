@@ -595,6 +595,14 @@ processEvalUnavailable : Disposition Unit
 processEvalUnavailable =
   NotProvided GapPermanent "process ownership is unavailable in eval"
 
+stdioWasmUnavailable : Disposition WasmFamily
+stdioWasmUnavailable =
+  NotProvided GapPermanent "the stdio byte channel is unavailable on wasm"
+
+stdioEvalUnavailable : Disposition Unit
+stdioEvalUnavailable =
+  NotProvided GapPermanent "the stdio byte channel is unavailable in eval"
+
 -- In `stdlib/runtime.mdk` declaration order.
 export
 catalogRows : List ExternRow
@@ -843,6 +851,13 @@ catalogRows = [
       GapTodo
       "VM program handles are not represented by the tree evaluator"),
   ExternRow
+    "vmRunScalar"
+    (CSymbol LlvmVm "mdk_vm_run_scalar")
+    (NotProvided GapPermanent "the bytecode VM requires the native C runtime")
+    (NotProvided
+      GapTodo
+      "VM program handles are not represented by the tree evaluator"),
+  ExternRow
     "setAbortReport"
     (CSymbol LlvmIo "mdk_set_abort_report")
     (NotProvided
@@ -927,6 +942,31 @@ catalogRows = [
     (CSymbol LlvmNet "mdk_process_stream_fd")
     processWasmUnavailable
     processEvalUnavailable,
+  ExternRow
+    "stdioOpenRaw"
+    (CSymbol LlvmNet "mdk_stdio_open")
+    stdioWasmUnavailable
+    stdioEvalUnavailable,
+  ExternRow
+    "stdioTryReadRaw"
+    (CSymbol LlvmNet "mdk_stdio_try_read")
+    stdioWasmUnavailable
+    stdioEvalUnavailable,
+  ExternRow
+    "stdioTryWriteRaw"
+    (CSymbol LlvmNet "mdk_stdio_try_write")
+    stdioWasmUnavailable
+    stdioEvalUnavailable,
+  ExternRow
+    "stdioFdRaw"
+    (CSymbol LlvmNet "mdk_stdio_fd")
+    stdioWasmUnavailable
+    stdioEvalUnavailable,
+  ExternRow
+    "stdioReleaseRaw"
+    (CSymbol LlvmNet "mdk_stdio_release")
+    stdioWasmUnavailable
+    stdioEvalUnavailable,
   ExternRow
     "netResolve"
     (CSymbol LlvmNet "mdk_net_resolve")

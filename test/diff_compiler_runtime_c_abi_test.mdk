@@ -1,4 +1,7 @@
-import test.{Expectation, expectAll, expectAtLeast, expectEqual, fail, pass}
+import test.{
+  Expectation, expectAll, expectAtLeast, expectEqual, expectEach,
+  expectTextContainsAll, fail, pass
+}
 import test_process.{medakaBin, medakaRoot, boundedVerb, withScratchDir}
 import list.{head, last}
 import string as S
@@ -197,135 +200,160 @@ runGate dir = match prepare dir
       }
         Err e => fail e
         Ok processIr =>
-          let allRows = filter (r => r /= "") (lines out)
-          let processRows = filter (startsWith "mdk_process_") allRows
-          let vmRows = filter (startsWith "mdk_vm_") allRows
-          let rows =
-            filter
-              (r => not (startsWith "mdk_process_" r || startsWith "mdk_vm_" r))
-              allRows
-          let vmPositive = match compile dir CompileInput {
-            label = "vm",
-            source = "#include \"vm/enter.c\"\n",
-          }
+          match readFile (medakaRoot () ++ "/runtime/medaka_stdio.c")
             Err e => fail e
-            Ok vmIr => match compareRows (lines vmIr) vmRows
-              Err e => fail (display e)
-              Ok n => expectAll [
-                expectEqual 2 n,
-                expectEqual (length vmRows) n,
-                expectMismatch
-                  "mdk_vm_run_int"
-                  vmRows
-                  (join
-                    "\n"
-                    (filter
-                      (line =>
-                        not
-                          (startsWith "define " line
-                            && contains "@mdk_vm_run_int(" line))
-                      (lines vmIr))),
-              ]
-          let processPositive = match compareRows (lines processIr) processRows
-            Err e => fail (display e)
-            Ok n => expectAll [
-              expectAtLeast 1 n,
-              expectEqual (length processRows) n,
-            ]
-          let positive = match compareRows (lines ir) rows
-            Err e => fail (display e)
-            Ok n => expectAll [expectAtLeast 1 n, expectEqual (length rows) n]
-          let preamble =
-            match (replaceOnce
-              "mdk_print_unit|void|"
-              "mdk_print_unit|void|i64"
-              out)
+            Ok stdioSource => match compile dir CompileInput {
+              label = "stdio",
+              source = stdioSource,
+            }
               Err e => fail e
-              Ok changed =>
-                expectMismatch
-                  "mdk_print_unit"
-                  (filter
-                    (r =>
-                      r /= ""
-                        && not
-                          (startsWith "mdk_process_" r
-                            || startsWith "mdk_vm_" r))
-                    (lines changed))
-                  ir
-          expectAll [
-            positive,
-            processPositive,
-            vmPositive,
-            expectMismatch
-              "mdk_process_start"
-              processRows
-              (join
-                "\n"
-                (filter
-                  (l =>
-                    not
-                      (startsWith "define " l
-                        && contains "@mdk_process_start(" l))
-                  (lines processIr))),
-            preamble,
-            mutated
-              dir
-              Mutation {
-                name = "mdk_panic",
-                original = "noreturn void mdk_panic(long long w)",
-                replacement = "void mdk_panic(long long w)",
-              }
-              rows
-              source,
-            expectEqual
-              (Ok "mdk_panic|void|i64|noreturn")
-              (signature
-                ["attributes #6 = { noreturn nounwind }"]
-                "define void @mdk_panic(i64 %w) #6 {"),
-            expectEqual (Err (BadDefinition "")) (paramType ""),
-            expectEqual
-              (Err (BadDefinition "not an LLVM definition"))
-              (signature [] "not an LLVM definition"),
-            expectEqual
-              (Err (AttributeError "mdk_panic: missing attribute group #6"))
-              (signature [] "define void @mdk_panic(i64 %w) #6 {"),
-            mutated
-              dir
-              Mutation {
-                name = "mdk_print_unit",
-                original = "void mdk_print_unit(void)",
-                replacement = "void mdk_print_unit(long long ignored)",
-              }
-              rows
-              source,
-            mutated
-              dir
-              Mutation {
-                name = "mdk_float_rem",
-                original = "double mdk_float_rem(double a, double b)",
-                replacement = "double mdk_float_rem(long long a, double b)",
-              }
-              rows
-              source,
-            mutated
-              dir
-              Mutation {
-                name = "mdk_float_rem",
-                original = "double mdk_float_rem(double a, double b)",
-                replacement = "long long mdk_float_rem(double a, double b)",
-              }
-              rows
-              source,
-            mutated
-              dir
-              Mutation {
-                name = "mdk_float_rem",
-                original = "double mdk_float_rem(double a, double b)",
-                replacement = "double mdk_float_rem_changed(double a, double b)",
-              }
-              rows
-              source,
-          ]
+              Ok stdioIr => runUnits dir out source ir processIr stdioIr
+
+runUnits : String ->
+  String ->
+  String ->
+  String ->
+  String ->
+  String ->
+  <Exec, IO, FileRead, FileWrite> Expectation
+runUnits dir out source ir processIr stdioIr =
+  let allRows = filter (r => r /= "") (lines out)
+  let processRows = filter (startsWith "mdk_process_") allRows
+  let stdioRows = filter (startsWith "mdk_stdio_") allRows
+  let vmRows = filter (startsWith "mdk_vm_") allRows
+  let rows =
+    filter
+      (r =>
+        not
+          (startsWith "mdk_process_" r
+            || startsWith "mdk_stdio_" r
+            || startsWith "mdk_vm_" r))
+      allRows
+  let vmPositive = match compile dir CompileInput {
+    label = "vm",
+    source = "#include \"vm/enter.c\"\n",
+  }
+    Err e => fail e
+    Ok vmIr => match compareRows (lines vmIr) vmRows
+      Err e => fail (display e)
+      Ok n => expectAll [
+        expectEqual 3 n,
+        expectEqual (length vmRows) n,
+        expectMismatch
+          "mdk_vm_run_scalar"
+          vmRows
+          (join
+            "\n"
+            (filter
+              (line =>
+                not
+                  (startsWith "define " line
+                    && contains "@mdk_vm_run_scalar(" line))
+              (lines vmIr))),
+      ]
+  let stdioPositive = match compareRows (lines stdioIr) stdioRows
+    Err e => fail (display e)
+    Ok n => expectAll [
+      expectAtLeast 1 n,
+      expectEqual (length stdioRows) n,
+    ]
+  let processPositive = match compareRows (lines processIr) processRows
+    Err e => fail (display e)
+    Ok n => expectAll [
+      expectAtLeast 1 n,
+      expectEqual (length processRows) n,
+    ]
+  let positive = match compareRows (lines ir) rows
+    Err e => fail (display e)
+    Ok n => expectAll [expectAtLeast 1 n, expectEqual (length rows) n]
+  let preamble =
+    match replaceOnce "mdk_print_unit|void|" "mdk_print_unit|void|i64" out
+      Err e => fail e
+      Ok changed =>
+        expectMismatch
+          "mdk_print_unit"
+          (filter
+            (r =>
+              r /= ""
+                && not
+                  (startsWith "mdk_process_" r
+                    || startsWith "mdk_stdio_" r
+                    || startsWith "mdk_vm_" r))
+            (lines changed))
+          ir
+  expectAll [
+    positive,
+    processPositive,
+    stdioPositive,
+    vmPositive,
+    expectMismatch
+      "mdk_process_start"
+      processRows
+      (join
+        "\n"
+        (filter
+          (l =>
+            not (startsWith "define " l && contains "@mdk_process_start(" l))
+          (lines processIr))),
+    preamble,
+    mutated
+      dir
+      Mutation {
+        name = "mdk_panic",
+        original = "noreturn void mdk_panic(long long w)",
+        replacement = "void mdk_panic(long long w)",
+      }
+      rows
+      source,
+    expectEqual
+      (Ok "mdk_panic|void|i64|noreturn")
+      (signature
+        ["attributes #6 = { noreturn nounwind }"]
+        "define void @mdk_panic(i64 %w) #6 {"),
+    expectEqual (Err (BadDefinition "")) (paramType ""),
+    expectEqual
+      (Err (BadDefinition "not an LLVM definition"))
+      (signature [] "not an LLVM definition"),
+    expectEqual
+      (Err (AttributeError "mdk_panic: missing attribute group #6"))
+      (signature [] "define void @mdk_panic(i64 %w) #6 {"),
+    mutated
+      dir
+      Mutation {
+        name = "mdk_print_unit",
+        original = "void mdk_print_unit(void)",
+        replacement = "void mdk_print_unit(long long ignored)",
+      }
+      rows
+      source,
+    mutated
+      dir
+      Mutation {
+        name = "mdk_float_rem",
+        original = "double mdk_float_rem(double a, double b)",
+        replacement = "double mdk_float_rem(long long a, double b)",
+      }
+      rows
+      source,
+    mutated
+      dir
+      Mutation {
+        name = "mdk_float_rem",
+        original = "double mdk_float_rem(double a, double b)",
+        replacement = "long long mdk_float_rem(double a, double b)",
+      }
+      rows
+      source,
+    mutated
+      dir
+      Mutation {
+        name = "mdk_float_rem",
+        original = "double mdk_float_rem(double a, double b)",
+        replacement = "double mdk_float_rem_changed(double a, double b)",
+      }
+      rows
+      source,
+  ]
 
 test "runtime C definitions match every derived LLVM ABI row" =
   withScratchDir runGate
@@ -409,6 +437,7 @@ linkRuntimeProbe dir source runtime opt = boundedVerb "sh" [
   source,
   runtime,
   "\{medakaRoot ()}/runtime/medaka_process.c",
+  "\{medakaRoot ()}/runtime/medaka_stdio.c",
   "-o",
   "\{dir}/probe",
 ]
@@ -450,21 +479,43 @@ test "runtime refuses programs from an older native ABI" =
   withScratchDir runtimeProgramAbi
 
 arrayAllocationCases : String -> <Exec, IO> Expectation
-arrayAllocationCases binary = expectAll [
-  expectEqual (Ok (0, "array ok\n", "")) (boundedVerb binary ["normal"]),
-  expectEqual
-    (Ok (1, "", "runtime error [E-PANIC]: arrayMake: invalid array length\n"))
-    (boundedVerb binary ["negative"]),
-  expectEqual
-    (Ok (1, "", "runtime error [E-PANIC]: arrayMake: array size overflow\n"))
-    (boundedVerb binary ["overflow"]),
-  expectEqual
-    (Ok (1, "", "runtime error [E-PANIC]: arrayMake: array size overflow\n"))
-    (boundedVerb binary ["maximum"]),
-  expectEqual
-    (Ok (1, "", "runtime error [E-PANIC]: arrayMake: allocation failed\n"))
-    (boundedVerb binary ["failure"]),
-]
+arrayAllocationCases binary =
+  expectAll
+    (map
+      (prefix => expectAll [
+        expectEqual
+          (Ok (0, "array ok\n", ""))
+          (boundedVerb binary [prefix ++ "normal"]),
+        expectEqual
+          (Ok (
+            1,
+            "",
+            "runtime error [E-PANIC]: arrayMake: invalid array length\n",
+          ))
+          (boundedVerb binary [prefix ++ "negative"]),
+        expectEqual
+          (Ok (
+            1,
+            "",
+            "runtime error [E-PANIC]: arrayMake: array size overflow\n",
+          ))
+          (boundedVerb binary [prefix ++ "overflow"]),
+        expectEqual
+          (Ok (
+            1,
+            "",
+            "runtime error [E-PANIC]: arrayMake: array size overflow\n",
+          ))
+          (boundedVerb binary [prefix ++ "maximum"]),
+        expectEqual
+          (Ok (
+            1,
+            "",
+            "runtime error [E-PANIC]: arrayMake: allocation failed\n",
+          ))
+          (boundedVerb binary [prefix ++ "failure"]),
+      ])
+      ["", "raw-"])
 
 arrayAllocationAt : String -> String -> String -> <Exec, IO> Expectation
 arrayAllocationAt dir runtime opt =
@@ -497,3 +548,73 @@ arrayAllocation dir =
 
 test "array allocation rejects invalid sizes and allocator failure before writing" =
   withScratchDir arrayAllocation
+
+arrayBuilderCase : String ->
+  Int ->
+  String ->
+  List String ->
+  <Exec, IO, FileRead, FileWrite> Expectation
+arrayBuilderCase source status output messages = withScratchDir (dir =>
+  let path = dir ++ "/main.mdk"
+  let binary = dir ++ "/program"
+  let grade result = match result
+    Err error => fail error
+    Ok (code, out, err) => expectAll [
+      expectEqual status code,
+      expectEqual output out,
+      if isEmpty messages then
+        expectEqual "" err
+      else
+        expectTextContainsAll messages err,
+    ]
+  match writeFile path source
+    Err error => fail error
+    Ok () =>
+      let interpreted =
+        map
+          (engine => (
+            engine,
+            grade (boundedVerb (medakaBin ()) ["run", "--engine", engine, path]),
+          ))
+          ["eval", "vm"]
+      let native =
+        match boundedVerb (medakaBin ()) ["build", path, "-o", binary]
+          Err error => fail error
+          Ok (0, _, "") => grade (boundedVerb binary [])
+          Ok (code, out, err) =>
+            fail "array builder did not compile: \{code}: \{out}\{err}"
+      expectEach (interpreted ++ [("native", native)]))
+
+test "array builders validate lengths before callbacks on every native engine" = expectAll
+  [
+    arrayBuilderCase
+      "main = arrayLength (arrayMakeWith (-1) (i => panic \"callback ran\"))"
+      1
+      ""
+      ["E-PANIC", "arrayMake: invalid array length"],
+    arrayBuilderCase
+      "main = arrayLength (arrayMakeWith 2305843009213693952 (i => panic \"callback ran\"))"
+      1
+      ""
+      ["E-PANIC", "arrayMake: array size overflow"],
+    arrayBuilderCase
+      "main = arrayLength (arrayMakeWith 0 (i => panic \"callback ran\"))"
+      0
+      "0\n"
+      [],
+    arrayBuilderCase
+      "main = let seen = Ref 0 in let xs = arrayMakeWith 4 (i => let _ = setRef seen (!seen * 10 + i) in i + 10) in (!seen, toList xs)"
+      0
+      "(123, [10, 11, 12, 13])\n"
+      [],
+    arrayBuilderCase
+      "import array as A\nmain = length (A.makeWith (-1) (i => i))"
+      0
+      "0\n"
+      [],
+    arrayBuilderCase
+      "main = (arrayLength [|3..2|], arrayLength [|3..=2|], toList [|2..=4|])"
+      0
+      "(0, 0, [2, 3, 4])\n"
+      [],
+  ]

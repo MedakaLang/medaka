@@ -473,11 +473,12 @@ runtimeAbiRows = [
   (
     "vmLoadObject",
     CallableShape {
-      writtenValueArity = 1,
-      loweredCoreArity = 1,
-      parameterHeads = ["ByteBlock"],
+      writtenValueArity = 2,
+      loweredCoreArity = 2,
+      parameterHeads = ["ByteBlock", "List"],
       resultHead = "Result",
-      canonicalSignature = "v1:ByteBlock -> <IO> Result String VmProgram",
+      canonicalSignature =
+        "v1:ByteBlock -> List String -> <IO> Result String VmProgram",
     },
   ),
   (
@@ -488,6 +489,17 @@ runtimeAbiRows = [
       parameterHeads = ["VmProgram", "Int"],
       resultHead = "Result",
       canonicalSignature = "v1:VmProgram -> Int -> <IO> Result String Int",
+    },
+  ),
+  (
+    "vmRunScalar",
+    CallableShape {
+      writtenValueArity = 3,
+      loweredCoreArity = 3,
+      parameterHeads = ["VmProgram", "Int", "Int"],
+      resultHead = "Result",
+      canonicalSignature =
+        "v1:VmProgram -> Int -> Int -> <IO> Result String String",
     },
   ),
   (
@@ -2360,6 +2372,61 @@ runtimeAbiRows = [
       resultHead = "Result",
       canonicalSignature =
         "v1:Process p -> Int -> <Exec p> Result (Int, Int, String) Int",
+    },
+  ),
+  (
+    "stdioOpenRaw",
+    CallableShape {
+      writtenValueArity = 1,
+      loweredCoreArity = 1,
+      parameterHeads = ["Unit"],
+      resultHead = "Result",
+      canonicalSignature =
+        "v1:Unit -> <Stdin, Stdout> Result (Int, Int, String) StdioToken",
+    },
+  ),
+  (
+    "stdioTryReadRaw",
+    CallableShape {
+      writtenValueArity = 2,
+      loweredCoreArity = 2,
+      parameterHeads = ["StdioToken", "Int"],
+      resultHead = "Result",
+      canonicalSignature =
+        "v1:StdioToken -> Int -> <Stdin> Result (Int, Int, String) (Option ByteBlock)",
+    },
+  ),
+  (
+    "stdioTryWriteRaw",
+    CallableShape {
+      writtenValueArity = 4,
+      loweredCoreArity = 4,
+      parameterHeads = ["StdioToken", "ByteBlock", "Int", "Int"],
+      resultHead = "Result",
+      canonicalSignature =
+        "v1:StdioToken -> ByteBlock -> Int -> Int -> <Stdout> Result (Int, Int, String) (Option Int)",
+    },
+  ),
+  (
+    "stdioFdRaw",
+    CallableShape {
+      writtenValueArity = 2,
+      loweredCoreArity = 2,
+      parameterHeads = ["StdioToken", "Int"],
+      resultHead = "Result",
+      canonicalSignature =
+        "v1:StdioToken -> Int -> <Stdin, Stdout> Result (Int, Int, String) Int",
+    },
+  ),
+  (
+    "stdioReleaseRaw",
+    CallableShape {
+      writtenValueArity = 1,
+      loweredCoreArity = 1,
+      parameterHeads = ["StdioToken"],
+      resultHead = "Result",
+      canonicalSignature =
+        "v1:StdioToken -> <Stdin, Stdout> Result (Int, Int, String) Unit",
     },
   ),
 ]

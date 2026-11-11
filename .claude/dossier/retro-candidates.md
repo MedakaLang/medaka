@@ -21,11 +21,6 @@ Expires: date.
 The five entries below were demoted from the sprint skills on 2026-11-04, when this list was
 created; each had one recorded incident behind it.
 
-- **A docs-only slice's self-check is one line: every number and every "no X does Y" written
-  into a doc is the output of a command quoted in Evidence.** First sighting: vis-test-split,
-  2026-11-02, whose docs slice answered four of five self-check questions "not applicable" and
-  still wrote a tree-wide claim that was false for about 30 names. Would land in:
-  `sprint-packet`, the author self-check. Expires: 2026-12-16.
 - **A survey or decision slice that proposes a variant measures the variant's retention
   (heap rows) beside its instruction counts, before the landing slice is cut.** First sighting:
   arch-p2 stage 6e (rule added 2026-10-21), whose landed variant breached the +5% heap bound (+20.9%), which
@@ -45,3 +40,11 @@ created; each had one recorded incident behind it.
   `S-ptrfree-design` spike left incremental-mode collection unmeasured, the implementing slice added a
   `GC_is_incremental_mode()` guard, and the review found no gate row that fails without it (#5091). Would land
   in: `sprint-plan` step 3, acceptance shape. Expires: 2026-12-22.
+- **A spike or design slice for a process-global resource (stdio, signals, fds) states its endpoint matrix
+  (pipe, tty, file, socket, same-fd, legacy path already used) as numbered acceptance lines, one per cell, before
+  the implementing slice is cut.** First sighting: mcp-runtime-05-stdio-channel, 2026-11-11, where the end review
+  found a read-ahead loss, a sticky stdin EOF and a merged-stderr leak (#5143) that each were one unlisted cell.
+  Held: relevance. It overlaps the candidate above ("A spike's unproven list becomes a numbered acceptance
+  line"); that one concerns an unmeasured item, this one an unenumerated environment matrix, so the next retro
+  decides whether they merge into one promotion. Would land in: `sprint-plan` step 3, acceptance shape.
+  Expires: 2026-12-22.

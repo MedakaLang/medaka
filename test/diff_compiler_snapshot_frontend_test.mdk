@@ -68,7 +68,9 @@
    Runs under `medaka test --native`: it spawns `medaka` and reads the corpora
    and the write tool, none of which the interpreter binds. -}
 
-import compiler_cli_test_support.{boundedInTree, summarizeSweep, sweepUnits}
+import compiler_cli_test_support.{
+  between, boundedInTree, summarizeSweep, sweepUnits
+}
 import fs.{fixtureFiles, isDir}
 import list.{somes, sort}
 import path.{dirname}
@@ -565,16 +567,6 @@ toolRows () = match readFile "\{medakaRoot ()}/test/snapshot_bless.sh"
 -- around it: three space-separated words, none of them shell punctuation.
 isRow : String -> Bool
 isRow l = length (words l) == 3 && not (startsWith "#" (trim l))
-
-between : String -> String -> List String -> List String
-between _ _ [] = []
-between from to (l :: rest) =
-  if startsWith from l then untilLine to rest else between from to rest
-
-untilLine : String -> List String -> List String
-untilLine _ [] = []
-untilLine to (l :: rest) =
-  if startsWith to l then [] else l :: untilLine to rest
 
 -- | One of this file's rows, in the spelling the tool's table uses.
 rowText : Family -> String

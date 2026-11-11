@@ -1876,22 +1876,27 @@ long long mdk_append(long long a, long long b) {
 /* Array cell: [i64 count | elem0@8 | ...]; total 8*(count+1) bytes.
    count is raw (untagged); Int args are tagged (>> 1 to untag).
    Native extern catalog slice 7 (array leaf). */
-static noreturn void mdk_array_make_error(const char *message) {
+static noreturn void mdk_allocation_error(const char *message) {
   mdk_flush_run_stdout_on_abort();
   mdk_abort_coded(0, "E-PANIC", message, 0, 0, 0);
   exit(1);
 }
 
-long long mdk_array_make(long long n_tagged, long long x) {
-  long long n = n_tagged >> 1;
-  if (n < 0) mdk_array_make_error("arrayMake: invalid array length");
+void *mdk_array_alloc(long long n) {
+  if (n < 0) mdk_allocation_error("arrayMake: invalid array length");
   if (n > LLONG_MAX / (long long)sizeof(long long) - 1 ||
       (unsigned long long)n > SIZE_MAX / sizeof(long long) - 1)
-    mdk_array_make_error("arrayMake: array size overflow");
+    mdk_allocation_error("arrayMake: array size overflow");
   long long bytes = (n + 1) * (long long)sizeof(long long);
   long long *cell = (long long *)mdk_alloc(bytes);
-  if (cell == NULL) mdk_array_make_error("arrayMake: allocation failed");
+  if (cell == NULL) mdk_allocation_error("arrayMake: allocation failed");
   cell[0] = n;
+  return cell;
+}
+
+long long mdk_array_make(long long n_tagged, long long x) {
+  long long n = n_tagged >> 1;
+  long long *cell = mdk_array_alloc(n);
   for (long long i = 0; i < n; i++) cell[i + 1] = x;
   return (long long)cell;
 }
@@ -1950,8 +1955,13 @@ noreturn static void mdk_byteblock_append_unsupported(void) {
 /* Fresh zeroed cell of `n` bytes.  mdk_alloc_atomic leaves the block
    uninitialised, so the whole cell is memset before the header is stamped. */
 static long long *mdk_byteblock_alloc(long long n) {
+  if (n < 0) mdk_allocation_error("byteBlockMake: invalid buffer length");
+  if ((unsigned long long)n > (unsigned long long)LLONG_MAX - 23 ||
+      (unsigned long long)n > SIZE_MAX - 23)
+    mdk_allocation_error("byteBlockMake: buffer size overflow");
   long long bytes = 16 + ((n + 7) / 8) * 8;
   long long *cell = (long long *)mdk_alloc_atomic(bytes);
+  if (cell == NULL) mdk_allocation_error("byteBlockMake: allocation failed");
   memset(cell, 0, (size_t)bytes);
   cell[0] = MDK_BYTEBLOCK_TAG;
   cell[1] = n;
@@ -2010,8 +2020,7 @@ long long mdk_byteblock_from_int_array(long long arr) {
 long long mdk_byteblock_to_int_array(long long bb) {
   long long n = mdk_byteblock_count(bb);
   const unsigned char *p = mdk_byteblock_bytes(bb);
-  long long *cell = (long long *)mdk_alloc(8 * (n + 1));
-  cell[0] = n;
+  long long *cell = mdk_array_alloc(n);
   for (long long i = 0; i < n; i++) cell[i + 1] = ((long long)p[i] << 1) | 1;
   return (long long)cell;
 }
@@ -2999,6 +3008,17 @@ long long mdk_value_ge(long long a, long long b) {
 }
 
 /* slice 12: args + env ---------------------------------------------------- */
+static _Thread_local struct mdk_args_scope *mdk_active_args;
+void mdk_args_scope_enter(struct mdk_args_scope *storage, long long arguments) {
+  storage->arguments = arguments;
+  storage->parent = mdk_active_args;
+  mdk_active_args = storage;
+}
+void mdk_args_scope_leave(struct mdk_args_scope *storage) {
+  mdk_active_args = storage->parent;
+}
+int mdk_args_scope_active(void) { return mdk_active_args != NULL; }
+
 static int    mdk_argc = 0;
 static char **mdk_argv = 0;
 void mdk_set_args(int argc, char **argv) { mdk_argc = argc; mdk_argv = argv; }
@@ -3006,6 +3026,7 @@ void mdk_set_args(int argc, char **argv) { mdk_argc = argc; mdk_argv = argv; }
 /* args : Unit -> List String — argv[1..] as Cons cells, built back-to-front. */
 long long mdk_args(long long unit_ignored) {
   (void)unit_ignored;
+  if (mdk_active_args) return mdk_active_args->arguments;
   long long acc = mdk_nil();
   for (int i = mdk_argc - 1; i >= 1; i--)
     acc = mdk_cons(mdk_str_lossy(mdk_argv[i], (long long)strlen(mdk_argv[i])), acc);
@@ -3190,11 +3211,6 @@ static long long mdk_confine(long long path, long long grant, int entry) {
   return mdk_string_append(msg, mdk_str_cstr("]"));
 }
 
-struct mdk_file_bound {
-  int write;
-  long long grant;
-  struct mdk_file_bound *parent;
-};
 static _Thread_local struct mdk_file_bound *mdk_file_bounds;
 static const long long mdk_file_bound_unit = 1;
 
@@ -3209,17 +3225,32 @@ static int mdk_same_file_grant(long long a, long long b) {
   return 1;
 }
 
+struct mdk_file_bound *mdk_file_bound_checkpoint(void) {
+  return mdk_file_bounds;
+}
+
+int mdk_file_bound_push(struct mdk_file_bound *storage, int write, long long grant) {
+  if (grant == mdk_nil()) return 0;
+  for (struct mdk_file_bound *b = mdk_file_bounds; b; b = b->parent)
+    if (b->write == write && mdk_same_file_grant(b->grant, grant))
+      return 0;
+  *storage = (struct mdk_file_bound){write, grant, mdk_file_bounds};
+  mdk_file_bounds = storage;
+  return 1;
+}
+
+void mdk_file_bound_restore(struct mdk_file_bound *checkpoint) {
+  mdk_file_bounds = checkpoint;
+}
+
 long long mdk_with_file_bound(long long write, long long grant, long long thunk) {
   /* Re-entering an existing bound adds no restriction. This return stays a
    * tail call, so a recursive bounded function does not accumulate frames. */
-  if (grant == mdk_nil()) return __mdk_apply(thunk, 1, &mdk_file_bound_unit);
-  for (struct mdk_file_bound *b = mdk_file_bounds; b; b = b->parent)
-    if (b->write == write && mdk_same_file_grant(b->grant, grant))
-      return __mdk_apply(thunk, 1, &mdk_file_bound_unit);
-  struct mdk_file_bound frame = {(int)write, grant, mdk_file_bounds};
-  mdk_file_bounds = &frame;
+  struct mdk_file_bound frame;
+  if (!mdk_file_bound_push(&frame, (int)write, grant))
+    return __mdk_apply(thunk, 1, &mdk_file_bound_unit);
   long long result = __mdk_apply(thunk, 1, &mdk_file_bound_unit);
-  mdk_file_bounds = frame.parent;
+  mdk_file_bound_restore(frame.parent);
   return result;
 }
 
@@ -3957,11 +3988,15 @@ long long mdk_stat_file(long long path, long long grant) {
   return mdk_ok((long long)tup);
 }
 
-/* stdin readers — implemented, NOT fixtured (gate doesn't pipe stdin). */
+/* stdin readers */
+
+/* Set by every reader below; medaka_stdio.c refuses to open while it is set. */
+int mdk_stdin_legacy_read = 0;
 
 /* readLine : Unit -> String — one line, newline stripped. */
 long long mdk_read_line(long long u) {
   (void)u;
+  mdk_stdin_legacy_read = 1;
   char *line = 0; size_t cap = 0; ssize_t n = getline(&line, &cap, stdin);
   if (n < 0) { free(line); return mdk_str_cstr(""); }
   if (n > 0 && line[n-1] == '\n') n--;
@@ -3971,6 +4006,7 @@ long long mdk_read_line(long long u) {
 /* readLineOpt : Unit -> Option String — Some line / None at EOF. */
 long long mdk_read_line_opt(long long u) {
   (void)u;
+  mdk_stdin_legacy_read = 1;
   char *line = 0; size_t cap = 0; ssize_t n = getline(&line, &cap, stdin);
   if (n < 0) { free(line); return mdk_none(); }
   if (n > 0 && line[n-1] == '\n') n--;
@@ -3979,9 +4015,11 @@ long long mdk_read_line_opt(long long u) {
 
 /* readExactly : Int -> Option String — read exactly N bytes; None at EOF or short read. */
 long long mdk_read_exactly(long long n_tagged) {
+  mdk_stdin_legacy_read = 1;
   long long n = n_tagged >> 1;  /* untag Int */
   if (n <= 0) return mdk_some(mdk_str_lit("", 0));
   char *buf = (char *)malloc((size_t)n);
+  if (!buf) mdk_gc_oom((size_t)n);
   size_t total = 0;
   while (total < (size_t)n) {
     size_t got = fread(buf + total, 1, (size_t)n - total, stdin);
@@ -3996,9 +4034,17 @@ long long mdk_read_exactly(long long n_tagged) {
 /* readAll : Unit -> String — all of stdin. */
 long long mdk_read_all(long long u) {
   (void)u;
+  mdk_stdin_legacy_read = 1;
   size_t cap = 4096, len = 0; char *buf = (char *)malloc(cap);
+  if (!buf) mdk_gc_oom(cap);
   for (;;) {
-    if (len == cap) { cap *= 2; buf = (char *)realloc(buf, cap); }
+    if (len == cap) {
+      if (cap > SIZE_MAX / 2) mdk_gc_oom(SIZE_MAX);
+      cap *= 2;
+      char *grown = (char *)realloc(buf, cap);
+      if (!grown) mdk_gc_oom(cap);
+      buf = grown;
+    }
     size_t got = fread(buf + len, 1, cap - len, stdin); len += got;
     if (got == 0) break;
   }

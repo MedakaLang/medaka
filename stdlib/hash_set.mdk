@@ -36,7 +36,11 @@ initialCapacity = 8
    contract-compliant user impl may hand us any `Int` — and `%` on a negative
    dividend is negative, which would index the bucket array out of bounds.
    Clearing the sign bit maps every `Int`, `intMinBound` included, into
-   `[0, intMaxBound]` before the `%`. -}
+   `[0, intMaxBound]` before the `%`. The mask keeps the low 62 bits, and
+   two's-complement wrap preserves low bits, so a hash that wraps at native's
+   63-bit width and at wasm's 64-bit width (#368) selects the same bucket. Do
+   not simplify the mask to `abs`: it overflows at `intMinBound` and drops that
+   property. -}
 slotOf : Hashable a => a -> Int -> Int
 slotOf x cap = bitAnd (hash x) intMaxBound % cap
 

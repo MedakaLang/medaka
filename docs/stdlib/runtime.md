@@ -1551,3 +1551,39 @@ processTryWriteRaw : Process p -> ByteBlock -> Int -> Int -> <Exec p> Result (In
 processStreamFdRaw : Process p -> Int -> <Exec p> Result (Int, Int, String) Int
 ```
 
+### `StdioToken`
+
+```
+extern data StdioToken
+```
+
+### `stdioOpenRaw`
+
+```
+stdioOpenRaw : Unit -> <Stdin, Stdout> Result (Int, Int, String) StdioToken
+```
+
+### `stdioTryReadRaw`
+
+```
+stdioTryReadRaw : StdioToken -> Int -> <Stdin> Result (Int, Int, String) (Option ByteBlock)
+```
+
+### `stdioTryWriteRaw`
+
+```
+stdioTryWriteRaw : StdioToken -> ByteBlock -> Int -> Int -> <Stdout> Result (Int, Int, String) (Option Int)
+```
+
+### `stdioFdRaw`
+
+```
+stdioFdRaw : StdioToken -> Int -> <Stdin, Stdout> Result (Int, Int, String) Int
+```
+
+### `stdioReleaseRaw`
+
+```
+stdioReleaseRaw : StdioToken -> <Stdin, Stdout> Result (Int, Int, String) Unit
+```
+

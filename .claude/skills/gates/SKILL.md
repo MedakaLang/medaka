@@ -107,6 +107,13 @@ correctness.
 
 Check in review: `grep -n "printf '\\\\x\|[^a-z]timeout " <gate>`.
 
+- ⚠️ **[WT-AWK-INTERVAL]** Do not write `{n}` / `{n,m}` interval expressions in awk regexes.
+  Whether an interval works depends on the awk build, and a build that mishandles it does so
+  silently, with no error: an older mawk matched `H4` where `WH4` was meant for `{1,2}` (current
+  mawk 1.3.4 and gawk match correctly, so a green run on this box proves nothing). Repeat the atom
+  instead (`[A-Z][A-Z]?`), or use `sed -E` / `grep -E`.
+  Precedent: the mawk comment in `test/check_spec_clause_labels.sh`.
+
 ⚠️ **[B-DUAL-PLATFORM]** applies to every line you write here — keep both arms alive
 (`stat -c %Y` *or* `stat -f %m`), because CI is `ubuntu-latest` only and will not catch a
 macOS-only break.

@@ -1,18 +1,143 @@
-import driver.vm_probe.{compileVmInt, runObject}
+import tools.vm_run.{runScalarObject}
+import driver.vm_probe.{
+  compileVmInt, compileVmScalar, runVmSource, runVmModules
+}
+import backend.bc_object.{BytecodeObject, encodeObject}
+import bytes as B
 import frontend.ast.{Decl}
-import frontend.parser.{parse}
-import frontend.desugar.{desugar}
-import test_process.{underRoot}
-import test.{Expectation, expectEqual, expectAll, expectTrue, fail}
+import frontend.parser.{parseLocated}
+import frontend.desugar.{desugar, desugarIn}
+import test_process.{underRoot, withScratchDir, boundedVerb}
+import test.{
+  Expectation, expectEqual, expectAll, expectEach, expectTrue,
+  expectTextContainsAll, fail
+}
 import string.{contains}
+
+fileAuthorityDenied : Result String String -> Expectation
+fileAuthorityDenied (Ok reason) =
+  expectTextContainsAll ["outside the granted authority"] reason
+fileAuthorityDenied (Err reason) = fail reason
+
+test "VM file operations roundtrip text and preserve rename grants" = withScratchDir
+  (dir => withPrelude (runtime core =>
+    let folder = debug (dir ++ "/files")
+    let first = debug (dir ++ "/files/first.txt")
+    let second = debug (dir ++ "/files/renamed.txt")
+    let source =
+      """
+      work () = do
+        _ <- makeDir \{folder}
+        _ <- writeFile \{first} "hé"
+        _ <- appendFile \{first} "🐟"
+        _ <- rename \{first} \{second}
+        text <- readFile \{second}
+        names <- listDir \{folder}
+        _ <- removeFile \{second}
+        _ <- removeDir \{folder}
+        Ok (match names
+          ["renamed.txt"] => text
+          _ => "unexpected directory entries")
+      main = match work ()
+        Ok text => text
+        Err reason => reason
+      """
+    expectEqual (Ok "hé🐟") (executeScalar runtime core source)))
+
+test "VM declared file bounds reject symlink escapes and keep modes separate" = withScratchDir
+  (dir =>
+    let setup = do
+      _ <- makeDir (dir ++ "/cfg")
+      _ <- makeDir (dir ++ "/outside")
+      writeFile (dir ++ "/outside/a.txt") "secret"
+    match setup
+      Err reason => fail reason
+      Ok () =>
+        match boundedVerb "ln" ["-s", dir ++ "/outside", dir ++ "/cfg/link"]
+          Ok (0, _, _) => withPrelude (runtime core =>
+            let bound = debug (dir ++ "/cfg/*")
+            let prefix = debug (dir ++ "/cfg/link/")
+            let target = debug (dir ++ "/outside/a.txt")
+            let readSource =
+              """
+            bounded : String -> <FileRead \{bound}> Result String String
+            bounded leaf = readFile (\{prefix} ++ leaf)
+            main = match bounded "a.txt"
+              Ok _ => "unexpected success"
+              Err reason => reason
+            """
+            let writeSource =
+              """
+            bounded : String -> <FileWrite \{bound}> Result String Unit
+            bounded leaf = writeFile (\{prefix} ++ leaf) "overwritten"
+            main = match bounded "a.txt"
+              Ok _ => "unexpected success"
+              Err reason => reason
+            """
+            let independent =
+              """
+            bounded : String -> <FileWrite \{bound}, FileRead> Result String String
+            bounded path = readFile path
+            main = match bounded \{target}
+              Ok text => text
+              Err reason => reason
+            """
+            let readResult = executeScalar runtime core readSource
+            let writeResult = executeScalar runtime core writeSource
+            let sourceResult = do
+              _ <- writeFile (dir ++ "/single.mdk") readSource
+              runVmSource
+                (underRoot "stdlib/runtime.mdk")
+                (underRoot "stdlib/core.mdk")
+                (dir ++ "/single.mdk")
+            let moduleResult = do
+              _ <- writeFile
+                (dir ++ "/authority.mdk")
+                """
+                export
+                bounded : String -> <FileRead \{bound}> Result String String
+                bounded leaf = readFile (\{prefix} ++ leaf)
+                """
+              _ <- writeFile
+                (dir ++ "/entry.mdk")
+                """
+                import authority.{bounded}
+                main = match bounded "a.txt"
+                  Ok _ => "unexpected success"
+                  Err reason => reason
+                """
+              runVmModules (underRoot "stdlib/runtime.mdk") (underRoot
+                "stdlib/core.mdk") (dir ++ "/entry.mdk") [
+                dir,
+                underRoot "stdlib",
+              ]
+            expectAll [
+              expectEach [
+                ("direct read", fileAuthorityDenied readResult),
+                ("direct write", fileAuthorityDenied writeResult),
+                ("source loader", fileAuthorityDenied sourceResult),
+                ("module loader", fileAuthorityDenied moduleResult),
+              ],
+              expectEqual (Ok "secret") (readFile (dir ++ "/outside/a.txt")),
+              expectEqual (Ok "secret") (executeScalar runtime core independent),
+            ])
+          Ok (_, _, err) => fail err
+          Err reason => fail reason)
 
 withPrelude : (List Decl -> List Decl -> <IO> Expectation) -> <IO> Expectation
 withPrelude check = match (
   readFile (underRoot "stdlib/runtime.mdk"),
   readFile (underRoot "stdlib/core.mdk"),
 )
-  (Ok runtime, Ok core) => check (parse runtime) (desugar (parse core))
+  (Ok runtime, Ok core) =>
+    check (parseLocated runtime) (desugar (parseLocated core))
   _ => fail "could not read the real prelude"
+
+runObject : (BytecodeObject, Int) -> <IO> Result String Int
+runObject (object, entry) = do
+  bytes <- mapErr display (encodeObject object)
+  program <- vmLoadObject (B.lendByteBlockUnsafe bytes) []
+  vmRunInt program entry
 
 execute : List Decl ->
   List Decl ->
@@ -22,8 +147,58 @@ execute runtime core sources = do
   object <- compileVmInt
     runtime
     core
-    (map ((owner, source) => (owner, desugar (parse source))) sources)
+    (map
+      ((owner, source) => (owner, desugarIn owner (parseLocated source)))
+      sources)
   runObject object
+
+executeScalar : List Decl -> List Decl -> String -> <IO> Result String String
+executeScalar runtime core source = do
+  object <- compileVmScalar runtime core [
+    ("sample", desugarIn "sample" (parseLocated source)),
+  ]
+  runScalarObject object
+
+test "VM value results preserve their checked builtin scalar type" = withPrelude
+  (runtime core =>
+    expectAll
+      (map
+        ((source, expected) =>
+          expectEqual (Ok expected) (executeScalar runtime core source))
+        [
+          ("main = 42", "42"),
+          ("main = True", "true"),
+          ("main = False", "false"),
+          ("main = ()", "()"),
+          ("main = 1.5", "1.5"),
+          ("main = \"Aé🐟\"", "Aé🐟"),
+          ("main = '🐟'", "🐟"),
+          ("main = u8Truncate 255", "255"),
+          ("main = u16Truncate 65535", "65535"),
+          ("main = u32Truncate 4294967295", "4294967295"),
+          ("main = u64Truncate (-1)", "18446744073709551615"),
+          ("main = i32Truncate (-2147483648)", "-2147483648"),
+          (
+            "main = i64FromBits (u64ShiftLeft (u64Truncate 1) 63)",
+            "-9223372036854775808",
+          ),
+        ]))
+
+test "VM scalar result proof rejects aggregate and shadowed builtin types" = withPrelude
+  (runtime core =>
+    expectAll
+      (map
+        (source => expectTrue (match executeScalar runtime core source
+          Err reason => contains "builtin scalar main result" reason
+          Ok _ => False))
+        [
+          "main = [1, 2]",
+          "main = (1, True)",
+          "main x = x",
+          "data Int = LocalInt\nmain = LocalInt",
+          "data Float = LocalFloat\nmain = LocalFloat",
+          "data String = LocalString\nmain = LocalString",
+        ]))
 
 test "VM probe executes typed arithmetic and recursion with the real prelude" = withPrelude
   (runtime core => expectAll [
@@ -193,3 +368,7 @@ test "VM sequence append preserves list order and handles nested string results"
         ("sample", "main = stringLength (\"x\" ++ intToString 123 ++ \"y\")\n"),
       ]),
   ])
+
+test "VM value probes use empty program arguments" = withPrelude
+  (runtime core =>
+    expectEqual (Ok "0") (executeScalar runtime core "main = length (args ())"))
