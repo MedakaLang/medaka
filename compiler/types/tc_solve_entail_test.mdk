@@ -20,15 +20,17 @@ import test.{
   pass,
 }
 import frontend.ast.{Ty, TyConOrigin(..)}
+import types.evidence.{ScopeId(..)}
 import frontend.parser.{parse}
 import support.util.{joinNl, splitOnChar}
 import types.repr.{IfaceRef(..), Mono(..), Tyvar(..), ppMono}
 import types.tc_solve_entail.{
   enteredGoalKey, goalHeadCon, goalIsProjection, paramMonoOf, positionBindings,
-  reqWalkEnter, reqWalkSeed, reqWalkStart, repeatedBindings, rowRouteKey
+  reqWalkEnter, reqWalkSeed, reqWalkStart, repeatedBindings, rowRouteKey,
+  stampOpRouteVal
 }
-import types.tc_test_support.{ifaceOf, intM, sigsOf, varM}
-import types.tc_types.{ImplRow(..), InstRef(..), ReqStep(..), ReqWalk}
+import types.tc_test_support.{ifaceOf, intM, sigsOf, varM, fresh, routeTag}
+import types.tc_types.{ImplRow(..), InstRef(..), ReqStep(..), ReqWalk, siteFor}
 
 -- ── fixtures ──────────────────────────────────────────────────────────────
 
@@ -237,4 +239,64 @@ test "an instance row's word is its interface and head, whichever rows surround 
     expectNotEqual
       (rowRouteKey first)
       (rowRouteKey (rowOf 0 "Other" "x : Box Int")),
+  ]
+
+test "ground builtin comparisons preserve solved scalar representations" =
+  let site = siteFor (fresh ())
+  expectAll
+    (flatMap
+      ((head, wanted) =>
+        map
+          (method =>
+            expectEqual
+              ("scalar:" ++ wanted)
+              (routeTag
+                (stampOpRouteVal
+                  site
+                  True
+                  "probe"
+                  (ScopeId 0)
+                  method
+                  (tconBuiltin head)
+                  head)))
+          (if head == "Bool" then ["eq"] else ["eq", "lt", "lte", "gt", "gte"]))
+      [
+        ("Int", "Int"),
+        ("Float", "Float"),
+        ("String", "String"),
+        ("Bool", "Bool"),
+        ("Char", "Char"),
+        ("U8", "Int"),
+        ("U16", "Int"),
+        ("U32", "Int"),
+        ("I32", "Int"),
+        ("U64", "U64"),
+        ("I64", "I64"),
+      ])
+
+test "noncomparison builtin routes retain their existing lowering" =
+  let site = siteFor (fresh ())
+  expectAll [
+    expectEqual
+      "none"
+      (routeTag
+        (stampOpRouteVal
+          site
+          True
+          "probe"
+          (ScopeId 0)
+          "append"
+          (tconBuiltin "String")
+          "String")),
+    expectEqual
+      "none"
+      (routeTag
+        (stampOpRouteVal
+          site
+          False
+          "probe"
+          (ScopeId 0)
+          "negate"
+          (tconBuiltin "Float")
+          "Float")),
   ]

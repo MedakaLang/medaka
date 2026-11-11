@@ -29,7 +29,8 @@ argumentCheck index _ head =
 argumentValue : (NativeArgument, Int) -> String
 argumentValue (PassWord | StringList | CharArray | IntArray, index) =
   "args[\{display index}]"
-argumentValue (UntagInt, index) = "((args[\{display index}] - 1) / 2)"
+argumentValue (UntagInt | UntagChar | UntagBool, index) =
+  "((args[\{display index}] - 1) / 2)"
 argumentValue (UnboxFloat, index) = "arg_\{display index}"
 argumentValue (IgnoreSite, _) = ""
 

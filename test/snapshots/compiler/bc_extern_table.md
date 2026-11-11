@@ -1,5 +1,5 @@
 # META
-source_lines=90
+source_lines=91
 stages=DESUGAR,MARK
 # SOURCE
 import backend.native_call_plan.{
@@ -33,7 +33,8 @@ argumentCheck index _ head =
 argumentValue : (NativeArgument, Int) -> String
 argumentValue (PassWord | StringList | CharArray | IntArray, index) =
   "args[\{display index}]"
-argumentValue (UntagInt, index) = "((args[\{display index}] - 1) / 2)"
+argumentValue (UntagInt | UntagChar | UntagBool, index) =
+  "((args[\{display index}] - 1) / 2)"
 argumentValue (UnboxFloat, index) = "arg_\{display index}"
 argumentValue (IgnoreSite, _) = ""
 
@@ -113,7 +114,7 @@ renderExternTable _ = match nativeCalls
 (DFunDef false "argumentCheck" ((PVar "index") PWild (PVar "head")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "  if (!mdk_vm_native_word(args[")) (EApp (EVar "$core.display") (EApp (EVar "display") (EVar "index")))) (ELit (LString "], \""))) (EApp (EVar "$core.display") (EVar "head"))) (ELit (LString "\")) return 0;\n"))))
 (DTypeSig false "argumentValue" (TyFun (TyTuple (TyCon "NativeArgument") (TyCon "Int")) (TyCon "String")))
 (DFunDef false "argumentValue" ((PTuple (POr (PCon "PassWord") (PCon "StringList") (PCon "CharArray") (PCon "IntArray")) (PVar "index"))) (EBinOp "++" (EBinOp "++" (ELit (LString "args[")) (EApp (EVar "$core.display") (EApp (EVar "display") (EVar "index")))) (ELit (LString "]"))))
-(DFunDef false "argumentValue" ((PTuple (PCon "UntagInt") (PVar "index"))) (EBinOp "++" (EBinOp "++" (ELit (LString "((args[")) (EApp (EVar "$core.display") (EApp (EVar "display") (EVar "index")))) (ELit (LString "] - 1) / 2)"))))
+(DFunDef false "argumentValue" ((PTuple (POr (PCon "UntagInt") (PCon "UntagChar") (PCon "UntagBool")) (PVar "index"))) (EBinOp "++" (EBinOp "++" (ELit (LString "((args[")) (EApp (EVar "$core.display") (EApp (EVar "display") (EVar "index")))) (ELit (LString "] - 1) / 2)"))))
 (DFunDef false "argumentValue" ((PTuple (PCon "UnboxFloat") (PVar "index"))) (EBinOp "++" (EBinOp "++" (ELit (LString "arg_")) (EApp (EVar "$core.display") (EApp (EVar "display") (EVar "index")))) (ELit (LString ""))))
 (DFunDef false "argumentValue" ((PTuple (PCon "IgnoreSite") PWild)) (ELit (LString "")))
 (DTypeSig false "renderCall" (TyFun (TyCon "NativeCall") (TyCon "String")))
@@ -143,7 +144,7 @@ renderExternTable _ = match nativeCalls
 (DFunDef false "argumentCheck" ((PVar "index") PWild (PVar "head")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "  if (!mdk_vm_native_word(args[")) (EApp (EVar "$core.display") (EApp (EMethodRef "display") (EMethodRef "index")))) (ELit (LString "], \""))) (EApp (EVar "$core.display") (EVar "head"))) (ELit (LString "\")) return 0;\n"))))
 (DTypeSig false "argumentValue" (TyFun (TyTuple (TyCon "NativeArgument") (TyCon "Int")) (TyCon "String")))
 (DFunDef false "argumentValue" ((PTuple (POr (PCon "PassWord") (PCon "StringList") (PCon "CharArray") (PCon "IntArray")) (PVar "index"))) (EBinOp "++" (EBinOp "++" (ELit (LString "args[")) (EApp (EVar "$core.display") (EApp (EMethodRef "display") (EMethodRef "index")))) (ELit (LString "]"))))
-(DFunDef false "argumentValue" ((PTuple (PCon "UntagInt") (PVar "index"))) (EBinOp "++" (EBinOp "++" (ELit (LString "((args[")) (EApp (EVar "$core.display") (EApp (EMethodRef "display") (EMethodRef "index")))) (ELit (LString "] - 1) / 2)"))))
+(DFunDef false "argumentValue" ((PTuple (POr (PCon "UntagInt") (PCon "UntagChar") (PCon "UntagBool")) (PVar "index"))) (EBinOp "++" (EBinOp "++" (ELit (LString "((args[")) (EApp (EVar "$core.display") (EApp (EMethodRef "display") (EMethodRef "index")))) (ELit (LString "] - 1) / 2)"))))
 (DFunDef false "argumentValue" ((PTuple (PCon "UnboxFloat") (PVar "index"))) (EBinOp "++" (EBinOp "++" (ELit (LString "arg_")) (EApp (EVar "$core.display") (EApp (EMethodRef "display") (EMethodRef "index")))) (ELit (LString ""))))
 (DFunDef false "argumentValue" ((PTuple (PCon "IgnoreSite") PWild)) (ELit (LString "")))
 (DTypeSig false "renderCall" (TyFun (TyCon "NativeCall") (TyCon "String")))

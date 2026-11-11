@@ -355,3 +355,56 @@ test "VM CLI compares concrete runtime call results directly" = expectAll [
   runCase "main = stringLength (intToString 42) == 2" ["True\n"],
   runCase "main = sqrt 4.0 == 2.0" ["True\n"],
 ]
+
+test "VM CLI preserves solved comparison evidence through generic calls" =
+  match (
+    readFile (underRoot "test/engine_fixtures/scalar_comparison_evidence.mdk"),
+    readFile
+      (underRoot "test/engine_value_pins/engine/scalar_comparison_evidence.pin"),
+  )
+    (Ok source, Ok expected) => runCase source [expected]
+    (Err reason, _) | (_, Err reason) => fail reason
+
+test "VM CLI preserves comparison evidence across imports" = withScratchDir
+  (dir =>
+    let path = dir ++ "/main.mdk"
+    let setup = do
+      _ <- writeFile
+        (dir ++ "/helper.mdk")
+        """
+        export
+        hold : Int -> a -> a
+        hold n x = if n == 0 then x else hold (n - 1) x
+        """
+      writeFile
+        path
+        """
+        import helper.{hold}
+        main = (hold 2 1.5 < 2.5, hold 2 "a" < "b", hold 2 False == True)
+        """
+    match setup
+      Err reason => fail reason
+      Ok () =>
+        expectEach
+          (map
+            (engine => (
+              engine,
+              expectEqual
+                (Ok (0, "(True, True, False)\n", ""))
+                (boundedVerb (underRoot "medaka") [
+                  "run", "--engine", engine, path
+                ]),
+            ))
+            ["eval", "vm"]))
+
+test "VM CLI supports debug formatting and scalar hashing" = expectAll [
+  runCase "main = debugStringLit \"fish\"" ["\"fish\"\n"],
+  runCase "main = debugCharLit '🐟'" ["'🐟'\n"],
+  runCase "main = (hashBool False, hashBool True)" ["(0, 1)\n"],
+  runCase "main = hashFloat (-0.0) == hashFloat 0.0" ["True\n"],
+  runCase "main = hashChar 'A' == hashInt 65" ["True\n"],
+  runCase "main = hashString \"fish\" == hashString (\"fi\" ++ \"sh\")" [
+    "True\n",
+  ],
+  runCase "main = stringLength (hashStringHex \"fish\")" ["16\n"],
+]
