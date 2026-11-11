@@ -3066,9 +3066,11 @@ ppResError (DuplicateBinder k n _) =
   "`\{n}` is bound more than once in this \{k}; rename one occurrence"
 -- `mods` holds one importing module per distinct declaration, so a module
 -- whose imports bind the name to two of its declarations appears twice.
+-- In the single-module arm an alias of that import binds both declarations too,
+-- so the remedy names the declaring module, not an alias.
 ppResError (AmbiguousOccurrence n mods _) = match dedup mods
   [m] =>
-    "ambiguous occurrence: `\{n}` is bound to \{intToString (listLen mods)} declarations imported from `\{m}`; import one of them under an alias with `import \{m}.{<name> as <alias>}`"
+    "ambiguous occurrence: `\{n}` is bound to \{intToString (listLen mods)} declarations imported from `\{m}`, which re-exports both; an alias of that import binds both, so import `\{n}` from one of the modules that declare it: `import <decl>.{\{n}}`"
   distinct =>
     "ambiguous occurrence: `\{n}` is exported by \{ambigModPhrase distinct}; import it from one of them under an alias with `import <mod>.{\{n} as <alias>}`"
 ppResError (AmbiguousPrivateOccurrence n subj mods _) =
