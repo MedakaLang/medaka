@@ -354,8 +354,8 @@ if grep -E 'currentBinding|CurrentBindingOfW' "$WASM_SRC" >/dev/null; then
   echo "FAIL H2B5-AUTHORITY-SET: retired WasmEmit current-binding cell remains"
   exit 1
 fi
-[ "$(printf '%s' "$WASM_FLAT" | grep -o -F 'progForBinding ' | wc -l | tr -d '[:space:]')" -eq 4 ] || {
-  echo "FAIL H2B5-ROUTES: expected exactly two progForBinding call sites (plus signature and definition)"
+[ "$(printf '%s' "$WASM_FLAT" | grep -o -F 'progForBinding ' | wc -l | tr -d '[:space:]')" -eq 5 ] || {
+  echo "FAIL H2B5-ROUTES: expected exactly three progForBinding call sites (plus signature and definition)"
   exit 1
 }
 [ "$(printf '%s' "$WASM_FLAT" | grep -o -F 'in \{progBinding prog}]' | wc -l | tr -d '[:space:]')" -eq 2 ] &&
@@ -624,7 +624,7 @@ run_trmc_state_check() {
   done
   [ "$(wc -l < "$INPUT_WORK/trmc-census.events")" -eq 1 ] &&
     grep -F $'val trmcIntentionalGap\tunbound variable '\''missingTrmcCensus' "$INPUT_WORK/trmc-census.events" >/dev/null &&
-    grep -F '[in ?]' "$INPUT_WORK/trmc-census.events" >/dev/null &&
+    grep -F '[in trmcIntentionalGap]' "$INPUT_WORK/trmc-census.events" >/dev/null &&
     ! grep -F '[in pTrmc]' "$INPUT_WORK/trmc-census.events" >/dev/null || {
       echo "FAIL H2B6-WTRMC-P-SHAPE: census gap attribution"
       exit 1
@@ -1623,7 +1623,7 @@ cbind_exact_events() {
 
 cbind_abort_row top H2B5-TOP-EXACT CBIND_TOP_STRICT '' P 'fn P'
 cbind_abort_row lifted H2B5-LIFT-EXACT CBIND_LIFT_STRICT '' 'lg:P' 'fn outer'
-cbind_abort_row no-writer H2B5-NOWRITER-EXACT CBIND_NOWRITER_STRICT $'CBIND_NOWRITER_SETUP_WAT_BEGIN\nCBIND_NOWRITER_SETUP_WAT_END\nCBIND_NOWRITER_SETUP_OK' '?' 'val P'
+cbind_abort_row no-writer H2B5-NOWRITER-EXACT CBIND_NOWRITER_STRICT $'CBIND_NOWRITER_SETUP_WAT_BEGIN\nCBIND_NOWRITER_SETUP_WAT_END\nCBIND_NOWRITER_SETUP_OK' P 'val P'
 cbind_abort_row post-lift H2B5-POSTLIFT-EXACT CBIND_POSTLIFT_STRICT '' P 'fn P'
 
 "$EMITBIN" --capture-current-binding malformed >"$INPUT_WORK/cbind-malformed.out" 2>"$INPUT_WORK/cbind-malformed.err"
