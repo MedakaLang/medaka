@@ -60,7 +60,7 @@ esac
 
 ARTIFACT="medaka-${VERSION}-${OS_NAME}-${ARCH_NAME}"
 
-for f in "$REPO_ROOT/medaka" "$REPO_ROOT/medaka_emitter" "$REPO_ROOT/stdlib" "$REPO_ROOT/runtime/medaka_rt.c" "$REPO_ROOT/runtime/medaka_process.c" "$REPO_ROOT/runtime/medaka_process.h" "$REPO_ROOT/runtime/medaka_stdio.c" "$REPO_ROOT/runtime/medaka_stdio.h" "$REPO_ROOT/runtime/medaka_runtime.h" "$REPO_ROOT/runtime/medaka_abi.h" "$REPO_ROOT/LICENSE" "$REPO_ROOT/LICENSE-bdwgc"; do
+for f in "$REPO_ROOT/medaka" "$REPO_ROOT/medaka_emitter" "$REPO_ROOT/stdlib" "$REPO_ROOT/runtime/medaka_rt.c" "$REPO_ROOT/runtime/medaka_process.c" "$REPO_ROOT/runtime/medaka_process.h" "$REPO_ROOT/runtime/medaka_stdio.c" "$REPO_ROOT/runtime/medaka_stdio.h" "$REPO_ROOT/runtime/medaka_runtime.h" "$REPO_ROOT/runtime/medaka_abi.h" "$REPO_ROOT/runtime/vm/enter.c" "$REPO_ROOT/runtime/vm/externs_table.h" "$REPO_ROOT/LICENSE" "$REPO_ROOT/LICENSE-bdwgc"; do
   if [ ! -e "$f" ]; then
     echo "make_dist.sh: missing $f — run 'make medaka' first" >&2
     exit 1
@@ -79,6 +79,8 @@ cp -R "$REPO_ROOT/stdlib" "$TREE/stdlib"
 cp "$REPO_ROOT/runtime/medaka_rt.c" "$TREE/runtime/medaka_rt.c"
 cp "$REPO_ROOT/runtime/medaka_process.c" "$REPO_ROOT/runtime/medaka_process.h" "$REPO_ROOT/runtime/medaka_stdio.c" "$REPO_ROOT/runtime/medaka_stdio.h" "$REPO_ROOT/runtime/medaka_runtime.h" "$TREE/runtime/"
 cp "$REPO_ROOT/runtime/medaka_abi.h" "$TREE/runtime/medaka_abi.h"
+mkdir -p "$TREE/runtime/vm"
+cp "$REPO_ROOT"/runtime/vm/*.c "$REPO_ROOT"/runtime/vm/*.h "$TREE/runtime/vm/"
 cp "$REPO_ROOT/LICENSE" "$TREE/LICENSE"
 cp "$REPO_ROOT/LICENSE-bdwgc" "$TREE/LICENSE-bdwgc"
 

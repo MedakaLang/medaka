@@ -4,6 +4,7 @@ import backend.bc_object.{
 }
 import backend.bc_asm.{AsmItem(..), AsmOperand(..)}
 import frontend.ast.{Lit(..), Loc(..)}
+import types.runtime_types.{BinderTypeTable}
 import map as M
 import list.{reverse}
 import support.symbol_encoding.{encodePair}
@@ -24,6 +25,7 @@ public export data DictionaryLayout = DictionaryLayout {
 }
 public export data MethodLayout = MethodLayout { field : Int, contexts : Int }
 public export data EmitState = EmitState {
+  binderTypes : Ref BinderTypeTable,
   units : Ref (List FunctionUnit),
   frameIds : Ref (M.Map (String, Int) Int),
   globals : Ref (M.Map String (Int, Int)),
@@ -57,6 +59,7 @@ export
 newState : Unit -> EmitState
 newState () =
   EmitState
+    (Ref empty)
     (Ref [])
     (Ref empty)
     (Ref empty)

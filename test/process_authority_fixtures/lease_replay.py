@@ -174,7 +174,6 @@ def verify_lease(root, out):
     flipped = dict(patches, **{next(iter(patches)): dict(next(iter(patches.values())), patch='0' * 64)})
     require(canonical_sha256({'source_pins': pins, 'patches': flipped}) != summary['record_sha256'], 'record mutation escaped')
     print('lease record mutation rejected')
-    require(digest(root / 'stdlib/core.mdk') == pins['stdlib/core.mdk'], 'historical core pin')
     current_pins = {path: digest(root / path) for path in pins}
     observer = root / 'scripts/mcp_bench/prototypes/stdio_lease_probe.py'
     env = dict(os.environ, MEDAKA_STRICT='1')

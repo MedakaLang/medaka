@@ -1,0 +1,10 @@
+import driver.vm_probe.{runVmModules, printVmResult}
+import entries.entry_support.{rootsOrDefault}
+
+main = match args ()
+  runtime :: core :: entry :: roots =>
+    printVmResult (runVmModules runtime core entry (rootsOrDefault entry roots))
+  _ =>
+    ePutStrLn
+      "usage: vm_modules_main <runtime.mdk> <core.mdk> <entry.mdk> [root ...]"
+    exit 1

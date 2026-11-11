@@ -471,6 +471,26 @@ runtimeAbiRows = [
     },
   ),
   (
+    "vmLoadObject",
+    CallableShape {
+      writtenValueArity = 1,
+      loweredCoreArity = 1,
+      parameterHeads = ["ByteBlock"],
+      resultHead = "Result",
+      canonicalSignature = "v1:ByteBlock -> <IO> Result String VmProgram",
+    },
+  ),
+  (
+    "vmRunInt",
+    CallableShape {
+      writtenValueArity = 2,
+      loweredCoreArity = 2,
+      parameterHeads = ["VmProgram", "Int"],
+      resultHead = "Result",
+      canonicalSignature = "v1:VmProgram -> Int -> <IO> Result String Int",
+    },
+  ),
+  (
     "setAbortReport",
     CallableShape {
       writtenValueArity = 2,

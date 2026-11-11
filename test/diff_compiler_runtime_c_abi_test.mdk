@@ -217,10 +217,36 @@ runUnits dir out source ir processIr stdioIr =
   let allRows = filter (r => r /= "") (lines out)
   let processRows = filter (startsWith "mdk_process_") allRows
   let stdioRows = filter (startsWith "mdk_stdio_") allRows
+  let vmRows = filter (startsWith "mdk_vm_") allRows
   let rows =
     filter
-      (r => not (startsWith "mdk_process_" r || startsWith "mdk_stdio_" r))
+      (r =>
+        not
+          (startsWith "mdk_process_" r
+            || startsWith "mdk_stdio_" r
+            || startsWith "mdk_vm_" r))
       allRows
+  let vmPositive = match compile dir CompileInput {
+    label = "vm",
+    source = "#include \"vm/enter.c\"\n",
+  }
+    Err e => fail e
+    Ok vmIr => match compareRows (lines vmIr) vmRows
+      Err e => fail (display e)
+      Ok n => expectAll [
+        expectEqual 2 n,
+        expectEqual (length vmRows) n,
+        expectMismatch
+          "mdk_vm_run_int"
+          vmRows
+          (join
+            "\n"
+            (filter
+              (line =>
+                not
+                  (startsWith "define " line && contains "@mdk_vm_run_int(" line))
+              (lines vmIr))),
+      ]
   let stdioPositive = match compareRows (lines stdioIr) stdioRows
     Err e => fail (display e)
     Ok n => expectAll [
@@ -246,13 +272,16 @@ runUnits dir out source ir processIr stdioIr =
             (r =>
               r /= ""
                 && not
-                  (startsWith "mdk_process_" r || startsWith "mdk_stdio_" r))
+                  (startsWith "mdk_process_" r
+                    || startsWith "mdk_stdio_" r
+                    || startsWith "mdk_vm_" r))
             (lines changed))
           ir
   expectAll [
     positive,
     processPositive,
     stdioPositive,
+    vmPositive,
     expectMismatch
       "mdk_process_start"
       processRows

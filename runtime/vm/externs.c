@@ -12,30 +12,50 @@ static int mdk_vm_native_float(mdk_vm_word value, double *result) {
   return 1;
 }
 
+static int mdk_vm_native_char(mdk_vm_word value) {
+  if (!(value & 1) || value < 1) return 0;
+  uint64_t code = (uint64_t)value >> 1;
+  return code <= 0x10ffff && !(code >= 0xd800 && code <= 0xdfff);
+}
+
+static int mdk_vm_native_array(mdk_vm_word value, int characters) {
+  size_t length;
+  if (!mdk_vm_array(value, &length)) return 0;
+  const mdk_vm_word *array = (const mdk_vm_word *)(uintptr_t)value;
+  for (size_t i = 0; i < length; ++i)
+    if (characters ? !mdk_vm_native_char(array[i + 1]) : !(array[i + 1] & 1)) return 0;
+  return 1;
+}
+
 static int mdk_vm_native_list(mdk_vm_word value, int strings) {
-  mdk_vm_word checkpoint = value;
-  size_t power = 1, distance = 0;
-  while (value != MDK_TAG_NIL * 2 + 1) {
-    mdk_vm_word *cell = mdk_vm_cell(value, 3);
-    if (!cell || cell[0] != MDK_TAG_CONS || (strings && !mdk_vm_string(cell[1]))) return 0;
+  if (!mdk_vm_list(value)) return 0;
+  if (strings) while (value != MDK_TAG_NIL * 2 + 1) {
+    const mdk_vm_word *cell = (const mdk_vm_word *)(uintptr_t)value;
+    if (!mdk_vm_string(cell[1])) return 0;
     value = cell[2];
-    if (value == checkpoint) return 0;
-    if (++distance == power) {
-      checkpoint = value; distance = 0;
-      if (power <= SIZE_MAX / 2) power *= 2;
-    }
   }
   return 1;
 }
 
 static int mdk_vm_native_word(mdk_vm_word value, const char *head) {
   if (!strcmp(head, "Int")) return (value & 1) != 0;
+  if (!strcmp(head, "Char")) return mdk_vm_native_char(value);
   if (!strcmp(head, "Bool")) return value == 1 || value == 3;
   if (!strcmp(head, "String")) return mdk_vm_string(value);
   if (!strcmp(head, "Array")) { size_t length; return mdk_vm_array(value, &length); }
   if (!strcmp(head, "List")) return mdk_vm_native_list(value, 0);
   /* Polymorphic array elements are opaque words, never native callbacks. */
   return !strcmp(head, "a");
+}
+
+static int mdk_vm_native_slice(const mdk_vm_word *args) {
+  const mdk_vm_word *string = (const mdk_vm_word *)(uintptr_t)args[2];
+  const unsigned char *bytes = (const unsigned char *)(string + 3);
+  long long lo = (args[0] - 1) / 2, hi = (args[1] - 1) / 2;
+  uint64_t length = (uint64_t)string[1];
+  if (lo < 0 || hi < lo || (uint64_t)hi > length) return 0;
+  return ((uint64_t)lo == length || (bytes[lo] & 0xc0) != 0x80) &&
+      ((uint64_t)hi == length || (bytes[hi] & 0xc0) != 0x80);
 }
 
 static int mdk_vm_native_blit(const mdk_vm_word *args) {

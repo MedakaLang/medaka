@@ -1,5 +1,5 @@
 # META
-source_lines=2499
+source_lines=2502
 stages=DESUGAR,MARK
 # SOURCE
 {- | The prelude: the types, interfaces, and functions every Medaka program
@@ -2501,6 +2501,9 @@ prop "Ord Array: equal prefixes order by length" (xs : List Int) (ys : List Int)
 
 export extern data Process (p : Authority Exec)
 export extern data LaunchTicket (p : Authority Exec)
+
+-- Loaded bytecode is owned by a collector-scanned native handle.
+export extern data VmProgram
 # DESUGAR
 (DData Public "Ordering" () ((variant "Lt" (ConPos)) (variant "Eq" (ConPos)) (variant "Gt" (ConPos))) ())
 (DData Public "Option" ("a") ((variant "Some" (ConPos (TyVar "a"))) (variant "None" (ConPos))) ())
@@ -2959,6 +2962,7 @@ export extern data LaunchTicket (p : Authority Exec)
 (DProp false "Ord Array: equal prefixes order by length" ((pp "xs" (TyApp (TyCon "List") (TyCon "Int"))) (pp "ys" (TyApp (TyCon "List") (TyCon "Int")))) (EApp (EApp (EVar "eq") (EApp (EApp (EVar "compare") (EApp (EVar "arrayFromList") (EVar "xs"))) (EApp (EVar "arrayFromList") (EBinOp "++" (EVar "xs") (EVar "ys"))))) (EApp (EApp (EVar "compare") (EApp (EVar "length") (EVar "xs"))) (EApp (EVar "length") (EBinOp "++" (EVar "xs") (EVar "ys"))))))
 (DExternData Abstract "Process" ("p"))
 (DExternData Abstract "LaunchTicket" ("p"))
+(DExternData Abstract "VmProgram" ())
 # MARK
 (DData Public "Ordering" () ((variant "Lt" (ConPos)) (variant "Eq" (ConPos)) (variant "Gt" (ConPos))) ())
 (DData Public "Option" ("a") ((variant "Some" (ConPos (TyVar "a"))) (variant "None" (ConPos))) ())
@@ -3417,3 +3421,4 @@ export extern data LaunchTicket (p : Authority Exec)
 (DProp false "Ord Array: equal prefixes order by length" ((pp "xs" (TyApp (TyCon "List") (TyCon "Int"))) (pp "ys" (TyApp (TyCon "List") (TyCon "Int")))) (EApp (EApp (EMethodRef "eq") (EApp (EApp (EMethodRef "compare") (EApp (EVar "arrayFromList") (EVar "xs"))) (EApp (EVar "arrayFromList") (EBinOp "++" (EVar "xs") (EVar "ys"))))) (EApp (EApp (EMethodRef "compare") (EApp (EMethodRef "length") (EVar "xs"))) (EApp (EMethodRef "length") (EBinOp "++" (EVar "xs") (EVar "ys"))))))
 (DExternData Abstract "Process" ("p"))
 (DExternData Abstract "LaunchTicket" ("p"))
+(DExternData Abstract "VmProgram" ())

@@ -22,11 +22,12 @@ reserveGlobalValues state facts = walk (M.entries !state.globals)
         state.globalValues := M.set name index !state.globalValues
       walk rest
 
-initializerNames : EmitState ->
+initNames : Bool ->
+  EmitState ->
   String ->
   GlobalInitPlan ->
   Result EmitFault (List String)
-initializerNames state moduleName plan = go (initialisedModules plan) empty []
+initNames whole state moduleName plan = go (initialisedModules plan) empty []
   where
     go [] seen names =
       if M.size seen /= M.size !state.globalValues then
@@ -34,7 +35,9 @@ initializerNames state moduleName plan = go (initialisedModules plan) empty []
       else
         Ok (reverse names)
     go (row :: rest) seen names =
-      if (row : ModuleInit).module /= "" && row.module /= moduleName then
+      if not whole
+        && (row : ModuleInit).module /= ""
+        && row.module /= moduleName then
         Err (EmitFault moduleName "initializer plan contains another module")
       else do
         (seen2, names2) <- add row.values seen names
@@ -51,8 +54,22 @@ emitInitializer : EmitState ->
   String ->
   GlobalInitPlan ->
   Result EmitFault (Option Int)
-emitInitializer state moduleName plan = do
-  names <- initializerNames state moduleName plan
+emitInitializer = emitInitializerWith False
+
+export
+emitProgramInitializer : EmitState ->
+  String ->
+  GlobalInitPlan ->
+  Result EmitFault (Option Int)
+emitProgramInitializer = emitInitializerWith True
+
+emitInitializerWith : Bool ->
+  EmitState ->
+  String ->
+  GlobalInitPlan ->
+  Result EmitFault (Option Int)
+emitInitializerWith whole state moduleName plan = do
+  names <- initNames whole state moduleName plan
   if isEmpty names then Ok None else emitValues state moduleName names
 
 emitValues : EmitState -> String -> List String -> Result EmitFault (Option Int)

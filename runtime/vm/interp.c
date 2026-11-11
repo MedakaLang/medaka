@@ -21,6 +21,7 @@ extern long long mdk_array_make(long long, long long);
 extern long long mdk_string_eq(long long, long long);
 extern long long mdk_string_compare_raw(long long, long long);
 extern long long mdk_string_append(long long, long long);
+extern long long mdk_list_append(long long, long long);
 
 #define INT_LOW (-(INT64_C(1) << 62))
 #define INT_HIGH ((INT64_C(1) << 62) - 1)
@@ -155,7 +156,7 @@ static int execute(const mdk_vm_program *program, uint32_t entry, mdk_vm_word cl
     [MDK_BC_CONS] = &&cons, [MDK_BC_NIL] = &&nil,
     [MDK_BC_TEST_TUPLE] = &&test_tuple, [MDK_BC_TEST_CONS] = &&test_cons,
     [MDK_BC_TEST_NIL] = &&test_nil, [MDK_BC_FIELD_GET] = &&field_get,
-    [MDK_BC_APPEND] = &&append,
+    [MDK_BC_APPEND] = &&append, [MDK_BC_APPEND_SEQUENCE] = &&append_sequence,
     [MDK_BC_ARRAY_LENGTH] = &&array_length,
     [MDK_BC_ARRAY_MAKE_WITH] = &&array_make_with,
     [MDK_BC_ARRAY_GET_UNSAFE] = &&array_access, [MDK_BC_ARRAY_SET_UNSAFE] = &&array_access,
@@ -454,6 +455,17 @@ field_get:
       !mdk_vm_dictionary_field(value, args[0], 0, &value) &&
       !mdk_vm_constructor_field(program, value, args[0], &value)) {
     reason = "invalid field projection"; goto failed;
+  }
+  goto push;
+append_sequence:
+  {
+    mdk_vm_word left = stack.words[stack.word_count - 2], right = stack.words[stack.word_count - 1];
+    if (mdk_vm_string(left) && mdk_vm_string(right)) goto append;
+    if (!mdk_vm_list(left) || !mdk_vm_list(right)) {
+      reason = "append operands are not matching String or List values"; goto failed;
+    }
+    value = mdk_list_append(left, right);
+    if (!mdk_vm_stack_resize(&stack, stack.word_count - 2)) goto failed;
   }
   goto push;
 append:

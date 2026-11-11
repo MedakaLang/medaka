@@ -1,0 +1,80 @@
+import backend.dispatch_reach.{reachClosedProgram}
+import frontend.ast.{Addr(..), Route(..), Lit(..)}
+import ir.core_ir.{
+  CProgram(..), CBind(..), CClause(..), CExpr(..), CImplEntry(..),
+  CImplBody(..), MethodEvidence(..), noDeclFacts, synthBind, noImplSym, entryKey
+}
+import test.{expectAll, expectEqual}
+
+bind : String -> CExpr -> CBind
+bind name body = synthBind name [CClause [] body]
+
+method : String -> String -> CExpr -> CImplEntry
+method key name body =
+  CImplEntry name 0 0 (CImplTagged "T" key "I" noImplSym [] [] body)
+
+unit : CExpr
+unit = CLit LUnit
+
+selected : List String ->
+  List CBind ->
+  List CImplEntry ->
+  (List String, List String)
+selected roots binds impls =
+  let (CProgram kept _ _ entries _ _) =
+    reachClosedProgram roots (CProgram binds [] [] impls [] noDeclFacts)
+  (map ((CBind name _ _ _) => name) kept, map entryKey entries)
+
+test "closed reach retains whole instances and follows unused slot dependencies" =
+  expectEqual
+    (["main", "helper"], ["Int", "Int", "Base"])
+    (selected
+      ["main"]
+      [
+        bind "main" (CDict "helper" [RKey "Int" [] []]),
+        bind "helper" unit,
+        bind "unused" unit,
+      ]
+      [
+        method "Int" "used" unit,
+        method "Int" "unusedSlot" (CDict "helper" [RKey "Base" [] []]),
+        method "Float" "used" unit,
+        method "Base" "base" unit,
+      ])
+
+test "closed reach follows both callers, captured witnesses, supers and prerequisites" =
+  let inherited =
+    RProj (RKey "Derived" [RKey "Req" [] []] [RKey "Base" [] []]) [0]
+  expectEqual
+    (["main", "generic"], ["Int", "Float", "Derived", "Req", "Base"])
+    (selected
+      ["main"]
+      [
+        bind
+          "main"
+          (CTuple [
+            CDict "generic" [RKey "Int" [] []],
+            CLam [] (CDict "generic" [RKey "Float" [] []]),
+            CMethod "same" (MethodEvidence "I" 1 inherited [] []),
+          ]),
+        bind "generic" (CMethod "same" (MethodEvidence "I" 1 (RDict "d") [] [])),
+      ]
+      (map
+        (key => method key "same" unit)
+        ["Int", "Float", "Derived", "Req", "Base", "Other"]))
+
+test "closed reach honors strict roots without confusing method and value names" = expectAll
+  [
+    expectEqual
+      (["main"], [])
+      (selected
+        ["main"]
+        [bind "main" (CVar "same" AGlobal)]
+        [method "Other" "same" unit]),
+    expectEqual
+      (["main", "strict"], ["Other"])
+      (selected
+        ["main", "strict"]
+        [bind "main" unit, bind "strict" (CDict "missing" [RKey "Other" [] []])]
+        [method "Other" "same" unit]),
+  ]

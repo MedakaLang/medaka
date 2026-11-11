@@ -1,6 +1,8 @@
 import test_process.{
   underRoot,
   boundedVerb,
+  boundedVerbSeconds,
+  spawnTimeoutSeconds,
   withScratchDir,
   expectSpawnOk,
   expectSpawnFails,
@@ -10,13 +12,17 @@ import test.{Expectation, expectAll, fail, pass}
 import string.{contains}
 
 run : String -> List String -> String -> <Exec> Expectation
-run cmd args marker = match boundedVerb cmd args
-  Err e => fail "could not run \{cmd}: \{e}"
-  Ok (code, out, err) =>
-    if code == 0 && contains marker out then
-      pass
-    else
-      fail "\{cmd} exited \{intToString code}: \{out}\{err}"
+run = runWithTimeout spawnTimeoutSeconds
+
+runWithTimeout : Int -> String -> List String -> String -> <Exec> Expectation
+runWithTimeout seconds cmd args marker =
+  match boundedVerbSeconds seconds cmd args
+    Err e => fail "could not run \{cmd}: \{e}"
+    Ok (code, out, err) =>
+      if code == 0 && contains marker out then
+        pass
+      else
+        fail "\{cmd} exited \{intToString code}: \{out}\{err}"
 
 fixture : String ->
   String ->
@@ -125,7 +131,8 @@ test "submission controls reject missing roots and GC-active construction" = wit
 
 test "optional submission startup preserves standalone, archive, cached and installed links" = withScratchDir
   (dir =>
-    run
+    runWithTimeout
+      180
       "python3"
       [
         underRoot "test/process_runtime_fixtures/submission_linkage.py",

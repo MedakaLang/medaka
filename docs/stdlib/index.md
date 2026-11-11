@@ -329,6 +329,7 @@ The prelude: the types, interfaces, and functions every Medaka program can use w
 - [`Generic`](core.md#generic)
 - [`Process`](core.md#process)
 - [`LaunchTicket`](core.md#launchticket)
+- [`VmProgram`](core.md#vmprogram)
 
 ## [`crypto.hmac`](crypto.hmac.md)
 

@@ -7,7 +7,7 @@ import ir.core_ir.{
   MethodEvidence(..), synthBind
 }
 import frontend.ast.{
-  Pat(..), Lit(..), Addr(..), Route(..), noDeclLoc, noBinderId
+  Pat(..), Lit(..), Addr(..), Route(..), BinderId(..), noDeclLoc, noBinderId
 }
 import test.{Expectation, expectAll, expectEqual, expectOkThen, fail}
 
@@ -19,8 +19,12 @@ n : Int -> CExpr
 n value = CLit (LInt value)
 
 local : String -> Int -> FrameRead
-local name slot =
-  FrameRead { name = name, access = LocalSlot slot, cell = False }
+local name slot = FrameRead {
+  name = name,
+  access = LocalSlot slot,
+  cell = False,
+  binder = None,
+}
 
 withBody : List Pat ->
   CExpr ->
@@ -58,6 +62,7 @@ test "frame slots resolve final Core names despite global address placeholders" 
             name = "outside",
             access = GlobalName "outside",
             cell = False,
+            binder = None,
           },
         ])
         (readsAt [LetBody, Element 2] body),
@@ -79,7 +84,14 @@ test "frame captures forward across two function boundaries" =
                 [Capture { name = "x", source = CaptureSlot 0, cell = False }]
                 inner.captures,
               expectEqual
-                [FrameRead { name = "x", access = CaptureSlot 0, cell = False }]
+                [
+                  FrameRead {
+                    name = "x",
+                    access = CaptureSlot 0,
+                    cell = False,
+                    binder = None,
+                  },
+                ]
                 leaf.body.reads,
             ]
             _ => fail "missing inner clause"
@@ -130,10 +142,24 @@ test "frame let groups share recursive cells and keep nullary initializers eager
         [Capture { name = "f", source = LocalSlot 0, cell = True }]
         g.captures,
       expectEqual
-        (Some [FrameRead { name = "g", access = LocalSlot 1, cell = True }])
+        (Some [
+          FrameRead {
+            name = "g",
+            access = LocalSlot 1,
+            cell = True,
+            binder = None,
+          },
+        ])
         (readsAt [GroupInitializer 2] body),
       expectEqual
-        (Some [FrameRead { name = "value", access = LocalSlot 2, cell = True }])
+        (Some [
+          FrameRead {
+            name = "value",
+            access = LocalSlot 2,
+            cell = True,
+            binder = None,
+          },
+        ])
         (readsAt [LetBody] body),
     ]
     _ => fail "group must have two functions and one eager initializer")
@@ -271,6 +297,43 @@ test "frame lambda parameters shadow outer bindings without capturing them" =
         ]
         _ => fail "missing shadowing clause"
       _ => fail "missing shadowing lambda")
+
+test "frame reads retain the resolved binder identity across captures and shadowing" =
+  let outer = ("sample", 10)
+  let inner = ("sample", 11)
+  let outerPat = PVar "x" noDeclLoc (BinderId "sample" 10)
+  let innerPat = PVar "x" noDeclLoc (BinderId "sample" 11)
+  withBody
+    [outerPat]
+    (CTuple [CLam [] (v "x"), CLet False innerPat (n 2) (v "x")])
+    (_ body => match child (Element 0) body
+      Some lambda => match lambda.functions
+        [(0, captured)] => match captured.clauses
+          [clause] => expectAll [
+            expectEqual
+              [
+                FrameRead {
+                  name = "x",
+                  access = CaptureSlot 0,
+                  cell = False,
+                  binder = Some outer,
+                },
+              ]
+              clause.body.reads,
+            expectEqual
+              (Some [
+                FrameRead {
+                  name = "x",
+                  access = LocalSlot 2,
+                  cell = False,
+                  binder = Some inner,
+                },
+              ])
+              (readsAt [Element 1, LetBody] body),
+          ]
+          _ => fail "missing captured clause"
+        _ => fail "missing captured function"
+      None => fail "missing lambda")
 
 frameSummary : FunctionFrame -> String
 frameSummary frame =

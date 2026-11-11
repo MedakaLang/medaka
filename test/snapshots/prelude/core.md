@@ -1,5 +1,5 @@
 # META
-source_lines=2499
+source_lines=2502
 stages=TYPES
 diagnostics=TYPES
 # SOURCE
@@ -2502,6 +2502,9 @@ prop "Ord Array: equal prefixes order by length" (xs : List Int) (ys : List Int)
 
 export extern data Process (p : Authority Exec)
 export extern data LaunchTicket (p : Authority Exec)
+
+-- Loaded bytecode is owned by a collector-scanned native handle.
+export extern data VmProgram
 # TYPES
 eq : a -> a -> Bool
 append : a -> a -> a
