@@ -269,6 +269,9 @@ import backend.trmc_analysis.{
 import types.private_mangle.{hashName}
 import backend.impl_groups.{ImplClauseGroup(..)}
 import backend.global_plan.{ModuleInit(..), initialisedModules}
+import backend.package_plan.{
+  PackageBinding, PackageBindingKind(..), planPackage, exportRowsFor
+}
 import backend.emit_plan.{
   EmitPlan(..),
   MethodSlot(..),
@@ -13997,16 +14000,17 @@ runStrictEmission : Emit ->
   List CBind ->
   List CImplEntry ->
   Result (List SymbolDefect) String
-runStrictEmission = runStrictEmissionBridges []
+runStrictEmission = runStrictEmissionBridges [] (_ => ())
 
 runStrictEmissionBridges : List VmBridge ->
+  (Emit -> Unit) ->
   Emit ->
   EmitInput ->
   EmitPlan ->
   List CBind ->
   List CImplEntry ->
   Result (List SymbolDefect) String
-runStrictEmissionBridges bridges e input plan groups implEntries =
+runStrictEmissionBridges bridges extra e input plan groups implEntries =
   emitPreamble e
   -- #2074: the user-declared externs' `declare`s.  No user extern ⇒ no lines.
   emitFfiDeclares e
@@ -14024,6 +14028,7 @@ runStrictEmissionBridges bridges e input plan groups implEntries =
   emitFns e (fnBinds groups)
   emitImpls e implEntries
   emitVmBridges e bridges
+  extra e
   emitStaticCellRegistration e
   preludeIdSpaceGuard e
   -- every call has met its symbol, or the module is refused before it is text
@@ -14087,7 +14092,8 @@ emitProgramWithVmBridges : List String ->
   EmitPlan ->
   CProgram ->
   Result String String
-emitProgramWithVmBridges names = emitVmProgram (not (isEmpty names)) names
+emitProgramWithVmBridges names =
+  emitVmProgram (not (isEmpty names)) names (_ => ())
 
 -- Native packages and embedding objects register their immutable cells before
 -- entry. Whole native programs keep their ordinary dead-stripping behavior.
@@ -14096,15 +14102,90 @@ emitProgramForVmInterop : EmitInput ->
   EmitPlan ->
   CProgram ->
   Result String String
-emitProgramForVmInterop = emitVmProgram True []
+emitProgramForVmInterop = emitVmProgram True [] (_ => ())
 
-emitVmProgram : Bool ->
-  List String ->
+-- The native half of a split program: whole-program interop emission plus the
+-- export table of the functions the modules `libs` own, and an initialiser that
+-- runs those modules' `mdk.init.<module>` (never `main`).
+export
+emitProgramForVmExports : List String ->
   EmitInput ->
   EmitPlan ->
   CProgram ->
   Result String String
-emitVmProgram registerCells names input plan (cp@(CProgram groups ctorArs ctorTypes implEntries _ facts)) =
+emitProgramForVmExports libs input plan cp = do
+  rows <- if isEmpty libs then
+    Ok []
+  else match planPackage plan cp
+    Ok package => Ok (exportRowsFor libs package)
+    Err defects => Err (joinWith "; " defects)
+  emitVmProgram True [] (e => emitExportTable e libs rows plan) input plan cp
+
+emitExportTable : Emit -> List String -> List PackageBinding -> EmitPlan -> Unit
+emitExportTable e libs rows plan =
+  let rowTy = "{ ptr, ptr, i32, ptr, i64 }"
+  let tableTy = "[\{intToString (lengthS rows)} x \{rowTy}]"
+  let entries = map (emitExportRow e rowTy) rows
+  setScope e scopeProgram
+  registerGlobal e False "mdk_vm_export_table" tableTy
+  emitGlobal
+    e
+    "@mdk_vm_export_table = constant \{tableTy} [\{joinWith ", " entries}]"
+  registerGlobal e False "mdk_vm_export_count" "i64"
+  emitGlobal
+    e
+    "@mdk_vm_export_count = constant i64 \{intToString (lengthS rows)}"
+  let _ = beginDefine e
+  defineHeaderAs
+    e
+    "define"
+    TopLevelDefine
+    "mdk_vm_export_init"
+    (FuncProto CCall "void" [] "")
+  emit e "entry:"
+  each
+    (row =>
+      emit
+        e
+        ("  "
+          ++ directCall
+            e
+            (Generated (LN.llvmName (LN.LModuleInit row.module)))
+            "void"
+            []))
+    (filter (row => elem row.module libs) (initialisedModules plan.globalInit))
+  emit e "  ret void"
+  closeDefine e
+
+emitExportRow : Emit -> String -> PackageBinding -> String
+emitExportRow e rowTy row =
+  let arity = match row.kind
+    PackageFunction n => n
+    PackageGlobal => 0
+  setScopeOfBind e row.coreName
+  let (closure, _) = emitEtaClosure e row.coreName
+  setScope e scopeProgram
+  "\{rowTy} { ptr \{emitCString e row.owner}, ptr \{emitCString e row.coreName}, i32 \{intToString arity}, ptr null, i64 \{closure} }"
+
+emitCString : Emit -> String -> String
+emitCString e text =
+  let bytes = strBytes text
+  let sym = generatedName e LN.GenDictCell ""
+  let ty = "[\{intToString (lengthS bytes + 1)} x i8]"
+  registerGlobal e False sym ty
+  emitGlobal
+    e
+    "@\{symRef e sym} = private unnamed_addr constant \{ty} c\"\{escBytes bytes}\\00\""
+  "@" ++ symRef e sym
+
+emitVmProgram : Bool ->
+  List String ->
+  (Emit -> Unit) ->
+  EmitInput ->
+  EmitPlan ->
+  CProgram ->
+  Result String String
+emitVmProgram registerCells names extra input plan (cp@(CProgram groups ctorArs ctorTypes implEntries _ facts)) =
   if input.emitHalf /= emitHalfWhole then
     Err "native VM bridges require whole-program emission"
   else do
@@ -14118,7 +14199,7 @@ emitVmProgram registerCells names input plan (cp@(CProgram groups ctorArs ctorTy
     let _ = noteUnprovidedExterns e found
     mapErr
       debug
-      (runStrictEmissionBridges bridges e input plan groups implEntries)
+      (runStrictEmissionBridges bridges extra e input plan groups implEntries)
 
 -- Record-mode emission is self-contained: callers receive both the rendered LLVM and
 -- the gap events, so no state can leak across emissions in one process.
