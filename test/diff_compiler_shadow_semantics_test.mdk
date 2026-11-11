@@ -1149,6 +1149,39 @@ table = [
     pinned = "(False, True)\n",
     diag = "",
   },
+  Row {
+    entry = "x25_prelude_standalone_beside_iface_name_import/main.mdk",
+    label =
+      "L2 rung 5: `import pickc.{Pick}` binds the interface name, not its method, so the bare `fst` is the prelude standalone, 1",
+    expCheck = "ACCEPT",
+    expRun = "ACCEPT",
+    expBuild = "ACCEPT",
+    mode = AllExact,
+    pinned = "1\n",
+    diag = "",
+  },
+  Row {
+    entry = "x26_prelude_standalone_beside_iface_name_import_noimpl/main.mdk",
+    label =
+      "L2 rung 5: the same with no `Pick` impl at the receiver's type; the prelude `fst` answers, \"x\"",
+    expCheck = "ACCEPT",
+    expRun = "ACCEPT",
+    expBuild = "ACCEPT",
+    mode = AllExact,
+    pinned = "x\n",
+    diag = "",
+  },
+  Row {
+    entry = "x27_prelude_standalone_iface_in_graph_not_imported/main.mdk",
+    label =
+      "L2 rung 5: an interface method another module brings into the graph does not bind this module's bare `fst` (1); the declaring module's own `fst` stays its method (rung 2, 1001)",
+    expCheck = "ACCEPT",
+    expRun = "ACCEPT",
+    expBuild = "ACCEPT",
+    mode = AllExact,
+    pinned = "1\n1001\n",
+    diag = "",
+  },
 ]
 
 {- | The diagnostic a rejecting cell owes: for `run` and for `build`, when the

@@ -1,0 +1,7 @@
+-- x27's middle module: it imports the interface module, so `Pick` and its
+-- impls are in the graph; the entry never imports `pickc`. See main.mdk.
+import pickc.{Pick, viaMethod}
+
+export
+pickIt : Int -> Int
+pickIt n = viaMethod n
