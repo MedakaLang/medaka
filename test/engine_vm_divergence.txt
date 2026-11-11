@@ -1,0 +1,13 @@
+# VM observations beside the existing three-engine divergence ledger.
+# key  signature  category  diagnosed reason
+#
+# execution:<native-stdout>:<eval-stdout>:<native-status>:<native-code>:<exit>
+# refused:<phase>:<exit>:<CRC>-<bytes> pins normalized refusal stderr.
+# failed:runtime:<exit>:<CRC>-<bytes> pins a diagnosed returned VM fault;
+# only normal exit 1 with empty stdout and nonempty stderr can use this class.
+# eq/ne compare actual results; na means that reference did not execute.
+# Missing rows require agreement with every available reference and value pin.
+# A changed failure or a passing ledgered row fails. Add rows only after diagnosis;
+# CAPTURE never writes this file, and scoped runs validate keys against the full corpus.
+
+llvm/s13_run_command refused:bytecode:1:2558090035-39 vm:extern VM process execution is not admitted; Exec policy remains #4414

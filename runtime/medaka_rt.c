@@ -96,6 +96,67 @@ extern void mdk_process_submission_init(void) __attribute__((weak));
 #include <gc/gc_inline.h>
 #include <gc/gc_mark.h>
 
+/* Static cells are described by the compiler, never by probing a foreign
+   address. Published segments are immutable and remain live until exit. */
+struct mdk_static_segment {
+  struct mdk_static_segment *next;
+  size_t count;
+  struct mdk_static_cell cells[];
+};
+static _Atomic(struct mdk_static_segment *) mdk_static_segments;
+
+static int mdk_static_cell_compare(const void *left, const void *right) {
+  uintptr_t a = (uintptr_t)((const struct mdk_static_cell *)left)->address;
+  uintptr_t b = (uintptr_t)((const struct mdk_static_cell *)right)->address;
+  return (a > b) - (a < b);
+}
+
+void mdk_register_static_cells(const void *rows, long long count) {
+  if (count == 0) return;
+  if (count < 0 || !rows || (uint64_t)count >
+      (SIZE_MAX - sizeof(struct mdk_static_segment)) / sizeof(struct mdk_static_cell)) abort();
+  size_t size = sizeof(struct mdk_static_segment) + (size_t)count * sizeof(struct mdk_static_cell);
+  struct mdk_static_segment *segment = malloc(size);
+  if (!segment) abort();
+  memcpy(segment->cells, rows, (size_t)count * sizeof(struct mdk_static_cell));
+  for (size_t i = 0; i < (size_t)count; ++i) {
+    struct mdk_static_cell *cell = segment->cells + i;
+    uintptr_t address = (uintptr_t)cell->address;
+    if (!address || address % _Alignof(long long) || cell->words <= 0 ||
+        (uint64_t)cell->words > (uint64_t)LLONG_MAX / sizeof(long long) ||
+        (uint64_t)cell->words > (UINTPTR_MAX - address) / sizeof(long long)) abort();
+  }
+  qsort(segment->cells, (size_t)count, sizeof(struct mdk_static_cell), mdk_static_cell_compare);
+  size_t used = 0;
+  for (size_t i = 0; i < (size_t)count; ++i) {
+    struct mdk_static_cell cell = segment->cells[i];
+    if (used && segment->cells[used - 1].address == cell.address) {
+      if (segment->cells[used - 1].words != cell.words) abort();
+    } else segment->cells[used++] = cell;
+  }
+  segment->count = used;
+  segment->next = atomic_load_explicit(&mdk_static_segments, memory_order_relaxed);
+  while (!atomic_compare_exchange_weak_explicit(&mdk_static_segments, &segment->next,
+          segment, memory_order_release, memory_order_relaxed)) {}
+}
+
+long long mdk_static_cell_bytes(const void *address) {
+  uintptr_t key = (uintptr_t)address;
+  const struct mdk_static_segment *segment =
+      atomic_load_explicit(&mdk_static_segments, memory_order_acquire);
+  for (; segment; segment = segment->next) {
+    size_t low = 0, high = segment->count;
+    while (low < high) {
+      size_t mid = low + (high - low) / 2;
+      uintptr_t candidate = (uintptr_t)segment->cells[mid].address;
+      if (key < candidate) high = mid;
+      else if (key > candidate) low = mid + 1;
+      else return segment->cells[mid].words * (long long)sizeof(long long);
+    }
+  }
+  return 0;
+}
+
 /* Initial heap to pre-expand, in bytes, for the COMPILER/CLI only: the stage-B
  * provenance object (test/build_native_medaka.sh) defines this for ./medaka. Every
  * other link (user programs, the emitter, the seed) keeps the weak 0, so none of
@@ -413,7 +474,8 @@ void *mdk_alloc_atomic(long long n) {
  * takes AFTER the leading `%clos` word). Field 1 is the native entry and field 2
  * is the C entry `(cw, argv)`, generated for that arity. The emitter
  * calls a closure INLINE (`code_ptr(cw, args...)`) only when it can prove the
- * supplied count equals the runtime arity; otherwise it routes through __mdk_apply.
+ * supplied count equals the runtime arity and the native entry is nonzero;
+ * otherwise it routes through __mdk_apply.
  *
  * A PARTIAL APPLICATION (PAP) is `[ i64 -1 | i64 orig_cw | i64 n_supplied |
  * supplied_args... ]`: the -1 header sentinel (never equals a real supplied count
@@ -446,32 +508,41 @@ static mdk_i64 mdk_make_pap(mdk_i64 cw, mdk_i64 argc,
  * exact-arity inline call. */
 mdk_i64 __mdk_apply(mdk_i64 cw, mdk_i64 argc,
                     const mdk_i64 * __attribute__((noescape)) argv) {
-  mdk_i64 *cell = (mdk_i64 *)cw;
-  if (cell[0] == MDK_PAP_HEADER) {
-    /* PAP: flatten — combine already-supplied args with the new ones and
-     * re-dispatch against the underlying closure. */
-    mdk_i64 orig = cell[MDK_PAP_CLOSURE_SLOT];
-    mdk_i64 nsup = cell[MDK_PAP_COUNT_SLOT];
-    mdk_i64 total = nsup + argc;
-    mdk_i64 stackbuf[2 * MDK_MAX_ARITY];
-    mdk_i64 *buf = stackbuf;
-    if (total > (mdk_i64)(2 * MDK_MAX_ARITY))
-      buf = (mdk_i64 *)mdk_alloc((long long)(8 * total));
-    for (mdk_i64 i = 0; i < nsup; i++) buf[i] = ((mdk_i64 *)cw)[MDK_PAP_ARGS_SLOT + i];
-    for (mdk_i64 i = 0; i < argc; i++) buf[nsup + i] = argv[i];
-    return __mdk_apply(orig, total, buf);
-  }
-  {
+  mdk_i64 stackbuf[2 * MDK_MAX_ARITY];
+  mdk_i64 *owned = NULL;
+  for (;;) {
+    mdk_i64 *cell = (mdk_i64 *)cw;
+    if (cell[0] == MDK_PAP_HEADER) {
+      mdk_i64 orig = cell[MDK_PAP_CLOSURE_SLOT];
+      mdk_i64 nsup = cell[MDK_PAP_COUNT_SLOT];
+      mdk_i64 total = nsup + argc;
+      mdk_i64 *buf = stackbuf;
+      if (total > (mdk_i64)(2 * MDK_MAX_ARITY))
+        buf = (mdk_i64 *)mdk_alloc((long long)(8 * total));
+      /* Residual arguments can overlap this buffer after an earlier flatten.
+         Move them before overwriting its prefix with the saved arguments. */
+      if (argc) memmove(buf + nsup, argv, (size_t)argc * sizeof(*buf));
+      if (nsup) memcpy(buf, cell + MDK_PAP_ARGS_SLOT, (size_t)nsup * sizeof(*buf));
+      GC_reachable_here(owned);
+      owned = buf == stackbuf ? NULL : buf;
+      cw = orig;
+      argc = total;
+      argv = buf;
+      continue;
+    }
     mdk_i64 arity = cell[0];
     mdk_i64 (*entry)(mdk_i64, const mdk_i64 *) =
       (mdk_i64 (*)(mdk_i64, const mdk_i64 *))cell[MDK_CLOSURE_VECTOR_SLOT];
-    if (argc == arity) return entry(cw, argv);
-    if (argc < arity) return mdk_make_pap(cw, argc, argv);
-    /* over-application: saturate `arity`, then apply the surplus to the result. */
-    {
-      mdk_i64 r = entry(cw, argv);
-      return __mdk_apply(r, argc - arity, argv + arity);
+    if (argc <= arity) {
+      mdk_i64 result = argc == arity ? entry(cw, argv) : mdk_make_pap(cw, argc, argv);
+      GC_reachable_here(owned);
+      return result;
     }
+    cw = entry(cw, argv);
+    /* argv may be an interior pointer, which need not retain its GC buffer. */
+    GC_reachable_here(owned);
+    argc -= arity;
+    if (arity) argv += arity;
   }
 }
 

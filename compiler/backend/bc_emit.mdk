@@ -1,4 +1,7 @@
 import backend.bc_emit_state.*
+import backend.bc_native_exports.{
+  partitionNativeBindings, reserveNativeReferences
+}
 import backend.bc_emit_dicts.{emitConstrained, emitMethod}
 import backend.bc_emit_impls.{reserveImplFrames, reserveDictionaryTables}
 import backend.bc_emit_extern.{reserveRuntimeExterns}
@@ -15,6 +18,10 @@ import backend.bc_emit_data.{
 import backend.bc_emit_prim.{binaryFramed, unaryFramed, appendFramed}
 import types.runtime_types.{addBinderRow}
 import backend.bc_emit_range.{emitListRange, emitArrayRange}
+import backend.bc_emit_trmc.{
+  listLoopCandidates, supportsListFrame, emitListTail
+}
+import backend.trmc_analysis.{SelfRef}
 import backend.bc_frames.{
   FramedNode, FramedClause, FunctionFrame, FrameRead, FrameAccess(..),
   SlotBinding, Capture, ChildRole(..), BindingSite(..), layoutFunction
@@ -186,7 +193,8 @@ emitCall : EmitState ->
   FramedNode ->
   CallSite ->
   Result EmitFault Unit
-emitCall state output node (CallSite mode tail) = do
+emitCall state output node (CallSite mode requestedTail) = do
+  let tail = requestedTail && output.allowTailCalls
   head <- child output node AppHead
   let args = filter ((role, _) => role /= AppHead) node.children
   match head.source
@@ -558,16 +566,17 @@ parameters state output failed patterns bindings = go 0 (zip patterns bindings)
       emitPattern state output pattern names failed
       go (slot + 1) rest
 
-emitClause : EmitState ->
+emitClause : (FunctionEmit -> FramedNode -> Result EmitFault Unit) ->
+  EmitState ->
   FunctionEmit ->
   Int ->
   FramedClause ->
   Result EmitFault Unit
-emitClause state output failed clause =
+emitClause emitBody state output failed clause =
   let (CClause patterns _) = clause.source
   do
     parameters state output failed patterns clause.parameters
-    emitExpr state { output | fallthroughTarget = Some failed } clause.body
+    emitBody { output | fallthroughTarget = Some failed } clause.body
     Ok (instruction output 35 [])
 
 targetsLabel : Int -> List AsmItem -> Bool
@@ -575,16 +584,17 @@ targetsLabel target = any (item => match item
   Emit _ operands => any (== LabelTarget target) operands
   Label _ => False)
 
-emitClauses : EmitState ->
+emitClauses : (FunctionEmit -> FramedNode -> Result EmitFault Unit) ->
+  EmitState ->
   FunctionEmit ->
   List FramedClause ->
   Result EmitFault Unit
-emitClauses state output = go
+emitClauses emitBody state output = go
   where
     go [] = Ok (instruction output 27 [0])
     go [clause] = do
       let failed = freshLabel output
-      emitClause state output failed clause
+      emitClause emitBody state output failed clause
       let (CClause patterns _) = clause.source
       let _ =
         if any patternCanFail patterns || targetsLabel failed !output.code then
@@ -593,15 +603,42 @@ emitClauses state output = go
       Ok ()
     go (clause :: rest) = do
       let failed = freshLabel output
-      emitClause state output failed clause
+      emitClause emitBody state output failed clause
       let _ = write output (Label failed)
       go rest
 
-emitUnit : EmitState -> FunctionUnit -> Result EmitFault Unit
-emitUnit state unit =
+emitListUnit : EmitState -> FunctionEmit -> SelfRef -> Result EmitFault Unit
+emitListUnit state output self = do
+  let builder = freshSlot output
+  let loop = freshLabel output
+  let _ = instruction output 105 []
+  let _ = instruction output 2 [builder]
+  let _ = write output (Label loop)
+  emitClauses
+    (out node =>
+      emitListTail
+        (emitExpr state)
+        state
+        { out | allowTailCalls = False }
+        self
+        builder
+        loop
+        node)
+    state
+    output
+    output.unit.frame.clauses
+
+emitUnit : EmitState ->
+  M.Map String SelfRef ->
+  FunctionUnit ->
+  Result EmitFault Unit
+emitUnit state candidates unit =
   let output = newFunction unit
   do
-    emitClauses state output unit.frame.clauses
+    match M.get unit.name candidates
+      Some self if supportsListFrame self unit.frame =>
+        emitListUnit state output self
+      _ => emitClauses (emitExpr state) state output unit.frame.clauses
     assembled <- match assemble (reverse !output.code) []
       Err fault => failure output (display fault)
       Ok result => Ok result
@@ -623,7 +660,7 @@ reserveTop : Bool ->
 reserveTop whole state moduleName facts = go
   where
     go [] = Ok ()
-    go ((CBind name clauses _ _) :: rest) =
+    go ((CBind name clauses _ binder) :: rest) =
       let owner = originModule facts name
       if not whole && owner /= "" && owner /= moduleName then
         Err (EmitFault name "cross-module emission is not supported yet")
@@ -637,17 +674,21 @@ reserveTop whole state moduleName facts = go
         let _ =
           state.globals :=
             M.set name (index, frame.argumentCount) !state.globals
+        let _ = state.globalBinders := M.set name binder !state.globalBinders
         go rest
 
-emitUnits : EmitState -> List FunctionUnit -> Result EmitFault Unit
-emitUnits state = go
+emitUnits : EmitState ->
+  M.Map String SelfRef ->
+  List FunctionUnit ->
+  Result EmitFault Unit
+emitUnits state candidates = go
   where
     go [] = Ok ()
     go (unit :: rest) = do
       mapErr
         ((EmitFault origin message) =>
           EmitFault (unit : FunctionUnit).name "\{origin}: \{message}")
-        (emitUnit state unit)
+        (emitUnit state candidates unit)
       go rest
 
 -- No partial object escapes: shared Core/Plan checks precede emission, and
@@ -658,7 +699,7 @@ emitObject : ManifestRequirement ->
   CProgram ->
   EmitPlan ->
   Result EmitFault BytecodeObject
-emitObject = emitObjectWith False
+emitObject = emitObjectWith False []
 
 -- A closed program owns every supplied definition in one artifact. Its local
 -- type names retain canonical source owners; no imported BCO is linked here.
@@ -668,15 +709,25 @@ emitProgramObject : ManifestRequirement ->
   CProgram ->
   EmitPlan ->
   Result EmitFault BytecodeObject
-emitProgramObject = emitObjectWith True
+emitProgramObject = emitObjectWith True []
 
-emitObjectWith : Bool ->
+export
+emitProgramObjectWithNatives : List String ->
   ManifestRequirement ->
   String ->
   CProgram ->
   EmitPlan ->
   Result EmitFault BytecodeObject
-emitObjectWith whole requirement moduleName (cp@(CProgram binds _ _ impls _ facts)) plan =
+emitProgramObjectWithNatives = emitObjectWith True
+
+emitObjectWith : Bool ->
+  List String ->
+  ManifestRequirement ->
+  String ->
+  CProgram ->
+  EmitPlan ->
+  Result EmitFault BytecodeObject
+emitObjectWith whole nativeNames requirement moduleName (cp@(CProgram binds _ _ impls _ facts)) plan =
   let checked =
     validateForEmission
       VmBackend
@@ -694,12 +745,18 @@ emitObjectWith whole requirement moduleName (cp@(CProgram binds _ _ impls _ fact
         state.binderTypes :=
           fold (table row => addBinderRow row table) empty facts.factBinders
         do
-          reserveTop whole state moduleName facts binds
+          (localBinds, natives) <- partitionNativeBindings
+            moduleName
+            facts
+            binds
+            nativeNames
+          reserveTop whole state moduleName facts localBinds
           implFrames <- reserveImplFrames state impls plan
           let _ =
             map
               (unit => reference state (BytecodeFunction unit.index))
               (orderedUnits state)
+          let _ = reserveNativeReferences state natives
           let _ = reserveGlobalValues state facts
           identity <- match plan.identity
             Ok identity => Ok identity
@@ -715,7 +772,10 @@ emitObjectWith whole requirement moduleName (cp@(CProgram binds _ _ impls _ fact
             identity.types
           reserveRuntimeExterns state plan.externRequirements
           reserveDictionaryTables state facts plan implFrames
-          emitUnits state (orderedUnits state)
+          let units = orderedUnits state
+          let candidates =
+            listLoopCandidates plan.trmc units (toList implFrames)
+          emitUnits state candidates units
           initializer <- (if whole then
               emitProgramInitializer
             else

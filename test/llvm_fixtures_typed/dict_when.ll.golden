@@ -1,4 +1,4 @@
-; mdk-abi-version 3
+; mdk-abi-version 4
 ; Medaka native spike (Stage 2.4) — emitted textual LLVM IR.
 ; Value rep is PROVISIONAL (uniform 64-bit tagged word); see RUNTIME-DESIGN.md.
 declare noalias align 8 ptr @mdk_alloc(i64) allockind("alloc,zeroed") allocsize(0) "alloc-family"="mdk_gc"
@@ -240,7 +240,7 @@ declare void @mdk_enable_run_stdout_flush(i64)
 ; mdk-module program
 define i32 @mdk_program_main(i32 %argc, ptr %argv) {
 entry:
-  %t0 = load volatile i64, ptr @mdk_runtime_abi_3
+  %t0 = load volatile i64, ptr @mdk_runtime_abi_4
   notail call void @mdk_set_args(i32 %argc, ptr %argv)
   %t1 = notail call tailcc i64 @mdk.user.6d356635663735373336353732356635665f5f7768656e(i64 ptrtoint (ptr @mdk.gen.dictcell.70726f6772616d..1 to i64), i64 3, i64 ptrtoint (ptr @mdk.gen.dictcell.70726f6772616d..0 to i64))
   %t2 = alloca i64
@@ -304,7 +304,7 @@ entry:
 ; mdk-module impl.5f5f757365725f5f3a3a5468656e61626c657c5f5f757365725f5f2e4f7074696f6e7c.616e645468656e
 define internal tailcc i64 @mdk.impl.7a5a5f35665f5f35665f757365725f35665f5f35665f5f32655f4f7074696f6e.616e645468656e(i64 %arg0, i64 %arg1) {
 entry:
-  %t36 = alloca i64, i64 1
+  %t41 = alloca i64, i64 1
   %t0 = alloca i64
   %t3 = icmp eq i64 %arg0, 562958543355907
   %t4 = and i64 %arg0, 1
@@ -340,33 +340,38 @@ conyes20:
   %t27 = inttoptr i64 %arg1 to ptr
   %t28 = load i64, ptr %t27
   %t29 = icmp eq i64 %t28, 1
-  br i1 %t29, label %apfast30, label %apslow30
-apfast30:
-  %t31 = inttoptr i64 %arg1 to ptr
-  %t32 = getelementptr i8, ptr %t31, i64 8
-  %t33 = load i64, ptr %t32
-  %t34 = inttoptr i64 %t33 to ptr
-  %t35 = musttail call tailcc i64 %t34(i64 %arg1, i64 %t26)
-  ret i64 %t35
-apslow30:
-  %t37 = getelementptr i64, ptr %t36, i64 0
-  store i64 %t26, ptr %t37
-  %t38 = notail call i64 @__mdk_apply(i64 %arg1, i64 1, ptr %t36)
-  ret i64 %t38
+  %t30 = inttoptr i64 %arg1 to ptr
+  %t31 = getelementptr i8, ptr %t30, i64 8
+  %t32 = load i64, ptr %t31
+  %t33 = icmp ne i64 %t32, 0
+  %t34 = and i1 %t29, %t33
+  br i1 %t34, label %apfast35, label %apslow35
+apfast35:
+  %t36 = inttoptr i64 %arg1 to ptr
+  %t37 = getelementptr i8, ptr %t36, i64 8
+  %t38 = load i64, ptr %t37
+  %t39 = inttoptr i64 %t38 to ptr
+  %t40 = musttail call tailcc i64 %t39(i64 %arg1, i64 %t26)
+  ret i64 %t40
+apslow35:
+  %t42 = getelementptr i64, ptr %t41, i64 0
+  store i64 %t26, ptr %t42
+  %t43 = notail call i64 @__mdk_apply(i64 %arg1, i64 1, ptr %t41)
+  ret i64 %t43
 connext20:
   notail call void @mdk_nonexhaustive_match()
   unreachable
 decend1:
-  %t39 = load i64, ptr %t0
-  ret i64 %t39
+  %t44 = load i64, ptr %t0
+  ret i64 %t44
 }
 
 ; mdk-module program
 @mdk_disc_none = private unnamed_addr constant i64 -1
 ; mdk-module program
-@mdk_runtime_abi_3 = external constant i64
+@mdk_runtime_abi_4 = external constant i64
 ; mdk-module program
-@mdk_program_abi_3 = constant i64 3
+@mdk_program_abi_4 = constant i64 4
 ; mdk-module program
 @mdk.gen.dictcell.70726f6772616d..0 = internal constant [2 x i64] [i64 281479271677952, i64 1]
 ; mdk-module program

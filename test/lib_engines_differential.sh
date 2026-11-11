@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# lib_engines_differential.sh — the body of the THREE-ENGINE differential gate
+# lib_engines_differential.sh — the body of the four-engine differential gate
 # (docs/ops/TESTING-DESIGN.md §4.4).
 #
 # It is run by three registry gates, test/diff_compiler_engines_part{1,2,3}.sh, each a
@@ -82,6 +82,14 @@
 # and the gate STRUCTURALLY COULD NOT EXPRESS A TYPE-DIRECTED BUG.  It could not have
 # caught the record-update miscompile (#38).  Moving the wasm arm onto the shipping
 # CLI raised the ceiling; the typed corpora walked in.
+#
+# The VM arm uses vm_autoprint_main to prepare checked bytecode and mark the
+# boundary before module initialization. Its separate engine_vm_divergence.txt
+# ledger pins explicit preparation refusals, returned VM faults and execution
+# disagreements. Execution
+# compares stdout with native/eval, native exit status and runtime error codes,
+# and any absolute value pin. Missing phase reports and timeouts fail the gate.
+# The VM verdict remains active when the optional Wasm arm is unavailable.
 #
 # ── Three tiers ───────────────────────────────────────────────────────────────
 #   T1  eval == native   over every fixture both engines can run   (no golden)
@@ -166,6 +174,7 @@
 # Usage:  bash test/lib_engines_differential.sh               # the whole corpus
 #         sh test/diff_compiler_engines_part2.sh              # one part, as CI runs it
 #         ENGINE_JOBS=8 bash test/lib_engines_differential.sh
+#         VM_TIMEOUT=180 bash test/lib_engines_differential.sh  # default: 3 * TIMEOUT
 #         VERBOSE=1 bash test/lib_engines_differential.sh    # every fixture's signature
 #         bash test/lib_engines_differential.sh --one <fixture>  # one fixture, standalone.
 #                                                              # exit 0: no pair of arms that
@@ -210,6 +219,7 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 MEDAKA="$ROOT/medaka"
 EMITTER="$ROOT/medaka_emitter"
 EVALBIN="$ROOT/test/bin/eval_autoprint_main"
+VMBIN="${MEDAKA_VM_ORACLE:-$ROOT/test/bin/vm_autoprint_main}"
 # The COMPILED wasm emitter the `medaka build --target wasm` CLI path shells out to
 # (build_cmd.mdk reads it from $MEDAKA_WASM_EMITTER).  This is the real-prelude modules
 # entry — NOT the prelude-free `wasm_emit_main` probe this gate used before 2026-07-14.
@@ -219,6 +229,7 @@ CORE="$ROOT/stdlib/core.mdk"
 STDLIB="$ROOT/stdlib"
 RUNJS="$ROOT/test/wasm/run.js"
 LEDGER="$ROOT/test/engine_divergence.txt"
+VMLEDGER="${MEDAKA_VM_LEDGER:-$ROOT/test/engine_vm_divergence.txt}"
 # ── Absolute value pins (issue #86) ────────────────────────────────────────────
 # The differential above only proves the three engines AGREE — a bug where all
 # three agree and are all WRONG is invisible to it by construction (SHADOW-
@@ -231,6 +242,97 @@ LEDGER="$ROOT/test/engine_divergence.txt"
 # fixtures with no row in $LEDGER).
 PINDIR="$ROOT/test/engine_value_pins"
 TIMEOUT="${TIMEOUT:-60}"
+# Deep constant-stack VM cases execute tens of millions of recursive calls.
+# Give the VM its own bounded deadline alongside the other engine arms.
+VM_TIMEOUT="${VM_TIMEOUT:-$((TIMEOUT * 3))}"
+
+# VM results are independent of the legacy three-engine signature. Refusals are
+# explicit probe states; an initialization trap or user exit is an execution.
+vm_result() {
+  local work="$1" eval_state="$2" native_state="$3" vm_exit="$4" native_exit="$5" pin="$6"
+  local state vn=na ve=na status=na codes=na native_code vm_code digest
+  vm_ok=0; vm_pin=none; vm_compared=0
+  state="$(cat "$work/vm.phase" 2>/dev/null || true)"
+  vm_phase="$state"
+  local termination
+  termination="$(cat "$work/vm.termination" 2>/dev/null || true)"
+  if [ "$termination" != exited ]; then
+    echo "VM oracle did not exit normally (termination '$termination', status $vm_exit)" >&2; return 2
+  fi
+  case "$state" in
+    refused:types|refused:entry|refused:bytecode|failed:runtime)
+      if [ "$vm_exit" != 1 ] || [ -s "$work/vm.out" ] || [ ! -s "$work/vm.err" ]; then
+        echo "invalid VM failure report ($state, status $vm_exit)" >&2; return 2
+      fi
+      digest="$(awk -v root="$ROOT/" '{
+        while ((i = index($0, root)) != 0) $0 = substr($0, 1, i - 1) substr($0, i + length(root));
+        print
+      }' "$work/vm.err" | cksum | awk '{print $1 "-" $2}')"
+      vm_sig="$state:$vm_exit:$digest"
+      return 0
+      ;;
+    execution) ;;
+    *) echo "VM oracle did not report execution or an explicit refusal (phase '$state', status $vm_exit)" >&2; return 2 ;;
+  esac
+  if [ "$native_state" = ran ]; then
+    vm_compared=1
+    if cmp -s "$work/vm.out" "$work/native.out"; then vn=eq; else vn=ne; fi
+    if [ "$vm_exit" = "$native_exit" ]; then status=eq; else status=ne; fi
+    native_code="$(sed -n 's/.*runtime error \[\(E-[A-Z0-9-]*\)\].*/\1/p' "$work/native.err" | head -n 1)"
+    vm_code="$(sed -n 's/.*runtime error \[\(E-[A-Z0-9-]*\)\].*/\1/p' "$work/vm.err" | head -n 1)"
+    if [ "$native_code" = "$vm_code" ]; then codes=eq; else codes=ne; fi
+  fi
+  if [ "$eval_state" = ran ]; then
+    vm_compared=1
+    if cmp -s "$work/vm.out" "$work/eval.out"; then ve=eq; else ve=ne; fi
+  fi
+  if [ -f "$pin" ]; then
+    vm_compared=1
+    if cmp -s "$work/vm.out" "$pin"; then vm_pin=ok; else vm_pin=wrong; fi
+  fi
+  if [ "$vm_compared" = 0 ]; then
+    echo "executed VM result has no native/eval comparator or absolute value pin" >&2; return 2
+  fi
+  vm_sig="execution:$vn:$ve:$status:$codes:$vm_exit"
+  if [ "$vn" != ne ] && [ "$ve" != ne ] && [ "$status" != ne ] && [ "$codes" != ne ] && [ "$vm_pin" != wrong ]; then
+    if [ "$native_state" = ran ] || [ "$vm_exit" = 0 ]; then vm_ok=1; fi
+  fi
+  return 0
+}
+
+check_vm_ledger() {
+  [ -f "$1" ] || { echo "missing VM divergence ledger: $1" >&2; return 1; }
+  awk '
+    FILENAME == ARGV[1] {
+      if ($0 ~ /^[[:space:]]*(#|$)/) next;
+      if (NF < 4 || $2 !~ /^(execution|refused|failed):/ || ++rows[$1] != 1) {
+        print "invalid or duplicate VM ledger row: " $0 > "/dev/stderr"; bad = 1
+      }
+      next
+    }
+    NF { keys[$1] = 1 }
+    END {
+      for (key in rows) if (!(key in keys)) {
+        print "orphan VM ledger row: " key > "/dev/stderr"; bad = 1
+      }
+      exit bad
+    }
+  ' "$1" "$2"
+}
+
+# These operations also let the native harness tests falsify the real grader
+# without compiling a fixture or depending on an optional Wasm toolchain.
+if [ "${1:-}" = --vm-verdict ]; then
+  shift
+  vm_result "$@" || exit 2
+  printf '%s\t%s\t%s\n' "$vm_sig" "$vm_ok" "$vm_pin"
+  [ "$vm_ok" = 1 ]
+  exit $?
+fi
+if [ "${1:-}" = --vm-ledger-check ]; then
+  check_vm_ledger "$2" "$3"
+  exit $?
+fi
 
 # ── Rejection-parity exclusion (issue #709) ────────────────────────────────────
 # A chunk of the corpus made ZERO cross-engine value comparison: prelude-free
@@ -264,6 +366,25 @@ keyfor() {
 # Portable timeout (no coreutils on mac). A failed exec must not fall through: perl's bare
 # exec would continue and exit 0 with no output, which reads as a clean empty result.
 run_t() { perl -e 'alarm shift; exec @ARGV or do { print STDERR "run_t: cannot exec $ARGV[0]: $!\n"; exit 127 }' "$@"; }
+# Preserve waitpid's signal bit: a user exit 139 is distinct from SIGSEGV.
+run_vm_t() {
+  perl -e '
+    my $timeout = shift; my $report = shift;
+    my $pid = fork(); defined $pid or die "VM fork: $!\n";
+    if (!$pid) { alarm $timeout; exec @ARGV or die "VM exec: $!\n"; }
+    waitpid($pid, 0) == $pid or die "VM wait: $!\n";
+    my $status = $?; my $signal = $status & 127;
+    open my $out, ">", $report or die "VM termination report: $!\n";
+    print $out $signal ? "signal:$signal\n" : "exited\n";
+    close $out or die "VM termination report close: $!\n";
+    exit($signal ? 128 + $signal : $status >> 8);
+  ' "$@"
+}
+if [ "${1:-}" = --vm-process ]; then
+  shift
+  run_vm_t "$@"
+  exit $?
+fi
 # unrunnable <status> <stdout-file> <stderr-file>: true when an arm could not run its
 # program. That covers a file that exists but cannot start (a shebang to a missing
 # interpreter, reported by run_t's exec marker), a loader failure (a missing shared
@@ -288,6 +409,7 @@ require_toolchain() {
   # reclassifies it as FAIL* (phantom skip: oracle/binary not built).
   [ -x "$MEDAKA" ]  || { echo "the native compiler was never built (missing $MEDAKA) — run: make medaka"; exit 2; }
   [ -x "$EVALBIN" ] || { echo "the eval oracle was never built (missing $EVALBIN) — run: FORCE=1 JOBS=1 sh test/build_oracles.sh --build-one $(basename "$EVALBIN")"; exit 2; }
+  [ -x "$VMBIN" ] || { echo "the VM oracle was never built (missing $VMBIN) — run: JOBS=1 sh test/build_oracles.sh --build-one vm_autoprint_main"; exit 2; }
 }
 
 # Sets WASM_OK / WASM_OFF_WHY / NODE.  Factored out of the (former) inline preflight
@@ -319,7 +441,7 @@ detect_wasm_ok() {
 }
 
 # ── Per-fixture worker ────────────────────────────────────────────────────────
-# Writes $RESULTDIR/<slug>.sig :  <key> \t <signature> \t <t1> \t <t2> \t <t3>
+# Writes key, legacy signature, three tier verdicts, pin verdict, VM signature and verdict.
 # signature = "<en>:<nw>:<ew>:<eval>:<native>:<wasm>" — the three PAIRWISE verdicts
 # (eq | ne | na) followed by the three arm availabilities (ran | na).  Clean =
 # "eq:eq:eq:ran:ran:ran".  Plus <slug>.detail (the three outputs + why an arm is n/a).
@@ -370,6 +492,8 @@ if [ "${1:-}" = "--one" ]; then
   W="$WORKDIR/$slug"; mkdir -p "$W"
   : >"$W/eval.out"; : >"$W/native.out"; : >"$W/wasm.out"
   : >"$W/eval.err"; : >"$W/native.err"; : >"$W/wasm.err"
+  : >"$W/vm.out"; : >"$W/vm.err"
+  rm -f "$W/vm.phase" "$W/vm.termination"
 
   # -- eval -------------------------------------------------------------------
   # `ran` unless the interpreter raised its own runtime error.  Today ANY internal
@@ -394,6 +518,7 @@ if [ "${1:-}" = "--one" ]; then
   # `ran` = a program was produced and executed, whatever its exit code (the abort_*
   # fixtures legitimately exit nonzero with their stdout already flushed).
   nat=ran
+  nrc=na
   if ! run_t "$TIMEOUT" "$MEDAKA" build --allow-internal "$f" -o "$W/$slug.bin" \
         >"$W/native.err" 2>&1; then
     nat=na
@@ -434,6 +559,24 @@ if [ "${1:-}" = "--one" ]; then
       rm -rf "$W"
       exit 2
     fi
+  fi
+
+  # -- VM ---------------------------------------------------------------------
+  # Preparation and execution have separate probe states. The execution marker
+  # is written before loading the object, which also runs its initializers.
+  vrc=0
+  run_vm_t "$VM_TIMEOUT" "$W/vm.termination" env MEDAKA_VM_PHASE="$W/vm.phase" "$VMBIN" \
+    "$RUNTIME" "$CORE" "$f" "$(dirname "$f")" "$STDLIB" \
+    >"$W/vm.out" 2>"$W/vm.err" || vrc=$?
+  if unrunnable "$vrc" "$W/vm.out" "$W/vm.err"; then
+    echo "the VM oracle cannot be executed (status $vrc): $VMBIN — $(tail -n 1 "$W/vm.err")"
+    rm -rf "$W"
+    exit 2
+  fi
+  if ! vm_result "$W" "$eva" "$nat" "$vrc" "$nrc" "$PINDIR/$key.pin"; then
+    echo "invalid VM worker result for $key" >&2
+    rm -rf "$W"
+    exit 1
   fi
 
   # -- compare ----------------------------------------------------------------
@@ -479,17 +622,21 @@ if [ "${1:-}" = "--one" ]; then
     [ "$eva" = ran ] && { cmp -s "$pinfile" "$W/eval.out"   || wrong="${wrong}eval,"; }
     [ "$nat" = ran ] && { cmp -s "$pinfile" "$W/native.out" || wrong="${wrong}native,"; }
     [ "$wsm" = ran ] && { cmp -s "$pinfile" "$W/wasm.out"   || wrong="${wrong}wasm,"; }
+    [ "$vm_pin" = wrong ] && wrong="${wrong}vm,"
     [ -n "$wrong" ] && pin_v="WRONG:${wrong%,}"
   fi
 
   sig="$en:$nw:$ew:$eva:$nat:$wsm"
-  printf '%s\t%s\t%s\t%s\t%s\t%s\n' \
-    "$key" "$sig" "$t1" "$t2" "$t3" "$pin_v" > "$RESULTDIR/$slug.sig"
+  printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' \
+    "$key" "$sig" "$t1" "$t2" "$t3" "$pin_v" "$vm_sig" "$vm_ok" > "$RESULTDIR/$slug.sig"
 
   {
     printf '  eval   [%-3s] %s\n' "$eva" "$(head -c 200 "$W/eval.out"   | tr '\n' '|')"
     printf '  native [%-3s] %s\n' "$nat" "$(head -c 200 "$W/native.out" | tr '\n' '|')"
     printf '  wasm   [%-3s] %s\n' "$wsm" "$(head -c 200 "$W/wasm.out"   | tr '\n' '|')"
+    printf '  vm     [%s, exit %s] %s\n' "$vm_phase" "$vrc" "$(head -c 200 "$W/vm.out" | tr '\n' '|')"
+    printf '  vm-signature: %s\n' "$vm_sig"
+    [ "$vm_ok" = 1 ] || printf '  vm-why: %s\n' "$(head -3 "$W/vm.err" | tr '\n' ' ')"
     [ "$eva" = na ] && printf '  eval-why:   %s\n' "$(grep -m1 'runtime error' "$W/eval.err")"
     [ "$nat" = na ] && printf '  native-why: %s\n' "$(head -1 "$W/native.err")"
     # The CLI's wasm failure is a 2-3 line report (`error: <what>` then the tool's own
@@ -508,14 +655,16 @@ if [ "${1:-}" = "--one" ]; then
   # needed. The fan-out's log is left unchanged.
   rc=0; compared=0
   for p in "$en" "$nw" "$ew"; do case "$p" in eq|ne) compared=1 ;; esac; done
+  [ "$vm_compared" = 1 ] && compared=1
   if [ "$en" = ne ] || [ "$nw" = ne ] || [ "$ew" = ne ]; then rc=1; fi
+  [ "$vm_ok" = 1 ] || rc=1
   case "$pin_v" in WRONG:*) rc=1 ;; esac
   if [ "$compared" = 0 ]; then
     [ "$standalone" = 1 ] && echo "no pair of arms both ran, nothing compared (key $key)" >&2
     [ "$rc" = 0 ] && rc=2
   fi
   if [ "$standalone" = 1 ] && [ "$rc" != 0 ]; then
-    printf '%s  %s\n' "$key" "$sig"
+    printf '%s  %s  vm=%s\n' "$key" "$sig" "$vm_sig"
     cat "$RESULTDIR/$slug.detail"
   fi
   exit "$rc"
@@ -570,6 +719,12 @@ if [ -s "$REJECT_MANIFEST" ]; then
     done)"
     [ -n "$CORPUS" ] || { echo "the rejection-parity filter emptied the corpus — bug in test/rejection_parity_fixtures.txt"; exit 2; }
   fi
+fi
+
+# Validate against the full corpus before partitioning or ONLY filtering, so a
+# scoped check neither loses other rows nor accepts duplicate or orphaned gaps.
+if ! check_vm_ledger "$VMLEDGER" <(printf '%s\n' "$CORPUS" | while IFS= read -r path; do keyfor "$path"; done); then
+  exit 1
 fi
 
 # ── Parts (see the header): keep sorted-key index k-1 mod ENGINE_PARTS ────────
@@ -777,7 +932,7 @@ JOBS="${ENGINE_JOBS:-$(( NCPU / 2 ))}"
 [ "${JOBS:-0}" -ge 2 ] 2>/dev/null || JOBS=2
 printf '%s\n' "$CORPUS" \
   | MEDAKA="$MEDAKA" EVALBIN="$EVALBIN" WASMBIN="$WASMBIN" RUNTIME="$RUNTIME" CORE="$CORE" \
-    STDLIB="$STDLIB" RUNJS="$RUNJS" NODE="$NODE" TIMEOUT="$TIMEOUT" VERBOSE="${VERBOSE:-}" \
+    STDLIB="$STDLIB" RUNJS="$RUNJS" NODE="$NODE" TIMEOUT="$TIMEOUT" VM_TIMEOUT="$VM_TIMEOUT" VERBOSE="${VERBOSE:-}" \
     WASM_OK="$WASM_OK" MEDAKA_EMITTER="${MEDAKA_EMITTER:-}" \
     MEDAKA_WASM_EMITTER="${MEDAKA_WASM_EMITTER:-}" \
     MEDAKA_RT_OBJ="${MEDAKA_RT_OBJ:-}" \
@@ -825,11 +980,13 @@ fi
 # ── Compare each fixture's signature against the ledger ───────────────────────
 # expected(key) = the ledger's signature, else "agree:ran:ran:ran" (i.e. clean).
 regress=0; promote=0; clean=0; known=0; unverified=0; pinfail=0
+vmclean=0; vmknown=0; vmregress=0; vmpromote=0
 CLEAN="eq:eq:eq:ran:ran:ran"
 [ "$WASM_OK" = 1 ] || CLEAN="eq:-:-:ran:ran:-"
 : >"$WORK/regress.txt"; : >"$WORK/promote.txt"; : >"$WORK/pinfail.txt"
+: >"$WORK/vm-regress.txt"; : >"$WORK/vm-promote.txt"
 
-while IFS=$'\t' read -r key sig t1 t2 t3 pin_v; do
+while IFS=$'\t' read -r key sig t1 t2 t3 pin_v vm_sig vm_ok; do
   exp="$(awk -v k="$key" '$1==k {print $2}' "$LEDGER" 2>/dev/null | head -1)"
   led=1; [ -n "$exp" ] || { exp="eq:eq:eq:ran:ran:ran"; led=0; }
 
@@ -855,6 +1012,24 @@ while IFS=$'\t' read -r key sig t1 t2 t3 pin_v; do
       echo; } >> "$WORK/regress.txt"
   fi
 
+  vm_expected="$(awk -v k="$key" '$1==k {print $2}' "$VMLEDGER")"
+  if [ -n "$vm_expected" ] && [ "$vm_ok" = 1 ]; then
+    vmpromote=$((vmpromote + 1))
+    printf 'VM PROMOTE %s\n  ledger: %s\n  actual: %s\n  Remove the resolved row from test/engine_vm_divergence.txt.\n\n' \
+      "$key" "$vm_expected" "$vm_sig" >> "$WORK/vm-promote.txt"
+  elif [ -n "$vm_expected" ] && [ "$vm_expected" = "$vm_sig" ]; then
+    vmknown=$((vmknown + 1))
+  elif [ -z "$vm_expected" ] && [ "$vm_ok" = 1 ]; then
+    vmclean=$((vmclean + 1))
+  else
+    vmregress=$((vmregress + 1))
+    {
+      printf 'VM REGRESS %s\n  expected: %s\n  actual:   %s\n' "$key" "${vm_expected:-agreement with available references and exit status}" "$vm_sig"
+      cat "$RESULTS/${key//\//__}.detail"
+      echo
+    } >> "$WORK/vm-regress.txt"
+  fi
+
   # -- absolute value pin (issue #86) ------------------------------------------
   # Independent of the agree/disagree signature above: a PINFAIL fires even when
   # sig==exp==eq:eq:eq (all engines agreeing but disagreeing with the pin is
@@ -878,11 +1053,11 @@ t3p=$(tier 5 pass); t3f=$(tier 5 fail); t3n=$(tier 5 na)
 echo
 echo "══════════════════════════════════════════════════════════════════════"
 if [ -n "$SCOPE_GLOB" ]; then
-  echo " 3-ENGINE DIFFERENTIAL ${PART_TAG:+$PART_TAG }— ⚠️ SUBSET $compared of ${total_before_scope:-?} fixtures  [ONLY='$SCOPE_GLOB'] ⚠️"
+  echo " 4-ENGINE DIFFERENTIAL ${PART_TAG:+$PART_TAG }— ⚠️ SUBSET $compared of ${total_before_scope:-?} fixtures  [ONLY='$SCOPE_GLOB'] ⚠️"
 elif [ -n "$PART_TAG" ]; then
-  echo " 3-ENGINE DIFFERENTIAL $PART_TAG — $compared of $total_before_part fixtures (llvm ∪ llvm_typed ∪ wasm ∪ wasm_typed ∪ engine ∪ llvm_modules)"
+  echo " 4-ENGINE DIFFERENTIAL $PART_TAG — $compared of $total_before_part fixtures (llvm ∪ llvm_typed ∪ wasm ∪ wasm_typed ∪ engine ∪ llvm_modules)"
 else
-  echo " 3-ENGINE DIFFERENTIAL — $compared fixtures (llvm ∪ llvm_typed ∪ wasm ∪ wasm_typed ∪ engine ∪ llvm_modules)"
+  echo " 4-ENGINE DIFFERENTIAL — $compared fixtures (llvm ∪ llvm_typed ∪ wasm ∪ wasm_typed ∪ engine ∪ llvm_modules)"
 fi
 echo "══════════════════════════════════════════════════════════════════════"
 printf ' T1  eval   == native   %4d agree  %3d differ  %3d n/a\n' "$t1p" "$t1f" "$t1n"
@@ -899,9 +1074,15 @@ printf ' known (ledgered)       %4d   test/engine_divergence.txt\n' "$known"
 printf ' REGRESSIONS            %4d\n' "$regress"
 printf ' PROMOTIONS (now pass)  %4d\n' "$promote"
 printf ' PINFAIL (value pins)   %4d   test/engine_value_pins/\n' "$pinfail"
+printf ' VM clean              %4d\n' "$vmclean"
+printf ' VM known (ledgered)   %4d   test/engine_vm_divergence.txt\n' "$vmknown"
+printf ' VM REGRESSIONS        %4d\n' "$vmregress"
+printf ' VM PROMOTIONS         %4d\n' "$vmpromote"
 echo "══════════════════════════════════════════════════════════════════════"
 
 [ "$regress" -gt 0 ] && { echo; cat "$WORK/regress.txt"; }
+[ "$vmregress" -gt 0 ] && { echo; cat "$WORK/vm-regress.txt"; }
+[ "$vmpromote" -gt 0 ] && { echo; cat "$WORK/vm-promote.txt"; }
 if [ "$promote" -gt 0 ]; then
   echo
   cat "$WORK/promote.txt"
@@ -911,7 +1092,7 @@ fi
 if [ "$pinfail" -gt 0 ]; then
   echo
   cat "$WORK/pinfail.txt"
-  echo "An absolute value pin does not match live output — ALL THREE ENGINES MAY"
+  echo "An absolute value pin does not match live output — ALL FOUR ENGINES MAY"
   echo "STILL AGREE (a cross-engine PASS does not imply a PINFAIL here is spurious):"
   echo "that unanimous-but-wrong shape is exactly what test/engine_value_pins/ exists"
   echo "to catch.  Fix the engine(s), or if the pin itself was wrong, fix the pin —"
@@ -919,7 +1100,7 @@ if [ "$pinfail" -gt 0 ]; then
 fi
 
 # Never report success having compared nothing.
-if [ "$t1p" -eq 0 ] && [ "$t2p" -eq 0 ]; then
+if [ "$t1p" -eq 0 ] && [ "$t2p" -eq 0 ] && [ "$vmclean" -eq 0 ]; then
   echo "ZERO-COMPARISON: no tier made a single passing comparison — the gate did not run"
   exit 1
 fi
@@ -951,4 +1132,4 @@ if [ -n "$SCOPE_GLOB" ]; then
   echo "⚠️  This is NOT a full engines-gate pass. Re-run WITHOUT ONLY= before trusting green."
 fi
 
-[ "$regress" -eq 0 ] && [ "$promote" -eq 0 ] && [ "$pinfail" -eq 0 ]
+[ "$regress" -eq 0 ] && [ "$promote" -eq 0 ] && [ "$pinfail" -eq 0 ] && [ "$vmregress" -eq 0 ] && [ "$vmpromote" -eq 0 ]

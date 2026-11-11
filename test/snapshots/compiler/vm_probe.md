@@ -1,9 +1,10 @@
 # META
-source_lines=143
+source_lines=163
 stages=DESUGAR,MARK
 # SOURCE
 import tools.vm_run.{compilePreparedVm, runScalarObject}
-import backend.bc_object.{BytecodeObject}
+import backend.bc_object.{BytecodeObject, encodeObject}
+import bytes as B
 import frontend.ast.{Decl, TyConOrigin(..)}
 import frontend.parser.{parseLocated}
 import frontend.desugar.{desugar, desugarIn}
@@ -130,14 +131,33 @@ runVmModules runtimePath corePath entry roots = do
 export
 runVmSource : String -> String -> String -> <IO> Result String String
 runVmSource runtimePath corePath sourcePath = do
+  object <- prepareVmSource None runtimePath corePath sourcePath
+  runScalarObject object
+
+prepareVmSource : Option Int ->
+  String ->
+  String ->
+  String ->
+  <IO> Result String (BytecodeObject, Int, Int)
+prepareVmSource expected runtimePath corePath sourcePath = do
   runtime <- readFile runtimePath
   core <- readFile corePath
   source <- readFile sourcePath
-  object <- compileVmScalar (parseLocated runtime) (desugar
-    (parseLocated core)) [
+  compileVm expected (parseLocated runtime) (desugar (parseLocated core)) [
     ("sample", desugarIn "sample" (parseLocated source)),
   ]
-  runScalarObject object
+
+export
+writeVmIntObject : String ->
+  String ->
+  String ->
+  String ->
+  <IO> Result String Int
+writeVmIntObject runtimePath corePath sourcePath output = do
+  (object, entry, _) <- prepareVmSource (Some 0) runtimePath corePath sourcePath
+  bytes <- mapErr display (encodeObject object)
+  _ <- writeFileBytes output (B.toArray bytes)
+  Ok entry
 
 export
 printVmResult : Result String String -> <IO> Unit
@@ -148,7 +168,8 @@ printVmResult (Err reason) =
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("tools" "vm_run") ((mem "compilePreparedVm" false) (mem "runScalarObject" false))))
-(DUse false (UseGroup ("backend" "bc_object") ((mem "BytecodeObject" false))))
+(DUse false (UseGroup ("backend" "bc_object") ((mem "BytecodeObject" false) (mem "encodeObject" false))))
+(DUse false (UseAlias ("bytes") "B"))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Decl" false) (mem "TyConOrigin" true))))
 (DUse false (UseGroup ("frontend" "parser") ((mem "parseLocated" false))))
 (DUse false (UseGroup ("frontend" "desugar") ((mem "desugar" false) (mem "desugarIn" false))))
@@ -177,14 +198,19 @@ printVmResult (Err reason) =
 (DTypeSig true "runVmModules" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "String"))))))))
 (DFunDef false "runVmModules" ((PVar "runtimePath") (PVar "corePath") (PVar "entry") (PVar "roots")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "readFile") (EVar "runtimePath"))) (ELam ((PVar "runtime")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "readFile") (EVar "corePath"))) (ELam ((PVar "core")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "mapErr") (EVar "loadErrorMessage")) (EApp (EApp (EApp (EVar "loadProgramFilesLocatedE") (ELam (PWild) (EVar "None"))) (EVar "entry")) (EVar "roots")))) (ELam ((PVar "loaded")) (ELet false (PVar "modules") (EApp (EApp (EVar "map") (EVar "dropPathTriple")) (EVar "loaded")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "compileVmScalar") (EApp (EVar "parseLocated") (EVar "runtime"))) (EApp (EVar "desugar") (EApp (EVar "parseLocated") (EVar "core")))) (EApp (EApp (EVar "map") (ELam ((PTuple (PVar "owner") (PVar "decls"))) (ETuple (EVar "owner") (EApp (EApp (EVar "desugarIn") (EVar "owner")) (EVar "decls"))))) (EVar "modules")))) (ELam ((PVar "object")) (EApp (EVar "runScalarObject") (EVar "object"))))))))))))
 (DTypeSig true "runVmSource" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "String")))))))
-(DFunDef false "runVmSource" ((PVar "runtimePath") (PVar "corePath") (PVar "sourcePath")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "readFile") (EVar "runtimePath"))) (ELam ((PVar "runtime")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "readFile") (EVar "corePath"))) (ELam ((PVar "core")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "readFile") (EVar "sourcePath"))) (ELam ((PVar "source")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "compileVmScalar") (EApp (EVar "parseLocated") (EVar "runtime"))) (EApp (EVar "desugar") (EApp (EVar "parseLocated") (EVar "core")))) (EListLit (ETuple (ELit (LString "sample")) (EApp (EApp (EVar "desugarIn") (ELit (LString "sample"))) (EApp (EVar "parseLocated") (EVar "source"))))))) (ELam ((PVar "object")) (EApp (EVar "runScalarObject") (EVar "object")))))))))))
+(DFunDef false "runVmSource" ((PVar "runtimePath") (PVar "corePath") (PVar "sourcePath")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EApp (EVar "prepareVmSource") (EVar "None")) (EVar "runtimePath")) (EVar "corePath")) (EVar "sourcePath"))) (ELam ((PVar "object")) (EApp (EVar "runScalarObject") (EVar "object")))))
+(DTypeSig false "prepareVmSource" (TyFun (TyApp (TyCon "Option") (TyCon "Int")) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyTuple (TyCon "BytecodeObject") (TyCon "Int") (TyCon "Int")))))))))
+(DFunDef false "prepareVmSource" ((PVar "expected") (PVar "runtimePath") (PVar "corePath") (PVar "sourcePath")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "readFile") (EVar "runtimePath"))) (ELam ((PVar "runtime")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "readFile") (EVar "corePath"))) (ELam ((PVar "core")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "readFile") (EVar "sourcePath"))) (ELam ((PVar "source")) (EApp (EApp (EApp (EApp (EVar "compileVm") (EVar "expected")) (EApp (EVar "parseLocated") (EVar "runtime"))) (EApp (EVar "desugar") (EApp (EVar "parseLocated") (EVar "core")))) (EListLit (ETuple (ELit (LString "sample")) (EApp (EApp (EVar "desugarIn") (ELit (LString "sample"))) (EApp (EVar "parseLocated") (EVar "source")))))))))))))
+(DTypeSig true "writeVmIntObject" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Int"))))))))
+(DFunDef false "writeVmIntObject" ((PVar "runtimePath") (PVar "corePath") (PVar "sourcePath") (PVar "output")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EApp (EVar "prepareVmSource") (EApp (EVar "Some") (ELit (LInt 0)))) (EVar "runtimePath")) (EVar "corePath")) (EVar "sourcePath"))) (ELam ((PVar "__do_x")) (EMatch (EVar "__do_x") (arm (PTuple (PVar "object") (PVar "entry") PWild) () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "mapErr") (EVar "display")) (EApp (EVar "encodeObject") (EVar "object")))) (ELam ((PVar "bytes")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "writeFileBytes") (EVar "output")) (EApp (EVar "B.toArray") (EVar "bytes")))) (ELam (PWild) (EApp (EVar "Ok") (EVar "entry")))))))))))
 (DTypeSig true "printVmResult" (TyFun (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "String")) (TyEffect ("IO") None (TyCon "Unit"))))
 (DFunDef false "printVmResult" ((PCon "Ok" (PVar "value"))) (EApp (EVar "println") (EVar "value")))
 (DFunDef false "printVmResult" ((PCon "Err" (PVar "reason"))) (EBlock (DoExpr (EApp (EVar "ePutStrLn") (EVar "reason"))) (DoExpr (EApp (EVar "exit") (ELit (LInt 1))))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("tools" "vm_run") ((mem "compilePreparedVm" false) (mem "runScalarObject" false))))
-(DUse false (UseGroup ("backend" "bc_object") ((mem "BytecodeObject" false))))
+(DUse false (UseGroup ("backend" "bc_object") ((mem "BytecodeObject" false) (mem "encodeObject" false))))
+(DUse false (UseAlias ("bytes") "B"))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Decl" false) (mem "TyConOrigin" true))))
 (DUse false (UseGroup ("frontend" "parser") ((mem "parseLocated" false))))
 (DUse false (UseGroup ("frontend" "desugar") ((mem "desugar" false) (mem "desugarIn" false))))
@@ -213,7 +239,11 @@ printVmResult (Err reason) =
 (DTypeSig true "runVmModules" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "String"))))))))
 (DFunDef false "runVmModules" ((PVar "runtimePath") (PVar "corePath") (PVar "entry") (PVar "roots")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "readFile") (EVar "runtimePath"))) (ELam ((PVar "runtime")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "readFile") (EVar "corePath"))) (ELam ((PVar "core")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "mapErr") (EVar "loadErrorMessage")) (EApp (EApp (EApp (EVar "loadProgramFilesLocatedE") (ELam (PWild) (EVar "None"))) (EVar "entry")) (EVar "roots")))) (ELam ((PVar "loaded")) (ELet false (PVar "modules") (EApp (EApp (EMethodRef "map") (EVar "dropPathTriple")) (EVar "loaded")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "compileVmScalar") (EApp (EVar "parseLocated") (EVar "runtime"))) (EApp (EVar "desugar") (EApp (EVar "parseLocated") (EVar "core")))) (EApp (EApp (EMethodRef "map") (ELam ((PTuple (PVar "owner") (PVar "decls"))) (ETuple (EVar "owner") (EApp (EApp (EVar "desugarIn") (EVar "owner")) (EVar "decls"))))) (EVar "modules")))) (ELam ((PVar "object")) (EApp (EVar "runScalarObject") (EVar "object"))))))))))))
 (DTypeSig true "runVmSource" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "String")))))))
-(DFunDef false "runVmSource" ((PVar "runtimePath") (PVar "corePath") (PVar "sourcePath")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "readFile") (EVar "runtimePath"))) (ELam ((PVar "runtime")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "readFile") (EVar "corePath"))) (ELam ((PVar "core")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "readFile") (EVar "sourcePath"))) (ELam ((PVar "source")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "compileVmScalar") (EApp (EVar "parseLocated") (EVar "runtime"))) (EApp (EVar "desugar") (EApp (EVar "parseLocated") (EVar "core")))) (EListLit (ETuple (ELit (LString "sample")) (EApp (EApp (EVar "desugarIn") (ELit (LString "sample"))) (EApp (EVar "parseLocated") (EVar "source"))))))) (ELam ((PVar "object")) (EApp (EVar "runScalarObject") (EVar "object")))))))))))
+(DFunDef false "runVmSource" ((PVar "runtimePath") (PVar "corePath") (PVar "sourcePath")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EApp (EVar "prepareVmSource") (EVar "None")) (EVar "runtimePath")) (EVar "corePath")) (EVar "sourcePath"))) (ELam ((PVar "object")) (EApp (EVar "runScalarObject") (EVar "object")))))
+(DTypeSig false "prepareVmSource" (TyFun (TyApp (TyCon "Option") (TyCon "Int")) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyTuple (TyCon "BytecodeObject") (TyCon "Int") (TyCon "Int")))))))))
+(DFunDef false "prepareVmSource" ((PVar "expected") (PVar "runtimePath") (PVar "corePath") (PVar "sourcePath")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "readFile") (EVar "runtimePath"))) (ELam ((PVar "runtime")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "readFile") (EVar "corePath"))) (ELam ((PVar "core")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "readFile") (EVar "sourcePath"))) (ELam ((PVar "source")) (EApp (EApp (EApp (EApp (EVar "compileVm") (EVar "expected")) (EApp (EVar "parseLocated") (EVar "runtime"))) (EApp (EVar "desugar") (EApp (EVar "parseLocated") (EVar "core")))) (EListLit (ETuple (ELit (LString "sample")) (EApp (EApp (EVar "desugarIn") (ELit (LString "sample"))) (EApp (EVar "parseLocated") (EVar "source")))))))))))))
+(DTypeSig true "writeVmIntObject" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Int"))))))))
+(DFunDef false "writeVmIntObject" ((PVar "runtimePath") (PVar "corePath") (PVar "sourcePath") (PVar "output")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EApp (EVar "prepareVmSource") (EApp (EVar "Some") (ELit (LInt 0)))) (EVar "runtimePath")) (EVar "corePath")) (EVar "sourcePath"))) (ELam ((PVar "__do_x")) (EMatch (EVar "__do_x") (arm (PTuple (PVar "object") (PVar "entry") PWild) () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "mapErr") (EMethodRef "display")) (EApp (EVar "encodeObject") (EVar "object")))) (ELam ((PVar "bytes")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "writeFileBytes") (EVar "output")) (EApp (EVar "B.toArray") (EVar "bytes")))) (ELam (PWild) (EApp (EVar "Ok") (EVar "entry")))))))))))
 (DTypeSig true "printVmResult" (TyFun (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "String")) (TyEffect ("IO") None (TyCon "Unit"))))
 (DFunDef false "printVmResult" ((PCon "Ok" (PVar "value"))) (EApp (EDictApp "println") (EVar "value")))
 (DFunDef false "printVmResult" ((PCon "Err" (PVar "reason"))) (EBlock (DoExpr (EApp (EVar "ePutStrLn") (EVar "reason"))) (DoExpr (EApp (EVar "exit") (ELit (LInt 1))))))

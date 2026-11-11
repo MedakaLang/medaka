@@ -24,9 +24,17 @@ call arities and control-flow stack heights. Opcode sizes and stack effects come
 from the generated `opcodes.h`, whose authority is `compiler/backend/bc_isa.mdk`.
 Validation is structural; it does not replace the language typechecker.
 
-Heap cells use the native ABI layouts. Pointer checks accept only GC-managed
-cells and bound reads by their allocation size. Native constant globals require
-trusted static-cell descriptors before import. Tuple headers have no arity word:
+List construction loops keep a private builder in a frame slot. Append links only
+fresh cells owned by that builder; finish attaches the final tail, invalidates the
+builder, and exposes the list. Its negative tag is distinct from public cell and
+partial-application tags and cannot be named by a loaded constructor definition.
+Finishing checks the tail root in constant time; it does not scan an existing suffix.
+
+Heap cells use the native ABI layouts. Read checks accept a GC allocation base
+or an exact base registered by trusted compiler-generated static-cell descriptors,
+and bound every read by its storage size. Interior and unregistered pointers are
+refused. Mutable arrays, byte blocks, references and private VM storage still
+require GC-managed cells. Tuple headers have no arity word:
 the tuple test checks its header and available storage, while typed Core proves
 exact arity, as it does for the native backend. Boehm's rounded allocation size
 cannot prove a tuple's logical arity or a value's language type.
@@ -43,6 +51,17 @@ nonzero limits count dispatched instructions. Loader and resource failures retur
 a fault without exiting. Language traps use the existing runtime diagnostics and
 exit behavior. Located checked arithmetic and pattern failures report their object source site.
 
+Language entry points use an unlimited instruction budget, retaining their word
+and frame guards. Embedded callers can pass a nonzero instruction limit through
+`mdk_vm_run` or `mdk_vm_apply` when they need a bounded execution.
+
+`test/diff_compiler_eval_scaling.sh` profiles tail recursion, non-tail depth and
+list traversal at three sizes. It compiles checked Int objects before running
+`test/vm/profile.c` under Callgrind, measuring inclusive `mdk_vm_run` instructions
+and checking peak frames and words. `EVAL_VM_ONLY=1` selects this arm. The dispatch
+counter alone cannot detect extra work inside a C instruction; the machine
+instruction count covers that work. Tail-space bounds are checked separately.
+
 Run the integration tests with:
 
 ```sh
@@ -53,15 +72,83 @@ They compile the C implementation at `-O0` and `-O2`, execute compiler-emitted
 objects, and check malformed inputs, resource bounds and GC rooting. The Makefile
 includes them in the bytecode in-language test target.
 
-VM closures use the ABI3 prefix followed by their program owner, function index
-and flat capture vector. Their native entry is absent; their C vector entry is
-an explicit refusal and a VM discriminator. They must not be passed to native
-exact-call fast paths. This slice does not implement native callbacks. `mdk_vm_apply` is a VM-only C entry
-for exact, partial and over-application; callers retain
-roots for the closure and arguments for the duration of the call. Dynamic calls
-within a program require a closure belonging to that same program. A returned
-closure, including one nested inside an aggregate, retains its code after the
-original program handle is destroyed.
+VM closures use the ABI4 prefix followed by their program owner, function index
+and flat capture vector. The native individual-word entry is zero; guarded native
+call sites select the C vector entry instead. That entry validates the closure,
+executes its function with the language-entry limits, and transfers its result
+back to the native caller. Structural VM faults become runtime panics; language
+traps retain their normal source diagnostics. There is no callback arity cap.
+ABI3 artifacts cannot link with this runtime: their exact-call paths do not
+recognize a zero native entry.
+
+`mdk_vm_apply` accepts VM closures and private native bridge closures for exact, partial and over-application;
+callers retain roots for the closure and arguments for the duration of the call.
+Dynamic calls within a program require a closure belonging to that same program.
+A returned closure, including one nested inside an aggregate, retains its code
+after the original program handle is destroyed. Native callback entry restores the owning program's argument list when loaded
+through the language entry. Direct C embeddings retain their ambient argument
+scope. Diagnostic scope and file grants remain those of the caller.
+
+Private native bridges use the ABI4 zero-entry prefix with a draining public
+vector, followed by the program owner, raw function pointer, capture count and
+captures. Ordinary native consumers always receive a language value from the
+public vector. Only the VM dispatcher invokes the raw function. Its explicit
+result distinguishes a value from a tail transfer; it never interprets an
+arbitrary language word as control metadata. Raw functions are trusted internal
+code and must construct transfers with `mdk_vm_native_transfer`, which copies
+arguments into scanned GC storage. Borrowed VM stack buffers cannot be returned
+as transfer arguments. The target must belong to the same program.
+
+A raw transfer replaces the current VM frame. Partial and surplus applications
+use the same apply continuations as bytecode, so alternating native/VM tail calls
+do not recurse on the C stack. Native dispatches and transfer continuations count
+as steps. Nested synchronous callbacks share the outer step deadline and subtract
+all suspended VM stacks from the available word/frame budgets. Peak usage includes
+nested execution, and every normal or controlled failure restores the parent
+budget. Genuine non-tail C callback nesting still consumes C stack; raw functions
+must return normally rather than unwind past the VM with `longjmp`.
+
+`mdk_vm_load_with_exports` resolves `NativeFunction` references against an explicit
+host table of module-qualified names, physical arities and trusted raw entry
+pointers. It rejects missing symbols, duplicate identities and arity mismatches
+before executing code. The loader copies the export index for sorting and retains
+program-bound closures rather than the caller's table. Native closures, exact and
+tail calls, partial application and overapplication use the shared dispatcher.
+The default `mdk_vm_load` entry remains closed to native function references.
+During initialization, a native callback may re-enter its owning program only
+when that program has an active execution on the current thread. It still cannot
+call the initializer directly or read an unwritten global. Calls from outside the
+active initialization, including another program's execution, remain refused.
+
+`emitProgramObjectWithNatives` selects canonical top-level binding names from a
+checked Core program. It derives owners and physical arities from existing facts
+and frame plans, emits native references, and omits the selected bytecode bodies.
+Unknown selections, duplicates and nullary global values are refused. Selection
+is explicit; the ordinary emission and CLI paths keep their existing behavior.
+
+`emitProgramWithVmBridges` emits an additional raw entry for explicitly selected
+captureless, single-clause functions with plain parameters. Its initial subset
+supports parameter values, Int arithmetic/comparisons, Bool and Unit constants,
+conditionals, and tail calls to callback parameters. Other bodies are refused.
+Ordinary native entries retain their value-returning ABI. Empty selection emits
+exactly the ordinary program IR. The bytecode and LLVM selections must use the
+same checked Core program and matching emission plans.
+
+`emitProgramForVmInterop` emits native embedding objects with static-cell
+bounds and a registration constructor. Nonempty `emitProgramWithVmBridges`
+selections enable the same registration. Descriptors cover immutable data,
+strings, wide integer boxes and capture-free closures; registering a closure's
+storage does not make it callable by the VM. Registration copies and sorts its
+rows using libc allocation, independent of Boehm initialization order. Cells
+and their code must remain loaded for the process lifetime; unloading is unsupported.
+Ordinary native emission omits this table so it does not retain otherwise dead
+constants and functions. Native objects that pass static values into VM callbacks
+must use the interop emission entry.
+
+The embedding host still supplies the export table with matching value-layout
+and package identities; native stdlib package assembly is not implemented.
+Ordinary native closures remain refused by VM dynamic calls. This protocol does
+not change the native ABI or bytecode format.
 
 PAPs copy supplied words into the native `[-1, original closure, count, args...]`
 layout. Reapplication flattens saved arguments before newly supplied arguments.

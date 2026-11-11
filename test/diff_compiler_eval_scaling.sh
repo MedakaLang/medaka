@@ -1,7 +1,7 @@
 #!/bin/sh
 # shell-because: instrumentation — valgrind/cachegrind/wall-clock instrumentation plus statistics; wrap gains nothing
-# diff_compiler_eval_scaling.sh — the O(n^2) detector for the two INTERPRETERS
-# (issue #887, epic #880, PERF-CI-COVERAGE.md §4 P3). NIGHTLY.
+# diff_compiler_eval_scaling.sh — scaling checks for eval, Core eval and the VM.
+# Required at merge; the VM arm measures execution Ir and peak stack space.
 #
 # THE HOLE THIS CLOSES
 # --------------------
@@ -82,11 +82,110 @@
 # (a NOTE) — a real op-scan quadratic above the floor still fails per-shape in grade().
 #
 # Usage:  sh test/diff_compiler_eval_scaling.sh
-# Exit:   0 both interpreters scale as expected; 1 a shape regressed (or a ledgered
+# Exit:   0 all interpreters scale as expected; 1 a shape regressed (or a ledgered
 #         quadratic was FIXED and needs promotion); 2 opt-in skip (oracle missing).
 set -u
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+
+# Profile only execution of an already checked, encoded and initialized object.
+# Bytecode dispatch counts cannot see quadratic work inside a C instruction;
+# inclusive machine instructions include that work and stack growth copies.
+vm_scaling() (
+  set -eu
+  command -v valgrind >/dev/null && command -v callgrind_annotate >/dev/null || {
+    echo "FAIL: VM scaling requires valgrind and callgrind_annotate"; exit 1
+  }
+  compiler_vm="$ROOT/test/bin/vm_object_main"
+  [ -x "$compiler_vm" ] || { echo "FAIL: build vm_object_main first"; exit 1; }
+  if [ -z "${CI:-}" ]; then
+    newer_vm="$(find "$ROOT/compiler" "$ROOT/stdlib" -name '*.mdk' \
+      ! -name '*_test.mdk' -newer "$compiler_vm" -print)"
+    runtime_vm="$(find "$ROOT/runtime" \( -name '*.c' -o -name '*.h' \) \
+      -newer "$compiler_vm" -print)"
+    [ -z "$newer_vm$runtime_vm" ] || { echo "FAIL: stale vm_object_main"; exit 1; }
+  fi
+  work_vm="$(mktemp -d "${TMPDIR:-/tmp}/medaka-vm-scaling.XXXXXX")"
+  trap 'rm -rf "$work_vm"' EXIT HUP INT TERM
+  set --
+  if [ -n "${GC_PREFIX:-}" ]; then
+    set -- -I"$GC_PREFIX/include" -L"$GC_PREFIX/lib"
+  elif pkg-config --exists bdw-gc 2>/dev/null; then
+    set -- $(pkg-config --cflags --libs-only-L bdw-gc)
+  elif gc_prefix_vm=$(brew --prefix bdw-gc 2>/dev/null); then
+    set -- -I"$gc_prefix_vm/include" -L"$gc_prefix_vm/lib"
+  fi
+  clang -std=c11 -O2 -g -fno-lto -pthread -I"$ROOT/runtime" "$@" \
+    "$ROOT/test/vm/profile.c" "$ROOT"/runtime/vm/*.c \
+    "$ROOT/runtime/medaka_rt.c" "$ROOT/runtime/medaka_process.c" \
+    -lgc -lm -o "$work_vm/probe"
+  for shape_vm in tailrec depth listwalk; do
+    : > "$work_vm/metrics"
+    for n_vm in 2000 4000 8000; do
+      case "$shape_vm" in
+        tailrec)
+          printf 'count : Int -> Int -> Int\ncount n acc = if n == 0 then acc else count (n - 1) (acc + 1)\nmain = count %s 0\n' "$n_vm" > "$work_vm/input.mdk" ;;
+        depth)
+          printf 'count : Int -> Int\ncount n = if n == 0 then 0 else 1 + count (n - 1)\nmain = count %s\n' "$n_vm" > "$work_vm/input.mdk" ;;
+        listwalk)
+          printf 'build : Int -> List Int\nbuild n = if n == 0 then [] else n :: build (n - 1)\nwalk : List Int -> Int -> Int\nwalk xs acc = match xs\n  [] => acc\n  _ :: rest => walk rest (acc + 1)\nmain = walk (build %s) 0\n' "$n_vm" > "$work_vm/input.mdk" ;;
+      esac
+      perl -e 'alarm shift; exec @ARGV or die $!' 120 \
+        "$compiler_vm" "$ROOT/stdlib/runtime.mdk" "$ROOT/stdlib/core.mdk" \
+        "$work_vm/input.mdk" "$work_vm/input.bco" \
+        > "$work_vm/entry" 2> "$work_vm/compile.err" || {
+          cat "$work_vm/compile.err"; exit 1
+        }
+      entry_vm="$(cat "$work_vm/entry")"
+      case "$entry_vm" in ''|*[!0-9]*) echo "FAIL: invalid VM entry index"; exit 1 ;; esac
+      [ ! -s "$work_vm/compile.err" ] || { cat "$work_vm/compile.err"; exit 1; }
+      GC_INITIAL_HEAP_SIZE=268435456 perl -e 'alarm shift; exec @ARGV or die $!' 120 \
+        valgrind --tool=callgrind --collect-atstart=no --toggle-collect=mdk_vm_run \
+        --callgrind-out-file="$work_vm/profile.cg" \
+        "$work_vm/probe" "$work_vm/input.bco" "$entry_vm" \
+        > "$work_vm/result" 2> "$work_vm/profile.err" || {
+          cat "$work_vm/profile.err"; exit 1
+        }
+      awk -v n="$n_vm" -v shape="$shape_vm" '
+        NF != 4 {exit 1}
+        {for (i=1; i<=4; i++) if ($i !~ /^[0-9]+$/) exit 1}
+        $1 != n || $2 < n || $3 == 0 || $4 == 0 {exit 1}
+        shape != "depth" && ($3 > 16 || $4 > 256) {exit 1}
+        shape == "depth" && ($3 < n || $3 > n+16 || $4 < $3 || $4 > 64*$3) {exit 1}
+        END {if (NR != 1) exit 1}
+      ' "$work_vm/result" || {
+        echo "FAIL: VM $shape_vm at $n_vm returned invalid value or space metrics"
+        cat "$work_vm/result"; exit 1
+      }
+      callgrind_annotate --auto=no --inclusive=yes --show=Ir --show-percs=no --threshold=100 \
+        "$work_vm/profile.cg" > "$work_vm/annotated"
+      ir_vm="$(awk 'index($0, ":mdk_vm_run ") {gsub(/,/, "", $1); count++; value=$1}
+        END {if (count == 1) print value}' "$work_vm/annotated")"
+      case "$ir_vm" in ''|*[!0-9]*) echo "FAIL: missing or ambiguous VM Ir"; exit 1 ;; esac
+      [ "$ir_vm" -gt 100000 ] || { echo "FAIL: insufficient VM Ir signal"; exit 1; }
+      printf '%s %s %s\n' "$n_vm" "$ir_vm" "$(cat "$work_vm/result")" >> "$work_vm/metrics"
+    done
+    awk -v shape="$shape_vm" '
+      {printf "VM %s N=%s: Ir=%s steps=%s frames=%s words=%s\n", shape, $1, $2, $4, $5, $6
+       if (NR > 1 && ($2 <= previous || $2 >= 3*previous)) bad=1
+       if (NR > 1 && shape != "depth" && ($5 != frames || $6 != words)) bad=1
+       previous=$2; frames=$5; words=$6}
+      END {if (NR != 3 || bad) {print "FAIL: VM execution or tail space does not scale"; exit 1}}
+    ' "$work_vm/metrics"
+  done
+  echo "PASS: VM scaling checked 3 shapes at 3 sizes with Ir and stack metrics"
+)
+
+if [ "${EVAL_VM_ONLY:-0}" = 1 ] && [ "${EVAL_LISTMATCH_ONLY:-0}" = 1 ]; then
+  echo "FAIL: choose only one scaling subset"
+  exit 1
+fi
+if [ "${EVAL_LISTMATCH_ONLY:-0}" != 1 ]; then
+  vm_scaling
+  vm_status=$?
+  [ "$vm_status" -eq 0 ] || exit "$vm_status"
+fi
+[ "${EVAL_VM_ONLY:-0}" = 1 ] && exit 0
 
 # Empty-list clauses occur on every tail of ordinary list traversals. Allocation
 # and lookup counters cannot see a redundant length scan here; count instructions
@@ -438,7 +537,7 @@ if [ "$op_graded" -eq 0 ]; then
 fi
 
 if [ "$fail" -eq 0 ]; then
-  echo "PASS: both interpreters scale as expected (alloc linear; op ledger empty — no op-scan quadratic)."
+  echo "PASS: eval, Core and VM scaling checks passed."
   exit 0
 fi
 exit 1

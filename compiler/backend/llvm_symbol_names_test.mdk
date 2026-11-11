@@ -2,6 +2,14 @@ import backend.llvm_symbol_names.{LlvmName(..), GeneratedFamily(..), llvmName}
 import test.{expectEach, expectEqual, expectNotEqual}
 
 test "LLVM descriptor components and families are disjoint" = expectEach [
+  (
+    "VM bridge versus ordinary function",
+    expectNotEqual (llvmName (LVmBridge "f")) (llvmName (LUserFunction "f")),
+  ),
+  (
+    "VM bridge versus native call adapter",
+    expectNotEqual (llvmName (LVmBridge "f")) (llvmName (LNativeCallBridge "f")),
+  ),
   ("UTF-8 bytes", expectEqual "mdk.user.cebb" (llvmName (LUserFunction "λ"))),
   (
     "separate components",

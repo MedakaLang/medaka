@@ -52,8 +52,8 @@ worth knowing: the value form is lowered to a flat `EVar "M.get"` by desugar and
 dotted through inference, while the type form is SHORTENED back to `Map` by resolve in the
 same step that attributes it to `map`, because a type's identity is the pair (name,
 declaring module) and a head left spelled `M.Map` would be a different type from the one
-`import map.{Map}` denotes. Constructors are reachable through neither: `M.Tip` is not a
-spelling the grammar has, so `import map.{Map(..)}` is still the only way to a ctor.
+`import map.{Map}` denotes. Constructors are reachable through the alias too (`M.Tip`,
+#3294) when the module writes `public export data`; see the import forms below.
 
 ## Retired origin-agreement entry — F1/F2, two S0s through 12/12 green CI (#1110)
 

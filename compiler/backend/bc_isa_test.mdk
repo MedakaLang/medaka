@@ -3,7 +3,7 @@ import backend.bc_isa.{
   OpcodeRow, OperandKind(..), StackUse(..), Flow(..), Instruction(..),
   DecodeFault(..), opcodeRows, opcodeAt, opcodeNamed, encodeInstructions,
   decodeInstructions, instructionSize, stackEffect, renderOpcodeHeader,
-  valueKinds
+  valueKinds, opcodeImplemented, runtimeOpcodeNames
 }
 import backend.extern_catalog.{catalogRows, rowName, rowLlvm, Disposition(..)}
 import bytes as B
@@ -12,7 +12,7 @@ import set as S
 import list.{sort}
 import test.{
   Expectation, expectAll, expectEach, expectEqual, expectOkThen, expectSome,
-  expectTrue, pass
+  expectTrue, expectFalse, pass
 }
 import test_process.{medakaRoot}
 
@@ -180,3 +180,18 @@ test "dictionary slot reads are distinct from unchecked field projections" = exp
       (encoded => expectEqual [|99, 2, 0, 0, 0|] (B.toArray encoded))
       (encodeInstructions [Instruction 99 [2]]),
   ]
+
+test "planned bytecodes remain unavailable for execution" = expectAll [
+  expectFalse (opcodeImplemented 17),
+  expectFalse (opcodeImplemented 59),
+  expectFalse (opcodeImplemented 60),
+  expectFalse (opcodeImplemented 61),
+  expectFalse (opcodeImplemented 255),
+  expectTrue (opcodeImplemented 76),
+  expectEqual
+    []
+    (toList
+      (S.difference
+        runtimeOpcodeNames
+        (S.fromList (map (row => (row : OpcodeRow).name) opcodeRows)))),
+]

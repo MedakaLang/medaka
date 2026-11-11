@@ -562,6 +562,15 @@ a **normalization pass**.
 
 ### 4.4 The differential tier — the biggest win available ✅ BUILT (`test/lib_engines_differential.sh`)
 
+The gate also runs the bytecode VM through `vm_autoprint_main`. Its separate
+`test/engine_vm_divergence.txt` ledger records diagnosed preparation refusals and
+execution disagreements without changing the existing three-engine signatures.
+The VM compares output against available eval/native results and absolute value
+pins, plus native exit status and runtime error codes. Returned VM faults have distinct failure signatures;
+missing reports, signals and timeouts fail independently. Passing ledgered cases
+require removing their rows; changed refusal messages also fail. The VM checks
+remain active when a local run lacks the Wasm toolchain.
+
 > **STATUS (2026-07-17, #597). Built, and REQUIRED on all three engines.** The proposal
 > below is kept for its rationale; two of its claims are now retired by measurement.
 >

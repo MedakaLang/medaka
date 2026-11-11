@@ -197,6 +197,42 @@ test "runtime result evidence requires an exact resolved global call" =
       (operandHead state (call "aggregate" (GlobalName "aggregate") 1)),
   ]
 
+test "global scalar evidence requires a value and its exact scoped binder" =
+  let state = newState ()
+  let kinds = [("a", 1, RTInt), ("b", 3, RTFloat), ("a", 2, RTValue)]
+  state.binderTypes :=
+    fold
+      (table (owner, ordinal, kind) =>
+        addBinderRow
+          (BinderRow (BinderId owner ordinal) "x" kind None False)
+          table)
+      empty
+      kinds
+  state.globalValues :=
+    M.fromList [("a.x", 0), ("b.x", 1), ("generic", 2), ("missing", 3)]
+  state.globalBinders := M.fromList [
+    ("a.x", BinderId "a" 1),
+    ("b.x", BinderId "b" 3),
+    ("generic", BinderId "a" 2),
+    ("missing", BinderId "absent" 4),
+    ("function", BinderId "a" 1),
+  ]
+  let global name access = { variable 1 access |
+    source = CVar name AGlobal,
+    reads = [FrameRead name access False None],
+  }
+  let read name = global name (GlobalName name)
+  expectAll [
+    expectEqual (Some "Int") (operandHead state (read "a.x")),
+    expectEqual (Some "Float") (operandHead state (read "b.x")),
+    expectEqual None (operandHead state (read "generic")),
+    expectEqual None (operandHead state (read "missing")),
+    expectEqual None (operandHead state (read "function")),
+    expectEqual None (operandHead state (global "a.x" (LocalSlot 0))),
+    expectEqual None (operandHead state (global "b.x" (CaptureSlot 0))),
+    expectEqual None (operandHead state (read "x")),
+  ]
+
 test "tagged fixed-width comparisons accept their Int word proof" =
   let state = newState ()
   let kinds = [(1, RTU8), (2, RTU16), (3, RTU32), (4, RTI32)]

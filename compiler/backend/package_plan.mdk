@@ -1,0 +1,145 @@
+import backend.emit_plan.{EmitPlan}
+import backend.emit_target.{Backend(..)}
+import backend.global_plan.{initialisedModules, validateGlobalInit}
+import backend.impl_groups.{ImplClauseGroup, validateImplGroups}
+import backend.package_identity.{validateIdentityPlan, renderIdentityDefect}
+import ir.core_ir.{CProgram(..), CBind(..), CClause(..), DeclFacts}
+import types.symbol_origins.{SymbolOrigin(..)}
+import support.ordmap.{omLookup}
+import map as M
+
+-- Export kinds distinguish callable code from storage; neither is an absent export.
+-- lint-disable-next-line rule-clone-type
+public export data PackageBindingKind =
+  | PackageFunction Int
+  | PackageGlobal
+  deriving (Eq, Debug)
+
+public export data PackageBinding = PackageBinding {
+  owner : String,
+  name : String,
+  coreName : String,
+  kind : PackageBindingKind,
+} deriving (Eq, Debug)
+
+-- Method pairs reference EmitPlan.implGroups; initializer names reference
+-- EmitPlan.globalInit. Identity assignments remain owned by EmitPlan.identity.
+public export data PackagePlan = PackagePlan {
+  bindings : List PackageBinding,
+  methods : List (String, String),
+  initializers : List String,
+} deriving (Eq, Debug)
+
+-- This inventories source declarations in the supplied Core graph, including
+-- private bindings. Generated helper functions remain internal to the package.
+-- The emission gateway must still validate the remaining plan, bodies and
+-- physical symbols; declarations removed before lowering cannot be recovered.
+export
+planPackage : EmitPlan -> CProgram -> Result (List String) PackagePlan
+planPackage emission program =
+  let (CProgram binds _ _ impls _ facts) = program
+  let defects =
+    targetDefects emission
+      ++ (match emission.identity
+        Err faults => map renderIdentityDefect faults
+        Ok identity =>
+          map renderIdentityDefect (validateIdentityPlan program identity))
+      ++ validateGlobalInit program emission.globalInit
+      ++ validateImplGroups impls emission.implGroups
+  if not (isEmpty defects) then
+    Err defects
+  else do
+    bindings <- bindingRows facts binds M.Tip
+    let methods =
+      M.keys
+        (M.fromList
+          (map
+            (group => (((group : ImplClauseGroup).method, group.key), ()))
+            emission.implGroups))
+    Ok PackagePlan {
+      bindings = map snd (M.entries bindings),
+      methods = methods,
+      initializers =
+        map (row => row.module) (initialisedModules emission.globalInit),
+    }
+
+targetDefects : EmitPlan -> List String
+targetDefects emission = match emission.target
+  LlvmBackend => match emission.wasmOnlyReach
+    None => []
+    Some _ =>
+      ["package: a reach-filtered plan cannot describe the complete graph"]
+  _ => ["package: native exports require an LLVM emit plan"]
+
+bindingRows : DeclFacts ->
+  List CBind ->
+  M.Map (String, String) PackageBinding ->
+  Result (List String) (M.Map (String, String) PackageBinding)
+bindingRows _ [] rows = Ok rows
+bindingRows facts ((CBind coreName clauses _ _) :: rest) rows =
+  if coreName == "main" then
+    bindingRows facts rest rows
+  else do
+    let origin = do
+      origins <- facts.factSymbolOrigins
+      omLookup coreName origins.functions
+    kind <- bindingKind coreName clauses
+    identity <- bindingIdentity coreName kind origin
+    match identity
+      None => bindingRows facts rest rows
+      Some (owner, name) =>
+        let key = (owner, name)
+        if M.has key rows then
+          Err ["package: duplicate export `\{owner}.\{name}`"]
+        else
+          bindingRows
+            facts
+            rest
+            (M.set key (PackageBinding owner name coreName kind) rows)
+
+bindingIdentity : String ->
+  PackageBindingKind ->
+  Option SymbolOrigin ->
+  Result (List String) (Option (String, String))
+bindingIdentity _ PackageGlobal (Some (ModuleOrigin _ "main")) = Ok None
+bindingIdentity _ (PackageFunction _) (Some (GeneratedOrigin _ _)) = Ok None
+bindingIdentity coreName _ (Some (ModuleOrigin owner name)) =
+  if owner == "" || name == "" || coreName == "" then
+    Err ["package: empty binding identity for `\{coreName}`"]
+  else
+    Ok (Some (owner, name))
+bindingIdentity coreName _ _ =
+  Err ["package: binding `\{coreName}` has no declaring module"]
+
+bindingKind : String -> List CClause -> Result (List String) PackageBindingKind
+bindingKind name [] = Err ["package: binding `\{name}` has no clauses"]
+bindingKind _ [CClause [] _] = Ok PackageGlobal
+bindingKind name ((CClause parameters _) :: rest) =
+  let arity = length parameters
+  if arity > 0
+    && all
+      (clause => match clause
+        CClause other _ => length other == arity)
+      rest then
+    Ok (PackageFunction arity)
+  else
+    Err ["package: inconsistent physical arity for `\{name}`"]
+
+export
+validatePackagePlan : EmitPlan -> CProgram -> PackagePlan -> List String
+validatePackagePlan emission program candidate =
+  match planPackage emission program
+    Err defects => defects
+    Ok expected =>
+      (if candidate.bindings == expected.bindings then
+          []
+        else
+          ["package: binding exports disagree with Core"])
+        ++ (if candidate.methods == expected.methods then
+          []
+        else
+          ["package: method exports disagree with impl groups"])
+        ++ (if candidate.initializers == expected.initializers then
+          []
+        else
+          ["package: initializer order disagrees with the global plan"])

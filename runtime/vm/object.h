@@ -47,6 +47,7 @@ typedef struct {
 typedef struct {
   unsigned kind;
   uint32_t function;
+  mdk_vm_word native;
   mdk_vm_dictionary_template *dictionary;
   mdk_vm_global *global;
   const mdk_vm_extern *external;
@@ -80,6 +81,7 @@ typedef struct {
 struct mdk_vm_program {
   const void *identity;
   struct mdk_vm_program **root;
+  mdk_vm_word arguments; /* Zero preserves an embedding caller's argument scope. */
   unsigned char *image;
   const unsigned char *module;
   uint32_t module_size;

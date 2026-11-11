@@ -1,0 +1,40 @@
+diff --git a/test/lib_engines_differential.sh b/test/lib_engines_differential.sh
+index 55eebc437..391360636 100755
+--- a/test/lib_engines_differential.sh
++++ b/test/lib_engines_differential.sh
+@@ -174,6 +174,7 @@
+ # Usage:  bash test/lib_engines_differential.sh               # the whole corpus
+ #         sh test/diff_compiler_engines_part2.sh              # one part, as CI runs it
+ #         ENGINE_JOBS=8 bash test/lib_engines_differential.sh
++#         VM_TIMEOUT=180 bash test/lib_engines_differential.sh  # default: 3 * TIMEOUT
+ #         VERBOSE=1 bash test/lib_engines_differential.sh    # every fixture's signature
+ #         bash test/lib_engines_differential.sh --one <fixture>  # one fixture, standalone.
+ #                                                              # exit 0: no pair of arms that
+@@ -241,6 +242,9 @@ VMLEDGER="${MEDAKA_VM_LEDGER:-$ROOT/test/engine_vm_divergence.txt}"
+ # fixtures with no row in $LEDGER).
+ PINDIR="$ROOT/test/engine_value_pins"
+ TIMEOUT="${TIMEOUT:-60}"
++# Deep constant-stack VM cases execute tens of millions of recursive calls.
++# Give the VM its own bounded deadline alongside the other engine arms.
++VM_TIMEOUT="${VM_TIMEOUT:-$((TIMEOUT * 3))}"
+ 
+ # VM results are independent of the legacy three-engine signature. Refusals are
+ # explicit probe states; an initialization trap or user exit is an execution.
+@@ -561,7 +565,7 @@ if [ "${1:-}" = "--one" ]; then
+   # Preparation and execution have separate probe states. The execution marker
+   # is written before loading the object, which also runs its initializers.
+   vrc=0
+-  run_vm_t "$TIMEOUT" "$W/vm.termination" env MEDAKA_VM_PHASE="$W/vm.phase" "$VMBIN" \
++  run_vm_t "$VM_TIMEOUT" "$W/vm.termination" env MEDAKA_VM_PHASE="$W/vm.phase" "$VMBIN" \
+     "$RUNTIME" "$CORE" "$f" "$(dirname "$f")" "$STDLIB" \
+     >"$W/vm.out" 2>"$W/vm.err" || vrc=$?
+   if unrunnable "$vrc" "$W/vm.out" "$W/vm.err"; then
+@@ -928,7 +932,7 @@ JOBS="${ENGINE_JOBS:-$(( NCPU / 2 ))}"
+ [ "${JOBS:-0}" -ge 2 ] 2>/dev/null || JOBS=2
+ printf '%s\n' "$CORPUS" \
+   | MEDAKA="$MEDAKA" EVALBIN="$EVALBIN" WASMBIN="$WASMBIN" RUNTIME="$RUNTIME" CORE="$CORE" \
+-    STDLIB="$STDLIB" RUNJS="$RUNJS" NODE="$NODE" TIMEOUT="$TIMEOUT" VERBOSE="${VERBOSE:-}" \
++    STDLIB="$STDLIB" RUNJS="$RUNJS" NODE="$NODE" TIMEOUT="$TIMEOUT" VM_TIMEOUT="$VM_TIMEOUT" VERBOSE="${VERBOSE:-}" \
+     WASM_OK="$WASM_OK" MEDAKA_EMITTER="${MEDAKA_EMITTER:-}" \
+     MEDAKA_WASM_EMITTER="${MEDAKA_WASM_EMITTER:-}" \
+     MEDAKA_RT_OBJ="${MEDAKA_RT_OBJ:-}" \

@@ -764,6 +764,9 @@ test "arch_boundaries: backend.bc_frames remains a Core consumer" =
 test "arch_boundaries: backend.package_identity closure matches its golden" =
   closurePin "backend.package_identity"
 
+test "arch_boundaries: backend.package_plan closure matches its golden" =
+  closurePin "backend.package_plan"
+
 test "arch_boundaries: backend.package_identity_sexp closure matches its golden" =
   closurePin "backend.package_identity_sexp"
 
@@ -1569,6 +1572,9 @@ test "arch_boundaries: backend.bc_emit_extern owns runtime wrappers" =
 
 test "arch_boundaries: backend.bc_emit_range owns range construction loops" =
   closurePin "backend.bc_emit_range"
+
+test "arch_boundaries: backend.bc_emit_trmc owns list destination loops" =
+  closurePin "backend.bc_emit_trmc"
 
 test "arch_boundaries: backend.bc_emit_dicts owns witness routes and method values" =
   closurePin "backend.bc_emit_dicts"

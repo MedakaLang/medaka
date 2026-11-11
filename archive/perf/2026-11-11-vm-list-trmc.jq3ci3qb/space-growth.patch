@@ -1,0 +1,11 @@
+--- a/runtime/vm/interp.c
++++ b/runtime/vm/interp.c
+@@ -476,6 +476,8 @@
+     reason = "invalid list builder or allocation failure"; goto failed;
+   }
+   if (!mdk_vm_stack_resize(&stack, stack.word_count - 2)) goto failed;
++  if (!mdk_vm_stack_resize(&stack, stack.word_count + 1)) goto failed;
++  ++frame->operands;
+   goto next;
+ list_builder_finish:
+   if (!mdk_vm_list_builder_finish(stack.words[stack.word_count - 2],

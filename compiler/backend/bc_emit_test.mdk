@@ -95,6 +95,22 @@ test "bytecode emission copies argument slots and emits exact tail calls" = with
     expectEqual None object.initializer,
   ])
 
+test "list recursion uses a private builder and completes base calls" = withObject
+  "base x = [x]\nbuild done = if done then base 9 else 1 :: build True\nmain = build False\n"
+  (object =>
+    let code = instructions object 1
+    expectAll [
+      expectTrue (elem (Instruction 105 []) code),
+      expectTrue (elem (Instruction 106 []) code),
+      expectTrue (elem (Instruction 107 []) code),
+      expectTrue (elem (Instruction 29 [0, 1]) code),
+      expectFalse (elem (Instruction 33 [0, 1]) code),
+    ])
+
+test "list recursion leaves a shadowed self binding callable" = withObject
+  "build n = let build = x => [99] in n :: build n\nmain = build 3\n"
+  (object => expectFalse (elem (Instruction 105 []) (instructions object 0)))
+
 test "nested closures capture lexical slots and tail overapplication stays dynamic" = withObject
   "make x = y => (x, y)\nrun z = make z 2\nmain = run 1\n"
   (object => expectAll [

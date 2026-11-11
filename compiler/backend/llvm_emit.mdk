@@ -192,9 +192,10 @@ import support.util.{
   u64HalvesHex,
   joinWith,
 }
+import backend.llvm_vm_bridge.{VmBridge, planVmBridges}
 import backend.llvm_preamble.{
-  declareLine, declareRuntime, ffiRuntimeDecls, preambleLines, runtimeDecls,
-  runtimePrototype, siteTrapDecl
+  RuntimeDecl(..), declareLine, declareRuntime, ffiRuntimeDecls, preambleLines,
+  runtimeDecls, runtimePrototype, siteTrapDecl
 }
 import backend.llvm_symbols.{
   CallConvention(..),
@@ -836,6 +837,7 @@ data Emit = Emit {
   -- (scope word + initializer text), so a cell is deduped only WITHIN the scope
   -- that minted it — see `constCellKey`.
   dictConstCache : Ref (List (String, String)),
+  staticCells : Option (Ref (List (String, Int))),
   -- String-literal cells already emitted, keyed by `constCellKey` (scope word +
   -- literal text) and mapping to the minted global's name — see `emitLit`.
   strLitCache : Ref (OrdMap String),
@@ -1902,6 +1904,7 @@ emitLit e (LString s) =
       emitGlobal
         e
         "@\{gid} = private unnamed_addr constant \{ty} { i64 1, i64 \{intToString n}, i64 \{intToString cpc}, [\{intToString (n + 1)} x i8] c\"\{escBytes bytes}\\00\" }"
+      noteStaticCell e gid (3 + (n + 8) / 8)
       e.strLitCache := omInsert key gid !e.strLitCache
       ("ptrtoint (ptr @" ++ symRef e gid ++ " to i64)", LTStr)
 emitLit _ (LChar c) =
@@ -1919,6 +1922,7 @@ emitCell64Lit e prefix tag hi lo =
   emitGlobal
     e
     "@\{gid} = private unnamed_addr constant { i64, i64 } { i64 \{intToString tag}, i64 u0x\{u64HalvesHex hi lo} }"
+  noteStaticCell e gid 2
   "ptrtoint (ptr @" ++ symRef e gid ++ " to i64)"
 
 -- ── string literals + string externs ─────────
@@ -2097,7 +2101,7 @@ emitPlannedNative e env name args = match nativeCall name
         ReturnUnit =>
           emit e (rtLine e "" "void" plan.symbol arguments)
           ("1", LTUnit)
-        ReturnWord | TagInt | BoxFloat =>
+        ReturnWord | TagInt | WrapInt | BoxFloat =>
           let result = freshReg e
           emit
             e
@@ -2108,7 +2112,7 @@ emitPlannedNative e env name args = match nativeCall name
               plan.symbol
               arguments)
           match plan.result
-            TagInt => (tagInt e result, ty)
+            TagInt | WrapInt => (tagInt e result, ty)
             BoxFloat => (boxFloat e result, LTFloat)
             _ => (result, ty)
 
@@ -6524,19 +6528,12 @@ emitIndirectMode e cw argOps hd CallExact =
   (emitIndirectCallWords e cw argOps, indirectRetTy e cw hd)
 emitIndirectMode e cw argOps _ (CallPartial missing) =
   emitPapClosureIndirect e cw argOps (lengthS argOps + missing)
-emitIndirectMode e cw argOps _ (CallOver surplus) =
-  let k = lengthS argOps - surplus
-  let r0 =
-    if k == 0 then
-      cw
-    else
-      emitIndirectCallWordsWith e NoTailCall cw (takeS k argOps)
-  (emitApplyAny e r0 (dropS k argOps), LTInt)
+emitIndirectMode e cw argOps _ (CallOver _) = (emitApplyAny e cw argOps, LTInt)
 emitIndirectMode e cw argOps hd CallDynamic =
   (emitApplyAny e cw argOps, indirectRetTy e cw hd)
 
--- the raw indirect call: load the closure's code_ptr (cell field 0) and `call` it
--- with the closure word as the leading argument followed by `argOps`.
+-- Physical arity and native-entry availability are checked even when Core
+-- knows the source function arity: a value may be a runtime PAP or VM closure.
 emitIndirectCallWords : Emit -> String -> List String -> String
 emitIndirectCallWords e cw argOps =
   emitIndirectCallWordsWith e OrdinaryCall cw argOps
@@ -6547,6 +6544,11 @@ emitIndirectCallWordsWith : Emit ->
   List String ->
   String
 emitIndirectCallWordsWith e modifier cw argOps =
+  emitApplyAnyWith e modifier cw argOps
+
+-- Only the guarded native arm may use the individual-word tailcc entry.
+emitNativeClosureCall : Emit -> CallModifier -> String -> List String -> String
+emitNativeClosureCall e modifier cw argOps =
   let cp = loadField e cw (closureCodeSlot - 1)
   let fp = freshReg e
   emit e "  \{fp} = inttoptr i64 \{cp} to ptr"
@@ -7076,8 +7078,11 @@ emitOverApp e sym argOps arity resTy =
 -- predecessor-label bookkeeping is needed.
 emitApplyAny : Emit -> String -> List String -> String
 emitApplyAny _ cw [] = cw
-emitApplyAny e cw argOps =
-  let (_, cmp) = emitArityTest e cw (lengthS argOps)
+emitApplyAny e cw argOps = emitApplyAnyWith e OrdinaryCall cw argOps
+
+emitApplyAnyWith : Emit -> CallModifier -> String -> List String -> String
+emitApplyAnyWith e modifier cw argOps =
+  let cmp = emitNativeEntryTest e cw (lengthS argOps)
   let m = intToString (freshLocal e)
   let fastL = "apfast" ++ m
   let slowL = "apslow" ++ m
@@ -7086,7 +7091,7 @@ emitApplyAny e cw argOps =
   emitEntryAlloca e ("  " ++ slot ++ " = alloca i64")
   emit e "  br i1 \{cmp}, label %\{fastL}, label %\{slowL}"
   emit e (fastL ++ ":")
-  let rf = emitIndirectCallWords e cw argOps
+  let rf = emitNativeClosureCall e modifier cw argOps
   emit e "  store i64 \{rf}, ptr \{slot}"
   emit e ("  br label %" ++ endL)
   emit e (slowL ++ ":")
@@ -7103,26 +7108,31 @@ emitApplyAny e cw argOps =
 -- block between them.
 emitApplyAnyRet : Emit -> String -> List String -> Unit
 emitApplyAnyRet e cw argOps =
-  let (_, cmp) = emitArityTest e cw (lengthS argOps)
+  let cmp = emitNativeEntryTest e cw (lengthS argOps)
   let m = intToString (freshLocal e)
   let fastL = "apfast" ++ m
   let slowL = "apslow" ++ m
   emit e "  br i1 \{cmp}, label %\{fastL}, label %\{slowL}"
   emit e (fastL ++ ":")
-  let rf = emitIndirectCallWordsWith e MustTailCall cw argOps
+  let rf = emitNativeClosureCall e MustTailCall cw argOps
   emit e ("  ret i64 " ++ rf)
   emit e (slowL ++ ":")
   let rs = emitApplyRuntime e cw argOps
   emit e ("  ret i64 " ++ rs)
 
--- Load closure [cw]'s header and compare it with the supplied count [n]; the
--- header word and the comparison's register.
-emitArityTest : Emit -> String -> Int -> (String, String)
-emitArityTest e cw n =
+-- PAP headers never match an argument count, and a zero native entry selects
+-- the vector ABI without interpreting the PAP's saved closure as code.
+emitNativeEntryTest : Emit -> String -> Int -> String
+emitNativeEntryTest e cw n =
   let hdr = loadHeader e cw
+  let arityOk = freshReg e
+  emit e "  \{arityOk} = icmp eq i64 \{hdr}, \{intToString n}"
+  let cp = loadField e cw (closureCodeSlot - 1)
+  let codeOk = freshReg e
+  emit e "  \{codeOk} = icmp ne i64 \{cp}, 0"
   let cmp = freshReg e
-  emit e "  \{cmp} = icmp eq i64 \{hdr}, \{intToString n}"
-  (hdr, cmp)
+  emit e "  \{cmp} = and i1 \{arityOk}, \{codeOk}"
+  cmp
 
 -- A constant-size `alloca` belongs in its define's entry block, where LLVM can
 -- promote it to a register; one emitted mid-function, past a branch, is a dynamic
@@ -7268,13 +7278,7 @@ emitPapDefineIndirect e papName supplied remaining =
   let innerCw = loadField e "%clos" (closureCaptureStart - 1)
   let capOps = loadPapCaptures e (supplied + 1) 1
   let allArgs = capOps ++ argNames remaining 0
-  let cp = loadField e innerCw (closureCodeSlot - 1)
-  let fp = freshReg e
-  emit e "  \{fp} = inttoptr i64 \{cp} to ptr"
-  let r = freshReg e
-  let call = closureCall e MustTailCall fp (innerCw :: allArgs)
-  emit e "  \{r} = \{call}"
-  emit e ("  ret i64 " ++ r)
+  emitApplyAnyRet e innerCw allArgs
   closeDefine e
   emit e ""
   let lamLines = (bufRef e).value
@@ -7809,6 +7813,7 @@ emitSlotWrapper e key iface slot callee closName = withProgramScope e (_ =>
   bufRef e := saved
   let vectorPtr = vectorCallPtr e arity
   registerGlobal e False closName "[3 x i64]"
+  noteStaticCell e closName 3
   emitGlobal
     e
     "@\{closName} = internal constant [3 x i64] [i64 \{intToString arity}, i64 ptrtoint (ptr @\{symRef e fname} to i64), i64 \{vectorPtr}]")
@@ -8370,6 +8375,7 @@ emitConstDictCell e headTag reqWords =
       let gname = generatedName e LN.GenDictCell ""
       registerGlobal e False gname ty
       emitGlobal e "@\{gname} = internal constant \{initBody}"
+      noteStaticCell e gname (n + 1)
       e.dictConstCache := (key, gname) :: !e.dictConstCache
       "ptrtoint (ptr @" ++ symRef e gname ++ " to i64)"
 
@@ -8969,6 +8975,7 @@ emitConstClosureCell e lamName arity =
       let gname = generatedName e LN.GenCtorCell ""
       registerGlobal e False gname "[3 x i64]"
       emitGlobal e "@\{gname} = internal constant \{initBody}"
+      noteStaticCell e gname 3
       e.closConstCache := (key, gname) :: !e.closConstCache
       "ptrtoint (ptr @" ++ symRef e gname ++ " to i64)"
 
@@ -13620,12 +13627,7 @@ emitArrayMakeWith e env [nExpr, fExpr] =
   emit e "  br i1 \{cmp}, label %\{doneL}, label %\{bodyL}"
   emit e (bodyL ++ ":")
   let ti = tagInt e iv
-  let cp = loadField e fw (closureCodeSlot - 1)
-  let fp = freshReg e
-  emit e "  \{fp} = inttoptr i64 \{cp} to ptr"
-  let elem = freshReg e
-  let call = closureCall e NoTailCall fp [fw, ti]
-  emit e "  \{elem} = \{call}"
+  let elem = emitIndirectCallWordsWith e NoTailCall fw [ti]
   let off1 = freshReg e
   emit e "  \{off1} = add i64 \{iv}, 1"
   let off = freshReg e
@@ -13839,6 +13841,147 @@ programEmitConfig gapMode input plan groups = EmitStateConfig {
   methodTables = plan.methodTables,
 }
 
+emitVmBridges : Emit -> List VmBridge -> Unit
+emitVmBridges _ [] = ()
+emitVmBridges e bridges =
+  let declarations = [
+    RuntimeDecl "" "void" "mdk_vm_native_value" ["ptr", "i64"] "",
+    RuntimeDecl
+      ""
+      "void"
+      "mdk_vm_native_transfer"
+      ["ptr", "i64", "i32", "ptr"]
+      "",
+  ]
+  registerL e (declareRuntime moduleOrigin declarations)
+  emitLines e (map declareLine declarations)
+  each (emitVmBridge e) bridges
+
+noteStaticCell : Emit -> String -> Int -> Unit
+noteStaticCell e name words = match e.staticCells
+  None => ()
+  Some cells => cells := (name, words) :: !cells
+
+emitStaticCellRegistration : Emit -> Unit
+emitStaticCellRegistration e = match e.staticCells
+  None => ()
+  Some cells => match !cells
+    [] => ()
+    rows => withProgramScope e (_ => emitStaticCellTable e (reverseL rows))
+
+emitStaticCellTable : Emit -> List (String, Int) -> Unit
+emitStaticCellTable e rows =
+  let count = intToString (lengthS rows)
+  let table = generatedName e LN.GenDictCell ""
+  let thunk = generatedName e LN.GenDictCell ""
+  let ty = "[\{count} x { ptr, i64 }]"
+  let entries =
+    map
+      ((name, words) =>
+        "{ ptr, i64 } { ptr @\{symRef e name}, i64 \{intToString words} }")
+      rows
+  registerGlobal e False table ty
+  emitGlobal e "@\{table} = internal constant \{ty} [\{joinWith ", " entries}]"
+  let declarations =
+    [RuntimeDecl "" "void" "mdk_register_static_cells" ["ptr", "i64"] ""]
+  registerL e (declareRuntime moduleOrigin declarations)
+  emitLines e (map declareLine declarations)
+  let scope = beginDefine e
+  defineHeaderAs
+    e
+    "define internal"
+    TopLevelDefine
+    thunk
+    (FuncProto CCall "void" [] "")
+  emit e "entry:"
+  emit
+    e
+    (rtLine e "" "void" "mdk_register_static_cells" [
+      ("ptr", "@" ++ symRef e table),
+      ("i64", count),
+    ])
+  emit e "  ret void"
+  closeDefine e
+  endDefine e scope
+  let ctorTy = "[1 x { i32, ptr, ptr }]"
+  registerGlobal e False "llvm.global_ctors" ctorTy
+  emitGlobal
+    e
+    "@llvm.global_ctors = appending global \{ctorTy} [{ i32, ptr, ptr } { i32 65535, ptr @\{symRef e thunk}, ptr null }]"
+
+emitVmBridge : Emit -> VmBridge -> Unit
+emitVmBridge e bridge =
+  setScopeOfBind e bridge.name
+  setSymOrigin e bridge.name bridge.site
+  let types = match sigLookup e bridge.name
+    Some (FnSig parameters _) => parameters
+    None => allInt bridge.parameters
+  let env = paramEnv bridge.parameters types 0
+  let scope = beginDefine e
+  defineHeaderAs
+    e
+    "define"
+    TopLevelDefine
+    (LN.llvmName (LN.LVmBridge bridge.name))
+    (FuncProto
+      CCall
+      "void"
+      [closParam, LlvmParam "ptr" "%argv", LlvmParam "ptr" "%out"]
+      "")
+  emit e "entry:"
+  emitVmBridgeArguments e (lengthS bridge.parameters) 0
+  emitVmBridgeBody e env bridge.body
+  closeDefine e
+  emit e ""
+  endDefine e scope
+
+emitVmBridgeArguments : Emit -> Int -> Int -> Unit
+emitVmBridgeArguments e count = go
+  where
+    go index =
+      if index < count then
+        let pointer = freshReg e
+        emit
+          e
+          "  \{pointer} = getelementptr i64, ptr %argv, i64 \{intToString index}"
+        emit e "  %arg\{intToString index} = load i64, ptr \{pointer}"
+        go (index + 1)
+
+emitVmBridgeBody : Emit -> OrdMap (String, LTy) -> CExpr -> Unit
+emitVmBridgeBody e env = go
+  where
+    go (CIf condition yes no) =
+      let (thenLabel, elseLabel) = emitTailIfHead e env condition
+      emit e "\{thenLabel}:"
+      go yes
+      emit e "\{elseLabel}:"
+      go no
+    go (CApp head arguments _) =
+      let (closure, _) = emitExpr e env head
+      let words = emitArgs e env arguments
+      let count = lengthS words
+      let vector = freshReg e
+      emitEntryAlloca e "  \{vector} = alloca i64, i64 \{intToString count}"
+      storeArgv e vector words 0
+      emit
+        e
+        (rtLine e "" "void" "mdk_vm_native_transfer" [
+          ("ptr", "%out"),
+          ("i64", closure),
+          ("i32", intToString count),
+          ("ptr", vector),
+        ])
+      emit e "  ret void"
+    go expression =
+      let (word, _) = emitExpr e env expression
+      emit
+        e
+        (rtLine e "" "void" "mdk_vm_native_value" [
+          ("ptr", "%out"),
+          ("i64", word),
+        ])
+      emit e "  ret void"
+
 -- The Strict-mode emission body, factored out of `emitProgramMode` so
 -- `emitProgramWithStats` can share the exact emit-step sequence without
 -- duplicating it. Byte-identical to the inline body `emitProgramMode` ran
@@ -13854,7 +13997,16 @@ runStrictEmission : Emit ->
   List CBind ->
   List CImplEntry ->
   Result (List SymbolDefect) String
-runStrictEmission e input plan groups implEntries =
+runStrictEmission = runStrictEmissionBridges []
+
+runStrictEmissionBridges : List VmBridge ->
+  Emit ->
+  EmitInput ->
+  EmitPlan ->
+  List CBind ->
+  List CImplEntry ->
+  Result (List SymbolDefect) String
+runStrictEmissionBridges bridges e input plan groups implEntries =
   emitPreamble e
   -- #2074: the user-declared externs' `declare`s.  No user extern ⇒ no lines.
   emitFfiDeclares e
@@ -13871,6 +14023,8 @@ runStrictEmission e input plan groups implEntries =
     None => ()
   emitFns e (fnBinds groups)
   emitImpls e implEntries
+  emitVmBridges e bridges
+  emitStaticCellRegistration e
   preludeIdSpaceGuard e
   -- every call has met its symbol, or the module is refused before it is text
   let siteFiles = siteFileTable e
@@ -13926,6 +14080,45 @@ emitProgram : EmitInput ->
   CProgram ->
   Result (List SymbolDefect) String
 emitProgram input plan cp = map fst (emitProgramMode Strict input plan cp)
+
+export
+emitProgramWithVmBridges : List String ->
+  EmitInput ->
+  EmitPlan ->
+  CProgram ->
+  Result String String
+emitProgramWithVmBridges names = emitVmProgram (not (isEmpty names)) names
+
+-- Native packages and embedding objects register their immutable cells before
+-- entry. Whole native programs keep their ordinary dead-stripping behavior.
+export
+emitProgramForVmInterop : EmitInput ->
+  EmitPlan ->
+  CProgram ->
+  Result String String
+emitProgramForVmInterop = emitVmProgram True []
+
+emitVmProgram : Bool ->
+  List String ->
+  EmitInput ->
+  EmitPlan ->
+  CProgram ->
+  Result String String
+emitVmProgram registerCells names input plan (cp@(CProgram groups ctorArs ctorTypes implEntries _ facts)) =
+  if input.emitHalf /= emitHalfWhole then
+    Err "native VM bridges require whole-program emission"
+  else do
+    bridges <- planVmBridges names cp
+    let found = unprovidedExterns Strict input plan cp
+    let cfg = programEmitConfig Strict input plan groups
+    let base =
+      buildEmitState cfg input groups ctorArs ctorTypes implEntries facts
+    let e =
+      { base | staticCells = if registerCells then Some (Ref []) else None }
+    let _ = noteUnprovidedExterns e found
+    mapErr
+      debug
+      (runStrictEmissionBridges bridges e input plan groups implEntries)
 
 -- Record-mode emission is self-contained: callers receive both the rendered LLVM and
 -- the gap events, so no state can leak across emissions in one process.
@@ -14049,6 +14242,7 @@ buildEmitState cfg input groups ctorArs ctorTypes implEntries facts =
     superCountGlobals = Ref omEmpty,
     sharedCallHelpers = Ref omEmpty,
     dictConstCache = Ref [],
+    staticCells = None,
     strLitCache = Ref omEmpty,
     closConstCache = Ref [],
     floatFwSet = Ref [],

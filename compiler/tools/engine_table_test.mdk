@@ -6,6 +6,7 @@
 -- Regenerate the page with `make engines-doc`, which runs this file with
 -- `ENGINES_BLESS=1` so the page test writes the render before comparing.
 
+import string.{contains}
 import test.{expectAll, expectEqual, expectTrue, labelFail}
 import tools.engine_table.{
   Cell(..),
@@ -13,6 +14,8 @@ import tools.engine_table.{
   engineRows,
   renderEngineTable,
   runDrift,
+  cellText,
+  vmCell,
 }
 
 pagePath : String
@@ -20,7 +23,7 @@ pagePath = "docs/stdlib/ENGINES.md"
 
 findRow : String -> List EngineRow -> Option EngineRow
 findRow n = find (r => match r
-  EngineRow m _ _ _ _ _ => m == n)
+  EngineRow m _ _ _ _ _ _ => m == n)
 
 -- A runtime.mdk that cannot be read fails each test below with the path and
 -- working directory in the message.
@@ -36,12 +39,12 @@ test "the table has the rows the engines are known to differ on" =
       labelFail
         "readFile: refused on the oracle, real on run and native"
         (expectTrue (match findRow "readFile" rows
-          Some (EngineRow _ Refused Real Refused Real _) => True
+          Some (EngineRow _ Refused Real Refused Real _ Real) => True
           _ => False)),
       labelFail
         "sleepMs: real on run, not on test --engines eval"
         (expectTrue (match findRow "sleepMs" rows
-          Some (EngineRow _ _ Real t _ _) => t /= Real
+          Some (EngineRow _ _ Real t _ _ _) => t /= Real
           _ => False)),
     ]
 
@@ -56,3 +59,36 @@ test "docs/stdlib/ENGINES.md is the render of the table" = match engineRows ()
       None => match readFile pagePath
         Ok onDisk => expectEqual page onDisk
         Err e => expectEqual "read \{pagePath}" "failed: \{e}"
+
+vmText : String -> List EngineRow -> Option String
+vmText name rows =
+  map
+    (row => match row
+      EngineRow _ _ _ _ _ _ cell => cellText cell)
+    (findRow name rows)
+
+test "VM capability cells follow executable adapters and inline opcodes" =
+  match engineRows ()
+    Err e => expectEqual "valid VM capability plan" e
+    Ok rows => expectAll [
+      expectEqual (Some "real") (vmText "arrayMakeWith" rows),
+      expectEqual (Some "real") (vmText "readFile" rows),
+      expectEqual (Some "real") (vmText "panicAt" rows),
+      expectEqual (Some "real") (vmText "randomFloat" rows),
+      expectEqual (Some "refused") (vmText "__fallthrough__" rows),
+      expectEqual (Some "refused") (vmText "socketFd" rows),
+      expectEqual (Some "refused") (vmText "listenSocketFd" rows),
+      expectEqual (Some "refused") (vmText "runCommand" rows),
+      expectEqual (Some "refused") (vmText "vmLoadObject" rows),
+    ]
+
+test "an unavailable VM cell keeps an otherwise real extern in the report" =
+  expectTrue
+    (contains
+      "onlyNative"
+      (renderEngineTable [
+        EngineRow "onlyNative" Real Real Real Real Real Refused,
+      ]))
+
+test "VM C-symbol metadata alone does not advertise an executable adapter" =
+  expectEqual (Ok "refused") (map cellText (vmCell empty "readFile"))

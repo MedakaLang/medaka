@@ -248,6 +248,8 @@ fi
 #                           3-engine differential: `medaka run`'s exact eval path plus
 #                           driver/main_autoprint's value-main wrap, so eval honours the
 #                           same auto-print contract `medaka build` and wasm_emit do)
+#   vm_autoprint_main     — VM arm of the engines parts: checked preparation,
+#                           explicit phase reports, initialization and execution.
 #   ── Phase 2 §2b front-end gates, goldens captured from dev probes ──
 #   lex_main              — diff_compiler_fmt (the lex_files row of test/diff_compiler_fmt_test.mdk) / bootstrap_lex.sh / selfcompile_lex.sh
 #                           (diff_compiler_lexer.sh MIGRATED to the # TOKENS section of
@@ -296,7 +298,7 @@ fi
 ENTRIES="eval_run_main eval_run_batch core_ir_run_main \
 eval_main eval_prelude_main eval_prelude_batch \
 eval_dict_main eval_dict_batch eval_typed_main eval_typed_batch \
-eval_typed_modules_main eval_modules_main eval_autoprint_main \
+eval_typed_modules_main eval_modules_main eval_autoprint_main vm_autoprint_main vm_object_main \
 core_ir_main core_ir_prelude_main core_ir_typed_main core_ir_roundtrip_main core_ir_modules_main \
 core_ir_typed_modules_main \
 core_ir_dict_pp_main \

@@ -1,4 +1,5 @@
 #include "object.h"
+#include "exports.h"
 #include "number.h"
 #include "dictionary.h"
 #include "constructor.h"
@@ -174,13 +175,25 @@ static int constants(reader *r, mdk_vm_program *p) {
   return !r->failed;
 }
 
-static int references(reader *r, mdk_vm_program *p) {
+static int references(reader *r, mdk_vm_program *p, const mdk_vm_export_index *exports) {
   p->reference_count = count(r, 5);
   p->references = heap_table(r, p->reference_count, sizeof(*p->references), 0);
   for (uint32_t i = 0; i < p->reference_count && !r->failed; ++i) {
     mdk_vm_reference *ref = p->references + i;
     ref->kind = byte(r);
     if (ref->kind == 0) ref->function = word(r);
+    else if (ref->kind == 1 && exports) {
+      uint32_t module_size, name_size;
+      const unsigned char *module = identity(r, &module_size);
+      const unsigned char *name = identity(r, &name_size);
+      uint32_t arity = word(r);
+      if (r->failed) break;
+      const mdk_vm_native_export *entry = mdk_vm_exports_find(exports, module, module_size, name, name_size);
+      if (!entry) return reject(r, "unresolved native function");
+      if (entry->arity != arity) return reject(r, "native export arity mismatch");
+      ref->native = mdk_vm_native_new(p, arity, entry->entry, 0, NULL);
+      if (!ref->native) return reject(r, "native closure allocation failed");
+    }
     else if (ref->kind == 2) {
       uint32_t length;
       const unsigned char *name = identity(r, &length);
@@ -354,7 +367,7 @@ static int unique_globals(reader *r, const mdk_vm_program *p) {
 
 static int functions(reader *r, mdk_vm_program *p) {
   p->function_count = count(r, 21);
-  if (p->function_count > MDK_VM_FILE_FRAME) return reject(r, "too many bytecode functions");
+  if (p->function_count > MDK_VM_NATIVE_FRAME) return reject(r, "too many bytecode functions");
   p->functions = heap_table(r, p->function_count, sizeof(*p->functions), 0);
   if (r->failed) return 0;
   size_t name_capacity = 1;
@@ -386,57 +399,8 @@ static int functions(reader *r, mdk_vm_program *p) {
 }
 
 int mdk_vm_opcode_supported(unsigned op) {
-  switch (op) {
-    case MDK_BC_U8_TRUNCATE:
-    case MDK_BC_U8_TO_INT:
-    case MDK_BC_U16_TRUNCATE:
-    case MDK_BC_U16_TO_INT:
-    case MDK_BC_U32_TRUNCATE:
-    case MDK_BC_U32_TO_INT:
-    case MDK_BC_I32_TRUNCATE:
-    case MDK_BC_I32_TO_INT:
-    case MDK_BC_U64_TRUNCATE:
-    case MDK_BC_U64_TO_INT:
-    case MDK_BC_U64_AND:
-    case MDK_BC_U64_OR:
-    case MDK_BC_U64_XOR:
-    case MDK_BC_U64_SHL:
-    case MDK_BC_U64_SHR:
-    case MDK_BC_U64_MUL_HIGH:
-    case MDK_BC_I64_FROM_BITS:
-    case MDK_BC_I64_TO_BITS:
-    case MDK_BC_CELL_NEW: case MDK_BC_CELL_GET: case MDK_BC_CELL_SET:
-    case MDK_BC_REF: case MDK_BC_SET_REF:
-    case MDK_BC_CLOSURE: case MDK_BC_LOAD_CAPTURE:
-    case MDK_BC_CALL_PARTIAL: case MDK_BC_CALL_OVER:
-    case MDK_BC_CALL_DYNAMIC: case MDK_BC_TAIL_DYNAMIC:
-    case MDK_BC_CONST: case MDK_BC_LOAD_SLOT: case MDK_BC_STORE_SLOT:
-    case MDK_BC_DROP: case MDK_BC_DUP: case MDK_BC_JUMP: case MDK_BC_BRANCH_FALSE:
-    case MDK_BC_TEST_LITERAL: case MDK_BC_TEST_UNIT:
-    case MDK_BC_MATCH_FAIL: case MDK_BC_LET_REFUTED:
-    case MDK_BC_CALL_EXACT: case MDK_BC_TAIL_EXACT: case MDK_BC_RETURN:
-    case MDK_BC_ADD: case MDK_BC_ADD_CHECKED: case MDK_BC_SUB: case MDK_BC_SUB_CHECKED:
-    case MDK_BC_MUL: case MDK_BC_MUL_CHECKED: case MDK_BC_DIV: case MDK_BC_DIV_CHECKED:
-    case MDK_BC_REM: case MDK_BC_REM_CHECKED: case MDK_BC_EQ: case MDK_BC_NE:
-    case MDK_BC_LT: case MDK_BC_LE: case MDK_BC_GT: case MDK_BC_GE:
-    case MDK_BC_NEGATE: case MDK_BC_NEGATE_CHECKED: case MDK_BC_NOT:
-    case MDK_BC_TUPLE: case MDK_BC_CONS: case MDK_BC_NIL: case MDK_BC_ARRAY:
-    case MDK_BC_FIELD_GET: case MDK_BC_TEST_TUPLE: case MDK_BC_TEST_CONS: case MDK_BC_TEST_NIL:
-    case MDK_BC_ARRAY_MAKE_WITH:
-    case MDK_BC_WITH_FILE_READ: case MDK_BC_WITH_FILE_WRITE:
-    case MDK_BC_TAIL_FILE_READ: case MDK_BC_TAIL_FILE_WRITE:
-    case MDK_BC_APPEND: case MDK_BC_APPEND_SEQUENCE: case MDK_BC_ARRAY_LENGTH: case MDK_BC_ARRAY_GET_UNSAFE:
-    case MDK_BC_ARRAY_SET_UNSAFE: case MDK_BC_STRING_LENGTH: case MDK_BC_STRING_BYTE_LENGTH:
-    case MDK_BC_CHAR_CODE: case MDK_BC_INT_MIN: case MDK_BC_INT_MAX:
-    case MDK_BC_INT_TO_FLOAT: case MDK_BC_FLOAT_TO_INT: case MDK_BC_PI: case MDK_BC_E:
-    case MDK_BC_CHAR_MIN: case MDK_BC_CHAR_MAX:
-    case MDK_BC_CONSTRUCTOR: case MDK_BC_TEST_TAG: case MDK_BC_VARIANT_CHECK: case MDK_BC_SWITCH_HEADER:
-    case MDK_BC_GLOBAL_GET: case MDK_BC_GLOBAL_INIT:
-    case MDK_BC_MAKE_DICT: case MDK_BC_NULL_DICT: case MDK_BC_DICT_SLOT:
-    case MDK_BC_EXTERN_CALL:
-      return 1;
-    default: return 0;
-  }
+  const struct mdk_bc_shape *shape = mdk_bc_shape_at(op);
+  return shape && shape->implemented;
 }
 
 static int operands(const mdk_vm_program *p, uint32_t owner, uint32_t at,
@@ -490,28 +454,28 @@ static int operands(const mdk_vm_program *p, uint32_t owner, uint32_t at,
       if (args[0] >= f->captures) reason = "capture index out of bounds";
       break;
     case MDK_BC_CLOSURE:
-      if (args[0] >= p->reference_count) reason = "function reference out of bounds";
-      else if (p->references[args[0]].kind != 0) reason = "reference is not a bytecode function";
-      else if (args[1] != p->functions[p->references[args[0]].function].captures)
-        reason = "closure capture count disagrees with target";
-      break;
     case MDK_BC_CALL_PARTIAL: case MDK_BC_CALL_OVER:
-      if (args[0] >= p->reference_count) reason = "function reference out of bounds";
-      else if (p->references[args[0]].kind != 0) reason = "reference is not a bytecode function";
-      else {
-        const mdk_vm_function *target = p->functions + p->references[args[0]].function;
-        if (target->captures) reason = "direct call targets capturing function";
-        else if (op == MDK_BC_CALL_PARTIAL ? args[1] >= target->arguments : args[1] <= target->arguments)
-          reason = "call mode disagrees with target arity";
-      }
-      break;
     case MDK_BC_CALL_EXACT: case MDK_BC_TAIL_EXACT:
       if (args[0] >= p->reference_count) reason = "function reference out of bounds";
-      else if (p->references[args[0]].kind != 0) reason = "reference is not a bytecode function";
-      else if (args[1] != p->functions[p->references[args[0]].function].arguments)
-        reason = "call arity disagrees with target";
-      else if (p->functions[p->references[args[0]].function].captures)
-        reason = "direct call targets capturing function";
+      else if (p->references[args[0]].kind > 1) reason = "reference is not a callable function";
+      else {
+        const mdk_vm_reference *ref = p->references + args[0];
+        uint32_t arity, captures;
+        if (ref->kind == 1) {
+          arity = (uint32_t)((const mdk_vm_word *)(uintptr_t)ref->native)[0];
+          captures = 0;
+        } else {
+          arity = p->functions[ref->function].arguments;
+          captures = p->functions[ref->function].captures;
+        }
+        if (op == MDK_BC_CLOSURE) {
+          if (args[1] != captures) reason = "closure capture count disagrees with target";
+        } else if (captures) reason = "direct call targets capturing function";
+        else if (op == MDK_BC_CALL_PARTIAL || op == MDK_BC_CALL_OVER) {
+          if (op == MDK_BC_CALL_PARTIAL ? args[1] >= arity : args[1] <= arity)
+            reason = "call mode disagrees with target arity";
+        } else if (args[1] != arity) reason = "call arity disagrees with target";
+      }
       break;
     case MDK_BC_MATCH_FAIL: case MDK_BC_LET_REFUTED:
       if (args[0] >= p->site_count) reason = "source site out of bounds";
@@ -660,7 +624,8 @@ void mdk_vm_program_destroy(mdk_vm_program *p) {
   GC_free(root);
 }
 
-mdk_vm_program *mdk_vm_load(const void *bytes, size_t length, mdk_vm_fault *fault) {
+static mdk_vm_program *load_object(const void *bytes, size_t length,
+                                    const mdk_vm_export_index *exports, mdk_vm_fault *fault) {
   if (fault) *fault = (mdk_vm_fault){NULL, UINT32_MAX, 0};
   if (!bytes || length < 16 || !GC_is_init_called()) {
     mdk_vm_error(fault, UINT32_MAX, 0, "invalid input or collector not initialized");
@@ -690,7 +655,7 @@ mdk_vm_program *mdk_vm_load(const void *bytes, size_t length, mdk_vm_fault *faul
   if (word(&r) != MDK_ABI_VERSION) reject(&r, "incompatible native ABI");
   p->module = identity(&r, &p->module_size);
   if (!r.failed) constants(&r, p);
-  if (!r.failed) references(&r, p);
+  if (!r.failed) references(&r, p, exports);
   if (!r.failed) functions(&r, p);
   if (!r.failed) {
     p->site_count = count(&r, 1);
@@ -742,4 +707,19 @@ mdk_vm_program *mdk_vm_load(const void *bytes, size_t length, mdk_vm_fault *faul
   if (r.failed) { mdk_vm_program_destroy(p); return NULL; }
   p->init_state = p->initializer == UINT32_MAX ? MDK_VM_READY : MDK_VM_LOADED;
   return p;
+}
+
+mdk_vm_program *mdk_vm_load(const void *bytes, size_t length, mdk_vm_fault *fault) {
+  return load_object(bytes, length, NULL, fault);
+}
+
+mdk_vm_program *mdk_vm_load_with_exports(const void *bytes, size_t length,
+                                        const mdk_vm_native_export *exports, size_t count,
+                                        mdk_vm_fault *fault) {
+  mdk_vm_export_index index;
+  const char *reason = mdk_vm_exports_init(&index, exports, count);
+  if (reason) { mdk_vm_error(fault, UINT32_MAX, 0, reason); return NULL; }
+  mdk_vm_program *program = load_object(bytes, length, &index, fault);
+  mdk_vm_exports_destroy(&index);
+  return program;
 }

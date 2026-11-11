@@ -101,6 +101,46 @@ runtimeObjectBytes object = do
   _ <- checkRuntimeExterns names object.references
   mapErr display (encodeObject object)
 
+export data PreparedVm = PreparedVm {
+  object : BytecodeObject,
+  entry : Int,
+  bytes : B.Bytes,
+}
+
+export
+prepareExecutedVm : List (String, String) ->
+  DriveOutputs ->
+  List Decl ->
+  ProgramFacts ->
+  (List Decl, List (String, List Decl)) ->
+  Result String PreparedVm
+prepareExecutedVm paths outputs runtime facts (core, unstamped) = do
+  let modules = stampModulePaths paths unstamped
+  let externFacts =
+    withCheckedExternSources
+      checkedFfiExternTypeNamesModules
+      outputs
+      core
+      modules
+      facts
+  let (EntryKey owner _) = mainEntryKey modules
+  (object, entry) <- compilePreparedVm
+    (executedMainRequirement modules)
+    owner
+    runtime
+    (factsForExecutedTrees externFacts modules)
+    core
+    modules
+  bytes <- runtimeObjectBytes object
+  Ok (PreparedVm object entry bytes)
+
+export
+runPreparedVm : List String -> PreparedVm -> <IO> Result String Unit
+runPreparedVm arguments prepared = do
+  program <- vmLoadObject (B.lendByteBlockUnsafe prepared.bytes) arguments
+  _ <- vmRunScalar program prepared.entry 11
+  Ok ()
+
 export
 runExecutedVm : List (String, String) ->
   Option VmReportSpec ->
@@ -110,39 +150,20 @@ runExecutedVm : List (String, String) ->
   ProgramFacts ->
   (List Decl, List (String, List Decl)) ->
   <IO> Result String Unit
-runExecutedVm paths reporting arguments outputs runtime facts (core, unstamped) =
-  do
-    let modules = stampModulePaths paths unstamped
-    let externFacts =
-      withCheckedExternSources
-        checkedFfiExternTypeNamesModules
-        outputs
-        core
-        modules
-        facts
-    let (EntryKey owner _) = mainEntryKey modules
-    (object, entry) <- compilePreparedVm
-      (executedMainRequirement modules)
-      owner
-      runtime
-      (factsForExecutedTrees externFacts modules)
-      core
-      modules
-    match reporting
-      None => do
-        _ <- runScalarWithArgs arguments (object, entry, 11)
-        Ok ()
-      Some spec => do
-        bytes <- runtimeObjectBytes object
-        let report = prepareVmReport spec object.sites
-        vmExecuteReported
-          (B.lendByteBlockUnsafe bytes)
-          arguments
-          entry
-          report.entries
-          report.fallback
-          report.envelope
-          report.clean
+runExecutedVm paths reporting arguments outputs runtime facts trees = do
+  prepared <- prepareExecutedVm paths outputs runtime facts trees
+  match reporting
+    None => runPreparedVm arguments prepared
+    Some spec =>
+      let report = prepareVmReport spec prepared.object.sites
+      vmExecuteReported
+        (B.lendByteBlockUnsafe prepared.bytes)
+        arguments
+        prepared.entry
+        report.entries
+        report.fallback
+        report.envelope
+        report.clean
 
 checkRuntimeExterns : M.Map String Unit -> List Reference -> Result String Unit
 checkRuntimeExterns _ [] = Ok ()

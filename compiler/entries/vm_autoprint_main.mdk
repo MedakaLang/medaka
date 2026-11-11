@@ -1,0 +1,77 @@
+import frontend.ast.{Decl}
+import types.typecheck.{elaborateModulesWithReport, tcMsg}
+import types.tc_types.{DriveInputs, DriveOutputs(..)}
+import types.program_facts.{factsOfElab}
+import types.publish.{TcReport}
+import types.capability_manifest.{EntryKey(..)}
+import driver.main_autoprint.{
+  valueMainCandidate, executedMainInputs, executedTrees
+}
+import tools.vm_run.{prepareExecutedVm, runPreparedVm}
+import entries.entry_support.{driveModules, failWith}
+import string.{join}
+
+export
+oracleMain : Unit -> <IO> Unit
+oracleMain () =
+  phase "checking"
+  driveModules runElab
+
+-- The harness reads a separate file so program output cannot masquerade as a
+-- compiler refusal, and initialization traps are counted as execution results.
+phase : String -> <IO> Unit
+phase value = match getEnv "MEDAKA_VM_PHASE"
+  None => ()
+  Some path => match writeFile path (value ++ "\n")
+    Ok () => ()
+    Err reason => failWith ("VM phase report: " ++ reason)
+
+refuse : String -> String -> <IO> Unit
+refuse kind reason =
+  phase ("refused:" ++ kind)
+  failWith reason
+
+-- This probe shares the eval oracle's elaboration and automatic-print boundary.
+-- VM lowering additionally requires the executing entry's checked manifest.
+runElab : DriveInputs ->
+  List Decl ->
+  List Decl ->
+  List (String, List Decl) ->
+  <IO> Unit
+runElab inputs runtime core modules =
+  let driver = EntryKey "async" "runAsyncMain"
+  let (elab, report, outputs) =
+    elaborateModulesWithReport
+      (executedMainInputs inputs driver modules)
+      (valueMainCandidate core modules)
+      (Some "runAsyncMain")
+      runtime
+      core
+      modules
+  let errors =
+    flatMap
+      ((_, (_, errors, _)) => map tcMsg errors)
+      (report : TcReport).trDiagnostics
+  if not (isEmpty errors) then
+    refuse "types" (join "\n" errors)
+  else match report.trChecked
+    None => refuse "types" "VM probe requires a checked program"
+    Some _ =>
+      match (executedTrees
+        outputs.doEntryOutcome
+        driver
+        (core, modules)
+        (elab.erCore, elab.erModules))
+        Err reason => refuse "entry" reason
+        Ok trees =>
+          match prepareExecutedVm [] outputs runtime (factsOfElab elab) trees
+            Err reason => refuse "bytecode" reason
+            Ok prepared =>
+              phase "execution"
+              match runPreparedVm [] prepared
+                Ok () => ()
+                Err reason =>
+                  phase "failed:runtime"
+                  failWith ("VM: " ++ reason)
+
+main = oracleMain ()

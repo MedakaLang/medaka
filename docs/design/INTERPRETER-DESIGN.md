@@ -400,20 +400,42 @@ that recursively invokes the VM.
 
 ### 3.3 Closures: the GHCi rule
 
-The native ABI v3 closure cell is
+The native ABI v4 closure cell is
 `[arity | native entry | vector entry | captures…]`. Native exact calls use the
-individual-word `tailcc` entry; runtime applications use the C entry
-`word entry(word closure,
-const word *arguments)`. The vector entry must only read the borrowed argument
-vector and must not retain it. The runtime has no fixed application arity limit;
+individual-word `tailcc` entry only when the physical arity matches and the entry
+is nonzero; otherwise they use the C entry `word entry(word closure, const word
+*arguments)` through generic application. The vector entry only borrows its
+argument vector. The runtime has no fixed application arity limit;
 `MDK_MAX_ARITY` sizes a temporary buffer, not a supported-arity range.
 
-A VM closure must implement this same entry contract, with its BCO reference in
-the capture area. The earlier proposal of a fixed set of entry stubs up to
-`MDK_MAX_ARITY` is insufficient: the native-entry strategy must support every
-exposed arity. The proper-tail-call work (#4789) and VM entry implementation must
-settle native/VM re-entry without introducing an arity cap or relying on C-stack
-depth as the language's recursion limit.
+A VM closure has a zero native entry, a validating vector entry, and its owning
+program reference in the capture area. Native PAP forwarders, method slots and
+array callbacks obey the same guarded contract. ABI versioning rejects old
+native consumers whose exact-call paths unconditionally load the native entry.
+
+Native-to-VM callbacks run VM tail recursion on the explicit VM stack. Private
+native bridge closures now retain the same zero-entry ABI prefix, with a public
+vector that drains execution to a language value. Their trusted raw entry returns
+an explicitly tagged value or an owned argument-vector transfer. The VM dispatch
+loop handles that transfer without recursive C entry, preserving PAPs and surplus
+arguments. The private bridge currently requires the same program owner.
+
+Nested synchronous VM entries share the outer instruction deadline and account
+for suspended ancestor stacks when enforcing word/frame limits. Genuine non-tail
+C callbacks still consume C stack. Explicit host export tables now link native
+function references by module, name and physical arity. The compiler emits raw
+bridge entries for a restricted captureless value/conditional/tail-callback
+subset, alongside unchanged ordinary native entries. Other bodies are refused.
+Native stdlib package assembly remains outstanding, and ordinary native user
+closures are still refused by VM dynamic calls. This is not the complete
+proper-tail-call guarantee (#4789).
+
+Native objects built for VM interoperation register compiler-described static
+cells at process startup. VM immutable reads accept their exact bases and checked
+storage bounds; mutable cells and private VM metadata require managed heap
+storage. Registered code and data remain live until process exit. Ordinary native
+emission leaves registration disabled so unused constants and functions remain
+eligible for dead-code removal.
 
 ### 3.4 Dictionaries, globals and types across the boundary
 
@@ -551,6 +573,7 @@ Planned files are named without extensions; they do not exist yet.
 | `backend/bc_emit_pattern` | backend | pattern tests, binder stores and alternative branches | `bc_emit_state`, frame slots and pattern identities | no execution dependency | shape-before-field reads, alternative binders, clause fallthrough |
 | `backend/bc_emit_match` | backend | Core decision columns, guards and shared arm bodies | `bc_emit_pattern`, frame slots, Core trees | callback to framed expression emission | nested fallback columns, alternative body sharing, failure sites |
 | `backend/bc_emit_range` | backend | list and array range construction loops | `bc_emit_state`, extern catalog/ABI | no execution dependency | empty and reversed ranges, endpoint arithmetic, single bound evaluation |
+| `backend/bc_emit_trmc` | backend | list destination loops for shared TRMC verdicts | framed lexical reads, `trmc_analysis`, pattern and decision emission | ordinary expression callback; private runtime list builder | dictionary forwarding, argument staging, shadowed self names, constant stack |
 | `backend/bc_emit_dicts` | backend | framed witness routes, constrained functions and method values | `bc_emit_state`, `bc_frames`, Core evidence | native dictionary partitions | explicit prerequisites, forwarded captures, receiver projections |
 | `backend/bc_emit_impls` | backend | coalesced implementation frames, slot wrappers and dictionary templates | `bc_emit_state`, `bc_frames`, `emit_plan`, Core | canonical method table plan | context/require partitions, inherited receivers, eta-short arities |
 | `backend/bc_emit_bindings` | backend | recursive cell allocation and local group installation | frame slots, Core binding order, emitter state | callbacks to value and closure emission | all cells before initialization, eager order, shared captures |

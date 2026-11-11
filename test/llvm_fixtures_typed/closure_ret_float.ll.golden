@@ -1,4 +1,4 @@
-; mdk-abi-version 3
+; mdk-abi-version 4
 ; Medaka native spike (Stage 2.4) — emitted textual LLVM IR.
 ; Value rep is PROVISIONAL (uniform 64-bit tagged word); see RUNTIME-DESIGN.md.
 declare noalias align 8 ptr @mdk_alloc(i64) allockind("alloc,zeroed") allocsize(0) "alloc-family"="mdk_gc"
@@ -240,7 +240,11 @@ declare void @mdk_enable_run_stdout_flush(i64)
 ; mdk-module program
 define i32 @mdk_program_main(i32 %argc, ptr %argv) {
 entry:
-  %t0 = load volatile i64, ptr @mdk_runtime_abi_3
+  %t21 = alloca i64
+  %t27 = alloca i64, i64 1
+  %t46 = alloca i64
+  %t52 = alloca i64, i64 1
+  %t0 = load volatile i64, ptr @mdk_runtime_abi_4
   notail call void @mdk_set_args(i32 %argc, ptr %argv)
   %t1 = notail call ptr @mdk_alloc_atomic(i64 16)
   store i64 2, ptr %t1
@@ -262,45 +266,85 @@ entry:
   store double 1.0, ptr %t10
   %t11 = ptrtoint ptr %t9 to i64
   %t12 = inttoptr i64 %t8 to ptr
-  %t13 = getelementptr i8, ptr %t12, i64 8
-  %t14 = load i64, ptr %t13
-  %t15 = inttoptr i64 %t14 to ptr
-  %t16 = notail call tailcc i64 %t15(i64 %t8, i64 %t11)
-  %t17 = inttoptr i64 %t16 to ptr
-  %t18 = getelementptr i8, ptr %t17, i64 8
-  %t19 = load double, ptr %t18
-  %t20 = notail call ptr @mdk_alloc_atomic(i64 16)
-  store i64 2, ptr %t20
-  %t21 = getelementptr i8, ptr %t20, i64 8
-  store double 2.0, ptr %t21
-  %t22 = ptrtoint ptr %t20 to i64
-  %t23 = inttoptr i64 %t8 to ptr
-  %t24 = getelementptr i8, ptr %t23, i64 8
-  %t25 = load i64, ptr %t24
-  %t26 = inttoptr i64 %t25 to ptr
-  %t27 = notail call tailcc i64 %t26(i64 %t8, i64 %t22)
-  %t28 = inttoptr i64 %t27 to ptr
-  %t29 = getelementptr i8, ptr %t28, i64 8
-  %t30 = load double, ptr %t29
-  %t31 = notail call double @llvm.arithmetic.fence.f64(double %t19)
-  %t32 = fadd double %t31, %t30
-  %t33 = notail call ptr @mdk_alloc_atomic(i64 16)
-  store i64 2, ptr %t33
-  %t34 = getelementptr i8, ptr %t33, i64 8
-  store double %t32, ptr %t34
-  %t35 = ptrtoint ptr %t33 to i64
-  %t36 = inttoptr i64 %t35 to ptr
-  %t37 = getelementptr i8, ptr %t36, i64 8
-  %t38 = load double, ptr %t37
-  notail call void @mdk_print_float(double %t38)
+  %t13 = load i64, ptr %t12
+  %t14 = icmp eq i64 %t13, 1
+  %t15 = inttoptr i64 %t8 to ptr
+  %t16 = getelementptr i8, ptr %t15, i64 8
+  %t17 = load i64, ptr %t16
+  %t18 = icmp ne i64 %t17, 0
+  %t19 = and i1 %t14, %t18
+  br i1 %t19, label %apfast20, label %apslow20
+apfast20:
+  %t22 = inttoptr i64 %t8 to ptr
+  %t23 = getelementptr i8, ptr %t22, i64 8
+  %t24 = load i64, ptr %t23
+  %t25 = inttoptr i64 %t24 to ptr
+  %t26 = notail call tailcc i64 %t25(i64 %t8, i64 %t11)
+  store i64 %t26, ptr %t21
+  br label %apend20
+apslow20:
+  %t28 = getelementptr i64, ptr %t27, i64 0
+  store i64 %t11, ptr %t28
+  %t29 = notail call i64 @__mdk_apply(i64 %t8, i64 1, ptr %t27)
+  store i64 %t29, ptr %t21
+  br label %apend20
+apend20:
+  %t30 = load i64, ptr %t21
+  %t31 = inttoptr i64 %t30 to ptr
+  %t32 = getelementptr i8, ptr %t31, i64 8
+  %t33 = load double, ptr %t32
+  %t34 = notail call ptr @mdk_alloc_atomic(i64 16)
+  store i64 2, ptr %t34
+  %t35 = getelementptr i8, ptr %t34, i64 8
+  store double 2.0, ptr %t35
+  %t36 = ptrtoint ptr %t34 to i64
+  %t37 = inttoptr i64 %t8 to ptr
+  %t38 = load i64, ptr %t37
+  %t39 = icmp eq i64 %t38, 1
+  %t40 = inttoptr i64 %t8 to ptr
+  %t41 = getelementptr i8, ptr %t40, i64 8
+  %t42 = load i64, ptr %t41
+  %t43 = icmp ne i64 %t42, 0
+  %t44 = and i1 %t39, %t43
+  br i1 %t44, label %apfast45, label %apslow45
+apfast45:
+  %t47 = inttoptr i64 %t8 to ptr
+  %t48 = getelementptr i8, ptr %t47, i64 8
+  %t49 = load i64, ptr %t48
+  %t50 = inttoptr i64 %t49 to ptr
+  %t51 = notail call tailcc i64 %t50(i64 %t8, i64 %t36)
+  store i64 %t51, ptr %t46
+  br label %apend45
+apslow45:
+  %t53 = getelementptr i64, ptr %t52, i64 0
+  store i64 %t36, ptr %t53
+  %t54 = notail call i64 @__mdk_apply(i64 %t8, i64 1, ptr %t52)
+  store i64 %t54, ptr %t46
+  br label %apend45
+apend45:
+  %t55 = load i64, ptr %t46
+  %t56 = inttoptr i64 %t55 to ptr
+  %t57 = getelementptr i8, ptr %t56, i64 8
+  %t58 = load double, ptr %t57
+  %t59 = notail call double @llvm.arithmetic.fence.f64(double %t33)
+  %t60 = fadd double %t59, %t58
+  %t61 = notail call ptr @mdk_alloc_atomic(i64 16)
+  store i64 2, ptr %t61
+  %t62 = getelementptr i8, ptr %t61, i64 8
+  store double %t60, ptr %t62
+  %t63 = ptrtoint ptr %t61 to i64
+  %t64 = inttoptr i64 %t63 to ptr
+  %t65 = getelementptr i8, ptr %t64, i64 8
+  %t66 = load double, ptr %t65
+  notail call void @mdk_print_float(double %t66)
   ret i32 0
 }
 ; mdk-module program
 @mdk_disc_none = private unnamed_addr constant i64 -1
 ; mdk-module program
-@mdk_runtime_abi_3 = external constant i64
+@mdk_runtime_abi_4 = external constant i64
 ; mdk-module program
-@mdk_program_abi_3 = constant i64 3
+@mdk_program_abi_4 = constant i64 4
 ; mdk-module program
 define internal tailcc i64 @mdk.gen.lambda.70726f6772616d..0(i64 %clos, i64 %arg0) {
 entry:

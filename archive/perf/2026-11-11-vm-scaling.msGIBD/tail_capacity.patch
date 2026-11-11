@@ -1,0 +1,10 @@
+--- a/runtime/vm/interp.c
++++ b/runtime/vm/interp.c
+@@ -641,6 +641,7 @@
+     const mdk_vm_function *callee = program->functions + target;
+     size_t source = stack.word_count - args[1], base = frame->base;
+     if (source != frame->operands) { reason = "tail call leaves operands"; goto failed; }
++    ((mdk_vm_function *)callee)->slots += 1;
+     size_t words = (size_t)callee->slots + 1;
+     if (words > stack.word_limit - base) goto failed;
+     size_t end = base + words;

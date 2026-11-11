@@ -1,0 +1,4 @@
+VM tailrec N=2000: Ir=12760809 steps=30015 frames=2 words=9
+VM tailrec N=4000: Ir=40511809 steps=60015 frames=2 words=9
+VM tailrec N=8000: Ir=141013809 steps=120015 frames=2 words=9
+FAIL: VM execution or tail space does not scale

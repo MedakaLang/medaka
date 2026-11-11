@@ -1,0 +1,10 @@
+VM tailrec N=2000: Ir=5231823 steps=30015 frames=2 words=9
+VM tailrec N=4000: Ir=10453823 steps=60015 frames=2 words=9
+VM tailrec N=8000: Ir=20897823 steps=120015 frames=2 words=9
+VM depth N=2000: Ir=4944719 steps=26012 frames=2002 words=8006
+VM depth N=4000: Ir=9927205 steps=52012 frames=4002 words=16006
+VM depth N=8000: Ir=19757546 steps=104012 frames=8002 words=32006
+VM listwalk N=2000: Ir=17700687 steps=100032 frames=2002 words=8006
+VM listwalk N=4000: Ir=35433894 steps=200032 frames=4002 words=16006
+VM listwalk N=8000: Ir=70775664 steps=400032 frames=8002 words=32006
+PASS: VM scaling checked 3 shapes at 3 sizes with Ir and stack metrics

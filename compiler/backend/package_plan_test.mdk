@@ -1,0 +1,342 @@
+import backend.package_plan.{
+  PackagePlan(..), PackageBinding(..), PackageBindingKind(..), planPackage,
+  validatePackagePlan
+}
+import backend.emit_plan.{EmitPlan, ReachUnits(..), buildEmitPlan}
+import backend.package_identity.{IdentityPlan, PackageIdentity}
+import frontend.parser.{parse}
+import frontend.desugar.{desugarIn}
+import types.annotate.{annotateProgram}
+import types.private_mangle.{mangleUnitsEv}
+import types.program_facts.{emptyFacts, withSymbolOrigins}
+import ir.core_ir_lower.{lowerProgramEmitWith}
+import ir.core_opt_lift.{liftLocalFunctions}
+import backend.emit_target.{Backend(..)}
+import backend.extern_catalog.{RuntimeExternDomain(..)}
+import backend.global_plan.{GlobalInitPlan(..), ModuleInit(..)}
+import ir.core_ir.{
+  CProgram(..), CBind(..), CClause(..), CExpr(..), CImplEntry(..),
+  CImplBody(..), ImplSym(..), DeclFacts, noDeclFacts, CallMode(..), CallSite(..)
+}
+import frontend.ast.{Lit(..), Pat(..), Addr(..), noDeclLoc, noBinderId}
+import types.symbol_origins.{CoreSymbolOrigins(..), SymbolOrigin(..)}
+import support.ordmap.{omEmpty, omInsert}
+import list.{reverse}
+import string.{contains}
+import test.{
+  Expectation, expectAll, expectEach, expectEqual, expectOkThen, expectTrue,
+  fail
+}
+
+binding : String -> Int -> CExpr -> CBind
+binding name arity body =
+  CBind
+    name
+    [
+      CClause
+        (map (i => PVar "p\{display i}" noDeclLoc noBinderId) [1..=arity])
+        body,
+    ]
+    noDeclLoc
+    noBinderId
+
+literal : Int -> CExpr
+literal n = CLit (LInt n)
+
+withOrigins : List (String, SymbolOrigin) -> DeclFacts -> DeclFacts
+withOrigins rows facts = { facts |
+  factSymbolOrigins = Some CoreSymbolOrigins {
+    functions =
+      fold (table (name, origin) => omInsert name origin table) omEmpty rows,
+    constructors = omEmpty,
+  },
+}
+
+fixture : CProgram
+fixture =
+  CProgram
+    [
+      binding "b_answer" 2 (literal 42),
+      binding "a_seed" 0 (literal 20),
+      binding "a_hidden" 1 (literal 9),
+      binding "b_value" 0 (CVar "a_seed" AGlobal),
+      binding "a_answer" 1 (literal 22),
+      binding "b_main" 0 (literal 99),
+    ]
+    []
+    []
+    []
+    []
+    (withOrigins
+      [
+        ("b_answer", ModuleOrigin "b" "answer"),
+        ("a_seed", ModuleOrigin "a" "seed"),
+        ("a_hidden", ModuleOrigin "a" "hidden"),
+        ("b_value", ModuleOrigin "b" "value"),
+        ("a_answer", ModuleOrigin "a" "answer"),
+        ("b_main", ModuleOrigin "b" "main"),
+      ]
+      { noDeclFacts |
+        factInitOrder = Some [("a", ["a_seed"]), ("b", ["b_value"])],
+      })
+
+emission : CProgram -> EmitPlan
+emission = buildEmitPlan LlvmBackend PreludeFreeRuntime
+
+expected : PackagePlan
+expected =
+  PackagePlan
+    [
+      PackageBinding "a" "answer" "a_answer" (PackageFunction 1),
+      PackageBinding "a" "hidden" "a_hidden" (PackageFunction 1),
+      PackageBinding "a" "seed" "a_seed" PackageGlobal,
+      PackageBinding "b" "answer" "b_answer" (PackageFunction 2),
+      PackageBinding "b" "value" "b_value" PackageGlobal,
+    ]
+    []
+    ["a", "b"]
+
+test "package bindings preserve module identities and ordered initialization" =
+  expectOkThen
+    (actual => expectAll [
+      expectEqual expected actual,
+      expectEqual [] (validatePackagePlan (emission fixture) fixture actual),
+    ])
+    (planPackage (emission fixture) fixture)
+
+test "package exports consume module provenance from normal Core lowering" =
+  let sources = [
+    ("alpha", "answer x = x\nseed = 20\nmain = 0\n"),
+    ("beta", "answer x y = x\nseed = 22\nmain = 0\n"),
+  ]
+  let (_, modules, origins) =
+    mangleUnitsEv
+      []
+      (map
+        ((owner, source) =>
+          (owner, annotateProgram (desugarIn owner (parse source))))
+        sources)
+  let cp =
+    lowerProgramEmitWith
+      (withSymbolOrigins origins emptyFacts)
+      (flatMap snd modules)
+  expectOkThen
+    (plan => expectAll [
+      expectEqual
+        [
+          ("alpha", "answer", PackageFunction 1),
+          ("alpha", "seed", PackageGlobal),
+          ("beta", "answer", PackageFunction 2),
+          ("beta", "seed", PackageGlobal),
+        ]
+        (map
+          (row => ((row : PackageBinding).owner, row.name, row.kind))
+          plan.bindings),
+      expectEqual ["alpha", "beta"] plan.initializers,
+      expectEqual [] (validatePackagePlan (emission cp) cp plan),
+    ])
+    (planPackage (emission cp) cp)
+
+test "export order is independent of Core binding order and intervening plans" =
+  let (CProgram binds cs ts impls ms facts) = fixture
+  let reordered = CProgram (reverse binds) cs ts impls ms facts
+  expectOkThen
+    (first =>
+      expectOkThen
+        (_ =>
+          expectOkThen
+            (last => expectEqual first last)
+            (planPackage (emission reordered) reordered))
+        (planPackage (emission fixture) fixture))
+    (planPackage (emission fixture) fixture)
+
+test "method exports reference complete supplied and inherited clause groups" =
+  let (CProgram binds cs ts _ ms facts) = fixture
+  let supplied method key =
+    CImplEntry
+      method
+      0
+      1
+      (CImplTagged
+        "T"
+        key
+        "I"
+        (ImplSym key "" "")
+        []
+        [PVar "x" noDeclLoc noBinderId]
+        (literal 1))
+  let inherited =
+    CImplEntry
+      "default"
+      0
+      1
+      (CImplDefault
+        "I"
+        "T"
+        "I@T"
+        (ImplSym "T" "I" "I@T")
+        []
+        [PVar "receiver" noDeclLoc noBinderId, PVar "x" noDeclLoc noBinderId]
+        (literal 2))
+  let cp =
+    CProgram
+      binds
+      cs
+      ts
+      [
+        supplied "z" "I@T",
+        inherited,
+        supplied "z" "I@T",
+        supplied "a" "I@U",
+      ]
+      ms
+      facts
+  expectOkThen
+    (plan => expectAll [
+      expectEqual
+        [("a", "I@U"), ("default", "I@T"), ("z", "I@T")]
+        (plan : PackagePlan).methods,
+      expectEqual expected.bindings plan.bindings,
+      expectEqual [] (validatePackagePlan (emission cp) cp plan),
+      expectTrue
+        (not
+          (isEmpty
+            (validatePackagePlan { emission cp | implGroups = [] } cp plan))),
+    ])
+    (planPackage (emission cp) cp)
+
+test "package validation rejects missing extra and changed exports" =
+  let extra = PackageBinding "c" "invented" "c_invented" PackageGlobal
+  let altered kind owner = match expected.bindings
+    first :: rest =>
+      { expected | bindings = { first | kind = kind, owner = owner } :: rest }
+    [] => expected
+  expectEach
+    (map
+      ((label, candidate) => (
+        label,
+        expectTrue
+          (not
+            (isEmpty
+              (validatePackagePlan (emission fixture) fixture candidate))),
+      ))
+      [
+        ("missing", { expected | bindings = [] }),
+        ("extra", { expected | bindings = extra :: expected.bindings }),
+        ("kind", altered PackageGlobal "a"),
+        ("arity", altered (PackageFunction 3) "a"),
+        ("owner", altered (PackageFunction 1) "other"),
+        ("method", { expected | methods = [("invented", "I@T")] }),
+        ("init order", { expected | initializers = ["b", "a"] }),
+        ("missing init", { expected | initializers = ["a"] }),
+      ])
+
+refused : String -> Result (List String) PackagePlan -> Expectation
+refused needle (Ok _) = fail ("accepted " ++ needle)
+refused needle (Err defects) =
+  expectTrue (any (message => contains needle message) defects)
+
+single : List (String, SymbolOrigin) -> List CBind -> CProgram
+single origins binds =
+  CProgram binds [] [] [] [] (withOrigins origins noDeclFacts)
+
+test "package exports refuse ambiguous and absent module provenance" =
+  let fun = binding "f" 1 (literal 1)
+  let cases = [
+    ("no declaring module", single [] [fun]),
+    ("no declaring module", single [("f", SingleOrigin "f")] [fun]),
+    (
+      "no declaring module",
+      single [("f", GeneratedOrigin "lift" ["f"])] [binding "f" 0 (literal 1)],
+    ),
+    ("no declaring module", single [("f", BuiltinOrigin "f")] [fun]),
+    ("empty binding identity", single [("f", ModuleOrigin "" "f")] [fun]),
+    ("empty binding identity", single [("f", ModuleOrigin "a" "")] [fun]),
+    (
+      "duplicate export",
+      single
+        [
+          ("f", ModuleOrigin "a" "same"),
+          ("g", ModuleOrigin "a" "same"),
+        ]
+        [fun, binding "g" 1 (literal 2)],
+    ),
+    ("duplicate binding", single [("f", ModuleOrigin "a" "f")] [fun, fun]),
+  ]
+  expectEach
+    (map
+      ((needle, cp) => (needle, refused needle (planPackage (emission cp) cp)))
+      cases)
+
+test "package function arity is physical and every clause agrees" =
+  let (CBind name clauses loc bid) = binding "f" 1 (literal 1)
+  let (CBind _ other _ _) = binding "f" 2 (literal 2)
+  let malformed = CBind name (clauses ++ other) loc bid
+  let cp = single [("f", ModuleOrigin "a" "f")] [malformed]
+  refused "inconsistent physical arity" (planPackage (emission cp) cp)
+
+test "package plan checks global order identity and target facts" =
+  let base = emission fixture
+  let badIdentity = match base.identity
+    Err _ => base
+    Ok identity =>
+      let imported : PackageIdentity = identity.imported
+      let changed =
+        { identity : IdentityPlan | imported = { imported | abi = -1 } }
+      { base | identity = Ok changed }
+  expectAll [
+    refused "LLVM" (planPackage { base | target = VmBackend } fixture),
+    refused
+      "reach-filtered"
+      (planPackage { base | wasmOnlyReach = Some (ReachUnits 6 5) } fixture),
+    refused "incompatible ABI" (planPackage badIdentity fixture),
+    refused
+      "global init"
+      (planPackage
+        { base |
+          globalInit = GlobalInitPlan [
+            ModuleInit "b" ["b_value"],
+            ModuleInit "a" ["a_seed"],
+          ],
+        }
+        fixture),
+  ]
+
+test "empty packages and modules containing only main have no exports or initializers" =
+  let empty = single [] []
+  let onlyMain =
+    single
+      [("m_main", ModuleOrigin "m" "main")]
+      [binding "m_main" 0 (literal 42)]
+  expectEach
+    (map
+      (cp => (
+        "empty package",
+        expectOkThen
+          (plan => expectEqual (PackagePlan [] [] []) plan)
+          (planPackage (emission cp) cp),
+      ))
+      [empty, onlyMain])
+
+test "qualified function main is exported while generated lifted functions stay internal" =
+  let local = binding "go" 1 (CVar "p1" AGlobal)
+  let body =
+    CLetGroup
+      [local]
+      (CApp (CVar "go" AGlobal) [CVar "p1" AGlobal] (CallSite CallExact True))
+  let cp =
+    liftLocalFunctions
+      (single [("m_main", ModuleOrigin "m" "main")] [binding "m_main" 1 body])
+  let (CProgram binds _ _ _ _ _) = cp
+  expectAll [
+    expectEqual 2 (length binds),
+    expectOkThen
+      (plan =>
+        expectEqual
+          (PackagePlan
+            [PackageBinding "m" "main" "m_main" (PackageFunction 1)]
+            []
+            [])
+          plan)
+      (planPackage (emission cp) cp),
+  ]

@@ -3,6 +3,7 @@ import bytes as B
 import bytebuilder as BB
 import byteparser as BP
 import map as M
+import set as S
 import list.{reverse, zip}
 
 -- Instructions use one opcode byte followed by unsigned little-endian u32
@@ -55,7 +56,7 @@ public export data DecodeFault =
 
 export
 isaVersion : Int
-isaVersion = 5
+isaVersion = 6
 
 -- Value-kind ordinals select representations, not source-level type IDs.
 export
@@ -193,6 +194,9 @@ opcodeRows = [
   row 102 "WITH_FILE_WRITE" [] (Fixed 2) 1 Next None,
   row 103 "TAIL_FILE_READ" [] (Fixed 2) 0 Tail None,
   row 104 "TAIL_FILE_WRITE" [] (Fixed 2) 0 Tail None,
+  row 105 "LIST_BUILDER_NEW" [] (Fixed 0) 1 Next None,
+  row 106 "LIST_BUILDER_APPEND" [] (Fixed 2) 0 Next None,
+  row 107 "LIST_BUILDER_FINISH" [] (Fixed 2) 1 Next None,
 ]
 
 -- Primitive rows admit only representations with defined scalar operations.
@@ -224,6 +228,122 @@ rowsByNumber = M.fromList (map (r => (r.ordinal, r)) opcodeRows)
 
 rowsByName : M.Map String OpcodeRow
 rowsByName = M.fromList (map (r => (r.name, r)) opcodeRows)
+
+-- Wire definitions can precede execution support. New opcodes remain refused
+-- until their dispatcher is implemented and their name is admitted here.
+runtimeOpcodeNames : S.Set String
+runtimeOpcodeNames = S.fromList [
+  "CONST",
+  "LOAD_SLOT",
+  "STORE_SLOT",
+  "DROP",
+  "DUP",
+  "GLOBAL_GET",
+  "GLOBAL_INIT",
+  "CLOSURE",
+  "CELL_NEW",
+  "CELL_GET",
+  "CELL_SET",
+  "CONSTRUCTOR",
+  "TUPLE",
+  "CONS",
+  "NIL",
+  "ARRAY",
+  "FIELD_GET",
+  "VARIANT_CHECK",
+  "JUMP",
+  "BRANCH_FALSE",
+  "TEST_TAG",
+  "TEST_LITERAL",
+  "TEST_TUPLE",
+  "TEST_CONS",
+  "TEST_NIL",
+  "TEST_UNIT",
+  "MATCH_FAIL",
+  "LET_REFUTED",
+  "CALL_EXACT",
+  "CALL_PARTIAL",
+  "CALL_OVER",
+  "CALL_DYNAMIC",
+  "TAIL_EXACT",
+  "TAIL_DYNAMIC",
+  "RETURN",
+  "EXTERN_CALL",
+  "ADD",
+  "ADD_CHECKED",
+  "SUB",
+  "SUB_CHECKED",
+  "MUL",
+  "MUL_CHECKED",
+  "DIV",
+  "DIV_CHECKED",
+  "REM",
+  "REM_CHECKED",
+  "EQ",
+  "NE",
+  "LT",
+  "LE",
+  "GT",
+  "GE",
+  "NEGATE",
+  "NEGATE_CHECKED",
+  "NOT",
+  "APPEND",
+  "REF",
+  "SET_REF",
+  "PI",
+  "E",
+  "INT_MIN",
+  "INT_MAX",
+  "CHAR_MIN",
+  "CHAR_MAX",
+  "INT_TO_FLOAT",
+  "FLOAT_TO_INT",
+  "ARRAY_LENGTH",
+  "CHAR_CODE",
+  "STRING_LENGTH",
+  "STRING_BYTE_LENGTH",
+  "ARRAY_GET_UNSAFE",
+  "ARRAY_SET_UNSAFE",
+  "ARRAY_MAKE_WITH",
+  "U8_TRUNCATE",
+  "U8_TO_INT",
+  "U16_TRUNCATE",
+  "U16_TO_INT",
+  "U32_TRUNCATE",
+  "U32_TO_INT",
+  "I32_TRUNCATE",
+  "I32_TO_INT",
+  "U64_TRUNCATE",
+  "U64_TO_INT",
+  "U64_AND",
+  "U64_OR",
+  "U64_XOR",
+  "U64_SHL",
+  "U64_SHR",
+  "U64_MUL_HIGH",
+  "I64_FROM_BITS",
+  "I64_TO_BITS",
+  "SWITCH_HEADER",
+  "LOAD_CAPTURE",
+  "MAKE_DICT",
+  "NULL_DICT",
+  "DICT_SLOT",
+  "APPEND_SEQUENCE",
+  "WITH_FILE_READ",
+  "WITH_FILE_WRITE",
+  "TAIL_FILE_READ",
+  "TAIL_FILE_WRITE",
+  "LIST_BUILDER_NEW",
+  "LIST_BUILDER_APPEND",
+  "LIST_BUILDER_FINISH",
+]
+
+export
+opcodeImplemented : Int -> Bool
+opcodeImplemented ordinal = match opcodeAt ordinal
+  Some row => S.has row.name runtimeOpcodeNames
+  None => False
 
 export
 opcodeAt : Int -> Option OpcodeRow
@@ -372,7 +492,7 @@ renderOpcodeHeader objectVersion = stringConcat [
       (zip [0..length valueKinds] valueKinds)),
   "};\n",
   "enum mdk_bc_flow { MDK_BC_FLOW_NEXT, MDK_BC_FLOW_JUMP, MDK_BC_FLOW_BRANCH, MDK_BC_FLOW_RETURN, MDK_BC_FLOW_TAIL, MDK_BC_FLOW_TRAP, MDK_BC_FLOW_DISPATCH };\n",
-  "struct mdk_bc_shape { int operands, count_operand, pops, pushes; enum mdk_bc_flow flow; };\n",
+  "struct mdk_bc_shape { int operands, count_operand, pops, pushes, implemented; enum mdk_bc_flow flow; };\n",
   "static inline const struct mdk_bc_shape *mdk_bc_shape_at(unsigned opcode) {\n",
   "  static const struct mdk_bc_shape shapes[MDK_BC_OPCODE_COUNT] = {\n",
   stringConcat (map renderShape opcodeRows),
@@ -393,4 +513,5 @@ renderShape row =
   let (operand, fixed) = match row.consumes
     Fixed count => (-1, count)
     Counted index extra => (index, extra)
-  "    {\{length row.operands}, \{operand}, \{fixed}, \{row.produces}, MDK_BC_FLOW_\{flowName row.flow}},\n"
+  let implemented = if S.has row.name runtimeOpcodeNames then 1 else 0
+  "    {\{length row.operands}, \{operand}, \{fixed}, \{row.produces}, \{implemented}, MDK_BC_FLOW_\{flowName row.flow}},\n"

@@ -10,11 +10,15 @@ is left out; so is any extern the compiler's backend table does not list.
 
 - **oracle**: the compiler's internal reference interpreter, which its own
   differential tests use; you never run it directly.
-- **run**: `medaka run`.
+- **run**: `medaka run --engine eval` (the current default).
 - **test --engines eval, repl**: `medaka test --engines eval` and `medaka repl`.
   Plain `medaka test` runs natively, so read the **native** column for it.
 - **native**: a program built with `medaka build`, and the default `medaka test`.
 - **wasm**: a program built for the wasm target (the browser playground).
+- **vm**: `medaka run --engine vm`. C calls require an admitted typed adapter;
+  inline operations require a compatible opcode admitted by the runtime. The
+  loader and this report share the execution-support table. File grants and entry
+  capability checks still apply to real operations.
 
 ## Cells
 
@@ -24,108 +28,109 @@ not bound, so the call is rejected or aborts.
 
 ## Externs that differ
 
-| extern | oracle | run | test --engines eval, repl | native | wasm |
-|---|---|---|---|---|---|
-| `putStr` | canned | real | canned | real | real |
-| `putStrLn` | canned | real | canned | real | real |
-| `ePutStr` | canned | real | real | real | real |
-| `ePutStrLn` | canned | real | real | real | real |
-| `flushStdout` | canned | real | canned | real | real |
-| `readLine` | refused | real | refused | real | real |
-| `readLineOpt` | refused | real | refused | real | real |
-| `readAll` | refused | real | refused | real | real |
-| `readExactly` | refused | real | refused | real | real |
-| `readFile` | refused | real | refused | real | real |
-| `readFileBytes` | refused | real | refused | real | real |
-| `writeFile` | refused | real | refused | real | real |
-| `writeFileBytes` | refused | real | refused | real | real |
-| `writeFileMode` | refused | real | refused | real | real |
-| `appendFile` | refused | real | refused | real | real |
-| `appendFileExceptStdout` | canned | real | canned | real | refused |
-| `fileExists` | refused | real | refused | real | real |
-| `fileMode` | refused | real | refused | real | real |
-| `canonicalizePath` | refused | real | refused | real | real |
-| `listDir` | refused | real | refused | real | real |
-| `makeDir` | refused | real | refused | real | real |
-| `removeFile` | refused | real | refused | real | real |
-| `rename` | refused | real | refused | real | real |
-| `fsync` | refused | real | refused | real | real |
-| `removeDir` | refused | real | refused | real | real |
-| `statFile` | refused | real | refused | real | real |
-| `args` | refused | real | refused | real | real |
-| `getEnv` | refused | real | refused | real | real |
-| `executablePath` | refused | real | refused | real | real |
-| `buildFingerprint` | refused | real | refused | real | refused |
-| `buildCommit` | refused | real | refused | real | refused |
-| `buildDate` | refused | real | refused | real | refused |
-| `runCommand` | refused | refused | refused | real | refused |
-| `runCommandBatch` | refused | refused | refused | real | refused |
-| `exit` | refused | real | refused | real | real |
-| `stashRunStdout` | real | real | real | real | refused |
-| `enableRunStdoutFlush` | real | real | real | real | refused |
-| `vmLoadObject` | refused | refused | refused | real | refused |
-| `vmRunInt` | refused | refused | refused | real | refused |
-| `vmRunScalar` | refused | refused | refused | real | refused |
-| `vmExecuteReported` | refused | refused | refused | real | refused |
-| `setAbortReport` | real | real | real | real | refused |
-| `assertSnapshot` | refused | refused | refused | refused | refused |
-| `netResolve` | refused | refused | refused | real | refused |
-| `netTcpConnect` | refused | refused | refused | real | refused |
-| `netTcpListen` | refused | refused | refused | real | refused |
-| `netListenPort` | refused | refused | refused | real | refused |
-| `netTcpAccept` | refused | refused | refused | real | refused |
-| `netSend` | refused | refused | refused | real | refused |
-| `netSendFrom` | refused | refused | refused | real | refused |
-| `netRecv` | refused | refused | refused | real | refused |
-| `netShutdown` | refused | refused | refused | real | refused |
-| `netClose` | refused | refused | refused | real | refused |
-| `netCloseListener` | refused | refused | refused | real | refused |
-| `netSetTimeout` | refused | refused | refused | real | refused |
-| `socketFd` | refused | refused | refused | real | refused |
-| `listenSocketFd` | refused | refused | refused | real | refused |
-| `pdsSignalStart` | refused | refused | refused | real | refused |
-| `pdsSignalRequested` | refused | refused | refused | real | refused |
-| `ioPoll` | refused | refused | refused | real | refused |
-| `netSetNonblock` | refused | refused | refused | real | refused |
-| `netSetNonblockListener` | refused | refused | refused | real | refused |
-| `netTryAccept` | refused | refused | refused | real | refused |
-| `netConnectStart` | refused | refused | refused | real | refused |
-| `netConnectCheck` | refused | refused | refused | real | refused |
-| `netTryRecv` | refused | refused | refused | real | refused |
-| `netTryRecvBytes` | refused | refused | refused | real | refused |
-| `netTrySend` | refused | refused | refused | real | refused |
-| `netTrySendFrom` | refused | refused | refused | real | refused |
-| `netSendBytesFrom` | refused | refused | refused | real | refused |
-| `netTrySendBytesFrom` | refused | refused | refused | real | refused |
-| `wallTimeSec` | canned | real | real | real | real |
-| `monotonicSec` | canned | real | real | real | real |
-| `sleepMs` | canned | real | canned | real | real |
-| `fetchText` | refused | refused | refused | refused | real |
-| `allocBytes` | canned | real | real | real | refused |
-| `randomInt` | canned | real | real | real | real |
-| `randomBool` | canned | real | real | real | real |
-| `randomFloat` | canned | real | real | real | real |
-| `randomChar` | canned | real | real | real | real |
-| `setSeed` | canned | real | real | real | real |
-| `randomState` | canned | real | real | real | real |
-| `restoreRandomState` | canned | real | real | real | real |
-| `osEntropyBytes` | refused | real | refused | real | real |
-| `hashStringHex` | real | real | real | real | refused |
-| `hashFile` | refused | real | refused | real | refused |
-| `byteBlockWriteStdout` | canned | real | canned | real | real |
-| `processSubmitRaw` | refused | refused | refused | real | refused |
-| `processStartRaw` | refused | refused | refused | real | refused |
-| `processRetryStartRaw` | refused | refused | refused | real | refused |
-| `processCheckStartRaw` | refused | refused | refused | real | refused |
-| `processAbortStartRaw` | refused | refused | refused | real | refused |
-| `processPollExitRaw` | refused | refused | refused | real | refused |
-| `processCloseStdinRaw` | refused | refused | refused | real | refused |
-| `processDisposeRaw` | refused | refused | refused | real | refused |
-| `processTryReadRaw` | refused | refused | refused | real | refused |
-| `processTryWriteRaw` | refused | refused | refused | real | refused |
-| `processStreamFdRaw` | refused | refused | refused | real | refused |
-| `stdioOpenRaw` | refused | refused | refused | real | refused |
-| `stdioTryReadRaw` | refused | refused | refused | real | refused |
-| `stdioTryWriteRaw` | refused | refused | refused | real | refused |
-| `stdioFdRaw` | refused | refused | refused | real | refused |
-| `stdioReleaseRaw` | refused | refused | refused | real | refused |
+| extern | oracle | run | test --engines eval, repl | native | wasm | vm |
+|---|---|---|---|---|---|---|
+| `putStr` | canned | real | canned | real | real | real |
+| `putStrLn` | canned | real | canned | real | real | real |
+| `ePutStr` | canned | real | real | real | real | real |
+| `ePutStrLn` | canned | real | real | real | real | real |
+| `flushStdout` | canned | real | canned | real | real | real |
+| `readLine` | refused | real | refused | real | real | real |
+| `readLineOpt` | refused | real | refused | real | real | real |
+| `readAll` | refused | real | refused | real | real | real |
+| `readExactly` | refused | real | refused | real | real | real |
+| `readFile` | refused | real | refused | real | real | real |
+| `readFileBytes` | refused | real | refused | real | real | real |
+| `writeFile` | refused | real | refused | real | real | real |
+| `writeFileBytes` | refused | real | refused | real | real | real |
+| `writeFileMode` | refused | real | refused | real | real | refused |
+| `appendFile` | refused | real | refused | real | real | real |
+| `appendFileExceptStdout` | canned | real | canned | real | refused | refused |
+| `fileExists` | refused | real | refused | real | real | real |
+| `fileMode` | refused | real | refused | real | real | refused |
+| `canonicalizePath` | refused | real | refused | real | real | refused |
+| `listDir` | refused | real | refused | real | real | real |
+| `makeDir` | refused | real | refused | real | real | real |
+| `removeFile` | refused | real | refused | real | real | real |
+| `rename` | refused | real | refused | real | real | real |
+| `fsync` | refused | real | refused | real | real | refused |
+| `removeDir` | refused | real | refused | real | real | real |
+| `statFile` | refused | real | refused | real | real | real |
+| `args` | refused | real | refused | real | real | real |
+| `getEnv` | refused | real | refused | real | real | real |
+| `executablePath` | refused | real | refused | real | real | real |
+| `buildFingerprint` | refused | real | refused | real | refused | refused |
+| `buildCommit` | refused | real | refused | real | refused | refused |
+| `buildDate` | refused | real | refused | real | refused | refused |
+| `runCommand` | refused | refused | refused | real | refused | refused |
+| `runCommandBatch` | refused | refused | refused | real | refused | refused |
+| `exit` | refused | real | refused | real | real | real |
+| `stashRunStdout` | real | real | real | real | refused | refused |
+| `enableRunStdoutFlush` | real | real | real | real | refused | refused |
+| `vmLoadObject` | refused | refused | refused | real | refused | refused |
+| `vmRunInt` | refused | refused | refused | real | refused | refused |
+| `vmRunScalar` | refused | refused | refused | real | refused | refused |
+| `vmExecuteReported` | refused | refused | refused | real | refused | refused |
+| `setAbortReport` | real | real | real | real | refused | refused |
+| `__fallthrough__` | real | real | real | real | real | refused |
+| `assertSnapshot` | refused | refused | refused | refused | refused | refused |
+| `netResolve` | refused | refused | refused | real | refused | refused |
+| `netTcpConnect` | refused | refused | refused | real | refused | refused |
+| `netTcpListen` | refused | refused | refused | real | refused | refused |
+| `netListenPort` | refused | refused | refused | real | refused | refused |
+| `netTcpAccept` | refused | refused | refused | real | refused | refused |
+| `netSend` | refused | refused | refused | real | refused | refused |
+| `netSendFrom` | refused | refused | refused | real | refused | refused |
+| `netRecv` | refused | refused | refused | real | refused | refused |
+| `netShutdown` | refused | refused | refused | real | refused | refused |
+| `netClose` | refused | refused | refused | real | refused | refused |
+| `netCloseListener` | refused | refused | refused | real | refused | refused |
+| `netSetTimeout` | refused | refused | refused | real | refused | refused |
+| `socketFd` | refused | refused | refused | real | refused | refused |
+| `listenSocketFd` | refused | refused | refused | real | refused | refused |
+| `pdsSignalStart` | refused | refused | refused | real | refused | refused |
+| `pdsSignalRequested` | refused | refused | refused | real | refused | refused |
+| `ioPoll` | refused | refused | refused | real | refused | refused |
+| `netSetNonblock` | refused | refused | refused | real | refused | refused |
+| `netSetNonblockListener` | refused | refused | refused | real | refused | refused |
+| `netTryAccept` | refused | refused | refused | real | refused | refused |
+| `netConnectStart` | refused | refused | refused | real | refused | refused |
+| `netConnectCheck` | refused | refused | refused | real | refused | refused |
+| `netTryRecv` | refused | refused | refused | real | refused | refused |
+| `netTryRecvBytes` | refused | refused | refused | real | refused | refused |
+| `netTrySend` | refused | refused | refused | real | refused | refused |
+| `netTrySendFrom` | refused | refused | refused | real | refused | refused |
+| `netSendBytesFrom` | refused | refused | refused | real | refused | refused |
+| `netTrySendBytesFrom` | refused | refused | refused | real | refused | refused |
+| `wallTimeSec` | canned | real | real | real | real | real |
+| `monotonicSec` | canned | real | real | real | real | real |
+| `sleepMs` | canned | real | canned | real | real | real |
+| `fetchText` | refused | refused | refused | refused | real | refused |
+| `allocBytes` | canned | real | real | real | refused | refused |
+| `randomInt` | canned | real | real | real | real | real |
+| `randomBool` | canned | real | real | real | real | real |
+| `randomFloat` | canned | real | real | real | real | real |
+| `randomChar` | canned | real | real | real | real | real |
+| `setSeed` | canned | real | real | real | real | real |
+| `randomState` | canned | real | real | real | real | real |
+| `restoreRandomState` | canned | real | real | real | real | real |
+| `osEntropyBytes` | refused | real | refused | real | real | refused |
+| `hashStringHex` | real | real | real | real | refused | real |
+| `hashFile` | refused | real | refused | real | refused | refused |
+| `byteBlockWriteStdout` | canned | real | canned | real | real | real |
+| `processSubmitRaw` | refused | refused | refused | real | refused | refused |
+| `processStartRaw` | refused | refused | refused | real | refused | refused |
+| `processRetryStartRaw` | refused | refused | refused | real | refused | refused |
+| `processCheckStartRaw` | refused | refused | refused | real | refused | refused |
+| `processAbortStartRaw` | refused | refused | refused | real | refused | refused |
+| `processPollExitRaw` | refused | refused | refused | real | refused | refused |
+| `processCloseStdinRaw` | refused | refused | refused | real | refused | refused |
+| `processDisposeRaw` | refused | refused | refused | real | refused | refused |
+| `processTryReadRaw` | refused | refused | refused | real | refused | refused |
+| `processTryWriteRaw` | refused | refused | refused | real | refused | refused |
+| `processStreamFdRaw` | refused | refused | refused | real | refused | refused |
+| `stdioOpenRaw` | refused | refused | refused | real | refused | refused |
+| `stdioTryReadRaw` | refused | refused | refused | real | refused | refused |
+| `stdioTryWriteRaw` | refused | refused | refused | real | refused | refused |
+| `stdioFdRaw` | refused | refused | refused | real | refused | refused |
+| `stdioReleaseRaw` | refused | refused | refused | real | refused | refused |

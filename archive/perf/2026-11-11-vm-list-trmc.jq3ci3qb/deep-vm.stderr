@@ -1,0 +1,4 @@
+warning: /tmp/medaka-vm-list-trmc/test/engine_fixtures/default_deep_recursion.mdk:14:2: interface method `count` shadows the prelude function `count`, which is no longer reachable by its bare name in module `default_deep_recursion`
+  |
+14 |   count : a -> Int -> Int
+  |   ^

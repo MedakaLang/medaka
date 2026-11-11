@@ -1,4 +1,5 @@
 #include "enter.h"
+#include "closure.h"
 #include "object.h"
 #include "value.h"
 #include "number.h"
@@ -17,7 +18,7 @@ typedef struct {
   mdk_vm_program *program;
   long long arguments;
 } program_handle;
-static const mdk_vm_limits limits = {64000000, 4000000, 1000000000};
+static const mdk_vm_limits limits = {64000000, 4000000, 0};
 
 static long long error(const char *reason) {
   return mdk_err(mdk_runtime_string(reason));
@@ -30,8 +31,33 @@ static long long fault_result(const char *phase, const mdk_vm_fault *fault) {
   return error(message);
 }
 
+mdk_vm_word mdk_vm_enter_closure(mdk_vm_word closure, const mdk_vm_word *arguments) {
+  const mdk_vm_program *program;
+  uint32_t target;
+  if (!mdk_vm_closure_target(closure, &program, &target))
+    mdk_panic_source(mdk_runtime_string("invalid VM callback closure"), NULL);
+  mdk_vm_result result = {0};
+  mdk_vm_fault fault;
+  struct mdk_args_scope scope;
+  if (program->arguments) mdk_args_scope_enter(&scope, program->arguments);
+  int ok = mdk_vm_apply(closure, arguments, program->functions[target].arguments,
+                        limits, &result, &fault);
+  if (program->arguments) mdk_args_scope_leave(&scope);
+  if (!ok) {
+    char message[512];
+    snprintf(message, sizeof(message), "VM callback: %s at %u:%zu",
+             fault.reason ? fault.reason : "execution failed", fault.function, fault.offset);
+    mdk_panic_source(mdk_runtime_string(message), NULL);
+  }
+  mdk_vm_word value = result.value;
+  mdk_vm_result_destroy(&result);
+  GC_reachable_here((void *)(uintptr_t)closure);
+  GC_reachable_here((void *)(uintptr_t)value);
+  return value;
+}
+
 long long mdk_vm_load_object(long long bytes, long long arguments) {
-  long long *block = mdk_vm_cell(bytes, 2);
+  long long *block = mdk_vm_heap_cell(bytes, 2);
   if (!block || block[0] != MDK_BYTEBLOCK_TAG || block[1] < 0 ||
       (uint64_t)block[1] > GC_size(block) - 2 * sizeof(*block))
     return error("invalid VM bytecode buffer");
@@ -39,6 +65,7 @@ long long mdk_vm_load_object(long long bytes, long long arguments) {
   mdk_vm_fault fault;
   mdk_vm_program *program = mdk_vm_load(block + 2, (size_t)block[1], &fault);
   if (!program) return fault_result("load", &fault);
+  program->arguments = arguments;
   struct mdk_args_scope scope;
   mdk_args_scope_enter(&scope, arguments);
   int initialized = mdk_vm_initialize(program, limits, &fault);
@@ -60,7 +87,7 @@ long long mdk_vm_load_object(long long bytes, long long arguments) {
 }
 
 static long long run_entry(long long word, long long entry, mdk_vm_result *value) {
-  program_handle *handle = (program_handle *)mdk_vm_cell(word, 3);
+  program_handle *handle = (program_handle *)mdk_vm_heap_cell(word, 3);
   if (!handle || handle->identity != &handle_identity)
     return error("invalid VM program handle");
   mdk_vm_program *program = handle->program;
@@ -162,7 +189,7 @@ static char *report_text(long long word, const char **reason) {
 long long mdk_vm_execute_reported(long long bytes, long long arguments, long long entry,
                                 long long reports, long long fallback,
                                 long long envelope, long long clean) {
-  long long *block = mdk_vm_cell(bytes, 2);
+  long long *block = mdk_vm_heap_cell(bytes, 2);
   if (!block || block[0] != MDK_BYTEBLOCK_TAG || block[1] < 0 ||
       (uint64_t)block[1] > GC_size(block) - 2 * sizeof(*block))
     return error("invalid VM bytecode buffer");
@@ -192,6 +219,7 @@ long long mdk_vm_execute_reported(long long bytes, long long arguments, long lon
     mdk_vm_program *program = mdk_vm_load(block + 2, (size_t)block[1], &fault);
     if (!program) result = fault_result("load", &fault);
     else {
+      program->arguments = arguments;
       uint32_t selected = (uint32_t)(entry / 2);
       if (selected >= program->function_count) result = error("invalid VM entry");
       else if (selected == program->initializer) result = error("initializer is not a public entry");

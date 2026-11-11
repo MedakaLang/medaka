@@ -12,6 +12,8 @@
 #include "vm/stack.h"
 #include "vm/vm.h"
 
+extern mdk_vm_word __mdk_apply(mdk_vm_word, mdk_vm_word, const mdk_vm_word *);
+
 typedef struct {
   unsigned char bytes[160];
   size_t size, count_at, capture_at;
@@ -93,6 +95,18 @@ static void *apply_result(void *arg) {
     const mdk_vm_word *header = (const void *)cell;
     test->ok = header[0] == MDK_STR_TAG && header[MDK_STRING_BYTE_LENGTH_SLOT] == 5 &&
         !memcmp(cell + MDK_STRING_BYTES_OFFSET, "hello", 5);
+  }
+  if (test->ok) {
+    /* Enter through the native vector after the program owner was destroyed and
+       the collector ran; the escaped closure must retain its capture and owner. */
+    mdk_vm_word value = __mdk_apply(tuple[1], 0, NULL);
+    GC_gcollect();
+    const unsigned char *cell = (void *)(uintptr_t)value;
+    const mdk_vm_word *header = (const void *)cell;
+    test->ok = header && header[0] == MDK_STR_TAG &&
+        header[MDK_STRING_BYTE_LENGTH_SLOT] == 5 &&
+        !memcmp(cell + MDK_STRING_BYTES_OFFSET, "hello", 5);
+    GC_reachable_here((void *)(uintptr_t)value);
   }
   mdk_vm_result_destroy(&result);
   if (registered == GC_SUCCESS) GC_unregister_my_thread();

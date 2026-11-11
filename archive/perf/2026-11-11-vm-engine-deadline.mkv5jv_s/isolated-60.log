@@ -1,0 +1,31 @@
+██████████████████████████████████████████████████████████████████████
+██  SCOPED RUN — THIS IS A SUBSET, NOT THE FULL ENGINES GATE          ██
+██    ONLY / CORPUS_GLOB = 'engine/default_deep_recursion'
+██    running 1 of 822 comparable fixtures — 821 NOT run
+██    A green here does NOT mean the gate passes.  Re-run WITHOUT ONLY= ██
+██    (the full corpus) before trusting it — #450 silent-narrowing.    ██
+██████████████████████████████████████████████████████████████████████
+
+══════════════════════════════════════════════════════════════════════
+ 4-ENGINE DIFFERENTIAL — ⚠️ SUBSET 1 of 822 fixtures  [ONLY='engine/default_deep_recursion'] ⚠️
+══════════════════════════════════════════════════════════════════════
+ T1  eval   == native      0 agree    0 differ    1 n/a
+ T2  native == wasm        1 agree    0 differ    0 n/a
+ T3  all three agree       0 agree    0 differ    1 n/a
+──────────────────────────────────────────────────────────────────────
+ clean                     0
+ known (ledgered)          1   test/engine_divergence.txt
+ REGRESSIONS               0
+ PROMOTIONS (now pass)     0
+ PINFAIL (value pins)      0   test/engine_value_pins/
+ VM clean                 1
+ VM known (ledgered)      0   test/engine_vm_divergence.txt
+ VM REGRESSIONS           0
+ VM PROMOTIONS            0
+══════════════════════════════════════════════════════════════════════
+
+⚠️  SUBSET RUN — only 1 of 822 fixtures ran (ONLY='engine/default_deep_recursion').
+⚠️  This is NOT a full engines-gate pass. Re-run WITHOUT ONLY= before trusting green.
+real 74.26
+user 71.65
+sys 4.17

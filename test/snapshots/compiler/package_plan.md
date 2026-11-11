@@ -1,0 +1,225 @@
+# META
+source_lines=145
+stages=DESUGAR,MARK
+# SOURCE
+import backend.emit_plan.{EmitPlan}
+import backend.emit_target.{Backend(..)}
+import backend.global_plan.{initialisedModules, validateGlobalInit}
+import backend.impl_groups.{ImplClauseGroup, validateImplGroups}
+import backend.package_identity.{validateIdentityPlan, renderIdentityDefect}
+import ir.core_ir.{CProgram(..), CBind(..), CClause(..), DeclFacts}
+import types.symbol_origins.{SymbolOrigin(..)}
+import support.ordmap.{omLookup}
+import map as M
+
+-- Export kinds distinguish callable code from storage; neither is an absent export.
+-- lint-disable-next-line rule-clone-type
+public export data PackageBindingKind =
+  | PackageFunction Int
+  | PackageGlobal
+  deriving (Eq, Debug)
+
+public export data PackageBinding = PackageBinding {
+  owner : String,
+  name : String,
+  coreName : String,
+  kind : PackageBindingKind,
+} deriving (Eq, Debug)
+
+-- Method pairs reference EmitPlan.implGroups; initializer names reference
+-- EmitPlan.globalInit. Identity assignments remain owned by EmitPlan.identity.
+public export data PackagePlan = PackagePlan {
+  bindings : List PackageBinding,
+  methods : List (String, String),
+  initializers : List String,
+} deriving (Eq, Debug)
+
+-- This inventories source declarations in the supplied Core graph, including
+-- private bindings. Generated helper functions remain internal to the package.
+-- The emission gateway must still validate the remaining plan, bodies and
+-- physical symbols; declarations removed before lowering cannot be recovered.
+export
+planPackage : EmitPlan -> CProgram -> Result (List String) PackagePlan
+planPackage emission program =
+  let (CProgram binds _ _ impls _ facts) = program
+  let defects =
+    targetDefects emission
+      ++ (match emission.identity
+        Err faults => map renderIdentityDefect faults
+        Ok identity =>
+          map renderIdentityDefect (validateIdentityPlan program identity))
+      ++ validateGlobalInit program emission.globalInit
+      ++ validateImplGroups impls emission.implGroups
+  if not (isEmpty defects) then
+    Err defects
+  else do
+    bindings <- bindingRows facts binds M.Tip
+    let methods =
+      M.keys
+        (M.fromList
+          (map
+            (group => (((group : ImplClauseGroup).method, group.key), ()))
+            emission.implGroups))
+    Ok PackagePlan {
+      bindings = map snd (M.entries bindings),
+      methods = methods,
+      initializers =
+        map (row => row.module) (initialisedModules emission.globalInit),
+    }
+
+targetDefects : EmitPlan -> List String
+targetDefects emission = match emission.target
+  LlvmBackend => match emission.wasmOnlyReach
+    None => []
+    Some _ =>
+      ["package: a reach-filtered plan cannot describe the complete graph"]
+  _ => ["package: native exports require an LLVM emit plan"]
+
+bindingRows : DeclFacts ->
+  List CBind ->
+  M.Map (String, String) PackageBinding ->
+  Result (List String) (M.Map (String, String) PackageBinding)
+bindingRows _ [] rows = Ok rows
+bindingRows facts ((CBind coreName clauses _ _) :: rest) rows =
+  if coreName == "main" then
+    bindingRows facts rest rows
+  else do
+    let origin = do
+      origins <- facts.factSymbolOrigins
+      omLookup coreName origins.functions
+    kind <- bindingKind coreName clauses
+    identity <- bindingIdentity coreName kind origin
+    match identity
+      None => bindingRows facts rest rows
+      Some (owner, name) =>
+        let key = (owner, name)
+        if M.has key rows then
+          Err ["package: duplicate export `\{owner}.\{name}`"]
+        else
+          bindingRows
+            facts
+            rest
+            (M.set key (PackageBinding owner name coreName kind) rows)
+
+bindingIdentity : String ->
+  PackageBindingKind ->
+  Option SymbolOrigin ->
+  Result (List String) (Option (String, String))
+bindingIdentity _ PackageGlobal (Some (ModuleOrigin _ "main")) = Ok None
+bindingIdentity _ (PackageFunction _) (Some (GeneratedOrigin _ _)) = Ok None
+bindingIdentity coreName _ (Some (ModuleOrigin owner name)) =
+  if owner == "" || name == "" || coreName == "" then
+    Err ["package: empty binding identity for `\{coreName}`"]
+  else
+    Ok (Some (owner, name))
+bindingIdentity coreName _ _ =
+  Err ["package: binding `\{coreName}` has no declaring module"]
+
+bindingKind : String -> List CClause -> Result (List String) PackageBindingKind
+bindingKind name [] = Err ["package: binding `\{name}` has no clauses"]
+bindingKind _ [CClause [] _] = Ok PackageGlobal
+bindingKind name ((CClause parameters _) :: rest) =
+  let arity = length parameters
+  if arity > 0
+    && all
+      (clause => match clause
+        CClause other _ => length other == arity)
+      rest then
+    Ok (PackageFunction arity)
+  else
+    Err ["package: inconsistent physical arity for `\{name}`"]
+
+export
+validatePackagePlan : EmitPlan -> CProgram -> PackagePlan -> List String
+validatePackagePlan emission program candidate =
+  match planPackage emission program
+    Err defects => defects
+    Ok expected =>
+      (if candidate.bindings == expected.bindings then
+          []
+        else
+          ["package: binding exports disagree with Core"])
+        ++ (if candidate.methods == expected.methods then
+          []
+        else
+          ["package: method exports disagree with impl groups"])
+        ++ (if candidate.initializers == expected.initializers then
+          []
+        else
+          ["package: initializer order disagrees with the global plan"])
+# DESUGAR
+(DUse false (UseAlias ("core") "$core"))
+(DUse false (UseGroup ("backend" "emit_plan") ((mem "EmitPlan" false))))
+(DUse false (UseGroup ("backend" "emit_target") ((mem "Backend" true))))
+(DUse false (UseGroup ("backend" "global_plan") ((mem "initialisedModules" false) (mem "validateGlobalInit" false))))
+(DUse false (UseGroup ("backend" "impl_groups") ((mem "ImplClauseGroup" false) (mem "validateImplGroups" false))))
+(DUse false (UseGroup ("backend" "package_identity") ((mem "validateIdentityPlan" false) (mem "renderIdentityDefect" false))))
+(DUse false (UseGroup ("ir" "core_ir") ((mem "CProgram" true) (mem "CBind" true) (mem "CClause" true) (mem "DeclFacts" false))))
+(DUse false (UseGroup ("types" "symbol_origins") ((mem "SymbolOrigin" true))))
+(DUse false (UseGroup ("support" "ordmap") ((mem "omLookup" false))))
+(DUse false (UseAlias ("map") "M"))
+(DData Public "PackageBindingKind" () ((variant "PackageFunction" (ConPos (TyCon "Int"))) (variant "PackageGlobal" (ConPos))) ())
+(DImpl true "Eq" ((TyCon "PackageBindingKind")) () ((im "eq" ((PVar "__x") (PVar "__y")) (EMatch (ETuple (EVar "__x") (EVar "__y")) (arm (PTuple (PCon "PackageFunction" (PVar "__a0")) (PCon "PackageFunction" (PVar "__b0"))) () (EApp (EApp (EVar "$core.eq") (EVar "__a0")) (EVar "__b0"))) (arm (PTuple (PCon "PackageGlobal") (PCon "PackageGlobal")) () (EVar "True")) (arm (PTuple PWild PWild) () (EVar "False"))))))
+(DImpl true "Debug" ((TyCon "PackageBindingKind")) () ((im "debug" ((PVar "__x")) (EMatch (EVar "__x") (arm (PCon "PackageFunction" (PVar "__a0")) () (EBinOp "++" (ELit (LString "PackageFunction ")) (EApp (EVar "$core.derivedShowWrap") (EApp (EVar "$core.debug") (EVar "__a0"))))) (arm (PCon "PackageGlobal") () (ELit (LString "PackageGlobal")))))))
+(DData Public "PackageBinding" () ((variant "PackageBinding" (ConNamed (field "owner" (TyCon "String")) (field "name" (TyCon "String")) (field "coreName" (TyCon "String")) (field "kind" (TyCon "PackageBindingKind"))))) ())
+(DImpl true "Eq" ((TyCon "PackageBinding")) () ((im "eq" ((PVar "__x") (PVar "__y")) (EMatch (ETuple (EVar "__x") (EVar "__y")) (arm (PTuple (PRec "PackageBinding" ((rf "owner" (PVar "__a0")) (rf "name" (PVar "__a1")) (rf "coreName" (PVar "__a2")) (rf "kind" (PVar "__a3"))) false) (PRec "PackageBinding" ((rf "owner" (PVar "__b0")) (rf "name" (PVar "__b1")) (rf "coreName" (PVar "__b2")) (rf "kind" (PVar "__b3"))) false)) () (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EApp (EApp (EVar "$core.eq") (EVar "__a0")) (EVar "__b0")) (EApp (EApp (EVar "$core.eq") (EVar "__a1")) (EVar "__b1"))) (EApp (EApp (EVar "$core.eq") (EVar "__a2")) (EVar "__b2"))) (EApp (EApp (EVar "$core.eq") (EVar "__a3")) (EVar "__b3"))))))))
+(DImpl true "Debug" ((TyCon "PackageBinding")) () ((im "debug" ((PVar "__x")) (EMatch (EVar "__x") (arm (PRec "PackageBinding" ((rf "owner" (PVar "__a0")) (rf "name" (PVar "__a1")) (rf "coreName" (PVar "__a2")) (rf "kind" (PVar "__a3"))) false) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "PackageBinding {")) (ELit (LString " owner = "))) (EApp (EVar "$core.debug") (EVar "__a0"))) (ELit (LString ", name = "))) (EApp (EVar "$core.debug") (EVar "__a1"))) (ELit (LString ", coreName = "))) (EApp (EVar "$core.debug") (EVar "__a2"))) (ELit (LString ", kind = "))) (EApp (EVar "$core.debug") (EVar "__a3"))) (ELit (LString " }"))))))))
+(DData Public "PackagePlan" () ((variant "PackagePlan" (ConNamed (field "bindings" (TyApp (TyCon "List") (TyCon "PackageBinding"))) (field "methods" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String")))) (field "initializers" (TyApp (TyCon "List") (TyCon "String")))))) ())
+(DImpl true "Eq" ((TyCon "PackagePlan")) () ((im "eq" ((PVar "__x") (PVar "__y")) (EMatch (ETuple (EVar "__x") (EVar "__y")) (arm (PTuple (PRec "PackagePlan" ((rf "bindings" (PVar "__a0")) (rf "methods" (PVar "__a1")) (rf "initializers" (PVar "__a2"))) false) (PRec "PackagePlan" ((rf "bindings" (PVar "__b0")) (rf "methods" (PVar "__b1")) (rf "initializers" (PVar "__b2"))) false)) () (EBinOp "&&" (EBinOp "&&" (EApp (EApp (EVar "$core.eq") (EVar "__a0")) (EVar "__b0")) (EApp (EApp (EVar "$core.eq") (EVar "__a1")) (EVar "__b1"))) (EApp (EApp (EVar "$core.eq") (EVar "__a2")) (EVar "__b2"))))))))
+(DImpl true "Debug" ((TyCon "PackagePlan")) () ((im "debug" ((PVar "__x")) (EMatch (EVar "__x") (arm (PRec "PackagePlan" ((rf "bindings" (PVar "__a0")) (rf "methods" (PVar "__a1")) (rf "initializers" (PVar "__a2"))) false) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "PackagePlan {")) (ELit (LString " bindings = "))) (EApp (EVar "$core.debug") (EVar "__a0"))) (ELit (LString ", methods = "))) (EApp (EVar "$core.debug") (EVar "__a1"))) (ELit (LString ", initializers = "))) (EApp (EVar "$core.debug") (EVar "__a2"))) (ELit (LString " }"))))))))
+(DTypeSig true "planPackage" (TyFun (TyCon "EmitPlan") (TyFun (TyCon "CProgram") (TyApp (TyApp (TyCon "Result") (TyApp (TyCon "List") (TyCon "String"))) (TyCon "PackagePlan")))))
+(DFunDef false "planPackage" ((PVar "emission") (PVar "program")) (EBlock (DoLet false false (PCon "CProgram" (PVar "binds") PWild PWild (PVar "impls") PWild (PVar "facts")) (EVar "program")) (DoLet false false (PVar "defects") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EApp (EVar "targetDefects") (EVar "emission")) (EMatch (EFieldAccess (EVar "emission") "identity") (arm (PCon "Err" (PVar "faults")) () (EApp (EApp (EVar "map") (EVar "renderIdentityDefect")) (EVar "faults"))) (arm (PCon "Ok" (PVar "identity")) () (EApp (EApp (EVar "map") (EVar "renderIdentityDefect")) (EApp (EApp (EVar "validateIdentityPlan") (EVar "program")) (EVar "identity")))))) (EApp (EApp (EVar "validateGlobalInit") (EVar "program")) (EFieldAccess (EVar "emission") "globalInit"))) (EApp (EApp (EVar "validateImplGroups") (EVar "impls")) (EFieldAccess (EVar "emission") "implGroups")))) (DoExpr (EIf (EApp (EVar "not") (EApp (EVar "isEmpty") (EVar "defects"))) (EApp (EVar "Err") (EVar "defects")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "bindingRows") (EVar "facts")) (EVar "binds")) (EVar "M.Tip"))) (ELam ((PVar "bindings")) (ELet false (PVar "methods") (EApp (EVar "M.keys") (EApp (EVar "M.fromList") (EApp (EApp (EVar "map") (ELam ((PVar "group")) (ETuple (ETuple (EFieldAccess (EAnnot (EVar "group") (TyCon "ImplClauseGroup")) "method") (EFieldAccess (EVar "group") "key")) (ELit LUnit)))) (EFieldAccess (EVar "emission") "implGroups")))) (EApp (EVar "Ok") (ERecordCreate "PackagePlan" ((fa "bindings" (EApp (EApp (EVar "map") (EVar "snd")) (EApp (EVar "M.entries") (EVar "bindings")))) (fa "methods" (EVar "methods")) (fa "initializers" (EApp (EApp (EVar "map") (ELam ((PVar "row")) (EFieldAccess (EVar "row") "module"))) (EApp (EVar "initialisedModules") (EFieldAccess (EVar "emission") "globalInit"))))))))))))))
+(DTypeSig false "targetDefects" (TyFun (TyCon "EmitPlan") (TyApp (TyCon "List") (TyCon "String"))))
+(DFunDef false "targetDefects" ((PVar "emission")) (EMatch (EFieldAccess (EVar "emission") "target") (arm (PCon "LlvmBackend") () (EMatch (EFieldAccess (EVar "emission") "wasmOnlyReach") (arm (PCon "None") () (EListLit)) (arm (PCon "Some" PWild) () (EListLit (ELit (LString "package: a reach-filtered plan cannot describe the complete graph")))))) (arm PWild () (EListLit (ELit (LString "package: native exports require an LLVM emit plan"))))))
+(DTypeSig false "bindingRows" (TyFun (TyCon "DeclFacts") (TyFun (TyApp (TyCon "List") (TyCon "CBind")) (TyFun (TyApp (TyApp (TyCon "M.Map") (TyTuple (TyCon "String") (TyCon "String"))) (TyCon "PackageBinding")) (TyApp (TyApp (TyCon "Result") (TyApp (TyCon "List") (TyCon "String"))) (TyApp (TyApp (TyCon "M.Map") (TyTuple (TyCon "String") (TyCon "String"))) (TyCon "PackageBinding")))))))
+(DFunDef false "bindingRows" (PWild (PList) (PVar "rows")) (EApp (EVar "Ok") (EVar "rows")))
+(DFunDef false "bindingRows" ((PVar "facts") (PCons (PCon "CBind" (PVar "coreName") (PVar "clauses") PWild PWild) (PVar "rest")) (PVar "rows")) (EIf (EBinOp "==" (EVar "coreName") (ELit (LString "main"))) (EApp (EApp (EApp (EVar "bindingRows") (EVar "facts")) (EVar "rest")) (EVar "rows")) (ELet false (PVar "origin") (EApp (EApp (EVar "$core.andThen") (EFieldAccess (EVar "facts") "factSymbolOrigins")) (ELam ((PVar "origins")) (EApp (EApp (EVar "omLookup") (EVar "coreName")) (EFieldAccess (EVar "origins") "functions")))) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "bindingKind") (EVar "coreName")) (EVar "clauses"))) (ELam ((PVar "kind")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "bindingIdentity") (EVar "coreName")) (EVar "kind")) (EVar "origin"))) (ELam ((PVar "identity")) (EMatch (EVar "identity") (arm (PCon "None") () (EApp (EApp (EApp (EVar "bindingRows") (EVar "facts")) (EVar "rest")) (EVar "rows"))) (arm (PCon "Some" (PTuple (PVar "owner") (PVar "name"))) () (EBlock (DoLet false false (PVar "key") (ETuple (EVar "owner") (EVar "name"))) (DoExpr (EIf (EApp (EApp (EVar "M.has") (EVar "key")) (EVar "rows")) (EApp (EVar "Err") (EListLit (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "package: duplicate export `")) (EApp (EVar "$core.display") (EVar "owner"))) (ELit (LString "."))) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "`"))))) (EApp (EApp (EApp (EVar "bindingRows") (EVar "facts")) (EVar "rest")) (EApp (EApp (EApp (EVar "M.set") (EVar "key")) (EApp (EApp (EApp (EApp (EVar "PackageBinding") (EVar "owner")) (EVar "name")) (EVar "coreName")) (EVar "kind"))) (EVar "rows")))))))))))))))
+(DTypeSig false "bindingIdentity" (TyFun (TyCon "String") (TyFun (TyCon "PackageBindingKind") (TyFun (TyApp (TyCon "Option") (TyCon "SymbolOrigin")) (TyApp (TyApp (TyCon "Result") (TyApp (TyCon "List") (TyCon "String"))) (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyCon "String"))))))))
+(DFunDef false "bindingIdentity" (PWild (PCon "PackageGlobal") (PCon "Some" (PCon "ModuleOrigin" PWild (PLit (LString "main"))))) (EApp (EVar "Ok") (EVar "None")))
+(DFunDef false "bindingIdentity" (PWild (PCon "PackageFunction" PWild) (PCon "Some" (PCon "GeneratedOrigin" PWild PWild))) (EApp (EVar "Ok") (EVar "None")))
+(DFunDef false "bindingIdentity" ((PVar "coreName") PWild (PCon "Some" (PCon "ModuleOrigin" (PVar "owner") (PVar "name")))) (EIf (EBinOp "||" (EBinOp "||" (EBinOp "==" (EVar "owner") (ELit (LString ""))) (EBinOp "==" (EVar "name") (ELit (LString "")))) (EBinOp "==" (EVar "coreName") (ELit (LString "")))) (EApp (EVar "Err") (EListLit (EBinOp "++" (EBinOp "++" (ELit (LString "package: empty binding identity for `")) (EApp (EVar "$core.display") (EVar "coreName"))) (ELit (LString "`"))))) (EApp (EVar "Ok") (EApp (EVar "Some") (ETuple (EVar "owner") (EVar "name"))))))
+(DFunDef false "bindingIdentity" ((PVar "coreName") PWild PWild) (EApp (EVar "Err") (EListLit (EBinOp "++" (EBinOp "++" (ELit (LString "package: binding `")) (EApp (EVar "$core.display") (EVar "coreName"))) (ELit (LString "` has no declaring module"))))))
+(DTypeSig false "bindingKind" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "CClause")) (TyApp (TyApp (TyCon "Result") (TyApp (TyCon "List") (TyCon "String"))) (TyCon "PackageBindingKind")))))
+(DFunDef false "bindingKind" ((PVar "name") (PList)) (EApp (EVar "Err") (EListLit (EBinOp "++" (EBinOp "++" (ELit (LString "package: binding `")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "` has no clauses"))))))
+(DFunDef false "bindingKind" (PWild (PList (PCon "CClause" (PList) PWild))) (EApp (EVar "Ok") (EVar "PackageGlobal")))
+(DFunDef false "bindingKind" ((PVar "name") (PCons (PCon "CClause" (PVar "parameters") PWild) (PVar "rest"))) (EBlock (DoLet false false (PVar "arity") (EApp (EVar "length") (EVar "parameters"))) (DoExpr (EIf (EBinOp "&&" (EBinOp ">" (EVar "arity") (ELit (LInt 0))) (EApp (EApp (EVar "all") (ELam ((PVar "clause")) (EMatch (EVar "clause") (arm (PCon "CClause" (PVar "other") PWild) () (EBinOp "==" (EApp (EVar "length") (EVar "other")) (EVar "arity")))))) (EVar "rest"))) (EApp (EVar "Ok") (EApp (EVar "PackageFunction") (EVar "arity"))) (EApp (EVar "Err") (EListLit (EBinOp "++" (EBinOp "++" (ELit (LString "package: inconsistent physical arity for `")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "`")))))))))
+(DTypeSig true "validatePackagePlan" (TyFun (TyCon "EmitPlan") (TyFun (TyCon "CProgram") (TyFun (TyCon "PackagePlan") (TyApp (TyCon "List") (TyCon "String"))))))
+(DFunDef false "validatePackagePlan" ((PVar "emission") (PVar "program") (PVar "candidate")) (EMatch (EApp (EApp (EVar "planPackage") (EVar "emission")) (EVar "program")) (arm (PCon "Err" (PVar "defects")) () (EVar "defects")) (arm (PCon "Ok" (PVar "expected")) () (EBinOp "++" (EBinOp "++" (EIf (EBinOp "==" (EFieldAccess (EVar "candidate") "bindings") (EFieldAccess (EVar "expected") "bindings")) (EListLit) (EListLit (ELit (LString "package: binding exports disagree with Core")))) (EIf (EBinOp "==" (EFieldAccess (EVar "candidate") "methods") (EFieldAccess (EVar "expected") "methods")) (EListLit) (EListLit (ELit (LString "package: method exports disagree with impl groups"))))) (EIf (EBinOp "==" (EFieldAccess (EVar "candidate") "initializers") (EFieldAccess (EVar "expected") "initializers")) (EListLit) (EListLit (ELit (LString "package: initializer order disagrees with the global plan"))))))))
+# MARK
+(DUse false (UseAlias ("core") "$core"))
+(DUse false (UseGroup ("backend" "emit_plan") ((mem "EmitPlan" false))))
+(DUse false (UseGroup ("backend" "emit_target") ((mem "Backend" true))))
+(DUse false (UseGroup ("backend" "global_plan") ((mem "initialisedModules" false) (mem "validateGlobalInit" false))))
+(DUse false (UseGroup ("backend" "impl_groups") ((mem "ImplClauseGroup" false) (mem "validateImplGroups" false))))
+(DUse false (UseGroup ("backend" "package_identity") ((mem "validateIdentityPlan" false) (mem "renderIdentityDefect" false))))
+(DUse false (UseGroup ("ir" "core_ir") ((mem "CProgram" true) (mem "CBind" true) (mem "CClause" true) (mem "DeclFacts" false))))
+(DUse false (UseGroup ("types" "symbol_origins") ((mem "SymbolOrigin" true))))
+(DUse false (UseGroup ("support" "ordmap") ((mem "omLookup" false))))
+(DUse false (UseAlias ("map") "M"))
+(DData Public "PackageBindingKind" () ((variant "PackageFunction" (ConPos (TyCon "Int"))) (variant "PackageGlobal" (ConPos))) ())
+(DImpl true "Eq" ((TyCon "PackageBindingKind")) () ((im "eq" ((PVar "__x") (PVar "__y")) (EMatch (ETuple (EVar "__x") (EVar "__y")) (arm (PTuple (PCon "PackageFunction" (PVar "__a0")) (PCon "PackageFunction" (PVar "__b0"))) () (EApp (EApp (EVar "$core.eq") (EVar "__a0")) (EVar "__b0"))) (arm (PTuple (PCon "PackageGlobal") (PCon "PackageGlobal")) () (EVar "True")) (arm (PTuple PWild PWild) () (EVar "False"))))))
+(DImpl true "Debug" ((TyCon "PackageBindingKind")) () ((im "debug" ((PVar "__x")) (EMatch (EVar "__x") (arm (PCon "PackageFunction" (PVar "__a0")) () (EBinOp "++" (ELit (LString "PackageFunction ")) (EApp (EVar "$core.derivedShowWrap") (EApp (EVar "$core.debug") (EVar "__a0"))))) (arm (PCon "PackageGlobal") () (ELit (LString "PackageGlobal")))))))
+(DData Public "PackageBinding" () ((variant "PackageBinding" (ConNamed (field "owner" (TyCon "String")) (field "name" (TyCon "String")) (field "coreName" (TyCon "String")) (field "kind" (TyCon "PackageBindingKind"))))) ())
+(DImpl true "Eq" ((TyCon "PackageBinding")) () ((im "eq" ((PVar "__x") (PVar "__y")) (EMatch (ETuple (EVar "__x") (EVar "__y")) (arm (PTuple (PRec "PackageBinding" ((rf "owner" (PVar "__a0")) (rf "name" (PVar "__a1")) (rf "coreName" (PVar "__a2")) (rf "kind" (PVar "__a3"))) false) (PRec "PackageBinding" ((rf "owner" (PVar "__b0")) (rf "name" (PVar "__b1")) (rf "coreName" (PVar "__b2")) (rf "kind" (PVar "__b3"))) false)) () (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EApp (EApp (EVar "$core.eq") (EVar "__a0")) (EVar "__b0")) (EApp (EApp (EVar "$core.eq") (EVar "__a1")) (EVar "__b1"))) (EApp (EApp (EVar "$core.eq") (EVar "__a2")) (EVar "__b2"))) (EApp (EApp (EVar "$core.eq") (EVar "__a3")) (EVar "__b3"))))))))
+(DImpl true "Debug" ((TyCon "PackageBinding")) () ((im "debug" ((PVar "__x")) (EMatch (EVar "__x") (arm (PRec "PackageBinding" ((rf "owner" (PVar "__a0")) (rf "name" (PVar "__a1")) (rf "coreName" (PVar "__a2")) (rf "kind" (PVar "__a3"))) false) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "PackageBinding {")) (ELit (LString " owner = "))) (EApp (EVar "$core.debug") (EVar "__a0"))) (ELit (LString ", name = "))) (EApp (EVar "$core.debug") (EVar "__a1"))) (ELit (LString ", coreName = "))) (EApp (EVar "$core.debug") (EVar "__a2"))) (ELit (LString ", kind = "))) (EApp (EVar "$core.debug") (EVar "__a3"))) (ELit (LString " }"))))))))
+(DData Public "PackagePlan" () ((variant "PackagePlan" (ConNamed (field "bindings" (TyApp (TyCon "List") (TyCon "PackageBinding"))) (field "methods" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String")))) (field "initializers" (TyApp (TyCon "List") (TyCon "String")))))) ())
+(DImpl true "Eq" ((TyCon "PackagePlan")) () ((im "eq" ((PVar "__x") (PVar "__y")) (EMatch (ETuple (EVar "__x") (EVar "__y")) (arm (PTuple (PRec "PackagePlan" ((rf "bindings" (PVar "__a0")) (rf "methods" (PVar "__a1")) (rf "initializers" (PVar "__a2"))) false) (PRec "PackagePlan" ((rf "bindings" (PVar "__b0")) (rf "methods" (PVar "__b1")) (rf "initializers" (PVar "__b2"))) false)) () (EBinOp "&&" (EBinOp "&&" (EApp (EApp (EVar "$core.eq") (EVar "__a0")) (EVar "__b0")) (EApp (EApp (EVar "$core.eq") (EVar "__a1")) (EVar "__b1"))) (EApp (EApp (EVar "$core.eq") (EVar "__a2")) (EVar "__b2"))))))))
+(DImpl true "Debug" ((TyCon "PackagePlan")) () ((im "debug" ((PVar "__x")) (EMatch (EVar "__x") (arm (PRec "PackagePlan" ((rf "bindings" (PVar "__a0")) (rf "methods" (PVar "__a1")) (rf "initializers" (PVar "__a2"))) false) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "PackagePlan {")) (ELit (LString " bindings = "))) (EApp (EVar "$core.debug") (EVar "__a0"))) (ELit (LString ", methods = "))) (EApp (EVar "$core.debug") (EVar "__a1"))) (ELit (LString ", initializers = "))) (EApp (EVar "$core.debug") (EVar "__a2"))) (ELit (LString " }"))))))))
+(DTypeSig true "planPackage" (TyFun (TyCon "EmitPlan") (TyFun (TyCon "CProgram") (TyApp (TyApp (TyCon "Result") (TyApp (TyCon "List") (TyCon "String"))) (TyCon "PackagePlan")))))
+(DFunDef false "planPackage" ((PVar "emission") (PVar "program")) (EBlock (DoLet false false (PCon "CProgram" (PVar "binds") PWild PWild (PVar "impls") PWild (PVar "facts")) (EVar "program")) (DoLet false false (PVar "defects") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EApp (EVar "targetDefects") (EVar "emission")) (EMatch (EFieldAccess (EVar "emission") "identity") (arm (PCon "Err" (PVar "faults")) () (EApp (EApp (EMethodRef "map") (EVar "renderIdentityDefect")) (EVar "faults"))) (arm (PCon "Ok" (PVar "identity")) () (EApp (EApp (EMethodRef "map") (EVar "renderIdentityDefect")) (EApp (EApp (EVar "validateIdentityPlan") (EVar "program")) (EVar "identity")))))) (EApp (EApp (EVar "validateGlobalInit") (EVar "program")) (EFieldAccess (EVar "emission") "globalInit"))) (EApp (EApp (EVar "validateImplGroups") (EVar "impls")) (EFieldAccess (EVar "emission") "implGroups")))) (DoExpr (EIf (EApp (EVar "not") (EApp (EMethodRef "isEmpty") (EVar "defects"))) (EApp (EVar "Err") (EVar "defects")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "bindingRows") (EVar "facts")) (EVar "binds")) (EVar "M.Tip"))) (ELam ((PVar "bindings")) (ELet false (PVar "methods") (EApp (EVar "M.keys") (EApp (EVar "M.fromList") (EApp (EApp (EMethodRef "map") (ELam ((PVar "group")) (ETuple (ETuple (EFieldAccess (EAnnot (EVar "group") (TyCon "ImplClauseGroup")) "method") (EFieldAccess (EVar "group") "key")) (ELit LUnit)))) (EFieldAccess (EVar "emission") "implGroups")))) (EApp (EVar "Ok") (ERecordCreate "PackagePlan" ((fa "bindings" (EApp (EApp (EMethodRef "map") (EVar "snd")) (EApp (EVar "M.entries") (EVar "bindings")))) (fa "methods" (EVar "methods")) (fa "initializers" (EApp (EApp (EMethodRef "map") (ELam ((PVar "row")) (EFieldAccess (EVar "row") "module"))) (EApp (EVar "initialisedModules") (EFieldAccess (EVar "emission") "globalInit"))))))))))))))
+(DTypeSig false "targetDefects" (TyFun (TyCon "EmitPlan") (TyApp (TyCon "List") (TyCon "String"))))
+(DFunDef false "targetDefects" ((PVar "emission")) (EMatch (EFieldAccess (EVar "emission") "target") (arm (PCon "LlvmBackend") () (EMatch (EFieldAccess (EVar "emission") "wasmOnlyReach") (arm (PCon "None") () (EListLit)) (arm (PCon "Some" PWild) () (EListLit (ELit (LString "package: a reach-filtered plan cannot describe the complete graph")))))) (arm PWild () (EListLit (ELit (LString "package: native exports require an LLVM emit plan"))))))
+(DTypeSig false "bindingRows" (TyFun (TyCon "DeclFacts") (TyFun (TyApp (TyCon "List") (TyCon "CBind")) (TyFun (TyApp (TyApp (TyCon "M.Map") (TyTuple (TyCon "String") (TyCon "String"))) (TyCon "PackageBinding")) (TyApp (TyApp (TyCon "Result") (TyApp (TyCon "List") (TyCon "String"))) (TyApp (TyApp (TyCon "M.Map") (TyTuple (TyCon "String") (TyCon "String"))) (TyCon "PackageBinding")))))))
+(DFunDef false "bindingRows" (PWild (PList) (PVar "rows")) (EApp (EVar "Ok") (EVar "rows")))
+(DFunDef false "bindingRows" ((PVar "facts") (PCons (PCon "CBind" (PVar "coreName") (PVar "clauses") PWild PWild) (PVar "rest")) (PVar "rows")) (EIf (EBinOp "==" (EVar "coreName") (ELit (LString "main"))) (EApp (EApp (EApp (EVar "bindingRows") (EVar "facts")) (EVar "rest")) (EVar "rows")) (ELet false (PVar "origin") (EApp (EApp (EVar "$core.andThen") (EFieldAccess (EVar "facts") "factSymbolOrigins")) (ELam ((PVar "origins")) (EApp (EApp (EVar "omLookup") (EVar "coreName")) (EFieldAccess (EVar "origins") "functions")))) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "bindingKind") (EVar "coreName")) (EVar "clauses"))) (ELam ((PVar "kind")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "bindingIdentity") (EVar "coreName")) (EVar "kind")) (EVar "origin"))) (ELam ((PVar "identity")) (EMatch (EVar "identity") (arm (PCon "None") () (EApp (EApp (EApp (EVar "bindingRows") (EVar "facts")) (EVar "rest")) (EVar "rows"))) (arm (PCon "Some" (PTuple (PVar "owner") (PVar "name"))) () (EBlock (DoLet false false (PVar "key") (ETuple (EVar "owner") (EVar "name"))) (DoExpr (EIf (EApp (EApp (EVar "M.has") (EVar "key")) (EVar "rows")) (EApp (EVar "Err") (EListLit (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "package: duplicate export `")) (EApp (EVar "$core.display") (EVar "owner"))) (ELit (LString "."))) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "`"))))) (EApp (EApp (EApp (EVar "bindingRows") (EVar "facts")) (EVar "rest")) (EApp (EApp (EApp (EVar "M.set") (EVar "key")) (EApp (EApp (EApp (EApp (EVar "PackageBinding") (EVar "owner")) (EVar "name")) (EVar "coreName")) (EVar "kind"))) (EVar "rows")))))))))))))))
+(DTypeSig false "bindingIdentity" (TyFun (TyCon "String") (TyFun (TyCon "PackageBindingKind") (TyFun (TyApp (TyCon "Option") (TyCon "SymbolOrigin")) (TyApp (TyApp (TyCon "Result") (TyApp (TyCon "List") (TyCon "String"))) (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyCon "String"))))))))
+(DFunDef false "bindingIdentity" (PWild (PCon "PackageGlobal") (PCon "Some" (PCon "ModuleOrigin" PWild (PLit (LString "main"))))) (EApp (EVar "Ok") (EVar "None")))
+(DFunDef false "bindingIdentity" (PWild (PCon "PackageFunction" PWild) (PCon "Some" (PCon "GeneratedOrigin" PWild PWild))) (EApp (EVar "Ok") (EVar "None")))
+(DFunDef false "bindingIdentity" ((PVar "coreName") PWild (PCon "Some" (PCon "ModuleOrigin" (PVar "owner") (PVar "name")))) (EIf (EBinOp "||" (EBinOp "||" (EBinOp "==" (EVar "owner") (ELit (LString ""))) (EBinOp "==" (EVar "name") (ELit (LString "")))) (EBinOp "==" (EVar "coreName") (ELit (LString "")))) (EApp (EVar "Err") (EListLit (EBinOp "++" (EBinOp "++" (ELit (LString "package: empty binding identity for `")) (EApp (EVar "$core.display") (EVar "coreName"))) (ELit (LString "`"))))) (EApp (EVar "Ok") (EApp (EVar "Some") (ETuple (EVar "owner") (EVar "name"))))))
+(DFunDef false "bindingIdentity" ((PVar "coreName") PWild PWild) (EApp (EVar "Err") (EListLit (EBinOp "++" (EBinOp "++" (ELit (LString "package: binding `")) (EApp (EVar "$core.display") (EVar "coreName"))) (ELit (LString "` has no declaring module"))))))
+(DTypeSig false "bindingKind" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "CClause")) (TyApp (TyApp (TyCon "Result") (TyApp (TyCon "List") (TyCon "String"))) (TyCon "PackageBindingKind")))))
+(DFunDef false "bindingKind" ((PVar "name") (PList)) (EApp (EVar "Err") (EListLit (EBinOp "++" (EBinOp "++" (ELit (LString "package: binding `")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "` has no clauses"))))))
+(DFunDef false "bindingKind" (PWild (PList (PCon "CClause" (PList) PWild))) (EApp (EVar "Ok") (EVar "PackageGlobal")))
+(DFunDef false "bindingKind" ((PVar "name") (PCons (PCon "CClause" (PVar "parameters") PWild) (PVar "rest"))) (EBlock (DoLet false false (PVar "arity") (EApp (EMethodRef "length") (EVar "parameters"))) (DoExpr (EIf (EBinOp "&&" (EBinOp ">" (EVar "arity") (ELit (LInt 0))) (EApp (EApp (EDictApp "all") (ELam ((PVar "clause")) (EMatch (EVar "clause") (arm (PCon "CClause" (PVar "other") PWild) () (EBinOp "==" (EApp (EMethodRef "length") (EVar "other")) (EVar "arity")))))) (EVar "rest"))) (EApp (EVar "Ok") (EApp (EVar "PackageFunction") (EVar "arity"))) (EApp (EVar "Err") (EListLit (EBinOp "++" (EBinOp "++" (ELit (LString "package: inconsistent physical arity for `")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "`")))))))))
+(DTypeSig true "validatePackagePlan" (TyFun (TyCon "EmitPlan") (TyFun (TyCon "CProgram") (TyFun (TyCon "PackagePlan") (TyApp (TyCon "List") (TyCon "String"))))))
+(DFunDef false "validatePackagePlan" ((PVar "emission") (PVar "program") (PVar "candidate")) (EMatch (EApp (EApp (EVar "planPackage") (EVar "emission")) (EVar "program")) (arm (PCon "Err" (PVar "defects")) () (EVar "defects")) (arm (PCon "Ok" (PVar "expected")) () (EBinOp "++" (EBinOp "++" (EIf (EBinOp "==" (EFieldAccess (EVar "candidate") "bindings") (EFieldAccess (EVar "expected") "bindings")) (EListLit) (EListLit (ELit (LString "package: binding exports disagree with Core")))) (EIf (EBinOp "==" (EFieldAccess (EVar "candidate") "methods") (EFieldAccess (EVar "expected") "methods")) (EListLit) (EListLit (ELit (LString "package: method exports disagree with impl groups"))))) (EIf (EBinOp "==" (EFieldAccess (EVar "candidate") "initializers") (EFieldAccess (EVar "expected") "initializers")) (EListLit) (EListLit (ELit (LString "package: initializer order disagrees with the global plan"))))))))
