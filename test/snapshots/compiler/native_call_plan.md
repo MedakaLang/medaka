@@ -1,0 +1,330 @@
+# META
+source_lines=206
+stages=DESUGAR,MARK
+# SOURCE
+import backend.extern_catalog.{
+  ExternRow, Disposition(..), LlvmFamily(..), catalogRows, rowName, rowLlvm
+}
+import backend.llvm_preamble.{runtimeDecls}
+import backend.runtime_c_abi.{AbiType(..), RuntimeAbiRow, runtimeAbiRows}
+import types.runtime_abi_data as R
+import types.runtime_abi_types.{CallableShape}
+import map as M
+import list.{zip}
+
+public export data NativeArgument =
+  | PassWord
+  | StringList
+  | UntagInt
+  | UnboxFloat
+  deriving (Eq, Debug)
+public export data NativeResult =
+  | ReturnWord
+  | TagInt
+  | BoxFloat
+  | ReturnUnit
+  deriving (Eq, Debug)
+public export data NativeCallSpec = NativeCallSpec {
+  key : String,
+  arguments : List NativeArgument,
+  result : NativeResult,
+} deriving (Eq, Debug)
+public export data NativeCall = NativeCall {
+  key : String,
+  symbol : String,
+  arguments : List NativeArgument,
+  result : NativeResult,
+  shape : CallableShape,
+} deriving (Eq, Debug)
+public export data NativeCallFault =
+  NativeCallFault String String
+  deriving (Eq, Debug, Display)
+
+nativeSpec : String -> List NativeArgument -> NativeResult -> NativeCallSpec
+nativeSpec key arguments result = NativeCallSpec {
+  key = key,
+  arguments = arguments,
+  result = result,
+}
+
+-- Admitted leaves neither call a closure nor borrow a native static object.
+-- The catalog owns symbols; this table owns only word-to-C conversions.
+export
+nativeCallSpecs : List NativeCallSpec
+nativeCallSpecs =
+  [
+      nativeSpec "intToString" [PassWord] ReturnWord,
+      nativeSpec "stringConcat" [StringList] ReturnWord,
+      nativeSpec "stringReverse" [PassWord] ReturnWord,
+      nativeSpec "stringJoin" [PassWord, StringList] ReturnWord,
+      nativeSpec "stringStartsWith" [PassWord, PassWord] TagInt,
+      nativeSpec "stringEndsWith" [PassWord, PassWord] TagInt,
+      nativeSpec "stringCountOccurrences" [PassWord, PassWord] TagInt,
+      nativeSpec "floatToString" [UnboxFloat] ReturnWord,
+      nativeSpec "floatToFixed" [UntagInt, UnboxFloat] ReturnWord,
+      nativeSpec "intBitsToFloat" [UntagInt] ReturnWord,
+      nativeSpec "bytesToFloat64" [PassWord, UntagInt] ReturnWord,
+      nativeSpec "floatToBytes64" [UnboxFloat] ReturnWord,
+      nativeSpec "floatRem" [UnboxFloat, UnboxFloat] BoxFloat,
+      nativeSpec "arrayMake" [PassWord, PassWord] ReturnWord,
+      nativeSpec "arrayCopy" [PassWord] ReturnWord,
+      nativeSpec "arrayFromList" [PassWord] ReturnWord,
+      nativeSpec
+        "arrayBlit"
+        [PassWord, PassWord, PassWord, PassWord, PassWord]
+        ReturnUnit,
+      nativeSpec "arrayFill" [PassWord, PassWord] ReturnUnit,
+    ]
+    ++ map
+      (name => nativeSpec name [UnboxFloat] BoxFloat)
+      [
+        "sqrt", "cbrt", "exp", "log", "log2", "log10", "sin", "cos", "tan",
+        "asin", "acos", "atan", "sinh", "cosh", "tanh", "floor", "ceil",
+        "round", "trunc"
+      ]
+    ++ map
+      (name => nativeSpec name [UnboxFloat, UnboxFloat] BoxFloat)
+      ["pow", "atan2", "hypot"]
+
+export
+nativeArgumentType : NativeArgument -> AbiType
+nativeArgumentType UnboxFloat = AbiDouble
+nativeArgumentType _ = AbiWord
+
+export
+nativeResultType : NativeResult -> AbiType
+nativeResultType BoxFloat = AbiDouble
+nativeResultType ReturnUnit = AbiVoid
+nativeResultType _ = AbiWord
+
+argumentMatches : (NativeArgument, String) -> Bool
+argumentMatches (UntagInt, head) = head == "Int"
+argumentMatches (UnboxFloat, head) = head == "Float"
+argumentMatches (StringList, head) = head == "List"
+argumentMatches (PassWord, head) = head /= ""
+
+resultMatches : NativeResult -> String -> Bool
+resultMatches BoxFloat head = head == "Float"
+resultMatches ReturnUnit head = head == "Unit"
+resultMatches TagInt head = head == "Int" || head == "Bool" || head == "Char"
+resultMatches ReturnWord head = head /= "" && head /= "Unit"
+
+require : String -> Bool -> String -> Result NativeCallFault Unit
+require key valid reason =
+  if valid then Ok () else Err (NativeCallFault key reason)
+
+uniqueIndex : String ->
+  List (String, a) ->
+  Result NativeCallFault (M.Map String a)
+uniqueIndex reason pairs = go empty pairs
+  where
+    go index [] = Ok index
+    go index ((key, value) :: rest) =
+      if M.has key index then
+        Err (NativeCallFault key reason)
+      else
+        go (M.set key value index) rest
+
+export
+buildNativeCalls : List NativeCallSpec ->
+  List ExternRow ->
+  List RuntimeAbiRow ->
+  List (String, CallableShape) ->
+  Result NativeCallFault (List NativeCall)
+buildNativeCalls specs catalog prototypes shapes = do
+  rows <- uniqueIndex
+    "duplicate extern catalog row"
+    (map (row => (rowName row, row)) catalog)
+  abi <- uniqueIndex
+    "duplicate C prototype"
+    (map (row => ((row : RuntimeAbiRow).name, row)) prototypes)
+  source <- uniqueIndex "duplicate source callable shape" shapes
+  checkSpecs rows abi source specs
+
+checkSpecs : M.Map String ExternRow ->
+  M.Map String RuntimeAbiRow ->
+  M.Map String CallableShape ->
+  List NativeCallSpec ->
+  Result NativeCallFault (List NativeCall)
+checkSpecs rows abi source specs = go empty specs
+  where
+    go _ [] = Ok []
+    go seen (raw :: rest) = do
+      let spec : NativeCallSpec = raw
+      require spec.key (not (M.has spec.key seen)) "duplicate native call plan"
+      row <- match M.get spec.key rows
+        Some row => Ok row
+        None => Err (NativeCallFault spec.key "missing extern catalog row")
+      symbol <- match rowLlvm row
+        CSymbol (LlvmStr | LlvmNum | LlvmArrLeaf) symbol => Ok symbol
+        _ =>
+          Err (NativeCallFault spec.key "extern is not an admitted native leaf")
+      shape <- match M.get spec.key source
+        Some shape => Ok shape
+        None => Err (NativeCallFault spec.key "missing source callable shape")
+      prototype <- match M.get symbol abi
+        Some prototype => Ok prototype
+        None => Err (NativeCallFault spec.key "missing C prototype")
+      require
+        spec.key
+        (shape.writtenValueArity == shape.loweredCoreArity
+          && shape.loweredCoreArity == length spec.arguments
+          && length shape.parameterHeads == length spec.arguments)
+        "native call arity mismatch"
+      require
+        spec.key
+        (all argumentMatches (zip spec.arguments shape.parameterHeads)
+          && resultMatches spec.result shape.resultHead)
+        "native conversion disagrees with source type"
+      require
+        spec.key
+        (not prototype.noReturn
+          && prototype.parameters == map nativeArgumentType spec.arguments
+          && prototype.result == nativeResultType spec.result)
+        "native conversion disagrees with C prototype"
+      let call = NativeCall {
+        key = spec.key,
+        symbol = symbol,
+        arguments = spec.arguments,
+        result = spec.result,
+        shape = shape,
+      }
+      map (call :: _) (go (M.set spec.key () seen) rest)
+
+export
+nativeCalls : Result NativeCallFault (List NativeCall)
+nativeCalls = do
+  prototypes <- match runtimeAbiRows runtimeDecls
+    Ok rows => Ok rows
+    Err error => Err (NativeCallFault "runtime" (display error))
+  buildNativeCalls nativeCallSpecs catalogRows prototypes R.runtimeAbiRows
+
+nativeIndex : Result NativeCallFault (M.Map String NativeCall)
+nativeIndex =
+  map
+    (calls => M.fromList (map (call => ((call : NativeCall).key, call)) calls))
+    nativeCalls
+
+export
+nativeCall : String -> Result NativeCallFault (Option NativeCall)
+nativeCall key = map (M.get key) nativeIndex
+# DESUGAR
+(DUse false (UseAlias ("core") "$core"))
+(DUse false (UseGroup ("backend" "extern_catalog") ((mem "ExternRow" false) (mem "Disposition" true) (mem "LlvmFamily" true) (mem "catalogRows" false) (mem "rowName" false) (mem "rowLlvm" false))))
+(DUse false (UseGroup ("backend" "llvm_preamble") ((mem "runtimeDecls" false))))
+(DUse false (UseGroup ("backend" "runtime_c_abi") ((mem "AbiType" true) (mem "RuntimeAbiRow" false) (mem "runtimeAbiRows" false))))
+(DUse false (UseAlias ("types" "runtime_abi_data") "R"))
+(DUse false (UseGroup ("types" "runtime_abi_types") ((mem "CallableShape" false))))
+(DUse false (UseAlias ("map") "M"))
+(DUse false (UseGroup ("list") ((mem "zip" false))))
+(DData Public "NativeArgument" () ((variant "PassWord" (ConPos)) (variant "StringList" (ConPos)) (variant "UntagInt" (ConPos)) (variant "UnboxFloat" (ConPos))) ())
+(DImpl true "Eq" ((TyCon "NativeArgument")) () ((im "eq" ((PVar "__x") (PVar "__y")) (EMatch (ETuple (EVar "__x") (EVar "__y")) (arm (PTuple (PCon "PassWord") (PCon "PassWord")) () (EVar "True")) (arm (PTuple (PCon "StringList") (PCon "StringList")) () (EVar "True")) (arm (PTuple (PCon "UntagInt") (PCon "UntagInt")) () (EVar "True")) (arm (PTuple (PCon "UnboxFloat") (PCon "UnboxFloat")) () (EVar "True")) (arm (PTuple PWild PWild) () (EVar "False"))))))
+(DImpl true "Debug" ((TyCon "NativeArgument")) () ((im "debug" ((PVar "__x")) (EMatch (EVar "__x") (arm (PCon "PassWord") () (ELit (LString "PassWord"))) (arm (PCon "StringList") () (ELit (LString "StringList"))) (arm (PCon "UntagInt") () (ELit (LString "UntagInt"))) (arm (PCon "UnboxFloat") () (ELit (LString "UnboxFloat")))))))
+(DData Public "NativeResult" () ((variant "ReturnWord" (ConPos)) (variant "TagInt" (ConPos)) (variant "BoxFloat" (ConPos)) (variant "ReturnUnit" (ConPos))) ())
+(DImpl true "Eq" ((TyCon "NativeResult")) () ((im "eq" ((PVar "__x") (PVar "__y")) (EMatch (ETuple (EVar "__x") (EVar "__y")) (arm (PTuple (PCon "ReturnWord") (PCon "ReturnWord")) () (EVar "True")) (arm (PTuple (PCon "TagInt") (PCon "TagInt")) () (EVar "True")) (arm (PTuple (PCon "BoxFloat") (PCon "BoxFloat")) () (EVar "True")) (arm (PTuple (PCon "ReturnUnit") (PCon "ReturnUnit")) () (EVar "True")) (arm (PTuple PWild PWild) () (EVar "False"))))))
+(DImpl true "Debug" ((TyCon "NativeResult")) () ((im "debug" ((PVar "__x")) (EMatch (EVar "__x") (arm (PCon "ReturnWord") () (ELit (LString "ReturnWord"))) (arm (PCon "TagInt") () (ELit (LString "TagInt"))) (arm (PCon "BoxFloat") () (ELit (LString "BoxFloat"))) (arm (PCon "ReturnUnit") () (ELit (LString "ReturnUnit")))))))
+(DData Public "NativeCallSpec" () ((variant "NativeCallSpec" (ConNamed (field "key" (TyCon "String")) (field "arguments" (TyApp (TyCon "List") (TyCon "NativeArgument"))) (field "result" (TyCon "NativeResult"))))) ())
+(DImpl true "Eq" ((TyCon "NativeCallSpec")) () ((im "eq" ((PVar "__x") (PVar "__y")) (EMatch (ETuple (EVar "__x") (EVar "__y")) (arm (PTuple (PRec "NativeCallSpec" ((rf "key" (PVar "__a0")) (rf "arguments" (PVar "__a1")) (rf "result" (PVar "__a2"))) false) (PRec "NativeCallSpec" ((rf "key" (PVar "__b0")) (rf "arguments" (PVar "__b1")) (rf "result" (PVar "__b2"))) false)) () (EBinOp "&&" (EBinOp "&&" (EApp (EApp (EVar "$core.eq") (EVar "__a0")) (EVar "__b0")) (EApp (EApp (EVar "$core.eq") (EVar "__a1")) (EVar "__b1"))) (EApp (EApp (EVar "$core.eq") (EVar "__a2")) (EVar "__b2"))))))))
+(DImpl true "Debug" ((TyCon "NativeCallSpec")) () ((im "debug" ((PVar "__x")) (EMatch (EVar "__x") (arm (PRec "NativeCallSpec" ((rf "key" (PVar "__a0")) (rf "arguments" (PVar "__a1")) (rf "result" (PVar "__a2"))) false) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "NativeCallSpec {")) (ELit (LString " key = "))) (EApp (EVar "$core.debug") (EVar "__a0"))) (ELit (LString ", arguments = "))) (EApp (EVar "$core.debug") (EVar "__a1"))) (ELit (LString ", result = "))) (EApp (EVar "$core.debug") (EVar "__a2"))) (ELit (LString " }"))))))))
+(DData Public "NativeCall" () ((variant "NativeCall" (ConNamed (field "key" (TyCon "String")) (field "symbol" (TyCon "String")) (field "arguments" (TyApp (TyCon "List") (TyCon "NativeArgument"))) (field "result" (TyCon "NativeResult")) (field "shape" (TyCon "CallableShape"))))) ())
+(DImpl true "Eq" ((TyCon "NativeCall")) () ((im "eq" ((PVar "__x") (PVar "__y")) (EMatch (ETuple (EVar "__x") (EVar "__y")) (arm (PTuple (PRec "NativeCall" ((rf "key" (PVar "__a0")) (rf "symbol" (PVar "__a1")) (rf "arguments" (PVar "__a2")) (rf "result" (PVar "__a3")) (rf "shape" (PVar "__a4"))) false) (PRec "NativeCall" ((rf "key" (PVar "__b0")) (rf "symbol" (PVar "__b1")) (rf "arguments" (PVar "__b2")) (rf "result" (PVar "__b3")) (rf "shape" (PVar "__b4"))) false)) () (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EApp (EApp (EVar "$core.eq") (EVar "__a0")) (EVar "__b0")) (EApp (EApp (EVar "$core.eq") (EVar "__a1")) (EVar "__b1"))) (EApp (EApp (EVar "$core.eq") (EVar "__a2")) (EVar "__b2"))) (EApp (EApp (EVar "$core.eq") (EVar "__a3")) (EVar "__b3"))) (EApp (EApp (EVar "$core.eq") (EVar "__a4")) (EVar "__b4"))))))))
+(DImpl true "Debug" ((TyCon "NativeCall")) () ((im "debug" ((PVar "__x")) (EMatch (EVar "__x") (arm (PRec "NativeCall" ((rf "key" (PVar "__a0")) (rf "symbol" (PVar "__a1")) (rf "arguments" (PVar "__a2")) (rf "result" (PVar "__a3")) (rf "shape" (PVar "__a4"))) false) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "NativeCall {")) (ELit (LString " key = "))) (EApp (EVar "$core.debug") (EVar "__a0"))) (ELit (LString ", symbol = "))) (EApp (EVar "$core.debug") (EVar "__a1"))) (ELit (LString ", arguments = "))) (EApp (EVar "$core.debug") (EVar "__a2"))) (ELit (LString ", result = "))) (EApp (EVar "$core.debug") (EVar "__a3"))) (ELit (LString ", shape = "))) (EApp (EVar "$core.debug") (EVar "__a4"))) (ELit (LString " }"))))))))
+(DData Public "NativeCallFault" () ((variant "NativeCallFault" (ConPos (TyCon "String") (TyCon "String")))) ())
+(DImpl true "Eq" ((TyCon "NativeCallFault")) () ((im "eq" ((PVar "__x") (PVar "__y")) (EMatch (ETuple (EVar "__x") (EVar "__y")) (arm (PTuple (PCon "NativeCallFault" (PVar "__a0") (PVar "__a1")) (PCon "NativeCallFault" (PVar "__b0") (PVar "__b1"))) () (EBinOp "&&" (EApp (EApp (EVar "$core.eq") (EVar "__a0")) (EVar "__b0")) (EApp (EApp (EVar "$core.eq") (EVar "__a1")) (EVar "__b1"))))))))
+(DImpl true "Debug" ((TyCon "NativeCallFault")) () ((im "debug" ((PVar "__x")) (EMatch (EVar "__x") (arm (PCon "NativeCallFault" (PVar "__a0") (PVar "__a1")) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "NativeCallFault ")) (EApp (EVar "$core.derivedShowWrap") (EApp (EVar "$core.debug") (EVar "__a0")))) (ELit (LString " "))) (EApp (EVar "$core.derivedShowWrap") (EApp (EVar "$core.debug") (EVar "__a1")))))))))
+(DImpl true "Display" ((TyCon "NativeCallFault")) () ((im "display" ((PVar "__x")) (EMatch (EVar "__x") (arm (PCon "NativeCallFault" (PVar "__a0") (PVar "__a1")) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "NativeCallFault ")) (EApp (EVar "$core.derivedShowWrap") (EApp (EVar "$core.display") (EVar "__a0")))) (ELit (LString " "))) (EApp (EVar "$core.derivedShowWrap") (EApp (EVar "$core.display") (EVar "__a1")))))))))
+(DTypeSig false "nativeSpec" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "NativeArgument")) (TyFun (TyCon "NativeResult") (TyCon "NativeCallSpec")))))
+(DFunDef false "nativeSpec" ((PVar "key") (PVar "arguments") (PVar "result")) (ERecordCreate "NativeCallSpec" ((fa "key" (EVar "key")) (fa "arguments" (EVar "arguments")) (fa "result" (EVar "result")))))
+(DTypeSig true "nativeCallSpecs" (TyApp (TyCon "List") (TyCon "NativeCallSpec")))
+(DFunDef false "nativeCallSpecs" () (EBinOp "++" (EBinOp "++" (EListLit (EApp (EApp (EApp (EVar "nativeSpec") (ELit (LString "intToString"))) (EListLit (EVar "PassWord"))) (EVar "ReturnWord")) (EApp (EApp (EApp (EVar "nativeSpec") (ELit (LString "stringConcat"))) (EListLit (EVar "StringList"))) (EVar "ReturnWord")) (EApp (EApp (EApp (EVar "nativeSpec") (ELit (LString "stringReverse"))) (EListLit (EVar "PassWord"))) (EVar "ReturnWord")) (EApp (EApp (EApp (EVar "nativeSpec") (ELit (LString "stringJoin"))) (EListLit (EVar "PassWord") (EVar "StringList"))) (EVar "ReturnWord")) (EApp (EApp (EApp (EVar "nativeSpec") (ELit (LString "stringStartsWith"))) (EListLit (EVar "PassWord") (EVar "PassWord"))) (EVar "TagInt")) (EApp (EApp (EApp (EVar "nativeSpec") (ELit (LString "stringEndsWith"))) (EListLit (EVar "PassWord") (EVar "PassWord"))) (EVar "TagInt")) (EApp (EApp (EApp (EVar "nativeSpec") (ELit (LString "stringCountOccurrences"))) (EListLit (EVar "PassWord") (EVar "PassWord"))) (EVar "TagInt")) (EApp (EApp (EApp (EVar "nativeSpec") (ELit (LString "floatToString"))) (EListLit (EVar "UnboxFloat"))) (EVar "ReturnWord")) (EApp (EApp (EApp (EVar "nativeSpec") (ELit (LString "floatToFixed"))) (EListLit (EVar "UntagInt") (EVar "UnboxFloat"))) (EVar "ReturnWord")) (EApp (EApp (EApp (EVar "nativeSpec") (ELit (LString "intBitsToFloat"))) (EListLit (EVar "UntagInt"))) (EVar "ReturnWord")) (EApp (EApp (EApp (EVar "nativeSpec") (ELit (LString "bytesToFloat64"))) (EListLit (EVar "PassWord") (EVar "UntagInt"))) (EVar "ReturnWord")) (EApp (EApp (EApp (EVar "nativeSpec") (ELit (LString "floatToBytes64"))) (EListLit (EVar "UnboxFloat"))) (EVar "ReturnWord")) (EApp (EApp (EApp (EVar "nativeSpec") (ELit (LString "floatRem"))) (EListLit (EVar "UnboxFloat") (EVar "UnboxFloat"))) (EVar "BoxFloat")) (EApp (EApp (EApp (EVar "nativeSpec") (ELit (LString "arrayMake"))) (EListLit (EVar "PassWord") (EVar "PassWord"))) (EVar "ReturnWord")) (EApp (EApp (EApp (EVar "nativeSpec") (ELit (LString "arrayCopy"))) (EListLit (EVar "PassWord"))) (EVar "ReturnWord")) (EApp (EApp (EApp (EVar "nativeSpec") (ELit (LString "arrayFromList"))) (EListLit (EVar "PassWord"))) (EVar "ReturnWord")) (EApp (EApp (EApp (EVar "nativeSpec") (ELit (LString "arrayBlit"))) (EListLit (EVar "PassWord") (EVar "PassWord") (EVar "PassWord") (EVar "PassWord") (EVar "PassWord"))) (EVar "ReturnUnit")) (EApp (EApp (EApp (EVar "nativeSpec") (ELit (LString "arrayFill"))) (EListLit (EVar "PassWord") (EVar "PassWord"))) (EVar "ReturnUnit"))) (EApp (EApp (EVar "map") (ELam ((PVar "name")) (EApp (EApp (EApp (EVar "nativeSpec") (EVar "name")) (EListLit (EVar "UnboxFloat"))) (EVar "BoxFloat")))) (EListLit (ELit (LString "sqrt")) (ELit (LString "cbrt")) (ELit (LString "exp")) (ELit (LString "log")) (ELit (LString "log2")) (ELit (LString "log10")) (ELit (LString "sin")) (ELit (LString "cos")) (ELit (LString "tan")) (ELit (LString "asin")) (ELit (LString "acos")) (ELit (LString "atan")) (ELit (LString "sinh")) (ELit (LString "cosh")) (ELit (LString "tanh")) (ELit (LString "floor")) (ELit (LString "ceil")) (ELit (LString "round")) (ELit (LString "trunc"))))) (EApp (EApp (EVar "map") (ELam ((PVar "name")) (EApp (EApp (EApp (EVar "nativeSpec") (EVar "name")) (EListLit (EVar "UnboxFloat") (EVar "UnboxFloat"))) (EVar "BoxFloat")))) (EListLit (ELit (LString "pow")) (ELit (LString "atan2")) (ELit (LString "hypot"))))))
+(DTypeSig true "nativeArgumentType" (TyFun (TyCon "NativeArgument") (TyCon "AbiType")))
+(DFunDef false "nativeArgumentType" ((PCon "UnboxFloat")) (EVar "AbiDouble"))
+(DFunDef false "nativeArgumentType" (PWild) (EVar "AbiWord"))
+(DTypeSig true "nativeResultType" (TyFun (TyCon "NativeResult") (TyCon "AbiType")))
+(DFunDef false "nativeResultType" ((PCon "BoxFloat")) (EVar "AbiDouble"))
+(DFunDef false "nativeResultType" ((PCon "ReturnUnit")) (EVar "AbiVoid"))
+(DFunDef false "nativeResultType" (PWild) (EVar "AbiWord"))
+(DTypeSig false "argumentMatches" (TyFun (TyTuple (TyCon "NativeArgument") (TyCon "String")) (TyCon "Bool")))
+(DFunDef false "argumentMatches" ((PTuple (PCon "UntagInt") (PVar "head"))) (EBinOp "==" (EVar "head") (ELit (LString "Int"))))
+(DFunDef false "argumentMatches" ((PTuple (PCon "UnboxFloat") (PVar "head"))) (EBinOp "==" (EVar "head") (ELit (LString "Float"))))
+(DFunDef false "argumentMatches" ((PTuple (PCon "StringList") (PVar "head"))) (EBinOp "==" (EVar "head") (ELit (LString "List"))))
+(DFunDef false "argumentMatches" ((PTuple (PCon "PassWord") (PVar "head"))) (EBinOp "/=" (EVar "head") (ELit (LString ""))))
+(DTypeSig false "resultMatches" (TyFun (TyCon "NativeResult") (TyFun (TyCon "String") (TyCon "Bool"))))
+(DFunDef false "resultMatches" ((PCon "BoxFloat") (PVar "head")) (EBinOp "==" (EVar "head") (ELit (LString "Float"))))
+(DFunDef false "resultMatches" ((PCon "ReturnUnit") (PVar "head")) (EBinOp "==" (EVar "head") (ELit (LString "Unit"))))
+(DFunDef false "resultMatches" ((PCon "TagInt") (PVar "head")) (EBinOp "||" (EBinOp "||" (EBinOp "==" (EVar "head") (ELit (LString "Int"))) (EBinOp "==" (EVar "head") (ELit (LString "Bool")))) (EBinOp "==" (EVar "head") (ELit (LString "Char")))))
+(DFunDef false "resultMatches" ((PCon "ReturnWord") (PVar "head")) (EBinOp "&&" (EBinOp "/=" (EVar "head") (ELit (LString ""))) (EBinOp "/=" (EVar "head") (ELit (LString "Unit")))))
+(DTypeSig false "require" (TyFun (TyCon "String") (TyFun (TyCon "Bool") (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "NativeCallFault")) (TyCon "Unit"))))))
+(DFunDef false "require" ((PVar "key") (PVar "valid") (PVar "reason")) (EIf (EVar "valid") (EApp (EVar "Ok") (ELit LUnit)) (EApp (EVar "Err") (EApp (EApp (EVar "NativeCallFault") (EVar "key")) (EVar "reason")))))
+(DTypeSig false "uniqueIndex" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyVar "a"))) (TyApp (TyApp (TyCon "Result") (TyCon "NativeCallFault")) (TyApp (TyApp (TyCon "M.Map") (TyCon "String")) (TyVar "a"))))))
+(DFunDef false "uniqueIndex" ((PVar "reason") (PVar "pairs")) (ELetGroup ((lgb "go" (clause ((PVar "index") (PList)) (EApp (EVar "Ok") (EVar "index"))) (clause ((PVar "index") (PCons (PTuple (PVar "key") (PVar "value")) (PVar "rest"))) (EIf (EApp (EApp (EVar "M.has") (EVar "key")) (EVar "index")) (EApp (EVar "Err") (EApp (EApp (EVar "NativeCallFault") (EVar "key")) (EVar "reason"))) (EApp (EApp (EVar "go") (EApp (EApp (EApp (EVar "M.set") (EVar "key")) (EVar "value")) (EVar "index"))) (EVar "rest")))))) (EApp (EApp (EVar "go") (EVar "empty")) (EVar "pairs"))))
+(DTypeSig true "buildNativeCalls" (TyFun (TyApp (TyCon "List") (TyCon "NativeCallSpec")) (TyFun (TyApp (TyCon "List") (TyCon "ExternRow")) (TyFun (TyApp (TyCon "List") (TyCon "RuntimeAbiRow")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "CallableShape"))) (TyApp (TyApp (TyCon "Result") (TyCon "NativeCallFault")) (TyApp (TyCon "List") (TyCon "NativeCall"))))))))
+(DFunDef false "buildNativeCalls" ((PVar "specs") (PVar "catalog") (PVar "prototypes") (PVar "shapes")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "uniqueIndex") (ELit (LString "duplicate extern catalog row"))) (EApp (EApp (EVar "map") (ELam ((PVar "row")) (ETuple (EApp (EVar "rowName") (EVar "row")) (EVar "row")))) (EVar "catalog")))) (ELam ((PVar "rows")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "uniqueIndex") (ELit (LString "duplicate C prototype"))) (EApp (EApp (EVar "map") (ELam ((PVar "row")) (ETuple (EFieldAccess (EAnnot (EVar "row") (TyCon "RuntimeAbiRow")) "name") (EVar "row")))) (EVar "prototypes")))) (ELam ((PVar "abi")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "uniqueIndex") (ELit (LString "duplicate source callable shape"))) (EVar "shapes"))) (ELam ((PVar "source")) (EApp (EApp (EApp (EApp (EVar "checkSpecs") (EVar "rows")) (EVar "abi")) (EVar "source")) (EVar "specs")))))))))
+(DTypeSig false "checkSpecs" (TyFun (TyApp (TyApp (TyCon "M.Map") (TyCon "String")) (TyCon "ExternRow")) (TyFun (TyApp (TyApp (TyCon "M.Map") (TyCon "String")) (TyCon "RuntimeAbiRow")) (TyFun (TyApp (TyApp (TyCon "M.Map") (TyCon "String")) (TyCon "CallableShape")) (TyFun (TyApp (TyCon "List") (TyCon "NativeCallSpec")) (TyApp (TyApp (TyCon "Result") (TyCon "NativeCallFault")) (TyApp (TyCon "List") (TyCon "NativeCall"))))))))
+(DFunDef false "checkSpecs" ((PVar "rows") (PVar "abi") (PVar "source") (PVar "specs")) (ELetGroup ((lgb "go" (clause (PWild (PList)) (EApp (EVar "Ok") (EListLit))) (clause ((PVar "seen") (PCons (PVar "raw") (PVar "rest"))) (ELet false (PVar "spec") (EAnnot (EVar "raw") (TyCon "NativeCallSpec")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "require") (EFieldAccess (EVar "spec") "key")) (EApp (EVar "not") (EApp (EApp (EVar "M.has") (EFieldAccess (EVar "spec") "key")) (EVar "seen")))) (ELit (LString "duplicate native call plan")))) (ELam (PWild) (EApp (EApp (EVar "$core.andThen") (EMatch (EApp (EApp (EVar "M.get") (EFieldAccess (EVar "spec") "key")) (EVar "rows")) (arm (PCon "Some" (PVar "row")) () (EApp (EVar "Ok") (EVar "row"))) (arm (PCon "None") () (EApp (EVar "Err") (EApp (EApp (EVar "NativeCallFault") (EFieldAccess (EVar "spec") "key")) (ELit (LString "missing extern catalog row"))))))) (ELam ((PVar "row")) (EApp (EApp (EVar "$core.andThen") (EMatch (EApp (EVar "rowLlvm") (EVar "row")) (arm (PCon "CSymbol" (POr (PCon "LlvmStr") (PCon "LlvmNum") (PCon "LlvmArrLeaf")) (PVar "symbol")) () (EApp (EVar "Ok") (EVar "symbol"))) (arm PWild () (EApp (EVar "Err") (EApp (EApp (EVar "NativeCallFault") (EFieldAccess (EVar "spec") "key")) (ELit (LString "extern is not an admitted native leaf"))))))) (ELam ((PVar "symbol")) (EApp (EApp (EVar "$core.andThen") (EMatch (EApp (EApp (EVar "M.get") (EFieldAccess (EVar "spec") "key")) (EVar "source")) (arm (PCon "Some" (PVar "shape")) () (EApp (EVar "Ok") (EVar "shape"))) (arm (PCon "None") () (EApp (EVar "Err") (EApp (EApp (EVar "NativeCallFault") (EFieldAccess (EVar "spec") "key")) (ELit (LString "missing source callable shape"))))))) (ELam ((PVar "shape")) (EApp (EApp (EVar "$core.andThen") (EMatch (EApp (EApp (EVar "M.get") (EVar "symbol")) (EVar "abi")) (arm (PCon "Some" (PVar "prototype")) () (EApp (EVar "Ok") (EVar "prototype"))) (arm (PCon "None") () (EApp (EVar "Err") (EApp (EApp (EVar "NativeCallFault") (EFieldAccess (EVar "spec") "key")) (ELit (LString "missing C prototype"))))))) (ELam ((PVar "prototype")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "require") (EFieldAccess (EVar "spec") "key")) (EBinOp "&&" (EBinOp "&&" (EBinOp "==" (EFieldAccess (EVar "shape") "writtenValueArity") (EFieldAccess (EVar "shape") "loweredCoreArity")) (EBinOp "==" (EFieldAccess (EVar "shape") "loweredCoreArity") (EApp (EVar "length") (EFieldAccess (EVar "spec") "arguments")))) (EBinOp "==" (EApp (EVar "length") (EFieldAccess (EVar "shape") "parameterHeads")) (EApp (EVar "length") (EFieldAccess (EVar "spec") "arguments"))))) (ELit (LString "native call arity mismatch")))) (ELam (PWild) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "require") (EFieldAccess (EVar "spec") "key")) (EBinOp "&&" (EApp (EApp (EVar "all") (EVar "argumentMatches")) (EApp (EApp (EVar "zip") (EFieldAccess (EVar "spec") "arguments")) (EFieldAccess (EVar "shape") "parameterHeads"))) (EApp (EApp (EVar "resultMatches") (EFieldAccess (EVar "spec") "result")) (EFieldAccess (EVar "shape") "resultHead")))) (ELit (LString "native conversion disagrees with source type")))) (ELam (PWild) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "require") (EFieldAccess (EVar "spec") "key")) (EBinOp "&&" (EBinOp "&&" (EApp (EVar "not") (EFieldAccess (EVar "prototype") "noReturn")) (EBinOp "==" (EFieldAccess (EVar "prototype") "parameters") (EApp (EApp (EVar "map") (EVar "nativeArgumentType")) (EFieldAccess (EVar "spec") "arguments")))) (EBinOp "==" (EFieldAccess (EVar "prototype") "result") (EApp (EVar "nativeResultType") (EFieldAccess (EVar "spec") "result"))))) (ELit (LString "native conversion disagrees with C prototype")))) (ELam (PWild) (ELet false (PVar "call") (ERecordCreate "NativeCall" ((fa "key" (EFieldAccess (EVar "spec") "key")) (fa "symbol" (EVar "symbol")) (fa "arguments" (EFieldAccess (EVar "spec") "arguments")) (fa "result" (EFieldAccess (EVar "spec") "result")) (fa "shape" (EVar "shape")))) (EApp (EApp (EVar "map") (ELam ((PVar "_s")) (EBinOp "::" (EVar "call") (EVar "_s")))) (EApp (EApp (EVar "go") (EApp (EApp (EApp (EVar "M.set") (EFieldAccess (EVar "spec") "key")) (ELit LUnit)) (EVar "seen"))) (EVar "rest")))))))))))))))))))))))) (EApp (EApp (EVar "go") (EVar "empty")) (EVar "specs"))))
+(DTypeSig true "nativeCalls" (TyApp (TyApp (TyCon "Result") (TyCon "NativeCallFault")) (TyApp (TyCon "List") (TyCon "NativeCall"))))
+(DFunDef false "nativeCalls" () (EApp (EApp (EVar "$core.andThen") (EMatch (EApp (EVar "runtimeAbiRows") (EVar "runtimeDecls")) (arm (PCon "Ok" (PVar "rows")) () (EApp (EVar "Ok") (EVar "rows"))) (arm (PCon "Err" (PVar "error")) () (EApp (EVar "Err") (EApp (EApp (EVar "NativeCallFault") (ELit (LString "runtime"))) (EApp (EVar "display") (EVar "error"))))))) (ELam ((PVar "prototypes")) (EApp (EApp (EApp (EApp (EVar "buildNativeCalls") (EVar "nativeCallSpecs")) (EVar "catalogRows")) (EVar "prototypes")) (EVar "R.runtimeAbiRows")))))
+(DTypeSig false "nativeIndex" (TyApp (TyApp (TyCon "Result") (TyCon "NativeCallFault")) (TyApp (TyApp (TyCon "M.Map") (TyCon "String")) (TyCon "NativeCall"))))
+(DFunDef false "nativeIndex" () (EApp (EApp (EVar "map") (ELam ((PVar "calls")) (EApp (EVar "M.fromList") (EApp (EApp (EVar "map") (ELam ((PVar "call")) (ETuple (EFieldAccess (EAnnot (EVar "call") (TyCon "NativeCall")) "key") (EVar "call")))) (EVar "calls"))))) (EVar "nativeCalls")))
+(DTypeSig true "nativeCall" (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "NativeCallFault")) (TyApp (TyCon "Option") (TyCon "NativeCall")))))
+(DFunDef false "nativeCall" ((PVar "key")) (EApp (EApp (EVar "map") (EApp (EVar "M.get") (EVar "key"))) (EVar "nativeIndex")))
+# MARK
+(DUse false (UseAlias ("core") "$core"))
+(DUse false (UseGroup ("backend" "extern_catalog") ((mem "ExternRow" false) (mem "Disposition" true) (mem "LlvmFamily" true) (mem "catalogRows" false) (mem "rowName" false) (mem "rowLlvm" false))))
+(DUse false (UseGroup ("backend" "llvm_preamble") ((mem "runtimeDecls" false))))
+(DUse false (UseGroup ("backend" "runtime_c_abi") ((mem "AbiType" true) (mem "RuntimeAbiRow" false) (mem "runtimeAbiRows" false))))
+(DUse false (UseAlias ("types" "runtime_abi_data") "R"))
+(DUse false (UseGroup ("types" "runtime_abi_types") ((mem "CallableShape" false))))
+(DUse false (UseAlias ("map") "M"))
+(DUse false (UseGroup ("list") ((mem "zip" false))))
+(DData Public "NativeArgument" () ((variant "PassWord" (ConPos)) (variant "StringList" (ConPos)) (variant "UntagInt" (ConPos)) (variant "UnboxFloat" (ConPos))) ())
+(DImpl true "Eq" ((TyCon "NativeArgument")) () ((im "eq" ((PVar "__x") (PVar "__y")) (EMatch (ETuple (EVar "__x") (EVar "__y")) (arm (PTuple (PCon "PassWord") (PCon "PassWord")) () (EVar "True")) (arm (PTuple (PCon "StringList") (PCon "StringList")) () (EVar "True")) (arm (PTuple (PCon "UntagInt") (PCon "UntagInt")) () (EVar "True")) (arm (PTuple (PCon "UnboxFloat") (PCon "UnboxFloat")) () (EVar "True")) (arm (PTuple PWild PWild) () (EVar "False"))))))
+(DImpl true "Debug" ((TyCon "NativeArgument")) () ((im "debug" ((PVar "__x")) (EMatch (EVar "__x") (arm (PCon "PassWord") () (ELit (LString "PassWord"))) (arm (PCon "StringList") () (ELit (LString "StringList"))) (arm (PCon "UntagInt") () (ELit (LString "UntagInt"))) (arm (PCon "UnboxFloat") () (ELit (LString "UnboxFloat")))))))
+(DData Public "NativeResult" () ((variant "ReturnWord" (ConPos)) (variant "TagInt" (ConPos)) (variant "BoxFloat" (ConPos)) (variant "ReturnUnit" (ConPos))) ())
+(DImpl true "Eq" ((TyCon "NativeResult")) () ((im "eq" ((PVar "__x") (PVar "__y")) (EMatch (ETuple (EVar "__x") (EVar "__y")) (arm (PTuple (PCon "ReturnWord") (PCon "ReturnWord")) () (EVar "True")) (arm (PTuple (PCon "TagInt") (PCon "TagInt")) () (EVar "True")) (arm (PTuple (PCon "BoxFloat") (PCon "BoxFloat")) () (EVar "True")) (arm (PTuple (PCon "ReturnUnit") (PCon "ReturnUnit")) () (EVar "True")) (arm (PTuple PWild PWild) () (EVar "False"))))))
+(DImpl true "Debug" ((TyCon "NativeResult")) () ((im "debug" ((PVar "__x")) (EMatch (EVar "__x") (arm (PCon "ReturnWord") () (ELit (LString "ReturnWord"))) (arm (PCon "TagInt") () (ELit (LString "TagInt"))) (arm (PCon "BoxFloat") () (ELit (LString "BoxFloat"))) (arm (PCon "ReturnUnit") () (ELit (LString "ReturnUnit")))))))
+(DData Public "NativeCallSpec" () ((variant "NativeCallSpec" (ConNamed (field "key" (TyCon "String")) (field "arguments" (TyApp (TyCon "List") (TyCon "NativeArgument"))) (field "result" (TyCon "NativeResult"))))) ())
+(DImpl true "Eq" ((TyCon "NativeCallSpec")) () ((im "eq" ((PVar "__x") (PVar "__y")) (EMatch (ETuple (EVar "__x") (EVar "__y")) (arm (PTuple (PRec "NativeCallSpec" ((rf "key" (PVar "__a0")) (rf "arguments" (PVar "__a1")) (rf "result" (PVar "__a2"))) false) (PRec "NativeCallSpec" ((rf "key" (PVar "__b0")) (rf "arguments" (PVar "__b1")) (rf "result" (PVar "__b2"))) false)) () (EBinOp "&&" (EBinOp "&&" (EApp (EApp (EVar "$core.eq") (EVar "__a0")) (EVar "__b0")) (EApp (EApp (EVar "$core.eq") (EVar "__a1")) (EVar "__b1"))) (EApp (EApp (EVar "$core.eq") (EVar "__a2")) (EVar "__b2"))))))))
+(DImpl true "Debug" ((TyCon "NativeCallSpec")) () ((im "debug" ((PVar "__x")) (EMatch (EVar "__x") (arm (PRec "NativeCallSpec" ((rf "key" (PVar "__a0")) (rf "arguments" (PVar "__a1")) (rf "result" (PVar "__a2"))) false) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "NativeCallSpec {")) (ELit (LString " key = "))) (EApp (EVar "$core.debug") (EVar "__a0"))) (ELit (LString ", arguments = "))) (EApp (EVar "$core.debug") (EVar "__a1"))) (ELit (LString ", result = "))) (EApp (EVar "$core.debug") (EVar "__a2"))) (ELit (LString " }"))))))))
+(DData Public "NativeCall" () ((variant "NativeCall" (ConNamed (field "key" (TyCon "String")) (field "symbol" (TyCon "String")) (field "arguments" (TyApp (TyCon "List") (TyCon "NativeArgument"))) (field "result" (TyCon "NativeResult")) (field "shape" (TyCon "CallableShape"))))) ())
+(DImpl true "Eq" ((TyCon "NativeCall")) () ((im "eq" ((PVar "__x") (PVar "__y")) (EMatch (ETuple (EVar "__x") (EVar "__y")) (arm (PTuple (PRec "NativeCall" ((rf "key" (PVar "__a0")) (rf "symbol" (PVar "__a1")) (rf "arguments" (PVar "__a2")) (rf "result" (PVar "__a3")) (rf "shape" (PVar "__a4"))) false) (PRec "NativeCall" ((rf "key" (PVar "__b0")) (rf "symbol" (PVar "__b1")) (rf "arguments" (PVar "__b2")) (rf "result" (PVar "__b3")) (rf "shape" (PVar "__b4"))) false)) () (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EApp (EApp (EVar "$core.eq") (EVar "__a0")) (EVar "__b0")) (EApp (EApp (EVar "$core.eq") (EVar "__a1")) (EVar "__b1"))) (EApp (EApp (EVar "$core.eq") (EVar "__a2")) (EVar "__b2"))) (EApp (EApp (EVar "$core.eq") (EVar "__a3")) (EVar "__b3"))) (EApp (EApp (EVar "$core.eq") (EVar "__a4")) (EVar "__b4"))))))))
+(DImpl true "Debug" ((TyCon "NativeCall")) () ((im "debug" ((PVar "__x")) (EMatch (EVar "__x") (arm (PRec "NativeCall" ((rf "key" (PVar "__a0")) (rf "symbol" (PVar "__a1")) (rf "arguments" (PVar "__a2")) (rf "result" (PVar "__a3")) (rf "shape" (PVar "__a4"))) false) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "NativeCall {")) (ELit (LString " key = "))) (EApp (EVar "$core.debug") (EVar "__a0"))) (ELit (LString ", symbol = "))) (EApp (EVar "$core.debug") (EVar "__a1"))) (ELit (LString ", arguments = "))) (EApp (EVar "$core.debug") (EVar "__a2"))) (ELit (LString ", result = "))) (EApp (EVar "$core.debug") (EVar "__a3"))) (ELit (LString ", shape = "))) (EApp (EVar "$core.debug") (EVar "__a4"))) (ELit (LString " }"))))))))
+(DData Public "NativeCallFault" () ((variant "NativeCallFault" (ConPos (TyCon "String") (TyCon "String")))) ())
+(DImpl true "Eq" ((TyCon "NativeCallFault")) () ((im "eq" ((PVar "__x") (PVar "__y")) (EMatch (ETuple (EVar "__x") (EVar "__y")) (arm (PTuple (PCon "NativeCallFault" (PVar "__a0") (PVar "__a1")) (PCon "NativeCallFault" (PVar "__b0") (PVar "__b1"))) () (EBinOp "&&" (EApp (EApp (EVar "$core.eq") (EVar "__a0")) (EVar "__b0")) (EApp (EApp (EVar "$core.eq") (EVar "__a1")) (EVar "__b1"))))))))
+(DImpl true "Debug" ((TyCon "NativeCallFault")) () ((im "debug" ((PVar "__x")) (EMatch (EVar "__x") (arm (PCon "NativeCallFault" (PVar "__a0") (PVar "__a1")) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "NativeCallFault ")) (EApp (EVar "$core.derivedShowWrap") (EApp (EVar "$core.debug") (EVar "__a0")))) (ELit (LString " "))) (EApp (EVar "$core.derivedShowWrap") (EApp (EVar "$core.debug") (EVar "__a1")))))))))
+(DImpl true "Display" ((TyCon "NativeCallFault")) () ((im "display" ((PVar "__x")) (EMatch (EVar "__x") (arm (PCon "NativeCallFault" (PVar "__a0") (PVar "__a1")) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "NativeCallFault ")) (EApp (EVar "$core.derivedShowWrap") (EApp (EVar "$core.display") (EVar "__a0")))) (ELit (LString " "))) (EApp (EVar "$core.derivedShowWrap") (EApp (EVar "$core.display") (EVar "__a1")))))))))
+(DTypeSig false "nativeSpec" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "NativeArgument")) (TyFun (TyCon "NativeResult") (TyCon "NativeCallSpec")))))
+(DFunDef false "nativeSpec" ((PVar "key") (PVar "arguments") (PVar "result")) (ERecordCreate "NativeCallSpec" ((fa "key" (EVar "key")) (fa "arguments" (EVar "arguments")) (fa "result" (EVar "result")))))
+(DTypeSig true "nativeCallSpecs" (TyApp (TyCon "List") (TyCon "NativeCallSpec")))
+(DFunDef false "nativeCallSpecs" () (EBinOp "++" (EBinOp "++" (EListLit (EApp (EApp (EApp (EVar "nativeSpec") (ELit (LString "intToString"))) (EListLit (EVar "PassWord"))) (EVar "ReturnWord")) (EApp (EApp (EApp (EVar "nativeSpec") (ELit (LString "stringConcat"))) (EListLit (EVar "StringList"))) (EVar "ReturnWord")) (EApp (EApp (EApp (EVar "nativeSpec") (ELit (LString "stringReverse"))) (EListLit (EVar "PassWord"))) (EVar "ReturnWord")) (EApp (EApp (EApp (EVar "nativeSpec") (ELit (LString "stringJoin"))) (EListLit (EVar "PassWord") (EVar "StringList"))) (EVar "ReturnWord")) (EApp (EApp (EApp (EVar "nativeSpec") (ELit (LString "stringStartsWith"))) (EListLit (EVar "PassWord") (EVar "PassWord"))) (EVar "TagInt")) (EApp (EApp (EApp (EVar "nativeSpec") (ELit (LString "stringEndsWith"))) (EListLit (EVar "PassWord") (EVar "PassWord"))) (EVar "TagInt")) (EApp (EApp (EApp (EVar "nativeSpec") (ELit (LString "stringCountOccurrences"))) (EListLit (EVar "PassWord") (EVar "PassWord"))) (EVar "TagInt")) (EApp (EApp (EApp (EVar "nativeSpec") (ELit (LString "floatToString"))) (EListLit (EVar "UnboxFloat"))) (EVar "ReturnWord")) (EApp (EApp (EApp (EVar "nativeSpec") (ELit (LString "floatToFixed"))) (EListLit (EVar "UntagInt") (EVar "UnboxFloat"))) (EVar "ReturnWord")) (EApp (EApp (EApp (EVar "nativeSpec") (ELit (LString "intBitsToFloat"))) (EListLit (EVar "UntagInt"))) (EVar "ReturnWord")) (EApp (EApp (EApp (EVar "nativeSpec") (ELit (LString "bytesToFloat64"))) (EListLit (EVar "PassWord") (EVar "UntagInt"))) (EVar "ReturnWord")) (EApp (EApp (EApp (EVar "nativeSpec") (ELit (LString "floatToBytes64"))) (EListLit (EVar "UnboxFloat"))) (EVar "ReturnWord")) (EApp (EApp (EApp (EVar "nativeSpec") (ELit (LString "floatRem"))) (EListLit (EVar "UnboxFloat") (EVar "UnboxFloat"))) (EVar "BoxFloat")) (EApp (EApp (EApp (EVar "nativeSpec") (ELit (LString "arrayMake"))) (EListLit (EVar "PassWord") (EVar "PassWord"))) (EVar "ReturnWord")) (EApp (EApp (EApp (EVar "nativeSpec") (ELit (LString "arrayCopy"))) (EListLit (EVar "PassWord"))) (EVar "ReturnWord")) (EApp (EApp (EApp (EVar "nativeSpec") (ELit (LString "arrayFromList"))) (EListLit (EVar "PassWord"))) (EVar "ReturnWord")) (EApp (EApp (EApp (EVar "nativeSpec") (ELit (LString "arrayBlit"))) (EListLit (EVar "PassWord") (EVar "PassWord") (EVar "PassWord") (EVar "PassWord") (EVar "PassWord"))) (EVar "ReturnUnit")) (EApp (EApp (EApp (EVar "nativeSpec") (ELit (LString "arrayFill"))) (EListLit (EVar "PassWord") (EVar "PassWord"))) (EVar "ReturnUnit"))) (EApp (EApp (EMethodRef "map") (ELam ((PVar "name")) (EApp (EApp (EApp (EVar "nativeSpec") (EVar "name")) (EListLit (EVar "UnboxFloat"))) (EVar "BoxFloat")))) (EListLit (ELit (LString "sqrt")) (ELit (LString "cbrt")) (ELit (LString "exp")) (ELit (LString "log")) (ELit (LString "log2")) (ELit (LString "log10")) (ELit (LString "sin")) (ELit (LString "cos")) (ELit (LString "tan")) (ELit (LString "asin")) (ELit (LString "acos")) (ELit (LString "atan")) (ELit (LString "sinh")) (ELit (LString "cosh")) (ELit (LString "tanh")) (ELit (LString "floor")) (ELit (LString "ceil")) (ELit (LString "round")) (ELit (LString "trunc"))))) (EApp (EApp (EMethodRef "map") (ELam ((PVar "name")) (EApp (EApp (EApp (EVar "nativeSpec") (EVar "name")) (EListLit (EVar "UnboxFloat") (EVar "UnboxFloat"))) (EVar "BoxFloat")))) (EListLit (ELit (LString "pow")) (ELit (LString "atan2")) (ELit (LString "hypot"))))))
+(DTypeSig true "nativeArgumentType" (TyFun (TyCon "NativeArgument") (TyCon "AbiType")))
+(DFunDef false "nativeArgumentType" ((PCon "UnboxFloat")) (EVar "AbiDouble"))
+(DFunDef false "nativeArgumentType" (PWild) (EVar "AbiWord"))
+(DTypeSig true "nativeResultType" (TyFun (TyCon "NativeResult") (TyCon "AbiType")))
+(DFunDef false "nativeResultType" ((PCon "BoxFloat")) (EVar "AbiDouble"))
+(DFunDef false "nativeResultType" ((PCon "ReturnUnit")) (EVar "AbiVoid"))
+(DFunDef false "nativeResultType" (PWild) (EVar "AbiWord"))
+(DTypeSig false "argumentMatches" (TyFun (TyTuple (TyCon "NativeArgument") (TyCon "String")) (TyCon "Bool")))
+(DFunDef false "argumentMatches" ((PTuple (PCon "UntagInt") (PVar "head"))) (EBinOp "==" (EVar "head") (ELit (LString "Int"))))
+(DFunDef false "argumentMatches" ((PTuple (PCon "UnboxFloat") (PVar "head"))) (EBinOp "==" (EVar "head") (ELit (LString "Float"))))
+(DFunDef false "argumentMatches" ((PTuple (PCon "StringList") (PVar "head"))) (EBinOp "==" (EVar "head") (ELit (LString "List"))))
+(DFunDef false "argumentMatches" ((PTuple (PCon "PassWord") (PVar "head"))) (EBinOp "/=" (EVar "head") (ELit (LString ""))))
+(DTypeSig false "resultMatches" (TyFun (TyCon "NativeResult") (TyFun (TyCon "String") (TyCon "Bool"))))
+(DFunDef false "resultMatches" ((PCon "BoxFloat") (PVar "head")) (EBinOp "==" (EVar "head") (ELit (LString "Float"))))
+(DFunDef false "resultMatches" ((PCon "ReturnUnit") (PVar "head")) (EBinOp "==" (EVar "head") (ELit (LString "Unit"))))
+(DFunDef false "resultMatches" ((PCon "TagInt") (PVar "head")) (EBinOp "||" (EBinOp "||" (EBinOp "==" (EVar "head") (ELit (LString "Int"))) (EBinOp "==" (EVar "head") (ELit (LString "Bool")))) (EBinOp "==" (EVar "head") (ELit (LString "Char")))))
+(DFunDef false "resultMatches" ((PCon "ReturnWord") (PVar "head")) (EBinOp "&&" (EBinOp "/=" (EVar "head") (ELit (LString ""))) (EBinOp "/=" (EVar "head") (ELit (LString "Unit")))))
+(DTypeSig false "require" (TyFun (TyCon "String") (TyFun (TyCon "Bool") (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "NativeCallFault")) (TyCon "Unit"))))))
+(DFunDef false "require" ((PVar "key") (PVar "valid") (PVar "reason")) (EIf (EVar "valid") (EApp (EVar "Ok") (ELit LUnit)) (EApp (EVar "Err") (EApp (EApp (EVar "NativeCallFault") (EVar "key")) (EVar "reason")))))
+(DTypeSig false "uniqueIndex" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyVar "a"))) (TyApp (TyApp (TyCon "Result") (TyCon "NativeCallFault")) (TyApp (TyApp (TyCon "M.Map") (TyCon "String")) (TyVar "a"))))))
+(DFunDef false "uniqueIndex" ((PVar "reason") (PVar "pairs")) (ELetGroup ((lgb "go" (clause ((PVar "index") (PList)) (EApp (EVar "Ok") (EMethodRef "index"))) (clause ((PVar "index") (PCons (PTuple (PVar "key") (PVar "value")) (PVar "rest"))) (EIf (EApp (EApp (EVar "M.has") (EVar "key")) (EMethodRef "index")) (EApp (EVar "Err") (EApp (EApp (EVar "NativeCallFault") (EVar "key")) (EVar "reason"))) (EApp (EApp (EVar "go") (EApp (EApp (EApp (EVar "M.set") (EVar "key")) (EVar "value")) (EMethodRef "index"))) (EVar "rest")))))) (EApp (EApp (EVar "go") (EMethodRef "empty")) (EVar "pairs"))))
+(DTypeSig true "buildNativeCalls" (TyFun (TyApp (TyCon "List") (TyCon "NativeCallSpec")) (TyFun (TyApp (TyCon "List") (TyCon "ExternRow")) (TyFun (TyApp (TyCon "List") (TyCon "RuntimeAbiRow")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "CallableShape"))) (TyApp (TyApp (TyCon "Result") (TyCon "NativeCallFault")) (TyApp (TyCon "List") (TyCon "NativeCall"))))))))
+(DFunDef false "buildNativeCalls" ((PVar "specs") (PVar "catalog") (PVar "prototypes") (PVar "shapes")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "uniqueIndex") (ELit (LString "duplicate extern catalog row"))) (EApp (EApp (EMethodRef "map") (ELam ((PVar "row")) (ETuple (EApp (EVar "rowName") (EVar "row")) (EVar "row")))) (EVar "catalog")))) (ELam ((PVar "rows")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "uniqueIndex") (ELit (LString "duplicate C prototype"))) (EApp (EApp (EMethodRef "map") (ELam ((PVar "row")) (ETuple (EFieldAccess (EAnnot (EVar "row") (TyCon "RuntimeAbiRow")) "name") (EVar "row")))) (EVar "prototypes")))) (ELam ((PVar "abi")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "uniqueIndex") (ELit (LString "duplicate source callable shape"))) (EVar "shapes"))) (ELam ((PVar "source")) (EApp (EApp (EApp (EApp (EVar "checkSpecs") (EVar "rows")) (EVar "abi")) (EVar "source")) (EVar "specs")))))))))
+(DTypeSig false "checkSpecs" (TyFun (TyApp (TyApp (TyCon "M.Map") (TyCon "String")) (TyCon "ExternRow")) (TyFun (TyApp (TyApp (TyCon "M.Map") (TyCon "String")) (TyCon "RuntimeAbiRow")) (TyFun (TyApp (TyApp (TyCon "M.Map") (TyCon "String")) (TyCon "CallableShape")) (TyFun (TyApp (TyCon "List") (TyCon "NativeCallSpec")) (TyApp (TyApp (TyCon "Result") (TyCon "NativeCallFault")) (TyApp (TyCon "List") (TyCon "NativeCall"))))))))
+(DFunDef false "checkSpecs" ((PVar "rows") (PVar "abi") (PVar "source") (PVar "specs")) (ELetGroup ((lgb "go" (clause (PWild (PList)) (EApp (EVar "Ok") (EListLit))) (clause ((PVar "seen") (PCons (PVar "raw") (PVar "rest"))) (ELet false (PVar "spec") (EAnnot (EVar "raw") (TyCon "NativeCallSpec")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "require") (EFieldAccess (EVar "spec") "key")) (EApp (EVar "not") (EApp (EApp (EVar "M.has") (EFieldAccess (EVar "spec") "key")) (EVar "seen")))) (ELit (LString "duplicate native call plan")))) (ELam (PWild) (EApp (EApp (EVar "$core.andThen") (EMatch (EApp (EApp (EVar "M.get") (EFieldAccess (EVar "spec") "key")) (EVar "rows")) (arm (PCon "Some" (PVar "row")) () (EApp (EVar "Ok") (EVar "row"))) (arm (PCon "None") () (EApp (EVar "Err") (EApp (EApp (EVar "NativeCallFault") (EFieldAccess (EVar "spec") "key")) (ELit (LString "missing extern catalog row"))))))) (ELam ((PVar "row")) (EApp (EApp (EVar "$core.andThen") (EMatch (EApp (EVar "rowLlvm") (EVar "row")) (arm (PCon "CSymbol" (POr (PCon "LlvmStr") (PCon "LlvmNum") (PCon "LlvmArrLeaf")) (PVar "symbol")) () (EApp (EVar "Ok") (EVar "symbol"))) (arm PWild () (EApp (EVar "Err") (EApp (EApp (EVar "NativeCallFault") (EFieldAccess (EVar "spec") "key")) (ELit (LString "extern is not an admitted native leaf"))))))) (ELam ((PVar "symbol")) (EApp (EApp (EVar "$core.andThen") (EMatch (EApp (EApp (EVar "M.get") (EFieldAccess (EVar "spec") "key")) (EVar "source")) (arm (PCon "Some" (PVar "shape")) () (EApp (EVar "Ok") (EVar "shape"))) (arm (PCon "None") () (EApp (EVar "Err") (EApp (EApp (EVar "NativeCallFault") (EFieldAccess (EVar "spec") "key")) (ELit (LString "missing source callable shape"))))))) (ELam ((PVar "shape")) (EApp (EApp (EVar "$core.andThen") (EMatch (EApp (EApp (EVar "M.get") (EVar "symbol")) (EVar "abi")) (arm (PCon "Some" (PVar "prototype")) () (EApp (EVar "Ok") (EVar "prototype"))) (arm (PCon "None") () (EApp (EVar "Err") (EApp (EApp (EVar "NativeCallFault") (EFieldAccess (EVar "spec") "key")) (ELit (LString "missing C prototype"))))))) (ELam ((PVar "prototype")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "require") (EFieldAccess (EVar "spec") "key")) (EBinOp "&&" (EBinOp "&&" (EBinOp "==" (EFieldAccess (EVar "shape") "writtenValueArity") (EFieldAccess (EVar "shape") "loweredCoreArity")) (EBinOp "==" (EFieldAccess (EVar "shape") "loweredCoreArity") (EApp (EMethodRef "length") (EFieldAccess (EVar "spec") "arguments")))) (EBinOp "==" (EApp (EMethodRef "length") (EFieldAccess (EVar "shape") "parameterHeads")) (EApp (EMethodRef "length") (EFieldAccess (EVar "spec") "arguments"))))) (ELit (LString "native call arity mismatch")))) (ELam (PWild) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "require") (EFieldAccess (EVar "spec") "key")) (EBinOp "&&" (EApp (EApp (EDictApp "all") (EVar "argumentMatches")) (EApp (EApp (EVar "zip") (EFieldAccess (EVar "spec") "arguments")) (EFieldAccess (EVar "shape") "parameterHeads"))) (EApp (EApp (EVar "resultMatches") (EFieldAccess (EVar "spec") "result")) (EFieldAccess (EVar "shape") "resultHead")))) (ELit (LString "native conversion disagrees with source type")))) (ELam (PWild) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "require") (EFieldAccess (EVar "spec") "key")) (EBinOp "&&" (EBinOp "&&" (EApp (EVar "not") (EFieldAccess (EVar "prototype") "noReturn")) (EBinOp "==" (EFieldAccess (EVar "prototype") "parameters") (EApp (EApp (EMethodRef "map") (EVar "nativeArgumentType")) (EFieldAccess (EVar "spec") "arguments")))) (EBinOp "==" (EFieldAccess (EVar "prototype") "result") (EApp (EVar "nativeResultType") (EFieldAccess (EVar "spec") "result"))))) (ELit (LString "native conversion disagrees with C prototype")))) (ELam (PWild) (ELet false (PVar "call") (ERecordCreate "NativeCall" ((fa "key" (EFieldAccess (EVar "spec") "key")) (fa "symbol" (EVar "symbol")) (fa "arguments" (EFieldAccess (EVar "spec") "arguments")) (fa "result" (EFieldAccess (EVar "spec") "result")) (fa "shape" (EVar "shape")))) (EApp (EApp (EMethodRef "map") (ELam ((PVar "_s")) (EBinOp "::" (EVar "call") (EVar "_s")))) (EApp (EApp (EVar "go") (EApp (EApp (EApp (EVar "M.set") (EFieldAccess (EVar "spec") "key")) (ELit LUnit)) (EVar "seen"))) (EVar "rest")))))))))))))))))))))))) (EApp (EApp (EVar "go") (EMethodRef "empty")) (EVar "specs"))))
+(DTypeSig true "nativeCalls" (TyApp (TyApp (TyCon "Result") (TyCon "NativeCallFault")) (TyApp (TyCon "List") (TyCon "NativeCall"))))
+(DFunDef false "nativeCalls" () (EApp (EApp (EVar "$core.andThen") (EMatch (EApp (EVar "runtimeAbiRows") (EVar "runtimeDecls")) (arm (PCon "Ok" (PVar "rows")) () (EApp (EVar "Ok") (EVar "rows"))) (arm (PCon "Err" (PVar "error")) () (EApp (EVar "Err") (EApp (EApp (EVar "NativeCallFault") (ELit (LString "runtime"))) (EApp (EMethodRef "display") (EVar "error"))))))) (ELam ((PVar "prototypes")) (EApp (EApp (EApp (EApp (EVar "buildNativeCalls") (EVar "nativeCallSpecs")) (EVar "catalogRows")) (EVar "prototypes")) (EVar "R.runtimeAbiRows")))))
+(DTypeSig false "nativeIndex" (TyApp (TyApp (TyCon "Result") (TyCon "NativeCallFault")) (TyApp (TyApp (TyCon "M.Map") (TyCon "String")) (TyCon "NativeCall"))))
+(DFunDef false "nativeIndex" () (EApp (EApp (EMethodRef "map") (ELam ((PVar "calls")) (EApp (EVar "M.fromList") (EApp (EApp (EMethodRef "map") (ELam ((PVar "call")) (ETuple (EFieldAccess (EAnnot (EVar "call") (TyCon "NativeCall")) "key") (EVar "call")))) (EVar "calls"))))) (EVar "nativeCalls")))
+(DTypeSig true "nativeCall" (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "NativeCallFault")) (TyApp (TyCon "Option") (TyCon "NativeCall")))))
+(DFunDef false "nativeCall" ((PVar "key")) (EApp (EApp (EMethodRef "map") (EApp (EVar "M.get") (EVar "key"))) (EVar "nativeIndex")))

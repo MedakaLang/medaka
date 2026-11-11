@@ -4,6 +4,7 @@
 #include "vm.h"
 #include "stack.h"
 #include "opcodes.h"
+#include "externs.h"
 #include "../medaka_abi.h"
 
 typedef struct {
@@ -19,17 +20,80 @@ typedef struct {
 
 extern const char mdk_vm_program_identity;
 
+typedef struct mdk_vm_dictionary_template {
+  const mdk_vm_program *owner;
+  uint32_t reference;
+  uint32_t supers, requirements, method_count;
+  uint32_t *methods;
+  mdk_vm_word *closures;
+  mdk_vm_word header;
+} mdk_vm_dictionary_template;
+
+typedef struct {
+  const unsigned char *name;
+  uint32_t name_size;
+  mdk_vm_word value;
+  int written;
+} mdk_vm_global;
+
+typedef struct {
+  uint32_t type_ref;
+  const unsigned char *name;
+  uint32_t name_size, ordinal, arity;
+  mdk_vm_word header;
+} mdk_vm_constructor;
+
+typedef struct {
+  unsigned kind;
+  uint32_t function;
+  mdk_vm_dictionary_template *dictionary;
+  mdk_vm_global *global;
+  const mdk_vm_extern *external;
+  unsigned runtime_type;
+  uint32_t type_id, type_name_size;
+  const unsigned char *type_name;
+  mdk_vm_constructor *constructor;
+} mdk_vm_reference;
+
+enum mdk_vm_init_state { MDK_VM_LOADED, MDK_VM_INITIALIZING, MDK_VM_READY, MDK_VM_INIT_FAILED };
+
+typedef struct {
+  uint32_t key, target;
+  mdk_vm_word header;
+} mdk_vm_switch_arm;
+
+typedef struct {
+  uint32_t count, fallback;
+  mdk_vm_switch_arm *arms;
+  uint32_t *targets;
+  size_t target_count;
+} mdk_vm_switch;
+
+typedef struct {
+  unsigned kind;
+  uint32_t reference;
+  mdk_vm_word value;
+  mdk_vm_switch *table;
+} mdk_vm_constant;
+
 struct mdk_vm_program {
   const void *identity;
   struct mdk_vm_program **root;
   unsigned char *image;
-  mdk_vm_word *constants;
+  const unsigned char *module;
+  uint32_t module_size;
+  mdk_vm_constructor **constructors;
+  size_t constructor_count;
+  mdk_vm_constant *constants;
   uint32_t constant_count;
-  uint32_t *references;
+  mdk_vm_reference *references;
   uint32_t reference_count;
   mdk_vm_function *functions;
   uint32_t function_count;
   uint32_t site_count;
+  uint32_t initializer;
+  uint32_t global_count;
+  enum mdk_vm_init_state init_state;
 };
 
 static inline uint32_t mdk_vm_u32(const unsigned char *p) {

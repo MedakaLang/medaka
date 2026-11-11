@@ -4,6 +4,9 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#define MDK_VM_APPLY_FRAME UINT32_MAX
+#define MDK_VM_ARRAY_FRAME (UINT32_MAX - 1)
+
 typedef long long mdk_vm_word;
 
 typedef struct {

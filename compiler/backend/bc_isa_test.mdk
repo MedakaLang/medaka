@@ -1,3 +1,4 @@
+import backend.bc_object.{formatVersion}
 import backend.bc_isa.{
   OpcodeRow, OperandKind(..), StackUse(..), Flow(..), Instruction(..),
   DecodeFault(..), opcodeRows, opcodeAt, opcodeNamed, encodeInstructions,
@@ -141,7 +142,7 @@ test "bytecode primitive representation tags are bounded" = forRows (r =>
 
 test "bytecode C opcode header matches its producer" =
   expectOkThen
-    (header => expectEqual (renderOpcodeHeader ()) header)
+    (header => expectEqual (renderOpcodeHeader formatVersion) header)
     (readFile "\{medakaRoot ()}/runtime/vm/opcodes.h")
 
 test "capture reads use a separate operand space from local slots" =

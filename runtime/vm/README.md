@@ -1,7 +1,8 @@
 # Bytecode execution
 
 `mdk_vm_load` copies and validates a versioned BCO before exposing an immutable
-program. `mdk_vm_run` executes a nullary function by its object-local index and
+program. Objects with an initializer require `mdk_vm_initialize` before execution.
+`mdk_vm_run` executes a nullary function by its object-local index and
 returns a runtime word plus instruction and peak-stack counters. The caller
 initializes the Medaka runtime/collector and destroys its program handle after
 its direct runs finish. Destruction releases the external root; GC-managed code,
@@ -9,14 +10,14 @@ metadata and constants remain live while any escaping closure retains their owne
 reusing its result slot. It remains live after program destruction. Each run owns
 its stack, so it does not mutate the program.
 
-This execution slice accepts closed, single-module programs with Int, Char, Bool,
-Unit and UTF-8 String constants; tuples, lists and arrays; locals and patterns;
-Int arithmetic and scalar comparisons; String concatenation and lengths; array
-access and mutation; fixed-width integer conversions and U64 bit kernels; capturing
-closures, recursive local bindings, references and exact dynamic calls; exact calls, exact tail calls, returns and match traps.
-Unsupported references, instructions, located sites and module
-initializers are rejected at load time, including unreachable code. This is not
-yet the implementation behind `medaka run`. User constructors, dictionaries, general extern calls and cross-module linking remain
+This execution slice accepts closed, single-module programs with numeric, Char, Bool,
+Unit and UTF-8 String constants; tuples, lists, arrays, built-in Option/Result/Ordering and local user constructors; records, locals and patterns;
+checked Int arithmetic, wrapping fixed-width arithmetic, Float operations and
+scalar comparisons; String concatenation and lengths; array access and mutation; fixed-width integer conversions and U64 bit kernels; capturing
+closures, recursive local bindings, references, dictionary methods and exact dynamic calls; exact calls, exact tail calls, returns and match traps.
+Unsupported references, instructions and located sites are rejected at load time,
+including unreachable code. This is not
+yet the implementation behind `medaka run`. General host-I/O extern calls and cross-module linking remain
 to be connected.
 
 The loader checks table bounds, symbolic identities, instruction boundaries,
@@ -70,3 +71,100 @@ continuations. Tail application replaces the current frame, while genuinely
 pending surplus applications retain their continuations. Synthetic continuation
 dispatches count toward the instruction limit and their frames toward the frame
 limit; no application path recurses through the C interpreter.
+
+Numeric constants preserve their BCO payload bits. Float, U64 and I64 use atomic
+native boxes; U8, U16, U32 and I32 use tagged immediate words. Fixed-width
+arithmetic wraps, including signed minimum divided by minus one. Float
+comparisons use IEEE ordering, and conversion to Int saturates at the tagged
+bounds and maps NaN to zero. Real-BCO C tests cover every representation, including
+boxed literal matching. The small source integration harness omits the standard
+prelude; its U64 cases construct small boxed operands with `u64Truncate`.
+
+Dictionary templates link closed bytecode method wrappers. Instances retain the
+native `[header, supers..., methods..., requirements...]` field layout with a
+private two-word allocation prefix holding a discriminator and template pointer.
+Boehm displacement registration keeps the exposed interior pointer live even
+when arbitrary interior pointers are disabled. The template retains its owning
+program and method closures. Projections validate logical field partitions;
+header hashes alone never identify a dictionary. Null witnesses dispatch through
+the existing missing-implementation trap, and cannot be returned as public values.
+This is object-local structural validation; cross-module canonical interface and
+instance identity validation remains part of the future linker.
+
+`arrayMakeWith` retains its array and callback in scanned continuation slots and
+applies the callback to ascending indices through the VM application path. Nested
+initializers, partial callbacks and recursive callback calls use VM frames;
+continuations count toward the same instruction, frame and word limits. Empty
+arrays do not invoke the callback. Allocation uses the native array helper's
+length and overflow checks.
+
+Module globals live in scanned program-owned cells. Loading validates their names,
+references and initializer without executing it. `mdk_vm_initialize` runs the
+closed initializer under its own caller-supplied limits, in the emitted dependency
+order. Nested value functions can read earlier globals; only the initializer can
+write, and every cell must be written exactly once before its Unit return.
+Successful repeated initialization is a no-op. A VM-returned initialization failure
+clears partial cells and is permanent; retry requires a fresh load. Language traps
+still terminate through the native runtime. Public calls cannot enter the initializer.
+
+Load, initialization and handle destruction require exclusive ownership. Publish
+only a successfully initialized program using the host's normal synchronization;
+concurrent initialization or destruction is unsupported. After initialization,
+global bindings are fixed and each execution retains its own stack. Escaped closures
+keep their program and globals alive after the external program handle is destroyed.
+
+Built-in constructor references resolve only exact canonical `core` identities,
+ordinals and arities from the native ABI roster. Nullary constructors use tagged
+headers; boxed constructors share the native header/payload layout. Constructor
+constants cannot be used as ordinary literal values. Match-switch keys resolve to
+unique headers and sorted lookup tables, and every destination is checked even
+in unreachable code. Deduplicated CFG destinations share an input-size validation
+budget, so repeated switch-table references cannot expand validation without bound.
+
+Format 3 carries local type definitions with IDs from the compiler's validated
+identity plan. The loader does not assign IDs. Definitions must belong to the
+object's module, use the user-ID range, and agree across aliases. Constructor
+names, ordinals and arities must also agree; headers colliding with special native
+Ref or tuple layouts are refused. A sorted constructor registry bounds field
+projection by logical arity, rather than GC allocation rounding.
+
+These checks establish consistency inside one object. They do not authenticate
+an object's IDs against another compiled artifact. Cross-object/native linking
+must verify the package/program identity plan and its high-water mark or
+fingerprint before values can cross that boundary. Imported user types are still
+refused. Variant updates check the receiver before rebuilding its fields; a
+mismatch currently returns the VM fault `variant update constructor mismatch`.
+That internal API fault is not yet a shared language diagnostic.
+
+Runtime extern references resolve to an admitted, generated table of typed C
+adapters. `backend.native_call_plan` owns word/raw-integer/Float conversions and
+also drives the corresponding LLVM leaves; the extern catalog, callable-shape
+table and C prototype table validate its keys, arities and types. The generated
+`externs_table.h` covers string operations, numeric conversion/math and array
+leaves. Unknown externs are refused even when referenced only by unreachable code.
+
+Arguments remain in the scanned VM stack throughout a native leaf call. These
+adapters do not call language closures. They check immediate/heap shapes, string
+list elements, finite list spines and array-copy spans before borrowing native
+helpers; generic array elements remain opaque words. Allocation results return
+to the VM stack before another instruction. A native call counts as one VM
+instruction; the step limit does not preempt work inside an admitted C leaf.
+
+`enter.c` exposes the internal `vmLoadObject` and `vmRunInt` operations. A
+collector-scanned opaque `VmProgram` handle owns the loaded program after its
+temporary C root is released. Dropping the handle permits collection; no global
+handle registry or manual language-level disposal is required. Loading copies
+and validates the ByteBlock, then initializes the program before publishing it.
+
+The compiled `vm_main` and `vm_modules_main` probes use the real prelude and
+require a checked built-in `Int` entry type before interpreting the returned
+word. Bool and Unit share tagged representations with Int, so the native boundary
+alone cannot establish that source-level fact. These internal operations are not
+provided by the tree evaluator or Wasm.
+
+A closed-program BCO can contain definitions from multiple source modules.
+Functions retain their mangled names, and artifact-local type names retain their
+canonical source owners and planned IDs. Strict global initialization preserves
+the validated module order; non-entry source mains are not initialization roots.
+This packaging does not link independently compiled BCOs or authenticate values
+against a native artifact. The ordinary module-only emission API remains strict.

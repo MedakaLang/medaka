@@ -10,12 +10,21 @@ int vm_result_tests(void);
 int vm_integer_test(void);
 int vm_closure_tests(void);
 int vm_apply_tests(void);
+int vm_number_tests(void);
+int vm_dictionary_tests(void);
+int vm_dictionary_null(void);
+int vm_array_tests(void);
+int vm_global_tests(void);
+int vm_constructor_tests(void);
+int vm_extern_tests(void);
+int vm_entry_tests(void);
 
 const long long MDK_PROGRAM_ABI_SYMBOL = MDK_ABI_VERSION;
 
 int mdk_program_main(int argc, char **argv) {
+  if (argc == 2 && !strcmp(argv[1], "--null-dictionary")) return vm_dictionary_null();
   if (argc == 2 && !strcmp(argv[1], "--self-test")) {
-    if (vm_object_tests() || vm_stack_tests() || vm_result_tests() || vm_integer_test() || vm_closure_tests() || vm_apply_tests()) return 1;
+    if (vm_object_tests() || vm_stack_tests() || vm_result_tests() || vm_integer_test() || vm_closure_tests() || vm_apply_tests() || vm_number_tests() || vm_dictionary_tests() || vm_array_tests() || vm_global_tests() || vm_constructor_tests() || vm_extern_tests() || vm_entry_tests()) return 1;
     puts("VM runtime self-tests passed");
     return 0;
   }
@@ -36,7 +45,13 @@ int mdk_program_main(int argc, char **argv) {
   }
   mdk_vm_result result;
   mdk_vm_limits limits = {16000000, 2000000, 100000000};
-  int ok = mdk_vm_run(program, (uint32_t)strtoul(argv[2], NULL, 10), limits, &result, &fault);
+  int ok = mdk_vm_initialize(program, limits, &fault);
+  if (!ok) {
+    fprintf(stderr, "initialize: %s at %u:%zu\n", fault.reason, fault.function, fault.offset);
+    mdk_vm_program_destroy(program);
+    return 68;
+  }
+  ok = mdk_vm_run(program, (uint32_t)strtoul(argv[2], NULL, 10), limits, &result, &fault);
   mdk_vm_program_destroy(program);
   if (!ok) {
     fprintf(stderr, "run: %s at %u:%zu\n", fault.reason, fault.function, fault.offset);

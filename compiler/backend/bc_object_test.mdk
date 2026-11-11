@@ -30,7 +30,7 @@ sampleObject = BytecodeObject {
     BoolConstant True,
     BoolConstant False,
     UnitConstant,
-    ConstructorConstant 4,
+    ConstructorConstant 5,
     SwitchConstant [SwitchArm 14 0] 5,
   ],
   references = [
@@ -38,11 +38,12 @@ sampleObject = BytecodeObject {
     NativeFunction "core" "println" 2,
     RuntimeExtern "intToFloat",
     TypeReference "pkg.model" "Tree",
+    TypeDefinition "pkg.local" "Leaf" 17,
     ConstructorReference 3 "Leaf" 0 1,
-    DictionaryReference "pkg.iface::Show" "pkg.model.Tree" [7],
+    DictionaryReference "pkg.iface::Show" "pkg.model.Tree" [],
     GlobalDefinition "answer",
     GlobalImport "core" "unit",
-    DictionaryDefinition "pkg.iface::Show" "pkg.model.Tree" [0, 1] [5] [],
+    DictionaryDefinition "pkg.iface::Show" "pkg.model.Tree" [0, 1] [6] [],
     DictionaryTemplate "pkg.iface::Show" "pkg.model.Tree" [0, 1] 2 3,
   ],
   functions = [
@@ -67,7 +68,7 @@ test "empty bytecode object has a fixed little-endian envelope" =
     (encoded =>
       expectEqual
         [|
-          77, 68, 75, 66, 2, 0, 0, 0, 1, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+          77, 68, 75, 66, 3, 0, 0, 0, 1, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0,
           0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
         |]
         (B.toArray encoded))
@@ -86,6 +87,15 @@ test "numeric constant payload bytes preserve NaN bits and unsigned high bits" =
     (do
       writeConstant builder (NumberConstant FloatBits 0x7ff8000000000042)
       writeConstant builder (NumberConstant U64Bits 0xffffffffffffffff))
+
+test "local type definitions encode their canonical owner and planned identity" =
+  let builder = BB.newBuilder ()
+  expectOkThen
+    (_ =>
+      expectEqual
+        [|10, 1, 0, 0, 0, 109, 1, 0, 0, 0, 84, 17, 0, 0, 0|]
+        (B.toArray (BB.buildBytes builder)))
+    (writeReference builder (TypeDefinition "m" "T" 17))
 
 refuses : B.Bytes -> Expectation
 refuses bytes = match decodeObject bytes
@@ -115,7 +125,8 @@ test "object decoder refuses magic, version, huge lengths, invalid UTF-8 and tra
     (encoded => expectAll [
       refuses (replaceByte 0 0 encoded),
       refuses (replaceByte 4 1 encoded),
-      refuses (replaceByte 4 3 encoded),
+      refuses (replaceByte 4 2 encoded),
+      refuses (replaceByte 4 4 encoded),
       refuses (replaceByte 19 255 encoded),
       refuses (replaceByte 20 255 encoded),
       refuses (B.concat [encoded, B.fromArrayAssumeByteDomain [|0|]]),
@@ -147,7 +158,7 @@ test "unknown variant tags and noncanonical scalar fields are refused" = expectA
     parseRefuses readConstant [3, 2],
     parseRefuses readConstant [2, 0, 216, 0, 0],
     parseRefuses readConstant [2, 0, 0, 17, 0],
-    parseRefuses readReference [10],
+    parseRefuses readReference [11],
     parseRefuses readSite [1, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0],
   ]
 
@@ -159,6 +170,12 @@ encodeRefuses object = match encodeObject object
 test "encoder rejects out-of-range fields and malformed frame metadata" = expectAll
   [
     encodeRefuses { emptyObject | isaVersion = -1 },
+    encodeRefuses { emptyObject |
+      references = [TypeDefinition "m" "T" (-1)],
+    },
+    encodeRefuses { emptyObject |
+      references = [TypeDefinition "m" "T" 4294967296],
+    },
     encodeRefuses { emptyObject |
       references = [DictionaryTemplate "I" "T" [] (-1) 0],
     },

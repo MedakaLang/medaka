@@ -27,7 +27,7 @@ static void patch(object *b, size_t at, unsigned value) {
 static object make_object(const unsigned char *code, unsigned length, unsigned slots) {
   object b = {0};
   memcpy(b.bytes, "MDKB", 4); b.size = 4;
-  word(&b, 2); word(&b, MDK_BC_ISA_VERSION); word(&b, MDK_ABI_VERSION);
+  word(&b, MDK_BCO_FORMAT_VERSION); word(&b, MDK_BC_ISA_VERSION); word(&b, MDK_ABI_VERSION);
   word(&b, 1); byte(&b, 'm');
   word(&b, 1);
   b.constant = b.size;
@@ -140,11 +140,11 @@ int vm_object_tests(void) {
   if (rejected(changed, "incompatible native ABI")) return 1;
   changed = valid; patch(&changed, changed.code + 1, 1);
   if (rejected(changed, "constant index out of bounds")) return 1;
-  changed = valid; changed.bytes[changed.code] = MDK_BC_EXTERN_CALL;
+  changed = valid; changed.bytes[changed.code] = MDK_BC_FIELD_UPDATE;
   if (rejected(changed, "unsupported opcode")) return 1;
   changed = valid; changed.bytes[changed.code] = MDK_BC_CLOSURE;
   if (rejected(changed, "truncated instruction")) return 1;
-  changed = valid; changed.bytes[changed.constant + 1] = 1;
+  changed = valid; changed.bytes[changed.constant + 1] = 8;
   if (rejected(changed, "unsupported numeric representation")) return 1;
   changed = valid; byte(&changed, 0);
   if (rejected(changed, "trailing object bytes")) return 1;
@@ -161,7 +161,7 @@ int vm_object_tests(void) {
   changed = valid; changed.bytes[changed.site] = 1;
   if (rejected(changed, "located sites are not supported")) return 1;
   changed = valid; changed.bytes[changed.size - 1] = 1;
-  if (rejected(changed, "module initializers are not supported")) return 1;
+  if (rejected(changed, "truncated object")) return 1;
 
   const unsigned char empty_return[] = {MDK_BC_RETURN};
   if (rejected(make_object(empty_return, sizeof(empty_return), 0), "operand stack underflow")) return 1;

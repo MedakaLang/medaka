@@ -1682,7 +1682,7 @@ jobs:
         if: ${{ needs.detect.result != 'success' || (needs.detect.outputs.docs_only != 'true' && (needs.detect.outputs.compiler_touched == 'true' || needs.detect.outputs.soundness_corpora == 'true')) }}
         run: |
           set +e
-          JOBS=3 bash test/typecheck_compiler_source.sh > /tmp/tc.log 2>&1 &
+          bash test/typecheck_compiler_source.sh > /tmp/tc.log 2>&1 &
           typecheck_pid=$!
           bash test/selfcompile_fixpoint.sh > /tmp/fp.log 2>&1 &
           fixpoint_pid=$!

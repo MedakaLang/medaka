@@ -34,6 +34,7 @@ public export data Reference =
   | NativeFunction String String Int
   | RuntimeExtern String
   | TypeReference String String
+  | TypeDefinition String String Int
   | ConstructorReference Int String Int Int
   | DictionaryReference String String (List Int)
   | GlobalDefinition String
@@ -71,7 +72,7 @@ public export data ObjectFault =
 
 export
 formatVersion : Int
-formatVersion = 2
+formatVersion = 3
 
 numberTag : NumberKind -> Int
 numberTag IntBits = 0
@@ -228,6 +229,11 @@ readReference = defer
       prerequisites <- readWord
       deferPure
         (DictionaryTemplate interfaceKey instance methods supers prerequisites)
+    10 => defer
+      moduleName <- readText
+      name <- readText
+      identity <- readWord
+      deferPure (TypeDefinition moduleName name identity)
     _ => BP.failWith "unknown reference tag"
 
 readFunction : BP.ByteParser FunctionCode
@@ -388,6 +394,12 @@ writeReference builder (TypeReference moduleName name) = do
   let _ = writeTag builder 3
   writeText builder moduleName
   writeText builder name
+writeReference builder (TypeDefinition moduleName name identity) = do
+  let _ = writeTag builder 10
+  writeText builder moduleName
+  writeText builder name
+  writeWord builder identity
+
 writeReference builder (ConstructorReference typeRef name ordinal arity) = do
   let _ = writeTag builder 4
   writeWord builder typeRef

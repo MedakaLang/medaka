@@ -1,5 +1,5 @@
 # META
-source_lines=470
+source_lines=488
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/ir/core_walk.mdk — exhaustive traversal of Core IR: a bottom-up
@@ -14,7 +14,7 @@ stages=DESUGAR,MARK
 -- refers to arms by index, and the walk keeps every arm in place, so the tree
 -- stays valid.
 
-import frontend.ast.{Pat(..), RecPatField(..), patBindings}
+import frontend.ast.{Pat(..), RecPatField(..), BinderId, patBindings}
 import support.ordmap.{OrdMap, omEmpty, omFromNames, omHasKey}
 import ir.core_ir.{
   CArm(..),
@@ -79,6 +79,24 @@ foldExpr f acc e = fold (foldExpr f) (f acc e) (children e)
 export
 patBinders : Pat -> List String
 patBinders p = patBindings p
+
+-- Binder identities follow the same order and first-alternative rule as names.
+export
+patBinderIds : Pat -> List (String, BinderId)
+patBinderIds (PVar x _ id) = [(x, id)]
+patBinderIds (PAs x _ id p) = (x, id) :: patBinderIds p
+patBinderIds (PCon _ ps) = flatMap patBinderIds ps
+patBinderIds (PCons h t) = patBinderIds h ++ patBinderIds t
+patBinderIds (PTuple ps) = flatMap patBinderIds ps
+patBinderIds (PList ps) = flatMap patBinderIds ps
+patBinderIds (PRec _ fields _) = flatMap fieldBinderIds fields
+patBinderIds (POr (p :: _)) = patBinderIds p
+patBinderIds (PAnn p _) = patBinderIds p
+patBinderIds (PWild | PLit _ | PRng _ _ _ | POr []) = []
+
+fieldBinderIds : RecPatField -> List (String, BinderId)
+fieldBinderIds (RecPatField name _ id None) = [(name, id)]
+fieldBinderIds (RecPatField _ _ _ (Some pat)) = patBinderIds pat
 
 -- Every name a guard binds: a pattern guard's pattern binders, none for a test.
 export
@@ -473,7 +491,7 @@ renameStmts f s ((CSLet isRec pat e) :: rest) =
   CSLet isRec (renamePat f pat) (renameIn f (if isRec then inner else s) e)
     :: renameStmts f inner rest
 # DESUGAR
-(DUse false (UseGroup ("frontend" "ast") ((mem "Pat" true) (mem "RecPatField" true) (mem "patBindings" false))))
+(DUse false (UseGroup ("frontend" "ast") ((mem "Pat" true) (mem "RecPatField" true) (mem "BinderId" false) (mem "patBindings" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omFromNames" false) (mem "omHasKey" false))))
 (DUse false (UseGroup ("ir" "core_ir") ((mem "CArm" true) (mem "CBind" true) (mem "CClause" true) (mem "CExpr" true) (mem "CField" true) (mem "CGuard" true) (mem "CImplBody" true) (mem "CImplEntry" true) (mem "CProgram" true) (mem "CStmt" true))))
 (DTypeSig true "rewriteExpr" (TyFun (TyFun (TyCon "CExpr") (TyCon "CExpr")) (TyFun (TyCon "CExpr") (TyCon "CExpr"))))
@@ -492,6 +510,20 @@ renameStmts f s ((CSLet isRec pat e) :: rest) =
 (DFunDef false "foldExpr" ((PVar "f") (PVar "acc") (PVar "e")) (EApp (EApp (EApp (EVar "fold") (EApp (EVar "foldExpr") (EVar "f"))) (EApp (EApp (EVar "f") (EVar "acc")) (EVar "e"))) (EApp (EVar "children") (EVar "e"))))
 (DTypeSig true "patBinders" (TyFun (TyCon "Pat") (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "patBinders" ((PVar "p")) (EApp (EVar "patBindings") (EVar "p")))
+(DTypeSig true "patBinderIds" (TyFun (TyCon "Pat") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "BinderId")))))
+(DFunDef false "patBinderIds" ((PCon "PVar" (PVar "x") PWild (PVar "id"))) (EListLit (ETuple (EVar "x") (EVar "id"))))
+(DFunDef false "patBinderIds" ((PCon "PAs" (PVar "x") PWild (PVar "id") (PVar "p"))) (EBinOp "::" (ETuple (EVar "x") (EVar "id")) (EApp (EVar "patBinderIds") (EVar "p"))))
+(DFunDef false "patBinderIds" ((PCon "PCon" PWild (PVar "ps"))) (EApp (EApp (EVar "flatMap") (EVar "patBinderIds")) (EVar "ps")))
+(DFunDef false "patBinderIds" ((PCon "PCons" (PVar "h") (PVar "t"))) (EBinOp "++" (EApp (EVar "patBinderIds") (EVar "h")) (EApp (EVar "patBinderIds") (EVar "t"))))
+(DFunDef false "patBinderIds" ((PCon "PTuple" (PVar "ps"))) (EApp (EApp (EVar "flatMap") (EVar "patBinderIds")) (EVar "ps")))
+(DFunDef false "patBinderIds" ((PCon "PList" (PVar "ps"))) (EApp (EApp (EVar "flatMap") (EVar "patBinderIds")) (EVar "ps")))
+(DFunDef false "patBinderIds" ((PCon "PRec" PWild (PVar "fields") PWild)) (EApp (EApp (EVar "flatMap") (EVar "fieldBinderIds")) (EVar "fields")))
+(DFunDef false "patBinderIds" ((PCon "POr" (PCons (PVar "p") PWild))) (EApp (EVar "patBinderIds") (EVar "p")))
+(DFunDef false "patBinderIds" ((PCon "PAnn" (PVar "p") PWild)) (EApp (EVar "patBinderIds") (EVar "p")))
+(DFunDef false "patBinderIds" ((POr (PCon "PWild") (PCon "PLit" PWild) (PCon "PRng" PWild PWild PWild) (PCon "POr" (PList)))) (EListLit))
+(DTypeSig false "fieldBinderIds" (TyFun (TyCon "RecPatField") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "BinderId")))))
+(DFunDef false "fieldBinderIds" ((PCon "RecPatField" (PVar "name") PWild (PVar "id") (PCon "None"))) (EListLit (ETuple (EVar "name") (EVar "id"))))
+(DFunDef false "fieldBinderIds" ((PCon "RecPatField" PWild PWild PWild (PCon "Some" (PVar "pat")))) (EApp (EVar "patBinderIds") (EVar "pat")))
 (DTypeSig true "guardBinders" (TyFun (TyCon "CGuard") (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "guardBinders" ((PCon "CGBind" (PVar "p") PWild)) (EApp (EVar "patBinders") (EVar "p")))
 (DFunDef false "guardBinders" ((PCon "CGBool" PWild)) (EListLit))
@@ -699,7 +731,7 @@ renameStmts f s ((CSLet isRec pat e) :: rest) =
 (DFunDef false "renameStmts" ((PVar "f") (PVar "s") (PCons (PCon "CSAssign" (PVar "x") (PVar "e")) (PVar "rest"))) (EBinOp "::" (EApp (EApp (EVar "CSAssign") (EApp (EApp (EApp (EVar "renameOcc") (EVar "f")) (EVar "s")) (EVar "x"))) (EApp (EApp (EApp (EVar "renameIn") (EVar "f")) (EVar "s")) (EVar "e"))) (EApp (EApp (EApp (EVar "renameStmts") (EVar "f")) (EVar "s")) (EVar "rest"))))
 (DFunDef false "renameStmts" ((PVar "f") (PVar "s") (PCons (PCon "CSLet" (PVar "isRec") (PVar "pat") (PVar "e")) (PVar "rest"))) (EBlock (DoLet false false (PVar "inner") (EApp (EApp (EVar "bindPats") (EListLit (EVar "pat"))) (EVar "s"))) (DoExpr (EBinOp "::" (EApp (EApp (EApp (EVar "CSLet") (EVar "isRec")) (EApp (EApp (EVar "renamePat") (EVar "f")) (EVar "pat"))) (EApp (EApp (EApp (EVar "renameIn") (EVar "f")) (EIf (EVar "isRec") (EVar "inner") (EVar "s"))) (EVar "e"))) (EApp (EApp (EApp (EVar "renameStmts") (EVar "f")) (EVar "inner")) (EVar "rest"))))))
 # MARK
-(DUse false (UseGroup ("frontend" "ast") ((mem "Pat" true) (mem "RecPatField" true) (mem "patBindings" false))))
+(DUse false (UseGroup ("frontend" "ast") ((mem "Pat" true) (mem "RecPatField" true) (mem "BinderId" false) (mem "patBindings" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omFromNames" false) (mem "omHasKey" false))))
 (DUse false (UseGroup ("ir" "core_ir") ((mem "CArm" true) (mem "CBind" true) (mem "CClause" true) (mem "CExpr" true) (mem "CField" true) (mem "CGuard" true) (mem "CImplBody" true) (mem "CImplEntry" true) (mem "CProgram" true) (mem "CStmt" true))))
 (DTypeSig true "rewriteExpr" (TyFun (TyFun (TyCon "CExpr") (TyCon "CExpr")) (TyFun (TyCon "CExpr") (TyCon "CExpr"))))
@@ -718,6 +750,20 @@ renameStmts f s ((CSLet isRec pat e) :: rest) =
 (DFunDef false "foldExpr" ((PVar "f") (PVar "acc") (PVar "e")) (EApp (EApp (EApp (EMethodRef "fold") (EApp (EVar "foldExpr") (EVar "f"))) (EApp (EApp (EVar "f") (EVar "acc")) (EVar "e"))) (EApp (EVar "children") (EVar "e"))))
 (DTypeSig true "patBinders" (TyFun (TyCon "Pat") (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "patBinders" ((PVar "p")) (EApp (EVar "patBindings") (EVar "p")))
+(DTypeSig true "patBinderIds" (TyFun (TyCon "Pat") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "BinderId")))))
+(DFunDef false "patBinderIds" ((PCon "PVar" (PVar "x") PWild (PVar "id"))) (EListLit (ETuple (EVar "x") (EVar "id"))))
+(DFunDef false "patBinderIds" ((PCon "PAs" (PVar "x") PWild (PVar "id") (PVar "p"))) (EBinOp "::" (ETuple (EVar "x") (EVar "id")) (EApp (EVar "patBinderIds") (EVar "p"))))
+(DFunDef false "patBinderIds" ((PCon "PCon" PWild (PVar "ps"))) (EApp (EApp (EDictApp "flatMap") (EVar "patBinderIds")) (EVar "ps")))
+(DFunDef false "patBinderIds" ((PCon "PCons" (PVar "h") (PVar "t"))) (EBinOp "++" (EApp (EVar "patBinderIds") (EVar "h")) (EApp (EVar "patBinderIds") (EVar "t"))))
+(DFunDef false "patBinderIds" ((PCon "PTuple" (PVar "ps"))) (EApp (EApp (EDictApp "flatMap") (EVar "patBinderIds")) (EVar "ps")))
+(DFunDef false "patBinderIds" ((PCon "PList" (PVar "ps"))) (EApp (EApp (EDictApp "flatMap") (EVar "patBinderIds")) (EVar "ps")))
+(DFunDef false "patBinderIds" ((PCon "PRec" PWild (PVar "fields") PWild)) (EApp (EApp (EDictApp "flatMap") (EVar "fieldBinderIds")) (EVar "fields")))
+(DFunDef false "patBinderIds" ((PCon "POr" (PCons (PVar "p") PWild))) (EApp (EVar "patBinderIds") (EVar "p")))
+(DFunDef false "patBinderIds" ((PCon "PAnn" (PVar "p") PWild)) (EApp (EVar "patBinderIds") (EVar "p")))
+(DFunDef false "patBinderIds" ((POr (PCon "PWild") (PCon "PLit" PWild) (PCon "PRng" PWild PWild PWild) (PCon "POr" (PList)))) (EListLit))
+(DTypeSig false "fieldBinderIds" (TyFun (TyCon "RecPatField") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "BinderId")))))
+(DFunDef false "fieldBinderIds" ((PCon "RecPatField" (PVar "name") PWild (PVar "id") (PCon "None"))) (EListLit (ETuple (EVar "name") (EVar "id"))))
+(DFunDef false "fieldBinderIds" ((PCon "RecPatField" PWild PWild PWild (PCon "Some" (PVar "pat")))) (EApp (EVar "patBinderIds") (EVar "pat")))
 (DTypeSig true "guardBinders" (TyFun (TyCon "CGuard") (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "guardBinders" ((PCon "CGBind" (PVar "p") PWild)) (EApp (EVar "patBinders") (EVar "p")))
 (DFunDef false "guardBinders" ((PCon "CGBool" PWild)) (EListLit))

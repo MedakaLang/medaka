@@ -2,7 +2,8 @@ import ir.core_ir.{
   CExpr(..), CClause(..), CBind(..), CField(..), CArm(..), CGuard(..),
   CStmt(..), givenNames
 }
-import ir.core_walk.{patBinders}
+import ir.core_walk.{patBinderIds}
+import frontend.ast.{Pat, BinderId(..)}
 import map as M
 import list.{reverse}
 
@@ -17,12 +18,14 @@ public export data FrameRead = FrameRead {
   name : String,
   access : FrameAccess,
   cell : Bool,
+  binder : Option (String, Int),
 } deriving (Eq, Debug)
 public export data SlotBinding = SlotBinding {
   name : String,
   owner : Int,
   slot : Int,
   cell : Bool,
+  binder : Option (String, Int),
 } deriving (Eq, Debug)
 public export data Capture = Capture {
   name : String,
@@ -148,18 +151,41 @@ resolveBinding state binding =
               }
               :: !state.captures
           CaptureSlot index
-  FrameRead { name = binding.name, access = access, cell = binding.cell }
+  FrameRead {
+    name = binding.name,
+    access = access,
+    cell = binding.cell,
+    binder = binding.binder,
+  }
 
 resolveRead : FrameState -> Scope -> String -> FrameRead
 resolveRead state scope name = match M.get name scope
   Some binding => resolveBinding state binding
-  None => FrameRead { name = name, access = GlobalName name, cell = False }
+  None => FrameRead {
+    name = name,
+    access = GlobalName name,
+    cell = False,
+    binder = None,
+  }
 
-allocate : FrameState -> Bool -> String -> SlotBinding
-allocate state cell name =
+allocate : FrameState -> Bool -> (String, Option (String, Int)) -> SlotBinding
+allocate state cell (name, binder) =
   let slot = !state.nextSlot
   state.nextSlot := slot + 1
-  SlotBinding { name = name, owner = state.identity, slot = slot, cell = cell }
+  SlotBinding {
+    name = name,
+    owner = state.identity,
+    slot = slot,
+    cell = cell,
+    binder = binder,
+  }
+
+binderId : BinderId -> Option (String, Int)
+binderId (BinderId moduleName ordinal) =
+  if ordinal < 0 then None else Some (moduleName, ordinal)
+
+patternNames : Pat -> List (String, Option (String, Int))
+patternNames pat = map ((name, id) => (name, binderId id)) (patBinderIds pat)
 
 extend : Scope -> List SlotBinding -> Scope
 extend =
@@ -168,7 +194,7 @@ extend =
 bindNames : FrameState ->
   Scope ->
   Bool ->
-  List String ->
+  List (String, Option (String, Int)) ->
   (Scope, List SlotBinding)
 bindNames state scope cell names =
   let bindings = map (allocate state cell) names
@@ -210,7 +236,8 @@ planClause : FrameState -> Scope -> Int -> CClause -> FramedClause
 planClause state scope arity (clause@(CClause pats body)) =
   if length pats /= arity then
     defect state (ClauseArity state.identity arity (length pats))
-  let parameters = map (pat => map (allocate state False) (patBinders pat)) pats
+  let parameters =
+    map (pat => map (allocate state False) (patternNames pat)) pats
   let inner = fold extend scope parameters
   let body2 = planNode state inner body
   FramedClause { source = clause, parameters = parameters, body = body2 }
@@ -274,7 +301,7 @@ planNode state scope (source@(CLam pats body)) =
   let child = frame state.planning (Some state) scope [CClause pats body]
   node source [] [] [] [(0, child)]
 planNode state scope (source@(CLet recursive pat rhs body)) =
-  let (inner, bindings) = bindNames state scope recursive (patBinders pat)
+  let (inner, bindings) = bindNames state scope recursive (patternNames pat)
   let rhs2 = planNode state (if recursive then inner else scope) rhs
   let body2 = planNode state inner body
   node source [] [(PatternSite, bindings)] [(LetRhs, rhs2), (LetBody, body2)] []
@@ -338,10 +365,10 @@ planStatements state scope i (statement :: rest) =
   let (expression, inner, bindings, rhsScope) = match statement
     CSExpr e => (e, scope, [], scope)
     CSLet recursive pat e =>
-      let (next, bindings) = bindNames state scope recursive (patBinders pat)
+      let (next, bindings) = bindNames state scope recursive (patternNames pat)
       (e, next, bindings, if recursive then next else scope)
     CSAssign name e =>
-      let (next, bindings) = bindNames state scope False [name]
+      let (next, bindings) = bindNames state scope False [(name, None)]
       (e, next, bindings, scope)
   let value = planNode state rhsScope expression
   let (moreBindings, children) = planStatements state inner (i + 1) rest
@@ -352,7 +379,7 @@ planStatements state scope i (statement :: rest) =
 
 planGroup : FrameState -> Scope -> CExpr -> List CBind -> CExpr -> FramedNode
 planGroup state scope source binds body =
-  let names = map ((CBind name _ _ _) => name) binds
+  let names = map ((CBind name _ _ id) => (name, binderId id)) binds
   let (inner, bindings) = bindNames state scope True names
   let (children, functions) = planMembers state inner 0 binds
   let body2 = planNode state inner body
@@ -388,20 +415,20 @@ reuseBindings : FrameState ->
   Int ->
   Int ->
   Scope ->
-  List String ->
+  List (String, Option (String, Int)) ->
   List SlotBinding
 reuseBindings state arm phase existing names =
-  let wanted = M.fromList (map (name => (name, ())) names)
+  let wanted = M.fromList (map ((name, _) => (name, ())) names)
   if M.keys wanted /= M.keys existing then
     defect state (AlternativeBindings arm phase)
-  filterMap (name => M.get name existing) names
+  filterMap ((name, _) => M.get name existing) names
 
 armBindings : FrameState ->
   Scope ->
   Int ->
   Int ->
   Option Scope ->
-  List String ->
+  List (String, Option (String, Int)) ->
   (Scope, List SlotBinding)
 armBindings state scope _ _ None names = bindNames state scope False names
 armBindings state scope arm phase (Some existing) names =
@@ -425,7 +452,7 @@ planGuards state scope arm start reuse guards = go scope start guards
     go scope i (guard :: rest) =
       let (expression, names) = match guard
         CGBool e => (e, [])
-        CGBind pat e => (e, patBinders pat)
+        CGBind pat e => (e, patternNames pat)
       let value = planNode state scope expression
       let existing =
         map
@@ -480,7 +507,7 @@ planArms state scope owners start arms = go owners start arms
           i
           (-1)
           (map (slots => slots.pattern) reuse)
-          (patBinders pat)
+          (patternNames pat)
       let (bodyScope, guardBindings, guardChildren, guardMaps) =
         planGuards state inner i 0 reuse guards
       let bodyChild = match body

@@ -13,7 +13,7 @@ p : String -> Pat
 p name = PVar name noDeclLoc noBinderId
 
 binding : String -> Int -> SlotBinding
-binding name slot = SlotBinding name 0 slot False
+binding name slot = SlotBinding name 0 slot False None
 
 probe : Pat -> List SlotBinding -> Result EmitFault Unit
 probe pattern bindings =
@@ -42,7 +42,7 @@ test "pattern emission rejects frame mismatch and recursive cells" = expectAll [
   expectErrContains "frame metadata" (probe (p "a") [binding "b" 1]),
   expectErrContains
     "recursive pattern cells"
-    (probe (p "a") [SlotBinding "a" 0 1 True]),
+    (probe (p "a") [SlotBinding "a" 0 1 True None]),
 ]
 
 test "constructor patterns refuse unknown identities and malformed builtin arities" = expectAll

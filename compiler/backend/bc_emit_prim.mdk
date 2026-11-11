@@ -1,6 +1,8 @@
 import backend.bc_isa.{valueKinds, opcodeNamed, representationAllowed}
-import backend.bc_emit_state.{EmitFault(..)}
-import frontend.ast.{Lit(..)}
+import backend.bc_emit_state.{EmitFault(..), EmitState}
+import backend.bc_frames.{FramedNode, FrameRead}
+import types.runtime_types.{RuntimeType(..), binderRowIn}
+import frontend.ast.{Lit(..), BinderId(..)}
 import ir.core_ir.{CExpr(..)}
 import list.{findIndex}
 import string.{toUpper}
@@ -16,6 +18,70 @@ literalHead (CLit (LChar _)) = Some "Char"
 literalHead (CLit (LBool _)) = Some "Bool"
 literalHead (CLit LUnit) = Some "Unit"
 literalHead _ = None
+
+scalarHead : RuntimeType -> Option String
+scalarHead RTInt = Some "Int"
+scalarHead RTFloat = Some "Float"
+scalarHead RTBool = Some "Bool"
+scalarHead RTChar = Some "Char"
+scalarHead RTString = Some "String"
+scalarHead RTUnit = Some "Unit"
+scalarHead RTU64 = Some "U64"
+scalarHead RTI64 = Some "I64"
+scalarHead RTU32 = Some "U32"
+scalarHead RTI32 = Some "I32"
+scalarHead RTU16 = Some "U16"
+scalarHead RTU8 = Some "U8"
+scalarHead RTCon = None
+scalarHead RTValue = None
+
+export
+operandHead : EmitState -> FramedNode -> Option String
+operandHead state node = match node.source
+  CVar _ _ => match node.reads
+    [read] => do
+      (owner, ordinal) <- (read : FrameRead).binder
+      row <- binderRowIn (Some !state.binderTypes) (BinderId owner ordinal)
+      scalarHead row.brType
+    _ => None
+  _ => literalHead node.source
+
+export
+binaryFramed : EmitState ->
+  String ->
+  String ->
+  FramedNode ->
+  FramedNode ->
+  Result EmitFault (Int, Int, Bool)
+binaryFramed state op tag left right = do
+  let l = operandHead state left
+  let r = operandHead state right
+  head <- if tag /= "" then
+    Ok tag
+  else match (l, r)
+    (Some a, Some b) if a == b => Ok a
+    _ =>
+      Err
+        (EmitFault
+          "primitive"
+          "binary operation has no scalar representation evidence")
+  let compatible node evidence = match (node : FramedNode).source
+    CLit _ => literalCompatible head node.source
+    _ => match evidence
+      Some actual => actual == head
+      None => True
+  if compatible left l && compatible right r then
+    binaryPrimitive op head left.source right.source
+  else
+    Err
+      (EmitFault "primitive" "scalar tag conflicts with binder representation")
+
+export
+unaryFramed : EmitState ->
+  String ->
+  FramedNode ->
+  Result EmitFault (Int, List Int)
+unaryFramed state op node = unaryHead op (operandHead state node)
 
 kindOf : String -> Result EmitFault Int
 kindOf tag =
@@ -48,8 +114,7 @@ binaryName ">=" = Some "GE"
 binaryName "++" = Some "APPEND"
 binaryName _ = None
 
--- Empty Core tags carry no representation evidence. Only identical literal
--- heads can supply that evidence here; local and call-result types need facts.
+-- Explicit tags are checked against literal payload representations.
 export
 binaryPrimitive : String ->
   String ->
@@ -95,18 +160,20 @@ scalarInstruction name kind =
 
 export
 unaryPrimitive : String -> CExpr -> Result EmitFault (Int, List Int)
-unaryPrimitive op value = match literalHead value
-  Some head => do
-    kind <- kindOf head
-    if op == "not" && head == "Bool" then
-      Ok (55, [])
-    else if op == "-" then do
-      (opcode, kind, checked) <- scalarInstruction "NEGATE" kind
-      Ok (opcode, if checked then [kind, 0] else [kind])
-    else
-      Err (EmitFault "primitive" ("unsupported unary operator: " ++ op))
-  None =>
-    Err
-      (EmitFault
-        "primitive"
-        "unary operation has no scalar representation evidence")
+unaryPrimitive op value = unaryHead op (literalHead value)
+
+unaryHead : String -> Option String -> Result EmitFault (Int, List Int)
+unaryHead op (Some head) = do
+  kind <- kindOf head
+  if op == "not" && head == "Bool" then
+    Ok (55, [])
+  else if op == "-" then do
+    (opcode, kind, checked) <- scalarInstruction "NEGATE" kind
+    Ok (opcode, if checked then [kind, 0] else [kind])
+  else
+    Err (EmitFault "primitive" ("unsupported unary operator: " ++ op))
+unaryHead _ None =
+  Err
+    (EmitFault
+      "primitive"
+      "unary operation has no scalar representation evidence")

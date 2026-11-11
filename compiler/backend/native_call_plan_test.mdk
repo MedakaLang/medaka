@@ -1,0 +1,174 @@
+import backend.native_call_plan.*
+import backend.extern_catalog.{ExternRow(..), Disposition(..), LlvmFamily(..)}
+import backend.runtime_c_abi.{AbiType(..), RuntimeAbiRow(..)}
+import types.runtime_abi_types.{CallableShape(..)}
+import test.{Expectation, expectAll, expectEqual, expectTrue, fail}
+
+spec : NativeCallSpec
+spec = NativeCallSpec "probe" [UntagInt, UnboxFloat] ReturnWord
+
+row : ExternRow
+row = ExternRow "probe" (CSymbol LlvmNum "mdk_probe") Interpreted Interpreted
+
+prototype : RuntimeAbiRow
+prototype = RuntimeAbiRow {
+  name = "mdk_probe",
+  result = AbiWord,
+  parameters = [AbiWord, AbiDouble],
+  noReturn = False,
+}
+
+shape : CallableShape
+shape = CallableShape {
+  writtenValueArity = 2,
+  loweredCoreArity = 2,
+  parameterHeads = ["Int", "Float"],
+  resultHead = "String",
+  canonicalSignature = "Int -> Float -> String",
+}
+
+rejects : String ->
+  List NativeCallSpec ->
+  List ExternRow ->
+  List RuntimeAbiRow ->
+  List (String, CallableShape) ->
+  Expectation
+rejects reason specs rows prototypes shapes =
+  match buildNativeCalls specs rows prototypes shapes
+    Err fault =>
+      expectEqual
+        (NativeCallFault
+          (if reason == "duplicate C prototype" then "mdk_probe" else "probe")
+          reason)
+        fault
+    Ok _ => fail ("accepted invalid native call plan: " ++ reason)
+
+test "native call catalog preserves concrete conversion semantics" =
+  match nativeCalls
+    Err fault => fail (display fault)
+    Ok calls => expectAll [
+      expectTrue (length calls > 20),
+      expectEqual
+        (Ok (Some ([PassWord], ReturnWord, "mdk_int_to_string")))
+        (map
+          (map (call => (
+            (call : NativeCall).arguments,
+            call.result,
+            call.symbol,
+          )))
+          (nativeCall "intToString")),
+      expectEqual
+        (Ok (Some ([UntagInt, UnboxFloat], ReturnWord, "mdk_float_to_fixed")))
+        (map
+          (map (call => (
+            (call : NativeCall).arguments,
+            call.result,
+            call.symbol,
+          )))
+          (nativeCall "floatToFixed")),
+      expectEqual
+        (Ok (Some TagInt))
+        (map
+          (map (call => (call : NativeCall).result))
+          (nativeCall "stringStartsWith")),
+      expectEqual (Ok None) (nativeCall "notAnExtern"),
+    ]
+
+test "native call plan rejects absent, duplicate and unsupported admissions" = expectAll
+  [
+    rejects
+      "missing extern catalog row"
+      [spec]
+      []
+      [prototype]
+      [("probe", shape)],
+    rejects
+      "duplicate native call plan"
+      [spec, spec]
+      [row]
+      [prototype]
+      [("probe", shape)],
+    rejects
+      "duplicate extern catalog row"
+      [spec]
+      [row, row]
+      [prototype]
+      [("probe", shape)],
+    rejects
+      "duplicate C prototype"
+      [spec]
+      [row]
+      [prototype, prototype]
+      [("probe", shape)],
+    rejects
+      "duplicate source callable shape"
+      [spec]
+      [row]
+      [prototype]
+      [("probe", shape), ("probe", shape)],
+    rejects
+      "extern is not an admitted native leaf"
+      [spec]
+      [ExternRow "probe" (CSymbol LlvmIo "mdk_probe") Interpreted Interpreted]
+      [prototype]
+      [("probe", shape)],
+    rejects "missing source callable shape" [spec] [row] [prototype] [],
+    rejects "missing C prototype" [spec] [row] [] [("probe", shape)],
+  ]
+
+test "native call plan checks source arity and conversion types" = expectAll [
+  rejects
+    "native call arity mismatch"
+    [spec]
+    [row]
+    [prototype]
+    [("probe", { shape | loweredCoreArity = 3 })],
+  rejects
+    "native call arity mismatch"
+    [spec]
+    [row]
+    [prototype]
+    [("probe", { shape | parameterHeads = ["Int"] })],
+  rejects
+    "native conversion disagrees with source type"
+    [spec]
+    [row]
+    [prototype]
+    [("probe", { shape | parameterHeads = ["Float", "Int"] })],
+  rejects
+    "native conversion disagrees with source type"
+    [{ spec | result = TagInt }]
+    [row]
+    [prototype]
+    [("probe", shape)],
+]
+
+test "native call plan checks C parameters, result and noreturn" = expectAll [
+  rejects
+    "native conversion disagrees with C prototype"
+    [spec]
+    [row]
+    [{ prototype | parameters = [AbiWord, AbiWord] }]
+    [("probe", shape)],
+  rejects
+    "native conversion disagrees with C prototype"
+    [spec]
+    [row]
+    [{ prototype | result = AbiDouble }]
+    [("probe", shape)],
+  rejects
+    "native conversion disagrees with C prototype"
+    [spec]
+    [row]
+    [{ prototype | noReturn = True }]
+    [("probe", shape)],
+]
+
+test "raw boolean result is tagged at the native boundary" =
+  let boolShape = { shape | resultHead = "Bool" }
+  let boolSpec = { spec | result = TagInt }
+  expectEqual
+    (Ok [
+      NativeCall "probe" "mdk_probe" [UntagInt, UnboxFloat] TagInt boolShape,
+    ])
+    (buildNativeCalls [boolSpec] [row] [prototype] [("probe", boolShape)])

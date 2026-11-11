@@ -19,6 +19,8 @@ Core IR and the Plan rather than reaching for a mangling module of its own.
 | `impl_groups.mdk` | Ordered partition of Core implementation clauses by method and key, with indices into the original program list | `groupImplEntries`, `validateImplGroups` |
 | `emit_support.mdk` | Backend-neutral helpers shared by both emitters, the canonical definition | shared emit helpers |
 | `extern_catalog.mdk` | The runtime extern catalog as data: one row per `stdlib/runtime.mdk` extern, naming how each backend lowers it | catalog rows |
+| `native_call_plan.mdk` | Validated argument/result conversions for admitted native leaf externs, shared by LLVM and VM; symbols, arities and prototypes come from existing catalogs | `nativeCalls`, `nativeCall`, `buildNativeCalls` |
+| `bc_extern_table.mdk` | Typed C adapters rendered from the shared native-call plan, including VM boundary guards | `renderExternTable` |
 | `trmc_analysis.mdk` | Backend-agnostic tail-recursion-modulo-cons eligibility analysis | `trmcEligible` |
 | `llvm_emit.mdk` | Core IR to textual LLVM IR; shells out to `clang`; the canonical native backend | `emitProgram` |
 | `llvm_preamble.mdk` | The runtime declarations heading every LLVM module, as a table of `RuntimeDecl` rows: `declareLine` renders a row's text and `declareRuntime` registers its prototype, so a call is checked against the prototype the text declares; order load-bearing | `RuntimeDecl`, `declareLine`, `declareRuntime` |
@@ -28,7 +30,9 @@ Core IR and the Plan rather than reaching for a mangling module of its own.
 | `wasm_emit.mdk` | WasmGC emitter, peer of `llvm_emit.mdk` over the same Core IR; one recursive value/control traversal selects raw or boxed physical instructions | `emitProgram` |
 | `wasm_repr.mdk` | WasmGC physical value representations and typed local-slot accessors; no traversal or explicit imports | `WasmRepr`, `WasmValue`, `LocalSlot` |
 | `wasm_preamble.mdk` | The fixed lines heading every WAT module, as helper blocks; the registry is seeded from the `HelperManifest` rows in `wasm_demand.mdk` (`helperManifest`), which state per block the functions it defines, external calls and counted named type/global Uses, so a helper call is judged without reading helper text | `declarePlannedHelpers`, `checkPlannedHelperUses`, `plannedHelperBlock` |
-| `wasm_reach.mdk` | Dispatch-rooted reachability filter for the WasmGC modules path, after `dce` | reachability filter |
+| `dispatch_reach.mdk` | Dispatch-rooted Core reachability; open programs retain method candidates, closed programs retain complete instances constructed by reachable dictionary routes | `reachProgram`, `reachClosedProgram` |
+| `wasm_reach.mdk` | Wasm modules adapter to the shared method reachability pass | `wasmReachFilter` |
+| `bc_emit.mdk` | Checked Core to bytecode, either one source module or a closed program containing all supplied definitions | `emitObject`, `emitProgramObject` |
 | `wasm_file_grants.mdk` | Wasm file-capability prerequisites on the elaborated AST, shared with the in-browser compiler | `moduleGrantDiags` |
 
 ## Laws that bind it

@@ -6,26 +6,34 @@ import backend.emit_target.{Backend(..)}
 import backend.extern_catalog.{RuntimeExternDomain(..)}
 import types.capability_manifest.{ManifestRequirement(..)}
 import types.typecheck.{defaultDriveInputs, elaborateModulesWithReport, tcMsg}
-import types.program_facts.{ProgramFacts, factsOfElab}
+import types.program_facts.{factsOfElab, withSymbolOrigins}
+import types.private_mangle.{mangleUnitsEv}
 import types.publish.{TcReport}
 import types.tc_types.{ElabResult}
 import frontend.parser.{parse}
+import frontend.ast.{Decl(..)}
 import frontend.desugar.{desugar}
 import ir.core_ir_lower.{lowerProgramEmitWith}
 import test.{Expectation, expectEqual, expectAll, expectTrue, fail}
 import test_process.{medakaRoot, boundedVerb, withScratchDir}
 import bytes as B
-import string.{words, toInt, join}
+import string.{words, toInt, join, contains}
+
+runtimeTypeDecl : Decl -> Bool
+runtimeTypeDecl (DData { dataName = name }) =
+  name == "Option" || name == "Result" || name == "Ordering"
+runtimeTypeDecl _ = False
 
 compileObject : String -> <IO, FileRead> Result String BytecodeObject
 compileObject source = do
   runtimeSource <- readFile (medakaRoot () ++ "/stdlib/runtime.mdk")
+  coreSource <- readFile (medakaRoot () ++ "/stdlib/core.mdk")
   let (elab, report, _) = elaborateModulesWithReport
     defaultDriveInputs
     False
     None
     (parse runtimeSource)
-    []
+    (filter runtimeTypeDecl (parse coreSource))
     [("sample", desugar (parse source))]
   let errors =
     flatMap
@@ -34,10 +42,11 @@ compileObject source = do
   _ <- match errors
     [] => Ok ()
     _ => Err (join "\n" errors)
-  let decls = (elab : ElabResult).erCore ++ flatMap snd elab.erModules
-  let facts = factsOfElab elab
-  let scalarFacts : ProgramFacts = { facts | pfInitOrders = None }
-  let cp = lowerProgramEmitWith scalarFacts decls
+  let (coreDecls, modules, origins) =
+    mangleUnitsEv (elab : ElabResult).erCore elab.erModules
+  let decls = coreDecls ++ flatMap snd modules
+  let facts = withSymbolOrigins origins (factsOfElab elab)
+  let cp = lowerProgramEmitWith facts decls
   match (emitObject
     RawUnchecked
     "sample"
@@ -113,6 +122,13 @@ buildProbe dir opt =
     root ++ "/test/vm/integer_test.c",
     root ++ "/test/vm/closure_test.c",
     root ++ "/test/vm/apply_test.c",
+    root ++ "/test/vm/number_test.c",
+    root ++ "/test/vm/dictionary_test.c",
+    root ++ "/test/vm/array_test.c",
+    root ++ "/test/vm/global_test.c",
+    root ++ "/test/vm/constructor_test.c",
+    root ++ "/test/vm/extern_test.c",
+    root ++ "/test/vm/entry_test.c",
     root ++ "/runtime/vm/interp.c",
     root ++ "/runtime/vm/link.c",
     root ++ "/runtime/vm/stack.c",
@@ -120,6 +136,11 @@ buildProbe dir opt =
     root ++ "/runtime/vm/integer.c",
     root ++ "/runtime/vm/closure.c",
     root ++ "/runtime/vm/apply.c",
+    root ++ "/runtime/vm/number.c",
+    root ++ "/runtime/vm/dictionary.c",
+    root ++ "/runtime/vm/constructor.c",
+    root ++ "/runtime/vm/externs.c",
+    root ++ "/runtime/vm/enter.c",
     root ++ "/runtime/medaka_rt.c",
     root ++ "/runtime/medaka_process.c",
     "-o",
@@ -175,7 +196,26 @@ runSuite opt dir = match buildProbe dir opt
         "VM runtime self-tests passed\n",
         "",
       ))
-      (boundedVerb (dir ++ "/probe") ["--self-test"]),
+      (boundedVerb "env" [
+        "-u",
+        "GC_ALL_INTERIOR_POINTERS",
+        dir ++ "/probe",
+        "--self-test",
+      ]),
+    expectEqual
+      (Ok (0, "VM runtime self-tests passed\n", ""))
+      (boundedVerb "env" [
+        "GC_ALL_INTERIOR_POINTERS=1",
+        dir ++ "/probe",
+        "--self-test",
+      ]),
+    expectEqual
+      (Ok (
+        1,
+        "",
+        "runtime error [E-DISPATCH-NO-IMPL]: dispatch found no implementation matching the dict key\n",
+      ))
+      (boundedVerb (dir ++ "/probe") ["--null-dictionary"]),
     expectEqual
       (Ok (0, "42 1 2\n", ""))
       (runSource dir "id x = x\nmain = id 42\n"),
@@ -546,3 +586,441 @@ applySuite opt dir = match buildProbe dir opt
 test "VM partial and overapplication at O0" = withScratchDir (applySuite "-O0")
 
 test "VM partial and overapplication at O2" = withScratchDir (applySuite "-O2")
+
+numericSuite : String -> String -> <Exec, IO, FileRead, FileWrite> Expectation
+numericSuite opt dir = match buildProbe dir opt
+  Err e => fail e
+  Ok () => expectAll [
+    checkBoundedSourceWith [] dir "main = u8ToInt b'\\xff'\n" 255 4,
+    checkBoundedSourceWith
+      []
+      dir
+      "main = u64TruncateToInt (0xffffffffffffffff : U64)\n"
+      (-1)
+      4,
+    checkBoundedSourceWith
+      []
+      dir
+      "add64 : U64 -> U64 -> U64\nadd64 x y = x + y\nmain = u64TruncateToInt (add64 0xffffffffffffffff (u64Truncate 2))\n"
+      1
+      4,
+    checkBoundedSourceWith
+      []
+      dir
+      "less : U64 -> U64 -> Bool\nless x y = x < y\nmain = if less (u64Truncate 1) 0xffffffffffffffff then 42 else 0\n"
+      42
+      4,
+    checkBoundedSourceWith
+      []
+      dir
+      "calc : Float -> Float -> Float\ncalc x y = (x + y) * 2.0 - 0.5\nmain = floatToInt (calc 10.5 10.75)\n"
+      42
+      4,
+    checkBoundedSourceWith [] dir "main = floatToInt (5.5 % 2.0)\n" 1 4,
+    checkBoundedSourceWith [] dir "main = floatToInt (0.0 / 0.0)\n" 0 4,
+    checkBoundedSourceWith
+      []
+      dir
+      "main = floatToInt (1.0 / 0.0)\n"
+      4611686018427387903
+      4,
+    checkBoundedSourceWith
+      []
+      dir
+      "main = floatToInt (-1.0 / 0.0)\n"
+      -4611686018427387904
+      4,
+    checkBoundedSourceWith [] dir "main = floatToInt (intToFloat 42)\n" 42 4,
+    checkBoundedSourceWith
+      []
+      dir
+      "main = floatToInt (pi * 100.0) + floatToInt (e * 100.0)\n"
+      585
+      4,
+    checkBoundedSourceWith
+      []
+      dir
+      "main = charCode charMinBound + charCode charMaxBound\n"
+      1114111
+      4,
+    checkGcBoundedSource
+      dir
+      "calc : Float -> Float -> Float\ncalc x y = (x + y) * 2.0 - 0.5\nmain = floatToInt (calc 10.5 10.75)\n"
+      42
+      4,
+    checkTrap
+      dir
+      "divide : U64 -> U64 -> U64\ndivide x y = x / y\nmain = u64TruncateToInt (divide (u64Truncate 1) (u64Truncate 0))\n"
+      "E-DIV-ZERO]: division by zero",
+    checkTrap
+      dir
+      "remainder : U64 -> U64 -> U64\nremainder x y = x % y\nmain = u64TruncateToInt (remainder (u64Truncate 1) (u64Truncate 0))\n"
+      "E-MOD-ZERO]: modulo by zero",
+  ]
+
+test "VM numeric representations and Float boundaries at O0" =
+  withScratchDir (numericSuite "-O0")
+
+test "VM numeric representations and Float boundaries at O2" =
+  withScratchDir (numericSuite "-O2")
+
+dictionarySuite : String ->
+  String ->
+  <Exec, IO, FileRead, FileWrite> Expectation
+dictionarySuite opt dir = match buildProbe dir opt
+  Err e => fail e
+  Ok () => expectAll [
+    checkBoundedSourceWith
+      []
+      dir
+      "interface Identity a where\n  identity : a -> a\nimpl Identity Bool where\n  identity x = if x then False else True\nmain = if identity True then 0 else 42\n"
+      42
+      8,
+    checkBoundedSourceWith
+      []
+      dir
+      "interface Flip a where\n  flip : a -> a\n  twice : a -> a\n  twice x = flip (flip x)\nimpl Flip Bool where\n  flip True = False\n  flip False = True\nmain = if twice True then 42 else 0\n"
+      42
+      12,
+    checkGcBoundedSource
+      dir
+      "interface Flip a where\n  flip : a -> a\nimpl Flip Bool where\n  flip x = if x then False else True\napply : Flip a => a -> a\napply x = flip x\nmake : Flip a => a -> (a -> a)\nmake ignored = x => apply x\nmain = if make False True then 0 else 42\n"
+      42
+      12,
+    checkBoundedSourceWith
+      []
+      dir
+      "interface Base a where\n  base : a -> a\nimpl Base Bool where\n  base x = if x then False else True\ninterface Derived a requires Base a where\n  derived : a -> a\n  derived x = base x\nimpl Derived Bool where\nuse : Derived a => a -> a\nuse x = base x\nmain = if use True then 0 else 42\n"
+      42
+      12,
+    checkBoundedSourceWith
+      []
+      dir
+      "interface Flip a where\n  flip : a -> a\nimpl Flip Bool where\n  flip = x => if x then False else True\nargument : Bool -> Bool\n@noinline\nargument x = if x then False else True\nmain = if flip (argument True) then 42 else 0\n"
+      42
+      12,
+  ]
+
+test "VM dictionary methods and captured witnesses at O0" =
+  withScratchDir (dictionarySuite "-O0")
+
+test "VM dictionary methods and captured witnesses at O2" =
+  withScratchDir (dictionarySuite "-O2")
+
+arrayCallbackSuite : String ->
+  String ->
+  <Exec, IO, FileRead, FileWrite> Expectation
+arrayCallbackSuite opt dir = match buildProbe dir opt
+  Err e => fail e
+  Ok () => expectAll [
+    checkBoundedSourceWith
+      []
+      dir
+      "main = arrayGetUnsafe 41 (arrayMakeWith 42 (i => i + 1))\n"
+      42
+      8,
+    checkBoundedSourceWith
+      []
+      dir
+      "add : Int -> Int -> Int\nadd x y = x + y\nmain = arrayGetUnsafe 39 (arrayMakeWith 40 (add 3))\n"
+      42
+      8,
+    checkBoundedSourceWith
+      []
+      dir
+      "main = arrayGetUnsafe 3 (arrayGetUnsafe 2 (arrayMakeWith 3 (i => arrayMakeWith 4 (j => i * 10 + j))))\n"
+      23
+      12,
+    checkBoundedSourceWith
+      []
+      dir
+      "main = let seen = Ref 42 in let a = arrayMakeWith 0 (i => setRef seen i) in !seen + arrayLength a\n"
+      42
+      8,
+    checkBoundedSourceWith
+      []
+      dir
+      "main = let seen = Ref 0 in let a = arrayMakeWith 4 (i => let before = !seen in let _ = setRef seen (before * 10 + i) in i) in !seen + arrayLength a\n"
+      127
+      8,
+    checkGcBoundedSource
+      dir
+      "main = let captured = (20, 22) in let a = arrayMakeWith 100 (i => (captured, i)) in match arrayGetUnsafe 99 a\n  ((x, y), _) => x + y\n"
+      42
+      8,
+    checkBoundedSourceWith
+      []
+      dir
+      "nest : Int -> Int\nnest n = if n == 0 then 42 else arrayGetUnsafe 0 (arrayMakeWith 1 (i => nest (n - 1)))\nmain = nest 100000\n"
+      42
+      400010,
+    checkTrap
+      dir
+      "main = arrayLength (arrayMakeWith (-1) (i => i))\n"
+      "E-PANIC]: arrayMake: invalid array length",
+  ]
+
+test "VM array callbacks use continuation frames at O0" =
+  withScratchDir (arrayCallbackSuite "-O0")
+
+test "VM array callbacks use continuation frames at O2" =
+  withScratchDir (arrayCallbackSuite "-O2")
+
+globalSuite : String -> String -> <Exec, IO, FileRead, FileWrite> Expectation
+globalSuite opt dir = match buildProbe dir opt
+  Err e => fail e
+  Ok () => expectAll [
+    checkBoundedSourceWith
+      []
+      dir
+      "answer : Int\nanswer = 42\nmain = answer\n"
+      42
+      4,
+    checkBoundedSourceWith
+      []
+      dir
+      "a : Int\na = z + 2\nz : Int\nz = 40\nmain = a\n"
+      42
+      4,
+    checkBoundedSourceWith
+      []
+      dir
+      "base : Int\nbase = 40\nread : Int -> Int\nread x = base + x\nanswer : Int\nanswer = read 2\nmain = answer\n"
+      42
+      4,
+    checkBoundedSourceWith
+      []
+      dir
+      "make : Int -> Int -> Int\nmake x y = x + y\ncached : Int -> Int\ncached = make 40\nmain = cached 2\n"
+      42
+      8,
+    checkGcBoundedSource
+      dir
+      "values : Array Int\nvalues = [|20, 22|]\nmain = arrayGetUnsafe 0 values + arrayGetUnsafe 1 values\n"
+      42
+      4,
+    checkGcBoundedSource
+      dir
+      "interface Identity a where\n  identity : a -> a\nimpl Identity Bool where\n  identity x = if x then False else True\ngetter : Bool -> Bool\ngetter = identity\nmain = if getter False then 42 else 0\n"
+      42
+      12,
+    checkTrap
+      dir
+      "bad : Int\nbad = 1 / 0\nmain = 42\n"
+      "E-DIV-ZERO]: division by zero",
+  ]
+
+test "VM module values initialize before execution at O0" =
+  withScratchDir (globalSuite "-O0")
+
+test "VM module values initialize before execution at O2" =
+  withScratchDir (globalSuite "-O2")
+
+constructorSuite : String ->
+  String ->
+  <Exec, IO, FileRead, FileWrite> Expectation
+constructorSuite opt dir = match buildProbe dir opt
+  Err e => fail e
+  Ok () => expectAll [
+    checkBoundedSourceWith
+      []
+      dir
+      "decode : Option Int -> Int\ndecode value = match value\n  Some x => x\n  None => 0\nmain = decode (Some 42)\n"
+      42
+      8,
+    checkBoundedSourceWith
+      []
+      dir
+      "decode : Option Int -> Int\ndecode value = match value\n  Some x => x\n  None => 42\nmain = decode None\n"
+      42
+      8,
+    checkBoundedSourceWith
+      []
+      dir
+      "decode : Result Int Int -> Int\ndecode value = match value\n  Ok x => x\n  Err x => x\nmain = decode (Err 42)\n"
+      42
+      8,
+    checkBoundedSourceWith
+      []
+      dir
+      "decode : Result Int Int -> Int\ndecode value = match value\n  Ok x => x\n  Err x => 0\nmain = decode (Ok 42)\n"
+      42
+      8,
+    checkBoundedSourceWith
+      []
+      dir
+      "score : Ordering -> Int\nscore value = match value\n  Lt => 1\n  Eq => 42\n  Gt => 3\nmain = score Eq\n"
+      42
+      8,
+    checkBoundedSourceWith
+      []
+      dir
+      "apply : (Int -> Option Int) -> Int\napply f = match f 42\n  Some x => x\n  None => 0\nmain = apply Some\n"
+      42
+      12,
+    checkGcBoundedSource
+      dir
+      "main = let held = Some (20, 22) in let xs = arrayMakeWith 100 (i => Some (held, i)) in match arrayGetUnsafe 99 xs\n  Some (Some (x, y), _) => x + y\n  _ => 0\n"
+      42
+      12,
+    checkBoundedSourceWith
+      []
+      dir
+      "main = match Some [20, 22]\n  Some (x :: y :: _) => x + y\n  _ => 0\n"
+      42
+      8,
+  ]
+
+test "VM built-in constructors and match switches at O0" =
+  withScratchDir (constructorSuite "-O0")
+
+test "VM built-in constructors and match switches at O2" =
+  withScratchDir (constructorSuite "-O2")
+
+userConstructorSuite : String ->
+  String ->
+  <Exec, IO, FileRead, FileWrite> Expectation
+userConstructorSuite opt dir = match buildProbe dir opt
+  Err e => fail e
+  Ok () => expectAll [
+    checkBoundedSourceWith
+      []
+      dir
+      "data Choice = First Int | Second Int | Empty\nscore v = match v\n  First x => x\n  Second x => x + 2\n  Empty => 0\nmain = score (Second 40)\n"
+      42
+      8,
+    checkBoundedSourceWith
+      []
+      dir
+      "data Choice = First Int | Second Int | Empty\nscore v = match v\n  First x => x\n  Second x => x + 2\n  Empty => 42\nmain = score Empty\n"
+      42
+      8,
+    checkBoundedSourceWith
+      []
+      dir
+      "data Box = Box Int\napply : (Int -> Box) -> Int\napply f = match f 42\n  Box x => x\nmain = apply Box\n"
+      42
+      12,
+    checkBoundedSourceWith
+      []
+      dir
+      "data Pair = Pair { left : Int, right : Int }\nmain = let old = Pair { left = 20, right = 1 } in let fresh = { old | right = 22 } in old.right + fresh.left + fresh.right - 1\n"
+      42
+      8,
+    checkBoundedSourceWith
+      []
+      dir
+      "data Event = Click { ex : Int, ey : Int } | Scroll { dx : Int, dy : Int }\nbump e = Click { e | ex = 20 }\nmain = match bump (Click { ex = 0, ey = 22 })\n  Click { ex = x, ey = y } => x + y\n  Scroll { dx = x, dy = y } => x + y\n"
+      42
+      8,
+    checkGcBoundedSource
+      dir
+      "data Tree = Leaf Int | Node Tree Tree\nscore tree = match tree\n  Leaf x => x\n  Node a b => score a + score b\nmain = let held = Node (Leaf 20) (Leaf 22) in let xs = arrayMakeWith 100 (i => Node held (Leaf i)) in match arrayGetUnsafe 99 xs\n  Node tree _ => score tree\n  _ => 0\n"
+      42
+      16,
+    checkBoundedSourceWith
+      []
+      dir
+      "data Mine = Some Int | None\nmain = match Some 42\n  Some x => x\n  None => 0\n"
+      42
+      8,
+    match (runSource
+      dir
+      "data Event = Click { ex : Int, ey : Int } | Scroll { dx : Int, dy : Int }\nbump e = Click { e | ex = 20 }\nmain = match bump (Scroll { dx = 0, dy = 22 })\n  Click { ex = x, ey = y } => x + y\n  Scroll { dx = x, dy = y } => x + y\n")
+      Ok (status, _, err) => expectAll [
+        expectEqual 67 status,
+        expectTrue (contains "variant update constructor mismatch" err),
+      ]
+      Err e => fail e,
+    checkBoundedSourceWith
+      []
+      dir
+      "data Chain = Nil | Cons Int Chain\nscore value = match value\n  Nil => 0\n  Cons x xs => x + score xs\nmain = score (Cons 20 (Cons 22 Nil))\n"
+      42
+      12,
+  ]
+
+test "VM user constructors and records at O0" =
+  withScratchDir (userConstructorSuite "-O0")
+test "VM user constructors and records at O2" =
+  withScratchDir (userConstructorSuite "-O2")
+
+externSuite : String -> String -> <Exec, IO, FileRead, FileWrite> Expectation
+externSuite opt dir = match buildProbe dir opt
+  Err e => fail e
+  Ok () => expectAll [
+    checkBoundedSourceWith
+      []
+      dir
+      "main = let text = intToString (-42) in if stringStartsWith \"-42\" text && stringLength text == 3 then 42 else 0\n"
+      42
+      8,
+    checkBoundedSourceWith
+      []
+      dir
+      "main = let text = stringJoin \"|\" [\"a\", \"β\", \"c\"] in if stringStartsWith \"a|\" text && stringEndsWith \"|c\" text && (if stringStartsWith \"x\" text then False else True) then 40 + stringCountOccurrences \"|\" text else 0\n"
+      42
+      8,
+    checkGcBoundedSource
+      dir
+      "main = let text = stringReverse (stringConcat [\"世界\", \"hello\"]) in if stringStartsWith \"olleh界世\" text && stringLength text == 7 then 42 else 0\n"
+      42
+      8,
+    checkBoundedSourceWith
+      []
+      dir
+      "main = if stringStartsWith \"-1.25\" (floatToFixed 2 (-1.25)) then floatToInt (sqrt 1764.0) else 0\n"
+      42
+      8,
+    checkBoundedSourceWith
+      []
+      dir
+      "main = floatToInt (pow 2.0 5.0) + floatToInt (hypot 6.0 8.0)\n"
+      42
+      8,
+    checkBoundedSourceWith
+      []
+      dir
+      "main = floatToInt (bytesToFloat64 (floatToBytes64 42.0) 0)\n"
+      42
+      8,
+    checkBoundedSourceWith
+      []
+      dir
+      "main = floatToInt (intBitsToFloat 0) + floatToInt (floatRem 85.0 43.0)\n"
+      42
+      8,
+    checkBoundedSourceWith [] dir "main = floatToInt (sqrt (-1.0))\n" 0 8,
+    checkBoundedSourceWith
+      []
+      dir
+      "main = if floatToInt (pow 2.0 100.0) == intMaxBound then 42 else 0\n"
+      42
+      8,
+    checkBoundedSourceWith
+      []
+      dir
+      "apply : (Float -> String) -> Int\napply f = let text = f 42.0 in if stringStartsWith \"42.00\" text && stringLength text == 5 then 42 else 0\nmain = apply (floatToFixed 2)\n"
+      42
+      12,
+    checkGcBoundedSource
+      dir
+      "main = let original = arrayFromList [20, 22] in let copy = arrayCopy original in let _ = arrayFill 1 original in arrayGetUnsafe 0 copy + arrayGetUnsafe 1 copy\n"
+      42
+      8,
+    checkBoundedSourceWith
+      []
+      dir
+      "main = let source = arrayFromList [20, 22] in let dest = arrayMake 4 0 in let _ = arrayBlit source 0 dest 1 2 in arrayGetUnsafe 1 dest + arrayGetUnsafe 2 dest\n"
+      42
+      8,
+    checkBoundedSourceWith
+      []
+      dir
+      "intToString : Int -> Int\nintToString x = x + 1\nmain = intToString 41\n"
+      42
+      8,
+  ]
+
+test "VM typed native extern calls at O0" = withScratchDir (externSuite "-O0")
+test "VM typed native extern calls at O2" = withScratchDir (externSuite "-O2")

@@ -1,3 +1,6 @@
+import backend.native_call_plan.{
+  NativeArgument(..), NativeResult(..), nativeCall
+}
 import backend.package_identity.{IdentityPlan(..), IdentityDefect, packSite}
 import backend.runtime_layout.{
   abiVersion, ctorTagShift, reservedTypeBase, closureCodeSlot,
@@ -1968,30 +1971,6 @@ emitStrExtern : Emit ->
   String ->
   List CExpr ->
   (String, LTy)
-emitStrExtern e env "intToString" args = match emitArgs e env args
-  [a] =>
-    let r = freshReg e
-    emit e (rtLine e r "i64" "mdk_int_to_string" (i64Ops [a]))
-    (r, LTStr)
-  _ => panic "llvm: intToString takes exactly one argument"
-emitStrExtern e env "stringConcat" args = match emitArgs e env args
-  [a] =>
-    let r = freshReg e
-    emit e (rtLine e r "i64" "mdk_string_concat" (i64Ops [a]))
-    (r, LTStr)
-  _ => panic "llvm: stringConcat takes one argument"
-emitStrExtern e env "stringReverse" args = match emitArgs e env args
-  [a] =>
-    let r = freshReg e
-    emit e (rtLine e r "i64" "mdk_string_reverse" (i64Ops [a]))
-    (r, LTStr)
-  _ => panic "llvm: stringReverse takes one argument"
-emitStrExtern e env "stringJoin" args = match emitArgs e env args
-  [sep, parts] =>
-    let r = freshReg e
-    emit e (rtLine e r "i64" "mdk_string_join" (i64Ops [sep, parts]))
-    (r, LTStr)
-  _ => panic "llvm: stringJoin takes two arguments"
 emitStrExtern e env "stringLength" args = match emitArgs e env args
   [a] =>
     let p = freshReg e
@@ -2013,61 +1992,10 @@ emitStrExtern e env "stringByteLength" args = match emitArgs e env args
     emit e "  \{n} = load i64, ptr \{bp}"
     (tagInt e n, LTInt)
   _ => panic "llvm: stringByteLength takes one argument"
-emitStrExtern e env "stringStartsWith" args = match emitArgs e env args
-  [p, s] =>
-    let r = freshReg e
-    emit e (rtLine e r "i64" "mdk_string_starts_with" (i64Ops [p, s]))
-    (tagInt e r, LTBool)
-  _ => panic "llvm: stringStartsWith takes two arguments"
-emitStrExtern e env "stringEndsWith" args = match emitArgs e env args
-  [p, s] =>
-    let r = freshReg e
-    emit e (rtLine e r "i64" "mdk_string_ends_with" (i64Ops [p, s]))
-    (tagInt e r, LTBool)
-  _ => panic "llvm: stringEndsWith takes two arguments"
-emitStrExtern e env "stringCountOccurrences" args = match emitArgs e env args
-  [n, h] =>
-    let r = freshReg e
-    emit e (rtLine e r "i64" "mdk_string_count_occurrences" (i64Ops [n, h]))
-    (tagInt e r, LTInt)
-  _ => panic "llvm: stringCountOccurrences takes two arguments"
--- INTRINSIC: load cp_count@16, tag it
-
-emitStrExtern e _ name _ = gapE e ("unsupported string extern " ++ name)
+emitStrExtern e env name args = emitPlannedNative e env name args
 
 -- numeric conversion externs.
 -- intToFloat / floatToInt are INTRINSIC: inline sitofp / fptosi + box/untag.
--- floatToString is a LEAF: delegates to mdk_float_to_string (mirrors mdk_print_float's
--- %.12g+dot logic but returns a mdk_str_lit box instead of printf-ing).
--- libm one-arg Float -> Float externs (native/LLVM only).  Each emits a
--- direct `call double @mdk_<name>(double x)`, unbox in / rebox out.
-isMathUnary : String -> Bool
-isMathUnary name = contains name [
-  "sqrt",
-  "cbrt",
-  "exp",
-  "log",
-  "log2",
-  "log10",
-  "sin",
-  "cos",
-  "tan",
-  "asin",
-  "acos",
-  "atan",
-  "sinh",
-  "cosh",
-  "tanh",
-  "floor",
-  "ceil",
-  "round",
-  "trunc",
-]
-
--- libm two-arg Float -> Float -> Float externs (native/LLVM only).
-isMathBinary : String -> Bool
-isMathBinary name = contains name ["pow", "atan2", "hypot"]
-
 emitNumExtern : Emit ->
   OrdMap (String, LTy) ->
   String ->
@@ -2110,82 +2038,47 @@ emitNumExtern e env "floatToInt" args = match emitArgs e env args
     emit e "  \{rlo} = select i1 \{lo}, i64 -4611686018427387904, i64 \{rhi}"
     (tagInt e rlo, LTInt)
   _ => panic "llvm: floatToInt takes exactly one argument"
-emitNumExtern e env "floatToString" args = match emitArgs e env args
-  [a] =>
-    let d = unboxFloat e a
-    let r = freshReg e
-    emit e (rtLine e r "i64" "mdk_float_to_string" [("double", d)])
-    (r, LTStr)
-  _ => panic "llvm: floatToString takes exactly one argument"
-emitNumExtern e env "floatToFixed" args = match emitArgs e env args
-  [n, a] =>
-    let k = untagInt e n
-    let d = unboxFloat e a
-    let r = freshReg e
-    emit e (rtLine e r "i64" "mdk_float_to_fixed" [("i64", k), ("double", d)])
-    (r, LTStr)
-  _ => panic "llvm: floatToFixed takes exactly two arguments"
-emitNumExtern e env "intBitsToFloat" args = match emitArgs e env args
-  [a] =>
-    let i = untagInt e a
-    let r = freshReg e
-    emit e (rtLine e r "i64" "mdk_int_bits_to_float" (i64Ops [i]))
-    (r, LTFloat)
-  _ => panic "llvm: intBitsToFloat takes one argument"
-emitNumExtern e env "bytesToFloat64" args = match emitArgs e env args
-  [arr, off] =>
-    let oi = untagInt e off
-    let r = freshReg e
-    emit e (rtLine e r "i64" "mdk_bytes_to_float64" (i64Ops [arr, oi]))
-    (r, LTFloat)
-  _ => panic "llvm: bytesToFloat64 takes two arguments"
--- floatToBytes64 d — encode a Float as 8 big-endian IEEE 754 bytes → Array Int.
--- The Float is unboxed to `double` then passed to mdk_float_to_bytes64; the result
--- is a freshly-allocated Array cell (LTCon, a heap-pointer word).
-emitNumExtern e env "floatToBytes64" args = match emitArgs e env args
-  [a] =>
-    let d = unboxFloat e a
-    let r = freshReg e
-    emit e (rtLine e r "i64" "mdk_float_to_bytes64" [("double", d)])
-    (r, LTCon)
-  _ => panic "llvm: floatToBytes64 takes one argument"
--- floatRem a b = fmod(a, b); both operands unbox to double, result reboxes.
--- Same value as the inline `frem` the `Float % Float` operator emits.
-emitNumExtern e env "floatRem" args = match emitArgs e env args
-  [a, b] =>
-    let da = unboxFloat e a
-    let db = unboxFloat e b
-    let r = freshReg e
-    emit
-      e
-      (rtLine e r "double" "mdk_float_rem" [("double", da), ("double", db)])
-    (boxFloat e r, LTFloat)
-  _ => panic "llvm: floatRem takes two arguments"
--- libm one-arg math externs: unbox one double, call mdk_<name>, rebox.
-emitNumExtern e env name args
-  | isMathUnary name = match emitArgs e env args
-    [a] =>
-      let d = unboxFloat e a
-      let r = freshReg e
-      emit e (rtLine e r "double" ("mdk_" ++ name) [("double", d)])
-      (boxFloat e r, LTFloat)
-    _ => panic "llvm: unary math extern takes one argument"
--- libm two-arg math externs: unbox two doubles, call mdk_<name>, rebox.
-emitNumExtern e env name args
-  | isMathBinary name = match emitArgs e env args
-    [a, b] =>
-      let da = unboxFloat e a
-      let db = unboxFloat e b
-      let r = freshReg e
-      emit
-        e
-        (rtLine e r "double" ("mdk_" ++ name) [
-          ("double", da),
-          ("double", db),
-        ])
-      (boxFloat e r, LTFloat)
-    _ => panic "llvm: binary math extern takes two arguments"
-emitNumExtern e _ name _ = gapE e ("unsupported numeric extern " ++ name)
+emitNumExtern e env name args = emitPlannedNative e env name args
+
+plannedArgument : Emit -> (NativeArgument, String) -> (String, String)
+plannedArgument _ (PassWord | StringList, value) = ("i64", value)
+plannedArgument e (UntagInt, value) = ("i64", untagInt e value)
+plannedArgument e (UnboxFloat, value) = ("double", unboxFloat e value)
+
+emitPlannedNative : Emit ->
+  OrdMap (String, LTy) ->
+  String ->
+  List CExpr ->
+  (String, LTy)
+emitPlannedNative e env name args = match nativeCall name
+  Err fault => gapE e (display fault)
+  Ok None => gapE e ("missing native call plan for " ++ name)
+  Ok (Some plan) =>
+    if lengthS args /= plan.shape.loweredCoreArity then
+      gapE e ("native call arity mismatch for " ++ name)
+    else
+      let arguments =
+        map (plannedArgument e) (zip plan.arguments (emitArgs e env args))
+      let ty =
+        option LTCon (value => value) (fieldNameToLTy plan.shape.resultHead)
+      match plan.result
+        ReturnUnit =>
+          emit e (rtLine e "" "void" plan.symbol arguments)
+          ("1", LTUnit)
+        ReturnWord | TagInt | BoxFloat =>
+          let result = freshReg e
+          emit
+            e
+            (rtLine
+              e
+              result
+              (if plan.result == BoxFloat then "double" else "i64")
+              plan.symbol
+              arguments)
+          match plan.result
+            TagInt => (tagInt e result, ty)
+            BoxFloat => (boxFloat e result, LTFloat)
+            _ => (result, ty)
 
 -- IO-output externs.
 -- putStr/putStrLn write to stdout; ePutStr/ePutStrLn write to stderr.
@@ -2347,37 +2240,7 @@ emitArrLeafExtern : Emit ->
   String ->
   List CExpr ->
   (String, LTy)
-emitArrLeafExtern e env "arrayMake" args = match emitArgs e env args
-  [n, x] =>
-    let r = freshReg e
-    emit e (rtLine e r "i64" "mdk_array_make" (i64Ops [n, x]))
-    (r, LTCon)
-  _ => panic "llvm: arrayMake takes two arguments"
-emitArrLeafExtern e env "arrayCopy" args = match emitArgs e env args
-  [a] =>
-    let r = freshReg e
-    emit e (rtLine e r "i64" "mdk_array_copy" (i64Ops [a]))
-    (r, LTCon)
-  _ => panic "llvm: arrayCopy takes one argument"
-emitArrLeafExtern e env "arrayFromList" args = match emitArgs e env args
-  [l] =>
-    let r = freshReg e
-    emit e (rtLine e r "i64" "mdk_array_from_list" (i64Ops [l]))
-    (r, LTCon)
-  _ => panic "llvm: arrayFromList takes one argument"
-emitArrLeafExtern e env "arrayBlit" args = match emitArgs e env args
-  [src, so, dst, dof, len] =>
-    emit
-      e
-      (rtLine e "" "void" "mdk_array_blit" (i64Ops [src, so, dst, dof, len]))
-    ("1", LTUnit)
-  _ => panic "llvm: arrayBlit takes five arguments"
-emitArrLeafExtern e env "arrayFill" args = match emitArgs e env args
-  [x, arr] =>
-    emit e (rtLine e "" "void" "mdk_array_fill" (i64Ops [x, arr]))
-    ("1", LTUnit)
-  _ => panic "llvm: arrayFill takes two arguments"
-emitArrLeafExtern e _ name _ = gapE e ("unsupported array leaf extern " ++ name)
+emitArrLeafExtern e env name args = emitPlannedNative e env name args
 
 -- byte-block leaf externs (the `ByteBlock` builtin).
 -- C helpers in runtime/medaka_rt.c; byte-block cell = [i64 tag | i64 count |
@@ -3196,6 +3059,25 @@ emitPerfExtern e env "allocBytes" args = match emitArgs e env args
     (r, LTFloat)
   _ => panic "llvm: allocBytes takes one (Unit) argument"
 emitPerfExtern e _ name _ = gapE e ("unsupported perf extern " ++ name)
+
+emitVmExtern : Emit ->
+  OrdMap (String, LTy) ->
+  String ->
+  List CExpr ->
+  (String, LTy)
+emitVmExtern e env "vmLoadObject" args = match emitArgs e env args
+  [bytes] =>
+    let result = freshReg e
+    emit e (rtLine e result "i64" "mdk_vm_load_object" (i64Ops [bytes]))
+    (result, LTCon)
+  _ => gapE e "vmLoadObject takes one argument"
+emitVmExtern e env "vmRunInt" args = match emitArgs e env args
+  [program, entry] =>
+    let result = freshReg e
+    emit e (rtLine e result "i64" "mdk_vm_run_int" (i64Ops [program, entry]))
+    (result, LTCon)
+  _ => gapE e "vmRunInt takes two arguments"
+emitVmExtern e _ name _ = gapE e ("unsupported VM extern " ++ name)
 
 -- Hashable per-type hashers.
 -- Each unpacks the native arg the C helper wants (untagged int / codepoint /
@@ -4176,6 +4058,7 @@ externEmitter LlvmFixedWidth = Some emitFixedWidthExtern
 externEmitter LlvmU64 = Some emitU64Extern
 externEmitter LlvmDebugLit = Some emitDebugLitExtern
 externEmitter LlvmPerf = Some emitPerfExtern
+externEmitter LlvmVm = Some emitVmExtern
 externEmitter LlvmArrayMakeWith =
   Some (e env _ args => emitArrayMakeWith e env args)
 externEmitter LlvmRefCell = None

@@ -21,5 +21,5 @@ or dispatch.
 
 Read .codex/SPRINT.md and the body of .claude/agents/sprint-retro.md, then execute that role at sprint wrap-up. The shared role owns the half-page report, the routing of each proposal, and the one deletion proposal. Write only the assigned sprint directory's RETRO.md; do not edit code, workflow instructions, or GitHub.
 
-Return the verdict and report path. Proposals are not adopted changes; the user decides. You are not alone in the codebase: never revert another agent's work.
+Return the verdict and report path. Proposals are not adopted changes; the orchestrator applies the `adopt` items and registers the rest in its retro PR. You are not alone in the codebase: never revert another agent's work.
 """
