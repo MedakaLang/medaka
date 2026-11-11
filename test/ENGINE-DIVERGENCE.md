@@ -1,6 +1,6 @@
 # ENGINE-DIVERGENCE.md — where Medaka's three engines disagree
 
-**Status:** LIVE. Prose companion to test/engine_divergence.txt, the known-failure ledger diff_compiler_engines.sh reads.
+**Status:** LIVE. Prose companion to test/engine_divergence.txt, the known-failure ledger lib_engines_differential.sh reads.
 
 Measured 2026-07-13 by `test/lib_engines_differential.sh` (TESTING-DESIGN.md §4.4).
 The machine-readable form of this document is **`test/engine_divergence.txt`**, the
@@ -486,7 +486,7 @@ a property of the corpus, not a compiler bug — it is exactly why `diff_compile
 drives the prelude-free `llvm_emit_main`/`llvm_emit_typed_main` entries (which prepend
 nothing) rather than `medaka build`.
 
-These fixtures made **ZERO cross-engine value comparison** in `diff_compiler_engines.sh`
+These fixtures made **ZERO cross-engine value comparison** in `lib_engines_differential.sh`
 (signature `na:na:na:*` — no two arms both `ran`): they only ever asserted that both
 shipping backends REJECT them identically, which is a *rejection* property, not the value
 *agreement* this differential exists to prove. Per #709 the **26 pure prelude-collision
@@ -499,7 +499,7 @@ rows were removed from this ledger** and re-homed into a dedicated rejection-par
   is a FAIL; a manifest key with no fixture file is a FAIL. It rides the `engines` CI shard
   (the only one with the wasm toolchain + `MEDAKA_REQUIRE_WASM=1`).
 
-`diff_compiler_engines.sh` now EXCLUDES every manifest key (via `keyfor` + the manifest),
+`lib_engines_differential.sh` now EXCLUDES every manifest key (via `keyfor` + the manifest),
 so its headline count reflects fixtures that actually compare. **Only 2 rows remain in
 this ledger under this category**: `llvm/rec_build` and `llvm/rec_update` — they ALSO hit
 a `wasm:emitter-gap` (native rejects the redefined `Point`; wasm panics on `CRecord`), so

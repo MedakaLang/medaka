@@ -53,7 +53,7 @@
 -- `compiler/eval/eval.mdk`), so it is structurally immune to the layout question
 -- and prints the right answer even when the binary does not.  The golden below was
 -- NOT taken from `medaka run`; it is hand-derived, and the cell is graded on the
--- EXECUTED NATIVE (and WasmGC) BINARY by `diff_compiler_engines.sh`'s module arm.
+-- EXECUTED NATIVE (and WasmGC) BINARY by `lib_engines_differential.sh`'s module arm.
 --
 -- Hand-derived from the sources, before any engine was run:
 --   armod: mkA = Cfg { a = 11, b = 22 }  (order a,b)  =>  mkA.a = 11, mkA.b = 22

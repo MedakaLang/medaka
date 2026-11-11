@@ -35,7 +35,7 @@
 -- ⚠️ Assert nothing about a PRELUDE default here.  Scope, corrected 2026-08-03 — this
 -- file used to say flatly "this corpus is PRELUDE-FREE", which is true of only ONE of
 -- its consumers: diff_compiler_llvm_modules.sh passes an EMPTY core, but
--- diff_compiler_engines.sh feeds these same entries to `medaka run` / `medaka build`,
+-- lib_engines_differential.sh feeds these same entries to `medaka run` / `medaka build`,
 -- which carry the REAL prelude.  So a prelude-default assertion here would mean
 -- different things to different gates — hence none.  The prelude's own defaults, where
 -- the overwhelming majority of this tree's `CImplDefault` entries live, are covered by
