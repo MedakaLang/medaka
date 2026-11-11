@@ -278,19 +278,39 @@ effectExportHits : (String, String) -> List String
 effectExportHits (path, content) =
   effectScan path (lines content) False "" False
 
+-- Rows hidden behind an alias instantiation (`f : Handler FileRead`) are not seen.
 effectScan : String -> List String -> Bool -> String -> Bool -> List String
-effectScan _ [] _ _ _ = []
+effectScan path [] collecting sig _ =
+  -- A block still open at end of file is graded like any other.
+  if collecting then gradeSignature path sig else []
 effectScan path (line :: rest) collecting sig first =
-  if opensExport line then
+  if collecting && not first && not (isIndented line) then
+    -- The column-0 line that closes a block is graded before it is examined
+    -- as its own line, so an `export` or a one-line `export type` right after
+    -- a signature neither resets nor swallows it.
+    gradeSignature path sig ++ effectScan path (line :: rest) False "" False
+  else if opensExport line then
     effectScan path rest True "" True
-  else if not collecting then
-    effectScan path rest False sig first
-  else if not first && not (isIndented line) then
-    let closed =
-      if not (isEmpty (forbiddenLabels sig)) then ["\{path}: \{sig}"] else []
-    closed ++ effectScan path rest False "" False
-  else
+  else if collecting then
     effectScan path rest True "\{sig} \{line}" False
+  else if isOneLineExportType line then
+    let hit =
+      if not (isEmpty (forbiddenLabels line)) then ["\{path}: \{line}"] else []
+    hit ++ effectScan path rest False "" False
+  else
+    effectScan path rest False sig first
+
+-- | The hit for one signature block whose rows name a label `coreLabels` does
+-- not cover, or no hit.
+gradeSignature : String -> String -> List String
+gradeSignature path sig =
+  if not (isEmpty (forbiddenLabels sig)) then ["\{path}: \{sig}"] else []
+
+-- | Whether `line` is a one-line `export type` alias. Its row sits on that
+-- line, so it is graded as a whole rather than as a block.
+isOneLineExportType : String -> Bool
+isOneLineExportType line =
+  startsWith "export type " line || startsWith "public export type " line
 
 {- | One violation line per export that carries no explicit type signature.
 
@@ -848,10 +868,18 @@ serverPath () = underRoot "pds/shell/server.mdk"
 injected : String ->
   List String ->
   <FileRead> Result String (List (String, String))
-injected path extra = match readFile path
+injected path extra = joinedOnto unlines path extra
+
+-- `path`'s real content with `extra` joined by `joiner` onto its end, as a
+-- one-element source set.
+joinedOnto : (List String -> String) ->
+  String ->
+  List String ->
+  <FileRead> Result String (List (String, String))
+joinedOnto joiner path extra = match readFile path
   Err e => Err "could not read \{path}: \{e}"
   Ok content => Ok [
-    (path, "\{optionOr content (stripSuffix "\n" content)}\n\{unlines extra}"),
+    (path, "\{optionOr content (stripSuffix "\n" content)}\n\{joiner extra}"),
   ]
 
 test "mutation control: an injected pds/shell import is caught" =
@@ -873,6 +901,62 @@ test "mutation control: an injected effect-bearing export is caught" =
   expectFindings
     "injected effect-bearing export"
     (sweep (overFiles effectExportHits) (injected (repoPath ()) effectProbe))
+
+-- A one-line `export type` alias carries its row with no `export` block
+-- around it, so the block scan never sees the row.
+aliasProbe : List String
+aliasProbe = [
+  "",
+  "export type BoundaryAliasForTest = Int -> <FileRead> Int",
+]
+
+test "mutation control: a one-line export type alias naming a host label is caught" =
+  expectFindings
+    "injected one-line export type alias naming FileRead"
+    (sweep (overFiles effectExportHits) (injected (repoPath ()) aliasProbe))
+
+-- A signature block followed directly by the next `export` line: the block
+-- must be graded before that line resets it.
+blockThenExportProbe : List String
+blockThenExportProbe = [
+  "",
+  "export",
+  "blockThenExportProbeForTest : Int -> <FileRead> Int",
+  "export",
+  "blockThenExportNextForTest : Int",
+]
+
+test "mutation control: a host row before a directly following export line is caught" =
+  expectFindings
+    "injected host row followed directly by an export line"
+    (sweep
+      (overFiles effectExportHits)
+      (injected (repoPath ()) blockThenExportProbe))
+
+-- A signature block still open at end of file: nothing follows it to close
+-- it, so the scan must grade it at EOF. `injected` ends in a newline, and
+-- `lines` reads that as a final empty line, which closes the block; this
+-- control therefore ends the text at the signature, with no newline after it.
+blockAtEofProbe : List String
+blockAtEofProbe = [
+  "",
+  "export",
+  "blockAtEofProbeForTest : Int -> <FileRead> Int",
+]
+
+-- `path`'s real content with `extra` joined onto its end and no trailing
+-- newline, as a one-element source set.
+unterminated : String ->
+  List String ->
+  <FileRead> Result String (List (String, String))
+unterminated path extra = joinedOnto (join "\n") path extra
+
+test "mutation control: a host row in a signature open at end of file is caught" =
+  expectFindings
+    "injected host row in a signature open at end of file"
+    (sweep
+      (overFiles effectExportHits)
+      (unterminated (repoPath ()) blockAtEofProbe))
 
 -- A host label beside the core's own labels, in a row that also carries a
 -- set-valued parameter: the core labels do not launder the host one.
