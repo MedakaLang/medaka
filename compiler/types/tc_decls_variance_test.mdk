@@ -9,7 +9,7 @@
 import list.{get, lookup}
 import test.{expectAll, expectEqual}
 import frontend.ast.{
-  Decl(..), Ns(..), TabKey, TyConOrigin(..), tabKeyName, tabKeyOf
+  Decl(..), Ns(..), TabKey(..), TyConOrigin(..), tabKeyName, tabKeyOf
 }
 import frontend.parser.{parse}
 import support.ordmap.{omEmpty}
@@ -199,7 +199,7 @@ polKeys = [
   tabKeyOf NsType (OriginModule "a") "T",
   tabKeyOf NsType (OriginModule "b") "T",
   tabKeyOf NsType (OriginModule "a") "U",
-  tabKeyOf NsType OriginUnresolved "T",
+  TkBare NsType "T",
   tabKeyOf NsType OriginBuiltin "Ref",
   tabKeyOf NsType OriginBuiltin "Array",
   tabKeyOf NsType OriginBuiltin "Missing",
