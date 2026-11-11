@@ -1,0 +1,7 @@
+-- The bystander constructor `Zzz` sorts after `Zed`/`Oth`; the verdict is the same
+-- as `record_ctor_sibling_blocks_narrowing/`, whose bystander is `Aaa`: the
+-- rejection names `T`, whatever an unrelated owner's constructor is spelled.
+import m1.{T(..), mkOth}
+import m2.{U(..), mkU}
+
+main = println mkOth.x

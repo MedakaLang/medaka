@@ -5,3 +5,4 @@ error: test/error_quality_fixtures/typecheck/thenable_arg_plain_value.mdk:1:15: 
   |
 1 | main = forEach println [1, 2, 3]
   |                ^
+  help: `a Unit` is a value whose type implements `Thenable`, and `Unit` is not

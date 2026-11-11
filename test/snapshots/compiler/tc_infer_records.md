@@ -1,5 +1,5 @@
 # META
-source_lines=1274
+source_lines=1268
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_infer_records: the helpers the record arms call: field-owner resolution, field-shape
@@ -939,7 +939,8 @@ resolveFieldAmbiguous mctx te fname owners =
 --     an `Oth` receiver and the filter lands on `Zed` with full confidence.
 --     Measured on `ada2bd57`: `(Oth …).x` went from a base-arm `exit 1` on
 --     check/run/build to `check` exit 0 and a BUILT BINARY printing `99` — a
---     loud→silent transition.  `narrowingBlockedByCtorSibling` below is the repair.
+--     loud→silent transition.  `fieldSelectionWellTyped` is the repair: the access selects the
+--     receiver's own type and that check rejects the withheld field.
 --   * It cannot turn nothing into something.  Every candidate is built by a
 --     SUCCESSFUL `lookupRecordByName`, and the fall-through is byte-for-byte the
 --     old expression, so no program that resolved to `None` here can now resolve to
@@ -960,35 +961,28 @@ resolveFieldOwnersNarrowed : ModuleCtx ->
   String ->
   List String ->
   Option (String, RecordInfo)
-resolveFieldOwnersNarrowed mctx te fname owners =
+resolveFieldOwnersNarrowed mctx te _fname owners =
   let rk = headTyconMono te
   narrowedPick
     mctx
-    rk
-    fname
     owners
     (dedupBy
       fieldDeclTypeKey
       (filterList (recordCandIsReceiverDecl rk) (ownerCandidates mctx owners)))
 
--- The singleton gate, plus the guard the comparator's granularity requires.  A
--- lone survivor is trusted ONLY when the receiver's type does not also have a
--- named-field constructor that withholds this field: a value of type `T` carries no
--- static constructor tag, so where two constructors of `T` disagree about `fname`
--- the receiver's TYPE cannot say which layout applies, and selecting is guessing.
--- Anything else — zero survivors, several survivors, or a blocked singleton —
--- returns the pre-narrowing answer byte-for-byte, the same `_ =>` fall-through the
--- original arm had.
+-- The singleton gate.  A lone survivor IS the receiver's declaring type, so it is
+-- the answer even when a sibling constructor of that type withholds the field: the
+-- choice among owners is made by the receiver's type alone, never by how an
+-- unrelated owner is spelled, and `fieldSelectionWellTyped` then rejects the
+-- withheld field at that type.  Zero or several survivors return the
+-- pre-narrowing answer byte-for-byte, the same `_ =>` fall-through the original
+-- arm had.
 narrowedPick : ModuleCtx ->
-  Option HeadKey ->
-  String ->
   List String ->
   List (String, RecordInfo) ->
   Option (String, RecordInfo)
-narrowedPick mctx rk fname _ [(k, ri)]
-  | not (narrowingBlockedByCtorSibling mctx rk fname k) = Some (k, ri)
-narrowedPick mctx _ _ owners _ =
-  pairRecordByName mctx (optionOr "" (head owners))
+narrowedPick _ _ [(k, ri)] = Some (k, ri)
+narrowedPick mctx owners _ = pairRecordByName mctx (optionOr "" (head owners))
 
 -- Is there ANOTHER registered named-field constructor sharing the survivor's
 -- RESULT head that does NOT declare `fname`?  That is precisely the
@@ -1400,10 +1394,10 @@ recordFieldNames (RecordInfo _ _ _ fields _) = map fst fields
 (DFunDef false "resolveFieldAmbiguous" ((PVar "mctx") PWild PWild (PList (PVar "r"))) (EApp (EApp (EVar "pairRecordByName") (EVar "mctx")) (EVar "r")))
 (DFunDef false "resolveFieldAmbiguous" ((PVar "mctx") (PVar "te") (PVar "fname") (PVar "owners")) (EApp (EApp (EApp (EApp (EVar "resolveFieldOwnersNarrowed") (EVar "mctx")) (EVar "te")) (EVar "fname")) (EVar "owners")))
 (DTypeSig false "resolveFieldOwnersNarrowed" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "Mono") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyCon "RecordInfo"))))))))
-(DFunDef false "resolveFieldOwnersNarrowed" ((PVar "mctx") (PVar "te") (PVar "fname") (PVar "owners")) (EBlock (DoLet false false (PVar "rk") (EApp (EVar "headTyconMono") (EVar "te"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "narrowedPick") (EVar "mctx")) (EVar "rk")) (EVar "fname")) (EVar "owners")) (EApp (EApp (EVar "dedupBy") (EVar "fieldDeclTypeKey")) (EApp (EApp (EVar "filterList") (EApp (EVar "recordCandIsReceiverDecl") (EVar "rk"))) (EApp (EApp (EVar "ownerCandidates") (EVar "mctx")) (EVar "owners"))))))))
-(DTypeSig false "narrowedPick" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "Option") (TyCon "HeadKey")) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "RecordInfo"))) (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyCon "RecordInfo")))))))))
-(DFunDef false "narrowedPick" ((PVar "mctx") (PVar "rk") (PVar "fname") PWild (PList (PTuple (PVar "k") (PVar "ri")))) (EIf (EApp (EVar "not") (EApp (EApp (EApp (EApp (EVar "narrowingBlockedByCtorSibling") (EVar "mctx")) (EVar "rk")) (EVar "fname")) (EVar "k"))) (EApp (EVar "Some") (ETuple (EVar "k") (EVar "ri"))) (EApp (EVar "__fallthrough__") (ELit LUnit))))
-(DFunDef false "narrowedPick" ((PVar "mctx") PWild PWild (PVar "owners") PWild) (EApp (EApp (EVar "pairRecordByName") (EVar "mctx")) (EApp (EApp (EVar "optionOr") (ELit (LString ""))) (EApp (EVar "head") (EVar "owners")))))
+(DFunDef false "resolveFieldOwnersNarrowed" ((PVar "mctx") (PVar "te") (PVar "_fname") (PVar "owners")) (EBlock (DoLet false false (PVar "rk") (EApp (EVar "headTyconMono") (EVar "te"))) (DoExpr (EApp (EApp (EApp (EVar "narrowedPick") (EVar "mctx")) (EVar "owners")) (EApp (EApp (EVar "dedupBy") (EVar "fieldDeclTypeKey")) (EApp (EApp (EVar "filterList") (EApp (EVar "recordCandIsReceiverDecl") (EVar "rk"))) (EApp (EApp (EVar "ownerCandidates") (EVar "mctx")) (EVar "owners"))))))))
+(DTypeSig false "narrowedPick" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "RecordInfo"))) (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyCon "RecordInfo")))))))
+(DFunDef false "narrowedPick" (PWild PWild (PList (PTuple (PVar "k") (PVar "ri")))) (EApp (EVar "Some") (ETuple (EVar "k") (EVar "ri"))))
+(DFunDef false "narrowedPick" ((PVar "mctx") (PVar "owners") PWild) (EApp (EApp (EVar "pairRecordByName") (EVar "mctx")) (EApp (EApp (EVar "optionOr") (ELit (LString ""))) (EApp (EVar "head") (EVar "owners")))))
 (DTypeSig false "narrowingBlockedByCtorSibling" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "Option") (TyCon "HeadKey")) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "Bool"))))))
 (DFunDef false "narrowingBlockedByCtorSibling" ((PVar "mctx") (PVar "rk") (PVar "fname") (PVar "survivorKey")) (EApp (EVar "isSome") (EApp (EApp (EApp (EApp (EVar "ctorSiblingWithholdingName") (EVar "mctx")) (EVar "rk")) (EVar "fname")) (EVar "survivorKey"))))
 (DTypeSig false "ctorSiblingWithholdingName" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "Option") (TyCon "HeadKey")) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String")))))))
@@ -1581,10 +1575,10 @@ recordFieldNames (RecordInfo _ _ _ fields _) = map fst fields
 (DFunDef false "resolveFieldAmbiguous" ((PVar "mctx") PWild PWild (PList (PVar "r"))) (EApp (EApp (EVar "pairRecordByName") (EVar "mctx")) (EVar "r")))
 (DFunDef false "resolveFieldAmbiguous" ((PVar "mctx") (PVar "te") (PVar "fname") (PVar "owners")) (EApp (EApp (EApp (EApp (EVar "resolveFieldOwnersNarrowed") (EVar "mctx")) (EVar "te")) (EVar "fname")) (EVar "owners")))
 (DTypeSig false "resolveFieldOwnersNarrowed" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "Mono") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyCon "RecordInfo"))))))))
-(DFunDef false "resolveFieldOwnersNarrowed" ((PVar "mctx") (PVar "te") (PVar "fname") (PVar "owners")) (EBlock (DoLet false false (PVar "rk") (EApp (EVar "headTyconMono") (EVar "te"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "narrowedPick") (EVar "mctx")) (EVar "rk")) (EVar "fname")) (EVar "owners")) (EApp (EApp (EVar "dedupBy") (EVar "fieldDeclTypeKey")) (EApp (EApp (EVar "filterList") (EApp (EVar "recordCandIsReceiverDecl") (EVar "rk"))) (EApp (EApp (EVar "ownerCandidates") (EVar "mctx")) (EVar "owners"))))))))
-(DTypeSig false "narrowedPick" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "Option") (TyCon "HeadKey")) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "RecordInfo"))) (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyCon "RecordInfo")))))))))
-(DFunDef false "narrowedPick" ((PVar "mctx") (PVar "rk") (PVar "fname") PWild (PList (PTuple (PVar "k") (PVar "ri")))) (EIf (EApp (EVar "not") (EApp (EApp (EApp (EApp (EVar "narrowingBlockedByCtorSibling") (EVar "mctx")) (EVar "rk")) (EVar "fname")) (EVar "k"))) (EApp (EVar "Some") (ETuple (EVar "k") (EVar "ri"))) (EApp (EVar "__fallthrough__") (ELit LUnit))))
-(DFunDef false "narrowedPick" ((PVar "mctx") PWild PWild (PVar "owners") PWild) (EApp (EApp (EVar "pairRecordByName") (EVar "mctx")) (EApp (EApp (EVar "optionOr") (ELit (LString ""))) (EApp (EVar "head") (EVar "owners")))))
+(DFunDef false "resolveFieldOwnersNarrowed" ((PVar "mctx") (PVar "te") (PVar "_fname") (PVar "owners")) (EBlock (DoLet false false (PVar "rk") (EApp (EVar "headTyconMono") (EVar "te"))) (DoExpr (EApp (EApp (EApp (EVar "narrowedPick") (EVar "mctx")) (EVar "owners")) (EApp (EApp (EVar "dedupBy") (EVar "fieldDeclTypeKey")) (EApp (EApp (EVar "filterList") (EApp (EVar "recordCandIsReceiverDecl") (EVar "rk"))) (EApp (EApp (EVar "ownerCandidates") (EVar "mctx")) (EVar "owners"))))))))
+(DTypeSig false "narrowedPick" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "RecordInfo"))) (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyCon "RecordInfo")))))))
+(DFunDef false "narrowedPick" (PWild PWild (PList (PTuple (PVar "k") (PVar "ri")))) (EApp (EVar "Some") (ETuple (EVar "k") (EVar "ri"))))
+(DFunDef false "narrowedPick" ((PVar "mctx") (PVar "owners") PWild) (EApp (EApp (EVar "pairRecordByName") (EVar "mctx")) (EApp (EApp (EVar "optionOr") (ELit (LString ""))) (EApp (EVar "head") (EVar "owners")))))
 (DTypeSig false "narrowingBlockedByCtorSibling" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "Option") (TyCon "HeadKey")) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "Bool"))))))
 (DFunDef false "narrowingBlockedByCtorSibling" ((PVar "mctx") (PVar "rk") (PVar "fname") (PVar "survivorKey")) (EApp (EVar "isSome") (EApp (EApp (EApp (EApp (EVar "ctorSiblingWithholdingName") (EVar "mctx")) (EVar "rk")) (EVar "fname")) (EVar "survivorKey"))))
 (DTypeSig false "ctorSiblingWithholdingName" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "Option") (TyCon "HeadKey")) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String")))))))

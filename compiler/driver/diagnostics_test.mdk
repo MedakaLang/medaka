@@ -21,8 +21,10 @@ import driver.diagnostics.{
   CheckDump(..), analyzeFrom, frontEnd, checkFrontDrive, FrontInput(..),
   FrontPolicy(..), FrontProgram(..), FrontOutput(..), Diag(..), diagIdText,
   passCacheRef, PassCaches(..), PassEntry(..), checkJsonFileParts, ppCheckJson,
-  stdlibExportsReader, desugaredModPairs, ChainSteps(..)
+  stdlibExportsReader, desugaredModPairs, ChainSteps(..), ppDiagCliSrc,
+  DiagId(..), Severity(..)
 }
+import frontend.ast.{Loc(..)}
 import driver.loader.{loadProgramFilesLocatedCachedSourcesE}
 import support.source_index.{indexSource, offsetToUtf16Position}
 import types.typecheck.{defaultDriveInputs}
@@ -1425,3 +1427,20 @@ foldCachedIdentity mid =
 resolveCachedIdentity : String -> Option Int
 resolveCachedIdentity mid =
   map (e => e.peIdentity) (omLookup mid passCacheRef.value.pcResolve)
+
+test "the plain renderer prints a diagnostic's help after the caret block" =
+  let loc = Some (Loc "m" 1 4 1 5)
+  let withHelp = Diag SevError (LintRule "r") "msg" loc (Some "try this") None
+  let noHelp = Diag SevError (LintRule "r") "msg" loc None None
+  let unlocated = Diag SevError (LintRule "r") "msg" None (Some "try this") None
+  expectAll [
+    expectEqual
+      "error: f.mdk:1:4: msg\n  |\n1 | abcdef\n  |     ^\n  help: try this"
+      (ppDiagCliSrc "abcdef" "f.mdk" withHelp),
+    expectEqual
+      "error: f.mdk:1:4: msg\n  |\n1 | abcdef\n  |     ^"
+      (ppDiagCliSrc "abcdef" "f.mdk" noHelp),
+    expectEqual
+      "error: <unknown location>: msg\n  help: try this"
+      (ppDiagCliSrc "" "f.mdk" unlocated),
+  ]

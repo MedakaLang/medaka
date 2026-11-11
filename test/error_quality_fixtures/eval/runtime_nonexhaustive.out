@@ -5,4 +5,5 @@ warning: test/error_quality_fixtures/eval/runtime_nonexhaustive.mdk:1:23: non-ex
   |
 1 | main = println (debug (match 7
   |                        ^
+  help: add a `_ => ...` arm
 test/error_quality_fixtures/eval/runtime_nonexhaustive.mdk:1:23: runtime error [E-NONEXHAUSTIVE-MATCH]: non-exhaustive match

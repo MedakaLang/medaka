@@ -472,9 +472,10 @@ These need a human call before implementation; do not decide unilaterally.
    ("Decided upstream") and live source (`pushIncompleteImpl` emits
    `TIncompleteImpl`, whose `codeText` is `"T-INCOMPLETE-IMPL"`, etc.).
 
-2. **`help:` line format.** Single `help:` line (Rust-like, chosen in the
-   exemplars) vs. multiple `help:`/`note:` lines. Whether `help:` is part of the
-   CLI text *and* a JSON field, or JSON-only with the CLI staying one block.
+2. ~~**`help:` line format.**~~ **DECIDED + SHIPPED** — a diagnostic's `help` is both
+   the JSON `help` field and one `  help: <text>` line after the caret block in
+   the plain output (`ppDiagCliLines`, `compiler/driver/diagnostics.mdk`); a
+   diagnostic without `help` renders unchanged.
 
 3. ~~**Machine `fix` scope.**~~ **DECIDED + SHIPPED** — yes, structured `fix` objects
    (range + replacement) are emitted; `cjDiagnostic` (`compiler/driver/diagnostics.mdk:769`)

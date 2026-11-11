@@ -5,3 +5,4 @@ error: test/error_quality_fixtures/typecheck/record_wrong_field.mdk:4:17: no fie
   |
 4 |   println (debug p.aeg)
   |                  ^
+  help: did you mean `age`?
