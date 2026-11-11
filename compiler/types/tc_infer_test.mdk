@@ -1738,6 +1738,25 @@ test "a narrowed owner whose sibling constructor withholds the field is still re
   "a"
   ["T-FIELD-NOT-IN-ALL-CTORS"]
 
+test "a blocked narrowing is reported at the receiver's type whatever an unrelated constructor is spelled" = expectAll
+  [
+    recShows
+      "data T = Zed { x : Int } | Oth { y : Int }\ndata U = Aaa { x : Int }"
+      "main = (Oth { y = 99 }).x"
+      "a"
+      ["T-FIELD-NOT-IN-ALL-CTORS"],
+    recShows
+      "data T = Zed { x : Int } | Oth { y : Int }\ndata U = Zzz { x : Int }"
+      "main = (Oth { y = 99 }).x"
+      "a"
+      ["T-FIELD-NOT-IN-ALL-CTORS"],
+    recShows
+      "data A = Zed { x : Int } | Oth { y : Int }\ndata B = Aaa { x : Int }"
+      "main = (Oth { y = 99 }).x"
+      "a"
+      ["T-FIELD-NOT-IN-ALL-CTORS"],
+  ]
+
 test "a field two records declare is narrowed to the record of a known receiver" =
   recShows plainOwners "main = (A1 { x = 1 }).x" "Int" []
 

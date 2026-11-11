@@ -1322,6 +1322,31 @@ test "run reports a missing absolute path as a filesystem error" =
     "error: no such file: /no/such/file.mdk"
     []
 
+-- The verb's missing-path diagnostic names the verb and the path it was given.
+missingAbsolutePathCase : String -> List String -> <Exec, IO> Expectation
+missingAbsolutePathCase verb argv =
+  expectVerbExitStartsWithAndContains
+    verb
+    argv
+    1
+    "medaka \{verb}: /no/such/file.mdk: No such file or directory"
+    []
+
+test "check reports a missing absolute path with its verb and path" =
+  missingAbsolutePathCase "check" ["/no/such/file.mdk"]
+
+test "doc reports a missing absolute path with its verb and path" =
+  missingAbsolutePathCase "doc" ["/no/such/file.mdk"]
+
+test "doc --out reports a missing absolute path with its verb and path" =
+  missingAbsolutePathCase "doc" ["--out", ".", "/no/such/file.mdk"]
+
+test "check-policy reports a missing absolute path with its verb and path" =
+  missingAbsolutePathCase "check-policy" ["/no/such/file.mdk"]
+
+test "manifest reports a missing absolute path with its verb and path" =
+  missingAbsolutePathCase "manifest" ["/no/such/file.mdk"]
+
 test "run names a missing path containing a space in full" =
   expectRunInDir
     "run_missing_space"

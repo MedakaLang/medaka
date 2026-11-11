@@ -5,7 +5,9 @@ error: test/error_quality_fixtures/typecheck/if_without_else.mdk:1:9: type misma
   |
 1 | sign n = if n > 0 then "pos"
   |          ^
+  help: an `if` without `else` has type Unit, so add an `else` branch or make the `then` branch Unit
 error: test/error_quality_fixtures/typecheck/if_without_else.mdk:3:24: type mismatch: Int literal vs Unit; an `if` without `else` has type Unit, so add an `else` branch or make the `then` branch Unit
   |
 3 | count n = if n > 0 then 1
   |                         ^
+  help: an `if` without `else` has type Unit, so add an `else` branch or make the `then` branch Unit

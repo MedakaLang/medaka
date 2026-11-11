@@ -31,7 +31,7 @@ instantiateRecordUpdate : ModuleCtx -> String -> RecordInfo -> List String -> (R
 keepBetterField : String -> Int -> Option (String, Int) -> Option (String, Int)
 keyFieldDecls : ModuleCtx -> String -> String -> List (String, RecordInfo)
 lookupRecordForReceiver : ModuleCtx -> Mono -> String -> Option RecordInfo
-narrowedPick : ModuleCtx -> Option HeadKey -> String -> List String -> List (String, RecordInfo) -> Option (String, RecordInfo)
+narrowedPick : ModuleCtx -> List String -> List (String, RecordInfo) -> Option (String, RecordInfo)
 narrowingBlockedByCtorSibling : ModuleCtx -> Option HeadKey -> String -> String -> Bool
 ownerCandidates : ModuleCtx -> List String -> List (String, RecordInfo)
 ownerDeclMatches : GraphCtx -> Ident -> List String -> List (String, RecordInfo)
