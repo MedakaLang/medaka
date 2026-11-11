@@ -1,5 +1,5 @@
 # META
-source_lines=131
+source_lines=130
 stages=DESUGAR,MARK
 # SOURCE
 import async.{
@@ -102,9 +102,8 @@ readUntil (Stdio token inFd _) limit deadline cancelToken = go ()
 
 {- | Writes all of `bytes` in chunks, stopping on cancellation or deadline.
 The count of bytes already committed is never replayed; it is carried in every
-result and error. A `WriteCancelled n` or `WriteTimedOut n` with `n` equal to
-the length of `bytes` means every byte was committed, so compare the count to
-the length. -}
+result and error. A cancelled or timed-out result whose count equals the length
+of `bytes` means every byte was committed, so compare the count to the length. -}
 export
 writeUntil : Stdio ->
   Bytes ->
