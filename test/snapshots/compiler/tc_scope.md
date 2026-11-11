@@ -1,5 +1,5 @@
 # META
-source_lines=1781
+source_lines=1783
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_scope: name visibility across imports, read off the envelopes: the method-scope ladder (the
@@ -952,8 +952,10 @@ anyUsePathBinds gctx xs0 wide n c = go xs0
 -- check` exits 0 with no diagnostic while `medaka run` panics `unbound identifier: mth`.
 -- The fix is a driver / AST-carrier change.
 --
--- `core` is the implicit prelude, never an explicit provenance (importDefinersOf skips it
--- for the same reason); the ladder's last rung (`methodUndecided`) reads it.
+-- `core` is the implicit prelude, never an explicit provenance in this table (the
+-- `dep /= "core"` test in `usePathWitnesses`); an explicit `import core.{..}` makes definer
+-- rows with definer `core`, like any other module, in `importDefinersOf`.  The ladder's
+-- last rung (`methodUndecided`) reads it.
 --
 -- CONVERGENCE UNDER #1280 (identity SUPPLY), stated because the direction is not
 -- obvious: a declaration with no module id mints no `Ident` and so contributes NO row
