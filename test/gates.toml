@@ -2735,6 +2735,22 @@ toolchain = ["clang"]
 link = "production"
 
 [[gate]]
+name = "stdio_async_runtime"
+area = "infra"
+shard = "gates_7"
+project = "compiler"
+tiers = ["merge"]
+cost = "cheap"
+kind = "native"
+migration = "done"
+run = "test/stdio_async_runtime_test.mdk"
+oracles = []
+sources = ["stdlib/stdio_async.mdk", "stdlib/process_async.mdk", "stdlib/async.mdk", "runtime/medaka_stdio.c", "runtime/medaka_stdio.h", "runtime/medaka_rt.c", "compiler/driver/build_cmd.mdk"]
+corpus = ["test/stdio_async_runtime_fixtures"]
+toolchain = ["clang"]
+link = "production"
+
+[[gate]]
 name = "diff_compiler_rt_obj"
 area = "infra"
 shard = "gates_7"
