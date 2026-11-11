@@ -1882,8 +1882,7 @@ static noreturn void mdk_array_make_error(const char *message) {
   exit(1);
 }
 
-long long mdk_array_make(long long n_tagged, long long x) {
-  long long n = n_tagged >> 1;
+void *mdk_array_alloc(long long n) {
   if (n < 0) mdk_array_make_error("arrayMake: invalid array length");
   if (n > LLONG_MAX / (long long)sizeof(long long) - 1 ||
       (unsigned long long)n > SIZE_MAX / sizeof(long long) - 1)
@@ -1892,6 +1891,12 @@ long long mdk_array_make(long long n_tagged, long long x) {
   long long *cell = (long long *)mdk_alloc(bytes);
   if (cell == NULL) mdk_array_make_error("arrayMake: allocation failed");
   cell[0] = n;
+  return cell;
+}
+
+long long mdk_array_make(long long n_tagged, long long x) {
+  long long n = n_tagged >> 1;
+  long long *cell = mdk_array_alloc(n);
   for (long long i = 0; i < n; i++) cell[i + 1] = x;
   return (long long)cell;
 }

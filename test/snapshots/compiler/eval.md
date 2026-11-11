@@ -4046,11 +4046,17 @@ pArrayMake : Value e -> Value e -> <e> Value e
 pArrayMake (VInt n) v = VArray (arrayMake n v)
 pArrayMake _ _ = panic "arrayMake: bad operands"
 
--- arrayMakeWith : Int -> (Int -> a) -> Array a — higher-order, so it applies the
--- builder Value back through `apply` (hence effectful); builds a list then converts,
--- avoiding passing an effectful builder to the pure native arrayMakeWith extern.
+-- Allocate before invoking callbacks, so the checked native allocator owns the
+-- length domain even when a callback never returns.
 pArrayMakeWith : Value e -> Value e -> <e> Value e
-pArrayMakeWith (VInt n) f = VArray (arrayFromList (buildWith f 0 n))
+pArrayMakeWith (VInt n) f =
+  let array = arrayMake n VUnit
+  let go i =
+    if i < n then
+      arraySetUnsafe i (apply f (VInt i)) array
+      go (i + 1)
+  go 0
+  VArray array
 pArrayMakeWith _ _ = panic "arrayMakeWith: bad operands"
 
 -- arrayCopy : Array a -> Array a — a fresh, mutation-independent copy.  Routes
@@ -4182,12 +4188,6 @@ pByteBlockToString _ = panic "byteBlockToString: not a ByteBlock"
 pByteBlockWriteStdout : Value e -> <e> Value e
 pByteBlockWriteStdout (VByteBlock b) = appendOutput (stringFromUtf8Bytes b)
 pByteBlockWriteStdout _ = panic "byteBlockWriteStdout: not a ByteBlock"
-
-buildWith : Value e -> Int -> Int -> <e> List (Value e)
--- Bound: list built in tail position modulo cons: a where-local go loses the constant-stack loop until the lambda-lift pass (#4878); convert then.
--- lint-disable-next-line rule-threaded-invariant
-buildWith f i n =
-  if i >= n then [] else apply f (VInt i) :: buildWith f (i + 1) n
 
 mkGroup : List (String, (List Pat, Expr, Loc)) ->
   String ->
@@ -6926,7 +6926,7 @@ oneModuleFacts facts preludeDecls rootId = match facts.pfInitOrders
 (DFunDef false "pArrayMake" ((PCon "VInt" (PVar "n")) (PVar "v")) (EApp (EVar "VArray") (EApp (EApp (EVar "arrayMake") (EVar "n")) (EVar "v"))))
 (DFunDef false "pArrayMake" (PWild PWild) (EApp (EVar "panic") (ELit (LString "arrayMake: bad operands"))))
 (DTypeSig false "pArrayMakeWith" (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyEffect () (Some "e") (TyApp (TyCon "Value") (TyVar "e"))))))
-(DFunDef false "pArrayMakeWith" ((PCon "VInt" (PVar "n")) (PVar "f")) (EApp (EVar "VArray") (EApp (EVar "arrayFromList") (EApp (EApp (EApp (EVar "buildWith") (EVar "f")) (ELit (LInt 0))) (EVar "n")))))
+(DFunDef false "pArrayMakeWith" ((PCon "VInt" (PVar "n")) (PVar "f")) (EBlock (DoLet false false (PVar "array") (EApp (EApp (EVar "arrayMake") (EVar "n")) (EVar "VUnit"))) (DoLet false true (PVar "go") (ELam ((PVar "i")) (EIf (EBinOp "<" (EVar "i") (EVar "n")) (EBlock (DoExpr (EApp (EApp (EApp (EVar "arraySetUnsafe") (EVar "i")) (EApp (EApp (EVar "apply") (EVar "f")) (EApp (EVar "VInt") (EVar "i")))) (EVar "array"))) (DoExpr (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 1)))))) (ELit LUnit)))) (DoExpr (EApp (EVar "go") (ELit (LInt 0)))) (DoExpr (EApp (EVar "VArray") (EVar "array")))))
 (DFunDef false "pArrayMakeWith" (PWild PWild) (EApp (EVar "panic") (ELit (LString "arrayMakeWith: bad operands"))))
 (DTypeSig false "pArrayCopy" (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyEffect () (Some "e") (TyApp (TyCon "Value") (TyVar "e")))))
 (DFunDef false "pArrayCopy" ((PCon "VArray" (PVar "a"))) (EApp (EVar "VArray") (EApp (EVar "arrayCopy") (EVar "a"))))
@@ -6980,8 +6980,6 @@ oneModuleFacts facts preludeDecls rootId = match facts.pfInitOrders
 (DTypeSig false "pByteBlockWriteStdout" (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyEffect () (Some "e") (TyApp (TyCon "Value") (TyVar "e")))))
 (DFunDef false "pByteBlockWriteStdout" ((PCon "VByteBlock" (PVar "b"))) (EApp (EVar "appendOutput") (EApp (EVar "stringFromUtf8Bytes") (EVar "b"))))
 (DFunDef false "pByteBlockWriteStdout" (PWild) (EApp (EVar "panic") (ELit (LString "byteBlockWriteStdout: not a ByteBlock"))))
-(DTypeSig false "buildWith" (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyEffect () (Some "e") (TyApp (TyCon "List") (TyApp (TyCon "Value") (TyVar "e"))))))))
-(DFunDef false "buildWith" ((PVar "f") (PVar "i") (PVar "n")) (EIf (EBinOp ">=" (EVar "i") (EVar "n")) (EListLit) (EBinOp "::" (EApp (EApp (EVar "apply") (EVar "f")) (EApp (EVar "VInt") (EVar "i"))) (EApp (EApp (EApp (EVar "buildWith") (EVar "f")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "n")))))
 (DTypeSig false "mkGroup" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyTuple (TyApp (TyCon "List") (TyCon "Pat")) (TyCon "Expr") (TyCon "Loc")))) (TyFun (TyCon "String") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyApp (TyCon "List") (TyCon "Pat")) (TyCon "Expr") (TyCon "Loc")))))))
 (DFunDef false "mkGroup" ((PVar "defs") (PVar "name")) (ETuple (EVar "name") (EApp (EApp (EVar "clausesForName") (EVar "name")) (EVar "defs"))))
 (DTypeSig true "installConsts" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "Ref") (TyApp (TyCon "Value") (TyVar "e"))))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "Value") (TyVar "e")))) (TyEffect () (Some "e") (TyCon "Unit")))))
@@ -8704,7 +8702,7 @@ oneModuleFacts facts preludeDecls rootId = match facts.pfInitOrders
 (DFunDef false "pArrayMake" ((PCon "VInt" (PVar "n")) (PVar "v")) (EApp (EVar "VArray") (EApp (EApp (EVar "arrayMake") (EVar "n")) (EVar "v"))))
 (DFunDef false "pArrayMake" (PWild PWild) (EApp (EVar "panic") (ELit (LString "arrayMake: bad operands"))))
 (DTypeSig false "pArrayMakeWith" (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyEffect () (Some "e") (TyApp (TyCon "Value") (TyVar "e"))))))
-(DFunDef false "pArrayMakeWith" ((PCon "VInt" (PVar "n")) (PVar "f")) (EApp (EVar "VArray") (EApp (EVar "arrayFromList") (EApp (EApp (EApp (EVar "buildWith") (EVar "f")) (ELit (LInt 0))) (EVar "n")))))
+(DFunDef false "pArrayMakeWith" ((PCon "VInt" (PVar "n")) (PVar "f")) (EBlock (DoLet false false (PVar "array") (EApp (EApp (EVar "arrayMake") (EVar "n")) (EVar "VUnit"))) (DoLet false true (PVar "go") (ELam ((PVar "i")) (EIf (EBinOp "<" (EVar "i") (EVar "n")) (EBlock (DoExpr (EApp (EApp (EApp (EVar "arraySetUnsafe") (EVar "i")) (EApp (EApp (EVar "apply") (EVar "f")) (EApp (EVar "VInt") (EVar "i")))) (EVar "array"))) (DoExpr (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 1)))))) (ELit LUnit)))) (DoExpr (EApp (EVar "go") (ELit (LInt 0)))) (DoExpr (EApp (EVar "VArray") (EVar "array")))))
 (DFunDef false "pArrayMakeWith" (PWild PWild) (EApp (EVar "panic") (ELit (LString "arrayMakeWith: bad operands"))))
 (DTypeSig false "pArrayCopy" (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyEffect () (Some "e") (TyApp (TyCon "Value") (TyVar "e")))))
 (DFunDef false "pArrayCopy" ((PCon "VArray" (PVar "a"))) (EApp (EVar "VArray") (EApp (EVar "arrayCopy") (EVar "a"))))
@@ -8758,8 +8756,6 @@ oneModuleFacts facts preludeDecls rootId = match facts.pfInitOrders
 (DTypeSig false "pByteBlockWriteStdout" (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyEffect () (Some "e") (TyApp (TyCon "Value") (TyVar "e")))))
 (DFunDef false "pByteBlockWriteStdout" ((PCon "VByteBlock" (PVar "b"))) (EApp (EVar "appendOutput") (EApp (EVar "stringFromUtf8Bytes") (EVar "b"))))
 (DFunDef false "pByteBlockWriteStdout" (PWild) (EApp (EVar "panic") (ELit (LString "byteBlockWriteStdout: not a ByteBlock"))))
-(DTypeSig false "buildWith" (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyEffect () (Some "e") (TyApp (TyCon "List") (TyApp (TyCon "Value") (TyVar "e"))))))))
-(DFunDef false "buildWith" ((PVar "f") (PVar "i") (PVar "n")) (EIf (EBinOp ">=" (EVar "i") (EVar "n")) (EListLit) (EBinOp "::" (EApp (EApp (EVar "apply") (EVar "f")) (EApp (EVar "VInt") (EVar "i"))) (EApp (EApp (EApp (EVar "buildWith") (EVar "f")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "n")))))
 (DTypeSig false "mkGroup" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyTuple (TyApp (TyCon "List") (TyCon "Pat")) (TyCon "Expr") (TyCon "Loc")))) (TyFun (TyCon "String") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyApp (TyCon "List") (TyCon "Pat")) (TyCon "Expr") (TyCon "Loc")))))))
 (DFunDef false "mkGroup" ((PVar "defs") (PVar "name")) (ETuple (EVar "name") (EApp (EApp (EVar "clausesForName") (EVar "name")) (EVar "defs"))))
 (DTypeSig true "installConsts" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "Ref") (TyApp (TyCon "Value") (TyVar "e"))))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "Value") (TyVar "e")))) (TyEffect () (Some "e") (TyCon "Unit")))))

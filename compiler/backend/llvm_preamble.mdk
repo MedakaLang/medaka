@@ -128,6 +128,7 @@ runtimeDecls = [
     ["i64"]
     " allockind(\"alloc,uninitialized\") allocsize(0) \"alloc-family\"=\"mdk_gc\"",
   fn "i64" "__mdk_apply" ["i64", "i64", "ptr"],
+  fn "ptr" "mdk_array_alloc" ["i64"],
   noReturn "mdk_oob" [],
   -- #1787: the same coded E-INDEX-OOB abort, carrying the offending index (raw
   -- i64, as in @mdk_slice_oob) so the message matches what `run` prints.
