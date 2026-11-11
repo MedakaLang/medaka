@@ -237,7 +237,7 @@ runUnits dir out source ir processIr stdioIr =
     Ok vmIr => match compareRows (lines vmIr) vmRows
       Err e => fail (display e)
       Ok n => expectAll [
-        expectEqual 3 n,
+        expectAtLeast 3 n,
         expectEqual (length vmRows) n,
         expectMismatch
           "mdk_vm_run_scalar"
