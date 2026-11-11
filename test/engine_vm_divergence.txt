@@ -36,3 +36,5 @@ wasm/w8_rng_bool refused:bytecode:1:3882979208-39 vm:extern VM native bridge doe
 wasm/w8_rng_char refused:bytecode:1:690164328-39 vm:extern VM native bridge does not yet admit randomChar (#4799)
 wasm/w8_rng_int_determinism refused:bytecode:1:974984466-36 vm:extern VM native bridge does not yet admit setSeed (#4799)
 wasm/w8b_rng_float_determinism refused:bytecode:1:2405393111-40 vm:extern VM native bridge does not yet admit randomFloat (#4799)
+wasm/w_file_exists_false refused:bytecode:1:158936125-39 vm:extern VM native bridge does not yet admit fileExists (#4799)
+wasm/w_file_exists_true refused:bytecode:1:158936125-39 vm:extern VM native bridge does not yet admit fileExists (#4799)
