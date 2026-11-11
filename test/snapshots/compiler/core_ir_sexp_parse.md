@@ -1,5 +1,5 @@
 # META
-source_lines=846
+source_lines=847
 stages=DESUGAR,MARK
 # SOURCE
 import types.symbol_origins.{SymbolOrigin(..), CoreSymbolOrigins(..)}
@@ -386,7 +386,8 @@ toCExpr (SList ((SAtom "CBinPrim") :: [op, l, r])) =
   CBinPrim (toStr op) (toCExpr l) (toCExpr r) "" noDeclLoc
 toCExpr (SList ((SAtom "CBinPrim") :: [op, l, r, tag])) =
   CBinPrim (toStr op) (toCExpr l) (toCExpr r) (toStr tag) noDeclLoc
-toCExpr (SList ((SAtom "CUnOp") :: [op, e])) = CUnOp (toStr op) (toCExpr e)
+toCExpr (SList ((SAtom "CUnOp") :: [op, e])) =
+  CUnOp (toStr op) (toCExpr e) noDeclLoc
 toCExpr (SList ((SAtom "CTuple") :: es)) = CTuple (map toCExpr es)
 toCExpr (SList ((SAtom "CList") :: es)) = CList (map toCExpr es)
 toCExpr (SList ((SAtom "CRecord") :: name :: fields)) =
@@ -1018,7 +1019,7 @@ toManifestString other =
 (DFunDef false "toCExpr" ((PCon "SList" (PCons (PCon "SAtom" (PLit (LString "CIf"))) (PList (PVar "c") (PVar "t") (PVar "e"))))) (EApp (EApp (EApp (EVar "CIf") (EApp (EVar "toCExpr") (EVar "c"))) (EApp (EVar "toCExpr") (EVar "t"))) (EApp (EVar "toCExpr") (EVar "e"))))
 (DFunDef false "toCExpr" ((PCon "SList" (PCons (PCon "SAtom" (PLit (LString "CBinPrim"))) (PList (PVar "op") (PVar "l") (PVar "r"))))) (EApp (EApp (EApp (EApp (EApp (EVar "CBinPrim") (EApp (EVar "toStr") (EVar "op"))) (EApp (EVar "toCExpr") (EVar "l"))) (EApp (EVar "toCExpr") (EVar "r"))) (ELit (LString ""))) (EVar "noDeclLoc")))
 (DFunDef false "toCExpr" ((PCon "SList" (PCons (PCon "SAtom" (PLit (LString "CBinPrim"))) (PList (PVar "op") (PVar "l") (PVar "r") (PVar "tag"))))) (EApp (EApp (EApp (EApp (EApp (EVar "CBinPrim") (EApp (EVar "toStr") (EVar "op"))) (EApp (EVar "toCExpr") (EVar "l"))) (EApp (EVar "toCExpr") (EVar "r"))) (EApp (EVar "toStr") (EVar "tag"))) (EVar "noDeclLoc")))
-(DFunDef false "toCExpr" ((PCon "SList" (PCons (PCon "SAtom" (PLit (LString "CUnOp"))) (PList (PVar "op") (PVar "e"))))) (EApp (EApp (EVar "CUnOp") (EApp (EVar "toStr") (EVar "op"))) (EApp (EVar "toCExpr") (EVar "e"))))
+(DFunDef false "toCExpr" ((PCon "SList" (PCons (PCon "SAtom" (PLit (LString "CUnOp"))) (PList (PVar "op") (PVar "e"))))) (EApp (EApp (EApp (EVar "CUnOp") (EApp (EVar "toStr") (EVar "op"))) (EApp (EVar "toCExpr") (EVar "e"))) (EVar "noDeclLoc")))
 (DFunDef false "toCExpr" ((PCon "SList" (PCons (PCon "SAtom" (PLit (LString "CTuple"))) (PVar "es")))) (EApp (EVar "CTuple") (EApp (EApp (EVar "map") (EVar "toCExpr")) (EVar "es"))))
 (DFunDef false "toCExpr" ((PCon "SList" (PCons (PCon "SAtom" (PLit (LString "CList"))) (PVar "es")))) (EApp (EVar "CList") (EApp (EApp (EVar "map") (EVar "toCExpr")) (EVar "es"))))
 (DFunDef false "toCExpr" ((PCon "SList" (PCons (PCon "SAtom" (PLit (LString "CRecord"))) (PCons (PVar "name") (PVar "fields"))))) (EApp (EApp (EVar "CRecord") (EApp (EVar "toStr") (EVar "name"))) (EApp (EApp (EVar "map") (EVar "toCField")) (EVar "fields"))))
@@ -1327,7 +1328,7 @@ toManifestString other =
 (DFunDef false "toCExpr" ((PCon "SList" (PCons (PCon "SAtom" (PLit (LString "CIf"))) (PList (PVar "c") (PVar "t") (PVar "e"))))) (EApp (EApp (EApp (EVar "CIf") (EApp (EVar "toCExpr") (EVar "c"))) (EApp (EVar "toCExpr") (EVar "t"))) (EApp (EVar "toCExpr") (EVar "e"))))
 (DFunDef false "toCExpr" ((PCon "SList" (PCons (PCon "SAtom" (PLit (LString "CBinPrim"))) (PList (PVar "op") (PVar "l") (PVar "r"))))) (EApp (EApp (EApp (EApp (EApp (EVar "CBinPrim") (EApp (EVar "toStr") (EVar "op"))) (EApp (EVar "toCExpr") (EVar "l"))) (EApp (EVar "toCExpr") (EVar "r"))) (ELit (LString ""))) (EVar "noDeclLoc")))
 (DFunDef false "toCExpr" ((PCon "SList" (PCons (PCon "SAtom" (PLit (LString "CBinPrim"))) (PList (PVar "op") (PVar "l") (PVar "r") (PVar "tag"))))) (EApp (EApp (EApp (EApp (EApp (EVar "CBinPrim") (EApp (EVar "toStr") (EVar "op"))) (EApp (EVar "toCExpr") (EVar "l"))) (EApp (EVar "toCExpr") (EVar "r"))) (EApp (EVar "toStr") (EVar "tag"))) (EVar "noDeclLoc")))
-(DFunDef false "toCExpr" ((PCon "SList" (PCons (PCon "SAtom" (PLit (LString "CUnOp"))) (PList (PVar "op") (PVar "e"))))) (EApp (EApp (EVar "CUnOp") (EApp (EVar "toStr") (EVar "op"))) (EApp (EVar "toCExpr") (EVar "e"))))
+(DFunDef false "toCExpr" ((PCon "SList" (PCons (PCon "SAtom" (PLit (LString "CUnOp"))) (PList (PVar "op") (PVar "e"))))) (EApp (EApp (EApp (EVar "CUnOp") (EApp (EVar "toStr") (EVar "op"))) (EApp (EVar "toCExpr") (EVar "e"))) (EVar "noDeclLoc")))
 (DFunDef false "toCExpr" ((PCon "SList" (PCons (PCon "SAtom" (PLit (LString "CTuple"))) (PVar "es")))) (EApp (EVar "CTuple") (EApp (EApp (EMethodRef "map") (EVar "toCExpr")) (EVar "es"))))
 (DFunDef false "toCExpr" ((PCon "SList" (PCons (PCon "SAtom" (PLit (LString "CList"))) (PVar "es")))) (EApp (EVar "CList") (EApp (EApp (EMethodRef "map") (EVar "toCExpr")) (EVar "es"))))
 (DFunDef false "toCExpr" ((PCon "SList" (PCons (PCon "SAtom" (PLit (LString "CRecord"))) (PCons (PVar "name") (PVar "fields"))))) (EApp (EApp (EVar "CRecord") (EApp (EVar "toStr") (EVar "name"))) (EApp (EApp (EMethodRef "map") (EVar "toCField")) (EVar "fields"))))

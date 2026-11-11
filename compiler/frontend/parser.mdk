@@ -615,10 +615,10 @@ negUnaryFor (TInt n lx)
     advance
     advance
     deferPure (ENumLit n unminted ("-" ++ lx)))
-negUnaryFor _ = defer
+negUnaryFor _ = located (defer
   advance
   e <- parseUnary
-  deferPure (EUnOp "-" e unminted)
+  deferPure (EUnOp "-" e unminted))
 
 -- backtick infix application (``a `div` b``) has been removed.  The lexer still
 -- produces `TBacktickIdent` as a sentinel; a pre-grammar scan surfaces a located
@@ -728,10 +728,10 @@ negLitArgFor TMinusTight (TInt n lx) = defer
   advance
   advance
   deferPure (ENumLit (negateLiteral n) unminted ("-" ++ lx))
-negLitArgFor TMinusTight (TWideInt hi lo lx) = defer
+negLitArgFor TMinusTight (TWideInt hi lo lx) = located (defer
   advance
   advance
-  deferPure (EUnOp "-" (EWideLit hi lo unminted lx) unminted)
+  deferPure (EUnOp "-" (EWideLit hi lo unminted lx) unminted))
 negLitArgFor TMinusTight (TFloat f) = defer
   advance
   advance

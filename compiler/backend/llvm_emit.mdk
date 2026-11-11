@@ -1698,7 +1698,7 @@ emitExpr : Emit -> OrdMap (String, LTy) -> CExpr -> (String, LTy)
 emitExpr e _ (CLit l) = emitLit e l
 emitExpr e env (CVar x _) = emitVar e env x
 emitExpr e env (CBinPrim op l r tag site) = emitBin e env op l r tag site
-emitExpr e env (CUnOp op x) = emitUn e env op x
+emitExpr e env (CUnOp op x loc) = emitUn e env op x loc
 emitExpr e env (CIf c t f) = emitIf e env c t f
 emitExpr e env (CLet recF pat e1 e2) = emitLet e env recF pat e1 e2
 emitExpr e env (CLetGroup binds body) = emitLetGroup e env binds body
@@ -3683,7 +3683,7 @@ u64Escapes e x raw0 ex0 = go raw0 ex0
     go _ (CArray es) = u64EscapesWords e x es
     go _ (CTuple es) = u64EscapesWords e x es
     go _ (CList es) = u64EscapesWords e x es
-    go _ (CUnOp _ a) = go False a
+    go _ (CUnOp _ a _) = go False a
     go _raw ex = match flattenApp ex []
       (CVar f _, args) =>
         if f == x then
@@ -4701,7 +4701,7 @@ constFoldFloat (CBinPrim op l r _ _) = match (
 )
   (Some a, Some b) => hostFloatOp op a b
   _ => None
-constFoldFloat (CLit _ | CVar _ _ | CApp _ _ _ | CLam _ _ | CLet _ _ _ _ | CLetGroup _ _ | CMatch _ _ | CDecision _ _ _ | CIf _ _ _ | CUnOp _ _ | CTuple _ | CList _ | CRecord _ _ | CFieldAccess _ _ _ _ | CRecordUpdate _ _ _ | CVariantUpdate _ _ _ | CArray _ | CRangeList _ _ _ | CRangeArray _ _ _ | CBlock _ | CMethod _ _ | CDict _ _) =
+constFoldFloat (CLit _ | CVar _ _ | CApp _ _ _ | CLam _ _ | CLet _ _ _ _ | CLetGroup _ _ | CMatch _ _ | CDecision _ _ _ | CIf _ _ _ | CUnOp _ _ _ | CTuple _ | CList _ | CRecord _ _ | CFieldAccess _ _ _ _ | CRecordUpdate _ _ _ | CVariantUpdate _ _ _ | CArray _ | CRangeList _ _ _ | CRangeArray _ _ _ | CBlock _ | CMethod _ _ | CDict _ _) =
   None
 
 -- Host float op for the const-fold — each computed with the SAME operation the
@@ -5577,8 +5577,8 @@ boolFromI1 e c =
   emit e "  \{z} = zext i1 \{c} to i64"
   (tagInt e z, LTBool)
 
-emitUn : Emit -> OrdMap (String, LTy) -> String -> CExpr -> (String, LTy)
-emitUn e env "-" x =
+emitUn : Emit -> OrdMap (String, LTy) -> String -> CExpr -> Loc -> (String, LTy)
+emitUn e env "-" x loc =
   let (v, ty) = emitExpr e env x
   match ty
     LTFloat =>
@@ -5593,8 +5593,8 @@ emitUn e env "-" x =
     LTI64 => emitW64Neg e True v
     -- Int negation traps at intMinBound, whose negation is 2^62.  On the tagged
     -- word, 2 - (2a+1) = 2(-a)+1, which overflows exactly there.
-    _ => (emitOverflowChecked e "ssub" "2" v "4" v "1" noDeclLoc, LTInt)
-emitUn e _ op _ = gapE e ("unsupported unary op " ++ op)
+    _ => (emitOverflowChecked e "ssub" "2" v "4" v "1" loc, LTInt)
+emitUn e _ op _ _ = gapE e ("unsupported unary op " ++ op)
 
 emitW64Neg : Emit -> Bool -> String -> (String, LTy)
 emitW64Neg e signed v =
@@ -5900,7 +5900,7 @@ satOnlyUses name arity app0 = go app0
     go (CDecision scrut arms _) = go scrut && satOnlyArms name arity arms
     go (CIf c t f) = go c && go t && go f
     go (CBinPrim _ l r _ _) = go l && go r
-    go (CUnOp _ x) = go x
+    go (CUnOp _ x _) = go x
     go (CTuple es) = satOnlyList name arity es
     go (CList es) = satOnlyList name arity es
     go (CArray es) = satOnlyList name arity es
@@ -13148,7 +13148,7 @@ typeOf e env (CBinPrim op l _ tag _)
   | isI64Head tag = LTI64
   | scalarTagIsFloat tag = LTFloat
   | otherwise = typeOf e env l
-typeOf e env (CUnOp "-" x) = typeOf e env x
+typeOf e env (CUnOp "-" x _) = typeOf e env x
 typeOf e env (CIf _ t _) = typeOf e env t
 typeOf e env (CLet _ pat _ body) = typeOf e (bindPatStamps e env pat) body
 typeOf e env (CLetGroup binds body) =

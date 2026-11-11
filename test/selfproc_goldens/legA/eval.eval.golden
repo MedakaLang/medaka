@@ -135,6 +135,7 @@ evalRecLet : EvalEnv (Value a) -> String -> Expr -> Expr -> <a> Value a
 evalRecordUpdate : Value a -> List (String, Value a) -> Value a
 evalSpineArgs : EvalEnv (Value a) -> List Expr -> <a> List (Value a)
 evalUnop : String -> Value a -> Value a
+evalUnopAt : Loc -> String -> Value a -> Value a
 evalValueField : Value a -> Value a
 evalVariantUpdate : String -> Value a -> List (String, Value a) -> Value a
 extendAbsent : String -> List String -> <FileRead | a> Option String

@@ -1039,7 +1039,7 @@ walkE ctx scope (CDecision scrut arms _) w =
 walkE ctx scope (CIf c t f) w = walkList ctx scope [c, t, f] w
 walkE ctx scope (CBinPrim op l r tag _) w =
   walkList ctx scope [l, r] (noteScalarOperator ctx op tag w)
-walkE ctx scope (CUnOp _ x) w = walkE ctx scope x w
+walkE ctx scope (CUnOp _ x _) w = walkE ctx scope x w
 walkE ctx scope (CTuple es) w = walkList ctx scope es w
 walkE ctx scope (CList es) w = walkList ctx scope es w
 walkE ctx scope (CRecord name fields) w =
@@ -1534,7 +1534,7 @@ tailE b tl (CDecision scrut arms _) acc =
   tailArms b tl arms (armAltFaults b arms 0 arms (tailE b False scrut acc))
 tailE b tl (CIf c t f) acc = tailE b tl f (tailE b tl t (tailE b False c acc))
 tailE b _ (CBinPrim _ l r _ _) acc = tailList b [l, r] acc
-tailE b _ (CUnOp _ x) acc = tailE b False x acc
+tailE b _ (CUnOp _ x _) acc = tailE b False x acc
 tailE b _ (CTuple es) acc = tailList b es acc
 tailE b _ (CList es) acc = tailList b es acc
 tailE b _ (CRecord _ fields) acc = tailFields b fields acc

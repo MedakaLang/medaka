@@ -133,7 +133,7 @@ mapChildren g (CDecision scrut arms tree) =
   CDecision (g scrut) (map (mapArm g) arms) tree
 mapChildren g (CIf c t e) = CIf (g c) (g t) (g e)
 mapChildren g (CBinPrim op l r tag site) = CBinPrim op (g l) (g r) tag site
-mapChildren g (CUnOp op x) = CUnOp op (g x)
+mapChildren g (CUnOp op x loc) = CUnOp op (g x) loc
 mapChildren g (CTuple es) = CTuple (map g es)
 mapChildren g (CList es) = CList (map g es)
 mapChildren g (CRecord name fields) = CRecord name (map (mapField g) fields)
@@ -186,7 +186,7 @@ children (CMatch scrut arms) = scrut :: flatMap armChildren arms
 children (CDecision scrut arms _) = scrut :: flatMap armChildren arms
 children (CIf c t e) = [c, t, e]
 children (CBinPrim _ l r _ _) = [l, r]
-children (CUnOp _ x) = [x]
+children (CUnOp _ x _) = [x]
 children (CTuple es) = es
 children (CList es) = es
 children (CRecord _ fields) = map fieldExpr fields
@@ -287,7 +287,7 @@ mapChildrenScoped f s (CIf c t e) =
     (rewriteExprScoped f s e)
 mapChildrenScoped f s (CBinPrim op l r tag site) =
   CBinPrim op (rewriteExprScoped f s l) (rewriteExprScoped f s r) tag site
-mapChildrenScoped f s (CUnOp op x) = CUnOp op (rewriteExprScoped f s x)
+mapChildrenScoped f s (CUnOp op x loc) = CUnOp op (rewriteExprScoped f s x) loc
 mapChildrenScoped f s (CTuple es) = CTuple (map (rewriteExprScoped f s) es)
 mapChildrenScoped f s (CList es) = CList (map (rewriteExprScoped f s) es)
 mapChildrenScoped f s (CRecord name fields) =
@@ -431,7 +431,7 @@ renameIn f s (CIf c t e) =
   CIf (renameIn f s c) (renameIn f s t) (renameIn f s e)
 renameIn f s (CBinPrim op l r tag site) =
   CBinPrim op (renameIn f s l) (renameIn f s r) tag site
-renameIn f s (CUnOp op x) = CUnOp op (renameIn f s x)
+renameIn f s (CUnOp op x loc) = CUnOp op (renameIn f s x) loc
 renameIn f s (CTuple es) = CTuple (map (renameIn f s) es)
 renameIn f s (CList es) = CList (map (renameIn f s) es)
 renameIn f s (CRecord name fields) =

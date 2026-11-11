@@ -1,0 +1,2 @@
+import xmod_unary.lib.{negateValue}
+main = negateValue (-4611686018427387904)

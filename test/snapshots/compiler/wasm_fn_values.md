@@ -164,7 +164,7 @@ walkExpr scope acc (CDecision scrut arms _) =
 walkExpr scope acc (CIf cond yes no) = walkExprs scope acc [cond, yes, no]
 walkExpr scope acc (CBinPrim _ left right _ _) =
   walkExprs scope acc [left, right]
-walkExpr scope acc (CUnOp _ expr) = walkExpr scope acc expr
+walkExpr scope acc (CUnOp _ expr _) = walkExpr scope acc expr
 walkExpr scope acc (CTuple exprs) = walkExprs scope acc exprs
 walkExpr scope acc (CList exprs) = walkExprs scope acc exprs
 walkExpr scope acc (CArray exprs) = walkExprs scope acc exprs
@@ -253,7 +253,7 @@ walkBlock scope acc ((CSLet _ pat expr) :: rest) =
 (DFunDef false "walkExpr" ((PVar "scope") (PVar "acc") (PCon "CDecision" (PVar "scrut") (PVar "arms") PWild)) (EApp (EApp (EApp (EVar "fold") (EApp (EVar "walkArm") (EVar "scope"))) (EApp (EApp (EApp (EVar "walkExpr") (EVar "scope")) (EVar "acc")) (EVar "scrut"))) (EVar "arms")))
 (DFunDef false "walkExpr" ((PVar "scope") (PVar "acc") (PCon "CIf" (PVar "cond") (PVar "yes") (PVar "no"))) (EApp (EApp (EApp (EVar "walkExprs") (EVar "scope")) (EVar "acc")) (EListLit (EVar "cond") (EVar "yes") (EVar "no"))))
 (DFunDef false "walkExpr" ((PVar "scope") (PVar "acc") (PCon "CBinPrim" PWild (PVar "left") (PVar "right") PWild PWild)) (EApp (EApp (EApp (EVar "walkExprs") (EVar "scope")) (EVar "acc")) (EListLit (EVar "left") (EVar "right"))))
-(DFunDef false "walkExpr" ((PVar "scope") (PVar "acc") (PCon "CUnOp" PWild (PVar "expr"))) (EApp (EApp (EApp (EVar "walkExpr") (EVar "scope")) (EVar "acc")) (EVar "expr")))
+(DFunDef false "walkExpr" ((PVar "scope") (PVar "acc") (PCon "CUnOp" PWild (PVar "expr") PWild)) (EApp (EApp (EApp (EVar "walkExpr") (EVar "scope")) (EVar "acc")) (EVar "expr")))
 (DFunDef false "walkExpr" ((PVar "scope") (PVar "acc") (PCon "CTuple" (PVar "exprs"))) (EApp (EApp (EApp (EVar "walkExprs") (EVar "scope")) (EVar "acc")) (EVar "exprs")))
 (DFunDef false "walkExpr" ((PVar "scope") (PVar "acc") (PCon "CList" (PVar "exprs"))) (EApp (EApp (EApp (EVar "walkExprs") (EVar "scope")) (EVar "acc")) (EVar "exprs")))
 (DFunDef false "walkExpr" ((PVar "scope") (PVar "acc") (PCon "CArray" (PVar "exprs"))) (EApp (EApp (EApp (EVar "walkExprs") (EVar "scope")) (EVar "acc")) (EVar "exprs")))
@@ -322,7 +322,7 @@ walkBlock scope acc ((CSLet _ pat expr) :: rest) =
 (DFunDef false "walkExpr" ((PVar "scope") (PVar "acc") (PCon "CDecision" (PVar "scrut") (PVar "arms") PWild)) (EApp (EApp (EApp (EMethodRef "fold") (EApp (EVar "walkArm") (EVar "scope"))) (EApp (EApp (EApp (EVar "walkExpr") (EVar "scope")) (EVar "acc")) (EVar "scrut"))) (EVar "arms")))
 (DFunDef false "walkExpr" ((PVar "scope") (PVar "acc") (PCon "CIf" (PVar "cond") (PVar "yes") (PVar "no"))) (EApp (EApp (EApp (EVar "walkExprs") (EVar "scope")) (EVar "acc")) (EListLit (EVar "cond") (EVar "yes") (EVar "no"))))
 (DFunDef false "walkExpr" ((PVar "scope") (PVar "acc") (PCon "CBinPrim" PWild (PVar "left") (PVar "right") PWild PWild)) (EApp (EApp (EApp (EVar "walkExprs") (EVar "scope")) (EVar "acc")) (EListLit (EVar "left") (EVar "right"))))
-(DFunDef false "walkExpr" ((PVar "scope") (PVar "acc") (PCon "CUnOp" PWild (PVar "expr"))) (EApp (EApp (EApp (EVar "walkExpr") (EVar "scope")) (EVar "acc")) (EVar "expr")))
+(DFunDef false "walkExpr" ((PVar "scope") (PVar "acc") (PCon "CUnOp" PWild (PVar "expr") PWild)) (EApp (EApp (EApp (EVar "walkExpr") (EVar "scope")) (EVar "acc")) (EVar "expr")))
 (DFunDef false "walkExpr" ((PVar "scope") (PVar "acc") (PCon "CTuple" (PVar "exprs"))) (EApp (EApp (EApp (EVar "walkExprs") (EVar "scope")) (EVar "acc")) (EVar "exprs")))
 (DFunDef false "walkExpr" ((PVar "scope") (PVar "acc") (PCon "CList" (PVar "exprs"))) (EApp (EApp (EApp (EVar "walkExprs") (EVar "scope")) (EVar "acc")) (EVar "exprs")))
 (DFunDef false "walkExpr" ((PVar "scope") (PVar "acc") (PCon "CArray" (PVar "exprs"))) (EApp (EApp (EApp (EVar "walkExprs") (EVar "scope")) (EVar "acc")) (EVar "exprs")))

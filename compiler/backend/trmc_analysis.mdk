@@ -99,7 +99,7 @@ freeVarsIn b (CLetGroup binds body) =
 freeVarsIn b (CBlock stmts) = freeVarsStmts b stmts
 freeVarsIn b (CIf c t f) = freeVarsIn b c ++ freeVarsIn b t ++ freeVarsIn b f
 freeVarsIn b (CBinPrim _ l r _ _) = freeVarsIn b l ++ freeVarsIn b r
-freeVarsIn b (CUnOp _ x) = freeVarsIn b x
+freeVarsIn b (CUnOp _ x _) = freeVarsIn b x
 freeVarsIn b (CMatch scrut arms) = freeVarsIn b scrut ++ freeVarsArms b arms
 freeVarsIn b (CDecision scrut arms _) =
   freeVarsIn b scrut ++ freeVarsArms b arms
@@ -479,7 +479,7 @@ mentionsSelfMethod method tag x0 = go x0
     go (CBlock stmts) = mentionsSelfMethodStmts method tag stmts
     go (CIf c t f) = go c || go t || go f
     go (CBinPrim _ l r _ _) = go l || go r
-    go (CUnOp _ x) = go x
+    go (CUnOp _ x _) = go x
     go (CMatch s arms) = go s || mentionsSelfMethodArms method tag arms
     go (CDecision s arms _) = go s || mentionsSelfMethodArms method tag arms
     go (CTuple xs) = mentionsSelfMethodList method tag xs
@@ -580,7 +580,7 @@ mentionsSelfDict self (CIf c t f) =
   mentionsSelfDict self c || mentionsSelfDict self t || mentionsSelfDict self f
 mentionsSelfDict self (CBinPrim _ l r _ _) =
   mentionsSelfDict self l || mentionsSelfDict self r
-mentionsSelfDict self (CUnOp _ x) = mentionsSelfDict self x
+mentionsSelfDict self (CUnOp _ x _) = mentionsSelfDict self x
 mentionsSelfDict self (CMatch s arms) =
   mentionsSelfDict self s || mentionsSelfDictArms self arms
 mentionsSelfDict self (CDecision s arms _) =
@@ -1214,7 +1214,7 @@ allCallHeads cf (CBlock stmts) = flatMap (allCallHeadsStmt cf) stmts
 allCallHeads cf (CIf c t f) =
   allCallHeads cf c ++ allCallHeads cf t ++ allCallHeads cf f
 allCallHeads cf (CBinPrim _ l r _ _) = allCallHeads cf l ++ allCallHeads cf r
-allCallHeads cf (CUnOp _ x) = allCallHeads cf x
+allCallHeads cf (CUnOp _ x _) = allCallHeads cf x
 allCallHeads cf (CMatch s arms) =
   allCallHeads cf s ++ flatMap (allArmHeads cf) arms
 allCallHeads cf (CDecision s arms _) =

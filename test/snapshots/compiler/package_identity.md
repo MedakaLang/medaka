@@ -155,7 +155,7 @@ exprFiles files (CDecision e arms tree) =
 exprFiles files (CIf a b c) = exprFiles (exprFiles (exprFiles files a) b) c
 exprFiles files (CBinPrim _ a b _ loc) =
   exprFiles (exprFiles (fileOf loc files) a) b
-exprFiles files (CUnOp _ e) = exprFiles files e
+exprFiles files (CUnOp _ e loc) = exprFiles (fileOf loc files) e
 exprFiles files (CTuple es) = fold exprFiles files es
 exprFiles files (CList es) = fold exprFiles files es
 exprFiles files (CRecord _ fs) = fold fieldFiles files fs
@@ -437,7 +437,7 @@ packSite plan (loc@(Loc f line col _ _)) =
 (DFunDef false "exprFiles" ((PVar "files") (PCon "CDecision" (PVar "e") (PVar "arms") (PVar "tree"))) (EApp (EApp (EVar "treeFiles") (EApp (EApp (EApp (EVar "fold") (EVar "armFiles")) (EApp (EApp (EVar "exprFiles") (EVar "files")) (EVar "e"))) (EVar "arms"))) (EVar "tree")))
 (DFunDef false "exprFiles" ((PVar "files") (PCon "CIf" (PVar "a") (PVar "b") (PVar "c"))) (EApp (EApp (EVar "exprFiles") (EApp (EApp (EVar "exprFiles") (EApp (EApp (EVar "exprFiles") (EVar "files")) (EVar "a"))) (EVar "b"))) (EVar "c")))
 (DFunDef false "exprFiles" ((PVar "files") (PCon "CBinPrim" PWild (PVar "a") (PVar "b") PWild (PVar "loc"))) (EApp (EApp (EVar "exprFiles") (EApp (EApp (EVar "exprFiles") (EApp (EApp (EVar "fileOf") (EVar "loc")) (EVar "files"))) (EVar "a"))) (EVar "b")))
-(DFunDef false "exprFiles" ((PVar "files") (PCon "CUnOp" PWild (PVar "e"))) (EApp (EApp (EVar "exprFiles") (EVar "files")) (EVar "e")))
+(DFunDef false "exprFiles" ((PVar "files") (PCon "CUnOp" PWild (PVar "e") (PVar "loc"))) (EApp (EApp (EVar "exprFiles") (EApp (EApp (EVar "fileOf") (EVar "loc")) (EVar "files"))) (EVar "e")))
 (DFunDef false "exprFiles" ((PVar "files") (PCon "CTuple" (PVar "es"))) (EApp (EApp (EApp (EVar "fold") (EVar "exprFiles")) (EVar "files")) (EVar "es")))
 (DFunDef false "exprFiles" ((PVar "files") (PCon "CList" (PVar "es"))) (EApp (EApp (EApp (EVar "fold") (EVar "exprFiles")) (EVar "files")) (EVar "es")))
 (DFunDef false "exprFiles" ((PVar "files") (PCon "CRecord" PWild (PVar "fs"))) (EApp (EApp (EApp (EVar "fold") (EVar "fieldFiles")) (EVar "files")) (EVar "fs")))
@@ -556,7 +556,7 @@ packSite plan (loc@(Loc f line col _ _)) =
 (DFunDef false "exprFiles" ((PVar "files") (PCon "CDecision" (PVar "e") (PVar "arms") (PVar "tree"))) (EApp (EApp (EVar "treeFiles") (EApp (EApp (EApp (EMethodRef "fold") (EVar "armFiles")) (EApp (EApp (EVar "exprFiles") (EVar "files")) (EVar "e"))) (EVar "arms"))) (EVar "tree")))
 (DFunDef false "exprFiles" ((PVar "files") (PCon "CIf" (PVar "a") (PVar "b") (PVar "c"))) (EApp (EApp (EVar "exprFiles") (EApp (EApp (EVar "exprFiles") (EApp (EApp (EVar "exprFiles") (EVar "files")) (EVar "a"))) (EVar "b"))) (EVar "c")))
 (DFunDef false "exprFiles" ((PVar "files") (PCon "CBinPrim" PWild (PVar "a") (PVar "b") PWild (PVar "loc"))) (EApp (EApp (EVar "exprFiles") (EApp (EApp (EVar "exprFiles") (EApp (EApp (EVar "fileOf") (EVar "loc")) (EVar "files"))) (EVar "a"))) (EVar "b")))
-(DFunDef false "exprFiles" ((PVar "files") (PCon "CUnOp" PWild (PVar "e"))) (EApp (EApp (EVar "exprFiles") (EVar "files")) (EVar "e")))
+(DFunDef false "exprFiles" ((PVar "files") (PCon "CUnOp" PWild (PVar "e") (PVar "loc"))) (EApp (EApp (EVar "exprFiles") (EApp (EApp (EVar "fileOf") (EVar "loc")) (EVar "files"))) (EVar "e")))
 (DFunDef false "exprFiles" ((PVar "files") (PCon "CTuple" (PVar "es"))) (EApp (EApp (EApp (EMethodRef "fold") (EVar "exprFiles")) (EVar "files")) (EVar "es")))
 (DFunDef false "exprFiles" ((PVar "files") (PCon "CList" (PVar "es"))) (EApp (EApp (EApp (EMethodRef "fold") (EVar "exprFiles")) (EVar "files")) (EVar "es")))
 (DFunDef false "exprFiles" ((PVar "files") (PCon "CRecord" PWild (PVar "fs"))) (EApp (EApp (EApp (EMethodRef "fold") (EVar "fieldFiles")) (EVar "files")) (EVar "fs")))

@@ -2166,8 +2166,9 @@ intChkCall prog op site = [
 ]
 
 -- `Int` negation, checked the same way (`$mdk_int_neg`).
-intChkNegCall : Prog -> List String
-intChkNegCall prog = [rtCallW prog "mdk_int_neg" 1]
+intChkNegCall : Prog -> Int -> List String
+intChkNegCall prog site =
+  ["i64.const " ++ intToString site, rtCallW prog "mdk_int_neg" 2]
 
 -- An `Int` shift (`$mdk_shift_left`/`$mdk_shift_right`, "left"/"right"): raw i64
 -- value and amount in, raw i64 out.  Its negative-amount panic streams the amount
@@ -2723,7 +2724,7 @@ mainBodyIsUnit prog cafs (CLet _ pat _ b) =
 mainBodyIsUnit prog cafs (CDecision _ arms _) = allArmsUnit prog cafs arms
 mainBodyIsUnit prog cafs (CMatch _ arms) = allArmsUnit prog cafs arms
 mainBodyIsUnit prog cafs (CBlock stmts) = blockTailIsUnit prog cafs stmts
-mainBodyIsUnit _ _ (CLit _ | CLam _ _ | CLetGroup _ _ | CIf _ _ _ | CBinPrim _ _ _ _ _ | CUnOp _ _ | CTuple _ | CList _ | CRecord _ _ | CFieldAccess _ _ _ _ | CRecordUpdate _ _ _ | CVariantUpdate _ _ _ | CArray _ | CRangeList _ _ _ | CRangeArray _ _ _ | CMethod _ _) =
+mainBodyIsUnit _ _ (CLit _ | CLam _ _ | CLetGroup _ _ | CIf _ _ _ | CBinPrim _ _ _ _ _ | CUnOp _ _ _ | CTuple _ | CList _ | CRecord _ _ | CFieldAccess _ _ _ _ | CRecordUpdate _ _ _ | CVariantUpdate _ _ _ | CArray _ | CRangeList _ _ _ | CRangeArray _ _ _ | CMethod _ _) =
   False
 
 -- True iff every match/decision arm body is itself a Unit main body.  Empty ⇒ False
@@ -4436,7 +4437,7 @@ emitValueW prog env0 d app0 = go env0 app0
       WasmValue
         (if rawProgramW prog then rawReprW (binOpTy op) else WBoxEq)
         code
-    go env (CUnOp op x) = programValueW prog (emitUnRef prog env d op x)
+    go env (CUnOp op x loc) = programValueW prog (emitUnRef prog env d op x loc)
     go env (CIf c t f) =
       let ci = emitRefExpr prog env d c ++ conditionW prog
       let tv = go env t
@@ -5387,8 +5388,8 @@ cexprIsFloat prog env e = cexprStamp prog env e == RTFloat
 -- `RTValue` (a `Num a` parameter, or any binder the typechecker left generic).
 -- It routes to the runtime value-dispatch helpers, never the inline Int path
 -- (which would trap `illegal cast` on a boxed $float).
-emitUnRef : Prog -> Env -> Int -> String -> CExpr -> List String
-emitUnRef prog env d "-" x =
+emitUnRef : Prog -> Env -> Int -> String -> CExpr -> Loc -> List String
+emitUnRef prog env d "-" x loc =
   -- W8b: unary `-` on a Float negates the f64 (f64.neg), reboxing; else integer negate.
   if not (rawProgramW prog) && cexprIsFloat prog env x then
     emitRefExpr prog env d x
@@ -5405,9 +5406,9 @@ emitUnRef prog env d "-" x =
       emitRefExpr prog env d x
         ++ (if rawProgramW prog then [] else [unboxIntW prog])
     xi
-      ++ intChkNegCall prog
+      ++ intChkNegCall prog (sitePackedW (progEmit prog) loc)
       ++ (if rawProgramW prog then [] else [boxIntW prog])
-emitUnRef prog _ _ op _ =
+emitUnRef prog _ _ op _ _ =
   gapLP
     prog
     "\{if rawProgramW prog then "scalar-mode" else "ref-mode"}: unsupported unary op '\{op}'"
@@ -9013,7 +9014,7 @@ freeVarsExpr bound (CLam pats b) =
 freeVarsExpr _bound (CLit _) = []
 freeVarsExpr bound (CBinPrim _ l r _ _) =
   freeVarsExpr bound l ++ freeVarsExpr bound r
-freeVarsExpr bound (CUnOp _ x) = freeVarsExpr bound x
+freeVarsExpr bound (CUnOp _ x _) = freeVarsExpr bound x
 freeVarsExpr bound (CIf c t f) =
   freeVarsExpr bound c ++ freeVarsExpr bound t ++ freeVarsExpr bound f
 freeVarsExpr bound (CLet _ pat e1 e2) =
@@ -10129,7 +10130,7 @@ collectExprLocals (CLet _ pat e1 e2) =
   patBinders pat ++ (collectExprLocals e1 ++ collectExprLocals e2)
 collectExprLocals (CBinPrim _ l r _ _) =
   collectExprLocals l ++ collectExprLocals r
-collectExprLocals (CUnOp _ x) = collectExprLocals x
+collectExprLocals (CUnOp _ x _) = collectExprLocals x
 collectExprLocals (CIf c t f) =
   collectExprLocals c ++ collectExprLocals t ++ collectExprLocals f
 collectExprLocals (app@(CApp f args _)) = match fileBoundW app
@@ -10615,7 +10616,7 @@ maxIndexAt (CLet _ pat a b) d =
 maxIndexAt (CBinPrim op a b _ _) d =
   let sub = maxI (maxIndexAt a d) (maxIndexAt b d)
   if op == "/" || op == "%" then maxI d sub else sub
-maxIndexAt (CUnOp _ a) d = maxIndexAt a d
+maxIndexAt (CUnOp _ a _) d = maxIndexAt a d
 maxIndexAt (app@(CApp f args _)) d = match fileBoundW app
   Some (g, body, _) => maxI (maxIndexAt g d) (maxIndexAt body d)
   None => foldMaxI (maxIndexAt f d :: map (a => maxIndexAt a d) args)
