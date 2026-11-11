@@ -1,5 +1,5 @@
 # META
-source_lines=4778
+source_lines=4765
 stages=DESUGAR,MARK
 # SOURCE
 import tools.run_args.{
@@ -145,6 +145,8 @@ import driver.loader.{
   stdinReadOverride,
   readSource,
   readSourceE,
+  readVerbTarget,
+  docSearchRoots,
   sourceNotUtf8Message,
   dropPathTriple,
   modIdToPath,
@@ -642,16 +644,6 @@ orExit (Ok v) = v
 orExit (Err msg) =
   runAbort msg
   panic msg
-
--- The text of a verb's target file. A file that cannot be read fails with
--- `medaka <verb>: <path>: <reason>`: `readFile`'s reason carries no path of
--- its own. A file that is not valid UTF-8 keeps `readSource`'s line, which
--- already names the path.
-readVerbTarget : String -> String -> <FileRead> Result String String
-readVerbTarget verb path = match readSourceE path
-  Ok src => Ok src
-  Err None => Err "Error: \{sourceNotUtf8Message path}"
-  Err (Some e) => Err "medaka \{verb}: \{path}: \{e}"
 
 main : <IO> Unit
 main =
@@ -3528,11 +3520,6 @@ runDocCmd argv =
     Some dir => runDocLibraryTargets dir a.positionals
     None => runDocTargets a.positionals
 
--- The roots a doc target's imports resolve against: its own directory, then the
--- stdlib. Shared by the single-file and library-mode doc paths.
-docSearchRoots : String -> String -> <IO> List String
-docSearchRoots stdlibDir target = entrySearchRoots (dirOf target) ++ [stdlibDir]
-
 -- §5f: `medaka doc <a> <b>` would otherwise render <a> and silently ignore every
 -- later positional at exit 0.  `doc` is single-file, so a second target is a
 -- usage error — mirrors `check`'s own extra-positional arm.
@@ -4813,7 +4800,7 @@ runMcpServerFromEnv _ =
 (DUse false (UseGroup ("frontend" "desugar_cache") ((mem "desugaredPrelude" false) (mem "preludeGeneration" false))))
 (DUse false (UseGroup ("frontend" "desugar") ((mem "desugarIn" false))))
 (DUse false (UseGroup ("tools" "target_parse") ((mem "targetDesugared" false) (mem "parseTargetResult" false))))
-(DUse false (UseGroup ("driver" "loader") ((mem "loadProgramFilesLocatedE" false) (mem "stdinEntry" false) (mem "readStdinProgram" false) (mem "stdinReadOverride" false) (mem "readSource" false) (mem "readSourceE" false) (mem "sourceNotUtf8Message" false) (mem "dropPathTriple" false) (mem "modIdToPath" false) (mem "findProjectRoot" false) (mem "entrySearchRoots" false) (mem "projectTrustedMods" false) (mem "stdlibOwnership" false))))
+(DUse false (UseGroup ("driver" "loader") ((mem "loadProgramFilesLocatedE" false) (mem "stdinEntry" false) (mem "readStdinProgram" false) (mem "stdinReadOverride" false) (mem "readSource" false) (mem "readSourceE" false) (mem "readVerbTarget" false) (mem "docSearchRoots" false) (mem "sourceNotUtf8Message" false) (mem "dropPathTriple" false) (mem "modIdToPath" false) (mem "findProjectRoot" false) (mem "entrySearchRoots" false) (mem "projectTrustedMods" false) (mem "stdlibOwnership" false))))
 (DUse false (UseGroup ("driver" "front_gate") ((mem "GateAsk" true) (mem "cliStdlibExports" false) (mem "envelopeWithNotes" false) (mem "moduleLoadErrText" false) (mem "ppParseError" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "SiblingPair" false))))
 (DUse false (UseGroup ("driver" "diagnostics") ((mem "desugaredModPairs" false) (mem "CheckDrive" true) (mem "CheckDump" true) (mem "frontEnd" false) (mem "checkFrontDrive" false) (mem "FrontProgram" true) (mem "FrontInput" true) (mem "FrontPolicy" true) (mem "FrontOutput" true) (mem "ppDiagCliSrc" false) (mem "parseErrDiag" false) (mem "ppDiagCliLines" false) (mem "ppDiagBuckets" false) (mem "stdlibExportsReader" false) (mem "diagOfTypeError" false) (mem "relDiagPath" false) (mem "srcLinesArr" false) (mem "Diag" true) (mem "DiagId" true) (mem "diagIdIsSyntax" false) (mem "Severity" true) (mem "Severity" true) (mem "cjAllToJson" false) (mem "flushRunEnvelope" false) (mem "pendingStaleNotice" false) (mem "pendingEnvelopeExtras" false) (mem "pendingPreludeNotices" false) (mem "readDiagSrc" false) (mem "mkDiag" false) (mem "checkJsonFileParts" false) (mem "siblingPairsOf" false) (mem "CheckJson" true) (mem "ppCheckJson" false) (mem "readFileSafe" false) (mem "diagIsError" false) (mem "diagIsWarn" false) (mem "cohWarnsOfTriple" false) (mem "joinedOrNone" false) (mem "renderTripleErrors" false) (mem "renderTripleWarnings" false) (mem "residualOrGeneric" false) (mem "coherenceWarnCode" false) (mem "isCoherenceWarn" false) (mem "mainShapeWarnings" false) (mem "mainEntryError" false) (mem "ppMainEntryError" false))))
@@ -4890,8 +4877,6 @@ runMcpServerFromEnv _ =
 (DTypeSig false "orExit" (TyFun (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyVar "a")) (TyEffect ("IO") None (TyVar "a"))))
 (DFunDef false "orExit" ((PCon "Ok" (PVar "v"))) (EVar "v"))
 (DFunDef false "orExit" ((PCon "Err" (PVar "msg"))) (EBlock (DoExpr (EApp (EVar "runAbort") (EVar "msg"))) (DoExpr (EApp (EVar "panic") (EVar "msg")))))
-(DTypeSig false "readVerbTarget" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("FileRead") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "String"))))))
-(DFunDef false "readVerbTarget" ((PVar "verb") (PVar "path")) (EMatch (EApp (EVar "readSourceE") (EVar "path")) (arm (PCon "Ok" (PVar "src")) () (EApp (EVar "Ok") (EVar "src"))) (arm (PCon "Err" (PCon "None")) () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "Error: ")) (EApp (EVar "$core.display") (EApp (EVar "sourceNotUtf8Message") (EVar "path")))) (ELit (LString ""))))) (arm (PCon "Err" (PCon "Some" (PVar "e"))) () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "medaka ")) (EApp (EVar "$core.display") (EVar "verb"))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EVar "path"))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EVar "e"))) (ELit (LString "")))))))
 (DTypeSig false "main" (TyEffect ("IO") None (TyCon "Unit")))
 (DFunDef false "main" () (EBlock (DoExpr (EApp (EVar "stageCountInit") (ELit LUnit))) (DoExpr (EApp (EVar "checkSourceStaleness") (EApp (EVar "args") (ELit LUnit)))) (DoExpr (EApp (EVar "runCli") (ELit LUnit))) (DoExpr (EApp (EVar "stageDump") (ELit LUnit)))))
 (DTypeSig false "runCli" (TyFun (TyCon "Unit") (TyEffect ("IO") None (TyCon "Unit"))))
@@ -5177,8 +5162,6 @@ runMcpServerFromEnv _ =
 (DFunDef false "docArgSpec" () (EApp (EVar "withStrictDash") (EApp (EApp (EVar "spec") (ELit (LString "doc"))) (EListLit (EApp (EApp (EApp (EVar "value") (EListLit (ELit (LString "--out")))) (ELit (LString "DIR"))) (ELit (LString "output directory; enables library mode")))))))
 (DTypeSig false "runDocCmd" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyCon "Unit"))))
 (DFunDef false "runDocCmd" ((PVar "argv")) (EBlock (DoLet false false (PVar "a") (EApp (EApp (EVar "requireArgs") (EVar "docArgSpec")) (EVar "argv"))) (DoExpr (EMatch (EApp (EApp (EVar "flagValue") (ELit (LString "--out"))) (EVar "a")) (arm (PCon "Some" (PVar "dir")) () (EApp (EApp (EVar "runDocLibraryTargets") (EVar "dir")) (EFieldAccess (EVar "a") "positionals"))) (arm (PCon "None") () (EApp (EVar "runDocTargets") (EFieldAccess (EVar "a") "positionals")))))))
-(DTypeSig false "docSearchRoots" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "String"))))))
-(DFunDef false "docSearchRoots" ((PVar "stdlibDir") (PVar "target")) (EBinOp "++" (EApp (EVar "entrySearchRoots") (EApp (EVar "dirOf") (EVar "target"))) (EListLit (EVar "stdlibDir"))))
 (DTypeSig false "runDocTargets" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyCon "Unit"))))
 (DFunDef false "runDocTargets" ((PList)) (EApp (EVar "dieMsg") (ELit (LString "usage: medaka doc <file.mdk>"))))
 (DFunDef false "runDocTargets" ((PCons PWild (PCons PWild PWild))) (EApp (EVar "dieMsg") (ELit (LString "usage: medaka doc <file.mdk> (doc takes exactly one file)"))))
@@ -5366,7 +5349,7 @@ runMcpServerFromEnv _ =
 (DUse false (UseGroup ("frontend" "desugar_cache") ((mem "desugaredPrelude" false) (mem "preludeGeneration" false))))
 (DUse false (UseGroup ("frontend" "desugar") ((mem "desugarIn" false))))
 (DUse false (UseGroup ("tools" "target_parse") ((mem "targetDesugared" false) (mem "parseTargetResult" false))))
-(DUse false (UseGroup ("driver" "loader") ((mem "loadProgramFilesLocatedE" false) (mem "stdinEntry" false) (mem "readStdinProgram" false) (mem "stdinReadOverride" false) (mem "readSource" false) (mem "readSourceE" false) (mem "sourceNotUtf8Message" false) (mem "dropPathTriple" false) (mem "modIdToPath" false) (mem "findProjectRoot" false) (mem "entrySearchRoots" false) (mem "projectTrustedMods" false) (mem "stdlibOwnership" false))))
+(DUse false (UseGroup ("driver" "loader") ((mem "loadProgramFilesLocatedE" false) (mem "stdinEntry" false) (mem "readStdinProgram" false) (mem "stdinReadOverride" false) (mem "readSource" false) (mem "readSourceE" false) (mem "readVerbTarget" false) (mem "docSearchRoots" false) (mem "sourceNotUtf8Message" false) (mem "dropPathTriple" false) (mem "modIdToPath" false) (mem "findProjectRoot" false) (mem "entrySearchRoots" false) (mem "projectTrustedMods" false) (mem "stdlibOwnership" false))))
 (DUse false (UseGroup ("driver" "front_gate") ((mem "GateAsk" true) (mem "cliStdlibExports" false) (mem "envelopeWithNotes" false) (mem "moduleLoadErrText" false) (mem "ppParseError" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "SiblingPair" false))))
 (DUse false (UseGroup ("driver" "diagnostics") ((mem "desugaredModPairs" false) (mem "CheckDrive" true) (mem "CheckDump" true) (mem "frontEnd" false) (mem "checkFrontDrive" false) (mem "FrontProgram" true) (mem "FrontInput" true) (mem "FrontPolicy" true) (mem "FrontOutput" true) (mem "ppDiagCliSrc" false) (mem "parseErrDiag" false) (mem "ppDiagCliLines" false) (mem "ppDiagBuckets" false) (mem "stdlibExportsReader" false) (mem "diagOfTypeError" false) (mem "relDiagPath" false) (mem "srcLinesArr" false) (mem "Diag" true) (mem "DiagId" true) (mem "diagIdIsSyntax" false) (mem "Severity" true) (mem "Severity" true) (mem "cjAllToJson" false) (mem "flushRunEnvelope" false) (mem "pendingStaleNotice" false) (mem "pendingEnvelopeExtras" false) (mem "pendingPreludeNotices" false) (mem "readDiagSrc" false) (mem "mkDiag" false) (mem "checkJsonFileParts" false) (mem "siblingPairsOf" false) (mem "CheckJson" true) (mem "ppCheckJson" false) (mem "readFileSafe" false) (mem "diagIsError" false) (mem "diagIsWarn" false) (mem "cohWarnsOfTriple" false) (mem "joinedOrNone" false) (mem "renderTripleErrors" false) (mem "renderTripleWarnings" false) (mem "residualOrGeneric" false) (mem "coherenceWarnCode" false) (mem "isCoherenceWarn" false) (mem "mainShapeWarnings" false) (mem "mainEntryError" false) (mem "ppMainEntryError" false))))
@@ -5443,8 +5426,6 @@ runMcpServerFromEnv _ =
 (DTypeSig false "orExit" (TyFun (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyVar "a")) (TyEffect ("IO") None (TyVar "a"))))
 (DFunDef false "orExit" ((PCon "Ok" (PVar "v"))) (EVar "v"))
 (DFunDef false "orExit" ((PCon "Err" (PVar "msg"))) (EBlock (DoExpr (EApp (EVar "runAbort") (EVar "msg"))) (DoExpr (EApp (EVar "panic") (EVar "msg")))))
-(DTypeSig false "readVerbTarget" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("FileRead") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "String"))))))
-(DFunDef false "readVerbTarget" ((PVar "verb") (PVar "path")) (EMatch (EApp (EVar "readSourceE") (EVar "path")) (arm (PCon "Ok" (PVar "src")) () (EApp (EVar "Ok") (EVar "src"))) (arm (PCon "Err" (PCon "None")) () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "Error: ")) (EApp (EVar "$core.display") (EApp (EVar "sourceNotUtf8Message") (EVar "path")))) (ELit (LString ""))))) (arm (PCon "Err" (PCon "Some" (PVar "e"))) () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "medaka ")) (EApp (EVar "$core.display") (EVar "verb"))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EVar "path"))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EVar "e"))) (ELit (LString "")))))))
 (DTypeSig false "main" (TyEffect ("IO") None (TyCon "Unit")))
 (DFunDef false "main" () (EBlock (DoExpr (EApp (EVar "stageCountInit") (ELit LUnit))) (DoExpr (EApp (EVar "checkSourceStaleness") (EApp (EVar "args") (ELit LUnit)))) (DoExpr (EApp (EVar "runCli") (ELit LUnit))) (DoExpr (EApp (EVar "stageDump") (ELit LUnit)))))
 (DTypeSig false "runCli" (TyFun (TyCon "Unit") (TyEffect ("IO") None (TyCon "Unit"))))
@@ -5730,8 +5711,6 @@ runMcpServerFromEnv _ =
 (DFunDef false "docArgSpec" () (EApp (EVar "withStrictDash") (EApp (EApp (EVar "spec") (ELit (LString "doc"))) (EListLit (EApp (EApp (EApp (EVar "value") (EListLit (ELit (LString "--out")))) (ELit (LString "DIR"))) (ELit (LString "output directory; enables library mode")))))))
 (DTypeSig false "runDocCmd" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyCon "Unit"))))
 (DFunDef false "runDocCmd" ((PVar "argv")) (EBlock (DoLet false false (PVar "a") (EApp (EApp (EVar "requireArgs") (EVar "docArgSpec")) (EVar "argv"))) (DoExpr (EMatch (EApp (EApp (EVar "flagValue") (ELit (LString "--out"))) (EVar "a")) (arm (PCon "Some" (PVar "dir")) () (EApp (EApp (EVar "runDocLibraryTargets") (EVar "dir")) (EFieldAccess (EVar "a") "positionals"))) (arm (PCon "None") () (EApp (EVar "runDocTargets") (EFieldAccess (EVar "a") "positionals")))))))
-(DTypeSig false "docSearchRoots" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "String"))))))
-(DFunDef false "docSearchRoots" ((PVar "stdlibDir") (PVar "target")) (EBinOp "++" (EApp (EVar "entrySearchRoots") (EApp (EVar "dirOf") (EVar "target"))) (EListLit (EVar "stdlibDir"))))
 (DTypeSig false "runDocTargets" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyCon "Unit"))))
 (DFunDef false "runDocTargets" ((PList)) (EApp (EVar "dieMsg") (ELit (LString "usage: medaka doc <file.mdk>"))))
 (DFunDef false "runDocTargets" ((PCons PWild (PCons PWild PWild))) (EApp (EVar "dieMsg") (ELit (LString "usage: medaka doc <file.mdk> (doc takes exactly one file)"))))

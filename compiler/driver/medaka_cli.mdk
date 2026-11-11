@@ -141,6 +141,8 @@ import driver.loader.{
   stdinReadOverride,
   readSource,
   readSourceE,
+  readVerbTarget,
+  docSearchRoots,
   sourceNotUtf8Message,
   dropPathTriple,
   modIdToPath,
@@ -638,16 +640,6 @@ orExit (Ok v) = v
 orExit (Err msg) =
   runAbort msg
   panic msg
-
--- The text of a verb's target file. A file that cannot be read fails with
--- `medaka <verb>: <path>: <reason>`: `readFile`'s reason carries no path of
--- its own. A file that is not valid UTF-8 keeps `readSource`'s line, which
--- already names the path.
-readVerbTarget : String -> String -> <FileRead> Result String String
-readVerbTarget verb path = match readSourceE path
-  Ok src => Ok src
-  Err None => Err "Error: \{sourceNotUtf8Message path}"
-  Err (Some e) => Err "medaka \{verb}: \{path}: \{e}"
 
 main : <IO> Unit
 main =
@@ -3523,11 +3515,6 @@ runDocCmd argv =
   match flagValue "--out" a
     Some dir => runDocLibraryTargets dir a.positionals
     None => runDocTargets a.positionals
-
--- The roots a doc target's imports resolve against: its own directory, then the
--- stdlib. Shared by the single-file and library-mode doc paths.
-docSearchRoots : String -> String -> <IO> List String
-docSearchRoots stdlibDir target = entrySearchRoots (dirOf target) ++ [stdlibDir]
 
 -- §5f: `medaka doc <a> <b>` would otherwise render <a> and silently ignore every
 -- later positional at exit 0.  `doc` is single-file, so a second target is a
