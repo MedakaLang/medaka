@@ -77,6 +77,55 @@ test "VM static methods separate context and instance prerequisites" = runCase
   """
   ["(False, 12)\n"]
 
+test "VM CLI supports checked indexing and slicing" = expectAll [
+  runCase "main = (([|10, 20, 30|])[1], [1, 2, 3][2], \"hé🐟\"[2])" [
+    "(20, 3, 🐟)\n",
+  ],
+  runCase "main = ([|1, 2, 3, 4|].[1..3], [1, 2, 3, 4].[1..3])" [
+    "([|2, 3|], [2, 3])\n",
+  ],
+]
+
+trapCase : String ->
+  Int ->
+  List String ->
+  <IO, Exec, FileRead, FileWrite> Expectation
+trapCase expression status messages = withScratchDir (dir =>
+  let path = dir ++ "/main.mdk"
+  match (writeFile
+    path
+    ("main =\n  putStrLn \"before\"\n  " ++ expression ++ "\n"))
+    Err reason => fail reason
+    Ok () =>
+      expectEach
+        (map
+          (engine => (
+            engine,
+            match (boundedVerb (underRoot "medaka") [
+              "run", "--engine", engine, path
+            ])
+              Err reason => fail reason
+              Ok (code, out, err) => expectAll [
+                expectEqual status code,
+                expectEqual "before\n" out,
+                if isEmpty messages then
+                  expectEqual "" err
+                else
+                  expectTextContainsAll messages err,
+              ],
+          ))
+          ["eval", "vm"]))
+
+test "VM CLI traps preserve prior output and coded errors" = expectAll [
+  trapCase "panic \"fish🐟\"" 1 ["E-PANIC", "fish🐟"],
+  trapCase "println ([|10, 20|][7])" 1 ["E-INDEX-OOB", "index 7 out of bounds"],
+  trapCase "println ([1, 2][-1])" 1 ["E-INDEX-OOB", "index -1 out of bounds"],
+  trapCase "println ([|1, 2|].[0..4])" 1 [
+    "E-SLICE-OOB", "slice [0..3] out of bounds"
+  ],
+  trapCase "exit 7" 7 [],
+]
+
 test "VM CLI rejects unavailable operations before effects" = withScratchDir
   (dir =>
     let path = dir ++ "/main.mdk"

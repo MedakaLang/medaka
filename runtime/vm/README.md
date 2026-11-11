@@ -231,3 +231,10 @@ native output stream. Loading a program from `medaka run --engine vm -`
 consumes standard input as source, leaving EOF for that program's input calls.
 Failed `readAll` or `readExactly` buffer allocations report
 `E-OUT-OF-MEMORY`; they do not stand in for EOF or a short exact read.
+
+Bounds errors, panic, and explicit exit use nonreturning native adapters. They
+validate their arguments before calling the runtime and preserve buffered output
+on termination. The `panicAt` and `indexErrorAtSite` adapters validate but ignore
+the packed native source-site argument: its file numbers belong to a native
+program's site table, not the VM object's source table. These errors retain their
+codes and messages but currently have no VM source location.

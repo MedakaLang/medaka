@@ -2045,6 +2045,8 @@ plannedArgument _ (PassWord | StringList | CharArray | IntArray, value) =
   ("i64", value)
 plannedArgument e (UntagInt, value) = ("i64", untagInt e value)
 plannedArgument e (UnboxFloat, value) = ("double", unboxFloat e value)
+plannedArgument _ (IgnoreSite, _) =
+  panic "llvm: site tokens require abort lowering"
 
 emitPlannedNative : Emit ->
   OrdMap (String, LTy) ->
@@ -2063,6 +2065,7 @@ emitPlannedNative e env name args = match nativeCall name
       let ty =
         option LTCon (value => value) (fieldNameToLTy plan.shape.resultHead)
       match plan.result
+        ReturnNever => gapE e "nonreturning native calls require abort lowering"
         ReturnUnit =>
           emit e (rtLine e "" "void" plan.symbol arguments)
           ("1", LTUnit)

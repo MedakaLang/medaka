@@ -16,12 +16,14 @@ public export data NativeArgument =
   | IntArray
   | UntagInt
   | UnboxFloat
+  | IgnoreSite
   deriving (Eq, Debug)
 public export data NativeResult =
   | ReturnWord
   | TagInt
   | BoxFloat
   | ReturnUnit
+  | ReturnNever
   deriving (Eq, Debug)
 public export data NativeCallSpec = NativeCallSpec {
   key : String,
@@ -59,6 +61,13 @@ nativeCallSpecs =
       nativeSpec "readAll" [PassWord] ReturnWord,
       nativeSpec "readExactly" [PassWord] ReturnWord,
       nativeSpec "flushStdout" [PassWord] ReturnUnit,
+      nativeSpec "panic" [PassWord] ReturnNever,
+      nativeSpec "panicAt" [IgnoreSite, PassWord] ReturnNever,
+      nativeSpec "indexError" [PassWord] ReturnNever,
+      nativeSpec "indexErrorAt" [UntagInt] ReturnNever,
+      nativeSpec "indexErrorAtSite" [IgnoreSite, UntagInt] ReturnNever,
+      nativeSpec "sliceError" [UntagInt, UntagInt] ReturnNever,
+      nativeSpec "exit" [PassWord] ReturnNever,
       nativeSpec "intToString" [PassWord] ReturnWord,
       nativeSpec "putStr" [PassWord] ReturnUnit,
       nativeSpec "putStrLn" [PassWord] ReturnUnit,
@@ -138,11 +147,11 @@ nativeArgumentType _ = AbiWord
 export
 nativeResultType : NativeResult -> AbiType
 nativeResultType BoxFloat = AbiDouble
-nativeResultType ReturnUnit = AbiVoid
+nativeResultType (ReturnUnit | ReturnNever) = AbiVoid
 nativeResultType _ = AbiWord
 
 argumentMatches : (NativeArgument, String) -> Bool
-argumentMatches (UntagInt, head) = head == "Int"
+argumentMatches (UntagInt | IgnoreSite, head) = head == "Int"
 argumentMatches (UnboxFloat, head) = head == "Float"
 argumentMatches (StringList, head) = head == "List"
 argumentMatches (IntArray | CharArray, head) = head == "Array"
@@ -153,6 +162,7 @@ resultMatches BoxFloat head = head == "Float"
 resultMatches ReturnUnit head = head == "Unit"
 resultMatches TagInt head = head == "Int" || head == "Bool" || head == "Char"
 resultMatches ReturnWord head = head /= "" && head /= "Unit"
+resultMatches ReturnNever head = head /= ""
 
 require : String -> Bool -> String -> Result NativeCallFault Unit
 require key valid reason =
@@ -202,6 +212,7 @@ checkSpecs rows abi source specs = go empty specs
         None => Err (NativeCallFault spec.key "missing extern catalog row")
       symbol <- match rowLlvm row
         CSymbol LlvmEnv symbol if spec.key == "args" => Ok symbol
+        CSymbol LlvmAbort symbol if spec.result == ReturnNever => Ok symbol
         CSymbol (LlvmStr | LlvmNum | LlvmArrLeaf | LlvmChar | LlvmStrChar | LlvmUnicode | LlvmAdt | LlvmFile | LlvmIo) symbol =>
           Ok symbol
         _ =>
@@ -227,12 +238,19 @@ checkSpecs rows abi source specs = go empty specs
             ((index, argument) =>
               index < shape.writtenValueArity || argument == StringList)
             (zip [0..length spec.arguments] spec.arguments)
+          && all
+            ((index, argument) =>
+              argument /= IgnoreSite
+                || index == 0
+                  && (spec.key == "panicAt" || spec.key == "indexErrorAtSite"))
+            (zip [0..length spec.arguments] spec.arguments)
           && resultMatches spec.result shape.resultHead)
         "native conversion disagrees with source type"
       require
         spec.key
-        (not prototype.noReturn
-          && prototype.parameters == map nativeArgumentType spec.arguments
+        (prototype.noReturn == (spec.result == ReturnNever)
+          && prototype.parameters
+            == map nativeArgumentType (filter (/= IgnoreSite) spec.arguments)
           && prototype.result == nativeResultType spec.result)
         "native conversion disagrees with C prototype"
       let call = NativeCall {

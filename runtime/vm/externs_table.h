@@ -201,6 +201,13 @@ static int call_ePutStrLn(const mdk_vm_word *args, mdk_vm_word *result) {
   return 1;
 }
 
+extern _Noreturn void mdk_exit(long long);
+static int call_exit(const mdk_vm_word *args, mdk_vm_word *result) {
+  if (!mdk_vm_native_word(args[0], "Int")) return 0;
+  (void)result;
+  mdk_exit(args[0]);
+}
+
 extern double mdk_exp(double);
 static int call_exp(const mdk_vm_word *args, mdk_vm_word *result) {
   double arg_0;
@@ -266,6 +273,28 @@ static int call_hypot(const mdk_vm_word *args, mdk_vm_word *result) {
   return mdk_vm_native_box(mdk_hypot(arg_0, arg_1), result);
 }
 
+extern _Noreturn void mdk_oob_msg(long long);
+static int call_indexError(const mdk_vm_word *args, mdk_vm_word *result) {
+  if (!mdk_vm_native_word(args[0], "String")) return 0;
+  (void)result;
+  mdk_oob_msg(args[0]);
+}
+
+extern _Noreturn void mdk_oob_at(long long);
+static int call_indexErrorAt(const mdk_vm_word *args, mdk_vm_word *result) {
+  if (!mdk_vm_native_word(args[0], "Int")) return 0;
+  (void)result;
+  mdk_oob_at(((args[0] - 1) / 2));
+}
+
+extern _Noreturn void mdk_oob_at(long long);
+static int call_indexErrorAtSite(const mdk_vm_word *args, mdk_vm_word *result) {
+  if (!mdk_vm_native_word(args[0], "Int")) return 0;
+  if (!mdk_vm_native_word(args[1], "Int")) return 0;
+  (void)result;
+  mdk_oob_at(((args[1] - 1) / 2));
+}
+
 extern long long mdk_int_bits_to_float(long long);
 static int call_intBitsToFloat(const mdk_vm_word *args, mdk_vm_word *result) {
   if (!mdk_vm_native_word(args[0], "Int")) return 0;
@@ -315,6 +344,21 @@ static int call_makeDir(const mdk_vm_word *args, mdk_vm_word *result) {
   if (!mdk_vm_native_list(args[1], 1)) return 0;
   *result = mdk_make_dir(args[0], args[1]);
   return 1;
+}
+
+extern _Noreturn void mdk_panic(long long);
+static int call_panic(const mdk_vm_word *args, mdk_vm_word *result) {
+  if (!mdk_vm_native_word(args[0], "String")) return 0;
+  (void)result;
+  mdk_panic(args[0]);
+}
+
+extern _Noreturn void mdk_panic(long long);
+static int call_panicAt(const mdk_vm_word *args, mdk_vm_word *result) {
+  if (!mdk_vm_native_word(args[0], "Int")) return 0;
+  if (!mdk_vm_native_word(args[1], "String")) return 0;
+  (void)result;
+  mdk_panic(args[1]);
 }
 
 extern double mdk_pow(double, double);
@@ -423,6 +467,14 @@ static int call_sinh(const mdk_vm_word *args, mdk_vm_word *result) {
   double arg_0;
   if (!mdk_vm_native_float(args[0], &arg_0)) return 0;
   return mdk_vm_native_box(mdk_sinh(arg_0), result);
+}
+
+extern _Noreturn void mdk_slice_oob(long long, long long);
+static int call_sliceError(const mdk_vm_word *args, mdk_vm_word *result) {
+  if (!mdk_vm_native_word(args[0], "Int")) return 0;
+  if (!mdk_vm_native_word(args[1], "Int")) return 0;
+  (void)result;
+  mdk_slice_oob(((args[0] - 1) / 2), ((args[1] - 1) / 2));
 }
 
 extern double mdk_sqrt(double);
@@ -640,6 +692,7 @@ static const mdk_vm_extern externs[] = {
   {"cosh", 1, call_cosh},
   {"ePutStr", 1, call_ePutStr},
   {"ePutStrLn", 1, call_ePutStrLn},
+  {"exit", 1, call_exit},
   {"exp", 1, call_exp},
   {"floatRem", 2, call_floatRem},
   {"floatToBytes64", 1, call_floatToBytes64},
@@ -648,6 +701,9 @@ static const mdk_vm_extern externs[] = {
   {"floor", 1, call_floor},
   {"flushStdout", 1, call_flushStdout},
   {"hypot", 2, call_hypot},
+  {"indexError", 1, call_indexError},
+  {"indexErrorAt", 1, call_indexErrorAt},
+  {"indexErrorAtSite", 2, call_indexErrorAtSite},
   {"intBitsToFloat", 1, call_intBitsToFloat},
   {"intToString", 1, call_intToString},
   {"listDir", 2, call_listDir},
@@ -655,6 +711,8 @@ static const mdk_vm_extern externs[] = {
   {"log10", 1, call_log10},
   {"log2", 1, call_log2},
   {"makeDir", 2, call_makeDir},
+  {"panic", 1, call_panic},
+  {"panicAt", 2, call_panicAt},
   {"pow", 2, call_pow},
   {"putStr", 1, call_putStr},
   {"putStrLn", 1, call_putStrLn},
@@ -669,6 +727,7 @@ static const mdk_vm_extern externs[] = {
   {"round", 1, call_round},
   {"sin", 1, call_sin},
   {"sinh", 1, call_sinh},
+  {"sliceError", 2, call_sliceError},
   {"sqrt", 1, call_sqrt},
   {"stringCodepointAtByte", 2, call_stringCodepointAtByte},
   {"stringCompare", 2, call_stringCompare},

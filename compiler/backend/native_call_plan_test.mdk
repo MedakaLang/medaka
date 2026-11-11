@@ -179,6 +179,63 @@ test "raw boolean result is tagged at the native boundary" =
     ])
     (buildNativeCalls [boolSpec] [row] [prototype] [("probe", boolShape)])
 
+test "nonreturning adapters require a nonreturning void C prototype" =
+  let never = { spec | result = ReturnNever }
+  let abort =
+    ExternRow "probe" (CSymbol LlvmAbort "mdk_probe") Interpreted Interpreted
+  let noReturn = { prototype | result = AbiVoid, noReturn = True }
+  expectAll [
+    expectEqual
+      (Ok (Some ReturnNever))
+      (map (map (call => (call : NativeCall).result)) (nativeCall "panic")),
+    rejects
+      "native conversion disagrees with C prototype"
+      [never]
+      [abort]
+      [prototype]
+      [("probe", shape)],
+    rejects
+      "native conversion disagrees with C prototype"
+      [never]
+      [abort]
+      [{ noReturn | noReturn = False }]
+      [("probe", shape)],
+    rejects
+      "extern is not an admitted native leaf"
+      [spec]
+      [abort]
+      [noReturn]
+      [("probe", shape)],
+    rejects
+      "native conversion disagrees with source type"
+      [{ never | arguments = [IgnoreSite, UnboxFloat] }]
+      [abort]
+      [noReturn]
+      [("probe", shape)],
+  ]
+
+test "located trap adapters validate but do not pass native site tokens" = expectAll
+  [
+    expectEqual
+      (Ok (Some ([IgnoreSite, UntagInt], ReturnNever, "mdk_oob_at")))
+      (map
+        (map (call => (
+          (call : NativeCall).arguments,
+          call.result,
+          call.symbol,
+        )))
+        (nativeCall "indexErrorAtSite")),
+    expectEqual
+      (Ok (Some ([IgnoreSite, PassWord], ReturnNever, "mdk_panic")))
+      (map
+        (map (call => (
+          (call : NativeCall).arguments,
+          call.result,
+          call.symbol,
+        )))
+        (nativeCall "panicAt")),
+  ]
+
 test "file adapters preserve every lowered grant argument" = expectAll [
   expectEqual
     (Ok (Some ([PassWord, StringList], ["String", "List"])))
