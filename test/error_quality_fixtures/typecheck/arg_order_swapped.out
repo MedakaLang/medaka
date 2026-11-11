@@ -9,3 +9,4 @@ error: test/error_quality_fixtures/typecheck/arg_order_swapped.mdk:3:22: type mi
   |
 3 | main = println (greet 3 "Alice")
   |                       ^
+  help: 

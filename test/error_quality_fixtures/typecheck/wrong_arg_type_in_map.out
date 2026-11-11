@@ -5,3 +5,4 @@ error: test/error_quality_fixtures/typecheck/wrong_arg_type_in_map.mdk:1:40: `ma
   |
 1 | main = println (debug (map (x => x + 1) "hello"))
   |                                         ^
+  help: to work over the string's characters, convert it with `string.toChars` first

@@ -81,8 +81,8 @@ ppParseError src file e =
 -- else fall back to the bare message (unchanged behaviour).
 -- F: an `unknown module` message additionally carries an "available modules:
 -- ..." suffix (enumerated from `roots` via loader's `availableModulesHint`) so
--- the CLI-text path — which does not render structured "help" — still surfaces
--- an actionable fix.  Other loader errors (cycle / unreadable file) are
+-- the message itself names the available modules, whatever the renderer does
+-- with the structured "help".  Other loader errors (cycle / unreadable file) are
 -- unaffected: `unknownModuleIdOf` gates the hint to the one message shape it
 -- applies to.
 -- A parse/lex error inside an IMPORTED module (#100) renders exactly as though
