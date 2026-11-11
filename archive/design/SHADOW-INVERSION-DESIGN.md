@@ -246,13 +246,14 @@ live-impl receivers included. So every constrained standalone shadow now takes t
 > **Inverting S2 without S-1 converts today's `check`-green dispatch cells into
 > garbage-pointer miscompiles.** S-1 must merge before the inversion. Not "should".
 
-### 2.3 S1-RESIDUAL-A — **partially REFUTED on `main`**
+### 2.3 S1-RESIDUAL-A — verdict: see `archive/design/SHADOW-SEMANTICS-S1-S9.md` §6
 
 S-1's residual note claims:
 
 > *"an **unconstrained** shadow (`size : Int -> Int`) in value position segfaults identically, and that takes the `dicts == []` path — byte-identical to pre-S1 codegen."*
 
-**That is false on `main`.** `test/shadow_fixtures/d4_definer_value_pos.mdk` is exactly
+The verdict on this residual is in `archive/design/SHADOW-SEMANTICS-S1-S9.md` §6.
+`test/shadow_fixtures/d4_definer_value_pos.mdk` is exactly
 that program (`size : Int -> Int`, `map size [1, 2, 3]`). On `main`, with a binary built
 from `main`:
 
