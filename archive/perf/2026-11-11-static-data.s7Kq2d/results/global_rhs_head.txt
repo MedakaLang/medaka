@@ -1,0 +1,7 @@
+CStatic roots:        3803
+nested CStatic:       0
+global RHS = CStatic: 147
+  of which CList: 86
+  of which CTuple: 1
+  of which CRecord: 17
+  of which CApp: 43

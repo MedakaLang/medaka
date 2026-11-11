@@ -1,0 +1,13 @@
+lexer base instructions:u=3622220692 task_clock_ms=1258.67
+lexer head instructions:u=3460278873 task_clock_ms=1269.39
+medaka_cli base instructions:u=141432676564 task_clock_ms=53546.66
+medaka_cli head instructions:u=141558448152 task_clock_ms=51854.85
+lexer base instructions:u=3622189301 task_clock_ms=984.37
+lexer head instructions:u=3460235305 task_clock_ms=864.82
+medaka_cli base instructions:u=139759590426 task_clock_ms=49909.00
+medaka_cli head instructions:u=141255557540 task_clock_ms=51147.39
+lexer base instructions:u=3625155374 task_clock_ms=1016.78
+lexer head instructions:u=3460324809 task_clock_ms=850.85
+medaka_cli base instructions:u=143522765921 task_clock_ms=51103.03
+medaka_cli head instructions:u=139474454327 task_clock_ms=48554.83
+done

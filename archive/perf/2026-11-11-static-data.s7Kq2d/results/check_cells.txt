@@ -1,0 +1,5 @@
+base lexer cells=22064018 bytes=670719533 instructions=6290743776
+base medaka_cli cells=510384136 bytes=16667204258 instructions=177036451825
+head lexer cells=21563521 bytes=661048914 instructions=6182035352
+head medaka_cli cells=504772011 bytes=16573233858 instructions=175999577179
+done

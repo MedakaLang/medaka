@@ -1,5 +1,5 @@
 # META
-source_lines=450
+source_lines=451
 stages=DESUGAR,MARK
 # SOURCE
 import frontend.ast.{Pat(..)}
@@ -445,6 +445,7 @@ coreChildren (CBlock stmts) = Some (stmtExprs stmts)
 coreChildren (CTuple es) = Some es
 coreChildren (CMethod _ _) = Some []
 coreChildren (CDict _ _) = Some []
+coreChildren (CStatic e) = Some [e]
 coreChildren _ = None
 
 stmtExprs : List CStmt -> List CExpr
@@ -583,6 +584,7 @@ stmtExprs ((CSAssign _ x) :: rest) = x :: stmtExprs rest
 (DFunDef false "coreChildren" ((PCon "CTuple" (PVar "es"))) (EApp (EVar "Some") (EVar "es")))
 (DFunDef false "coreChildren" ((PCon "CMethod" PWild PWild)) (EApp (EVar "Some") (EListLit)))
 (DFunDef false "coreChildren" ((PCon "CDict" PWild PWild)) (EApp (EVar "Some") (EListLit)))
+(DFunDef false "coreChildren" ((PCon "CStatic" (PVar "e"))) (EApp (EVar "Some") (EListLit (EVar "e"))))
 (DFunDef false "coreChildren" (PWild) (EVar "None"))
 (DTypeSig false "stmtExprs" (TyFun (TyApp (TyCon "List") (TyCon "CStmt")) (TyApp (TyCon "List") (TyCon "CExpr"))))
 (DFunDef false "stmtExprs" ((PList)) (EListLit))
@@ -720,6 +722,7 @@ stmtExprs ((CSAssign _ x) :: rest) = x :: stmtExprs rest
 (DFunDef false "coreChildren" ((PCon "CTuple" (PVar "es"))) (EApp (EVar "Some") (EVar "es")))
 (DFunDef false "coreChildren" ((PCon "CMethod" PWild PWild)) (EApp (EVar "Some") (EListLit)))
 (DFunDef false "coreChildren" ((PCon "CDict" PWild PWild)) (EApp (EVar "Some") (EListLit)))
+(DFunDef false "coreChildren" ((PCon "CStatic" (PVar "e"))) (EApp (EVar "Some") (EListLit (EVar "e"))))
 (DFunDef false "coreChildren" (PWild) (EVar "None"))
 (DTypeSig false "stmtExprs" (TyFun (TyApp (TyCon "List") (TyCon "CStmt")) (TyApp (TyCon "List") (TyCon "CExpr"))))
 (DFunDef false "stmtExprs" ((PList)) (EListLit))

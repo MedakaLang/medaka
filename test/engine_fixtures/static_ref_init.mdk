@@ -1,0 +1,13 @@
+-- Static data: a Ref initialised from a constant, then written.  Each call must
+-- get its own Ref; the constant inside is replaced, not mutated.
+-- Expected: first Ref reads 5 after the write, second Ref still reads (1, 2).
+data P = P Int Int deriving (Display)
+
+fresh : Int -> Ref P
+fresh _ = Ref (P 1 2)
+
+main =
+  let r = fresh 0
+  let _ = setRef r (P 5 5)
+  let s = fresh 0
+  (r.value, s.value)

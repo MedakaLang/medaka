@@ -1,0 +1,10 @@
+-- Static data: constants inside a knot-tied let-group (mutually recursive local
+-- closures that reference each other).  The knot patch writes closures, never the
+-- constants.  Expected: run 4 = (True, [7, 8]); run 3 = (False, [7, 8]).
+run : Int -> (Bool, List Int)
+run n = ev n
+  where
+    ev k = if k == 0 then (True, [7, 8]) else od (k - 1)
+    od k = if k == 0 then (False, [7, 8]) else ev (k - 1)
+
+main = (run 4, run 3, run 4)

@@ -69,6 +69,7 @@ public export data SelfRef = SelfByVar String | SelfByMethod String String Int
 export
 flattenApp : CExpr -> List CExpr -> (CExpr, List CExpr)
 flattenApp (CApp f args _) acc = flattenApp f (args ++ acc)
+flattenApp (CStatic e) acc = flattenApp e acc
 flattenApp hd acc = (hd, acc)
 
 -- ── small list helpers ────────────────────────────────────────────
@@ -119,6 +120,7 @@ freeVarsIn b (CMethod _ (MethodEvidence _ _ route implRoutes methRoutes)) =
 -- The head names a local closure when a let binder abstracted dictionaries.
 freeVarsIn b (CDict n routes) =
   (if omHasKey n b then [] else [n]) ++ freeGivens b routes
+freeVarsIn b (CStatic e) = freeVarsIn b e
 freeVarsIn _ _ = []
 
 -- the given dictionary names [routes] read that [b] does not bind
@@ -493,6 +495,7 @@ mentionsSelfMethod method tag x0 = go x0
       go base || mentionsSelfMethodFields method tag ups
     go (CVariantUpdate _ base ups) =
       go base || mentionsSelfMethodFields method tag ups
+    go (CStatic e) = go e
     go (CLit _ | CVar _ _ | CDict _ _) = False
 
 export
@@ -598,6 +601,7 @@ mentionsSelfDict self (CRecordUpdate _ base ups) =
   mentionsSelfDict self base || mentionsSelfDictFields self ups
 mentionsSelfDict self (CVariantUpdate _ base ups) =
   mentionsSelfDict self base || mentionsSelfDictFields self ups
+mentionsSelfDict self (CStatic e) = mentionsSelfDict self e
 mentionsSelfDict _ (CLit _ | CVar _ _ | CMethod _ _) = False
 
 mentionsSelfDictList : String -> List CExpr -> Bool
@@ -1231,6 +1235,7 @@ allCallHeads cf (CVariantUpdate _ base fs) =
   allCallHeads cf base ++ flatMap (f => allCallHeads cf (dispFieldExpr f)) fs
 allCallHeads cf (CRangeList lo hi _) = allCallHeads cf lo ++ allCallHeads cf hi
 allCallHeads cf (CRangeArray lo hi _) = allCallHeads cf lo ++ allCallHeads cf hi
+allCallHeads cf (CStatic e) = allCallHeads cf e
 allCallHeads _ (CLit _ | CMethod _ _ | CDict _ _) = []
 
 -- an arm's heads, INCLUDING its guard expressions (a guard runs before the arm

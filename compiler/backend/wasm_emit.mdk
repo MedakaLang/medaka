@@ -243,6 +243,7 @@ import ir.extern_types.{ExternDeclFact(..)}
 import ir.extern_lower.{externRuntimeKey}
 import types.runtime_abi_types.{CallableShape(..)}
 import ir.core_ir.{
+  i31Bound,
   CProgram(..),
   DeclFacts(..),
   noDeclFacts,
@@ -445,6 +446,9 @@ data WasmEmit = WasmEmit {
   constClosIdx : Ref (OrdMap String),
   constClosCells : Ref (List ConstCell),
   nextConstClosId : Ref Int,
+  -- True while a `CStatic` root is being emitted, so a string literal takes the
+  -- constant `array.new_fixed` spelling (`array.new_data` is not a constant expression).
+  inStatic : Ref Bool,
   -- the module's physical identities so far and the defects found against them,
   -- latest first (backend/wasm_symbols.mdk).  `closureChecked` is False for the
   -- gap census, which writes no module: there a use need not find its identity.
@@ -530,6 +534,7 @@ freshWasmEmit mode = WasmEmit {
   constClosIdx = Ref omEmpty,
   constClosCells = Ref [],
   nextConstClosId = Ref 0,
+  inStatic = Ref False,
   symbols = Ref emptyRegistry,
   symbolDefects = Ref [],
   callCoverage = Ref emptyCoverage,
@@ -1651,6 +1656,41 @@ hoistConstW prog ty initBody =
           :: !emit.constClosCells)
       [globalW prog "global.get" g]
 
+-- The longest string, in bytes, a static root spells with `array.new_fixed`: each byte
+-- is one constant instruction, so a longer string stays a runtime `array.new_data`
+-- and its root falls back to the allocating form.
+staticStringCap : Int
+staticStringCap = 256
+
+-- Whether [ins] is allowed in a global initializer: constants, `struct.new`,
+-- `array.new_fixed`, and a read of an earlier hoisted (immutable) global.
+staticOpOk : String -> Bool
+staticOpOk ins =
+  startsWith "i32.const " ins
+    || startsWith "i64.const " ins
+    || startsWith "f64.const " ins
+    || ins == "ref.i31"
+    || startsWith "struct.new " ins
+    || startsWith "array.new_fixed " ins
+    || startsWith ("global.get $" ++ WN.constGlobalPrefix) ins
+
+-- A `CStatic` root: when every instruction of its emission is a constant expression,
+-- one immutable global built at instantiation and a `global.get` here (the initializer
+-- one instruction per line, as in a function body); otherwise the
+-- wrapped expression exactly as an unmarked one would emit.
+emitStaticRef : Prog -> Env -> Int -> CExpr -> List String
+emitStaticRef prog env d x =
+  let emit = progEmit prog
+  setRef emit.inStatic True
+  let ins = emitRefExpr prog env d x
+  setRef emit.inStatic False
+  if all staticOpOk ins then
+    hoistConstW prog "eq" ("\n    " ++ joinWith "\n    " ins ++ "\n  ")
+  else if any (i => startsWith "array.new_fixed $u8arr" i) ins then
+    emitRefExpr prog env d x
+  else
+    ins
+
 -- the hoisted globals, in emission order.  Drained by emitRefProgram AFTER every body
 -- has been emitted (the same after-body discipline the data segments and trap import use), so
 -- this must be bound late even though the lines are placed with the other globals.
@@ -2724,6 +2764,7 @@ mainBodyIsUnit prog cafs (CLet _ pat _ b) =
 mainBodyIsUnit prog cafs (CDecision _ arms _) = allArmsUnit prog cafs arms
 mainBodyIsUnit prog cafs (CMatch _ arms) = allArmsUnit prog cafs arms
 mainBodyIsUnit prog cafs (CBlock stmts) = blockTailIsUnit prog cafs stmts
+mainBodyIsUnit prog cafs (CStatic e) = mainBodyIsUnit prog cafs e
 mainBodyIsUnit _ _ (CLit _ | CLam _ _ | CLetGroup _ _ | CIf _ _ _ | CBinPrim _ _ _ _ _ | CUnOp _ _ _ | CTuple _ | CList _ | CRecord _ _ | CFieldAccess _ _ _ _ | CRecordUpdate _ _ _ | CVariantUpdate _ _ _ | CArray _ | CRangeList _ _ _ | CRangeArray _ _ _ | CMethod _ _) =
   False
 
@@ -4509,6 +4550,11 @@ emitValueW prog env0 d app0 = go env0 app0
       prog
       node
       (() => emitVariantUpdateRef prog env d con base fields)
+    go env (CStatic x) =
+      if rawProgramW prog then
+        go env x
+      else
+        WasmValue WBoxEq (emitStaticRef prog env d x)
     go _env other =
       programValueW
         prog
@@ -4523,7 +4569,7 @@ emitLitRef : Prog -> Lit -> List String
 emitLitRef prog (LInt n) =
   -- layer-17 §2.1: in-range Ints stay i31 immediates (byte-identical to before);
   -- literals outside ±2^30 box into $boxint via the i64 seam so they don't truncate.
-  if n >= 0 - 1073741824 && n < 1073741824 then
+  if n >= 0 - i31Bound && n < i31Bound then
     ["i32.const " ++ intToString n, "ref.i31"]
   else
     ["i64.const " ++ intToString n, boxIntW prog]
@@ -4554,14 +4600,16 @@ emitLitRef prog (LString s) =
   let bytes = strBytesW s
   let cpc = stringLength s
   let n = listLen bytes
-  let seg = freshStrSeg prog bytes
-  [
-    "i32.const " ++ intToString cpc,
-    "i32.const 0",
-    "i32.const " ++ intToString n,
-    "array.new_data $u8arr " ++ strSegRefW prog seg,
-    "struct.new $str",
-  ]
+  if !(progEmit prog).inStatic && n <= staticStringCap then
+    ["i32.const " ++ intToString cpc]
+      ++ map (b => "i32.const " ++ intToString b) bytes
+      ++ [
+        "array.new_fixed $u8arr " ++ intToString n,
+        "struct.new $str",
+      ]
+  else
+    emitLitStrData prog bytes cpc n
+
 -- W6: a Char literal is its Unicode codepoint as an i31 immediate (matching the
 -- native rep: a Char is a tagged codepoint, not a boxed string).  `LChar` carries a
 -- one-char String, so take the codepoint of its sole char (peer to llvm_emit).
@@ -4570,6 +4618,16 @@ emitLitRef _ (LChar c) = [
   "ref.i31",
 ]
 
+emitLitStrData : Prog -> List Int -> Int -> Int -> List String
+emitLitStrData prog bytes cpc n =
+  let seg = freshStrSeg prog bytes
+  [
+    "i32.const " ++ intToString cpc,
+    "i32.const 0",
+    "i32.const " ++ intToString n,
+    "array.new_data $u8arr " ++ strSegRefW prog seg,
+    "struct.new $str",
+  ]
 -- ── W6 UTF-8 codec (compiler-local; mirrors llvm_emit.strBytes/utf8Bytes — the
 -- no-stdlib rule forbids importing `string`, so the codec is duplicated here). ──
 -- the raw UTF-8 bytes of a string, in order.
@@ -9058,6 +9116,7 @@ freeVarsExpr bound (CMethod _ (MethodEvidence _ _ route implRoutes methRoutes)) 
   freeGivens bound (route :: implRoutes ++ methRoutes)
 freeVarsExpr bound (CDict name routes) =
   (if omHasKey name bound then [] else [name]) ++ freeGivens bound routes
+freeVarsExpr bound (CStatic e) = freeVarsExpr bound e
 
 -- free vars of a CLetGroup binding's clauses (each clause's params are locally bound).
 freeVarsClauses : OrdMap Unit -> CBind -> List String
@@ -10169,6 +10228,7 @@ collectExprLocals (CLetGroup binds body) =
 -- a method dispatched on a projected super dictionary reads it through a local
 collectExprLocals (CMethod _ (MethodEvidence _ _ (RProj r path) _ _)) =
   [projLocalName r path]
+collectExprLocals (CStatic e) = collectExprLocals e
 collectExprLocals (CMethod _ _ | CLit _ | CVar _ _ | CLam _ _ | CDict _ _) = []
 
 collectFieldLocals : CField -> List String
@@ -10663,6 +10723,7 @@ maxIndexAt (CRangeList lo hi _) d =
   maxI d (maxI (maxIndexAt lo d) (maxIndexAt hi d))
 maxIndexAt (CRangeArray lo hi _) d =
   maxI d (maxI (maxIndexAt lo d) (maxIndexAt hi d))
+maxIndexAt (CStatic e) d = maxIndexAt e d
 maxIndexAt _ d = d - 1
 
 -- the deepest switch nesting in a tree (each CTSwitch increments the emit depth by
@@ -10864,6 +10925,7 @@ ctag (CRangeArray _ _ _) = "CRangeArray (W7)"
 ctag (CMethod _ _) = "CMethod (dispatch — W5)"
 ctag (CDict _ _) = "CDict (dispatch — W5)"
 ctag (CLetGroup _ _) = "CLetGroup (where/let-group — W4)"
+ctag (CStatic _) = "CStatic"
 ctag _ = "?"
 
 -- a readable tag for an unsupported pattern.

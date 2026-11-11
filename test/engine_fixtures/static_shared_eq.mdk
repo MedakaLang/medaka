@@ -1,0 +1,15 @@
+-- Static data: one constant returned from two call sites, compared with ==, and
+-- the two results extended differently.  Expected: True, then the extensions
+-- differ while the shared base keeps its value.
+data E = Num Int | Add E E deriving (Display, Eq)
+
+konst : Int -> E
+konst _ = Add (Num 0) (Num 1)
+
+grow : E -> E
+grow e = Add e (Num 2)
+
+main =
+  let a = konst 0
+  let b = konst 1
+  (a == b, grow a, grow b == grow a, konst 2)
