@@ -2928,11 +2928,13 @@ emitVmExtern : Emit ->
   List CExpr ->
   (String, LTy)
 emitVmExtern e env "vmLoadObject" args = match emitArgs e env args
-  [bytes] =>
+  [bytes, arguments] =>
     let result = freshReg e
-    emit e (rtLine e result "i64" "mdk_vm_load_object" (i64Ops [bytes]))
+    emit
+      e
+      (rtLine e result "i64" "mdk_vm_load_object" (i64Ops [bytes, arguments]))
     (result, LTCon)
-  _ => gapE e "vmLoadObject takes one argument"
+  _ => gapE e "vmLoadObject takes two arguments"
 emitVmExtern e env "vmRunInt" args = match emitArgs e env args
   [program, entry] =>
     let result = freshReg e

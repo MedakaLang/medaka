@@ -53,6 +53,7 @@ export
 nativeCallSpecs : List NativeCallSpec
 nativeCallSpecs =
   [
+      nativeSpec "args" [PassWord] ReturnWord,
       nativeSpec "intToString" [PassWord] ReturnWord,
       nativeSpec "putStr" [PassWord] ReturnUnit,
       nativeSpec "putStrLn" [PassWord] ReturnUnit,
@@ -195,6 +196,7 @@ checkSpecs rows abi source specs = go empty specs
         Some row => Ok row
         None => Err (NativeCallFault spec.key "missing extern catalog row")
       symbol <- match rowLlvm row
+        CSymbol LlvmEnv symbol if spec.key == "args" => Ok symbol
         CSymbol (LlvmStr | LlvmNum | LlvmArrLeaf | LlvmChar | LlvmStrChar | LlvmUnicode | LlvmAdt | LlvmFile | LlvmIo) symbol =>
           Ok symbol
         _ =>

@@ -16,6 +16,14 @@ static int call_appendFile(const mdk_vm_word *args, mdk_vm_word *result) {
   return 1;
 }
 
+extern long long mdk_args(long long);
+static int call_args(const mdk_vm_word *args, mdk_vm_word *result) {
+  if (!mdk_vm_native_word(args[0], "Unit")) return 0;
+  if (!mdk_args_scope_active()) return 0;
+  *result = mdk_args(args[0]);
+  return 1;
+}
+
 extern void mdk_array_blit(long long, long long, long long, long long, long long);
 static int call_arrayBlit(const mdk_vm_word *args, mdk_vm_word *result) {
   if (!mdk_vm_native_word(args[0], "Array")) return 0;
@@ -571,6 +579,7 @@ static int call_writeFile(const mdk_vm_word *args, mdk_vm_word *result) {
 static const mdk_vm_extern externs[] = {
   {"acos", 1, call_acos},
   {"appendFile", 3, call_appendFile},
+  {"args", 1, call_args},
   {"arrayBlit", 5, call_arrayBlit},
   {"arrayCopy", 1, call_arrayCopy},
   {"arrayFill", 2, call_arrayFill},

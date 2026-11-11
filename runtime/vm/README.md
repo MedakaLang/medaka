@@ -171,7 +171,9 @@ instruction; the step limit does not preempt work inside an admitted C leaf.
 
 `enter.c` exposes the internal `vmLoadObject`, `vmRunInt`, and `vmRunScalar` operations. A
 collector-scanned opaque `VmProgram` handle owns the loaded program after its
-temporary C root is released. Dropping the handle permits collection; no global
+temporary C root is released. The handle also owns its validated program-argument
+list; initialization and each entry call install that list in a thread-local
+scope and restore the previous scope on return. Dropping the handle permits collection; no global
 handle registry or manual language-level disposal is required. Loading copies
 and validates the ByteBlock, then initializes the program before publishing it.
 
@@ -214,8 +216,11 @@ prints nothing. `putStr`, `putStrLn`, `ePutStr`, and `ePutStrLn` use typed nativ
 adapters and preserve their output streams.
 
 Unsupported runtime operations fail before initialization or entry execution;
-there is no evaluator fallback. The VM currently rejects `--json`, and program
-operations such as `args`, environment access, process execution, and async IO
-are not yet admitted. Native runtime traps can terminate the process without
+there is no evaluator fallback. The VM currently rejects `--json`; environment access, process execution, and
+async IO are not yet admitted. Program `args` contains exactly the tokens after
+the entry filename, including flag-looking tokens. Internal value probes use an
+empty argument list. The native args adapter requires an explicit active scope;
+raw C callers without one are refused. Nested raw calls inherit an active scope,
+while handle-based calls install their own retained arguments. Native runtime traps can terminate the process without
 source-located interpreter diagnostics. This option does not change the REPL or
 the test runner's engine selection.

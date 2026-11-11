@@ -136,7 +136,7 @@ withPrelude check = match (
 runObject : (BytecodeObject, Int) -> <IO> Result String Int
 runObject (object, entry) = do
   bytes <- mapErr display (encodeObject object)
-  program <- vmLoadObject (B.lendByteBlockUnsafe bytes)
+  program <- vmLoadObject (B.lendByteBlockUnsafe bytes) []
   vmRunInt program entry
 
 execute : List Decl ->
@@ -368,3 +368,7 @@ test "VM sequence append preserves list order and handles nested string results"
         ("sample", "main = stringLength (\"x\" ++ intToString 123 ++ \"y\")\n"),
       ]),
   ])
+
+test "VM value probes use empty program arguments" = withPrelude
+  (runtime core =>
+    expectEqual (Ok "0") (executeScalar runtime core "main = length (args ())"))

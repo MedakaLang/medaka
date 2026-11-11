@@ -82,21 +82,27 @@ compilePreparedVm requirement owner runtime facts core modules = do
 
 export
 runScalarObject : (BytecodeObject, Int, Int) -> <IO> Result String String
-runScalarObject (object, entry, kind) = do
+runScalarObject = runScalarWithArgs []
+
+runScalarWithArgs : List String ->
+  (BytecodeObject, Int, Int) ->
+  <IO> Result String String
+runScalarWithArgs arguments (object, entry, kind) = do
   available <- mapErr display nativeCalls
   let names = M.fromList (map ((call : NativeCall) => (call.key, ())) available)
   _ <- checkRuntimeExterns names object.references
   bytes <- mapErr display (encodeObject object)
-  program <- vmLoadObject (B.lendByteBlockUnsafe bytes)
+  program <- vmLoadObject (B.lendByteBlockUnsafe bytes) arguments
   vmRunScalar program entry kind
 
 export
-runExecutedVm : DriveOutputs ->
+runExecutedVm : List String ->
+  DriveOutputs ->
   List Decl ->
   ProgramFacts ->
   (List Decl, List (String, List Decl)) ->
   <IO> Result String Unit
-runExecutedVm outputs runtime facts (core, modules) = do
+runExecutedVm arguments outputs runtime facts (core, modules) = do
   let externFacts =
     withCheckedExternSources
       checkedFfiExternTypeNamesModules
@@ -112,7 +118,7 @@ runExecutedVm outputs runtime facts (core, modules) = do
     (factsForExecutedTrees externFacts modules)
     core
     modules
-  _ <- runScalarObject (object, entry, 11)
+  _ <- runScalarWithArgs arguments (object, entry, 11)
   Ok ()
 
 checkRuntimeExterns : M.Map String Unit -> List Reference -> Result String Unit

@@ -2730,9 +2730,10 @@ finishRunEval engine outputs runtime target jsonMode facts elaborated mods cohWa
   match engine
     EvalEngine =>
       putStr (runProgramOutput facts (fst elaborated) (snd elaborated))
-    VmEngine => match runExecutedVm outputs runtime facts elaborated
-      Ok () => ()
-      Err reason => runAbort ("VM: " ++ reason)
+    VmEngine =>
+      match runExecutedVm !progArgsRef outputs runtime facts elaborated
+        Ok () => ()
+        Err reason => runAbort ("VM: " ++ reason)
   -- The `eval`/`total` timings, BEFORE the envelope — see `postPerf`'s note.
   let _ = postPerf ()
   -- Reached only when the program did NOT panic (`panic` is a noreturn C abort), so
@@ -2763,7 +2764,7 @@ runHelpText = stringConcat [
   "                    failure (bad import, malformed source) still prints human\n",
   "                    text on stderr and exits 1 with no envelope, so a\n",
   "                    consumer must handle both.\n",
-  "  --engine <name>   eval (default) or vm (experimental; no --json or args)\n",
+  "  --engine <name>   eval (default) or vm (experimental; no --json)\n",
   "  --allow-internal  permit internal-only externs outside stdlib/\n",
   "  --target <name>   target profile `main` must also fit; every run is\n",
   "                    checked against eval/run (default: [target] profile in\n",

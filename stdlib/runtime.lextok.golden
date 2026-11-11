@@ -649,6 +649,9 @@ IDENT "vmLoadObject"
 COLON
 UPPER "ByteBlock"
 ARROW
+UPPER "List"
+UPPER "String"
+ARROW
 LT
 UPPER "IO"
 GT

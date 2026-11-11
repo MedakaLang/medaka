@@ -2999,6 +2999,17 @@ long long mdk_value_ge(long long a, long long b) {
 }
 
 /* slice 12: args + env ---------------------------------------------------- */
+static _Thread_local struct mdk_args_scope *mdk_active_args;
+void mdk_args_scope_enter(struct mdk_args_scope *storage, long long arguments) {
+  storage->arguments = arguments;
+  storage->parent = mdk_active_args;
+  mdk_active_args = storage;
+}
+void mdk_args_scope_leave(struct mdk_args_scope *storage) {
+  mdk_active_args = storage->parent;
+}
+int mdk_args_scope_active(void) { return mdk_active_args != NULL; }
+
 static int    mdk_argc = 0;
 static char **mdk_argv = 0;
 void mdk_set_args(int argc, char **argv) { mdk_argc = argc; mdk_argv = argv; }
@@ -3006,6 +3017,7 @@ void mdk_set_args(int argc, char **argv) { mdk_argc = argc; mdk_argv = argv; }
 /* args : Unit -> List String — argv[1..] as Cons cells, built back-to-front. */
 long long mdk_args(long long unit_ignored) {
   (void)unit_ignored;
+  if (mdk_active_args) return mdk_active_args->arguments;
   long long acc = mdk_nil();
   for (int i = mdk_argc - 1; i >= 1; i--)
     acc = mdk_cons(mdk_str_lossy(mdk_argv[i], (long long)strlen(mdk_argv[i])), acc);

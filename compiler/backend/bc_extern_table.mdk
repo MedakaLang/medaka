@@ -45,7 +45,9 @@ renderCall call =
   let invoke = "\{call.symbol}(\{values})"
   -- Native span errors must return adapter failure before the runtime can panic.
   let bounds =
-    if call.key == "arrayBlit" then
+    if call.key == "args" then
+      "  if (!mdk_args_scope_active()) return 0;\n"
+    else if call.key == "arrayBlit" then
       "  if (!mdk_vm_native_blit(args)) return 0;\n"
     else if call.key == "stringSliceBytes" then
       "  if (!mdk_vm_native_slice(args)) return 0;\n"

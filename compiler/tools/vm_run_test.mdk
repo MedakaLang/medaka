@@ -50,7 +50,7 @@ test "VM CLI rejects unavailable operations before effects" = withScratchDir
       """
     main =
       putStrLn "must not run"
-      println (args ())
+      println (getEnv "MEDAKA_VM_TEST_UNSET")
     """)
       Err reason => fail reason
       Ok () =>
@@ -58,7 +58,7 @@ test "VM CLI rejects unavailable operations before effects" = withScratchDir
           Ok (code, out, err) => expectAll [
             expectEqual 1 code,
             expectEqual "" out,
-            expectTextContainsAll ["VM:", "args"] err,
+            expectTextContainsAll ["VM:", "getEnv"] err,
           ]
           Err reason => fail reason)
 
@@ -108,4 +108,26 @@ test "VM CLI retains type errors and target policy refusals" = withScratchDir
         ["--target=wasmgc/edge"]
         "does not grant FileRead",
       check "main = 42" ["--json"] "does not yet support --json",
+    ])
+
+test "VM CLI owns only trailing program arguments" = withScratchDir (dir =>
+  let path = dir ++ "/main.mdk"
+  match writeFile path """
+    saved = args ()
+    main = (saved, args ())
+    """
+    Err reason => fail reason
+    Ok () => expectAll [
+      expectEqual
+        (Ok (0, "([], [])\n", ""))
+        (boundedVerb (underRoot "medaka") ["run", "--engine=vm", path]),
+      expectEqual
+        (Ok (
+          0,
+          "([hé🐟, --json, --engine=eval], [hé🐟, --json, --engine=eval])\n",
+          "",
+        ))
+        (boundedVerb (underRoot "medaka") [
+          "run", "--engine=vm", path, "hé🐟", "--json", "--engine=eval"
+        ]),
     ])
