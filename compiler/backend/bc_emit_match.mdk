@@ -215,6 +215,18 @@ emitDecision : (FramedNode -> Result EmitFault Unit) ->
   CTree ->
   Result EmitFault Unit
 emitDecision emitValue state output node arms tree =
+  emitDecisionWith emitValue emitValue state output node arms tree
+
+export
+emitDecisionWith : (FramedNode -> Result EmitFault Unit) ->
+  (FramedNode -> Result EmitFault Unit) ->
+  EmitState ->
+  FunctionEmit ->
+  FramedNode ->
+  List CArm ->
+  CTree ->
+  Result EmitFault Unit
+emitDecisionWith emitValue emitBody state output node arms tree =
   let subject = freshSlot output
   instruction output 2 [subject]
   let (guards, bodies) = indexChildren output node
@@ -231,7 +243,7 @@ emitDecision emitValue state output node arms tree =
       (freshLabel output)
   do
     emitTree emitValue env [subject] tree
-    emitBodies emitValue env (M.values bodies)
+    emitBodies emitBody env (M.values bodies)
     let _ = label env env.invalid
     let _ = instruction output 27 [0]
     Ok (label env env.done)

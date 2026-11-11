@@ -63,6 +63,7 @@ public export data FunctionEmit = FunctionEmit {
   nextSlot : Ref Int,
   fallthroughTarget : Option Int,
   stackBase : Int,
+  allowTailCalls : Bool,
 }
 
 export
@@ -96,7 +97,7 @@ newState () =
 export
 newFunction : FunctionUnit -> FunctionEmit
 newFunction unit =
-  FunctionEmit unit (Ref []) (Ref 0) (Ref unit.frame.slotCount) None 0
+  FunctionEmit unit (Ref []) (Ref 0) (Ref unit.frame.slotCount) None 0 True
 
 export
 write : FunctionEmit -> AsmItem -> Unit

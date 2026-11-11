@@ -24,6 +24,12 @@ call arities and control-flow stack heights. Opcode sizes and stack effects come
 from the generated `opcodes.h`, whose authority is `compiler/backend/bc_isa.mdk`.
 Validation is structural; it does not replace the language typechecker.
 
+List construction loops keep a private builder in a frame slot. Append links only
+fresh cells owned by that builder; finish attaches the final tail, invalidates the
+builder, and exposes the list. Its negative tag is distinct from public cell and
+partial-application tags and cannot be named by a loaded constructor definition.
+Finishing checks the tail root in constant time; it does not scan an existing suffix.
+
 Heap cells use the native ABI layouts. Pointer checks accept only GC-managed
 cells and bound reads by their allocation size. Native constant globals require
 trusted static-cell descriptors before import. Tuple headers have no arity word:

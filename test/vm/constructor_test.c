@@ -98,7 +98,30 @@ static object definitions(unsigned mode) {
   function(&o, code, sizeof(code)); return o;
 }
 
+static int builder_projection(void) {
+  object o = {{'M','D','K','B'}, 4, 0, 0, 0, 0, 0, 0, 0, 0};
+  word(&o, MDK_BCO_FORMAT_VERSION); word(&o, MDK_BC_ISA_VERSION);
+  word(&o, MDK_ABI_VERSION); name(&o, "m"); word(&o, 0);
+  prefix(&o, "Local", "Token", 0, 3);
+  const unsigned char code[] = {
+    MDK_BC_LIST_BUILDER_NEW, MDK_BC_FIELD_GET, 0, 0, 0, 0, MDK_BC_RETURN,
+  };
+  function(&o, code, sizeof(code));
+  mdk_vm_fault fault; mdk_vm_result result = {0};
+  mdk_vm_program *program = mdk_vm_load(o.b, o.n, &fault);
+  if (!program) return 0;
+  int ran = mdk_vm_run(program, 0, (mdk_vm_limits){100, 32, 1000}, &result, &fault);
+  int rejected = !ran && fault.reason && !strcmp(fault.reason, "invalid field projection");
+  mdk_vm_result_destroy(&result); mdk_vm_program_destroy(program);
+  if (!rejected) return 0;
+  /* A constructor header equal to the builder tag would need type ID 2^31. */
+  memset(o.b + o.type_name + 5, 0, 4);
+  o.b[o.type_name + 8] = 128;
+  return refused(o, "invalid planned type identity");
+}
+
 int vm_constructor_tests(void) {
+  if (!builder_projection()) goto fail;
   const struct { const char *type, *name; unsigned ord, arity; mdk_vm_word header; } rows[] = {
     {"Option", "Some", 0, 1, MDK_TAG_SOME}, {"Option", "None", 1, 0, MDK_TAG_NONE},
     {"Result", "Ok", 0, 1, MDK_TAG_OK}, {"Result", "Err", 1, 1, MDK_TAG_ERR},

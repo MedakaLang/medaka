@@ -161,6 +161,9 @@ static int execute(const mdk_vm_program *program, uint32_t entry, mdk_vm_word cl
     [MDK_BC_NOT] = &&logical_not,
     [MDK_BC_TUPLE] = &&aggregate, [MDK_BC_ARRAY] = &&aggregate,
     [MDK_BC_CONS] = &&cons, [MDK_BC_NIL] = &&nil,
+    [MDK_BC_LIST_BUILDER_NEW] = &&list_builder_new,
+    [MDK_BC_LIST_BUILDER_APPEND] = &&list_builder_append,
+    [MDK_BC_LIST_BUILDER_FINISH] = &&list_builder_finish,
     [MDK_BC_TEST_TUPLE] = &&test_tuple, [MDK_BC_TEST_CONS] = &&test_cons,
     [MDK_BC_TEST_NIL] = &&test_nil, [MDK_BC_FIELD_GET] = &&field_get,
     [MDK_BC_APPEND] = &&append, [MDK_BC_APPEND_SEQUENCE] = &&append_sequence,
@@ -462,6 +465,24 @@ aggregate:
     if (!value) { reason = "aggregate allocation failed"; goto failed; }
     if (!mdk_vm_stack_resize(&stack, base)) goto failed;
   }
+  goto push;
+list_builder_new:
+  value = mdk_vm_list_builder_new();
+  if (!value) { reason = "list builder allocation failed"; goto failed; }
+  goto push;
+list_builder_append:
+  if (!mdk_vm_list_builder_append(stack.words[stack.word_count - 2],
+                                  stack.words[stack.word_count - 1])) {
+    reason = "invalid list builder or allocation failure"; goto failed;
+  }
+  if (!mdk_vm_stack_resize(&stack, stack.word_count - 2)) goto failed;
+  goto next;
+list_builder_finish:
+  if (!mdk_vm_list_builder_finish(stack.words[stack.word_count - 2],
+                                  stack.words[stack.word_count - 1], &value)) {
+    reason = "invalid list builder or final tail"; goto failed;
+  }
+  if (!mdk_vm_stack_resize(&stack, stack.word_count - 2)) goto failed;
   goto push;
 cons:
   value = mdk_vm_make_cell(MDK_TAG_CONS, 2, stack.words + stack.word_count - 2);

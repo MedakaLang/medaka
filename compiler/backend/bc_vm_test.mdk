@@ -278,23 +278,88 @@ listSource : Int -> String
 listSource n =
   "build : Int -> List Int\nbuild n = if n == 0 then [] else n :: build (n - 1)\nfirst : List Int -> Int\nfirst xs = match xs\n  x :: _ => x\n  [] => 0\nmain = first (build \{n})\n"
 
+defaultListSource : String
+defaultListSource =
+  """
+interface Named a where
+  name : a -> String
+interface Walk a requires Named a where
+  step : a -> a
+  done : a -> Bool
+  toI : a -> Int
+  path : a -> List Int
+  path x = if done x then [] else toI x :: path (step x)
+data Box a = Box a
+impl Named Int where
+  name _ = "int"
+impl Named (Box a) where
+  name _ = "box"
+impl Walk Int where
+  step n = n - 1
+  done n = n == 0
+  toI n = n
+impl Walk (Box a) requires Walk a where
+  step (Box v) = Box (step v)
+  done (Box v) = done v
+  toI (Box v) = toI v
+size : List Int -> Int -> Int
+size [] n = n
+size (_ :: rest) n = size rest (n + 1)
+main = size (path (100000 : Int)) 0 + size (path (Box (100000 : Int))) 0
+"""
+
+checkListLoop : String ->
+  String ->
+  Int ->
+  <Exec, IO, FileRead, FileWrite> Expectation
+checkListLoop dir source expected = match runSource dir source
+  Ok (0, out, "") => match words out
+    [value, frames, slots] => match (toInt frames, toInt slots)
+      (Some peak, Some count) => expectAll [
+        expectEqual (display expected) value,
+        expectTrue (peak > 0 && peak <= 16 && count > 0 && count <= 256),
+      ]
+      _ => fail "invalid VM loop counters: \{out}"
+    _ => fail "unexpected VM loop output: \{out}"
+  Ok (status, out, err) => fail "VM loop failed (\{status}): \{out}\{err}"
+  Err reason => fail reason
+
 heapSuite : String -> String -> <Exec, IO, FileRead, FileWrite> Expectation
 heapSuite opt dir = match buildProbe dir opt
   Err e => fail e
   Ok () => expectAll [
+    checkListLoop dir defaultListSource 200000,
+    checkListLoop
+      dir
+      "select : List Int -> List Int\nselect xs = match xs\n  [] => []\n  x :: rest if x % 2 == 0 => x :: select rest\n  _ :: rest => select rest\nsize : List Int -> Int -> Int\nsize [] n = n\nsize (_ :: rest) n = size rest (n + 1)\nmain = size (select [1..=40000]) 0\n"
+      20000,
+    checkListLoop
+      dir
+      "advance : Ref Int -> Int -> Int\nadvance trace n = let _ = setRef trace (!trace * 10 + 8) in n - 1\nbuild : Ref Int -> Int -> List Int\nbuild trace n = if n == 0 then [] else (let _ = setRef trace (!trace * 10 + n) in n) :: build trace (advance trace n)\nmain =\n  let trace = Ref 0\n  let values = build trace 2\n  match values\n    [2, 1] => !trace\n    _ => -1\n"
+      2818,
     checkSource
       dir
       "pair : Int -> (Int, Int)\n@noinline\npair x = (x, x + 1)\nmain = let (a, b) = pair 41 in a + b\n"
       83
       2,
-    checkSource dir (listSource 100000) 100000 100002,
-    checkSourceWith ["MDK_GC_STRESS=1"] dir (listSource 200) 200 202,
+    checkSource dir (listSource 100000) 100000 2,
+    checkSourceWith ["MDK_GC_STRESS=1"] dir (listSource 200) 200 2,
     checkSourceWith
       ["MDK_GC_STRESS=1", "GC_ALL_INTERIOR_POINTERS=1"]
       dir
       (listSource 200)
       200
-      202,
+      2,
+    checkSource
+      dir
+      "base : Int -> List Int\nbase x = [x]\nbuild : Int -> Int -> Int -> List Int\nbuild n x y = if n == 0 then base 9 else x :: build (n - 1) y x\nscore : List Int -> Int\nscore xs = match xs\n  [a, b, c, d] => a * 1000 + b * 100 + c * 10 + d\n  _ => 0\nmain = score (build 3 1 2)\n"
+      1219
+      3,
+    checkSource
+      dir
+      "build : Int -> List Int\nbuild n = let build = x => [99] in n :: build (n - 1)\nmain = match build 3\n  [a, b] => a * 100 + b\n  _ => 0\n"
+      399
+      3,
     checkSource
       dir
       "build : Int -> List Int -> List Int\nbuild n acc = if n == 0 then acc else build (n - 1) (n :: acc)\nrev : List Int -> List Int -> List Int\nrev xs acc = match xs\n  [] => acc\n  x :: rest => rev rest (x :: acc)\nfirst : List Int -> Int\nfirst xs = match xs\n  x :: _ => x\n  [] => 0\nmain = first (rev (build 1000000 []) [])\n"

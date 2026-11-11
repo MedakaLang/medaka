@@ -1570,6 +1570,9 @@ test "arch_boundaries: backend.bc_emit_extern owns runtime wrappers" =
 test "arch_boundaries: backend.bc_emit_range owns range construction loops" =
   closurePin "backend.bc_emit_range"
 
+test "arch_boundaries: backend.bc_emit_trmc owns list destination loops" =
+  closurePin "backend.bc_emit_trmc"
+
 test "arch_boundaries: backend.bc_emit_dicts owns witness routes and method values" =
   closurePin "backend.bc_emit_dicts"
 

@@ -421,6 +421,8 @@ int mdk_vm_opcode_supported(unsigned op) {
     case MDK_BC_LT: case MDK_BC_LE: case MDK_BC_GT: case MDK_BC_GE:
     case MDK_BC_NEGATE: case MDK_BC_NEGATE_CHECKED: case MDK_BC_NOT:
     case MDK_BC_TUPLE: case MDK_BC_CONS: case MDK_BC_NIL: case MDK_BC_ARRAY:
+    case MDK_BC_LIST_BUILDER_NEW: case MDK_BC_LIST_BUILDER_APPEND:
+    case MDK_BC_LIST_BUILDER_FINISH:
     case MDK_BC_FIELD_GET: case MDK_BC_TEST_TUPLE: case MDK_BC_TEST_CONS: case MDK_BC_TEST_NIL:
     case MDK_BC_ARRAY_MAKE_WITH:
     case MDK_BC_WITH_FILE_READ: case MDK_BC_WITH_FILE_WRITE:

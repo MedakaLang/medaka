@@ -1,0 +1,196 @@
+import backend.bc_emit_state.*
+import backend.bc_frames.{
+  FramedNode, FramedClause, FunctionFrame, FrameAccess(..), ChildRole(..),
+  BindingSite(..)
+}
+import backend.bc_emit_pattern.{emitPattern}
+import backend.bc_emit_match.{emitDecisionWith}
+import backend.bc_asm.{AsmItem(..), AsmOperand(..)}
+import backend.trmc_analysis.{
+  SelfRef(..), TrmcVerdicts, isTrmcFn, isTrmcImpl, methodSelf, isSelfSatApp,
+  selfFree
+}
+import backend.bc_emit_impls.{ImplFrame}
+import ir.core_ir.{CExpr(..), entryKey, entryMethod}
+import map as M
+import list.{reverse, zip}
+
+export
+listLoopCandidates : TrmcVerdicts ->
+  List FunctionUnit ->
+  List ImplFrame ->
+  M.Map String SelfRef
+listLoopCandidates verdict units implementations =
+  let functions =
+    fold
+      (table unit =>
+        if isTrmcFn verdict (unit : FunctionUnit).name then
+          M.set unit.name (SelfByVar unit.name) table
+        else
+          table)
+      empty
+      units
+  fold
+    (table info =>
+      let method = entryMethod (info : ImplFrame).entry
+      let key = entryKey info.entry
+      if isTrmcImpl verdict method key then
+        M.set info.owner (methodSelf method key info.patterns) table
+      else
+        table)
+    functions
+    implementations
+
+-- This slice supports list cells only. The shared verdict must also hold;
+-- unsupported wrappers or user constructors retain ordinary call emission.
+export
+supportsListFrame : SelfRef -> FunctionFrame -> Bool
+supportsListFrame self frame =
+  all
+    (clause =>
+      supportsListLoop self frame.argumentCount (clause : FramedClause).body)
+    frame.clauses
+
+supportsListLoop : SelfRef -> Int -> FramedNode -> Bool
+supportsListLoop self arity = go
+  where
+    descend node role = optionOr False (map go (findChild node role))
+    go node = match (node : FramedNode).source
+      CIf _ _ _ => descend node ThenBranch && descend node ElseBranch
+      CLet False _ _ _ => descend node LetBody
+      CDecision _ _ _ => all arm node.children
+      CBinPrim "::" _ _ _ _ =>
+        selfFree self node.source
+          || optionOr
+            False
+            (map (selfCall self arity) (findChild node RightOperand))
+      value => selfCall self arity node || selfFree self value
+    arm (ArmBody _, node) = go node
+    arm _ = True
+
+findChild : FramedNode -> ChildRole -> Option FramedNode
+findChild node wanted = go node.children
+  where
+    go [] = None
+    go ((role, value) :: rest) = if role == wanted then Some value else go rest
+
+selfCall : SelfRef -> Int -> FramedNode -> Bool
+selfCall self arity node = start ()
+  where
+    start () = isSelfSatApp self arity node.source && headMatches node
+    headMatches node = match (node : FramedNode).source
+      CApp _ _ _ => optionOr False (map headMatches (findChild node AppHead))
+      _ => match self
+        SelfByMethod _ _ _ => True
+        SelfByVar name => match node.reads
+          read :: _ => read.access == GlobalName name && not read.cell
+          [] => False
+
+child : FunctionEmit -> FramedNode -> ChildRole -> Result EmitFault FramedNode
+child output node wanted = match findChild node wanted
+  Some value => Ok value
+  None => failure output "missing list-loop child"
+
+arguments : FramedNode -> List FramedNode -> List FramedNode
+arguments node accumulated = match (node : FramedNode).source
+  CApp _ _ _ =>
+    let args = map snd (filter ((role, _) => role /= AppHead) node.children)
+    match filter ((role, _) => role == AppHead) node.children
+      [(_, head)] => arguments head (args ++ accumulated)
+      _ => accumulated
+  _ => accumulated
+
+recur : (FunctionEmit -> FramedNode -> Result EmitFault Unit) ->
+  FunctionEmit ->
+  Int ->
+  FramedNode ->
+  Result EmitFault Unit
+recur emitValue output loop node = start ()
+  where
+    start () = do
+      let args = arguments node []
+      slots <- save args []
+      let arity = output.unit.frame.argumentCount
+      if length slots > arity then
+        failure output "list-loop arguments exceed frame arity"
+      else
+        each
+          ((target, source) =>
+            instruction output 1 [source]
+            instruction output 2 [target])
+          (zip [arity - length slots..arity] slots)
+        Ok (write output (Emit 19 [LabelTarget loop]))
+    save [] acc = Ok (reverse acc)
+    save (value :: rest) acc = do
+      emitValue output value
+      let slot = freshSlot output
+      let _ = instruction output 2 [slot]
+      save rest (slot :: acc)
+
+export
+emitListTail : (FunctionEmit -> FramedNode -> Result EmitFault Unit) ->
+  EmitState ->
+  FunctionEmit ->
+  SelfRef ->
+  Int ->
+  Int ->
+  FramedNode ->
+  Result EmitFault Unit
+emitListTail emitValue state output self builder loop = go
+  where
+    arity = output.unit.frame.argumentCount
+    get node role = child output node role
+    emitChild node role = do
+      value <- get node role
+      emitValue output value
+    tailChild node role = do
+      value <- get node role
+      go value
+    -- #4901: guard-only captures in where-local functions are lost by native lowering.
+    go node = match (node : FramedNode).source
+      CIf _ _ _ => do
+        emitChild node Condition
+        let no = freshLabel output
+        let _ = write output (Emit 20 [LabelTarget no])
+        tailChild node ThenBranch
+        let _ = write output (Label no)
+        tailChild node ElseBranch
+      CLet False pattern _ _ => do
+        emitChild node LetRhs
+        bindings <- match node.bindings
+          [(PatternSite, names)] => Ok names
+          _ => failure output "missing list-loop let bindings"
+        let failed = freshLabel output
+        emitPattern state output pattern bindings failed
+        tailChild node LetBody
+        let _ = write output (Label failed)
+        Ok (instruction output 28 [0])
+      CDecision _ arms tree => do
+        emitChild node Scrutinee
+        emitDecisionWith (emitValue output) go state output node arms tree
+      CBinPrim "::" _ _ _ _ => do
+        call <- get node RightOperand
+        if selfCall self arity call then do
+          value <- get node LeftOperand
+          emitValue { output | fallthroughTarget = None } value
+          let head = freshSlot output
+          let _ = instruction output 2 [head]
+          let _ = instruction output 1 [builder]
+          let _ = instruction output 1 [head]
+          let _ = instruction output 106 []
+          recur emitValue { output | fallthroughTarget = None } loop call
+        else
+          finish node
+      _ =>
+        if selfCall self arity node then
+          recur emitValue output loop node
+        else
+          finish node
+    finish node = do
+      emitValue output node
+      let tail = freshSlot output
+      let _ = instruction output 2 [tail]
+      let _ = instruction output 1 [builder]
+      let _ = instruction output 1 [tail]
+      let _ = instruction output 107 []
+      Ok (instruction output 35 [])

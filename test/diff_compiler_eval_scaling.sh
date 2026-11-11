@@ -150,8 +150,8 @@ vm_scaling() (
         NF != 4 {exit 1}
         {for (i=1; i<=4; i++) if ($i !~ /^[0-9]+$/) exit 1}
         $1 != n || $2 < n || $3 == 0 || $4 == 0 {exit 1}
-        shape == "tailrec" && ($3 > 16 || $4 > 256) {exit 1}
-        shape != "tailrec" && ($3 < n || $3 > n+16 || $4 < $3 || $4 > 64*$3) {exit 1}
+        shape != "depth" && ($3 > 16 || $4 > 256) {exit 1}
+        shape == "depth" && ($3 < n || $3 > n+16 || $4 < $3 || $4 > 64*$3) {exit 1}
         END {if (NR != 1) exit 1}
       ' "$work_vm/result" || {
         echo "FAIL: VM $shape_vm at $n_vm returned invalid value or space metrics"
@@ -168,7 +168,7 @@ vm_scaling() (
     awk -v shape="$shape_vm" '
       {printf "VM %s N=%s: Ir=%s steps=%s frames=%s words=%s\n", shape, $1, $2, $4, $5, $6
        if (NR > 1 && ($2 <= previous || $2 >= 3*previous)) bad=1
-       if (NR > 1 && shape == "tailrec" && ($5 != frames || $6 != words)) bad=1
+       if (NR > 1 && shape != "depth" && ($5 != frames || $6 != words)) bad=1
        previous=$2; frames=$5; words=$6}
       END {if (NR != 3 || bad) {print "FAIL: VM execution or tail space does not scale"; exit 1}}
     ' "$work_vm/metrics"

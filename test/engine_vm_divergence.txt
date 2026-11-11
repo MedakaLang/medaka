@@ -10,5 +10,4 @@
 # A changed failure or a passing ledgered row fails. Add rows only after diagnosis;
 # CAPTURE never writes this file, and scoped runs validate keys against the full corpus.
 
-engine/default_deep_recursion failed:runtime:1:4005851228-54 vm:limit Ten-million-element non-tail list construction reaches the VM stack/allocation guard (#4799)
 llvm/s13_run_command refused:bytecode:1:2558090035-39 vm:extern VM process execution is not admitted; Exec policy remains #4414

@@ -6,6 +6,7 @@
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
+#include <gc.h>
 
 extern long long mdk_str_lit(const char *, long long);
 
@@ -49,11 +50,42 @@ static int refuses(mdk_vm_word closure, mdk_vm_word left, mdk_vm_word right) {
     !strcmp(fault.reason, "append operands are not matching String or List values");
 }
 
+static int builders(void) {
+  const mdk_vm_word nil = MDK_TAG_NIL * 2 + 1;
+  mdk_vm_word builder = mdk_vm_list_builder_new(), result = 0, projected;
+  size_t length;
+  if (!builder || mdk_vm_array(builder, &length) || mdk_vm_cons(builder) ||
+      mdk_vm_tuple(builder, 3) || mdk_vm_field(builder, 0, &projected) ||
+      mdk_vm_list_builder_finish(builder, 3, &result)) return 1;
+  mdk_vm_word *cell = mdk_vm_cell(builder, 4);
+  mdk_vm_word copy = mdk_vm_make_cell(cell[0], 3, cell + 1);
+  if (mdk_vm_list_builder_append(copy, 1) ||
+      mdk_vm_list_builder_finish(copy, nil, &result)) return 1;
+  for (int i = 0; i < 2000; ++i) {
+    if (!mdk_vm_list_builder_append(builder, 2 * i + 1)) return 1;
+    if (i % 97 == 0) GC_gcollect();
+  }
+  mdk_vm_word tail = cons(9001, nil);
+  if (!mdk_vm_list_builder_finish(builder, tail, &result) ||
+      mdk_vm_list_builder_append(builder, 1) ||
+      mdk_vm_list_builder_finish(builder, nil, &projected)) return 1;
+  for (int i = 0; i < 2000; ++i) {
+    cell = mdk_vm_cell(result, 3);
+    if (!cell || cell[0] != MDK_TAG_CONS || cell[1] != 2 * i + 1) return 1;
+    result = cell[2];
+  }
+  if (result != tail || !mdk_vm_list(result)) return 1;
+  builder = mdk_vm_list_builder_new();
+  if (!mdk_vm_list_builder_finish(builder, tail, &result) || result != tail) return 1;
+  builder = mdk_vm_list_builder_new();
+  return !mdk_vm_list_builder_finish(builder, nil, &result) || result != nil;
+}
+
 int vm_sequence_tests(void) {
   object o = fixture(); mdk_vm_fault fault;
   mdk_vm_program *program = mdk_vm_load(o.bytes, o.size, &fault);
   mdk_vm_result result = {0};
-  if (!program) goto fail;
+  if (!program || builders()) goto fail;
   mdk_vm_word closure = mdk_vm_closure_new(program, 0, NULL);
   const mdk_vm_word nil = MDK_TAG_NIL * 2 + 1;
   mdk_vm_word tail = cons(7, nil);
