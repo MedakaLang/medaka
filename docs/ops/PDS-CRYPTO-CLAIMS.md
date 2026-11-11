@@ -197,10 +197,9 @@ claim nothing beyond that.
   stored unencrypted at mode `0600`. Filesystem permissions are the only
   protection ([ATPROTO-PDS-DESIGN.md](../design/ATPROTO-PDS-DESIGN.md) §4.2.1).
 - **Secrets are not wiped or locked in memory.** Nothing zeroes a secret after
-  use, and nothing locks one into RAM. The session secret is an ordinary
-  `Array Int` value that the collector scans for the life of the process.
-  The stored credential digest is `Bytes`, which — like the signing key — is
-  pointer-free storage the collector does not scan as candidate pointers.
+  use, and nothing locks one into RAM. The session secret is held as
+  `SessionKey Bytes`, pointer-free storage the collector does not scan as
+  candidate pointers, like the signing key and the credential digest.
 
 ### 3.5 The trusted base
 
