@@ -138,7 +138,9 @@ Unlike `scratchDir ()`, each call makes a new directory, so the `test` blocks
 of one file cannot see each other's files and none can delete another's
 workspace. Removal is graded: a directory that cannot be removed fails the
 test rather than being left behind, and a failing `body` still has its
-directory removed.
+directory removed. Before removal the owner is given read and write access
+to the tree and search access to its directories, so a `body` that leaves
+a mode-000 directory behind does not by itself fail the cleanup.
 
 ```medaka
 > withScratchDir (dir => if startsWith "/" dir then Pass "abs" "abs" else Fail "relative" "abs" dir)

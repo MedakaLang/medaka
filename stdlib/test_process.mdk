@@ -134,7 +134,9 @@ scratchDir () = match runVerb "mktemp" ["-d"]
    of one file cannot see each other's files and none can delete another's
    workspace. Removal is graded: a directory that cannot be removed fails the
    test rather than being left behind, and a failing `body` still has its
-   directory removed.
+   directory removed. Before removal the owner is given read and write access
+   to the tree and search access to its directories, so a `body` that leaves
+   a mode-000 directory behind does not by itself fail the cleanup.
 
    > withScratchDir (dir => if startsWith "/" dir then Pass "abs" "abs" else Fail "relative" "abs" dir)
    Pass "" ""
@@ -159,16 +161,36 @@ removeScratch : String -> <Exec> Expectation
 removeScratch dir =
   if dir == "" || dir == "/" || not (startsWith "/" dir) then
     Fail "refusing to remove \{debug dir}" "an absolute scratch path" dir
-  else match boundedVerb "rm" ["-rf", dir]
-    Err e => Fail "could not remove \{dir}: \{e}" "exit 0" "no spawn"
-    Ok (code, _, err) =>
-      if code == 0 then
-        Pass "removed" "removed"
-      else
-        Fail
-          "removing \{dir} exited \{intToString code}: \{err}"
-          "exit 0"
-          "exit \{intToString code}"
+  else
+    let made = boundedVerb "chmod" ["-R", "u+rwX", dir]
+    let removed = removeTree dir
+    match removed
+      Pass _ _ => removed
+      Fail _ _ _ => match made
+        Err e =>
+          Fail "could not make \{dir} removable: \{e}" "exit 0" "no spawn"
+        Ok (0, _, _) => removed
+        Ok (code, _, err) =>
+          Fail
+            "making \{dir} removable exited \{intToString code}: \{err}"
+            "exit 0"
+            "exit \{intToString code}"
+
+-- `rm -rf` cannot empty a directory the test left unreadable when the run is
+-- not root. `removeScratch` runs the permission change first and always
+-- attempts the removal, so a root-owned leftover that the change cannot
+-- reach does not stop the rest of the tree from being removed.
+removeTree : String -> <Exec> Expectation
+removeTree dir = match boundedVerb "rm" ["-rf", dir]
+  Err e => Fail "could not remove \{dir}: \{e}" "exit 0" "no spawn"
+  Ok (code, _, err) =>
+    if code == 0 then
+      Pass "removed" "removed"
+    else
+      Fail
+        "removing \{dir} exited \{intToString code}: \{err}"
+        "exit 0"
+        "exit \{intToString code}"
 
 -- # Grading a spawn
 

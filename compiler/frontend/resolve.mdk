@@ -506,8 +506,8 @@ internalExterns = [
   "intShiftRight", "u64Truncate", "u64TruncateToInt", "u64BitAnd", "u64BitOr",
   "u64BitXor", "u64ShiftLeft", "u64ShiftRight", "u64MulHigh", "i32Truncate",
   "i32ToInt", "i64FromBits", "i64ToBits", "indexErrorAtSite", "panicAt",
-  "setAbortReport", "stringCodepointAtByte", "stringSliceBytes", "vmLoadObject",
-  "vmRunInt"
+  "setAbortReport", "stashRunStdout", "enableRunStdoutFlush",
+  "stringCodepointAtByte", "stringSliceBytes", "vmLoadObject", "vmRunInt"
 ]
 
 -- Whether a module is exempt from the internal-extern guard: internal access is

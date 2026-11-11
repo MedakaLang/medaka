@@ -1104,6 +1104,19 @@ checkWideLiterals mctx ((m, lx, hi, lo, negated, loc) :: rest) =
           intMinLiteralMsg
           (Some intMinLiteralHelp)
           None)
+    -- A negated 2^62 is `intMinBound`. The unparenthesised minus is accepted at `Int`,
+    -- so only the parenthesised negation reaches this arm, and the message names the
+    -- form to write instead.
+    TCon "Int" _ if pow62 && negated =>
+      recordTypeError
+        mctx
+        (TcDiag
+          LIntOverflow
+          1
+          at
+          "integer literal `-(\{lx})` is not accepted at `Int`; write `\{shown}` instead"
+          None
+          None)
     TCon tag _ if isU64Head tag =>
       if negated then
         recordTypeError

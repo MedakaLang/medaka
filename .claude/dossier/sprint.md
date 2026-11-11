@@ -64,7 +64,7 @@ write-up) on docs-only, CI-only and stdlib-only landings.
 
 **Waiting: no hand-rolled `pgrep -f` loop.** `pgrep -f` matches the loop's own wrapper shell, so
 the loop never ends; three agents in param-clump-sweep left such loops running for 17 to 25
-hours. Tool fix: #4881 (hook: deny self-matching pgrep -f wait loops).
+hours. Enforced by `.claude/hooks/pr-wait-guard.py`, which denies such a loop.
 
 **Bless the edited files' snapshots from `make snapshot-check`.** param-clump-sweep FIX-3
 hand-listed five snapshots and missed the sixth, `medaka_cli`.
