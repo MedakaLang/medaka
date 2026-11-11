@@ -1404,10 +1404,10 @@ firstTyLocList (t :: rest) = orElseLoc (firstTyLoc t) (firstTyLocList rest)
 -- alone would compare boxed String/Float POINTERS as integers.  An ARITHMETIC
 -- operand is stamped with its own primitive head, including `RScalar "Int"`,
 -- `RScalar "Float"`, and the fixed-width integer tags (resolveArithSite;
--- SHARED-FLOAT-RESIDUAL-DESIGN §3(C)); a COMPARISON operand grounding to `Int` or
--- a fixed-width head is stamped `RScalar "Int"`, the word compare
--- (stampOpRouteVal).  Every other head, and every operand that stays polymorphic,
--- keeps RNone → the structural/dict path.
+-- SHARED-FLOAT-RESIDUAL-DESIGN §3(C)). Comparisons retain their solved primitive
+-- head through stampOpRouteVal: Int, Float, String, Bool, Char, U64, or I64.
+-- Tagged fixed-width operands use Int; boxed64 operands retain their signedness.
+-- Operands that stay polymorphic retain the structural or dictionary path.
 public export data Route =
   | RNone
   | RKey String (List Route) (List Route)

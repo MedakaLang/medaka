@@ -133,7 +133,6 @@ import frontend.ast.{
   Super(..),
   Ty(..),
   TyConOrigin(..),
-  isBoxed64Head,
   isFixedIntHead,
   isTaggedFixedHead,
 }
@@ -583,28 +582,11 @@ stampOpRouteVal : SiteCtx ->
 stampOpRouteVal sx isBinop encl useScope method operandMono tag =
   let isBuiltin =
     if isBinop then binopBuiltinHead method tag else binopPrimitiveHead tag
-  -- #2356: a builtin head is not a dispatch, but it is not nothing either.  A
-  -- comparison whose operand GROUNDS to `Int` gets the positive scalar stamp
-  -- `RScalar "Int"`, the same carrier resolveArithSite uses for Float, so the
-  -- native emitter can compare the two tagged words inline instead of calling the
-  -- opaque @mdk_value_eq/@mdk_value_lt runtime discriminators.  The stamp is the
-  -- ONLY sound witness for that: the emitter's own `LTInt` is its default for an
-  -- operand whose type it could not recover, so an `icmp` keyed on LTy would
-  -- compare boxed String/Float POINTERS as integers.  Every other builtin head
-  -- (Float/String/Bool/Char) and every ungrounded operand stay RNone, i.e. on the
-  -- runtime-discriminated path they are on today.
+  -- A solved builtin operand head is positive representation evidence. Tagged
+  -- fixed-width values compare as Int words; boxed64 heads retain signedness.
   if isBuiltin then
-    -- a tagged fixed-width comparison is the `Int` word compare (see
-    -- binopBuiltinHead); a `U64` or `I64` one compares the two boxed cells'
-    -- 64-bit payloads, unsigned or signed.
-    if isBinop
-      && (tag == "Int" || isTaggedFixedHead tag)
-      && isCompareMethod method then
-      RScalar "Int"
-    else if isBinop && tag == "Char" && isCompareMethod method then
-      RScalar "Char"
-    else if isBinop && isBoxed64Head tag && isCompareMethod method then
-      RScalar tag
+    if isBinop && isCompareMethod method then
+      RScalar (if isTaggedFixedHead tag then "Int" else tag)
     else
       RNone
   else

@@ -568,6 +568,10 @@ test "scalar binop validation accepts every published operator and tag shape" =
         ("/", "I32"),
         ("%", "I64"),
         ("==", "Int"),
+        ("<", "Float"),
+        (">=", "String"),
+        ("==", "Bool"),
+        ("/=", "Bool"),
         ("<", "Char"),
         (">=", "U64"),
         ("/=", "I64"),
@@ -591,10 +595,10 @@ test "scalar binop validation rejects malformed operator and tag pairs" = expect
         (validateScalarOperators (scalarProgram "+" "String")),
     ),
     (
-      "an arithmetic-only tag on comparison",
+      "ordering on Bool without an Ord instance",
       expectEqual
-        ["scalar binop: operator `<` cannot carry scalar tag `Float` [in main]"]
-        (validateScalarOperators (scalarProgram "<" "Float")),
+        ["scalar binop: operator `<` cannot carry scalar tag `Bool` [in main]"]
+        (validateScalarOperators (scalarProgram "<" "Bool")),
     ),
   ]
 
