@@ -400,20 +400,25 @@ that recursively invokes the VM.
 
 ### 3.3 Closures: the GHCi rule
 
-The native ABI v3 closure cell is
+The native ABI v4 closure cell is
 `[arity | native entry | vector entry | captures…]`. Native exact calls use the
-individual-word `tailcc` entry; runtime applications use the C entry
-`word entry(word closure,
-const word *arguments)`. The vector entry must only read the borrowed argument
-vector and must not retain it. The runtime has no fixed application arity limit;
+individual-word `tailcc` entry only when the physical arity matches and the entry
+is nonzero; otherwise they use the C entry `word entry(word closure, const word
+*arguments)` through generic application. The vector entry only borrows its
+argument vector. The runtime has no fixed application arity limit;
 `MDK_MAX_ARITY` sizes a temporary buffer, not a supported-arity range.
 
-A VM closure must implement this same entry contract, with its BCO reference in
-the capture area. The earlier proposal of a fixed set of entry stubs up to
-`MDK_MAX_ARITY` is insufficient: the native-entry strategy must support every
-exposed arity. The proper-tail-call work (#4789) and VM entry implementation must
-settle native/VM re-entry without introducing an arity cap or relying on C-stack
-depth as the language's recursion limit.
+A VM closure has a zero native entry, a validating vector entry, and its owning
+program reference in the capture area. Native PAP forwarders, method slots and
+array callbacks obey the same guarded contract. ABI versioning rejects old
+native consumers whose exact-call paths unconditionally load the native entry.
+
+Native-to-VM callbacks run VM tail recursion on the explicit VM stack. The
+reverse edge to native user functions remains refused. Before enabling it,
+proper-tail-call work (#4789) and VM entry must provide shared continuation and
+resource accounting without an arity cap or relying on C-stack depth as the
+language's recursion limit. Fresh independent VM entry budgets are not a solution
+to recursively alternating native and VM calls.
 
 ### 3.4 Dictionaries, globals and types across the boundary
 

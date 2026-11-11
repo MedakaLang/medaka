@@ -3,6 +3,7 @@
 #endif
 #include "medaka_runtime.h"
 #include "vm/enter.h"
+#include "vm/closure.h"
 #include "vm/externs.h"
 #include "vm/object.h"
 #include "vm/opcodes.h"
@@ -320,6 +321,77 @@ fail:
 }
 
 extern long long mdk_args(long long);
+extern long long __mdk_apply(long long, long long, const long long *);
+
+typedef struct { void **closure; void **weak_args; int ok; } callback_args_test;
+
+static void *create_argument_callback(void *raw) {
+  callback_args_test *test = raw;
+  struct GC_stack_base base;
+  if (GC_get_stack_base(&base) != GC_SUCCESS) return NULL;
+  int registered = GC_register_my_thread(&base);
+  if (registered != GC_SUCCESS && registered != GC_DUPLICATE) return NULL;
+  long long args = args_list("callback owner", NULL);
+  long long *handle = (long long *)(uintptr_t)args_handle(args, 2);
+  if (handle) {
+    mdk_vm_program *program = (mdk_vm_program *)(uintptr_t)handle[1];
+    *test->closure = (void *)(uintptr_t)mdk_vm_closure_new(program, 0, NULL);
+    *test->weak_args = (void *)(uintptr_t)args;
+    test->ok = *test->closure && *test->weak_args &&
+        GC_general_register_disappearing_link(test->weak_args, *test->weak_args) == GC_SUCCESS;
+  }
+  if (registered == GC_SUCCESS) GC_unregister_my_thread();
+  return NULL;
+}
+
+static int callback_text(long long value) {
+  const mdk_vm_word *text = mdk_vm_cell(value, 3);
+  return text && mdk_vm_string(value) && text[MDK_STRING_BYTE_LENGTH_SLOT] == 14 &&
+      !memcmp((const unsigned char *)text + MDK_STRING_BYTES_OFFSET, "callback owner", 14);
+}
+
+static void *check_argument_callback(void *raw) {
+  callback_args_test *test = raw;
+  struct GC_stack_base base;
+  if (GC_get_stack_base(&base) != GC_SUCCESS) { test->ok = 0; return NULL; }
+  int registered = GC_register_my_thread(&base);
+  if (registered != GC_SUCCESS && registered != GC_DUPLICATE) { test->ok = 0; return NULL; }
+  test->ok = *test->weak_args && !mdk_args_scope_active() &&
+      callback_text(__mdk_apply((long long)(uintptr_t)*test->closure, 0, NULL)) &&
+      !mdk_args_scope_active();
+  if (test->ok) {
+    long long outer_args = args_list("different outer", NULL);
+    struct mdk_args_scope outer;
+    mdk_args_scope_enter(&outer, outer_args);
+    test->ok = callback_text(__mdk_apply((long long)(uintptr_t)*test->closure, 0, NULL)) &&
+        mdk_args_scope_active() && mdk_args(1) == outer_args;
+    mdk_args_scope_leave(&outer);
+    test->ok = test->ok && !mdk_args_scope_active();
+  }
+  if (registered == GC_SUCCESS) GC_unregister_my_thread();
+  return NULL;
+}
+
+static int callback_argument_lifetime(void) {
+  callback_args_test test = {0}; pthread_t thread;
+  test.closure = GC_malloc_uncollectable(sizeof(*test.closure));
+  test.weak_args = GC_malloc_atomic_uncollectable(sizeof(*test.weak_args));
+  if (!test.closure || !test.weak_args) goto fail;
+  *test.closure = NULL; *test.weak_args = NULL;
+  GC_allow_register_threads();
+  if (pthread_create(&thread, NULL, create_argument_callback, &test) != 0 ||
+      pthread_join(thread, NULL) != 0 || !test.ok) goto fail;
+  GC_gcollect();
+  if (pthread_create(&thread, NULL, check_argument_callback, &test) != 0 ||
+      pthread_join(thread, NULL) != 0 || !test.ok) goto fail;
+  GC_unregister_disappearing_link(test.weak_args);
+  GC_free(test.weak_args); GC_free(test.closure);
+  return 1;
+fail:
+  if (test.weak_args) { GC_unregister_disappearing_link(test.weak_args); GC_free(test.weak_args); }
+  if (test.closure) GC_free(test.closure);
+  return 0;
+}
 typedef struct { void **root; int ok; } args_root_test;
 static void *install_argument_handle(void *raw) {
   args_root_test *test = raw;
@@ -398,7 +470,8 @@ done:
 }
 
 int vm_entry_tests(void) {
-  if (!handle_lifetime() || !scalar_boundaries() || !argument_boundaries()) goto failed;
+  if (!handle_lifetime() || !scalar_boundaries() || !argument_boundaries() ||
+      !callback_argument_lifetime()) goto failed;
   long long bytes = fixture(0);
   long long *loaded = (long long *)(uintptr_t)mdk_vm_load_object(bytes, no_args());
   if (loaded[0] != MDK_TAG_OK) goto failed;

@@ -1,4 +1,5 @@
 #include "enter.h"
+#include "closure.h"
 #include "object.h"
 #include "value.h"
 #include "number.h"
@@ -30,6 +31,31 @@ static long long fault_result(const char *phase, const mdk_vm_fault *fault) {
   return error(message);
 }
 
+mdk_vm_word mdk_vm_enter_closure(mdk_vm_word closure, const mdk_vm_word *arguments) {
+  const mdk_vm_program *program;
+  uint32_t target;
+  if (!mdk_vm_closure_target(closure, &program, &target))
+    mdk_panic_source(mdk_runtime_string("invalid VM callback closure"), NULL);
+  mdk_vm_result result = {0};
+  mdk_vm_fault fault;
+  struct mdk_args_scope scope;
+  if (program->arguments) mdk_args_scope_enter(&scope, program->arguments);
+  int ok = mdk_vm_apply(closure, arguments, program->functions[target].arguments,
+                        limits, &result, &fault);
+  if (program->arguments) mdk_args_scope_leave(&scope);
+  if (!ok) {
+    char message[512];
+    snprintf(message, sizeof(message), "VM callback: %s at %u:%zu",
+             fault.reason ? fault.reason : "execution failed", fault.function, fault.offset);
+    mdk_panic_source(mdk_runtime_string(message), NULL);
+  }
+  mdk_vm_word value = result.value;
+  mdk_vm_result_destroy(&result);
+  GC_reachable_here((void *)(uintptr_t)closure);
+  GC_reachable_here((void *)(uintptr_t)value);
+  return value;
+}
+
 long long mdk_vm_load_object(long long bytes, long long arguments) {
   long long *block = mdk_vm_cell(bytes, 2);
   if (!block || block[0] != MDK_BYTEBLOCK_TAG || block[1] < 0 ||
@@ -39,6 +65,7 @@ long long mdk_vm_load_object(long long bytes, long long arguments) {
   mdk_vm_fault fault;
   mdk_vm_program *program = mdk_vm_load(block + 2, (size_t)block[1], &fault);
   if (!program) return fault_result("load", &fault);
+  program->arguments = arguments;
   struct mdk_args_scope scope;
   mdk_args_scope_enter(&scope, arguments);
   int initialized = mdk_vm_initialize(program, limits, &fault);
@@ -192,6 +219,7 @@ long long mdk_vm_execute_reported(long long bytes, long long arguments, long lon
     mdk_vm_program *program = mdk_vm_load(block + 2, (size_t)block[1], &fault);
     if (!program) result = fault_result("load", &fault);
     else {
+      program->arguments = arguments;
       uint32_t selected = (uint32_t)(entry / 2);
       if (selected >= program->function_count) result = error("invalid VM entry");
       else if (selected == program->initializer) result = error("initializer is not a public entry");

@@ -425,7 +425,10 @@ runtimeProgramAbi dir =
   let guarded =
     "#include \"medaka_abi.h\"\nconst long long MDK_PROGRAM_ABI_SYMBOL = MDK_ABI_VERSION;\n"
       ++ entry
-  match (writeFile legacy entry, writeFile current guarded)
+  match (
+    writeFile legacy ("const long long mdk_program_abi_3 = 3;\n" ++ entry),
+    writeFile current guarded,
+  )
     (Err e, _) => fail e
     (_, Err e) => fail e
     (Ok _, Ok _) =>

@@ -413,7 +413,8 @@ void *mdk_alloc_atomic(long long n) {
  * takes AFTER the leading `%clos` word). Field 1 is the native entry and field 2
  * is the C entry `(cw, argv)`, generated for that arity. The emitter
  * calls a closure INLINE (`code_ptr(cw, args...)`) only when it can prove the
- * supplied count equals the runtime arity; otherwise it routes through __mdk_apply.
+ * supplied count equals the runtime arity and the native entry is nonzero;
+ * otherwise it routes through __mdk_apply.
  *
  * A PARTIAL APPLICATION (PAP) is `[ i64 -1 | i64 orig_cw | i64 n_supplied |
  * supplied_args... ]`: the -1 header sentinel (never equals a real supplied count

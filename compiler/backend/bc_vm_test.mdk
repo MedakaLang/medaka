@@ -1,4 +1,6 @@
 import backend.bc_emit.{emitObject}
+import backend.llvm_emit_test_support_test.{llOf}
+import backend.llvm_symbol_names as LN
 import backend.bc_object.{BytecodeObject, FunctionCode, encodeObject}
 import backend.bc_isa.{decodeInstructions}
 import backend.emit_plan.{buildEmitPlan}
@@ -14,10 +16,12 @@ import frontend.parser.{parse, parseLocated}
 import frontend.ast.{Decl(..)}
 import frontend.desugar.{desugarIn}
 import ir.core_ir_lower.{lowerProgramEmitWith}
-import test.{Expectation, expectEqual, expectAll, expectTrue, fail}
+import test.{
+  Expectation, expectEqual, expectAll, expectTrue, expectTextContainsAll, fail
+}
 import test_process.{medakaRoot, boundedVerb, withScratchDir}
 import bytes as B
-import string.{words, toInt, join, contains}
+import string.{words, toInt, join, contains, replace}
 
 runtimeTypeDecl : Decl -> Bool
 runtimeTypeDecl (DData { dataName = name }) =
@@ -97,10 +101,20 @@ runSourceWith environment dir source = do
 
 buildProbe : String -> String -> <Exec, IO> Result String Unit
 buildProbe dir opt =
+  buildProbeSources dir opt (medakaRoot () ++ "/test/vm/probe.c") []
+
+buildProbeSources : String ->
+  String ->
+  String ->
+  List String ->
+  <Exec, IO> Result String Unit
+buildProbeSources dir opt driver extra =
   let root = medakaRoot ()
-  match boundedVerb "sh" [
-    "-c",
-    """
+  match (boundedVerb
+    "sh"
+    ([
+        "-c",
+        """
     if [ -n "${GC_PREFIX:-}" ]; then
       set -- -I"$GC_PREFIX/include" -L"$GC_PREFIX/lib" "$@"
     elif pkg-config --exists bdw-gc 2>/dev/null; then
@@ -110,52 +124,53 @@ buildProbe dir opt =
     fi
     exec clang "$@" -lgc -lm
     """,
-    "vm-probe",
-    "-std=c11",
-    opt,
-    "-pthread",
-    "-I" ++ root ++ "/runtime",
-    root ++ "/test/vm/probe.c",
-    root ++ "/test/vm/object_test.c",
-    root ++ "/test/vm/stack_test.c",
-    root ++ "/test/vm/result_test.c",
-    root ++ "/test/vm/integer_test.c",
-    root ++ "/test/vm/closure_test.c",
-    root ++ "/test/vm/apply_test.c",
-    root ++ "/test/vm/number_test.c",
-    root ++ "/test/vm/dictionary_test.c",
-    root ++ "/test/vm/array_test.c",
-    root ++ "/test/vm/global_test.c",
-    root ++ "/test/vm/constructor_test.c",
-    root ++ "/test/vm/extern_test.c",
-    root ++ "/test/vm/stdin_test.c",
-    root ++ "/test/vm/host_query_test.c",
-    root ++ "/test/vm/debug_hash_test.c",
-    root ++ "/test/vm/byteblock_test.c",
-    root ++ "/test/vm/bit_test.c",
-    root ++ "/test/vm/source_location_test.c",
-    root ++ "/test/vm/json_report_test.c",
-    root ++ "/test/vm/trap_test.c",
-    root ++ "/test/vm/entry_test.c",
-    root ++ "/test/vm/sequence_test.c",
-    root ++ "/test/vm/file_bound_test.c",
-    root ++ "/runtime/vm/interp.c",
-    root ++ "/runtime/vm/link.c",
-    root ++ "/runtime/vm/stack.c",
-    root ++ "/runtime/vm/value.c",
-    root ++ "/runtime/vm/integer.c",
-    root ++ "/runtime/vm/closure.c",
-    root ++ "/runtime/vm/apply.c",
-    root ++ "/runtime/vm/number.c",
-    root ++ "/runtime/vm/dictionary.c",
-    root ++ "/runtime/vm/constructor.c",
-    root ++ "/runtime/vm/externs.c",
-    root ++ "/runtime/vm/enter.c",
-    root ++ "/runtime/medaka_rt.c",
-    root ++ "/runtime/medaka_process.c",
-    "-o",
-    dir ++ "/probe",
-  ]
+        "vm-probe",
+        "-std=c11",
+        opt,
+        "-pthread",
+        "-I" ++ root ++ "/runtime",
+        driver,
+        root ++ "/test/vm/object_test.c",
+        root ++ "/test/vm/stack_test.c",
+        root ++ "/test/vm/result_test.c",
+        root ++ "/test/vm/integer_test.c",
+        root ++ "/test/vm/closure_test.c",
+        root ++ "/test/vm/apply_test.c",
+        root ++ "/test/vm/number_test.c",
+        root ++ "/test/vm/dictionary_test.c",
+        root ++ "/test/vm/array_test.c",
+        root ++ "/test/vm/global_test.c",
+        root ++ "/test/vm/constructor_test.c",
+        root ++ "/test/vm/extern_test.c",
+        root ++ "/test/vm/stdin_test.c",
+        root ++ "/test/vm/host_query_test.c",
+        root ++ "/test/vm/debug_hash_test.c",
+        root ++ "/test/vm/byteblock_test.c",
+        root ++ "/test/vm/bit_test.c",
+        root ++ "/test/vm/source_location_test.c",
+        root ++ "/test/vm/json_report_test.c",
+        root ++ "/test/vm/trap_test.c",
+        root ++ "/test/vm/entry_test.c",
+        root ++ "/test/vm/sequence_test.c",
+        root ++ "/test/vm/file_bound_test.c",
+        root ++ "/runtime/vm/interp.c",
+        root ++ "/runtime/vm/link.c",
+        root ++ "/runtime/vm/stack.c",
+        root ++ "/runtime/vm/value.c",
+        root ++ "/runtime/vm/integer.c",
+        root ++ "/runtime/vm/closure.c",
+        root ++ "/runtime/vm/apply.c",
+        root ++ "/runtime/vm/number.c",
+        root ++ "/runtime/vm/dictionary.c",
+        root ++ "/runtime/vm/constructor.c",
+        root ++ "/runtime/vm/externs.c",
+        root ++ "/runtime/vm/enter.c",
+        root ++ "/runtime/medaka_rt.c",
+        root ++ "/runtime/medaka_process.c",
+        "-o",
+        dir ++ "/probe",
+      ]
+      ++ extra))
     Ok (0, "", "") => Ok ()
     Ok (code, out, err) =>
       Err "VM probe compilation failed (\{code}): \{out}\{err}"
@@ -1151,3 +1166,85 @@ externSuite opt dir = match buildProbe dir opt
 
 test "VM typed native extern calls at O0" = withScratchDir (externSuite "-O0")
 test "VM typed native extern calls at O2" = withScratchDir (externSuite "-O2")
+
+callbackNativeSource : String
+callbackNativeSource =
+  """
+extern arrayMakeWith : Int -> (Int -> a) -> Array a
+nativeInvoke f x = f x
+nativeOver f x y = f x y
+nativePartial f = let g x y = f x y in g 11
+nativeArray f = arrayMakeWith 3 f
+nativeWide f = f 0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31 32
+main = 0
+"""
+
+callbackWrapper : String -> String -> Int -> String
+callbackWrapper name target arity =
+  let params = join ", " (map (i => "i64 %x\{display i}") [0..arity])
+  let symbol = LN.llvmName (LN.LUserFunction target)
+  "define i64 @\{name}(\{params}) {\n  %r = call tailcc i64 @\{symbol}(\{params})\n  ret i64 %r\n}\n"
+
+callbackNativeWrappers : String
+callbackNativeWrappers = join "" [
+  callbackWrapper "native_invoke" "nativeInvoke" 2,
+  callbackWrapper "native_over" "nativeOver" 3,
+  callbackWrapper "native_partial" "nativePartial" 1,
+  callbackWrapper "native_array" "nativeArray" 1,
+  callbackWrapper "native_wide" "nativeWide" 1,
+]
+
+callbackVmSource : String
+callbackVmSource =
+  """
+identity : Int -> Int
+identity x = x
+pair : Int -> Int -> (Int, Int)
+pair x y = (x, y)
+maker : Int -> Int -> (Int, Int)
+maker x = y => (x, y)
+wide : Int -> Int -> Int -> Int -> Int -> Int -> Int -> Int -> Int -> Int -> Int -> Int -> Int -> Int -> Int -> Int -> Int -> Int -> Int -> Int -> Int -> Int -> Int -> Int -> Int -> Int -> Int -> Int -> Int -> Int -> Int -> Int -> Int -> (Int, Int)
+wide a0 a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12 a13 a14 a15 a16 a17 a18 a19 a20 a21 a22 a23 a24 a25 a26 a27 a28 a29 a30 a31 a32 = (a0, a32)
+divide : Int -> Int
+divide x = 1 / x
+walk : Int -> Int
+walk n = if n == 0 then 0 else walk (n - 1)
+main = (identity, pair, maker, wide, divide, walk)
+"""
+
+nativeCallbacks : String ->
+  String ->
+  <Exec, IO, FileRead, FileWrite> Expectation
+nativeCallbacks opt dir =
+  let ir =
+    replace
+        "@mdk_program_main("
+        "@unused_program_main("
+        (llOf callbackNativeSource)
+      ++ callbackNativeWrappers
+  match writeFile (dir ++ "/native.ll") ir
+    Err e => fail e
+    Ok _ => match buildProbeSources dir opt (medakaRoot ()
+      ++ "/test/vm/native_callback_test.c") [
+      "-Wno-override-module",
+      dir ++ "/native.ll",
+    ]
+      Err e => fail e
+      Ok _ => expectAll [
+        expectEqual
+          (Ok (0, "native VM callbacks passed\n", ""))
+          (runSource dir callbackVmSource),
+        match runSourceWith ["MEDAKA_VM_CALLBACK_FAULT=1"] dir callbackVmSource
+          Err e => fail e
+          Ok (code, out, err) => expectAll [
+            expectEqual 1 code,
+            expectEqual "" out,
+            expectTextContainsAll ["E-DIV-ZERO", "division by zero"] err,
+          ],
+      ]
+
+test "native higher-order calls enter VM closures at O0" =
+  withScratchDir (nativeCallbacks "-O0")
+
+test "native higher-order calls enter VM closures at O2" =
+  withScratchDir (nativeCallbacks "-O2")

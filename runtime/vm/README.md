@@ -70,15 +70,28 @@ They compile the C implementation at `-O0` and `-O2`, execute compiler-emitted
 objects, and check malformed inputs, resource bounds and GC rooting. The Makefile
 includes them in the bytecode in-language test target.
 
-VM closures use the ABI3 prefix followed by their program owner, function index
-and flat capture vector. Their native entry is absent; their C vector entry is
-an explicit refusal and a VM discriminator. They must not be passed to native
-exact-call fast paths. This slice does not implement native callbacks. `mdk_vm_apply` is a VM-only C entry
-for exact, partial and over-application; callers retain
-roots for the closure and arguments for the duration of the call. Dynamic calls
-within a program require a closure belonging to that same program. A returned
-closure, including one nested inside an aggregate, retains its code after the
-original program handle is destroyed.
+VM closures use the ABI4 prefix followed by their program owner, function index
+and flat capture vector. The native individual-word entry is zero; guarded native
+call sites select the C vector entry instead. That entry validates the closure,
+executes its function with the language-entry limits, and transfers its result
+back to the native caller. Structural VM faults become runtime panics; language
+traps retain their normal source diagnostics. There is no callback arity cap.
+ABI3 artifacts cannot link with this runtime: their exact-call paths do not
+recognize a zero native entry.
+
+`mdk_vm_apply` remains a VM-only C entry for exact, partial and over-application;
+callers retain roots for the closure and arguments for the duration of the call.
+Dynamic calls within a program require a closure belonging to that same program.
+A returned closure, including one nested inside an aggregate, retains its code
+after the original program handle is destroyed. Native callback entry restores the owning program's argument list when loaded
+through the language entry. Direct C embeddings retain their ambient argument
+scope. Diagnostic scope and file grants remain those of the caller.
+
+This supports native callers entering VM closures. Bytecode still refuses native
+function references and native closure targets; it cannot recursively re-enter
+native user code. Enabling that reverse edge requires a shared continuation and
+resource-accounting design first, so mixed tail recursion cannot grow the C stack
+or renew a VM budget at each crossing.
 
 PAPs copy supplied words into the native `[-1, original closure, count, args...]`
 layout. Reapplication flattens saved arguments before newly supplied arguments.

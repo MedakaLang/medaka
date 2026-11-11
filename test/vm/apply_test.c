@@ -13,7 +13,9 @@
 #include <stdlib.h>
 #include <string.h>
 
-typedef struct { unsigned char data[256]; size_t n; } object;
+extern mdk_vm_word __mdk_apply(mdk_vm_word, mdk_vm_word, const mdk_vm_word *);
+
+typedef struct { unsigned char data[512]; size_t n; } object;
 static void word(object *o, uint32_t v) {
   for (unsigned i = 0; i < 4; ++i) o->data[o->n++] = (unsigned char)(v >> (8 * i));
 }
@@ -28,18 +30,21 @@ static object make_object(void) {
   word(&o, 1); o.data[o.n++] = 'm';
   word(&o, 1); o.data[o.n++] = 0; o.data[o.n++] = 0; word(&o, 42); word(&o, 0);
   word(&o, 2); o.data[o.n++] = 0; word(&o, 1); o.data[o.n++] = 0; word(&o, 2);
-  word(&o, 5);
+  word(&o, 6);
   const unsigned char entry[] = {MDK_BC_CONST, 0, 0, 0, 0, MDK_BC_RETURN};
   const unsigned char tuple[] = {MDK_BC_LOAD_SLOT, 0, 0, 0, 0,
     MDK_BC_LOAD_SLOT, 1, 0, 0, 0, MDK_BC_LOAD_SLOT, 2, 0, 0, 0,
     MDK_BC_TUPLE, 3, 0, 0, 0, MDK_BC_RETURN};
   const unsigned char self[] = {MDK_BC_CLOSURE, 1, 0, 0, 0, 0, 0, 0, 0, MDK_BC_RETURN};
   const unsigned char factory[] = {MDK_BC_CLOSURE, 0, 0, 0, 0, 0, 0, 0, 0, MDK_BC_RETURN};
+  const unsigned char wide[] = {MDK_BC_LOAD_SLOT, 0, 0, 0, 0,
+    MDK_BC_LOAD_SLOT, 32, 0, 0, 0, MDK_BC_TUPLE, 2, 0, 0, 0, MDK_BC_RETURN};
   function(&o, 'e', 0, entry, sizeof(entry));
   function(&o, 't', 3, tuple, sizeof(tuple));
   function(&o, 's', 0, self, sizeof(self));
   function(&o, 'v', 0, entry, sizeof(entry));
   function(&o, 'f', 0, factory, sizeof(factory));
+  function(&o, 'w', 33, wide, sizeof(wide));
   word(&o, 1); o.data[o.n++] = 0; o.data[o.n++] = 0;
   return o;
 }
@@ -169,7 +174,36 @@ int vm_apply_tests(void) {
   mdk_vm_word loop = mdk_vm_closure_new(program, 2, NULL);
   mdk_vm_word scalar = mdk_vm_closure_new(program, 3, NULL);
   mdk_vm_word factory = mdk_vm_closure_new(program, 4, NULL);
-  if (!original || !loop || !scalar || !factory) goto fail;
+  mdk_vm_word wide = mdk_vm_closure_new(program, 5, NULL);
+  if (!original || !loop || !scalar || !factory || !wide) goto fail;
+  /* Native generic apply must enter the VM vector for every application shape. */
+  mdk_vm_word native_exact = __mdk_apply(original, 3, values);
+  GC_gcollect();
+  mdk_vm_word *native_tuple = mdk_vm_cell(native_exact, 4);
+  if (!native_tuple || native_tuple[0] != MDK_TUPLE_TAG || native_tuple[1] != 3 ||
+      native_tuple[2] != 5 || native_tuple[3] != 7) goto fail;
+  GC_reachable_here((void *)(uintptr_t)native_exact);
+  mdk_vm_word vm_pap = mdk_vm_pap(original, 1, values);
+  mdk_vm_word native_from_vm = __mdk_apply(vm_pap, 2, values + 1);
+  native_tuple = mdk_vm_cell(native_from_vm, 4);
+  if (!native_tuple || native_tuple[1] != 3 || native_tuple[2] != 5 || native_tuple[3] != 7) goto fail;
+  mdk_vm_word native_pap = __mdk_apply(original, 1, values);
+  mdk_vm_result native_pap_result = {0};
+  if (!mdk_vm_apply(native_pap, values + 1, 2, limits, &native_pap_result, &fault)) goto fail;
+  native_tuple = mdk_vm_cell(native_pap_result.value, 4);
+  int native_pap_ok = native_tuple && native_tuple[1] == 3 && native_tuple[2] == 5 && native_tuple[3] == 7;
+  mdk_vm_result_destroy(&native_pap_result);
+  if (!native_pap_ok) goto fail;
+  mdk_vm_word native_over = __mdk_apply(factory, 3, values);
+  native_tuple = mdk_vm_cell(native_over, 4);
+  if (!native_tuple || native_tuple[1] != 3 || native_tuple[2] != 5 || native_tuple[3] != 7) goto fail;
+  mdk_vm_word wide_args[33];
+  for (int i = 0; i < 33; ++i) wide_args[i] = 2 * i + 1;
+  mdk_vm_word wide_pap = __mdk_apply(wide, 17, wide_args);
+  mdk_vm_word wide_result = __mdk_apply(wide_pap, 16, wide_args + 17);
+  native_tuple = mdk_vm_cell(wide_result, 3);
+  if (!native_tuple || native_tuple[0] != MDK_TUPLE_TAG || native_tuple[1] != 1 ||
+      native_tuple[2] != 65) goto fail;
   if (!mdk_vm_apply(original, values, 1, limits, &r1, &fault)) goto fail;
   values[0] = 99;
   mdk_vm_word *pap = mdk_vm_cell(r1.value, MDK_PAP_ARGS_SLOT + 1);
