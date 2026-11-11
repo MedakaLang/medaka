@@ -102,7 +102,10 @@ let wroteStderr = false;
 const sink = {
   write(stream, b) {
     if (stream === 'stderr') wroteStderr = true;
-    (stream === 'stdout' ? process.stdout : process.stderr).write(Buffer.from(b).toString('utf8'));
+    // stdout is written as raw bytes: a UTF-8 decode would replace NUL, 0x80 and 0xFF.
+    // Buffer.from copies the view, since an async pipe write may outlive it.
+    if (stream === 'stdout') process.stdout.write(Buffer.from(b));
+    else process.stderr.write(Buffer.from(b).toString('utf8'));
   },
 };
 
