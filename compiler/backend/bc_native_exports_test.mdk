@@ -1,0 +1,145 @@
+import backend.bc_native_exports.{
+  CensusItem(..), censusBlockers, censusItems, nativeNamesOwnedBy, splitCensus
+}
+import frontend.ast.{
+  Addr(..), Lit(..), Pat(..), BinderId(..), noDeclLoc, noBinderId
+}
+import ir.core_ir.{
+  CBind(..), CClause(..), CExpr(..), CImplBody(..), CImplEntry(..),
+  CProgram(..), CallMode(..), CallSite(..), DeclFacts, noDeclFacts, noImplSym
+}
+import support.ordmap.{omEmpty, omInsert}
+import test.{expectEqual}
+import types.symbol_origins.{CoreSymbolOrigins(..), SymbolOrigin(..)}
+
+libs : List String
+libs = ["core", "lib"]
+
+p : String -> Pat
+p name = PVar name noDeclLoc noBinderId
+
+fn : String -> List Pat -> CExpr -> CBind
+fn name pats body = CBind name [CClause pats body] noDeclLoc noBinderId
+
+int : CExpr
+int = CLit (LInt 1)
+
+local : String -> CExpr
+local name = CVar name (ALocal 0 0)
+
+undecided : CallSite
+undecided = CallSite CallDynamic False
+
+-- A library function, a library value, a library function returning a closure
+-- over its parameter (its own frame captures nothing), a binding with no
+-- origin, a user entry that builds a library type, and a lifted local of a
+-- library function and of the user entry.
+idFn : CBind
+idFn = fn "id" [p "x"] (local "x")
+
+answer : CBind
+answer = fn "answer" [] int
+
+reader : CBind
+reader = fn "reader" [p "x"] (CLam [p "y"] (local "x"))
+
+orphan : CBind
+orphan = fn "orphan" [p "x"] (local "x")
+
+entry : CBind
+entry = fn "main" [] (CApp (CVar "Wrap" AGlobal) [int] undecided)
+
+libLift : CBind
+libLift = fn "go$lib$0$lb" [p "x"] (local "x")
+
+userLift : CBind
+userLift = fn "go$main$1$lb" [p "x"] (local "x")
+
+facts : DeclFacts
+facts = { noDeclFacts |
+  factSymbolOrigins = Some CoreSymbolOrigins {
+    functions =
+      fold
+        (acc row => omInsert (fst row) (snd row) acc)
+        omEmpty
+        [
+          ("id", ModuleOrigin "lib" "id"),
+          ("answer", ModuleOrigin "lib" "answer"),
+          ("reader", ModuleOrigin "lib" "reader"),
+          ("main", ModuleOrigin "main" "main"),
+          ("go$lib$0$lb", GeneratedOrigin "lifted-local" ["go$lib$0$lb"]),
+          ("go$main$1$lb", GeneratedOrigin "lifted-local" ["go$main$1$lb"]),
+        ],
+    constructors =
+      omInsert
+        "lib.Box"
+        (omInsert "Wrap" (ModuleOrigin "lib" "Wrap") omEmpty)
+        omEmpty,
+  },
+}
+
+eqInt : CImplEntry
+eqInt =
+  CImplEntry
+    "eq"
+    0
+    2
+    (CImplTagged
+      "Int"
+      "core::Eq|Int|"
+      "core::Eq"
+      noImplSym
+      []
+      [p "a", p "b"]
+      int)
+
+userImpl : CImplEntry
+userImpl =
+  CImplEntry
+    "describe"
+    0
+    1
+    (CImplTagged
+      "lib.Box"
+      "main::Describe|lib.Box|"
+      "main::Describe"
+      noImplSym
+      []
+      [p "a"]
+      int)
+
+program : CProgram
+program =
+  CProgram
+    [idFn, answer, reader, orphan, entry, libLift, userLift]
+    [("Wrap", 1)]
+    [("Wrap", "lib.Box")]
+    [eqInt, userImpl]
+    []
+    facts
+
+test "nativeNamesOwnedBy keeps library functions with arguments and nothing else" =
+  expectEqual
+    ["id", "reader"]
+    (nativeNamesOwnedBy libs facts [
+      idFn, answer, reader, orphan, entry, libLift
+    ])
+
+test "splitCensus counts one item per class on a hand-built program" =
+  expectEqual
+    [("C1", 2), ("C2", 1), ("C3", 1), ("C4", 1), ("C5", 1), ("C6", 1)]
+    (splitCensus libs program)
+
+test "censusItems names an origin-less binding and skips user-owned ones" =
+  expectEqual
+    [("C1", "id"), ("C2", "answer"), ("C1", "reader"), ("C6", "orphan")]
+    (map
+      (item => (item.rule, item.key))
+      (filter
+        (item => item.rule /= "C3" && item.rule /= "C4" && item.rule /= "C5")
+        (censusItems libs program)))
+
+test "censusBlockers reports the library type the entry constructs" =
+  expectEqual
+    [("C5", "lib.Box")]
+    (map (item => (item.rule, item.key)) (censusBlockers libs program))
