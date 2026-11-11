@@ -3190,11 +3190,6 @@ static long long mdk_confine(long long path, long long grant, int entry) {
   return mdk_string_append(msg, mdk_str_cstr("]"));
 }
 
-struct mdk_file_bound {
-  int write;
-  long long grant;
-  struct mdk_file_bound *parent;
-};
 static _Thread_local struct mdk_file_bound *mdk_file_bounds;
 static const long long mdk_file_bound_unit = 1;
 
@@ -3209,17 +3204,32 @@ static int mdk_same_file_grant(long long a, long long b) {
   return 1;
 }
 
+struct mdk_file_bound *mdk_file_bound_checkpoint(void) {
+  return mdk_file_bounds;
+}
+
+int mdk_file_bound_push(struct mdk_file_bound *storage, int write, long long grant) {
+  if (grant == mdk_nil()) return 0;
+  for (struct mdk_file_bound *b = mdk_file_bounds; b; b = b->parent)
+    if (b->write == write && mdk_same_file_grant(b->grant, grant))
+      return 0;
+  *storage = (struct mdk_file_bound){write, grant, mdk_file_bounds};
+  mdk_file_bounds = storage;
+  return 1;
+}
+
+void mdk_file_bound_restore(struct mdk_file_bound *checkpoint) {
+  mdk_file_bounds = checkpoint;
+}
+
 long long mdk_with_file_bound(long long write, long long grant, long long thunk) {
   /* Re-entering an existing bound adds no restriction. This return stays a
    * tail call, so a recursive bounded function does not accumulate frames. */
-  if (grant == mdk_nil()) return __mdk_apply(thunk, 1, &mdk_file_bound_unit);
-  for (struct mdk_file_bound *b = mdk_file_bounds; b; b = b->parent)
-    if (b->write == write && mdk_same_file_grant(b->grant, grant))
-      return __mdk_apply(thunk, 1, &mdk_file_bound_unit);
-  struct mdk_file_bound frame = {(int)write, grant, mdk_file_bounds};
-  mdk_file_bounds = &frame;
+  struct mdk_file_bound frame;
+  if (!mdk_file_bound_push(&frame, (int)write, grant))
+    return __mdk_apply(thunk, 1, &mdk_file_bound_unit);
   long long result = __mdk_apply(thunk, 1, &mdk_file_bound_unit);
-  mdk_file_bounds = frame.parent;
+  mdk_file_bound_restore(frame.parent);
   return result;
 }
 

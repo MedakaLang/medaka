@@ -98,6 +98,16 @@ continuations count toward the same instruction, frame and word limits. Empty
 arrays do not invoke the callback. Allocation uses the native array helper's
 length and overflow checks.
 
+Declared file bounds invoke their Unit thunk through VM continuations. Scope
+records have stable GC-managed addresses and scanned stack roots; normal return
+restores the parent scope, and recoverable VM faults restore the invocation's
+entry checkpoint before releasing its stack. Outer native scopes therefore remain
+active across VM calls. Read and write bounds remain separate, nested bounds
+intersect, and empty or repeated equal grants add no scope. Tail calls through
+an existing bound reuse the current frame. Grants must be finite proper lists of
+validated Strings before entering the native authority machinery. These scope
+instructions do not themselves admit file-operation externs or select host grants.
+
 Module globals live in scanned program-owned cells. Loading validates their names,
 references and initializer without executing it. `mdk_vm_initialize` runs the
 closed initializer under its own caller-supplied limits, in the emitted dependency

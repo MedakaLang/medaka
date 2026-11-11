@@ -28,13 +28,7 @@ static int mdk_vm_native_array(mdk_vm_word value, int characters) {
 }
 
 static int mdk_vm_native_list(mdk_vm_word value, int strings) {
-  if (!mdk_vm_list(value)) return 0;
-  if (strings) while (value != MDK_TAG_NIL * 2 + 1) {
-    const mdk_vm_word *cell = (const mdk_vm_word *)(uintptr_t)value;
-    if (!mdk_vm_string(cell[1])) return 0;
-    value = cell[2];
-  }
-  return 1;
+  return strings ? mdk_vm_string_list(value) : mdk_vm_list(value);
 }
 
 static int mdk_vm_native_word(mdk_vm_word value, const char *head) {
