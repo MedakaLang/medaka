@@ -1,3 +1,4 @@
+accOracleOf : CrossRun -> List Decl -> OracleAcc
 blankModuleCtx : GraphCtx -> String -> ModuleCtx
 builtinCtors : Map String Scheme
 callUOblsWindow : ModuleCtx -> Int -> List UObligation
@@ -49,6 +50,7 @@ refFrom : Bool -> Ref a -> Ref a
 renderEvidenceBinder : GraphCtx -> EvidenceBinderId -> String
 sameSpan : Option Loc -> Option Loc -> Bool
 seedCheckRun : List Decl -> CheckRunSeed
+seedCheckRunOver : CrossRun -> List Decl -> List Decl -> CheckRunSeed
 wAll : Windowed a -> List a
 wMark : Windowed a -> Int
 wNew : Unit -> Windowed a

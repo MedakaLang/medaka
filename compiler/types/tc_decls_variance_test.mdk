@@ -6,9 +6,11 @@
 -- published as covariant, so no chain row can observe `PPhantom`.  The chain publishes what
 -- a LATER module reads, so its declarations are `export data` (a private one is dropped).
 
-import list.{lookup}
+import list.{get, lookup}
 import test.{expectAll, expectEqual}
-import frontend.ast.{Decl(..), tabKeyName}
+import frontend.ast.{
+  Decl(..), Ns(..), TabKey(..), TyConOrigin(..), tabKeyName, tabKeyOf
+}
 import frontend.parser.{parse}
 import support.ordmap.{omEmpty}
 import types.tc_decls_variance.{
@@ -16,8 +18,15 @@ import types.tc_decls_variance.{
   inferParamPolarities,
   recordParamPolarities,
 }
+import types.invocation_basis.{
+  paramPolaritiesByName,
+  paramPolaritiesIn,
+  pushPolarityEntries,
+  pushPolarityEntry,
+  setPolarityTable,
+}
 import types.tc_state.{blankModuleCtx, probeGraphCtx}
-import types.tc_types.{DeclEnvModule(..), Polarity(..)}
+import types.tc_types.{DeclEnvModule(..), ModuleCtx(..), Polarity(..)}
 
 polName : Polarity -> String
 polName PCo = "co"
@@ -182,3 +191,71 @@ test "a private datatype never reaches a later reader's table" =
     (lookup
       "Hidden"
       (chainRows [moduleOf 1 "data Hidden a = Hidden (a -> Int)"]))
+
+-- ── the name index beside the table ───────────────────────────────────────
+
+polKeys : List TabKey
+polKeys = [
+  tabKeyOf NsType (OriginModule "a") "T",
+  tabKeyOf NsType (OriginModule "b") "T",
+  tabKeyOf NsType (OriginModule "a") "U",
+  TkBare NsType "T",
+  tabKeyOf NsType OriginBuiltin "Ref",
+  tabKeyOf NsType OriginBuiltin "Array",
+  tabKeyOf NsType OriginBuiltin "Missing",
+]
+
+polEntry : Int -> Polarity -> (TabKey, List Polarity)
+polEntry i p = (polKey i, [p])
+
+polKey : Int -> TabKey
+polKey i =
+  optionOrElse (_ => tabKeyOf NsType OriginBuiltin "Missing") (get i polKeys)
+
+-- Each probe key's answer through the index and through the list, as strings.
+polAnswers : ModuleCtx -> List (Option (List String), Option (List String))
+polAnswers m =
+  map
+    (k => (
+      map
+        (map polName)
+        (paramPolaritiesByName m.mcCells.dataParamPolarityIdxRef.value k),
+      map
+        (map polName)
+        (paramPolaritiesIn m.mcCells.dataParamPolarityRef.value k),
+    ))
+    polKeys
+
+viaIndex : ModuleCtx -> Int -> Option (List String)
+viaIndex m i =
+  map
+    (map polName)
+    (paramPolaritiesByName m.mcCells.dataParamPolarityIdxRef.value (polKey i))
+
+disagreements : ModuleCtx -> List (Option (List String), Option (List String))
+disagreements m = filter (a => fst a /= snd a) (polAnswers m)
+
+test "the polarity name index answers as the table list does after every writer" =
+  let m = blankModuleCtx (probeGraphCtx ()) "probe"
+  let start = disagreements m
+  setPolarityTable m [
+    polEntry 0 PCo,
+    polEntry 1 PInv,
+    polEntry 0 PContra,
+    polEntry 3 PCo,
+  ]
+  let afterSet = disagreements m
+  pushPolarityEntry m (polEntry 0 PPhantom)
+  let afterPush = disagreements m
+  pushPolarityEntries m [polEntry 1 PCo, polEntry 2 PInv, polEntry 1 PContra]
+  let afterPushes = disagreements m
+  expectAll
+    [
+      expectEqual [] (start ++ afterSet ++ afterPush ++ afterPushes),
+      -- the newest push shadows, and the first of a pushed run answers
+      expectEqual (Some ["phantom"]) (viaIndex m 0),
+      expectEqual (Some ["co"]) (viaIndex m 1),
+      -- the two mutable primitives are invariant with no table row
+      expectEqual (Some ["inv"]) (viaIndex m 4),
+      expectEqual None (viaIndex m 6),
+    ]
