@@ -72,9 +72,10 @@ writeEach ((path, text) :: rest) = match writeText path text
 -- including) the next line that starts with `to`.
 export
 between : String -> String -> List String -> List String
-between _ _ [] = []
-between from to (l :: rest) =
-  if startsWith from l then untilLine to rest else between from to rest
+between from to = go
+  where
+    go [] = []
+    go (l :: rest) = if startsWith from l then untilLine to rest else go rest
 
 untilLine : String -> List String -> List String
 untilLine _ [] = []
