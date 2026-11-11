@@ -1,0 +1,15 @@
+build toolchain: Debian clang version 21.1.8 (++20251221033036+2078da43e25a-1~exp1~20251221153213.50) (3a7eef4d0ac9e70b917b2da7d56ae9fe83006eb934b1ab9989b5bf412be617c0)
+  build cache: no entry for emitter-3d1b22219d502ba7c5c2c62344800b47bd380c2d74fa5bff6a2ef7d090f354af--O1-plain-gcstatic-3a7eef4d0ac9e70b917b2da7d56ae9fe83006eb934b1ab9989b5bf412be617c0 yet — building for real.
+stage A: emitter source or toolchain changed since this emitter was built — rebuilding emitter from current source ...
+stage A: plain clang -O1 link (parallel codegen disabled or its LLVM tools not found) -> /root/medaka/.claude/worktrees/agent-ab0bb23048d9c26ea/medaka_emitter ...
+stage A: link done (plain, 47s).
+stage A: rebuilt /root/medaka/.claude/worktrees/agent-ab0bb23048d9c26ea/medaka_emitter from current source (plain, 79s for emit + link).
+  build cache: stored emitter-3d1b22219d502ba7c5c2c62344800b47bd380c2d74fa5bff6a2ef7d090f354af--O1-plain-gcstatic-3a7eef4d0ac9e70b917b2da7d56ae9fe83006eb934b1ab9989b5bf412be617c0.
+  build cache: no entry for medaka-ff3e5930503de0a9d5f6668053ff899c5575a7ade6f40bd3644b7255dfdc20a5-41a6d7fa864407207876105ba16dc3a8efc034a1a22abc1d51104b4f6368f1c0--O1-plain-gcstatic-e009ada06-dirty-2026-11-11 yet — building for real.
+stage B: medaka_emitter -> medaka_cli.ll ...
+stage B: plain clang(medaka_cli.ll, -O1) link (parallel codegen disabled or its LLVM tools not found) -> /root/medaka/.claude/worktrees/agent-ab0bb23048d9c26ea/medaka ...
+stage B: link done (plain, 94s).
+stage B: built /root/medaka/.claude/worktrees/agent-ab0bb23048d9c26ea/medaka (plain, 154s for emit + link).
+  build cache: stored medaka-ff3e5930503de0a9d5f6668053ff899c5575a7ade6f40bd3644b7255dfdc20a5-41a6d7fa864407207876105ba16dc3a8efc034a1a22abc1d51104b4f6368f1c0--O1-plain-gcstatic-e009ada06-dirty-2026-11-11.
+
+BUILT /root/medaka/.claude/worktrees/agent-ab0bb23048d9c26ea/medaka
