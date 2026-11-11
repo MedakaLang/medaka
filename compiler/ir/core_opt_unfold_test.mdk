@@ -111,6 +111,11 @@ expectCase before after out (gotBefore, gotAfter, outBefore, outAfter) = expectA
     labelFail "interpreter after" (expectEqual out outAfter),
   ]
 
+-- A binding that the pass leaves alone is its own expected output.
+export
+expectKept : String -> String -> (String, String, String, String) -> Expectation
+expectKept before out = expectCase before before out
+
 -- `fromInt` at a given instance, as the dump prints the occurrence.
 fromIntAt : String -> String
 fromIntAt inst =

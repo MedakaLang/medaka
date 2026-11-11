@@ -243,6 +243,7 @@ import ir.extern_types.{ExternDeclFact(..)}
 import ir.extern_lower.{externRuntimeKey}
 import types.runtime_abi_types.{CallableShape(..)}
 import ir.core_ir.{
+  i31Bound,
   CProgram(..),
   DeclFacts(..),
   noDeclFacts,
@@ -1671,7 +1672,7 @@ staticOpOk ins =
     || ins == "ref.i31"
     || startsWith "struct.new " ins
     || startsWith "array.new_fixed " ins
-    || startsWith "global.get $g.const." ins
+    || startsWith ("global.get $" ++ WN.constGlobalPrefix) ins
 
 -- A `CStatic` root: when every instruction of its emission is a constant expression,
 -- one immutable global built at instantiation and a `global.get` here (the initializer
@@ -4567,7 +4568,7 @@ emitLitRef : Prog -> Lit -> List String
 emitLitRef prog (LInt n) =
   -- layer-17 §2.1: in-range Ints stay i31 immediates (byte-identical to before);
   -- literals outside ±2^30 box into $boxint via the i64 seam so they don't truncate.
-  if n >= 0 - 1073741824 && n < 1073741824 then
+  if n >= 0 - i31Bound && n < i31Bound then
     ["i32.const " ++ intToString n, "ref.i31"]
   else
     ["i64.const " ++ intToString n, boxIntW prog]

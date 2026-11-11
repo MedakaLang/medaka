@@ -1,5 +1,5 @@
 # META
-source_lines=199
+source_lines=205
 stages=DESUGAR,MARK
 # SOURCE
 import support.symbol_encoding.{encodeComponent}
@@ -174,6 +174,12 @@ wasmFamily W7Aexbits = "aexbits"
 wasmFamily W7Rub = "rub"
 wasmFamily W7Divr = "divr"
 
+-- The name prefix of every hoisted constant global; the Wasm emitter recognises a
+-- read of one by it.
+export
+constGlobalPrefix : String
+constGlobalPrefix = "g.const."
+
 export
 wasmName : WasmName -> String
 wasmName (WUserFunction name) = "f.user." ++ encodeComponent name
@@ -190,7 +196,7 @@ wasmName (WSyntheticLocal family ordinal) =
   "s.\{wasmFamily family}.\{intToString ordinal}"
 wasmName (WJSImport name) = "f.js.import." ++ encodeComponent name
 wasmName (WJSWrapper name) = "f.js.wrapper." ++ encodeComponent name
-wasmName (WConstGlobal i) = "g.const." ++ intToString i
+wasmName (WConstGlobal i) = constGlobalPrefix ++ intToString i
 wasmName (WDispatchHead root) = "g.dispatch.head." ++ encodeComponent root
 wasmName (WDispatchDest root) = "g.dispatch.dest." ++ encodeComponent root
 wasmName (WDispatchFirst root) = "g.dispatch.first." ++ encodeComponent root
@@ -280,6 +286,8 @@ wasmName (WLabelBranch family depth ordinal) =
 (DFunDef false "wasmFamily" ((PCon "W7Aexbits")) (ELit (LString "aexbits")))
 (DFunDef false "wasmFamily" ((PCon "W7Rub")) (ELit (LString "rub")))
 (DFunDef false "wasmFamily" ((PCon "W7Divr")) (ELit (LString "divr")))
+(DTypeSig true "constGlobalPrefix" (TyCon "String"))
+(DFunDef false "constGlobalPrefix" () (ELit (LString "g.const.")))
 (DTypeSig true "wasmName" (TyFun (TyCon "WasmName") (TyCon "String")))
 (DFunDef false "wasmName" ((PCon "WUserFunction" (PVar "name"))) (EBinOp "++" (ELit (LString "f.user.")) (EApp (EVar "encodeComponent") (EVar "name"))))
 (DFunDef false "wasmName" ((PCon "WUserGlobal" (PVar "name"))) (EBinOp "++" (ELit (LString "g.user.")) (EApp (EVar "encodeComponent") (EVar "name"))))
@@ -291,7 +299,7 @@ wasmName (WLabelBranch family depth ordinal) =
 (DFunDef false "wasmName" ((PCon "WSyntheticLocal" (PVar "family") (PVar "ordinal"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "s.")) (EApp (EVar "$core.display") (EApp (EVar "wasmFamily") (EVar "family")))) (ELit (LString "."))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "ordinal")))) (ELit (LString ""))))
 (DFunDef false "wasmName" ((PCon "WJSImport" (PVar "name"))) (EBinOp "++" (ELit (LString "f.js.import.")) (EApp (EVar "encodeComponent") (EVar "name"))))
 (DFunDef false "wasmName" ((PCon "WJSWrapper" (PVar "name"))) (EBinOp "++" (ELit (LString "f.js.wrapper.")) (EApp (EVar "encodeComponent") (EVar "name"))))
-(DFunDef false "wasmName" ((PCon "WConstGlobal" (PVar "i"))) (EBinOp "++" (ELit (LString "g.const.")) (EApp (EVar "intToString") (EVar "i"))))
+(DFunDef false "wasmName" ((PCon "WConstGlobal" (PVar "i"))) (EBinOp "++" (EVar "constGlobalPrefix") (EApp (EVar "intToString") (EVar "i"))))
 (DFunDef false "wasmName" ((PCon "WDispatchHead" (PVar "root"))) (EBinOp "++" (ELit (LString "g.dispatch.head.")) (EApp (EVar "encodeComponent") (EVar "root"))))
 (DFunDef false "wasmName" ((PCon "WDispatchDest" (PVar "root"))) (EBinOp "++" (ELit (LString "g.dispatch.dest.")) (EApp (EVar "encodeComponent") (EVar "root"))))
 (DFunDef false "wasmName" ((PCon "WDispatchFirst" (PVar "root"))) (EBinOp "++" (ELit (LString "g.dispatch.first.")) (EApp (EVar "encodeComponent") (EVar "root"))))
@@ -378,6 +386,8 @@ wasmName (WLabelBranch family depth ordinal) =
 (DFunDef false "wasmFamily" ((PCon "W7Aexbits")) (ELit (LString "aexbits")))
 (DFunDef false "wasmFamily" ((PCon "W7Rub")) (ELit (LString "rub")))
 (DFunDef false "wasmFamily" ((PCon "W7Divr")) (ELit (LString "divr")))
+(DTypeSig true "constGlobalPrefix" (TyCon "String"))
+(DFunDef false "constGlobalPrefix" () (ELit (LString "g.const.")))
 (DTypeSig true "wasmName" (TyFun (TyCon "WasmName") (TyCon "String")))
 (DFunDef false "wasmName" ((PCon "WUserFunction" (PVar "name"))) (EBinOp "++" (ELit (LString "f.user.")) (EApp (EVar "encodeComponent") (EVar "name"))))
 (DFunDef false "wasmName" ((PCon "WUserGlobal" (PVar "name"))) (EBinOp "++" (ELit (LString "g.user.")) (EApp (EVar "encodeComponent") (EVar "name"))))
@@ -389,7 +399,7 @@ wasmName (WLabelBranch family depth ordinal) =
 (DFunDef false "wasmName" ((PCon "WSyntheticLocal" (PVar "family") (PVar "ordinal"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "s.")) (EApp (EVar "$core.display") (EApp (EVar "wasmFamily") (EVar "family")))) (ELit (LString "."))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "ordinal")))) (ELit (LString ""))))
 (DFunDef false "wasmName" ((PCon "WJSImport" (PVar "name"))) (EBinOp "++" (ELit (LString "f.js.import.")) (EApp (EVar "encodeComponent") (EVar "name"))))
 (DFunDef false "wasmName" ((PCon "WJSWrapper" (PVar "name"))) (EBinOp "++" (ELit (LString "f.js.wrapper.")) (EApp (EVar "encodeComponent") (EVar "name"))))
-(DFunDef false "wasmName" ((PCon "WConstGlobal" (PVar "i"))) (EBinOp "++" (ELit (LString "g.const.")) (EApp (EVar "intToString") (EVar "i"))))
+(DFunDef false "wasmName" ((PCon "WConstGlobal" (PVar "i"))) (EBinOp "++" (EVar "constGlobalPrefix") (EApp (EVar "intToString") (EVar "i"))))
 (DFunDef false "wasmName" ((PCon "WDispatchHead" (PVar "root"))) (EBinOp "++" (ELit (LString "g.dispatch.head.")) (EApp (EVar "encodeComponent") (EVar "root"))))
 (DFunDef false "wasmName" ((PCon "WDispatchDest" (PVar "root"))) (EBinOp "++" (ELit (LString "g.dispatch.dest.")) (EApp (EVar "encodeComponent") (EVar "root"))))
 (DFunDef false "wasmName" ((PCon "WDispatchFirst" (PVar "root"))) (EBinOp "++" (ELit (LString "g.dispatch.first.")) (EApp (EVar "encodeComponent") (EVar "root"))))

@@ -1,4 +1,4 @@
-import test.{Expectation, expectEqual, expectTrue}
+import test.{expectEqual, expectTrue}
 import frontend.ast.{Addr(..), Lit(..), Route(..)}
 import ir.constructor_facts.{ConstructorFacts, planConstructors}
 import ir.core_ir.{
@@ -16,7 +16,9 @@ import ir.core_ir_sexp.{cexprSexp, cprogramToSexp, defaultSexpMode}
 import ir.core_ir_sexp_parse.{parseCProgram}
 import ir.core_opt_static.{isStaticData, markStaticData}
 import ir.core_opt_unfold.{inlineTrivialCalls}
-import ir.core_opt_unfold_test.{expectCase, loweredWith, passCaseWith}
+import ir.core_opt_unfold_test.{
+  expectCase, expectKept, loweredWith, passCaseWith
+}
 import support.ordmap.{omEmpty}
 import support.util.{joinWith}
 -- Sibling test module for `compiler/ir/core_opt_static.mdk` ([P-TEST-SIBLING]).
@@ -44,10 +46,6 @@ mark p = markStaticData (planConstructors p) p
 passCase : String -> String -> (String, String, String, String)
 passCase =
   passCaseWith prelude (_ _ p => inlineTrivialCalls [] p) (_ _ p => mark p)
-
--- A binding that the pass leaves alone is its own expected output.
-expectKept : String -> String -> (String, String, String, String) -> Expectation
-expectKept before out = expectCase before before out
 
 lit : Int -> String
 lit n = "(CLit (LInt \{n}))"
@@ -319,11 +317,14 @@ markExpr body =
       noDeclFacts
   match mark prog
     CProgram [CBind _ [CClause _ out] _ _] _ _ _ _ _ => out
-    _ => body
+    _ => panic "markExpr: the marked program lost its one-binding shape"
 
 -- The facts and the marked program of `f () = Some 5`.
 sample : CProgram
-sample = loweredWith prelude "f () = Some 5\nmain = f ()"
+sample = loweredWith prelude """
+f () = Some 5
+main = f ()
+"""
 
 sampleFacts : ConstructorFacts
 sampleFacts = planConstructors sample

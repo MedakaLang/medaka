@@ -1,5 +1,5 @@
 # META
-source_lines=779
+source_lines=792
 stages=DESUGAR,MARK
 # SOURCE
 import types.symbol_origins.{CoreSymbolOrigins, SymbolOrigin(..)}
@@ -584,6 +584,19 @@ obviousRuntimeType (CList _) = Some RTCon
 obviousRuntimeType (CStatic e) = obviousRuntimeType e
 obviousRuntimeType _ = None
 
+-- The expression a `CStatic` marks; any other expression as it is.
+export
+unwrapStatic : CExpr -> CExpr
+unwrapStatic (CStatic e) = e
+unwrapStatic e = e
+
+-- An Int in [-i31Bound, i31Bound) is an unboxed Wasm i31 immediate; one
+-- outside it boxes.  The Wasm backend's literal emission and the static-data
+-- marker both depend on this range, so they must agree on it.
+export
+i31Bound : Int
+i31Bound = 1073741824
+
 export
 litRuntimeType : Lit -> RuntimeType
 litRuntimeType (LInt _) = RTInt
@@ -884,6 +897,11 @@ mapStmtBinders f (CSAssign x e) = CSAssign x (mapExprBinders f e)
 (DFunDef false "obviousRuntimeType" ((PCon "CList" PWild)) (EApp (EVar "Some") (EVar "RTCon")))
 (DFunDef false "obviousRuntimeType" ((PCon "CStatic" (PVar "e"))) (EApp (EVar "obviousRuntimeType") (EVar "e")))
 (DFunDef false "obviousRuntimeType" (PWild) (EVar "None"))
+(DTypeSig true "unwrapStatic" (TyFun (TyCon "CExpr") (TyCon "CExpr")))
+(DFunDef false "unwrapStatic" ((PCon "CStatic" (PVar "e"))) (EVar "e"))
+(DFunDef false "unwrapStatic" ((PVar "e")) (EVar "e"))
+(DTypeSig true "i31Bound" (TyCon "Int"))
+(DFunDef false "i31Bound" () (ELit (LInt 1073741824)))
 (DTypeSig true "litRuntimeType" (TyFun (TyCon "Lit") (TyCon "RuntimeType")))
 (DFunDef false "litRuntimeType" ((PCon "LInt" PWild)) (EVar "RTInt"))
 (DFunDef false "litRuntimeType" ((PCon "LFloat" PWild)) (EVar "RTFloat"))
@@ -1066,6 +1084,11 @@ mapStmtBinders f (CSAssign x e) = CSAssign x (mapExprBinders f e)
 (DFunDef false "obviousRuntimeType" ((PCon "CList" PWild)) (EApp (EVar "Some") (EVar "RTCon")))
 (DFunDef false "obviousRuntimeType" ((PCon "CStatic" (PVar "e"))) (EApp (EVar "obviousRuntimeType") (EVar "e")))
 (DFunDef false "obviousRuntimeType" (PWild) (EVar "None"))
+(DTypeSig true "unwrapStatic" (TyFun (TyCon "CExpr") (TyCon "CExpr")))
+(DFunDef false "unwrapStatic" ((PCon "CStatic" (PVar "e"))) (EVar "e"))
+(DFunDef false "unwrapStatic" ((PVar "e")) (EVar "e"))
+(DTypeSig true "i31Bound" (TyCon "Int"))
+(DFunDef false "i31Bound" () (ELit (LInt 1073741824)))
 (DTypeSig true "litRuntimeType" (TyFun (TyCon "Lit") (TyCon "RuntimeType")))
 (DFunDef false "litRuntimeType" ((PCon "LInt" PWild)) (EVar "RTInt"))
 (DFunDef false "litRuntimeType" ((PCon "LFloat" PWild)) (EVar "RTFloat"))

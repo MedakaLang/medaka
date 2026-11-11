@@ -337,6 +337,14 @@ archive/linux-spike/spike         D0 Linux native-build spike (Docker). A histor
 archive/linux-spike/experiment    characterizes the Linux emitter stack overflow. An experiment.
 archive/linux-spike/bt            backtrace helper for the spike above.
 archive/linux-spike/run           driver for the three spike scripts above.
+archive/perf/2026-11-11-static-data.s7Kq2d/callgrind_arms              callgrind instruction counts per build arm.
+archive/perf/2026-11-11-static-data.s7Kq2d/cells_arms                  counts static cells per build arm.
+archive/perf/2026-11-11-static-data.s7Kq2d/check_arms                  times `medaka check` per arm.
+archive/perf/2026-11-11-static-data.s7Kq2d/cli_build                   times `medaka build` per arm.
+archive/perf/2026-11-11-static-data.s7Kq2d/emit_ir_with                emits IR with the pass on or off.
+archive/perf/2026-11-11-static-data.s7Kq2d/emitter_cpu                 measures emitter CPU time.
+archive/perf/2026-11-11-static-data.s7Kq2d/global_rhs_count            counts global right-hand sides in emitted IR.
+archive/perf/2026-11-11-static-data.s7Kq2d/wasm_arms                   measures Wasm output per arm.
 editors/install-vscode         installs the VS Code extension. A dev-setup action.
 scripts/ops/provision                  provisions a build box. A dev-setup action.
 scripts/ci_shard_cost          derives ci.yml's per-job wall-clock table from recent green

@@ -1,5 +1,5 @@
 # META
-source_lines=1827
+source_lines=1823
 stages=DESUGAR,MARK
 # SOURCE
 import backend.package_identity.{validateIdentityPlan, renderIdentityDefect}
@@ -85,6 +85,7 @@ import ir.extern_types.{ExternDeclFact(..), ExternUse(..)}
 import ir.extern_uses.{collectExternUses}
 import ir.extern_lower.{externRuntimeKey}
 import ir.core_ir.{
+  unwrapStatic,
   CExpr(..),
   CField(..),
   CArm(..),
@@ -1758,11 +1759,6 @@ stampFault rows ctors arities rhs x (BinderId _ n) =
           Some
             "\{x} is stamped \{runtimeTypeName row.brType} but is bound to \{shapeName shape}"
 
--- The expression a `CStatic` marks; any other expression as it is.
-unwrapStatic : CExpr -> CExpr
-unwrapStatic (CStatic e) = e
-unwrapStatic e = e
-
 -- What a `let` right-hand side is, where that fixes what its binder holds.
 data BoundShape = BoundLit RuntimeType | BoundInt | BoundCell
 
@@ -1841,7 +1837,7 @@ validatePhysicalDemand _ _ _ = []
 (DUse false (UseGroup ("ir" "extern_types") ((mem "ExternDeclFact" true) (mem "ExternUse" true))))
 (DUse false (UseGroup ("ir" "extern_uses") ((mem "collectExternUses" false))))
 (DUse false (UseGroup ("ir" "extern_lower") ((mem "externRuntimeKey" false))))
-(DUse false (UseGroup ("ir" "core_ir") ((mem "CExpr" true) (mem "CField" true) (mem "CArm" true) (mem "CGuard" true) (mem "CStmt" true) (mem "CBind" true) (mem "CClause" true) (mem "CImplEntry" true) (mem "CImplBody" true) (mem "ImplSym" true) (mem "MethodEvidence" true) (mem "CProgram" true) (mem "DeclFacts" true) (mem "MethodResultFact" true) (mem "CallMode" true) (mem "CallSite" true) (mem "noDeclFacts" false) (mem "givenNames" false) (mem "mapProgramBinders" false) (mem "BinderSite" true) (mem "litRuntimeType" false) (mem "leadingDictParams" false) (mem "ifaceMethodArityKey" false))))
+(DUse false (UseGroup ("ir" "core_ir") ((mem "unwrapStatic" false) (mem "CExpr" true) (mem "CField" true) (mem "CArm" true) (mem "CGuard" true) (mem "CStmt" true) (mem "CBind" true) (mem "CClause" true) (mem "CImplEntry" true) (mem "CImplBody" true) (mem "ImplSym" true) (mem "MethodEvidence" true) (mem "CProgram" true) (mem "DeclFacts" true) (mem "MethodResultFact" true) (mem "CallMode" true) (mem "CallSite" true) (mem "noDeclFacts" false) (mem "givenNames" false) (mem "mapProgramBinders" false) (mem "BinderSite" true) (mem "litRuntimeType" false) (mem "leadingDictParams" false) (mem "ifaceMethodArityKey" false))))
 (DUse false (UseGroup ("types" "runtime_types") ((mem "BinderRow" true) (mem "RuntimeType" true) (mem "binderOrdinal" false) (mem "runtimeTypeName" false))))
 (DUse false (UseAlias ("map") "BM"))
 (DUse false (UseGroup ("ir" "core_ir_lower") ((mem "ArityEnv" false) (mem "CallScope" false) (mem "bindGroupScope" false) (mem "bindLetScope" false) (mem "bindPatScope" false) (mem "bindPatsScope" false) (mem "callModeFor" false) (mem "definedArityOf" false) (mem "entryArityRow" false) (mem "programArities" false) (mem "ifaceWordOfKey" false))))
@@ -2294,9 +2290,6 @@ validatePhysicalDemand _ _ _ = []
 (DFunDef false "returnFault" ((PVar "rows") (PVar "x") (PCon "BinderId" PWild (PVar "n"))) (EIf (EBinOp "<" (EVar "n") (ELit (LInt 0))) (EApp (EVar "Some") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "x"))) (ELit (LString " has no id, so no return type")))) (EMatch (EApp (EApp (EVar "BM.get") (EVar "n")) (EVar "rows")) (arm (PCon "None") () (EApp (EVar "Some") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "x"))) (ELit (LString " has no stamped type"))))) (arm (PCon "Some" (PVar "row")) () (EMatch (EFieldAccess (EVar "row") "brReturns") (arm (PCon "None") () (EApp (EVar "Some") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "x"))) (ELit (LString " has no return type"))))) (arm (PCon "Some" PWild) () (EVar "None")))))))
 (DTypeSig false "stampFault" (TyFun (TyApp (TyApp (TyCon "BM.Map") (TyCon "Int")) (TyCon "BinderRow")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "String")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Int")) (TyFun (TyApp (TyCon "Option") (TyCon "CExpr")) (TyFun (TyCon "String") (TyFun (TyCon "BinderId") (TyApp (TyCon "Option") (TyCon "String")))))))))
 (DFunDef false "stampFault" ((PVar "rows") (PVar "ctors") (PVar "arities") (PVar "rhs") (PVar "x") (PCon "BinderId" PWild (PVar "n"))) (EIf (EBinOp "<" (EVar "n") (ELit (LInt 0))) (EApp (EVar "Some") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "x"))) (ELit (LString " has no id, so no stamped type")))) (EMatch (EApp (EApp (EVar "BM.get") (EVar "n")) (EVar "rows")) (arm (PCon "None") () (EApp (EVar "Some") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "x"))) (ELit (LString " has no stamped type"))))) (arm (PCon "Some" (PVar "row")) () (EApp (EApp (EVar "$core.andThen") (EVar "rhs")) (ELam ((PVar "e")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "boundShape") (EVar "ctors")) (EVar "arities")) (EApp (EVar "unwrapStatic") (EVar "e")))) (ELam ((PVar "shape")) (EIf (EApp (EApp (EVar "stampAllows") (EVar "shape")) (EFieldAccess (EVar "row") "brType")) (EVar "None") (EApp (EVar "Some") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "x"))) (ELit (LString " is stamped "))) (EApp (EVar "$core.display") (EApp (EVar "runtimeTypeName") (EFieldAccess (EVar "row") "brType")))) (ELit (LString " but is bound to "))) (EApp (EVar "$core.display") (EApp (EVar "shapeName") (EVar "shape")))) (ELit (LString "")))))))))))))
-(DTypeSig false "unwrapStatic" (TyFun (TyCon "CExpr") (TyCon "CExpr")))
-(DFunDef false "unwrapStatic" ((PCon "CStatic" (PVar "e"))) (EVar "e"))
-(DFunDef false "unwrapStatic" ((PVar "e")) (EVar "e"))
 (DData Private "BoundShape" () ((variant "BoundLit" (ConPos (TyCon "RuntimeType"))) (variant "BoundInt" (ConPos)) (variant "BoundCell" (ConPos))) ())
 (DTypeSig false "boundShape" (TyFun (TyApp (TyCon "OrdMap") (TyCon "String")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Int")) (TyFun (TyCon "CExpr") (TyApp (TyCon "Option") (TyCon "BoundShape"))))))
 (DFunDef false "boundShape" (PWild PWild (PCon "CLit" (PCon "LInt" PWild))) (EApp (EVar "Some") (EVar "BoundInt")))
@@ -2344,7 +2337,7 @@ validatePhysicalDemand _ _ _ = []
 (DUse false (UseGroup ("ir" "extern_types") ((mem "ExternDeclFact" true) (mem "ExternUse" true))))
 (DUse false (UseGroup ("ir" "extern_uses") ((mem "collectExternUses" false))))
 (DUse false (UseGroup ("ir" "extern_lower") ((mem "externRuntimeKey" false))))
-(DUse false (UseGroup ("ir" "core_ir") ((mem "CExpr" true) (mem "CField" true) (mem "CArm" true) (mem "CGuard" true) (mem "CStmt" true) (mem "CBind" true) (mem "CClause" true) (mem "CImplEntry" true) (mem "CImplBody" true) (mem "ImplSym" true) (mem "MethodEvidence" true) (mem "CProgram" true) (mem "DeclFacts" true) (mem "MethodResultFact" true) (mem "CallMode" true) (mem "CallSite" true) (mem "noDeclFacts" false) (mem "givenNames" false) (mem "mapProgramBinders" false) (mem "BinderSite" true) (mem "litRuntimeType" false) (mem "leadingDictParams" false) (mem "ifaceMethodArityKey" false))))
+(DUse false (UseGroup ("ir" "core_ir") ((mem "unwrapStatic" false) (mem "CExpr" true) (mem "CField" true) (mem "CArm" true) (mem "CGuard" true) (mem "CStmt" true) (mem "CBind" true) (mem "CClause" true) (mem "CImplEntry" true) (mem "CImplBody" true) (mem "ImplSym" true) (mem "MethodEvidence" true) (mem "CProgram" true) (mem "DeclFacts" true) (mem "MethodResultFact" true) (mem "CallMode" true) (mem "CallSite" true) (mem "noDeclFacts" false) (mem "givenNames" false) (mem "mapProgramBinders" false) (mem "BinderSite" true) (mem "litRuntimeType" false) (mem "leadingDictParams" false) (mem "ifaceMethodArityKey" false))))
 (DUse false (UseGroup ("types" "runtime_types") ((mem "BinderRow" true) (mem "RuntimeType" true) (mem "binderOrdinal" false) (mem "runtimeTypeName" false))))
 (DUse false (UseAlias ("map") "BM"))
 (DUse false (UseGroup ("ir" "core_ir_lower") ((mem "ArityEnv" false) (mem "CallScope" false) (mem "bindGroupScope" false) (mem "bindLetScope" false) (mem "bindPatScope" false) (mem "bindPatsScope" false) (mem "callModeFor" false) (mem "definedArityOf" false) (mem "entryArityRow" false) (mem "programArities" false) (mem "ifaceWordOfKey" false))))
@@ -2797,9 +2790,6 @@ validatePhysicalDemand _ _ _ = []
 (DFunDef false "returnFault" ((PVar "rows") (PVar "x") (PCon "BinderId" PWild (PVar "n"))) (EIf (EBinOp "<" (EVar "n") (ELit (LInt 0))) (EApp (EVar "Some") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "x"))) (ELit (LString " has no id, so no return type")))) (EMatch (EApp (EApp (EVar "BM.get") (EVar "n")) (EVar "rows")) (arm (PCon "None") () (EApp (EVar "Some") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "x"))) (ELit (LString " has no stamped type"))))) (arm (PCon "Some" (PVar "row")) () (EMatch (EFieldAccess (EVar "row") "brReturns") (arm (PCon "None") () (EApp (EVar "Some") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "x"))) (ELit (LString " has no return type"))))) (arm (PCon "Some" PWild) () (EVar "None")))))))
 (DTypeSig false "stampFault" (TyFun (TyApp (TyApp (TyCon "BM.Map") (TyCon "Int")) (TyCon "BinderRow")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "String")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Int")) (TyFun (TyApp (TyCon "Option") (TyCon "CExpr")) (TyFun (TyCon "String") (TyFun (TyCon "BinderId") (TyApp (TyCon "Option") (TyCon "String")))))))))
 (DFunDef false "stampFault" ((PVar "rows") (PVar "ctors") (PVar "arities") (PVar "rhs") (PVar "x") (PCon "BinderId" PWild (PVar "n"))) (EIf (EBinOp "<" (EVar "n") (ELit (LInt 0))) (EApp (EVar "Some") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "x"))) (ELit (LString " has no id, so no stamped type")))) (EMatch (EApp (EApp (EVar "BM.get") (EVar "n")) (EVar "rows")) (arm (PCon "None") () (EApp (EVar "Some") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "x"))) (ELit (LString " has no stamped type"))))) (arm (PCon "Some" (PVar "row")) () (EApp (EApp (EVar "$core.andThen") (EVar "rhs")) (ELam ((PVar "e")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "boundShape") (EVar "ctors")) (EVar "arities")) (EApp (EVar "unwrapStatic") (EVar "e")))) (ELam ((PVar "shape")) (EIf (EApp (EApp (EVar "stampAllows") (EVar "shape")) (EFieldAccess (EVar "row") "brType")) (EVar "None") (EApp (EVar "Some") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "x"))) (ELit (LString " is stamped "))) (EApp (EVar "$core.display") (EApp (EVar "runtimeTypeName") (EFieldAccess (EVar "row") "brType")))) (ELit (LString " but is bound to "))) (EApp (EVar "$core.display") (EApp (EVar "shapeName") (EVar "shape")))) (ELit (LString "")))))))))))))
-(DTypeSig false "unwrapStatic" (TyFun (TyCon "CExpr") (TyCon "CExpr")))
-(DFunDef false "unwrapStatic" ((PCon "CStatic" (PVar "e"))) (EVar "e"))
-(DFunDef false "unwrapStatic" ((PVar "e")) (EVar "e"))
 (DData Private "BoundShape" () ((variant "BoundLit" (ConPos (TyCon "RuntimeType"))) (variant "BoundInt" (ConPos)) (variant "BoundCell" (ConPos))) ())
 (DTypeSig false "boundShape" (TyFun (TyApp (TyCon "OrdMap") (TyCon "String")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Int")) (TyFun (TyCon "CExpr") (TyApp (TyCon "Option") (TyCon "BoundShape"))))))
 (DFunDef false "boundShape" (PWild PWild (PCon "CLit" (PCon "LInt" PWild))) (EApp (EVar "Some") (EVar "BoundInt")))
