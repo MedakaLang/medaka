@@ -354,7 +354,7 @@ static int unique_globals(reader *r, const mdk_vm_program *p) {
 
 static int functions(reader *r, mdk_vm_program *p) {
   p->function_count = count(r, 21);
-  if (p->function_count > MDK_VM_FILE_FRAME) return reject(r, "too many bytecode functions");
+  if (p->function_count > MDK_VM_NATIVE_FRAME) return reject(r, "too many bytecode functions");
   p->functions = heap_table(r, p->function_count, sizeof(*p->functions), 0);
   if (r->failed) return 0;
   size_t name_capacity = 1;

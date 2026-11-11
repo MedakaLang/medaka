@@ -413,12 +413,19 @@ program reference in the capture area. Native PAP forwarders, method slots and
 array callbacks obey the same guarded contract. ABI versioning rejects old
 native consumers whose exact-call paths unconditionally load the native entry.
 
-Native-to-VM callbacks run VM tail recursion on the explicit VM stack. The
-reverse edge to native user functions remains refused. Before enabling it,
-proper-tail-call work (#4789) and VM entry must provide shared continuation and
-resource accounting without an arity cap or relying on C-stack depth as the
-language's recursion limit. Fresh independent VM entry budgets are not a solution
-to recursively alternating native and VM calls.
+Native-to-VM callbacks run VM tail recursion on the explicit VM stack. Private
+native bridge closures now retain the same zero-entry ABI prefix, with a public
+vector that drains execution to a language value. Their trusted raw entry returns
+an explicitly tagged value or an owned argument-vector transfer. The VM dispatch
+loop handles that transfer without recursive C entry, preserving PAPs and surplus
+arguments. The private bridge currently requires the same program owner.
+
+Nested synchronous VM entries share the outer instruction deadline and account
+for suspended ancestor stacks when enforcing word/frame limits. Genuine non-tail
+C callbacks still consume C stack. Compiler emission of raw bridge entries and
+package linking remain outstanding; ordinary native user closures and function
+references are still refused. This runtime protocol is groundwork for the reverse
+edge, not the complete proper-tail-call guarantee (#4789).
 
 ### 3.4 Dictionaries, globals and types across the boundary
 

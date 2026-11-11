@@ -1,0 +1,29 @@
+#ifndef MEDAKA_VM_NATIVE_H
+#define MEDAKA_VM_NATIVE_H
+
+#include "object.h"
+
+#define MDK_VM_NATIVE_CAPTURE_START (MDK_CLOSURE_CAPTURE_START + 3)
+
+typedef enum {
+  MDK_VM_NATIVE_INVALID, MDK_VM_NATIVE_VALUE, MDK_VM_NATIVE_TRANSFER
+} mdk_vm_native_kind;
+
+typedef struct {
+  mdk_vm_native_kind kind;
+  mdk_vm_word value;
+  uint32_t count;
+  mdk_vm_word *arguments;
+} mdk_vm_native_result;
+
+/* Trusted raw vectors borrow arguments for this invocation. Construct transfers
+   only with mdk_vm_native_transfer, which owns a scanned argument copy. */
+typedef void (*mdk_vm_native_fn)(mdk_vm_word, const mdk_vm_word *, mdk_vm_native_result *);
+
+mdk_vm_word mdk_vm_native_new(const mdk_vm_program *, uint32_t, mdk_vm_native_fn,
+                              uint32_t, const mdk_vm_word *);
+int mdk_vm_native_target(mdk_vm_word, const mdk_vm_program **, uint32_t *, mdk_vm_native_fn *);
+void mdk_vm_native_transfer(mdk_vm_native_result *, mdk_vm_word, uint32_t, const mdk_vm_word *);
+mdk_vm_word mdk_vm_enter_native(mdk_vm_word, const mdk_vm_word *);
+
+#endif

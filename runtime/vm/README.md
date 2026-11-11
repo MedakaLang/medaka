@@ -79,7 +79,7 @@ traps retain their normal source diagnostics. There is no callback arity cap.
 ABI3 artifacts cannot link with this runtime: their exact-call paths do not
 recognize a zero native entry.
 
-`mdk_vm_apply` remains a VM-only C entry for exact, partial and over-application;
+`mdk_vm_apply` accepts VM closures and private native bridge closures for exact, partial and over-application;
 callers retain roots for the closure and arguments for the duration of the call.
 Dynamic calls within a program require a closure belonging to that same program.
 A returned closure, including one nested inside an aggregate, retains its code
@@ -87,11 +87,29 @@ after the original program handle is destroyed. Native callback entry restores t
 through the language entry. Direct C embeddings retain their ambient argument
 scope. Diagnostic scope and file grants remain those of the caller.
 
-This supports native callers entering VM closures. Bytecode still refuses native
-function references and native closure targets; it cannot recursively re-enter
-native user code. Enabling that reverse edge requires a shared continuation and
-resource-accounting design first, so mixed tail recursion cannot grow the C stack
-or renew a VM budget at each crossing.
+Private native bridges use the ABI4 zero-entry prefix with a draining public
+vector, followed by the program owner, raw function pointer, capture count and
+captures. Ordinary native consumers always receive a language value from the
+public vector. Only the VM dispatcher invokes the raw function. Its explicit
+result distinguishes a value from a tail transfer; it never interprets an
+arbitrary language word as control metadata. Raw functions are trusted internal
+code and must construct transfers with `mdk_vm_native_transfer`, which copies
+arguments into scanned GC storage. Borrowed VM stack buffers cannot be returned
+as transfer arguments. The target must belong to the same program.
+
+A raw transfer replaces the current VM frame. Partial and surplus applications
+use the same apply continuations as bytecode, so alternating native/VM tail calls
+do not recurse on the C stack. Native dispatches and transfer continuations count
+as steps. Nested synchronous callbacks share the outer step deadline and subtract
+all suspended VM stacks from the available word/frame budgets. Peak usage includes
+nested execution, and every normal or controlled failure restores the parent
+budget. Genuine non-tail C callback nesting still consumes C stack; raw functions
+must return normally rather than unwind past the VM with `longjmp`.
+
+The compiler does not yet emit these raw bridge entries or link native user
+function references from bytecode. Ordinary native closures remain refused by VM
+dynamic calls. This private runtime protocol prepares that integration without
+changing the native ABI or the bytecode format.
 
 PAPs copy supplied words into the native `[-1, original closure, count, args...]`
 layout. Reapplication flattens saved arguments before newly supplied arguments.

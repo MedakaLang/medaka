@@ -161,6 +161,8 @@ buildProbeSources dir opt driver extra =
         root ++ "/runtime/vm/value.c",
         root ++ "/runtime/vm/integer.c",
         root ++ "/runtime/vm/closure.c",
+        root ++ "/runtime/vm/native.c",
+        root ++ "/runtime/vm/budget.c",
         root ++ "/runtime/vm/apply.c",
         root ++ "/runtime/vm/number.c",
         root ++ "/runtime/vm/dictionary.c",
@@ -1361,3 +1363,23 @@ test "native standard libraries call VM closures at O0 and O2" = withScratchDir
   (dir => match prepareLibraryNative dir
     Err e => fail e
     Ok () => expectAll (map (libraryCallbacksAt dir) ["-O0", "-O2"]))
+
+nativeTransfers : String ->
+  String ->
+  <Exec, IO, FileRead, FileWrite> Expectation
+nativeTransfers opt dir =
+  match (buildProbeSources
+    dir
+    opt
+    (medakaRoot () ++ "/test/vm/native_transfer_test.c")
+    [])
+    Err e => fail e
+    Ok _ =>
+      expectEqual
+        (Ok (0, "native VM transfers passed\n", ""))
+        (runSource
+          dir
+          "bounce : (Int -> Int) -> Int -> Int\nbounce f n = f n\nmain = bounce\n")
+
+test "native VM tail transfers share budgets at O0 and O2" = withScratchDir
+  (dir => expectAll (map (opt => nativeTransfers opt dir) ["-O0", "-O2"]))

@@ -7,6 +7,7 @@
 #define MDK_VM_APPLY_FRAME UINT32_MAX
 #define MDK_VM_ARRAY_FRAME (UINT32_MAX - 1)
 #define MDK_VM_FILE_FRAME (UINT32_MAX - 2)
+#define MDK_VM_NATIVE_FRAME (UINT32_MAX - 3)
 
 typedef long long mdk_vm_word;
 

@@ -5,24 +5,25 @@
 
 extern void *mdk_alloc(long long);
 
-int mdk_vm_callable(mdk_vm_word value, const mdk_vm_program **owner,
-                    uint32_t *target, mdk_vm_word *closure, uint32_t *saved) {
+int mdk_vm_callable(mdk_vm_word value, mdk_vm_callable_info *info) {
+  memset(info, 0, sizeof(*info));
   mdk_vm_word *cell = mdk_vm_cell(value, 1);
   if (!cell) return 0;
-  *closure = value;
-  *saved = 0;
+  info->closure = value;
   if (cell[0] == MDK_PAP_HEADER) {
     if (!mdk_vm_cell(value, MDK_PAP_ARGS_SLOT)) return 0;
     mdk_vm_word count = cell[MDK_PAP_COUNT_SLOT];
     if (count < 0 || (uint64_t)count > UINT32_MAX ||
         !mdk_vm_cell(value, MDK_PAP_ARGS_SLOT + (size_t)count)) return 0;
-    *closure = cell[MDK_PAP_CLOSURE_SLOT];
-    *saved = (uint32_t)count;
-    if (!mdk_vm_closure_target(*closure, owner, target) ||
-        *saved >= (*owner)->functions[*target].arguments) return 0;
-    return 1;
+    info->closure = cell[MDK_PAP_CLOSURE_SLOT];
+    info->saved = (uint32_t)count;
   }
-  return mdk_vm_closure_target(value, owner, target);
+  if (mdk_vm_closure_target(info->closure, &info->owner, &info->target))
+    info->arity = info->owner->functions[info->target].arguments;
+  else if (mdk_vm_native_target(info->closure, &info->owner, &info->arity, &info->native))
+    info->target = MDK_VM_NATIVE_FRAME;
+  else return 0;
+  return cell[0] != MDK_PAP_HEADER || info->saved < info->arity;
 }
 
 mdk_vm_word mdk_vm_pap(mdk_vm_word closure, uint32_t count, const mdk_vm_word *arguments) {
