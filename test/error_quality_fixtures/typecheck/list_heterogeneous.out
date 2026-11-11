@@ -5,3 +5,4 @@ error: test/error_quality_fixtures/typecheck/list_heterogeneous.mdk:1:38: list e
   |
 1 | main = println (debug [1, 2, "three", 4])
   |                                       ^
+  help: 

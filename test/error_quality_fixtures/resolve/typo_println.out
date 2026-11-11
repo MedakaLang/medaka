@@ -5,3 +5,4 @@ error: test/error_quality_fixtures/resolve/typo_println.mdk:1:7: unbound variabl
   |
 1 | main = printline "hello"
   |        ^
+  help: did you mean `println`?

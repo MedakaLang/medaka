@@ -141,6 +141,17 @@ readSource path = match readSourceE path
   Err None => Err "Error: \{sourceNotUtf8Message path}"
   Err (Some e) => Err e
 
+-- The text of a verb's target file. A file that cannot be read fails with
+-- `medaka <verb>: <path>: <reason>`: `readFile`'s reason carries no path of
+-- its own. A file that is not valid UTF-8 keeps `readSource`'s line, which
+-- already names the path.
+export
+readVerbTarget : String -> String -> <FileRead> Result String String
+readVerbTarget verb path = match readSourceE path
+  Ok src => Ok src
+  Err None => Err "Error: \{sourceNotUtf8Message path}"
+  Err (Some e) => Err "medaka \{verb}: \{path}: \{e}"
+
 -- Walk up from `startDir` to the nearest directory containing `medaka.toml` (the
 -- project / module root).  This
 -- is what lets tooling (LSP, run) resolve nested modules whose IDs are rooted at
@@ -185,6 +196,12 @@ entrySearchRoots : String -> <IO> List String
 entrySearchRoots entryDir =
   let projRoot = findProjectRootOrSelf entryDir
   if projRoot == entryDir then [projRoot] else [entryDir, projRoot]
+
+-- The roots a doc target's imports resolve against: its own directory, then the
+-- stdlib. Shared by the single-file and library-mode doc paths.
+export
+docSearchRoots : String -> String -> <IO> List String
+docSearchRoots stdlibDir target = entrySearchRoots (dirOf target) ++ [stdlibDir]
 
 findRootGo : String -> <IO> Option String
 findRootGo cur =
