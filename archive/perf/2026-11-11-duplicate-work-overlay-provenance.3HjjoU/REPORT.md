@@ -63,10 +63,14 @@ both, set by the initial heap.
   byte-identical.
 - `compiler/types/tc_module_test.mdk` gains a test comparing `findOverlayDecl` against a walk of
   every visible decl of every row (`overlayScanOne` over `declEnvRowVisible`) for 4 importers ×
-  15 names × both member spellings × 5 reader ordinals. The fixture has same-named types in two
-  modules, a type whose name is another type's constructor, a private type, an abstract export, and
-  a sole constructor named after its type. Dropping the publicity conjunct from
-  `overlayHitVisible` turns it red.
+  20 names × both member spellings × 5 reader ordinals. The fixture has same-named types in two
+  modules, a type whose name is another type's constructor, a private type, an abstract export, a
+  sole constructor named after its type, an `@noinline`-wrapped public type with a repeated
+  constructor name, and exported and private newtypes. Dropping the publicity conjunct from
+  `overlayHitVisible`, or not unwrapping `DAttrib` in the index, each turns it red.
+- An independent review of the diff found no input on which the new code answers differently.
+  `deOverlayIdx` is entered in `test/registry_keying_ratchet.sh`'s `DeclEnvs` allowlist with its
+  key-scope argument.
 - The provenance change shares values only: `importNameOrigins` maps over `importNamesIn` in the
   same order, and both return `[]` for `core` and for a module absent from `known`.
 - Sibling tests pass on a `MEDAKA_STRICT=1`-fresh binary: `resolve_test`, `tc_decls_test`,

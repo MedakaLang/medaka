@@ -1028,15 +1028,15 @@ aliasSchemeEntry : List (String, List (String, a)) ->
   String ->
   (String, a) ->
   (String, a)
-aliasSchemeEntry deps alias (k, s) =
-  if isMangledExportOfAny deps k then (k, s) else (qualifiedLocal alias k, s)
+aliasSchemeEntry pres alias (k, s) =
+  if isMangledExportOfAny pres k then (k, s) else (qualifiedLocal alias k, s)
 
--- does `k` carry `pre`, the `<sanitized mid>__` prefix the mangler gives `mid`'s names?
 isMangledFor : String -> String -> Bool
 isMangledFor pre k =
   let lp = stringLength pre
   lp <= stringLength k && stringSlice 0 lp k == pre
 
+-- Each pair is a loaded module's mangle prefix and that module's public schemes.
 -- is `k` a symbol some loaded module ACTUALLY EXPORTS under that module's own mangled
 -- name?  Both halves are load-bearing and the ORDER is deliberate: the cheap spelling
 -- test gates the assoc lookup, so the scan below runs only for the rare key that already

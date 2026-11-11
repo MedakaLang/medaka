@@ -474,9 +474,15 @@ overlayEnvs mods =
     (declEnvModulesFrom g 1 decls)
 
 ownedBy : String -> Decl -> Decl
-ownedBy mid (d@(DData { dataOrigin = _ })) =
+ownedBy mid (DAttrib a d) = DAttrib a (ownedData mid d)
+ownedBy mid d = ownedData mid d
+
+ownedData : String -> Decl -> Decl
+ownedData mid (d@(DData { dataOrigin = _ })) =
   DData { d | dataOrigin = OriginModule mid }
-ownedBy _ d = d
+ownedData mid (d@(DNewtype { newtypeOrigin = _ })) =
+  DNewtype { d | newtypeOrigin = OriginModule mid }
+ownedData _ d = d
 
 -- `findOverlayDecl`'s answer from a walk of every decl of every row the reader sees.
 walkedOverlay : String -> String -> Bool -> Int -> DeclEnvs -> Option Decl
@@ -493,6 +499,8 @@ walkedOverlay mid n ctors cur envs =
 overlayAnswer : Option Decl -> String
 overlayAnswer (Some (DData { dataName = tn, dataCtors = vs, dataOrigin = o })) =
   "\{tn}@\{originLabel o}:\{joinWith "," (map variantName vs)}"
+overlayAnswer (Some (DNewtype { newtypeName = tn, newtypeCtor = cn, newtypeOrigin = o })) =
+  "\{tn}@\{originLabel o}:\{cn}"
 overlayAnswer (Some _) = "other"
 overlayAnswer None = "-"
 
@@ -508,7 +516,7 @@ test "the indexed overlay lookup answers what a walk of the visible pool answers
     ),
     (
       "lib.b",
-      "public export data Col = Red | Blue\ndata T = C\npublic export data Pair = A | T\n",
+      "public export data Col = Red | Blue\ndata T = C\npublic export data Pair = A | T\n@noinline\npublic export data Tag = Red | Red2 | Red\nexport newtype Wrapped = Wrapw Int\nnewtype Inner = Inner Int\n",
     ),
     ("app", "public export data Col = Teal\ndata Local = Red\n"),
   ]
@@ -527,6 +535,11 @@ test "the indexed overlay lookup answers what a walk of the visible pool answers
     "Pair",
     "Teal",
     "Local",
+    "Tag",
+    "Red2",
+    "Wrapped",
+    "Wrapw",
+    "Inner",
     "Missing",
   ]
   let cases =

@@ -1,5 +1,5 @@
 # META
-source_lines=2912
+source_lines=2913
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_decls: declaration analysis above the written-type layer: building `DataEnv` and `DeclEnvs`
@@ -2545,20 +2545,21 @@ declEnvOverlayIndex mods =
 overlayIndexRow : OrdMap (List OverlayHit) ->
   DeclEnvModule ->
   OrdMap (List OverlayHit)
-overlayIndexRow acc m =
-  fold
-    (a d =>
-      let hit = OverlayHit {
-        ohRow = m,
-        ohPublic = publicDataDecl d,
-        ohDecl = overlayUnattributed d,
-      }
-      fold
-        (b n => omInsert n (hit :: optionOr [] (omLookup n b)) b)
-        a
-        (overlayNamesOf hit.ohDecl))
-    acc
-    m.demDecls
+overlayIndexRow acc m = fold (overlayIndexDecl m) acc m.demDecls
+
+-- [d]'s hit under each name it answers to; a decl that names no type adds nothing.
+overlayIndexDecl : DeclEnvModule ->
+  OrdMap (List OverlayHit) ->
+  Decl ->
+  OrdMap (List OverlayHit)
+overlayIndexDecl m acc d =
+  let bare = overlayUnattributed d
+  match overlayNamesOf bare
+    [] => acc
+    names =>
+      let hit =
+        OverlayHit { ohRow = m, ohPublic = publicDataDecl d, ohDecl = bare }
+      fold (a n => omInsert n (hit :: optionOr [] (omLookup n a)) a) acc names
 
 overlayUnattributed : Decl -> Decl
 overlayUnattributed (DAttrib _ d) = overlayUnattributed d
@@ -3315,7 +3316,9 @@ methodRowNumObservation saved caseName builtinDecls decls =
 (DTypeSig false "declEnvOverlayIndex" (TyFun (TyApp (TyCon "List") (TyCon "DeclEnvModule")) (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "OverlayHit")))))
 (DFunDef false "declEnvOverlayIndex" ((PVar "mods")) (EApp (EApp (EVar "omMapValues") (EVar "reverseL")) (EApp (EApp (EApp (EVar "fold") (EVar "overlayIndexRow")) (EVar "omEmpty")) (EVar "mods"))))
 (DTypeSig false "overlayIndexRow" (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "OverlayHit"))) (TyFun (TyCon "DeclEnvModule") (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "OverlayHit"))))))
-(DFunDef false "overlayIndexRow" ((PVar "acc") (PVar "m")) (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "a") (PVar "d")) (EBlock (DoLet false false (PVar "hit") (ERecordCreate "OverlayHit" ((fa "ohRow" (EVar "m")) (fa "ohPublic" (EApp (EVar "publicDataDecl") (EVar "d"))) (fa "ohDecl" (EApp (EVar "overlayUnattributed") (EVar "d")))))) (DoExpr (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "b") (PVar "n")) (EApp (EApp (EApp (EVar "omInsert") (EVar "n")) (EBinOp "::" (EVar "hit") (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "omLookup") (EVar "n")) (EVar "b"))))) (EVar "b")))) (EVar "a")) (EApp (EVar "overlayNamesOf") (EFieldAccess (EVar "hit") "ohDecl"))))))) (EVar "acc")) (EFieldAccess (EVar "m") "demDecls")))
+(DFunDef false "overlayIndexRow" ((PVar "acc") (PVar "m")) (EApp (EApp (EApp (EVar "fold") (EApp (EVar "overlayIndexDecl") (EVar "m"))) (EVar "acc")) (EFieldAccess (EVar "m") "demDecls")))
+(DTypeSig false "overlayIndexDecl" (TyFun (TyCon "DeclEnvModule") (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "OverlayHit"))) (TyFun (TyCon "Decl") (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "OverlayHit")))))))
+(DFunDef false "overlayIndexDecl" ((PVar "m") (PVar "acc") (PVar "d")) (EBlock (DoLet false false (PVar "bare") (EApp (EVar "overlayUnattributed") (EVar "d"))) (DoExpr (EMatch (EApp (EVar "overlayNamesOf") (EVar "bare")) (arm (PList) () (EVar "acc")) (arm (PVar "names") () (EBlock (DoLet false false (PVar "hit") (ERecordCreate "OverlayHit" ((fa "ohRow" (EVar "m")) (fa "ohPublic" (EApp (EVar "publicDataDecl") (EVar "d"))) (fa "ohDecl" (EVar "bare"))))) (DoExpr (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "a") (PVar "n")) (EApp (EApp (EApp (EVar "omInsert") (EVar "n")) (EBinOp "::" (EVar "hit") (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "omLookup") (EVar "n")) (EVar "a"))))) (EVar "a")))) (EVar "acc")) (EVar "names")))))))))
 (DTypeSig false "overlayUnattributed" (TyFun (TyCon "Decl") (TyCon "Decl")))
 (DFunDef false "overlayUnattributed" ((PCon "DAttrib" PWild (PVar "d"))) (EApp (EVar "overlayUnattributed") (EVar "d")))
 (DFunDef false "overlayUnattributed" ((PVar "d")) (EVar "d"))
@@ -3773,7 +3776,9 @@ methodRowNumObservation saved caseName builtinDecls decls =
 (DTypeSig false "declEnvOverlayIndex" (TyFun (TyApp (TyCon "List") (TyCon "DeclEnvModule")) (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "OverlayHit")))))
 (DFunDef false "declEnvOverlayIndex" ((PVar "mods")) (EApp (EApp (EVar "omMapValues") (EVar "reverseL")) (EApp (EApp (EApp (EMethodRef "fold") (EVar "overlayIndexRow")) (EVar "omEmpty")) (EVar "mods"))))
 (DTypeSig false "overlayIndexRow" (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "OverlayHit"))) (TyFun (TyCon "DeclEnvModule") (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "OverlayHit"))))))
-(DFunDef false "overlayIndexRow" ((PVar "acc") (PVar "m")) (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "a") (PVar "d")) (EBlock (DoLet false false (PVar "hit") (ERecordCreate "OverlayHit" ((fa "ohRow" (EVar "m")) (fa "ohPublic" (EApp (EVar "publicDataDecl") (EVar "d"))) (fa "ohDecl" (EApp (EVar "overlayUnattributed") (EVar "d")))))) (DoExpr (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "b") (PVar "n")) (EApp (EApp (EApp (EVar "omInsert") (EVar "n")) (EBinOp "::" (EVar "hit") (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "omLookup") (EVar "n")) (EVar "b"))))) (EVar "b")))) (EVar "a")) (EApp (EVar "overlayNamesOf") (EFieldAccess (EVar "hit") "ohDecl"))))))) (EVar "acc")) (EFieldAccess (EVar "m") "demDecls")))
+(DFunDef false "overlayIndexRow" ((PVar "acc") (PVar "m")) (EApp (EApp (EApp (EMethodRef "fold") (EApp (EVar "overlayIndexDecl") (EVar "m"))) (EVar "acc")) (EFieldAccess (EVar "m") "demDecls")))
+(DTypeSig false "overlayIndexDecl" (TyFun (TyCon "DeclEnvModule") (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "OverlayHit"))) (TyFun (TyCon "Decl") (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "OverlayHit")))))))
+(DFunDef false "overlayIndexDecl" ((PVar "m") (PVar "acc") (PVar "d")) (EBlock (DoLet false false (PVar "bare") (EApp (EVar "overlayUnattributed") (EVar "d"))) (DoExpr (EMatch (EApp (EVar "overlayNamesOf") (EVar "bare")) (arm (PList) () (EVar "acc")) (arm (PVar "names") () (EBlock (DoLet false false (PVar "hit") (ERecordCreate "OverlayHit" ((fa "ohRow" (EVar "m")) (fa "ohPublic" (EApp (EVar "publicDataDecl") (EVar "d"))) (fa "ohDecl" (EVar "bare"))))) (DoExpr (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "a") (PVar "n")) (EApp (EApp (EApp (EVar "omInsert") (EVar "n")) (EBinOp "::" (EVar "hit") (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "omLookup") (EVar "n")) (EVar "a"))))) (EVar "a")))) (EVar "acc")) (EVar "names")))))))))
 (DTypeSig false "overlayUnattributed" (TyFun (TyCon "Decl") (TyCon "Decl")))
 (DFunDef false "overlayUnattributed" ((PCon "DAttrib" PWild (PVar "d"))) (EApp (EVar "overlayUnattributed") (EVar "d")))
 (DFunDef false "overlayUnattributed" ((PVar "d")) (EVar "d"))

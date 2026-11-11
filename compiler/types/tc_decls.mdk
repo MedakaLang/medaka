@@ -2541,20 +2541,21 @@ declEnvOverlayIndex mods =
 overlayIndexRow : OrdMap (List OverlayHit) ->
   DeclEnvModule ->
   OrdMap (List OverlayHit)
-overlayIndexRow acc m =
-  fold
-    (a d =>
-      let hit = OverlayHit {
-        ohRow = m,
-        ohPublic = publicDataDecl d,
-        ohDecl = overlayUnattributed d,
-      }
-      fold
-        (b n => omInsert n (hit :: optionOr [] (omLookup n b)) b)
-        a
-        (overlayNamesOf hit.ohDecl))
-    acc
-    m.demDecls
+overlayIndexRow acc m = fold (overlayIndexDecl m) acc m.demDecls
+
+-- [d]'s hit under each name it answers to; a decl that names no type adds nothing.
+overlayIndexDecl : DeclEnvModule ->
+  OrdMap (List OverlayHit) ->
+  Decl ->
+  OrdMap (List OverlayHit)
+overlayIndexDecl m acc d =
+  let bare = overlayUnattributed d
+  match overlayNamesOf bare
+    [] => acc
+    names =>
+      let hit =
+        OverlayHit { ohRow = m, ohPublic = publicDataDecl d, ohDecl = bare }
+      fold (a n => omInsert n (hit :: optionOr [] (omLookup n a)) a) acc names
 
 overlayUnattributed : Decl -> Decl
 overlayUnattributed (DAttrib _ d) = overlayUnattributed d

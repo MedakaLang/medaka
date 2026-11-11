@@ -97,6 +97,7 @@ mintParamReprs : ModuleCtx -> List String -> List Kind -> List Mono
 moduleBindingsUnder : ExportView -> List String -> List Decl -> ModuleBindings -> List (String, ExportBinding)
 moduleDefinersUnder : ExportView -> Map String (List (String, (String, String))) -> String -> List Decl -> List (String, (String, String))
 modulePubDefiners : Map String (List (String, (String, String))) -> String -> List Decl -> List (String, (String, String))
+overlayIndexDecl : DeclEnvModule -> Map String (List OverlayHit) -> Decl -> Map String (List OverlayHit)
 overlayIndexRow : Map String (List OverlayHit) -> DeclEnvModule -> Map String (List OverlayHit)
 overlayNamesOf : Decl -> List String
 overlayUnattributed : Decl -> Decl
