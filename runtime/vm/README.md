@@ -243,3 +243,8 @@ the String, Unit, or Int argument. Environment values preserve the distinction
 between unset and empty and use the runtime's lossy UTF-8 decoding. Clock results
 are already boxed Float words; sleep durations retain their tagged Int ABI.
 Sleeping counts as one native call and is not preempted by the VM step limit.
+
+Debug-literal adapters preserve native String and Char escaping, including
+embedded NULs and Unicode. Scalar hash adapters use the native per-type kernels;
+Float hashing normalizes signed zero and NaN payloads before mixing. Character
+and Bool arguments are validated against their source types before untagging.

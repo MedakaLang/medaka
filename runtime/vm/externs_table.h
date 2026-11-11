@@ -185,6 +185,20 @@ static int call_cosh(const mdk_vm_word *args, mdk_vm_word *result) {
   return mdk_vm_native_box(mdk_cosh(arg_0), result);
 }
 
+extern long long mdk_debug_char_lit(long long);
+static int call_debugCharLit(const mdk_vm_word *args, mdk_vm_word *result) {
+  if (!mdk_vm_native_word(args[0], "Char")) return 0;
+  *result = mdk_debug_char_lit(((args[0] - 1) / 2));
+  return 1;
+}
+
+extern long long mdk_debug_string_lit(long long);
+static int call_debugStringLit(const mdk_vm_word *args, mdk_vm_word *result) {
+  if (!mdk_vm_native_word(args[0], "String")) return 0;
+  *result = mdk_debug_string_lit(args[0]);
+  return 1;
+}
+
 extern void mdk_eputstr(long long);
 static int call_ePutStr(const mdk_vm_word *args, mdk_vm_word *result) {
   if (!mdk_vm_native_word(args[0], "String")) return 0;
@@ -275,6 +289,44 @@ extern long long mdk_get_env(long long);
 static int call_getEnv(const mdk_vm_word *args, mdk_vm_word *result) {
   if (!mdk_vm_native_word(args[0], "String")) return 0;
   *result = mdk_get_env(args[0]);
+  return 1;
+}
+
+extern long long mdk_hash_bool(long long);
+static int call_hashBool(const mdk_vm_word *args, mdk_vm_word *result) {
+  if (!mdk_vm_native_word(args[0], "Bool")) return 0;
+  return mdk_vm_native_tag(mdk_hash_bool(((args[0] - 1) / 2)), "Int", result);
+}
+
+extern long long mdk_hash_char(long long);
+static int call_hashChar(const mdk_vm_word *args, mdk_vm_word *result) {
+  if (!mdk_vm_native_word(args[0], "Char")) return 0;
+  return mdk_vm_native_tag(mdk_hash_char(((args[0] - 1) / 2)), "Int", result);
+}
+
+extern long long mdk_hash_float(double);
+static int call_hashFloat(const mdk_vm_word *args, mdk_vm_word *result) {
+  double arg_0;
+  if (!mdk_vm_native_float(args[0], &arg_0)) return 0;
+  return mdk_vm_native_tag(mdk_hash_float(arg_0), "Int", result);
+}
+
+extern long long mdk_hash_int(long long);
+static int call_hashInt(const mdk_vm_word *args, mdk_vm_word *result) {
+  if (!mdk_vm_native_word(args[0], "Int")) return 0;
+  return mdk_vm_native_tag(mdk_hash_int(((args[0] - 1) / 2)), "Int", result);
+}
+
+extern long long mdk_hash_string(long long);
+static int call_hashString(const mdk_vm_word *args, mdk_vm_word *result) {
+  if (!mdk_vm_native_word(args[0], "String")) return 0;
+  return mdk_vm_native_tag(mdk_hash_string(args[0]), "Int", result);
+}
+
+extern long long mdk_digest_string(long long);
+static int call_hashStringHex(const mdk_vm_word *args, mdk_vm_word *result) {
+  if (!mdk_vm_native_word(args[0], "String")) return 0;
+  *result = mdk_digest_string(args[0]);
   return 1;
 }
 
@@ -726,6 +778,8 @@ static const mdk_vm_extern externs[] = {
   {"charToUpper", 1, call_charToUpper},
   {"cos", 1, call_cos},
   {"cosh", 1, call_cosh},
+  {"debugCharLit", 1, call_debugCharLit},
+  {"debugStringLit", 1, call_debugStringLit},
   {"ePutStr", 1, call_ePutStr},
   {"ePutStrLn", 1, call_ePutStrLn},
   {"executablePath", 1, call_executablePath},
@@ -738,6 +792,12 @@ static const mdk_vm_extern externs[] = {
   {"floor", 1, call_floor},
   {"flushStdout", 1, call_flushStdout},
   {"getEnv", 1, call_getEnv},
+  {"hashBool", 1, call_hashBool},
+  {"hashChar", 1, call_hashChar},
+  {"hashFloat", 1, call_hashFloat},
+  {"hashInt", 1, call_hashInt},
+  {"hashString", 1, call_hashString},
+  {"hashStringHex", 1, call_hashStringHex},
   {"hypot", 2, call_hypot},
   {"indexError", 1, call_indexError},
   {"indexErrorAt", 1, call_indexErrorAt},

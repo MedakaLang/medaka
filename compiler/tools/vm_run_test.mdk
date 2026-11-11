@@ -396,3 +396,15 @@ test "VM CLI preserves comparison evidence across imports" = withScratchDir
                 ]),
             ))
             ["eval", "vm"]))
+
+test "VM CLI supports debug formatting and scalar hashing" = expectAll [
+  runCase "main = debugStringLit \"fish\"" ["\"fish\"\n"],
+  runCase "main = debugCharLit '🐟'" ["'🐟'\n"],
+  runCase "main = (hashBool False, hashBool True)" ["(0, 1)\n"],
+  runCase "main = hashFloat (-0.0) == hashFloat 0.0" ["True\n"],
+  runCase "main = hashChar 'A' == hashInt 65" ["True\n"],
+  runCase "main = hashString \"fish\" == hashString (\"fi\" ++ \"sh\")" [
+    "True\n",
+  ],
+  runCase "main = stringLength (hashStringHex \"fish\")" ["16\n"],
+]
