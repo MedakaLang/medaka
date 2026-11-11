@@ -6,8 +6,8 @@
 An arm is a function `patch_<name>(src) -> src` below, applied to the LIVE
 `<root>/runtime/medaka_rt.c`. `patch_base` is the identity. Each arm gets its own
 tree under `<work>/<arm>/root`: a symlink farm over `--root` with a private copy of
-`runtime/`, so the arms differ only in the runtime object. Nothing in `--root` is
-written. Outputs per arm, read by measure.py:
+`runtime/`, so arms without a compiler patch differ only in the runtime object. Nothing
+in `--root` is written. Outputs per arm, read by measure.py:
 
     <work>/<arm>/medaka           the compiler (medaka_cli.mdk)
     <work>/<arm>/medaka_emitter   the emitter (llvm_emit_modules_main.mdk)
@@ -187,8 +187,11 @@ def patch_inline_alloc(src):
     existing refill. mdk_alloc and mdk_alloc_atomic stay as they are for the runtime's
     own callers. The emitted IR names the new callees, so the `emit` and `build` digests
     differ from the reference by construction. The arm's stage-A emitter is emitted by
-    the live tree's emitter and so has no inlined site: rebuild it in the arm root with
-    FORCE_EMITTER_REBUILD=1 before measuring `emit` or `build`."""
+    the live tree's emitter and so has no inlined site, and `<work>/<arm>/medaka_emitter`
+    (what `emit` runs and what `medaka build` spawns) is that copy. Before measuring `emit`
+    or `build`: rebuild it in the arm root with FORCE_EMITTER_REBUILD=1 (test/build_native_medaka.sh),
+    copy `<root>/medaka` and `<root>/medaka_emitter` back to `<work>/<arm>/`, and re-run
+    `medaka interface write <root>/stdlib/core.mdk` with MEDAKA_ROOT=<root>."""
     return inline_alloc_runtime(src)
 
 
@@ -215,7 +218,9 @@ def patch_inline_alloc_atomic(src):
 
 def cpatch_inline_alloc_atomic(path, src):
     """The pointer-free kind only: emitted float boxes call mdk_alloc_atomic_inline,
-    every NORMAL-kind site keeps calling mdk_alloc."""
+    every NORMAL-kind site keeps calling mdk_alloc. `<work>/<arm>/medaka_emitter` is the
+    stage-A copy emitted by the live emitter; see patch_inline_alloc for the rebuild
+    recipe `emit` and `build` need."""
     if path == "compiler/backend/llvm_preamble.mdk":
         return sub(src, '    "mdk_alloc_atomic"\n    ["i64"]', '    "mdk_alloc_atomic_inline"\n    ["i64"]')
     if path == "compiler/backend/llvm_emit.mdk":
@@ -227,8 +232,9 @@ def cpatch_inline_alloc_atomic(path, src):
 
 def patch_inline_alloc_barrier(src):
     """The prototype runtime with GC_reachable_here(next) kept in the NORMAL inline
-    copy, as mdk_alloc has it. Built --progs-only and driven by the inline_alloc
-    compiler, it shows what the barrier costs at an inlined site."""
+    copy, as mdk_alloc has it. Its programs must be built by the inline_alloc compiler
+    (`MEDAKA_BIN=<work>/inline_alloc/medaka arms.py --progs-only`); with the live
+    compiler no program calls the inline copy."""
     return inline_alloc_runtime(src, "\n      GC_reachable_here(next);")
 
 
@@ -324,7 +330,7 @@ def build(wt, out, arm, patch, jobs, progs_only=False, cpatch=None):
     progs.mkdir(exist_ok=True)
     jobs_ = [] if progs_only or cpatch is not None else [(wt / COMPILER_ENTRY, out / arm / "medaka"),
                                                          (wt / EMITTER_ENTRY, out / arm / "medaka_emitter")]
-    driver = wt / "medaka"
+    driver = pathlib.Path(os.environ.get("MEDAKA_BIN") or wt / "medaka")
     if cpatch is not None and not progs_only:
         build_compiler(wt, out, arm, root, cpatch, jobs)
         driver = out / arm / "medaka"

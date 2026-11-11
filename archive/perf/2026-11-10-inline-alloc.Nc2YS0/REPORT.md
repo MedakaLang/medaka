@@ -19,10 +19,15 @@ the gain on a full `make medaka`". Inlining both kinds fails it:
   why. The out-of-line `mdk_alloc` was 5.6% of `check`'s instructions and 2.75% of its
   cycles, which caps any inline gain. Inlining saved the mutator 1.2 G of 67.6 G
   instructions, and libgc did 2.0 G more. The `check` cycle and CPU deltas (+4% to +7%)
-  are arm-to-arm noise: the atomic-only arm changes about 100 sites and shows the same
-  +4.1% cycles and +6.1% CPU.
+  are not explained. The atomic-only arm changes about 100 sites and shows +4.1% cycles
+  and +6.1% CPU at the same instruction count as `cmt_emit`, which suggests a
+  per-binary effect (placement, layout) rather than inlining of NORMAL sites. That arm
+  shares the patched runtime with `inline_alloc`, so it controls for NORMAL-site
+  inlining only. A reviewer's 3-round re-run again gave the atomic arm cycles +7.1% at
+  identical instructions on a loaded box. A `cmt_emit` twin pair would settle it. Only
+  the instruction counts carry a spread.
 - The compiler build costs 26.6% more CPU. Clang went from 167.8 to 225.8 s (+58.0 s,
-  +34.6%). The emitter plus driver also got slower, 71.1 to 76.7 s, so no gain offsets
+  +34.5%). The emitter plus driver also got slower, 71.1 to 76.7 s, so no gain offsets
   the clang cost. The built compiler is 18.8% larger (13.67 to 16.24 MB; text +24.8%).
 - Programs: listsum -9.5% instructions and -4.6% cycles; mandel -20.4% and -22.3%;
   wordfreq -7.8% instructions but +18.6% cycles and +22% peak RSS, from a shift in
@@ -32,16 +37,21 @@ The **pointer-free kind alone** (`inline_alloc_atomic`) changes only the emitted
 box, at the two `rtLine` sites:
 
 - mandel: -20.5% instructions, -24.9% cycles, -20.9% CPU;
-- every other workload stays inside its spread;
+- the other workloads show no instruction change beyond the spread; their cycle and CPU
+  deltas have no spread and are not established either way (`check` CPU +6.1%, wordfreq
+  cycles -4.2%, `emit` CPU -3.1%);
 - the compiler binary grows by 6.5 KB;
 - build CPU moves -1.3% (clang 167.1 to 161.5 s, emitter plus driver 70.8 to 73.3 s,
-  binary +13,920 bytes), which is noise.
+  binary +13,920 bytes), which is not shown to be more than noise (see Limits; the "check flat, no compiler
+cost" reading is not established for CPU).
 
 It does not make `check` faster, so it fails #5061's acceptance as written. Shipping it
 needs a ruling that a win on float-heavy programs at no compiler cost is enough.
 
 ## Method and controls
 
+- The `build` workload is a single-module `medaka build` of `medaka_cli`. It is a proxy
+  for #5061's "a full `make medaka`", not one.
 - Box: shared Debian 13 x86_64, 12 cores. clang 21.1.8 with ld.lld, static libgc 8.2.
   Every number below is under ThinLTO (`measure.py`'s `link` field). All builds and runs
   used `nice -n 10` and `MEDAKA_CODEGEN_JOBS=4`.
@@ -174,7 +184,7 @@ sees `noalias` or `allockind`. Two costs show in the machine code
 | build workload binary (one program module) | ThinLTO | 0 | 43,104 + 104 | 5,476 / 8,406 |
 | reference build workload binary | ThinLTO | - | 0 | 48,145 / 8,483 |
 | listsum / mandel | plain (`MEDAKA_NO_LTO=1`) | 2 / 8 | 0 | - |
-| listsum / mandel | `-O0`, no LTO (probe profile) | 2 / 10 | in the definitions | - |
+| listsum / mandel | `-O0`, no LTO (probe profile, emulated with `MEDAKA_NO_LTO=1 MEDAKA_CLANG_OPT=-O0 medaka build`, not a `BuildProbe` link) | 2 / 10 | in the definitions | - |
 
 Correctness in each link mode:
 
@@ -241,8 +251,61 @@ inlined code leaves in a register or a spill slot; it was not identified.
 - Arms that differ in about 100 sites show `check` cycle and CPU deltas of a few percent,
   so two rounds cannot resolve a `check` change below about 5% in cycles. Instructions
   are the `check` metric to trust here.
+- The atomic-only arm is not a noise control for the candidates' `check` cycles: it
+  shares the patched runtime with `inline_alloc` (two added external functions in the
+  statically linked image) and the build session. The "check flat, no compiler cost"
+  remark for it holds for instructions only.
 - The NORMAL-kind costs found here (the dead clear kept alive by the prefetch, the TLS
   re-read, the code size) may be reducible; no fix was tried. The +58 s of clang comes
   from the site count, and shrinking the hit path would not remove it.
 - The conservative-retention shift was seen in one program, wordfreq; its sign elsewhere
   is unknown.
+
+## Unproven / leans on
+
+Items that the conclusion or a follow-up leans on and that this spike did not show.
+
+1. libgc 8.2 scans a stopped or collecting thread's full register context and its whole
+   stack conservatively, interior pointers included. Question 1 rests on this. Reading
+   libgc 8.2's `GC_suspend_handler`, `GC_with_callee_saves_pushed` and
+   `GC_mark_and_push_stack`, or a mutant that hides `next` from registers, would show it.
+2. The LTO backend never holds a pointer it will later store in a derived or disguised
+   form (an offset from `r`, say) across an instruction where a collection can start.
+   Shown only by audit of machine code; no mutant is possible.
+3. Collections start only inside runtime calls on the main worker: the submission worker
+   and the original main thread allocate nothing. A census of `GC_*` calls reachable from
+   `mdk_process_submission_init` and `main` would show it.
+4. The barrier's role in `gc_inline.h` is ordering against `GC_end_stubborn_change`. That
+   is a reading of `gc_inline.h:132-135`, not libgc's stated intent.
+5. The barrier costs nothing at compiler scale. It was measured only on listsum and
+   mandel, not on `medaka_cli`.
+6. Darwin: ld64 ThinLTO imports and inlines the entry points, or keeps a correct call, and
+   the inline `tlv_get_addr` access is correct. Unmeasured; the macOS smoke on a
+   `runtime/**` PR would show it.
+7. gcc and other non-clang builds: the prototype plus `inline` plus `always_inline` form
+   keeps an external symbol and links. Shown by `gcc -c` plus `nm` only; no gcc-built
+   program was run. A later `-Wattributes` gcc warning (always_inline function might not be
+   inlinable) confirms the form is not warning-free on gcc.
+8. libgc other than 8.2: the `#else` fallbacks `mdk_alloc_inline` and
+   `mdk_alloc_atomic_inline` link. Partly discharged: they compile under clang and gcc with
+   `GC_VERSION_MINOR` forced to 3 and export `T mdk_alloc_inline` and
+   `T mdk_alloc_atomic_inline`. No other libgc was linked or run.
+9. The stress gate sees NORMAL-list retention loss. This is thin: `mut_inline_heads_unscanned`
+   is red on one row only (word_counts at N=20), and as a hang (alarm), not a wrong
+   answer. A slice wanting this as acceptance needs a second red row.
+10. The pointer-free mutants (`mut_ptrfree_roots_unpushed`, `mut_ptrfree_skip_top`) were not
+    run with programs built by the inline compiler. Required before shipping the atomic
+    kind.
+11. The stress gate was run on `inline_alloc`, not on `inline_alloc_atomic`. The runtime and
+    the atomic sites are the same, so the result is probably equivalent, but it was not run.
+12. The +4% to +7% `check` cycle and CPU deltas between arms are inferred to be placement
+    or order effects, from the atomic arm. That arm does not control for them (see
+    Conclusion and Limits). A `cmt_emit` twin pair is the control that would settle it.
+    A 4% to 7% `check` CPU regression of the atomic-only binary has not been excluded.
+13. The wordfreq +22% RSS is caused by stale pointers that the inlined code leaves in
+    registers or spills. The holder was not identified; a KEEP_BACK_PTRS libgc or a
+    per-root census at GC #6 would show it.
+14. The dead clear (kept by the prefetch) and the TLS re-read explain part of the missing
+    `check` gain. Not isolated; a no-prefetch arm would show it.
+15. #5091: the incremental guard still has no red row. That the inline copy inherits it is
+    shown only by the uprobe count (question 4).

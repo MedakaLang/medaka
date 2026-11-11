@@ -34,7 +34,7 @@ CPU seconds (user+sys, descendants included, so lld and the LTO backend threads 
 of each invocation to a log. clang_cpu_s is that sum; emitter_cpu_s is the total
 process-tree CPU (wait4 rusage of the `perf stat` tree) minus clang_cpu_s, i.e. the
 emitter plus the driver itself. The two sum to the total by construction; the shim's own
-interpreter start-up is counted in the total and is a few milliseconds per invocation.
+interpreter start-up is counted in the total and is about 25 ms per invocation.
 
 Workloads (fixed): build = a cache-cold `medaka build` of compiler/driver/medaka_cli.mdk by
 the arm's compiler; check = `medaka check` of compiler/driver/medaka_cli.mdk;
@@ -195,8 +195,8 @@ def main():
         rt.symlink_to(out / arm / "root" / "runtime")
         r = subprocess.run([str(out / arm / "medaka"), "interface", "write", str(root / "stdlib" / "core.mdk")],
                            env=dict(os.environ, MEDAKA_ROOT=str(root)), capture_output=True, text=True)
-        # A compiler built by plain `medaka build` carries no build stamp and refuses; it
-        # also never reports the interface stale, so there is nothing to refresh.
+        # A compiler built by plain `medaka build` carries no build stamp and refuses to
+        # write the interface; it also counts as stale on every run (`freshKey`).
         if r.returncode != 0 and "no build fingerprint" not in r.stderr:
             sys.exit("interface write failed: " + r.stderr)
         return root

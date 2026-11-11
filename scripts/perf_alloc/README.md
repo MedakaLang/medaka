@@ -23,7 +23,10 @@ python3 scripts/perf_alloc/measure.py --root /abs/tree --work /abs/empty/scratch
 ```
 
 `--progs-only` builds an arm's root and its workload programs but not its compiler or emitter:
-enough for the program workloads and for pointing the stress gate at the arm. The first arm named
+enough for the program workloads and for pointing the stress gate at the arm. It applies no compiler
+patch and builds the programs with the live compiler, or with the compiler named by `MEDAKA_BIN` when
+that is set; a runtime-only variant whose programs must call a candidate's inline entry points needs
+`MEDAKA_BIN=<work>/<candidate>/medaka`. The first arm named
 is the reference. A full build of three arms is a few minutes; a 3-round
 measurement of the five workloads is about 15 minutes. On the shared box prefix with `nice` and set
 `MEDAKA_CODEGEN_JOBS` (`arms.py --jobs`, default 4).
@@ -50,20 +53,30 @@ change). `patch_<name>` stays required and is the identity for a compiler-only a
 written) and its compiler is built the way `make medaka` builds it: `test/build_native_medaka.sh`
 run from that tree, so stage A rebuilds the emitter from the patched sources with the live tree's
 emitter and stage B builds `medaka_cli` with the result. The measured compiler's own code was
-therefore emitted by the patched emitter. The build cache is private to the arm
+therefore emitted by the patched emitter (`medaka` only). On an arm that changes codegen,
+`<work>/<arm>/medaka_emitter` (what `emit` runs and what `medaka build` spawns) is the stage-A copy,
+emitted by the LIVE emitter, so it contains none of the change. To measure `emit` or the emitter half
+of `build`: rebuild it in the arm root with `FORCE_EMITTER_REBUILD=1 sh <root>/test/build_native_medaka.sh`,
+copy `<root>/medaka` and `<root>/medaka_emitter` back to `<work>/<arm>/`, then re-run
+`MEDAKA_ROOT=<root> <work>/<arm>/medaka interface write <root>/stdlib/core.mdk`. The harness does not do this
+stage C. The build cache is private to the arm
 (`<work>/<arm>/buildcache`), so no other tree's binary can be served, and the log is
 `<work>/<arm>/compiler_build.log`. The arm's workload programs are built by its own compiler, and
 `measure.py` runs it with `MEDAKA_ROOT` set to the arm's tree so the baked source fingerprint
 matches. `cmt_emit` (a comment line appended to `compiler/backend/llvm_emit.mdk`) is the test arm: a
-change that cannot alter behaviour, so every digest must equal `base`'s.
+change that cannot alter behaviour. Compare cpatch arms with each other and use `cmt_emit` as the
+reference, not `base`: `base`'s compiler is unstamped, so it prints "prelude interface stale" on every
+`check` (the digests differ by construction and `measure.py` exits 3); it is a single-module
+`medaka build`, not the partitioned ThinLTO of `build_native_medaka.sh`; and it lacks the 128 MiB
+initial-heap object only the stage-B build defines.
 
-`inline_alloc` (both kinds) and `inline_alloc_atomic` (pointer-free only) are the #5061 inline-hit-path prototypes; `inline_alloc_barrier`, `mut_inline_no_pop` and `mut_inline_heads_unscanned` are runtime-only variants for their programs (built with `MEDAKA_BIN=<work>/inline_alloc/medaka`), and `archive/perf/2026-11-10-inline-alloc.Nc2YS0/REPORT.md` is the measurement.
+`inline_alloc` (both kinds) and `inline_alloc_atomic` (pointer-free only) are the #5061 inline-hit-path prototypes; `inline_alloc_barrier`, `mut_inline_no_pop` and `mut_inline_heads_unscanned` are runtime-only variants for their programs (built with `--progs-only` and `MEDAKA_BIN=<work>/inline_alloc/medaka`), and `archive/perf/2026-11-10-inline-alloc.Nc2YS0/REPORT.md` is the measurement.
 
 ## Workloads (fixed)
 
 | name | what is run |
 |---|---|
-| `build` | a cache-cold `medaka build` of `compiler/driver/medaka_cli.mdk` by the arm's compiler, into a scratch binary. Opt-in (`--workloads build,...`); one run per round with a fresh private `MEDAKA_CACHE_DIR`; `MEDAKA_ROOT` is `<work>/buildroot`, one directory for every arm (the compiler bakes the root's path and a fingerprint of its `compiler/` and `stdlib/` into the binary): real copies of the live tree's `compiler/` and `stdlib/`, with `runtime/` pointed at the arm's, so binaries differ only through what the arm changed Records the output binary's size and splits process-tree CPU seconds into clang/linker and emitter+driver |
+| `build` | a cache-cold `medaka build` of `compiler/driver/medaka_cli.mdk` by the arm's compiler, into a scratch binary. Opt-in (`--workloads build,...`); one run per round with a fresh private `MEDAKA_CACHE_DIR`; `MEDAKA_ROOT` is `<work>/buildroot`, one directory for every arm (the compiler bakes the root's path and a fingerprint of its `compiler/` and `stdlib/` into the binary): real copies of the live tree's `compiler/` and `stdlib/`, with `runtime/` pointed at the arm's, so binaries differ only through what the arm changed. Records the output binary's size and splits process-tree CPU seconds into clang/linker and emitter+driver |
 | `check` | `medaka check compiler/driver/medaka_cli.mdk` |
 | `emit` | the emitter binary alone on the same entry |
 | `listsum`, `mandel`, `wordfreq` | the programs in `workloads/*.mdk.txt` (stored with a `.txt` suffix so the lint hook does not read them as compiler source), built once per arm, run to completion (`--reps` runs per round) |
@@ -80,8 +93,10 @@ change that cannot alter behaviour, so every digest must equal `base`'s.
 
 `instr_median`/`instr_spread`: user instructions, median and max-min. `cycles_min`: minimum user
 cycles. `cpu_s_min`: minimum user+sys CPU seconds. `rss_mib`: maximum peak RSS. `digest`: hash of
-exit code, stdout and stderr. `link` is the link mode `medaka build` takes on this box, `detectLto` replayed
-(`MEDAKA_NO_LTO` non-empty or no absolute `ld.lld` path means plain). For `build`, `digest` is the
+exit code, stdout and stderr. `link` is the link mode `medaka build` takes on this box, `detectLto` replayed at measurement time
+with a literal `clang` (`CC` is ignored; `MEDAKA_NO_LTO` non-empty or no absolute `ld.lld` path means
+plain). The programs and compilers were linked earlier, possibly under another environment, so the
+field is one value per file and not each binary's own link mode. For `build`, `digest` is the
 built binary's hash. `clang_cpu_s` is the CPU of every clang invocation (a `CC` shim records the
 `wait4` rusage of each, descendants included, so lld and its backend threads count);
 `emitter_cpu_s` is the whole tree's CPU minus that, i.e. emitter plus driver; both are from the run
