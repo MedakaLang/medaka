@@ -323,11 +323,7 @@ treeT = mt
 
 test "nullary empty requires impl" = expectTrue (isLeaf treeT)
 
--- Bounded dispatch
-impl Bounded Bool where
-  minBound = False
-  maxBound = True
-
+-- Bounded dispatch (stdlib Bounded Bool)
 loBool : Bool
 loBool = minBound
 hiBool : Bool
