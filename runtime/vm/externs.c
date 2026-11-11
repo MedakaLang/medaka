@@ -35,6 +35,10 @@ static int mdk_vm_native_list(mdk_vm_word value, int strings) {
 static int mdk_vm_native_word(mdk_vm_word value, const char *head) {
   if (!strcmp(head, "Unit")) return value == 1;
   if (!strcmp(head, "Int")) return (value & 1) != 0;
+  if (!strcmp(head, "U64")) {
+    uint64_t bits;
+    return mdk_vm_number_bits(MDK_BC_KIND_U64, value, &bits);
+  }
   if (!strcmp(head, "Char")) return mdk_vm_native_char(value);
   if (!strcmp(head, "Bool")) return value == 1 || value == 3;
   if (!strcmp(head, "String")) return mdk_vm_string(value);

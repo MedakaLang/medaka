@@ -1,3 +1,7 @@
+#if defined(__APPLE__)
+#define _DARWIN_C_SOURCE 1
+#endif
+#define _POSIX_C_SOURCE 200809L
 #include "medaka_runtime.h"
 #include "vm/closure.h"
 #include "vm/externs.h"
@@ -5,10 +9,13 @@
 #include "vm/opcodes.h"
 #include "vm/value.h"
 #include "vm/vm.h"
+#include <errno.h>
 #include <gc.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
+#include <sys/wait.h>
+#include <unistd.h>
 
 extern long long mdk_read_file(long long, long long);
 extern long long mdk_write_file(long long, long long, long long);
@@ -92,6 +99,36 @@ static int outside(long long value) {
   return strstr((const char *)(uintptr_t)(result[1] + MDK_STRING_BYTES_OFFSET),
                 "outside the granted authority") != NULL;
 }
+static int byte_file_adapters(mdk_vm_word path, mdk_vm_word output, mdk_vm_word nil,
+                              int read_denied, int write_denied) {
+  const char *names[] = {"readFileBytes", "statFile", "writeFileBytes", "fileExists"};
+  const mdk_vm_extern *calls[4];
+  for (unsigned i = 0; i < 4; ++i) {
+    calls[i] = mdk_vm_extern_find((const unsigned char *)names[i], strlen(names[i]));
+    if (!calls[i] || calls[i]->arity != (i == 2 ? 3 : 2)) return 0;
+  }
+  mdk_vm_word result, empty = mdk_vm_make_cell(0, 0, NULL);
+  mdk_vm_word read_args[] = {path, nil}, write_args[] = {output, empty, nil};
+  if (!empty) return 0;
+  for (unsigned i = 0; i < 2; ++i) {
+    if (!calls[i]->invoke(read_args, &result, NULL) || outside(result) != read_denied) return 0;
+    mdk_vm_word *cell = mdk_vm_cell(result, 2);
+    if (!cell || (read_denied ? cell[0] != MDK_TAG_ERR :
+        i == 1 ? cell[0] != MDK_TAG_OK : cell[0] != MDK_TAG_ERR)) return 0;
+  }
+  if (!calls[2]->invoke(write_args, &result, NULL) || outside(result) != write_denied) return 0;
+  mdk_vm_word *cell = mdk_vm_cell(result, 2);
+  if (!cell || cell[0] != (write_denied ? MDK_TAG_ERR : MDK_TAG_OK)) return 0;
+  if (!read_denied && (!calls[3]->invoke(read_args, &result, NULL) || result != 3)) return 0;
+  read_args[1] = 0;
+  if (calls[0]->invoke(read_args, &result, NULL) || calls[1]->invoke(read_args, &result, NULL) ||
+      calls[3]->invoke(read_args, &result, NULL)) return 0;
+  write_args[2] = 0;
+  if (calls[2]->invoke(write_args, &result, NULL)) return 0;
+  write_args[2] = nil;
+  write_args[1] = mdk_vm_make_cell(1, 1, &path);
+  return write_args[1] && !calls[2]->invoke(write_args, &result, NULL);
+}
 static int observe(const mdk_vm_word *args, mdk_vm_word *result, const struct mdk_source_location *source) {
   (void)source;
   if (args[0] != 1) return 0;
@@ -110,6 +147,7 @@ static int observe(const mdk_vm_word *args, mdk_vm_word *result, const struct md
   long long read_result = mdk_read_file(root, nil);
   long long write_result = mdk_write_file(null, empty, nil);
   int read_denied = outside(read_result), write_denied = outside(write_result);
+  if (!byte_file_adapters(root, null, nil, read_denied, write_denied)) return 0;
   mdk_vm_word *read_cell = mdk_vm_cell(read_result, 2);
   mdk_vm_word *write_cell = mdk_vm_cell(write_result, 2);
   if (!read_cell || read_cell[0] != MDK_TAG_ERR || !mdk_vm_string(read_cell[1]) ||
@@ -123,6 +161,37 @@ static const mdk_vm_extern observer = {"scope-test-observer", 1, observe, 0};
 static mdk_vm_word grant(const char *path) {
   mdk_vm_word items[] = {mdk_runtime_string(path), MDK_TAG_NIL * 2 + 1};
   return mdk_vm_make_cell(MDK_TAG_CONS, 2, items);
+}
+static int file_exists_denied(void) {
+  int channel[2];
+  if (fflush(NULL) || pipe(channel)) return 0;
+  GC_atfork_prepare();
+  pid_t child = fork();
+  if (child == 0) {
+    GC_atfork_child(); close(channel[0]);
+    if (dup2(channel[1], STDERR_FILENO) < 0) _exit(120);
+    close(channel[1]);
+    struct mdk_file_bound bound;
+    const mdk_vm_extern *call = mdk_vm_extern_find((const unsigned char *)"fileExists", 10);
+    mdk_vm_word args[] = {mdk_runtime_string("/"), MDK_TAG_NIL * 2 + 1}, result;
+    if (!call || !mdk_file_bound_push(&bound, 0, grant("/dev/null"))) _exit(120);
+    (void)call->invoke(args, &result, NULL);
+    _exit(121);
+  }
+  GC_atfork_parent(); close(channel[1]);
+  if (child < 0) { close(channel[0]); return 0; }
+  char diagnostic[512]; size_t size = 0;
+  while (size < sizeof(diagnostic) - 1) {
+    ssize_t count = read(channel[0], diagnostic + size, sizeof(diagnostic) - 1 - size);
+    if (count < 0 && errno == EINTR) continue;
+    if (count <= 0) break;
+    size += (size_t)count;
+  }
+  close(channel[0]); diagnostic[size] = 0;
+  int status;
+  while (waitpid(child, &status, 0) < 0) if (errno != EINTR) return 0;
+  return WIFEXITED(status) && WEXITSTATUS(status) == 1 &&
+    strstr(diagnostic, "E-PANIC") && strstr(diagnostic, "outside the granted authority");
 }
 static int run(mdk_vm_program *program, unsigned wrapper, mdk_vm_word paths, mdk_vm_word thunk,
                int depth, unsigned write_mask, int read_denied, int write_denied, size_t max_frames) {
@@ -145,6 +214,7 @@ static int refused(mdk_vm_program *program, mdk_vm_word paths, mdk_vm_word thunk
   return !ok && fault.reason && !strcmp(fault.reason, reason);
 }
 int vm_file_bound_tests(void) {
+  if (!file_exists_denied()) return 1;
   object o = fixture(); mdk_vm_fault fault;
   mdk_vm_program *program = mdk_vm_load(o.bytes, o.size, &fault);
   struct mdk_file_bound *prior = mdk_file_bound_checkpoint(), existing;

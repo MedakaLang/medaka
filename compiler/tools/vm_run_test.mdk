@@ -266,6 +266,46 @@ test "VM CLI shares result printing with eval" = expectAll [
     """ ["Blue\n"],
 ]
 
+test "VM CLI preserves seeded random ranges and complete replay state" = expectAll
+  [
+    match readFile (underRoot "test/engine_fixtures/random_int_full_span.mdk")
+      Err reason => fail reason
+      Ok source => runCase source [
+        "-155600522526888299\n",
+        "-1661859926300495613\n",
+        "5\n",
+        "-10\n",
+        "1737512041830867860\n",
+      ],
+    match readFile (underRoot "test/engine_fixtures/random_state_restore.mdk")
+      Err reason => fail reason
+      Ok source => runCase source ["True\n"],
+  ]
+
+test "VM CLI preserves byte-file contents and filesystem metadata" = withScratchDir
+  (dir => runCase
+    """
+      import array
+      import fs.{fileSize, isFile, isDir}
+      target = \{debug (dir ++ "/payload.bin")}
+      main =
+        println (writeFileBytes target [|0, 128, 255|])
+        println (map toList (readFileBytes target))
+        println (fileExists target)
+        println (fileSize target)
+        println (isFile target)
+        println (isDir target)
+        println (removeFile target)
+        println (fileExists target)
+        println (match readFileBytes target
+          Err _ => True
+          Ok _ => False)
+      """
+    [
+      "Ok ()\n", "Ok [0, 128, 255]\n", "True\n", "Ok 3\n", "Ok True\n",
+      "Ok False\n", "Ok ()\n", "False\n", "True\n"
+    ])
+
 test "VM CLI executes output effects once" =
   runCase """
   main =

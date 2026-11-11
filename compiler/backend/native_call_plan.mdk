@@ -64,6 +64,13 @@ nativeCallSpecs =
       nativeSpec "wallTimeSec" [PassWord] ReturnWord,
       nativeSpec "monotonicSec" [PassWord] ReturnWord,
       nativeSpec "sleepMs" [PassWord] ReturnUnit,
+      nativeSpec "randomInt" [PassWord, PassWord] TagInt,
+      nativeSpec "randomBool" [PassWord] TagInt,
+      nativeSpec "randomFloat" [PassWord] ReturnWord,
+      nativeSpec "randomChar" [PassWord] TagInt,
+      nativeSpec "setSeed" [PassWord] ReturnUnit,
+      nativeSpec "randomState" [PassWord] ReturnWord,
+      nativeSpec "restoreRandomState" [PassWord] ReturnUnit,
       nativeSpec "readLine" [PassWord] ReturnWord,
       nativeSpec "readLineOpt" [PassWord] ReturnWord,
       nativeSpec "readAll" [PassWord] ReturnWord,
@@ -90,6 +97,10 @@ nativeCallSpecs =
       nativeSpec "ePutStr" [PassWord] ReturnUnit,
       nativeSpec "ePutStrLn" [PassWord] ReturnUnit,
       nativeSpec "readFile" [PassWord, StringList] ReturnWord,
+      nativeSpec "readFileBytes" [PassWord, StringList] ReturnWord,
+      nativeSpec "writeFileBytes" [PassWord, IntArray, StringList] ReturnWord,
+      nativeSpec "fileExists" [PassWord, StringList] TagInt,
+      nativeSpec "statFile" [PassWord, StringList] ReturnWord,
       nativeSpec "writeFile" [PassWord, PassWord, StringList] ReturnWord,
       nativeSpec "appendFile" [PassWord, PassWord, StringList] ReturnWord,
       nativeSpec
@@ -263,7 +274,7 @@ checkSpecs rows abi source specs = go empty specs
           || spec.key == "monotonicSec"
           || spec.key == "sleepMs" => Ok symbol
         CSymbol LlvmAbort symbol if spec.result == ReturnNever => Ok symbol
-        CSymbol (LlvmStr | LlvmNum | LlvmArrLeaf | LlvmChar | LlvmStrChar | LlvmUnicode | LlvmAdt | LlvmFile | LlvmIo | LlvmHash | LlvmDebugLit | LlvmByteBlock | LlvmBit) symbol =>
+        CSymbol (LlvmStr | LlvmNum | LlvmArrLeaf | LlvmChar | LlvmStrChar | LlvmUnicode | LlvmAdt | LlvmFile | LlvmIo | LlvmHash | LlvmDebugLit | LlvmByteBlock | LlvmBit | LlvmRng) symbol =>
           Ok symbol
         _ =>
           Err (NativeCallFault spec.key "extern is not an admitted native leaf")
