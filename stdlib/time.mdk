@@ -375,9 +375,10 @@ prop "epoch round-trips through the civil calendar" (n : Int) =
   let s = n % 3000000000
   toEpochSeconds (fromEpochSeconds s) == s
 
--- A civil-range epoch second, for the DateTime laws below.
+-- A civil-range epoch second, for the DateTime laws below. Signed like the
+-- round-trip generator above, so pre-epoch seconds are generated too.
 sane : Int -> Int
-sane n = 1000000 + (if n < 0 then 0 - n else n) % 3000000000
+sane n = 1000000 + n % 3000000000
 
 -- LAW: `parseIso` is the exact inverse of `formatIso`: every value
 -- `formatIso` can emit parses back to the SAME `DateTime`, and nothing else
