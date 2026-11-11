@@ -3524,6 +3524,11 @@ runDocCmd argv =
     Some dir => runDocLibraryTargets dir a.positionals
     None => runDocTargets a.positionals
 
+-- The roots a doc target's imports resolve against: its own directory, then the
+-- stdlib. Shared by the single-file and library-mode doc paths.
+docSearchRoots : String -> String -> <IO> List String
+docSearchRoots stdlibDir target = entrySearchRoots (dirOf target) ++ [stdlibDir]
+
 -- §5f: `medaka doc <a> <b>` would otherwise render <a> and silently ignore every
 -- later positional at exit 0.  `doc` is single-file, so a second target is a
 -- usage error — mirrors `check`'s own extra-positional arm.
@@ -3535,7 +3540,7 @@ runDocTargets (target :: _) =
   carryTargetProfile None target
   let root = envOr "MEDAKA_ROOT" (defaultMedakaRoot ())
   let stdlibDir = root ++ "/stdlib"
-  let roots = entrySearchRoots (dirOf target) ++ [stdlibDir]
+  let roots = docSearchRoots stdlibDir target
   let r = do
     prelude <- readPreludeSources stdlibDir
     let _ = seedCheckPrelude prelude
@@ -3610,7 +3615,7 @@ collectModuleDocs rsrc csrc stdlibDir xs0 = go xs0
       match docParseError target tsrc
         Some msg => Err msg
         None =>
-          let roots = entrySearchRoots (dirOf target) ++ [stdlibDir]
+          let roots = docSearchRoots stdlibDir target
           let md = computeModuleDoc rsrc csrc tsrc target roots
           map (md :: _) (go rest)
 
