@@ -680,7 +680,7 @@ for dir in "$FIXDIR"/*/; do
   # ── stderr-line: each named EXACT LINE must be present in the verb's stderr (#1130). ──
   #
   # Same literal whole-line rule as stdout-line:, graded against the side file every verb
-  # but `build` already writes. The file is read here for the first time.
+  # but `build` writes.
   if claim_has "$claim" stderr-line; then
     claim_get "$claim" stderr-line > "$TMP/$name.wanterrlines"
     while IFS= read -r want; do
