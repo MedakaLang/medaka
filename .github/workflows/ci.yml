@@ -143,7 +143,7 @@ jobs:
       # Widening the predicate itself is how one flag silently acquires two meanings
       # and the next job to read it inherits the wrong one.
       compiler_touched: ${{ steps.classify.outputs.compiler_touched }}
-      # The `wasm` job's OWN escape list: the corpora its seven gates read from outside
+      # The `wasm` job's OWN escape list: the corpora its gates read from outside
       # the build closure (sqlite/, gzip/, playground/, test/wasm/, and the engine and
       # llvm fixture corpora two of them borrow). Derived in `classify`, consumed ONLY
       # by `wasm`.
@@ -382,7 +382,7 @@ jobs:
             #                            dev_compile_node.mjs,dist/playground.wasm},
             #                            test/engine_fixtures/*, test/engine_value_pins/*
             #   diff_wasm_typed.sh    -> test/llvm_fixtures/env_args_empty.mdk
-            #   all seven + their oracle builder -> test/wasm/* (fixtures, run.js,
+            #   the wasm gates + their oracle builder -> test/wasm/* (fixtures, run.js,
             #                            build_wasm_oracle.sh, the gate scripts)
             #   build_wasm_cmd.sh     -> test/build_cmd_test.mdk, test/build_wasm_cmd.sh
             case "$f" in
@@ -653,9 +653,9 @@ jobs:
           echo "▶ merge_group PROJECT REACH: $reach"
           echo "  The full compiler gate suite (registry \`project = \"compiler\"\`) runs regardless, as do soundness, compiler-soundness, wasm and seed-health."
 
-  # ── Build ./medaka ONCE per run, not ten times (#1928) ───────────────────────
+  # ── Build ./medaka ONCE per run, not per job (#1928) ───────────────────────
   # `make medaka` is a pure function of the checkout, so it runs once here and the
-  # other ten jobs (7 `gates` shards + `compiler-soundness` + `inlang` + `wasm`) take
+  # other jobs (the `gates` shards + `compiler-soundness` + `inlang` + `wasm`) take
   # `binary: artifact` on the same setup action instead of rebuilding it. This is
   # intra-run artifact transport at a fixed SHA, NOT a cache (see the file header's
   # #111 note) — no key, no cross-SHA restore.
@@ -713,7 +713,7 @@ jobs:
       # stamp travels at all, and the same-SHA invariant that makes it sound, is
       # documented at the consuming step in .github/actions/setup-medaka/action.yml.
       #
-      # `if-no-files-found: error`: an empty upload here would degrade ten jobs into
+      # `if-no-files-found: error`: an empty upload here would degrade every consumer into
       # a download failure apiece, which is loud but points at the wrong place.
       #
       # Retention is 1 day: this artifact is scratch, meaningful only inside its own
@@ -1839,7 +1839,7 @@ jobs:
   #
   # ONE job, not six more gate shards: only these gates need the wasm toolchain,
   # and adding it to every `gates` shard would tax all eight for a tool one job
-  # needs. These seven gates are NOT sharded (no matrix `pattern:`) — each is
+  # needs. These gates are NOT sharded (no matrix `pattern:`) — each is
   # invoked by its LITERAL repo-relative path below, the coverage gate's "named
   # gate" mechanism (same as `soundness`'s fixpoint + typecheck gates).
   #
@@ -1847,7 +1847,7 @@ jobs:
   # RUN BEING CANCELLED — same required-context deadlock risk as every other
   # heavy job. The guard below is safe because it only skips on
   # cancellation; STEPS remain the thing gated on `docs_only`. Runs on every
-  # non-docs event, NOT narrowed (these seven ARE the whole wasm surface and are
+  # non-docs event, NOT narrowed (these gates ARE the whole wasm surface and are
   # cheap enough to run in full).
   #
   # A REQUIRED CHECK, in a repository RULESET (not classic branch protection —

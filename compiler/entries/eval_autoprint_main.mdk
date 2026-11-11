@@ -1,5 +1,5 @@
 import types.capability_manifest.{EntryKey(..)}
--- The INTERPRETER arm of the 3-engine differential gate (test/diff_compiler_engines.sh,
+-- The INTERPRETER arm of the 3-engine differential gate (test/lib_engines_differential.sh,
 -- TESTING-DESIGN.md §4.4).
 --
 --   medaka run compiler/entries/eval_autoprint_main.mdk <runtime.mdk> <core.mdk> <entry.mdk> [root ...]

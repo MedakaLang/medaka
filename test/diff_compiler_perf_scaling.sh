@@ -442,7 +442,7 @@ TIME_HEAP="${PERF_TIME_HEAP:-2147483648}"
 # ── KNOWN SUPERLINEAR (a ledger, NOT a skip-list) ────────────────────────────
 #
 # A shape listed here is ALREADY superlinear — a real, filed bug. It is recorded
-# rather than skipped, following the same model as diff_compiler_engines.sh's
+# rather than skipped, following the same model as lib_engines_differential.sh's
 # ledger, the extern catalog's NotProvided rows, and rustc's tests/crashes. Each entry asserts
 # the CURRENT, WRONG behavior, so that:
 #

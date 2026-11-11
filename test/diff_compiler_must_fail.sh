@@ -121,7 +121,7 @@
 # plain blocking `sh test/diff_compiler_must_fail.sh` will get auto-backgrounded partway
 # through. Background it yourself and poll, same remedy AGENTS.md's [L-FOREGROUND-CEILING]
 # gives for `test/selfcompile_fixpoint.sh` / `diff_compiler_perf_scaling.sh` /
-# `diff_compiler_engines.sh` — don't sit on a blocking foreground call waiting for it.
+# `lib_engines_differential.sh` — don't sit on a blocking foreground call waiting for it.
 #
 # Adding a SECOND fixture for an issue that already has one is not allowed — see
 # "ONE FIXTURE PER ISSUE" below; the dup-check keyed on claim.txt's `issue:` field is

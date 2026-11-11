@@ -1,0 +1,5 @@
+wide alpha bravo charlie delta echo foxtrot golf hotel india juliet kilo lima = go alpha 0
+  where
+    go n acc = n + acc + bravo + lima
+
+main = println (wide 1 2 3 4 5 6 7 8 9 10 11 12)
