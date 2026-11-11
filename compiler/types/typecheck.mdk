@@ -1021,7 +1021,8 @@ aliasSchemes : List (String, List (String, a)) ->
   List (String, a) ->
   List (String, a)
 aliasSchemes deps alias depSchemes =
-  map (aliasSchemeEntry deps alias) depSchemes
+  let prefixed = map (dep => (mangledName (fst dep) "", snd dep)) deps
+  map (aliasSchemeEntry prefixed alias) depSchemes
 
 aliasSchemeEntry : List (String, List (String, a)) ->
   String ->
@@ -1030,10 +1031,9 @@ aliasSchemeEntry : List (String, List (String, a)) ->
 aliasSchemeEntry deps alias (k, s) =
   if isMangledExportOfAny deps k then (k, s) else (qualifiedLocal alias k, s)
 
--- does `k` carry the `<sanitized mid>__` prefix the mangler would have given it?
+-- does `k` carry `pre`, the `<sanitized mid>__` prefix the mangler gives `mid`'s names?
 isMangledFor : String -> String -> Bool
-isMangledFor mid k =
-  let pre = mangledName mid ""
+isMangledFor pre k =
   let lp = stringLength pre
   lp <= stringLength k && stringSlice 0 lp k == pre
 
@@ -1070,8 +1070,8 @@ isMangledFor mid k =
 -- editing this test.
 isMangledExportOfAny : List (String, List (String, a)) -> String -> Bool
 isMangledExportOfAny [] _ = False
-isMangledExportOfAny ((m, pubV) :: rest) k =
-  isMangledFor m k && isSome (lookupAssoc k pubV) || isMangledExportOfAny rest k
+isMangledExportOfAny ((p, pubV) :: rest) k =
+  isMangledFor p k && isSome (lookupAssoc k pubV) || isMangledExportOfAny rest k
 
 -- the (key, scheme) pairs a single `import` form brings into scope, resolving each
 -- member to its (possibly mangled) key in the dependency's schemes.  `deps` is the

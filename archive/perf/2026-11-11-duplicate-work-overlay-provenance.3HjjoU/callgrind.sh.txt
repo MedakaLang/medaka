@@ -1,0 +1,11 @@
+#!/bin/sh
+# usage: cg.sh <worktree> <binary> <tag>   -- whole-process Ir for check on the small and large workloads
+W=$1; B=$2; T=$3; R=${4:-$1}
+S=/var/tmp/medaka-scratch/claude-0/-root-medaka/3f3efbf5-6c33-4944-bb26-5c286446d6b9/scratchpad
+cd "$W" || exit 1
+for w in small:compiler/frontend/lexer.mdk large:compiler/types/typecheck.mdk; do
+  name=${w%%:*}; f=${w#*:}
+  MEDAKA_ROOT=$R GC_MARKERS=1 GC_INITIAL_HEAP_SIZE=2147483648 nice valgrind --tool=callgrind --vgdb=no \
+    --callgrind-out-file=$S/$T.$name.cg "$B" check "$f" > $S/$T.$name.out 2> $S/$T.$name.err
+  echo "$T $name exit=$? $(grep 'refs' $S/$T.$name.err)"
+done

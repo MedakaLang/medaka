@@ -26,16 +26,16 @@ exportedRootCells : Map String Unit -> List (String, Scheme) -> Map Int Unit
 extendPropParams : TcEnv -> List PropParam -> TcEnv
 externSchemesGo : ModuleCtx -> List Decl -> List (String, Scheme)
 failureMentions : Map Int Unit -> SummaryFailure ObligationSite -> Bool
-findOverlayDecl : String -> String -> Bool -> Int -> List DeclEnvModule -> Option Decl
+findOverlayDecl : String -> String -> Bool -> Int -> Map String (List OverlayHit) -> Option Decl
 graphMarksNow : GraphCtx -> Unit -> GraphMarks
 ifaceDfsCycle : ClassEnv -> Int -> Ref (Map String Unit) -> List CeRow -> CeRow -> List String
 ifaceDfsCycleOneSuper : ClassEnv -> Int -> Ref (Map String Unit) -> List CeRow -> TyConOrigin -> String -> List String
 ifaceDfsCycleSupers : ClassEnv -> Int -> Ref (Map String Unit) -> List CeRow -> List Super -> List String
 ifaceMethodSlotKeys : List Decl -> List String
 importDefinersOf : GraphCtx -> String -> List Decl -> List (String, (String, String))
-importOverlayDecls : Bool -> Int -> List DeclEnvModule -> Decl -> List Decl
-importedCtorTypeDeclsFirstWins : List Decl -> Int -> List DeclEnvModule -> List Decl
-importedCtorTypeDeclsLastWins : List Decl -> Int -> List DeclEnvModule -> List Decl
+importOverlayDecls : Bool -> Int -> DeclEnvs -> Decl -> List Decl
+importedCtorTypeDeclsFirstWins : List Decl -> Int -> DeclEnvs -> List Decl
+importedCtorTypeDeclsLastWins : List Decl -> Int -> DeclEnvs -> List Decl
 importedMethodBindingNames : GraphCtx -> List Decl -> List (String, String) -> List String
 importedSchemeOblEntries : List Decl -> List ((String, String), List VecObl) -> List (String, List VecObl)
 inferMembers : TcEnv -> List (String, Ty) -> Map String (List (List Pat, Expr)) -> List ScopedMember -> Unit
@@ -50,7 +50,7 @@ mainSpellingsOf : ModuleCtx -> DeclEnvs -> List Decl -> List MainSpelling
 mapLocalSchemes : ModuleCtx -> List (String, Option Loc, Mono) -> List (String, Option Loc, Scheme)
 memberDefinerRow : String -> List (String, (String, String)) -> (String, String) -> List (String, (String, String))
 memberOfIds : ModuleCtx -> List Mono -> Map Int Int
-memberOverlayDecl : Int -> List DeclEnvModule -> String -> UseMember -> List Decl
+memberOverlayDecl : Int -> Map String (List OverlayHit) -> String -> UseMember -> List Decl
 memberPeelSource : ModuleCtx -> List (String, Ty) -> String -> Mono -> Option Mono
 membersSpanLoc : Map String (List (List Pat, Expr)) -> List String -> Option Loc
 moduleRefNameSet : List Decl -> Map String Unit
@@ -62,11 +62,11 @@ ordinalSentinelGuard : ModuleCtx -> Int -> Unit
 originRowsOf : List (String, (String, String)) -> List (String, String)
 overlayCachedRows : SpellingPop Scheme -> SpellingPop RecordInfo -> Decl -> Option (List (String, Scheme), List (String, RecordInfo))
 overlayDecided : Bool -> (Option Decl, Option Decl, Option Decl) -> Bool
-overlayHalf : Bool -> List Decl -> Int -> List DeclEnvModule -> List Decl
+overlayHalf : Bool -> List Decl -> Int -> DeclEnvs -> List Decl
+overlayHitVisible : Int -> OverlayHit -> Bool
+overlayHits : String -> String -> Bool -> Int -> (Option Decl, Option Decl, Option Decl) -> List OverlayHit -> (Option Decl, Option Decl, Option Decl)
 overlayNote : String -> String -> String -> TyConOrigin -> Decl -> (Option Decl, Option Decl, Option Decl) -> (Option Decl, Option Decl, Option Decl)
-overlayScan : String -> String -> Bool -> (Option Decl, Option Decl, Option Decl) -> List Decl -> (Option Decl, Option Decl, Option Decl)
 overlayScanOne : String -> String -> (Option Decl, Option Decl, Option Decl) -> Decl -> (Option Decl, Option Decl, Option Decl)
-overlayScanRows : String -> String -> Bool -> Int -> (Option Decl, Option Decl, Option Decl) -> List DeclEnvModule -> (Option Decl, Option Decl, Option Decl)
 processSCC : TcEnv -> List (String, Ty) -> Map String (List (List Pat, Expr)) -> List String -> (TcEnv, List (String, Scheme), Map String (List (List Pat, Expr)))
 processSCCs : TcEnv -> List (String, Ty) -> Map String (List (List Pat, Expr)) -> List (List String) -> (List (String, Scheme), Map String (List (List Pat, Expr)))
 processTopGroups : TcEnv -> List (String, Ty) -> List (String, (List Pat, Expr)) -> List String -> Map String Unit -> (List (String, Scheme), Map String (List (List Pat, Expr)))

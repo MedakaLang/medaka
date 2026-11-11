@@ -115,7 +115,6 @@ dbName : ResError -> String
 declDeclaresCtorIn : Map String Unit -> Decl -> Bool
 declKey : (String, String) -> String
 declLoc : Decl -> Option Loc
-declProvenanceBy : (UsePath -> String -> String) -> ExpNs String -> ExpNs (String, String) -> Map String ModuleExports -> List UsePath -> Map String (List String)
 declProvenanceIn : ExpNs String -> ExpNs (String, String) -> Map String ModuleExports -> List UsePath -> Map String (List String)
 declsDeclaringCtorIn : Map String (Map String Unit) -> Map String (List Decl) -> String -> List Decl
 dedupResErrors : List ResError -> List ResError
@@ -161,10 +160,10 @@ firstExprLoc : Expr -> Option Loc
 firstLocList : List Expr -> Option Loc
 firstStmtLoc : List DoStmt -> Option Loc
 flatTyOriginScope : List Decl -> Map String TyConOrigin
-foldDeclProvenance : (Map String ModuleExports -> UsePath -> List (String, String)) -> Map String ModuleExports -> (Map String (List String), Map String Unit) -> List UsePath -> (Map String (List String), Map String Unit)
+foldDeclProvenance : (UsePath -> String -> String) -> (Map String (List String), Map String Unit) -> List (UsePath, List (String, String, List String)) -> (Map String (List String), Map String Unit)
 foldEffectProvenance : Map String ModuleExports -> Map String (List String) -> List UsePath -> Map String (List String)
 foldImports : Map String ModuleExports -> List (UsePath, Loc) -> ImportAdds
-foldMergedProvenance : (UsePath -> String -> String) -> ExpNs String -> ExpNs (String, String) -> Map String ModuleExports -> (Map String (List String), Map String Unit) -> List UsePath -> (Map String (List String), Map String Unit)
+foldMergedProvenance : (UsePath -> String -> String) -> (Map String (List String), Map String Unit) -> List (UsePath, List (String, String, List String)) -> (Map String (List String), Map String Unit)
 foreignKeywordNotes : List (String, String)
 hasNullaryClause : List FunClause -> Bool
 haskellCtorAliases : List (String, String)
@@ -252,6 +251,7 @@ oneImportIfaceMethods : Map String ModuleExports -> UsePath -> List (String, Lis
 oneImportedModuleValues : Map String ModuleExports -> UsePath -> List (String, List String)
 optStrEq : Option String -> String -> Bool
 orBinderErrors : Option Loc -> List Pat -> List ResError
+originName : (String, String, List String) -> String
 originOfTyName : Map String TyConOrigin -> String -> TyConOrigin
 originTraceEnabled : Ref Bool
 originTraceLog : Ref (List (String, List Decl))
@@ -269,6 +269,7 @@ ownersOf : String -> Map String (List String) -> List String
 ownsAnyField : String -> List (String, String) -> Bool
 padBinders : List Variant -> List (List (String, KindAnn)) -> List (List (String, KindAnn))
 patGroupDupErrors : Option Loc -> String -> List Pat -> List ResError
+pathNameOrigins : ExpNs String -> ExpNs (String, String) -> Map String ModuleExports -> List UsePath -> List (UsePath, List (String, String, List String))
 patsBindings : List Pat -> List String
 ppResError : ResError -> String
 preludeScopeFor : Option (Int, Int) -> List Decl -> List Decl -> PreludeScope
@@ -281,6 +282,7 @@ privateAmbiguity : Map String ModuleExports -> Option (String, List Decl) -> Res
 privilegedReexportErrors : Map String ModuleExports -> Map String ModuleExports -> Option (String, List Decl) -> List Decl -> List ResError
 provMidsOf : String -> Map String (List String) -> List String
 provToPairs : Map String (List String) -> List (String, List String)
+provenanceOver : (UsePath -> String -> String) -> List (UsePath, List (String, String, List String)) -> Map String (List String)
 pubErr : ModuleExports -> String -> List ResError
 pubErrExpanded : ModuleExports -> (String, String, Loc) -> List ResError
 pubErrLoc : ModuleExports -> (String, Loc) -> List ResError
@@ -361,7 +363,7 @@ stampTyOrigins : Map String TyConOrigin -> List Decl -> List Decl
 startsUpper : String -> Bool
 stmtLoc : DoStmt -> Option Loc
 storeSugPool : Ref (Option (List SugCand)) -> List SugCand -> List SugCand
-strippedCtorAmbiguity : List String -> Map String ModuleExports -> List UsePath -> List (String, List String)
+strippedCtorAmbiguity : List String -> List (UsePath, List (String, String, List String)) -> List (String, List String)
 strippedCtorKey : UsePath -> List (String, List String) -> String -> List (String, List String)
 strippedCtorKeys : UsePath -> List (String, List String) -> List String -> List (String, List String)
 stubOrUnknown : Map String ModuleExports -> UsePath -> String -> Loc -> ImportAdds

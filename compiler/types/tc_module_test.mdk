@@ -6,15 +6,17 @@
 -- the interface-cycle and impl-coherence checks that end the module, the import of an earlier
 -- module's data, `externSchemesGo` and `settleClosedBody`.  The stamp queue and its drain are
 -- tested in `tc_stamp_test`, which reuses the fixtures exported here.
--- Not driven here, because no export reaches them: the import-overlay rows.  Their effect is
--- observed as the module's errors and as the drain's unrouted-dispatch findings, and an overlay
--- that changes no verdict is not observable below the entry.  What a whole check elaborates is
+-- The import overlay's member lookup is checked against a walk of the visible pool; the rows a
+-- whole module's overlay contributes are observed as the module's errors and as the drain's
+-- unrouted-dispatch findings, since an overlay that changes no verdict is not observable below
+-- the entry.  What a whole check elaborates is
 -- observed through `types.typecheck` in `typecheck_test`.
 
 import support.diag_codes.{DiagCode(..), codeText}
 import test.{expectAll, expectEach, expectEqual, expectNotEqual}
 import frontend.ast.{
-  Decl(..), EvEntry(..), EvVal(..), Loc(..), Route(..), Ty(..), tyConBuiltin
+  Decl(..), EvEntry(..), EvVal(..), Loc(..), Route(..), Ty(..), TyConOrigin(..),
+  tyConBuiltin, variantName
 }
 import types.tc_state.{
   freshGraphRun, carryModuleCtx, probeGraphCtx, initialModuleCtx
@@ -38,18 +40,19 @@ import support.ordmap.{omEmpty}
 import types.repr.{Scheme(..), ppScheme}
 import types.publish.{TcDiag(..), tcCode}
 import types.tc_decls.{buildDeclEnvs, declEnvModulesFrom}
-import types.tc_env.{declEnvModule, emptyDeclEnvAcc}
+import types.tc_env.{declEnvModule, declEnvRowVisible, emptyDeclEnvAcc}
 import types.tc_mono.{tconBuiltin}
 import types.tc_state.{checkRunResidue, plainModuleSeed}
 import types.tc_test_support.{
   codesOf, declsOf, fresh, noPreludeFacts, routeTag, sizeable
 }
-import types.tc_types.{DrainFinding(..), GraphCtx, ModuleCtx}
+import types.tc_types.{DeclEnvs(..), DrainFinding(..), GraphCtx, ModuleCtx}
 import types.tc_module.{
   checkBodyImpl, checkModuleFull, checkModuleFullDiags, elabModuleStamp,
-  externSchemesGo, settleClosedBody
+  externSchemesGo, findOverlayDecl, overlayScanOne, settleClosedBody
 }
 import types.tc_stamp.{drainStampQueue}
+import support.util.{joinWith, orElseOpt}
 
 -- ── fixtures ──────────────────────────────────────────────────────────────
 
@@ -453,4 +456,113 @@ test "a return-owner request selects the owner's impl and rejects the foreign on
     expectEqual [] seen.roAccepted,
     expectEqual (Some seen.roStamped) seen.roOwnedKey,
     expectNotEqual (Some seen.roStamped) seen.roForeignKey,
+  ]
+
+-- ── the import overlay's member lookup ───────────────────────────────────
+
+-- The declaration envelope over [mods] (id, source), each data decl stamped as declared in its
+-- own module, after an empty prelude.
+overlayEnvs : List (String, String) -> DeclEnvs
+overlayEnvs mods =
+  let g = (fresh ()).mcGraph
+  let decls =
+    map (p => (fst p, map (ownedBy (fst p)) (declsOf (fst p) (snd p)))) mods
+  buildDeclEnvs
+    g
+    emptyDeclEnvAcc
+    (declEnvModule g 0 "core" [])
+    (declEnvModulesFrom g 1 decls)
+
+ownedBy : String -> Decl -> Decl
+ownedBy mid (d@(DData { dataOrigin = _ })) =
+  DData { d | dataOrigin = OriginModule mid }
+ownedBy _ d = d
+
+-- `findOverlayDecl`'s answer from a walk of every decl of every row the reader sees.
+walkedOverlay : String -> String -> Bool -> Int -> DeclEnvs -> Option Decl
+walkedOverlay mid n ctors cur envs =
+  let step acc m =
+    fold (a d => overlayScanOne mid n a d) acc (declEnvRowVisible cur m)
+  match fold step (None, None, None) envs.deModules
+    (ownedType, ownedCtor, bareType) =>
+      if ctors then
+        orElseOpt (orElseOpt ownedType ownedCtor) bareType
+      else
+        ownedCtor
+
+overlayAnswer : Option Decl -> String
+overlayAnswer (Some (DData { dataName = tn, dataCtors = vs, dataOrigin = o })) =
+  "\{tn}@\{originLabel o}:\{joinWith "," (map variantName vs)}"
+overlayAnswer (Some _) = "other"
+overlayAnswer None = "-"
+
+originLabel : TyConOrigin -> String
+originLabel (OriginModule m) = m
+originLabel _ = "?"
+
+test "the indexed overlay lookup answers what a walk of the visible pool answers" =
+  let envs = overlayEnvs [
+    (
+      "lib.a",
+      "public export data Col = Red | Green\npublic export data Wrap = T Int\npublic export data T = A | B\ndata Hidden = Red\nexport data Abs = Abs1\npublic export data Box = Box Int\n",
+    ),
+    (
+      "lib.b",
+      "public export data Col = Red | Blue\ndata T = C\npublic export data Pair = A | T\n",
+    ),
+    ("app", "public export data Col = Teal\ndata Local = Red\n"),
+  ]
+  let names = [
+    "Col",
+    "Red",
+    "Green",
+    "Blue",
+    "T",
+    "A",
+    "C",
+    "Hidden",
+    "Abs",
+    "Abs1",
+    "Box",
+    "Pair",
+    "Teal",
+    "Local",
+    "Missing",
+  ]
+  let cases =
+    flatMap
+      (mid =>
+        flatMap
+          (n =>
+            flatMap
+              (ctors => map (cur => (mid, n, ctors, cur)) [0, 1, 2, 3, 4])
+              [True, False])
+          names)
+      ["lib.a", "lib.b", "app", "nope"]
+  expectEach
+    (map
+      (c => match c
+        (mid, n, ctors, cur) => (
+          "\{mid} \{n} \{debug ctors} \{debug cur}",
+          expectEqual
+            (overlayAnswer (walkedOverlay mid n ctors cur envs))
+            (overlayAnswer (findOverlayDecl mid n ctors cur envs.deOverlayIdx)),
+        ))
+      cases)
+
+test "an overlay member names its own module's type before another module's" =
+  let envs = overlayEnvs [
+    ("lib.a", "public export data Col = Red | Green\n"),
+    ("lib.b", "public export data Col = Red | Blue\n"),
+  ]
+  expectAll [
+    expectEqual
+      "Col@lib.b:Red,Blue"
+      (overlayAnswer (findOverlayDecl "lib.b" "Col" True 3 envs.deOverlayIdx)),
+    expectEqual
+      "Col@lib.a:Red,Green"
+      (overlayAnswer (findOverlayDecl "lib.b" "Col" True 1 envs.deOverlayIdx)),
+    expectEqual
+      "Col@lib.b:Red,Blue"
+      (overlayAnswer (findOverlayDecl "lib.b" "Red" False 3 envs.deOverlayIdx)),
   ]
