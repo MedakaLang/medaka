@@ -308,3 +308,11 @@ test "native scalar untagging requires the exact source head" = expectAll [
     [prototype]
     [("probe", shape)],
 ]
+
+test "wrapping native integer results require an Int result type" =
+  rejects
+    "native conversion disagrees with source type"
+    [{ spec | result = WrapInt }]
+    [row]
+    [prototype]
+    [("probe", shape)]

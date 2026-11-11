@@ -408,3 +408,62 @@ test "VM CLI supports debug formatting and scalar hashing" = expectAll [
   ],
   runCase "main = stringLength (hashStringHex \"fish\")" ["16\n"],
 ]
+
+test "VM CLI supports byte strings as hash-map keys" =
+  match readFile (underRoot "test/engine_fixtures/bytes_hashmap_key.mdk")
+    Ok source => runCase source ["((3, 1, 2), (3, -1, 2))\n"]
+    Err reason => fail reason
+
+test "VM CLI rejects negative byte-buffer allocation" = withScratchDir (dir =>
+  let path = dir ++ "/main.mdk"
+  match writeFile path "main = byteBlockLength (byteBlockMake (-1))"
+    Err reason => fail reason
+    Ok () =>
+      expectEach
+        (map
+          (engine => (
+            engine,
+            match (boundedVerb (underRoot "medaka") [
+              "run", "--allow-internal", "--engine", engine, path
+            ])
+              Err reason => fail reason
+              Ok (code, out, err) => expectAll [
+                expectEqual 1 code,
+                expectEqual "" out,
+                expectTextContainsAll
+                  ["E-PANIC", "byteBlockMake: invalid buffer length"]
+                  err,
+              ],
+          ))
+          ["eval", "vm"]))
+
+test "VM CLI preserves Int bitwise wrapping and signed shifts" = expectAll [
+  runCase "main = (bitAnd 6 3, bitOr 6 3, bitXor 6 3, bitNot 0)" [
+    "(2, 7, 5, -1)\n",
+  ],
+  runCase
+    "main = (shiftLeft 1 62, shiftLeft (-1) 1, shiftLeft 1 63, shiftRight (-4) 63)"
+    ["(-4611686018427387904, -2, 0, -1)\n"],
+  trapCase "println (shiftLeft 1 (-1))" 1 [
+    "E-PANIC", "shiftLeft: negative shift -1"
+  ],
+  trapCase "println (shiftRight 1 (-1))" 1 [
+    "E-PANIC", "shiftRight: negative shift -1"
+  ],
+]
+
+test "VM CLI compares fixed-width words without changing arithmetic wrapping" = runCase
+  """
+  import u8 as U8
+  import u16 as U16
+  import u32 as U32
+  import i32 as I32
+  main = (
+    U8.truncate 7 == U8.truncate 7,
+    U16.truncate 65535 > U16.truncate 0,
+    U32.truncate 4294967295 > U32.truncate 0,
+    I32.truncate (-1) < I32.truncate 0,
+    U8.toInt (U8.truncate 255 + U8.truncate 1),
+  )
+  """
+  ["(True, True, True, True, 0)\n"]

@@ -248,3 +248,14 @@ Debug-literal adapters preserve native String and Char escaping, including
 embedded NULs and Unicode. Scalar hash adapters use the native per-type kernels;
 Float hashing normalizes signed zero and NaN payloads before mixing. Character
 and Bool arguments are validated against their source types before untagging.
+
+Byte-buffer adapters check the native header, nonnegative byte count, and
+GC allocation extent before passing buffers to native leaves. Unsafe indexing,
+prefix copies, and blits additionally validate their logical spans; empty spans
+at an end offset are valid. Copies retain their independent storage, overlapping
+blits use the native memmove semantics, and stdout writes retain arbitrary bytes.
+Negative buffer allocations report the shared runtime panic in eval and the VM.
+
+Int bitwise adapters pass untagged operands to the native kernels and retag
+results with 63-bit wrapping. Right shifts retain the sign; shifts by at least
+63 discard all source bits, and negative shift amounts preserve native panics.

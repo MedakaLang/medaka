@@ -91,6 +91,129 @@ static int call_atan2(const mdk_vm_word *args, mdk_vm_word *result) {
   return mdk_vm_native_box(mdk_atan2(arg_0, arg_1), result);
 }
 
+extern long long mdk_bit_and(long long, long long);
+static int call_bitAnd(const mdk_vm_word *args, mdk_vm_word *result) {
+  if (!mdk_vm_native_word(args[0], "Int")) return 0;
+  if (!mdk_vm_native_word(args[1], "Int")) return 0;
+  *result = (mdk_vm_word)((uint64_t)mdk_bit_and(((args[0] - 1) / 2), ((args[1] - 1) / 2)) * UINT64_C(2) + UINT64_C(1));
+  return 1;
+}
+
+extern long long mdk_bit_not(long long);
+static int call_bitNot(const mdk_vm_word *args, mdk_vm_word *result) {
+  if (!mdk_vm_native_word(args[0], "Int")) return 0;
+  *result = (mdk_vm_word)((uint64_t)mdk_bit_not(((args[0] - 1) / 2)) * UINT64_C(2) + UINT64_C(1));
+  return 1;
+}
+
+extern long long mdk_bit_or(long long, long long);
+static int call_bitOr(const mdk_vm_word *args, mdk_vm_word *result) {
+  if (!mdk_vm_native_word(args[0], "Int")) return 0;
+  if (!mdk_vm_native_word(args[1], "Int")) return 0;
+  *result = (mdk_vm_word)((uint64_t)mdk_bit_or(((args[0] - 1) / 2), ((args[1] - 1) / 2)) * UINT64_C(2) + UINT64_C(1));
+  return 1;
+}
+
+extern long long mdk_bit_xor(long long, long long);
+static int call_bitXor(const mdk_vm_word *args, mdk_vm_word *result) {
+  if (!mdk_vm_native_word(args[0], "Int")) return 0;
+  if (!mdk_vm_native_word(args[1], "Int")) return 0;
+  *result = (mdk_vm_word)((uint64_t)mdk_bit_xor(((args[0] - 1) / 2), ((args[1] - 1) / 2)) * UINT64_C(2) + UINT64_C(1));
+  return 1;
+}
+
+extern void mdk_byteblock_blit(long long, long long, long long, long long, long long);
+static int call_byteBlockBlit(const mdk_vm_word *args, mdk_vm_word *result) {
+  if (!mdk_vm_native_word(args[0], "ByteBlock")) return 0;
+  if (!mdk_vm_native_word(args[1], "Int")) return 0;
+  if (!mdk_vm_native_word(args[2], "ByteBlock")) return 0;
+  if (!mdk_vm_native_word(args[3], "Int")) return 0;
+  if (!mdk_vm_native_word(args[4], "Int")) return 0;
+  if (!mdk_vm_native_byteblock_span(args[0], args[1], args[4]) || !mdk_vm_native_byteblock_span(args[2], args[3], args[4])) return 0;
+  mdk_byteblock_blit(args[0], args[1], args[2], args[3], args[4]);
+  *result = 1;
+  return 1;
+}
+
+extern long long mdk_byteblock_copy(long long, long long);
+static int call_byteBlockCopyUnsafe(const mdk_vm_word *args, mdk_vm_word *result) {
+  if (!mdk_vm_native_word(args[0], "Int")) return 0;
+  if (!mdk_vm_native_word(args[1], "ByteBlock")) return 0;
+  if (!mdk_vm_native_byteblock_span(args[1], 1, args[0])) return 0;
+  *result = mdk_byteblock_copy(args[0], args[1]);
+  return 1;
+}
+
+extern long long mdk_byteblock_from_int_array(long long);
+static int call_byteBlockFromIntArray(const mdk_vm_word *args, mdk_vm_word *result) {
+  if (!mdk_vm_native_array(args[0], 0)) return 0;
+  *result = mdk_byteblock_from_int_array(args[0]);
+  return 1;
+}
+
+extern long long mdk_byteblock_from_string(long long);
+static int call_byteBlockFromString(const mdk_vm_word *args, mdk_vm_word *result) {
+  if (!mdk_vm_native_word(args[0], "String")) return 0;
+  *result = mdk_byteblock_from_string(args[0]);
+  return 1;
+}
+
+extern long long mdk_byteblock_get(long long, long long);
+static int call_byteBlockGetUnsafe(const mdk_vm_word *args, mdk_vm_word *result) {
+  if (!mdk_vm_native_word(args[0], "Int")) return 0;
+  if (!mdk_vm_native_word(args[1], "ByteBlock")) return 0;
+  if (!mdk_vm_native_byteblock_span(args[1], args[0], 3)) return 0;
+  *result = mdk_byteblock_get(args[0], args[1]);
+  return 1;
+}
+
+extern long long mdk_byteblock_length(long long);
+static int call_byteBlockLength(const mdk_vm_word *args, mdk_vm_word *result) {
+  if (!mdk_vm_native_word(args[0], "ByteBlock")) return 0;
+  *result = mdk_byteblock_length(args[0]);
+  return 1;
+}
+
+extern long long mdk_byteblock_make(long long);
+static int call_byteBlockMake(const mdk_vm_word *args, mdk_vm_word *result) {
+  if (!mdk_vm_native_word(args[0], "Int")) return 0;
+  *result = mdk_byteblock_make(args[0]);
+  return 1;
+}
+
+extern void mdk_byteblock_set(long long, long long, long long);
+static int call_byteBlockSetUnsafe(const mdk_vm_word *args, mdk_vm_word *result) {
+  if (!mdk_vm_native_word(args[0], "Int")) return 0;
+  if (!mdk_vm_native_word(args[1], "Int")) return 0;
+  if (!mdk_vm_native_word(args[2], "ByteBlock")) return 0;
+  if (!mdk_vm_native_byteblock_span(args[2], args[0], 3)) return 0;
+  mdk_byteblock_set(args[0], args[1], args[2]);
+  *result = 1;
+  return 1;
+}
+
+extern long long mdk_byteblock_to_int_array(long long);
+static int call_byteBlockToIntArray(const mdk_vm_word *args, mdk_vm_word *result) {
+  if (!mdk_vm_native_word(args[0], "ByteBlock")) return 0;
+  *result = mdk_byteblock_to_int_array(args[0]);
+  return 1;
+}
+
+extern long long mdk_byteblock_to_string(long long);
+static int call_byteBlockToString(const mdk_vm_word *args, mdk_vm_word *result) {
+  if (!mdk_vm_native_word(args[0], "ByteBlock")) return 0;
+  *result = mdk_byteblock_to_string(args[0]);
+  return 1;
+}
+
+extern void mdk_byteblock_write_stdout(long long);
+static int call_byteBlockWriteStdout(const mdk_vm_word *args, mdk_vm_word *result) {
+  if (!mdk_vm_native_word(args[0], "ByteBlock")) return 0;
+  mdk_byteblock_write_stdout(args[0]);
+  *result = 1;
+  return 1;
+}
+
 extern long long mdk_bytes_to_float64(long long, long long);
 static int call_bytesToFloat64(const mdk_vm_word *args, mdk_vm_word *result) {
   if (!mdk_vm_native_word(args[0], "Array")) return 0;
@@ -361,10 +484,57 @@ static int call_indexErrorAtSite(const mdk_vm_word *args, mdk_vm_word *result) {
   mdk_oob_at(((args[1] - 1) / 2));
 }
 
+extern long long mdk_bit_and(long long, long long);
+static int call_intBitAnd(const mdk_vm_word *args, mdk_vm_word *result) {
+  if (!mdk_vm_native_word(args[0], "Int")) return 0;
+  if (!mdk_vm_native_word(args[1], "Int")) return 0;
+  *result = (mdk_vm_word)((uint64_t)mdk_bit_and(((args[0] - 1) / 2), ((args[1] - 1) / 2)) * UINT64_C(2) + UINT64_C(1));
+  return 1;
+}
+
+extern long long mdk_bit_not(long long);
+static int call_intBitNot(const mdk_vm_word *args, mdk_vm_word *result) {
+  if (!mdk_vm_native_word(args[0], "Int")) return 0;
+  *result = (mdk_vm_word)((uint64_t)mdk_bit_not(((args[0] - 1) / 2)) * UINT64_C(2) + UINT64_C(1));
+  return 1;
+}
+
+extern long long mdk_bit_or(long long, long long);
+static int call_intBitOr(const mdk_vm_word *args, mdk_vm_word *result) {
+  if (!mdk_vm_native_word(args[0], "Int")) return 0;
+  if (!mdk_vm_native_word(args[1], "Int")) return 0;
+  *result = (mdk_vm_word)((uint64_t)mdk_bit_or(((args[0] - 1) / 2), ((args[1] - 1) / 2)) * UINT64_C(2) + UINT64_C(1));
+  return 1;
+}
+
+extern long long mdk_bit_xor(long long, long long);
+static int call_intBitXor(const mdk_vm_word *args, mdk_vm_word *result) {
+  if (!mdk_vm_native_word(args[0], "Int")) return 0;
+  if (!mdk_vm_native_word(args[1], "Int")) return 0;
+  *result = (mdk_vm_word)((uint64_t)mdk_bit_xor(((args[0] - 1) / 2), ((args[1] - 1) / 2)) * UINT64_C(2) + UINT64_C(1));
+  return 1;
+}
+
 extern long long mdk_int_bits_to_float(long long);
 static int call_intBitsToFloat(const mdk_vm_word *args, mdk_vm_word *result) {
   if (!mdk_vm_native_word(args[0], "Int")) return 0;
   *result = mdk_int_bits_to_float(((args[0] - 1) / 2));
+  return 1;
+}
+
+extern long long mdk_shift_left(long long, long long);
+static int call_intShiftLeft(const mdk_vm_word *args, mdk_vm_word *result) {
+  if (!mdk_vm_native_word(args[0], "Int")) return 0;
+  if (!mdk_vm_native_word(args[1], "Int")) return 0;
+  *result = (mdk_vm_word)((uint64_t)mdk_shift_left(((args[0] - 1) / 2), ((args[1] - 1) / 2)) * UINT64_C(2) + UINT64_C(1));
+  return 1;
+}
+
+extern long long mdk_shift_right(long long, long long);
+static int call_intShiftRight(const mdk_vm_word *args, mdk_vm_word *result) {
+  if (!mdk_vm_native_word(args[0], "Int")) return 0;
+  if (!mdk_vm_native_word(args[1], "Int")) return 0;
+  *result = (mdk_vm_word)((uint64_t)mdk_shift_right(((args[0] - 1) / 2), ((args[1] - 1) / 2)) * UINT64_C(2) + UINT64_C(1));
   return 1;
 }
 
@@ -526,6 +696,29 @@ static int call_round(const mdk_vm_word *args, mdk_vm_word *result) {
   double arg_0;
   if (!mdk_vm_native_float(args[0], &arg_0)) return 0;
   return mdk_vm_native_box(mdk_round(arg_0), result);
+}
+
+extern long long mdk_sha256(long long);
+static int call_sha256Native(const mdk_vm_word *args, mdk_vm_word *result) {
+  if (!mdk_vm_native_word(args[0], "ByteBlock")) return 0;
+  *result = mdk_sha256(args[0]);
+  return 1;
+}
+
+extern long long mdk_shift_left(long long, long long);
+static int call_shiftLeft(const mdk_vm_word *args, mdk_vm_word *result) {
+  if (!mdk_vm_native_word(args[0], "Int")) return 0;
+  if (!mdk_vm_native_word(args[1], "Int")) return 0;
+  *result = (mdk_vm_word)((uint64_t)mdk_shift_left(((args[0] - 1) / 2), ((args[1] - 1) / 2)) * UINT64_C(2) + UINT64_C(1));
+  return 1;
+}
+
+extern long long mdk_shift_right(long long, long long);
+static int call_shiftRight(const mdk_vm_word *args, mdk_vm_word *result) {
+  if (!mdk_vm_native_word(args[0], "Int")) return 0;
+  if (!mdk_vm_native_word(args[1], "Int")) return 0;
+  *result = (mdk_vm_word)((uint64_t)mdk_shift_right(((args[0] - 1) / 2), ((args[1] - 1) / 2)) * UINT64_C(2) + UINT64_C(1));
+  return 1;
 }
 
 extern double mdk_sin(double);
@@ -764,6 +957,21 @@ static const mdk_vm_extern externs[] = {
   {"asin", 1, call_asin},
   {"atan", 1, call_atan},
   {"atan2", 2, call_atan2},
+  {"bitAnd", 2, call_bitAnd},
+  {"bitNot", 1, call_bitNot},
+  {"bitOr", 2, call_bitOr},
+  {"bitXor", 2, call_bitXor},
+  {"byteBlockBlit", 5, call_byteBlockBlit},
+  {"byteBlockCopyUnsafe", 2, call_byteBlockCopyUnsafe},
+  {"byteBlockFromIntArray", 1, call_byteBlockFromIntArray},
+  {"byteBlockFromString", 1, call_byteBlockFromString},
+  {"byteBlockGetUnsafe", 2, call_byteBlockGetUnsafe},
+  {"byteBlockLength", 1, call_byteBlockLength},
+  {"byteBlockMake", 1, call_byteBlockMake},
+  {"byteBlockSetUnsafe", 3, call_byteBlockSetUnsafe},
+  {"byteBlockToIntArray", 1, call_byteBlockToIntArray},
+  {"byteBlockToString", 1, call_byteBlockToString},
+  {"byteBlockWriteStdout", 1, call_byteBlockWriteStdout},
   {"bytesToFloat64", 2, call_bytesToFloat64},
   {"cbrt", 1, call_cbrt},
   {"ceil", 1, call_ceil},
@@ -802,7 +1010,13 @@ static const mdk_vm_extern externs[] = {
   {"indexError", 1, call_indexError},
   {"indexErrorAt", 1, call_indexErrorAt},
   {"indexErrorAtSite", 2, call_indexErrorAtSite},
+  {"intBitAnd", 2, call_intBitAnd},
+  {"intBitNot", 1, call_intBitNot},
+  {"intBitOr", 2, call_intBitOr},
+  {"intBitXor", 2, call_intBitXor},
   {"intBitsToFloat", 1, call_intBitsToFloat},
+  {"intShiftLeft", 2, call_intShiftLeft},
+  {"intShiftRight", 2, call_intShiftRight},
   {"intToString", 1, call_intToString},
   {"listDir", 2, call_listDir},
   {"log", 1, call_log},
@@ -824,6 +1038,9 @@ static const mdk_vm_extern externs[] = {
   {"removeFile", 2, call_removeFile},
   {"rename", 4, call_rename},
   {"round", 1, call_round},
+  {"sha256Native", 1, call_sha256Native},
+  {"shiftLeft", 2, call_shiftLeft},
+  {"shiftRight", 2, call_shiftRight},
   {"sin", 1, call_sin},
   {"sinh", 1, call_sinh},
   {"sleepMs", 1, call_sleepMs},

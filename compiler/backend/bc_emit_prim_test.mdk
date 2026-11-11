@@ -6,7 +6,7 @@ import backend.bc_emit_state.{EmitFault(..), newState}
 import frontend.ast.{Lit(..), Addr(..), BinderId(..)}
 import ir.core_ir.{CExpr(..), CallSite(..), CallMode(..)}
 import map as M
-import test.{expectAll, expectEqual, expectErrContains}
+import test.{expectAll, expectEqual, expectErrContains, expectEach}
 
 int : CExpr
 int = CLit (LInt 2)
@@ -195,4 +195,92 @@ test "runtime result evidence requires an exact resolved global call" =
     expectEqual
       None
       (operandHead state (call "aggregate" (GlobalName "aggregate") 1)),
+  ]
+
+test "tagged fixed-width comparisons accept their Int word proof" =
+  let state = newState ()
+  let kinds = [(1, RTU8), (2, RTU16), (3, RTU32), (4, RTI32)]
+  state.binderTypes :=
+    fold
+      (table (ordinal, kind) =>
+        addBinderRow
+          (BinderRow (BinderId "sample" ordinal) "x" kind None False)
+          table)
+      empty
+      kinds
+  expectAll [
+    expectEach
+      (map
+        ((ordinal, _) =>
+          let value = variable ordinal (LocalSlot 0)
+          (
+            display ordinal,
+            expectAll [
+              expectEach
+                (map
+                  ((op, opcode) => (
+                    op,
+                    expectEqual
+                      (Ok (opcode, 0, False))
+                      (binaryFramed state op "Int" value value),
+                  ))
+                  [
+                    ("==", 47),
+                    ("/=", 48),
+                    ("<", 49),
+                    ("<=", 50),
+                    (">", 51),
+                    (">=", 52),
+                  ]),
+              expectErrContains
+                "conflicts with binder representation"
+                (binaryFramed state "+" "Int" value value),
+            ],
+          ))
+        kinds),
+    expectEqual
+      (Ok (47, 0, False))
+      (binaryPrimitive "==" "Int" (CLit (LByte 7)) (CLit (LByte 7))),
+    expectErrContains
+      "conflicts with literal representation"
+      (binaryPrimitive "+" "Int" (CLit (LByte 7)) (CLit (LByte 7))),
+  ]
+
+test "word comparison compatibility preserves other representation boundaries" =
+  let state = newState ()
+  let kinds = [(1, RTFloat), (2, RTBool), (3, RTChar), (4, RTU64), (5, RTI64)]
+  state.binderTypes :=
+    fold
+      (table (ordinal, kind) =>
+        addBinderRow
+          (BinderRow (BinderId "sample" ordinal) "x" kind None False)
+          table)
+      empty
+      kinds
+  state.runtimeResults := M.fromList [("fixed", (1, "U8"))]
+  let head = { variable 0 (GlobalName "fixed") |
+    source = CVar "fixed" AGlobal,
+    reads = [FrameRead "fixed" (GlobalName "fixed") False None],
+  }
+  let call = { head |
+    source = CApp head.source [int] (CallSite CallDynamic False),
+    reads = [],
+    children = [(AppHead, head)],
+  }
+  expectAll [
+    expectEach
+      (map
+        ((ordinal, _) =>
+          let value = variable ordinal (CaptureSlot 0)
+          (
+            display ordinal,
+            expectErrContains
+              "conflicts with binder representation"
+              (binaryFramed state "==" "Int" value value),
+          ))
+        kinds),
+    expectEqual (Ok (47, 0, False)) (binaryFramed state "==" "Int" call call),
+    expectErrContains
+      "conflicts with binder representation"
+      (binaryFramed state "+" "Int" call call),
   ]

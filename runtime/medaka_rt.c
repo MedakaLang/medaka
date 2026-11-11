@@ -1876,20 +1876,20 @@ long long mdk_append(long long a, long long b) {
 /* Array cell: [i64 count | elem0@8 | ...]; total 8*(count+1) bytes.
    count is raw (untagged); Int args are tagged (>> 1 to untag).
    Native extern catalog slice 7 (array leaf). */
-static noreturn void mdk_array_make_error(const char *message) {
+static noreturn void mdk_allocation_error(const char *message) {
   mdk_flush_run_stdout_on_abort();
   mdk_abort_coded(0, "E-PANIC", message, 0, 0, 0);
   exit(1);
 }
 
 void *mdk_array_alloc(long long n) {
-  if (n < 0) mdk_array_make_error("arrayMake: invalid array length");
+  if (n < 0) mdk_allocation_error("arrayMake: invalid array length");
   if (n > LLONG_MAX / (long long)sizeof(long long) - 1 ||
       (unsigned long long)n > SIZE_MAX / sizeof(long long) - 1)
-    mdk_array_make_error("arrayMake: array size overflow");
+    mdk_allocation_error("arrayMake: array size overflow");
   long long bytes = (n + 1) * (long long)sizeof(long long);
   long long *cell = (long long *)mdk_alloc(bytes);
-  if (cell == NULL) mdk_array_make_error("arrayMake: allocation failed");
+  if (cell == NULL) mdk_allocation_error("arrayMake: allocation failed");
   cell[0] = n;
   return cell;
 }
@@ -1955,8 +1955,13 @@ noreturn static void mdk_byteblock_append_unsupported(void) {
 /* Fresh zeroed cell of `n` bytes.  mdk_alloc_atomic leaves the block
    uninitialised, so the whole cell is memset before the header is stamped. */
 static long long *mdk_byteblock_alloc(long long n) {
+  if (n < 0) mdk_allocation_error("byteBlockMake: invalid buffer length");
+  if ((unsigned long long)n > (unsigned long long)LLONG_MAX - 23 ||
+      (unsigned long long)n > SIZE_MAX - 23)
+    mdk_allocation_error("byteBlockMake: buffer size overflow");
   long long bytes = 16 + ((n + 7) / 8) * 8;
   long long *cell = (long long *)mdk_alloc_atomic(bytes);
+  if (cell == NULL) mdk_allocation_error("byteBlockMake: allocation failed");
   memset(cell, 0, (size_t)bytes);
   cell[0] = MDK_BYTEBLOCK_TAG;
   cell[1] = n;
@@ -2015,8 +2020,7 @@ long long mdk_byteblock_from_int_array(long long arr) {
 long long mdk_byteblock_to_int_array(long long bb) {
   long long n = mdk_byteblock_count(bb);
   const unsigned char *p = mdk_byteblock_bytes(bb);
-  long long *cell = (long long *)mdk_alloc(8 * (n + 1));
-  cell[0] = n;
+  long long *cell = mdk_array_alloc(n);
   for (long long i = 0; i < n; i++) cell[i + 1] = ((long long)p[i] << 1) | 1;
   return (long long)cell;
 }

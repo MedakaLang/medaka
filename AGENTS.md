@@ -374,7 +374,7 @@ playground is the site: static Cloudflare Pages, compiler in WasmGC. Deploy:
 - 🛠️ **[WT-VEHICLE]** Before writing a test, load **`write-tests`** to pick the vehicle. The
   default is native: a doctest, `prop`, or `test` in a `*_test.mdk`. A shell gate needs a
   `shell-because:` header. 🛠️ **[WT-SKILL]** Then load **`gates`** for authoring ([WT-STEPS],
-  [WT-DASH-PRINTF], [WT-TIMEOUT]).
+  [WT-DASH-PRINTF], [WT-TIMEOUT], [WT-AWK-INTERVAL]).
 - 🚨 **[WT-GOLDEN-ENSHRINES]** A golden records what the engine DID. Decide the correct answer
   from semantics before `CAPTURE=1`/`--bless`.
 - **[SK-TABLE]** Match the task to a `.claude/skills/` playbook before planning

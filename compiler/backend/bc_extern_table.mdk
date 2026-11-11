@@ -59,6 +59,14 @@ renderCall call =
       "  if (!mdk_args_scope_active()) return 0;\n"
     else if call.key == "arrayBlit" then
       "  if (!mdk_vm_native_blit(args)) return 0;\n"
+    else if call.key == "byteBlockGetUnsafe" then
+      "  if (!mdk_vm_native_byteblock_span(args[1], args[0], 3)) return 0;\n"
+    else if call.key == "byteBlockSetUnsafe" then
+      "  if (!mdk_vm_native_byteblock_span(args[2], args[0], 3)) return 0;\n"
+    else if call.key == "byteBlockCopyUnsafe" then
+      "  if (!mdk_vm_native_byteblock_span(args[1], 1, args[0])) return 0;\n"
+    else if call.key == "byteBlockBlit" then
+      "  if (!mdk_vm_native_byteblock_span(args[0], args[1], args[4]) || !mdk_vm_native_byteblock_span(args[2], args[3], args[4])) return 0;\n"
     else if call.key == "stringSliceBytes" then
       "  if (!mdk_vm_native_slice(args)) return 0;\n"
     else
@@ -69,6 +77,8 @@ renderCall call =
     ReturnNever => "  (void)result;\n  \{invoke};\n"
     TagInt =>
       "  return mdk_vm_native_tag(\{invoke}, \"\{call.shape.resultHead}\", result);\n"
+    WrapInt =>
+      "  *result = (mdk_vm_word)((uint64_t)\{invoke} * UINT64_C(2) + UINT64_C(1));\n  return 1;\n"
     BoxFloat => "  return mdk_vm_native_box(\{invoke}, result);\n"
   let noReturn = if call.result == ReturnNever then "_Noreturn " else ""
   "extern \{noReturn}\{cResultType call.result} \{call.symbol}(\{params});\nstatic int call_\{call.key}(const mdk_vm_word *args, mdk_vm_word *result) {\n\{checks}\{bounds}\{body}}\n\n"
