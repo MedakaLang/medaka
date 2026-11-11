@@ -447,32 +447,41 @@ static mdk_i64 mdk_make_pap(mdk_i64 cw, mdk_i64 argc,
  * exact-arity inline call. */
 mdk_i64 __mdk_apply(mdk_i64 cw, mdk_i64 argc,
                     const mdk_i64 * __attribute__((noescape)) argv) {
-  mdk_i64 *cell = (mdk_i64 *)cw;
-  if (cell[0] == MDK_PAP_HEADER) {
-    /* PAP: flatten — combine already-supplied args with the new ones and
-     * re-dispatch against the underlying closure. */
-    mdk_i64 orig = cell[MDK_PAP_CLOSURE_SLOT];
-    mdk_i64 nsup = cell[MDK_PAP_COUNT_SLOT];
-    mdk_i64 total = nsup + argc;
-    mdk_i64 stackbuf[2 * MDK_MAX_ARITY];
-    mdk_i64 *buf = stackbuf;
-    if (total > (mdk_i64)(2 * MDK_MAX_ARITY))
-      buf = (mdk_i64 *)mdk_alloc((long long)(8 * total));
-    for (mdk_i64 i = 0; i < nsup; i++) buf[i] = ((mdk_i64 *)cw)[MDK_PAP_ARGS_SLOT + i];
-    for (mdk_i64 i = 0; i < argc; i++) buf[nsup + i] = argv[i];
-    return __mdk_apply(orig, total, buf);
-  }
-  {
+  mdk_i64 stackbuf[2 * MDK_MAX_ARITY];
+  mdk_i64 *owned = NULL;
+  for (;;) {
+    mdk_i64 *cell = (mdk_i64 *)cw;
+    if (cell[0] == MDK_PAP_HEADER) {
+      mdk_i64 orig = cell[MDK_PAP_CLOSURE_SLOT];
+      mdk_i64 nsup = cell[MDK_PAP_COUNT_SLOT];
+      mdk_i64 total = nsup + argc;
+      mdk_i64 *buf = stackbuf;
+      if (total > (mdk_i64)(2 * MDK_MAX_ARITY))
+        buf = (mdk_i64 *)mdk_alloc((long long)(8 * total));
+      /* Residual arguments can overlap this buffer after an earlier flatten.
+         Move them before overwriting its prefix with the saved arguments. */
+      if (argc) memmove(buf + nsup, argv, (size_t)argc * sizeof(*buf));
+      if (nsup) memcpy(buf, cell + MDK_PAP_ARGS_SLOT, (size_t)nsup * sizeof(*buf));
+      GC_reachable_here(owned);
+      owned = buf == stackbuf ? NULL : buf;
+      cw = orig;
+      argc = total;
+      argv = buf;
+      continue;
+    }
     mdk_i64 arity = cell[0];
     mdk_i64 (*entry)(mdk_i64, const mdk_i64 *) =
       (mdk_i64 (*)(mdk_i64, const mdk_i64 *))cell[MDK_CLOSURE_VECTOR_SLOT];
-    if (argc == arity) return entry(cw, argv);
-    if (argc < arity) return mdk_make_pap(cw, argc, argv);
-    /* over-application: saturate `arity`, then apply the surplus to the result. */
-    {
-      mdk_i64 r = entry(cw, argv);
-      return __mdk_apply(r, argc - arity, argv + arity);
+    if (argc <= arity) {
+      mdk_i64 result = argc == arity ? entry(cw, argv) : mdk_make_pap(cw, argc, argv);
+      GC_reachable_here(owned);
+      return result;
     }
+    cw = entry(cw, argv);
+    /* argv may be an interior pointer, which need not retain its GC buffer. */
+    GC_reachable_here(owned);
+    argc -= arity;
+    if (arity) argv += arity;
   }
 }
 
