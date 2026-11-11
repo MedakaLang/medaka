@@ -7,19 +7,21 @@
 import support.diag_codes.{DiagCode(..)}
 import list.{reverse, sort}
 import test.{
+  Expectation,
   expectAll,
   expectAtLeast,
   expectEqual,
   expectNotEqual,
   expectTrue,
 }
+import frontend.exhaust_test.{oracleTables}
 import frontend.parser.{parse}
 import support.ordmap.{omKeys}
 import support.util.{contains}
 import types.repr.{ppScheme}
 import types.tc_mono.{monoScheme}
 import types.tc_test_support.{intM}
-import frontend.ast.{Loc(..)}
+import frontend.ast.{Decl, Loc(..)}
 import types.tc_diag.{recordTypeError}
 import types.tc_state.{
   blankModuleCtx,
@@ -36,6 +38,7 @@ import types.tc_state.{
   probeGraphCtx,
   raiseToHighWater,
   seedCheckRun,
+  seedCheckRunOver,
   wAll,
   wMark,
   wPush,
@@ -46,6 +49,7 @@ import types.tc_state.{
 }
 import types.publish.{TcDiag(..), tcMsg}
 import types.tc_types.{
+  CrossRun,
   ModuleCtx(..),
   Windowed(..),
 }
@@ -299,3 +303,37 @@ test "a default body's evidence binders render with the method's dictionary name
   expectEqual
     ["$dict_copy_0", "$dict_copy_1", "$self_copy"]
     (defaultBodyBinderNamesProbe ())
+
+-- ── the oracle over the accumulated data decls ────────────────────────────
+
+oracleSrcFront : String
+oracleSrcFront = "data F = X Int Int | Fe\n"
+
+oracleSrcFirst : String
+oracleSrcFirst = "data A = X Int | Y\nnewtype N = MkN Int\n"
+
+oracleSrcSecond : String
+oracleSrcSecond = "data B = X | Z { zf : Int }\n"
+
+-- The oracle `seedCheckRunOver` builds over [acc] in one drive's cross-run state, beside
+-- the one `seedCheckRun` builds from the concatenation.
+overVersusFlat : CrossRun -> List Decl -> Expectation
+overVersusFlat cross acc =
+  let front = parse oracleSrcFront
+  expectEqual
+    (oracleTables (seedCheckRun (front ++ acc)).crsOracle)
+    (oracleTables (seedCheckRunOver cross acc front).crsOracle)
+
+test "seedCheckRunOver answers as seedCheckRun does as the accumulated decls grow, repeat, shrink and restart" =
+  let cross = (probeGraphCtx ()).crossRun
+  let first = parse oracleSrcFirst
+  let second = parse oracleSrcSecond
+  expectAll [
+    overVersusFlat cross [],
+    overVersusFlat cross first,
+    overVersusFlat cross first,
+    overVersusFlat cross (first ++ second),
+    overVersusFlat cross first,
+    overVersusFlat cross (first ++ second),
+    overVersusFlat (probeGraphCtx ()).crossRun (first ++ second),
+  ]

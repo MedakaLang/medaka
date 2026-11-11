@@ -1,0 +1,12 @@
+import runtime.*
+
+main : <Stdin, Stdout> Unit
+main = match stdioOpenRaw ()
+  Err _ => ()
+  Ok t =>
+    let _ = stdioFdRaw t 0
+    let _ = match stdioTryReadRaw t 16
+      Ok (Some b) => stdioTryWriteRaw t b 0 0
+      _ => Ok None
+    let _ = stdioReleaseRaw t
+    ()
