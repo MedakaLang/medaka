@@ -1,0 +1,9 @@
+base cpu_s=91.20 instructions:u=224911323220
+head cpu_s=88.78 instructions:u=226944287388
+base cpu_s=95.98 instructions:u=240581442057
+head cpu_s=90.89 instructions:u=228814467205
+base cpu_s=87.25 instructions:u=225220945502
+head cpu_s=97.77 instructions:u=222438022064
+base cpu_s=91.80 instructions:u=226976730698
+head cpu_s=95.53 instructions:u=226503463319
+done
