@@ -1399,10 +1399,9 @@ runPreHead (x :: rest) = match lookupAssoc x runPreFlags
 -- The `NAME=VALUE` spelling of a valued flag, split into its name and value.
 runPreGlued : String -> Option (String, String)
 runPreGlued x =
-  match filter (p => snd p && startsWith (fst p ++ "=") x) runPreFlags
-    (nm, _) :: _ =>
-      Some (nm, stringSlice (stringLength nm + 1) (stringLength x) x)
-    [] => None
+  map
+    ((nm, _) => (nm, stringSlice (stringLength nm + 1) (stringLength x) x))
+    (find (p => snd p && startsWith (fst p ++ "=") x) runPreFlags)
 
 -- ── `run`'s argv filter — TrailingRaw semantics (S-5, #2355 residual B) ────
 -- S-cli-onto-args (#2355) migrated every other verb onto `stdlib/args.mdk`.
