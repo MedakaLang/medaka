@@ -1478,6 +1478,52 @@ nativeExportsAt dir opt =
 test "selected native exports link and execute at O0 and O2" =
   withScratchDir (dir => expectAll (map (nativeExportsAt dir) ["-O0", "-O2"]))
 
+nativeClosureSource : String
+nativeClosureSource =
+  """
+nativeDigits : Int -> Int -> Int -> Int
+nativeDigits a b c = a * 100 + b * 10 + c
+nativeCurry : Int -> Int -> Int -> Int
+nativeCurry a = if a < 0 then nativeCurry (a + 1) else nativeDigits a
+nativeFinish : (Int -> Int -> Int) -> Int -> Int -> Int
+nativeFinish f x y = f x y
+vmDigits : Int -> Int -> Int -> Int
+vmDigits a b c = a * 1000 + b * 100 + c
+main =
+  let partial = nativeDigits 4
+  let stored = nativeCurry 8
+  (nativeDigits 1 2 3, partial 2 9, nativeCurry 5 6 7, stored 9 1, nativeFinish partial 5 6, nativeFinish (vmDigits 3) 2 1)
+"""
+
+nativeClosuresAt : String ->
+  String ->
+  <Exec, IO, FileRead, FileWrite> Expectation
+nativeClosuresAt dir opt =
+  let names =
+    map (mangledName "sample") ["nativeDigits", "nativeCurry", "nativeFinish"]
+  let prepared = do
+    object <- compileObjectWithNatives names nativeClosureSource
+    entry <- entryIndex 0 object.functions
+    bytes <- mapErr display (encodeObject object)
+    _ <- writeFileBytes (dir ++ "/sample.bco") (B.toArray bytes)
+    _ <- buildProbeSources
+      dir
+      opt
+      (medakaRoot () ++ "/test/vm/native_closure_test.c")
+      []
+    boundedVerb
+      (dir ++ "/probe")
+      ([dir ++ "/sample.bco", display entry] ++ names)
+  match prepared
+    Err e => fail e
+    Ok result => expectEqual (0, "native closure calls passed\n", "") result
+
+test "VM calls ordinary native closures at O0" =
+  withScratchDir (dir => nativeClosuresAt dir "-O0")
+
+test "VM calls ordinary native closures at O2" =
+  withScratchDir (dir => nativeClosuresAt dir "-O2")
+
 nativeSelectionRefused : List String ->
   String ->
   String ->

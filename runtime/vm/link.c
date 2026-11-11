@@ -191,7 +191,8 @@ static int references(reader *r, mdk_vm_program *p, const mdk_vm_export_index *e
       const mdk_vm_native_export *entry = mdk_vm_exports_find(exports, module, module_size, name, name_size);
       if (!entry) return reject(r, "unresolved native function");
       if (entry->arity != arity) return reject(r, "native export arity mismatch");
-      ref->native = mdk_vm_native_new(p, arity, entry->entry, 0, NULL);
+      ref->native = entry->closure ? entry->closure
+                                   : mdk_vm_native_new(p, arity, entry->entry, 0, NULL);
       if (!ref->native) return reject(r, "native closure allocation failed");
     }
     else if (ref->kind == 2) {
