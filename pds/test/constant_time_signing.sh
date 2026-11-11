@@ -170,9 +170,13 @@ EOF
 # prevent, so the second arm below follows those stdlib imports too. It is
 # restricted to the stdlib modules whose code the signing path actually
 # carries: a blanket `^import <anything>` arm would drag in `array`, `string`
-# and every transitive leaf (u32.mdk's and u64.mdk's own u8/u16/bytes imports
-# among them, none of which reach the emitted closure), and the manifest is a
-# hand-maintained claim about the SIGNING source, not about the stdlib.
+# and every transitive leaf. The byte modules `bytes`, `mut_bytes` and `u8` are
+# not in the list, yet their symbols reach the emitted closure:
+# `mdk_bytes__` byteAt, concat, concatFill, concatLength, lendByteBlockUnsafe
+# and length; `mdk_mut_bytes__` fill, fillFrom, freeze and setInPlace;
+# `mdk_u8__truncateU64__rw` and `mdk_u64__fromU8__rw` (the per-symbol notes
+# further down this file list them). The manifest is a hand-maintained claim
+# about the SIGNING source, not about the stdlib; widening it is open in #3504.
 # Entries are paths under stdlib/ without the extension; the import form is
 # the path with `/` spelled `.`.
 SIGNING_STDLIB_MODULES='crypto/sha256 crypto/hmac u32 u64'

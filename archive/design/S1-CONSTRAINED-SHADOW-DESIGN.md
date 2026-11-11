@@ -4,8 +4,8 @@
 design (`RLocal String (List Route)`; new `SHADOW-SEMANTICS.md` clause S9). One residual
 remains OPEN — `S1-RESIDUAL-B` (imported constrained shadow on an *ungrounded* receiver;
 `inferShadowApp` lacks the P0-20 `groundShadowReceiver` call its definer peer has), tracked
-in `SHADOW-SEMANTICS.md` §6. `S1-RESIDUAL-A` (value position) appears CLOSED by this change
-and is pending confirmation. Diagnosed empirically on `main` (`d23de250`), traced through
+in `SHADOW-SEMANTICS.md` §6. `S1-RESIDUAL-A` (value position): see `archive/design/SHADOW-SEMANTICS-S1-S9.md` §6
+(verdict: "CONFIRMED REAL; emitter half FIXED 2026-07-16 (issue #410)"). Diagnosed empirically on `main` (`d23de250`), traced through
 the source, not taken from the filing. **Peer docs:** `SHADOW-SEMANTICS.md` (the S1–S8
 conformance spec + decision matrix), `SHADOW-INVERSION-DESIGN.md` (the S2 inversion, for
 which this fix is a hard prerequisite), `.claude/workstreams/COMPILER-SOUNDNESS.md`.
