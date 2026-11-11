@@ -10,7 +10,7 @@
    `open` refuses (UNSUPPORTED, before any effect) when a legacy stdin reader
    already ran (libc read-ahead may hold protocol bytes) and when fd 1 and
    fd 2 are the same file (every stray byte would land on the protocol
-   descriptor). Bytes written to stdout before `open` are not part of the
+   descriptor) or fd 0 and fd 2 are (the pin's O_NONBLOCK would reach stderr). Bytes written to stdout before `open` are not part of the
    protocol: they reach stdout or stderr depending on libc buffer state and
    the endpoint.
 

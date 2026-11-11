@@ -662,8 +662,8 @@ Behavior:
   `StdioInvalid` (3), `StdioFailed` (4, carrying errno) and `StdioUnsupported`
   (5). `open` produces `StdioUnsupported`, before any effect, when a legacy
   stdin reader already ran (libc read-ahead may hold protocol bytes) and when
-  stdout and stderr are the same file (stray output would land on the protocol
-  descriptor). Other engines refuse at the extern catalog.
+  stderr is the same file as stdout (stray output would land on the protocol
+  descriptor) or as stdin (the pin's O_NONBLOCK would reach stderr). Other engines refuse at the extern catalog.
 - Each native call moves at most 4096 bytes.
 - When cancellation, deadline expiry and I/O readiness tie, cancellation wins,
   then expiry, then I/O. Sustained write readiness yields. A committed write

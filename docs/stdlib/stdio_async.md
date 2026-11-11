@@ -23,7 +23,7 @@ data StdioError
 
 Why a channel operation failed. `StdioUnsupported` means the process or
 endpoint cannot host a channel: `open` refuses it when legacy input already
-read stdin, or when stdout and stderr are the same file.
+read stdin, or when stderr is the same file as stdout or stdin.
 
 ## `open`
 

@@ -52,6 +52,7 @@ long long mdk_stdio_open(long long unit) {
   if (generation == 0x3fffffffffffffffLL) return fail(MDK_STDIO_FAILED, EOVERFLOW, "stdio token space exhausted");
   if (mdk_stdin_legacy_read) return fail(MDK_STDIO_UNSUPPORTED, 0, "stdin was already read through legacy input");
   if (same_file(1, 2)) return fail(MDK_STDIO_UNSUPPORTED, 0, "stdout and stderr are the same file");
+  if (same_file(0, 2)) return fail(MDK_STDIO_UNSUPPORTED, 0, "stdin and stderr are the same file");
   int stage = 0, err = 0, null_in = -1;
   pins[0] = fcntl(0, F_DUPFD_CLOEXEC, STDIO_PIN_FLOOR);
   if (pins[0] < 0) { err = errno; goto unwind; }
@@ -71,7 +72,7 @@ long long mdk_stdio_open(long long unit) {
   stage = 3;
   if (dup2(2, 1) < 0) { err = errno; goto unwind; }
   close(null_in);
-  if (!exit_hook_registered) { exit_hook_registered = 1; atexit(restore_at_exit); }
+  if (!exit_hook_registered && atexit(restore_at_exit) == 0) exit_hook_registered = 1;
   live = box_int(++generation);
   return mdk_ok(live);
 unwind:

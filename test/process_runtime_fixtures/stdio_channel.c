@@ -164,6 +164,20 @@ static void scenario_merged_stderr(void) {
   close(in[0]); close(in[1]); close(out[0]); close(out[1]);
 }
 
+/* fd 2 sharing a file with stdin would turn stderr nonblocking with the pin. */
+static void scenario_stdin_stderr_shared(void) {
+  int in[2], out[2];
+  CHECK(!pipe(in) && !pipe(out));
+  CHECK(dup2(in[0], 0) == 0 && dup2(out[1], 1) == 1 && dup2(in[0], 2) == 2);
+  int flags0 = fcntl(0, F_GETFL), flags1 = fcntl(1, F_GETFL);
+  int before = fd_count();
+  long long r = mdk_stdio_open(1);
+  CHECK(err_kind(r) == MDK_STDIO_UNSUPPORTED);
+  CHECK(fd_count() == before && fcntl(0, F_GETFL) == flags0 && fcntl(1, F_GETFL) == flags1);
+  restore_std();
+  close(in[0]); close(in[1]); close(out[0]); close(out[1]);
+}
+
 /* A legacy read during the lease hits /dev/null; its EOF must not stick. */
 static void scenario_sticky_eof(void) {
   int in[2], out[2];
@@ -323,6 +337,7 @@ int mdk_program_main(int argc, char **argv) {
   scenario_sockets(0);
   scenario_sockets(1);
   scenario_merged_stderr();
+  scenario_stdin_stderr_shared();
   scenario_epipe();
   scenario_validation();
   scenario_failed_open();
