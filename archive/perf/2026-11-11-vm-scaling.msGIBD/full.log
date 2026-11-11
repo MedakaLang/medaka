@@ -1,0 +1,39 @@
+VM tailrec N=2000: Ir=5231823 steps=30015 frames=2 words=9
+VM tailrec N=4000: Ir=10453823 steps=60015 frames=2 words=9
+VM tailrec N=8000: Ir=20897823 steps=120015 frames=2 words=9
+VM depth N=2000: Ir=4944719 steps=26012 frames=2002 words=8006
+VM depth N=4000: Ir=9927205 steps=52012 frames=4002 words=16006
+VM depth N=8000: Ir=19757546 steps=104012 frames=8002 words=32006
+VM listwalk N=2000: Ir=17700687 steps=100032 frames=2002 words=8006
+VM listwalk N=4000: Ir=35433894 steps=200032 frames=4002 words=16006
+VM listwalk N=8000: Ir=70776535 steps=400032 frames=8002 words=32006
+PASS: VM scaling checked 3 shapes at 3 sizes with Ir and stack metrics
+listmatch Ir: 17803445 -> 35588167, ratio 1.999 (limit 3.0)
+baseline: eval 0.9977264404296875MB / 512 ops   ceval 2.3246307373046875MB / 512 ops
+threshold=3.0  op-floor=1000
+
+── tailrec  (N=4000, 8000, 16000) ──
+  tailrec   eval  ALLOC net MB 3.420 -> 6.847 -> 13.680   r1=2.002 r2=1.998
+  tailrec   eval  OP   net ops 40006 -> 80006 -> 160006   s1=2.000 s2=2.000
+  tailrec   ceval ALLOC net MB 3.795 -> 7.581 -> 15.146   r1=1.997 r2=1.998
+  tailrec   ceval OP   net ops 36005 -> 72005 -> 144005   s1=2.000 s2=2.000
+
+── listbuild  (N=4000, 8000, 16000) ──
+  listbuild eval  ALLOC net MB 7.035 -> 14.051 -> 28.092   r1=1.997 r2=1.999
+  listbuild eval  OP   net ops 88009 -> 176009 -> 352009   s1=2.000 s2=2.000
+  listbuild ceval ALLOC net MB 11.250 -> 22.483 -> 44.947   r1=1.998 r2=1.999
+  listbuild ceval OP   net ops 80007 -> 160007 -> 320007   s1=2.000 s2=2.000
+
+── bigmatch  (N=500, 1000, 2000) ──
+  bigmatch  eval  ALLOC net MB 2.289 -> 4.168 -> 8.236   r1=1.821 r2=1.976
+  bigmatch  eval  OP   net ops 8206 -> 9206 -> 11206   s1=1.122 s2=1.217
+  bigmatch  ceval ALLOC net MB 16.112 -> 31.882 -> 63.924   r1=1.979 r2=2.005
+  bigmatch  ceval OP   net ops 7405 -> 8405 -> 10405   s1=1.135 s2=1.238
+
+── bigmatch_lits  (N=3000, 6000, 12000) ──
+  bigmatch_lits eval  ALLOC net MB 0.514 -> 0.522 -> 0.518   r1=1.017 r2=0.993
+  bigmatch_lits eval  OP   net ops 6006 -> 6006 -> 6006   s1=1.000 s2=1.000
+  bigmatch_lits ceval ALLOC net MB 63.596 -> 127.365 -> 255.363   r1=2.003 r2=2.005
+  bigmatch_lits ceval OP   net ops 5205 -> 5205 -> 5205   s1=1.000 s2=1.000
+
+PASS: eval, Core and VM scaling checks passed.

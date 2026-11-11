@@ -1,0 +1,11 @@
+--- a/runtime/vm/interp.c
++++ b/runtime/vm/interp.c
+@@ -641,6 +641,8 @@
+     const mdk_vm_function *callee = program->functions + target;
+     size_t source = stack.word_count - args[1], base = frame->base;
+     if (source != frame->operands) { reason = "tail call leaves operands"; goto failed; }
++    volatile size_t scan_total = 0;
++    for (size_t i = 0; i < (size_t)(stack.words[source] >> 1); ++i) scan_total += i;
+     size_t words = (size_t)callee->slots + 1;
+     if (words > stack.word_limit - base) goto failed;
+     size_t end = base + words;
