@@ -3760,11 +3760,18 @@ memberBinding m = (useMemberOrigin m, useMemberLocal m)
 -- import read under its SPELLED id matches no row at all and yields no context and no
 -- dict arity.  Every other module ids identically in both, so this is the whole of the
 -- translation.
+--
+-- The prelude therefore has two identities: the definer and export tables name it
+-- `"core"` (its `demId`), while the qual tables keep `""` because single-file check and
+-- the frozen prelude interface share that sentinel.
 export
 importTableMid : UsePath -> String
-importTableMid path =
-  let mid = useModId path
-  if mid == "core" then "" else mid
+importTableMid path = qualTableMid (useModId path)
+
+-- `importTableMid` for a module id already in hand (a definer row's module).
+export
+qualTableMid : String -> String
+qualTableMid mid = if mid == "core" then "" else mid
 
 -- ── the method-IDENTITY rows a module carries (`meExports`) ──
 -- `mid → [(name the row carries this method under, the Ident of the interface

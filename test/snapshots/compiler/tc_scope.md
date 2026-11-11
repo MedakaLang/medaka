@@ -1,5 +1,5 @@
 # META
-source_lines=1786
+source_lines=1781
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_scope: name visibility across imports, read off the envelopes: the method-scope ladder (the
@@ -391,11 +391,6 @@ seedExplicitOverWild seedOf prog env =
 seededRow : (String, (Bool, Option a)) -> List a
 seededRow (_, (_, Some row)) = [row]
 seededRow _ = []
-
--- The local names [prog]'s written imports of `core` bind bare.
-export
-explicitCoreLocals : List Decl -> List String
-explicitCoreLocals prog = flatMap coreImportLocals (writtenImportsOf prog)
 
 -- The local names an import of `core` binds bare: none for a wildcard or an alias.
 coreImportLocals : Decl -> List String
@@ -1849,8 +1844,6 @@ nameableIfaceRowsIn idx prog =
 (DTypeSig false "seededRow" (TyFun (TyTuple (TyCon "String") (TyTuple (TyCon "Bool") (TyApp (TyCon "Option") (TyVar "a")))) (TyApp (TyCon "List") (TyVar "a"))))
 (DFunDef false "seededRow" ((PTuple PWild (PTuple PWild (PCon "Some" (PVar "row"))))) (EListLit (EVar "row")))
 (DFunDef false "seededRow" (PWild) (EListLit))
-(DTypeSig true "explicitCoreLocals" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "String"))))
-(DFunDef false "explicitCoreLocals" ((PVar "prog")) (EApp (EApp (EVar "flatMap") (EVar "coreImportLocals")) (EApp (EVar "writtenImportsOf") (EVar "prog"))))
 (DTypeSig false "coreImportLocals" (TyFun (TyCon "Decl") (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "coreImportLocals" ((PCon "DAttrib" PWild (PVar "d"))) (EApp (EVar "coreImportLocals") (EVar "d")))
 (DFunDef false "coreImportLocals" ((PCon "DUse" PWild (PVar "path") PWild)) (EIf (EBinOp "==" (EApp (EVar "useModId") (EVar "path")) (ELit (LString "core"))) (EApp (EApp (EVar "map") (EVar "snd")) (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EVar "importedBindings") (EVar "path")))) (EListLit)))
@@ -2139,8 +2132,6 @@ nameableIfaceRowsIn idx prog =
 (DTypeSig false "seededRow" (TyFun (TyTuple (TyCon "String") (TyTuple (TyCon "Bool") (TyApp (TyCon "Option") (TyVar "a")))) (TyApp (TyCon "List") (TyVar "a"))))
 (DFunDef false "seededRow" ((PTuple PWild (PTuple PWild (PCon "Some" (PVar "row"))))) (EListLit (EVar "row")))
 (DFunDef false "seededRow" (PWild) (EListLit))
-(DTypeSig true "explicitCoreLocals" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "String"))))
-(DFunDef false "explicitCoreLocals" ((PVar "prog")) (EApp (EApp (EDictApp "flatMap") (EVar "coreImportLocals")) (EApp (EVar "writtenImportsOf") (EVar "prog"))))
 (DTypeSig false "coreImportLocals" (TyFun (TyCon "Decl") (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "coreImportLocals" ((PCon "DAttrib" PWild (PVar "d"))) (EApp (EVar "coreImportLocals") (EVar "d")))
 (DFunDef false "coreImportLocals" ((PCon "DUse" PWild (PVar "path") PWild)) (EIf (EBinOp "==" (EApp (EVar "useModId") (EVar "path")) (ELit (LString "core"))) (EApp (EApp (EMethodRef "map") (EVar "snd")) (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EVar "importedBindings") (EVar "path")))) (EListLit)))

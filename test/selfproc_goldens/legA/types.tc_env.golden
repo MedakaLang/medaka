@@ -272,6 +272,7 @@ passesHead : Ty -> Bool
 passesHeadIn : Ty -> Bool
 publicDataDecl : Decl -> Bool
 publicDataDecls : List Decl -> List Decl
+qualTableMid : String -> String
 rangedOver : GraphCtx -> EffLabel -> Bool -> Bool
 recordCandInfo : (Ident, String, RecordInfo) -> RecordInfo
 reexportRenamed : (String, String) -> List (String, Ident) -> List (String, Ident)
