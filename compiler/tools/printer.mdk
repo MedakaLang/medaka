@@ -1869,8 +1869,12 @@ matchScrutineeDoc sc =
       else if docHasHardline d then
         -- a forced break (a magic-comma literal, a preserved blank line) must
         -- not be flattened into text; a hugged last argument keeps its opener
-        -- on the `match` line and breaks inside its own brackets.
-        if appHugsLast sc || isDelimitedBody sc then
+        -- on the `match` line and breaks inside its own brackets.  A hugged
+        -- application whose hug form overflows explodes one argument per line,
+        -- which needs the parentheses.
+        if appHugsLast sc then
+          Alt d (Cat (text "(") (Cat d (text ")")))
+        else if isDelimitedBody sc then
           d
         else
           Cat (text "(") (Cat d (text ")"))
