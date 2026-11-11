@@ -16,6 +16,7 @@ Core IR and the Plan rather than reaching for a mangling module of its own.
 | `emit_plan.mdk` | The per-emission plan: facts about the lowered program both backends read and neither recomputes | `buildEmitPlan`, `buildEmitPlanReached` |
 | `package_identity.mdk` | Package and program type/file identity allocation, validation and site packing | `planPackageIdentity`, `planProgramIdentity`, `validateIdentityPlan`, `packSite` |
 | `package_identity_sexp.mdk` | Versioned, integrity-checked package ABI metadata | `encodePackageIdentity`, `decodePackageIdentity` |
+| `package_plan.mdk` | Whole-Core native package export inventory; references existing method groups and ordered initializers | `planPackage`, `validatePackagePlan` |
 | `impl_groups.mdk` | Ordered partition of Core implementation clauses by method and key, with indices into the original program list | `groupImplEntries`, `validateImplGroups` |
 | `emit_support.mdk` | Backend-neutral helpers shared by both emitters, the canonical definition | shared emit helpers |
 | `extern_catalog.mdk` | The runtime extern catalog as data: one row per `stdlib/runtime.mdk` extern, naming how each backend lowers it | catalog rows |
