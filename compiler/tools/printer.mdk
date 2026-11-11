@@ -183,6 +183,24 @@ fillFlatDoc True ds = Cat Line (sepBy Line ds)
 hangInline : String -> Doc -> Doc
 hangInline sep d = Cat (text sep) (Cat (text " ") d)
 
+-- `d` with every breakable point taken flat, so the layout never moves text
+-- off the line it starts on (hard newlines stay).
+flatDoc : Doc -> Doc
+flatDoc (Cat a b) = Cat (flatDoc a) (flatDoc b)
+flatDoc (Nest j d) = Nest j (flatDoc d)
+flatDoc (Group d) = flatDoc d
+flatDoc Line = Text " "
+flatDoc Softline = Nil
+flatDoc (FlatAlt _ b) = flatDoc b
+flatDoc (Alt a _) = flatDoc a
+flatDoc (Hang sep d) = flatDoc (hangInline sep d)
+flatDoc (Fill sf ds) = flatDoc (fillFlatDoc sf ds)
+flatDoc Nil = Nil
+flatDoc (Text s) = Text s
+flatDoc Hardline = Hardline
+flatDoc BlankLine = BlankLine
+flatDoc (LineComment c) = LineComment c
+
 -- Does the flat layout of `items` fit in `w` columns before a newline?
 fits : Int -> List Item -> Bool
 fits w _
@@ -1590,7 +1608,12 @@ escEChars cs i
 -- The RHS after a separator (` =`, ` =>`, ` :=`): the one cascade described
 -- at the top of this file.
 sepBody : String -> Expr -> Doc
-sepBody sep body
+sepBody sep body = sepBodyAt False sep body
+
+-- `sameLine` pins the body to the separator's line: a `where` clause only
+-- parses after a body that starts on the `=` line.
+sepBodyAt : Bool -> String -> Expr -> Doc
+sepBodyAt sameLine sep body
   | isGuardsBody body = printExprBody body
   | isBareBlock body = Cat (text sep) (printExprBody body)
   | isKeywordBlock body =
@@ -1598,7 +1621,10 @@ sepBody sep body
     -- fits; otherwise the whole block moves below the separator, so a wide
     -- head breaks at `=` before anything inside the scrutinee does.
     let b = printExprBody body
-    Alt (Cat (text (sep ++ " ")) b) (Cat (text sep) (Nest 2 (Cat Hardline b)))
+    if sameLine then
+      Cat (text (sep ++ " ")) b
+    else
+      Alt (Cat (text (sep ++ " ")) b) (Cat (text sep) (Nest 2 (Cat Hardline b)))
   | otherwise =
     let s = spanStart (exprSpan body)
     let leading = if s > 0 then popBefore s else []
@@ -1614,6 +1640,8 @@ sepBody sep body
               (soloDoc body (_ => printExprBody body)))))
     else if isDelimitedBody body || appHugsLast body then
       Hang sep (soloDoc body (_ => printExprBody body))
+    else if sameLine then
+      Cat (text (sep ++ " ")) (flatDoc (soloDoc body (_ => printExprBody body)))
     else
       Cat
         (text sep)
@@ -2299,7 +2327,7 @@ printWhere binds inner =
     if isGuardsBody inner then
       printGuardArms (guardArmsOf inner)
     else
-      sepBody " =" inner
+      sepBodyAt True " =" inner
   Cat
     bodyD
     (Nest

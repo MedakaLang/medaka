@@ -1,5 +1,5 @@
 # META
-source_lines=2902
+source_lines=2930
 stages=DESUGAR,MARK
 # SOURCE
 -- Pretty printer for Medaka, producing parseable source from the AST
@@ -186,6 +186,24 @@ fillFlatDoc True ds = Cat Line (sepBy Line ds)
 
 hangInline : String -> Doc -> Doc
 hangInline sep d = Cat (text sep) (Cat (text " ") d)
+
+-- `d` with every breakable point taken flat, so the layout never moves text
+-- off the line it starts on (hard newlines stay).
+flatDoc : Doc -> Doc
+flatDoc (Cat a b) = Cat (flatDoc a) (flatDoc b)
+flatDoc (Nest j d) = Nest j (flatDoc d)
+flatDoc (Group d) = flatDoc d
+flatDoc Line = Text " "
+flatDoc Softline = Nil
+flatDoc (FlatAlt _ b) = flatDoc b
+flatDoc (Alt a _) = flatDoc a
+flatDoc (Hang sep d) = flatDoc (hangInline sep d)
+flatDoc (Fill sf ds) = flatDoc (fillFlatDoc sf ds)
+flatDoc Nil = Nil
+flatDoc (Text s) = Text s
+flatDoc Hardline = Hardline
+flatDoc BlankLine = BlankLine
+flatDoc (LineComment c) = LineComment c
 
 -- Does the flat layout of `items` fit in `w` columns before a newline?
 fits : Int -> List Item -> Bool
@@ -1594,7 +1612,12 @@ escEChars cs i
 -- The RHS after a separator (` =`, ` =>`, ` :=`): the one cascade described
 -- at the top of this file.
 sepBody : String -> Expr -> Doc
-sepBody sep body
+sepBody sep body = sepBodyAt False sep body
+
+-- `sameLine` pins the body to the separator's line: a `where` clause only
+-- parses after a body that starts on the `=` line.
+sepBodyAt : Bool -> String -> Expr -> Doc
+sepBodyAt sameLine sep body
   | isGuardsBody body = printExprBody body
   | isBareBlock body = Cat (text sep) (printExprBody body)
   | isKeywordBlock body =
@@ -1602,7 +1625,10 @@ sepBody sep body
     -- fits; otherwise the whole block moves below the separator, so a wide
     -- head breaks at `=` before anything inside the scrutinee does.
     let b = printExprBody body
-    Alt (Cat (text (sep ++ " ")) b) (Cat (text sep) (Nest 2 (Cat Hardline b)))
+    if sameLine then
+      Cat (text (sep ++ " ")) b
+    else
+      Alt (Cat (text (sep ++ " ")) b) (Cat (text sep) (Nest 2 (Cat Hardline b)))
   | otherwise =
     let s = spanStart (exprSpan body)
     let leading = if s > 0 then popBefore s else []
@@ -1618,6 +1644,8 @@ sepBody sep body
               (soloDoc body (_ => printExprBody body)))))
     else if isDelimitedBody body || appHugsLast body then
       Hang sep (soloDoc body (_ => printExprBody body))
+    else if sameLine then
+      Cat (text (sep ++ " ")) (flatDoc (soloDoc body (_ => printExprBody body)))
     else
       Cat
         (text sep)
@@ -2303,7 +2331,7 @@ printWhere binds inner =
     if isGuardsBody inner then
       printGuardArms (guardArmsOf inner)
     else
-      sepBody " =" inner
+      sepBodyAt True " =" inner
   Cat
     bodyD
     (Nest
@@ -2940,6 +2968,21 @@ effAxesDoc axes =
 (DFunDef false "fillFlatDoc" ((PCon "True") (PVar "ds")) (EApp (EApp (EVar "Cat") (EVar "Line")) (EApp (EApp (EVar "sepBy") (EVar "Line")) (EVar "ds"))))
 (DTypeSig false "hangInline" (TyFun (TyCon "String") (TyFun (TyCon "Doc") (TyCon "Doc"))))
 (DFunDef false "hangInline" ((PVar "sep") (PVar "d")) (EApp (EApp (EVar "Cat") (EApp (EVar "text") (EVar "sep"))) (EApp (EApp (EVar "Cat") (EApp (EVar "text") (ELit (LString " ")))) (EVar "d"))))
+(DTypeSig false "flatDoc" (TyFun (TyCon "Doc") (TyCon "Doc")))
+(DFunDef false "flatDoc" ((PCon "Cat" (PVar "a") (PVar "b"))) (EApp (EApp (EVar "Cat") (EApp (EVar "flatDoc") (EVar "a"))) (EApp (EVar "flatDoc") (EVar "b"))))
+(DFunDef false "flatDoc" ((PCon "Nest" (PVar "j") (PVar "d"))) (EApp (EApp (EVar "Nest") (EVar "j")) (EApp (EVar "flatDoc") (EVar "d"))))
+(DFunDef false "flatDoc" ((PCon "Group" (PVar "d"))) (EApp (EVar "flatDoc") (EVar "d")))
+(DFunDef false "flatDoc" ((PCon "Line")) (EApp (EVar "Text") (ELit (LString " "))))
+(DFunDef false "flatDoc" ((PCon "Softline")) (EVar "Nil"))
+(DFunDef false "flatDoc" ((PCon "FlatAlt" PWild (PVar "b"))) (EApp (EVar "flatDoc") (EVar "b")))
+(DFunDef false "flatDoc" ((PCon "Alt" (PVar "a") PWild)) (EApp (EVar "flatDoc") (EVar "a")))
+(DFunDef false "flatDoc" ((PCon "Hang" (PVar "sep") (PVar "d"))) (EApp (EVar "flatDoc") (EApp (EApp (EVar "hangInline") (EVar "sep")) (EVar "d"))))
+(DFunDef false "flatDoc" ((PCon "Fill" (PVar "sf") (PVar "ds"))) (EApp (EVar "flatDoc") (EApp (EApp (EVar "fillFlatDoc") (EVar "sf")) (EVar "ds"))))
+(DFunDef false "flatDoc" ((PCon "Nil")) (EVar "Nil"))
+(DFunDef false "flatDoc" ((PCon "Text" (PVar "s"))) (EApp (EVar "Text") (EVar "s")))
+(DFunDef false "flatDoc" ((PCon "Hardline")) (EVar "Hardline"))
+(DFunDef false "flatDoc" ((PCon "BlankLine")) (EVar "BlankLine"))
+(DFunDef false "flatDoc" ((PCon "LineComment" (PVar "c"))) (EApp (EVar "LineComment") (EVar "c")))
 (DTypeSig false "fits" (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "Item")) (TyCon "Bool"))))
 (DFunDef false "fits" ((PVar "w") PWild) (EIf (EBinOp "<" (EVar "w") (ELit (LInt 0))) (EVar "False") (EApp (EVar "__fallthrough__") (ELit LUnit))))
 (DFunDef false "fits" (PWild (PList)) (EVar "True"))
@@ -3547,7 +3590,9 @@ effAxesDoc axes =
 (DTypeSig false "escEChars" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyApp (TyCon "List") (TyCon "String")))))
 (DFunDef false "escEChars" ((PVar "cs") (PVar "i")) (EIf (EBinOp ">=" (EVar "i") (EApp (EVar "arrayLength") (EVar "cs"))) (EListLit) (EIf (EVar "otherwise") (EBinOp "::" (EApp (EVar "escSOne") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "cs"))) (EApp (EApp (EVar "escEChars") (EVar "cs")) (EBinOp "+" (EVar "i") (ELit (LInt 1))))) (EApp (EVar "__fallthrough__") (ELit LUnit)))))
 (DTypeSig false "sepBody" (TyFun (TyCon "String") (TyFun (TyCon "Expr") (TyCon "Doc"))))
-(DFunDef false "sepBody" ((PVar "sep") (PVar "body")) (EIf (EApp (EVar "isGuardsBody") (EVar "body")) (EApp (EVar "printExprBody") (EVar "body")) (EIf (EApp (EVar "isBareBlock") (EVar "body")) (EApp (EApp (EVar "Cat") (EApp (EVar "text") (EVar "sep"))) (EApp (EVar "printExprBody") (EVar "body"))) (EIf (EApp (EVar "isKeywordBlock") (EVar "body")) (EBlock (DoLet false false (PVar "b") (EApp (EVar "printExprBody") (EVar "body"))) (DoExpr (EApp (EApp (EVar "Alt") (EApp (EApp (EVar "Cat") (EApp (EVar "text") (EBinOp "++" (EVar "sep") (ELit (LString " "))))) (EVar "b"))) (EApp (EApp (EVar "Cat") (EApp (EVar "text") (EVar "sep"))) (EApp (EApp (EVar "Nest") (ELit (LInt 2))) (EApp (EApp (EVar "Cat") (EVar "Hardline")) (EVar "b"))))))) (EIf (EVar "otherwise") (EBlock (DoLet false false (PVar "s") (EApp (EVar "spanStart") (EApp (EVar "exprSpan") (EVar "body")))) (DoLet false false (PVar "leading") (EIf (EBinOp ">" (EVar "s") (ELit (LInt 0))) (EApp (EVar "popBefore") (EVar "s")) (EListLit))) (DoExpr (EIf (EApp (EVar "isNonEmptyL") (EVar "leading")) (EApp (EApp (EVar "Cat") (EApp (EVar "text") (EVar "sep"))) (EApp (EApp (EVar "Nest") (ELit (LInt 2))) (EApp (EApp (EVar "Cat") (EVar "Hardline")) (EApp (EApp (EVar "Cat") (EApp (EApp (EVar "leadingCommentsDoc") (EVar "leading")) (EVar "s"))) (EApp (EApp (EVar "soloDoc") (EVar "body")) (ELam (PWild) (EApp (EVar "printExprBody") (EVar "body")))))))) (EIf (EBinOp "||" (EApp (EVar "isDelimitedBody") (EVar "body")) (EApp (EVar "appHugsLast") (EVar "body"))) (EApp (EApp (EVar "Hang") (EVar "sep")) (EApp (EApp (EVar "soloDoc") (EVar "body")) (ELam (PWild) (EApp (EVar "printExprBody") (EVar "body"))))) (EApp (EApp (EVar "Cat") (EApp (EVar "text") (EVar "sep"))) (EApp (EVar "group") (EApp (EVar "nest") (EApp (EApp (EVar "Cat") (EVar "Line")) (EApp (EApp (EVar "soloDoc") (EVar "body")) (ELam (PWild) (EApp (EVar "printExprBody") (EVar "body")))))))))))) (EApp (EVar "__fallthrough__") (ELit LUnit)))))))
+(DFunDef false "sepBody" ((PVar "sep") (PVar "body")) (EApp (EApp (EApp (EVar "sepBodyAt") (EVar "False")) (EVar "sep")) (EVar "body")))
+(DTypeSig false "sepBodyAt" (TyFun (TyCon "Bool") (TyFun (TyCon "String") (TyFun (TyCon "Expr") (TyCon "Doc")))))
+(DFunDef false "sepBodyAt" ((PVar "sameLine") (PVar "sep") (PVar "body")) (EIf (EApp (EVar "isGuardsBody") (EVar "body")) (EApp (EVar "printExprBody") (EVar "body")) (EIf (EApp (EVar "isBareBlock") (EVar "body")) (EApp (EApp (EVar "Cat") (EApp (EVar "text") (EVar "sep"))) (EApp (EVar "printExprBody") (EVar "body"))) (EIf (EApp (EVar "isKeywordBlock") (EVar "body")) (EBlock (DoLet false false (PVar "b") (EApp (EVar "printExprBody") (EVar "body"))) (DoExpr (EIf (EVar "sameLine") (EApp (EApp (EVar "Cat") (EApp (EVar "text") (EBinOp "++" (EVar "sep") (ELit (LString " "))))) (EVar "b")) (EApp (EApp (EVar "Alt") (EApp (EApp (EVar "Cat") (EApp (EVar "text") (EBinOp "++" (EVar "sep") (ELit (LString " "))))) (EVar "b"))) (EApp (EApp (EVar "Cat") (EApp (EVar "text") (EVar "sep"))) (EApp (EApp (EVar "Nest") (ELit (LInt 2))) (EApp (EApp (EVar "Cat") (EVar "Hardline")) (EVar "b")))))))) (EIf (EVar "otherwise") (EBlock (DoLet false false (PVar "s") (EApp (EVar "spanStart") (EApp (EVar "exprSpan") (EVar "body")))) (DoLet false false (PVar "leading") (EIf (EBinOp ">" (EVar "s") (ELit (LInt 0))) (EApp (EVar "popBefore") (EVar "s")) (EListLit))) (DoExpr (EIf (EApp (EVar "isNonEmptyL") (EVar "leading")) (EApp (EApp (EVar "Cat") (EApp (EVar "text") (EVar "sep"))) (EApp (EApp (EVar "Nest") (ELit (LInt 2))) (EApp (EApp (EVar "Cat") (EVar "Hardline")) (EApp (EApp (EVar "Cat") (EApp (EApp (EVar "leadingCommentsDoc") (EVar "leading")) (EVar "s"))) (EApp (EApp (EVar "soloDoc") (EVar "body")) (ELam (PWild) (EApp (EVar "printExprBody") (EVar "body")))))))) (EIf (EBinOp "||" (EApp (EVar "isDelimitedBody") (EVar "body")) (EApp (EVar "appHugsLast") (EVar "body"))) (EApp (EApp (EVar "Hang") (EVar "sep")) (EApp (EApp (EVar "soloDoc") (EVar "body")) (ELam (PWild) (EApp (EVar "printExprBody") (EVar "body"))))) (EIf (EVar "sameLine") (EApp (EApp (EVar "Cat") (EApp (EVar "text") (EBinOp "++" (EVar "sep") (ELit (LString " "))))) (EApp (EVar "flatDoc") (EApp (EApp (EVar "soloDoc") (EVar "body")) (ELam (PWild) (EApp (EVar "printExprBody") (EVar "body")))))) (EApp (EApp (EVar "Cat") (EApp (EVar "text") (EVar "sep"))) (EApp (EVar "group") (EApp (EVar "nest") (EApp (EApp (EVar "Cat") (EVar "Line")) (EApp (EApp (EVar "soloDoc") (EVar "body")) (ELam (PWild) (EApp (EVar "printExprBody") (EVar "body"))))))))))))) (EApp (EVar "__fallthrough__") (ELit LUnit)))))))
 (DTypeSig false "printExprBody" (TyFun (TyCon "Expr") (TyCon "Doc")))
 (DFunDef false "printExprBody" ((PVar "e")) (EApp (EApp (EVar "printExpr") (EVar "precTop")) (EVar "e")))
 (DTypeSig false "stmtPiece" (TyFun (TyCon "DoStmt") (TyCon "Piece")))
@@ -3722,7 +3767,7 @@ effAxesDoc axes =
 (DTypeSig false "printDefRhs" (TyFun (TyCon "Expr") (TyCon "Doc")))
 (DFunDef false "printDefRhs" ((PVar "body")) (EMatch (EApp (EVar "stripLocE") (EVar "body")) (arm (PCon "EGuards" (PVar "arms")) () (EApp (EVar "printGuardArms") (EVar "arms"))) (arm (PCon "ELetGroup" (PVar "binds") (PVar "inner")) () (EApp (EApp (EVar "printWhere") (EVar "binds")) (EVar "inner"))) (arm PWild () (EApp (EApp (EVar "sepBody") (ELit (LString " ="))) (EVar "body")))))
 (DTypeSig false "printWhere" (TyFun (TyApp (TyCon "List") (TyCon "LetBind")) (TyFun (TyCon "Expr") (TyCon "Doc"))))
-(DFunDef false "printWhere" ((PVar "binds") (PVar "inner")) (EBlock (DoLet false false (PVar "bodyD") (EIf (EApp (EVar "isGuardsBody") (EVar "inner")) (EApp (EVar "printGuardArms") (EApp (EVar "guardArmsOf") (EVar "inner"))) (EApp (EApp (EVar "sepBody") (ELit (LString " ="))) (EVar "inner")))) (DoExpr (EApp (EApp (EVar "Cat") (EVar "bodyD")) (EApp (EApp (EVar "Nest") (ELit (LInt 2))) (EApp (EApp (EVar "Cat") (EVar "Hardline")) (EApp (EApp (EVar "Cat") (EApp (EVar "text") (ELit (LString "where")))) (EApp (EApp (EVar "Nest") (ELit (LInt 2))) (EApp (EVar "letGroupClauses") (EVar "binds"))))))))))
+(DFunDef false "printWhere" ((PVar "binds") (PVar "inner")) (EBlock (DoLet false false (PVar "bodyD") (EIf (EApp (EVar "isGuardsBody") (EVar "inner")) (EApp (EVar "printGuardArms") (EApp (EVar "guardArmsOf") (EVar "inner"))) (EApp (EApp (EApp (EVar "sepBodyAt") (EVar "True")) (ELit (LString " ="))) (EVar "inner")))) (DoExpr (EApp (EApp (EVar "Cat") (EVar "bodyD")) (EApp (EApp (EVar "Nest") (ELit (LInt 2))) (EApp (EApp (EVar "Cat") (EVar "Hardline")) (EApp (EApp (EVar "Cat") (EApp (EVar "text") (ELit (LString "where")))) (EApp (EApp (EVar "Nest") (ELit (LInt 2))) (EApp (EVar "letGroupClauses") (EVar "binds"))))))))))
 (DTypeSig false "guardArmsOf" (TyFun (TyCon "Expr") (TyApp (TyCon "List") (TyCon "GuardArm"))))
 (DFunDef false "guardArmsOf" ((PVar "e")) (EMatch (EApp (EVar "stripLocE") (EVar "e")) (arm (PCon "EGuards" (PVar "arms")) () (EVar "arms")) (arm PWild () (EListLit))))
 (DTypeSig false "letGroupClauses" (TyFun (TyApp (TyCon "List") (TyCon "LetBind")) (TyCon "Doc")))
@@ -3932,6 +3977,21 @@ effAxesDoc axes =
 (DFunDef false "fillFlatDoc" ((PCon "True") (PVar "ds")) (EApp (EApp (EVar "Cat") (EVar "Line")) (EApp (EApp (EVar "sepBy") (EVar "Line")) (EVar "ds"))))
 (DTypeSig false "hangInline" (TyFun (TyCon "String") (TyFun (TyCon "Doc") (TyCon "Doc"))))
 (DFunDef false "hangInline" ((PVar "sep") (PVar "d")) (EApp (EApp (EVar "Cat") (EApp (EVar "text") (EVar "sep"))) (EApp (EApp (EVar "Cat") (EApp (EVar "text") (ELit (LString " ")))) (EVar "d"))))
+(DTypeSig false "flatDoc" (TyFun (TyCon "Doc") (TyCon "Doc")))
+(DFunDef false "flatDoc" ((PCon "Cat" (PVar "a") (PVar "b"))) (EApp (EApp (EVar "Cat") (EApp (EVar "flatDoc") (EVar "a"))) (EApp (EVar "flatDoc") (EVar "b"))))
+(DFunDef false "flatDoc" ((PCon "Nest" (PVar "j") (PVar "d"))) (EApp (EApp (EVar "Nest") (EVar "j")) (EApp (EVar "flatDoc") (EVar "d"))))
+(DFunDef false "flatDoc" ((PCon "Group" (PVar "d"))) (EApp (EVar "flatDoc") (EVar "d")))
+(DFunDef false "flatDoc" ((PCon "Line")) (EApp (EVar "Text") (ELit (LString " "))))
+(DFunDef false "flatDoc" ((PCon "Softline")) (EVar "Nil"))
+(DFunDef false "flatDoc" ((PCon "FlatAlt" PWild (PVar "b"))) (EApp (EVar "flatDoc") (EVar "b")))
+(DFunDef false "flatDoc" ((PCon "Alt" (PVar "a") PWild)) (EApp (EVar "flatDoc") (EVar "a")))
+(DFunDef false "flatDoc" ((PCon "Hang" (PVar "sep") (PVar "d"))) (EApp (EVar "flatDoc") (EApp (EApp (EVar "hangInline") (EVar "sep")) (EVar "d"))))
+(DFunDef false "flatDoc" ((PCon "Fill" (PVar "sf") (PVar "ds"))) (EApp (EVar "flatDoc") (EApp (EApp (EVar "fillFlatDoc") (EVar "sf")) (EVar "ds"))))
+(DFunDef false "flatDoc" ((PCon "Nil")) (EVar "Nil"))
+(DFunDef false "flatDoc" ((PCon "Text" (PVar "s"))) (EApp (EVar "Text") (EVar "s")))
+(DFunDef false "flatDoc" ((PCon "Hardline")) (EVar "Hardline"))
+(DFunDef false "flatDoc" ((PCon "BlankLine")) (EVar "BlankLine"))
+(DFunDef false "flatDoc" ((PCon "LineComment" (PVar "c"))) (EApp (EVar "LineComment") (EVar "c")))
 (DTypeSig false "fits" (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "Item")) (TyCon "Bool"))))
 (DFunDef false "fits" ((PVar "w") PWild) (EIf (EBinOp "<" (EVar "w") (ELit (LInt 0))) (EVar "False") (EApp (EVar "__fallthrough__") (ELit LUnit))))
 (DFunDef false "fits" (PWild (PList)) (EVar "True"))
@@ -4539,7 +4599,9 @@ effAxesDoc axes =
 (DTypeSig false "escEChars" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyApp (TyCon "List") (TyCon "String")))))
 (DFunDef false "escEChars" ((PVar "cs") (PVar "i")) (EIf (EBinOp ">=" (EVar "i") (EApp (EVar "arrayLength") (EVar "cs"))) (EListLit) (EIf (EVar "otherwise") (EBinOp "::" (EApp (EVar "escSOne") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "cs"))) (EApp (EApp (EVar "escEChars") (EVar "cs")) (EBinOp "+" (EVar "i") (ELit (LInt 1))))) (EApp (EVar "__fallthrough__") (ELit LUnit)))))
 (DTypeSig false "sepBody" (TyFun (TyCon "String") (TyFun (TyCon "Expr") (TyCon "Doc"))))
-(DFunDef false "sepBody" ((PVar "sep") (PVar "body")) (EIf (EApp (EVar "isGuardsBody") (EVar "body")) (EApp (EVar "printExprBody") (EVar "body")) (EIf (EApp (EVar "isBareBlock") (EVar "body")) (EApp (EApp (EVar "Cat") (EApp (EVar "text") (EVar "sep"))) (EApp (EVar "printExprBody") (EVar "body"))) (EIf (EApp (EVar "isKeywordBlock") (EVar "body")) (EBlock (DoLet false false (PVar "b") (EApp (EVar "printExprBody") (EVar "body"))) (DoExpr (EApp (EApp (EVar "Alt") (EApp (EApp (EVar "Cat") (EApp (EVar "text") (EBinOp "++" (EVar "sep") (ELit (LString " "))))) (EVar "b"))) (EApp (EApp (EVar "Cat") (EApp (EVar "text") (EVar "sep"))) (EApp (EApp (EVar "Nest") (ELit (LInt 2))) (EApp (EApp (EVar "Cat") (EVar "Hardline")) (EVar "b"))))))) (EIf (EVar "otherwise") (EBlock (DoLet false false (PVar "s") (EApp (EVar "spanStart") (EApp (EVar "exprSpan") (EVar "body")))) (DoLet false false (PVar "leading") (EIf (EBinOp ">" (EVar "s") (ELit (LInt 0))) (EApp (EVar "popBefore") (EVar "s")) (EListLit))) (DoExpr (EIf (EApp (EVar "isNonEmptyL") (EVar "leading")) (EApp (EApp (EVar "Cat") (EApp (EVar "text") (EVar "sep"))) (EApp (EApp (EVar "Nest") (ELit (LInt 2))) (EApp (EApp (EVar "Cat") (EVar "Hardline")) (EApp (EApp (EVar "Cat") (EApp (EApp (EVar "leadingCommentsDoc") (EVar "leading")) (EVar "s"))) (EApp (EApp (EVar "soloDoc") (EVar "body")) (ELam (PWild) (EApp (EVar "printExprBody") (EVar "body")))))))) (EIf (EBinOp "||" (EApp (EVar "isDelimitedBody") (EVar "body")) (EApp (EVar "appHugsLast") (EVar "body"))) (EApp (EApp (EVar "Hang") (EVar "sep")) (EApp (EApp (EVar "soloDoc") (EVar "body")) (ELam (PWild) (EApp (EVar "printExprBody") (EVar "body"))))) (EApp (EApp (EVar "Cat") (EApp (EVar "text") (EVar "sep"))) (EApp (EVar "group") (EApp (EVar "nest") (EApp (EApp (EVar "Cat") (EVar "Line")) (EApp (EApp (EVar "soloDoc") (EVar "body")) (ELam (PWild) (EApp (EVar "printExprBody") (EVar "body")))))))))))) (EApp (EVar "__fallthrough__") (ELit LUnit)))))))
+(DFunDef false "sepBody" ((PVar "sep") (PVar "body")) (EApp (EApp (EApp (EVar "sepBodyAt") (EVar "False")) (EVar "sep")) (EVar "body")))
+(DTypeSig false "sepBodyAt" (TyFun (TyCon "Bool") (TyFun (TyCon "String") (TyFun (TyCon "Expr") (TyCon "Doc")))))
+(DFunDef false "sepBodyAt" ((PVar "sameLine") (PVar "sep") (PVar "body")) (EIf (EApp (EVar "isGuardsBody") (EVar "body")) (EApp (EVar "printExprBody") (EVar "body")) (EIf (EApp (EVar "isBareBlock") (EVar "body")) (EApp (EApp (EVar "Cat") (EApp (EVar "text") (EVar "sep"))) (EApp (EVar "printExprBody") (EVar "body"))) (EIf (EApp (EVar "isKeywordBlock") (EVar "body")) (EBlock (DoLet false false (PVar "b") (EApp (EVar "printExprBody") (EVar "body"))) (DoExpr (EIf (EVar "sameLine") (EApp (EApp (EVar "Cat") (EApp (EVar "text") (EBinOp "++" (EVar "sep") (ELit (LString " "))))) (EVar "b")) (EApp (EApp (EVar "Alt") (EApp (EApp (EVar "Cat") (EApp (EVar "text") (EBinOp "++" (EVar "sep") (ELit (LString " "))))) (EVar "b"))) (EApp (EApp (EVar "Cat") (EApp (EVar "text") (EVar "sep"))) (EApp (EApp (EVar "Nest") (ELit (LInt 2))) (EApp (EApp (EVar "Cat") (EVar "Hardline")) (EVar "b")))))))) (EIf (EVar "otherwise") (EBlock (DoLet false false (PVar "s") (EApp (EVar "spanStart") (EApp (EVar "exprSpan") (EVar "body")))) (DoLet false false (PVar "leading") (EIf (EBinOp ">" (EVar "s") (ELit (LInt 0))) (EApp (EVar "popBefore") (EVar "s")) (EListLit))) (DoExpr (EIf (EApp (EVar "isNonEmptyL") (EVar "leading")) (EApp (EApp (EVar "Cat") (EApp (EVar "text") (EVar "sep"))) (EApp (EApp (EVar "Nest") (ELit (LInt 2))) (EApp (EApp (EVar "Cat") (EVar "Hardline")) (EApp (EApp (EVar "Cat") (EApp (EApp (EVar "leadingCommentsDoc") (EVar "leading")) (EVar "s"))) (EApp (EApp (EVar "soloDoc") (EVar "body")) (ELam (PWild) (EApp (EVar "printExprBody") (EVar "body")))))))) (EIf (EBinOp "||" (EApp (EVar "isDelimitedBody") (EVar "body")) (EApp (EVar "appHugsLast") (EVar "body"))) (EApp (EApp (EVar "Hang") (EVar "sep")) (EApp (EApp (EVar "soloDoc") (EVar "body")) (ELam (PWild) (EApp (EVar "printExprBody") (EVar "body"))))) (EIf (EVar "sameLine") (EApp (EApp (EVar "Cat") (EApp (EVar "text") (EBinOp "++" (EVar "sep") (ELit (LString " "))))) (EApp (EVar "flatDoc") (EApp (EApp (EVar "soloDoc") (EVar "body")) (ELam (PWild) (EApp (EVar "printExprBody") (EVar "body")))))) (EApp (EApp (EVar "Cat") (EApp (EVar "text") (EVar "sep"))) (EApp (EVar "group") (EApp (EVar "nest") (EApp (EApp (EVar "Cat") (EVar "Line")) (EApp (EApp (EVar "soloDoc") (EVar "body")) (ELam (PWild) (EApp (EVar "printExprBody") (EVar "body"))))))))))))) (EApp (EVar "__fallthrough__") (ELit LUnit)))))))
 (DTypeSig false "printExprBody" (TyFun (TyCon "Expr") (TyCon "Doc")))
 (DFunDef false "printExprBody" ((PVar "e")) (EApp (EApp (EVar "printExpr") (EVar "precTop")) (EVar "e")))
 (DTypeSig false "stmtPiece" (TyFun (TyCon "DoStmt") (TyCon "Piece")))
@@ -4714,7 +4776,7 @@ effAxesDoc axes =
 (DTypeSig false "printDefRhs" (TyFun (TyCon "Expr") (TyCon "Doc")))
 (DFunDef false "printDefRhs" ((PVar "body")) (EMatch (EApp (EVar "stripLocE") (EVar "body")) (arm (PCon "EGuards" (PVar "arms")) () (EApp (EVar "printGuardArms") (EVar "arms"))) (arm (PCon "ELetGroup" (PVar "binds") (PVar "inner")) () (EApp (EApp (EVar "printWhere") (EVar "binds")) (EVar "inner"))) (arm PWild () (EApp (EApp (EVar "sepBody") (ELit (LString " ="))) (EVar "body")))))
 (DTypeSig false "printWhere" (TyFun (TyApp (TyCon "List") (TyCon "LetBind")) (TyFun (TyCon "Expr") (TyCon "Doc"))))
-(DFunDef false "printWhere" ((PVar "binds") (PVar "inner")) (EBlock (DoLet false false (PVar "bodyD") (EIf (EApp (EVar "isGuardsBody") (EVar "inner")) (EApp (EVar "printGuardArms") (EApp (EVar "guardArmsOf") (EVar "inner"))) (EApp (EApp (EVar "sepBody") (ELit (LString " ="))) (EVar "inner")))) (DoExpr (EApp (EApp (EVar "Cat") (EVar "bodyD")) (EApp (EApp (EVar "Nest") (ELit (LInt 2))) (EApp (EApp (EVar "Cat") (EVar "Hardline")) (EApp (EApp (EVar "Cat") (EApp (EVar "text") (ELit (LString "where")))) (EApp (EApp (EVar "Nest") (ELit (LInt 2))) (EApp (EVar "letGroupClauses") (EVar "binds"))))))))))
+(DFunDef false "printWhere" ((PVar "binds") (PVar "inner")) (EBlock (DoLet false false (PVar "bodyD") (EIf (EApp (EVar "isGuardsBody") (EVar "inner")) (EApp (EVar "printGuardArms") (EApp (EVar "guardArmsOf") (EVar "inner"))) (EApp (EApp (EApp (EVar "sepBodyAt") (EVar "True")) (ELit (LString " ="))) (EVar "inner")))) (DoExpr (EApp (EApp (EVar "Cat") (EVar "bodyD")) (EApp (EApp (EVar "Nest") (ELit (LInt 2))) (EApp (EApp (EVar "Cat") (EVar "Hardline")) (EApp (EApp (EVar "Cat") (EApp (EVar "text") (ELit (LString "where")))) (EApp (EApp (EVar "Nest") (ELit (LInt 2))) (EApp (EVar "letGroupClauses") (EVar "binds"))))))))))
 (DTypeSig false "guardArmsOf" (TyFun (TyCon "Expr") (TyApp (TyCon "List") (TyCon "GuardArm"))))
 (DFunDef false "guardArmsOf" ((PVar "e")) (EMatch (EApp (EVar "stripLocE") (EVar "e")) (arm (PCon "EGuards" (PVar "arms")) () (EVar "arms")) (arm PWild () (EListLit))))
 (DTypeSig false "letGroupClauses" (TyFun (TyApp (TyCon "List") (TyCon "LetBind")) (TyCon "Doc")))
