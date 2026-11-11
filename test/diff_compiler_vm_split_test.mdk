@@ -1,0 +1,100 @@
+-- Runs every test/llvm_fixtures_modules program split: the non-entry modules
+-- are the native half, the entry module is bytecode linked against the native
+-- half's export table. The output must equal entry.eval.golden, the reference
+-- test/diff_compiler_llvm_modules.sh compares the whole-native build with.
+-- test/vm_split_gaps.txt ledgers the programs that cannot split yet.
+import test_process.{underRoot, boundedVerbSeconds}
+import test.{expectEqual, fail}
+import string.{lines, words, trim, stripSuffix}
+import list.{sort, lookup}
+
+fixtureRoot : Unit -> <Env "MEDAKA_ROOT"> String
+fixtureRoot () = underRoot "test/llvm_fixtures_modules"
+
+ledgerClasses : List String
+ledgerClasses = ["C1", "C2", "C3", "C4", "C5", "C6"]
+
+parseLedger : String -> List (String, String)
+parseLedger text =
+  flatMap
+    (line => match words line
+      [name, class] => [(name, class)]
+      _ => [])
+    (filter (line => trim line /= "") (lines text))
+
+libraryModules : String -> <FileRead> Result String (List String)
+libraryModules dir = do
+  names <- listDir dir
+  Ok
+    (sort
+      (flatMap
+        (name => match stripSuffix ".mdk" name
+          Some stem => if stem == "entry" then [] else [stem]
+          None => [])
+        names))
+
+-- The oracle (compiler/entries/vm_split_main.mdk) runs one program split: it
+-- prints the program's stdout, or fails with the reason on stderr.
+splitOutput : String ->
+  List String ->
+  <Exec, Env "MEDAKA_ROOT"> Result String String
+splitOutput entry libs =
+  let spawned =
+    boundedVerbSeconds 300 (underRoot "test/bin/vm_split_main") (entry :: libs)
+  match spawned
+    Err reason => Err reason
+    Ok (0, out, _) => Ok out
+    Ok (code, out, err) => Err "exit \{code}: \{trim err}\{trim out}"
+
+-- None when the split program prints what the golden holds, else why not.
+splitFailure : String -> <Exec, IO, FileRead, FileWrite> Option String
+splitFailure name =
+  let dir = "\{fixtureRoot ()}/\{name}"
+  match libraryModules dir
+    Err reason => Some reason
+    Ok libs => match (
+      splitOutput "\{dir}/entry.mdk" libs,
+      readFile "\{dir}/entry.eval.golden",
+    )
+      (Err reason, _) => Some reason
+      (_, Err reason) => Some reason
+      (Ok out, Ok golden) =>
+        if trim out == trim golden then
+          None
+        else
+          Some "output \{debug (trim out)}, expected \{debug (trim golden)}"
+
+test "every llvm_fixtures_modules program splits or is ledgered" = match (
+  listDir (fixtureRoot ()),
+  readFile (underRoot "test/vm_split_gaps.txt"),
+)
+  (Err reason, _) => fail reason
+  (_, Err reason) => fail reason
+  (Ok names, Ok ledgerText) =>
+    let ledger = parseLedger ledgerText
+    let fixtures = sort names
+    let badClass =
+      flatMap
+        ((name, class) =>
+          if elem class ledgerClasses then
+            []
+          else
+            ["\{name}: unknown class \{class}"])
+        ledger
+    let unknown =
+      flatMap
+        ((name, _) =>
+          if elem name fixtures then [] else ["\{name}: ledgered but absent"])
+        ledger
+    let outcomes = map (name => (name, splitFailure name)) fixtures
+    let verdicts =
+      flatMap
+        ((name, failure) => match (failure, lookup name ledger)
+          (None, Some class) => ["\{name}: ledgered \{class} but passes"]
+          (Some reason, None) => ["\{name}: fails unledgered: \{reason}"]
+          _ => [])
+        outcomes
+    let passing = count (o => isNone (snd o)) outcomes
+    println
+      "\{passing} passing / \{length ledger} ledgered of \{length fixtures}"
+    expectEqual [] (badClass ++ unknown ++ verdicts)

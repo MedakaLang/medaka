@@ -1,0 +1,11 @@
+import driver.vm_probe.{runVmSplit, printVmResult}
+
+export
+oracleMain : Unit -> <Exec, IO, FileRead, FileWrite> Unit
+oracleMain () = match args ()
+  entry :: libs => printVmResult (runVmSplit libs entry)
+  _ =>
+    ePutStrLn "usage: vm_split_main <entry.mdk> [library-module ...]"
+    exit 1
+
+main = oracleMain ()
