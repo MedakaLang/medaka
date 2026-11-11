@@ -1155,6 +1155,8 @@ while IFS= read -r f; do
     # correctly invisible as a gate would otherwise be UNMAPPED as a SOURCE.
     test/snapshot_bless.sh)        add 'diff_compiler_snapshot*' ;;
 
+    test/vm/profile.c)            add 'diff_compiler_eval_scaling' ;;
+
     # ── the first-visitor program corpus (#3699) ─────────────────────────────
     # Not read by any differential gate yet; its driver is a TOOL (ledgered in
     # test/CI-COVERAGE-TOOLS.txt). Two tree-wide scans do read every tracked

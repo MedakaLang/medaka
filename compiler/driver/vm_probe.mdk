@@ -1,5 +1,6 @@
 import tools.vm_run.{compilePreparedVm, runScalarObject}
-import backend.bc_object.{BytecodeObject}
+import backend.bc_object.{BytecodeObject, encodeObject}
+import bytes as B
 import frontend.ast.{Decl, TyConOrigin(..)}
 import frontend.parser.{parseLocated}
 import frontend.desugar.{desugar, desugarIn}
@@ -126,14 +127,33 @@ runVmModules runtimePath corePath entry roots = do
 export
 runVmSource : String -> String -> String -> <IO> Result String String
 runVmSource runtimePath corePath sourcePath = do
+  object <- prepareVmSource None runtimePath corePath sourcePath
+  runScalarObject object
+
+prepareVmSource : Option Int ->
+  String ->
+  String ->
+  String ->
+  <IO> Result String (BytecodeObject, Int, Int)
+prepareVmSource expected runtimePath corePath sourcePath = do
   runtime <- readFile runtimePath
   core <- readFile corePath
   source <- readFile sourcePath
-  object <- compileVmScalar (parseLocated runtime) (desugar
-    (parseLocated core)) [
+  compileVm expected (parseLocated runtime) (desugar (parseLocated core)) [
     ("sample", desugarIn "sample" (parseLocated source)),
   ]
-  runScalarObject object
+
+export
+writeVmIntObject : String ->
+  String ->
+  String ->
+  String ->
+  <IO> Result String Int
+writeVmIntObject runtimePath corePath sourcePath output = do
+  (object, entry, _) <- prepareVmSource (Some 0) runtimePath corePath sourcePath
+  bytes <- mapErr display (encodeObject object)
+  _ <- writeFileBytes output (B.toArray bytes)
+  Ok entry
 
 export
 printVmResult : Result String String -> <IO> Unit

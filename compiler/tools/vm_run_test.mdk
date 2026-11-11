@@ -252,6 +252,15 @@ runCase source wanted = withScratchDir (dir =>
           ))
           ["eval", "vm"]))
 
+test "VM CLI completes finite tail loops beyond a billion instructions" =
+  expectEqual
+    (Ok (0, "999996\n", ""))
+    (boundedVerb (underRoot "medaka") [
+      "run",
+      "--engine=vm",
+      underRoot "test/wasm/fixtures/clos_deep_tco.mdk",
+    ])
+
 test "VM global negation preserves scalar kinds and local shadowing" = runCase
   """
   value = 7

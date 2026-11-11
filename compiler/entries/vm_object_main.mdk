@@ -1,0 +1,17 @@
+import driver.vm_probe.{writeVmIntObject}
+
+export
+oracleMain : Unit -> <IO> Unit
+oracleMain () = match args ()
+  [runtime, core, source, output] =>
+    match writeVmIntObject runtime core source output
+      Ok entry => println entry
+      Err reason =>
+        ePutStrLn reason
+        exit 1
+  _ =>
+    ePutStrLn
+      "usage: vm_object_main <runtime.mdk> <core.mdk> <source.mdk> <output.bco>"
+    exit 1
+
+main = oracleMain ()

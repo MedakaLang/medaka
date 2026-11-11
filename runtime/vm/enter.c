@@ -17,7 +17,7 @@ typedef struct {
   mdk_vm_program *program;
   long long arguments;
 } program_handle;
-static const mdk_vm_limits limits = {64000000, 4000000, 1000000000};
+static const mdk_vm_limits limits = {64000000, 4000000, 0};
 
 static long long error(const char *reason) {
   return mdk_err(mdk_runtime_string(reason));

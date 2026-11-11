@@ -30,6 +30,7 @@ import entries.eval_typed_modules_main.{oracleMain as eval_typed_modules_main}
 import entries.eval_modules_main.{oracleMain as eval_modules_main}
 import entries.eval_autoprint_main.{oracleMain as eval_autoprint_main}
 import entries.vm_autoprint_main.{oracleMain as vm_autoprint_main}
+import entries.vm_object_main.{oracleMain as vm_object_main}
 import entries.core_ir_main.{oracleMain as core_ir_main}
 import entries.core_ir_prelude_main.{oracleMain as core_ir_prelude_main}
 import entries.core_ir_typed_main.{oracleMain as core_ir_typed_main}
@@ -85,6 +86,7 @@ main = match basename (executablePath ())
   "eval_modules_main" => eval_modules_main ()
   "eval_autoprint_main" => eval_autoprint_main ()
   "vm_autoprint_main" => vm_autoprint_main ()
+  "vm_object_main" => vm_object_main ()
   "core_ir_main" => core_ir_main ()
   "core_ir_prelude_main" => core_ir_prelude_main ()
   "core_ir_typed_main" => core_ir_typed_main ()

@@ -43,6 +43,17 @@ nonzero limits count dispatched instructions. Loader and resource failures retur
 a fault without exiting. Language traps use the existing runtime diagnostics and
 exit behavior. Located checked arithmetic and pattern failures report their object source site.
 
+Language entry points use an unlimited instruction budget, retaining their word
+and frame guards. Embedded callers can pass a nonzero instruction limit through
+`mdk_vm_run` or `mdk_vm_apply` when they need a bounded execution.
+
+`test/diff_compiler_eval_scaling.sh` profiles tail recursion, non-tail depth and
+list traversal at three sizes. It compiles checked Int objects before running
+`test/vm/profile.c` under Callgrind, measuring inclusive `mdk_vm_run` instructions
+and checking peak frames and words. `EVAL_VM_ONLY=1` selects this arm. The dispatch
+counter alone cannot detect extra work inside a C instruction; the machine
+instruction count covers that work. Tail-space bounds are checked separately.
+
 Run the integration tests with:
 
 ```sh

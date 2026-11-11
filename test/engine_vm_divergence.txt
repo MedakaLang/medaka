@@ -12,4 +12,3 @@
 
 engine/default_deep_recursion failed:runtime:1:4005851228-54 vm:limit Ten-million-element non-tail list construction reaches the VM stack/allocation guard (#4799)
 llvm/s13_run_command refused:bytecode:1:2558090035-39 vm:extern VM process execution is not admitted; Exec policy remains #4414
-wasm/clos_deep_tco failed:runtime:1:2058723313-46 vm:limit Five-million-step tail loop reaches the one-billion-instruction VM quota (#4799)
