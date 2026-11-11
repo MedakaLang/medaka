@@ -93,9 +93,9 @@ extract_row() {
 
 # ---------------------------------------------------------------------------
 # doc_link ROOT_RELATIVE_PATH — prints the path AS A LINK TARGET FROM
-# docs/README.md's own directory (docs/). A root-relative "docs/spec/X.md"
-# becomes "spec/X.md"; anything else ("compiler/X.md", "archive/X.md") gets
-# a "../" prefix.
+# docs/README.md's own directory (docs/). A root-relative path under docs/
+# loses its docs/ prefix ("spec/X.md"); anything else ("compiler/X.md",
+# "archive/X.md") gets a "../" prefix.
 # ---------------------------------------------------------------------------
 doc_link() {
   case "$1" in

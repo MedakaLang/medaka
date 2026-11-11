@@ -1519,7 +1519,7 @@ Current native-backend state + residual gaps: `compiler/BOOTSTRAP.md`,
 
 #### Known parser gaps (compiler `parser.mdk`)
 
-Constructs the **OCaml parser accepts but `compiler/frontend/parser.mdk` rejects** — check
+Constructs the **language intends to parse but `compiler/frontend/parser.mdk` rejects** — check
 here before assuming `compiler/` can parse a construct (AGENTS.md points here).
 The differential `test/diff_compiler_parse*` / `diff_compiler_check*` gates only
 cover the corpus; these are known holes outside it.
