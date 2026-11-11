@@ -57,6 +57,8 @@ therefore emitted by the patched emitter. The build cache is private to the arm
 matches. `cmt_emit` (a comment line appended to `compiler/backend/llvm_emit.mdk`) is the test arm: a
 change that cannot alter behaviour, so every digest must equal `base`'s.
 
+`inline_alloc` (both kinds) and `inline_alloc_atomic` (pointer-free only) are the #5061 inline-hit-path prototypes; `inline_alloc_barrier`, `mut_inline_no_pop` and `mut_inline_heads_unscanned` are runtime-only variants for their programs (built with `MEDAKA_BIN=<work>/inline_alloc/medaka`), and `archive/perf/2026-11-10-inline-alloc.Nc2YS0/REPORT.md` is the measurement.
+
 ## Workloads (fixed)
 
 | name | what is run |

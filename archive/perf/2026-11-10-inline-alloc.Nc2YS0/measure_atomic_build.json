@@ -1,0 +1,41 @@
+{
+ "schema": 2,
+ "link": "ThinLTO",
+ "reference": "cmt_emit",
+ "arms": [
+  "cmt_emit",
+  "inline_alloc_atomic"
+ ],
+ "rounds": 3,
+ "reps": 5,
+ "results": {
+  "build": {
+   "cmt_emit": {
+    "binary_bytes": 13668960,
+    "clang_cpu_s": 167.116,
+    "emitter_cpu_s": 70.793,
+    "runs": 3,
+    "instr_median": 836078634417,
+    "instr_spread": 5216933679,
+    "cycles_min": 763442102842,
+    "cpu_s_min": 237.909,
+    "rss_mib": 3777.3,
+    "digest": "9b45e8b64b89:exit0",
+    "digest_equal": true
+   },
+   "inline_alloc_atomic": {
+    "binary_bytes": 13682880,
+    "clang_cpu_s": 161.461,
+    "emitter_cpu_s": 73.299,
+    "runs": 3,
+    "instr_median": 835579194494,
+    "instr_spread": 5365355369,
+    "cycles_min": 755263225935,
+    "cpu_s_min": 234.76,
+    "rss_mib": 3747.1,
+    "digest": "91a9f2644a1e:exit0",
+    "digest_equal": true
+   }
+  }
+ }
+}
