@@ -1,5 +1,5 @@
 # META
-source_lines=145
+source_lines=158
 stages=DESUGAR,MARK
 # SOURCE
 import backend.emit_plan.{EmitPlan}
@@ -129,6 +129,19 @@ bindingKind name ((CClause parameters _) :: rest) =
   else
     Err ["package: inconsistent physical arity for `\{name}`"]
 
+-- The function rows a native half exports for the library modules `libs`.
+-- Globals belong to the global-export table, not this one.
+export
+exportRowsFor : List String -> PackagePlan -> List PackageBinding
+exportRowsFor libs plan =
+  filter
+    ((row : PackageBinding) =>
+      elem row.owner libs
+        && (match row.kind
+          PackageFunction _ => True
+          PackageGlobal => False))
+    plan.bindings
+
 export
 validatePackagePlan : EmitPlan -> CProgram -> PackagePlan -> List String
 validatePackagePlan emission program candidate =
@@ -183,6 +196,8 @@ validatePackagePlan emission program candidate =
 (DFunDef false "bindingKind" ((PVar "name") (PList)) (EApp (EVar "Err") (EListLit (EBinOp "++" (EBinOp "++" (ELit (LString "package: binding `")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "` has no clauses"))))))
 (DFunDef false "bindingKind" (PWild (PList (PCon "CClause" (PList) PWild))) (EApp (EVar "Ok") (EVar "PackageGlobal")))
 (DFunDef false "bindingKind" ((PVar "name") (PCons (PCon "CClause" (PVar "parameters") PWild) (PVar "rest"))) (EBlock (DoLet false false (PVar "arity") (EApp (EVar "length") (EVar "parameters"))) (DoExpr (EIf (EBinOp "&&" (EBinOp ">" (EVar "arity") (ELit (LInt 0))) (EApp (EApp (EVar "all") (ELam ((PVar "clause")) (EMatch (EVar "clause") (arm (PCon "CClause" (PVar "other") PWild) () (EBinOp "==" (EApp (EVar "length") (EVar "other")) (EVar "arity")))))) (EVar "rest"))) (EApp (EVar "Ok") (EApp (EVar "PackageFunction") (EVar "arity"))) (EApp (EVar "Err") (EListLit (EBinOp "++" (EBinOp "++" (ELit (LString "package: inconsistent physical arity for `")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "`")))))))))
+(DTypeSig true "exportRowsFor" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "PackagePlan") (TyApp (TyCon "List") (TyCon "PackageBinding")))))
+(DFunDef false "exportRowsFor" ((PVar "libs") (PVar "plan")) (EApp (EApp (EVar "filter") (ELam ((PVar "row")) (ELet false PWild (EAnnot (EVar "row") (TyCon "PackageBinding")) (EBinOp "&&" (EApp (EApp (EVar "elem") (EFieldAccess (EVar "row") "owner")) (EVar "libs")) (EMatch (EFieldAccess (EVar "row") "kind") (arm (PCon "PackageFunction" PWild) () (EVar "True")) (arm (PCon "PackageGlobal") () (EVar "False"))))))) (EFieldAccess (EVar "plan") "bindings")))
 (DTypeSig true "validatePackagePlan" (TyFun (TyCon "EmitPlan") (TyFun (TyCon "CProgram") (TyFun (TyCon "PackagePlan") (TyApp (TyCon "List") (TyCon "String"))))))
 (DFunDef false "validatePackagePlan" ((PVar "emission") (PVar "program") (PVar "candidate")) (EMatch (EApp (EApp (EVar "planPackage") (EVar "emission")) (EVar "program")) (arm (PCon "Err" (PVar "defects")) () (EVar "defects")) (arm (PCon "Ok" (PVar "expected")) () (EBinOp "++" (EBinOp "++" (EIf (EBinOp "==" (EFieldAccess (EVar "candidate") "bindings") (EFieldAccess (EVar "expected") "bindings")) (EListLit) (EListLit (ELit (LString "package: binding exports disagree with Core")))) (EIf (EBinOp "==" (EFieldAccess (EVar "candidate") "methods") (EFieldAccess (EVar "expected") "methods")) (EListLit) (EListLit (ELit (LString "package: method exports disagree with impl groups"))))) (EIf (EBinOp "==" (EFieldAccess (EVar "candidate") "initializers") (EFieldAccess (EVar "expected") "initializers")) (EListLit) (EListLit (ELit (LString "package: initializer order disagrees with the global plan"))))))))
 # MARK
@@ -221,5 +236,7 @@ validatePackagePlan emission program candidate =
 (DFunDef false "bindingKind" ((PVar "name") (PList)) (EApp (EVar "Err") (EListLit (EBinOp "++" (EBinOp "++" (ELit (LString "package: binding `")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "` has no clauses"))))))
 (DFunDef false "bindingKind" (PWild (PList (PCon "CClause" (PList) PWild))) (EApp (EVar "Ok") (EVar "PackageGlobal")))
 (DFunDef false "bindingKind" ((PVar "name") (PCons (PCon "CClause" (PVar "parameters") PWild) (PVar "rest"))) (EBlock (DoLet false false (PVar "arity") (EApp (EMethodRef "length") (EVar "parameters"))) (DoExpr (EIf (EBinOp "&&" (EBinOp ">" (EVar "arity") (ELit (LInt 0))) (EApp (EApp (EDictApp "all") (ELam ((PVar "clause")) (EMatch (EVar "clause") (arm (PCon "CClause" (PVar "other") PWild) () (EBinOp "==" (EApp (EMethodRef "length") (EVar "other")) (EVar "arity")))))) (EVar "rest"))) (EApp (EVar "Ok") (EApp (EVar "PackageFunction") (EVar "arity"))) (EApp (EVar "Err") (EListLit (EBinOp "++" (EBinOp "++" (ELit (LString "package: inconsistent physical arity for `")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "`")))))))))
+(DTypeSig true "exportRowsFor" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "PackagePlan") (TyApp (TyCon "List") (TyCon "PackageBinding")))))
+(DFunDef false "exportRowsFor" ((PVar "libs") (PVar "plan")) (EApp (EApp (EMethodRef "filter") (ELam ((PVar "row")) (ELet false PWild (EAnnot (EVar "row") (TyCon "PackageBinding")) (EBinOp "&&" (EApp (EApp (EDictApp "elem") (EFieldAccess (EVar "row") "owner")) (EVar "libs")) (EMatch (EFieldAccess (EVar "row") "kind") (arm (PCon "PackageFunction" PWild) () (EVar "True")) (arm (PCon "PackageGlobal") () (EVar "False"))))))) (EFieldAccess (EVar "plan") "bindings")))
 (DTypeSig true "validatePackagePlan" (TyFun (TyCon "EmitPlan") (TyFun (TyCon "CProgram") (TyFun (TyCon "PackagePlan") (TyApp (TyCon "List") (TyCon "String"))))))
 (DFunDef false "validatePackagePlan" ((PVar "emission") (PVar "program") (PVar "candidate")) (EMatch (EApp (EApp (EVar "planPackage") (EVar "emission")) (EVar "program")) (arm (PCon "Err" (PVar "defects")) () (EVar "defects")) (arm (PCon "Ok" (PVar "expected")) () (EBinOp "++" (EBinOp "++" (EIf (EBinOp "==" (EFieldAccess (EVar "candidate") "bindings") (EFieldAccess (EVar "expected") "bindings")) (EListLit) (EListLit (ELit (LString "package: binding exports disagree with Core")))) (EIf (EBinOp "==" (EFieldAccess (EVar "candidate") "methods") (EFieldAccess (EVar "expected") "methods")) (EListLit) (EListLit (ELit (LString "package: method exports disagree with impl groups"))))) (EIf (EBinOp "==" (EFieldAccess (EVar "candidate") "initializers") (EFieldAccess (EVar "expected") "initializers")) (EListLit) (EListLit (ELit (LString "package: initializer order disagrees with the global plan"))))))))
