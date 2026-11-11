@@ -6,6 +6,7 @@
 #include "opcodes.h"
 #include "externs.h"
 #include "../medaka_abi.h"
+#include "../medaka_runtime.h"
 
 typedef struct {
   const unsigned char *name;
@@ -91,6 +92,7 @@ struct mdk_vm_program {
   mdk_vm_function *functions;
   uint32_t function_count;
   uint32_t site_count;
+  struct mdk_source_location *sites;
   uint32_t initializer;
   uint32_t global_count;
   enum mdk_vm_init_state init_state;

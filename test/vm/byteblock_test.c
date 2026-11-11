@@ -19,7 +19,7 @@ extern long long mdk_array_make(long long, long long);
 
 static int invoke(const char *name, unsigned arity, const mdk_vm_word *args, mdk_vm_word *out) {
   const mdk_vm_extern *call = mdk_vm_extern_find((const unsigned char *)name, strlen(name));
-  return call && call->arity == arity && call->invoke(args, out);
+  return call && call->arity == arity && call->invoke(args, out, NULL);
 }
 static int is_block(mdk_vm_word word, const unsigned char *bytes, size_t length) {
   mdk_vm_word *cell = mdk_vm_cell(word, 2);

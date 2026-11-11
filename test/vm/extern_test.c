@@ -63,26 +63,26 @@ static int boundary_tests(void) {
   const mdk_vm_word invalid[][3] = {{-1,1,3}, {1,-1,3}, {1,1,-1}, {3,1,5}, {1,3,5}, {INT64_MAX,1,3}};
   for (size_t i = 0; i < sizeof(invalid) / sizeof(invalid[0]); ++i) {
     mdk_vm_word args[] = {source, invalid[i][0], destination, invalid[i][1], invalid[i][2]};
-    if (blit->invoke(args, &result)) return 0;
+    if (blit->invoke(args, &result, NULL)) return 0;
   }
   mdk_vm_word *untouched = mdk_vm_cell(destination, 3);
   if (!untouched || untouched[1] != 1 || untouched[2] != 1) return 0;
   mdk_vm_word args[] = {source, 1, destination, 1, 5};
-  if (!blit->invoke(args, &result) || result != 1) return 0;
+  if (!blit->invoke(args, &result, NULL) || result != 1) return 0;
   mdk_vm_word *copy = mdk_vm_cell(destination, 3);
   if (!copy || copy[1] != 85 || copy[2] != 85) return 0;
   args[1] = 5; args[3] = 5; args[4] = 1;
-  if (!blit->invoke(args, &result)) return 0;
+  if (!blit->invoke(args, &result, NULL)) return 0;
   mdk_vm_word fields[] = {85, MDK_TAG_NIL * 2 + 1};
   mdk_vm_word first = mdk_vm_make_cell(MDK_TAG_CONS, 2, fields);
-  if (!from_list->invoke(&first, &result)) return 0;
+  if (!from_list->invoke(&first, &result, NULL)) return 0;
   mdk_vm_word *cell = mdk_vm_cell(first, 3);
   cell[2] = first;
-  if (from_list->invoke(&first, &result)) return 0;
+  if (from_list->invoke(&first, &result, NULL)) return 0;
   mdk_vm_word second = mdk_vm_make_cell(MDK_TAG_CONS, 2, fields);
   cell[2] = second;
   mdk_vm_cell(second, 3)[2] = first;
-  if (from_list->invoke(&first, &result)) return 0;
+  if (from_list->invoke(&first, &result, NULL)) return 0;
   return 1;
 }
 
@@ -106,9 +106,9 @@ static int float_string_boundary(void) {
   unsigned char *bytes = (unsigned char *)cell + MDK_STRING_BYTES_OFFSET;
   bytes[0] = '1';
   mdk_vm_word input = (mdk_vm_word)(uintptr_t)cell, out;
-  if (parse->invoke(&input, &out)) return 0;
+  if (parse->invoke(&input, &out, NULL)) return 0;
   bytes[1] = 0;
-  if (!parse->invoke(&input, &out)) return 0;
+  if (!parse->invoke(&input, &out, NULL)) return 0;
   mdk_vm_word *some = mdk_vm_cell(out, 2);
   uint64_t bits;
   return some && some[0] == MDK_TAG_SOME &&
@@ -120,13 +120,13 @@ static int slice_boundaries(mdk_vm_word input) {
   if (!slice || slice->arity != 3) return 0;
   mdk_vm_word out;
   mdk_vm_word all[] = {1, 15, input}; /* byte offsets 0..7 */
-  if (!slice->invoke(all, &out) || !equals_string(out, "A\xc3\xa9\xf0\x9f\x90\x9f", 7)) return 0;
+  if (!slice->invoke(all, &out, NULL) || !equals_string(out, "A\xc3\xa9\xf0\x9f\x90\x9f", 7)) return 0;
   mdk_vm_word suffix[] = {3, 15, input}; /* byte offsets 1..7 */
-  if (!slice->invoke(suffix, &out) || !equals_string(out, "\xc3\xa9\xf0\x9f\x90\x9f", 6)) return 0;
+  if (!slice->invoke(suffix, &out, NULL) || !equals_string(out, "\xc3\xa9\xf0\x9f\x90\x9f", 6)) return 0;
   mdk_vm_word fish[] = {7, 15, input}; /* byte offsets 3..7 */
-  if (!slice->invoke(fish, &out) || !equals_string(out, "\xf0\x9f\x90\x9f", 4)) return 0;
+  if (!slice->invoke(fish, &out, NULL) || !equals_string(out, "\xf0\x9f\x90\x9f", 4)) return 0;
   mdk_vm_word empty[] = {15, 15, input};
-  if (!slice->invoke(empty, &out) || !equals_string(out, "", 0)) return 0;
+  if (!slice->invoke(empty, &out, NULL) || !equals_string(out, "", 0)) return 0;
   const mdk_vm_word invalid[][2] = {
     {3, 1},       /* reversed */
     {-1, 1},      /* negative start */
@@ -141,7 +141,7 @@ static int slice_boundaries(mdk_vm_word input) {
   };
   for (size_t i = 0; i < sizeof(invalid) / sizeof(invalid[0]); ++i) {
     mdk_vm_word args[] = {invalid[i][0], invalid[i][1], input};
-    if (slice->invoke(args, &out)) return 0;
+    if (slice->invoke(args, &out, NULL)) return 0;
   }
   return 1;
 }
@@ -164,49 +164,49 @@ static int text_boundaries(void) {
   mdk_vm_word input = mdk_str_lit(utf8, 7), result, out;
   if (!slice_boundaries(input)) return 0;
   size_t length;
-  if (!to_chars->invoke(&input, &result) || !mdk_vm_array(result, &length) || length != 3) return 0;
+  if (!to_chars->invoke(&input, &result, NULL) || !mdk_vm_array(result, &length) || length != 3) return 0;
   mdk_vm_word *array = mdk_vm_cell(result, 4);
   for (size_t i = 0; i < 3; ++i) if (array[i + 1] != chars[i]) return 0;
-  if (!from_chars->invoke(&result, &out) || !equals_string(out, utf8, 7)) return 0;
-  if (!to_bytes->invoke(&input, &result) || !mdk_vm_array(result, &length) || length != 7) return 0;
+  if (!from_chars->invoke(&result, &out, NULL) || !equals_string(out, utf8, 7)) return 0;
+  if (!to_bytes->invoke(&input, &result, NULL) || !mdk_vm_array(result, &length) || length != 7) return 0;
   array = mdk_vm_cell(result, 8);
   for (size_t i = 0; i < 7; ++i)
     if (array[i + 1] != (mdk_vm_word)(2 * (unsigned char)utf8[i] + 1)) return 0;
-  if (!from_bytes->invoke(&result, &out) || !equals_string(out, utf8, 7)) return 0;
+  if (!from_bytes->invoke(&result, &out, NULL) || !equals_string(out, utf8, 7)) return 0;
 
   /* Byte conversion takes the low eight bits of each Int, even above 255. */
   mdk_vm_word byte_array = mdk_array_make(3, 643); /* [321] -> 'A' */
-  if (!from_bytes->invoke(&byte_array, &out) || !equals_string(out, "A", 1)) return 0;
+  if (!from_bytes->invoke(&byte_array, &out, NULL) || !equals_string(out, "A", 1)) return 0;
   array = mdk_vm_cell(byte_array, 2);
   array[1] = 2; /* A non-immediate array element is not an Int. */
-  if (from_bytes->invoke(&byte_array, &out)) return 0;
+  if (from_bytes->invoke(&byte_array, &out, NULL)) return 0;
   array[0] = -1;
-  if (from_bytes->invoke(&byte_array, &out)) return 0;
+  if (from_bytes->invoke(&byte_array, &out, NULL)) return 0;
 
   mdk_vm_word char_array = mdk_array_make(3, chars[1]);
-  if (!from_chars->invoke(&char_array, &out) || !equals_string(out, "\xc3\xa9", 2)) return 0;
+  if (!from_chars->invoke(&char_array, &out, NULL) || !equals_string(out, "\xc3\xa9", 2)) return 0;
   array = mdk_vm_cell(char_array, 2);
   const mdk_vm_word invalid[] = {-1, 0, (0xd800 * 2 + 1), (0x110000 * 2 + 1)};
   for (size_t i = 0; i < sizeof(invalid) / sizeof(invalid[0]); ++i) {
     array[1] = invalid[i];
-    if (from_chars->invoke(&char_array, &out) || char_to_str->invoke(&invalid[i], &out) ||
-        alpha->invoke(&invalid[i], &out)) return 0;
+    if (from_chars->invoke(&char_array, &out, NULL) || char_to_str->invoke(&invalid[i], &out, NULL) ||
+        alpha->invoke(&invalid[i], &out, NULL)) return 0;
   }
   array[0] = -1;
-  if (from_chars->invoke(&char_array, &out)) return 0;
+  if (from_chars->invoke(&char_array, &out, NULL)) return 0;
 
   mdk_vm_word letter = 195; /* 'a' */
-  if (!alpha->invoke(&letter, &out) || out != 3 || !upper->invoke(&letter, &out) || out != 131) return 0;
+  if (!alpha->invoke(&letter, &out, NULL) || out != 3 || !upper->invoke(&letter, &out, NULL) || out != 131) return 0;
   mdk_vm_word fish = chars[2];
-  if (!char_to_str->invoke(&fish, &out) || !equals_string(out, "\xf0\x9f\x90\x9f", 4)) return 0;
+  if (!char_to_str->invoke(&fish, &out, NULL) || !equals_string(out, "\xf0\x9f\x90\x9f", 4)) return 0;
   mdk_vm_word code = 0x1f41f * 2 + 1;
-  if (!char_from_code->invoke(&code, &out)) return 0;
+  if (!char_from_code->invoke(&code, &out, NULL)) return 0;
   mdk_vm_word *some = mdk_vm_cell(out, 2);
   if (!some || some[0] != MDK_TAG_SOME || some[1] != fish) return 0;
   code = 0xd800 * 2 + 1;
-  if (!char_from_code->invoke(&code, &out) || out != (MDK_TAG_NONE * 2 + 1)) return 0;
+  if (!char_from_code->invoke(&code, &out, NULL) || out != (MDK_TAG_NONE * 2 + 1)) return 0;
   code = 2;
-  if (char_from_code->invoke(&code, &out)) return 0;
+  if (char_from_code->invoke(&code, &out, NULL)) return 0;
   return 1;
 }
 
@@ -215,7 +215,7 @@ static mdk_vm_word io_grant(const char *path) {
   return mdk_vm_make_cell(MDK_TAG_CONS, 2, items);
 }
 static int io_result(const mdk_vm_extern *call, const mdk_vm_word *args, int allow, mdk_vm_word *value) {
-  if (!call->invoke(args, value)) return 0;
+  if (!call->invoke(args, value, NULL)) return 0;
   mdk_vm_word *cell = mdk_vm_cell(*value, 2);
   if (!cell) return 0;
   if (allow) return cell[0] == MDK_TAG_OK;
@@ -286,30 +286,30 @@ static int file_boundaries(void) {
     mdk_vm_word bad_dir[] = {dir, bad_grants[i]};
     mdk_vm_word bad_rename_src[] = {src, dst, bad_grants[i], allow_dst};
     mdk_vm_word bad_rename_dst[] = {src, dst, allow_src, bad_grants[i]};
-    if (write_file->invoke(bad_write, &result) || append->invoke(bad_write, &result) ||
-        read_file->invoke(bad_read, &result) || remove_file->invoke(bad_read, &result) ||
-        list_dir->invoke(bad_dir, &result) || make_dir->invoke(bad_dir, &result) ||
-        remove_dir->invoke(bad_dir, &result) || rename_file->invoke(bad_rename_src, &result) ||
-        rename_file->invoke(bad_rename_dst, &result) ||
+    if (write_file->invoke(bad_write, &result, NULL) || append->invoke(bad_write, &result, NULL) ||
+        read_file->invoke(bad_read, &result, NULL) || remove_file->invoke(bad_read, &result, NULL) ||
+        list_dir->invoke(bad_dir, &result, NULL) || make_dir->invoke(bad_dir, &result, NULL) ||
+        remove_dir->invoke(bad_dir, &result, NULL) || rename_file->invoke(bad_rename_src, &result, NULL) ||
+        rename_file->invoke(bad_rename_dst, &result, NULL) ||
         !io_contents(read_file, src, allow_src, "first+more") || access(second, F_OK) == 0) goto done;
   }
   mdk_vm_word bad_path[] = {3, changed, allow_src};
-  if (write_file->invoke(bad_path, &result) || append->invoke(bad_path, &result) ||
+  if (write_file->invoke(bad_path, &result, NULL) || append->invoke(bad_path, &result, NULL) ||
       !io_contents(read_file, src, allow_src, "first+more")) goto done;
   mdk_vm_word tuple_fields[] = {3, 5};
   mdk_vm_word tuple = mdk_vm_make_cell(MDK_TUPLE_TAG, 2, tuple_fields);
   bad_path[0] = tuple;
   mdk_vm_word bad_read_path[] = {tuple, allow_src};
   mdk_vm_word bad_rename_path[] = {tuple, dst, allow_src, allow_dst};
-  if (write_file->invoke(bad_path, &result) || read_file->invoke(bad_read_path, &result) ||
-      remove_file->invoke(bad_read_path, &result) || list_dir->invoke(bad_read_path, &result) ||
-      make_dir->invoke(bad_read_path, &result) || remove_dir->invoke(bad_read_path, &result) ||
-      rename_file->invoke(bad_rename_path, &result)) goto done;
+  if (write_file->invoke(bad_path, &result, NULL) || read_file->invoke(bad_read_path, &result, NULL) ||
+      remove_file->invoke(bad_read_path, &result, NULL) || list_dir->invoke(bad_read_path, &result, NULL) ||
+      make_dir->invoke(bad_read_path, &result, NULL) || remove_dir->invoke(bad_read_path, &result, NULL) ||
+      rename_file->invoke(bad_rename_path, &result, NULL)) goto done;
   bad_rename_path[0] = src; bad_rename_path[1] = tuple;
-  if (rename_file->invoke(bad_rename_path, &result) ||
+  if (rename_file->invoke(bad_rename_path, &result, NULL) ||
       !io_contents(read_file, src, allow_src, "first+more") || access(second, F_OK) == 0) goto done;
   bad_path[0] = src; bad_path[1] = tuple;
-  if (write_file->invoke(bad_path, &result) || append->invoke(bad_path, &result) ||
+  if (write_file->invoke(bad_path, &result, NULL) || append->invoke(bad_path, &result, NULL) ||
       !io_contents(read_file, src, allow_src, "first+more")) goto done;
 
   /* A native scope restricts only its own read/write direction. */
@@ -370,9 +370,9 @@ static int output_boundary(const char *name, int to_stderr, int newline) {
     close(out[0]); close(out[1]); close(err[0]); close(err[1]);
     mdk_vm_word result;
     for (size_t i = 0; i < sizeof(invalid) / sizeof(invalid[0]); ++i)
-      if (call->invoke(&invalid[i], &result)) _exit(3);
-    if (!call->invoke(&input, &result) || result != 1 ||
-        !call->invoke(&empty, &result) || result != 1) _exit(4);
+      if (call->invoke(&invalid[i], &result, NULL)) _exit(3);
+    if (!call->invoke(&input, &result, NULL) || result != 1 ||
+        !call->invoke(&empty, &result, NULL) || result != 1) _exit(4);
     if (fflush(stdout) || fflush(stderr)) _exit(5);
     _exit(0);
   }
