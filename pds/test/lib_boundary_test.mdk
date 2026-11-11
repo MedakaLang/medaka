@@ -868,10 +868,18 @@ serverPath () = underRoot "pds/shell/server.mdk"
 injected : String ->
   List String ->
   <FileRead> Result String (List (String, String))
-injected path extra = match readFile path
+injected path extra = joinedOnto unlines path extra
+
+-- `path`'s real content with `extra` joined by `joiner` onto its end, as a
+-- one-element source set.
+joinedOnto : (List String -> String) ->
+  String ->
+  List String ->
+  <FileRead> Result String (List (String, String))
+joinedOnto joiner path extra = match readFile path
   Err e => Err "could not read \{path}: \{e}"
   Ok content => Ok [
-    (path, "\{optionOr content (stripSuffix "\n" content)}\n\{unlines extra}"),
+    (path, "\{optionOr content (stripSuffix "\n" content)}\n\{joiner extra}"),
   ]
 
 test "mutation control: an injected pds/shell import is caught" =
@@ -941,11 +949,7 @@ blockAtEofProbe = [
 unterminated : String ->
   List String ->
   <FileRead> Result String (List (String, String))
-unterminated path extra = match readFile path
-  Err e => Err "could not read \{path}: \{e}"
-  Ok content => Ok [
-    (path, "\{optionOr content (stripSuffix "\n" content)}\n\{join "\n" extra}"),
-  ]
+unterminated path extra = joinedOnto (join "\n") path extra
 
 test "mutation control: a host row in a signature open at end of file is caught" =
   expectFindings
