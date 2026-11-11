@@ -2660,20 +2660,20 @@ finishBuildArgs [input] out target = Ok (input, out, target)
 finishBuildArgs _ _ _ = Err "error: medaka build takes exactly one input file"
 
 -- ── run ───────────────────────────────────────────────────────────────────
--- Mirrors bin/main.ml's `run` arm + eval_typed_modules_main.mdk: load the entry
+-- Load the entry
 -- + its transitive imports (dependency-first), desugar each, elaborateModules
 -- (marker + typecheck route-stamping over the module graph), then evalModulesWith
 -- forces `main` for IO and returns the captured stdout.  `main` must be a
 -- zero-arg value (`main = …`); every top-level value is initialised before
 -- `main` runs, so a failing or effectful initialiser runs even when unreferenced.  Roots: the entry's dir (user modules
--- shadow stdlib) then MEDAKA_ROOT/stdlib — same priority as the OCaml loader.
--- `--release`/`--json` are accepted-but-ignored (dropFlags), matching `check`.
+-- shadow stdlib) then MEDAKA_ROOT/stdlib.
+-- `--release`/`--json` are accepted-but-ignored (runArgvFilter), matching `check`.
 --
 -- ARGS NOTE.  `medaka run FILE a b c` passes a/b/c as the program's args.  The
 -- native runtime's `args` extern returns the WHOLE process argv[1..] (set once in
--- @main's prologue), so a program run this way observes the CLI's own argv —
--- unlike the OCaml driver, which slices argv[3..].  This only matters for
--- programs that read `args ()`; the common `main = …` case is unaffected.  The
+-- @main's prologue), so a program run this way observes the CLI's own argv.
+-- This only matters for programs that read `args ()`; the common `main = …`
+-- case is unaffected.  The
 -- first positional after `runArgvFilter` is the entry; any further positionals are
 -- the program's intended args (passthrough; observed via the native extern).
 --

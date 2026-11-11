@@ -863,8 +863,9 @@ repoPath () = underRoot "pds/lib/repo.mdk"
 serverPath : Unit -> <IO> String
 serverPath () = underRoot "pds/shell/server.mdk"
 
--- | `path`'s real content with `extra` appended as whole lines, as the
--- retired script's `printf … >>` did, as a one-element source set.
+-- | `path`'s real content with `extra` appended as whole lines, as a
+-- one-element source set, so the scan sees the injected lines and nothing else
+-- changes.
 injected : String ->
   List String ->
   <FileRead> Result String (List (String, String))
