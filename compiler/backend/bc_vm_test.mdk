@@ -10,9 +10,9 @@ import types.program_facts.{factsOfElab, withSymbolOrigins}
 import types.private_mangle.{mangleUnitsEv}
 import types.publish.{TcReport}
 import types.tc_types.{ElabResult}
-import frontend.parser.{parse}
+import frontend.parser.{parse, parseLocated}
 import frontend.ast.{Decl(..)}
-import frontend.desugar.{desugar}
+import frontend.desugar.{desugarIn}
 import ir.core_ir_lower.{lowerProgramEmitWith}
 import test.{Expectation, expectEqual, expectAll, expectTrue, fail}
 import test_process.{medakaRoot, boundedVerb, withScratchDir}
@@ -34,7 +34,7 @@ compileObject source = do
     None
     (parse runtimeSource)
     (filter runtimeTypeDecl (parse coreSource))
-    [("sample", desugar (parse source))]
+    [("sample", desugarIn "sample" (parseLocated source))]
   let errors =
     flatMap
       ((_, (_, errors, _)) => map tcMsg errors)

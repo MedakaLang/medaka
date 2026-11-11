@@ -5,6 +5,7 @@ import backend.llvm_preamble.{runtimeDecls}
 import backend.runtime_c_abi.{AbiType(..), RuntimeAbiRow, runtimeAbiRows}
 import types.runtime_abi_data as R
 import types.runtime_abi_types.{CallableShape}
+import types.runtime_grants.{runtimePathCount}
 import map as M
 import list.{zip}
 
@@ -33,6 +34,7 @@ public export data NativeCall = NativeCall {
   arguments : List NativeArgument,
   result : NativeResult,
   shape : CallableShape,
+  argumentHeads : List String,
 } deriving (Eq, Debug)
 public export data NativeCallFault =
   NativeCallFault String String
@@ -52,6 +54,17 @@ nativeCallSpecs : List NativeCallSpec
 nativeCallSpecs =
   [
       nativeSpec "intToString" [PassWord] ReturnWord,
+      nativeSpec "readFile" [PassWord, StringList] ReturnWord,
+      nativeSpec "writeFile" [PassWord, PassWord, StringList] ReturnWord,
+      nativeSpec "appendFile" [PassWord, PassWord, StringList] ReturnWord,
+      nativeSpec
+        "rename"
+        [PassWord, PassWord, StringList, StringList]
+        ReturnWord,
+      nativeSpec "removeFile" [PassWord, StringList] ReturnWord,
+      nativeSpec "makeDir" [PassWord, StringList] ReturnWord,
+      nativeSpec "removeDir" [PassWord, StringList] ReturnWord,
+      nativeSpec "listDir" [PassWord, StringList] ReturnWord,
       nativeSpec "charToStr" [PassWord] ReturnWord,
       nativeSpec "charFromCode" [PassWord] ReturnWord,
       nativeSpec "stringToChars" [PassWord] ReturnWord,
@@ -178,7 +191,7 @@ checkSpecs rows abi source specs = go empty specs
         Some row => Ok row
         None => Err (NativeCallFault spec.key "missing extern catalog row")
       symbol <- match rowLlvm row
-        CSymbol (LlvmStr | LlvmNum | LlvmArrLeaf | LlvmChar | LlvmStrChar | LlvmUnicode | LlvmAdt) symbol =>
+        CSymbol (LlvmStr | LlvmNum | LlvmArrLeaf | LlvmChar | LlvmStrChar | LlvmUnicode | LlvmAdt | LlvmFile) symbol =>
           Ok symbol
         _ =>
           Err (NativeCallFault spec.key "extern is not an admitted native leaf")
@@ -188,15 +201,21 @@ checkSpecs rows abi source specs = go empty specs
       prototype <- match M.get symbol abi
         Some prototype => Ok prototype
         None => Err (NativeCallFault spec.key "missing C prototype")
+      let grants = runtimePathCount spec.key
+      let heads = shape.parameterHeads ++ map (_ => "List") [0..grants]
       require
         spec.key
-        (shape.writtenValueArity == shape.loweredCoreArity
+        (shape.writtenValueArity + grants == shape.loweredCoreArity
           && shape.loweredCoreArity == length spec.arguments
-          && length shape.parameterHeads == length spec.arguments)
+          && length shape.parameterHeads == shape.writtenValueArity)
         "native call arity mismatch"
       require
         spec.key
-        (all argumentMatches (zip spec.arguments shape.parameterHeads)
+        (all argumentMatches (zip spec.arguments heads)
+          && all
+            ((index, argument) =>
+              index < shape.writtenValueArity || argument == StringList)
+            (zip [0..length spec.arguments] spec.arguments)
           && resultMatches spec.result shape.resultHead)
         "native conversion disagrees with source type"
       require
@@ -211,6 +230,7 @@ checkSpecs rows abi source specs = go empty specs
         arguments = spec.arguments,
         result = spec.result,
         shape = shape,
+        argumentHeads = heads,
       }
       map (call :: _) (go (M.set spec.key () seen) rest)
 

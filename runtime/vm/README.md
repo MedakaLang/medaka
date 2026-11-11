@@ -150,8 +150,17 @@ Runtime extern references resolve to an admitted, generated table of typed C
 adapters. `backend.native_call_plan` owns word/raw-integer/Float conversions and
 also drives the corresponding LLVM leaves; the extern catalog, callable-shape
 table and C prototype table validate its keys, arities and types. The generated
-`externs_table.h` covers character/string operations, numeric conversion/math and array
-leaves. Unknown externs are refused even when referenced only by unreachable code.
+`externs_table.h` covers character/string operations, numeric conversion/math, array
+leaves, and selected file operations. Unknown externs are refused even when
+referenced only by unreachable code.
+
+File adapters forward the lowered grant arguments to the existing native
+confinement checks. Every hidden grant is validated as a finite List String;
+rename keeps its separate source and destination grants. The admitted operations
+are `readFile`, `writeFile`, `appendFile`, `rename`, `listDir`, `makeDir`,
+`removeFile`, and `removeDir`, all of which return their native Result values.
+BCOs are trusted executable inputs: structural loading does not authorize host
+effects, and an empty grant has the native runtime's unrestricted meaning.
 
 Arguments remain in the scanned VM stack throughout a native leaf call. These
 adapters do not call language closures. They check immediate/heap shapes, string
@@ -173,6 +182,12 @@ alone cannot establish it because immediate and boxed representations overlap.
 The probes render values as `eval.ppValue` does: raw String/Char text, lowercase
 Bool, and `()` for Unit. They are value probes, not the shipping CLI auto-print
 route, which suppresses Unit. `compileVmInt` retains its stricter Int contract.
+Compilation requires the exact entry's checked `HostInvocation` manifest.
+This validates manifest carriage; production CLI target-profile enforcement is
+separate and is not implemented by these internal value probes.
+Source and module probes retain real expression locations, which identify
+declared file-bound bodies during elaboration. Callers supplying declarations
+directly to `compileVmInt` or `compileVmScalar` must likewise use located trees.
 These internal operations are not provided by the tree evaluator or Wasm.
 
 A closed-program BCO can contain definitions from multiple source modules.

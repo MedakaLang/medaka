@@ -5,20 +5,26 @@ import backend.emit_target.{Backend(..)}
 import backend.dispatch_reach.{reachClosedProgram}
 import backend.extern_catalog.{runtimeDomain}
 import frontend.ast.{Decl, TyConOrigin(..), externDecls}
-import frontend.parser.{parse}
-import frontend.desugar.{desugar}
+import frontend.parser.{parseLocated}
+import frontend.desugar.{desugar, desugarIn}
 import types.typecheck.{defaultDriveInputs, elaborateModulesWithReport, tcMsg}
+import types.tc_types.{DriveInputs(..)}
 import types.program_facts.{factsOfElab, withSymbolOrigins}
 import types.private_mangle.{mangleUnitsEv}
 import types.publish.{TcReport, CheckedProgram, PubScheme}
 import types.repr.{Mono(..), Scheme(..), normalize}
-import types.capability_manifest.{ManifestRequirement(..)}
+import types.capability_manifest.{
+  EntryKey(..), ManifestRequirement(..), ManifestSelector(..),
+  InvocationProtocol(..)
+}
 import ir.core_ir_lower.{lowerProgramEmitWith}
 import ir.core_ir.{
   CProgram(..), CBind(..), DeclFacts, originModule, isModuleMain
 }
 import ir.dce.{dceFilter, valueRoots}
-import driver.loader.{loadProgram}
+import driver.loader.{
+  loadProgramFilesLocatedE, loadErrorMessage, dropPathTriple
+}
 import list.{last}
 import string.{join}
 import map as M
@@ -99,14 +105,12 @@ compileVm expected runtime core modules = do
   (owner, _) <- match last modules
     Some entry => Ok entry
     None => Err "VM probe has no entry module"
+  let entryKey = EntryKey owner "main"
+  let inputs = { defaultDriveInputs |
+    diManifestRequests = [ExactEntry entryKey HostInvocation],
+  }
   let (elab, report, _) =
-    elaborateModulesWithReport
-      defaultDriveInputs
-      False
-      None
-      runtime
-      core
-      modules
+    elaborateModulesWithReport inputs False None runtime core modules
   let errors =
     flatMap
       ((_, (_, errors, _)) => map tcMsg errors)
@@ -139,7 +143,7 @@ compileVm expected runtime core modules = do
   object <- mapErr
     display
     (emitProgramObject
-      RawUnchecked
+      (CheckedEntry entryKey HostInvocation)
       owner
       program
       (buildEmitPlan VmBackend domain program))
@@ -162,11 +166,14 @@ runVmModules : String ->
 runVmModules runtimePath corePath entry roots = do
   runtime <- readFile runtimePath
   core <- readFile corePath
-  modules <- loadProgram entry roots
+  loaded <- mapErr
+    loadErrorMessage
+    (loadProgramFilesLocatedE (_ => None) entry roots)
+  let modules = map dropPathTriple loaded
   object <- compileVmScalar
-    (parse runtime)
-    (desugar (parse core))
-    (map ((owner, decls) => (owner, desugar decls)) modules)
+    (parseLocated runtime)
+    (desugar (parseLocated core))
+    (map ((owner, decls) => (owner, desugarIn owner decls)) modules)
   runScalarObject object
 
 export
@@ -175,8 +182,9 @@ runVmSource runtimePath corePath sourcePath = do
   runtime <- readFile runtimePath
   core <- readFile corePath
   source <- readFile sourcePath
-  object <- compileVmScalar (parse runtime) (desugar (parse core)) [
-    ("sample", desugar (parse source)),
+  object <- compileVmScalar (parseLocated runtime) (desugar
+    (parseLocated core)) [
+    ("sample", desugarIn "sample" (parseLocated source)),
   ]
   runScalarObject object
 

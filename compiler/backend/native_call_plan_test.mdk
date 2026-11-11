@@ -169,6 +169,53 @@ test "raw boolean result is tagged at the native boundary" =
   let boolSpec = { spec | result = TagInt }
   expectEqual
     (Ok [
-      NativeCall "probe" "mdk_probe" [UntagInt, UnboxFloat] TagInt boolShape,
+      NativeCall
+        "probe"
+        "mdk_probe"
+        [UntagInt, UnboxFloat]
+        TagInt
+        boolShape
+        ["Int", "Float"],
     ])
     (buildNativeCalls [boolSpec] [row] [prototype] [("probe", boolShape)])
+
+test "file adapters preserve every lowered grant argument" = expectAll [
+  expectEqual
+    (Ok (Some ([PassWord, StringList], ["String", "List"])))
+    (map
+      (map (call => ((call : NativeCall).arguments, call.argumentHeads)))
+      (nativeCall "readFile")),
+  expectEqual
+    (Ok
+      (Some (
+        [PassWord, PassWord, StringList, StringList],
+        ["String", "String", "List", "List"],
+      )))
+    (map
+      (map (call => ((call : NativeCall).arguments, call.argumentHeads)))
+      (nativeCall "rename")),
+]
+
+test "file adapters reject unvalidated or missing hidden grants" =
+  let fileRow =
+    ExternRow "readFile" (CSymbol LlvmFile "mdk_probe") Interpreted Interpreted
+  let fileShape =
+    CallableShape 1 2 ["String"] "Result" "String -> Result String String"
+  let filePrototype = { prototype | parameters = [AbiWord, AbiWord] }
+  let build arguments =
+    buildNativeCalls
+      [NativeCallSpec "readFile" arguments ReturnWord]
+      [fileRow]
+      [filePrototype]
+      [("readFile", fileShape)]
+  expectAll [
+    expectEqual
+      (Err
+        (NativeCallFault
+          "readFile"
+          "native conversion disagrees with source type"))
+      (build [PassWord, PassWord]),
+    expectEqual
+      (Err (NativeCallFault "readFile" "native call arity mismatch"))
+      (build [PassWord]),
+  ]

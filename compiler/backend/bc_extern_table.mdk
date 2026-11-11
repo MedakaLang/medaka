@@ -40,7 +40,7 @@ renderCall call =
     stringConcat
       (map
         ((index, (argument, head)) => argumentCheck index argument head)
-        (zip [0..n] (zip call.arguments call.shape.parameterHeads)))
+        (zip [0..n] (zip call.arguments call.argumentHeads)))
   let values = join ", " (map argumentValue (zip call.arguments [0..n]))
   let invoke = "\{call.symbol}(\{values})"
   -- Native span errors must return adapter failure before the runtime can panic.

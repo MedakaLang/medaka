@@ -7,6 +7,15 @@ static int call_acos(const mdk_vm_word *args, mdk_vm_word *result) {
   return mdk_vm_native_box(mdk_acos(arg_0), result);
 }
 
+extern long long mdk_append_file(long long, long long, long long);
+static int call_appendFile(const mdk_vm_word *args, mdk_vm_word *result) {
+  if (!mdk_vm_native_word(args[0], "String")) return 0;
+  if (!mdk_vm_native_word(args[1], "String")) return 0;
+  if (!mdk_vm_native_list(args[2], 1)) return 0;
+  *result = mdk_append_file(args[0], args[1], args[2]);
+  return 1;
+}
+
 extern void mdk_array_blit(long long, long long, long long, long long, long long);
 static int call_arrayBlit(const mdk_vm_word *args, mdk_vm_word *result) {
   if (!mdk_vm_native_word(args[0], "Array")) return 0;
@@ -239,6 +248,14 @@ static int call_intToString(const mdk_vm_word *args, mdk_vm_word *result) {
   return 1;
 }
 
+extern long long mdk_list_dir(long long, long long);
+static int call_listDir(const mdk_vm_word *args, mdk_vm_word *result) {
+  if (!mdk_vm_native_word(args[0], "String")) return 0;
+  if (!mdk_vm_native_list(args[1], 1)) return 0;
+  *result = mdk_list_dir(args[0], args[1]);
+  return 1;
+}
+
 extern double mdk_log(double);
 static int call_log(const mdk_vm_word *args, mdk_vm_word *result) {
   double arg_0;
@@ -260,6 +277,14 @@ static int call_log2(const mdk_vm_word *args, mdk_vm_word *result) {
   return mdk_vm_native_box(mdk_log2(arg_0), result);
 }
 
+extern long long mdk_make_dir(long long, long long);
+static int call_makeDir(const mdk_vm_word *args, mdk_vm_word *result) {
+  if (!mdk_vm_native_word(args[0], "String")) return 0;
+  if (!mdk_vm_native_list(args[1], 1)) return 0;
+  *result = mdk_make_dir(args[0], args[1]);
+  return 1;
+}
+
 extern double mdk_pow(double, double);
 static int call_pow(const mdk_vm_word *args, mdk_vm_word *result) {
   double arg_0;
@@ -267,6 +292,40 @@ static int call_pow(const mdk_vm_word *args, mdk_vm_word *result) {
   double arg_1;
   if (!mdk_vm_native_float(args[1], &arg_1)) return 0;
   return mdk_vm_native_box(mdk_pow(arg_0, arg_1), result);
+}
+
+extern long long mdk_read_file(long long, long long);
+static int call_readFile(const mdk_vm_word *args, mdk_vm_word *result) {
+  if (!mdk_vm_native_word(args[0], "String")) return 0;
+  if (!mdk_vm_native_list(args[1], 1)) return 0;
+  *result = mdk_read_file(args[0], args[1]);
+  return 1;
+}
+
+extern long long mdk_remove_dir(long long, long long);
+static int call_removeDir(const mdk_vm_word *args, mdk_vm_word *result) {
+  if (!mdk_vm_native_word(args[0], "String")) return 0;
+  if (!mdk_vm_native_list(args[1], 1)) return 0;
+  *result = mdk_remove_dir(args[0], args[1]);
+  return 1;
+}
+
+extern long long mdk_remove_file(long long, long long);
+static int call_removeFile(const mdk_vm_word *args, mdk_vm_word *result) {
+  if (!mdk_vm_native_word(args[0], "String")) return 0;
+  if (!mdk_vm_native_list(args[1], 1)) return 0;
+  *result = mdk_remove_file(args[0], args[1]);
+  return 1;
+}
+
+extern long long mdk_rename(long long, long long, long long, long long);
+static int call_rename(const mdk_vm_word *args, mdk_vm_word *result) {
+  if (!mdk_vm_native_word(args[0], "String")) return 0;
+  if (!mdk_vm_native_word(args[1], "String")) return 0;
+  if (!mdk_vm_native_list(args[2], 1)) return 0;
+  if (!mdk_vm_native_list(args[3], 1)) return 0;
+  *result = mdk_rename(args[0], args[1], args[2], args[3]);
+  return 1;
 }
 
 extern double mdk_round(double);
@@ -468,8 +527,18 @@ static int call_trunc(const mdk_vm_word *args, mdk_vm_word *result) {
   return mdk_vm_native_box(mdk_trunc(arg_0), result);
 }
 
+extern long long mdk_write_file(long long, long long, long long);
+static int call_writeFile(const mdk_vm_word *args, mdk_vm_word *result) {
+  if (!mdk_vm_native_word(args[0], "String")) return 0;
+  if (!mdk_vm_native_word(args[1], "String")) return 0;
+  if (!mdk_vm_native_list(args[2], 1)) return 0;
+  *result = mdk_write_file(args[0], args[1], args[2]);
+  return 1;
+}
+
 static const mdk_vm_extern externs[] = {
   {"acos", 1, call_acos},
+  {"appendFile", 3, call_appendFile},
   {"arrayBlit", 5, call_arrayBlit},
   {"arrayCopy", 1, call_arrayCopy},
   {"arrayFill", 2, call_arrayFill},
@@ -501,10 +570,16 @@ static const mdk_vm_extern externs[] = {
   {"hypot", 2, call_hypot},
   {"intBitsToFloat", 1, call_intBitsToFloat},
   {"intToString", 1, call_intToString},
+  {"listDir", 2, call_listDir},
   {"log", 1, call_log},
   {"log10", 1, call_log10},
   {"log2", 1, call_log2},
+  {"makeDir", 2, call_makeDir},
   {"pow", 2, call_pow},
+  {"readFile", 2, call_readFile},
+  {"removeDir", 2, call_removeDir},
+  {"removeFile", 2, call_removeFile},
+  {"rename", 4, call_rename},
   {"round", 1, call_round},
   {"sin", 1, call_sin},
   {"sinh", 1, call_sinh},
@@ -532,4 +607,5 @@ static const mdk_vm_extern externs[] = {
   {"tan", 1, call_tan},
   {"tanh", 1, call_tanh},
   {"trunc", 1, call_trunc},
+  {"writeFile", 3, call_writeFile},
 };
