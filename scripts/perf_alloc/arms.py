@@ -114,6 +114,141 @@ def patch_cmt_emit(src):
     return src
 
 
+INLINE_NORMAL = """
+/* Entry point for emitted code: mdk_alloc's hit path without its noinline and
+ * without GC_reachable_here, so a ThinLTO link inlines it at every emitted site.
+ * Inlined, the slot store may be delayed or merged with the next pop's; until it
+ * lands, `next` is a live value that the collector finds in a register or a
+ * spill slot, and every later cell hangs off its link word. */
+__attribute__((always_inline)) void *mdk_alloc_inline(long long n) {
+  size_t size = (size_t)n;
+  void **fl = mdk_alloc_freelists;
+  if (__builtin_expect(fl != NULL && size < MDK_ALLOC_INLINE_LIMIT, 1)) {
+    void **slot = fl + mdk_granules(size);
+    void *r = *slot;
+    if (__builtin_expect((GC_word)r > GC_TINY_FREELISTS + 1, 1)) {
+      void *next = *(void **)r;
+      *slot = next;
+      *(void **)r = 0;
+      GC_PREFETCH_FOR_WRITE(next);%s
+      return r;
+    }
+  }
+  return mdk_alloc_refill(n);
+}
+"""
+
+INLINE_ATOMIC = """
+/* Entry point for emitted code: mdk_alloc_atomic's hit path, always_inline. It
+ * reads the same mdk_atomic_freelists, which stays NULL under incremental mode. */
+__attribute__((always_inline)) void *mdk_alloc_atomic_inline(long long n) {
+  size_t size = (size_t)n;
+  void **fl = mdk_atomic_freelists;
+  if (__builtin_expect(fl != NULL && size < MDK_ALLOC_INLINE_LIMIT, 1)) {
+    void **slot = fl + mdk_granules(size);
+    void *r = *slot;
+    if (__builtin_expect((GC_word)r > GC_TINY_FREELISTS + 1, 1)) {
+      void *next = *(void **)r;
+      *slot = next;
+      GC_PREFETCH_FOR_WRITE(next);
+      return r;
+    }
+  }
+  return mdk_alloc_atomic_refill(n);
+}
+"""
+
+FALLBACK_NORMAL = """void *mdk_alloc_inline(long long n) {
+  mdk_gc_stress_tick();
+  return GC_malloc((size_t)n);
+}
+"""
+
+FALLBACK_ATOMIC = """void *mdk_alloc_atomic_inline(long long n) {
+  mdk_gc_stress_tick();
+  return GC_malloc_atomic((size_t)n);
+}
+"""
+
+
+def inline_alloc_runtime(src, barrier="", normal=INLINE_NORMAL):
+    """The live runtime plus the two always_inline entry points (libgc 8.2) and their
+    GC_malloc / GC_malloc_atomic twins in the `#else` branches. `barrier` is pasted
+    after the prefetch of the NORMAL copy, whose text is `normal`."""
+    src = sub(src, "  return mdk_alloc_refill(n);\n}\n\n#else\n",
+              "  return mdk_alloc_refill(n);\n}\n" + normal % barrier + "\n#else\n" + FALLBACK_NORMAL)
+    return sub(src, "  return mdk_alloc_atomic_refill(n);\n}\n\n#else\n",
+               "  return mdk_alloc_atomic_refill(n);\n}\n" + INLINE_ATOMIC + "\n#else\n" + FALLBACK_ATOMIC)
+
+
+def patch_inline_alloc(src):
+    """Prototype for #5061: external always_inline entry points mdk_alloc_inline and
+    mdk_alloc_atomic_inline, each a copy of the kind's hit path that misses into the
+    existing refill. mdk_alloc and mdk_alloc_atomic stay as they are for the runtime's
+    own callers. The emitted IR names the new callees, so the `emit` and `build` digests
+    differ from the reference by construction. The arm's stage-A emitter is emitted by
+    the live tree's emitter and so has no inlined site: rebuild it in the arm root with
+    FORCE_EMITTER_REBUILD=1 before measuring `emit` or `build`."""
+    return inline_alloc_runtime(src)
+
+
+def cpatch_inline_alloc(path, src):
+    """Emitted allocation sites call the inline entry points: the preamble declares the
+    new names with the old attribute strings, and rtLine renames the two callees, so
+    every site that goes through it follows. A site that bypasses rtLine would call an
+    undeclared @mdk_alloc and fail at clang."""
+    if path == "compiler/backend/llvm_preamble.mdk":
+        src = sub(src, '    "mdk_alloc"\n    ["i64"]', '    "mdk_alloc_inline"\n    ["i64"]')
+        return sub(src, '    "mdk_alloc_atomic"\n    ["i64"]', '    "mdk_alloc_atomic_inline"\n    ["i64"]')
+    if path == "compiler/backend/llvm_emit.mdk":
+        return sub(src, "  let call = directCall e (Foreign fn) ret ops\n",
+                   "  let callee = if fn == \"mdk_alloc\" then \"mdk_alloc_inline\" else if fn == \"mdk_alloc_atomic\" then \"mdk_alloc_atomic_inline\" else fn\n"
+                   "  let call = directCall e (Foreign callee) ret ops\n")
+    return src
+
+
+def patch_inline_alloc_atomic(src):
+    """The inline_alloc runtime; the arms differ only in which callees the compiler
+    patch renames."""
+    return inline_alloc_runtime(src)
+
+
+def cpatch_inline_alloc_atomic(path, src):
+    """The pointer-free kind only: emitted float boxes call mdk_alloc_atomic_inline,
+    every NORMAL-kind site keeps calling mdk_alloc."""
+    if path == "compiler/backend/llvm_preamble.mdk":
+        return sub(src, '    "mdk_alloc_atomic"\n    ["i64"]', '    "mdk_alloc_atomic_inline"\n    ["i64"]')
+    if path == "compiler/backend/llvm_emit.mdk":
+        return sub(src, "  let call = directCall e (Foreign fn) ret ops\n",
+                   "  let callee = if fn == \"mdk_alloc_atomic\" then \"mdk_alloc_atomic_inline\" else fn\n"
+                   "  let call = directCall e (Foreign callee) ret ops\n")
+    return src
+
+
+def patch_inline_alloc_barrier(src):
+    """The prototype runtime with GC_reachable_here(next) kept in the NORMAL inline
+    copy, as mdk_alloc has it. Built --progs-only and driven by the inline_alloc
+    compiler, it shows what the barrier costs at an inlined site."""
+    return inline_alloc_runtime(src, "\n      GC_reachable_here(next);")
+
+
+def patch_mut_inline_no_pop(src):
+    """Seeded unsound runtime: the NORMAL inline copy hands out the head cell without
+    advancing the slot, so two emitted allocations of a size class share one cell
+    while mdk_alloc (the runtime's own path) stays correct. Red only if the gate's
+    programs run the inline entry point, i.e. are built by the inline_alloc compiler."""
+    return inline_alloc_runtime(src, normal=sub(INLINE_NORMAL, "      *slot = next;\n      *(void **)r = 0;\n", ""))
+
+
+def patch_mut_inline_heads_unscanned(src):
+    """Seeded unsound runtime: the NORMAL list heads live in an atomic (never scanned)
+    uncollectable block, so nothing roots a listed cell and the collector frees cells
+    still on the list. The retention claim of the inline copy rests on that block
+    being scanned; the stress gate must be red here."""
+    return sub(inline_alloc_runtime(src), "  void **fl = GC_malloc_uncollectable(GC_TINY_FREELISTS * sizeof(void *));",
+               "  void **fl = GC_malloc_atomic_uncollectable(GC_TINY_FREELISTS * sizeof(void *));")
+
+
 def registry():
     return {k[len("patch_"):]: v for k, v in globals().items() if k.startswith("patch_")}
 

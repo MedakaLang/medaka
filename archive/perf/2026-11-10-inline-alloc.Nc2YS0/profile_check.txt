@@ -1,0 +1,11 @@
+record inline_alloc rc=0
+inline_alloc instructions:u emitted=44.7% libgc=42.6% other=7.7% runtime=2.8%
+   top non-user: GC_mark_from 18.69; GC_push_contents_hdr.isra.0 7.49; GC_reclaim_generic 6.50; GC_header_cache_miss 5.24; __memcmp_evex_movbe 5.13; GC_allochblk_nth 1.49
+inline_alloc cycles:u emitted=33.6% libgc=56.8% other=4.9% runtime=1.9%
+   top non-user: GC_mark_from 24.65; GC_header_cache_miss 11.24; GC_push_contents_hdr.isra.0 9.90; GC_reclaim_generic 5.15; __memcmp_evex_movbe 3.21; mdk.gen.eta.6d6f64756c652e37343739373036 1.46
+record cmt_emit rc=0
+cmt_emit instructions:u emitted=41.1% libgc=41.5% other=7.8% runtime=7.6%
+   top non-user: GC_mark_from 18.88; GC_push_contents_hdr.isra.0 7.34; GC_reclaim_generic 6.20; mdk_alloc 5.56; __memcmp_evex_movbe 5.04; GC_header_cache_miss 4.61
+cmt_emit cycles:u emitted=30.9% libgc=57.5% other=4.8% runtime=4.3%
+   top non-user: GC_mark_from 26.64; GC_header_cache_miss 10.42; GC_push_contents_hdr.isra.0 9.89; GC_reclaim_generic 4.88; __memcmp_evex_movbe 3.04; mdk_alloc 2.75
+PROFILE DONE
