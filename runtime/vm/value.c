@@ -26,6 +26,14 @@ int mdk_vm_string(mdk_vm_word value) {
          ((const unsigned char *)cell)[MDK_STRING_BYTES_OFFSET + (size_t)cell[1]] == 0;
 }
 
+int mdk_vm_byteblock(mdk_vm_word value, size_t *length) {
+  mdk_vm_word *cell = mdk_vm_cell(value, 2);
+  if (!cell || cell[0] != MDK_BYTEBLOCK_TAG || cell[1] < 0 ||
+      (uint64_t)cell[1] > GC_size(cell) - 2 * sizeof(*cell)) return 0;
+  *length = (size_t)cell[1];
+  return 1;
+}
+
 int mdk_vm_array(mdk_vm_word value, size_t *length) {
   mdk_vm_word *cell = mdk_vm_cell(value, 1);
   if (!cell || cell[0] < 0 || (uint64_t)cell[0] > GC_size(cell) / sizeof(*cell) - 1)
