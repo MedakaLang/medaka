@@ -1,5 +1,5 @@
 # META
-source_lines=605
+source_lines=611
 stages=DESUGAR,MARK
 # SOURCE
 -- Shared internal helpers for the self-hosted compiler stages.  compiler
@@ -180,8 +180,14 @@ joinDot xs = joinWith "." xs
 -- TWICE for every KEPT element — free when the key is `identity`/`fst`, but a
 -- doubled heap allocation for any key that BUILDS a string (`lenKey …`,
 -- `intToString …`).  Every such projection is on a `check`-path caller.
+--
+-- A list of fewer than two elements has nothing to dedup, so it is returned as it
+-- is and `key` is never called: most callers hold empty or singleton lists, and for
+-- them the key projection is the whole cost.
 export
 dedupBy : (a -> String) -> List a -> List a
+dedupBy _ [] = []
+dedupBy _ (xs@[_]) = xs
 dedupBy key xs = dedupByGo key xs omEmpty
 
 dedupByGo : (a -> String) -> List a -> OrdMap Unit -> List a
@@ -650,6 +656,8 @@ preludeModuleId = "core"
 (DTypeSig true "joinDot" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "String")))
 (DFunDef false "joinDot" ((PVar "xs")) (EApp (EApp (EVar "joinWith") (ELit (LString "."))) (EVar "xs")))
 (DTypeSig true "dedupBy" (TyFun (TyFun (TyVar "a") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyApp (TyCon "List") (TyVar "a")))))
+(DFunDef false "dedupBy" (PWild (PList)) (EListLit))
+(DFunDef false "dedupBy" (PWild (PAs "xs" (PList PWild))) (EVar "xs"))
 (DFunDef false "dedupBy" ((PVar "key") (PVar "xs")) (EApp (EApp (EApp (EVar "dedupByGo") (EVar "key")) (EVar "xs")) (EVar "omEmpty")))
 (DTypeSig false "dedupByGo" (TyFun (TyFun (TyVar "a") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyApp (TyCon "List") (TyVar "a"))))))
 (DFunDef false "dedupByGo" (PWild (PList) PWild) (EListLit))
@@ -819,6 +827,8 @@ preludeModuleId = "core"
 (DTypeSig true "joinDot" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "String")))
 (DFunDef false "joinDot" ((PVar "xs")) (EApp (EApp (EVar "joinWith") (ELit (LString "."))) (EVar "xs")))
 (DTypeSig true "dedupBy" (TyFun (TyFun (TyVar "a") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyApp (TyCon "List") (TyVar "a")))))
+(DFunDef false "dedupBy" (PWild (PList)) (EListLit))
+(DFunDef false "dedupBy" (PWild (PAs "xs" (PList PWild))) (EVar "xs"))
 (DFunDef false "dedupBy" ((PVar "key") (PVar "xs")) (EApp (EApp (EApp (EVar "dedupByGo") (EVar "key")) (EVar "xs")) (EVar "omEmpty")))
 (DTypeSig false "dedupByGo" (TyFun (TyFun (TyVar "a") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyApp (TyCon "List") (TyVar "a"))))))
 (DFunDef false "dedupByGo" (PWild (PList) PWild) (EListLit))

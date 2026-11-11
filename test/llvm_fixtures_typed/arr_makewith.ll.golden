@@ -1,4 +1,4 @@
-; mdk-abi-version 3
+; mdk-abi-version 4
 ; Medaka native spike (Stage 2.4) — emitted textual LLVM IR.
 ; Value rep is PROVISIONAL (uniform 64-bit tagged word); see RUNTIME-DESIGN.md.
 declare noalias align 8 ptr @mdk_alloc(i64) allockind("alloc,zeroed") allocsize(0) "alloc-family"="mdk_gc"
@@ -171,6 +171,11 @@ declare i64 @mdk_process_dispose(i64)
 declare i64 @mdk_process_try_read(i64, i64, i64)
 declare i64 @mdk_process_try_write(i64, i64, i64, i64)
 declare i64 @mdk_process_stream_fd(i64, i64)
+declare i64 @mdk_stdio_open(i64)
+declare i64 @mdk_stdio_try_read(i64, i64)
+declare i64 @mdk_stdio_try_write(i64, i64, i64, i64)
+declare i64 @mdk_stdio_fd(i64, i64)
+declare i64 @mdk_stdio_release(i64)
 declare i64 @mdk_net_resolve(i64)
 declare i64 @mdk_net_tcp_connect(i64, i64)
 declare i64 @mdk_net_tcp_listen(i64, i64)
@@ -235,6 +240,8 @@ declare void @mdk_enable_run_stdout_flush(i64)
 ; mdk-module program
 define internal tailcc void @mdk.init.5f5f757365725f5f() {
 entry:
+  %t17 = alloca i64
+  %t23 = alloca i64, i64 1
   %t0 = ashr i64 11, 1
   %t1 = notail call ptr @mdk_array_alloc(i64 %t0)
   %t3 = alloca i64
@@ -248,26 +255,46 @@ mw_body2:
   %t6 = shl i64 %t4, 1
   %t7 = or i64 %t6, 1
   %t8 = inttoptr i64 ptrtoint (ptr @mdk.gen.ctorcell.70726f6772616d..1 to i64) to ptr
-  %t9 = getelementptr i8, ptr %t8, i64 8
-  %t10 = load i64, ptr %t9
-  %t11 = inttoptr i64 %t10 to ptr
-  %t12 = notail call tailcc i64 %t11(i64 ptrtoint (ptr @mdk.gen.ctorcell.70726f6772616d..1 to i64), i64 %t7)
-  %t13 = add i64 %t4, 1
-  %t14 = mul i64 %t13, 8
-  %t15 = getelementptr i8, ptr %t1, i64 %t14
-  store i64 %t12, ptr %t15
-  %t16 = add i64 %t4, 1
-  store i64 %t16, ptr %t3
+  %t9 = load i64, ptr %t8
+  %t10 = icmp eq i64 %t9, 1
+  %t11 = inttoptr i64 ptrtoint (ptr @mdk.gen.ctorcell.70726f6772616d..1 to i64) to ptr
+  %t12 = getelementptr i8, ptr %t11, i64 8
+  %t13 = load i64, ptr %t12
+  %t14 = icmp ne i64 %t13, 0
+  %t15 = and i1 %t10, %t14
+  br i1 %t15, label %apfast16, label %apslow16
+apfast16:
+  %t18 = inttoptr i64 ptrtoint (ptr @mdk.gen.ctorcell.70726f6772616d..1 to i64) to ptr
+  %t19 = getelementptr i8, ptr %t18, i64 8
+  %t20 = load i64, ptr %t19
+  %t21 = inttoptr i64 %t20 to ptr
+  %t22 = notail call tailcc i64 %t21(i64 ptrtoint (ptr @mdk.gen.ctorcell.70726f6772616d..1 to i64), i64 %t7)
+  store i64 %t22, ptr %t17
+  br label %apend16
+apslow16:
+  %t24 = getelementptr i64, ptr %t23, i64 0
+  store i64 %t7, ptr %t24
+  %t25 = notail call i64 @__mdk_apply(i64 ptrtoint (ptr @mdk.gen.ctorcell.70726f6772616d..1 to i64), i64 1, ptr %t23)
+  store i64 %t25, ptr %t17
+  br label %apend16
+apend16:
+  %t26 = load i64, ptr %t17
+  %t27 = add i64 %t4, 1
+  %t28 = mul i64 %t27, 8
+  %t29 = getelementptr i8, ptr %t1, i64 %t28
+  store i64 %t26, ptr %t29
+  %t30 = add i64 %t4, 1
+  store i64 %t30, ptr %t3
   br label %mw_cond2
 mw_done2:
-  %t17 = ptrtoint ptr %t1 to i64
-  store i64 %t17, ptr @mdk.global.6d356635663735373336353732356635665f5f61
+  %t31 = ptrtoint ptr %t1 to i64
+  store i64 %t31, ptr @mdk.global.6d356635663735373336353732356635665f5f61
   ret void
 }
 ; mdk-module program
 define i32 @mdk_program_main(i32 %argc, ptr %argv) {
 entry:
-  %t0 = load volatile i64, ptr @mdk_runtime_abi_3
+  %t0 = load volatile i64, ptr @mdk_runtime_abi_4
   notail call void @mdk_set_args(i32 %argc, ptr %argv)
   call tailcc void @mdk.init.5f5f757365725f5f()
   %t1 = load i64, ptr @mdk.global.6d356635663735373336353732356635665f5f61
@@ -284,9 +311,9 @@ entry:
 ; mdk-module program
 @mdk_disc_none = private unnamed_addr constant i64 -1
 ; mdk-module program
-@mdk_runtime_abi_3 = external constant i64
+@mdk_runtime_abi_4 = external constant i64
 ; mdk-module program
-@mdk_program_abi_3 = constant i64 3
+@mdk_program_abi_4 = constant i64 4
 ; mdk-module module.5f5f757365725f5f
 @mdk.global.6d356635663735373336353732356635665f5f61 = global i64 0
 ; mdk-module program

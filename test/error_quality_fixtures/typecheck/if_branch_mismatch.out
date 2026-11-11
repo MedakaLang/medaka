@@ -5,3 +5,4 @@ error: test/error_quality_fixtures/typecheck/if_branch_mismatch.mdk:2:38: `if` b
   |
 2 | classify n = if n > 0 then "pos" else 0
   |                                       ^
+  help: 

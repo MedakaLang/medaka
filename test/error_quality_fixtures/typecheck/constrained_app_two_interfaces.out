@@ -5,3 +5,4 @@ error: test/error_quality_fixtures/typecheck/constrained_app_two_interfaces.mdk:
   |
 4 | main = println (twice (x => x))
   |                       ^
+  help: `a Int` is a value whose type implements `Foldable` and `Thenable`, and `Int` is not

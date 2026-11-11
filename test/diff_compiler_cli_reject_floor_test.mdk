@@ -449,10 +449,6 @@ commentLineRe = R.mustCompile "^\\s*--"
 --   dispatchSub    the shared --help/-h interceptor; not a rejection arm.
 --   runReplCmd/runLspCmd/runMcpCmd  zero-flag verbs; their rejection goes
 --                  through an <verb>ArgSpec value because they enter a loop first.
---   runArgvFilter  run's own known-flag filter, deliberately not routed (program
---                  passthrough args follow the target file).
---   runFlagGiven  reads the same pre-positional prefix runArgvFilter
---                  consumes, so they cannot be routed for the same reason.
 --   splitCodemodArgv/parseEffectArgs  codemod's per-codemod vocabulary (§4).
 --   parseCiArgs/parseBalArgs  undocumented maintainer subcommands of gate.
 exemptArms : List String
@@ -461,8 +457,6 @@ exemptArms = [
   "compiler/driver/medaka_cli.mdk:runReplCmd",
   "compiler/driver/medaka_cli.mdk:runLspCmd",
   "compiler/driver/medaka_cli.mdk:runMcpCmd",
-  "compiler/tools/run_args.mdk:runArgvFilter",
-  "compiler/tools/run_args.mdk:runFlagGiven",
   "compiler/driver/medaka_cli.mdk:splitCodemodArgv",
   "compiler/tools/codemod.mdk:parseEffectArgs",
   "compiler/tools/gate_cmd.mdk:parseCiArgs",

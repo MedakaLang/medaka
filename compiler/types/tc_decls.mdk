@@ -123,6 +123,7 @@ import types.tc_unify.{
   namedArgDomains,
   freshVars,
 }
+import types.invocation_basis.{setPolarityTable}
 import types.tc_decls_variance.{
   declEnvPolarityChain,
   inferParamPolarities,
@@ -613,8 +614,7 @@ declEnvSeedDataUniverse mctx mid envs =
   -- MISS here is fail-SILENT in the same direction the kind half is (an absent
   -- row makes `unifyN`'s variance gate abstain, i.e. today's leniency) — it can
   -- lose a rejection, never manufacture one.
-  mctx.mcCells.dataParamPolarityRef :=
-    optionOr [] (omLookup mid envs.dePolaritiesBefore)
+  setPolarityTable mctx (optionOr [] (omLookup mid envs.dePolaritiesBefore))
   -- The ATOM-GUARANTEE half of the same seed, read under the same
   -- key.  A MISS here is fail-LOUD, not fail-silent like the two above: an
   -- absent row reads as "this declaration guarantees nothing", which is the
