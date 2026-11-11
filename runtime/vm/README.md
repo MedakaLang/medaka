@@ -224,3 +224,10 @@ raw C callers without one are refused. Nested raw calls inherit an active scope,
 while handle-based calls install their own retained arguments. Native runtime traps can terminate the process without
 source-located interpreter diagnostics. This option does not change the REPL or
 the test runner's engine selection.
+
+The stdin adapters `readLine`, `readLineOpt`, `readAll`, and `readExactly`
+share the native stream and text-decoding semantics. `flushStdout` flushes the
+native output stream. Loading a program from `medaka run --engine vm -`
+consumes standard input as source, leaving EOF for that program's input calls.
+Failed `readAll` or `readExactly` buffer allocations report
+`E-OUT-OF-MEMORY`; they do not stand in for EOF or a short exact read.

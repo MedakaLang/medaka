@@ -3979,7 +3979,7 @@ long long mdk_stat_file(long long path, long long grant) {
   return mdk_ok((long long)tup);
 }
 
-/* stdin readers — implemented, NOT fixtured (gate doesn't pipe stdin). */
+/* stdin readers */
 
 /* readLine : Unit -> String — one line, newline stripped. */
 long long mdk_read_line(long long u) {
@@ -4004,6 +4004,7 @@ long long mdk_read_exactly(long long n_tagged) {
   long long n = n_tagged >> 1;  /* untag Int */
   if (n <= 0) return mdk_some(mdk_str_lit("", 0));
   char *buf = (char *)malloc((size_t)n);
+  if (!buf) mdk_gc_oom((size_t)n);
   size_t total = 0;
   while (total < (size_t)n) {
     size_t got = fread(buf + total, 1, (size_t)n - total, stdin);
@@ -4019,8 +4020,15 @@ long long mdk_read_exactly(long long n_tagged) {
 long long mdk_read_all(long long u) {
   (void)u;
   size_t cap = 4096, len = 0; char *buf = (char *)malloc(cap);
+  if (!buf) mdk_gc_oom(cap);
   for (;;) {
-    if (len == cap) { cap *= 2; buf = (char *)realloc(buf, cap); }
+    if (len == cap) {
+      if (cap > SIZE_MAX / 2) mdk_gc_oom(SIZE_MAX);
+      cap *= 2;
+      char *grown = (char *)realloc(buf, cap);
+      if (!grown) mdk_gc_oom(cap);
+      buf = grown;
+    }
     size_t got = fread(buf + len, 1, cap - len, stdin); len += got;
     if (got == 0) break;
   }

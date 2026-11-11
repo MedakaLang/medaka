@@ -54,6 +54,11 @@ nativeCallSpecs : List NativeCallSpec
 nativeCallSpecs =
   [
       nativeSpec "args" [PassWord] ReturnWord,
+      nativeSpec "readLine" [PassWord] ReturnWord,
+      nativeSpec "readLineOpt" [PassWord] ReturnWord,
+      nativeSpec "readAll" [PassWord] ReturnWord,
+      nativeSpec "readExactly" [PassWord] ReturnWord,
+      nativeSpec "flushStdout" [PassWord] ReturnUnit,
       nativeSpec "intToString" [PassWord] ReturnWord,
       nativeSpec "putStr" [PassWord] ReturnUnit,
       nativeSpec "putStrLn" [PassWord] ReturnUnit,

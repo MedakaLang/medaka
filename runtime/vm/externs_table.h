@@ -249,6 +249,14 @@ static int call_floor(const mdk_vm_word *args, mdk_vm_word *result) {
   return mdk_vm_native_box(mdk_floor(arg_0), result);
 }
 
+extern void mdk_flushstdout(long long);
+static int call_flushStdout(const mdk_vm_word *args, mdk_vm_word *result) {
+  if (!mdk_vm_native_word(args[0], "Unit")) return 0;
+  mdk_flushstdout(args[0]);
+  *result = 1;
+  return 1;
+}
+
 extern double mdk_hypot(double, double);
 static int call_hypot(const mdk_vm_word *args, mdk_vm_word *result) {
   double arg_0;
@@ -334,11 +342,39 @@ static int call_putStrLn(const mdk_vm_word *args, mdk_vm_word *result) {
   return 1;
 }
 
+extern long long mdk_read_all(long long);
+static int call_readAll(const mdk_vm_word *args, mdk_vm_word *result) {
+  if (!mdk_vm_native_word(args[0], "Unit")) return 0;
+  *result = mdk_read_all(args[0]);
+  return 1;
+}
+
+extern long long mdk_read_exactly(long long);
+static int call_readExactly(const mdk_vm_word *args, mdk_vm_word *result) {
+  if (!mdk_vm_native_word(args[0], "Int")) return 0;
+  *result = mdk_read_exactly(args[0]);
+  return 1;
+}
+
 extern long long mdk_read_file(long long, long long);
 static int call_readFile(const mdk_vm_word *args, mdk_vm_word *result) {
   if (!mdk_vm_native_word(args[0], "String")) return 0;
   if (!mdk_vm_native_list(args[1], 1)) return 0;
   *result = mdk_read_file(args[0], args[1]);
+  return 1;
+}
+
+extern long long mdk_read_line(long long);
+static int call_readLine(const mdk_vm_word *args, mdk_vm_word *result) {
+  if (!mdk_vm_native_word(args[0], "Unit")) return 0;
+  *result = mdk_read_line(args[0]);
+  return 1;
+}
+
+extern long long mdk_read_line_opt(long long);
+static int call_readLineOpt(const mdk_vm_word *args, mdk_vm_word *result) {
+  if (!mdk_vm_native_word(args[0], "Unit")) return 0;
+  *result = mdk_read_line_opt(args[0]);
   return 1;
 }
 
@@ -610,6 +646,7 @@ static const mdk_vm_extern externs[] = {
   {"floatToFixed", 2, call_floatToFixed},
   {"floatToString", 1, call_floatToString},
   {"floor", 1, call_floor},
+  {"flushStdout", 1, call_flushStdout},
   {"hypot", 2, call_hypot},
   {"intBitsToFloat", 1, call_intBitsToFloat},
   {"intToString", 1, call_intToString},
@@ -621,7 +658,11 @@ static const mdk_vm_extern externs[] = {
   {"pow", 2, call_pow},
   {"putStr", 1, call_putStr},
   {"putStrLn", 1, call_putStrLn},
+  {"readAll", 1, call_readAll},
+  {"readExactly", 1, call_readExactly},
   {"readFile", 2, call_readFile},
+  {"readLine", 1, call_readLine},
+  {"readLineOpt", 1, call_readLineOpt},
   {"removeDir", 2, call_removeDir},
   {"removeFile", 2, call_removeFile},
   {"rename", 4, call_rename},
