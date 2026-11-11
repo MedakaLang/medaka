@@ -68,6 +68,20 @@ writeEach ((path, text) :: rest) = match writeText path text
   Err e => Err e
   Ok _ => writeEach rest
 
+-- The lines after the first line that starts with `from`, up to (not
+-- including) the next line that starts with `to`.
+export
+between : String -> String -> List String -> List String
+between from to = go
+  where
+    go [] = []
+    go (l :: rest) = if startsWith from l then untilLine to rest else go rest
+
+untilLine : String -> List String -> List String
+untilLine _ [] = []
+untilLine to (l :: rest) =
+  if startsWith to l then [] else l :: untilLine to rest
+
 -- The three files of a byte-pinned-refusal scratch repo: one the list pins
 -- and the verb would change, one the list pins that needs no change, one the
 -- list does not name.

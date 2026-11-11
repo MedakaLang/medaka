@@ -1,3 +1,4 @@
+import frontend.source_sites.{stampModulePaths}
 import backend.native_call_plan.{nativeCalls, NativeCall}
 import map as M
 import driver.main_autoprint.{
@@ -96,13 +97,15 @@ runScalarWithArgs arguments (object, entry, kind) = do
   vmRunScalar program entry kind
 
 export
-runExecutedVm : List String ->
+runExecutedVm : List (String, String) ->
+  List String ->
   DriveOutputs ->
   List Decl ->
   ProgramFacts ->
   (List Decl, List (String, List Decl)) ->
   <IO> Result String Unit
-runExecutedVm arguments outputs runtime facts (core, modules) = do
+runExecutedVm paths arguments outputs runtime facts (core, unstamped) = do
+  let modules = stampModulePaths paths unstamped
   let externFacts =
     withCheckedExternSources
       checkedFfiExternTypeNamesModules

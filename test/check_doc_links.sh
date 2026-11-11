@@ -170,7 +170,7 @@ PROJECT_ROOTS="$(git ls-files '*medaka.toml' 2>/dev/null \
   | grep -v '^test/' | grep -v '^compiler/' \
   | sed 's|/medaka\.toml$||' | sort -u)"
 
-PREFIX_ALT="$(printf 'compiler\nstdlib\ntest\nruntime\nplayground\n%s\n' "$PROJECT_ROOTS" \
+PREFIX_ALT="$(printf 'compiler\nstdlib\ntest\nruntime\nplayground\ndocs\n%s\n' "$PROJECT_ROOTS" \
   | grep -v '^$' | sort -u | tr '\n' '|' | sed 's/|$//')"
 
 if [ -z "$PREFIX_ALT" ]; then

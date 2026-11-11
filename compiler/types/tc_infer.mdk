@@ -693,9 +693,22 @@ isExemptInPlaceSetIndex t e = match headTyconNameMono t
       && contains hd exemptInPlaceIndexMutHeads
   None => False
 
+-- A discarded `Result` or `Option` is a positive (R26): the help names the propagation or
+-- the `bestEffort` discard, not `let _ =`, which would throw the error away unread.
 pushDiscardedValueError : ModuleCtx -> Mono -> Expr -> Unit
 pushDiscardedValueError mctx nt e =
-  pushDiscardedValueDesc mctx "`\{ppMono nt}`" e
+  let help = match headTyconNameMono nt
+    Some "Result" =>
+      "propagate the error, or name the discard with `bestEffort \"<reason>\"`"
+    Some "Option" => "handle the `None` case, rather than discarding the value"
+    _ => "bind it with `let _ = ...` if dropping the value is intentional"
+  pushTypeErrorHelpFixAt
+    mctx
+    TDiscardedValue
+    (exprSpanLoc e)
+    (discardedValueMsg "`\{ppMono nt}`")
+    help
+    (discardedValueFix (exprLoc e))
 
 pushDiscardedValueDesc : ModuleCtx -> String -> Expr -> Unit
 pushDiscardedValueDesc mctx desc e =

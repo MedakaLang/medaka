@@ -700,8 +700,9 @@ for dir in "$FIXDIR"/*/; do
   if [ -n "$ctl_broke" ]; then
     broke=$((broke+1))
     printf 'CONTROL-BROKE  %-42s (issue #%s)\n' "$name" "$issue"
-    printf '  ⚠️  This is NOT a drain — do not close #%s. Your change broke the CONTROL,\n' "$issue"
-    printf '      which means the ENVIRONMENT moved, not the bug.\n'
+    printf '  ⚠️  This is NOT a drain — do not close #%s on this signal alone.\n' "$issue"
+    printf '      The CONTROL now fails: either the environment moved, or the control\n'
+    printf '      encoded behaviour your change intentionally altered. Verify which before draining or reverting.\n'
     printf '      %s\n' "$ctl_broke"
     echo
     continue
