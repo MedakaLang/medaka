@@ -2460,12 +2460,23 @@ table = [
   Row {
     entry = "s3-ground-requires-chain-depth-34.mdk",
     label =
-      "§3 nested `requires` + W1/W2 decidability -- THE #1576 REGRESSION ROW (S0, fixed by sprint/entailment-verdict; its must_fail pin was DELETED by the fix per [G-PIN-DRAIN] and this row is the replacement guard). A GROUND instance-context chain must be discharged to its base case however long it is. `tagOf` at 34 nested `Wrap`s around `5 : Int` selects `impl Tag (Wrap a)` at each layer, discharges `requires Tag a` against the layer below, and bottoms out at `impl Tag Int`: the spec answer, hand-derived, is the sentinel `ALIVE` then 34 `w`s and `int`, ACCEPT on all three verbs with run`s stdout, the SHIPPED BINARY`s stdout and the pinned value byte-identical. MEASURED at the pre-sprint arm `264eb95d` on this tree: check 0 with an EMPTY --json diagnostics list, build 0, and the SHIPPED BINARY printed `ALIVE` then DIED AT SIGNAL 139; `run` reached the same point loudly with a nonsense diagnosis (E-PANIC naming `++ requires Semigroup`, an operator this goal never mentions). 🚨 34 IS LOAD-BEARING: per the drained pin`s claim.txt the cliff sat between 33 and 34 on two arms, so any depth <= 33 grades green on a compiler that still has this bug. ⚠️ THE ROW DOES NOT PROVE THE CLIFF WAS REMOVED RATHER THAN MOVED -- measured first-hand at depth 100 on this base binary (correct, exit 0), but no committed fixture grades above 34. ⚠️ TWO `impl Tag` blocks of one interface in a FLAT .mdk, so Section 4 DOES derive a permutation pair -- deliberately: reversing them puts the recursive impl first and the base case last",
+      "§3 nested `requires` + W1/W2 decidability -- THE #1576 REGRESSION ROW (S0, fixed by sprint/entailment-verdict; its must_fail pin was DELETED by the fix per [G-PIN-DRAIN] and this row is the replacement guard). A GROUND instance-context chain must be discharged to its base case however long it is. `tagOf` at 34 nested `Wrap`s around `5 : Int` selects `impl Tag (Wrap a)` at each layer, discharges `requires Tag a` against the layer below, and bottoms out at `impl Tag Int`: the spec answer, hand-derived, is the sentinel `ALIVE` then 34 `w`s and `int`, ACCEPT on all three verbs with run`s stdout, the SHIPPED BINARY`s stdout and the pinned value byte-identical. MEASURED at the pre-sprint arm `264eb95d` on this tree: check 0 with an EMPTY --json diagnostics list, build 0, and the SHIPPED BINARY printed `ALIVE` then DIED AT SIGNAL 139; `run` reached the same point loudly with a nonsense diagnosis (E-PANIC naming `++ requires Semigroup`, an operator this goal never mentions). 🚨 34 IS LOAD-BEARING: per the drained pin`s claim.txt the cliff sat between 33 and 34 on two arms, so any depth <= 33 grades green on a compiler that still has this bug. ⚠️ THE ROW DOES NOT PROVE THE CLIFF WAS REMOVED RATHER THAN MOVED -- the depth-100 row (s3-ground-requires-chain-depth-100.mdk) grades the upper end of the chain. ⚠️ TWO `impl Tag` blocks of one interface in a FLAT .mdk, so Section 4 DOES derive a permutation pair -- deliberately: reversing them puts the recursive impl first and the base case last",
     expCheck = "ACCEPT",
     expRun = "ACCEPT",
     expBuild = "ACCEPT",
     mode = AllExact,
     pinned = "ALIVE\nwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwint\n",
+    codes = [],
+  },
+  Row {
+    entry = "s3-ground-requires-chain-depth-100.mdk",
+    label =
+      "§3 nested `requires` / W1-W2 decidability, the upper end of the ground chain (the depth-34 row above grades the cliff; this row grades depth 100). A GROUND instance-context chain must be discharged to its base case at depth 100: `tagOf` at 100 nested `Wrap`s around `5 : Int` selects `impl Tag (Wrap a)` at each layer, discharges `requires Tag a` against the layer below, and bottoms out at `impl Tag Int`. The spec answer, hand-derived, is the sentinel `ALIVE` then 100 `w`s and `int`, ACCEPT on all three verbs with run's stdout, the shipped binary's stdout and the pinned value byte-identical. Measured on the base binary: run and the native build both print that output at exit 0. A fuse below 100 turns this row red, where the depth-34 row alone would stay green. Two `impl Tag` blocks of one interface in a flat .mdk, so Section 4 derives a permutation pair: reversing them puts the recursive impl first and the base case last.",
+    expCheck = "ACCEPT",
+    expRun = "ACCEPT",
+    expBuild = "ACCEPT",
+    mode = AllExact,
+    pinned = "ALIVE\nwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwint\n",
     codes = [],
   },
   Row {
@@ -5960,7 +5971,7 @@ table = [
    an `n == 0` check. Growing the corpus is expected: add the row and raise
    the number in the same commit. -}
 tableRows : Int
-tableRows = 528
+tableRows = 529
 
 {- | One row's graded outcome. `note` carries a structural failure — a row
    naming a fixture that is not there, a spawn that could not start —
