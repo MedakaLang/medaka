@@ -100,11 +100,16 @@ runAllow tmp = match spawn ["run", "--allow-internal", "\{tmp}/u.mdk"]
 
 -- 4. run-reject: no flag, InternalExternAccess, exit 1.
 runReject : String -> <Exec, IO, FileRead> Expectation
-runReject tmp = match spawn ["run", "\{tmp}/u.mdk"]
-  Err e => fail "could not spawn run: \{e}"
+runReject tmp = runRejectAt "\{tmp}/u.mdk"
+
+-- `run` on `path` without the flag is rejected by the internal-extern wall.
+runRejectAt : String -> <Exec, IO, FileRead> Expectation
+runRejectAt path = match spawn ["run", path]
+  Err e => fail "could not spawn run on \{path}: \{e}"
   Ok (code, out) =>
     if code /= 1 then
-      fail "run without flag exited \{intToString code}, want 1: [\{out}]"
+      fail
+        "run on \{path} without flag exited \{intToString code}, want 1: [\{out}]"
     else
       expectTextContainsAll ["internal-only primitive"] out
 
@@ -527,14 +532,7 @@ sameNameSrc = "main = println (arrayGetUnsafe 0 [|1|])\n"
 runSameNameUser : String -> <Exec, IO, FileRead, FileWrite> Expectation
 runSameNameUser tmp = match writeFile "\{tmp}/array.mdk" sameNameSrc
   Err e => fail "could not write array.mdk fixture: \{e}"
-  Ok _ => match spawn ["run", "\{tmp}/array.mdk"]
-    Err e => fail "could not spawn run on user array.mdk: \{e}"
-    Ok (code, out) =>
-      if code /= 1 then
-        fail
-          "run on user array.mdk exited \{intToString code}, want 1: [\{out}]"
-      else
-        expectTextContainsAll ["internal-only primitive"] out
+  Ok _ => runRejectAt "\{tmp}/array.mdk"
 
 -- The internal-only hooks setAbortReport, stashRunStdout and enableRunStdoutFlush
 -- share one wall: `run` ignores them and a built binary honours them, so a user
