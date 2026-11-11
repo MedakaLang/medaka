@@ -1,5 +1,5 @@
 # META
-source_lines=179
+source_lines=202
 stages=DESUGAR,MARK
 # SOURCE
 import backend.bc_isa.{valueKinds, opcodeNamed, representationAllowed}
@@ -79,6 +79,29 @@ binaryFramed state op tag left right = do
   else
     Err
       (EmitFault "primitive" "scalar tag conflicts with binder representation")
+
+-- Empty-tag append may be a String or a List, including a polymorphic list.
+-- The sequence instruction validates both runtime spines before borrowing C.
+export
+appendFramed : EmitState ->
+  String ->
+  FramedNode ->
+  FramedNode ->
+  Result EmitFault (Int, List Int)
+appendFramed state tag left right =
+  let l = operandHead state left
+  let r = operandHead state right
+  if tag /= "" || l == Some "String" && r == Some "String" then do
+    (opcode, kind, _) <- binaryFramed state "++" tag left right
+    Ok (opcode, [kind])
+  else if sequenceHead l && sequenceHead r then
+    Ok (100, [])
+  else
+    Err (EmitFault "primitive" "append operand is not String or List")
+
+sequenceHead : Option String -> Bool
+sequenceHead None = True
+sequenceHead (Some head) = head == "String"
 
 export
 unaryFramed : EmitState ->
@@ -221,6 +244,11 @@ unaryHead _ None =
 (DFunDef false "operandHead" ((PVar "state") (PVar "node")) (EMatch (EFieldAccess (EVar "node") "source") (arm (PCon "CVar" PWild PWild) () (EMatch (EFieldAccess (EVar "node") "reads") (arm (PList (PVar "read")) () (EApp (EApp (EVar "$core.andThen") (EFieldAccess (EAnnot (EVar "read") (TyCon "FrameRead")) "binder")) (ELam ((PVar "__do_x")) (EMatch (EVar "__do_x") (arm (PTuple (PVar "owner") (PVar "ordinal")) () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "binderRowIn") (EApp (EVar "Some") (EUnOp "!" (EFieldAccess (EVar "state") "binderTypes")))) (EApp (EApp (EVar "BinderId") (EVar "owner")) (EVar "ordinal")))) (ELam ((PVar "row")) (EApp (EVar "scalarHead") (EFieldAccess (EVar "row") "brType"))))))))) (arm PWild () (EVar "None")))) (arm PWild () (EApp (EVar "literalHead") (EFieldAccess (EVar "node") "source")))))
 (DTypeSig true "binaryFramed" (TyFun (TyCon "EmitState") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "FramedNode") (TyFun (TyCon "FramedNode") (TyApp (TyApp (TyCon "Result") (TyCon "EmitFault")) (TyTuple (TyCon "Int") (TyCon "Int") (TyCon "Bool")))))))))
 (DFunDef false "binaryFramed" ((PVar "state") (PVar "op") (PVar "tag") (PVar "left") (PVar "right")) (ELet false (PVar "l") (EApp (EApp (EVar "operandHead") (EVar "state")) (EVar "left")) (ELet false (PVar "r") (EApp (EApp (EVar "operandHead") (EVar "state")) (EVar "right")) (EApp (EApp (EVar "$core.andThen") (EIf (EBinOp "/=" (EVar "tag") (ELit (LString ""))) (EApp (EVar "Ok") (EVar "tag")) (EMatch (ETuple (EVar "l") (EVar "r")) (arm (PTuple (PCon "Some" (PVar "a")) (PCon "Some" (PVar "b"))) ((GBool (EBinOp "==" (EVar "a") (EVar "b")))) (EApp (EVar "Ok") (EVar "a"))) (arm PWild () (EApp (EVar "Err") (EApp (EApp (EVar "EmitFault") (ELit (LString "primitive"))) (ELit (LString "binary operation has no scalar representation evidence")))))))) (ELam ((PVar "head")) (ELet false (PVar "compatible") (ELam ((PVar "node")) (ELam ((PVar "evidence")) (EMatch (EFieldAccess (EAnnot (EVar "node") (TyCon "FramedNode")) "source") (arm (PCon "CLit" PWild) () (EApp (EApp (EVar "literalCompatible") (EVar "head")) (EFieldAccess (EVar "node") "source"))) (arm PWild () (EMatch (EVar "evidence") (arm (PCon "Some" (PVar "actual")) () (EBinOp "==" (EVar "actual") (EVar "head"))) (arm (PCon "None") () (EVar "True"))))))) (EIf (EBinOp "&&" (EApp (EApp (EVar "compatible") (EVar "left")) (EVar "l")) (EApp (EApp (EVar "compatible") (EVar "right")) (EVar "r"))) (EApp (EApp (EApp (EApp (EVar "binaryPrimitive") (EVar "op")) (EVar "head")) (EFieldAccess (EVar "left") "source")) (EFieldAccess (EVar "right") "source")) (EApp (EVar "Err") (EApp (EApp (EVar "EmitFault") (ELit (LString "primitive"))) (ELit (LString "scalar tag conflicts with binder representation")))))))))))
+(DTypeSig true "appendFramed" (TyFun (TyCon "EmitState") (TyFun (TyCon "String") (TyFun (TyCon "FramedNode") (TyFun (TyCon "FramedNode") (TyApp (TyApp (TyCon "Result") (TyCon "EmitFault")) (TyTuple (TyCon "Int") (TyApp (TyCon "List") (TyCon "Int")))))))))
+(DFunDef false "appendFramed" ((PVar "state") (PVar "tag") (PVar "left") (PVar "right")) (EBlock (DoLet false false (PVar "l") (EApp (EApp (EVar "operandHead") (EVar "state")) (EVar "left"))) (DoLet false false (PVar "r") (EApp (EApp (EVar "operandHead") (EVar "state")) (EVar "right"))) (DoExpr (EIf (EBinOp "||" (EBinOp "/=" (EVar "tag") (ELit (LString ""))) (EBinOp "&&" (EBinOp "==" (EVar "l") (EApp (EVar "Some") (ELit (LString "String")))) (EBinOp "==" (EVar "r") (EApp (EVar "Some") (ELit (LString "String")))))) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EApp (EApp (EVar "binaryFramed") (EVar "state")) (ELit (LString "++"))) (EVar "tag")) (EVar "left")) (EVar "right"))) (ELam ((PVar "__do_x")) (EMatch (EVar "__do_x") (arm (PTuple (PVar "opcode") (PVar "kind") PWild) () (EApp (EVar "Ok") (ETuple (EVar "opcode") (EListLit (EVar "kind")))))))) (EIf (EBinOp "&&" (EApp (EVar "sequenceHead") (EVar "l")) (EApp (EVar "sequenceHead") (EVar "r"))) (EApp (EVar "Ok") (ETuple (ELit (LInt 100)) (EListLit))) (EApp (EVar "Err") (EApp (EApp (EVar "EmitFault") (ELit (LString "primitive"))) (ELit (LString "append operand is not String or List")))))))))
+(DTypeSig false "sequenceHead" (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyCon "Bool")))
+(DFunDef false "sequenceHead" ((PCon "None")) (EVar "True"))
+(DFunDef false "sequenceHead" ((PCon "Some" (PVar "head"))) (EBinOp "==" (EVar "head") (ELit (LString "String"))))
 (DTypeSig true "unaryFramed" (TyFun (TyCon "EmitState") (TyFun (TyCon "String") (TyFun (TyCon "FramedNode") (TyApp (TyApp (TyCon "Result") (TyCon "EmitFault")) (TyTuple (TyCon "Int") (TyApp (TyCon "List") (TyCon "Int"))))))))
 (DFunDef false "unaryFramed" ((PVar "state") (PVar "op") (PVar "node")) (EApp (EApp (EVar "unaryHead") (EVar "op")) (EApp (EApp (EVar "operandHead") (EVar "state")) (EVar "node"))))
 (DTypeSig false "kindOf" (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "EmitFault")) (TyCon "Int"))))
@@ -290,6 +318,11 @@ unaryHead _ None =
 (DFunDef false "operandHead" ((PVar "state") (PVar "node")) (EMatch (EFieldAccess (EVar "node") "source") (arm (PCon "CVar" PWild PWild) () (EMatch (EFieldAccess (EVar "node") "reads") (arm (PList (PVar "read")) () (EApp (EApp (EVar "$core.andThen") (EFieldAccess (EAnnot (EVar "read") (TyCon "FrameRead")) "binder")) (ELam ((PVar "__do_x")) (EMatch (EVar "__do_x") (arm (PTuple (PVar "owner") (PVar "ordinal")) () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "binderRowIn") (EApp (EVar "Some") (EUnOp "!" (EFieldAccess (EVar "state") "binderTypes")))) (EApp (EApp (EVar "BinderId") (EVar "owner")) (EVar "ordinal")))) (ELam ((PVar "row")) (EApp (EVar "scalarHead") (EFieldAccess (EVar "row") "brType"))))))))) (arm PWild () (EVar "None")))) (arm PWild () (EApp (EVar "literalHead") (EFieldAccess (EVar "node") "source")))))
 (DTypeSig true "binaryFramed" (TyFun (TyCon "EmitState") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "FramedNode") (TyFun (TyCon "FramedNode") (TyApp (TyApp (TyCon "Result") (TyCon "EmitFault")) (TyTuple (TyCon "Int") (TyCon "Int") (TyCon "Bool")))))))))
 (DFunDef false "binaryFramed" ((PVar "state") (PVar "op") (PVar "tag") (PVar "left") (PVar "right")) (ELet false (PVar "l") (EApp (EApp (EVar "operandHead") (EVar "state")) (EVar "left")) (ELet false (PVar "r") (EApp (EApp (EVar "operandHead") (EVar "state")) (EVar "right")) (EApp (EApp (EVar "$core.andThen") (EIf (EBinOp "/=" (EVar "tag") (ELit (LString ""))) (EApp (EVar "Ok") (EVar "tag")) (EMatch (ETuple (EVar "l") (EVar "r")) (arm (PTuple (PCon "Some" (PVar "a")) (PCon "Some" (PVar "b"))) ((GBool (EBinOp "==" (EVar "a") (EVar "b")))) (EApp (EVar "Ok") (EVar "a"))) (arm PWild () (EApp (EVar "Err") (EApp (EApp (EVar "EmitFault") (ELit (LString "primitive"))) (ELit (LString "binary operation has no scalar representation evidence")))))))) (ELam ((PVar "head")) (ELet false (PVar "compatible") (ELam ((PVar "node")) (ELam ((PVar "evidence")) (EMatch (EFieldAccess (EAnnot (EVar "node") (TyCon "FramedNode")) "source") (arm (PCon "CLit" PWild) () (EApp (EApp (EVar "literalCompatible") (EVar "head")) (EFieldAccess (EVar "node") "source"))) (arm PWild () (EMatch (EVar "evidence") (arm (PCon "Some" (PVar "actual")) () (EBinOp "==" (EVar "actual") (EVar "head"))) (arm (PCon "None") () (EVar "True"))))))) (EIf (EBinOp "&&" (EApp (EApp (EVar "compatible") (EVar "left")) (EVar "l")) (EApp (EApp (EVar "compatible") (EVar "right")) (EVar "r"))) (EApp (EApp (EApp (EApp (EVar "binaryPrimitive") (EVar "op")) (EVar "head")) (EFieldAccess (EVar "left") "source")) (EFieldAccess (EVar "right") "source")) (EApp (EVar "Err") (EApp (EApp (EVar "EmitFault") (ELit (LString "primitive"))) (ELit (LString "scalar tag conflicts with binder representation")))))))))))
+(DTypeSig true "appendFramed" (TyFun (TyCon "EmitState") (TyFun (TyCon "String") (TyFun (TyCon "FramedNode") (TyFun (TyCon "FramedNode") (TyApp (TyApp (TyCon "Result") (TyCon "EmitFault")) (TyTuple (TyCon "Int") (TyApp (TyCon "List") (TyCon "Int")))))))))
+(DFunDef false "appendFramed" ((PVar "state") (PVar "tag") (PVar "left") (PVar "right")) (EBlock (DoLet false false (PVar "l") (EApp (EApp (EVar "operandHead") (EVar "state")) (EVar "left"))) (DoLet false false (PVar "r") (EApp (EApp (EVar "operandHead") (EVar "state")) (EVar "right"))) (DoExpr (EIf (EBinOp "||" (EBinOp "/=" (EVar "tag") (ELit (LString ""))) (EBinOp "&&" (EBinOp "==" (EVar "l") (EApp (EVar "Some") (ELit (LString "String")))) (EBinOp "==" (EVar "r") (EApp (EVar "Some") (ELit (LString "String")))))) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EApp (EApp (EVar "binaryFramed") (EVar "state")) (ELit (LString "++"))) (EVar "tag")) (EVar "left")) (EVar "right"))) (ELam ((PVar "__do_x")) (EMatch (EVar "__do_x") (arm (PTuple (PVar "opcode") (PVar "kind") PWild) () (EApp (EVar "Ok") (ETuple (EVar "opcode") (EListLit (EVar "kind")))))))) (EIf (EBinOp "&&" (EApp (EVar "sequenceHead") (EVar "l")) (EApp (EVar "sequenceHead") (EVar "r"))) (EApp (EVar "Ok") (ETuple (ELit (LInt 100)) (EListLit))) (EApp (EVar "Err") (EApp (EApp (EVar "EmitFault") (ELit (LString "primitive"))) (ELit (LString "append operand is not String or List")))))))))
+(DTypeSig false "sequenceHead" (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyCon "Bool")))
+(DFunDef false "sequenceHead" ((PCon "None")) (EVar "True"))
+(DFunDef false "sequenceHead" ((PCon "Some" (PVar "head"))) (EBinOp "==" (EVar "head") (ELit (LString "String"))))
 (DTypeSig true "unaryFramed" (TyFun (TyCon "EmitState") (TyFun (TyCon "String") (TyFun (TyCon "FramedNode") (TyApp (TyApp (TyCon "Result") (TyCon "EmitFault")) (TyTuple (TyCon "Int") (TyApp (TyCon "List") (TyCon "Int"))))))))
 (DFunDef false "unaryFramed" ((PVar "state") (PVar "op") (PVar "node")) (EApp (EApp (EVar "unaryHead") (EVar "op")) (EApp (EApp (EVar "operandHead") (EVar "state")) (EVar "node"))))
 (DTypeSig false "kindOf" (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "EmitFault")) (TyCon "Int"))))

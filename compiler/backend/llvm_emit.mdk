@@ -2041,7 +2041,8 @@ emitNumExtern e env "floatToInt" args = match emitArgs e env args
 emitNumExtern e env name args = emitPlannedNative e env name args
 
 plannedArgument : Emit -> (NativeArgument, String) -> (String, String)
-plannedArgument _ (PassWord | StringList, value) = ("i64", value)
+plannedArgument _ (PassWord | StringList | CharArray | IntArray, value) =
+  ("i64", value)
 plannedArgument e (UntagInt, value) = ("i64", untagInt e value)
 plannedArgument e (UnboxFloat, value) = ("double", unboxFloat e value)
 
@@ -2343,13 +2344,7 @@ emitCharExtern : Emit ->
 emitCharExtern e env "charCode" args = match emitArgs e env args
   [a] => (a, LTInt)
   _ => panic "llvm: charCode takes one argument"
-emitCharExtern e env "charToStr" args = match emitArgs e env args
-  [a] =>
-    let r = freshReg e
-    emit e (rtLine e r "i64" "mdk_char_to_str" (i64Ops [a]))
-    (r, LTStr)
-  _ => panic "llvm: charToStr takes one argument"
-emitCharExtern e _ name _ = gapE e ("unsupported char extern " ++ name)
+emitCharExtern e env name args = emitPlannedNative e env name args
 
 -- slice 9: string↔char conversions + codepoint slicing.
 emitStrCharExtern : Emit ->
@@ -2357,50 +2352,7 @@ emitStrCharExtern : Emit ->
   String ->
   List CExpr ->
   (String, LTy)
-emitStrCharExtern e env "stringToChars" args = match emitArgs e env args
-  [s] =>
-    let r = freshReg e
-    emit e (rtLine e r "i64" "mdk_string_to_chars" (i64Ops [s]))
-    (r, LTCon)
-  _ => panic "llvm: stringToChars takes one argument"
-emitStrCharExtern e env "stringFromChars" args = match emitArgs e env args
-  [a] =>
-    let r = freshReg e
-    emit e (rtLine e r "i64" "mdk_string_from_chars" (i64Ops [a]))
-    (r, LTStr)
-  _ => panic "llvm: stringFromChars takes one argument"
-emitStrCharExtern e env "stringSlice" args = match emitArgs e env args
-  [lo, hi, s] =>
-    let r = freshReg e
-    emit e (rtLine e r "i64" "mdk_string_slice" (i64Ops [lo, hi, s]))
-    (r, LTStr)
-  _ => panic "llvm: stringSlice takes three arguments"
-emitStrCharExtern e env "stringCodepointAtByte" args = match emitArgs e env args
-  [s, b] =>
-    let r = freshReg e
-    emit e (rtLine e r "i64" "mdk_string_codepoint_at_byte" (i64Ops [s, b]))
-    (r, LTInt)
-  _ => panic "llvm: stringCodepointAtByte takes two arguments"
-emitStrCharExtern e env "stringSliceBytes" args = match emitArgs e env args
-  [lo, hi, s] =>
-    let r = freshReg e
-    emit e (rtLine e r "i64" "mdk_string_slice_bytes" (i64Ops [lo, hi, s]))
-    (r, LTStr)
-  _ => panic "llvm: stringSliceBytes takes three arguments"
--- UTF-8 codec: stringToUtf8Bytes -> Array Int ($arr-shaped, LTCon); stringFromUtf8Bytes -> String.
-emitStrCharExtern e env "stringToUtf8Bytes" args = match emitArgs e env args
-  [s] =>
-    let r = freshReg e
-    emit e (rtLine e r "i64" "mdk_string_to_utf8_bytes" (i64Ops [s]))
-    (r, LTCon)
-  _ => panic "llvm: stringToUtf8Bytes takes one argument"
-emitStrCharExtern e env "stringFromUtf8Bytes" args = match emitArgs e env args
-  [a] =>
-    let r = freshReg e
-    emit e (rtLine e r "i64" "mdk_string_from_utf8_bytes" (i64Ops [a]))
-    (r, LTStr)
-  _ => panic "llvm: stringFromUtf8Bytes takes one argument"
-emitStrCharExtern e _ name _ = gapE e ("unsupported str-char extern " ++ name)
+emitStrCharExtern e env name args = emitPlannedNative e env name args
 
 -- slice 14: ASCII char classification + case mapping (unicode subset).
 -- Predicate externs return raw 0/1 from C; emitter wraps with tagInt to Bool.
@@ -2411,61 +2363,7 @@ emitUnicodeExtern : Emit ->
   String ->
   List CExpr ->
   (String, LTy)
-emitUnicodeExtern e env "charIsAlpha" args = match emitArgs e env args
-  [a] =>
-    let r = freshReg e
-    emit e (rtLine e r "i64" "mdk_char_is_alpha" (i64Ops [a]))
-    (tagInt e r, LTBool)
-  _ => panic "llvm: charIsAlpha takes one argument"
-emitUnicodeExtern e env "charIsSpace" args = match emitArgs e env args
-  [a] =>
-    let r = freshReg e
-    emit e (rtLine e r "i64" "mdk_char_is_space" (i64Ops [a]))
-    (tagInt e r, LTBool)
-  _ => panic "llvm: charIsSpace takes one argument"
-emitUnicodeExtern e env "charIsUpper" args = match emitArgs e env args
-  [a] =>
-    let r = freshReg e
-    emit e (rtLine e r "i64" "mdk_char_is_upper" (i64Ops [a]))
-    (tagInt e r, LTBool)
-  _ => panic "llvm: charIsUpper takes one argument"
-emitUnicodeExtern e env "charIsLower" args = match emitArgs e env args
-  [a] =>
-    let r = freshReg e
-    emit e (rtLine e r "i64" "mdk_char_is_lower" (i64Ops [a]))
-    (tagInt e r, LTBool)
-  _ => panic "llvm: charIsLower takes one argument"
-emitUnicodeExtern e env "charIsPunct" args = match emitArgs e env args
-  [a] =>
-    let r = freshReg e
-    emit e (rtLine e r "i64" "mdk_char_is_punct" (i64Ops [a]))
-    (tagInt e r, LTBool)
-  _ => panic "llvm: charIsPunct takes one argument"
-emitUnicodeExtern e env "charToUpper" args = match emitArgs e env args
-  [a] =>
-    let r = freshReg e
-    emit e (rtLine e r "i64" "mdk_char_to_upper" (i64Ops [a]))
-    (r, LTChar)
-  _ => panic "llvm: charToUpper takes one argument"
-emitUnicodeExtern e env "charToLower" args = match emitArgs e env args
-  [a] =>
-    let r = freshReg e
-    emit e (rtLine e r "i64" "mdk_char_to_lower" (i64Ops [a]))
-    (r, LTChar)
-  _ => panic "llvm: charToLower takes one argument"
-emitUnicodeExtern e env "stringToUpper" args = match emitArgs e env args
-  [s] =>
-    let r = freshReg e
-    emit e (rtLine e r "i64" "mdk_string_to_upper" (i64Ops [s]))
-    (r, LTStr)
-  _ => panic "llvm: stringToUpper takes one argument"
-emitUnicodeExtern e env "stringToLower" args = match emitArgs e env args
-  [s] =>
-    let r = freshReg e
-    emit e (rtLine e r "i64" "mdk_string_to_lower" (i64Ops [s]))
-    (r, LTStr)
-  _ => panic "llvm: stringToLower takes one argument"
-emitUnicodeExtern e _ name _ = gapE e ("unsupported unicode extern " ++ name)
+emitUnicodeExtern e env name args = emitPlannedNative e env name args
 
 -- slice 10: ADT-RETURNING externs (precursor canary).  The C side constructs the
 -- result cell with the reserved tags (see `reservedTag` / runtime mdk_some etc.), so
@@ -2478,43 +2376,7 @@ emitAdtExtern : Emit ->
   String ->
   List CExpr ->
   (String, LTy)
-emitAdtExtern e env "charFromCode" args = match emitArgs e env args
-  [a] =>
-    let r = freshReg e
-    emit e (rtLine e r "i64" "mdk_char_from_code" (i64Ops [a]))
-    (r, LTCon)
-  _ => panic "llvm: charFromCode takes one argument"
-emitAdtExtern e env "stringToFloat" args = match emitArgs e env args
-  [s] =>
-    let r = freshReg e
-    emit e (rtLine e r "i64" "mdk_string_to_float" (i64Ops [s]))
-    (r, LTCon)
-  _ => panic "llvm: stringToFloat takes one argument"
-emitAdtExtern e env "stringIndexOf" args = match emitArgs e env args
-  [n, h] =>
-    let r = freshReg e
-    emit e (rtLine e r "i64" "mdk_string_index_of" (i64Ops [n, h]))
-    (r, LTCon)
-  _ => panic "llvm: stringIndexOf takes two arguments"
-emitAdtExtern e env "stringLastIndexOf" args = match emitArgs e env args
-  [n, h] =>
-    let r = freshReg e
-    emit e (rtLine e r "i64" "mdk_string_last_index_of" (i64Ops [n, h]))
-    (r, LTCon)
-  _ => panic "llvm: stringLastIndexOf takes two arguments"
-emitAdtExtern e env "stringToInt" args = match emitArgs e env args
-  [s] =>
-    let r = freshReg e
-    emit e (rtLine e r "i64" "mdk_string_to_int" (i64Ops [s]))
-    (r, LTCon)
-  _ => panic "llvm: stringToInt takes one argument"
-emitAdtExtern e env "stringCompare" args = match emitArgs e env args
-  [a, b] =>
-    let r = freshReg e
-    emit e (rtLine e r "i64" "mdk_string_compare" (i64Ops [a, b]))
-    (r, LTCon)
-  _ => panic "llvm: stringCompare takes two arguments"
-emitAdtExtern e _ name _ = gapE e ("unsupported adt extern " ++ name)
+emitAdtExtern e env name args = emitPlannedNative e env name args
 
 -- slice 12: args + env externs.  `args ()` → List String of argv[1..];
 -- `getEnv name` → Option String.  Results are LTCon — never auto-printed.

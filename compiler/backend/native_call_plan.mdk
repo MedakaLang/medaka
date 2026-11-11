@@ -11,6 +11,8 @@ import list.{zip}
 public export data NativeArgument =
   | PassWord
   | StringList
+  | CharArray
+  | IntArray
   | UntagInt
   | UnboxFloat
   deriving (Eq, Debug)
@@ -50,6 +52,29 @@ nativeCallSpecs : List NativeCallSpec
 nativeCallSpecs =
   [
       nativeSpec "intToString" [PassWord] ReturnWord,
+      nativeSpec "charToStr" [PassWord] ReturnWord,
+      nativeSpec "charFromCode" [PassWord] ReturnWord,
+      nativeSpec "stringToChars" [PassWord] ReturnWord,
+      nativeSpec "stringFromChars" [CharArray] ReturnWord,
+      nativeSpec "stringToUtf8Bytes" [PassWord] ReturnWord,
+      nativeSpec "stringFromUtf8Bytes" [IntArray] ReturnWord,
+      nativeSpec "stringSlice" [PassWord, PassWord, PassWord] ReturnWord,
+      nativeSpec "stringSliceBytes" [PassWord, PassWord, PassWord] ReturnWord,
+      nativeSpec "stringCodepointAtByte" [PassWord, PassWord] ReturnWord,
+      nativeSpec "stringIndexOf" [PassWord, PassWord] ReturnWord,
+      nativeSpec "stringLastIndexOf" [PassWord, PassWord] ReturnWord,
+      nativeSpec "stringToInt" [PassWord] ReturnWord,
+      nativeSpec "stringToFloat" [PassWord] ReturnWord,
+      nativeSpec "stringCompare" [PassWord, PassWord] ReturnWord,
+      nativeSpec "charIsAlpha" [PassWord] TagInt,
+      nativeSpec "charIsSpace" [PassWord] TagInt,
+      nativeSpec "charIsUpper" [PassWord] TagInt,
+      nativeSpec "charIsLower" [PassWord] TagInt,
+      nativeSpec "charIsPunct" [PassWord] TagInt,
+      nativeSpec "charToUpper" [PassWord] ReturnWord,
+      nativeSpec "charToLower" [PassWord] ReturnWord,
+      nativeSpec "stringToUpper" [PassWord] ReturnWord,
+      nativeSpec "stringToLower" [PassWord] ReturnWord,
       nativeSpec "stringConcat" [StringList] ReturnWord,
       nativeSpec "stringReverse" [PassWord] ReturnWord,
       nativeSpec "stringJoin" [PassWord, StringList] ReturnWord,
@@ -97,6 +122,7 @@ argumentMatches : (NativeArgument, String) -> Bool
 argumentMatches (UntagInt, head) = head == "Int"
 argumentMatches (UnboxFloat, head) = head == "Float"
 argumentMatches (StringList, head) = head == "List"
+argumentMatches (IntArray | CharArray, head) = head == "Array"
 argumentMatches (PassWord, head) = head /= ""
 
 resultMatches : NativeResult -> String -> Bool
@@ -152,7 +178,8 @@ checkSpecs rows abi source specs = go empty specs
         Some row => Ok row
         None => Err (NativeCallFault spec.key "missing extern catalog row")
       symbol <- match rowLlvm row
-        CSymbol (LlvmStr | LlvmNum | LlvmArrLeaf) symbol => Ok symbol
+        CSymbol (LlvmStr | LlvmNum | LlvmArrLeaf | LlvmChar | LlvmStrChar | LlvmUnicode | LlvmAdt) symbol =>
+          Ok symbol
         _ =>
           Err (NativeCallFault spec.key "extern is not an admitted native leaf")
       shape <- match M.get spec.key source
