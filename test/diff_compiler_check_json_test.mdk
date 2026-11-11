@@ -26,6 +26,7 @@ import test.{
   expectAtLeast,
   expectEach,
   expectEqual,
+  expectTextContainsAll,
 }
 
 corpus : Unit -> <IO> String
@@ -325,3 +326,27 @@ textPhysicalRow dir backend = match boundedVerb "env" [
     expectEqual "" out,
     expectEqual True (S.contains "E-PHYS-SHAPE" err),
   ]
+
+-- #2373: `MEDAKA_PERF=1` on `check --json` writes its [perf] rows to stderr,
+-- and stdout stays exactly the envelope the clean golden pins.
+test "2373/check-json-perf: MEDAKA_PERF=1 writes [perf] rows to stderr, stdout unchanged" =
+  let file = "\{corpus ()}/clean.mdk"
+  match boundedVerb "env" [
+    "MEDAKA_PERF=1",
+    medakaBin (),
+    "check",
+    "--json",
+    file,
+  ]
+    Err e => fail "could not spawn medaka check --json under MEDAKA_PERF: \{e}"
+    Ok (code, out, err) =>
+      if code /= 0 then
+        fail
+          "2373/check-json-perf: expected exit 0, got \{intToString code}: \{out ++ err}"
+      else
+        expectAll [
+          expectGolden
+            "\{corpus ()}/clean.check_json.golden"
+            (placeholder file "<fixture>" out),
+          expectTextContainsAll ["[perf] check\t", "[perf] total\t"] err,
+        ]
