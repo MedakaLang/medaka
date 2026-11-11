@@ -1,0 +1,23 @@
+import stdio_async.{open}
+
+main : <Stdin, Stdout, Stderr> Int
+main = match args ()
+  [mode] => match open ()
+    Err _ =>
+      ePutStrLn "open-failed"
+      1
+    Ok _ =>
+      println "STRAY-PRINTLN"
+      match mode
+        "value" =>
+          ePutStrLn "done"
+          424242
+        "panic" =>
+          ePutStrLn "done"
+          panic "STRAY-PANIC"
+        _ =>
+          ePutStrLn "done"
+          0
+  _ =>
+    ePutStrLn "usage"
+    1
