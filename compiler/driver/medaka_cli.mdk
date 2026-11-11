@@ -1369,6 +1369,41 @@ runTargetGate jsonMode rel target pathMap mods analysis =
         True => runAbortJson (map rel (foldTargetDiags target src ds []))
         False => runAbort (joinNl (map (ppTargetDiag target src) ds))
 
+-- ── `run`'s pre-positional flags: ONE roster (#4058) ─────────────────────────
+-- Every reader of `run`'s prefix (`runArgvFilter`, `runTargetGo`, `runFlagGiven`)
+-- goes through `runPreHead`, so a flag is spelled here and nowhere else. An
+-- entry is (name, takes a value): a valued flag is spelled `NAME VALUE` or
+-- `NAME=VALUE`, a switch is spelled `NAME` alone. `--types` is `check`'s flag,
+-- kept consumed here (see `runArgvFilter`'s note).
+runPreFlags : List (String, Bool)
+runPreFlags = [
+  ("--json", False),
+  ("--release", False),
+  ("--allow-internal", False),
+  ("--types", False),
+  ("--target", True),
+]
+
+-- The head of a run prefix: the flag, its value when it takes one, and the argv
+-- after it. None at the first token that is not one of these flags, or at a
+-- valued flag spelled `NAME` with nothing after it (the entry check rejects it).
+runPreHead : List String -> Option (String, Option String, List String)
+runPreHead [] = None
+runPreHead (x :: rest) = match lookupAssoc x runPreFlags
+  Some False => Some (x, None, rest)
+  Some True => match rest
+    v :: after => Some (x, Some v, after)
+    [] => None
+  None => map ((nm, v) => (nm, Some v, rest)) (runPreGlued x)
+
+-- The `NAME=VALUE` spelling of a valued flag, split into its name and value.
+runPreGlued : String -> Option (String, String)
+runPreGlued x =
+  match filter (p => snd p && startsWith (fst p ++ "=") x) runPreFlags
+    (nm, _) :: _ =>
+      Some (nm, stringSlice (stringLength nm + 1) (stringLength x) x)
+    [] => None
+
 -- ── `run`'s argv filter — TrailingRaw semantics (S-5, #2355 residual B) ────
 -- S-cli-onto-args (#2355) migrated every other verb onto `stdlib/args.mdk`.
 -- `run` keeps a LOCAL filter (not `args.mdk`'s own `TrailingRaw`) because
@@ -1392,31 +1427,20 @@ runTargetGate jsonMode rel target pathMap mods analysis =
 -- it here would be a behaviour change on the PRE-positional prefix, so it
 -- stays consumed there.
 runArgvFilter : List String -> List String
-runArgvFilter [] = []
-runArgvFilter ("--json" :: rest) = runArgvFilter rest
-runArgvFilter ("--release" :: rest) = runArgvFilter rest
-runArgvFilter ("--allow-internal" :: rest) = runArgvFilter rest
-runArgvFilter ("--types" :: rest) = runArgvFilter rest
-runArgvFilter ("--target" :: _ :: rest) = runArgvFilter rest
-runArgvFilter (x :: rest)
-  | startsWith "--target=" x = runArgvFilter rest
-runArgvFilter argv = argv
+runArgvFilter argv = match runPreHead argv
+  Some (_, _, rest) => runArgvFilter rest
+  None => argv
 
 -- `--target`'s value in `run`'s pre-positional prefix, last one winning.
 runTargetFlag : List String -> Option String
 runTargetFlag argv = runTargetGo None argv
 
+-- `--target` is the only valued entry in `runPreFlags`, so a valued head is its value.
 runTargetGo : Option String -> List String -> Option String
-runTargetGo _ ("--target" :: v :: rest) = runTargetGo (Some v) rest
-runTargetGo acc (x :: rest)
-  | startsWith "--target=" x =
-    runTargetGo (Some (stringSlice 9 (stringLength x) x)) rest
-  | x == "--json"
-    || x == "--release"
-    || x == "--allow-internal"
-    || x == "--types" = runTargetGo acc rest
-  | otherwise = acc
-runTargetGo acc [] = acc
+runTargetGo acc argv = match runPreHead argv
+  Some (_, Some v, rest) => runTargetGo (Some v) rest
+  Some (_, None, rest) => runTargetGo acc rest
+  None => acc
 
 -- Resolve `--target` (over the manifest) and carry the profile; a name the
 -- table does not know aborts.
@@ -1430,15 +1454,10 @@ carryTargetProfile flagValue entry = match carryProjectProfile flagValue entry
 -- positional) excluded.  `envelopeOnStderrInvocation` is required to match this
 -- byte-for-byte (see its note); both now agree on the fixed, precise scope.
 runFlagGiven : String -> List String -> Bool
-runFlagGiven _ [] = False
-runFlagGiven nm ("--target" :: _ :: rest) = runFlagGiven nm rest
-runFlagGiven nm (x :: rest)
-  | x == "--json"
-    || x == "--release"
-    || x == "--allow-internal"
-    || x == "--types"
-    || startsWith "--target=" x = x == nm || runFlagGiven nm rest
-  | otherwise = False
+runFlagGiven nm argv = match runPreHead argv
+  Some (x, None, rest) => x == nm || runFlagGiven nm rest
+  Some (_, Some _, rest) => runFlagGiven nm rest
+  None => False
 
 -- ── C1/C2: the one flag floor every verb shares ────────────────────────────
 -- docs/ops/CLI-CONFORMANCE.md §2 (RATIFIED).  Every verb rejects an
