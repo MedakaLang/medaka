@@ -58,6 +58,14 @@ options argv = SpawnOptions {
 chunkSize : Int
 chunkSize = 4096
 
+-- The deadline for one awaitLine or one send.
+opDeadlineMs : Int
+opDeadlineMs = 15000
+
+-- How long a collect waits with nothing to show before it stops.
+drainIdleMs : Int
+drainIdleMs = 20000
+
 -- Reads `stream` until end of stream, or until a read waits `idleMs` with
 -- nothing to show; the flag says which.
 collect : Process p ->
@@ -88,7 +96,7 @@ awaitLine : Process p ->
   OutputStream ->
   String ->
   Async <Clock, Exec p> (Option String, Bytes)
-awaitLine p stream prefix = deferThen (after (millis 15000)) (deadline =>
+awaitLine p stream prefix = deferThen (after (millis opDeadlineMs)) (deadline =>
   awaitLineGo p stream prefix deadline [])
 
 awaitLineGo : Process p ->
@@ -112,7 +120,7 @@ awaitLineGo p stream prefix deadline acc =
 
 send : Process p -> Bytes -> Async <Clock, Exec p> Bool
 send p bytes = deferThen (after
-  (millis 15000)) (deadline => deferThen (writeUntil
+  (millis opDeadlineMs)) (deadline => deferThen (writeUntil
   p
   bytes
   deadline
@@ -146,17 +154,22 @@ withChild binary argv body =
 
 bothStreams : Process p -> <Exec p, Clock> (Bytes, String)
 bothStreams p =
-  let (out, _) = runAsync (collect p ChildStdout 20000)
+  let (out, _) = runAsync (collect p ChildStdout drainIdleMs)
   (out, stderrText p)
 
 stderrText : Process p -> <Exec p, Clock> String
-stderrText p = decodeUtf8Lossy (fst (runAsync (collect p ChildStderr 20000)))
-
-linesOf : String -> List String
-linesOf text = lines text
+stderrText p =
+  decodeUtf8Lossy (fst (runAsync (collect p ChildStderr drainIdleMs)))
 
 countLines : String -> String -> Int
-countLines needle text = count (== needle) (linesOf text)
+countLines needle text = count (== needle) (lines text)
+
+-- The integer after `label` on the first line that starts with it; None when
+-- no line does or the text after the label is not an integer.
+labelledInt : String -> List String -> Option Int
+labelledInt label ls = match find (startsWith label) ls
+  Some l => toInt (optionOr "" (stripPrefix label l))
+  None => None
 
 -- Every child ends a healthy run with this line, so a conversation that never
 -- ran cannot pass.
@@ -173,8 +186,8 @@ fragments : List Bytes
 fragments = [
   encodeUtf8 "a",
   encodeUtf8 "1234567",
-  pattern 4096,
-  pattern 4097,
+  pattern chunkSize,
+  pattern (chunkSize + 1),
   take 33333 (pattern 100000),
   take 33333 (drop 33333 (pattern 100000)),
   drop 66666 (pattern 100000),
@@ -186,9 +199,9 @@ firstBadChunk : Int -> Bytes -> Bytes -> Option Int
 firstBadChunk at expected actual =
   if at >= max (B.length expected) (B.length actual) then
     None
-  else if B.sliceClamped at (at + 4096) expected
-    == B.sliceClamped at (at + 4096) actual then
-    firstBadChunk (at + 4096) expected actual
+  else if B.sliceClamped at (at + chunkSize) expected
+    == B.sliceClamped at (at + chunkSize) actual then
+    firstBadChunk (at + chunkSize) expected actual
   else
     Some at
 
@@ -203,7 +216,7 @@ echoTrip p =
   let writer = deferThen (sendAll p fragments) (ok => liftIO (_ =>
     bestEffort "the child may already have closed its stdin" (closeStdin p)
     if ok then empty else encodeUtf8 "WRITE-FAILED"))
-  let reader = deferMap fst (collect p ChildStdout 20000)
+  let reader = deferMap fst (collect p ChildStdout drainIdleMs)
   let echoed = match runAsync (concurrent [writer, reader])
     [_, b] => b
     _ => empty
@@ -224,16 +237,15 @@ test "round trip of fragmented, NUL-bearing and non-UTF-8 bytes is exact" = with
 floodTotal : Int
 floodTotal = 1048576
 
-flood : Process p -> <Exec p, Clock> (Int, Bytes, Bytes, String)
+flood : Process p -> <Exec p, Clock> (Option Int, Bytes, Bytes, String)
 flood p =
   let (line, _) = runAsync (awaitLine p ChildStderr "timed-out committed=")
   let committed = match line
-    Some l =>
-      optionOr (-1) (toInt (optionOr "" (stripPrefix "timed-out committed=" l)))
-    None => -1
+    Some l => labelledInt "timed-out committed=" [l]
+    None => None
   let (first, _) = runAsync (collect p ChildStdout 500)
   let signalled = runAsync (send p (encodeUtf8 "g"))
-  let (rest, _) = runAsync (collect p ChildStdout 20000)
+  let (rest, _) = runAsync (collect p ChildStdout drainIdleMs)
   let err = stderrText p
   (
     committed,
@@ -247,28 +259,26 @@ test "a timed-out flood commits an exact prefix and resumes with the suffix only
     buildChild dir "chan",
     match withChild "\{dir}/chan" ["flood"] flood
       Err e => fail e
-      Ok ((committed, first, rest, err), status) => expectAll [
-        expectGreaterThan 0 committed,
-        expectLessThan floodTotal committed,
-        expectEqual committed (B.length first),
-        expectBytes (pattern floodTotal) (concat [first, rest]),
-        expectEqual 0 (exitCode status),
-        expectTextContainsAll
-          ["resumed written=\{intToString (floodTotal - committed)}"]
-          err,
-        expectDone err,
-      ],
+      Ok ((committed, first, rest, err), status) => match committed
+        None =>
+          fail "no stderr line labelled timed-out committed= carries an integer"
+        Some n => expectAll [
+          expectGreaterThan 0 n,
+          expectLessThan floodTotal n,
+          expectEqual n (B.length first),
+          expectBytes (pattern floodTotal) (concat [first, rest]),
+          expectEqual 0 (exitCode status),
+          expectTextContainsAll
+            ["resumed written=\{intToString (floodTotal - n)}"]
+            err,
+          expectDone err,
+        ],
   ])
 
 ticksTrip : Process p -> <Exec p, Clock> (Option String, String)
 ticksTrip p =
   let (line, seen) = runAsync (awaitLine p ChildStderr "read-")
   (line, decodeUtf8Lossy seen ++ stderrText p)
-
-tickerTurns : String -> Int
-tickerTurns err = match find (startsWith "ticker-turns=") (lines err)
-  Some l => optionOr (-1) (toInt (optionOr "" (stripPrefix "ticker-turns=" l)))
-  None => -1
 
 test "a parked read lets other tasks tick and a cancel wakes it" = withScratchDir
   (dir => expectAll [
@@ -290,12 +300,14 @@ test "a write that commits chunk after chunk gives other tasks more turns" = wit
     buildChild dir "chan",
     match withChild "\{dir}/chan" ["starve"] bothStreams
       Err e => fail e
-      Ok ((out, err), status) => expectAll [
-        expectGreaterThan 8 (tickerTurns err),
-        expectBytes (pattern 32768) out,
-        expectEqual 0 (exitCode status),
-        expectDone err,
-      ],
+      Ok ((out, err), status) => match labelledInt "ticker-turns=" (lines err)
+        None => fail "no stderr line labelled ticker-turns= carries an integer"
+        Some turns => expectAll [
+          expectGreaterThan 8 turns,
+          expectBytes (pattern 32768) out,
+          expectEqual 0 (exitCode status),
+          expectDone err,
+        ],
   ])
 
 edgeNames : List String
