@@ -201,3 +201,21 @@ against a native artifact. The ordinary module-only emission API remains strict.
 concatenation. List append copies the left spine and shares the right; malformed
 or cyclic spines are refused. Scalar arithmetic still requires representation
 evidence and does not inherit this sequence-specific dynamic dispatch.
+
+## CLI execution
+
+`medaka run --engine vm program.mdk` selects the experimental VM. The default
+remains `--engine eval`. Engine flags belong before the filename; tokens after
+it remain program arguments. VM execution uses the same located loader, resolve
+and type checks, target-profile refusal, and checked `ExecutedMain` manifest as
+the normal run path. It lowers the checked automatic-print wrapper, so aggregate
+and user-defined results use their ordinary `Display` implementation and Unit
+prints nothing. `putStr`, `putStrLn`, `ePutStr`, and `ePutStrLn` use typed native
+adapters and preserve their output streams.
+
+Unsupported runtime operations fail before initialization or entry execution;
+there is no evaluator fallback. The VM currently rejects `--json`, and program
+operations such as `args`, environment access, process execution, and async IO
+are not yet admitted. Native runtime traps can terminate the process without
+source-located interpreter diagnostics. This option does not change the REPL or
+the test runner's engine selection.

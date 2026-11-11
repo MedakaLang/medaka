@@ -1,0 +1,111 @@
+import test_process.{underRoot, withScratchDir, boundedVerb}
+import test.{
+  Expectation, expectEqual, expectAll, expectEach, expectTextContainsAll, fail
+}
+
+runCase : String -> List String -> <IO, Exec, FileRead, FileWrite> Expectation
+runCase source wanted = withScratchDir (dir =>
+  let path = dir ++ "/main.mdk"
+  match writeFile path source
+    Err reason => fail reason
+    Ok () =>
+      expectEach
+        (map
+          (engine => (
+            engine,
+            expectEqual
+              (Ok (0, stringConcat wanted, ""))
+              (boundedVerb (underRoot "medaka") [
+                "run", "--engine", engine, path
+              ]),
+          ))
+          ["eval", "vm"]))
+
+test "VM CLI shares result printing with eval" = expectAll [
+  runCase "main = 40 + 2" ["42\n"],
+  runCase "main = 1.5" ["1.5\n"],
+  runCase "main = True" ["True\n"],
+  runCase "main = '🐟'" ["🐟\n"],
+  runCase "main = [1, 2, 3]" ["[1, 2, 3]\n"],
+  runCase "main = ()" [],
+  runCase "main = (True, \"hé🐟\")" ["(True, hé🐟)\n"],
+  runCase """
+    data Color = Red | Blue deriving (Display)
+    main = Blue
+    """ ["Blue\n"],
+]
+
+test "VM CLI executes output effects once" =
+  runCase """
+  main =
+    putStr "hé"
+    putStrLn "🐟"
+  """ ["hé🐟\n"]
+
+test "VM CLI rejects unavailable operations before effects" = withScratchDir
+  (dir =>
+    let path = dir ++ "/main.mdk"
+    match (writeFile
+      path
+      """
+    main =
+      putStrLn "must not run"
+      println (args ())
+    """)
+      Err reason => fail reason
+      Ok () =>
+        match boundedVerb (underRoot "medaka") ["run", "--engine=vm", path]
+          Ok (code, out, err) => expectAll [
+            expectEqual 1 code,
+            expectEqual "" out,
+            expectTextContainsAll ["VM:", "args"] err,
+          ]
+          Err reason => fail reason)
+
+test "VM CLI preserves imports and the program argument boundary" = withScratchDir
+  (dir =>
+    let path = dir ++ "/main.mdk"
+    let setup = do
+      _ <- writeFile (dir ++ "/helper.mdk") """
+        export
+        answer = 42
+        """
+      writeFile path """
+        import helper.{answer}
+        main = answer
+        """
+    match setup
+      Err reason => fail reason
+      Ok () =>
+        expectEqual
+          (Ok (0, "42\n", ""))
+          (boundedVerb (underRoot "medaka") [
+            "run", "--engine=vm", path, "--json", "--engine=oops"
+          ]))
+
+test "VM CLI retains type errors and target policy refusals" = withScratchDir
+  (dir =>
+    let path = dir ++ "/main.mdk"
+    let check source flags message = match writeFile path source
+      Err reason => fail reason
+      Ok () =>
+        match (boundedVerb
+          (underRoot "medaka")
+          (["run", "--engine=vm"] ++ flags ++ [path]))
+          Ok (code, out, err) => expectAll [
+            expectEqual 1 code,
+            expectEqual "" out,
+            expectTextContainsAll [message] err,
+          ]
+          Err reason => fail reason
+    expectAll [
+      check """
+        main : Int
+        main = True
+        """ [] "type mismatch",
+      check
+        "main = readFile \"denied.txt\""
+        ["--target=wasmgc/edge"]
+        "does not grant FileRead",
+      check "main = 42" ["--json"] "does not yet support --json",
+    ])

@@ -1,3 +1,6 @@
+#if defined(__APPLE__)
+#define _DARWIN_C_SOURCE
+#endif
 #define _POSIX_C_SOURCE 200809L
 #include "vm/vm.h"
 #include "vm/value.h"
@@ -7,6 +10,8 @@
 #include "medaka_abi.h"
 #include "medaka_runtime.h"
 #include <gc.h>
+#include <errno.h>
+#include <sys/wait.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <unistd.h>
@@ -333,12 +338,71 @@ done:
   (void)unlink(first); (void)unlink(second); (void)rmdir(directory); (void)rmdir(base);
   return ok;
 }
+
+static ssize_t capture_read(int fd, unsigned char *buffer, size_t capacity) {
+  size_t used = 0;
+  while (used < capacity) {
+    ssize_t n = read(fd, buffer + used, capacity - used);
+    if (n == 0) return (ssize_t)used;
+    if (n < 0) { if (errno == EINTR) continue; return -1; }
+    used += (size_t)n;
+  }
+  return (ssize_t)used;
+}
+static int output_boundary(const char *name, int to_stderr, int newline) {
+  extern long long mdk_str_lit(const char *, long long);
+  const mdk_vm_extern *call = lookup(name);
+  if (!call || call->arity != 1) return 0;
+  const char payload[] = {'A', '\0', 'B', (char)0xc3, (char)0xa9};
+  mdk_vm_word input = mdk_str_lit(payload, sizeof(payload));
+  mdk_vm_word empty = mdk_str_lit("", 0), fields[] = {3, 5};
+  mdk_vm_word tuple = mdk_vm_make_cell(MDK_TUPLE_TAG, 2, fields);
+  mdk_vm_word invalid[] = {0, 2, 3, tuple};
+  int out[2], err[2];
+  if (pipe(out)) return 0;
+  if (pipe(err)) { close(out[0]); close(out[1]); return 0; }
+  if (fflush(NULL)) { close(out[0]); close(out[1]); close(err[0]); close(err[1]); return 0; }
+  GC_atfork_prepare();
+  pid_t child = fork();
+  if (child == 0) {
+    GC_atfork_child();
+    if (dup2(out[1], STDOUT_FILENO) < 0 || dup2(err[1], STDERR_FILENO) < 0) _exit(2);
+    close(out[0]); close(out[1]); close(err[0]); close(err[1]);
+    mdk_vm_word result;
+    for (size_t i = 0; i < sizeof(invalid) / sizeof(invalid[0]); ++i)
+      if (call->invoke(&invalid[i], &result)) _exit(3);
+    if (!call->invoke(&input, &result) || result != 1 ||
+        !call->invoke(&empty, &result) || result != 1) _exit(4);
+    if (fflush(stdout) || fflush(stderr)) _exit(5);
+    _exit(0);
+  }
+  GC_atfork_parent();
+  close(out[1]); close(err[1]);
+  if (child < 0) { close(out[0]); close(err[0]); return 0; }
+  unsigned char stdout_bytes[64], stderr_bytes[64];
+  ssize_t out_len = capture_read(out[0], stdout_bytes, sizeof(stdout_bytes));
+  ssize_t err_len = capture_read(err[0], stderr_bytes, sizeof(stderr_bytes));
+  close(out[0]); close(err[0]);
+  int status;
+  while (waitpid(child, &status, 0) < 0) if (errno != EINTR) return 0;
+  if (!WIFEXITED(status) || WEXITSTATUS(status) != 0 || out_len < 0 || err_len < 0) return 0;
+  unsigned char expected[sizeof(payload) + 2];
+  memcpy(expected, payload, sizeof(payload));
+  size_t length = sizeof(payload);
+  if (newline) { expected[length++] = '\n'; expected[length++] = '\n'; }
+  return to_stderr ? out_len == 0 && err_len == (ssize_t)length && !memcmp(stderr_bytes, expected, length) :
+    err_len == 0 && out_len == (ssize_t)length && !memcmp(stdout_bytes, expected, length);
+}
+static int output_boundaries(void) {
+  return output_boundary("putStr", 0, 0) && output_boundary("putStrLn", 0, 1) &&
+    output_boundary("ePutStr", 1, 0) && output_boundary("ePutStrLn", 1, 1);
+}
 int vm_extern_tests(void) {
-  if (!boundary_tests() || !text_boundaries() || !float_string_boundary() || !file_boundaries()) goto fail;
+  if (!boundary_tests() || !text_boundaries() || !float_string_boundary() || !file_boundaries() || !output_boundaries()) goto fail;
   object valid = fixture("intToString", MDK_BC_KIND_INT, (uint64_t)-42);
   if (!string_result(valid, "-42") || !string_result(fixture("floatToString", MDK_BC_KIND_FLOAT, UINT64_C(0x4045000000000000)), "42.0")) goto fail;
   if (!refuse(fixture("unknown", MDK_BC_KIND_INT, 42), "unsupported runtime extern") ||
-      !refuse(fixture("putStr", MDK_BC_KIND_INT, 42), "unsupported runtime extern")) goto fail;
+      !refuse(fixture("netTcpConnect", MDK_BC_KIND_INT, 42), "unsupported runtime extern")) goto fail;
   object bad = valid; bad.b[bad.code + 6] = 1;
   if (!refuse(bad, "reference is not a runtime extern")) goto fail;
   bad = valid; bad.b[bad.code + 10] = 0;

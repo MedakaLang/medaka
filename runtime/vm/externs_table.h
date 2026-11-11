@@ -177,6 +177,22 @@ static int call_cosh(const mdk_vm_word *args, mdk_vm_word *result) {
   return mdk_vm_native_box(mdk_cosh(arg_0), result);
 }
 
+extern void mdk_eputstr(long long);
+static int call_ePutStr(const mdk_vm_word *args, mdk_vm_word *result) {
+  if (!mdk_vm_native_word(args[0], "String")) return 0;
+  mdk_eputstr(args[0]);
+  *result = 1;
+  return 1;
+}
+
+extern void mdk_eputstrln(long long);
+static int call_ePutStrLn(const mdk_vm_word *args, mdk_vm_word *result) {
+  if (!mdk_vm_native_word(args[0], "String")) return 0;
+  mdk_eputstrln(args[0]);
+  *result = 1;
+  return 1;
+}
+
 extern double mdk_exp(double);
 static int call_exp(const mdk_vm_word *args, mdk_vm_word *result) {
   double arg_0;
@@ -292,6 +308,22 @@ static int call_pow(const mdk_vm_word *args, mdk_vm_word *result) {
   double arg_1;
   if (!mdk_vm_native_float(args[1], &arg_1)) return 0;
   return mdk_vm_native_box(mdk_pow(arg_0, arg_1), result);
+}
+
+extern void mdk_putstr(long long);
+static int call_putStr(const mdk_vm_word *args, mdk_vm_word *result) {
+  if (!mdk_vm_native_word(args[0], "String")) return 0;
+  mdk_putstr(args[0]);
+  *result = 1;
+  return 1;
+}
+
+extern void mdk_putstrln(long long);
+static int call_putStrLn(const mdk_vm_word *args, mdk_vm_word *result) {
+  if (!mdk_vm_native_word(args[0], "String")) return 0;
+  mdk_putstrln(args[0]);
+  *result = 1;
+  return 1;
 }
 
 extern long long mdk_read_file(long long, long long);
@@ -561,6 +593,8 @@ static const mdk_vm_extern externs[] = {
   {"charToUpper", 1, call_charToUpper},
   {"cos", 1, call_cos},
   {"cosh", 1, call_cosh},
+  {"ePutStr", 1, call_ePutStr},
+  {"ePutStrLn", 1, call_ePutStrLn},
   {"exp", 1, call_exp},
   {"floatRem", 2, call_floatRem},
   {"floatToBytes64", 1, call_floatToBytes64},
@@ -576,6 +610,8 @@ static const mdk_vm_extern externs[] = {
   {"log2", 1, call_log2},
   {"makeDir", 2, call_makeDir},
   {"pow", 2, call_pow},
+  {"putStr", 1, call_putStr},
+  {"putStrLn", 1, call_putStrLn},
   {"readFile", 2, call_readFile},
   {"removeDir", 2, call_removeDir},
   {"removeFile", 2, call_removeFile},

@@ -54,6 +54,10 @@ nativeCallSpecs : List NativeCallSpec
 nativeCallSpecs =
   [
       nativeSpec "intToString" [PassWord] ReturnWord,
+      nativeSpec "putStr" [PassWord] ReturnUnit,
+      nativeSpec "putStrLn" [PassWord] ReturnUnit,
+      nativeSpec "ePutStr" [PassWord] ReturnUnit,
+      nativeSpec "ePutStrLn" [PassWord] ReturnUnit,
       nativeSpec "readFile" [PassWord, StringList] ReturnWord,
       nativeSpec "writeFile" [PassWord, PassWord, StringList] ReturnWord,
       nativeSpec "appendFile" [PassWord, PassWord, StringList] ReturnWord,
@@ -191,7 +195,7 @@ checkSpecs rows abi source specs = go empty specs
         Some row => Ok row
         None => Err (NativeCallFault spec.key "missing extern catalog row")
       symbol <- match rowLlvm row
-        CSymbol (LlvmStr | LlvmNum | LlvmArrLeaf | LlvmChar | LlvmStrChar | LlvmUnicode | LlvmAdt | LlvmFile) symbol =>
+        CSymbol (LlvmStr | LlvmNum | LlvmArrLeaf | LlvmChar | LlvmStrChar | LlvmUnicode | LlvmAdt | LlvmFile | LlvmIo) symbol =>
           Ok symbol
         _ =>
           Err (NativeCallFault spec.key "extern is not an admitted native leaf")

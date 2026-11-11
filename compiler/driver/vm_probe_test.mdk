@@ -1,5 +1,6 @@
+import tools.vm_run.{runScalarObject}
 import driver.vm_probe.{
-  compileVmInt, compileVmScalar, runScalarObject, runVmSource, runVmModules
+  compileVmInt, compileVmScalar, runVmSource, runVmModules
 }
 import backend.bc_object.{BytecodeObject, encodeObject}
 import bytes as B

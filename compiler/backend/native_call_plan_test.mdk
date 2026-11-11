@@ -109,7 +109,7 @@ test "native call plan rejects absent, duplicate and unsupported admissions" = e
     rejects
       "extern is not an admitted native leaf"
       [spec]
-      [ExternRow "probe" (CSymbol LlvmIo "mdk_probe") Interpreted Interpreted]
+      [ExternRow "probe" (CSymbol LlvmEnv "mdk_probe") Interpreted Interpreted]
       [prototype]
       [("probe", shape)],
     rejects "missing source callable shape" [spec] [row] [prototype] [],
