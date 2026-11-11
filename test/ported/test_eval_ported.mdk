@@ -871,12 +871,8 @@ test "function guard" = expectEqual (-1) (signFnKw (-5))
 -- ── let rec, EXPRESSION form (Phase 57) ─────────────────────────────────────
 -- Ported from: t_letrec_inline
 -- The three TOP-LEVEL `let rec` cases (t_letrec_top_fact, t_letrec_top_mutual,
--- t_letrec_inline_mutual) moved to test_eval_letrec_toplevel_ported.mdk — the
--- checker falsely rejects every top-level `let rec f = <lambda>` (#807), and
--- keeping them here would make this whole file untypecheckable for one bug.
--- The EXPRESSION-level form below is unaffected and stays: it is accepted, and
--- not because the guard is missing there (a non-lambda expression-level
--- `let rec` is correctly rejected — measured).
+-- t_letrec_inline_mutual) sit earlier in this file. A non-lambda expression-level
+-- `let rec` is correctly rejected — measured.
 
 letRecInline = fact 6
   where
