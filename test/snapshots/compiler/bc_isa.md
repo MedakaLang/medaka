@@ -1,5 +1,5 @@
 # META
-source_lines=399
+source_lines=517
 stages=DESUGAR,MARK
 # SOURCE
 import array as A
@@ -7,6 +7,7 @@ import bytes as B
 import bytebuilder as BB
 import byteparser as BP
 import map as M
+import set as S
 import list.{reverse, zip}
 
 -- Instructions use one opcode byte followed by unsigned little-endian u32
@@ -232,6 +233,122 @@ rowsByNumber = M.fromList (map (r => (r.ordinal, r)) opcodeRows)
 rowsByName : M.Map String OpcodeRow
 rowsByName = M.fromList (map (r => (r.name, r)) opcodeRows)
 
+-- Wire definitions can precede execution support. New opcodes remain refused
+-- until their dispatcher is implemented and their name is admitted here.
+runtimeOpcodeNames : S.Set String
+runtimeOpcodeNames = S.fromList [
+  "CONST",
+  "LOAD_SLOT",
+  "STORE_SLOT",
+  "DROP",
+  "DUP",
+  "GLOBAL_GET",
+  "GLOBAL_INIT",
+  "CLOSURE",
+  "CELL_NEW",
+  "CELL_GET",
+  "CELL_SET",
+  "CONSTRUCTOR",
+  "TUPLE",
+  "CONS",
+  "NIL",
+  "ARRAY",
+  "FIELD_GET",
+  "VARIANT_CHECK",
+  "JUMP",
+  "BRANCH_FALSE",
+  "TEST_TAG",
+  "TEST_LITERAL",
+  "TEST_TUPLE",
+  "TEST_CONS",
+  "TEST_NIL",
+  "TEST_UNIT",
+  "MATCH_FAIL",
+  "LET_REFUTED",
+  "CALL_EXACT",
+  "CALL_PARTIAL",
+  "CALL_OVER",
+  "CALL_DYNAMIC",
+  "TAIL_EXACT",
+  "TAIL_DYNAMIC",
+  "RETURN",
+  "EXTERN_CALL",
+  "ADD",
+  "ADD_CHECKED",
+  "SUB",
+  "SUB_CHECKED",
+  "MUL",
+  "MUL_CHECKED",
+  "DIV",
+  "DIV_CHECKED",
+  "REM",
+  "REM_CHECKED",
+  "EQ",
+  "NE",
+  "LT",
+  "LE",
+  "GT",
+  "GE",
+  "NEGATE",
+  "NEGATE_CHECKED",
+  "NOT",
+  "APPEND",
+  "REF",
+  "SET_REF",
+  "PI",
+  "E",
+  "INT_MIN",
+  "INT_MAX",
+  "CHAR_MIN",
+  "CHAR_MAX",
+  "INT_TO_FLOAT",
+  "FLOAT_TO_INT",
+  "ARRAY_LENGTH",
+  "CHAR_CODE",
+  "STRING_LENGTH",
+  "STRING_BYTE_LENGTH",
+  "ARRAY_GET_UNSAFE",
+  "ARRAY_SET_UNSAFE",
+  "ARRAY_MAKE_WITH",
+  "U8_TRUNCATE",
+  "U8_TO_INT",
+  "U16_TRUNCATE",
+  "U16_TO_INT",
+  "U32_TRUNCATE",
+  "U32_TO_INT",
+  "I32_TRUNCATE",
+  "I32_TO_INT",
+  "U64_TRUNCATE",
+  "U64_TO_INT",
+  "U64_AND",
+  "U64_OR",
+  "U64_XOR",
+  "U64_SHL",
+  "U64_SHR",
+  "U64_MUL_HIGH",
+  "I64_FROM_BITS",
+  "I64_TO_BITS",
+  "SWITCH_HEADER",
+  "LOAD_CAPTURE",
+  "MAKE_DICT",
+  "NULL_DICT",
+  "DICT_SLOT",
+  "APPEND_SEQUENCE",
+  "WITH_FILE_READ",
+  "WITH_FILE_WRITE",
+  "TAIL_FILE_READ",
+  "TAIL_FILE_WRITE",
+  "LIST_BUILDER_NEW",
+  "LIST_BUILDER_APPEND",
+  "LIST_BUILDER_FINISH",
+]
+
+export
+opcodeImplemented : Int -> Bool
+opcodeImplemented ordinal = match opcodeAt ordinal
+  Some row => S.has row.name runtimeOpcodeNames
+  None => False
+
 export
 opcodeAt : Int -> Option OpcodeRow
 opcodeAt n = M.get n rowsByNumber
@@ -379,7 +496,7 @@ renderOpcodeHeader objectVersion = stringConcat [
       (zip [0..length valueKinds] valueKinds)),
   "};\n",
   "enum mdk_bc_flow { MDK_BC_FLOW_NEXT, MDK_BC_FLOW_JUMP, MDK_BC_FLOW_BRANCH, MDK_BC_FLOW_RETURN, MDK_BC_FLOW_TAIL, MDK_BC_FLOW_TRAP, MDK_BC_FLOW_DISPATCH };\n",
-  "struct mdk_bc_shape { int operands, count_operand, pops, pushes; enum mdk_bc_flow flow; };\n",
+  "struct mdk_bc_shape { int operands, count_operand, pops, pushes, implemented; enum mdk_bc_flow flow; };\n",
   "static inline const struct mdk_bc_shape *mdk_bc_shape_at(unsigned opcode) {\n",
   "  static const struct mdk_bc_shape shapes[MDK_BC_OPCODE_COUNT] = {\n",
   stringConcat (map renderShape opcodeRows),
@@ -400,7 +517,8 @@ renderShape row =
   let (operand, fixed) = match row.consumes
     Fixed count => (-1, count)
     Counted index extra => (index, extra)
-  "    {\{length row.operands}, \{operand}, \{fixed}, \{row.produces}, MDK_BC_FLOW_\{flowName row.flow}},\n"
+  let implemented = if S.has row.name runtimeOpcodeNames then 1 else 0
+  "    {\{length row.operands}, \{operand}, \{fixed}, \{row.produces}, \{implemented}, MDK_BC_FLOW_\{flowName row.flow}},\n"
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseAlias ("array") "A"))
@@ -408,6 +526,7 @@ renderShape row =
 (DUse false (UseAlias ("bytebuilder") "BB"))
 (DUse false (UseAlias ("byteparser") "BP"))
 (DUse false (UseAlias ("map") "M"))
+(DUse false (UseAlias ("set") "S"))
 (DUse false (UseGroup ("list") ((mem "reverse" false) (mem "zip" false))))
 (DData Public "OperandKind" () ((variant "Slot" (ConPos)) (variant "Count" (ConPos)) (variant "Constant" (ConPos)) (variant "Function" (ConPos)) (variant "Global" (ConPos)) (variant "Extern" (ConPos)) (variant "Target" (ConPos)) (variant "Site" (ConPos)) (variant "Field" (ConPos)) (variant "ValueKind" (ConPos)) (variant "Capture" (ConPos)) (variant "Dictionary" (ConPos))) ())
 (DImpl true "Eq" ((TyCon "OperandKind")) () ((im "eq" ((PVar "__x") (PVar "__y")) (EMatch (ETuple (EVar "__x") (EVar "__y")) (arm (PTuple (PCon "Slot") (PCon "Slot")) () (EVar "True")) (arm (PTuple (PCon "Count") (PCon "Count")) () (EVar "True")) (arm (PTuple (PCon "Constant") (PCon "Constant")) () (EVar "True")) (arm (PTuple (PCon "Function") (PCon "Function")) () (EVar "True")) (arm (PTuple (PCon "Global") (PCon "Global")) () (EVar "True")) (arm (PTuple (PCon "Extern") (PCon "Extern")) () (EVar "True")) (arm (PTuple (PCon "Target") (PCon "Target")) () (EVar "True")) (arm (PTuple (PCon "Site") (PCon "Site")) () (EVar "True")) (arm (PTuple (PCon "Field") (PCon "Field")) () (EVar "True")) (arm (PTuple (PCon "ValueKind") (PCon "ValueKind")) () (EVar "True")) (arm (PTuple (PCon "Capture") (PCon "Capture")) () (EVar "True")) (arm (PTuple (PCon "Dictionary") (PCon "Dictionary")) () (EVar "True")) (arm (PTuple PWild PWild) () (EVar "False"))))))
@@ -442,6 +561,10 @@ renderShape row =
 (DFunDef false "rowsByNumber" () (EApp (EVar "M.fromList") (EApp (EApp (EVar "map") (ELam ((PVar "r")) (ETuple (EFieldAccess (EVar "r") "ordinal") (EVar "r")))) (EVar "opcodeRows"))))
 (DTypeSig false "rowsByName" (TyApp (TyApp (TyCon "M.Map") (TyCon "String")) (TyCon "OpcodeRow")))
 (DFunDef false "rowsByName" () (EApp (EVar "M.fromList") (EApp (EApp (EVar "map") (ELam ((PVar "r")) (ETuple (EFieldAccess (EVar "r") "name") (EVar "r")))) (EVar "opcodeRows"))))
+(DTypeSig false "runtimeOpcodeNames" (TyApp (TyCon "S.Set") (TyCon "String")))
+(DFunDef false "runtimeOpcodeNames" () (EApp (EVar "S.fromList") (EListLit (ELit (LString "CONST")) (ELit (LString "LOAD_SLOT")) (ELit (LString "STORE_SLOT")) (ELit (LString "DROP")) (ELit (LString "DUP")) (ELit (LString "GLOBAL_GET")) (ELit (LString "GLOBAL_INIT")) (ELit (LString "CLOSURE")) (ELit (LString "CELL_NEW")) (ELit (LString "CELL_GET")) (ELit (LString "CELL_SET")) (ELit (LString "CONSTRUCTOR")) (ELit (LString "TUPLE")) (ELit (LString "CONS")) (ELit (LString "NIL")) (ELit (LString "ARRAY")) (ELit (LString "FIELD_GET")) (ELit (LString "VARIANT_CHECK")) (ELit (LString "JUMP")) (ELit (LString "BRANCH_FALSE")) (ELit (LString "TEST_TAG")) (ELit (LString "TEST_LITERAL")) (ELit (LString "TEST_TUPLE")) (ELit (LString "TEST_CONS")) (ELit (LString "TEST_NIL")) (ELit (LString "TEST_UNIT")) (ELit (LString "MATCH_FAIL")) (ELit (LString "LET_REFUTED")) (ELit (LString "CALL_EXACT")) (ELit (LString "CALL_PARTIAL")) (ELit (LString "CALL_OVER")) (ELit (LString "CALL_DYNAMIC")) (ELit (LString "TAIL_EXACT")) (ELit (LString "TAIL_DYNAMIC")) (ELit (LString "RETURN")) (ELit (LString "EXTERN_CALL")) (ELit (LString "ADD")) (ELit (LString "ADD_CHECKED")) (ELit (LString "SUB")) (ELit (LString "SUB_CHECKED")) (ELit (LString "MUL")) (ELit (LString "MUL_CHECKED")) (ELit (LString "DIV")) (ELit (LString "DIV_CHECKED")) (ELit (LString "REM")) (ELit (LString "REM_CHECKED")) (ELit (LString "EQ")) (ELit (LString "NE")) (ELit (LString "LT")) (ELit (LString "LE")) (ELit (LString "GT")) (ELit (LString "GE")) (ELit (LString "NEGATE")) (ELit (LString "NEGATE_CHECKED")) (ELit (LString "NOT")) (ELit (LString "APPEND")) (ELit (LString "REF")) (ELit (LString "SET_REF")) (ELit (LString "PI")) (ELit (LString "E")) (ELit (LString "INT_MIN")) (ELit (LString "INT_MAX")) (ELit (LString "CHAR_MIN")) (ELit (LString "CHAR_MAX")) (ELit (LString "INT_TO_FLOAT")) (ELit (LString "FLOAT_TO_INT")) (ELit (LString "ARRAY_LENGTH")) (ELit (LString "CHAR_CODE")) (ELit (LString "STRING_LENGTH")) (ELit (LString "STRING_BYTE_LENGTH")) (ELit (LString "ARRAY_GET_UNSAFE")) (ELit (LString "ARRAY_SET_UNSAFE")) (ELit (LString "ARRAY_MAKE_WITH")) (ELit (LString "U8_TRUNCATE")) (ELit (LString "U8_TO_INT")) (ELit (LString "U16_TRUNCATE")) (ELit (LString "U16_TO_INT")) (ELit (LString "U32_TRUNCATE")) (ELit (LString "U32_TO_INT")) (ELit (LString "I32_TRUNCATE")) (ELit (LString "I32_TO_INT")) (ELit (LString "U64_TRUNCATE")) (ELit (LString "U64_TO_INT")) (ELit (LString "U64_AND")) (ELit (LString "U64_OR")) (ELit (LString "U64_XOR")) (ELit (LString "U64_SHL")) (ELit (LString "U64_SHR")) (ELit (LString "U64_MUL_HIGH")) (ELit (LString "I64_FROM_BITS")) (ELit (LString "I64_TO_BITS")) (ELit (LString "SWITCH_HEADER")) (ELit (LString "LOAD_CAPTURE")) (ELit (LString "MAKE_DICT")) (ELit (LString "NULL_DICT")) (ELit (LString "DICT_SLOT")) (ELit (LString "APPEND_SEQUENCE")) (ELit (LString "WITH_FILE_READ")) (ELit (LString "WITH_FILE_WRITE")) (ELit (LString "TAIL_FILE_READ")) (ELit (LString "TAIL_FILE_WRITE")) (ELit (LString "LIST_BUILDER_NEW")) (ELit (LString "LIST_BUILDER_APPEND")) (ELit (LString "LIST_BUILDER_FINISH")))))
+(DTypeSig true "opcodeImplemented" (TyFun (TyCon "Int") (TyCon "Bool")))
+(DFunDef false "opcodeImplemented" ((PVar "ordinal")) (EMatch (EApp (EVar "opcodeAt") (EVar "ordinal")) (arm (PCon "Some" (PVar "row")) () (EApp (EApp (EVar "S.has") (EFieldAccess (EVar "row") "name")) (EVar "runtimeOpcodeNames"))) (arm (PCon "None") () (EVar "False"))))
 (DTypeSig true "opcodeAt" (TyFun (TyCon "Int") (TyApp (TyCon "Option") (TyCon "OpcodeRow"))))
 (DFunDef false "opcodeAt" ((PVar "n")) (EApp (EApp (EVar "M.get") (EVar "n")) (EVar "rowsByNumber")))
 (DTypeSig true "opcodeNamed" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "OpcodeRow"))))
@@ -475,7 +598,7 @@ renderShape row =
 (DTypeSig true "decodeInstructions" (TyFun (TyCon "B.Bytes") (TyApp (TyApp (TyCon "Result") (TyCon "DecodeFault")) (TyApp (TyCon "List") (TyCon "Instruction")))))
 (DFunDef false "decodeInstructions" ((PVar "bytes")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "readInstructions") (EVar "bytes")) (ELit (LInt 0))) (EListLit))) (ELam ((PVar "positioned")) (ELet false (PVar "starts") (EApp (EVar "M.fromList") (EApp (EApp (EVar "map") (ELam ((PTuple (PVar "at") PWild)) (ETuple (EVar "at") (ELit LUnit)))) (EVar "positioned"))) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "checkStreamTargets") (EVar "starts")) (EVar "positioned"))) (ELam (PWild) (EApp (EVar "Ok") (EApp (EApp (EVar "map") (EVar "snd")) (EVar "positioned")))))))))
 (DTypeSig true "renderOpcodeHeader" (TyFun (TyCon "Int") (TyCon "String")))
-(DFunDef false "renderOpcodeHeader" ((PVar "objectVersion")) (EApp (EVar "stringConcat") (EListLit (ELit (LString "/* Generated by compiler/entries/bc_isa_gen_main.mdk. */\n")) (ELit (LString "#ifndef MEDAKA_VM_OPCODES_H\n#define MEDAKA_VM_OPCODES_H\n")) (EBinOp "++" (EBinOp "++" (ELit (LString "#define MDK_BC_ISA_VERSION ")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "isaVersion")))) (ELit (LString "\n"))) (EBinOp "++" (EBinOp "++" (ELit (LString "#define MDK_BCO_FORMAT_VERSION ")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "objectVersion")))) (ELit (LString "\n"))) (ELit (LString "enum mdk_bc_opcode {\n")) (EApp (EVar "stringConcat") (EApp (EApp (EVar "map") (ELam ((PVar "r")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "  MDK_BC_")) (EApp (EVar "$core.display") (EFieldAccess (EVar "r") "name"))) (ELit (LString " = "))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EFieldAccess (EVar "r") "ordinal")))) (ELit (LString ",\n"))))) (EVar "opcodeRows"))) (EBinOp "++" (EBinOp "++" (ELit (LString "  MDK_BC_OPCODE_COUNT = ")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EApp (EVar "length") (EVar "opcodeRows"))))) (ELit (LString "\n};\n"))) (ELit (LString "enum mdk_bc_value_kind {\n")) (EApp (EVar "stringConcat") (EApp (EApp (EVar "map") (ELam ((PTuple (PVar "n") (PVar "name"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "  MDK_BC_KIND_")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString " = "))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "n")))) (ELit (LString ",\n"))))) (EApp (EApp (EVar "zip") (ERangeList (ELit (LInt 0)) (EApp (EVar "length") (EVar "valueKinds")) false)) (EVar "valueKinds")))) (ELit (LString "};\n")) (ELit (LString "enum mdk_bc_flow { MDK_BC_FLOW_NEXT, MDK_BC_FLOW_JUMP, MDK_BC_FLOW_BRANCH, MDK_BC_FLOW_RETURN, MDK_BC_FLOW_TAIL, MDK_BC_FLOW_TRAP, MDK_BC_FLOW_DISPATCH };\n")) (ELit (LString "struct mdk_bc_shape { int operands, count_operand, pops, pushes; enum mdk_bc_flow flow; };\n")) (ELit (LString "static inline const struct mdk_bc_shape *mdk_bc_shape_at(unsigned opcode) {\n")) (ELit (LString "  static const struct mdk_bc_shape shapes[MDK_BC_OPCODE_COUNT] = {\n")) (EApp (EVar "stringConcat") (EApp (EApp (EVar "map") (EVar "renderShape")) (EVar "opcodeRows"))) (ELit (LString "  };\n  return opcode < MDK_BC_OPCODE_COUNT ? &shapes[opcode] : 0;\n}\n#endif\n")))))
+(DFunDef false "renderOpcodeHeader" ((PVar "objectVersion")) (EApp (EVar "stringConcat") (EListLit (ELit (LString "/* Generated by compiler/entries/bc_isa_gen_main.mdk. */\n")) (ELit (LString "#ifndef MEDAKA_VM_OPCODES_H\n#define MEDAKA_VM_OPCODES_H\n")) (EBinOp "++" (EBinOp "++" (ELit (LString "#define MDK_BC_ISA_VERSION ")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "isaVersion")))) (ELit (LString "\n"))) (EBinOp "++" (EBinOp "++" (ELit (LString "#define MDK_BCO_FORMAT_VERSION ")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "objectVersion")))) (ELit (LString "\n"))) (ELit (LString "enum mdk_bc_opcode {\n")) (EApp (EVar "stringConcat") (EApp (EApp (EVar "map") (ELam ((PVar "r")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "  MDK_BC_")) (EApp (EVar "$core.display") (EFieldAccess (EVar "r") "name"))) (ELit (LString " = "))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EFieldAccess (EVar "r") "ordinal")))) (ELit (LString ",\n"))))) (EVar "opcodeRows"))) (EBinOp "++" (EBinOp "++" (ELit (LString "  MDK_BC_OPCODE_COUNT = ")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EApp (EVar "length") (EVar "opcodeRows"))))) (ELit (LString "\n};\n"))) (ELit (LString "enum mdk_bc_value_kind {\n")) (EApp (EVar "stringConcat") (EApp (EApp (EVar "map") (ELam ((PTuple (PVar "n") (PVar "name"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "  MDK_BC_KIND_")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString " = "))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "n")))) (ELit (LString ",\n"))))) (EApp (EApp (EVar "zip") (ERangeList (ELit (LInt 0)) (EApp (EVar "length") (EVar "valueKinds")) false)) (EVar "valueKinds")))) (ELit (LString "};\n")) (ELit (LString "enum mdk_bc_flow { MDK_BC_FLOW_NEXT, MDK_BC_FLOW_JUMP, MDK_BC_FLOW_BRANCH, MDK_BC_FLOW_RETURN, MDK_BC_FLOW_TAIL, MDK_BC_FLOW_TRAP, MDK_BC_FLOW_DISPATCH };\n")) (ELit (LString "struct mdk_bc_shape { int operands, count_operand, pops, pushes, implemented; enum mdk_bc_flow flow; };\n")) (ELit (LString "static inline const struct mdk_bc_shape *mdk_bc_shape_at(unsigned opcode) {\n")) (ELit (LString "  static const struct mdk_bc_shape shapes[MDK_BC_OPCODE_COUNT] = {\n")) (EApp (EVar "stringConcat") (EApp (EApp (EVar "map") (EVar "renderShape")) (EVar "opcodeRows"))) (ELit (LString "  };\n  return opcode < MDK_BC_OPCODE_COUNT ? &shapes[opcode] : 0;\n}\n#endif\n")))))
 (DTypeSig false "flowName" (TyFun (TyCon "Flow") (TyCon "String")))
 (DFunDef false "flowName" ((PCon "Next")) (ELit (LString "NEXT")))
 (DFunDef false "flowName" ((PCon "Jump")) (ELit (LString "JUMP")))
@@ -485,7 +608,7 @@ renderShape row =
 (DFunDef false "flowName" ((PCon "Trap")) (ELit (LString "TRAP")))
 (DFunDef false "flowName" ((PCon "Dispatch")) (ELit (LString "DISPATCH")))
 (DTypeSig false "renderShape" (TyFun (TyCon "OpcodeRow") (TyCon "String")))
-(DFunDef false "renderShape" ((PVar "row")) (EBlock (DoLet false false (PTuple (PVar "operand") (PVar "fixed")) (EMatch (EFieldAccess (EVar "row") "consumes") (arm (PCon "Fixed" (PVar "count")) () (ETuple (EUnOp "-" (ELit (LInt 1))) (EVar "count"))) (arm (PCon "Counted" (PVar "index") (PVar "extra")) () (ETuple (EVar "index") (EVar "extra"))))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "    {")) (EApp (EVar "$core.display") (EApp (EVar "length") (EFieldAccess (EVar "row") "operands")))) (ELit (LString ", "))) (EApp (EVar "$core.display") (EVar "operand"))) (ELit (LString ", "))) (EApp (EVar "$core.display") (EVar "fixed"))) (ELit (LString ", "))) (EApp (EVar "$core.display") (EFieldAccess (EVar "row") "produces"))) (ELit (LString ", MDK_BC_FLOW_"))) (EApp (EVar "$core.display") (EApp (EVar "flowName") (EFieldAccess (EVar "row") "flow")))) (ELit (LString "},\n"))))))
+(DFunDef false "renderShape" ((PVar "row")) (EBlock (DoLet false false (PTuple (PVar "operand") (PVar "fixed")) (EMatch (EFieldAccess (EVar "row") "consumes") (arm (PCon "Fixed" (PVar "count")) () (ETuple (EUnOp "-" (ELit (LInt 1))) (EVar "count"))) (arm (PCon "Counted" (PVar "index") (PVar "extra")) () (ETuple (EVar "index") (EVar "extra"))))) (DoLet false false (PVar "implemented") (EIf (EApp (EApp (EVar "S.has") (EFieldAccess (EVar "row") "name")) (EVar "runtimeOpcodeNames")) (ELit (LInt 1)) (ELit (LInt 0)))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "    {")) (EApp (EVar "$core.display") (EApp (EVar "length") (EFieldAccess (EVar "row") "operands")))) (ELit (LString ", "))) (EApp (EVar "$core.display") (EVar "operand"))) (ELit (LString ", "))) (EApp (EVar "$core.display") (EVar "fixed"))) (ELit (LString ", "))) (EApp (EVar "$core.display") (EFieldAccess (EVar "row") "produces"))) (ELit (LString ", "))) (EApp (EVar "$core.display") (EVar "implemented"))) (ELit (LString ", MDK_BC_FLOW_"))) (EApp (EVar "$core.display") (EApp (EVar "flowName") (EFieldAccess (EVar "row") "flow")))) (ELit (LString "},\n"))))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseAlias ("array") "A"))
@@ -493,6 +616,7 @@ renderShape row =
 (DUse false (UseAlias ("bytebuilder") "BB"))
 (DUse false (UseAlias ("byteparser") "BP"))
 (DUse false (UseAlias ("map") "M"))
+(DUse false (UseAlias ("set") "S"))
 (DUse false (UseGroup ("list") ((mem "reverse" false) (mem "zip" false))))
 (DData Public "OperandKind" () ((variant "Slot" (ConPos)) (variant "Count" (ConPos)) (variant "Constant" (ConPos)) (variant "Function" (ConPos)) (variant "Global" (ConPos)) (variant "Extern" (ConPos)) (variant "Target" (ConPos)) (variant "Site" (ConPos)) (variant "Field" (ConPos)) (variant "ValueKind" (ConPos)) (variant "Capture" (ConPos)) (variant "Dictionary" (ConPos))) ())
 (DImpl true "Eq" ((TyCon "OperandKind")) () ((im "eq" ((PVar "__x") (PVar "__y")) (EMatch (ETuple (EVar "__x") (EVar "__y")) (arm (PTuple (PCon "Slot") (PCon "Slot")) () (EVar "True")) (arm (PTuple (PCon "Count") (PCon "Count")) () (EVar "True")) (arm (PTuple (PCon "Constant") (PCon "Constant")) () (EVar "True")) (arm (PTuple (PCon "Function") (PCon "Function")) () (EVar "True")) (arm (PTuple (PCon "Global") (PCon "Global")) () (EVar "True")) (arm (PTuple (PCon "Extern") (PCon "Extern")) () (EVar "True")) (arm (PTuple (PCon "Target") (PCon "Target")) () (EVar "True")) (arm (PTuple (PCon "Site") (PCon "Site")) () (EVar "True")) (arm (PTuple (PCon "Field") (PCon "Field")) () (EVar "True")) (arm (PTuple (PCon "ValueKind") (PCon "ValueKind")) () (EVar "True")) (arm (PTuple (PCon "Capture") (PCon "Capture")) () (EVar "True")) (arm (PTuple (PCon "Dictionary") (PCon "Dictionary")) () (EVar "True")) (arm (PTuple PWild PWild) () (EVar "False"))))))
@@ -527,6 +651,10 @@ renderShape row =
 (DFunDef false "rowsByNumber" () (EApp (EVar "M.fromList") (EApp (EApp (EMethodRef "map") (ELam ((PVar "r")) (ETuple (EFieldAccess (EVar "r") "ordinal") (EVar "r")))) (EVar "opcodeRows"))))
 (DTypeSig false "rowsByName" (TyApp (TyApp (TyCon "M.Map") (TyCon "String")) (TyCon "OpcodeRow")))
 (DFunDef false "rowsByName" () (EApp (EVar "M.fromList") (EApp (EApp (EMethodRef "map") (ELam ((PVar "r")) (ETuple (EFieldAccess (EVar "r") "name") (EVar "r")))) (EVar "opcodeRows"))))
+(DTypeSig false "runtimeOpcodeNames" (TyApp (TyCon "S.Set") (TyCon "String")))
+(DFunDef false "runtimeOpcodeNames" () (EApp (EVar "S.fromList") (EListLit (ELit (LString "CONST")) (ELit (LString "LOAD_SLOT")) (ELit (LString "STORE_SLOT")) (ELit (LString "DROP")) (ELit (LString "DUP")) (ELit (LString "GLOBAL_GET")) (ELit (LString "GLOBAL_INIT")) (ELit (LString "CLOSURE")) (ELit (LString "CELL_NEW")) (ELit (LString "CELL_GET")) (ELit (LString "CELL_SET")) (ELit (LString "CONSTRUCTOR")) (ELit (LString "TUPLE")) (ELit (LString "CONS")) (ELit (LString "NIL")) (ELit (LString "ARRAY")) (ELit (LString "FIELD_GET")) (ELit (LString "VARIANT_CHECK")) (ELit (LString "JUMP")) (ELit (LString "BRANCH_FALSE")) (ELit (LString "TEST_TAG")) (ELit (LString "TEST_LITERAL")) (ELit (LString "TEST_TUPLE")) (ELit (LString "TEST_CONS")) (ELit (LString "TEST_NIL")) (ELit (LString "TEST_UNIT")) (ELit (LString "MATCH_FAIL")) (ELit (LString "LET_REFUTED")) (ELit (LString "CALL_EXACT")) (ELit (LString "CALL_PARTIAL")) (ELit (LString "CALL_OVER")) (ELit (LString "CALL_DYNAMIC")) (ELit (LString "TAIL_EXACT")) (ELit (LString "TAIL_DYNAMIC")) (ELit (LString "RETURN")) (ELit (LString "EXTERN_CALL")) (ELit (LString "ADD")) (ELit (LString "ADD_CHECKED")) (ELit (LString "SUB")) (ELit (LString "SUB_CHECKED")) (ELit (LString "MUL")) (ELit (LString "MUL_CHECKED")) (ELit (LString "DIV")) (ELit (LString "DIV_CHECKED")) (ELit (LString "REM")) (ELit (LString "REM_CHECKED")) (ELit (LString "EQ")) (ELit (LString "NE")) (ELit (LString "LT")) (ELit (LString "LE")) (ELit (LString "GT")) (ELit (LString "GE")) (ELit (LString "NEGATE")) (ELit (LString "NEGATE_CHECKED")) (ELit (LString "NOT")) (ELit (LString "APPEND")) (ELit (LString "REF")) (ELit (LString "SET_REF")) (ELit (LString "PI")) (ELit (LString "E")) (ELit (LString "INT_MIN")) (ELit (LString "INT_MAX")) (ELit (LString "CHAR_MIN")) (ELit (LString "CHAR_MAX")) (ELit (LString "INT_TO_FLOAT")) (ELit (LString "FLOAT_TO_INT")) (ELit (LString "ARRAY_LENGTH")) (ELit (LString "CHAR_CODE")) (ELit (LString "STRING_LENGTH")) (ELit (LString "STRING_BYTE_LENGTH")) (ELit (LString "ARRAY_GET_UNSAFE")) (ELit (LString "ARRAY_SET_UNSAFE")) (ELit (LString "ARRAY_MAKE_WITH")) (ELit (LString "U8_TRUNCATE")) (ELit (LString "U8_TO_INT")) (ELit (LString "U16_TRUNCATE")) (ELit (LString "U16_TO_INT")) (ELit (LString "U32_TRUNCATE")) (ELit (LString "U32_TO_INT")) (ELit (LString "I32_TRUNCATE")) (ELit (LString "I32_TO_INT")) (ELit (LString "U64_TRUNCATE")) (ELit (LString "U64_TO_INT")) (ELit (LString "U64_AND")) (ELit (LString "U64_OR")) (ELit (LString "U64_XOR")) (ELit (LString "U64_SHL")) (ELit (LString "U64_SHR")) (ELit (LString "U64_MUL_HIGH")) (ELit (LString "I64_FROM_BITS")) (ELit (LString "I64_TO_BITS")) (ELit (LString "SWITCH_HEADER")) (ELit (LString "LOAD_CAPTURE")) (ELit (LString "MAKE_DICT")) (ELit (LString "NULL_DICT")) (ELit (LString "DICT_SLOT")) (ELit (LString "APPEND_SEQUENCE")) (ELit (LString "WITH_FILE_READ")) (ELit (LString "WITH_FILE_WRITE")) (ELit (LString "TAIL_FILE_READ")) (ELit (LString "TAIL_FILE_WRITE")) (ELit (LString "LIST_BUILDER_NEW")) (ELit (LString "LIST_BUILDER_APPEND")) (ELit (LString "LIST_BUILDER_FINISH")))))
+(DTypeSig true "opcodeImplemented" (TyFun (TyCon "Int") (TyCon "Bool")))
+(DFunDef false "opcodeImplemented" ((PVar "ordinal")) (EMatch (EApp (EVar "opcodeAt") (EVar "ordinal")) (arm (PCon "Some" (PVar "row")) () (EApp (EApp (EVar "S.has") (EFieldAccess (EVar "row") "name")) (EVar "runtimeOpcodeNames"))) (arm (PCon "None") () (EVar "False"))))
 (DTypeSig true "opcodeAt" (TyFun (TyCon "Int") (TyApp (TyCon "Option") (TyCon "OpcodeRow"))))
 (DFunDef false "opcodeAt" ((PVar "n")) (EApp (EApp (EVar "M.get") (EVar "n")) (EVar "rowsByNumber")))
 (DTypeSig true "opcodeNamed" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "OpcodeRow"))))
@@ -560,7 +688,7 @@ renderShape row =
 (DTypeSig true "decodeInstructions" (TyFun (TyCon "B.Bytes") (TyApp (TyApp (TyCon "Result") (TyCon "DecodeFault")) (TyApp (TyCon "List") (TyCon "Instruction")))))
 (DFunDef false "decodeInstructions" ((PVar "bytes")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "readInstructions") (EVar "bytes")) (ELit (LInt 0))) (EListLit))) (ELam ((PVar "positioned")) (ELet false (PVar "starts") (EApp (EVar "M.fromList") (EApp (EApp (EMethodRef "map") (ELam ((PTuple (PVar "at") PWild)) (ETuple (EVar "at") (ELit LUnit)))) (EVar "positioned"))) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "checkStreamTargets") (EVar "starts")) (EVar "positioned"))) (ELam (PWild) (EApp (EVar "Ok") (EApp (EApp (EMethodRef "map") (EVar "snd")) (EVar "positioned")))))))))
 (DTypeSig true "renderOpcodeHeader" (TyFun (TyCon "Int") (TyCon "String")))
-(DFunDef false "renderOpcodeHeader" ((PVar "objectVersion")) (EApp (EVar "stringConcat") (EListLit (ELit (LString "/* Generated by compiler/entries/bc_isa_gen_main.mdk. */\n")) (ELit (LString "#ifndef MEDAKA_VM_OPCODES_H\n#define MEDAKA_VM_OPCODES_H\n")) (EBinOp "++" (EBinOp "++" (ELit (LString "#define MDK_BC_ISA_VERSION ")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "isaVersion")))) (ELit (LString "\n"))) (EBinOp "++" (EBinOp "++" (ELit (LString "#define MDK_BCO_FORMAT_VERSION ")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "objectVersion")))) (ELit (LString "\n"))) (ELit (LString "enum mdk_bc_opcode {\n")) (EApp (EVar "stringConcat") (EApp (EApp (EMethodRef "map") (ELam ((PVar "r")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "  MDK_BC_")) (EApp (EVar "$core.display") (EFieldAccess (EVar "r") "name"))) (ELit (LString " = "))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EFieldAccess (EVar "r") "ordinal")))) (ELit (LString ",\n"))))) (EVar "opcodeRows"))) (EBinOp "++" (EBinOp "++" (ELit (LString "  MDK_BC_OPCODE_COUNT = ")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EApp (EMethodRef "length") (EVar "opcodeRows"))))) (ELit (LString "\n};\n"))) (ELit (LString "enum mdk_bc_value_kind {\n")) (EApp (EVar "stringConcat") (EApp (EApp (EMethodRef "map") (ELam ((PTuple (PVar "n") (PVar "name"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "  MDK_BC_KIND_")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString " = "))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "n")))) (ELit (LString ",\n"))))) (EApp (EApp (EVar "zip") (ERangeList (ELit (LInt 0)) (EApp (EMethodRef "length") (EVar "valueKinds")) false)) (EVar "valueKinds")))) (ELit (LString "};\n")) (ELit (LString "enum mdk_bc_flow { MDK_BC_FLOW_NEXT, MDK_BC_FLOW_JUMP, MDK_BC_FLOW_BRANCH, MDK_BC_FLOW_RETURN, MDK_BC_FLOW_TAIL, MDK_BC_FLOW_TRAP, MDK_BC_FLOW_DISPATCH };\n")) (ELit (LString "struct mdk_bc_shape { int operands, count_operand, pops, pushes; enum mdk_bc_flow flow; };\n")) (ELit (LString "static inline const struct mdk_bc_shape *mdk_bc_shape_at(unsigned opcode) {\n")) (ELit (LString "  static const struct mdk_bc_shape shapes[MDK_BC_OPCODE_COUNT] = {\n")) (EApp (EVar "stringConcat") (EApp (EApp (EMethodRef "map") (EVar "renderShape")) (EVar "opcodeRows"))) (ELit (LString "  };\n  return opcode < MDK_BC_OPCODE_COUNT ? &shapes[opcode] : 0;\n}\n#endif\n")))))
+(DFunDef false "renderOpcodeHeader" ((PVar "objectVersion")) (EApp (EVar "stringConcat") (EListLit (ELit (LString "/* Generated by compiler/entries/bc_isa_gen_main.mdk. */\n")) (ELit (LString "#ifndef MEDAKA_VM_OPCODES_H\n#define MEDAKA_VM_OPCODES_H\n")) (EBinOp "++" (EBinOp "++" (ELit (LString "#define MDK_BC_ISA_VERSION ")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "isaVersion")))) (ELit (LString "\n"))) (EBinOp "++" (EBinOp "++" (ELit (LString "#define MDK_BCO_FORMAT_VERSION ")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "objectVersion")))) (ELit (LString "\n"))) (ELit (LString "enum mdk_bc_opcode {\n")) (EApp (EVar "stringConcat") (EApp (EApp (EMethodRef "map") (ELam ((PVar "r")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "  MDK_BC_")) (EApp (EVar "$core.display") (EFieldAccess (EVar "r") "name"))) (ELit (LString " = "))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EFieldAccess (EVar "r") "ordinal")))) (ELit (LString ",\n"))))) (EVar "opcodeRows"))) (EBinOp "++" (EBinOp "++" (ELit (LString "  MDK_BC_OPCODE_COUNT = ")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EApp (EMethodRef "length") (EVar "opcodeRows"))))) (ELit (LString "\n};\n"))) (ELit (LString "enum mdk_bc_value_kind {\n")) (EApp (EVar "stringConcat") (EApp (EApp (EMethodRef "map") (ELam ((PTuple (PVar "n") (PVar "name"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "  MDK_BC_KIND_")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString " = "))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "n")))) (ELit (LString ",\n"))))) (EApp (EApp (EVar "zip") (ERangeList (ELit (LInt 0)) (EApp (EMethodRef "length") (EVar "valueKinds")) false)) (EVar "valueKinds")))) (ELit (LString "};\n")) (ELit (LString "enum mdk_bc_flow { MDK_BC_FLOW_NEXT, MDK_BC_FLOW_JUMP, MDK_BC_FLOW_BRANCH, MDK_BC_FLOW_RETURN, MDK_BC_FLOW_TAIL, MDK_BC_FLOW_TRAP, MDK_BC_FLOW_DISPATCH };\n")) (ELit (LString "struct mdk_bc_shape { int operands, count_operand, pops, pushes, implemented; enum mdk_bc_flow flow; };\n")) (ELit (LString "static inline const struct mdk_bc_shape *mdk_bc_shape_at(unsigned opcode) {\n")) (ELit (LString "  static const struct mdk_bc_shape shapes[MDK_BC_OPCODE_COUNT] = {\n")) (EApp (EVar "stringConcat") (EApp (EApp (EMethodRef "map") (EVar "renderShape")) (EVar "opcodeRows"))) (ELit (LString "  };\n  return opcode < MDK_BC_OPCODE_COUNT ? &shapes[opcode] : 0;\n}\n#endif\n")))))
 (DTypeSig false "flowName" (TyFun (TyCon "Flow") (TyCon "String")))
 (DFunDef false "flowName" ((PCon "Next")) (ELit (LString "NEXT")))
 (DFunDef false "flowName" ((PCon "Jump")) (ELit (LString "JUMP")))
@@ -570,4 +698,4 @@ renderShape row =
 (DFunDef false "flowName" ((PCon "Trap")) (ELit (LString "TRAP")))
 (DFunDef false "flowName" ((PCon "Dispatch")) (ELit (LString "DISPATCH")))
 (DTypeSig false "renderShape" (TyFun (TyCon "OpcodeRow") (TyCon "String")))
-(DFunDef false "renderShape" ((PVar "row")) (EBlock (DoLet false false (PTuple (PVar "operand") (PVar "fixed")) (EMatch (EFieldAccess (EVar "row") "consumes") (arm (PCon "Fixed" (PVar "count")) () (ETuple (EUnOp "-" (ELit (LInt 1))) (EDictApp "count"))) (arm (PCon "Counted" (PVar "index") (PVar "extra")) () (ETuple (EMethodRef "index") (EVar "extra"))))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "    {")) (EApp (EVar "$core.display") (EApp (EMethodRef "length") (EFieldAccess (EVar "row") "operands")))) (ELit (LString ", "))) (EApp (EVar "$core.display") (EVar "operand"))) (ELit (LString ", "))) (EApp (EVar "$core.display") (EVar "fixed"))) (ELit (LString ", "))) (EApp (EVar "$core.display") (EFieldAccess (EVar "row") "produces"))) (ELit (LString ", MDK_BC_FLOW_"))) (EApp (EVar "$core.display") (EApp (EVar "flowName") (EFieldAccess (EVar "row") "flow")))) (ELit (LString "},\n"))))))
+(DFunDef false "renderShape" ((PVar "row")) (EBlock (DoLet false false (PTuple (PVar "operand") (PVar "fixed")) (EMatch (EFieldAccess (EVar "row") "consumes") (arm (PCon "Fixed" (PVar "count")) () (ETuple (EUnOp "-" (ELit (LInt 1))) (EDictApp "count"))) (arm (PCon "Counted" (PVar "index") (PVar "extra")) () (ETuple (EMethodRef "index") (EVar "extra"))))) (DoLet false false (PVar "implemented") (EIf (EApp (EApp (EVar "S.has") (EFieldAccess (EVar "row") "name")) (EVar "runtimeOpcodeNames")) (ELit (LInt 1)) (ELit (LInt 0)))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "    {")) (EApp (EVar "$core.display") (EApp (EMethodRef "length") (EFieldAccess (EVar "row") "operands")))) (ELit (LString ", "))) (EApp (EVar "$core.display") (EVar "operand"))) (ELit (LString ", "))) (EApp (EVar "$core.display") (EVar "fixed"))) (ELit (LString ", "))) (EApp (EVar "$core.display") (EFieldAccess (EVar "row") "produces"))) (ELit (LString ", "))) (EApp (EVar "$core.display") (EVar "implemented"))) (ELit (LString ", MDK_BC_FLOW_"))) (EApp (EVar "$core.display") (EApp (EVar "flowName") (EFieldAccess (EVar "row") "flow")))) (ELit (LString "},\n"))))))

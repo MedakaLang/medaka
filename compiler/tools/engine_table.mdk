@@ -1,6 +1,6 @@
 -- The per-extern engine matrix: for every `stdlib/runtime.mdk` extern, what the
--- pure oracle, `medaka run`, `medaka test --engines eval`/`repl`, the native backend and the
--- wasm backend each do with it.  Every cell is derived from a table or from the
+-- pure oracle, evaluator, native backend, wasm backend and VM each do with it.
+-- Every cell is derived from a table or from the
 -- extern's own signature; none is written per extern.
 --
 -- Lives in `tools/`, not `backend/`: it reads the interpreter's tables
@@ -25,6 +25,13 @@ import backend.extern_catalog.{
   rowName,
   rowWasm,
 }
+import backend.bc_isa.{opcodeImplemented}
+import backend.bc_extern.{VmLowering(..), vmExtern}
+import backend.bc_emit_extern.{inlineShape}
+import backend.native_call_plan.{NativeCall, nativeCalls}
+import types.runtime_abi_data.{runtimeAbiRows}
+import types.runtime_abi_types.{CallableShape}
+import map as M
 import frontend.ast.{Decl(..), ExternDecl(..), Ty(..)}
 import frontend.parser.{parse}
 import eval.eval.{externBindings, ioExternBindings, testCapableExterns}
@@ -33,8 +40,8 @@ import string.{unlines}
 
 public export data Cell = Real | Canned | Refused deriving (Eq)
 
--- oracle, run, test, native, wasm
-export data EngineRow = EngineRow String Cell Cell Cell Cell Cell
+-- oracle, eval run, eval test, native, wasm, VM
+export data EngineRow = EngineRow String Cell Cell Cell Cell Cell Cell
 
 runtimePath : String
 runtimePath = "stdlib/runtime.mdk"
@@ -155,12 +162,44 @@ cellOfDisposition (TrapStub _ _) = Refused
 cellOfDisposition (FrozenConstant _ _) = Canned
 cellOfDisposition _ = Real
 
-mkRow : S.Set String ->
+runtimeShapes : M.Map String CallableShape
+runtimeShapes = M.fromList runtimeAbiRows
+
+vmCell : S.Set String -> String -> Result String Cell
+vmCell native name = do
+  lowering <- mapErr display (vmExtern name)
+  match lowering
+    VmCSymbol _ => Ok (if S.has name native then Real else Refused)
+    VmUnavailable _ => Ok Refused
+    VmOpcode opcode if not (opcodeImplemented opcode) => Ok Refused
+    VmOpcode opcode => do
+      shape <- match M.get name runtimeShapes
+        Some shape => Ok shape
+        None => Err "VM extern has no source ABI: \{name}"
+      _ <- mapErr display (inlineShape name opcode shape.loweredCoreArity)
+      Ok Real
+
+vmCellsFor : S.Set String -> List String -> Result String (M.Map String Cell)
+vmCellsFor _ [] = Ok empty
+vmCellsFor native (name :: rest) = do
+  cell <- vmCell native name
+  cells <- vmCellsFor native rest
+  Ok (M.set name cell cells)
+
+vmCells : Result String (M.Map String Cell)
+vmCells = do
+  calls <- mapErr display nativeCalls
+  vmCellsFor
+    (S.fromList (map (call => (call : NativeCall).key) calls))
+    (map rowName catalogRows)
+
+mkRow : M.Map String Cell ->
+  S.Set String ->
   S.Set String ->
   S.Set String ->
   (String, Bool) ->
   Option EngineRow
-mkRow oracle run tst (name, effectful) = do
+mkRow vm oracle run tst (name, effectful) = do
   r <- find (r => rowName r == name) catalogRows
   let oracleCell =
     if S.has name oracle then if effectful then Canned else Real else Refused
@@ -173,22 +212,23 @@ mkRow oracle run tst (name, effectful) = do
       runCell
       testCell
       (cellOfDisposition (rowLlvm r))
-      (cellOfDisposition (rowWasm r)))
+      (cellOfDisposition (rowWasm r))
+      (M.get name vm |> optionOr Refused))
 
 -- (name, has an effect row) for every extern declared in runtime.mdk.
 declaredExterns : List Decl -> List (String, Bool)
 declaredExterns decls =
   map (ed => (ed.edName, hasEffect ed.edTy)) (externDeclsOf decls)
 
-rowsOf : List Decl -> List EngineRow
-rowsOf decls =
+rowsOf : M.Map String Cell -> List Decl -> List EngineRow
+rowsOf vm decls =
   let oracle = nameSet (externBindings ())
   let run =
     S.union
       (nameSet (ioExternBindings ()))
       (S.fromList (map fst oracleIntendedOnRun))
   let tst = nameSet (testCapableExterns ())
-  filterMap (mkRow oracle run tst) (declaredExterns decls)
+  filterMap (mkRow vm oracle run tst) (declaredExterns decls)
 
 -- Every extern with an effect row must be deliberate for `run`: bound in
 -- `ioExternBindings`, oracle-bound and listed, or listed as refused.
@@ -214,7 +254,10 @@ loadRuntime _ = match readFile runtimePath
 
 export
 engineRows : Unit -> <FileRead, Env> Result String (List EngineRow)
-engineRows _ = map rowsOf (loadRuntime ())
+engineRows _ = do
+  decls <- loadRuntime ()
+  vm <- vmCells
+  Ok (rowsOf vm decls)
 
 export
 runDrift : Unit -> <FileRead, Env> Result String (List String)
@@ -226,12 +269,12 @@ cellText Canned = "canned"
 cellText Refused = "refused"
 
 allReal : EngineRow -> Bool
-allReal (EngineRow _ a b c d e) = all (== Real) [a, b, c, d, e]
+allReal (EngineRow _ a b c d e f) = all (== Real) [a, b, c, d, e, f]
 
 -- Only rows that say something: any non-real cell.
 rowLine : EngineRow -> String
-rowLine (EngineRow n a b c d e) =
-  "| `\{n}` | \{cellText a} | \{cellText b} | \{cellText c} | \{cellText d} | \{cellText e} |"
+rowLine (EngineRow n a b c d e f) =
+  "| `\{n}` | \{cellText a} | \{cellText b} | \{cellText c} | \{cellText d} | \{cellText e} | \{cellText f} |"
 
 export
 renderEngineTable : List EngineRow -> String
@@ -251,11 +294,15 @@ renderEngineTable rows =
         "",
         "- **oracle**: the compiler's internal reference interpreter, which its own",
         "  differential tests use; you never run it directly.",
-        "- **run**: `medaka run`.",
+        "- **run**: `medaka run --engine eval` (the current default).",
         "- **test --engines eval, repl**: `medaka test --engines eval` and `medaka repl`.",
         "  Plain `medaka test` runs natively, so read the **native** column for it.",
         "- **native**: a program built with `medaka build`, and the default `medaka test`.",
         "- **wasm**: a program built for the wasm target (the browser playground).",
+        "- **vm**: `medaka run --engine vm`. C calls require an admitted typed adapter;",
+        "  inline operations require a compatible opcode admitted by the runtime. The",
+        "  loader and this report share the execution-support table. File grants and entry",
+        "  capability checks still apply to real operations.",
         "",
         "## Cells",
         "",
@@ -265,7 +312,7 @@ renderEngineTable rows =
         "",
         "## Externs that differ",
         "",
-        "| extern | oracle | run | test --engines eval, repl | native | wasm |",
-        "|---|---|---|---|---|---|",
+        "| extern | oracle | run | test --engines eval, repl | native | wasm | vm |",
+        "|---|---|---|---|---|---|---|",
       ]
       ++ map rowLine shown)

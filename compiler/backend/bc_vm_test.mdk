@@ -2,7 +2,9 @@ import backend.bc_emit.{emitObject}
 import backend.llvm_emit_test_support_test.{llOf}
 import backend.llvm_symbol_names as LN
 import backend.bc_object.{BytecodeObject, FunctionCode, encodeObject}
-import backend.bc_isa.{decodeInstructions}
+import backend.bc_isa.{
+  OpcodeRow, decodeInstructions, opcodeRows, opcodeImplemented
+}
 import backend.emit_plan.{buildEmitPlan}
 import backend.emit_target.{Backend(..)}
 import backend.extern_catalog.{RuntimeExternDomain(..)}
@@ -211,10 +213,25 @@ checkTrap dir source diagnostic =
     (Ok (1, "", "runtime error [\{diagnostic}\n"))
     (runSource dir source)
 
+opcodeSupport : String -> <Exec, IO> Expectation
+opcodeSupport dir = match boundedVerb (dir ++ "/probe") ["--supported-opcodes"]
+  Ok (0, out, "") =>
+    expectEqual
+      (map
+        (row => display (row : OpcodeRow).ordinal)
+        (filter
+          (row => opcodeImplemented (row : OpcodeRow).ordinal)
+          opcodeRows))
+      (words out)
+  Ok (code, out, err) =>
+    fail "VM opcode support probe failed (\{code}): \{out}\{err}"
+  Err e => fail e
+
 runSuite : String -> String -> <Exec, IO, FileRead, FileWrite> Expectation
 runSuite opt dir = match buildProbe dir opt
   Err e => fail e
   Ok () => expectAll [
+    opcodeSupport dir,
     expectEqual
       (Ok (
         0,
