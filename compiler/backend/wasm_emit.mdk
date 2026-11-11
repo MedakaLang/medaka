@@ -2681,9 +2681,7 @@ foldMaxDepth [] = 0
 foldMaxDepth (e :: rest) = maxI (maxRefDepth e) (foldMaxDepth rest)
 
 emitRefValInit : Prog -> CBind -> List String
-emitRefValInit outer (CBind name [CClause [] body] bindLoc _) =
-  let prog =
-    progForBinding name bindLoc (sitePackedW (progEmit outer) bindLoc) outer
+emitRefValInit prog (CBind name [CClause [] body] _ _) =
   let instrs = emitRefExpr prog envEmpty 0 body
   indent instrs
     ++ ["    " ++ globalW prog "global.set" ("$" ++ userGlobalW name)]
