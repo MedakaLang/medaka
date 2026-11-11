@@ -148,7 +148,7 @@ cexprSexp m (CBinPrim op l r tag _) =
     node "CBinPrim" [escStr op, cexprSexp m l, cexprSexp m r]
   else
     node "CBinPrim" [escStr op, cexprSexp m l, cexprSexp m r, escStr tag]
-cexprSexp m (CUnOp op e) = node "CUnOp" [escStr op, cexprSexp m e]
+cexprSexp m (CUnOp op e _) = node "CUnOp" [escStr op, cexprSexp m e]
 cexprSexp m (CTuple es) = node "CTuple" (map (cexprSexp m) es)
 cexprSexp m (CList es) = node "CList" (map (cexprSexp m) es)
 cexprSexp m (CRecord name fields) =

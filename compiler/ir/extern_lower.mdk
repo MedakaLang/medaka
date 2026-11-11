@@ -205,7 +205,7 @@ walkExpr env scope (CIf c t e) =
   CIf (walkExpr env scope c) (walkExpr env scope t) (walkExpr env scope e)
 walkExpr env scope (CBinPrim op l r tag site) =
   CBinPrim op (walkExpr env scope l) (walkExpr env scope r) tag site
-walkExpr env scope (CUnOp op x) = CUnOp op (walkExpr env scope x)
+walkExpr env scope (CUnOp op x loc) = CUnOp op (walkExpr env scope x) loc
 walkExpr env scope (CTuple es) = CTuple (map (walkExpr env scope) es)
 walkExpr env scope (CList es) = CList (map (walkExpr env scope) es)
 walkExpr env scope (CRecord name fields) =

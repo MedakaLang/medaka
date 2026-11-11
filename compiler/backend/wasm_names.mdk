@@ -121,7 +121,7 @@ ubExpr sc (CDecision scrut arms tree) =
 ubExpr sc (CIf c t f) = CIf (ubExpr sc c) (ubExpr sc t) (ubExpr sc f)
 ubExpr sc (CBinPrim op l r tag loc) =
   CBinPrim op (ubExpr sc l) (ubExpr sc r) tag loc
-ubExpr sc (CUnOp op x) = CUnOp op (ubExpr sc x)
+ubExpr sc (CUnOp op x loc) = CUnOp op (ubExpr sc x) loc
 ubExpr sc (CTuple es) = CTuple (ubExprs sc es)
 ubExpr sc (CList es) = CList (ubExprs sc es)
 ubExpr sc (CArray es) = CArray (ubExprs sc es)

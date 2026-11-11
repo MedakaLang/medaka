@@ -10,7 +10,7 @@ import backend.package_identity.{
 }
 import backend.runtime_layout.{abiVersion, reservedTypeBase}
 import ir.core_ir.{CProgram(..), CBind(..), CClause(..), CExpr(..), noDeclFacts}
-import frontend.ast.{Loc(..), Lit(..), noBinderId}
+import frontend.ast.{Loc(..), Lit(..), noBinderId, noDeclLoc}
 import frontend.parser.{parse}
 import frontend.desugar.{desugar}
 import frontend.resolve.{stampGraphTyOrigins}
@@ -18,7 +18,8 @@ import types.private_mangle.{mangleUnits}
 import types.dispatch_keys.{buildCtorToType}
 import support.ordmap.{omEmpty, omInsert, omLookup}
 import test.{
-  expectAll, expectEqual, expectOkThen, expectTrue, expectTextContainsAll
+  expectAll, expectEqual, expectNotEqual, expectOkThen, expectTrue,
+  expectTextContainsAll
 }
 
 program : List (String, String) -> List (String, Int, Int) -> CProgram
@@ -324,3 +325,22 @@ test "identity inventory allocation scales linearly" =
   let b = identityAllocation 2000
   let c = identityAllocation 4000
   expectAll [expectTrue (b < a * 3.0), expectTrue (c < b * 3.0)]
+
+test "a unary-only source file receives a native site identity" =
+  let site = Loc "unary.mdk" 4 2 4 8
+  let body = CUnOp "-" (CLit (LInt 7)) site
+  let cp =
+    CProgram
+      [CBind "main" [CClause [] body] noDeclLoc noBinderId]
+      []
+      []
+      []
+      []
+      noDeclFacts
+  expectOkThen
+    (plan => expectAll [
+      expectEqual ["unary.mdk"] plan.orderedFiles,
+      expectNotEqual (packSite plan site) 0,
+      expectEqual [] (validateIdentityPlan cp plan),
+    ])
+    (planProgramIdentity emptyPackage cp)

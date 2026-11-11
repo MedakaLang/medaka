@@ -160,7 +160,7 @@ walkExpr scope acc (CDecision scrut arms _) =
 walkExpr scope acc (CIf cond yes no) = walkExprs scope acc [cond, yes, no]
 walkExpr scope acc (CBinPrim _ left right _ _) =
   walkExprs scope acc [left, right]
-walkExpr scope acc (CUnOp _ expr) = walkExpr scope acc expr
+walkExpr scope acc (CUnOp _ expr _) = walkExpr scope acc expr
 walkExpr scope acc (CTuple exprs) = walkExprs scope acc exprs
 walkExpr scope acc (CList exprs) = walkExprs scope acc exprs
 walkExpr scope acc (CArray exprs) = walkExprs scope acc exprs

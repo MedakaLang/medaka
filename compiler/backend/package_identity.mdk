@@ -151,7 +151,7 @@ exprFiles files (CDecision e arms tree) =
 exprFiles files (CIf a b c) = exprFiles (exprFiles (exprFiles files a) b) c
 exprFiles files (CBinPrim _ a b _ loc) =
   exprFiles (exprFiles (fileOf loc files) a) b
-exprFiles files (CUnOp _ e) = exprFiles files e
+exprFiles files (CUnOp _ e loc) = exprFiles (fileOf loc files) e
 exprFiles files (CTuple es) = fold exprFiles files es
 exprFiles files (CList es) = fold exprFiles files es
 exprFiles files (CRecord _ fs) = fold fieldFiles files fs

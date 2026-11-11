@@ -153,7 +153,7 @@ scopeFaults g s (CDecision scrut arms _) =
   scopeFaults g s scrut ++ flatMap (armFaults g s) arms
 scopeFaults g s (CIf c t e) = flatMap (scopeFaults g s) [c, t, e]
 scopeFaults g s (CBinPrim _ l r _ _) = flatMap (scopeFaults g s) [l, r]
-scopeFaults g s (CUnOp _ x) = scopeFaults g s x
+scopeFaults g s (CUnOp _ x _) = scopeFaults g s x
 scopeFaults g s (CTuple es) = flatMap (scopeFaults g s) es
 scopeFaults g s (CList es) = flatMap (scopeFaults g s) es
 scopeFaults g s (CRecord _ fields) = flatMap (fieldFaults g s) fields
@@ -264,7 +264,7 @@ blockFaults g s ((CSLet isRec pat e) :: rest) =
 (DFunDef false "scopeFaults" ((PVar "g") (PVar "s") (PCon "CDecision" (PVar "scrut") (PVar "arms") PWild)) (EBinOp "++" (EApp (EApp (EApp (EVar "scopeFaults") (EVar "g")) (EVar "s")) (EVar "scrut")) (EApp (EApp (EVar "flatMap") (EApp (EApp (EVar "armFaults") (EVar "g")) (EVar "s"))) (EVar "arms"))))
 (DFunDef false "scopeFaults" ((PVar "g") (PVar "s") (PCon "CIf" (PVar "c") (PVar "t") (PVar "e"))) (EApp (EApp (EVar "flatMap") (EApp (EApp (EVar "scopeFaults") (EVar "g")) (EVar "s"))) (EListLit (EVar "c") (EVar "t") (EVar "e"))))
 (DFunDef false "scopeFaults" ((PVar "g") (PVar "s") (PCon "CBinPrim" PWild (PVar "l") (PVar "r") PWild PWild)) (EApp (EApp (EVar "flatMap") (EApp (EApp (EVar "scopeFaults") (EVar "g")) (EVar "s"))) (EListLit (EVar "l") (EVar "r"))))
-(DFunDef false "scopeFaults" ((PVar "g") (PVar "s") (PCon "CUnOp" PWild (PVar "x"))) (EApp (EApp (EApp (EVar "scopeFaults") (EVar "g")) (EVar "s")) (EVar "x")))
+(DFunDef false "scopeFaults" ((PVar "g") (PVar "s") (PCon "CUnOp" PWild (PVar "x") PWild)) (EApp (EApp (EApp (EVar "scopeFaults") (EVar "g")) (EVar "s")) (EVar "x")))
 (DFunDef false "scopeFaults" ((PVar "g") (PVar "s") (PCon "CTuple" (PVar "es"))) (EApp (EApp (EVar "flatMap") (EApp (EApp (EVar "scopeFaults") (EVar "g")) (EVar "s"))) (EVar "es")))
 (DFunDef false "scopeFaults" ((PVar "g") (PVar "s") (PCon "CList" (PVar "es"))) (EApp (EApp (EVar "flatMap") (EApp (EApp (EVar "scopeFaults") (EVar "g")) (EVar "s"))) (EVar "es")))
 (DFunDef false "scopeFaults" ((PVar "g") (PVar "s") (PCon "CRecord" PWild (PVar "fields"))) (EApp (EApp (EVar "flatMap") (EApp (EApp (EVar "fieldFaults") (EVar "g")) (EVar "s"))) (EVar "fields")))
@@ -352,7 +352,7 @@ blockFaults g s ((CSLet isRec pat e) :: rest) =
 (DFunDef false "scopeFaults" ((PVar "g") (PVar "s") (PCon "CDecision" (PVar "scrut") (PVar "arms") PWild)) (EBinOp "++" (EApp (EApp (EApp (EVar "scopeFaults") (EVar "g")) (EVar "s")) (EVar "scrut")) (EApp (EApp (EDictApp "flatMap") (EApp (EApp (EVar "armFaults") (EVar "g")) (EVar "s"))) (EVar "arms"))))
 (DFunDef false "scopeFaults" ((PVar "g") (PVar "s") (PCon "CIf" (PVar "c") (PVar "t") (PVar "e"))) (EApp (EApp (EDictApp "flatMap") (EApp (EApp (EVar "scopeFaults") (EVar "g")) (EVar "s"))) (EListLit (EVar "c") (EVar "t") (EVar "e"))))
 (DFunDef false "scopeFaults" ((PVar "g") (PVar "s") (PCon "CBinPrim" PWild (PVar "l") (PVar "r") PWild PWild)) (EApp (EApp (EDictApp "flatMap") (EApp (EApp (EVar "scopeFaults") (EVar "g")) (EVar "s"))) (EListLit (EVar "l") (EVar "r"))))
-(DFunDef false "scopeFaults" ((PVar "g") (PVar "s") (PCon "CUnOp" PWild (PVar "x"))) (EApp (EApp (EApp (EVar "scopeFaults") (EVar "g")) (EVar "s")) (EVar "x")))
+(DFunDef false "scopeFaults" ((PVar "g") (PVar "s") (PCon "CUnOp" PWild (PVar "x") PWild)) (EApp (EApp (EApp (EVar "scopeFaults") (EVar "g")) (EVar "s")) (EVar "x")))
 (DFunDef false "scopeFaults" ((PVar "g") (PVar "s") (PCon "CTuple" (PVar "es"))) (EApp (EApp (EDictApp "flatMap") (EApp (EApp (EVar "scopeFaults") (EVar "g")) (EVar "s"))) (EVar "es")))
 (DFunDef false "scopeFaults" ((PVar "g") (PVar "s") (PCon "CList" (PVar "es"))) (EApp (EApp (EDictApp "flatMap") (EApp (EApp (EVar "scopeFaults") (EVar "g")) (EVar "s"))) (EVar "es")))
 (DFunDef false "scopeFaults" ((PVar "g") (PVar "s") (PCon "CRecord" PWild (PVar "fields"))) (EApp (EApp (EDictApp "flatMap") (EApp (EApp (EVar "fieldFaults") (EVar "g")) (EVar "s"))) (EVar "fields")))

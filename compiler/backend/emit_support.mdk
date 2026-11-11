@@ -83,7 +83,7 @@ eagerVars b (CLetGroup binds body) =
 eagerVars b (CBlock stmts) = eagerVarsStmts b stmts
 eagerVars b (CIf c t f) = eagerVars b c ++ eagerVars b t ++ eagerVars b f
 eagerVars b (CBinPrim _ l r _ _) = eagerVars b l ++ eagerVars b r
-eagerVars b (CUnOp _ x) = eagerVars b x
+eagerVars b (CUnOp _ x _) = eagerVars b x
 eagerVars b (CMatch scrut arms) = eagerVars b scrut ++ eagerVarsArms b arms
 eagerVars b (CDecision scrut arms _) = eagerVars b scrut ++ eagerVarsArms b arms
 eagerVars b (CTuple es) = eagerVarsList b es
@@ -202,7 +202,7 @@ mayMentions b (CDecision scrut arms _) =
 mayMentions b (CIf c t f) =
   mayMentions b c ++ mayMentions b t ++ mayMentions b f
 mayMentions b (CBinPrim _ l r _ _) = mayMentions b l ++ mayMentions b r
-mayMentions b (CUnOp _ x) = mayMentions b x
+mayMentions b (CUnOp _ x _) = mayMentions b x
 mayMentions b (CTuple es) = flatMap (mayMentions b) es
 mayMentions b (CList es) = flatMap (mayMentions b) es
 mayMentions b (CRecord _ fields) = flatMap (fieldMentions b) fields
@@ -540,7 +540,7 @@ labelFallthrough (CDecision scrut arms tree) label =
     (labelFallthrough scrut label)
     (map (a => labelFallthroughArm a label) arms)
     tree
-labelFallthrough (e@(CLit _ | CLam _ _ | CMatch _ _ | CBinPrim _ _ _ _ _ | CUnOp _ _ | CTuple _ | CList _ | CRecord _ _ | CFieldAccess _ _ _ _ | CRecordUpdate _ _ _ | CVariantUpdate _ _ _ | CArray _ | CRangeList _ _ _ | CRangeArray _ _ _ | CMethod _ _ | CDict _ _ | CStatic _)) _ =
+labelFallthrough (e@(CLit _ | CLam _ _ | CMatch _ _ | CBinPrim _ _ _ _ _ | CUnOp _ _ _ | CTuple _ | CList _ | CRecord _ _ | CFieldAccess _ _ _ _ | CRecordUpdate _ _ _ | CVariantUpdate _ _ _ | CArray _ | CRangeList _ _ _ | CRangeArray _ _ _ | CMethod _ _ | CDict _ _ | CStatic _)) _ =
   e
 
 labelFallthroughStmt : CStmt -> String -> CStmt

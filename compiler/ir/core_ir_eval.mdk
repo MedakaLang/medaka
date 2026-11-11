@@ -69,7 +69,7 @@ import eval.eval.{
   force,
   startsWithAt,
   evalArithAt,
-  evalUnop,
+  evalUnopAt,
   consVal,
   appendVal,
   makeCtor,
@@ -139,7 +139,7 @@ ceval env (CDecision scrut arms tree) =
 ceval env (CIf c t e) = cevalIf env (ceval env c) t e
 ceval env (CBinPrim op l r tag _) =
   cevalBinPrim op tag (ceval env l) (ceval env r)
-ceval env (CUnOp op e) = evalUnop op (ceval env e)
+ceval env (CUnOp op e loc) = evalUnopAt loc op (ceval env e)
 ceval env (CTuple es) = VTuple (map (ceval env) es)
 ceval env (CList es) = VList (map (ceval env) es)
 ceval env (CBlock stmts) = cevalBlock env stmts

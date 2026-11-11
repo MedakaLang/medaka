@@ -125,7 +125,7 @@ ubExpr sc (CDecision scrut arms tree) =
 ubExpr sc (CIf c t f) = CIf (ubExpr sc c) (ubExpr sc t) (ubExpr sc f)
 ubExpr sc (CBinPrim op l r tag loc) =
   CBinPrim op (ubExpr sc l) (ubExpr sc r) tag loc
-ubExpr sc (CUnOp op x) = CUnOp op (ubExpr sc x)
+ubExpr sc (CUnOp op x loc) = CUnOp op (ubExpr sc x) loc
 ubExpr sc (CTuple es) = CTuple (ubExprs sc es)
 ubExpr sc (CList es) = CList (ubExprs sc es)
 ubExpr sc (CArray es) = CArray (ubExprs sc es)
@@ -222,7 +222,7 @@ ubGuards sc ((CGBind p e) :: rest) =
 (DFunDef false "ubExpr" ((PVar "sc") (PCon "CDecision" (PVar "scrut") (PVar "arms") (PVar "tree"))) (EApp (EApp (EApp (EVar "CDecision") (EApp (EApp (EVar "ubExpr") (EVar "sc")) (EVar "scrut"))) (EApp (EApp (EVar "map") (EApp (EVar "ubArm") (EVar "sc"))) (EVar "arms"))) (EVar "tree")))
 (DFunDef false "ubExpr" ((PVar "sc") (PCon "CIf" (PVar "c") (PVar "t") (PVar "f"))) (EApp (EApp (EApp (EVar "CIf") (EApp (EApp (EVar "ubExpr") (EVar "sc")) (EVar "c"))) (EApp (EApp (EVar "ubExpr") (EVar "sc")) (EVar "t"))) (EApp (EApp (EVar "ubExpr") (EVar "sc")) (EVar "f"))))
 (DFunDef false "ubExpr" ((PVar "sc") (PCon "CBinPrim" (PVar "op") (PVar "l") (PVar "r") (PVar "tag") (PVar "loc"))) (EApp (EApp (EApp (EApp (EApp (EVar "CBinPrim") (EVar "op")) (EApp (EApp (EVar "ubExpr") (EVar "sc")) (EVar "l"))) (EApp (EApp (EVar "ubExpr") (EVar "sc")) (EVar "r"))) (EVar "tag")) (EVar "loc")))
-(DFunDef false "ubExpr" ((PVar "sc") (PCon "CUnOp" (PVar "op") (PVar "x"))) (EApp (EApp (EVar "CUnOp") (EVar "op")) (EApp (EApp (EVar "ubExpr") (EVar "sc")) (EVar "x"))))
+(DFunDef false "ubExpr" ((PVar "sc") (PCon "CUnOp" (PVar "op") (PVar "x") (PVar "loc"))) (EApp (EApp (EApp (EVar "CUnOp") (EVar "op")) (EApp (EApp (EVar "ubExpr") (EVar "sc")) (EVar "x"))) (EVar "loc")))
 (DFunDef false "ubExpr" ((PVar "sc") (PCon "CTuple" (PVar "es"))) (EApp (EVar "CTuple") (EApp (EApp (EVar "ubExprs") (EVar "sc")) (EVar "es"))))
 (DFunDef false "ubExpr" ((PVar "sc") (PCon "CList" (PVar "es"))) (EApp (EVar "CList") (EApp (EApp (EVar "ubExprs") (EVar "sc")) (EVar "es"))))
 (DFunDef false "ubExpr" ((PVar "sc") (PCon "CArray" (PVar "es"))) (EApp (EVar "CArray") (EApp (EApp (EVar "ubExprs") (EVar "sc")) (EVar "es"))))
@@ -301,7 +301,7 @@ ubGuards sc ((CGBind p e) :: rest) =
 (DFunDef false "ubExpr" ((PVar "sc") (PCon "CDecision" (PVar "scrut") (PVar "arms") (PVar "tree"))) (EApp (EApp (EApp (EVar "CDecision") (EApp (EApp (EVar "ubExpr") (EVar "sc")) (EVar "scrut"))) (EApp (EApp (EMethodRef "map") (EApp (EVar "ubArm") (EVar "sc"))) (EVar "arms"))) (EVar "tree")))
 (DFunDef false "ubExpr" ((PVar "sc") (PCon "CIf" (PVar "c") (PVar "t") (PVar "f"))) (EApp (EApp (EApp (EVar "CIf") (EApp (EApp (EVar "ubExpr") (EVar "sc")) (EVar "c"))) (EApp (EApp (EVar "ubExpr") (EVar "sc")) (EVar "t"))) (EApp (EApp (EVar "ubExpr") (EVar "sc")) (EVar "f"))))
 (DFunDef false "ubExpr" ((PVar "sc") (PCon "CBinPrim" (PVar "op") (PVar "l") (PVar "r") (PVar "tag") (PVar "loc"))) (EApp (EApp (EApp (EApp (EApp (EVar "CBinPrim") (EVar "op")) (EApp (EApp (EVar "ubExpr") (EVar "sc")) (EVar "l"))) (EApp (EApp (EVar "ubExpr") (EVar "sc")) (EVar "r"))) (EVar "tag")) (EVar "loc")))
-(DFunDef false "ubExpr" ((PVar "sc") (PCon "CUnOp" (PVar "op") (PVar "x"))) (EApp (EApp (EVar "CUnOp") (EVar "op")) (EApp (EApp (EVar "ubExpr") (EVar "sc")) (EVar "x"))))
+(DFunDef false "ubExpr" ((PVar "sc") (PCon "CUnOp" (PVar "op") (PVar "x") (PVar "loc"))) (EApp (EApp (EApp (EVar "CUnOp") (EVar "op")) (EApp (EApp (EVar "ubExpr") (EVar "sc")) (EVar "x"))) (EVar "loc")))
 (DFunDef false "ubExpr" ((PVar "sc") (PCon "CTuple" (PVar "es"))) (EApp (EVar "CTuple") (EApp (EApp (EVar "ubExprs") (EVar "sc")) (EVar "es"))))
 (DFunDef false "ubExpr" ((PVar "sc") (PCon "CList" (PVar "es"))) (EApp (EVar "CList") (EApp (EApp (EVar "ubExprs") (EVar "sc")) (EVar "es"))))
 (DFunDef false "ubExpr" ((PVar "sc") (PCon "CArray" (PVar "es"))) (EApp (EVar "CArray") (EApp (EApp (EVar "ubExprs") (EVar "sc")) (EVar "es"))))

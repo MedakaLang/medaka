@@ -219,8 +219,8 @@ there is no evaluator fallback. The VM currently rejects `--json`; process execu
 the entry filename, including flag-looking tokens. Internal value probes use an
 empty argument list. The native args adapter requires an explicit active scope;
 raw C callers without one are refused. Nested raw calls inherit an active scope,
-while handle-based calls install their own retained arguments. Native runtime traps can terminate the process without
-source-located interpreter diagnostics. This option does not change the REPL or
+while handle-based calls install their own retained arguments. Native runtime traps terminate the process; operations without source metadata
+report an unlocated diagnostic. This option does not change the REPL or
 the test runner's engine selection.
 
 The stdin adapters `readLine`, `readLineOpt`, `readAll`, and `readExactly`
@@ -236,7 +236,9 @@ on termination. The `panicAt` and `indexErrorAtSite` adapters resolve their tagg
 site argument against the calling object's source table before invoking the
 runtime. Site zero means unknown. Lowering turns source-site literals into local
 IDs, so imported calls retain the originating expression's location.
-Unary negation and fully generic `Index` dispatch still lack sites in Core lowering.
+Checked unary negation retains the operator expression’s location; errors raised
+while evaluating its operand retain the operand’s location. Fully generic `Index`
+dispatch still lacks sites in Core lowering.
 The loader retains validated UTF-8 filenames and 32-bit line/column coordinates
 in GC-owned program storage. Runtime trap formatting accepts that location
 explicitly, without changing the native program's file table or process state.

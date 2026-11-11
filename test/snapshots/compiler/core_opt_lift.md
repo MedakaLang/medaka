@@ -386,7 +386,7 @@ scopedChildren c (CDecision scrut arms _) =
   (c, scrut) :: flatMap (armChildren c) arms
 scopedChildren c (CIf cond t e) = at c [cond, t, e]
 scopedChildren c (CBinPrim _ l r _ _) = at c [l, r]
-scopedChildren c (CUnOp _ x) = [(c, x)]
+scopedChildren c (CUnOp _ x _) = [(c, x)]
 scopedChildren c (CTuple es) = at c es
 scopedChildren c (CList es) = at c es
 scopedChildren c (CRecord _ fields) = at c (map fieldExpr fields)
@@ -592,7 +592,7 @@ liftIn lf s (CDecision scrut arms tree) =
 liftIn lf s (CIf c t e) = CIf (liftIn lf s c) (liftIn lf s t) (liftIn lf s e)
 liftIn lf s (CBinPrim op l r tag site) =
   CBinPrim op (liftIn lf s l) (liftIn lf s r) tag site
-liftIn lf s (CUnOp op x) = CUnOp op (liftIn lf s x)
+liftIn lf s (CUnOp op x loc) = CUnOp op (liftIn lf s x) loc
 liftIn lf s (CTuple es) = CTuple (map (liftIn lf s) es)
 liftIn lf s (CList es) = CList (map (liftIn lf s) es)
 liftIn lf s (CRecord name fields) = CRecord name (map (liftField lf s) fields)
@@ -728,7 +728,7 @@ liftStmts lf s ((CSLet isRec pat e) :: rest) =
 (DFunDef false "scopedChildren" ((PVar "c") (PCon "CDecision" (PVar "scrut") (PVar "arms") PWild)) (EBinOp "::" (ETuple (EVar "c") (EVar "scrut")) (EApp (EApp (EVar "flatMap") (EApp (EVar "armChildren") (EVar "c"))) (EVar "arms"))))
 (DFunDef false "scopedChildren" ((PVar "c") (PCon "CIf" (PVar "cond") (PVar "t") (PVar "e"))) (EApp (EApp (EVar "at") (EVar "c")) (EListLit (EVar "cond") (EVar "t") (EVar "e"))))
 (DFunDef false "scopedChildren" ((PVar "c") (PCon "CBinPrim" PWild (PVar "l") (PVar "r") PWild PWild)) (EApp (EApp (EVar "at") (EVar "c")) (EListLit (EVar "l") (EVar "r"))))
-(DFunDef false "scopedChildren" ((PVar "c") (PCon "CUnOp" PWild (PVar "x"))) (EListLit (ETuple (EVar "c") (EVar "x"))))
+(DFunDef false "scopedChildren" ((PVar "c") (PCon "CUnOp" PWild (PVar "x") PWild)) (EListLit (ETuple (EVar "c") (EVar "x"))))
 (DFunDef false "scopedChildren" ((PVar "c") (PCon "CTuple" (PVar "es"))) (EApp (EApp (EVar "at") (EVar "c")) (EVar "es")))
 (DFunDef false "scopedChildren" ((PVar "c") (PCon "CList" (PVar "es"))) (EApp (EApp (EVar "at") (EVar "c")) (EVar "es")))
 (DFunDef false "scopedChildren" ((PVar "c") (PCon "CRecord" PWild (PVar "fields"))) (EApp (EApp (EVar "at") (EVar "c")) (EApp (EApp (EVar "map") (EVar "fieldExpr")) (EVar "fields"))))
@@ -807,7 +807,7 @@ liftStmts lf s ((CSLet isRec pat e) :: rest) =
 (DFunDef false "liftIn" ((PVar "lf") (PVar "s") (PCon "CDecision" (PVar "scrut") (PVar "arms") (PVar "tree"))) (EApp (EApp (EApp (EVar "CDecision") (EApp (EApp (EApp (EVar "liftIn") (EVar "lf")) (EVar "s")) (EVar "scrut"))) (EApp (EApp (EVar "map") (EApp (EApp (EVar "liftArm") (EVar "lf")) (EVar "s"))) (EVar "arms"))) (EVar "tree")))
 (DFunDef false "liftIn" ((PVar "lf") (PVar "s") (PCon "CIf" (PVar "c") (PVar "t") (PVar "e"))) (EApp (EApp (EApp (EVar "CIf") (EApp (EApp (EApp (EVar "liftIn") (EVar "lf")) (EVar "s")) (EVar "c"))) (EApp (EApp (EApp (EVar "liftIn") (EVar "lf")) (EVar "s")) (EVar "t"))) (EApp (EApp (EApp (EVar "liftIn") (EVar "lf")) (EVar "s")) (EVar "e"))))
 (DFunDef false "liftIn" ((PVar "lf") (PVar "s") (PCon "CBinPrim" (PVar "op") (PVar "l") (PVar "r") (PVar "tag") (PVar "site"))) (EApp (EApp (EApp (EApp (EApp (EVar "CBinPrim") (EVar "op")) (EApp (EApp (EApp (EVar "liftIn") (EVar "lf")) (EVar "s")) (EVar "l"))) (EApp (EApp (EApp (EVar "liftIn") (EVar "lf")) (EVar "s")) (EVar "r"))) (EVar "tag")) (EVar "site")))
-(DFunDef false "liftIn" ((PVar "lf") (PVar "s") (PCon "CUnOp" (PVar "op") (PVar "x"))) (EApp (EApp (EVar "CUnOp") (EVar "op")) (EApp (EApp (EApp (EVar "liftIn") (EVar "lf")) (EVar "s")) (EVar "x"))))
+(DFunDef false "liftIn" ((PVar "lf") (PVar "s") (PCon "CUnOp" (PVar "op") (PVar "x") (PVar "loc"))) (EApp (EApp (EApp (EVar "CUnOp") (EVar "op")) (EApp (EApp (EApp (EVar "liftIn") (EVar "lf")) (EVar "s")) (EVar "x"))) (EVar "loc")))
 (DFunDef false "liftIn" ((PVar "lf") (PVar "s") (PCon "CTuple" (PVar "es"))) (EApp (EVar "CTuple") (EApp (EApp (EVar "map") (EApp (EApp (EVar "liftIn") (EVar "lf")) (EVar "s"))) (EVar "es"))))
 (DFunDef false "liftIn" ((PVar "lf") (PVar "s") (PCon "CList" (PVar "es"))) (EApp (EVar "CList") (EApp (EApp (EVar "map") (EApp (EApp (EVar "liftIn") (EVar "lf")) (EVar "s"))) (EVar "es"))))
 (DFunDef false "liftIn" ((PVar "lf") (PVar "s") (PCon "CRecord" (PVar "name") (PVar "fields"))) (EApp (EApp (EVar "CRecord") (EVar "name")) (EApp (EApp (EVar "map") (EApp (EApp (EVar "liftField") (EVar "lf")) (EVar "s"))) (EVar "fields"))))
@@ -922,7 +922,7 @@ liftStmts lf s ((CSLet isRec pat e) :: rest) =
 (DFunDef false "scopedChildren" ((PVar "c") (PCon "CDecision" (PVar "scrut") (PVar "arms") PWild)) (EBinOp "::" (ETuple (EVar "c") (EVar "scrut")) (EApp (EApp (EDictApp "flatMap") (EApp (EVar "armChildren") (EVar "c"))) (EVar "arms"))))
 (DFunDef false "scopedChildren" ((PVar "c") (PCon "CIf" (PVar "cond") (PVar "t") (PVar "e"))) (EApp (EApp (EVar "at") (EVar "c")) (EListLit (EVar "cond") (EVar "t") (EVar "e"))))
 (DFunDef false "scopedChildren" ((PVar "c") (PCon "CBinPrim" PWild (PVar "l") (PVar "r") PWild PWild)) (EApp (EApp (EVar "at") (EVar "c")) (EListLit (EVar "l") (EVar "r"))))
-(DFunDef false "scopedChildren" ((PVar "c") (PCon "CUnOp" PWild (PVar "x"))) (EListLit (ETuple (EVar "c") (EVar "x"))))
+(DFunDef false "scopedChildren" ((PVar "c") (PCon "CUnOp" PWild (PVar "x") PWild)) (EListLit (ETuple (EVar "c") (EVar "x"))))
 (DFunDef false "scopedChildren" ((PVar "c") (PCon "CTuple" (PVar "es"))) (EApp (EApp (EVar "at") (EVar "c")) (EVar "es")))
 (DFunDef false "scopedChildren" ((PVar "c") (PCon "CList" (PVar "es"))) (EApp (EApp (EVar "at") (EVar "c")) (EVar "es")))
 (DFunDef false "scopedChildren" ((PVar "c") (PCon "CRecord" PWild (PVar "fields"))) (EApp (EApp (EVar "at") (EVar "c")) (EApp (EApp (EMethodRef "map") (EVar "fieldExpr")) (EVar "fields"))))
@@ -1001,7 +1001,7 @@ liftStmts lf s ((CSLet isRec pat e) :: rest) =
 (DFunDef false "liftIn" ((PVar "lf") (PVar "s") (PCon "CDecision" (PVar "scrut") (PVar "arms") (PVar "tree"))) (EApp (EApp (EApp (EVar "CDecision") (EApp (EApp (EApp (EVar "liftIn") (EVar "lf")) (EVar "s")) (EVar "scrut"))) (EApp (EApp (EMethodRef "map") (EApp (EApp (EVar "liftArm") (EVar "lf")) (EVar "s"))) (EVar "arms"))) (EVar "tree")))
 (DFunDef false "liftIn" ((PVar "lf") (PVar "s") (PCon "CIf" (PVar "c") (PVar "t") (PVar "e"))) (EApp (EApp (EApp (EVar "CIf") (EApp (EApp (EApp (EVar "liftIn") (EVar "lf")) (EVar "s")) (EVar "c"))) (EApp (EApp (EApp (EVar "liftIn") (EVar "lf")) (EVar "s")) (EVar "t"))) (EApp (EApp (EApp (EVar "liftIn") (EVar "lf")) (EVar "s")) (EVar "e"))))
 (DFunDef false "liftIn" ((PVar "lf") (PVar "s") (PCon "CBinPrim" (PVar "op") (PVar "l") (PVar "r") (PVar "tag") (PVar "site"))) (EApp (EApp (EApp (EApp (EApp (EVar "CBinPrim") (EVar "op")) (EApp (EApp (EApp (EVar "liftIn") (EVar "lf")) (EVar "s")) (EVar "l"))) (EApp (EApp (EApp (EVar "liftIn") (EVar "lf")) (EVar "s")) (EVar "r"))) (EVar "tag")) (EVar "site")))
-(DFunDef false "liftIn" ((PVar "lf") (PVar "s") (PCon "CUnOp" (PVar "op") (PVar "x"))) (EApp (EApp (EVar "CUnOp") (EVar "op")) (EApp (EApp (EApp (EVar "liftIn") (EVar "lf")) (EVar "s")) (EVar "x"))))
+(DFunDef false "liftIn" ((PVar "lf") (PVar "s") (PCon "CUnOp" (PVar "op") (PVar "x") (PVar "loc"))) (EApp (EApp (EApp (EVar "CUnOp") (EVar "op")) (EApp (EApp (EApp (EVar "liftIn") (EVar "lf")) (EVar "s")) (EVar "x"))) (EVar "loc")))
 (DFunDef false "liftIn" ((PVar "lf") (PVar "s") (PCon "CTuple" (PVar "es"))) (EApp (EVar "CTuple") (EApp (EApp (EMethodRef "map") (EApp (EApp (EVar "liftIn") (EVar "lf")) (EVar "s"))) (EVar "es"))))
 (DFunDef false "liftIn" ((PVar "lf") (PVar "s") (PCon "CList" (PVar "es"))) (EApp (EVar "CList") (EApp (EApp (EMethodRef "map") (EApp (EApp (EVar "liftIn") (EVar "lf")) (EVar "s"))) (EVar "es"))))
 (DFunDef false "liftIn" ((PVar "lf") (PVar "s") (PCon "CRecord" (PVar "name") (PVar "fields"))) (EApp (EApp (EVar "CRecord") (EVar "name")) (EApp (EApp (EMethodRef "map") (EApp (EApp (EVar "liftField") (EVar "lf")) (EVar "s"))) (EVar "fields"))))

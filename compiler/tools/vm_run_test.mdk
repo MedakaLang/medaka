@@ -544,3 +544,27 @@ test "VM source-site literals do not capture user bindings" = expectAll [
   ],
   runCase "__site__ s x y = x + y\nmain = __site__ \"fish\" 2 3\n" ["5\n"],
 ]
+
+test "unary traps name the operator after evaluating their operands" = expectAll
+  [
+    locatedTrapCase
+      "main = -(-4611686018427387904)\n"
+      1
+      7
+      "[E-INT-OVERFLOW]: -(-4611686018427387904) overflows Int",
+    locatedTrapCase "main = -(1 / 0)\n" 1 9 "[E-DIV-ZERO]: division by zero",
+    locatedTrapCase
+      "neg : Int -> Int\nneg value = -value\nmain = neg (-4611686018427387904)\n"
+      2
+      12
+      "[E-INT-OVERFLOW]: -(-4611686018427387904) overflows Int",
+  ]
+
+test "unary location metadata preserves successful numeric operations" = expectAll
+  [
+    runCase "main = -(1 + 2)\n" ["-3\n"],
+    runCase "main = -(-7)\n" ["7\n"],
+    runCase "main = -(1.5 + 2.5)\n" ["-4.0\n"],
+    runCase "main = (-1.5, -7)\n" ["(-1.5, -7)\n"],
+    runCase "main = -(-4611686018427387903)\n" ["4611686018427387903\n"],
+  ]

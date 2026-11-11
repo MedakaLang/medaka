@@ -322,7 +322,7 @@ dExpr _ acc (CLit (LChar _)) = noteUse acc UseStr
 dExpr sc acc (CLam pats b) = dExpr (bindIn sc pats) acc b
 dExpr sc acc (CBinPrim op l r tag _) =
   dExpr sc (dExpr sc (noteBinop (noteTag acc tag) op) l) r
-dExpr sc acc (CUnOp _ x) = dExpr sc acc x
+dExpr sc acc (CUnOp _ x _) = dExpr sc acc x
 dExpr sc acc (CIf c t f) = dExpr sc (dExpr sc (dExpr sc acc c) t) f
 dExpr sc acc (CLet r pat a b) =
   let inner = bindIn sc [pat]
@@ -439,7 +439,7 @@ exprUsesStr facts (app@(CApp _ _ _)) =
 exprUsesStr facts (CLam _ b) = exprUsesStr facts b
 exprUsesStr facts (CBinPrim _ l r _ _) =
   exprUsesStr facts l || exprUsesStr facts r
-exprUsesStr facts (CUnOp _ x) = exprUsesStr facts x
+exprUsesStr facts (CUnOp _ x _) = exprUsesStr facts x
 exprUsesStr facts (CIf c t f) =
   exprUsesStr facts c || exprUsesStr facts t || exprUsesStr facts f
 exprUsesStr facts (CLet _ _ a b) = exprUsesStr facts a || exprUsesStr facts b
@@ -526,7 +526,7 @@ exprUsesClosures fnNames ctorArs locals0 app0 = go locals0 app0
     go _locals (CLit _) = False
     go locals (CStatic e) = go locals e
     go locals (CBinPrim _ l r _ _) = go locals l || go locals r
-    go locals (CUnOp _ x) = go locals x
+    go locals (CUnOp _ x _) = go locals x
     go locals (CIf c t f) = go locals c || go locals t || go locals f
     go locals (CLet _ pat a b) =
       go locals a || go (envExtendUnstamped (CW.patBinders pat) locals) b
@@ -599,7 +599,7 @@ exprHasDecision (CIf c t f) =
   exprHasDecision c || exprHasDecision t || exprHasDecision f
 exprHasDecision (CLet _ _ a b) = exprHasDecision a || exprHasDecision b
 exprHasDecision (CBinPrim _ a b _ _) = exprHasDecision a || exprHasDecision b
-exprHasDecision (CUnOp _ a) = exprHasDecision a
+exprHasDecision (CUnOp _ a _) = exprHasDecision a
 exprHasDecision (CStatic a) = exprHasDecision a
 exprHasDecision (CApp f args _) =
   exprHasDecision f || anyList exprHasDecision args
@@ -862,7 +862,7 @@ cexprStamp prog env (CBinPrim op l r tag _) =
     arithStamp prog env tag l r
   else
     appendStamp (cexprStamp prog env l) (cexprStamp prog env r)
-cexprStamp prog env (CUnOp "-" x) = cexprStamp prog env x
+cexprStamp prog env (CUnOp "-" x _) = cexprStamp prog env x
 cexprStamp prog env (CIf _ t f) =
   stampOrElse (cexprStamp prog env t) (cexprStamp prog env f)
 cexprStamp prog env (CLet _ pat _ b) = cexprStamp prog (envBindPat pat env) b
@@ -886,7 +886,7 @@ cexprStamp prog _ (CFieldAccess _ _ recName ord) =
   else
     RTValue
 -- These nodes state no scalar type.
-cexprStamp _ _ (CUnOp _ _ | CLam _ _ | CTuple _ | CList _ | CArray _ | CRecord _ _ | CRecordUpdate _ _ _ | CVariantUpdate _ _ _ | CRangeList _ _ _ | CRangeArray _ _ _ | CMethod _ _ | CDict _ _) =
+cexprStamp _ _ (CUnOp _ _ _ | CLam _ _ | CTuple _ | CList _ | CArray _ | CRecord _ _ | CRecordUpdate _ _ _ | CVariantUpdate _ _ _ | CRangeList _ _ _ | CRangeArray _ _ _ | CMethod _ _ | CDict _ _) =
   RTValue
 
 -- `++` appends two Strings or two Lists.  Where neither operand states which,
@@ -1467,7 +1467,7 @@ hExpr ctx refMode str acc0 env0 ex0 = go acc0 env0 ex0
         else
           acc
       go (go acc env l) env r
-    go acc env (CUnOp "-" x) =
+    go acc env (CUnOp "-" x _) =
       let acc =
         if refMode && cexprStamp ctx env x == RTFloat then
           acc
@@ -1547,7 +1547,7 @@ hExpr ctx refMode str acc0 env0 ex0 = go acc0 env0 ex0
       fold (a (CField _ _ e) => go a env e) (go acc env x) fs
     go acc env (CVariantUpdate _ x fs) =
       fold (a (CField _ _ e) => go a env e) (go acc env x) fs
-    go acc env (CUnOp _ x) = go acc env x
+    go acc env (CUnOp _ x _) = go acc env x
     go acc env (CStatic e) = go acc env e
     go acc _ (CLit _ | CMethod _ _ | CDict _ _) = acc
 
@@ -2305,7 +2305,7 @@ intHelperManifest used =
     (traps ++ (if isEmptyL arith then [] else ["mdk_write_err_loc"]))
 
 intOpFunc : String -> (String, Int)
-intOpFunc "neg" = ("mdk_int_neg", 1)
+intOpFunc "neg" = ("mdk_int_neg", 2)
 intOpFunc op = ("mdk_int_" ++ op, 3)
 
 -- Counts include signatures, locals and instructions, so repeated uses cannot
@@ -2992,7 +2992,7 @@ exprHasFallthrough (CStatic e) = exprHasFallthrough e
 exprHasFallthrough (CBlock stmts) = anyList stmtHasFallthrough stmts
 exprHasFallthrough (CDecision scrut arms _) =
   exprHasFallthrough scrut || anyList (a => exprHasFallthrough (armBody a)) arms
-exprHasFallthrough (CLit _ | CLam _ _ | CMatch _ _ | CBinPrim _ _ _ _ _ | CUnOp _ _ | CTuple _ | CList _ | CRecord _ _ | CFieldAccess _ _ _ _ | CRecordUpdate _ _ _ | CVariantUpdate _ _ _ | CArray _ | CRangeList _ _ _ | CRangeArray _ _ _ | CMethod _ _ | CDict _ _) =
+exprHasFallthrough (CLit _ | CLam _ _ | CMatch _ _ | CBinPrim _ _ _ _ _ | CUnOp _ _ _ | CTuple _ | CList _ | CRecord _ _ | CFieldAccess _ _ _ _ | CRecordUpdate _ _ _ | CVariantUpdate _ _ _ | CArray _ | CRangeList _ _ _ | CRangeArray _ _ _ | CMethod _ _ | CDict _ _) =
   False
 
 stmtHasFallthrough : CStmt -> Bool

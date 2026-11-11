@@ -39,6 +39,10 @@ scalarHead RTValue = None
 export
 operandHead : EmitState -> FramedNode -> Option String
 operandHead state node = match node.source
+  CBinPrim ("+" | "-" | "*" | "/" | "%") _ _ tag _ if tag /= "" => Some tag
+  CUnOp "-" _ _ => match node.children
+    [(UnaryOperand, value)] => operandHead state value
+    _ => None
   CVar _ _ => match node.reads
     [read] => do
       (owner, ordinal) <- (read : FrameRead).binder

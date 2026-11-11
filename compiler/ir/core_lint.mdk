@@ -149,7 +149,7 @@ scopeFaults g s (CDecision scrut arms _) =
   scopeFaults g s scrut ++ flatMap (armFaults g s) arms
 scopeFaults g s (CIf c t e) = flatMap (scopeFaults g s) [c, t, e]
 scopeFaults g s (CBinPrim _ l r _ _) = flatMap (scopeFaults g s) [l, r]
-scopeFaults g s (CUnOp _ x) = scopeFaults g s x
+scopeFaults g s (CUnOp _ x _) = scopeFaults g s x
 scopeFaults g s (CTuple es) = flatMap (scopeFaults g s) es
 scopeFaults g s (CList es) = flatMap (scopeFaults g s) es
 scopeFaults g s (CRecord _ fields) = flatMap (fieldFaults g s) fields
