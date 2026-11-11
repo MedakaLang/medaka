@@ -1369,7 +1369,7 @@ runTargetGate jsonMode rel target pathMap mods analysis =
         True => runAbortJson (map rel (foldTargetDiags target src ds []))
         False => runAbort (joinNl (map (ppTargetDiag target src) ds))
 
--- ── `run`'s pre-positional flags: ONE roster (#4058) ─────────────────────────
+-- ── `run`'s pre-positional flags: ONE roster ─────────────────────────────────
 -- Every reader of `run`'s prefix (`runArgvFilter`, `runTargetGo`, `runFlagGiven`)
 -- goes through `runPreHead`, so a flag is spelled here and nowhere else. An
 -- entry is (name, takes a value): a valued flag is spelled `NAME VALUE` or

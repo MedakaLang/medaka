@@ -327,7 +327,7 @@ textPhysicalRow dir backend = match boundedVerb "env" [
     expectEqual True (S.contains "E-PHYS-SHAPE" err),
   ]
 
--- #2373: `MEDAKA_PERF=1` on `check --json` writes its [perf] rows to stderr,
+-- `MEDAKA_PERF=1` on `check --json` writes its [perf] rows to stderr,
 -- and stdout stays exactly the envelope the clean golden pins.
 test "2373/check-json-perf: MEDAKA_PERF=1 writes [perf] rows to stderr, stdout unchanged" =
   let file = "\{corpus ()}/clean.mdk"

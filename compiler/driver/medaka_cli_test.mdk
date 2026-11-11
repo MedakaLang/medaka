@@ -1,7 +1,7 @@
-{- | Pin of `run`'s pre-positional flag prefix (issue #4058): the behaviour of
+{- | Pin of `run`'s pre-positional flag prefix: the observable behaviour of
    `runArgvFilter`, `runTargetFlag`, `runTargetGo` and `runFlagGiven` over a
-   matrix of argv shapes, as the build stood before the flag roster was made
-   one value. This sibling sees medaka_cli.mdk's private names. -}
+   matrix of argv shapes, all read through the one flag roster (`runPreFlags`).
+   This sibling sees medaka_cli.mdk's private names. -}
 
 import test.{expectAll, expectEqual, expectTrue, expectFalse}
 import driver.medaka_cli.{
