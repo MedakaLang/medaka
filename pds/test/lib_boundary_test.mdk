@@ -283,14 +283,26 @@ effectScan _ [] _ _ _ = []
 effectScan path (line :: rest) collecting sig first =
   if opensExport line then
     effectScan path rest True "" True
-  else if not collecting then
-    effectScan path rest False sig first
-  else if not first && not (isIndented line) then
+  else if collecting && not first && not (isIndented line) then
+    -- The column-0 line that closes a block is examined as its own line, so
+    -- a one-line `export type` right after a signature is not swallowed.
     let closed =
       if not (isEmpty (forbiddenLabels sig)) then ["\{path}: \{sig}"] else []
-    closed ++ effectScan path rest False "" False
-  else
+    closed ++ effectScan path (line :: rest) False "" False
+  else if collecting then
     effectScan path rest True "\{sig} \{line}" False
+  else if isOneLineExportType line then
+    let hit =
+      if not (isEmpty (forbiddenLabels line)) then ["\{path}: \{line}"] else []
+    hit ++ effectScan path rest False "" False
+  else
+    effectScan path rest False sig first
+
+-- | Whether `line` is a one-line `export type` alias. Its row sits on that
+-- line, so it is graded as a whole rather than as a block.
+isOneLineExportType : String -> Bool
+isOneLineExportType line =
+  startsWith "export type " line || startsWith "public export type " line
 
 {- | One violation line per export that carries no explicit type signature.
 
@@ -873,6 +885,19 @@ test "mutation control: an injected effect-bearing export is caught" =
   expectFindings
     "injected effect-bearing export"
     (sweep (overFiles effectExportHits) (injected (repoPath ()) effectProbe))
+
+-- A one-line `export type` alias carries its row with no `export` block
+-- around it, so the block scan never sees the row.
+aliasProbe : List String
+aliasProbe = [
+  "",
+  "export type BoundaryAliasForTest = Int -> <FileRead> Int",
+]
+
+test "mutation control: a one-line export type alias naming a host label is caught" =
+  expectFindings
+    "injected one-line export type alias naming FileRead"
+    (sweep (overFiles effectExportHits) (injected (repoPath ()) aliasProbe))
 
 -- A host label beside the core's own labels, in a row that also carries a
 -- set-valued parameter: the core labels do not launder the host one.
