@@ -660,6 +660,11 @@ inlang-driver-diagnostics-test:
 inlang-driver-profile-select-test:
 	./medaka test --native compiler/driver/profile_select_test.mdk
 
+## The pin of `run`'s pre-positional flag prefix (#4058). A sibling of
+## medaka_cli.mdk, which no entry imports ([W-MODULE-BLIND]).
+inlang-driver-medaka-cli-test:
+	./medaka test compiler/driver/medaka_cli_test.mdk
+
 ## compiler/frontend/resolve.mdk carries its own `test "…"` block
 ## (the did-you-mean pool memo's once-per-Env discipline, #2800): the
 ## module's TYPES are checked on every build via the live pipeline's

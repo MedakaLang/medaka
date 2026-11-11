@@ -1,0 +1,83 @@
+{- | Pin of `run`'s pre-positional flag prefix (issue #4058): the behaviour of
+   `runArgvFilter`, `runTargetFlag`, `runTargetGo` and `runFlagGiven` over a
+   matrix of argv shapes, as the build stood before the flag roster was made
+   one value. This sibling sees medaka_cli.mdk's private names. -}
+
+import test.{expectAll, expectEqual, expectTrue, expectFalse}
+import driver.medaka_cli.{
+  runArgvFilter, runTargetFlag, runTargetGo, runFlagGiven
+}
+
+test "run's argv filter drops the pre-positional flags and stops at the entry file" = expectAll
+  [
+    expectEqual [] (runArgvFilter []),
+    expectEqual [] (runArgvFilter ["--json"]),
+    expectEqual ["f.mdk"] (runArgvFilter ["--json", "f.mdk"]),
+    expectEqual
+      ["f.mdk", "--json"]
+      (runArgvFilter [
+        "--release", "--allow-internal", "--types", "f.mdk", "--json"
+      ]),
+    expectEqual ["f.mdk"] (runArgvFilter ["--target", "x", "f.mdk"]),
+    expectEqual ["f.mdk"] (runArgvFilter ["--target=x", "f.mdk"]),
+    expectEqual ["--target"] (runArgvFilter ["--target"]),
+    expectEqual ["f.mdk"] (runArgvFilter ["--target", "--json", "f.mdk"]),
+    expectEqual ["--bogus", "f.mdk"] (runArgvFilter ["--bogus", "f.mdk"]),
+    expectEqual
+      ["--bogus", "f.mdk"]
+      (runArgvFilter ["--json", "--bogus", "f.mdk"]),
+    expectEqual ["f.mdk", "--json"] (runArgvFilter ["f.mdk", "--json"]),
+    expectEqual ["--json=1", "f.mdk"] (runArgvFilter ["--json=1", "f.mdk"]),
+    expectEqual ["--targetx", "f.mdk"] (runArgvFilter ["--targetx", "f.mdk"]),
+    expectEqual [] (runArgvFilter ["--target="]),
+    expectEqual
+      ["f"]
+      (runArgvFilter ["--target", "a", "--target=b", "--release", "f"]),
+  ]
+
+test "run's --target is the last value in the pre-positional prefix" = expectAll
+  [
+    expectEqual None (runTargetFlag []),
+    expectEqual None (runTargetFlag ["f.mdk"]),
+    expectEqual (Some "x") (runTargetFlag ["--target", "x", "f.mdk"]),
+    expectEqual (Some "x") (runTargetFlag ["--target=x", "f.mdk"]),
+    expectEqual (Some "b") (runTargetFlag ["--target", "a", "--target=b", "f"]),
+    expectEqual (Some "a") (runTargetFlag ["--target=b", "--target", "a", "f"]),
+    expectEqual None (runTargetFlag ["--target"]),
+    expectEqual (Some "--json") (runTargetFlag ["--target", "--json", "f"]),
+    expectEqual
+      (Some "x")
+      (runTargetFlag ["--json", "--target", "x", "--release", "f"]),
+    expectEqual (Some "") (runTargetFlag ["--target=", "f"]),
+    expectEqual None (runTargetFlag ["--bogus", "--target", "x"]),
+    expectEqual
+      (Some "x")
+      (runTargetFlag ["--target", "x", "--bogus", "--target", "y"]),
+    expectEqual None (runTargetFlag ["f.mdk", "--target", "x"]),
+    expectEqual (Some "keep") (runTargetGo (Some "keep") ["--json", "f"]),
+    expectEqual (Some "keep") (runTargetGo (Some "keep") ["--target"]),
+    expectEqual (Some "x") (runTargetGo (Some "keep") ["--target", "x"]),
+  ]
+
+test "run's flag probe finds a bare switch in the pre-positional prefix" = expectAll
+  [
+    expectTrue (runFlagGiven "--json" ["--json", "f"]),
+    expectTrue (runFlagGiven "--json" ["--json"]),
+    expectTrue (runFlagGiven "--json" ["--release", "--json", "f"]),
+    expectTrue (runFlagGiven "--json" ["--target", "x", "--json", "f"]),
+    expectTrue (runFlagGiven "--allow-internal" ["--allow-internal", "f"]),
+    expectTrue (runFlagGiven "--types" ["--json", "--types"]),
+  ]
+
+test "run's flag probe ignores a flag after the entry file, a value, or an unknown token" = expectAll
+  [
+    expectFalse (runFlagGiven "--json" []),
+    expectFalse (runFlagGiven "--json" ["f", "--json"]),
+    expectFalse (runFlagGiven "--json" ["--target", "--json", "f"]),
+    expectFalse (runFlagGiven "--json" ["--target=--json", "f"]),
+    expectFalse (runFlagGiven "--json" ["--json=1", "f"]),
+    expectFalse (runFlagGiven "--json" ["--bogus", "--json", "f"]),
+    expectFalse (runFlagGiven "--json" ["--target"]),
+    expectFalse (runFlagGiven "--target" ["--target", "x"]),
+    expectFalse (runFlagGiven "--foo" ["--foo", "f"]),
+  ]
