@@ -106,7 +106,7 @@ Known multi-consumer dirs:
 - `test/eval_modules_fixtures/*/` → the `eval_modules_main` **and**
   `core_ir_modules_main` oracles of `diff_compiler_eval` (a P0 shipped "green"
   having run only the first, back when these were two separate scripts)
-- `test/wasm/fixtures/` → **four** consumers (`diff_wasm.sh`, `diff_compiler_engines.sh`,
+- `test/wasm/fixtures/` → **four** consumers (`diff_wasm.sh`, `lib_engines_differential.sh`,
   `tmc_census.sh`, and the keys of `test/engine_divergence.txt`)
 
 ---
@@ -134,7 +134,7 @@ it. Verify the shard actually ran what you think — `[L-PREFLIGHT-IS-FILTER]` c
 | `selfcompile_fixpoint.sh` | Emitter self-compile fixpoint — **THE decisive gate for any compiler-source change** |
 | `typecheck_compiler_source.sh` | Strict-typechecks the WHOLE compiler source. **The bootstrap emit path does NOT gate on type errors** — an ill-typed compiler builds green without this |
 | `diff_compiler_run_check_agreement_test.mdk` | `run` stdout == built-binary stdout, and a rejection must be a **diagnostic, not a panic** |
-| `diff_compiler_engines.sh` | The 3-engine differential: eval == native == wasm on the SAME programs |
+| `lib_engines_differential.sh` | The 3-engine differential: eval == native == wasm on the SAME programs |
 | `diff_compiler_perf_scaling.sh` | The O(n²) detector — grades **allocation** growth, not wall-clock |
 | `diff_compiler_capability_matrix.sh` | Every extern in `stdlib/runtime.mdk` vs what each engine implements. **Its absence let 37 externs drift for six weeks** |
 | `diff_compiler_shadow_semantics_test.mdk` | Pins every shadow cell, **including the KNOWN-BAD ones** |

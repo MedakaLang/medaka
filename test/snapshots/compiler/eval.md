@@ -4940,7 +4940,7 @@ resolveMembers (UseAlias _ a) (ModExports exports _) =
 -- rule `frontend/visibility.expandMemberNames` states and applies at the scope layer,
 -- and `types/private_mangle.ctorMemberEntry` applies at the symbol layer.  This
 -- is the third realization of that one rule, one per engine family; the three are
--- diffed by `test/diff_compiler_engines.sh`.
+-- diffed by `test/lib_engines_differential.sh`.
 --
 -- An index MISS keeps the plain origin→local bind, which is the pre-A-2.7 meaning
 -- of every member and still the right answer for `import m.{C(..)}` where `C` is

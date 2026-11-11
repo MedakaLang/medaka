@@ -15,7 +15,7 @@
 --
 -- ⚠️ COUNTERFACTUAL, measured on a MEDAKA_STRICT=1 binary built from pristine
 -- `main` `ae39ec41` (which IS "A-2.7 removed" — this branch has merged everything
--- else in `main`): RED.  `diff_compiler_engines.sh` reported `REGRESS
+-- else in `main`): RED.  `lib_engines_differential.sh` reported `REGRESS
 -- llvmM/ctor_scope_type_member_per_module`, eval `E-NONEXHAUSTIVE-MATCH` against a
 -- native arm printing the correct `7|6|11`.
 --

@@ -143,9 +143,23 @@ freeVarsList b (e :: rest) = freeVarsIn b e ++ freeVarsList b rest
 export
 freeVarsArms : OrdMap Unit -> List CArm -> List String
 freeVarsArms _ [] = []
-freeVarsArms b ((CArm pat _ body) :: rest) =
-  freeVarsIn (omFromNames (patBinders pat) b) body ++ freeVarsArms b rest
-freeVarsArms b ((CArmAlt _ _ _) :: rest) = freeVarsArms b rest
+freeVarsArms b ((CArm pat guards body) :: rest) =
+  let (gfree, b2) = freeVarsGuards (omFromNames (patBinders pat) b) guards
+  gfree ++ freeVarsIn b2 body ++ freeVarsArms b rest
+freeVarsArms b ((CArmAlt pat guards _) :: rest) =
+  fst (freeVarsGuards (omFromNames (patBinders pat) b) guards)
+    ++ freeVarsArms b rest
+
+-- Free variables of a guard chain plus the binder set it leaves for the arm body:
+-- a `CGBind` pattern binds only the later guards and the body.
+freeVarsGuards : OrdMap Unit -> List CGuard -> (List String, OrdMap Unit)
+freeVarsGuards b [] = ([], b)
+freeVarsGuards b ((CGBool g) :: rest) =
+  let (fs, b2) = freeVarsGuards b rest
+  (freeVarsIn b g ++ fs, b2)
+freeVarsGuards b ((CGBind p e) :: rest) =
+  let (fs, b2) = freeVarsGuards (omFromNames (patBinders p) b) rest
+  (freeVarsIn b e ++ fs, b2)
 
 export
 freeVarsStmts : OrdMap Unit -> List CStmt -> List String

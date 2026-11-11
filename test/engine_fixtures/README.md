@@ -4,7 +4,7 @@
 
 ## Why this corpus exists (issue #530, arc #711)
 
-`diff_compiler_engines.sh` runs the **3-engine differential**: `eval == native ==
+`lib_engines_differential.sh` runs the **3-engine differential**: `eval == native ==
 wasm` on the same program, diffed **against each other** — *"No golden file mediates
 anything"* (that gate's header). Its corpus was the union of the four EMITTER
 corpora (`llvm_fixtures{,_typed}`, `wasm/fixtures{,_typed}`). Every one of those four
@@ -20,7 +20,7 @@ is the shared-corpus trap in its load-bearing form — and it is exactly why the
 **Float totalOrder wasm arm** (#360/#530) was verified but could not be gate-pinned.
 
 `test/engine_fixtures/` breaks the deadlock: it is wired into
-`diff_compiler_engines.sh`'s `CORPUS` union **and consumed by nothing prelude-free**.
+`lib_engines_differential.sh`'s `CORPUS` union **and consumed by nothing prelude-free**.
 A fixture here runs through all three shipping engines with the **full prelude**, and
 nothing bare ever reads it.
 

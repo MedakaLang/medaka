@@ -1,0 +1,33 @@
+-- DICT-SEMANTICS §3 (`inst` + nested `requires`) / W1-W2 (decidability): a
+-- GROUND instance-context chain must be discharged to its base case at depth
+-- 100. A depth-34 fixture covers the lower cliff; this one covers the upper end.
+--
+-- SPEC ANSWER (hand-derived from §3, NOT captured). `deepv` is `tagOf` applied
+-- to 100 nested `Wrap`s around `5 : Int`. Each layer selects `impl Tag (Wrap a)`
+-- and discharges `requires Tag a` against the layer below; the bottom is the
+-- base case `Tag Int`. The result is 100 copies of `"w"` then `"int"`:
+--   w x100 followed by int
+-- `main` prints the sentinel `ALIVE` first, so the pinned stdout is two lines.
+-- ACCEPT on check, run AND build, with run's stdout, the shipped binary's stdout
+-- and the pinned value all byte-identical (`ALL_EXACT`).
+
+-- Two `impl Tag` blocks of one interface in one flat file, declared recursive
+-- impl first and base case last, so a search that terminates on declaration
+-- position rather than structure is exposed. §3 order-freedom: the value must
+-- not move.
+data Wrap a = Wrap a
+
+interface Tag t where
+  tagOf : t -> String
+
+impl Tag Int where
+  tagOf _ = "int"
+
+impl Tag (Wrap a) requires Tag a where
+  tagOf (Wrap x) = "w\{tagOf x}"
+
+deepv = tagOf (Wrap (Wrap (Wrap (Wrap (Wrap (Wrap (Wrap (Wrap (Wrap (Wrap (Wrap (Wrap (Wrap (Wrap (Wrap (Wrap (Wrap (Wrap (Wrap (Wrap (Wrap (Wrap (Wrap (Wrap (Wrap (Wrap (Wrap (Wrap (Wrap (Wrap (Wrap (Wrap (Wrap (Wrap (Wrap (Wrap (Wrap (Wrap (Wrap (Wrap (Wrap (Wrap (Wrap (Wrap (Wrap (Wrap (Wrap (Wrap (Wrap (Wrap (Wrap (Wrap (Wrap (Wrap (Wrap (Wrap (Wrap (Wrap (Wrap (Wrap (Wrap (Wrap (Wrap (Wrap (Wrap (Wrap (Wrap (Wrap (Wrap (Wrap (Wrap (Wrap (Wrap (Wrap (Wrap (Wrap (Wrap (Wrap (Wrap (Wrap (Wrap (Wrap (Wrap (Wrap (Wrap (Wrap (Wrap (Wrap (Wrap (Wrap (Wrap (Wrap (Wrap (Wrap (Wrap (Wrap (Wrap (Wrap (Wrap (Wrap (5)))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))
+
+main =
+  let _ = println "ALIVE"
+  println deepv

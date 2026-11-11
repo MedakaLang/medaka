@@ -15,7 +15,7 @@
 -- ⚠️ EVAL IS A KNOWN-WRONG ORACLE FOR THE LAYOUT HALF, in the reassuring direction
 -- — the interpreter resolves fields by NAME at run time — so the golden is
 -- hand-derived and the cell is graded on the EXECUTED NATIVE (and WasmGC) BINARY by
--- `diff_compiler_engines.sh`'s module arm.
+-- `lib_engines_differential.sh`'s module arm.
 --
 -- 🚨 WHICH MECHANISM EACH HALF GRADES, DERIVED FROM THE TYPED CORE IR.
 -- `core_ir_typed_modules_dump_main.mdk` over this fixture prints:

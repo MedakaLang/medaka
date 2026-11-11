@@ -20,7 +20,7 @@
 --     exit 1
 -- while `medaka run entry.mdk` prints `5` / `3` at exit 0.  So only an arm that
 -- GRADES THE BUILD can see this — which is why the fixture lives in a corpus
--- `diff_compiler_engines.sh` reads.
+-- `lib_engines_differential.sh` reads.
 --
 -- ⚠️ THE SECOND ASSERTION IS THE BYSTANDER, and it is about the OPPOSITE direction.
 -- The cheap way to make a `(..)` member on a ctor bind something is to hand it every

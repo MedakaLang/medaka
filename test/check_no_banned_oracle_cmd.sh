@@ -11,7 +11,7 @@
 # moment a reader is most likely to obey, right after a gate failed.
 #
 # ⭐ THE REASON THIS IS A GATE AND NOT A SWEEP. #478 fixed 52 scripts and MISSED two —
-# `diff_compiler_engines.sh` (the 3-engine differential, on the CI critical path) and
+# `lib_engines_differential.sh` (the 3-engine differential, on the CI critical path) and
 # `fuzz_diff.sh` — because #478 scoped itself with a grep keyed on a fixed English phrase
 # ("build oracles first: ..."), and those two worded the same hazard differently. The fix
 # was 52/52 complete against a set that was itself wrong. A SWEEP'S SCOPE IS AN ENCODED

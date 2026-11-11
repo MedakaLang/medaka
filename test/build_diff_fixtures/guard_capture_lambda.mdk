@@ -1,0 +1,52 @@
+-- Guard-only capture inside lambdas: each lambda reads its enclosing variable
+-- only in a match guard. A free-variable walk that skips guards drops the
+-- capture, and build then panics with `unbound variable`.
+
+findFirst : (a -> Option b) -> List a -> Option b
+findFirst _ [] = None
+findFirst f (x :: rest) = match f x
+  Some y => Some y
+  None => findFirst f rest
+
+-- Case 1: flatMap lambda, captured `k` read only in the guard.
+pick : Int -> List (Option Int) -> List Int
+pick k xs =
+  flatMap
+    (o => match o
+      Some n if n == k => [n]
+      _ => [])
+    xs
+
+-- Case 2: findFirst lambda, captured `k` read only in the guard.
+findHit : Int -> List (Int, String) -> Option Int
+findHit k xs =
+  findFirst
+    (p => match p
+      (n, _) if n == k => Some n
+      _ => None)
+    xs
+
+firstHit : Int -> List (Int, String) -> Int
+firstHit k xs = optionOr 0 (findHit k xs)
+
+hitOf : Option Int -> List (Int, String) -> Int
+hitOf o xs = match o
+  Some k => firstHit k xs
+  None => 0
+
+-- Case 3: fold lambda, captured `c` read only in the guard.
+sumOthers : Int -> List (Option Int) -> Int
+sumOthers c xs =
+  fold
+    (s o => match o
+      Some d if d /= c => s + d
+      _ => s)
+    0
+    xs
+
+main : <IO> Unit
+main =
+  println
+    (hitOf (Some 2) [(1, "a"), (2, "b")]
+      :: sumOthers 2 [Some 1, Some 2, None, Some 3]
+      :: pick 2 [Some 1, Some 2, None])

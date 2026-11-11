@@ -36,7 +36,7 @@ test_eval_internal_prims_ported.mdk"
 
 # ── KNOWN FAILURES ───────────────────────────────────────────────────────────
 # These files fail on REAL INTERPRETER BUGS, not test rot. They are recorded here
-# rather than skipped, following the same model as diff_compiler_engines.sh's
+# rather than skipped, following the same model as lib_engines_differential.sh's
 # ledger and the extern catalog's NotProvided rows (and rustc's tests/crashes): each entry
 # asserts the CURRENT, WRONG behavior, so that
 #   (a) the bug cannot get any worse silently, and

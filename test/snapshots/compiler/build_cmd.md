@@ -1,5 +1,5 @@
 # META
-source_lines=2794
+source_lines=2783
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/driver/build_cmd.mdk — `medaka build`, self-hosted
@@ -1055,21 +1055,23 @@ detectGCBare cc tmpDir =
       Ok (0, _, _) => Some ([], ["-lgc"])
       _ => None
 
+-- The one platform probe for this file: is the host Darwin? A probe that
+-- cannot run, or exits non-zero, answers no (fail-open-by-design), so every
+-- caller takes the Linux/GNU default. Re-probed per call, never a load-time value.
+onDarwin : Unit -> <IO> Bool
+onDarwin _ = match runCommand "uname" ["-s"]
+  Ok (0, out, _) => trimAscii out == "Darwin"
+  _ => False
+
 -- Single platform-aware message for every detectGC failure (issue #2514) —
 -- called from all three `None => buildErr …` sites so the three copies —
 -- otherwise identical, macOS-only-advice literal strings even on Linux —
--- can't drift again. Same `uname -s` idiom as gcSectionsLinkFlag/
--- clangMissingError above.
+-- can't drift again.
 libgcMissingError : Unit -> <IO> String
-libgcMissingError _ = match runCommand "uname" ["-s"]
-  -- fail-open-by-design: an unreadable/absent `uname` falls open to the
-  -- Linux/GNU-flavored advice below, the same default the `_` arm gives.
-  Ok (0, out, _) =>
-    if trimAscii out == "Darwin" then
-      "error: libgc not found; install it with `brew install bdw-gc` or set GC_PREFIX to its prefix"
-    else
-      "error: libgc not found; install it with `apt install libgc-dev` or set GC_PREFIX to its prefix"
-  _ =>
+libgcMissingError _ =
+  if onDarwin () then
+    "error: libgc not found; install it with `brew install bdw-gc` or set GC_PREFIX to its prefix"
+  else
     "error: libgc not found; install it with `apt install libgc-dev` or set GC_PREFIX to its prefix"
 
 -- ---- section-level dead-code-elim flags (issue #120) ----
@@ -1087,17 +1089,13 @@ gcSectionsCflags = ["-ffunction-sections", "-fdata-sections"]
 
 -- The matching LINKER flag differs by platform: GNU ld/gold/lld (Linux) take
 -- `--gc-sections`; macOS's ld64 has no such flag and uses `-dead_strip`
--- instead. Detected via `uname -s` (rather than hardcoded) so this stays
+-- instead. Detected via onDarwin (rather than hardcoded) so this stays
 -- correct on the Mac smoke-test machine — the AGENTS.md dual-platform
--- invariant. Falls back to the GNU flag if `uname` itself is unavailable
--- (matches every other best-effort probe in this file).
+-- invariant. Falls back to the GNU flag if the probe fails (matches every
+-- other best-effort probe in this file).
 gcSectionsLinkFlag : Unit -> <IO> String
-gcSectionsLinkFlag _ = match runCommand "uname" ["-s"]
-  -- fail-open-by-design: an unreadable/absent `uname` falls open to the
-  -- GNU link flag below, the same default the `_` arm gives.
-  Ok (0, out, _) =>
-    if trimAscii out == "Darwin" then "-Wl,-dead_strip" else "-Wl,--gc-sections"
-  _ => "-Wl,--gc-sections"
+gcSectionsLinkFlag _ =
+  if onDarwin () then "-Wl,-dead_strip" else "-Wl,--gc-sections"
 
 -- ---- the runtime in the ThinLTO link (#3374) ----
 -- The program IR and runtime/medaka_rt.c go through ONE ThinLTO link, so the
@@ -1133,11 +1131,7 @@ detectLto cc =
     _ => None
 
 ltoLinker : String -> <IO> Option (List String)
-ltoLinker cc = match runCommand "uname" ["-s"]
-  Ok (0, out, _) => if trimAscii out == "Darwin" then Some [] else lldFlags cc
-  -- fail-open-by-design: no `uname` falls through to the lld probe, the same
-  -- non-Darwin default gcSectionsLinkFlag takes.
-  _ => lldFlags cc
+ltoLinker cc = if onDarwin () then Some [] else lldFlags cc
 
 lldFlags : String -> <IO> Option (List String)
 lldFlags cc = match runCommand cc ["-print-prog-name=ld.lld"]
@@ -1407,19 +1401,14 @@ probeClang cc = match runCommand cc ["--version"]
   Ok (0, _, _) => Some ()
   _ => None
 
--- Platform-aware "cc not found" message — same `uname -s` idiom as
--- gcSectionsLinkFlag above, so the install command matches the platform
--- actually running rather than always reading macOS advice.
+-- Platform-aware "cc not found" message — via onDarwin, so the install command
+-- matches the platform actually running rather than always reading macOS advice.
 clangMissingError : String -> <IO> String
-clangMissingError cc = match runCommand "uname" ["-s"]
-  -- fail-open-by-design: an unreadable/absent `uname` falls open to the
-  -- Linux/GNU-flavored advice below, the same default the `_` arm gives.
-  Ok (0, out, _) =>
-    if trimAscii out == "Darwin" then
-      "error: \{cc} not found; install the Xcode Command Line Tools with `xcode-select --install`"
-    else
-      "error: \{cc} not found; install it with `apt install clang`"
-  _ => "error: \{cc} not found; install it with `apt install clang`"
+clangMissingError cc =
+  if onDarwin () then
+    "error: \{cc} not found; install the Xcode Command Line Tools with `xcode-select --install`"
+  else
+    "error: \{cc} not found; install it with `apt install clang`"
 
 -- Like runBuildNativeIn, but callers may supply `boExtraRoots` — additional
 -- search roots appended AFTER the P0-13 inputRoots set. Needed by a caller
@@ -3004,16 +2993,18 @@ emitRtObjGo cc root outObjPath = match makeTempDir ()
 (DFunDef false "detectGCBrew" ((PVar "cc") (PVar "tmpDir")) (EMatch (EApp (EApp (EVar "runCommand") (ELit (LString "brew"))) (EListLit (ELit (LString "--prefix")) (ELit (LString "bdw-gc")))) (arm (PCon "Ok" (PTuple (PLit (LInt 0)) (PVar "out") PWild)) () (EBlock (DoLet false false (PVar "prefix") (EApp (EVar "trimAscii") (EVar "out"))) (DoExpr (EIf (EBinOp "&&" (EBinOp "/=" (EVar "prefix") (ELit (LString ""))) (EApp (EVar "fileExists") (EApp (EApp (EVar "joinPath") (EVar "prefix")) (ELit (LString "include/gc.h"))))) (EApp (EVar "Some") (ETuple (EListLit (EBinOp "++" (ELit (LString "-I")) (EApp (EApp (EVar "joinPath") (EVar "prefix")) (ELit (LString "include"))))) (EApp (EVar "gcPrefixLibs") (EVar "prefix")))) (EApp (EApp (EVar "detectGCBare") (EVar "cc")) (EVar "tmpDir")))))) (arm PWild () (EApp (EApp (EVar "detectGCBare") (EVar "cc")) (EVar "tmpDir")))))
 (DTypeSig false "detectGCBare" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "Option") (TyTuple (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String"))))))))
 (DFunDef false "detectGCBare" ((PVar "cc") (PVar "tmpDir")) (EBlock (DoLet false false (PVar "probe") (EApp (EApp (EVar "joinPath") (EVar "tmpDir")) (ELit (LString "gcprobe.c")))) (DoLet false false (PVar "probeOut") (EApp (EApp (EVar "joinPath") (EVar "tmpDir")) (ELit (LString "gcprobe.out")))) (DoExpr (EMatch (EApp (EApp (EVar "writeFile") (EVar "probe")) (ELit (LString "#include <gc.h>\nint main(void){return 0;}\n"))) (arm (PCon "Err" PWild) () (EVar "None")) (arm (PCon "Ok" PWild) () (EMatch (EApp (EApp (EVar "runCommand") (EVar "cc")) (EListLit (EVar "probe") (ELit (LString "-lgc")) (ELit (LString "-o")) (EVar "probeOut"))) (arm (PCon "Ok" (PTuple (PLit (LInt 0)) PWild PWild)) () (EApp (EVar "Some") (ETuple (EListLit) (EListLit (ELit (LString "-lgc")))))) (arm PWild () (EVar "None"))))))))
+(DTypeSig false "onDarwin" (TyFun (TyCon "Unit") (TyEffect ("IO") None (TyCon "Bool"))))
+(DFunDef false "onDarwin" (PWild) (EMatch (EApp (EApp (EVar "runCommand") (ELit (LString "uname"))) (EListLit (ELit (LString "-s")))) (arm (PCon "Ok" (PTuple (PLit (LInt 0)) (PVar "out") PWild)) () (EBinOp "==" (EApp (EVar "trimAscii") (EVar "out")) (ELit (LString "Darwin")))) (arm PWild () (EVar "False"))))
 (DTypeSig false "libgcMissingError" (TyFun (TyCon "Unit") (TyEffect ("IO") None (TyCon "String"))))
-(DFunDef false "libgcMissingError" (PWild) (EMatch (EApp (EApp (EVar "runCommand") (ELit (LString "uname"))) (EListLit (ELit (LString "-s")))) (arm (PCon "Ok" (PTuple (PLit (LInt 0)) (PVar "out") PWild)) () (EIf (EBinOp "==" (EApp (EVar "trimAscii") (EVar "out")) (ELit (LString "Darwin"))) (ELit (LString "error: libgc not found; install it with `brew install bdw-gc` or set GC_PREFIX to its prefix")) (ELit (LString "error: libgc not found; install it with `apt install libgc-dev` or set GC_PREFIX to its prefix")))) (arm PWild () (ELit (LString "error: libgc not found; install it with `apt install libgc-dev` or set GC_PREFIX to its prefix")))))
+(DFunDef false "libgcMissingError" (PWild) (EIf (EApp (EVar "onDarwin") (ELit LUnit)) (ELit (LString "error: libgc not found; install it with `brew install bdw-gc` or set GC_PREFIX to its prefix")) (ELit (LString "error: libgc not found; install it with `apt install libgc-dev` or set GC_PREFIX to its prefix"))))
 (DTypeSig false "gcSectionsCflags" (TyApp (TyCon "List") (TyCon "String")))
 (DFunDef false "gcSectionsCflags" () (EListLit (ELit (LString "-ffunction-sections")) (ELit (LString "-fdata-sections"))))
 (DTypeSig false "gcSectionsLinkFlag" (TyFun (TyCon "Unit") (TyEffect ("IO") None (TyCon "String"))))
-(DFunDef false "gcSectionsLinkFlag" (PWild) (EMatch (EApp (EApp (EVar "runCommand") (ELit (LString "uname"))) (EListLit (ELit (LString "-s")))) (arm (PCon "Ok" (PTuple (PLit (LInt 0)) (PVar "out") PWild)) () (EIf (EBinOp "==" (EApp (EVar "trimAscii") (EVar "out")) (ELit (LString "Darwin"))) (ELit (LString "-Wl,-dead_strip")) (ELit (LString "-Wl,--gc-sections")))) (arm PWild () (ELit (LString "-Wl,--gc-sections")))))
+(DFunDef false "gcSectionsLinkFlag" (PWild) (EIf (EApp (EVar "onDarwin") (ELit LUnit)) (ELit (LString "-Wl,-dead_strip")) (ELit (LString "-Wl,--gc-sections"))))
 (DTypeSig false "detectLto" (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "String"))))))
 (DFunDef false "detectLto" ((PVar "cc")) (EIf (EBinOp "/=" (EApp (EApp (EVar "envOr") (ELit (LString "MEDAKA_NO_LTO"))) (ELit (LString ""))) (ELit (LString ""))) (EVar "None") (EMatch (EApp (EApp (EVar "runCommand") (EVar "cc")) (EListLit (ELit (LString "--version")))) (arm (PCon "Ok" (PTuple (PLit (LInt 0)) (PVar "out") PWild)) () (EIf (EApp (EApp (EVar "contains") (ELit (LString "clang"))) (EVar "out")) (EApp (EVar "ltoLinker") (EVar "cc")) (EVar "None"))) (arm PWild () (EVar "None")))))
 (DTypeSig false "ltoLinker" (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "String"))))))
-(DFunDef false "ltoLinker" ((PVar "cc")) (EMatch (EApp (EApp (EVar "runCommand") (ELit (LString "uname"))) (EListLit (ELit (LString "-s")))) (arm (PCon "Ok" (PTuple (PLit (LInt 0)) (PVar "out") PWild)) () (EIf (EBinOp "==" (EApp (EVar "trimAscii") (EVar "out")) (ELit (LString "Darwin"))) (EApp (EVar "Some") (EListLit)) (EApp (EVar "lldFlags") (EVar "cc")))) (arm PWild () (EApp (EVar "lldFlags") (EVar "cc")))))
+(DFunDef false "ltoLinker" ((PVar "cc")) (EIf (EApp (EVar "onDarwin") (ELit LUnit)) (EApp (EVar "Some") (EListLit)) (EApp (EVar "lldFlags") (EVar "cc"))))
 (DTypeSig false "lldFlags" (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "String"))))))
 (DFunDef false "lldFlags" ((PVar "cc")) (EMatch (EApp (EApp (EVar "runCommand") (EVar "cc")) (EListLit (ELit (LString "-print-prog-name=ld.lld")))) (arm (PCon "Ok" (PTuple (PLit (LInt 0)) (PVar "out") PWild)) () (EBlock (DoLet false false (PVar "path") (EApp (EVar "trimAscii") (EVar "out"))) (DoExpr (EIf (EBinOp "&&" (EApp (EApp (EVar "startsWith") (ELit (LString "/"))) (EVar "path")) (EApp (EVar "fileExists") (EVar "path"))) (EApp (EVar "Some") (EListLit (ELit (LString "-fuse-ld=lld")))) (EVar "None"))))) (arm PWild () (EVar "None"))))
 (DTypeSig false "ltoCflags" (TyFun (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "String"))) (TyApp (TyCon "List") (TyCon "String"))))
@@ -3058,7 +3049,7 @@ emitRtObjGo cc root outObjPath = match makeTempDir ()
 (DTypeSig false "probeClang" (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "Option") (TyCon "Unit")))))
 (DFunDef false "probeClang" ((PVar "cc")) (EMatch (EApp (EApp (EVar "runCommand") (EVar "cc")) (EListLit (ELit (LString "--version")))) (arm (PCon "Ok" (PTuple (PLit (LInt 0)) PWild PWild)) () (EApp (EVar "Some") (ELit LUnit))) (arm PWild () (EVar "None"))))
 (DTypeSig false "clangMissingError" (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "String"))))
-(DFunDef false "clangMissingError" ((PVar "cc")) (EMatch (EApp (EApp (EVar "runCommand") (ELit (LString "uname"))) (EListLit (ELit (LString "-s")))) (arm (PCon "Ok" (PTuple (PLit (LInt 0)) (PVar "out") PWild)) () (EIf (EBinOp "==" (EApp (EVar "trimAscii") (EVar "out")) (ELit (LString "Darwin"))) (EBinOp "++" (EBinOp "++" (ELit (LString "error: ")) (EApp (EVar "$core.display") (EVar "cc"))) (ELit (LString " not found; install the Xcode Command Line Tools with `xcode-select --install`"))) (EBinOp "++" (EBinOp "++" (ELit (LString "error: ")) (EApp (EVar "$core.display") (EVar "cc"))) (ELit (LString " not found; install it with `apt install clang`"))))) (arm PWild () (EBinOp "++" (EBinOp "++" (ELit (LString "error: ")) (EApp (EVar "$core.display") (EVar "cc"))) (ELit (LString " not found; install it with `apt install clang`"))))))
+(DFunDef false "clangMissingError" ((PVar "cc")) (EIf (EApp (EVar "onDarwin") (ELit LUnit)) (EBinOp "++" (EBinOp "++" (ELit (LString "error: ")) (EApp (EVar "$core.display") (EVar "cc"))) (ELit (LString " not found; install the Xcode Command Line Tools with `xcode-select --install`"))) (EBinOp "++" (EBinOp "++" (ELit (LString "error: ")) (EApp (EVar "$core.display") (EVar "cc"))) (ELit (LString " not found; install it with `apt install clang`")))))
 (DTypeSig true "runBuildNativeRoots" (TyFun (TyCon "BuildPaths") (TyFun (TyCon "String") (TyFun (TyCon "BuildOptions") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "BuildReport")) (TyCon "BuildReport")))))))
 (DFunDef false "runBuildNativeRoots" ((PVar "paths") (PVar "tmpDir") (PVar "options")) (EBlock (DoLet false false (PVar "held") (EUnOp "!" (EVar "selectedProfile"))) (DoExpr (EApp (EApp (EVar "setRef") (EVar "selectedProfile")) (EVar "None"))) (DoLet false false (PVar "res") (EApp (EApp (EApp (EApp (EVar "runBuildNativeRootsGo") (EVar "paths")) (EVar "tmpDir")) (EVar "options")) (EVar "None"))) (DoExpr (EApp (EApp (EVar "setRef") (EVar "selectedProfile")) (EVar "held"))) (DoExpr (EVar "res"))))
 (DTypeSig false "runBuildNativeRootsGo" (TyFun (TyCon "BuildPaths") (TyFun (TyCon "String") (TyFun (TyCon "BuildOptions") (TyFun (TyApp (TyCon "Option") (TyCon "GateAsk")) (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "BuildReport")) (TyCon "BuildReport"))))))))
@@ -3370,16 +3361,18 @@ emitRtObjGo cc root outObjPath = match makeTempDir ()
 (DFunDef false "detectGCBrew" ((PVar "cc") (PVar "tmpDir")) (EMatch (EApp (EApp (EVar "runCommand") (ELit (LString "brew"))) (EListLit (ELit (LString "--prefix")) (ELit (LString "bdw-gc")))) (arm (PCon "Ok" (PTuple (PLit (LInt 0)) (PVar "out") PWild)) () (EBlock (DoLet false false (PVar "prefix") (EApp (EVar "trimAscii") (EVar "out"))) (DoExpr (EIf (EBinOp "&&" (EBinOp "/=" (EVar "prefix") (ELit (LString ""))) (EApp (EVar "fileExists") (EApp (EApp (EVar "joinPath") (EVar "prefix")) (ELit (LString "include/gc.h"))))) (EApp (EVar "Some") (ETuple (EListLit (EBinOp "++" (ELit (LString "-I")) (EApp (EApp (EVar "joinPath") (EVar "prefix")) (ELit (LString "include"))))) (EApp (EVar "gcPrefixLibs") (EVar "prefix")))) (EApp (EApp (EVar "detectGCBare") (EVar "cc")) (EVar "tmpDir")))))) (arm PWild () (EApp (EApp (EVar "detectGCBare") (EVar "cc")) (EVar "tmpDir")))))
 (DTypeSig false "detectGCBare" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "Option") (TyTuple (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String"))))))))
 (DFunDef false "detectGCBare" ((PVar "cc") (PVar "tmpDir")) (EBlock (DoLet false false (PVar "probe") (EApp (EApp (EVar "joinPath") (EVar "tmpDir")) (ELit (LString "gcprobe.c")))) (DoLet false false (PVar "probeOut") (EApp (EApp (EVar "joinPath") (EVar "tmpDir")) (ELit (LString "gcprobe.out")))) (DoExpr (EMatch (EApp (EApp (EVar "writeFile") (EVar "probe")) (ELit (LString "#include <gc.h>\nint main(void){return 0;}\n"))) (arm (PCon "Err" PWild) () (EVar "None")) (arm (PCon "Ok" PWild) () (EMatch (EApp (EApp (EVar "runCommand") (EVar "cc")) (EListLit (EVar "probe") (ELit (LString "-lgc")) (ELit (LString "-o")) (EVar "probeOut"))) (arm (PCon "Ok" (PTuple (PLit (LInt 0)) PWild PWild)) () (EApp (EVar "Some") (ETuple (EListLit) (EListLit (ELit (LString "-lgc")))))) (arm PWild () (EVar "None"))))))))
+(DTypeSig false "onDarwin" (TyFun (TyCon "Unit") (TyEffect ("IO") None (TyCon "Bool"))))
+(DFunDef false "onDarwin" (PWild) (EMatch (EApp (EApp (EVar "runCommand") (ELit (LString "uname"))) (EListLit (ELit (LString "-s")))) (arm (PCon "Ok" (PTuple (PLit (LInt 0)) (PVar "out") PWild)) () (EBinOp "==" (EApp (EVar "trimAscii") (EVar "out")) (ELit (LString "Darwin")))) (arm PWild () (EVar "False"))))
 (DTypeSig false "libgcMissingError" (TyFun (TyCon "Unit") (TyEffect ("IO") None (TyCon "String"))))
-(DFunDef false "libgcMissingError" (PWild) (EMatch (EApp (EApp (EVar "runCommand") (ELit (LString "uname"))) (EListLit (ELit (LString "-s")))) (arm (PCon "Ok" (PTuple (PLit (LInt 0)) (PVar "out") PWild)) () (EIf (EBinOp "==" (EApp (EVar "trimAscii") (EVar "out")) (ELit (LString "Darwin"))) (ELit (LString "error: libgc not found; install it with `brew install bdw-gc` or set GC_PREFIX to its prefix")) (ELit (LString "error: libgc not found; install it with `apt install libgc-dev` or set GC_PREFIX to its prefix")))) (arm PWild () (ELit (LString "error: libgc not found; install it with `apt install libgc-dev` or set GC_PREFIX to its prefix")))))
+(DFunDef false "libgcMissingError" (PWild) (EIf (EApp (EVar "onDarwin") (ELit LUnit)) (ELit (LString "error: libgc not found; install it with `brew install bdw-gc` or set GC_PREFIX to its prefix")) (ELit (LString "error: libgc not found; install it with `apt install libgc-dev` or set GC_PREFIX to its prefix"))))
 (DTypeSig false "gcSectionsCflags" (TyApp (TyCon "List") (TyCon "String")))
 (DFunDef false "gcSectionsCflags" () (EListLit (ELit (LString "-ffunction-sections")) (ELit (LString "-fdata-sections"))))
 (DTypeSig false "gcSectionsLinkFlag" (TyFun (TyCon "Unit") (TyEffect ("IO") None (TyCon "String"))))
-(DFunDef false "gcSectionsLinkFlag" (PWild) (EMatch (EApp (EApp (EVar "runCommand") (ELit (LString "uname"))) (EListLit (ELit (LString "-s")))) (arm (PCon "Ok" (PTuple (PLit (LInt 0)) (PVar "out") PWild)) () (EIf (EBinOp "==" (EApp (EVar "trimAscii") (EVar "out")) (ELit (LString "Darwin"))) (ELit (LString "-Wl,-dead_strip")) (ELit (LString "-Wl,--gc-sections")))) (arm PWild () (ELit (LString "-Wl,--gc-sections")))))
+(DFunDef false "gcSectionsLinkFlag" (PWild) (EIf (EApp (EVar "onDarwin") (ELit LUnit)) (ELit (LString "-Wl,-dead_strip")) (ELit (LString "-Wl,--gc-sections"))))
 (DTypeSig false "detectLto" (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "String"))))))
 (DFunDef false "detectLto" ((PVar "cc")) (EIf (EBinOp "/=" (EApp (EApp (EVar "envOr") (ELit (LString "MEDAKA_NO_LTO"))) (ELit (LString ""))) (ELit (LString ""))) (EVar "None") (EMatch (EApp (EApp (EVar "runCommand") (EVar "cc")) (EListLit (ELit (LString "--version")))) (arm (PCon "Ok" (PTuple (PLit (LInt 0)) (PVar "out") PWild)) () (EIf (EApp (EApp (EVar "contains") (ELit (LString "clang"))) (EVar "out")) (EApp (EVar "ltoLinker") (EVar "cc")) (EVar "None"))) (arm PWild () (EVar "None")))))
 (DTypeSig false "ltoLinker" (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "String"))))))
-(DFunDef false "ltoLinker" ((PVar "cc")) (EMatch (EApp (EApp (EVar "runCommand") (ELit (LString "uname"))) (EListLit (ELit (LString "-s")))) (arm (PCon "Ok" (PTuple (PLit (LInt 0)) (PVar "out") PWild)) () (EIf (EBinOp "==" (EApp (EVar "trimAscii") (EVar "out")) (ELit (LString "Darwin"))) (EApp (EVar "Some") (EListLit)) (EApp (EVar "lldFlags") (EVar "cc")))) (arm PWild () (EApp (EVar "lldFlags") (EVar "cc")))))
+(DFunDef false "ltoLinker" ((PVar "cc")) (EIf (EApp (EVar "onDarwin") (ELit LUnit)) (EApp (EVar "Some") (EListLit)) (EApp (EVar "lldFlags") (EVar "cc"))))
 (DTypeSig false "lldFlags" (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "String"))))))
 (DFunDef false "lldFlags" ((PVar "cc")) (EMatch (EApp (EApp (EVar "runCommand") (EVar "cc")) (EListLit (ELit (LString "-print-prog-name=ld.lld")))) (arm (PCon "Ok" (PTuple (PLit (LInt 0)) (PVar "out") PWild)) () (EBlock (DoLet false false (PVar "path") (EApp (EVar "trimAscii") (EVar "out"))) (DoExpr (EIf (EBinOp "&&" (EApp (EApp (EVar "startsWith") (ELit (LString "/"))) (EVar "path")) (EApp (EVar "fileExists") (EVar "path"))) (EApp (EVar "Some") (EListLit (ELit (LString "-fuse-ld=lld")))) (EVar "None"))))) (arm PWild () (EVar "None"))))
 (DTypeSig false "ltoCflags" (TyFun (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "String"))) (TyApp (TyCon "List") (TyCon "String"))))
@@ -3424,7 +3417,7 @@ emitRtObjGo cc root outObjPath = match makeTempDir ()
 (DTypeSig false "probeClang" (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "Option") (TyCon "Unit")))))
 (DFunDef false "probeClang" ((PVar "cc")) (EMatch (EApp (EApp (EVar "runCommand") (EVar "cc")) (EListLit (ELit (LString "--version")))) (arm (PCon "Ok" (PTuple (PLit (LInt 0)) PWild PWild)) () (EApp (EVar "Some") (ELit LUnit))) (arm PWild () (EVar "None"))))
 (DTypeSig false "clangMissingError" (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "String"))))
-(DFunDef false "clangMissingError" ((PVar "cc")) (EMatch (EApp (EApp (EVar "runCommand") (ELit (LString "uname"))) (EListLit (ELit (LString "-s")))) (arm (PCon "Ok" (PTuple (PLit (LInt 0)) (PVar "out") PWild)) () (EIf (EBinOp "==" (EApp (EVar "trimAscii") (EVar "out")) (ELit (LString "Darwin"))) (EBinOp "++" (EBinOp "++" (ELit (LString "error: ")) (EApp (EVar "$core.display") (EVar "cc"))) (ELit (LString " not found; install the Xcode Command Line Tools with `xcode-select --install`"))) (EBinOp "++" (EBinOp "++" (ELit (LString "error: ")) (EApp (EVar "$core.display") (EVar "cc"))) (ELit (LString " not found; install it with `apt install clang`"))))) (arm PWild () (EBinOp "++" (EBinOp "++" (ELit (LString "error: ")) (EApp (EVar "$core.display") (EVar "cc"))) (ELit (LString " not found; install it with `apt install clang`"))))))
+(DFunDef false "clangMissingError" ((PVar "cc")) (EIf (EApp (EVar "onDarwin") (ELit LUnit)) (EBinOp "++" (EBinOp "++" (ELit (LString "error: ")) (EApp (EVar "$core.display") (EVar "cc"))) (ELit (LString " not found; install the Xcode Command Line Tools with `xcode-select --install`"))) (EBinOp "++" (EBinOp "++" (ELit (LString "error: ")) (EApp (EVar "$core.display") (EVar "cc"))) (ELit (LString " not found; install it with `apt install clang`")))))
 (DTypeSig true "runBuildNativeRoots" (TyFun (TyCon "BuildPaths") (TyFun (TyCon "String") (TyFun (TyCon "BuildOptions") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "BuildReport")) (TyCon "BuildReport")))))))
 (DFunDef false "runBuildNativeRoots" ((PVar "paths") (PVar "tmpDir") (PVar "options")) (EBlock (DoLet false false (PVar "held") (EUnOp "!" (EVar "selectedProfile"))) (DoExpr (EApp (EApp (EVar "setRef") (EVar "selectedProfile")) (EVar "None"))) (DoLet false false (PVar "res") (EApp (EApp (EApp (EApp (EVar "runBuildNativeRootsGo") (EVar "paths")) (EVar "tmpDir")) (EVar "options")) (EVar "None"))) (DoExpr (EApp (EApp (EVar "setRef") (EVar "selectedProfile")) (EVar "held"))) (DoExpr (EVar "res"))))
 (DTypeSig false "runBuildNativeRootsGo" (TyFun (TyCon "BuildPaths") (TyFun (TyCon "String") (TyFun (TyCon "BuildOptions") (TyFun (TyApp (TyCon "Option") (TyCon "GateAsk")) (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "BuildReport")) (TyCon "BuildReport"))))))))

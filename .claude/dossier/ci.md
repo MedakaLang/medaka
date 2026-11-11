@@ -595,7 +595,7 @@ neither the doc-links nor the fabricated-symbols gate checks this.
 their remediation advice — the command AGENTS.md documents as spawning an `xargs -P` pool that
 "outlives the agent's turn and gets RESPAWNED by the harness — it has killed several agents" — at
 exactly the moment a reader is most likely to obey, right after a gate failed. #478 fixed 52
-scripts and MISSED two — one of them `diff_compiler_engines.sh`, on the CI critical path —
+scripts and MISSED two — one of them `lib_engines_differential.sh`, on the CI critical path —
 because #478 scoped itself with a grep keyed on a fixed English phrase, and those two worded the
 hazard differently. The fix was 52/52 complete against a set that was itself wrong: a sweep's
 scope is an encoded fact too, and a wording-keyed grep confirms itself.
