@@ -300,7 +300,7 @@ extern stashRunStdout : String -> Unit
 extern enableRunStdoutFlush : Unit -> Unit
 
 -- Internal probes must prove the entry result type: Int or the supplied builtin scalar kind.
-extern vmLoadObject : ByteBlock -> <IO> Result String VmProgram
+extern vmLoadObject : ByteBlock -> List String -> <IO> Result String VmProgram
 extern vmRunInt : VmProgram -> Int -> <IO> Result String Int
 extern vmRunScalar : VmProgram -> Int -> Int -> <IO> Result String String
 
@@ -1199,7 +1199,7 @@ extern processStreamFdRaw : Process p ->
 (DExtern false "sliceError" (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyVar "a"))))
 (DExtern false "stashRunStdout" (TyFun (TyCon "String") (TyCon "Unit")))
 (DExtern false "enableRunStdoutFlush" (TyFun (TyCon "Unit") (TyCon "Unit")))
-(DExtern false "vmLoadObject" (TyFun (TyCon "ByteBlock") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "VmProgram")))))
+(DExtern false "vmLoadObject" (TyFun (TyCon "ByteBlock") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "VmProgram"))))))
 (DExtern false "vmRunInt" (TyFun (TyCon "VmProgram") (TyFun (TyCon "Int") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Int"))))))
 (DExtern false "vmRunScalar" (TyFun (TyCon "VmProgram") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "String")))))))
 (DExtern false "setAbortReport" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "Unit"))))
@@ -1432,7 +1432,7 @@ extern processStreamFdRaw : Process p ->
 (DExtern false "sliceError" (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyVar "a"))))
 (DExtern false "stashRunStdout" (TyFun (TyCon "String") (TyCon "Unit")))
 (DExtern false "enableRunStdoutFlush" (TyFun (TyCon "Unit") (TyCon "Unit")))
-(DExtern false "vmLoadObject" (TyFun (TyCon "ByteBlock") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "VmProgram")))))
+(DExtern false "vmLoadObject" (TyFun (TyCon "ByteBlock") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "VmProgram"))))))
 (DExtern false "vmRunInt" (TyFun (TyCon "VmProgram") (TyFun (TyCon "Int") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Int"))))))
 (DExtern false "vmRunScalar" (TyFun (TyCon "VmProgram") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "String")))))))
 (DExtern false "setAbortReport" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "Unit"))))

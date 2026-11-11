@@ -190,6 +190,14 @@ emitCall state output node (CallSite mode tail) = do
   head <- child output node AppHead
   let args = filter ((role, _) => role /= AppHead) node.children
   match head.source
+    CVar name _ if name == "$withFileReadBound"
+      || name == "$withFileWriteBound" =>
+      if length args /= 2 then
+        failure output "file bound requires a grant and thunk"
+      else do
+        emitMany state output args
+        let opcode = if name == "$withFileWriteBound" then 102 else 101
+        Ok (instruction output (opcode + (if tail then 2 else 0)) [])
     CMethod name evidence => do
       slots <- saveCallArguments state output args
       emitMethod

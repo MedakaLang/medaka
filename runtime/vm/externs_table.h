@@ -7,6 +7,23 @@ static int call_acos(const mdk_vm_word *args, mdk_vm_word *result) {
   return mdk_vm_native_box(mdk_acos(arg_0), result);
 }
 
+extern long long mdk_append_file(long long, long long, long long);
+static int call_appendFile(const mdk_vm_word *args, mdk_vm_word *result) {
+  if (!mdk_vm_native_word(args[0], "String")) return 0;
+  if (!mdk_vm_native_word(args[1], "String")) return 0;
+  if (!mdk_vm_native_list(args[2], 1)) return 0;
+  *result = mdk_append_file(args[0], args[1], args[2]);
+  return 1;
+}
+
+extern long long mdk_args(long long);
+static int call_args(const mdk_vm_word *args, mdk_vm_word *result) {
+  if (!mdk_vm_native_word(args[0], "Unit")) return 0;
+  if (!mdk_args_scope_active()) return 0;
+  *result = mdk_args(args[0]);
+  return 1;
+}
+
 extern void mdk_array_blit(long long, long long, long long, long long, long long);
 static int call_arrayBlit(const mdk_vm_word *args, mdk_vm_word *result) {
   if (!mdk_vm_native_word(args[0], "Array")) return 0;
@@ -168,6 +185,36 @@ static int call_cosh(const mdk_vm_word *args, mdk_vm_word *result) {
   return mdk_vm_native_box(mdk_cosh(arg_0), result);
 }
 
+extern void mdk_eputstr(long long);
+static int call_ePutStr(const mdk_vm_word *args, mdk_vm_word *result) {
+  if (!mdk_vm_native_word(args[0], "String")) return 0;
+  mdk_eputstr(args[0]);
+  *result = 1;
+  return 1;
+}
+
+extern void mdk_eputstrln(long long);
+static int call_ePutStrLn(const mdk_vm_word *args, mdk_vm_word *result) {
+  if (!mdk_vm_native_word(args[0], "String")) return 0;
+  mdk_eputstrln(args[0]);
+  *result = 1;
+  return 1;
+}
+
+extern long long mdk_executable_path(long long);
+static int call_executablePath(const mdk_vm_word *args, mdk_vm_word *result) {
+  if (!mdk_vm_native_word(args[0], "Unit")) return 0;
+  *result = mdk_executable_path(args[0]);
+  return 1;
+}
+
+extern _Noreturn void mdk_exit(long long);
+static int call_exit(const mdk_vm_word *args, mdk_vm_word *result) {
+  if (!mdk_vm_native_word(args[0], "Int")) return 0;
+  (void)result;
+  mdk_exit(args[0]);
+}
+
 extern double mdk_exp(double);
 static int call_exp(const mdk_vm_word *args, mdk_vm_word *result) {
   double arg_0;
@@ -216,6 +263,21 @@ static int call_floor(const mdk_vm_word *args, mdk_vm_word *result) {
   return mdk_vm_native_box(mdk_floor(arg_0), result);
 }
 
+extern void mdk_flushstdout(long long);
+static int call_flushStdout(const mdk_vm_word *args, mdk_vm_word *result) {
+  if (!mdk_vm_native_word(args[0], "Unit")) return 0;
+  mdk_flushstdout(args[0]);
+  *result = 1;
+  return 1;
+}
+
+extern long long mdk_get_env(long long);
+static int call_getEnv(const mdk_vm_word *args, mdk_vm_word *result) {
+  if (!mdk_vm_native_word(args[0], "String")) return 0;
+  *result = mdk_get_env(args[0]);
+  return 1;
+}
+
 extern double mdk_hypot(double, double);
 static int call_hypot(const mdk_vm_word *args, mdk_vm_word *result) {
   double arg_0;
@@ -223,6 +285,28 @@ static int call_hypot(const mdk_vm_word *args, mdk_vm_word *result) {
   double arg_1;
   if (!mdk_vm_native_float(args[1], &arg_1)) return 0;
   return mdk_vm_native_box(mdk_hypot(arg_0, arg_1), result);
+}
+
+extern _Noreturn void mdk_oob_msg(long long);
+static int call_indexError(const mdk_vm_word *args, mdk_vm_word *result) {
+  if (!mdk_vm_native_word(args[0], "String")) return 0;
+  (void)result;
+  mdk_oob_msg(args[0]);
+}
+
+extern _Noreturn void mdk_oob_at(long long);
+static int call_indexErrorAt(const mdk_vm_word *args, mdk_vm_word *result) {
+  if (!mdk_vm_native_word(args[0], "Int")) return 0;
+  (void)result;
+  mdk_oob_at(((args[0] - 1) / 2));
+}
+
+extern _Noreturn void mdk_oob_at(long long);
+static int call_indexErrorAtSite(const mdk_vm_word *args, mdk_vm_word *result) {
+  if (!mdk_vm_native_word(args[0], "Int")) return 0;
+  if (!mdk_vm_native_word(args[1], "Int")) return 0;
+  (void)result;
+  mdk_oob_at(((args[1] - 1) / 2));
 }
 
 extern long long mdk_int_bits_to_float(long long);
@@ -236,6 +320,14 @@ extern long long mdk_int_to_string(long long);
 static int call_intToString(const mdk_vm_word *args, mdk_vm_word *result) {
   if (!mdk_vm_native_word(args[0], "Int")) return 0;
   *result = mdk_int_to_string(args[0]);
+  return 1;
+}
+
+extern long long mdk_list_dir(long long, long long);
+static int call_listDir(const mdk_vm_word *args, mdk_vm_word *result) {
+  if (!mdk_vm_native_word(args[0], "String")) return 0;
+  if (!mdk_vm_native_list(args[1], 1)) return 0;
+  *result = mdk_list_dir(args[0], args[1]);
   return 1;
 }
 
@@ -260,6 +352,36 @@ static int call_log2(const mdk_vm_word *args, mdk_vm_word *result) {
   return mdk_vm_native_box(mdk_log2(arg_0), result);
 }
 
+extern long long mdk_make_dir(long long, long long);
+static int call_makeDir(const mdk_vm_word *args, mdk_vm_word *result) {
+  if (!mdk_vm_native_word(args[0], "String")) return 0;
+  if (!mdk_vm_native_list(args[1], 1)) return 0;
+  *result = mdk_make_dir(args[0], args[1]);
+  return 1;
+}
+
+extern long long mdk_monotonic_sec(long long);
+static int call_monotonicSec(const mdk_vm_word *args, mdk_vm_word *result) {
+  if (!mdk_vm_native_word(args[0], "Unit")) return 0;
+  *result = mdk_monotonic_sec(args[0]);
+  return 1;
+}
+
+extern _Noreturn void mdk_panic(long long);
+static int call_panic(const mdk_vm_word *args, mdk_vm_word *result) {
+  if (!mdk_vm_native_word(args[0], "String")) return 0;
+  (void)result;
+  mdk_panic(args[0]);
+}
+
+extern _Noreturn void mdk_panic(long long);
+static int call_panicAt(const mdk_vm_word *args, mdk_vm_word *result) {
+  if (!mdk_vm_native_word(args[0], "Int")) return 0;
+  if (!mdk_vm_native_word(args[1], "String")) return 0;
+  (void)result;
+  mdk_panic(args[1]);
+}
+
 extern double mdk_pow(double, double);
 static int call_pow(const mdk_vm_word *args, mdk_vm_word *result) {
   double arg_0;
@@ -267,6 +389,84 @@ static int call_pow(const mdk_vm_word *args, mdk_vm_word *result) {
   double arg_1;
   if (!mdk_vm_native_float(args[1], &arg_1)) return 0;
   return mdk_vm_native_box(mdk_pow(arg_0, arg_1), result);
+}
+
+extern void mdk_putstr(long long);
+static int call_putStr(const mdk_vm_word *args, mdk_vm_word *result) {
+  if (!mdk_vm_native_word(args[0], "String")) return 0;
+  mdk_putstr(args[0]);
+  *result = 1;
+  return 1;
+}
+
+extern void mdk_putstrln(long long);
+static int call_putStrLn(const mdk_vm_word *args, mdk_vm_word *result) {
+  if (!mdk_vm_native_word(args[0], "String")) return 0;
+  mdk_putstrln(args[0]);
+  *result = 1;
+  return 1;
+}
+
+extern long long mdk_read_all(long long);
+static int call_readAll(const mdk_vm_word *args, mdk_vm_word *result) {
+  if (!mdk_vm_native_word(args[0], "Unit")) return 0;
+  *result = mdk_read_all(args[0]);
+  return 1;
+}
+
+extern long long mdk_read_exactly(long long);
+static int call_readExactly(const mdk_vm_word *args, mdk_vm_word *result) {
+  if (!mdk_vm_native_word(args[0], "Int")) return 0;
+  *result = mdk_read_exactly(args[0]);
+  return 1;
+}
+
+extern long long mdk_read_file(long long, long long);
+static int call_readFile(const mdk_vm_word *args, mdk_vm_word *result) {
+  if (!mdk_vm_native_word(args[0], "String")) return 0;
+  if (!mdk_vm_native_list(args[1], 1)) return 0;
+  *result = mdk_read_file(args[0], args[1]);
+  return 1;
+}
+
+extern long long mdk_read_line(long long);
+static int call_readLine(const mdk_vm_word *args, mdk_vm_word *result) {
+  if (!mdk_vm_native_word(args[0], "Unit")) return 0;
+  *result = mdk_read_line(args[0]);
+  return 1;
+}
+
+extern long long mdk_read_line_opt(long long);
+static int call_readLineOpt(const mdk_vm_word *args, mdk_vm_word *result) {
+  if (!mdk_vm_native_word(args[0], "Unit")) return 0;
+  *result = mdk_read_line_opt(args[0]);
+  return 1;
+}
+
+extern long long mdk_remove_dir(long long, long long);
+static int call_removeDir(const mdk_vm_word *args, mdk_vm_word *result) {
+  if (!mdk_vm_native_word(args[0], "String")) return 0;
+  if (!mdk_vm_native_list(args[1], 1)) return 0;
+  *result = mdk_remove_dir(args[0], args[1]);
+  return 1;
+}
+
+extern long long mdk_remove_file(long long, long long);
+static int call_removeFile(const mdk_vm_word *args, mdk_vm_word *result) {
+  if (!mdk_vm_native_word(args[0], "String")) return 0;
+  if (!mdk_vm_native_list(args[1], 1)) return 0;
+  *result = mdk_remove_file(args[0], args[1]);
+  return 1;
+}
+
+extern long long mdk_rename(long long, long long, long long, long long);
+static int call_rename(const mdk_vm_word *args, mdk_vm_word *result) {
+  if (!mdk_vm_native_word(args[0], "String")) return 0;
+  if (!mdk_vm_native_word(args[1], "String")) return 0;
+  if (!mdk_vm_native_list(args[2], 1)) return 0;
+  if (!mdk_vm_native_list(args[3], 1)) return 0;
+  *result = mdk_rename(args[0], args[1], args[2], args[3]);
+  return 1;
 }
 
 extern double mdk_round(double);
@@ -288,6 +488,22 @@ static int call_sinh(const mdk_vm_word *args, mdk_vm_word *result) {
   double arg_0;
   if (!mdk_vm_native_float(args[0], &arg_0)) return 0;
   return mdk_vm_native_box(mdk_sinh(arg_0), result);
+}
+
+extern void mdk_sleep_ms(long long);
+static int call_sleepMs(const mdk_vm_word *args, mdk_vm_word *result) {
+  if (!mdk_vm_native_word(args[0], "Int")) return 0;
+  mdk_sleep_ms(args[0]);
+  *result = 1;
+  return 1;
+}
+
+extern _Noreturn void mdk_slice_oob(long long, long long);
+static int call_sliceError(const mdk_vm_word *args, mdk_vm_word *result) {
+  if (!mdk_vm_native_word(args[0], "Int")) return 0;
+  if (!mdk_vm_native_word(args[1], "Int")) return 0;
+  (void)result;
+  mdk_slice_oob(((args[0] - 1) / 2), ((args[1] - 1) / 2));
 }
 
 extern double mdk_sqrt(double);
@@ -468,8 +684,26 @@ static int call_trunc(const mdk_vm_word *args, mdk_vm_word *result) {
   return mdk_vm_native_box(mdk_trunc(arg_0), result);
 }
 
+extern long long mdk_wall_time_sec(long long);
+static int call_wallTimeSec(const mdk_vm_word *args, mdk_vm_word *result) {
+  if (!mdk_vm_native_word(args[0], "Unit")) return 0;
+  *result = mdk_wall_time_sec(args[0]);
+  return 1;
+}
+
+extern long long mdk_write_file(long long, long long, long long);
+static int call_writeFile(const mdk_vm_word *args, mdk_vm_word *result) {
+  if (!mdk_vm_native_word(args[0], "String")) return 0;
+  if (!mdk_vm_native_word(args[1], "String")) return 0;
+  if (!mdk_vm_native_list(args[2], 1)) return 0;
+  *result = mdk_write_file(args[0], args[1], args[2]);
+  return 1;
+}
+
 static const mdk_vm_extern externs[] = {
   {"acos", 1, call_acos},
+  {"appendFile", 3, call_appendFile},
+  {"args", 1, call_args},
   {"arrayBlit", 5, call_arrayBlit},
   {"arrayCopy", 1, call_arrayCopy},
   {"arrayFill", 2, call_arrayFill},
@@ -492,22 +726,48 @@ static const mdk_vm_extern externs[] = {
   {"charToUpper", 1, call_charToUpper},
   {"cos", 1, call_cos},
   {"cosh", 1, call_cosh},
+  {"ePutStr", 1, call_ePutStr},
+  {"ePutStrLn", 1, call_ePutStrLn},
+  {"executablePath", 1, call_executablePath},
+  {"exit", 1, call_exit},
   {"exp", 1, call_exp},
   {"floatRem", 2, call_floatRem},
   {"floatToBytes64", 1, call_floatToBytes64},
   {"floatToFixed", 2, call_floatToFixed},
   {"floatToString", 1, call_floatToString},
   {"floor", 1, call_floor},
+  {"flushStdout", 1, call_flushStdout},
+  {"getEnv", 1, call_getEnv},
   {"hypot", 2, call_hypot},
+  {"indexError", 1, call_indexError},
+  {"indexErrorAt", 1, call_indexErrorAt},
+  {"indexErrorAtSite", 2, call_indexErrorAtSite},
   {"intBitsToFloat", 1, call_intBitsToFloat},
   {"intToString", 1, call_intToString},
+  {"listDir", 2, call_listDir},
   {"log", 1, call_log},
   {"log10", 1, call_log10},
   {"log2", 1, call_log2},
+  {"makeDir", 2, call_makeDir},
+  {"monotonicSec", 1, call_monotonicSec},
+  {"panic", 1, call_panic},
+  {"panicAt", 2, call_panicAt},
   {"pow", 2, call_pow},
+  {"putStr", 1, call_putStr},
+  {"putStrLn", 1, call_putStrLn},
+  {"readAll", 1, call_readAll},
+  {"readExactly", 1, call_readExactly},
+  {"readFile", 2, call_readFile},
+  {"readLine", 1, call_readLine},
+  {"readLineOpt", 1, call_readLineOpt},
+  {"removeDir", 2, call_removeDir},
+  {"removeFile", 2, call_removeFile},
+  {"rename", 4, call_rename},
   {"round", 1, call_round},
   {"sin", 1, call_sin},
   {"sinh", 1, call_sinh},
+  {"sleepMs", 1, call_sleepMs},
+  {"sliceError", 2, call_sliceError},
   {"sqrt", 1, call_sqrt},
   {"stringCodepointAtByte", 2, call_stringCodepointAtByte},
   {"stringCompare", 2, call_stringCompare},
@@ -532,4 +792,6 @@ static const mdk_vm_extern externs[] = {
   {"tan", 1, call_tan},
   {"tanh", 1, call_tanh},
   {"trunc", 1, call_trunc},
+  {"wallTimeSec", 1, call_wallTimeSec},
+  {"writeFile", 3, call_writeFile},
 };

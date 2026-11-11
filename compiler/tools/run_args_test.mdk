@@ -1,0 +1,45 @@
+import tools.run_args.{
+  RunEngine(..), runEngine, runArgvFilter, runTargetFlag, runFlagGiven
+}
+import test.{expectAll, expectEqual, expectTrue, expectFalse, expectErrContains}
+
+engineName : List String -> Result String String
+engineName argv =
+  map
+    (engine => match engine
+      EvalEngine => "eval"
+      VmEngine => "vm")
+    (runEngine argv)
+
+test "run engine flags stop at the program positional" = expectAll [
+  expectEqual (Ok "eval") (engineName []),
+  expectEqual
+    (Ok "vm")
+    (engineName ["--target", "host", "--engine", "vm", "main.mdk"]),
+  expectEqual
+    (Ok "eval")
+    (engineName ["--engine=vm", "--engine=eval", "main.mdk"]),
+  expectEqual
+    (Ok "vm")
+    (engineName ["--engine=vm", "main.mdk", "--engine=eval"]),
+  expectErrContains "expected eval or vm" (engineName ["--engine=oops"]),
+  expectEqual
+    ["main.mdk", "--json", "--engine", "eval"]
+    (runArgvFilter [
+      "--engine", "vm", "--target=host", "main.mdk", "--json", "--engine",
+      "eval"
+    ]),
+]
+
+test "run target and diagnostics scans share the engine prefix" = expectAll [
+  expectTrue (runFlagGiven "--json" ["--engine", "vm", "--json", "main.mdk"]),
+  expectFalse (runFlagGiven "--json" ["--engine=vm", "main.mdk", "--json"]),
+  expectFalse (runFlagGiven "--json" ["--engine", "--json", "main.mdk"]),
+  expectEqual
+    (Some "second")
+    (runTargetFlag [
+      "--target=first", "--engine", "vm", "--target", "second", "main.mdk"
+    ]),
+  expectEqual None (runTargetFlag ["main.mdk", "--target=host"]),
+  expectEqual ["--engine"] (runArgvFilter ["--engine"]),
+]

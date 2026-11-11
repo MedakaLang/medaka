@@ -1,11 +1,20 @@
+#if defined(__APPLE__)
+#define _DARWIN_C_SOURCE 1
+#endif
+#define _POSIX_C_SOURCE 200809L
 #include "vm/vm.h"
 #include "vm/value.h"
 #include "vm/number.h"
 #include "vm/externs.h"
 #include "vm/opcodes.h"
 #include "medaka_abi.h"
+#include "medaka_runtime.h"
 #include <gc.h>
+#include <errno.h>
+#include <sys/wait.h>
 #include <stdio.h>
+#include <stdlib.h>
+#include <unistd.h>
 #include <string.h>
 
 typedef struct { unsigned char b[512]; size_t n, code; } object;
@@ -200,12 +209,200 @@ static int text_boundaries(void) {
   if (char_from_code->invoke(&code, &out)) return 0;
   return 1;
 }
+
+static mdk_vm_word io_grant(const char *path) {
+  mdk_vm_word items[] = {mdk_runtime_string(path), MDK_TAG_NIL * 2 + 1};
+  return mdk_vm_make_cell(MDK_TAG_CONS, 2, items);
+}
+static int io_result(const mdk_vm_extern *call, const mdk_vm_word *args, int allow, mdk_vm_word *value) {
+  if (!call->invoke(args, value)) return 0;
+  mdk_vm_word *cell = mdk_vm_cell(*value, 2);
+  if (!cell) return 0;
+  if (allow) return cell[0] == MDK_TAG_OK;
+  return cell[0] == MDK_TAG_ERR && mdk_vm_string(cell[1]) &&
+    strstr((const char *)(uintptr_t)(cell[1] + MDK_STRING_BYTES_OFFSET), "outside the granted authority") != NULL;
+}
+static int io_contents(const mdk_vm_extern *read_file, mdk_vm_word path, mdk_vm_word grant,
+                       const char *contents) {
+  mdk_vm_word args[] = {path, grant}, result;
+  if (!io_result(read_file, args, 1, &result)) return 0;
+  mdk_vm_word *cell = mdk_vm_cell(result, 2);
+  return cell && equals_string(cell[1], contents, strlen(contents));
+}
+static int list_contains(mdk_vm_word list, const char *name) {
+  size_t length = strlen(name);
+  while (list != MDK_TAG_NIL * 2 + 1) {
+    mdk_vm_word *cell = mdk_vm_cell(list, 3);
+    if (!cell || cell[0] != MDK_TAG_CONS) return 0;
+    if (equals_string(cell[1], name, length)) return 1;
+    list = cell[2];
+  }
+  return 0;
+}
+static int file_boundaries(void) {
+  const mdk_vm_extern *read_file = lookup("readFile"), *write_file = lookup("writeFile");
+  const mdk_vm_extern *append = lookup("appendFile"), *rename_file = lookup("rename");
+  const mdk_vm_extern *remove_file = lookup("removeFile"), *make_dir = lookup("makeDir");
+  const mdk_vm_extern *remove_dir = lookup("removeDir"), *list_dir = lookup("listDir");
+  if (!read_file || read_file->arity != 2 || !write_file || write_file->arity != 3 ||
+      !append || append->arity != 3 || !rename_file || rename_file->arity != 4 ||
+      !remove_file || remove_file->arity != 2 || !make_dir || make_dir->arity != 2 ||
+      !remove_dir || remove_dir->arity != 2 || !list_dir || list_dir->arity != 2) return 0;
+  char base[] = "/tmp/medaka-vm-file-XXXXXX";
+  if (!mkdtemp(base)) return 0;
+  char directory[160], first[180], second[180];
+  snprintf(directory, sizeof(directory), "%s/child", base);
+  snprintf(first, sizeof(first), "%s/first.txt", directory);
+  snprintf(second, sizeof(second), "%s/second.txt", directory);
+  int ok = 0;
+  struct mdk_file_bound *checkpoint = mdk_file_bound_checkpoint(), bound;
+  mdk_vm_word nil = MDK_TAG_NIL * 2 + 1;
+  mdk_vm_word dir = mdk_runtime_string(directory), src = mdk_runtime_string(first);
+  mdk_vm_word dst = mdk_runtime_string(second), content = mdk_runtime_string("first");
+  mdk_vm_word more = mdk_runtime_string("+more"), changed = mdk_runtime_string("changed");
+  mdk_vm_word allow_dir = io_grant(directory), allow_src = io_grant(first), allow_dst = io_grant(second);
+  mdk_vm_word deny = io_grant(base), result;
+  mdk_vm_word mkdir_args[] = {dir, allow_dir};
+  if (!io_result(make_dir, mkdir_args, 1, &result)) goto done;
+  mdk_vm_word write_args[] = {src, content, allow_src};
+  if (!io_result(write_file, write_args, 1, &result) || !io_contents(read_file, src, allow_src, "first")) goto done;
+  mdk_vm_word append_args[] = {src, more, allow_src};
+  if (!io_result(append, append_args, 1, &result) || !io_contents(read_file, src, allow_src, "first+more")) goto done;
+  mdk_vm_word list_args[] = {dir, allow_dir};
+  if (!io_result(list_dir, list_args, 1, &result) || !list_contains(mdk_vm_cell(result, 2)[1], "first.txt")) goto done;
+
+  /* Every hidden grant is checked before its native operation can touch the file. */
+  mdk_vm_word bad_fields[] = {3, nil};
+  mdk_vm_word non_string = mdk_vm_make_cell(MDK_TAG_CONS, 2, bad_fields);
+  mdk_vm_word improper_fields[] = {mdk_runtime_string(first), 3};
+  mdk_vm_word improper = mdk_vm_make_cell(MDK_TAG_CONS, 2, improper_fields);
+  mdk_vm_word cycle = io_grant(first), *cycle_cell = mdk_vm_cell(cycle, 3);
+  if (!cycle_cell) goto done;
+  cycle_cell[2] = cycle;
+  const mdk_vm_word bad_grants[] = {3, 0, non_string, improper, cycle};
+  for (size_t i = 0; i < sizeof(bad_grants) / sizeof(bad_grants[0]); ++i) {
+    mdk_vm_word bad_write[] = {src, changed, bad_grants[i]};
+    mdk_vm_word bad_read[] = {src, bad_grants[i]};
+    mdk_vm_word bad_dir[] = {dir, bad_grants[i]};
+    mdk_vm_word bad_rename_src[] = {src, dst, bad_grants[i], allow_dst};
+    mdk_vm_word bad_rename_dst[] = {src, dst, allow_src, bad_grants[i]};
+    if (write_file->invoke(bad_write, &result) || append->invoke(bad_write, &result) ||
+        read_file->invoke(bad_read, &result) || remove_file->invoke(bad_read, &result) ||
+        list_dir->invoke(bad_dir, &result) || make_dir->invoke(bad_dir, &result) ||
+        remove_dir->invoke(bad_dir, &result) || rename_file->invoke(bad_rename_src, &result) ||
+        rename_file->invoke(bad_rename_dst, &result) ||
+        !io_contents(read_file, src, allow_src, "first+more") || access(second, F_OK) == 0) goto done;
+  }
+  mdk_vm_word bad_path[] = {3, changed, allow_src};
+  if (write_file->invoke(bad_path, &result) || append->invoke(bad_path, &result) ||
+      !io_contents(read_file, src, allow_src, "first+more")) goto done;
+  mdk_vm_word tuple_fields[] = {3, 5};
+  mdk_vm_word tuple = mdk_vm_make_cell(MDK_TUPLE_TAG, 2, tuple_fields);
+  bad_path[0] = tuple;
+  mdk_vm_word bad_read_path[] = {tuple, allow_src};
+  mdk_vm_word bad_rename_path[] = {tuple, dst, allow_src, allow_dst};
+  if (write_file->invoke(bad_path, &result) || read_file->invoke(bad_read_path, &result) ||
+      remove_file->invoke(bad_read_path, &result) || list_dir->invoke(bad_read_path, &result) ||
+      make_dir->invoke(bad_read_path, &result) || remove_dir->invoke(bad_read_path, &result) ||
+      rename_file->invoke(bad_rename_path, &result)) goto done;
+  bad_rename_path[0] = src; bad_rename_path[1] = tuple;
+  if (rename_file->invoke(bad_rename_path, &result) ||
+      !io_contents(read_file, src, allow_src, "first+more") || access(second, F_OK) == 0) goto done;
+  bad_path[0] = src; bad_path[1] = tuple;
+  if (write_file->invoke(bad_path, &result) || append->invoke(bad_path, &result) ||
+      !io_contents(read_file, src, allow_src, "first+more")) goto done;
+
+  /* A native scope restricts only its own read/write direction. */
+  mdk_vm_word read_args[] = {src, nil};
+  mdk_vm_word same_args[] = {src, changed, nil};
+  if (!mdk_file_bound_push(&bound, 0, deny)) goto done;
+  if (!io_result(read_file, read_args, 0, &result) || !io_result(write_file, same_args, 1, &result)) goto done;
+  mdk_file_bound_restore(checkpoint);
+  if (!mdk_file_bound_push(&bound, 1, deny)) goto done;
+  if (!io_result(write_file, same_args, 0, &result) || !io_contents(read_file, src, nil, "changed")) goto done;
+  mdk_file_bound_restore(checkpoint);
+
+  /* Both source and destination grants must independently authorize rename. */
+  mdk_vm_word rename_args[] = {src, dst, deny, allow_dst};
+  if (!io_result(rename_file, rename_args, 0, &result) || access(first, F_OK) != 0 || access(second, F_OK) == 0) goto done;
+  rename_args[2] = allow_src; rename_args[3] = deny;
+  if (!io_result(rename_file, rename_args, 0, &result) || access(first, F_OK) != 0 || access(second, F_OK) == 0) goto done;
+  rename_args[3] = allow_dst;
+  if (!io_result(rename_file, rename_args, 1, &result) || access(first, F_OK) == 0 ||
+      !io_contents(read_file, dst, allow_dst, "changed")) goto done;
+  mdk_vm_word remove_args[] = {dst, allow_dst};
+  if (!io_result(remove_file, remove_args, 1, &result) || !io_result(remove_dir, mkdir_args, 1, &result)) goto done;
+  ok = 1;
+done:
+  mdk_file_bound_restore(checkpoint);
+  (void)unlink(first); (void)unlink(second); (void)rmdir(directory); (void)rmdir(base);
+  return ok;
+}
+
+static ssize_t capture_read(int fd, unsigned char *buffer, size_t capacity) {
+  size_t used = 0;
+  while (used < capacity) {
+    ssize_t n = read(fd, buffer + used, capacity - used);
+    if (n == 0) return (ssize_t)used;
+    if (n < 0) { if (errno == EINTR) continue; return -1; }
+    used += (size_t)n;
+  }
+  return (ssize_t)used;
+}
+static int output_boundary(const char *name, int to_stderr, int newline) {
+  extern long long mdk_str_lit(const char *, long long);
+  const mdk_vm_extern *call = lookup(name);
+  if (!call || call->arity != 1) return 0;
+  const char payload[] = {'A', '\0', 'B', (char)0xc3, (char)0xa9};
+  mdk_vm_word input = mdk_str_lit(payload, sizeof(payload));
+  mdk_vm_word empty = mdk_str_lit("", 0), fields[] = {3, 5};
+  mdk_vm_word tuple = mdk_vm_make_cell(MDK_TUPLE_TAG, 2, fields);
+  mdk_vm_word invalid[] = {0, 2, 3, tuple};
+  int out[2], err[2];
+  if (pipe(out)) return 0;
+  if (pipe(err)) { close(out[0]); close(out[1]); return 0; }
+  if (fflush(NULL)) { close(out[0]); close(out[1]); close(err[0]); close(err[1]); return 0; }
+  GC_atfork_prepare();
+  pid_t child = fork();
+  if (child == 0) {
+    GC_atfork_child();
+    if (dup2(out[1], STDOUT_FILENO) < 0 || dup2(err[1], STDERR_FILENO) < 0) _exit(2);
+    close(out[0]); close(out[1]); close(err[0]); close(err[1]);
+    mdk_vm_word result;
+    for (size_t i = 0; i < sizeof(invalid) / sizeof(invalid[0]); ++i)
+      if (call->invoke(&invalid[i], &result)) _exit(3);
+    if (!call->invoke(&input, &result) || result != 1 ||
+        !call->invoke(&empty, &result) || result != 1) _exit(4);
+    if (fflush(stdout) || fflush(stderr)) _exit(5);
+    _exit(0);
+  }
+  GC_atfork_parent();
+  close(out[1]); close(err[1]);
+  if (child < 0) { close(out[0]); close(err[0]); return 0; }
+  unsigned char stdout_bytes[64], stderr_bytes[64];
+  ssize_t out_len = capture_read(out[0], stdout_bytes, sizeof(stdout_bytes));
+  ssize_t err_len = capture_read(err[0], stderr_bytes, sizeof(stderr_bytes));
+  close(out[0]); close(err[0]);
+  int status;
+  while (waitpid(child, &status, 0) < 0) if (errno != EINTR) return 0;
+  if (!WIFEXITED(status) || WEXITSTATUS(status) != 0 || out_len < 0 || err_len < 0) return 0;
+  unsigned char expected[sizeof(payload) + 2];
+  memcpy(expected, payload, sizeof(payload));
+  size_t length = sizeof(payload);
+  if (newline) { expected[length++] = '\n'; expected[length++] = '\n'; }
+  return to_stderr ? out_len == 0 && err_len == (ssize_t)length && !memcmp(stderr_bytes, expected, length) :
+    err_len == 0 && out_len == (ssize_t)length && !memcmp(stdout_bytes, expected, length);
+}
+static int output_boundaries(void) {
+  return output_boundary("putStr", 0, 0) && output_boundary("putStrLn", 0, 1) &&
+    output_boundary("ePutStr", 1, 0) && output_boundary("ePutStrLn", 1, 1);
+}
 int vm_extern_tests(void) {
-  if (!boundary_tests() || !text_boundaries() || !float_string_boundary()) goto fail;
+  if (!boundary_tests() || !text_boundaries() || !float_string_boundary() || !file_boundaries() || !output_boundaries()) goto fail;
   object valid = fixture("intToString", MDK_BC_KIND_INT, (uint64_t)-42);
   if (!string_result(valid, "-42") || !string_result(fixture("floatToString", MDK_BC_KIND_FLOAT, UINT64_C(0x4045000000000000)), "42.0")) goto fail;
   if (!refuse(fixture("unknown", MDK_BC_KIND_INT, 42), "unsupported runtime extern") ||
-      !refuse(fixture("putStr", MDK_BC_KIND_INT, 42), "unsupported runtime extern")) goto fail;
+      !refuse(fixture("netTcpConnect", MDK_BC_KIND_INT, 42), "unsupported runtime extern")) goto fail;
   object bad = valid; bad.b[bad.code + 6] = 1;
   if (!refuse(bad, "reference is not a runtime extern")) goto fail;
   bad = valid; bad.b[bad.code + 10] = 0;

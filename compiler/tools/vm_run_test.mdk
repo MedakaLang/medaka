@@ -1,0 +1,357 @@
+import test_process.{underRoot, withScratchDir, boundedVerb}
+import test.{
+  Expectation, expectEqual, expectAll, expectEach, expectTextContainsAll, fail
+}
+
+runCase : String -> List String -> <IO, Exec, FileRead, FileWrite> Expectation
+runCase source wanted = withScratchDir (dir =>
+  let path = dir ++ "/main.mdk"
+  match writeFile path source
+    Err reason => fail reason
+    Ok () =>
+      expectEach
+        (map
+          (engine => (
+            engine,
+            expectEqual
+              (Ok (0, stringConcat wanted, ""))
+              (boundedVerb (underRoot "medaka") [
+                "run", "--engine", engine, path
+              ]),
+          ))
+          ["eval", "vm"]))
+
+test "VM CLI shares result printing with eval" = expectAll [
+  runCase "main = 40 + 2" ["42\n"],
+  runCase "main = 1.5" ["1.5\n"],
+  runCase "main = True" ["True\n"],
+  runCase "main = '🐟'" ["🐟\n"],
+  runCase "main = [1, 2, 3]" ["[1, 2, 3]\n"],
+  runCase "main = ()" [],
+  runCase "main = (True, \"hé🐟\")" ["(True, hé🐟)\n"],
+  runCase """
+    data Color = Red | Blue deriving (Display)
+    main = Blue
+    """ ["Blue\n"],
+]
+
+test "VM CLI executes output effects once" =
+  runCase """
+  main =
+    putStr "hé"
+    putStrLn "🐟"
+  """ ["hé🐟\n"]
+
+test "VM CLI calls concrete methods without unused superclass witnesses" = expectAll
+  [
+    runCase "main = filter (x => x % 2 == 1) [1, 2, 3, 4, 5]" ["[1, 3, 5]\n"],
+    runCase
+      """
+    import list.{sortBy}
+    main = (sortBy compare [3, 1, 4, 1], sortBy compare ["pear", "apple"])
+    """
+      ["([1, 1, 3, 4], [apple, pear])\n"],
+    runCase """
+    below = compare 3
+    main = (below 4, below 3, below 2)
+    """ [
+      "(Lt, Eq, Gt)\n",
+    ],
+  ]
+
+test "VM static methods separate context and instance prerequisites" = runCase
+  """
+  data Box a = Box a
+  interface Flip a where
+    invert : a -> a
+  impl Flip Bool where
+    invert x = not x
+  impl Flip Int where
+    invert x = x + 10
+  interface Mix a where
+    mix : Flip b => a -> b -> (a, b)
+  impl Mix (Box a) requires Flip a where
+    mix (Box x) y = (Box (invert x), invert y)
+  main = match mix (Box True) 2
+    (Box x, y) => (x, y)
+  """
+  ["(False, 12)\n"]
+
+test "VM CLI supports checked indexing and slicing" = expectAll [
+  runCase "main = (([|10, 20, 30|])[1], [1, 2, 3][2], \"hé🐟\"[2])" [
+    "(20, 3, 🐟)\n",
+  ],
+  runCase "main = ([|1, 2, 3, 4|].[1..3], [1, 2, 3, 4].[1..3])" [
+    "([|2, 3|], [2, 3])\n",
+  ],
+]
+
+trapCase : String ->
+  Int ->
+  List String ->
+  <IO, Exec, FileRead, FileWrite> Expectation
+trapCase expression status messages = withScratchDir (dir =>
+  let path = dir ++ "/main.mdk"
+  match (writeFile
+    path
+    ("main =\n  putStrLn \"before\"\n  " ++ expression ++ "\n"))
+    Err reason => fail reason
+    Ok () =>
+      expectEach
+        (map
+          (engine => (
+            engine,
+            match (boundedVerb (underRoot "medaka") [
+              "run", "--engine", engine, path
+            ])
+              Err reason => fail reason
+              Ok (code, out, err) => expectAll [
+                expectEqual status code,
+                expectEqual "before\n" out,
+                if isEmpty messages then
+                  expectEqual "" err
+                else
+                  expectTextContainsAll messages err,
+              ],
+          ))
+          ["eval", "vm"]))
+
+test "VM CLI traps preserve prior output and coded errors" = expectAll [
+  trapCase "panic \"fish🐟\"" 1 ["E-PANIC", "fish🐟"],
+  trapCase "println ([|10, 20|][7])" 1 ["E-INDEX-OOB", "index 7 out of bounds"],
+  trapCase "println ([1, 2][-1])" 1 ["E-INDEX-OOB", "index -1 out of bounds"],
+  trapCase "println ([|1, 2|].[0..4])" 1 [
+    "E-SLICE-OOB", "slice [0..3] out of bounds"
+  ],
+  trapCase "exit 7" 7 [],
+]
+
+test "VM CLI rejects unavailable operations before effects" = withScratchDir
+  (dir =>
+    let path = dir ++ "/main.mdk"
+    match (writeFile
+      path
+      """
+    main =
+      putStrLn "must not run"
+      println (allocBytes ())
+    """)
+      Err reason => fail reason
+      Ok () =>
+        match boundedVerb (underRoot "medaka") ["run", "--engine=vm", path]
+          Ok (code, out, err) => expectAll [
+            expectEqual 1 code,
+            expectEqual "" out,
+            expectTextContainsAll ["VM:", "allocBytes"] err,
+          ]
+          Err reason => fail reason)
+
+test "VM CLI preserves imports and the program argument boundary" = withScratchDir
+  (dir =>
+    let path = dir ++ "/main.mdk"
+    let setup = do
+      _ <- writeFile (dir ++ "/helper.mdk") """
+        export
+        answer = 42
+        """
+      writeFile path """
+        import helper.{answer}
+        main = answer
+        """
+    match setup
+      Err reason => fail reason
+      Ok () =>
+        expectEqual
+          (Ok (0, "42\n", ""))
+          (boundedVerb (underRoot "medaka") [
+            "run", "--engine=vm", path, "--json", "--engine=oops"
+          ]))
+
+test "VM CLI retains type errors and target policy refusals" = withScratchDir
+  (dir =>
+    let path = dir ++ "/main.mdk"
+    let check source flags message = match writeFile path source
+      Err reason => fail reason
+      Ok () =>
+        match (boundedVerb
+          (underRoot "medaka")
+          (["run", "--engine=vm"] ++ flags ++ [path]))
+          Ok (code, out, err) => expectAll [
+            expectEqual 1 code,
+            expectEqual "" out,
+            expectTextContainsAll [message] err,
+          ]
+          Err reason => fail reason
+    expectAll [
+      check """
+        main : Int
+        main = True
+        """ [] "type mismatch",
+      check
+        "main = readFile \"denied.txt\""
+        ["--target=wasmgc/edge"]
+        "does not grant FileRead",
+      check "main = 42" ["--json"] "does not yet support --json",
+    ])
+
+test "VM CLI owns only trailing program arguments" = withScratchDir (dir =>
+  let path = dir ++ "/main.mdk"
+  match writeFile path """
+    saved = args ()
+    main = (saved, args ())
+    """
+    Err reason => fail reason
+    Ok () => expectAll [
+      expectEqual
+        (Ok (0, "([], [])\n", ""))
+        (boundedVerb (underRoot "medaka") ["run", "--engine=vm", path]),
+      expectEqual
+        (Ok (
+          0,
+          "([hé🐟, --json, --engine=eval], [hé🐟, --json, --engine=eval])\n",
+          "",
+        ))
+        (boundedVerb (underRoot "medaka") [
+          "run", "--engine=vm", path, "hé🐟", "--json", "--engine=eval"
+        ]),
+    ])
+
+runWithInput : String ->
+  String ->
+  String ->
+  String ->
+  <IO, Exec> Result String (Int, String, String)
+runWithInput engine path input binary = boundedVerb "sh" [
+  "-c",
+  "exec \"$1\" run \"--engine=$2\" \"$3\" < \"$4\"",
+  "vm-input",
+  binary,
+  engine,
+  path,
+  input,
+]
+
+test "VM CLI reads sequential input and flushes output" = withScratchDir (dir =>
+  let path = dir ++ "/main.mdk"
+  let input = dir ++ "/input"
+  let setup = do
+    _ <- writeFile input "hé\n\n🐟tail"
+    writeFile
+      path
+      """
+      main =
+        println (readLine ())
+        println (match readLineOpt ()
+          Some "" => "empty"
+          _ => "wrong line")
+        println (match readExactly 4
+          Some "🐟" => "fish"
+          _ => "wrong bytes")
+        putStr (readAll ())
+        flushStdout ()
+      """
+  match setup
+    Err reason => fail reason
+    Ok () =>
+      expectEach
+        (map
+          (engine => (
+            engine,
+            expectEqual
+              (Ok (0, "hé\nempty\nfish\ntail", ""))
+              (runWithInput engine path input (underRoot "medaka")),
+          ))
+          ["eval", "vm"]))
+
+test "VM CLI stdin source leaves EOF for program readers" = withScratchDir
+  (dir =>
+    let input = dir ++ "/source"
+    match writeFile input "main = readLineOpt ()"
+      Err reason => fail reason
+      Ok () =>
+        expectEach
+          (map
+            (engine => (
+              engine,
+              expectEqual
+                (Ok (0, "None\n", ""))
+                (runWithInput engine "-" input (underRoot "medaka")),
+            ))
+            ["eval", "vm"]))
+
+test "stdin allocation failure is not reported as EOF" = withScratchDir (dir =>
+  let path = dir ++ "/main.mdk"
+  let input = dir ++ "/input"
+  let setup = do
+    _ <- writeFile input "x"
+    writeFile path "main = readExactly 4611686018427387903"
+  match setup
+    Err reason => fail reason
+    Ok () =>
+      expectEach
+        (map
+          (engine => (
+            engine,
+            match runWithInput engine path input (underRoot "medaka")
+              Err reason => fail reason
+              Ok (code, out, err) => expectAll [
+                expectEqual 1 code,
+                expectEqual "" out,
+                expectTextContainsAll ["E-OUT-OF-MEMORY"] err,
+              ],
+          ))
+          ["eval", "vm"]))
+
+test "VM CLI reads environment values without losing empty or Unicode text" = withScratchDir
+  (dir =>
+    let path = dir ++ "/main.mdk"
+    let key = "MEDAKA_VM_ENV_QUERY_TEST"
+    match writeFile path ("main = getEnv \"" ++ key ++ "\"\n")
+      Err reason => fail reason
+      Ok () =>
+        expectEach
+          (map
+            ((label, environment, expected) => (
+              label,
+              expectEach
+                (map
+                  (engine => (
+                    engine,
+                    expectEqual
+                      (Ok (0, expected, ""))
+                      (boundedVerb
+                        "env"
+                        (environment
+                          ++ [
+                            underRoot "medaka",
+                            "run",
+                            "--engine",
+                            engine,
+                            path,
+                          ])),
+                  ))
+                  ["eval", "vm"]),
+            ))
+            [
+              ("unset", ["-u", key], "None\n"),
+              ("empty", [key ++ "="], "Some \n"),
+              ("Unicode", [key ++ "=hé🐟"], "Some hé🐟\n"),
+            ]))
+
+test "VM CLI reads clocks and the executable path" = runCase
+  """
+  main =
+    let before = monotonicSec ()
+    sleepMs 0
+    sleepMs (-1)
+    sleepMs 1
+    let after = monotonicSec ()
+    (wallTimeSec () > 0.0, after >= before, executablePath () /= "")
+  """
+  ["(True, True, True)\n"]
+
+test "VM CLI compares concrete runtime call results directly" = expectAll [
+  runCase "main = intToString 42 == \"42\"" ["True\n"],
+  runCase "main = stringLength (intToString 42) == 2" ["True\n"],
+  runCase "main = sqrt 4.0 == 2.0" ["True\n"],
+]

@@ -6,6 +6,7 @@
 #include "number.h"
 #include "dictionary.h"
 #include "constructor.h"
+#include "../medaka_runtime.h"
 #include <gc.h>
 #include <limits.h>
 #include <string.h>
@@ -97,9 +98,14 @@ static int execute(const mdk_vm_program *program, uint32_t entry, mdk_vm_word cl
   mdk_vm_stack stack;
   if (!mdk_vm_stack_init(&stack, limits.words, limits.frames))
     return mdk_vm_error(fault, entry, 0, "invalid VM stack limits");
+  struct mdk_file_bound *file_checkpoint = mdk_file_bound_checkpoint();
 
   static void *const dispatch[MDK_BC_OPCODE_COUNT] = {
     [MDK_BC_CONST] = &&constant,
+    [MDK_BC_WITH_FILE_READ] = &&file_bound,
+    [MDK_BC_WITH_FILE_WRITE] = &&file_bound,
+    [MDK_BC_TAIL_FILE_READ] = &&file_bound,
+    [MDK_BC_TAIL_FILE_WRITE] = &&file_bound,
     [MDK_BC_EXTERN_CALL] = &&external_call,
     [MDK_BC_CONSTRUCTOR] = &&constructor, [MDK_BC_TEST_TAG] = &&test_tag,
     [MDK_BC_SWITCH_HEADER] = &&switch_header,
@@ -184,11 +190,23 @@ static int execute(const mdk_vm_program *program, uint32_t entry, mdk_vm_word cl
 next:
   frame = stack.frames + stack.frame_count - 1;
   owner = frame->function;
-  at = owner >= MDK_VM_ARRAY_FRAME ? 0 : (uint32_t)frame->pc;
+  at = owner >= MDK_VM_FILE_FRAME ? 0 : (uint32_t)frame->pc;
   if ((limits.steps && steps == limits.steps) || steps == UINT64_MAX) {
     reason = "VM instruction limit reached"; goto failed;
   }
   ++steps;
+  if (owner == MDK_VM_FILE_FRAME) {
+    size_t base = frame->base;
+    if (stack.word_count != base + 2) {
+      reason = "invalid file bound continuation"; goto failed;
+    }
+    struct mdk_file_bound *scope = (void *)(uintptr_t)stack.words[base];
+    if (mdk_file_bound_checkpoint() != scope) {
+      reason = "file bounds returned out of order"; goto failed;
+    }
+    mdk_file_bound_restore(scope->parent);
+    goto return_value;
+  }
   if (owner == MDK_VM_APPLY_FRAME) {
     size_t remaining = frame->pc, base = frame->base;
     if (stack.word_count != base + remaining + 1) {
@@ -481,6 +499,34 @@ append:
     if (!mdk_vm_stack_resize(&stack, stack.word_count - 2)) goto failed;
   }
   goto push;
+file_bound:
+  {
+    size_t source = stack.word_count - 2;
+    int tail = opcode == MDK_BC_TAIL_FILE_READ || opcode == MDK_BC_TAIL_FILE_WRITE;
+    int write = opcode == MDK_BC_WITH_FILE_WRITE || opcode == MDK_BC_TAIL_FILE_WRITE;
+    if (tail && source != frame->operands) { reason = "tail file bound leaves operands"; goto failed; }
+    mdk_vm_word grant = stack.words[source], thunk = stack.words[source + 1];
+    if (!mdk_vm_string_list(grant)) { reason = "invalid file bound grant"; goto failed; }
+    struct mdk_file_bound *scope = GC_malloc(sizeof(*scope));
+    if (!scope) { reason = "file bound allocation failed"; goto failed; }
+    if (!mdk_file_bound_push(scope, write, grant)) {
+      stack.words[source] = thunk;
+      stack.words[source + 1] = 1;
+      args[0] = 1;
+      opcode = tail ? MDK_BC_TAIL_DYNAMIC : MDK_BC_CALL_DYNAMIC;
+      goto dynamic_call;
+    }
+    size_t base = tail ? frame->base : source;
+    stack.words[base] = (mdk_vm_word)(uintptr_t)scope;
+    if (!mdk_vm_stack_resize(&stack, base + 1)) goto failed;
+    mdk_vm_frame continuation = {MDK_VM_FILE_FRAME, 0, base, base + 1};
+    if (tail) *frame = continuation;
+    else if (!mdk_vm_stack_frame(&stack, continuation)) goto failed;
+    if (!mdk_vm_stack_push(&stack, thunk) || !mdk_vm_stack_push(&stack, 1)) goto failed;
+    args[0] = 1;
+    opcode = MDK_BC_CALL_DYNAMIC;
+    goto dynamic_call;
+  }
 array_make_with:
   {
     size_t base = stack.word_count - 2;
@@ -704,6 +750,7 @@ push:
   if (!mdk_vm_stack_push(&stack, value)) goto failed;
   goto next;
 failed:
+  mdk_file_bound_restore(file_checkpoint);
   if (result_root) GC_free(result_root);
   mdk_vm_error(fault, owner, at, reason);
   mdk_vm_stack_destroy(&stack);

@@ -10,9 +10,9 @@ import types.program_facts.{factsOfElab, withSymbolOrigins}
 import types.private_mangle.{mangleUnitsEv}
 import types.publish.{TcReport}
 import types.tc_types.{ElabResult}
-import frontend.parser.{parse}
+import frontend.parser.{parse, parseLocated}
 import frontend.ast.{Decl(..)}
-import frontend.desugar.{desugar}
+import frontend.desugar.{desugarIn}
 import ir.core_ir_lower.{lowerProgramEmitWith}
 import test.{Expectation, expectEqual, expectAll, expectTrue, fail}
 import test_process.{medakaRoot, boundedVerb, withScratchDir}
@@ -34,7 +34,7 @@ compileObject source = do
     None
     (parse runtimeSource)
     (filter runtimeTypeDecl (parse coreSource))
-    [("sample", desugar (parse source))]
+    [("sample", desugarIn "sample" (parseLocated source))]
   let errors =
     flatMap
       ((_, (_, errors, _)) => map tcMsg errors)
@@ -128,8 +128,12 @@ buildProbe dir opt =
     root ++ "/test/vm/global_test.c",
     root ++ "/test/vm/constructor_test.c",
     root ++ "/test/vm/extern_test.c",
+    root ++ "/test/vm/stdin_test.c",
+    root ++ "/test/vm/host_query_test.c",
+    root ++ "/test/vm/trap_test.c",
     root ++ "/test/vm/entry_test.c",
     root ++ "/test/vm/sequence_test.c",
+    root ++ "/test/vm/file_bound_test.c",
     root ++ "/runtime/vm/interp.c",
     root ++ "/runtime/vm/link.c",
     root ++ "/runtime/vm/stack.c",
@@ -707,6 +711,58 @@ test "VM dictionary methods and captured witnesses at O0" =
 
 test "VM dictionary methods and captured witnesses at O2" =
   withScratchDir (dictionarySuite "-O2")
+
+fileBoundSuite : String -> String -> <Exec, IO, FileRead, FileWrite> Expectation
+fileBoundSuite opt dir = match buildProbe dir opt
+  Err e => fail e
+  Ok () => expectAll [
+    checkBoundedSourceWith
+      []
+      dir
+      """
+      bounded : Int -> <FileRead "cfg/*"> Int
+      bounded x = x + 1
+      main = bounded 40 + 1
+      """
+      42
+      12,
+    checkBoundedSourceWith
+      []
+      dir
+      """
+      bounded : Int -> <FileWrite "out/*"> Int
+      bounded x = x + 1
+      main = bounded 41
+      """
+      42
+      12,
+    checkBoundedSourceWith
+      []
+      dir
+      """
+      loop : Int -> <FileRead "cfg/*"> Int
+      loop n = if n == 0 then 42 else loop (n - 1)
+      main = loop 100000
+      """
+      42
+      12,
+    checkBoundedSourceWith
+      []
+      dir
+      """
+      inner : Int -> <FileRead "cfg/a/*"> Int
+      inner x = x + 1
+      outer : Int -> <FileRead "cfg/*"> Int
+      outer x = inner x + 1
+      main = outer 40
+      """
+      42
+      16,
+  ]
+
+test "VM file bound continuations at O0" = withScratchDir (fileBoundSuite "-O0")
+
+test "VM file bound continuations at O2" = withScratchDir (fileBoundSuite "-O2")
 
 arrayCallbackSuite : String ->
   String ->

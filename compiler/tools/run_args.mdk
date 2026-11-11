@@ -1,0 +1,62 @@
+import string.{startsWith}
+
+public export data RunEngine = EvalEngine | VmEngine
+
+isSwitch : String -> Bool
+isSwitch name =
+  name == "--json"
+    || name == "--release"
+    || name == "--allow-internal"
+    || name == "--types"
+
+-- The first positional ends flag parsing; subsequent tokens belong to the program.
+export
+runArgvFilter : List String -> List String
+runArgvFilter ("--target" :: _ :: rest) = runArgvFilter rest
+runArgvFilter ("--engine" :: _ :: rest) = runArgvFilter rest
+runArgvFilter (name :: rest)
+  | isSwitch name
+    || startsWith "--target=" name
+    || startsWith "--engine=" name = runArgvFilter rest
+runArgvFilter argv = argv
+
+prefixValue : String -> List String -> Option String
+prefixValue wanted = go None
+  where
+    go acc (name :: value :: rest)
+      | name == "--target" || name == "--engine" =
+        go (if name == wanted then Some value else acc) rest
+    go acc (name :: rest)
+      | startsWith (wanted ++ "=") name =
+        go
+          (Some
+            (stringSlice (stringLength wanted + 1) (stringLength name) name))
+          rest
+      | isSwitch name
+        || startsWith "--target=" name
+        || startsWith "--engine=" name = go acc rest
+      | otherwise = acc
+    go acc [] = acc
+
+export
+runTargetFlag : List String -> Option String
+runTargetFlag = prefixValue "--target"
+
+export
+runEngine : List String -> Result String RunEngine
+runEngine argv = match prefixValue "--engine" argv
+  None => Ok EvalEngine
+  Some "eval" => Ok EvalEngine
+  Some "vm" => Ok VmEngine
+  Some other => Err ("unknown run engine: " ++ other ++ "; expected eval or vm")
+
+export
+runFlagGiven : String -> List String -> Bool
+runFlagGiven _ [] = False
+runFlagGiven wanted ("--target" :: _ :: rest) = runFlagGiven wanted rest
+runFlagGiven wanted ("--engine" :: _ :: rest) = runFlagGiven wanted rest
+runFlagGiven wanted (name :: rest)
+  | isSwitch name
+    || startsWith "--target=" name
+    || startsWith "--engine=" name = name == wanted || runFlagGiven wanted rest
+  | otherwise = False

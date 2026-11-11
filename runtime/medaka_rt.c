@@ -1882,8 +1882,7 @@ static noreturn void mdk_array_make_error(const char *message) {
   exit(1);
 }
 
-long long mdk_array_make(long long n_tagged, long long x) {
-  long long n = n_tagged >> 1;
+void *mdk_array_alloc(long long n) {
   if (n < 0) mdk_array_make_error("arrayMake: invalid array length");
   if (n > LLONG_MAX / (long long)sizeof(long long) - 1 ||
       (unsigned long long)n > SIZE_MAX / sizeof(long long) - 1)
@@ -1892,6 +1891,12 @@ long long mdk_array_make(long long n_tagged, long long x) {
   long long *cell = (long long *)mdk_alloc(bytes);
   if (cell == NULL) mdk_array_make_error("arrayMake: allocation failed");
   cell[0] = n;
+  return cell;
+}
+
+long long mdk_array_make(long long n_tagged, long long x) {
+  long long n = n_tagged >> 1;
+  long long *cell = mdk_array_alloc(n);
   for (long long i = 0; i < n; i++) cell[i + 1] = x;
   return (long long)cell;
 }
@@ -2999,6 +3004,17 @@ long long mdk_value_ge(long long a, long long b) {
 }
 
 /* slice 12: args + env ---------------------------------------------------- */
+static _Thread_local struct mdk_args_scope *mdk_active_args;
+void mdk_args_scope_enter(struct mdk_args_scope *storage, long long arguments) {
+  storage->arguments = arguments;
+  storage->parent = mdk_active_args;
+  mdk_active_args = storage;
+}
+void mdk_args_scope_leave(struct mdk_args_scope *storage) {
+  mdk_active_args = storage->parent;
+}
+int mdk_args_scope_active(void) { return mdk_active_args != NULL; }
+
 static int    mdk_argc = 0;
 static char **mdk_argv = 0;
 void mdk_set_args(int argc, char **argv) { mdk_argc = argc; mdk_argv = argv; }
@@ -3006,6 +3022,7 @@ void mdk_set_args(int argc, char **argv) { mdk_argc = argc; mdk_argv = argv; }
 /* args : Unit -> List String — argv[1..] as Cons cells, built back-to-front. */
 long long mdk_args(long long unit_ignored) {
   (void)unit_ignored;
+  if (mdk_active_args) return mdk_active_args->arguments;
   long long acc = mdk_nil();
   for (int i = mdk_argc - 1; i >= 1; i--)
     acc = mdk_cons(mdk_str_lossy(mdk_argv[i], (long long)strlen(mdk_argv[i])), acc);
@@ -3190,11 +3207,6 @@ static long long mdk_confine(long long path, long long grant, int entry) {
   return mdk_string_append(msg, mdk_str_cstr("]"));
 }
 
-struct mdk_file_bound {
-  int write;
-  long long grant;
-  struct mdk_file_bound *parent;
-};
 static _Thread_local struct mdk_file_bound *mdk_file_bounds;
 static const long long mdk_file_bound_unit = 1;
 
@@ -3209,17 +3221,32 @@ static int mdk_same_file_grant(long long a, long long b) {
   return 1;
 }
 
+struct mdk_file_bound *mdk_file_bound_checkpoint(void) {
+  return mdk_file_bounds;
+}
+
+int mdk_file_bound_push(struct mdk_file_bound *storage, int write, long long grant) {
+  if (grant == mdk_nil()) return 0;
+  for (struct mdk_file_bound *b = mdk_file_bounds; b; b = b->parent)
+    if (b->write == write && mdk_same_file_grant(b->grant, grant))
+      return 0;
+  *storage = (struct mdk_file_bound){write, grant, mdk_file_bounds};
+  mdk_file_bounds = storage;
+  return 1;
+}
+
+void mdk_file_bound_restore(struct mdk_file_bound *checkpoint) {
+  mdk_file_bounds = checkpoint;
+}
+
 long long mdk_with_file_bound(long long write, long long grant, long long thunk) {
   /* Re-entering an existing bound adds no restriction. This return stays a
    * tail call, so a recursive bounded function does not accumulate frames. */
-  if (grant == mdk_nil()) return __mdk_apply(thunk, 1, &mdk_file_bound_unit);
-  for (struct mdk_file_bound *b = mdk_file_bounds; b; b = b->parent)
-    if (b->write == write && mdk_same_file_grant(b->grant, grant))
-      return __mdk_apply(thunk, 1, &mdk_file_bound_unit);
-  struct mdk_file_bound frame = {(int)write, grant, mdk_file_bounds};
-  mdk_file_bounds = &frame;
+  struct mdk_file_bound frame;
+  if (!mdk_file_bound_push(&frame, (int)write, grant))
+    return __mdk_apply(thunk, 1, &mdk_file_bound_unit);
   long long result = __mdk_apply(thunk, 1, &mdk_file_bound_unit);
-  mdk_file_bounds = frame.parent;
+  mdk_file_bound_restore(frame.parent);
   return result;
 }
 
@@ -3957,7 +3984,7 @@ long long mdk_stat_file(long long path, long long grant) {
   return mdk_ok((long long)tup);
 }
 
-/* stdin readers — implemented, NOT fixtured (gate doesn't pipe stdin). */
+/* stdin readers */
 
 /* readLine : Unit -> String — one line, newline stripped. */
 long long mdk_read_line(long long u) {
@@ -3982,6 +4009,7 @@ long long mdk_read_exactly(long long n_tagged) {
   long long n = n_tagged >> 1;  /* untag Int */
   if (n <= 0) return mdk_some(mdk_str_lit("", 0));
   char *buf = (char *)malloc((size_t)n);
+  if (!buf) mdk_gc_oom((size_t)n);
   size_t total = 0;
   while (total < (size_t)n) {
     size_t got = fread(buf + total, 1, (size_t)n - total, stdin);
@@ -3997,8 +4025,15 @@ long long mdk_read_exactly(long long n_tagged) {
 long long mdk_read_all(long long u) {
   (void)u;
   size_t cap = 4096, len = 0; char *buf = (char *)malloc(cap);
+  if (!buf) mdk_gc_oom(cap);
   for (;;) {
-    if (len == cap) { cap *= 2; buf = (char *)realloc(buf, cap); }
+    if (len == cap) {
+      if (cap > SIZE_MAX / 2) mdk_gc_oom(SIZE_MAX);
+      cap *= 2;
+      char *grown = (char *)realloc(buf, cap);
+      if (!grown) mdk_gc_oom(cap);
+      buf = grown;
+    }
     size_t got = fread(buf + len, 1, cap - len, stdin); len += got;
     if (got == 0) break;
   }

@@ -11,7 +11,7 @@ cArgumentType _ = "long long"
 
 cResultType : NativeResult -> String
 cResultType BoxFloat = "double"
-cResultType ReturnUnit = "void"
+cResultType (ReturnUnit | ReturnNever) = "void"
 cResultType _ = "long long"
 
 argumentCheck : Int -> NativeArgument -> String -> String
@@ -31,21 +31,32 @@ argumentValue (PassWord | StringList | CharArray | IntArray, index) =
   "args[\{display index}]"
 argumentValue (UntagInt, index) = "((args[\{display index}] - 1) / 2)"
 argumentValue (UnboxFloat, index) = "arg_\{display index}"
+argumentValue (IgnoreSite, _) = ""
 
 renderCall : NativeCall -> String
 renderCall call =
   let n = length call.arguments
-  let params = join ", " (map cArgumentType call.arguments)
+  let params =
+    join ", " (map cArgumentType (filter (/= IgnoreSite) call.arguments))
   let checks =
     stringConcat
       (map
         ((index, (argument, head)) => argumentCheck index argument head)
-        (zip [0..n] (zip call.arguments call.shape.parameterHeads)))
-  let values = join ", " (map argumentValue (zip call.arguments [0..n]))
+        (zip [0..n] (zip call.arguments call.argumentHeads)))
+  let values =
+    join
+      ", "
+      (map
+        argumentValue
+        (filter
+          ((argument, _) => argument /= IgnoreSite)
+          (zip call.arguments [0..n])))
   let invoke = "\{call.symbol}(\{values})"
   -- Native span errors must return adapter failure before the runtime can panic.
   let bounds =
-    if call.key == "arrayBlit" then
+    if call.key == "args" then
+      "  if (!mdk_args_scope_active()) return 0;\n"
+    else if call.key == "arrayBlit" then
       "  if (!mdk_vm_native_blit(args)) return 0;\n"
     else if call.key == "stringSliceBytes" then
       "  if (!mdk_vm_native_slice(args)) return 0;\n"
@@ -54,10 +65,12 @@ renderCall call =
   let body = match call.result
     ReturnWord => "  *result = \{invoke};\n  return 1;\n"
     ReturnUnit => "  \{invoke};\n  *result = 1;\n  return 1;\n"
+    ReturnNever => "  (void)result;\n  \{invoke};\n"
     TagInt =>
       "  return mdk_vm_native_tag(\{invoke}, \"\{call.shape.resultHead}\", result);\n"
     BoxFloat => "  return mdk_vm_native_box(\{invoke}, result);\n"
-  "extern \{cResultType call.result} \{call.symbol}(\{params});\nstatic int call_\{call.key}(const mdk_vm_word *args, mdk_vm_word *result) {\n\{checks}\{bounds}\{body}}\n\n"
+  let noReturn = if call.result == ReturnNever then "_Noreturn " else ""
+  "extern \{noReturn}\{cResultType call.result} \{call.symbol}(\{params});\nstatic int call_\{call.key}(const mdk_vm_word *args, mdk_vm_word *result) {\n\{checks}\{bounds}\{body}}\n\n"
 
 renderRow : NativeCall -> String
 renderRow call =

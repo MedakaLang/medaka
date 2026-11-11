@@ -57,6 +57,16 @@ int mdk_vm_list(mdk_vm_word value) {
   return 1;
 }
 
+int mdk_vm_string_list(mdk_vm_word value) {
+  if (!mdk_vm_list(value)) return 0;
+  while (value != MDK_TAG_NIL * 2 + 1) {
+    const mdk_vm_word *cell = (const mdk_vm_word *)(uintptr_t)value;
+    if (!mdk_vm_string(cell[1])) return 0;
+    value = cell[2];
+  }
+  return 1;
+}
+
 int mdk_vm_cons(mdk_vm_word value) {
   mdk_vm_word *cell = mdk_vm_cell(value, 3);
   return cell && cell[0] == MDK_TAG_CONS;
