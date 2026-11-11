@@ -181,6 +181,7 @@ cexprSexp m (CMethod name (MethodEvidence iface arity route implRoutes methRoute
   ]
 cexprSexp m (CDict name routes) =
   node "CDict" [escStr name, slist (map (routeSexp m) routes)]
+cexprSexp m (CStatic e) = node "CStatic" [cexprSexp m e]
 
 -- ── CField ────────────────────────────────────────────────────────────────────
 

@@ -1,0 +1,26 @@
+1d0
+< make: Entering directory '/var/tmp/medaka-scratch/claude-0/-root-medaka--claude-worktrees-iterative-crunching-newell/e9f26d4b-0d46-4c55-926f-ec632aa07384/scratchpad/sr.kFPEh1/base'
+3c2
+< arch_census: 703 tracked .mdk files under compiler/ and stdlib/ (excl. test/), 406432 total lines
+---
+> arch_census: 705 tracked .mdk files under compiler/ and stdlib/ (excl. test/), 407103 total lines
+6,7c5,6
+<      14402  compiler/backend/llvm_emit.mdk
+<      10905  compiler/backend/wasm_emit.mdk
+---
+>      14431  compiler/backend/llvm_emit.mdk
+>      10966  compiler/backend/wasm_emit.mdk
+17c16
+<       3931  compiler/ir/core_ir_lower.mdk
+---
+>       3941  compiler/ir/core_ir_lower.mdk
+30c29
+<   compiler/backend           106 files     70782 lines
+---
+>   compiler/backend           106 files     70903 lines
+33c32
+<   compiler/ir                 35 files     18066 lines
+---
+>   compiler/ir                 37 files     18616 lines
+38d36
+< make: Leaving directory '/var/tmp/medaka-scratch/claude-0/-root-medaka--claude-worktrees-iterative-crunching-newell/e9f26d4b-0d46-4c55-926f-ec632aa07384/scratchpad/sr.kFPEh1/base'

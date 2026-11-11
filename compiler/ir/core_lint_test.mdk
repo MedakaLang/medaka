@@ -208,3 +208,21 @@ test "the library default config does not lint" =
 
 test "a clean program through lint-on passes has no faults" =
   expectEqual 0 (length (runPasses lintOn "ctx" [keep, keep] clean).faults)
+
+test "static: closed constant data under a marker is silent" =
+  expectEqual
+    0
+    (faultCount (CStatic (CTuple [num 1, CApp (v "Some") [num 2] site])))
+
+test "static: a marker over a read of a local is a fault" =
+  expectEqual
+    ["binding f: static data is not closed: unbound variable x"]
+    (lintProgram (programOf (CStatic (CTuple [v "x", num 1]))))
+
+test "static: a marker inside a marker is a fault" =
+  expectEqual
+    1
+    (faultCount (CStatic (CTuple [CStatic (CTuple [num 1]), num 2])))
+
+test "static: a marker over a node that is not constant data is a fault" =
+  expectEqual 1 (faultCount (CStatic (CIf (num 1) (num 2) (num 3))))

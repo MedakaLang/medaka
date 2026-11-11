@@ -1,0 +1,19 @@
+mdk_alloc sites 32221  all-constant ctor/record sites 69
+-- by header
+54 1271310319616
+4 281474976710656
+3 tuple
+2 281479271677952
+2 889058230289
+2 889058230272
+1 889058230274
+1 281483566645248
+-- by function
+47 mdk.init.frontend.parser
+7 mdk.init.frontend.parse_engine
+7 mdk.user.meval.eval__externBindings
+4 mdk.user.mtools.gate_pack__budgetPoleFloorLines
+1 mdk.user.mfrontend.ast__fixedWidthMask
+1 mdk.user.mbackend.llvm_emit__externEmitter
+1 mdk.user.mtools.check_policy__runPlugin
+1 mdk.gen.lambda.module.medaka_cli..520

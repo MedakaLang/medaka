@@ -1,0 +1,7 @@
+base run1 rc=0 total=271.56 emitter=87.58 clang=183.22 ll_bytes=85745525 binary_bytes=13688120
+head run1 rc=0 total=286.72 emitter=87.51 clang=198.47 ll_bytes=85705308 binary_bytes=14018600
+base run2 rc=0 total=303.43 emitter=94.02 clang=208.73 ll_bytes=85745525 binary_bytes=13688120
+head run2 rc=0 total=330.67 emitter=104.29 clang=225.16 ll_bytes=85705308 binary_bytes=14018600
+base run3 rc=0 total=324.84 emitter=118.31 clang=205.28 ll_bytes=85745525 binary_bytes=13688120
+head run3 rc=0 total=328.73 emitter=104.89 clang=223.10 ll_bytes=85705308 binary_bytes=14018600
+done

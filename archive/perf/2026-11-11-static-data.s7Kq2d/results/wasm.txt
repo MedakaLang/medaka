@@ -1,0 +1,3 @@
+base playground_bytes=8855003 bintrees_bytes=6200 bintrees_out=13107100 bintrees_cpu_s: 0.70 0.71 0.69 0.65 0.78
+head playground_bytes=8999296 bintrees_bytes=6209 bintrees_out=13107100 bintrees_cpu_s: 0.40 0.37 0.36 0.42 0.45
+done
