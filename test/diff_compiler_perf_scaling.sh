@@ -1239,7 +1239,7 @@ gen_emittables() {
 # Every c_i is a cons target here, so every c_i is a candidate root, and growing from c_k
 # walks the whole c_k..c_0 family. Pre-#1029 each step of that walk did `contains n acc`
 # (List-as-set), `acc ++ toAdd` and `rest ++ toAdd` (`++` is O(left), INSIDE the fold),
-# and a `dispFindBind` linear scan of every bind — O(P) work inside two nested loops.
+# and a linear scan of every bind — O(P) work inside two nested loops.
 #
 # SEEN RED, at this band, on the pre-fix binary (87d4842f) — the rows this gate printed,
 # BOTH arms firing:
