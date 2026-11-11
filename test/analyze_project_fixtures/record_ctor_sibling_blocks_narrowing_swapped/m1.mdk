@@ -1,0 +1,6 @@
+-- The type that owns the blocked field is declared in the module that sorts AFTER the
+-- bystander's, so a pick by owner order lands on the bystander.
+public export data U = Aaa { x : Int }
+
+export mkU : U
+mkU = Aaa { x = 5 }
