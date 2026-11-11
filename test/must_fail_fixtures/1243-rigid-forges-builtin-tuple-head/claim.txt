@@ -32,9 +32,9 @@ why-control: control.mdk is byte-identical except the rigid is spelled `zzz` ins
 why-control: `__tuple2__`, and `g`'s result is `Bad` rather than the builtin pair
 why-control: `(Int, Int)`. That is the ONE distinguishing feature: an ordinary rigid in a
 why-control: constructor field, with a signature over it, must keep checking clean at
-why-control: exit 0. If the control breaks, rigid variables broke generally -- the
-why-control: environment moved, not this forgery -- and this gate says CONTROL-BROKE
-why-control: rather than DRAINED.
+why-control: exit 0. If the control breaks, either rigid variables broke generally, or the
+why-control: environment moved, or the control encodes behaviour the fix changed. Verify
+why-control: which before draining: this gate says CONTROL-BROKE rather than DRAINED.
 why-note: MEASURED, not derived, on both sides of the split. On the pre-split binary
 why-note: (b74381ea) this program checks clean, exit 0. During ARCH A-1 PR "A" it
 why-note: briefly became `Type mismatch: (,) vs (,)` -- an error whose two sides render

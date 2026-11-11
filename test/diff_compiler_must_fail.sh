@@ -48,9 +48,9 @@
 #   2. EVERY FIXTURE SHIPS A CONTROL — a near-identical program isolating the bug's ONE
 #      distinguishing feature, which must stay GREEN. #508 pins "a guard in an impl
 #      method body is a parse error" and its control is the SAME GUARD standalone, which
-#      must parse clean. If the control breaks, the ENVIRONMENT broke, not the bug, and
-#      this gate says CONTROL-BROKE — a verdict distinct from both PASS and DRAINED, so
-#      "you broke the prelude" can never be read as "you fixed #508".
+#      must parse clean. If the control breaks, either the environment moved or the
+#      control encodes behaviour the fix changed. This gate says CONTROL-BROKE, a verdict
+#      distinct from both PASS and DRAINED, so "you broke the prelude" can never be read as "you fixed #508".
 #      A fixture with no sensible control must say `control: none <reason>` OUT LOUD.
 #      Silence is not an option; declining a control is a deliberate, visible act.
 #   3. `checked N fixtures` is printed, and N == 0 IS A FAILURE. "This didn't run" must
