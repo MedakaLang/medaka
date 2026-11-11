@@ -1,0 +1,11 @@
+build toolchain: Debian clang version 21.1.8 (++20251221033036+2078da43e25a-1~exp1~20251221153213.50) (fca78fb4dff911de106b5681298a748dd75862c4cddffcdfe56eb5d9cf41f9d8)
+stage A: emitter restored from build cache (emitter-405fca8ea74a89828a15c3c6892484f99c4014076f5b1e3db40af3af58ec2303--O2-thinlto-mod-auto-gcstatic-fca78fb4dff911de106b5681298a748dd75862c4cddffcdfe56eb5d9cf41f9d8) — no seed bootstrap, no rebuild.
+stage A: emitter up-to-date (source and toolchain fingerprints unchanged) — skipping rebuild.
+  build cache: no entry for medaka-b43d62778440f8d950ffeeb6c9e77c20f0c7f5b4a12a401a38a7941223a0946f-0ad8213eecd2f391132a8699b94935dc94488da650963c1aff3bad9fa7e84759--O2-thinlto-mod-auto-gcstatic-e009ada06-dirty-2026-11-11 yet — building for real.
+stage B: medaka_emitter -> medaka_cli.ll ...
+stage B: thinlto-mod-auto codegen (4 jobs, /usr/local/bin) -> /root/medaka/.claude/worktrees/agent-ab0bb23048d9c26ea/medaka ...
+stage B: link done (thinlto-mod-auto, 1240 partitions, 31s).
+stage B: built /root/medaka/.claude/worktrees/agent-ab0bb23048d9c26ea/medaka (thinlto-mod-auto, 90s for emit + link).
+  build cache: stored medaka-b43d62778440f8d950ffeeb6c9e77c20f0c7f5b4a12a401a38a7941223a0946f-0ad8213eecd2f391132a8699b94935dc94488da650963c1aff3bad9fa7e84759--O2-thinlto-mod-auto-gcstatic-e009ada06-dirty-2026-11-11.
+
+BUILT /root/medaka/.claude/worktrees/agent-ab0bb23048d9c26ea/medaka

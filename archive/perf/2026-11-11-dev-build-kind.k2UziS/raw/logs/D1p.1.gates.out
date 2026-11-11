@@ -1,0 +1,5 @@
+run_gates: nproc=12 nproc-all=12 NCPU=12 JOBS=1 INNER_JOBS=3 gates=2 MEDAKA_TEST_JOBS=12
+PASS  diff_native_cli
+PASS  diff_compiler_lint_cache
+
+=== gates: 2 passed, 0 failed, 0 skipped (JOBS=1) ===
