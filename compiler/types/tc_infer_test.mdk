@@ -1226,6 +1226,18 @@ test "a literal just above 2^62 and one just above the I64 negative bound are na
       wideDiags (tconBuiltin "I64") "9223372036854775809" 2147483648 1 Negated,
     ]
 
+test "a parenthesised negated 2^62 at Int names the adjacent-sign form to write" =
+  expectEqual
+    [
+      [
+        (
+          "integer literal `-(4611686018427387904)` is not accepted at `Int`; write `-4611686018427387904` instead",
+          None,
+        ),
+      ],
+    ]
+    [wideDiags intM "4611686018427387904" 1073741824 0 Negated]
+
 test "a wide literal at an undetermined type is told how to annotate it" =
   expectEqual
     [

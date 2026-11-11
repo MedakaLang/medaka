@@ -125,7 +125,7 @@ expected_internal_source_manifest() {
 2571003349 28636  pds/lib/field.mdk
 3298764120 41142  pds/lib/scalar.mdk
 3199207396 11772  stdlib/crypto/sha256.mdk
-2268744627 7364  stdlib/crypto/hmac.mdk
+434931281 7362  stdlib/crypto/hmac.mdk
 3074298774 10394  stdlib/u32.mdk
 2001432321 10382  stdlib/u64.mdk
 2849009910 1365  pds/lib/hmac_sha256.mdk
@@ -151,7 +151,7 @@ expected_public_source_manifest() {
 2571003349 28636  pds/lib/field.mdk
 3298764120 41142  pds/lib/scalar.mdk
 3199207396 11772  stdlib/crypto/sha256.mdk
-2268744627 7364  stdlib/crypto/hmac.mdk
+434931281 7362  stdlib/crypto/hmac.mdk
 3074298774 10394  stdlib/u32.mdk
 2001432321 10382  stdlib/u64.mdk
 2849009910 1365  pds/lib/hmac_sha256.mdk

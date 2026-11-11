@@ -103,15 +103,15 @@ relativeTo root canon = optionOr canon (stripPrefix (rootPrefix root) canon)
 
 pinnedMessage : String -> String
 pinnedMessage target =
-  "\{target} is byte-pinned (listed in \{pinnedListPath}) and was not rewritten. Edit it by hand, then re-pin it with test/pinned_paths.sh."
+  "\{target} is byte-pinned (listed in \{pinnedListPath}) and was not rewritten. Edit it by hand, then update the pin in the gate or receipt that names it (test/pinned_paths.sh derives the list)."
 
 unreadableMessage : String -> String -> String
 unreadableMessage target err =
-  "cannot read \{pinnedListPath} (\{err}), so \{target} was not rewritten. Fix the list, or edit the file by hand and re-pin it with test/pinned_paths.sh."
+  "cannot read \{pinnedListPath} (\{err}), so \{target} was not rewritten. Fix the list, or edit the file by hand and update the pin in the gate or receipt that names it (test/pinned_paths.sh derives the list)."
 
 unlistableMessage : String -> String -> String
 unlistableMessage target testDir =
-  "cannot look in \{testDir} for \{pinnedListPath}, so \{target} was not rewritten. Fix the directory, or edit the file by hand and re-pin it with test/pinned_paths.sh."
+  "cannot look in \{testDir} for \{pinnedListPath}, so \{target} was not rewritten. Fix the directory, or edit the file by hand and update the pin in the gate or receipt that names it (test/pinned_paths.sh derives the list)."
 
 unresolvedMessage : String -> String
 unresolvedMessage target =
@@ -142,11 +142,11 @@ unresolvedMessage target =
 (DTypeSig false "relativeTo" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
 (DFunDef false "relativeTo" ((PVar "root") (PVar "canon")) (EApp (EApp (EVar "optionOr") (EVar "canon")) (EApp (EApp (EVar "stripPrefix") (EApp (EVar "rootPrefix") (EVar "root"))) (EVar "canon"))))
 (DTypeSig false "pinnedMessage" (TyFun (TyCon "String") (TyCon "String")))
-(DFunDef false "pinnedMessage" ((PVar "target")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "target"))) (ELit (LString " is byte-pinned (listed in "))) (EApp (EVar "$core.display") (EVar "pinnedListPath"))) (ELit (LString ") and was not rewritten. Edit it by hand, then re-pin it with test/pinned_paths.sh."))))
+(DFunDef false "pinnedMessage" ((PVar "target")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "target"))) (ELit (LString " is byte-pinned (listed in "))) (EApp (EVar "$core.display") (EVar "pinnedListPath"))) (ELit (LString ") and was not rewritten. Edit it by hand, then update the pin in the gate or receipt that names it (test/pinned_paths.sh derives the list)."))))
 (DTypeSig false "unreadableMessage" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
-(DFunDef false "unreadableMessage" ((PVar "target") (PVar "err")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "cannot read ")) (EApp (EVar "$core.display") (EVar "pinnedListPath"))) (ELit (LString " ("))) (EApp (EVar "$core.display") (EVar "err"))) (ELit (LString "), so "))) (EApp (EVar "$core.display") (EVar "target"))) (ELit (LString " was not rewritten. Fix the list, or edit the file by hand and re-pin it with test/pinned_paths.sh."))))
+(DFunDef false "unreadableMessage" ((PVar "target") (PVar "err")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "cannot read ")) (EApp (EVar "$core.display") (EVar "pinnedListPath"))) (ELit (LString " ("))) (EApp (EVar "$core.display") (EVar "err"))) (ELit (LString "), so "))) (EApp (EVar "$core.display") (EVar "target"))) (ELit (LString " was not rewritten. Fix the list, or edit the file by hand and update the pin in the gate or receipt that names it (test/pinned_paths.sh derives the list)."))))
 (DTypeSig false "unlistableMessage" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
-(DFunDef false "unlistableMessage" ((PVar "target") (PVar "testDir")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "cannot look in ")) (EApp (EVar "$core.display") (EVar "testDir"))) (ELit (LString " for "))) (EApp (EVar "$core.display") (EVar "pinnedListPath"))) (ELit (LString ", so "))) (EApp (EVar "$core.display") (EVar "target"))) (ELit (LString " was not rewritten. Fix the directory, or edit the file by hand and re-pin it with test/pinned_paths.sh."))))
+(DFunDef false "unlistableMessage" ((PVar "target") (PVar "testDir")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "cannot look in ")) (EApp (EVar "$core.display") (EVar "testDir"))) (ELit (LString " for "))) (EApp (EVar "$core.display") (EVar "pinnedListPath"))) (ELit (LString ", so "))) (EApp (EVar "$core.display") (EVar "target"))) (ELit (LString " was not rewritten. Fix the directory, or edit the file by hand and update the pin in the gate or receipt that names it (test/pinned_paths.sh derives the list)."))))
 (DTypeSig false "unresolvedMessage" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "unresolvedMessage" ((PVar "target")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "cannot resolve ")) (EApp (EVar "$core.display") (EVar "target"))) (ELit (LString ", so whether it is listed in "))) (EApp (EVar "$core.display") (EVar "pinnedListPath"))) (ELit (LString " is unknown and it was not rewritten."))))
 # MARK
@@ -175,10 +175,10 @@ unresolvedMessage target =
 (DTypeSig false "relativeTo" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
 (DFunDef false "relativeTo" ((PVar "root") (PVar "canon")) (EApp (EApp (EVar "optionOr") (EVar "canon")) (EApp (EApp (EVar "stripPrefix") (EApp (EVar "rootPrefix") (EVar "root"))) (EVar "canon"))))
 (DTypeSig false "pinnedMessage" (TyFun (TyCon "String") (TyCon "String")))
-(DFunDef false "pinnedMessage" ((PVar "target")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "target"))) (ELit (LString " is byte-pinned (listed in "))) (EApp (EVar "$core.display") (EVar "pinnedListPath"))) (ELit (LString ") and was not rewritten. Edit it by hand, then re-pin it with test/pinned_paths.sh."))))
+(DFunDef false "pinnedMessage" ((PVar "target")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "target"))) (ELit (LString " is byte-pinned (listed in "))) (EApp (EVar "$core.display") (EVar "pinnedListPath"))) (ELit (LString ") and was not rewritten. Edit it by hand, then update the pin in the gate or receipt that names it (test/pinned_paths.sh derives the list)."))))
 (DTypeSig false "unreadableMessage" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
-(DFunDef false "unreadableMessage" ((PVar "target") (PVar "err")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "cannot read ")) (EApp (EVar "$core.display") (EVar "pinnedListPath"))) (ELit (LString " ("))) (EApp (EVar "$core.display") (EVar "err"))) (ELit (LString "), so "))) (EApp (EVar "$core.display") (EVar "target"))) (ELit (LString " was not rewritten. Fix the list, or edit the file by hand and re-pin it with test/pinned_paths.sh."))))
+(DFunDef false "unreadableMessage" ((PVar "target") (PVar "err")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "cannot read ")) (EApp (EVar "$core.display") (EVar "pinnedListPath"))) (ELit (LString " ("))) (EApp (EVar "$core.display") (EVar "err"))) (ELit (LString "), so "))) (EApp (EVar "$core.display") (EVar "target"))) (ELit (LString " was not rewritten. Fix the list, or edit the file by hand and update the pin in the gate or receipt that names it (test/pinned_paths.sh derives the list)."))))
 (DTypeSig false "unlistableMessage" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
-(DFunDef false "unlistableMessage" ((PVar "target") (PVar "testDir")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "cannot look in ")) (EApp (EVar "$core.display") (EVar "testDir"))) (ELit (LString " for "))) (EApp (EVar "$core.display") (EVar "pinnedListPath"))) (ELit (LString ", so "))) (EApp (EVar "$core.display") (EVar "target"))) (ELit (LString " was not rewritten. Fix the directory, or edit the file by hand and re-pin it with test/pinned_paths.sh."))))
+(DFunDef false "unlistableMessage" ((PVar "target") (PVar "testDir")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "cannot look in ")) (EApp (EVar "$core.display") (EVar "testDir"))) (ELit (LString " for "))) (EApp (EVar "$core.display") (EVar "pinnedListPath"))) (ELit (LString ", so "))) (EApp (EVar "$core.display") (EVar "target"))) (ELit (LString " was not rewritten. Fix the directory, or edit the file by hand and update the pin in the gate or receipt that names it (test/pinned_paths.sh derives the list)."))))
 (DTypeSig false "unresolvedMessage" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "unresolvedMessage" ((PVar "target")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "cannot resolve ")) (EApp (EVar "$core.display") (EVar "target"))) (ELit (LString ", so whether it is listed in "))) (EApp (EVar "$core.display") (EVar "pinnedListPath"))) (ELit (LString " is unknown and it was not rewritten."))))

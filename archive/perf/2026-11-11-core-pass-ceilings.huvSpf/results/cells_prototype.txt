@@ -1,0 +1,61 @@
+cells 21559130  bytes requested 660858437
+ 39.13% cells   42.94% bytes  user ctor/record/dict
+ 23.47% cells   18.37% bytes  Cons
+ 14.44% cells   17.58% bytes  closure
+  7.32% cells    3.82% bytes  Some
+  5.83% cells    4.57% bytes  tuple/2
+  3.21% cells    3.78% bytes  string
+  2.37% cells    4.61% bytes  atomic other
+  1.18% cells    0.62% bytes  Ref
+  1.04% cells    0.82% bytes  raw first word (runtime buffer / dict)
+  0.78% cells    0.81% bytes  tuple/3
+  0.64% cells    1.44% bytes  array
+  0.38% cells    0.50% bytes  PAP
+  0.15% cells    0.08% bytes  Ok
+  0.04% cells    0.03% bytes  float box
+  0.02% cells    0.03% bytes  tuple/5
+  0.01% cells    0.01% bytes  tuple/4
+  0.00% cells    0.00% bytes  tuple/7
+  0.00% cells    0.00% bytes  tuple/6
+  0.00% cells    0.00% bytes  Err
+-- user headers
+ 14.87% cells   23.28% bytes  tid 413 ord 1  mdk.user.mmap__balanceL; mdk.user.mmap__balanceR; mdk.user.mmap__bin
+  4.30% cells    2.24% bytes  tid 296 ord 0  mdk.init.frontend.parser; mdk.user.mfrontend.parse_engine__expectTok; mdk.user.mfrontend.parse_engine__failP
+  3.66% cells    2.86% bytes  tid 292 ord 0  mdk.user.mfrontend.parser__binRhs; mdk.user.go$frontend.parse_engine$0$lb; mdk.user.mfrontend.parse_engine__mapPR
+  1.27% cells    1.00% bytes  tid 292 ord 1  mdk.gen.lambda.module.frontend.parse_engine..3; mdk.gen.lambda.module.frontend.parse_engine..10; mdk.user.mfrontend.parse_engine__mapPR
+  1.10% cells    0.86% bytes  tid 223 ord 39  mdk.user.mdriver.main_autoprint__wrapCall; mdk.user.mtools.printer__collectChain; mdk.user.mtools.prop_helpers__helperDecls
+  1.06% cells    1.10% bytes  tid 231 ord 0  mdk.user.mtypes.registry__identBuiltinFixture; mdk.gen.lambda.module.frontend.ast..4
+  1.04% cells    0.54% bytes  tid 250 ord 0  mdk.user.mfrontend.ast__tabKeyOf; mdk.user.mtypes.registry__regKeyOf; mdk.user.mtypes.registry__regKeyAt
+  0.71% cells    0.37% bytes  tid 232 ord 1  mdk.user.mfrontend.ast__identOriginOf
+  0.60% cells    0.31% bytes  tid 291 ord 0  mdk.gen.lambda.module.frontend.parser..138; mdk.gen.lambda.program..1432; mdk.gen.lambda.program..1600
+  0.59% cells    0.46% bytes  tid 223 ord 2  mdk.user.mfrontend.desugar__rewriteSugar; mdk.user.mfrontend.marker__markInfix; mdk.user.mtools.lint_rule_andthen_pure_map__buildAndThenMap
+  0.37% cells    0.58% bytes  tid 239 ord 0  mdk.user.mtypes.tc_infer__matchWarningLoc; mdk.user.mtypes.tc_decls_types__writtenTypeSpan; mdk.user.mtools.lint_fix__removeListItem
+  0.37% cells    0.29% bytes  tid 777 ord 0  mdk.user.mtypes.registry__regKeyOf; mdk.user.mtypes.registry__regKeyN; mdk.user.mtypes.registry__regKeyAt
+  0.35% cells    0.37% bytes  tid 270 ord 0  mdk.user.mfrontend.lex_scan__scanLiteral; mdk.user.mfrontend.lex_layout__layoutWith; mdk.user.mfrontend.lex_literal__dedentTripleGroup
+  0.35% cells    0.54% bytes  tid 1003 ord 0  mdk.user.mtypes.tc_state__envAt; mdk.user.mtypes.tc_env__extendVar; mdk.user.mtypes.tc_env__extendMethodRow
+  0.35% cells    0.18% bytes  tid 775 ord 0  mdk.user.mtypes.registry__headKeyOfCon
+  0.33% cells    0.17% bytes  tid 783 ord 0  mdk.gen.lambda.module.types.interface_sexp..292; mdk.user.mtypes.publish__zonkMono; mdk.user.mtypes.tc_unify__unifyValue
+  0.33% cells    0.26% bytes  tid 711 ord 0  mdk.user.mtypes.tc_unify__unifyRowPlain; mdk.user.mtypes.effect_rows__effrowNorm; mdk.user.mtypes.effect_rows__collectRows
+  0.30% cells    0.16% bytes  tid 223 ord 1  mdk.user.mtypes.private_mangle__renameScoped; mdk.user.mtypes.tc_mark__rewriteArgScoped; mdk.user.mfrontend.desugar__showNamedPart
+  0.28% cells    0.66% bytes  tid 878 ord 0  mdk.user.mtypes.tc_global__checkMethodBodyAgainst; mdk.user.mtypes.tc_types__dynFor; mdk.user.mtypes.tc_state__dynAt
+  0.25% cells    0.20% bytes  tid 291 ord 1  mdk.gen.lambda.module.frontend.parse_engine..3
+  0.22% cells    0.23% bytes  tid 783 ord 4  mdk.user.mtypes.effect_bindings__freshBodyValues; mdk.user.go$types.effect_bindings$0$lb; mdk.user.mtypes.publish__zonkMono
+  0.21% cells    0.17% bytes  tid 785 ord 0  mdk.user.mtypes.publish__zonkMono; mdk.user.mtypes.tc_unify__freshVar; mdk.user.mtypes.tc_unify__occursAdjustUnbound
+  0.21% cells    0.17% bytes  tid 250 ord 1  mdk.user.mtypes.tc_env__oblIfaceKeys; mdk.gen.lambda.module.types.tc_mono..75; mdk.user.mfrontend.ast__tabKeyOf
+  0.20% cells    0.21% bytes  tid 951 ord 0  mdk.user.mtypes.tc_state__mctxAt; mdk.user.mtypes.tc_state__dynAt; mdk.user.mtypes.tc_state__envAt
+  0.20% cells    0.15% bytes  tid 275 ord 0  mdk.user.mfrontend.name_scope__classify; mdk.gen.lambda.module.frontend.name_scope..37; mdk.gen.lambda.module.frontend.name_scope..64
+  0.20% cells    0.10% bytes  tid 785 ord 1  mdk.user.mtypes.repr__normalizeLink; mdk.user.mtypes.tc_unify__bindVar
+  0.19% cells    0.20% bytes  tid 831 ord 0  mdk.user.mtypes.tc_init__mention
+  0.17% cells    0.13% bytes  tid 783 ord 3  mdk.user.mtypes.effect_invocation__reach; mdk.user.mtypes.tc_unify__refStored; mdk.user.mtypes.tc_decls_types__fromAstTypeE
+  0.17% cells    0.13% bytes  tid 251 ord 2  mdk.user.mtools.prop_plan__planTy; mdk.user.mtypes.tc_decls__tyAliasNormalFormKids; mdk.user.mfrontend.ast__mapTyKids
+  0.14% cells    0.18% bytes  tid 223 ord 7  mdk.user.mtypes.tc_elab__rewriteBinopExpr; mdk.user.mfrontend.ast__mapTyInExpr; mdk.user.mtypes.private_mangle__renameScoped
+  0.14% cells    0.14% bytes  tid 996 ord 0  mdk.user.mtypes.tc_types__siteFor; mdk.user.mtypes.tc_solve_check__checkEnteredReqs; mdk.user.mtypes.tc_solve_check__residualBoundPreds
+  0.13% cells    0.07% bytes  tid 271 ord 10  mdk.user.mfrontend.lex_scan__keywordOrIdent; mdk.user.mfrontend.lex_scan__identToken
+  0.13% cells    0.10% bytes  tid 1007 ord 0  mdk.user.mtypes.tc_env__ordinaryValueScheme; mdk.user.go$types.tc_infer$4$lb
+  0.13% cells    0.10% bytes  tid 783 ord 1  mdk.user.mtypes.tc_mono__tconBuiltin; mdk.user.mtypes.tc_mono__tconTupleHead; mdk.user.mtypes.tc_mono__tconFrom
+  0.12% cells    0.13% bytes  tid 882 ord 0  mdk.user.mtypes.tc_env__bindingWithStandalone; mdk.user.mtypes.tc_env__ordinaryEnvBinding; mdk.user.mtypes.tc_env__methodEnvBinding
+  0.11% cells    0.21% bytes  tid 784 ord 0  mdk.user.mtypes.publish__zonkScheme; mdk.user.mtypes.tc_mono__monoScheme; mdk.user.mtypes.tc_unify__quantifyFree
+  0.11% cells    0.20% bytes  tid 215 ord 2  mdk.user.mtools.prop_helpers__helperDecls; mdk.user.go$types.tc_elab$1$lb; mdk.user.mfrontend.ast__mapTyInDecl
+  0.11% cells    0.08% bytes  tid 713 ord 0  mdk.user.mtypes.effect_rows__markUnbound; mdk.user.mtypes.effect_rows__markJoin
+  0.10% cells    0.10% bytes  tid 985 ord 0  mdk.user.mtypes.tc_solve_entail__reqWalkEnter; mdk.user.mtypes.tc_solve_entail__reqWalkSeed; mdk.user.mtypes.tc_solve_entail__reqWalkStart
+  0.09% cells    0.10% bytes  tid 251 ord 0  mdk.init.frontend.ast_codec; mdk.user.mfrontend.ast__tyConUnresolved; mdk.user.mfrontend.ast__tyConBuiltin

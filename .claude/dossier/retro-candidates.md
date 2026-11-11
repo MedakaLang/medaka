@@ -3,15 +3,18 @@
 A general workflow rule enters the sprint skills only on its second independent sighting. The
 first sighting is one entry here (`.claude/agents/sprint-retro.md`, routing question 3). Each
 retro reads this list: a match from a different sprint promotes the entry into the skill named
-in its row, and the adopting PR deletes it here. An entry whose expiry date passes without a
-second sighting is dropped by the next retro's adopting PR. Expiry is six weeks after the first
+in its row, and the orchestrator's retro PR deletes it here. An entry whose expiry date passes
+without a second sighting is dropped by the next retro PR. Expiry is six weeks after the first
 sighting, which is about five sprints at the current pace.
 
 Tool fixes and sprint-family rules never come here; they go to an issue and to
 `.claude/dossier/sprint-families.md`.
 
 Row shape: **rule, in one line** — first sighting (sprint, date): the evidence. Would land in:
-skill and section. Expires: date.
+skill and section. Held: the doubt that kept it here, when it is not just a first sighting
+(`cost`: it would add a per-slice step or a build or gate run to every sprint, so a second
+sighting alone does not promote it; `relevance`: unclear outside the sprint that saw it).
+Expires: date.
 
 ## Open
 
@@ -31,12 +34,14 @@ created; each had one recorded incident behind it.
 - **Grep the other arcs and docs for your issue numbers before scoping a slice**
   (`grep -rn '#<NNN>' docs/ .claude/`). First sighting: one sprint scoped a slice that was
   verbatim another arc's claimed work. Would land in: `sprint-plan` step 1. Expires: 2026-12-16.
-- **Make scratch directories with `mktemp -d`; never write into an existing scratch directory.**
-  First sighting: param-clump-sweep, 2026-11-04, where one slice overwrote a `medaka` binary in
-  another session's tree. Would land in: `sprint-packet` §2. Expires: 2026-12-16.
 - **A "red on base" claim names a commit on `origin/main` (the sprint's cut SHA), never a sprint-branch
   commit; a packet that attributes a red states the base SHA it measured against.** First sighting:
   core-pass-pipeline, 2026-11-06, where two regressions were dismissed as red on base because the
   "base" was a sprint commit; the review found them green at the cut `f52a37d57`. Possible form: a
   `scripts/red_on_base.sh <gate> [sha]` that reads the base from the STATUS.md header. Would land in:
   `sprint-packet` §4 (attribution line). Expires: 2026-12-16.
+- **A spike's "unproven / leans on" list becomes a numbered acceptance line in the implementing packet, with a
+  mutant that goes red without the guard.** First sighting: alloc-size-and-kind, 2026-11-10, where the
+  `S-ptrfree-design` spike left incremental-mode collection unmeasured, the implementing slice added a
+  `GC_is_incremental_mode()` guard, and the review found no gate row that fails without it (#5091). Would land
+  in: `sprint-plan` step 3, acceptance shape. Expires: 2026-12-22.

@@ -29,12 +29,9 @@
 # through a different, already-built entry point.
 #
 # ⚠️ Deliberately NOT covered: typecheck_compiler_source.sh's SECOND pass,
-# which separately typechecks every compiler/entries/*.mdk as its own entry
-# (issue #472 — those probe files aren't reachable from medaka_cli.mdk's
-# import graph). Measured on this box (12 cores): fanning that pass out over
-# `./medaka check` at full parallelism (JOBS=8 or JOBS=12, both saturate)
-# still takes ~70s wall-clock — it would blow the sub-minute goal this script
-# exists to hit. typecheck_compiler_source.sh (full run, with its oracle)
+# which also typechecks every compiler/entries/*.mdk (issue #472 — those probe
+# files aren't reachable from medaka_cli.mdk's import graph) via one aggregate
+# root, ~75s through its oracle — over the sub-minute goal this script exists to hit. typecheck_compiler_source.sh (full run, with its oracle)
 # remains the authority for entries coverage; run it (or `make preflight`)
 # before relying on that surface. This script is the fast first-line signal
 # for the medaka_cli.mdk closure alone.
