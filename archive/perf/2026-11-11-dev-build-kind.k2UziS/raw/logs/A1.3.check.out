@@ -1,0 +1,206 @@
+medakaVersion : String
+medakaVersionString : Unit -> <IO> String
+printVersion : Unit -> <IO> Unit
+liveSourceFingerprint : String -> <IO> Option String
+sourceStalenessVerdict : Unit -> <IO> Option String
+dieMsg : String -> <IO> Unit
+envelopeOnStderrInvocation : List String -> Bool
+registerEarlyNotice : List String -> String -> <IO> Unit
+checkSourceStaleness : List String -> <IO> Unit
+reportDecls : Option (String -> Unit) -> (String -> <IO> Unit) -> PreludeInputs -> <IO> Unit
+loadCheckPrelude : PreludeInputs -> <IO> Unit
+seedCheckPrelude : PreludeInputs -> <IO> Unit
+reportTrees : Option (String -> Unit) -> (String -> <IO> Unit) -> FileVerdict -> <IO> Unit
+deferredInto : Bool -> String -> Option (String -> Unit)
+unstaged : String -> Option (String -> Unit)
+emitWarningLines : List String -> <IO> Unit
+flushStaleNoticeProse : Unit -> <IO> Unit
+runAbort : String -> <IO> Unit
+takeShippedPrelude : (String -> Option (String -> Unit)) -> PreludeInputs -> <IO> Unit
+reportShippedHeaders : (String -> Option (String -> Unit)) -> PreludeInputs -> <IO> Unit
+reportChildTrees : PreludeInputs -> <IO> Unit
+testDie : String -> <IO> Unit
+testExit : Int -> <IO> Unit
+orExit : Result String a -> <IO> a
+usage : Unit -> <IO> Unit
+dispatchSub : String -> (List String -> <IO> Unit) -> List String -> <IO> Unit
+checkHelpText : String
+requireArgs : ArgSpec -> List String -> <IO> Args
+checkArgSpec : ArgSpec
+carryTargetProfile : Option String -> String -> <IO> Unit
+cjUnlocatedJson : String -> DiagCode -> String -> String
+cjFileNotFoundJson : String -> String -> String
+cjSourceReadJson : String -> Option String -> String
+reportKey : String -> CheckJson -> String -> String
+checkTargetInputs : String -> String -> CheckDrive -> TargetInputs
+checkTargetRefusal : String -> String -> String -> List (String, String) -> CheckDrive -> <IO> List Diag
+checkTargetJson : String -> String -> String -> String -> CheckJson -> Option CheckDrive -> <IO> Option CheckJson
+runCheckJsonCmd : Bool -> Float -> Bool -> String -> String -> String -> String -> <IO> Unit
+cliStdlibExportsEnv : List String -> <IO> List (String, List String)
+stripWarningLines : String -> String
+topLevelNames : List Decl -> List String
+namesUserBinding : Map String Unit -> String -> Bool
+userSchemeLines : List Decl -> String -> String
+checkTargetGate : String -> String -> String -> String -> CheckDrive -> <IO> Unit
+checkOkLine : String -> String -> String
+emitLocatedWarnings : String -> String -> List Diag -> <IO> Unit
+checkFileReport : Bool -> String -> String -> String -> String -> List Decl -> FrontOutput CheckDump -> <IO> Unit
+isHiddenNonEntryWarn : Diag -> Bool
+hiddenWarnsOfTriple : (String, String, List Diag) -> List Diag
+dropEntryTriple : List (String, String, List Diag) -> List (String, String, List Diag)
+locatedProjectDiags : List (String, List Diag) -> <IO> (Option String, List (String, String, List Diag), Int)
+onTypecheckWarnChannel : Diag -> Bool
+trimEntryTriple : List (String, String, List Diag) -> List (String, String, List Diag)
+emitHiddenDiagNote : Int -> <IO> Unit
+checkProjectReport : String -> String -> String -> String -> List SiblingPair -> List (String, String, List Decl) -> List (String, List Decl) -> FrontOutput CheckDump -> <IO> Unit
+checkRoute : DriveInputs -> Bool -> Bool -> List String -> List String -> String -> String -> String -> String -> List (String, String, List Decl) -> <IO> Unit
+runCheckCmd : List String -> <IO> Unit
+fmtHelpText : String
+fmtModeConflict : List String -> List String
+assertFmtOneMode : List String -> <IO> Unit
+fmtArgSpec : ArgSpec
+assertFmtNoDashTargets : List String -> <IO> Unit
+fmtModeGo : List (String, Option String) -> FmtMode -> FmtMode
+fmtModeOf : Args -> FmtMode
+sourceReadLine : String -> Option String -> String
+fmtOne : FmtMode -> String -> <IO> Unit
+fmtOneReport : FmtMode -> String -> <IO> (Bool, Bool)
+fmtFilesGo : FmtMode -> List String -> (Int, Int) -> <IO> (Int, Int)
+fmtWriteSummaryLine : Int -> Int -> String
+fmtManyTargets : FmtMode -> List String -> <IO> Unit
+runFmtArgs : Args -> <IO> Unit
+runFmtCmd : List String -> <IO> Unit
+newUsageLine : String
+newArgSpec : ArgSpec
+runNewCmd : List String -> <IO> Unit
+buildUsage : Unit -> <IO> Unit
+parseTarget : String -> Result String BuildTarget
+buildTargetOf : Option String -> Result String BuildTarget
+finishBuildArgs : List String -> Option String -> BuildTarget -> Result String (String, Option String, BuildTarget)
+parseBuildArgs : Args -> Result String (String, Option String, BuildTarget)
+cjBuildFailedJson : String -> String -> String
+selectBuildProfile : Args -> String -> <IO> Result String BuildTarget
+jsonPreludeNotices : BuildTarget -> PreludeInputs -> <IO> List (String, String)
+defaultOutPath : BuildTarget -> String -> String
+withPreludeFields : List (String, String) -> String -> String
+runBuildJsonCmd : Args -> Bool -> String -> String -> String -> Option String -> BuildTarget -> <IO> Unit
+runBuildJsonEntry : Args -> <IO> Unit
+buildTargetOrDie : Args -> String -> <IO> BuildTarget
+nativeTreesReport : BuildTarget -> PreludeInputs -> <IO> Unit
+runBuildPlainCmd : Args -> <IO> Unit
+runBuildModes : Args -> <IO> Unit
+buildArgSpec : ArgSpec
+runBuildCmd : List String -> <IO> Unit
+runHelpText : String
+runArgSpec : ArgSpec
+hasSlash : String -> Bool
+desugarPair : (String, List Decl) -> (String, List Decl)
+elaborateRun : DriveInputs -> EntryKey -> List Decl -> List Decl -> List (String, List Decl) -> <IO> (EntryAnalysis, TcReport, DriveOutputs)
+tripleHasDiags : (String, String, List Diag) -> Bool
+nonEmptyTriples : List (String, String, List Diag) -> List (String, String, List Diag)
+flushPendingRunDiags : Bool -> <IO> Unit
+runAbortJson : List (String, String, List Diag) -> <IO> Unit
+genericResidualDiag : String -> Diag
+residualJsonTriples : String -> List (String, String) -> List (String, TcDiag) -> <IO> List (String, String, List Diag)
+runTargetGate : Bool -> ((String, String, List Diag) -> (String, String, List Diag)) -> String -> List (String, String) -> List (String, List Decl) -> EntryAnalysis -> <IO> Unit
+runProgramOutput : ProgramFacts -> List Decl -> List (String, List Decl) -> <IO> String
+finishRunEval : RunEngine -> List (String, String) -> DriveOutputs -> List Decl -> String -> Bool -> ProgramFacts -> (List Decl, List (String, List Decl)) -> List (String, List Decl) -> List (String, String, List Diag) -> (Unit -> <IO> Unit) -> <IO> Unit
+checkedFacts : DriveOutputs -> TcReport -> ProgramFacts
+allWarnTriples : String -> String -> List Diag -> List (String, String, List Diag)
+runEvalPerf : Bool -> String -> PerfMarks -> Unit -> <IO> Unit
+relDiagTriple : String -> (String, String, List Diag) -> (String, String, List Diag)
+resolveErrorJsonTriples : List (String, List Diag) -> <IO> List (String, String, List Diag)
+runRunCmd : List String -> <IO> Unit
+parseWorkerField : String -> String -> Result String String
+parseWorkerInt : String -> String -> Result String Int
+parsePropsWorkerRequests : List String -> Result String (List PropRequest)
+parsePropsWorkerPositionals : List String -> Result String (String, List PropRequest)
+runPropsWorkerCmd : Args -> <IO> Unit
+reportSupervisedTrees : String -> String -> String -> <IO> Unit
+runTestManyTargets : List Engine -> Int -> Option String -> Option Int -> List String -> <IO> Unit
+runTestProjectCmd : List Engine -> Int -> Option String -> Option Int -> <IO> Unit
+parseTargetOrRefuse : String -> String -> Result String Unit
+runTestJsonCmd : List Engine -> Int -> Option String -> String -> <IO> Unit
+runTestTargets : List Engine -> Int -> Option String -> Option Int -> Bool -> Args -> <IO> Unit
+runTestCmd : List String -> <IO> Unit
+snapshotHelpText : String
+snapshotArgSpec : ArgSpec
+snapshotStages : Args -> <IO> List String
+assertBlessIsScoped : Bool -> List String -> <IO> Unit
+assertSnapshotTargetsExist : List String -> <IO> Unit
+snapshotMode : Args -> <IO> Option SnapMode
+runSnapshotCmd : List String -> <IO> Unit
+docHelpText : String
+docArgSpec : ArgSpec
+ensureOutDir : String -> <FileWrite> Result String Unit
+collectModuleDocs : String -> String -> String -> List String -> <IO> Result String (List ModuleDoc)
+elemStrCli : String -> List String -> Bool
+checkDistinctGo : List ModuleDoc -> List String -> <IO> Unit
+checkDistinctModuleNames : List ModuleDoc -> <IO> Unit
+writeLibraryFile : String -> String -> String -> <IO> Unit
+writeLibraryPages : String -> List ModuleDoc -> <IO> Unit
+writeLibraryOutputs : String -> List ModuleDoc -> <IO> Unit
+runDocLibraryTargets : String -> List String -> <IO> Unit
+runDocTargets : List String -> <IO> Unit
+runDocCmd : List String -> <IO> Unit
+lintArgSpec : ArgSpec
+flagGiven : Args -> String -> Bool
+assertMarkdownTakesNoFilter : Args -> <IO> Unit
+assertRegistryViewFlags : String -> List String -> Args -> <IO> Unit
+lintRunFlags : List String
+listRulesBannedFlags : List String
+runLintListRules : Args -> <IO> Unit
+explainBannedFlags : List String
+optDefault : Option String -> String -> String
+runLintExplain : Args -> <IO> Unit
+assertNoListOnlyFlags : Args -> <IO> Unit
+lintNamesOf : String -> Args -> List String
+assertLintRuleNames : List String -> <IO> Unit
+assertUnsafeFixesNeedFix : Args -> <IO> Unit
+assertBaselineFlagsCoherent : Option String -> Option String -> Bool -> <IO> Unit
+assertLintTargetsExist : List String -> <IO> Unit
+assertLintTargetsNonEmpty : List String -> <IO> Unit
+assertInternalRulesReachable : Bool -> List String -> List String -> <IO> Unit
+loadLintBaselineCtx : String -> Option String -> <IO> Option (String, LintBaseline)
+loadLintExempt : String -> Option String -> <IO> LintExempt
+isLintParseDiagnostic : Diag -> Bool
+lintBaselineParseFailures : (String, String, List Diag) -> List String
+runLintWriteBaselineCmd : StdlibIndex -> Bool -> LintExempt -> List String -> List String -> List String -> String -> String -> List String -> <IO> Unit
+runLintWithIndex : StdlibIndex -> Args -> List String -> List String -> List String -> Bool -> Bool -> Option String -> Option String -> Option String -> List String -> <IO> Unit
+runLintTargets : Args -> <IO> Unit
+runLintCmd : List String -> <IO> Unit
+codemodHelpText : String
+listCodemodsAndExit : Unit -> <IO> Unit
+codemodFlagEq : String -> Option (String, String)
+splitCodemodArgv : List String -> CodeMode -> List String -> List String -> Result String (CodeMode, List String, List String)
+emitWarnLines : String -> List String -> <IO> Unit
+emitCodemodWarns : (List Decl -> List String) -> String -> String -> <IO> Unit
+codemodStdout : (Decl -> (Decl, Bool)) -> (List Decl -> List String) -> String -> <IO> Unit
+codemodOneReport : CodeMode -> (Decl -> (Decl, Bool)) -> (List Decl -> List String) -> String -> <IO> Bool
+codemodFilesGo : CodeMode -> (Decl -> (Decl, Bool)) -> (List Decl -> List String) -> List String -> Bool -> <IO> Bool
+runCodemodCmd : List String -> <IO> Unit
+checkPolicyHelpText : String
+policyArgSpec : ArgSpec
+analyzeLoaded : PreludeInputs -> String -> List String -> String -> String -> List (String, String, List Decl) -> <IO> Result String EntryAnalysis
+analyzeTarget : String -> String -> String -> <IO> Result String EntryAnalysis
+runCheckPolicyArgs : PolicyArgs -> <IO> Unit
+firstPositional : Args -> Option String
+runCheckPolicyCmd : List String -> <IO> Unit
+manifestHelpText : String
+manifestArgSpec : ArgSpec
+runManifestArgs : ManifestArgs -> <IO> Unit
+runManifestCmd : List String -> <IO> Unit
+replUsageLine : String
+replArgSpec : ArgSpec
+runReplCmd : List String -> <IO> Unit
+runLspServerFromEnv : Unit -> <IO> Unit
+lspUsageLine : String
+lspArgSpec : ArgSpec
+runLspCmd : List String -> <IO> Unit
+runMcpServerFromEnv : Unit -> <IO> Unit
+mcpUsageLine : String
+mcpArgSpec : ArgSpec
+runMcpCmd : List String -> <IO> Unit
+unknownSubcommand : String -> <IO> Unit
+runCli : Unit -> <IO> Unit
+main : <IO> Unit
