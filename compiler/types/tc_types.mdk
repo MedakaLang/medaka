@@ -373,6 +373,15 @@ public export data DeclEnvs = DeclEnvs {
   deOwnersBefore : OrdMap (OrdMap (List String)),
   deOwnerModules : OrdMap (List String),  -- #1597: field-owner KEY → the module ids that declare it — see `declEnvOwnerModules`
   deReach : OrdMap (OrdMap Unit),  -- #1597: module id → its transitive `DUse` closure (itself + the prelude included) — see `declEnvReachIndex`
+  deOverlayIdx : OrdMap (List OverlayHit),  -- a type or constructor name → the pool decls declaring it, in pool order — see `declEnvOverlayIndex`
+}
+
+-- One pool decl a type or constructor name reaches: its row, whether the row
+-- publishes it (`publicDataDecl`), and the decl itself with any `DAttrib` removed.
+public export data OverlayHit = OverlayHit {
+  ohRow : DeclEnvModule,
+  ohPublic : Bool,  -- the decl is in the row's `demPubDecls`
+  ohDecl : Decl,
 }
 
 -- ── the envelope fold's state ────────────────────────────────────────────────

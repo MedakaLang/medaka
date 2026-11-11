@@ -23,6 +23,7 @@
 
 import support.diag_codes.{DiagCode(..)}
 import types.tc_types.{
+  OverlayHit(..),
   PredicateSlotArgs(..),
   AliasDecl(..),
   BuiltinClass(..),
@@ -184,6 +185,7 @@ import frontend.ast.{
   TyConOrigin(..),
   UseMember(..),
   Variant(..),
+  variantName,
   externDecls,
   firstTyLoc,
   firstTyLocList,
@@ -342,6 +344,7 @@ buildDeclEnvs gctx acc coreRow modRows =
     -- answer depends on the WHOLE graph's import index, not on a prefix.
     deOwnerModules = a.daOwnerModules,
     deReach = declEnvReachIndex mods,
+    deOverlayIdx = declEnvOverlayIndex mods,
   }
 
 -- The kind entries of row [m] that a reader at ordinal [cur] may see — the exact
@@ -2524,6 +2527,47 @@ declEnvOrdIndex acc (m :: rest) =
 declEnvReachIndex : List DeclEnvModule -> OrdMap (OrdMap Unit)
 declEnvReachIndex mods =
   declEnvReachGo (declEnvImportIndex mods omEmpty) mods omEmpty
+
+-- A type or constructor name → every pool decl declaring it under that name, in
+-- pool order (rows by ordinal, decls in row order).  A decl is listed once per
+-- distinct name, so a record whose sole constructor carries the type's name has
+-- one hit.  `findOverlayDecl` folds a member's hits instead of walking the pool;
+-- every decl it would have walked past names something else and leaves its
+-- accumulator unchanged.
+declEnvOverlayIndex : List DeclEnvModule -> OrdMap (List OverlayHit)
+declEnvOverlayIndex mods =
+  omMapValues reverseL (fold overlayIndexRow omEmpty mods)
+
+overlayIndexRow : OrdMap (List OverlayHit) ->
+  DeclEnvModule ->
+  OrdMap (List OverlayHit)
+overlayIndexRow acc m = fold (overlayIndexDecl m) acc m.demDecls
+
+-- [d]'s hit under each name it answers to; a decl that names no type adds nothing.
+overlayIndexDecl : DeclEnvModule ->
+  OrdMap (List OverlayHit) ->
+  Decl ->
+  OrdMap (List OverlayHit)
+overlayIndexDecl m acc d =
+  let bare = overlayUnattributed d
+  match overlayNamesOf bare
+    [] => acc
+    names =>
+      let hit =
+        OverlayHit { ohRow = m, ohPublic = publicDataDecl d, ohDecl = bare }
+      fold (a n => omInsert n (hit :: optionOr [] (omLookup n a)) a) acc names
+
+overlayUnattributed : Decl -> Decl
+overlayUnattributed (DAttrib _ d) = overlayUnattributed d
+overlayUnattributed d = d
+
+-- The type name and constructor names a data or newtype decl answers to.
+overlayNamesOf : Decl -> List String
+overlayNamesOf (DData { dataName = tn, dataCtors = vs }) =
+  dedup (tn :: map variantName vs)
+overlayNamesOf (DNewtype { newtypeName = tn, newtypeCtor = cn }) =
+  if tn == cn then [tn] else [tn, cn]
+overlayNamesOf _ = []
 
 -- Module id → its direct `DUse` edges, one row per module.  FIRST row wins, which is
 -- the same tie-break the linear scan this replaces had (it returned the first

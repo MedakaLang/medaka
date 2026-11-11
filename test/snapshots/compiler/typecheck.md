@@ -1025,22 +1025,22 @@ aliasSchemes : List (String, List (String, a)) ->
   List (String, a) ->
   List (String, a)
 aliasSchemes deps alias depSchemes =
-  map (aliasSchemeEntry deps alias) depSchemes
+  let prefixed = map (dep => (mangledName (fst dep) "", snd dep)) deps
+  map (aliasSchemeEntry prefixed alias) depSchemes
 
 aliasSchemeEntry : List (String, List (String, a)) ->
   String ->
   (String, a) ->
   (String, a)
-aliasSchemeEntry deps alias (k, s) =
-  if isMangledExportOfAny deps k then (k, s) else (qualifiedLocal alias k, s)
+aliasSchemeEntry pres alias (k, s) =
+  if isMangledExportOfAny pres k then (k, s) else (qualifiedLocal alias k, s)
 
--- does `k` carry the `<sanitized mid>__` prefix the mangler would have given it?
 isMangledFor : String -> String -> Bool
-isMangledFor mid k =
-  let pre = mangledName mid ""
+isMangledFor pre k =
   let lp = stringLength pre
   lp <= stringLength k && stringSlice 0 lp k == pre
 
+-- Each pair is a loaded module's mangle prefix and that module's public schemes.
 -- is `k` a symbol some loaded module ACTUALLY EXPORTS under that module's own mangled
 -- name?  Both halves are load-bearing and the ORDER is deliberate: the cheap spelling
 -- test gates the assoc lookup, so the scan below runs only for the rare key that already
@@ -1074,8 +1074,8 @@ isMangledFor mid k =
 -- editing this test.
 isMangledExportOfAny : List (String, List (String, a)) -> String -> Bool
 isMangledExportOfAny [] _ = False
-isMangledExportOfAny ((m, pubV) :: rest) k =
-  isMangledFor m k && isSome (lookupAssoc k pubV) || isMangledExportOfAny rest k
+isMangledExportOfAny ((p, pubV) :: rest) k =
+  isMangledFor p k && isSome (lookupAssoc k pubV) || isMangledExportOfAny rest k
 
 -- the (key, scheme) pairs a single `import` form brings into scope, resolving each
 -- member to its (possibly mangled) key in the dependency's schemes.  `deps` is the
@@ -3729,14 +3729,14 @@ schemeLines ((n, p) :: rest) = "\{n} : \{ppPubScheme p}" :: schemeLines rest
 (DTypeSig false "moduleImportSeed" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Scheme"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyTuple (TyApp (TyCon "Option") (TyCon "String")) (TyCon "ExportBinding")))) (TyCon "ModuleSeed")))))
 (DFunDef false "moduleImportSeed" ((PVar "mctx") (PVar "base") (PVar "imported")) (EBlock (DoLet false false (PVar "selected") (EApp (EApp (EApp (EApp (EVar "importedBindingWinners") (EVar "mctx")) (EVar "imported")) (EVar "omEmpty")) (EApp (EVar "ambiguousImports") (EVar "imported")))) (DoExpr (ERecordCreate "ModuleSeed" ((fa "msSchemes" (EBinOp "++" (EVar "base") (EApp (EApp (EVar "map") (ELam ((PTuple (PVar "name") (PVar "binding"))) (ETuple (EVar "name") (EFieldAccess (EVar "binding") "xbScheme")))) (EVar "selected")))) (fa "msImportedValues" (EApp (EApp (EVar "omFromPairs") (EApp (EApp (EVar "flatMap") (ELam ((PTuple (PVar "name") (PVar "binding"))) (EMatch (EFieldAccess (EVar "binding") "xbStandalone") (arm (PCon "Some" (PVar "scheme")) () (EListLit (ETuple (EVar "name") (EVar "scheme")))) (arm (PCon "None") () (EListLit))))) (EVar "selected"))) (EVar "omEmpty"))) (fa "msImportedNames" (EApp (EApp (EVar "omFromNames") (EApp (EApp (EVar "map") (EVar "fst")) (EVar "selected"))) (EVar "omEmpty"))) (fa "msImportedExterns" (EApp (EApp (EVar "omFromNames") (EApp (EApp (EVar "flatMap") (ELam ((PTuple (PVar "name") (PVar "binding"))) (EIf (EFieldAccess (EVar "binding") "xbExtern") (EListLit (EVar "name")) (EListLit)))) (EVar "selected"))) (EVar "omEmpty"))))))))
 (DTypeSig false "aliasSchemes" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyVar "a"))))) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyVar "a"))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyVar "a")))))))
-(DFunDef false "aliasSchemes" ((PVar "deps") (PVar "alias") (PVar "depSchemes")) (EApp (EApp (EVar "map") (EApp (EApp (EVar "aliasSchemeEntry") (EVar "deps")) (EVar "alias"))) (EVar "depSchemes")))
+(DFunDef false "aliasSchemes" ((PVar "deps") (PVar "alias") (PVar "depSchemes")) (EBlock (DoLet false false (PVar "prefixed") (EApp (EApp (EVar "map") (ELam ((PVar "dep")) (ETuple (EApp (EApp (EVar "mangledName") (EApp (EVar "fst") (EVar "dep"))) (ELit (LString ""))) (EApp (EVar "snd") (EVar "dep"))))) (EVar "deps"))) (DoExpr (EApp (EApp (EVar "map") (EApp (EApp (EVar "aliasSchemeEntry") (EVar "prefixed")) (EVar "alias"))) (EVar "depSchemes")))))
 (DTypeSig false "aliasSchemeEntry" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyVar "a"))))) (TyFun (TyCon "String") (TyFun (TyTuple (TyCon "String") (TyVar "a")) (TyTuple (TyCon "String") (TyVar "a"))))))
-(DFunDef false "aliasSchemeEntry" ((PVar "deps") (PVar "alias") (PTuple (PVar "k") (PVar "s"))) (EIf (EApp (EApp (EVar "isMangledExportOfAny") (EVar "deps")) (EVar "k")) (ETuple (EVar "k") (EVar "s")) (ETuple (EApp (EApp (EVar "qualifiedLocal") (EVar "alias")) (EVar "k")) (EVar "s"))))
+(DFunDef false "aliasSchemeEntry" ((PVar "pres") (PVar "alias") (PTuple (PVar "k") (PVar "s"))) (EIf (EApp (EApp (EVar "isMangledExportOfAny") (EVar "pres")) (EVar "k")) (ETuple (EVar "k") (EVar "s")) (ETuple (EApp (EApp (EVar "qualifiedLocal") (EVar "alias")) (EVar "k")) (EVar "s"))))
 (DTypeSig false "isMangledFor" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "Bool"))))
-(DFunDef false "isMangledFor" ((PVar "mid") (PVar "k")) (EBlock (DoLet false false (PVar "pre") (EApp (EApp (EVar "mangledName") (EVar "mid")) (ELit (LString "")))) (DoLet false false (PVar "lp") (EApp (EVar "stringLength") (EVar "pre"))) (DoExpr (EBinOp "&&" (EBinOp "<=" (EVar "lp") (EApp (EVar "stringLength") (EVar "k"))) (EBinOp "==" (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 0))) (EVar "lp")) (EVar "k")) (EVar "pre"))))))
+(DFunDef false "isMangledFor" ((PVar "pre") (PVar "k")) (EBlock (DoLet false false (PVar "lp") (EApp (EVar "stringLength") (EVar "pre"))) (DoExpr (EBinOp "&&" (EBinOp "<=" (EVar "lp") (EApp (EVar "stringLength") (EVar "k"))) (EBinOp "==" (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 0))) (EVar "lp")) (EVar "k")) (EVar "pre"))))))
 (DTypeSig false "isMangledExportOfAny" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyVar "a"))))) (TyFun (TyCon "String") (TyCon "Bool"))))
 (DFunDef false "isMangledExportOfAny" ((PList) PWild) (EVar "False"))
-(DFunDef false "isMangledExportOfAny" ((PCons (PTuple (PVar "m") (PVar "pubV")) (PVar "rest")) (PVar "k")) (EBinOp "||" (EBinOp "&&" (EApp (EApp (EVar "isMangledFor") (EVar "m")) (EVar "k")) (EApp (EVar "isSome") (EApp (EApp (EVar "lookupAssoc") (EVar "k")) (EVar "pubV")))) (EApp (EApp (EVar "isMangledExportOfAny") (EVar "rest")) (EVar "k"))))
+(DFunDef false "isMangledExportOfAny" ((PCons (PTuple (PVar "p") (PVar "pubV")) (PVar "rest")) (PVar "k")) (EBinOp "||" (EBinOp "&&" (EApp (EApp (EVar "isMangledFor") (EVar "p")) (EVar "k")) (EApp (EVar "isSome") (EApp (EApp (EVar "lookupAssoc") (EVar "k")) (EVar "pubV")))) (EApp (EApp (EVar "isMangledExportOfAny") (EVar "rest")) (EVar "k"))))
 (DTypeSig false "importFormSchemes" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyVar "a"))))) (TyFun (TyCon "UsePath") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyVar "a"))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyVar "a")))))))
 (DFunDef false "importFormSchemes" ((PVar "deps") (PCon "UseAlias" PWild (PVar "alias")) (PVar "depSchemes")) (EApp (EApp (EApp (EVar "aliasSchemes") (EVar "deps")) (EVar "alias")) (EVar "depSchemes")))
 (DFunDef false "importFormSchemes" (PWild (PVar "path") (PVar "depSchemes")) (EApp (EApp (EVar "importFormRows") (EVar "path")) (EVar "depSchemes")))
@@ -4132,14 +4132,14 @@ schemeLines ((n, p) :: rest) = "\{n} : \{ppPubScheme p}" :: schemeLines rest
 (DTypeSig false "moduleImportSeed" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Scheme"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyTuple (TyApp (TyCon "Option") (TyCon "String")) (TyCon "ExportBinding")))) (TyCon "ModuleSeed")))))
 (DFunDef false "moduleImportSeed" ((PVar "mctx") (PVar "base") (PVar "imported")) (EBlock (DoLet false false (PVar "selected") (EApp (EApp (EApp (EApp (EVar "importedBindingWinners") (EVar "mctx")) (EVar "imported")) (EVar "omEmpty")) (EApp (EVar "ambiguousImports") (EVar "imported")))) (DoExpr (ERecordCreate "ModuleSeed" ((fa "msSchemes" (EBinOp "++" (EVar "base") (EApp (EApp (EMethodRef "map") (ELam ((PTuple (PVar "name") (PVar "binding"))) (ETuple (EVar "name") (EFieldAccess (EVar "binding") "xbScheme")))) (EVar "selected")))) (fa "msImportedValues" (EApp (EApp (EVar "omFromPairs") (EApp (EApp (EDictApp "flatMap") (ELam ((PTuple (PVar "name") (PVar "binding"))) (EMatch (EFieldAccess (EVar "binding") "xbStandalone") (arm (PCon "Some" (PVar "scheme")) () (EListLit (ETuple (EVar "name") (EVar "scheme")))) (arm (PCon "None") () (EListLit))))) (EVar "selected"))) (EVar "omEmpty"))) (fa "msImportedNames" (EApp (EApp (EVar "omFromNames") (EApp (EApp (EMethodRef "map") (EVar "fst")) (EVar "selected"))) (EVar "omEmpty"))) (fa "msImportedExterns" (EApp (EApp (EVar "omFromNames") (EApp (EApp (EDictApp "flatMap") (ELam ((PTuple (PVar "name") (PVar "binding"))) (EIf (EFieldAccess (EVar "binding") "xbExtern") (EListLit (EVar "name")) (EListLit)))) (EVar "selected"))) (EVar "omEmpty"))))))))
 (DTypeSig false "aliasSchemes" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyVar "a"))))) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyVar "a"))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyVar "a")))))))
-(DFunDef false "aliasSchemes" ((PVar "deps") (PVar "alias") (PVar "depSchemes")) (EApp (EApp (EMethodRef "map") (EApp (EApp (EVar "aliasSchemeEntry") (EVar "deps")) (EVar "alias"))) (EVar "depSchemes")))
+(DFunDef false "aliasSchemes" ((PVar "deps") (PVar "alias") (PVar "depSchemes")) (EBlock (DoLet false false (PVar "prefixed") (EApp (EApp (EMethodRef "map") (ELam ((PVar "dep")) (ETuple (EApp (EApp (EVar "mangledName") (EApp (EVar "fst") (EVar "dep"))) (ELit (LString ""))) (EApp (EVar "snd") (EVar "dep"))))) (EVar "deps"))) (DoExpr (EApp (EApp (EMethodRef "map") (EApp (EApp (EVar "aliasSchemeEntry") (EVar "prefixed")) (EVar "alias"))) (EVar "depSchemes")))))
 (DTypeSig false "aliasSchemeEntry" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyVar "a"))))) (TyFun (TyCon "String") (TyFun (TyTuple (TyCon "String") (TyVar "a")) (TyTuple (TyCon "String") (TyVar "a"))))))
-(DFunDef false "aliasSchemeEntry" ((PVar "deps") (PVar "alias") (PTuple (PVar "k") (PVar "s"))) (EIf (EApp (EApp (EVar "isMangledExportOfAny") (EVar "deps")) (EVar "k")) (ETuple (EVar "k") (EVar "s")) (ETuple (EApp (EApp (EVar "qualifiedLocal") (EVar "alias")) (EVar "k")) (EVar "s"))))
+(DFunDef false "aliasSchemeEntry" ((PVar "pres") (PVar "alias") (PTuple (PVar "k") (PVar "s"))) (EIf (EApp (EApp (EVar "isMangledExportOfAny") (EVar "pres")) (EVar "k")) (ETuple (EVar "k") (EVar "s")) (ETuple (EApp (EApp (EVar "qualifiedLocal") (EVar "alias")) (EVar "k")) (EVar "s"))))
 (DTypeSig false "isMangledFor" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "Bool"))))
-(DFunDef false "isMangledFor" ((PVar "mid") (PVar "k")) (EBlock (DoLet false false (PVar "pre") (EApp (EApp (EVar "mangledName") (EVar "mid")) (ELit (LString "")))) (DoLet false false (PVar "lp") (EApp (EVar "stringLength") (EVar "pre"))) (DoExpr (EBinOp "&&" (EBinOp "<=" (EVar "lp") (EApp (EVar "stringLength") (EVar "k"))) (EBinOp "==" (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 0))) (EVar "lp")) (EVar "k")) (EVar "pre"))))))
+(DFunDef false "isMangledFor" ((PVar "pre") (PVar "k")) (EBlock (DoLet false false (PVar "lp") (EApp (EVar "stringLength") (EVar "pre"))) (DoExpr (EBinOp "&&" (EBinOp "<=" (EVar "lp") (EApp (EVar "stringLength") (EVar "k"))) (EBinOp "==" (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 0))) (EVar "lp")) (EVar "k")) (EVar "pre"))))))
 (DTypeSig false "isMangledExportOfAny" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyVar "a"))))) (TyFun (TyCon "String") (TyCon "Bool"))))
 (DFunDef false "isMangledExportOfAny" ((PList) PWild) (EVar "False"))
-(DFunDef false "isMangledExportOfAny" ((PCons (PTuple (PVar "m") (PVar "pubV")) (PVar "rest")) (PVar "k")) (EBinOp "||" (EBinOp "&&" (EApp (EApp (EVar "isMangledFor") (EVar "m")) (EVar "k")) (EApp (EVar "isSome") (EApp (EApp (EVar "lookupAssoc") (EVar "k")) (EVar "pubV")))) (EApp (EApp (EVar "isMangledExportOfAny") (EVar "rest")) (EVar "k"))))
+(DFunDef false "isMangledExportOfAny" ((PCons (PTuple (PVar "p") (PVar "pubV")) (PVar "rest")) (PVar "k")) (EBinOp "||" (EBinOp "&&" (EApp (EApp (EVar "isMangledFor") (EVar "p")) (EVar "k")) (EApp (EVar "isSome") (EApp (EApp (EVar "lookupAssoc") (EVar "k")) (EVar "pubV")))) (EApp (EApp (EVar "isMangledExportOfAny") (EVar "rest")) (EVar "k"))))
 (DTypeSig false "importFormSchemes" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyVar "a"))))) (TyFun (TyCon "UsePath") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyVar "a"))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyVar "a")))))))
 (DFunDef false "importFormSchemes" ((PVar "deps") (PCon "UseAlias" PWild (PVar "alias")) (PVar "depSchemes")) (EApp (EApp (EApp (EVar "aliasSchemes") (EVar "deps")) (EVar "alias")) (EVar "depSchemes")))
 (DFunDef false "importFormSchemes" (PWild (PVar "path") (PVar "depSchemes")) (EApp (EApp (EVar "importFormRows") (EVar "path")) (EVar "depSchemes")))

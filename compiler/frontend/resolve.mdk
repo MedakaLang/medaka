@@ -3442,21 +3442,20 @@ addProvenance prov n mid = match omLookup n prov
 -- module, which is what the diagnostic tells the author to qualify with, so it
 -- repeats in that case.  The second map is the set of (name, declaration) keys
 -- already recorded.
-foldDeclProvenance : (OrdMap ModuleExports -> UsePath -> List (String, String)) ->
-  OrdMap ModuleExports ->
+foldDeclProvenance : (UsePath -> String -> String) ->
   (OrdMap (List String), OrdMap Unit) ->
-  List UsePath ->
+  List (UsePath, List (String, String, List String)) ->
   (OrdMap (List String), OrdMap Unit)
-foldDeclProvenance declsOf known acc0 xs0 = go acc0 xs0
+foldDeclProvenance localOf acc0 xs0 = go acc0 xs0
   where
     go acc [] = acc
-    go acc (p :: rest) =
+    go acc ((p, origins) :: rest) =
       let mid = useModId p
       let acc2 =
         if mid == "core" then
           acc
         else
-          addDeclProvenance acc mid (declsOf known p)
+          addDeclProvenance acc mid (flatMap (unmergedDecl (localOf p)) origins)
       go acc2 rest
 
 addDeclProvenance : (OrdMap (List String), OrdMap Unit) ->
@@ -3516,12 +3515,10 @@ ctorAmbiguousSet : OrdMap ModuleExports ->
   List Decl ->
   List (String, List String)
 ctorAmbiguousSet known prog =
-  let paths = usePathsOf prog
+  let rows = pathNameOrigins nsCtors nsCtorOrigins known (usePathsOf prog)
   let sameMod = ctorNames prog
-  keepAmbiguous
-      sameMod
-      (provToPairs (declProvenanceIn nsCtors nsCtorOrigins known paths))
-    ++ strippedCtorAmbiguity sameMod known paths
+  keepAmbiguous sameMod (provToPairs (provenanceOver (_ n => n) rows))
+    ++ strippedCtorAmbiguity sameMod rows
 
 -- The POST-STRIP ctor collision (#1287).  A module alias qualifies constructors,
 -- but resolve strips the alias prefix before typecheck, whose constructor table is
@@ -3545,18 +3542,18 @@ ctorAmbiguousSet known prog =
 -- constructors, because nothing strips mb's into the table unless `B.Node` is
 -- written -- and if it is written, it is that occurrence that is rejected.
 strippedCtorAmbiguity : List String ->
-  OrdMap ModuleExports ->
-  List UsePath ->
+  List (UsePath, List (String, String, List String)) ->
   List (String, List String)
-strippedCtorAmbiguity sameMod known paths =
+strippedCtorAmbiguity sameMod rows =
   let collisions =
-    keepAmbiguous
-      sameMod
-      (provToPairs
-        (declProvenanceBy useBaseName nsCtors nsCtorOrigins known paths))
+    keepAmbiguous sameMod (provToPairs (provenanceOver useBaseName rows))
   flatMap
-    (p => strippedCtorKeys p collisions (importNamesIn nsCtors known p))
-    paths
+    (row => strippedCtorKeys (fst row) collisions (map originName (snd row)))
+    rows
+
+-- The name an import binds, from an `importNameOrigins` row.
+originName : (String, String, List String) -> String
+originName (n, _, _) = n
 
 strippedCtorKeys : UsePath ->
   List (String, List String) ->
@@ -3810,25 +3807,27 @@ declProvenanceIn : ExpNs String ->
   List UsePath ->
   OrdMap (List String)
 declProvenanceIn ns originNs known paths =
-  declProvenanceBy (_ n => n) ns originNs known paths
+  provenanceOver (_ n => n) (pathNameOrigins ns originNs known paths)
 
--- `declProvenanceIn` with each bound name first respelled by `localOf`, for a
--- table that sees a name under another spelling than the import binds it as.
-declProvenanceBy : (UsePath -> String -> String) ->
-  ExpNs String ->
+-- Each path with its `importNameOrigins`, computed once for every provenance
+-- built over the same paths and namespace.
+pathNameOrigins : ExpNs String ->
   ExpNs (String, String) ->
   OrdMap ModuleExports ->
   List UsePath ->
+  List (UsePath, List (String, String, List String))
+pathNameOrigins ns originNs known paths =
+  map (p => (p, importNameOrigins ns originNs known p)) paths
+
+-- `declProvenanceIn` over paths whose origins are already computed, with each
+-- bound name first respelled by `localOf`, for a table that sees a name under
+-- another spelling than the import binds it as.
+provenanceOver : (UsePath -> String -> String) ->
+  List (UsePath, List (String, String, List String)) ->
   OrdMap (List String)
-declProvenanceBy localOf ns originNs known paths =
-  let acc =
-    foldDeclProvenance
-      (k p =>
-        flatMap (unmergedDecl (localOf p)) (importNameOrigins ns originNs k p))
-      known
-      (omEmpty, omEmpty)
-      paths
-  fst (foldMergedProvenance localOf ns originNs known acc paths)
+provenanceOver localOf rows =
+  let acc = foldDeclProvenance localOf (omEmpty, omEmpty) rows
+  fst (foldMergedProvenance localOf acc rows)
 
 -- (the name an import binds, the name its module declares it under, that
 -- name's distinct declaring modules among the imported module's exports).  A
@@ -3863,22 +3862,14 @@ unmergedDecl localOf (n, base, [m]) = [(localOf n, declKey (m, base))]
 unmergedDecl _ _ = []
 
 foldMergedProvenance : (UsePath -> String -> String) ->
-  ExpNs String ->
-  ExpNs (String, String) ->
-  OrdMap ModuleExports ->
   (OrdMap (List String), OrdMap Unit) ->
-  List UsePath ->
+  List (UsePath, List (String, String, List String)) ->
   (OrdMap (List String), OrdMap Unit)
-foldMergedProvenance localOf ns originNs known acc0 xs0 = go acc0 xs0
+foldMergedProvenance localOf acc0 xs0 = go acc0 xs0
   where
     go acc [] = acc
-    go acc (p :: rest) =
-      go
-        (addMergedOrigins
-          (localOf p)
-          acc
-          (importNameOrigins ns originNs known p))
-        rest
+    go acc ((p, origins) :: rest) =
+      go (addMergedOrigins (localOf p) acc origins) rest
 
 addMergedOrigins : (String -> String) ->
   (OrdMap (List String), OrdMap Unit) ->

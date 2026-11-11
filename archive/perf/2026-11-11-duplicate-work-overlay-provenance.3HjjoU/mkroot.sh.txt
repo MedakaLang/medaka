@@ -1,0 +1,9 @@
+#!/bin/sh
+# usage: mkroot.sh <worktree> <binary> <rootdir>  -- private MEDAKA_ROOT with its own prelude interface
+W=$1; B=$2; R=$3
+rm -rf "$R"; mkdir -p "$R"
+cp -r "$W/stdlib" "$R/stdlib"
+rm -f "$R"/stdlib/*.mdki
+cd "$R" || exit 1
+MEDAKA_ROOT=$R "$B" interface write "$R/stdlib/core.mdk" 2>&1 | grep -v "built from compiler source" | tail -3
+ls -la "$R"/stdlib/core.mdk?

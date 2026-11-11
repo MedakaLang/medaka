@@ -1,0 +1,11 @@
+#!/bin/sh
+# usage: mkfiles.sh <worktree> <out>
+W=$1
+cd "$W" || exit 1
+{
+  ls stdlib/*.mdk
+  ls compiler/frontend/*.mdk | grep -v _test
+  find test/exhaust_fixtures test/check_match_fixtures test/check_json_fixtures -name '*.mdk' 2>/dev/null
+  find test/eval_modules_fixtures test/llvm_fixtures_modules -name 'main.mdk' 2>/dev/null
+} | sort -u > "$2"
+wc -l < "$2"

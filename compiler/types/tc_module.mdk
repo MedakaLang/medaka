@@ -29,12 +29,12 @@ import types.scopes.{ScopeOwner(..)}
 import types.tc_types.{
   ScopeClass(..), BuiltinClasses(..), CeRow(..), CheckRunSeed(..), ClassEnv(..),
   ConstraintReg(..), DeclaringBinder(..), DeclEnvModule(..), DeclEnvs(..),
-  DrainFinding(..), EnvBinding(..), GoalKind(..), GraphCtx(..), GraphMarks(..),
-  GroupCtx(..), ImplEnv(..), ImplRow, LiveGoal(..), MethodPredicateSlot(..),
-  ModuleBindings(..), ModuleCtx(..), ModuleMarking(..), ModuleSeed(..),
-  NumBoundary(..), NumBoundaryDisposition(..), NumGuard(..), ObligationSite(..),
-  RecordInfo(..), ScopedMember(..), ScopedScheme(..), StampCtx(..), TcEnv(..),
-  dynFor
+  OverlayHit(..), DrainFinding(..), EnvBinding(..), GoalKind(..), GraphCtx(..),
+  GraphMarks(..), GroupCtx(..), ImplEnv(..), ImplRow, LiveGoal(..),
+  MethodPredicateSlot(..), ModuleBindings(..), ModuleCtx(..), ModuleMarking(..),
+  ModuleSeed(..), NumBoundary(..), NumBoundaryDisposition(..), NumGuard(..),
+  ObligationSite(..), RecordInfo(..), ScopedMember(..), ScopedScheme(..),
+  StampCtx(..), TcEnv(..), dynFor
 }
 import types.repr.{IfaceRef(..), Mono(..), Scheme(..), VecObl(..)}
 import map.{Map(..)}
@@ -62,6 +62,8 @@ import types.tc_env.{
   ceRowsVisibleAt,
   ctorExportsIndex,
   declEnvRowVisible,
+  declEnvSiblingSees,
+  declEnvVisibleTo,
   declEnvsOrdOf,
   declTopFnNames,
   emptyMethodModulePredicateSlots,
@@ -927,7 +929,7 @@ checkBodyImpl gctx runSeed moduleSeed mid implDecls prog0 =
       registerImportOverlay
         (withCtors mctx (spFloor gctx.crossRun.universeCtorPop.value))
         prog0
-        (importedCtorTypeDeclsLastWins prog0 cur envs.deModules)
+        (importedCtorTypeDeclsLastWins prog0 cur envs)
     let env0 = registerAllData base prog0
     applyRecordScopeOverrides mctx prog0
     applyCtorScopeOverrides prog0 env0
@@ -2384,20 +2386,11 @@ moduleRefNameSet decls = namesToSet (flatMap declRefNames decls) omEmpty
 -- leaving it to the universe-fallback made import-clause ORDER decide which declaration
 -- a ctor occurrence meant, in both the spurious-warning and the lost-warning direction.
 --
--- The WORK is NOT import-count bounded, and saying it is has already shipped a
--- regression.  The pool is the WHOLE accumulated universe and it is SCANNED — so the cost
--- is O(members x |pool|) per module, i.e. O(modules x universe) across a run, the same
--- shape `main` has paid since #674 for its `(..)` members.  What keeps that acceptable
--- is entirely the CONSTANT, and the constant has exactly two load-bearing parts, both
--- enforced downstream and both measured:
---   * ONE traversal per member, not three (see `findOverlayDecl`/`overlayScan`); and
---   * ZERO allocation per visited decl (see `overlayNote` — name tests before the
---     identity mint).
--- Break either and the perf gate's modules shape goes superlinear: measured at
--- typecheck TIME r2=3.24 (hard threshold 3.0) with net allocation 306/744/2013 MB
--- against 242/491/1010 for the single-walk form.  A cheaper bound is
--- available if it is ever needed — index the pool by owning module id, which would make
--- the owned passes O(log n) — but it does not exist today, so do not cite one.
+-- The WORK is bounded by members x hits, not members x pool: each member is looked up
+-- in `deOverlayIdx`, the graph's name → declaring-decls index built once per drive
+-- (`declEnvOverlayIndex`), and only the decls spelled like the member are folded
+-- (see `findOverlayDecl`).  Scanning the pool per member made this the largest
+-- O(modules x universe) term of a multi-module `check`.
 --
 -- The pool is not a materialised accumulator (which would carry no record of which module
 -- contributed what, and no key beyond list position).  It is the whole-graph envelope
@@ -2462,21 +2455,15 @@ moduleRefNameSet decls = namesToSet (flatMap declRefNames decls) omEmpty
 -- times as before: each clause yields its rows in whichever half claims it and `[]` in
 -- the other, so the total member/wildcard lookups are unchanged.  The extra cost is one
 -- linear pass over `unitDecls`, which is import-clause bounded, not universe bounded.
-importedCtorTypeDeclsFirstWins : List Decl ->
-  Int ->
-  List DeclEnvModule ->
-  List Decl
-importedCtorTypeDeclsFirstWins unitDecls cur rows =
-  overlayHalf False unitDecls cur rows ++ overlayHalf True unitDecls cur rows
+importedCtorTypeDeclsFirstWins : List Decl -> Int -> DeclEnvs -> List Decl
+importedCtorTypeDeclsFirstWins unitDecls cur envs =
+  overlayHalf False unitDecls cur envs ++ overlayHalf True unitDecls cur envs
 
-importedCtorTypeDeclsLastWins : List Decl ->
-  Int ->
-  List DeclEnvModule ->
-  List Decl
-importedCtorTypeDeclsLastWins unitDecls cur rows =
-  flatMap (aliasOverlayDecls cur rows) unitDecls
-    ++ overlayHalf True unitDecls cur rows
-    ++ overlayHalf False unitDecls cur rows
+importedCtorTypeDeclsLastWins : List Decl -> Int -> DeclEnvs -> List Decl
+importedCtorTypeDeclsLastWins unitDecls cur envs =
+  flatMap (aliasOverlayDecls cur envs.deModules) unitDecls
+    ++ overlayHalf True unitDecls cur envs
+    ++ overlayHalf False unitDecls cur envs
 
 -- A module alias import's overlay rows: the decls of the aliased module the reader at
 -- ordinal `cur` sees beyond the `publicDataDecl`s the universe floor already holds,
@@ -2496,21 +2483,21 @@ aliasOverlayDecls cur rows x0 = go x0
 
 -- One half of the partition, in the unit's own source order.  `wildHalf` selects which:
 -- True = `UseWild` rows only, False = `UseGroup` rows only.
-overlayHalf : Bool -> List Decl -> Int -> List DeclEnvModule -> List Decl
-overlayHalf wildHalf unitDecls cur rows =
-  flatMap (importOverlayDecls wildHalf cur rows) unitDecls
+overlayHalf : Bool -> List Decl -> Int -> DeclEnvs -> List Decl
+overlayHalf wildHalf unitDecls cur envs =
+  flatMap (importOverlayDecls wildHalf cur envs) unitDecls
 
-importOverlayDecls : Bool -> Int -> List DeclEnvModule -> Decl -> List Decl
-importOverlayDecls wildHalf cur rows x0 = go x0
+importOverlayDecls : Bool -> Int -> DeclEnvs -> Decl -> List Decl
+importOverlayDecls wildHalf cur envs x0 = go x0
   where
     go (DAttrib _ d) = go d
     go (DUse _ (p@(UseGroup _ ms)) _) =
       if wildHalf then
         []
       else
-        flatMap (memberOverlayDecl cur rows (useModId p)) ms
+        flatMap (memberOverlayDecl cur envs.deOverlayIdx (useModId p)) ms
     go (DUse _ (p@(UseWild _)) _) =
-      if wildHalf then wildOverlayDecls cur rows (useModId p) else []
+      if wildHalf then wildOverlayDecls cur envs.deModules (useModId p) else []
     go _ = []
 
 -- The exhaustiveness oracle's import rows beyond `importedCtorTypeDeclsFirstWins`:
@@ -2618,15 +2605,15 @@ wildOverlayDecls cur xs0 mid = go xs0
 -- match — a RE-EXPORTED type's decl names the ORIGINAL module, not the re-exporter
 -- this import path names.  The (b) spellings are new, so they get no fallback: an
 -- unscoped guess there would be the load-order coin flip this unit is removing.
--- (The fallback is not a second pass over the pool — `overlayScan` collects it in the
--- same walk as the two identity-scoped candidates; see `findOverlayDecl`.)
+-- (The fallback is collected in the same fold as the two identity-scoped
+-- candidates; see `findOverlayDecl`.)
 memberOverlayDecl : Int ->
-  List DeclEnvModule ->
+  OrdMap (List OverlayHit) ->
   String ->
   UseMember ->
   List Decl
-memberOverlayDecl cur rows mid (UseMember n ctors _ _) =
-  match findOverlayDecl mid n ctors cur rows
+memberOverlayDecl cur idx mid (UseMember n ctors _ _) =
+  match findOverlayDecl mid n ctors cur idx
     Some d => [d]
     None => []
 
@@ -2648,31 +2635,32 @@ memberOverlayDecl cur rows mid (UseMember n ctors _ _) =
 -- The constructor pass is still the fallback for `(..)`, not dead: `import m.{C(..)}`
 -- where `C` is a constructor and not a type name of `m` keeps its constructor meaning.
 --
--- The three passes share one traversal, and that is a measured perf contract.
--- The pool is the WHOLE accumulated universe and this runs once per UseGroup member of
--- every module, so each independent pass over it is an O(modules x universe) term.
--- Three passes (type-owned, then ctor-owned, then the bare fallback) would put the
--- perf gate's modules shape at typecheck TIME r2=3.24 — over the hard 3.0
--- threshold.  `overlayScan` collects all
--- three candidates in a SINGLE walk (their predicates are independent, so first-wins
--- per candidate is unchanged) and stops the instant the DECIDING candidate is found,
--- which is the early exit the three-pass form had.  See `overlayScan`.
+-- The three candidates are collected in one fold over the decls spelled `n`
+-- (`deOverlayIdx`), in pool order, so first-wins per candidate is what a walk of the
+-- whole pool would find: every other decl names neither a type nor a constructor `n`
+-- and leaves the accumulator unchanged.
 findOverlayDecl : String ->
   String ->
   Bool ->
   Int ->
-  List DeclEnvModule ->
+  OrdMap (List OverlayHit) ->
   Option Decl
-findOverlayDecl mid n ctors cur rows =
-  match overlayScanRows mid n ctors cur (None, None, None) rows
+findOverlayDecl mid n ctors cur idx =
+  match (overlayHits
+    mid
+    n
+    ctors
+    cur
+    (None, None, None)
+    (optionOr [] (omLookup n idx)))
     (ownedType, ownedCtor, bareType) =>
       if ctors then
         orElseOpt (orElseOpt ownedType ownedCtor) bareType
       else
         ownedCtor
 
--- ONE walk of the pool, THREE first-wins candidates, in the precedence order
--- `findOverlayDecl` applies:
+-- The three first-wins candidates, in the precedence order `findOverlayDecl`
+-- applies:
 --
 --   ownedType — first decl DECLARED BY `mid` whose TYPE name is `n`   (the `(..)` rule)
 --   ownedCtor — first decl DECLARED BY `mid` with a CONSTRUCTOR named `n`  (rule (b))
@@ -2680,54 +2668,38 @@ findOverlayDecl mid n ctors cur rows =
 --               a by-name lookup: a RE-EXPORTED type's decl names the
 --               ORIGINAL module, so no identity-scoped pass can ever match it)
 --
--- Each is recorded independently and FIRST-wins, which is exactly what three separate
--- first-match passes computed; a decl can legitimately fill two of them at once (a
--- record's sole variant carries the type's own name), so they are collected with
--- INDEPENDENT tests and never with an `else`.
---
--- The early exit is `ctors`-dependent and must stay that way.  With `(..)` the
--- deciding candidate is `ownedType` (it outranks both others), so finding it ends the
--- walk; WITHOUT `(..)` only `ownedCtor` is ever read, so exiting on `ownedType` would
--- abandon the walk before the answer was found.  Exiting on "all three filled" is
--- likewise wrong for the second case.
--- The OUTER half of the same one-traversal walk, over the envelope's per-module rows in
--- ORDINAL order, which is dependency-first, the order the pool's decls are laid out in, so
--- every FIRST-wins candidate below sees the sequence it is specified against.
---
--- The early exit must be checked at both levels.  `overlayScan` stops mid-row on
--- the deciding candidate; without the identical test here the walk would continue into
--- every LATER row having already decided, which is the O(modules x universe) term this
--- whole neighbourhood is written to avoid.  `declEnvRowVisible` allocates nothing, so
--- a skipped row costs one comparison.
-overlayScanRows : String ->
+-- Each is recorded independently, so a decl can fill two of them at once (a
+-- record's sole variant carries the type's own name).  The fold stops once the
+-- candidate `findOverlayDecl` reads is filled: `ownedType` with `(..)`, `ownedCtor`
+-- without.  A hit counts only where `declEnvRowVisible` would show its decl to the
+-- reader at `cur`.
+overlayHits : String ->
   String ->
   Bool ->
   Int ->
   (Option Decl, Option Decl, Option Decl) ->
-  List DeclEnvModule ->
+  List OverlayHit ->
   (Option Decl, Option Decl, Option Decl)
 -- Bound: hot compiler path: the where-go form allocates one closure per call until the lambda-lift pass (#4878); convert then.
 -- lint-disable-next-line rule-threaded-invariant
-overlayScanRows _ _ _ _ acc [] = acc
-overlayScanRows mid n ctors cur acc (m :: rest) =
-  let acc2 = overlayScan mid n ctors acc (declEnvRowVisible cur m)
+overlayHits _ _ _ _ acc [] = acc
+overlayHits mid n ctors cur acc (h :: rest) =
+  let acc2 =
+    if overlayHitVisible cur h then overlayScanOne mid n acc h.ohDecl else acc
   if overlayDecided ctors acc2 then
     acc2
   else
-    overlayScanRows mid n ctors cur acc2 rest
+    overlayHits mid n ctors cur acc2 rest
 
-overlayScan : String ->
-  String ->
-  Bool ->
-  (Option Decl, Option Decl, Option Decl) ->
-  List Decl ->
-  (Option Decl, Option Decl, Option Decl)
--- Bound: hot compiler path: the where-go form allocates one closure per call until the lambda-lift pass (#4878); convert then.
--- lint-disable-next-line rule-threaded-invariant
-overlayScan _ _ _ acc [] = acc
-overlayScan mid n ctors acc (d :: rest) =
-  let acc2 = overlayScanOne mid n acc d
-  if overlayDecided ctors acc2 then acc2 else overlayScan mid n ctors acc2 rest
+-- `declEnvRowVisible`'s choice of projection, for one decl of the row: the whole row
+-- to the row's own module and its test sibling, the public projection to a later
+-- module, nothing to an earlier one.
+overlayHitVisible : Int -> OverlayHit -> Bool
+overlayHitVisible cur h =
+  let m = h.ohRow
+  declEnvVisibleTo cur m.demOrd False
+    || declEnvSiblingSees cur m
+    || declEnvVisibleTo cur m.demOrd True && h.ohPublic
 
 overlayDecided : Bool -> (Option Decl, Option Decl, Option Decl) -> Bool
 overlayDecided ctors (ownedType, ownedCtor, _) =
@@ -2747,21 +2719,11 @@ overlayScanOne mid n acc (d@(DNewtype { newtypeName = tn, newtypeOrigin = o })) 
   overlayNote mid n tn o d acc
 overlayScanOne _ _ acc _ = acc
 
--- Name tests first, identity second — a MEASURED perf contract, not style.
--- `tn == n` / `declCtorNamed` are string compares over fields already in hand and
--- ALLOCATE NOTHING; `declOwnedBy` MINTS an identity on both sides (`OriginModule`,
--- `IdentModule`, the `map` closure, the `Ident`, the `Some` — five objects per call).
--- This runs once per pool decl, i.e. over the whole universe per member per module, so
--- minting unconditionally is O(modules x universe) ALLOCATION — `compiler/AGENTS.md`'s
--- named exception ("when the KEY PROJECTION allocates"), and it re-created the #154
--- quadratic that the modules shape was promoted out of `KNOWN_SUPERLINEAR` for.  Measured on
--- the gate's own modules shape (N=100/200/400, K=8, one worktree, one emitter,
--- interleaved): mint-first 306/744/2013 MB net (r2=2.71) vs name-first 242/491/1010 MB
--- (r2=2.06), which is `main`'s figure to 0.1 MB.  A name test matches at most the
--- handful of pool decls sharing that spelling, so the mint is O(1) per member.
---
--- The unchanged `acc` is returned BY IDENTITY when neither name matches — the common
--- case — so the walk allocates nothing at all until it actually finds something.
+-- Name tests first, identity second.  `tn == n` / `declCtorNamed` compare fields
+-- already in hand; `declOwnedBy` mints an identity on both sides, so it runs only for
+-- a decl that names `n`.  The index hands this only such decls, but a decl listed
+-- under its constructor name still fails `tn == n`, and the order keeps the mint
+-- off that path.
 overlayNote : String ->
   String ->
   String ->
@@ -3026,7 +2988,7 @@ checkModuleFullDiags gctx mid seedVars accData accAll prog =
         ++ importedCtorTypeDeclsFirstWins
           prog
           (declEnvsOrdOf mid declEnvsHere)
-          declEnvsHere.deModules
+          declEnvsHere
         ++ oracleImportDecls
           gctx
           prog

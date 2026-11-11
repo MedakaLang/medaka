@@ -224,6 +224,7 @@ emptyDeclEnvs = DeclEnvs {
   deOwnersBefore = omEmpty,
   deOwnerModules = omEmpty,
   deReach = omEmpty,
+  deOverlayIdx = omEmpty,
 }
 
 -- The `""` seeds mirror `declEnvOrdIndex`'s: the core pass arrives under that

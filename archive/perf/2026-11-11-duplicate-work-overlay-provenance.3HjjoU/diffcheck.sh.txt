@@ -1,0 +1,15 @@
+#!/bin/sh
+# usage: diffcheck.sh <worktree> <binA> <binB> <file-list>
+# compares `check --json` stdout and exit code per file; each binary resolves stdlib via MEDAKA_ROOT
+W=$1; A=$2; B=$3; L=$4
+T=$(mktemp -d /var/tmp/medaka-scratch/claude-0/-root-medaka/3f3efbf5-6c33-4944-bb26-5c286446d6b9/scratchpad/dc.XXXXXX)
+cd "$W" || exit 1
+ok=0; bad=0; n=0
+while read -r f; do
+  n=$((n+1))
+  MEDAKA_ROOT=$W "$A" check --json "$f" > "$T/a" 2>/dev/null; ea=$?
+  MEDAKA_ROOT=$W "$B" check --json "$f" > "$T/b" 2>/dev/null; eb=$?
+  if [ $ea = $eb ] && cmp -s "$T/a" "$T/b"; then ok=$((ok+1)); else bad=$((bad+1)); echo "DIFF: $f ($ea vs $eb)"; fi
+done < "$L"
+rm -rf "$T"
+echo "files=$n same=$ok different=$bad"

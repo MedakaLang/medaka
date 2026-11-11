@@ -1,5 +1,5 @@
 # META
-source_lines=6429
+source_lines=6420
 stages=DESUGAR,MARK
 # SOURCE
 -- Self-hosted resolve stage (single-file
@@ -3446,21 +3446,20 @@ addProvenance prov n mid = match omLookup n prov
 -- module, which is what the diagnostic tells the author to qualify with, so it
 -- repeats in that case.  The second map is the set of (name, declaration) keys
 -- already recorded.
-foldDeclProvenance : (OrdMap ModuleExports -> UsePath -> List (String, String)) ->
-  OrdMap ModuleExports ->
+foldDeclProvenance : (UsePath -> String -> String) ->
   (OrdMap (List String), OrdMap Unit) ->
-  List UsePath ->
+  List (UsePath, List (String, String, List String)) ->
   (OrdMap (List String), OrdMap Unit)
-foldDeclProvenance declsOf known acc0 xs0 = go acc0 xs0
+foldDeclProvenance localOf acc0 xs0 = go acc0 xs0
   where
     go acc [] = acc
-    go acc (p :: rest) =
+    go acc ((p, origins) :: rest) =
       let mid = useModId p
       let acc2 =
         if mid == "core" then
           acc
         else
-          addDeclProvenance acc mid (declsOf known p)
+          addDeclProvenance acc mid (flatMap (unmergedDecl (localOf p)) origins)
       go acc2 rest
 
 addDeclProvenance : (OrdMap (List String), OrdMap Unit) ->
@@ -3520,12 +3519,10 @@ ctorAmbiguousSet : OrdMap ModuleExports ->
   List Decl ->
   List (String, List String)
 ctorAmbiguousSet known prog =
-  let paths = usePathsOf prog
+  let rows = pathNameOrigins nsCtors nsCtorOrigins known (usePathsOf prog)
   let sameMod = ctorNames prog
-  keepAmbiguous
-      sameMod
-      (provToPairs (declProvenanceIn nsCtors nsCtorOrigins known paths))
-    ++ strippedCtorAmbiguity sameMod known paths
+  keepAmbiguous sameMod (provToPairs (provenanceOver (_ n => n) rows))
+    ++ strippedCtorAmbiguity sameMod rows
 
 -- The POST-STRIP ctor collision (#1287).  A module alias qualifies constructors,
 -- but resolve strips the alias prefix before typecheck, whose constructor table is
@@ -3549,18 +3546,18 @@ ctorAmbiguousSet known prog =
 -- constructors, because nothing strips mb's into the table unless `B.Node` is
 -- written -- and if it is written, it is that occurrence that is rejected.
 strippedCtorAmbiguity : List String ->
-  OrdMap ModuleExports ->
-  List UsePath ->
+  List (UsePath, List (String, String, List String)) ->
   List (String, List String)
-strippedCtorAmbiguity sameMod known paths =
+strippedCtorAmbiguity sameMod rows =
   let collisions =
-    keepAmbiguous
-      sameMod
-      (provToPairs
-        (declProvenanceBy useBaseName nsCtors nsCtorOrigins known paths))
+    keepAmbiguous sameMod (provToPairs (provenanceOver useBaseName rows))
   flatMap
-    (p => strippedCtorKeys p collisions (importNamesIn nsCtors known p))
-    paths
+    (row => strippedCtorKeys (fst row) collisions (map originName (snd row)))
+    rows
+
+-- The name an import binds, from an `importNameOrigins` row.
+originName : (String, String, List String) -> String
+originName (n, _, _) = n
 
 strippedCtorKeys : UsePath ->
   List (String, List String) ->
@@ -3814,25 +3811,27 @@ declProvenanceIn : ExpNs String ->
   List UsePath ->
   OrdMap (List String)
 declProvenanceIn ns originNs known paths =
-  declProvenanceBy (_ n => n) ns originNs known paths
+  provenanceOver (_ n => n) (pathNameOrigins ns originNs known paths)
 
--- `declProvenanceIn` with each bound name first respelled by `localOf`, for a
--- table that sees a name under another spelling than the import binds it as.
-declProvenanceBy : (UsePath -> String -> String) ->
-  ExpNs String ->
+-- Each path with its `importNameOrigins`, computed once for every provenance
+-- built over the same paths and namespace.
+pathNameOrigins : ExpNs String ->
   ExpNs (String, String) ->
   OrdMap ModuleExports ->
   List UsePath ->
+  List (UsePath, List (String, String, List String))
+pathNameOrigins ns originNs known paths =
+  map (p => (p, importNameOrigins ns originNs known p)) paths
+
+-- `declProvenanceIn` over paths whose origins are already computed, with each
+-- bound name first respelled by `localOf`, for a table that sees a name under
+-- another spelling than the import binds it as.
+provenanceOver : (UsePath -> String -> String) ->
+  List (UsePath, List (String, String, List String)) ->
   OrdMap (List String)
-declProvenanceBy localOf ns originNs known paths =
-  let acc =
-    foldDeclProvenance
-      (k p =>
-        flatMap (unmergedDecl (localOf p)) (importNameOrigins ns originNs k p))
-      known
-      (omEmpty, omEmpty)
-      paths
-  fst (foldMergedProvenance localOf ns originNs known acc paths)
+provenanceOver localOf rows =
+  let acc = foldDeclProvenance localOf (omEmpty, omEmpty) rows
+  fst (foldMergedProvenance localOf acc rows)
 
 -- (the name an import binds, the name its module declares it under, that
 -- name's distinct declaring modules among the imported module's exports).  A
@@ -3867,22 +3866,14 @@ unmergedDecl localOf (n, base, [m]) = [(localOf n, declKey (m, base))]
 unmergedDecl _ _ = []
 
 foldMergedProvenance : (UsePath -> String -> String) ->
-  ExpNs String ->
-  ExpNs (String, String) ->
-  OrdMap ModuleExports ->
   (OrdMap (List String), OrdMap Unit) ->
-  List UsePath ->
+  List (UsePath, List (String, String, List String)) ->
   (OrdMap (List String), OrdMap Unit)
-foldMergedProvenance localOf ns originNs known acc0 xs0 = go acc0 xs0
+foldMergedProvenance localOf acc0 xs0 = go acc0 xs0
   where
     go acc [] = acc
-    go acc (p :: rest) =
-      go
-        (addMergedOrigins
-          (localOf p)
-          acc
-          (importNameOrigins ns originNs known p))
-        rest
+    go acc ((p, origins) :: rest) =
+      go (addMergedOrigins (localOf p) acc origins) rest
 
 addMergedOrigins : (String -> String) ->
   (OrdMap (List String), OrdMap Unit) ->
@@ -7297,8 +7288,8 @@ addOriginsProvenance acc0 n base xs0 = go acc0 xs0
 (DFunDef false "collectImports" ((PVar "known") (PVar "prog")) (EApp (EApp (EVar "foldImports") (EVar "known")) (EApp (EVar "usePathLocsOf") (EVar "prog"))))
 (DTypeSig false "addProvenance" (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "String"))) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "String")))))))
 (DFunDef false "addProvenance" ((PVar "prov") (PVar "n") (PVar "mid")) (EMatch (EApp (EApp (EVar "omLookup") (EVar "n")) (EVar "prov")) (arm (PCon "None") () (EApp (EApp (EApp (EVar "omInsert") (EVar "n")) (EListLit (EVar "mid"))) (EVar "prov"))) (arm (PCon "Some" (PVar "mids")) () (EIf (EApp (EApp (EVar "contains") (EVar "mid")) (EVar "mids")) (EVar "prov") (EApp (EApp (EApp (EVar "omInsert") (EVar "n")) (EBinOp "++" (EVar "mids") (EListLit (EVar "mid")))) (EVar "prov"))))))
-(DTypeSig false "foldDeclProvenance" (TyFun (TyFun (TyApp (TyCon "OrdMap") (TyCon "ModuleExports")) (TyFun (TyCon "UsePath") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))))) (TyFun (TyApp (TyCon "OrdMap") (TyCon "ModuleExports")) (TyFun (TyTuple (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "String"))) (TyApp (TyCon "OrdMap") (TyCon "Unit"))) (TyFun (TyApp (TyCon "List") (TyCon "UsePath")) (TyTuple (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "String"))) (TyApp (TyCon "OrdMap") (TyCon "Unit"))))))))
-(DFunDef false "foldDeclProvenance" ((PVar "declsOf") (PVar "known") (PVar "acc0") (PVar "xs0")) (ELetGroup ((lgb "go" (clause ((PVar "acc") (PList)) (EVar "acc")) (clause ((PVar "acc") (PCons (PVar "p") (PVar "rest"))) (EBlock (DoLet false false (PVar "mid") (EApp (EVar "useModId") (EVar "p"))) (DoLet false false (PVar "acc2") (EIf (EBinOp "==" (EVar "mid") (ELit (LString "core"))) (EVar "acc") (EApp (EApp (EApp (EVar "addDeclProvenance") (EVar "acc")) (EVar "mid")) (EApp (EApp (EVar "declsOf") (EVar "known")) (EVar "p"))))) (DoExpr (EApp (EApp (EVar "go") (EVar "acc2")) (EVar "rest"))))))) (EApp (EApp (EVar "go") (EVar "acc0")) (EVar "xs0"))))
+(DTypeSig false "foldDeclProvenance" (TyFun (TyFun (TyCon "UsePath") (TyFun (TyCon "String") (TyCon "String"))) (TyFun (TyTuple (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "String"))) (TyApp (TyCon "OrdMap") (TyCon "Unit"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "UsePath") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))))) (TyTuple (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "String"))) (TyApp (TyCon "OrdMap") (TyCon "Unit")))))))
+(DFunDef false "foldDeclProvenance" ((PVar "localOf") (PVar "acc0") (PVar "xs0")) (ELetGroup ((lgb "go" (clause ((PVar "acc") (PList)) (EVar "acc")) (clause ((PVar "acc") (PCons (PTuple (PVar "p") (PVar "origins")) (PVar "rest"))) (EBlock (DoLet false false (PVar "mid") (EApp (EVar "useModId") (EVar "p"))) (DoLet false false (PVar "acc2") (EIf (EBinOp "==" (EVar "mid") (ELit (LString "core"))) (EVar "acc") (EApp (EApp (EApp (EVar "addDeclProvenance") (EVar "acc")) (EVar "mid")) (EApp (EApp (EVar "flatMap") (EApp (EVar "unmergedDecl") (EApp (EVar "localOf") (EVar "p")))) (EVar "origins"))))) (DoExpr (EApp (EApp (EVar "go") (EVar "acc2")) (EVar "rest"))))))) (EApp (EApp (EVar "go") (EVar "acc0")) (EVar "xs0"))))
 (DTypeSig false "addDeclProvenance" (TyFun (TyTuple (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "String"))) (TyApp (TyCon "OrdMap") (TyCon "Unit"))) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyTuple (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "String"))) (TyApp (TyCon "OrdMap") (TyCon "Unit")))))))
 (DFunDef false "addDeclProvenance" ((PVar "acc") PWild (PList)) (EVar "acc"))
 (DFunDef false "addDeclProvenance" ((PTuple (PVar "prov") (PVar "seen")) (PVar "mid") (PCons (PTuple (PVar "n") (PVar "decl")) (PVar "rest"))) (EBlock (DoLet false false (PVar "k") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "lenKey") (EVar "n")))) (ELit (LString ""))) (EApp (EVar "$core.display") (EVar "decl"))) (ELit (LString "")))) (DoExpr (EIf (EApp (EApp (EVar "omHasKey") (EVar "k")) (EVar "seen")) (EApp (EApp (EApp (EVar "addDeclProvenance") (ETuple (EVar "prov") (EVar "seen"))) (EVar "mid")) (EVar "rest")) (EBlock (DoLet false false (PVar "mids") (EMatch (EApp (EApp (EVar "omLookup") (EVar "n")) (EVar "prov")) (arm (PCon "Some" (PVar "ms")) () (EBinOp "++" (EVar "ms") (EListLit (EVar "mid")))) (arm (PCon "None") () (EListLit (EVar "mid"))))) (DoExpr (EApp (EApp (EApp (EVar "addDeclProvenance") (ETuple (EApp (EApp (EApp (EVar "omInsert") (EVar "n")) (EVar "mids")) (EVar "prov")) (EApp (EApp (EApp (EVar "omInsert") (EVar "k")) (ELit LUnit)) (EVar "seen")))) (EVar "mid")) (EVar "rest"))))))))
@@ -7312,9 +7303,11 @@ addOriginsProvenance acc0 n base xs0 = go acc0 xs0
 (DFunDef false "keepAmbiguous" (PWild (PList)) (EListLit))
 (DFunDef false "keepAmbiguous" ((PVar "sameMod") (PCons (PTuple (PVar "n") (PVar "mids")) (PVar "rest"))) (EIf (EBinOp "&&" (EBinOp ">=" (EApp (EVar "listLen") (EVar "mids")) (ELit (LInt 2))) (EApp (EVar "not") (EApp (EApp (EVar "contains") (EVar "n")) (EVar "sameMod")))) (EBinOp "::" (ETuple (EVar "n") (EVar "mids")) (EApp (EApp (EVar "keepAmbiguous") (EVar "sameMod")) (EVar "rest"))) (EIf (EVar "otherwise") (EApp (EApp (EVar "keepAmbiguous") (EVar "sameMod")) (EVar "rest")) (EApp (EVar "__fallthrough__") (ELit LUnit)))))
 (DTypeSig false "ctorAmbiguousSet" (TyFun (TyApp (TyCon "OrdMap") (TyCon "ModuleExports")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))))))
-(DFunDef false "ctorAmbiguousSet" ((PVar "known") (PVar "prog")) (EBlock (DoLet false false (PVar "paths") (EApp (EVar "usePathsOf") (EVar "prog"))) (DoLet false false (PVar "sameMod") (EApp (EVar "ctorNames") (EVar "prog"))) (DoExpr (EBinOp "++" (EApp (EApp (EVar "keepAmbiguous") (EVar "sameMod")) (EApp (EVar "provToPairs") (EApp (EApp (EApp (EApp (EVar "declProvenanceIn") (EVar "nsCtors")) (EVar "nsCtorOrigins")) (EVar "known")) (EVar "paths")))) (EApp (EApp (EApp (EVar "strippedCtorAmbiguity") (EVar "sameMod")) (EVar "known")) (EVar "paths"))))))
-(DTypeSig false "strippedCtorAmbiguity" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "ModuleExports")) (TyFun (TyApp (TyCon "List") (TyCon "UsePath")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String"))))))))
-(DFunDef false "strippedCtorAmbiguity" ((PVar "sameMod") (PVar "known") (PVar "paths")) (EBlock (DoLet false false (PVar "collisions") (EApp (EApp (EVar "keepAmbiguous") (EVar "sameMod")) (EApp (EVar "provToPairs") (EApp (EApp (EApp (EApp (EApp (EVar "declProvenanceBy") (EVar "useBaseName")) (EVar "nsCtors")) (EVar "nsCtorOrigins")) (EVar "known")) (EVar "paths"))))) (DoExpr (EApp (EApp (EVar "flatMap") (ELam ((PVar "p")) (EApp (EApp (EApp (EVar "strippedCtorKeys") (EVar "p")) (EVar "collisions")) (EApp (EApp (EApp (EVar "importNamesIn") (EVar "nsCtors")) (EVar "known")) (EVar "p"))))) (EVar "paths")))))
+(DFunDef false "ctorAmbiguousSet" ((PVar "known") (PVar "prog")) (EBlock (DoLet false false (PVar "rows") (EApp (EApp (EApp (EApp (EVar "pathNameOrigins") (EVar "nsCtors")) (EVar "nsCtorOrigins")) (EVar "known")) (EApp (EVar "usePathsOf") (EVar "prog")))) (DoLet false false (PVar "sameMod") (EApp (EVar "ctorNames") (EVar "prog"))) (DoExpr (EBinOp "++" (EApp (EApp (EVar "keepAmbiguous") (EVar "sameMod")) (EApp (EVar "provToPairs") (EApp (EApp (EVar "provenanceOver") (ELam (PWild (PVar "n")) (EVar "n"))) (EVar "rows")))) (EApp (EApp (EVar "strippedCtorAmbiguity") (EVar "sameMod")) (EVar "rows"))))))
+(DTypeSig false "strippedCtorAmbiguity" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "UsePath") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))))))
+(DFunDef false "strippedCtorAmbiguity" ((PVar "sameMod") (PVar "rows")) (EBlock (DoLet false false (PVar "collisions") (EApp (EApp (EVar "keepAmbiguous") (EVar "sameMod")) (EApp (EVar "provToPairs") (EApp (EApp (EVar "provenanceOver") (EVar "useBaseName")) (EVar "rows"))))) (DoExpr (EApp (EApp (EVar "flatMap") (ELam ((PVar "row")) (EApp (EApp (EApp (EVar "strippedCtorKeys") (EApp (EVar "fst") (EVar "row"))) (EVar "collisions")) (EApp (EApp (EVar "map") (EVar "originName")) (EApp (EVar "snd") (EVar "row")))))) (EVar "rows")))))
+(DTypeSig false "originName" (TyFun (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "String"))) (TyCon "String")))
+(DFunDef false "originName" ((PTuple (PVar "n") PWild PWild)) (EVar "n"))
 (DTypeSig false "strippedCtorKeys" (TyFun (TyCon "UsePath") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String"))))))))
 (DFunDef false "strippedCtorKeys" ((PVar "p") (PVar "collisions") (PVar "names")) (EApp (EApp (EVar "flatMap") (ELam ((PVar "n")) (EApp (EApp (EApp (EVar "strippedCtorKey") (EVar "p")) (EVar "collisions")) (EVar "n")))) (EVar "names")))
 (DTypeSig false "strippedCtorKey" (TyFun (TyCon "UsePath") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))) (TyFun (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String"))))))))
@@ -7354,9 +7347,11 @@ addOriginsProvenance acc0 n base xs0 = go acc0 xs0
 (DTypeSig false "importNamesIn" (TyFun (TyApp (TyCon "ExpNs") (TyCon "String")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "ModuleExports")) (TyFun (TyCon "UsePath") (TyApp (TyCon "List") (TyCon "String"))))))
 (DFunDef false "importNamesIn" ((PVar "ns") (PVar "known") (PVar "path")) (EIf (EBinOp "==" (EApp (EVar "useModId") (EVar "path")) (ELit (LString "core"))) (EListLit) (EMatch (EApp (EApp (EVar "findExports") (EApp (EVar "useModId") (EVar "path"))) (EVar "known")) (arm (PCon "None") () (EListLit)) (arm (PCon "Some" (PVar "exp")) () (EBlock (DoLet false false (PTuple (PVar "names") PWild) (EApp (EApp (EVar "importedNamesMM") (EVar "path")) (EVar "exp"))) (DoExpr (EApp (EApp (EApp (EVar "filterNsInSetFor") (EVar "path")) (EApp (EApp (EVar "omFromNames") (EApp (EApp (EVar "exportsIn") (EVar "ns")) (EVar "exp"))) (EVar "omEmpty"))) (EVar "names"))))))))
 (DTypeSig false "declProvenanceIn" (TyFun (TyApp (TyCon "ExpNs") (TyCon "String")) (TyFun (TyApp (TyCon "ExpNs") (TyTuple (TyCon "String") (TyCon "String"))) (TyFun (TyApp (TyCon "OrdMap") (TyCon "ModuleExports")) (TyFun (TyApp (TyCon "List") (TyCon "UsePath")) (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "String"))))))))
-(DFunDef false "declProvenanceIn" ((PVar "ns") (PVar "originNs") (PVar "known") (PVar "paths")) (EApp (EApp (EApp (EApp (EApp (EVar "declProvenanceBy") (ELam (PWild (PVar "n")) (EVar "n"))) (EVar "ns")) (EVar "originNs")) (EVar "known")) (EVar "paths")))
-(DTypeSig false "declProvenanceBy" (TyFun (TyFun (TyCon "UsePath") (TyFun (TyCon "String") (TyCon "String"))) (TyFun (TyApp (TyCon "ExpNs") (TyCon "String")) (TyFun (TyApp (TyCon "ExpNs") (TyTuple (TyCon "String") (TyCon "String"))) (TyFun (TyApp (TyCon "OrdMap") (TyCon "ModuleExports")) (TyFun (TyApp (TyCon "List") (TyCon "UsePath")) (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "String")))))))))
-(DFunDef false "declProvenanceBy" ((PVar "localOf") (PVar "ns") (PVar "originNs") (PVar "known") (PVar "paths")) (EBlock (DoLet false false (PVar "acc") (EApp (EApp (EApp (EApp (EVar "foldDeclProvenance") (ELam ((PVar "k") (PVar "p")) (EApp (EApp (EVar "flatMap") (EApp (EVar "unmergedDecl") (EApp (EVar "localOf") (EVar "p")))) (EApp (EApp (EApp (EApp (EVar "importNameOrigins") (EVar "ns")) (EVar "originNs")) (EVar "k")) (EVar "p"))))) (EVar "known")) (ETuple (EVar "omEmpty") (EVar "omEmpty"))) (EVar "paths"))) (DoExpr (EApp (EVar "fst") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "foldMergedProvenance") (EVar "localOf")) (EVar "ns")) (EVar "originNs")) (EVar "known")) (EVar "acc")) (EVar "paths"))))))
+(DFunDef false "declProvenanceIn" ((PVar "ns") (PVar "originNs") (PVar "known") (PVar "paths")) (EApp (EApp (EVar "provenanceOver") (ELam (PWild (PVar "n")) (EVar "n"))) (EApp (EApp (EApp (EApp (EVar "pathNameOrigins") (EVar "ns")) (EVar "originNs")) (EVar "known")) (EVar "paths"))))
+(DTypeSig false "pathNameOrigins" (TyFun (TyApp (TyCon "ExpNs") (TyCon "String")) (TyFun (TyApp (TyCon "ExpNs") (TyTuple (TyCon "String") (TyCon "String"))) (TyFun (TyApp (TyCon "OrdMap") (TyCon "ModuleExports")) (TyFun (TyApp (TyCon "List") (TyCon "UsePath")) (TyApp (TyCon "List") (TyTuple (TyCon "UsePath") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))))))))))
+(DFunDef false "pathNameOrigins" ((PVar "ns") (PVar "originNs") (PVar "known") (PVar "paths")) (EApp (EApp (EVar "map") (ELam ((PVar "p")) (ETuple (EVar "p") (EApp (EApp (EApp (EApp (EVar "importNameOrigins") (EVar "ns")) (EVar "originNs")) (EVar "known")) (EVar "p"))))) (EVar "paths")))
+(DTypeSig false "provenanceOver" (TyFun (TyFun (TyCon "UsePath") (TyFun (TyCon "String") (TyCon "String"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "UsePath") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))))) (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "String"))))))
+(DFunDef false "provenanceOver" ((PVar "localOf") (PVar "rows")) (EBlock (DoLet false false (PVar "acc") (EApp (EApp (EApp (EVar "foldDeclProvenance") (EVar "localOf")) (ETuple (EVar "omEmpty") (EVar "omEmpty"))) (EVar "rows"))) (DoExpr (EApp (EVar "fst") (EApp (EApp (EApp (EVar "foldMergedProvenance") (EVar "localOf")) (EVar "acc")) (EVar "rows"))))))
 (DTypeSig false "importNameOrigins" (TyFun (TyApp (TyCon "ExpNs") (TyCon "String")) (TyFun (TyApp (TyCon "ExpNs") (TyTuple (TyCon "String") (TyCon "String"))) (TyFun (TyApp (TyCon "OrdMap") (TyCon "ModuleExports")) (TyFun (TyCon "UsePath") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))))))))
 (DFunDef false "importNameOrigins" ((PVar "ns") (PVar "originNs") (PVar "known") (PVar "path")) (EMatch (EApp (EApp (EVar "findExports") (EApp (EVar "useModId") (EVar "path"))) (EVar "known")) (arm (PCon "None") () (EListLit)) (arm (PCon "Some" (PVar "exp")) () (EBlock (DoLet false false (PVar "origins") (EApp (EApp (EVar "originsByName") (EVar "omEmpty")) (EApp (EApp (EVar "exportsIn") (EVar "originNs")) (EVar "exp")))) (DoExpr (EApp (EApp (EVar "map") (ELam ((PVar "n")) (EBlock (DoLet false false (PVar "base") (EApp (EApp (EVar "useBaseName") (EVar "path")) (EVar "n"))) (DoExpr (ETuple (EVar "n") (EVar "base") (EApp (EApp (EVar "optionOr") (EListLit (EFieldAccess (EVar "exp") "modId"))) (EApp (EApp (EVar "omLookup") (EVar "base")) (EVar "origins")))))))) (EApp (EApp (EApp (EVar "importNamesIn") (EVar "ns")) (EVar "known")) (EVar "path"))))))))
 (DTypeSig false "originsByName" (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "String"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "String"))))))
@@ -7365,8 +7360,8 @@ addOriginsProvenance acc0 n base xs0 = go acc0 xs0
 (DTypeSig false "unmergedDecl" (TyFun (TyFun (TyCon "String") (TyCon "String")) (TyFun (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "String"))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))))))
 (DFunDef false "unmergedDecl" ((PVar "localOf") (PTuple (PVar "n") (PVar "base") (PList (PVar "m")))) (EListLit (ETuple (EApp (EVar "localOf") (EVar "n")) (EApp (EVar "declKey") (ETuple (EVar "m") (EVar "base"))))))
 (DFunDef false "unmergedDecl" (PWild PWild) (EListLit))
-(DTypeSig false "foldMergedProvenance" (TyFun (TyFun (TyCon "UsePath") (TyFun (TyCon "String") (TyCon "String"))) (TyFun (TyApp (TyCon "ExpNs") (TyCon "String")) (TyFun (TyApp (TyCon "ExpNs") (TyTuple (TyCon "String") (TyCon "String"))) (TyFun (TyApp (TyCon "OrdMap") (TyCon "ModuleExports")) (TyFun (TyTuple (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "String"))) (TyApp (TyCon "OrdMap") (TyCon "Unit"))) (TyFun (TyApp (TyCon "List") (TyCon "UsePath")) (TyTuple (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "String"))) (TyApp (TyCon "OrdMap") (TyCon "Unit"))))))))))
-(DFunDef false "foldMergedProvenance" ((PVar "localOf") (PVar "ns") (PVar "originNs") (PVar "known") (PVar "acc0") (PVar "xs0")) (ELetGroup ((lgb "go" (clause ((PVar "acc") (PList)) (EVar "acc")) (clause ((PVar "acc") (PCons (PVar "p") (PVar "rest"))) (EApp (EApp (EVar "go") (EApp (EApp (EApp (EVar "addMergedOrigins") (EApp (EVar "localOf") (EVar "p"))) (EVar "acc")) (EApp (EApp (EApp (EApp (EVar "importNameOrigins") (EVar "ns")) (EVar "originNs")) (EVar "known")) (EVar "p")))) (EVar "rest"))))) (EApp (EApp (EVar "go") (EVar "acc0")) (EVar "xs0"))))
+(DTypeSig false "foldMergedProvenance" (TyFun (TyFun (TyCon "UsePath") (TyFun (TyCon "String") (TyCon "String"))) (TyFun (TyTuple (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "String"))) (TyApp (TyCon "OrdMap") (TyCon "Unit"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "UsePath") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))))) (TyTuple (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "String"))) (TyApp (TyCon "OrdMap") (TyCon "Unit")))))))
+(DFunDef false "foldMergedProvenance" ((PVar "localOf") (PVar "acc0") (PVar "xs0")) (ELetGroup ((lgb "go" (clause ((PVar "acc") (PList)) (EVar "acc")) (clause ((PVar "acc") (PCons (PTuple (PVar "p") (PVar "origins")) (PVar "rest"))) (EApp (EApp (EVar "go") (EApp (EApp (EApp (EVar "addMergedOrigins") (EApp (EVar "localOf") (EVar "p"))) (EVar "acc")) (EVar "origins"))) (EVar "rest"))))) (EApp (EApp (EVar "go") (EVar "acc0")) (EVar "xs0"))))
 (DTypeSig false "addMergedOrigins" (TyFun (TyFun (TyCon "String") (TyCon "String")) (TyFun (TyTuple (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "String"))) (TyApp (TyCon "OrdMap") (TyCon "Unit"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))) (TyTuple (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "String"))) (TyApp (TyCon "OrdMap") (TyCon "Unit")))))))
 (DFunDef false "addMergedOrigins" (PWild (PVar "acc") (PList)) (EVar "acc"))
 (DFunDef false "addMergedOrigins" ((PVar "localOf") (PVar "acc") (PCons (PTuple (PVar "n") (PVar "base") (PVar "ms")) (PVar "rest"))) (EBlock (DoLet false false (PVar "acc2") (EIf (EBinOp ">=" (EApp (EVar "listLen") (EVar "ms")) (ELit (LInt 2))) (EApp (EApp (EApp (EApp (EVar "addOriginsProvenance") (EVar "acc")) (EApp (EVar "localOf") (EVar "n"))) (EVar "base")) (EVar "ms")) (EVar "acc"))) (DoExpr (EApp (EApp (EApp (EVar "addMergedOrigins") (EVar "localOf")) (EVar "acc2")) (EVar "rest")))))
@@ -8770,8 +8765,8 @@ addOriginsProvenance acc0 n base xs0 = go acc0 xs0
 (DFunDef false "collectImports" ((PVar "known") (PVar "prog")) (EApp (EApp (EVar "foldImports") (EVar "known")) (EApp (EVar "usePathLocsOf") (EVar "prog"))))
 (DTypeSig false "addProvenance" (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "String"))) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "String")))))))
 (DFunDef false "addProvenance" ((PVar "prov") (PVar "n") (PVar "mid")) (EMatch (EApp (EApp (EVar "omLookup") (EVar "n")) (EVar "prov")) (arm (PCon "None") () (EApp (EApp (EApp (EVar "omInsert") (EVar "n")) (EListLit (EVar "mid"))) (EVar "prov"))) (arm (PCon "Some" (PVar "mids")) () (EIf (EApp (EApp (EVar "contains") (EVar "mid")) (EVar "mids")) (EVar "prov") (EApp (EApp (EApp (EVar "omInsert") (EVar "n")) (EBinOp "++" (EVar "mids") (EListLit (EVar "mid")))) (EVar "prov"))))))
-(DTypeSig false "foldDeclProvenance" (TyFun (TyFun (TyApp (TyCon "OrdMap") (TyCon "ModuleExports")) (TyFun (TyCon "UsePath") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))))) (TyFun (TyApp (TyCon "OrdMap") (TyCon "ModuleExports")) (TyFun (TyTuple (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "String"))) (TyApp (TyCon "OrdMap") (TyCon "Unit"))) (TyFun (TyApp (TyCon "List") (TyCon "UsePath")) (TyTuple (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "String"))) (TyApp (TyCon "OrdMap") (TyCon "Unit"))))))))
-(DFunDef false "foldDeclProvenance" ((PVar "declsOf") (PVar "known") (PVar "acc0") (PVar "xs0")) (ELetGroup ((lgb "go" (clause ((PVar "acc") (PList)) (EVar "acc")) (clause ((PVar "acc") (PCons (PVar "p") (PVar "rest"))) (EBlock (DoLet false false (PVar "mid") (EApp (EVar "useModId") (EVar "p"))) (DoLet false false (PVar "acc2") (EIf (EBinOp "==" (EVar "mid") (ELit (LString "core"))) (EVar "acc") (EApp (EApp (EApp (EVar "addDeclProvenance") (EVar "acc")) (EVar "mid")) (EApp (EApp (EVar "declsOf") (EVar "known")) (EVar "p"))))) (DoExpr (EApp (EApp (EVar "go") (EVar "acc2")) (EVar "rest"))))))) (EApp (EApp (EVar "go") (EVar "acc0")) (EVar "xs0"))))
+(DTypeSig false "foldDeclProvenance" (TyFun (TyFun (TyCon "UsePath") (TyFun (TyCon "String") (TyCon "String"))) (TyFun (TyTuple (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "String"))) (TyApp (TyCon "OrdMap") (TyCon "Unit"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "UsePath") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))))) (TyTuple (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "String"))) (TyApp (TyCon "OrdMap") (TyCon "Unit")))))))
+(DFunDef false "foldDeclProvenance" ((PVar "localOf") (PVar "acc0") (PVar "xs0")) (ELetGroup ((lgb "go" (clause ((PVar "acc") (PList)) (EVar "acc")) (clause ((PVar "acc") (PCons (PTuple (PVar "p") (PVar "origins")) (PVar "rest"))) (EBlock (DoLet false false (PVar "mid") (EApp (EVar "useModId") (EVar "p"))) (DoLet false false (PVar "acc2") (EIf (EBinOp "==" (EVar "mid") (ELit (LString "core"))) (EVar "acc") (EApp (EApp (EApp (EVar "addDeclProvenance") (EVar "acc")) (EVar "mid")) (EApp (EApp (EDictApp "flatMap") (EApp (EVar "unmergedDecl") (EApp (EVar "localOf") (EVar "p")))) (EVar "origins"))))) (DoExpr (EApp (EApp (EVar "go") (EVar "acc2")) (EVar "rest"))))))) (EApp (EApp (EVar "go") (EVar "acc0")) (EVar "xs0"))))
 (DTypeSig false "addDeclProvenance" (TyFun (TyTuple (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "String"))) (TyApp (TyCon "OrdMap") (TyCon "Unit"))) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyTuple (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "String"))) (TyApp (TyCon "OrdMap") (TyCon "Unit")))))))
 (DFunDef false "addDeclProvenance" ((PVar "acc") PWild (PList)) (EVar "acc"))
 (DFunDef false "addDeclProvenance" ((PTuple (PVar "prov") (PVar "seen")) (PVar "mid") (PCons (PTuple (PVar "n") (PVar "decl")) (PVar "rest"))) (EBlock (DoLet false false (PVar "k") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "lenKey") (EVar "n")))) (ELit (LString ""))) (EApp (EVar "$core.display") (EVar "decl"))) (ELit (LString "")))) (DoExpr (EIf (EApp (EApp (EVar "omHasKey") (EVar "k")) (EVar "seen")) (EApp (EApp (EApp (EVar "addDeclProvenance") (ETuple (EVar "prov") (EVar "seen"))) (EVar "mid")) (EVar "rest")) (EBlock (DoLet false false (PVar "mids") (EMatch (EApp (EApp (EVar "omLookup") (EVar "n")) (EVar "prov")) (arm (PCon "Some" (PVar "ms")) () (EBinOp "++" (EVar "ms") (EListLit (EVar "mid")))) (arm (PCon "None") () (EListLit (EVar "mid"))))) (DoExpr (EApp (EApp (EApp (EVar "addDeclProvenance") (ETuple (EApp (EApp (EApp (EVar "omInsert") (EVar "n")) (EVar "mids")) (EVar "prov")) (EApp (EApp (EApp (EVar "omInsert") (EVar "k")) (ELit LUnit)) (EVar "seen")))) (EVar "mid")) (EVar "rest"))))))))
@@ -8785,9 +8780,11 @@ addOriginsProvenance acc0 n base xs0 = go acc0 xs0
 (DFunDef false "keepAmbiguous" (PWild (PList)) (EListLit))
 (DFunDef false "keepAmbiguous" ((PVar "sameMod") (PCons (PTuple (PVar "n") (PVar "mids")) (PVar "rest"))) (EIf (EBinOp "&&" (EBinOp ">=" (EApp (EVar "listLen") (EVar "mids")) (ELit (LInt 2))) (EApp (EVar "not") (EApp (EApp (EVar "contains") (EVar "n")) (EVar "sameMod")))) (EBinOp "::" (ETuple (EVar "n") (EVar "mids")) (EApp (EApp (EVar "keepAmbiguous") (EVar "sameMod")) (EVar "rest"))) (EIf (EVar "otherwise") (EApp (EApp (EVar "keepAmbiguous") (EVar "sameMod")) (EVar "rest")) (EApp (EVar "__fallthrough__") (ELit LUnit)))))
 (DTypeSig false "ctorAmbiguousSet" (TyFun (TyApp (TyCon "OrdMap") (TyCon "ModuleExports")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))))))
-(DFunDef false "ctorAmbiguousSet" ((PVar "known") (PVar "prog")) (EBlock (DoLet false false (PVar "paths") (EApp (EVar "usePathsOf") (EVar "prog"))) (DoLet false false (PVar "sameMod") (EApp (EVar "ctorNames") (EVar "prog"))) (DoExpr (EBinOp "++" (EApp (EApp (EVar "keepAmbiguous") (EVar "sameMod")) (EApp (EVar "provToPairs") (EApp (EApp (EApp (EApp (EVar "declProvenanceIn") (EVar "nsCtors")) (EVar "nsCtorOrigins")) (EVar "known")) (EVar "paths")))) (EApp (EApp (EApp (EVar "strippedCtorAmbiguity") (EVar "sameMod")) (EVar "known")) (EVar "paths"))))))
-(DTypeSig false "strippedCtorAmbiguity" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "ModuleExports")) (TyFun (TyApp (TyCon "List") (TyCon "UsePath")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String"))))))))
-(DFunDef false "strippedCtorAmbiguity" ((PVar "sameMod") (PVar "known") (PVar "paths")) (EBlock (DoLet false false (PVar "collisions") (EApp (EApp (EVar "keepAmbiguous") (EVar "sameMod")) (EApp (EVar "provToPairs") (EApp (EApp (EApp (EApp (EApp (EVar "declProvenanceBy") (EVar "useBaseName")) (EVar "nsCtors")) (EVar "nsCtorOrigins")) (EVar "known")) (EVar "paths"))))) (DoExpr (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "p")) (EApp (EApp (EApp (EVar "strippedCtorKeys") (EVar "p")) (EVar "collisions")) (EApp (EApp (EApp (EVar "importNamesIn") (EVar "nsCtors")) (EVar "known")) (EVar "p"))))) (EVar "paths")))))
+(DFunDef false "ctorAmbiguousSet" ((PVar "known") (PVar "prog")) (EBlock (DoLet false false (PVar "rows") (EApp (EApp (EApp (EApp (EVar "pathNameOrigins") (EVar "nsCtors")) (EVar "nsCtorOrigins")) (EVar "known")) (EApp (EVar "usePathsOf") (EVar "prog")))) (DoLet false false (PVar "sameMod") (EApp (EVar "ctorNames") (EVar "prog"))) (DoExpr (EBinOp "++" (EApp (EApp (EVar "keepAmbiguous") (EVar "sameMod")) (EApp (EVar "provToPairs") (EApp (EApp (EVar "provenanceOver") (ELam (PWild (PVar "n")) (EVar "n"))) (EVar "rows")))) (EApp (EApp (EVar "strippedCtorAmbiguity") (EVar "sameMod")) (EVar "rows"))))))
+(DTypeSig false "strippedCtorAmbiguity" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "UsePath") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))))))
+(DFunDef false "strippedCtorAmbiguity" ((PVar "sameMod") (PVar "rows")) (EBlock (DoLet false false (PVar "collisions") (EApp (EApp (EVar "keepAmbiguous") (EVar "sameMod")) (EApp (EVar "provToPairs") (EApp (EApp (EVar "provenanceOver") (EVar "useBaseName")) (EVar "rows"))))) (DoExpr (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "row")) (EApp (EApp (EApp (EVar "strippedCtorKeys") (EApp (EVar "fst") (EVar "row"))) (EVar "collisions")) (EApp (EApp (EMethodRef "map") (EVar "originName")) (EApp (EVar "snd") (EVar "row")))))) (EVar "rows")))))
+(DTypeSig false "originName" (TyFun (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "String"))) (TyCon "String")))
+(DFunDef false "originName" ((PTuple (PVar "n") PWild PWild)) (EVar "n"))
 (DTypeSig false "strippedCtorKeys" (TyFun (TyCon "UsePath") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String"))))))))
 (DFunDef false "strippedCtorKeys" ((PVar "p") (PVar "collisions") (PVar "names")) (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "n")) (EApp (EApp (EApp (EVar "strippedCtorKey") (EVar "p")) (EVar "collisions")) (EVar "n")))) (EVar "names")))
 (DTypeSig false "strippedCtorKey" (TyFun (TyCon "UsePath") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))) (TyFun (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String"))))))))
@@ -8827,9 +8824,11 @@ addOriginsProvenance acc0 n base xs0 = go acc0 xs0
 (DTypeSig false "importNamesIn" (TyFun (TyApp (TyCon "ExpNs") (TyCon "String")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "ModuleExports")) (TyFun (TyCon "UsePath") (TyApp (TyCon "List") (TyCon "String"))))))
 (DFunDef false "importNamesIn" ((PVar "ns") (PVar "known") (PVar "path")) (EIf (EBinOp "==" (EApp (EVar "useModId") (EVar "path")) (ELit (LString "core"))) (EListLit) (EMatch (EApp (EApp (EVar "findExports") (EApp (EVar "useModId") (EVar "path"))) (EVar "known")) (arm (PCon "None") () (EListLit)) (arm (PCon "Some" (PVar "exp")) () (EBlock (DoLet false false (PTuple (PVar "names") PWild) (EApp (EApp (EVar "importedNamesMM") (EVar "path")) (EVar "exp"))) (DoExpr (EApp (EApp (EApp (EVar "filterNsInSetFor") (EVar "path")) (EApp (EApp (EVar "omFromNames") (EApp (EApp (EVar "exportsIn") (EVar "ns")) (EVar "exp"))) (EVar "omEmpty"))) (EVar "names"))))))))
 (DTypeSig false "declProvenanceIn" (TyFun (TyApp (TyCon "ExpNs") (TyCon "String")) (TyFun (TyApp (TyCon "ExpNs") (TyTuple (TyCon "String") (TyCon "String"))) (TyFun (TyApp (TyCon "OrdMap") (TyCon "ModuleExports")) (TyFun (TyApp (TyCon "List") (TyCon "UsePath")) (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "String"))))))))
-(DFunDef false "declProvenanceIn" ((PVar "ns") (PVar "originNs") (PVar "known") (PVar "paths")) (EApp (EApp (EApp (EApp (EApp (EVar "declProvenanceBy") (ELam (PWild (PVar "n")) (EVar "n"))) (EVar "ns")) (EVar "originNs")) (EVar "known")) (EVar "paths")))
-(DTypeSig false "declProvenanceBy" (TyFun (TyFun (TyCon "UsePath") (TyFun (TyCon "String") (TyCon "String"))) (TyFun (TyApp (TyCon "ExpNs") (TyCon "String")) (TyFun (TyApp (TyCon "ExpNs") (TyTuple (TyCon "String") (TyCon "String"))) (TyFun (TyApp (TyCon "OrdMap") (TyCon "ModuleExports")) (TyFun (TyApp (TyCon "List") (TyCon "UsePath")) (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "String")))))))))
-(DFunDef false "declProvenanceBy" ((PVar "localOf") (PVar "ns") (PVar "originNs") (PVar "known") (PVar "paths")) (EBlock (DoLet false false (PVar "acc") (EApp (EApp (EApp (EApp (EVar "foldDeclProvenance") (ELam ((PVar "k") (PVar "p")) (EApp (EApp (EDictApp "flatMap") (EApp (EVar "unmergedDecl") (EApp (EVar "localOf") (EVar "p")))) (EApp (EApp (EApp (EApp (EVar "importNameOrigins") (EVar "ns")) (EVar "originNs")) (EVar "k")) (EVar "p"))))) (EVar "known")) (ETuple (EVar "omEmpty") (EVar "omEmpty"))) (EVar "paths"))) (DoExpr (EApp (EVar "fst") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "foldMergedProvenance") (EVar "localOf")) (EVar "ns")) (EVar "originNs")) (EVar "known")) (EVar "acc")) (EVar "paths"))))))
+(DFunDef false "declProvenanceIn" ((PVar "ns") (PVar "originNs") (PVar "known") (PVar "paths")) (EApp (EApp (EVar "provenanceOver") (ELam (PWild (PVar "n")) (EVar "n"))) (EApp (EApp (EApp (EApp (EVar "pathNameOrigins") (EVar "ns")) (EVar "originNs")) (EVar "known")) (EVar "paths"))))
+(DTypeSig false "pathNameOrigins" (TyFun (TyApp (TyCon "ExpNs") (TyCon "String")) (TyFun (TyApp (TyCon "ExpNs") (TyTuple (TyCon "String") (TyCon "String"))) (TyFun (TyApp (TyCon "OrdMap") (TyCon "ModuleExports")) (TyFun (TyApp (TyCon "List") (TyCon "UsePath")) (TyApp (TyCon "List") (TyTuple (TyCon "UsePath") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))))))))))
+(DFunDef false "pathNameOrigins" ((PVar "ns") (PVar "originNs") (PVar "known") (PVar "paths")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "p")) (ETuple (EVar "p") (EApp (EApp (EApp (EApp (EVar "importNameOrigins") (EVar "ns")) (EVar "originNs")) (EVar "known")) (EVar "p"))))) (EVar "paths")))
+(DTypeSig false "provenanceOver" (TyFun (TyFun (TyCon "UsePath") (TyFun (TyCon "String") (TyCon "String"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "UsePath") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))))) (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "String"))))))
+(DFunDef false "provenanceOver" ((PVar "localOf") (PVar "rows")) (EBlock (DoLet false false (PVar "acc") (EApp (EApp (EApp (EVar "foldDeclProvenance") (EVar "localOf")) (ETuple (EVar "omEmpty") (EVar "omEmpty"))) (EVar "rows"))) (DoExpr (EApp (EVar "fst") (EApp (EApp (EApp (EVar "foldMergedProvenance") (EVar "localOf")) (EVar "acc")) (EVar "rows"))))))
 (DTypeSig false "importNameOrigins" (TyFun (TyApp (TyCon "ExpNs") (TyCon "String")) (TyFun (TyApp (TyCon "ExpNs") (TyTuple (TyCon "String") (TyCon "String"))) (TyFun (TyApp (TyCon "OrdMap") (TyCon "ModuleExports")) (TyFun (TyCon "UsePath") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))))))))
 (DFunDef false "importNameOrigins" ((PVar "ns") (PVar "originNs") (PVar "known") (PVar "path")) (EMatch (EApp (EApp (EVar "findExports") (EApp (EVar "useModId") (EVar "path"))) (EVar "known")) (arm (PCon "None") () (EListLit)) (arm (PCon "Some" (PVar "exp")) () (EBlock (DoLet false false (PVar "origins") (EApp (EApp (EVar "originsByName") (EVar "omEmpty")) (EApp (EApp (EVar "exportsIn") (EVar "originNs")) (EVar "exp")))) (DoExpr (EApp (EApp (EMethodRef "map") (ELam ((PVar "n")) (EBlock (DoLet false false (PVar "base") (EApp (EApp (EVar "useBaseName") (EVar "path")) (EVar "n"))) (DoExpr (ETuple (EVar "n") (EVar "base") (EApp (EApp (EVar "optionOr") (EListLit (EFieldAccess (EVar "exp") "modId"))) (EApp (EApp (EVar "omLookup") (EVar "base")) (EVar "origins")))))))) (EApp (EApp (EApp (EVar "importNamesIn") (EVar "ns")) (EVar "known")) (EVar "path"))))))))
 (DTypeSig false "originsByName" (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "String"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "String"))))))
@@ -8838,8 +8837,8 @@ addOriginsProvenance acc0 n base xs0 = go acc0 xs0
 (DTypeSig false "unmergedDecl" (TyFun (TyFun (TyCon "String") (TyCon "String")) (TyFun (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "String"))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))))))
 (DFunDef false "unmergedDecl" ((PVar "localOf") (PTuple (PVar "n") (PVar "base") (PList (PVar "m")))) (EListLit (ETuple (EApp (EVar "localOf") (EVar "n")) (EApp (EVar "declKey") (ETuple (EVar "m") (EVar "base"))))))
 (DFunDef false "unmergedDecl" (PWild PWild) (EListLit))
-(DTypeSig false "foldMergedProvenance" (TyFun (TyFun (TyCon "UsePath") (TyFun (TyCon "String") (TyCon "String"))) (TyFun (TyApp (TyCon "ExpNs") (TyCon "String")) (TyFun (TyApp (TyCon "ExpNs") (TyTuple (TyCon "String") (TyCon "String"))) (TyFun (TyApp (TyCon "OrdMap") (TyCon "ModuleExports")) (TyFun (TyTuple (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "String"))) (TyApp (TyCon "OrdMap") (TyCon "Unit"))) (TyFun (TyApp (TyCon "List") (TyCon "UsePath")) (TyTuple (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "String"))) (TyApp (TyCon "OrdMap") (TyCon "Unit"))))))))))
-(DFunDef false "foldMergedProvenance" ((PVar "localOf") (PVar "ns") (PVar "originNs") (PVar "known") (PVar "acc0") (PVar "xs0")) (ELetGroup ((lgb "go" (clause ((PVar "acc") (PList)) (EVar "acc")) (clause ((PVar "acc") (PCons (PVar "p") (PVar "rest"))) (EApp (EApp (EVar "go") (EApp (EApp (EApp (EVar "addMergedOrigins") (EApp (EVar "localOf") (EVar "p"))) (EVar "acc")) (EApp (EApp (EApp (EApp (EVar "importNameOrigins") (EVar "ns")) (EVar "originNs")) (EVar "known")) (EVar "p")))) (EVar "rest"))))) (EApp (EApp (EVar "go") (EVar "acc0")) (EVar "xs0"))))
+(DTypeSig false "foldMergedProvenance" (TyFun (TyFun (TyCon "UsePath") (TyFun (TyCon "String") (TyCon "String"))) (TyFun (TyTuple (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "String"))) (TyApp (TyCon "OrdMap") (TyCon "Unit"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "UsePath") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))))) (TyTuple (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "String"))) (TyApp (TyCon "OrdMap") (TyCon "Unit")))))))
+(DFunDef false "foldMergedProvenance" ((PVar "localOf") (PVar "acc0") (PVar "xs0")) (ELetGroup ((lgb "go" (clause ((PVar "acc") (PList)) (EVar "acc")) (clause ((PVar "acc") (PCons (PTuple (PVar "p") (PVar "origins")) (PVar "rest"))) (EApp (EApp (EVar "go") (EApp (EApp (EApp (EVar "addMergedOrigins") (EApp (EVar "localOf") (EVar "p"))) (EVar "acc")) (EVar "origins"))) (EVar "rest"))))) (EApp (EApp (EVar "go") (EVar "acc0")) (EVar "xs0"))))
 (DTypeSig false "addMergedOrigins" (TyFun (TyFun (TyCon "String") (TyCon "String")) (TyFun (TyTuple (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "String"))) (TyApp (TyCon "OrdMap") (TyCon "Unit"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))) (TyTuple (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "String"))) (TyApp (TyCon "OrdMap") (TyCon "Unit")))))))
 (DFunDef false "addMergedOrigins" (PWild (PVar "acc") (PList)) (EVar "acc"))
 (DFunDef false "addMergedOrigins" ((PVar "localOf") (PVar "acc") (PCons (PTuple (PVar "n") (PVar "base") (PVar "ms")) (PVar "rest"))) (EBlock (DoLet false false (PVar "acc2") (EIf (EBinOp ">=" (EApp (EVar "listLen") (EVar "ms")) (ELit (LInt 2))) (EApp (EApp (EApp (EApp (EVar "addOriginsProvenance") (EVar "acc")) (EApp (EVar "localOf") (EVar "n"))) (EVar "base")) (EVar "ms")) (EVar "acc"))) (DoExpr (EApp (EApp (EApp (EVar "addMergedOrigins") (EVar "localOf")) (EVar "acc2")) (EVar "rest")))))
