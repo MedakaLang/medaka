@@ -6,9 +6,11 @@ import frontend.ast.{
   Addr(..), Lit(..), Loc(..), Pat(..), Route(..), noDeclLoc, noBinderId
 }
 import ir.core_ir.{
+  CArm(..),
   CBind(..),
   CClause(..),
   CExpr(..),
+  CGuard(..),
   MethodEvidence(..),
   mkApp,
   synthBind,
@@ -54,6 +56,46 @@ test "freeVars visits every let-group clause with lexical subtraction" = expectA
       ["$d1", "p", "secondOuter", "after"]
       (freeVars ["outer", "$d0"] multiClauseGroup),
   ]
+
+test "freeVars reports a variable read only in an arm guard" =
+  expectEqual
+    ["s", "k"]
+    (freeVars
+      []
+      (CMatch (CVar "s" AGlobal) [
+        CArm
+          (PVar "a" loc noBinderId)
+          [CGBool (CVar "k" AGlobal)]
+          (CVar "a" AGlobal),
+      ]))
+
+test "freeVars scopes a guard binder over later guards and the body only" =
+  expectEqual
+    ["s", "e"]
+    (freeVars
+      []
+      (CMatch (CVar "s" AGlobal) [
+        CArm
+          PWild
+          [
+            CGBind (PVar "v" loc noBinderId) (CVar "e" AGlobal),
+            CGBool (CVar "v" AGlobal),
+          ]
+          (CVar "v" AGlobal),
+      ]))
+
+test "freeVars reports a variable read in an alternative arm guard" =
+  expectEqual
+    ["s", "k"]
+    (freeVars
+      []
+      (CMatch (CVar "s" AGlobal) [
+        CArm PWild [] (CLit LUnit),
+        CArmAlt
+          (PVar "a" loc noBinderId)
+          [CGBool (CTuple [CVar "a" AGlobal, CVar "k" AGlobal])]
+          0,
+      ]))
 
 helperBind : CExpr -> CBind
 helperBind innerBody = synthBind "helper" [
