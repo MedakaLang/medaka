@@ -5,3 +5,4 @@ error: test/error_quality_fixtures/resolve/typo_local_var.mdk:3:18: unbound vari
   |
 3 |   println (debug (cont + 1))
   |                   ^
+  help: did you mean `count`?
