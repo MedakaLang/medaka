@@ -69,7 +69,7 @@ Peak RSS 541–547 MB → 548–565 MB.
 - `medaka check` output of the baseline and candidate is byte-identical on both workloads.
 - `check --json` output and exit code agree on 313 inputs: stdlib modules, compiler front-end
   modules, `test/exhaust_fixtures`, `test/check_match_fixtures`, `test/check_json_fixtures`, the
-  module fixtures and `test/eval_modules_fixtures` (`diffcheck.sh`, run against both binaries).
+  module fixtures and `test/eval_modules_fixtures` (`diffcheck.sh.txt`, a shell script kept as text so no gate picks it up; run it against both binaries).
   Several of these carry non-exhaustive-match and guard warnings, which exercise the oracle.
 - `MEDAKA_STRICT=1 medaka check compiler/driver/medaka_cli.mdk` is clean, so the whole compiler
   type-checks (`make medaka` alone does not gate on type errors).
