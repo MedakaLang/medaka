@@ -95,7 +95,19 @@ shapeStep acc (CApp (CApp _ _ _) _ _) =
 shapeStep acc (CApp _ [] _) = "application with no arguments" :: acc
 shapeStep acc (CDecision _ arms tree) =
   fold (addLeafFault (length arms)) acc (leafIndices tree)
+shapeStep acc (CStatic e) = staticShapeFaults e ++ acc
 shapeStep acc _ = acc
+
+-- A `CStatic` holds constant data only: literals, variables, constructor
+-- applications, tuples, lists, `::` and records, with no nested marker.
+staticShapeFaults : CExpr -> List String
+staticShapeFaults e = reverse (foldExpr staticStep [] e)
+
+staticStep : List String -> CExpr -> List String
+staticStep acc (CLit _ | CVar _ _ | CTuple _ | CList _ | CRecord _ _) = acc
+staticStep acc (CApp (CVar _ _) _ _) = acc
+staticStep acc (CBinPrim "::" _ _ _ _) = acc
+staticStep acc _ = "static data holds a node that is not constant data" :: acc
 
 addLeafFault : Int -> List String -> Int -> List String
 addLeafFault n acc i =
@@ -152,6 +164,8 @@ scopeFaults g s (CRangeArray lo hi _) = flatMap (scopeFaults g s) [lo, hi]
 scopeFaults g s (CBlock stmts) = blockFaults g s stmts
 scopeFaults _ _ (CMethod _ _) = []
 scopeFaults _ _ (CDict _ _) = []
+scopeFaults g _ (CStatic e) =
+  map ("static data is not closed: " ++ _) (scopeFaults g omEmpty e)
 
 fieldFaults : OrdMap Unit -> OrdMap Unit -> CField -> List String
 fieldFaults g s (CField _ _ e) = scopeFaults g s e

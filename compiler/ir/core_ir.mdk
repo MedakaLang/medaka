@@ -139,6 +139,10 @@ public export data CExpr =
   --   CDict   = a constrained-function occurrence, one Route per `=>` constraint.
   | CMethod String MethodEvidence
   | CDict String (List Route)
+  -- a marker over an expression that is immutable data fixed at compile time.
+  -- Invariant: the wrapped expression is closed (reads no local), has no effect
+  -- and contains no `CStatic`.  Every engine evaluates `CStatic e` as `e`.
+  | CStatic CExpr
 
 -- The evidence a method occurrence carries, exactly as elaboration published it
 -- (`route_key.evMethodRoutesIn`): the interface word (`""` when the occurrence
@@ -573,6 +577,7 @@ obviousRuntimeType (CLit (LInt _)) = None
 obviousRuntimeType (CLit l) = Some (litRuntimeType l)
 obviousRuntimeType (CTuple _) = Some RTCon
 obviousRuntimeType (CList _) = Some RTCon
+obviousRuntimeType (CStatic e) = obviousRuntimeType e
 obviousRuntimeType _ = None
 
 export
@@ -746,6 +751,7 @@ mapExprBinders f (CRangeArray lo hi incl) =
 mapExprBinders f (CBlock stmts) = CBlock (map (mapStmtBinders f) stmts)
 mapExprBinders _ (CMethod name ev) = CMethod name ev
 mapExprBinders _ (CDict name rs) = CDict name rs
+mapExprBinders f (CStatic e) = CStatic (mapExprBinders f e)
 
 mapFieldBinders : BinderWalk -> CField -> CField
 mapFieldBinders f (CField k o e) = CField k o (mapExprBinders f e)

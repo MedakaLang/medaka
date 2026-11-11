@@ -135,6 +135,7 @@ ubExpr sc (CRangeList lo hi i) = CRangeList (ubExpr sc lo) (ubExpr sc hi) i
 ubExpr sc (CRangeArray lo hi i) = CRangeArray (ubExpr sc lo) (ubExpr sc hi) i
 ubExpr sc (CBlock stmts) = CBlock (ubStmts sc stmts)
 ubExpr _ (e@(CLit _ | CMethod _ _ | CDict _ _)) = e
+ubExpr sc (CStatic e) = CStatic (ubExpr sc e)
 
 -- a let-group member's own name, as bound in the enclosing scope
 ubRenameBind : OrdMap Int -> CBind -> CBind

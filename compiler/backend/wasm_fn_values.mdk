@@ -175,6 +175,7 @@ walkExpr scope acc (CRangeArray lo hi _) = walkExprs scope acc [lo, hi]
 walkExpr scope acc (CBlock stmts) = walkBlock scope acc stmts
 walkExpr _ acc (CMethod _ _) = acc
 walkExpr _ acc (CDict _ _) = acc
+walkExpr scope acc (CStatic e) = walkExpr scope acc e
 
 walkGuards : ValueScope ->
   OrdMap Unit ->

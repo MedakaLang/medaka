@@ -397,6 +397,7 @@ scopedChildren c (CRangeArray lo hi _) = at c [lo, hi]
 scopedChildren c (CBlock stmts) = stmtChildren c stmts
 scopedChildren _ (CMethod _ _) = []
 scopedChildren _ (CDict _ _) = []
+scopedChildren c (CStatic e) = [(c, e)]
 
 at : Ctx -> List CExpr -> List (Ctx, CExpr)
 at c es = map (e => (c, e)) es
@@ -605,6 +606,7 @@ liftIn lf s (CRangeArray lo hi incl) =
 liftIn lf s (CBlock stmts) = CBlock (liftStmts lf s stmts)
 liftIn _ _ (CMethod name ev) = CMethod name ev
 liftIn _ _ (CDict name routes) = CDict name routes
+liftIn lf s (CStatic e) = CStatic (liftIn lf s e)
 
 liftField : Lifter -> OrdMap Pat -> CField -> CField
 liftField lf s (CField label ord e) = CField label ord (liftIn lf s e)

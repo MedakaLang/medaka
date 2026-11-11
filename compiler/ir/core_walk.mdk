@@ -149,6 +149,7 @@ mapChildren g (CRangeArray lo hi incl) = CRangeArray (g lo) (g hi) incl
 mapChildren g (CBlock stmts) = CBlock (map (mapStmt g) stmts)
 mapChildren _ (CMethod name ev) = CMethod name ev
 mapChildren _ (CDict name rs) = CDict name rs
+mapChildren g (CStatic e) = CStatic (g e)
 
 mapBindBodies : (CExpr -> CExpr) -> CBind -> CBind
 mapBindBodies g (CBind n clauses site bid) =
@@ -199,6 +200,7 @@ children (CRangeArray lo hi _) = [lo, hi]
 children (CBlock stmts) = map stmtExpr stmts
 children (CMethod _ _) = []
 children (CDict _ _) = []
+children (CStatic e) = [e]
 
 bindBodies : CBind -> List CExpr
 bindBodies (CBind _ clauses _ _) = map clauseBody clauses
@@ -312,6 +314,7 @@ mapChildrenScoped f s (CRangeArray lo hi incl) =
 mapChildrenScoped f s (CBlock stmts) = CBlock (scopedStmts f s stmts)
 mapChildrenScoped _ _ (CMethod name ev) = CMethod name ev
 mapChildrenScoped _ _ (CDict name rs) = CDict name rs
+mapChildrenScoped f s (CStatic e) = CStatic (rewriteExprScoped f s e)
 
 -- A guard pattern binds for the guards after it and for the body.
 scopedArm : (OrdMap Unit -> CExpr -> CExpr) -> OrdMap Unit -> CArm -> CArm
@@ -450,6 +453,7 @@ renameIn f s (CRangeArray lo hi incl) =
 renameIn f s (CBlock stmts) = CBlock (renameStmts f s stmts)
 renameIn _ _ (CMethod name ev) = CMethod name ev
 renameIn _ _ (CDict name rs) = CDict name rs
+renameIn f s (CStatic e) = CStatic (renameIn f s e)
 
 renameArm : (String -> Option String) -> OrdMap Unit -> CArm -> CArm
 renameArm f s (CArm pat guards body) =

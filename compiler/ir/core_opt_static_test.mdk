@@ -1,0 +1,291 @@
+import test.{Expectation, expectEqual, expectTrue}
+import frontend.ast.{Addr(..), Lit(..), Route(..)}
+import ir.constructor_facts.{ConstructorFacts, planConstructors}
+import ir.core_ir.{
+  CBind(..),
+  CClause(..),
+  CExpr(..),
+  CProgram(..),
+  CallMode(..),
+  CallSite(..),
+  MethodEvidence(..),
+  noDeclFacts,
+  synthBind,
+}
+import ir.core_ir_sexp.{cexprSexp, cprogramToSexp, defaultSexpMode}
+import ir.core_ir_sexp_parse.{parseCProgram}
+import ir.core_opt_static.{isStaticData, markStaticData}
+import ir.core_opt_unfold.{inlineTrivialCalls}
+import ir.core_opt_unfold_test.{expectCase, loweredWith, passCaseWith}
+import support.util.{joinWith}
+-- Sibling test module for `compiler/ir/core_opt_static.mdk` ([P-TEST-SIBLING]).
+--
+-- `passCase` typechecks a source program, lowers it with the interpreter-safe
+-- lowering, unfolds the trivial calls (a written `3` is `fromInt 3` until then),
+-- marks the static data and returns the before and after sexp of one binding with
+-- the interpreter's answer on each.  The marker changes no answer.
+
+prelude : String
+prelude =
+  """
+data Option a = None | Some a
+interface Num a where
+  fromInt : Int -> a
+impl Num Int where
+  fromInt n = n
+impl Num Float where
+  fromInt n = 1.5
+"""
+
+mark : CProgram -> CProgram
+mark p = markStaticData (planConstructors p) p
+
+passCase : String -> String -> (String, String, String, String)
+passCase =
+  passCaseWith prelude (_ _ p => inlineTrivialCalls [] p) (_ _ p => mark p)
+
+-- A binding that the pass leaves alone is its own expected output.
+expectKept : String -> String -> (String, String, String, String) -> Expectation
+expectKept before out = expectCase before before out
+
+lit : Int -> String
+lit n = "(CLit (LInt \{n}))"
+
+str : String -> String
+str s = "(CLit (LString \"\{s}\"))"
+
+var : String -> String
+var x = "(CVar \"\{x}\" AGlobal)"
+
+-- A saturated constructor application as the lowering prints it: [tail] says
+-- whether the call stands in tail position.
+conAt : String -> String -> List String -> String
+conAt tail c args =
+  "(CApp (CVar \"\{c}\" AGlobal) (\{joinWith " " args}) CallExact \{tail})"
+
+-- ... as the root of a binding, in tail position
+con : String -> List String -> String
+con = conAt "true"
+
+-- ... nested inside another expression
+inner : String -> List String -> String
+inner = conAt "false"
+
+static : String -> String
+static e = "(CStatic \{e})"
+
+test "a constructor application is marked" =
+  expectCase
+    (con "Some" [lit 5])
+    (static (con "Some" [lit 5]))
+    "Some 5"
+    (passCase "f" """
+f () = Some 5
+main = f ()
+""")
+
+test "a nullary constructor inside a constructor application is marked with it" =
+  expectCase
+    (con "Some" [var "None"])
+    (static (con "Some" [var "None"]))
+    "Some None"
+    (passCase "f" """
+f () = Some None
+main = f ()
+""")
+
+test "a tuple is marked" =
+  expectCase
+    "(CTuple \{lit 1} \{str "a"})"
+    (static "(CTuple \{lit 1} \{str "a"})")
+    "(1, a)"
+    (passCase "f" """
+f () = (1, "a")
+main = f ()
+""")
+
+test "a list is marked" =
+  expectCase
+    "(CList \{lit 1} \{lit 2})"
+    (static "(CList \{lit 1} \{lit 2})")
+    "[1, 2]"
+    (passCase "f" """
+f () = [1, 2]
+main = f ()
+""")
+
+test "a cons of constants is marked" =
+  expectCase
+    "(CBinPrim \"::\" \{lit 1} (CList \{lit 2}))"
+    (static "(CBinPrim \"::\" \{lit 1} (CList \{lit 2}))")
+    "[1, 2]"
+    (passCase "f" """
+f () = 1 :: [2]
+main = f ()
+""")
+
+test "a record is marked" =
+  expectCase
+    "(CRecord \"R\" (cf \"rx\" -1 \{lit 1}) (cf \"ry\" -1 \{str "s"}))"
+    (static "(CRecord \"R\" (cf \"rx\" -1 \{lit 1}) (cf \"ry\" -1 \{str "s"}))")
+    "R { rx = 1, ry = s }"
+    (passCase
+      "f"
+      """
+data R = R { rx : Int, ry : String }
+f () = R { rx = 1, ry = "s" }
+main = f ()
+""")
+
+test "a string leaf is data" =
+  expectCase
+    (con "Some" [str "s"])
+    (static (con "Some" [str "s"]))
+    "Some s"
+    (passCase "f" """
+f () = Some "s"
+main = f ()
+""")
+
+test "a U64 and an I64 literal are data" =
+  expectEqual
+    (shown (CStatic (some [CTuple [CLit (LU64 0 7), CLit (LI64 0 7)]])))
+    (shown (markExpr (some [CTuple [CLit (LU64 0 7), CLit (LI64 0 7)]])))
+
+test "a constant nested in a constant is marked once, at the root" =
+  expectCase
+    (con "Some" [inner "Some" ["(CTuple \{lit 1} (CList \{lit 2}))"]])
+    (static (con "Some" [inner "Some" ["(CTuple \{lit 1} (CList \{lit 2}))"]]))
+    "Some (Some (1, [2]))"
+    (passCase "f" """
+f () = Some (Some (1, [2]))
+main = f ()
+""")
+
+test "a read of a local keeps the node unmarked" =
+  expectKept
+    (con "Some" [var "n"])
+    "Some 4"
+    (passCase "f" """
+f n = Some n
+main = f 4
+""")
+
+test "an array literal is not data" =
+  expectKept
+    (con "Some" ["(CArray \{lit 1} \{lit 2})"])
+    "Some [|1, 2|]"
+    (passCase "f" """
+f () = Some [|1, 2|]
+main = f ()
+""")
+
+test "a Ref is not data" =
+  expectKept
+    (con "Some" ["(CApp (CVar \"Ref\" AGlobal) (\{lit 0}) CallDynamic false)"])
+    "Some Ref(0)"
+    (passCase "f" """
+f () = Some (Ref 0)
+main = f ()
+""")
+
+test "a polymorphic literal is not data" =
+  expectEqual
+    (shown (some [fromIntOf (CLit (LInt 1))]))
+    (shown (markExpr (some [fromIntOf (CLit (LInt 1))])))
+
+test "a call is not data" =
+  expectEqual
+    (shown (some [CApp (CVar "g" AGlobal) [CLit (LInt 1)] site]))
+    (shown (markExpr (some [CApp (CVar "g" AGlobal) [CLit (LInt 1)] site])))
+
+test "a Float literal is not data" =
+  expectKept
+    (con "Some" ["(CLit (LFloat 1.5))"])
+    "Some 1.5"
+    (passCase "f" """
+f () = Some 1.5
+main = f ()
+""")
+
+test "a negated Int is not data" =
+  expectKept
+    (con "Some" ["(CUnOp \"-\" \{lit 1})"])
+    "Some (-1)"
+    (passCase "f" """
+f () = Some (-1)
+main = f ()
+""")
+
+test "an Int of 2^30 or more is not data" =
+  expectKept
+    (con "Some" [lit 1073741824])
+    "Some 1073741824"
+    (passCase "f" """
+f () = Some 1073741824
+main = f ()
+""")
+
+test "a closed constant is marked inside a lambda that reads a capture" =
+  expectCase
+    "(CLam (PWild) (CTuple \{var "n"} \{inner "Some" [lit 2]}))"
+    "(CLam (PWild) (CTuple \{var "n"} \{static (inner "Some" [lit 2])}))"
+    "(4, Some 2)"
+    (passCase "f" """
+f n = _ => (n, Some 2)
+main = f 4 ()
+""")
+
+shown : CExpr -> String
+shown = cexprSexp defaultSexpMode
+
+site : CallSite
+site = CallSite CallDynamic False
+
+some : List CExpr -> CExpr
+some args = CApp (CVar "Some" AGlobal) args site
+
+fromIntOf : CExpr -> CExpr
+fromIntOf x =
+  CApp (CMethod "fromInt" (MethodEvidence "core::Num" 1 RNone [] [])) [x] site
+
+-- The marker over a one-binding program that declares `Some` and `None`.
+markExpr : CExpr -> CExpr
+markExpr body =
+  let prog =
+    CProgram
+      [synthBind "f" [CClause [] body]]
+      [("Some", 1), ("None", 0)]
+      []
+      []
+      []
+      noDeclFacts
+  match mark prog
+    CProgram [CBind _ [CClause _ out] _ _] _ _ _ _ _ => out
+    _ => body
+
+-- The facts and the marked program of `f () = Some 5`.
+sample : CProgram
+sample = loweredWith prelude "f () = Some 5\nmain = f ()"
+
+sampleFacts : ConstructorFacts
+sampleFacts = planConstructors sample
+
+marked : CProgram
+marked = mark sample
+
+test "isStaticData holds for a constructor of constants and not for a local" =
+  expectEqual
+    (True, False)
+    (
+      isStaticData sampleFacts (some [CLit (LInt 1)]),
+      isStaticData sampleFacts (some [CVar "n" AGlobal]),
+    )
+
+test "isStaticData reads a marked node as the data it wraps" =
+  expectTrue (isStaticData sampleFacts (CStatic (CList [CLit (LInt 1)])))
+
+test "a program with a marked node survives a round trip through the dump" =
+  expectEqual
+    (cprogramToSexp marked)
+    (cprogramToSexp (parseCProgram (cprogramToSexp marked)))
