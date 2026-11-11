@@ -25,7 +25,7 @@ data Ordering
 
 The result of a three-way comparison, produced by `compare`.
 
-Instances: `Debug`, `Eq`, `Ord`, `Display`, `Hashable`
+Instances: `Debug`, `Eq`, `Ord`, `Display`, `Hashable`, [`Bounded`](#bounded-ordering)
 
 ### `Option`
 
@@ -1636,7 +1636,7 @@ extern data VmProgram
 
 - `Int`: `Eq`, `Ord`, `Debug`, `Display`, `Hashable`, `Num`, [`Bounded`](#bounded-int), [`Arbitrary`](#arbitrary-int), `Generic`
 - `Float`: `Eq`, [`Ord`](#ord-float), `Debug`, `Display`, `Hashable`, `Num`, `Arbitrary`, `Generic`
-- `Bool`: `Eq`, `Debug`, `Display`, `Hashable`, `Arbitrary`, `Generic`
+- `Bool`: `Eq`, `Debug`, `Display`, `Hashable`, [`Bounded`](#bounded-bool), `Arbitrary`, `Generic`
 - `Char`: `Eq`, `Ord`, `Debug`, `Display`, `Hashable`, [`Bounded`](#bounded-char), `Arbitrary`, `Generic`
 - `Unit`: `Eq`, `Debug`, `Display`, `Hashable`, `Generic`
 - `(a, b)`: `Eq`, `Ord`, `Debug`, `Display`, `Hashable`
@@ -1705,6 +1705,36 @@ The Unicode scalar values, U+0000 to U+10FFFF.
 ```medaka
 > charCode (maxBound : Char)
 1114111
+```
+
+### `Bounded Bool`
+
+```
+impl Bounded Bool
+```
+
+`False` is the smallest `Bool` and `True` the largest.
+
+```medaka
+> (minBound : Bool)
+False
+> (maxBound : Bool)
+True
+```
+
+### `Bounded Ordering`
+
+```
+impl Bounded Ordering
+```
+
+`Lt` is the smallest `Ordering` and `Gt` the largest.
+
+```medaka
+> (minBound : Ordering)
+Lt
+> (maxBound : Ordering)
+Gt
 ```
 
 ### `Bimappable __tuple2__`

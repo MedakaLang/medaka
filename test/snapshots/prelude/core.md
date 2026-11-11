@@ -1,5 +1,5 @@
 # META
-source_lines=2502
+source_lines=2522
 stages=TYPES
 diagnostics=TYPES
 # SOURCE
@@ -1032,6 +1032,26 @@ export impl Bounded Char where
 
 -- > charCode (minBound : Char)
 -- 0
+
+{- | `False` is the smallest `Bool` and `True` the largest.
+
+   > (minBound : Bool)
+   False
+   > (maxBound : Bool)
+   True -}
+export impl Bounded Bool where
+  minBound = False
+  maxBound = True
+
+{- | `Lt` is the smallest `Ordering` and `Gt` the largest.
+
+   > (minBound : Ordering)
+   Lt
+   > (maxBound : Ordering)
+   Gt -}
+export impl Bounded Ordering where
+  minBound = Lt
+  maxBound = Gt
 
 -- # Mapping and sequencing
 

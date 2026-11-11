@@ -1,5 +1,5 @@
 # META
-source_lines=436
+source_lines=447
 stages=DESUGAR,MARK
 # SOURCE
 -- Tests for the list and array rendering and string indexing in
@@ -438,6 +438,17 @@ test "bestEffort discards an Err and an Ok alike" = expectAll [
   expectEqual () (bestEffort "gone already" (Err "ENOENT" : Result String Int)),
   expectEqual () (bestEffort "unused" (Ok 1 : Result String Int)),
 ]
+
+test "Bounded Bool limits" = expectAll [
+  expectFalse (minBound : Bool),
+  expectTrue (maxBound : Bool),
+]
+
+test "Bounded Ordering limits" = expectAll [
+  expectEqual Lt (minBound : Ordering),
+  expectEqual Gt (maxBound : Ordering),
+  expectTrue ((minBound : Ordering) <= (maxBound : Ordering)),
+]
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("test") ((mem "expectEqual" false) (mem "expectTrue" false) (mem "expectFalse" false) (mem "expectAll" false) (mem "Expectation" false))))
@@ -535,6 +546,8 @@ test "bestEffort discards an Err and an Ok alike" = expectAll [
 (DTest false "List andThen calls f once per element, left to right" (EBlock (DoLet false false (PVar "log") (EAnnot (EApp (EVar "Ref") (EListLit)) (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyCon "Int"))))) (DoLet false false (PVar "out") (EApp (EApp (EVar "andThen") (EListLit (ELit (LInt 1)) (ELit (LInt 2)) (ELit (LInt 3)))) (ELam ((PVar "x")) (EBinOp "|>" (EApp (EApp (EVar "setRef") (EVar "log")) (EBinOp "::" (EVar "x") (EUnOp "!" (EVar "log")))) (ELam ((PVar "u")) (EListLit (EVar "x") (EVar "x"))))))) (DoExpr (EApp (EApp (EVar "expectEqual") (ETuple (EListLit (ELit (LInt 1)) (ELit (LInt 1)) (ELit (LInt 2)) (ELit (LInt 2)) (ELit (LInt 3)) (ELit (LInt 3))) (EListLit (ELit (LInt 3)) (ELit (LInt 2)) (ELit (LInt 1))))) (ETuple (EVar "out") (EUnOp "!" (EVar "log")))))))
 (DTest false "ControlFlow compares, renders and hashes by constructor and payload" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EApp (EVar "Continue") (ELit (LInt 1)))) (EApp (EVar "Continue") (ELit (LInt 1)))) (EApp (EApp (EVar "expectEqual") (EVar "Lt")) (EApp (EApp (EVar "compare") (EApp (EVar "Continue") (ELit (LInt 9)))) (EApp (EVar "Break") (ELit (LInt 0))))) (EApp (EApp (EVar "expectEqual") (ELit (LString "Break 2"))) (EApp (EVar "debug") (EApp (EVar "Break") (ELit (LInt 2))))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "hash") (EApp (EVar "Continue") (ELit (LInt 3))))) (EApp (EVar "hash") (EApp (EVar "Continue") (ELit (LInt 3))))))))
 (DTest false "bestEffort discards an Err and an Ok alike" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (ELit LUnit)) (EApp (EApp (EVar "bestEffort") (ELit (LString "gone already"))) (EAnnot (EApp (EVar "Err") (ELit (LString "ENOENT"))) (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Int"))))) (EApp (EApp (EVar "expectEqual") (ELit LUnit)) (EApp (EApp (EVar "bestEffort") (ELit (LString "unused"))) (EAnnot (EApp (EVar "Ok") (ELit (LInt 1))) (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Int"))))))))
+(DTest false "Bounded Bool limits" (EApp (EVar "expectAll") (EListLit (EApp (EVar "expectFalse") (EAnnot (EVar "minBound") (TyCon "Bool"))) (EApp (EVar "expectTrue") (EAnnot (EVar "maxBound") (TyCon "Bool"))))))
+(DTest false "Bounded Ordering limits" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EVar "Lt")) (EAnnot (EVar "minBound") (TyCon "Ordering"))) (EApp (EApp (EVar "expectEqual") (EVar "Gt")) (EAnnot (EVar "maxBound") (TyCon "Ordering"))) (EApp (EVar "expectTrue") (EBinOp "<=" (EAnnot (EVar "minBound") (TyCon "Ordering")) (EAnnot (EVar "maxBound") (TyCon "Ordering")))))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("test") ((mem "expectEqual" false) (mem "expectTrue" false) (mem "expectFalse" false) (mem "expectAll" false) (mem "Expectation" false))))
@@ -632,3 +645,5 @@ test "bestEffort discards an Err and an Ok alike" = expectAll [
 (DTest false "List andThen calls f once per element, left to right" (EBlock (DoLet false false (PVar "log") (EAnnot (EApp (EVar "Ref") (EListLit)) (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyCon "Int"))))) (DoLet false false (PVar "out") (EApp (EApp (EMethodRef "andThen") (EListLit (ELit (LInt 1)) (ELit (LInt 2)) (ELit (LInt 3)))) (ELam ((PVar "x")) (EBinOp "|>" (EApp (EApp (EVar "setRef") (EVar "log")) (EBinOp "::" (EVar "x") (EUnOp "!" (EVar "log")))) (ELam ((PVar "u")) (EListLit (EVar "x") (EVar "x"))))))) (DoExpr (EApp (EApp (EVar "expectEqual") (ETuple (EListLit (ELit (LInt 1)) (ELit (LInt 1)) (ELit (LInt 2)) (ELit (LInt 2)) (ELit (LInt 3)) (ELit (LInt 3))) (EListLit (ELit (LInt 3)) (ELit (LInt 2)) (ELit (LInt 1))))) (ETuple (EVar "out") (EUnOp "!" (EVar "log")))))))
 (DTest false "ControlFlow compares, renders and hashes by constructor and payload" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EApp (EVar "Continue") (ELit (LInt 1)))) (EApp (EVar "Continue") (ELit (LInt 1)))) (EApp (EApp (EVar "expectEqual") (EVar "Lt")) (EApp (EApp (EMethodRef "compare") (EApp (EVar "Continue") (ELit (LInt 9)))) (EApp (EVar "Break") (ELit (LInt 0))))) (EApp (EApp (EVar "expectEqual") (ELit (LString "Break 2"))) (EApp (EMethodRef "debug") (EApp (EVar "Break") (ELit (LInt 2))))) (EApp (EApp (EVar "expectEqual") (EApp (EMethodRef "hash") (EApp (EVar "Continue") (ELit (LInt 3))))) (EApp (EMethodRef "hash") (EApp (EVar "Continue") (ELit (LInt 3))))))))
 (DTest false "bestEffort discards an Err and an Ok alike" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (ELit LUnit)) (EApp (EApp (EVar "bestEffort") (ELit (LString "gone already"))) (EAnnot (EApp (EVar "Err") (ELit (LString "ENOENT"))) (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Int"))))) (EApp (EApp (EVar "expectEqual") (ELit LUnit)) (EApp (EApp (EVar "bestEffort") (ELit (LString "unused"))) (EAnnot (EApp (EVar "Ok") (ELit (LInt 1))) (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Int"))))))))
+(DTest false "Bounded Bool limits" (EApp (EVar "expectAll") (EListLit (EApp (EVar "expectFalse") (EAnnot (EMethodRef "minBound") (TyCon "Bool"))) (EApp (EVar "expectTrue") (EAnnot (EMethodRef "maxBound") (TyCon "Bool"))))))
+(DTest false "Bounded Ordering limits" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EVar "Lt")) (EAnnot (EMethodRef "minBound") (TyCon "Ordering"))) (EApp (EApp (EVar "expectEqual") (EVar "Gt")) (EAnnot (EMethodRef "maxBound") (TyCon "Ordering"))) (EApp (EVar "expectTrue") (EBinOp "<=" (EAnnot (EMethodRef "minBound") (TyCon "Ordering")) (EAnnot (EMethodRef "maxBound") (TyCon "Ordering")))))))
