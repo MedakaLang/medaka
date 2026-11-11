@@ -1,0 +1,39 @@
+total Ir 4236550127  self-sum 4236550127
+    50032900 calls   45.18% self  other
+    19089285 calls   10.78% self  mdk_alloc
+    13474308 calls   25.04% self  mdk.user
+     6856161 calls    6.50% self  mdk.gen.lambda
+     3437793 calls    7.70% self  specialised clones
+     1294581 calls    1.57% self  impl methods
+     1152434 calls    0.40% self  mdk.gen.eta
+      870272 calls    1.99% self  mdk.gen.namedpap
+      862844 calls    0.41% self  mdk.slot.
+      215711 calls    0.22% self  mdk_alloc_refill
+      120586 calls    0.20% self  __mdk_apply
+         688 calls    0.00% self  mdk.gen.ctoreta
+-- top slot / apply targets by calls
+      284398  mdk.slot.core::Ord|types.registry.RegKey|.compare
+      257395  mdk.slot.core::Ord|frontend.ast.TabKey|.compare
+      166134  mdk.slot.core::Thenable|List|.andThen
+       79114  mdk.slot.core::Foldable|List|.foldUntil
+       61187  mdk.slot.core::Thenable|List|.andThen'2
+        6281  mdk.slot.core::Thenable|Option|.andThen
+        2768  mdk.slot.core::Eq|String|.6571
+        1965  mdk.slot.core::Eq|Int|.6571
+         924  mdk.slot.core::Eq|support.sexp_value.SExp|.6571
+         746  mdk.slot.core::Ord|String|.6c74
+         547  mdk.slot.core::Mappable|List|.map
+         355  mdk.slot.core::Ord|String|.compare
+         322  mdk.slot.core::Ord|Int|.compare
+         183  mdk.slot.core::Num|Int|.fromInt
+         143  mdk.slot.core::Hashable|String|.hash
+         105  mdk.slot.core::Ord|Int|.lte
+          78  mdk.slot.core::Num|Int|.add
+          72  mdk.slot.core::Eq|frontend.ast.Ident|.6571
+          50  mdk.slot.core::Foldable|Option|.foldUntil
+          25  mdk.slot.core::Eq|types.registry.HeadKey|.6571
+          24  mdk.slot.core::Eq|types.tc_types.HeadVarRoot|.6571
+           6  mdk.slot.core::Mappable|(Result e)|.map
+           6  mdk.slot.core::Eq|(a, b)|.6571
+           4  mdk.slot.core::Eq|support.diag_codes.DiagCode|.6571
+           3  mdk.slot.core::Thenable|(Result e)|.andThen'2

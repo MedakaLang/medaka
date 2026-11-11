@@ -1,0 +1,7 @@
+--- a/compiler/backend/llvm_emit.mdk
++++ b/compiler/backend/llvm_emit.mdk
+@@ emitCtorApp (at 5e929da97, line 9223)
+     (emitApplyAny e cw (dropS arity argOps), LTInt)
++  | arity > 0 && allConstWords argOps =
++    (emitConstDictCell e (cellTag e name) argOps, LTCon)
+   | otherwise = emitCtorAlloc e name argOps

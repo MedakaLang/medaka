@@ -14,7 +14,8 @@
 #   other line is a list item (a rise is an item present at HEAD and absent at BASE).
 #   A golden absent at BASE is an initial pin. Falls are fine. A rise in hooks.golden
 #   needs a `Hooks-Field: <reason>` trailer; a rise in any other golden needs
-#   `Arch-Pin-Raise: <basename>: <reason>`, one per golden that rose.
+#   `Arch-Pin-Raise: <basename>: <reason>`, one per golden that rose. A closure golden
+#   (`closure.*.golden`) needs one per added line, so its trailer count must reach the rise.
 #
 # Trailers are read from commit messages of the range, never a PR body: a
 # merge_group run has no PR body. A trailer is a column-0 line whose reason is
@@ -151,6 +152,11 @@ pin_reason() { # $1 = golden basename
   trailer_reason "Arch-Pin-Raise:[[:space:]]+$pat:" "Arch-Pin-Raise:[[:space:]]+$pat:"
 }
 
+pin_count() { # $1 = golden basename; counts the trailers pin_reason would accept
+  pat="$(printf '%s' "$1" | sed 's/[][\.*^$/]/\\&/g')"
+  grep -cE "^Arch-Pin-Raise:[[:space:]]+$pat:[[:space:]]+[^[:space:]<]" "$TMP/msgs"
+}
+
 # ── Check B ────────────────────────────────────────────────────────────────
 git ls-tree --name-only "$HEAD" "$GOLD/" 2>/dev/null | grep '\.golden$' > "$TMP/goldens"
 while IFS= read -r g; do
@@ -190,7 +196,23 @@ while IFS= read -r g; do
       need="Arch-Pin-Raise: $b: <reason>"
     fi
     if [ -n "$reason" ]; then
-      echo "arch-ratchet: $b rose, trailer reason: $reason"
+      # A closure golden's rise is its added module lines: one trailer per line.
+      added="$(grep -c "^rise$TAB" "$TMP/diff")"
+      short=""
+      case "$b" in
+        closure.*.golden)
+          named="$(pin_count "$b")"
+          [ "$named" -ge "$added" ] || short=1 ;;
+      esac
+      if [ -z "$short" ]; then
+        echo "arch-ratchet: $b rose, trailer reason: $reason"
+      else
+        echo "arch-ratchet: FAIL: $g rose by $added line(s) but $named Arch-Pin-Raise trailer(s) name it; need one per added line:" >&2
+        grep "^rise$TAB" "$TMP/diff" | sed "s/^rise$TAB/    /" >&2
+        echo "  add one commit-message trailer per added line, exact format:" >&2
+        echo "    Arch-Pin-Raise: $b: <reason>" >&2
+        status=1
+      fi
     else
       echo "arch-ratchet: FAIL: $g rose without a commit-message trailer ($need):" >&2
       grep "^rise$TAB" "$TMP/diff" | sed "s/^rise$TAB/    /" >&2
