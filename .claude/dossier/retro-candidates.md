@@ -40,3 +40,11 @@ created; each had one recorded incident behind it.
   `S-ptrfree-design` spike left incremental-mode collection unmeasured, the implementing slice added a
   `GC_is_incremental_mode()` guard, and the review found no gate row that fails without it (#5091). Would land
   in: `sprint-plan` step 3, acceptance shape. Expires: 2026-12-22.
+- **A spike or design slice for a process-global resource (stdio, signals, fds) states its endpoint matrix
+  (pipe, tty, file, socket, same-fd, legacy path already used) as numbered acceptance lines, one per cell, before
+  the implementing slice is cut.** First sighting: mcp-runtime-05-stdio-channel, 2026-11-11, where the end review
+  found a read-ahead loss, a sticky stdin EOF and a merged-stderr leak (#5143) that each were one unlisted cell.
+  Held: relevance. It overlaps the candidate above ("A spike's unproven list becomes a numbered acceptance
+  line"); that one concerns an unmeasured item, this one an unenumerated environment matrix, so the next retro
+  decides whether they merge into one promotion. Would land in: `sprint-plan` step 3, acceptance shape.
+  Expires: 2026-12-22.
