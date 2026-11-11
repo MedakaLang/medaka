@@ -1,5 +1,5 @@
 # META
-source_lines=3932
+source_lines=3934
 stages=DESUGAR,MARK
 # SOURCE
 import support.symbol_encoding.{encodePair}
@@ -2305,18 +2305,20 @@ siteTrapExpr _ _ _ e = e
 sitedCall : Loc -> Expr -> List Expr -> Expr -> Expr
 sitedCall (Loc "" _ _ _ _) _ _ orig = orig
 sitedCall (Loc _ 1 0 1 0) _ _ orig = orig
-sitedCall (Loc f sl sc _ _) fn args _ =
-  applyAll (EApp fn (siteLiteral f sl sc)) args
+sitedCall loc fn args _ = applyAll (EApp fn (siteLiteral loc)) args
 
 applyAll : Expr -> List Expr -> Expr
 applyAll f [] = f
 applyAll f (x :: rest) = applyAll (EApp f x) rest
 
-siteLiteral : String -> Int -> Int -> Expr
-siteLiteral f line col =
-  EApp
-    (EApp (EApp (EVar siteSentinelName) (ELit (LString f))) (ELit (LInt line)))
-    (ELit (LInt col))
+siteLiteral : Loc -> Expr
+siteLiteral (Loc f line col endLine endCol) = applyAll (EVar siteSentinelName) [
+  ELit (LString f),
+  ELit (LInt line),
+  ELit (LInt col),
+  ELit (LInt endLine),
+  ELit (LInt endCol),
+]
 
 isPanicHead : Expr -> Bool
 isPanicHead (ELoc _ e) = isPanicHead e
@@ -4652,12 +4654,12 @@ nodeTag _ = "?"
 (DTypeSig false "sitedCall" (TyFun (TyCon "Loc") (TyFun (TyCon "Expr") (TyFun (TyApp (TyCon "List") (TyCon "Expr")) (TyFun (TyCon "Expr") (TyCon "Expr"))))))
 (DFunDef false "sitedCall" ((PCon "Loc" (PLit (LString "")) PWild PWild PWild PWild) PWild PWild (PVar "orig")) (EVar "orig"))
 (DFunDef false "sitedCall" ((PCon "Loc" PWild (PLit (LInt 1)) (PLit (LInt 0)) (PLit (LInt 1)) (PLit (LInt 0))) PWild PWild (PVar "orig")) (EVar "orig"))
-(DFunDef false "sitedCall" ((PCon "Loc" (PVar "f") (PVar "sl") (PVar "sc") PWild PWild) (PVar "fn") (PVar "args") PWild) (EApp (EApp (EVar "applyAll") (EApp (EApp (EVar "EApp") (EVar "fn")) (EApp (EApp (EApp (EVar "siteLiteral") (EVar "f")) (EVar "sl")) (EVar "sc")))) (EVar "args")))
+(DFunDef false "sitedCall" ((PVar "loc") (PVar "fn") (PVar "args") PWild) (EApp (EApp (EVar "applyAll") (EApp (EApp (EVar "EApp") (EVar "fn")) (EApp (EVar "siteLiteral") (EVar "loc")))) (EVar "args")))
 (DTypeSig false "applyAll" (TyFun (TyCon "Expr") (TyFun (TyApp (TyCon "List") (TyCon "Expr")) (TyCon "Expr"))))
 (DFunDef false "applyAll" ((PVar "f") (PList)) (EVar "f"))
 (DFunDef false "applyAll" ((PVar "f") (PCons (PVar "x") (PVar "rest"))) (EApp (EApp (EVar "applyAll") (EApp (EApp (EVar "EApp") (EVar "f")) (EVar "x"))) (EVar "rest")))
-(DTypeSig false "siteLiteral" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "Expr")))))
-(DFunDef false "siteLiteral" ((PVar "f") (PVar "line") (PVar "col")) (EApp (EApp (EVar "EApp") (EApp (EApp (EVar "EApp") (EApp (EApp (EVar "EApp") (EApp (EVar "EVar") (EVar "siteSentinelName"))) (EApp (EVar "ELit") (EApp (EVar "LString") (EVar "f"))))) (EApp (EVar "ELit") (EApp (EVar "LInt") (EVar "line"))))) (EApp (EVar "ELit") (EApp (EVar "LInt") (EVar "col")))))
+(DTypeSig false "siteLiteral" (TyFun (TyCon "Loc") (TyCon "Expr")))
+(DFunDef false "siteLiteral" ((PCon "Loc" (PVar "f") (PVar "line") (PVar "col") (PVar "endLine") (PVar "endCol"))) (EApp (EApp (EVar "applyAll") (EApp (EVar "EVar") (EVar "siteSentinelName"))) (EListLit (EApp (EVar "ELit") (EApp (EVar "LString") (EVar "f"))) (EApp (EVar "ELit") (EApp (EVar "LInt") (EVar "line"))) (EApp (EVar "ELit") (EApp (EVar "LInt") (EVar "col"))) (EApp (EVar "ELit") (EApp (EVar "LInt") (EVar "endLine"))) (EApp (EVar "ELit") (EApp (EVar "LInt") (EVar "endCol"))))))
 (DTypeSig false "isPanicHead" (TyFun (TyCon "Expr") (TyCon "Bool")))
 (DFunDef false "isPanicHead" ((PCon "ELoc" PWild (PVar "e"))) (EApp (EVar "isPanicHead") (EVar "e")))
 (DFunDef false "isPanicHead" ((PCon "EVar" (PLit (LString "panic")))) (EVar "True"))
@@ -5911,12 +5913,12 @@ nodeTag _ = "?"
 (DTypeSig false "sitedCall" (TyFun (TyCon "Loc") (TyFun (TyCon "Expr") (TyFun (TyApp (TyCon "List") (TyCon "Expr")) (TyFun (TyCon "Expr") (TyCon "Expr"))))))
 (DFunDef false "sitedCall" ((PCon "Loc" (PLit (LString "")) PWild PWild PWild PWild) PWild PWild (PVar "orig")) (EVar "orig"))
 (DFunDef false "sitedCall" ((PCon "Loc" PWild (PLit (LInt 1)) (PLit (LInt 0)) (PLit (LInt 1)) (PLit (LInt 0))) PWild PWild (PVar "orig")) (EVar "orig"))
-(DFunDef false "sitedCall" ((PCon "Loc" (PVar "f") (PVar "sl") (PVar "sc") PWild PWild) (PVar "fn") (PVar "args") PWild) (EApp (EApp (EVar "applyAll") (EApp (EApp (EVar "EApp") (EVar "fn")) (EApp (EApp (EApp (EVar "siteLiteral") (EVar "f")) (EVar "sl")) (EVar "sc")))) (EVar "args")))
+(DFunDef false "sitedCall" ((PVar "loc") (PVar "fn") (PVar "args") PWild) (EApp (EApp (EVar "applyAll") (EApp (EApp (EVar "EApp") (EVar "fn")) (EApp (EVar "siteLiteral") (EVar "loc")))) (EVar "args")))
 (DTypeSig false "applyAll" (TyFun (TyCon "Expr") (TyFun (TyApp (TyCon "List") (TyCon "Expr")) (TyCon "Expr"))))
 (DFunDef false "applyAll" ((PVar "f") (PList)) (EVar "f"))
 (DFunDef false "applyAll" ((PVar "f") (PCons (PVar "x") (PVar "rest"))) (EApp (EApp (EVar "applyAll") (EApp (EApp (EVar "EApp") (EVar "f")) (EVar "x"))) (EVar "rest")))
-(DTypeSig false "siteLiteral" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "Expr")))))
-(DFunDef false "siteLiteral" ((PVar "f") (PVar "line") (PVar "col")) (EApp (EApp (EVar "EApp") (EApp (EApp (EVar "EApp") (EApp (EApp (EVar "EApp") (EApp (EVar "EVar") (EVar "siteSentinelName"))) (EApp (EVar "ELit") (EApp (EVar "LString") (EVar "f"))))) (EApp (EVar "ELit") (EApp (EVar "LInt") (EVar "line"))))) (EApp (EVar "ELit") (EApp (EVar "LInt") (EVar "col")))))
+(DTypeSig false "siteLiteral" (TyFun (TyCon "Loc") (TyCon "Expr")))
+(DFunDef false "siteLiteral" ((PCon "Loc" (PVar "f") (PVar "line") (PVar "col") (PVar "endLine") (PVar "endCol"))) (EApp (EApp (EVar "applyAll") (EApp (EVar "EVar") (EVar "siteSentinelName"))) (EListLit (EApp (EVar "ELit") (EApp (EVar "LString") (EVar "f"))) (EApp (EVar "ELit") (EApp (EVar "LInt") (EVar "line"))) (EApp (EVar "ELit") (EApp (EVar "LInt") (EVar "col"))) (EApp (EVar "ELit") (EApp (EVar "LInt") (EVar "endLine"))) (EApp (EVar "ELit") (EApp (EVar "LInt") (EVar "endCol"))))))
 (DTypeSig false "isPanicHead" (TyFun (TyCon "Expr") (TyCon "Bool")))
 (DFunDef false "isPanicHead" ((PCon "ELoc" PWild (PVar "e"))) (EApp (EVar "isPanicHead") (EVar "e")))
 (DFunDef false "isPanicHead" ((PCon "EVar" (PLit (LString "panic")))) (EVar "True"))

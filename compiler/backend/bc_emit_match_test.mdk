@@ -31,7 +31,7 @@ test "decision failures retain source locations and distinct trap opcodes" =
     expectEqual (Ok ()) letMiss,
     expectTrue (elem (Emit 27 [Immediate 1]) matchCode),
     expectTrue (elem (Emit 28 [Immediate 1]) letCode),
-    expectEqual [SourceSite "example.mdk" 7 3, NoSourceSite] matchSites,
+    expectEqual [SourceSite "example.mdk" 7 3 7 9, NoSourceSite] matchSites,
     expectEqual matchSites letSites,
   ]
 

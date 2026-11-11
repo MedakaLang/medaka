@@ -178,7 +178,13 @@ test "inventory visits nested sites and explicit literals" =
   let literal =
     CApp
       (CVar "__site__" AGlobal)
-      [CLit (LString "literal"), CLit (LInt 2), CLit (LInt 3)]
+      [
+        CLit (LString "literal"),
+        CLit (LInt 2),
+        CLit (LInt 3),
+        CLit (LInt 2),
+        CLit (LInt 4),
+      ]
       (CallSite CallExact False)
   let tree =
     CTSwitch

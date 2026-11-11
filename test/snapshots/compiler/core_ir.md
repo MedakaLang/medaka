@@ -1,5 +1,5 @@
 # META
-source_lines=774
+source_lines=771
 stages=DESUGAR,MARK
 # SOURCE
 import types.symbol_origins.{CoreSymbolOrigins, SymbolOrigin(..)}
@@ -375,11 +375,8 @@ export
 synthBind : String -> List CClause -> CBind
 synthBind name clauses = CBind name clauses noDeclLoc noBinderId
 
--- The head of a trap-site literal: `CApp (CVar siteSentinelName _)
--- [CLit (LString file), CLit (LInt line), CLit (LInt col)] _` is the Int a
--- native build packs that site into.  Only the native lowering writes one (as
--- the site argument of `panicAt` and of an `Index` impl's site-carrying twin),
--- because the packing numbers the files of the one program being emitted.
+-- Trap-site literals carry a file and four range coordinates. Native and Wasm
+-- pack the start into an Int; the VM interns the full range in its object.
 export
 siteSentinelName : String
 siteSentinelName = "__site__"

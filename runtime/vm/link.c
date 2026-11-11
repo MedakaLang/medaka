@@ -703,7 +703,13 @@ mdk_vm_program *mdk_vm_load(const void *bytes, size_t length, mdk_vm_fault *faul
         p->sites[i].file_size = size;
         p->sites[i].line = word(&r);
         p->sites[i].column = word(&r);
-        if (!r.failed && !p->sites[i].line) reject(&r, "source site needs a positive line");
+        p->sites[i].end_line = word(&r);
+        p->sites[i].end_column = word(&r);
+        if (!r.failed && (!p->sites[i].line ||
+            p->sites[i].end_line < p->sites[i].line ||
+            (p->sites[i].end_line == p->sites[i].line &&
+             p->sites[i].end_column < p->sites[i].column)))
+          reject(&r, "source site needs an ordered positive range");
       } else if (kind != 0) reject(&r, "unknown source site tag");
     }
     unsigned has_initializer = byte(&r);

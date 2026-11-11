@@ -54,7 +54,7 @@ sampleObject = BytecodeObject {
       2
       (B.fromArrayAssumeByteDomain [|0, 0, 0, 0, 0, 20|]),
   ],
-  sites = [NoSourceSite, SourceSite "src/树.mdk" 12 0],
+  sites = [NoSourceSite, SourceSite "src/树.mdk" 12 0 13 4],
   initializer = Some 0,
 }
 
@@ -68,7 +68,7 @@ test "empty bytecode object has a fixed little-endian envelope" =
     (encoded =>
       expectEqual
         [|
-          77, 68, 75, 66, 3, 0, 0, 0, 1, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+          77, 68, 75, 66, 4, 0, 0, 0, 1, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0,
           0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
         |]
         (B.toArray encoded))
@@ -126,7 +126,8 @@ test "object decoder refuses magic, version, huge lengths, invalid UTF-8 and tra
       refuses (replaceByte 0 0 encoded),
       refuses (replaceByte 4 1 encoded),
       refuses (replaceByte 4 2 encoded),
-      refuses (replaceByte 4 4 encoded),
+      refuses (replaceByte 4 3 encoded),
+      refuses (replaceByte 4 5 encoded),
       refuses (replaceByte 19 255 encoded),
       refuses (replaceByte 20 255 encoded),
       refuses (B.concat [encoded, B.fromArrayAssumeByteDomain [|0|]]),
@@ -187,8 +188,24 @@ test "encoder rejects out-of-range fields and malformed frame metadata" = expect
     encodeRefuses { emptyObject |
       functions = [FunctionCode "f" 2 1 0 (B.encodeUtf8 "")],
     },
-    encodeRefuses { emptyObject | sites = [SourceSite "x" 0 1] },
+    encodeRefuses { emptyObject | sites = [SourceSite "x" 0 1 0 2] },
+    encodeRefuses { emptyObject | sites = [SourceSite "x" 2 1 1 9] },
+    encodeRefuses { emptyObject | sites = [SourceSite "x" 2 3 2 2] },
+    encodeRefuses { emptyObject | sites = [SourceSite "x" 1 0 4294967296 0] },
+    encodeRefuses { emptyObject | sites = [SourceSite "x" 1 0 1 4294967296] },
   ]
+
+test "source ranges preserve multiline and full-width endpoints" =
+  let object = { emptyObject |
+    sites = [
+      NoSourceSite,
+      SourceSite "range.mdk" 2 8 4 1,
+      SourceSite "edge.mdk" 4294967295 4294967295 4294967295 4294967295,
+    ],
+  }
+  expectOkThen
+    (encoded => expectEqual (Ok object) (decodeObject encoded))
+    (encodeObject object)
 
 test "decoding preserves future ISA and ABI identities for the consumer to validate" =
   let object = { emptyObject | isaVersion = 42, nativeAbiVersion = 71 }

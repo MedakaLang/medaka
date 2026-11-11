@@ -110,6 +110,7 @@ The tables below stay as narrative.
 | `E-PHYS-UNDEFINED` | live | a call, `ref.func` or global access names an identity nothing in the module defines |
 | `E-SLICE-OOB` | live | slice bounds out of range |
 | `E-STACK-OVERFLOW` | live | evaluation recursion past the depth guard |
+| `E-VM-FAILURE` | live | VM compilation, loading, or execution could not complete |
 | `E-WASM-NO-BINDING` | live | a wasm extern has no host binding on this target |
 | `L-BAD-BYTE-LITERAL` | live | A byte literal `b'x'` that is empty, has more than one character, or has a bad escape (`\x` needs exactly two hex digits, 00-FF) |
 | `L-BAD-CHAR` | live | unexpected character |

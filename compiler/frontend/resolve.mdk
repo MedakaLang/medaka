@@ -508,7 +508,7 @@ internalExterns = [
   "i32ToInt", "i64FromBits", "i64ToBits", "indexErrorAtSite", "panicAt",
   "setAbortReport", "stashRunStdout", "enableRunStdoutFlush",
   "stringCodepointAtByte", "stringSliceBytes", "vmLoadObject", "vmRunInt",
-  "vmRunScalar"
+  "vmRunScalar", "vmExecuteReported"
 ]
 
 -- Whether a module is exempt from the internal-extern guard: internal access is

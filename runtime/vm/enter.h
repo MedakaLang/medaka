@@ -5,5 +5,10 @@ long long mdk_vm_load_object(long long bytes, long long arguments);
 long long mdk_vm_run_int(long long program, long long entry);
 
 long long mdk_vm_run_scalar(long long program, long long entry, long long kind);
+/* Templates use the compiler's diagnostic serializer and trusted placeholder
+   framing; ingress validates their native representations, not JSON syntax. */
+long long mdk_vm_execute_reported(long long bytes, long long arguments, long long entry,
+                                long long reports, long long fallback,
+                                long long envelope, long long clean);
 
 #endif

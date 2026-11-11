@@ -129,7 +129,7 @@ test "bytecode validator rejects malformed scalar and symbolic metadata" = expec
     refuses { sample |
       references = [DictionaryReference "I" "T" [1], RuntimeExtern "x"],
     },
-    refuses { sample | sites = [SourceSite "x" 0 0] },
+    refuses { sample | sites = [SourceSite "x" 0 0 0 0] },
   ]
 
 test "operand stack validation rejects underflow, falloff and unconsumed returns" = expectAll

@@ -299,6 +299,14 @@ extern enableRunStdoutFlush : Unit -> Unit
 extern vmLoadObject : ByteBlock -> List String -> <IO> Result String VmProgram
 extern vmRunInt : VmProgram -> Int -> <IO> Result String Int
 extern vmRunScalar : VmProgram -> Int -> Int -> <IO> Result String String
+extern vmExecuteReported : ByteBlock ->
+  List String ->
+  Int ->
+  Array String ->
+  String ->
+  String ->
+  String ->
+  <IO> Result String Unit
 
 -- Internal: hands the C runtime the human note and the `--json` envelope
 -- template an abort prints.  Not for general use: it only stores both

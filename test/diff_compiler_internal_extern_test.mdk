@@ -29,6 +29,15 @@ test "VM scalar entry requires explicit internal access" = withScratchDir
               fail "allowed VM entry did not typecheck: \{output}"
             Err reason => fail reason)
 
+test "VM reported execution requires explicit internal access" = withScratchDir
+  (tmp =>
+    let source =
+      "execute bytes arguments reports = vmExecuteReported bytes arguments 0 reports \"\" \"\" \"\"\nmain = 42\n"
+    expectEach [
+      ("rejected", runStdoutRejected "vmExecuteReported" source tmp),
+      ("allowed", runStdoutAllowed "vmExecuteReported" source tmp),
+    ])
+
 -- Run a command; stdout then stderr, as the script's `2>&1` read them.
 runWith : String ->
   List String ->

@@ -510,6 +510,18 @@ __attribute__((weak)) const char *const *const mdk_site_files = 0;
  * so an abort during the write adds no second report. */
 static char *volatile mdk_abort_note = 0;
 static char *volatile mdk_abort_tmpl = 0;
+static _Thread_local struct mdk_abort_scope *volatile mdk_active_abort_scope;
+
+void mdk_abort_scope_enter(struct mdk_abort_scope *scope) {
+  scope->previous = mdk_active_abort_scope;
+  atomic_signal_fence(memory_order_seq_cst);
+  mdk_active_abort_scope = scope;
+}
+
+void mdk_abort_scope_leave(struct mdk_abort_scope *scope) {
+  mdk_active_abort_scope = scope->previous;
+  atomic_signal_fence(memory_order_seq_cst);
+}
 
 static char *mdk_take_abort_slot(char *volatile *slot) {
   char *p = *slot;
@@ -592,9 +604,9 @@ static void mdk_abort_put_site(unsigned long long site) {
     if (table[i] == 0) return;
   if (table[file - 1] == 0) return;
   const struct mdk_source_location source = {
-    table[file - 1], strlen(table[file - 1]),
-    (site >> MDK_SITE_LINE_SHIFT) & MDK_SITE_LINE_MASK,
-    site & MDK_SITE_COLUMN_MASK
+    .file = table[file - 1], .file_size = strlen(table[file - 1]),
+    .line = (site >> MDK_SITE_LINE_SHIFT) & MDK_SITE_LINE_MASK,
+    .column = site & MDK_SITE_COLUMN_MASK
   };
   mdk_abort_put_source(&source);
 }
@@ -639,23 +651,25 @@ static void mdk_abort_write_json_escaped(const char *bytes, size_t blen) {
 
 static void mdk_abort_write_template(const char *tmpl, const char *code,
                                      const char *pre, const char *bytes,
-                                     size_t blen, const char *post) {
+                                     size_t blen, const char *post,
+                                     const char *entry) {
   const char *run = tmpl;
   const char *p = tmpl;
   for (; *p; p++) {
-    if (*p != '\x01' && *p != '\x02') continue;
+    if (*p != '\x01' && *p != '\x02' && !(*p == '\x03' && entry)) continue;
     mdk_abort_write(run, (size_t)(p - run));
     if (*p == '\x01') {
       mdk_abort_write(code, strlen(code));
-    } else {
+    } else if (*p == '\x02') {
       mdk_abort_write_json_escaped(pre, strlen(pre));
       if (bytes) mdk_abort_write_json_escaped(bytes, blen);
       if (post) mdk_abort_write_json_escaped(post, strlen(post));
+    } else {
+      mdk_abort_write_template(entry, code, pre, bytes, blen, post, NULL);
     }
     run = p + 1;
   }
   mdk_abort_write(run, (size_t)(p - run));
-  mdk_abort_write("\n", 1);
 }
 
 static void mdk_abort_coded_source(unsigned long long site,
@@ -664,8 +678,24 @@ static void mdk_abort_coded_source(unsigned long long site,
                             const char *post) {
   char *tmpl = mdk_take_abort_slot(&mdk_abort_tmpl);
   char *note = mdk_take_abort_slot(&mdk_abort_note);
+  struct mdk_abort_scope *scope = mdk_active_abort_scope;
+  if (scope) {
+    mdk_active_abort_scope = NULL;
+    atomic_signal_fence(memory_order_seq_cst);
+    const char *entry = scope->fallback;
+    uintptr_t address = (uintptr_t)source;
+    if (source && address >= scope->source_base) {
+      uintptr_t offset = address - scope->source_base;
+      if (offset % sizeof(*source) == 0 && offset / sizeof(*source) < scope->source_count)
+        entry = scope->entries[offset / sizeof(*source)];
+    }
+    mdk_abort_write_template(scope->envelope, code, pre, bytes, blen, post, entry);
+    mdk_abort_write("\n", 1);
+    return;
+  }
   if (tmpl) {
-    mdk_abort_write_template(tmpl, code, pre, bytes, blen, post);
+    mdk_abort_write_template(tmpl, code, pre, bytes, blen, post, NULL);
+    mdk_abort_write("\n", 1);
     return;
   }
   if (source) mdk_abort_put_source(source);
@@ -1518,7 +1548,7 @@ static void *mdk_gc_oom(size_t bytes) {
    failed size is already in the coded message, so Boehm's own warnings (printed
    as the heap fills) are dropped; otherwise they pass to the previous proc. */
 static void mdk_gc_warn(char *msg, GC_word arg) {
-  if (mdk_abort_tmpl) return;
+  if (mdk_abort_tmpl || mdk_active_abort_scope) return;
   if (mdk_gc_prev_warn) mdk_gc_prev_warn(msg, arg);
 }
 
@@ -1707,7 +1737,7 @@ static noreturn void mdk_panic_located(long long w, unsigned long long site, con
   long long byte_len = ((const long long *)cell)[1];
   const char *bytes = cell + 24;
   mdk_flush_run_stdout_on_abort();
-  if (byte_len > 0 && bytes[0] == '\x01')
+  if (!mdk_active_abort_scope && byte_len > 0 && bytes[0] == '\x01')
     mdk_abort_verbatim(bytes + 1, (size_t)(byte_len - 1));
   else
     mdk_abort_coded_source(site, source, "E-PANIC", "", bytes, (size_t)byte_len, 0);
@@ -1732,6 +1762,15 @@ noreturn void mdk_panic_source(long long w, const struct mdk_source_location *so
    both engines without double-printing. */
 noreturn void mdk_exit(long long tagged) {
   mdk_flush_run_stdout_on_abort();
+  struct mdk_abort_scope *scope = mdk_active_abort_scope;
+  if (scope) {
+    mdk_active_abort_scope = NULL;
+    atomic_signal_fence(memory_order_seq_cst);
+    if (*scope->clean) {
+      mdk_abort_write(scope->clean, strlen(scope->clean));
+      mdk_abort_write("\n", 1);
+    }
+  }
   exit((int)(tagged >> 1));
 }
 

@@ -45,7 +45,7 @@ public export data Reference =
 
 public export data SourceSite =
   | NoSourceSite
-  | SourceSite String Int Int
+  | SourceSite String Int Int Int Int
   deriving (Eq, Debug)
 public export data FunctionCode = FunctionCode {
   name : String,
@@ -72,7 +72,7 @@ public export data ObjectFault =
 
 export
 formatVersion : Int
-formatVersion = 3
+formatVersion = 4
 
 numberTag : NumberKind -> Int
 numberTag IntBits = 0
@@ -257,10 +257,15 @@ readSite = defer
       file <- readText
       line <- readWord
       column <- readWord
-      if file == "" || line == 0 then
-        BP.failWith "source site needs a file and positive line"
+      endLine <- readWord
+      endColumn <- readWord
+      if file == ""
+        || line == 0
+        || endLine < line
+        || endLine == line && endColumn < column then
+        BP.failWith "source site needs a file and ordered positive range"
       else
-        deferPure (SourceSite file line column)
+        deferPure (SourceSite file line column endLine endColumn)
     _ => BP.failWith "unknown source site tag"
 
 readInitializer : BP.ByteParser (Option Int)
@@ -450,11 +455,13 @@ writeSite : BB.Builder -> SourceSite -> Result ObjectFault Unit
 writeSite builder NoSourceSite =
   writeTag builder 0
   Ok ()
-writeSite builder (SourceSite file line column) = do
+writeSite builder (SourceSite file line column endLine endColumn) = do
   let _ = writeTag builder 1
   writeText builder file
   writeWord builder line
   writeWord builder column
+  writeWord builder endLine
+  writeWord builder endColumn
 
 writeInitializer : BB.Builder -> Option Int -> Result ObjectFault Unit
 writeInitializer builder None =

@@ -56,6 +56,10 @@ takePerfSink _ =
   perfSinkLines := []
   revLines ls []
 
+export
+peekPerfSink : Unit -> <e> List String
+peekPerfSink _ = revLines !perfSinkLines []
+
 revLines : List String -> List String -> List String
 revLines [] acc = acc
 revLines (x :: xs) acc = revLines xs (x :: acc)

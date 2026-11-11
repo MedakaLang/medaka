@@ -345,11 +345,17 @@ constructorIdentity tables index reference = do
 
 checkSite : Int -> SourceSite -> Result ValidationFault Unit
 checkSite _ NoSourceSite = Ok ()
-checkSite index (SourceSite file line column) =
+checkSite index (SourceSite file line column endLine endColumn) =
   require
     (-1)
     index
-    (identityValid file && line > 0 && unsigned line && unsigned column)
+    (identityValid file
+      && line > 0
+      && unsigned line
+      && unsigned column
+      && unsigned endLine
+      && unsigned endColumn
+      && (endLine > line || endLine == line && endColumn >= column))
     "invalid source site"
 
 codeNodes : Int ->

@@ -850,6 +850,11 @@ catalogRows = [
       GapTodo
       "VM program handles are not represented by the tree evaluator"),
   ExternRow
+    "vmExecuteReported"
+    (CSymbol LlvmVm "mdk_vm_execute_reported")
+    (NotProvided GapPermanent "the bytecode VM requires the native C runtime")
+    (NotProvided GapTodo "VM execution requires the native reporting scope"),
+  ExternRow
     "setAbortReport"
     (CSymbol LlvmIo "mdk_set_abort_report")
     (NotProvided

@@ -1,5 +1,5 @@
 # META
-source_lines=3293
+source_lines=3299
 stages=DESUGAR,MARK
 # SOURCE
 import support.diag_codes.{DiagCode(..)}
@@ -143,7 +143,7 @@ import support.util.{
   lenKey,
   reverseL,
 }
-import support.timer.{takePerfSink}
+import support.timer.{takePerfSink, peekPerfSink}
 import backend.wasm_symbols.{
   SymbolDefect,
   defectCode,
@@ -341,9 +341,8 @@ fixOfLocRepl (l, r) = Fix l r
 -- `emitLocatedWarnings` and `medaka build` had no warning surface at all, so a
 -- diagnostic demoted onto this channel became INVISIBLE on both — turning a
 -- loud reject into a silent accept on exactly the two verbs that execute
--- code.  F-3d threads them (`finishRunEval`'s `tcWarns`, the typecheck-gate
--- `Ok` payload, `compiler/driver/medaka_cli.mdk`).  A future demotion should re-check that all
--- three verbs still surface it rather than assume this stays fixed.
+-- code. The checked warnings reach compiler/tools/run_finish.mdk through the
+-- typecheck result. A future demotion must preserve reporting in all three verbs.
 diagOfTypeWarning : TcDiag -> Diag
 diagOfTypeWarning (TcDiag code _ loc w help _) =
   Diag SevWarning (Coded code) (stripWarnPrefix w) loc help None
@@ -2529,8 +2528,15 @@ pendingEnvelopeExtras = Ref []
 -- neither fired ⇒ the envelope is byte-identical to today's.
 export
 runEnvelopeFields : Unit -> <e> List (String, Json)
-runEnvelopeFields _ =
-  let perfF = match takePerfSink ()
+runEnvelopeFields _ = envelopeFieldsFor (takePerfSink ())
+
+export
+peekRunEnvelopeFields : Unit -> <e> List (String, Json)
+peekRunEnvelopeFields _ = envelopeFieldsFor (peekPerfSink ())
+
+envelopeFieldsFor : List String -> <e> List (String, Json)
+envelopeFieldsFor lines =
+  let perfF = match lines
     [] => []
     ls => [("perf", JArray (arrayFromList (map (l => JString l) ls)))]
   staleNoticeFields () ++ perfF ++ !pendingEnvelopeExtras
@@ -3323,7 +3329,7 @@ checkJsonLoadErr target src _ le = match loadErrorSite target le
 (DUse false (UseGroup ("support" "path") ((mem "dirOf" false))))
 (DUse false (UseGroup ("driver" "main_autoprint") ((mem "valueMainCandidate" false))))
 (DUse false (UseGroup ("support" "util") ((mem "endsWith" false) (mem "joinNl" false) (mem "listLen" false) (mem "lookupAssoc" false) (mem "startsWith" false) (mem "anyList" false) (mem "allList" false) (mem "filterList" false) (mem "contains" false) (mem "joinDot" false) (mem "lenKey" false) (mem "reverseL" false))))
-(DUse false (UseGroup ("support" "timer") ((mem "takePerfSink" false))))
+(DUse false (UseGroup ("support" "timer") ((mem "takePerfSink" false) (mem "peekPerfSink" false))))
 (DUse false (UseGroup ("backend" "wasm_symbols") ((mem "SymbolDefect" false) (mem "defectCode" false) (mem "defectMessage" false) (mem "defectOrigin" false))))
 (DUse false (UseAlias ("backend" "llvm_symbols") "LlvmSymbols"))
 (DUse false (UseGroup ("support" "symbol_origin") ((mem "SymbolOrigin" false) (mem "originPosition" false))))
@@ -3677,7 +3683,11 @@ checkJsonLoadErr target src _ le = match loadErrorSite target le
 (DTypeSig true "pendingEnvelopeExtras" (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Json")))))
 (DFunDef false "pendingEnvelopeExtras" () (EApp (EVar "Ref") (EListLit)))
 (DTypeSig true "runEnvelopeFields" (TyFun (TyCon "Unit") (TyEffect () (Some "e") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Json"))))))
-(DFunDef false "runEnvelopeFields" (PWild) (EBlock (DoLet false false (PVar "perfF") (EMatch (EApp (EVar "takePerfSink") (ELit LUnit)) (arm (PList) () (EListLit)) (arm (PVar "ls") () (EListLit (ETuple (ELit (LString "perf")) (EApp (EVar "JArray") (EApp (EVar "arrayFromList") (EApp (EApp (EVar "map") (ELam ((PVar "l")) (EApp (EVar "JString") (EVar "l")))) (EVar "ls"))))))))) (DoExpr (EBinOp "++" (EBinOp "++" (EApp (EVar "staleNoticeFields") (ELit LUnit)) (EVar "perfF")) (EUnOp "!" (EVar "pendingEnvelopeExtras"))))))
+(DFunDef false "runEnvelopeFields" (PWild) (EApp (EVar "envelopeFieldsFor") (EApp (EVar "takePerfSink") (ELit LUnit))))
+(DTypeSig true "peekRunEnvelopeFields" (TyFun (TyCon "Unit") (TyEffect () (Some "e") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Json"))))))
+(DFunDef false "peekRunEnvelopeFields" (PWild) (EApp (EVar "envelopeFieldsFor") (EApp (EVar "peekPerfSink") (ELit LUnit))))
+(DTypeSig false "envelopeFieldsFor" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect () (Some "e") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Json"))))))
+(DFunDef false "envelopeFieldsFor" ((PVar "lines")) (EBlock (DoLet false false (PVar "perfF") (EMatch (EVar "lines") (arm (PList) () (EListLit)) (arm (PVar "ls") () (EListLit (ETuple (ELit (LString "perf")) (EApp (EVar "JArray") (EApp (EVar "arrayFromList") (EApp (EApp (EVar "map") (ELam ((PVar "l")) (EApp (EVar "JString") (EVar "l")))) (EVar "ls"))))))))) (DoExpr (EBinOp "++" (EBinOp "++" (EApp (EVar "staleNoticeFields") (ELit LUnit)) (EVar "perfF")) (EUnOp "!" (EVar "pendingEnvelopeExtras"))))))
 (DTypeSig true "abortEnvelopeFields" (TyFun (TyCon "Unit") (TyEffect () (Some "e") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Json"))))))
 (DFunDef false "abortEnvelopeFields" (PWild) (EBinOp "++" (EApp (EVar "staleNoticeFields") (ELit LUnit)) (EUnOp "!" (EVar "pendingEnvelopeExtras"))))
 (DTypeSig false "staleNoticeFields" (TyFun (TyCon "Unit") (TyEffect () (Some "e") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Json"))))))
@@ -3846,7 +3856,7 @@ checkJsonLoadErr target src _ le = match loadErrorSite target le
 (DUse false (UseGroup ("support" "path") ((mem "dirOf" false))))
 (DUse false (UseGroup ("driver" "main_autoprint") ((mem "valueMainCandidate" false))))
 (DUse false (UseGroup ("support" "util") ((mem "endsWith" false) (mem "joinNl" false) (mem "listLen" false) (mem "lookupAssoc" false) (mem "startsWith" false) (mem "anyList" false) (mem "allList" false) (mem "filterList" false) (mem "contains" false) (mem "joinDot" false) (mem "lenKey" false) (mem "reverseL" false))))
-(DUse false (UseGroup ("support" "timer") ((mem "takePerfSink" false))))
+(DUse false (UseGroup ("support" "timer") ((mem "takePerfSink" false) (mem "peekPerfSink" false))))
 (DUse false (UseGroup ("backend" "wasm_symbols") ((mem "SymbolDefect" false) (mem "defectCode" false) (mem "defectMessage" false) (mem "defectOrigin" false))))
 (DUse false (UseAlias ("backend" "llvm_symbols") "LlvmSymbols"))
 (DUse false (UseGroup ("support" "symbol_origin") ((mem "SymbolOrigin" false) (mem "originPosition" false))))
@@ -4200,7 +4210,11 @@ checkJsonLoadErr target src _ le = match loadErrorSite target le
 (DTypeSig true "pendingEnvelopeExtras" (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Json")))))
 (DFunDef false "pendingEnvelopeExtras" () (EApp (EVar "Ref") (EListLit)))
 (DTypeSig true "runEnvelopeFields" (TyFun (TyCon "Unit") (TyEffect () (Some "e") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Json"))))))
-(DFunDef false "runEnvelopeFields" (PWild) (EBlock (DoLet false false (PVar "perfF") (EMatch (EApp (EVar "takePerfSink") (ELit LUnit)) (arm (PList) () (EListLit)) (arm (PVar "ls") () (EListLit (ETuple (ELit (LString "perf")) (EApp (EVar "JArray") (EApp (EVar "arrayFromList") (EApp (EApp (EMethodRef "map") (ELam ((PVar "l")) (EApp (EVar "JString") (EVar "l")))) (EVar "ls"))))))))) (DoExpr (EBinOp "++" (EBinOp "++" (EApp (EVar "staleNoticeFields") (ELit LUnit)) (EVar "perfF")) (EUnOp "!" (EVar "pendingEnvelopeExtras"))))))
+(DFunDef false "runEnvelopeFields" (PWild) (EApp (EVar "envelopeFieldsFor") (EApp (EVar "takePerfSink") (ELit LUnit))))
+(DTypeSig true "peekRunEnvelopeFields" (TyFun (TyCon "Unit") (TyEffect () (Some "e") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Json"))))))
+(DFunDef false "peekRunEnvelopeFields" (PWild) (EApp (EVar "envelopeFieldsFor") (EApp (EVar "peekPerfSink") (ELit LUnit))))
+(DTypeSig false "envelopeFieldsFor" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect () (Some "e") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Json"))))))
+(DFunDef false "envelopeFieldsFor" ((PVar "lines")) (EBlock (DoLet false false (PVar "perfF") (EMatch (EVar "lines") (arm (PList) () (EListLit)) (arm (PVar "ls") () (EListLit (ETuple (ELit (LString "perf")) (EApp (EVar "JArray") (EApp (EVar "arrayFromList") (EApp (EApp (EMethodRef "map") (ELam ((PVar "l")) (EApp (EVar "JString") (EVar "l")))) (EVar "ls"))))))))) (DoExpr (EBinOp "++" (EBinOp "++" (EApp (EVar "staleNoticeFields") (ELit LUnit)) (EVar "perfF")) (EUnOp "!" (EVar "pendingEnvelopeExtras"))))))
 (DTypeSig true "abortEnvelopeFields" (TyFun (TyCon "Unit") (TyEffect () (Some "e") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Json"))))))
 (DFunDef false "abortEnvelopeFields" (PWild) (EBinOp "++" (EApp (EVar "staleNoticeFields") (ELit LUnit)) (EUnOp "!" (EVar "pendingEnvelopeExtras"))))
 (DTypeSig false "staleNoticeFields" (TyFun (TyCon "Unit") (TyEffect () (Some "e") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Json"))))))

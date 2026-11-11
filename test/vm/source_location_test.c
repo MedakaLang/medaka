@@ -4,6 +4,7 @@
 #define _POSIX_C_SOURCE 200809L
 #include "medaka_abi.h"
 #include "vm/vm.h"
+#include "vm/object.h"
 #include "vm/opcodes.h"
 #include <errno.h>
 #include <gc.h>
@@ -16,6 +17,9 @@
 typedef struct { unsigned char data[512]; size_t n, site, filename, line; } object;
 static void byte(object *o, unsigned x) { o->data[o->n++] = (unsigned char)x; }
 static void word(object *o, uint32_t x) { for (int i = 0; i < 4; ++i) byte(o, x >> (8 * i)); }
+static void patch_word(object *o, size_t at, uint32_t x) {
+  for (int i = 0; i < 4; ++i) o->data[at + (size_t)i] = (unsigned char)(x >> (8 * i));
+}
 static void blob(object *o, const char *s, size_t n) { word(o, (uint32_t)n); memcpy(o->data + o->n, s, n); o->n += n; }
 static void number(object *o, int64_t n) { uint64_t b = (uint64_t)n; byte(o, 0); byte(o, 0); word(o, (uint32_t)b); word(o, (uint32_t)(b >> 32)); }
 static void cnst(object *o, unsigned n) { byte(o, MDK_BC_CONST); word(o, n); }
@@ -42,6 +46,7 @@ static object fixture(unsigned op, const char *external, int64_t site, int even,
   for (int i = 0; i < 4; ++i) o.data[code_len + i] = (unsigned char)(len >> (8 * i));
   word(&o, 2); byte(&o, 0); o.site = o.n; byte(&o, 1);
   size_t fn = strlen(file); o.filename = o.n + 4; blob(&o, file, fn); o.line = o.n;
+  word(&o, UINT32_MAX); word(&o, UINT32_MAX);
   word(&o, UINT32_MAX); word(&o, UINT32_MAX); byte(&o, 0);
   return o;
 }
@@ -49,6 +54,15 @@ static int rejected(object o, const char *why) {
   mdk_vm_fault fault; mdk_vm_program *p = mdk_vm_load(o.data, o.n, &fault);
   if (p) { mdk_vm_program_destroy(p); return 0; }
   return fault.reason && !strcmp(fault.reason, why);
+}
+static int accepts_range(object o, uint32_t line, uint32_t column, uint32_t end_line, uint32_t end_column) {
+  patch_word(&o, o.line, line); patch_word(&o, o.line + 4, column);
+  patch_word(&o, o.line + 8, end_line); patch_word(&o, o.line + 12, end_column);
+  mdk_vm_fault fault; mdk_vm_program *p = mdk_vm_load(o.data, o.n, &fault);
+  if (!p) return 0;
+  int ok = p->site_count == 2 && p->sites[1].line == line && p->sites[1].column == column &&
+    p->sites[1].end_line == end_line && p->sites[1].end_column == end_column;
+  mdk_vm_program_destroy(p); return ok;
 }
 static int bad_site(const char *name, int64_t value, int even) {
   object o = fixture(0, name, value, even, "魚.mdk"); mdk_vm_fault fault;
@@ -95,11 +109,19 @@ static int trap(object o, const char *expected) {
 int vm_source_location_tests(void) {
   object o = fixture(MDK_BC_MATCH_FAIL, NULL, 0, 0, "魚.mdk"), bad;
   bad = o; bad.data[bad.site] = 2; if (!rejected(bad, "unknown source site tag")) goto fail;
-  bad = o; memset(bad.data + bad.line, 0, 4); if (!rejected(bad, "source site needs a positive line")) goto fail;
+  const char *range_error = "source site needs an ordered positive range";
+  bad = o; patch_word(&bad, bad.line, 0); if (!rejected(bad, range_error)) goto fail;
+  bad = o; patch_word(&bad, bad.line + 8, UINT32_MAX - 1); if (!rejected(bad, range_error)) goto fail;
+  bad = o; patch_word(&bad, bad.line + 12, UINT32_MAX - 1); if (!rejected(bad, range_error)) goto fail;
+  if (!accepts_range(o, 1, UINT32_MAX, 2, 0) ||
+      !accepts_range(o, UINT32_MAX, UINT32_MAX, UINT32_MAX, UINT32_MAX)) goto fail;
   bad = o; bad.data[bad.filename] = 0; if (!rejected(bad, "invalid symbolic identity")) goto fail;
   bad = o; bad.data[bad.filename] = 0xff; if (!rejected(bad, "invalid symbolic identity")) goto fail;
   bad = o; memset(bad.data + bad.site + 1, 0, 4); if (!rejected(bad, "invalid symbolic identity")) goto fail;
   bad = o; bad.n = bad.line + 3; if (!rejected(bad, "truncated object")) goto fail;
+  for (size_t n = 8; n < 16; ++n) {
+    bad = o; bad.n = bad.line + n; if (!rejected(bad, "truncated object")) goto fail;
+  }
   if (!trap(o, "魚.mdk:4294967295:4294967295: runtime error [E-NONEXHAUSTIVE-MATCH]: non-exhaustive match\n") ||
       !trap(fixture(MDK_BC_LET_REFUTED, NULL, 0, 0, "other.mdk"), "other.mdk:4294967295:4294967295: runtime error [E-LET-REFUTE]: let pattern match failed\n") ||
       !trap(fixture(MDK_BC_ADD_CHECKED, NULL, 0, 0, "a"), "a:4294967295:4294967295: runtime error [E-INT-OVERFLOW]: 4611686018427387903 + 1 overflows Int\n") ||

@@ -39,12 +39,16 @@ backend.wasm_names
 backend.wasm_reach
 backend.wasm_symbol_names
 backend.wasm_symbols
+driver.diagnostic_value
+driver.diagnostics
 driver.loader
 driver.main_autoprint
+driver.parse_diag_adapter
 frontend.ast
 frontend.ast_codec
 frontend.ast_walk
 frontend.desugar
+frontend.desugar_cache
 frontend.exhaust
 frontend.lex_layout
 frontend.lex_literal
@@ -53,6 +57,7 @@ frontend.lex_token
 frontend.lexer
 frontend.marker
 frontend.name_scope
+frontend.parse_cache
 frontend.parse_diagnostic
 frontend.parse_engine
 frontend.parse_hints
@@ -95,7 +100,9 @@ support.source_index
 support.stage_count
 support.symbol_encoding
 support.symbol_origin
+support.timer
 support.util
+tools.vm_report
 tools.vm_run
 types.capability_manifest
 types.chain_key

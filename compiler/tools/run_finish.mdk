@@ -1,0 +1,84 @@
+import tools.run_args.{RunEngine(..)}
+import tools.vm_run.{runExecutedVm}
+import tools.vm_report.{VmReportSpec(..)}
+import eval.eval.{
+  evalModulesOutputRunFacts, currentEvalFile, runJsonMode, pendingRunDiags
+}
+import driver.diagnostics.{
+  Diag, Severity(..), readFileSafe, mainEntryError, ppMainEntryError,
+  renderTripleWarnings, flushRunEnvelope, peekRunEnvelopeFields, mkDiag
+}
+import support.diag_codes.{DiagCode(..)}
+import types.program_facts.{ProgramFacts}
+import types.tc_types.{DriveOutputs}
+import frontend.ast.{Decl}
+import string.{join}
+
+-- The caller supplies checked, elaborated trees and their accumulated warnings.
+-- Abort callbacks retain the CLI's exit and deferred-notice policy.
+export
+finishRun : RunEngine ->
+  List (String, String) ->
+  List String ->
+  DriveOutputs ->
+  List Decl ->
+  String ->
+  Bool ->
+  ProgramFacts ->
+  (List Decl, List (String, List Decl)) ->
+  Option (String, List Decl) ->
+  List (String, String, List Diag) ->
+  (String -> <IO> Unit) ->
+  (List (String, String, List Diag) -> <IO> Unit) ->
+  (Unit -> <IO> Unit) ->
+  <IO> Unit
+finishRun engine paths arguments outputs runtime target jsonMode facts elaborated entry cohWarns abort abortJson postPerf =
+  let tsrc = readFileSafe target
+  let _ = match entry
+    Some (_, edecls) => match mainEntryError edecls
+      Some d => match jsonMode
+        True => abortJson [(target, tsrc, [d])]
+        False => abort (ppMainEntryError tsrc target d)
+      None => ()
+    None => ()
+  let _ =
+    if jsonMode then
+      pendingRunDiags := filter ((_, _, diags) => not (isEmpty diags)) cohWarns
+    else match flatMap renderTripleWarnings cohWarns
+      [] => ()
+      lines => ePutStrLn (join "\n" lines)
+  currentEvalFile := target
+  runJsonMode := jsonMode
+  match engine
+    EvalEngine =>
+      putStr (evalModulesOutputRunFacts facts (fst elaborated) (snd elaborated))
+    VmEngine =>
+      match (runExecutedVm
+        paths
+        (if jsonMode then
+          Some (VmReportSpec target !pendingRunDiags (peekRunEnvelopeFields ()))
+        else
+          None)
+        arguments
+        outputs
+        runtime
+        facts
+        elaborated)
+        Ok () => ()
+        Err reason =>
+          if jsonMode then
+            abortJson
+              (!pendingRunDiags
+                ++ [
+                  (
+                    target,
+                    tsrc,
+                    [mkDiag SevError EVmFailure ("VM: " ++ reason) None],
+                  ),
+                ])
+          else
+            abort ("VM: " ++ reason)
+  -- Timings must enter the sink before the final envelope drains it.
+  let _ = postPerf ()
+  -- Runtime aborts do not return; only clean execution reaches this flush.
+  if jsonMode then flushRunEnvelope !pendingRunDiags

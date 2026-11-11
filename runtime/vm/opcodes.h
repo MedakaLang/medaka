@@ -2,7 +2,7 @@
 #ifndef MEDAKA_VM_OPCODES_H
 #define MEDAKA_VM_OPCODES_H
 #define MDK_BC_ISA_VERSION 5
-#define MDK_BCO_FORMAT_VERSION 3
+#define MDK_BCO_FORMAT_VERSION 4
 enum mdk_bc_opcode {
   MDK_BC_CONST = 0,
   MDK_BC_LOAD_SLOT = 1,

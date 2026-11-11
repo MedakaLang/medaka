@@ -374,16 +374,22 @@ test "cons and String append preserve operand order" = expectAll [
       (instructions object 0)),
 ]
 
-test "trap sites are interned by file line and column with a synthetic sentinel" =
+test "trap sites are interned by full range with a synthetic sentinel" =
   let state = newState ()
   let a = sourceSite state (Loc "first.mdk" 3 7 3 10)
-  let same = sourceSite state (Loc "first.mdk" 3 7 4 0)
+  let same = sourceSite state (Loc "first.mdk" 3 7 3 10)
+  let longer = sourceSite state (Loc "first.mdk" 3 7 4 0)
   let other = sourceSite state (Loc "second.mdk" 3 7 3 10)
   let synthetic = sourceSite state (Loc "" 0 0 0 0)
   expectAll [
-    expectEqual [1, 1, 2, 0] [a, same, other, synthetic],
+    expectEqual [1, 1, 2, 3, 0] [a, same, longer, other, synthetic],
     expectEqual
-      [SourceSite "second.mdk" 3 7, SourceSite "first.mdk" 3 7, NoSourceSite]
+      [
+        SourceSite "second.mdk" 3 7 3 10,
+        SourceSite "first.mdk" 3 7 4 0,
+        SourceSite "first.mdk" 3 7 3 10,
+        NoSourceSite,
+      ]
       !state.sites,
   ]
 
@@ -1327,23 +1333,29 @@ test "site literals become object-local IDs without runtime calls" =
     CLit (LInt 42) =>
       CApp
         (CVar "__site__" AGlobal)
-        [CLit (LString "fish.mdk"), CLit (LInt 12), CLit (LInt 3)]
+        [
+          CLit (LString "fish.mdk"),
+          CLit (LInt 12),
+          CLit (LInt 3),
+          CLit (LInt 14),
+          CLit (LInt 5),
+        ]
         (CallSite CallDynamic False)
     _ => expr
   match compileWith (rewriteProgram replace) "main = 42\n"
     Err fault => fail (display fault)
     Ok object => expectAll [
-      expectEqual [NoSourceSite, SourceSite "fish.mdk" 12 3] object.sites,
+      expectEqual [NoSourceSite, SourceSite "fish.mdk" 12 3 14 5] object.sites,
       expectEqual [NumberConstant IntBits 1] object.constants,
       expectEqual [Instruction 0 [0], Instruction 35 []] (instructions object 0),
     ]
 
 test "a real global named like the site sentinel remains a call" = withObject
-  "__site__ s x y = 42\nmain = __site__ \"fish\" 2 3\n"
+  "__site__ s x y ex ey = 42\nmain = __site__ \"fish\" 2 3 4 5\n"
   (object => expectAll [
     expectEqual [NoSourceSite] (object : BytecodeObject).sites,
     expectTrue (elem (TextConstant "fish") (object : BytecodeObject).constants),
     expectTrue
-      (elem (Instruction 29 [0, 3]) (instructions object 1)
-        || elem (Instruction 33 [0, 3]) (instructions object 1)),
+      (elem (Instruction 29 [0, 5]) (instructions object 1)
+        || elem (Instruction 33 [0, 5]) (instructions object 1)),
   ])

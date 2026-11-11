@@ -1,7 +1,7 @@
 import tools.run_args.{
   RunEngine(..), runEngine, runArgvFilter, runTargetFlag, runFlagGiven
 }
-import tools.vm_run.{runExecutedVm}
+import tools.run_finish.{finishRun}
 import support.diag_codes.{DiagCode(..), codeText}
 import driver.main_autoprint.{executedMainInputs}
 import types.capability_manifest.{
@@ -203,7 +203,6 @@ import driver.diagnostics.{
   isCoherenceWarn,
   mainShapeWarnings,
   mainEntryError,
-  ppMainEntryError,
 }
 import json.{
   Json(..),
@@ -227,8 +226,6 @@ import driver.main_autoprint.{
   executedFromReport,
 }
 import eval.eval.{
-  evalModulesOutputRunFacts,
-  currentEvalFile,
   modulePathMap,
   runJsonMode,
   pendingRunDiags,
@@ -976,7 +973,7 @@ isHiddenNonEntryWarn d = diagIsWarn d && not (isCoherenceWarn d)
 -- diagnostic list, printing human caret text on stderr even under `--json` —
 -- the ONE compile-time gap `runHelpText` otherwise carries as a documented KNOWN
 -- GAP. `runAbortJson` is the JSON twin: it stages `triples` into the SAME
--- `pendingRunDiags` envelope the clean-exit (`finishRunEval`) and
+-- `pendingRunDiags` envelope the clean-exit (`finishRun`) and
 -- runtime-panic (`eval.runtimePanic`) paths already flush, rather than
 -- inventing a second JSON printer, so the staleness/perf notices ride the
 -- envelope (`runEnvelopeFields`, read inside `flushRunEnvelope`) instead of
@@ -1343,7 +1340,7 @@ reportKey stdlibDir (CjParts _ triples) path =
 reportKey _ _ path = path
 
 -- `run`'s refusal, against `eval/run` and the selected profile together.  An
--- entry `run` cannot start at all is left to `finishRunEval`'s own refusal.
+-- entry `run` cannot start at all is left to `finishRun`'s own refusal.
 -- `rel` spells each `--json` file as the envelope does.
 runTargetGate : Bool ->
   ((String, String, List Diag) -> (String, String, List Diag)) ->
@@ -1738,7 +1735,7 @@ emitHiddenDiagNote n =
 
 -- The (path, src, warnings) triple of a SINGLE-file analysis.  The single-module
 -- twin of what `locatedProjectDiags` returns, so both `run` arms hand
--- `finishRunEval` the SAME shape.
+-- `finishRun` the SAME shape.
 --
 -- ⚠️ TRIPLES, NOT PRE-RENDERED STRINGS, and the reason is `--json`.  An earlier
 -- revision passed `List String` rendered by `ppDiagCliSrc` at the call site — human
@@ -2673,96 +2670,6 @@ finishBuildArgs _ _ _ = Err "error: medaka build takes exactly one input file"
 -- first positional after `runArgvFilter` is the entry; any further positionals are
 -- the program's intended args (passthrough; observed via the native extern).
 --
--- Shared eval tail: once the gate has ruled the program CLEAN and the whole
--- module graph has been elaborated (route-stamping via the per-module
--- typecheck, mainSchemeRef populated), force `main`.  Only reached AFTER the
--- check-strength gate below (both arms: the front end's diagnostics, then its
--- drive's report, which must carry `trChecked`), so a genuinely ill-typed
--- program never reaches evalModulesOutputRunFacts (G1 soundness invariant).
--- [cohWarns] are the warnings the caller's own gate already computed, as (path,
--- src, diags) triples: the single-file arm's whole warning set
--- (`allWarnTriples`), the multi-module arm's `runBuildWarnCodes` only
--- (`isCoherenceWarn`, whose note says why not the whole channel).
--- A parameter rather than something recomputed here because the two arms derive
--- them differently, and recomputing would mean a second front-end pass.
---
--- 🚨 THIS PARAMETER EXISTS BECAUSE `run` WAS SILENT ON THE ONE DIAGNOSTIC F-3d
--- DEMOTED.  `finishRunEval` has always called `emitLocatedWarnings`, but only over
--- the main-shape warnings it builds locally, so nothing from the typecheck channel
--- reached this verb.  That gap is OLDER than F-3d and is not a regression on its own
--- — every other warning on the channel was invisible here before and still is.  What
--- F-3d changed is that a diagnostic `run`/`build` DID surface (as a hard error) was
--- routed onto the silent channel, which is a loud→silent transition.  Restoring that
--- one is the whole job.
---
--- 🚨 AND `--json` IS A DIFFERENT CHANNEL, NOT A DIFFERENT FORMATTING PREFERENCE.
--- `medaka run --json`'s STDERR is a `Diag` JSON envelope (AGENTS.md; the serializer
--- is `cjAllToJson`, the same one `check --json` uses), and `diff_compiler_eval_json`
--- grades that stream ALONE (`2>&1 1>/dev/null`).  Emitting human caret text there
--- does not merely look wrong — it makes the stream unparseable, which is strictly
--- worse than the silence this parameter exists to fix.  So on `--json` the warnings
--- are STAGED into `pendingRunDiags` and merged into the ONE envelope that stream
--- carries: `runtimePanic` prepends them if the program dies, and the flush below
--- emits them if it does not.  ⚠️ The ORDER differs between the two modes on purpose
--- — human: warnings BEFORE the program's output, matching `check`; JSON: after,
--- because "one document" wins and the document cannot be written until it is known
--- whether a runtime error joins it.
---
--- An entry `run` cannot start (`mainEntryError`: a function-shaped `main`, or
--- none) is refused here, before any warning and before anything is forced, on
--- the same two channels: the `Diag` envelope under `--json`, caret text otherwise.
--- `postPerf` closes over the caller's phase timestamps and emits the `eval` and
--- `total` `[perf]` lines.  It is a PARAMETER, not something the caller runs
--- afterwards, because under `--json` those lines are buffered into the envelope
--- (C4) and the envelope is flushed on the next line — a caller emitting them
--- after this function returned would stage them into an already-drained sink
--- and lose them.  Under plain `run` it is the same two calls in the same order,
--- just one stack frame in.
--- [facts] are those of the checked program whose trees `elaborated` holds.
-finishRunEval : RunEngine ->
-  List (String, String) ->
-  DriveOutputs ->
-  List Decl ->
-  String ->
-  Bool ->
-  ProgramFacts ->
-  (List Decl, List (String, List Decl)) ->
-  List (String, List Decl) ->
-  List (String, String, List Diag) ->
-  (Unit -> <IO> Unit) ->
-  <IO> Unit
-finishRunEval engine paths outputs runtime target jsonMode facts elaborated mods cohWarns postPerf =
-  let tsrc = readFileSafe target
-  let _ = match lastModPair mods
-    Some (_, edecls) => match mainEntryError edecls
-      Some d => match jsonMode
-        True => runAbortJson [(target, tsrc, [d])]
-        False => runAbort (ppMainEntryError tsrc target d)
-      None => ()
-    None => ()
-  -- On `--json` the warnings fold into the ONE `pendingRunDiags` envelope this
-  -- stream carries (see above).
-  let _ =
-    if jsonMode then
-      pendingRunDiags := nonEmptyTriples cohWarns
-    else
-      emitWarningLines (flatMap renderTripleWarnings cohWarns)
-  currentEvalFile := target
-  runJsonMode := jsonMode
-  match engine
-    EvalEngine =>
-      putStr (runProgramOutput facts (fst elaborated) (snd elaborated))
-    VmEngine =>
-      match runExecutedVm paths !progArgsRef outputs runtime facts elaborated
-        Ok () => ()
-        Err reason => runAbort ("VM: " ++ reason)
-  -- The `eval`/`total` timings, BEFORE the envelope — see `postPerf`'s note.
-  let _ = postPerf ()
-  -- Reached only when the program did NOT panic (`panic` is a noreturn C abort), so
-  -- this and `runtimePanic`'s merge are mutually exclusive — the envelope is emitted
-  -- exactly once, never twice and never zero times.
-  flushPendingRunDiags jsonMode
-
 -- C4: the envelope now also carries whatever the two deferred human writers
 -- staged ("staleBinary", "perf"), so the emptiness test moved INTO
 -- `flushRunEnvelope` — "no diagnostics" is no longer the same question as
@@ -2786,7 +2693,7 @@ runHelpText = stringConcat [
   "                    failure (bad import, malformed source) still prints human\n",
   "                    text on stderr and exits 1 with no envelope, so a\n",
   "                    consumer must handle both.\n",
-  "  --engine <name>   eval (default) or vm (experimental; no --json)\n",
+  "  --engine <name>   eval (default) or vm (experimental)\n",
   "  --allow-internal  permit internal-only externs outside stdlib/\n",
   "  --target <name>   target profile `main` must also fit; every run is\n",
   "                    checked against eval/run (default: [target] profile in\n",
@@ -2829,10 +2736,8 @@ data PerfMarks = PerfMarks {
   marksOps : Int,
 }
 
--- The `eval` + `total` phase lines, as a named partially-applied function so the
--- deeply-indented `finishRunEval` call sites stay one flat line.  `finishRunEval`
--- runs this itself, immediately before flushing the envelope — see its `postPerf`
--- note for why the caller must not run it afterwards.
+-- finishRun records these timings before flushing the diagnostic envelope;
+-- recording them afterwards would leave JSON notices in an already-drained sink.
 runEvalPerf : Bool -> String -> PerfMarks -> Unit -> <IO> Unit
 runEvalPerf perfOn target marks _ =
   let perfTEval = now ()
@@ -2856,9 +2761,6 @@ runRunCmd argv =
     Err reason =>
       runAbort reason
       EvalEngine
-  let _ = match engine
-    VmEngine if jsonMode => runAbort "VM execution does not yet support --json"
-    _ => ()
   -- C4: under `--json` stderr is this verb's MACHINE channel, so `MEDAKA_PERF`'s
   -- `[perf]` lines must not be written to it as prose.  Arm `timer.mdk`'s sink
   -- and they are buffered instead, then folded into the ONE envelope as a "perf"
@@ -3026,7 +2928,7 @@ runRunCmd argv =
                   -- #2400 / F4: SINGLE-FILE only, so `allWarnTriples` carries
                   -- the FULL warning set here (it filters `diagIsWarn`, not
                   -- `runBuildWarnCodes`; see its note).
-                  -- `finishRunEval` carries this triple down BOTH channels
+                  -- `finishRun` carries this triple down BOTH channels
                   -- (human `renderTripleWarnings`, `--json` `pendingRunDiags`),
                   -- so widening here widens both in lockstep.  The
                   -- multi-module arm below keeps `projWarns` on the
@@ -3036,9 +2938,10 @@ runRunCmd argv =
                   match executed
                     Err msg => runAbort msg
                     Ok trees =>
-                      finishRunEval
+                      finishRun
                         engine
                         pathMap
+                        !progArgsRef
                         front.foOutputs
                         rtD
                         target
@@ -3047,8 +2950,10 @@ runRunCmd argv =
                           inputs.diSibling
                           (checkedFacts front.foOutputs report))
                         trees
-                        mods
+                        (lastModPair mods)
                         (allWarnTriples tsrc target diags)
+                        runAbort
+                        runAbortJson
                         (runEvalPerf
                           perfOn
                           target
@@ -3126,9 +3031,10 @@ runRunCmd argv =
                   match executed
                     Err msg => runAbort msg
                     Ok trees =>
-                      finishRunEval
+                      finishRun
                         engine
                         pathMap
+                        !progArgsRef
                         front.foOutputs
                         rtD
                         target
@@ -3137,8 +3043,10 @@ runRunCmd argv =
                           inputs.diSibling
                           (checkedFacts front.foOutputs report))
                         trees
-                        mods
+                        (lastModPair mods)
                         projWarns
+                        runAbort
+                        runAbortJson
                         (runEvalPerf
                           perfOn
                           target
@@ -3176,16 +3084,6 @@ elaborateRun inputs executionDriver rtD coreD modsD =
     Some msg => runAbort msg
     None => ()
   (analysis, report, outputs)
-
--- B2 (RUN-EFFECTS): evalModulesOutputRunFacts runs the program with the real-I/O
--- externs (File/Env/Stdin/Stderr/Clock), hence the `IO` row.  An `Async` main
--- reaches here already rewritten by `executedTrees`.
-runProgramOutput : ProgramFacts ->
-  List Decl ->
-  List (String, List Decl) ->
-  <IO> String
-runProgramOutput facts preludeDecls modules =
-  evalModulesOutputRunFacts facts preludeDecls modules
 
 -- The facts of the checked program [report] judged, published by the drive whose
 -- outputs are [outputs].  `executedFromReport` has already refused a report

@@ -5123,11 +5123,11 @@ siteLocInstrs emit site =
 siteExprInstrs : Prog -> Env -> Int -> CExpr -> List String
 siteExprInstrs _prog _env _d (CLit (LInt 0)) = []
 siteExprInstrs prog env d (e@(CApp _ _ _)) = match flattenApp e []
-  (CVar v _, [CLit (LString f), CLit (LInt line), CLit (LInt col)]) =>
+  (CVar v _, [CLit (LString f), CLit (LInt line), CLit (LInt col), CLit (LInt endLine), CLit (LInt endCol)]) =>
     if v == siteSentinelName then
       siteLocInstrs
         (progEmit prog)
-        (sitePackedW (progEmit prog) (Loc f line col line (col + 1)))
+        (sitePackedW (progEmit prog) (Loc f line col endLine endCol))
     else
       siteDynInstrs prog env d e
   _ => siteDynInstrs prog env d e
@@ -6409,12 +6409,14 @@ emitLeafExternRef prog env d name0 args0 = go name0 args0
       gapLP prog "wasm: indexErrorAtSite takes exactly two arguments"
     go "panicAt" [site, msg] =
       siteExprInstrs prog env d site ++ go "panic" [msg]
-    go "__site__" [CLit (LString f), CLit (LInt line), CLit (LInt col)] =
+    go "__site__" [CLit (LString f), CLit (LInt line), CLit (LInt col), CLit (LInt endLine), CLit (LInt endCol)] =
       emitLitRef
         prog
-        (LInt (sitePackedW (progEmit prog) (Loc f line col line (col + 1))))
+        (LInt (sitePackedW (progEmit prog) (Loc f line col endLine endCol)))
     go "__site__" _ =
-      gapLP prog "wasm: a trap-site literal takes a file, a line and a column"
+      gapLP
+        prog
+        "wasm: a trap-site literal takes a file and four range coordinates"
     go "panicAt" _ = gapLP prog "wasm: panicAt takes exactly two arguments"
     -- #670: `sliceError lo hiIncl` reuses the existing coded E-SLICE-OOB trap (the
     -- same fixed text the built-in slice path emits) -- both bound arguments are
