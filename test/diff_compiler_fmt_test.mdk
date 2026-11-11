@@ -359,6 +359,7 @@ referencesFixtures = [
   "iface_method_loc",
   "iface_ty_collide",
   "iface_use",
+  "iface_use_alias",
   "impl_method",
   "multiclause",
   "self_rec_local",
@@ -1591,7 +1592,7 @@ test "capture_goldens.sh iterates the same corpora this module grades" =
 test "reference-index dumps match binders, not strings" =
   report
     "references-correctness"
-    (countFloor "references_fixtures" 12 referencesFixtures
+    (countFloor "references_fixtures" 13 referencesFixtures
       ++ somes (map referencesFixtureFailure referencesFixtures))
 
 test "the parameterized effect surface typechecks through the real front-end" =
