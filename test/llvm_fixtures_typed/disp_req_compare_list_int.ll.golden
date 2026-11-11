@@ -234,60 +234,32 @@ define i32 @mdk_program_main(i32 %argc, ptr %argv) {
 entry:
   %t0 = load volatile i64, ptr @mdk_runtime_abi_3
   notail call void @mdk_set_args(i32 %argc, ptr %argv)
-  %t1 = notail call ptr @mdk_alloc(i64 24)
-  store i64 281474976710656, ptr %t1
-  %t2 = getelementptr i8, ptr %t1, i64 8
+  %t1 = notail call tailcc i64 @mdk.impl.7a5a5f35665f5f35665f757365725f35665f5f35665f5f32655f4d794c697374.636f6d70617265(i64 ptrtoint (ptr @mdk.gen.dictcell.70726f6772616d..4 to i64), i64 ptrtoint (ptr @mdk.gen.dictcell.70726f6772616d..1 to i64), i64 ptrtoint (ptr @mdk.gen.dictcell.70726f6772616d..3 to i64))
+  %t2 = alloca i64
+  %t4 = icmp eq i64 %t1, 8589934593
+  br i1 %t4, label %conyes5, label %connext5
+conyes5:
+  store i64 3, ptr %t2
+  br label %decend3
+connext5:
+  %t6 = icmp eq i64 %t1, 8589934595
+  br i1 %t6, label %conyes7, label %connext7
+conyes7:
   store i64 5, ptr %t2
-  %t3 = getelementptr i8, ptr %t1, i64 16
-  store i64 562949953421315, ptr %t3
-  %t4 = ptrtoint ptr %t1 to i64
-  %t5 = notail call ptr @mdk_alloc(i64 24)
-  store i64 281474976710656, ptr %t5
-  %t6 = getelementptr i8, ptr %t5, i64 8
-  store i64 3, ptr %t6
-  %t7 = getelementptr i8, ptr %t5, i64 16
-  store i64 %t4, ptr %t7
-  %t8 = ptrtoint ptr %t5 to i64
-  %t9 = notail call ptr @mdk_alloc(i64 24)
-  store i64 281474976710656, ptr %t9
-  %t10 = getelementptr i8, ptr %t9, i64 8
-  store i64 7, ptr %t10
-  %t11 = getelementptr i8, ptr %t9, i64 16
-  store i64 562949953421315, ptr %t11
-  %t12 = ptrtoint ptr %t9 to i64
-  %t13 = notail call ptr @mdk_alloc(i64 24)
-  store i64 281474976710656, ptr %t13
-  %t14 = getelementptr i8, ptr %t13, i64 8
-  store i64 3, ptr %t14
-  %t15 = getelementptr i8, ptr %t13, i64 16
-  store i64 %t12, ptr %t15
-  %t16 = ptrtoint ptr %t13 to i64
-  %t17 = notail call tailcc i64 @mdk.impl.7a5a5f35665f5f35665f757365725f35665f5f35665f5f32655f4d794c697374.636f6d70617265(i64 ptrtoint (ptr @mdk.gen.dictcell.70726f6772616d..0 to i64), i64 %t8, i64 %t16)
-  %t18 = alloca i64
-  %t20 = icmp eq i64 %t17, 8589934593
-  br i1 %t20, label %conyes21, label %connext21
-conyes21:
-  store i64 3, ptr %t18
-  br label %decend19
-connext21:
-  %t22 = icmp eq i64 %t17, 8589934595
-  br i1 %t22, label %conyes23, label %connext23
-conyes23:
-  store i64 5, ptr %t18
-  br label %decend19
-connext23:
-  %t24 = icmp eq i64 %t17, 8589934597
-  br i1 %t24, label %conyes25, label %connext25
-conyes25:
-  store i64 7, ptr %t18
-  br label %decend19
-connext25:
+  br label %decend3
+connext7:
+  %t8 = icmp eq i64 %t1, 8589934597
+  br i1 %t8, label %conyes9, label %connext9
+conyes9:
+  store i64 7, ptr %t2
+  br label %decend3
+connext9:
   notail call void @mdk_nonexhaustive_match()
   unreachable
-decend19:
-  %t26 = load i64, ptr %t18
-  %t27 = ashr i64 %t26, 1
-  notail call void @mdk_print_int(i64 %t27)
+decend3:
+  %t10 = load i64, ptr %t2
+  %t11 = ashr i64 %t10, 1
+  notail call void @mdk_print_int(i64 %t11)
   ret i32 0
 }
 ; mdk-module impl.5f5f757365725f5f3a3a4f72647c496e747c.636f6d70617265
@@ -448,6 +420,14 @@ decend1:
 ; mdk-module program
 @mdk_program_abi_3 = constant i64 3
 ; mdk-module program
+@mdk.gen.dictcell.70726f6772616d..0 = internal constant [3 x i64] [i64 281474976710656, i64 5, i64 562949953421315]
+; mdk-module program
+@mdk.gen.dictcell.70726f6772616d..1 = internal constant [3 x i64] [i64 281474976710656, i64 3, i64 ptrtoint (ptr @mdk.gen.dictcell.70726f6772616d..0 to i64)]
+; mdk-module program
+@mdk.gen.dictcell.70726f6772616d..2 = internal constant [3 x i64] [i64 281474976710656, i64 7, i64 562949953421315]
+; mdk-module program
+@mdk.gen.dictcell.70726f6772616d..3 = internal constant [3 x i64] [i64 281474976710656, i64 3, i64 ptrtoint (ptr @mdk.gen.dictcell.70726f6772616d..2 to i64)]
+; mdk-module program
 define internal tailcc i64 @mdk.slot.5f5f757365725f5f3a3a4f72647c496e747c.636f6d70617265(i64 %clos, i64 %dict, i64 %arg0, i64 %arg1) {
 entry:
   %t0 = musttail call tailcc i64 @mdk.impl.496e74.636f6d70617265(i64 %arg0, i64 %arg1)
@@ -474,7 +454,7 @@ entry:
 ; mdk-module program
 @mdk.slotclosure.5f5f757365725f5f3a3a4f72647c496e747c.636f6d70617265 = internal constant [3 x i64] [i64 3, i64 ptrtoint (ptr @mdk.slot.5f5f757365725f5f3a3a4f72647c496e747c.636f6d70617265 to i64), i64 ptrtoint (ptr @mdk.vectorcall.3 to i64)]
 ; mdk-module program
-@mdk.gen.dictcell.70726f6772616d..0 = internal constant [2 x i64] [i64 -54051695436414980, i64 ptrtoint (ptr @mdk.slotclosure.5f5f757365725f5f3a3a4f72647c496e747c.636f6d70617265 to i64)]
+@mdk.gen.dictcell.70726f6772616d..4 = internal constant [2 x i64] [i64 -54051695436414980, i64 ptrtoint (ptr @mdk.slotclosure.5f5f757365725f5f3a3a4f72647c496e747c.636f6d70617265 to i64)]
 ; mdk-module program
 define internal tailcc i64 @mdk.slotcall.3(i64 %dict, i64 %field, i64 %arg0, i64 %arg1) alwaysinline {
 entry:

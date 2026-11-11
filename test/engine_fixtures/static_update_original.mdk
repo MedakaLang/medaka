@@ -1,0 +1,18 @@
+-- Static data: record and variant update of a constant build new cells; the original
+-- constant is read afterwards and is unchanged.
+-- Expected: updated values carry 9, the originals still carry 3 and 4 / 1 and 2.
+data Pt = { x : Int, y : Int } deriving (Display)
+data V = V1 { a : Int, b : Int } | V2 Int deriving (Display)
+
+origPt : Int -> Pt
+origPt _ = Pt { x = 3, y = 4 }
+
+origV : Int -> V
+origV _ = V1 { a = 1, b = 2 }
+
+main =
+  let p = origPt 0
+  let q = { p | x = 9 }
+  let v = origV 0
+  let w = V1 { v | b = 9 }
+  ((q, origPt 0), (w, origV 0))
