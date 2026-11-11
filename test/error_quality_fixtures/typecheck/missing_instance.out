@@ -5,3 +5,4 @@ error: test/error_quality_fixtures/typecheck/missing_instance.mdk:2:23: no impl 
   |
 2 | main = println (debug (Red == Green))
   |                        ^
+  help: add `deriving Eq` to `Color` or write `impl Eq Color`

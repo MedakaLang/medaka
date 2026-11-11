@@ -1,0 +1,6 @@
+-- Mirror of `record_ctor_sibling_blocks_narrowing/` with the two modules swapped:
+-- the rejection must still name `T`, the receiver's own type.
+import m1.{U(..), mkU}
+import m2.{T(..), mkOth}
+
+main = println mkOth.x

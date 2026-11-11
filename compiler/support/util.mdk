@@ -176,8 +176,14 @@ joinDot xs = joinWith "." xs
 -- TWICE for every KEPT element — free when the key is `identity`/`fst`, but a
 -- doubled heap allocation for any key that BUILDS a string (`lenKey …`,
 -- `intToString …`).  Every such projection is on a `check`-path caller.
+--
+-- A list of fewer than two elements has nothing to dedup, so it is returned as it
+-- is and `key` is never called: most callers hold empty or singleton lists, and for
+-- them the key projection is the whole cost.
 export
 dedupBy : (a -> String) -> List a -> List a
+dedupBy _ [] = []
+dedupBy _ (xs@[_]) = xs
 dedupBy key xs = dedupByGo key xs omEmpty
 
 dedupByGo : (a -> String) -> List a -> OrdMap Unit -> List a

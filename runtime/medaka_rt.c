@@ -4088,9 +4088,13 @@ long long mdk_stat_file(long long path, long long grant) {
 
 /* stdin readers */
 
+/* Set by every reader below; medaka_stdio.c refuses to open while it is set. */
+int mdk_stdin_legacy_read = 0;
+
 /* readLine : Unit -> String — one line, newline stripped. */
 long long mdk_read_line(long long u) {
   (void)u;
+  mdk_stdin_legacy_read = 1;
   char *line = 0; size_t cap = 0; ssize_t n = getline(&line, &cap, stdin);
   if (n < 0) { free(line); return mdk_str_cstr(""); }
   if (n > 0 && line[n-1] == '\n') n--;
@@ -4100,6 +4104,7 @@ long long mdk_read_line(long long u) {
 /* readLineOpt : Unit -> Option String — Some line / None at EOF. */
 long long mdk_read_line_opt(long long u) {
   (void)u;
+  mdk_stdin_legacy_read = 1;
   char *line = 0; size_t cap = 0; ssize_t n = getline(&line, &cap, stdin);
   if (n < 0) { free(line); return mdk_none(); }
   if (n > 0 && line[n-1] == '\n') n--;
@@ -4108,6 +4113,7 @@ long long mdk_read_line_opt(long long u) {
 
 /* readExactly : Int -> Option String — read exactly N bytes; None at EOF or short read. */
 long long mdk_read_exactly(long long n_tagged) {
+  mdk_stdin_legacy_read = 1;
   long long n = n_tagged >> 1;  /* untag Int */
   if (n <= 0) return mdk_some(mdk_str_lit("", 0));
   char *buf = (char *)malloc((size_t)n);
@@ -4126,6 +4132,7 @@ long long mdk_read_exactly(long long n_tagged) {
 /* readAll : Unit -> String — all of stdin. */
 long long mdk_read_all(long long u) {
   (void)u;
+  mdk_stdin_legacy_read = 1;
   size_t cap = 4096, len = 0; char *buf = (char *)malloc(cap);
   if (!buf) mdk_gc_oom(cap);
   for (;;) {

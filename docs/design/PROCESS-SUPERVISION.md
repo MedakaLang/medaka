@@ -247,7 +247,7 @@ bounds, readiness and macOS support are not established by these probes.
 
 ## Delivered process I/O boundary
 
-The native process API now provides bounded `tryRead`, `tryWrite`, and `streamFd` operations, and `process_async` provides deadline- and cancellation-aware reads, writes, direct-child waits, and asynchronous launch submission. Launch cleanup can retain a ticket that the caller must drain. Direct-child exit and pipe EOF do not establish descendant containment; #4855 owns the stronger containment and cleanup boundary. Borrowed stdio leasing, its legacy-I/O interlock, and MCP client backpressure remain future work. The proposal sections below retain their original design context rather than describing the current export list.
+The native process API now provides bounded `tryRead`, `tryWrite`, and `streamFd` operations, and `process_async` provides deadline- and cancellation-aware reads, writes, direct-child waits, and asynchronous launch submission. Launch cleanup can retain a ticket that the caller must drain. Direct-child exit and pipe EOF do not establish descendant containment; #4855 owns the stronger containment and cleanup boundary. The process-wide stdio byte channel is delivered as `stdlib/stdio_async.mdk` under the trusted-supervisor model (see Launch and stdio prerequisites and the stdio section below). Still open: descendant containment and `process_scope` (#4855); the supervisor, JSON framing, worker identity and migrating `compiler/tools/mcp.mdk` (#4856); and macOS qualification (#4820). The proposal sections below retain their original design context rather than describing the current export list.
 
 ## Extern/ABI proposal
 
@@ -420,7 +420,7 @@ they cannot mutate an ordinary Medaka Ref from signal context.
 
 The following are historical interface sketches, not implementation contracts.
 `process_async.mdk` has since landed; its actual exports are in that module.
-The scope and stdio sketches remain unqualified. Deadline and CancelToken constructors are private. A Deadline wraps a real
+The stdio sketches are delivered in `stdio_async.mdk`; the scope sketch remains unqualified. Deadline and CancelToken constructors are private. A Deadline wraps a real
 `Wait e` produced by `after`, not an arbitrary caller-supplied wait whose
 `expired` result could never become true.
 
@@ -450,7 +450,7 @@ process_scope.mdk (planned stdlib module)
     Async <Clock, Exec program | e> (Result ProcessError (Process program))
   terminateOwned : Process p -> Grace -> Async <Clock, Exec p | e> CleanupResult
 
-stdio_async.mdk (planned stdlib module)
+stdio_async.mdk (delivered; see Stdio and backpressure (#4854))
   types: Stdio, StdioError
          ReadResult = Read Bytes | EndOfStream | ReadTimedOut | ReadCancelled
          WriteResult = Written Int | WriteTimedOut Int | WriteCancelled Int
@@ -466,13 +466,15 @@ stdio_async.mdk (planned stdlib module)
 consumes no bytes in that read call. `writeUntil` attempts the entire Bytes
 value and reports the committed prefix on timeout, cancel and real error;
 retry never replays that prefix. MCP framing, JSON and UTF-8 limits belong to
-the consumer. StdioError distinguishes unsupported endpoints/flags,
-lease/buffering conflicts, closed leases and errno.
+the consumer. The delivered StdioError is `StdioUnsupported String`,
+`StdioBusy`, `StdioClosed`, `StdioInvalid String` and `StdioFailed Int String`
+(errno and message); there is no lease or buffering-conflict variant.
 
 Import limits are acyclic and explicit: process_async imports process, async,
 bytes and time; process_scope imports process, async, time and only Deadline,
 CancelToken/cancelled/cancelWait/deadlineWait from process_async; stdio_async
-imports async, bytes, time and those same shared token/deadline exports. No
+imports async, bytes, runtime (for `StdioToken`), time and those same shared
+token/deadline exports. No
 compiler/tools imports, wildcard imports, or scope/stdio import from
 process_async. Stdlib raw externs remain in the auto-prelude catalog. Stdio
 operations require Stdin/Stdout, never an unrelated Exec grant.
@@ -486,35 +488,31 @@ even begin's clone/setup syscalls can block. Timeout/cancel must retain cleanup
 ownership until reap/ECHILD and local resource release; a deadline does not make
 kernel reap bounded. Broker launch ownership remains a separate prerequisite.
 
-The first stdio boundary is an exclusive lease over already-nonblocking native
-pipes intentionally supplied by a launcher, before buffered stdio begins.
-Validate type/identity/flags; reject unsupported endpoints, regular files,
-terminals, conflicting leases and prior buffered input. Never toggle arbitrary
-inherited fd 0/1 flags: dup shares their open-file description. Release
-invalidates all aliases without closing borrowed host descriptors or changing
-their flags. The launcher must stop using its copies. A portable independent
-stdio owner/relay is a separate unresolved design, not an implicit helper
-thread or Python production supervisor.
+The adopted stdio model is a trusted supervisor: supervisor code is first-party,
+and the runtime does not defend a program against itself. The enforced-lease
+design (exclusive ownership, path-alias, resolver/NSS and HOSTALIASES guards,
+admission and history proofs) is dropped. One mechanism replaces those
+interlocks: the stdio unit moves the descriptors. While the channel is open it
+holds fd 0 and fd 1 through private pins and repoints the process's own fd 0 to
+`/dev/null` and fd 1 to stderr. Output routes that would otherwise reach the
+protocol pipe therefore land on stderr, and legacy readers of fd 0 see
+`/dev/null`. The routes covered are `mdk_putstr`, `mdk_putstrln`,
+`mdk_flushstdout`, `mdk_byteblock_write_stdout`, and automatic main output and
+abort stdout flushing in runtime/medaka_rt.c. The delivered boundary is
+described under Stdio and backpressure below.
 
-An enforceable lease must cover legacy buffered paths: `mdk_read_line`,
-`mdk_read_line_opt`, `mdk_read_exactly`, `mdk_read_all`, `mdk_putstr`,
-`mdk_putstrln`, `mdk_flushstdout`, `mdk_byteblock_write_stdout`,
-`mdk_print_str`/automatic main output and abort stdout flushing in
-runtime/medaka_rt.c. Native output lowering is in llvm_emit.mdk/llvm_preamble.mdk.
-Prevent read-ahead loss, mixed output and descriptor replacement; silent legacy
-success/data loss after EAGAIN is unacceptable. Until that interlock or an
-enforceable MCP-entry restriction is designed, stdio integration is blocked.
+The unit never changes the flags of fd 0 or fd 1 directly, only those of its
+pins. Setting `O_NONBLOCK` on a pin changes the open file description it shares
+with a borrowed descriptor, which is why release restores each saved flag set.
 
-The [stdio authority replay](../findings/mcp-runtime-authority/STDIO.md) refuses
-the narrow all-content-openers runtime seal: it blocks required source/config
-reads, telemetry and scratch content before effects, although metadata and real
-native worker submission remain possible. Non-dumpability blocks the measured
-fresh-stdio child's parent-fd reopen, while supervisor self aliases and libc
-HOSTALIASES still transfer protocol bytes when their model guard is disabled.
-The replay also reproduces #4865's exposed stash/flush primitives and automatic
-main output outside the effect manifest. No candidate is qualified. A narrower
-file/resolver/buffering policy or an explicit protocol-owner/workspace split
-needs a new measured cut; neither cgroups nor an empty-main control supplies it.
+The [stdio authority replay](../findings/mcp-runtime-authority/STDIO.md) is a
+historical record. It refused the narrow all-content-openers runtime seal and
+reproduced the exposed stash and flush primitives of #4865, which are now in
+`internalExterns` (`compiler/frontend/resolve.mdk`). No candidate was qualified
+under the enforced-lease model, which is no longer the target. The
+[stdio lease findings](../findings/mcp-runtime-stdio-lease/summary.json) keep the
+requirements that would continue that work if the trusted-supervisor model is
+overturned.
 
 ### Candidate Linux containment and blocked proof
 
@@ -585,8 +583,9 @@ Ordinary direct-child operations may be separate but carry no owned-tree claim.
 3. Add process_async over the existing scheduler; prove native alias-close/fd
    reuse after wake, sustained-ready deadlines/cancel, partial progress,
    EINTR/EPIPE, bounds and GC between wake and retry.
-4. Settle/enforce the launcher/stdio lease discipline and legacy interlock before
-   stdio_async; test read-ahead, output mixing, fd replacement and signal coexistence.
+4. Delivered: `stdio_async` under the trusted-supervisor model. The fd 0/1
+   repoint, which covers the legacy output routes, replaces the enforced lease and
+   legacy interlock (see Launch and stdio prerequisites). Open: macOS qualification (#4820).
 5. Obtain the protected broker deployment and pass the positive containment/
    death/migration matrix before process_scope production acceptance.
 
@@ -605,9 +604,11 @@ not application readiness or descendant containment.
 
 ### Authority investigation handoffs
 
-The [authority report](../findings/mcp-runtime-authority/REPORT.md) leaves both
-boundaries SPIKE-FIRST. The earlier proposed signatures above are design sketches,
-not accepted contracts or permission to add externs. In particular, `process_async`
+The [authority report](../findings/mcp-runtime-authority/REPORT.md) left both
+boundaries SPIKE-FIRST. The stdio half is now settled by the adopted
+trusted-supervisor model (see the stdio section below); the broker and cgroup
+half is narrowed to the #4855 acceptance below. The earlier proposed signatures
+above are design sketches, not accepted contracts or permission to add externs. In particular, `process_async`
 now exists; its landed `Deadline` and `CancelToken` remain the shared scheduler
 interfaces. The earlier `Process p` scope sketch does not establish ownership of
 a broker's child.
@@ -626,81 +627,98 @@ The manager owns admission, pre-exec attachment and retained cleanup authority;
 the actual direct parent owns status and reap. No placeholder native module,
 extern or broker wire signature is authorized before deployment proof.
 
-Acceptance for the next cut:
+Scope under the adopted trusted-supervisor model:
 
-1. An ordinary client uses an explicitly delegated disposable cgroup and a
-   protected manager inaccessible to the target; admission precedes execution.
-2. Fork, setsid, double-fork and repeated-fork remain contained; migration and
-   management-fd theft fail, while an unrelated child survives and exits 23.
-3. Admission races, channel loss, foreign/stale/replayed tokens and capacity
-   exhaustion are tested with independent effects; rejected launch leaves an
-   external nonexecution marker absent.
-4. Caller and broker death trigger cleanup through a surviving manager. Recovery
-   of manager ownership remains a separate measured prerequisite.
-5. Success requires both populated=0 and actual direct-parent status/reap.
-   Timeout or error retains authority and never claims empty. The supported
-   host and macOS refusal are explicit.
+1. The scope is the direct child's process group, with a pidfd used for kill and
+   reap.
+2. A detached descendant (`setsid`, double-fork) can escape the group. The scope
+   states this and does not claim containment against it.
+3. A cgroup is used only when the host delegates one. It is optional and never
+   required.
+4. Caller and broker death behavior is still to be measured.
+5. Success requires the actual direct parent's status and reap.
 
-Prerequisite: an operator supplies a delegated disposable cgroup-v2 parent and
-protected long-lived manager; the positive deployment matrix has not run.
+Prerequisite: none for the process-group scope. The positive cgroup deployment
+matrix (a delegated disposable cgroup-v2 parent and a protected long-lived
+manager) has not run, and is needed only if a cgroup is used.
 
 #### Stdio and backpressure (#4854)
 
-Placement remains a prospective stdio_async module in stdlib, importing `async`,
-`bytes`, `time`, and the shared deadline/token exports from `process_async`,
-without compiler-tools imports or a second scheduler. The earlier sketches
-`open : Unit -> <Stdin, Stdout> Result StdioError Stdio`,
-`readUntil : Stdio -> Int -> Deadline <Clock, Stdin | e> -> CancelToken -> Async <Clock, Stdin | e> (Result StdioError ReadResult)`,
-`writeUntil : Stdio -> Bytes -> Deadline <Clock, Stdout | e> -> CancelToken -> Async <Clock, Stdout | e> (Result (StdioError, Int) WriteResult)`,
-and `release : Stdio -> <Stdin, Stdout> Result StdioError Unit` remain
-unaccepted until a real authority policy is measured. They do not authorize new
-native exports. A selected boundary must define its lease owner, descriptor
-identity and error/ownership transfer without changing the direct-child owner.
+The process-wide stdio byte channel is delivered. `stdlib/stdio_async.mdk` exports
+the abstract `Stdio` type, `StdioError`, `open`, `readUntil`, `writeUntil` and
+`release`. `ReadResult`, `WriteResult`, `Deadline` and `CancelToken` come from
+`process_async`. The module imports `async`, `bytes`, `runtime` (for
+`StdioToken`), `time` and `process_async`; it has no compiler-tools imports and
+no second scheduler. Its raw externs `stdioOpenRaw`, `stdioTryReadRaw`,
+`stdioTryWriteRaw`, `stdioFdRaw` and `stdioReleaseRaw` are declared in
+`stdlib/runtime.mdk` over an opaque `StdioToken`; they are not in
+`internalExterns`. The native unit is `runtime/medaka_stdio.c` with
+`runtime/medaka_stdio.h`, archived by `build_cmd` and linked only by programs
+that use it.
 
-Acceptance for the next cut:
+Behavior:
 
-1. Preserve actual supervisor source/config reads, toolchain selection, telemetry,
-   scratch contents and worker submission through the enforced policy.
-2. Independently observe exact fragmented and non-UTF-8 bytes, aliases, fd
-   replacement and fresh-stdio child access to parent descriptors.
-3. Bound resolver/NSS input including HOSTALIASES and all legacy, buffered,
-   automatic and abort output; demonstrate each guard with a disabling control.
-4. Enforce the chosen entry restriction on the actual launch path, including
-   the still-open #4865 internal-output defect. Cgroup membership and advisory
-   policy checks do not establish exclusive stdio.
-5. Define lease release/reacquisition, scheduler-safe backpressure, deadlines,
-   cancellation and committed write prefixes; retain ownership on errors and
-   reject unsupported endpoints before effects.
+- One channel per process. Error kinds are `StdioBusy` (1), `StdioClosed` (2),
+  `StdioInvalid` (3), `StdioFailed` (4, carrying errno) and `StdioUnsupported`
+  (5). `open` produces `StdioUnsupported`, before any effect, when a legacy
+  stdin reader already ran (libc read-ahead may hold protocol bytes) and when
+  stderr is the same file as stdout (stray output would land on the protocol
+  descriptor) or as stdin (the pin's O_NONBLOCK would reach stderr). Other engines refuse at the extern catalog.
+- Each native call moves at most 4096 bytes.
+- When cancellation, deadline expiry and I/O readiness tie, cancellation wins,
+  then expiry, then I/O. Sustained write readiness yields. A committed write
+  prefix is never replayed.
 
-Prerequisite: measure a descriptor-first file policy plus resolver/output
-interlocks while retaining supervisor work, or recut and prove an explicit
-protocol-owner/workspace split. Neither alternative is yet qualified.
+Mechanism: `open` dups fd 0 and fd 1 to private close-on-exec pins at descriptor
+10 or above, saves each pin's file status flags, sets `O_NONBLOCK` on the pins
+only, then repoints fd 0 to `/dev/null` and fd 1 to fd 2. `release` flushes
+stdio, restores fd 0 and fd 1 and their saved flags, closes the pins and clears
+libc's sticky stdin EOF (a legacy read during the lease hits `/dev/null`). An
+`atexit` handler registered at the first successful `open` performs the same
+restore when `main` returns or `exit()` runs with the channel still open; abort,
+`_exit` and fatal signals leave the descriptors repointed. A pin shares its open file description
+with fd 0 or fd 1, so the flag restore returns the borrowed descriptors to their
+original state.
+
+Measured with `scripts/mcp_bench/prototypes/stdio_endpoint_launcher.py`:
+
+- Real clients hand blocking sockets (Claude Code, Node) or blocking pipes
+  (Python), never `O_NONBLOCK`.
+- While the channel is open, buffered `printf`, raw `write(1)`, automatic main
+  output, stash and abort output, and an inherited child's stdout all land on
+  stderr, not on the protocol pipe.
+- Bytes written to stdout before `open` are not part of the protocol and are
+  not flushed by `open`: depending on libc buffer state and endpoint they reach
+  stdout or stderr. A caller that needs them delivered flushes first.
+- A launcher that keeps another descriptor on the same open file description
+  sees `O_NONBLOCK` while the channel is held. This is restored at release and
+  is excluded by the trusted-supervisor model; poll-then-bounded-I/O is the
+  alternative if that exclusion is ever dropped.
+
+Verified by `test/stdio_async_runtime_test.mdk` (gate `stdio_async_runtime`,
+compiled children through real pipes) and by the C-level controls in
+`test/process_runtime_fixtures/stdio_channel.c`, which
+`test/process_runtime_test.mdk` runs.
+
+Not delivered: descendant containment and `process_scope` (#4855); the
+supervisor, JSON framing, worker identity and migrating `compiler/tools/mcp.mdk`
+off its `readLineOpt` loop (#4856); macOS qualification of the unit, which uses
+only POSIX calls and builds there but is not qualified (#4820); and a child that
+inherits stdout, since `SpawnOptions` offers only Piped or Null.
 
 The descriptor-first experiment in
-`docs/findings/mcp-runtime-stdio-descriptor/REPORT.md` remains unqualified: its
-shared content type restriction blocks the owner's Null streams while Piped
-workers succeed. The next cut must distinguish trusted owner stream setup from
-caller-controlled content opens and attack the untested acquisition, alias,
-release and error-retention paths. Compiler/runtime admission remains unproved;
-reuse the existing Async, Deadline and CancelToken ownership. Protected-manager
-and delegated-cgroup prerequisites for owned-tree deployment remain open.
+`docs/findings/mcp-runtime-stdio-descriptor/REPORT.md` is a frozen record. The
+adopted model does not use a content-type file policy.
 
 ### Experimental lease handoff
 
-The [stdio lease findings](../findings/mcp-runtime-stdio-lease/REPORT.md) retain
-fixed-site owner provenance evidence and a blocked compiled byte-transport
-experiment. A possible future private `stdio_lease` module would own admission,
-exclusive endpoint identities and bounded byte operations. Its proposed surface
-is `acquire(stdin, stdout, stderr) -> Result Lease Error`,
-`read(Lease, buffer, Deadline, CancelToken) -> Result (Lease, bytes) (Lease, Error)`,
-`write(Lease, bytes, Deadline, CancelToken) -> Result (Lease, committed) (Lease, committed, Error)`,
-and `release(Lease) -> Result Unit (Lease, Error)`. Operations have descriptor
-I/O effects; the lease remains owned on errors and committed write prefixes are
-never replayed. It must not import caller content helpers, resolver/NSS, legacy
-stdio or process launch routes. These signatures and ownership rules are a
-proposal only: admission/history, transport, cancellation, output and resolver
-exclusion remain unproved and the module is unaccepted.
-
-The experimental compiled byte transport evidence and remaining lease work are
-recorded in `docs/findings/mcp-runtime-stdio-transport/REPORT.md`. Its positive
-transport result does not qualify the lease or the production boundary.
+The proposed private `stdio_lease` module (acquire, read, write and release over
+stdin, stdout and stderr, with the lease owned on errors) is superseded. Under the
+adopted trusted-supervisor model the runtime does not enforce an exclusive lease,
+and the delivered module is `stdio_async` (see the stdio section above). The
+[stdio lease findings](../findings/mcp-runtime-stdio-lease/REPORT.md) are a frozen
+record of fixed-site owner provenance and a blocked compiled byte-transport
+experiment; `summary.json` in that directory lists the unexecuted requirements
+that would continue the work if the trusted-supervisor model is overturned. The
+[stdio transport evidence](../findings/mcp-runtime-stdio-transport/REPORT.md) is
+likewise frozen and does not qualify the delivered boundary.

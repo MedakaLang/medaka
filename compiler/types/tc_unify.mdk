@@ -199,7 +199,7 @@ import types.target_profile.{hostLabels}
 import types.disposition.{MethodDisposition(..)}
 import list.{drop, replicate}
 import support.ordmap.{omHasKey, omInsert, omLookup}
-import types.invocation_basis.{paramPolaritiesIn}
+import types.invocation_basis.{paramPolaritiesByName}
 import types.effect_infer.{recordEffect, typeAuthority}
 import types.effect_solver as EffectSolver
 import types.scopes as Scopes
@@ -1486,7 +1486,7 @@ paramVarianceGuard dyn hd b1 b2
 -- entry would be a second, unkeyed source of the same fact.
 paramPolaritiesOf : ModuleCtx -> TabKey -> Option (List Polarity)
 paramPolaritiesOf mctx key =
-  paramPolaritiesIn mctx.mcCells.dataParamPolarityRef.value key
+  paramPolaritiesByName mctx.mcCells.dataParamPolarityIdxRef.value key
 
 unifyVars : DynCtx -> Ref Tyvar -> Ref Tyvar -> Unit
 unifyVars dyn c1 c2 =

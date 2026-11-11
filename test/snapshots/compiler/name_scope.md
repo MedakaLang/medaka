@@ -1,5 +1,5 @@
 # META
-source_lines=451
+source_lines=479
 stages=DESUGAR,MARK
 # SOURCE
 -- The binding of every bare lowercase name in one module, by scope alone: the
@@ -118,14 +118,36 @@ data Brought = Brought { brTarget : NameTarget, brModule : String }
 -- A name an import rung binds, with the declarations it denotes there.
 data RungRow = RungRow { rrName : String, rrBrought : List Brought }
 
+-- The part of a scope that depends on the prelude's surface alone: its methods
+-- by name and its bare-name bindings.  A caller scoping several modules against
+-- one prelude builds it once.
+export data PreludeNames = PreludeNames {
+  pnMethods : OrdMap (List MethodOrigin),
+  pnBindings : OrdMap NameBinding,
+}
+
+export
+preludeNamesOf : ModuleExports -> PreludeNames
+preludeNamesOf prelude =
+  let methods = methodOrigins prelude
+  PreludeNames {
+    pnMethods = methods,
+    pnBindings = preludeBindings prelude methods,
+  }
+
 -- The scope of a module from its declarations, its import declarations with
 -- the surfaces they name, and the prelude's surface.
 export
 nameScopeOf : List Decl -> List ImportedSurface -> ModuleExports -> NameScope
 nameScopeOf prog surfaces prelude =
+  nameScopeWith (preludeNamesOf prelude) prog surfaces
+
+-- `nameScopeOf` against prelude tables built by `preludeNamesOf`.
+export
+nameScopeWith : PreludeNames -> List Decl -> List ImportedSurface -> NameScope
+nameScopeWith prelude prog surfaces =
   let (own, ownClashes) = ownBindings prog
-  let preludeMethods = methodOrigins prelude
-  let binds = flatMap (surfaceBinds preludeMethods) surfaces
+  let binds = flatMap (surfaceBinds prelude.pnMethods) surfaces
   let explicit = rungTargets RungExplicit binds
   let wild = rungTargets RungWild binds
   -- Each inner rung is inserted over the outer one, so it answers.
@@ -141,8 +163,14 @@ nameScopeOf prog surfaces prelude =
     scBound = bound,
     scImporters = importers,
     scCollisions = ownClashes ++ importClashes bound binds,
-    scPrelude = preludeBindings prelude preludeMethods,
+    scPrelude = prelude.pnBindings,
   }
+
+-- The collisions among the module's own declarations alone: `nameScopeOf`'s
+-- `scopeCollisions` for a module with no imports, without the prelude tables.
+export
+ownCollisions : List Decl -> List NameCollision
+ownCollisions prog = snd (ownBindings prog)
 
 -- The binding of bare [n], if any rung binds it.
 export
@@ -482,8 +510,15 @@ preludeBindings prelude methods =
 (DImpl true "Eq" ((TyCon "DeclRef")) () ((im "eq" ((PVar "__x") (PVar "__y")) (EMatch (ETuple (EVar "__x") (EVar "__y")) (arm (PTuple (PRec "DeclRef" ((rf "drModule" (PVar "__a0")) (rf "drName" (PVar "__a1"))) false) (PRec "DeclRef" ((rf "drModule" (PVar "__b0")) (rf "drName" (PVar "__b1"))) false)) () (EBinOp "&&" (EApp (EApp (EVar "$core.eq") (EVar "__a0")) (EVar "__b0")) (EApp (EApp (EVar "$core.eq") (EVar "__a1")) (EVar "__b1"))))))))
 (DData Private "Brought" () ((variant "Brought" (ConNamed (field "brTarget" (TyCon "NameTarget")) (field "brModule" (TyCon "String"))))) ())
 (DData Private "RungRow" () ((variant "RungRow" (ConNamed (field "rrName" (TyCon "String")) (field "rrBrought" (TyApp (TyCon "List") (TyCon "Brought")))))) ())
+(DData Abstract "PreludeNames" () ((variant "PreludeNames" (ConNamed (field "pnMethods" (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "MethodOrigin")))) (field "pnBindings" (TyApp (TyCon "OrdMap") (TyCon "NameBinding")))))) ())
+(DTypeSig true "preludeNamesOf" (TyFun (TyCon "ModuleExports") (TyCon "PreludeNames")))
+(DFunDef false "preludeNamesOf" ((PVar "prelude")) (EBlock (DoLet false false (PVar "methods") (EApp (EVar "methodOrigins") (EVar "prelude"))) (DoExpr (ERecordCreate "PreludeNames" ((fa "pnMethods" (EVar "methods")) (fa "pnBindings" (EApp (EApp (EVar "preludeBindings") (EVar "prelude")) (EVar "methods"))))))))
 (DTypeSig true "nameScopeOf" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "ImportedSurface")) (TyFun (TyCon "ModuleExports") (TyCon "NameScope")))))
-(DFunDef false "nameScopeOf" ((PVar "prog") (PVar "surfaces") (PVar "prelude")) (EBlock (DoLet false false (PTuple (PVar "own") (PVar "ownClashes")) (EApp (EVar "ownBindings") (EVar "prog"))) (DoLet false false (PVar "preludeMethods") (EApp (EVar "methodOrigins") (EVar "prelude"))) (DoLet false false (PVar "binds") (EApp (EApp (EVar "flatMap") (EApp (EVar "surfaceBinds") (EVar "preludeMethods"))) (EVar "surfaces"))) (DoLet false false (PVar "explicit") (EApp (EApp (EVar "rungTargets") (EVar "RungExplicit")) (EVar "binds"))) (DoLet false false (PVar "wild") (EApp (EApp (EVar "rungTargets") (EVar "RungWild")) (EVar "binds"))) (DoLet false false (PVar "imported") (EApp (EApp (EApp (EVar "fold") (EApp (EVar "insertRung") (EVar "RungExplicit"))) (EApp (EApp (EApp (EVar "fold") (EApp (EVar "insertRung") (EVar "RungWild"))) (EVar "omEmpty")) (EVar "wild"))) (EVar "explicit"))) (DoLet false false (PVar "bound") (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "m") (PTuple (PVar "n") (PVar "b"))) (EApp (EApp (EApp (EVar "omInsert") (EVar "n")) (EVar "b")) (EVar "m")))) (EVar "imported")) (EVar "own"))) (DoLet false false (PVar "importers") (EApp (EApp (EApp (EVar "fold") (EVar "insertImporters")) (EApp (EApp (EApp (EVar "fold") (EVar "insertImporters")) (EVar "omEmpty")) (EVar "wild"))) (EVar "explicit"))) (DoExpr (ERecordCreate "NameScope" ((fa "scBound" (EVar "bound")) (fa "scImporters" (EVar "importers")) (fa "scCollisions" (EBinOp "++" (EVar "ownClashes") (EApp (EApp (EVar "importClashes") (EVar "bound")) (EVar "binds")))) (fa "scPrelude" (EApp (EApp (EVar "preludeBindings") (EVar "prelude")) (EVar "preludeMethods"))))))))
+(DFunDef false "nameScopeOf" ((PVar "prog") (PVar "surfaces") (PVar "prelude")) (EApp (EApp (EApp (EVar "nameScopeWith") (EApp (EVar "preludeNamesOf") (EVar "prelude"))) (EVar "prog")) (EVar "surfaces")))
+(DTypeSig true "nameScopeWith" (TyFun (TyCon "PreludeNames") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "ImportedSurface")) (TyCon "NameScope")))))
+(DFunDef false "nameScopeWith" ((PVar "prelude") (PVar "prog") (PVar "surfaces")) (EBlock (DoLet false false (PTuple (PVar "own") (PVar "ownClashes")) (EApp (EVar "ownBindings") (EVar "prog"))) (DoLet false false (PVar "binds") (EApp (EApp (EVar "flatMap") (EApp (EVar "surfaceBinds") (EFieldAccess (EVar "prelude") "pnMethods"))) (EVar "surfaces"))) (DoLet false false (PVar "explicit") (EApp (EApp (EVar "rungTargets") (EVar "RungExplicit")) (EVar "binds"))) (DoLet false false (PVar "wild") (EApp (EApp (EVar "rungTargets") (EVar "RungWild")) (EVar "binds"))) (DoLet false false (PVar "imported") (EApp (EApp (EApp (EVar "fold") (EApp (EVar "insertRung") (EVar "RungExplicit"))) (EApp (EApp (EApp (EVar "fold") (EApp (EVar "insertRung") (EVar "RungWild"))) (EVar "omEmpty")) (EVar "wild"))) (EVar "explicit"))) (DoLet false false (PVar "bound") (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "m") (PTuple (PVar "n") (PVar "b"))) (EApp (EApp (EApp (EVar "omInsert") (EVar "n")) (EVar "b")) (EVar "m")))) (EVar "imported")) (EVar "own"))) (DoLet false false (PVar "importers") (EApp (EApp (EApp (EVar "fold") (EVar "insertImporters")) (EApp (EApp (EApp (EVar "fold") (EVar "insertImporters")) (EVar "omEmpty")) (EVar "wild"))) (EVar "explicit"))) (DoExpr (ERecordCreate "NameScope" ((fa "scBound" (EVar "bound")) (fa "scImporters" (EVar "importers")) (fa "scCollisions" (EBinOp "++" (EVar "ownClashes") (EApp (EApp (EVar "importClashes") (EVar "bound")) (EVar "binds")))) (fa "scPrelude" (EFieldAccess (EVar "prelude") "pnBindings")))))))
+(DTypeSig true "ownCollisions" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "NameCollision"))))
+(DFunDef false "ownCollisions" ((PVar "prog")) (EApp (EVar "snd") (EApp (EVar "ownBindings") (EVar "prog"))))
 (DTypeSig true "bareBinding" (TyFun (TyCon "NameScope") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "NameBinding")))))
 (DFunDef false "bareBinding" ((PVar "scope") (PVar "n")) (EMatch (EApp (EApp (EVar "omLookup") (EVar "n")) (EFieldAccess (EVar "scope") "scBound")) (arm (PCon "Some" (PVar "b")) () (EApp (EVar "Some") (EVar "b"))) (arm (PCon "None") () (EApp (EApp (EVar "omLookup") (EVar "n")) (EFieldAccess (EVar "scope") "scPrelude")))))
 (DTypeSig true "scopeCollisions" (TyFun (TyCon "NameScope") (TyApp (TyCon "List") (TyCon "NameCollision"))))
@@ -582,8 +617,15 @@ preludeBindings prelude methods =
 (DImpl true "Eq" ((TyCon "DeclRef")) () ((im "eq" ((PVar "__x") (PVar "__y")) (EMatch (ETuple (EVar "__x") (EVar "__y")) (arm (PTuple (PRec "DeclRef" ((rf "drModule" (PVar "__a0")) (rf "drName" (PVar "__a1"))) false) (PRec "DeclRef" ((rf "drModule" (PVar "__b0")) (rf "drName" (PVar "__b1"))) false)) () (EBinOp "&&" (EApp (EApp (EVar "$core.eq") (EVar "__a0")) (EVar "__b0")) (EApp (EApp (EVar "$core.eq") (EVar "__a1")) (EVar "__b1"))))))))
 (DData Private "Brought" () ((variant "Brought" (ConNamed (field "brTarget" (TyCon "NameTarget")) (field "brModule" (TyCon "String"))))) ())
 (DData Private "RungRow" () ((variant "RungRow" (ConNamed (field "rrName" (TyCon "String")) (field "rrBrought" (TyApp (TyCon "List") (TyCon "Brought")))))) ())
+(DData Abstract "PreludeNames" () ((variant "PreludeNames" (ConNamed (field "pnMethods" (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "MethodOrigin")))) (field "pnBindings" (TyApp (TyCon "OrdMap") (TyCon "NameBinding")))))) ())
+(DTypeSig true "preludeNamesOf" (TyFun (TyCon "ModuleExports") (TyCon "PreludeNames")))
+(DFunDef false "preludeNamesOf" ((PVar "prelude")) (EBlock (DoLet false false (PVar "methods") (EApp (EVar "methodOrigins") (EVar "prelude"))) (DoExpr (ERecordCreate "PreludeNames" ((fa "pnMethods" (EVar "methods")) (fa "pnBindings" (EApp (EApp (EVar "preludeBindings") (EVar "prelude")) (EVar "methods"))))))))
 (DTypeSig true "nameScopeOf" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "ImportedSurface")) (TyFun (TyCon "ModuleExports") (TyCon "NameScope")))))
-(DFunDef false "nameScopeOf" ((PVar "prog") (PVar "surfaces") (PVar "prelude")) (EBlock (DoLet false false (PTuple (PVar "own") (PVar "ownClashes")) (EApp (EVar "ownBindings") (EVar "prog"))) (DoLet false false (PVar "preludeMethods") (EApp (EVar "methodOrigins") (EVar "prelude"))) (DoLet false false (PVar "binds") (EApp (EApp (EDictApp "flatMap") (EApp (EVar "surfaceBinds") (EVar "preludeMethods"))) (EVar "surfaces"))) (DoLet false false (PVar "explicit") (EApp (EApp (EVar "rungTargets") (EVar "RungExplicit")) (EVar "binds"))) (DoLet false false (PVar "wild") (EApp (EApp (EVar "rungTargets") (EVar "RungWild")) (EVar "binds"))) (DoLet false false (PVar "imported") (EApp (EApp (EApp (EMethodRef "fold") (EApp (EVar "insertRung") (EVar "RungExplicit"))) (EApp (EApp (EApp (EMethodRef "fold") (EApp (EVar "insertRung") (EVar "RungWild"))) (EVar "omEmpty")) (EVar "wild"))) (EVar "explicit"))) (DoLet false false (PVar "bound") (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "m") (PTuple (PVar "n") (PVar "b"))) (EApp (EApp (EApp (EVar "omInsert") (EVar "n")) (EVar "b")) (EVar "m")))) (EVar "imported")) (EVar "own"))) (DoLet false false (PVar "importers") (EApp (EApp (EApp (EMethodRef "fold") (EVar "insertImporters")) (EApp (EApp (EApp (EMethodRef "fold") (EVar "insertImporters")) (EVar "omEmpty")) (EVar "wild"))) (EVar "explicit"))) (DoExpr (ERecordCreate "NameScope" ((fa "scBound" (EVar "bound")) (fa "scImporters" (EVar "importers")) (fa "scCollisions" (EBinOp "++" (EVar "ownClashes") (EApp (EApp (EVar "importClashes") (EVar "bound")) (EVar "binds")))) (fa "scPrelude" (EApp (EApp (EVar "preludeBindings") (EVar "prelude")) (EVar "preludeMethods"))))))))
+(DFunDef false "nameScopeOf" ((PVar "prog") (PVar "surfaces") (PVar "prelude")) (EApp (EApp (EApp (EVar "nameScopeWith") (EApp (EVar "preludeNamesOf") (EVar "prelude"))) (EVar "prog")) (EVar "surfaces")))
+(DTypeSig true "nameScopeWith" (TyFun (TyCon "PreludeNames") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "ImportedSurface")) (TyCon "NameScope")))))
+(DFunDef false "nameScopeWith" ((PVar "prelude") (PVar "prog") (PVar "surfaces")) (EBlock (DoLet false false (PTuple (PVar "own") (PVar "ownClashes")) (EApp (EVar "ownBindings") (EVar "prog"))) (DoLet false false (PVar "binds") (EApp (EApp (EDictApp "flatMap") (EApp (EVar "surfaceBinds") (EFieldAccess (EVar "prelude") "pnMethods"))) (EVar "surfaces"))) (DoLet false false (PVar "explicit") (EApp (EApp (EVar "rungTargets") (EVar "RungExplicit")) (EVar "binds"))) (DoLet false false (PVar "wild") (EApp (EApp (EVar "rungTargets") (EVar "RungWild")) (EVar "binds"))) (DoLet false false (PVar "imported") (EApp (EApp (EApp (EMethodRef "fold") (EApp (EVar "insertRung") (EVar "RungExplicit"))) (EApp (EApp (EApp (EMethodRef "fold") (EApp (EVar "insertRung") (EVar "RungWild"))) (EVar "omEmpty")) (EVar "wild"))) (EVar "explicit"))) (DoLet false false (PVar "bound") (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "m") (PTuple (PVar "n") (PVar "b"))) (EApp (EApp (EApp (EVar "omInsert") (EVar "n")) (EVar "b")) (EVar "m")))) (EVar "imported")) (EVar "own"))) (DoLet false false (PVar "importers") (EApp (EApp (EApp (EMethodRef "fold") (EVar "insertImporters")) (EApp (EApp (EApp (EMethodRef "fold") (EVar "insertImporters")) (EVar "omEmpty")) (EVar "wild"))) (EVar "explicit"))) (DoExpr (ERecordCreate "NameScope" ((fa "scBound" (EVar "bound")) (fa "scImporters" (EVar "importers")) (fa "scCollisions" (EBinOp "++" (EVar "ownClashes") (EApp (EApp (EVar "importClashes") (EVar "bound")) (EVar "binds")))) (fa "scPrelude" (EFieldAccess (EVar "prelude") "pnBindings")))))))
+(DTypeSig true "ownCollisions" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "NameCollision"))))
+(DFunDef false "ownCollisions" ((PVar "prog")) (EApp (EVar "snd") (EApp (EVar "ownBindings") (EVar "prog"))))
 (DTypeSig true "bareBinding" (TyFun (TyCon "NameScope") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "NameBinding")))))
 (DFunDef false "bareBinding" ((PVar "scope") (PVar "n")) (EMatch (EApp (EApp (EVar "omLookup") (EVar "n")) (EFieldAccess (EVar "scope") "scBound")) (arm (PCon "Some" (PVar "b")) () (EApp (EVar "Some") (EVar "b"))) (arm (PCon "None") () (EApp (EApp (EVar "omLookup") (EVar "n")) (EFieldAccess (EVar "scope") "scPrelude")))))
 (DTypeSig true "scopeCollisions" (TyFun (TyCon "NameScope") (TyApp (TyCon "List") (TyCon "NameCollision"))))

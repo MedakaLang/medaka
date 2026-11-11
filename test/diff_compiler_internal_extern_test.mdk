@@ -109,11 +109,16 @@ runAllow tmp = match spawn ["run", "--allow-internal", "\{tmp}/u.mdk"]
 
 -- 4. run-reject: no flag, InternalExternAccess, exit 1.
 runReject : String -> <Exec, IO, FileRead> Expectation
-runReject tmp = match spawn ["run", "\{tmp}/u.mdk"]
-  Err e => fail "could not spawn run: \{e}"
+runReject tmp = runRejectAt "\{tmp}/u.mdk"
+
+-- `run` on `path` without the flag is rejected by the internal-extern wall.
+runRejectAt : String -> <Exec, IO, FileRead> Expectation
+runRejectAt path = match spawn ["run", path]
+  Err e => fail "could not spawn run on \{path}: \{e}"
   Ok (code, out) =>
     if code /= 1 then
-      fail "run without flag exited \{intToString code}, want 1: [\{out}]"
+      fail
+        "run on \{path} without flag exited \{intToString code}, want 1: [\{out}]"
     else
       expectTextContainsAll ["internal-only primitive"] out
 
@@ -517,6 +522,27 @@ nestedImport tmp =
       else
         fail "nested import printed [\{out}], want 7"
 
+-- 27. run-stdlib-entry: `run` on a bare stdlib file (single-module arm) is not flagged,
+-- exactly as `check` is not (row 10).  The file has no `main`, so the exit code is free.
+runStdlibEntry : Unit -> <Exec, IO, FileRead> Expectation
+runStdlibEntry () = match spawn ["run", "\{medakaRoot ()}/stdlib/array.mdk"]
+  Err e => fail "could not spawn run on stdlib/array.mdk: \{e}"
+  Ok (_, out) =>
+    if contains "internal-only primitive" out then
+      fail "run flagged stdlib/array.mdk but check does not: [\{out}]"
+    else
+      pass
+
+-- 28. run-same-name-user: a USER file named like a stdlib module is not trusted by
+-- name; trust is the owning root, so `run` still rejects it.
+sameNameSrc : String
+sameNameSrc = "main = println (arrayGetUnsafe 0 [|1|])\n"
+
+runSameNameUser : String -> <Exec, IO, FileRead, FileWrite> Expectation
+runSameNameUser tmp = match writeFile "\{tmp}/array.mdk" sameNameSrc
+  Err e => fail "could not write array.mdk fixture: \{e}"
+  Ok _ => runRejectAt "\{tmp}/array.mdk"
+
 -- The internal-only hooks setAbortReport, stashRunStdout and enableRunStdoutFlush
 -- share one wall: `run` ignores them and a built binary honours them, so a user
 -- program must not reach them without the flag. One probe program per name,
@@ -605,4 +631,10 @@ test "internal-extern 25-26: a nested stdlib module is trusted by its file, not 
   (tmp => expectEach [
     ("25 nested-stdlib-entry", nestedEntry tmp),
     ("26 nested-stdlib-import", nestedImport tmp),
+  ])
+
+test "internal-extern 27-28: run trusts a stdlib-owned entry, not a same-named user file" = withScratchDir
+  (tmp => expectEach [
+    ("27 run-stdlib-entry", runStdlibEntry ()),
+    ("28 run-same-name-user", runSameNameUser tmp),
   ])

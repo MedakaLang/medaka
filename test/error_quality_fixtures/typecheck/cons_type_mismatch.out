@@ -5,3 +5,4 @@ error: test/error_quality_fixtures/typecheck/cons_type_mismatch.mdk:1:23: `::` h
   |
 1 | main = println (debug (1 :: ["a", "b"]))
   |                        ^
+  help: 

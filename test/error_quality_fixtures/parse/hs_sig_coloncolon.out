@@ -5,3 +5,4 @@ error: test/error_quality_fixtures/parse/hs_sig_coloncolon.mdk:1:2: `::` is the 
   |
 1 | f :: Int -> Int
   |   ^
+  help: replace `::` with `:`

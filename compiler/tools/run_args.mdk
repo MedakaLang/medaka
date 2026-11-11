@@ -9,32 +9,38 @@ isSwitch name =
     || name == "--allow-internal"
     || name == "--types"
 
+-- The one roster of valued flags. Each takes the next token as its value, and
+-- also has a glued `--flag=value` form. Adding a valued flag is one line here.
+valuedFlags : List String
+valuedFlags = ["--target", "--engine"]
+
+isValuedFlag : String -> Bool
+isValuedFlag name = elem name valuedFlags
+
+isGluedValued : String -> Bool
+isGluedValued name = any (flag => startsWith (flag ++ "=") name) valuedFlags
+
 -- The first positional ends flag parsing; subsequent tokens belong to the program.
 export
 runArgvFilter : List String -> List String
-runArgvFilter ("--target" :: _ :: rest) = runArgvFilter rest
-runArgvFilter ("--engine" :: _ :: rest) = runArgvFilter rest
+runArgvFilter (name :: _ :: rest)
+  | isValuedFlag name = runArgvFilter rest
 runArgvFilter (name :: rest)
-  | isSwitch name
-    || startsWith "--target=" name
-    || startsWith "--engine=" name = runArgvFilter rest
+  | isSwitch name || isGluedValued name = runArgvFilter rest
 runArgvFilter argv = argv
 
 prefixValue : String -> List String -> Option String
 prefixValue wanted = go None
   where
     go acc (name :: value :: rest)
-      | name == "--target" || name == "--engine" =
-        go (if name == wanted then Some value else acc) rest
+      | isValuedFlag name = go (if name == wanted then Some value else acc) rest
     go acc (name :: rest)
       | startsWith (wanted ++ "=") name =
         go
           (Some
             (stringSlice (stringLength wanted + 1) (stringLength name) name))
           rest
-      | isSwitch name
-        || startsWith "--target=" name
-        || startsWith "--engine=" name = go acc rest
+      | isSwitch name || isGluedValued name = go acc rest
       | otherwise = acc
     go acc [] = acc
 
@@ -53,10 +59,9 @@ runEngine argv = match prefixValue "--engine" argv
 export
 runFlagGiven : String -> List String -> Bool
 runFlagGiven _ [] = False
-runFlagGiven wanted ("--target" :: _ :: rest) = runFlagGiven wanted rest
-runFlagGiven wanted ("--engine" :: _ :: rest) = runFlagGiven wanted rest
+runFlagGiven wanted (name :: _ :: rest)
+  | isValuedFlag name = runFlagGiven wanted rest
 runFlagGiven wanted (name :: rest)
-  | isSwitch name
-    || startsWith "--target=" name
-    || startsWith "--engine=" name = name == wanted || runFlagGiven wanted rest
+  | isSwitch name || isGluedValued name =
+    name == wanted || runFlagGiven wanted rest
   | otherwise = False

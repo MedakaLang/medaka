@@ -5,3 +5,4 @@ error: test/error_quality_fixtures/typecheck/apply_non_function.mdk:3:17: `n` ha
   |
 3 |   println (debug (n 3))
   |                  ^
+  help: `n` is a value, not a function; remove the argument

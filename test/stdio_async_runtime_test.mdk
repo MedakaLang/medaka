@@ -1,0 +1,476 @@
+{- | The stdio byte channel, end to end. This parent plays the MCP client with
+`process` and `process_async`; every `open` happens in a compiled child,
+because the native test runner's transcript is its own stdout. -}
+
+import async.{Async, runAsync, concurrent, liftIO}
+import bytes.{
+  Bytes, concat, decodeUtf8Lossy, drop, encodeUtf8, fromArrayAssumeByteDomain,
+  take
+}
+import list.{reverse}
+import bytes as B
+import process.{
+  SpawnOptions(..), PipeChoice(..), OutputStream(..), ExitStatus(..),
+  closeStdin, dispose
+}
+import process_async.{
+  Deadline, ReadResult(..), WriteResult(..), StartResult(..), after,
+  newCancelToken, readUntil, startUntil, waitUntil, writeUntil, WaitResult(..)
+}
+import string.{contains, lines, startsWith, stripPrefix, toInt}
+import string as S
+import test.{
+  Expectation, expectAll, expectEqual, expectFalse, expectGreaterThan,
+  expectLessThan, expectTextContainsAll, fail
+}
+import test_process.{underRoot, withScratchDir, expectSpawnOk, expectSpawnFails}
+import time.{millis}
+
+-- # Children
+
+fixtureDir : Unit -> <Env "MEDAKA_ROOT"> String
+fixtureDir _ = underRoot "test/stdio_async_runtime_fixtures"
+
+buildChild : String -> String -> <Exec, IO, FileRead, FileWrite> Expectation
+buildChild dir name = expectSpawnOk (underRoot "medaka") [
+  "build",
+  "\{fixtureDir ()}/\{name}.mdk",
+  "-o",
+  "\{dir}/\{name}",
+]
+
+pattern : Int -> Bytes
+pattern n =
+  fromArrayAssumeByteDomain (arrayMakeWith n (i => (i * 31 + i / 251) % 256))
+
+options : List String -> SpawnOptions
+options argv = SpawnOptions {
+  argv = argv,
+  cwd = "/tmp",
+  env = [],
+  stdin = Piped,
+  stdout = Piped,
+  stderr = Piped,
+}
+
+-- # The client
+
+chunkSize : Int
+chunkSize = 4096
+
+-- The deadline for one awaitLine or one send.
+opDeadlineMs : Int
+opDeadlineMs = 15000
+
+-- How long a collect waits with nothing to show before it stops.
+drainIdleMs : Int
+drainIdleMs = 20000
+
+-- Reads `stream` until end of stream, or until a read waits `idleMs` with
+-- nothing to show; the flag says which.
+collect : Process p ->
+  OutputStream ->
+  Int ->
+  Async <Clock, Exec p> (Bytes, Bool)
+collect p stream idleMs = collectFrom p stream idleMs []
+
+collectFrom : Process p ->
+  OutputStream ->
+  Int ->
+  List Bytes ->
+  Async <Clock, Exec p> (Bytes, Bool)
+collectFrom p stream idleMs acc = deferThen (after
+  (millis idleMs)) (deadline => deferThen (readUntil
+  p
+  stream
+  chunkSize
+  deadline
+  (newCancelToken ())) (r => match r
+  Ok (Read b) => collectFrom p stream idleMs (b :: acc)
+  Ok EndOfStream => deferPure (concat (reverse acc), True)
+  _ => deferPure (concat (reverse acc), False)))
+
+-- Reads `stream` until the accumulated text has a line starting with `prefix`
+-- (returned whole) or 15 s pass.
+awaitLine : Process p ->
+  OutputStream ->
+  String ->
+  Async <Clock, Exec p> (Option String, Bytes)
+awaitLine p stream prefix = deferThen (after (millis opDeadlineMs)) (deadline =>
+  awaitLineGo p stream prefix deadline [])
+
+awaitLineGo : Process p ->
+  OutputStream ->
+  String ->
+  Deadline <Clock, Exec p> ->
+  List Bytes ->
+  Async <Clock, Exec p> (Option String, Bytes)
+awaitLineGo p stream prefix deadline acc =
+  let seen = concat (reverse acc)
+  match find (startsWith prefix) (lines (decodeUtf8Lossy seen))
+    Some line => deferPure (Some line, seen)
+    None => deferThen (readUntil
+      p
+      stream
+      chunkSize
+      deadline
+      (newCancelToken ())) (r => match r
+      Ok (Read b) => awaitLineGo p stream prefix deadline (b :: acc)
+      _ => deferPure (None, seen))
+
+send : Process p -> Bytes -> Async <Clock, Exec p> Bool
+send p bytes = deferThen (after
+  (millis opDeadlineMs)) (deadline => deferThen (writeUntil
+  p
+  bytes
+  deadline
+  (newCancelToken ())) (r => match r
+  Ok (Written n) => deferPure (n == B.length bytes)
+  _ => deferPure False))
+
+sendAll : Process p -> List Bytes -> Async <Clock, Exec p> Bool
+sendAll _ [] = deferPure True
+sendAll p (b :: rest) =
+  deferThen (send p b) (ok => if ok then sendAll p rest else deferPure False)
+
+-- Starts `binary`, hands the live process to `body`, then closes its stdin,
+-- waits for it and disposes it. `body` runs the whole conversation.
+withChild : (binary : String) ->
+  List String ->
+  (Process binary -> <Exec binary, Clock> a) ->
+  <Exec binary, Clock> Result String (a, ExitStatus)
+withChild binary argv body =
+  let deadline = runAsync (after (millis 20000))
+  match runAsync (startUntil binary (options argv) deadline (newCancelToken ()))
+    Ok (Started p) =>
+      let result = body p
+      bestEffort "the child may already have closed its stdin" (closeStdin p)
+      let exited = runAsync (waitUntil p deadline (newCancelToken ()))
+      bestEffort "the exit status above is the verdict" (dispose p)
+      match exited
+        Ok (ChildExited status) => Ok (result, status)
+        _ => Err "child did not exit in time"
+    _ => Err "could not start \{binary}"
+
+bothStreams : Process p -> <Exec p, Clock> (Bytes, String)
+bothStreams p =
+  let (out, _) = runAsync (collect p ChildStdout drainIdleMs)
+  (out, stderrText p)
+
+stderrText : Process p -> <Exec p, Clock> String
+stderrText p =
+  decodeUtf8Lossy (fst (runAsync (collect p ChildStderr drainIdleMs)))
+
+countLines : String -> String -> Int
+countLines needle text = count (== needle) (lines text)
+
+-- The integer after `label` on the first line that starts with it; None when
+-- no line does or the text after the label is not an integer.
+labelledInt : String -> List String -> Option Int
+labelledInt label ls = match find (startsWith label) ls
+  Some l => toInt (optionOr "" (stripPrefix label l))
+  None => None
+
+-- Every child ends a healthy run with this line, so a conversation that never
+-- ran cannot pass.
+expectDone : String -> Expectation
+expectDone err = expectEqual 1 (countLines "done" err)
+
+-- # Cases
+
+exitCode : ExitStatus -> Int
+exitCode (Exited n) = n
+exitCode (Signalled n _) = 128 + n
+
+fragments : List Bytes
+fragments = [
+  encodeUtf8 "a",
+  encodeUtf8 "1234567",
+  pattern chunkSize,
+  pattern (chunkSize + 1),
+  take 33333 (pattern 100000),
+  take 33333 (drop 33333 (pattern 100000)),
+  drop 66666 (pattern 100000),
+  fromArrayAssumeByteDomain (arrayFromList [0, 1, 0, 0, 2, 0, 255, 0]),
+  fromArrayAssumeByteDomain (arrayFromList [255, 254, 192, 128]),
+]
+
+firstBadChunk : Int -> Bytes -> Bytes -> Option Int
+firstBadChunk at expected actual =
+  if at >= max (B.length expected) (B.length actual) then
+    None
+  else if B.sliceClamped at (at + chunkSize) expected
+    == B.sliceClamped at (at + chunkSize) actual then
+    firstBadChunk (at + chunkSize) expected actual
+  else
+    Some at
+
+expectBytes : Bytes -> Bytes -> Expectation
+expectBytes expected actual = expectAll [
+  expectEqual (B.length expected) (B.length actual),
+  expectEqual None (firstBadChunk 0 expected actual),
+]
+
+echoTrip : Process p -> <Exec p, Clock> (Bytes, String)
+echoTrip p =
+  let writer = deferThen (sendAll p fragments) (ok => liftIO (_ =>
+    bestEffort "the child may already have closed its stdin" (closeStdin p)
+    if ok then empty else encodeUtf8 "WRITE-FAILED"))
+  let reader = deferMap fst (collect p ChildStdout drainIdleMs)
+  let echoed = match runAsync (concurrent [writer, reader])
+    [_, b] => b
+    _ => empty
+  (echoed, stderrText p)
+
+test "round trip of fragmented, NUL-bearing and non-UTF-8 bytes is exact" = withScratchDir
+  (dir => expectAll [
+    buildChild dir "chan",
+    match withChild "\{dir}/chan" ["echo"] echoTrip
+      Err e => fail e
+      Ok ((echoed, err), status) => expectAll [
+        expectBytes (concat fragments) echoed,
+        expectEqual 0 (exitCode status),
+        expectDone err,
+      ],
+  ])
+
+floodTotal : Int
+floodTotal = 1048576
+
+flood : Process p -> <Exec p, Clock> (Option Int, Bytes, Bytes, String)
+flood p =
+  let (line, _) = runAsync (awaitLine p ChildStderr "timed-out committed=")
+  let committed = match line
+    Some l => labelledInt "timed-out committed=" [l]
+    None => None
+  let (first, _) = runAsync (collect p ChildStdout 500)
+  let signalled = runAsync (send p (encodeUtf8 "g"))
+  let (rest, _) = runAsync (collect p ChildStdout drainIdleMs)
+  let err = stderrText p
+  (
+    committed,
+    first,
+    if signalled then rest else encodeUtf8 "SIGNAL-FAILED",
+    err,
+  )
+
+test "a timed-out flood commits an exact prefix and resumes with the suffix only" = withScratchDir
+  (dir => expectAll [
+    buildChild dir "chan",
+    match withChild "\{dir}/chan" ["flood"] flood
+      Err e => fail e
+      Ok ((committed, first, rest, err), status) => match committed
+        None =>
+          fail "no stderr line labelled timed-out committed= carries an integer"
+        Some n => expectAll [
+          expectGreaterThan 0 n,
+          expectLessThan floodTotal n,
+          expectEqual n (B.length first),
+          expectBytes (pattern floodTotal) (concat [first, rest]),
+          expectEqual 0 (exitCode status),
+          expectTextContainsAll
+            ["resumed written=\{intToString (floodTotal - n)}"]
+            err,
+          expectDone err,
+        ],
+  ])
+
+ticksTrip : Process p -> <Exec p, Clock> (Option String, String)
+ticksTrip p =
+  let (line, seen) = runAsync (awaitLine p ChildStderr "read-")
+  (line, decodeUtf8Lossy seen ++ stderrText p)
+
+test "a parked read lets other tasks tick and a cancel wakes it" = withScratchDir
+  (dir => expectAll [
+    buildChild dir "chan",
+    match withChild "\{dir}/chan" ["ticks"] ticksTrip
+      Err e => fail e
+      Ok ((line, err), status) => expectAll [
+        expectEqual (Some "read-cancelled") line,
+        expectEqual 5 (countLines "tick" err),
+        expectEqual 0 (exitCode status),
+        expectDone err,
+      ],
+  ])
+
+-- Each committed chunk is already a scheduler suspension, so the extra yield
+-- buys fairness (more ticker turns), not liveness.
+test "a write that commits chunk after chunk gives other tasks more turns" = withScratchDir
+  (dir => expectAll [
+    buildChild dir "chan",
+    match withChild "\{dir}/chan" ["starve"] bothStreams
+      Err e => fail e
+      Ok ((out, err), status) => match labelledInt "ticker-turns=" (lines err)
+        None => fail "no stderr line labelled ticker-turns= carries an integer"
+        Some turns => expectAll [
+          expectGreaterThan 8 turns,
+          expectBytes (pattern 32768) out,
+          expectEqual 0 (exitCode status),
+          expectDone err,
+        ],
+  ])
+
+edgeNames : List String
+edgeNames = [
+  "pre-cancelled-read",
+  "pre-cancelled-write",
+  "expired-read",
+  "expired-write",
+  "tie-read",
+  "tie-write",
+  "limit-0",
+  "limit-4097",
+  "second-open-busy",
+  "release-ok",
+  "read-after-release",
+  "write-after-release",
+]
+
+test "cancel, expiry, tie, invalid limit, busy and closed are reported" = withScratchDir
+  (dir => expectAll [
+    buildChild dir "chan",
+    match withChild "\{dir}/chan" ["edges"] stderrText
+      Err e => fail e
+      Ok (err, status) =>
+        expectAll
+          ([expectEqual 0 (exitCode status), expectDone err]
+            ++ map
+              (name => expectEqual 1 (countLines "\{name}=ok" err))
+              edgeNames
+            ++ [expectFalse (contains "=FAIL" err)]),
+  ])
+
+expectStray : String ->
+  String ->
+  String ->
+  (ExitStatus -> Bool) ->
+  <Exec, Clock> Expectation
+expectStray dir mode needle exitOk =
+  match withChild "\{dir}/stray" [mode] bothStreams
+    Err e => fail e
+    Ok ((out, err), status) => expectAll [
+      expectEqual 0 (B.length out),
+      expectTextContainsAll ["STRAY-PRINTLN", needle] err,
+      expectEqual True (exitOk status),
+      expectDone err,
+    ]
+
+test "output after open never reaches the protocol pipe" = withScratchDir
+  (dir => expectAll [
+    buildChild dir "stray",
+    expectStray dir "println" "STRAY-PRINTLN" (s => exitCode s == 0),
+    expectStray dir "value" "424242" (s => exitCode s == 0),
+    expectStray dir "panic" "STRAY-PANIC" (s => exitCode s /= 0),
+  ])
+
+test "legacy println reaches stdout again after release" = withScratchDir
+  (dir => expectAll [
+    buildChild dir "chan",
+    match withChild "\{dir}/chan" ["lease"] bothStreams
+      Err e => fail e
+      Ok ((out, err), status) => expectAll [
+        expectEqual "before\nPROTO\nafter\n" (decodeUtf8Lossy out),
+        expectTextContainsAll ["during"] err,
+        expectEqual 0 (exitCode status),
+        expectDone err,
+      ],
+  ])
+
+test "writeUntil is refused without a Stdout grant and accepted with one" = expectAll
+  [
+    expectSpawnFails
+      (underRoot "medaka")
+      ["check", "\{fixtureDir ()}/grant_missing.mdk"]
+      "Stdout",
+    expectSpawnOk (underRoot "medaka") [
+      "check",
+      "\{fixtureDir ()}/grant_present.mdk",
+    ],
+  ]
+
+feed : String -> Process p -> <Exec p, Clock> (Bytes, String)
+feed text p =
+  if runAsync (send p (encodeUtf8 text)) then
+    bothStreams p
+  else
+    (empty, "SEND-FAILED")
+
+test "open is refused after legacy stdin was read, and legacy input still works" = withScratchDir
+  (dir => expectAll [
+    buildChild dir "chan",
+    match withChild "\{dir}/chan" ["readfirst"] (feed "LINE1\nLINE2\n")
+      Err e => fail e
+      Ok ((out, err), status) => expectAll [
+        expectEqual 1 (countLines "read-first=ok" err),
+        expectEqual 1 (countLines "open-refused=ok" err),
+        expectEqual 1 (countLines "legacy-still-works=ok" err),
+        expectFalse (contains "=FAIL" err),
+        expectEqual "stdout-works\n" (decodeUtf8Lossy out),
+        expectEqual 0 (exitCode status),
+        expectDone err,
+      ],
+  ])
+
+test "a legacy read during the lease does not poison reads after release" = withScratchDir
+  (dir => expectAll [
+    buildChild dir "chan",
+    match withChild "\{dir}/chan" ["sticky"] (feed "LINE2\n")
+      Err e => fail e
+      Ok ((_, err), status) => expectAll [
+        expectEqual 1 (countLines "during-is-eof=ok" err),
+        expectEqual 1 (countLines "released=ok" err),
+        expectEqual 1 (countLines "after-reads-line=ok" err),
+        expectFalse (contains "=FAIL" err),
+        expectEqual 0 (exitCode status),
+        expectDone err,
+      ],
+  ])
+
+-- Runs `script` under sh with the compiled child as $0.
+viaShell : String ->
+  String ->
+  <Exec "/bin/sh", Clock> Result String ((Bytes, String), ExitStatus)
+viaShell script child = withChild "/bin/sh" ["-c", script, child] bothStreams
+
+test "open is refused when stderr is merged into stdout, and printing still works" = withScratchDir
+  (dir => expectAll [
+    buildChild dir "chan",
+    match viaShell "exec \"$0\" merged 2>&1" "\{dir}/chan"
+      Err e => fail e
+      Ok ((out, _), status) =>
+        let text = decodeUtf8Lossy out
+        expectAll [
+          expectEqual 1 (countLines "open-refused=ok" text),
+          expectEqual 1 (countLines "stderr-works=ok" text),
+          expectEqual 0 (exitCode status),
+          expectDone text,
+        ],
+  ])
+
+-- The shell keeps its stdout on the child's open file description, then asks
+-- the kernel for that description's flags once the child has returned from
+-- main with the channel still open. O_NONBLOCK is 0o4000, the fourth octal
+-- digit from the right. The kernel interface is Linux's; the portable
+-- descriptor-level check is in test/process_runtime_fixtures/stdio_channel.c.
+nonblockFlag : String -> Option Bool
+nonblockFlag text = match find (startsWith "flags:") (lines text)
+  Some l =>
+    let digits = S.trim (optionOr "" (stripPrefix "flags:" l))
+    Some
+      (optionOr 0 (toInt (S.take 1 (S.drop (S.length digits - 4) digits))) >= 4)
+  None => None
+
+flagsScript : String
+flagsScript = "\"$0\" exitopen; grep '^flags:' /proc/self/fdinfo/1"
+
+test "returning from main with the channel open restores the descriptor flags" = withScratchDir
+  (dir => expectAll [
+    buildChild dir "chan",
+    match viaShell flagsScript "\{dir}/chan"
+      Err e => fail e
+      Ok ((out, err), status) => expectAll [
+        expectEqual (Some False) (nonblockFlag (decodeUtf8Lossy out)),
+        expectEqual 0 (exitCode status),
+        expectDone err,
+      ],
+  ])

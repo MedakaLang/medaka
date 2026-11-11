@@ -88,6 +88,9 @@ builds link it alongside `medaka_rt.c`; `medaka_process.h` and
 `process` module exposes lifecycle operations; byte-stream operations and
 scheduler integration remain tracked by #4854.
 
+`medaka_stdio.c` owns the single process-wide stdio byte channel (pinned fd 0/1,
+non-blocking reads and writes); `medaka_stdio.h` documents its error kinds.
+
 `vm/` owns the bytecode loader, explicit VM stack and dispatch loop. Its typed
 native-extern adapters are generated from the same call-conversion plan used by
 the LLVM emitter. See [vm/README.md](vm/README.md) for the current execution scope,
