@@ -1,5 +1,5 @@
 # META
-source_lines=5344
+source_lines=5362
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/tools/test_cmd.mdk — `medaka test` logic (doctests + property tests),
@@ -360,7 +360,7 @@ runTestUnderProfile engines runtimeP target roots cases filterOpt =
         Ok _ =>
           let userDecls = targetDesugared tsrc
           let exempt = typecheckExempt target userDecls tsrc
-          exemptNotice exempt target userDecls
+          exemptNotice engines exempt target userDecls
           match pinIndexForTarget target userDecls
             Err err =>
               ePutStrLn err
@@ -626,10 +626,10 @@ underMedakaRepoTestDir target =
 -- The exemption ANNOUNCEMENT, on the printing arm only (#1680).  The silent
 -- twin (`runTestReport`, for MCP/`--json`) has no stderr channel of its own and
 -- makes the same decision without it.
-exemptNotice : Bool -> String -> List Decl -> <IO> Unit
-exemptNotice False _ _ = ()
-exemptNotice True target userDecls =
-  ePutStrLn (typecheckSkipNotice target userDecls)
+exemptNotice : List Engine -> Bool -> String -> List Decl -> <IO> Unit
+exemptNotice _ False _ _ = ()
+exemptNotice engines True target userDecls =
+  ePutStrLn (typecheckSkipNotice engines target userDecls)
 
 -- Setup failures have no structured location; diagnostic failures retain per-file source.
 -- lint-disable-next-line rule-clone-type
@@ -857,11 +857,29 @@ typecheckGateFail target errText =
 
 -- The announcement for the `test "…"`/`prop "…"` exemption (issue #1680).  Names
 -- the module, the disjunct of `hasProps || hasTests` that exempted it, and the
--- command that DOES type-check it, so an ensuing interpreter panic is readable as
--- the possible uncaught type error it may be.
-typecheckSkipNotice : String -> List Decl -> String
-typecheckSkipNotice target userDecls =
-  "note: typechecking was skipped for \{target}: it declares \{skipReasonDecls userDecls} and no doctests, so `medaka test` runs it untyped and a runtime error below may be an uncaught type error; to type-check it, run `medaka check \{target}`"
+-- command that DOES type-check it.  What happens to the file depends on the
+-- engine: the eval arm runs it untyped, so an ensuing panic may be an uncaught
+-- type error; the native arm builds the probe with the emitter's strict gate
+-- armed, so a type error comes back as a build error instead.
+typecheckSkipNotice : List Engine -> String -> List Decl -> String
+typecheckSkipNotice engines target userDecls =
+  "note: typechecking was skipped for \{target}: it declares \{skipReasonDecls userDecls} and no doctests, so \{skipEngineClause engines}; to type-check it, run `medaka check \{target}`"
+
+-- The engine-dependent clause of `typecheckSkipNotice`.  Only the interpreter arm
+-- runs the file untyped, so only that clause may say so.
+skipEngineClause : List Engine -> String
+skipEngineClause engines
+  | hasInterpEngine engines && hasNativeEngine engines =
+    "`medaka test` runs it untyped under `--engines eval`, and the native build typechecks it strictly, so a runtime error below may be an uncaught type error"
+  | hasInterpEngine engines =
+    "`medaka test` runs it untyped and a runtime error below may be an uncaught type error"
+  | otherwise =
+    "the native build typechecks it strictly and reports a type error below as a build error"
+
+hasNativeEngine : List Engine -> Bool
+hasNativeEngine [] = False
+hasNativeEngine (EngNative :: _) = True
+hasNativeEngine (_ :: rest) = hasNativeEngine rest
 
 -- Which disjunct of the exemption predicate fired.  Both are reported when both
 -- hold: the two are independent reasons and a reader debugging one should not be
@@ -5400,7 +5418,7 @@ testFilesReport _ _ acc = acc
 (DTypeSig false "besideRuntime" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Bool")))))
 (DFunDef false "besideRuntime" ((PVar "runtimeP") (PVar "coreP")) (EBinOp "&&" (EBinOp "==" (EApp (EVar "baseOf") (EVar "coreP")) (ELit (LString "core.mdk"))) (EBinOp "==" (EApp (EVar "canonicalizePath") (EApp (EVar "dirOf") (EVar "coreP"))) (EApp (EVar "canonicalizePath") (EApp (EVar "dirOf") (EVar "runtimeP"))))))
 (DTypeSig false "runTestUnderProfile" (TyFun (TyApp (TyCon "List") (TyCon "Engine")) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyEffect ("IO") None (TyCon "Bool")))))))))
-(DFunDef false "runTestUnderProfile" ((PVar "engines") (PVar "runtimeP") (PVar "target") (PVar "roots") (PVar "cases") (PVar "filterOpt")) (EMatch (EApp (EVar "readPreludeSources") (EApp (EVar "dirOf") (EVar "runtimeP"))) (arm (PCon "Err" (PVar "e")) () (EBlock (DoExpr (EApp (EVar "ePutStrLn") (EVar "e"))) (DoExpr (EVar "False")))) (arm (PCon "Ok" (PVar "prelude")) () (EMatch (EApp (EVar "readSource") (EVar "target")) (arm (PCon "Err" (PVar "e")) () (EBlock (DoExpr (EApp (EVar "ePutStrLn") (EVar "e"))) (DoExpr (EVar "False")))) (arm (PCon "Ok" (PVar "tsrc")) () (EMatch (EApp (EVar "parseTargetResult") (EVar "tsrc")) (arm (PCon "Err" (PVar "e")) () (EBlock (DoExpr (EApp (EVar "ePutStrLn") (EApp (EApp (EApp (EVar "ppDiagCliSrc") (EVar "tsrc")) (EVar "target")) (EApp (EApp (EVar "parseErrDiag") (EVar "target")) (EVar "e"))))) (DoExpr (EVar "False")))) (arm (PCon "Ok" PWild) () (EBlock (DoLet false false (PVar "userDecls") (EApp (EVar "targetDesugared") (EVar "tsrc"))) (DoLet false false (PVar "exempt") (EApp (EApp (EApp (EVar "typecheckExempt") (EVar "target")) (EVar "userDecls")) (EVar "tsrc"))) (DoExpr (EApp (EApp (EApp (EVar "exemptNotice") (EVar "exempt")) (EVar "target")) (EVar "userDecls"))) (DoExpr (EMatch (EApp (EApp (EVar "pinIndexForTarget") (EVar "target")) (EVar "userDecls")) (arm (PCon "Err" (PVar "err")) () (EBlock (DoExpr (EApp (EVar "ePutStrLn") (EVar "err"))) (DoExpr (EVar "False")))) (arm (PCon "Ok" (PTuple (PVar "file") (PVar "index"))) () (EBlock (DoExpr (EApp (EApp (EVar "holdTestPrelude") (EVar "True")) (EVar "prelude"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "driveAll") (EVar "engines")) (EApp (EVar "desugaredPrelude") (EFieldAccess (EVar "prelude") "pnRuntimeSrc"))) (EApp (EVar "desugaredPrelude") (EFieldAccess (EVar "prelude") "pnCoreSrc"))) (EFieldAccess (EVar "prelude") "pnRuntimeSrc")) (EFieldAccess (EVar "prelude") "pnCoreSrc")) (EFieldAccess (EVar "prelude") "pnStdlibDir")) (EVar "target")) (EVar "tsrc")) (EVar "roots")) (EVar "cases")) (EVar "filterOpt")) (EVar "userDecls")) (EVar "exempt")) (EVar "file")) (EVar "index")))))))))))))))
+(DFunDef false "runTestUnderProfile" ((PVar "engines") (PVar "runtimeP") (PVar "target") (PVar "roots") (PVar "cases") (PVar "filterOpt")) (EMatch (EApp (EVar "readPreludeSources") (EApp (EVar "dirOf") (EVar "runtimeP"))) (arm (PCon "Err" (PVar "e")) () (EBlock (DoExpr (EApp (EVar "ePutStrLn") (EVar "e"))) (DoExpr (EVar "False")))) (arm (PCon "Ok" (PVar "prelude")) () (EMatch (EApp (EVar "readSource") (EVar "target")) (arm (PCon "Err" (PVar "e")) () (EBlock (DoExpr (EApp (EVar "ePutStrLn") (EVar "e"))) (DoExpr (EVar "False")))) (arm (PCon "Ok" (PVar "tsrc")) () (EMatch (EApp (EVar "parseTargetResult") (EVar "tsrc")) (arm (PCon "Err" (PVar "e")) () (EBlock (DoExpr (EApp (EVar "ePutStrLn") (EApp (EApp (EApp (EVar "ppDiagCliSrc") (EVar "tsrc")) (EVar "target")) (EApp (EApp (EVar "parseErrDiag") (EVar "target")) (EVar "e"))))) (DoExpr (EVar "False")))) (arm (PCon "Ok" PWild) () (EBlock (DoLet false false (PVar "userDecls") (EApp (EVar "targetDesugared") (EVar "tsrc"))) (DoLet false false (PVar "exempt") (EApp (EApp (EApp (EVar "typecheckExempt") (EVar "target")) (EVar "userDecls")) (EVar "tsrc"))) (DoExpr (EApp (EApp (EApp (EApp (EVar "exemptNotice") (EVar "engines")) (EVar "exempt")) (EVar "target")) (EVar "userDecls"))) (DoExpr (EMatch (EApp (EApp (EVar "pinIndexForTarget") (EVar "target")) (EVar "userDecls")) (arm (PCon "Err" (PVar "err")) () (EBlock (DoExpr (EApp (EVar "ePutStrLn") (EVar "err"))) (DoExpr (EVar "False")))) (arm (PCon "Ok" (PTuple (PVar "file") (PVar "index"))) () (EBlock (DoExpr (EApp (EApp (EVar "holdTestPrelude") (EVar "True")) (EVar "prelude"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "driveAll") (EVar "engines")) (EApp (EVar "desugaredPrelude") (EFieldAccess (EVar "prelude") "pnRuntimeSrc"))) (EApp (EVar "desugaredPrelude") (EFieldAccess (EVar "prelude") "pnCoreSrc"))) (EFieldAccess (EVar "prelude") "pnRuntimeSrc")) (EFieldAccess (EVar "prelude") "pnCoreSrc")) (EFieldAccess (EVar "prelude") "pnStdlibDir")) (EVar "target")) (EVar "tsrc")) (EVar "roots")) (EVar "cases")) (EVar "filterOpt")) (EVar "userDecls")) (EVar "exempt")) (EVar "file")) (EVar "index")))))))))))))))
 (DTypeSig false "holdTestPrelude" (TyFun (TyCon "Bool") (TyFun (TyCon "PreludeInputs") (TyEffect ("IO") None (TyCon "Unit")))))
 (DFunDef false "holdTestPrelude" ((PVar "report") (PVar "inputs")) (EBlock (DoLet false false PWild (EApp (EVar "loadPreludeInterface") (EVar "inputs"))) (DoLet false false (PVar "first") (EApp (EVar "not") (EApp (EVar "treesLoaded") (ELit LUnit)))) (DoLet false false (PVar "verdict") (EApp (EVar "loadPreludeElab") (EVar "inputs"))) (DoExpr (EIf (EBinOp "&&" (EVar "report") (EVar "first")) (EBlock (DoExpr (EApp (EVar "reportTestTrees") (EVar "verdict"))) (DoExpr (EApp (EVar "reportTestLine") (EApp (EApp (EVar "staleLine") (EVar "DeclsFile")) (EApp (EVar "preludeDeclsVerdict") (EVar "inputs")))))) (ELit LUnit)))))
 (DTypeSig false "reportTestTrees" (TyFun (TyCon "FileVerdict") (TyEffect ("IO") None (TyCon "Unit"))))
@@ -5421,9 +5439,9 @@ testFilesReport _ _ acc = acc
 (DFunDef false "underProjectTestDir" ((PVar "target")) (EBlock (DoLet false false (PVar "d") (EApp (EVar "dirOf") (EVar "target"))) (DoExpr (EIf (EBinOp "==" (EApp (EVar "baseOf") (EVar "d")) (ELit (LString "test"))) (EApp (EVar "isSome") (EApp (EVar "findProjectRoot") (EVar "d"))) (EVar "False")))))
 (DTypeSig false "underMedakaRepoTestDir" (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Bool"))))
 (DFunDef false "underMedakaRepoTestDir" ((PVar "target")) (EBlock (DoLet false false (PVar "d") (EApp (EVar "dirOf") (EVar "target"))) (DoExpr (EBinOp "&&" (EBinOp "==" (EApp (EVar "baseOf") (EVar "d")) (ELit (LString "test"))) (EApp (EVar "fileExists") (EApp (EApp (EVar "joinPath") (EApp (EVar "dirOf") (EVar "d"))) (ELit (LString "compiler/medaka.toml"))))))))
-(DTypeSig false "exemptNotice" (TyFun (TyCon "Bool") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyEffect ("IO") None (TyCon "Unit"))))))
-(DFunDef false "exemptNotice" ((PCon "False") PWild PWild) (ELit LUnit))
-(DFunDef false "exemptNotice" ((PCon "True") (PVar "target") (PVar "userDecls")) (EApp (EVar "ePutStrLn") (EApp (EApp (EVar "typecheckSkipNotice") (EVar "target")) (EVar "userDecls"))))
+(DTypeSig false "exemptNotice" (TyFun (TyApp (TyCon "List") (TyCon "Engine")) (TyFun (TyCon "Bool") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyEffect ("IO") None (TyCon "Unit")))))))
+(DFunDef false "exemptNotice" (PWild (PCon "False") PWild PWild) (ELit LUnit))
+(DFunDef false "exemptNotice" ((PVar "engines") (PCon "True") (PVar "target") (PVar "userDecls")) (EApp (EVar "ePutStrLn") (EApp (EApp (EApp (EVar "typecheckSkipNotice") (EVar "engines")) (EVar "target")) (EVar "userDecls"))))
 (DData Public "TestReportError" () ((variant "TestSetupError" (ConPos (TyCon "String"))) (variant "TestDiagnosticError" (ConPos (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Diag"))))))) ())
 (DTypeSig false "renderTestReportError" (TyFun (TyCon "TestReportError") (TyCon "String")))
 (DFunDef false "renderTestReportError" ((PCon "TestSetupError" (PVar "text"))) (EVar "text"))
@@ -5456,8 +5474,14 @@ testFilesReport _ _ acc = acc
 (DFunDef false "renderFileErrors" ((PTuple (PVar "path") (PVar "src") (PVar "diags"))) (EApp (EApp (EVar "map") (EApp (EApp (EVar "ppDiagCliLines") (EApp (EVar "srcLinesArr") (EVar "src"))) (EVar "path"))) (EApp (EApp (EVar "filter") (EVar "diagIsError")) (EVar "diags"))))
 (DTypeSig false "typecheckGateFail" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
 (DFunDef false "typecheckGateFail" ((PVar "target") (PVar "errText")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "type error in ")) (EApp (EVar "$core.display") (EVar "target"))) (ELit (LString "; `medaka test` requires it to `medaka check` first:\n"))) (EApp (EVar "$core.display") (EVar "errText"))) (ELit (LString ""))))
-(DTypeSig false "typecheckSkipNotice" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "String"))))
-(DFunDef false "typecheckSkipNotice" ((PVar "target") (PVar "userDecls")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "note: typechecking was skipped for ")) (EApp (EVar "$core.display") (EVar "target"))) (ELit (LString ": it declares "))) (EApp (EVar "$core.display") (EApp (EVar "skipReasonDecls") (EVar "userDecls")))) (ELit (LString " and no doctests, so `medaka test` runs it untyped and a runtime error below may be an uncaught type error; to type-check it, run `medaka check "))) (EApp (EVar "$core.display") (EVar "target"))) (ELit (LString "`"))))
+(DTypeSig false "typecheckSkipNotice" (TyFun (TyApp (TyCon "List") (TyCon "Engine")) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "String")))))
+(DFunDef false "typecheckSkipNotice" ((PVar "engines") (PVar "target") (PVar "userDecls")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "note: typechecking was skipped for ")) (EApp (EVar "$core.display") (EVar "target"))) (ELit (LString ": it declares "))) (EApp (EVar "$core.display") (EApp (EVar "skipReasonDecls") (EVar "userDecls")))) (ELit (LString " and no doctests, so "))) (EApp (EVar "$core.display") (EApp (EVar "skipEngineClause") (EVar "engines")))) (ELit (LString "; to type-check it, run `medaka check "))) (EApp (EVar "$core.display") (EVar "target"))) (ELit (LString "`"))))
+(DTypeSig false "skipEngineClause" (TyFun (TyApp (TyCon "List") (TyCon "Engine")) (TyCon "String")))
+(DFunDef false "skipEngineClause" ((PVar "engines")) (EIf (EBinOp "&&" (EApp (EVar "hasInterpEngine") (EVar "engines")) (EApp (EVar "hasNativeEngine") (EVar "engines"))) (ELit (LString "`medaka test` runs it untyped under `--engines eval`, and the native build typechecks it strictly, so a runtime error below may be an uncaught type error")) (EIf (EApp (EVar "hasInterpEngine") (EVar "engines")) (ELit (LString "`medaka test` runs it untyped and a runtime error below may be an uncaught type error")) (EIf (EVar "otherwise") (ELit (LString "the native build typechecks it strictly and reports a type error below as a build error")) (EApp (EVar "__fallthrough__") (ELit LUnit))))))
+(DTypeSig false "hasNativeEngine" (TyFun (TyApp (TyCon "List") (TyCon "Engine")) (TyCon "Bool")))
+(DFunDef false "hasNativeEngine" ((PList)) (EVar "False"))
+(DFunDef false "hasNativeEngine" ((PCons (PCon "EngNative") PWild)) (EVar "True"))
+(DFunDef false "hasNativeEngine" ((PCons PWild (PVar "rest"))) (EApp (EVar "hasNativeEngine") (EVar "rest")))
 (DTypeSig false "skipReasonDecls" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "String")))
 (DFunDef false "skipReasonDecls" ((PVar "userDecls")) (EIf (EBinOp "&&" (EApp (EVar "hasTests") (EVar "userDecls")) (EApp (EVar "hasProps") (EVar "userDecls"))) (ELit (LString "`test \"…\"` and `prop \"…\"` decls")) (EIf (EApp (EVar "hasTests") (EVar "userDecls")) (ELit (LString "`test \"…\"` decls")) (EIf (EVar "otherwise") (ELit (LString "`prop \"…\"` decls")) (EApp (EVar "__fallthrough__") (ELit LUnit))))))
 (DTypeSig true "filterMatchedNothing" (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "Bool")))))
@@ -6114,7 +6138,7 @@ testFilesReport _ _ acc = acc
 (DTypeSig false "besideRuntime" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Bool")))))
 (DFunDef false "besideRuntime" ((PVar "runtimeP") (PVar "coreP")) (EBinOp "&&" (EBinOp "==" (EApp (EVar "baseOf") (EVar "coreP")) (ELit (LString "core.mdk"))) (EBinOp "==" (EApp (EVar "canonicalizePath") (EApp (EVar "dirOf") (EVar "coreP"))) (EApp (EVar "canonicalizePath") (EApp (EVar "dirOf") (EVar "runtimeP"))))))
 (DTypeSig false "runTestUnderProfile" (TyFun (TyApp (TyCon "List") (TyCon "Engine")) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyEffect ("IO") None (TyCon "Bool")))))))))
-(DFunDef false "runTestUnderProfile" ((PVar "engines") (PVar "runtimeP") (PVar "target") (PVar "roots") (PVar "cases") (PVar "filterOpt")) (EMatch (EApp (EVar "readPreludeSources") (EApp (EVar "dirOf") (EVar "runtimeP"))) (arm (PCon "Err" (PVar "e")) () (EBlock (DoExpr (EApp (EVar "ePutStrLn") (EVar "e"))) (DoExpr (EVar "False")))) (arm (PCon "Ok" (PVar "prelude")) () (EMatch (EApp (EVar "readSource") (EVar "target")) (arm (PCon "Err" (PVar "e")) () (EBlock (DoExpr (EApp (EVar "ePutStrLn") (EVar "e"))) (DoExpr (EVar "False")))) (arm (PCon "Ok" (PVar "tsrc")) () (EMatch (EApp (EVar "parseTargetResult") (EVar "tsrc")) (arm (PCon "Err" (PVar "e")) () (EBlock (DoExpr (EApp (EVar "ePutStrLn") (EApp (EApp (EApp (EVar "ppDiagCliSrc") (EVar "tsrc")) (EVar "target")) (EApp (EApp (EVar "parseErrDiag") (EVar "target")) (EVar "e"))))) (DoExpr (EVar "False")))) (arm (PCon "Ok" PWild) () (EBlock (DoLet false false (PVar "userDecls") (EApp (EVar "targetDesugared") (EVar "tsrc"))) (DoLet false false (PVar "exempt") (EApp (EApp (EApp (EVar "typecheckExempt") (EVar "target")) (EVar "userDecls")) (EVar "tsrc"))) (DoExpr (EApp (EApp (EApp (EVar "exemptNotice") (EVar "exempt")) (EVar "target")) (EVar "userDecls"))) (DoExpr (EMatch (EApp (EApp (EVar "pinIndexForTarget") (EVar "target")) (EVar "userDecls")) (arm (PCon "Err" (PVar "err")) () (EBlock (DoExpr (EApp (EVar "ePutStrLn") (EVar "err"))) (DoExpr (EVar "False")))) (arm (PCon "Ok" (PTuple (PVar "file") (PVar "index"))) () (EBlock (DoExpr (EApp (EApp (EVar "holdTestPrelude") (EVar "True")) (EVar "prelude"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "driveAll") (EVar "engines")) (EApp (EVar "desugaredPrelude") (EFieldAccess (EVar "prelude") "pnRuntimeSrc"))) (EApp (EVar "desugaredPrelude") (EFieldAccess (EVar "prelude") "pnCoreSrc"))) (EFieldAccess (EVar "prelude") "pnRuntimeSrc")) (EFieldAccess (EVar "prelude") "pnCoreSrc")) (EFieldAccess (EVar "prelude") "pnStdlibDir")) (EVar "target")) (EVar "tsrc")) (EVar "roots")) (EVar "cases")) (EVar "filterOpt")) (EVar "userDecls")) (EVar "exempt")) (EVar "file")) (EMethodRef "index")))))))))))))))
+(DFunDef false "runTestUnderProfile" ((PVar "engines") (PVar "runtimeP") (PVar "target") (PVar "roots") (PVar "cases") (PVar "filterOpt")) (EMatch (EApp (EVar "readPreludeSources") (EApp (EVar "dirOf") (EVar "runtimeP"))) (arm (PCon "Err" (PVar "e")) () (EBlock (DoExpr (EApp (EVar "ePutStrLn") (EVar "e"))) (DoExpr (EVar "False")))) (arm (PCon "Ok" (PVar "prelude")) () (EMatch (EApp (EVar "readSource") (EVar "target")) (arm (PCon "Err" (PVar "e")) () (EBlock (DoExpr (EApp (EVar "ePutStrLn") (EVar "e"))) (DoExpr (EVar "False")))) (arm (PCon "Ok" (PVar "tsrc")) () (EMatch (EApp (EVar "parseTargetResult") (EVar "tsrc")) (arm (PCon "Err" (PVar "e")) () (EBlock (DoExpr (EApp (EVar "ePutStrLn") (EApp (EApp (EApp (EVar "ppDiagCliSrc") (EVar "tsrc")) (EVar "target")) (EApp (EApp (EVar "parseErrDiag") (EVar "target")) (EVar "e"))))) (DoExpr (EVar "False")))) (arm (PCon "Ok" PWild) () (EBlock (DoLet false false (PVar "userDecls") (EApp (EVar "targetDesugared") (EVar "tsrc"))) (DoLet false false (PVar "exempt") (EApp (EApp (EApp (EVar "typecheckExempt") (EVar "target")) (EVar "userDecls")) (EVar "tsrc"))) (DoExpr (EApp (EApp (EApp (EApp (EVar "exemptNotice") (EVar "engines")) (EVar "exempt")) (EVar "target")) (EVar "userDecls"))) (DoExpr (EMatch (EApp (EApp (EVar "pinIndexForTarget") (EVar "target")) (EVar "userDecls")) (arm (PCon "Err" (PVar "err")) () (EBlock (DoExpr (EApp (EVar "ePutStrLn") (EVar "err"))) (DoExpr (EVar "False")))) (arm (PCon "Ok" (PTuple (PVar "file") (PVar "index"))) () (EBlock (DoExpr (EApp (EApp (EVar "holdTestPrelude") (EVar "True")) (EVar "prelude"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "driveAll") (EVar "engines")) (EApp (EVar "desugaredPrelude") (EFieldAccess (EVar "prelude") "pnRuntimeSrc"))) (EApp (EVar "desugaredPrelude") (EFieldAccess (EVar "prelude") "pnCoreSrc"))) (EFieldAccess (EVar "prelude") "pnRuntimeSrc")) (EFieldAccess (EVar "prelude") "pnCoreSrc")) (EFieldAccess (EVar "prelude") "pnStdlibDir")) (EVar "target")) (EVar "tsrc")) (EVar "roots")) (EVar "cases")) (EVar "filterOpt")) (EVar "userDecls")) (EVar "exempt")) (EVar "file")) (EMethodRef "index")))))))))))))))
 (DTypeSig false "holdTestPrelude" (TyFun (TyCon "Bool") (TyFun (TyCon "PreludeInputs") (TyEffect ("IO") None (TyCon "Unit")))))
 (DFunDef false "holdTestPrelude" ((PVar "report") (PVar "inputs")) (EBlock (DoLet false false PWild (EApp (EVar "loadPreludeInterface") (EVar "inputs"))) (DoLet false false (PVar "first") (EApp (EVar "not") (EApp (EVar "treesLoaded") (ELit LUnit)))) (DoLet false false (PVar "verdict") (EApp (EVar "loadPreludeElab") (EVar "inputs"))) (DoExpr (EIf (EBinOp "&&" (EVar "report") (EVar "first")) (EBlock (DoExpr (EApp (EVar "reportTestTrees") (EVar "verdict"))) (DoExpr (EApp (EVar "reportTestLine") (EApp (EApp (EVar "staleLine") (EVar "DeclsFile")) (EApp (EVar "preludeDeclsVerdict") (EVar "inputs")))))) (ELit LUnit)))))
 (DTypeSig false "reportTestTrees" (TyFun (TyCon "FileVerdict") (TyEffect ("IO") None (TyCon "Unit"))))
@@ -6135,9 +6159,9 @@ testFilesReport _ _ acc = acc
 (DFunDef false "underProjectTestDir" ((PVar "target")) (EBlock (DoLet false false (PVar "d") (EApp (EVar "dirOf") (EVar "target"))) (DoExpr (EIf (EBinOp "==" (EApp (EVar "baseOf") (EVar "d")) (ELit (LString "test"))) (EApp (EVar "isSome") (EApp (EVar "findProjectRoot") (EVar "d"))) (EVar "False")))))
 (DTypeSig false "underMedakaRepoTestDir" (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Bool"))))
 (DFunDef false "underMedakaRepoTestDir" ((PVar "target")) (EBlock (DoLet false false (PVar "d") (EApp (EVar "dirOf") (EVar "target"))) (DoExpr (EBinOp "&&" (EBinOp "==" (EApp (EVar "baseOf") (EVar "d")) (ELit (LString "test"))) (EApp (EVar "fileExists") (EApp (EApp (EVar "joinPath") (EApp (EVar "dirOf") (EVar "d"))) (ELit (LString "compiler/medaka.toml"))))))))
-(DTypeSig false "exemptNotice" (TyFun (TyCon "Bool") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyEffect ("IO") None (TyCon "Unit"))))))
-(DFunDef false "exemptNotice" ((PCon "False") PWild PWild) (ELit LUnit))
-(DFunDef false "exemptNotice" ((PCon "True") (PVar "target") (PVar "userDecls")) (EApp (EVar "ePutStrLn") (EApp (EApp (EVar "typecheckSkipNotice") (EVar "target")) (EVar "userDecls"))))
+(DTypeSig false "exemptNotice" (TyFun (TyApp (TyCon "List") (TyCon "Engine")) (TyFun (TyCon "Bool") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyEffect ("IO") None (TyCon "Unit")))))))
+(DFunDef false "exemptNotice" (PWild (PCon "False") PWild PWild) (ELit LUnit))
+(DFunDef false "exemptNotice" ((PVar "engines") (PCon "True") (PVar "target") (PVar "userDecls")) (EApp (EVar "ePutStrLn") (EApp (EApp (EApp (EVar "typecheckSkipNotice") (EVar "engines")) (EVar "target")) (EVar "userDecls"))))
 (DData Public "TestReportError" () ((variant "TestSetupError" (ConPos (TyCon "String"))) (variant "TestDiagnosticError" (ConPos (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Diag"))))))) ())
 (DTypeSig false "renderTestReportError" (TyFun (TyCon "TestReportError") (TyCon "String")))
 (DFunDef false "renderTestReportError" ((PCon "TestSetupError" (PVar "text"))) (EVar "text"))
@@ -6170,8 +6194,14 @@ testFilesReport _ _ acc = acc
 (DFunDef false "renderFileErrors" ((PTuple (PVar "path") (PVar "src") (PVar "diags"))) (EApp (EApp (EMethodRef "map") (EApp (EApp (EVar "ppDiagCliLines") (EApp (EVar "srcLinesArr") (EVar "src"))) (EVar "path"))) (EApp (EApp (EMethodRef "filter") (EVar "diagIsError")) (EVar "diags"))))
 (DTypeSig false "typecheckGateFail" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
 (DFunDef false "typecheckGateFail" ((PVar "target") (PVar "errText")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "type error in ")) (EApp (EVar "$core.display") (EVar "target"))) (ELit (LString "; `medaka test` requires it to `medaka check` first:\n"))) (EApp (EVar "$core.display") (EVar "errText"))) (ELit (LString ""))))
-(DTypeSig false "typecheckSkipNotice" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "String"))))
-(DFunDef false "typecheckSkipNotice" ((PVar "target") (PVar "userDecls")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "note: typechecking was skipped for ")) (EApp (EVar "$core.display") (EVar "target"))) (ELit (LString ": it declares "))) (EApp (EVar "$core.display") (EApp (EVar "skipReasonDecls") (EVar "userDecls")))) (ELit (LString " and no doctests, so `medaka test` runs it untyped and a runtime error below may be an uncaught type error; to type-check it, run `medaka check "))) (EApp (EVar "$core.display") (EVar "target"))) (ELit (LString "`"))))
+(DTypeSig false "typecheckSkipNotice" (TyFun (TyApp (TyCon "List") (TyCon "Engine")) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "String")))))
+(DFunDef false "typecheckSkipNotice" ((PVar "engines") (PVar "target") (PVar "userDecls")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "note: typechecking was skipped for ")) (EApp (EVar "$core.display") (EVar "target"))) (ELit (LString ": it declares "))) (EApp (EVar "$core.display") (EApp (EVar "skipReasonDecls") (EVar "userDecls")))) (ELit (LString " and no doctests, so "))) (EApp (EVar "$core.display") (EApp (EVar "skipEngineClause") (EVar "engines")))) (ELit (LString "; to type-check it, run `medaka check "))) (EApp (EVar "$core.display") (EVar "target"))) (ELit (LString "`"))))
+(DTypeSig false "skipEngineClause" (TyFun (TyApp (TyCon "List") (TyCon "Engine")) (TyCon "String")))
+(DFunDef false "skipEngineClause" ((PVar "engines")) (EIf (EBinOp "&&" (EApp (EVar "hasInterpEngine") (EVar "engines")) (EApp (EVar "hasNativeEngine") (EVar "engines"))) (ELit (LString "`medaka test` runs it untyped under `--engines eval`, and the native build typechecks it strictly, so a runtime error below may be an uncaught type error")) (EIf (EApp (EVar "hasInterpEngine") (EVar "engines")) (ELit (LString "`medaka test` runs it untyped and a runtime error below may be an uncaught type error")) (EIf (EVar "otherwise") (ELit (LString "the native build typechecks it strictly and reports a type error below as a build error")) (EApp (EVar "__fallthrough__") (ELit LUnit))))))
+(DTypeSig false "hasNativeEngine" (TyFun (TyApp (TyCon "List") (TyCon "Engine")) (TyCon "Bool")))
+(DFunDef false "hasNativeEngine" ((PList)) (EVar "False"))
+(DFunDef false "hasNativeEngine" ((PCons (PCon "EngNative") PWild)) (EVar "True"))
+(DFunDef false "hasNativeEngine" ((PCons PWild (PVar "rest"))) (EApp (EVar "hasNativeEngine") (EVar "rest")))
 (DTypeSig false "skipReasonDecls" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "String")))
 (DFunDef false "skipReasonDecls" ((PVar "userDecls")) (EIf (EBinOp "&&" (EApp (EVar "hasTests") (EVar "userDecls")) (EApp (EVar "hasProps") (EVar "userDecls"))) (ELit (LString "`test \"…\"` and `prop \"…\"` decls")) (EIf (EApp (EVar "hasTests") (EVar "userDecls")) (ELit (LString "`test \"…\"` decls")) (EIf (EVar "otherwise") (ELit (LString "`prop \"…\"` decls")) (EApp (EVar "__fallthrough__") (ELit LUnit))))))
 (DTypeSig true "filterMatchedNothing" (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "Bool")))))
