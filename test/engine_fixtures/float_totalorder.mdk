@@ -9,7 +9,7 @@
 -- PRELUDE-FREE probe gate (diff_compiler_llvm_typed{,_ir}, prelude_obj, …) that
 -- drives a bare probe over runtime.mdk only and would REDDEN on a prelude-bearing
 -- file.  So the wasm arm of Float totalOrder had no home in which to be pinned.
--- This corpus is that home: it is wired into diff_compiler_engines.sh's CORPUS
+-- This corpus is that home: it is wired into lib_engines_differential.sh's CORPUS
 -- union and consumed by NOTHING prelude-free.  See #530 / #711.
 --
 -- ⚠️  PLATFORM-INDEPENDENT BY CONSTRUCTION.  A hardware NaN's SIGN BIT is

@@ -2,7 +2,7 @@
 #
 # WHY THIS EXISTS
 #   compiler/backend/extern_catalog_gate_test.mdk proves each extern EXISTS on each engine.
-#   diff_compiler_engines.sh proves the three engines AGREE on the sampled corpus.
+#   lib_engines_differential.sh proves the three engines AGREE on the sampled corpus.
 #   Neither asks whether the engines agree at an extern's EDGE DOMAIN — the input
 #   region where a partial function returns None / NaN / +-inf / saturates / traps.
 #   floatToInt out of range was a three-way divergence (eval 0, native an ASLR
@@ -34,7 +34,7 @@
 #            each key: the fixture .mdk exists, a matching .pin exists, and the
 #            fixture SOURCE names this extern (so the row cannot point at an
 #            unrelated cell).  The cross-engine value comparison itself is done by
-#            diff_compiler_engines.sh, which auto-discovers the fixture.
+#            lib_engines_differential.sh, which auto-discovers the fixture.
 #
 #   PENDING  #<issue>  <reason>
 #            Partial / edge-heavy domain whose boundary is NOT yet pinned.  A

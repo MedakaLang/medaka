@@ -244,7 +244,7 @@ fi
 #                           e.g. a Unit-typed `main`, STAGE2-DESIGN.md 2.4a-9 (ff) —
 #                           is reported, never silently written)
 #   llvm_emit_modules_main — diff_compiler_llvm_modules.sh
-#   eval_autoprint_main   — diff_compiler_engines.sh    (the INTERPRETER arm of the
+#   eval_autoprint_main   — lib_engines_differential.sh    (the INTERPRETER arm of the
 #                           3-engine differential: `medaka run`'s exact eval path plus
 #                           driver/main_autoprint's value-main wrap, so eval honours the
 #                           same auto-print contract `medaka build` and wasm_emit do)

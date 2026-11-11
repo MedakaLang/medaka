@@ -1,10 +1,10 @@
-# test/engine_value_pins/ — absolute value pins for `diff_compiler_engines.sh`
+# test/engine_value_pins/ — absolute value pins for `lib_engines_differential.sh`
 
 **Status:** ACTIVE
 
 ## Why this exists (issue #86)
 
-`diff_compiler_engines.sh` only asserts that eval == native == wasm — that the
+`lib_engines_differential.sh` only asserts that eval == native == wasm — that the
 three engines *agree*. A bug where all three engines agree and are all wrong
 is invisible to a pure differential gate by construction. This is not
 theoretical: issue #50 was exactly this shape (a user's own function silently
@@ -21,7 +21,7 @@ merely equal each other.
 
 One file per pinned fixture: `test/engine_value_pins/<corpus>/<name>.pin`,
 where `<corpus>/<name>` is exactly the gate's own key namespace (`llvm/`,
-`llvmT/`, `wasm/`, `wasmT/` — see `diff_compiler_engines.sh`'s `--one` worker,
+`llvmT/`, `wasm/`, `wasmT/` — see `lib_engines_differential.sh`'s `--one` worker,
 the `case "$f" in ... key=...` block). The corpus prefix is load-bearing there
 for the same reason it's load-bearing here: 18 basenames collide across the
 four corpora as *different* fixtures.

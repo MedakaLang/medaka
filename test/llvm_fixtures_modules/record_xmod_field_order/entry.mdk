@@ -23,7 +23,7 @@
 -- `compiler/eval/eval.mdk`), so it is structurally immune to the layout question
 -- and printed the correct answer throughout the whole life of the bug.  What this
 -- cell grades is the EXECUTED NATIVE (and WasmGC) BINARY, via
--- `diff_compiler_engines.sh`'s module arm.
+-- `lib_engines_differential.sh`'s module arm.
 --
 -- Counterfactual, measured rather than reasoned: with `compiler/types/typecheck.mdk`
 -- restored to `c5fda728` and nothing else changed, on a binary cold-built from that

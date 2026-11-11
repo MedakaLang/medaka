@@ -10,7 +10,7 @@
 -- keyed purely on module placement. See test/eval_typed_modules_fixtures/
 -- default_method_numlit_crossmodule/ for the real-prelude twin of this
 -- fixture; this one runs the same shape through the eval/native/wasm
--- three-engine differential (test/diff_compiler_engines.sh) and native-only
+-- three-engine differential (test/lib_engines_differential.sh) and native-only
 -- emit gates (diff_compiler_llvm_modules.sh, selfcompile_emit.sh), which is
 -- why it stays prelude-free (putStrLn/intToString, not println).
 --
