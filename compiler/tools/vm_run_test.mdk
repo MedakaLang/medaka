@@ -355,3 +355,15 @@ test "VM CLI compares concrete runtime call results directly" = expectAll [
   runCase "main = stringLength (intToString 42) == 2" ["True\n"],
   runCase "main = sqrt 4.0 == 2.0" ["True\n"],
 ]
+
+test "VM CLI supports debug formatting and scalar hashing" = expectAll [
+  runCase "main = debugStringLit \"fish\"" ["\"fish\"\n"],
+  runCase "main = debugCharLit '🐟'" ["'🐟'\n"],
+  runCase "main = (hashBool False, hashBool True)" ["(0, 1)\n"],
+  runCase "main = hashFloat (-0.0) == hashFloat 0.0" ["True\n"],
+  runCase "main = hashChar 'A' == hashInt 65" ["True\n"],
+  runCase "main = hashString \"fish\" == hashString (\"fi\" ++ \"sh\")" [
+    "True\n",
+  ],
+  runCase "main = stringLength (hashStringHex \"fish\")" ["16\n"],
+]
