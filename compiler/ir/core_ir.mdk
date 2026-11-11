@@ -588,7 +588,9 @@ unwrapStatic e = e
 
 -- An Int in [-i31Bound, i31Bound) is an unboxed Wasm i31 immediate; one
 -- outside it boxes.  The Wasm backend's literal emission and the static-data
--- marker both depend on this range, so they must agree on it.
+-- marker both depend on this range, so they must agree on it.  The marker
+-- takes the open interval (-i31Bound, i31Bound): one value narrower, which is
+-- conservative.
 export
 i31Bound : Int
 i31Bound = 1073741824
