@@ -259,6 +259,7 @@ inlang-ir-core-opt-unfold-test:
 	./medaka test compiler/ir/core_opt_simplify_test.mdk
 	./medaka test compiler/ir/core_opt_inline_test.mdk
 	./medaka test compiler/ir/core_opt_lift_test.mdk
+	./medaka test compiler/ir/core_opt_static_test.mdk
 	./medaka test compiler/ir/core_opt_devirt_test.mdk
 	./medaka test compiler/ir/core_specialize_test.mdk
 

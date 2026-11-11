@@ -221,7 +221,7 @@ next:
     }
     if (transfer.kind != MDK_VM_NATIVE_TRANSFER ||
         (transfer.arguments && mdk_vm_budget_borrows(transfer.arguments)) ||
-        (transfer.count ? !mdk_vm_cell((mdk_vm_word)(uintptr_t)transfer.arguments, transfer.count)
+        (transfer.count ? !mdk_vm_heap_cell((mdk_vm_word)(uintptr_t)transfer.arguments, transfer.count)
                         : transfer.arguments != NULL)) {
       reason = "invalid native VM transfer"; goto failed;
     }
@@ -372,7 +372,7 @@ new_cell:
   goto push;
 get_cell:
   {
-    mdk_vm_word *cell = mdk_vm_cell(pop(&stack), 2);
+    mdk_vm_word *cell = mdk_vm_heap_cell(pop(&stack), 2);
     if (!cell || cell[0] != MDK_REF_TAG) { reason = "invalid reference cell"; goto failed; }
     value = cell[1];
   }
@@ -380,7 +380,7 @@ get_cell:
 set_cell:
   {
     size_t base = stack.word_count - 2;
-    mdk_vm_word *cell = mdk_vm_cell(stack.words[base], 2);
+    mdk_vm_word *cell = mdk_vm_heap_cell(stack.words[base], 2);
     if (!cell || cell[0] != MDK_REF_TAG) { reason = "invalid reference cell"; goto failed; }
     cell[1] = stack.words[base + 1];
     if (!mdk_vm_stack_resize(&stack, base)) goto failed;

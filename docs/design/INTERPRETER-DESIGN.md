@@ -430,6 +430,13 @@ Native stdlib package assembly remains outstanding, and ordinary native user
 closures are still refused by VM dynamic calls. This is not the complete
 proper-tail-call guarantee (#4789).
 
+Native objects built for VM interoperation register compiler-described static
+cells at process startup. VM immutable reads accept their exact bases and checked
+storage bounds; mutable cells and private VM metadata require managed heap
+storage. Registered code and data remain live until process exit. Ordinary native
+emission leaves registration disabled so unused constants and functions remain
+eligible for dead-code removal.
+
 ### 3.4 Dictionaries, globals and types across the boundary
 
 Three ABI facts are per-program today and must become per-package for interpreted code

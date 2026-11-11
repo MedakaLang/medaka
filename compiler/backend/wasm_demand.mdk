@@ -335,6 +335,7 @@ dExpr sc acc (CLetGroup binds b) =
   let inner = { sc | locals = omFromNames (map bindName binds) sc.locals }
   dExpr inner (walkEach (dBind inner) acc binds) b
 dExpr _ acc (CLit _ | CMethod _ _ | CDict _ _) = acc
+dExpr sc acc (CStatic e) = dExpr sc acc e
 
 -- an applied name: a local is a closure call, a `core__` function a call to it
 dAppHead : DemandScope -> DemandAcc -> CExpr -> DemandAcc
@@ -463,6 +464,7 @@ exprUsesStr facts (CRangeArray lo hi _) =
 -- A where-bound helper alone keeps a program in the legacy scalar mode
 -- (pinned by wasm_demand_test); evidence nodes hold no expressions.
 exprUsesStr _ (CLetGroup _ _ | CMethod _ _ | CDict _ _) = False
+exprUsesStr facts (CStatic e) = exprUsesStr facts e
 
 fieldUsesStr : OrdMap ExternDeclFact -> CField -> Bool
 fieldUsesStr facts (CField _ _ e) = exprUsesStr facts e
@@ -522,6 +524,7 @@ exprUsesClosures fnNames ctorArs locals0 app0 = go locals0 app0
     go locals (app@(CApp _ _ _)) = appUsesClosures fnNames ctorArs locals app
     go locals (CVar x _) = not (envHas x locals) && fnMemberIndexW fnNames x
     go _locals (CLit _) = False
+    go locals (CStatic e) = go locals e
     go locals (CBinPrim _ l r _ _) = go locals l || go locals r
     go locals (CUnOp _ x _) = go locals x
     go locals (CIf c t f) = go locals c || go locals t || go locals f
@@ -597,6 +600,7 @@ exprHasDecision (CIf c t f) =
 exprHasDecision (CLet _ _ a b) = exprHasDecision a || exprHasDecision b
 exprHasDecision (CBinPrim _ a b _ _) = exprHasDecision a || exprHasDecision b
 exprHasDecision (CUnOp _ a _) = exprHasDecision a
+exprHasDecision (CStatic a) = exprHasDecision a
 exprHasDecision (CApp f args _) =
   exprHasDecision f || anyList exprHasDecision args
 exprHasDecision (CBlock stmts) = anyList stmtHasDecision stmts
@@ -865,6 +869,7 @@ cexprStamp prog env (CLet _ pat _ b) = cexprStamp prog (envBindPat pat env) b
 cexprStamp prog env (CLetGroup binds b) =
   cexprStamp prog (envBindGroups binds env) b
 cexprStamp prog env (CBlock stmts) = blockStamp prog env stmts
+cexprStamp prog env (CStatic e) = cexprStamp prog env e
 cexprStamp prog env (CDecision _ arms _) = armsStamp prog env arms
 cexprStamp prog env (CMatch _ arms) = armsStamp prog env arms
 cexprStamp prog env (app@(CApp _ _ (CallSite mode _))) = match mode
@@ -955,6 +960,7 @@ isCmpOp op = contains op ["==", "/=", "<", ">", "<=", ">="]
 export
 appHead : CExpr -> CExpr
 appHead (CApp f _ _) = appHead f
+appHead (CStatic e) = appHead e
 appHead e = e
 
 public export data WasmDemandInputs = WasmDemandInputs {
@@ -1542,6 +1548,7 @@ hExpr ctx refMode str acc0 env0 ex0 = go acc0 env0 ex0
     go acc env (CVariantUpdate _ x fs) =
       fold (a (CField _ _ e) => go a env e) (go acc env x) fs
     go acc env (CUnOp _ x _) = go acc env x
+    go acc env (CStatic e) = go acc env e
     go acc _ (CLit _ | CMethod _ _ | CDict _ _) = acc
 
 externNeedsClosure : WasmTypeContext -> String -> Bool
@@ -2981,6 +2988,7 @@ exprHasFallthrough (CIf c t f) =
 exprHasFallthrough (CLet _ _ e1 e2) =
   exprHasFallthrough e1 || exprHasFallthrough e2
 exprHasFallthrough (CLetGroup _ body) = exprHasFallthrough body
+exprHasFallthrough (CStatic e) = exprHasFallthrough e
 exprHasFallthrough (CBlock stmts) = anyList stmtHasFallthrough stmts
 exprHasFallthrough (CDecision scrut arms _) =
   exprHasFallthrough scrut || anyList (a => exprHasFallthrough (armBody a)) arms

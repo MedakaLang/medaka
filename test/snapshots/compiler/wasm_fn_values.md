@@ -1,5 +1,5 @@
 # META
-source_lines=207
+source_lines=208
 stages=DESUGAR,MARK
 # SOURCE
 import frontend.ast.{Pat(..), Route(..), patBoundNames}
@@ -179,6 +179,7 @@ walkExpr scope acc (CRangeArray lo hi _) = walkExprs scope acc [lo, hi]
 walkExpr scope acc (CBlock stmts) = walkBlock scope acc stmts
 walkExpr _ acc (CMethod _ _) = acc
 walkExpr _ acc (CDict _ _) = acc
+walkExpr scope acc (CStatic e) = walkExpr scope acc e
 
 walkGuards : ValueScope ->
   OrdMap Unit ->
@@ -266,6 +267,7 @@ walkBlock scope acc ((CSLet _ pat expr) :: rest) =
 (DFunDef false "walkExpr" ((PVar "scope") (PVar "acc") (PCon "CBlock" (PVar "stmts"))) (EApp (EApp (EApp (EVar "walkBlock") (EVar "scope")) (EVar "acc")) (EVar "stmts")))
 (DFunDef false "walkExpr" (PWild (PVar "acc") (PCon "CMethod" PWild PWild)) (EVar "acc"))
 (DFunDef false "walkExpr" (PWild (PVar "acc") (PCon "CDict" PWild PWild)) (EVar "acc"))
+(DFunDef false "walkExpr" ((PVar "scope") (PVar "acc") (PCon "CStatic" (PVar "e"))) (EApp (EApp (EApp (EVar "walkExpr") (EVar "scope")) (EVar "acc")) (EVar "e")))
 (DTypeSig false "walkGuards" (TyFun (TyCon "ValueScope") (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyApp (TyCon "List") (TyCon "CGuard")) (TyTuple (TyCon "ValueScope") (TyApp (TyCon "OrdMap") (TyCon "Unit")))))))
 (DFunDef false "walkGuards" ((PVar "scope") (PVar "acc") (PList)) (ETuple (EVar "scope") (EVar "acc")))
 (DFunDef false "walkGuards" ((PVar "scope") (PVar "acc") (PCons (PCon "CGBool" (PVar "expr")) (PVar "rest"))) (EApp (EApp (EApp (EVar "walkGuards") (EVar "scope")) (EApp (EApp (EApp (EVar "walkExpr") (EVar "scope")) (EVar "acc")) (EVar "expr"))) (EVar "rest")))
@@ -335,6 +337,7 @@ walkBlock scope acc ((CSLet _ pat expr) :: rest) =
 (DFunDef false "walkExpr" ((PVar "scope") (PVar "acc") (PCon "CBlock" (PVar "stmts"))) (EApp (EApp (EApp (EVar "walkBlock") (EVar "scope")) (EVar "acc")) (EVar "stmts")))
 (DFunDef false "walkExpr" (PWild (PVar "acc") (PCon "CMethod" PWild PWild)) (EVar "acc"))
 (DFunDef false "walkExpr" (PWild (PVar "acc") (PCon "CDict" PWild PWild)) (EVar "acc"))
+(DFunDef false "walkExpr" ((PVar "scope") (PVar "acc") (PCon "CStatic" (PVar "e"))) (EApp (EApp (EApp (EVar "walkExpr") (EVar "scope")) (EVar "acc")) (EVar "e")))
 (DTypeSig false "walkGuards" (TyFun (TyCon "ValueScope") (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyApp (TyCon "List") (TyCon "CGuard")) (TyTuple (TyCon "ValueScope") (TyApp (TyCon "OrdMap") (TyCon "Unit")))))))
 (DFunDef false "walkGuards" ((PVar "scope") (PVar "acc") (PList)) (ETuple (EVar "scope") (EVar "acc")))
 (DFunDef false "walkGuards" ((PVar "scope") (PVar "acc") (PCons (PCon "CGBool" (PVar "expr")) (PVar "rest"))) (EApp (EApp (EApp (EVar "walkGuards") (EVar "scope")) (EApp (EApp (EApp (EVar "walkExpr") (EVar "scope")) (EVar "acc")) (EVar "expr"))) (EVar "rest")))

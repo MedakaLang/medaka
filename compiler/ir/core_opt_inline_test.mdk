@@ -1,4 +1,4 @@
-import test.{Expectation, expectAll, expectEqual, expectFalse, expectTrue}
+import test.{expectAll, expectEqual, expectFalse, expectTrue}
 import frontend.ast.{Addr(..), BinderId(..), Lit(..), Pat(..), noDeclLoc}
 import types.runtime_types.{
   BinderRow(..),
@@ -26,7 +26,7 @@ import ir.core_opt_unfold.{
   propagateLiteralGlobals,
   renameCapturingLocals,
 }
-import ir.core_opt_unfold_test.{expectCase, passCaseWith}
+import ir.core_opt_unfold_test.{expectCase, expectKept, passCaseWith}
 -- Sibling test module for `compiler/ir/core_opt_inline.mdk` ([P-TEST-SIBLING]).
 --
 -- `passCase` typechecks a source program, lowers it with the interpreter-safe
@@ -68,10 +68,6 @@ inlineThenSimplify : List String ->
   CProgram
 inlineThenSimplify noInline table prog =
   simplifyProgram table (inlineSmallCalls noInline table prog)
-
--- The pass is its own expected output when it leaves [before] alone.
-expectKept : String -> String -> (String, String, String, String) -> Expectation
-expectKept before out = expectCase before before out
 
 test "P1: a call of a function declared to return U32 is inlined" =
   expectCase

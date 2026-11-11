@@ -18,7 +18,7 @@ import types.symbol_origins as SO
 import backend.llvm_symbol_names as LN
 import support.symbol_encoding.{encodeComponent}
 import support.symbol_encoding.{encodePair}
-import ir.core_walk.{guardBinders, patBinders}
+import ir.core_walk.{fieldExpr, guardBinders, patBinders}
 import backend.trmc_analysis.{TrmcVerdicts, isTrmcFn, isTrmcImpl}
 -- Core IR -> textual LLVM IR, the native backend (STAGE2-DESIGN.md §2.4).  It
 -- emits text and shells out to clang; there is no llc/opt step and no C++
@@ -837,6 +837,7 @@ data Emit = Emit {
   -- (scope word + initializer text), so a cell is deduped only WITHIN the scope
   -- that minted it — see `constCellKey`.
   dictConstCache : Ref (List (String, String)),
+  staticCells : Option (Ref (List (String, Int))),
   -- String-literal cells already emitted, keyed by `constCellKey` (scope word +
   -- literal text) and mapping to the minted global's name — see `emitLit`.
   strLitCache : Ref (OrdMap String),
@@ -1721,8 +1722,36 @@ emitExpr e env (CDict name routes) = emitDictValue e env name routes
 emitExpr e env (CArray es) = emitArrayCreate e env es
 emitExpr e env (CRangeArray lo hi incl) = emitRangeArray e env lo hi incl
 emitExpr e env (CList es) = emitList e env es
+emitExpr e env (CStatic x) = emitStaticData e env x
 emitExpr e env (CRangeList lo hi incl) = emitRangeList e env lo hi incl
 emitExpr e _ other = gapE e ("unsupported Core IR node " ++ ctag other)
+
+-- A marked node is closed, immutable data: every cell becomes an `internal constant`
+-- global (deduped by `emitConstDictCell`) and the word is a constant expression, so
+-- nothing is allocated.  The layouts are those of `emitCtorAlloc`, `emitTuple`,
+-- `emitConstList` and `emitRecordCreate`.  Equal constants in one scope share a
+-- cell.  The globals carry no `unnamed_addr`, so the linker cannot merge cells
+-- across scopes.  The address-compare fallbacks in `mdk_value_eq` and its
+-- relatives are reachable only by values whose type was lost.
+emitStaticData : Emit -> OrdMap (String, LTy) -> CExpr -> (String, LTy)
+emitStaticData e env (CApp (CVar c _) args _) =
+  (emitConstDictCell e (cellTag e c) (staticWords e env args), LTCon)
+emitStaticData e env (CTuple es) =
+  (emitConstDictCell e (cellTag e "$tuple") (staticWords e env es), LTCon)
+emitStaticData e env (CList es) = emitConstList e (staticWords e env es)
+emitStaticData e env (CBinPrim "::" l r _ _) =
+  (emitConstDictCell e (cellTag e "Cons") (staticWords e env [l, r]), LTCon)
+emitStaticData e env (CRecord name fields) = (
+  emitConstDictCell
+    e
+    (cellTag e name)
+    (staticWords e env (map fieldExpr fields)),
+  LTCon,
+)
+emitStaticData e env leaf = emitExpr e env leaf
+
+staticWords : Emit -> OrdMap (String, LTy) -> List CExpr -> List String
+staticWords e env xs = map (x => fst (emitStaticData e env x)) xs
 
 -- a variable occurrence: a bare constructor name is a NULLARY ADT value
 -- → allocate its heap cell; a bare KNOWN top-level FUNCTION name used as a VALUE
@@ -1875,6 +1904,7 @@ emitLit e (LString s) =
       emitGlobal
         e
         "@\{gid} = private unnamed_addr constant \{ty} { i64 1, i64 \{intToString n}, i64 \{intToString cpc}, [\{intToString (n + 1)} x i8] c\"\{escBytes bytes}\\00\" }"
+      noteStaticCell e gid (3 + (n + 8) / 8)
       e.strLitCache := omInsert key gid !e.strLitCache
       ("ptrtoint (ptr @" ++ symRef e gid ++ " to i64)", LTStr)
 emitLit _ (LChar c) =
@@ -1892,6 +1922,7 @@ emitCell64Lit e prefix tag hi lo =
   emitGlobal
     e
     "@\{gid} = private unnamed_addr constant { i64, i64 } { i64 \{intToString tag}, i64 u0x\{u64HalvesHex hi lo} }"
+  noteStaticCell e gid 2
   "ptrtoint (ptr @" ++ symRef e gid ++ " to i64)"
 
 -- ── string literals + string externs ─────────
@@ -2070,7 +2101,7 @@ emitPlannedNative e env name args = match nativeCall name
         ReturnUnit =>
           emit e (rtLine e "" "void" plan.symbol arguments)
           ("1", LTUnit)
-        ReturnWord | TagInt | BoxFloat =>
+        ReturnWord | TagInt | WrapInt | BoxFloat =>
           let result = freshReg e
           emit
             e
@@ -2081,7 +2112,7 @@ emitPlannedNative e env name args = match nativeCall name
               plan.symbol
               arguments)
           match plan.result
-            TagInt => (tagInt e result, ty)
+            TagInt | WrapInt => (tagInt e result, ty)
             BoxFloat => (boxFloat e result, LTFloat)
             _ => (result, ty)
 
@@ -4715,7 +4746,7 @@ constFoldFloat (CBinPrim op l r _ _) = match (
 )
   (Some a, Some b) => hostFloatOp op a b
   _ => None
-constFoldFloat (CLit _ | CVar _ _ | CApp _ _ _ | CLam _ _ | CLet _ _ _ _ | CLetGroup _ _ | CMatch _ _ | CDecision _ _ _ | CIf _ _ _ | CUnOp _ _ _ | CTuple _ | CList _ | CRecord _ _ | CFieldAccess _ _ _ _ | CRecordUpdate _ _ _ | CVariantUpdate _ _ _ | CArray _ | CRangeList _ _ _ | CRangeArray _ _ _ | CBlock _ | CMethod _ _ | CDict _ _) =
+constFoldFloat (CLit _ | CVar _ _ | CApp _ _ _ | CLam _ _ | CLet _ _ _ _ | CLetGroup _ _ | CMatch _ _ | CDecision _ _ _ | CIf _ _ _ | CUnOp _ _ _ | CTuple _ | CList _ | CRecord _ _ | CFieldAccess _ _ _ _ | CRecordUpdate _ _ _ | CVariantUpdate _ _ _ | CArray _ | CRangeList _ _ _ | CRangeArray _ _ _ | CBlock _ | CMethod _ _ | CDict _ _ | CStatic _) =
   None
 
 -- Host float op for the const-fold — each computed with the SAME operation the
@@ -5932,6 +5963,7 @@ satOnlyUses name arity app0 = go app0
       not
         (contains name (flatMap givenNames (route :: implRoutes ++ methRoutes)))
     go (CDict _ routes) = not (contains name (flatMap givenNames routes))
+    go (CStatic x) = go x
     go _ = False
 
 satOnlyList : String -> Int -> List CExpr -> Bool
@@ -7781,6 +7813,7 @@ emitSlotWrapper e key iface slot callee closName = withProgramScope e (_ =>
   bufRef e := saved
   let vectorPtr = vectorCallPtr e arity
   registerGlobal e False closName "[3 x i64]"
+  noteStaticCell e closName 3
   emitGlobal
     e
     "@\{closName} = internal constant [3 x i64] [i64 \{intToString arity}, i64 ptrtoint (ptr @\{symRef e fname} to i64), i64 \{vectorPtr}]")
@@ -8342,6 +8375,7 @@ emitConstDictCell e headTag reqWords =
       let gname = generatedName e LN.GenDictCell ""
       registerGlobal e False gname ty
       emitGlobal e "@\{gname} = internal constant \{initBody}"
+      noteStaticCell e gname (n + 1)
       e.dictConstCache := (key, gname) :: !e.dictConstCache
       "ptrtoint (ptr @" ++ symRef e gname ++ " to i64)"
 
@@ -8352,8 +8386,9 @@ emitConstDictCell e headTag reqWords =
 -- edit to `frontend/desugar.mdk` moved 25 of 77 partitions.  Prefixing the scope
 -- word confines a cell to the scope that minted it: a duplicate `internal
 -- constant` per scope instead of one shared global.  Sound because consumers
--- LOAD the cell's fields and nothing compares cell addresses (the layout is
--- byte-identical to `emitDictCell`'s heap cell, which is per-call anyway).
+-- LOAD the cell's fields (the layout is byte-identical to `emitDictCell`'s heap
+-- cell).  Cells carry no `unnamed_addr` (see `emitStaticData`), so the linker
+-- does not merge the per-scope copies either.
 -- `|` is outside `private_mangle.safeChar`'s alphabet, so it cannot occur in a
 -- scope word and the two components can never blur.
 constCellKey : Emit -> String -> String
@@ -8940,6 +8975,7 @@ emitConstClosureCell e lamName arity =
       let gname = generatedName e LN.GenCtorCell ""
       registerGlobal e False gname "[3 x i64]"
       emitGlobal e "@\{gname} = internal constant \{initBody}"
+      noteStaticCell e gname 3
       e.closConstCache := (key, gname) :: !e.closConstCache
       "ptrtoint (ptr @" ++ symRef e gname ++ " to i64)"
 
@@ -13150,6 +13186,7 @@ typeOf : Emit -> OrdMap (String, LTy) -> CExpr -> LTy
 typeOf _ _ (CLit l) = litTy l
 -- a list literal / range-list is a chain of Cons/Nil cells
 typeOf _ _ (CList _) = LTCon
+typeOf e env (CStatic x) = typeOf e env x
 typeOf _ _ (CRangeList _ _ _) = LTCon
 typeOf e env (CVar x _) = match omLookup x env
   Some (_, t) => valueLTy t
@@ -13820,6 +13857,58 @@ emitVmBridges e bridges =
   emitLines e (map declareLine declarations)
   each (emitVmBridge e) bridges
 
+noteStaticCell : Emit -> String -> Int -> Unit
+noteStaticCell e name words = match e.staticCells
+  None => ()
+  Some cells => cells := (name, words) :: !cells
+
+emitStaticCellRegistration : Emit -> Unit
+emitStaticCellRegistration e = match e.staticCells
+  None => ()
+  Some cells => match !cells
+    [] => ()
+    rows => withProgramScope e (_ => emitStaticCellTable e (reverseL rows))
+
+emitStaticCellTable : Emit -> List (String, Int) -> Unit
+emitStaticCellTable e rows =
+  let count = intToString (lengthS rows)
+  let table = generatedName e LN.GenDictCell ""
+  let thunk = generatedName e LN.GenDictCell ""
+  let ty = "[\{count} x { ptr, i64 }]"
+  let entries =
+    map
+      ((name, words) =>
+        "{ ptr, i64 } { ptr @\{symRef e name}, i64 \{intToString words} }")
+      rows
+  registerGlobal e False table ty
+  emitGlobal e "@\{table} = internal constant \{ty} [\{joinWith ", " entries}]"
+  let declarations =
+    [RuntimeDecl "" "void" "mdk_register_static_cells" ["ptr", "i64"] ""]
+  registerL e (declareRuntime moduleOrigin declarations)
+  emitLines e (map declareLine declarations)
+  let scope = beginDefine e
+  defineHeaderAs
+    e
+    "define internal"
+    TopLevelDefine
+    thunk
+    (FuncProto CCall "void" [] "")
+  emit e "entry:"
+  emit
+    e
+    (rtLine e "" "void" "mdk_register_static_cells" [
+      ("ptr", "@" ++ symRef e table),
+      ("i64", count),
+    ])
+  emit e "  ret void"
+  closeDefine e
+  endDefine e scope
+  let ctorTy = "[1 x { i32, ptr, ptr }]"
+  registerGlobal e False "llvm.global_ctors" ctorTy
+  emitGlobal
+    e
+    "@llvm.global_ctors = appending global \{ctorTy} [{ i32, ptr, ptr } { i32 65535, ptr @\{symRef e thunk}, ptr null }]"
+
 emitVmBridge : Emit -> VmBridge -> Unit
 emitVmBridge e bridge =
   setScopeOfBind e bridge.name
@@ -13935,6 +14024,7 @@ runStrictEmissionBridges bridges e input plan groups implEntries =
   emitFns e (fnBinds groups)
   emitImpls e implEntries
   emitVmBridges e bridges
+  emitStaticCellRegistration e
   preludeIdSpaceGuard e
   -- every call has met its symbol, or the module is refused before it is text
   let siteFiles = siteFileTable e
@@ -13997,14 +14087,34 @@ emitProgramWithVmBridges : List String ->
   EmitPlan ->
   CProgram ->
   Result String String
-emitProgramWithVmBridges names input plan (cp@(CProgram groups ctorArs ctorTypes implEntries _ facts)) =
+emitProgramWithVmBridges names = emitVmProgram (not (isEmpty names)) names
+
+-- Native packages and embedding objects register their immutable cells before
+-- entry. Whole native programs keep their ordinary dead-stripping behavior.
+export
+emitProgramForVmInterop : EmitInput ->
+  EmitPlan ->
+  CProgram ->
+  Result String String
+emitProgramForVmInterop = emitVmProgram True []
+
+emitVmProgram : Bool ->
+  List String ->
+  EmitInput ->
+  EmitPlan ->
+  CProgram ->
+  Result String String
+emitVmProgram registerCells names input plan (cp@(CProgram groups ctorArs ctorTypes implEntries _ facts)) =
   if input.emitHalf /= emitHalfWhole then
     Err "native VM bridges require whole-program emission"
   else do
     bridges <- planVmBridges names cp
     let found = unprovidedExterns Strict input plan cp
     let cfg = programEmitConfig Strict input plan groups
-    let e = buildEmitState cfg input groups ctorArs ctorTypes implEntries facts
+    let base =
+      buildEmitState cfg input groups ctorArs ctorTypes implEntries facts
+    let e =
+      { base | staticCells = if registerCells then Some (Ref []) else None }
     let _ = noteUnprovidedExterns e found
     mapErr
       debug
@@ -14132,6 +14242,7 @@ buildEmitState cfg input groups ctorArs ctorTypes implEntries facts =
     superCountGlobals = Ref omEmpty,
     sharedCallHelpers = Ref omEmpty,
     dictConstCache = Ref [],
+    staticCells = None,
     strLitCache = Ref omEmpty,
     closConstCache = Ref [],
     floatFwSet = Ref [],
@@ -14485,6 +14596,7 @@ ctag (CRangeList _ _ _) = "CRangeList"
 ctag (CRangeArray _ _ _) = "CRangeArray"
 ctag (CMethod _ _) = "CMethod (typeclass dispatch)"
 ctag (CDict _ _) = "CDict (dictionary)"
+ctag (CStatic _) = "CStatic"
 ctag (CVariantUpdate _ _ _) = "CVariantUpdate (named-field variant update)"
 ctag _ = "?"
 

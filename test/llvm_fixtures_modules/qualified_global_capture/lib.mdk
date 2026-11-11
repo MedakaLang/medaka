@@ -1,0 +1,4 @@
+export
+apply : Int -> Int
+@noinline
+apply x = x + 1

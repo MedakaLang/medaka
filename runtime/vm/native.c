@@ -26,16 +26,16 @@ mdk_vm_word mdk_vm_native_new(const mdk_vm_program *program, uint32_t arity,
 
 int mdk_vm_native_target(mdk_vm_word value, const mdk_vm_program **owner,
                          uint32_t *arity, mdk_vm_native_fn *entry) {
-  mdk_vm_word *cell = mdk_vm_cell(value, MDK_VM_NATIVE_CAPTURE_START);
+  mdk_vm_word *cell = mdk_vm_heap_cell(value, MDK_VM_NATIVE_CAPTURE_START);
   if (!cell || cell[MDK_CLOSURE_CODE_SLOT] || cell[0] < 0 || (uint64_t)cell[0] > UINT32_MAX ||
       cell[MDK_CLOSURE_VECTOR_SLOT] != (mdk_vm_word)(uintptr_t)mdk_vm_enter_native ||
       !cell[MDK_CLOSURE_CAPTURE_START + 1]) return 0;
-  const mdk_vm_program *program = (const void *)mdk_vm_cell(
+  const mdk_vm_program *program = (const void *)mdk_vm_heap_cell(
     cell[MDK_CLOSURE_CAPTURE_START], (sizeof(*program) + sizeof(*cell) - 1) / sizeof(*cell));
   mdk_vm_word count = cell[MDK_CLOSURE_CAPTURE_START + 2];
   if (!program || program->identity != &mdk_vm_program_identity || count < 0 ||
       (uint64_t)count > UINT32_MAX ||
-      !mdk_vm_cell(value, MDK_VM_NATIVE_CAPTURE_START + (size_t)count)) return 0;
+      !mdk_vm_heap_cell(value, MDK_VM_NATIVE_CAPTURE_START + (size_t)count)) return 0;
   *owner = program;
   *arity = (uint32_t)cell[0];
   *entry = (mdk_vm_native_fn)(uintptr_t)cell[MDK_CLOSURE_CAPTURE_START + 1];

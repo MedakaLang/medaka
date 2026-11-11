@@ -197,11 +197,13 @@ entrySearchRoots entryDir =
   let projRoot = findProjectRootOrSelf entryDir
   if projRoot == entryDir then [projRoot] else [entryDir, projRoot]
 
--- The roots a doc target's imports resolve against: its own directory, then the
--- stdlib. Shared by the single-file and library-mode doc paths.
+-- The roots a target file's imports resolve against: the entry search roots of
+-- its directory (see `entrySearchRoots`), then the stdlib. Every verb that
+-- loads a target by path resolves through this one definition.
 export
-docSearchRoots : String -> String -> <IO> List String
-docSearchRoots stdlibDir target = entrySearchRoots (dirOf target) ++ [stdlibDir]
+targetSearchRoots : String -> String -> <IO> List String
+targetSearchRoots stdlibDir target =
+  entrySearchRoots (dirOf target) ++ [stdlibDir]
 
 findRootGo : String -> <IO> Option String
 findRootGo cur =

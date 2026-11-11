@@ -1,6 +1,8 @@
 import backend.bc_emit.{emitObject, emitProgramObjectWithNatives}
 import backend.llvm_emit_test_support_test.{llOf}
-import backend.llvm_emit.{emitProgram, emitProgramWithVmBridges, makeEmitInput}
+import backend.llvm_emit.{
+  emitProgram, emitProgramWithVmBridges, emitProgramForVmInterop, makeEmitInput
+}
 import backend.llvm_vm_bridge.{planVmBridges}
 import ir.core_ir.{CProgram}
 import backend.llvm_symbol_names as LN
@@ -1644,3 +1646,101 @@ test "compiler generated VM bridges transfer on a bounded C stack" = withScratch
           Ok _ => fail "accepted a global value as a bridge",
         expectAll (map (compiledBridgesAt dir names entry) ["-O0", "-O2"]),
       ])
+
+staticCallbackNativeSource : String
+staticCallbackNativeSource =
+  """
+nativeTuple : ((Int, Int) -> Int) -> Int
+nativeTuple f = f (20, 22)
+nativeControl : (Int -> Int) -> Int
+nativeControl f = f 42
+nativeList : (List Int -> Int) -> Int
+nativeList f = f [20, 22]
+nativeString : (String -> Int) -> Int
+nativeString f = f "forty-two"
+nativeNested : (((Int, Int), List Int) -> Int) -> Int
+nativeNested f = f ((20, 22), [1, 2])
+main = 0
+"""
+
+staticCallbackVmSource : String
+staticCallbackVmSource =
+  """
+sumTuple : (Int, Int) -> Int
+sumTuple (a, b) = a + b
+identity : Int -> Int
+identity x = x
+sumList : List Int -> Int
+sumList [a, b] = a + b
+sumList _ = 0
+countText : String -> Int
+countText text = stringLength text
+sumNested : ((Int, Int), List Int) -> Int
+sumNested ((a, b), xs) = a + b + sumList xs
+main = (sumTuple, identity, sumList, countText, sumNested)
+"""
+
+nativeStaticCallbacks : String ->
+  String ->
+  <Exec, IO, FileRead, FileWrite> Expectation
+nativeStaticCallbacks opt dir =
+  let prepared = do
+    cp <- compileCheckedCore staticCallbackNativeSource
+    let input = makeEmitInput RawUnchecked PreludeFreeRuntime [] 0 [] [] ""
+    text <- emitProgramForVmInterop
+      input
+      (buildEmitPlan LlvmBackend PreludeFreeRuntime cp)
+      cp
+    _ <- if contains "internal constant [3 x i64]" text then
+      Ok ()
+    else
+      Err "native tuple was not emitted as static data"
+    let ir =
+      replace "@mdk_program_main(" "@unused_program_main(" text
+        ++ callbackWrapper "native_tuple" (mangledName "sample" "nativeTuple") 1
+        ++ callbackWrapper
+          "native_control"
+          (mangledName "sample" "nativeControl")
+          1
+        ++ callbackWrapper "native_list" (mangledName "sample" "nativeList") 1
+        ++ callbackWrapper
+          "native_string"
+          (mangledName "sample" "nativeString")
+          1
+        ++ callbackWrapper
+          "native_nested"
+          (mangledName "sample" "nativeNested")
+          1
+    _ <- writeFile (dir ++ "/native.ll") ir
+    buildProbeSources dir opt (medakaRoot ()
+      ++ "/test/vm/native_static_callback_test.c") [
+      "-Wno-override-module",
+      dir ++ "/native.ll",
+    ]
+  match prepared
+    Err message => fail message
+    Ok _ =>
+      expectEqual
+        (Ok (0, "native static VM callbacks passed\n", ""))
+        (runSource dir staticCallbackVmSource)
+
+test "native static data enters VM callbacks at O0" =
+  withScratchDir (nativeStaticCallbacks "-O0")
+test "native static data enters VM callbacks at O2" =
+  withScratchDir (nativeStaticCallbacks "-O2")
+
+staticCellRegistry : String -> String -> <Exec, IO> Expectation
+staticCellRegistry opt dir =
+  match (buildProbeSources
+    dir
+    opt
+    (medakaRoot () ++ "/test/vm/static_cell_registry_test.c")
+    [])
+    Err message => fail message
+    Ok () =>
+      expectEqual
+        (Ok (0, "static cell registry passed\n", ""))
+        (boundedVerb (dir ++ "/probe") [])
+
+test "static cell descriptors bound reads and preserve mutable heap provenance" = withScratchDir
+  (dir => expectAll (map (opt => staticCellRegistry opt dir) ["-O0", "-O2"]))

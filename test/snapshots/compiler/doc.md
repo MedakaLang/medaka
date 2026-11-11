@@ -1,5 +1,5 @@
 # META
-source_lines=1836
+source_lines=1830
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/tools/doc.mdk — the native `medaka doc` documentation extractor.
@@ -1335,15 +1335,6 @@ export
 mdName : ModuleDoc -> String
 mdName (ModuleDoc n _ _ _) = n
 
--- (There is no exported mdEntries here.  Nothing outside this file ever
--- called it — `grep -rn mdEntries compiler/ | grep -v doc.mdk` is empty — and
--- nothing inside did either, so it is gone
--- rather than merely un-exported.  Do not re-add it.)
-
--- Shared by `runDoc` (single-file) and library mode: parse, infer schemes,
--- extract entries + the module header, in one place so both modes see
--- identical resolution behavior (S-doc-multimodule's per-module scheme fix
--- included).
 -- Extern names the prelude-only `runtime` page omits, on top of the resolver's
 -- `internalExterns`. `isInternalExtern` drops an extern found in either list.
 -- `dropInternalExterns` applies that test only when `primitiveLayer` holds,
@@ -1402,6 +1393,9 @@ docParseError path src = match parseResult src
     Some
       "\{path}:\{parseErrorLine e}:\{parseErrorCol e}: \{parseErrorMessage e}"
 
+-- Shared by `runDoc` (single-file) and library mode: parse, infer schemes,
+-- extract entries + the module header, in one place so both modes see
+-- identical resolution behavior.
 export
 computeModuleDoc : String ->
   String ->

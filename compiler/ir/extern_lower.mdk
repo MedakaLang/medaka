@@ -231,6 +231,7 @@ walkExpr env scope (CBlock stmts) = CBlock (walkStmts env scope stmts)
 walkExpr _ _ (CMethod name (MethodEvidence iface arity r ir mr)) =
   CMethod name (MethodEvidence iface arity r ir mr)
 walkExpr _ _ (CDict name rs) = CDict name rs
+walkExpr env scope (CStatic e) = CStatic (walkExpr env scope e)
 
 -- An arm's pattern scopes over its guards and body; a `Pat <- e` guard's
 -- pattern scopes over the guards after it and the body.

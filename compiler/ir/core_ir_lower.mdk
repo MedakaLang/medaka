@@ -21,6 +21,8 @@ import ir.core_opt_inline.{inlineSmallCalls}
 import ir.core_opt_devirt.{directSoleImpl}
 import ir.core_opt_lift.{liftLocalFunctions}
 import ir.core_opt_simplify.{simplifyProgram}
+import ir.core_opt_static.{markStaticData}
+import ir.constructor_facts.{planConstructors}
 import ir.core_opt_unfold.{
   inlineTrivialCalls,
   propagateLiteralGlobals,
@@ -443,7 +445,7 @@ cFallsThrough (CDecision scrut arms _) =
   cFallsThrough scrut || any armFallsThrough arms
 cFallsThrough (CMatch scrut arms) =
   cFallsThrough scrut || any armFallsThrough arms
-cFallsThrough (CLit _ | CLam _ _ | CBinPrim _ _ _ _ _ | CUnOp _ _ _ | CTuple _ | CList _ | CRecord _ _ | CFieldAccess _ _ _ _ | CRecordUpdate _ _ _ | CVariantUpdate _ _ _ | CArray _ | CRangeList _ _ _ | CRangeArray _ _ _ | CMethod _ _ | CDict _ _) =
+cFallsThrough (CLit _ | CLam _ _ | CBinPrim _ _ _ _ _ | CUnOp _ _ _ | CTuple _ | CList _ | CRecord _ _ | CFieldAccess _ _ _ _ | CRecordUpdate _ _ _ | CVariantUpdate _ _ _ | CArray _ | CRangeList _ _ _ | CRangeArray _ _ _ | CMethod _ _ | CDict _ _ | CStatic _) =
   False
 
 stmtFallsThrough : CStmt -> Bool
@@ -1227,6 +1229,7 @@ refoldExpr keep (CBlock stmts) = CBlock (refoldStmts keep stmts)
 refoldExpr _ (CMethod name (MethodEvidence iface arity r ir mr)) =
   CMethod name (MethodEvidence iface arity r ir mr)
 refoldExpr _ (CDict name rs) = CDict name rs
+refoldExpr keep (CStatic e) = CStatic (refoldExpr keep e)
 
 -- A block that ends with a `lowerStmts` let decision gets its `let` statement
 -- back, followed by the statements the decision took as its body.  A kept decision
@@ -1659,6 +1662,8 @@ emitPassesWith specialize =
           p),
       namedPass "lift-local-functions" (c p =>
         typedOnly c.pcLowering liftLocalFunctions p),
+      namedPass "mark-static-data" (c p =>
+        typedOnly c.pcLowering (q => markStaticData (planConstructors q) q) p),
     ]
     ++ finishPasses
     ++ [namedPass "lower-externs" (c p => lowerExterns c.pcFacts c.pcDecls p)]
@@ -1757,7 +1762,7 @@ definedArityOf (ArityEnv _ _ entries _) _ (CMethod name (MethodEvidence _ _ (RKe
   omLookup (entryArityKey name key) entries
 definedArityOf env scope (CDict name routes) =
   lessDicts (listLen routes) (definedArityOf env scope (CVar name AGlobal))
-definedArityOf _ _ (CMethod _ _ | CLit _ | CApp _ _ _ | CLam _ _ | CLet _ _ _ _ | CLetGroup _ _ | CMatch _ _ | CDecision _ _ _ | CIf _ _ _ | CBinPrim _ _ _ _ _ | CUnOp _ _ _ | CTuple _ | CList _ | CRecord _ _ | CFieldAccess _ _ _ _ | CRecordUpdate _ _ _ | CVariantUpdate _ _ _ | CArray _ | CRangeList _ _ _ | CRangeArray _ _ _ | CBlock _) =
+definedArityOf _ _ (CMethod _ _ | CLit _ | CApp _ _ _ | CLam _ _ | CLet _ _ _ _ | CLetGroup _ _ | CMatch _ _ | CDecision _ _ _ | CIf _ _ _ | CBinPrim _ _ _ _ _ | CUnOp _ _ _ | CTuple _ | CList _ | CRecord _ _ | CFieldAccess _ _ _ _ | CRecordUpdate _ _ _ | CVariantUpdate _ _ _ | CArray _ | CRangeList _ _ _ | CRangeArray _ _ _ | CBlock _ | CStatic _) =
   None
 
 lessDicts : Int -> Option Int -> Option Int
@@ -1974,6 +1979,7 @@ isAtomicArg (CLit _) = True
 isAtomicArg (CLam _ _) = True
 isAtomicArg (CMethod _ _) = True
 isAtomicArg (CDict _ _) = True
+isAtomicArg (CStatic e) = isAtomicArg e
 isAtomicArg (CApp (CMethod "fromInt" (MethodEvidence _ _ (RKey key _ _) _ _)) [CLit _] _) =
   key == numFloatWord
 isAtomicArg _ = False
@@ -2110,6 +2116,7 @@ callsExpr env scope (CBlock stmts) = CBlock (callsStmts env scope stmts)
 callsExpr _ _ (CMethod name (MethodEvidence iface arity r ir mr)) =
   CMethod name (MethodEvidence iface arity r ir mr)
 callsExpr _ _ (CDict name rs) = CDict name rs
+callsExpr env scope (CStatic e) = CStatic (callsExpr env scope e)
 
 callsApp : ArityEnv -> CallScope -> CExpr -> List CExpr -> Bool -> CExpr
 callsApp env scope hd args tailPos =
@@ -2233,6 +2240,7 @@ tailExpr tl (CBlock stmts) = CBlock (tailStmts tl stmts)
 tailExpr _ (CMethod name (MethodEvidence iface arity r ir mr)) =
   CMethod name (MethodEvidence iface arity r ir mr)
 tailExpr _ (CDict name rs) = CDict name rs
+tailExpr tl (CStatic e) = CStatic (tailExpr tl e)
 
 -- A partial application builds a closure; it is never a call, so never a tail call.
 export
@@ -2606,6 +2614,7 @@ rewriteExprRP fo (CBlock stmts) = CBlock (map (rewriteStmtRP fo) stmts)
 rewriteExprRP _ (CMethod name (MethodEvidence iface arity r ir mr)) =
   CMethod name (MethodEvidence iface arity r ir mr)
 rewriteExprRP _ (CDict name rs) = CDict name rs
+rewriteExprRP fo (CStatic e) = CStatic (rewriteExprRP fo e)
 
 rewriteArmRP : RecOrders -> CArm -> CArm
 rewriteArmRP fo (CArm pat guards body) =
@@ -3385,6 +3394,7 @@ specializeRow row (CRangeList lo hi incl) =
 specializeRow row (CRangeArray lo hi incl) =
   CRangeArray (specializeRow row lo) (specializeRow row hi) incl
 specializeRow row (CBlock stmts) = CBlock (map (specializeStmt row) stmts)
+specializeRow row (CStatic e) = CStatic (specializeRow row e)
 
 specializeBind : DefaultRow -> CBind -> CBind
 specializeBind row (CBind n clauses site bid) =

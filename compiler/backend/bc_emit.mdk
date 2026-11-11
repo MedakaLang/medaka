@@ -405,6 +405,7 @@ guardScope output (CVar _ _ | CApp _ _ _ | CIf _ _ _ | CLet _ _ _ _ | CLetGroup 
   output
 guardScope output (CLit _ | CLam _ _ | CMatch _ _ | CBinPrim _ _ _ _ _ | CUnOp _ _ _ | CTuple _ | CList _ | CRecord _ _ | CFieldAccess _ _ _ _ | CRecordUpdate _ _ _ | CVariantUpdate _ _ _ | CArray _ | CRangeList _ _ _ | CRangeArray _ _ _ | CMethod _ _ | CDict _ _) =
   { output | fallthroughTarget = None }
+guardScope output (CStatic e) = guardScope output e
 
 dropPending : FunctionEmit -> Int -> Unit
 dropPending output count =
@@ -549,6 +550,7 @@ emitFramed state output node = match node.source
     emitMethod (emitRead state output) state output node name evidence [] False
   CDict _ routes =>
     emitConstrained (emitRead state output) state output node routes [] False
+  CStatic _ => failure output "static marker survived framing"
 
 parameters : EmitState ->
   FunctionEmit ->

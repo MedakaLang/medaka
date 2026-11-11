@@ -30,9 +30,11 @@ builder, and exposes the list. Its negative tag is distinct from public cell and
 partial-application tags and cannot be named by a loaded constructor definition.
 Finishing checks the tail root in constant time; it does not scan an existing suffix.
 
-Heap cells use the native ABI layouts. Pointer checks accept only GC-managed
-cells and bound reads by their allocation size. Native constant globals require
-trusted static-cell descriptors before import. Tuple headers have no arity word:
+Heap cells use the native ABI layouts. Read checks accept a GC allocation base
+or an exact base registered by trusted compiler-generated static-cell descriptors,
+and bound every read by its storage size. Interior and unregistered pointers are
+refused. Mutable arrays, byte blocks, references and private VM storage still
+require GC-managed cells. Tuple headers have no arity word:
 the tuple test checks its header and available storage, while typed Core proves
 exact arity, as it does for the native backend. Boehm's rounded allocation size
 cannot prove a tuple's logical arity or a value's language type.
@@ -131,6 +133,17 @@ conditionals, and tail calls to callback parameters. Other bodies are refused.
 Ordinary native entries retain their value-returning ABI. Empty selection emits
 exactly the ordinary program IR. The bytecode and LLVM selections must use the
 same checked Core program and matching emission plans.
+
+`emitProgramForVmInterop` emits native embedding objects with static-cell
+bounds and a registration constructor. Nonempty `emitProgramWithVmBridges`
+selections enable the same registration. Descriptors cover immutable data,
+strings, wide integer boxes and capture-free closures; registering a closure's
+storage does not make it callable by the VM. Registration copies and sorts its
+rows using libc allocation, independent of Boehm initialization order. Cells
+and their code must remain loaded for the process lifetime; unloading is unsupported.
+Ordinary native emission omits this table so it does not retain otherwise dead
+constants and functions. Native objects that pass static values into VM callbacks
+must use the interop emission entry.
 
 The embedding host still supplies the export table with matching value-layout
 and package identities; native stdlib package assembly is not implemented.

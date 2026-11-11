@@ -57,7 +57,7 @@ mdk_vm_word mdk_vm_enter_closure(mdk_vm_word closure, const mdk_vm_word *argumen
 }
 
 long long mdk_vm_load_object(long long bytes, long long arguments) {
-  long long *block = mdk_vm_cell(bytes, 2);
+  long long *block = mdk_vm_heap_cell(bytes, 2);
   if (!block || block[0] != MDK_BYTEBLOCK_TAG || block[1] < 0 ||
       (uint64_t)block[1] > GC_size(block) - 2 * sizeof(*block))
     return error("invalid VM bytecode buffer");
@@ -87,7 +87,7 @@ long long mdk_vm_load_object(long long bytes, long long arguments) {
 }
 
 static long long run_entry(long long word, long long entry, mdk_vm_result *value) {
-  program_handle *handle = (program_handle *)mdk_vm_cell(word, 3);
+  program_handle *handle = (program_handle *)mdk_vm_heap_cell(word, 3);
   if (!handle || handle->identity != &handle_identity)
     return error("invalid VM program handle");
   mdk_vm_program *program = handle->program;
@@ -189,7 +189,7 @@ static char *report_text(long long word, const char **reason) {
 long long mdk_vm_execute_reported(long long bytes, long long arguments, long long entry,
                                 long long reports, long long fallback,
                                 long long envelope, long long clean) {
-  long long *block = mdk_vm_cell(bytes, 2);
+  long long *block = mdk_vm_heap_cell(bytes, 2);
   if (!block || block[0] != MDK_BYTEBLOCK_TAG || block[1] < 0 ||
       (uint64_t)block[1] > GC_size(block) - 2 * sizeof(*block))
     return error("invalid VM bytecode buffer");

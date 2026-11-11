@@ -3,7 +3,8 @@
 -- exported `mangleUnits` over parsed module sources and reads back the symbol an
 -- importing unit's reference was rewritten to.
 
-import test.{expectAll, expectEqual, expectFalse, expectTrue}
+import test.{expectAll, expectEach, expectEqual, expectFalse, expectTrue}
+import eval.eval.{evalMain}
 import frontend.ast.{Decl(..), Expr(..), Pat(..), Variant(..)}
 import frontend.parser.{parse}
 import frontend.desugar.{desugar}
@@ -409,3 +410,89 @@ test "mangleCtorCollisions exempts Pass and Fail" =
               ("amod", "public export data A = Pass\n"),
               ("bmod", "public export data B = Pass\n"),
             ])))))
+
+-- Evaluate the flattened output so a captured imported function changes the
+-- observable value rather than merely changing a synthesized spelling.
+qualifiedValue : String -> String
+qualifiedValue app =
+  let units = mangled [
+    ("lib", "export\napply x = x + 1\nexport\nother x = x + 2\n"),
+    ("app", "import lib as Lib\n" ++ app),
+  ]
+  evalMain
+    (filter
+      (decl => match decl
+        DUse _ _ _ => False
+        _ => True)
+      (flatMap snd units))
+
+test "qualified globals cannot be captured by local binders" =
+  expectEach
+    (map
+      ((label, source, expected) => (
+        label,
+        expectEqual expected (qualifiedValue source),
+      ))
+      [
+        (
+          "parameter",
+          "f m6c6962__apply = Lib.apply 1 + m6c6962__apply 1\nmain = f (x => x + 10)\n",
+          "13",
+        ),
+        (
+          "lambda",
+          "main = (m6c6962__apply => Lib.apply 1 + m6c6962__apply 1) (x => x + 10)\n",
+          "13",
+        ),
+        (
+          "nested same-name binders",
+          "f m6c6962__apply = let inner = (m6c6962__apply => m6c6962__apply 1) (x => x + 100) in Lib.apply 1 + m6c6962__apply 1 + inner\nmain = f (x => x + 10)\n",
+          "114",
+        ),
+        (
+          "two colliding binders",
+          "f m6c6962__apply m6c6962__other = Lib.apply 1 + Lib.other 1 + m6c6962__apply 1 + m6c6962__other 1\nmain = f (x => x + 10) (x => x + 20)\n",
+          "37",
+        ),
+        (
+          "nonrecursive let RHS",
+          "f m6c6962__apply = let m6c6962__apply = m6c6962__apply 1 in Lib.apply 1 + m6c6962__apply\nmain = f (x => x + 10)\n",
+          "13",
+        ),
+        (
+          "recursive local group",
+          "f n = m6c6962__apply n\n  where\n    m6c6962__apply x = if x == 0 then Lib.apply 1 else 1 + m6c6962__apply (x - 1)\nmain = f 2\n",
+          "4",
+        ),
+        (
+          "match binder",
+          "data Box a = Box a | Empty\nmain = match Box (x => x + 10)\n  Box m6c6962__apply => Lib.apply 1 + m6c6962__apply 1\n  Empty => 0\n",
+          "13",
+        ),
+        (
+          "pattern alias",
+          "data Box a = Box a | Empty\nmain = match Box 11\n  m6c6962__apply@(Box _) => match m6c6962__apply\n    Box x => Lib.apply 1 + x\n    Empty => 0\n  Empty => 0\n",
+          "13",
+        ),
+        (
+          "record pun",
+          "data Holder = Holder { m6c6962__apply : Int }\nmain = match Holder { m6c6962__apply = 11 }\n  Holder { m6c6962__apply } => Lib.apply 1 + m6c6962__apply\n",
+          "13",
+        ),
+        (
+          "pattern guard",
+          "data Box a = Box a | Empty\nmain = match Box 11\n  _ if Box m6c6962__apply <- Box 11 => Lib.apply 1 + m6c6962__apply\n  _ => 0\n",
+          "13",
+        ),
+        (
+          "reference assignment",
+          "main =\n  let m6c6962__apply = Ref 1\n  m6c6962__apply := 11\n  Lib.apply 1 + !m6c6962__apply\n",
+          "13",
+        ),
+        (
+          "ordinary nested shadow",
+          "f x = let x = x + 10 in x\nmain = Lib.apply 1 + f 1\n",
+          "13",
+        ),
+        ("unrelated code", "f x = x * 3\nmain = f 4 + Lib.apply 0\n", "13"),
+      ])

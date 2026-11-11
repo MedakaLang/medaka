@@ -1,0 +1,9 @@
+import lib as Lib
+
+bridge : (Int -> Int) -> Int -> Int
+@noinline
+bridge m6c6962__apply n =
+  -- lint-disable-next-line rule-unused-param
+  Lib.apply n
+
+main = bridge (+ 10) 1

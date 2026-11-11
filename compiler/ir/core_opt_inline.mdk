@@ -441,6 +441,7 @@ coreChildren (CBlock stmts) = Some (stmtExprs stmts)
 coreChildren (CTuple es) = Some es
 coreChildren (CMethod _ _) = Some []
 coreChildren (CDict _ _) = Some []
+coreChildren (CStatic e) = Some [e]
 coreChildren _ = None
 
 stmtExprs : List CStmt -> List CExpr

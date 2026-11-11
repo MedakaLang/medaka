@@ -96,6 +96,67 @@ extern void mdk_process_submission_init(void) __attribute__((weak));
 #include <gc/gc_inline.h>
 #include <gc/gc_mark.h>
 
+/* Static cells are described by the compiler, never by probing a foreign
+   address. Published segments are immutable and remain live until exit. */
+struct mdk_static_segment {
+  struct mdk_static_segment *next;
+  size_t count;
+  struct mdk_static_cell cells[];
+};
+static _Atomic(struct mdk_static_segment *) mdk_static_segments;
+
+static int mdk_static_cell_compare(const void *left, const void *right) {
+  uintptr_t a = (uintptr_t)((const struct mdk_static_cell *)left)->address;
+  uintptr_t b = (uintptr_t)((const struct mdk_static_cell *)right)->address;
+  return (a > b) - (a < b);
+}
+
+void mdk_register_static_cells(const void *rows, long long count) {
+  if (count == 0) return;
+  if (count < 0 || !rows || (uint64_t)count >
+      (SIZE_MAX - sizeof(struct mdk_static_segment)) / sizeof(struct mdk_static_cell)) abort();
+  size_t size = sizeof(struct mdk_static_segment) + (size_t)count * sizeof(struct mdk_static_cell);
+  struct mdk_static_segment *segment = malloc(size);
+  if (!segment) abort();
+  memcpy(segment->cells, rows, (size_t)count * sizeof(struct mdk_static_cell));
+  for (size_t i = 0; i < (size_t)count; ++i) {
+    struct mdk_static_cell *cell = segment->cells + i;
+    uintptr_t address = (uintptr_t)cell->address;
+    if (!address || address % _Alignof(long long) || cell->words <= 0 ||
+        (uint64_t)cell->words > (uint64_t)LLONG_MAX / sizeof(long long) ||
+        (uint64_t)cell->words > (UINTPTR_MAX - address) / sizeof(long long)) abort();
+  }
+  qsort(segment->cells, (size_t)count, sizeof(struct mdk_static_cell), mdk_static_cell_compare);
+  size_t used = 0;
+  for (size_t i = 0; i < (size_t)count; ++i) {
+    struct mdk_static_cell cell = segment->cells[i];
+    if (used && segment->cells[used - 1].address == cell.address) {
+      if (segment->cells[used - 1].words != cell.words) abort();
+    } else segment->cells[used++] = cell;
+  }
+  segment->count = used;
+  segment->next = atomic_load_explicit(&mdk_static_segments, memory_order_relaxed);
+  while (!atomic_compare_exchange_weak_explicit(&mdk_static_segments, &segment->next,
+          segment, memory_order_release, memory_order_relaxed)) {}
+}
+
+long long mdk_static_cell_bytes(const void *address) {
+  uintptr_t key = (uintptr_t)address;
+  const struct mdk_static_segment *segment =
+      atomic_load_explicit(&mdk_static_segments, memory_order_acquire);
+  for (; segment; segment = segment->next) {
+    size_t low = 0, high = segment->count;
+    while (low < high) {
+      size_t mid = low + (high - low) / 2;
+      uintptr_t candidate = (uintptr_t)segment->cells[mid].address;
+      if (key < candidate) high = mid;
+      else if (key > candidate) low = mid + 1;
+      else return segment->cells[mid].words * (long long)sizeof(long long);
+    }
+  }
+  return 0;
+}
+
 /* Initial heap to pre-expand, in bytes, for the COMPILER/CLI only: the stage-B
  * provenance object (test/build_native_medaka.sh) defines this for ./medaka. Every
  * other link (user programs, the emitter, the seed) keeps the weak 0, so none of
@@ -682,7 +743,7 @@ static void mdk_abort_write_template(const char *tmpl, const char *code,
   mdk_abort_write(run, (size_t)(p - run));
 }
 
-static void mdk_abort_coded_source(unsigned long long site,
+static __attribute__((cold)) void mdk_abort_coded_source(unsigned long long site,
                             const struct mdk_source_location *source, const char *code,
                             const char *pre, const char *bytes, size_t blen,
                             const char *post) {

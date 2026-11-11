@@ -16,7 +16,6 @@ collectLibsIn : String -> List String -> List (String, String)
 cycleChain : String -> List String -> List String
 cycleSite : List (String, String) -> List String -> String -> String -> <IO> Option (String, Loc)
 directImports : List Decl -> List String
-docSearchRoots : String -> String -> <IO> List String
 dropPathTriple : (String, String, List Decl) -> (String, List Decl)
 dropPrefix : Int -> String -> String
 entryModIdOf : List (String, List Decl) -> String
@@ -97,6 +96,7 @@ stdinReadOverride : String -> String -> Option String
 stdlibOwnedMods : String -> List String -> String -> List (String, List Decl) -> <IO> List String
 stdlibOwnership : String -> List String -> String -> List (String, List Decl) -> <IO> (Bool, List String)
 takeTo : String -> List String -> List String
+targetSearchRoots : String -> String -> <IO> List String
 testImportViolation : List (String, String) -> List String -> String -> String -> String -> <IO> Option LoadError
 trustedModsGo : List (String, String) -> List String -> String -> List String -> List String -> <IO> List String
 underDir : String -> String -> Bool

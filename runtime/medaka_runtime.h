@@ -34,6 +34,15 @@ _Noreturn void mdk_let_refute_source(const struct mdk_source_location *);
 _Noreturn void mdk_oob_at_source(long long, const struct mdk_source_location *);
 _Noreturn void mdk_panic_source(long long, const struct mdk_source_location *);
 
+/* Trusted compiler descriptors name immutable cells with process lifetime.
+   Registration copies the rows; it never initializes or allocates through GC. */
+struct mdk_static_cell {
+  const void *address;
+  long long words;
+};
+void mdk_register_static_cells(const void *rows, long long count);
+long long mdk_static_cell_bytes(const void *address);
+
 void *mdk_alloc(long long n);
 long long mdk_none(void);
 long long mdk_some(long long value);

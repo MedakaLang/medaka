@@ -1,5 +1,5 @@
 # META
-source_lines=190
+source_lines=204
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/ir/core_lint.mdk — invariants of Core IR that hold after every pass
@@ -99,7 +99,19 @@ shapeStep acc (CApp (CApp _ _ _) _ _) =
 shapeStep acc (CApp _ [] _) = "application with no arguments" :: acc
 shapeStep acc (CDecision _ arms tree) =
   fold (addLeafFault (length arms)) acc (leafIndices tree)
+shapeStep acc (CStatic e) = staticShapeFaults e ++ acc
 shapeStep acc _ = acc
+
+-- A `CStatic` holds constant data only: literals, variables, constructor
+-- applications, tuples, lists, `::` and records, with no nested marker.
+staticShapeFaults : CExpr -> List String
+staticShapeFaults e = reverse (foldExpr staticStep [] e)
+
+staticStep : List String -> CExpr -> List String
+staticStep acc (CLit _ | CVar _ _ | CTuple _ | CList _ | CRecord _ _) = acc
+staticStep acc (CApp (CVar _ _) _ _) = acc
+staticStep acc (CBinPrim "::" _ _ _ _) = acc
+staticStep acc _ = "static data holds a node that is not constant data" :: acc
 
 addLeafFault : Int -> List String -> Int -> List String
 addLeafFault n acc i =
@@ -156,6 +168,8 @@ scopeFaults g s (CRangeArray lo hi _) = flatMap (scopeFaults g s) [lo, hi]
 scopeFaults g s (CBlock stmts) = blockFaults g s stmts
 scopeFaults _ _ (CMethod _ _) = []
 scopeFaults _ _ (CDict _ _) = []
+scopeFaults g _ (CStatic e) =
+  map ("static data is not closed: " ++ _) (scopeFaults g omEmpty e)
 
 fieldFaults : OrdMap Unit -> OrdMap Unit -> CField -> List String
 fieldFaults g s (CField _ _ e) = scopeFaults g s e
@@ -220,7 +234,15 @@ blockFaults g s ((CSLet isRec pat e) :: rest) =
 (DFunDef false "shapeStep" ((PVar "acc") (PCon "CApp" (PCon "CApp" PWild PWild PWild) PWild PWild)) (EBinOp "::" (ELit (LString "application headed by an application")) (EVar "acc")))
 (DFunDef false "shapeStep" ((PVar "acc") (PCon "CApp" PWild (PList) PWild)) (EBinOp "::" (ELit (LString "application with no arguments")) (EVar "acc")))
 (DFunDef false "shapeStep" ((PVar "acc") (PCon "CDecision" PWild (PVar "arms") (PVar "tree"))) (EApp (EApp (EApp (EVar "fold") (EApp (EVar "addLeafFault") (EApp (EVar "length") (EVar "arms")))) (EVar "acc")) (EApp (EVar "leafIndices") (EVar "tree"))))
+(DFunDef false "shapeStep" ((PVar "acc") (PCon "CStatic" (PVar "e"))) (EBinOp "++" (EApp (EVar "staticShapeFaults") (EVar "e")) (EVar "acc")))
 (DFunDef false "shapeStep" ((PVar "acc") PWild) (EVar "acc"))
+(DTypeSig false "staticShapeFaults" (TyFun (TyCon "CExpr") (TyApp (TyCon "List") (TyCon "String"))))
+(DFunDef false "staticShapeFaults" ((PVar "e")) (EApp (EVar "reverse") (EApp (EApp (EApp (EVar "foldExpr") (EVar "staticStep")) (EListLit)) (EVar "e"))))
+(DTypeSig false "staticStep" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "CExpr") (TyApp (TyCon "List") (TyCon "String")))))
+(DFunDef false "staticStep" ((PVar "acc") (POr (PCon "CLit" PWild) (PCon "CVar" PWild PWild) (PCon "CTuple" PWild) (PCon "CList" PWild) (PCon "CRecord" PWild PWild))) (EVar "acc"))
+(DFunDef false "staticStep" ((PVar "acc") (PCon "CApp" (PCon "CVar" PWild PWild) PWild PWild)) (EVar "acc"))
+(DFunDef false "staticStep" ((PVar "acc") (PCon "CBinPrim" (PLit (LString "::")) PWild PWild PWild PWild)) (EVar "acc"))
+(DFunDef false "staticStep" ((PVar "acc") PWild) (EBinOp "::" (ELit (LString "static data holds a node that is not constant data")) (EVar "acc")))
 (DTypeSig false "addLeafFault" (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "Int") (TyApp (TyCon "List") (TyCon "String"))))))
 (DFunDef false "addLeafFault" ((PVar "n") (PVar "acc") (PVar "i")) (EIf (EBinOp "||" (EBinOp "<" (EVar "i") (ELit (LInt 0))) (EBinOp ">=" (EVar "i") (EVar "n"))) (EBinOp "::" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "decision leaf ")) (EApp (EVar "$core.display") (EVar "i"))) (ELit (LString " outside "))) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString " arms"))) (EVar "acc")) (EVar "acc")))
 (DTypeSig false "leafIndices" (TyFun (TyCon "CTree") (TyApp (TyCon "List") (TyCon "Int"))))
@@ -255,6 +277,7 @@ blockFaults g s ((CSLet isRec pat e) :: rest) =
 (DFunDef false "scopeFaults" ((PVar "g") (PVar "s") (PCon "CBlock" (PVar "stmts"))) (EApp (EApp (EApp (EVar "blockFaults") (EVar "g")) (EVar "s")) (EVar "stmts")))
 (DFunDef false "scopeFaults" (PWild PWild (PCon "CMethod" PWild PWild)) (EListLit))
 (DFunDef false "scopeFaults" (PWild PWild (PCon "CDict" PWild PWild)) (EListLit))
+(DFunDef false "scopeFaults" ((PVar "g") PWild (PCon "CStatic" (PVar "e"))) (EApp (EApp (EVar "map") (ELam ((PVar "_s")) (EBinOp "++" (ELit (LString "static data is not closed: ")) (EVar "_s")))) (EApp (EApp (EApp (EVar "scopeFaults") (EVar "g")) (EVar "omEmpty")) (EVar "e"))))
 (DTypeSig false "fieldFaults" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "CField") (TyApp (TyCon "List") (TyCon "String"))))))
 (DFunDef false "fieldFaults" ((PVar "g") (PVar "s") (PCon "CField" PWild PWild (PVar "e"))) (EApp (EApp (EApp (EVar "scopeFaults") (EVar "g")) (EVar "s")) (EVar "e")))
 (DTypeSig false "groupClauseFaults" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "CBind") (TyApp (TyCon "List") (TyCon "String"))))))
@@ -299,7 +322,15 @@ blockFaults g s ((CSLet isRec pat e) :: rest) =
 (DFunDef false "shapeStep" ((PVar "acc") (PCon "CApp" (PCon "CApp" PWild PWild PWild) PWild PWild)) (EBinOp "::" (ELit (LString "application headed by an application")) (EVar "acc")))
 (DFunDef false "shapeStep" ((PVar "acc") (PCon "CApp" PWild (PList) PWild)) (EBinOp "::" (ELit (LString "application with no arguments")) (EVar "acc")))
 (DFunDef false "shapeStep" ((PVar "acc") (PCon "CDecision" PWild (PVar "arms") (PVar "tree"))) (EApp (EApp (EApp (EMethodRef "fold") (EApp (EVar "addLeafFault") (EApp (EMethodRef "length") (EVar "arms")))) (EVar "acc")) (EApp (EVar "leafIndices") (EVar "tree"))))
+(DFunDef false "shapeStep" ((PVar "acc") (PCon "CStatic" (PVar "e"))) (EBinOp "++" (EApp (EVar "staticShapeFaults") (EVar "e")) (EVar "acc")))
 (DFunDef false "shapeStep" ((PVar "acc") PWild) (EVar "acc"))
+(DTypeSig false "staticShapeFaults" (TyFun (TyCon "CExpr") (TyApp (TyCon "List") (TyCon "String"))))
+(DFunDef false "staticShapeFaults" ((PVar "e")) (EApp (EVar "reverse") (EApp (EApp (EApp (EVar "foldExpr") (EVar "staticStep")) (EListLit)) (EVar "e"))))
+(DTypeSig false "staticStep" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "CExpr") (TyApp (TyCon "List") (TyCon "String")))))
+(DFunDef false "staticStep" ((PVar "acc") (POr (PCon "CLit" PWild) (PCon "CVar" PWild PWild) (PCon "CTuple" PWild) (PCon "CList" PWild) (PCon "CRecord" PWild PWild))) (EVar "acc"))
+(DFunDef false "staticStep" ((PVar "acc") (PCon "CApp" (PCon "CVar" PWild PWild) PWild PWild)) (EVar "acc"))
+(DFunDef false "staticStep" ((PVar "acc") (PCon "CBinPrim" (PLit (LString "::")) PWild PWild PWild PWild)) (EVar "acc"))
+(DFunDef false "staticStep" ((PVar "acc") PWild) (EBinOp "::" (ELit (LString "static data holds a node that is not constant data")) (EVar "acc")))
 (DTypeSig false "addLeafFault" (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "Int") (TyApp (TyCon "List") (TyCon "String"))))))
 (DFunDef false "addLeafFault" ((PVar "n") (PVar "acc") (PVar "i")) (EIf (EBinOp "||" (EBinOp "<" (EVar "i") (ELit (LInt 0))) (EBinOp ">=" (EVar "i") (EVar "n"))) (EBinOp "::" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "decision leaf ")) (EApp (EVar "$core.display") (EVar "i"))) (ELit (LString " outside "))) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString " arms"))) (EVar "acc")) (EVar "acc")))
 (DTypeSig false "leafIndices" (TyFun (TyCon "CTree") (TyApp (TyCon "List") (TyCon "Int"))))
@@ -334,6 +365,7 @@ blockFaults g s ((CSLet isRec pat e) :: rest) =
 (DFunDef false "scopeFaults" ((PVar "g") (PVar "s") (PCon "CBlock" (PVar "stmts"))) (EApp (EApp (EApp (EVar "blockFaults") (EVar "g")) (EVar "s")) (EVar "stmts")))
 (DFunDef false "scopeFaults" (PWild PWild (PCon "CMethod" PWild PWild)) (EListLit))
 (DFunDef false "scopeFaults" (PWild PWild (PCon "CDict" PWild PWild)) (EListLit))
+(DFunDef false "scopeFaults" ((PVar "g") PWild (PCon "CStatic" (PVar "e"))) (EApp (EApp (EMethodRef "map") (ELam ((PVar "_s")) (EBinOp "++" (ELit (LString "static data is not closed: ")) (EVar "_s")))) (EApp (EApp (EApp (EVar "scopeFaults") (EVar "g")) (EVar "omEmpty")) (EVar "e"))))
 (DTypeSig false "fieldFaults" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "CField") (TyApp (TyCon "List") (TyCon "String"))))))
 (DFunDef false "fieldFaults" ((PVar "g") (PVar "s") (PCon "CField" PWild PWild (PVar "e"))) (EApp (EApp (EApp (EVar "scopeFaults") (EVar "g")) (EVar "s")) (EVar "e")))
 (DTypeSig false "groupClauseFaults" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "CBind") (TyApp (TyCon "List") (TyCon "String"))))))

@@ -23,10 +23,10 @@ static const mdk_vm_dictionary_template *layout(mdk_vm_word value) {
   if (!base || (uintptr_t)value != (uintptr_t)base + 2 * sizeof(*base) ||
       GC_size(base) < 3 * sizeof(*base) ||
       base[0] != (mdk_vm_word)(uintptr_t)&dictionary_identity) return NULL;
-  const mdk_vm_dictionary_template *t = (const void *)mdk_vm_cell(
+  const mdk_vm_dictionary_template *t = (const void *)mdk_vm_heap_cell(
       base[1], (sizeof(*t) + sizeof(*base) - 1) / sizeof(*base));
   if (!t) return NULL;
-  const mdk_vm_program *p = (const void *)mdk_vm_cell(
+  const mdk_vm_program *p = (const void *)mdk_vm_heap_cell(
       (mdk_vm_word)(uintptr_t)t->owner, (sizeof(*p) + sizeof(*base) - 1) / sizeof(*base));
   if (!p || p->identity != &mdk_vm_program_identity || t->reference >= p->reference_count ||
       p->references[t->reference].kind != 9 || p->references[t->reference].dictionary != t)
