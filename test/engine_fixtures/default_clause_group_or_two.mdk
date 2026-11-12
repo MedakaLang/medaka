@@ -1,0 +1,9 @@
+-- a clause-group default whose first clause has an or-pattern parameter before a literal one
+data C = R | Gr | Bl
+interface G a where
+  g : a -> C -> Int -> Int
+  g _ (R | Gr) 0 = 10
+  g _ _ n = n
+data T = T
+impl G T where
+main = (g T Bl 0, g T R 0, g T Gr 3)
