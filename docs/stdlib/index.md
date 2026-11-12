@@ -833,9 +833,9 @@ Manipulation of `/`-separated paths as text.
 
 ## [`process`](process.md)
 
-Submit a bounded native launch without waiting for creation or exec.
-
 - [`PipeChoice`](process.md#pipechoice)
+- [`GroupChoice`](process.md#groupchoice)
+- [`ProcessSignal`](process.md#processsignal)
 - [`SpawnOptions`](process.md#spawnoptions)
 - [`ProcessOperation`](process.md#processoperation)
 - [`ProcessError`](process.md#processerror)
@@ -850,6 +850,7 @@ Submit a bounded native launch without waiting for creation or exec.
 - [`abortStart`](process.md#abortstart)
 - [`pollExit`](process.md#pollexit)
 - [`closeStdin`](process.md#closestdin)
+- [`signal`](process.md#signal)
 - [`dispose`](process.md#dispose)
 - [`outputStreamCode`](process.md#outputstreamcode)
 - [`tryRead`](process.md#tryread)
@@ -1075,6 +1076,7 @@ The host primitives.
 - [`processPollExitRaw`](runtime.md#processpollexitraw)
 - [`processCloseStdinRaw`](runtime.md#processclosestdinraw)
 - [`processDisposeRaw`](runtime.md#processdisposeraw)
+- [`processSignalRaw`](runtime.md#processsignalraw)
 - [`processTryReadRaw`](runtime.md#processtryreadraw)
 - [`processTryWriteRaw`](runtime.md#processtrywriteraw)
 - [`processStreamFdRaw`](runtime.md#processstreamfdraw)

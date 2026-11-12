@@ -1,6 +1,6 @@
 import async.{runAsync}
 import process.{
-  SpawnOptions(..), PipeChoice(..), ExitStatus(..), ProcessError(..), dispose
+  SpawnOptions(..), PipeChoice(..), GroupChoice(..), ExitStatus(..), ProcessError(..), dispose
 }
 import process_async.{
   newCancelToken, after, startUntil, waitUntil, StartResult(..), LaunchStop(..),
@@ -16,6 +16,7 @@ options = SpawnOptions {
   stdin = Null,
   stdout = Null,
   stderr = Null,
+  group = SameGroup,
 }
 
 inspect : LaunchStop Int -> Int

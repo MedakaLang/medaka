@@ -1,8 +1,8 @@
 import async.{Async, runAsync, sleep, expiredNow, spawn, liftIO, yield}
 import process.{
-  SpawnOptions(..), PipeChoice(..), ExitStatus(..), OutputStream(..),
-  ProcessError(..), closeStdin, dispose, submit, abortStart, LaunchProgress(..),
-  StartError(..)
+  SpawnOptions(..), PipeChoice(..), GroupChoice(..), ExitStatus(..),
+  OutputStream(..), ProcessError(..), closeStdin, dispose, submit, abortStart,
+  LaunchProgress(..), StartError(..)
 }
 import process_async.{
   newCancelToken, cancel, cancelled, after, deadlineWait, startUntil, waitUntil,
@@ -22,6 +22,7 @@ options = SpawnOptions {
   stdin = Null,
   stdout = Null,
   stderr = Null,
+  group = SameGroup,
 }
 
 pipedOptions : List String -> SpawnOptions
@@ -32,6 +33,7 @@ pipedOptions args = SpawnOptions {
   stdin = Piped,
   stdout = Piped,
   stderr = Null,
+  group = SameGroup,
 }
 
 test "cancel tokens retain cancellation" =
@@ -186,6 +188,7 @@ test "continuous writable progress yields to cancellation" =
     stdin = Piped,
     stdout = Null,
     stderr = Null,
+    group = SameGroup,
   }
   let deadline = runAsync (after (millis 5000))
   let started =

@@ -1,6 +1,6 @@
 import async.{runAsync, spawn, sleep, liftIO}
 import process.{
-  SpawnOptions(..), PipeChoice(..), ProcessError(..), OutputStream(..),
+  SpawnOptions(..), PipeChoice(..), GroupChoice(..), ProcessError(..), OutputStream(..),
   pollExit, dispose
 }
 import process_async.{
@@ -16,6 +16,7 @@ options = SpawnOptions {
   stdin = Null,
   stdout = Piped,
   stderr = Null,
+  group = SameGroup,
 }
 
 main =
