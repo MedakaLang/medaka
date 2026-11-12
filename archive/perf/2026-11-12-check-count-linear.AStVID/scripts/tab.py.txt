@@ -1,0 +1,32 @@
+import re, sys
+S = sys.argv[1]
+rows = ["importNamesIn", "nameableIfaceMethodSet", "dedupPredicateSlotsTable", "setFunPredicateSlots",
+        "funSlotTableAfterPass", "predicateSlotSeed", "workModules", "buildOracleOver", "oGetCtors"]
+def load(arm, w):
+    d = {}
+    for line in open(f"{S}/calls.{arm}.{w}.txt"):
+        m = re.match(r"\s*([\d,]+) calls\s+([\d,]+) Ir\s+[\d,]+/call\s+\S+__(\w+)$", line)
+        if m:
+            d[m.group(3)] = (int(m.group(1).replace(",", "")), int(m.group(2).replace(",", "")))
+    return d
+D = {(a, w): load(a, w) for a in ("base", "head") for w in ("lexer", "tc")}
+N = {"lexer": 26, "tc": 109}
+print("| row | arm | calls 26 | calls/mod 26 | incl Ir 26 | Ir/mod 26 | calls 109 | calls/mod 109 | incl Ir 109 | Ir/mod 109 |")
+print("|---|---|---|---|---|---|---|---|---|---|")
+for r in rows:
+    for a in ("base", "head"):
+        cells = []
+        absent = True
+        for w in ("lexer", "tc"):
+            v = D[(a, w)].get(r)
+            if v is None:
+                cells += ["-", "-", "-", "-"]
+            else:
+                absent = False
+                n, ir = v
+                cells += [f"{n:,}", f"{n / N[w]:.1f}", f"{ir:,}", f"{ir / N[w] / 1e6:.2f}M"]
+        if absent:
+            print(f"| {r} | {a} | not in profile (absent or inlined) |||||||| ")
+            continue
+        # cells order per workload: calls, calls/mod, ir, ir/mod
+        print(f"| {r} | {a} | {cells[0]} | {cells[1]} | {cells[2]} | {cells[3]} | {cells[4]} | {cells[5]} | {cells[6]} | {cells[7]} |")
