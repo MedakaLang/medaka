@@ -1192,23 +1192,68 @@ f top = match top
 main = f (Box (x => x + 1))
 """)
 
--- `m61__` spells a module, as `encodePair` does.  A value that names a binding of
--- its own module may sit on a cycle that reading it through would cut.
-test "R8 source: a top-level value naming a binding of its own module is not read through" =
-  expectKept
-    "(CDecision (CVar \"m61__top\" AGlobal) ((arm (PCon \"Box\" (PVar \"g\")) () (CApp (CVar \"g\" AGlobal) ((CVar \"n\" AGlobal)) CallDynamic true))) (CTSwitch ((CTBranch (HCon \"Box\" 1) (CTLeaf 0))) CTFail))"
+-- `top` reaches `helper`, which reaches no value, so reading `top` through cuts
+-- no cycle.
+test "R8 source: a top-level value naming a binding off its cycle is read through" =
+  expectCase
+    "(CDecision (CVar \"top\" AGlobal) ((arm (PCon \"Box\" (PVar \"g\")) () (CApp (CVar \"g\" AGlobal) ((CVar \"n\" AGlobal)) CallDynamic true))) (CTSwitch ((CTBranch (HCon \"Box\" 1) (CTLeaf 0))) CTFail))"
+    "(CBlock (CSExpr (CBlock (CSExpr (CApp (CVar \"helper\" AGlobal) ((CVar \"n\" AGlobal)) CallExact true)))))"
     "12"
     (passCase
       simplify
       "f"
       """
 data Box = Box (Int -> Int)
-m61__helper : Int -> Int
-m61__helper x = x * 3
-m61__top : Box
-m61__top = Box (x => m61__helper x)
+helper : Int -> Int
+helper x = x * 3
+top : Box
+top = Box (x => helper x)
 f : Int -> Int
-f n = match m61__top
+f n = match top
+  Box g => g n
+main = f 4
+""")
+
+-- `top` reaches `f` through `helper`, and `f` reads `top`: reading it through in
+-- `f` would take `top` off the cycle the initialisation order relies on.
+test "R8 source: a top-level value on a cycle through a binding is not read through" =
+  expectKept
+    "(CDecision (CVar \"top\" AGlobal) ((arm (PCon \"Box\" (PVar \"g\")) () (CApp (CVar \"g\" AGlobal) ((CVar \"n\" AGlobal)) CallDynamic true))) (CTSwitch ((CTBranch (HCon \"Box\" 1) (CTLeaf 0))) CTFail))"
+    "12"
+    (passCase
+      simplify
+      "f"
+      """
+data Box = Box (Int -> Int)
+helper : Int -> Int
+helper x = if x > 100 then f 0 else x * 3
+top : Box
+top = Box (x => helper x)
+f : Int -> Int
+f n = match top
+  Box g => g n
+main = f 4
+""")
+
+-- A method reaches every impl entry of it, in any module: `top` reaches `f`
+-- through `tri`'s entry, and `f` reads `top`.
+test "R8 source: a top-level value on a cycle through a method is not read through" =
+  expectKept
+    "(CDecision (CVar \"top\" AGlobal) ((arm (PCon \"Box\" (PVar \"g\")) () (CApp (CVar \"g\" AGlobal) ((CVar \"n\" AGlobal)) CallDynamic true))) (CTSwitch ((CTBranch (HCon \"Box\" 1) (CTLeaf 0))) CTFail))"
+    "12"
+    (passCase
+      simplify
+      "f"
+      """
+interface Tri a where
+  tri : a -> Int
+impl Tri Int where
+  tri x = if x > 100 then f 0 else x * 3
+data Box = Box (Int -> Int)
+top : Box
+top = Box (x => tri x)
+f : Int -> Int
+f n = match top
   Box g => g n
 main = f 4
 """)
@@ -1338,4 +1383,25 @@ h r = match r
 main = match h (g (0 - 9))
   Ok a => a
   Err e p => e - p
+""")
+
+-- `B x` shares the body of the `A x` arm, so the body rebuilds `A` from a `B`
+-- scrutinee; returning the scrutinee there would answer `B 5`, read as -5.
+test "R9 source: an arm an or-pattern alternative shares keeps its constructor" =
+  expectKept
+    "(CDecision (CVar \"t\" AGlobal) ((arm (PCon \"A\" (PVar \"x\")) () (CApp (CVar \"A\" AGlobal) ((CVar \"x\" AGlobal)) CallExact true)) (armalt (PCon \"B\" (PVar \"x\")) () 0) (arm (PCon \"C\") () (CVar \"C\" AGlobal))) (CTSwitch ((CTBranch (HCon \"A\" 1) (CTLeaf 0)) (CTBranch (HCon \"B\" 1) (CTLeaf 1)) (CTBranch (HCon \"C\" 0) (CTLeaf 2))) CTFail))"
+    "5"
+    (passCase
+      simplify
+      "f"
+      """
+data T = A Int | B Int | C
+f : T -> T
+f t = match t
+  A x | B x => A x
+  C => C
+main = match f (B 5)
+  A n => n
+  B n => 0 - n
+  C => 0
 """)

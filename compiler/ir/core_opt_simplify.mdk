@@ -16,6 +16,8 @@ import ir.core_ir.{
   CStmt(..),
   CTBranch(..),
   CTree(..),
+  entryMethod,
+  entryParts,
   litRuntimeType,
 }
 import ir.core_walk.{
@@ -29,18 +31,20 @@ import ir.core_walk.{
   rewriteProgram,
   rewriteProgramScoped,
 }
-import list.{findMap, get, group, sort, zipWith}
-import string.{indexOf, take}
+import list.{findMap, get, group, indexed, mapWithIndex, sort, zipWith}
 import support.ordmap.{
   OrdMap,
   omEmpty,
   omFromNames,
   omHasKey,
   omInsert,
+  omKeys,
   omLookup,
   omSize,
 }
-import support.util.{reverseL}
+import support.scc.{tarjanSCCs}
+import support.symbol_encoding.{encodePair}
+import support.util.{preludeModuleId, reverseL}
 import types.runtime_types.{BinderRow(..), BinderTypeTable, binderRowIn}
 -- Core IR simplification: the local rewrites GHC's simplifier makes that
 -- duplicate no work, and drop and reorder no evaluation of anything but an atom
@@ -75,18 +79,21 @@ import types.runtime_types.{BinderRow(..), BinderTypeTable, binderRowIn}
 --   exprIsConApp_maybe reads an unfolding: a variable or a literal field is
 --   bound by a `let`, a lambda field is reduced by R6 at the arm's one
 --   application of it, and an arm that reads any other field keeps the
---   decision.  A `let` whose last read R8 removes is dropped when its
+--   decision.  A top-level value that may reach itself is not read through
+--   (`valueTable`).  A `let` whose last read R8 removes is dropped when its
 --   right-hand side is a value: a lambda, an atom, or a constructor applied to
 --   values;
 -- - (R9) an arm that rebuilds the constructor it matched from its own fields,
 --   in order and unchanged, returns the scrutinee instead, as GHC's case
 --   binder does: the scrutinee is a name, or is bound to one by a `let`
---   before the `match`, and the arm's fields become wildcards.  The value is
---   the one the arm would build, field for field, so only a type argument no
---   field carries can differ, and no engine represents one.  R9 runs once,
---   over the whole program after the other rules settle, and not in
---   `simplifyExpr`: an arm it rewrites no longer ends in a constructor, which
---   R7 reads.
+--   before the `match`, and the arm's fields become wildcards.  An arm whose
+--   body an or-pattern alternative shares is kept, since the alternative's
+--   scrutinee has another constructor.  Only the arm's own pattern reaches the
+--   body, so the value is the one the arm would build, field for field: only
+--   a type argument no field carries can differ, and no engine represents
+--   one.  R9 runs once, over the whole program after the other rules settle,
+--   and not in `simplifyExpr`: an arm it rewrites no longer ends in a
+--   constructor, which R7 reads.
 --
 -- Work duplication.  A bound value is substituted only where it is consumed on
 -- the spot.  A lambda lands only as the head of an application R6 reduces in the
@@ -162,46 +169,104 @@ simplifyExpr facts scope e =
   settle (fires => rewriteExprScoped (step facts fires) scope) maxRounds e
 
 -- Each top-level value with no parameters whose body is a saturated
--- constructor application, `CStatic` or not, by name.  A lambda field may be
--- copied when it is within `copyBudget`.
+-- constructor application, `CStatic` or not, by name, unless it may reach
+-- itself.  A lambda field may be copied when it is within `copyBudget`.
+--
+-- The initialisation order holds a value after what it may reach unless both
+-- are on one cycle.  Once every read of a value on a cycle is replaced by its
+-- fields, nothing on the cycle reaches the value, and the order would no longer
+-- hold.  A value on no cycle stays on none: a read through it replaces an edge
+-- to it by edges to what it already reaches.
 valueTable : ConstructorFacts -> CProgram -> OrdMap Bound
-valueTable ctors (CProgram binds _ _ _ _ _) =
-  let tops = omFromNames (map topName binds) omEmpty
-  fold (acc b => valueRow ctors tops b acc) omEmpty binds
+valueTable ctors prog =
+  let rows = filterMap (valueRow ctors) (progBinds prog)
+  let cyclic = cyclicValues prog (map fst rows)
+  fold
+    (acc (name, row) =>
+      if omHasKey name cyclic then acc else omInsert name row acc)
+    omEmpty
+    rows
 
--- A value that names a top-level binding of its own module is left out: it may
--- sit on a cycle of such bindings, and once every read of it is replaced by its
--- fields nothing reaches it, so the initialisation order, which holds a value
--- after what it may reach unless both are on one cycle, would no longer hold.
-valueRow : ConstructorFacts ->
-  OrdMap Unit ->
-  CBind ->
-  OrdMap Bound ->
-  OrdMap Bound
-valueRow ctors tops (CBind name [CClause [] body] _ _) acc =
-  match knownCtor ctors (unStatic body)
-    Some (ctor, args) =>
-      if any (namesOwnModule tops name) (freeNames [] body) then
-        acc
-      else
-        omInsert name (Bound ctor (map (fieldRead False) args)) acc
-    None => acc
-valueRow _ _ _ acc = acc
+valueRow : ConstructorFacts -> CBind -> Option (String, Bound)
+valueRow ctors (CBind name [CClause [] body] _ _) =
+  map
+    ((ctor, args) => (name, Bound ctor (map (fieldRead False) args)))
+    (knownCtor ctors (unStatic body))
+valueRow _ _ = None
+
+progBinds : CProgram -> List CBind
+progBinds (CProgram binds _ _ _ _ _) = binds
+
+-- The values of [roots] that may reach themselves in the graph
+-- `global_plan.mayReachGraph` builds: a binding or an impl entry reaches each
+-- top-level binding its body names and each method it calls, and a method
+-- reaches each impl entry of it, in any module.
+cyclicValues : CProgram -> List String -> OrdMap Unit
+cyclicValues (CProgram binds _ _ impls _ _) roots =
+  let bindIndex = fold (m b => omInsert (topName b) b m) omEmpty binds
+  let entries = mapWithIndex (i e => ("impl " ++ intToString i, e)) impls
+  let entryIndex = fold (m (key, e) => omInsert key e m) omEmpty entries
+  let methods =
+    fold
+      (m (key, e) =>
+        let node = "method " ++ entryMethod e
+        omInsert node (key :: optionOr [] (omLookup node m)) m)
+      omEmpty
+      entries
+  let successors node = match omLookup node bindIndex
+    Some (CBind _ clauses _ _) => flatMap (clauseReach bindIndex) clauses
+    None => match omLookup node entryIndex
+      Some e =>
+        let (params, body) = entryParts e
+        bodyReach bindIndex params body
+      None => optionOr [] (omLookup node methods)
+  let adj = reachAll successors roots omEmpty
+  fold
+    (acc comp => match comp
+      [n] =>
+        if elem n (optionOr [] (omLookup n adj)) then omInsert n () acc else acc
+      _ => omFromNames comp acc)
+    omEmpty
+    (tarjanSCCs (omKeys adj) adj)
+
+-- The top-level bindings and the method nodes [body] may reach, [params]
+-- bound.  A bare name the backend resolves to its `core` definition reaches it
+-- (`global_plan.mentionTarget`).
+bodyReach : OrdMap CBind -> List Pat -> CExpr -> List String
+bodyReach bindIndex params body =
+  filterMap (topTarget bindIndex) (freeNames (flatMap patBinders params) body)
+    ++ foldExpr (acc e => methodNode e ++ acc) [] body
+
+clauseReach : OrdMap CBind -> CClause -> List String
+clauseReach bindIndex (CClause params body) = bodyReach bindIndex params body
+
+topTarget : OrdMap CBind -> String -> Option String
+topTarget bindIndex x =
+  if omHasKey x bindIndex then
+    Some x
+  else
+    let mangled = encodePair preludeModuleId x
+    if omHasKey mangled bindIndex then Some mangled else None
+
+methodNode : CExpr -> List String
+methodNode (CMethod m _) = ["method " ++ m]
+methodNode _ = []
+
+-- The successors of every node reachable from [todo], by node.
+reachAll : (String -> List String) ->
+  List String ->
+  OrdMap (List String) ->
+  OrdMap (List String)
+reachAll _ [] adj = adj
+reachAll successors (n :: todo) adj =
+  if omHasKey n adj then
+    reachAll successors todo adj
+  else
+    let out = successors n
+    reachAll successors (out ++ todo) (omInsert n out adj)
 
 topName : CBind -> String
 topName (CBind name _ _ _) = name
-
--- [x] is a top-level binding of the module that [owner] belongs to.  A top-level
--- name is `m<module>__<name>` (`symbol_encoding.encodePair`), and the encoded
--- module holds no underscore.
-namesOwnModule : OrdMap Unit -> String -> String -> Bool
-namesOwnModule tops owner x =
-  omHasKey x tops && moduleWord x == moduleWord owner
-
-moduleWord : String -> String
-moduleWord name = match indexOf "__" name
-  Some i => take i name
-  None => name
 
 unStatic : CExpr -> CExpr
 unStatic (CStatic e) = e
@@ -292,28 +357,45 @@ sameScrutinee _ e = e
 
 -- The decision with each arm that rebuilds its scrutinee returning it (R9).  A
 -- scrutinee that is not a name is bound first, to a name made from the first
--- field of the first such arm, which no other arm reads.
+-- field of the first such arm, which no other arm reads.  An arm whose body an
+-- or-pattern alternative shares is kept: the alternative reaches the body with
+-- a scrutinee of another constructor.
 sameArms : ConstructorFacts -> CExpr -> List CArm -> CTree -> Option CExpr
-sameArms ctors scrut arms tree = do
-  field <- findMap (rebuiltField ctors) arms
-  match scrut
-    CVar _ _ => Some (CDecision scrut (map (sameArm ctors scrut) arms) tree)
-    _ =>
-      let named = CVar "\{field}$same" AGlobal
-      Some
-        (CBlock [
-          CSLet False (PVar "\{field}$same" noDeclLoc noBinderId) scrut,
-          CSExpr (CDecision named (map (sameArm ctors named) arms) tree),
-        ])
+sameArms ctors scrut arms tree =
+  let rebuilt = rebuiltAt ctors (flatMap altOwner arms)
+  let numbered = indexed arms
+  do
+    field <- findMap rebuilt numbered
+    match scrut
+      CVar _ _ =>
+        Some (CDecision scrut (map (sameArm rebuilt scrut) numbered) tree)
+      _ =>
+        let named = CVar "\{field}$same" AGlobal
+        Some
+          (CBlock [
+            CSLet False (PVar "\{field}$same" noDeclLoc noBinderId) scrut,
+            CSExpr (CDecision named (map (sameArm rebuilt named) numbered) tree),
+          ])
 
--- [arm] returning [named] when it rebuilds its scrutinee.
-sameArm : ConstructorFacts -> CExpr -> CArm -> CArm
-sameArm ctors named (arm@(CArm (PCon c pats) _ _)) =
-  if isSome (rebuiltField ctors arm) then
+-- `rebuiltField` of an arm numbered in its decision, none for an arm whose
+-- index is in [shared].
+rebuiltAt : ConstructorFacts -> List Int -> (Int, CArm) -> Option String
+rebuiltAt ctors shared (i, arm) =
+  if elem i shared then None else rebuiltField ctors arm
+
+-- The index of the arm an or-pattern alternative shares the body of.
+altOwner : CArm -> List Int
+altOwner (CArmAlt _ _ owner) = [owner]
+altOwner _ = []
+
+-- [arm] returning [named] when [rebuilt] says it rebuilds its scrutinee.
+sameArm : ((Int, CArm) -> Option String) -> CExpr -> (Int, CArm) -> CArm
+sameArm rebuilt named (i, arm@(CArm (PCon c pats) _ _)) =
+  if isSome (rebuilt (i, arm)) then
     CArm (PCon c (map (_ => PWild) pats)) [] named
   else
     arm
-sameArm _ _ arm = arm
+sameArm _ _ (_, arm) = arm
 
 -- The first field binder of an arm with no guard whose body applies the
 -- constructor it matched, saturated, to the arm's field binders in order.
