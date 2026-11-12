@@ -33,6 +33,9 @@ typedef struct {
 
 const char *mdk_vm_exports_init(mdk_vm_export_index *, const mdk_vm_native_export *, size_t);
 void mdk_vm_exports_destroy(mdk_vm_export_index *);
+/* The instance row whose key is `key`, whatever module owns it. */
+const mdk_vm_native_export *mdk_vm_exports_find_instance(const mdk_vm_export_index *,
+  const unsigned char *key, size_t key_size);
 const mdk_vm_native_export *mdk_vm_exports_find(const mdk_vm_export_index *,
   const unsigned char *, size_t, const unsigned char *, size_t);
 

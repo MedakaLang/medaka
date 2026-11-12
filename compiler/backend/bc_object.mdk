@@ -36,7 +36,7 @@ public export data Reference =
   | TypeReference String String
   | TypeDefinition String String Int
   | ConstructorReference Int String Int Int
-  | DictionaryReference String String (List Int)
+  | DictionaryReference String String Int Int Int
   | GlobalDefinition String
   | GlobalImport String String
   | DictionaryDefinition String String (List Int) (List Int) (List Int)
@@ -72,7 +72,7 @@ public export data ObjectFault =
 
 export
 formatVersion : Int
-formatVersion = 4
+formatVersion = 5
 
 numberTag : NumberKind -> Int
 numberTag IntBits = 0
@@ -201,8 +201,11 @@ readReference = defer
     5 => defer
       interfaceKey <- readText
       instance <- readText
-      prerequisites <- readList 4 readWord
-      deferPure (DictionaryReference interfaceKey instance prerequisites)
+      supers <- readWord
+      requirements <- readWord
+      slots <- readWord
+      deferPure
+        (DictionaryReference interfaceKey instance supers requirements slots)
     6 => deferMap GlobalDefinition readText
     7 => defer
       moduleName <- readText
@@ -411,12 +414,14 @@ writeReference builder (ConstructorReference typeRef name ordinal arity) = do
   writeText builder name
   writeWord builder ordinal
   writeWord builder arity
-writeReference builder (DictionaryReference interfaceKey instance prerequisites) =
+writeReference builder (DictionaryReference interfaceKey instance supers requirements slots) =
   do
     let _ = writeTag builder 5
-    writeText builder interfaceKey
-    writeText builder instance
-    writeList builder (writeWord builder) prerequisites
+    let _ = writeText builder interfaceKey
+    let _ = writeText builder instance
+    let _ = writeWord builder supers
+    let _ = writeWord builder requirements
+    writeWord builder slots
 writeReference builder (GlobalDefinition name) =
   writeTag builder 6
   writeText builder name

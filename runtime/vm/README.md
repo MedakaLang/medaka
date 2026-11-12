@@ -138,6 +138,12 @@ The default `mdk_vm_load` entry remains closed to native function references.
 A row may instead be a dictionary instance: its name is the instance key, its module
 the owner of the impl, and it carries the instance's super, `requires` and slot counts
 and a pointer to the slot closure words. Function references refuse an instance row.
+A dictionary reference (kind 5) names an instance key with its interface and the
+super, `requires` and slot counts the bytecode expects. The loader finds the instance row
+by key, whatever module owns it, and refuses an unknown key or any count that differs
+from the row, with the key in the message. A resolved reference becomes a dictionary
+template whose slot words are the row's closures, so `make_dictionary` builds a cell
+for it like any other; it is counted once with the row in the instance table.
 During initialization, a native callback may re-enter its owning program only
 when that program has an active execution on the current thread. It still cannot
 call the initializer directly or read an unwritten global. Calls from outside the
@@ -148,6 +154,10 @@ checked Core program. It derives owners and physical arities from existing facts
 and frame plans, emits native references, and omits the selected bytecode bodies.
 Unknown selections, duplicates and nullary global values are refused. Selection
 is explicit; the ordinary emission and CLI paths keep their existing behavior.
+A second list names instance keys the native half owns: their impl groups get no
+frame and their dictionaries are dictionary references (kind 5). A call of such a
+method loads the slot of a cell built by `make_dictionary`; its super fields are
+null unless the call's evidence supplies them.
 
 `emitProgramWithVmBridges` emits an additional raw entry for explicitly selected
 captureless, single-clause functions with plain parameters. Its initial subset

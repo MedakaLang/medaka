@@ -44,7 +44,7 @@ import ir.core_ir.{
   CallSite(..), CallMode(..), originModule, DeclFacts, siteSentinelName
 }
 import map as M
-import list.{reverse, zip}
+import list.{filterMap, reverse, zip}
 import support.util.{fallthroughName}
 
 child : FunctionEmit -> FramedNode -> ChildRole -> Result EmitFault FramedNode
@@ -699,7 +699,7 @@ emitObject : ManifestRequirement ->
   CProgram ->
   EmitPlan ->
   Result EmitFault BytecodeObject
-emitObject = emitObjectWith False []
+emitObject = emitObjectWith False [] []
 
 -- A closed program owns every supplied definition in one artifact. Its local
 -- type names retain canonical source owners; no imported BCO is linked here.
@@ -709,10 +709,13 @@ emitProgramObject : ManifestRequirement ->
   CProgram ->
   EmitPlan ->
   Result EmitFault BytecodeObject
-emitProgramObject = emitObjectWith True []
+emitProgramObject = emitObjectWith True [] []
 
+-- `importedKeys` are the instance keys whose dictionaries the native half
+-- owns: they get no impl frames and are linked by reference.
 export
 emitProgramObjectWithNatives : List String ->
+  List String ->
   ManifestRequirement ->
   String ->
   CProgram ->
@@ -722,12 +725,13 @@ emitProgramObjectWithNatives = emitObjectWith True
 
 emitObjectWith : Bool ->
   List String ->
+  List String ->
   ManifestRequirement ->
   String ->
   CProgram ->
   EmitPlan ->
   Result EmitFault BytecodeObject
-emitObjectWith whole nativeNames requirement moduleName (cp@(CProgram binds _ _ impls _ facts)) plan =
+emitObjectWith whole nativeNames importedKeys requirement moduleName (cp@(CProgram binds _ _ impls _ facts)) plan =
   let checked =
     validateForEmission
       VmBackend
@@ -751,7 +755,7 @@ emitObjectWith whole nativeNames requirement moduleName (cp@(CProgram binds _ _ 
             binds
             nativeNames
           reserveTop whole state moduleName facts localBinds
-          implFrames <- reserveImplFrames state impls plan
+          implFrames <- reserveImplFrames state importedKeys impls plan
           let _ =
             map
               (unit => reference state (BytecodeFunction unit.index))
@@ -771,10 +775,13 @@ emitObjectWith whole nativeNames requirement moduleName (cp@(CProgram binds _ _ 
             plan.constructorFacts
             identity.types
           reserveRuntimeExterns state plan.externRequirements
-          reserveDictionaryTables state facts plan implFrames
+          reserveDictionaryTables state importedKeys facts plan implFrames
           let units = orderedUnits state
           let candidates =
-            listLoopCandidates plan.trmc units (toList implFrames)
+            listLoopCandidates
+              plan.trmc
+              units
+              (filterMap (frame => frame) (toList implFrames))
           emitUnits state candidates units
           initializer <- (if whole then
               emitProgramInitializer

@@ -30,6 +30,7 @@ typedef struct mdk_vm_dictionary_template {
   mdk_vm_word header;
   const unsigned char *key; /* Instance key inside the program's image. */
   uint32_t key_size;
+  int imported; /* Slot words come from a native instance row, not bytecode functions. */
 } mdk_vm_dictionary_template;
 
 /* One known dictionary instance: a template of this program or an instance row
