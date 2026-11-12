@@ -36,12 +36,14 @@ it):
 ```sh
 git -C <worktree> fetch origin sprint/<stage>
 git -C <worktree> rev-parse FETCH_HEAD              # must equal §1's base SHA
-git -C <worktree> checkout -B slice-<slice-id> <base SHA> # licensed by this packet
+git -C <worktree> checkout -B slice-<stage>-<slice-id> <base SHA> # licensed by this packet
 make -C <worktree> medaka                           # cold bootstrap, ~31 s
 ```
 
-(`slice-<slice-id>` is a throwaway LOCAL branch, never pushed under that name — you
-still push by ref to the sprint branch. The name must be unique per slice AND per
+(`slice-<stage>-<slice-id>` is a throwaway LOCAL branch, never pushed under that name —
+you still push by ref to the sprint branch. `<stage>` is the sprint directory name: a
+bare `slice-fix-1` collided with an unrelated sprint's worktree and blocked a dispatch.
+The name must be unique per slice AND per
 re-dispatch (suffix `-2` on a retry), because worktrees share one `.git`. It
 exists so the checkout does not leave you on a detached HEAD, where a later
 commit strands.)

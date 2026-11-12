@@ -1,5 +1,5 @@
 # META
-source_lines=5364
+source_lines=5363
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/tools/test_cmd.mdk — `medaka test` logic (doctests + property tests),
@@ -4652,11 +4652,10 @@ testHelpText = stringConcat [
 --
 -- `--seed`/`--cases` are `value`, not `intValue`, and `--engines` is `value`,
 -- not `oneOf`: their rejection sentences are `parseTestIntFlag`'s and
--- `parseEngineNames`'s own hand-written ones, and this slice keeps every one
--- of them verbatim (convergence onto `args.mdk`'s `invalidValueMessage` is a
--- later decision, not this slice's).
--- `withStrictDash` (S-5, #2355 residual A): an undeclared `-x` would otherwise fall
--- through as a target path (AS-FILENAME); now C2-rejected like `--x`.
+-- `parseEngineNames`'s own hand-written ones, kept verbatim here (converging
+-- them onto `args.mdk`'s `invalidValueMessage` is a separate decision).
+-- `withStrictDash`: an undeclared `-x` would otherwise fall through as a target
+-- path; it is rejected as an unknown flag, like `--x`.
 export
 testArgSpec : ArgSpec
 testArgSpec =

@@ -17,7 +17,7 @@ import test.{
   pass,
 }
 import fs.{isDir}
-import string.{contains}
+import string.{contains, toInt, trim}
 
 run : String -> List String -> String -> <Exec> Expectation
 run = runWithTimeout spawnTimeoutSeconds
@@ -30,7 +30,17 @@ runWithTimeout seconds cmd args marker =
       if code == 0 && contains marker out then
         pass
       else
-        fail "\{cmd} exited \{intToString code}: \{out}\{err}"
+        fail "\{cmd} exited \{intToString code}\{alarmNote code}: \{out}\{err}"
+
+-- Exit 142 is SIGALRM: the owner_smoke and group_smoke handlers print a
+-- "fixture alarm" line naming the fixture first, so for those a 142 without it
+-- came from the harness bound on `boundedVerbSeconds`.
+alarmNote : Int -> String
+alarmNote code =
+  if code == 142 then
+    " (SIGALRM; harness bound unless the fixture printed 'fixture alarm')"
+  else
+    ""
 
 fixture : String ->
   String ->
@@ -57,7 +67,7 @@ fixture dir name modes =
     Err e => fail "could not compile \{name}: \{e}"
     Ok (code, _, err) =>
       if code /= 0 then
-        fail "compiling \{name} failed: \{err}"
+        fail "compiling \{name} failed\{alarmNote code}: \{err}"
       else
         expectAll
           (map
@@ -102,6 +112,7 @@ test "real process owner and launch tickets retain resources through failures" =
       Some "signal-stalled",
     ],
     fixture dir "submission" [None, Some "gc", Some "signal", Some "wait"],
+    fixture dir "group_smoke" [None],
   ])
 
 test "stdio channel pins, repoints and restores descriptors and refuses misuse" =
@@ -198,6 +209,34 @@ printf 'control failed as expected\n'
     ["-c", script, "control", underRoot "", dir]
     "control failed as expected")
 
+-- Each mutant must red group_smoke: one reaps a group leader without killing its
+-- group first, one lets a signal through after the leader was reaped, one trusts the
+-- cached state after a foreign reap, one signals only the group and misses a leader
+-- that left it, and one stops reaping when the pre-reap group kill fails.
+test "group fixture rejects a skipped pre-reap kill, a signal after reap or a foreign reap, a missed moved leader and a wedged reap" = withScratchDir
+  (dir =>
+    let script =
+      """
+set -eu
+mutant() {
+  sed "$3" "$1/runtime/medaka_process.c" > "$2/$4.c"
+  if cmp -s "$1/runtime/medaka_process.c" "$2/$4.c"; then echo "$4 did not apply"; exit 1; fi
+  clang -DMDK_PROCESS_TESTING -std=gnu11 -O0 -pthread -I"$1/runtime" "$1/runtime/medaka_rt.c" "$2/$4.c" "$1/runtime/medaka_stdio.c" "$1/test/process_runtime_fixtures/group_smoke.c" -lgc -lm -o "$2/$4"
+  if "$2/$4" >"$2/$4.out" 2>&1; then echo "$4 passed"; exit 1; fi
+  grep -q 'FAIL line' "$2/$4.out"
+}
+mutant "$1" "$2" 's/if (kill_group(p, SIGKILL)) kill_leader/if (0) kill_leader/' no-pre-reap-kill
+mutant "$1" "$2" '/"process already reaped"/d' signal-after-reap
+mutant "$1" "$2" 's/int peek = peek_leader(p);/int peek = 0;/' no-foreign-reap-peek
+mutant "$1" "$2" 's/int leader_error = group_error || getpgid(p->pgid) != p->pgid ? kill_leader(p, sig) : 0;/int leader_error = group_error;/' group-only-signal
+mutant "$1" "$2" 's/if (kill_group(p, SIGKILL)) kill_leader(p, SIGKILL);/if (kill_group(p, SIGKILL)) { *error = (MdkProcessError){5, EPERM, "kill process group"}; return -2; }/' reap-wedges-on-group-kill-failure
+printf 'group controls failed as expected\n'
+"""
+    run
+      "sh"
+      ["-c", script, "control", underRoot "", dir]
+      "group controls failed as expected")
+
 test "typed pipe operations link and report invalid or closed streams" = withScratchDir
   (dir =>
     let source = "\{dir}/pipe_typed.mdk"
@@ -205,8 +244,8 @@ test "typed pipe operations link and report invalid or closed streams" = withScr
     let program =
       """
 import bytes.{encodeUtf8}
-import process.{SpawnOptions(..), PipeChoice(..), OutputStream(..), ProcessError(..), StartError(..), start, tryRead, tryWrite, streamFd, closeStdin}
-main = match start "/bin/true" (SpawnOptions { argv = [], cwd = "/tmp", env = [], stdin = Piped, stdout = Piped, stderr = Piped })
+import process.{SpawnOptions(..), PipeChoice(..), GroupChoice(..), OutputStream(..), ProcessError(..), StartError(..), start, tryRead, tryWrite, streamFd, closeStdin}
+main = match start "/bin/true" (SpawnOptions { argv = [], cwd = "/tmp", env = [], stdin = Piped, stdout = Piped, stderr = Piped, group = SameGroup })
   Err _ => println "start failed"
   Ok p =>
     let invalidRead = tryRead p ChildStdout 0
@@ -422,3 +461,50 @@ test "withScratchDir removes a mode 000 subdirectory and the directory holding i
     match readFile record
       Err e => fail "could not read the scratch record: \{e}"
       Ok dir => expectAll [inner, expectErr (isDir dir)])
+
+test "a compiled parent stops owned groups and leaves siblings and escapers alone" = withScratchDir
+  (dir =>
+    let source = underRoot "test/process_runtime_fixtures/lifecycle.mdk"
+    let binary = "\{dir}/lifecycle"
+    let work = "\{dir}/work"
+    expectAll [
+      expectSpawnOk (underRoot "medaka") ["check", source],
+      expectSpawnOk (underRoot "medaka") ["build", source, "-o", binary],
+      expectSpawnOk "mkdir" [work],
+      lifecycleCases binary work,
+    ])
+
+-- The fixture lists its own cases; the expected count is read from that list,
+-- and an empty list fails rather than passing as "0 failed".
+lifecycleCases : String -> String -> <Exec> Expectation
+lifecycleCases binary work = match boundedVerb binary ["cases"]
+  Ok (0, out, _) => match toInt (trim out)
+    Some n =>
+      if n > 0 then
+        expectSpawnOkLine
+          binary
+          [work]
+          "lifecycle cases executed \{intToString n} failed 0"
+      else
+        fail "lifecycle lists no cases"
+    None => fail "lifecycle cases printed no count: \{out}"
+  Ok (code, _, err) => fail "lifecycle cases exited \{intToString code}: \{err}"
+  Err e => fail "could not run lifecycle cases: \{e}"
+
+-- The output is a measurement for docs/design/PROCESS-SUPERVISION.md; the row
+-- only requires that the probe reached its measurement.
+test "supervisor death is measured against a compiled parent" = withScratchDir
+  (dir =>
+    let source = underRoot "test/process_runtime_fixtures/lifecycle.mdk"
+    let binary = "\{dir}/lifecycle"
+    expectAll [
+      expectSpawnOk (underRoot "medaka") ["build", source, "-o", binary],
+      expectSpawnOkLine
+        "python3"
+        [
+          underRoot "test/process_runtime_fixtures/lifecycle_death.py",
+          binary,
+          dir,
+        ]
+        "death measured",
+    ])

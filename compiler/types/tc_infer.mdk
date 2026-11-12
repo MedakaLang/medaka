@@ -42,6 +42,7 @@ import types.tc_mono.{
   authRoots,
   authRowRoots,
   containerParamScalarArg,
+  monoUnboundIds,
   containsI,
   domainIsTupleOfArity,
   effectRoots,
@@ -75,6 +76,8 @@ import types.tc_diag_text.{
   discardedValueMsg,
   doBindArgHint,
   doBindArgMsg,
+  thenableArgHint,
+  thenableArgMsg,
   i64RangeText,
   locKey,
   nonExhaustiveMatchWarning,
@@ -1713,6 +1716,27 @@ tupleCallShapeHint f x ft = do
   else
     map (name => buildTupleCallHint name es f x) (appSpineName f)
 
+-- True iff the head variable of [ft]'s next parameter (`m` in `m a`) is
+-- constrained by a recorded `Thenable` obligation, read off the module's call
+-- obligation channel.  Only the diagnostic path asks, so the whole-channel read
+-- is paid once per rejected application.
+containerParamIsThenable : TcEnv -> Mono -> Bool
+containerParamIsThenable env ft = match normalize ft
+  TFun dom _ _ => match normalize dom
+    TApp h _ =>
+      let ids = monoUnboundIds h
+      let thenableIds =
+        flatMap
+          (o =>
+            if o.pred.iface.irName == "Thenable" then
+              flatMap monoUnboundIds o.pred.args
+            else
+              [])
+          (callUOblsWindow env.teDyn.dcModule 0)
+      anyList (i => containsI i thenableIds) ids
+    _ => False
+  _ => False
+
 inferApp : TcEnv -> Expr -> Mono -> Mono -> Mono
 inferApp env appExpr ft xt =
   let r = freshVar env.teDyn.dcModule ()
@@ -1743,13 +1767,21 @@ inferApp env appExpr ft xt =
         -- (`x <- andThen b f`).  The shape check can't: the wrapper is only ever
         -- placed on the exact node `lowerDo` builds.
         let isDoBind = isDoLoweredAndThenCallee appExpr
+        let isThenable = containerParamIsThenable env ft
         let msg =
           if isDoBind then
             doBindArgMsg scalarTy
+          else if isThenable then
+            thenableArgMsg (appSpineName appExpr) scalarTy
           else
             containerArgMsg (appSpineName appExpr) scalarTy
         let hint =
-          if isDoBind then doBindArgHint scalarTy else containerArgHint scalarTy
+          if isDoBind then
+            doBindArgHint scalarTy
+          else if isThenable then
+            thenableArgHint scalarTy
+          else
+            containerArgHint scalarTy
         pushTypeErrorHelpFixAt
           env.teDyn.dcModule
           TTypeMismatch

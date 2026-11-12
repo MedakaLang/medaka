@@ -235,6 +235,58 @@ DEDENT
 NEWLINE
 EXPORT
 NEWLINE
+IDENT "buildWithGc"
+COLON
+UPPER "Int"
+ARROW
+INDENT
+UPPER "String"
+ARROW
+NEWLINE
+UPPER "List"
+UPPER "String"
+ARROW
+LT
+UPPER "Exec"
+GT
+UPPER "Result"
+UPPER "String"
+LPAREN
+UPPER "Int"
+COMMA
+UPPER "String"
+COMMA
+UPPER "String"
+RPAREN
+NEWLINE
+DEDENT
+NEWLINE
+IDENT "buildWithGc"
+IDENT "secs"
+IDENT "label"
+IDENT "args"
+EQUAL
+INDENT
+IDENT "boundedVerbSeconds"
+IDENT "secs"
+STRING "sh"
+LPAREN
+LBRACKET
+STRING "-c"
+COMMA
+STRING "if [ -n \"${GC_PREFIX:-}\" ]; then\n  set -- -I\"$GC_PREFIX/include\" -L\"$GC_PREFIX/lib\" \"$@\"\nelif pkg-config --exists bdw-gc 2>/dev/null; then\n  set -- $(pkg-config --cflags --libs-only-L bdw-gc) \"$@\"\nelif gc_prefix=$(brew --prefix bdw-gc 2>/dev/null) && [ -f \"$gc_prefix/include/gc.h\" ]; then\n  set -- -I\"$gc_prefix/include\" -L\"$gc_prefix/lib\" \"$@\"\nfi\nexec clang \"$@\" -lgc -lm\n"
+COMMA
+IDENT "label"
+COMMA
+RBRACKET
+PLUSPLUS
+IDENT "args"
+RPAREN
+NEWLINE
+DEDENT
+NEWLINE
+EXPORT
+NEWLINE
 IDENT "scratchDir"
 COLON
 UPPER "Unit"

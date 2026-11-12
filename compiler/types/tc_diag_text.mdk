@@ -845,13 +845,15 @@ overAppliedMsg : String -> Int -> Int -> String
 overAppliedMsg name takes applied =
   "`\{name}` takes \{argumentCount takes} but is applied to \{intToString applied}"
 
+-- The callee as a message names it: backticked when known, else a generic phrase.
+calleeLabel : Option String -> String
+calleeLabel (Some n) = "`\{n}`"
+calleeLabel None = "this function"
+
 export
 containerArgMsg : Option String -> String -> String
 containerArgMsg fn argTy =
-  let who = match fn
-    Some n => "`\{n}`"
-    None => "this function"
-  "\{who} expects a container such as `List` here but got `\{argTy}`; \{containerArgHint argTy}"
+  "\{calleeLabel fn} expects a container such as `List` here but got `\{argTy}`; \{containerArgHint argTy}"
 
 -- Actionable-fix hint appended to `containerArgMsg`.  Special-cases `String`
 -- (the most common scalar handed to `map`): a String's characters are reachable
@@ -886,6 +888,18 @@ doBindArgMsg argTy =
 export
 doBindArgHint : String -> String
 doBindArgHint argTy = "bind a plain `\{argTy}` with `let` instead of `<-`"
+
+-- The same container-vs-scalar shape, when the parameter's head variable carries
+-- a `Thenable` obligation: the callee wants a Thenable value, not a collection.
+export
+thenableArgMsg : Option String -> String -> String
+thenableArgMsg fn argTy =
+  "\{calleeLabel fn} needs a `Thenable` value here, such as an action, `Option` or `Result`, but got `\{argTy}`; \{thenableArgHint argTy}"
+
+export
+thenableArgHint : String -> String
+thenableArgHint argTy =
+  "pass a `Thenable` value (for example `Some x` or `Ok x`) instead of the plain `\{argTy}`"
 
 -- render a tuple element to source-ish text for the `add 1 2` fix, for the simple
 -- literal/var/negation cases; None for anything a full printer would be needed for.

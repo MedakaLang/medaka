@@ -1,0 +1,8 @@
+cmd: medaka check
+exit: 1
+---
+error: test/error_quality_fixtures/typecheck/container_arg_scalar_bool.mdk:1:20: `map` expects a container such as `List` here but got `Bool`; convert the `Bool` to a `List` first
+  |
+1 | main = map (x => x) True
+  |                     ^
+  help: convert the `Bool` to a `List` first

@@ -86,6 +86,7 @@ refusedOnRun = [
   ("processStreamFdRaw", execReason),
   ("processSubmitRaw", execReason),
   ("processStartRaw", execReason),
+  ("processSignalRaw", execReason),
   ("processRetryStartRaw", execReason),
   ("processCheckStartRaw", execReason),
   ("processAbortStartRaw", execReason),

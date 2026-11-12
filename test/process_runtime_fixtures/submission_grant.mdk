@@ -1,4 +1,4 @@
-import process.{SpawnOptions(..), PipeChoice(..), submit}
+import process.{SpawnOptions(..), PipeChoice(..), GroupChoice(..), submit}
 
 options : SpawnOptions
 options = SpawnOptions {
@@ -8,6 +8,7 @@ options = SpawnOptions {
   stdin = Null,
   stdout = Null,
   stderr = Null,
+  group = SameGroup,
 }
 
 wrong : Unit -> <Exec "/bin/false"> Unit

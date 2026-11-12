@@ -1,5 +1,5 @@
 # META
-source_lines=680
+source_lines=715
 stages=DESUGAR,MARK
 # SOURCE
 {- | Assertions for a test that runs a program.
@@ -113,6 +113,41 @@ boundedVerbSeconds secs cmd args =
         "alarm \{intToString secs}; exec @ARGV or die qq(exec: $!)",
         "env",
         cmd,
+      ]
+      ++ args)
+
+{- | Runs clang on `args`, linking Boehm GC and libm, killing it after `secs`
+   seconds, with `label` as the script's `$0`.
+
+   The GC headers and library are found through the GC_PREFIX environment
+   variable, then pkg-config, then Homebrew, so a test that builds C against the runtime
+   does not hard-code where the collector lives. `args` carry the flags and
+   sources and `-o` as they would to clang itself.
+
+   > map ((code, _, _) => code) (buildWithGc 60 "doctest" ["--version"])
+   Ok 0 -}
+export
+buildWithGc : Int ->
+  String ->
+  List String ->
+  <Exec> Result String (Int, String, String)
+buildWithGc secs label args =
+  boundedVerbSeconds
+    secs
+    "sh"
+    ([
+        "-c",
+        """
+    if [ -n "${GC_PREFIX:-}" ]; then
+      set -- -I"$GC_PREFIX/include" -L"$GC_PREFIX/lib" "$@"
+    elif pkg-config --exists bdw-gc 2>/dev/null; then
+      set -- $(pkg-config --cflags --libs-only-L bdw-gc) "$@"
+    elif gc_prefix=$(brew --prefix bdw-gc 2>/dev/null) && [ -f "$gc_prefix/include/gc.h" ]; then
+      set -- -I"$gc_prefix/include" -L"$gc_prefix/lib" "$@"
+    fi
+    exec clang "$@" -lgc -lm
+    """,
+        label,
       ]
       ++ args)
 
@@ -701,6 +736,8 @@ disagreeingFloorBlocks titlePrefix callOpen sourceLines =
 (DFunDef false "boundedVerb" ((PVar "cmd") (PVar "args")) (EApp (EApp (EApp (EVar "boundedVerbSeconds") (EVar "spawnTimeoutSeconds")) (EVar "cmd")) (EVar "args")))
 (DTypeSig true "boundedVerbSeconds" (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("Exec") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyTuple (TyCon "Int") (TyCon "String") (TyCon "String"))))))))
 (DFunDef false "boundedVerbSeconds" ((PVar "secs") (PVar "cmd") (PVar "args")) (EApp (EApp (EVar "runVerb") (ELit (LString "perl"))) (EBinOp "++" (EListLit (ELit (LString "-e")) (EBinOp "++" (EBinOp "++" (ELit (LString "alarm ")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "secs")))) (ELit (LString "; exec @ARGV or die qq(exec: $!)"))) (ELit (LString "env")) (EVar "cmd")) (EVar "args"))))
+(DTypeSig true "buildWithGc" (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("Exec") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyTuple (TyCon "Int") (TyCon "String") (TyCon "String"))))))))
+(DFunDef false "buildWithGc" ((PVar "secs") (PVar "label") (PVar "args")) (EApp (EApp (EApp (EVar "boundedVerbSeconds") (EVar "secs")) (ELit (LString "sh"))) (EBinOp "++" (EListLit (ELit (LString "-c")) (ELit (LString "if [ -n \"${GC_PREFIX:-}\" ]; then\n  set -- -I\"$GC_PREFIX/include\" -L\"$GC_PREFIX/lib\" \"$@\"\nelif pkg-config --exists bdw-gc 2>/dev/null; then\n  set -- $(pkg-config --cflags --libs-only-L bdw-gc) \"$@\"\nelif gc_prefix=$(brew --prefix bdw-gc 2>/dev/null) && [ -f \"$gc_prefix/include/gc.h\" ]; then\n  set -- -I\"$gc_prefix/include\" -L\"$gc_prefix/lib\" \"$@\"\nfi\nexec clang \"$@\" -lgc -lm\n")) (EVar "label")) (EVar "args"))))
 (DTypeSig true "scratchDir" (TyFun (TyCon "Unit") (TyEffect ((atom "Exec" "mktemp*")) None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "String")))))
 (DFunDef false "scratchDir" ((PLit LUnit)) (EMatch (EApp (EApp (EVar "runVerb") (ELit (LString "mktemp"))) (EListLit (ELit (LString "-d")))) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Err") (EVar "e"))) (arm (PCon "Ok" (PTuple (PLit (LInt 0)) (PVar "out") PWild)) () (EApp (EVar "Ok") (EApp (EVar "trim") (EVar "out")))) (arm (PCon "Ok" (PTuple (PVar "code") PWild (PVar "err"))) () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "mktemp -d exited ")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "code")))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EVar "err"))) (ELit (LString "")))))))
 (DTypeSig true "withScratchDir" (TyFun (TyFun (TyCon "String") (TyEffect ("Exec" "IO" "FileRead" "FileWrite") None (TyCon "Expectation"))) (TyEffect ("Exec" "IO" "FileRead" "FileWrite") None (TyCon "Expectation"))))
@@ -794,6 +831,8 @@ disagreeingFloorBlocks titlePrefix callOpen sourceLines =
 (DFunDef false "boundedVerb" ((PVar "cmd") (PVar "args")) (EApp (EApp (EApp (EVar "boundedVerbSeconds") (EVar "spawnTimeoutSeconds")) (EVar "cmd")) (EVar "args")))
 (DTypeSig true "boundedVerbSeconds" (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("Exec") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyTuple (TyCon "Int") (TyCon "String") (TyCon "String"))))))))
 (DFunDef false "boundedVerbSeconds" ((PVar "secs") (PVar "cmd") (PVar "args")) (EApp (EApp (EVar "runVerb") (ELit (LString "perl"))) (EBinOp "++" (EListLit (ELit (LString "-e")) (EBinOp "++" (EBinOp "++" (ELit (LString "alarm ")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "secs")))) (ELit (LString "; exec @ARGV or die qq(exec: $!)"))) (ELit (LString "env")) (EVar "cmd")) (EVar "args"))))
+(DTypeSig true "buildWithGc" (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("Exec") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyTuple (TyCon "Int") (TyCon "String") (TyCon "String"))))))))
+(DFunDef false "buildWithGc" ((PVar "secs") (PVar "label") (PVar "args")) (EApp (EApp (EApp (EVar "boundedVerbSeconds") (EVar "secs")) (ELit (LString "sh"))) (EBinOp "++" (EListLit (ELit (LString "-c")) (ELit (LString "if [ -n \"${GC_PREFIX:-}\" ]; then\n  set -- -I\"$GC_PREFIX/include\" -L\"$GC_PREFIX/lib\" \"$@\"\nelif pkg-config --exists bdw-gc 2>/dev/null; then\n  set -- $(pkg-config --cflags --libs-only-L bdw-gc) \"$@\"\nelif gc_prefix=$(brew --prefix bdw-gc 2>/dev/null) && [ -f \"$gc_prefix/include/gc.h\" ]; then\n  set -- -I\"$gc_prefix/include\" -L\"$gc_prefix/lib\" \"$@\"\nfi\nexec clang \"$@\" -lgc -lm\n")) (EVar "label")) (EVar "args"))))
 (DTypeSig true "scratchDir" (TyFun (TyCon "Unit") (TyEffect ((atom "Exec" "mktemp*")) None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "String")))))
 (DFunDef false "scratchDir" ((PLit LUnit)) (EMatch (EApp (EApp (EVar "runVerb") (ELit (LString "mktemp"))) (EListLit (ELit (LString "-d")))) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Err") (EVar "e"))) (arm (PCon "Ok" (PTuple (PLit (LInt 0)) (PVar "out") PWild)) () (EApp (EVar "Ok") (EApp (EVar "trim") (EVar "out")))) (arm (PCon "Ok" (PTuple (PVar "code") PWild (PVar "err"))) () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "mktemp -d exited ")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "code")))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EVar "err"))) (ELit (LString "")))))))
 (DTypeSig true "withScratchDir" (TyFun (TyFun (TyCon "String") (TyEffect ("Exec" "IO" "FileRead" "FileWrite") None (TyCon "Expectation"))) (TyEffect ("Exec" "IO" "FileRead" "FileWrite") None (TyCon "Expectation"))))

@@ -82,3 +82,18 @@ test "module-qualified main identities do not reserve global cells" =
         "sample"
         (GlobalInitPlan [ModuleInit "sample" ["value"]])),
   ]
+
+test "an imported value is skipped by the initializer and still counted" =
+  let state = newState ()
+  state.globalValues := M.fromList [("a", 0), ("lib_seed", 1)]
+  state.references := [GlobalImport "lib" "lib_seed", GlobalDefinition "a"]
+  expectEqual
+    (Ok ["a"])
+    (initNames
+      True
+      state
+      "sample"
+      (GlobalInitPlan [
+        ModuleInit "lib" ["lib_seed"],
+        ModuleInit "sample" ["a"],
+      ]))

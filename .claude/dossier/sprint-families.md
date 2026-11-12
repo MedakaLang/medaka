@@ -74,7 +74,7 @@ first failing row per fixture, so the fix round found two more rows than the fir
 and the new module entered three `test/arch_goldens` closure files. Both were left to the end
 review.) Name `diff_compiler_dict_semantics_ir` and `arch_boundaries` in the marking slice's packet
 and bless the closure goldens there (`ARCH_PINS_WRITE=1`, trailers `Arch-Growth-Override` and
-`Arch-Pin-Raise`). Archive scripts under `archive/perf/` are listed in `test/CI-COVERAGE-TOOLS.txt`
+`Arch-Pin-Raise`, one per added line of a closure golden; the tool should print them: #5247). Archive scripts under `archive/perf/` are listed in `test/CI-COVERAGE-TOOLS.txt`
 in the commit that adds them.
 
 ## Runtime-edit and pinned-hash sprints

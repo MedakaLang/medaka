@@ -107,6 +107,26 @@ Ok (3, "hi", "")
 Ok (127, "", True)
 ```
 
+### `buildWithGc`
+
+```
+buildWithGc : Int -> String -> List String -> <Exec> Result String (Int, String, String)
+buildWithGc secs label args
+```
+
+Runs clang on `args`, linking Boehm GC and libm, killing it after `secs`
+seconds, with `label` as the script's `$0`.
+
+The GC headers and library are found through the GC_PREFIX environment
+variable, then pkg-config, then Homebrew, so a test that builds C against the runtime
+does not hard-code where the collector lives. `args` carry the flags and
+sources and `-o` as they would to clang itself.
+
+```medaka
+> map ((code, _, _) => code) (buildWithGc 60 "doctest" ["--version"])
+Ok 0
+```
+
 ### `scratchDir`
 
 ```

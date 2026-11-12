@@ -266,6 +266,12 @@ entryIface : CImplEntry -> String
 entryIface (CImplEntry _ _ _ (CImplTagged _ _ iface _ _ _ _)) = iface
 entryIface (CImplEntry _ _ _ (CImplDefault iface _ _ _ _ _ _)) = iface
 
+-- The head tag of the type an impl entry's instance is for.
+export
+entryTag : CImplEntry -> String
+entryTag (CImplEntry _ _ _ (CImplTagged tag _ _ _ _ _ _)) = tag
+entryTag (CImplEntry _ _ _ (CImplDefault _ tag _ _ _ _ _)) = tag
+
 -- The canonical full-type key the entry's instance is filed under.
 export
 entryKey : CImplEntry -> String
@@ -543,6 +549,8 @@ originModule facts name = match originOf facts name
   Some (ModuleOrigin mid _) => mid
   _ => ""
 
+-- The origin of the Core function [name], when the facts record one.
+export
 originOf : DeclFacts -> String -> Option SymbolOrigin
 originOf facts name = do
   symbols <- facts.factSymbolOrigins
