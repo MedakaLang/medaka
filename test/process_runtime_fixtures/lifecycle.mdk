@@ -1,0 +1,233 @@
+import async.{runAsync}
+import bytes.{encodeUtf8, decodeUtf8Lossy}
+import process.{
+  SpawnOptions(..), PipeChoice(..), GroupChoice(..), ExitStatus(..),
+  OutputStream(..), dispose, closeStdin
+}
+import process_async.{
+  newCancelToken, after, startUntil, waitUntil, readUntil, writeUntil,
+  terminateUntil, StartResult(..), StopResult(..), ReadResult(..),
+  WriteResult(..), WaitResult(..)
+}
+import time.{millis}
+import string.{contains, trim, toInt, split, words}
+import list.{last, get}
+import io.{runVerb}
+
+-- The parent under test: every liveness verdict below reads /proc, never the
+-- process library, and every pid comes from a file a child script wrote.
+
+spawnSh script argv group =
+  let opts = SpawnOptions {
+    argv = ["-c", script, "sh"] ++ argv,
+    cwd = "/tmp",
+    env = [],
+    stdin = Piped,
+    stdout = Piped,
+    stderr = Null,
+    group = group,
+  }
+  let deadline = runAsync (after (millis 5000))
+  match runAsync (startUntil "/bin/sh" opts deadline (newCancelToken ()))
+    Ok (Started p) => Some p
+    _ => None
+
+stop p graceMs =
+  let deadline = runAsync (after (millis 5000))
+  runAsync (terminateUntil p (millis graceMs) deadline)
+
+readPid path tries = match readFile path
+  Ok s => match toInt (trim s)
+    Some n => Some n
+    None => retryPid path tries
+  Err _ => retryPid path tries
+
+retryPid _ 0 = None
+retryPid path tries =
+  sleepMs 10
+  readPid path (tries - 1)
+
+isDead pid = match runVerb "cat" ["/proc/\{intToString pid}/stat"]
+  Ok (0, s, _) => contains ") Z" s || contains ") X" s
+  _ => True
+
+awaitDead pid 0 = isDead pid
+awaitDead pid tries =
+  if isDead pid then
+    True
+  else
+    sleepMs 10
+    awaitDead pid (tries - 1)
+
+report n ok =
+  println "case \{intToString n} \{if ok then "ok" else "FAILED"}"
+  ok
+
+exitedClean : Result a StopResult -> Bool
+exitedClean (Ok (Stopped _)) = True
+exitedClean _ = False
+
+wasKilled : Result a StopResult -> Bool
+wasKilled (Ok (Killed _)) = True
+wasKilled _ = False
+
+-- 1. An owned group whose leader ignores SIGTERM and forks a grandchild.
+caseKill dir =
+  let gc = "\{dir}/k_gc"
+  let leader = "\{dir}/k_leader"
+  let script =
+    "trap '' TERM; sleep 100 & echo $! > \"$1\"; echo $$ > \"$2\"; wait"
+  match spawnSh script [gc, leader] OwnGroup
+    None => report 1 False
+    Some p => match (readPid gc 500, readPid leader 500)
+      (Some g, Some l) =>
+        let alive = not (isDead g) && not (isDead l)
+        let stopped = wasKilled (stop p 100)
+        report 1 (alive && stopped && awaitDead g 500 && awaitDead l 500)
+      _ => report 1 False
+
+-- 2. An owned group whose leader exits on SIGTERM within grace.
+caseGrace dir =
+  let gc = "\{dir}/g_gc"
+  let script = "sleep 100 & echo $! > \"$1\"; wait"
+  match spawnSh script [gc] OwnGroup
+    None => report 2 False
+    Some p => match readPid gc 500
+      Some g =>
+        let alive = not (isDead g)
+        let stopped = exitedClean (stop p 3000)
+        report 2 (alive && stopped && awaitDead g 500)
+      None => report 2 False
+
+echoes p =
+  let deadline = runAsync (after (millis 5000))
+  let token = newCancelToken ()
+  match runAsync (writeUntil p (encodeUtf8 "ping\n") deadline token)
+    Ok (Written _) => match runAsync (readUntil p ChildStdout 64 deadline token)
+      Ok (Read b) => contains "ping" (decodeUtf8Lossy b)
+      _ => False
+    _ => False
+
+finish p =
+  let deadline = runAsync (after (millis 5000))
+  let closed = closeStdin p
+  let waited = runAsync (waitUntil p deadline (newCancelToken ()))
+  match (closed, waited, dispose p)
+    (Ok _, Ok (ChildExited _), Ok _) => True
+    _ => False
+
+-- 3. A same-group sibling and a second owned group outlive another group's stop.
+caseSiblings dir =
+  let gc = "\{dir}/s_gc"
+  let leader = "\{dir}/s_leader"
+  let victim = "sleep 100 & echo $! > \"$1\"; echo $$ > \"$2\"; wait"
+  match (
+    spawnSh victim [gc, leader] OwnGroup,
+    spawnSh "exec cat" [] SameGroup,
+    spawnSh "exec cat" [] OwnGroup,
+  )
+    (Some v, Some sib, Some other) => match (readPid gc 500, readPid leader 500)
+      (Some g, Some l) =>
+        let stopped = exitedClean (stop v 3000)
+        let victimGone = awaitDead g 500 && awaitDead l 500
+        let answering = echoes sib && echoes other
+        let finished = finish sib && finish other
+        report 3 (stopped && victimGone && answering && finished)
+      _ => report 3 False
+    _ => report 3 False
+
+-- 4. A setsid escaper is outside the group: it survives until the test kills it.
+caseEscaper dir =
+  let esc = "\{dir}/e_esc"
+  let script = "setsid sleep 100 & echo $! > \"$1\"; wait"
+  match spawnSh script [esc] OwnGroup
+    None => report 4 False
+    Some p => match readPid esc 500
+      Some e =>
+        let before = not (isDead e)
+        let stopped = exitedClean (stop p 3000)
+        let survived = not (awaitDead e 50)
+        let killer = spawnSh "kill -9 \"$1\"" [intToString e] SameGroup
+        let reaped = match killer
+          Some k => finish k
+          None => False
+        report 4 (before && stopped && survived && reaped && awaitDead e 500)
+      None => report 4 False
+
+-- 5. Rapid start/stop cycles leave neither descriptors nor children behind.
+fdCount () = match listDir "/proc/self/fd"
+  Ok names => count (_ => True) names
+  Err _ => -1
+
+parentOf line = match last (split ")" line)
+  Some rest => match get 1 (words rest)
+    Some ppid => toInt ppid
+    None => None
+  None => None
+
+-- Direct children of this process, counted from every /proc stat line.
+childCount () = match (
+  runVerb "sh" ["-c", "echo $PPID"],
+  runVerb "sh" ["-c", "cat /proc/[0-9]*/stat 2>/dev/null"],
+)
+  (Ok (_, me, _), Ok (_, table, _)) => match toInt (trim me)
+    Some mine => count (line => parentOf line == Some mine) (split "\n" table)
+    None => -1
+  _ => -1
+
+cycle dir i =
+  let gc = "\{dir}/c\{intToString i}"
+  match spawnSh "sleep 100 & echo $! > \"$1\"; wait" [gc] OwnGroup
+    None => False
+    Some p => match readPid gc 500
+      Some g =>
+        let stopped = exitedClean (stop p 3000)
+        stopped
+          && awaitDead g 500
+          && (match dispose p
+            _ => True)
+      None => False
+
+caseChurn dir =
+  let fdsBefore = fdCount ()
+  let kidsBefore = childCount ()
+  let runs = [1..=25]
+  let allOk = all (i => cycle dir i) runs
+  sleepMs 100
+  report
+    5
+    (allOk
+      && fdCount () == fdsBefore
+      && childCount () == kidsBefore
+      && kidsBefore >= 0)
+
+-- Supervisor-death probe: the owned group's leader reads stdin, and the parent
+-- stays alive until the driver kills it.
+hold dir =
+  let gc = "\{dir}/d_gc"
+  let leader = "\{dir}/d_leader"
+  match (spawnSh
+    "sleep 100 & echo $! > \"$1\"; echo $$ > \"$2\"; cat"
+    [gc, leader]
+    OwnGroup)
+    Some _ => match (readPid gc 500, readPid leader 500)
+      (Some _, Some _) => match writeFile "\{dir}/d_ready" "ready"
+        Ok _ => sleepMs 60000
+        Err e => println "hold: \{e}"
+      _ => println "hold: no pids"
+    None => println "hold: start failed"
+
+main = match args ()
+  dir :: "hold" :: _ => hold dir
+  dir :: _ =>
+    let results = [
+      caseKill dir,
+      caseGrace dir,
+      caseSiblings dir,
+      caseEscaper dir,
+      caseChurn dir,
+    ]
+    let failed = count not results
+    println
+      "lifecycle cases executed \{intToString (count (_ => True) results)} failed \{intToString failed}"
+  [] => println "lifecycle needs a scratch directory"
