@@ -924,8 +924,8 @@ rawNodesGo mid k ((DInterface { name, methods, ifaceOrigin }) :: rest) acc =
     rest
     (fold
       (acc2 m => match m
-        IfaceMethod n _ (Some (MethodDefault ps body)) _ =>
-          defaultNode (ifaceIdentity ifaceOrigin name) name n ps body :: acc2
+        IfaceMethod n _ (Some (MethodDefault clauses)) _ =>
+          defaultNode (ifaceIdentity ifaceOrigin name) name n clauses :: acc2
         IfaceMethod _ _ None _ => acc2)
       acc
       methods)
@@ -960,14 +960,20 @@ bindingNode n bodies loc = RawNode {
 
 -- The default body of method [method] of the local interface [iface], keyed [ifaceKey]; a
 -- site in it is recorded under the method's name.
-defaultNode : String -> String -> String -> List Pat -> Expr -> RawNode
-defaultNode ifaceKey iface method ps body = RawNode {
+defaultNode : String -> String -> String -> List FunClause -> RawNode
+defaultNode ifaceKey iface method clauses = RawNode {
   rnodeName = defaultReachKey ifaceKey method,
   rnodeLabel = "default \{iface}.\{method}",
   rnodeKind = DefaultNode,
-  rnodeArity = length ps,
+  rnodeArity = match clauses
+    (FunClause ps _) :: _ => length ps
+    [] => 0,
   rnodeLoc = None,
-  rnodeBodies = [(ps, body)],
+  rnodeBodies =
+    map
+      (c => match c
+        FunClause ps body => (ps, body))
+      clauses,
   rnodeKey = ifaceKey,
   rnodeOrphan = False,
   rnodeEncls = [method],
@@ -1010,8 +1016,12 @@ localDefaults ((DInterface { name, methods, ifaceOrigin }) :: rest) acc =
   let defaults =
     flatMap
       (m => match m
-        IfaceMethod n _ (Some (MethodDefault ps body)) _ =>
-          [LocalDefault { ldMethod = n, ldParams = ps, ldBody = body }]
+        IfaceMethod n _ (Some (MethodDefault clauses)) _ =>
+          map
+            (c => match c
+              FunClause ps body =>
+                LocalDefault { ldMethod = n, ldParams = ps, ldBody = body })
+            clauses
         IfaceMethod _ _ None _ => [])
       methods
   localDefaults rest (omInsert (ifaceIdentity ifaceOrigin name) defaults acc)

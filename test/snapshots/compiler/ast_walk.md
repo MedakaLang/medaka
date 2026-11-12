@@ -1,5 +1,5 @@
 # META
-source_lines=347
+source_lines=350
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/frontend/ast_walk.mdk — exhaustive traversal of the raw (pre-desugar)
@@ -339,8 +339,11 @@ declBodies (DAttrib _ d) = declBodies d
 
 ifaceDefaultBody : String -> IfaceMethod -> List DeclBody
 ifaceDefaultBody _ (IfaceMethod _ _ None _) = []
-ifaceDefaultBody iface (IfaceMethod m _ (Some (MethodDefault ps body)) _) =
-  [DeclBody (OwnerIfaceDefault iface m ps) body]
+ifaceDefaultBody iface (IfaceMethod m _ (Some (MethodDefault clauses)) _) =
+  map
+    (c => match c
+      FunClause ps body => DeclBody (OwnerIfaceDefault iface m ps) body)
+    clauses
 
 implMethodBody : String -> ImplMethod -> DeclBody
 implMethodBody iface (ImplMethod m ps body) =
@@ -557,7 +560,7 @@ letGroupBodies (LetBind name clauses _ _) =
 (DFunDef false "declBodies" ((PCon "DAttrib" PWild (PVar "d"))) (EApp (EVar "declBodies") (EVar "d")))
 (DTypeSig false "ifaceDefaultBody" (TyFun (TyCon "String") (TyFun (TyCon "IfaceMethod") (TyApp (TyCon "List") (TyCon "DeclBody")))))
 (DFunDef false "ifaceDefaultBody" (PWild (PCon "IfaceMethod" PWild PWild (PCon "None") PWild)) (EListLit))
-(DFunDef false "ifaceDefaultBody" ((PVar "iface") (PCon "IfaceMethod" (PVar "m") PWild (PCon "Some" (PCon "MethodDefault" (PVar "ps") (PVar "body"))) PWild)) (EListLit (EApp (EApp (EVar "DeclBody") (EApp (EApp (EApp (EVar "OwnerIfaceDefault") (EVar "iface")) (EVar "m")) (EVar "ps"))) (EVar "body"))))
+(DFunDef false "ifaceDefaultBody" ((PVar "iface") (PCon "IfaceMethod" (PVar "m") PWild (PCon "Some" (PCon "MethodDefault" (PVar "clauses"))) PWild)) (EApp (EApp (EVar "map") (ELam ((PVar "c")) (EMatch (EVar "c") (arm (PCon "FunClause" (PVar "ps") (PVar "body")) () (EApp (EApp (EVar "DeclBody") (EApp (EApp (EApp (EVar "OwnerIfaceDefault") (EVar "iface")) (EVar "m")) (EVar "ps"))) (EVar "body")))))) (EVar "clauses")))
 (DTypeSig false "implMethodBody" (TyFun (TyCon "String") (TyFun (TyCon "ImplMethod") (TyCon "DeclBody"))))
 (DFunDef false "implMethodBody" ((PVar "iface") (PCon "ImplMethod" (PVar "m") (PVar "ps") (PVar "body"))) (EApp (EApp (EVar "DeclBody") (EApp (EApp (EApp (EVar "OwnerImplMethod") (EVar "iface")) (EVar "m")) (EVar "ps"))) (EVar "body")))
 (DTypeSig false "letGroupBodies" (TyFun (TyCon "LetBind") (TyApp (TyCon "List") (TyCon "DeclBody"))))
@@ -770,7 +773,7 @@ letGroupBodies (LetBind name clauses _ _) =
 (DFunDef false "declBodies" ((PCon "DAttrib" PWild (PVar "d"))) (EApp (EVar "declBodies") (EVar "d")))
 (DTypeSig false "ifaceDefaultBody" (TyFun (TyCon "String") (TyFun (TyCon "IfaceMethod") (TyApp (TyCon "List") (TyCon "DeclBody")))))
 (DFunDef false "ifaceDefaultBody" (PWild (PCon "IfaceMethod" PWild PWild (PCon "None") PWild)) (EListLit))
-(DFunDef false "ifaceDefaultBody" ((PVar "iface") (PCon "IfaceMethod" (PVar "m") PWild (PCon "Some" (PCon "MethodDefault" (PVar "ps") (PVar "body"))) PWild)) (EListLit (EApp (EApp (EVar "DeclBody") (EApp (EApp (EApp (EVar "OwnerIfaceDefault") (EVar "iface")) (EVar "m")) (EVar "ps"))) (EVar "body"))))
+(DFunDef false "ifaceDefaultBody" ((PVar "iface") (PCon "IfaceMethod" (PVar "m") PWild (PCon "Some" (PCon "MethodDefault" (PVar "clauses"))) PWild)) (EApp (EApp (EMethodRef "map") (ELam ((PVar "c")) (EMatch (EVar "c") (arm (PCon "FunClause" (PVar "ps") (PVar "body")) () (EApp (EApp (EVar "DeclBody") (EApp (EApp (EApp (EVar "OwnerIfaceDefault") (EVar "iface")) (EVar "m")) (EVar "ps"))) (EVar "body")))))) (EVar "clauses")))
 (DTypeSig false "implMethodBody" (TyFun (TyCon "String") (TyFun (TyCon "ImplMethod") (TyCon "DeclBody"))))
 (DFunDef false "implMethodBody" ((PVar "iface") (PCon "ImplMethod" (PVar "m") (PVar "ps") (PVar "body"))) (EApp (EApp (EVar "DeclBody") (EApp (EApp (EApp (EVar "OwnerImplMethod") (EVar "iface")) (EVar "m")) (EVar "ps"))) (EVar "body")))
 (DTypeSig false "letGroupBodies" (TyFun (TyCon "LetBind") (TyApp (TyCon "List") (TyCon "DeclBody"))))

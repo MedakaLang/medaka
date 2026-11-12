@@ -1,0 +1,11 @@
+-- one impl inherits a two-clause default, another overrides the whole group
+interface Get a where
+  get : a -> Option Int -> Int
+  get _ (Some x) = x
+  get _ None = 100
+data T = T
+data U = U
+impl Get T where
+impl Get U where
+  get _ _ = 7
+main = (get T (Some 1), get T None, get U (Some 1), get U None)

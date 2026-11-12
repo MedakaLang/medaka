@@ -52,6 +52,7 @@ checkAuthorityName : List String -> Option Loc -> String -> List ResError
 checkBinderLabels : Env -> List (String, KindAnn) -> List ResError
 checkConstraint : Option Loc -> Env -> Constraint -> List ResError
 checkDecl : Env -> Decl -> List ResError
+checkDefaultClause : Env -> FunClause -> List ResError
 checkEffAtoms : List String -> Option Loc -> Env -> List EffAtomTy -> List ResError
 checkEffect : Option Loc -> Env -> String -> List ResError
 checkExpr : Option Loc -> Env -> Scope -> Expr -> List ResError

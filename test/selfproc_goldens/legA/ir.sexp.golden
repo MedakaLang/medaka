@@ -4,6 +4,7 @@ axisSexp : (String, String) -> String
 boolStr : Bool -> String
 constraintSexp : Constraint -> String
 declSexp : Decl -> String
+defaultClauseParts : FunClause -> List String
 deferNodeName : Bool -> String
 doStmtSexp : DoStmt -> String
 effAtomSexp : EffAtomTy -> String

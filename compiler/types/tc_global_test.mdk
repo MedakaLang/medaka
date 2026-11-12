@@ -507,6 +507,25 @@ interface Bad a where
   bad x = True
 """
 
+mismatchedSecondClause : String
+mismatchedSecondClause =
+  """
+data W = W
+interface Bad a where
+  bad : a -> Bool -> Bool
+  bad _ True = False
+  bad _ False = W
+"""
+
+wellTypedClauses : String
+wellTypedClauses =
+  """
+interface Good a where
+  good : a -> Bool -> Bool
+  good _ True = False
+  good _ False = True
+"""
+
 mistypedImpl : String
 mistypedImpl = """
 \{base}
@@ -545,6 +564,11 @@ test "a default body of the wrong type for its method is rejected, and one of th
   expectEqual
     (["T-METHOD-MISMATCH"], [])
     (defaultCodes mismatchedDefault, defaultCodes withDefault)
+
+test "every clause of a default is checked against its method, so a mistyped second clause is rejected" =
+  expectEqual
+    (["T-METHOD-MISMATCH"], [])
+    (defaultCodes mismatchedSecondClause, defaultCodes wellTypedClauses)
 
 test "an impl method body of the wrong type for its method is rejected, and one of the right type is not" =
   expectEqual (["T-TYPE-MISMATCH"], []) (implCodes mistypedImpl, implCodes base)

@@ -1676,14 +1676,11 @@ renameDefName rm n = optionOr n (omLookup n rm.globals)
 
 renameIfaceMethod : RenamePlan -> IfaceMethod -> IfaceMethod
 renameIfaceMethod _ (IfaceMethod n ty None mloc) = IfaceMethod n ty None mloc
-renameIfaceMethod rm (IfaceMethod n ty (Some (MethodDefault ps e)) mloc) =
+renameIfaceMethod rm (IfaceMethod n ty (Some (MethodDefault clauses)) mloc) =
   IfaceMethod
     n
     ty
-    (Some
-      (MethodDefault
-        (renamePatsPM rm ps)
-        (renameScoped rm (boundOfListPM (patVarsListPM ps)) e)))
+    (Some (MethodDefault (map (renameFunClause rm omEmpty) clauses)))
     mloc
 
 renameImplMethod : RenamePlan -> ImplMethod -> ImplMethod

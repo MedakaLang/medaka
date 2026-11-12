@@ -1967,7 +1967,8 @@ isPreludeSpelling name spelling =
 public export data PropParam = PropParam String Loc Ty
 
 -- interface / impl pieces
-public export data MethodDefault = MethodDefault (List Pat) Expr
+-- an interface default: one `FunClause` per source clause line, in source order
+public export data MethodDefault = MethodDefault (List FunClause)
 -- The 4th field is the METHOD NAME's own source span (#1499 / D2-L2): a
 -- declaration-site diagnostic about an interface method (e.g.
 -- `W-PRELUDE-METHOD-SHADOW`) must land on the name token, and no `Decl`
@@ -2699,10 +2700,10 @@ mapIfaceMethodB : (Ty -> (Ty, Bool)) -> IfaceMethod -> (IfaceMethod, Bool)
 mapIfaceMethodB f (IfaceMethod n ty None mloc) =
   let (ty2, c) = mapTyFull f ty
   (IfaceMethod n ty2 None mloc, c)
-mapIfaceMethodB f (IfaceMethod n ty (Some (MethodDefault ps e)) mloc) =
+mapIfaceMethodB f (IfaceMethod n ty (Some (MethodDefault cs)) mloc) =
   let (ty2, c1) = mapTyFull f ty
-  let (e2, c2) = mapTyInExpr f e
-  (IfaceMethod n ty2 (Some (MethodDefault ps e2)) mloc, c1 || c2)
+  let (cs2, c2) = mapFunClausesB f cs
+  (IfaceMethod n ty2 (Some (MethodDefault cs2)) mloc, c1 || c2)
 
 mapRequiresB : (Ty -> (Ty, Bool)) -> List Require -> (List Require, Bool)
 mapRequiresB _ [] = ([], False)

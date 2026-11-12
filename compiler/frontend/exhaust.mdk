@@ -1313,11 +1313,11 @@ implClauses [] = []
 implClauses ((ImplMethod n pats body) :: rest) =
   (n, (pats, body)) :: implClauses rest
 
--- A default carries one clause's patterns; defaults sharing a name group as clauses.
+-- Every clause of a default is one (name, clause) row; rows sharing a name group as clauses.
 ifaceDefaultClauses : List IfaceMethod -> List (String, (List Pat, Expr))
 ifaceDefaultClauses [] = []
-ifaceDefaultClauses ((IfaceMethod n _ (Some (MethodDefault pats body)) _) :: rest) =
-  (n, (pats, body)) :: ifaceDefaultClauses rest
+ifaceDefaultClauses ((IfaceMethod n _ (Some (MethodDefault clauses)) _) :: rest) =
+  map (c => (n, funClauseToClause c)) clauses ++ ifaceDefaultClauses rest
 ifaceDefaultClauses (_ :: rest) = ifaceDefaultClauses rest
 
 implMethodBodyWarnings : Oracle ->
@@ -1330,8 +1330,8 @@ ifaceMethodWarnings : Oracle ->
   IfaceMethod ->
   List (DiagCode, String, Option Loc)
 ifaceMethodWarnings _ (IfaceMethod _ _ None _) = []
-ifaceMethodWarnings oracle (IfaceMethod _ _ (Some (MethodDefault _ body)) _) =
-  letGroupWarnings oracle body
+ifaceMethodWarnings oracle (IfaceMethod _ _ (Some (MethodDefault clauses)) _) =
+  flatMap (c => letGroupWarnings oracle (snd (funClauseToClause c))) clauses
 
 -- one warning per line (the harness sorts); oracle built from a superset of decls
 export

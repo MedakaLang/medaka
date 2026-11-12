@@ -299,7 +299,8 @@ implMethodBody : ImplMethod -> Expr
 implMethodBody (ImplMethod _ _ body) = body
 
 ifaceMethodBodies : IfaceMethod -> List Expr
-ifaceMethodBodies (IfaceMethod _ _ (Some (MethodDefault _ body)) _) = [body]
+ifaceMethodBodies (IfaceMethod _ _ (Some (MethodDefault clauses)) _) =
+  map funClauseBody clauses
 ifaceMethodBodies (IfaceMethod _ _ None _) = []
 
 -- all referenced names (EVar/EMethodRef/EDictApp) in an expr tree

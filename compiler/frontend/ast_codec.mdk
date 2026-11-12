@@ -913,8 +913,7 @@ sexpPropParam (PropParam a0 a1 a2) =
   SList [sexpString a0, sexpLoc a1, sexpTy a2]
 
 sexpMethodDefault : MethodDefault -> SExp
-sexpMethodDefault (MethodDefault a0 a1) =
-  SList [sexpList sexpPat a0, sexpExpr a1]
+sexpMethodDefault (MethodDefault a0) = SList [sexpList sexpFunClause a0]
 
 sexpIfaceMethod : IfaceMethod -> SExp
 sexpIfaceMethod (IfaceMethod a0 a1 a2 a3) = SList [
@@ -1839,10 +1838,9 @@ readPropParam cur =
 readMethodDefault : SexpCursor -> MethodDefault
 readMethodDefault cur =
   cursorOpen cur
-  let a0 = cursorList readPat cur
-  let a1 = readExpr cur
+  let a0 = cursorList readFunClause cur
   cursorClose cur
-  MethodDefault a0 a1
+  MethodDefault a0
 
 readIfaceMethod : SexpCursor -> IfaceMethod
 readIfaceMethod cur =

@@ -1,5 +1,5 @@
 # META
-source_lines=2213
+source_lines=2217
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_groups: binding-group analysis and the generalization policy at a binding boundary: the
@@ -2213,7 +2213,11 @@ implMethodEVars (ImplMethod _ _ body) = allEVars body
 
 ifaceMethodEVars : IfaceMethod -> List String
 ifaceMethodEVars (IfaceMethod _ _ d _) = match d
-  Some (MethodDefault _ body) => allEVars body
+  Some (MethodDefault clauses) =>
+    flatMap
+      (c => match c
+        FunClause _ body => allEVars body)
+      clauses
   None => []
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
@@ -2743,7 +2747,7 @@ ifaceMethodEVars (IfaceMethod _ _ d _) = match d
 (DTypeSig false "implMethodEVars" (TyFun (TyCon "ImplMethod") (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "implMethodEVars" ((PCon "ImplMethod" PWild PWild (PVar "body"))) (EApp (EVar "allEVars") (EVar "body")))
 (DTypeSig false "ifaceMethodEVars" (TyFun (TyCon "IfaceMethod") (TyApp (TyCon "List") (TyCon "String"))))
-(DFunDef false "ifaceMethodEVars" ((PCon "IfaceMethod" PWild PWild (PVar "d") PWild)) (EMatch (EVar "d") (arm (PCon "Some" (PCon "MethodDefault" PWild (PVar "body"))) () (EApp (EVar "allEVars") (EVar "body"))) (arm (PCon "None") () (EListLit))))
+(DFunDef false "ifaceMethodEVars" ((PCon "IfaceMethod" PWild PWild (PVar "d") PWild)) (EMatch (EVar "d") (arm (PCon "Some" (PCon "MethodDefault" (PVar "clauses"))) () (EApp (EApp (EVar "flatMap") (ELam ((PVar "c")) (EMatch (EVar "c") (arm (PCon "FunClause" PWild (PVar "body")) () (EApp (EVar "allEVars") (EVar "body")))))) (EVar "clauses"))) (arm (PCon "None") () (EListLit))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("support" "diag_codes") ((mem "DiagCode" true))))
@@ -3272,4 +3276,4 @@ ifaceMethodEVars (IfaceMethod _ _ d _) = match d
 (DTypeSig false "implMethodEVars" (TyFun (TyCon "ImplMethod") (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "implMethodEVars" ((PCon "ImplMethod" PWild PWild (PVar "body"))) (EApp (EVar "allEVars") (EVar "body")))
 (DTypeSig false "ifaceMethodEVars" (TyFun (TyCon "IfaceMethod") (TyApp (TyCon "List") (TyCon "String"))))
-(DFunDef false "ifaceMethodEVars" ((PCon "IfaceMethod" PWild PWild (PVar "d") PWild)) (EMatch (EVar "d") (arm (PCon "Some" (PCon "MethodDefault" PWild (PVar "body"))) () (EApp (EVar "allEVars") (EVar "body"))) (arm (PCon "None") () (EListLit))))
+(DFunDef false "ifaceMethodEVars" ((PCon "IfaceMethod" PWild PWild (PVar "d") PWild)) (EMatch (EVar "d") (arm (PCon "Some" (PCon "MethodDefault" (PVar "clauses"))) () (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "c")) (EMatch (EVar "c") (arm (PCon "FunClause" PWild (PVar "body")) () (EApp (EVar "allEVars") (EVar "body")))))) (EVar "clauses"))) (arm (PCon "None") () (EListLit))))

@@ -1,0 +1,8 @@
+-- an interface default written as two clauses: the SECOND clause selects for `None`
+interface Get a where
+  get : a -> Option Int -> Int
+  get _ (Some x) = x
+  get _ None = 100
+data T = T
+impl Get T where
+main = (get T (Some 1), get T None)

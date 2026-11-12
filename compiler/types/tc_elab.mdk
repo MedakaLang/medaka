@@ -310,7 +310,12 @@ mapDeclBodies f (d@(DInterface { methods, ... })) = DInterface { d |
             ty
             (map
               (dm => match dm
-                MethodDefault ps e => MethodDefault ps (f e))
+                MethodDefault cs =>
+                  MethodDefault
+                    (map
+                      (c => match c
+                        FunClause ps e => FunClause ps (f e))
+                      cs))
               def)
             mloc)
       methods,
@@ -772,7 +777,12 @@ grantIfaceMethod gctx pe word (IfaceMethod n ty def mloc) =
         ty
         (map
           (d => match d
-            MethodDefault ps e => MethodDefault ps (grantBody gctx pe e))
+            MethodDefault cs =>
+              MethodDefault
+                (map
+                  (c => match c
+                    FunClause ps e => FunClause ps (grantBody gctx pe e))
+                  cs))
           def)
         mloc
     Some mg =>
@@ -781,10 +791,15 @@ grantIfaceMethod gctx pe word (IfaceMethod n ty def mloc) =
         (insertGrantArrows mg.mgArity (listLen mg.mgNames) ty)
         (map
           (d => match d
-            MethodDefault ps e =>
-              let (ps2, e2) =
-                grantMethodParams gctx mg n ps (grantBody gctx pe e)
-              MethodDefault ps2 e2)
+            MethodDefault cs =>
+              MethodDefault
+                (map
+                  (c => match c
+                    FunClause ps e =>
+                      let (ps2, e2) =
+                        grantMethodParams gctx mg n ps (grantBody gctx pe e)
+                      FunClause ps2 e2)
+                  cs))
           def)
         mloc
 
@@ -1450,27 +1465,29 @@ prependDictClause n k (FunClause pats body) =
   FunClause (dictParams n k ++ pats) body
 
 ifaceDictPassMethod : List String -> IfaceMethod -> IfaceMethod
-ifaceDictPassMethod typarams (IfaceMethod n ty (Some (MethodDefault pats body)) mloc) =
+ifaceDictPassMethod typarams (IfaceMethod n ty (Some (MethodDefault clauses)) mloc) =
   ifaceDictPassDefault
     n
     ty
-    pats
-    body
+    clauses
     mloc
     (listLen (methodLevelConstraintVarNames typarams ty))
 ifaceDictPassMethod _ m = m
 
 ifaceDictPassDefault : String ->
   Ty ->
-  List Pat ->
-  Expr ->
+  List FunClause ->
   Option Loc ->
   Int ->
   IfaceMethod
-ifaceDictPassDefault n ty pats body mloc k
+ifaceDictPassDefault n ty clauses mloc k
   | k > 0 =
-    IfaceMethod n ty (Some (MethodDefault (dictParams n k ++ pats) body)) mloc
-  | otherwise = IfaceMethod n ty (Some (MethodDefault pats body)) mloc
+    IfaceMethod
+      n
+      ty
+      (Some (MethodDefault (map (prependDictClause n k) clauses)))
+      mloc
+  | otherwise = IfaceMethod n ty (Some (MethodDefault clauses)) mloc
 
 -- D3b-1: add the leading `$dict_<method>_<slot>` params UNIFORMLY across all
 -- clauses of a method.  An impl method is many ImplMethod entries (one per
