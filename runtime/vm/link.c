@@ -26,6 +26,19 @@ static int reject(reader *r, const char *reason) {
   return 0;
 }
 
+/* The reason is a collector-managed string "<what>: <key>", so a refusal names
+   the instance. It outlives the failed program. */
+static int reject_key(reader *r, const char *what, const unsigned char *key, uint32_t size) {
+  size_t head = strlen(what);
+  char *text = GC_malloc_atomic(head + size + 3);
+  if (!text) return reject(r, what);
+  memcpy(text, what, head);
+  memcpy(text + head, ": ", 2);
+  memcpy(text + head + 2, key, size);
+  text[head + 2 + size] = 0;
+  return reject(r, text);
+}
+
 static int need(reader *r, size_t bytes) {
   return !r->failed && (bytes <= r->size - r->at || reject(r, "truncated object"));
 }
@@ -203,6 +216,30 @@ static int references(reader *r, mdk_vm_program *p, const mdk_vm_export_index *e
       if (r->failed) break;
       ref->external = mdk_vm_extern_find(name, length);
       if (!ref->external) return reject(r, "unsupported runtime extern");
+    } else if (ref->kind == 5 && exports) {
+      /* A library instance: the template is the export row's slot words. */
+      uint32_t size;
+      identity(r, &size);
+      const unsigned char *key = identity(r, &size);
+      uint32_t supers = word(r), requirements = word(r), slots = word(r);
+      if (r->failed) break;
+      const mdk_vm_native_export *row = mdk_vm_exports_find_instance(exports, key, size);
+      if (!row) return reject_key(r, "unresolved native instance", key, size);
+      if (row->supers != supers || row->requirements != requirements || row->slot_count != slots)
+        return reject_key(r, "native instance counts disagree with the reference", key, size);
+      if ((uint64_t)supers + slots + requirements > UINT32_MAX)
+        return reject(r, "dictionary field count overflow");
+      mdk_vm_dictionary_template *t = heap_table(r, 1, sizeof(*t), 0);
+      mdk_vm_word *closures = heap_table(r, slots, sizeof(*closures), 0);
+      if (r->failed) break;
+      for (uint32_t j = 0; j < slots; ++j) closures[j] = row->slots[j];
+      ref->kind = 9;
+      ref->dictionary = t;
+      t->owner = p; t->reference = i;
+      t->header = mdk_vm_dictionary_hash(key, size);
+      t->key = key; t->key_size = size;
+      t->method_count = slots; t->closures = closures; t->imported = 1;
+      t->supers = supers; t->requirements = requirements;
     } else if (ref->kind == 9) {
       uint32_t size;
       identity(r, &size);
@@ -289,7 +326,7 @@ static int link_references(reader *r, mdk_vm_program *p) {
         return reject(r, "constructor header collides with reserved layout");
     }
     mdk_vm_dictionary_template *t = p->references[i].dictionary;
-    if (!t) continue;
+    if (!t || t->imported) continue;
     t->closures = heap_table(r, t->method_count, sizeof(*t->closures), 0);
     for (uint32_t j = 0; j < t->method_count && !r->failed; ++j) {
       uint32_t ref = t->methods[j];

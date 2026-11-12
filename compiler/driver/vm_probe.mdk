@@ -4,7 +4,7 @@ import tools.vm_run.{
 import backend.bc_emit.{emitProgramObjectWithNatives}
 import backend.bc_native_exports.{nativeNamesOwnedBy, splitCensus}
 import backend.emit_plan.{buildEmitPlan}
-import backend.package_plan.{planPackage, exportRowsFor}
+import backend.package_plan.{planPackage, exportRowsFor, importedInstanceKeys}
 import backend.emit_target.{Backend(..)}
 import backend.extern_catalog.{RuntimeExternDomain(..), runtimeDomain}
 import backend.llvm_emit.{
@@ -291,11 +291,13 @@ runVmSplit mode libs entryPath arguments = do
   let plan = buildEmitPlan LlvmBackend domain program
   package <- mapErr (join "; ") (planPackage plan program)
   let rows = length (exportRowsFor nativeLibs package)
+  importedKeys <- importedInstanceKeys nativeLibs package program
   nativeText <- emitProgramForVmExports nativeLibs input plan program
   object <- mapErr
     display
     (emitProgramObjectWithNatives
       (nativeNamesOwnedBy nativeLibs declared binds)
+      importedKeys
       RawUnchecked
       owner
       program

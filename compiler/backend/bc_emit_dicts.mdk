@@ -154,6 +154,18 @@ emitStaticMethod read state output node target evidence arguments tail =
         (if tail then 34 else 32)
         [length routes + length arguments])
 
+-- A call the lowering resolved statically carries no super witnesses in its
+-- dispatch route. When the instance is imported, the call
+-- reads its slot from a dictionary built here, whose super fields no slot of a
+-- statically selected method reads: they are null.
+withOmittedSupers : EmitState -> Route -> Route
+withOmittedSupers state (RKey key requirements []) =
+  match M.get key !state.dictionaries
+    Some layout if layout.imported =>
+      RKey key requirements (map (_ => RNone) [0..layout.supers])
+    _ => RKey key requirements []
+withOmittedSupers _ route = route
+
 emitDictionaryMethod : (FrameRead -> Result EmitFault Unit) ->
   EmitState ->
   FunctionEmit ->
@@ -174,7 +186,11 @@ emitDictionaryMethod read state output node name evidence arguments tail =
           failure output "method context count disagrees with its slot"
         else do
           let inputs = witnesses read node.reads
-          emitRoute state output inputs (receiverEvidence evidence)
+          emitRoute
+            state
+            output
+            inputs
+            (withOmittedSupers state (receiverEvidence evidence))
           let slot = freshSlot output
           let _ = instruction output 2 [slot]
           let _ = instruction output 1 [slot]

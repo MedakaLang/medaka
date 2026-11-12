@@ -3,10 +3,12 @@ import backend.emit_target.{Backend(..)}
 import backend.global_plan.{initialisedModules, validateGlobalInit}
 import backend.impl_groups.{ImplClauseGroup, validateImplGroups}
 import backend.package_identity.{validateIdentityPlan, renderIdentityDefect}
-import ir.core_ir.{CProgram(..), CBind(..), CClause(..), DeclFacts, implOwner}
+import ir.core_ir.{
+  CProgram(..), CBind(..), CClause(..), DeclFacts, implOwner, entryKey
+}
 import types.symbol_origins.{SymbolOrigin(..)}
 import support.ordmap.{omLookup}
-import list.{lookup}
+import list.{lookup, nub}
 import map as M
 
 -- Export kinds distinguish callable code from storage; neither is an absent export.
@@ -172,6 +174,27 @@ export
 instanceRowsFor : List String -> PackagePlan -> List PackageInstance
 instanceRowsFor libs plan =
   filter ((row : PackageInstance) => elem row.owner libs) plan.instances
+
+-- The instance keys a bytecode half imports from the native half `libs`: the
+-- instances a library module owns, each with a row. A library-owned impl with
+-- no row has no native dictionary to link, so it is an error, not a copy.
+export
+importedInstanceKeys : List String ->
+  PackagePlan ->
+  CProgram ->
+  Result String (List String)
+importedInstanceKeys libs plan (CProgram _ _ _ impls _ facts) =
+  let imported =
+    map (row => (row : PackageInstance).key) (instanceRowsFor libs plan)
+  let missing =
+    filter
+      (key => match implOwner facts key
+        Some owner => elem owner libs && not (elem key imported)
+        None => False)
+      (nub (map entryKey impls))
+  match missing
+    [] => Ok imported
+    key :: _ => Err "library instance \{key} has no native instance row"
 
 export
 validatePackagePlan : EmitPlan -> CProgram -> PackagePlan -> List String

@@ -48,6 +48,16 @@ void mdk_vm_exports_destroy(mdk_vm_export_index *index) {
   *index = (mdk_vm_export_index){0};
 }
 
+const mdk_vm_native_export *mdk_vm_exports_find_instance(const mdk_vm_export_index *index,
+  const unsigned char *key, size_t key_size) {
+  for (size_t i = 0; i < index->count; ++i) {
+    const mdk_vm_native_export *entry = index->entries + i;
+    if (entry->slots && strlen(entry->name) == key_size && !memcmp(entry->name, key, key_size))
+      return entry;
+  }
+  return NULL;
+}
+
 static int compare_name(const unsigned char *bytes, size_t length, const char *name) {
   size_t other = strlen(name), common = length < other ? length : other;
   int order = memcmp(bytes, name, common);

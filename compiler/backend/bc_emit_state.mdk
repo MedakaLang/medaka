@@ -22,6 +22,7 @@ public export data DictionaryLayout = DictionaryLayout {
   templateRef : Int,
   supers : Int,
   requirements : Int,
+  imported : Bool,
 }
 public export data MethodLayout = MethodLayout { field : Int, contexts : Int }
 public export data StaticMethod = StaticMethod {
