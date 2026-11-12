@@ -88,6 +88,7 @@ programWithCallerOrigin callerModule recursiveRoute calls =
         (ModuleOrigin owner "walk")
         (omInsert "main" (ModuleOrigin callerModule "main") omEmpty),
     constructors = omEmpty,
+    impls = omEmpty,
   }
   CProgram
     [walkBind recursiveRoute, caller calls]
@@ -337,6 +338,7 @@ test "inner dictionary and caller target shadowing block rewrites" =
         (ModuleOrigin owner "walk")
         (omInsert "main" (ModuleOrigin owner "main") omEmpty),
     constructors = omEmpty,
+    impls = omEmpty,
   }
   let targetShadowed =
     CProgram

@@ -3219,6 +3219,7 @@ test "origin validation checks each constructor owner and function" =
     functions = omInsert "main" (SingleOrigin "main") omEmpty,
     constructors =
       omInsert "A" (omInsert "Cons" (ModuleOrigin "a" "Cons") omEmpty) omEmpty,
+    impls = omEmpty,
   }
   let facts = { noDeclFacts | factSymbolOrigins = Some origins }
   let cp =

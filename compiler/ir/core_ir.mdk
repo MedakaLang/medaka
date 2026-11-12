@@ -551,6 +551,14 @@ originOf facts name = do
   symbols <- facts.factSymbolOrigins
   omLookup name symbols.functions
 
+-- The id of the module whose source declares the impl filed under the instance
+-- key [key], when the facts record one.
+export
+implOwner : DeclFacts -> String -> Option String
+implOwner facts key = do
+  symbols <- facts.factSymbolOrigins
+  omLookup key symbols.impls
+
 -- ── binder walk ──────────────────────────────────────────────────────────────
 -- One traversal of every binder in a program, in a fixed order, with the id each
 -- is given by [visit]: first every binder pattern, then every named function

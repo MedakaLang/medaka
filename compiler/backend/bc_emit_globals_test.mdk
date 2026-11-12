@@ -68,6 +68,7 @@ test "module-qualified main identities do not reserve global cells" =
       Some
         (CoreSymbolOrigins
           (M.fromList [("qualified_entry", ModuleOrigin "sample" "main")])
+          empty
           empty),
   }
   state.globals := M.fromList [("qualified_entry", (0, 0)), ("value", (1, 0))]

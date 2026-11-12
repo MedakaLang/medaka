@@ -100,6 +100,7 @@ import ir.core_ir.{
   CClause(..),
   CImplEntry(..),
   CImplBody(..),
+  entryKey,
   ImplSym(..),
   noImplSym,
   CProgram(..),
@@ -1084,16 +1085,19 @@ lowerProgramWith facts dispositions pins prog =
   let origins = originsFor facts prog
   let groups = lowerGroupsRaw facts prog
   let ctorTypes = buildCtorToType prog
-  let symbols = projectOrigins origins groups ctorTypes
-  stampImplSymbols
-    pins
-    (CProgram groups (ctorArities prog) ctorTypes (lowerImplsRaw
+  let impls =
+    lowerImplsRaw
       facts
       (buildIfaceDispatch prog)
       (instanceReqCounts prog)
       (declaredMethodArities prog)
       dispositions
-      prog) (methodContextSlotCounts prog) { noDeclFacts |
+      prog
+  let symbols = projectOrigins origins groups ctorTypes impls
+  stampImplSymbols
+    pins
+    (CProgram groups (ctorArities prog) ctorTypes impls (methodContextSlotCounts
+      prog) { noDeclFacts |
       factSymbolOrigins = Some symbols,
     })
 
@@ -1445,8 +1449,9 @@ cprogramSymbolOrigins (CProgram _ _ _ _ _ facts) = facts.factSymbolOrigins
 projectOrigins : SymbolOrigins ->
   List CBind ->
   List (String, String) ->
+  List CImplEntry ->
   CoreSymbolOrigins
-projectOrigins origins groups constructors = CoreSymbolOrigins {
+projectOrigins origins groups constructors impls = CoreSymbolOrigins {
   functions =
     fold
       (acc (CBind name _ _ bid) =>
@@ -1481,6 +1486,15 @@ projectOrigins origins groups constructors = CoreSymbolOrigins {
           None => omInsert owner (omInsert name origin rows) acc)
       omEmpty
       constructors,
+  impls =
+    fold
+      (acc entry =>
+        let key = entryKey entry
+        match omLookup key origins.impls
+          Some mid => omInsert key mid acc
+          None => acc)
+      omEmpty
+      impls,
 }
 
 -- ── binder stamps: every binder says what it holds ───────────────────────────

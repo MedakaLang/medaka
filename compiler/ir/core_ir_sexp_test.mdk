@@ -37,12 +37,16 @@ import ir.core_ir.{
   CClause(..),
   CExpr(..),
   CField(..),
+  CImplBody(..),
+  CImplEntry(..),
   CProgram(..),
   CallMode(..),
   CallSite(..),
   DeclFacts(..),
   MethodEvidence(..),
   MethodResultFact(..),
+  entryKey,
+  implOwner,
   noDeclFacts,
   programBinderIds,
 }
@@ -635,11 +639,25 @@ test "origin codec retains owner rows and generated component lists" =
             (ModuleOrigin "b" "Cons")
             (omInsert "Nil" (ModuleOrigin "b" "Nil") omEmpty))
           omEmpty),
+    impls = omInsert "i::Sh|a.T|" "a" (omInsert "core::Eq|Int|" "core" omEmpty),
   }
   let prog =
     CProgram [] [] [] [] [] { noDeclFacts | factSymbolOrigins = Some origins }
   let encoded = cprogramToSexp prog
-  expectEqual encoded (cprogramToSexp (parseCProgram encoded))
+  expectAll [
+    expectEqual encoded (cprogramToSexp (parseCProgram encoded)),
+    expectTrue (S.contains "(impl \"i::Sh|a.T|\" \"a\")" encoded),
+  ]
+
+test "origin codec prints no impls node when there are no impls" =
+  let origins = CoreSymbolOrigins {
+    functions = omInsert "main" (SingleOrigin "main") omEmpty,
+    constructors = omEmpty,
+    impls = omEmpty,
+  }
+  let prog =
+    CProgram [] [] [] [] [] { noDeclFacts | factSymbolOrigins = Some origins }
+  expectFalse (S.contains "(impls" (cprogramToSexp prog))
 
 -- A nullary impl method is evaluated per occurrence, so lowering mints no CAF
 -- for one (`disp_single` declares one).
@@ -662,5 +680,40 @@ memoOriginRoundTrip () = do
 
 test "a lowered nullary impl method mints no CAF, and its origins survive the codec" =
   match memoOriginRoundTrip ()
+    Ok verdict => verdict
+    Err e => fail e
+
+-- An inherited default's entry carries the instance's key, so it has an owner
+-- like any other entry of that instance.
+loweredImplOwners : Unit -> <IO, FileRead> Result String Expectation
+loweredImplOwners () = do
+  rsrc <- readFile (underRoot "stdlib/runtime.mdk")
+  csrc <- readFile (underRoot "stdlib/core.mdk")
+  let dir = underRoot "test/llvm_fixtures_typed"
+  prog <- loweredEntry (desugar (parse rsrc)) (desugar
+    (parse csrc)) "\{dir}/disp_single.mdk" [
+    dir,
+    underRoot "stdlib",
+  ]
+  let (CProgram _ _ _ impls _ facts) = prog
+  let defaults =
+    filter
+      (e => match e
+        CImplEntry _ _ _ (CImplDefault _ _ _ _ _ _ _) => True
+        _ => False)
+      impls
+  Ok
+    (expectAll [
+      labelFail "a default entry exists" (expectTrue (not (isEmpty defaults))),
+      labelFail
+        "every impl entry has an owner"
+        (expectEqual
+          []
+          (filter (e => isNone (implOwner facts (entryKey e))) impls
+            |> map entryKey)),
+    ])
+
+test "every lowered impl entry, inherited defaults included, has an owner" =
+  match loweredImplOwners ()
     Ok verdict => verdict
     Err e => fail e
