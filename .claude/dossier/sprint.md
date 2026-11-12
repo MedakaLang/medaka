@@ -120,3 +120,7 @@ an unnarrowed CI).
 **A semantics-changing slice is gated by rule, not by an approved list.** Phase 2 stage 6e's
 lexical-location slice was refused twice (102 rows, then 1) for list completeness alone, and the
 188 rows were approved by class in the end anyway.
+
+**Pre-existing style findings are fixed, not filed (Val 2026-10-23).** Her words: "we fix pre-existing style
+issues as well unless we have a very good reason not to." A finding blocked by a measured constraint or by her taste
+call goes through `decision-triage`; only one blocked by an open decision is filed on the area debt issue.
