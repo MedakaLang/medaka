@@ -48,3 +48,13 @@ created; each had one recorded incident behind it.
   line"); that one concerns an unmeasured item, this one an unenumerated environment matrix, so the next retro
   decides whether they merge into one promotion. Would land in: `sprint-plan` step 3, acceptance shape.
   Expires: 2026-12-22.
+- **A packet whose premise is "verb X follows stage Y" cites a probe on X itself, not on Y.** First sighting:
+  tc-s0-1-the-prelude-is-a-module, 2026-11-11, where the scope-class packet expected `run` to follow the
+  typechecker's scope class and `run` was wrong on the base binary for a reason outside `compiler/types`.
+  Held: relevance. It overlaps "A spike's unproven list becomes a numbered acceptance line"; the next retro
+  decides whether they merge. Would land in: `sprint-packet` §4. Expires: 2026-12-23.
+- **Trigger the unnarrowed full CI run once, on the head after the last fix-round commit.** First sighting:
+  tc-s0-1-the-prelude-is-a-module, 2026-11-11: the run before the fix round (43117273266) did not cover the
+  fix round and a second run (43129958684) was needed. Held: cost. Look for a tool route first: `pr.sh` could
+  warn when a full run exists only for a non-head SHA. Would land in: `sprint-orchestrator` end of sprint,
+  step 1b. Expires: 2026-12-23.
