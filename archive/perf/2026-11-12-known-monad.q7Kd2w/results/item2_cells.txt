@@ -1,0 +1,168 @@
+base check rc=0
+CELLS 20356292 BYTES 618746125
+  user ctor                 7958008  39.09%
+  builtin Cons              4783366  23.50%
+  closure                   3056074  15.01%
+  builtin Some              1556639   7.65%
+  tuple                     1397246   6.86%
+  atomic                     902098   4.43%
+  Ref                        254773   1.25%
+  raw                        221347   1.09%
+  array                      124677   0.61%
+  PAP                         69495   0.34%
+  builtin Ok                  32566   0.16%
+  builtin Err                     3   0.00%
+tids from kept IR: PR(mapPR stores)=[341]  ParserE(expectTok stores minus PR)=[345]
+  mapPR stores: {(341, 0): 1, (341, 1): 1, (341, 2): 1}
+  expectTok stores: {(345, 0): 1}
+PARSERE_CELLS 929787 4.568% of cells
+PR_CELLS 1064598 5.230% of cells
+  tid 341 ctors: {0: 790285, 1: 274313}
+  tid 345 ctors: {0: 929787}
+CLOSURES 3055010 15.01% of cells
+CLOSURES_deferThen 598877
+CLOSURES_deferPure 190336
+CLOSURES_deferMap 1
+CLOSURES_deferAp 0
+-- top closure lambdas matching defer*/parse_engine/parser
+   598866  mdk.gen.lambda.impl.core::DeferredThenable|frontend.parse_engine.ParserE|.deferThen..0
+   190336  mdk.gen.lambda.impl.core::DeferredApplicative|frontend.parse_engine.ParserE|.deferPure..0
+    95113  mdk.gen.lambda.module.frontend.parse_engine..10
+    69650  mdk.gen.lambda.module.frontend.parse_engine..5
+    59982  mdk.gen.lambda.module.frontend.parse_engine..3
+    59378  mdk.gen.lambda.module.frontend.parse_engine..17
+    47231  mdk.gen.lambda.module.frontend.parse_engine..2
+    35431  mdk.gen.lambda.module.frontend.parse_engine..11
+    28173  mdk.gen.lambda.module.frontend.parser..1
+    28173  mdk.gen.lambda.module.frontend.parser..0
+    22792  mdk.gen.lambda.module.frontend.parser..89
+    14489  mdk.gen.lambda.module.frontend.parser..80
+    12375  mdk.gen.lambda.module.frontend.parser..72
+     9298  mdk.gen.lambda.module.frontend.parser..13
+     9298  mdk.gen.lambda.module.frontend.parser..14
+     9298  mdk.gen.lambda.module.frontend.parser..15
+     7010  mdk.gen.lambda.module.frontend.parser..337
+     6811  mdk.gen.lambda.module.frontend.parser..440
+     6811  mdk.gen.lambda.module.frontend.parser..441
+     6668  mdk.gen.lambda.module.frontend.parser..397
+     6668  mdk.gen.lambda.module.frontend.parser..396
+     6668  mdk.gen.lambda.module.frontend.parser..385
+     5352  mdk.gen.lambda.module.frontend.parse_engine..12
+     5352  mdk.gen.lambda.module.frontend.parse_engine..14
+     5338  mdk.gen.lambda.module.frontend.parse_engine..13
+     3784  mdk.gen.lambda.module.frontend.parser..489
+     3784  mdk.gen.lambda.module.frontend.parser..488
+     3784  mdk.gen.lambda.module.frontend.parser..490
+     3756  mdk.gen.lambda.module.frontend.parser..491
+     3756  mdk.gen.lambda.module.frontend.parser..492
+     3598  mdk.gen.lambda.module.frontend.parser..381
+     3598  mdk.gen.lambda.module.frontend.parser..382
+     3465  mdk.gen.lambda.module.frontend.parser..391
+     3465  mdk.gen.lambda.module.frontend.parser..388
+     3465  mdk.gen.lambda.module.frontend.parser..387
+     3465  mdk.gen.lambda.module.frontend.parser..386
+     2923  mdk.gen.lambda.module.frontend.parser..855
+     2923  mdk.gen.lambda.module.frontend.parser..859
+     2739  mdk.gen.lambda.module.frontend.parser..138
+     2668  mdk.gen.lambda.module.frontend.parse_engine..19
+     2372  mdk.gen.lambda.module.frontend.parser..498
+     2372  mdk.gen.lambda.module.frontend.parser..497
+     2372  mdk.gen.lambda.module.frontend.parser..496
+     2355  mdk.gen.lambda.module.frontend.parser..228
+     1687  mdk.gen.lambda.module.frontend.parser..107
+     1687  mdk.gen.lambda.module.frontend.parser..109
+     1251  mdk.gen.lambda.module.frontend.parser..493
+     1251  mdk.gen.lambda.module.frontend.parser..494
+     1251  mdk.gen.lambda.module.frontend.parser..495
+     1203  mdk.gen.lambda.module.frontend.parser..330
+     1203  mdk.gen.lambda.module.frontend.parser..329
+      888  mdk.gen.lambda.module.frontend.parser..232
+      888  mdk.gen.lambda.module.frontend.parser..230
+      868  mdk.gen.lambda.module.frontend.parser..234
+head check rc=0
+CELLS 18059245 BYTES 555044993
+  user ctor                 6694775  37.07%
+  builtin Cons              4783366  26.49%
+  closure                   2068358  11.45%
+  builtin Some              1521487   8.42%
+  tuple                     1386336   7.68%
+  atomic                     902098   5.00%
+  Ref                        254773   1.41%
+  raw                        221347   1.23%
+  array                      124679   0.69%
+  PAP                         69495   0.38%
+  builtin Ok                  32528   0.18%
+  builtin Err                     3   0.00%
+tids from kept IR: PR(mapPR stores)=[341]  ParserE(expectTok stores minus PR)=[345]
+  mapPR stores: {(341, 0): 1, (341, 1): 1, (341, 2): 1}
+  expectTok stores: {(345, 0): 1}
+PARSERE_CELLS 254932 1.412% of cells
+PR_CELLS 476018 2.636% of cells
+  tid 341 ctors: {0: 324930, 1: 151088}
+  tid 345 ctors: {0: 254932}
+CLOSURES 2067294 11.45% of cells
+CLOSURES_deferThen 0
+CLOSURES_deferPure 3498
+CLOSURES_deferMap 0
+CLOSURES_deferAp 0
+-- top closure lambdas matching defer*/parse_engine/parser
+    95113  mdk.gen.lambda.module.frontend.parse_engine..10
+    69650  mdk.gen.lambda.module.frontend.parse_engine..5
+    59982  mdk.gen.lambda.module.frontend.parse_engine..4
+    59378  mdk.gen.lambda.module.frontend.parse_engine..16
+    47231  mdk.gen.lambda.module.frontend.parse_engine..2
+    35431  mdk.gen.lambda.module.frontend.parse_engine..11
+    28173  mdk.gen.lambda.module.frontend.parser..0
+    22792  mdk.gen.lambda.module.frontend.parser..83
+    14489  mdk.gen.lambda.module.frontend.parser..74
+    12375  mdk.gen.lambda.module.frontend.parser..68
+    11316  mdk.gen.lambda.module.frontend.parser..9
+     9298  mdk.gen.lambda.module.frontend.parser..12
+     9298  mdk.gen.lambda.module.frontend.parser..16
+     9298  mdk.gen.lambda.module.frontend.parser..14
+     7010  mdk.gen.lambda.module.frontend.parser..294
+     6811  mdk.gen.lambda.module.frontend.parser..372
+     6811  mdk.gen.lambda.module.frontend.parser..375
+     6668  mdk.gen.lambda.module.frontend.parser..361
+     6668  mdk.gen.lambda.module.frontend.parser..338
+     6668  mdk.gen.lambda.module.frontend.parser..348
+     6639  mdk.gen.lambda.module.frontend.parser..302
+     5352  mdk.gen.lambda.module.frontend.parse_engine..12
+     5338  mdk.gen.lambda.module.frontend.parse_engine..13
+     4515  mdk.gen.lambda.module.frontend.parser..715
+     3784  mdk.gen.lambda.module.frontend.parser..405
+     3756  mdk.gen.lambda.module.frontend.parser..406
+     3598  mdk.gen.lambda.module.frontend.parser..334
+     3598  mdk.gen.lambda.module.frontend.parser..337
+     3548  mdk.gen.lambda.module.frontend.parser..6
+     3498  mdk.gen.lambda.impl.core::DeferredApplicative|frontend.parse_engine.ParserE|.deferPure..0
+     3465  mdk.gen.lambda.module.frontend.parser..341
+     2923  mdk.gen.lambda.module.frontend.parser..671
+     2923  mdk.gen.lambda.module.frontend.parser..668
+     2739  mdk.gen.lambda.module.frontend.parser..127
+     2668  mdk.gen.lambda.module.frontend.parse_engine..18
+     2372  mdk.gen.lambda.module.frontend.parser..409
+     2355  mdk.gen.lambda.module.frontend.parser..198
+     1687  mdk.gen.lambda.module.frontend.parser..96
+     1687  mdk.gen.lambda.module.frontend.parser..95
+     1652  mdk.gen.lambda.module.frontend.parser..97
+     1251  mdk.gen.lambda.module.frontend.parser..407
+     1203  mdk.gen.lambda.module.frontend.parser..288
+     1203  mdk.gen.lambda.module.frontend.parser..287
+     1149  mdk.gen.lambda.module.frontend.parser..702
+     1056  mdk.gen.lambda.module.frontend.parser..5
+      888  mdk.gen.lambda.module.frontend.parser..199
+      888  mdk.gen.lambda.module.frontend.parser..200
+      868  mdk.gen.lambda.module.frontend.parser..201
+      707  mdk.gen.lambda.module.frontend.parser..269
+      628  mdk.gen.lambda.module.frontend.parser..699
+      566  mdk.gen.lambda.module.frontend.parser..662
+      509  mdk.gen.lambda.module.frontend.parser..595
+      440  mdk.gen.lambda.module.frontend.parser..183
+      438  mdk.gen.lambda.module.frontend.parser..691
+      438  mdk.gen.lambda.module.frontend.parser..690
+      437  mdk.gen.lambda.module.frontend.parser..694
+      432  mdk.gen.lambda.module.frontend.parser..693
+CELLSDONE
+
+[exited with code 0]
