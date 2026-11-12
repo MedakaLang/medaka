@@ -850,9 +850,11 @@ long long mdk_process_signal(long long word, long long which_word) {
     if (peek == ECHILD) { pthread_mutex_unlock(&process_lock); return error_result(5, ECHILD, "wait ownership lost"); }
     if (peek == EINTR) { pthread_mutex_unlock(&process_lock); return error_result(MDK_PROCESS_BUSY, 0, "process busy"); }
     if (peek) { pthread_mutex_unlock(&process_lock); return error_result(5, peek, "waitid"); }
-    /* The leader is signalled by pidfd as well, so one that left its group still stops. */
+    /* A leader that left its group (or a group the supervisor cannot signal) is signalled by
+       pidfd; otherwise the group signal already reached it exactly once. The unreaped
+       leader's pid is pinned, so getpgid cannot name a reused process. */
     int group_error = kill_group(p, sig);
-    int leader_error = kill_leader(p, sig);
+    int leader_error = group_error || getpgid(p->pgid) != p->pgid ? kill_leader(p, sig) : 0;
     e = group_error && leader_error ? group_error : 0;
   } else e = kill_leader(p, sig);
   const char *operation = p->pgid ? "kill process group" : "pidfd_send_signal";

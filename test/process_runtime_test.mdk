@@ -228,7 +228,7 @@ mutant() {
 mutant "$1" "$2" 's/if (kill_group(p, SIGKILL)) kill_leader/if (0) kill_leader/' no-pre-reap-kill
 mutant "$1" "$2" '/"process already reaped"/d' signal-after-reap
 mutant "$1" "$2" 's/int peek = peek_leader(p);/int peek = 0;/' no-foreign-reap-peek
-mutant "$1" "$2" 's/int leader_error = kill_leader(p, sig);/int leader_error = group_error;/' group-only-signal
+mutant "$1" "$2" 's/int leader_error = group_error || getpgid(p->pgid) != p->pgid ? kill_leader(p, sig) : 0;/int leader_error = group_error;/' group-only-signal
 mutant "$1" "$2" 's/if (kill_group(p, SIGKILL)) kill_leader(p, SIGKILL);/if (kill_group(p, SIGKILL)) { *error = (MdkProcessError){5, EPERM, "kill process group"}; return -2; }/' reap-wedges-on-group-kill-failure
 printf 'group controls failed as expected\n'
 """
