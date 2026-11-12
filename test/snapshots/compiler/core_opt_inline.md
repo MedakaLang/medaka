@@ -1,5 +1,5 @@
 # META
-source_lines=451
+source_lines=431
 stages=DESUGAR,MARK
 # SOURCE
 import frontend.ast.{Pat(..)}
@@ -16,6 +16,7 @@ import ir.core_ir.{
 import ir.core_walk.{
   bindPats,
   foldExpr,
+  freeNames,
   renameBinders,
   rewriteExpr,
   rewriteExprScoped,
@@ -108,7 +109,7 @@ inlineSmallCalls : List String -> Option BinderTypeTable -> CProgram -> CProgram
 inlineSmallCalls noInline table prog =
   let inliner = Inliner {
     inCallees = calleeTable noInline table prog,
-    inFacts = SimplifyFacts table (planConstructors prog),
+    inFacts = SimplifyFacts table (planConstructors prog) omEmpty,
     inFresh = Ref 0,
   }
   rewriteProgramScoped (visit inliner 0 (Ref 0)) prog
@@ -396,27 +397,6 @@ signedReturn : Option BinderRow -> Option RuntimeType
 signedReturn (Some row) = if row.brSigned then row.brReturns else None
 signedReturn None = None
 
--- The names [body] reads that no binder of its own binds, [params] excepted.  A
--- method or constrained-function occurrence reads its name too.
-freeNames : List String -> CExpr -> List String
-freeNames params body =
-  let seen = Ref []
-  let _ = rewriteExprScoped (noteFree seen) (omFromNames params omEmpty) body
-  !seen
-
-noteFree : Ref (List String) -> OrdMap Unit -> CExpr -> CExpr
-noteFree seen scope e = match readName e
-  Some x if not (omHasKey x scope) =>
-    seen := x :: !seen
-    e
-  _ => e
-
-readName : CExpr -> Option String
-readName (CVar x _) = Some x
-readName (CMethod x _) = Some x
-readName (CDict x _) = Some x
-readName _ = None
-
 -- The number of Core IR nodes in an expression, counted up to one past the
 -- budget.  A node of any shape `coreChildren` does not list (a match, a lambda,
 -- a record) counts as over the budget, so its function is never inlined.
@@ -457,7 +437,7 @@ stmtExprs ((CSAssign _ x) :: rest) = x :: stmtExprs rest
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Pat" true))))
 (DUse false (UseGroup ("ir" "core_ir") ((mem "CArm" true) (mem "CBind" true) (mem "CClause" true) (mem "CExpr" true) (mem "CProgram" true) (mem "CStmt" true) (mem "CTree" true) (mem "leadingDictParams" false))))
-(DUse false (UseGroup ("ir" "core_walk") ((mem "bindPats" false) (mem "foldExpr" false) (mem "renameBinders" false) (mem "rewriteExpr" false) (mem "rewriteExprScoped" false) (mem "rewriteProgramScoped" false))))
+(DUse false (UseGroup ("ir" "core_walk") ((mem "bindPats" false) (mem "foldExpr" false) (mem "freeNames" false) (mem "renameBinders" false) (mem "rewriteExpr" false) (mem "rewriteExprScoped" false) (mem "rewriteProgramScoped" false))))
 (DUse false (UseGroup ("ir" "core_opt_unfold") ((mem "varNames" false))))
 (DUse false (UseGroup ("ir" "constructor_facts") ((mem "declaredCtorArity" false) (mem "planConstructors" false))))
 (DUse false (UseGroup ("ir" "core_opt_simplify") ((mem "SimplifyFacts" true) (mem "simpleComponent" false) (mem "simplifyExpr" false))))
@@ -475,7 +455,7 @@ stmtExprs ((CSAssign _ x) :: rest) = x :: stmtExprs rest
 (DData Private "Callee" () ((variant "Callee" (ConNamed (field "ceParams" (TyApp (TyCon "List") (TyCon "Pat"))) (field "ceBody" (TyCon "CExpr")) (field "ceFree" (TyApp (TyCon "List") (TyCon "String"))) (field "ceSigned" (TyApp (TyCon "Option") (TyCon "RuntimeType"))) (field "ceBranches" (TyCon "Bool")) (field "ceFallsThrough" (TyCon "Bool"))))) ())
 (DData Private "Inliner" () ((variant "Inliner" (ConNamed (field "inCallees" (TyApp (TyCon "OrdMap") (TyCon "Callee"))) (field "inFacts" (TyCon "SimplifyFacts")) (field "inFresh" (TyApp (TyCon "Ref") (TyCon "Int")))))) ())
 (DTypeSig true "inlineSmallCalls" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "Option") (TyCon "BinderTypeTable")) (TyFun (TyCon "CProgram") (TyCon "CProgram")))))
-(DFunDef false "inlineSmallCalls" ((PVar "noInline") (PVar "table") (PVar "prog")) (EBlock (DoLet false false (PVar "inliner") (ERecordCreate "Inliner" ((fa "inCallees" (EApp (EApp (EApp (EVar "calleeTable") (EVar "noInline")) (EVar "table")) (EVar "prog"))) (fa "inFacts" (EApp (EApp (EVar "SimplifyFacts") (EVar "table")) (EApp (EVar "planConstructors") (EVar "prog")))) (fa "inFresh" (EApp (EVar "Ref") (ELit (LInt 0))))))) (DoExpr (EApp (EApp (EVar "rewriteProgramScoped") (EApp (EApp (EApp (EVar "visit") (EVar "inliner")) (ELit (LInt 0))) (EApp (EVar "Ref") (ELit (LInt 0))))) (EVar "prog")))))
+(DFunDef false "inlineSmallCalls" ((PVar "noInline") (PVar "table") (PVar "prog")) (EBlock (DoLet false false (PVar "inliner") (ERecordCreate "Inliner" ((fa "inCallees" (EApp (EApp (EApp (EVar "calleeTable") (EVar "noInline")) (EVar "table")) (EVar "prog"))) (fa "inFacts" (EApp (EApp (EApp (EVar "SimplifyFacts") (EVar "table")) (EApp (EVar "planConstructors") (EVar "prog"))) (EVar "omEmpty"))) (fa "inFresh" (EApp (EVar "Ref") (ELit (LInt 0))))))) (DoExpr (EApp (EApp (EVar "rewriteProgramScoped") (EApp (EApp (EApp (EVar "visit") (EVar "inliner")) (ELit (LInt 0))) (EApp (EVar "Ref") (ELit (LInt 0))))) (EVar "prog")))))
 (DData Private "Site" () ((variant "SiteTuple" (ConPos (TyCon "Int"))) (variant "SiteScrutinee" (ConPos (TyApp (TyCon "List") (TyCon "CArm")) (TyCon "CTree"))) (variant "SitePlain" (ConPos))) ())
 (DTypeSig false "profitable" (TyFun (TyCon "SimplifyFacts") (TyFun (TyCon "Site") (TyFun (TyCon "Callee") (TyFun (TyApp (TyCon "List") (TyCon "CExpr")) (TyCon "Bool"))))))
 (DFunDef false "profitable" ((PVar "facts") (PVar "site") (PVar "callee") (PVar "args")) (EBinOp "||" (EBinOp "||" (EBinOp "||" (EApp (EVar "returnsRaw32") (EVar "callee")) (EApp (EApp (EVar "isTupleSite") (EVar "site")) (EVar "callee"))) (EApp (EApp (EApp (EVar "settledByLiterals") (EVar "facts")) (EVar "callee")) (EVar "args"))) (EApp (EApp (EApp (EApp (EVar "settlesDecision") (EVar "facts")) (EVar "site")) (EVar "callee")) (EVar "args"))))
@@ -558,15 +538,6 @@ stmtExprs ((CSAssign _ x) :: rest) = x :: stmtExprs rest
 (DTypeSig false "signedReturn" (TyFun (TyApp (TyCon "Option") (TyCon "BinderRow")) (TyApp (TyCon "Option") (TyCon "RuntimeType"))))
 (DFunDef false "signedReturn" ((PCon "Some" (PVar "row"))) (EIf (EFieldAccess (EVar "row") "brSigned") (EFieldAccess (EVar "row") "brReturns") (EVar "None")))
 (DFunDef false "signedReturn" ((PCon "None")) (EVar "None"))
-(DTypeSig false "freeNames" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "CExpr") (TyApp (TyCon "List") (TyCon "String")))))
-(DFunDef false "freeNames" ((PVar "params") (PVar "body")) (EBlock (DoLet false false (PVar "seen") (EApp (EVar "Ref") (EListLit))) (DoLet false false PWild (EApp (EApp (EApp (EVar "rewriteExprScoped") (EApp (EVar "noteFree") (EVar "seen"))) (EApp (EApp (EVar "omFromNames") (EVar "params")) (EVar "omEmpty"))) (EVar "body"))) (DoExpr (EUnOp "!" (EVar "seen")))))
-(DTypeSig false "noteFree" (TyFun (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyCon "String"))) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "CExpr") (TyCon "CExpr")))))
-(DFunDef false "noteFree" ((PVar "seen") (PVar "scope") (PVar "e")) (EMatch (EApp (EVar "readName") (EVar "e")) (arm (PCon "Some" (PVar "x")) ((GBool (EApp (EVar "not") (EApp (EApp (EVar "omHasKey") (EVar "x")) (EVar "scope"))))) (EBlock (DoExpr (EApp (EApp (EVar "setRef") (EVar "seen")) (EBinOp "::" (EVar "x") (EUnOp "!" (EVar "seen"))))) (DoExpr (EVar "e")))) (arm PWild () (EVar "e"))))
-(DTypeSig false "readName" (TyFun (TyCon "CExpr") (TyApp (TyCon "Option") (TyCon "String"))))
-(DFunDef false "readName" ((PCon "CVar" (PVar "x") PWild)) (EApp (EVar "Some") (EVar "x")))
-(DFunDef false "readName" ((PCon "CMethod" (PVar "x") PWild)) (EApp (EVar "Some") (EVar "x")))
-(DFunDef false "readName" ((PCon "CDict" (PVar "x") PWild)) (EApp (EVar "Some") (EVar "x")))
-(DFunDef false "readName" (PWild) (EVar "None"))
 (DTypeSig true "coreSize" (TyFun (TyCon "CExpr") (TyCon "Int")))
 (DFunDef false "coreSize" ((PVar "ex")) (EApp (EApp (EVar "coreSizeGo") (EListLit (EVar "ex"))) (ELit (LInt 0))))
 (DTypeSig false "coreSizeGo" (TyFun (TyApp (TyCon "List") (TyCon "CExpr")) (TyFun (TyCon "Int") (TyCon "Int"))))
@@ -595,7 +566,7 @@ stmtExprs ((CSAssign _ x) :: rest) = x :: stmtExprs rest
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Pat" true))))
 (DUse false (UseGroup ("ir" "core_ir") ((mem "CArm" true) (mem "CBind" true) (mem "CClause" true) (mem "CExpr" true) (mem "CProgram" true) (mem "CStmt" true) (mem "CTree" true) (mem "leadingDictParams" false))))
-(DUse false (UseGroup ("ir" "core_walk") ((mem "bindPats" false) (mem "foldExpr" false) (mem "renameBinders" false) (mem "rewriteExpr" false) (mem "rewriteExprScoped" false) (mem "rewriteProgramScoped" false))))
+(DUse false (UseGroup ("ir" "core_walk") ((mem "bindPats" false) (mem "foldExpr" false) (mem "freeNames" false) (mem "renameBinders" false) (mem "rewriteExpr" false) (mem "rewriteExprScoped" false) (mem "rewriteProgramScoped" false))))
 (DUse false (UseGroup ("ir" "core_opt_unfold") ((mem "varNames" false))))
 (DUse false (UseGroup ("ir" "constructor_facts") ((mem "declaredCtorArity" false) (mem "planConstructors" false))))
 (DUse false (UseGroup ("ir" "core_opt_simplify") ((mem "SimplifyFacts" true) (mem "simpleComponent" false) (mem "simplifyExpr" false))))
@@ -613,7 +584,7 @@ stmtExprs ((CSAssign _ x) :: rest) = x :: stmtExprs rest
 (DData Private "Callee" () ((variant "Callee" (ConNamed (field "ceParams" (TyApp (TyCon "List") (TyCon "Pat"))) (field "ceBody" (TyCon "CExpr")) (field "ceFree" (TyApp (TyCon "List") (TyCon "String"))) (field "ceSigned" (TyApp (TyCon "Option") (TyCon "RuntimeType"))) (field "ceBranches" (TyCon "Bool")) (field "ceFallsThrough" (TyCon "Bool"))))) ())
 (DData Private "Inliner" () ((variant "Inliner" (ConNamed (field "inCallees" (TyApp (TyCon "OrdMap") (TyCon "Callee"))) (field "inFacts" (TyCon "SimplifyFacts")) (field "inFresh" (TyApp (TyCon "Ref") (TyCon "Int")))))) ())
 (DTypeSig true "inlineSmallCalls" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "Option") (TyCon "BinderTypeTable")) (TyFun (TyCon "CProgram") (TyCon "CProgram")))))
-(DFunDef false "inlineSmallCalls" ((PVar "noInline") (PVar "table") (PVar "prog")) (EBlock (DoLet false false (PVar "inliner") (ERecordCreate "Inliner" ((fa "inCallees" (EApp (EApp (EApp (EVar "calleeTable") (EVar "noInline")) (EVar "table")) (EVar "prog"))) (fa "inFacts" (EApp (EApp (EVar "SimplifyFacts") (EVar "table")) (EApp (EVar "planConstructors") (EVar "prog")))) (fa "inFresh" (EApp (EVar "Ref") (ELit (LInt 0))))))) (DoExpr (EApp (EApp (EVar "rewriteProgramScoped") (EApp (EApp (EApp (EVar "visit") (EVar "inliner")) (ELit (LInt 0))) (EApp (EVar "Ref") (ELit (LInt 0))))) (EVar "prog")))))
+(DFunDef false "inlineSmallCalls" ((PVar "noInline") (PVar "table") (PVar "prog")) (EBlock (DoLet false false (PVar "inliner") (ERecordCreate "Inliner" ((fa "inCallees" (EApp (EApp (EApp (EVar "calleeTable") (EVar "noInline")) (EVar "table")) (EVar "prog"))) (fa "inFacts" (EApp (EApp (EApp (EVar "SimplifyFacts") (EVar "table")) (EApp (EVar "planConstructors") (EVar "prog"))) (EVar "omEmpty"))) (fa "inFresh" (EApp (EVar "Ref") (ELit (LInt 0))))))) (DoExpr (EApp (EApp (EVar "rewriteProgramScoped") (EApp (EApp (EApp (EVar "visit") (EVar "inliner")) (ELit (LInt 0))) (EApp (EVar "Ref") (ELit (LInt 0))))) (EVar "prog")))))
 (DData Private "Site" () ((variant "SiteTuple" (ConPos (TyCon "Int"))) (variant "SiteScrutinee" (ConPos (TyApp (TyCon "List") (TyCon "CArm")) (TyCon "CTree"))) (variant "SitePlain" (ConPos))) ())
 (DTypeSig false "profitable" (TyFun (TyCon "SimplifyFacts") (TyFun (TyCon "Site") (TyFun (TyCon "Callee") (TyFun (TyApp (TyCon "List") (TyCon "CExpr")) (TyCon "Bool"))))))
 (DFunDef false "profitable" ((PVar "facts") (PVar "site") (PVar "callee") (PVar "args")) (EBinOp "||" (EBinOp "||" (EBinOp "||" (EApp (EVar "returnsRaw32") (EVar "callee")) (EApp (EApp (EVar "isTupleSite") (EVar "site")) (EVar "callee"))) (EApp (EApp (EApp (EVar "settledByLiterals") (EVar "facts")) (EVar "callee")) (EVar "args"))) (EApp (EApp (EApp (EApp (EVar "settlesDecision") (EVar "facts")) (EVar "site")) (EVar "callee")) (EVar "args"))))
@@ -696,15 +667,6 @@ stmtExprs ((CSAssign _ x) :: rest) = x :: stmtExprs rest
 (DTypeSig false "signedReturn" (TyFun (TyApp (TyCon "Option") (TyCon "BinderRow")) (TyApp (TyCon "Option") (TyCon "RuntimeType"))))
 (DFunDef false "signedReturn" ((PCon "Some" (PVar "row"))) (EIf (EFieldAccess (EVar "row") "brSigned") (EFieldAccess (EVar "row") "brReturns") (EVar "None")))
 (DFunDef false "signedReturn" ((PCon "None")) (EVar "None"))
-(DTypeSig false "freeNames" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "CExpr") (TyApp (TyCon "List") (TyCon "String")))))
-(DFunDef false "freeNames" ((PVar "params") (PVar "body")) (EBlock (DoLet false false (PVar "seen") (EApp (EVar "Ref") (EListLit))) (DoLet false false PWild (EApp (EApp (EApp (EVar "rewriteExprScoped") (EApp (EVar "noteFree") (EVar "seen"))) (EApp (EApp (EVar "omFromNames") (EVar "params")) (EVar "omEmpty"))) (EVar "body"))) (DoExpr (EUnOp "!" (EVar "seen")))))
-(DTypeSig false "noteFree" (TyFun (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyCon "String"))) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "CExpr") (TyCon "CExpr")))))
-(DFunDef false "noteFree" ((PVar "seen") (PVar "scope") (PVar "e")) (EMatch (EApp (EVar "readName") (EVar "e")) (arm (PCon "Some" (PVar "x")) ((GBool (EApp (EVar "not") (EApp (EApp (EVar "omHasKey") (EVar "x")) (EVar "scope"))))) (EBlock (DoExpr (EApp (EApp (EVar "setRef") (EVar "seen")) (EBinOp "::" (EVar "x") (EUnOp "!" (EVar "seen"))))) (DoExpr (EVar "e")))) (arm PWild () (EVar "e"))))
-(DTypeSig false "readName" (TyFun (TyCon "CExpr") (TyApp (TyCon "Option") (TyCon "String"))))
-(DFunDef false "readName" ((PCon "CVar" (PVar "x") PWild)) (EApp (EVar "Some") (EVar "x")))
-(DFunDef false "readName" ((PCon "CMethod" (PVar "x") PWild)) (EApp (EVar "Some") (EVar "x")))
-(DFunDef false "readName" ((PCon "CDict" (PVar "x") PWild)) (EApp (EVar "Some") (EVar "x")))
-(DFunDef false "readName" (PWild) (EVar "None"))
 (DTypeSig true "coreSize" (TyFun (TyCon "CExpr") (TyCon "Int")))
 (DFunDef false "coreSize" ((PVar "ex")) (EApp (EApp (EVar "coreSizeGo") (EListLit (EVar "ex"))) (ELit (LInt 0))))
 (DTypeSig false "coreSizeGo" (TyFun (TyApp (TyCon "List") (TyCon "CExpr")) (TyFun (TyCon "Int") (TyCon "Int"))))

@@ -12,6 +12,7 @@ import ir.core_ir.{
 import ir.core_walk.{
   bindPats,
   foldExpr,
+  freeNames,
   renameBinders,
   rewriteExpr,
   rewriteExprScoped,
@@ -104,7 +105,7 @@ inlineSmallCalls : List String -> Option BinderTypeTable -> CProgram -> CProgram
 inlineSmallCalls noInline table prog =
   let inliner = Inliner {
     inCallees = calleeTable noInline table prog,
-    inFacts = SimplifyFacts table (planConstructors prog),
+    inFacts = SimplifyFacts table (planConstructors prog) omEmpty,
     inFresh = Ref 0,
   }
   rewriteProgramScoped (visit inliner 0 (Ref 0)) prog
@@ -391,27 +392,6 @@ calleeRow _ _ _ acc = acc
 signedReturn : Option BinderRow -> Option RuntimeType
 signedReturn (Some row) = if row.brSigned then row.brReturns else None
 signedReturn None = None
-
--- The names [body] reads that no binder of its own binds, [params] excepted.  A
--- method or constrained-function occurrence reads its name too.
-freeNames : List String -> CExpr -> List String
-freeNames params body =
-  let seen = Ref []
-  let _ = rewriteExprScoped (noteFree seen) (omFromNames params omEmpty) body
-  !seen
-
-noteFree : Ref (List String) -> OrdMap Unit -> CExpr -> CExpr
-noteFree seen scope e = match readName e
-  Some x if not (omHasKey x scope) =>
-    seen := x :: !seen
-    e
-  _ => e
-
-readName : CExpr -> Option String
-readName (CVar x _) = Some x
-readName (CMethod x _) = Some x
-readName (CDict x _) = Some x
-readName _ = None
 
 -- The number of Core IR nodes in an expression, counted up to one past the
 -- budget.  A node of any shape `coreChildren` does not list (a match, a lambda,
