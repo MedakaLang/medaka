@@ -1,0 +1,52 @@
+import lib.{Named, Show2, Tick, nameOf, render, tag, tick, describe, ticks}
+
+-- A module-level cell of the bytecode half: a native copy of `render @ Cat` or `tick @ Cat`
+-- would read an uninitialised one.
+counter : Ref Int
+counter = Ref 0
+
+clicks : Ref Int
+clicks = Ref 0
+
+data Cat = Cat
+
+impl Tick Cat where
+  tick _ =
+    let n = clicks.value
+    clicks := n + 1
+    n
+
+data Dog = Dog Int
+data Box a = Box a
+
+impl Named Cat where
+  nameOf _ = "cat"
+
+impl Show2 Cat where
+  render _ =
+    let n = counter.value
+    counter := n + 1
+    "cat\{n}"
+
+impl Named Dog where
+  nameOf _ = "dog"
+
+impl Show2 Dog where
+  render (Dog k) = "dog\{k}"
+
+impl Named (Box a) requires Named a where
+  nameOf (Box x) = "box-" ++ nameOf x
+
+impl Show2 (Box a) requires Show2 a where
+  render (Box x) = "[" ++ render x ++ "]"
+
+main =
+  println (describe Cat)
+  println (describe Cat)
+  println (describe Cat)
+  println (describe (Dog 7))
+  println (describe (Dog 8))
+  println (describe (Box Cat))
+  println "ticks \{ticks Cat}"
+  println "clicks \{clicks.value}"
+  println "counter \{counter.value}"

@@ -5,8 +5,8 @@ import frontend.ast.{Pat(..), RecPatField(..), Route(..)}
 import ir.core_ir.{
   CArm(..), CBind(..), CClause(..), CExpr(..), CGuard(..), CImplBody(..),
   CImplEntry(..), CProgram(..), CStmt(..), DeclFacts, MethodEvidence(..),
-  entryKey, entryMethod, entryParts, implOwner, isModuleMain, leadingDictParams,
-  originModule, originOf
+  entryKey, entryMethod, entryParts, implOwner, isModuleMain, originModule,
+  originOf
 }
 import ir.core_walk.{foldExpr}
 import map as M
@@ -59,11 +59,6 @@ partitionNativeBindings moduleName facts binds names = start ()
           Err (EmitFault name "native selection requires a closed binding")
         else if frame.argumentCount == 0 && isEntryPoint facts name then
           Err (EmitFault name "native selection cannot be a module's main")
-        else if takesDictionary clauses then
-          Err
-            (EmitFault
-              name
-              "native selection cannot take a dictionary parameter")
         else
           let origin = originModule facts name
           let owner = if origin == "" then moduleName else origin
@@ -104,17 +99,10 @@ acceptedShape facts name clauses = match layoutFunction clauses
   Ok frame =>
     isEmpty frame.captures
       && not (frame.argumentCount == 0 && isEntryPoint facts name)
-      && not (takesDictionary clauses)
   Err _ => False
 
 isEntryPoint : DeclFacts -> String -> Bool
 isEntryPoint facts name = name == "main" || isModuleMain facts name
-
--- A dictionary the bytecode half allocates is not a native dictionary, so a
--- function taking one stays in bytecode (C3) until impls cross the boundary.
-takesDictionary : List CClause -> Bool
-takesDictionary clauses =
-  any ((CClause pats _) => leadingDictParams pats > 0) clauses
 
 isLibrary : List String -> String -> Bool
 isLibrary libs mid = mid /= "" && elem mid libs
@@ -211,8 +199,6 @@ classifyBind libs facts (CBind name clauses _ _) =
         Ok frame =>
           if frame.argumentCount == 0 then
             item "C2" name
-          else if takesDictionary clauses then
-            item "C3" name
           else if isEmpty frame.captures then
             item "C1" name
           else
