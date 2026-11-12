@@ -73,7 +73,7 @@ import types.tc_types.{
   ModuleCells(..), ExportBinding(..), PredicateSlot, MethodPredicateSlot,
   CDeclaredPrefix, RecordInfo, MethodGrant, PublishedInvocationView, EvCell(..),
   ForeignImpl, SiteCell(..), LocalAbs(..), LocalAbsState(..), GrantBinder,
-  grantTopKey, methodGrantKey, setGrantIds
+  grantTopKey, methodGrantKey, setGrantIds, funSlotRows, funSlotTablePrepend
 }
 
 -- ── the key ─────────────────────────────────────────────────────────────────
@@ -213,7 +213,7 @@ captureModuleRows g =
   ModuleRows {
     mrDispatchIdx = c.universeMethodDispatchIdxByIdRef.value,
     mrDataCtors = c.universeDataCtors.value,
-    mrFunSlots = c.crossModuleFunPredicateSlotsRef.value,
+    mrFunSlots = funSlotRows c.crossModuleFunPredicateSlotsRef.value,
     mrFunSlotsQual = c.crossModuleFunPredicateSlotsQualRef.value,
     mrDeclared = c.crossModuleFunConstraintDeclaredRef.value,
     mrDeclaredQual = c.crossModuleFunConstraintDeclaredQualRef.value,
@@ -578,7 +578,9 @@ applyModuleInterface g mi =
   c.universeRecordPop :=
     mergePop (spMap zonkRecord mi.miRecordPop) c.universeRecordPop.value
   c.crossModuleFunPredicateSlotsRef :=
-    mapSlots zonkSlot mi.miFunSlots ++ c.crossModuleFunPredicateSlotsRef.value
+    funSlotTablePrepend
+      (mapSlots zonkSlot mi.miFunSlots)
+      c.crossModuleFunPredicateSlotsRef.value
   c.crossModuleFunPredicateSlotsQualRef :=
     mapSlots zonkSlot mi.miFunSlotsQual
       ++ c.crossModuleFunPredicateSlotsQualRef.value

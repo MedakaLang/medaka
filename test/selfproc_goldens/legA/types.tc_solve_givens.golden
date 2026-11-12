@@ -35,7 +35,7 @@ goalMatchesGiven : GraphCtx -> ScopeId -> IfaceRef -> List Mono -> Bool
 implReqDictVarOf : GraphCtx -> Option PredicateRequest -> Mono -> ScopeId -> Option AssumAnswer
 indexOfPred : Int -> PredicateRequest -> List PredicateSlot -> Option Int
 indexOfPredGo : Int -> Int -> PredicateRequest -> List PredicateSlot -> Option Int
-lookupPredicateSlots : String -> Map String (List PredicateSlot) -> Option (List PredicateSlot)
+lookupPredicateSlots : String -> PredicateSlotIndex -> Option (List PredicateSlot)
 methodLevelPredicateSlot : ModuleCtx -> List String -> List (String, Mono) -> Constraint -> List PredicateSlot
 methodLevelPredicateSlots : ModuleCtx -> List String -> Ty -> List (String, Mono) -> List PredicateSlot
 noteAssumption : GraphCtx -> ScopeId -> AssumAnswer -> Unit
@@ -43,7 +43,7 @@ predicateNodeKey : IfaceRef -> List Mono -> String
 predicateRequestArgsMatch : PredicateSlotArgs -> PredicateSlotArgs -> Bool
 predicateRequestMatchesSlot : PredicateRequest -> PredicateSlot -> Bool
 predicateSlotIds : List PredicateSlot -> List Int
-predicateSlotIdsAt : String -> Map String (List PredicateSlot) -> List Int
+predicateSlotIdsAt : String -> PredicateSlotIndex -> List Int
 predicateSlotKnownSupers : GraphCtx -> PredicateSlot -> List (PredicateSlot, List Int)
 predicateSlotOfNode : SuperNode (List Mono) -> PredicateSlot
 predicateSuperStep : List String -> List Mono -> Super -> Option (List Mono)

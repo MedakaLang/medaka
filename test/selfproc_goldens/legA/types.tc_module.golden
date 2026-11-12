@@ -20,6 +20,7 @@ containsRowKey : String -> List CeRow -> Bool
 cycleReportLoc : Map String (Map String Unit) -> List Decl -> Int -> CeRow -> Option Loc
 declIsOwnedType : String -> String -> Decl -> Bool
 declOwnedBy : String -> String -> TyConOrigin -> Bool
+declaredFnNames : List Decl -> Map String Unit
 definerRowsOf : List (String, (String, String)) -> List (String, String)
 elabModuleStamp : ModuleCtx -> String -> List (String, Scheme) -> List Decl -> List Decl -> List Decl -> (ModuleBindings, List Decl, ModuleCtx)
 exportedRootCells : Map String Unit -> List (String, Scheme) -> Map Int Unit

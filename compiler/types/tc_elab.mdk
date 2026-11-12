@@ -2058,9 +2058,15 @@ selfDeclArities mid prog qual bare =
   if mid == "" then
     bare
   else
-    let own = namesToSet (declTopFnNames prog) omEmpty
+    let own = selfDeclMask mid prog
     selfQualEntries mid own qual
       ++ filterList (e => not (omHasKey (fst e) own)) bare
+
+-- The names `selfDeclArities` takes out of the incoming table: none for `mid == ""`.
+export
+selfDeclMask : String -> List Decl -> OrdMap Unit
+selfDeclMask mid prog =
+  if mid == "" then omEmpty else namesToSet (declTopFnNames prog) omEmpty
 
 -- this module's own qual rows, reduced to the bare (name, payload) shape readers expect.
 selfQualEntries : String ->

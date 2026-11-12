@@ -49,6 +49,20 @@ import types.tc_types.{
   SuperGoalEntry(..),
   UObligation(..),
   ClassEnv,
+  FunSlotTable,
+  funSlotRowsNamed,
+  funSlotTableAfterModule,
+  predicateSlotIndexDeduped,
+  predicateSlotIndexFront,
+  predicateSlotIndexInsert,
+  predicateSlotIndexKept,
+  predicateSlotIndexMap,
+  predicateSlotIndexOf,
+  predicateSlotIndexOwn,
+  predicateSlotIndexOwnRows,
+  predicateSlotRowWithoutArgs,
+  predicateSlotSeed,
+  predicateSlotsWithoutArgs,
   ConstraintReg,
   DeclaringBinder,
   DynCtx,
@@ -241,10 +255,10 @@ import support.ordmap.{
   omDelete,
   omEmpty,
   omFromNames,
-  omFromPairs,
   omHasKey,
   omInsert,
   omLookup,
+  omMapValues,
   omSize,
   OrdMap,
 }
@@ -279,21 +293,10 @@ predicateSlotView s = match s.psBoundIds
     predicateSlotKnownArgs s.psArgs,
   )
 
-predicateSlotWithoutArgs : PredicateSlot -> PredicateSlot
-predicateSlotWithoutArgs s = PredicateSlot {
-  psIface = s.psIface,
-  psArgs = PSArgsUnknown,
-  psBoundIds = s.psBoundIds,
-}
-
-predicateSlotsWithoutArgs : List PredicateSlot -> List PredicateSlot
-predicateSlotsWithoutArgs slots = map predicateSlotWithoutArgs slots
-
 export
 predicateSlotTableWithoutArgs : List (a, List PredicateSlot) ->
   List (a, List PredicateSlot)
-predicateSlotTableWithoutArgs entries =
-  map (entry => (fst entry, predicateSlotsWithoutArgs (snd entry))) entries
+predicateSlotTableWithoutArgs entries = map predicateSlotRowWithoutArgs entries
 
 -- Project a `UObligation` to the tuple `(iface, argument vector, loc)` that the many
 -- downstream consumers (registerLocalScheme/registerSchemeObligations/
@@ -402,27 +405,97 @@ localAbsParams gctx lscope i (_ :: rest) =
 -- `registerFunPredGiven` registers beside each slot).  Runs at ONE finalization point
 -- (after inference, before realizeRecDictApps/dictPass), so the define side
 -- (`dictArityOf`) and every call side (`dedupSlotVecs` over the callee's declared
--- slots) see the same slot sequence.
+-- slots) see the same slot sequence.  The dedup is per row, and runs only on the rows
+-- it may change: the module's own, and those of the names the cross-module table it
+-- was seeded from has unsettled.  The index is not rebuilt from the list.
 export
 dedupPredicateSlotsTable : ModuleCtx -> Unit -> Unit
 dedupPredicateSlotsTable mctx _ =
-  setFunPredicateSlots
-    mctx
-    (map dedupPredicateSlotEntry mctx.mcCells.funPredicateSlotsRef.value)
+  let idx = mctx.mcCells.funPredicateSlotsIdxRef.value
+  mctx.mcCells.funPredicateSlotsRef :=
+    dedupRows
+      (predicateSlotIndexFront idx)
+      (predicateSlotIndexKept idx)
+      mctx.mcCells.funPredicateSlotsRef.value
+  mctx.mcCells.funPredicateSlotsIdxRef :=
+    predicateSlotIndexMap dedupPredicateSlots idx
 
--- The one whole-table writer for `funPredicateSlotsRef`: it keeps the first-wins index
--- `funPredicateSlotsIdxRef` in step with the list, so every lookup answers what a
--- first-match scan of the list would.
+-- [rows] with the slot dedup run on its first [front] rows and on the later rows named
+-- in [kept], the rest shared as they are.
+dedupRows : Int ->
+  OrdMap Unit ->
+  List (String, List PredicateSlot) ->
+  List (String, List PredicateSlot)
+dedupRows _ _ [] = []
+dedupRows front kept (e :: rest)
+  | front > 0 = dedupPredicateSlotEntry e :: dedupRows (front - 1) kept rest
+  | omSize kept == 0 = e :: rest
+  | otherwise =
+    map
+      (r => if omHasKey (fst r) kept then dedupPredicateSlotEntry r else r)
+      (e :: rest)
+
+-- The whole-table writer for a `funPredicateSlotsRef` that is not seeded from the
+-- cross-module table: it keeps the first-wins index `funPredicateSlotsIdxRef` in step
+-- with the list, so every lookup answers what a first-match scan of the list would.
 export
 setFunPredicateSlots : ModuleCtx -> List (String, List PredicateSlot) -> Unit
 setFunPredicateSlots mctx table =
   mctx.mcCells.funPredicateSlotsRef := table
-  mctx.mcCells.funPredicateSlotsIdxRef := omFromPairs (reverse table) omEmpty
+  mctx.mcCells.funPredicateSlotsIdxRef := predicateSlotIndexOf table
+
+-- A module's seed: its own rows [own] in front of the rows of the cross-module table
+-- [base] whose names [masked] lacks, with the index layered the same way, so the seed
+-- indexes the module's own rows and not the table.
+export
+setModulePredicateSlots : ModuleCtx ->
+  List (String, List PredicateSlot) ->
+  OrdMap Unit ->
+  FunSlotTable ->
+  Unit
+setModulePredicateSlots mctx own masked base =
+  let (rows, index) = predicateSlotSeed own masked base
+  mctx.mcCells.funPredicateSlotsRef := rows
+  mctx.mcCells.funPredicateSlotsIdxRef := index
+
+-- [base] after the module [mctx] holds was checked over it and its table deduped
+-- (`dedupPredicateSlotsTable`): the module's rows, then the rows of [base] named in
+-- [declared] as they were, stripped of their vectors.  Only the module's own rows
+-- carry vectors: every row the list took from [base] is stripped already.
+export
+funSlotTableAfterPass : ModuleCtx -> OrdMap Unit -> FunSlotTable -> FunSlotTable
+funSlotTableAfterPass mctx declared base =
+  let idx = mctx.mcCells.funPredicateSlotsIdxRef.value
+  let own = predicateSlotIndexOwnRows idx
+  let rows = stripFront own mctx.mcCells.funPredicateSlotsRef.value
+  let restored = funSlotRowsNamed declared base
+  funSlotTableAfterModule
+    (if isEmptyL restored then rows else rows ++ restored)
+    own
+    (omMapValues predicateSlotsWithoutArgs (predicateSlotIndexDeduped idx))
+    (predicateSlotIndexOwn idx)
+    declared
+    base
+
+-- [rows] with the vectors of its first [n] rows dropped, the rest shared as they are.
+stripFront : Int ->
+  List (String, List PredicateSlot) ->
+  List (String, List PredicateSlot)
+stripFront _ [] = []
+stripFront n (e :: rest)
+  | n > 0 = predicateSlotRowWithoutArgs e :: stripFront (n - 1) rest
+  | otherwise = e :: rest
 
 dedupPredicateSlotEntry : (String, List PredicateSlot) ->
   (String, List PredicateSlot)
-dedupPredicateSlotEntry (name, slots) =
-  (name, dedupBy (s => cslotVecKey (predicateSlotView s)) slots)
+dedupPredicateSlotEntry entry = match snd entry
+  [] => entry
+  [_] => entry
+  slots => (fst entry, dedupPredicateSlots slots)
+
+dedupPredicateSlots : List PredicateSlot -> List PredicateSlot
+dedupPredicateSlots slots =
+  dedupBy (s => cslotVecKey (predicateSlotView s)) slots
 
 predicateSlotFromExpanded : OrdMap PredicateSlot ->
   (CSlot, List Mono) ->
@@ -2555,7 +2628,7 @@ setFunConstraintEntry mctx m slots =
   mctx.mcCells.funPredicateSlotsRef :=
     (m, slots) :: mctx.mcCells.funPredicateSlotsRef.value
   mctx.mcCells.funPredicateSlotsIdxRef :=
-    omInsert m slots mctx.mcCells.funPredicateSlotsIdxRef.value
+    predicateSlotIndexInsert m slots mctx.mcCells.funPredicateSlotsIdxRef.value
   -- The DECLARED-prefix sidecar (#1113), written in the SAME op as the ids it
   -- describes so the two can never be written apart.
   --
