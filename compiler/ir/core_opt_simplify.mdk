@@ -533,9 +533,17 @@ throughBinding x bound body =
   if assignsAny (x :: boundNames bound) body then
     None
   else
-    let done = Ref False
-    let out = rewriteExprScoped (readThrough x bound done) omEmpty body
-    if !done then Some out else None
+    rewriteOnce (readThrough x bound) body
+
+-- [body] rewritten by the scoped rule [f], which sets its flag when it fires.
+-- `None` when it never did.
+rewriteOnce : (Ref Bool -> OrdMap Unit -> CExpr -> CExpr) ->
+  CExpr ->
+  Option CExpr
+rewriteOnce f body =
+  let done = Ref False
+  let out = rewriteExprScoped (f done) omEmpty body
+  if !done then Some out else None
 
 readThrough : String -> Bound -> Ref Bool -> OrdMap Unit -> CExpr -> CExpr
 readThrough x bound done scope (e@(CDecision (CVar y _) arms tree))
@@ -628,9 +636,7 @@ applyOnce x (lam@(CLam pats lamBody)) outer body =
     || assignsAny free body then
     None
   else
-    let done = Ref False
-    let out = rewriteExprScoped (applyAt x pats lamBody free done) omEmpty body
-    if !done then Some out else None
+    rewriteOnce (applyAt x pats lamBody free) body
 applyOnce _ _ _ _ = None
 
 applyAt : String ->

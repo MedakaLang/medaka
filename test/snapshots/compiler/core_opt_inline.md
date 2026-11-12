@@ -1,5 +1,5 @@
 # META
-source_lines=991
+source_lines=997
 stages=DESUGAR,MARK
 # SOURCE
 import frontend.ast.{
@@ -235,27 +235,38 @@ markLoc : Loc
 markLoc = Loc "$inl-outer" 0 0 0 0
 
 markFails : CTree -> CTree
-markFails (CTFail _) = CTFail (NoArm markLoc)
-markFails (CTGuard i t) = CTGuard i (markFails t)
-markFails (CTSwitch branches dflt) =
-  CTSwitch (map markBranch branches) (markFails dflt)
-markFails (CTDrop t) = CTDrop (markFails t)
-markFails (t@(CTLeaf _)) = t
+markFails = mapFails (_ => NoArm markLoc)
 
-markBranch : CTBranch -> CTBranch
-markBranch (CTBranch h t) = CTBranch h (markFails t)
+-- [tree] with [f] applied to every failure leaf.
+mapFails : (FailSite -> FailSite) -> CTree -> CTree
+mapFails f (CTFail site) = CTFail (f site)
+mapFails f (CTGuard i t) = CTGuard i (mapFails f t)
+mapFails f (CTSwitch branches dflt) =
+  CTSwitch (map (mapBranchFails f) branches) (mapFails f dflt)
+mapFails f (CTDrop t) = CTDrop (mapFails f t)
+mapFails _ (t@(CTLeaf _)) = t
+
+mapBranchFails : (FailSite -> FailSite) -> CTBranch -> CTBranch
+mapBranchFails f (CTBranch h t) = CTBranch h (mapFails f t)
+
+-- Every failure leaf of [tree], branches first and the default last.
+treeFails : CTree -> List FailSite
+treeFails (CTFail site) = [site]
+treeFails (CTGuard _ t) = treeFails t
+treeFails (CTSwitch branches dflt) =
+  flatMap branchFails branches ++ treeFails dflt
+treeFails (CTDrop t) = treeFails t
+treeFails (CTLeaf _) = []
+
+branchFails : CTBranch -> List FailSite
+branchFails (CTBranch _ t) = treeFails t
 
 treeMarked : CTree -> Bool
-treeMarked (CTFail (NoArm l)) = l == markLoc
-treeMarked (CTFail _) = False
-treeMarked (CTGuard _ t) = treeMarked t
-treeMarked (CTSwitch branches dflt) =
-  any branchMarked branches || treeMarked dflt
-treeMarked (CTDrop t) = treeMarked t
-treeMarked (CTLeaf _) = False
+treeMarked tree = any isMark (treeFails tree)
 
-branchMarked : CTBranch -> Bool
-branchMarked (CTBranch _ t) = treeMarked t
+isMark : FailSite -> Bool
+isMark (NoArm l) = l == markLoc
+isMark _ = False
 
 buildsConstructor : SimplifyFacts -> CExpr -> Bool
 buildsConstructor facts (CVar c _) = isSome (declaredCtorArity facts.ctors c)
@@ -590,17 +601,12 @@ decisionMarks (CDecision _ _ tree) = treeMarks tree
 decisionMarks _ = []
 
 treeMarks : CTree -> List String
-treeMarks (CTFail (LetRefuted (Loc key _ _ _ _))) =
-  if startsWith trialRoot key then [key] else []
-treeMarks (CTFail _) = []
-treeMarks (CTGuard _ t) = treeMarks t
-treeMarks (CTSwitch branches dflt) =
-  flatMap branchMarks branches ++ treeMarks dflt
-treeMarks (CTDrop t) = treeMarks t
-treeMarks (CTLeaf _) = []
+treeMarks tree = flatMap failKey (treeFails tree)
 
-branchMarks : CTBranch -> List String
-branchMarks (CTBranch _ t) = treeMarks t
+failKey : FailSite -> List String
+failKey (LetRefuted (Loc key _ _ _ _)) =
+  if startsWith trialRoot key then [key] else []
+failKey _ = []
 
 -- The block allocates fewer closures and cells than before simplification, or as
 -- many and the callee is a constructor application: the call is then replaced by
@@ -950,8 +956,8 @@ signedReturn (Some row) = if row.brSigned then row.brReturns else None
 signedReturn None = None
 
 -- The number of Core IR nodes in an expression, counted up to one past the
--- budget.  A node of any shape `coreChildren` does not list (a match, a record)
--- counts as over the budget, so its function is never inlined.
+-- budget.  A node of any shape `coreChildren` does not list (an unlowered
+-- match, a record) counts as over the budget, so its function is never inlined.
 export
 coreSize : CExpr -> Int
 coreSize ex = coreSizeGo [ex] 0
@@ -1033,22 +1039,28 @@ stmtExprs ((CSAssign _ x) :: rest) = x :: stmtExprs rest
 (DTypeSig false "markLoc" (TyCon "Loc"))
 (DFunDef false "markLoc" () (EApp (EApp (EApp (EApp (EApp (EVar "Loc") (ELit (LString "$inl-outer"))) (ELit (LInt 0))) (ELit (LInt 0))) (ELit (LInt 0))) (ELit (LInt 0))))
 (DTypeSig false "markFails" (TyFun (TyCon "CTree") (TyCon "CTree")))
-(DFunDef false "markFails" ((PCon "CTFail" PWild)) (EApp (EVar "CTFail") (EApp (EVar "NoArm") (EVar "markLoc"))))
-(DFunDef false "markFails" ((PCon "CTGuard" (PVar "i") (PVar "t"))) (EApp (EApp (EVar "CTGuard") (EVar "i")) (EApp (EVar "markFails") (EVar "t"))))
-(DFunDef false "markFails" ((PCon "CTSwitch" (PVar "branches") (PVar "dflt"))) (EApp (EApp (EVar "CTSwitch") (EApp (EApp (EVar "map") (EVar "markBranch")) (EVar "branches"))) (EApp (EVar "markFails") (EVar "dflt"))))
-(DFunDef false "markFails" ((PCon "CTDrop" (PVar "t"))) (EApp (EVar "CTDrop") (EApp (EVar "markFails") (EVar "t"))))
-(DFunDef false "markFails" ((PAs "t" (PCon "CTLeaf" PWild))) (EVar "t"))
-(DTypeSig false "markBranch" (TyFun (TyCon "CTBranch") (TyCon "CTBranch")))
-(DFunDef false "markBranch" ((PCon "CTBranch" (PVar "h") (PVar "t"))) (EApp (EApp (EVar "CTBranch") (EVar "h")) (EApp (EVar "markFails") (EVar "t"))))
+(DFunDef false "markFails" () (EApp (EVar "mapFails") (ELam (PWild) (EApp (EVar "NoArm") (EVar "markLoc")))))
+(DTypeSig false "mapFails" (TyFun (TyFun (TyCon "FailSite") (TyCon "FailSite")) (TyFun (TyCon "CTree") (TyCon "CTree"))))
+(DFunDef false "mapFails" ((PVar "f") (PCon "CTFail" (PVar "site"))) (EApp (EVar "CTFail") (EApp (EVar "f") (EVar "site"))))
+(DFunDef false "mapFails" ((PVar "f") (PCon "CTGuard" (PVar "i") (PVar "t"))) (EApp (EApp (EVar "CTGuard") (EVar "i")) (EApp (EApp (EVar "mapFails") (EVar "f")) (EVar "t"))))
+(DFunDef false "mapFails" ((PVar "f") (PCon "CTSwitch" (PVar "branches") (PVar "dflt"))) (EApp (EApp (EVar "CTSwitch") (EApp (EApp (EVar "map") (EApp (EVar "mapBranchFails") (EVar "f"))) (EVar "branches"))) (EApp (EApp (EVar "mapFails") (EVar "f")) (EVar "dflt"))))
+(DFunDef false "mapFails" ((PVar "f") (PCon "CTDrop" (PVar "t"))) (EApp (EVar "CTDrop") (EApp (EApp (EVar "mapFails") (EVar "f")) (EVar "t"))))
+(DFunDef false "mapFails" (PWild (PAs "t" (PCon "CTLeaf" PWild))) (EVar "t"))
+(DTypeSig false "mapBranchFails" (TyFun (TyFun (TyCon "FailSite") (TyCon "FailSite")) (TyFun (TyCon "CTBranch") (TyCon "CTBranch"))))
+(DFunDef false "mapBranchFails" ((PVar "f") (PCon "CTBranch" (PVar "h") (PVar "t"))) (EApp (EApp (EVar "CTBranch") (EVar "h")) (EApp (EApp (EVar "mapFails") (EVar "f")) (EVar "t"))))
+(DTypeSig false "treeFails" (TyFun (TyCon "CTree") (TyApp (TyCon "List") (TyCon "FailSite"))))
+(DFunDef false "treeFails" ((PCon "CTFail" (PVar "site"))) (EListLit (EVar "site")))
+(DFunDef false "treeFails" ((PCon "CTGuard" PWild (PVar "t"))) (EApp (EVar "treeFails") (EVar "t")))
+(DFunDef false "treeFails" ((PCon "CTSwitch" (PVar "branches") (PVar "dflt"))) (EBinOp "++" (EApp (EApp (EVar "flatMap") (EVar "branchFails")) (EVar "branches")) (EApp (EVar "treeFails") (EVar "dflt"))))
+(DFunDef false "treeFails" ((PCon "CTDrop" (PVar "t"))) (EApp (EVar "treeFails") (EVar "t")))
+(DFunDef false "treeFails" ((PCon "CTLeaf" PWild)) (EListLit))
+(DTypeSig false "branchFails" (TyFun (TyCon "CTBranch") (TyApp (TyCon "List") (TyCon "FailSite"))))
+(DFunDef false "branchFails" ((PCon "CTBranch" PWild (PVar "t"))) (EApp (EVar "treeFails") (EVar "t")))
 (DTypeSig false "treeMarked" (TyFun (TyCon "CTree") (TyCon "Bool")))
-(DFunDef false "treeMarked" ((PCon "CTFail" (PCon "NoArm" (PVar "l")))) (EBinOp "==" (EVar "l") (EVar "markLoc")))
-(DFunDef false "treeMarked" ((PCon "CTFail" PWild)) (EVar "False"))
-(DFunDef false "treeMarked" ((PCon "CTGuard" PWild (PVar "t"))) (EApp (EVar "treeMarked") (EVar "t")))
-(DFunDef false "treeMarked" ((PCon "CTSwitch" (PVar "branches") (PVar "dflt"))) (EBinOp "||" (EApp (EApp (EVar "any") (EVar "branchMarked")) (EVar "branches")) (EApp (EVar "treeMarked") (EVar "dflt"))))
-(DFunDef false "treeMarked" ((PCon "CTDrop" (PVar "t"))) (EApp (EVar "treeMarked") (EVar "t")))
-(DFunDef false "treeMarked" ((PCon "CTLeaf" PWild)) (EVar "False"))
-(DTypeSig false "branchMarked" (TyFun (TyCon "CTBranch") (TyCon "Bool")))
-(DFunDef false "branchMarked" ((PCon "CTBranch" PWild (PVar "t"))) (EApp (EVar "treeMarked") (EVar "t")))
+(DFunDef false "treeMarked" ((PVar "tree")) (EApp (EApp (EVar "any") (EVar "isMark")) (EApp (EVar "treeFails") (EVar "tree"))))
+(DTypeSig false "isMark" (TyFun (TyCon "FailSite") (TyCon "Bool")))
+(DFunDef false "isMark" ((PCon "NoArm" (PVar "l"))) (EBinOp "==" (EVar "l") (EVar "markLoc")))
+(DFunDef false "isMark" (PWild) (EVar "False"))
 (DTypeSig false "buildsConstructor" (TyFun (TyCon "SimplifyFacts") (TyFun (TyCon "CExpr") (TyCon "Bool"))))
 (DFunDef false "buildsConstructor" ((PVar "facts") (PCon "CVar" (PVar "c") PWild)) (EApp (EVar "isSome") (EApp (EApp (EVar "declaredCtorArity") (EFieldAccess (EVar "facts") "ctors")) (EVar "c"))))
 (DFunDef false "buildsConstructor" ((PVar "facts") (PCon "CApp" (PCon "CVar" (PVar "c") PWild) PWild PWild)) (EApp (EVar "isSome") (EApp (EApp (EVar "declaredCtorArity") (EFieldAccess (EVar "facts") "ctors")) (EVar "c"))))
@@ -1128,14 +1140,10 @@ stmtExprs ((CSAssign _ x) :: rest) = x :: stmtExprs rest
 (DFunDef false "decisionMarks" ((PCon "CDecision" PWild PWild (PVar "tree"))) (EApp (EVar "treeMarks") (EVar "tree")))
 (DFunDef false "decisionMarks" (PWild) (EListLit))
 (DTypeSig false "treeMarks" (TyFun (TyCon "CTree") (TyApp (TyCon "List") (TyCon "String"))))
-(DFunDef false "treeMarks" ((PCon "CTFail" (PCon "LetRefuted" (PCon "Loc" (PVar "key") PWild PWild PWild PWild)))) (EIf (EApp (EApp (EVar "startsWith") (EVar "trialRoot")) (EVar "key")) (EListLit (EVar "key")) (EListLit)))
-(DFunDef false "treeMarks" ((PCon "CTFail" PWild)) (EListLit))
-(DFunDef false "treeMarks" ((PCon "CTGuard" PWild (PVar "t"))) (EApp (EVar "treeMarks") (EVar "t")))
-(DFunDef false "treeMarks" ((PCon "CTSwitch" (PVar "branches") (PVar "dflt"))) (EBinOp "++" (EApp (EApp (EVar "flatMap") (EVar "branchMarks")) (EVar "branches")) (EApp (EVar "treeMarks") (EVar "dflt"))))
-(DFunDef false "treeMarks" ((PCon "CTDrop" (PVar "t"))) (EApp (EVar "treeMarks") (EVar "t")))
-(DFunDef false "treeMarks" ((PCon "CTLeaf" PWild)) (EListLit))
-(DTypeSig false "branchMarks" (TyFun (TyCon "CTBranch") (TyApp (TyCon "List") (TyCon "String"))))
-(DFunDef false "branchMarks" ((PCon "CTBranch" PWild (PVar "t"))) (EApp (EVar "treeMarks") (EVar "t")))
+(DFunDef false "treeMarks" ((PVar "tree")) (EApp (EApp (EVar "flatMap") (EVar "failKey")) (EApp (EVar "treeFails") (EVar "tree"))))
+(DTypeSig false "failKey" (TyFun (TyCon "FailSite") (TyApp (TyCon "List") (TyCon "String"))))
+(DFunDef false "failKey" ((PCon "LetRefuted" (PCon "Loc" (PVar "key") PWild PWild PWild PWild))) (EIf (EApp (EApp (EVar "startsWith") (EVar "trialRoot")) (EVar "key")) (EListLit (EVar "key")) (EListLit)))
+(DFunDef false "failKey" (PWild) (EListLit))
 (DTypeSig false "paysOff" (TyFun (TyCon "SimplifyFacts") (TyFun (TyCon "Callee") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "Bool"))))))
 (DFunDef false "paysOff" ((PVar "facts") (PVar "callee") (PVar "before") (PVar "after")) (EBinOp "||" (EBinOp "<" (EVar "after") (EVar "before")) (EBinOp "&&" (EBinOp "==" (EVar "after") (EVar "before")) (EApp (EApp (EVar "buildsConstructor") (EVar "facts")) (EFieldAccess (EVar "callee") "ceBody")))))
 (DTypeSig false "hasCall" (TyFun (TyCon "CExpr") (TyCon "Bool")))
@@ -1308,22 +1316,28 @@ stmtExprs ((CSAssign _ x) :: rest) = x :: stmtExprs rest
 (DTypeSig false "markLoc" (TyCon "Loc"))
 (DFunDef false "markLoc" () (EApp (EApp (EApp (EApp (EApp (EVar "Loc") (ELit (LString "$inl-outer"))) (ELit (LInt 0))) (ELit (LInt 0))) (ELit (LInt 0))) (ELit (LInt 0))))
 (DTypeSig false "markFails" (TyFun (TyCon "CTree") (TyCon "CTree")))
-(DFunDef false "markFails" ((PCon "CTFail" PWild)) (EApp (EVar "CTFail") (EApp (EVar "NoArm") (EVar "markLoc"))))
-(DFunDef false "markFails" ((PCon "CTGuard" (PVar "i") (PVar "t"))) (EApp (EApp (EVar "CTGuard") (EVar "i")) (EApp (EVar "markFails") (EVar "t"))))
-(DFunDef false "markFails" ((PCon "CTSwitch" (PVar "branches") (PVar "dflt"))) (EApp (EApp (EVar "CTSwitch") (EApp (EApp (EMethodRef "map") (EVar "markBranch")) (EVar "branches"))) (EApp (EVar "markFails") (EVar "dflt"))))
-(DFunDef false "markFails" ((PCon "CTDrop" (PVar "t"))) (EApp (EVar "CTDrop") (EApp (EVar "markFails") (EVar "t"))))
-(DFunDef false "markFails" ((PAs "t" (PCon "CTLeaf" PWild))) (EVar "t"))
-(DTypeSig false "markBranch" (TyFun (TyCon "CTBranch") (TyCon "CTBranch")))
-(DFunDef false "markBranch" ((PCon "CTBranch" (PVar "h") (PVar "t"))) (EApp (EApp (EVar "CTBranch") (EVar "h")) (EApp (EVar "markFails") (EVar "t"))))
+(DFunDef false "markFails" () (EApp (EVar "mapFails") (ELam (PWild) (EApp (EVar "NoArm") (EVar "markLoc")))))
+(DTypeSig false "mapFails" (TyFun (TyFun (TyCon "FailSite") (TyCon "FailSite")) (TyFun (TyCon "CTree") (TyCon "CTree"))))
+(DFunDef false "mapFails" ((PVar "f") (PCon "CTFail" (PVar "site"))) (EApp (EVar "CTFail") (EApp (EVar "f") (EVar "site"))))
+(DFunDef false "mapFails" ((PVar "f") (PCon "CTGuard" (PVar "i") (PVar "t"))) (EApp (EApp (EVar "CTGuard") (EVar "i")) (EApp (EApp (EVar "mapFails") (EVar "f")) (EVar "t"))))
+(DFunDef false "mapFails" ((PVar "f") (PCon "CTSwitch" (PVar "branches") (PVar "dflt"))) (EApp (EApp (EVar "CTSwitch") (EApp (EApp (EMethodRef "map") (EApp (EVar "mapBranchFails") (EVar "f"))) (EVar "branches"))) (EApp (EApp (EVar "mapFails") (EVar "f")) (EVar "dflt"))))
+(DFunDef false "mapFails" ((PVar "f") (PCon "CTDrop" (PVar "t"))) (EApp (EVar "CTDrop") (EApp (EApp (EVar "mapFails") (EVar "f")) (EVar "t"))))
+(DFunDef false "mapFails" (PWild (PAs "t" (PCon "CTLeaf" PWild))) (EVar "t"))
+(DTypeSig false "mapBranchFails" (TyFun (TyFun (TyCon "FailSite") (TyCon "FailSite")) (TyFun (TyCon "CTBranch") (TyCon "CTBranch"))))
+(DFunDef false "mapBranchFails" ((PVar "f") (PCon "CTBranch" (PVar "h") (PVar "t"))) (EApp (EApp (EVar "CTBranch") (EVar "h")) (EApp (EApp (EVar "mapFails") (EVar "f")) (EVar "t"))))
+(DTypeSig false "treeFails" (TyFun (TyCon "CTree") (TyApp (TyCon "List") (TyCon "FailSite"))))
+(DFunDef false "treeFails" ((PCon "CTFail" (PVar "site"))) (EListLit (EVar "site")))
+(DFunDef false "treeFails" ((PCon "CTGuard" PWild (PVar "t"))) (EApp (EVar "treeFails") (EVar "t")))
+(DFunDef false "treeFails" ((PCon "CTSwitch" (PVar "branches") (PVar "dflt"))) (EBinOp "++" (EApp (EApp (EDictApp "flatMap") (EVar "branchFails")) (EVar "branches")) (EApp (EVar "treeFails") (EVar "dflt"))))
+(DFunDef false "treeFails" ((PCon "CTDrop" (PVar "t"))) (EApp (EVar "treeFails") (EVar "t")))
+(DFunDef false "treeFails" ((PCon "CTLeaf" PWild)) (EListLit))
+(DTypeSig false "branchFails" (TyFun (TyCon "CTBranch") (TyApp (TyCon "List") (TyCon "FailSite"))))
+(DFunDef false "branchFails" ((PCon "CTBranch" PWild (PVar "t"))) (EApp (EVar "treeFails") (EVar "t")))
 (DTypeSig false "treeMarked" (TyFun (TyCon "CTree") (TyCon "Bool")))
-(DFunDef false "treeMarked" ((PCon "CTFail" (PCon "NoArm" (PVar "l")))) (EBinOp "==" (EVar "l") (EVar "markLoc")))
-(DFunDef false "treeMarked" ((PCon "CTFail" PWild)) (EVar "False"))
-(DFunDef false "treeMarked" ((PCon "CTGuard" PWild (PVar "t"))) (EApp (EVar "treeMarked") (EVar "t")))
-(DFunDef false "treeMarked" ((PCon "CTSwitch" (PVar "branches") (PVar "dflt"))) (EBinOp "||" (EApp (EApp (EDictApp "any") (EVar "branchMarked")) (EVar "branches")) (EApp (EVar "treeMarked") (EVar "dflt"))))
-(DFunDef false "treeMarked" ((PCon "CTDrop" (PVar "t"))) (EApp (EVar "treeMarked") (EVar "t")))
-(DFunDef false "treeMarked" ((PCon "CTLeaf" PWild)) (EVar "False"))
-(DTypeSig false "branchMarked" (TyFun (TyCon "CTBranch") (TyCon "Bool")))
-(DFunDef false "branchMarked" ((PCon "CTBranch" PWild (PVar "t"))) (EApp (EVar "treeMarked") (EVar "t")))
+(DFunDef false "treeMarked" ((PVar "tree")) (EApp (EApp (EDictApp "any") (EVar "isMark")) (EApp (EVar "treeFails") (EVar "tree"))))
+(DTypeSig false "isMark" (TyFun (TyCon "FailSite") (TyCon "Bool")))
+(DFunDef false "isMark" ((PCon "NoArm" (PVar "l"))) (EBinOp "==" (EVar "l") (EVar "markLoc")))
+(DFunDef false "isMark" (PWild) (EVar "False"))
 (DTypeSig false "buildsConstructor" (TyFun (TyCon "SimplifyFacts") (TyFun (TyCon "CExpr") (TyCon "Bool"))))
 (DFunDef false "buildsConstructor" ((PVar "facts") (PCon "CVar" (PVar "c") PWild)) (EApp (EVar "isSome") (EApp (EApp (EVar "declaredCtorArity") (EFieldAccess (EVar "facts") "ctors")) (EVar "c"))))
 (DFunDef false "buildsConstructor" ((PVar "facts") (PCon "CApp" (PCon "CVar" (PVar "c") PWild) PWild PWild)) (EApp (EVar "isSome") (EApp (EApp (EVar "declaredCtorArity") (EFieldAccess (EVar "facts") "ctors")) (EVar "c"))))
@@ -1403,14 +1417,10 @@ stmtExprs ((CSAssign _ x) :: rest) = x :: stmtExprs rest
 (DFunDef false "decisionMarks" ((PCon "CDecision" PWild PWild (PVar "tree"))) (EApp (EVar "treeMarks") (EVar "tree")))
 (DFunDef false "decisionMarks" (PWild) (EListLit))
 (DTypeSig false "treeMarks" (TyFun (TyCon "CTree") (TyApp (TyCon "List") (TyCon "String"))))
-(DFunDef false "treeMarks" ((PCon "CTFail" (PCon "LetRefuted" (PCon "Loc" (PVar "key") PWild PWild PWild PWild)))) (EIf (EApp (EApp (EVar "startsWith") (EVar "trialRoot")) (EVar "key")) (EListLit (EVar "key")) (EListLit)))
-(DFunDef false "treeMarks" ((PCon "CTFail" PWild)) (EListLit))
-(DFunDef false "treeMarks" ((PCon "CTGuard" PWild (PVar "t"))) (EApp (EVar "treeMarks") (EVar "t")))
-(DFunDef false "treeMarks" ((PCon "CTSwitch" (PVar "branches") (PVar "dflt"))) (EBinOp "++" (EApp (EApp (EDictApp "flatMap") (EVar "branchMarks")) (EVar "branches")) (EApp (EVar "treeMarks") (EVar "dflt"))))
-(DFunDef false "treeMarks" ((PCon "CTDrop" (PVar "t"))) (EApp (EVar "treeMarks") (EVar "t")))
-(DFunDef false "treeMarks" ((PCon "CTLeaf" PWild)) (EListLit))
-(DTypeSig false "branchMarks" (TyFun (TyCon "CTBranch") (TyApp (TyCon "List") (TyCon "String"))))
-(DFunDef false "branchMarks" ((PCon "CTBranch" PWild (PVar "t"))) (EApp (EVar "treeMarks") (EVar "t")))
+(DFunDef false "treeMarks" ((PVar "tree")) (EApp (EApp (EDictApp "flatMap") (EVar "failKey")) (EApp (EVar "treeFails") (EVar "tree"))))
+(DTypeSig false "failKey" (TyFun (TyCon "FailSite") (TyApp (TyCon "List") (TyCon "String"))))
+(DFunDef false "failKey" ((PCon "LetRefuted" (PCon "Loc" (PVar "key") PWild PWild PWild PWild))) (EIf (EApp (EApp (EVar "startsWith") (EVar "trialRoot")) (EVar "key")) (EListLit (EVar "key")) (EListLit)))
+(DFunDef false "failKey" (PWild) (EListLit))
 (DTypeSig false "paysOff" (TyFun (TyCon "SimplifyFacts") (TyFun (TyCon "Callee") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "Bool"))))))
 (DFunDef false "paysOff" ((PVar "facts") (PVar "callee") (PVar "before") (PVar "after")) (EBinOp "||" (EBinOp "<" (EVar "after") (EVar "before")) (EBinOp "&&" (EBinOp "==" (EVar "after") (EVar "before")) (EApp (EApp (EVar "buildsConstructor") (EVar "facts")) (EFieldAccess (EVar "callee") "ceBody")))))
 (DTypeSig false "hasCall" (TyFun (TyCon "CExpr") (TyCon "Bool")))
