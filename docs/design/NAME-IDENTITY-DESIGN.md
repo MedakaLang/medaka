@@ -48,7 +48,7 @@ Five facts change how the epic's issues should be read.
    `compiler/types/`. "Resolve stamps every occurrence" therefore means resolve becomes a
    pass that returns a tree, and its two scope walks become one (§5).
 2. **Core IR cannot tell a local from a global.** `CVar String Addr` carries an address
-   that lowering always writes as `AGlobal` and that no engine reads. Every consumer of
+   that lowering writes as `AGlobal` on every production verb and that no engine reads. Every consumer of
    Core IR rebuilds scope from spellings, which is why #5254 (a local named `otherwise`
    is `True` in native code), #3529 and #2926 exist: the ladder in `emitVar` tests the
    spelling before it tests the local environment.
@@ -56,12 +56,16 @@ Five facts change how the epic's issues should be read.
    (`driver/front_gate.mdk:175`). What it does not do is run a resolve pass whose
    output the typechecker reads; nothing does. #5263 (resolve runs on every path)
    describes the first; the second is the real gap.
-4. **Dead identity machinery.** `EVarAt String Addr` is produced by no pass.
-   `stampBindingIds` and `stampFlatTyOrigins` have no caller. `Addr` exists only for
-   them and for `CVar`.
-5. **Three binder forms carry no `BinderId`:** the target of `DoAssign`, a `PropParam`,
-   and `EAsPat` before `exprToPat` lowers it. A local identity needs each of them to
-   have one.
+4. **A second answer to "which local" exists.** `annotateProgram` (`types/annotate.mdk`)
+   rewrites `EVar` to `EVarAt name (ALocal frame slot)` on the Core IR probe entries;
+   lowering copies the address into `CVar`, and the evaluator's reader for it is dormant
+   (`eval/eval.mdk:684`). A frame-relative address is what the VM derives for itself
+   (`backend/bc_frames.mdk`); the identity it should derive it from is the `BinderId`.
+   Separately, `stampBindingIds` and `stampFlatTyOrigins` have no caller.
+5. **One binder form carries no `BinderId`:** a property's parameter (`PropParam`). A
+   local identity needs it to have one. `DoAssign`, which the stamp walk also treats as
+   a binder, is not one: resolve rejects every bare reassignment (`ReassignImmutable`,
+   `resolve.mdk:1896`).
 
 ## 2. The rule
 
@@ -110,9 +114,9 @@ data NameRef =
 
 The spelling stays in the node for diagnostics. No stage after resolve compares it.
 
-`ERef` replaces both `EVarId` and `EVarAt`. Each of those is already an arm of every
-exhaustive match over `Expr` (157 lines in the tree name one or the other), so the
-change removes an arm from each such match and adds none.
+`ERef` replaces `EVarId`, which is already an arm of every exhaustive match over `Expr`,
+so the change adds no arm. `EVarAt` leaves with `Addr` under `Names: NM4`, when Core IR
+carries the identity (fact 4 of §1).
 
 Which namespace an occurrence is looked up in follows from where it stands: a lowercase
 name in an expression is looked up on the value ladder, and whether the answer is a
@@ -294,7 +298,7 @@ differential and by the selfhost fixpoint.
 
 | step | change | issue | reads the answer |
 |---|---|---|---|
-| a | `ERef` replaces `EVarId` and `EVarAt`. The existing stamp walk, still called from the typechecker, gives every local occurrence its `BinderId`. `DoAssign` and `PropParam` gain one. The validator's clauses 2 and 4 run. `Addr` and the two dead stampers are deleted. | #5261 | nothing new; `ERef n _` is read as `EVar n` was |
+| a | `ERef` replaces `EVarId`. The existing stamp walk, still called from the typechecker, gives every local occurrence its `BinderId`. `PropParam` gains one. The validator's clauses 2 and 4 run. The two dead stampers are deleted. | #5261 | nothing new; `ERef n _` is read as `EVar n` was |
 | b | The stamp walk takes the module's `NameScope` and gives every top-level occurrence its `Ident`. `name_scope` covers the remaining namespaces. Constructors in patterns gain their origin field. Clauses 1 and 3 run. | #5262 | nothing new |
 | c | The walk moves in front of the typechecker and merges with the check walk. `ResolvedModule` is the typecheck drivers' input. The mark pass reads `Global (Ident NsMethod …)` instead of asking `scopeClassIn`. | #5263 | the mark pass |
 | d | `refindex`, the LSP and rename read the tree. | #5264 | tooling |
@@ -456,8 +460,9 @@ Adopted under decision-triage, 2026-11-12. Val can overturn any of them on the e
 ## 10. What this changes in the epic
 
 - #5260: the sketch's `Method` arm is dropped (N2); the measurement is §4.
-- #5261: also covers `DoAssign` and `PropParam` binders, and deletes `EVarAt`, `Addr` in
-  the AST, `stampBindingIds` and `stampFlatTyOrigins`.
+- #5261: also covers the `PropParam` binder, and deletes `stampBindingIds` and
+  `stampFlatTyOrigins`. `EVarAt`, `annotateProgram` and `Addr` leave under `Names: NM4`
+  with #5266 (Core IR carries the identity).
 - #5262: `name_scope` is told its module's `ModuleId`, so it depends on #5259 for the
   type and can start on the dotted string.
 - #5263: the gated build child already runs resolve's check; the issue's subject is the
