@@ -1,5 +1,5 @@
 # META
-source_lines=6531
+source_lines=6524
 stages=DESUGAR,MARK
 # SOURCE
 -- Self-hosted resolve stage (single-file
@@ -2069,7 +2069,10 @@ checkIfaceMethod env (IfaceMethod _ t (Some (MethodDefault clauses)) _) =
   checkType None env t ++ flatMap (checkDefaultClause env) clauses
 
 checkDefaultClause : Env -> FunClause -> List ResError
-checkDefaultClause env (FunClause pats body) =
+checkDefaultClause env (FunClause pats body) = checkClauseBody env pats body
+
+checkClauseBody : Env -> List Pat -> Expr -> List ResError
+checkClauseBody env pats body =
   flatMap (checkPat (firstExprLoc body) env) pats
     ++ checkExpr None env (mkScope (patsBindings pats)) body
 
@@ -2121,9 +2124,7 @@ checkRequire env (Require { requireHead = iface, requireArgs = tys }) =
     ++ flatMap (checkType None env) tys
 
 checkImplMethod : Env -> ImplMethod -> List ResError
-checkImplMethod env (ImplMethod _ pats body) =
-  flatMap (checkPat (firstExprLoc body) env) pats
-    ++ checkExpr None env (mkScope (patsBindings pats)) body
+checkImplMethod env (ImplMethod _ pats body) = checkClauseBody env pats body
 
 checkImplIface : Env -> String -> List ImplMethod -> List ResError
 checkImplIface env iface methods
@@ -2501,29 +2502,23 @@ isTransparentDecl _ = False
 -- The one arity rule: every clause of a group takes the same number of
 -- parameters (Haskell 2010 4.4.3.1).  Input is one (arity, loc) per clause in
 -- source order; the result is the first clause whose arity differs from the
--- group's first, as (first arity, its arity, its loc).  An eta-reduced single
--- clause and any all-equal group (zero included) pass.
-raggedClause : List (Int, Option Loc) -> Option (Int, Int, Option Loc)
-raggedClause [] = None
-raggedClause ((a, _) :: rest) = raggedAgainst a rest
-
-raggedAgainst : Int -> List (Int, Option Loc) -> Option (Int, Int, Option Loc)
-raggedAgainst _ [] = None
-raggedAgainst a ((b, l) :: rest)
-  | b == a = raggedAgainst a rest
-  | otherwise = Some (a, b, l)
-
+-- group's first, reported once at that clause.  An eta-reduced single clause
+-- and any all-equal group (zero included) pass.
 clauseArityErrors : String -> List (Int, Option Loc) -> List ResError
-clauseArityErrors n clauses = match raggedClause clauses
-  Some (a, b, l) => [ClauseArityMismatch n a b l]
-  None => []
+clauseArityErrors _ [] = []
+clauseArityErrors n ((a, _) :: rest) = against rest
+  where
+    against [] = []
+    against ((b, l) :: more)
+      | b == a = against more
+      | otherwise = [ClauseArityMismatch n a b l]
 
 funClauseArity : Option Loc -> FunClause -> (Int, Option Loc)
 funClauseArity cur (FunClause ps body) =
   (listLen ps, orElseLoc (firstExprLoc body) cur)
 
--- Top-level clause runs (contiguous same-name DFunDefs, DTypeSig transparent),
--- the same grouping `dupValueBindingErrors` uses.
+-- Top-level clause runs (contiguous same-name DFunDef/DLetGroup clauses,
+-- DTypeSig transparent), the same grouping `dupValueBindingErrors` uses.
 topClauseArityErrors : List Decl -> List ResError
 topClauseArityErrors prog = topArityGo "" [] prog
 
@@ -2533,13 +2528,20 @@ topArityGo : String -> List (Int, Option Loc) -> List Decl -> List ResError
 topArityGo run acc [] = clauseArityErrors run (reverseL acc)
 topArityGo run acc (d :: rest)
   | isTransparentDecl d = topArityGo run acc rest
-  | otherwise = match topArityClause d
-    Some (n, entry) =>
-      if run == n then
-        topArityGo run (entry :: acc) rest
-      else
-        clauseArityErrors run (reverseL acc) ++ topArityGo n [entry] rest
-    None => clauseArityErrors run (reverseL acc) ++ topArityGo "" [] rest
+  | otherwise = match topArityClauses d
+    [] => clauseArityErrors run (reverseL acc) ++ topArityGo "" [] rest
+    entries => topArityEntries run acc entries rest
+
+topArityEntries : String ->
+  List (Int, Option Loc) ->
+  List (String, (Int, Option Loc)) ->
+  List Decl ->
+  List ResError
+topArityEntries run acc [] rest = topArityGo run acc rest
+topArityEntries run acc ((n, entry) :: more) rest
+  | run == n = topArityEntries run (entry :: acc) more rest
+  | otherwise =
+    clauseArityErrors run (reverseL acc) ++ topArityEntries n [entry] more rest
 
 -- The clause's own name token; the body's first span when the parse was unlocated.
 siteOrBody : Loc -> Expr -> Option Loc
@@ -2547,11 +2549,22 @@ siteOrBody site body
   | site == noDeclLoc = firstExprLoc body
   | otherwise = Some site
 
-topArityClause : Decl -> Option (String, (Int, Option Loc))
-topArityClause (DAttrib _ d) = topArityClause d
-topArityClause (DFunDef _ n ps body site _) =
-  Some (n, (listLen ps, siteOrBody site body))
-topArityClause _ = None
+-- Every clause a declaration contributes to a named function: one for a
+-- DFunDef, one per clause of each bind of a DLetGroup (`let rec f ...`), none
+-- for any other decl.
+topArityClauses : Decl -> List (String, (Int, Option Loc))
+topArityClauses (DAttrib _ d) = topArityClauses d
+topArityClauses (DFunDef _ n ps body site _) =
+  [(n, (listLen ps, siteOrBody site body))]
+topArityClauses (DLetGroup _ binds) = flatMap letBindArityClauses binds
+topArityClauses _ = []
+
+letBindArityClauses : LetBind -> List (String, (Int, Option Loc))
+letBindArityClauses (LetBind n clauses site _) =
+  map
+    (c => match c
+      FunClause ps body => (n, (listLen ps, siteOrBody site body)))
+    clauses
 
 -- Impl methods and interface defaults.
 declClauseArityErrors : Decl -> List ResError
@@ -4924,17 +4937,7 @@ stampDecl _ (d@(DTypeSig _ _ _ _ | DExtern _ | DData {  } | DUse _ _ _ | DEffect
 stampIfaceMethod : OrdMap Int -> IfaceMethod -> IfaceMethod
 stampIfaceMethod _ (IfaceMethod nm ty None mloc) = IfaceMethod nm ty None mloc
 stampIfaceMethod top (IfaceMethod nm ty (Some (MethodDefault clauses)) mloc) =
-  IfaceMethod
-    nm
-    ty
-    (Some
-      (MethodDefault
-        (map
-          (c => match c
-            FunClause pats body =>
-              FunClause pats (stampExpr (insertParams pats top) body))
-          clauses)))
-    mloc
+  IfaceMethod nm ty (Some (MethodDefault (map (stampClause top) clauses))) mloc
 
 stampImplMethod : OrdMap Int -> ImplMethod -> ImplMethod
 stampImplMethod top (ImplMethod nm pats body) =
@@ -5715,17 +5718,7 @@ unqualDecl _ (d@(DTypeSig _ _ _ _ | DExtern _ | DData {  } | DUse _ _ _ | DEffec
 unqualIfaceMethod : AliasCtx -> IfaceMethod -> IfaceMethod
 unqualIfaceMethod _ (IfaceMethod nm ty None mloc) = IfaceMethod nm ty None mloc
 unqualIfaceMethod ctx (IfaceMethod nm ty (Some (MethodDefault clauses)) mloc) =
-  IfaceMethod
-    nm
-    ty
-    (Some
-      (MethodDefault
-        (map
-          (c => match c
-            FunClause pats body =>
-              FunClause (map (unqualPat ctx) pats) (unqualExpr ctx body))
-          clauses)))
-    mloc
+  IfaceMethod nm ty (Some (MethodDefault (map (unqualClause ctx) clauses))) mloc
 
 unqualImplMethod : AliasCtx -> ImplMethod -> ImplMethod
 unqualImplMethod ctx (ImplMethod nm pats body) =
@@ -6974,13 +6967,15 @@ addOriginsProvenance acc0 n base xs0 = go acc0 xs0
 (DFunDef false "checkIfaceMethod" ((PVar "env") (PCon "IfaceMethod" PWild (PVar "t") (PCon "None") PWild)) (EApp (EApp (EApp (EVar "checkType") (EVar "None")) (EVar "env")) (EVar "t")))
 (DFunDef false "checkIfaceMethod" ((PVar "env") (PCon "IfaceMethod" PWild (PVar "t") (PCon "Some" (PCon "MethodDefault" (PVar "clauses"))) PWild)) (EBinOp "++" (EApp (EApp (EApp (EVar "checkType") (EVar "None")) (EVar "env")) (EVar "t")) (EApp (EApp (EVar "flatMap") (EApp (EVar "checkDefaultClause") (EVar "env"))) (EVar "clauses"))))
 (DTypeSig false "checkDefaultClause" (TyFun (TyCon "Env") (TyFun (TyCon "FunClause") (TyApp (TyCon "List") (TyCon "ResError")))))
-(DFunDef false "checkDefaultClause" ((PVar "env") (PCon "FunClause" (PVar "pats") (PVar "body"))) (EBinOp "++" (EApp (EApp (EVar "flatMap") (EApp (EApp (EVar "checkPat") (EApp (EVar "firstExprLoc") (EVar "body"))) (EVar "env"))) (EVar "pats")) (EApp (EApp (EApp (EApp (EVar "checkExpr") (EVar "None")) (EVar "env")) (EApp (EVar "mkScope") (EApp (EVar "patsBindings") (EVar "pats")))) (EVar "body"))))
+(DFunDef false "checkDefaultClause" ((PVar "env") (PCon "FunClause" (PVar "pats") (PVar "body"))) (EApp (EApp (EApp (EVar "checkClauseBody") (EVar "env")) (EVar "pats")) (EVar "body")))
+(DTypeSig false "checkClauseBody" (TyFun (TyCon "Env") (TyFun (TyApp (TyCon "List") (TyCon "Pat")) (TyFun (TyCon "Expr") (TyApp (TyCon "List") (TyCon "ResError"))))))
+(DFunDef false "checkClauseBody" ((PVar "env") (PVar "pats") (PVar "body")) (EBinOp "++" (EApp (EApp (EVar "flatMap") (EApp (EApp (EVar "checkPat") (EApp (EVar "firstExprLoc") (EVar "body"))) (EVar "env"))) (EVar "pats")) (EApp (EApp (EApp (EApp (EVar "checkExpr") (EVar "None")) (EVar "env")) (EApp (EVar "mkScope") (EApp (EVar "patsBindings") (EVar "pats")))) (EVar "body"))))
 (DTypeSig false "checkImplDecl" (TyFun (TyCon "Env") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Ty")) (TyFun (TyApp (TyCon "List") (TyCon "Require")) (TyFun (TyApp (TyCon "List") (TyCon "ImplMethod")) (TyApp (TyCon "List") (TyCon "ResError"))))))))
 (DFunDef false "checkImplDecl" ((PVar "env") (PVar "iface") (PVar "tyargs") (PVar "reqs") (PVar "methods")) (EBlock (DoLet false false (PVar "ambiguous") (EApp (EApp (EApp (EVar "ambiguousIfaceErrors") (EVar "env")) (EVar "iface")) (EApp (EVar "firstTyLocList") (EVar "tyargs")))) (DoLet false false (PVar "membership") (EMatch (EVar "ambiguous") (arm (PList) () (EApp (EApp (EApp (EVar "checkImplIface") (EVar "env")) (EVar "iface")) (EVar "methods"))) (arm PWild () (EListLit)))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EApp (EApp (EVar "flatMap") (EApp (EApp (EVar "checkType") (EVar "None")) (EVar "env"))) (EVar "tyargs")) (EApp (EApp (EVar "flatMap") (EApp (EVar "checkRequire") (EVar "env"))) (EVar "reqs"))) (EApp (EApp (EVar "flatMap") (EApp (EVar "checkImplMethod") (EVar "env"))) (EVar "methods"))) (EVar "membership")) (EVar "ambiguous")))))
 (DTypeSig false "checkRequire" (TyFun (TyCon "Env") (TyFun (TyCon "Require") (TyApp (TyCon "List") (TyCon "ResError")))))
 (DFunDef false "checkRequire" ((PVar "env") (PRec "Require" ((rf "requireHead" (PVar "iface")) (rf "requireArgs" (PVar "tys"))) false)) (EBinOp "++" (EIf (EApp (EApp (EVar "contains") (EVar "iface")) (EFieldAccess (EVar "env") "interfaces")) (EApp (EApp (EApp (EVar "ambiguousIfaceErrors") (EVar "env")) (EVar "iface")) (EApp (EVar "firstTyLocList") (EVar "tys"))) (EListLit (EApp (EApp (EVar "UnknownInterface") (EVar "iface")) (EVar "None")))) (EApp (EApp (EVar "flatMap") (EApp (EApp (EVar "checkType") (EVar "None")) (EVar "env"))) (EVar "tys"))))
 (DTypeSig false "checkImplMethod" (TyFun (TyCon "Env") (TyFun (TyCon "ImplMethod") (TyApp (TyCon "List") (TyCon "ResError")))))
-(DFunDef false "checkImplMethod" ((PVar "env") (PCon "ImplMethod" PWild (PVar "pats") (PVar "body"))) (EBinOp "++" (EApp (EApp (EVar "flatMap") (EApp (EApp (EVar "checkPat") (EApp (EVar "firstExprLoc") (EVar "body"))) (EVar "env"))) (EVar "pats")) (EApp (EApp (EApp (EApp (EVar "checkExpr") (EVar "None")) (EVar "env")) (EApp (EVar "mkScope") (EApp (EVar "patsBindings") (EVar "pats")))) (EVar "body"))))
+(DFunDef false "checkImplMethod" ((PVar "env") (PCon "ImplMethod" PWild (PVar "pats") (PVar "body"))) (EApp (EApp (EApp (EVar "checkClauseBody") (EVar "env")) (EVar "pats")) (EVar "body")))
 (DTypeSig false "checkImplIface" (TyFun (TyCon "Env") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "ImplMethod")) (TyApp (TyCon "List") (TyCon "ResError"))))))
 (DFunDef false "checkImplIface" ((PVar "env") (PVar "iface") (PVar "methods")) (EIf (EApp (EVar "not") (EApp (EApp (EVar "contains") (EVar "iface")) (EFieldAccess (EVar "env") "interfaces"))) (EListLit (EApp (EApp (EVar "UnknownInterface") (EVar "iface")) (EVar "None"))) (EIf (EVar "otherwise") (EApp (EApp (EVar "flatMap") (EApp (EApp (EVar "checkMethodMember") (EVar "iface")) (EApp (EApp (EVar "ifaceMethodsOf") (EVar "iface")) (EFieldAccess (EVar "env") "ifaceMethods")))) (EVar "methods")) (EApp (EVar "__fallthrough__") (ELit LUnit)))))
 (DTypeSig false "checkMethodMember" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "ImplMethod") (TyApp (TyCon "List") (TyCon "ResError"))))))
@@ -7090,27 +7085,28 @@ addOriginsProvenance acc0 n base xs0 = go acc0 xs0
 (DFunDef false "isTransparentDecl" ((PCon "DAttrib" PWild (PVar "d"))) (EApp (EVar "isTransparentDecl") (EVar "d")))
 (DFunDef false "isTransparentDecl" ((PCon "DTypeSig" PWild PWild PWild PWild)) (EVar "True"))
 (DFunDef false "isTransparentDecl" (PWild) (EVar "False"))
-(DTypeSig false "raggedClause" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyApp (TyCon "Option") (TyCon "Loc")))) (TyApp (TyCon "Option") (TyTuple (TyCon "Int") (TyCon "Int") (TyApp (TyCon "Option") (TyCon "Loc"))))))
-(DFunDef false "raggedClause" ((PList)) (EVar "None"))
-(DFunDef false "raggedClause" ((PCons (PTuple (PVar "a") PWild) (PVar "rest"))) (EApp (EApp (EVar "raggedAgainst") (EVar "a")) (EVar "rest")))
-(DTypeSig false "raggedAgainst" (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyApp (TyCon "Option") (TyCon "Loc")))) (TyApp (TyCon "Option") (TyTuple (TyCon "Int") (TyCon "Int") (TyApp (TyCon "Option") (TyCon "Loc")))))))
-(DFunDef false "raggedAgainst" (PWild (PList)) (EVar "None"))
-(DFunDef false "raggedAgainst" ((PVar "a") (PCons (PTuple (PVar "b") (PVar "l")) (PVar "rest"))) (EIf (EBinOp "==" (EVar "b") (EVar "a")) (EApp (EApp (EVar "raggedAgainst") (EVar "a")) (EVar "rest")) (EIf (EVar "otherwise") (EApp (EVar "Some") (ETuple (EVar "a") (EVar "b") (EVar "l"))) (EApp (EVar "__fallthrough__") (ELit LUnit)))))
 (DTypeSig false "clauseArityErrors" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyApp (TyCon "Option") (TyCon "Loc")))) (TyApp (TyCon "List") (TyCon "ResError")))))
-(DFunDef false "clauseArityErrors" ((PVar "n") (PVar "clauses")) (EMatch (EApp (EVar "raggedClause") (EVar "clauses")) (arm (PCon "Some" (PTuple (PVar "a") (PVar "b") (PVar "l"))) () (EListLit (EApp (EApp (EApp (EApp (EVar "ClauseArityMismatch") (EVar "n")) (EVar "a")) (EVar "b")) (EVar "l")))) (arm (PCon "None") () (EListLit))))
+(DFunDef false "clauseArityErrors" (PWild (PList)) (EListLit))
+(DFunDef false "clauseArityErrors" ((PVar "n") (PCons (PTuple (PVar "a") PWild) (PVar "rest"))) (ELetGroup ((lgb "against" (clause ((PList)) (EListLit)) (clause ((PCons (PTuple (PVar "b") (PVar "l")) (PVar "more"))) (EIf (EBinOp "==" (EVar "b") (EVar "a")) (EApp (EVar "against") (EVar "more")) (EIf (EVar "otherwise") (EListLit (EApp (EApp (EApp (EApp (EVar "ClauseArityMismatch") (EVar "n")) (EVar "a")) (EVar "b")) (EVar "l"))) (EApp (EVar "__fallthrough__") (ELit LUnit))))))) (EApp (EVar "against") (EVar "rest"))))
 (DTypeSig false "funClauseArity" (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyCon "FunClause") (TyTuple (TyCon "Int") (TyApp (TyCon "Option") (TyCon "Loc"))))))
 (DFunDef false "funClauseArity" ((PVar "cur") (PCon "FunClause" (PVar "ps") (PVar "body"))) (ETuple (EApp (EVar "listLen") (EVar "ps")) (EApp (EApp (EVar "orElseLoc") (EApp (EVar "firstExprLoc") (EVar "body"))) (EVar "cur"))))
 (DTypeSig false "topClauseArityErrors" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "ResError"))))
 (DFunDef false "topClauseArityErrors" ((PVar "prog")) (EApp (EApp (EApp (EVar "topArityGo") (ELit (LString ""))) (EListLit)) (EVar "prog")))
 (DTypeSig false "topArityGo" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyApp (TyCon "Option") (TyCon "Loc")))) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "ResError"))))))
 (DFunDef false "topArityGo" ((PVar "run") (PVar "acc") (PList)) (EApp (EApp (EVar "clauseArityErrors") (EVar "run")) (EApp (EVar "reverseL") (EVar "acc"))))
-(DFunDef false "topArityGo" ((PVar "run") (PVar "acc") (PCons (PVar "d") (PVar "rest"))) (EIf (EApp (EVar "isTransparentDecl") (EVar "d")) (EApp (EApp (EApp (EVar "topArityGo") (EVar "run")) (EVar "acc")) (EVar "rest")) (EIf (EVar "otherwise") (EMatch (EApp (EVar "topArityClause") (EVar "d")) (arm (PCon "Some" (PTuple (PVar "n") (PVar "entry"))) () (EIf (EBinOp "==" (EVar "run") (EVar "n")) (EApp (EApp (EApp (EVar "topArityGo") (EVar "run")) (EBinOp "::" (EVar "entry") (EVar "acc"))) (EVar "rest")) (EBinOp "++" (EApp (EApp (EVar "clauseArityErrors") (EVar "run")) (EApp (EVar "reverseL") (EVar "acc"))) (EApp (EApp (EApp (EVar "topArityGo") (EVar "n")) (EListLit (EVar "entry"))) (EVar "rest"))))) (arm (PCon "None") () (EBinOp "++" (EApp (EApp (EVar "clauseArityErrors") (EVar "run")) (EApp (EVar "reverseL") (EVar "acc"))) (EApp (EApp (EApp (EVar "topArityGo") (ELit (LString ""))) (EListLit)) (EVar "rest"))))) (EApp (EVar "__fallthrough__") (ELit LUnit)))))
+(DFunDef false "topArityGo" ((PVar "run") (PVar "acc") (PCons (PVar "d") (PVar "rest"))) (EIf (EApp (EVar "isTransparentDecl") (EVar "d")) (EApp (EApp (EApp (EVar "topArityGo") (EVar "run")) (EVar "acc")) (EVar "rest")) (EIf (EVar "otherwise") (EMatch (EApp (EVar "topArityClauses") (EVar "d")) (arm (PList) () (EBinOp "++" (EApp (EApp (EVar "clauseArityErrors") (EVar "run")) (EApp (EVar "reverseL") (EVar "acc"))) (EApp (EApp (EApp (EVar "topArityGo") (ELit (LString ""))) (EListLit)) (EVar "rest")))) (arm (PVar "entries") () (EApp (EApp (EApp (EApp (EVar "topArityEntries") (EVar "run")) (EVar "acc")) (EVar "entries")) (EVar "rest")))) (EApp (EVar "__fallthrough__") (ELit LUnit)))))
+(DTypeSig false "topArityEntries" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyApp (TyCon "Option") (TyCon "Loc")))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyTuple (TyCon "Int") (TyApp (TyCon "Option") (TyCon "Loc"))))) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "ResError")))))))
+(DFunDef false "topArityEntries" ((PVar "run") (PVar "acc") (PList) (PVar "rest")) (EApp (EApp (EApp (EVar "topArityGo") (EVar "run")) (EVar "acc")) (EVar "rest")))
+(DFunDef false "topArityEntries" ((PVar "run") (PVar "acc") (PCons (PTuple (PVar "n") (PVar "entry")) (PVar "more")) (PVar "rest")) (EIf (EBinOp "==" (EVar "run") (EVar "n")) (EApp (EApp (EApp (EApp (EVar "topArityEntries") (EVar "run")) (EBinOp "::" (EVar "entry") (EVar "acc"))) (EVar "more")) (EVar "rest")) (EIf (EVar "otherwise") (EBinOp "++" (EApp (EApp (EVar "clauseArityErrors") (EVar "run")) (EApp (EVar "reverseL") (EVar "acc"))) (EApp (EApp (EApp (EApp (EVar "topArityEntries") (EVar "n")) (EListLit (EVar "entry"))) (EVar "more")) (EVar "rest"))) (EApp (EVar "__fallthrough__") (ELit LUnit)))))
 (DTypeSig false "siteOrBody" (TyFun (TyCon "Loc") (TyFun (TyCon "Expr") (TyApp (TyCon "Option") (TyCon "Loc")))))
 (DFunDef false "siteOrBody" ((PVar "site") (PVar "body")) (EIf (EBinOp "==" (EVar "site") (EVar "noDeclLoc")) (EApp (EVar "firstExprLoc") (EVar "body")) (EIf (EVar "otherwise") (EApp (EVar "Some") (EVar "site")) (EApp (EVar "__fallthrough__") (ELit LUnit)))))
-(DTypeSig false "topArityClause" (TyFun (TyCon "Decl") (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyTuple (TyCon "Int") (TyApp (TyCon "Option") (TyCon "Loc")))))))
-(DFunDef false "topArityClause" ((PCon "DAttrib" PWild (PVar "d"))) (EApp (EVar "topArityClause") (EVar "d")))
-(DFunDef false "topArityClause" ((PCon "DFunDef" PWild (PVar "n") (PVar "ps") (PVar "body") (PVar "site") PWild)) (EApp (EVar "Some") (ETuple (EVar "n") (ETuple (EApp (EVar "listLen") (EVar "ps")) (EApp (EApp (EVar "siteOrBody") (EVar "site")) (EVar "body"))))))
-(DFunDef false "topArityClause" (PWild) (EVar "None"))
+(DTypeSig false "topArityClauses" (TyFun (TyCon "Decl") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyTuple (TyCon "Int") (TyApp (TyCon "Option") (TyCon "Loc")))))))
+(DFunDef false "topArityClauses" ((PCon "DAttrib" PWild (PVar "d"))) (EApp (EVar "topArityClauses") (EVar "d")))
+(DFunDef false "topArityClauses" ((PCon "DFunDef" PWild (PVar "n") (PVar "ps") (PVar "body") (PVar "site") PWild)) (EListLit (ETuple (EVar "n") (ETuple (EApp (EVar "listLen") (EVar "ps")) (EApp (EApp (EVar "siteOrBody") (EVar "site")) (EVar "body"))))))
+(DFunDef false "topArityClauses" ((PCon "DLetGroup" PWild (PVar "binds"))) (EApp (EApp (EVar "flatMap") (EVar "letBindArityClauses")) (EVar "binds")))
+(DFunDef false "topArityClauses" (PWild) (EListLit))
+(DTypeSig false "letBindArityClauses" (TyFun (TyCon "LetBind") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyTuple (TyCon "Int") (TyApp (TyCon "Option") (TyCon "Loc")))))))
+(DFunDef false "letBindArityClauses" ((PCon "LetBind" (PVar "n") (PVar "clauses") (PVar "site") PWild)) (EApp (EApp (EVar "map") (ELam ((PVar "c")) (EMatch (EVar "c") (arm (PCon "FunClause" (PVar "ps") (PVar "body")) () (ETuple (EVar "n") (ETuple (EApp (EVar "listLen") (EVar "ps")) (EApp (EApp (EVar "siteOrBody") (EVar "site")) (EVar "body")))))))) (EVar "clauses")))
 (DTypeSig false "declClauseArityErrors" (TyFun (TyCon "Decl") (TyApp (TyCon "List") (TyCon "ResError"))))
 (DFunDef false "declClauseArityErrors" ((PCon "DAttrib" PWild (PVar "d"))) (EApp (EVar "declClauseArityErrors") (EVar "d")))
 (DFunDef false "declClauseArityErrors" ((PRec "DImpl" ((rf "methods" None)) true)) (EApp (EVar "implArityErrors") (EVar "methods")))
@@ -7725,7 +7721,7 @@ addOriginsProvenance acc0 n base xs0 = go acc0 xs0
 (DFunDef false "stampDecl" (PWild (PAs "d" (POr (PCon "DTypeSig" PWild PWild PWild PWild) (PCon "DExtern" PWild) (PRec "DData" () false) (PCon "DUse" PWild PWild PWild) (PCon "DEffect" PWild PWild PWild PWild PWild PWild) (PRec "DTypeAlias" () false) (PRec "DNewtype" () false)))) (EVar "d"))
 (DTypeSig false "stampIfaceMethod" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Int")) (TyFun (TyCon "IfaceMethod") (TyCon "IfaceMethod"))))
 (DFunDef false "stampIfaceMethod" (PWild (PCon "IfaceMethod" (PVar "nm") (PVar "ty") (PCon "None") (PVar "mloc"))) (EApp (EApp (EApp (EApp (EVar "IfaceMethod") (EVar "nm")) (EVar "ty")) (EVar "None")) (EVar "mloc")))
-(DFunDef false "stampIfaceMethod" ((PVar "top") (PCon "IfaceMethod" (PVar "nm") (PVar "ty") (PCon "Some" (PCon "MethodDefault" (PVar "clauses"))) (PVar "mloc"))) (EApp (EApp (EApp (EApp (EVar "IfaceMethod") (EVar "nm")) (EVar "ty")) (EApp (EVar "Some") (EApp (EVar "MethodDefault") (EApp (EApp (EVar "map") (ELam ((PVar "c")) (EMatch (EVar "c") (arm (PCon "FunClause" (PVar "pats") (PVar "body")) () (EApp (EApp (EVar "FunClause") (EVar "pats")) (EApp (EApp (EVar "stampExpr") (EApp (EApp (EVar "insertParams") (EVar "pats")) (EVar "top"))) (EVar "body"))))))) (EVar "clauses"))))) (EVar "mloc")))
+(DFunDef false "stampIfaceMethod" ((PVar "top") (PCon "IfaceMethod" (PVar "nm") (PVar "ty") (PCon "Some" (PCon "MethodDefault" (PVar "clauses"))) (PVar "mloc"))) (EApp (EApp (EApp (EApp (EVar "IfaceMethod") (EVar "nm")) (EVar "ty")) (EApp (EVar "Some") (EApp (EVar "MethodDefault") (EApp (EApp (EVar "map") (EApp (EVar "stampClause") (EVar "top"))) (EVar "clauses"))))) (EVar "mloc")))
 (DTypeSig false "stampImplMethod" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Int")) (TyFun (TyCon "ImplMethod") (TyCon "ImplMethod"))))
 (DFunDef false "stampImplMethod" ((PVar "top") (PCon "ImplMethod" (PVar "nm") (PVar "pats") (PVar "body"))) (EApp (EApp (EApp (EVar "ImplMethod") (EVar "nm")) (EVar "pats")) (EApp (EApp (EVar "stampExpr") (EApp (EApp (EVar "insertParams") (EVar "pats")) (EVar "top"))) (EVar "body"))))
 (DTypeSig true "stampBindingIds" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyTuple (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Int"))))))
@@ -7881,7 +7877,7 @@ addOriginsProvenance acc0 n base xs0 = go acc0 xs0
 (DFunDef false "unqualDecl" (PWild (PAs "d" (POr (PCon "DTypeSig" PWild PWild PWild PWild) (PCon "DExtern" PWild) (PRec "DData" () false) (PCon "DUse" PWild PWild PWild) (PCon "DEffect" PWild PWild PWild PWild PWild PWild) (PRec "DTypeAlias" () false) (PRec "DNewtype" () false)))) (EVar "d"))
 (DTypeSig false "unqualIfaceMethod" (TyFun (TyCon "AliasCtx") (TyFun (TyCon "IfaceMethod") (TyCon "IfaceMethod"))))
 (DFunDef false "unqualIfaceMethod" (PWild (PCon "IfaceMethod" (PVar "nm") (PVar "ty") (PCon "None") (PVar "mloc"))) (EApp (EApp (EApp (EApp (EVar "IfaceMethod") (EVar "nm")) (EVar "ty")) (EVar "None")) (EVar "mloc")))
-(DFunDef false "unqualIfaceMethod" ((PVar "ctx") (PCon "IfaceMethod" (PVar "nm") (PVar "ty") (PCon "Some" (PCon "MethodDefault" (PVar "clauses"))) (PVar "mloc"))) (EApp (EApp (EApp (EApp (EVar "IfaceMethod") (EVar "nm")) (EVar "ty")) (EApp (EVar "Some") (EApp (EVar "MethodDefault") (EApp (EApp (EVar "map") (ELam ((PVar "c")) (EMatch (EVar "c") (arm (PCon "FunClause" (PVar "pats") (PVar "body")) () (EApp (EApp (EVar "FunClause") (EApp (EApp (EVar "map") (EApp (EVar "unqualPat") (EVar "ctx"))) (EVar "pats"))) (EApp (EApp (EVar "unqualExpr") (EVar "ctx")) (EVar "body"))))))) (EVar "clauses"))))) (EVar "mloc")))
+(DFunDef false "unqualIfaceMethod" ((PVar "ctx") (PCon "IfaceMethod" (PVar "nm") (PVar "ty") (PCon "Some" (PCon "MethodDefault" (PVar "clauses"))) (PVar "mloc"))) (EApp (EApp (EApp (EApp (EVar "IfaceMethod") (EVar "nm")) (EVar "ty")) (EApp (EVar "Some") (EApp (EVar "MethodDefault") (EApp (EApp (EVar "map") (EApp (EVar "unqualClause") (EVar "ctx"))) (EVar "clauses"))))) (EVar "mloc")))
 (DTypeSig false "unqualImplMethod" (TyFun (TyCon "AliasCtx") (TyFun (TyCon "ImplMethod") (TyCon "ImplMethod"))))
 (DFunDef false "unqualImplMethod" ((PVar "ctx") (PCon "ImplMethod" (PVar "nm") (PVar "pats") (PVar "body"))) (EApp (EApp (EApp (EVar "ImplMethod") (EVar "nm")) (EApp (EApp (EVar "map") (EApp (EVar "unqualPat") (EVar "ctx"))) (EVar "pats"))) (EApp (EApp (EVar "unqualExpr") (EVar "ctx")) (EVar "body"))))
 (DTypeSig false "unqualPat" (TyFun (TyCon "AliasCtx") (TyFun (TyCon "Pat") (TyCon "Pat"))))
@@ -8492,13 +8488,15 @@ addOriginsProvenance acc0 n base xs0 = go acc0 xs0
 (DFunDef false "checkIfaceMethod" ((PVar "env") (PCon "IfaceMethod" PWild (PVar "t") (PCon "None") PWild)) (EApp (EApp (EApp (EVar "checkType") (EVar "None")) (EVar "env")) (EVar "t")))
 (DFunDef false "checkIfaceMethod" ((PVar "env") (PCon "IfaceMethod" PWild (PVar "t") (PCon "Some" (PCon "MethodDefault" (PVar "clauses"))) PWild)) (EBinOp "++" (EApp (EApp (EApp (EVar "checkType") (EVar "None")) (EVar "env")) (EVar "t")) (EApp (EApp (EDictApp "flatMap") (EApp (EVar "checkDefaultClause") (EVar "env"))) (EVar "clauses"))))
 (DTypeSig false "checkDefaultClause" (TyFun (TyCon "Env") (TyFun (TyCon "FunClause") (TyApp (TyCon "List") (TyCon "ResError")))))
-(DFunDef false "checkDefaultClause" ((PVar "env") (PCon "FunClause" (PVar "pats") (PVar "body"))) (EBinOp "++" (EApp (EApp (EDictApp "flatMap") (EApp (EApp (EVar "checkPat") (EApp (EVar "firstExprLoc") (EVar "body"))) (EVar "env"))) (EVar "pats")) (EApp (EApp (EApp (EApp (EVar "checkExpr") (EVar "None")) (EVar "env")) (EApp (EVar "mkScope") (EApp (EVar "patsBindings") (EVar "pats")))) (EVar "body"))))
+(DFunDef false "checkDefaultClause" ((PVar "env") (PCon "FunClause" (PVar "pats") (PVar "body"))) (EApp (EApp (EApp (EVar "checkClauseBody") (EVar "env")) (EVar "pats")) (EVar "body")))
+(DTypeSig false "checkClauseBody" (TyFun (TyCon "Env") (TyFun (TyApp (TyCon "List") (TyCon "Pat")) (TyFun (TyCon "Expr") (TyApp (TyCon "List") (TyCon "ResError"))))))
+(DFunDef false "checkClauseBody" ((PVar "env") (PVar "pats") (PVar "body")) (EBinOp "++" (EApp (EApp (EDictApp "flatMap") (EApp (EApp (EVar "checkPat") (EApp (EVar "firstExprLoc") (EVar "body"))) (EVar "env"))) (EVar "pats")) (EApp (EApp (EApp (EApp (EVar "checkExpr") (EVar "None")) (EVar "env")) (EApp (EVar "mkScope") (EApp (EVar "patsBindings") (EVar "pats")))) (EVar "body"))))
 (DTypeSig false "checkImplDecl" (TyFun (TyCon "Env") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Ty")) (TyFun (TyApp (TyCon "List") (TyCon "Require")) (TyFun (TyApp (TyCon "List") (TyCon "ImplMethod")) (TyApp (TyCon "List") (TyCon "ResError"))))))))
 (DFunDef false "checkImplDecl" ((PVar "env") (PVar "iface") (PVar "tyargs") (PVar "reqs") (PVar "methods")) (EBlock (DoLet false false (PVar "ambiguous") (EApp (EApp (EApp (EVar "ambiguousIfaceErrors") (EVar "env")) (EVar "iface")) (EApp (EVar "firstTyLocList") (EVar "tyargs")))) (DoLet false false (PVar "membership") (EMatch (EVar "ambiguous") (arm (PList) () (EApp (EApp (EApp (EVar "checkImplIface") (EVar "env")) (EVar "iface")) (EVar "methods"))) (arm PWild () (EListLit)))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EApp (EApp (EDictApp "flatMap") (EApp (EApp (EVar "checkType") (EVar "None")) (EVar "env"))) (EVar "tyargs")) (EApp (EApp (EDictApp "flatMap") (EApp (EVar "checkRequire") (EVar "env"))) (EVar "reqs"))) (EApp (EApp (EDictApp "flatMap") (EApp (EVar "checkImplMethod") (EVar "env"))) (EVar "methods"))) (EVar "membership")) (EVar "ambiguous")))))
 (DTypeSig false "checkRequire" (TyFun (TyCon "Env") (TyFun (TyCon "Require") (TyApp (TyCon "List") (TyCon "ResError")))))
 (DFunDef false "checkRequire" ((PVar "env") (PRec "Require" ((rf "requireHead" (PVar "iface")) (rf "requireArgs" (PVar "tys"))) false)) (EBinOp "++" (EIf (EApp (EApp (EVar "contains") (EVar "iface")) (EFieldAccess (EVar "env") "interfaces")) (EApp (EApp (EApp (EVar "ambiguousIfaceErrors") (EVar "env")) (EVar "iface")) (EApp (EVar "firstTyLocList") (EVar "tys"))) (EListLit (EApp (EApp (EVar "UnknownInterface") (EVar "iface")) (EVar "None")))) (EApp (EApp (EDictApp "flatMap") (EApp (EApp (EVar "checkType") (EVar "None")) (EVar "env"))) (EVar "tys"))))
 (DTypeSig false "checkImplMethod" (TyFun (TyCon "Env") (TyFun (TyCon "ImplMethod") (TyApp (TyCon "List") (TyCon "ResError")))))
-(DFunDef false "checkImplMethod" ((PVar "env") (PCon "ImplMethod" PWild (PVar "pats") (PVar "body"))) (EBinOp "++" (EApp (EApp (EDictApp "flatMap") (EApp (EApp (EVar "checkPat") (EApp (EVar "firstExprLoc") (EVar "body"))) (EVar "env"))) (EVar "pats")) (EApp (EApp (EApp (EApp (EVar "checkExpr") (EVar "None")) (EVar "env")) (EApp (EVar "mkScope") (EApp (EVar "patsBindings") (EVar "pats")))) (EVar "body"))))
+(DFunDef false "checkImplMethod" ((PVar "env") (PCon "ImplMethod" PWild (PVar "pats") (PVar "body"))) (EApp (EApp (EApp (EVar "checkClauseBody") (EVar "env")) (EVar "pats")) (EVar "body")))
 (DTypeSig false "checkImplIface" (TyFun (TyCon "Env") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "ImplMethod")) (TyApp (TyCon "List") (TyCon "ResError"))))))
 (DFunDef false "checkImplIface" ((PVar "env") (PVar "iface") (PVar "methods")) (EIf (EApp (EVar "not") (EApp (EApp (EVar "contains") (EVar "iface")) (EFieldAccess (EVar "env") "interfaces"))) (EListLit (EApp (EApp (EVar "UnknownInterface") (EVar "iface")) (EVar "None"))) (EIf (EVar "otherwise") (EApp (EApp (EDictApp "flatMap") (EApp (EApp (EVar "checkMethodMember") (EVar "iface")) (EApp (EApp (EVar "ifaceMethodsOf") (EVar "iface")) (EFieldAccess (EVar "env") "ifaceMethods")))) (EVar "methods")) (EApp (EVar "__fallthrough__") (ELit LUnit)))))
 (DTypeSig false "checkMethodMember" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "ImplMethod") (TyApp (TyCon "List") (TyCon "ResError"))))))
@@ -8608,27 +8606,28 @@ addOriginsProvenance acc0 n base xs0 = go acc0 xs0
 (DFunDef false "isTransparentDecl" ((PCon "DAttrib" PWild (PVar "d"))) (EApp (EVar "isTransparentDecl") (EVar "d")))
 (DFunDef false "isTransparentDecl" ((PCon "DTypeSig" PWild PWild PWild PWild)) (EVar "True"))
 (DFunDef false "isTransparentDecl" (PWild) (EVar "False"))
-(DTypeSig false "raggedClause" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyApp (TyCon "Option") (TyCon "Loc")))) (TyApp (TyCon "Option") (TyTuple (TyCon "Int") (TyCon "Int") (TyApp (TyCon "Option") (TyCon "Loc"))))))
-(DFunDef false "raggedClause" ((PList)) (EVar "None"))
-(DFunDef false "raggedClause" ((PCons (PTuple (PVar "a") PWild) (PVar "rest"))) (EApp (EApp (EVar "raggedAgainst") (EVar "a")) (EVar "rest")))
-(DTypeSig false "raggedAgainst" (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyApp (TyCon "Option") (TyCon "Loc")))) (TyApp (TyCon "Option") (TyTuple (TyCon "Int") (TyCon "Int") (TyApp (TyCon "Option") (TyCon "Loc")))))))
-(DFunDef false "raggedAgainst" (PWild (PList)) (EVar "None"))
-(DFunDef false "raggedAgainst" ((PVar "a") (PCons (PTuple (PVar "b") (PVar "l")) (PVar "rest"))) (EIf (EBinOp "==" (EVar "b") (EVar "a")) (EApp (EApp (EVar "raggedAgainst") (EVar "a")) (EVar "rest")) (EIf (EVar "otherwise") (EApp (EVar "Some") (ETuple (EVar "a") (EVar "b") (EVar "l"))) (EApp (EVar "__fallthrough__") (ELit LUnit)))))
 (DTypeSig false "clauseArityErrors" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyApp (TyCon "Option") (TyCon "Loc")))) (TyApp (TyCon "List") (TyCon "ResError")))))
-(DFunDef false "clauseArityErrors" ((PVar "n") (PVar "clauses")) (EMatch (EApp (EVar "raggedClause") (EVar "clauses")) (arm (PCon "Some" (PTuple (PVar "a") (PVar "b") (PVar "l"))) () (EListLit (EApp (EApp (EApp (EApp (EVar "ClauseArityMismatch") (EVar "n")) (EVar "a")) (EVar "b")) (EVar "l")))) (arm (PCon "None") () (EListLit))))
+(DFunDef false "clauseArityErrors" (PWild (PList)) (EListLit))
+(DFunDef false "clauseArityErrors" ((PVar "n") (PCons (PTuple (PVar "a") PWild) (PVar "rest"))) (ELetGroup ((lgb "against" (clause ((PList)) (EListLit)) (clause ((PCons (PTuple (PVar "b") (PVar "l")) (PVar "more"))) (EIf (EBinOp "==" (EVar "b") (EVar "a")) (EApp (EVar "against") (EVar "more")) (EIf (EVar "otherwise") (EListLit (EApp (EApp (EApp (EApp (EVar "ClauseArityMismatch") (EVar "n")) (EVar "a")) (EVar "b")) (EVar "l"))) (EApp (EVar "__fallthrough__") (ELit LUnit))))))) (EApp (EVar "against") (EVar "rest"))))
 (DTypeSig false "funClauseArity" (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyCon "FunClause") (TyTuple (TyCon "Int") (TyApp (TyCon "Option") (TyCon "Loc"))))))
 (DFunDef false "funClauseArity" ((PVar "cur") (PCon "FunClause" (PVar "ps") (PVar "body"))) (ETuple (EApp (EVar "listLen") (EVar "ps")) (EApp (EApp (EVar "orElseLoc") (EApp (EVar "firstExprLoc") (EVar "body"))) (EVar "cur"))))
 (DTypeSig false "topClauseArityErrors" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "ResError"))))
 (DFunDef false "topClauseArityErrors" ((PVar "prog")) (EApp (EApp (EApp (EVar "topArityGo") (ELit (LString ""))) (EListLit)) (EVar "prog")))
 (DTypeSig false "topArityGo" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyApp (TyCon "Option") (TyCon "Loc")))) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "ResError"))))))
 (DFunDef false "topArityGo" ((PVar "run") (PVar "acc") (PList)) (EApp (EApp (EVar "clauseArityErrors") (EVar "run")) (EApp (EVar "reverseL") (EVar "acc"))))
-(DFunDef false "topArityGo" ((PVar "run") (PVar "acc") (PCons (PVar "d") (PVar "rest"))) (EIf (EApp (EVar "isTransparentDecl") (EVar "d")) (EApp (EApp (EApp (EVar "topArityGo") (EVar "run")) (EVar "acc")) (EVar "rest")) (EIf (EVar "otherwise") (EMatch (EApp (EVar "topArityClause") (EVar "d")) (arm (PCon "Some" (PTuple (PVar "n") (PVar "entry"))) () (EIf (EBinOp "==" (EVar "run") (EVar "n")) (EApp (EApp (EApp (EVar "topArityGo") (EVar "run")) (EBinOp "::" (EVar "entry") (EVar "acc"))) (EVar "rest")) (EBinOp "++" (EApp (EApp (EVar "clauseArityErrors") (EVar "run")) (EApp (EVar "reverseL") (EVar "acc"))) (EApp (EApp (EApp (EVar "topArityGo") (EVar "n")) (EListLit (EVar "entry"))) (EVar "rest"))))) (arm (PCon "None") () (EBinOp "++" (EApp (EApp (EVar "clauseArityErrors") (EVar "run")) (EApp (EVar "reverseL") (EVar "acc"))) (EApp (EApp (EApp (EVar "topArityGo") (ELit (LString ""))) (EListLit)) (EVar "rest"))))) (EApp (EVar "__fallthrough__") (ELit LUnit)))))
+(DFunDef false "topArityGo" ((PVar "run") (PVar "acc") (PCons (PVar "d") (PVar "rest"))) (EIf (EApp (EVar "isTransparentDecl") (EVar "d")) (EApp (EApp (EApp (EVar "topArityGo") (EVar "run")) (EVar "acc")) (EVar "rest")) (EIf (EVar "otherwise") (EMatch (EApp (EVar "topArityClauses") (EVar "d")) (arm (PList) () (EBinOp "++" (EApp (EApp (EVar "clauseArityErrors") (EVar "run")) (EApp (EVar "reverseL") (EVar "acc"))) (EApp (EApp (EApp (EVar "topArityGo") (ELit (LString ""))) (EListLit)) (EVar "rest")))) (arm (PVar "entries") () (EApp (EApp (EApp (EApp (EVar "topArityEntries") (EVar "run")) (EVar "acc")) (EVar "entries")) (EVar "rest")))) (EApp (EVar "__fallthrough__") (ELit LUnit)))))
+(DTypeSig false "topArityEntries" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyApp (TyCon "Option") (TyCon "Loc")))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyTuple (TyCon "Int") (TyApp (TyCon "Option") (TyCon "Loc"))))) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "ResError")))))))
+(DFunDef false "topArityEntries" ((PVar "run") (PVar "acc") (PList) (PVar "rest")) (EApp (EApp (EApp (EVar "topArityGo") (EVar "run")) (EVar "acc")) (EVar "rest")))
+(DFunDef false "topArityEntries" ((PVar "run") (PVar "acc") (PCons (PTuple (PVar "n") (PVar "entry")) (PVar "more")) (PVar "rest")) (EIf (EBinOp "==" (EVar "run") (EVar "n")) (EApp (EApp (EApp (EApp (EVar "topArityEntries") (EVar "run")) (EBinOp "::" (EVar "entry") (EVar "acc"))) (EVar "more")) (EVar "rest")) (EIf (EVar "otherwise") (EBinOp "++" (EApp (EApp (EVar "clauseArityErrors") (EVar "run")) (EApp (EVar "reverseL") (EVar "acc"))) (EApp (EApp (EApp (EApp (EVar "topArityEntries") (EVar "n")) (EListLit (EVar "entry"))) (EVar "more")) (EVar "rest"))) (EApp (EVar "__fallthrough__") (ELit LUnit)))))
 (DTypeSig false "siteOrBody" (TyFun (TyCon "Loc") (TyFun (TyCon "Expr") (TyApp (TyCon "Option") (TyCon "Loc")))))
 (DFunDef false "siteOrBody" ((PVar "site") (PVar "body")) (EIf (EBinOp "==" (EVar "site") (EVar "noDeclLoc")) (EApp (EVar "firstExprLoc") (EVar "body")) (EIf (EVar "otherwise") (EApp (EVar "Some") (EVar "site")) (EApp (EVar "__fallthrough__") (ELit LUnit)))))
-(DTypeSig false "topArityClause" (TyFun (TyCon "Decl") (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyTuple (TyCon "Int") (TyApp (TyCon "Option") (TyCon "Loc")))))))
-(DFunDef false "topArityClause" ((PCon "DAttrib" PWild (PVar "d"))) (EApp (EVar "topArityClause") (EVar "d")))
-(DFunDef false "topArityClause" ((PCon "DFunDef" PWild (PVar "n") (PVar "ps") (PVar "body") (PVar "site") PWild)) (EApp (EVar "Some") (ETuple (EVar "n") (ETuple (EApp (EVar "listLen") (EVar "ps")) (EApp (EApp (EVar "siteOrBody") (EVar "site")) (EVar "body"))))))
-(DFunDef false "topArityClause" (PWild) (EVar "None"))
+(DTypeSig false "topArityClauses" (TyFun (TyCon "Decl") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyTuple (TyCon "Int") (TyApp (TyCon "Option") (TyCon "Loc")))))))
+(DFunDef false "topArityClauses" ((PCon "DAttrib" PWild (PVar "d"))) (EApp (EVar "topArityClauses") (EVar "d")))
+(DFunDef false "topArityClauses" ((PCon "DFunDef" PWild (PVar "n") (PVar "ps") (PVar "body") (PVar "site") PWild)) (EListLit (ETuple (EVar "n") (ETuple (EApp (EVar "listLen") (EVar "ps")) (EApp (EApp (EVar "siteOrBody") (EVar "site")) (EVar "body"))))))
+(DFunDef false "topArityClauses" ((PCon "DLetGroup" PWild (PVar "binds"))) (EApp (EApp (EDictApp "flatMap") (EVar "letBindArityClauses")) (EVar "binds")))
+(DFunDef false "topArityClauses" (PWild) (EListLit))
+(DTypeSig false "letBindArityClauses" (TyFun (TyCon "LetBind") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyTuple (TyCon "Int") (TyApp (TyCon "Option") (TyCon "Loc")))))))
+(DFunDef false "letBindArityClauses" ((PCon "LetBind" (PVar "n") (PVar "clauses") (PVar "site") PWild)) (EApp (EApp (EMethodRef "map") (ELam ((PVar "c")) (EMatch (EVar "c") (arm (PCon "FunClause" (PVar "ps") (PVar "body")) () (ETuple (EVar "n") (ETuple (EApp (EVar "listLen") (EVar "ps")) (EApp (EApp (EVar "siteOrBody") (EVar "site")) (EVar "body")))))))) (EVar "clauses")))
 (DTypeSig false "declClauseArityErrors" (TyFun (TyCon "Decl") (TyApp (TyCon "List") (TyCon "ResError"))))
 (DFunDef false "declClauseArityErrors" ((PCon "DAttrib" PWild (PVar "d"))) (EApp (EVar "declClauseArityErrors") (EVar "d")))
 (DFunDef false "declClauseArityErrors" ((PRec "DImpl" ((rf "methods" None)) true)) (EApp (EVar "implArityErrors") (EVar "methods")))
@@ -9243,7 +9242,7 @@ addOriginsProvenance acc0 n base xs0 = go acc0 xs0
 (DFunDef false "stampDecl" (PWild (PAs "d" (POr (PCon "DTypeSig" PWild PWild PWild PWild) (PCon "DExtern" PWild) (PRec "DData" () false) (PCon "DUse" PWild PWild PWild) (PCon "DEffect" PWild PWild PWild PWild PWild PWild) (PRec "DTypeAlias" () false) (PRec "DNewtype" () false)))) (EVar "d"))
 (DTypeSig false "stampIfaceMethod" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Int")) (TyFun (TyCon "IfaceMethod") (TyCon "IfaceMethod"))))
 (DFunDef false "stampIfaceMethod" (PWild (PCon "IfaceMethod" (PVar "nm") (PVar "ty") (PCon "None") (PVar "mloc"))) (EApp (EApp (EApp (EApp (EVar "IfaceMethod") (EVar "nm")) (EVar "ty")) (EVar "None")) (EVar "mloc")))
-(DFunDef false "stampIfaceMethod" ((PVar "top") (PCon "IfaceMethod" (PVar "nm") (PVar "ty") (PCon "Some" (PCon "MethodDefault" (PVar "clauses"))) (PVar "mloc"))) (EApp (EApp (EApp (EApp (EVar "IfaceMethod") (EVar "nm")) (EVar "ty")) (EApp (EVar "Some") (EApp (EVar "MethodDefault") (EApp (EApp (EMethodRef "map") (ELam ((PVar "c")) (EMatch (EVar "c") (arm (PCon "FunClause" (PVar "pats") (PVar "body")) () (EApp (EApp (EVar "FunClause") (EVar "pats")) (EApp (EApp (EVar "stampExpr") (EApp (EApp (EVar "insertParams") (EVar "pats")) (EVar "top"))) (EVar "body"))))))) (EVar "clauses"))))) (EVar "mloc")))
+(DFunDef false "stampIfaceMethod" ((PVar "top") (PCon "IfaceMethod" (PVar "nm") (PVar "ty") (PCon "Some" (PCon "MethodDefault" (PVar "clauses"))) (PVar "mloc"))) (EApp (EApp (EApp (EApp (EVar "IfaceMethod") (EVar "nm")) (EVar "ty")) (EApp (EVar "Some") (EApp (EVar "MethodDefault") (EApp (EApp (EMethodRef "map") (EApp (EVar "stampClause") (EVar "top"))) (EVar "clauses"))))) (EVar "mloc")))
 (DTypeSig false "stampImplMethod" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Int")) (TyFun (TyCon "ImplMethod") (TyCon "ImplMethod"))))
 (DFunDef false "stampImplMethod" ((PVar "top") (PCon "ImplMethod" (PVar "nm") (PVar "pats") (PVar "body"))) (EApp (EApp (EApp (EVar "ImplMethod") (EVar "nm")) (EVar "pats")) (EApp (EApp (EVar "stampExpr") (EApp (EApp (EVar "insertParams") (EVar "pats")) (EVar "top"))) (EVar "body"))))
 (DTypeSig true "stampBindingIds" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyTuple (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Int"))))))
@@ -9399,7 +9398,7 @@ addOriginsProvenance acc0 n base xs0 = go acc0 xs0
 (DFunDef false "unqualDecl" (PWild (PAs "d" (POr (PCon "DTypeSig" PWild PWild PWild PWild) (PCon "DExtern" PWild) (PRec "DData" () false) (PCon "DUse" PWild PWild PWild) (PCon "DEffect" PWild PWild PWild PWild PWild PWild) (PRec "DTypeAlias" () false) (PRec "DNewtype" () false)))) (EVar "d"))
 (DTypeSig false "unqualIfaceMethod" (TyFun (TyCon "AliasCtx") (TyFun (TyCon "IfaceMethod") (TyCon "IfaceMethod"))))
 (DFunDef false "unqualIfaceMethod" (PWild (PCon "IfaceMethod" (PVar "nm") (PVar "ty") (PCon "None") (PVar "mloc"))) (EApp (EApp (EApp (EApp (EVar "IfaceMethod") (EVar "nm")) (EVar "ty")) (EVar "None")) (EVar "mloc")))
-(DFunDef false "unqualIfaceMethod" ((PVar "ctx") (PCon "IfaceMethod" (PVar "nm") (PVar "ty") (PCon "Some" (PCon "MethodDefault" (PVar "clauses"))) (PVar "mloc"))) (EApp (EApp (EApp (EApp (EVar "IfaceMethod") (EVar "nm")) (EVar "ty")) (EApp (EVar "Some") (EApp (EVar "MethodDefault") (EApp (EApp (EMethodRef "map") (ELam ((PVar "c")) (EMatch (EVar "c") (arm (PCon "FunClause" (PVar "pats") (PVar "body")) () (EApp (EApp (EVar "FunClause") (EApp (EApp (EMethodRef "map") (EApp (EVar "unqualPat") (EVar "ctx"))) (EVar "pats"))) (EApp (EApp (EVar "unqualExpr") (EVar "ctx")) (EVar "body"))))))) (EVar "clauses"))))) (EVar "mloc")))
+(DFunDef false "unqualIfaceMethod" ((PVar "ctx") (PCon "IfaceMethod" (PVar "nm") (PVar "ty") (PCon "Some" (PCon "MethodDefault" (PVar "clauses"))) (PVar "mloc"))) (EApp (EApp (EApp (EApp (EVar "IfaceMethod") (EVar "nm")) (EVar "ty")) (EApp (EVar "Some") (EApp (EVar "MethodDefault") (EApp (EApp (EMethodRef "map") (EApp (EVar "unqualClause") (EVar "ctx"))) (EVar "clauses"))))) (EVar "mloc")))
 (DTypeSig false "unqualImplMethod" (TyFun (TyCon "AliasCtx") (TyFun (TyCon "ImplMethod") (TyCon "ImplMethod"))))
 (DFunDef false "unqualImplMethod" ((PVar "ctx") (PCon "ImplMethod" (PVar "nm") (PVar "pats") (PVar "body"))) (EApp (EApp (EApp (EVar "ImplMethod") (EVar "nm")) (EApp (EApp (EMethodRef "map") (EApp (EVar "unqualPat") (EVar "ctx"))) (EVar "pats"))) (EApp (EApp (EVar "unqualExpr") (EVar "ctx")) (EVar "body"))))
 (DTypeSig false "unqualPat" (TyFun (TyCon "AliasCtx") (TyFun (TyCon "Pat") (TyCon "Pat"))))
