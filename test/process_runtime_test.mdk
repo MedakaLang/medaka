@@ -30,7 +30,16 @@ runWithTimeout seconds cmd args marker =
       if code == 0 && contains marker out then
         pass
       else
-        fail "\{cmd} exited \{intToString code}: \{out}\{err}"
+        fail "\{cmd} exited \{intToString code}\{alarmNote code}: \{out}\{err}"
+
+-- Exit 142 is SIGALRM: the fixture's own handler prints its message first, so
+-- a 142 without it came from the harness bound on `boundedVerbSeconds`.
+alarmNote : Int -> String
+alarmNote code =
+  if code == 142 then
+    " (SIGALRM; harness bound unless the fixture printed 'fixture alarm')"
+  else
+    ""
 
 fixture : String ->
   String ->
@@ -57,7 +66,7 @@ fixture dir name modes =
     Err e => fail "could not compile \{name}: \{e}"
     Ok (code, _, err) =>
       if code /= 0 then
-        fail "compiling \{name} failed: \{err}"
+        fail "compiling \{name} failed\{alarmNote code}: \{err}"
       else
         expectAll
           (map
