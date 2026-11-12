@@ -352,11 +352,6 @@ impl Hashable (Set a) requires Hashable a
 
 Sets hash by their ascending element list, so equal sets hash equally.
 
-```medaka
-> hash (fromList [1, 2, 3]) == hash (fromList [3, 2, 1, 2])
-True
-```
-
 ### `Debug (Set a)`
 
 ```

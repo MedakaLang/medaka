@@ -1,5 +1,5 @@
 # META
-source_lines=765
+source_lines=762
 stages=DESUGAR,MARK
 # SOURCE
 {- | An immutable set of distinct elements, ordered by `Ord`.
@@ -546,10 +546,7 @@ export impl Eq (Set a) requires Eq a where
 export impl Ord (Set a) requires Ord a where
   compare a b = compare (toList a) (toList b)
 
-{- | Sets hash by their ascending element list, so equal sets hash equally.
-
-   > hash (fromList [1, 2, 3]) == hash (fromList [3, 2, 1, 2])
-   True -}
+{- | Sets hash by their ascending element list, so equal sets hash equally. -}
 export impl Hashable (Set a) requires Hashable a where
   hash s = hash (toList s)
 

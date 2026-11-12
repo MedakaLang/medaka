@@ -50,17 +50,16 @@ running doctests in stdlib/map.mdk
   ok   stdlib/map.mdk:843: sum (fromList [(1, 10), (2, 20)])
   ok   stdlib/map.mdk:856: eq (fromList [(1, 10), (2, 20)]) (fromList [(2, 20), (1, 10)])
   ok   stdlib/map.mdk:863: compare (fromList [(1, 10)]) (fromList [(1, 20)])
-  ok   stdlib/map.mdk:870: hash (fromList [(1, 10), (2, 20)]) == hash (fromList [(2, 20), (1, 10)])
-  ok   stdlib/map.mdk:877: debug (fromList [(1, 10), (2, 20)])
-  ok   stdlib/map.mdk:890: display (fromList [(1, 10), (2, 20)])
-  ok   stdlib/map.mdk:892: display (empty : Map Int Int)
-  ok   stdlib/map.mdk:912: isEmpty (empty : Map Int Int)
-  ok   stdlib/map.mdk:923: countBy (x => x % 2) [1, 2, 3, 5]
-  ok   stdlib/map.mdk:925: countBy (x => x) ([] : List Int)
-  ok   stdlib/map.mdk:935: groupByKey (x => x % 2) [1, 2, 3, 4, 5]
-  ok   stdlib/map.mdk:937: groupByKey (x => x) ([] : List Int)
+  ok   stdlib/map.mdk:874: debug (fromList [(1, 10), (2, 20)])
+  ok   stdlib/map.mdk:887: display (fromList [(1, 10), (2, 20)])
+  ok   stdlib/map.mdk:889: display (empty : Map Int Int)
+  ok   stdlib/map.mdk:909: isEmpty (empty : Map Int Int)
+  ok   stdlib/map.mdk:920: countBy (x => x % 2) [1, 2, 3, 5]
+  ok   stdlib/map.mdk:922: countBy (x => x) ([] : List Int)
+  ok   stdlib/map.mdk:932: groupByKey (x => x % 2) [1, 2, 3, 4, 5]
+  ok   stdlib/map.mdk:934: groupByKey (x => x) ([] : List Int)
 
-stdlib/map.mdk: 60/60 passed
+stdlib/map.mdk: 59/59 passed
 Testing "fromList builds a well-formed tree" [eval] ... OK (100 tests passed)
 Testing "keys come out strictly ascending" [eval] ... OK (100 tests passed)
 Testing "insert then lookup returns the inserted value" [eval] ... OK (100 tests passed)

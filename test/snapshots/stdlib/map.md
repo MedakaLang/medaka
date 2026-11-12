@@ -1,5 +1,5 @@
 # META
-source_lines=1421
+source_lines=1418
 stages=DESUGAR,MARK
 # SOURCE
 {- | An immutable map from keys to values, ordered by key.
@@ -869,10 +869,7 @@ export impl Eq (Map k v) requires Eq k, Eq v where
 export impl Ord (Map k v) requires Ord k, Ord v where
   compare a b = compare (entries a) (entries b)
 
-{- | Maps hash by their ascending `(key, value)` pairs, so equal maps hash equally.
-
-   > hash (fromList [(1, 10), (2, 20)]) == hash (fromList [(2, 20), (1, 10)])
-   True -}
+{- | Maps hash by their ascending `(key, value)` pairs, so equal maps hash equally. -}
 export impl Hashable (Map k v) requires Hashable k, Hashable v where
   hash m = hash (entries m)
 

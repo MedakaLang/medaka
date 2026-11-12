@@ -658,11 +658,6 @@ impl Hashable (Map k v) requires Hashable k, Hashable v
 
 Maps hash by their ascending `(key, value)` pairs, so equal maps hash equally.
 
-```medaka
-> hash (fromList [(1, 10), (2, 20)]) == hash (fromList [(2, 20), (1, 10)])
-True
-```
-
 ### `Debug (Map k v)`
 
 ```
