@@ -9,10 +9,19 @@ long long mdk_process_submit(long long program, long long argv, long long cwd,
 long long mdk_process_start(long long program, long long argv, long long cwd,
                             long long env, long long in_mode, long long out_mode,
                             long long err_mode);
+/* group is a boxed Int: 1 launches as before, 3 makes the child an owned process group. */
+long long mdk_process_submit_group(long long program, long long argv, long long cwd,
+                                  long long env, long long in_mode, long long out_mode,
+                                  long long err_mode, long long group);
+long long mdk_process_start_group(long long program, long long argv, long long cwd,
+                                 long long env, long long in_mode, long long out_mode,
+                                 long long err_mode, long long group);
 long long mdk_process_retry_start(long long ticket);
 long long mdk_process_check_start(long long ticket);
 long long mdk_process_abort_start(long long ticket);
 long long mdk_process_poll_exit(long long process);
+/* which is a boxed Int: 0 sends SIGTERM, 1 SIGKILL. */
+long long mdk_process_signal(long long process, long long which);
 long long mdk_process_close_stdin(long long process);
 long long mdk_process_dispose(long long process);
 
