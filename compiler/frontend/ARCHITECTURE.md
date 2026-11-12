@@ -131,6 +131,7 @@ UTF-16 projection stays with SourceIndex.
 - **A2** — `ast.mdk` carries no mutable field in the destination; today the typechecker writes dispatch routes into `Ref` cells that `ast.mdk` declares, which Phase 1 of the playbook removes.
 - **A9** — the import closure of `frontend/ast.mdk` is a committed golden; adding an import to it fails the check.
 - **A8** — a new frontend subsystem is a new module, as `parse_cache` and `desugar_cache` were.
+- **A11** — frontend mints every identity. Desugar mints a `BinderId` for each local binder; resolve mints the `Ident` of each declaration and is the one stage that turns a spelling into an identity, through `name_scope` (the ladder) over `visibility` (export surfaces). Today resolve returns errors only, `name_scope` answers values and methods for callers that ask, and the stamps that do exist (`stampTopScope`, `stampGraphTyOrigins`) are called from `types/`.
 
 ## Boundaries and checks
 - `parse_locate` is the single owner of token offset and EOF location rules. The
