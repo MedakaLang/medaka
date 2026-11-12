@@ -1,5 +1,5 @@
 # META
-source_lines=1592
+source_lines=1591
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_diag_text: the context-free message text of the typechecker: every message, help and fix
@@ -849,13 +849,15 @@ overAppliedMsg : String -> Int -> Int -> String
 overAppliedMsg name takes applied =
   "`\{name}` takes \{argumentCount takes} but is applied to \{intToString applied}"
 
+-- The callee as a message names it: backticked when known, else a generic phrase.
+calleeLabel : Option String -> String
+calleeLabel (Some n) = "`\{n}`"
+calleeLabel None = "this function"
+
 export
 containerArgMsg : Option String -> String -> String
 containerArgMsg fn argTy =
-  let who = match fn
-    Some n => "`\{n}`"
-    None => "this function"
-  "\{who} expects a container such as `List` here but got `\{argTy}`; \{containerArgHint argTy}"
+  "\{calleeLabel fn} expects a container such as `List` here but got `\{argTy}`; \{containerArgHint argTy}"
 
 -- Actionable-fix hint appended to `containerArgMsg`.  Special-cases `String`
 -- (the most common scalar handed to `map`): a String's characters are reachable
@@ -896,10 +898,7 @@ doBindArgHint argTy = "bind a plain `\{argTy}` with `let` instead of `<-`"
 export
 thenableArgMsg : Option String -> String -> String
 thenableArgMsg fn argTy =
-  let who = match fn
-    Some n => "`\{n}`"
-    None => "this function"
-  "\{who} needs a `Thenable` value here, such as an action, `Option` or `Result`, but got `\{argTy}`; \{thenableArgHint argTy}"
+  "\{calleeLabel fn} needs a `Thenable` value here, such as an action, `Option` or `Result`, but got `\{argTy}`; \{thenableArgHint argTy}"
 
 export
 thenableArgHint : String -> String
@@ -1837,8 +1836,11 @@ unimportedImplMsg mid name foreign path =
 (DFunDef false "notAFunctionHint" ((PCon "None")) (ELit (LString "this is a value, not a function; remove the argument")))
 (DTypeSig true "overAppliedMsg" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "String")))))
 (DFunDef false "overAppliedMsg" ((PVar "name") (PVar "takes") (PVar "applied")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "` takes "))) (EApp (EVar "$core.display") (EApp (EVar "argumentCount") (EVar "takes")))) (ELit (LString " but is applied to "))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "applied")))) (ELit (LString ""))))
+(DTypeSig false "calleeLabel" (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyCon "String")))
+(DFunDef false "calleeLabel" ((PCon "Some" (PVar "n"))) (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "`"))))
+(DFunDef false "calleeLabel" ((PCon "None")) (ELit (LString "this function")))
 (DTypeSig true "containerArgMsg" (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyCon "String") (TyCon "String"))))
-(DFunDef false "containerArgMsg" ((PVar "fn") (PVar "argTy")) (EBlock (DoLet false false (PVar "who") (EMatch (EVar "fn") (arm (PCon "Some" (PVar "n")) () (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "`")))) (arm (PCon "None") () (ELit (LString "this function"))))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "who"))) (ELit (LString " expects a container such as `List` here but got `"))) (EApp (EVar "$core.display") (EVar "argTy"))) (ELit (LString "`; "))) (EApp (EVar "$core.display") (EApp (EVar "containerArgHint") (EVar "argTy")))) (ELit (LString ""))))))
+(DFunDef false "containerArgMsg" ((PVar "fn") (PVar "argTy")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "calleeLabel") (EVar "fn")))) (ELit (LString " expects a container such as `List` here but got `"))) (EApp (EVar "$core.display") (EVar "argTy"))) (ELit (LString "`; "))) (EApp (EVar "$core.display") (EApp (EVar "containerArgHint") (EVar "argTy")))) (ELit (LString ""))))
 (DTypeSig true "containerArgHint" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "containerArgHint" ((PLit (LString "String"))) (ELit (LString "to work over the string's characters, convert it with `string.toChars` first")))
 (DFunDef false "containerArgHint" ((PVar "argTy")) (EBinOp "++" (EBinOp "++" (ELit (LString "convert the `")) (EApp (EVar "$core.display") (EVar "argTy"))) (ELit (LString "` to a `List` first"))))
@@ -1847,7 +1849,7 @@ unimportedImplMsg mid name foreign path =
 (DTypeSig true "doBindArgHint" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "doBindArgHint" ((PVar "argTy")) (EBinOp "++" (EBinOp "++" (ELit (LString "bind a plain `")) (EApp (EVar "$core.display") (EVar "argTy"))) (ELit (LString "` with `let` instead of `<-`"))))
 (DTypeSig true "thenableArgMsg" (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyCon "String") (TyCon "String"))))
-(DFunDef false "thenableArgMsg" ((PVar "fn") (PVar "argTy")) (EBlock (DoLet false false (PVar "who") (EMatch (EVar "fn") (arm (PCon "Some" (PVar "n")) () (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "`")))) (arm (PCon "None") () (ELit (LString "this function"))))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "who"))) (ELit (LString " needs a `Thenable` value here, such as an action, `Option` or `Result`, but got `"))) (EApp (EVar "$core.display") (EVar "argTy"))) (ELit (LString "`; "))) (EApp (EVar "$core.display") (EApp (EVar "thenableArgHint") (EVar "argTy")))) (ELit (LString ""))))))
+(DFunDef false "thenableArgMsg" ((PVar "fn") (PVar "argTy")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "calleeLabel") (EVar "fn")))) (ELit (LString " needs a `Thenable` value here, such as an action, `Option` or `Result`, but got `"))) (EApp (EVar "$core.display") (EVar "argTy"))) (ELit (LString "`; "))) (EApp (EVar "$core.display") (EApp (EVar "thenableArgHint") (EVar "argTy")))) (ELit (LString ""))))
 (DTypeSig true "thenableArgHint" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "thenableArgHint" ((PVar "argTy")) (EBinOp "++" (EBinOp "++" (ELit (LString "pass a `Thenable` value (for example `Some x` or `Ok x`) instead of the plain `")) (EApp (EVar "$core.display") (EVar "argTy"))) (ELit (LString "`"))))
 (DTypeSig false "renderCallArg" (TyFun (TyCon "Expr") (TyApp (TyCon "Option") (TyCon "String"))))
@@ -2323,8 +2325,11 @@ unimportedImplMsg mid name foreign path =
 (DFunDef false "notAFunctionHint" ((PCon "None")) (ELit (LString "this is a value, not a function; remove the argument")))
 (DTypeSig true "overAppliedMsg" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "String")))))
 (DFunDef false "overAppliedMsg" ((PVar "name") (PVar "takes") (PVar "applied")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "` takes "))) (EApp (EVar "$core.display") (EApp (EVar "argumentCount") (EVar "takes")))) (ELit (LString " but is applied to "))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "applied")))) (ELit (LString ""))))
+(DTypeSig false "calleeLabel" (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyCon "String")))
+(DFunDef false "calleeLabel" ((PCon "Some" (PVar "n"))) (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "`"))))
+(DFunDef false "calleeLabel" ((PCon "None")) (ELit (LString "this function")))
 (DTypeSig true "containerArgMsg" (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyCon "String") (TyCon "String"))))
-(DFunDef false "containerArgMsg" ((PVar "fn") (PVar "argTy")) (EBlock (DoLet false false (PVar "who") (EMatch (EVar "fn") (arm (PCon "Some" (PVar "n")) () (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "`")))) (arm (PCon "None") () (ELit (LString "this function"))))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "who"))) (ELit (LString " expects a container such as `List` here but got `"))) (EApp (EVar "$core.display") (EVar "argTy"))) (ELit (LString "`; "))) (EApp (EVar "$core.display") (EApp (EVar "containerArgHint") (EVar "argTy")))) (ELit (LString ""))))))
+(DFunDef false "containerArgMsg" ((PVar "fn") (PVar "argTy")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "calleeLabel") (EVar "fn")))) (ELit (LString " expects a container such as `List` here but got `"))) (EApp (EVar "$core.display") (EVar "argTy"))) (ELit (LString "`; "))) (EApp (EVar "$core.display") (EApp (EVar "containerArgHint") (EVar "argTy")))) (ELit (LString ""))))
 (DTypeSig true "containerArgHint" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "containerArgHint" ((PLit (LString "String"))) (ELit (LString "to work over the string's characters, convert it with `string.toChars` first")))
 (DFunDef false "containerArgHint" ((PVar "argTy")) (EBinOp "++" (EBinOp "++" (ELit (LString "convert the `")) (EApp (EVar "$core.display") (EVar "argTy"))) (ELit (LString "` to a `List` first"))))
@@ -2333,7 +2338,7 @@ unimportedImplMsg mid name foreign path =
 (DTypeSig true "doBindArgHint" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "doBindArgHint" ((PVar "argTy")) (EBinOp "++" (EBinOp "++" (ELit (LString "bind a plain `")) (EApp (EVar "$core.display") (EVar "argTy"))) (ELit (LString "` with `let` instead of `<-`"))))
 (DTypeSig true "thenableArgMsg" (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyCon "String") (TyCon "String"))))
-(DFunDef false "thenableArgMsg" ((PVar "fn") (PVar "argTy")) (EBlock (DoLet false false (PVar "who") (EMatch (EVar "fn") (arm (PCon "Some" (PVar "n")) () (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "`")))) (arm (PCon "None") () (ELit (LString "this function"))))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "who"))) (ELit (LString " needs a `Thenable` value here, such as an action, `Option` or `Result`, but got `"))) (EApp (EVar "$core.display") (EVar "argTy"))) (ELit (LString "`; "))) (EApp (EVar "$core.display") (EApp (EVar "thenableArgHint") (EVar "argTy")))) (ELit (LString ""))))))
+(DFunDef false "thenableArgMsg" ((PVar "fn") (PVar "argTy")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "calleeLabel") (EVar "fn")))) (ELit (LString " needs a `Thenable` value here, such as an action, `Option` or `Result`, but got `"))) (EApp (EVar "$core.display") (EVar "argTy"))) (ELit (LString "`; "))) (EApp (EVar "$core.display") (EApp (EVar "thenableArgHint") (EVar "argTy")))) (ELit (LString ""))))
 (DTypeSig true "thenableArgHint" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "thenableArgHint" ((PVar "argTy")) (EBinOp "++" (EBinOp "++" (ELit (LString "pass a `Thenable` value (for example `Some x` or `Ok x`) instead of the plain `")) (EApp (EVar "$core.display") (EVar "argTy"))) (ELit (LString "`"))))
 (DTypeSig false "renderCallArg" (TyFun (TyCon "Expr") (TyApp (TyCon "Option") (TyCon "String"))))

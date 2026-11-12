@@ -1,5 +1,5 @@
 # META
-source_lines=4653
+source_lines=4652
 stages=DESUGAR,MARK
 # SOURCE
 import tools.run_args.{
@@ -792,8 +792,8 @@ checkHelpText = stringConcat [
 -- accident instead.  (The flag check runs before any strip, so the
 -- rejection wins.)
 -- `withStrictDash`: `check`'s file positional is what an undeclared `-foo`
--- would otherwise fall into (AS-FILENAME), so an undeclared single-dash token
--- is C2-rejected like `--foo`.
+-- would otherwise fall into, so an undeclared single-dash token is rejected as
+-- an unknown flag, like `--foo`.
 checkArgSpec : ArgSpec
 checkArgSpec =
   withStrictDash
@@ -2350,7 +2350,7 @@ runNewCmd args = match filterList (startsWith "-") args
 -- name of every flag in declaration order), so it reproduces the old
 -- `buildBoolFlags ++ buildValueFlags` rendering exactly.
 -- `withStrictDash`: an undeclared `-x` would otherwise fall through as the input
--- file (AS-FILENAME); it is C2-rejected like `--x`.
+-- file; it is rejected as an unknown flag, like `--x`.
 buildArgSpec : ArgSpec
 buildArgSpec =
   withStrictDash
@@ -3390,7 +3390,7 @@ docHelpText = stringConcat [
 ]
 
 -- `withStrictDash`: an undeclared `-x` would otherwise fall through as the target
--- file (AS-FILENAME); it is C2-rejected.
+-- file; it is rejected as an unknown flag.
 docArgSpec : ArgSpec
 docArgSpec =
   withStrictDash
@@ -3569,11 +3569,10 @@ checkPolicyHelpText = stringConcat [
 
 -- `--allow`/`--fn` take values; only the space form would be read, so
 -- `--allow=IO` would fall through as the FIRST POSITIONAL and become the
--- filename (AS-FILENAME, C1's §1 opening transcript).  Both spellings now
--- reach the same key, and the `PolicyArgs` triple is built HERE from the
--- parse rather than by re-scanning raw argv.
+-- filename.  Both spellings reach the same key, and the `PolicyArgs` triple is
+-- built HERE from the parse rather than by re-scanning raw argv.
 -- `withStrictDash`: an undeclared `-x` would otherwise fall through as the target
--- file (AS-FILENAME); it is C2-rejected like `--x`.
+-- file; it is rejected as an unknown flag, like `--x`.
 policyArgSpec : ArgSpec
 policyArgSpec =
   withStrictDash
@@ -3749,9 +3748,9 @@ manifestHelpText = stringConcat [
   "value; a Unit/top param becomes `true`).\n",
 ]
 
--- Same C1 fix as check-policy: `--fn=main` would otherwise become the filename.
+-- As in check-policy, `--fn=main` would otherwise become the filename.
 -- `withStrictDash`: an undeclared `-x` would otherwise fall through as the target
--- file (AS-FILENAME); it is C2-rejected like `--x`.
+-- file; it is rejected as an unknown flag, like `--x`.
 manifestArgSpec : ArgSpec
 manifestArgSpec =
   withStrictDash
@@ -3814,7 +3813,7 @@ runManifestArgs (ManifestArgs (Some target) fn) =
 -- Declaration order is the roster order, reproducing the old
 -- `lintBoolFlags ++ lintValueFlags` rendering.
 -- `withStrictDash`: an undeclared `-x` would otherwise fall through as a target
--- path ("these targets do not exist"); it is C2-rejected.
+-- path ("these targets do not exist"); it is rejected as an unknown flag.
 lintArgSpec : ArgSpec
 lintArgSpec =
   withStrictDash
@@ -4392,7 +4391,7 @@ snapshotHelpText = stringConcat [
 -- roster — omitting it would make the crash-resume mechanism reject itself)
 -- but it is not for direct use.
 -- `withStrictDash`: an undeclared `-x` would otherwise fall through as a target
--- path ("these targets do not exist"); it is C2-rejected.
+-- path ("these targets do not exist"); it is rejected as an unknown flag.
 snapshotArgSpec : ArgSpec
 snapshotArgSpec =
   withStrictDash
