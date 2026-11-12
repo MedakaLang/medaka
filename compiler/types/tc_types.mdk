@@ -39,6 +39,7 @@ import support.ordmap.{
   OrdMap,
   omDelete,
   omEmpty,
+  omFromNames,
   omFromPairs,
   omHasKey,
   omInsert,
@@ -1108,16 +1109,15 @@ predicateSlotsWithoutArgs slots =
 export
 predicateSlotRowWithoutArgs : (a, List PredicateSlot) -> (a, List PredicateSlot)
 predicateSlotRowWithoutArgs entry =
-  if slotsCarryArgs (snd entry) then
+  if any slotCarriesArgs (snd entry) then
     (fst entry, predicateSlotsWithoutArgs (snd entry))
   else
     entry
 
-slotsCarryArgs : List PredicateSlot -> Bool
-slotsCarryArgs [] = False
-slotsCarryArgs (s :: rest) = match s.psArgs
+slotCarriesArgs : PredicateSlot -> Bool
+slotCarriesArgs s = match s.psArgs
   PSArgsKnown _ => True
-  PSArgsUnknown => slotsCarryArgs rest
+  PSArgsUnknown => False
 
 -- The bare cross-module function-slot table (`CrossRun.crossModuleFunPredicateSlotsRef`):
 -- its rows, newest first and stripped of their vectors, which a module's seed and an
@@ -1164,24 +1164,33 @@ funSlotTablePrepend front t =
     fstRows = rows ++ t.fstRows,
     fstFirst = omFromPairs (reverseL rows) t.fstFirst,
     fstFresh = length rows + t.fstFresh,
-    fstUnsettled = omFromPairs (map (r => (fst r, ())) rows) t.fstUnsettled,
+    fstUnsettled = omFromNames (map fst rows) t.fstUnsettled,
   }
 
--- [t] after one module's pass.  [rows] is the table's new row list, stripped, whose
--- leading [fresh] rows are the module's own; [written] is the first row, stripped, of
--- each name the pass deduped (its own rows' names, [ownNames], and the unsettled names
--- it did not mask); [kept] is the names whose rows it put back as they were.  Every
--- other name keeps its first row.  A row the dedup ran on and the strip settled is
--- settled, so what stays unsettled is the module's own rows and the unsettled rows kept.
+-- What one module's pass leaves for the table.  [mprRows] is the table's new row list,
+-- stripped, whose leading [mprFresh] rows are the module's own; [mprWritten] is the
+-- first row, stripped, of each name the pass deduped (its own rows' names,
+-- [mprOwnNames], and the unsettled names it did not mask); [mprKept] is the names
+-- whose rows it put back as they were.
+public export data ModulePassRows = ModulePassRows {
+  mprRows : List (String, List PredicateSlot),
+  mprFresh : Int,
+  mprWritten : OrdMap (List PredicateSlot),
+  mprOwnNames : OrdMap (List PredicateSlot),
+  mprKept : OrdMap Unit,
+}
+
+-- [t] after one module's pass.  Every name the pass did not write keeps its first row.
+-- A row the dedup ran on and the strip settled is settled, so what stays unsettled is
+-- the module's own rows and the unsettled rows kept.
 export
-funSlotTableAfterModule : List (String, List PredicateSlot) ->
-  Int ->
-  OrdMap (List PredicateSlot) ->
-  OrdMap (List PredicateSlot) ->
-  OrdMap Unit ->
-  FunSlotTable ->
-  FunSlotTable
-funSlotTableAfterModule rows fresh written ownNames kept t =
+funSlotTableAfterModule : ModulePassRows -> FunSlotTable -> FunSlotTable
+funSlotTableAfterModule pass t =
+  let rows = pass.mprRows
+  let fresh = pass.mprFresh
+  let written = pass.mprWritten
+  let ownNames = pass.mprOwnNames
+  let kept = pass.mprKept
   let stillKept =
     fold
       (acc k => if omHasKey k kept then omInsert k () acc else acc)
@@ -1189,11 +1198,10 @@ funSlotTableAfterModule rows fresh written ownNames kept t =
       (omKeys t.fstUnsettled)
   FunSlotTable {
     fstRows = rows,
-    fstFirst =
-      fold (acc e => omInsert (fst e) (snd e) acc) t.fstFirst (entries written),
+    fstFirst = omFromPairs (entries written) t.fstFirst,
     fstFresh = fresh,
     fstKept = stillKept,
-    fstUnsettled = fold (acc k => omInsert k () acc) stillKept (omKeys ownNames),
+    fstUnsettled = omFromNames (omKeys ownNames) stillKept,
   }
 
 export
@@ -1230,14 +1238,19 @@ export data PredicateSlotIndex = PredicateSlotIndex {
 export
 predicateSlotIndexOf : List (String, List PredicateSlot) -> PredicateSlotIndex
 predicateSlotIndexOf rows =
-  snd (predicateSlotSeed rows omEmpty funSlotTableEmpty)
+  (predicateSlotSeed rows omEmpty funSlotTableEmpty).pssIndex
 
 -- The list [own] in front of [base]'s rows whose names [masked] lacks, and its index.
+public export data PredicateSlotSeed = PredicateSlotSeed {
+  pssRows : List (String, List PredicateSlot),
+  pssIndex : PredicateSlotIndex,
+}
+
 export
 predicateSlotSeed : List (String, List PredicateSlot) ->
   OrdMap Unit ->
   FunSlotTable ->
-  (List (String, List PredicateSlot), PredicateSlotIndex)
+  PredicateSlotSeed
 predicateSlotSeed own masked base =
   let (rows, fresh) =
     if any (n => omHasKey n base.fstFirst) (omKeys masked) then
@@ -1252,7 +1265,7 @@ predicateSlotSeed own masked base =
     psxBase = base,
     psxBaseFresh = fresh,
   }
-  (own ++ rows, index)
+  PredicateSlotSeed { pssRows = own ++ rows, pssIndex = index }
 
 -- [rows] without those named in [masked], with how many of its first [fresh] remain.
 unmaskedRows : OrdMap Unit ->
@@ -1267,14 +1280,11 @@ export
 predicateSlotIndexLookup : String ->
   PredicateSlotIndex ->
   Option (List PredicateSlot)
-predicateSlotIndexLookup k x = match omLookup k x.psxOwn
-  Some slots => Some slots
-  None =>
-    if omHasKey k x.psxMasked then
-      None
-    else match omLookup k x.psxPulled
-      Some slots => Some slots
-      None => omLookup k x.psxBase.fstFirst
+predicateSlotIndexLookup k x = orElseWith (omLookup k x.psxOwn) (_ =>
+  if omHasKey k x.psxMasked then
+    None
+  else
+    orElseWith (omLookup k x.psxPulled) (_ => omLookup k x.psxBase.fstFirst))
 
 -- [x] with a row for [k] in front of every other.
 export
@@ -1328,8 +1338,7 @@ predicateSlotIndexOwn x = x.psxOwn
 -- The first row of each name the dedup ran on: the own rows, then the pulled ones.
 export
 predicateSlotIndexDeduped : PredicateSlotIndex -> OrdMap (List PredicateSlot)
-predicateSlotIndexDeduped x =
-  fold (acc e => omInsert (fst e) (snd e) acc) x.psxPulled (entries x.psxOwn)
+predicateSlotIndexDeduped x = omFromPairs (entries x.psxOwn) x.psxPulled
 
 -- One method-level predicate and the stable positions of every quantified variable
 -- it mentions.  The positions, unlike allocation-local tyvar ids, survive the

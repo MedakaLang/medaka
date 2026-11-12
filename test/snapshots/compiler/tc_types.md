@@ -1,5 +1,5 @@
 # META
-source_lines=3712
+source_lines=3721
 stages=DESUGAR,MARK
 # SOURCE
 -- Typechecker data declarations and state records: every `data` and `type`
@@ -43,6 +43,7 @@ import support.ordmap.{
   OrdMap,
   omDelete,
   omEmpty,
+  omFromNames,
   omFromPairs,
   omHasKey,
   omInsert,
@@ -1112,16 +1113,15 @@ predicateSlotsWithoutArgs slots =
 export
 predicateSlotRowWithoutArgs : (a, List PredicateSlot) -> (a, List PredicateSlot)
 predicateSlotRowWithoutArgs entry =
-  if slotsCarryArgs (snd entry) then
+  if any slotCarriesArgs (snd entry) then
     (fst entry, predicateSlotsWithoutArgs (snd entry))
   else
     entry
 
-slotsCarryArgs : List PredicateSlot -> Bool
-slotsCarryArgs [] = False
-slotsCarryArgs (s :: rest) = match s.psArgs
+slotCarriesArgs : PredicateSlot -> Bool
+slotCarriesArgs s = match s.psArgs
   PSArgsKnown _ => True
-  PSArgsUnknown => slotsCarryArgs rest
+  PSArgsUnknown => False
 
 -- The bare cross-module function-slot table (`CrossRun.crossModuleFunPredicateSlotsRef`):
 -- its rows, newest first and stripped of their vectors, which a module's seed and an
@@ -1168,24 +1168,33 @@ funSlotTablePrepend front t =
     fstRows = rows ++ t.fstRows,
     fstFirst = omFromPairs (reverseL rows) t.fstFirst,
     fstFresh = length rows + t.fstFresh,
-    fstUnsettled = omFromPairs (map (r => (fst r, ())) rows) t.fstUnsettled,
+    fstUnsettled = omFromNames (map fst rows) t.fstUnsettled,
   }
 
--- [t] after one module's pass.  [rows] is the table's new row list, stripped, whose
--- leading [fresh] rows are the module's own; [written] is the first row, stripped, of
--- each name the pass deduped (its own rows' names, [ownNames], and the unsettled names
--- it did not mask); [kept] is the names whose rows it put back as they were.  Every
--- other name keeps its first row.  A row the dedup ran on and the strip settled is
--- settled, so what stays unsettled is the module's own rows and the unsettled rows kept.
+-- What one module's pass leaves for the table.  [mprRows] is the table's new row list,
+-- stripped, whose leading [mprFresh] rows are the module's own; [mprWritten] is the
+-- first row, stripped, of each name the pass deduped (its own rows' names,
+-- [mprOwnNames], and the unsettled names it did not mask); [mprKept] is the names
+-- whose rows it put back as they were.
+public export data ModulePassRows = ModulePassRows {
+  mprRows : List (String, List PredicateSlot),
+  mprFresh : Int,
+  mprWritten : OrdMap (List PredicateSlot),
+  mprOwnNames : OrdMap (List PredicateSlot),
+  mprKept : OrdMap Unit,
+}
+
+-- [t] after one module's pass.  Every name the pass did not write keeps its first row.
+-- A row the dedup ran on and the strip settled is settled, so what stays unsettled is
+-- the module's own rows and the unsettled rows kept.
 export
-funSlotTableAfterModule : List (String, List PredicateSlot) ->
-  Int ->
-  OrdMap (List PredicateSlot) ->
-  OrdMap (List PredicateSlot) ->
-  OrdMap Unit ->
-  FunSlotTable ->
-  FunSlotTable
-funSlotTableAfterModule rows fresh written ownNames kept t =
+funSlotTableAfterModule : ModulePassRows -> FunSlotTable -> FunSlotTable
+funSlotTableAfterModule pass t =
+  let rows = pass.mprRows
+  let fresh = pass.mprFresh
+  let written = pass.mprWritten
+  let ownNames = pass.mprOwnNames
+  let kept = pass.mprKept
   let stillKept =
     fold
       (acc k => if omHasKey k kept then omInsert k () acc else acc)
@@ -1193,11 +1202,10 @@ funSlotTableAfterModule rows fresh written ownNames kept t =
       (omKeys t.fstUnsettled)
   FunSlotTable {
     fstRows = rows,
-    fstFirst =
-      fold (acc e => omInsert (fst e) (snd e) acc) t.fstFirst (entries written),
+    fstFirst = omFromPairs (entries written) t.fstFirst,
     fstFresh = fresh,
     fstKept = stillKept,
-    fstUnsettled = fold (acc k => omInsert k () acc) stillKept (omKeys ownNames),
+    fstUnsettled = omFromNames (omKeys ownNames) stillKept,
   }
 
 export
@@ -1234,14 +1242,19 @@ export data PredicateSlotIndex = PredicateSlotIndex {
 export
 predicateSlotIndexOf : List (String, List PredicateSlot) -> PredicateSlotIndex
 predicateSlotIndexOf rows =
-  snd (predicateSlotSeed rows omEmpty funSlotTableEmpty)
+  (predicateSlotSeed rows omEmpty funSlotTableEmpty).pssIndex
 
 -- The list [own] in front of [base]'s rows whose names [masked] lacks, and its index.
+public export data PredicateSlotSeed = PredicateSlotSeed {
+  pssRows : List (String, List PredicateSlot),
+  pssIndex : PredicateSlotIndex,
+}
+
 export
 predicateSlotSeed : List (String, List PredicateSlot) ->
   OrdMap Unit ->
   FunSlotTable ->
-  (List (String, List PredicateSlot), PredicateSlotIndex)
+  PredicateSlotSeed
 predicateSlotSeed own masked base =
   let (rows, fresh) =
     if any (n => omHasKey n base.fstFirst) (omKeys masked) then
@@ -1256,7 +1269,7 @@ predicateSlotSeed own masked base =
     psxBase = base,
     psxBaseFresh = fresh,
   }
-  (own ++ rows, index)
+  PredicateSlotSeed { pssRows = own ++ rows, pssIndex = index }
 
 -- [rows] without those named in [masked], with how many of its first [fresh] remain.
 unmaskedRows : OrdMap Unit ->
@@ -1271,14 +1284,11 @@ export
 predicateSlotIndexLookup : String ->
   PredicateSlotIndex ->
   Option (List PredicateSlot)
-predicateSlotIndexLookup k x = match omLookup k x.psxOwn
-  Some slots => Some slots
-  None =>
-    if omHasKey k x.psxMasked then
-      None
-    else match omLookup k x.psxPulled
-      Some slots => Some slots
-      None => omLookup k x.psxBase.fstFirst
+predicateSlotIndexLookup k x = orElseWith (omLookup k x.psxOwn) (_ =>
+  if omHasKey k x.psxMasked then
+    None
+  else
+    orElseWith (omLookup k x.psxPulled) (_ => omLookup k x.psxBase.fstFirst))
 
 -- [x] with a row for [k] in front of every other.
 export
@@ -1332,8 +1342,7 @@ predicateSlotIndexOwn x = x.psxOwn
 -- The first row of each name the dedup ran on: the own rows, then the pulled ones.
 export
 predicateSlotIndexDeduped : PredicateSlotIndex -> OrdMap (List PredicateSlot)
-predicateSlotIndexDeduped x =
-  fold (acc e => omInsert (fst e) (snd e) acc) x.psxPulled (entries x.psxOwn)
+predicateSlotIndexDeduped x = omFromPairs (entries x.psxOwn) x.psxPulled
 
 -- One method-level predicate and the stable positions of every quantified variable
 -- it mentions.  The positions, unlike allocation-local tyvar ids, survive the
@@ -3718,7 +3727,7 @@ public export data FoldPlan e acc = FoldPlan {
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("frontend" "ast") ((mem "BinderId" true) (mem "SiblingPair" true) (mem "Ty" true) (mem "TyConOrigin" true) (mem "Ident" true) (mem "Route" true) (mem "EvId" true) (mem "EvVal" true) (mem "EvTable" false) (mem "Arm" true) (mem "Expr" true) (mem "Loc" true) (mem "Field" true) (mem "Variant" true) (mem "Require" true) (mem "Super" true) (mem "ImplMethod" true) (mem "DataVis" true) (mem "Decl" true) (mem "TabKey" true) (mem "EffParamTy" true))))
 (DUse false (UseGroup ("types" "repr") ((mem "AuthResidual" true) (mem "IfaceRef" true) (mem "Mono" true) (mem "Scheme" true) (mem "VecObl" true))))
-(DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omDelete" false) (mem "omEmpty" false) (mem "omFromPairs" false) (mem "omHasKey" false) (mem "omInsert" false) (mem "omKeys" false) (mem "omLookup" false) (mem "omMapValues" false))))
+(DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omDelete" false) (mem "omEmpty" false) (mem "omFromNames" false) (mem "omFromPairs" false) (mem "omHasKey" false) (mem "omInsert" false) (mem "omKeys" false) (mem "omLookup" false) (mem "omMapValues" false))))
 (DUse false (UseGroup ("support" "util") ((mem "reverseL" false))))
 (DUse false (UseGroup ("list") ((mem "take" false))))
 (DUse false (UseGroup ("map") ((mem "Map" true) (mem "entries" false))))
@@ -3788,32 +3797,33 @@ public export data FoldPlan e acc = FoldPlan {
 (DTypeSig true "predicateSlotsWithoutArgs" (TyFun (TyApp (TyCon "List") (TyCon "PredicateSlot")) (TyApp (TyCon "List") (TyCon "PredicateSlot"))))
 (DFunDef false "predicateSlotsWithoutArgs" ((PVar "slots")) (EApp (EApp (EVar "map") (ELam ((PVar "s")) (ERecordCreate "PredicateSlot" ((fa "psIface" (EFieldAccess (EVar "s") "psIface")) (fa "psArgs" (EVar "PSArgsUnknown")) (fa "psBoundIds" (EFieldAccess (EVar "s") "psBoundIds")))))) (EVar "slots")))
 (DTypeSig true "predicateSlotRowWithoutArgs" (TyFun (TyTuple (TyVar "a") (TyApp (TyCon "List") (TyCon "PredicateSlot"))) (TyTuple (TyVar "a") (TyApp (TyCon "List") (TyCon "PredicateSlot")))))
-(DFunDef false "predicateSlotRowWithoutArgs" ((PVar "entry")) (EIf (EApp (EVar "slotsCarryArgs") (EApp (EVar "snd") (EVar "entry"))) (ETuple (EApp (EVar "fst") (EVar "entry")) (EApp (EVar "predicateSlotsWithoutArgs") (EApp (EVar "snd") (EVar "entry")))) (EVar "entry")))
-(DTypeSig false "slotsCarryArgs" (TyFun (TyApp (TyCon "List") (TyCon "PredicateSlot")) (TyCon "Bool")))
-(DFunDef false "slotsCarryArgs" ((PList)) (EVar "False"))
-(DFunDef false "slotsCarryArgs" ((PCons (PVar "s") (PVar "rest"))) (EMatch (EFieldAccess (EVar "s") "psArgs") (arm (PCon "PSArgsKnown" PWild) () (EVar "True")) (arm (PCon "PSArgsUnknown") () (EApp (EVar "slotsCarryArgs") (EVar "rest")))))
+(DFunDef false "predicateSlotRowWithoutArgs" ((PVar "entry")) (EIf (EApp (EApp (EVar "any") (EVar "slotCarriesArgs")) (EApp (EVar "snd") (EVar "entry"))) (ETuple (EApp (EVar "fst") (EVar "entry")) (EApp (EVar "predicateSlotsWithoutArgs") (EApp (EVar "snd") (EVar "entry")))) (EVar "entry")))
+(DTypeSig false "slotCarriesArgs" (TyFun (TyCon "PredicateSlot") (TyCon "Bool")))
+(DFunDef false "slotCarriesArgs" ((PVar "s")) (EMatch (EFieldAccess (EVar "s") "psArgs") (arm (PCon "PSArgsKnown" PWild) () (EVar "True")) (arm (PCon "PSArgsUnknown") () (EVar "False"))))
 (DData Abstract "FunSlotTable" () ((variant "FunSlotTable" (ConNamed (field "fstRows" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "PredicateSlot"))))) (field "fstFirst" (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "PredicateSlot")))) (field "fstFresh" (TyCon "Int")) (field "fstKept" (TyApp (TyCon "OrdMap") (TyCon "Unit"))) (field "fstUnsettled" (TyApp (TyCon "OrdMap") (TyCon "Unit")))))) ())
 (DTypeSig true "funSlotTableOf" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "PredicateSlot")))) (TyCon "FunSlotTable")))
 (DFunDef false "funSlotTableOf" ((PVar "rows")) (EApp (EApp (EVar "funSlotTablePrepend") (EVar "rows")) (EVar "funSlotTableEmpty")))
 (DTypeSig false "funSlotTableEmpty" (TyCon "FunSlotTable"))
 (DFunDef false "funSlotTableEmpty" () (ERecordCreate "FunSlotTable" ((fa "fstRows" (EListLit)) (fa "fstFirst" (EVar "omEmpty")) (fa "fstFresh" (ELit (LInt 0))) (fa "fstKept" (EVar "omEmpty")) (fa "fstUnsettled" (EVar "omEmpty")))))
 (DTypeSig true "funSlotTablePrepend" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "PredicateSlot")))) (TyFun (TyCon "FunSlotTable") (TyCon "FunSlotTable"))))
-(DFunDef false "funSlotTablePrepend" ((PVar "front") (PVar "t")) (EBlock (DoLet false false (PVar "rows") (EApp (EApp (EVar "map") (EVar "predicateSlotRowWithoutArgs")) (EVar "front"))) (DoExpr (ERecordUpdate (EVar "t") ((fa "fstRows" (EBinOp "++" (EVar "rows") (EFieldAccess (EVar "t") "fstRows"))) (fa "fstFirst" (EApp (EApp (EVar "omFromPairs") (EApp (EVar "reverseL") (EVar "rows"))) (EFieldAccess (EVar "t") "fstFirst"))) (fa "fstFresh" (EBinOp "+" (EApp (EVar "length") (EVar "rows")) (EFieldAccess (EVar "t") "fstFresh"))) (fa "fstUnsettled" (EApp (EApp (EVar "omFromPairs") (EApp (EApp (EVar "map") (ELam ((PVar "r")) (ETuple (EApp (EVar "fst") (EVar "r")) (ELit LUnit)))) (EVar "rows"))) (EFieldAccess (EVar "t") "fstUnsettled"))))))))
-(DTypeSig true "funSlotTableAfterModule" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "PredicateSlot")))) (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "PredicateSlot"))) (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "PredicateSlot"))) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "FunSlotTable") (TyCon "FunSlotTable"))))))))
-(DFunDef false "funSlotTableAfterModule" ((PVar "rows") (PVar "fresh") (PVar "written") (PVar "ownNames") (PVar "kept") (PVar "t")) (EBlock (DoLet false false (PVar "stillKept") (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "acc") (PVar "k")) (EIf (EApp (EApp (EVar "omHasKey") (EVar "k")) (EVar "kept")) (EApp (EApp (EApp (EVar "omInsert") (EVar "k")) (ELit LUnit)) (EVar "acc")) (EVar "acc")))) (EVar "omEmpty")) (EApp (EVar "omKeys") (EFieldAccess (EVar "t") "fstUnsettled")))) (DoExpr (ERecordCreate "FunSlotTable" ((fa "fstRows" (EVar "rows")) (fa "fstFirst" (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "acc") (PVar "e")) (EApp (EApp (EApp (EVar "omInsert") (EApp (EVar "fst") (EVar "e"))) (EApp (EVar "snd") (EVar "e"))) (EVar "acc")))) (EFieldAccess (EVar "t") "fstFirst")) (EApp (EVar "entries") (EVar "written")))) (fa "fstFresh" (EVar "fresh")) (fa "fstKept" (EVar "stillKept")) (fa "fstUnsettled" (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "acc") (PVar "k")) (EApp (EApp (EApp (EVar "omInsert") (EVar "k")) (ELit LUnit)) (EVar "acc")))) (EVar "stillKept")) (EApp (EVar "omKeys") (EVar "ownNames")))))))))
+(DFunDef false "funSlotTablePrepend" ((PVar "front") (PVar "t")) (EBlock (DoLet false false (PVar "rows") (EApp (EApp (EVar "map") (EVar "predicateSlotRowWithoutArgs")) (EVar "front"))) (DoExpr (ERecordUpdate (EVar "t") ((fa "fstRows" (EBinOp "++" (EVar "rows") (EFieldAccess (EVar "t") "fstRows"))) (fa "fstFirst" (EApp (EApp (EVar "omFromPairs") (EApp (EVar "reverseL") (EVar "rows"))) (EFieldAccess (EVar "t") "fstFirst"))) (fa "fstFresh" (EBinOp "+" (EApp (EVar "length") (EVar "rows")) (EFieldAccess (EVar "t") "fstFresh"))) (fa "fstUnsettled" (EApp (EApp (EVar "omFromNames") (EApp (EApp (EVar "map") (EVar "fst")) (EVar "rows"))) (EFieldAccess (EVar "t") "fstUnsettled"))))))))
+(DData Public "ModulePassRows" () ((variant "ModulePassRows" (ConNamed (field "mprRows" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "PredicateSlot"))))) (field "mprFresh" (TyCon "Int")) (field "mprWritten" (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "PredicateSlot")))) (field "mprOwnNames" (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "PredicateSlot")))) (field "mprKept" (TyApp (TyCon "OrdMap") (TyCon "Unit")))))) ())
+(DTypeSig true "funSlotTableAfterModule" (TyFun (TyCon "ModulePassRows") (TyFun (TyCon "FunSlotTable") (TyCon "FunSlotTable"))))
+(DFunDef false "funSlotTableAfterModule" ((PVar "pass") (PVar "t")) (EBlock (DoLet false false (PVar "rows") (EFieldAccess (EVar "pass") "mprRows")) (DoLet false false (PVar "fresh") (EFieldAccess (EVar "pass") "mprFresh")) (DoLet false false (PVar "written") (EFieldAccess (EVar "pass") "mprWritten")) (DoLet false false (PVar "ownNames") (EFieldAccess (EVar "pass") "mprOwnNames")) (DoLet false false (PVar "kept") (EFieldAccess (EVar "pass") "mprKept")) (DoLet false false (PVar "stillKept") (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "acc") (PVar "k")) (EIf (EApp (EApp (EVar "omHasKey") (EVar "k")) (EVar "kept")) (EApp (EApp (EApp (EVar "omInsert") (EVar "k")) (ELit LUnit)) (EVar "acc")) (EVar "acc")))) (EVar "omEmpty")) (EApp (EVar "omKeys") (EFieldAccess (EVar "t") "fstUnsettled")))) (DoExpr (ERecordCreate "FunSlotTable" ((fa "fstRows" (EVar "rows")) (fa "fstFirst" (EApp (EApp (EVar "omFromPairs") (EApp (EVar "entries") (EVar "written"))) (EFieldAccess (EVar "t") "fstFirst"))) (fa "fstFresh" (EVar "fresh")) (fa "fstKept" (EVar "stillKept")) (fa "fstUnsettled" (EApp (EApp (EVar "omFromNames") (EApp (EVar "omKeys") (EVar "ownNames"))) (EVar "stillKept"))))))))
 (DTypeSig true "funSlotRows" (TyFun (TyCon "FunSlotTable") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "PredicateSlot"))))))
 (DFunDef false "funSlotRows" ((PVar "t")) (EFieldAccess (EVar "t") "fstRows"))
 (DTypeSig true "funSlotRowsNamed" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "FunSlotTable") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "PredicateSlot")))))))
 (DFunDef false "funSlotRowsNamed" ((PVar "names") (PVar "t")) (EIf (EApp (EApp (EVar "any") (ELam ((PVar "n")) (EApp (EApp (EVar "omHasKey") (EVar "n")) (EFieldAccess (EVar "t") "fstFirst")))) (EApp (EVar "omKeys") (EVar "names"))) (EApp (EApp (EVar "filter") (ELam ((PVar "e")) (EApp (EApp (EVar "omHasKey") (EApp (EVar "fst") (EVar "e"))) (EVar "names")))) (EFieldAccess (EVar "t") "fstRows")) (EListLit)))
 (DData Abstract "PredicateSlotIndex" () ((variant "PredicateSlotIndex" (ConNamed (field "psxOwn" (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "PredicateSlot")))) (field "psxOwnRows" (TyCon "Int")) (field "psxMasked" (TyApp (TyCon "OrdMap") (TyCon "Unit"))) (field "psxPulled" (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "PredicateSlot")))) (field "psxBase" (TyCon "FunSlotTable")) (field "psxBaseFresh" (TyCon "Int"))))) ())
 (DTypeSig true "predicateSlotIndexOf" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "PredicateSlot")))) (TyCon "PredicateSlotIndex")))
-(DFunDef false "predicateSlotIndexOf" ((PVar "rows")) (EApp (EVar "snd") (EApp (EApp (EApp (EVar "predicateSlotSeed") (EVar "rows")) (EVar "omEmpty")) (EVar "funSlotTableEmpty"))))
-(DTypeSig true "predicateSlotSeed" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "PredicateSlot")))) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "FunSlotTable") (TyTuple (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "PredicateSlot")))) (TyCon "PredicateSlotIndex"))))))
-(DFunDef false "predicateSlotSeed" ((PVar "own") (PVar "masked") (PVar "base")) (EBlock (DoLet false false (PTuple (PVar "rows") (PVar "fresh")) (EIf (EApp (EApp (EVar "any") (ELam ((PVar "n")) (EApp (EApp (EVar "omHasKey") (EVar "n")) (EFieldAccess (EVar "base") "fstFirst")))) (EApp (EVar "omKeys") (EVar "masked"))) (EApp (EApp (EApp (EVar "unmaskedRows") (EVar "masked")) (EFieldAccess (EVar "base") "fstFresh")) (EFieldAccess (EVar "base") "fstRows")) (ETuple (EFieldAccess (EVar "base") "fstRows") (EFieldAccess (EVar "base") "fstFresh")))) (DoLet false false (PVar "index") (ERecordCreate "PredicateSlotIndex" ((fa "psxOwn" (EApp (EApp (EVar "omFromPairs") (EApp (EVar "reverseL") (EVar "own"))) (EVar "omEmpty"))) (fa "psxOwnRows" (EApp (EVar "length") (EVar "own"))) (fa "psxMasked" (EVar "masked")) (fa "psxPulled" (EVar "omEmpty")) (fa "psxBase" (EVar "base")) (fa "psxBaseFresh" (EVar "fresh"))))) (DoExpr (ETuple (EBinOp "++" (EVar "own") (EVar "rows")) (EVar "index")))))
+(DFunDef false "predicateSlotIndexOf" ((PVar "rows")) (EFieldAccess (EApp (EApp (EApp (EVar "predicateSlotSeed") (EVar "rows")) (EVar "omEmpty")) (EVar "funSlotTableEmpty")) "pssIndex"))
+(DData Public "PredicateSlotSeed" () ((variant "PredicateSlotSeed" (ConNamed (field "pssRows" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "PredicateSlot"))))) (field "pssIndex" (TyCon "PredicateSlotIndex"))))) ())
+(DTypeSig true "predicateSlotSeed" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "PredicateSlot")))) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "FunSlotTable") (TyCon "PredicateSlotSeed")))))
+(DFunDef false "predicateSlotSeed" ((PVar "own") (PVar "masked") (PVar "base")) (EBlock (DoLet false false (PTuple (PVar "rows") (PVar "fresh")) (EIf (EApp (EApp (EVar "any") (ELam ((PVar "n")) (EApp (EApp (EVar "omHasKey") (EVar "n")) (EFieldAccess (EVar "base") "fstFirst")))) (EApp (EVar "omKeys") (EVar "masked"))) (EApp (EApp (EApp (EVar "unmaskedRows") (EVar "masked")) (EFieldAccess (EVar "base") "fstFresh")) (EFieldAccess (EVar "base") "fstRows")) (ETuple (EFieldAccess (EVar "base") "fstRows") (EFieldAccess (EVar "base") "fstFresh")))) (DoLet false false (PVar "index") (ERecordCreate "PredicateSlotIndex" ((fa "psxOwn" (EApp (EApp (EVar "omFromPairs") (EApp (EVar "reverseL") (EVar "own"))) (EVar "omEmpty"))) (fa "psxOwnRows" (EApp (EVar "length") (EVar "own"))) (fa "psxMasked" (EVar "masked")) (fa "psxPulled" (EVar "omEmpty")) (fa "psxBase" (EVar "base")) (fa "psxBaseFresh" (EVar "fresh"))))) (DoExpr (ERecordCreate "PredicateSlotSeed" ((fa "pssRows" (EBinOp "++" (EVar "own") (EVar "rows"))) (fa "pssIndex" (EVar "index")))))))
 (DTypeSig false "unmaskedRows" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "PredicateSlot")))) (TyTuple (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "PredicateSlot")))) (TyCon "Int"))))))
 (DFunDef false "unmaskedRows" ((PVar "masked") (PVar "fresh") (PVar "rows")) (EBlock (DoLet false true (PVar "unmasked") (ELam ((PVar "e")) (EApp (EVar "not") (EApp (EApp (EVar "omHasKey") (EApp (EVar "fst") (EVar "e"))) (EVar "masked"))))) (DoExpr (ETuple (EApp (EApp (EVar "filter") (EVar "unmasked")) (EVar "rows")) (EApp (EApp (EVar "count") (EVar "unmasked")) (EApp (EApp (EVar "take") (EVar "fresh")) (EVar "rows")))))))
 (DTypeSig true "predicateSlotIndexLookup" (TyFun (TyCon "String") (TyFun (TyCon "PredicateSlotIndex") (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "PredicateSlot"))))))
-(DFunDef false "predicateSlotIndexLookup" ((PVar "k") (PVar "x")) (EMatch (EApp (EApp (EVar "omLookup") (EVar "k")) (EFieldAccess (EVar "x") "psxOwn")) (arm (PCon "Some" (PVar "slots")) () (EApp (EVar "Some") (EVar "slots"))) (arm (PCon "None") () (EIf (EApp (EApp (EVar "omHasKey") (EVar "k")) (EFieldAccess (EVar "x") "psxMasked")) (EVar "None") (EMatch (EApp (EApp (EVar "omLookup") (EVar "k")) (EFieldAccess (EVar "x") "psxPulled")) (arm (PCon "Some" (PVar "slots")) () (EApp (EVar "Some") (EVar "slots"))) (arm (PCon "None") () (EApp (EApp (EVar "omLookup") (EVar "k")) (EFieldAccess (EFieldAccess (EVar "x") "psxBase") "fstFirst"))))))))
+(DFunDef false "predicateSlotIndexLookup" ((PVar "k") (PVar "x")) (EApp (EApp (EVar "orElseWith") (EApp (EApp (EVar "omLookup") (EVar "k")) (EFieldAccess (EVar "x") "psxOwn"))) (ELam (PWild) (EIf (EApp (EApp (EVar "omHasKey") (EVar "k")) (EFieldAccess (EVar "x") "psxMasked")) (EVar "None") (EApp (EApp (EVar "orElseWith") (EApp (EApp (EVar "omLookup") (EVar "k")) (EFieldAccess (EVar "x") "psxPulled"))) (ELam (PWild) (EApp (EApp (EVar "omLookup") (EVar "k")) (EFieldAccess (EFieldAccess (EVar "x") "psxBase") "fstFirst"))))))))
 (DTypeSig true "predicateSlotIndexInsert" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "PredicateSlot")) (TyFun (TyCon "PredicateSlotIndex") (TyCon "PredicateSlotIndex")))))
 (DFunDef false "predicateSlotIndexInsert" ((PVar "k") (PVar "slots") (PVar "x")) (ERecordUpdate (EVar "x") ((fa "psxOwn" (EApp (EApp (EApp (EVar "omInsert") (EVar "k")) (EVar "slots")) (EFieldAccess (EVar "x") "psxOwn"))) (fa "psxOwnRows" (EBinOp "+" (EFieldAccess (EVar "x") "psxOwnRows") (ELit (LInt 1)))))))
 (DTypeSig true "predicateSlotIndexMap" (TyFun (TyFun (TyApp (TyCon "List") (TyCon "PredicateSlot")) (TyApp (TyCon "List") (TyCon "PredicateSlot"))) (TyFun (TyCon "PredicateSlotIndex") (TyCon "PredicateSlotIndex"))))
@@ -3827,7 +3837,7 @@ public export data FoldPlan e acc = FoldPlan {
 (DTypeSig true "predicateSlotIndexOwn" (TyFun (TyCon "PredicateSlotIndex") (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "PredicateSlot")))))
 (DFunDef false "predicateSlotIndexOwn" ((PVar "x")) (EFieldAccess (EVar "x") "psxOwn"))
 (DTypeSig true "predicateSlotIndexDeduped" (TyFun (TyCon "PredicateSlotIndex") (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "PredicateSlot")))))
-(DFunDef false "predicateSlotIndexDeduped" ((PVar "x")) (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "acc") (PVar "e")) (EApp (EApp (EApp (EVar "omInsert") (EApp (EVar "fst") (EVar "e"))) (EApp (EVar "snd") (EVar "e"))) (EVar "acc")))) (EFieldAccess (EVar "x") "psxPulled")) (EApp (EVar "entries") (EFieldAccess (EVar "x") "psxOwn"))))
+(DFunDef false "predicateSlotIndexDeduped" ((PVar "x")) (EApp (EApp (EVar "omFromPairs") (EApp (EVar "entries") (EFieldAccess (EVar "x") "psxOwn"))) (EFieldAccess (EVar "x") "psxPulled")))
 (DData Public "MethodPredicateSlot" () ((variant "MethodPredicateSlot" (ConNamed (field "mpsPredicate" (TyCon "PredicateSlot")) (field "mpsPositions" (TyApp (TyCon "List") (TyCon "Int")))))) ())
 (DData Public "MethodPredicateTemplate" () ((variant "MethodPredicateTemplate" (ConNamed (field "mptInterface" (TyCon "IfaceRef")) (field "mptArguments" (TyApp (TyCon "List") (TyApp (TyCon "Option") (TyCon "Mono"))))))) ())
 (DData Public "MethodSchemeRow" () ((variant "MethodSchemeRow" (ConNamed (field "msrIface" (TyCon "IfaceRef")) (field "msrName" (TyCon "String")) (field "msrTyparams" (TyApp (TyCon "List") (TyCon "String"))) (field "msrType" (TyCon "Ty")) (field "msrScheme" (TyCon "Scheme")) (field "msrPredicateTemplate" (TyCon "MethodPredicateTemplate")) (field "msrMethodSlots" (TyApp (TyCon "List") (TyCon "MethodPredicateSlot")))))) ())
@@ -3995,7 +4005,7 @@ public export data FoldPlan e acc = FoldPlan {
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("frontend" "ast") ((mem "BinderId" true) (mem "SiblingPair" true) (mem "Ty" true) (mem "TyConOrigin" true) (mem "Ident" true) (mem "Route" true) (mem "EvId" true) (mem "EvVal" true) (mem "EvTable" false) (mem "Arm" true) (mem "Expr" true) (mem "Loc" true) (mem "Field" true) (mem "Variant" true) (mem "Require" true) (mem "Super" true) (mem "ImplMethod" true) (mem "DataVis" true) (mem "Decl" true) (mem "TabKey" true) (mem "EffParamTy" true))))
 (DUse false (UseGroup ("types" "repr") ((mem "AuthResidual" true) (mem "IfaceRef" true) (mem "Mono" true) (mem "Scheme" true) (mem "VecObl" true))))
-(DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omDelete" false) (mem "omEmpty" false) (mem "omFromPairs" false) (mem "omHasKey" false) (mem "omInsert" false) (mem "omKeys" false) (mem "omLookup" false) (mem "omMapValues" false))))
+(DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omDelete" false) (mem "omEmpty" false) (mem "omFromNames" false) (mem "omFromPairs" false) (mem "omHasKey" false) (mem "omInsert" false) (mem "omKeys" false) (mem "omLookup" false) (mem "omMapValues" false))))
 (DUse false (UseGroup ("support" "util") ((mem "reverseL" false))))
 (DUse false (UseGroup ("list") ((mem "take" false))))
 (DUse false (UseGroup ("map") ((mem "Map" true) (mem "entries" false))))
@@ -4065,32 +4075,33 @@ public export data FoldPlan e acc = FoldPlan {
 (DTypeSig true "predicateSlotsWithoutArgs" (TyFun (TyApp (TyCon "List") (TyCon "PredicateSlot")) (TyApp (TyCon "List") (TyCon "PredicateSlot"))))
 (DFunDef false "predicateSlotsWithoutArgs" ((PVar "slots")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "s")) (ERecordCreate "PredicateSlot" ((fa "psIface" (EFieldAccess (EVar "s") "psIface")) (fa "psArgs" (EVar "PSArgsUnknown")) (fa "psBoundIds" (EFieldAccess (EVar "s") "psBoundIds")))))) (EVar "slots")))
 (DTypeSig true "predicateSlotRowWithoutArgs" (TyFun (TyTuple (TyVar "a") (TyApp (TyCon "List") (TyCon "PredicateSlot"))) (TyTuple (TyVar "a") (TyApp (TyCon "List") (TyCon "PredicateSlot")))))
-(DFunDef false "predicateSlotRowWithoutArgs" ((PVar "entry")) (EIf (EApp (EVar "slotsCarryArgs") (EApp (EVar "snd") (EVar "entry"))) (ETuple (EApp (EVar "fst") (EVar "entry")) (EApp (EVar "predicateSlotsWithoutArgs") (EApp (EVar "snd") (EVar "entry")))) (EVar "entry")))
-(DTypeSig false "slotsCarryArgs" (TyFun (TyApp (TyCon "List") (TyCon "PredicateSlot")) (TyCon "Bool")))
-(DFunDef false "slotsCarryArgs" ((PList)) (EVar "False"))
-(DFunDef false "slotsCarryArgs" ((PCons (PVar "s") (PVar "rest"))) (EMatch (EFieldAccess (EVar "s") "psArgs") (arm (PCon "PSArgsKnown" PWild) () (EVar "True")) (arm (PCon "PSArgsUnknown") () (EApp (EVar "slotsCarryArgs") (EVar "rest")))))
+(DFunDef false "predicateSlotRowWithoutArgs" ((PVar "entry")) (EIf (EApp (EApp (EDictApp "any") (EVar "slotCarriesArgs")) (EApp (EVar "snd") (EVar "entry"))) (ETuple (EApp (EVar "fst") (EVar "entry")) (EApp (EVar "predicateSlotsWithoutArgs") (EApp (EVar "snd") (EVar "entry")))) (EVar "entry")))
+(DTypeSig false "slotCarriesArgs" (TyFun (TyCon "PredicateSlot") (TyCon "Bool")))
+(DFunDef false "slotCarriesArgs" ((PVar "s")) (EMatch (EFieldAccess (EVar "s") "psArgs") (arm (PCon "PSArgsKnown" PWild) () (EVar "True")) (arm (PCon "PSArgsUnknown") () (EVar "False"))))
 (DData Abstract "FunSlotTable" () ((variant "FunSlotTable" (ConNamed (field "fstRows" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "PredicateSlot"))))) (field "fstFirst" (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "PredicateSlot")))) (field "fstFresh" (TyCon "Int")) (field "fstKept" (TyApp (TyCon "OrdMap") (TyCon "Unit"))) (field "fstUnsettled" (TyApp (TyCon "OrdMap") (TyCon "Unit")))))) ())
 (DTypeSig true "funSlotTableOf" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "PredicateSlot")))) (TyCon "FunSlotTable")))
 (DFunDef false "funSlotTableOf" ((PVar "rows")) (EApp (EApp (EVar "funSlotTablePrepend") (EVar "rows")) (EVar "funSlotTableEmpty")))
 (DTypeSig false "funSlotTableEmpty" (TyCon "FunSlotTable"))
 (DFunDef false "funSlotTableEmpty" () (ERecordCreate "FunSlotTable" ((fa "fstRows" (EListLit)) (fa "fstFirst" (EVar "omEmpty")) (fa "fstFresh" (ELit (LInt 0))) (fa "fstKept" (EVar "omEmpty")) (fa "fstUnsettled" (EVar "omEmpty")))))
 (DTypeSig true "funSlotTablePrepend" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "PredicateSlot")))) (TyFun (TyCon "FunSlotTable") (TyCon "FunSlotTable"))))
-(DFunDef false "funSlotTablePrepend" ((PVar "front") (PVar "t")) (EBlock (DoLet false false (PVar "rows") (EApp (EApp (EMethodRef "map") (EVar "predicateSlotRowWithoutArgs")) (EVar "front"))) (DoExpr (ERecordUpdate (EVar "t") ((fa "fstRows" (EBinOp "++" (EVar "rows") (EFieldAccess (EVar "t") "fstRows"))) (fa "fstFirst" (EApp (EApp (EVar "omFromPairs") (EApp (EVar "reverseL") (EVar "rows"))) (EFieldAccess (EVar "t") "fstFirst"))) (fa "fstFresh" (EBinOp "+" (EApp (EMethodRef "length") (EVar "rows")) (EFieldAccess (EVar "t") "fstFresh"))) (fa "fstUnsettled" (EApp (EApp (EVar "omFromPairs") (EApp (EApp (EMethodRef "map") (ELam ((PVar "r")) (ETuple (EApp (EVar "fst") (EVar "r")) (ELit LUnit)))) (EVar "rows"))) (EFieldAccess (EVar "t") "fstUnsettled"))))))))
-(DTypeSig true "funSlotTableAfterModule" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "PredicateSlot")))) (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "PredicateSlot"))) (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "PredicateSlot"))) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "FunSlotTable") (TyCon "FunSlotTable"))))))))
-(DFunDef false "funSlotTableAfterModule" ((PVar "rows") (PVar "fresh") (PVar "written") (PVar "ownNames") (PVar "kept") (PVar "t")) (EBlock (DoLet false false (PVar "stillKept") (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "acc") (PVar "k")) (EIf (EApp (EApp (EVar "omHasKey") (EVar "k")) (EVar "kept")) (EApp (EApp (EApp (EVar "omInsert") (EVar "k")) (ELit LUnit)) (EVar "acc")) (EVar "acc")))) (EVar "omEmpty")) (EApp (EVar "omKeys") (EFieldAccess (EVar "t") "fstUnsettled")))) (DoExpr (ERecordCreate "FunSlotTable" ((fa "fstRows" (EVar "rows")) (fa "fstFirst" (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "acc") (PVar "e")) (EApp (EApp (EApp (EVar "omInsert") (EApp (EVar "fst") (EVar "e"))) (EApp (EVar "snd") (EVar "e"))) (EVar "acc")))) (EFieldAccess (EVar "t") "fstFirst")) (EApp (EVar "entries") (EVar "written")))) (fa "fstFresh" (EVar "fresh")) (fa "fstKept" (EVar "stillKept")) (fa "fstUnsettled" (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "acc") (PVar "k")) (EApp (EApp (EApp (EVar "omInsert") (EVar "k")) (ELit LUnit)) (EVar "acc")))) (EVar "stillKept")) (EApp (EVar "omKeys") (EVar "ownNames")))))))))
+(DFunDef false "funSlotTablePrepend" ((PVar "front") (PVar "t")) (EBlock (DoLet false false (PVar "rows") (EApp (EApp (EMethodRef "map") (EVar "predicateSlotRowWithoutArgs")) (EVar "front"))) (DoExpr (ERecordUpdate (EVar "t") ((fa "fstRows" (EBinOp "++" (EVar "rows") (EFieldAccess (EVar "t") "fstRows"))) (fa "fstFirst" (EApp (EApp (EVar "omFromPairs") (EApp (EVar "reverseL") (EVar "rows"))) (EFieldAccess (EVar "t") "fstFirst"))) (fa "fstFresh" (EBinOp "+" (EApp (EMethodRef "length") (EVar "rows")) (EFieldAccess (EVar "t") "fstFresh"))) (fa "fstUnsettled" (EApp (EApp (EVar "omFromNames") (EApp (EApp (EMethodRef "map") (EVar "fst")) (EVar "rows"))) (EFieldAccess (EVar "t") "fstUnsettled"))))))))
+(DData Public "ModulePassRows" () ((variant "ModulePassRows" (ConNamed (field "mprRows" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "PredicateSlot"))))) (field "mprFresh" (TyCon "Int")) (field "mprWritten" (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "PredicateSlot")))) (field "mprOwnNames" (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "PredicateSlot")))) (field "mprKept" (TyApp (TyCon "OrdMap") (TyCon "Unit")))))) ())
+(DTypeSig true "funSlotTableAfterModule" (TyFun (TyCon "ModulePassRows") (TyFun (TyCon "FunSlotTable") (TyCon "FunSlotTable"))))
+(DFunDef false "funSlotTableAfterModule" ((PVar "pass") (PVar "t")) (EBlock (DoLet false false (PVar "rows") (EFieldAccess (EVar "pass") "mprRows")) (DoLet false false (PVar "fresh") (EFieldAccess (EVar "pass") "mprFresh")) (DoLet false false (PVar "written") (EFieldAccess (EVar "pass") "mprWritten")) (DoLet false false (PVar "ownNames") (EFieldAccess (EVar "pass") "mprOwnNames")) (DoLet false false (PVar "kept") (EFieldAccess (EVar "pass") "mprKept")) (DoLet false false (PVar "stillKept") (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "acc") (PVar "k")) (EIf (EApp (EApp (EVar "omHasKey") (EVar "k")) (EVar "kept")) (EApp (EApp (EApp (EVar "omInsert") (EVar "k")) (ELit LUnit)) (EVar "acc")) (EVar "acc")))) (EVar "omEmpty")) (EApp (EVar "omKeys") (EFieldAccess (EVar "t") "fstUnsettled")))) (DoExpr (ERecordCreate "FunSlotTable" ((fa "fstRows" (EVar "rows")) (fa "fstFirst" (EApp (EApp (EVar "omFromPairs") (EApp (EVar "entries") (EVar "written"))) (EFieldAccess (EVar "t") "fstFirst"))) (fa "fstFresh" (EVar "fresh")) (fa "fstKept" (EVar "stillKept")) (fa "fstUnsettled" (EApp (EApp (EVar "omFromNames") (EApp (EVar "omKeys") (EVar "ownNames"))) (EVar "stillKept"))))))))
 (DTypeSig true "funSlotRows" (TyFun (TyCon "FunSlotTable") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "PredicateSlot"))))))
 (DFunDef false "funSlotRows" ((PVar "t")) (EFieldAccess (EVar "t") "fstRows"))
 (DTypeSig true "funSlotRowsNamed" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "FunSlotTable") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "PredicateSlot")))))))
 (DFunDef false "funSlotRowsNamed" ((PVar "names") (PVar "t")) (EIf (EApp (EApp (EDictApp "any") (ELam ((PVar "n")) (EApp (EApp (EVar "omHasKey") (EVar "n")) (EFieldAccess (EVar "t") "fstFirst")))) (EApp (EVar "omKeys") (EVar "names"))) (EApp (EApp (EMethodRef "filter") (ELam ((PVar "e")) (EApp (EApp (EVar "omHasKey") (EApp (EVar "fst") (EVar "e"))) (EVar "names")))) (EFieldAccess (EVar "t") "fstRows")) (EListLit)))
 (DData Abstract "PredicateSlotIndex" () ((variant "PredicateSlotIndex" (ConNamed (field "psxOwn" (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "PredicateSlot")))) (field "psxOwnRows" (TyCon "Int")) (field "psxMasked" (TyApp (TyCon "OrdMap") (TyCon "Unit"))) (field "psxPulled" (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "PredicateSlot")))) (field "psxBase" (TyCon "FunSlotTable")) (field "psxBaseFresh" (TyCon "Int"))))) ())
 (DTypeSig true "predicateSlotIndexOf" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "PredicateSlot")))) (TyCon "PredicateSlotIndex")))
-(DFunDef false "predicateSlotIndexOf" ((PVar "rows")) (EApp (EVar "snd") (EApp (EApp (EApp (EVar "predicateSlotSeed") (EVar "rows")) (EVar "omEmpty")) (EVar "funSlotTableEmpty"))))
-(DTypeSig true "predicateSlotSeed" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "PredicateSlot")))) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "FunSlotTable") (TyTuple (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "PredicateSlot")))) (TyCon "PredicateSlotIndex"))))))
-(DFunDef false "predicateSlotSeed" ((PVar "own") (PVar "masked") (PVar "base")) (EBlock (DoLet false false (PTuple (PVar "rows") (PVar "fresh")) (EIf (EApp (EApp (EDictApp "any") (ELam ((PVar "n")) (EApp (EApp (EVar "omHasKey") (EVar "n")) (EFieldAccess (EVar "base") "fstFirst")))) (EApp (EVar "omKeys") (EVar "masked"))) (EApp (EApp (EApp (EVar "unmaskedRows") (EVar "masked")) (EFieldAccess (EVar "base") "fstFresh")) (EFieldAccess (EVar "base") "fstRows")) (ETuple (EFieldAccess (EVar "base") "fstRows") (EFieldAccess (EVar "base") "fstFresh")))) (DoLet false false (PVar "index") (ERecordCreate "PredicateSlotIndex" ((fa "psxOwn" (EApp (EApp (EVar "omFromPairs") (EApp (EVar "reverseL") (EVar "own"))) (EVar "omEmpty"))) (fa "psxOwnRows" (EApp (EMethodRef "length") (EVar "own"))) (fa "psxMasked" (EVar "masked")) (fa "psxPulled" (EVar "omEmpty")) (fa "psxBase" (EVar "base")) (fa "psxBaseFresh" (EVar "fresh"))))) (DoExpr (ETuple (EBinOp "++" (EVar "own") (EVar "rows")) (EMethodRef "index")))))
+(DFunDef false "predicateSlotIndexOf" ((PVar "rows")) (EFieldAccess (EApp (EApp (EApp (EVar "predicateSlotSeed") (EVar "rows")) (EVar "omEmpty")) (EVar "funSlotTableEmpty")) "pssIndex"))
+(DData Public "PredicateSlotSeed" () ((variant "PredicateSlotSeed" (ConNamed (field "pssRows" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "PredicateSlot"))))) (field "pssIndex" (TyCon "PredicateSlotIndex"))))) ())
+(DTypeSig true "predicateSlotSeed" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "PredicateSlot")))) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "FunSlotTable") (TyCon "PredicateSlotSeed")))))
+(DFunDef false "predicateSlotSeed" ((PVar "own") (PVar "masked") (PVar "base")) (EBlock (DoLet false false (PTuple (PVar "rows") (PVar "fresh")) (EIf (EApp (EApp (EDictApp "any") (ELam ((PVar "n")) (EApp (EApp (EVar "omHasKey") (EVar "n")) (EFieldAccess (EVar "base") "fstFirst")))) (EApp (EVar "omKeys") (EVar "masked"))) (EApp (EApp (EApp (EVar "unmaskedRows") (EVar "masked")) (EFieldAccess (EVar "base") "fstFresh")) (EFieldAccess (EVar "base") "fstRows")) (ETuple (EFieldAccess (EVar "base") "fstRows") (EFieldAccess (EVar "base") "fstFresh")))) (DoLet false false (PVar "index") (ERecordCreate "PredicateSlotIndex" ((fa "psxOwn" (EApp (EApp (EVar "omFromPairs") (EApp (EVar "reverseL") (EVar "own"))) (EVar "omEmpty"))) (fa "psxOwnRows" (EApp (EMethodRef "length") (EVar "own"))) (fa "psxMasked" (EVar "masked")) (fa "psxPulled" (EVar "omEmpty")) (fa "psxBase" (EVar "base")) (fa "psxBaseFresh" (EVar "fresh"))))) (DoExpr (ERecordCreate "PredicateSlotSeed" ((fa "pssRows" (EBinOp "++" (EVar "own") (EVar "rows"))) (fa "pssIndex" (EMethodRef "index")))))))
 (DTypeSig false "unmaskedRows" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "PredicateSlot")))) (TyTuple (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "PredicateSlot")))) (TyCon "Int"))))))
 (DFunDef false "unmaskedRows" ((PVar "masked") (PVar "fresh") (PVar "rows")) (EBlock (DoLet false true (PVar "unmasked") (ELam ((PVar "e")) (EApp (EVar "not") (EApp (EApp (EVar "omHasKey") (EApp (EVar "fst") (EVar "e"))) (EVar "masked"))))) (DoExpr (ETuple (EApp (EApp (EMethodRef "filter") (EVar "unmasked")) (EVar "rows")) (EApp (EApp (EDictApp "count") (EVar "unmasked")) (EApp (EApp (EVar "take") (EVar "fresh")) (EVar "rows")))))))
 (DTypeSig true "predicateSlotIndexLookup" (TyFun (TyCon "String") (TyFun (TyCon "PredicateSlotIndex") (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "PredicateSlot"))))))
-(DFunDef false "predicateSlotIndexLookup" ((PVar "k") (PVar "x")) (EMatch (EApp (EApp (EVar "omLookup") (EVar "k")) (EFieldAccess (EVar "x") "psxOwn")) (arm (PCon "Some" (PVar "slots")) () (EApp (EVar "Some") (EVar "slots"))) (arm (PCon "None") () (EIf (EApp (EApp (EVar "omHasKey") (EVar "k")) (EFieldAccess (EVar "x") "psxMasked")) (EVar "None") (EMatch (EApp (EApp (EVar "omLookup") (EVar "k")) (EFieldAccess (EVar "x") "psxPulled")) (arm (PCon "Some" (PVar "slots")) () (EApp (EVar "Some") (EVar "slots"))) (arm (PCon "None") () (EApp (EApp (EVar "omLookup") (EVar "k")) (EFieldAccess (EFieldAccess (EVar "x") "psxBase") "fstFirst"))))))))
+(DFunDef false "predicateSlotIndexLookup" ((PVar "k") (PVar "x")) (EApp (EApp (EMethodRef "orElseWith") (EApp (EApp (EVar "omLookup") (EVar "k")) (EFieldAccess (EVar "x") "psxOwn"))) (ELam (PWild) (EIf (EApp (EApp (EVar "omHasKey") (EVar "k")) (EFieldAccess (EVar "x") "psxMasked")) (EVar "None") (EApp (EApp (EMethodRef "orElseWith") (EApp (EApp (EVar "omLookup") (EVar "k")) (EFieldAccess (EVar "x") "psxPulled"))) (ELam (PWild) (EApp (EApp (EVar "omLookup") (EVar "k")) (EFieldAccess (EFieldAccess (EVar "x") "psxBase") "fstFirst"))))))))
 (DTypeSig true "predicateSlotIndexInsert" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "PredicateSlot")) (TyFun (TyCon "PredicateSlotIndex") (TyCon "PredicateSlotIndex")))))
 (DFunDef false "predicateSlotIndexInsert" ((PVar "k") (PVar "slots") (PVar "x")) (ERecordUpdate (EVar "x") ((fa "psxOwn" (EApp (EApp (EApp (EVar "omInsert") (EVar "k")) (EVar "slots")) (EFieldAccess (EVar "x") "psxOwn"))) (fa "psxOwnRows" (EBinOp "+" (EFieldAccess (EVar "x") "psxOwnRows") (ELit (LInt 1)))))))
 (DTypeSig true "predicateSlotIndexMap" (TyFun (TyFun (TyApp (TyCon "List") (TyCon "PredicateSlot")) (TyApp (TyCon "List") (TyCon "PredicateSlot"))) (TyFun (TyCon "PredicateSlotIndex") (TyCon "PredicateSlotIndex"))))
@@ -4104,7 +4115,7 @@ public export data FoldPlan e acc = FoldPlan {
 (DTypeSig true "predicateSlotIndexOwn" (TyFun (TyCon "PredicateSlotIndex") (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "PredicateSlot")))))
 (DFunDef false "predicateSlotIndexOwn" ((PVar "x")) (EFieldAccess (EVar "x") "psxOwn"))
 (DTypeSig true "predicateSlotIndexDeduped" (TyFun (TyCon "PredicateSlotIndex") (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "PredicateSlot")))))
-(DFunDef false "predicateSlotIndexDeduped" ((PVar "x")) (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "acc") (PVar "e")) (EApp (EApp (EApp (EVar "omInsert") (EApp (EVar "fst") (EVar "e"))) (EApp (EVar "snd") (EVar "e"))) (EVar "acc")))) (EFieldAccess (EVar "x") "psxPulled")) (EApp (EVar "entries") (EFieldAccess (EVar "x") "psxOwn"))))
+(DFunDef false "predicateSlotIndexDeduped" ((PVar "x")) (EApp (EApp (EVar "omFromPairs") (EApp (EVar "entries") (EFieldAccess (EVar "x") "psxOwn"))) (EFieldAccess (EVar "x") "psxPulled")))
 (DData Public "MethodPredicateSlot" () ((variant "MethodPredicateSlot" (ConNamed (field "mpsPredicate" (TyCon "PredicateSlot")) (field "mpsPositions" (TyApp (TyCon "List") (TyCon "Int")))))) ())
 (DData Public "MethodPredicateTemplate" () ((variant "MethodPredicateTemplate" (ConNamed (field "mptInterface" (TyCon "IfaceRef")) (field "mptArguments" (TyApp (TyCon "List") (TyApp (TyCon "Option") (TyCon "Mono"))))))) ())
 (DData Public "MethodSchemeRow" () ((variant "MethodSchemeRow" (ConNamed (field "msrIface" (TyCon "IfaceRef")) (field "msrName" (TyCon "String")) (field "msrTyparams" (TyApp (TyCon "List") (TyCon "String"))) (field "msrType" (TyCon "Ty")) (field "msrScheme" (TyCon "Scheme")) (field "msrPredicateTemplate" (TyCon "MethodPredicateTemplate")) (field "msrMethodSlots" (TyApp (TyCon "List") (TyCon "MethodPredicateSlot")))))) ())

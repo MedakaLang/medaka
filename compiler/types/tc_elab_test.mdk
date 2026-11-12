@@ -12,7 +12,7 @@
 -- committed arm of `resolveAdmittedSite` (it needs two admitted declarations of one spelling).
 -- What a whole check elaborates is observed through `types.typecheck` in `typecheck_test`.
 
-import test.{Expectation, expectAll, expectEqual, expectTrue, fail}
+import test.{Expectation, expectAll, expectEqual, expectFalse, expectTrue, fail}
 import test_process.{underRoot}
 import frontend.parser.{parse, parseLocated}
 import frontend.desugar.{desugar, desugarIn, mapProg}
@@ -74,6 +74,7 @@ import types.evidence.{ScopeId(..)}
 import types.evidence_complete.{innerNone}
 import support.ordmap.{
   omEmpty,
+  omHasKey,
   omInsert,
   omKeys,
   omSize,
@@ -98,6 +99,7 @@ import types.tc_elab.{
   scopeSlotPlan,
   scopeSlotsFor,
   selfDeclArities,
+  selfDeclMask,
 }
 import types.tc_test_support.{
   at,
@@ -1428,3 +1430,11 @@ test "a file-read bound wraps only its own declaration's body, not a value of th
 test "a file-read bound wraps only its own declaration's body, not main" = expectOwnBodyOnly
   "f"
   [("main", joinNl (pathReader "f" ++ ["main = println 1"]))]
+
+test "the self-declaration mask holds the names the module declares, and nothing for a module without an id" =
+  let prog = desugar (parse "f = 1\ng x = x\n")
+  expectAll [
+    expectEqual ["f", "g"] (omKeys (selfDeclMask "m" prog)),
+    expectFalse (omHasKey "h" (selfDeclMask "m" prog)),
+    expectEqual [] (omKeys (selfDeclMask "" prog)),
+  ]

@@ -445,29 +445,37 @@ test "only the empty module id and core are the implicit prelude" = expectAll [
 -- [src] is the last module of a graph whose earlier modules are core, `ma` (an interface
 -- `IA` with `mth`) and `mre` (re-exporting `ma`).  The answer must be what flattening
 -- `nameableIfaceRows` into a fresh set gives, with the prebuilt core part reused.
+nameableGraph : String -> GraphCtx
+nameableGraph src = graphOf [
+  Mod 0 "core" coreShowSrc,
+  Mod 1 "ma" (ifaceSrc "IA"),
+  Mod 2 "mre" "export import ma.*\n",
+  Mod 3 "user" src,
+]
+
+coreShowSrc : String
+coreShowSrc = """interface Show a where
+  show : a -> String
+"""
+
+mineSrc : String
+mineSrc = """interface Mine a where
+  show : a -> Int
+  extra : a -> Int
+"""
+
 nameableKeys : String -> List String
 nameableKeys src =
-  let mods = [
-    Mod 0 "core" "interface Show a where\n  show : a -> String\n",
-    Mod 1 "ma" (ifaceSrc "IA"),
-    Mod 2 "mre" "export import ma.*\n",
-    Mod 3 "user" src,
-  ]
-  let g = graphOf mods
-  omKeys (nameableIfaceMethodSet g (modDecls (Mod 3 "user" src)))
+  omKeys
+    (nameableIfaceMethodSet (nameableGraph src) (modDecls (Mod 3 "user" src)))
 
 freshKeys : String -> List String
 freshKeys src =
-  let mods = [
-    Mod 0 "core" "interface Show a where\n  show : a -> String\n",
-    Mod 1 "ma" (ifaceSrc "IA"),
-    Mod 2 "mre" "export import ma.*\n",
-    Mod 3 "user" src,
-  ]
-  let g = graphOf mods
   omKeys
     (omFromNames
-      (flatMap snd (nameableIfaceRows g (modDecls (Mod 3 "user" src))))
+      (flatMap
+        snd
+        (nameableIfaceRows (nameableGraph src) (modDecls (Mod 3 "user" src))))
       omEmpty)
 
 test "the nameable set equals the from-scratch flattening of its rows" = expectAll
@@ -475,11 +483,7 @@ test "the nameable set equals the from-scratch flattening of its rows" = expectA
     expectEqual (freshKeys "") (nameableKeys ""),
     expectEqual (freshKeys "import ma.*\n") (nameableKeys "import ma.*\n"),
     expectEqual (freshKeys "import mre.*\n") (nameableKeys "import mre.*\n"),
-    expectEqual
-      (freshKeys
-        "interface Mine a where\n  show : a -> Int\n  extra : a -> Int\n")
-      (nameableKeys
-        "interface Mine a where\n  show : a -> Int\n  extra : a -> Int\n"),
+    expectEqual (freshKeys mineSrc) (nameableKeys mineSrc),
   ]
 
 test "the nameable set holds core's methods, the module's own and the imported ones" = expectAll
@@ -487,8 +491,5 @@ test "the nameable set holds core's methods, the module's own and the imported o
     expectEqual ["show"] (nameableKeys ""),
     expectEqual ["mth", "show"] (nameableKeys "import ma.*\n"),
     expectEqual ["mth", "show"] (nameableKeys "import mre.*\n"),
-    expectEqual
-      ["extra", "show"]
-      (nameableKeys
-        "interface Mine a where\n  show : a -> Int\n  extra : a -> Int\n"),
+    expectEqual ["extra", "show"] (nameableKeys mineSrc),
   ]

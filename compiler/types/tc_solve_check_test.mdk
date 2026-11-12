@@ -34,8 +34,8 @@ import types.tc_solve_check.{
 import types.tc_test_support.{boolM, fresh, ifaceOf, intM, sigsOf, varM}
 import types.tc_types.{
   CSlot(..), FunSlotTable, ModuleCtx(..), PredicateSlot(..),
-  PredicateSlotArgs(..), funSlotRows, funSlotTableOf, predicateSlotIndexLookup,
-  predicateSlotSeed, predicateSlotsWithoutArgs
+  PredicateSlotArgs(..), PredicateSlotSeed(..), funSlotRows, funSlotTableOf,
+  predicateSlotIndexLookup, predicateSlotSeed, predicateSlotsWithoutArgs
 }
 import types.tc_unify.{freshVar, unify}
 import list.{drop, lookup}
@@ -417,7 +417,7 @@ tablePass p t =
       predicateSlotIndexLookup n m.mcCells.funPredicateSlotsIdxRef.value),
     pvRows = rowsText (funSlotRows t2),
     pvAnswers = answersText (n =>
-      predicateSlotIndexLookup n (snd (predicateSlotSeed [] omEmpty t2))),
+      predicateSlotIndexLookup n (predicateSlotSeed [] omEmpty t2).pssIndex),
   }
   (view, t2)
 
@@ -537,7 +537,9 @@ test "a fresh drive's table starts empty and answers nothing of another drive's 
   let (fromList, extended) = drivePasses [thirdPass]
   expectAll [
     expectEqual fromList extended,
-    expectEqual 2 (length earlier),
+    expectEqual
+      [("k", None), ("k", None)]
+      (flatMap (v => filter (r => fst r == "k") v.pvAnswers) earlier),
     expectEqual
       [
         [

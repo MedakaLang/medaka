@@ -636,9 +636,9 @@ checkBodyImpl gctx runSeed moduleSeed mid implDecls prog0 =
   -- Every consumer of the full universe is a `Flat _ =>` arm (definer shadows,
   -- impl obligations, call obligations).  Impl-completeness takes no decl list: it
   -- reads `classEnvHere`, which carries this universe on the Flat arm.  Medaka is STRICT, so
-  -- binding `accData ++ implDecls ++ prog0` on the Module arm would allocate an O(|accData|)
+  -- binding the concatenated decl list on the Module arm would allocate an O(|earlier modules|)
   -- list every module and discard it unread.  Bind `[]` on Module.
-  -- registerAllData universe (#154 PR-A): the Module path no longer builds `accData ++ prog0`
+  -- registerAllData universe (#154 PR-A): the Module path builds no such concatenation
   -- here — prior modules' public data lives in the persistent DATA-universe accumulators
   -- (universeCtorPop/universeRecordPop), loaded+overlaid at the `dataEnv` binding below.
   -- (#6, #1457) superDeclsRef: unified body OWNS it — Flat = coreProg ++ userProg, Module =
@@ -850,8 +850,8 @@ checkBodyImpl gctx runSeed moduleSeed mid implDecls prog0 =
     loadDataUniverse mctx cur
     -- #674: OVERLAY the ctors of the types THIS module imports so a bare ctor name
     -- resolves to the module the unit imports it from, not the universe's load-order
-    -- winner.  Reads the persistent universe DECLS (not the Module `accData` field —
-    -- that is dead `[]` on the elaborate/emit path, #154 PR-C), so the overlay fires
+    -- winner.  Reads the persistent universe DECLS (not a decl list threaded through
+    -- the Module arm, which stays `[]` on the elaborate/emit path, #154 PR-C), so the overlay fires
     -- on the run/build gate too, not just `check`.
     --
     --     universe  <  imported-ctor overlay  <  this module's OWN `prog0`.
@@ -2051,10 +2051,10 @@ memberPeelSource : ModuleCtx ->
 memberPeelSource mctx _sigs m v =
   map (_ => v) (omLookup m mctx.mcCells.sigNameSetRef.value)
 
--- typecheck one program with seeded value schemes + accumulated data decls, as
--- the prelude's core pass.  Re-registers prior modules' public data declarations
--- (`accData ++ prog`) so imported constructors AND named-field-variant record
--- info (e.g. ast's DInterface) resolve.  The program's own impls are its impl
+-- typecheck one program with seeded value schemes, as the prelude's core pass.
+-- Prior modules' public data comes from the persistent data universe (and the
+-- fold's oracle accumulator), so imported constructors AND named-field-variant
+-- record info (e.g. ast's DInterface) resolve.  The program's own impls are its impl
 -- universe, as the tree arm's core pass (`elabModuleStamp`) has them: an impl
 -- body's occurrence then routes through the impl's `requires` given on both arms.
 -- Returns the module's own value schemes.  [prev] is the record current before the
@@ -2063,10 +2063,8 @@ export
 checkModuleFull : ModuleCtx ->
   List (String, Scheme) ->
   List Decl ->
-  List Decl ->
   (ModuleBindings, List Decl, ModuleCtx)
-checkModuleFull prev seedVars accData prog =
-  elabModuleStamp prev "" seedVars accData prog prog
+checkModuleFull prev seedVars prog = elabModuleStamp prev "" seedVars prog prog
 
 -- E5: like checkModuleFull but takes [implDecls] (core + every EARLIER module — NOT this
 -- module: foldModules only grows the accumulator for LATER modules, so a module is never in
@@ -3284,9 +3282,8 @@ elabModuleStamp : ModuleCtx ->
   List (String, Scheme) ->
   List Decl ->
   List Decl ->
-  List Decl ->
   (ModuleBindings, List Decl, ModuleCtx)
-elabModuleStamp prev mid seedVars _accData implDecls prog =
+elabModuleStamp prev mid seedVars implDecls prog =
   -- Stampers execute after graph inference via `drainStampQueue`, not here.
   -- See `StampCtx` and `moduleStampOrder` for the replay mechanism.
   let seed = plainModuleSeed seedVars
