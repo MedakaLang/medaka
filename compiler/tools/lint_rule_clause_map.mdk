@@ -8,6 +8,7 @@ import frontend.ast.{
 }
 import frontend.parser.{Positions(..)}
 import driver.diagnostics.{Severity(..)}
+import map as M
 import support.util.{listLen}
 import tools.printer.{exprToString}
 import tools.lint_core.{
@@ -27,7 +28,7 @@ import tools.lint_core.{
 import tools.lint_shared.{
   andThenEtaFn,
   appSpineOf,
-  clausesOf,
+  clauseTable,
   dedupeNamesLoc,
   isEVarNamed,
   mentionsVar,
@@ -174,9 +175,9 @@ clauseMapPair name (nilPs, nilBody) (consPs, consBody) =
 
 -- the transform this definition maps with, if it is a clause-form map.
 -- Clause order is either way round.
-clauseMapFnOf : String -> List Decl -> Option Expr
+clauseMapFnOf : String -> M.Map String (List (List Pat, Expr)) -> Option Expr
 clauseMapFnOf "map" _ = None
-clauseMapFnOf name prog = match clausesOf name prog
+clauseMapFnOf name table = match optionOr [] (M.get name table)
   [a, b] => match clauseMapPair name a b
     Some g => Some g
     None => clauseMapPair name b a
@@ -192,12 +193,15 @@ ruleClauseMap _ _ facts _ prog =
   -- dedupe by name so a two-clause function is inspected once, not once per
   -- clause, keeping the FIRST clause's location (same shape as
   -- `rule-stdlib-reimpl`).
+  let table = clauseTable prog
   flatMap
-    (clauseMapHit prog)
+    (clauseMapHit table)
     (dedupeNamesLoc (flatMap topDefNameL (factDeclLocs facts)))
 
-clauseMapHit : List Decl -> (String, Option Loc) -> List Finding
-clauseMapHit prog (name, loc) = match clauseMapFnOf name prog
+clauseMapHit : M.Map String (List (List Pat, Expr)) ->
+  (String, Option Loc) ->
+  List Finding
+clauseMapHit table (name, loc) = match clauseMapFnOf name table
   None => []
   Some g => [clauseMapFinding name g loc]
 

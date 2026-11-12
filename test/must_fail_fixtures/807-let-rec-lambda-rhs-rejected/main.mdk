@@ -1,3 +1,0 @@
-main =
-  let rec f = x => x + 1
-  println (f 41)

@@ -15,7 +15,7 @@
 # not a test/bin/* oracle.
 #
 # The runs pass `--engines eval`: this is the interpreter's regression corpus.
-# Two of its files carry constructs `medaka check` rejects (#807, #1461), which
+# One of its files carries constructs `medaka check` rejects (#1461), which
 # only the interpreter arm's type-check exemption can run, and a native build of
 # `test_eval_ported.mdk` fails whole-file on a recursive `where`-bound lambda
 # that `medaka run` evaluates correctly.
@@ -31,7 +31,7 @@ DIR="$ROOT/test/ported"
 [ -x "$NATIVE" ] || { echo "SKIP: ./medaka not built — run: make medaka"; exit 2; }
 
 files="test_eval_ported.mdk test_run_ported.mdk test_loader_ported.mdk
-test_eval_divergent_ported.mdk test_eval_letrec_toplevel_ported.mdk
+test_eval_divergent_ported.mdk
 test_eval_internal_prims_ported.mdk"
 
 # ── KNOWN FAILURES ───────────────────────────────────────────────────────────
@@ -153,8 +153,7 @@ test_run_ported.mdk|CLEAN|
 test_eval_ported.mdk|CLEAN|
 test_eval_internal_prims_ported.mdk|CLEAN-INT|
 test_loader_ported.mdk|CLEAN|
-test_eval_divergent_ported.mdk|REJECT|1461
-test_eval_letrec_toplevel_ported.mdk|REJECT|807"
+test_eval_divergent_ported.mdk|REJECT|1461"
 
 tc_ok=0; tc_fail=0; tc_reject=0; tc_promote=0
 printf '\n── typecheck ledger (medaka check) ──\n'
@@ -198,8 +197,7 @@ while IFS='|' read -r tf mode issue; do
         printf '        Issue #%s looks FIXED. Promote this row to CLEAN in %s,\n' "$issue" "$0"
         printf '        update test/ported/TYPECHECK-TRIAGE.txt, and close #%s.\n' "$issue"
         printf '        For #1461 also check whether test_eval_divergent_ported.mdk can be\n'
-        printf '        folded back into test_eval_ported.mdk; same for #807 and\n'
-        printf '        test_eval_letrec_toplevel_ported.mdk.\n'
+        printf '        folded back into test_eval_ported.mdk.\n'
       fi
       ;;
     *) tc_fail=$((tc_fail+1)); printf 'FAIL %s (unknown typecheck-ledger mode "%s")\n' "$tf" "$mode" ;;

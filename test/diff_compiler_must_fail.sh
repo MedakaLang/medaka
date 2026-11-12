@@ -77,6 +77,13 @@
 #                 never regex (ppx_expect and Dune both shipped regex matchers and then
 #                 DELIBERATELY REMOVED them). Pin BOTH the bug's line AND a line proving
 #                 the command still ran.
+#   stderr-line:  the same literal whole-line rule, graded against the verb's STDERR side
+#                 file ($out.err, #1130). The text of an eval E-PANIC lives there. NOT valid
+#                 on `cmd: build`: that verb merges stderr into stdout (2>&1), so a
+#                 stderr-line claim on it is MALFORMED rather than silently ungraded.
+#   control-exit: the exit code the CONTROL must return (default 0, #1144). Use it when the
+#                 control is a REJECTED near-twin of the pin: its rejection is the point.
+#                 A non-zero control-exit waives the check-json "diagnostic-free" rule.
 #   file-after:   the fixture's bytes after an in-place rewrite (fmt --write).
 #
 # Ask of every pin: "what ELSE in this repo could move this string?" If the answer is
@@ -292,8 +299,9 @@ claim_has() { grep -q "^$2:" "$1"; }
 #                                       `cmd:` line carries those flags after the filename.
 #                                       Grades check-policy's exit (0 accept / 1 reject) and
 #                                       its stdout verdict line. ⚠️ A control here must be an
-#                                       ACCEPT case: the suite requires every control to exit
-#                                       0, and a rejection exits 1.
+#                                       ACCEPT case unless the claim sets `control-exit: 1`: the
+#                                       suite requires every control to exit 0 by default, and a
+#                                       rejection exits 1.
 #
 # build / build-run need clang; the guard above fails loudly (exit 2) if it is absent.
 # The binary goes to "$_out.bin" — "$_out" is "$TMP/<name>.out" (main) or "$TMP/<name>.ctl"
@@ -495,6 +503,8 @@ for dir in "$FIXDIR"/*/; do
   cmd="$(claim_get "$claim" cmd)"
   ctl="$(claim_get "$claim" control)"
   exp_exit="$(claim_get "$claim" exit)"
+  ctl_exp="$(claim_get "$claim" control-exit)"
+  [ -n "$ctl_exp" ] || ctl_exp=0
 
   if [ -z "$issue" ] || [ -z "$cmd" ] || [ -z "$exp_exit" ] || [ -z "$ctl" ]; then
     printf 'MALFORMED  %-46s claim.txt needs issue:, cmd:, exit: and control:\n' "$name"
@@ -503,6 +513,13 @@ for dir in "$FIXDIR"/*/; do
   fi
 
   verb="${cmd%% *}"; file="${cmd#* }"
+  # `build` merges stderr into stdout (run_verb, 2>&1), so there is no separate stderr to grade.
+  if [ "$verb" = "build" ] && claim_has "$claim" stderr-line; then
+    printf 'MALFORMED  %-46s stderr-line: on cmd: build (issue #%s)\n' "$name" "$issue"
+    printf '           `build` merges stderr into stdout, so no separate stderr exists to grade.\n'
+    printf '           Pin the build output with stdout-line:, or use build-run to grade the binary.\n'
+    malformed=$((malformed+1)); continue
+  fi
   out="$TMP/$name.out"
   run_verb "$verb" "$dir" "$file" "$out"
   got_exit=$?
@@ -660,6 +677,21 @@ for dir in "$FIXDIR"/*/; do
     done < "$TMP/$name.wantlines"
   fi
 
+  # ── stderr-line: each named EXACT LINE must be present in the verb's stderr (#1130). ──
+  #
+  # Same literal whole-line rule as stdout-line:, graded against the side file every verb
+  # but `build` writes.
+  if claim_has "$claim" stderr-line; then
+    claim_get "$claim" stderr-line > "$TMP/$name.wanterrlines"
+    while IFS= read -r want; do
+      [ -z "$want" ] && continue
+      if ! grep -qxF -- "$want" "$out.err"; then
+        fail="$fail\n     stderr-line: expected this EXACT line in stderr, and it is absent:"
+        fail="$fail\n       - $want"
+      fi
+    done < "$TMP/$name.wanterrlines"
+  fi
+
   # ── file-after: the fixture's bytes after an in-place rewrite (fmt --write) ──
   if claim_has "$claim" file-after; then
     claim_get "$claim" file-after | while IFS= read -r l; do printf '%b\n' "$l"; done > "$TMP/$name.wantf"
@@ -688,9 +720,10 @@ for dir in "$FIXDIR"/*/; do
       if [ "$crc" = "$MUST_FAIL_TIMEOUT_RC" ]; then
         ctl_broke="control '$ctl' TIMED OUT (rc $MUST_FAIL_TIMEOUT_RC = fuse at ${MUST_FAIL_ALARM}s) — nothing was measured; raise MUST_FAIL_ALARM"
       else
-        [ "$crc" = 0 ] || ctl_broke="control '$ctl' exited $crc, expected 0"
+        [ "$crc" = "$ctl_exp" ] || ctl_broke="control '$ctl' exited $crc, expected $ctl_exp"
       fi
-      if [ -z "$ctl_broke" ] && [ "$cverb" = "check-json" ]; then
+      # A non-zero control-exit is a deliberate rejected control, so it may emit diagnostics.
+      if [ -z "$ctl_broke" ] && [ "$cverb" = "check-json" ] && [ "$ctl_exp" = 0 ]; then
         render_diags "$cout" > "$TMP/$name.ctldiags"
         [ -s "$TMP/$name.ctldiags" ] && \
           ctl_broke="control '$ctl' must be diagnostic-free, but emitted: $(head -1 "$TMP/$name.ctldiags")"
