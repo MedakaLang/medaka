@@ -1,0 +1,17 @@
+#!/bin/sh
+# usage: fair2.sh <binA> <binB> <args...> ; each arm run sequentially: 1 warmup + min of 5 wall, then user instructions
+A=$1; B=$2; shift; shift
+export GC_INITIAL_HEAP_SIZE=2147483648 GC_MARKERS=1
+arm() {
+  bin=$1; shift
+  "$bin" "$@" >/dev/null 2>&1
+  "$bin" "$@" >/dev/null 2>&1
+  best=999999
+  for i in 1 2 3 4 5; do
+    s=$(date +%s%N); "$bin" "$@" >/dev/null 2>&1; e=$(date +%s%N); t=$(( (e - s) / 1000000 )); [ $t -lt $best ] && best=$t
+  done
+  ins=$(perf stat -x, -e instructions:u "$bin" "$@" 2>&1 >/dev/null | grep instructions | cut -d, -f1)
+  echo "$best $((ins/1000000))"
+}
+ra=$(arm $A "$@"); rb=$(arm $B "$@")
+echo "$(echo "$@" | sed 's#/var/tmp/medaka-scratch/b/##g; s#/root/medaka/.claude/worktrees/jaunty-wobbling-peach/##g') | wall $(echo $ra | cut -d' ' -f1) -> $(echo $rb | cut -d' ' -f1) ms | instr $(echo $ra | cut -d' ' -f2) -> $(echo $rb | cut -d' ' -f2) M"

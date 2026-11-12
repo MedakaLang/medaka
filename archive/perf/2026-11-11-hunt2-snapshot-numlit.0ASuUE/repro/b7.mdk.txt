@@ -1,0 +1,41 @@
+import list as L
+import string as S
+import bytes.{Bytes}
+import bytes as B
+import base64 as B64
+import hex as Hex
+import base32 as B32
+import crypto.sha256 as Sha
+import crypto.hmac as Hmac
+import json as J
+import time.{monotonic}
+
+timeit : String -> (Int -> Int) -> Int -> <Clock, Stdout> Unit
+timeit name f n =
+  let t0 = monotonic ()
+  let r1 = f n
+  let t1 = monotonic ()
+  let r2 = f (4 * n)
+  let t2 = monotonic ()
+  let a = t1 - t0
+  let b = t2 - t1
+  println "\{name} n=\{n} t1=\{floatToInt (a * 1000000.0)}us t4=\{floatToInt (b * 1000000.0)}us ratio_x10=\{floatToInt (b / (a + 0.000001) * 10.0)} \{r1 - r1 + r2 - r2}"
+
+blob : Int -> Bytes
+blob n = B.encodeUtf8 (S.repeat n "abcdefgh")
+
+main =
+  timeit "b64-enc" (n => S.length (B64.encode (blob n))) 20000
+  timeit "b64-dec" (n => B.length (resultOr (blob 1) (B64.decode (B64.encode (blob n))))) 20000
+  timeit "b64url-enc" (n => S.length (B64.encodeUrlSafe (blob n))) 20000
+  timeit "hex-enc" (n => S.length (Hex.encode (blob n))) 20000
+  timeit "hex-dec" (n => B.length (resultOr (blob 1) (Hex.decode (Hex.encode (blob n))))) 20000
+  timeit "b32-enc" (n => S.length (B32.base32Encode (blob n))) 20000
+  timeit "b32-dec" (n => B.length (resultOr (blob 1) (B32.base32Decode (B32.base32Encode (blob n))))) 20000
+  timeit "sha256" (n => B.length (Sha.sha256 (blob n))) 5000
+  timeit "hmac" (n => B.length (Hmac.hmacSha256 (blob 4) (blob n))) 5000
+  timeit "utf8-enc" (n => B.length (B.encodeUtf8 (S.repeat n "héllo wörld"))) 20000
+  timeit "json-bigstr" (n => S.length (J.stringify (J.JString (S.repeat n "a\"b\n")))) 20000
+  timeit "json-parse-bigstr" (n => if isOk (J.parse (J.stringify (J.JString (S.repeat n "a\"b\n")))) then 1 else 0) 20000
+  timeit "json-parse-deep" (n => if isOk (J.parse (S.repeat n "[" ++ S.repeat n "]")) then 1 else 0) 2000
+  timeit "json-parse-bignum" (n => if isOk (J.parse (S.repeat n "1")) then 1 else 0) 2000

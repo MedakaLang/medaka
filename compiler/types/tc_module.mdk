@@ -110,7 +110,7 @@ import support.util.{
   anyList, dedup, dedupBy, filterList, isNonEmptyL, listLen, orElseOpt, reverseL
 }
 import types.tc_occurrence.{
-  argDispatchIndicesById, binopDispatchMethod, unopMethod
+  argDispatchIndicesById, binopDispatchMethod, dropResolvedNumlits, unopMethod
 }
 import types.tc_init.{
   InitViolation(..), aliasImports, carriedImplReach, initGraphOf, initInputsAt,
@@ -1872,6 +1872,7 @@ processSCC outer sigs grouped0 members =
   -- rigid; the group's own generalization above reads them as free variables, so a
   -- goal `checkSigVarGoals` rejected is not reported a second time.
   declareRigidVars env.teDyn.dcModule (omKeys protectedSigIds)
+  dropResolvedNumlits env.teDyn.dcModule
   -- The group's own occurrences of the members it just promoted (see
   -- `markRecursiveOccurrences`); Flat marks nothing here.
   let groupedOut = match marking
