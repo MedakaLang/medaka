@@ -355,6 +355,54 @@ test "an orphan impl in a later module is refused at emit" =
         ]
         (verdict cp)
 
+-- `v` reaches `w` through the method `sh` and its `impl Sh T`, and `w` reads `v`:
+-- one cycle across two modules.  The emitting lowering simplifies `w`, which must
+-- keep its read of `v`, or `v` leaves the cycle and the module order puts `w`
+-- after a value reaching it.
+test "dependency: simplify keeps a cross-module cycle through a method" =
+  let program = typedProgram [
+    (
+      "a",
+      """
+    public export data Box = Box (Int -> String)
+
+    export interface Sh t where
+      sh : t -> String
+
+    impl Sh Int where
+      sh n = "i" ++ debug n
+
+    export
+    v : Box
+    v = Box (x => sh x)
+    """,
+    ),
+    (
+      "main",
+      """
+    import a.{Box(..), Sh, sh, v}
+
+    data T = T
+
+    w : Box
+    w = Box (y => match v
+      Box f => f y)
+
+    useW : Box -> Int -> String
+    useW b n = match b
+      Box g => g n
+
+    impl Sh T where
+      sh _ = useW w 1
+
+    main = sh T
+    """,
+    ),
+  ]
+  match program
+    Err e => fail e
+    Ok cp => expectEqual [] (verdict cp)
+
 -- An imported module's `main` is never initialised (spec rule I4), so the
 -- carried order leaves it out; the exemption reads its origin, not its name.
 test "membership: an imported module's unread main needs no place" =

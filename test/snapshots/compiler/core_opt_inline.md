@@ -1,5 +1,5 @@
 # META
-source_lines=983
+source_lines=991
 stages=DESUGAR,MARK
 # SOURCE
 import frontend.ast.{
@@ -58,25 +58,33 @@ import types.runtime_types.{
   binderRowIn,
 }
 -- Core IR inlining of small functions: a saturated call of a small top-level
--- function becomes a block that binds each argument, in order, and then runs the
--- function's body, as GHC's simplifier inlines an unfolding at a call site.
+-- function, or of a method occurrence whose evidence is a constant `RKey` and
+-- supplies no dictionary (the call then names one impl entry), becomes a block
+-- that binds each argument, in order, and then runs the callee's body, as GHC's
+-- simplifier inlines an unfolding at a call site.
 --
--- A callee has one clause, at least one parameter, every parameter a variable and
--- none a dictionary, is not marked `@noinline`, does not name itself, and has a
--- body of at most `inlineBudget` nodes.  A call is inlined only where
--- `profitable` says so, and the block it becomes is simplified on the spot.
+-- A callee is a top-level function with one clause, or an impl entry that is
+-- its method's only entry at its instance (`entryTable`).  It has at least one
+-- parameter, none a dictionary, each a variable or the one constructor of its
+-- type applied to variables and wildcards (`admitsParam`).  It is not marked
+-- `@noinline`, does not name itself (an entry: its own method at its own
+-- instance), binds no dictionary, and has a body of at most `inlineBudget`
+-- nodes.  A call is inlined only where `profitable` (P1 to P4) or, for an impl
+-- entry, the P5 trial (`trialled`) says so, and the block it becomes is
+-- simplified on the spot; a call met inside a trial's block is judged with the
+-- whole block.
 --
--- Each argument is bound by a `let` that takes the callee parameter's binder id,
--- so it keeps the parameter's representation, and every binder the body brings is
--- renamed to a name no other site uses.  So an argument is evaluated exactly
--- once, before the body, in order, and no name changes what it refers to:
+-- A variable parameter's argument is bound by a `let` that takes the
+-- parameter's binder id, so it keeps the parameter's representation.  A
+-- constructor parameter's argument is bound to a `$arg` temporary with no binder
+-- id, and a decision on the temporary, which cannot fail, binds the fields
+-- before the body (`callBlock`).  Every binder the body brings is renamed to a
+-- name no other site uses.  So an argument is evaluated exactly once, before the
+-- body, in order, and no name changes what it refers to:
 -- `renameCapturingLocals` runs first, but it renames only a local binder that
 -- spells a top-level binding, an impl method or a name an unfolding head reads,
 -- so a local may still spell an extern no unfolding forwards to.  A call whose
 -- callee reads a name a binder at the site rebinds is therefore left alone.
---
--- A call that is the scrutinee of a decision is inlined when the constructor the
--- body builds is then selected by `simplify`, not allocated.
 --
 -- A guard chain that fails reads the fall-through sentinel, which resumes the
 -- enclosing function's next clause; at a call site that is the caller's.  So a
