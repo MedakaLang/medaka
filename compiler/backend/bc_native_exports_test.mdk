@@ -196,8 +196,8 @@ orphanImpl =
 test "censusBlockers reports the library type the entry constructs" =
   expectEqual [("C5", "lib.Box")] (map ruleKey (censusBlockers libs program))
 
--- A library function whose first parameter is a dictionary: a dictionary the
--- bytecode half allocates cannot be passed to native code.
+-- A library function whose first parameter is a dictionary: a dictionary
+-- crosses the boundary as an ordinary value, so the function runs natively.
 showFn : CBind
 showFn = fn "show" [p "$dict_Show", p "x"] (local "x")
 
@@ -210,20 +210,20 @@ showFacts = { noDeclFacts |
   },
 }
 
-test "nativeNamesOwnedBy refuses a function that takes a dictionary" =
-  expectEqual [] (nativeNamesOwnedBy libs showFacts [showFn])
+test "nativeNamesOwnedBy keeps a function that takes a dictionary" =
+  expectEqual ["show"] (nativeNamesOwnedBy libs showFacts [showFn])
 
-test "censusItems counts a dictionary-taking function as C3" =
+test "censusItems counts a dictionary-taking function as C1" =
   expectEqual
-    [("C3", "show")]
+    [("C1", "show")]
     (map ruleKey (censusItems libs (CProgram [showFn] [] [] [] [] showFacts)))
 
-test "partitionNativeBindings refuses a hand-selected dictionary-taking function" = expectEqual
-  (Some
-    (EmitFault "show" "native selection cannot take a dictionary parameter"))
+test "partitionNativeBindings selects a hand-selected dictionary-taking function" = expectEqual
+  (Some ["show"])
   (match partitionNativeBindings "lib" showFacts [showFn] ["show"]
-    Err fault => Some fault
-    Ok _ => None)
+    Ok (_, natives) =>
+      Some (map ((native : NativeSelection) => native.name) natives)
+    Err _ => None)
 
 test "partitionNativeBindings selects a library value as a global of arity 0" = expectEqual
   (Some (["id"], [("answer", "lib", 0)]))
