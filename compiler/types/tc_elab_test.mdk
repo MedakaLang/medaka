@@ -1033,8 +1033,13 @@ interfaceWithDefault : String -> List Decl
 interfaceWithDefault src = match parse src
   (d@(DInterface { methods = (IfaceMethod n ty _ _) :: _ })) :: _ => [
     DInterface { d |
-      methods =
-        [IfaceMethod n ty (Some (MethodDefault [pvar "x"] (EVar "x"))) None],
+      methods = [
+        IfaceMethod
+          n
+          ty
+          (Some (MethodDefault [FunClause [pvar "x"] (EVar "x")]))
+          None,
+      ],
     },
   ]
   _ => []
@@ -1047,8 +1052,11 @@ defaultParams prog =
       DInterface { methods = ms } =>
         flatMap
           (m => match m
-            IfaceMethod n _ (Some (MethodDefault ps _)) _ =>
-              [(n, flatMap patNames ps)]
+            IfaceMethod n _ (Some (MethodDefault clauses)) _ =>
+              flatMap
+                (c => match c
+                  FunClause ps _ => [(n, flatMap patNames ps)])
+                clauses
             _ => [])
           ms
       _ => [])

@@ -231,7 +231,7 @@ test "DCE roots helpers in impl methods and interface defaults" =
     IfaceMethod
       "default"
       (TyVar "a")
-      (Some (MethodDefault [] (EVar "ifaceHelper")))
+      (Some (MethodDefault [FunClause [] (EVar "ifaceHelper")]))
       None,
   ]
   let decls = [
