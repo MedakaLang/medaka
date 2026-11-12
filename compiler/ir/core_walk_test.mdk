@@ -37,6 +37,7 @@ import ir.core_ir_sexp.{cexprSexp, cprogramToSexp, ctreeSexp, defaultSexpMode}
 import ir.core_walk.{
   clauseBody,
   foldExpr,
+  nodeCount,
   patBinders,
   patBinderIds,
   renameBinders,
@@ -180,11 +181,8 @@ tagCount s tag =
 sexpNodeCount : CExpr -> Int
 sexpNodeCount e = sum (map (tagCount (sexp e)) exprTags)
 
-countNodes : CExpr -> Int
-countNodes e = foldExpr (n _ => n + 1) 0 e
-
 countCase : (String, String -> CExpr) -> Bool
-countCase (_, mk) = countNodes (mk "x") == sexpNodeCount (mk "x")
+countCase (_, mk) = nodeCount (mk "x") == sexpNodeCount (mk "x")
 
 nested : CExpr
 nested =
@@ -200,8 +198,8 @@ nested =
 
 test "foldExpr counts as many nodes as the sexp holds" = expectAll [
   expectEqual [] (map fst (failing countCase fixtures)),
-  expectEqual (sexpNodeCount nested) (countNodes nested),
-  expectEqual 13 (countNodes nested),
+  expectEqual (sexpNodeCount nested) (nodeCount nested),
+  expectEqual 13 (nodeCount nested),
 ]
 
 test "foldExpr visits a node before its children, left to right" =

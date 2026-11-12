@@ -27,6 +27,7 @@ import ir.core_opt_unfold.{
   renameCapturingLocals,
 }
 import ir.core_opt_unfold_test.{expectCase, expectKept, passCaseWith}
+import support.ordmap.{omEmpty}
 -- Sibling test module for `compiler/ir/core_opt_inline.mdk` ([P-TEST-SIBLING]).
 --
 -- `passCase` typechecks a source program, lowers it with the interpreter-safe
@@ -325,7 +326,10 @@ amountThree = [CVar "y" AGlobal, CLit (LInt 3)]
 
 intFacts : SimplifyFacts
 intFacts =
-  SimplifyFacts intRows (planConstructors (CProgram [] [] [] [] [] noDeclFacts))
+  SimplifyFacts
+    intRows
+    (planConstructors (CProgram [] [] [] [] [] noDeclFacts))
+    omEmpty
 
 test "an otherwise arm is decided, so a literal settles the guard" = expectAll [
   expectEqual
