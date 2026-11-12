@@ -117,6 +117,7 @@ import backend.llvm_emit.{
   emitProgramWithStats as llvmStatsChecked,
   emitProgramWithVmBridges as llvmVmBridgesChecked,
   emitProgramForVmInterop as llvmVmInteropChecked,
+  emitProgramForVmExports as llvmVmExportsChecked,
   emitProgramRecord as llvmRecordChecked,
   emitProgramGaps as llvmCensusChecked,
   makeEmitInput,
@@ -166,14 +167,17 @@ llvmStats li plan cp = match llvmStatsChecked li plan cp
 
 -- The VM-facing renderers refuse with a rendered message rather than codes.
 llvmVmBridges : EmitInput -> EmitPlan -> CProgram -> String
-llvmVmBridges li plan cp = match llvmVmBridgesChecked [] li plan cp
-  Ok text => text
-  Err message => message
+llvmVmBridges li plan cp = vmText (llvmVmBridgesChecked [] li plan cp)
+
+vmText : Result String String -> String
+vmText (Ok text) = text
+vmText (Err message) = message
 
 llvmVmInterop : EmitInput -> EmitPlan -> CProgram -> String
-llvmVmInterop li plan cp = match llvmVmInteropChecked li plan cp
-  Ok text => text
-  Err message => message
+llvmVmInterop li plan cp = vmText (llvmVmInteropChecked li plan cp)
+
+llvmVmExports : EmitInput -> EmitPlan -> CProgram -> String
+llvmVmExports li plan cp = vmText (llvmVmExportsChecked [] li plan cp)
 
 llvmRecord : EmitInput -> EmitPlan -> CProgram -> (String, List String)
 llvmRecord li plan cp = match llvmRecordChecked li plan cp
@@ -2469,8 +2473,8 @@ globalVictims = [
 emissionRoutes : List String
 emissionRoutes = [
   "llvm-stats", "llvm-strict", "llvm-vm-bridges", "llvm-vm-interop",
-  "llvm-record", "llvm-census", "wasm-strict", "wasm-unchecked", "wasm-record",
-  "wasm-census"
+  "llvm-vm-exports", "llvm-record", "llvm-census", "wasm-strict",
+  "wasm-unchecked", "wasm-record", "wasm-census"
 ]
 
 physicalVictims : List String
@@ -2577,6 +2581,7 @@ rendererRoute "llvm-stats" = "llvm/emitProgramWithStats"
 rendererRoute "llvm-strict" = "llvm/emitProgram"
 rendererRoute "llvm-vm-bridges" = "llvm/emitProgramWithVmBridges"
 rendererRoute "llvm-vm-interop" = "llvm/emitProgramForVmInterop"
+rendererRoute "llvm-vm-exports" = "llvm/emitProgramForVmExports"
 rendererRoute "llvm-record" = "llvm/emitProgramRecord"
 rendererRoute "llvm-census" = "llvm/emitProgramGaps"
 rendererRoute "wasm-strict" = "wasm/emitProgram"
@@ -2643,6 +2648,7 @@ emissionText route victim =
     "llvm-strict" => llvmStrict li plan cp
     "llvm-vm-bridges" => llvmVmBridges li plan cp
     "llvm-vm-interop" => llvmVmInterop li plan cp
+    "llvm-vm-exports" => llvmVmExports li plan cp
     "llvm-record" => fst (llvmRecord li plan cp)
     "llvm-census" => joinNl (llvmCensus li plan cp)
     "wasm-strict" => wasmStrict wi plan cp

@@ -32,6 +32,7 @@ clauseResult : Int -> (Option Loc, Mono) -> (Option Loc, Mono)
 closeLocalScope : ModuleCtx -> Option ScopeId -> Unit
 composeOp : DynCtx -> Mono -> Mono -> Bool -> Mono
 consOp : DynCtx -> Mono -> Mono -> Mono
+containerParamIsThenable : TcEnv -> Mono -> Bool
 deadAltIndexes : Oracle -> Option TabKey -> List (List Pat) -> Bool -> List (List Pat) -> Int -> List Pat -> List Int
 declareQuantified : ModuleCtx -> Scheme -> Unit
 declareRigidVars : ModuleCtx -> List String -> Unit

@@ -50,6 +50,7 @@ typedef struct {
   mdk_vm_word native;
   mdk_vm_dictionary_template *dictionary;
   mdk_vm_global *global;
+  const mdk_vm_word *cell;
   const mdk_vm_extern *external;
   unsigned runtime_type;
   uint32_t type_id, type_name_size;

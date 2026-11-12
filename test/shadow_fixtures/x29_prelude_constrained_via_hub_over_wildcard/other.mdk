@@ -1,0 +1,4 @@
+-- x29's competing module: an unconstrained `clamp` reached only by wildcard.
+export
+clamp : Int -> Int -> Int -> Int
+clamp _ _ _ = 99

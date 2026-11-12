@@ -1,0 +1,2 @@
+-- x31's hub: re-exports the prelude method `max`. See main.mdk.
+export import core.{max}

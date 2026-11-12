@@ -17,6 +17,7 @@ public export data GeneratedFamily =
   | GenExternEta
   | GenU64
   | GenI64
+  | GenCString
 
 public export data LlvmName =
   | LUserFunction String
@@ -55,6 +56,7 @@ familyTag GenCtorEta = "ctoreta"
 familyTag GenExternEta = "externeta"
 familyTag GenU64 = "u64"
 familyTag GenI64 = "i64"
+familyTag GenCString = "cstring"
 
 export
 llvmName : LlvmName -> String

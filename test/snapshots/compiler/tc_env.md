@@ -1,5 +1,5 @@
 # META
-source_lines=4357
+source_lines=4358
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_env: construction of `ImplEnv`, `ClassEnv`, `MethodEnv` and lookup in every declaration
@@ -3758,17 +3758,18 @@ boundNames path =
 memberBinding : UseMember -> (String, String)
 memberBinding m = (useMemberOrigin m, useMemberLocal m)
 
--- The definer key every fn-side qual table uses for the implicit prelude is `""`, not
--- `"core"` (`modInScope`, `selfDeclArities`, `cmCheckWorker`), because the prelude is
--- checked with the empty module id.  An import path spells it `core`, so a prelude
--- import read under its SPELLED id matches no row at all and yields no context and no
--- dict arity.  Every other module ids identically in both, so this is the whole of the
--- translation.
+-- The key a fn-side qual table files `origin` under when module `mid` defines it.  The
+-- prelude is checked with the empty module id, so its qual rows carry `""` (single-file
+-- check and the frozen prelude interface share that sentinel), while import paths,
+-- definer rows and export tables name it `core`.  Every other module has one id.  Any
+-- module id may be passed, and a reader that matches a qual row against a module id it
+-- holds forms the key here; comparing a held id with a row's module directly misses
+-- every prelude row reached by name.  `methodDictArityAtOrigin` still compares an
+-- interface origin directly (#5224), so a prelude interface's method row misses there
+-- and the bare arity table answers.
 export
-importTableMid : UsePath -> String
-importTableMid path =
-  let mid = useModId path
-  if mid == "core" then "" else mid
+qualKey : String -> String -> (String, String)
+qualKey mid origin = (if mid == "core" then "" else mid, origin)
 
 -- ── the method-IDENTITY rows a module carries (`meExports`) ──
 -- `mid → [(name the row carries this method under, the Ident of the interface
@@ -5075,8 +5076,8 @@ methodRowSameNameView rows =
 (DFunDef false "boundNames" ((PVar "path")) (EApp (EApp (EVar "map") (ELam ((PVar "rows")) (EApp (EApp (EVar "omFromNames") (EApp (EApp (EVar "map") (EVar "snd")) (EVar "rows"))) (EVar "omEmpty")))) (EApp (EVar "importedBindings") (EVar "path"))))
 (DTypeSig false "memberBinding" (TyFun (TyCon "UseMember") (TyTuple (TyCon "String") (TyCon "String"))))
 (DFunDef false "memberBinding" ((PVar "m")) (ETuple (EApp (EVar "useMemberOrigin") (EVar "m")) (EApp (EVar "useMemberLocal") (EVar "m"))))
-(DTypeSig true "importTableMid" (TyFun (TyCon "UsePath") (TyCon "String")))
-(DFunDef false "importTableMid" ((PVar "path")) (EBlock (DoLet false false (PVar "mid") (EApp (EVar "useModId") (EVar "path"))) (DoExpr (EIf (EBinOp "==" (EVar "mid") (ELit (LString "core"))) (ELit (LString "")) (EVar "mid")))))
+(DTypeSig true "qualKey" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyTuple (TyCon "String") (TyCon "String")))))
+(DFunDef false "qualKey" ((PVar "mid") (PVar "origin")) (ETuple (EIf (EBinOp "==" (EVar "mid") (ELit (LString "core"))) (ELit (LString "")) (EVar "mid")) (EVar "origin")))
 (DTypeSig false "declMethodIdents" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Ident")))))
 (DFunDef false "declMethodIdents" ((PVar "decls")) (EApp (EApp (EVar "flatMap") (EVar "declMethodIdentsOf")) (EVar "decls")))
 (DTypeSig false "declMethodIdentsOf" (TyFun (TyCon "Decl") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Ident")))))
@@ -5903,8 +5904,8 @@ methodRowSameNameView rows =
 (DFunDef false "boundNames" ((PVar "path")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "rows")) (EApp (EApp (EVar "omFromNames") (EApp (EApp (EMethodRef "map") (EVar "snd")) (EVar "rows"))) (EVar "omEmpty")))) (EApp (EVar "importedBindings") (EVar "path"))))
 (DTypeSig false "memberBinding" (TyFun (TyCon "UseMember") (TyTuple (TyCon "String") (TyCon "String"))))
 (DFunDef false "memberBinding" ((PVar "m")) (ETuple (EApp (EVar "useMemberOrigin") (EVar "m")) (EApp (EVar "useMemberLocal") (EVar "m"))))
-(DTypeSig true "importTableMid" (TyFun (TyCon "UsePath") (TyCon "String")))
-(DFunDef false "importTableMid" ((PVar "path")) (EBlock (DoLet false false (PVar "mid") (EApp (EVar "useModId") (EVar "path"))) (DoExpr (EIf (EBinOp "==" (EVar "mid") (ELit (LString "core"))) (ELit (LString "")) (EVar "mid")))))
+(DTypeSig true "qualKey" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyTuple (TyCon "String") (TyCon "String")))))
+(DFunDef false "qualKey" ((PVar "mid") (PVar "origin")) (ETuple (EIf (EBinOp "==" (EVar "mid") (ELit (LString "core"))) (ELit (LString "")) (EVar "mid")) (EVar "origin")))
 (DTypeSig false "declMethodIdents" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Ident")))))
 (DFunDef false "declMethodIdents" ((PVar "decls")) (EApp (EApp (EDictApp "flatMap") (EVar "declMethodIdentsOf")) (EVar "decls")))
 (DTypeSig false "declMethodIdentsOf" (TyFun (TyCon "Decl") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Ident")))))

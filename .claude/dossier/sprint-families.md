@@ -74,7 +74,7 @@ first failing row per fixture, so the fix round found two more rows than the fir
 and the new module entered three `test/arch_goldens` closure files. Both were left to the end
 review.) Name `diff_compiler_dict_semantics_ir` and `arch_boundaries` in the marking slice's packet
 and bless the closure goldens there (`ARCH_PINS_WRITE=1`, trailers `Arch-Growth-Override` and
-`Arch-Pin-Raise`). Archive scripts under `archive/perf/` are listed in `test/CI-COVERAGE-TOOLS.txt`
+`Arch-Pin-Raise`, one per added line of a closure golden; the tool should print them: #5247). Archive scripts under `archive/perf/` are listed in `test/CI-COVERAGE-TOOLS.txt`
 in the commit that adds them.
 
 ## Runtime-edit and pinned-hash sprints
@@ -107,3 +107,19 @@ Family: a sprint that edits `runtime/medaka_rt.c` (allocator, GC, stdio). First 
   leaves `<work>/<arm>/medaka_emitter` as the stage-A copy emitted by the live emitter, so `emit` and the emitter half
   of `build` measure an unpatched emitter until it is rebuilt by hand. `base` is unstamped (stale prelude every
   run, single-module link, no 128 MiB heap object): use `cmt_emit` as the `check` reference.
+
+## Scope and registry keying (prelude identity)
+
+Family: a sprint that changes which declaration a bare name means, or which constraint row an import
+carries, in `compiler/types/`. First sighting: `tc-s0-1-the-prelude-is-a-module` (#5212, PR #5217, 2026-11-11).
+
+- **The prelude has two identities.** `core` in the definer and export tables, `""` in the fn-side qual
+  constraint tables and in `selfDeclArities` (#5224). A census or packet that locates a row by key probes both
+  keys: the census looked for `("core", f)`, the rows were under `("", f)`, and the first definer slice was
+  refused. A new reader of a qual table forms its key through `qualKey` (in `tc_env.mdk`); it never compares a held module
+  id with a row's module directly.
+- **A packet in this family states its premise per engine** (`check`, `run`, `run --engine vm`, `build`, wasm),
+  each with a measured verdict. `run` resolves bare names in the eval engine and builds its module frames from
+  impl-method names, outside `compiler/types`, so a typechecker fix does not move it (the first scope-class
+  slice was refused for that). The shadow gate grades check, run and build only (#5223); vm and wasm are probed
+  by hand until it gains the columns.

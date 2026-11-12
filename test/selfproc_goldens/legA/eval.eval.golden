@@ -32,7 +32,7 @@ boolSeeds : List (String, Value a)
 boolToInt : Bool -> Int
 buildCtorFieldOrders : List Decl -> List (String, List String)
 buildMethodReqCounts : Option DispositionTable -> List Decl -> List ((String, String), Int)
-buildModInfos : ProgramFacts -> EnvFrame (Value a) -> EnvFrame (Value a) -> ModExports (Value a) -> List SiblingPair -> List (String, ModExports (Value a)) -> List (String, ModExports (Value a)) -> List (String, List Decl) -> List (ModInfo (Value a))
+buildModInfos : ProgramFacts -> EnvFrame (Value a) -> List (String, Ref (Value a)) -> EnvFrame (Value a) -> ModExports (Value a) -> List SiblingPair -> List (String, ModExports (Value a)) -> List (String, ModExports (Value a)) -> List (String, List Decl) -> List (ModInfo (Value a))
 buildRootModuleStateWith : ProgramFacts -> List (String, Value a) -> List Decl -> List (String, List Decl) -> <a> (List (ModInfo (Value a)), List (String, Ref (Value a)))
 buildStampExterns : Unit -> List (String, Value a)
 bytesBEGo : Array Int -> Int -> U64 -> U64
@@ -268,6 +268,7 @@ modImplEntries : ProgramFacts -> List ((String, String, String), List Int) -> Mo
 moduleCoreExports : ModExports (Value a) -> List (String, Ref (Value a)) -> List Decl -> ModExports (Value a)
 moduleExports : ExportView -> ModExports (Value a) -> List (String, ModExports (Value a)) -> EnvFrame (Value a) -> EnvFrame (Value a) -> List (String, Ref (Value a)) -> List Decl -> ModExports (Value a)
 moduleFileOf : String -> String
+moduleGlobalFrames : List (String, Ref (Value a)) -> EnvFrame (Value a) -> List Decl -> List (EnvFrame (Value a))
 moduleMethodNames : List Decl -> List String
 moduleMethodNamesOf : Decl -> List String
 modulePathMap : Ref (List (String, String))

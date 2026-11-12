@@ -1,0 +1,7 @@
+-- L3: one module alias reaches the hub's own constrained `mine` (2) and the
+-- prelude `clamp` it re-exports (10), each with its context
+import hub as H
+
+main =
+  println (H.mine 3 2)
+  println (H.clamp 0 10 50)

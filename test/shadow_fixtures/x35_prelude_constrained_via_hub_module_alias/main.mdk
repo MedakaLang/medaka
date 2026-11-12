@@ -1,0 +1,5 @@
+-- L3: a module alias of the hub names the same declaration, so `H.clamp` is
+-- the prelude `clamp` with its context, 10
+import hub as H
+
+main = println (H.clamp 0 10 50)

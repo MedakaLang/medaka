@@ -22,7 +22,10 @@ int mdk_vm_callable(mdk_vm_word value, mdk_vm_callable_info *info) {
     info->arity = info->owner->functions[info->target].arguments;
   else if (mdk_vm_native_target(info->closure, &info->owner, &info->arity, &info->native))
     info->target = MDK_VM_NATIVE_FRAME;
-  else return 0;
+  else if (mdk_vm_native_closure(info->closure, &info->arity)) {
+    info->target = MDK_VM_NATIVE_FRAME;
+    info->native = mdk_vm_native_closure_call;
+  } else return 0;
   return cell[0] != MDK_PAP_HEADER || info->saved < info->arity;
 }
 

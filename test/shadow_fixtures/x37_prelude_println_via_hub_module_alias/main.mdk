@@ -1,0 +1,5 @@
+-- L3: `H.println` through a module alias of the hub is the prelude `println`
+-- with its `Display` context, so it prints 5
+import hub as H
+
+main = H.println 5

@@ -26,5 +26,7 @@ int mdk_vm_native_target(mdk_vm_word, const mdk_vm_program **, uint32_t *, mdk_v
 void mdk_vm_native_value(mdk_vm_native_result *, mdk_vm_word);
 void mdk_vm_native_transfer(mdk_vm_native_result *, mdk_vm_word, uint32_t, const mdk_vm_word *);
 mdk_vm_word mdk_vm_enter_native(mdk_vm_word, const mdk_vm_word *);
+int mdk_vm_native_closure(mdk_vm_word, uint32_t *);
+void mdk_vm_native_closure_call(mdk_vm_word, const mdk_vm_word *, mdk_vm_native_result *);
 
 #endif

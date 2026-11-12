@@ -1,0 +1,194 @@
+import backend.bc_emit_state.{EmitFault(..)}
+import backend.bc_native_exports.{
+  CensusItem(..), NativeSelection(..), censusBlockers, censusItems,
+  nativeNamesOwnedBy, partitionNativeBindings, splitCensus
+}
+import frontend.ast.{
+  Addr(..), Lit(..), Pat(..), BinderId(..), noDeclLoc, noBinderId
+}
+import ir.core_ir.{
+  CBind(..), CClause(..), CExpr(..), CImplBody(..), CImplEntry(..),
+  CProgram(..), CallMode(..), CallSite(..), DeclFacts, noDeclFacts, noImplSym
+}
+import support.ordmap.{omEmpty, omInsert}
+import test.{expectEqual}
+import types.symbol_origins.{CoreSymbolOrigins(..), SymbolOrigin(..)}
+
+libs : List String
+libs = ["core", "lib"]
+
+p : String -> Pat
+p name = PVar name noDeclLoc noBinderId
+
+fn : String -> List Pat -> CExpr -> CBind
+fn name pats body = CBind name [CClause pats body] noDeclLoc noBinderId
+
+int : CExpr
+int = CLit (LInt 1)
+
+local : String -> CExpr
+local name = CVar name (ALocal 0 0)
+
+undecided : CallSite
+undecided = CallSite CallDynamic False
+
+-- A library function, a library value, a library function returning a closure
+-- over its parameter (its own frame captures nothing), a binding with no
+-- origin, a user entry that builds a library type, and a lifted local of a
+-- library function and of the user entry.
+idFn : CBind
+idFn = fn "id" [p "x"] (local "x")
+
+answer : CBind
+answer = fn "answer" [] int
+
+reader : CBind
+reader = fn "reader" [p "x"] (CLam [p "y"] (local "x"))
+
+orphan : CBind
+orphan = fn "orphan" [p "x"] (local "x")
+
+entry : CBind
+entry = fn "main" [] (CApp (CVar "Wrap" AGlobal) [int] undecided)
+
+libLift : CBind
+libLift = fn "go$lib$0$lb" [p "x"] (local "x")
+
+userLift : CBind
+userLift = fn "go$main$1$lb" [p "x"] (local "x")
+
+facts : DeclFacts
+facts = { noDeclFacts |
+  factSymbolOrigins = Some CoreSymbolOrigins {
+    functions =
+      fold
+        (acc row => omInsert (fst row) (snd row) acc)
+        omEmpty
+        [
+          ("id", ModuleOrigin "lib" "id"),
+          ("answer", ModuleOrigin "lib" "answer"),
+          ("reader", ModuleOrigin "lib" "reader"),
+          ("main", ModuleOrigin "main" "main"),
+          ("go$lib$0$lb", GeneratedOrigin "lifted-local" ["go$lib$0$lb"]),
+          ("go$main$1$lb", GeneratedOrigin "lifted-local" ["go$main$1$lb"]),
+        ],
+    constructors =
+      omInsert
+        "lib.Box"
+        (omInsert "Wrap" (ModuleOrigin "lib" "Wrap") omEmpty)
+        omEmpty,
+  },
+}
+
+eqInt : CImplEntry
+eqInt =
+  CImplEntry
+    "eq"
+    0
+    2
+    (CImplTagged
+      "Int"
+      "core::Eq|Int|"
+      "core::Eq"
+      noImplSym
+      []
+      [p "a", p "b"]
+      int)
+
+userImpl : CImplEntry
+userImpl =
+  CImplEntry
+    "describe"
+    0
+    1
+    (CImplTagged
+      "lib.Box"
+      "main::Describe|lib.Box|"
+      "main::Describe"
+      noImplSym
+      []
+      [p "a"]
+      int)
+
+program : CProgram
+program =
+  CProgram
+    [idFn, answer, reader, orphan, entry, libLift, userLift]
+    [("Wrap", 1)]
+    [("Wrap", "lib.Box")]
+    [eqInt, userImpl]
+    []
+    facts
+
+test "nativeNamesOwnedBy keeps library functions and values and nothing else" =
+  expectEqual
+    ["id", "answer", "reader"]
+    (nativeNamesOwnedBy libs facts [
+      idFn, answer, reader, orphan, entry, libLift
+    ])
+
+ruleKey : CensusItem -> (String, String)
+ruleKey item = (item.rule, item.key)
+
+test "splitCensus counts one item per class on a hand-built program" =
+  expectEqual
+    [("C1", 2), ("C2", 1), ("C3", 1), ("C4", 1), ("C5", 1), ("C6", 1)]
+    (splitCensus libs program)
+
+test "censusItems names an origin-less binding and skips user-owned ones" =
+  expectEqual
+    [("C1", "id"), ("C2", "answer"), ("C1", "reader"), ("C6", "orphan")]
+    (map
+      ruleKey
+      (filter
+        (item => item.rule /= "C3" && item.rule /= "C4" && item.rule /= "C5")
+        (censusItems libs program)))
+
+test "censusBlockers reports the library type the entry constructs" =
+  expectEqual [("C5", "lib.Box")] (map ruleKey (censusBlockers libs program))
+
+-- A library function whose first parameter is a dictionary: a dictionary the
+-- bytecode half allocates cannot be passed to native code.
+showFn : CBind
+showFn = fn "show" [p "$dict_Show", p "x"] (local "x")
+
+showFacts : DeclFacts
+showFacts = { noDeclFacts |
+  factSymbolOrigins = Some CoreSymbolOrigins {
+    functions = omInsert "show" (ModuleOrigin "lib" "show") omEmpty,
+    constructors = omEmpty,
+  },
+}
+
+test "nativeNamesOwnedBy refuses a function that takes a dictionary" =
+  expectEqual [] (nativeNamesOwnedBy libs showFacts [showFn])
+
+test "censusItems counts a dictionary-taking function as C3" =
+  expectEqual
+    [("C3", "show")]
+    (map ruleKey (censusItems libs (CProgram [showFn] [] [] [] [] showFacts)))
+
+test "partitionNativeBindings refuses a hand-selected dictionary-taking function" = expectEqual
+  (Some
+    (EmitFault "show" "native selection cannot take a dictionary parameter"))
+  (match partitionNativeBindings "lib" showFacts [showFn] ["show"]
+    Err fault => Some fault
+    Ok _ => None)
+
+test "partitionNativeBindings selects a library value as a global of arity 0" = expectEqual
+  (Some (["id"], [("answer", "lib", 0)]))
+  (match partitionNativeBindings "lib" facts [idFn, answer] ["answer"]
+    Ok (locals, natives) => Some (
+      map ((CBind name _ _ _) => name) locals,
+      map
+        ((native : NativeSelection) =>
+          (native.name, native.owner, native.arity))
+        natives,
+    )
+    Err _ => None)
+
+test "partitionNativeBindings refuses a module's main as a global" = expectEqual
+  (Some (EmitFault "main" "native selection cannot be a module's main"))
+  (match partitionNativeBindings "lib" facts [entry] ["main"]
+    Err fault => Some fault
+    Ok _ => None)

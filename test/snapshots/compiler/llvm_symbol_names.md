@@ -1,5 +1,5 @@
 # META
-source_lines=85
+source_lines=87
 stages=DESUGAR,MARK
 # SOURCE
 import backend.runtime_layout.{abiVersion}
@@ -21,6 +21,7 @@ public export data GeneratedFamily =
   | GenExternEta
   | GenU64
   | GenI64
+  | GenCString
 
 public export data LlvmName =
   | LUserFunction String
@@ -59,6 +60,7 @@ familyTag GenCtorEta = "ctoreta"
 familyTag GenExternEta = "externeta"
 familyTag GenU64 = "u64"
 familyTag GenI64 = "i64"
+familyTag GenCString = "cstring"
 
 export
 llvmName : LlvmName -> String
@@ -91,7 +93,7 @@ llvmName (LGeneratedName family scope subject ordinal) =
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("backend" "runtime_layout") ((mem "abiVersion" false))))
 (DUse false (UseGroup ("support" "symbol_encoding") ((mem "encodeComponent" false))))
-(DData Public "GeneratedFamily" () ((variant "GenString" (ConPos)) (variant "GenTrap" (ConPos)) (variant "GenLambda" (ConPos)) (variant "GenMethodValue" (ConPos)) (variant "GenDictValue" (ConPos)) (variant "GenNamedPap" (ConPos)) (variant "GenIndirectPap" (ConPos)) (variant "GenDictCell" (ConPos)) (variant "GenCtorCell" (ConPos)) (variant "GenEta" (ConPos)) (variant "GenCtorPap" (ConPos)) (variant "GenCtorEta" (ConPos)) (variant "GenExternEta" (ConPos)) (variant "GenU64" (ConPos)) (variant "GenI64" (ConPos))) ())
+(DData Public "GeneratedFamily" () ((variant "GenString" (ConPos)) (variant "GenTrap" (ConPos)) (variant "GenLambda" (ConPos)) (variant "GenMethodValue" (ConPos)) (variant "GenDictValue" (ConPos)) (variant "GenNamedPap" (ConPos)) (variant "GenIndirectPap" (ConPos)) (variant "GenDictCell" (ConPos)) (variant "GenCtorCell" (ConPos)) (variant "GenEta" (ConPos)) (variant "GenCtorPap" (ConPos)) (variant "GenCtorEta" (ConPos)) (variant "GenExternEta" (ConPos)) (variant "GenU64" (ConPos)) (variant "GenI64" (ConPos)) (variant "GenCString" (ConPos))) ())
 (DData Public "LlvmName" () ((variant "LUserFunction" (ConPos (TyCon "String"))) (variant "LUserGlobal" (ConPos (TyCon "String"))) (variant "LModuleInit" (ConPos (TyCon "String"))) (variant "LRawWorker" (ConPos (TyCon "String"))) (variant "LFloatWorker" (ConPos (TyCon "String"))) (variant "LImplMethod" (ConPos (TyCon "String") (TyCon "String"))) (variant "LDefaultMethod" (ConPos (TyCon "String") (TyCon "String") (TyCon "String"))) (variant "LSlotFunction" (ConPos (TyCon "String") (TyCon "String"))) (variant "LSlotClosure" (ConPos (TyCon "String") (TyCon "String"))) (variant "LSlotCall" (ConPos (TyCon "Int"))) (variant "LVectorCall" (ConPos (TyCon "Int"))) (variant "LNativeCallBridge" (ConPos (TyCon "String"))) (variant "LVmBridge" (ConPos (TyCon "String"))) (variant "LRuntimeAbi" (ConPos)) (variant "LProgramAbi" (ConPos)) (variant "LPreludeAbi" (ConPos)) (variant "LSuperCount" (ConPos (TyCon "String"))) (variant "LConstructor" (ConPos (TyCon "String"))) (variant "LGeneratedName" (ConPos (TyCon "GeneratedFamily") (TyCon "String") (TyCon "String") (TyCon "Int")))) ())
 (DTypeSig false "familyTag" (TyFun (TyCon "GeneratedFamily") (TyCon "String")))
 (DFunDef false "familyTag" ((PCon "GenString")) (ELit (LString "string")))
@@ -109,6 +111,7 @@ llvmName (LGeneratedName family scope subject ordinal) =
 (DFunDef false "familyTag" ((PCon "GenExternEta")) (ELit (LString "externeta")))
 (DFunDef false "familyTag" ((PCon "GenU64")) (ELit (LString "u64")))
 (DFunDef false "familyTag" ((PCon "GenI64")) (ELit (LString "i64")))
+(DFunDef false "familyTag" ((PCon "GenCString")) (ELit (LString "cstring")))
 (DTypeSig true "llvmName" (TyFun (TyCon "LlvmName") (TyCon "String")))
 (DFunDef false "llvmName" ((PCon "LUserFunction" (PVar "name"))) (EBinOp "++" (ELit (LString "mdk.user.")) (EApp (EVar "encodeComponent") (EVar "name"))))
 (DFunDef false "llvmName" ((PCon "LUserGlobal" (PVar "name"))) (EBinOp "++" (ELit (LString "mdk.global.")) (EApp (EVar "encodeComponent") (EVar "name"))))
@@ -133,7 +136,7 @@ llvmName (LGeneratedName family scope subject ordinal) =
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("backend" "runtime_layout") ((mem "abiVersion" false))))
 (DUse false (UseGroup ("support" "symbol_encoding") ((mem "encodeComponent" false))))
-(DData Public "GeneratedFamily" () ((variant "GenString" (ConPos)) (variant "GenTrap" (ConPos)) (variant "GenLambda" (ConPos)) (variant "GenMethodValue" (ConPos)) (variant "GenDictValue" (ConPos)) (variant "GenNamedPap" (ConPos)) (variant "GenIndirectPap" (ConPos)) (variant "GenDictCell" (ConPos)) (variant "GenCtorCell" (ConPos)) (variant "GenEta" (ConPos)) (variant "GenCtorPap" (ConPos)) (variant "GenCtorEta" (ConPos)) (variant "GenExternEta" (ConPos)) (variant "GenU64" (ConPos)) (variant "GenI64" (ConPos))) ())
+(DData Public "GeneratedFamily" () ((variant "GenString" (ConPos)) (variant "GenTrap" (ConPos)) (variant "GenLambda" (ConPos)) (variant "GenMethodValue" (ConPos)) (variant "GenDictValue" (ConPos)) (variant "GenNamedPap" (ConPos)) (variant "GenIndirectPap" (ConPos)) (variant "GenDictCell" (ConPos)) (variant "GenCtorCell" (ConPos)) (variant "GenEta" (ConPos)) (variant "GenCtorPap" (ConPos)) (variant "GenCtorEta" (ConPos)) (variant "GenExternEta" (ConPos)) (variant "GenU64" (ConPos)) (variant "GenI64" (ConPos)) (variant "GenCString" (ConPos))) ())
 (DData Public "LlvmName" () ((variant "LUserFunction" (ConPos (TyCon "String"))) (variant "LUserGlobal" (ConPos (TyCon "String"))) (variant "LModuleInit" (ConPos (TyCon "String"))) (variant "LRawWorker" (ConPos (TyCon "String"))) (variant "LFloatWorker" (ConPos (TyCon "String"))) (variant "LImplMethod" (ConPos (TyCon "String") (TyCon "String"))) (variant "LDefaultMethod" (ConPos (TyCon "String") (TyCon "String") (TyCon "String"))) (variant "LSlotFunction" (ConPos (TyCon "String") (TyCon "String"))) (variant "LSlotClosure" (ConPos (TyCon "String") (TyCon "String"))) (variant "LSlotCall" (ConPos (TyCon "Int"))) (variant "LVectorCall" (ConPos (TyCon "Int"))) (variant "LNativeCallBridge" (ConPos (TyCon "String"))) (variant "LVmBridge" (ConPos (TyCon "String"))) (variant "LRuntimeAbi" (ConPos)) (variant "LProgramAbi" (ConPos)) (variant "LPreludeAbi" (ConPos)) (variant "LSuperCount" (ConPos (TyCon "String"))) (variant "LConstructor" (ConPos (TyCon "String"))) (variant "LGeneratedName" (ConPos (TyCon "GeneratedFamily") (TyCon "String") (TyCon "String") (TyCon "Int")))) ())
 (DTypeSig false "familyTag" (TyFun (TyCon "GeneratedFamily") (TyCon "String")))
 (DFunDef false "familyTag" ((PCon "GenString")) (ELit (LString "string")))
@@ -151,6 +154,7 @@ llvmName (LGeneratedName family scope subject ordinal) =
 (DFunDef false "familyTag" ((PCon "GenExternEta")) (ELit (LString "externeta")))
 (DFunDef false "familyTag" ((PCon "GenU64")) (ELit (LString "u64")))
 (DFunDef false "familyTag" ((PCon "GenI64")) (ELit (LString "i64")))
+(DFunDef false "familyTag" ((PCon "GenCString")) (ELit (LString "cstring")))
 (DTypeSig true "llvmName" (TyFun (TyCon "LlvmName") (TyCon "String")))
 (DFunDef false "llvmName" ((PCon "LUserFunction" (PVar "name"))) (EBinOp "++" (ELit (LString "mdk.user.")) (EApp (EVar "encodeComponent") (EVar "name"))))
 (DFunDef false "llvmName" ((PCon "LUserGlobal" (PVar "name"))) (EBinOp "++" (ELit (LString "mdk.global.")) (EApp (EVar "encodeComponent") (EVar "name"))))

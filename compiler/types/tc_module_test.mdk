@@ -39,7 +39,10 @@ import types.tc_elab.{drivenEvidence}
 import support.ordmap.{omEmpty}
 import types.repr.{Scheme(..), ppScheme}
 import types.publish.{TcDiag(..), tcCode}
-import types.tc_decls.{buildDeclEnvs, declEnvModulesFrom}
+import types.tc_decls.{
+  buildDeclEnvs, declEnvAccOf, declEnvModulesFrom, importerDefiners
+}
+import types.tc_scope.{aliasConstraintEntries}
 import types.tc_env.{declEnvModule, declEnvRowVisible, emptyDeclEnvAcc}
 import types.tc_mono.{tconBuiltin}
 import types.tc_state.{checkRunResidue, plainModuleSeed}
@@ -49,7 +52,8 @@ import types.tc_test_support.{
 import types.tc_types.{DeclEnvs(..), DrainFinding(..), GraphCtx, ModuleCtx}
 import types.tc_module.{
   checkBodyImpl, checkModuleFull, checkModuleFullDiags, elabModuleStamp,
-  externSchemesGo, findOverlayDecl, overlayScanOne, settleClosedBody
+  externSchemesGo, findOverlayDecl, importDefinersOf, overlayScanOne,
+  settleClosedBody
 }
 import types.tc_stamp.{drainStampQueue}
 import support.util.{joinWith, orElseOpt}
@@ -319,6 +323,49 @@ f = A
   expectEqual
     [([], []), ([("f", "T -> Int")], []), ([("f", "Int")], ["T-TYPE-MISMATCH"])]
     (map (c => (c.chSchemes, c.chErrors)) checked)
+
+-- A graph of the prelude's `clamp`, a hub re-exporting it, and [importer] as `main`.
+hubClampGraph : List Decl -> GraphCtx
+hubClampGraph importer =
+  let g = (fresh ()).mcGraph
+  let core =
+    declsOf
+      "core"
+      """
+export
+clamp : Ord a => a -> a -> a -> a
+clamp lo hi x = x
+"""
+  let mods =
+    [("hub", declsOf "hub" "export import core.{clamp}\n"), ("main", importer)]
+  let coreRow = declEnvModule g 0 "core" core
+  g.declEnvsRef :=
+    buildDeclEnvs
+      g
+      (declEnvAccOf g [coreRow] emptyDeclEnvAcc)
+      coreRow
+      (declEnvModulesFrom g 1 mods)
+  g
+
+test "a prelude function re-exported by a hub keeps the prelude as its definer" =
+  let importer = declsOf "main" """
+import hub.{clamp}
+import core.{clamp as c}
+"""
+  expectEqual
+    [("clamp", ("core", "clamp")), ("c", ("core", "clamp"))]
+    (importDefinersOf (hubClampGraph importer) "main" importer)
+
+-- The prelude's qual rows carry the `""` module id, its definer rows `core`.
+test "a module alias of a hub reaches the re-exported prelude function's qual row" =
+  let importer = declsOf "main" "import hub as H\n"
+  let g = hubClampGraph importer
+  expectEqual
+    [("H.clamp", 1)]
+    (aliasConstraintEntries (importerDefiners g "main") importer [
+      (("", "clamp"), 1),
+      (("hub", "clamp"), 2),
+    ])
 
 test "the elaborating check is the module check over an impl universe" =
   let src = callingSz "True"

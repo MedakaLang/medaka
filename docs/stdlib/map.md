@@ -28,7 +28,7 @@ subtree's size, a key, a value, and the left and right subtrees. The
 constructors are visible for pattern matching, but build maps with the
 functions in this module, which keep the tree balanced.
 
-Instances: [`Index`](#index-map-k-v-k-v), [`Mappable`](#mappable-map-k), [`Filterable`](#filterable-map-k), [`Foldable`](#foldable-map-k), [`Eq`](#eq-map-k-v), [`Ord`](#ord-map-k-v), [`Debug`](#debug-map-k-v), [`Display`](#display-map-k-v), [`Semigroup`](#semigroup-map-k-v), [`FromEntries`](#fromentries-map-k-v-k-v), [`Monoid`](#monoid-map-k-v)
+Instances: [`Index`](#index-map-k-v-k-v), [`Mappable`](#mappable-map-k), [`Filterable`](#filterable-map-k), [`Foldable`](#foldable-map-k), [`Eq`](#eq-map-k-v), [`Ord`](#ord-map-k-v), [`Hashable`](#hashable-map-k-v), [`Debug`](#debug-map-k-v), [`Display`](#display-map-k-v), [`Semigroup`](#semigroup-map-k-v), [`FromEntries`](#fromentries-map-k-v-k-v), [`Monoid`](#monoid-map-k-v)
 
 ## Construction
 
@@ -649,6 +649,14 @@ Maps compare lexicographically by their ascending `(key, value)` pairs.
 > compare (fromList [(1, 10)]) (fromList [(1, 20)])
 Lt
 ```
+
+### `Hashable (Map k v)`
+
+```
+impl Hashable (Map k v) requires Hashable k, Hashable v
+```
+
+Maps hash by their ascending `(key, value)` pairs, so equal maps hash equally.
 
 ### `Debug (Map k v)`
 

@@ -1,5 +1,6 @@
 #include "native.h"
 #include "value.h"
+#include "closure.h"
 #include "../medaka_runtime.h"
 #include <gc.h>
 #include <limits.h>
@@ -40,6 +41,44 @@ int mdk_vm_native_target(mdk_vm_word value, const mdk_vm_program **owner,
   *arity = (uint32_t)cell[0];
   *entry = (mdk_vm_native_fn)(uintptr_t)cell[MDK_CLOSURE_CAPTURE_START + 1];
   return 1;
+}
+
+/* An ordinary native closure is an ABI4 cell `[arity | code | vector | captures...]`
+   built by compiled code: a registered static cell for a captureless closure, a GC
+   allocation otherwise. Nothing in the cell names its producer, so the VM trusts the
+   typed Core program that a word it calls is a function value, and checks only what
+   that claim needs before control leaves the VM: the word is a live GC allocation
+   base or a registered static cell of at least three words; the header is an arity
+   in [0, UINT32_MAX], which excludes the PAP sentinel and every constructor, tuple
+   and reference tag; and the vector is a code address, meaning above the unmapped
+   zero page, outside the GC heap and the static-cell registry, and not one of the
+   VM's own entries (a VM or bridge cell that failed its own validation is malformed,
+   not native). A mistyped word whose header and third slot also pass these checks,
+   such as a short Int array holding a large non-heap element, is outside what the
+   checks can see; typing is what excludes it. The cell carries no owning program,
+   so any program may call it. */
+int mdk_vm_native_closure(mdk_vm_word value, uint32_t *arity) {
+  mdk_vm_word *cell = mdk_vm_cell(value, MDK_CLOSURE_CAPTURE_START);
+  if (!cell || cell[0] < 0 || (uint64_t)cell[0] > UINT32_MAX) return 0;
+  mdk_vm_word vector = cell[MDK_CLOSURE_VECTOR_SLOT];
+  void *code = (void *)(uintptr_t)vector;
+  if ((uint64_t)vector < 4096 || GC_base(code) || mdk_static_cell_bytes(code) > 0 ||
+      vector == (mdk_vm_word)(uintptr_t)mdk_vm_enter_native ||
+      vector == (mdk_vm_word)(uintptr_t)mdk_vm_enter_closure) return 0;
+  *arity = (uint32_t)cell[0];
+  return 1;
+}
+
+/* The raw entry for an ordinary native closure: the vector borrows the frame's
+   argument words for this call and returns a language value, never a transfer. */
+void mdk_vm_native_closure_call(mdk_vm_word closure, const mdk_vm_word *arguments,
+                                mdk_vm_native_result *result) {
+  mdk_vm_word *cell = (mdk_vm_word *)(uintptr_t)closure;
+  mdk_vm_word (*vector)(mdk_vm_word, const mdk_vm_word *) =
+    (mdk_vm_word (*)(mdk_vm_word, const mdk_vm_word *))(uintptr_t)cell[MDK_CLOSURE_VECTOR_SLOT];
+  mdk_vm_word value = vector(closure, arguments);
+  GC_reachable_here(cell);
+  mdk_vm_native_value(result, value);
 }
 
 void mdk_vm_native_value(mdk_vm_native_result *result, mdk_vm_word value) {

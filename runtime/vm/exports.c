@@ -14,9 +14,18 @@ const char *mdk_vm_exports_init(mdk_vm_export_index *index,
   if ((count && !exports) || count > SIZE_MAX / sizeof(*exports))
     return "invalid native export table";
   if (!count) return NULL;
-  for (size_t i = 0; i < count; ++i)
+  for (size_t i = 0; i < count; ++i) {
+    uint32_t arity;
     if (!exports[i].module || !*exports[i].module || !exports[i].name ||
-        !*exports[i].name || !exports[i].entry) return "invalid native export";
+        !*exports[i].name ||
+        !!exports[i].entry + !!exports[i].closure + !!exports[i].global != 1 ||
+        (exports[i].closure && !mdk_vm_native_closure(exports[i].closure, &arity)))
+      return "invalid native export";
+    if (exports[i].global && exports[i].arity)
+      return "native export global has an arity";
+    if (exports[i].closure && arity != exports[i].arity)
+      return "native export closure arity mismatch";
+  }
   index->entries = malloc(count * sizeof(*exports));
   if (!index->entries) return "could not allocate native export index";
   index->count = count;

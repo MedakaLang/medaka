@@ -1,0 +1,5 @@
+-- L3: the wildcard import of a hub that re-exports `clamp` binds the prelude
+-- declaration with its context, 5
+import hub.*
+
+main = println (clamp 0 10 5)

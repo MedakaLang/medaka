@@ -83,7 +83,25 @@ recognize a zero native entry.
 
 `mdk_vm_apply` accepts VM closures and private native bridge closures for exact, partial and over-application;
 callers retain roots for the closure and arguments for the duration of the call.
-Dynamic calls within a program require a closure belonging to that same program.
+Dynamic calls within a program require a closure belonging to that same program,
+or an ordinary native closure, which belongs to no program.
+
+`mdk_vm_callable` recognizes three closure kinds, alone or as the inner closure
+of a PAP: VM closures, private native bridges, and ordinary native closures built
+by compiled code. An ordinary native closure is a GC allocation base or a
+registered static cell of at least three words whose header is an arity in
+`[0, UINT32_MAX]` and whose vector slot is a code address: above the zero page,
+outside the GC heap and the static-cell registry, and not one of the VM's own
+entries. The VM trusts typing for the rest, so a mistyped word that also passes
+those checks is not caught; any other word is refused before control leaves the
+VM. The native-frame dispatcher calls such a closure through
+`mdk_vm_native_closure_call`, which passes the borrowed frame arguments to its
+vector and returns the result as a value. A PAP over a native closure flattens like
+one over a VM closure: saved arguments precede new ones and the inner closure's
+arity decides exact, partial or surplus application. A PAP whose inner word is
+itself a PAP is refused; neither runtime builds one. `mdk_vm_apply` refuses an
+ordinary native closure, since it has no program to execute under; hosts apply it
+through its own vector.
 A returned closure, including one nested inside an aggregate, retains its code
 after the original program handle is destroyed. Native callback entry restores the owning program's argument list when loaded
 through the language entry. Direct C embeddings retain their ambient argument
@@ -109,8 +127,10 @@ budget. Genuine non-tail C callback nesting still consumes C stack; raw function
 must return normally rather than unwind past the VM with `longjmp`.
 
 `mdk_vm_load_with_exports` resolves `NativeFunction` references against an explicit
-host table of module-qualified names, physical arities and trusted raw entry
-pointers. It rejects missing symbols, duplicate identities and arity mismatches
+host table of module-qualified names, physical arities, and either a trusted raw
+entry pointer or an ordinary native closure of that arity, exactly one per row.
+A closure row links to the closure itself; an entry row links to a program-bound
+bridge. It rejects missing symbols, duplicate identities and arity mismatches
 before executing code. The loader copies the export index for sorting and retains
 program-bound closures rather than the caller's table. Native closures, exact and
 tail calls, partial application and overapplication use the shared dispatcher.
@@ -137,8 +157,8 @@ same checked Core program and matching emission plans.
 `emitProgramForVmInterop` emits native embedding objects with static-cell
 bounds and a registration constructor. Nonempty `emitProgramWithVmBridges`
 selections enable the same registration. Descriptors cover immutable data,
-strings, wide integer boxes and capture-free closures; registering a closure's
-storage does not make it callable by the VM. Registration copies and sorts its
+strings, wide integer boxes and capture-free closures; a registered closure is
+callable by the VM as an ordinary native closure. Registration copies and sorts its
 rows using libc allocation, independent of Boehm initialization order. Cells
 and their code must remain loaded for the process lifetime; unloading is unsupported.
 Ordinary native emission omits this table so it does not retain otherwise dead
@@ -147,8 +167,7 @@ must use the interop emission entry.
 
 The embedding host still supplies the export table with matching value-layout
 and package identities; native stdlib package assembly is not implemented.
-Ordinary native closures remain refused by VM dynamic calls. This protocol does
-not change the native ABI or bytecode format.
+This protocol does not change the native ABI or bytecode format.
 
 PAPs copy supplied words into the native `[-1, original closure, count, args...]`
 layout. Reapplication flattens saved arguments before newly supplied arguments.

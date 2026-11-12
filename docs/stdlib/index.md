@@ -345,7 +345,7 @@ HMAC-SHA-256 (RFC 2104) over byte strings.
 
 SHA-256 hashing of a byte string (FIPS 180-4).
 
-- [`sha256AssumeByteDomainFrom`](crypto.sha256.md#sha256assumebytedomainfrom)
+- [`sha256ResumeFrom`](crypto.sha256.md#sha256resumefrom)
 - [`sha256FoldKeyBlock`](crypto.sha256.md#sha256foldkeyblock)
 - [`sha256`](crypto.sha256.md#sha256)
 
@@ -1240,6 +1240,7 @@ Assertions for a test that runs a program.
 - [`spawnTimeoutSeconds`](test_process.md#spawntimeoutseconds)
 - [`boundedVerb`](test_process.md#boundedverb)
 - [`boundedVerbSeconds`](test_process.md#boundedverbseconds)
+- [`buildWithGc`](test_process.md#buildwithgc)
 - [`scratchDir`](test_process.md#scratchdir)
 - [`withScratchDir`](test_process.md#withscratchdir)
 - [`expectSpawnOk`](test_process.md#expectspawnok)

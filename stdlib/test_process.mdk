@@ -112,6 +112,41 @@ boundedVerbSeconds secs cmd args =
       ]
       ++ args)
 
+{- | Runs clang on `args`, linking Boehm GC and libm, killing it after `secs`
+   seconds, with `label` as the script's `$0`.
+
+   The GC headers and library are found through the GC_PREFIX environment
+   variable, then pkg-config, then Homebrew, so a test that builds C against the runtime
+   does not hard-code where the collector lives. `args` carry the flags and
+   sources and `-o` as they would to clang itself.
+
+   > map ((code, _, _) => code) (buildWithGc 60 "doctest" ["--version"])
+   Ok 0 -}
+export
+buildWithGc : Int ->
+  String ->
+  List String ->
+  <Exec> Result String (Int, String, String)
+buildWithGc secs label args =
+  boundedVerbSeconds
+    secs
+    "sh"
+    ([
+        "-c",
+        """
+    if [ -n "${GC_PREFIX:-}" ]; then
+      set -- -I"$GC_PREFIX/include" -L"$GC_PREFIX/lib" "$@"
+    elif pkg-config --exists bdw-gc 2>/dev/null; then
+      set -- $(pkg-config --cflags --libs-only-L bdw-gc) "$@"
+    elif gc_prefix=$(brew --prefix bdw-gc 2>/dev/null) && [ -f "$gc_prefix/include/gc.h" ]; then
+      set -- -I"$gc_prefix/include" -L"$gc_prefix/lib" "$@"
+    fi
+    exec clang "$@" -lgc -lm
+    """,
+        label,
+      ]
+      ++ args)
+
 {- | A fresh, empty directory for a test that has to write files.
 
    Each call makes a new directory, so a caller that wants one directory for

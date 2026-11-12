@@ -1,0 +1,2 @@
+-- x29's hub: re-exports the prelude's constrained `clamp`. See main.mdk.
+export import core.{clamp}

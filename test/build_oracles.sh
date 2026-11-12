@@ -298,7 +298,7 @@ fi
 ENTRIES="eval_run_main eval_run_batch core_ir_run_main \
 eval_main eval_prelude_main eval_prelude_batch \
 eval_dict_main eval_dict_batch eval_typed_main eval_typed_batch \
-eval_typed_modules_main eval_modules_main eval_autoprint_main vm_autoprint_main vm_object_main \
+eval_typed_modules_main eval_modules_main eval_autoprint_main vm_autoprint_main vm_object_main vm_split_main \
 core_ir_main core_ir_prelude_main core_ir_typed_main core_ir_roundtrip_main core_ir_modules_main \
 core_ir_typed_modules_main \
 core_ir_dict_pp_main \

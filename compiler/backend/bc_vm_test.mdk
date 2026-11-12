@@ -1,7 +1,8 @@
 import backend.bc_emit.{emitObject, emitProgramObjectWithNatives}
 import backend.llvm_emit_test_support_test.{llOf}
 import backend.llvm_emit.{
-  emitProgram, emitProgramWithVmBridges, emitProgramForVmInterop, makeEmitInput
+  emitProgram, emitProgramWithVmBridges, emitProgramForVmInterop,
+  emitProgramForVmExports, makeEmitInput
 }
 import backend.llvm_vm_bridge.{planVmBridges}
 import ir.core_ir.{CProgram}
@@ -28,7 +29,7 @@ import ir.core_ir_lower.{lowerProgramEmitWith}
 import test.{
   Expectation, expectEqual, expectAll, expectTrue, expectTextContainsAll, fail
 }
-import test_process.{medakaRoot, boundedVerb, withScratchDir}
+import test_process.{medakaRoot, boundedVerb, buildWithGc, withScratchDir}
 import bytes as B
 import string.{words, toInt, join, contains, replace}
 
@@ -99,17 +100,21 @@ runSource : String ->
   <Exec, IO, FileRead, FileWrite> Result String (Int, String, String)
 runSource = runSourceWith []
 
+-- Encodes [object] to `sample.bco` in [dir]; the index of its entry function.
+writeProbeObject : String -> BytecodeObject -> <IO, FileWrite> Result String Int
+writeProbeObject dir object = do
+  entry <- entryIndex 0 object.functions
+  bytes <- mapErr display (encodeObject object)
+  _ <- writeFileBytes (dir ++ "/sample.bco") (B.toArray bytes)
+  Ok entry
+
 runSourceWith : List String ->
   String ->
   String ->
   <Exec, IO, FileRead, FileWrite> Result String (Int, String, String)
 runSourceWith environment dir source = do
   object <- compileObject source
-  entry <- entryIndex 0 object.functions
-  bytes <- match encodeObject object
-    Ok bytes => Ok bytes
-    Err fault => Err (display fault)
-  _ <- writeFileBytes (dir ++ "/sample.bco") (B.toArray bytes)
+  entry <- writeProbeObject dir object
   result <- boundedVerb
     "env"
     (environment
@@ -140,21 +145,10 @@ buildProbeSources : String ->
   <Exec, IO> Result String Unit
 buildProbeSources dir opt driver extra =
   let root = medakaRoot ()
-  match (boundedVerb
-    "sh"
+  match (buildWithGc
+    60
+    "vm-probe"
     ([
-        "-c",
-        """
-    if [ -n "${GC_PREFIX:-}" ]; then
-      set -- -I"$GC_PREFIX/include" -L"$GC_PREFIX/lib" "$@"
-    elif pkg-config --exists bdw-gc 2>/dev/null; then
-      set -- $(pkg-config --cflags --libs-only-L bdw-gc) "$@"
-    elif gc_prefix=$(brew --prefix bdw-gc 2>/dev/null) && [ -f "$gc_prefix/include/gc.h" ]; then
-      set -- -I"$gc_prefix/include" -L"$gc_prefix/lib" "$@"
-    fi
-    exec clang "$@" -lgc -lm
-    """,
-        "vm-probe",
         "-std=c11",
         opt,
         "-pthread",
@@ -1445,9 +1439,7 @@ nativeExportsAt dir opt =
   ]
   let prepared = do
     object <- compileObjectWithNatives names nativeExportSource
-    entry <- entryIndex 0 object.functions
-    bytes <- mapErr display (encodeObject object)
-    _ <- writeFileBytes (dir ++ "/sample.bco") (B.toArray bytes)
+    entry <- writeProbeObject dir object
     _ <- buildProbeSources
       dir
       opt
@@ -1478,6 +1470,50 @@ nativeExportsAt dir opt =
 test "selected native exports link and execute at O0 and O2" =
   withScratchDir (dir => expectAll (map (nativeExportsAt dir) ["-O0", "-O2"]))
 
+nativeClosureSource : String
+nativeClosureSource =
+  """
+nativeDigits : Int -> Int -> Int -> Int
+nativeDigits a b c = a * 100 + b * 10 + c
+nativeCurry : Int -> Int -> Int -> Int
+nativeCurry a = if a < 0 then nativeCurry (a + 1) else nativeDigits a
+nativeFinish : (Int -> Int -> Int) -> Int -> Int -> Int
+nativeFinish f x y = f x y
+vmDigits : Int -> Int -> Int -> Int
+vmDigits a b c = a * 1000 + b * 100 + c
+main =
+  let partial = nativeDigits 4
+  let stored = nativeCurry 8
+  (nativeDigits 1 2 3, partial 2 9, nativeCurry 5 6 7, stored 9 1, nativeFinish partial 5 6, nativeFinish (vmDigits 3) 2 1)
+"""
+
+nativeClosuresAt : String ->
+  String ->
+  <Exec, IO, FileRead, FileWrite> Expectation
+nativeClosuresAt dir opt =
+  let names =
+    map (mangledName "sample") ["nativeDigits", "nativeCurry", "nativeFinish"]
+  let prepared = do
+    object <- compileObjectWithNatives names nativeClosureSource
+    entry <- writeProbeObject dir object
+    _ <- buildProbeSources
+      dir
+      opt
+      (medakaRoot () ++ "/test/vm/native_closure_test.c")
+      []
+    boundedVerb
+      (dir ++ "/probe")
+      ([dir ++ "/sample.bco", display entry] ++ names)
+  match prepared
+    Err e => fail e
+    Ok result => expectEqual (0, "native closure calls passed\n", "") result
+
+test "VM calls ordinary native closures at O0" =
+  withScratchDir (dir => nativeClosuresAt dir "-O0")
+
+test "VM calls ordinary native closures at O2" =
+  withScratchDir (dir => nativeClosuresAt dir "-O2")
+
 nativeSelectionRefused : List String ->
   String ->
   String ->
@@ -1487,14 +1523,14 @@ nativeSelectionRefused names source expected =
     Err message => expectTextContainsAll [expected] message
     Ok _ => fail "unexpectedly accepted native selection"
 
-test "native selection rejects unknown duplicate and value bindings" = expectAll
+test "native selection rejects unknown duplicate and main bindings" = expectAll
   [
     nativeSelectionRefused ["missing"] "main = 1" "not a top-level binding",
     nativeSelectionRefused
       ["missing", "missing"]
       "main = 1"
       "duplicate native selection",
-    nativeSelectionRefused ["main"] "main = 1" "closed function with arguments",
+    nativeSelectionRefused ["main"] "main = 1" "cannot be a module's main",
   ]
 
 compiledBridgeSource : String
@@ -1601,9 +1637,7 @@ test "compiler generated VM bridges transfer on a bounded C stack" = withScratch
           "sample"
           cp
           (buildEmitPlan VmBackend PreludeFreeRuntime cp))
-      entry <- entryIndex 0 object.functions
-      bytes <- mapErr display (encodeObject object)
-      _ <- writeFileBytes (dir ++ "/sample.bco") (B.toArray bytes)
+      entry <- writeProbeObject dir object
       let renamed = replace "@mdk_program_main(" "@unused_program_main(" ir
       let wrappers = join "\n" [
         bridgeWrapper "raw_step" (mangledName "sample" "nativeStep"),
@@ -1744,3 +1778,103 @@ staticCellRegistry opt dir =
 
 test "static cell descriptors bound reads and preserve mutable heap provenance" = withScratchDir
   (dir => expectAll (map (opt => staticCellRegistry opt dir) ["-O0", "-O2"]))
+
+exportTableLibrary : String
+exportTableLibrary =
+  """
+twice : Int -> Int
+twice n = n + n
+base : Int
+base = twice 20
+export addBase : Int -> Int
+addBase n = n + base
+export scale : Int -> Int -> Int
+scale k n = k * n
+export applyTwice : (Int -> Int) -> Int -> Int
+applyTwice f n = f (f n)
+"""
+
+exportTableUser : String
+exportTableUser =
+  """
+import lib.{addBase, scale, applyTwice}
+main = addBase 2 + scale 6 7 + applyTwice (x => x + 1) 40
+"""
+
+exportTableAt : String -> String -> <Exec, IO, FileRead, FileWrite> Expectation
+exportTableAt opt dir =
+  let names = map (mangledName "lib") ["addBase", "scale", "applyTwice", "base"]
+  let prepared = do
+    cp <- compileCheckedModules [
+      ("lib", exportTableLibrary),
+      ("sample", exportTableUser),
+    ]
+    let input = makeEmitInput RawUnchecked PreludeFreeRuntime [] 0 [] [] ""
+    text <- emitProgramForVmExports
+      ["lib"]
+      input
+      (buildEmitPlan LlvmBackend PreludeFreeRuntime cp)
+      cp
+    object <- mapErr
+      display
+      (emitProgramObjectWithNatives
+        names
+        RawUnchecked
+        "sample"
+        cp
+        (buildEmitPlan VmBackend PreludeFreeRuntime cp))
+    entry <- writeProbeObject dir object
+    _ <- writeFile
+      (dir ++ "/native.ll")
+      (replace "@mdk_program_main(" "@unused_program_main(" text)
+    _ <- buildProbeSources dir opt (medakaRoot ()
+      ++ "/test/vm/native_export_table_test.c") [
+      "-Wno-override-module",
+      dir ++ "/native.ll",
+    ]
+    Ok entry
+  match prepared
+    Err message => fail message
+    Ok entry =>
+      expectEqual
+        (Ok (0, "native export table passed\n", ""))
+        (boundedVerb (dir ++ "/probe") [dir ++ "/sample.bco", display entry])
+
+-- The library's nullary value is imported, so the bytecode half builds no copy:
+-- no definition reference and no value function names it.
+test "a bytecode half imports a library global value and defines no copy of it" =
+  let base = mangledName "lib" "base"
+  let names = map (mangledName "lib") ["addBase", "scale", "applyTwice", "base"]
+  let emitted = do
+    cp <- compileCheckedModules [
+      ("lib", exportTableLibrary),
+      ("sample", exportTableUser),
+    ]
+    mapErr
+      display
+      (emitProgramObjectWithNatives
+        names
+        RawUnchecked
+        "sample"
+        cp
+        (buildEmitPlan VmBackend PreludeFreeRuntime cp))
+  match emitted
+    Err message => fail message
+    Ok object => expectAll [
+      expectEqual
+        [GlobalImport "lib" base]
+        (filter
+          (ref => match ref
+            GlobalImport _ _ => True
+            GlobalDefinition _ => True
+            _ => False)
+          object.references),
+      expectEqual
+        []
+        (filter ((code : FunctionCode) => code.name == base) object.functions),
+    ]
+
+test "a bytecode half calls compiled library functions through the emitted export table at O0" =
+  withScratchDir (exportTableAt "-O0")
+test "a bytecode half calls compiled library functions through the emitted export table at O2" =
+  withScratchDir (exportTableAt "-O2")
