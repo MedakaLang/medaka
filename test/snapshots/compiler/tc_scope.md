@@ -1,5 +1,5 @@
 # META
-source_lines=1780
+source_lines=1785
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_scope: name visibility across imports, read off the envelopes: the method-scope ladder (the
@@ -1764,11 +1764,16 @@ isPreludeMid mid = mid == "core" || mid == ""
 export
 nameableIfaceMethodSet : GraphCtx -> List Decl -> OrdMap Unit
 nameableIfaceMethodSet gctx prog =
-  namesToSet (flatMap snd (nameableIfaceRows gctx prog)) omEmpty
+  namesToSet
+    (flatMap
+      snd
+      (ifaceMethodRows prog
+        ++ importedIfaceRows (ifaceExportsIndex gctx ()) prog))
+    gctx.declEnvsRef.value.deMethods.meCoreIfaceSet
 
 -- The same operand one level less flattened: the (interface name, its method names) rows.
--- `nameableIfaceMethodSet` is defined as this list's flattening, so there is exactly one
--- derivation of the operand.
+-- `nameableIfaceMethodSet` flattens the same rows, taking the `"core"` row's names from
+-- the prebuilt `meCoreIfaceSet` instead of re-inserting them per call.
 export
 nameableIfaceRows : GraphCtx -> List Decl -> List (String, List String)
 nameableIfaceRows gctx prog =
@@ -2065,7 +2070,7 @@ nameableIfaceRowsIn idx prog =
 (DTypeSig true "isPreludeMid" (TyFun (TyCon "String") (TyCon "Bool")))
 (DFunDef false "isPreludeMid" ((PVar "mid")) (EBinOp "||" (EBinOp "==" (EVar "mid") (ELit (LString "core"))) (EBinOp "==" (EVar "mid") (ELit (LString "")))))
 (DTypeSig true "nameableIfaceMethodSet" (TyFun (TyCon "GraphCtx") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "OrdMap") (TyCon "Unit")))))
-(DFunDef false "nameableIfaceMethodSet" ((PVar "gctx") (PVar "prog")) (EApp (EApp (EVar "namesToSet") (EApp (EApp (EVar "flatMap") (EVar "snd")) (EApp (EApp (EVar "nameableIfaceRows") (EVar "gctx")) (EVar "prog")))) (EVar "omEmpty")))
+(DFunDef false "nameableIfaceMethodSet" ((PVar "gctx") (PVar "prog")) (EApp (EApp (EVar "namesToSet") (EApp (EApp (EVar "flatMap") (EVar "snd")) (EBinOp "++" (EApp (EVar "ifaceMethodRows") (EVar "prog")) (EApp (EApp (EVar "importedIfaceRows") (EApp (EApp (EVar "ifaceExportsIndex") (EVar "gctx")) (ELit LUnit))) (EVar "prog"))))) (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EVar "gctx") "declEnvsRef") "value") "deMethods") "meCoreIfaceSet")))
 (DTypeSig true "nameableIfaceRows" (TyFun (TyCon "GraphCtx") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))))))
 (DFunDef false "nameableIfaceRows" ((PVar "gctx") (PVar "prog")) (EApp (EApp (EVar "nameableIfaceRowsIn") (EApp (EApp (EVar "ifaceExportsIndex") (EVar "gctx")) (ELit LUnit))) (EVar "prog")))
 (DTypeSig false "nameableIfaceRowsIn" (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String"))))) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))))))
@@ -2353,7 +2358,7 @@ nameableIfaceRowsIn idx prog =
 (DTypeSig true "isPreludeMid" (TyFun (TyCon "String") (TyCon "Bool")))
 (DFunDef false "isPreludeMid" ((PVar "mid")) (EBinOp "||" (EBinOp "==" (EVar "mid") (ELit (LString "core"))) (EBinOp "==" (EVar "mid") (ELit (LString "")))))
 (DTypeSig true "nameableIfaceMethodSet" (TyFun (TyCon "GraphCtx") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "OrdMap") (TyCon "Unit")))))
-(DFunDef false "nameableIfaceMethodSet" ((PVar "gctx") (PVar "prog")) (EApp (EApp (EVar "namesToSet") (EApp (EApp (EDictApp "flatMap") (EVar "snd")) (EApp (EApp (EVar "nameableIfaceRows") (EVar "gctx")) (EVar "prog")))) (EVar "omEmpty")))
+(DFunDef false "nameableIfaceMethodSet" ((PVar "gctx") (PVar "prog")) (EApp (EApp (EVar "namesToSet") (EApp (EApp (EDictApp "flatMap") (EVar "snd")) (EBinOp "++" (EApp (EVar "ifaceMethodRows") (EVar "prog")) (EApp (EApp (EVar "importedIfaceRows") (EApp (EApp (EVar "ifaceExportsIndex") (EVar "gctx")) (ELit LUnit))) (EVar "prog"))))) (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EVar "gctx") "declEnvsRef") "value") "deMethods") "meCoreIfaceSet")))
 (DTypeSig true "nameableIfaceRows" (TyFun (TyCon "GraphCtx") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))))))
 (DFunDef false "nameableIfaceRows" ((PVar "gctx") (PVar "prog")) (EApp (EApp (EVar "nameableIfaceRowsIn") (EApp (EApp (EVar "ifaceExportsIndex") (EVar "gctx")) (ELit LUnit))) (EVar "prog")))
 (DTypeSig false "nameableIfaceRowsIn" (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String"))))) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))))))

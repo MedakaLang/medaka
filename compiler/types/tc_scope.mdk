@@ -1760,11 +1760,16 @@ isPreludeMid mid = mid == "core" || mid == ""
 export
 nameableIfaceMethodSet : GraphCtx -> List Decl -> OrdMap Unit
 nameableIfaceMethodSet gctx prog =
-  namesToSet (flatMap snd (nameableIfaceRows gctx prog)) omEmpty
+  namesToSet
+    (flatMap
+      snd
+      (ifaceMethodRows prog
+        ++ importedIfaceRows (ifaceExportsIndex gctx ()) prog))
+    gctx.declEnvsRef.value.deMethods.meCoreIfaceSet
 
 -- The same operand one level less flattened: the (interface name, its method names) rows.
--- `nameableIfaceMethodSet` is defined as this list's flattening, so there is exactly one
--- derivation of the operand.
+-- `nameableIfaceMethodSet` flattens the same rows, taking the `"core"` row's names from
+-- the prebuilt `meCoreIfaceSet` instead of re-inserting them per call.
 export
 nameableIfaceRows : GraphCtx -> List Decl -> List (String, List String)
 nameableIfaceRows gctx prog =

@@ -317,6 +317,7 @@ emptyMethodEnv = MethodEnv {
   meByName = omEmpty,
   meExports = omEmpty,
   meIfaceExports = omEmpty,
+  meCoreIfaceSet = omEmpty,
 }
 
 -- The configuration before any drive has built one: no IO join, no profile, nothing

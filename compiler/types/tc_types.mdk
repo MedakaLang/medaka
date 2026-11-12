@@ -843,6 +843,7 @@ public export data MethodEnv = MethodEnv {
   meByName : OrdMap (List MethodRow),  -- spelling → its declarations, in ordinal order
   meExports : OrdMap (List (String, Ident)),
   meIfaceExports : OrdMap (List (String, List String)),
+  meCoreIfaceSet : OrdMap Unit,  -- every method name in the `"core"` row of `meIfaceExports`
 }
 
 -- What one spelling means in one module:

@@ -322,6 +322,12 @@ public export data ModuleExports = ModuleExports {
   -- scanned).  Only `indexExports` fills them, and both constructors go through it.
   nameSet : OrdMap Unit,
   ctorTypes : OrdMap String,
+  -- The member sets of the three namespaces an import's bound names are narrowed
+  -- against (`expCtors`, `expTypes`, `expInterfaces`), so that narrowing builds no
+  -- set per import path.  Filled by `indexExports` only.
+  ctorSet : OrdMap Unit,
+  typeSet : OrdMap Unit,
+  ifaceSet : OrdMap Unit,
 }
 -- public type → its exported ctors
 -- (field, owner type/ctor)
@@ -380,6 +386,9 @@ indexExports exp = { exp |
       (reverseL
         (flatMap ((ty, ctors) => map (c => (c, ty)) ctors) exp.expTypeCtors))
       omEmpty,
+  ctorSet = omFromNames exp.expCtors omEmpty,
+  typeSet = omFromNames exp.expTypes omEmpty,
+  ifaceSet = omFromNames exp.expInterfaces omEmpty,
 }
 
 export
@@ -536,6 +545,9 @@ coreExports preludeDecls = indexExports
     expNewtypeCtors = [],  -- the prelude declares no `newtype` today; nothing to refuse
     nameSet = omEmpty,
     ctorTypes = omEmpty,
+    ctorSet = omEmpty,
+    typeSet = omEmpty,
+    ifaceSet = omEmpty,
   }
 
 -- type → its ctors, ignoring visibility (`nsTypeCtors`' vis-filtered direct rule
@@ -1103,6 +1115,9 @@ buildSurface view coreExp known modId prog ifaceVals =
     expAbstractCtors = directUnder view nsAbstractCtors prog,
     nameSet = omEmpty,
     ctorTypes = omEmpty,
+    ctorSet = omEmpty,
+    typeSet = omEmpty,
+    ifaceSet = omEmpty,
   }
 
 export
