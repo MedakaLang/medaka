@@ -12,7 +12,7 @@ import process_async.{
 }
 import bytes.{encodeUtf8, decodeUtf8}
 import string.{repeat, trim}
-import time.{millis}
+import time.{millis, monotonic}
 import test.{expectEqual, expectTrue}
 
 options : SpawnOptions
@@ -27,15 +27,7 @@ options = SpawnOptions {
 }
 
 pipedOptions : List String -> SpawnOptions
-pipedOptions args = SpawnOptions {
-  argv = args,
-  cwd = "/tmp",
-  env = [],
-  stdin = Piped,
-  stdout = Piped,
-  stderr = Null,
-  group = SameGroup,
-}
+pipedOptions args = { options | argv = args, stdin = Piped, stdout = Piped }
 
 test "cancel tokens retain cancellation" =
   let token = newCancelToken ()
@@ -339,15 +331,7 @@ test "a backpressured worker does not prevent another worker or status progress"
   expectTrue result
 
 sleeper : SpawnOptions
-sleeper = SpawnOptions {
-  argv = ["30"],
-  cwd = "/tmp",
-  env = [],
-  stdin = Null,
-  stdout = Null,
-  stderr = Null,
-  group = SameGroup,
-}
+sleeper = { options | argv = ["30"] }
 
 stopSleeper : Int -> <Clock, Exec "/bin/sleep"> Option StopResult
 stopSleeper graceMs =
@@ -380,3 +364,35 @@ test "a child that honours Terminate within grace is Stopped" = expectTrue
 test "zero grace goes straight to Kill" = expectTrue (match stopSleeper 0
   Some (Killed _) => True
   _ => False)
+
+stubborn : SpawnOptions
+stubborn =
+  { options | argv = ["-c", "trap '' TERM; exec sleep 30"], group = OwnGroup }
+
+deadlineIn : Int -> <Clock, Exec "/bin/sh"> Deadline <Clock, Exec "/bin/sh">
+deadlineIn ms = runAsync (after (millis ms))
+
+stopStubborn : (Int, Int) -> <Clock, Exec "/bin/sh"> Option StopResult
+stopStubborn (deadlineMs, graceMs) =
+  let start = deadlineIn 5000
+  match runAsync (startUntil "/bin/sh" stubborn start (newCancelToken ()))
+    Ok (Started p) =>
+      let deadline = deadlineIn deadlineMs
+      let stopped = runAsync (terminateUntil p (millis graceMs) deadline)
+      match (stopped, dispose p)
+        (Ok result, Ok _) => Some result
+        _ => None
+    _ => None
+
+test "the Terminate grace wait ends at the caller deadline" =
+  let t0 = monotonic ()
+  let result = stopStubborn (1000, 3000)
+  let ms = floatToInt ((monotonic () - t0) * 1000.0)
+  expectTrue (match result
+    Some (Killed _) => ms < 2500
+    _ => False)
+
+test "an expired deadline still observes the child reaped by Kill" = expectTrue
+  (match stopStubborn (-1, 0)
+    Some (Killed _) => True
+    _ => False)

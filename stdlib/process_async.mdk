@@ -1,6 +1,6 @@
 import async.{
-  Async, Wait, liftIO, awaitAny, deadlineAfter, expiredNow, waitFlag, waitRead,
-  waitWrite
+  Async, Wait, liftIO, sleep, awaitAny, deadlineAfter, expiredNow, waitFlag,
+  waitRead, waitWrite
 }
 import bytes.{Bytes}
 import bytes as B
@@ -132,24 +132,45 @@ writeUntil p bytes deadline token = go 0
       Err ProcessBusy => deferThen (park deadline token []) (_ => go offset)
       Err err => deferPure (Err (err, offset))
 
+limitWaits : List (Deadline e) -> List (Wait e)
+-- `map deadlineWait` does not typecheck here: it loses the effect row the
+-- deadlines carry, so the recursion is kept.
+-- lint-disable-next-line rule-clause-map
+limitWaits [] = []
+limitWaits (d :: rest) = deadlineWait d :: limitWaits rest
+
+anyExpired : List (Deadline e) -> <e> Bool
+anyExpired [] = False
+anyExpired (d :: rest) = expiredNow (deadlineWait d) || anyExpired rest
+
 {- | Observes direct-child exit until cancellation or deadline. -}
 export
 waitUntil : Process p ->
   Deadline <Clock, Exec p | e> ->
   CancelToken ->
   Async <Clock, Exec p | e> (Result ProcessError WaitResult)
-waitUntil p deadline token = go ()
+waitUntil p deadline token = waitBounded p deadline [] token
+
+waitBounded : Process p ->
+  Deadline <Clock, Exec p | e> ->
+  List (Deadline <Clock, Exec p | e>) ->
+  CancelToken ->
+  Async <Clock, Exec p | e> (Result ProcessError WaitResult)
+waitBounded p deadline limits token = go ()
   where
     go _ =
       deferThen
         (liftIO (_ => match stop deadline token
           Some True => deferPure (Ok WaitCancelled)
           Some False => deferPure (Ok WaitTimedOut)
-          None => match pollExit p
-            Ok (Some status) => deferPure (Ok (ChildExited status))
-            Ok None | Err ProcessBusy =>
-              deferThen (park deadline token []) (_ => go ())
-            Err err => deferPure (Err err)))
+          None =>
+            if anyExpired limits then
+              deferPure (Ok WaitTimedOut)
+            else match pollExit p
+              Ok (Some status) => deferPure (Ok (ChildExited status))
+              Ok None | Err ProcessBusy =>
+                deferThen (park deadline token (limitWaits limits)) (_ => go ())
+              Err err => deferPure (Err err)))
         identity
 
 {- | Cleanup outcome; a pending ticket must be retained and drained. -}
@@ -218,11 +239,14 @@ public export data StopResult =
   | Killed ExitStatus
   | KillTimedOut
 
-{- | Sends a terminate signal and waits up to the grace duration for the direct
-child to exit (`Stopped`); a grace of zero or less skips the wait. Otherwise
-sends a kill signal and waits until the deadline (`Killed`). If the deadline
-passes (`KillTimedOut`) the process stays owned and undisposed, because a kill
-can stall in uninterruptible I/O. Cleanup ignores user cancellation, so no
+{- | Sends a terminate signal and waits for the direct child to exit
+(`Stopped`) for at most the grace duration or until the deadline, whichever
+comes first; a grace of zero or less skips the wait. Otherwise sends a kill
+signal and waits until the deadline (`Killed`). When the deadline has already
+passed, the child still gets one final non-blocking observation after the kill,
+so a child reaped by the kill is `Killed`. If it is still running
+(`KillTimedOut`) the process stays owned and undisposed, because a kill can
+stall in uninterruptible I/O. Cleanup ignores user cancellation, so no
 `CancelToken` is taken. With a child spawned in its own group the reap also
 kills the group. A signal or wait error, including the closed-process error for
 an already reaped child, is returned as `Err`. -}
@@ -231,31 +255,57 @@ terminateUntil : Process p ->
   Duration ->
   Deadline <Clock, Exec p | e> ->
   Async <Clock, Exec p | e> (Result ProcessError StopResult)
-terminateUntil p grace deadline = deferThen (liftIO (_ =>
-  signal p Terminate)) (sent => match sent
-  Err err => deferPure (Err err)
-  Ok _ =>
-    if toMillis grace <= 0 then
-      killStage p deadline
-    else
-      deferThen (after grace) (graceDeadline => deferThen (waitUntil
-        p
-        graceDeadline
-        (newCancelToken ())) (waited => match waited
-        Ok (ChildExited status) => deferPure (Ok (Stopped status))
-        Ok _ => killStage p deadline
-        Err err => deferPure (Err err))))
+terminateUntil p grace deadline =
+  if toMillis grace <= 0 then
+    killStage p deadline
+  else
+    stopStage
+      p
+      Terminate
+      (after grace)
+      [deadline]
+      Stopped
+      (killStage p deadline)
 
 killStage : Process p ->
   Deadline <Clock, Exec p | e> ->
   Async <Clock, Exec p | e> (Result ProcessError StopResult)
-killStage p deadline = deferThen (liftIO (_ =>
-  signal p Kill)) (sent => match sent
-  Err err => deferPure (Err err)
-  Ok _ => deferThen (waitUntil
+killStage p deadline =
+  stopStage
     p
-    deadline
+    Kill
+    (deferPure deadline)
+    []
+    Killed
+    (deferThen (settleThenPoll p) (polled => match polled
+      Ok (Some status) => deferPure (Ok (Killed status))
+      Ok None | Err ProcessBusy => deferPure (Ok KillTimedOut)
+      Err err => deferPure (Err err)))
+
+-- SIGKILL takes effect asynchronously, so the final observation after a kill
+-- waits this long for the exit to become visible.
+killSettle : Duration
+killSettle = millis 20
+
+settleThenPoll : Process p ->
+  Async <Clock, Exec p | e> (Result ProcessError (Option ExitStatus))
+settleThenPoll p = deferThen (sleep killSettle) (_ => liftIO (_ => pollExit p))
+
+stopStage : Process p ->
+  ProcessSignal ->
+  Async <Clock, Exec p | e> (Deadline <Clock, Exec p | e>) ->
+  List (Deadline <Clock, Exec p | e>) ->
+  (ExitStatus -> StopResult) ->
+  Async <Clock, Exec p | e> (Result ProcessError StopResult) ->
+  Async <Clock, Exec p | e> (Result ProcessError StopResult)
+stopStage p sig mkDeadline limits done unfinished = deferThen (liftIO (_ =>
+  signal p sig)) (sent => match sent
+  Err err => deferPure (Err err)
+  Ok _ => deferThen mkDeadline (waitOn => deferThen (waitBounded
+    p
+    waitOn
+    limits
     (newCancelToken ())) (waited => match waited
-    Ok (ChildExited status) => deferPure (Ok (Killed status))
-    Ok _ => deferPure (Ok KillTimedOut)
-    Err err => deferPure (Err err)))
+    Ok (ChildExited status) => deferPure (Ok (done status))
+    Ok _ => unfinished
+    Err err => deferPure (Err err))))
