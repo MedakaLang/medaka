@@ -455,3 +455,33 @@ test "withScratchDir removes a mode 000 subdirectory and the directory holding i
     match readFile record
       Err e => fail "could not read the scratch record: \{e}"
       Ok dir => expectAll [inner, expectErr (isDir dir)])
+
+test "a compiled parent stops owned groups and leaves siblings and escapers alone" = withScratchDir
+  (dir =>
+    let source = underRoot "test/process_runtime_fixtures/lifecycle.mdk"
+    let binary = "\{dir}/lifecycle"
+    let work = "\{dir}/work"
+    expectAll [
+      expectSpawnOk (underRoot "medaka") ["check", source],
+      expectSpawnOk (underRoot "medaka") ["build", source, "-o", binary],
+      expectSpawnOk "mkdir" [work],
+      expectSpawnOkLine binary [work] "lifecycle cases executed 5 failed 0",
+    ])
+
+-- The output is a measurement for docs/design/PROCESS-SUPERVISION.md; the row
+-- only requires that the probe reached its measurement.
+test "supervisor death is measured against a compiled parent" = withScratchDir
+  (dir =>
+    let source = underRoot "test/process_runtime_fixtures/lifecycle.mdk"
+    let binary = "\{dir}/lifecycle"
+    expectAll [
+      expectSpawnOk (underRoot "medaka") ["build", source, "-o", binary],
+      expectSpawnOkLine
+        "python3"
+        [
+          underRoot "test/process_runtime_fixtures/lifecycle_death.py",
+          binary,
+          dir,
+        ]
+        "death measured",
+    ])
