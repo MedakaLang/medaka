@@ -1,0 +1,20 @@
+total base 192792 M  head 215870 M  delta 23078 M (11.97%)
+symbol                                              base(M)    head(M)   delta(M)
+[.] mdk_value_cmp_raw                                     0      15656      15656
+[.] __memcmp_evex_movbe                               12102      22460      10358
+[.] mdk.user.$specialize$12:mmap__has17:core::Or       1142       3736       2594
+[.] mdk.gen.eta.module.types.tc_solve.mtypes.tc_          0       1356       1356
+[.] mdk_alloc                                         11598      12684       1086
+[.] GC_mark_from                                      32638      33686       1048
+[.] GC_allochblk_nth                                   2986       3628        642
+[.] mdk.user.collect$$6$lb                             1452       1846        394
+[.] mdk.user.mir.core_lint__scopeFaults                 824       1214        390
+[.] GC_push_marked                                     1104       1424        320
+[.] memcmp@plt                                          246        546        300
+[.] mdk.user.mir.core_walk__mapChildrenScoped           212        430        218
+-- largest decreases
+[.] GC_reclaim_generic                                11246      10228      -1018
+[.] GC_header_cache_miss                              11818      10672      -1146
+[.] mdk.user.$specialize$12:mmap__set17:core::Or       8098       6814      -1284
+[.] mdk.gen.eta.module.types.tc_solve.mtypes.tc_       1310          0      -1310
+[.] mdk.user.$specialize$12:mmap__get17:core::Or       6656       4272      -2384
