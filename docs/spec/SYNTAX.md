@@ -1096,9 +1096,9 @@ impl Eq2 (Box a) requires Eq2 a where
 -- conditional impl
 ```
 
-A default is a function definition like any other: write several clauses and every one
-is kept, in order, typed against the method's signature. They take the same number of
-parameters (see Function definitions).
+Write several clauses for a default, next to each other; every one is kept, in order,
+typed against the method's signature, and they take the same number of parameters (see
+Function definitions).
 
 An impl method body accepts the same equation-guard shapes as a top-level
 multi-clause function — inline `| cond = body`, an indented `| … = …` arm

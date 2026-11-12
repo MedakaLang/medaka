@@ -421,6 +421,30 @@ test "clauses of different arity are an error in both orders, for every binder f
         (arityMessages "f x = y => 99\nf 0 y = y\nmain = 1\n"),
     ),
     (
+      "top-level let rec, narrow clause second",
+      expectEqual
+        [arityMessage "f" 2 1]
+        (arityMessages "let rec f 0 y = y\nlet rec f x = y => 99\nmain = 1\n"),
+    ),
+    (
+      "top-level let rec, wide clause second",
+      expectEqual
+        [arityMessage "f" 1 2]
+        (arityMessages "let rec f x = y => 99\nlet rec f 0 y = y\nmain = 1\n"),
+    ),
+    (
+      "top-level let rec after a plain clause",
+      expectEqual
+        [arityMessage "f" 2 1]
+        (arityMessages "f 0 y = y\nlet rec f x = y => 99\nmain = 1\n"),
+    ),
+    (
+      "top-level plain clause after a let rec",
+      expectEqual
+        [arityMessage "f" 1 2]
+        (arityMessages "let rec f x = y => 99\nf 0 y = y\nmain = 1\n"),
+    ),
+    (
       "where-local, narrow clause second",
       expectEqual
         [arityMessage "go" 2 1]
@@ -478,6 +502,12 @@ test "equal arities, an eta-reduced single clause and a nullary value are accept
       expectEqual [] (arityMessages "f 0 y = y\nf x y = x\nmain = 1\n"),
     ),
     ("eta", expectEqual [] (arityMessages "f x = y => x + y\nmain = 1\n")),
+    (
+      "equal in a top-level let rec",
+      expectEqual
+        []
+        (arityMessages "let rec f 0 y = y\nlet rec f x y = x\nmain = 1\n"),
+    ),
     ("nullary", expectEqual [] (arityMessages "v = 4\nmain = 1\n")),
     (
       "equal in an impl",

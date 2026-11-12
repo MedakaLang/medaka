@@ -2065,7 +2065,10 @@ checkIfaceMethod env (IfaceMethod _ t (Some (MethodDefault clauses)) _) =
   checkType None env t ++ flatMap (checkDefaultClause env) clauses
 
 checkDefaultClause : Env -> FunClause -> List ResError
-checkDefaultClause env (FunClause pats body) =
+checkDefaultClause env (FunClause pats body) = checkClauseBody env pats body
+
+checkClauseBody : Env -> List Pat -> Expr -> List ResError
+checkClauseBody env pats body =
   flatMap (checkPat (firstExprLoc body) env) pats
     ++ checkExpr None env (mkScope (patsBindings pats)) body
 
@@ -2117,9 +2120,7 @@ checkRequire env (Require { requireHead = iface, requireArgs = tys }) =
     ++ flatMap (checkType None env) tys
 
 checkImplMethod : Env -> ImplMethod -> List ResError
-checkImplMethod env (ImplMethod _ pats body) =
-  flatMap (checkPat (firstExprLoc body) env) pats
-    ++ checkExpr None env (mkScope (patsBindings pats)) body
+checkImplMethod env (ImplMethod _ pats body) = checkClauseBody env pats body
 
 checkImplIface : Env -> String -> List ImplMethod -> List ResError
 checkImplIface env iface methods
@@ -2497,29 +2498,23 @@ isTransparentDecl _ = False
 -- The one arity rule: every clause of a group takes the same number of
 -- parameters (Haskell 2010 4.4.3.1).  Input is one (arity, loc) per clause in
 -- source order; the result is the first clause whose arity differs from the
--- group's first, as (first arity, its arity, its loc).  An eta-reduced single
--- clause and any all-equal group (zero included) pass.
-raggedClause : List (Int, Option Loc) -> Option (Int, Int, Option Loc)
-raggedClause [] = None
-raggedClause ((a, _) :: rest) = raggedAgainst a rest
-
-raggedAgainst : Int -> List (Int, Option Loc) -> Option (Int, Int, Option Loc)
-raggedAgainst _ [] = None
-raggedAgainst a ((b, l) :: rest)
-  | b == a = raggedAgainst a rest
-  | otherwise = Some (a, b, l)
-
+-- group's first, reported once at that clause.  An eta-reduced single clause
+-- and any all-equal group (zero included) pass.
 clauseArityErrors : String -> List (Int, Option Loc) -> List ResError
-clauseArityErrors n clauses = match raggedClause clauses
-  Some (a, b, l) => [ClauseArityMismatch n a b l]
-  None => []
+clauseArityErrors _ [] = []
+clauseArityErrors n ((a, _) :: rest) = against rest
+  where
+    against [] = []
+    against ((b, l) :: more)
+      | b == a = against more
+      | otherwise = [ClauseArityMismatch n a b l]
 
 funClauseArity : Option Loc -> FunClause -> (Int, Option Loc)
 funClauseArity cur (FunClause ps body) =
   (listLen ps, orElseLoc (firstExprLoc body) cur)
 
--- Top-level clause runs (contiguous same-name DFunDefs, DTypeSig transparent),
--- the same grouping `dupValueBindingErrors` uses.
+-- Top-level clause runs (contiguous same-name DFunDef/DLetGroup clauses,
+-- DTypeSig transparent), the same grouping `dupValueBindingErrors` uses.
 topClauseArityErrors : List Decl -> List ResError
 topClauseArityErrors prog = topArityGo "" [] prog
 
@@ -2529,13 +2524,20 @@ topArityGo : String -> List (Int, Option Loc) -> List Decl -> List ResError
 topArityGo run acc [] = clauseArityErrors run (reverseL acc)
 topArityGo run acc (d :: rest)
   | isTransparentDecl d = topArityGo run acc rest
-  | otherwise = match topArityClause d
-    Some (n, entry) =>
-      if run == n then
-        topArityGo run (entry :: acc) rest
-      else
-        clauseArityErrors run (reverseL acc) ++ topArityGo n [entry] rest
-    None => clauseArityErrors run (reverseL acc) ++ topArityGo "" [] rest
+  | otherwise = match topArityClauses d
+    [] => clauseArityErrors run (reverseL acc) ++ topArityGo "" [] rest
+    entries => topArityEntries run acc entries rest
+
+topArityEntries : String ->
+  List (Int, Option Loc) ->
+  List (String, (Int, Option Loc)) ->
+  List Decl ->
+  List ResError
+topArityEntries run acc [] rest = topArityGo run acc rest
+topArityEntries run acc ((n, entry) :: more) rest
+  | run == n = topArityEntries run (entry :: acc) more rest
+  | otherwise =
+    clauseArityErrors run (reverseL acc) ++ topArityEntries n [entry] more rest
 
 -- The clause's own name token; the body's first span when the parse was unlocated.
 siteOrBody : Loc -> Expr -> Option Loc
@@ -2543,11 +2545,22 @@ siteOrBody site body
   | site == noDeclLoc = firstExprLoc body
   | otherwise = Some site
 
-topArityClause : Decl -> Option (String, (Int, Option Loc))
-topArityClause (DAttrib _ d) = topArityClause d
-topArityClause (DFunDef _ n ps body site _) =
-  Some (n, (listLen ps, siteOrBody site body))
-topArityClause _ = None
+-- Every clause a declaration contributes to a named function: one for a
+-- DFunDef, one per clause of each bind of a DLetGroup (`let rec f ...`), none
+-- for any other decl.
+topArityClauses : Decl -> List (String, (Int, Option Loc))
+topArityClauses (DAttrib _ d) = topArityClauses d
+topArityClauses (DFunDef _ n ps body site _) =
+  [(n, (listLen ps, siteOrBody site body))]
+topArityClauses (DLetGroup _ binds) = flatMap letBindArityClauses binds
+topArityClauses _ = []
+
+letBindArityClauses : LetBind -> List (String, (Int, Option Loc))
+letBindArityClauses (LetBind n clauses site _) =
+  map
+    (c => match c
+      FunClause ps body => (n, (listLen ps, siteOrBody site body)))
+    clauses
 
 -- Impl methods and interface defaults.
 declClauseArityErrors : Decl -> List ResError
@@ -4920,17 +4933,7 @@ stampDecl _ (d@(DTypeSig _ _ _ _ | DExtern _ | DData {  } | DUse _ _ _ | DEffect
 stampIfaceMethod : OrdMap Int -> IfaceMethod -> IfaceMethod
 stampIfaceMethod _ (IfaceMethod nm ty None mloc) = IfaceMethod nm ty None mloc
 stampIfaceMethod top (IfaceMethod nm ty (Some (MethodDefault clauses)) mloc) =
-  IfaceMethod
-    nm
-    ty
-    (Some
-      (MethodDefault
-        (map
-          (c => match c
-            FunClause pats body =>
-              FunClause pats (stampExpr (insertParams pats top) body))
-          clauses)))
-    mloc
+  IfaceMethod nm ty (Some (MethodDefault (map (stampClause top) clauses))) mloc
 
 stampImplMethod : OrdMap Int -> ImplMethod -> ImplMethod
 stampImplMethod top (ImplMethod nm pats body) =
@@ -5711,17 +5714,7 @@ unqualDecl _ (d@(DTypeSig _ _ _ _ | DExtern _ | DData {  } | DUse _ _ _ | DEffec
 unqualIfaceMethod : AliasCtx -> IfaceMethod -> IfaceMethod
 unqualIfaceMethod _ (IfaceMethod nm ty None mloc) = IfaceMethod nm ty None mloc
 unqualIfaceMethod ctx (IfaceMethod nm ty (Some (MethodDefault clauses)) mloc) =
-  IfaceMethod
-    nm
-    ty
-    (Some
-      (MethodDefault
-        (map
-          (c => match c
-            FunClause pats body =>
-              FunClause (map (unqualPat ctx) pats) (unqualExpr ctx body))
-          clauses)))
-    mloc
+  IfaceMethod nm ty (Some (MethodDefault (map (unqualClause ctx) clauses))) mloc
 
 unqualImplMethod : AliasCtx -> ImplMethod -> ImplMethod
 unqualImplMethod ctx (ImplMethod nm pats body) =

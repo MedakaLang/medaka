@@ -50,6 +50,7 @@ checkArm : Option Loc -> Env -> Scope -> Arm -> List ResError
 checkArmGuards : Option Loc -> Env -> Scope -> List Guard -> (List ResError, Scope)
 checkAuthorityName : List String -> Option Loc -> String -> List ResError
 checkBinderLabels : Env -> List (String, KindAnn) -> List ResError
+checkClauseBody : Env -> List Pat -> Expr -> List ResError
 checkConstraint : Option Loc -> Env -> Constraint -> List ResError
 checkDecl : Env -> Decl -> List ResError
 checkDefaultClause : Env -> FunClause -> List ResError
@@ -230,6 +231,7 @@ keepBetter : String -> Int -> Option (String, Int) -> Option (String, Int)
 keepBoundMethods : Env -> List String -> List String
 keepTypeOrigins : List (String, String) -> List (String, String) -> List (String, String)
 lastOf : List String -> String
+letBindArityClauses : LetBind -> List (String, (Int, Option Loc))
 letBindDupErrors : Option Loc -> String -> List FunClause -> List ResError
 locKey : Option Loc -> String
 localBinding : Env -> Scope -> String -> Bool
@@ -295,8 +297,6 @@ pubErr : ModuleExports -> String -> List ResError
 pubErrExpanded : ModuleExports -> (String, String, Loc) -> List ResError
 pubErrLoc : ModuleExports -> (String, Loc) -> List ResError
 publicIfaceMethodVals : List Decl -> Env -> List String
-raggedAgainst : Int -> List (Int, Option Loc) -> Option (Int, Int, Option Loc)
-raggedClause : List (Int, Option Loc) -> Option (Int, Int, Option Loc)
 realImport : ModuleExports -> UsePath -> Loc -> ImportAdds
 recCreateField : Option Loc -> Env -> String -> FieldAssign -> List ResError
 recCreateHead : Option Loc -> Env -> String -> List FieldAssign -> List ResError
@@ -394,7 +394,8 @@ suggestTypeFuzzy : Env -> String -> Option String
 surfaceOfModule : PreludeScope -> Map String ModuleExports -> String -> Option ModuleExports
 taggedOriginBaseNames : List (String, String) -> List String
 takeOriginTrace : Unit -> List (String, List Decl)
-topArityClause : Decl -> Option (String, (Int, Option Loc))
+topArityClauses : Decl -> List (String, (Int, Option Loc))
+topArityEntries : String -> List (Int, Option Loc) -> List (String, (Int, Option Loc)) -> List Decl -> List ResError
 topArityGo : String -> List (Int, Option Loc) -> List Decl -> List ResError
 topBinderNames : List Decl -> List String
 topClauseArityErrors : List Decl -> List ResError
