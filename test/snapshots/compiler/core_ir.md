@@ -1,5 +1,5 @@
 # META
-source_lines=797
+source_lines=805
 stages=DESUGAR,MARK
 # SOURCE
 import types.symbol_origins.{CoreSymbolOrigins, SymbolOrigin(..)}
@@ -269,6 +269,12 @@ export
 entryIface : CImplEntry -> String
 entryIface (CImplEntry _ _ _ (CImplTagged _ _ iface _ _ _ _)) = iface
 entryIface (CImplEntry _ _ _ (CImplDefault iface _ _ _ _ _ _)) = iface
+
+-- The head tag of the type an impl entry's instance is for.
+export
+entryTag : CImplEntry -> String
+entryTag (CImplEntry _ _ _ (CImplTagged tag _ _ _ _ _ _)) = tag
+entryTag (CImplEntry _ _ _ (CImplDefault _ tag _ _ _ _ _)) = tag
 
 -- The canonical full-type key the entry's instance is filed under.
 export
@@ -547,6 +553,8 @@ originModule facts name = match originOf facts name
   Some (ModuleOrigin mid _) => mid
   _ => ""
 
+-- The origin of the Core function [name], when the facts record one.
+export
 originOf : DeclFacts -> String -> Option SymbolOrigin
 originOf facts name = do
   symbols <- facts.factSymbolOrigins
@@ -851,6 +859,9 @@ mapStmtBinders f (CSAssign x e) = CSAssign x (mapExprBinders f e)
 (DTypeSig true "entryIface" (TyFun (TyCon "CImplEntry") (TyCon "String")))
 (DFunDef false "entryIface" ((PCon "CImplEntry" PWild PWild PWild (PCon "CImplTagged" PWild PWild (PVar "iface") PWild PWild PWild PWild))) (EVar "iface"))
 (DFunDef false "entryIface" ((PCon "CImplEntry" PWild PWild PWild (PCon "CImplDefault" (PVar "iface") PWild PWild PWild PWild PWild PWild))) (EVar "iface"))
+(DTypeSig true "entryTag" (TyFun (TyCon "CImplEntry") (TyCon "String")))
+(DFunDef false "entryTag" ((PCon "CImplEntry" PWild PWild PWild (PCon "CImplTagged" (PVar "tag") PWild PWild PWild PWild PWild PWild))) (EVar "tag"))
+(DFunDef false "entryTag" ((PCon "CImplEntry" PWild PWild PWild (PCon "CImplDefault" PWild (PVar "tag") PWild PWild PWild PWild PWild))) (EVar "tag"))
 (DTypeSig true "entryKey" (TyFun (TyCon "CImplEntry") (TyCon "String")))
 (DFunDef false "entryKey" ((PCon "CImplEntry" PWild PWild PWild (PCon "CImplTagged" PWild (PVar "key") PWild PWild PWild PWild PWild))) (EVar "key"))
 (DFunDef false "entryKey" ((PCon "CImplEntry" PWild PWild PWild (PCon "CImplDefault" PWild PWild (PVar "key") PWild PWild PWild PWild))) (EVar "key"))
@@ -890,7 +901,7 @@ mapStmtBinders f (CSAssign x e) = CSAssign x (mapExprBinders f e)
 (DFunDef false "isModuleMain" ((PVar "facts") (PVar "name")) (EMatch (EApp (EApp (EVar "originOf") (EVar "facts")) (EVar "name")) (arm (PCon "Some" (PCon "ModuleOrigin" PWild (PLit (LString "main")))) () (EVar "True")) (arm PWild () (EVar "False"))))
 (DTypeSig true "originModule" (TyFun (TyCon "DeclFacts") (TyFun (TyCon "String") (TyCon "String"))))
 (DFunDef false "originModule" ((PVar "facts") (PVar "name")) (EMatch (EApp (EApp (EVar "originOf") (EVar "facts")) (EVar "name")) (arm (PCon "Some" (PCon "ModuleOrigin" (PVar "mid") PWild)) () (EVar "mid")) (arm PWild () (ELit (LString "")))))
-(DTypeSig false "originOf" (TyFun (TyCon "DeclFacts") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "SymbolOrigin")))))
+(DTypeSig true "originOf" (TyFun (TyCon "DeclFacts") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "SymbolOrigin")))))
 (DFunDef false "originOf" ((PVar "facts") (PVar "name")) (EApp (EApp (EVar "$core.andThen") (EFieldAccess (EVar "facts") "factSymbolOrigins")) (ELam ((PVar "symbols")) (EApp (EApp (EVar "omLookup") (EVar "name")) (EFieldAccess (EVar "symbols") "functions")))))
 (DTypeAlias true "BinderVisit" () (TyFun (TyCon "BinderSite") (TyFun (TyCon "String") (TyFun (TyCon "BinderId") (TyCon "BinderId")))))
 (DData Public "BinderSite" () ((variant "PatternBinder" (ConPos (TyApp (TyCon "Option") (TyCon "CExpr")))) (variant "FunctionBinder" (ConPos (TyApp (TyCon "List") (TyCon "CClause"))))) ())
@@ -1038,6 +1049,9 @@ mapStmtBinders f (CSAssign x e) = CSAssign x (mapExprBinders f e)
 (DTypeSig true "entryIface" (TyFun (TyCon "CImplEntry") (TyCon "String")))
 (DFunDef false "entryIface" ((PCon "CImplEntry" PWild PWild PWild (PCon "CImplTagged" PWild PWild (PVar "iface") PWild PWild PWild PWild))) (EVar "iface"))
 (DFunDef false "entryIface" ((PCon "CImplEntry" PWild PWild PWild (PCon "CImplDefault" (PVar "iface") PWild PWild PWild PWild PWild PWild))) (EVar "iface"))
+(DTypeSig true "entryTag" (TyFun (TyCon "CImplEntry") (TyCon "String")))
+(DFunDef false "entryTag" ((PCon "CImplEntry" PWild PWild PWild (PCon "CImplTagged" (PVar "tag") PWild PWild PWild PWild PWild PWild))) (EVar "tag"))
+(DFunDef false "entryTag" ((PCon "CImplEntry" PWild PWild PWild (PCon "CImplDefault" PWild (PVar "tag") PWild PWild PWild PWild PWild))) (EVar "tag"))
 (DTypeSig true "entryKey" (TyFun (TyCon "CImplEntry") (TyCon "String")))
 (DFunDef false "entryKey" ((PCon "CImplEntry" PWild PWild PWild (PCon "CImplTagged" PWild (PVar "key") PWild PWild PWild PWild PWild))) (EVar "key"))
 (DFunDef false "entryKey" ((PCon "CImplEntry" PWild PWild PWild (PCon "CImplDefault" PWild PWild (PVar "key") PWild PWild PWild PWild))) (EVar "key"))
@@ -1077,7 +1091,7 @@ mapStmtBinders f (CSAssign x e) = CSAssign x (mapExprBinders f e)
 (DFunDef false "isModuleMain" ((PVar "facts") (PVar "name")) (EMatch (EApp (EApp (EVar "originOf") (EVar "facts")) (EVar "name")) (arm (PCon "Some" (PCon "ModuleOrigin" PWild (PLit (LString "main")))) () (EVar "True")) (arm PWild () (EVar "False"))))
 (DTypeSig true "originModule" (TyFun (TyCon "DeclFacts") (TyFun (TyCon "String") (TyCon "String"))))
 (DFunDef false "originModule" ((PVar "facts") (PVar "name")) (EMatch (EApp (EApp (EVar "originOf") (EVar "facts")) (EVar "name")) (arm (PCon "Some" (PCon "ModuleOrigin" (PVar "mid") PWild)) () (EVar "mid")) (arm PWild () (ELit (LString "")))))
-(DTypeSig false "originOf" (TyFun (TyCon "DeclFacts") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "SymbolOrigin")))))
+(DTypeSig true "originOf" (TyFun (TyCon "DeclFacts") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "SymbolOrigin")))))
 (DFunDef false "originOf" ((PVar "facts") (PVar "name")) (EApp (EApp (EVar "$core.andThen") (EFieldAccess (EVar "facts") "factSymbolOrigins")) (ELam ((PVar "symbols")) (EApp (EApp (EVar "omLookup") (EVar "name")) (EFieldAccess (EVar "symbols") "functions")))))
 (DTypeAlias true "BinderVisit" () (TyFun (TyCon "BinderSite") (TyFun (TyCon "String") (TyFun (TyCon "BinderId") (TyCon "BinderId")))))
 (DData Public "BinderSite" () ((variant "PatternBinder" (ConPos (TyApp (TyCon "Option") (TyCon "CExpr")))) (variant "FunctionBinder" (ConPos (TyApp (TyCon "List") (TyCon "CClause"))))) ())

@@ -1,5 +1,5 @@
 # META
-source_lines=382
+source_lines=383
 stages=DESUGAR,MARK
 # SOURCE
 -- The runtime functions every LLVM module declares ahead of its own code: the C
