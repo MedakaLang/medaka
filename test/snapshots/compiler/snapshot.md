@@ -1,5 +1,5 @@
 # META
-source_lines=1527
+source_lines=1511
 stages=DESUGAR,MARK
 # SOURCE
 import types.program_facts.{withSymbolOrigins}
@@ -223,7 +223,7 @@ import support.util.{
 }
 import support.path.{chopExt, baseOf}
 import driver.profile_select.{carryProjectProfile}
-import regex.{Regex, Group, mustCompile, isFullMatch, find}
+import regex.{Regex, mustCompile, isFullMatch}
 import string.{
   split,
   replaceAll,
@@ -1123,14 +1123,11 @@ parseStream out = streamGo (splitNl out) "" [] []
 -- `SECD ` is checked BEFORE `SEC ` reads its name, and neither collides with the `D`
 -- content prefix (both start `S`), so a content line may still say anything at all.
 --
--- One anchored alternation with a capture per branch, rather than one shared
--- `?` for the space: `BEGIN`/`END`/`SECD`/`SEC` each consume exactly one
--- literal space before their payload, but `D` consumes none — a content line
--- is `D` plus the original line verbatim, which can itself start with a
--- space. Folding that into one optional `" ?"` would eat a real leading
--- space off a `D`-tagged line whose content happens to start with one.
-streamLineRe : Regex
-streamLineRe = mustCompile "^(?:BEGIN (.*)|END (.*)|SECD (.*)|SEC (.*)|D(.*))$"
+-- Each tag consumes exactly one literal space before its payload, but `D`
+-- consumes none: a content line is `D` plus the original line verbatim, which
+-- can itself start with a space.  The tags are tested in this order, and
+-- `SECD ` and `SEC ` cannot both hold of one line.  A prefix test per line, not
+-- a regex: the stream has one line per line of every dumped section.
 
 data StreamTag =
   | STBegin String
@@ -1143,26 +1140,13 @@ data StreamTag =
 -- Shared by `streamGo`, `streamTailGo` and `lastBegunGo` — three readers of
 -- the same five-way line dispatch, now one classifier instead of three.
 classifyStreamLine : String -> StreamTag
-classifyStreamLine l = match find streamLineRe l
-  None => STOther
-  Some m => classifyGroups m.groups
-
-classifyGroups : List (Option Group) -> StreamTag
-classifyGroups [g1, g2, g3, g4, g5] = classifyGroups5 g1 g2 g3 g4 g5
-classifyGroups _ = STOther
-
-classifyGroups5 : Option Group ->
-  Option Group ->
-  Option Group ->
-  Option Group ->
-  Option Group ->
-  StreamTag
-classifyGroups5 (Some g) _ _ _ _ = STBegin g.text
-classifyGroups5 _ (Some _) _ _ _ = STEnd
-classifyGroups5 _ _ (Some g) _ _ = STSecD g.text
-classifyGroups5 _ _ _ (Some g) _ = STSec g.text
-classifyGroups5 _ _ _ _ (Some g) = STData g.text
-classifyGroups5 _ _ _ _ _ = STOther
+classifyStreamLine l
+  | startsWith "BEGIN " l = STBegin (drop 6 l)
+  | startsWith "END " l = STEnd
+  | startsWith "SECD " l = STSecD (drop 5 l)
+  | startsWith "SEC " l = STSec (drop 4 l)
+  | startsWith "D" l = STData (drop 1 l)
+  | otherwise = STOther
 
 streamGo : List String ->
   String ->
@@ -1564,7 +1548,7 @@ mapUnit f (x :: rest) =
 (DUse false (UseGroup ("support" "util") ((mem "joinNl" false) (mem "joinWith" false) (mem "splitNl" false) (mem "startsWith" false) (mem "anyList" false) (mem "reverseL" false) (mem "filterList" false))))
 (DUse false (UseGroup ("support" "path") ((mem "chopExt" false) (mem "baseOf" false))))
 (DUse false (UseGroup ("driver" "profile_select") ((mem "carryProjectProfile" false))))
-(DUse false (UseGroup ("regex") ((mem "Regex" false) (mem "Group" false) (mem "mustCompile" false) (mem "isFullMatch" false) (mem "find" false))))
+(DUse false (UseGroup ("regex") ((mem "Regex" false) (mem "mustCompile" false) (mem "isFullMatch" false))))
 (DUse false (UseGroup ("string") ((mem "split" false) (mem "replaceAll" false) (mem "trim" false) (mem "trimRight" false) (mem "take" false) (mem "drop" false) (mem "toInt" false) (mem "toUpper" false))))
 (DTypeSig true "snapSections" (TyApp (TyCon "List") (TyCon "String")))
 (DFunDef false "snapSections" () (EListLit (ELit (LString "META")) (ELit (LString "SOURCE")) (ELit (LString "TOKENS")) (ELit (LString "COMMENTS")) (ELit (LString "POSITIONS")) (ELit (LString "PARSE")) (ELit (LString "PRINTER")) (ELit (LString "DESUGAR")) (ELit (LString "MARK")) (ELit (LString "TYPES")) (ELit (LString "TYPES_USER")) (ELit (LString "CORE_IR")) (ELit (LString "LLVM")) (ELit (LString "WASM")) (ELit (LString "EVAL")) (ELit (LString "CRASH"))))
@@ -1736,21 +1720,9 @@ mapUnit f (x :: rest) =
 (DFunDef false "afterFirst" ((PVar "victim") (PCons (PVar "x") (PVar "rest"))) (EIf (EBinOp "==" (EVar "x") (EVar "victim")) (EVar "rest") (EApp (EApp (EVar "afterFirst") (EVar "victim")) (EVar "rest"))))
 (DTypeSig false "parseStream" (TyFun (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "RunSec"))))))
 (DFunDef false "parseStream" ((PVar "out")) (EApp (EApp (EApp (EApp (EVar "streamGo") (EApp (EVar "splitNl") (EVar "out"))) (ELit (LString ""))) (EListLit)) (EListLit)))
-(DTypeSig false "streamLineRe" (TyCon "Regex"))
-(DFunDef false "streamLineRe" () (EApp (EVar "mustCompile") (ELit (LString "^(?:BEGIN (.*)|END (.*)|SECD (.*)|SEC (.*)|D(.*))$"))))
 (DData Private "StreamTag" () ((variant "STBegin" (ConPos (TyCon "String"))) (variant "STEnd" (ConPos)) (variant "STSecD" (ConPos (TyCon "String"))) (variant "STSec" (ConPos (TyCon "String"))) (variant "STData" (ConPos (TyCon "String"))) (variant "STOther" (ConPos))) ())
 (DTypeSig false "classifyStreamLine" (TyFun (TyCon "String") (TyCon "StreamTag")))
-(DFunDef false "classifyStreamLine" ((PVar "l")) (EMatch (EApp (EApp (EVar "find") (EVar "streamLineRe")) (EVar "l")) (arm (PCon "None") () (EVar "STOther")) (arm (PCon "Some" (PVar "m")) () (EApp (EVar "classifyGroups") (EFieldAccess (EVar "m") "groups")))))
-(DTypeSig false "classifyGroups" (TyFun (TyApp (TyCon "List") (TyApp (TyCon "Option") (TyCon "Group"))) (TyCon "StreamTag")))
-(DFunDef false "classifyGroups" ((PList (PVar "g1") (PVar "g2") (PVar "g3") (PVar "g4") (PVar "g5"))) (EApp (EApp (EApp (EApp (EApp (EVar "classifyGroups5") (EVar "g1")) (EVar "g2")) (EVar "g3")) (EVar "g4")) (EVar "g5")))
-(DFunDef false "classifyGroups" (PWild) (EVar "STOther"))
-(DTypeSig false "classifyGroups5" (TyFun (TyApp (TyCon "Option") (TyCon "Group")) (TyFun (TyApp (TyCon "Option") (TyCon "Group")) (TyFun (TyApp (TyCon "Option") (TyCon "Group")) (TyFun (TyApp (TyCon "Option") (TyCon "Group")) (TyFun (TyApp (TyCon "Option") (TyCon "Group")) (TyCon "StreamTag")))))))
-(DFunDef false "classifyGroups5" ((PCon "Some" (PVar "g")) PWild PWild PWild PWild) (EApp (EVar "STBegin") (EFieldAccess (EVar "g") "text")))
-(DFunDef false "classifyGroups5" (PWild (PCon "Some" PWild) PWild PWild PWild) (EVar "STEnd"))
-(DFunDef false "classifyGroups5" (PWild PWild (PCon "Some" (PVar "g")) PWild PWild) (EApp (EVar "STSecD") (EFieldAccess (EVar "g") "text")))
-(DFunDef false "classifyGroups5" (PWild PWild PWild (PCon "Some" (PVar "g")) PWild) (EApp (EVar "STSec") (EFieldAccess (EVar "g") "text")))
-(DFunDef false "classifyGroups5" (PWild PWild PWild PWild (PCon "Some" (PVar "g"))) (EApp (EVar "STData") (EFieldAccess (EVar "g") "text")))
-(DFunDef false "classifyGroups5" (PWild PWild PWild PWild PWild) (EVar "STOther"))
+(DFunDef false "classifyStreamLine" ((PVar "l")) (EIf (EApp (EApp (EVar "startsWith") (ELit (LString "BEGIN "))) (EVar "l")) (EApp (EVar "STBegin") (EApp (EApp (EVar "drop") (ELit (LInt 6))) (EVar "l"))) (EIf (EApp (EApp (EVar "startsWith") (ELit (LString "END "))) (EVar "l")) (EVar "STEnd") (EIf (EApp (EApp (EVar "startsWith") (ELit (LString "SECD "))) (EVar "l")) (EApp (EVar "STSecD") (EApp (EApp (EVar "drop") (ELit (LInt 5))) (EVar "l"))) (EIf (EApp (EApp (EVar "startsWith") (ELit (LString "SEC "))) (EVar "l")) (EApp (EVar "STSec") (EApp (EApp (EVar "drop") (ELit (LInt 4))) (EVar "l"))) (EIf (EApp (EApp (EVar "startsWith") (ELit (LString "D"))) (EVar "l")) (EApp (EVar "STData") (EApp (EApp (EVar "drop") (ELit (LInt 1))) (EVar "l"))) (EIf (EVar "otherwise") (EVar "STOther") (EApp (EVar "__fallthrough__") (ELit LUnit)))))))))
 (DTypeSig false "streamGo" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyFun (TyCon "Sections") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Sections"))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "RunSec")))))))))
 (DFunDef false "streamGo" ((PList) PWild PWild (PVar "acc")) (EApp (EApp (EVar "map") (EVar "settleSecs")) (EApp (EVar "reverseL") (EVar "acc"))))
 (DFunDef false "streamGo" ((PCons (PVar "l") (PVar "rest")) (PVar "cur") (PVar "secs") (PVar "acc")) (EMatch (EApp (EVar "classifyStreamLine") (EVar "l")) (arm (PCon "STBegin" (PVar "p")) () (EApp (EApp (EApp (EApp (EVar "streamGo") (EVar "rest")) (EVar "p")) (EListLit)) (EVar "acc"))) (arm (PCon "STEnd") () (EApp (EApp (EApp (EApp (EVar "streamGo") (EVar "rest")) (ELit (LString ""))) (EListLit)) (EApp (EApp (EApp (EVar "flushCur") (EVar "cur")) (EVar "secs")) (EVar "acc")))) (arm (PCon "STSecD" (PVar "n")) () (EApp (EApp (EApp (EApp (EVar "streamGo") (EVar "rest")) (EVar "cur")) (EBinOp "::" (ETuple (EVar "n") (EVar "True") (EListLit)) (EVar "secs"))) (EVar "acc"))) (arm (PCon "STSec" (PVar "n")) () (EApp (EApp (EApp (EApp (EVar "streamGo") (EVar "rest")) (EVar "cur")) (EBinOp "::" (ETuple (EVar "n") (EVar "False") (EListLit)) (EVar "secs"))) (EVar "acc"))) (arm (PCon "STData" (PVar "d")) () (EApp (EApp (EApp (EApp (EVar "streamGo") (EVar "rest")) (EVar "cur")) (EApp (EApp (EVar "pushLine") (EVar "d")) (EVar "secs"))) (EVar "acc"))) (arm (PCon "STOther") () (EApp (EApp (EApp (EApp (EVar "streamGo") (EVar "rest")) (EVar "cur")) (EVar "secs")) (EVar "acc")))))
@@ -1904,7 +1876,7 @@ mapUnit f (x :: rest) =
 (DUse false (UseGroup ("support" "util") ((mem "joinNl" false) (mem "joinWith" false) (mem "splitNl" false) (mem "startsWith" false) (mem "anyList" false) (mem "reverseL" false) (mem "filterList" false))))
 (DUse false (UseGroup ("support" "path") ((mem "chopExt" false) (mem "baseOf" false))))
 (DUse false (UseGroup ("driver" "profile_select") ((mem "carryProjectProfile" false))))
-(DUse false (UseGroup ("regex") ((mem "Regex" false) (mem "Group" false) (mem "mustCompile" false) (mem "isFullMatch" false) (mem "find" false))))
+(DUse false (UseGroup ("regex") ((mem "Regex" false) (mem "mustCompile" false) (mem "isFullMatch" false))))
 (DUse false (UseGroup ("string") ((mem "split" false) (mem "replaceAll" false) (mem "trim" false) (mem "trimRight" false) (mem "take" false) (mem "drop" false) (mem "toInt" false) (mem "toUpper" false))))
 (DTypeSig true "snapSections" (TyApp (TyCon "List") (TyCon "String")))
 (DFunDef false "snapSections" () (EListLit (ELit (LString "META")) (ELit (LString "SOURCE")) (ELit (LString "TOKENS")) (ELit (LString "COMMENTS")) (ELit (LString "POSITIONS")) (ELit (LString "PARSE")) (ELit (LString "PRINTER")) (ELit (LString "DESUGAR")) (ELit (LString "MARK")) (ELit (LString "TYPES")) (ELit (LString "TYPES_USER")) (ELit (LString "CORE_IR")) (ELit (LString "LLVM")) (ELit (LString "WASM")) (ELit (LString "EVAL")) (ELit (LString "CRASH"))))
@@ -2076,21 +2048,9 @@ mapUnit f (x :: rest) =
 (DFunDef false "afterFirst" ((PVar "victim") (PCons (PVar "x") (PVar "rest"))) (EIf (EBinOp "==" (EVar "x") (EVar "victim")) (EVar "rest") (EApp (EApp (EVar "afterFirst") (EVar "victim")) (EVar "rest"))))
 (DTypeSig false "parseStream" (TyFun (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "RunSec"))))))
 (DFunDef false "parseStream" ((PVar "out")) (EApp (EApp (EApp (EApp (EVar "streamGo") (EApp (EVar "splitNl") (EVar "out"))) (ELit (LString ""))) (EListLit)) (EListLit)))
-(DTypeSig false "streamLineRe" (TyCon "Regex"))
-(DFunDef false "streamLineRe" () (EApp (EVar "mustCompile") (ELit (LString "^(?:BEGIN (.*)|END (.*)|SECD (.*)|SEC (.*)|D(.*))$"))))
 (DData Private "StreamTag" () ((variant "STBegin" (ConPos (TyCon "String"))) (variant "STEnd" (ConPos)) (variant "STSecD" (ConPos (TyCon "String"))) (variant "STSec" (ConPos (TyCon "String"))) (variant "STData" (ConPos (TyCon "String"))) (variant "STOther" (ConPos))) ())
 (DTypeSig false "classifyStreamLine" (TyFun (TyCon "String") (TyCon "StreamTag")))
-(DFunDef false "classifyStreamLine" ((PVar "l")) (EMatch (EApp (EApp (EDictApp "find") (EVar "streamLineRe")) (EVar "l")) (arm (PCon "None") () (EVar "STOther")) (arm (PCon "Some" (PVar "m")) () (EApp (EVar "classifyGroups") (EFieldAccess (EVar "m") "groups")))))
-(DTypeSig false "classifyGroups" (TyFun (TyApp (TyCon "List") (TyApp (TyCon "Option") (TyCon "Group"))) (TyCon "StreamTag")))
-(DFunDef false "classifyGroups" ((PList (PVar "g1") (PVar "g2") (PVar "g3") (PVar "g4") (PVar "g5"))) (EApp (EApp (EApp (EApp (EApp (EVar "classifyGroups5") (EVar "g1")) (EVar "g2")) (EVar "g3")) (EVar "g4")) (EVar "g5")))
-(DFunDef false "classifyGroups" (PWild) (EVar "STOther"))
-(DTypeSig false "classifyGroups5" (TyFun (TyApp (TyCon "Option") (TyCon "Group")) (TyFun (TyApp (TyCon "Option") (TyCon "Group")) (TyFun (TyApp (TyCon "Option") (TyCon "Group")) (TyFun (TyApp (TyCon "Option") (TyCon "Group")) (TyFun (TyApp (TyCon "Option") (TyCon "Group")) (TyCon "StreamTag")))))))
-(DFunDef false "classifyGroups5" ((PCon "Some" (PVar "g")) PWild PWild PWild PWild) (EApp (EVar "STBegin") (EFieldAccess (EVar "g") "text")))
-(DFunDef false "classifyGroups5" (PWild (PCon "Some" PWild) PWild PWild PWild) (EVar "STEnd"))
-(DFunDef false "classifyGroups5" (PWild PWild (PCon "Some" (PVar "g")) PWild PWild) (EApp (EVar "STSecD") (EFieldAccess (EVar "g") "text")))
-(DFunDef false "classifyGroups5" (PWild PWild PWild (PCon "Some" (PVar "g")) PWild) (EApp (EVar "STSec") (EFieldAccess (EVar "g") "text")))
-(DFunDef false "classifyGroups5" (PWild PWild PWild PWild (PCon "Some" (PVar "g"))) (EApp (EVar "STData") (EFieldAccess (EVar "g") "text")))
-(DFunDef false "classifyGroups5" (PWild PWild PWild PWild PWild) (EVar "STOther"))
+(DFunDef false "classifyStreamLine" ((PVar "l")) (EIf (EApp (EApp (EVar "startsWith") (ELit (LString "BEGIN "))) (EVar "l")) (EApp (EVar "STBegin") (EApp (EApp (EVar "drop") (ELit (LInt 6))) (EVar "l"))) (EIf (EApp (EApp (EVar "startsWith") (ELit (LString "END "))) (EVar "l")) (EVar "STEnd") (EIf (EApp (EApp (EVar "startsWith") (ELit (LString "SECD "))) (EVar "l")) (EApp (EVar "STSecD") (EApp (EApp (EVar "drop") (ELit (LInt 5))) (EVar "l"))) (EIf (EApp (EApp (EVar "startsWith") (ELit (LString "SEC "))) (EVar "l")) (EApp (EVar "STSec") (EApp (EApp (EVar "drop") (ELit (LInt 4))) (EVar "l"))) (EIf (EApp (EApp (EVar "startsWith") (ELit (LString "D"))) (EVar "l")) (EApp (EVar "STData") (EApp (EApp (EVar "drop") (ELit (LInt 1))) (EVar "l"))) (EIf (EVar "otherwise") (EVar "STOther") (EApp (EVar "__fallthrough__") (ELit LUnit)))))))))
 (DTypeSig false "streamGo" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyFun (TyCon "Sections") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Sections"))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "RunSec")))))))))
 (DFunDef false "streamGo" ((PList) PWild PWild (PVar "acc")) (EApp (EApp (EMethodRef "map") (EVar "settleSecs")) (EApp (EVar "reverseL") (EVar "acc"))))
 (DFunDef false "streamGo" ((PCons (PVar "l") (PVar "rest")) (PVar "cur") (PVar "secs") (PVar "acc")) (EMatch (EApp (EVar "classifyStreamLine") (EVar "l")) (arm (PCon "STBegin" (PVar "p")) () (EApp (EApp (EApp (EApp (EVar "streamGo") (EVar "rest")) (EVar "p")) (EListLit)) (EVar "acc"))) (arm (PCon "STEnd") () (EApp (EApp (EApp (EApp (EVar "streamGo") (EVar "rest")) (ELit (LString ""))) (EListLit)) (EApp (EApp (EApp (EVar "flushCur") (EVar "cur")) (EVar "secs")) (EVar "acc")))) (arm (PCon "STSecD" (PVar "n")) () (EApp (EApp (EApp (EApp (EVar "streamGo") (EVar "rest")) (EVar "cur")) (EBinOp "::" (ETuple (EVar "n") (EVar "True") (EListLit)) (EVar "secs"))) (EVar "acc"))) (arm (PCon "STSec" (PVar "n")) () (EApp (EApp (EApp (EApp (EVar "streamGo") (EVar "rest")) (EVar "cur")) (EBinOp "::" (ETuple (EVar "n") (EVar "False") (EListLit)) (EVar "secs"))) (EVar "acc"))) (arm (PCon "STData" (PVar "d")) () (EApp (EApp (EApp (EApp (EVar "streamGo") (EVar "rest")) (EVar "cur")) (EApp (EApp (EVar "pushLine") (EVar "d")) (EVar "secs"))) (EVar "acc"))) (arm (PCon "STOther") () (EApp (EApp (EApp (EApp (EVar "streamGo") (EVar "rest")) (EVar "cur")) (EVar "secs")) (EVar "acc")))))

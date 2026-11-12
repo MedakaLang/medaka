@@ -219,7 +219,7 @@ import support.util.{
 }
 import support.path.{chopExt, baseOf}
 import driver.profile_select.{carryProjectProfile}
-import regex.{Regex, Group, mustCompile, isFullMatch, find}
+import regex.{Regex, mustCompile, isFullMatch}
 import string.{
   split,
   replaceAll,
@@ -1119,14 +1119,11 @@ parseStream out = streamGo (splitNl out) "" [] []
 -- `SECD ` is checked BEFORE `SEC ` reads its name, and neither collides with the `D`
 -- content prefix (both start `S`), so a content line may still say anything at all.
 --
--- One anchored alternation with a capture per branch, rather than one shared
--- `?` for the space: `BEGIN`/`END`/`SECD`/`SEC` each consume exactly one
--- literal space before their payload, but `D` consumes none — a content line
--- is `D` plus the original line verbatim, which can itself start with a
--- space. Folding that into one optional `" ?"` would eat a real leading
--- space off a `D`-tagged line whose content happens to start with one.
-streamLineRe : Regex
-streamLineRe = mustCompile "^(?:BEGIN (.*)|END (.*)|SECD (.*)|SEC (.*)|D(.*))$"
+-- Each tag consumes exactly one literal space before its payload, but `D`
+-- consumes none: a content line is `D` plus the original line verbatim, which
+-- can itself start with a space.  The tags are tested in this order, and
+-- `SECD ` and `SEC ` cannot both hold of one line.  A prefix test per line, not
+-- a regex: the stream has one line per line of every dumped section.
 
 data StreamTag =
   | STBegin String
@@ -1139,26 +1136,13 @@ data StreamTag =
 -- Shared by `streamGo`, `streamTailGo` and `lastBegunGo` — three readers of
 -- the same five-way line dispatch, now one classifier instead of three.
 classifyStreamLine : String -> StreamTag
-classifyStreamLine l = match find streamLineRe l
-  None => STOther
-  Some m => classifyGroups m.groups
-
-classifyGroups : List (Option Group) -> StreamTag
-classifyGroups [g1, g2, g3, g4, g5] = classifyGroups5 g1 g2 g3 g4 g5
-classifyGroups _ = STOther
-
-classifyGroups5 : Option Group ->
-  Option Group ->
-  Option Group ->
-  Option Group ->
-  Option Group ->
-  StreamTag
-classifyGroups5 (Some g) _ _ _ _ = STBegin g.text
-classifyGroups5 _ (Some _) _ _ _ = STEnd
-classifyGroups5 _ _ (Some g) _ _ = STSecD g.text
-classifyGroups5 _ _ _ (Some g) _ = STSec g.text
-classifyGroups5 _ _ _ _ (Some g) = STData g.text
-classifyGroups5 _ _ _ _ _ = STOther
+classifyStreamLine l
+  | startsWith "BEGIN " l = STBegin (drop 6 l)
+  | startsWith "END " l = STEnd
+  | startsWith "SECD " l = STSecD (drop 5 l)
+  | startsWith "SEC " l = STSec (drop 4 l)
+  | startsWith "D" l = STData (drop 1 l)
+  | otherwise = STOther
 
 streamGo : List String ->
   String ->
