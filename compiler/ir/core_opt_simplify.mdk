@@ -27,9 +27,11 @@ import ir.core_walk.{
   rewriteProgramScoped,
 }
 import list.{findMap, get, group, sort, zipWith}
+import string.{indexOf, take}
 import support.ordmap.{
   OrdMap,
   omEmpty,
+  omFromNames,
   omHasKey,
   omInsert,
   omLookup,
@@ -101,8 +103,8 @@ copyBudget = 48
 -- (`pfBinders`), with none no literal is substituted; [ctors] answers a
 -- constructor's declared arity; [values] holds the top-level values R8 reads
 -- through (`valueTable`).  A top-level name is read through only where no
--- enclosing binder rebinds it, so a walk that does not see every binder
--- enclosing its expression, `simplifyExpr`'s, takes no values.
+-- enclosing binder rebinds it, so a walk over a fragment takes the fragment's
+-- enclosing scope (`simplifyExpr`), or takes no values.
 public export data SimplifyFacts = SimplifyFacts {
   binders : Option BinderTypeTable,
   ctors : ConstructorFacts,
@@ -126,30 +128,68 @@ data FieldRead =
 export
 simplifyProgram : Option BinderTypeTable -> CProgram -> CProgram
 simplifyProgram table prog =
+  settle
+    (fires => rewriteProgramScoped (step (programFacts table prog) fires))
+    maxRounds
+    prog
+
+-- The facts the rules read about [prog]: its constructors and its top-level
+-- values.
+export
+programFacts : Option BinderTypeTable -> CProgram -> SimplifyFacts
+programFacts table prog =
   let ctors = planConstructors prog
-  let facts = SimplifyFacts table ctors (valueTable ctors prog)
-  settle (fires => rewriteProgramScoped (step facts fires)) maxRounds prog
+  SimplifyFacts table ctors (valueTable ctors prog)
 
 -- [e] simplified, for a pass that instantiates a body and wants it settled.
+-- [scope] holds the binders that enclose [e]: a top-level value is read through
+-- only where none of them rebinds its name.
 export
-simplifyExpr : SimplifyFacts -> CExpr -> CExpr
-simplifyExpr facts e =
-  settle (fires => rewriteExprScoped (step facts fires) omEmpty) maxRounds e
+simplifyExpr : SimplifyFacts -> OrdMap Unit -> CExpr -> CExpr
+simplifyExpr facts scope e =
+  settle (fires => rewriteExprScoped (step facts fires) scope) maxRounds e
 
 -- Each top-level value with no parameters whose body is a saturated
 -- constructor application, `CStatic` or not, by name.  A lambda field may be
 -- copied when it is within `copyBudget`.
 valueTable : ConstructorFacts -> CProgram -> OrdMap Bound
 valueTable ctors (CProgram binds _ _ _ _ _) =
-  fold (acc b => valueRow ctors b acc) omEmpty binds
+  let tops = omFromNames (map topName binds) omEmpty
+  fold (acc b => valueRow ctors tops b acc) omEmpty binds
 
-valueRow : ConstructorFacts -> CBind -> OrdMap Bound -> OrdMap Bound
-valueRow ctors (CBind name [CClause [] body] _ _) acc =
+-- A value that names a top-level binding of its own module is left out: it may
+-- sit on a cycle of such bindings, and once every read of it is replaced by its
+-- fields nothing reaches it, so the initialisation order, which holds a value
+-- after what it may reach unless both are on one cycle, would no longer hold.
+valueRow : ConstructorFacts ->
+  OrdMap Unit ->
+  CBind ->
+  OrdMap Bound ->
+  OrdMap Bound
+valueRow ctors tops (CBind name [CClause [] body] _ _) acc =
   match knownCtor ctors (unStatic body)
     Some (ctor, args) =>
-      omInsert name (Bound ctor (map (fieldRead False) args)) acc
+      if any (namesOwnModule tops name) (freeNames [] body) then
+        acc
+      else
+        omInsert name (Bound ctor (map (fieldRead False) args)) acc
     None => acc
-valueRow _ _ acc = acc
+valueRow _ _ _ acc = acc
+
+topName : CBind -> String
+topName (CBind name _ _ _) = name
+
+-- [x] is a top-level binding of the module that [owner] belongs to.  A top-level
+-- name is `m<module>__<name>` (`symbol_encoding.encodePair`), and the encoded
+-- module holds no underscore.
+namesOwnModule : OrdMap Unit -> String -> String -> Bool
+namesOwnModule tops owner x =
+  omHasKey x tops && moduleWord x == moduleWord owner
+
+moduleWord : String -> String
+moduleWord name = match indexOf "__" name
+  Some i => take i name
+  None => name
 
 unStatic : CExpr -> CExpr
 unStatic (CStatic e) = e

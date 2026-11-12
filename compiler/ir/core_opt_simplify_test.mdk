@@ -336,7 +336,7 @@ sexpOf : CExpr -> String
 sexpOf = cexprSexp defaultSexpMode
 
 simplified : CExpr -> String
-simplified e = sexpOf (simplifyExpr testFacts e)
+simplified e = sexpOf (simplifyExpr testFacts omEmpty e)
 
 -- Facts over a program that declares `Some`, `None`, `Pair` and `Lo`/`Mid`/`Hi`.
 testFacts : SimplifyFacts
@@ -1190,6 +1190,27 @@ f : Box -> Int
 f top = match top
   Box g => g 4
 main = f (Box (x => x + 1))
+""")
+
+-- `m61__` spells a module, as `encodePair` does.  A value that names a binding of
+-- its own module may sit on a cycle that reading it through would cut.
+test "R8 source: a top-level value naming a binding of its own module is not read through" =
+  expectKept
+    "(CDecision (CVar \"m61__top\" AGlobal) ((arm (PCon \"Box\" (PVar \"g\")) () (CApp (CVar \"g\" AGlobal) ((CVar \"n\" AGlobal)) CallDynamic true))) (CTSwitch ((CTBranch (HCon \"Box\" 1) (CTLeaf 0))) CTFail))"
+    "12"
+    (passCase
+      simplify
+      "f"
+      """
+data Box = Box (Int -> Int)
+m61__helper : Int -> Int
+m61__helper x = x * 3
+m61__top : Box
+m61__top = Box (x => m61__helper x)
+f : Int -> Int
+f n = match m61__top
+  Box g => g n
+main = f 4
 """)
 
 -- The field is evaluated where `b` is bound; an arm that read it again would
