@@ -1,0 +1,51 @@
+import hash_map as H
+
+data K = K Int
+data S = S String
+data Bad = Bad Int
+
+impl Eq K where
+  eq (K a) (K b) = a == b
+
+impl Hashable K where
+  hash (K n) = n * 7
+
+impl Eq S where
+  eq (S a) (S b) = a == b
+
+impl Hashable S where
+  hash (S s) = hash s
+
+-- Every Bad hashes alike: only `eq` tells two keys apart.
+impl Eq Bad where
+  eq (Bad a) (Bad b) = a == b
+
+impl Hashable Bad where
+  hash _ = 1
+
+main =
+  let ks = H.new ()
+  H.setInPlace (K 1) "one" ks
+  H.setInPlace (K 2) "two" ks
+  H.setInPlace (K 1) "uno" ks
+  println (H.get (K 1) ks)
+  println (H.get (K 2) ks)
+  println (H.get (K 3) ks)
+  println (H.size ks)
+  let ss = H.new ()
+  H.setInPlace (S "a") 10 ss
+  H.setInPlace (S "b") 20 ss
+  H.setInPlace (S "a") 11 ss
+  println (H.get (S "a") ss)
+  println (H.get (S "c") ss)
+  println (H.size ss)
+  let bs = H.new ()
+  H.setInPlace (Bad 1) 'x' bs
+  H.setInPlace (Bad 2) 'y' bs
+  H.setInPlace (Bad 3) 'z' bs
+  H.setInPlace (Bad 2) 'w' bs
+  println (H.get (Bad 1) bs)
+  println (H.get (Bad 2) bs)
+  println (H.get (Bad 3) bs)
+  println (H.get (Bad 4) bs)
+  println (H.size bs)
