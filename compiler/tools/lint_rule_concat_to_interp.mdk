@@ -81,9 +81,14 @@ rule =
 
 -- flatten a `++` spine into its operands, left-to-right (each still ELoc-wrapped).
 concatOperands : Expr -> List Expr
-concatOperands e = match unwrapLoc e
-  EBinOp "++" l r _ => concatOperands l ++ [r]
-  _ => [e]
+concatOperands e = concatOperandsOnto e []
+
+-- Walks the left spine once, consing each right operand onto the tail already
+-- collected from the operands to its right.
+concatOperandsOnto : Expr -> List Expr -> List Expr
+concatOperandsOnto e acc = match unwrapLoc e
+  EBinOp "++" l r _ => concatOperandsOnto l (r :: acc)
+  _ => e :: acc
 
 -- an operand that is a string literal (possibly under ELoc); the decoded value.
 strLitValueOf : Expr -> Option String

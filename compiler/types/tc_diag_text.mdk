@@ -1233,7 +1233,7 @@ undeclaredImplPrerequisiteMsg subject oiface vname =
 export
 implGoalFixesHeadMsg : String -> String -> List String -> String
 implGoalFixesHeadMsg subject pred fixed =
-  "\{subject} requires `\{pred}`, which only a specific instance-head type \{tyVarNoun fixed} \{quotedNames fixed} satisfies, but the impl is declared for every type in their place; make the body parametric in \{quotedNames fixed}, or narrow the head"
+  "\{subject} requires `\{pred}`, which fixes the instance-head type \{tyVarNoun fixed} \{quotedNames fixed}; make the body parametric in \{quotedNames fixed}"
 
 export
 undeclaredImplPredicateMsg : String -> String -> String

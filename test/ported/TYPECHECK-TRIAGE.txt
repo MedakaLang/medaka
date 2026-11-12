@@ -135,7 +135,7 @@ test_eval_ported.mdk — 18 diagnostics under --allow-internal, + 6 policy rows 
         location.  So the guard is live on both paths and only the TOP-LEVEL clause's RHS
         arrives ELoc-wrapped.  Positive control run both ways before this was written.
         The bogus 129:33 location is #1449 (`pushTypeError`, :10040, has no location to give).
-        NOT worked around; ISOLATED to test_eval_letrec_toplevel_ported.mdk pending #807.
+        Fixed by #807 (isSyntacticLambda peels ELoc); the five bindings now live in test_eval_ported.mdk.
 
 716:13  Impl of 'helloI' for interface 'GreetI' pins the method's quantified tyvars '_'    (D)
 725:13  Impl of 'helloW' for interface 'GreetW' — same                                     (D)
@@ -212,9 +212,7 @@ two ever disagree, the ledger is right.  Derive it:
                                             num-generic/ — the file itself asserts nothing
                                             about the divergence and must not be read as
                                             coverage (its own header says so).
-  test_eval_letrec_toplevel_ported.mdk  (D) blocked on #807 (NOT #1449 — see the rows above).
-                                            Delete-and-merge-back when that lands; the file
-                                            has no other reason to exist.
+  test_eval_letrec_toplevel_ported.mdk  FIXED (#807) — merged back into test_eval_ported.mdk.
   test_loader_ported.mdk                FIXED 2026-08-26 — was (D) blocked on #1457, the
                                             multi-module superclass-entailment false reject
                                             (submod.mdk:28).  #1457 closed (superDecls fix,
@@ -229,6 +227,6 @@ two ever disagree, the ledger is right.  Derive it:
   now check clean at exit 0.
 
 So the by-design residue the #1445 follow-up must still grant an exemption to is ONE FILE
-(test_eval_divergent_ported.mdk).  One more is debt with a named issue (#807) that deletes
-itself when it lands, one is a #1362 dependency rather than an exemption, and one
+(test_eval_divergent_ported.mdk).  One (#807, test_eval_letrec_toplevel_ported.mdk) has been
+merged back into test_eval_ported.mdk, one is a #1362 dependency rather than an exemption, and one
 (test_loader_ported.mdk, formerly #1457 debt) is now clean.
