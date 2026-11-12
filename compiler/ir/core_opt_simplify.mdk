@@ -1,4 +1,6 @@
-import frontend.ast.{Addr(..), BinderId, Lit(..), Pat(..)}
+import frontend.ast.{
+  Addr(..), BinderId, Lit(..), Pat(..), noBinderId, noDeclLoc
+}
 import ir.constructor_facts.{
   ConstructorFacts,
   declaredCtorArity,
@@ -24,6 +26,7 @@ import ir.core_walk.{
   nodeCount,
   patBinders,
   rewriteExprScoped,
+  rewriteProgram,
   rewriteProgramScoped,
 }
 import list.{findMap, get, group, sort, zipWith}
@@ -74,7 +77,16 @@ import types.runtime_types.{BinderRow(..), BinderTypeTable, binderRowIn}
 --   application of it, and an arm that reads any other field keeps the
 --   decision.  A `let` whose last read R8 removes is dropped when its
 --   right-hand side is a value: a lambda, an atom, or a constructor applied to
---   values.
+--   values;
+-- - (R9) an arm that rebuilds the constructor it matched from its own fields,
+--   in order and unchanged, returns the scrutinee instead, as GHC's case
+--   binder does: the scrutinee is a name, or is bound to one by a `let`
+--   before the `match`, and the arm's fields become wildcards.  The value is
+--   the one the arm would build, field for field, so only a type argument no
+--   field carries can differ, and no engine represents one.  R9 runs once,
+--   over the whole program after the other rules settle, and not in
+--   `simplifyExpr`: an arm it rewrites no longer ends in a constructor, which
+--   R7 reads.
 --
 -- Work duplication.  A bound value is substituted only where it is consumed on
 -- the spot.  A lambda lands only as the head of an application R6 reduces in the
@@ -128,10 +140,10 @@ data FieldRead =
 export
 simplifyProgram : Option BinderTypeTable -> CProgram -> CProgram
 simplifyProgram table prog =
-  settle
-    (fires => rewriteProgramScoped (step (programFacts table prog) fires))
-    maxRounds
-    prog
+  let facts = programFacts table prog
+  rewriteProgram
+    (sameScrutinee facts.ctors)
+    (settle (fires => rewriteProgramScoped (step facts fires)) maxRounds prog)
 
 -- The facts the rules read about [prog]: its constructors and its top-level
 -- values.
@@ -268,6 +280,54 @@ knownBool (CLit (LBool b)) = Some b
 knownBool (CVar "True" AGlobal) = Some True
 knownBool (CVar "False" AGlobal) = Some False
 knownBool _ = None
+
+-- ── an arm that rebuilds its scrutinee ────────────────────────────────────
+
+-- [e] with R9 applied when it is a decision with an arm that rebuilds its
+-- scrutinee.
+sameScrutinee : ConstructorFacts -> CExpr -> CExpr
+sameScrutinee ctors (e@(CDecision scrut arms tree)) =
+  optionOr e (sameArms ctors scrut arms tree)
+sameScrutinee _ e = e
+
+-- The decision with each arm that rebuilds its scrutinee returning it (R9).  A
+-- scrutinee that is not a name is bound first, to a name made from the first
+-- field of the first such arm, which no other arm reads.
+sameArms : ConstructorFacts -> CExpr -> List CArm -> CTree -> Option CExpr
+sameArms ctors scrut arms tree = do
+  field <- findMap (rebuiltField ctors) arms
+  match scrut
+    CVar _ _ => Some (CDecision scrut (map (sameArm ctors scrut) arms) tree)
+    _ =>
+      let named = CVar "\{field}$same" AGlobal
+      Some
+        (CBlock [
+          CSLet False (PVar "\{field}$same" noDeclLoc noBinderId) scrut,
+          CSExpr (CDecision named (map (sameArm ctors named) arms) tree),
+        ])
+
+-- [arm] returning [named] when it rebuilds its scrutinee.
+sameArm : ConstructorFacts -> CExpr -> CArm -> CArm
+sameArm ctors named (arm@(CArm (PCon c pats) _ _)) =
+  if isSome (rebuiltField ctors arm) then
+    CArm (PCon c (map (_ => PWild) pats)) [] named
+  else
+    arm
+sameArm _ _ arm = arm
+
+-- The first field binder of an arm with no guard whose body applies the
+-- constructor it matched, saturated, to the arm's field binders in order.
+rebuiltField : ConstructorFacts -> CArm -> Option String
+rebuiltField ctors (CArm (PCon c (pats@((PVar x _ _) :: _))) [] (CApp (CVar c2 _) args _))
+  | c2 == c
+    && declaredCtorArity ctors c == Some (length pats)
+    && length args == length pats
+    && all sameField (zipWith (p a => (p, a)) pats args) = Some x
+rebuiltField _ _ = None
+
+sameField : (Pat, CExpr) -> Bool
+sameField (PVar x _ _, CVar y _) = x == y
+sameField _ = False
 
 -- ── case of a known constructor ───────────────────────────────────────────
 

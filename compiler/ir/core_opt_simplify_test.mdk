@@ -1277,3 +1277,65 @@ f n = match top
   Box g => g n
 main = f 4
 """)
+
+test "R9 source: an arm rebuilding a call's constructor returns the call's value" =
+  expectCase
+    "(CDecision (CApp (CVar \"g\" AGlobal) ((CVar \"n\" AGlobal)) CallExact false) ((arm (PCon \"Ok\" (PVar \"a\")) () (CApp (CVar \"Ok\" AGlobal) ((CBinPrim \"+\" (CVar \"a\" AGlobal) (CLit (LInt 1)) \"Int\")) CallExact true)) (arm (PCon \"Err\" (PVar \"e\") (PVar \"p\")) () (CApp (CVar \"Err\" AGlobal) ((CVar \"e\" AGlobal) (CVar \"p\" AGlobal)) CallExact true))) (CTSwitch ((CTBranch (HCon \"Ok\" 1) (CTLeaf 0)) (CTBranch (HCon \"Err\" 2) (CTLeaf 1))) CTFail))"
+    "(CBlock (CSLet false (PVar \"e$same\") (CApp (CVar \"g\" AGlobal) ((CVar \"n\" AGlobal)) CallExact false)) (CSExpr (CDecision (CVar \"e$same\" AGlobal) ((arm (PCon \"Ok\" (PVar \"a\")) () (CApp (CVar \"Ok\" AGlobal) ((CBinPrim \"+\" (CVar \"a\" AGlobal) (CLit (LInt 1)) \"Int\")) CallExact true)) (arm (PCon \"Err\" PWild PWild) () (CVar \"e$same\" AGlobal))) (CTSwitch ((CTBranch (HCon \"Ok\" 1) (CTLeaf 0)) (CTBranch (HCon \"Err\" 2) (CTLeaf 1))) CTFail))))"
+    "-2"
+    (passCase
+      simplify
+      "h"
+      """
+data R = Ok Int | Err Int Int
+g : Int -> R
+g n = if n > 0 then Ok n else Err n 7
+h : Int -> R
+h n = match g n
+  Ok a => Ok (a + 1)
+  Err e p => Err e p
+main = match h (0 - 9)
+  Ok a => a
+  Err e p => e + p
+""")
+
+test "R9 source: an arm rebuilding a parameter's constructor returns the parameter" =
+  expectCase
+    "(CDecision (CVar \"r\" AGlobal) ((arm (PCon \"Ok\" (PVar \"a\")) () (CApp (CVar \"Ok\" AGlobal) ((CBinPrim \"+\" (CVar \"a\" AGlobal) (CLit (LInt 1)) \"Int\")) CallExact true)) (arm (PCon \"Err\" (PVar \"e\") (PVar \"p\")) () (CApp (CVar \"Err\" AGlobal) ((CVar \"e\" AGlobal) (CVar \"p\" AGlobal)) CallExact true))) (CTSwitch ((CTBranch (HCon \"Ok\" 1) (CTLeaf 0)) (CTBranch (HCon \"Err\" 2) (CTLeaf 1))) CTFail))"
+    "(CDecision (CVar \"r\" AGlobal) ((arm (PCon \"Ok\" (PVar \"a\")) () (CApp (CVar \"Ok\" AGlobal) ((CBinPrim \"+\" (CVar \"a\" AGlobal) (CLit (LInt 1)) \"Int\")) CallExact true)) (arm (PCon \"Err\" PWild PWild) () (CVar \"r\" AGlobal))) (CTSwitch ((CTBranch (HCon \"Ok\" 1) (CTLeaf 0)) (CTBranch (HCon \"Err\" 2) (CTLeaf 1))) CTFail))"
+    "-2"
+    (passCase
+      simplify
+      "h"
+      """
+data R = Ok Int | Err Int Int
+g : Int -> R
+g n = if n > 0 then Ok n else Err n 7
+h : R -> R
+h r = match r
+  Ok a => Ok (a + 1)
+  Err e p => Err e p
+main = match h (g (0 - 9))
+  Ok a => a
+  Err e p => e + p
+""")
+
+test "R9 source: an arm that reorders the fields keeps its constructor" =
+  expectKept
+    "(CDecision (CVar \"r\" AGlobal) ((arm (PCon \"Ok\" (PVar \"a\")) () (CApp (CVar \"Ok\" AGlobal) ((CBinPrim \"+\" (CVar \"a\" AGlobal) (CLit (LInt 1)) \"Int\")) CallExact true)) (arm (PCon \"Err\" (PVar \"e\") (PVar \"p\")) () (CApp (CVar \"Err\" AGlobal) ((CVar \"p\" AGlobal) (CVar \"e\" AGlobal)) CallExact true))) (CTSwitch ((CTBranch (HCon \"Ok\" 1) (CTLeaf 0)) (CTBranch (HCon \"Err\" 2) (CTLeaf 1))) CTFail))"
+    "16"
+    (passCase
+      simplify
+      "h"
+      """
+data R = Ok Int | Err Int Int
+g : Int -> R
+g n = if n > 0 then Ok n else Err n 7
+h : R -> R
+h r = match r
+  Ok a => Ok (a + 1)
+  Err e p => Err p e
+main = match h (g (0 - 9))
+  Ok a => a
+  Err e p => e - p
+""")
