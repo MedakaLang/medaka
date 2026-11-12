@@ -1263,7 +1263,7 @@ fieldOwnersRef W -- OrdMap keyed by field name to owning registry keys; this mod
 fileValueFlows - -- windowed list of value flows; not keyed
 fileValueScopes W -- list of open flow windows; not keyed
 funConstraintDeclaredRef W -- assoc list keyed by bare function name, same scope as funPredicateSlotsRef
-funPredicateSlotsIdxRef W -- OrdMap index over funPredicateSlotsRef, same key and scope
+funPredicateSlotsIdxRef W -- first-wins index over funPredicateSlotsRef (the module`s own rows over the cross-module table`s index), same key and scope
 funPredicateSlotsRef W -- assoc list keyed by bare function name: this module`s own constrained functions; the cross-module snapshots are the CrossRun rows pinned in check 1, module-qualified
 heldLiveGoalsRef W -- list of goals; not keyed
 implObls - -- windowed list of impl obligations; not keyed

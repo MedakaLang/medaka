@@ -147,9 +147,9 @@ import frontend.exhaust.{OracleAcc}
 import types.tc_solve_check.{
   callOblsWindow, checkCallObligationsU, checkSigVarGoals,
   dedupPredicateSlotsTable, finalizeNumBoundary, liveNumVarGo,
-  numConstrainedIds, predicateSlotTableWithoutArgs, registerConstraintRegs,
+  funSlotTableAfterPass, numConstrainedIds, registerConstraintRegs,
   registerInferredConstraints, rejectUndeterminedVectors,
-  rejectWithheldAmbiguity, setFunPredicateSlots, tiedSurvivors,
+  rejectWithheldAmbiguity, setModulePredicateSlots, tiedSurvivors,
   undeterminedVectorVerdict
 }
 import types.tc_global.{
@@ -196,7 +196,7 @@ import frontend.resolve.{
 import list.{findMap}
 import types.effect_bindings.{newBindingSummary}
 import types.tc_diag.{pushTypeError, pushTypeErrorAt}
-import types.tc_elab.{selfDeclArities}
+import types.tc_elab.{selfDeclArities, selfDeclMask}
 import types.tc_pat.{recordBinderType, settleDeferredPatLits}
 import types.tc_infer_records.{recordFieldNames}
 import types.invocation_basis.{recordInvocationView}
@@ -756,10 +756,6 @@ checkBodyImpl gctx runSeed moduleSeed mid implDecls prog0 =
   -- `methodDispatchIdx` through `dispatchIdxScoped`.  Its bare-name peer was retired at L5.
   mctx.mcCells.methodDispatchIdxByIdRef :=
     gctx.crossRun.universeMethodDispatchIdxByIdRef.value
-  -- The list alone is seeded here and re-keyed twice below; nothing reads the
-  -- name index until the final `setFunPredicateSlots` of this arm rebuilds it.
-  mctx.mcCells.funPredicateSlotsRef :=
-    gctx.crossRun.crossModuleFunPredicateSlotsRef.value
   -- The declared-prefix sidecar rides the IDS table — every
   -- whole-table replacement of `funPredicateSlotsRef` owes one of these.
   mctx.mcCells.funConstraintDeclaredRef :=
@@ -772,12 +768,6 @@ checkBodyImpl gctx runSeed moduleSeed mid implDecls prog0 =
   -- such as `Tweak a Int` and `Tweak a Bool` to the ambiguous goal `Tweak a`.
   -- The graph-wide bare-name snapshot below remains vector-free because it lacks
   -- this source identity.
-  mctx.mcCells.funPredicateSlotsRef :=
-    aliasConstraintEntries
-        (importerDefiners gctx mid)
-        prog
-        gctx.crossRun.crossModuleFunPredicateSlotsQualRef.value
-      ++ mctx.mcCells.funPredicateSlotsRef.value
   mctx.mcCells.funConstraintDeclaredRef :=
     aliasConstraintEntries
         (importerDefiners gctx mid)
@@ -789,14 +779,21 @@ checkBodyImpl gctx runSeed moduleSeed mid implDecls prog0 =
   -- whichever module's same-named binding the topological order happened to put first.
   -- Re-key those names — and only those — onto this module's own `(mid, name)` rows.
   -- Three writes, in lockstep: the declared-prefix sidecar rides the
-  -- IDS table, and this is a whole-table replacement of all three.
-  setFunPredicateSlots
+  -- IDS table, and this is a whole-table replacement of all three.  The IDS table is
+  -- the alias rows and the cross-module table re-keyed the same way, with the
+  -- cross-module rows taken as they are under the names this module does not declare.
+  setModulePredicateSlots
     mctx
     (selfDeclArities
       mid
       prog
       gctx.crossRun.crossModuleFunPredicateSlotsQualRef.value
-      mctx.mcCells.funPredicateSlotsRef.value)
+      (aliasConstraintEntries
+        (importerDefiners gctx mid)
+        prog
+        gctx.crossRun.crossModuleFunPredicateSlotsQualRef.value))
+    (selfDeclMask mid prog)
+    gctx.crossRun.crossModuleFunPredicateSlotsRef.value
   mctx.mcCells.funConstraintDeclaredRef :=
     selfDeclArities
       mid
@@ -1061,11 +1058,10 @@ checkBodyImpl gctx runSeed moduleSeed mid implDecls prog0 =
   -- #1425: restore the rows the per-module view masked (see `selfNameRows`) — the view
   -- must not propagate as a graph-wide deletion into the next module's seed.
   gctx.crossRun.crossModuleFunPredicateSlotsRef :=
-    predicateSlotTableWithoutArgs
-      (mctx.mcCells.funPredicateSlotsRef.value
-        ++ selfNameRows
-          prog
-          gctx.crossRun.crossModuleFunPredicateSlotsRef.value)
+    funSlotTableAfterPass
+      mctx
+      (declaredFnNames prog)
+      gctx.crossRun.crossModuleFunPredicateSlotsRef.value
   gctx.crossRun.crossModuleFunPredicateSlotsQualRef :=
     attributeModuleEntries mid prog mctx.mcCells.funPredicateSlotsRef.value
       ++ gctx.crossRun.crossModuleFunPredicateSlotsQualRef.value
@@ -3129,11 +3125,16 @@ moduleUnimportedSelections gctx mid mctx = match gctx.graphRun.stampCtxs.value
 -- Restores by NAME from the accumulator's own previous value (still unwritten at the
 -- snapshot, which is this ref's only writer), appended AFTER the module's rows so
 -- first-match still prefers the identity-resolved answer.  Content-preserving: the view
--- removed exactly these rows, so appending them back is not duplication.
+-- removed exactly these rows, so appending them back is not duplication.  The slot table
+-- puts back the same rows through `funSlotTableAfterPass`.
 selfNameRows : List Decl -> List (String, a) -> List (String, a)
 selfNameRows prog old =
-  let own = namesToSet (declTopFnNames prog) omEmpty
+  let own = declaredFnNames prog
   filterList (e => omHasKey (fst e) own) old
+
+-- The names of the functions [prog] declares at top level.
+declaredFnNames : List Decl -> OrdMap Unit
+declaredFnNames prog = namesToSet (declTopFnNames prog) omEmpty
 
 -- attribute each fn DEFINED in [prog] that carries a per-fn table entry to [mid] —
 -- the source-exact `(mid, name)` key every cross-module fn table is read under.

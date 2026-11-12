@@ -26,7 +26,8 @@ import types.tc_types.{
   InvocationView(..), Lineage(..), LocalAbsState(..), MethodEnv(..),
   ModuleCells(..), ModuleCtx(..), ModuleSeed(..),
   NumericPredicateTraceEntry(..), ShadowDicts(..), SigVars(..), TcConfig(..),
-  TcEnv(..), TraceSink(..), Windowed(..), StampCtx, UObligation
+  TcEnv(..), TraceSink(..), Windowed(..), StampCtx, UObligation, funSlotTableOf,
+  predicateSlotIndexOf
 }
 import map.{Map(..)}
 import list.{take}
@@ -598,7 +599,7 @@ freshCrossRun ctors = CrossRun {
   universeCtorPop = Ref (spFromFloor ctors),
   universeRecordPop = Ref spEmpty,
   builtinClassesRef = Ref emptyBuiltinClasses,
-  crossModuleFunPredicateSlotsRef = Ref [],
+  crossModuleFunPredicateSlotsRef = Ref (funSlotTableOf []),
   crossModuleFunPredicateSlotsQualRef = Ref [],
   crossModuleFunConstraintDeclaredRef = Ref [],
   crossModuleFunConstraintDeclaredQualRef = Ref [],
@@ -844,7 +845,7 @@ freshModuleCells seed mid = ModuleCells {
   localSchemesOut = Ref [],
   seedSchemesOut = Ref [],
   funPredicateSlotsRef = Ref [],
-  funPredicateSlotsIdxRef = Ref omEmpty,
+  funPredicateSlotsIdxRef = Ref (predicateSlotIndexOf []),
   funConstraintDeclaredRef = Ref [],
   currentImportDefinersRef = Ref omEmpty,
   currentImportOriginsRef = Ref omEmpty,

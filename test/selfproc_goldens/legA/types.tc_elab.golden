@@ -108,6 +108,7 @@ scopePredicateSlots : List ((String, String), List PredicateSlot) -> Map String 
 scopeSlotPlan : List Decl -> List (String, List Decl) -> List ((String, String), List PredicateSlot) -> Map String Unit -> ScopeSlotPlan
 scopeSlotsFor : ScopeSlotPlan -> List ((String, String), List PredicateSlot) -> Map String Unit -> List Decl -> List (String, List PredicateSlot)
 selfDeclArities : String -> List Decl -> List ((String, String), a) -> List (String, a) -> List (String, a)
+selfDeclMask : String -> List Decl -> Map String Unit
 selfQualEntries : String -> Map String Unit -> List ((String, String), a) -> List (String, a)
 setOccurrenceArity : GraphCtx -> PassEvidence -> EvId -> Int -> Unit
 sigPredicateSlot : (IfaceRef, List String) -> PredicateSlot
