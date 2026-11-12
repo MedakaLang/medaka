@@ -36,7 +36,29 @@ static const mdk_vm_dictionary_template *layout(mdk_vm_word value) {
   return t;
 }
 
-int mdk_vm_dictionary(mdk_vm_word value) { return layout(value) != NULL; }
+/* A native cell carries no prefix. It is a GC base or a registered static cell
+   whose first word is the header of an instance the program knows, and it is
+   long enough for that instance's fields. Typing is trusted to make a cell
+   with a known 63-bit instance header that instance's dictionary. */
+static const mdk_vm_instance *native_layout(const mdk_vm_program *p, mdk_vm_word value) {
+  const mdk_vm_word *cell = p && p->instance_count ? mdk_vm_cell(value, 1) : NULL;
+  if (!cell) return NULL;
+  size_t lo = 0, hi = p->instance_count;
+  while (lo < hi) {
+    size_t mid = lo + (hi - lo) / 2;
+    const mdk_vm_instance *instance = p->instances + mid;
+    if (instance->header == cell[0])
+      return instance->ambiguous ? NULL : mdk_vm_cell(value, (size_t)1 + instance->supers + instance->slots +
+                                    instance->requirements) ? instance : NULL;
+    if (instance->header < cell[0]) lo = mid + 1;
+    else hi = mid;
+  }
+  return NULL;
+}
+
+int mdk_vm_dictionary(const mdk_vm_program *p, mdk_vm_word value) {
+  return layout(value) || native_layout(p, value);
+}
 
 mdk_vm_word mdk_vm_dictionary_new(const mdk_vm_dictionary_template *t,
                                   const mdk_vm_word *witnesses) {
@@ -57,13 +79,19 @@ mdk_vm_word mdk_vm_dictionary_new(const mdk_vm_dictionary_template *t,
   return (mdk_vm_word)(uintptr_t)(base + 2);
 }
 
-int mdk_vm_dictionary_field(mdk_vm_word value, uint32_t index, int method,
-                             mdk_vm_word *result) {
+int mdk_vm_dictionary_field(const mdk_vm_program *p, mdk_vm_word value, uint32_t index,
+                             int method, mdk_vm_word *result) {
+  uint64_t supers, end, requirements;
   const mdk_vm_dictionary_template *t = layout(value);
-  if (!t) return 0;
-  uint64_t end = (uint64_t)t->supers + t->method_count;
-  if (method ? index < t->supers || index >= end :
-      index >= end + t->requirements || (index >= t->supers && index < end)) return 0;
+  const mdk_vm_instance *instance = t ? NULL : native_layout(p, value);
+  if (t) {
+    supers = t->supers; end = supers + t->method_count; requirements = t->requirements;
+  } else if (instance) {
+    supers = instance->supers; end = supers + instance->slots;
+    requirements = instance->requirements;
+  } else return 0;
+  if (method ? index < supers || index >= end :
+      index >= end + requirements || (index >= supers && index < end)) return 0;
   *result = ((mdk_vm_word *)(uintptr_t)value)[(size_t)index + 1];
   return 1;
 }

@@ -1779,6 +1779,24 @@ staticCellRegistry opt dir =
 test "static cell descriptors bound reads and preserve mutable heap provenance" = withScratchDir
   (dir => expectAll (map (opt => staticCellRegistry opt dir) ["-O0", "-O2"]))
 
+dictionaryBoundary : String -> String -> <Exec, IO> Expectation
+dictionaryBoundary opt dir =
+  match (buildProbeSources
+    dir
+    opt
+    (medakaRoot () ++ "/test/vm/dictionary_boundary_test.c")
+    [])
+    Err message => fail message
+    Ok () =>
+      expectEqual
+        (Ok (0, "dictionary boundary passed\n", ""))
+        (boundedVerb (dir ++ "/probe") [])
+
+test "the VM reads native dictionaries and refuses words that are not dictionaries at O0" =
+  withScratchDir (dictionaryBoundary "-O0")
+test "the VM reads native dictionaries and refuses words that are not dictionaries at O2" =
+  withScratchDir (dictionaryBoundary "-O2")
+
 exportTableLibrary : String
 exportTableLibrary =
   """
