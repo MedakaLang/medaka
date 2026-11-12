@@ -242,32 +242,8 @@ define i32 @mdk_program_main(i32 %argc, ptr %argv) {
 entry:
   %t0 = load volatile i64, ptr @mdk_runtime_abi_4
   notail call void @mdk_set_args(i32 %argc, ptr %argv)
-  %t1 = notail call tailcc i64 @mdk.impl.496e74.636f6d70617265(i64 7, i64 11)
-  %t2 = alloca i64
-  %t4 = icmp eq i64 %t1, 8589934593
-  br i1 %t4, label %conyes5, label %connext5
-conyes5:
-  store i64 3, ptr %t2
-  br label %decend3
-connext5:
-  %t6 = icmp eq i64 %t1, 8589934595
-  br i1 %t6, label %conyes7, label %connext7
-conyes7:
-  store i64 5, ptr %t2
-  br label %decend3
-connext7:
-  %t8 = icmp eq i64 %t1, 8589934597
-  br i1 %t8, label %conyes9, label %connext9
-conyes9:
-  store i64 7, ptr %t2
-  br label %decend3
-connext9:
-  notail call void @mdk_nonexhaustive_match()
-  unreachable
-decend3:
-  %t10 = load i64, ptr %t2
-  %t11 = ashr i64 %t10, 1
-  notail call void @mdk_print_int(i64 %t11)
+  %t1 = ashr i64 3, 1
+  notail call void @mdk_print_int(i64 %t1)
   ret i32 0
 }
 ; mdk-module impl.5f5f757365725f5f3a3a4f72647c496e747c.636f6d70617265

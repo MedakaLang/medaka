@@ -773,26 +773,31 @@ ctorTailSelfIdx ex = match flattenApp ex []
 --           A hook while the backends' Stage-1 gates differ (wasm's uniform-ctor
 --           gate); collapses to one shared predicate when that gate is retired.
 
-public export data DispGroup = DispGroup String (List String)
+-- A group's root, its members (the root included), and its entries: the non-root
+-- members some bind or impl body outside the group references.  Each emitter gives
+-- an entry its own callable definition that starts a fresh destination and then
+-- runs the group from that member, as the root's does from the root.
+public export data DispGroup = DispGroup String (List String) (List String)
 
--- the root / member names of a group (members include the root).
+-- the root / member / entry names of a group.
 export
 dispRootOf : DispGroup -> String
-dispRootOf (DispGroup root _) = root
+dispRootOf (DispGroup root _ _) = root
 
 export
 dispMembersOf : DispGroup -> List String
-dispMembersOf (DispGroup _ members) = members
+dispMembersOf (DispGroup _ members _) = members
+
+export
+dispEntriesOf : DispGroup -> List String
+dispEntriesOf (DispGroup _ _ entries) = entries
 
 -- look up which group (if any) a fn name belongs to.
 export
 dispGroupOf : List DispGroup -> String -> Option DispGroup
 dispGroupOf [] _ = None
-dispGroupOf ((DispGroup root members) :: rest) name =
-  if contains name members then
-    Some (DispGroup root members)
-  else
-    dispGroupOf rest name
+dispGroupOf ((grp@(DispGroup _ members _)) :: rest) name =
+  if contains name members then Some grp else dispGroupOf rest name
 
 -- ── clause/arm accessors shared by the detection and both emitters ───────────
 export
@@ -1071,8 +1076,8 @@ dispTryRoot cf isFn fa s1 fnSet bindIx headsMap headsIx implHeads consTargets cl
 --      bare tail callee / the spine-cons bottom callee) — every OTHER referenced
 --      head, expanded TRANSITIVELY through top-level helpers, must stay outside
 --      the group (a mid-spine re-entry corrupts the in-flight destination);
---   v4 external entry: no bind or impl body outside the group references a
---      member other than the root;
+--   v4 a non-root member a bind or impl body outside the group references is
+--      recorded as an entry, not rejected (the emitters give it its own definition);
 --   v5 a Stage-1-claimable singleton stays with Stage-1 (its local-dest loop
 --      needs no group machinery at all);
 --   v7 groups are disjoint (a claimed member is never re-grouped).
@@ -1117,20 +1122,24 @@ dispValidate cf isFn fa s1 bindIx headsMap headsIx implHeads claimed root arity 
         None
       else
         let innerSet = omDelete root memberSet
-        if anyList (p => dispEntryRefs memberSet innerSet p) headsMap then
-          None
-        else if anyList (h => omHasKey h innerSet) implHeads then
-          None
-        else
-          Some (DispGroup root members)
+        let outside =
+          omFromNames
+            (filterList (h => omHasKey h innerSet) implHeads
+              ++ flatMap (p => dispEntryRefs memberSet innerSet p) headsMap)
+            omEmpty
+        let entries = filterList (m => omHasKey m outside) members
+        Some (DispGroup root members entries)
 
--- does a bind OUTSIDE the group reference a non-root member?
-dispEntryRefs : OrdMap Unit -> OrdMap Unit -> (String, List String) -> Bool
+-- the non-root members a bind OUTSIDE the group references.
+dispEntryRefs : OrdMap Unit ->
+  OrdMap Unit ->
+  (String, List String) ->
+  List String
 dispEntryRefs memberSet innerSet (name, heads) =
   if omHasKey name memberSet then
-    False
+    []
   else
-    anyList (h => omHasKey h innerSet) heads
+    filterList (h => omHasKey h innerSet) heads
 
 -- transitive closure of the work set over the top-level referenced-heads graph, capped
 -- (the caller treats a past-cap closure as un-provable and rejects the group).
