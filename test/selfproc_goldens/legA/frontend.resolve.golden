@@ -115,7 +115,7 @@ dbName : ResError -> String
 declDeclaresCtorIn : Map String Unit -> Decl -> Bool
 declKey : (String, String) -> String
 declLoc : Decl -> Option Loc
-declProvenanceIn : ExpNs String -> ExpNs (String, String) -> Map String ModuleExports -> List UsePath -> Map String (List String)
+declProvenanceIn : (ModuleExports -> Map String Unit) -> ExpNs (String, String) -> Map String ModuleExports -> List UsePath -> Map String (List String)
 declsDeclaringCtorIn : Map String (Map String Unit) -> Map String (List Decl) -> String -> List Decl
 dedupResErrors : List ResError -> List ResError
 deleteAllStr : List String -> Map String Unit -> Map String Unit
@@ -181,8 +181,8 @@ ifaceMethodCollisions : List Decl -> List ResError
 ifaceMethodCollisionsGo : Map String String -> List (String, List String) -> List ResError
 ifaceMethodErrs : String -> Map String String -> List String -> List ResError
 importChoices : String -> List String -> String
-importNameOrigins : ExpNs String -> ExpNs (String, String) -> Map String ModuleExports -> UsePath -> List (String, String, List String)
-importNamesIn : ExpNs String -> Map String ModuleExports -> UsePath -> List String
+importNameOrigins : (ModuleExports -> Map String Unit) -> ExpNs (String, String) -> Map String ModuleExports -> UsePath -> List (String, String, List String)
+importNamesIn : (ModuleExports -> Map String Unit) -> Map String ModuleExports -> UsePath -> List String
 importOwnNameErrors : NameScope -> List ResError
 importedCtorDeclsLast : List Decl -> List SiblingPair -> List (String, List Decl) -> List (String, List Decl) -> List Decl
 importedCtorDeclsStep : ModuleExports -> Map String (List Decl) -> Option (String, List Decl) -> Map String ModuleExports -> (String, List Decl) -> (List Decl, ModuleExports)
@@ -269,7 +269,7 @@ ownersOf : String -> Map String (List String) -> List String
 ownsAnyField : String -> List (String, String) -> Bool
 padBinders : List Variant -> List (List (String, KindAnn)) -> List (List (String, KindAnn))
 patGroupDupErrors : Option Loc -> String -> List Pat -> List ResError
-pathNameOrigins : ExpNs String -> ExpNs (String, String) -> Map String ModuleExports -> List UsePath -> List (UsePath, List (String, String, List String))
+pathNameOrigins : (ModuleExports -> Map String Unit) -> ExpNs (String, String) -> Map String ModuleExports -> List UsePath -> List (UsePath, List (String, String, List String))
 patsBindings : List Pat -> List String
 ppResError : ResError -> String
 preludeScopeFor : Option (Int, Int) -> List Decl -> List Decl -> PreludeScope
