@@ -226,6 +226,7 @@ export
 implName : CImplEntry -> String
 implName (CImplEntry n _ _ _) = n
 
+export
 armChildren : CArm -> List CExpr
 armChildren (CArm _ guards body) = map guardExpr guards ++ [body]
 armChildren (CArmAlt _ guards _) = map guardExpr guards

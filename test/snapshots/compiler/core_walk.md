@@ -1,5 +1,5 @@
 # META
-source_lines=519
+source_lines=520
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/ir/core_walk.mdk — exhaustive traversal of Core IR: a bottom-up
@@ -230,6 +230,7 @@ export
 implName : CImplEntry -> String
 implName (CImplEntry n _ _ _) = n
 
+export
 armChildren : CArm -> List CExpr
 armChildren (CArm _ guards body) = map guardExpr guards ++ [body]
 armChildren (CArmAlt _ guards _) = map guardExpr guards
@@ -643,7 +644,7 @@ renameStmts f s ((CSLet isRec pat e) :: rest) =
 (DFunDef false "bindNames" ((PVar "binds")) (EApp (EApp (EVar "map") (EVar "bindName")) (EVar "binds")))
 (DTypeSig true "implName" (TyFun (TyCon "CImplEntry") (TyCon "String")))
 (DFunDef false "implName" ((PCon "CImplEntry" (PVar "n") PWild PWild PWild)) (EVar "n"))
-(DTypeSig false "armChildren" (TyFun (TyCon "CArm") (TyApp (TyCon "List") (TyCon "CExpr"))))
+(DTypeSig true "armChildren" (TyFun (TyCon "CArm") (TyApp (TyCon "List") (TyCon "CExpr"))))
 (DFunDef false "armChildren" ((PCon "CArm" PWild (PVar "guards") (PVar "body"))) (EBinOp "++" (EApp (EApp (EVar "map") (EVar "guardExpr")) (EVar "guards")) (EListLit (EVar "body"))))
 (DFunDef false "armChildren" ((PCon "CArmAlt" PWild (PVar "guards") PWild)) (EApp (EApp (EVar "map") (EVar "guardExpr")) (EVar "guards")))
 (DTypeSig false "guardExpr" (TyFun (TyCon "CGuard") (TyCon "CExpr")))
@@ -898,7 +899,7 @@ renameStmts f s ((CSLet isRec pat e) :: rest) =
 (DFunDef false "bindNames" ((PVar "binds")) (EApp (EApp (EMethodRef "map") (EVar "bindName")) (EVar "binds")))
 (DTypeSig true "implName" (TyFun (TyCon "CImplEntry") (TyCon "String")))
 (DFunDef false "implName" ((PCon "CImplEntry" (PVar "n") PWild PWild PWild)) (EVar "n"))
-(DTypeSig false "armChildren" (TyFun (TyCon "CArm") (TyApp (TyCon "List") (TyCon "CExpr"))))
+(DTypeSig true "armChildren" (TyFun (TyCon "CArm") (TyApp (TyCon "List") (TyCon "CExpr"))))
 (DFunDef false "armChildren" ((PCon "CArm" PWild (PVar "guards") (PVar "body"))) (EBinOp "++" (EApp (EApp (EMethodRef "map") (EVar "guardExpr")) (EVar "guards")) (EListLit (EVar "body"))))
 (DFunDef false "armChildren" ((PCon "CArmAlt" PWild (PVar "guards") PWild)) (EApp (EApp (EMethodRef "map") (EVar "guardExpr")) (EVar "guards")))
 (DTypeSig false "guardExpr" (TyFun (TyCon "CGuard") (TyCon "CExpr")))

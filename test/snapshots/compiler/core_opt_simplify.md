@@ -1,5 +1,5 @@
 # META
-source_lines=907
+source_lines=947
 stages=DESUGAR,MARK
 # SOURCE
 import frontend.ast.{Addr(..), BinderId, Lit(..), Pat(..)}
@@ -31,9 +31,11 @@ import ir.core_walk.{
   rewriteProgramScoped,
 }
 import list.{findMap, get, group, sort, zipWith}
+import string.{indexOf, take}
 import support.ordmap.{
   OrdMap,
   omEmpty,
+  omFromNames,
   omHasKey,
   omInsert,
   omLookup,
@@ -105,8 +107,8 @@ copyBudget = 48
 -- (`pfBinders`), with none no literal is substituted; [ctors] answers a
 -- constructor's declared arity; [values] holds the top-level values R8 reads
 -- through (`valueTable`).  A top-level name is read through only where no
--- enclosing binder rebinds it, so a walk that does not see every binder
--- enclosing its expression, `simplifyExpr`'s, takes no values.
+-- enclosing binder rebinds it, so a walk over a fragment takes the fragment's
+-- enclosing scope (`simplifyExpr`), or takes no values.
 public export data SimplifyFacts = SimplifyFacts {
   binders : Option BinderTypeTable,
   ctors : ConstructorFacts,
@@ -130,30 +132,68 @@ data FieldRead =
 export
 simplifyProgram : Option BinderTypeTable -> CProgram -> CProgram
 simplifyProgram table prog =
+  settle
+    (fires => rewriteProgramScoped (step (programFacts table prog) fires))
+    maxRounds
+    prog
+
+-- The facts the rules read about [prog]: its constructors and its top-level
+-- values.
+export
+programFacts : Option BinderTypeTable -> CProgram -> SimplifyFacts
+programFacts table prog =
   let ctors = planConstructors prog
-  let facts = SimplifyFacts table ctors (valueTable ctors prog)
-  settle (fires => rewriteProgramScoped (step facts fires)) maxRounds prog
+  SimplifyFacts table ctors (valueTable ctors prog)
 
 -- [e] simplified, for a pass that instantiates a body and wants it settled.
+-- [scope] holds the binders that enclose [e]: a top-level value is read through
+-- only where none of them rebinds its name.
 export
-simplifyExpr : SimplifyFacts -> CExpr -> CExpr
-simplifyExpr facts e =
-  settle (fires => rewriteExprScoped (step facts fires) omEmpty) maxRounds e
+simplifyExpr : SimplifyFacts -> OrdMap Unit -> CExpr -> CExpr
+simplifyExpr facts scope e =
+  settle (fires => rewriteExprScoped (step facts fires) scope) maxRounds e
 
 -- Each top-level value with no parameters whose body is a saturated
 -- constructor application, `CStatic` or not, by name.  A lambda field may be
 -- copied when it is within `copyBudget`.
 valueTable : ConstructorFacts -> CProgram -> OrdMap Bound
 valueTable ctors (CProgram binds _ _ _ _ _) =
-  fold (acc b => valueRow ctors b acc) omEmpty binds
+  let tops = omFromNames (map topName binds) omEmpty
+  fold (acc b => valueRow ctors tops b acc) omEmpty binds
 
-valueRow : ConstructorFacts -> CBind -> OrdMap Bound -> OrdMap Bound
-valueRow ctors (CBind name [CClause [] body] _ _) acc =
+-- A value that names a top-level binding of its own module is left out: it may
+-- sit on a cycle of such bindings, and once every read of it is replaced by its
+-- fields nothing reaches it, so the initialisation order, which holds a value
+-- after what it may reach unless both are on one cycle, would no longer hold.
+valueRow : ConstructorFacts ->
+  OrdMap Unit ->
+  CBind ->
+  OrdMap Bound ->
+  OrdMap Bound
+valueRow ctors tops (CBind name [CClause [] body] _ _) acc =
   match knownCtor ctors (unStatic body)
     Some (ctor, args) =>
-      omInsert name (Bound ctor (map (fieldRead False) args)) acc
+      if any (namesOwnModule tops name) (freeNames [] body) then
+        acc
+      else
+        omInsert name (Bound ctor (map (fieldRead False) args)) acc
     None => acc
-valueRow _ _ acc = acc
+valueRow _ _ _ acc = acc
+
+topName : CBind -> String
+topName (CBind name _ _ _) = name
+
+-- [x] is a top-level binding of the module that [owner] belongs to.  A top-level
+-- name is `m<module>__<name>` (`symbol_encoding.encodePair`), and the encoded
+-- module holds no underscore.
+namesOwnModule : OrdMap Unit -> String -> String -> Bool
+namesOwnModule tops owner x =
+  omHasKey x tops && moduleWord x == moduleWord owner
+
+moduleWord : String -> String
+moduleWord name = match indexOf "__" name
+  Some i => take i name
+  None => name
 
 unStatic : CExpr -> CExpr
 unStatic (CStatic e) = e
@@ -916,7 +956,8 @@ touches _ _ = False
 (DUse false (UseGroup ("ir" "core_ir") ((mem "CArm" true) (mem "CBind" true) (mem "CClause" true) (mem "CExpr" true) (mem "CHead" true) (mem "CProgram" true) (mem "CStmt" true) (mem "CTBranch" true) (mem "CTree" true) (mem "litRuntimeType" false))))
 (DUse false (UseGroup ("ir" "core_walk") ((mem "bindPats" false) (mem "foldExpr" false) (mem "freeNames" false) (mem "guardBinders" false) (mem "nodeCount" false) (mem "patBinders" false) (mem "rewriteExprScoped" false) (mem "rewriteProgramScoped" false))))
 (DUse false (UseGroup ("list") ((mem "findMap" false) (mem "get" false) (mem "group" false) (mem "sort" false) (mem "zipWith" false))))
-(DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omHasKey" false) (mem "omInsert" false) (mem "omLookup" false) (mem "omSize" false))))
+(DUse false (UseGroup ("string") ((mem "indexOf" false) (mem "take" false))))
+(DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omFromNames" false) (mem "omHasKey" false) (mem "omInsert" false) (mem "omLookup" false) (mem "omSize" false))))
 (DUse false (UseGroup ("support" "util") ((mem "reverseL" false))))
 (DUse false (UseGroup ("types" "runtime_types") ((mem "BinderRow" true) (mem "BinderTypeTable" false) (mem "binderRowIn" false))))
 (DTypeSig false "maxRounds" (TyCon "Int"))
@@ -927,14 +968,22 @@ touches _ _ = False
 (DData Private "Bound" () ((variant "Bound" (ConPos (TyCon "String") (TyApp (TyCon "List") (TyCon "FieldRead"))))) ())
 (DData Private "FieldRead" () ((variant "ReadAtom" (ConPos (TyCon "CExpr"))) (variant "ReadLam" (ConPos (TyCon "CExpr") (TyCon "Bool"))) (variant "ReadNone" (ConPos))) ())
 (DTypeSig true "simplifyProgram" (TyFun (TyApp (TyCon "Option") (TyCon "BinderTypeTable")) (TyFun (TyCon "CProgram") (TyCon "CProgram"))))
-(DFunDef false "simplifyProgram" ((PVar "table") (PVar "prog")) (EBlock (DoLet false false (PVar "ctors") (EApp (EVar "planConstructors") (EVar "prog"))) (DoLet false false (PVar "facts") (EApp (EApp (EApp (EVar "SimplifyFacts") (EVar "table")) (EVar "ctors")) (EApp (EApp (EVar "valueTable") (EVar "ctors")) (EVar "prog")))) (DoExpr (EApp (EApp (EApp (EVar "settle") (ELam ((PVar "fires")) (EApp (EVar "rewriteProgramScoped") (EApp (EApp (EVar "step") (EVar "facts")) (EVar "fires"))))) (EVar "maxRounds")) (EVar "prog")))))
-(DTypeSig true "simplifyExpr" (TyFun (TyCon "SimplifyFacts") (TyFun (TyCon "CExpr") (TyCon "CExpr"))))
-(DFunDef false "simplifyExpr" ((PVar "facts") (PVar "e")) (EApp (EApp (EApp (EVar "settle") (ELam ((PVar "fires")) (EApp (EApp (EVar "rewriteExprScoped") (EApp (EApp (EVar "step") (EVar "facts")) (EVar "fires"))) (EVar "omEmpty")))) (EVar "maxRounds")) (EVar "e")))
+(DFunDef false "simplifyProgram" ((PVar "table") (PVar "prog")) (EApp (EApp (EApp (EVar "settle") (ELam ((PVar "fires")) (EApp (EVar "rewriteProgramScoped") (EApp (EApp (EVar "step") (EApp (EApp (EVar "programFacts") (EVar "table")) (EVar "prog"))) (EVar "fires"))))) (EVar "maxRounds")) (EVar "prog")))
+(DTypeSig true "programFacts" (TyFun (TyApp (TyCon "Option") (TyCon "BinderTypeTable")) (TyFun (TyCon "CProgram") (TyCon "SimplifyFacts"))))
+(DFunDef false "programFacts" ((PVar "table") (PVar "prog")) (EBlock (DoLet false false (PVar "ctors") (EApp (EVar "planConstructors") (EVar "prog"))) (DoExpr (EApp (EApp (EApp (EVar "SimplifyFacts") (EVar "table")) (EVar "ctors")) (EApp (EApp (EVar "valueTable") (EVar "ctors")) (EVar "prog"))))))
+(DTypeSig true "simplifyExpr" (TyFun (TyCon "SimplifyFacts") (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "CExpr") (TyCon "CExpr")))))
+(DFunDef false "simplifyExpr" ((PVar "facts") (PVar "scope") (PVar "e")) (EApp (EApp (EApp (EVar "settle") (ELam ((PVar "fires")) (EApp (EApp (EVar "rewriteExprScoped") (EApp (EApp (EVar "step") (EVar "facts")) (EVar "fires"))) (EVar "scope")))) (EVar "maxRounds")) (EVar "e")))
 (DTypeSig false "valueTable" (TyFun (TyCon "ConstructorFacts") (TyFun (TyCon "CProgram") (TyApp (TyCon "OrdMap") (TyCon "Bound")))))
-(DFunDef false "valueTable" ((PVar "ctors") (PCon "CProgram" (PVar "binds") PWild PWild PWild PWild PWild)) (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "acc") (PVar "b")) (EApp (EApp (EApp (EVar "valueRow") (EVar "ctors")) (EVar "b")) (EVar "acc")))) (EVar "omEmpty")) (EVar "binds")))
-(DTypeSig false "valueRow" (TyFun (TyCon "ConstructorFacts") (TyFun (TyCon "CBind") (TyFun (TyApp (TyCon "OrdMap") (TyCon "Bound")) (TyApp (TyCon "OrdMap") (TyCon "Bound"))))))
-(DFunDef false "valueRow" ((PVar "ctors") (PCon "CBind" (PVar "name") (PList (PCon "CClause" (PList) (PVar "body"))) PWild PWild) (PVar "acc")) (EMatch (EApp (EApp (EVar "knownCtor") (EVar "ctors")) (EApp (EVar "unStatic") (EVar "body"))) (arm (PCon "Some" (PTuple (PVar "ctor") (PVar "args"))) () (EApp (EApp (EApp (EVar "omInsert") (EVar "name")) (EApp (EApp (EVar "Bound") (EVar "ctor")) (EApp (EApp (EVar "map") (EApp (EVar "fieldRead") (EVar "False"))) (EVar "args")))) (EVar "acc"))) (arm (PCon "None") () (EVar "acc"))))
-(DFunDef false "valueRow" (PWild PWild (PVar "acc")) (EVar "acc"))
+(DFunDef false "valueTable" ((PVar "ctors") (PCon "CProgram" (PVar "binds") PWild PWild PWild PWild PWild)) (EBlock (DoLet false false (PVar "tops") (EApp (EApp (EVar "omFromNames") (EApp (EApp (EVar "map") (EVar "topName")) (EVar "binds"))) (EVar "omEmpty"))) (DoExpr (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "acc") (PVar "b")) (EApp (EApp (EApp (EApp (EVar "valueRow") (EVar "ctors")) (EVar "tops")) (EVar "b")) (EVar "acc")))) (EVar "omEmpty")) (EVar "binds")))))
+(DTypeSig false "valueRow" (TyFun (TyCon "ConstructorFacts") (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "CBind") (TyFun (TyApp (TyCon "OrdMap") (TyCon "Bound")) (TyApp (TyCon "OrdMap") (TyCon "Bound")))))))
+(DFunDef false "valueRow" ((PVar "ctors") (PVar "tops") (PCon "CBind" (PVar "name") (PList (PCon "CClause" (PList) (PVar "body"))) PWild PWild) (PVar "acc")) (EMatch (EApp (EApp (EVar "knownCtor") (EVar "ctors")) (EApp (EVar "unStatic") (EVar "body"))) (arm (PCon "Some" (PTuple (PVar "ctor") (PVar "args"))) () (EIf (EApp (EApp (EVar "any") (EApp (EApp (EVar "namesOwnModule") (EVar "tops")) (EVar "name"))) (EApp (EApp (EVar "freeNames") (EListLit)) (EVar "body"))) (EVar "acc") (EApp (EApp (EApp (EVar "omInsert") (EVar "name")) (EApp (EApp (EVar "Bound") (EVar "ctor")) (EApp (EApp (EVar "map") (EApp (EVar "fieldRead") (EVar "False"))) (EVar "args")))) (EVar "acc")))) (arm (PCon "None") () (EVar "acc"))))
+(DFunDef false "valueRow" (PWild PWild PWild (PVar "acc")) (EVar "acc"))
+(DTypeSig false "topName" (TyFun (TyCon "CBind") (TyCon "String")))
+(DFunDef false "topName" ((PCon "CBind" (PVar "name") PWild PWild PWild)) (EVar "name"))
+(DTypeSig false "namesOwnModule" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "Bool")))))
+(DFunDef false "namesOwnModule" ((PVar "tops") (PVar "owner") (PVar "x")) (EBinOp "&&" (EApp (EApp (EVar "omHasKey") (EVar "x")) (EVar "tops")) (EBinOp "==" (EApp (EVar "moduleWord") (EVar "x")) (EApp (EVar "moduleWord") (EVar "owner")))))
+(DTypeSig false "moduleWord" (TyFun (TyCon "String") (TyCon "String")))
+(DFunDef false "moduleWord" ((PVar "name")) (EMatch (EApp (EApp (EVar "indexOf") (ELit (LString "__"))) (EVar "name")) (arm (PCon "Some" (PVar "i")) () (EApp (EApp (EVar "take") (EVar "i")) (EVar "name"))) (arm (PCon "None") () (EVar "name"))))
 (DTypeSig false "unStatic" (TyFun (TyCon "CExpr") (TyCon "CExpr")))
 (DFunDef false "unStatic" ((PCon "CStatic" (PVar "e"))) (EVar "e"))
 (DFunDef false "unStatic" ((PVar "e")) (EVar "e"))
@@ -1180,7 +1229,8 @@ touches _ _ = False
 (DUse false (UseGroup ("ir" "core_ir") ((mem "CArm" true) (mem "CBind" true) (mem "CClause" true) (mem "CExpr" true) (mem "CHead" true) (mem "CProgram" true) (mem "CStmt" true) (mem "CTBranch" true) (mem "CTree" true) (mem "litRuntimeType" false))))
 (DUse false (UseGroup ("ir" "core_walk") ((mem "bindPats" false) (mem "foldExpr" false) (mem "freeNames" false) (mem "guardBinders" false) (mem "nodeCount" false) (mem "patBinders" false) (mem "rewriteExprScoped" false) (mem "rewriteProgramScoped" false))))
 (DUse false (UseGroup ("list") ((mem "findMap" false) (mem "get" false) (mem "group" false) (mem "sort" false) (mem "zipWith" false))))
-(DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omHasKey" false) (mem "omInsert" false) (mem "omLookup" false) (mem "omSize" false))))
+(DUse false (UseGroup ("string") ((mem "indexOf" false) (mem "take" false))))
+(DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omFromNames" false) (mem "omHasKey" false) (mem "omInsert" false) (mem "omLookup" false) (mem "omSize" false))))
 (DUse false (UseGroup ("support" "util") ((mem "reverseL" false))))
 (DUse false (UseGroup ("types" "runtime_types") ((mem "BinderRow" true) (mem "BinderTypeTable" false) (mem "binderRowIn" false))))
 (DTypeSig false "maxRounds" (TyCon "Int"))
@@ -1191,14 +1241,22 @@ touches _ _ = False
 (DData Private "Bound" () ((variant "Bound" (ConPos (TyCon "String") (TyApp (TyCon "List") (TyCon "FieldRead"))))) ())
 (DData Private "FieldRead" () ((variant "ReadAtom" (ConPos (TyCon "CExpr"))) (variant "ReadLam" (ConPos (TyCon "CExpr") (TyCon "Bool"))) (variant "ReadNone" (ConPos))) ())
 (DTypeSig true "simplifyProgram" (TyFun (TyApp (TyCon "Option") (TyCon "BinderTypeTable")) (TyFun (TyCon "CProgram") (TyCon "CProgram"))))
-(DFunDef false "simplifyProgram" ((PVar "table") (PVar "prog")) (EBlock (DoLet false false (PVar "ctors") (EApp (EVar "planConstructors") (EVar "prog"))) (DoLet false false (PVar "facts") (EApp (EApp (EApp (EVar "SimplifyFacts") (EVar "table")) (EVar "ctors")) (EApp (EApp (EVar "valueTable") (EVar "ctors")) (EVar "prog")))) (DoExpr (EApp (EApp (EApp (EVar "settle") (ELam ((PVar "fires")) (EApp (EVar "rewriteProgramScoped") (EApp (EApp (EVar "step") (EVar "facts")) (EVar "fires"))))) (EVar "maxRounds")) (EVar "prog")))))
-(DTypeSig true "simplifyExpr" (TyFun (TyCon "SimplifyFacts") (TyFun (TyCon "CExpr") (TyCon "CExpr"))))
-(DFunDef false "simplifyExpr" ((PVar "facts") (PVar "e")) (EApp (EApp (EApp (EVar "settle") (ELam ((PVar "fires")) (EApp (EApp (EVar "rewriteExprScoped") (EApp (EApp (EVar "step") (EVar "facts")) (EVar "fires"))) (EVar "omEmpty")))) (EVar "maxRounds")) (EVar "e")))
+(DFunDef false "simplifyProgram" ((PVar "table") (PVar "prog")) (EApp (EApp (EApp (EVar "settle") (ELam ((PVar "fires")) (EApp (EVar "rewriteProgramScoped") (EApp (EApp (EVar "step") (EApp (EApp (EVar "programFacts") (EVar "table")) (EVar "prog"))) (EVar "fires"))))) (EVar "maxRounds")) (EVar "prog")))
+(DTypeSig true "programFacts" (TyFun (TyApp (TyCon "Option") (TyCon "BinderTypeTable")) (TyFun (TyCon "CProgram") (TyCon "SimplifyFacts"))))
+(DFunDef false "programFacts" ((PVar "table") (PVar "prog")) (EBlock (DoLet false false (PVar "ctors") (EApp (EVar "planConstructors") (EVar "prog"))) (DoExpr (EApp (EApp (EApp (EVar "SimplifyFacts") (EVar "table")) (EVar "ctors")) (EApp (EApp (EVar "valueTable") (EVar "ctors")) (EVar "prog"))))))
+(DTypeSig true "simplifyExpr" (TyFun (TyCon "SimplifyFacts") (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "CExpr") (TyCon "CExpr")))))
+(DFunDef false "simplifyExpr" ((PVar "facts") (PVar "scope") (PVar "e")) (EApp (EApp (EApp (EVar "settle") (ELam ((PVar "fires")) (EApp (EApp (EVar "rewriteExprScoped") (EApp (EApp (EVar "step") (EVar "facts")) (EVar "fires"))) (EVar "scope")))) (EVar "maxRounds")) (EVar "e")))
 (DTypeSig false "valueTable" (TyFun (TyCon "ConstructorFacts") (TyFun (TyCon "CProgram") (TyApp (TyCon "OrdMap") (TyCon "Bound")))))
-(DFunDef false "valueTable" ((PVar "ctors") (PCon "CProgram" (PVar "binds") PWild PWild PWild PWild PWild)) (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "acc") (PVar "b")) (EApp (EApp (EApp (EVar "valueRow") (EVar "ctors")) (EVar "b")) (EVar "acc")))) (EVar "omEmpty")) (EVar "binds")))
-(DTypeSig false "valueRow" (TyFun (TyCon "ConstructorFacts") (TyFun (TyCon "CBind") (TyFun (TyApp (TyCon "OrdMap") (TyCon "Bound")) (TyApp (TyCon "OrdMap") (TyCon "Bound"))))))
-(DFunDef false "valueRow" ((PVar "ctors") (PCon "CBind" (PVar "name") (PList (PCon "CClause" (PList) (PVar "body"))) PWild PWild) (PVar "acc")) (EMatch (EApp (EApp (EVar "knownCtor") (EVar "ctors")) (EApp (EVar "unStatic") (EVar "body"))) (arm (PCon "Some" (PTuple (PVar "ctor") (PVar "args"))) () (EApp (EApp (EApp (EVar "omInsert") (EVar "name")) (EApp (EApp (EVar "Bound") (EVar "ctor")) (EApp (EApp (EMethodRef "map") (EApp (EVar "fieldRead") (EVar "False"))) (EVar "args")))) (EVar "acc"))) (arm (PCon "None") () (EVar "acc"))))
-(DFunDef false "valueRow" (PWild PWild (PVar "acc")) (EVar "acc"))
+(DFunDef false "valueTable" ((PVar "ctors") (PCon "CProgram" (PVar "binds") PWild PWild PWild PWild PWild)) (EBlock (DoLet false false (PVar "tops") (EApp (EApp (EVar "omFromNames") (EApp (EApp (EMethodRef "map") (EVar "topName")) (EVar "binds"))) (EVar "omEmpty"))) (DoExpr (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "acc") (PVar "b")) (EApp (EApp (EApp (EApp (EVar "valueRow") (EVar "ctors")) (EVar "tops")) (EVar "b")) (EVar "acc")))) (EVar "omEmpty")) (EVar "binds")))))
+(DTypeSig false "valueRow" (TyFun (TyCon "ConstructorFacts") (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "CBind") (TyFun (TyApp (TyCon "OrdMap") (TyCon "Bound")) (TyApp (TyCon "OrdMap") (TyCon "Bound")))))))
+(DFunDef false "valueRow" ((PVar "ctors") (PVar "tops") (PCon "CBind" (PVar "name") (PList (PCon "CClause" (PList) (PVar "body"))) PWild PWild) (PVar "acc")) (EMatch (EApp (EApp (EVar "knownCtor") (EVar "ctors")) (EApp (EVar "unStatic") (EVar "body"))) (arm (PCon "Some" (PTuple (PVar "ctor") (PVar "args"))) () (EIf (EApp (EApp (EDictApp "any") (EApp (EApp (EVar "namesOwnModule") (EVar "tops")) (EVar "name"))) (EApp (EApp (EVar "freeNames") (EListLit)) (EVar "body"))) (EVar "acc") (EApp (EApp (EApp (EVar "omInsert") (EVar "name")) (EApp (EApp (EVar "Bound") (EVar "ctor")) (EApp (EApp (EMethodRef "map") (EApp (EVar "fieldRead") (EVar "False"))) (EVar "args")))) (EVar "acc")))) (arm (PCon "None") () (EVar "acc"))))
+(DFunDef false "valueRow" (PWild PWild PWild (PVar "acc")) (EVar "acc"))
+(DTypeSig false "topName" (TyFun (TyCon "CBind") (TyCon "String")))
+(DFunDef false "topName" ((PCon "CBind" (PVar "name") PWild PWild PWild)) (EVar "name"))
+(DTypeSig false "namesOwnModule" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "Bool")))))
+(DFunDef false "namesOwnModule" ((PVar "tops") (PVar "owner") (PVar "x")) (EBinOp "&&" (EApp (EApp (EVar "omHasKey") (EVar "x")) (EVar "tops")) (EBinOp "==" (EApp (EVar "moduleWord") (EVar "x")) (EApp (EVar "moduleWord") (EVar "owner")))))
+(DTypeSig false "moduleWord" (TyFun (TyCon "String") (TyCon "String")))
+(DFunDef false "moduleWord" ((PVar "name")) (EMatch (EApp (EApp (EVar "indexOf") (ELit (LString "__"))) (EVar "name")) (arm (PCon "Some" (PVar "i")) () (EApp (EApp (EVar "take") (EVar "i")) (EVar "name"))) (arm (PCon "None") () (EVar "name"))))
 (DTypeSig false "unStatic" (TyFun (TyCon "CExpr") (TyCon "CExpr")))
 (DFunDef false "unStatic" ((PCon "CStatic" (PVar "e"))) (EVar "e"))
 (DFunDef false "unStatic" ((PVar "e")) (EVar "e"))
