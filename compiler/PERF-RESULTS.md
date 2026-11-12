@@ -3370,3 +3370,29 @@ fresh binaries in the original and modified worktrees. Callgrind records
 under simultaneous builds were noisier than this difference, so they do not
 establish a speedup or a slowdown. This checks the ordinary front-end path,
 including startup, rather than extrapolating from wide synthetic inputs.
+
+## 2026-11-12: split programs against native, eval, whole-bytecode VM and Python (#4805, #5251)
+
+Workloads are survey ports 02 (code-set diff against a markdown doc) and 04 (TOML grouping),
+the `test/vm_split_fixtures/port_02` and `port_04` programs run with their `args`. Base
+`85854969590fff44550a89ec412654344b2deb25`; one run per cell, wall seconds read from `date`
+(10 ms resolution), box load average 2.4 to 3.2 (`uptime` at the start of each port).
+
+- split: `MEDAKA_SPLIT_OPT=-O2 MEDAKA_SPLIT_KEEP=1 test/bin/vm_split_main with-prelude <entry> -- <args>`
+  builds and keeps the scratch directory and prints the command; the table times that retained binary
+  run directly. The native half is clang `-O2`; the entry module is bytecode.
+- VM: `medaka run --engine vm <entry> <args>`, the whole program including the stdlib as one bytecode
+  object; the time includes check and compile, and no flag separates them.
+- eval: `medaka run <entry> <args>`. native: the `medaka build <entry>` binary. Python: the survey
+  originals `orig_02.py` and `orig_04.py` under `/var/tmp/medaka-scratch/vm-survey-8pga6y73/`.
+
+All five arms printed `expected.out` byte for byte.
+
+| Port | split (-O2) | whole-bytecode VM | eval | native | Python | split / native |
+|---|---:|---:|---:|---:|---:|---:|
+| 02 | 0.04 | 4.49 | 20.48 | 0.03 | 0.03 | 1.3x |
+| 04 | 0.07 | 2.72 | 11.55 | 0.10 | 0.07 | 0.7x |
+
+Split meets "within 10x of native on the ports": 1.3x and 0.7x. Both runs are under 1 s, so there is
+no time to attribute; the 0.7x is run-to-run noise at this resolution (native 0.10 s on port 04 is
+slower than split 0.07 s), not a speedup.

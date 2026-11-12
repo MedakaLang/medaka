@@ -315,7 +315,7 @@ runVmSplit mode libs entryPath arguments = do
       entry
       kind
       arguments
-  _ <- boundedVerbSeconds 60 "rm" ["-rf", dir]
+  _ <- releaseScratch (splitKeep ()) dir entry kind
   (code, output, errorOutput) <- result
   let census = splitCensus nativeLibs program
   Ok
@@ -332,6 +332,27 @@ splitOptLevel : Unit -> <IO> String
 splitOptLevel () = match getEnv "MEDAKA_SPLIT_OPT"
   Some level => if level == "" then "-O0" else level
   None => "-O0"
+
+-- Timing a split run needs the linked binary without the compile and link
+-- time around it. MEDAKA_SPLIT_KEEP=1 leaves the scratch directory in place
+-- and prints the command that reruns it, minus the program arguments, on
+-- stderr; the caller removes the directory.
+splitKeep : Unit -> <IO> Bool
+splitKeep () = match getEnv "MEDAKA_SPLIT_KEEP"
+  Some flag => flag /= ""
+  None => False
+
+releaseScratch : Bool ->
+  String ->
+  Int ->
+  Int ->
+  <Exec, IO> Result String (Int, String, String)
+releaseScratch keep dir entry kind =
+  if keep then
+    ePutStrLn "split command: \{dir}/split \{dir}/sample.bco \{entry} \{kind}"
+    Ok (0, "", "")
+  else
+    boundedVerbSeconds 60 "rm" ["-rf", dir]
 
 -- Builds the split binary and runs it: the program's exit code, stdout and
 -- stderr. A non-zero exit code is a result, not an error.
