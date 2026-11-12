@@ -287,13 +287,15 @@ runUnits dir out source ir processIr stdioIr =
     stdioPositive,
     vmPositive,
     expectMismatch
-      "mdk_process_start"
+      "mdk_process_start_group"
       processRows
       (join
         "\n"
         (filter
           (l =>
-            not (startsWith "define " l && contains "@mdk_process_start(" l))
+            not
+              (startsWith "define " l
+                && contains "@mdk_process_start_group(" l))
           (lines processIr))),
     preamble,
     mutated
