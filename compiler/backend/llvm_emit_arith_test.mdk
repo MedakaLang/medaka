@@ -2,7 +2,8 @@ import types.capability_manifest.{ManifestRequirement(..)}
 -- Arithmetic whose operand arrives through a polymorphic call still has its solved
 -- scalar type at the use site. Native emission must preserve these values while
 -- selecting checked inline Int arithmetic. The constrained generic control keeps
--- its dictionary route until an actual type supplies the operation.
+-- its dictionary route until an actual type supplies the operation. A
+-- comparison's scalar stamp selects its compare the same way.
 --
 -- Run it: medaka test --native compiler/backend/llvm_emit_arith_test.mdk
 
@@ -49,8 +50,10 @@ optionPlusOne option = optionOr 0 option + 1
 genericPlus : Num a => a -> a -> a
 genericPlus x y = x + y
 
-arithProgram : String -> CProgram
-arithProgram tag =
+-- `generic x y = x <op> y` over two binders that carry no static type, the
+-- Core prim stamped with [tag].
+primProgram : String -> String -> CProgram
+primProgram op tag =
   CProgram
     [
       CBind
@@ -62,7 +65,7 @@ arithProgram tag =
               PVar "y" noDeclLoc (BinderId "arith" 3),
             ]
             (CBinPrim
-              "+"
+              op
               (CVar "x" (ALocal 0 0))
               (CVar "y" (ALocal 0 0))
               tag
@@ -118,9 +121,10 @@ arithProgram tag =
     }
 
 arithLlvm : String -> String
-arithLlvm tag =
-  let cp = arithProgram tag
-  llvmText cp
+arithLlvm tag = llvmText (primProgram "+" tag)
+
+cmpLlvm : String -> String
+cmpLlvm tag = llvmText (primProgram "<" tag)
 
 test "fst result selects Int arithmetic" =
   expectEqual 42 (fstPlusOne (41, True))
@@ -133,6 +137,18 @@ test "generic Num arithmetic preserves dictionary dispatch" =
 
 test "a generic Core arithmetic tag keeps runtime numeric dispatch" =
   expectTextContainsAll ["call i64 @mdk_num_add("] (arithLlvm "")
+
+test "a generic Core comparison tag keeps the runtime value compare" =
+  expectTextContainsAll ["call i64 @mdk_value_lt("] (cmpLlvm "")
+
+-- An inlined `Ord String` method body compares binders that carry no static
+-- type; the String stamp alone must select the byte compare.
+test "a String Core comparison tag selects the string compare" =
+  let llvm = cmpLlvm "String"
+  expectAll [
+    expectTextContainsAll ["call i64 @mdk_string_compare_raw("] llvm,
+    expectFalse (contains "call i64 @mdk_value_lt(" llvm),
+  ]
 
 test "a solved Int Core arithmetic tag selects checked inline emission" =
   let llvm = arithLlvm "Int"
@@ -465,7 +481,7 @@ test "default name cache keeps distinct descriptor components and an unrelated i
   ]
 
 identityProgram : Bool -> CProgram
-identityProgram extra = match arithProgram "Int"
+identityProgram extra = match primProgram "+" "Int"
   CProgram ((CBind name [CClause pats _] loc bid) :: main :: _) _ _ impls ctx facts =>
     CProgram
       [CBind name [CClause pats (CVar "PackCtor" AGlobal)] loc bid, main]

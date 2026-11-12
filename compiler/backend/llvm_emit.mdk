@@ -5383,6 +5383,8 @@ emitCmp e env op l r tag =
     emitU32Cmp e env op l r
   else if scalarTagIsInt tag then
     emitIntCmp e env op l r
+  else if tag == "String" then
+    emitStrTagCmp e env op l r
   else if computesAsDouble env l then
     emitFloatCmp e env op l r
   else
@@ -5406,6 +5408,22 @@ emitIntCmp e env op l r =
   let c = freshReg e
   emit e "  \{c} = icmp \{intPred op} i64 \{lv}, \{rv}"
   boolFromI1 e c
+
+-- A comparison typecheck stamped `String`: both operands are string cells
+-- whatever LTy the emitter recovers for them, so the byte compare is chosen from
+-- the stamp.  An inlined `Ord String` method body is the case that needs it: its
+-- parameters become the caller's binders, which carry no LTy, so the operands'
+-- LTy alone would send it to the type-lost @mdk_value_lt/@mdk_value_gt route.
+emitStrTagCmp : Emit ->
+  OrdMap (String, LTy) ->
+  String ->
+  CExpr ->
+  CExpr ->
+  (String, LTy)
+emitStrTagCmp e env op l r =
+  let (lv, _) = emitExpr e env l
+  let (rv, _) = emitExpr e env r
+  emitStrCmp e op lv rv
 
 -- A comparison typecheck stamped `U64` or `I64` (`signed`): the unsigned or
 -- signed predicate on the two payloads, so a U64 at or above 2^63 orders above
