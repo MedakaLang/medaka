@@ -3,6 +3,7 @@
 #include "vm/number.h"
 #include "vm/opcodes.h"
 #include "medaka_abi.h"
+#include "medaka_runtime.h"
 #include <stdint.h>
 #include <string.h>
 #include <gc.h>
@@ -13,13 +14,23 @@
 extern const mdk_vm_native_export mdk_vm_export_table[];
 extern const size_t mdk_vm_export_count;
 extern void mdk_vm_export_init(void);
+extern void mdk_set_args(int argc, char **argv);
+extern long long mdk_args(long long);
 extern long long mdk_float_to_string(double);
 
 /* Runs the bytecode half (argv[1]) from entry function argv[2] against the
    native half's export table. argv[3] is the result kind of `main`: a whole
-   native program prints an Int or Float result, so this does too. */
+   native program prints an Int or Float result, so this does too; a `main`
+   of any other type runs and prints nothing. argv[4..] are the program's
+   arguments, what `args ()` returns. `exit n` leaves through the runtime with
+   the program's code; a normal return is 0. */
 int mdk_program_main(int argc, char **argv) {
-  if (argc != 4) return 64;
+  if (argc < 4) return 64;
+  /* mdk_args reads argv[1..], so the kind word stands in for argv[0]. */
+  mdk_set_args(argc - 3, argv + 3);
+  /* The bytecode's `args` extern answers only inside an argument scope. */
+  struct mdk_args_scope scope;
+  mdk_args_scope_enter(&scope, mdk_args(0));
   FILE *file = fopen(argv[1], "rb");
   if (!file || fseek(file, 0, SEEK_END)) return 65;
   long length = ftell(file);
@@ -55,9 +66,6 @@ int mdk_program_main(int argc, char **argv) {
     memcpy(&number, &bits, sizeof(number));
     const long long *text = (const long long *)(uintptr_t)mdk_float_to_string(number);
     printf("%.*s\n", (int)text[1], (const char *)text + MDK_STRING_BYTES_OFFSET);
-  } else if (kind != MDK_BC_KIND_UNIT) {
-    fprintf(stderr, "unsupported main result kind %u\n", kind);
-    return 69;
   }
   fflush(stdout);
   mdk_vm_result_destroy(&out);

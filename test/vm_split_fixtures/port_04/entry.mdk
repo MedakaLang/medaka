@@ -1,0 +1,32 @@
+import list.{sortOn, tally}
+import toml as T
+import string.{padLeft, padRight}
+
+-- Python f"{x:5.1f}"
+fmt1 : Float -> String
+fmt1 x =
+  let tenths = floatToInt (round (x * 10.0))
+  let whole = tenths / 10
+  let frac = tenths % 10
+  padLeft 5 ' ' (display whole ++ "." ++ display frac)
+
+readToml : String -> <IO> T.Toml
+readToml p = match T.parse (resultOrPanic "read" (readFile p))
+  Ok t => t
+  Err e => panic (p ++ ": " ++ e)
+
+main =
+  match args ()
+    [gp, mp] =>
+      let t = readToml gp
+      let n = T.tableCount "gate" t
+      let areas = filterMap (i => T.tableEntry "gate" i t |> flatMap (T.getString "area")) [0..n]
+      println ("gates " ++ display n)
+      let counts = sortOn (an => (0 - snd an, fst an)) (tally areas)
+      each (an =>
+        let a = fst an
+        let c = snd an
+        println (padRight 14 ' ' a ++ padLeft 4 ' ' (display c) ++ " " ++ fmt1 (100.0 * intToFloat c / intToFloat n) ++ "%")) counts
+      let m = readToml mp
+      println (optionOrPanic "name" (T.getString "project.name" m) ++ " " ++ display (optionOrPanic "ai" (T.getBool "project.allow-internal" m)))
+    _ => println "usage: gates.toml medaka.toml"

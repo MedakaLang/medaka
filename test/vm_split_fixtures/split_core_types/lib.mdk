@@ -1,0 +1,27 @@
+-- The native half: builds and matches Option, Result and List.
+export
+makeOpt : Int -> Option Int
+makeOpt n = if n > 0 then Some n else None
+
+export
+optOr : Int -> Option Int -> Int
+optOr d None = d
+optOr _ (Some n) = n
+
+export
+makeRes : Int -> Result String Int
+makeRes n = if n >= 0 then Ok (n * 2) else Err "negative \{n}"
+
+export
+showRes : Result String Int -> String
+showRes (Ok n) = "ok \{n}"
+showRes (Err e) = "err \{e}"
+
+export
+makeList : Int -> List Int
+makeList n = [1..=n]
+
+export
+sumList : List Int -> Int
+sumList [] = 0
+sumList (x :: rest) = x + sumList rest

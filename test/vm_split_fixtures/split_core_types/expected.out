@@ -1,0 +1,10 @@
+native some 3
+native none
+native ok 8
+native err negative -1
+100
+5
+7
+ok 9
+err bad
+60
