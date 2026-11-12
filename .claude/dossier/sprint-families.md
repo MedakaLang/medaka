@@ -134,3 +134,18 @@ carries, in `compiler/types/`. First sighting: `tc-s0-1-the-prelude-is-a-module`
   impl-method names, outside `compiler/types`, so a typechecker fix does not move it (the first scope-class
   slice was refused for that). The shadow gate grades check, run and build only (#5223); vm and wasm are probed
   by hand until it gains the columns.
+
+## Accepted-means-runnable (a rule over clause-bearing binders)
+
+Family: a sprint that adds a static rule or a representation over declarations that carry clauses (arity,
+contiguity, defaults, variant update). First sighting: `tc-s0-2-accepted-means-runnable` (#5213, PR #5246, 2026-11-12).
+
+- **The packet enumerates the declaration constructors that carry clauses by reading them from `ast.mdk`**
+  (`DFunDef`, `DLetGroup`, `DImpl`, interface defaults, `let`/`where` groups), one acceptance line and one probe
+  each. "Four binder forms" let top-level `let rec` (`DLetGroup`) through: the rule was green on four forms and
+  the native binary printed a heap address on the fifth (end review F1, S0).
+- **An "all engines agree" claim lists, per parameter-pattern form (constructor, guard, or-pattern, literal), the
+  fixture that covers it.** The multi-clause default fixtures covered a match-arm guard and plain constructors, and
+  an or-pattern parameter trapped on every compiled engine (F2, S1).
+- **The report names the tests that encode the old behaviour** (`rg` the old expected string or exit status across
+  `*_test.mdk`): `bc_vm_test` expected the VM's old private trap and nobody ran it; the unnarrowed CI found it.

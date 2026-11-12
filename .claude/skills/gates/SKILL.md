@@ -158,16 +158,16 @@ cheap gate, it is an unknown one." A brand-new gate is *always* in that state un
 unnarrowed CI run measures it — `medaka gate balance` cannot be run successfully in the
 same commit that adds the gate.
 
-The intended flow (matches what S-4 built: costs arrive only from `workflow_dispatch
-merge_group push schedule` events, folded in by `test/gate_cost_ingest.sh`, including the
-daily scheduled run in `ci.yml`): **(a) enrol the gate with a guessed `shard`, commit, and
-accept that the required `ci-gen-drift` context reds on this PR** — `medaka gate balance
---check` will report the new gate uncosted — **until the next baseline re-ingest folds it
-in, then run `medaka gate balance && make gen-ci` as a small follow-up commit.** If you
-need a real placement before merging instead, **(b)** trigger `gh workflow run ci.yml
---ref <branch>` on the new gate's own branch first to get an admissible-event sample, then
-re-ingest and rebalance before merging. Either way, `medaka gate balance` and `make gen-ci`
-are committed together — committing either alone reds the required
+A brand-new gate is costed BEFORE merge, in this order (the red cannot be deferred: see
+[W-SHARD-DERIVED] in `AGENTS.md`; one command for this is #5280, delete this paragraph
+when it closes): (1) `make gen-ci` with the gate's existing `shard`, which lists it in the
+generated region (otherwise no run times it); commit with a `Gate-Budget-Override:
+uncosted:<gate>` trailer. (2) `gh workflow run ci.yml --ref <branch>`. (3) Download the
+shard's `gate-timings-<shard>` artifact, add the job wall that `sh test/gate_cost_collect.sh
+--job-walls <run-id>` prints as `"jobWallMs": <ms>,` after the `"rowElapsedMs"` line (the
+collector skips a run whose conclusion is `failure`, which this one is by design), and run
+`sh test/gate_cost_ingest.sh <report>`. (4) `medaka gate balance && make gen-ci`, and commit
+the baseline, `test/gates.toml` and `ci.yml` together: either alone reds the required
 `diff_compiler_ci_shard_coverage.sh` by construction.
 
 🚨 Never trust a shard-cost ranking in prose; derive it, every time:
