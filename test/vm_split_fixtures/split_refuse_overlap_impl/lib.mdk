@@ -1,0 +1,12 @@
+export interface Pretty a where
+  pretty : a -> String
+
+export impl Pretty Int where
+  pretty n = "int\{n}"
+
+export impl Pretty (List a) requires Pretty a where
+  pretty xs = "list" ++ display (length xs)
+
+export
+prettyInts : Unit -> String
+prettyInts _ = pretty [1, 2]

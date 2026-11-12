@@ -4,7 +4,9 @@ import tools.vm_run.{
 import backend.bc_emit.{emitProgramObjectWithNatives}
 import backend.bc_native_exports.{nativeNamesOwnedBy, splitCensus}
 import backend.emit_plan.{buildEmitPlan}
-import backend.package_plan.{planPackage, exportRowsFor, importedInstanceKeys}
+import backend.package_plan.{
+  planPackage, exportRowsFor, importedInstanceKeys, libraryUserImplRefs
+}
 import backend.emit_target.{Backend(..)}
 import backend.extern_catalog.{RuntimeExternDomain(..), runtimeDomain}
 import backend.llvm_emit.{
@@ -290,6 +292,11 @@ runVmSplit mode libs entryPath arguments = do
           entryPath)
   let plan = buildEmitPlan LlvmBackend domain program
   package <- mapErr (join "; ") (planPackage plan program)
+  _ <- match libraryUserImplRefs nativeLibs program
+    [] => Ok ()
+    (item, key) :: _ =>
+      Err
+        "split refused: library item `\{item}` reaches the user-owned impl `\{key}`; the native half would run it without the user module's globals"
   let rows = length (exportRowsFor nativeLibs package)
   importedKeys <- importedInstanceKeys nativeLibs package program
   nativeText <- emitProgramForVmExports nativeLibs input plan program

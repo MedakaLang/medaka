@@ -1,0 +1,12 @@
+import lib.{Pretty, pretty, prettySome, scoreSome}
+
+offset : Int
+offset = fold (a b => a + b) 0 [10, 30]
+
+impl Pretty (Option a) requires Pretty a where
+  pretty None = "none"
+  pretty (Some x) = "some(" ++ pretty x ++ ")+" ++ display (offset + 0)
+
+main =
+  println (prettySome 3)
+  println (pretty (Some 5))

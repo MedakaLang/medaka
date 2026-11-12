@@ -1,0 +1,14 @@
+import string as S
+export interface Pretty a where
+  pretty : a -> String
+
+export impl Pretty Int where
+  pretty n = "int\{n}"
+
+export
+prettySome : Pretty a => a -> String
+prettySome x = pretty (Some x)
+
+export
+scoreSome : Pretty a => a -> Int
+scoreSome x = S.length (pretty (Some x))

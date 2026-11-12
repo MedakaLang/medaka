@@ -1,5 +1,5 @@
 # META
-source_lines=220
+source_lines=275
 stages=DESUGAR,MARK
 # SOURCE
 import backend.emit_plan.{EmitPlan, InstanceTable(..)}
@@ -7,9 +7,12 @@ import backend.emit_target.{Backend(..)}
 import backend.global_plan.{initialisedModules, validateGlobalInit}
 import backend.impl_groups.{ImplClauseGroup, validateImplGroups}
 import backend.package_identity.{validateIdentityPlan, renderIdentityDefect}
+import frontend.ast.{Route(..)}
 import ir.core_ir.{
-  CProgram(..), CBind(..), CClause(..), DeclFacts, implOwner, entryKey
+  CProgram(..), CBind(..), CClause(..), CExpr(..), DeclFacts,
+  MethodEvidence(..), implOwner, entryKey, entryMethod, entryParts, originModule
 }
+import ir.core_walk.{foldExpr}
 import types.symbol_origins.{SymbolOrigin(..)}
 import support.ordmap.{omLookup}
 import list.{lookup, nub}
@@ -200,6 +203,58 @@ importedInstanceKeys libs plan (CProgram _ _ _ impls _ facts) =
     [] => Ok imported
     key :: _ => Err "library instance \{key} has no native instance row"
 
+-- The library items of the native half `libs` that name an impl key owned by
+-- no library module (a user module, or no module at all): each hit is the item
+-- (a bind's Core name, or `impl <key> <method>` for a method body of a
+-- library-owned impl) and the user-owned key. The native half carries its own
+-- copy of such an impl and runs it without the user module's globals, so the
+-- split must refuse rather than run. Syntactic over the bodies in `libs`: an
+-- unused library function that names one is a hit as well. Evidence routes
+-- (`RKey`, at any depth of a `CMethod` or `CDict`) are the only Core nodes
+-- that name an impl key.
+export
+libraryUserImplRefs : List String -> CProgram -> List (String, String)
+libraryUserImplRefs libs (CProgram binds _ _ impls _ facts) =
+  let userOwned =
+    key => match implOwner facts key
+      Some owner => not (elem owner libs)
+      None => True
+  let hits =
+    item body =>
+      map
+        (key => (item, key))
+        (nub (filter userOwned (foldExpr (acc e => acc ++ nodeKeys e) [] body)))
+  flatMap
+      ((CBind name clauses _ _) =>
+        if elem (originModule facts name) libs then
+          flatMap ((CClause _ body) => hits name body) clauses
+        else
+          [])
+      binds
+    ++ flatMap
+      (entry => match implOwner facts (entryKey entry)
+        Some owner =>
+          if elem owner libs then
+            hits
+              "impl \{entryKey entry} \{entryMethod entry}"
+              (snd (entryParts entry))
+          else
+            []
+        None => [])
+      impls
+
+-- The impl keys the node itself names; foldExpr visits the children.
+nodeKeys : CExpr -> List String
+nodeKeys (CMethod _ ev) =
+  flatMap routeKeys (ev.meDispatch :: ev.mePrereqs ++ ev.meContext)
+nodeKeys (CDict _ routes) = flatMap routeKeys routes
+nodeKeys _ = []
+
+routeKeys : Route -> List String
+routeKeys (RKey key reqs sups) = key :: flatMap routeKeys (reqs ++ sups)
+routeKeys (RProj r _) = routeKeys r
+routeKeys _ = []
+
 export
 validatePackagePlan : EmitPlan -> CProgram -> PackagePlan -> List String
 validatePackagePlan emission program candidate =
@@ -229,7 +284,9 @@ validatePackagePlan emission program candidate =
 (DUse false (UseGroup ("backend" "global_plan") ((mem "initialisedModules" false) (mem "validateGlobalInit" false))))
 (DUse false (UseGroup ("backend" "impl_groups") ((mem "ImplClauseGroup" false) (mem "validateImplGroups" false))))
 (DUse false (UseGroup ("backend" "package_identity") ((mem "validateIdentityPlan" false) (mem "renderIdentityDefect" false))))
-(DUse false (UseGroup ("ir" "core_ir") ((mem "CProgram" true) (mem "CBind" true) (mem "CClause" true) (mem "DeclFacts" false) (mem "implOwner" false) (mem "entryKey" false))))
+(DUse false (UseGroup ("frontend" "ast") ((mem "Route" true))))
+(DUse false (UseGroup ("ir" "core_ir") ((mem "CProgram" true) (mem "CBind" true) (mem "CClause" true) (mem "CExpr" true) (mem "DeclFacts" false) (mem "MethodEvidence" true) (mem "implOwner" false) (mem "entryKey" false) (mem "entryMethod" false) (mem "entryParts" false) (mem "originModule" false))))
+(DUse false (UseGroup ("ir" "core_walk") ((mem "foldExpr" false))))
 (DUse false (UseGroup ("types" "symbol_origins") ((mem "SymbolOrigin" true))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "omLookup" false))))
 (DUse false (UseGroup ("list") ((mem "lookup" false) (mem "nub" false))))
@@ -270,6 +327,16 @@ validatePackagePlan emission program candidate =
 (DFunDef false "instanceRowsFor" ((PVar "libs") (PVar "plan")) (EApp (EApp (EVar "filter") (ELam ((PVar "row")) (ELet false PWild (EAnnot (EVar "row") (TyCon "PackageInstance")) (EApp (EApp (EVar "elem") (EFieldAccess (EVar "row") "owner")) (EVar "libs"))))) (EFieldAccess (EVar "plan") "instances")))
 (DTypeSig true "importedInstanceKeys" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "PackagePlan") (TyFun (TyCon "CProgram") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String")))))))
 (DFunDef false "importedInstanceKeys" ((PVar "libs") (PVar "plan") (PCon "CProgram" PWild PWild PWild (PVar "impls") PWild (PVar "facts"))) (EBlock (DoLet false false (PVar "imported") (EApp (EApp (EVar "map") (ELam ((PVar "row")) (EFieldAccess (EAnnot (EVar "row") (TyCon "PackageInstance")) "key"))) (EApp (EApp (EVar "instanceRowsFor") (EVar "libs")) (EVar "plan")))) (DoLet false false (PVar "missing") (EApp (EApp (EVar "filter") (ELam ((PVar "key")) (EMatch (EApp (EApp (EVar "implOwner") (EVar "facts")) (EVar "key")) (arm (PCon "Some" (PVar "owner")) () (EBinOp "&&" (EApp (EApp (EVar "elem") (EVar "owner")) (EVar "libs")) (EApp (EVar "not") (EApp (EApp (EVar "elem") (EVar "key")) (EVar "imported"))))) (arm (PCon "None") () (EVar "False"))))) (EApp (EVar "nub") (EApp (EApp (EVar "map") (EVar "entryKey")) (EVar "impls"))))) (DoExpr (EMatch (EVar "missing") (arm (PList) () (EApp (EVar "Ok") (EVar "imported"))) (arm (PCons (PVar "key") PWild) () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "library instance ")) (EApp (EVar "$core.display") (EVar "key"))) (ELit (LString " has no native instance row")))))))))
+(DTypeSig true "libraryUserImplRefs" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "CProgram") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))))))
+(DFunDef false "libraryUserImplRefs" ((PVar "libs") (PCon "CProgram" (PVar "binds") PWild PWild (PVar "impls") PWild (PVar "facts"))) (EBlock (DoLet false false (PVar "userOwned") (ELam ((PVar "key")) (EMatch (EApp (EApp (EVar "implOwner") (EVar "facts")) (EVar "key")) (arm (PCon "Some" (PVar "owner")) () (EApp (EVar "not") (EApp (EApp (EVar "elem") (EVar "owner")) (EVar "libs")))) (arm (PCon "None") () (EVar "True"))))) (DoLet false false (PVar "hits") (ELam ((PVar "item") (PVar "body")) (EApp (EApp (EVar "map") (ELam ((PVar "key")) (ETuple (EVar "item") (EVar "key")))) (EApp (EVar "nub") (EApp (EApp (EVar "filter") (EVar "userOwned")) (EApp (EApp (EApp (EVar "foldExpr") (ELam ((PVar "acc") (PVar "e")) (EBinOp "++" (EVar "acc") (EApp (EVar "nodeKeys") (EVar "e"))))) (EListLit)) (EVar "body"))))))) (DoExpr (EBinOp "++" (EApp (EApp (EVar "flatMap") (ELam ((PCon "CBind" (PVar "name") (PVar "clauses") PWild PWild)) (EIf (EApp (EApp (EVar "elem") (EApp (EApp (EVar "originModule") (EVar "facts")) (EVar "name"))) (EVar "libs")) (EApp (EApp (EVar "flatMap") (ELam ((PCon "CClause" PWild (PVar "body"))) (EApp (EApp (EVar "hits") (EVar "name")) (EVar "body")))) (EVar "clauses")) (EListLit)))) (EVar "binds")) (EApp (EApp (EVar "flatMap") (ELam ((PVar "entry")) (EMatch (EApp (EApp (EVar "implOwner") (EVar "facts")) (EApp (EVar "entryKey") (EVar "entry"))) (arm (PCon "Some" (PVar "owner")) () (EIf (EApp (EApp (EVar "elem") (EVar "owner")) (EVar "libs")) (EApp (EApp (EVar "hits") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "impl ")) (EApp (EVar "$core.display") (EApp (EVar "entryKey") (EVar "entry")))) (ELit (LString " "))) (EApp (EVar "$core.display") (EApp (EVar "entryMethod") (EVar "entry")))) (ELit (LString "")))) (EApp (EVar "snd") (EApp (EVar "entryParts") (EVar "entry")))) (EListLit))) (arm (PCon "None") () (EListLit))))) (EVar "impls"))))))
+(DTypeSig false "nodeKeys" (TyFun (TyCon "CExpr") (TyApp (TyCon "List") (TyCon "String"))))
+(DFunDef false "nodeKeys" ((PCon "CMethod" PWild (PVar "ev"))) (EApp (EApp (EVar "flatMap") (EVar "routeKeys")) (EBinOp "::" (EFieldAccess (EVar "ev") "meDispatch") (EBinOp "++" (EFieldAccess (EVar "ev") "mePrereqs") (EFieldAccess (EVar "ev") "meContext")))))
+(DFunDef false "nodeKeys" ((PCon "CDict" PWild (PVar "routes"))) (EApp (EApp (EVar "flatMap") (EVar "routeKeys")) (EVar "routes")))
+(DFunDef false "nodeKeys" (PWild) (EListLit))
+(DTypeSig false "routeKeys" (TyFun (TyCon "Route") (TyApp (TyCon "List") (TyCon "String"))))
+(DFunDef false "routeKeys" ((PCon "RKey" (PVar "key") (PVar "reqs") (PVar "sups"))) (EBinOp "::" (EVar "key") (EApp (EApp (EVar "flatMap") (EVar "routeKeys")) (EBinOp "++" (EVar "reqs") (EVar "sups")))))
+(DFunDef false "routeKeys" ((PCon "RProj" (PVar "r") PWild)) (EApp (EVar "routeKeys") (EVar "r")))
+(DFunDef false "routeKeys" (PWild) (EListLit))
 (DTypeSig true "validatePackagePlan" (TyFun (TyCon "EmitPlan") (TyFun (TyCon "CProgram") (TyFun (TyCon "PackagePlan") (TyApp (TyCon "List") (TyCon "String"))))))
 (DFunDef false "validatePackagePlan" ((PVar "emission") (PVar "program") (PVar "candidate")) (EMatch (EApp (EApp (EVar "planPackage") (EVar "emission")) (EVar "program")) (arm (PCon "Err" (PVar "defects")) () (EVar "defects")) (arm (PCon "Ok" (PVar "expected")) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EIf (EBinOp "==" (EFieldAccess (EVar "candidate") "bindings") (EFieldAccess (EVar "expected") "bindings")) (EListLit) (EListLit (ELit (LString "package: binding exports disagree with Core")))) (EIf (EBinOp "==" (EFieldAccess (EVar "candidate") "methods") (EFieldAccess (EVar "expected") "methods")) (EListLit) (EListLit (ELit (LString "package: method exports disagree with impl groups"))))) (EIf (EBinOp "==" (EFieldAccess (EVar "candidate") "initializers") (EFieldAccess (EVar "expected") "initializers")) (EListLit) (EListLit (ELit (LString "package: initializer order disagrees with the global plan"))))) (EIf (EBinOp "==" (EFieldAccess (EVar "candidate") "instances") (EFieldAccess (EVar "expected") "instances")) (EListLit) (EListLit (ELit (LString "package: instance exports disagree with method tables"))))))))
 # MARK
@@ -279,7 +346,9 @@ validatePackagePlan emission program candidate =
 (DUse false (UseGroup ("backend" "global_plan") ((mem "initialisedModules" false) (mem "validateGlobalInit" false))))
 (DUse false (UseGroup ("backend" "impl_groups") ((mem "ImplClauseGroup" false) (mem "validateImplGroups" false))))
 (DUse false (UseGroup ("backend" "package_identity") ((mem "validateIdentityPlan" false) (mem "renderIdentityDefect" false))))
-(DUse false (UseGroup ("ir" "core_ir") ((mem "CProgram" true) (mem "CBind" true) (mem "CClause" true) (mem "DeclFacts" false) (mem "implOwner" false) (mem "entryKey" false))))
+(DUse false (UseGroup ("frontend" "ast") ((mem "Route" true))))
+(DUse false (UseGroup ("ir" "core_ir") ((mem "CProgram" true) (mem "CBind" true) (mem "CClause" true) (mem "CExpr" true) (mem "DeclFacts" false) (mem "MethodEvidence" true) (mem "implOwner" false) (mem "entryKey" false) (mem "entryMethod" false) (mem "entryParts" false) (mem "originModule" false))))
+(DUse false (UseGroup ("ir" "core_walk") ((mem "foldExpr" false))))
 (DUse false (UseGroup ("types" "symbol_origins") ((mem "SymbolOrigin" true))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "omLookup" false))))
 (DUse false (UseGroup ("list") ((mem "lookup" false) (mem "nub" false))))
@@ -320,5 +389,15 @@ validatePackagePlan emission program candidate =
 (DFunDef false "instanceRowsFor" ((PVar "libs") (PVar "plan")) (EApp (EApp (EMethodRef "filter") (ELam ((PVar "row")) (ELet false PWild (EAnnot (EVar "row") (TyCon "PackageInstance")) (EApp (EApp (EDictApp "elem") (EFieldAccess (EVar "row") "owner")) (EVar "libs"))))) (EFieldAccess (EVar "plan") "instances")))
 (DTypeSig true "importedInstanceKeys" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "PackagePlan") (TyFun (TyCon "CProgram") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String")))))))
 (DFunDef false "importedInstanceKeys" ((PVar "libs") (PVar "plan") (PCon "CProgram" PWild PWild PWild (PVar "impls") PWild (PVar "facts"))) (EBlock (DoLet false false (PVar "imported") (EApp (EApp (EMethodRef "map") (ELam ((PVar "row")) (EFieldAccess (EAnnot (EVar "row") (TyCon "PackageInstance")) "key"))) (EApp (EApp (EVar "instanceRowsFor") (EVar "libs")) (EVar "plan")))) (DoLet false false (PVar "missing") (EApp (EApp (EMethodRef "filter") (ELam ((PVar "key")) (EMatch (EApp (EApp (EVar "implOwner") (EVar "facts")) (EVar "key")) (arm (PCon "Some" (PVar "owner")) () (EBinOp "&&" (EApp (EApp (EDictApp "elem") (EVar "owner")) (EVar "libs")) (EApp (EVar "not") (EApp (EApp (EDictApp "elem") (EVar "key")) (EVar "imported"))))) (arm (PCon "None") () (EVar "False"))))) (EApp (EVar "nub") (EApp (EApp (EMethodRef "map") (EVar "entryKey")) (EVar "impls"))))) (DoExpr (EMatch (EVar "missing") (arm (PList) () (EApp (EVar "Ok") (EVar "imported"))) (arm (PCons (PVar "key") PWild) () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "library instance ")) (EApp (EVar "$core.display") (EVar "key"))) (ELit (LString " has no native instance row")))))))))
+(DTypeSig true "libraryUserImplRefs" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "CProgram") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))))))
+(DFunDef false "libraryUserImplRefs" ((PVar "libs") (PCon "CProgram" (PVar "binds") PWild PWild (PVar "impls") PWild (PVar "facts"))) (EBlock (DoLet false false (PVar "userOwned") (ELam ((PVar "key")) (EMatch (EApp (EApp (EVar "implOwner") (EVar "facts")) (EVar "key")) (arm (PCon "Some" (PVar "owner")) () (EApp (EVar "not") (EApp (EApp (EDictApp "elem") (EVar "owner")) (EVar "libs")))) (arm (PCon "None") () (EVar "True"))))) (DoLet false false (PVar "hits") (ELam ((PVar "item") (PVar "body")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "key")) (ETuple (EVar "item") (EVar "key")))) (EApp (EVar "nub") (EApp (EApp (EMethodRef "filter") (EVar "userOwned")) (EApp (EApp (EApp (EVar "foldExpr") (ELam ((PVar "acc") (PVar "e")) (EBinOp "++" (EVar "acc") (EApp (EVar "nodeKeys") (EVar "e"))))) (EListLit)) (EVar "body"))))))) (DoExpr (EBinOp "++" (EApp (EApp (EDictApp "flatMap") (ELam ((PCon "CBind" (PVar "name") (PVar "clauses") PWild PWild)) (EIf (EApp (EApp (EDictApp "elem") (EApp (EApp (EVar "originModule") (EVar "facts")) (EVar "name"))) (EVar "libs")) (EApp (EApp (EDictApp "flatMap") (ELam ((PCon "CClause" PWild (PVar "body"))) (EApp (EApp (EVar "hits") (EVar "name")) (EVar "body")))) (EVar "clauses")) (EListLit)))) (EVar "binds")) (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "entry")) (EMatch (EApp (EApp (EVar "implOwner") (EVar "facts")) (EApp (EVar "entryKey") (EVar "entry"))) (arm (PCon "Some" (PVar "owner")) () (EIf (EApp (EApp (EDictApp "elem") (EVar "owner")) (EVar "libs")) (EApp (EApp (EVar "hits") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "impl ")) (EApp (EVar "$core.display") (EApp (EVar "entryKey") (EVar "entry")))) (ELit (LString " "))) (EApp (EVar "$core.display") (EApp (EVar "entryMethod") (EVar "entry")))) (ELit (LString "")))) (EApp (EVar "snd") (EApp (EVar "entryParts") (EVar "entry")))) (EListLit))) (arm (PCon "None") () (EListLit))))) (EVar "impls"))))))
+(DTypeSig false "nodeKeys" (TyFun (TyCon "CExpr") (TyApp (TyCon "List") (TyCon "String"))))
+(DFunDef false "nodeKeys" ((PCon "CMethod" PWild (PVar "ev"))) (EApp (EApp (EDictApp "flatMap") (EVar "routeKeys")) (EBinOp "::" (EFieldAccess (EVar "ev") "meDispatch") (EBinOp "++" (EFieldAccess (EVar "ev") "mePrereqs") (EFieldAccess (EVar "ev") "meContext")))))
+(DFunDef false "nodeKeys" ((PCon "CDict" PWild (PVar "routes"))) (EApp (EApp (EDictApp "flatMap") (EVar "routeKeys")) (EVar "routes")))
+(DFunDef false "nodeKeys" (PWild) (EListLit))
+(DTypeSig false "routeKeys" (TyFun (TyCon "Route") (TyApp (TyCon "List") (TyCon "String"))))
+(DFunDef false "routeKeys" ((PCon "RKey" (PVar "key") (PVar "reqs") (PVar "sups"))) (EBinOp "::" (EVar "key") (EApp (EApp (EDictApp "flatMap") (EVar "routeKeys")) (EBinOp "++" (EVar "reqs") (EVar "sups")))))
+(DFunDef false "routeKeys" ((PCon "RProj" (PVar "r") PWild)) (EApp (EVar "routeKeys") (EVar "r")))
+(DFunDef false "routeKeys" (PWild) (EListLit))
 (DTypeSig true "validatePackagePlan" (TyFun (TyCon "EmitPlan") (TyFun (TyCon "CProgram") (TyFun (TyCon "PackagePlan") (TyApp (TyCon "List") (TyCon "String"))))))
 (DFunDef false "validatePackagePlan" ((PVar "emission") (PVar "program") (PVar "candidate")) (EMatch (EApp (EApp (EVar "planPackage") (EVar "emission")) (EVar "program")) (arm (PCon "Err" (PVar "defects")) () (EVar "defects")) (arm (PCon "Ok" (PVar "expected")) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EIf (EBinOp "==" (EFieldAccess (EVar "candidate") "bindings") (EFieldAccess (EVar "expected") "bindings")) (EListLit) (EListLit (ELit (LString "package: binding exports disagree with Core")))) (EIf (EBinOp "==" (EFieldAccess (EVar "candidate") "methods") (EFieldAccess (EVar "expected") "methods")) (EListLit) (EListLit (ELit (LString "package: method exports disagree with impl groups"))))) (EIf (EBinOp "==" (EFieldAccess (EVar "candidate") "initializers") (EFieldAccess (EVar "expected") "initializers")) (EListLit) (EListLit (ELit (LString "package: initializer order disagrees with the global plan"))))) (EIf (EBinOp "==" (EFieldAccess (EVar "candidate") "instances") (EFieldAccess (EVar "expected") "instances")) (EListLit) (EListLit (ELit (LString "package: instance exports disagree with method tables"))))))))
