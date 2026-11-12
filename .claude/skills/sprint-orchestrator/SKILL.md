@@ -198,8 +198,7 @@ in doubt, serial.
    something is untested by construction), *file* (real but out of scope —
    draft the issue, file it, verify by readback since `gh` writes lie; a
    style finding on pre-existing code is NOT filed as debt: it is *fix-now*
-   like any other (Val 2026-10-23: "we fix pre-existing style issues as well
-   unless we have a very good reason not to"). A finding left over because a
+   like any other (Val 2026-10-23; quote in `.claude/dossier/sprint.md`). A finding left over because a
    measured constraint blocks it, or because it needs her taste call, is
    recorded with that reason and goes through `decision-triage`; only a
    finding blocked by an open decision is filed, as a lettered `file:line`
