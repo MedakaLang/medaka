@@ -2,7 +2,9 @@ import test.{
   Expectation, expectAll, expectAtLeast, expectEqual, expectEach,
   expectTextContainsAll, fail, pass
 }
-import test_process.{medakaBin, medakaRoot, boundedVerb, withScratchDir}
+import test_process.{
+  medakaBin, medakaRoot, boundedVerb, buildWithGc, withScratchDir
+}
 import list.{head, last}
 import string as S
 import string.{contains, startsWith, lines, words, split, join, replaceOnce}
@@ -287,13 +289,15 @@ runUnits dir out source ir processIr stdioIr =
     stdioPositive,
     vmPositive,
     expectMismatch
-      "mdk_process_start"
+      "mdk_process_start_group"
       processRows
       (join
         "\n"
         (filter
           (l =>
-            not (startsWith "define " l && contains "@mdk_process_start(" l))
+            not
+              (startsWith "define " l
+                && contains "@mdk_process_start_group(" l))
           (lines processIr))),
     preamble,
     mutated
@@ -418,19 +422,7 @@ linkRuntimeProbe : String ->
   String ->
   String ->
   <Exec, IO> Result String (Int, String, String)
-linkRuntimeProbe dir source runtime opt = boundedVerb "sh" [
-  "-c",
-  """
-    if [ -n "${GC_PREFIX:-}" ]; then
-      set -- -I"$GC_PREFIX/include" -L"$GC_PREFIX/lib" "$@"
-    elif pkg-config --exists bdw-gc 2>/dev/null; then
-      set -- $(pkg-config --cflags --libs-only-L bdw-gc) "$@"
-    elif gc_prefix=$(brew --prefix bdw-gc 2>/dev/null) && [ -f "$gc_prefix/include/gc.h" ]; then
-      set -- -I"$gc_prefix/include" -L"$gc_prefix/lib" "$@"
-    fi
-    exec clang "$@" -lgc -lm
-    """,
-  "abi-link-probe",
+linkRuntimeProbe dir source runtime opt = buildWithGc 60 "abi-link-probe" [
   opt,
   "-pthread",
   "-I\{medakaRoot ()}/runtime",

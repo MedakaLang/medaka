@@ -117,7 +117,6 @@ import frontend.visibility.{
 import frontend.name_scope.{
   ImportedSurface(..),
   NameBinding(..),
-  NameRung(..),
   NameScope,
   NameTarget(..),
   PreludeNames,
@@ -271,14 +270,11 @@ prePassFunClauseScoped mctx rw (FunClause ps e) =
 prePassIfaceMethodScoped : ModuleCtx -> ArgRw -> IfaceMethod -> IfaceMethod
 prePassIfaceMethodScoped _mctx _ (IfaceMethod n ty None mloc) =
   IfaceMethod n ty None mloc
-prePassIfaceMethodScoped mctx rw (IfaceMethod n ty (Some (MethodDefault ps e)) mloc) =
+prePassIfaceMethodScoped mctx rw (IfaceMethod n ty (Some (MethodDefault clauses)) mloc) =
   IfaceMethod
     n
     ty
-    (Some
-      (MethodDefault
-        ps
-        (rewriteArgScoped mctx rw (boundOfList (patVarsListTc ps)) e)))
+    (Some (MethodDefault (map (prePassFunClauseScoped mctx rw) clauses)))
     mloc
 
 prePassImplMethodScoped : ModuleCtx -> ArgRw -> ImplMethod -> ImplMethod
@@ -698,15 +694,14 @@ markSetsOf gctx pmf coreDecls modules allDecls =
   gctx.markSetsRef := Some ms
   ms
 
--- What each user module's scope binds a bare name to at rungs 2 to 4, from the
+-- What each user module's scope binds a bare name to at rungs 2 to 5, from the
 -- units' export surfaces (`unitSurfaces`, one `coreExports` per drive) and the
 -- imports each module's source wrote (`writtenImportsOf`).  A test sibling reads
 -- its subject through the subject's full view (TEST-SIBLING-ACCESS-DESIGN.md
 -- §3.1), so its import of a private name binds that name at rung 3.  The prelude
--- stands for rung 5 without its values, so a name only the prelude binds answers
--- `ScopeOther` and keeps its marking; its interfaces stay, so a prelude method a
--- module re-exports without its interface is still a method.  Core itself has
--- no scope here: it marks its own names without a scope class.
+-- is rung 5 with its values and its methods, so a name only the prelude binds
+-- has the class of the prelude declaration (docs/spec/SHADOW-SEMANTICS.md L2).
+-- Core itself has no scope here: it marks its own names without a scope class.
 scopeClassesOf : List SiblingPair ->
   List (String, List Decl) ->
   String ->
@@ -716,12 +711,11 @@ scopeClassesOf siblings units =
   let surfaces = unitSurfaces units
   let byMid = omFromPairs surfaces omEmpty
   let prelude = optionOrElse (_ => coreExports []) (lookupAssoc "core" surfaces)
-  let outer = { prelude | expValueOrigins = [] }
   let subjectUnit mid = do
     subj <- subjectOf siblings mid
     map (decls => (subj, decls)) (lookupAssoc subj units)
   let viewsOf mid = withSubjectView prelude byMid (subjectUnit mid)
-  let outerNames = preludeNamesOf outer
+  let outerNames = preludeNamesOf prelude
   let scopeOf unit = scopeOfUnit (viewsOf (fst unit)) outerNames unit
   let scopes =
     omFromPairs (map scopeOf (filterList (not << isCoreUnit) units)) omEmpty
@@ -747,12 +741,11 @@ unitScope byMid prelude decls =
     (flatMap (importedSurfaces (mid => omLookup mid byMid)) written)
 
 scopeClassOf : Option NameBinding -> ScopeClass
-scopeClassOf (Some (Bound RungPrelude _)) = ScopeOther
 scopeClassOf (Some (Bound _ (TargetValue _ _))) = ScopeValue
 scopeClassOf (Some (Bound _ (TargetMethod _ _ _))) = ScopeMethod
 scopeClassOf _ = ScopeOther
 
--- What module [mid]'s scope binds bare [n] to at rungs 2 to 4, once the drive's
+-- What module [mid]'s scope binds bare [n] to at rungs 2 to 5, once the drive's
 -- mark sets exist.
 export
 scopeClassIn : GraphCtx -> String -> String -> ScopeClass
@@ -986,7 +979,7 @@ methodMarkCtx gctx ms "" coreProg
       mcRp = omFromNames (filterList keep ms.msMarkRpNames) omEmpty,
       mcAn = omFromNames (filterList keep ms.msArgNames) omEmpty,
     }
-methodMarkCtx gctx ms _ prog
+methodMarkCtx gctx ms mid prog
   -- fail OPEN when the graph index is absent: an unscoped mark set is today's behaviour,
   -- an empty one is the S4/#410 class.
   -- Guard the index this arm actually reads: the body reads `meIfaceExports`, so the
@@ -1030,8 +1023,15 @@ methodMarkCtx gctx ms _ prog
     -- argument and UNDER-APPLY the callee (`unbound identifier: $dict_…`, the Phase-134
     -- shape) — so it is disjoint by node kind, not by name, and that is probed rather than
     -- argued (see `test/shadow_fixtures/`'s return-position cells and the PR body).
+    --
+    -- The nameable-interface filter decides only the names the module's scope
+    -- leaves unbound or ambiguous, an interface in the graph that no import
+    -- reached; a name the scope binds is decided by its binding in
+    -- `ladderMarkCtx`.
     let nameable = nameableIfaceMethodSet gctx prog
-    let keep = n => omHasKey n nameable
+    let keep n = match ms.msScopeClass mid n
+      ScopeOther => omHasKey n nameable
+      _ => True
     let aliasRows = aliasMethodSpellings gctx prog
     MarkCtx {
       mcRp =
@@ -1080,11 +1080,10 @@ moduleMarkCtx gctx ms mid prog =
     mcAn = IdMap.difference candidates.mcAn externs,
   }
 
--- [mc] without the names the module's scope binds to a value at rungs 2 to 4.
--- Such a name is an ordinary reference wherever it is written
--- (docs/spec/SHADOW-SEMANTICS.md L5), so no occurrence of it becomes a method
--- occurrence; a name bound to a method, or answered only by the prelude, keeps
--- its marking.
+-- [mc] without the names the module's scope binds to a value at rungs 2 to 5,
+-- the prelude's values included.  Such a name is an ordinary reference wherever
+-- it is written (docs/spec/SHADOW-SEMANTICS.md L5), so no occurrence of it
+-- becomes a method occurrence; a name bound to a method keeps its marking.
 ladderMarkCtx : (String -> ScopeClass) -> MarkCtx -> MarkCtx
 ladderMarkCtx scopeOf mc =
   let marked n = scopeOf n /= ScopeValue

@@ -1,0 +1,3 @@
+# Programs under test/llvm_fixtures_modules that cannot run split yet.
+# Row: <fixture> <class>, class C1..C6 as CONTRACT 4 defines them. A ledgered
+# program that passes fails the gate, so a row is deleted when its class lands.

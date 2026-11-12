@@ -74,7 +74,7 @@ first failing row per fixture, so the fix round found two more rows than the fir
 and the new module entered three `test/arch_goldens` closure files. Both were left to the end
 review.) Name `diff_compiler_dict_semantics_ir` and `arch_boundaries` in the marking slice's packet
 and bless the closure goldens there (`ARCH_PINS_WRITE=1`, trailers `Arch-Growth-Override` and
-`Arch-Pin-Raise`). Archive scripts under `archive/perf/` are listed in `test/CI-COVERAGE-TOOLS.txt`
+`Arch-Pin-Raise`, one per added line of a closure golden; the tool should print them: #5247). Archive scripts under `archive/perf/` are listed in `test/CI-COVERAGE-TOOLS.txt`
 in the commit that adds them.
 
 ## Runtime-edit and pinned-hash sprints
@@ -107,3 +107,54 @@ Family: a sprint that edits `runtime/medaka_rt.c` (allocator, GC, stdio). First 
   leaves `<work>/<arm>/medaka_emitter` as the stage-A copy emitted by the live emitter, so `emit` and the emitter half
   of `build` measure an unpatched emitter until it is rebuilt by hand. `base` is unstamped (stale prelude every
   run, single-module link, no 128 MiB heap object): use `cmt_emit` as the `check` reference.
+- **A native owner API that signals, kills or reaps is tested against kernel state, not cached state.** The packet
+  lists "the owner's state already changed behind its back" (reaped by a foreign waiter, ECHILD, EPERM, a leader that
+  moved out of its group) as numbered acceptance lines, each with a mutant. Sighting: `mcp-runtime-06-owned-group`
+  (#5226, PR #5240, 2026-11-11): `mdk_process_signal` trusted `state == RUNNING` and sent `kill(-pgid)` to a reused
+  pid's group (review F1, S0), while every mutant of the slice was green.
+- **A fix packet that edits a function a sed-based mutant anchors on re-runs the mutant row and names the anchor.**
+  Same sprint: the `runtime_c_abi` mutant deleted the old 7-argument forward, which the catalog no longer used, so
+  it stopped testing the live path and the merge tier would have reddened (review F2). A later fix moved the
+  `kill_leader` line a row anchored on, which failed with "did not apply".
+- **A resync in this family repins the stdio-lease record twice if a runtime edit follows it.** Repin last, after the
+  final `runtime/` or `stdlib/core.mdk` edit (#5274 tracks a one-command tool).
+
+## Scope and registry keying (prelude identity)
+
+Family: a sprint that changes which declaration a bare name means, or which constraint row an import
+carries, in `compiler/types/`. First sighting: `tc-s0-1-the-prelude-is-a-module` (#5212, PR #5217, 2026-11-11).
+
+- **The prelude has two identities.** `core` in the definer and export tables, `""` in the fn-side qual
+  constraint tables and in `selfDeclArities` (#5224). A census or packet that locates a row by key probes both
+  keys: the census looked for `("core", f)`, the rows were under `("", f)`, and the first definer slice was
+  refused. A new reader of a qual table forms its key through `qualKey` (in `tc_env.mdk`); it never compares a held module
+  id with a row's module directly.
+- **A packet in this family states its premise per engine** (`check`, `run`, `run --engine vm`, `build`, wasm),
+  each with a measured verdict. `run` resolves bare names in the eval engine and builds its module frames from
+  impl-method names, outside `compiler/types`, so a typechecker fix does not move it (the first scope-class
+  slice was refused for that). The shadow gate grades check, run and build only (#5223); vm and wasm are probed
+  by hand until it gains the columns.
+
+## Accepted-means-runnable (a rule over clause-bearing binders)
+
+Family: a sprint that adds a static rule or a representation over declarations that carry clauses (arity,
+contiguity, defaults, variant update). First sighting: `tc-s0-2-accepted-means-runnable` (#5213, PR #5246, 2026-11-12).
+
+- **The packet enumerates the declaration constructors that carry clauses by reading them from `ast.mdk`**
+  (`DFunDef`, `DLetGroup`, `DImpl`, interface defaults, `let`/`where` groups), one acceptance line and one probe
+  each. "Four binder forms" let top-level `let rec` (`DLetGroup`) through: the rule was green on four forms and
+  the native binary printed a heap address on the fifth (end review F1, S0).
+- **An "all engines agree" claim lists, per parameter-pattern form (constructor, guard, or-pattern, literal), the
+  fixture that covers it.** The multi-clause default fixtures covered a match-arm guard and plain constructors, and
+  an or-pattern parameter trapped on every compiled engine (F2, S1).
+- **The report names the tests that encode the old behaviour** (`rg` the old expected string or exit status across
+  `*_test.mdk`): `bc_vm_test` expected the VM's old private trap and nobody ran it; the unnarrowed CI found it.
+
+## A per-module cost (count-linear) sprint
+
+Family: a sprint that removes work repeated per module (rebuilt tables, whole-pool scans) and is judged by whole-process instructions at two module counts. First sighting: `check-cost-follows-the-module` (#5252, PR #5279, 2026-11-12).
+
+- **A packet for a transform on a repeated cost names a measured count first**: calls per module at two module counts, from the census, for the exact function the transform touches. A census "excess" column is not a count term. S-acc-tables-a assumed the prelude was the repeated part of `buildEnvMM` (+777M "excess") and the real cause was each module's own import fan-in, so the transform cut 9.4M against a ~390M floor, and S-acc-tables-c assumed the front rows were small and cut 48.8% against a required 50%. Both were refusals with measurements, so the ship rule worked and the waste was the packet. This resembles the `tc-s0-1` "verb X follows stage Y cites a probe" candidate; merge at the next sighting.
+- **Judge the ship floor on whole-process totals from one in-tree binary**, never a row delta whose base came from a copied binary. S-once-per-prelude's row delta (214M) read "cleared by a hair" while the sprint's own whole-process totals said -1,175M; the review caught it by arithmetic (REVIEW F2).
+- **Run `test/typecheck_compiler_source.sh` last**, after the final import edit. A slice that is clean when it runs it can still add the line that grows `typecheck.mdk` (S-acc-rule F1, red at the unnarrowed run).
+- **The report agent returns the REPORT text and the orchestrator writes `archive/perf/.../REPORT.md`**: the subagent Write tool refuses report files ("subagents should return findings as text").

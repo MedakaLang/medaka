@@ -1,5 +1,5 @@
 # META
-source_lines=1686
+source_lines=1683
 stages=DESUGAR,MARK
 # SOURCE
 -- Self-hosted desugar stage.  Lowers surface
@@ -20,6 +20,7 @@ import frontend.ast.{
   noDeclLoc,
   stripLocE,
   noBinderId,
+  mapFunClause,
   unminted,
   EvId,
   BinderId(..),
@@ -189,9 +190,6 @@ mapLetBind : (Expr -> Expr) -> LetBind -> LetBind
 mapLetBind g (LetBind n clauses site bid) =
   LetBind n (map (mapFunClause g) clauses) site bid
 
-mapFunClause : (Expr -> Expr) -> FunClause -> FunClause
-mapFunClause g (FunClause ps b) = FunClause ps (g b)
-
 mapFieldAssign : (Expr -> Expr) -> FieldAssign -> FieldAssign
 mapFieldAssign g (FieldAssign n v) = FieldAssign n (g v)
 
@@ -226,8 +224,12 @@ mapDecl _ (d@(DTypeSig _ _ _ _ | DExtern _ | DData {  } | DUse _ _ _ | DEffect _
 
 mapIfaceMethod : (Expr -> Expr) -> IfaceMethod -> IfaceMethod
 mapIfaceMethod _ (IfaceMethod n ty None mloc) = IfaceMethod n ty None mloc
-mapIfaceMethod f (IfaceMethod n ty (Some (MethodDefault ps e)) mloc) =
-  IfaceMethod n ty (Some (MethodDefault ps (mapExpr f e))) mloc
+mapIfaceMethod f (IfaceMethod n ty (Some (MethodDefault cs)) mloc) =
+  IfaceMethod
+    n
+    ty
+    (Some (MethodDefault (map (mapFunClause (mapExpr f)) cs)))
+    mloc
 
 mapImplMethod : (Expr -> Expr) -> ImplMethod -> ImplMethod
 mapImplMethod f (ImplMethod n ps e) = ImplMethod n ps (mapExpr f e)
@@ -1308,7 +1310,9 @@ mergedType prevTy _ = prevTy
 mergedDefault : Option MethodDefault ->
   Option MethodDefault ->
   Option MethodDefault
-mergedDefault (Some d) _ = Some d
+mergedDefault (Some (MethodDefault prev)) (Some (MethodDefault more)) =
+  Some (MethodDefault (prev ++ more))
+mergedDefault (Some d) None = Some d
 mergedDefault None mDef = mDef
 
 -- #1499 / D2: the method-NAME span, merged under the same "first concrete value
@@ -1570,12 +1574,8 @@ stampDecl _ (d@(DTypeSig _ _ _ _ | DExtern _ | DData {  } | DUse _ _ _ | DEffect
 
 stampIfaceMethod : String -> IfaceMethod -> IfaceMethod
 stampIfaceMethod _ (IfaceMethod n ty None mloc) = IfaceMethod n ty None mloc
-stampIfaceMethod mid (IfaceMethod n ty (Some (MethodDefault ps e)) mloc) =
-  IfaceMethod
-    n
-    ty
-    (Some (MethodDefault (map (stampPat mid) ps) (stampExpr mid e)))
-    mloc
+stampIfaceMethod mid (IfaceMethod n ty (Some (MethodDefault cs)) mloc) =
+  IfaceMethod n ty (Some (MethodDefault (map (stampFunClause mid) cs))) mloc
 
 stampImplMethod : String -> ImplMethod -> ImplMethod
 stampImplMethod mid (ImplMethod n ps e) =
@@ -1600,14 +1600,11 @@ stampNode _ e = e
 -- already `mapExpr` children of the group, so `stampNode` mints only the heads.
 stampLetBind : String -> LetBind -> LetBind
 stampLetBind mid (LetBind n clauses site _) =
-  LetBind
-    n
-    (map
-      (c => match c
-        FunClause ps b => FunClause (map (stampPat mid) ps) (stampExpr mid b))
-      clauses)
-    site
-    (freshBinderId mid)
+  LetBind n (map (stampFunClause mid) clauses) site (freshBinderId mid)
+
+stampFunClause : String -> FunClause -> FunClause
+stampFunClause mid (FunClause ps b) =
+  FunClause (map (stampPat mid) ps) (stampExpr mid b)
 
 stampLetBindHead : String -> LetBind -> LetBind
 stampLetBindHead mid (LetBind n clauses site _) =
@@ -1691,7 +1688,7 @@ stampRecFieldBy mint (RecPatField l loc _ (Some p)) =
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("support" "stage_count") ((mem "stageBump" false))))
-(DUse false (UseGroup ("frontend" "ast") ((mem "patHasOr" false) (mem "patHasAnnot" false) (mem "firstTyLoc" false) (mem "noDeclLoc" false) (mem "stripLocE" false) (mem "noBinderId" false) (mem "unminted" false) (mem "EvId" false) (mem "BinderId" true) (mem "KindAnn" true) (mem "Lit" true) (mem "Ty" true) (mem "Constraint" true) (mem "Pat" true) (mem "RecPatField" true) (mem "Guard" true) (mem "Arm" true) (mem "DoStmt" true) (mem "Loc" true) (mem "InterpPart" true) (mem "GuardArm" true) (mem "FieldAssign" true) (mem "Section" true) (mem "FunClause" true) (mem "LetBind" true) (mem "Expr" true) (mem "UseMember" true) (mem "UsePath" true) (mem "qualifiedLocal" false) (mem "preludeAlias" false) (mem "preludeQualified" false) (mem "programIsCore" false) (mem "tyConUnresolved" false) (mem "dImplUnresolved" false) (mem "requireUnresolved" false) (mem "PropParam" true) (mem "MethodDefault" true) (mem "IfaceMethod" true) (mem "Super" true) (mem "Require" true) (mem "ImplMethod" true) (mem "DataVis" true) (mem "Field" true) (mem "ConPayload" true) (mem "Variant" true) (mem "Attr" false) (mem "Decl" true) (mem "DeriveRef" true) (mem "deriveRefName" false) (mem "Route" true))))
+(DUse false (UseGroup ("frontend" "ast") ((mem "patHasOr" false) (mem "patHasAnnot" false) (mem "firstTyLoc" false) (mem "noDeclLoc" false) (mem "stripLocE" false) (mem "noBinderId" false) (mem "mapFunClause" false) (mem "unminted" false) (mem "EvId" false) (mem "BinderId" true) (mem "KindAnn" true) (mem "Lit" true) (mem "Ty" true) (mem "Constraint" true) (mem "Pat" true) (mem "RecPatField" true) (mem "Guard" true) (mem "Arm" true) (mem "DoStmt" true) (mem "Loc" true) (mem "InterpPart" true) (mem "GuardArm" true) (mem "FieldAssign" true) (mem "Section" true) (mem "FunClause" true) (mem "LetBind" true) (mem "Expr" true) (mem "UseMember" true) (mem "UsePath" true) (mem "qualifiedLocal" false) (mem "preludeAlias" false) (mem "preludeQualified" false) (mem "programIsCore" false) (mem "tyConUnresolved" false) (mem "dImplUnresolved" false) (mem "requireUnresolved" false) (mem "PropParam" true) (mem "MethodDefault" true) (mem "IfaceMethod" true) (mem "Super" true) (mem "Require" true) (mem "ImplMethod" true) (mem "DataVis" true) (mem "Field" true) (mem "ConPayload" true) (mem "Variant" true) (mem "Attr" false) (mem "Decl" true) (mem "DeriveRef" true) (mem "deriveRefName" false) (mem "Route" true))))
 (DUse false (UseGroup ("support" "util") ((mem "listLen" false) (mem "joinWith" false) (mem "contains" false) (mem "allList" false) (mem "fallthroughName" false) (mem "reverseL" false) (mem "lookupAssoc" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omInsert" false) (mem "omLookup" false) (mem "omHasKey" false))))
 (DUse false (UseGroup ("frontend" "ast_walk") ((mem "DeclBody" true) (mem "childExprs" false) (mem "declBodies" false))))
@@ -1745,8 +1742,6 @@ stampRecFieldBy mint (RecPatField l loc _ (Some p)) =
 (DFunDef false "mapGuardArm" ((PVar "g") (PCon "GuardArm" (PVar "gs") (PVar "b"))) (EApp (EApp (EVar "GuardArm") (EApp (EApp (EVar "map") (EApp (EVar "mapGuard") (EVar "g"))) (EVar "gs"))) (EApp (EVar "g") (EVar "b"))))
 (DTypeSig false "mapLetBind" (TyFun (TyFun (TyCon "Expr") (TyCon "Expr")) (TyFun (TyCon "LetBind") (TyCon "LetBind"))))
 (DFunDef false "mapLetBind" ((PVar "g") (PCon "LetBind" (PVar "n") (PVar "clauses") (PVar "site") (PVar "bid"))) (EApp (EApp (EApp (EApp (EVar "LetBind") (EVar "n")) (EApp (EApp (EVar "map") (EApp (EVar "mapFunClause") (EVar "g"))) (EVar "clauses"))) (EVar "site")) (EVar "bid")))
-(DTypeSig false "mapFunClause" (TyFun (TyFun (TyCon "Expr") (TyCon "Expr")) (TyFun (TyCon "FunClause") (TyCon "FunClause"))))
-(DFunDef false "mapFunClause" ((PVar "g") (PCon "FunClause" (PVar "ps") (PVar "b"))) (EApp (EApp (EVar "FunClause") (EVar "ps")) (EApp (EVar "g") (EVar "b"))))
 (DTypeSig false "mapFieldAssign" (TyFun (TyFun (TyCon "Expr") (TyCon "Expr")) (TyFun (TyCon "FieldAssign") (TyCon "FieldAssign"))))
 (DFunDef false "mapFieldAssign" ((PVar "g") (PCon "FieldAssign" (PVar "n") (PVar "v"))) (EApp (EApp (EVar "FieldAssign") (EVar "n")) (EApp (EVar "g") (EVar "v"))))
 (DTypeSig false "mapDoStmt" (TyFun (TyFun (TyCon "Expr") (TyCon "Expr")) (TyFun (TyCon "DoStmt") (TyCon "DoStmt"))))
@@ -1769,7 +1764,7 @@ stampRecFieldBy mint (RecPatField l loc _ (Some p)) =
 (DFunDef false "mapDecl" (PWild (PAs "d" (POr (PCon "DTypeSig" PWild PWild PWild PWild) (PCon "DExtern" PWild) (PRec "DData" () false) (PCon "DUse" PWild PWild PWild) (PCon "DEffect" PWild PWild PWild PWild PWild PWild) (PRec "DTypeAlias" () false) (PRec "DNewtype" () false)))) (EVar "d"))
 (DTypeSig false "mapIfaceMethod" (TyFun (TyFun (TyCon "Expr") (TyCon "Expr")) (TyFun (TyCon "IfaceMethod") (TyCon "IfaceMethod"))))
 (DFunDef false "mapIfaceMethod" (PWild (PCon "IfaceMethod" (PVar "n") (PVar "ty") (PCon "None") (PVar "mloc"))) (EApp (EApp (EApp (EApp (EVar "IfaceMethod") (EVar "n")) (EVar "ty")) (EVar "None")) (EVar "mloc")))
-(DFunDef false "mapIfaceMethod" ((PVar "f") (PCon "IfaceMethod" (PVar "n") (PVar "ty") (PCon "Some" (PCon "MethodDefault" (PVar "ps") (PVar "e"))) (PVar "mloc"))) (EApp (EApp (EApp (EApp (EVar "IfaceMethod") (EVar "n")) (EVar "ty")) (EApp (EVar "Some") (EApp (EApp (EVar "MethodDefault") (EVar "ps")) (EApp (EApp (EVar "mapExpr") (EVar "f")) (EVar "e"))))) (EVar "mloc")))
+(DFunDef false "mapIfaceMethod" ((PVar "f") (PCon "IfaceMethod" (PVar "n") (PVar "ty") (PCon "Some" (PCon "MethodDefault" (PVar "cs"))) (PVar "mloc"))) (EApp (EApp (EApp (EApp (EVar "IfaceMethod") (EVar "n")) (EVar "ty")) (EApp (EVar "Some") (EApp (EVar "MethodDefault") (EApp (EApp (EVar "map") (EApp (EVar "mapFunClause") (EApp (EVar "mapExpr") (EVar "f")))) (EVar "cs"))))) (EVar "mloc")))
 (DTypeSig false "mapImplMethod" (TyFun (TyFun (TyCon "Expr") (TyCon "Expr")) (TyFun (TyCon "ImplMethod") (TyCon "ImplMethod"))))
 (DFunDef false "mapImplMethod" ((PVar "f") (PCon "ImplMethod" (PVar "n") (PVar "ps") (PVar "e"))) (EApp (EApp (EApp (EVar "ImplMethod") (EVar "n")) (EVar "ps")) (EApp (EApp (EVar "mapExpr") (EVar "f")) (EVar "e"))))
 (DTypeSig true "mapProg" (TyFun (TyFun (TyCon "Expr") (TyCon "Expr")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "Decl")))))
@@ -2134,7 +2129,8 @@ stampRecFieldBy mint (RecPatField l loc _ (Some p)) =
 (DFunDef false "mergedType" ((PCon "TyVar" (PLit (LString "_"))) (PVar "mTy")) (EVar "mTy"))
 (DFunDef false "mergedType" ((PVar "prevTy") PWild) (EVar "prevTy"))
 (DTypeSig false "mergedDefault" (TyFun (TyApp (TyCon "Option") (TyCon "MethodDefault")) (TyFun (TyApp (TyCon "Option") (TyCon "MethodDefault")) (TyApp (TyCon "Option") (TyCon "MethodDefault")))))
-(DFunDef false "mergedDefault" ((PCon "Some" (PVar "d")) PWild) (EApp (EVar "Some") (EVar "d")))
+(DFunDef false "mergedDefault" ((PCon "Some" (PCon "MethodDefault" (PVar "prev"))) (PCon "Some" (PCon "MethodDefault" (PVar "more")))) (EApp (EVar "Some") (EApp (EVar "MethodDefault") (EBinOp "++" (EVar "prev") (EVar "more")))))
+(DFunDef false "mergedDefault" ((PCon "Some" (PVar "d")) (PCon "None")) (EApp (EVar "Some") (EVar "d")))
 (DFunDef false "mergedDefault" ((PCon "None") (PVar "mDef")) (EVar "mDef"))
 (DTypeSig false "mergedLoc" (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyApp (TyCon "Option") (TyCon "Loc")))))
 (DFunDef false "mergedLoc" ((PCon "Some" (PVar "l")) PWild) (EApp (EVar "Some") (EVar "l")))
@@ -2236,7 +2232,7 @@ stampRecFieldBy mint (RecPatField l loc _ (Some p)) =
 (DFunDef false "stampDecl" (PWild (PAs "d" (POr (PCon "DTypeSig" PWild PWild PWild PWild) (PCon "DExtern" PWild) (PRec "DData" () false) (PCon "DUse" PWild PWild PWild) (PCon "DEffect" PWild PWild PWild PWild PWild PWild) (PRec "DTypeAlias" () false) (PRec "DNewtype" () false)))) (EVar "d"))
 (DTypeSig false "stampIfaceMethod" (TyFun (TyCon "String") (TyFun (TyCon "IfaceMethod") (TyCon "IfaceMethod"))))
 (DFunDef false "stampIfaceMethod" (PWild (PCon "IfaceMethod" (PVar "n") (PVar "ty") (PCon "None") (PVar "mloc"))) (EApp (EApp (EApp (EApp (EVar "IfaceMethod") (EVar "n")) (EVar "ty")) (EVar "None")) (EVar "mloc")))
-(DFunDef false "stampIfaceMethod" ((PVar "mid") (PCon "IfaceMethod" (PVar "n") (PVar "ty") (PCon "Some" (PCon "MethodDefault" (PVar "ps") (PVar "e"))) (PVar "mloc"))) (EApp (EApp (EApp (EApp (EVar "IfaceMethod") (EVar "n")) (EVar "ty")) (EApp (EVar "Some") (EApp (EApp (EVar "MethodDefault") (EApp (EApp (EVar "map") (EApp (EVar "stampPat") (EVar "mid"))) (EVar "ps"))) (EApp (EApp (EVar "stampExpr") (EVar "mid")) (EVar "e"))))) (EVar "mloc")))
+(DFunDef false "stampIfaceMethod" ((PVar "mid") (PCon "IfaceMethod" (PVar "n") (PVar "ty") (PCon "Some" (PCon "MethodDefault" (PVar "cs"))) (PVar "mloc"))) (EApp (EApp (EApp (EApp (EVar "IfaceMethod") (EVar "n")) (EVar "ty")) (EApp (EVar "Some") (EApp (EVar "MethodDefault") (EApp (EApp (EVar "map") (EApp (EVar "stampFunClause") (EVar "mid"))) (EVar "cs"))))) (EVar "mloc")))
 (DTypeSig false "stampImplMethod" (TyFun (TyCon "String") (TyFun (TyCon "ImplMethod") (TyCon "ImplMethod"))))
 (DFunDef false "stampImplMethod" ((PVar "mid") (PCon "ImplMethod" (PVar "n") (PVar "ps") (PVar "e"))) (EApp (EApp (EApp (EVar "ImplMethod") (EVar "n")) (EApp (EApp (EVar "map") (EApp (EVar "stampPat") (EVar "mid"))) (EVar "ps"))) (EApp (EApp (EVar "stampExpr") (EVar "mid")) (EVar "e"))))
 (DTypeSig false "stampExpr" (TyFun (TyCon "String") (TyFun (TyCon "Expr") (TyCon "Expr"))))
@@ -2251,7 +2247,9 @@ stampRecFieldBy mint (RecPatField l loc _ (Some p)) =
 (DFunDef false "stampNode" ((PVar "mid") (PCon "EDo" (PVar "d") (PVar "stmts"))) (EApp (EApp (EVar "EDo") (EVar "d")) (EApp (EApp (EVar "map") (EApp (EVar "stampStmt") (EVar "mid"))) (EVar "stmts"))))
 (DFunDef false "stampNode" (PWild (PVar "e")) (EVar "e"))
 (DTypeSig false "stampLetBind" (TyFun (TyCon "String") (TyFun (TyCon "LetBind") (TyCon "LetBind"))))
-(DFunDef false "stampLetBind" ((PVar "mid") (PCon "LetBind" (PVar "n") (PVar "clauses") (PVar "site") PWild)) (EApp (EApp (EApp (EApp (EVar "LetBind") (EVar "n")) (EApp (EApp (EVar "map") (ELam ((PVar "c")) (EMatch (EVar "c") (arm (PCon "FunClause" (PVar "ps") (PVar "b")) () (EApp (EApp (EVar "FunClause") (EApp (EApp (EVar "map") (EApp (EVar "stampPat") (EVar "mid"))) (EVar "ps"))) (EApp (EApp (EVar "stampExpr") (EVar "mid")) (EVar "b"))))))) (EVar "clauses"))) (EVar "site")) (EApp (EVar "freshBinderId") (EVar "mid"))))
+(DFunDef false "stampLetBind" ((PVar "mid") (PCon "LetBind" (PVar "n") (PVar "clauses") (PVar "site") PWild)) (EApp (EApp (EApp (EApp (EVar "LetBind") (EVar "n")) (EApp (EApp (EVar "map") (EApp (EVar "stampFunClause") (EVar "mid"))) (EVar "clauses"))) (EVar "site")) (EApp (EVar "freshBinderId") (EVar "mid"))))
+(DTypeSig false "stampFunClause" (TyFun (TyCon "String") (TyFun (TyCon "FunClause") (TyCon "FunClause"))))
+(DFunDef false "stampFunClause" ((PVar "mid") (PCon "FunClause" (PVar "ps") (PVar "b"))) (EApp (EApp (EVar "FunClause") (EApp (EApp (EVar "map") (EApp (EVar "stampPat") (EVar "mid"))) (EVar "ps"))) (EApp (EApp (EVar "stampExpr") (EVar "mid")) (EVar "b"))))
 (DTypeSig false "stampLetBindHead" (TyFun (TyCon "String") (TyFun (TyCon "LetBind") (TyCon "LetBind"))))
 (DFunDef false "stampLetBindHead" ((PVar "mid") (PCon "LetBind" (PVar "n") (PVar "clauses") (PVar "site") PWild)) (EApp (EApp (EApp (EApp (EVar "LetBind") (EVar "n")) (EApp (EApp (EVar "map") (ELam ((PVar "c")) (EMatch (EVar "c") (arm (PCon "FunClause" (PVar "ps") (PVar "b")) () (EApp (EApp (EVar "FunClause") (EApp (EApp (EVar "map") (EApp (EVar "stampPat") (EVar "mid"))) (EVar "ps"))) (EVar "b")))))) (EVar "clauses"))) (EVar "site")) (EApp (EVar "freshBinderId") (EVar "mid"))))
 (DTypeSig false "stampArm" (TyFun (TyCon "String") (TyFun (TyCon "Arm") (TyCon "Arm"))))
@@ -2300,7 +2298,7 @@ stampRecFieldBy mint (RecPatField l loc _ (Some p)) =
 # MARK
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("support" "stage_count") ((mem "stageBump" false))))
-(DUse false (UseGroup ("frontend" "ast") ((mem "patHasOr" false) (mem "patHasAnnot" false) (mem "firstTyLoc" false) (mem "noDeclLoc" false) (mem "stripLocE" false) (mem "noBinderId" false) (mem "unminted" false) (mem "EvId" false) (mem "BinderId" true) (mem "KindAnn" true) (mem "Lit" true) (mem "Ty" true) (mem "Constraint" true) (mem "Pat" true) (mem "RecPatField" true) (mem "Guard" true) (mem "Arm" true) (mem "DoStmt" true) (mem "Loc" true) (mem "InterpPart" true) (mem "GuardArm" true) (mem "FieldAssign" true) (mem "Section" true) (mem "FunClause" true) (mem "LetBind" true) (mem "Expr" true) (mem "UseMember" true) (mem "UsePath" true) (mem "qualifiedLocal" false) (mem "preludeAlias" false) (mem "preludeQualified" false) (mem "programIsCore" false) (mem "tyConUnresolved" false) (mem "dImplUnresolved" false) (mem "requireUnresolved" false) (mem "PropParam" true) (mem "MethodDefault" true) (mem "IfaceMethod" true) (mem "Super" true) (mem "Require" true) (mem "ImplMethod" true) (mem "DataVis" true) (mem "Field" true) (mem "ConPayload" true) (mem "Variant" true) (mem "Attr" false) (mem "Decl" true) (mem "DeriveRef" true) (mem "deriveRefName" false) (mem "Route" true))))
+(DUse false (UseGroup ("frontend" "ast") ((mem "patHasOr" false) (mem "patHasAnnot" false) (mem "firstTyLoc" false) (mem "noDeclLoc" false) (mem "stripLocE" false) (mem "noBinderId" false) (mem "mapFunClause" false) (mem "unminted" false) (mem "EvId" false) (mem "BinderId" true) (mem "KindAnn" true) (mem "Lit" true) (mem "Ty" true) (mem "Constraint" true) (mem "Pat" true) (mem "RecPatField" true) (mem "Guard" true) (mem "Arm" true) (mem "DoStmt" true) (mem "Loc" true) (mem "InterpPart" true) (mem "GuardArm" true) (mem "FieldAssign" true) (mem "Section" true) (mem "FunClause" true) (mem "LetBind" true) (mem "Expr" true) (mem "UseMember" true) (mem "UsePath" true) (mem "qualifiedLocal" false) (mem "preludeAlias" false) (mem "preludeQualified" false) (mem "programIsCore" false) (mem "tyConUnresolved" false) (mem "dImplUnresolved" false) (mem "requireUnresolved" false) (mem "PropParam" true) (mem "MethodDefault" true) (mem "IfaceMethod" true) (mem "Super" true) (mem "Require" true) (mem "ImplMethod" true) (mem "DataVis" true) (mem "Field" true) (mem "ConPayload" true) (mem "Variant" true) (mem "Attr" false) (mem "Decl" true) (mem "DeriveRef" true) (mem "deriveRefName" false) (mem "Route" true))))
 (DUse false (UseGroup ("support" "util") ((mem "listLen" false) (mem "joinWith" false) (mem "contains" false) (mem "allList" false) (mem "fallthroughName" false) (mem "reverseL" false) (mem "lookupAssoc" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omInsert" false) (mem "omLookup" false) (mem "omHasKey" false))))
 (DUse false (UseGroup ("frontend" "ast_walk") ((mem "DeclBody" true) (mem "childExprs" false) (mem "declBodies" false))))
@@ -2354,8 +2352,6 @@ stampRecFieldBy mint (RecPatField l loc _ (Some p)) =
 (DFunDef false "mapGuardArm" ((PVar "g") (PCon "GuardArm" (PVar "gs") (PVar "b"))) (EApp (EApp (EVar "GuardArm") (EApp (EApp (EMethodRef "map") (EApp (EVar "mapGuard") (EVar "g"))) (EVar "gs"))) (EApp (EVar "g") (EVar "b"))))
 (DTypeSig false "mapLetBind" (TyFun (TyFun (TyCon "Expr") (TyCon "Expr")) (TyFun (TyCon "LetBind") (TyCon "LetBind"))))
 (DFunDef false "mapLetBind" ((PVar "g") (PCon "LetBind" (PVar "n") (PVar "clauses") (PVar "site") (PVar "bid"))) (EApp (EApp (EApp (EApp (EVar "LetBind") (EVar "n")) (EApp (EApp (EMethodRef "map") (EApp (EVar "mapFunClause") (EVar "g"))) (EVar "clauses"))) (EVar "site")) (EVar "bid")))
-(DTypeSig false "mapFunClause" (TyFun (TyFun (TyCon "Expr") (TyCon "Expr")) (TyFun (TyCon "FunClause") (TyCon "FunClause"))))
-(DFunDef false "mapFunClause" ((PVar "g") (PCon "FunClause" (PVar "ps") (PVar "b"))) (EApp (EApp (EVar "FunClause") (EVar "ps")) (EApp (EVar "g") (EVar "b"))))
 (DTypeSig false "mapFieldAssign" (TyFun (TyFun (TyCon "Expr") (TyCon "Expr")) (TyFun (TyCon "FieldAssign") (TyCon "FieldAssign"))))
 (DFunDef false "mapFieldAssign" ((PVar "g") (PCon "FieldAssign" (PVar "n") (PVar "v"))) (EApp (EApp (EVar "FieldAssign") (EVar "n")) (EApp (EVar "g") (EVar "v"))))
 (DTypeSig false "mapDoStmt" (TyFun (TyFun (TyCon "Expr") (TyCon "Expr")) (TyFun (TyCon "DoStmt") (TyCon "DoStmt"))))
@@ -2378,7 +2374,7 @@ stampRecFieldBy mint (RecPatField l loc _ (Some p)) =
 (DFunDef false "mapDecl" (PWild (PAs "d" (POr (PCon "DTypeSig" PWild PWild PWild PWild) (PCon "DExtern" PWild) (PRec "DData" () false) (PCon "DUse" PWild PWild PWild) (PCon "DEffect" PWild PWild PWild PWild PWild PWild) (PRec "DTypeAlias" () false) (PRec "DNewtype" () false)))) (EVar "d"))
 (DTypeSig false "mapIfaceMethod" (TyFun (TyFun (TyCon "Expr") (TyCon "Expr")) (TyFun (TyCon "IfaceMethod") (TyCon "IfaceMethod"))))
 (DFunDef false "mapIfaceMethod" (PWild (PCon "IfaceMethod" (PVar "n") (PVar "ty") (PCon "None") (PVar "mloc"))) (EApp (EApp (EApp (EApp (EVar "IfaceMethod") (EVar "n")) (EVar "ty")) (EVar "None")) (EVar "mloc")))
-(DFunDef false "mapIfaceMethod" ((PVar "f") (PCon "IfaceMethod" (PVar "n") (PVar "ty") (PCon "Some" (PCon "MethodDefault" (PVar "ps") (PVar "e"))) (PVar "mloc"))) (EApp (EApp (EApp (EApp (EVar "IfaceMethod") (EVar "n")) (EVar "ty")) (EApp (EVar "Some") (EApp (EApp (EVar "MethodDefault") (EVar "ps")) (EApp (EApp (EVar "mapExpr") (EVar "f")) (EVar "e"))))) (EVar "mloc")))
+(DFunDef false "mapIfaceMethod" ((PVar "f") (PCon "IfaceMethod" (PVar "n") (PVar "ty") (PCon "Some" (PCon "MethodDefault" (PVar "cs"))) (PVar "mloc"))) (EApp (EApp (EApp (EApp (EVar "IfaceMethod") (EVar "n")) (EVar "ty")) (EApp (EVar "Some") (EApp (EVar "MethodDefault") (EApp (EApp (EMethodRef "map") (EApp (EVar "mapFunClause") (EApp (EVar "mapExpr") (EVar "f")))) (EVar "cs"))))) (EVar "mloc")))
 (DTypeSig false "mapImplMethod" (TyFun (TyFun (TyCon "Expr") (TyCon "Expr")) (TyFun (TyCon "ImplMethod") (TyCon "ImplMethod"))))
 (DFunDef false "mapImplMethod" ((PVar "f") (PCon "ImplMethod" (PVar "n") (PVar "ps") (PVar "e"))) (EApp (EApp (EApp (EVar "ImplMethod") (EVar "n")) (EVar "ps")) (EApp (EApp (EVar "mapExpr") (EVar "f")) (EVar "e"))))
 (DTypeSig true "mapProg" (TyFun (TyFun (TyCon "Expr") (TyCon "Expr")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "Decl")))))
@@ -2743,7 +2739,8 @@ stampRecFieldBy mint (RecPatField l loc _ (Some p)) =
 (DFunDef false "mergedType" ((PCon "TyVar" (PLit (LString "_"))) (PVar "mTy")) (EVar "mTy"))
 (DFunDef false "mergedType" ((PVar "prevTy") PWild) (EVar "prevTy"))
 (DTypeSig false "mergedDefault" (TyFun (TyApp (TyCon "Option") (TyCon "MethodDefault")) (TyFun (TyApp (TyCon "Option") (TyCon "MethodDefault")) (TyApp (TyCon "Option") (TyCon "MethodDefault")))))
-(DFunDef false "mergedDefault" ((PCon "Some" (PVar "d")) PWild) (EApp (EVar "Some") (EVar "d")))
+(DFunDef false "mergedDefault" ((PCon "Some" (PCon "MethodDefault" (PVar "prev"))) (PCon "Some" (PCon "MethodDefault" (PVar "more")))) (EApp (EVar "Some") (EApp (EVar "MethodDefault") (EBinOp "++" (EVar "prev") (EVar "more")))))
+(DFunDef false "mergedDefault" ((PCon "Some" (PVar "d")) (PCon "None")) (EApp (EVar "Some") (EVar "d")))
 (DFunDef false "mergedDefault" ((PCon "None") (PVar "mDef")) (EVar "mDef"))
 (DTypeSig false "mergedLoc" (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyApp (TyCon "Option") (TyCon "Loc")))))
 (DFunDef false "mergedLoc" ((PCon "Some" (PVar "l")) PWild) (EApp (EVar "Some") (EVar "l")))
@@ -2845,7 +2842,7 @@ stampRecFieldBy mint (RecPatField l loc _ (Some p)) =
 (DFunDef false "stampDecl" (PWild (PAs "d" (POr (PCon "DTypeSig" PWild PWild PWild PWild) (PCon "DExtern" PWild) (PRec "DData" () false) (PCon "DUse" PWild PWild PWild) (PCon "DEffect" PWild PWild PWild PWild PWild PWild) (PRec "DTypeAlias" () false) (PRec "DNewtype" () false)))) (EVar "d"))
 (DTypeSig false "stampIfaceMethod" (TyFun (TyCon "String") (TyFun (TyCon "IfaceMethod") (TyCon "IfaceMethod"))))
 (DFunDef false "stampIfaceMethod" (PWild (PCon "IfaceMethod" (PVar "n") (PVar "ty") (PCon "None") (PVar "mloc"))) (EApp (EApp (EApp (EApp (EVar "IfaceMethod") (EVar "n")) (EVar "ty")) (EVar "None")) (EVar "mloc")))
-(DFunDef false "stampIfaceMethod" ((PVar "mid") (PCon "IfaceMethod" (PVar "n") (PVar "ty") (PCon "Some" (PCon "MethodDefault" (PVar "ps") (PVar "e"))) (PVar "mloc"))) (EApp (EApp (EApp (EApp (EVar "IfaceMethod") (EVar "n")) (EVar "ty")) (EApp (EVar "Some") (EApp (EApp (EVar "MethodDefault") (EApp (EApp (EMethodRef "map") (EApp (EVar "stampPat") (EVar "mid"))) (EVar "ps"))) (EApp (EApp (EVar "stampExpr") (EVar "mid")) (EVar "e"))))) (EVar "mloc")))
+(DFunDef false "stampIfaceMethod" ((PVar "mid") (PCon "IfaceMethod" (PVar "n") (PVar "ty") (PCon "Some" (PCon "MethodDefault" (PVar "cs"))) (PVar "mloc"))) (EApp (EApp (EApp (EApp (EVar "IfaceMethod") (EVar "n")) (EVar "ty")) (EApp (EVar "Some") (EApp (EVar "MethodDefault") (EApp (EApp (EMethodRef "map") (EApp (EVar "stampFunClause") (EVar "mid"))) (EVar "cs"))))) (EVar "mloc")))
 (DTypeSig false "stampImplMethod" (TyFun (TyCon "String") (TyFun (TyCon "ImplMethod") (TyCon "ImplMethod"))))
 (DFunDef false "stampImplMethod" ((PVar "mid") (PCon "ImplMethod" (PVar "n") (PVar "ps") (PVar "e"))) (EApp (EApp (EApp (EVar "ImplMethod") (EVar "n")) (EApp (EApp (EMethodRef "map") (EApp (EVar "stampPat") (EVar "mid"))) (EVar "ps"))) (EApp (EApp (EVar "stampExpr") (EVar "mid")) (EVar "e"))))
 (DTypeSig false "stampExpr" (TyFun (TyCon "String") (TyFun (TyCon "Expr") (TyCon "Expr"))))
@@ -2860,7 +2857,9 @@ stampRecFieldBy mint (RecPatField l loc _ (Some p)) =
 (DFunDef false "stampNode" ((PVar "mid") (PCon "EDo" (PVar "d") (PVar "stmts"))) (EApp (EApp (EVar "EDo") (EVar "d")) (EApp (EApp (EMethodRef "map") (EApp (EVar "stampStmt") (EVar "mid"))) (EVar "stmts"))))
 (DFunDef false "stampNode" (PWild (PVar "e")) (EVar "e"))
 (DTypeSig false "stampLetBind" (TyFun (TyCon "String") (TyFun (TyCon "LetBind") (TyCon "LetBind"))))
-(DFunDef false "stampLetBind" ((PVar "mid") (PCon "LetBind" (PVar "n") (PVar "clauses") (PVar "site") PWild)) (EApp (EApp (EApp (EApp (EVar "LetBind") (EVar "n")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "c")) (EMatch (EVar "c") (arm (PCon "FunClause" (PVar "ps") (PVar "b")) () (EApp (EApp (EVar "FunClause") (EApp (EApp (EMethodRef "map") (EApp (EVar "stampPat") (EVar "mid"))) (EVar "ps"))) (EApp (EApp (EVar "stampExpr") (EVar "mid")) (EVar "b"))))))) (EVar "clauses"))) (EVar "site")) (EApp (EVar "freshBinderId") (EVar "mid"))))
+(DFunDef false "stampLetBind" ((PVar "mid") (PCon "LetBind" (PVar "n") (PVar "clauses") (PVar "site") PWild)) (EApp (EApp (EApp (EApp (EVar "LetBind") (EVar "n")) (EApp (EApp (EMethodRef "map") (EApp (EVar "stampFunClause") (EVar "mid"))) (EVar "clauses"))) (EVar "site")) (EApp (EVar "freshBinderId") (EVar "mid"))))
+(DTypeSig false "stampFunClause" (TyFun (TyCon "String") (TyFun (TyCon "FunClause") (TyCon "FunClause"))))
+(DFunDef false "stampFunClause" ((PVar "mid") (PCon "FunClause" (PVar "ps") (PVar "b"))) (EApp (EApp (EVar "FunClause") (EApp (EApp (EMethodRef "map") (EApp (EVar "stampPat") (EVar "mid"))) (EVar "ps"))) (EApp (EApp (EVar "stampExpr") (EVar "mid")) (EVar "b"))))
 (DTypeSig false "stampLetBindHead" (TyFun (TyCon "String") (TyFun (TyCon "LetBind") (TyCon "LetBind"))))
 (DFunDef false "stampLetBindHead" ((PVar "mid") (PCon "LetBind" (PVar "n") (PVar "clauses") (PVar "site") PWild)) (EApp (EApp (EApp (EApp (EVar "LetBind") (EVar "n")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "c")) (EMatch (EVar "c") (arm (PCon "FunClause" (PVar "ps") (PVar "b")) () (EApp (EApp (EVar "FunClause") (EApp (EApp (EMethodRef "map") (EApp (EVar "stampPat") (EVar "mid"))) (EVar "ps"))) (EVar "b")))))) (EVar "clauses"))) (EVar "site")) (EApp (EVar "freshBinderId") (EVar "mid"))))
 (DTypeSig false "stampArm" (TyFun (TyCon "String") (TyFun (TyCon "Arm") (TyCon "Arm"))))

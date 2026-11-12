@@ -1,0 +1,94 @@
+{- | Gate for the named-field variant update `Con { v | f = e }` over
+   `test/variant_update_fixtures`.
+
+   The update is well typed whatever constructor built `v`, so `check` accepts
+   a `v` built by another constructor of the type. The invariant is purely
+   runtime: `medaka run` and the built binary stop with one located
+   `[E-VARIANT-UPDATE]` naming the constructor the update requires, exit 1,
+   and read no field. The location is the start of the update's base, whatever
+   form the base takes (`base_field_read`, `base_call`).
+
+   Each trapping row names what it varies: the update reached through a
+   function call (`through_call`), a field read off the updated value
+   (`field_read`), and a constructor spelled the same in another module
+   (`same_name_other_module`, whose trap is located in the module that
+   writes the update). A row that prints before the trap pins that stdout
+   as well. `same_ctor_control` is a well-formed update on every row's
+   engines and prints its fields unchanged.
+
+   Runs under `medaka test --native`: it spawns subprocesses and reads the
+   corpus, neither of which the interpreter binds. -}
+
+import compiler_cli_test_support.{
+  RuntimeOutcome(..), EngineDeath(..), Agreement, fatalOutcomeSweep,
+  rosterAgreement, sweepAgreements
+}
+import string.{contains, unlines}
+import test.{fail, pass}
+import test_process.{medakaRoot}
+
+corpus : Unit -> <IO> String
+corpus () = "\{medakaRoot ()}/test/variant_update_fixtures"
+
+wantedText : String
+wantedText = "variant update expects a value built by constructor A"
+
+trapCode : String
+trapCode = "E-VARIANT-UPDATE"
+
+traps : EngineDeath
+traps = Coded trapCode
+
+-- | The size of the corpus, written down so that a corpus which silently
+-- shrank is red. Growing it is expected: add the row and raise this.
+declaredFixtureCount : Int
+declaredFixtureCount = 8
+
+rows : List (String, RuntimeOutcome)
+rows = [
+  ("wrong_ctor", AbortsLocated trapCode wantedText),
+  ("base_field_read", AbortsLocated trapCode wantedText),
+  ("base_call", AbortsLocated trapCode wantedText),
+  ("wrong_ctor_after_output", Dies traps traps "before\n"),
+  ("through_call", Dies traps traps "A 5 2\n"),
+  ("field_read", Dies traps traps "2\n"),
+  ("same_name_other_module", Dies traps traps "A 5 2\nU.A 9 7\n"),
+  ("same_ctor_control", Prints "5 2\n7 6"),
+]
+
+test "every fixture pins a runtime outcome" =
+  rosterAgreement (corpus ()) declaredFixtureCount rows
+
+test "run and build+exec agree with every fixture's pinned outcome" =
+  fatalOutcomeSweep (corpus ()) declaredFixtureCount rows
+
+-- | The line `medaka run` and the built binary name for a base-form fixture:
+-- the line the update's base starts on.
+baseLines : List (String, Int)
+baseLines = [("base_field_read", 9), ("base_call", 8)]
+
+baseLineFailure : (String, Int) ->
+  (String, String) ->
+  Result String Agreement ->
+  Option String
+baseLineFailure (name, _) _ (Err e) = Some "\{name}: \{e}"
+baseLineFailure (name, line) _ (Ok a) =
+  let want = "\{name}.mdk:\{intToString line}:"
+  if contains want a.runErr && contains want a.binErr then
+    None
+  else
+    Some
+      "\{name}: want both stderrs to name \{debug want}; run \{debug a.runErr}, built \{debug a.binErr}"
+
+test "a base with no atom of its own is located at its start on run and build" =
+  sweepAgreements
+    baseLines
+    (scratch row =>
+      Ok ("\{corpus ()}/\{fst row}.mdk", "\{scratch}/\{fst row}.bin"))
+    baseLineFailure
+    (r => r)
+    (graded failures =>
+      if graded == length baseLines && isEmpty failures then
+        pass
+      else
+        fail (unlines failures))

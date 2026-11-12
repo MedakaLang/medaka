@@ -22,8 +22,10 @@ are out of scope (they have their own scoped ladder and ambiguity error,
   `let`, local `let rec`); (2) the module's own top-level declarations, including the
   methods of interfaces it declares; (3) explicit imports (`import m.{x}`, or
   `import m.{y as x}` binding `x`); (4) wildcard imports (`import m.*`: every exported
-  value and every method of every exported interface); (5) the prelude. `import m.{I}`
-  (an interface name) and `import m as A` bind no bare method name. Record fields are not
+  value and every method of every exported interface); (5) the prelude (its values and its
+  interface methods alike: a name only the prelude binds as a function is that function at
+  rung 5, and no import of an interface name changes that). `import m.{I}` (an interface
+  name) and `import m as A` bind no bare method name. Record fields are not
   bare bindings: `data W = W { size : Int }` defines no function `size`; `w.size` reads
   the field and the bare `size` is whatever the ladder says without the field. An own
   `extern`, an own top-level function and a local `let rec` each take their rung (an own
@@ -71,6 +73,16 @@ are out of scope (they have their own scoped ladder and ambiguity error,
   module's own.
 - **F-R4.** `interface I { size : a -> Int }` plus a top-level `size` in one module is the
   L3 duplicate error, located at the second declaration.
+- **F-R5.** `import c.{Pick}` (an interface name) beside a use of the prelude function `fst`
+  leaves `fst` the prelude's, whether or not `c` is also imported elsewhere in the graph. The
+  interface's method `fst` is reached only where a rung binds it (L2, L5). Pinned by
+  `x25_prelude_standalone_beside_iface_name_import`, `x26_prelude_standalone_beside_iface_name_import_noimpl`
+  and `x27_prelude_standalone_iface_in_graph_not_imported` in `test/shadow_fixtures`.
+- **F-R6.** A prelude declaration reached by an explicit import, directly or through any number of
+  re-export hubs, with or without an alias, is the same declaration with the same constraints
+  as the prelude's own (L3: one declaration by two paths is one binding). `import hub.{clamp}`
+  where `hub` is `export import core.{clamp}` calls `clamp` with its dictionary. Pinned by
+  `x28_prelude_constrained_via_hub` through `x34_prelude_constrained_via_two_hubs`.
 - **Warnings.** `W-PRELUDE-METHOD-SHADOW` stays and its statement stays true: an interface
   method declared in `M` beats the prelude standalone of the same name inside `M` (rung 2 over
   rung 5). No other shadow warning or ambiguous-shadow error exists: the

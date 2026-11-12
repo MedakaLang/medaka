@@ -97,7 +97,6 @@ mapDecl : (Expr -> Expr) -> Decl -> Decl
 mapDoStmt : (Expr -> Expr) -> DoStmt -> DoStmt
 mapExpr : (Expr -> Expr) -> Expr -> Expr
 mapFieldAssign : (Expr -> Expr) -> FieldAssign -> FieldAssign
-mapFunClause : (Expr -> Expr) -> FunClause -> FunClause
 mapGuard : (Expr -> Expr) -> Guard -> Guard
 mapGuardArm : (Expr -> Expr) -> GuardArm -> GuardArm
 mapIfaceMethod : (Expr -> Expr) -> IfaceMethod -> IfaceMethod
@@ -161,6 +160,7 @@ stampArm : String -> Arm -> Arm
 stampBinderIds : String -> List Decl -> List Decl
 stampDecl : String -> Decl -> Decl
 stampExpr : String -> Expr -> Expr
+stampFunClause : String -> FunClause -> FunClause
 stampGuard : String -> Guard -> Guard
 stampGuardArm : String -> GuardArm -> GuardArm
 stampIfaceMethod : String -> IfaceMethod -> IfaceMethod

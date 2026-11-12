@@ -25,7 +25,9 @@ cslotVecKey : (CSlot, List Mono) -> String
 declaredIfacesOn : String -> Ty -> List String
 declaredPredicateSlots : List (IfaceRef, List Mono) -> List (List Mono) -> List PredicateSlot
 dedupPredicateSlotEntry : (String, List PredicateSlot) -> (String, List PredicateSlot)
+dedupPredicateSlots : List PredicateSlot -> List PredicateSlot
 dedupPredicateSlotsTable : ModuleCtx -> Unit -> Unit
+dedupRows : Int -> Map String Unit -> List (String, List PredicateSlot) -> List (String, List PredicateSlot)
 dedupSlotVecs : List (CSlot, List Mono) -> List (CSlot, List Mono)
 defaultAbsentNumWith : DynCtx -> Option Int -> ArmedGuard -> Map String Unit -> List UObligation -> List Mono -> Unit
 defaultAmbiguousNumWith : DynCtx -> Option Int -> ArmedGuard -> Map String Unit -> List UObligation -> Mono -> Unit
@@ -39,6 +41,7 @@ directInferredPreds : List Int -> List (IfaceRef, List Mono, Option Loc) -> List
 dispatchMonosOf : List String -> Ty -> Mono -> List Mono
 entailedByDeclared : ModuleCtx -> String -> String -> Ty -> Bool
 finalizeNumBoundary : DynCtx -> NumBoundary -> List Mono
+funSlotTableAfterPass : ModuleCtx -> Map String Unit -> FunSlotTable -> FunSlotTable
 goalSatisfiable : ModuleCtx -> Map String Unit -> UObligation -> List Mono -> Bool
 goalSatisfiableAfterDefault : ModuleCtx -> ArmedGuard -> Int -> UObligation -> Bool
 groundNumVarsWith : DynCtx -> Option Int -> ArmedGuard -> List UObligation -> List Int -> Unit
@@ -93,8 +96,6 @@ oblPredOf : GraphCtx -> UObligation -> List (IfaceRef, List Mono, Option Loc)
 predicateSlotFromExpanded : Map String PredicateSlot -> (CSlot, List Mono) -> PredicateSlot
 predicateSlotTableWithoutArgs : List (a, List PredicateSlot) -> List (a, List PredicateSlot)
 predicateSlotView : PredicateSlot -> (CSlot, List Mono)
-predicateSlotWithoutArgs : PredicateSlot -> PredicateSlot
-predicateSlotsWithoutArgs : List PredicateSlot -> List PredicateSlot
 prependPredicateSlots : List PredicateSlot -> List PredicateSlot -> List PredicateSlot
 prerequisiteObligation : PrerequisiteEvidence -> (IfaceRef, List Mono)
 prerequisiteOnWalk : ModuleCtx -> ReqWalk -> UObligation -> List (UObligation, ReqWalk)
@@ -130,6 +131,8 @@ residualPredsOf : SiteCtx -> List Int -> ReqWalk -> IfaceRef -> List Mono -> Lis
 residualRefutableNow : ModuleCtx -> IfaceRef -> List Mono -> Bool
 setFunConstraintEntry : ModuleCtx -> String -> List PredicateSlot -> Unit
 setFunPredicateSlots : ModuleCtx -> List (String, List PredicateSlot) -> Unit
+setModulePredicateSlots : ModuleCtx -> List (String, List PredicateSlot) -> Map String Unit -> FunSlotTable -> Unit
+stripFront : Int -> List (String, List PredicateSlot) -> List (String, List PredicateSlot)
 superCarriedResiduals : GraphCtx -> List (IfaceRef, List Mono) -> List (IfaceRef, List Mono) -> List (IfaceRef, List Mono)
 superGoalEntered : ModuleCtx -> ImplUniverse -> ReqWalk -> Option Loc -> List (IfaceRef, List Mono) -> IfaceRef -> List Mono -> List SuperGoalEntry
 superGoalsEntered : ModuleCtx -> ImplUniverse -> ReqWalk -> Option Loc -> List (IfaceRef, List Mono) -> IfaceRef -> List Mono -> List SuperGoalEntry

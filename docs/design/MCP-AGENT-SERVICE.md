@@ -104,8 +104,13 @@ In-flight results retain their original snapshot identity and are marked obsolet
 if inputs change. A failed worker returns an error without killing the connection;
 reads may be retried once only against the same snapshot, writes are never replayed.
 Worker count, idle lifetime and memory are bounded; cancellation requests owned cleanup and scratch removal without killing another
-caller or a shared build it does not own. A process group alone cannot guarantee
-owned-tree cleanup; the protected containment prerequisite above remains open.
+caller or a shared build it does not own. An owned process group (`OwnGroup` with
+`terminateUntil`, see PROCESS-SUPERVISION.md) now stops a child and its in-group
+descendants while the supervisor lives; the MCP build worker does not yet spawn
+with `OwnGroup`. It does not contain a descendant that leaves the group, and group
+cleanup does not survive supervisor death: the in-group descendant outlives the
+supervisor (measured in PROCESS-SUPERVISION.md). The protected containment
+prerequisite above remains open for those two cases.
 
 ### Results and addressing
 

@@ -6,8 +6,11 @@ Epic #4811; milestones `Interp: V0` to `Interp: V6` are listed in §12 with thei
 The decisions in §11 were run through the `decision-triage` skill on 2026-11-02; twelve
 were adopted there (each row names the question that settled it) and one, D10, survived
 the refined precedent question and was ruled by Val on 2026-11-03. She can overturn any
-of them on the epic. Nothing below is built. Child issues cite this document's sections
-rather than restating them.
+of them on the epic. Child issues cite this document's sections rather than restating them.
+
+**Built as of 2026-11-11:** V0 except the tail-call guarantee (#4789), and V2. The VM runs
+behind `medaka run --engine vm`; the default is still the tree-walker. §1.1 has the state
+and the numbers, §12.1 the order of what remains.
 
 Medaka's `medaka run` is a tree-walking interpreter over the elaborated AST. It is the
 engine agents are meant to reach for instead of `python3` and `sh` (epic #4617), and it is
@@ -55,6 +58,35 @@ slightly ahead of it. Python's text speed is its C builtins. "Within 10x of Pyth
 therefore means OCaml-bytecode-class interpretation **plus native libraries**, which is
 exactly the combination GHCi has: interpreted code for what you are editing, compiled
 packages for everything else, one heap and one calling convention between them.
+
+### 1.1 State at 2026-11-11
+
+Taken at `b4822cf58` on the build box, one run each. `vm` is `medaka run --engine vm`,
+`eval` is the default `medaka run`. Both survey ports print the same bytes on all four.
+
+| check | target (§9) | vm | eval | native | Python |
+|---|---|---|---|---|---|
+| `port_02` (regex census) | about 0.3 s | 4.72 s | 22.40 s | 0.02 s | 0.03 s |
+| `port_04` (TOML grouping) | about 0.4 s | 3.15 s | 13.25 s | 0.07 s | 0.05 s |
+| startup with `regex`, `set` and `string` imported | under 0.1 s | 0.39 s | 0.29 s | | |
+| `fib 35` | within 10x of native | 3.87 s | | 0.05 s | 0.99 s |
+| `list.reverse` over 1,000,000 strings | completes | 1.43 s | depth error | | |
+| 1,000,000-deep non-tail recursion | completes | 0.19 s | depth error | | |
+
+The VM compiles the whole program, stdlib included, into one closed bytecode object
+(`compiler/tools/vm_run.mdk`). It has no native stdlib to call yet, so the half of the
+target that §1 calls "plus native libraries" is still missing. Two causes account for the
+misses, and neither fixes the other:
+
+- **The stdlib runs as bytecode.** About 4.3 s of `port_02`'s 4.72 s is the regex engine.
+  Startup is slower than the tree-walker's because the VM also lowers and emits the
+  stdlib's reachable closure on every run.
+- **The dispatch loop is slow.** About 174 machine instructions per bytecode step
+  (`archive/perf/2026-11-11-vm-scaling.msGIBD/REPORT.md`), which puts pure interpretation
+  behind CPython on `fib` (#5208).
+
+The engines differential agrees on 821 of 822 fixtures; the remaining row is the exec
+policy (#4414). What the VM still refuses that the tree-walker accepts is listed in #5209.
 
 ## 2. The decision
 
@@ -503,6 +535,10 @@ Expected cost for the regex port: steps 1 to 4 well under 0.1 s, execution withi
 native on interpretation-bound code and at native speed inside the regex engine, which
 is what the target needs.
 
+Today `--engine vm` does none of steps 1, 2 and 4 this way: it typechecks the stdlib from
+source, lowers the whole program, and emits one closed object with nothing to link
+against (§1.1).
+
 ## 4. The ABI is a contract (V0)
 
 The census found the ABI described in three places that disagree with the code:
@@ -552,7 +588,10 @@ hand-off; it did not touch D6. V1 completes D6 and adds the native half:
   (`build_cmd.mdk`, dispatch +70%, intsum +300% without LTO) say separate objects cost
   native code real speed, and nothing here changes that choice.
 
-V1 is worth landing on its own: it removes the 0.3 s re-typecheck from every verb.
+The interface half of V1 is worth landing on its own: it removes the 0.3 s re-typecheck
+from every verb. The native half is sequenced after the boundary work of V3 and the link
+into `medaka` lands with the `run` change that uses it (§12.1): a package nothing can
+call adds clang time and binary size to every build.
 
 ## 6. Module layout
 
@@ -833,17 +872,46 @@ named so overturning is cheap.
 
 ## 12. Milestones
 
-| milestone | delivers | done when | issues |
-|---|---|---|---|
-| Interp: V0 (the ABI is a contract) | the layout header, the conformance test, the ABI version, method-table dictionaries, stable type and site ids, strict ordered initialisation with per-module initialisers (L1), `RUNTIME-DESIGN.md` §8 re-derived | both physical backends emit the new layout; every engines gate green; the header is the only definition of the layout | #4783 #4784 #4785 #4786 #4787 #4788 #4789; #4790 found by the census |
-| Interp: V1 (the stdlib is a package) | per-module interface files (D6 completed), the package emission mode, the symbol table, `make medaka` links the package | no stdlib module is typechecked in a `check`, `run` or `build` process (`stage_counts.golden`); the four-import probe starts under 0.1 s | #4791 #4792 #4793 #4794 |
-| Interp: V2 (the VM runs pure programs) | `bc_isa`, `bc_frames`, `bc_emit`, `bc_object`, the generated opcode header, `interp`, `stack`, the probes | the pure fixture corpora agree with `eval` through `vm_main`; a million-element reverse and a million-deep non-tail recursion complete | #4795 #4796 #4797 #4798 #4799 |
-| Interp: V3 (the VM and native code call each other) | `link`, `enter`, the extern table, method tables for user impls, VM globals | every `run`-capable corpus agrees across all four engines; `run --engine vm` runs the survey ports | #4800 #4801 #4802 #4803 |
-| Interp: V4 (run is the VM) | the default flip, `run_cmd`, the engine table, the policy wording, the perf section, the architecture maps | §9's table | #4804 #4805 #4806 |
-| Interp: V5 (the REPL is a session) | `repl_session`, the rewritten `repl`, `:load`/`:reload`, `it`, the MCP session tool | the six REPL issues pass as pinned tests; an agent drives a session | #4807 #4808 #4809 |
-| Interp: V6 (measured follow-ups) | the BCO cache, superinstructions and inline caches, a register machine, `test` on the VM, a cached-native `run` (#4631's D2) | each taken only on a number from V4 | #4810 |
+| milestone | delivers | done when | issues | state 2026-11-11 |
+|---|---|---|---|---|
+| Interp: V0 (the ABI is a contract) | the layout header, the conformance test, the ABI version, method-table dictionaries, stable type and site ids, strict ordered initialisation with per-module initialisers (L1), `RUNTIME-DESIGN.md` §8 re-derived | both physical backends emit the new layout; every engines gate green; the header is the only definition of the layout | #4783 #4784 #4785 #4786 #4787 #4788 #4789; #4790 found by the census | done except #4789: a dynamic partial-application path still grows the native stack |
+| Interp: V1 (the stdlib is a package) | per-module interface files (D6 completed), the package emission mode, the symbol table, `make medaka` links the package | no stdlib module is typechecked in a `check`, `run` or `build` process (`stage_counts.golden`); the four-import probe starts under 0.1 s | #4791 #4792 #4793 #4794 | not started; `package_plan` exists with no production caller |
+| Interp: V2 (the VM runs pure programs) | `bc_isa`, `bc_frames`, `bc_emit`, `bc_object`, the generated opcode header, `interp`, `stack`, the probes | the pure fixture corpora agree with `eval` through `vm_main`; a million-element reverse and a million-deep non-tail recursion complete | #4795 #4796 #4797 #4798 #4799 | done; one closed object per program rather than one per module |
+| Interp: V3 (the VM and native code call each other) | `link`, `enter`, the extern table, method tables for user impls, VM globals | every `run`-capable corpus agrees across all four engines; `run --engine vm` runs the survey ports | #4800 #4801 #4802 #4803 #5209 | native code calls VM closures; the VM cannot yet call compiled closures, read native globals or share dictionaries with native code; nothing links against a package |
+| Interp: V4 (run is the VM) | the default flip, `run_cmd`, the engine table, the policy wording, the perf section, the architecture maps | §9's table | #4804 #4805 #4806 #5208 | the `--engine vm` flag only |
+| Interp: V5 (the REPL is a session) | `repl_session`, the rewritten `repl`, `:load`/`:reload`, `it`, the MCP session tool | the six REPL issues pass as pinned tests; an agent drives a session | #4807 #4808 #4809 | not started |
+| Interp: V6 (measured follow-ups) | the BCO cache, superinstructions and inline caches, a register machine, `test` on the VM, a cached-native `run` (#4631's D2) | each taken only on a number from V4 | #4810 | the dispatch loop's base cost moved forward to V4 (#5208) |
 
 The epic body (#4811) carries the same table and the decision outcomes of §11.
+
+### 12.1 Order of the remaining work
+
+The milestones above were written to run in number order: build the package (V1), then
+link the VM against it (V3). The work runs boundary first instead. The boundary decides
+what a package row has to carry, and it can be built and tested on one program split in
+two, with no prebuilt ids, interface files or build changes.
+
+| step | work | issues |
+|---|---|---|
+| 1 | One checked program runs split: library modules as native code, user modules as bytecode. The VM calls compiled closures; the compiler emits the native half's export table and initialiser entry; a harness compares each split run with the whole-native build and ledgers what cannot split yet; bytecode reads native globals. A census counts what else crosses. | #5210 (sprint), #4801, part of #4793 |
+| 2 | Dictionaries and impls across the boundary, generated bindings owned by library modules, library types. `port_02` and `port_04` run split and are timed, which says whether the design meets 10x before the build work is spent. | #4802 |
+| 3 | The package: the emission mode for every stdlib module with the package identity range (§3.4), then the link into `medaka` together with `run` emitting user modules only. | #4793, #4794, #4800, #4803 |
+| 4 | The default flip, the acceptance report, the architecture maps. | #4804, #4805, #4806 |
+
+Three lanes have their own surfaces and all land before step 4:
+
+| lane | work | issues | starts |
+|---|---|---|---|
+| A | interface files: no stdlib module typechecked per process | #4791, #4792 | any time; `compiler/types` and `compiler/driver` only |
+| B | parity with the tree-walker's `run`: 15 externs, five emitter refusals, four eval corpora | #5209 | any time |
+| C | the dispatch loop's cost per instruction | #5208 | after step 1, which edits the same file (`runtime/vm/interp.c`) |
+
+The remaining path of the tail-call guarantee (#4789) is native ABI work and lands any
+time before step 4.
+
+The default does not flip on the whole-program path of §1.1. Execution there is 4 to 10x
+faster than the tree-walker, but startup is slower, and short scripts are most of what
+agents run (#4707).
 
 ## 13. Not in scope
 

@@ -1,5 +1,5 @@
 # META
-source_lines=424
+source_lines=428
 stages=DESUGAR,MARK
 # SOURCE
 -- Structural S-expression dump of the AST. Tags are the
@@ -378,8 +378,12 @@ propParamSexp (PropParam n _ t) = node "pp" [escStr n, tySexp t]
 
 methodDefaultSexp : Option MethodDefault -> String
 methodDefaultSexp None = "None"
-methodDefaultSexp (Some (MethodDefault pats body)) =
-  node "mdef" [slist (map patSexp pats), exprSexp body]
+methodDefaultSexp (Some (MethodDefault clauses)) =
+  node "mdef" (flatMap defaultClauseParts clauses)
+
+defaultClauseParts : FunClause -> List String
+defaultClauseParts (FunClause pats body) =
+  [slist (map patSexp pats), exprSexp body]
 
 ifaceMethodSexp : IfaceMethod -> String
 ifaceMethodSexp (IfaceMethod name ty def _) =
@@ -610,7 +614,9 @@ axisSexp (name, dom) = node "axis" [escStr name, escStr dom]
 (DFunDef false "propParamSexp" ((PCon "PropParam" (PVar "n") PWild (PVar "t"))) (EApp (EApp (EVar "node") (ELit (LString "pp"))) (EListLit (EApp (EVar "escStr") (EVar "n")) (EApp (EVar "tySexp") (EVar "t")))))
 (DTypeSig false "methodDefaultSexp" (TyFun (TyApp (TyCon "Option") (TyCon "MethodDefault")) (TyCon "String")))
 (DFunDef false "methodDefaultSexp" ((PCon "None")) (ELit (LString "None")))
-(DFunDef false "methodDefaultSexp" ((PCon "Some" (PCon "MethodDefault" (PVar "pats") (PVar "body")))) (EApp (EApp (EVar "node") (ELit (LString "mdef"))) (EListLit (EApp (EVar "slist") (EApp (EApp (EVar "map") (EVar "patSexp")) (EVar "pats"))) (EApp (EVar "exprSexp") (EVar "body")))))
+(DFunDef false "methodDefaultSexp" ((PCon "Some" (PCon "MethodDefault" (PVar "clauses")))) (EApp (EApp (EVar "node") (ELit (LString "mdef"))) (EApp (EApp (EVar "flatMap") (EVar "defaultClauseParts")) (EVar "clauses"))))
+(DTypeSig false "defaultClauseParts" (TyFun (TyCon "FunClause") (TyApp (TyCon "List") (TyCon "String"))))
+(DFunDef false "defaultClauseParts" ((PCon "FunClause" (PVar "pats") (PVar "body"))) (EListLit (EApp (EVar "slist") (EApp (EApp (EVar "map") (EVar "patSexp")) (EVar "pats"))) (EApp (EVar "exprSexp") (EVar "body"))))
 (DTypeSig false "ifaceMethodSexp" (TyFun (TyCon "IfaceMethod") (TyCon "String")))
 (DFunDef false "ifaceMethodSexp" ((PCon "IfaceMethod" (PVar "name") (PVar "ty") (PVar "def") PWild)) (EApp (EApp (EVar "node") (ELit (LString "imethod"))) (EListLit (EApp (EVar "escStr") (EVar "name")) (EApp (EVar "tySexp") (EVar "ty")) (EApp (EVar "methodDefaultSexp") (EVar "def")))))
 (DTypeSig false "superSexp" (TyFun (TyCon "Super") (TyCon "String")))
@@ -817,7 +823,9 @@ axisSexp (name, dom) = node "axis" [escStr name, escStr dom]
 (DFunDef false "propParamSexp" ((PCon "PropParam" (PVar "n") PWild (PVar "t"))) (EApp (EApp (EVar "node") (ELit (LString "pp"))) (EListLit (EApp (EVar "escStr") (EVar "n")) (EApp (EVar "tySexp") (EVar "t")))))
 (DTypeSig false "methodDefaultSexp" (TyFun (TyApp (TyCon "Option") (TyCon "MethodDefault")) (TyCon "String")))
 (DFunDef false "methodDefaultSexp" ((PCon "None")) (ELit (LString "None")))
-(DFunDef false "methodDefaultSexp" ((PCon "Some" (PCon "MethodDefault" (PVar "pats") (PVar "body")))) (EApp (EApp (EVar "node") (ELit (LString "mdef"))) (EListLit (EApp (EVar "slist") (EApp (EApp (EMethodRef "map") (EVar "patSexp")) (EVar "pats"))) (EApp (EVar "exprSexp") (EVar "body")))))
+(DFunDef false "methodDefaultSexp" ((PCon "Some" (PCon "MethodDefault" (PVar "clauses")))) (EApp (EApp (EVar "node") (ELit (LString "mdef"))) (EApp (EApp (EDictApp "flatMap") (EVar "defaultClauseParts")) (EVar "clauses"))))
+(DTypeSig false "defaultClauseParts" (TyFun (TyCon "FunClause") (TyApp (TyCon "List") (TyCon "String"))))
+(DFunDef false "defaultClauseParts" ((PCon "FunClause" (PVar "pats") (PVar "body"))) (EListLit (EApp (EVar "slist") (EApp (EApp (EMethodRef "map") (EVar "patSexp")) (EVar "pats"))) (EApp (EVar "exprSexp") (EVar "body"))))
 (DTypeSig false "ifaceMethodSexp" (TyFun (TyCon "IfaceMethod") (TyCon "String")))
 (DFunDef false "ifaceMethodSexp" ((PCon "IfaceMethod" (PVar "name") (PVar "ty") (PVar "def") PWild)) (EApp (EApp (EVar "node") (ELit (LString "imethod"))) (EListLit (EApp (EVar "escStr") (EVar "name")) (EApp (EVar "tySexp") (EVar "ty")) (EApp (EVar "methodDefaultSexp") (EVar "def")))))
 (DTypeSig false "superSexp" (TyFun (TyCon "Super") (TyCon "String")))

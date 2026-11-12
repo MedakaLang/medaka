@@ -1488,13 +1488,13 @@ A string with every ASCII letter in lowercase.
 ### `processSubmitRaw`
 
 ```
-processSubmitRaw : (program : String) -> List String -> String -> List (String, String) -> Int -> Int -> Int -> <Exec program> Result (Int, Int, String) (LaunchTicket program)
+processSubmitRaw : (program : String) -> List String -> String -> List (String, String) -> Int -> Int -> Int -> Int -> <Exec program> Result (Int, Int, String) (LaunchTicket program)
 ```
 
 ### `processStartRaw`
 
 ```
-processStartRaw : (program : String) -> List String -> String -> List (String, String) -> Int -> Int -> Int -> <Exec program> Result (Int, Int, String, Option (LaunchTicket program)) (Process program)
+processStartRaw : (program : String) -> List String -> String -> List (String, String) -> Int -> Int -> Int -> Int -> <Exec program> Result (Int, Int, String, Option (LaunchTicket program)) (Process program)
 ```
 
 ### `processRetryStartRaw`
@@ -1531,6 +1531,12 @@ processCloseStdinRaw : Process p -> <Exec p> Result (Int, Int, String) Unit
 
 ```
 processDisposeRaw : Process p -> <Exec p> Result (Int, Int, String) Unit
+```
+
+### `processSignalRaw`
+
+```
+processSignalRaw : Process p -> Int -> <Exec p> Result (Int, Int, String) Unit
 ```
 
 ### `processTryReadRaw`

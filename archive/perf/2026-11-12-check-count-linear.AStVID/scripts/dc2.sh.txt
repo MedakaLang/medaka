@@ -1,0 +1,18 @@
+#!/bin/sh
+S=/var/tmp/medaka-scratch/claude-0/-root-medaka--claude-worktrees-zany-toasting-wand/be91e3c4-4aa3-4174-b1ae-41d2cc495a42/scratchpad/tmp.d6aYtv
+H=/root/medaka/.claude/worktrees/agent-a4b161818e130e0f9
+B=$S/base
+export MEDAKA_STRICT=1
+(cd $B && nice $B/medaka check compiler/driver/medaka_cli.mdk >/dev/null 2>&1; echo "base strict exit=$?")
+(cd $H && nice $H/medaka check compiler/driver/medaka_cli.mdk >/dev/null 2>&1; echo "head strict exit=$?")
+n=0; ok=0; bad=0
+while read -r f; do
+  [ -n "$f" ] || continue
+  n=$((n+1))
+  cd $B; nice $B/medaka check --json "$f" > $S/a.raw 2>/dev/null; ea=$?
+  cd $H; nice $H/medaka check --json "$f" > $S/b.raw 2>/dev/null; eb=$?
+  sed "s|$B/|<T>/|g" $S/a.raw > $S/a.out
+  sed "s|$H/|<T>/|g" $S/b.raw > $S/b.out
+  if [ "$ea" = "$eb" ] && cmp -s $S/a.out $S/b.out; then ok=$((ok+1)); else bad=$((bad+1)); echo "DIFF: $f ($ea vs $eb)"; fi
+done < $S/dc.list
+echo "files=$n same=$ok different=$bad"

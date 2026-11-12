@@ -2,6 +2,15 @@ import bytes.{Bytes, adoptByteBlockUnsafe, lendByteBlockUnsafe}
 
 public export data PipeChoice = Piped | Null
 
+{- Whether the child shares the parent's process group. `OwnGroup` makes the child
+   lead a new process group; reaping it first kills that group. A descendant that
+   leaves the group (setsid), or a leader that moves itself to another group,
+   is not covered by the group kill. -}
+public export data GroupChoice = SameGroup | OwnGroup
+
+{- The signals `signal` can deliver: a polite request, then forced termination. -}
+public export data ProcessSignal = Terminate | Kill
+
 public export data SpawnOptions = SpawnOptions {
   argv : List String,
   cwd : String,
@@ -9,6 +18,7 @@ public export data SpawnOptions = SpawnOptions {
   stdin : PipeChoice,
   stdout : PipeChoice,
   stderr : PipeChoice,
+  group : GroupChoice,
 }
 
 public export data ProcessOperation =
@@ -50,6 +60,14 @@ public export data LaunchProgress process =
 choice : PipeChoice -> Int
 choice Piped = 0
 choice Null = 1
+
+groupCode : GroupChoice -> Int
+groupCode SameGroup = 0
+groupCode OwnGroup = 1
+
+signalCode : ProcessSignal -> Int
+signalCode Terminate = 0
+signalCode Kill = 1
 
 rawError : (Int, Int, String) -> ProcessError
 rawError (0, _, msg) = InvalidSpawn msg
@@ -107,7 +125,8 @@ submit program opts =
       opts.env
       (choice opts.stdin)
       (choice opts.stdout)
-      (choice opts.stderr))
+      (choice opts.stderr)
+      (groupCode opts.group))
 
 export
 start : (program : String) ->
@@ -122,7 +141,8 @@ start program opts =
       opts.env
       (choice opts.stdin)
       (choice opts.stdout)
-      (choice opts.stderr))
+      (choice opts.stderr)
+      (groupCode opts.group))
 
 export
 retryStart : LaunchTicket p ->
@@ -153,6 +173,10 @@ pollExit p = match processPollExitRaw p
 export
 closeStdin : Process p -> <Exec p> Result ProcessError Unit
 closeStdin p = mapErr rawError (processCloseStdinRaw p)
+
+export
+signal : Process p -> ProcessSignal -> <Exec p> Result ProcessError Unit
+signal p which = mapErr rawError (processSignalRaw p (signalCode which))
 
 export
 dispose : Process p -> <Exec p> Result ProcessError Unit

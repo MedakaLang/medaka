@@ -98,6 +98,10 @@ defect was not capability. `archive/design/JEV-LEDGER.md` section 1.1 rule 4; th
 `archive/design/JEV-DESIGN.md` section 8.3. It is a single episode, N = 1; what carries the rule
 is the asymmetry (a wrong edit is caught by a gate, a refusal by nothing), not the count.
 
+**The §2 local branch is prefixed with the sprint directory name.** A bare `slice-fix-1` collided with an
+unrelated sprint's worktree (worktrees share one `.git`, so a branch checked out in one tree cannot be checked out
+in another) and blocked a dispatch. Rule: `sprint-packet` § "Setup".
+
 ## sprint-plan
 
 **Check each candidate's state before it enters the pool.** When a backlog was last re-derived,
@@ -120,3 +124,7 @@ an unnarrowed CI).
 **A semantics-changing slice is gated by rule, not by an approved list.** Phase 2 stage 6e's
 lexical-location slice was refused twice (102 rows, then 1) for list completeness alone, and the
 188 rows were approved by class in the end anyway.
+
+**Pre-existing style findings are fixed, not filed (Val 2026-10-23).** Her words: "we fix pre-existing style
+issues as well unless we have a very good reason not to." A finding blocked by a measured constraint or by her taste
+call goes through `decision-triage`; only one blocked by an open decision is filed on the area debt issue.

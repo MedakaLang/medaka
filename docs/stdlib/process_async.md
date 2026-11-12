@@ -157,3 +157,33 @@ startUntil program opts deadline token
 
 Submits launch cooperatively and retains cleanup ownership on stop.
 
+## `StopResult`
+
+```
+data StopResult
+  = Stopped ExitStatus
+  | Killed ExitStatus
+  | KillTimedOut
+```
+
+How a supervised stop ended; `KillTimedOut` leaves the process owned.
+
+## `terminateUntil`
+
+```
+terminateUntil : Process p -> Duration -> Deadline <Clock, Exec p | e> -> Async <Clock, Exec p | e> (Result ProcessError StopResult)
+terminateUntil p grace deadline
+```
+
+Sends a terminate signal and waits for the direct child to exit
+(`Stopped`) for at most the grace duration or until the deadline, whichever
+comes first; a grace of zero or less skips the terminate and goes straight to
+the kill. Otherwise sends a kill signal and waits until the deadline (`Killed`).
+When the deadline has already passed, the child still gets one final
+observation after a short settle, so a child reaped by the kill is `Killed`. If it is still running
+(`KillTimedOut`) the process stays owned and undisposed, because a kill can
+stall in uninterruptible I/O. Cleanup ignores user cancellation, so no
+`CancelToken` is taken. With a child spawned in its own group the reap also
+kills the group. A signal or wait error, including the closed-process error for
+an already reaped child, is returned as `Err`.
+

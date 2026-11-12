@@ -13,6 +13,8 @@
 
 import support.diag_codes.{codeText}
 import types.tc_types.{
+  PredicateSlotIndex,
+  predicateSlotIndexLookup,
   SiteKind(..),
   OblProjection(..),
   NumericPredicateTraceStage(..),
@@ -162,7 +164,7 @@ import types.evidence_complete.{Inner(..), innerNone}
 import types.evidence.{
   ScopeId(..),
 }
-import support.ordmap.{omHasKey, omLookup, OrdMap}
+import support.ordmap.{omHasKey, omLookup}
 import support.util.{
   allList,
   contains,
@@ -356,8 +358,8 @@ pushNumLitObl mctx predicate occurrence loc scope = wPush
     oblProj = OpNumLit occurrence,
   }
 
-hasPredicateSlots : String -> OrdMap (List PredicateSlot) -> Bool
-hasPredicateSlots k idx = omHasKey k idx
+hasPredicateSlots : String -> PredicateSlotIndex -> Bool
+hasPredicateSlots k idx = isSome (predicateSlotIndexLookup k idx)
 
 -- the dispatch-index registry: each interface method → index of its first arg
 -- mentioning the interface typaram.  Methods with NO such arg (return-position)
@@ -1606,6 +1608,16 @@ markNumlitOpTaint mctx m =
   else
     mctx.mcCells.numlitUntainted :=
       taintAndDrop mctx id mctx.mcCells.numlitUntainted.value
+
+-- Drops the worklist literals whose variable has resolved to a type: only an
+-- unbound variable has a root, so no later operand can share one with them.
+-- Called when a binding group is done, so the list holds the literals still
+-- unresolved instead of every literal of the module.
+export
+dropResolvedNumlits : ModuleCtx -> Unit
+dropResolvedNumlits mctx =
+  mctx.mcCells.numlitUntainted :=
+    filterList (p => rootIdOf (fst p) >= 0) mctx.mcCells.numlitUntainted.value
 
 -- True iff SOME worklist literal shares the union-find root [id].  Short-circuits via
 -- `||` and allocates nothing, so the common case (this operand taints no literal)

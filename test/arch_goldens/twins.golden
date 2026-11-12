@@ -51,7 +51,6 @@ hex2
 hexDigit
 implEntryAnswers
 implEntryIfaceWord
-implEntryTag
 indexImplGroupEntries
 isCtor
 isFfiExtern

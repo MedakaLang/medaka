@@ -103,6 +103,7 @@ import eval.eval.{
   narrowToIface,
   ModExports(..),
   evalVariantUpdate,
+  variantUpdateMiss,
   buildCtorFieldOrders,
   ctorFieldOrdersRef,
   methodAtNarrow,
@@ -110,6 +111,7 @@ import eval.eval.{
   applyValues,
   preludeShadowNames,
   globalFramesWith,
+  moduleGlobalFrames,
   coreImportExports,
   moduleCoreExports,
   ffiExternNamesRef,
@@ -265,6 +267,7 @@ cevalTree env root arms occs0 tree0 = go occs0 tree0
     -- a refutable `let` reaches here only through a lowering that keeps its decision
     go _ (CTFail (LetRefuted _)) = panic "let pattern match failure"
     go _ (CTFail (NoArm _)) = panic "no matching clause in match"
+    go _ (CTFail (VariantMiss site con)) = variantUpdateMiss site con
     go _ (CTLeaf i) = cevalArm env root arms i
     go occs (CTGuard i fail) = cevalGuardedArm env root arms occs i fail
     go occs (CTDrop sub) = go (cOccsTail occs) sub
@@ -759,6 +762,7 @@ cevalModules facts preludeDecls0 modules0 =
       reqCounts
       arities
       globalFrame
+      privateCells
       runtimeFrame
       (coreImportExports privateCells globalCells preludeDecls)
       []
@@ -796,13 +800,14 @@ cBuildModInfos : ProgramFacts ->
   OrdMap Int ->
   OrdMap Int ->
   EnvFrame (Value e) ->
+  List (String, Ref (Value e)) ->
   EnvFrame (Value e) ->
   ModExports (Value e) ->
   List (String, ModExports (Value e)) ->
   List (String, ModExports (Value e)) ->
   List (String, List Decl) ->
   List (CModInfo (Value e))
-cBuildModInfos facts disp reqCounts arities globalFrame runtimeFrame coreExports fulls exportsMap mods =
+cBuildModInfos facts disp reqCounts arities globalFrame privateCells runtimeFrame coreExports fulls exportsMap mods =
   let go fullsSoFar exportsSoFar pending = match pending
     [] => []
     (mid, decls) :: rest =>
@@ -829,14 +834,12 @@ cBuildModInfos facts disp reqCounts arities globalFrame runtimeFrame coreExports
           (moduleCoreExports coreExports localCells decls)
           (importsMapFor facts.pfSibling mid fullsSoFar exportsSoFar)
           decls
-      let menv = EvalEnv
-        facts
-        [
-          indexedFrame localCells,
-          indexedFrame imports,
-          globalFrame,
-          runtimeFrame,
-        ]
+      let menv =
+        EvalEnv
+          facts
+          ([indexedFrame localCells, indexedFrame imports]
+            ++ moduleGlobalFrames privateCells globalFrame decls
+            ++ [runtimeFrame])
       -- IMPORT ALIASING (these two module drivers are parallel and their frame
       -- semantics must move in lockstep): a module also exports the
       -- interface/impl METHODS it declares, bound to the SAME global (coalesced-dispatcher)

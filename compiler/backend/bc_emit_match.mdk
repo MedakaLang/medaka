@@ -129,11 +129,14 @@ emitTree : (FramedNode -> Result EmitFault Unit) ->
   Result EmitFault Unit
 emitTree emitValue env columns = go
   where
-    go (CTFail site) =
-      let (opcode, location) = match site
-        NoArm location => (27, location)
-        LetRefuted location => (28, location)
-      Ok (instruction env.output opcode [sourceSite env.state location])
+    trap opcode location =
+      instruction env.output opcode [sourceSite env.state location]
+    go (CTFail (NoArm location)) = Ok (trap 27 location)
+    go (CTFail (LetRefuted location)) = Ok (trap 28 location)
+    go (CTFail (VariantMiss location constructor)) = do
+      index <- literal env.state (LString constructor)
+      let _ = instruction env.output 0 [index]
+      Ok (trap 108 location)
     go (CTLeaf index) = emitArm emitValue env index env.invalid False
     go (CTGuard index fallback) = do
       let failed = freshLabel env.output

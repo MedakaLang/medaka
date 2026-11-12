@@ -1,0 +1,8 @@
+-- L2 rung 3: `pf` is `Pick.fst` (555); the bare `fst` is the one `otherc`
+-- binds by name, `Other.fst` (777)
+import pickc.{fst as pf}
+import otherc.{fst}
+
+main =
+  println (pf (1, 2))
+  println (fst True)

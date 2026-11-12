@@ -1,0 +1,16 @@
+data T = A { x : Int, y : Int } | B { x : Int }
+
+mkA : T
+mkA = A { x = 1, y = 2 }
+
+xyOf : T -> String
+xyOf t = match t
+  A { x, y } => "\{x} \{y}"
+  B { x } => "B \{x}"
+
+main : <IO> Unit
+main =
+  let v = A { mkA | x = 5 }
+  let w = A { v | y = 6, x = 7 }
+  println (xyOf v)
+  println (xyOf w)

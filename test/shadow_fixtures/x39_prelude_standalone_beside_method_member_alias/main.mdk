@@ -1,0 +1,7 @@
+-- L2: `import pickc.{fst as pf}` binds only `pf`, so `pf 5` is the method
+-- (1005) and the bare `fst ("x", 1)` is the prelude standalone (rung 5), "x"
+import pickc.{fst as pf}
+
+main =
+  println (pf 5)
+  println (fst ("x", 1))

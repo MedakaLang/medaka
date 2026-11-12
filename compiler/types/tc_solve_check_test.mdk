@@ -17,23 +17,30 @@ import types.tc_solve_check.{
   callPredOf,
   declaredPredicateSlots,
   dedupSlotVecs,
+  dedupPredicateSlots,
   dedupPredicateSlotsTable,
   defaultLiveNumRoots,
   dispatchMonosOf,
   inferredConstraintIds,
   numConstrainedIds,
+  funSlotTableAfterPass,
   predicateSlotTableWithoutArgs,
   predicateSlotView,
+  setFunConstraintEntry,
   setFunPredicateSlots,
+  setModulePredicateSlots,
   survivorNameOfId,
 }
 import types.tc_test_support.{boolM, fresh, ifaceOf, intM, sigsOf, varM}
 import types.tc_types.{
-  CSlot(..), ModuleCtx(..), PredicateSlot(..), PredicateSlotArgs(..)
+  CSlot(..), FunSlotTable, ModuleCtx(..), PredicateSlot(..),
+  PredicateSlotArgs(..), PredicateSlotSeed(..), funSlotRows, funSlotTableOf,
+  predicateSlotIndexLookup, predicateSlotSeed, predicateSlotsWithoutArgs
 }
 import types.tc_unify.{freshVar, unify}
 import list.{drop, lookup}
-import support.ordmap.{omEmpty, omLookup}
+import string.{join}
+import support.ordmap.{omEmpty, omFromNames, omHasKey}
 import types.tc_mono.{monoTyvarIds, peelQual, tyvarId}
 import types.tc_solve.{ifaceRefBare}
 import types.tc_solve_check.{inferredPredicateSlots}
@@ -278,7 +285,7 @@ test "the whole-table writer keeps the first-wins index in step with the list" =
   let ifacesOf name =
     map
       (slots => map (s => s.psIface.irName) slots)
-      (omLookup name m.mcCells.funPredicateSlotsIdxRef.value)
+      (predicateSlotIndexLookup name m.mcCells.funPredicateSlotsIdxRef.value)
   expectAll [
     expectEqual ["f", "g", "f"] (map fst m.mcCells.funPredicateSlotsRef.value),
     expectEqual (Some ["A"]) (ifacesOf "f"),
@@ -313,6 +320,272 @@ test "deduping the slot table collapses a predicate written twice and keeps diff
   expectAll [
     expectEqual (Some [[]]) (tailsOf "twice"),
     expectEqual (Some [["Int"], ["Bool"]]) (tailsOf "two"),
+  ]
+
+-- ── the cross-module table, extended module by module ────────────────────
+
+-- `(Ix a Int, Ix a Bool)`: two slots the dedup keeps apart by their vectors, with one
+-- interface and one lead variable, so stripping the vectors leaves two slots the next
+-- dedup merges.
+ixPair : List PredicateSlot
+ixPair = [
+  slotOf "Ix" (PSArgsKnown [varM 1, intM]) [1],
+  slotOf "Ix" (PSArgsKnown [varM 1, boolM]) [1],
+]
+
+test "a deduped row stripped of its vectors dedups to fewer slots, and once more to the same" =
+  let stripped = predicateSlotsWithoutArgs (dedupPredicateSlots ixPair)
+  let again = dedupPredicateSlots stripped
+  expectAll [
+    expectEqual ["Ix?[1]", "Ix?[1]"] (map slotText stripped),
+    expectEqual ["Ix?[1]"] (map slotText again),
+    expectEqual (map slotText again) (map slotText (dedupPredicateSlots again)),
+    expectEqual
+      (map slotText again)
+      (map slotText (predicateSlotsWithoutArgs again)),
+  ]
+
+-- One module's pass over the table: the rows it puts in front ([spOwn], its alias and
+-- re-keyed rows), the names it declares, whether its seed masks them (a module with an
+-- id does), and the rows its inference registers, in order.
+data SlotPass = SlotPass {
+  spOwn : List (String, List PredicateSlot),
+  spDeclared : List String,
+  spMasks : Bool,
+  spNew : List (String, List PredicateSlot),
+}
+
+-- After one pass: the module's list and its answers, the table's rows and its answers.
+data PassView = PassView {
+  pvList : List (String, List String),
+  pvListAnswers : List (String, Option (List String)),
+  pvRows : List (String, List String),
+  pvAnswers : List (String, Option (List String)),
+} deriving (Eq, Debug)
+
+slotText : PredicateSlot -> String
+slotText s = match s.psArgs
+  PSArgsUnknown => "\{s.psIface.irName}?\{debug s.psBoundIds}"
+  PSArgsKnown args =>
+    "\{s.psIface.irName}(\{join "," (map ppMono args)})\{debug s.psBoundIds}"
+
+rowsText : List (String, List PredicateSlot) -> List (String, List String)
+rowsText rows = map (e => (fst e, map slotText (snd e))) rows
+
+answersText : (String -> Option (List PredicateSlot)) ->
+  List (String, Option (List String))
+answersText answer =
+  map
+    (n => (n, map (map slotText) (answer n)))
+    ["f", "g", "h", "k", "A.f", "p", "absent"]
+
+-- A pass on the table as a plain list, every row deduped and read first-match.
+listPass : SlotPass ->
+  List (String, List PredicateSlot) ->
+  (PassView, List (String, List PredicateSlot))
+listPass p rows =
+  let declared = omFromNames p.spDeclared omEmpty
+  let masked = if p.spMasks then declared else omEmpty
+  let seeded = p.spOwn ++ filter (e => not (omHasKey (fst e) masked)) rows
+  let deduped =
+    map
+      (e => (fst e, dedupPredicateSlots (snd e)))
+      (fold (acc e => e :: acc) seeded p.spNew)
+  let rows2 =
+    predicateSlotTableWithoutArgs
+      (deduped ++ filter (e => omHasKey (fst e) declared) rows)
+  let view = PassView {
+    pvList = rowsText deduped,
+    pvListAnswers = answersText (n => lookup n deduped),
+    pvRows = rowsText rows2,
+    pvAnswers = answersText (n => lookup n rows2),
+  }
+  (view, rows2)
+
+-- The same pass through the table's own extension, on a module record of its own.
+tablePass : SlotPass -> FunSlotTable -> (PassView, FunSlotTable)
+tablePass p t =
+  let m = fresh ()
+  let declared = omFromNames p.spDeclared omEmpty
+  setModulePredicateSlots m p.spOwn (if p.spMasks then declared else omEmpty) t
+  each (e => setFunConstraintEntry m (fst e) (snd e)) p.spNew
+  dedupPredicateSlotsTable m ()
+  let t2 = funSlotTableAfterPass m declared t
+  let view = PassView {
+    pvList = rowsText m.mcCells.funPredicateSlotsRef.value,
+    pvListAnswers = answersText (n =>
+      predicateSlotIndexLookup n m.mcCells.funPredicateSlotsIdxRef.value),
+    pvRows = rowsText (funSlotRows t2),
+    pvAnswers = answersText (n =>
+      predicateSlotIndexLookup n (predicateSlotSeed [] omEmpty t2).pssIndex),
+  }
+  (view, t2)
+
+-- Each pass's view, from the plain list and from the extended table, on one fresh drive.
+drivePasses : List SlotPass -> (List PassView, List PassView)
+drivePasses passes = driveFrom [] passes
+
+-- The same, on a drive whose table starts from [rows0], stripped rows as a prelude
+-- interface holds them.
+driveFrom : List (String, List PredicateSlot) ->
+  List SlotPass ->
+  (List PassView, List PassView)
+driveFrom rows0 passes = go passes rows0 (funSlotTableOf rows0)
+  where
+    go [] _ _ = ([], [])
+    go (p :: rest) rows t =
+      let (listView, rows2) = listPass p rows
+      let (tableView, t2) = tablePass p t
+      let (listViews, tableViews) = go rest rows2 t2
+      (listView :: listViews, tableView :: tableViews)
+
+firstPass : SlotPass
+firstPass = SlotPass {
+  spOwn = [],
+  spDeclared = ["f"],
+  spMasks = True,
+  spNew = [("f", ixPair)],
+}
+
+secondPass : SlotPass
+secondPass = SlotPass {
+  spOwn = [("A.f", ixPair)],
+  spDeclared = ["g", "h"],
+  spMasks = True,
+  spNew = [
+    ("g", [slotOf "Shw" (PSArgsKnown [varM 2]) [2]]),
+    (
+      "h",
+      [
+        slotOf "Shw" (PSArgsKnown [varM 3]) [3],
+        slotOf "Shw" (PSArgsKnown [varM 3]) [3],
+      ],
+    ),
+  ],
+}
+
+thirdPass : SlotPass
+thirdPass = SlotPass {
+  spOwn = [],
+  spDeclared = ["k"],
+  spMasks = True,
+  spNew = [("k", [slotOf "Ord" PSArgsUnknown [4]])],
+}
+
+-- Declares `f` again: its own row answers in this module, and the earlier `f` rows
+-- come back behind it for the modules that follow.
+shadowPass : SlotPass
+shadowPass = SlotPass {
+  spOwn = [],
+  spDeclared = ["f"],
+  spMasks = True,
+  spNew = [("f", [slotOf "Eq" (PSArgsKnown [varM 5]) [5]])],
+}
+
+-- A module without an id masks nothing, yet restores the rows of the names it declares.
+idlessPass : SlotPass
+idlessPass = SlotPass {
+  spOwn = [],
+  spDeclared = ["g"],
+  spMasks = False,
+  spNew = [],
+}
+
+-- A module without an id declaring `f` right after `firstPass`: its list dedups the
+-- table's `f` row, and the unsettled row it puts back stays to be deduped later.
+idlessFPass : SlotPass
+idlessFPass = SlotPass {
+  spOwn = [],
+  spDeclared = ["f"],
+  spMasks = False,
+  spNew = [],
+}
+
+test "an unsettled row a module puts back is deduped by the modules after it" =
+  let (fromList, extended) =
+    drivePasses [firstPass, idlessFPass, thirdPass, thirdPass]
+  expectEqual fromList extended
+
+test "the extended table answers as the list read from scratch as modules are added" =
+  let (fromList, extended) =
+    drivePasses [firstPass, secondPass, thirdPass, idlessPass]
+  expectEqual fromList extended
+
+test "the extended table answers as the list read from scratch when one module repeats" =
+  let (fromList, extended) = drivePasses [firstPass, firstPass, firstPass]
+  expectEqual fromList extended
+
+test "a module declaring a name an earlier module declared masks it for itself only" =
+  let (fromList, extended) =
+    drivePasses [firstPass, secondPass, shadowPass, thirdPass, idlessPass]
+  let fAfter = map (v => lookup "f" v.pvAnswers) extended
+  expectAll [
+    expectEqual fromList extended,
+    expectEqual
+      [
+        Some (Some ["Ix?[1]", "Ix?[1]"]),
+        Some (Some ["Ix?[1]"]),
+        Some (Some ["Eq?[5]"]),
+        Some (Some ["Eq?[5]"]),
+        Some (Some ["Eq?[5]"]),
+      ]
+      fAfter,
+  ]
+
+test "a fresh drive's table starts empty and answers nothing of another drive's rows" =
+  let (_, earlier) = drivePasses [firstPass, secondPass]
+  let (fromList, extended) = drivePasses [thirdPass]
+  expectAll [
+    expectEqual fromList extended,
+    expectEqual
+      [("k", None), ("k", None)]
+      (flatMap (v => filter (r => fst r == "k") v.pvAnswers) earlier),
+    expectEqual
+      [
+        [
+          ("f", None),
+          ("g", None),
+          ("h", None),
+          ("k", Some ["Ord?[4]"]),
+          ("A.f", None),
+          ("p", None),
+          ("absent", None),
+        ],
+      ]
+      (map (v => v.pvAnswers) extended),
+  ]
+
+test "a table that starts from an interface's rows answers as the list read from scratch" =
+  let (fromList, extended) =
+    driveFrom
+      [
+        ("p", predicateSlotsWithoutArgs ixPair),
+        ("f", [slotOf "Ord" PSArgsUnknown [6]]),
+      ]
+      [firstPass, secondPass, idlessPass]
+  let pAfter = map (v => lookup "p" v.pvAnswers) extended
+  expectAll [
+    expectEqual fromList extended,
+    expectEqual
+      [Some (Some ["Ix?[1]"]), Some (Some ["Ix?[1]"]), Some (Some ["Ix?[1]"])]
+      pAfter,
+  ]
+
+test "two tables of the same size each answer for their own rows" =
+  let (oneList, one) = drivePasses [firstPass]
+  let (otherList, other) = drivePasses [shadowPass]
+  expectAll [
+    expectEqual oneList one,
+    expectEqual otherList other,
+    expectEqual
+      (map (v => length v.pvRows) one)
+      (map (v => length v.pvRows) other),
+    expectEqual
+      [Some (Some ["Ix?[1]", "Ix?[1]"])]
+      (map (v => lookup "f" v.pvAnswers) one),
+    expectEqual
+      [Some (Some ["Eq?[5]"])]
+      (map (v => lookup "f" v.pvAnswers) other),
   ]
 
 test "the inferred constraint ids of a member are its generalized variables at method and call sites" =

@@ -1443,16 +1443,6 @@ dispMarkDoomed parents m doomed =
       Some p => dispMarkDoomed parents p d2
       None => d2
 
--- ⚠️ EMITTER-FACING ONLY (llvm_emit's per-group emit, where the probe count is the
--- group's own member count).  The DETECTION above no longer calls it — it probes
--- `bindIx` instead, because this linear scan ran once per worklist step over ALL
--- binds (#1029).  Do not reach for it from a per-element loop.
-export
-dispFindBind : List CBind -> String -> Option CBind
-dispFindBind [] _ = None
-dispFindBind ((CBind n cs site bid) :: rest) m =
-  if n == m then Some (CBind n cs site bid) else dispFindBind rest m
-
 -- check every clause's every tail leaf; collect the NEW group fns referenced by case-(2)
 -- cons bottoms and case-(3) tail-calls.  Returns None if any leaf is an unsupported shape.
 dispMemberTailsOk : (String -> String) ->

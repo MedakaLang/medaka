@@ -27,7 +27,7 @@ import frontend.ast.{
   mkIdent,
 }
 import frontend.parser.{parse}
-import support.ordmap.{omEmpty, omInsert, omLookup}
+import support.ordmap.{omEmpty, omFromNames, omInsert, omKeys, omLookup}
 import types.publish.{tcCode}
 import types.repr.{IfaceRef(..), ppScheme}
 import types.registry.{spEmpty}
@@ -47,6 +47,8 @@ import types.tc_scope.{
   methodAdmittedHere,
   methodIfaceHere,
   methodVisibleHere,
+  nameableIfaceMethodSet,
+  nameableIfaceRows,
   resolveMemberRows,
   sortIfaceRefs,
 }
@@ -85,15 +87,21 @@ modDecls (Mod _ mid src) = stampIfaces mid (parse src)
 -- and ordinal are installed the way `checkBodyImpl` installs them.
 readerOf : List Mod -> ModuleCtx
 readerOf mods =
+  let g = graphOf mods
+  match last mods
+    Some reader => readerIn g reader
+    None => panic "readerOf: no modules"
+
+-- The graph whose method environment holds every module of [mods], dependency-first.
+graphOf : List Mod -> GraphCtx
+graphOf mods =
   let g = probeGraphCtx ()
   let rows = map (m => rowOf g m) mods
   let empty = g.declEnvsRef.value
   g.declEnvsRef := { empty |
     deMethods = methodEnvGo g rows empty.deMethods,
   }
-  match last mods
-    Some reader => readerIn g reader
-    None => panic "readerOf: no modules"
+  g
 
 rowOf : GraphCtx -> Mod -> DeclEnvModule
 rowOf g (m@(Mod ord mid _)) = declEnvModule g ord mid (modDecls m)
@@ -431,3 +439,57 @@ test "only the empty module id and core are the implicit prelude" = expectAll [
   expectFalse (isPreludeMid "map"),
   expectFalse (isPreludeMid "core2"),
 ]
+
+-- ── the nameable interface-method set ─────────────────────────────────────
+
+-- [src] is the last module of a graph whose earlier modules are core, `ma` (an interface
+-- `IA` with `mth`) and `mre` (re-exporting `ma`).  The answer must be what flattening
+-- `nameableIfaceRows` into a fresh set gives, with the prebuilt core part reused.
+nameableGraph : String -> GraphCtx
+nameableGraph src = graphOf [
+  Mod 0 "core" coreShowSrc,
+  Mod 1 "ma" (ifaceSrc "IA"),
+  Mod 2 "mre" "export import ma.*\n",
+  Mod 3 "user" src,
+]
+
+coreShowSrc : String
+coreShowSrc = """interface Show a where
+  show : a -> String
+"""
+
+mineSrc : String
+mineSrc = """interface Mine a where
+  show : a -> Int
+  extra : a -> Int
+"""
+
+nameableKeys : String -> List String
+nameableKeys src =
+  omKeys
+    (nameableIfaceMethodSet (nameableGraph src) (modDecls (Mod 3 "user" src)))
+
+freshKeys : String -> List String
+freshKeys src =
+  omKeys
+    (omFromNames
+      (flatMap
+        snd
+        (nameableIfaceRows (nameableGraph src) (modDecls (Mod 3 "user" src))))
+      omEmpty)
+
+test "the nameable set equals the from-scratch flattening of its rows" = expectAll
+  [
+    expectEqual (freshKeys "") (nameableKeys ""),
+    expectEqual (freshKeys "import ma.*\n") (nameableKeys "import ma.*\n"),
+    expectEqual (freshKeys "import mre.*\n") (nameableKeys "import mre.*\n"),
+    expectEqual (freshKeys mineSrc) (nameableKeys mineSrc),
+  ]
+
+test "the nameable set holds core's methods, the module's own and the imported ones" = expectAll
+  [
+    expectEqual ["show"] (nameableKeys ""),
+    expectEqual ["mth", "show"] (nameableKeys "import ma.*\n"),
+    expectEqual ["mth", "show"] (nameableKeys "import mre.*\n"),
+    expectEqual ["extra", "show"] (nameableKeys mineSrc),
+  ]

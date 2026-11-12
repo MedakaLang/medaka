@@ -1,5 +1,5 @@
 # META
-source_lines=2124
+source_lines=2122
 stages=DESUGAR,MARK
 # SOURCE
 -- A faithful, fail-closed codec for the elaborated AST and the evidence rows.
@@ -917,8 +917,7 @@ sexpPropParam (PropParam a0 a1 a2) =
   SList [sexpString a0, sexpLoc a1, sexpTy a2]
 
 sexpMethodDefault : MethodDefault -> SExp
-sexpMethodDefault (MethodDefault a0 a1) =
-  SList [sexpList sexpPat a0, sexpExpr a1]
+sexpMethodDefault (MethodDefault a0) = SList [sexpList sexpFunClause a0]
 
 sexpIfaceMethod : IfaceMethod -> SExp
 sexpIfaceMethod (IfaceMethod a0 a1 a2 a3) = SList [
@@ -1843,10 +1842,9 @@ readPropParam cur =
 readMethodDefault : SexpCursor -> MethodDefault
 readMethodDefault cur =
   cursorOpen cur
-  let a0 = cursorList readPat cur
-  let a1 = readExpr cur
+  let a0 = cursorList readFunClause cur
   cursorClose cur
-  MethodDefault a0 a1
+  MethodDefault a0
 
 readIfaceMethod : SexpCursor -> IfaceMethod
 readIfaceMethod cur =
@@ -2636,7 +2634,7 @@ readDeclTagged t cur
 (DTypeSig false "sexpPropParam" (TyFun (TyCon "PropParam") (TyCon "SExp")))
 (DFunDef false "sexpPropParam" ((PCon "PropParam" (PVar "a0") (PVar "a1") (PVar "a2"))) (EApp (EVar "SList") (EListLit (EApp (EVar "sexpString") (EVar "a0")) (EApp (EVar "sexpLoc") (EVar "a1")) (EApp (EVar "sexpTy") (EVar "a2")))))
 (DTypeSig false "sexpMethodDefault" (TyFun (TyCon "MethodDefault") (TyCon "SExp")))
-(DFunDef false "sexpMethodDefault" ((PCon "MethodDefault" (PVar "a0") (PVar "a1"))) (EApp (EVar "SList") (EListLit (EApp (EApp (EVar "sexpList") (EVar "sexpPat")) (EVar "a0")) (EApp (EVar "sexpExpr") (EVar "a1")))))
+(DFunDef false "sexpMethodDefault" ((PCon "MethodDefault" (PVar "a0"))) (EApp (EVar "SList") (EListLit (EApp (EApp (EVar "sexpList") (EVar "sexpFunClause")) (EVar "a0")))))
 (DTypeSig false "sexpIfaceMethod" (TyFun (TyCon "IfaceMethod") (TyCon "SExp")))
 (DFunDef false "sexpIfaceMethod" ((PCon "IfaceMethod" (PVar "a0") (PVar "a1") (PVar "a2") (PVar "a3"))) (EApp (EVar "SList") (EListLit (EApp (EVar "sexpString") (EVar "a0")) (EApp (EVar "sexpTy") (EVar "a1")) (EApp (EApp (EVar "sexpOpt") (EVar "sexpMethodDefault")) (EVar "a2")) (EApp (EApp (EVar "sexpOpt") (EVar "sexpLoc")) (EVar "a3")))))
 (DTypeSig false "sexpSuper" (TyFun (TyCon "Super") (TyCon "SExp")))
@@ -2819,7 +2817,7 @@ readDeclTagged t cur
 (DTypeSig false "readPropParam" (TyFun (TyCon "SexpCursor") (TyCon "PropParam")))
 (DFunDef false "readPropParam" ((PVar "cur")) (EBlock (DoExpr (EApp (EVar "cursorOpen") (EVar "cur"))) (DoLet false false (PVar "a0") (EApp (EVar "readString") (EVar "cur"))) (DoLet false false (PVar "a1") (EApp (EVar "readLoc") (EVar "cur"))) (DoLet false false (PVar "a2") (EApp (EVar "readTy") (EVar "cur"))) (DoExpr (EApp (EVar "cursorClose") (EVar "cur"))) (DoExpr (EApp (EApp (EApp (EVar "PropParam") (EVar "a0")) (EVar "a1")) (EVar "a2")))))
 (DTypeSig false "readMethodDefault" (TyFun (TyCon "SexpCursor") (TyCon "MethodDefault")))
-(DFunDef false "readMethodDefault" ((PVar "cur")) (EBlock (DoExpr (EApp (EVar "cursorOpen") (EVar "cur"))) (DoLet false false (PVar "a0") (EApp (EApp (EVar "cursorList") (EVar "readPat")) (EVar "cur"))) (DoLet false false (PVar "a1") (EApp (EVar "readExpr") (EVar "cur"))) (DoExpr (EApp (EVar "cursorClose") (EVar "cur"))) (DoExpr (EApp (EApp (EVar "MethodDefault") (EVar "a0")) (EVar "a1")))))
+(DFunDef false "readMethodDefault" ((PVar "cur")) (EBlock (DoExpr (EApp (EVar "cursorOpen") (EVar "cur"))) (DoLet false false (PVar "a0") (EApp (EApp (EVar "cursorList") (EVar "readFunClause")) (EVar "cur"))) (DoExpr (EApp (EVar "cursorClose") (EVar "cur"))) (DoExpr (EApp (EVar "MethodDefault") (EVar "a0")))))
 (DTypeSig false "readIfaceMethod" (TyFun (TyCon "SexpCursor") (TyCon "IfaceMethod")))
 (DFunDef false "readIfaceMethod" ((PVar "cur")) (EBlock (DoExpr (EApp (EVar "cursorOpen") (EVar "cur"))) (DoLet false false (PVar "a0") (EApp (EVar "readString") (EVar "cur"))) (DoLet false false (PVar "a1") (EApp (EVar "readTy") (EVar "cur"))) (DoLet false false (PVar "a2") (EApp (EApp (EVar "readOpt") (EVar "readMethodDefault")) (EVar "cur"))) (DoLet false false (PVar "a3") (EApp (EApp (EVar "readOpt") (EVar "readLoc")) (EVar "cur"))) (DoExpr (EApp (EVar "cursorClose") (EVar "cur"))) (DoExpr (EApp (EApp (EApp (EApp (EVar "IfaceMethod") (EVar "a0")) (EVar "a1")) (EVar "a2")) (EVar "a3")))))
 (DTypeSig false "readSuper" (TyFun (TyCon "SexpCursor") (TyCon "Super")))
@@ -3366,7 +3364,7 @@ readDeclTagged t cur
 (DTypeSig false "sexpPropParam" (TyFun (TyCon "PropParam") (TyCon "SExp")))
 (DFunDef false "sexpPropParam" ((PCon "PropParam" (PVar "a0") (PVar "a1") (PVar "a2"))) (EApp (EVar "SList") (EListLit (EApp (EVar "sexpString") (EVar "a0")) (EApp (EVar "sexpLoc") (EVar "a1")) (EApp (EVar "sexpTy") (EVar "a2")))))
 (DTypeSig false "sexpMethodDefault" (TyFun (TyCon "MethodDefault") (TyCon "SExp")))
-(DFunDef false "sexpMethodDefault" ((PCon "MethodDefault" (PVar "a0") (PVar "a1"))) (EApp (EVar "SList") (EListLit (EApp (EApp (EVar "sexpList") (EVar "sexpPat")) (EVar "a0")) (EApp (EVar "sexpExpr") (EVar "a1")))))
+(DFunDef false "sexpMethodDefault" ((PCon "MethodDefault" (PVar "a0"))) (EApp (EVar "SList") (EListLit (EApp (EApp (EVar "sexpList") (EVar "sexpFunClause")) (EVar "a0")))))
 (DTypeSig false "sexpIfaceMethod" (TyFun (TyCon "IfaceMethod") (TyCon "SExp")))
 (DFunDef false "sexpIfaceMethod" ((PCon "IfaceMethod" (PVar "a0") (PVar "a1") (PVar "a2") (PVar "a3"))) (EApp (EVar "SList") (EListLit (EApp (EVar "sexpString") (EVar "a0")) (EApp (EVar "sexpTy") (EVar "a1")) (EApp (EApp (EVar "sexpOpt") (EVar "sexpMethodDefault")) (EVar "a2")) (EApp (EApp (EVar "sexpOpt") (EVar "sexpLoc")) (EVar "a3")))))
 (DTypeSig false "sexpSuper" (TyFun (TyCon "Super") (TyCon "SExp")))
@@ -3549,7 +3547,7 @@ readDeclTagged t cur
 (DTypeSig false "readPropParam" (TyFun (TyCon "SexpCursor") (TyCon "PropParam")))
 (DFunDef false "readPropParam" ((PVar "cur")) (EBlock (DoExpr (EApp (EVar "cursorOpen") (EVar "cur"))) (DoLet false false (PVar "a0") (EApp (EVar "readString") (EVar "cur"))) (DoLet false false (PVar "a1") (EApp (EVar "readLoc") (EVar "cur"))) (DoLet false false (PVar "a2") (EApp (EVar "readTy") (EVar "cur"))) (DoExpr (EApp (EVar "cursorClose") (EVar "cur"))) (DoExpr (EApp (EApp (EApp (EVar "PropParam") (EVar "a0")) (EVar "a1")) (EVar "a2")))))
 (DTypeSig false "readMethodDefault" (TyFun (TyCon "SexpCursor") (TyCon "MethodDefault")))
-(DFunDef false "readMethodDefault" ((PVar "cur")) (EBlock (DoExpr (EApp (EVar "cursorOpen") (EVar "cur"))) (DoLet false false (PVar "a0") (EApp (EApp (EVar "cursorList") (EVar "readPat")) (EVar "cur"))) (DoLet false false (PVar "a1") (EApp (EVar "readExpr") (EVar "cur"))) (DoExpr (EApp (EVar "cursorClose") (EVar "cur"))) (DoExpr (EApp (EApp (EVar "MethodDefault") (EVar "a0")) (EVar "a1")))))
+(DFunDef false "readMethodDefault" ((PVar "cur")) (EBlock (DoExpr (EApp (EVar "cursorOpen") (EVar "cur"))) (DoLet false false (PVar "a0") (EApp (EApp (EVar "cursorList") (EVar "readFunClause")) (EVar "cur"))) (DoExpr (EApp (EVar "cursorClose") (EVar "cur"))) (DoExpr (EApp (EVar "MethodDefault") (EVar "a0")))))
 (DTypeSig false "readIfaceMethod" (TyFun (TyCon "SexpCursor") (TyCon "IfaceMethod")))
 (DFunDef false "readIfaceMethod" ((PVar "cur")) (EBlock (DoExpr (EApp (EVar "cursorOpen") (EVar "cur"))) (DoLet false false (PVar "a0") (EApp (EVar "readString") (EVar "cur"))) (DoLet false false (PVar "a1") (EApp (EVar "readTy") (EVar "cur"))) (DoLet false false (PVar "a2") (EApp (EApp (EVar "readOpt") (EVar "readMethodDefault")) (EVar "cur"))) (DoLet false false (PVar "a3") (EApp (EApp (EVar "readOpt") (EVar "readLoc")) (EVar "cur"))) (DoExpr (EApp (EVar "cursorClose") (EVar "cur"))) (DoExpr (EApp (EApp (EApp (EApp (EVar "IfaceMethod") (EVar "a0")) (EVar "a1")) (EVar "a2")) (EVar "a3")))))
 (DTypeSig false "readSuper" (TyFun (TyCon "SexpCursor") (TyCon "Super")))

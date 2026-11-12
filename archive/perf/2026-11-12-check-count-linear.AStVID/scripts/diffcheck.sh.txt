@@ -1,0 +1,24 @@
+#!/bin/sh
+# usage: diffcheck.sh <binA> <binB> <list>
+# Compares `check --json` stdout and exit code per file in <list> (one absolute path per
+# line) between two medaka binaries.  Pass MEDAKA_ROOT in the environment if a binary
+# lives outside its tree.  Prints one DIFF line per differing file and a summary line;
+# exit 0 when different=0, 1 otherwise.
+A=$1; B=$2; LIST=$3
+[ -x "$A" ] && [ -x "$B" ] && [ -r "$LIST" ] || { echo "usage: diffcheck.sh <binA> <binB> <list>" >&2; exit 2; }
+T=$(mktemp -d "${TMPDIR:-/var/tmp}/diffcheck.XXXXXX") || exit 2
+n=0; ok=0; bad=0
+while read -r f; do
+  [ -n "$f" ] || continue
+  n=$((n+1))
+  "$A" check --json "$f" > "$T/a.out" 2>/dev/null; ea=$?
+  "$B" check --json "$f" > "$T/b.out" 2>/dev/null; eb=$?
+  if [ "$ea" = "$eb" ] && cmp -s "$T/a.out" "$T/b.out"; then
+    ok=$((ok+1))
+  else
+    bad=$((bad+1)); echo "DIFF: $f ($ea vs $eb)"
+  fi
+done < "$LIST"
+rm -rf "$T"
+echo "files=$n same=$ok different=$bad"
+[ "$bad" = 0 ]

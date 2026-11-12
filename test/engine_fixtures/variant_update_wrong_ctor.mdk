@@ -1,0 +1,10 @@
+data T = A { x : Int, y : Int } | B { x : Int }
+
+mkB : T
+mkB = B { x = 1 }
+
+main : <IO> Unit
+main =
+  println "before"
+  let _v = A { mkB | x = 5 }
+  println "after"

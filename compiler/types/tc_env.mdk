@@ -1541,21 +1541,25 @@ ceMethodName (n, _, _) = n
 export
 methodEnvGo : GraphCtx -> List DeclEnvModule -> MethodEnv -> MethodEnv
 methodEnvGo _gctx [] env = env
-methodEnvGo gctx (m :: rest) env = methodEnvGo gctx rest MethodEnv {
-  meByName = methodRowsInto gctx m.demOrd m.demDecls env.meByName,
-  meExports =
-    omInsert
-      m.demId
-      (declMethodIdents m.demDecls
-        ++ reexportedMethodIdents env.meExports m.demDecls)
-      env.meExports,
-  meIfaceExports =
-    omInsert
-      m.demId
-      (ifaceMethodRows m.demDecls
-        ++ reexportedIfaceMethods env.meIfaceExports m.demDecls)
-      env.meIfaceExports,
-}
+methodEnvGo gctx (m :: rest) env =
+  let ifaceRow =
+    ifaceMethodRows m.demDecls
+      ++ reexportedIfaceMethods env.meIfaceExports m.demDecls
+  methodEnvGo gctx rest MethodEnv {
+    meByName = methodRowsInto gctx m.demOrd m.demDecls env.meByName,
+    meExports =
+      omInsert
+        m.demId
+        (declMethodIdents m.demDecls
+          ++ reexportedMethodIdents env.meExports m.demDecls)
+        env.meExports,
+    meIfaceExports = omInsert m.demId ifaceRow env.meIfaceExports,
+    meCoreIfaceSet =
+      if m.demId == "core" then
+        namesToSet (flatMap snd ifaceRow) omEmpty
+      else
+        env.meCoreIfaceSet,
+  }
 
 methodRowsInto : GraphCtx ->
   Int ->
@@ -3754,17 +3758,18 @@ boundNames path =
 memberBinding : UseMember -> (String, String)
 memberBinding m = (useMemberOrigin m, useMemberLocal m)
 
--- The definer key every fn-side qual table uses for the implicit prelude is `""`, not
--- `"core"` (`modInScope`, `selfDeclArities`, `cmCheckWorker`), because the prelude is
--- checked with the empty module id.  An import path spells it `core`, so a prelude
--- import read under its SPELLED id matches no row at all and yields no context and no
--- dict arity.  Every other module ids identically in both, so this is the whole of the
--- translation.
+-- The key a fn-side qual table files `origin` under when module `mid` defines it.  The
+-- prelude is checked with the empty module id, so its qual rows carry `""` (single-file
+-- check and the frozen prelude interface share that sentinel), while import paths,
+-- definer rows and export tables name it `core`.  Every other module has one id.  Any
+-- module id may be passed, and a reader that matches a qual row against a module id it
+-- holds forms the key here; comparing a held id with a row's module directly misses
+-- every prelude row reached by name.  `methodDictArityAtOrigin` still compares an
+-- interface origin directly (#5224), so a prelude interface's method row misses there
+-- and the bare arity table answers.
 export
-importTableMid : UsePath -> String
-importTableMid path =
-  let mid = useModId path
-  if mid == "core" then "" else mid
+qualKey : String -> String -> (String, String)
+qualKey mid origin = (if mid == "core" then "" else mid, origin)
 
 -- ── the method-IDENTITY rows a module carries (`meExports`) ──
 -- `mid → [(name the row carries this method under, the Ident of the interface

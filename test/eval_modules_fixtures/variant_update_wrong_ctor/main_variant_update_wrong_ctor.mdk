@@ -1,0 +1,13 @@
+-- A named-field update of a value built by another constructor stops with
+-- E-VARIANT-UPDATE on both untyped drivers (the Core interpreter included), after
+-- the output written before it; the `expectedPanics` rows in
+-- `test/diff_compiler_eval_test.mdk` pin the message.
+data T = A { x : Int, y : Int } | B { x : Int }
+
+mkB : T
+mkB = B { x = 1 }
+
+main =
+  let _ = putStrLn "before"
+  let _v = A { mkB | x = 5 }
+  putStrLn "after"

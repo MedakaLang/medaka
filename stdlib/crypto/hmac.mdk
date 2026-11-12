@@ -16,7 +16,7 @@ import bytes.{
   fromU8Array,
   lendByteBlockUnsafe,
 }
-import crypto.sha256.{sha256, sha256AssumeByteDomainFrom, sha256FoldKeyBlock}
+import crypto.sha256.{sha256, sha256ResumeFrom, sha256FoldKeyBlock}
 import bytes as B
 import u8 as U8
 
@@ -140,8 +140,8 @@ hmacSha256Key key =
 export
 hmacSha256WithKey : HmacSha256Key -> Bytes -> Bytes
 hmacSha256WithKey (HmacSha256Key innerStart outerStart) message =
-  let inner = sha256AssumeByteDomainFrom innerStart blockBytes message
-  sha256AssumeByteDomainFrom outerStart blockBytes inner
+  let inner = sha256ResumeFrom innerStart blockBytes message
+  sha256ResumeFrom outerStart blockBytes inner
 
 -- > let key = hmacSha256Key (fromU8Array (arrayMake 20 0x0b)) in hmacSha256WithKey key (encodeUtf8 "Hi There") == hmacSha256 (fromU8Array (arrayMake 20 0x0b)) (encodeUtf8 "Hi There")
 -- True

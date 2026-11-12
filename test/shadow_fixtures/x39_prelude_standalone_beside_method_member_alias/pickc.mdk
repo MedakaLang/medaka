@@ -1,0 +1,7 @@
+-- x39's interface module: its method `fst` shares the prelude standalone's
+-- spelling, and its only impl is at `Int`. See main.mdk.
+export interface Pick a where
+  fst : a -> Int
+
+export impl Pick Int where
+  fst n = n + 1000

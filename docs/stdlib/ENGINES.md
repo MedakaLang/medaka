@@ -126,6 +126,7 @@ not bound, so the call is rejected or aborts.
 | `processPollExitRaw` | refused | refused | refused | real | refused | refused |
 | `processCloseStdinRaw` | refused | refused | refused | real | refused | refused |
 | `processDisposeRaw` | refused | refused | refused | real | refused | refused |
+| `processSignalRaw` | refused | refused | refused | real | refused | refused |
 | `processTryReadRaw` | refused | refused | refused | real | refused | refused |
 | `processTryWriteRaw` | refused | refused | refused | real | refused | refused |
 | `processStreamFdRaw` | refused | refused | refused | real | refused | refused |

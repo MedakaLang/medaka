@@ -1,0 +1,16 @@
+#!/bin/sh
+# usage: ab.sh <dir> <args...> ; min-of-3 wall for base and new
+W=/root/medaka/.claude/worktrees/jaunty-wobbling-peach
+d=$1; shift
+export GC_INITIAL_HEAP_SIZE=2147483648
+for bin in medaka.base medaka; do
+  best=999999
+  for i in 1 2 3; do
+    s=$(date +%s%N)
+    $W/$bin "$@" /var/tmp/medaka-scratch/b/$d/m.mdk >/dev/null 2>&1
+    e=$(date +%s%N)
+    t=$(( (e - s) / 1000000 ))
+    [ $t -lt $best ] && best=$t
+  done
+  echo "$bin $d $* : ${best}ms"
+done

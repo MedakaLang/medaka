@@ -28,6 +28,7 @@ import ir.dce.{dceFilter, valueRoots}
 import bytes as B
 import tools.vm_report.{VmReportSpec, prepareVmReport}
 
+export
 entryIndex : String -> DeclFacts -> List FunctionCode -> Result String Int
 entryIndex owner facts functions = go 0 functions None
   where
@@ -51,6 +52,29 @@ compilePreparedVm : ManifestRequirement ->
   List (String, List Decl) ->
   Result String (BytecodeObject, Int)
 compilePreparedVm requirement owner runtime facts core modules = do
+  let program = lowerPreparedVm owner facts core modules
+  let domain = runtimeDomain (externDecls runtime)
+  object <- mapErr
+    display
+    (emitProgramObject
+      requirement
+      owner
+      program
+      (buildEmitPlan VmBackend domain program))
+  let (CProgram _ _ _ _ _ declared) = program
+  entry <- entryIndex owner declared object.functions
+  Ok (object, entry)
+
+-- The single lowered, reachability-closed program of the entry module `owner`:
+-- the whole-program Core that bytecode is emitted from, and that a split build
+-- partitions between its native and bytecode halves.
+export
+lowerPreparedVm : String ->
+  ProgramFacts ->
+  List Decl ->
+  List (String, List Decl) ->
+  CProgram
+lowerPreparedVm owner facts core modules =
   let (coreD, modulesD, origins) = mangleUnitsEvFor facts.pfSibling core modules
   let loweredFacts = withSymbolOrigins origins facts
   let declarations = coreD ++ flatMap snd modulesD
@@ -69,18 +93,7 @@ compilePreparedVm requirement owner runtime facts core modules = do
     filter
       (name => not (isModuleMain sourceFacts name))
       (valueRoots declarations)
-  let program = reachClosedProgram (entries ++ initializers) unreached
-  let domain = runtimeDomain (externDecls runtime)
-  object <- mapErr
-    display
-    (emitProgramObject
-      requirement
-      owner
-      program
-      (buildEmitPlan VmBackend domain program))
-  let (CProgram _ _ _ _ _ declared) = program
-  entry <- entryIndex owner declared object.functions
-  Ok (object, entry)
+  reachClosedProgram (entries ++ initializers) unreached
 
 export
 runScalarObject : (BytecodeObject, Int, Int) -> <IO> Result String String

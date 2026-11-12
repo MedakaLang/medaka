@@ -1,0 +1,14 @@
+#!/bin/sh
+S=/var/tmp/medaka-scratch/claude-0/-root-medaka--claude-worktrees-zany-toasting-wand/be91e3c4-4aa3-4174-b1ae-41d2cc495a42/scratchpad/tmp.d6aYtv
+H=/root/medaka/.claude/worktrees/agent-a4b161818e130e0f9
+B=$S/base
+export MEDAKA_CODEGEN_JOBS=4
+for arm in head base; do
+  if [ $arm = base ]; then T=$B; else T=$H; fi
+  echo "load before $arm: $(cut -d' ' -f1-3 /proc/loadavg)"
+  FORCE_EMITTER_REBUILD=1 /usr/bin/time -v -o $S/bt2.$arm nice make -C $T medaka > $S/bmake2.$arm.out 2>&1
+  echo "$arm build exit=$?"
+  grep -E 'User time|System time|Maximum resident|Elapsed' $S/bt2.$arm
+  grep -E "stage .: (rebuilt|built)|link done" $S/bmake2.$arm.out | sed 's|/[^ ]*/||g'
+done
+echo ALLDONE

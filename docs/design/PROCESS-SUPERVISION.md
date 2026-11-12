@@ -72,9 +72,9 @@ Choose one stable, even, Boehm-scanned owner pointer as the external word. The C
 
 The probe owner payload is 40 bytes (not a reserved VM object header). 100000 disposed owners held by aliases allocated 4802112 GC bytes plus 800000 bytes of alias slots; payload retained=4000000 bytes. A peak-sized generation slot table retained 4800000 native bytes after close, requiring generation exhaustion/reuse and an extra lookup. This small comparison supports stable owner pointers; it does not measure throughput, production pipe buffers, VM headers or exact conservative-GC reclaim time. The model shows root retention explicitly, not eventual automatic cleanup of leaked user handles.
 
-States after launch: Running(kernel identity, open-stream bits) -> Reaped(cached ExitStatus, identity invalid) -> Disposed(tombstone). LostWait caches ECHILD and invalidates identity, never returning to Running. `pollExit` returns Ok None only when an identity-specific nonblocking wait reports no status; terminal polls return cached Ok (Some status). ECHILD is WaitFailed and removes signaling authority. The Linux amendment below selects atomic pidfds and waitid(P_PIDFD), replacing the original numeric-pid model's waits. No waitpid(-1), numeric-pid signals, global SIGCHLD rewrite or process-group operations in production.
+States after launch: Running(kernel identity, open-stream bits) -> Reaped(cached ExitStatus, identity invalid) -> Disposed(tombstone). LostWait caches ECHILD and invalidates identity, never returning to Running. `pollExit` returns Ok None only when an identity-specific nonblocking wait reports no status; terminal polls return cached Ok (Some status). ECHILD is WaitFailed and removes signaling authority. The Linux amendment below selects atomic pidfds and waitid(P_PIDFD), replacing the original numeric-pid model's waits. No waitpid(-1), no numeric-pid signals to a pid whose leader is reaped (`signal` first peeks the leader with WNOWAIT and refuses without a group syscall when a foreign reaper already reaped it), no global SIGCHLD rewrite; the only process-group operation is the owned-group rule: a group is signalled only while its leader is unreaped (the leader's zombie pins the pgid), so every reap of an owned-group leader is preceded by a SIGKILL to its group.
 
-`closeStdin` invalidates the shared fd before close; repetition while undisposed is Ok. The check and invalidation must not yield; concurrent native callers would require synchronization beyond this single-caller model. Never retry a failed close by numeric fd, since its number can already have been reused. A disposed handle returns ProcessClosed from poll/close/read/write. `dispose` is idempotent after release; while Running it returns StillRunning and keeps ownership intact. After Reaped it closes all local streams, releases native registry links and retains the cached status/tombstone. After LostWait it closes local streams and reports WaitFailed once; repetition is Ok. Do not equate direct-child exit with owned-tree cleanup: descendants may hold pipes or outlive this child. `process_scope` must perform the next spike's terminateOwned protocol before disposing if it promises tree cleanup.
+`closeStdin` invalidates the shared fd before close; repetition while undisposed is Ok. The check and invalidation must not yield; concurrent native callers would require synchronization beyond this single-caller model. Never retry a failed close by numeric fd, since its number can already have been reused. A disposed handle returns ProcessClosed from poll/close/read/write. `dispose` is idempotent after release; while Running it returns StillRunning and keeps ownership intact. After Reaped it closes all local streams, releases native registry links and retains the cached status/tombstone. After LostWait it closes local streams and reports WaitFailed once; repetition is Ok. Do not equate direct-child exit with owned-tree cleanup: descendants may hold pipes or outlive this child.
 
 Launch uses a close-on-exec error pipe and async-signal-safe child setup. Parent receives a stage+errno for known setup/exec failures, reaps the failed child, closes every acquired fd, and returns SpawnFailed. Missing executable is Err, while a real program exit 127 is Ok (Some (Exited 127)). Exit 143 differs from signal 15; waitid's CLD_DUMPED identifies core-dump status. EOF means no setup error was reported: it cannot prove exec happened, even together with exit status. A pre-exec _exit(127) and exec of a program exiting 127 are observationally identical. Successful start transfers an owned child identity, which can already be terminal. Application readiness and executable attestation need a separate protocol. The portable model's pipe/fcntl sequence is not the production launch algorithm.
 
@@ -247,7 +247,7 @@ bounds, readiness and macOS support are not established by these probes.
 
 ## Delivered process I/O boundary
 
-The native process API now provides bounded `tryRead`, `tryWrite`, and `streamFd` operations, and `process_async` provides deadline- and cancellation-aware reads, writes, direct-child waits, and asynchronous launch submission. Launch cleanup can retain a ticket that the caller must drain. Direct-child exit and pipe EOF do not establish descendant containment; #4855 owns the stronger containment and cleanup boundary. The process-wide stdio byte channel is delivered as `stdlib/stdio_async.mdk` under the trusted-supervisor model (see Launch and stdio prerequisites and the stdio section below). Still open: descendant containment and `process_scope` (#4855); the supervisor, JSON framing, worker identity and migrating `compiler/tools/mcp.mdk` (#4856); and macOS qualification (#4820). The proposal sections below retain their original design context rather than describing the current export list.
+The native process API now provides bounded `tryRead`, `tryWrite`, and `streamFd` operations, and `process_async` provides deadline- and cancellation-aware reads, writes, direct-child waits, and asynchronous launch submission. Launch cleanup can retain a ticket that the caller must drain. Direct-child exit and pipe EOF do not establish descendant containment; #4855 owns the stronger containment and cleanup boundary. The process-wide stdio byte channel is delivered as `stdlib/stdio_async.mdk` under the trusted-supervisor model (see Launch and stdio prerequisites and the stdio section below). Still open: descendant containment (#4855; the owned-group scope is delivered as `process`/`process_async`); the supervisor, JSON framing, worker identity and migrating `compiler/tools/mcp.mdk` (#4856); and macOS qualification (#4820). The proposal sections below retain their original design context rather than describing the current export list.
 
 ## Extern/ABI proposal
 
@@ -615,32 +615,75 @@ a broker's child.
 
 #### Owned scope and cleanup (#4855)
 
-Placement remains a prospective process_scope module in stdlib over the
-existing `process`, `async`, `time` and shared deadline/cancellation exports.
-It must not import compiler tools or create a second scheduler. The earlier
-`startOwned : (program : String) -> SpawnOptions -> Deadline <Clock, Exec program | e> -> CancelToken -> Async <Clock, Exec program | e> (Result ProcessError (Process program))`
-and `terminateOwned : Process p -> Grace -> Async <Clock, Exec p | e> CleanupResult`
-are explicitly unaccepted sketches: the manager-parent finding requires the next
-cut to settle a distinct wire-owned scope identity and its indexed effects and
-error results. No transfer into an existing direct-child `Process` is implied.
-The manager owns admission, pre-exec attachment and retained cleanup authority;
-the actual direct parent owns status and reap. No placeholder native module,
-extern or broker wire signature is authorized before deployment proof.
+Delivered in `process` and `process_async`, not in a separate `process_scope`
+module: the supervisor keeps its own worker list, and a process group per child
+is the scope. A `Scope` type would add no state the group does not already carry.
+The prospective `process_scope` placement and its `startOwned` and `terminateOwned`
+sketches are dropped.
 
-Scope under the adopted trusted-supervisor model:
+API as delivered:
 
-1. The scope is the direct child's process group, with a pidfd used for kill and
-   reap.
-2. A detached descendant (`setsid`, double-fork) can escape the group. The scope
-   states this and does not claim containment against it.
-3. A cgroup is used only when the host delegates one. It is optional and never
-   required.
-4. Caller and broker death behavior is still to be measured.
-5. Success requires the actual direct parent's status and reap.
+- `process`: `public export data GroupChoice = SameGroup | OwnGroup`;
+  `SpawnOptions` gained `group : GroupChoice`; `public export data ProcessSignal = Terminate | Kill`;
+  `signal : Process p -> ProcessSignal -> <Exec p> Result ProcessError Unit`.
+- `process_async`: `public export data StopResult = Stopped ExitStatus | Killed ExitStatus | KillTimedOut`;
+  `terminateUntil : Process p -> Duration -> Deadline <Clock, Exec p | e> -> Async <Clock, Exec p | e> (Result ProcessError StopResult)`
+  sends Terminate, waits at most the grace Duration or the Deadline, whichever is
+  earlier (`Stopped`), then sends Kill and waits to the Deadline, with one final
+  nonblocking observation when the Deadline has passed (`Killed`). `KillTimedOut` leaves the `Process` owned and undisposed.
+  Cleanup ignores user cancellation, so no `CancelToken` is taken.
 
-Prerequisite: none for the process-group scope. The positive cgroup deployment
-matrix (a delegated disposable cgroup-v2 parent and a protected long-lived
-manager) has not run, and is needed only if a cgroup is used.
+Invariant: a group is signalled only while its leader is unreaped. For an
+`OwnGroup` leader the owner observes with `waitid(P_PIDFD, ..., WNOWAIT)`, kills
+the group with SIGKILL, then reaps. This covers `pollExit`, `wait`, launch abort
+and launch failure after exec. `signal` on a reaped, lost or disposed process
+makes no syscall and returns an error. For an `OwnGroup` leader `signal` first
+peeks the leader with WNOWAIT; when a foreign reaper already took it (ECHILD) the
+process becomes lost and `signal` refuses with no group syscall. A foreign reaper
+racing on another thread between the peek and the kill is outside the
+trusted-supervisor model. A signal is sent to the group and also to the leader by
+pidfd, so a leader that moved itself to another group is still signalled. A
+pre-reap group kill that fails with EPERM falls back to a pidfd kill of the
+leader and still reaps; descendants are then uncovered, as for an escape.
+
+Escapes: a descendant that leaves the group (`setsid`, double fork) is neither
+signalled nor contained; the gate proves the primitive does not signal it by
+mistake. A leader that moves itself to another group escapes the group kill, and
+its group is left unkilled, but the leader itself is still signalled by pidfd. A leader whose wait ownership is lost (a foreign `waitpid` stole the reap)
+leaves its group unkilled.
+
+cgroups are optional, used only when the host delegates one. None is used. The
+positive cgroup deployment matrix (a delegated disposable cgroup-v2 parent and a
+protected long-lived manager) has not run and is not needed.
+
+Acceptance receipts, by the old list's numbering:
+
+1. Group and pidfd scope: `terminateUntil` on an `OwnGroup` child, row "a compiled
+   parent stops owned groups and leaves siblings and escapers alone" in
+   `test/process_runtime_test.mdk`, cases 1-2.
+2. Escape stated: case 4 of the same row.
+3. cgroup optional: none used.
+4. Caller and broker death measured: see below.
+5. Success needs the direct parent's status and reap: `Stopped` and `Killed`
+   carry the `ExitStatus`.
+
+Supervisor-death measurement (row "supervisor death is measured against a compiled
+parent"): leader = `sh` running `sleep 100 & ...; cat` with piped stdin, `OwnGroup`;
+the compiled parent is SIGKILLed; 100 ms sampling for 5 s; five runs, all identical:
+
+```
+before kill: leader=S grandchild=S
+after 5s: leader=gone grandchild=S
+leader exit observed at (ms after kill): 100
+```
+
+The stdin-reading leader exits on EOF when the dead parent's pipe closes. The
+in-group descendant survives. No group kill happens on supervisor death. The
+100 ms figure is the sampling resolution, not a latency. PDEATHSIG and a child
+subreaper are not used: PDEATHSIG kills the leader only and binds to the creating
+thread (the persistent submission worker), and a subreaper without `waitpid(-1)`
+accumulates zombies. Supervisors must handle their own death; this is documented,
+not engineered.
 
 #### Stdio and backpressure (#4854)
 

@@ -198,8 +198,7 @@ in doubt, serial.
    something is untested by construction), *file* (real but out of scope —
    draft the issue, file it, verify by readback since `gh` writes lie; a
    style finding on pre-existing code is NOT filed as debt: it is *fix-now*
-   like any other (Val 2026-10-23: "we fix pre-existing style issues as well
-   unless we have a very good reason not to"). A finding left over because a
+   like any other (Val 2026-10-23; quote in `.claude/dossier/sprint.md`). A finding left over because a
    measured constraint blocks it, or because it needs her taste call, is
    recorded with that reason and goes through `decision-triage`; only a
    finding blocked by an open decision is filed, as a lettered `file:line`
@@ -260,9 +259,6 @@ The incidents behind this skill's rules are in `.claude/dossier/sprint.md`.
   labels, merges, issue filings all have silently no-opped.
 - **Never background a build you then abandon.** Edits during a build and
   `MEDAKA_STRICT=1` probes: `[B-NO-EDIT-DURING-BUILD]`, `[B-STDERR]` in AGENTS.md.
-- **After any merge/rebase, rebuild oracles before capturing or blessing any
-  golden** — capture has no staleness guard and a stale oracle blesses wrong
-  goldens permanently.
 - **Issue filing and PR writes are yours alone** — no dispatched agent
   touches `gh` write operations; they draft, you file.
 - **Status to Val**: short, outcome-first, at phase boundaries or when

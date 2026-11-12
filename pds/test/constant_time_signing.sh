@@ -119,13 +119,13 @@ write_source_manifest() {
 # constant_time_public_key.sh require as a linked symbol or disassemble, so LLVM
 # keeps those helpers as symbols however it inlines. No definition changed.
 # stdlib/crypto/sha256.mdk likewise gained one `@noinline`, above
-# sha256AssumeByteDomainFrom, which both linked-closure lists below require.
+# sha256ResumeFrom, which both linked-closure lists below require.
 expected_internal_source_manifest() {
   cat <<'EOF'
 2571003349 28636  pds/lib/field.mdk
 3298764120 41142  pds/lib/scalar.mdk
-3199207396 11772  stdlib/crypto/sha256.mdk
-434931281 7362  stdlib/crypto/hmac.mdk
+3591666895 11732  stdlib/crypto/sha256.mdk
+1600059297 7332  stdlib/crypto/hmac.mdk
 3074298774 10394  stdlib/u32.mdk
 2001432321 10382  stdlib/u64.mdk
 2849009910 1365  pds/lib/hmac_sha256.mdk
@@ -150,8 +150,8 @@ expected_public_source_manifest() {
   cat <<'EOF'
 2571003349 28636  pds/lib/field.mdk
 3298764120 41142  pds/lib/scalar.mdk
-3199207396 11772  stdlib/crypto/sha256.mdk
-434931281 7362  stdlib/crypto/hmac.mdk
+3591666895 11732  stdlib/crypto/sha256.mdk
+1600059297 7332  stdlib/crypto/hmac.mdk
 3074298774 10394  stdlib/u32.mdk
 2001432321 10382  stdlib/u64.mdk
 2849009910 1365  pds/lib/hmac_sha256.mdk
@@ -268,7 +268,7 @@ internal_source_routes_ok() {
   [ "$(grep -F -c 'hmacSha256 key message' "$guard" || true)" -eq 1 ] || return 1
   if grep -F -q 'fromArrayAssumeByteDomain' "$guard"; then return 1; fi
   if grep -E -q '(^|[^A-Za-z])fromArray([^A-Za-z]|$)' "$guard"; then return 1; fi
-  grep -F -q 'sha256 msg = sha256AssumeByteDomainFrom h0Init 0 msg' "$sha" || return 1
+  grep -F -q 'sha256 msg = sha256ResumeFrom h0Init 0 msg' "$sha" || return 1
   return 0
 }
 
@@ -694,11 +694,11 @@ pass 'native internal carrier retains the exact signature plus candidate-1/exhau
 collect_full_closure mdk_lib_secp256k1__ecdsaSignDigestForTest
 closure_grade=$(cksum "$WORK/full-closure.lst" | awk '{print $1 " " $2}')
 # Re-derived when `sha256AssumeByteDomain` was parameterized into
-# `sha256AssumeByteDomainFrom` (State/prior-byte-count) plus its zero-offset
+# `sha256ResumeFrom` (State/prior-byte-count) plus its zero-offset
 # caller (S-hmac-midstate). Measured against the previous closure, symbol by
 # symbol: `mdk_crypto_sha256__buildTail` is gone (folded into
 # `mdk_crypto_sha256__buildTailWithTotal`, now called directly), and
-# `mdk_crypto_sha256__sha256AssumeByteDomainFrom` is new; every other symbol,
+# `mdk_crypto_sha256__sha256ResumeFrom` is new; every other symbol,
 # including `mdk_crypto_sha256__sha256AssumeByteDomain` itself, is unchanged.
 # `mdk_crypto_sha256__sha256FoldKeyBlock` is NOT in this closure — the direct-call
 # `hmacSha256FixedBytes` path this carrier reaches never calls it, only
@@ -795,7 +795,7 @@ closure_grade=$(cksum "$WORK/full-closure.lst" | awk '{print $1 " " $2}')
 # scratch buffer on this route has a literal length, which decides make's
 # negative-length guard, so each caller allocates the MutBytes cell around
 # `mdk_byteblock_make` itself. 101 definitions.
-[ "$closure_grade" = '591166210 2959' ] || fail "emitted transitive closure drifted ($closure_grade)"
+[ "$closure_grade" = '502766612 2949' ] || fail "emitted transitive closure drifted ($closure_grade)"
 # Two of the modules live in stdlib/crypto/, which mangles as `crypto_` rather
 # than `lib_`, and one is stdlib/u32.mdk, so the prefixes are spelled out
 # rather than built from a module name.
@@ -821,7 +821,7 @@ cp "$WORK/signing-full-closure.lst" "$WORK/full-closure.lst"
 write_control_manifest > "$WORK/control.manifest"
 control_grade=$(cksum "$WORK/control.manifest" | awk '{print $1 " " $2}')
 # Same closure change as above (S-hmac-midstate). Measured row-wise: the
-# `mdk_crypto_sha256__buildTail` row is gone, `mdk_crypto_sha256__sha256AssumeByteDomainFrom`
+# `mdk_crypto_sha256__buildTail` row is gone, `mdk_crypto_sha256__sha256ResumeFrom`
 # gains a row identical in shape to the one `mdk_crypto_sha256__sha256AssumeByteDomain`
 # already carried (a straight-line fold, no branch), and every other row is
 # unchanged; no branch anywhere in the closure tests a byte.
@@ -838,7 +838,7 @@ control_grade=$(cksum "$WORK/control.manifest" | awk '{print $1 " " $2}')
 # the grade above, with a trap-branch column added (see
 # write_control_manifest). No row's control-branch column grew. Four fell,
 # because zero-divisor tests they already had now count as traps:
-# processTail 1 -> 0, sha256AssumeByteDomainFrom 1 -> 0, scalarLadder 3 -> 1,
+# processTail 1 -> 0, sha256ResumeFrom 1 -> 0, scalarLadder 3 -> 1,
 # u32 rotateAmount 2 -> 0. The index column fell by one in feSelectGo,
 # scSelectGo and the scalar toBytesGo, each now reading a limb once and
 # binding it. The trap branches are all on counters, lengths, indexes and
@@ -879,7 +879,7 @@ control_grade=$(cksum "$WORK/control.manifest" | awk '{print $1 " " $2}')
 # `buildTailWithTotal` (1 -> 0), `digestWord__rw` (4 -> 0) and `writeLenGo`
 # (1 -> 0) lost their `setInPlace` writes. The call column moved with them:
 # buildTailWithTotal 5 -> 3, digestWord__rw 12 -> 8, writeLenGo 4 -> 3,
-# digestBytes 9 -> 10, processTail 1 -> 2, sha256AssumeByteDomainFrom 4 -> 6,
+# digestBytes 9 -> 10, processTail 1 -> 2, sha256ResumeFrom 4 -> 6,
 # keyPad 3 -> 6, and the guard hmacSha256FixedKey 2 -> 5 (its two unchecked
 # doors and the `toArray` back).
 # Re-derived 2026-09-27 for the signing stack on `Bytes`, row by row
@@ -969,7 +969,7 @@ control_grade=$(cksum "$WORK/control.manifest" | awk '{print $1 " " $2}')
 # constructor's allocation is not a call), `u32.toInt`, `u8.toInt` and the
 # `String` display of a public length-panic message. The `make` column counts
 # `arrayMake`, the extern that an `array.make` call unfolds to.
-[ "$control_grade" = '439263103 4603' ] || fail "emitted control/index/allocation manifest drifted ($control_grade)"
+[ "$control_grade" = '30398276 4593' ] || fail "emitted control/index/allocation manifest drifted ($control_grade)"
 pass 'emitted helper bodies retain the audited branch/index/allocation shape; only fixed public controls remain'
 
 for symbol in \
@@ -980,7 +980,7 @@ for symbol in \
   mdk_lib_secp256k1__rfc6979NonceSchedule \
   mdk_lib_hmac_sha256__hmacSha256FixedKey \
   mdk_crypto_hmac__hmacSha256 \
-  mdk_crypto_sha256__sha256AssumeByteDomainFrom \
+  mdk_crypto_sha256__sha256ResumeFrom \
   mdk_lib_secp256k1__scalarLadder \
   mdk_lib_secp256k1__pointAddComplete \
   mdk_lib_scalar__scInverse \
@@ -998,7 +998,7 @@ pass 'emitted closure contains RFC/HMAC/SHA, both complete point paths, inverse,
 # 32-byte guard, so the leaf pinned for it is the guard,
 # mdk_lib_hmac_sha256__hmacSha256FixedKey, which carries the inlined schedule,
 # and beside it the SHA-256 body that schedule calls,
-# mdk_crypto_sha256__sha256AssumeByteDomainFrom. The schedule is still pinned by
+# mdk_crypto_sha256__sha256ResumeFrom. The schedule is still pinned by
 # source text above and by the IR closure manifests, which read definitions
 # rather than surviving link-time symbols.
 #
@@ -1017,7 +1017,7 @@ for symbol in \
   mdk_lib_secp256k1__signCandidate \
   mdk_lib_secp256k1__rfc6979NonceSchedule \
   mdk_lib_hmac_sha256__hmacSha256FixedKey \
-  mdk_crypto_sha256__sha256AssumeByteDomainFrom \
+  mdk_crypto_sha256__sha256ResumeFrom \
   mdk_lib_secp256k1__scalarLadder \
   mdk_lib_secp256k1__pointAddComplete \
   mdk_lib_secp256k1__pointDoubleComplete \
@@ -1201,7 +1201,7 @@ for symbol in \
   mdk_lib_secp256k1__rfc6979NonceSchedule \
   mdk_lib_hmac_sha256__hmacSha256FixedKey \
   mdk_crypto_hmac__hmacSha256 \
-  mdk_crypto_sha256__sha256AssumeByteDomainFrom \
+  mdk_crypto_sha256__sha256ResumeFrom \
   mdk_lib_secp256k1__scalarLadder \
   mdk_lib_secp256k1__pointAddComplete \
   mdk_lib_secp256k1__pointDoubleComplete \
@@ -1229,7 +1229,7 @@ public_control_grade=$(cksum "$WORK/public-control.manifest" | awk '{print $1 " 
 # `0 0 1 0 0 0 1`, everything else unchanged.
 # Re-derived again for the same `sha256AssumeByteDomain` parameterization as
 # the internal-carrier grades above (S-hmac-midstate): `mdk_crypto_sha256__buildTail`'s
-# row is gone, `mdk_crypto_sha256__sha256AssumeByteDomainFrom` gains a row shaped
+# row is gone, `mdk_crypto_sha256__sha256ResumeFrom` gains a row shaped
 # like `mdk_crypto_sha256__sha256AssumeByteDomain`'s own (straight-line, no branch),
 # 190 -> 191. `mdk_crypto_sha256__sha256FoldKeyBlock` does not appear — this route
 # never reaches `hmacSha256Key`/`hmacSha256WithKey`, only `hmacSha256FixedBytes`.
@@ -1294,7 +1294,7 @@ public_control_grade=$(cksum "$WORK/public-control.manifest" | awk '{print $1 " 
 # branches, extendSchedule 44 -> 40 calls); no public-only row moved.
 # The public union is the internal grade's closure and control rows under the
 # same unfolding rule, with no row beyond the public-only rows above.
-if [ "$public_closure_grade" != '4027385136 3314' ] || [ "$public_control_grade" != '4288419988 5155' ]; then
+if [ "$public_closure_grade" != '2982157665 3304' ] || [ "$public_control_grade" != '2043619077 5145' ]; then
   fail "public union exact grades drifted (closure=$public_closure_grade control=$public_control_grade)"
 fi
 pass "public-root LLVM union excludes ForTest and retains the audited signing/key topology ($(wc -l < "$WORK/full-closure.lst") definitions)"
@@ -1311,7 +1311,7 @@ for symbol in \
   mdk_lib_secp256k1__signCandidate \
   mdk_lib_secp256k1__rfc6979NonceSchedule \
   mdk_lib_hmac_sha256__hmacSha256FixedKey \
-  mdk_crypto_sha256__sha256AssumeByteDomainFrom \
+  mdk_crypto_sha256__sha256ResumeFrom \
   mdk_lib_secp256k1__scalarLadder \
   mdk_lib_secp256k1__pointAddComplete \
   mdk_lib_secp256k1__pointDoubleComplete \

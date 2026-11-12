@@ -1244,9 +1244,8 @@ walkIfaceMethods w loc xs0 = go xs0
 
 walkMethodDefault : W -> Loc -> Option MethodDefault -> Unit
 walkMethodDefault _ _ None = ()
-walkMethodDefault w loc (Some (MethodDefault pats body)) =
-  let frame = mkNamedFrame w (flatMap (patBinders loc) pats)
-  walkExpr w [frame] loc body
+walkMethodDefault w loc (Some (MethodDefault clauses)) =
+  walkClauses w [] loc clauses
 
 walkImplMethods : W -> Loc -> List ImplMethod -> Unit
 walkImplMethods w loc xs0 = go xs0

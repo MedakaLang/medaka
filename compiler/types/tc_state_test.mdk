@@ -14,6 +14,7 @@ import test.{
   expectNotEqual,
   expectTrue,
 }
+import frontend.exhaust.{OracleAcc, oracleAccEmpty, oracleAccExtend}
 import frontend.exhaust_test.{oracleTables}
 import frontend.parser.{parse}
 import support.ordmap.{omKeys}
@@ -49,7 +50,6 @@ import types.tc_state.{
 }
 import types.publish.{TcDiag(..), tcMsg}
 import types.tc_types.{
-  CrossRun,
   ModuleCtx(..),
   Windowed(..),
 }
@@ -315,25 +315,45 @@ oracleSrcFirst = "data A = X Int | Y\nnewtype N = MkN Int\n"
 oracleSrcSecond : String
 oracleSrcSecond = "data B = X | Z { zf : Int }\n"
 
--- The oracle `seedCheckRunOver` builds over [acc] in one drive's cross-run state, beside
--- the one `seedCheckRun` builds from the concatenation.
-overVersusFlat : CrossRun -> List Decl -> Expectation
-overVersusFlat cross acc =
+-- The same number of decls as `oracleSrcSecond`, none of them the same.
+oracleSrcOther : String
+oracleSrcOther = "data C = Q | R { rf : Int }\n"
+
+-- The oracle `seedCheckRunOver` builds over [acc], which covers [ds], beside the one
+-- `seedCheckRun` builds from the concatenation.
+overVersusFlat : OracleAcc -> List Decl -> Expectation
+overVersusFlat acc ds =
   let front = parse oracleSrcFront
   expectEqual
-    (oracleTables (seedCheckRun (front ++ acc)).crsOracle)
-    (oracleTables (seedCheckRunOver cross acc front).crsOracle)
+    (oracleTables (seedCheckRun (front ++ ds)).crsOracle)
+    (oracleTables (seedCheckRunOver acc front).crsOracle)
 
-test "seedCheckRunOver answers as seedCheckRun does as the accumulated decls grow, repeat, shrink and restart" =
-  let cross = (probeGraphCtx ()).crossRun
+test "seedCheckRunOver answers as seedCheckRun does as the accumulator grows, repeats and restarts" =
   let first = parse oracleSrcFirst
   let second = parse oracleSrcSecond
+  let one = oracleAccExtend oracleAccEmpty first
+  let two = oracleAccExtend one second
   expectAll [
-    overVersusFlat cross [],
-    overVersusFlat cross first,
-    overVersusFlat cross first,
-    overVersusFlat cross (first ++ second),
-    overVersusFlat cross first,
-    overVersusFlat cross (first ++ second),
-    overVersusFlat (probeGraphCtx ()).crossRun (first ++ second),
+    overVersusFlat oracleAccEmpty [],
+    overVersusFlat one first,
+    overVersusFlat one first,
+    overVersusFlat two (first ++ second),
+    overVersusFlat one first,
+    overVersusFlat two (first ++ second),
+    overVersusFlat
+      (oracleAccExtend oracleAccEmpty (first ++ second))
+      (first ++ second),
+  ]
+
+test "accumulators over different decls of the same count each answer for their own decls" =
+  let first = parse oracleSrcFirst
+  let second = parse oracleSrcSecond
+  let other = parse oracleSrcOther
+  let one = oracleAccExtend oracleAccEmpty first
+  expectAll [
+    overVersusFlat (oracleAccExtend oracleAccEmpty second) second,
+    overVersusFlat (oracleAccExtend oracleAccEmpty other) other,
+    overVersusFlat (oracleAccExtend one second) (first ++ second),
+    overVersusFlat (oracleAccExtend one other) (first ++ other),
+    overVersusFlat (oracleAccExtend one second) (first ++ second),
   ]

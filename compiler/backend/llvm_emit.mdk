@@ -136,6 +136,7 @@ import ir.core_ir.{
   givenNames,
   isGivenRooted,
   receiverEvidence,
+  entryTag,
   CField(..),
   CBind(..),
   CClause(..),
@@ -270,6 +271,9 @@ import backend.trmc_analysis.{
 import types.private_mangle.{hashName}
 import backend.impl_groups.{ImplClauseGroup(..)}
 import backend.global_plan.{ModuleInit(..), initialisedModules}
+import backend.package_plan.{
+  PackageBinding, PackageBindingKind(..), planPackage, exportRowsFor
+}
 import backend.emit_plan.{
   EmitPlan(..),
   MethodSlot(..),
@@ -1532,10 +1536,6 @@ implEntryPositions (CImplEntry _ _ _ (CImplTagged _ _ _ _ positions _ _)) =
 implEntryPositions (CImplEntry _ _ _ (CImplDefault _ _ _ _ positions _ _)) =
   positions
 
-implEntryTag : CImplEntry -> String
-implEntryTag (CImplEntry _ _ _ (CImplTagged tag _ _ _ _ _ _)) = tag
-implEntryTag (CImplEntry _ _ _ (CImplDefault _ tag _ _ _ _ _)) = tag
-
 identityOf : Emit -> IdentityPlan
 identityOf e = match e.identity
   Ok identity => identity
@@ -2629,19 +2629,37 @@ emitNetExtern : Emit ->
   List CExpr ->
   (String, LTy)
 emitNetExtern e env "processSubmitRaw" args = match emitArgs e env args
-  [a, b, c, d, f, g, h] =>
+  [a, b, c, d, f, g, h, i] =>
     let r = freshReg e
     emit
       e
-      (rtLine e r "i64" "mdk_process_submit" (i64Ops [a, b, c, d, f, g, h]))
+      (rtLine
+        e
+        r
+        "i64"
+        "mdk_process_submit_group"
+        (i64Ops [a, b, c, d, f, g, h, i]))
     (r, LTCon)
-  _ => panic "llvm: processSubmitRaw takes 7 arguments"
+  _ => panic "llvm: processSubmitRaw takes 8 arguments"
 emitNetExtern e env "processStartRaw" args = match emitArgs e env args
-  [a, b, c, d, f, g, h] =>
+  [a, b, c, d, f, g, h, i] =>
     let r = freshReg e
-    emit e (rtLine e r "i64" "mdk_process_start" (i64Ops [a, b, c, d, f, g, h]))
+    emit
+      e
+      (rtLine
+        e
+        r
+        "i64"
+        "mdk_process_start_group"
+        (i64Ops [a, b, c, d, f, g, h, i]))
     (r, LTCon)
-  _ => panic "llvm: processStartRaw takes 7 arguments"
+  _ => panic "llvm: processStartRaw takes 8 arguments"
+emitNetExtern e env "processSignalRaw" args = match emitArgs e env args
+  [a, b] =>
+    let r = freshReg e
+    emit e (rtLine e r "i64" "mdk_process_signal" (i64Ops [a, b]))
+    (r, LTCon)
+  _ => panic "llvm: processSignalRaw takes 2 arguments"
 emitNetExtern e env "processRetryStartRaw" args = match emitArgs e env args
   [a] =>
     let r = freshReg e
@@ -5289,21 +5307,24 @@ siteLiteralLocOf _ = None
 emitTrapCall : Emit -> String -> List String -> String -> Unit
 emitTrapCall e fn args site
   | site == "0" = emit e (rtLine e "" "void" fn (i64Ops args))
-  | otherwise = match siteTrapDecl fn
-    None => gapU e ("unknown located trap: " ++ fn)
-    Some decl =>
-      let _ =
-        if contains fn !e.siteTraps then
-          ()
-        else
-          registerL
-            e
-            (declareSymbol
-              (Foreign (fn ++ "_at"))
-              (runtimePrototype decl)
-              !e.symOrigin)
-          e.siteTraps := fn :: !e.siteTraps
-      emit e (rtLine e "" "void" (fn ++ "_at") (i64Ops (args ++ [site])))
+  | otherwise = emitSiteTrapCall e fn args site
+
+-- The `_at` twin call, whether or not the site is located (site 0 is unlocated).
+emitSiteTrapCall : Emit -> String -> List String -> String -> Unit
+emitSiteTrapCall e fn args site = match siteTrapDecl fn
+  None => gapU e ("unknown located trap: " ++ fn)
+  Some decl =>
+    if contains fn !e.siteTraps then
+      ()
+    else
+      registerL
+        e
+        (declareSymbol
+          (Foreign (fn ++ "_at"))
+          (runtimePrototype decl)
+          !e.symOrigin)
+      e.siteTraps := fn :: !e.siteTraps
+    emit e (rtLine e "" "void" (fn ++ "_at") (i64Ops (args ++ [site])))
 
 -- The `declare` of each `_at` twin the program calls.  They go ahead of the
 -- preamble, so every partition sees them.
@@ -5346,13 +5367,17 @@ siteFileElems i n
 siteFileStrings : Emit -> Int -> List String -> List String
 siteFileStrings _ _ [] = []
 siteFileStrings e i (f :: rest) =
-  let bytes = strBytes f
   let sym = ".sitef.\{intToString i}"
-  let ty = "[\{intToString (lengthS bytes + 1)} x i8]"
+  let (ty, constant) = cStringConstant f
   registerGlobal e False sym ty
-  let line =
-    "@\{sym} = private unnamed_addr constant \{ty} c\"\{escBytes bytes}\\00\""
-  line :: siteFileStrings e (i + 1) rest
+  "@\{sym} = \{constant}" :: siteFileStrings e (i + 1) rest
+
+-- A NUL-terminated byte string's array type and its private constant.
+cStringConstant : String -> (String, String)
+cStringConstant text =
+  let bytes = strBytes text
+  let ty = "[\{intToString (lengthS bytes + 1)} x i8]"
+  (ty, "private unnamed_addr constant \{ty} c\"\{escBytes bytes}\\00\"")
 
 -- A decision tree's miss: the abort its site names, then `unreachable`.
 emitFailTrap : Emit -> FailSite -> Unit
@@ -5361,6 +5386,10 @@ emitFailTrap e (NoArm l) =
   emit e "  unreachable"
 emitFailTrap e (LetRefuted l) =
   emitTrapCall e "mdk_let_refute" [] (siteImm e l)
+  emit e "  unreachable"
+emitFailTrap e (VariantMiss l con) =
+  let (name, _) = emitLit e (LString con)
+  emitSiteTrapCall e "mdk_variant_update_miss" [name] (siteImm e l)
   emit e "  unreachable"
 
 -- G3: a POLYMORPHIC Num operand (declared type-var param) — could be Int OR
@@ -6770,7 +6799,7 @@ emitMethod e env name iface siteArity (route@(RKey tag _ _)) implRoutes methRout
       -- [tag] is the selected instance's canonical key.  For tagToLTy/returns-self
       -- use the matched entry's head tag; the lifted-fn symbol is the entry's stamp, so
       -- it matches emitGroup's name.
-      let headTag = implEntryTag entry
+      let headTag = entryTag entry
       let resTy =
         if methodReturnsSelf e (implEntryIfaceWord entry) name then
           tagToLTy headTag
@@ -8889,7 +8918,7 @@ resolveImplGroup e index group =
       let clauses = map (entry => (implPats entry, entryBody entry)) entries
       ImplGroup
         group.method
-        (implEntryTag ent)
+        (entryTag ent)
         group.key
         (implEntrySymTag ent)
         (implEntryPositions ent)
@@ -14027,16 +14056,17 @@ runStrictEmission : Emit ->
   List CBind ->
   List CImplEntry ->
   Result (List SymbolDefect) String
-runStrictEmission = runStrictEmissionBridges []
+runStrictEmission = runStrictEmissionBridges [] (_ => ())
 
 runStrictEmissionBridges : List VmBridge ->
+  (Emit -> Unit) ->
   Emit ->
   EmitInput ->
   EmitPlan ->
   List CBind ->
   List CImplEntry ->
   Result (List SymbolDefect) String
-runStrictEmissionBridges bridges e input plan groups implEntries =
+runStrictEmissionBridges bridges extra e input plan groups implEntries =
   emitPreamble e
   -- #2074: the user-declared externs' `declare`s.  No user extern ⇒ no lines.
   emitFfiDeclares e
@@ -14054,6 +14084,7 @@ runStrictEmissionBridges bridges e input plan groups implEntries =
   emitFns e (fnBinds groups)
   emitImpls e implEntries
   emitVmBridges e bridges
+  extra e
   emitStaticCellRegistration e
   preludeIdSpaceGuard e
   -- every call has met its symbol, or the module is refused before it is text
@@ -14117,7 +14148,8 @@ emitProgramWithVmBridges : List String ->
   EmitPlan ->
   CProgram ->
   Result String String
-emitProgramWithVmBridges names = emitVmProgram (not (isEmpty names)) names
+emitProgramWithVmBridges names =
+  emitVmProgram (not (isEmpty names)) names (_ => ())
 
 -- Native packages and embedding objects register their immutable cells before
 -- entry. Whole native programs keep their ordinary dead-stripping behavior.
@@ -14126,15 +14158,92 @@ emitProgramForVmInterop : EmitInput ->
   EmitPlan ->
   CProgram ->
   Result String String
-emitProgramForVmInterop = emitVmProgram True []
+emitProgramForVmInterop = emitVmProgram True [] (_ => ())
 
-emitVmProgram : Bool ->
-  List String ->
+-- The native half of a split program: whole-program interop emission plus the
+-- export table of the functions and values the modules `libs` own, and an initialiser that
+-- runs those modules' `mdk.init.<module>` (never `main`).
+export
+emitProgramForVmExports : List String ->
   EmitInput ->
   EmitPlan ->
   CProgram ->
   Result String String
-emitVmProgram registerCells names input plan (cp@(CProgram groups ctorArs ctorTypes implEntries _ facts)) =
+emitProgramForVmExports libs input plan cp = do
+  rows <- if isEmpty libs then
+    Ok []
+  else match planPackage plan cp
+    Ok package => Ok (exportRowsFor libs package)
+    Err defects => Err (joinWith "; " defects)
+  emitVmProgram True [] (e => emitExportTable e libs rows plan) input plan cp
+
+emitExportTable : Emit -> List String -> List PackageBinding -> EmitPlan -> Unit
+emitExportTable e libs rows plan =
+  let rowTy = "{ ptr, ptr, i32, ptr, i64, ptr }"
+  let tableTy = "[\{intToString (lengthS rows)} x \{rowTy}]"
+  let entries = map (emitExportRow e rowTy) rows
+  setScope e scopeProgram
+  registerGlobal e False "mdk_vm_export_table" tableTy
+  emitGlobal
+    e
+    "@mdk_vm_export_table = constant \{tableTy} [\{joinWith ", " entries}]"
+  registerGlobal e False "mdk_vm_export_count" "i64"
+  emitGlobal
+    e
+    "@mdk_vm_export_count = constant i64 \{intToString (lengthS rows)}"
+  let _ = beginDefine e
+  defineHeaderAs
+    e
+    "define"
+    TopLevelDefine
+    "mdk_vm_export_init"
+    (FuncProto CCall "void" [] "")
+  emit e "entry:"
+  each
+    (row =>
+      emit
+        e
+        ("  "
+          ++ directCall
+            e
+            (Generated (LN.llvmName (LN.LModuleInit row.module)))
+            "void"
+            []))
+    (filter (row => elem row.module libs) (initialisedModules plan.globalInit))
+  emit e "  ret void"
+  closeDefine e
+
+-- A function row carries its static closure; a global row the address of the
+-- value's cell, which `mdk_vm_export_init` fills.
+emitExportRow : Emit -> String -> PackageBinding -> String
+emitExportRow e rowTy row =
+  setScopeOfBind e row.coreName
+  let (arity, payload) = match row.kind
+    PackageFunction n =>
+      let (closure, _) = emitEtaClosure e row.coreName
+      (n, "i64 \{closure}, ptr null")
+    PackageGlobal =>
+      let cell = symRef e (LN.llvmName (LN.LUserGlobal row.coreName))
+      (0, "i64 0, ptr @\{cell}")
+  setScope e scopeProgram
+  "\{rowTy} { ptr \{emitCString e row.owner}, ptr \{emitCString e row.coreName}, i32 \{intToString arity}, ptr null, \{payload} }"
+
+emitCString : Emit -> String -> String
+emitCString e text =
+  let sym = generatedName e LN.GenCString ""
+  let (ty, constant) = cStringConstant text
+  registerGlobal e False sym ty
+  emitGlobal e "@\{symRef e sym} = \{constant}"
+  "@" ++ symRef e sym
+
+emitVmProgram : Bool ->
+  List String ->
+  (Emit -> Unit) ->
+  EmitInput ->
+  EmitPlan ->
+  CProgram ->
+  Result String String
+emitVmProgram registerCells names extra input plan (cp@(CProgram groups ctorArs ctorTypes implEntries _ facts)) =
   if input.emitHalf /= emitHalfWhole then
     Err "native VM bridges require whole-program emission"
   else do
@@ -14148,7 +14257,7 @@ emitVmProgram registerCells names input plan (cp@(CProgram groups ctorArs ctorTy
     let _ = noteUnprovidedExterns e found
     mapErr
       debug
-      (runStrictEmissionBridges bridges e input plan groups implEntries)
+      (runStrictEmissionBridges bridges extra e input plan groups implEntries)
 
 -- Record-mode emission is self-contained: callers receive both the rendered LLVM and
 -- the gap events, so no state can leak across emissions in one process.
@@ -14197,10 +14306,9 @@ installDispatchState e dispGroups fnBindsList =
 installDispatchGroups : Emit -> List DispGroup -> List CBind -> Unit
 installDispatchGroups e groups fnBindsList =
   e.gDispBinds := fnBindsList
-  -- #1061: O(log P) member lookup for emitGDispMembers/gDispMembersEtaStable,
-  -- replacing dispFindBind's per-member O(P) linear scan over the whole
-  -- program's function binds. bindNameMap's leftmost-wins insert order
-  -- matches dispFindBind's first-match semantics exactly (emit_support.mdk).
+  -- O(log P) member lookup for emitGDispMembers over the program's function
+  -- binds; bindNameMap's leftmost-wins insert order gives first-match
+  -- semantics (emit_support.mdk).
   e.gDispBindMap := bindNameMap fnBindsList
   e.gDispGroups := groups
 

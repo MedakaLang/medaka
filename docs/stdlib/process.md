@@ -1,10 +1,5 @@
 # process
 
-Submit a bounded native launch without waiting for creation or exec.
-The ticket retains cleanup ownership until checkStart transfers a Process or
-abortStart positively observes terminal cleanup. Queue permits remain held
-during creation and failed cleanup; callers must keep draining pending tickets.
-
 ## `PipeChoice`
 
 ```
@@ -13,11 +8,27 @@ data PipeChoice
   | Null
 ```
 
+## `GroupChoice`
+
+```
+data GroupChoice
+  = SameGroup
+  | OwnGroup
+```
+
+## `ProcessSignal`
+
+```
+data ProcessSignal
+  = Terminate
+  | Kill
+```
+
 ## `SpawnOptions`
 
 ```
 data SpawnOptions
-  = SpawnOptions { argv : List String, cwd : String, env : List (String, String), stdin : PipeChoice, stdout : PipeChoice, stderr : PipeChoice }
+  = SpawnOptions { argv : List String, cwd : String, env : List (String, String), stdin : PipeChoice, stdout : PipeChoice, stderr : PipeChoice, group : GroupChoice }
 ```
 
 ## `ProcessOperation`
@@ -141,6 +152,13 @@ pollExit p
 ```
 closeStdin : Process p -> <Exec p> Result ProcessError Unit
 closeStdin p
+```
+
+## `signal`
+
+```
+signal : Process p -> ProcessSignal -> <Exec p> Result ProcessError Unit
+signal p which
 ```
 
 ## `dispose`

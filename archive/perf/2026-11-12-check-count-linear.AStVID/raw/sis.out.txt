@@ -1,0 +1,24 @@
+############################################################################
+## STAGE_IR_ONLY=[modules] — NARROWED RUN, NOT a grading result.   ##
+## Unnamed shapes did not run; the zero-graded coverage guard is off.     ##
+############################################################################
+tier: merge — grading [match modules]
+tier self-test: the full tier is 8 shapes and contains [match modules]; an unknown tier is rejected.
+── per-stage Ir scaling (Callgrind, inclusive, net of a per-shape floor) ──
+profiler: /root/medaka/.claude/worktrees/agent-a4b161818e130e0f9/test/bin/profile_main
+profiler (multi-module): /root/medaka/.claude/worktrees/agent-a4b161818e130e0f9/test/bin/profile_modules_main
+valgrind-3.24.0
+
+── modules (N=2 floor, 25/50/100 modules, K=8 impls each) ──
+  parse     net 84345808 -> 176176153 -> 359810657
+  parse     ok   r1=2.089 r2=2.042 (threshold 3.0)
+  load      net 85730162 -> 179306071 -> 367119178
+  load      ok   r1=2.092 r2=2.047 (threshold 3.0)
+  desugar   net 8697374 -> 18161390 -> 37090113
+  desugar   ok   r1=2.088 r2=2.042 (threshold 3.0)
+  resolve   net 293855086 -> 613505272 -> 1253205623
+  resolve   ok   r1=2.088 r2=2.043 (threshold 3.0)
+  typecheck net 468179559 -> 1075906015 -> 2605841236
+  typecheck known-slow r1=2.298 r2=2.422 (ceiling 2.45) — ledgered, see the header
+
+NARROWED OK (NOT a gate result): 5 stage-ratio(s) graded (1 ledgered) under STAGE_IR_ONLY=[modules].

@@ -1,0 +1,10 @@
+-- a clause-group default whose first clause has a match-arm guard
+interface Cap a where
+  cap : a -> Int -> Int
+  cap _ 0 = -1
+  cap _ n = match n
+    k if k > 10 => 10
+    k => k
+data T = T
+impl Cap T where
+main = (cap T 0, cap T 50, cap T 3)

@@ -33,7 +33,8 @@ import types.repr.{Mono, Scheme, IfaceRef, VecObl}
 import types.tc_types.{
   GraphCtx(..), CrossRun(..), GraphRun(..), BuiltinClasses, PredicateSlot(..),
   PredicateSlotArgs(..), MethodPredicateSlot(..), CDeclaredPrefix,
-  RecordInfo(..), ModuleBindings(..), InvocationView, PublishedInvocationView
+  RecordInfo(..), ModuleBindings(..), InvocationView, PublishedInvocationView,
+  funSlotRows, funSlotTableOf
 }
 
 -- ── the interface value ─────────────────────────────────────────────────────
@@ -130,7 +131,7 @@ freezeInterface cross run externs core standalone invocation = PreludeInterface 
   piRecordPop = spMap zonkRecord cross.universeRecordPop.value,
   piBuiltinClasses = cross.builtinClassesRef.value,
   piFunPredicateSlots =
-    mapSlots zonkSlot cross.crossModuleFunPredicateSlotsRef.value,
+    mapSlots zonkSlot (funSlotRows cross.crossModuleFunPredicateSlotsRef.value),
   piFunPredicateSlotsQual =
     mapSlots zonkSlot cross.crossModuleFunPredicateSlotsQualRef.value,
   piFunConstraintDeclared = cross.crossModuleFunConstraintDeclaredRef.value,
@@ -196,9 +197,8 @@ thawInterface _ctx pi =
     universeCtorPop = Ref (spMap thawScheme pi.piCtorPop),
     universeRecordPop = Ref (spMap zonkRecord pi.piRecordPop),
     builtinClassesRef = Ref pi.piBuiltinClasses,
-    accOracleRef = Ref None,
     crossModuleFunPredicateSlotsRef =
-      Ref (mapSlots zonkSlot pi.piFunPredicateSlots),
+      Ref (funSlotTableOf (mapSlots zonkSlot pi.piFunPredicateSlots)),
     crossModuleFunPredicateSlotsQualRef =
       Ref (mapSlots zonkSlot pi.piFunPredicateSlotsQual),
     crossModuleFunConstraintDeclaredRef = Ref pi.piFunConstraintDeclared,

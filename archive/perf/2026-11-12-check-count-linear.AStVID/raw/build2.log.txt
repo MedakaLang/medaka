@@ -1,0 +1,21 @@
+load before head: 4.59 5.66 7.02
+head build exit=0
+	User time (seconds): 170.67
+	System time (seconds): 18.24
+	Elapsed (wall clock) time (h:mm:ss or m:ss): 2:09.62
+	Maximum resident set size (kbytes): 3997080
+stage A: link done (thinlto-mod-auto, 970 partitions, 12s).
+stage A: rebuilt medaka_emitter from current source (thinlto-mod-auto, 44s for emit + link).
+stage B: link done (thinlto-mod-auto, 1257 partitions, 15s).
+stage B: built medaka (thinlto-mod-auto, 83s for emit + link).
+load before base: 5.19 5.69 6.87
+base build exit=0
+	User time (seconds): 159.28
+	System time (seconds): 14.23
+	Elapsed (wall clock) time (h:mm:ss or m:ss): 1:59.89
+	Maximum resident set size (kbytes): 4049816
+stage A: link done (thinlto-mod-auto, 970 partitions, 10s).
+stage A: rebuilt medaka_emitter from current source (thinlto-mod-auto, 43s for emit + link).
+stage B: link done (thinlto-mod-auto, 1257 partitions, 14s).
+stage B: built medaka (thinlto-mod-auto, 74s for emit + link).
+ALLDONE

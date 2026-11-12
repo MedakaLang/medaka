@@ -190,8 +190,10 @@ static int references(reader *r, mdk_vm_program *p, const mdk_vm_export_index *e
       if (r->failed) break;
       const mdk_vm_native_export *entry = mdk_vm_exports_find(exports, module, module_size, name, name_size);
       if (!entry) return reject(r, "unresolved native function");
+      if (entry->global) return reject(r, "native export is a global value");
       if (entry->arity != arity) return reject(r, "native export arity mismatch");
-      ref->native = mdk_vm_native_new(p, arity, entry->entry, 0, NULL);
+      ref->native = entry->closure ? entry->closure
+                                   : mdk_vm_native_new(p, arity, entry->entry, 0, NULL);
       if (!ref->native) return reject(r, "native closure allocation failed");
     }
     else if (ref->kind == 2) {
@@ -248,6 +250,15 @@ static int references(reader *r, mdk_vm_program *p, const mdk_vm_export_index *e
       ref->global = global;
       global->name = identity(r, &global->name_size);
       ++p->global_count;
+    } else if (ref->kind == 7 && exports) {
+      uint32_t module_size, name_size;
+      const unsigned char *module = identity(r, &module_size);
+      const unsigned char *name = identity(r, &name_size);
+      if (r->failed) break;
+      const mdk_vm_native_export *entry = mdk_vm_exports_find(exports, module, module_size, name, name_size);
+      if (!entry) return reject(r, "unresolved native global");
+      if (!entry->global) return reject(r, "native export is not a global value");
+      ref->cell = entry->global;
     } else return reject(r, "unsupported reference kind");
   }
   return !r->failed;
@@ -416,7 +427,9 @@ static int operands(const mdk_vm_program *p, uint32_t owner, uint32_t at,
       else if (args[2] >= p->site_count) reason = "source site out of bounds";
       break;
     case MDK_BC_GLOBAL_GET: case MDK_BC_GLOBAL_INIT:
-      if (args[0] >= p->reference_count || p->references[args[0]].kind != 6)
+      if (args[0] >= p->reference_count ||
+          (p->references[args[0]].kind != 6 &&
+           (op == MDK_BC_GLOBAL_INIT || p->references[args[0]].kind != 7)))
         reason = "reference is not a global definition";
       else if (op == MDK_BC_GLOBAL_INIT && owner != p->initializer)
         reason = "global write outside module initializer";
@@ -477,7 +490,7 @@ static int operands(const mdk_vm_program *p, uint32_t owner, uint32_t at,
         } else if (args[1] != arity) reason = "call arity disagrees with target";
       }
       break;
-    case MDK_BC_MATCH_FAIL: case MDK_BC_LET_REFUTED:
+    case MDK_BC_MATCH_FAIL: case MDK_BC_LET_REFUTED: case MDK_BC_VARIANT_MISS:
       if (args[0] >= p->site_count) reason = "source site out of bounds";
       break;
     case MDK_BC_ADD: case MDK_BC_SUB: case MDK_BC_MUL: case MDK_BC_DIV:

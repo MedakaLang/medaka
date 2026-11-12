@@ -1,7 +1,9 @@
 -- Tests for `countBy` and `groupByKey` in `stdlib/map.mdk`.
 
 import map.{countBy, entries, groupByKey}
-import test.{expectEqual}
+import test.{expectEqual, expectNotEqual}
+import map as M
+import hash_map as HM
 
 test "countBy of an empty list is empty" =
   expectEqual [] (entries (countBy (x => x) ([] : List Int)))
@@ -22,3 +24,16 @@ test "groupByKey on a long list stays linear and ordered" =
   expectEqual
     [(0, 10000), (1, 10000)]
     (entries (map length (groupByKey (x => x % 2) xs)))
+
+test "Hashable Map: equal maps built in different orders hash equal" =
+  expectEqual
+    (hash (M.fromList [(1, 10), (2, 20), (3, 30)]))
+    (hash (M.fromList [(3, 30), (1, 10), (2, 20)]))
+
+test "Hashable Map: different values hash differently" =
+  expectNotEqual (hash (M.fromList [(1, 10)])) (hash (M.fromList [(1, 11)]))
+
+test "Hashable Map: a Map is a usable HashMap key" =
+  let k = M.fromList [(1, "a"), (2, "b")]
+  let t = HM.fromList [(k, 7)]
+  expectEqual (Some 7) (HM.get (M.fromList [(2, "b"), (1, "a")]) t)

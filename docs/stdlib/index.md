@@ -345,7 +345,7 @@ HMAC-SHA-256 (RFC 2104) over byte strings.
 
 SHA-256 hashing of a byte string (FIPS 180-4).
 
-- [`sha256AssumeByteDomainFrom`](crypto.sha256.md#sha256assumebytedomainfrom)
+- [`sha256ResumeFrom`](crypto.sha256.md#sha256resumefrom)
 - [`sha256FoldKeyBlock`](crypto.sha256.md#sha256foldkeyblock)
 - [`sha256`](crypto.sha256.md#sha256)
 
@@ -833,9 +833,9 @@ Manipulation of `/`-separated paths as text.
 
 ## [`process`](process.md)
 
-Submit a bounded native launch without waiting for creation or exec.
-
 - [`PipeChoice`](process.md#pipechoice)
+- [`GroupChoice`](process.md#groupchoice)
+- [`ProcessSignal`](process.md#processsignal)
 - [`SpawnOptions`](process.md#spawnoptions)
 - [`ProcessOperation`](process.md#processoperation)
 - [`ProcessError`](process.md#processerror)
@@ -850,6 +850,7 @@ Submit a bounded native launch without waiting for creation or exec.
 - [`abortStart`](process.md#abortstart)
 - [`pollExit`](process.md#pollexit)
 - [`closeStdin`](process.md#closestdin)
+- [`signal`](process.md#signal)
 - [`dispose`](process.md#dispose)
 - [`outputStreamCode`](process.md#outputstreamcode)
 - [`tryRead`](process.md#tryread)
@@ -875,6 +876,8 @@ Submit a bounded native launch without waiting for creation or exec.
 - [`LaunchStop`](process_async.md#launchstop)
 - [`StartResult`](process_async.md#startresult)
 - [`startUntil`](process_async.md#startuntil)
+- [`StopResult`](process_async.md#stopresult)
+- [`terminateUntil`](process_async.md#terminateuntil)
 
 ## [`regex`](regex.md)
 
@@ -1075,6 +1078,7 @@ The host primitives.
 - [`processPollExitRaw`](runtime.md#processpollexitraw)
 - [`processCloseStdinRaw`](runtime.md#processclosestdinraw)
 - [`processDisposeRaw`](runtime.md#processdisposeraw)
+- [`processSignalRaw`](runtime.md#processsignalraw)
 - [`processTryReadRaw`](runtime.md#processtryreadraw)
 - [`processTryWriteRaw`](runtime.md#processtrywriteraw)
 - [`processStreamFdRaw`](runtime.md#processstreamfdraw)
@@ -1236,6 +1240,7 @@ Assertions for a test that runs a program.
 - [`spawnTimeoutSeconds`](test_process.md#spawntimeoutseconds)
 - [`boundedVerb`](test_process.md#boundedverb)
 - [`boundedVerbSeconds`](test_process.md#boundedverbseconds)
+- [`buildWithGc`](test_process.md#buildwithgc)
 - [`scratchDir`](test_process.md#scratchdir)
 - [`withScratchDir`](test_process.md#withscratchdir)
 - [`expectSpawnOk`](test_process.md#expectspawnok)

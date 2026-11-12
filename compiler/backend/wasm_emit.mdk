@@ -257,6 +257,7 @@ import ir.core_ir.{
   CArm(..),
   CGuard(..),
   leadingDictParams,
+  entryTag,
   CTree(..),
   CTBranch(..),
   CHead(..),
@@ -822,11 +823,6 @@ implEntryIfaceWordW : CImplEntry -> String
 implEntryIfaceWordW (CImplEntry _ _ _ (CImplTagged _ _ iface _ _ _ _)) = iface
 implEntryIfaceWordW (CImplEntry _ _ _ (CImplDefault ifaceWord _ _ _ _ _ _)) =
   ifaceWord
-
--- the head tag / canonical key / clause of any per-instance entry
-implEntryTagW : CImplEntry -> String
-implEntryTagW (CImplEntry _ _ _ (CImplTagged t _ _ _ _ _ _)) = t
-implEntryTagW (CImplEntry _ _ _ (CImplDefault _ t _ _ _ _ _)) = t
 
 implEntryKeyW : CImplEntry -> String
 implEntryKeyW (CImplEntry _ _ _ (CImplTagged _ k _ _ _ _ _)) = k
@@ -2683,7 +2679,13 @@ foldMaxDepth [] = 0
 foldMaxDepth (e :: rest) = maxI (maxRefDepth e) (foldMaxDepth rest)
 
 emitRefValInit : Prog -> CBind -> List String
-emitRefValInit prog (CBind name [CClause [] body] _ _) =
+emitRefValInit outer (CBind name [CClause [] body] bindLoc _) =
+  -- Every value shares the one `$__init` body, so the local slots and types
+  -- must stay the encloser's; `progForBinding` would restart them per value.
+  let prog = progWithFnCtx outer { progFnCtx outer |
+    binding = name,
+    origin = bindingOrigin name bindLoc,
+  }
   let instrs = emitRefExpr prog envEmpty 0 body
   indent instrs
     ++ ["    " ++ globalW prog "global.set" ("$" ++ userGlobalW name)]
@@ -4356,7 +4358,7 @@ resolveImplGroupW index group =
           entries
       ImplG
         group.method
-        (implEntryTagW ent)
+        (entryTag ent)
         group.key
         (implGroupArity clauses)
         clauses
@@ -5212,6 +5214,7 @@ wasmNonexhTrap emit site = [
 failSiteW : WasmEmit -> FailSite -> Int
 failSiteW emit (NoArm l) = sitePackedW emit l
 failSiteW emit (LetRefuted l) = sitePackedW emit l
+failSiteW emit (VariantMiss l _) = sitePackedW emit l
 
 -- the trap a decision tree's miss raises: no arm matched, or a `let` pattern
 -- did not match.
@@ -5219,6 +5222,13 @@ wasmFailTrap : WasmEmit -> FailSite -> List String
 wasmFailTrap emit (LetRefuted l) =
   let site = sitePackedW emit l
   siteLocInstrs emit site ++ wasmTrap emit ELetRefute "let pattern match failed"
+wasmFailTrap emit (VariantMiss l con) =
+  let site = sitePackedW emit l
+  siteLocInstrs emit site
+    ++ wasmTrap
+      emit
+      EVariantUpdateMiss
+      ("variant update expects a value built by constructor " ++ con)
 wasmFailTrap emit fs = wasmNonexhTrap emit (failSiteW emit fs)
 
 -- ── B5: coded runtime-trap helpers (RUNTIME-TRAP-UNIFY-DESIGN §3 (5), §7 forks 1-2) ──

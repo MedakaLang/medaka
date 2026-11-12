@@ -1,6 +1,5 @@
-{- | #2481 #2604 #2611 #2964 — the `pds/lib` ⇄ `pds/shell` boundary and the
-   secret-containment properties that share its source, migrated from the
-   retired shell gate of the same name under #3148.
+{- | The `pds/lib` ⇄ `pds/shell` boundary and the secret-containment
+   properties that share its source.
 
    Six source-shape checks, each a fold over a file's lines:
 
@@ -43,21 +42,17 @@
    string nothing in the suite happens to print is invisible to a runtime
    probe and plain to a scan.
 
-   Why these scans are Medaka and not spawned `awk`: the retired script's five
-   checks were three `awk` state machines and a `grep`; the two state
-   machines that matter carry state ACROSS lines (a signature block, a
-   block-comment depth, an open `AccessEvent` record), which is a fold, not
-   a pattern. Ported here they are ordinary functions over `List String`,
-   which is also what lets each mutation control feed one synthetic file
-   instead of copying a directory: the real tree is never written to, where
-   the script had to copy `pds/lib` eight times and prove it had restored
-   nothing.
+   Why these scans are Medaka and not spawned `awk`: the two state machines
+   that matter carry state ACROSS lines (a signature block, a block-comment
+   depth, an open `AccessEvent` record), which is a fold, not a pattern.
+   Written as ordinary functions over `List String`, each mutation control
+   feeds one synthetic file, so the real tree is never written to and no
+   control has to copy a directory and restore it afterwards.
 
-   Recursion is the walk's property, not the scanners'. The script's checks
-   read a directory each and #3140 was four of them stopping at the top
-   level. Here `fs.fixtureFiles` walks, every scanner takes the files it is
-   given, and the nesting control below builds a real nested scratch tree so
-   a walk that stopped descending reds instead of going quiet.
+   Recursion is the walk's property, not the scanners'. `fs.fixtureFiles`
+   walks, every scanner takes the files it is given, and the nesting control
+   below builds a real nested scratch tree so a walk that stopped descending
+   reds instead of going quiet.
 
    Runs under `medaka test --native`: the mutation controls write scratch
    files, and the interpreter binds no subprocess extern. -}
@@ -179,7 +174,7 @@ anySubstring needles s = any (n => contains n s) needles
 -- # Check 1 — no pds/shell import
 
 {- | One violation line per `import shell.` at the start of a line, in the
-   `path:line:text` shape the retired script's `grep -n` produced. -}
+   `path:line:text` shape `grep -n` prints. -}
 shellImportHits : (String, String) -> List String
 shellImportHits (path, content) = shellImportScan path 1 (lines content)
 

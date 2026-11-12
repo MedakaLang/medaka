@@ -32,7 +32,7 @@ boolSeeds : List (String, Value a)
 boolToInt : Bool -> Int
 buildCtorFieldOrders : List Decl -> List (String, List String)
 buildMethodReqCounts : Option DispositionTable -> List Decl -> List ((String, String), Int)
-buildModInfos : ProgramFacts -> EnvFrame (Value a) -> EnvFrame (Value a) -> ModExports (Value a) -> List SiblingPair -> List (String, ModExports (Value a)) -> List (String, ModExports (Value a)) -> List (String, List Decl) -> List (ModInfo (Value a))
+buildModInfos : ProgramFacts -> EnvFrame (Value a) -> List (String, Ref (Value a)) -> EnvFrame (Value a) -> ModExports (Value a) -> List SiblingPair -> List (String, ModExports (Value a)) -> List (String, ModExports (Value a)) -> List (String, List Decl) -> List (ModInfo (Value a))
 buildRootModuleStateWith : ProgramFacts -> List (String, Value a) -> List Decl -> List (String, List Decl) -> <a> (List (ModInfo (Value a)), List (String, Ref (Value a)))
 buildStampExterns : Unit -> List (String, Value a)
 bytesBEGo : Array Int -> Int -> U64 -> U64
@@ -87,7 +87,6 @@ currentEvalLoc : Ref Loc
 declImplEntries : Option DispositionTable -> EvalEnv (Value a) -> List ((String, String, String), List Int) -> Decl -> List (String, (Int, Value a))
 defaultNamesOf : IfaceMethod -> List String
 dictOfRoute : EvalEnv (Value a) -> Route -> <a> Value a
-displayCtorName : String -> String
 doSetRef : Ref (Value a) -> Value a -> <a> Value a
 dropShadowed : List String -> List Decl -> List Decl
 dropShadowedExp : List String -> List Decl -> List Decl
@@ -268,6 +267,7 @@ modImplEntries : ProgramFacts -> List ((String, String, String), List Int) -> Mo
 moduleCoreExports : ModExports (Value a) -> List (String, Ref (Value a)) -> List Decl -> ModExports (Value a)
 moduleExports : ExportView -> ModExports (Value a) -> List (String, ModExports (Value a)) -> EnvFrame (Value a) -> EnvFrame (Value a) -> List (String, Ref (Value a)) -> List Decl -> ModExports (Value a)
 moduleFileOf : String -> String
+moduleGlobalFrames : List (String, Ref (Value a)) -> EnvFrame (Value a) -> List Decl -> List (EnvFrame (Value a))
 moduleMethodNames : List Decl -> List String
 moduleMethodNamesOf : Decl -> List String
 modulePathMap : Ref (List (String, String))
@@ -527,7 +527,6 @@ stampDefiningFile : EvalEnv (Value a) -> <a> Unit
 startsWithAt : String -> Bool
 statTuple : (Int, Bool, Bool, Float) -> Value a
 stripBody : Value a -> Value a -> <a> Value a
-stripModPrefix : String -> String
 stripResolved : Value a -> <a> Value a
 subClampZero : Int -> Int -> Int
 takeN : Int -> List a -> List a
@@ -549,7 +548,6 @@ undecidableCand : String -> Value a -> Bool
 uninitialisedRead : String -> <a> Value a
 unitResultToValue : Result String Unit -> Value a
 updateEvalLoc : Loc -> Unit
-upperInitialName : String -> Bool
 useImports : ModExports (Value a) -> List (String, ModExports (Value a)) -> Decl -> List (String, Ref (Value a))
 useModuleId : UsePath -> String
 vIntArray : Array Int -> Value a
@@ -560,6 +558,8 @@ valueEq : Value a -> Value a -> Bool
 valueListEq : List (Value a) -> List (Value a) -> Bool
 valueTag : Value a -> Int
 variantFieldOrder : Variant -> List (String, List String)
+variantReceiver : Loc -> String -> Value a -> Value a
+variantUpdateMiss : Loc -> String -> a
 withCallFile : EvalEnv (Value a) -> (Unit -> <a> Value a) -> <a> Value a
 withSubjectFull : List SiblingPair -> String -> ModExports (Value a) -> List (String, ModExports (Value a)) -> List (String, ModExports (Value a))
 zipFieldOrder : List String -> List (Value a) -> List (String, Value a)

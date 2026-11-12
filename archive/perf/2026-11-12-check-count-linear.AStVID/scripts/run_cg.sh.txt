@@ -1,0 +1,8 @@
+#!/bin/sh
+# usage: run_cg.sh <tag> <file>   (run from tree root; one callgrind at a time)
+W=/root/medaka/.claude/worktrees/agent-a98f0252c0bf919b9
+cd $W
+export GC_MARKERS=1 GC_INITIAL_HEAP_SIZE=2147483648 MEDAKA_STRICT=1 MEDAKA_CODEGEN_JOBS=4
+nice $W/medaka check $2 >/dev/null 2>&1
+nice valgrind --tool=callgrind --callgrind-out-file=/var/tmp/medaka-sprints/check-cost-follows-the-module/survey/cg.$1.out $W/medaka check $2 > /var/tmp/medaka-sprints/check-cost-follows-the-module/survey/cg.$1.stdout 2> /var/tmp/medaka-sprints/check-cost-follows-the-module/survey/cg.$1.err
+echo done $1 $?

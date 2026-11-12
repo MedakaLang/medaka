@@ -74,6 +74,7 @@ implRequiresRoot : ModuleCtx -> String -> Int -> List (String, Mono) -> List Req
 implRowMatchesSuper : TabKey -> String -> List Ty -> ImplRow -> Bool
 implSlotKinds : ClassEnv -> Int -> TyConOrigin -> String -> Int -> List Ty -> List (Option Kind, Ty)
 inferDefaultBodies : TcEnv -> List Decl -> Unit
+inferDefaultClauses : TcEnv -> IfaceRef -> (List String, Ty, List (String, List Kind)) -> String -> List FunClause -> Unit
 inferDefaultMethod : TcEnv -> IfaceRef -> List (String, List Kind) -> List String -> IfaceMethod -> Unit
 inferDefaultMethods : TcEnv -> IfaceRef -> List (String, List Kind) -> List String -> List IfaceMethod -> Unit
 inferImplBodies : TcEnv -> List String -> ClassEnv -> Int -> List (Option Loc, Decl) -> Unit

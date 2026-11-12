@@ -82,6 +82,7 @@ siteTrapDecls = [
   noReturn "mdk_div_zero_at" ["i64"],
   noReturn "mdk_nonexhaustive_match_at" ["i64"],
   noReturn "mdk_let_refute_at" ["i64"],
+  noReturn "mdk_variant_update_miss_at" ["i64", "i64"],
 ]
 
 export
@@ -296,12 +297,13 @@ runtimeDecls = [
   fn "i64" "mdk_build_fingerprint" ["i64"],
   fn "i64" "mdk_build_commit" ["i64"],
   fn "i64" "mdk_build_date" ["i64"],
-  fn "i64" "mdk_process_submit" [
-    "i64", "i64", "i64", "i64", "i64", "i64", "i64"
+  fn "i64" "mdk_process_submit_group" [
+    "i64", "i64", "i64", "i64", "i64", "i64", "i64", "i64"
   ],
-  fn "i64" "mdk_process_start" [
-    "i64", "i64", "i64", "i64", "i64", "i64", "i64"
+  fn "i64" "mdk_process_start_group" [
+    "i64", "i64", "i64", "i64", "i64", "i64", "i64", "i64"
   ],
+  fn "i64" "mdk_process_signal" ["i64", "i64"],
   fn "i64" "mdk_process_retry_start" ["i64"],
   fn "i64" "mdk_process_check_start" ["i64"],
   fn "i64" "mdk_process_abort_start" ["i64"],

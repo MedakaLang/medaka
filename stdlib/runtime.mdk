@@ -1124,11 +1124,13 @@ extern processSubmitRaw : (program : String) ->
   Int ->
   Int ->
   Int ->
+  Int ->
   <Exec program> Result (Int, Int, String) (LaunchTicket program)
 extern processStartRaw : (program : String) ->
   List String ->
   String ->
   List (String, String) ->
+  Int ->
   Int ->
   Int ->
   Int ->
@@ -1145,6 +1147,9 @@ extern processCloseStdinRaw : Process p ->
   <Exec p> Result (Int, Int, String) Unit
 extern processDisposeRaw : Process p -> <Exec p> Result (Int, Int, String) Unit
 
+extern processSignalRaw : Process p ->
+  Int ->
+  <Exec p> Result (Int, Int, String) Unit
 extern processTryReadRaw : Process p ->
   Int ->
   Int ->
