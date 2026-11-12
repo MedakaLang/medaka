@@ -260,6 +260,7 @@ import backend.trmc_analysis.{
   DispGroup(..),
   dispRootOf,
   dispMembersOf,
+  dispEntriesOf,
   dispGroupOf,
   dispSpineParts,
   dropFirstN,
@@ -11143,20 +11144,21 @@ emitFns e ((b@(CBind name _ site _)) :: rest) =
 
 -- (b′) routing first (mirrors wasm's emitRefFnBind precedence: a multi-member
 -- group claims its members ahead of Stage-1 TRMC; the shared detection's v5 keeps
--- Stage-1-claimable SINGLETONS out of groups).  A group MEMBER emits nothing
--- standalone — its body lives as basic blocks inside the root's group define
--- (v3/v4 prove nothing outside the group references it); the ROOT emits the whole
--- group define at its own bind position (deterministic emission order).
+-- Stage-1-claimable SINGLETONS out of groups).  A group MEMBER's body lives as
+-- basic blocks inside the root's group define; the ROOT emits the whole group
+-- define at its own bind position (deterministic emission order), and an ENTRY
+-- member (one referenced outside the group) emits a copy of it entered at itself.
+-- Any other member emits nothing standalone (v3 proves nothing references it).
 emitFn : Emit -> CBind -> Unit
 emitFn e (CBind name [CClause pats body] site _) =
   match dispGroupOf !e.gDispGroups name
-    Some grp => if dispRootOf grp == name then emitGDispGroup e grp
+    Some grp => emitGDispFor e grp name
     None => match omLookup name !e.rawWorkers
       Some w => emitRawWorkerFn e name pats (siteFtBody e site body) w
       None => emitFnSingle e name pats (siteFtBody e site body) site
 
 emitFn e (CBind name (c :: rest) site _) = match dispGroupOf !e.gDispGroups name
-  Some grp => if dispRootOf grp == name then emitGDispGroup e grp
+  Some grp => emitGDispFor e grp name
   None =>
     let clauses = clausePairs (c :: rest)
     if trmcTryFn e name clauses False site then
@@ -11671,9 +11673,9 @@ emitTrmcBase e env ex destSlot exitL =
 -- token spine, the offside-rule layout family), whose spine conses bottom in
 -- saturated member calls.  The WasmGC emit keeps members as separate funcs and
 -- loops via `return_call` + per-group dest GLOBALS; LLVM has no `return_call`
--- and `musttail` demands caller/callee prototype equality — but the detection's
--- v4 check PROVES no bind or impl outside the group references a non-root
--- member, so the whole group INLINES into the root's single define:
+-- and `musttail` demands caller/callee prototype equality — so the whole group
+-- INLINES into the root's single define (and into one more define per entry
+-- member, the detection's v4, entered at that member's block):
 --   • one labeled entry block per member (`gdisp_<member>:`), its body emitted
 --     by the ORDINARY clause machinery (direct tail descent / emitClauseTree)
 --     under a live `e.gDispCtx`, leaves redirected;
@@ -11687,9 +11689,9 @@ emitTrmcBase e env ex destSlot exitL =
 --   • a spine-cons leaf links its 1..N Cons cells into *dest in source order
 --     and advances dest through each tail slot before branching to the bottom
 --     callee; a base leaf stores its value into *dest and exits (emitTrmcBase).
--- Members emit NO standalone define; the root's public `@mdk_<root>` IS the
--- group define, so external callers and fn-as-value eta closures over the root
--- are untouched.
+-- A non-entry member emits NO standalone define; the root's public `@mdk_<root>`
+-- and each entry's `@mdk_<entry>` ARE group defines, so external callers and
+-- fn-as-value eta closures over them are untouched.
 
 -- the member's basic-block label inside the group define (member names are
 -- unique within a group; LLVM labels are function-scoped, so two groups may
@@ -11697,30 +11699,40 @@ emitTrmcBase e env ex destSlot exitL =
 gDispLabel : String -> String
 gDispLabel m = "gdisp_" ++ m
 
--- emit the whole group define, rooted at `@mdk_<root>` with the root's real
--- params.  U = max member arity shared slots; slots 0..rootArity seed from
--- %argK, the rest from 0 (never read before a store — zeroed only so no undef
--- load exists).
-emitGDispGroup : Emit -> DispGroup -> Unit
-emitGDispGroup e grp =
+-- the group define a member's bind position emits: the whole group for the root
+-- (with the census markers), the group entered at the member for an entry, and
+-- nothing for any other member.
+emitGDispFor : Emit -> DispGroup -> String -> Unit
+emitGDispFor e grp name =
+  if dispRootOf grp == name then
+    tmcGroupMarkers e name (dispMembersOf grp)
+    emitGDispGroup e grp name
+  else if contains name (dispEntriesOf grp) then
+    emitGDispGroup e grp name
+
+-- emit the whole group define as `@mdk_<entry>` with the entry member's real
+-- params, starting at that member's block.  U = max member arity shared slots;
+-- slots 0..entryArity seed from %argK, the rest from 0 (never read before a
+-- store — zeroed only so no undef load exists).
+emitGDispGroup : Emit -> DispGroup -> String -> Unit
+emitGDispGroup e grp entry =
   let root = dispRootOf grp
   let members = dispMembersOf grp
-  let rootArity = gDispFnArity e root
+  let entryArity = gDispFnArity e entry
   let u = gDispMaxArity e members 0
-  tmcGroupMarkers e root members
   emitTrmcHeader
     e
-    (LN.llvmName (LN.LUserFunction root))
-    rootArity
-    (fnAttrs e root)
-  let uslots = gDispEmitSlots e u rootArity 0
+    (LN.llvmName (LN.LUserFunction entry))
+    entryArity
+    (fnAttrs e entry)
+  let uslots = gDispEmitSlots e u entryArity 0
   let hole = freshReg e
   emit e ("  " ++ hole ++ " = alloca i64")
   let destSlot = freshReg e
   emit e ("  " ++ destSlot ++ " = alloca ptr")
   emit e "  store ptr \{hole}, ptr \{destSlot}"
   let exitL = "gdispexit" ++ intToString (freshLocal e)
-  emit e ("  br label %" ++ gDispLabel root)
+  emit e ("  br label %" ++ gDispLabel entry)
   let saved = !e.gDispCtx
   e.gDispCtx := GDispOn root members uslots destSlot exitL
   emitGDispMembers e members
@@ -11733,18 +11745,18 @@ emitGDispGroup e grp =
   emit e ""
 
 -- one shared `alloca i64` slot per uniform param position, seeded from the
--- root's %argK (< rootArity) or 0.
+-- entry's %argK (< entryArity) or 0.
 gDispEmitSlots : Emit -> Int -> Int -> Int -> List String
 -- Bound: list built in tail position modulo cons: a where-local go loses the constant-stack loop until the lambda-lift pass (#4878); convert then.
 -- lint-disable-next-line rule-threaded-invariant
-gDispEmitSlots e u rootArity i
+gDispEmitSlots e u entryArity i
   | i >= u = []
   | otherwise =
     let slot = freshReg e
     emit e ("  " ++ slot ++ " = alloca i64")
-    let seed = if i < rootArity then "%arg" ++ intToString i else "0"
+    let seed = if i < entryArity then "%arg" ++ intToString i else "0"
     emit e "  store i64 \{seed}, ptr \{slot}"
-    slot :: gDispEmitSlots e u rootArity (i + 1)
+    slot :: gDispEmitSlots e u entryArity (i + 1)
 
 gDispMaxArity : Emit -> List String -> Int -> Int
 gDispMaxArity _ [] acc = acc
@@ -14293,9 +14305,8 @@ buildEmitState cfg input groups ctorArs ctorTypes implEntries facts =
   e.implGroups := map (resolveImplGroup e ordinalEntries) cfg.implGroups
   e.implGroupAt := omFromPairs (numberGroups 0 !e.implGroups) omEmpty
   -- a group member must never be ADVERTISED as having a float `__fw` worker (the
-  -- group path emits no standalone defines, so a float-context caller would call
-  -- a nonexistent symbol; v3/v4 make external float callers impossible anyway —
-  -- belt and braces).
+  -- group path emits no `__fw` define, so a float-context caller would call a
+  -- nonexistent symbol).
   installDispatchState e cfg.dispGroups (fnBinds groups)
   e.floatClosureFns := collectFloatClosureFns e (fnBinds groups)
   e.rawWorkers := collectRawWorkers e (fnBinds groups)

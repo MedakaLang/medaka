@@ -330,6 +330,7 @@ import backend.trmc_analysis.{
   DispGroup(..),
   dispRootOf,
   dispMembersOf,
+  dispEntriesOf,
   dispGroupOf,
   dispSpineParts,
   dispIsSatRootCall,
@@ -413,12 +414,13 @@ data WTrmcCtx =
   | WTrmcOn SelfRef Int (List String) (List (String, Int)) Bool String String
 
 -- the active dispatch-group context during a group member's body emit.  `WDispOn root
--- loopLbl rootArity members` ⇒ redirect SPINE cons leaves (a peeled cons chain
+-- loopLbl rootArity members entries` ⇒ redirect SPINE cons leaves (a peeled cons chain
 -- bottoming in a saturated call to a group member) to the dest-passing emit +
--- `return_call` (the root's inner loop for the root, the member fn itself otherwise),
--- and base leaves to the dest-close.  WDispOff ⇒ ordinary emit.  Owned by a fresh
--- WasmEmit (peer of WTrmcCtx) so one emission's group authority cannot reach another.
-data WDispCtx = WDispOff | WDispOn String String Int (List String)
+-- `return_call` (the inner function of the root or an entry, the member fn itself
+-- otherwise), and base leaves to the dest-close.  WDispOff ⇒ ordinary emit.  Owned by
+-- a fresh WasmEmit (peer of WTrmcCtx) so one emission's group authority cannot reach
+-- another.
+data WDispCtx = WDispOff | WDispOn String String Int (List String) (List String)
 
 -- a hoisted immutable global: its name, its reference type and its constant
 -- initializer
@@ -2916,8 +2918,8 @@ emitRefFnBind outer (CBind name clauses bindLoc _) =
   else match dispGroupOf (progEmit prog).wDispGroups.value name
     Some grp =>
       let gd =
-        if wDispIsRoot grp name then
-          emitWDispRoot prog grp arity clauses
+        if wDispIsRoot grp name || contains name (dispEntriesOf grp) then
+          emitWDispWrapped prog grp name arity clauses
         else
           emitWDispMemberFn prog grp name name arity clauses
       gd
@@ -7205,36 +7207,36 @@ emitRefTail prog env arity e = match (progFnCtx prog).trmc
     else
       emitWasmTrmcLeaf prog env self sarity pslots ctorSet loopLbl exitLbl e
   WTrmcOff => match (progFnCtx prog).disp
-    WDispOn root loopLbl rootArity members =>
+    WDispOn root loopLbl rootArity members entries =>
       -- Stage-2/3 (b′) active: descend the structural tail wrappers with the dispatch
       -- context LIVE; redirect SPINE cons leaves + base leaves to the dest globals.
       if isWTrmcWrapper e then
         emitRefTailWrap prog env arity e
       else
-        emitWDispLeaf prog env root loopLbl rootArity members e
+        emitWDispLeaf prog env root loopLbl rootArity members entries e
     WDispOff => emitRefTailWrap prog env arity e
 
 -- a (b′) tail leaf: a peeled spine cons `<h1> :: … :: <member> <sat>` → dest-link each
--- cell + return_call the target (the root's inner loop for the root, the member fn
--- itself otherwise — only the root carries a reset wrapper); a saturated tail-call to
--- a group member → ordinary return_call (the dest threads through untouched); any
--- other leaf (base, e.g. `[]`) → close the dest + return $g_tmc_head.
+-- cell + return_call the edge target (wDispEdgeTarget); a saturated tail-call to a
+-- group member → return_call its edge target (the dest threads through untouched);
+-- any other leaf (base, e.g. `[]`) → close the dest + return $g_tmc_head.
 emitWDispLeaf : Prog ->
   Env ->
   String ->
   String ->
   Int ->
   List String ->
+  List String ->
   CExpr ->
   List String
-emitWDispLeaf prog env root loopLbl _rootArity members (e@(CBinPrim "::" _ _ _ _)) =
+emitWDispLeaf prog env root loopLbl _rootArity members entries (e@(CBinPrim "::" _ _ _ _)) =
   match wDispSpineParts prog (f => contains f members) e
     Some (heads, f, args) =>
       emitWDispSpineCons
         prog
         env
         root
-        (if f == root then loopLbl else userFnW f)
+        (wDispEdgeTarget root loopLbl entries f)
         heads
         args
     None =>
@@ -7242,7 +7244,7 @@ emitWDispLeaf prog env root loopLbl _rootArity members (e@(CBinPrim "::" _ _ _ _
       -- can be a cons onto a non-spine value): group validation guaranteed it is
       -- member-free, so it is a BASE value — close the dest + return the head global.
       emitWDispBase prog env root e
-emitWDispLeaf prog env root loopLbl rootArity members other =
+emitWDispLeaf prog env root loopLbl rootArity members entries other =
   if wDispIsSatRootCall prog root rootArity other then match flattenApp other []
     -- a bare saturated tail-call to root: emit the args + return_call the inner loop
     -- (skip the reset wrapper, which would re-zero the in-flight dest).
@@ -7256,24 +7258,43 @@ emitWDispLeaf prog env root loopLbl rootArity members other =
       if isFtSentinel f0 then
         ftSentinelInstrs f0
       else
-        emitWDispTailOrBase prog env root members f other
+        emitWDispTailOrBase prog env root members entries f args other
     _ => emitWDispBase prog env root other
 
+-- the function a group-internal edge to member [f] calls: the inner function of the
+-- root or of an entry (never its reset wrapper, which would restart the in-flight
+-- destination), else the member fn itself.
+wDispEdgeTarget : String -> String -> List String -> String -> String
+wDispEdgeTarget root loopLbl entries f =
+  if f == root then
+    loopLbl
+  else if contains f entries then
+    wDispLoopName f
+  else
+    userFnW f
+
 -- a non-cons, non-root-bare leaf: an EXACT tail-call to another group member →
--- ordinary return_call (dest untouched; the member's own redirected leaves will close
--- it); anything else → a base value — dest-close.  (An unsaturated or non-member call
--- here cannot thread the dest, so it must terminate the spine as a value.)
+-- return_call (dest untouched; the member's own redirected leaves will close it), past
+-- an entry's reset wrapper; anything else → a base value — dest-close.  (An
+-- unsaturated or non-member call here cannot thread the dest, so it must terminate the
+-- spine as a value.)
 emitWDispTailOrBase : Prog ->
   Env ->
   String ->
   List String ->
+  List String ->
   String ->
+  List CExpr ->
   CExpr ->
   List String
-emitWDispTailOrBase prog env root members f e = match appParts e
+emitWDispTailOrBase prog env root members entries f args e = match appParts e
   (_, _, mode) =>
     if contains f members && isExactCall mode then
-      emitAppTail prog env 0 e
+      if contains f entries then
+        flatMap (a => emitRefExpr prog env 0 a) args
+          ++ [callFnW prog CallTailW (wDispLoopName f) (listLen args)]
+      else
+        emitAppTail prog env 0 e
     else
       emitWDispBase prog env root e
 
@@ -7901,11 +7922,13 @@ emitWasmTrmcCore prog funcSym self lblRoot arity clauses ctorSet =
 -- and they never touch the dest globals, which thread through transparently).
 --
 -- This needs NO param-slot recompute loop (unlike Stage-1): the engine's `return_call`
--- IS the loop.  Soundness rests on the root wrapper being the group's only external
--- entry (dispValidate v4): every entry, including a re-entry from inside an in-flight
--- spine, passes through the wrapper, which saves the dest globals, runs its own spine
--- from zeroed ones, and restores them before returning, so the outer spine resumes
--- linking where it left off.
+-- IS the loop.  Soundness rests on every external entry passing through a reset
+-- wrapper: the root's, or one an entry member (dispValidate v4) gets the same way, its
+-- body emitted as `<entry>__disploop` and every group-internal edge to it calling that
+-- inner function.  Every entry, including a re-entry from inside an in-flight spine,
+-- passes through a wrapper, which saves the dest globals, runs its own spine from
+-- zeroed ones, and restores them before returning, so the outer spine resumes linking
+-- where it left off.
 
 -- (`WDispCtx` rides in the `FnCtx` of the `Prog` a body is emitted with, and
 -- `WasmEmit.wDispGroups` carries the detected groups; both live above.)
@@ -7973,7 +7996,7 @@ wDispIsSatRootCall prog root arity e =
 -- ── group-member emit ────────────────────────────────────────────────────────
 -- (group lookup/accessors are the shared dispGroupOf/dispRootOf/dispMembersOf.)
 wDispIsRoot : DispGroup -> String -> Bool
-wDispIsRoot (DispGroup root _) name = root == name
+wDispIsRoot grp name = dispRootOf grp == name
 
 -- census marker (TMC-parity gate): one deterministic `;; tmc: <fn> <mode>`
 -- comment per TMC decision; test/tmc_census.sh + diff_compiler_tmc_parity.sh
@@ -7991,33 +8014,42 @@ wTmcMarker sym mode =
       sym
   "  ;; tmc: \{name} \{mode}"
 
--- emit a group ROOT: the reset wrapper `$root` (save and zero the dest globals, call the
--- inner loop, restore them) + the inner `$root__disploop` (the real body, leaves redirected).
-emitWDispRoot : Prog -> DispGroup -> Int -> List CClause -> List String
-emitWDispRoot prog grp arity clauses =
-  let name = dispRootOf grp
+-- emit a group ROOT or ENTRY member `name`: the reset wrapper `$name` (save and zero
+-- the group's dest globals, call the inner loop, restore them) + the inner
+-- `$name__disploop` (the real body, leaves redirected).
+emitWDispWrapped : Prog ->
+  DispGroup ->
+  String ->
+  Int ->
+  List CClause ->
+  List String
+emitWDispWrapped prog grp name arity clauses =
+  let root = dispRootOf grp
   let params = synthWParams arity
   let loopName = wDispLoopName name
   defineFnW prog (userFnW name) (FuncParams arity)
-  let resetWrapper = wDispResetWrapper prog name loopName params arity
+  let resetWrapper = wDispResetWrapper prog root name loopName params arity
   let inner = emitWDispMemberFn prog grp loopName name arity clauses
-  wTmcMarker name "group-root" :: resetWrapper ++ inner
+  let mode = if name == root then "group-root" else "group:" ++ root
+  wTmcMarker name mode :: resetWrapper ++ inner
 
--- the reset wrapper: (func $root (param …) (result (ref eq))
+-- the reset wrapper of the root or an entry `name`, over the ROOT's dest globals:
+-- (func $name (param …) (result (ref eq))
 --   save $g_tmc_head / $g_tmc_dest / $g_tmc_first into locals
 --   i32.const 1  global.set $g_tmc_first
 --   ref.null eq  global.set $g_tmc_head
 --   ref.null eq  global.set $g_tmc_dest
---   local.get $a0 … call $root__disploop
+--   local.get $a0 … call $name__disploop
 --   restore the saved triple, return the result)
 -- A plain `call`, not `return_call`: the restore must run after the spine closes.
 wDispResetWrapper : Prog ->
   String ->
   String ->
+  String ->
   List WParam ->
   Int ->
   List String
-wDispResetWrapper prog name loopName params arity =
+wDispResetWrapper prog root name loopName params arity =
   let sig =
     "  (func $\{userFnW name}\{joinWith "" (map wParamDecl params)} (result (ref eq))"
   let locals = [
@@ -8029,20 +8061,20 @@ wDispResetWrapper prog name loopName params arity =
   let get = g => globalW prog "global.get" g
   let set = g => globalW prog "global.set" g
   let save = [
-    get (wDispHeadL name),
+    get (wDispHeadL root),
     "local.set \{syntheticLocalName WN.WDispSavedHead 0}",
-    get (wDispDestL name),
+    get (wDispDestL root),
     "local.set \{syntheticLocalName WN.WDispSavedDest 0}",
-    get (wDispFirstL name),
+    get (wDispFirstL root),
     "local.set \{syntheticLocalName WN.WDispSavedFirst 0}",
   ]
   let reset = [
     "i32.const 1",
-    set (wDispFirstL name),
+    set (wDispFirstL root),
     "ref.null eq",
-    set (wDispHeadL name),
+    set (wDispHeadL root),
     "ref.null eq",
-    set (wDispDestL name),
+    set (wDispDestL root),
   ]
   let forward =
     flatMap (p => ["local.get $" ++ wParamId p]) params
@@ -8052,11 +8084,11 @@ wDispResetWrapper prog name loopName params arity =
       ]
   let restore = [
     "local.get \{syntheticLocalName WN.WDispSavedHead 0}",
-    set (wDispHeadL name),
+    set (wDispHeadL root),
     "local.get \{syntheticLocalName WN.WDispSavedDest 0}",
-    set (wDispDestL name),
+    set (wDispDestL root),
     "local.get \{syntheticLocalName WN.WDispSavedFirst 0}",
-    set (wDispFirstL name),
+    set (wDispFirstL root),
     "local.get \{syntheticLocalName WN.WDispResult 0}",
   ]
   [sig] ++ indent (locals ++ save ++ reset ++ forward ++ restore) ++ ["  )"]
@@ -8083,7 +8115,9 @@ emitWDispMemberFn prog grp emitName origName arity clauses =
   let rootArity = fnParamCountW prog root
   let w7Outer = w7ScopeOpen (progEmit prog)
   let dprog =
-    progWithDisp (WDispOn root loopName rootArity (dispMembersOf grp)) prog
+    progWithDisp
+      (WDispOn root loopName rootArity (dispMembersOf grp) (dispEntriesOf grp))
+      prog
   let bodyLines = emitClausesRef dprog origName params arity clauses
   let allLocals = clauseLocals clauses
   let extraLocals =
@@ -8093,8 +8127,8 @@ emitWDispMemberFn prog grp emitName origName arity clauses =
   defineFnW prog physicalName (FuncParams arity)
   let sig =
     "  (func $\{physicalName}\{joinWith "" (map wParamDecl params)} (result (ref eq))"
-  -- census marker for a NON-root member (the root's marker is emitted by
-  -- emitWDispRoot; the inner __disploop is the root's own body, not a member).
+  -- census marker for an unwrapped member (a root's or entry's marker is emitted by
+  -- emitWDispWrapped; its inner __disploop is its own body, not another member).
   let marker =
     if emitName == origName then
       [wTmcMarker origName ("group:" ++ root)]
