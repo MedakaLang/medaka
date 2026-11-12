@@ -5216,6 +5216,7 @@ wasmNonexhTrap emit site = [
 failSiteW : WasmEmit -> FailSite -> Int
 failSiteW emit (NoArm l) = sitePackedW emit l
 failSiteW emit (LetRefuted l) = sitePackedW emit l
+failSiteW emit (VariantMiss l _) = sitePackedW emit l
 
 -- the trap a decision tree's miss raises: no arm matched, or a `let` pattern
 -- did not match.
@@ -5223,6 +5224,13 @@ wasmFailTrap : WasmEmit -> FailSite -> List String
 wasmFailTrap emit (LetRefuted l) =
   let site = sitePackedW emit l
   siteLocInstrs emit site ++ wasmTrap emit ELetRefute "let pattern match failed"
+wasmFailTrap emit (VariantMiss l con) =
+  let site = sitePackedW emit l
+  siteLocInstrs emit site
+    ++ wasmTrap
+      emit
+      EVariantUpdateMiss
+      ("variant update expects a value built by constructor " ++ con)
 wasmFailTrap emit fs = wasmNonexhTrap emit (failSiteW emit fs)
 
 -- ── B5: coded runtime-trap helpers (RUNTIME-TRAP-UNIFY-DESIGN §3 (5), §7 forks 1-2) ──

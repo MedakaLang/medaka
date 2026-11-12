@@ -1,5 +1,5 @@
 # META
-source_lines=1976
+source_lines=2009
 stages=DESUGAR,MARK
 # SOURCE
 import frontend.runtime_constructors.{namedRuntimeCtor}
@@ -1978,6 +1978,39 @@ renameRecPatField rm (RecPatField label l bid (Some p)) =
 
 renamePatsPM : RenamePlan -> List Pat -> List Pat
 renamePatsPM rm ps = map (renamePat rm) ps
+
+-- ── demangle-on-display for the #1292 ctor-collision rename ──────────────────
+-- `private_mangle.mangleCtorCollisions` renames a CROSS-UNIT-COLLIDING constructor
+-- to `<sanitizeId mid>__<Ctor>` before the module drivers seed `ctorToTypeRef`, so
+-- the runtime tag stops colliding.  That name is what a `VCon`/`VRecord` carries,
+-- and `ppValue` prints the constructor name AS the program's output — so the
+-- module prefix has to come back off at the display boundary, or the fix would
+-- change the output of every program that merely IMPORTS two modules sharing a
+-- constructor spelling (stdlib `map.mdk` and `set.mdk` both declare `Tip`/`Bin`).
+--
+-- The strip is a NO-OP on every name the rename did not produce, and that is a
+-- property, not a hope: a SOURCE constructor name always begins with an uppercase
+-- letter, while a mangled one begins with the module id.  So an uppercase initial
+-- means "not renamed here", full stop — a user constructor spelled `Foo__Bar`
+-- keeps its `__` and prints unchanged.
+--
+-- Known gap: a module id that itself starts with an
+-- uppercase letter (`Foo.mdk`) mangles to `Foo__Ctor` and is NOT demangled — it
+-- displays with the prefix.  Cosmetic, and confined to colliding-ctor programs.
+export
+displayCtorName : String -> String
+displayCtorName n
+  | upperInitialName n = n
+  | otherwise = stripModPrefix n
+
+upperInitialName : String -> Bool
+upperInitialName n = stringSlice 0 1 n >= "A" && stringSlice 0 1 n <= "Z"
+
+-- drop through the FIRST `__`; unchanged when the name has none.
+stripModPrefix : String -> String
+stripModPrefix n = match stringIndexOf "__" n
+  Some i => stringSlice (i + 2) (stringLength n) n
+  None => n
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("frontend" "runtime_constructors") ((mem "namedRuntimeCtor" false))))
@@ -2388,6 +2421,12 @@ renamePatsPM rm ps = map (renamePat rm) ps
 (DFunDef false "renameRecPatField" ((PVar "rm") (PCon "RecPatField" (PVar "label") (PVar "l") (PVar "bid") (PCon "Some" (PVar "p")))) (EApp (EApp (EApp (EApp (EVar "RecPatField") (EVar "label")) (EVar "l")) (EVar "bid")) (EApp (EVar "Some") (EApp (EApp (EVar "renamePat") (EVar "rm")) (EVar "p")))))
 (DTypeSig false "renamePatsPM" (TyFun (TyCon "RenamePlan") (TyFun (TyApp (TyCon "List") (TyCon "Pat")) (TyApp (TyCon "List") (TyCon "Pat")))))
 (DFunDef false "renamePatsPM" ((PVar "rm") (PVar "ps")) (EApp (EApp (EVar "map") (EApp (EVar "renamePat") (EVar "rm"))) (EVar "ps")))
+(DTypeSig true "displayCtorName" (TyFun (TyCon "String") (TyCon "String")))
+(DFunDef false "displayCtorName" ((PVar "n")) (EIf (EApp (EVar "upperInitialName") (EVar "n")) (EVar "n") (EIf (EVar "otherwise") (EApp (EVar "stripModPrefix") (EVar "n")) (EApp (EVar "__fallthrough__") (ELit LUnit)))))
+(DTypeSig false "upperInitialName" (TyFun (TyCon "String") (TyCon "Bool")))
+(DFunDef false "upperInitialName" ((PVar "n")) (EBinOp "&&" (EBinOp ">=" (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 0))) (ELit (LInt 1))) (EVar "n")) (ELit (LString "A"))) (EBinOp "<=" (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 0))) (ELit (LInt 1))) (EVar "n")) (ELit (LString "Z")))))
+(DTypeSig false "stripModPrefix" (TyFun (TyCon "String") (TyCon "String")))
+(DFunDef false "stripModPrefix" ((PVar "n")) (EMatch (EApp (EApp (EVar "stringIndexOf") (ELit (LString "__"))) (EVar "n")) (arm (PCon "Some" (PVar "i")) () (EApp (EApp (EApp (EVar "stringSlice") (EBinOp "+" (EVar "i") (ELit (LInt 2)))) (EApp (EVar "stringLength") (EVar "n"))) (EVar "n"))) (arm (PCon "None") () (EVar "n"))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("frontend" "runtime_constructors") ((mem "namedRuntimeCtor" false))))
@@ -2798,3 +2837,9 @@ renamePatsPM rm ps = map (renamePat rm) ps
 (DFunDef false "renameRecPatField" ((PVar "rm") (PCon "RecPatField" (PVar "label") (PVar "l") (PVar "bid") (PCon "Some" (PVar "p")))) (EApp (EApp (EApp (EApp (EVar "RecPatField") (EVar "label")) (EVar "l")) (EVar "bid")) (EApp (EVar "Some") (EApp (EApp (EVar "renamePat") (EVar "rm")) (EVar "p")))))
 (DTypeSig false "renamePatsPM" (TyFun (TyCon "RenamePlan") (TyFun (TyApp (TyCon "List") (TyCon "Pat")) (TyApp (TyCon "List") (TyCon "Pat")))))
 (DFunDef false "renamePatsPM" ((PVar "rm") (PVar "ps")) (EApp (EApp (EMethodRef "map") (EApp (EVar "renamePat") (EVar "rm"))) (EVar "ps")))
+(DTypeSig true "displayCtorName" (TyFun (TyCon "String") (TyCon "String")))
+(DFunDef false "displayCtorName" ((PVar "n")) (EIf (EApp (EVar "upperInitialName") (EVar "n")) (EVar "n") (EIf (EVar "otherwise") (EApp (EVar "stripModPrefix") (EVar "n")) (EApp (EVar "__fallthrough__") (ELit LUnit)))))
+(DTypeSig false "upperInitialName" (TyFun (TyCon "String") (TyCon "Bool")))
+(DFunDef false "upperInitialName" ((PVar "n")) (EBinOp "&&" (EBinOp ">=" (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 0))) (ELit (LInt 1))) (EVar "n")) (ELit (LString "A"))) (EBinOp "<=" (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 0))) (ELit (LInt 1))) (EVar "n")) (ELit (LString "Z")))))
+(DTypeSig false "stripModPrefix" (TyFun (TyCon "String") (TyCon "String")))
+(DFunDef false "stripModPrefix" ((PVar "n")) (EMatch (EApp (EApp (EVar "stringIndexOf") (ELit (LString "__"))) (EVar "n")) (arm (PCon "Some" (PVar "i")) () (EApp (EApp (EApp (EVar "stringSlice") (EBinOp "+" (EVar "i") (ELit (LInt 2)))) (EApp (EVar "stringLength") (EVar "n"))) (EVar "n"))) (arm (PCon "None") () (EVar "n"))))

@@ -119,6 +119,7 @@ stmtFiles files (CSAssign _ e) = exprFiles files e
 treeFiles : OrdMap Int -> CTree -> OrdMap Int
 treeFiles files (CTFail (NoArm loc)) = fileOf loc files
 treeFiles files (CTFail (LetRefuted loc)) = fileOf loc files
+treeFiles files (CTFail (VariantMiss loc _)) = fileOf loc files
 treeFiles files (CTLeaf _) = files
 treeFiles files (CTGuard _ tree) = treeFiles files tree
 treeFiles files (CTSwitch branches fallback) =

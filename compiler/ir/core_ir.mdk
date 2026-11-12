@@ -325,10 +325,15 @@ public export data CTree =
 -- Which runtime error a decision tree's miss raises, and where.  `NoArm` is an
 -- explicit `match` falling off its arms (E-NONEXHAUSTIVE-MATCH, at the `match`
 -- keyword); `LetRefuted` is a refutable `let` whose pattern missed (E-LET-REFUTE,
--- at the `let` keyword).  The placeholder span `noDeclLoc` means no location.
+-- at the `let` keyword); `VariantMiss` is a named-field update `Con {..}` of a value
+-- built by another constructor (E-VARIANT-UPDATE, at the update's base, naming the
+-- constructor the update requires).  The placeholder span `noDeclLoc` means no location.
 -- Two kinds of miss, not a success and a failure, so not a `Result`.
 -- lint-disable-next-line rule-clone-type
-public export data FailSite = NoArm Loc | LetRefuted Loc
+public export data FailSite =
+  | NoArm Loc
+  | LetRefuted Loc
+  | VariantMiss Loc String
 
 -- one switch branch: the head to test the focus value against, and the subtree
 -- taken when it matches (the head's fields become the new leading columns).

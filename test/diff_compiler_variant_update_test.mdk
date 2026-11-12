@@ -1,0 +1,56 @@
+{- | Gate for the named-field variant update `Con { v | f = e }` over
+   `test/variant_update_fixtures`.
+
+   The update is well typed whatever constructor built `v`, so `check` accepts
+   a `v` built by another constructor of the type. The invariant is purely
+   runtime: `medaka run` and the built binary stop with one located
+   `[E-VARIANT-UPDATE]` naming the constructor the update requires, exit 1,
+   and read no field. Before the Core decision tested the constructor, the
+   built binary copied the other constructor's fields into the new value and
+   read past its end, printing a wrong answer at exit 0.
+
+   Each trapping row names what it varies: the update reached through a
+   function call (`through_call`), a field read off the updated value
+   (`field_read`), and a constructor spelled the same in another module
+   (`same_name_other_module`, whose trap is located in the module that
+   writes the update). A row that prints before the trap pins that stdout
+   as well. `same_ctor_control` is a well-formed update on every row's
+   engines and prints its fields unchanged.
+
+   Runs under `medaka test --native`: it spawns subprocesses and reads the
+   corpus, neither of which the interpreter binds. -}
+
+import compiler_cli_test_support.{
+  RuntimeOutcome(..), EngineDeath(..), fatalOutcomeSweep, rosterAgreement
+}
+import test_process.{medakaRoot}
+
+corpus : Unit -> <IO> String
+corpus () = "\{medakaRoot ()}/test/variant_update_fixtures"
+
+wantedText : String
+wantedText = "variant update expects a value built by constructor A"
+
+traps : EngineDeath
+traps = Coded "E-VARIANT-UPDATE"
+
+-- | The size of the corpus, written down so that a corpus which silently
+-- shrank is red. Growing it is expected: add the row and raise this.
+declaredFixtureCount : Int
+declaredFixtureCount = 6
+
+rows : List (String, RuntimeOutcome)
+rows = [
+  ("wrong_ctor", AbortsLocated "E-VARIANT-UPDATE" wantedText),
+  ("wrong_ctor_after_output", Dies traps traps "before\n"),
+  ("through_call", Dies traps traps "A 5 2\n"),
+  ("field_read", Dies traps traps "2\n"),
+  ("same_name_other_module", Dies traps traps "A 5 2\nU.A 9 7\n"),
+  ("same_ctor_control", Prints "5 2\n7 6"),
+]
+
+test "every fixture pins a runtime outcome" =
+  rosterAgreement (corpus ()) declaredFixtureCount rows
+
+test "run and build+exec agree with every fixture's pinned outcome" =
+  fatalOutcomeSweep (corpus ()) declaredFixtureCount rows

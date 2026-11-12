@@ -1974,3 +1974,36 @@ renameRecPatField rm (RecPatField label l bid (Some p)) =
 
 renamePatsPM : RenamePlan -> List Pat -> List Pat
 renamePatsPM rm ps = map (renamePat rm) ps
+
+-- ── demangle-on-display for the #1292 ctor-collision rename ──────────────────
+-- `private_mangle.mangleCtorCollisions` renames a CROSS-UNIT-COLLIDING constructor
+-- to `<sanitizeId mid>__<Ctor>` before the module drivers seed `ctorToTypeRef`, so
+-- the runtime tag stops colliding.  That name is what a `VCon`/`VRecord` carries,
+-- and `ppValue` prints the constructor name AS the program's output — so the
+-- module prefix has to come back off at the display boundary, or the fix would
+-- change the output of every program that merely IMPORTS two modules sharing a
+-- constructor spelling (stdlib `map.mdk` and `set.mdk` both declare `Tip`/`Bin`).
+--
+-- The strip is a NO-OP on every name the rename did not produce, and that is a
+-- property, not a hope: a SOURCE constructor name always begins with an uppercase
+-- letter, while a mangled one begins with the module id.  So an uppercase initial
+-- means "not renamed here", full stop — a user constructor spelled `Foo__Bar`
+-- keeps its `__` and prints unchanged.
+--
+-- Known gap: a module id that itself starts with an
+-- uppercase letter (`Foo.mdk`) mangles to `Foo__Ctor` and is NOT demangled — it
+-- displays with the prefix.  Cosmetic, and confined to colliding-ctor programs.
+export
+displayCtorName : String -> String
+displayCtorName n
+  | upperInitialName n = n
+  | otherwise = stripModPrefix n
+
+upperInitialName : String -> Bool
+upperInitialName n = stringSlice 0 1 n >= "A" && stringSlice 0 1 n <= "Z"
+
+-- drop through the FIRST `__`; unchanged when the name has none.
+stripModPrefix : String -> String
+stripModPrefix n = match stringIndexOf "__" n
+  Some i => stringSlice (i + 2) (stringLength n) n
+  None => n

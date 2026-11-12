@@ -123,7 +123,7 @@ import support.opcount.{opBump}
 -- program-global `ctorToTypeRef`.  `types/private_mangle.mdk` imports only
 -- `frontend.ast` / `support.util` / `support.ordmap` and nothing in that closure
 -- imports eval.mdk (no cycle) — verified by grep before adding this import.
-import types.private_mangle.{mangleCtorCollisions}
+import types.private_mangle.{mangleCtorCollisions, displayCtorName}
 -- Reused JSON diagnostic shaping for `medaka run --json`. diagnostics.mdk sits
 -- above frontend/types in the pipeline and does not import eval.mdk (no
 -- cycle) — verified by grep before adding this import.
@@ -293,39 +293,6 @@ ppValueAtom v =
     VFloat _ if startsWith "-" s => "(" ++ s ++ ")"
     VI64 _ _ if startsWith "-" s => "(" ++ s ++ ")"
     _ => s
-
--- ── demangle-on-display for the #1292 ctor-collision rename ──────────────────
--- `private_mangle.mangleCtorCollisions` renames a CROSS-UNIT-COLLIDING constructor
--- to `<sanitizeId mid>__<Ctor>` before the module drivers seed `ctorToTypeRef`, so
--- the runtime tag stops colliding.  That name is what a `VCon`/`VRecord` carries,
--- and `ppValue` prints the constructor name AS the program's output — so the
--- module prefix has to come back off at the display boundary, or the fix would
--- change the output of every program that merely IMPORTS two modules sharing a
--- constructor spelling (stdlib `map.mdk` and `set.mdk` both declare `Tip`/`Bin`).
---
--- The strip is a NO-OP on every name the rename did not produce, and that is a
--- property, not a hope: a SOURCE constructor name always begins with an uppercase
--- letter, while a mangled one begins with the module id.  So an uppercase initial
--- means "not renamed here", full stop — a user constructor spelled `Foo__Bar`
--- keeps its `__` and prints unchanged.
---
--- ⚠️ Known gap, recorded not inherited: a module id that itself starts with an
--- uppercase letter (`Foo.mdk`) mangles to `Foo__Ctor` and is NOT demangled — it
--- displays with the prefix.  Cosmetic, and confined to colliding-ctor programs.
-export
-displayCtorName : String -> String
-displayCtorName n
-  | upperInitialName n = n
-  | otherwise = stripModPrefix n
-
-upperInitialName : String -> Bool
-upperInitialName n = stringSlice 0 1 n >= "A" && stringSlice 0 1 n <= "Z"
-
--- drop through the FIRST `__`; unchanged when the name has none.
-stripModPrefix : String -> String
-stripModPrefix n = match stringIndexOf "__" n
-  Some i => stringSlice (i + 2) (stringLength n) n
-  None => n
 
 joinSp : List String -> String
 joinSp xs = joinWith " " xs
@@ -1592,7 +1559,8 @@ eval env (ERecordCreate name fields) =
 eval env (ERecordUpdate base fields _) =
   evalRecordUpdate (eval env base) (map (evalFieldAssign env) fields)
 eval env (EVariantUpdate con base fields) =
-  evalVariantUpdate con (eval env base) (map (evalFieldAssign env) fields)
+  let receiver = variantReceiver (exprStartLoc base) con (eval env base)
+  evalVariantUpdate con receiver (map (evalFieldAssign env) fields)
 eval env (EFieldAccess e "value" _) = evalValueField (eval env e)
 eval env (EFieldAccess e field _) = evalField (eval env e) field
 -- a tagged fixed-width arithmetic operator: typecheck stamped the operand's head,
@@ -1861,6 +1829,27 @@ mergeField : List (String, Value e) -> (String, Value e) -> (String, Value e)
 mergeField updates (k, v) = match lookupAssoc k updates
   Some v2 => (k, v2)
   None => (k, v)
+
+-- The update `Con {..}` met a value built by another constructor: E-VARIANT-UPDATE at
+-- [site], the start of the update's base, naming the constructor the update requires.
+export
+variantUpdateMiss : Loc -> String -> a
+variantUpdateMiss site con =
+  updateEvalLoc site
+  runtimePanic
+    EVariantUpdateMiss
+    "variant update expects a value built by constructor \{displayCtorName con}"
+
+-- The base of an update `Con {..}`, checked before the replacements are evaluated, as the
+-- Core decision does.
+variantReceiver : Loc -> String -> Value e -> Value e
+variantReceiver site con (v@(VCon con' _))
+  | con /= con' = variantUpdateMiss site con
+  | otherwise = v
+variantReceiver site con (v@(VRecord con' _))
+  | con /= con' = variantUpdateMiss site con
+  | otherwise = v
+variantReceiver _ _ v = v
 
 -- variant (named-field constructor) update: `Con { base | f = v … }`.
 -- Looks up the constructor's field order from ctorFieldOrdersRef, then replaces
