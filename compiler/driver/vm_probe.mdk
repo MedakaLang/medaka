@@ -7,8 +7,12 @@ import backend.emit_plan.{buildEmitPlan}
 import backend.package_plan.{planPackage, exportRowsFor}
 import backend.emit_target.{Backend(..)}
 import backend.extern_catalog.{RuntimeExternDomain(..), runtimeDomain}
-import backend.llvm_emit.{emitProgramForVmExports, makeEmitInput}
+import backend.llvm_emit.{
+  emitProgramForVmExports, makeEmitInput, withNoInlineFns
+}
 import ir.core_ir.{CProgram(..)}
+import ir.core_ir_lower.{ctorFieldTypeNames, noInlineFnNames}
+import ir.core_pass.{defaultPassConfig}
 import types.tc_types.{ElabResult}
 import frontend.ast.{externDecls}
 import support.path.{dirOf}
@@ -30,7 +34,7 @@ import types.capability_manifest.{
 import driver.loader.{
   loadProgramFilesLocatedE, loadErrorMessage, dropPathTriple
 }
-import list.{last}
+import list.{last, init}
 import string.{join, lines, startsWith, replace}
 import map as M
 
@@ -50,14 +54,18 @@ scalarKinds = M.fromList [
   ("Unit", 11),
 ]
 
+unitKind : Int
+unitKind = 11
+
 scalarKind : Mono -> Option Int
 scalarKind ty = match normalize ty
   TCon name OriginBuiltin => M.get name scalarKinds
   TQual inner _ => scalarKind inner
   _ => None
 
-checkEntry : Option Int -> String -> CheckedProgram -> Result String Int
-checkEntry expected owner checked =
+-- [anyMain] accepts a `main` of any type, as kind Unit: nothing prints for it.
+checkEntry : Option Int -> Bool -> String -> CheckedProgram -> Result String Int
+checkEntry expected anyMain owner checked =
   let schemes = M.fromList checked.cpSchemes
   let found = do
     moduleSchemes <- M.get owner schemes
@@ -68,7 +76,11 @@ checkEntry expected owner checked =
     Err "VM probe requires main : Int"
   else match found
     Some kind => Ok kind
-    None => Err "VM value probe requires a builtin scalar main result"
+    None =>
+      if anyMain then
+        Ok unitKind
+      else
+        Err "VM value probe requires a builtin scalar main result"
 
 export
 compileVmInt : List Decl ->
@@ -92,7 +104,7 @@ compileVm : Option Int ->
   List (String, List Decl) ->
   Result String (BytecodeObject, Int, Int)
 compileVm expected runtime core modules = do
-  (elab, owner, entryKey, kind) <- checkVm expected runtime core modules
+  (elab, owner, entryKey, kind) <- checkVm expected False runtime core modules
   (object, entry) <- compilePreparedVm
     (CheckedEntry entryKey HostInvocation)
     owner
@@ -103,11 +115,12 @@ compileVm expected runtime core modules = do
   Ok (object, entry, kind)
 
 checkVm : Option Int ->
+  Bool ->
   List Decl ->
   List Decl ->
   List (String, List Decl) ->
   Result String (ElabResult, String, EntryKey, Int)
-checkVm expected runtime core modules = do
+checkVm expected anyMain runtime core modules = do
   (owner, _) <- match last modules
     Some entry => Ok entry
     None => Err "VM probe has no entry module"
@@ -125,7 +138,7 @@ checkVm expected runtime core modules = do
   checked <- match report.trChecked
     Some checked => Ok checked
     None => Err "VM probe requires a checked program"
-  kind <- checkEntry expected owner checked
+  kind <- checkEntry expected anyMain owner checked
   Ok (elab, owner, entryKey, kind)
 
 export
@@ -185,58 +198,104 @@ printVmResult (Err reason) =
   ePutStrLn reason
   exit 1
 
--- What a split run produced: the program's stdout, the rows the export table
--- holds, and the library items (functions and values, classes C1 and C2) the
--- census says could cross. A split that links no row ran as bytecode alone.
+-- What a split run produced: the program's stdout and stderr, its exit code,
+-- the rows the export table holds, and the library items (functions and values,
+-- classes C1 and C2) the census says could cross. A split that links no row ran
+-- as bytecode alone.
 public export data SplitRun = SplitRun {
   output : String,
+  errorOutput : String,
+  exitCode : Int,
   linkedRows : Int,
   crossable : Int,
 }
 
--- Runs the program at `entryPath` split: the modules `libs` are the native
--- half (the one lowered program, emitted with an export table) and the entry
--- module is bytecode linked against that table. A library that is not a module
--- of the program is refused.
--- The fixtures are prelude-free, so the core module is the catalog of
--- `extern data` heads (what `test/diff_compiler_llvm_modules.sh` passes).
+-- `PreludeFree` splits a program that imports nothing from the prelude: the
+-- core module is the catalog of `extern data` heads and the native half is
+-- emitted without a runtime source. `WithPrelude` splits a program built on
+-- the real `core.mdk`, as `medaka build` emits it; `core` and every non-entry
+-- module of the program are then the native half.
+public export data SplitMode = PreludeFree | WithPrelude
+
+-- Runs the program at `entryPath` split with `arguments` as its program
+-- arguments: the modules `libs` are the native half (the one lowered program,
+-- emitted with an export table) and the entry module is bytecode linked
+-- against that table. A library that is not a module of the program is
+-- refused. The native half is compiled at `-O0` unless MEDAKA_SPLIT_OPT names
+-- another clang level.
 export
-runVmSplit : List String ->
+runVmSplit : SplitMode ->
+  List String ->
   String ->
+  List String ->
   <Exec, IO, FileRead, FileWrite> Result String SplitRun
-runVmSplit libs entryPath = do
+runVmSplit mode libs entryPath arguments = do
   runtimeSource <- readFile (medakaRoot () ++ "/stdlib/runtime.mdk")
   coreSource <- readFile (medakaRoot () ++ "/stdlib/core.mdk")
   let catalog =
     join "\n" (filter (startsWith "export extern data ") (lines coreSource))
   loaded <- mapErr
     loadErrorMessage
-    (loadProgramFilesLocatedE (_ => None) entryPath [dirOf entryPath])
+    (loadProgramFilesLocatedE
+      (_ => None)
+      entryPath
+      (match mode
+        PreludeFree => [dirOf entryPath]
+        WithPrelude => [dirOf entryPath, medakaRoot () ++ "/stdlib"]))
   let unknown =
     filter (lib => not (any ((name, _, _) => name == lib) loaded)) libs
   _ <- match unknown
     [] => Ok ()
     lib :: _ => Err "library \{lib} is not a module of the program"
   let runtime = parseLocated runtimeSource
+  let core = match mode
+    PreludeFree => desugar (parseLocated catalog)
+    WithPrelude => desugar (parseLocated coreSource)
+  let nativeLibs = match mode
+    PreludeFree => libs
+    WithPrelude =>
+      "core" :: flatMap ((name, _, _) => [name]) (optionOr [] (init loaded))
   (elab, owner, _, kind) <- checkVm
     None
+    True
     runtime
-    (desugar (parseLocated catalog))
+    core
     (map
       (dropPathTriple >> ((name, decls) => (name, desugarIn name decls)))
       loaded)
   let program =
-    lowerPreparedVm owner (factsOfElab elab) elab.erCore elab.erModules
+    lowerPreparedVm
+      defaultPassConfig
+      owner
+      (factsOfElab elab)
+      elab.erCore
+      elab.erModules
   let (CProgram binds _ _ _ _ declared) = program
-  let input = makeEmitInput RawUnchecked PreludeFreeRuntime [] 0 [] [] ""
-  let plan = buildEmitPlan LlvmBackend PreludeFreeRuntime program
+  let domain = match mode
+    PreludeFree => PreludeFreeRuntime
+    WithPrelude => runtimeDomain (externDecls runtime)
+  let allDecls = elab.erCore ++ flatMap snd elab.erModules
+  let input = match mode
+    PreludeFree => makeEmitInput RawUnchecked domain [] 0 [] [] ""
+    WithPrelude =>
+      withNoInlineFns
+        (noInlineFnNames allDecls)
+        (makeEmitInput
+          RawUnchecked
+          domain
+          (ctorFieldTypeNames allDecls)
+          0
+          []
+          []
+          entryPath)
+  let plan = buildEmitPlan LlvmBackend domain program
   package <- mapErr (join "; ") (planPackage plan program)
-  let rows = length (exportRowsFor libs package)
-  nativeText <- emitProgramForVmExports libs input plan program
+  let rows = length (exportRowsFor nativeLibs package)
+  nativeText <- emitProgramForVmExports nativeLibs input plan program
   object <- mapErr
     display
     (emitProgramObjectWithNatives
-      (nativeNamesOwnedBy libs declared binds)
+      (nativeNamesOwnedBy nativeLibs declared binds)
       RawUnchecked
       owner
       program
@@ -248,27 +307,42 @@ runVmSplit libs entryPath = do
     buildAndRunSplit
       (medakaRoot ())
       dir
+      (splitOptLevel ())
       (replace "@mdk_program_main(" "@unused_program_main(" nativeText)
       bytes
       entry
       kind
+      arguments
   _ <- boundedVerbSeconds 60 "rm" ["-rf", dir]
-  output <- result
-  let census = splitCensus libs program
+  (code, output, errorOutput) <- result
+  let census = splitCensus nativeLibs program
   Ok
     (SplitRun
       output
+      errorOutput
+      code
       rows
       (sum (map snd (filter (c => elem (fst c) ["C1", "C2"]) census))))
 
+-- The clang level of the split build: the gate's default is the cheap `-O0`;
+-- timing a split run against `medaka build` sets MEDAKA_SPLIT_OPT=-O2.
+splitOptLevel : Unit -> <IO> String
+splitOptLevel () = match getEnv "MEDAKA_SPLIT_OPT"
+  Some level => if level == "" then "-O0" else level
+  None => "-O0"
+
+-- Builds the split binary and runs it: the program's exit code, stdout and
+-- stderr. A non-zero exit code is a result, not an error.
 buildAndRunSplit : String ->
+  String ->
   String ->
   String ->
   B.Bytes ->
   Int ->
   Int ->
-  <Exec, IO, FileRead, FileWrite> Result String String
-buildAndRunSplit root dir nativeText bytes entry kind = do
+  List String ->
+  <Exec, IO, FileRead, FileWrite> Result String (Int, String, String)
+buildAndRunSplit root dir optLevel nativeText bytes entry kind arguments = do
   _ <- writeFile (dir ++ "/native.ll") nativeText
   _ <- writeFileBytes (dir ++ "/sample.bco") (B.toArray bytes)
   built <- buildWithGc
@@ -276,7 +350,7 @@ buildAndRunSplit root dir nativeText bytes entry kind = do
     "vm-split"
     ([
         "-std=c11",
-        "-O0",
+        optLevel,
         "-pthread",
         "-Wno-override-module",
         "-I" ++ root ++ "/runtime",
@@ -311,11 +385,7 @@ buildAndRunSplit root dir nativeText bytes entry kind = do
   _ <- match built
     (0, _, _) => Ok ()
     (code, out, err) => Err "split build failed (\{code}): \{out}\{err}"
-  ran <- boundedVerbSeconds 60 (dir ++ "/split") [
-    dir ++ "/sample.bco",
-    display entry,
-    display kind,
-  ]
-  match ran
-    (0, out, _) => Ok out
-    (code, out, err) => Err "split run exited \{code}: \{err}\{out}"
+  boundedVerbSeconds
+    60
+    (dir ++ "/split")
+    ([dir ++ "/sample.bco", display entry, display kind] ++ arguments)

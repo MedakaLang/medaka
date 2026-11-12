@@ -1,0 +1,27 @@
+import lib.{makeOpt, optOr, makeRes, showRes, makeList, sumList}
+
+-- Native builds, bytecode matches.
+fromNative : Option Int -> String
+fromNative (Some n) = "native some \{n}"
+fromNative None = "native none"
+
+resFromNative : Result String Int -> String
+resFromNative (Ok n) = "native ok \{n}"
+resFromNative (Err e) = "native err \{e}"
+
+listFromNative : List Int -> Int
+listFromNative [] = 0
+listFromNative (x :: rest) = x * 10 + listFromNative rest
+
+main =
+  println (fromNative (makeOpt 3))
+  println (fromNative (makeOpt 0))
+  println (resFromNative (makeRes 4))
+  println (resFromNative (makeRes (0 - 1)))
+  println (display (listFromNative (makeList 4)))
+  -- Bytecode builds, native matches.
+  println (display (optOr 7 (Some 5)))
+  println (display (optOr 7 None))
+  println (showRes (Ok 9))
+  println (showRes (Err "bad"))
+  println (display (sumList [10, 20, 30]))

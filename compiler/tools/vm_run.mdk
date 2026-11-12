@@ -20,7 +20,8 @@ import frontend.ast.{Decl, externDecls}
 import types.program_facts.{ProgramFacts(..), withSymbolOrigins}
 import types.private_mangle.{mangleUnitsEvFor}
 import types.capability_manifest.{ManifestRequirement}
-import ir.core_ir_lower.{lowerProgramEmitWith}
+import ir.core_ir_lower.{lowerProgramEmitChecked, wholeProgramConfig}
+import ir.core_pass.{PassConfig}
 import ir.core_ir.{
   CProgram(..), CBind(..), DeclFacts, originModule, isModuleMain
 }
@@ -52,7 +53,7 @@ compilePreparedVm : ManifestRequirement ->
   List (String, List Decl) ->
   Result String (BytecodeObject, Int)
 compilePreparedVm requirement owner runtime facts core modules = do
-  let program = lowerPreparedVm owner facts core modules
+  let program = lowerPreparedVm wholeProgramConfig owner facts core modules
   let domain = runtimeDomain (externDecls runtime)
   object <- mapErr
     display
@@ -67,18 +68,23 @@ compilePreparedVm requirement owner runtime facts core modules = do
 
 -- The single lowered, reachability-closed program of the entry module `owner`:
 -- the whole-program Core that bytecode is emitted from, and that a split build
--- partitions between its native and bytecode halves.
+-- partitions between its native and bytecode halves. A whole-program caller
+-- passes `wholeProgramConfig`; a split build passes a config with the
+-- whole-program passes off, because its native half serves modules the
+-- program's own code does not exhaust.
 export
-lowerPreparedVm : String ->
+lowerPreparedVm : PassConfig ->
+  String ->
   ProgramFacts ->
   List Decl ->
   List (String, List Decl) ->
   CProgram
-lowerPreparedVm owner facts core modules =
+lowerPreparedVm config owner facts core modules =
   let (coreD, modulesD, origins) = mangleUnitsEvFor facts.pfSibling core modules
   let loweredFacts = withSymbolOrigins origins facts
   let declarations = coreD ++ flatMap snd modulesD
-  let unreached = lowerProgramEmitWith loweredFacts (dceFilter declarations)
+  let unreached =
+    lowerProgramEmitChecked config loweredFacts [] (dceFilter declarations)
   let (CProgram bindings _ _ _ _ sourceFacts) = unreached
   let entries =
     flatMap

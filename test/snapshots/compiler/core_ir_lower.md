@@ -1,5 +1,5 @@
 # META
-source_lines=3944
+source_lines=3945
 stages=DESUGAR,MARK
 # SOURCE
 import support.symbol_encoding.{encodePair}
@@ -1302,6 +1302,7 @@ lowerProgramEmitWith facts prog =
 
 -- The config `lowerProgramEmitWith` lowers under: `defaultPassConfig` with the
 -- whole-program passes on.
+export
 wholeProgramConfig : PassConfig
 wholeProgramConfig = { defaultPassConfig | wholeProgram = True }
 
@@ -4390,7 +4391,7 @@ nodeTag _ = "?"
 (DFunDef false "isSomeLoc" ((PCon "None")) (EVar "False"))
 (DTypeSig true "lowerProgramEmitWith" (TyFun (TyCon "ProgramFacts") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "CProgram"))))
 (DFunDef false "lowerProgramEmitWith" ((PVar "facts") (PVar "prog")) (EApp (EApp (EApp (EApp (EVar "lowerProgramEmitChecked") (EVar "wholeProgramConfig")) (EVar "facts")) (EListLit)) (EVar "prog")))
-(DTypeSig false "wholeProgramConfig" (TyCon "PassConfig"))
+(DTypeSig true "wholeProgramConfig" (TyCon "PassConfig"))
 (DFunDef false "wholeProgramConfig" () (ERecordUpdate (EVar "defaultPassConfig") ((fa "wholeProgram" (EVar "True")))))
 (DTypeSig true "lowerProgramEmitChecked" (TyFun (TyCon "PassConfig") (TyFun (TyCon "ProgramFacts") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyCon "String"))) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "CProgram"))))))
 (DFunDef false "lowerProgramEmitChecked" ((PVar "config") (PVar "facts") (PVar "pins") (PVar "prog")) (EApp (EVar "programOrPanic") (EApp (EApp (EApp (EApp (EVar "lowerProgramEmitConfigured") (EVar "config")) (EVar "facts")) (EVar "pins")) (EVar "prog"))))
@@ -5657,7 +5658,7 @@ nodeTag _ = "?"
 (DFunDef false "isSomeLoc" ((PCon "None")) (EVar "False"))
 (DTypeSig true "lowerProgramEmitWith" (TyFun (TyCon "ProgramFacts") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "CProgram"))))
 (DFunDef false "lowerProgramEmitWith" ((PVar "facts") (PVar "prog")) (EApp (EApp (EApp (EApp (EVar "lowerProgramEmitChecked") (EVar "wholeProgramConfig")) (EVar "facts")) (EListLit)) (EVar "prog")))
-(DTypeSig false "wholeProgramConfig" (TyCon "PassConfig"))
+(DTypeSig true "wholeProgramConfig" (TyCon "PassConfig"))
 (DFunDef false "wholeProgramConfig" () (ERecordUpdate (EVar "defaultPassConfig") ((fa "wholeProgram" (EVar "True")))))
 (DTypeSig true "lowerProgramEmitChecked" (TyFun (TyCon "PassConfig") (TyFun (TyCon "ProgramFacts") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyCon "String"))) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "CProgram"))))))
 (DFunDef false "lowerProgramEmitChecked" ((PVar "config") (PVar "facts") (PVar "pins") (PVar "prog")) (EApp (EVar "programOrPanic") (EApp (EApp (EApp (EApp (EVar "lowerProgramEmitConfigured") (EVar "config")) (EVar "facts")) (EVar "pins")) (EVar "prog"))))

@@ -1298,6 +1298,7 @@ lowerProgramEmitWith facts prog =
 
 -- The config `lowerProgramEmitWith` lowers under: `defaultPassConfig` with the
 -- whole-program passes on.
+export
 wholeProgramConfig : PassConfig
 wholeProgramConfig = { defaultPassConfig | wholeProgram = True }
 

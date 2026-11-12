@@ -1,19 +1,37 @@
-import driver.vm_probe.{SplitRun(..), runVmSplit}
+import driver.vm_probe.{SplitRun(..), SplitMode(..), runVmSplit}
+import list.{break, drop}
 
--- Prints the program's stdout; stderr carries `linked=<rows> crossable=<items>`
--- (see `SplitRun`) on success and the reason on failure.
+-- Prints the program's stdout; stderr carries the program's own stderr, then
+-- `linked=<rows> crossable=<items> exit=<code>` (see `SplitRun`) as the last
+-- line on success, and the reason on failure. The program's arguments follow a
+-- `--` after the library modules.
 export
 oracleMain : Unit -> <Exec, IO, FileRead, FileWrite> Unit
 oracleMain () = match args ()
-  entry :: libs => match runVmSplit libs entry
-    Ok run =>
-      println run.output
-      ePutStrLn "linked=\{run.linkedRows} crossable=\{run.crossable}"
-    Err reason =>
-      ePutStrLn reason
-      exit 1
-  _ =>
-    ePutStrLn "usage: vm_split_main <entry.mdk> [library-module ...]"
-    exit 1
+  modeName :: entry :: rest => match parseMode modeName
+    Some mode =>
+      let (libs, arguments) = break (== "--") rest
+      match runVmSplit mode libs entry (drop 1 arguments)
+        Ok run =>
+          putStr run.output
+          ePutStr run.errorOutput
+          ePutStrLn
+            "linked=\{run.linkedRows} crossable=\{run.crossable} exit=\{run.exitCode}"
+        Err reason =>
+          ePutStrLn reason
+          exit 1
+    None => usage ()
+  _ => usage ()
+
+parseMode : String -> Option SplitMode
+parseMode "prelude-free" = Some PreludeFree
+parseMode "with-prelude" = Some WithPrelude
+parseMode _ = None
+
+usage : Unit -> <IO> Unit
+usage () =
+  ePutStrLn
+    "usage: vm_split_main <prelude-free|with-prelude> <entry.mdk> [library-module ...] [-- program-argument ...]"
+  exit 1
 
 main = oracleMain ()

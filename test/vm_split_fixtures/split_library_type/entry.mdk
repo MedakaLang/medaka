@@ -1,0 +1,19 @@
+import lib.{buildMap, lookupIn, sizeOf}
+import map as M
+
+-- Native builds, bytecode matches the constructors.
+shape : M.Map Int String -> String
+shape M.Tip = "tip"
+shape (M.Bin n _ _ _ _) = "bin \{n}"
+
+main =
+  let built = buildMap 5
+  println (shape built)
+  println (shape (buildMap 0))
+  -- Bytecode builds, native queries and sizes.
+  let mine = M.Bin 1 42 "answer" M.Tip M.Tip
+  println (lookupIn 42 mine)
+  println (lookupIn 1 mine)
+  println (display (sizeOf mine))
+  println (lookupIn 3 built)
+  println (display (sizeOf (M.set 99 "x" built)))

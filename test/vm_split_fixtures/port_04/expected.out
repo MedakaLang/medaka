@@ -1,0 +1,16 @@
+gates 215
+infra           64  29.8%
+engines         54  25.1%
+backend         18   8.4%
+types           18   8.4%
+wasm            16   7.4%
+tools           10   4.7%
+frontend         9   4.2%
+soundness        9   4.2%
+docs             6   2.8%
+eval             6   2.8%
+cli              2   0.9%
+diagnostics      1   0.5%
+testing          1   0.5%
+tooling          1   0.5%
+compiler True
