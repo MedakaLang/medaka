@@ -15,6 +15,7 @@
 
 import frontend.ast.{Decl, Loc(..)}
 import frontend.desugar.{desugar}
+import frontend.exhaust.{oracleAccEmpty}
 import frontend.parser.{parse, parseWithPositionsLocated}
 import frontend.resolve.{stampGraphTyOrigins}
 import support.ordmap.{omEmpty, omFromNames, omHasKey}
@@ -118,7 +119,8 @@ subjectInputs g seed0 imported ord0 xs0 = go seed0 ord0 xs0
         msImportedNames =
           omFromNames (if isEmptyL rest then imported else []) omEmpty,
       }
-      let (b, marked, _, _, mctx) = checkModuleFullDiags g mid ms [] [] ds
+      let (b, marked, _, _, mctx) =
+        checkModuleFullDiags g mid ms oracleAccEmpty [] ds
       match rest
         [] =>
           initInputsAt

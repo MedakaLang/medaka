@@ -1426,9 +1426,6 @@ public export data CrossRun = CrossRun {
   -- B-4 (#1318): one cross-run row per function, one carrier element per dictionary
   -- slot.  The bare table deliberately stores `PSArgsUnknown`; only the source-exact
   -- qualified table may transport signature-instantiation vectors across modules.
-  -- The exhaustiveness oracle's tables over the first N accumulated data decls of this
-  -- drive, grown by the decls each later module adds.
-  accOracleRef : Ref (Option (Int, OracleAcc)),
   crossModuleFunPredicateSlotsRef : Ref (List (String, List PredicateSlot)),
   crossModuleFunPredicateSlotsQualRef : Ref (List ((String, String), List PredicateSlot)),
   crossModuleFunConstraintDeclaredRef : Ref (List (String, CDeclaredPrefix)),
@@ -3422,9 +3419,10 @@ public export data PassMethod = PassMethod String Route (List Route)
 -- per-module PUBLIC accumulator (`pubV = pickSchemes (exportedValueNames prog) schemes
 -- ++ reexportSeed coreV prog depEnv`), and the DEPENDENCY-FIRST threading of
 -- depEnv (PREPEND `(mid,pubV)::depEnv`, so importSeed's first-match picks the
--- nearest dependency), accData (`++ publicDataDecls prog`) and accAll (`++ prog`,
--- the cumulative impl-body universe).  Each driver supplies:
---   * worker  : prev mid seed accData accAll prog -> (schemes, extra, mctx) — runs
+-- nearest dependency), the data oracle accumulator (`oracleAccExtend` by
+-- `publicDataDecls prog`) and accAll (`++ prog`, the cumulative impl-body universe).
+-- Each driver supplies:
+--   * worker  : prev mid seed oracleAcc accAll prog -> (schemes, extra, mctx) — runs
 --               the per-module pass; MUST surface schemes (pubV needs it for the
 --               next depEnv) plus its driver-specific payload extra.  [prev] is the
 --               record current before the module; [mctx] the one it was checked in,
@@ -3442,12 +3440,12 @@ public export data PassMethod = PassMethod String Route (List Route)
 -- boundary stays in each driver's preamble (a reset leaking in here would hand the
 -- `check*` drivers a reset they must not have).
 -- `Accumulate` is the per-worker "needs" signal gating the two accumulator
--- concats.  Each worker declares which accumulator it reads; under
+-- extensions.  Each worker declares which accumulator it reads; under
 -- `AccumulateNone` neither is read, so both are threaded unchanged (no copy of the
 -- growing left operand, which would make the graph O(modules^2) in allocation) and
 -- a path that consumes neither does O(|prog|) per module.  Under `AccumulateBoth`
--- each is extended (`accData ++ publicDataDecls prog`, `accAll ++ prog`).  No
--- worker reads one accumulator without the other.
+-- each is extended (`oracleAccExtend oracleAcc (publicDataDecls prog)`,
+-- `accAll ++ prog`).  No worker reads one accumulator without the other.
 public export data Accumulate = AccumulateNone | AccumulateBoth
 
 -- Where a module sits in the fold's right-to-left `collect`: the terminal (entry)
@@ -3459,7 +3457,7 @@ public export data ModulePlace = LastModule | NotLastModule
 -- payloads, the base seed rows, and the prelude's export bindings (coreV).
 public export data FoldPlan e acc = FoldPlan {
   fpAccumulate : Accumulate,
-  fpWorker : ModuleCtx -> String -> ModuleSeed -> List Decl -> List Decl -> List Decl -> (ModuleBindings, e, ModuleCtx),
+  fpWorker : ModuleCtx -> String -> ModuleSeed -> OracleAcc -> List Decl -> List Decl -> (ModuleBindings, e, ModuleCtx),
   fpCollect : ModulePlace -> String -> e -> acc -> acc,
   fpBaseSeed : List (String, Scheme),
   fpCoreV : List (String, ExportBinding),

@@ -196,7 +196,6 @@ thawInterface _ctx pi =
     universeCtorPop = Ref (spMap thawScheme pi.piCtorPop),
     universeRecordPop = Ref (spMap zonkRecord pi.piRecordPop),
     builtinClassesRef = Ref pi.piBuiltinClasses,
-    accOracleRef = Ref None,
     crossModuleFunPredicateSlotsRef =
       Ref (mapSlots zonkSlot pi.piFunPredicateSlots),
     crossModuleFunPredicateSlotsQualRef =

@@ -13,6 +13,7 @@
 -- observed through `types.typecheck` in `typecheck_test`.
 
 import support.diag_codes.{DiagCode(..), codeText}
+import frontend.exhaust.{oracleAccEmpty}
 import test.{expectAll, expectEach, expectEqual, expectNotEqual}
 import frontend.ast.{
   Decl(..), EvEntry(..), EvVal(..), Loc(..), Route(..), Ty(..), TyConOrigin(..),
@@ -98,7 +99,7 @@ checkEach : GraphCtx ->
 checkEach _ _ [] = []
 checkEach g seed ((mid, ds) :: rest) =
   let (b, _, errs, warns, _) =
-    checkModuleFullDiags g mid (plainModuleSeed seed) [] [] ds
+    checkModuleFullDiags g mid (plainModuleSeed seed) oracleAccEmpty [] ds
   Checked {
       chSchemes = rendered b.mbSchemes,
       chErrors = map (d => codeText (tcCode d)) errs,
