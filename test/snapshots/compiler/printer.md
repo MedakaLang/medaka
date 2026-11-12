@@ -1,5 +1,5 @@
 # META
-source_lines=2944
+source_lines=2940
 stages=DESUGAR,MARK
 # SOURCE
 -- Pretty printer for Medaka, producing parseable source from the AST
@@ -2813,14 +2813,10 @@ ifaceMethodPiece (IfaceMethod n ty None l) = match l
       Piece s sc en ec (_ => ifaceMethodDoc (IfaceMethod n ty None l))
   None => Piece 0 0 0 0 (_ => ifaceMethodDoc (IfaceMethod n ty None l))
 ifaceMethodPiece (IfaceMethod n ty (Some (MethodDefault clauses)) l) =
-  let sp = spansOf defaultClauseSpan clauses
+  let sp = spansOf clauseSpan clauses
   match sp
     (s, sc, en, ec) => Piece s sc en ec (_ =>
       ifaceMethodDoc (IfaceMethod n ty (Some (MethodDefault clauses)) l))
-
-defaultClauseSpan : FunClause -> (Int, Int, Int, Int)
-defaultClauseSpan (FunClause pats body) =
-  mergeSpan (spansOf patSpan pats) (exprSpan body)
 
 ifaceMethodDoc : IfaceMethod -> Doc
 ifaceMethodDoc (IfaceMethod n ty None _) =
@@ -3900,9 +3896,7 @@ effAxesDoc axes =
 (DFunDef false "oneSuper" ((PRec "Super" ((rf "superHead" (PVar "n")) (rf "superParams" (PVar "ps"))) false)) (EApp (EApp (EVar "Cat") (EApp (EVar "text") (EVar "n"))) (EApp (EVar "concatD") (EApp (EApp (EVar "map") (ELam ((PVar "p")) (EApp (EApp (EVar "Cat") (EApp (EVar "text") (ELit (LString " ")))) (EApp (EVar "text") (EVar "p"))))) (EVar "ps")))))
 (DTypeSig false "ifaceMethodPiece" (TyFun (TyCon "IfaceMethod") (TyCon "Piece")))
 (DFunDef false "ifaceMethodPiece" ((PCon "IfaceMethod" (PVar "n") (PVar "ty") (PCon "None") (PVar "l"))) (EMatch (EVar "l") (arm (PCon "Some" (PVar "loc")) () (EMatch (EApp (EVar "locSpan") (EVar "loc")) (arm (PTuple (PVar "s") (PVar "sc") (PVar "en") (PVar "ec")) () (EApp (EApp (EApp (EApp (EApp (EVar "Piece") (EVar "s")) (EVar "sc")) (EVar "en")) (EVar "ec")) (ELam (PWild) (EApp (EVar "ifaceMethodDoc") (EApp (EApp (EApp (EApp (EVar "IfaceMethod") (EVar "n")) (EVar "ty")) (EVar "None")) (EVar "l")))))))) (arm (PCon "None") () (EApp (EApp (EApp (EApp (EApp (EVar "Piece") (ELit (LInt 0))) (ELit (LInt 0))) (ELit (LInt 0))) (ELit (LInt 0))) (ELam (PWild) (EApp (EVar "ifaceMethodDoc") (EApp (EApp (EApp (EApp (EVar "IfaceMethod") (EVar "n")) (EVar "ty")) (EVar "None")) (EVar "l"))))))))
-(DFunDef false "ifaceMethodPiece" ((PCon "IfaceMethod" (PVar "n") (PVar "ty") (PCon "Some" (PCon "MethodDefault" (PVar "clauses"))) (PVar "l"))) (EBlock (DoLet false false (PVar "sp") (EApp (EApp (EVar "spansOf") (EVar "defaultClauseSpan")) (EVar "clauses"))) (DoExpr (EMatch (EVar "sp") (arm (PTuple (PVar "s") (PVar "sc") (PVar "en") (PVar "ec")) () (EApp (EApp (EApp (EApp (EApp (EVar "Piece") (EVar "s")) (EVar "sc")) (EVar "en")) (EVar "ec")) (ELam (PWild) (EApp (EVar "ifaceMethodDoc") (EApp (EApp (EApp (EApp (EVar "IfaceMethod") (EVar "n")) (EVar "ty")) (EApp (EVar "Some") (EApp (EVar "MethodDefault") (EVar "clauses")))) (EVar "l"))))))))))
-(DTypeSig false "defaultClauseSpan" (TyFun (TyCon "FunClause") (TyTuple (TyCon "Int") (TyCon "Int") (TyCon "Int") (TyCon "Int"))))
-(DFunDef false "defaultClauseSpan" ((PCon "FunClause" (PVar "pats") (PVar "body"))) (EApp (EApp (EVar "mergeSpan") (EApp (EApp (EVar "spansOf") (EVar "patSpan")) (EVar "pats"))) (EApp (EVar "exprSpan") (EVar "body"))))
+(DFunDef false "ifaceMethodPiece" ((PCon "IfaceMethod" (PVar "n") (PVar "ty") (PCon "Some" (PCon "MethodDefault" (PVar "clauses"))) (PVar "l"))) (EBlock (DoLet false false (PVar "sp") (EApp (EApp (EVar "spansOf") (EVar "clauseSpan")) (EVar "clauses"))) (DoExpr (EMatch (EVar "sp") (arm (PTuple (PVar "s") (PVar "sc") (PVar "en") (PVar "ec")) () (EApp (EApp (EApp (EApp (EApp (EVar "Piece") (EVar "s")) (EVar "sc")) (EVar "en")) (EVar "ec")) (ELam (PWild) (EApp (EVar "ifaceMethodDoc") (EApp (EApp (EApp (EApp (EVar "IfaceMethod") (EVar "n")) (EVar "ty")) (EApp (EVar "Some") (EApp (EVar "MethodDefault") (EVar "clauses")))) (EVar "l"))))))))))
 (DTypeSig false "ifaceMethodDoc" (TyFun (TyCon "IfaceMethod") (TyCon "Doc")))
 (DFunDef false "ifaceMethodDoc" ((PCon "IfaceMethod" (PVar "n") (PVar "ty") (PCon "None") PWild)) (EApp (EApp (EVar "Cat") (EApp (EVar "text") (EVar "n"))) (EApp (EApp (EVar "Cat") (EApp (EVar "text") (ELit (LString " : ")))) (EApp (EVar "sigTypeDoc") (EVar "ty")))))
 (DFunDef false "ifaceMethodDoc" ((PCon "IfaceMethod" (PVar "n") PWild (PCon "Some" (PCon "MethodDefault" (PVar "clauses"))) PWild)) (EApp (EApp (EVar "sepBy") (EVar "Hardline")) (EApp (EApp (EVar "map") (ELam ((PVar "c")) (EMatch (EVar "c") (arm (PCon "FunClause" (PVar "pats") (PVar "body")) () (EApp (EApp (EVar "Cat") (EApp (EApp (EVar "defHeader") (EVar "n")) (EVar "pats"))) (EApp (EVar "printDefRhs") (EVar "body"))))))) (EVar "clauses"))))
@@ -4911,9 +4905,7 @@ effAxesDoc axes =
 (DFunDef false "oneSuper" ((PRec "Super" ((rf "superHead" (PVar "n")) (rf "superParams" (PVar "ps"))) false)) (EApp (EApp (EVar "Cat") (EApp (EVar "text") (EVar "n"))) (EApp (EVar "concatD") (EApp (EApp (EMethodRef "map") (ELam ((PVar "p")) (EApp (EApp (EVar "Cat") (EApp (EVar "text") (ELit (LString " ")))) (EApp (EVar "text") (EVar "p"))))) (EVar "ps")))))
 (DTypeSig false "ifaceMethodPiece" (TyFun (TyCon "IfaceMethod") (TyCon "Piece")))
 (DFunDef false "ifaceMethodPiece" ((PCon "IfaceMethod" (PVar "n") (PVar "ty") (PCon "None") (PVar "l"))) (EMatch (EVar "l") (arm (PCon "Some" (PVar "loc")) () (EMatch (EApp (EVar "locSpan") (EVar "loc")) (arm (PTuple (PVar "s") (PVar "sc") (PVar "en") (PVar "ec")) () (EApp (EApp (EApp (EApp (EApp (EVar "Piece") (EVar "s")) (EVar "sc")) (EVar "en")) (EVar "ec")) (ELam (PWild) (EApp (EVar "ifaceMethodDoc") (EApp (EApp (EApp (EApp (EVar "IfaceMethod") (EVar "n")) (EVar "ty")) (EVar "None")) (EVar "l")))))))) (arm (PCon "None") () (EApp (EApp (EApp (EApp (EApp (EVar "Piece") (ELit (LInt 0))) (ELit (LInt 0))) (ELit (LInt 0))) (ELit (LInt 0))) (ELam (PWild) (EApp (EVar "ifaceMethodDoc") (EApp (EApp (EApp (EApp (EVar "IfaceMethod") (EVar "n")) (EVar "ty")) (EVar "None")) (EVar "l"))))))))
-(DFunDef false "ifaceMethodPiece" ((PCon "IfaceMethod" (PVar "n") (PVar "ty") (PCon "Some" (PCon "MethodDefault" (PVar "clauses"))) (PVar "l"))) (EBlock (DoLet false false (PVar "sp") (EApp (EApp (EVar "spansOf") (EVar "defaultClauseSpan")) (EVar "clauses"))) (DoExpr (EMatch (EVar "sp") (arm (PTuple (PVar "s") (PVar "sc") (PVar "en") (PVar "ec")) () (EApp (EApp (EApp (EApp (EApp (EVar "Piece") (EVar "s")) (EVar "sc")) (EVar "en")) (EVar "ec")) (ELam (PWild) (EApp (EVar "ifaceMethodDoc") (EApp (EApp (EApp (EApp (EVar "IfaceMethod") (EVar "n")) (EVar "ty")) (EApp (EVar "Some") (EApp (EVar "MethodDefault") (EVar "clauses")))) (EVar "l"))))))))))
-(DTypeSig false "defaultClauseSpan" (TyFun (TyCon "FunClause") (TyTuple (TyCon "Int") (TyCon "Int") (TyCon "Int") (TyCon "Int"))))
-(DFunDef false "defaultClauseSpan" ((PCon "FunClause" (PVar "pats") (PVar "body"))) (EApp (EApp (EVar "mergeSpan") (EApp (EApp (EVar "spansOf") (EVar "patSpan")) (EVar "pats"))) (EApp (EVar "exprSpan") (EVar "body"))))
+(DFunDef false "ifaceMethodPiece" ((PCon "IfaceMethod" (PVar "n") (PVar "ty") (PCon "Some" (PCon "MethodDefault" (PVar "clauses"))) (PVar "l"))) (EBlock (DoLet false false (PVar "sp") (EApp (EApp (EVar "spansOf") (EVar "clauseSpan")) (EVar "clauses"))) (DoExpr (EMatch (EVar "sp") (arm (PTuple (PVar "s") (PVar "sc") (PVar "en") (PVar "ec")) () (EApp (EApp (EApp (EApp (EApp (EVar "Piece") (EVar "s")) (EVar "sc")) (EVar "en")) (EVar "ec")) (ELam (PWild) (EApp (EVar "ifaceMethodDoc") (EApp (EApp (EApp (EApp (EVar "IfaceMethod") (EVar "n")) (EVar "ty")) (EApp (EVar "Some") (EApp (EVar "MethodDefault") (EVar "clauses")))) (EVar "l"))))))))))
 (DTypeSig false "ifaceMethodDoc" (TyFun (TyCon "IfaceMethod") (TyCon "Doc")))
 (DFunDef false "ifaceMethodDoc" ((PCon "IfaceMethod" (PVar "n") (PVar "ty") (PCon "None") PWild)) (EApp (EApp (EVar "Cat") (EApp (EVar "text") (EVar "n"))) (EApp (EApp (EVar "Cat") (EApp (EVar "text") (ELit (LString " : ")))) (EApp (EVar "sigTypeDoc") (EVar "ty")))))
 (DFunDef false "ifaceMethodDoc" ((PCon "IfaceMethod" (PVar "n") PWild (PCon "Some" (PCon "MethodDefault" (PVar "clauses"))) PWild)) (EApp (EApp (EVar "sepBy") (EVar "Hardline")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "c")) (EMatch (EVar "c") (arm (PCon "FunClause" (PVar "pats") (PVar "body")) () (EApp (EApp (EVar "Cat") (EApp (EApp (EVar "defHeader") (EVar "n")) (EVar "pats"))) (EApp (EVar "printDefRhs") (EVar "body"))))))) (EVar "clauses"))))

@@ -2729,6 +2729,11 @@ mapLetBindsB f ((LetBind n clauses site bid) :: rest) =
   let (rest2, c2) = mapLetBindsB f rest
   (LetBind n cs2 site bid :: rest2, c1 || c2)
 
+-- Rewrite one clause's body, keeping its parameter patterns.
+export
+mapFunClause : (Expr -> Expr) -> FunClause -> FunClause
+mapFunClause g (FunClause ps b) = FunClause ps (g b)
+
 mapFunClausesB : (Ty -> (Ty, Bool)) -> List FunClause -> (List FunClause, Bool)
 mapFunClausesB _ [] = ([], False)
 mapFunClausesB f ((FunClause ps e) :: rest) =

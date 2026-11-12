@@ -26,6 +26,7 @@ import frontend.ast.{
   Loc(..),
   MethodDefault(..),
   Pat,
+  mapFunClause,
   PropParam,
   Section(..),
 }
@@ -276,9 +277,6 @@ mapGuardArm g (GuardArm gs b) = GuardArm (map (mapGuard g) gs) (g b)
 mapLetBind : (Expr -> Expr) -> LetBind -> LetBind
 mapLetBind g (LetBind n clauses site bid) =
   LetBind n (map (mapFunClause g) clauses) site bid
-
-mapFunClause : (Expr -> Expr) -> FunClause -> FunClause
-mapFunClause g (FunClause ps b) = FunClause ps (g b)
 
 mapSection : (Expr -> Expr) -> Section -> Section
 mapSection _ (SecBare op) = SecBare op
