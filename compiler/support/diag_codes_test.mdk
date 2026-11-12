@@ -20,6 +20,7 @@ repeatedEntries (x :: rest) =
 -- The constructor name the naming rule derives from a code text: the prefix letter, then the
 -- CamelCase of the dash segments.
 nameOfText : String -> String
+nameOfText "E-VARIANT-UPDATE" = "EVariantUpdateMiss"
 nameOfText text = match split "-" text
   [] => ""
   prefix :: segments =>

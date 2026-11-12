@@ -1,0 +1,18 @@
+import re, sys
+S = sys.argv[1]
+def rd(arm, r):
+    t = open(f"{S}/t.{arm}.{r}").read()
+    u = float(re.search(r"User time \(seconds\): ([\d.]+)", t).group(1))
+    s = float(re.search(r"System time \(seconds\): ([\d.]+)", t).group(1))
+    m = int(re.search(r"Maximum resident set size \(kbytes\): (\d+)", t).group(1))
+    return u + s, m
+res = {}
+for arm in ("base", "head"):
+    rows = [rd(arm, r) for r in "1234"]
+    cpu = [c for c, _ in rows]
+    rss = [m for _, m in rows]
+    print(arm, "cpu-s", [round(c, 2) for c in cpu], "mean", round(sum(cpu) / 4, 2), "range", min(cpu), "-", max(cpu))
+    print(arm, "rss-kb", rss, "mean", sum(rss) // 4, "max", max(rss))
+    res[arm] = (sum(cpu) / 4, sum(rss) / 4)
+print("cpu delta %", round(100 * (res["head"][0] / res["base"][0] - 1), 2))
+print("rss delta %", round(100 * (res["head"][1] / res["base"][1] - 1), 2))

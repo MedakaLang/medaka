@@ -168,8 +168,8 @@ pipeline scratch = do
   _ <- writeFile
     (probe ++ "/process_probe.mdk")
     """
-import process.{SpawnOptions(..), PipeChoice(..), StartError(..), ProcessError(..), ProcessOperation(..), start}
-main = match start "/medaka-no-such-image" (SpawnOptions { argv = [], cwd = "/tmp", env = [], stdin = Null, stdout = Null, stderr = Null })
+import process.{SpawnOptions(..), PipeChoice(..), GroupChoice(..), StartError(..), ProcessError(..), ProcessOperation(..), start}
+main = match start "/medaka-no-such-image" (SpawnOptions { argv = [], cwd = "/tmp", env = [], stdin = Null, stdout = Null, stderr = Null, group = SameGroup })
   Err (StartRejected (SpawnFailed ExecImage _ _)) => println "missing image"
   Err (StartRejected (Unsupported "native process unsupported")) => println "unsupported"
   _ => println "unexpected result"

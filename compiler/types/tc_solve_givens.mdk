@@ -12,6 +12,8 @@
 -- `tc_stamp`, `tc_module`.
 
 import types.tc_types.{
+  PredicateSlotIndex,
+  predicateSlotIndexLookup,
   AssumAnswer(..),
   AssumptionTraceEntry(..),
   AssumptionTraceKind(..),
@@ -51,7 +53,7 @@ import frontend.ast.{
 }
 import types.evidence.{EvidenceBinderId(..), ScopeId(..), SolverEvidence(..)}
 import types.repr.{IfaceRef(..), Mono(..), lookupAssocI, normalize}
-import support.ordmap.{omInsert, omLookup, OrdMap}
+import support.ordmap.{omInsert, omLookup}
 import types.superclass.{SuperNode(..), lookupPos, mapAll, superClosure}
 import support.util.{allList, listLen, lookupAssoc, orElseOpt}
 import list.{drop, elemIndex}
@@ -72,13 +74,14 @@ predicateSlotIds (s :: rest) = match s.psBoundIds
 -- `idx` is the first-wins index `funPredicateSlotsIdxRef` mirrors from `funPredicateSlotsRef`.
 export
 lookupPredicateSlots : String ->
-  OrdMap (List PredicateSlot) ->
+  PredicateSlotIndex ->
   Option (List PredicateSlot)
-lookupPredicateSlots k idx = omLookup k idx
+lookupPredicateSlots k idx = predicateSlotIndexLookup k idx
 
 export
-predicateSlotIdsAt : String -> OrdMap (List PredicateSlot) -> List Int
-predicateSlotIdsAt name idx = predicateSlotIds (optionOr [] (omLookup name idx))
+predicateSlotIdsAt : String -> PredicateSlotIndex -> List Int
+predicateSlotIdsAt name idx =
+  predicateSlotIds (optionOr [] (predicateSlotIndexLookup name idx))
 
 assumAnswerBinder : AssumAnswer -> EvidenceBinderId
 assumAnswerBinder (SemanticGiven evidence) = givenEvidenceBinder evidence

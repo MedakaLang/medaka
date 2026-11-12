@@ -134,8 +134,8 @@ ifaceMethodsFaults : EvIndex ->
   List EvidenceFault ->
   List EvidenceFault
 ifaceMethodsFaults _ [] acc = acc
-ifaceMethodsFaults idx ((IfaceMethod _ _ (Some (MethodDefault _ e)) _) :: rest) acc =
-  ifaceMethodsFaults idx rest (exprFaults idx e acc)
+ifaceMethodsFaults idx ((IfaceMethod _ _ (Some (MethodDefault clauses)) _) :: rest) acc =
+  ifaceMethodsFaults idx rest (clausesFaults idx clauses acc)
 ifaceMethodsFaults idx ((IfaceMethod _ _ None _) :: rest) acc =
   ifaceMethodsFaults idx rest acc
 
@@ -316,7 +316,7 @@ kvsFaults idx ((k, v) :: rest) acc =
 (DFunDef false "declFaults" ((PVar "idx") (PVar "x0") (PVar "acc")) (ELetGroup ((lgb "go" (clause ((PCon "DFunDef" PWild PWild PWild (PVar "e") PWild PWild)) (EApp (EApp (EApp (EVar "exprFaults") (EVar "idx")) (EVar "e")) (EVar "acc"))) (clause ((PRec "DInterface" ((rf "methods" (PVar "ms"))) false)) (EApp (EApp (EApp (EVar "ifaceMethodsFaults") (EVar "idx")) (EVar "ms")) (EVar "acc"))) (clause ((PRec "DImpl" ((rf "methods" (PVar "ms"))) false)) (EApp (EApp (EApp (EVar "implMethodsFaults") (EVar "idx")) (EVar "ms")) (EVar "acc"))) (clause ((PCon "DProp" PWild PWild PWild (PVar "e"))) (EApp (EApp (EApp (EVar "exprFaults") (EVar "idx")) (EVar "e")) (EVar "acc"))) (clause ((PCon "DTest" PWild PWild (PVar "e"))) (EApp (EApp (EApp (EVar "exprFaults") (EVar "idx")) (EVar "e")) (EVar "acc"))) (clause ((PCon "DLetGroup" PWild (PVar "bs"))) (EApp (EApp (EApp (EVar "letBindsFaults") (EVar "idx")) (EVar "bs")) (EVar "acc"))) (clause ((PCon "DAttrib" PWild (PVar "d"))) (EApp (EVar "go") (EVar "d"))) (clause (PWild) (EVar "acc")))) (EApp (EVar "go") (EVar "x0"))))
 (DTypeSig false "ifaceMethodsFaults" (TyFun (TyCon "EvIndex") (TyFun (TyApp (TyCon "List") (TyCon "IfaceMethod")) (TyFun (TyApp (TyCon "List") (TyCon "EvidenceFault")) (TyApp (TyCon "List") (TyCon "EvidenceFault"))))))
 (DFunDef false "ifaceMethodsFaults" (PWild (PList) (PVar "acc")) (EVar "acc"))
-(DFunDef false "ifaceMethodsFaults" ((PVar "idx") (PCons (PCon "IfaceMethod" PWild PWild (PCon "Some" (PCon "MethodDefault" PWild (PVar "e"))) PWild) (PVar "rest")) (PVar "acc")) (EApp (EApp (EApp (EVar "ifaceMethodsFaults") (EVar "idx")) (EVar "rest")) (EApp (EApp (EApp (EVar "exprFaults") (EVar "idx")) (EVar "e")) (EVar "acc"))))
+(DFunDef false "ifaceMethodsFaults" ((PVar "idx") (PCons (PCon "IfaceMethod" PWild PWild (PCon "Some" (PCon "MethodDefault" (PVar "clauses"))) PWild) (PVar "rest")) (PVar "acc")) (EApp (EApp (EApp (EVar "ifaceMethodsFaults") (EVar "idx")) (EVar "rest")) (EApp (EApp (EApp (EVar "clausesFaults") (EVar "idx")) (EVar "clauses")) (EVar "acc"))))
 (DFunDef false "ifaceMethodsFaults" ((PVar "idx") (PCons (PCon "IfaceMethod" PWild PWild (PCon "None") PWild) (PVar "rest")) (PVar "acc")) (EApp (EApp (EApp (EVar "ifaceMethodsFaults") (EVar "idx")) (EVar "rest")) (EVar "acc")))
 (DTypeSig false "implMethodsFaults" (TyFun (TyCon "EvIndex") (TyFun (TyApp (TyCon "List") (TyCon "ImplMethod")) (TyFun (TyApp (TyCon "List") (TyCon "EvidenceFault")) (TyApp (TyCon "List") (TyCon "EvidenceFault"))))))
 (DFunDef false "implMethodsFaults" (PWild (PList) (PVar "acc")) (EVar "acc"))
@@ -439,7 +439,7 @@ kvsFaults idx ((k, v) :: rest) acc =
 (DFunDef false "declFaults" ((PVar "idx") (PVar "x0") (PVar "acc")) (ELetGroup ((lgb "go" (clause ((PCon "DFunDef" PWild PWild PWild (PVar "e") PWild PWild)) (EApp (EApp (EApp (EVar "exprFaults") (EVar "idx")) (EVar "e")) (EVar "acc"))) (clause ((PRec "DInterface" ((rf "methods" (PVar "ms"))) false)) (EApp (EApp (EApp (EVar "ifaceMethodsFaults") (EVar "idx")) (EVar "ms")) (EVar "acc"))) (clause ((PRec "DImpl" ((rf "methods" (PVar "ms"))) false)) (EApp (EApp (EApp (EVar "implMethodsFaults") (EVar "idx")) (EVar "ms")) (EVar "acc"))) (clause ((PCon "DProp" PWild PWild PWild (PVar "e"))) (EApp (EApp (EApp (EVar "exprFaults") (EVar "idx")) (EVar "e")) (EVar "acc"))) (clause ((PCon "DTest" PWild PWild (PVar "e"))) (EApp (EApp (EApp (EVar "exprFaults") (EVar "idx")) (EVar "e")) (EVar "acc"))) (clause ((PCon "DLetGroup" PWild (PVar "bs"))) (EApp (EApp (EApp (EVar "letBindsFaults") (EVar "idx")) (EVar "bs")) (EVar "acc"))) (clause ((PCon "DAttrib" PWild (PVar "d"))) (EApp (EVar "go") (EVar "d"))) (clause (PWild) (EVar "acc")))) (EApp (EVar "go") (EVar "x0"))))
 (DTypeSig false "ifaceMethodsFaults" (TyFun (TyCon "EvIndex") (TyFun (TyApp (TyCon "List") (TyCon "IfaceMethod")) (TyFun (TyApp (TyCon "List") (TyCon "EvidenceFault")) (TyApp (TyCon "List") (TyCon "EvidenceFault"))))))
 (DFunDef false "ifaceMethodsFaults" (PWild (PList) (PVar "acc")) (EVar "acc"))
-(DFunDef false "ifaceMethodsFaults" ((PVar "idx") (PCons (PCon "IfaceMethod" PWild PWild (PCon "Some" (PCon "MethodDefault" PWild (PVar "e"))) PWild) (PVar "rest")) (PVar "acc")) (EApp (EApp (EApp (EVar "ifaceMethodsFaults") (EVar "idx")) (EVar "rest")) (EApp (EApp (EApp (EVar "exprFaults") (EVar "idx")) (EVar "e")) (EVar "acc"))))
+(DFunDef false "ifaceMethodsFaults" ((PVar "idx") (PCons (PCon "IfaceMethod" PWild PWild (PCon "Some" (PCon "MethodDefault" (PVar "clauses"))) PWild) (PVar "rest")) (PVar "acc")) (EApp (EApp (EApp (EVar "ifaceMethodsFaults") (EVar "idx")) (EVar "rest")) (EApp (EApp (EApp (EVar "clausesFaults") (EVar "idx")) (EVar "clauses")) (EVar "acc"))))
 (DFunDef false "ifaceMethodsFaults" ((PVar "idx") (PCons (PCon "IfaceMethod" PWild PWild (PCon "None") PWild) (PVar "rest")) (PVar "acc")) (EApp (EApp (EApp (EVar "ifaceMethodsFaults") (EVar "idx")) (EVar "rest")) (EVar "acc")))
 (DTypeSig false "implMethodsFaults" (TyFun (TyCon "EvIndex") (TyFun (TyApp (TyCon "List") (TyCon "ImplMethod")) (TyFun (TyApp (TyCon "List") (TyCon "EvidenceFault")) (TyApp (TyCon "List") (TyCon "EvidenceFault"))))))
 (DFunDef false "implMethodsFaults" (PWild (PList) (PVar "acc")) (EVar "acc"))

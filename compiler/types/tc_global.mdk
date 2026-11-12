@@ -247,6 +247,7 @@ import frontend.ast.{
   Constraint(..),
   Decl(..),
   Expr(..),
+  FunClause(..),
   IfaceMethod(..),
   ImplMethod(..),
   Loc(..),
@@ -1542,9 +1543,23 @@ inferDefaultMethod : TcEnv ->
   List String ->
   IfaceMethod ->
   Unit
-inferDefaultMethod env iface dscope typarams (IfaceMethod mname mty (Some (MethodDefault pats body)) _) =
-  inferMethodBody env iface DefaultBody (typarams, mty, dscope) mname pats body
+inferDefaultMethod env iface dscope typarams (IfaceMethod mname mty (Some (MethodDefault clauses)) _) =
+  inferDefaultClauses env iface (typarams, mty, dscope) mname clauses
 inferDefaultMethod _env _ _ _ _ = ()
+
+-- Each clause is checked against the method's one signature, as an impl's clauses are.
+inferDefaultClauses : TcEnv ->
+  IfaceRef ->
+  (List String, Ty, List (String, List Kind)) ->
+  String ->
+  List FunClause ->
+  Unit
+inferDefaultClauses env iface sig mname xs0 = go xs0
+  where
+    go [] = ()
+    go ((FunClause pats body) :: rest) =
+      inferMethodBody env iface DefaultBody sig mname pats body
+      go rest
 
 -- infer each impl-with-`requires`' return-position method bodies; the interface
 -- method declarations come from the identity-keyed ClassEnv row at [cur].

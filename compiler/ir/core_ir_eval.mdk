@@ -103,6 +103,7 @@ import eval.eval.{
   narrowToIface,
   ModExports(..),
   evalVariantUpdate,
+  variantUpdateMiss,
   buildCtorFieldOrders,
   ctorFieldOrdersRef,
   methodAtNarrow,
@@ -266,6 +267,7 @@ cevalTree env root arms occs0 tree0 = go occs0 tree0
     -- a refutable `let` reaches here only through a lowering that keeps its decision
     go _ (CTFail (LetRefuted _)) = panic "let pattern match failure"
     go _ (CTFail (NoArm _)) = panic "no matching clause in match"
+    go _ (CTFail (VariantMiss site con)) = variantUpdateMiss site con
     go _ (CTLeaf i) = cevalArm env root arms i
     go occs (CTGuard i fail) = cevalGuardedArm env root arms occs i fail
     go occs (CTDrop sub) = go (cOccsTail occs) sub

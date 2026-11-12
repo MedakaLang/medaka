@@ -1,0 +1,3 @@
+base strict exit=0
+head strict exit=0
+files=342 same=342 different=0

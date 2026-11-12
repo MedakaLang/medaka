@@ -1,0 +1,10 @@
+          1 calls   1,626,380,926 Ir  1,626,380,926/call  mdk.user.m74797065732e74797065636865636b__workModules
+         26 calls     108,979,550 Ir   4,191,521/call  mdk.user.m66726f6e74656e642e7265736f6c7665__buildEnvMM
+         28 calls      26,836,430 Ir     958,443/call  mdk.user.m66726f6e74656e642e65786861757374__buildOracle
+         26 calls      17,930,630 Ir     689,639/call  mdk.user.m66726f6e74656e642e65786861757374__buildOracleOver
+         52 calls      17,627,133 Ir     338,983/call  mdk.user.m74797065732e74635f73636f7065__nameableIfaceMethodSet
+         52 calls      13,906,813 Ir     267,438/call  mdk.user.m74797065732e74635f656c6162__selfDeclArities
+        436 calls      13,778,571 Ir      31,602/call  mdk.user.m66726f6e74656e642e7265736f6c7665__importNamesIn
+         26 calls       8,047,792 Ir     309,530/call  mdk.user.m74797065732e74635f736f6c76655f636865636b__funSlotTableAfterPass
+         80 calls       2,692,354 Ir      33,654/call  mdk.user.m74797065732e74635f7479706573__predicateSlotSeed
+        446 calls         393,430 Ir         882/call  mdk.user.m66726f6e74656e642e65786861757374__oGetCtors

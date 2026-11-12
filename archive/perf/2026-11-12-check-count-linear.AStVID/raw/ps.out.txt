@@ -1,0 +1,23 @@
+NOTE: the TIME arm (per-stage wall clock) is OFF: nightly runs it (PERF_DEEP=1), or set PERF_TIME=1.
+############################################################################
+## PERF_ONLY=[modules] — NARROWED RUN. This is NOT a grading result:  ##
+## unnamed units did not run, and the end-of-run coverage guards are off.  ##
+############################################################################
+shape             N      net-N     net-2N     net-4N      r1     r2  verdict
+-------------------------------------------------------------------------------
+NOTE: QUICK mode (PERF_DEEP=0). Reduced scope, on purpose:
+  * manydefs SKIPPED entirely — the per-file lint tier's O(defs^2) detector.
+  * nestedparens SKIPPED entirely — #164's parse-superlinearity detector, ~3 min
+      of K=5 runs at N=16000 (see NESTEDPARENS_N); DEEP/nightly only, [G14].
+  * xref at N=2000 (-> 8000) instead of 4000 (-> 16000):
+      emit + wasm-emit still graded and ledgered (both >> the floor at 4N);
+      resolve drops under the 200ms floor and SKIPs — the #78 detector.
+  These run in nightly.yml. Locally: PERF_DEEP=1 sh test/diff_compiler_perf_scaling.sh
+modules         100   448.8 MB  1024.0 MB  2577.3 MB    2.28   2.52  ok
+           time typecheck: (TIME arm off — nightly grades it, see TIME_ARM; stage_ir_scaling grades modules:typecheck in instructions)
+---------------------------------------------------------------------
+1 ok, 0 known-superlinear (ledgered), 0 regressed (threshold 3.0x per doubling)
+TIME arm: off in this run (nightly grades it); lower/emit are graded in instructions by stage_ir_scaling, wasm-emit only by the nightly TIME arm
+OP-COUNT arm (issue #884): 0 per-stage op-ratios graded (deterministic, no floor)
+NOTE: PERF_ONLY=[modules] — the measured-nothing / op-arm-dead / backend-arm-dead
+      coverage guards were SKIPPED. This run graded only the named units.

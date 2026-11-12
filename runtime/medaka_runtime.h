@@ -31,6 +31,7 @@ _Noreturn void mdk_int_overflow_source(long long, long long, long long,
                                       const struct mdk_source_location *);
 _Noreturn void mdk_nonexhaustive_match_source(const struct mdk_source_location *);
 _Noreturn void mdk_let_refute_source(const struct mdk_source_location *);
+_Noreturn void mdk_variant_update_miss_source(long long, const struct mdk_source_location *);
 _Noreturn void mdk_oob_at_source(long long, const struct mdk_source_location *);
 _Noreturn void mdk_panic_source(long long, const struct mdk_source_location *);
 

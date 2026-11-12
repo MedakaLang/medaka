@@ -153,6 +153,7 @@ static int execute(const mdk_vm_program *program, uint32_t entry, mdk_vm_word cl
     [MDK_BC_JUMP] = &&jump, [MDK_BC_BRANCH_FALSE] = &&branch,
     [MDK_BC_TEST_LITERAL] = &&test_literal, [MDK_BC_TEST_UNIT] = &&test_unit,
     [MDK_BC_MATCH_FAIL] = &&match_fail, [MDK_BC_LET_REFUTED] = &&let_refuted,
+    [MDK_BC_VARIANT_MISS] = &&variant_miss,
     [MDK_BC_CALL_EXACT] = &&call, [MDK_BC_TAIL_EXACT] = &&tail_call,
     [MDK_BC_RETURN] = &&return_value,
     [MDK_BC_ADD] = &&binary, [MDK_BC_ADD_CHECKED] = &&binary,
@@ -825,6 +826,8 @@ match_fail:
   mdk_nonexhaustive_match_source(&program->sites[args[0]]);
 let_refuted:
   mdk_let_refute_source(&program->sites[args[0]]);
+variant_miss:
+  mdk_variant_update_miss_source((long long)pop(&stack), &program->sites[args[0]]);
 push:
   if (!mdk_vm_stack_push(&stack, value)) goto failed;
   goto next;

@@ -1,5 +1,5 @@
 # META
-source_lines=1072
+source_lines=1075
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_solve_givens: the given and assumption store of the solver: registering, scoping and answering
@@ -16,6 +16,8 @@ stages=DESUGAR,MARK
 -- `tc_stamp`, `tc_module`.
 
 import types.tc_types.{
+  PredicateSlotIndex,
+  predicateSlotIndexLookup,
   AssumAnswer(..),
   AssumptionTraceEntry(..),
   AssumptionTraceKind(..),
@@ -55,7 +57,7 @@ import frontend.ast.{
 }
 import types.evidence.{EvidenceBinderId(..), ScopeId(..), SolverEvidence(..)}
 import types.repr.{IfaceRef(..), Mono(..), lookupAssocI, normalize}
-import support.ordmap.{omInsert, omLookup, OrdMap}
+import support.ordmap.{omInsert, omLookup}
 import types.superclass.{SuperNode(..), lookupPos, mapAll, superClosure}
 import support.util.{allList, listLen, lookupAssoc, orElseOpt}
 import list.{drop, elemIndex}
@@ -76,13 +78,14 @@ predicateSlotIds (s :: rest) = match s.psBoundIds
 -- `idx` is the first-wins index `funPredicateSlotsIdxRef` mirrors from `funPredicateSlotsRef`.
 export
 lookupPredicateSlots : String ->
-  OrdMap (List PredicateSlot) ->
+  PredicateSlotIndex ->
   Option (List PredicateSlot)
-lookupPredicateSlots k idx = omLookup k idx
+lookupPredicateSlots k idx = predicateSlotIndexLookup k idx
 
 export
-predicateSlotIdsAt : String -> OrdMap (List PredicateSlot) -> List Int
-predicateSlotIdsAt name idx = predicateSlotIds (optionOr [] (omLookup name idx))
+predicateSlotIdsAt : String -> PredicateSlotIndex -> List Int
+predicateSlotIdsAt name idx =
+  predicateSlotIds (optionOr [] (predicateSlotIndexLookup name idx))
 
 assumAnswerBinder : AssumAnswer -> EvidenceBinderId
 assumAnswerBinder (SemanticGiven evidence) = givenEvidenceBinder evidence
@@ -1076,7 +1079,7 @@ registerActiveDictVars gctx scope x20 xs0 = go x20 xs0
       go (slot + 1) rest
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("types" "tc_types") ((mem "AssumAnswer" true) (mem "AssumptionTraceEntry" true) (mem "AssumptionTraceKind" true) (mem "GivenEntry" true) (mem "GivenMatch" true) (mem "GivenProvenance" true) (mem "GivenScope" true) (mem "PredicateRequest" true) (mem "PredicateSlot" true) (mem "PredicateSlotArgs" true) (mem "GraphCtx" false) (mem "MethodBodyInstance" false) (mem "ModuleCtx" false))))
+(DUse false (UseGroup ("types" "tc_types") ((mem "PredicateSlotIndex" false) (mem "predicateSlotIndexLookup" false) (mem "AssumAnswer" true) (mem "AssumptionTraceEntry" true) (mem "AssumptionTraceKind" true) (mem "GivenEntry" true) (mem "GivenMatch" true) (mem "GivenProvenance" true) (mem "GivenScope" true) (mem "PredicateRequest" true) (mem "PredicateSlot" true) (mem "PredicateSlotArgs" true) (mem "GraphCtx" false) (mem "MethodBodyInstance" false) (mem "ModuleCtx" false))))
 (DUse false (UseGroup ("types" "tc_mono") ((mem "containsI" false) (mem "dedupI" false) (mem "isBareTyvarMono" false) (mem "monoTyvarIds" false) (mem "monoVecSameGiven" false) (mem "peelQual" false) (mem "tyvarId" false) (mem "oblArgKey" false))))
 (DUse false (UseGroup ("types" "tc_state") ((mem "currentScopeStore" false) (mem "renderEvidenceBinder" false))))
 (DUse false (UseGroup ("types" "tc_env") ((mem "methodLevelConstraintVarNames" false) (mem "oblIfaceKey" false) (mem "sameIfaceDecl" false) (mem "superLookup" false))))
@@ -1085,7 +1088,7 @@ registerActiveDictVars gctx scope x20 xs0 = go x20 xs0
 (DUse false (UseGroup ("frontend" "ast") ((mem "TyConOrigin" true) (mem "Constraint" true) (mem "Route" true) (mem "Super" true) (mem "Ty" true))))
 (DUse false (UseGroup ("types" "evidence") ((mem "EvidenceBinderId" true) (mem "ScopeId" true) (mem "SolverEvidence" true))))
 (DUse false (UseGroup ("types" "repr") ((mem "IfaceRef" true) (mem "Mono" true) (mem "lookupAssocI" false) (mem "normalize" false))))
-(DUse false (UseGroup ("support" "ordmap") ((mem "omInsert" false) (mem "omLookup" false) (mem "OrdMap" false))))
+(DUse false (UseGroup ("support" "ordmap") ((mem "omInsert" false) (mem "omLookup" false))))
 (DUse false (UseGroup ("types" "superclass") ((mem "SuperNode" true) (mem "lookupPos" false) (mem "mapAll" false) (mem "superClosure" false))))
 (DUse false (UseGroup ("support" "util") ((mem "allList" false) (mem "listLen" false) (mem "lookupAssoc" false) (mem "orElseOpt" false))))
 (DUse false (UseGroup ("list") ((mem "drop" false) (mem "elemIndex" false))))
@@ -1095,10 +1098,10 @@ registerActiveDictVars gctx scope x20 xs0 = go x20 xs0
 (DTypeSig true "predicateSlotIds" (TyFun (TyApp (TyCon "List") (TyCon "PredicateSlot")) (TyApp (TyCon "List") (TyCon "Int"))))
 (DFunDef false "predicateSlotIds" ((PList)) (EListLit))
 (DFunDef false "predicateSlotIds" ((PCons (PVar "s") (PVar "rest"))) (EMatch (EFieldAccess (EVar "s") "psBoundIds") (arm (PList) () (EApp (EVar "predicateSlotIds") (EVar "rest"))) (arm (PCons (PVar "id") PWild) () (EBinOp "::" (EVar "id") (EApp (EVar "predicateSlotIds") (EVar "rest"))))))
-(DTypeSig true "lookupPredicateSlots" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "PredicateSlot"))) (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "PredicateSlot"))))))
-(DFunDef false "lookupPredicateSlots" ((PVar "k") (PVar "idx")) (EApp (EApp (EVar "omLookup") (EVar "k")) (EVar "idx")))
-(DTypeSig true "predicateSlotIdsAt" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "PredicateSlot"))) (TyApp (TyCon "List") (TyCon "Int")))))
-(DFunDef false "predicateSlotIdsAt" ((PVar "name") (PVar "idx")) (EApp (EVar "predicateSlotIds") (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "omLookup") (EVar "name")) (EVar "idx")))))
+(DTypeSig true "lookupPredicateSlots" (TyFun (TyCon "String") (TyFun (TyCon "PredicateSlotIndex") (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "PredicateSlot"))))))
+(DFunDef false "lookupPredicateSlots" ((PVar "k") (PVar "idx")) (EApp (EApp (EVar "predicateSlotIndexLookup") (EVar "k")) (EVar "idx")))
+(DTypeSig true "predicateSlotIdsAt" (TyFun (TyCon "String") (TyFun (TyCon "PredicateSlotIndex") (TyApp (TyCon "List") (TyCon "Int")))))
+(DFunDef false "predicateSlotIdsAt" ((PVar "name") (PVar "idx")) (EApp (EVar "predicateSlotIds") (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "predicateSlotIndexLookup") (EVar "name")) (EVar "idx")))))
 (DTypeSig false "assumAnswerBinder" (TyFun (TyCon "AssumAnswer") (TyCon "EvidenceBinderId")))
 (DFunDef false "assumAnswerBinder" ((PCon "SemanticGiven" (PVar "evidence"))) (EApp (EVar "givenEvidenceBinder") (EVar "evidence")))
 (DFunDef false "assumAnswerBinder" ((PCon "LegacyScalar" (PVar "binder"))) (EVar "binder"))
@@ -1257,7 +1260,7 @@ registerActiveDictVars gctx scope x20 xs0 = go x20 xs0
 (DFunDef false "registerActiveDictVars" ((PVar "gctx") (PVar "scope") (PVar "x20") (PVar "xs0")) (ELetGroup ((lgb "go" (clause (PWild (PList)) (ELit LUnit)) (clause ((PVar "slot") (PCons (PVar "s") (PVar "rest"))) (EBlock (DoExpr (EApp (EApp (EApp (EVar "registerEachActive") (EVar "gctx")) (EFieldAccess (EVar "s") "psBoundIds")) (EApp (EApp (EVar "Scopes.binderAt") (EVar "scope")) (EVar "slot")))) (DoExpr (EApp (EApp (EVar "go") (EBinOp "+" (EVar "slot") (ELit (LInt 1)))) (EVar "rest"))))))) (EApp (EApp (EVar "go") (EVar "x20")) (EVar "xs0"))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("types" "tc_types") ((mem "AssumAnswer" true) (mem "AssumptionTraceEntry" true) (mem "AssumptionTraceKind" true) (mem "GivenEntry" true) (mem "GivenMatch" true) (mem "GivenProvenance" true) (mem "GivenScope" true) (mem "PredicateRequest" true) (mem "PredicateSlot" true) (mem "PredicateSlotArgs" true) (mem "GraphCtx" false) (mem "MethodBodyInstance" false) (mem "ModuleCtx" false))))
+(DUse false (UseGroup ("types" "tc_types") ((mem "PredicateSlotIndex" false) (mem "predicateSlotIndexLookup" false) (mem "AssumAnswer" true) (mem "AssumptionTraceEntry" true) (mem "AssumptionTraceKind" true) (mem "GivenEntry" true) (mem "GivenMatch" true) (mem "GivenProvenance" true) (mem "GivenScope" true) (mem "PredicateRequest" true) (mem "PredicateSlot" true) (mem "PredicateSlotArgs" true) (mem "GraphCtx" false) (mem "MethodBodyInstance" false) (mem "ModuleCtx" false))))
 (DUse false (UseGroup ("types" "tc_mono") ((mem "containsI" false) (mem "dedupI" false) (mem "isBareTyvarMono" false) (mem "monoTyvarIds" false) (mem "monoVecSameGiven" false) (mem "peelQual" false) (mem "tyvarId" false) (mem "oblArgKey" false))))
 (DUse false (UseGroup ("types" "tc_state") ((mem "currentScopeStore" false) (mem "renderEvidenceBinder" false))))
 (DUse false (UseGroup ("types" "tc_env") ((mem "methodLevelConstraintVarNames" false) (mem "oblIfaceKey" false) (mem "sameIfaceDecl" false) (mem "superLookup" false))))
@@ -1266,7 +1269,7 @@ registerActiveDictVars gctx scope x20 xs0 = go x20 xs0
 (DUse false (UseGroup ("frontend" "ast") ((mem "TyConOrigin" true) (mem "Constraint" true) (mem "Route" true) (mem "Super" true) (mem "Ty" true))))
 (DUse false (UseGroup ("types" "evidence") ((mem "EvidenceBinderId" true) (mem "ScopeId" true) (mem "SolverEvidence" true))))
 (DUse false (UseGroup ("types" "repr") ((mem "IfaceRef" true) (mem "Mono" true) (mem "lookupAssocI" false) (mem "normalize" false))))
-(DUse false (UseGroup ("support" "ordmap") ((mem "omInsert" false) (mem "omLookup" false) (mem "OrdMap" false))))
+(DUse false (UseGroup ("support" "ordmap") ((mem "omInsert" false) (mem "omLookup" false))))
 (DUse false (UseGroup ("types" "superclass") ((mem "SuperNode" true) (mem "lookupPos" false) (mem "mapAll" false) (mem "superClosure" false))))
 (DUse false (UseGroup ("support" "util") ((mem "allList" false) (mem "listLen" false) (mem "lookupAssoc" false) (mem "orElseOpt" false))))
 (DUse false (UseGroup ("list") ((mem "drop" false) (mem "elemIndex" false))))
@@ -1276,10 +1279,10 @@ registerActiveDictVars gctx scope x20 xs0 = go x20 xs0
 (DTypeSig true "predicateSlotIds" (TyFun (TyApp (TyCon "List") (TyCon "PredicateSlot")) (TyApp (TyCon "List") (TyCon "Int"))))
 (DFunDef false "predicateSlotIds" ((PList)) (EListLit))
 (DFunDef false "predicateSlotIds" ((PCons (PVar "s") (PVar "rest"))) (EMatch (EFieldAccess (EVar "s") "psBoundIds") (arm (PList) () (EApp (EVar "predicateSlotIds") (EVar "rest"))) (arm (PCons (PVar "id") PWild) () (EBinOp "::" (EVar "id") (EApp (EVar "predicateSlotIds") (EVar "rest"))))))
-(DTypeSig true "lookupPredicateSlots" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "PredicateSlot"))) (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "PredicateSlot"))))))
-(DFunDef false "lookupPredicateSlots" ((PVar "k") (PVar "idx")) (EApp (EApp (EVar "omLookup") (EVar "k")) (EVar "idx")))
-(DTypeSig true "predicateSlotIdsAt" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "PredicateSlot"))) (TyApp (TyCon "List") (TyCon "Int")))))
-(DFunDef false "predicateSlotIdsAt" ((PVar "name") (PVar "idx")) (EApp (EVar "predicateSlotIds") (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "omLookup") (EVar "name")) (EVar "idx")))))
+(DTypeSig true "lookupPredicateSlots" (TyFun (TyCon "String") (TyFun (TyCon "PredicateSlotIndex") (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "PredicateSlot"))))))
+(DFunDef false "lookupPredicateSlots" ((PVar "k") (PVar "idx")) (EApp (EApp (EVar "predicateSlotIndexLookup") (EVar "k")) (EVar "idx")))
+(DTypeSig true "predicateSlotIdsAt" (TyFun (TyCon "String") (TyFun (TyCon "PredicateSlotIndex") (TyApp (TyCon "List") (TyCon "Int")))))
+(DFunDef false "predicateSlotIdsAt" ((PVar "name") (PVar "idx")) (EApp (EVar "predicateSlotIds") (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "predicateSlotIndexLookup") (EVar "name")) (EVar "idx")))))
 (DTypeSig false "assumAnswerBinder" (TyFun (TyCon "AssumAnswer") (TyCon "EvidenceBinderId")))
 (DFunDef false "assumAnswerBinder" ((PCon "SemanticGiven" (PVar "evidence"))) (EApp (EVar "givenEvidenceBinder") (EVar "evidence")))
 (DFunDef false "assumAnswerBinder" ((PCon "LegacyScalar" (PVar "binder"))) (EVar "binder"))

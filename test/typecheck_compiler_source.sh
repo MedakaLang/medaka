@@ -1074,7 +1074,8 @@ data GivenScope =
   | GSImplRequires
 funPredicateSlotsRef : Ref (List (String, List PredicateSlot))
 methodPredicateSlotsRef : Ref (List (String, List MethodPredicateSlot))
-crossModuleFunPredicateSlotsRef : Ref (List (String, List PredicateSlot))
+crossModuleFunPredicateSlotsRef : Ref FunSlotTable
+fstRows : List (String, List PredicateSlot),
 crossModuleFunPredicateSlotsQualRef : Ref (List ((String, String), List PredicateSlot))
 crossModuleMethodPredicateSlotsRef : Ref (List (String, List MethodPredicateSlot))
 crossModuleMethodPredicateSlotsQualRef : Ref (List ((String, String), List MethodPredicateSlot))'

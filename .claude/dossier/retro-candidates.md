@@ -57,7 +57,10 @@ created; each had one recorded incident behind it.
   tc-s0-1-the-prelude-is-a-module, 2026-11-11: the run before the fix round (43117273266) did not cover the
   fix round and a second run (43129958684) was needed. Second sighting: interp-v3-1-split-program,
   2026-11-12: the run (43136531690) was on the head before FIX-1; the fix round, two generated-file commits
-  and the land-time resync then hit `compiler-soundness` and `gates_2` reds in the PR run instead. Held: cost.
+  and the land-time resync then hit `compiler-soundness` and `gates_2` reds in the PR run instead. Third
+  sighting: tc-s0-2-accepted-means-runnable, 2026-11-12: the run (43175095675) before the fix round found two
+  real reds (`bc_vm_test`, the fmt roster count) the slices missed, then a second run (43200263016) on the
+  head after the fix round was needed as the new gate's cost sample. Held: cost.
   Look for a tool route first: `pr.sh` could warn when a full run exists only for a non-head SHA. Would land
   in: `sprint-orchestrator` end of sprint, step 1b. Expires: 2026-12-23.
 - **A packet whose slice adds backticked names to stdlib doc comments names `diff_compiler_doc_stdlib_reference`.**
@@ -69,3 +72,8 @@ created; each had one recorded incident behind it.
   sighting: interp-v3-1-split-program, 2026-11-12: "89 of 90 pass split" was reported while only 36 (later 59
   of 92) fixtures made any call across the boundary; the rest passed trivially. Held: relevance. Unclear
   outside a corpus-differential slice. Would land in: `sprint-packet` §5 report format. Expires: 2026-12-23.
+- **A `gh` body file gets a unique name (`mktemp`), never a fixed scratch path.** First sighting:
+  mcp-runtime-06-owned-group, 2026-11-11: `Write` refused a fixed `pr-body.md` that an earlier sprint left in the
+  shared scratch dir, and the following `gh api -X PATCH -F body=@pr-body.md` published that other sprint's body
+  on the PR until a read-back caught it. Held: relevance. One slip, corrected by [W-GH-WRITE-VERIFY]'s read-back.
+  Would land in: `sprint-orchestrator` standing rules. Expires: 2026-12-23.

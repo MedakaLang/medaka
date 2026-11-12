@@ -1,9 +1,29 @@
 dynFor : ModuleCtx -> DynCtx
 elabFactsOf : DriveOutputs -> Map Int BinderRow -> ElabFacts
 emptyDriveOutputs : Unit -> DriveOutputs
+funSlotRows : FunSlotTable -> List (String, List PredicateSlot)
+funSlotRowsNamed : Map String Unit -> FunSlotTable -> List (String, List PredicateSlot)
+funSlotTableAfterModule : ModulePassRows -> FunSlotTable -> FunSlotTable
+funSlotTableEmpty : FunSlotTable
+funSlotTableOf : List (String, List PredicateSlot) -> FunSlotTable
+funSlotTablePrepend : List (String, List PredicateSlot) -> FunSlotTable -> FunSlotTable
 grantTopKey : String -> String -> String
 manifestDriverFor : DriveInputs -> Option String -> Option EntryKey
 methodGrantKey : String -> String -> String
+predicateSlotIndexDeduped : PredicateSlotIndex -> Map String (List PredicateSlot)
+predicateSlotIndexFront : PredicateSlotIndex -> Int
+predicateSlotIndexInsert : String -> List PredicateSlot -> PredicateSlotIndex -> PredicateSlotIndex
+predicateSlotIndexKept : PredicateSlotIndex -> Map String Unit
+predicateSlotIndexLookup : String -> PredicateSlotIndex -> Option (List PredicateSlot)
+predicateSlotIndexMap : (List PredicateSlot -> List PredicateSlot) -> PredicateSlotIndex -> PredicateSlotIndex
+predicateSlotIndexOf : List (String, List PredicateSlot) -> PredicateSlotIndex
+predicateSlotIndexOwn : PredicateSlotIndex -> Map String (List PredicateSlot)
+predicateSlotIndexOwnRows : PredicateSlotIndex -> Int
+predicateSlotRowWithoutArgs : (a, List PredicateSlot) -> (a, List PredicateSlot)
+predicateSlotSeed : List (String, List PredicateSlot) -> Map String Unit -> FunSlotTable -> PredicateSlotSeed
+predicateSlotsWithoutArgs : List PredicateSlot -> List PredicateSlot
 setGrantIds : Ref (Map String (List Int)) -> (String, List Int) -> Unit
 siteFor : ModuleCtx -> SiteCtx
+slotCarriesArgs : PredicateSlot -> Bool
+unmaskedRows : Map String Unit -> Int -> List (String, List PredicateSlot) -> (List (String, List PredicateSlot), Int)
 withPublishedManifests : List ManifestRequest -> List CapabilityManifest -> DriveOutputs -> DriveOutputs

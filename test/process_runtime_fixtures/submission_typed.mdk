@@ -1,6 +1,6 @@
 import process.{
   SpawnOptions(..),
-  PipeChoice(..),
+  PipeChoice(..), GroupChoice(..),
   ProcessError,
   ExitStatus(..),
   submit,
@@ -17,6 +17,7 @@ options = SpawnOptions {
   stdin = Null,
   stdout = Null,
   stderr = Null,
+  group = SameGroup,
 }
 
 launch : Unit ->

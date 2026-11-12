@@ -76,6 +76,7 @@ mapDoStmtsB : (Ty -> (Ty, Bool)) -> List DoStmt -> (List DoStmt, Bool)
 mapExprsB : (Ty -> (Ty, Bool)) -> List Expr -> (List Expr, Bool)
 mapFieldAssignsB : (Ty -> (Ty, Bool)) -> List FieldAssign -> (List FieldAssign, Bool)
 mapFieldsB : (Ty -> (Ty, Bool)) -> List Field -> (List Field, Bool)
+mapFunClause : (Expr -> Expr) -> FunClause -> FunClause
 mapFunClausesB : (Ty -> (Ty, Bool)) -> List FunClause -> (List FunClause, Bool)
 mapGuardArmsB : (Ty -> (Ty, Bool)) -> List GuardArm -> (List GuardArm, Bool)
 mapGuardsB : (Ty -> (Ty, Bool)) -> List Guard -> (List Guard, Bool)

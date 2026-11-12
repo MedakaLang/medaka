@@ -16,7 +16,6 @@ import test.{
   expectTrue,
 }
 import frontend.ast.{Route(..), TyConOrigin(..)}
-import support.ordmap.{omEmpty, omInsert}
 import types.effect_rows.{pureRow}
 import types.evidence.{EvidenceBinderId, ScopeId, SolverEvidence(..)}
 import types.repr.{IfaceRef(..), Mono(..), Tyvar(..)}
@@ -40,9 +39,9 @@ import types.tc_solve_givens.{
 import types.tc_state.{currentScopeStore, dictParamName, probeGraphCtx}
 import types.tc_test_support.{boolM, fresh, ifaceOf, intM, varM}
 import types.tc_types.{
-  AssumAnswer(..), GivenEntry(..), GivenMatch(..), GivenProvenance(..),
-  GivenScope(..), GraphCtx, PredicateRequest(..), PredicateSlot(..),
-  PredicateSlotArgs(..)
+  predicateSlotIndexOf, AssumAnswer(..), GivenEntry(..), GivenMatch(..),
+  GivenProvenance(..), GivenScope(..), GraphCtx, PredicateRequest(..),
+  PredicateSlot(..), PredicateSlotArgs(..)
 }
 
 -- ── fixtures ──────────────────────────────────────────────────────────────
@@ -93,8 +92,9 @@ test "predicateSlotIds keeps the first bound id of each slot and skips a slot th
     ])
 
 test "predicateSlotIdsAt reads the named function's slots and nothing for an unknown name" =
-  let idx =
-    omInsert "f" [slotOf "A" [varM 3] [3], slotOf "B" [varM 7] [7]] omEmpty
+  let idx = predicateSlotIndexOf [
+    ("f", [slotOf "A" [varM 3] [3], slotOf "B" [varM 7] [7]]),
+  ]
   expectAll [
     expectEqual [3, 7] (predicateSlotIdsAt "f" idx),
     expectEqual [] (predicateSlotIdsAt "g" idx),
@@ -102,8 +102,9 @@ test "predicateSlotIdsAt reads the named function's slots and nothing for an unk
 
 test "enclSlot is the position of a tyvar among the enclosing function's slot ids" =
   let m = fresh ()
-  m.mcCells.funPredicateSlotsIdxRef :=
-    omInsert "f" [slotOf "A" [varM 3] [3], slotOf "B" [varM 7] [7]] omEmpty
+  m.mcCells.funPredicateSlotsIdxRef := predicateSlotIndexOf [
+    ("f", [slotOf "A" [varM 3] [3], slotOf "B" [varM 7] [7]]),
+  ]
   expectAll [
     expectEqual (Some 1) (enclSlot m "f" (varM 7)),
     expectEqual None (enclSlot m "f" (varM 8)),
