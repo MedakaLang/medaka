@@ -1,0 +1,8 @@
+cmd: medaka check
+exit: 1
+---
+error: test/error_quality_fixtures/typecheck/thenable_arg_scalar_when.mdk:1:17: `when` needs a `Thenable` value here, such as an action, `Option` or `Result`, but got `Unit`; pass a `Thenable` value (for example `Some x` or `Ok x`) instead of the plain `Unit`
+  |
+1 | main = when True (println "x")
+  |                  ^
+  help: pass a `Thenable` value (for example `Some x` or `Ok x`) instead of the plain `Unit`

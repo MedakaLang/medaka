@@ -887,6 +887,21 @@ export
 doBindArgHint : String -> String
 doBindArgHint argTy = "bind a plain `\{argTy}` with `let` instead of `<-`"
 
+-- The same container-vs-scalar shape, when the parameter's head variable carries
+-- a `Thenable` obligation: the callee wants a Thenable value, not a collection.
+export
+thenableArgMsg : Option String -> String -> String
+thenableArgMsg fn argTy =
+  let who = match fn
+    Some n => "`\{n}`"
+    None => "this function"
+  "\{who} needs a `Thenable` value here, such as an action, `Option` or `Result`, but got `\{argTy}`; \{thenableArgHint argTy}"
+
+export
+thenableArgHint : String -> String
+thenableArgHint argTy =
+  "pass a `Thenable` value (for example `Some x` or `Ok x`) instead of the plain `\{argTy}`"
+
 -- render a tuple element to source-ish text for the `add 1 2` fix, for the simple
 -- literal/var/negation cases; None for anything a full printer would be needed for.
 renderCallArg : Expr -> Option String
