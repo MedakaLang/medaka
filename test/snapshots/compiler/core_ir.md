@@ -1,5 +1,5 @@
 # META
-source_lines=800
+source_lines=808
 stages=DESUGAR,MARK
 # SOURCE
 import types.symbol_origins.{CoreSymbolOrigins, SymbolOrigin(..)}
@@ -555,6 +555,14 @@ originOf facts name = do
   symbols <- facts.factSymbolOrigins
   omLookup name symbols.functions
 
+-- The id of the module whose source declares the impl filed under the instance
+-- key [key], when the facts record one.
+export
+implOwner : DeclFacts -> String -> Option String
+implOwner facts key = do
+  symbols <- facts.factSymbolOrigins
+  omLookup key symbols.impls
+
 -- ── binder walk ──────────────────────────────────────────────────────────────
 -- One traversal of every binder in a program, in a fixed order, with the id each
 -- is given by [visit]: first every binder pattern, then every named function
@@ -898,6 +906,8 @@ mapStmtBinders f (CSAssign x e) = CSAssign x (mapExprBinders f e)
 (DFunDef false "originModule" ((PVar "facts") (PVar "name")) (EMatch (EApp (EApp (EVar "originOf") (EVar "facts")) (EVar "name")) (arm (PCon "Some" (PCon "ModuleOrigin" (PVar "mid") PWild)) () (EVar "mid")) (arm PWild () (ELit (LString "")))))
 (DTypeSig true "originOf" (TyFun (TyCon "DeclFacts") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "SymbolOrigin")))))
 (DFunDef false "originOf" ((PVar "facts") (PVar "name")) (EApp (EApp (EVar "$core.andThen") (EFieldAccess (EVar "facts") "factSymbolOrigins")) (ELam ((PVar "symbols")) (EApp (EApp (EVar "omLookup") (EVar "name")) (EFieldAccess (EVar "symbols") "functions")))))
+(DTypeSig true "implOwner" (TyFun (TyCon "DeclFacts") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String")))))
+(DFunDef false "implOwner" ((PVar "facts") (PVar "key")) (EApp (EApp (EVar "$core.andThen") (EFieldAccess (EVar "facts") "factSymbolOrigins")) (ELam ((PVar "symbols")) (EApp (EApp (EVar "omLookup") (EVar "key")) (EFieldAccess (EVar "symbols") "impls")))))
 (DTypeAlias true "BinderVisit" () (TyFun (TyCon "BinderSite") (TyFun (TyCon "String") (TyFun (TyCon "BinderId") (TyCon "BinderId")))))
 (DData Public "BinderSite" () ((variant "PatternBinder" (ConPos (TyApp (TyCon "Option") (TyCon "CExpr")))) (variant "FunctionBinder" (ConPos (TyApp (TyCon "List") (TyCon "CClause"))))) ())
 (DData Private "BinderPass" () ((variant "PatternPass" (ConPos)) (variant "FunctionPass" (ConPos))) ())
@@ -1088,6 +1098,8 @@ mapStmtBinders f (CSAssign x e) = CSAssign x (mapExprBinders f e)
 (DFunDef false "originModule" ((PVar "facts") (PVar "name")) (EMatch (EApp (EApp (EVar "originOf") (EVar "facts")) (EVar "name")) (arm (PCon "Some" (PCon "ModuleOrigin" (PVar "mid") PWild)) () (EVar "mid")) (arm PWild () (ELit (LString "")))))
 (DTypeSig true "originOf" (TyFun (TyCon "DeclFacts") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "SymbolOrigin")))))
 (DFunDef false "originOf" ((PVar "facts") (PVar "name")) (EApp (EApp (EVar "$core.andThen") (EFieldAccess (EVar "facts") "factSymbolOrigins")) (ELam ((PVar "symbols")) (EApp (EApp (EVar "omLookup") (EVar "name")) (EFieldAccess (EVar "symbols") "functions")))))
+(DTypeSig true "implOwner" (TyFun (TyCon "DeclFacts") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String")))))
+(DFunDef false "implOwner" ((PVar "facts") (PVar "key")) (EApp (EApp (EVar "$core.andThen") (EFieldAccess (EVar "facts") "factSymbolOrigins")) (ELam ((PVar "symbols")) (EApp (EApp (EVar "omLookup") (EVar "key")) (EFieldAccess (EVar "symbols") "impls")))))
 (DTypeAlias true "BinderVisit" () (TyFun (TyCon "BinderSite") (TyFun (TyCon "String") (TyFun (TyCon "BinderId") (TyCon "BinderId")))))
 (DData Public "BinderSite" () ((variant "PatternBinder" (ConPos (TyApp (TyCon "Option") (TyCon "CExpr")))) (variant "FunctionBinder" (ConPos (TyApp (TyCon "List") (TyCon "CClause"))))) ())
 (DData Private "BinderPass" () ((variant "PatternPass" (ConPos)) (variant "FunctionPass" (ConPos))) ())

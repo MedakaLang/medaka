@@ -1,5 +1,5 @@
 # META
-source_lines=623
+source_lines=648
 stages=DESUGAR,MARK
 # SOURCE
 import types.symbol_origins.{SymbolOrigin(..), CoreSymbolOrigins(..)}
@@ -424,28 +424,53 @@ originSexp (GeneratedOrigin family parts) =
 originSexp (BuiltinOrigin tag) = node "builtin" [escStr tag]
 
 originsSexp : CoreSymbolOrigins -> String
-originsSexp origins = node "origins" [
-  slist
-    (map
-      (name => node "function" [
-        escStr name,
-        originSexp (originAt name origins.functions),
-      ])
-      (omKeys origins.functions)),
-  slist
-    (map
-      (owner => node "owner" [
-        escStr owner,
+originsSexp origins =
+  node
+    "origins"
+    ([
         slist
           (map
-            (name => node "constructor" [
+            (name => node "function" [
               escStr name,
-              originSexp (originAt name (ownerAt owner origins.constructors)),
+              originSexp (originAt name origins.functions),
             ])
-            (omKeys (ownerAt owner origins.constructors))),
-      ])
-      (omKeys origins.constructors)),
-]
+            (omKeys origins.functions)),
+        slist
+          (map
+            (owner => node "owner" [
+              escStr owner,
+              slist
+                (map
+                  (name => node "constructor" [
+                    escStr name,
+                    originSexp
+                      (originAt name (ownerAt owner origins.constructors)),
+                  ])
+                  (omKeys (ownerAt owner origins.constructors))),
+            ])
+            (omKeys origins.constructors)),
+      ]
+      ++ implsSexp origins.impls)
+
+-- A trailing node, printed only when there is an impl to record so a program
+-- with none serializes as it did before the node existed.
+implsSexp : OrdMap String -> List String
+implsSexp impls = match omKeys impls
+  [] => []
+  keys => [
+    node "impls" [
+      slist
+        (map
+          (key => node "impl" [
+            escStr key,
+            escStr
+              (optionOrPanic
+                "symbol origin: missing serialized impl"
+                (omLookup key impls)),
+          ])
+          keys),
+    ],
+  ]
 
 originAt : String -> OrdMap SymbolOrigin -> SymbolOrigin
 originAt name rows =
@@ -748,7 +773,9 @@ manifestStringSexp = option "none" (value => node "some" [escStr value])
 (DFunDef false "originSexp" ((PCon "GeneratedOrigin" (PVar "family") (PVar "parts"))) (EApp (EApp (EVar "node") (ELit (LString "generated"))) (EListLit (EApp (EVar "escStr") (EVar "family")) (EApp (EVar "slist") (EApp (EApp (EVar "map") (EVar "escStr")) (EVar "parts"))))))
 (DFunDef false "originSexp" ((PCon "BuiltinOrigin" (PVar "tag"))) (EApp (EApp (EVar "node") (ELit (LString "builtin"))) (EListLit (EApp (EVar "escStr") (EVar "tag")))))
 (DTypeSig false "originsSexp" (TyFun (TyCon "CoreSymbolOrigins") (TyCon "String")))
-(DFunDef false "originsSexp" ((PVar "origins")) (EApp (EApp (EVar "node") (ELit (LString "origins"))) (EListLit (EApp (EVar "slist") (EApp (EApp (EVar "map") (ELam ((PVar "name")) (EApp (EApp (EVar "node") (ELit (LString "function"))) (EListLit (EApp (EVar "escStr") (EVar "name")) (EApp (EVar "originSexp") (EApp (EApp (EVar "originAt") (EVar "name")) (EFieldAccess (EVar "origins") "functions"))))))) (EApp (EVar "omKeys") (EFieldAccess (EVar "origins") "functions")))) (EApp (EVar "slist") (EApp (EApp (EVar "map") (ELam ((PVar "owner")) (EApp (EApp (EVar "node") (ELit (LString "owner"))) (EListLit (EApp (EVar "escStr") (EVar "owner")) (EApp (EVar "slist") (EApp (EApp (EVar "map") (ELam ((PVar "name")) (EApp (EApp (EVar "node") (ELit (LString "constructor"))) (EListLit (EApp (EVar "escStr") (EVar "name")) (EApp (EVar "originSexp") (EApp (EApp (EVar "originAt") (EVar "name")) (EApp (EApp (EVar "ownerAt") (EVar "owner")) (EFieldAccess (EVar "origins") "constructors")))))))) (EApp (EVar "omKeys") (EApp (EApp (EVar "ownerAt") (EVar "owner")) (EFieldAccess (EVar "origins") "constructors"))))))))) (EApp (EVar "omKeys") (EFieldAccess (EVar "origins") "constructors")))))))
+(DFunDef false "originsSexp" ((PVar "origins")) (EApp (EApp (EVar "node") (ELit (LString "origins"))) (EBinOp "++" (EListLit (EApp (EVar "slist") (EApp (EApp (EVar "map") (ELam ((PVar "name")) (EApp (EApp (EVar "node") (ELit (LString "function"))) (EListLit (EApp (EVar "escStr") (EVar "name")) (EApp (EVar "originSexp") (EApp (EApp (EVar "originAt") (EVar "name")) (EFieldAccess (EVar "origins") "functions"))))))) (EApp (EVar "omKeys") (EFieldAccess (EVar "origins") "functions")))) (EApp (EVar "slist") (EApp (EApp (EVar "map") (ELam ((PVar "owner")) (EApp (EApp (EVar "node") (ELit (LString "owner"))) (EListLit (EApp (EVar "escStr") (EVar "owner")) (EApp (EVar "slist") (EApp (EApp (EVar "map") (ELam ((PVar "name")) (EApp (EApp (EVar "node") (ELit (LString "constructor"))) (EListLit (EApp (EVar "escStr") (EVar "name")) (EApp (EVar "originSexp") (EApp (EApp (EVar "originAt") (EVar "name")) (EApp (EApp (EVar "ownerAt") (EVar "owner")) (EFieldAccess (EVar "origins") "constructors")))))))) (EApp (EVar "omKeys") (EApp (EApp (EVar "ownerAt") (EVar "owner")) (EFieldAccess (EVar "origins") "constructors"))))))))) (EApp (EVar "omKeys") (EFieldAccess (EVar "origins") "constructors"))))) (EApp (EVar "implsSexp") (EFieldAccess (EVar "origins") "impls")))))
+(DTypeSig false "implsSexp" (TyFun (TyApp (TyCon "OrdMap") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String"))))
+(DFunDef false "implsSexp" ((PVar "impls")) (EMatch (EApp (EVar "omKeys") (EVar "impls")) (arm (PList) () (EListLit)) (arm (PVar "keys") () (EListLit (EApp (EApp (EVar "node") (ELit (LString "impls"))) (EListLit (EApp (EVar "slist") (EApp (EApp (EVar "map") (ELam ((PVar "key")) (EApp (EApp (EVar "node") (ELit (LString "impl"))) (EListLit (EApp (EVar "escStr") (EVar "key")) (EApp (EVar "escStr") (EApp (EApp (EVar "optionOrPanic") (ELit (LString "symbol origin: missing serialized impl"))) (EApp (EApp (EVar "omLookup") (EVar "key")) (EVar "impls")))))))) (EVar "keys")))))))))
 (DTypeSig false "originAt" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "OrdMap") (TyCon "SymbolOrigin")) (TyCon "SymbolOrigin"))))
 (DFunDef false "originAt" ((PVar "name") (PVar "rows")) (EApp (EApp (EVar "optionOrPanic") (ELit (LString "symbol origin: missing serialized row"))) (EApp (EApp (EVar "omLookup") (EVar "name")) (EVar "rows"))))
 (DTypeSig false "ownerAt" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "OrdMap") (TyCon "SymbolOrigin"))) (TyApp (TyCon "OrdMap") (TyCon "SymbolOrigin")))))
@@ -915,7 +942,9 @@ manifestStringSexp = option "none" (value => node "some" [escStr value])
 (DFunDef false "originSexp" ((PCon "GeneratedOrigin" (PVar "family") (PVar "parts"))) (EApp (EApp (EVar "node") (ELit (LString "generated"))) (EListLit (EApp (EVar "escStr") (EVar "family")) (EApp (EVar "slist") (EApp (EApp (EMethodRef "map") (EVar "escStr")) (EVar "parts"))))))
 (DFunDef false "originSexp" ((PCon "BuiltinOrigin" (PVar "tag"))) (EApp (EApp (EVar "node") (ELit (LString "builtin"))) (EListLit (EApp (EVar "escStr") (EVar "tag")))))
 (DTypeSig false "originsSexp" (TyFun (TyCon "CoreSymbolOrigins") (TyCon "String")))
-(DFunDef false "originsSexp" ((PVar "origins")) (EApp (EApp (EVar "node") (ELit (LString "origins"))) (EListLit (EApp (EVar "slist") (EApp (EApp (EMethodRef "map") (ELam ((PVar "name")) (EApp (EApp (EVar "node") (ELit (LString "function"))) (EListLit (EApp (EVar "escStr") (EVar "name")) (EApp (EVar "originSexp") (EApp (EApp (EVar "originAt") (EVar "name")) (EFieldAccess (EVar "origins") "functions"))))))) (EApp (EVar "omKeys") (EFieldAccess (EVar "origins") "functions")))) (EApp (EVar "slist") (EApp (EApp (EMethodRef "map") (ELam ((PVar "owner")) (EApp (EApp (EVar "node") (ELit (LString "owner"))) (EListLit (EApp (EVar "escStr") (EVar "owner")) (EApp (EVar "slist") (EApp (EApp (EMethodRef "map") (ELam ((PVar "name")) (EApp (EApp (EVar "node") (ELit (LString "constructor"))) (EListLit (EApp (EVar "escStr") (EVar "name")) (EApp (EVar "originSexp") (EApp (EApp (EVar "originAt") (EVar "name")) (EApp (EApp (EVar "ownerAt") (EVar "owner")) (EFieldAccess (EVar "origins") "constructors")))))))) (EApp (EVar "omKeys") (EApp (EApp (EVar "ownerAt") (EVar "owner")) (EFieldAccess (EVar "origins") "constructors"))))))))) (EApp (EVar "omKeys") (EFieldAccess (EVar "origins") "constructors")))))))
+(DFunDef false "originsSexp" ((PVar "origins")) (EApp (EApp (EVar "node") (ELit (LString "origins"))) (EBinOp "++" (EListLit (EApp (EVar "slist") (EApp (EApp (EMethodRef "map") (ELam ((PVar "name")) (EApp (EApp (EVar "node") (ELit (LString "function"))) (EListLit (EApp (EVar "escStr") (EVar "name")) (EApp (EVar "originSexp") (EApp (EApp (EVar "originAt") (EVar "name")) (EFieldAccess (EVar "origins") "functions"))))))) (EApp (EVar "omKeys") (EFieldAccess (EVar "origins") "functions")))) (EApp (EVar "slist") (EApp (EApp (EMethodRef "map") (ELam ((PVar "owner")) (EApp (EApp (EVar "node") (ELit (LString "owner"))) (EListLit (EApp (EVar "escStr") (EVar "owner")) (EApp (EVar "slist") (EApp (EApp (EMethodRef "map") (ELam ((PVar "name")) (EApp (EApp (EVar "node") (ELit (LString "constructor"))) (EListLit (EApp (EVar "escStr") (EVar "name")) (EApp (EVar "originSexp") (EApp (EApp (EVar "originAt") (EVar "name")) (EApp (EApp (EVar "ownerAt") (EVar "owner")) (EFieldAccess (EVar "origins") "constructors")))))))) (EApp (EVar "omKeys") (EApp (EApp (EVar "ownerAt") (EVar "owner")) (EFieldAccess (EVar "origins") "constructors"))))))))) (EApp (EVar "omKeys") (EFieldAccess (EVar "origins") "constructors"))))) (EApp (EVar "implsSexp") (EFieldAccess (EVar "origins") "impls")))))
+(DTypeSig false "implsSexp" (TyFun (TyApp (TyCon "OrdMap") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String"))))
+(DFunDef false "implsSexp" ((PVar "impls")) (EMatch (EApp (EVar "omKeys") (EVar "impls")) (arm (PList) () (EListLit)) (arm (PVar "keys") () (EListLit (EApp (EApp (EVar "node") (ELit (LString "impls"))) (EListLit (EApp (EVar "slist") (EApp (EApp (EMethodRef "map") (ELam ((PVar "key")) (EApp (EApp (EVar "node") (ELit (LString "impl"))) (EListLit (EApp (EVar "escStr") (EVar "key")) (EApp (EVar "escStr") (EApp (EApp (EVar "optionOrPanic") (ELit (LString "symbol origin: missing serialized impl"))) (EApp (EApp (EVar "omLookup") (EVar "key")) (EVar "impls")))))))) (EVar "keys")))))))))
 (DTypeSig false "originAt" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "OrdMap") (TyCon "SymbolOrigin")) (TyCon "SymbolOrigin"))))
 (DFunDef false "originAt" ((PVar "name") (PVar "rows")) (EApp (EApp (EVar "optionOrPanic") (ELit (LString "symbol origin: missing serialized row"))) (EApp (EApp (EVar "omLookup") (EVar "name")) (EVar "rows"))))
 (DTypeSig false "ownerAt" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "OrdMap") (TyCon "SymbolOrigin"))) (TyApp (TyCon "OrdMap") (TyCon "SymbolOrigin")))))

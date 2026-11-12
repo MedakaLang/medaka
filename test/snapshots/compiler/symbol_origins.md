@@ -1,9 +1,9 @@
 # META
-source_lines=160
+source_lines=181
 stages=DESUGAR,MARK
 # SOURCE
 import frontend.ast.{BinderId(..), Decl(..), LetBind(..), variantName}
-import types.route_key.{typeTagOf}
+import types.route_key.{typeTagOf, implRouteKeyWord}
 import support.ordmap.{OrdMap, omEmpty, omLookup, omInsert}
 import support.symbol_encoding.{encodeComponent}
 import support.util.{joinWith}
@@ -23,15 +23,18 @@ public export data OriginRow = OriginRow {
 public export data SymbolOrigins = SymbolOrigins {
   functions : Map Int (OrdMap OriginRow),
   constructors : OrdMap (OrdMap SymbolOrigin),
+  impls : OrdMap String,
 }
 public export data CoreSymbolOrigins = CoreSymbolOrigins {
   functions : OrdMap SymbolOrigin,
   constructors : OrdMap (OrdMap SymbolOrigin),
+  impls : OrdMap String,
 }
 
 export
 emptyOrigins : SymbolOrigins
-emptyOrigins = SymbolOrigins { functions = Tip, constructors = omEmpty }
+emptyOrigins =
+  SymbolOrigins { functions = Tip, constructors = omEmpty, impls = omEmpty }
 
 export
 originKey : SymbolOrigin -> String
@@ -97,15 +100,28 @@ addConstructor owner name origin origins =
         omInsert owner (omInsert name origin rows) origins.constructors,
     }
 
+-- Instance key -> id of the module whose source declares the impl.
+addImpl : String -> String -> SymbolOrigins -> SymbolOrigins
+addImpl key mid origins = match omLookup key origins.impls
+  Some old =>
+    if old == mid then
+      origins
+    else
+      panic "symbol origin: conflicting impl owner"
+  None => { origins | impls = omInsert key mid origins.impls }
+
 renamed : OrdMap String -> String -> String
 renamed rm name = optionOr name (omLookup name rm)
 
-unitDecl : (String -> SymbolOrigin) ->
+-- [owner] is the unit's module id; the untyped single-program path has none, so
+-- it records no impls.
+unitDecl : Option String ->
+  (String -> SymbolOrigin) ->
   OrdMap String ->
   SymbolOrigins ->
   Decl ->
   SymbolOrigins
-unitDecl origin rm acc x0 = go x0
+unitDecl owner origin rm acc x0 = go x0
   where
     go (DFunDef _ n _ _ _ bid) = addFunction (renamed rm n) bid (origin n) acc
     go (DLetGroup _ binds) = fold (unitBind origin rm) acc binds
@@ -121,6 +137,9 @@ unitDecl origin rm acc x0 = go x0
         variants
     go (DNewtype { newtypeName = n, newtypeOrigin = o, newtypeCtor = c }) =
       addConstructor (typeTagOf o n) (renamed rm c) (origin c) acc
+    go (DImpl { iface = i, tys = ts, implOrigin = o }) = match owner
+      Some mid => addImpl (implRouteKeyWord o i ts None) mid acc
+      None => acc
     go (DAttrib _ d) = go d
     go _ = acc
 
@@ -135,12 +154,12 @@ unitBind origin rm acc (LetBind n _ _ bid) =
 export
 unitOrigins : String -> OrdMap String -> List Decl -> SymbolOrigins
 unitOrigins mid rm decls =
-  fold (unitDecl (ModuleOrigin mid) rm) emptyOrigins decls
+  fold (unitDecl (Some mid) (ModuleOrigin mid) rm) emptyOrigins decls
 
 export
 singleProgramOrigins : List Decl -> SymbolOrigins
 singleProgramOrigins decls =
-  fold (unitDecl SingleOrigin omEmpty) emptyOrigins decls
+  fold (unitDecl None SingleOrigin omEmpty) emptyOrigins decls
 
 export
 mergeOrigins : SymbolOrigins -> SymbolOrigins -> SymbolOrigins
@@ -154,18 +173,20 @@ mergeOrigins a b =
           rows)
       a
       b.functions
-  foldlWithKey
-    (acc owner rows =>
-      foldlWithKey
-        (next name origin => addConstructor owner name origin next)
-        acc
-        rows)
-    withFunctions
-    b.constructors
+  let withConstructors =
+    foldlWithKey
+      (acc owner rows =>
+        foldlWithKey
+          (next name origin => addConstructor owner name origin next)
+          acc
+          rows)
+      withFunctions
+      b.constructors
+  foldlWithKey (acc key mid => addImpl key mid acc) withConstructors b.impls
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("frontend" "ast") ((mem "BinderId" true) (mem "Decl" true) (mem "LetBind" true) (mem "variantName" false))))
-(DUse false (UseGroup ("types" "route_key") ((mem "typeTagOf" false))))
+(DUse false (UseGroup ("types" "route_key") ((mem "typeTagOf" false) (mem "implRouteKeyWord" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omLookup" false) (mem "omInsert" false))))
 (DUse false (UseGroup ("support" "symbol_encoding") ((mem "encodeComponent" false))))
 (DUse false (UseGroup ("support" "util") ((mem "joinWith" false))))
@@ -174,10 +195,10 @@ mergeOrigins a b =
 (DImpl true "Eq" ((TyCon "SymbolOrigin")) () ((im "eq" ((PVar "__x") (PVar "__y")) (EMatch (ETuple (EVar "__x") (EVar "__y")) (arm (PTuple (PCon "ModuleOrigin" (PVar "__a0") (PVar "__a1")) (PCon "ModuleOrigin" (PVar "__b0") (PVar "__b1"))) () (EBinOp "&&" (EApp (EApp (EVar "$core.eq") (EVar "__a0")) (EVar "__b0")) (EApp (EApp (EVar "$core.eq") (EVar "__a1")) (EVar "__b1")))) (arm (PTuple (PCon "SingleOrigin" (PVar "__a0")) (PCon "SingleOrigin" (PVar "__b0"))) () (EApp (EApp (EVar "$core.eq") (EVar "__a0")) (EVar "__b0"))) (arm (PTuple (PCon "GeneratedOrigin" (PVar "__a0") (PVar "__a1")) (PCon "GeneratedOrigin" (PVar "__b0") (PVar "__b1"))) () (EBinOp "&&" (EApp (EApp (EVar "$core.eq") (EVar "__a0")) (EVar "__b0")) (EApp (EApp (EVar "$core.eq") (EVar "__a1")) (EVar "__b1")))) (arm (PTuple (PCon "BuiltinOrigin" (PVar "__a0")) (PCon "BuiltinOrigin" (PVar "__b0"))) () (EApp (EApp (EVar "$core.eq") (EVar "__a0")) (EVar "__b0"))) (arm (PTuple PWild PWild) () (EVar "False"))))))
 (DImpl true "Debug" ((TyCon "SymbolOrigin")) () ((im "debug" ((PVar "__x")) (EMatch (EVar "__x") (arm (PCon "ModuleOrigin" (PVar "__a0") (PVar "__a1")) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "ModuleOrigin ")) (EApp (EVar "$core.derivedShowWrap") (EApp (EVar "$core.debug") (EVar "__a0")))) (ELit (LString " "))) (EApp (EVar "$core.derivedShowWrap") (EApp (EVar "$core.debug") (EVar "__a1"))))) (arm (PCon "SingleOrigin" (PVar "__a0")) () (EBinOp "++" (ELit (LString "SingleOrigin ")) (EApp (EVar "$core.derivedShowWrap") (EApp (EVar "$core.debug") (EVar "__a0"))))) (arm (PCon "GeneratedOrigin" (PVar "__a0") (PVar "__a1")) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "GeneratedOrigin ")) (EApp (EVar "$core.derivedShowWrap") (EApp (EVar "$core.debug") (EVar "__a0")))) (ELit (LString " "))) (EApp (EVar "$core.derivedShowWrap") (EApp (EVar "$core.debug") (EVar "__a1"))))) (arm (PCon "BuiltinOrigin" (PVar "__a0")) () (EBinOp "++" (ELit (LString "BuiltinOrigin ")) (EApp (EVar "$core.derivedShowWrap") (EApp (EVar "$core.debug") (EVar "__a0")))))))))
 (DData Public "OriginRow" () ((variant "OriginRow" (ConNamed (field "binder" (TyCon "BinderId")) (field "origin" (TyCon "SymbolOrigin"))))) ())
-(DData Public "SymbolOrigins" () ((variant "SymbolOrigins" (ConNamed (field "functions" (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyApp (TyCon "OrdMap") (TyCon "OriginRow")))) (field "constructors" (TyApp (TyCon "OrdMap") (TyApp (TyCon "OrdMap") (TyCon "SymbolOrigin"))))))) ())
-(DData Public "CoreSymbolOrigins" () ((variant "CoreSymbolOrigins" (ConNamed (field "functions" (TyApp (TyCon "OrdMap") (TyCon "SymbolOrigin"))) (field "constructors" (TyApp (TyCon "OrdMap") (TyApp (TyCon "OrdMap") (TyCon "SymbolOrigin"))))))) ())
+(DData Public "SymbolOrigins" () ((variant "SymbolOrigins" (ConNamed (field "functions" (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyApp (TyCon "OrdMap") (TyCon "OriginRow")))) (field "constructors" (TyApp (TyCon "OrdMap") (TyApp (TyCon "OrdMap") (TyCon "SymbolOrigin")))) (field "impls" (TyApp (TyCon "OrdMap") (TyCon "String")))))) ())
+(DData Public "CoreSymbolOrigins" () ((variant "CoreSymbolOrigins" (ConNamed (field "functions" (TyApp (TyCon "OrdMap") (TyCon "SymbolOrigin"))) (field "constructors" (TyApp (TyCon "OrdMap") (TyApp (TyCon "OrdMap") (TyCon "SymbolOrigin")))) (field "impls" (TyApp (TyCon "OrdMap") (TyCon "String")))))) ())
 (DTypeSig true "emptyOrigins" (TyCon "SymbolOrigins"))
-(DFunDef false "emptyOrigins" () (ERecordCreate "SymbolOrigins" ((fa "functions" (EVar "Tip")) (fa "constructors" (EVar "omEmpty")))))
+(DFunDef false "emptyOrigins" () (ERecordCreate "SymbolOrigins" ((fa "functions" (EVar "Tip")) (fa "constructors" (EVar "omEmpty")) (fa "impls" (EVar "omEmpty")))))
 (DTypeSig true "originKey" (TyFun (TyCon "SymbolOrigin") (TyCon "String")))
 (DFunDef false "originKey" ((PCon "ModuleOrigin" (PVar "mid") (PVar "name"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "m.")) (EApp (EVar "$core.display") (EApp (EVar "encodeComponent") (EVar "mid")))) (ELit (LString "."))) (EApp (EVar "$core.display") (EApp (EVar "encodeComponent") (EVar "name")))) (ELit (LString ""))))
 (DFunDef false "originKey" ((PCon "SingleOrigin" (PVar "name"))) (EBinOp "++" (ELit (LString "s.")) (EApp (EVar "encodeComponent") (EVar "name"))))
@@ -193,22 +214,24 @@ mergeOrigins a b =
 (DFunDef false "addFunction" ((PVar "name") (PVar "bid") (PVar "origin") (PVar "origins")) (EBlock (DoLet false false (PVar "i") (EApp (EVar "ordinal") (EVar "bid"))) (DoLet false false (PVar "rows") (EApp (EApp (EVar "optionOr") (EVar "omEmpty")) (EApp (EApp (EVar "get") (EVar "i")) (EFieldAccess (EVar "origins") "functions")))) (DoLet false false (PVar "row") (ERecordCreate "OriginRow" ((fa "binder" (EVar "bid")) (fa "origin" (EVar "origin"))))) (DoExpr (EMatch (EApp (EApp (EVar "omLookup") (EVar "name")) (EVar "rows")) (arm (PCon "Some" (PVar "old")) () (EIf (EBinOp "&&" (EApp (EApp (EVar "sameBinder") (EVar "bid")) (EFieldAccess (EVar "old") "binder")) (EBinOp "==" (EFieldAccess (EVar "old") "origin") (EVar "origin"))) (EVar "origins") (EApp (EVar "panic") (ELit (LString "symbol origin: conflicting function"))))) (arm (PCon "None") () (ERecordUpdate (EVar "origins") ((fa "functions" (EApp (EApp (EApp (EVar "set") (EVar "i")) (EApp (EApp (EApp (EVar "omInsert") (EVar "name")) (EVar "row")) (EVar "rows"))) (EFieldAccess (EVar "origins") "functions"))))))))))
 (DTypeSig false "addConstructor" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "SymbolOrigin") (TyFun (TyCon "SymbolOrigins") (TyCon "SymbolOrigins"))))))
 (DFunDef false "addConstructor" ((PVar "owner") (PVar "name") (PVar "origin") (PVar "origins")) (EBlock (DoLet false false (PVar "rows") (EApp (EApp (EVar "optionOr") (EVar "omEmpty")) (EApp (EApp (EVar "omLookup") (EVar "owner")) (EFieldAccess (EVar "origins") "constructors")))) (DoExpr (EMatch (EApp (EApp (EVar "omLookup") (EVar "name")) (EVar "rows")) (arm (PCon "Some" (PVar "old")) () (EIf (EBinOp "==" (EVar "old") (EVar "origin")) (EVar "origins") (EApp (EVar "panic") (ELit (LString "symbol origin: conflicting constructor"))))) (arm (PCon "None") () (ERecordUpdate (EVar "origins") ((fa "constructors" (EApp (EApp (EApp (EVar "omInsert") (EVar "owner")) (EApp (EApp (EApp (EVar "omInsert") (EVar "name")) (EVar "origin")) (EVar "rows"))) (EFieldAccess (EVar "origins") "constructors"))))))))))
+(DTypeSig false "addImpl" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "SymbolOrigins") (TyCon "SymbolOrigins")))))
+(DFunDef false "addImpl" ((PVar "key") (PVar "mid") (PVar "origins")) (EMatch (EApp (EApp (EVar "omLookup") (EVar "key")) (EFieldAccess (EVar "origins") "impls")) (arm (PCon "Some" (PVar "old")) () (EIf (EBinOp "==" (EVar "old") (EVar "mid")) (EVar "origins") (EApp (EVar "panic") (ELit (LString "symbol origin: conflicting impl owner"))))) (arm (PCon "None") () (ERecordUpdate (EVar "origins") ((fa "impls" (EApp (EApp (EApp (EVar "omInsert") (EVar "key")) (EVar "mid")) (EFieldAccess (EVar "origins") "impls"))))))))
 (DTypeSig false "renamed" (TyFun (TyApp (TyCon "OrdMap") (TyCon "String")) (TyFun (TyCon "String") (TyCon "String"))))
 (DFunDef false "renamed" ((PVar "rm") (PVar "name")) (EApp (EApp (EVar "optionOr") (EVar "name")) (EApp (EApp (EVar "omLookup") (EVar "name")) (EVar "rm"))))
-(DTypeSig false "unitDecl" (TyFun (TyFun (TyCon "String") (TyCon "SymbolOrigin")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "String")) (TyFun (TyCon "SymbolOrigins") (TyFun (TyCon "Decl") (TyCon "SymbolOrigins"))))))
-(DFunDef false "unitDecl" ((PVar "origin") (PVar "rm") (PVar "acc") (PVar "x0")) (ELetGroup ((lgb "go" (clause ((PCon "DFunDef" PWild (PVar "n") PWild PWild PWild (PVar "bid"))) (EApp (EApp (EApp (EApp (EVar "addFunction") (EApp (EApp (EVar "renamed") (EVar "rm")) (EVar "n"))) (EVar "bid")) (EApp (EVar "origin") (EVar "n"))) (EVar "acc"))) (clause ((PCon "DLetGroup" PWild (PVar "binds"))) (EApp (EApp (EApp (EVar "fold") (EApp (EApp (EVar "unitBind") (EVar "origin")) (EVar "rm"))) (EVar "acc")) (EVar "binds"))) (clause ((PRec "DData" ((rf "dataName" (PVar "n")) (rf "dataOrigin" (PVar "o")) (rf "dataCtors" (PVar "variants"))) false)) (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "a") (PVar "v")) (EApp (EApp (EApp (EApp (EVar "addConstructor") (EApp (EApp (EVar "typeTagOf") (EVar "o")) (EVar "n"))) (EApp (EApp (EVar "renamed") (EVar "rm")) (EApp (EVar "variantName") (EVar "v")))) (EApp (EVar "origin") (EApp (EVar "variantName") (EVar "v")))) (EVar "a")))) (EVar "acc")) (EVar "variants"))) (clause ((PRec "DNewtype" ((rf "newtypeName" (PVar "n")) (rf "newtypeOrigin" (PVar "o")) (rf "newtypeCtor" (PVar "c"))) false)) (EApp (EApp (EApp (EApp (EVar "addConstructor") (EApp (EApp (EVar "typeTagOf") (EVar "o")) (EVar "n"))) (EApp (EApp (EVar "renamed") (EVar "rm")) (EVar "c"))) (EApp (EVar "origin") (EVar "c"))) (EVar "acc"))) (clause ((PCon "DAttrib" PWild (PVar "d"))) (EApp (EVar "go") (EVar "d"))) (clause (PWild) (EVar "acc")))) (EApp (EVar "go") (EVar "x0"))))
+(DTypeSig false "unitDecl" (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyFun (TyCon "String") (TyCon "SymbolOrigin")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "String")) (TyFun (TyCon "SymbolOrigins") (TyFun (TyCon "Decl") (TyCon "SymbolOrigins")))))))
+(DFunDef false "unitDecl" ((PVar "owner") (PVar "origin") (PVar "rm") (PVar "acc") (PVar "x0")) (ELetGroup ((lgb "go" (clause ((PCon "DFunDef" PWild (PVar "n") PWild PWild PWild (PVar "bid"))) (EApp (EApp (EApp (EApp (EVar "addFunction") (EApp (EApp (EVar "renamed") (EVar "rm")) (EVar "n"))) (EVar "bid")) (EApp (EVar "origin") (EVar "n"))) (EVar "acc"))) (clause ((PCon "DLetGroup" PWild (PVar "binds"))) (EApp (EApp (EApp (EVar "fold") (EApp (EApp (EVar "unitBind") (EVar "origin")) (EVar "rm"))) (EVar "acc")) (EVar "binds"))) (clause ((PRec "DData" ((rf "dataName" (PVar "n")) (rf "dataOrigin" (PVar "o")) (rf "dataCtors" (PVar "variants"))) false)) (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "a") (PVar "v")) (EApp (EApp (EApp (EApp (EVar "addConstructor") (EApp (EApp (EVar "typeTagOf") (EVar "o")) (EVar "n"))) (EApp (EApp (EVar "renamed") (EVar "rm")) (EApp (EVar "variantName") (EVar "v")))) (EApp (EVar "origin") (EApp (EVar "variantName") (EVar "v")))) (EVar "a")))) (EVar "acc")) (EVar "variants"))) (clause ((PRec "DNewtype" ((rf "newtypeName" (PVar "n")) (rf "newtypeOrigin" (PVar "o")) (rf "newtypeCtor" (PVar "c"))) false)) (EApp (EApp (EApp (EApp (EVar "addConstructor") (EApp (EApp (EVar "typeTagOf") (EVar "o")) (EVar "n"))) (EApp (EApp (EVar "renamed") (EVar "rm")) (EVar "c"))) (EApp (EVar "origin") (EVar "c"))) (EVar "acc"))) (clause ((PRec "DImpl" ((rf "iface" (PVar "i")) (rf "tys" (PVar "ts")) (rf "implOrigin" (PVar "o"))) false)) (EMatch (EVar "owner") (arm (PCon "Some" (PVar "mid")) () (EApp (EApp (EApp (EVar "addImpl") (EApp (EApp (EApp (EApp (EVar "implRouteKeyWord") (EVar "o")) (EVar "i")) (EVar "ts")) (EVar "None"))) (EVar "mid")) (EVar "acc"))) (arm (PCon "None") () (EVar "acc")))) (clause ((PCon "DAttrib" PWild (PVar "d"))) (EApp (EVar "go") (EVar "d"))) (clause (PWild) (EVar "acc")))) (EApp (EVar "go") (EVar "x0"))))
 (DTypeSig false "unitBind" (TyFun (TyFun (TyCon "String") (TyCon "SymbolOrigin")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "String")) (TyFun (TyCon "SymbolOrigins") (TyFun (TyCon "LetBind") (TyCon "SymbolOrigins"))))))
 (DFunDef false "unitBind" ((PVar "origin") (PVar "rm") (PVar "acc") (PCon "LetBind" (PVar "n") PWild PWild (PVar "bid"))) (EApp (EApp (EApp (EApp (EVar "addFunction") (EApp (EApp (EVar "renamed") (EVar "rm")) (EVar "n"))) (EVar "bid")) (EApp (EVar "origin") (EVar "n"))) (EVar "acc")))
 (DTypeSig true "unitOrigins" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "OrdMap") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "SymbolOrigins")))))
-(DFunDef false "unitOrigins" ((PVar "mid") (PVar "rm") (PVar "decls")) (EApp (EApp (EApp (EVar "fold") (EApp (EApp (EVar "unitDecl") (EApp (EVar "ModuleOrigin") (EVar "mid"))) (EVar "rm"))) (EVar "emptyOrigins")) (EVar "decls")))
+(DFunDef false "unitOrigins" ((PVar "mid") (PVar "rm") (PVar "decls")) (EApp (EApp (EApp (EVar "fold") (EApp (EApp (EApp (EVar "unitDecl") (EApp (EVar "Some") (EVar "mid"))) (EApp (EVar "ModuleOrigin") (EVar "mid"))) (EVar "rm"))) (EVar "emptyOrigins")) (EVar "decls")))
 (DTypeSig true "singleProgramOrigins" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "SymbolOrigins")))
-(DFunDef false "singleProgramOrigins" ((PVar "decls")) (EApp (EApp (EApp (EVar "fold") (EApp (EApp (EVar "unitDecl") (EVar "SingleOrigin")) (EVar "omEmpty"))) (EVar "emptyOrigins")) (EVar "decls")))
+(DFunDef false "singleProgramOrigins" ((PVar "decls")) (EApp (EApp (EApp (EVar "fold") (EApp (EApp (EApp (EVar "unitDecl") (EVar "None")) (EVar "SingleOrigin")) (EVar "omEmpty"))) (EVar "emptyOrigins")) (EVar "decls")))
 (DTypeSig true "mergeOrigins" (TyFun (TyCon "SymbolOrigins") (TyFun (TyCon "SymbolOrigins") (TyCon "SymbolOrigins"))))
-(DFunDef false "mergeOrigins" ((PVar "a") (PVar "b")) (EBlock (DoLet false false (PVar "withFunctions") (EApp (EApp (EApp (EVar "foldlWithKey") (ELam ((PVar "acc") PWild (PVar "rows")) (EApp (EApp (EApp (EVar "foldlWithKey") (ELam ((PVar "next") (PVar "name") (PVar "row")) (EApp (EApp (EApp (EApp (EVar "addFunction") (EVar "name")) (EFieldAccess (EVar "row") "binder")) (EFieldAccess (EVar "row") "origin")) (EVar "next")))) (EVar "acc")) (EVar "rows")))) (EVar "a")) (EFieldAccess (EVar "b") "functions"))) (DoExpr (EApp (EApp (EApp (EVar "foldlWithKey") (ELam ((PVar "acc") (PVar "owner") (PVar "rows")) (EApp (EApp (EApp (EVar "foldlWithKey") (ELam ((PVar "next") (PVar "name") (PVar "origin")) (EApp (EApp (EApp (EApp (EVar "addConstructor") (EVar "owner")) (EVar "name")) (EVar "origin")) (EVar "next")))) (EVar "acc")) (EVar "rows")))) (EVar "withFunctions")) (EFieldAccess (EVar "b") "constructors")))))
+(DFunDef false "mergeOrigins" ((PVar "a") (PVar "b")) (EBlock (DoLet false false (PVar "withFunctions") (EApp (EApp (EApp (EVar "foldlWithKey") (ELam ((PVar "acc") PWild (PVar "rows")) (EApp (EApp (EApp (EVar "foldlWithKey") (ELam ((PVar "next") (PVar "name") (PVar "row")) (EApp (EApp (EApp (EApp (EVar "addFunction") (EVar "name")) (EFieldAccess (EVar "row") "binder")) (EFieldAccess (EVar "row") "origin")) (EVar "next")))) (EVar "acc")) (EVar "rows")))) (EVar "a")) (EFieldAccess (EVar "b") "functions"))) (DoLet false false (PVar "withConstructors") (EApp (EApp (EApp (EVar "foldlWithKey") (ELam ((PVar "acc") (PVar "owner") (PVar "rows")) (EApp (EApp (EApp (EVar "foldlWithKey") (ELam ((PVar "next") (PVar "name") (PVar "origin")) (EApp (EApp (EApp (EApp (EVar "addConstructor") (EVar "owner")) (EVar "name")) (EVar "origin")) (EVar "next")))) (EVar "acc")) (EVar "rows")))) (EVar "withFunctions")) (EFieldAccess (EVar "b") "constructors"))) (DoExpr (EApp (EApp (EApp (EVar "foldlWithKey") (ELam ((PVar "acc") (PVar "key") (PVar "mid")) (EApp (EApp (EApp (EVar "addImpl") (EVar "key")) (EVar "mid")) (EVar "acc")))) (EVar "withConstructors")) (EFieldAccess (EVar "b") "impls")))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("frontend" "ast") ((mem "BinderId" true) (mem "Decl" true) (mem "LetBind" true) (mem "variantName" false))))
-(DUse false (UseGroup ("types" "route_key") ((mem "typeTagOf" false))))
+(DUse false (UseGroup ("types" "route_key") ((mem "typeTagOf" false) (mem "implRouteKeyWord" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omLookup" false) (mem "omInsert" false))))
 (DUse false (UseGroup ("support" "symbol_encoding") ((mem "encodeComponent" false))))
 (DUse false (UseGroup ("support" "util") ((mem "joinWith" false))))
@@ -217,10 +240,10 @@ mergeOrigins a b =
 (DImpl true "Eq" ((TyCon "SymbolOrigin")) () ((im "eq" ((PVar "__x") (PVar "__y")) (EMatch (ETuple (EVar "__x") (EVar "__y")) (arm (PTuple (PCon "ModuleOrigin" (PVar "__a0") (PVar "__a1")) (PCon "ModuleOrigin" (PVar "__b0") (PVar "__b1"))) () (EBinOp "&&" (EApp (EApp (EVar "$core.eq") (EVar "__a0")) (EVar "__b0")) (EApp (EApp (EVar "$core.eq") (EVar "__a1")) (EVar "__b1")))) (arm (PTuple (PCon "SingleOrigin" (PVar "__a0")) (PCon "SingleOrigin" (PVar "__b0"))) () (EApp (EApp (EVar "$core.eq") (EVar "__a0")) (EVar "__b0"))) (arm (PTuple (PCon "GeneratedOrigin" (PVar "__a0") (PVar "__a1")) (PCon "GeneratedOrigin" (PVar "__b0") (PVar "__b1"))) () (EBinOp "&&" (EApp (EApp (EVar "$core.eq") (EVar "__a0")) (EVar "__b0")) (EApp (EApp (EVar "$core.eq") (EVar "__a1")) (EVar "__b1")))) (arm (PTuple (PCon "BuiltinOrigin" (PVar "__a0")) (PCon "BuiltinOrigin" (PVar "__b0"))) () (EApp (EApp (EVar "$core.eq") (EVar "__a0")) (EVar "__b0"))) (arm (PTuple PWild PWild) () (EVar "False"))))))
 (DImpl true "Debug" ((TyCon "SymbolOrigin")) () ((im "debug" ((PVar "__x")) (EMatch (EVar "__x") (arm (PCon "ModuleOrigin" (PVar "__a0") (PVar "__a1")) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "ModuleOrigin ")) (EApp (EVar "$core.derivedShowWrap") (EApp (EVar "$core.debug") (EVar "__a0")))) (ELit (LString " "))) (EApp (EVar "$core.derivedShowWrap") (EApp (EVar "$core.debug") (EVar "__a1"))))) (arm (PCon "SingleOrigin" (PVar "__a0")) () (EBinOp "++" (ELit (LString "SingleOrigin ")) (EApp (EVar "$core.derivedShowWrap") (EApp (EVar "$core.debug") (EVar "__a0"))))) (arm (PCon "GeneratedOrigin" (PVar "__a0") (PVar "__a1")) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "GeneratedOrigin ")) (EApp (EVar "$core.derivedShowWrap") (EApp (EVar "$core.debug") (EVar "__a0")))) (ELit (LString " "))) (EApp (EVar "$core.derivedShowWrap") (EApp (EVar "$core.debug") (EVar "__a1"))))) (arm (PCon "BuiltinOrigin" (PVar "__a0")) () (EBinOp "++" (ELit (LString "BuiltinOrigin ")) (EApp (EVar "$core.derivedShowWrap") (EApp (EVar "$core.debug") (EVar "__a0")))))))))
 (DData Public "OriginRow" () ((variant "OriginRow" (ConNamed (field "binder" (TyCon "BinderId")) (field "origin" (TyCon "SymbolOrigin"))))) ())
-(DData Public "SymbolOrigins" () ((variant "SymbolOrigins" (ConNamed (field "functions" (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyApp (TyCon "OrdMap") (TyCon "OriginRow")))) (field "constructors" (TyApp (TyCon "OrdMap") (TyApp (TyCon "OrdMap") (TyCon "SymbolOrigin"))))))) ())
-(DData Public "CoreSymbolOrigins" () ((variant "CoreSymbolOrigins" (ConNamed (field "functions" (TyApp (TyCon "OrdMap") (TyCon "SymbolOrigin"))) (field "constructors" (TyApp (TyCon "OrdMap") (TyApp (TyCon "OrdMap") (TyCon "SymbolOrigin"))))))) ())
+(DData Public "SymbolOrigins" () ((variant "SymbolOrigins" (ConNamed (field "functions" (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyApp (TyCon "OrdMap") (TyCon "OriginRow")))) (field "constructors" (TyApp (TyCon "OrdMap") (TyApp (TyCon "OrdMap") (TyCon "SymbolOrigin")))) (field "impls" (TyApp (TyCon "OrdMap") (TyCon "String")))))) ())
+(DData Public "CoreSymbolOrigins" () ((variant "CoreSymbolOrigins" (ConNamed (field "functions" (TyApp (TyCon "OrdMap") (TyCon "SymbolOrigin"))) (field "constructors" (TyApp (TyCon "OrdMap") (TyApp (TyCon "OrdMap") (TyCon "SymbolOrigin")))) (field "impls" (TyApp (TyCon "OrdMap") (TyCon "String")))))) ())
 (DTypeSig true "emptyOrigins" (TyCon "SymbolOrigins"))
-(DFunDef false "emptyOrigins" () (ERecordCreate "SymbolOrigins" ((fa "functions" (EVar "Tip")) (fa "constructors" (EVar "omEmpty")))))
+(DFunDef false "emptyOrigins" () (ERecordCreate "SymbolOrigins" ((fa "functions" (EVar "Tip")) (fa "constructors" (EVar "omEmpty")) (fa "impls" (EVar "omEmpty")))))
 (DTypeSig true "originKey" (TyFun (TyCon "SymbolOrigin") (TyCon "String")))
 (DFunDef false "originKey" ((PCon "ModuleOrigin" (PVar "mid") (PVar "name"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "m.")) (EApp (EVar "$core.display") (EApp (EVar "encodeComponent") (EVar "mid")))) (ELit (LString "."))) (EApp (EVar "$core.display") (EApp (EVar "encodeComponent") (EVar "name")))) (ELit (LString ""))))
 (DFunDef false "originKey" ((PCon "SingleOrigin" (PVar "name"))) (EBinOp "++" (ELit (LString "s.")) (EApp (EVar "encodeComponent") (EVar "name"))))
@@ -236,15 +259,17 @@ mergeOrigins a b =
 (DFunDef false "addFunction" ((PVar "name") (PVar "bid") (PVar "origin") (PVar "origins")) (EBlock (DoLet false false (PVar "i") (EApp (EVar "ordinal") (EVar "bid"))) (DoLet false false (PVar "rows") (EApp (EApp (EVar "optionOr") (EVar "omEmpty")) (EApp (EApp (EVar "get") (EVar "i")) (EFieldAccess (EVar "origins") "functions")))) (DoLet false false (PVar "row") (ERecordCreate "OriginRow" ((fa "binder" (EVar "bid")) (fa "origin" (EVar "origin"))))) (DoExpr (EMatch (EApp (EApp (EVar "omLookup") (EVar "name")) (EVar "rows")) (arm (PCon "Some" (PVar "old")) () (EIf (EBinOp "&&" (EApp (EApp (EVar "sameBinder") (EVar "bid")) (EFieldAccess (EVar "old") "binder")) (EBinOp "==" (EFieldAccess (EVar "old") "origin") (EVar "origin"))) (EVar "origins") (EApp (EVar "panic") (ELit (LString "symbol origin: conflicting function"))))) (arm (PCon "None") () (ERecordUpdate (EVar "origins") ((fa "functions" (EApp (EApp (EApp (EVar "set") (EVar "i")) (EApp (EApp (EApp (EVar "omInsert") (EVar "name")) (EVar "row")) (EVar "rows"))) (EFieldAccess (EVar "origins") "functions"))))))))))
 (DTypeSig false "addConstructor" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "SymbolOrigin") (TyFun (TyCon "SymbolOrigins") (TyCon "SymbolOrigins"))))))
 (DFunDef false "addConstructor" ((PVar "owner") (PVar "name") (PVar "origin") (PVar "origins")) (EBlock (DoLet false false (PVar "rows") (EApp (EApp (EVar "optionOr") (EVar "omEmpty")) (EApp (EApp (EVar "omLookup") (EVar "owner")) (EFieldAccess (EVar "origins") "constructors")))) (DoExpr (EMatch (EApp (EApp (EVar "omLookup") (EVar "name")) (EVar "rows")) (arm (PCon "Some" (PVar "old")) () (EIf (EBinOp "==" (EVar "old") (EVar "origin")) (EVar "origins") (EApp (EVar "panic") (ELit (LString "symbol origin: conflicting constructor"))))) (arm (PCon "None") () (ERecordUpdate (EVar "origins") ((fa "constructors" (EApp (EApp (EApp (EVar "omInsert") (EVar "owner")) (EApp (EApp (EApp (EVar "omInsert") (EVar "name")) (EVar "origin")) (EVar "rows"))) (EFieldAccess (EVar "origins") "constructors"))))))))))
+(DTypeSig false "addImpl" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "SymbolOrigins") (TyCon "SymbolOrigins")))))
+(DFunDef false "addImpl" ((PVar "key") (PVar "mid") (PVar "origins")) (EMatch (EApp (EApp (EVar "omLookup") (EVar "key")) (EFieldAccess (EVar "origins") "impls")) (arm (PCon "Some" (PVar "old")) () (EIf (EBinOp "==" (EVar "old") (EVar "mid")) (EVar "origins") (EApp (EVar "panic") (ELit (LString "symbol origin: conflicting impl owner"))))) (arm (PCon "None") () (ERecordUpdate (EVar "origins") ((fa "impls" (EApp (EApp (EApp (EVar "omInsert") (EVar "key")) (EVar "mid")) (EFieldAccess (EVar "origins") "impls"))))))))
 (DTypeSig false "renamed" (TyFun (TyApp (TyCon "OrdMap") (TyCon "String")) (TyFun (TyCon "String") (TyCon "String"))))
 (DFunDef false "renamed" ((PVar "rm") (PVar "name")) (EApp (EApp (EVar "optionOr") (EVar "name")) (EApp (EApp (EVar "omLookup") (EVar "name")) (EVar "rm"))))
-(DTypeSig false "unitDecl" (TyFun (TyFun (TyCon "String") (TyCon "SymbolOrigin")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "String")) (TyFun (TyCon "SymbolOrigins") (TyFun (TyCon "Decl") (TyCon "SymbolOrigins"))))))
-(DFunDef false "unitDecl" ((PVar "origin") (PVar "rm") (PVar "acc") (PVar "x0")) (ELetGroup ((lgb "go" (clause ((PCon "DFunDef" PWild (PVar "n") PWild PWild PWild (PVar "bid"))) (EApp (EApp (EApp (EApp (EVar "addFunction") (EApp (EApp (EVar "renamed") (EVar "rm")) (EVar "n"))) (EVar "bid")) (EApp (EVar "origin") (EVar "n"))) (EVar "acc"))) (clause ((PCon "DLetGroup" PWild (PVar "binds"))) (EApp (EApp (EApp (EMethodRef "fold") (EApp (EApp (EVar "unitBind") (EVar "origin")) (EVar "rm"))) (EVar "acc")) (EVar "binds"))) (clause ((PRec "DData" ((rf "dataName" (PVar "n")) (rf "dataOrigin" (PVar "o")) (rf "dataCtors" (PVar "variants"))) false)) (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "a") (PVar "v")) (EApp (EApp (EApp (EApp (EVar "addConstructor") (EApp (EApp (EVar "typeTagOf") (EVar "o")) (EVar "n"))) (EApp (EApp (EVar "renamed") (EVar "rm")) (EApp (EVar "variantName") (EVar "v")))) (EApp (EVar "origin") (EApp (EVar "variantName") (EVar "v")))) (EVar "a")))) (EVar "acc")) (EVar "variants"))) (clause ((PRec "DNewtype" ((rf "newtypeName" (PVar "n")) (rf "newtypeOrigin" (PVar "o")) (rf "newtypeCtor" (PVar "c"))) false)) (EApp (EApp (EApp (EApp (EVar "addConstructor") (EApp (EApp (EVar "typeTagOf") (EVar "o")) (EVar "n"))) (EApp (EApp (EVar "renamed") (EVar "rm")) (EVar "c"))) (EApp (EVar "origin") (EVar "c"))) (EVar "acc"))) (clause ((PCon "DAttrib" PWild (PVar "d"))) (EApp (EVar "go") (EVar "d"))) (clause (PWild) (EVar "acc")))) (EApp (EVar "go") (EVar "x0"))))
+(DTypeSig false "unitDecl" (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyFun (TyCon "String") (TyCon "SymbolOrigin")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "String")) (TyFun (TyCon "SymbolOrigins") (TyFun (TyCon "Decl") (TyCon "SymbolOrigins")))))))
+(DFunDef false "unitDecl" ((PVar "owner") (PVar "origin") (PVar "rm") (PVar "acc") (PVar "x0")) (ELetGroup ((lgb "go" (clause ((PCon "DFunDef" PWild (PVar "n") PWild PWild PWild (PVar "bid"))) (EApp (EApp (EApp (EApp (EVar "addFunction") (EApp (EApp (EVar "renamed") (EVar "rm")) (EVar "n"))) (EVar "bid")) (EApp (EVar "origin") (EVar "n"))) (EVar "acc"))) (clause ((PCon "DLetGroup" PWild (PVar "binds"))) (EApp (EApp (EApp (EMethodRef "fold") (EApp (EApp (EVar "unitBind") (EVar "origin")) (EVar "rm"))) (EVar "acc")) (EVar "binds"))) (clause ((PRec "DData" ((rf "dataName" (PVar "n")) (rf "dataOrigin" (PVar "o")) (rf "dataCtors" (PVar "variants"))) false)) (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "a") (PVar "v")) (EApp (EApp (EApp (EApp (EVar "addConstructor") (EApp (EApp (EVar "typeTagOf") (EVar "o")) (EVar "n"))) (EApp (EApp (EVar "renamed") (EVar "rm")) (EApp (EVar "variantName") (EVar "v")))) (EApp (EVar "origin") (EApp (EVar "variantName") (EVar "v")))) (EVar "a")))) (EVar "acc")) (EVar "variants"))) (clause ((PRec "DNewtype" ((rf "newtypeName" (PVar "n")) (rf "newtypeOrigin" (PVar "o")) (rf "newtypeCtor" (PVar "c"))) false)) (EApp (EApp (EApp (EApp (EVar "addConstructor") (EApp (EApp (EVar "typeTagOf") (EVar "o")) (EVar "n"))) (EApp (EApp (EVar "renamed") (EVar "rm")) (EVar "c"))) (EApp (EVar "origin") (EVar "c"))) (EVar "acc"))) (clause ((PRec "DImpl" ((rf "iface" (PVar "i")) (rf "tys" (PVar "ts")) (rf "implOrigin" (PVar "o"))) false)) (EMatch (EVar "owner") (arm (PCon "Some" (PVar "mid")) () (EApp (EApp (EApp (EVar "addImpl") (EApp (EApp (EApp (EApp (EVar "implRouteKeyWord") (EVar "o")) (EVar "i")) (EVar "ts")) (EVar "None"))) (EVar "mid")) (EVar "acc"))) (arm (PCon "None") () (EVar "acc")))) (clause ((PCon "DAttrib" PWild (PVar "d"))) (EApp (EVar "go") (EVar "d"))) (clause (PWild) (EVar "acc")))) (EApp (EVar "go") (EVar "x0"))))
 (DTypeSig false "unitBind" (TyFun (TyFun (TyCon "String") (TyCon "SymbolOrigin")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "String")) (TyFun (TyCon "SymbolOrigins") (TyFun (TyCon "LetBind") (TyCon "SymbolOrigins"))))))
 (DFunDef false "unitBind" ((PVar "origin") (PVar "rm") (PVar "acc") (PCon "LetBind" (PVar "n") PWild PWild (PVar "bid"))) (EApp (EApp (EApp (EApp (EVar "addFunction") (EApp (EApp (EVar "renamed") (EVar "rm")) (EVar "n"))) (EVar "bid")) (EApp (EVar "origin") (EVar "n"))) (EVar "acc")))
 (DTypeSig true "unitOrigins" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "OrdMap") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "SymbolOrigins")))))
-(DFunDef false "unitOrigins" ((PVar "mid") (PVar "rm") (PVar "decls")) (EApp (EApp (EApp (EMethodRef "fold") (EApp (EApp (EVar "unitDecl") (EApp (EVar "ModuleOrigin") (EVar "mid"))) (EVar "rm"))) (EVar "emptyOrigins")) (EVar "decls")))
+(DFunDef false "unitOrigins" ((PVar "mid") (PVar "rm") (PVar "decls")) (EApp (EApp (EApp (EMethodRef "fold") (EApp (EApp (EApp (EVar "unitDecl") (EApp (EVar "Some") (EVar "mid"))) (EApp (EVar "ModuleOrigin") (EVar "mid"))) (EVar "rm"))) (EVar "emptyOrigins")) (EVar "decls")))
 (DTypeSig true "singleProgramOrigins" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "SymbolOrigins")))
-(DFunDef false "singleProgramOrigins" ((PVar "decls")) (EApp (EApp (EApp (EMethodRef "fold") (EApp (EApp (EVar "unitDecl") (EVar "SingleOrigin")) (EVar "omEmpty"))) (EVar "emptyOrigins")) (EVar "decls")))
+(DFunDef false "singleProgramOrigins" ((PVar "decls")) (EApp (EApp (EApp (EMethodRef "fold") (EApp (EApp (EApp (EVar "unitDecl") (EVar "None")) (EVar "SingleOrigin")) (EVar "omEmpty"))) (EVar "emptyOrigins")) (EVar "decls")))
 (DTypeSig true "mergeOrigins" (TyFun (TyCon "SymbolOrigins") (TyFun (TyCon "SymbolOrigins") (TyCon "SymbolOrigins"))))
-(DFunDef false "mergeOrigins" ((PVar "a") (PVar "b")) (EBlock (DoLet false false (PVar "withFunctions") (EApp (EApp (EApp (EVar "foldlWithKey") (ELam ((PVar "acc") PWild (PVar "rows")) (EApp (EApp (EApp (EVar "foldlWithKey") (ELam ((PVar "next") (PVar "name") (PVar "row")) (EApp (EApp (EApp (EApp (EVar "addFunction") (EVar "name")) (EFieldAccess (EVar "row") "binder")) (EFieldAccess (EVar "row") "origin")) (EVar "next")))) (EVar "acc")) (EVar "rows")))) (EVar "a")) (EFieldAccess (EVar "b") "functions"))) (DoExpr (EApp (EApp (EApp (EVar "foldlWithKey") (ELam ((PVar "acc") (PVar "owner") (PVar "rows")) (EApp (EApp (EApp (EVar "foldlWithKey") (ELam ((PVar "next") (PVar "name") (PVar "origin")) (EApp (EApp (EApp (EApp (EVar "addConstructor") (EVar "owner")) (EVar "name")) (EVar "origin")) (EVar "next")))) (EVar "acc")) (EVar "rows")))) (EVar "withFunctions")) (EFieldAccess (EVar "b") "constructors")))))
+(DFunDef false "mergeOrigins" ((PVar "a") (PVar "b")) (EBlock (DoLet false false (PVar "withFunctions") (EApp (EApp (EApp (EVar "foldlWithKey") (ELam ((PVar "acc") PWild (PVar "rows")) (EApp (EApp (EApp (EVar "foldlWithKey") (ELam ((PVar "next") (PVar "name") (PVar "row")) (EApp (EApp (EApp (EApp (EVar "addFunction") (EVar "name")) (EFieldAccess (EVar "row") "binder")) (EFieldAccess (EVar "row") "origin")) (EVar "next")))) (EVar "acc")) (EVar "rows")))) (EVar "a")) (EFieldAccess (EVar "b") "functions"))) (DoLet false false (PVar "withConstructors") (EApp (EApp (EApp (EVar "foldlWithKey") (ELam ((PVar "acc") (PVar "owner") (PVar "rows")) (EApp (EApp (EApp (EVar "foldlWithKey") (ELam ((PVar "next") (PVar "name") (PVar "origin")) (EApp (EApp (EApp (EApp (EVar "addConstructor") (EVar "owner")) (EVar "name")) (EVar "origin")) (EVar "next")))) (EVar "acc")) (EVar "rows")))) (EVar "withFunctions")) (EFieldAccess (EVar "b") "constructors"))) (DoExpr (EApp (EApp (EApp (EVar "foldlWithKey") (ELam ((PVar "acc") (PVar "key") (PVar "mid")) (EApp (EApp (EApp (EVar "addImpl") (EVar "key")) (EVar "mid")) (EVar "acc")))) (EVar "withConstructors")) (EFieldAccess (EVar "b") "impls")))))

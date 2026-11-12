@@ -5,8 +5,8 @@ import frontend.ast.{Pat(..), RecPatField(..), Route(..)}
 import ir.core_ir.{
   CArm(..), CBind(..), CClause(..), CExpr(..), CGuard(..), CImplBody(..),
   CImplEntry(..), CProgram(..), CStmt(..), DeclFacts, MethodEvidence(..),
-  entryIface, entryKey, entryMethod, entryParts, entryTag, isModuleMain,
-  leadingDictParams, originModule, originOf
+  entryKey, entryMethod, entryParts, implOwner, isModuleMain, leadingDictParams,
+  originModule, originOf
 }
 import ir.core_walk.{foldExpr}
 import map as M
@@ -145,7 +145,7 @@ export
 censusItems : List String -> CProgram -> List CensusItem
 censusItems libs (program@(CProgram binds _ ctorTypes impls _ facts)) =
   flatMap (classifyBind libs facts) binds
-    ++ flatMap (classifyImpl libs facts ctorTypes) impls
+    ++ flatMap (classifyImpl libs facts) impls
     ++ typeItems libs facts ctorTypes (outsideRefs libs program)
 
 -- The items code outside L mentions directly: what blocks running the program
@@ -160,14 +160,14 @@ censusBlockers libs program =
 
 -- Every name code outside L mentions: bindings, instance keys and constructors.
 outsideRefs : List String -> CProgram -> List String
-outsideRefs libs (CProgram binds _ ctorTypes impls _ facts) =
+outsideRefs libs (CProgram binds _ _ impls _ facts) =
   flatMap
       ((bind@(CBind _ clauses _ _)) =>
         if bindOutside libs facts bind then clausesRefs clauses else [])
       binds
     ++ flatMap
       (entry =>
-        if implOutside libs facts ctorTypes entry then
+        if implOutside libs facts entry then
           let (pats, body) = entryParts entry
           clausesRefs [CClause pats body]
         else
@@ -225,21 +225,6 @@ classifyBind libs facts (CBind name clauses _ _) =
     Some (BuiltinOrigin tag) => item "C6" "builtin \{tag}: \{name}"
     None => item "C6" "binding with no origin: \{name}"
 
--- An impl lives in a module that sees both its interface and its head type, so
--- it is library-owned when both are. Core keeps no impl owner: an orphan impl a
--- user module writes for two library names is counted as library-owned.
-implModules : DeclFacts ->
-  List (String, String) ->
-  CImplEntry ->
-  (String, String)
-implModules facts ctorTypes entry =
-  (ifaceModule (entryIface entry), typeModule facts ctorTypes (entryTag entry))
-
-ifaceModule : String -> String
-ifaceModule word = match S.indexOf "::" word
-  Some i => S.take i word
-  None => ""
-
 -- The module of a head type: a constructor's origin, else the `module.Type`
 -- qualification, else core (a primitive or tuple).
 typeModule : DeclFacts -> List (String, String) -> String -> String
@@ -257,27 +242,19 @@ constructorModule facts ty ctor = do
     Some (ModuleOrigin mid _) => Some mid
     _ => None
 
-implOutside : List String ->
-  DeclFacts ->
-  List (String, String) ->
-  CImplEntry ->
-  Bool
-implOutside libs facts ctorTypes entry =
-  let (ifaceMod, typeMod) = implModules facts ctorTypes entry
-  not (isLibrary libs ifaceMod && isLibrary libs typeMod)
+-- An impl is outside L when the module that declares it is, and an impl Core
+-- records no owner for counts as outside.
+implOutside : List String -> DeclFacts -> CImplEntry -> Bool
+implOutside libs facts entry =
+  not (isLibrary libs (optionOr "" (implOwner facts (entryKey entry))))
 
-classifyImpl : List String ->
-  DeclFacts ->
-  List (String, String) ->
-  CImplEntry ->
-  List CensusItem
-classifyImpl libs facts ctorTypes entry =
-  let (ifaceMod, _) = implModules facts ctorTypes entry
+classifyImpl : List String -> DeclFacts -> CImplEntry -> List CensusItem
+classifyImpl libs facts entry =
   let label = "\{entryMethod entry} @ \{entryKey entry}"
   let item = rule text => [CensusItem rule (entryKey entry) text]
-  if ifaceMod == "" then
-    item "C6" "impl with unqualified interface: \{label}"
-  else if implOutside libs facts ctorTypes entry then
+  if isNone (implOwner facts (entryKey entry)) then
+    item "C6" "impl with no owner: \{label}"
+  else if implOutside libs facts entry then
     []
   else match entry
     CImplEntry _ _ _ (CImplTagged _ _ _ _ _ _ _) => item "C3" label

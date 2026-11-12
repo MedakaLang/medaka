@@ -583,6 +583,16 @@ toOriginRow tag (SList [SAtom actual, name, origin]) =
     panic "core_ir_sexp_parse: bad origin row"
 toOriginRow _ _ = panic "core_ir_sexp_parse: bad origin row"
 
+toImplRow : OrdMap String -> SExp -> OrdMap String
+toImplRow acc (SList [SAtom "impl", key, mid]) = match omLookup (toStr key) acc
+  None => omInsert (toStr key) (toStr mid) acc
+  Some prior =>
+    if prior == toStr mid then
+      acc
+    else
+      panic "core_ir_sexp_parse: conflicting impl owner"
+toImplRow _ _ = panic "core_ir_sexp_parse: bad impl row"
+
 toOriginOwner : SExp -> (String, OrdMap SymbolOrigin)
 toOriginOwner (SList [SAtom "owner", owner, SList rows]) =
   (toStr owner, originRows (map (toOriginRow "constructor") rows))
@@ -626,6 +636,12 @@ toOrigins : SExp -> CoreSymbolOrigins
 toOrigins (SList [SAtom "origins", SList functions, SList constructors]) = CoreSymbolOrigins {
   functions = originRows (map (toOriginRow "function") functions),
   constructors = originOwners (map toOriginOwner constructors),
+  impls = omEmpty,
+}
+toOrigins (SList [SAtom "origins", SList functions, SList constructors, SList [SAtom "impls", SList impls]]) = CoreSymbolOrigins {
+  functions = originRows (map (toOriginRow "function") functions),
+  constructors = originOwners (map toOriginOwner constructors),
+  impls = fold toImplRow omEmpty impls,
 }
 toOrigins _ = panic "core_ir_sexp_parse: bad origins"
 

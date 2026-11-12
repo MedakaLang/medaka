@@ -49,6 +49,7 @@ withOrigins rows facts = { facts |
     functions =
       fold (table (name, origin) => omInsert name origin table) omEmpty rows,
     constructors = omEmpty,
+    impls = omEmpty,
   },
 }
 
