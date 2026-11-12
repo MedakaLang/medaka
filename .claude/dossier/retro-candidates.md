@@ -57,7 +57,10 @@ created; each had one recorded incident behind it.
   tc-s0-1-the-prelude-is-a-module, 2026-11-11: the run before the fix round (43117273266) did not cover the
   fix round and a second run (43129958684) was needed. Second sighting: interp-v3-1-split-program,
   2026-11-12: the run (43136531690) was on the head before FIX-1; the fix round, two generated-file commits
-  and the land-time resync then hit `compiler-soundness` and `gates_2` reds in the PR run instead. Held: cost.
+  and the land-time resync then hit `compiler-soundness` and `gates_2` reds in the PR run instead. Third
+  sighting: tc-s0-2-accepted-means-runnable, 2026-11-12: the run (43175095675) before the fix round found two
+  real reds (`bc_vm_test`, the fmt roster count) the slices missed, then a second run (43200263016) on the
+  head after the fix round was needed as the new gate's cost sample. Held: cost.
   Look for a tool route first: `pr.sh` could warn when a full run exists only for a non-head SHA. Would land
   in: `sprint-orchestrator` end of sprint, step 1b. Expires: 2026-12-23.
 - **A packet whose slice adds backticked names to stdlib doc comments names `diff_compiler_doc_stdlib_reference`.**
