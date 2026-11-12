@@ -231,27 +231,38 @@ markLoc : Loc
 markLoc = Loc "$inl-outer" 0 0 0 0
 
 markFails : CTree -> CTree
-markFails (CTFail _) = CTFail (NoArm markLoc)
-markFails (CTGuard i t) = CTGuard i (markFails t)
-markFails (CTSwitch branches dflt) =
-  CTSwitch (map markBranch branches) (markFails dflt)
-markFails (CTDrop t) = CTDrop (markFails t)
-markFails (t@(CTLeaf _)) = t
+markFails = mapFails (_ => NoArm markLoc)
 
-markBranch : CTBranch -> CTBranch
-markBranch (CTBranch h t) = CTBranch h (markFails t)
+-- [tree] with [f] applied to every failure leaf.
+mapFails : (FailSite -> FailSite) -> CTree -> CTree
+mapFails f (CTFail site) = CTFail (f site)
+mapFails f (CTGuard i t) = CTGuard i (mapFails f t)
+mapFails f (CTSwitch branches dflt) =
+  CTSwitch (map (mapBranchFails f) branches) (mapFails f dflt)
+mapFails f (CTDrop t) = CTDrop (mapFails f t)
+mapFails _ (t@(CTLeaf _)) = t
+
+mapBranchFails : (FailSite -> FailSite) -> CTBranch -> CTBranch
+mapBranchFails f (CTBranch h t) = CTBranch h (mapFails f t)
+
+-- Every failure leaf of [tree], branches first and the default last.
+treeFails : CTree -> List FailSite
+treeFails (CTFail site) = [site]
+treeFails (CTGuard _ t) = treeFails t
+treeFails (CTSwitch branches dflt) =
+  flatMap branchFails branches ++ treeFails dflt
+treeFails (CTDrop t) = treeFails t
+treeFails (CTLeaf _) = []
+
+branchFails : CTBranch -> List FailSite
+branchFails (CTBranch _ t) = treeFails t
 
 treeMarked : CTree -> Bool
-treeMarked (CTFail (NoArm l)) = l == markLoc
-treeMarked (CTFail _) = False
-treeMarked (CTGuard _ t) = treeMarked t
-treeMarked (CTSwitch branches dflt) =
-  any branchMarked branches || treeMarked dflt
-treeMarked (CTDrop t) = treeMarked t
-treeMarked (CTLeaf _) = False
+treeMarked tree = any isMark (treeFails tree)
 
-branchMarked : CTBranch -> Bool
-branchMarked (CTBranch _ t) = treeMarked t
+isMark : FailSite -> Bool
+isMark (NoArm l) = l == markLoc
+isMark _ = False
 
 buildsConstructor : SimplifyFacts -> CExpr -> Bool
 buildsConstructor facts (CVar c _) = isSome (declaredCtorArity facts.ctors c)
@@ -586,17 +597,12 @@ decisionMarks (CDecision _ _ tree) = treeMarks tree
 decisionMarks _ = []
 
 treeMarks : CTree -> List String
-treeMarks (CTFail (LetRefuted (Loc key _ _ _ _))) =
-  if startsWith trialRoot key then [key] else []
-treeMarks (CTFail _) = []
-treeMarks (CTGuard _ t) = treeMarks t
-treeMarks (CTSwitch branches dflt) =
-  flatMap branchMarks branches ++ treeMarks dflt
-treeMarks (CTDrop t) = treeMarks t
-treeMarks (CTLeaf _) = []
+treeMarks tree = flatMap failKey (treeFails tree)
 
-branchMarks : CTBranch -> List String
-branchMarks (CTBranch _ t) = treeMarks t
+failKey : FailSite -> List String
+failKey (LetRefuted (Loc key _ _ _ _)) =
+  if startsWith trialRoot key then [key] else []
+failKey _ = []
 
 -- The block allocates fewer closures and cells than before simplification, or as
 -- many and the callee is a constructor application: the call is then replaced by
@@ -946,8 +952,8 @@ signedReturn (Some row) = if row.brSigned then row.brReturns else None
 signedReturn None = None
 
 -- The number of Core IR nodes in an expression, counted up to one past the
--- budget.  A node of any shape `coreChildren` does not list (a match, a record)
--- counts as over the budget, so its function is never inlined.
+-- budget.  A node of any shape `coreChildren` does not list (an unlowered
+-- match, a record) counts as over the budget, so its function is never inlined.
 export
 coreSize : CExpr -> Int
 coreSize ex = coreSizeGo [ex] 0

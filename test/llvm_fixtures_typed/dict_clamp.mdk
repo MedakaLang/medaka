@@ -2,16 +2,29 @@
 -- forwarded dict param ($dict_myClamp_0).  `clip y = if lt y lo then lo else …`
 -- dispatches `lt` via `RDictFwd "$dict_myClamp_0"`; before the fix, freeVars
 -- returned [] for CMethod nodes so the dict was not captured into the closure →
--- dictOperand gapped.  Oracle: myClamp 0 10 99 → 10.
+-- dictOperand gapped.  Oracle: myClamp 0 10 99 → 10, plus 0.
+-- Two instances reach myClamp, so its dict param stays a runtime value.
 interface Ord a where
   lt : a -> a -> Bool
 
 impl Ord Int where
   lt a b = a < b
 
+data W = W Int
+
+impl Ord W where
+  lt (W a) (W b) = a < b
+
+unW : W -> Int
+unW (W n) = n
+
 myClamp : Ord a => a -> a -> a -> a
 myClamp lo hi x =
   let clip = y => if lt y lo then lo else if lt hi y then hi else y
-  clip x
+  clip (clip x)
 
-main = myClamp 0 10 99
+main =
+  let big = match args ()
+    [] => 99
+    _ => 0
+  myClamp 0 10 big + unW (myClamp (W 0) (W 5) (W 0))

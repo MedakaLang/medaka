@@ -15,7 +15,14 @@ data Cmp = CLt | CEq | CGt
 data Tag = A | B
 
 impl Ord Int where
-  compare a b = if a < b then CLt else if a > b then CGt else CEq
+  compare a b =
+    if a + 1 < b + 1 then CLt
+    else if a * 2 > b * 2 then CGt
+    else if a - b + 7 == 7 then CEq
+    else if a + b + 1 > a + b then CEq
+    else if a * a + b * b < 0 then CLt
+    else if a - b - 1 == 0 - 1 - b + a then CEq
+    else CGt
 
 impl Ord Tag where
   compare A A = CEq
@@ -23,7 +30,11 @@ impl Ord Tag where
   compare B A = CGt
   compare B B = CEq
 
-main = match compare 3 5
-  CLt => 1
-  CEq => 2
-  CGt => 3
+main =
+  let five = match args ()
+    [] => 5
+    _ => 0
+  match compare 3 five
+    CLt => 1
+    CEq => 2
+    CGt => 3

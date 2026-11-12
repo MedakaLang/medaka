@@ -544,8 +544,8 @@ main = useDiv 7 2
 -- target binding before and after `inline-small-calls` and `simplify`, with the
 -- interpreter's answer on each side.
 
-srcKnown : String
-srcKnown =
+chainPreamble : String
+chainPreamble =
   """
 data PR = POk Int Int | PErr Int
 data P = P (Int -> PR)
@@ -563,6 +563,12 @@ impl Chain P where
   pureP x = P (pos => POk x pos)
 tok : P
 tok = P (pos => POk pos (pos + 1))
+"""
+
+srcKnown : String
+srcKnown =
+  chainPreamble
+    ++ """
 
 two : P
 two = thenP tok (a => thenP tok (b => pureP (a + b)))
@@ -680,23 +686,8 @@ test "an entry that calls its own method at its own instance keeps its call" =
 
 srcRebind : String
 srcRebind =
-  """
-data PR = POk Int Int | PErr Int
-data P = P (Int -> PR)
-interface Chain a where
-  thenP : a -> (Int -> a) -> a
-  pureP : Int -> a
-runP : P -> Int -> PR
-runP (P f) pos = f pos
-bindPR : P -> (Int -> P) -> Int -> PR
-bindPR pa k pos = match runP pa pos
-  POk a pos1 => runP (k a) pos1
-  PErr p => PErr p
-impl Chain P where
-  thenP pa k = P (pos => bindPR pa k pos)
-  pureP x = P (pos => POk x pos)
-tok : P
-tok = P (pos => POk pos (pos + 1))
+  chainPreamble
+    ++ """
 
 shadowed : Int -> P
 shadowed pos = thenP tok (a => P (q => POk (a + pos) q))
@@ -714,23 +705,8 @@ test "an argument naming a name the entry body rebinds is not captured" =
 
 srcTen : String
 srcTen =
-  """
-data PR = POk Int Int | PErr Int
-data P = P (Int -> PR)
-interface Chain a where
-  thenP : a -> (Int -> a) -> a
-  pureP : Int -> a
-runP : P -> Int -> PR
-runP (P f) pos = f pos
-bindPR : P -> (Int -> P) -> Int -> PR
-bindPR pa k pos = match runP pa pos
-  POk a pos1 => runP (k a) pos1
-  PErr p => PErr p
-impl Chain P where
-  thenP pa k = P (pos => bindPR pa k pos)
-  pureP x = P (pos => POk x pos)
-tok : P
-tok = P (pos => POk pos (pos + 1))
+  chainPreamble
+    ++ """
 
 ten : P
 ten = thenP tok (a1 => thenP tok (a2 => thenP tok (a3 => thenP tok (a4 => thenP tok (a5 => thenP tok (a6 => thenP tok (a7 => thenP tok (a8 => thenP tok (a9 => thenP tok (a10 => pureP (a1 + a2 + a3 + a4 + a5 + a6 + a7 + a8 + a9 + a10)))))))))))
@@ -740,27 +716,14 @@ main = match runP ten 1
 """
 
 test "a ten-bind chain unfolds to the last bind" =
-  chainGone "thenP" "55" (passCase inlineThenSimplify "ten" srcTen)
+  match passCase inlineThenSimplify "ten" srcTen
+    (_, after, outBefore, outAfter) =>
+      chainGone "thenP" "55" after outBefore outAfter
 
 srcEffects : String
 srcEffects =
-  """
-data PR = POk Int Int | PErr Int
-data P = P (Int -> PR)
-interface Chain a where
-  thenP : a -> (Int -> a) -> a
-  pureP : Int -> a
-runP : P -> Int -> PR
-runP (P f) pos = f pos
-bindPR : P -> (Int -> P) -> Int -> PR
-bindPR pa k pos = match runP pa pos
-  POk a pos1 => runP (k a) pos1
-  PErr p => PErr p
-impl Chain P where
-  thenP pa k = P (pos => bindPR pa k pos)
-  pureP x = P (pos => POk x pos)
-tok : P
-tok = P (pos => POk pos (pos + 1))
+  chainPreamble
+    ++ """
 
 mk : Ref Int -> Int -> P
 mk r d =
@@ -785,23 +748,8 @@ test "a bind whose argument has an effect evaluates it once, in order" =
 
 srcOpaque : String
 srcOpaque =
-  """
-data PR = POk Int Int | PErr Int
-data P = P (Int -> PR)
-interface Chain a where
-  thenP : a -> (Int -> a) -> a
-  pureP : Int -> a
-runP : P -> Int -> PR
-runP (P f) pos = f pos
-bindPR : P -> (Int -> P) -> Int -> PR
-bindPR pa k pos = match runP pa pos
-  POk a pos1 => runP (k a) pos1
-  PErr p => PErr p
-impl Chain P where
-  thenP pa k = P (pos => bindPR pa k pos)
-  pureP x = P (pos => POk x pos)
-tok : P
-tok = P (pos => POk pos (pos + 1))
+  chainPreamble
+    ++ """
 
 wrap : P -> P
 wrap p = thenP p (a => pureP (a + 1))
@@ -817,10 +765,10 @@ test "a bind on a parser the site does not know keeps that parser's run a call" 
     "11"
     (passCase inlineThenSimplify "wrap" srcOpaque)
 
--- No call of [method] is left after the pass, and the interpreter answers [out]
--- on both sides.
-chainGone : String -> String -> (String, String, String, String) -> Expectation
-chainGone method out (_, after, outBefore, outAfter) = expectAll [
+-- No call of [method] is left in [after], and the interpreter answers [out]
+-- before and after the pass.
+chainGone : String -> String -> String -> String -> String -> Expectation
+chainGone method out after outBefore outAfter = expectAll [
   expectFalse (contains method after),
   expectEqual out outBefore,
   expectEqual out outAfter,

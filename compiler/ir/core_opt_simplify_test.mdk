@@ -1302,7 +1302,7 @@ f n =
 main = f 4
 """)
 
--- The lambda has 60 nodes, over `copyBudget`, and `top` keeps it for any other
+-- The lambda is over `copyBudget` nodes, and `top` keeps it for any other
 -- reader, so the arm would carry a second copy of its code.
 test "R8 source: a top-level lambda over the copy budget keeps the decision" =
   expectKept
