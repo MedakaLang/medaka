@@ -143,6 +143,7 @@ import types.tc_state.{
   callUOblsWindow, checkRunResidue, currentScopeStore, dynAtIfSome, envAtIfSome,
   freshModuleCtx, mctxAt, plainModuleSeed, seedCheckRunOver, wMark, wWindow
 }
+import frontend.exhaust.{OracleAcc}
 import types.tc_solve_check.{
   callOblsWindow, checkCallObligationsU, checkSigVarGoals,
   dedupPredicateSlotsTable, finalizeNumBoundary, liveNumVarGo,
@@ -373,7 +374,7 @@ recordTopFunBinderType gctx schemes signed n bid arity =
 -- ROOTS are `ceRowsVisibleAt` — the reading module's whole ordinal prefix: {prelude} ∪
 -- {every earlier module in full} ∪ {this module}, members and order.  `accAll` is
 -- seeded with the WHOLE `coreDecls` and grown `accAll ++ prog` (not `publicDataDecls
--- prog`; only `accData` is public-filtered) and every Module-arm driver runs
+-- prog`; only the oracle accumulator is public-filtered) and every Module-arm driver runs
 -- `AccumulateBoth`, so the prefix is the full set.  `CE` at this ordinal is that set in
 -- ordinal order.
 --
@@ -886,8 +887,8 @@ checkBodyImpl gctx runSeed moduleSeed mid implDecls prog0 =
     --     types get DIFFERENT keys and registration order cannot decide between them
     --     at all.  It is order-observable only for a decl registered twice, where it
     --     agrees.  It is NOT evidence about the bare-keyed tables above.
-    --     (`checkModuleFullDiags`: `seedCheckRunOver … accData (prog ++ importedCtorTypeDeclsFirstWins prog …)`,
-    --     the tables of `buildOracle (front ++ accData)`), from a LIST, with `oracleMap` = `omFromPairs (reverseL …)`,
+    --     (`checkModuleFullDiags`: `seedCheckRunOver oracleAcc (prog ++ importedCtorTypeDeclsFirstWins prog …)`,
+    --     the tables of `buildOracle (front ++ <accumulated public data>)`), from a LIST, with `oracleMap` = `omFromPairs (reverseL …)`,
     --     i.e. FIRST-wins on that list → prog0 > overlay > universe.  Same verdict,
     --     opposite mechanism, and reached through none of the code on this line.
     --     THIS is the one a future edit can silently flip, so check it too.
@@ -1140,8 +1141,8 @@ checkBodyImpl gctx runSeed moduleSeed mid implDecls prog0 =
   mctx.mcCells.seedSchemesOut := seed
   -- #154 PR-A: grow the persistent DATA-universe by THIS module's PUBLIC data, AFTER the
   -- module's inference is complete (so the copy+overlay above saw pub 1..k-1 and NEVER this
-  -- module's own pub twice) — the register-time mirror of foldModules' `accData ++
-  -- publicDataDecls prog` threading.  appendDataUniverse clobbers the working table refs,
+  -- module's own pub twice) — the register-time mirror of foldModules' oracle
+  -- accumulator, extended by `publicDataDecls prog`.  appendDataUniverse clobbers the working table refs,
   -- which are DEAD here (the next module's `freshModuleCtx` wipes them).  Flat leaves it untouched.
   -- `mid` is BOUND here: `appendDataUniverse`'s reload reads the alias universe at this
   -- module's own ordinal.
@@ -2091,9 +2092,8 @@ checkModuleFullImpl : GraphCtx ->
   ModuleSeed ->
   List Decl ->
   List Decl ->
-  List Decl ->
   (ModuleBindings, List Decl, ModuleCtx)
-checkModuleFullImpl gctx runSeed mid seedVars _accData implDecls prog =
+checkModuleFullImpl gctx runSeed mid seedVars implDecls prog =
   let (schemes, marked, mctx) =
     checkBodyImpl gctx runSeed seedVars mid implDecls prog
   -- #2705 (M2 phase 2): solving is not optional.  Every module a Module-arm driver
@@ -2886,13 +2886,13 @@ definerRowsOf rows = map (e => (fst e, fst (snd e))) rows
 -- flat paths' seeding via `seedCheckRun` (matchOracle/matchWarnings)
 -- and runs coherence over the module's OWN decls, while keeping the
 -- module ISOLATED — only
--- PUBLIC schemes/data of earlier modules are seeded (via seedVars/accData), so a
+-- PUBLIC schemes/data of earlier modules are seeded (via seedVars/oracleAcc), so a
 -- private same-named helper in another module never collides (the bug the old
 -- flat prefix-concat diagnostics path had).  checkModuleFull calls `freshModuleCtx`,
 -- which clears typeErrors at module start, so the post-call typeErrors snapshot is
 -- exactly this module's contribution; matchWarnings starts from the seed's empty list
 -- (`seedCheckRun`).  Returns (own value schemes, errs, warns) so the
--- driver can thread accV/accData exactly as foldModules does.
+-- driver can thread accV/oracleAcc exactly as foldModules does.
 --
 -- Precondition: this is per-module, and the Module path consults the
 -- persistent universe accumulators (`universeMethodDispatchIdxByIdRef` / …), which survive the
@@ -2919,27 +2919,27 @@ export
 checkModuleFullDiags : GraphCtx ->
   String ->
   ModuleSeed ->
-  List Decl ->
+  OracleAcc ->
   List Decl ->
   List Decl ->
   (ModuleBindings, List Decl, List TcDiag, List TcDiag, ModuleCtx)
-checkModuleFullDiags gctx mid seedVars accData accAll prog =
+checkModuleFullDiags gctx mid seedVars oracleAcc accAll prog =
   -- Same seeding preamble as the flat entry points (one body), but the
   -- oracle decls are THIS module's own first.
   -- P0-9: THIS module's own decls (`prog`) come FIRST so its constructors win
-  -- the oracle's first-wins bare-name tables.  Another loaded module (in accData)
+  -- the oracle's first-wins bare-name tables.  Another loaded module (in oracleAcc)
   -- can define a same-named ctor at a different arity (`map`'s arity-5 `Bin` vs
-  -- `set`'s arity-4 `Bin`); with accData first, the type-aware exhaustiveness check reads
+  -- `set`'s arity-4 `Bin`); with oracleAcc first, the type-aware exhaustiveness check reads
   -- the WRONG arity/type for this module's own `Bin` in a match and false-warns
-  -- W-NONEXHAUSTIVE.  buildOracle is duplicate-tolerant, and accData still
+  -- W-NONEXHAUSTIVE.  buildOracle is duplicate-tolerant, and oracleAcc still
   -- supplies prelude Option/Result ctors (this module never redefines them).
   -- The decls whose CONSTRUCTORS this module binds by name are
-  -- prepended BEFORE accData so their ctors win the oracle's first-wins bare-name
+  -- prepended BEFORE oracleAcc so their ctors win the oracle's first-wins bare-name
   -- tables over any same-named ctor a non-imported module contributes by load order —
   -- the exhaustiveness peer of the typecheck-scheme overlay.  Own-module `prog` still
   -- wins first.  The overlay decls come from the persistent universe (same source the
-  -- dataEnv overlay uses), which equals accData here but keeps the two overlays in
-  -- lockstep.
+  -- dataEnv overlay uses), which covers the decls oracleAcc does here but keeps the
+  -- two overlays in lockstep.
   --
   -- Two tempting claims are false under rule (b) of the import-scoped overlay:
   --   * NOT "the types this module imports with `(..)`" — EVERY selective
@@ -2967,8 +2967,7 @@ checkModuleFullDiags gctx mid seedVars accData accAll prog =
   -- because that consumer is last-write-wins.  See `importedCtorTypeDeclsFirstWins`.
   let runSeed =
     seedCheckRunOver
-      gctx.crossRun
-      accData
+      oracleAcc
       (prog
         ++ importedCtorTypeDeclsFirstWins
           prog
@@ -2994,7 +2993,7 @@ checkModuleFullDiags gctx mid seedVars accData accAll prog =
   -- source-exact keying makes it MISS for a genuinely-unconstrained same-name import
   -- (#739's `q.f`, attributed nowhere), so no over-rejection is reintroduced.
   let (schemes, marked, mctx) =
-    checkModuleFullImpl gctx runSeed mid seedVars accData accAll prog
+    checkModuleFullImpl gctx runSeed mid seedVars accAll prog
   -- The whole-graph `CE`, read at THIS module's ordinal — the same `declEnvsOrdOf mid` key
   -- `seedCheckRun`'s overlay pool (`types/tc_state.mdk`) and `moduleImplUniv`
   -- (`checkBodyImpl`) read at.  ONE env for both members; they differ only in which
@@ -3286,7 +3285,7 @@ elabModuleStamp : ModuleCtx ->
   List Decl ->
   List Decl ->
   (ModuleBindings, List Decl, ModuleCtx)
-elabModuleStamp prev mid seedVars accData implDecls prog =
+elabModuleStamp prev mid seedVars _accData implDecls prog =
   -- Stampers execute after graph inference via `drainStampQueue`, not here.
   -- See `StampCtx` and `moduleStampOrder` for the replay mechanism.
   let seed = plainModuleSeed seedVars
@@ -3298,7 +3297,6 @@ elabModuleStamp prev mid seedVars accData implDecls prog =
       (checkRunResidue prev)
       mid
       seed
-      accData
       implDecls
       prog)
 

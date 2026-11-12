@@ -1,5 +1,5 @@
 # META
-source_lines=1075
+source_lines=1055
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_state: mints, copies and carries of the state records (including `emptyShadowDicts`, the
@@ -33,21 +33,13 @@ import types.tc_types.{
   TcEnv(..), TraceSink(..), Windowed(..), StampCtx, UObligation
 }
 import map.{Map(..)}
-import list.{drop, take}
+import list.{take}
 import types.evidence.{EvidenceBinderId(..), ScopeId(..)}
 import types.scopes.{
   DefaultBodyIdentity(..), ScopeCursor(..), ScopeOwner(..), ScopeStore
 }
 import types.scopes as Scopes
-import frontend.exhaust.{
-  OracleAcc,
-  buildOracle,
-  buildOracleOver,
-  builtinOracle,
-  oracleAccEmpty,
-  oracleAccExtend,
-}
-import support.util.{listLen}
+import frontend.exhaust.{OracleAcc, buildOracle, buildOracleOver, builtinOracle}
 import support.ordmap.{omEmpty, omInsert, OrdMap}
 import types.registry.{mregEmpty, regEmpty, spEmpty, spFromFloor}
 import types.runtime_types.{emptyBinderTypes}
@@ -77,8 +69,8 @@ checkRunResidue m = CheckRunSeed {
 -- typecheck pass — the head half of the sandwich whose tail is `runFinalChecks`.
 -- [oracleDecls] is the decl set the ctor oracle is built from: the ONE axis the callers
 -- legitimately differ on (the flat paths pass the program; checkModuleFullDiags builds its
--- oracle over `prog ++ accData` own-module-FIRST through `seedCheckRunOver` — see the P0-9
--- note there, that order is load-bearing).
+-- oracle over its own decls FIRST, then the drive's accumulated public data decls, through
+-- `seedCheckRunOver` — see the P0-9 note there, that order is load-bearing).
 -- The module's mint (`checkBodyImpl`) installs the seed: this oracle and an empty
 -- warnings list.
 export
@@ -88,32 +80,21 @@ seedCheckRun oracleDecls = CheckRunSeed {
   crsWarnings = [],
 }
 
--- `seedCheckRun (front ++ accData)`, for the accumulated data decls [accData] of this
--- drive's modules so far.  The tables of `accData` are kept in the drive's `CrossRun`
--- and grown by the decls each module adds after the ones already covered.  The cache is
--- valid for one `CrossRun` fed one append-only list and is keyed on the list's length
--- alone: a shorter list starts over, an unrelated list of the same length would be wrong.
+-- `seedCheckRun (front ++ ds)`, where [acc] is `oracleAccExtend` applied to the
+-- decls [ds] in order: the tables of the drive's accumulated data decls, which the
+-- module fold threads as a value beside the modules it has checked.
+--
+-- An accumulator a drive grows module by module is a value extended only through its
+-- own `extend`, owned either by the fold that threads it or by a `CrossRun` ref minted
+-- fresh per drive.  No reader re-derives what it covers from a list: a cache keyed on
+-- a summary of the list, such as its length, answers a different list with the same
+-- summary from the first list's tables.
 export
-seedCheckRunOver : CrossRun -> List Decl -> List Decl -> CheckRunSeed
-seedCheckRunOver cross accData front = CheckRunSeed {
-  crsOracle = buildOracleOver (accOracleOf cross accData) front,
+seedCheckRunOver : OracleAcc -> List Decl -> CheckRunSeed
+seedCheckRunOver acc front = CheckRunSeed {
+  crsOracle = buildOracleOver acc front,
   crsWarnings = [],
 }
-
-accOracleOf : CrossRun -> List Decl -> OracleAcc
-accOracleOf cross accData =
-  let n = listLen accData
-  let acc = match cross.accOracleRef.value
-    Some (covered, tables) =>
-      if covered == n then
-        tables
-      else if covered < n then
-        oracleAccExtend tables (drop covered accData)
-      else
-        oracleAccExtend oracleAccEmpty accData
-    None => oracleAccExtend oracleAccEmpty accData
-  cross.accOracleRef := Some (n, acc)
-  acc
 
 -- Builds [ctx]'s record, with the two module tables the drain reads taken from
 -- [saved], the record current when the drain began: the stamp context holds no
@@ -621,7 +602,6 @@ freshCrossRun ctors = CrossRun {
   universeCtorPop = Ref (spFromFloor ctors),
   universeRecordPop = Ref spEmpty,
   builtinClassesRef = Ref emptyBuiltinClasses,
-  accOracleRef = Ref None,
   crossModuleFunPredicateSlotsRef = Ref [],
   crossModuleFunPredicateSlotsQualRef = Ref [],
   crossModuleFunConstraintDeclaredRef = Ref [],
@@ -1085,12 +1065,11 @@ mintGraphCtx inputs admitted =
 (DUse false (UseAlias ("types" "effect_solver") "EffectSolver"))
 (DUse false (UseGroup ("types" "tc_types") ((mem "AssumptionTraceEntry" true) (mem "BuiltinClasses" true) (mem "CheckRunSeed" true) (mem "ClassEnv" true) (mem "CrossRun" true) (mem "DataEnv" true) (mem "DeclEnvs" true) (mem "DeclEnvSeedAcc" true) (mem "DriveInputs" true) (mem "DynCtx" true) (mem "EvidenceObservationEntry" true) (mem "GrantState" true) (mem "GraphCtx" true) (mem "GraphRun" true) (mem "ImplEnv" true) (mem "ImplUniverse" true) (mem "Interners" true) (mem "InvocationView" true) (mem "Lineage" true) (mem "LocalAbsState" true) (mem "MethodEnv" true) (mem "ModuleCells" true) (mem "ModuleCtx" true) (mem "ModuleSeed" true) (mem "NumericPredicateTraceEntry" true) (mem "ShadowDicts" true) (mem "SigVars" true) (mem "TcConfig" true) (mem "TcEnv" true) (mem "TraceSink" true) (mem "Windowed" true) (mem "StampCtx" false) (mem "UObligation" false))))
 (DUse false (UseGroup ("map") ((mem "Map" true))))
-(DUse false (UseGroup ("list") ((mem "drop" false) (mem "take" false))))
+(DUse false (UseGroup ("list") ((mem "take" false))))
 (DUse false (UseGroup ("types" "evidence") ((mem "EvidenceBinderId" true) (mem "ScopeId" true))))
 (DUse false (UseGroup ("types" "scopes") ((mem "DefaultBodyIdentity" true) (mem "ScopeCursor" true) (mem "ScopeOwner" true) (mem "ScopeStore" false))))
 (DUse false (UseAlias ("types" "scopes") "Scopes"))
-(DUse false (UseGroup ("frontend" "exhaust") ((mem "OracleAcc" false) (mem "buildOracle" false) (mem "buildOracleOver" false) (mem "builtinOracle" false) (mem "oracleAccEmpty" false) (mem "oracleAccExtend" false))))
-(DUse false (UseGroup ("support" "util") ((mem "listLen" false))))
+(DUse false (UseGroup ("frontend" "exhaust") ((mem "OracleAcc" false) (mem "buildOracle" false) (mem "buildOracleOver" false) (mem "builtinOracle" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "omEmpty" false) (mem "omInsert" false) (mem "OrdMap" false))))
 (DUse false (UseGroup ("types" "registry") ((mem "mregEmpty" false) (mem "regEmpty" false) (mem "spEmpty" false) (mem "spFromFloor" false))))
 (DUse false (UseGroup ("types" "runtime_types") ((mem "emptyBinderTypes" false))))
@@ -1102,10 +1081,8 @@ mintGraphCtx inputs admitted =
 (DFunDef false "checkRunResidue" ((PVar "m")) (ERecordCreate "CheckRunSeed" ((fa "crsOracle" (EFieldAccess (EFieldAccess (EFieldAccess (EVar "m") "mcCells") "matchOracle") "value")) (fa "crsWarnings" (EFieldAccess (EFieldAccess (EFieldAccess (EVar "m") "mcCells") "matchWarnings") "value")))))
 (DTypeSig true "seedCheckRun" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "CheckRunSeed")))
 (DFunDef false "seedCheckRun" ((PVar "oracleDecls")) (ERecordCreate "CheckRunSeed" ((fa "crsOracle" (EApp (EVar "buildOracle") (EVar "oracleDecls"))) (fa "crsWarnings" (EListLit)))))
-(DTypeSig true "seedCheckRunOver" (TyFun (TyCon "CrossRun") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "CheckRunSeed")))))
-(DFunDef false "seedCheckRunOver" ((PVar "cross") (PVar "accData") (PVar "front")) (ERecordCreate "CheckRunSeed" ((fa "crsOracle" (EApp (EApp (EVar "buildOracleOver") (EApp (EApp (EVar "accOracleOf") (EVar "cross")) (EVar "accData"))) (EVar "front"))) (fa "crsWarnings" (EListLit)))))
-(DTypeSig false "accOracleOf" (TyFun (TyCon "CrossRun") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "OracleAcc"))))
-(DFunDef false "accOracleOf" ((PVar "cross") (PVar "accData")) (EBlock (DoLet false false (PVar "n") (EApp (EVar "listLen") (EVar "accData"))) (DoLet false false (PVar "acc") (EMatch (EFieldAccess (EFieldAccess (EVar "cross") "accOracleRef") "value") (arm (PCon "Some" (PTuple (PVar "covered") (PVar "tables"))) () (EIf (EBinOp "==" (EVar "covered") (EVar "n")) (EVar "tables") (EIf (EBinOp "<" (EVar "covered") (EVar "n")) (EApp (EApp (EVar "oracleAccExtend") (EVar "tables")) (EApp (EApp (EVar "drop") (EVar "covered")) (EVar "accData"))) (EApp (EApp (EVar "oracleAccExtend") (EVar "oracleAccEmpty")) (EVar "accData"))))) (arm (PCon "None") () (EApp (EApp (EVar "oracleAccExtend") (EVar "oracleAccEmpty")) (EVar "accData"))))) (DoExpr (EApp (EApp (EVar "setRef") (EFieldAccess (EVar "cross") "accOracleRef")) (EApp (EVar "Some") (ETuple (EVar "n") (EVar "acc"))))) (DoExpr (EVar "acc"))))
+(DTypeSig true "seedCheckRunOver" (TyFun (TyCon "OracleAcc") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "CheckRunSeed"))))
+(DFunDef false "seedCheckRunOver" ((PVar "acc") (PVar "front")) (ERecordCreate "CheckRunSeed" ((fa "crsOracle" (EApp (EApp (EVar "buildOracleOver") (EVar "acc")) (EVar "front"))) (fa "crsWarnings" (EListLit)))))
 (DTypeSig true "enterStampCtx" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "StampCtx") (TyCon "ModuleCtx"))))
 (DFunDef false "enterStampCtx" ((PVar "saved") (PVar "ctx")) (EBlock (DoLet false false (PVar "s") (EFieldAccess (EVar "ctx") "scModuleCtx")) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "moduleCtxFrom") (EVar "False")) (EVar "s")) (EVar "s")) (EVar "saved")) (EVar "s")))))
 (DTypeSig false "emptyDeclEnvs" (TyCon "DeclEnvs"))
@@ -1160,7 +1137,7 @@ mintGraphCtx inputs admitted =
 (DTypeSig true "emptyShadowDicts" (TyCon "ShadowDicts"))
 (DFunDef false "emptyShadowDicts" () (ERecordCreate "ShadowDicts" ((fa "sdMonos" (EListLit)) (fa "sdIfaces" (EListLit)) (fa "sdArgVecs" (EListLit)))))
 (DTypeSig false "freshCrossRun" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Scheme")) (TyCon "CrossRun")))
-(DFunDef false "freshCrossRun" ((PVar "ctors")) (ERecordCreate "CrossRun" ((fa "universeMethodDispatchIdxByIdRef" (EApp (EVar "Ref") (EListLit))) (fa "universeDataCtors" (EApp (EVar "Ref") (EListLit))) (fa "universeCtorPop" (EApp (EVar "Ref") (EApp (EVar "spFromFloor") (EVar "ctors")))) (fa "universeRecordPop" (EApp (EVar "Ref") (EVar "spEmpty"))) (fa "builtinClassesRef" (EApp (EVar "Ref") (EVar "emptyBuiltinClasses"))) (fa "accOracleRef" (EApp (EVar "Ref") (EVar "None"))) (fa "crossModuleFunPredicateSlotsRef" (EApp (EVar "Ref") (EListLit))) (fa "crossModuleFunPredicateSlotsQualRef" (EApp (EVar "Ref") (EListLit))) (fa "crossModuleFunConstraintDeclaredRef" (EApp (EVar "Ref") (EListLit))) (fa "crossModuleFunConstraintDeclaredQualRef" (EApp (EVar "Ref") (EListLit))) (fa "crossModuleMethodPredicateSlotsRef" (EApp (EVar "Ref") (EListLit))) (fa "crossModuleMethodPredicateSlotsQualRef" (EApp (EVar "Ref") (EListLit))) (fa "coreSchemeObligationsRef" (EApp (EVar "Ref") (EVar "omEmpty"))) (fa "crossModuleSchemeOblsQualRef" (EApp (EVar "Ref") (EListLit))) (fa "initOrdersRef" (EApp (EVar "Ref") (EListLit))) (fa "initReachRef" (EApp (EVar "Ref") (EListLit))))))
+(DFunDef false "freshCrossRun" ((PVar "ctors")) (ERecordCreate "CrossRun" ((fa "universeMethodDispatchIdxByIdRef" (EApp (EVar "Ref") (EListLit))) (fa "universeDataCtors" (EApp (EVar "Ref") (EListLit))) (fa "universeCtorPop" (EApp (EVar "Ref") (EApp (EVar "spFromFloor") (EVar "ctors")))) (fa "universeRecordPop" (EApp (EVar "Ref") (EVar "spEmpty"))) (fa "builtinClassesRef" (EApp (EVar "Ref") (EVar "emptyBuiltinClasses"))) (fa "crossModuleFunPredicateSlotsRef" (EApp (EVar "Ref") (EListLit))) (fa "crossModuleFunPredicateSlotsQualRef" (EApp (EVar "Ref") (EListLit))) (fa "crossModuleFunConstraintDeclaredRef" (EApp (EVar "Ref") (EListLit))) (fa "crossModuleFunConstraintDeclaredQualRef" (EApp (EVar "Ref") (EListLit))) (fa "crossModuleMethodPredicateSlotsRef" (EApp (EVar "Ref") (EListLit))) (fa "crossModuleMethodPredicateSlotsQualRef" (EApp (EVar "Ref") (EListLit))) (fa "coreSchemeObligationsRef" (EApp (EVar "Ref") (EVar "omEmpty"))) (fa "crossModuleSchemeOblsQualRef" (EApp (EVar "Ref") (EListLit))) (fa "initOrdersRef" (EApp (EVar "Ref") (EListLit))) (fa "initReachRef" (EApp (EVar "Ref") (EListLit))))))
 (DTypeSig true "mctxAt" (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyCon "ModuleCtx") (TyCon "ModuleCtx"))))
 (DFunDef false "mctxAt" ((PVar "loc") (PVar "mctx")) (EIf (EApp (EApp (EVar "sameSpan") (EVar "loc")) (EFieldAccess (EVar "mctx") "mcLoc")) (EVar "mctx") (ERecordUpdate (EVar "mctx") ((fa "mcLoc" (EVar "loc"))))))
 (DTypeSig false "sameSpan" (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyCon "Bool"))))
@@ -1231,12 +1208,11 @@ mintGraphCtx inputs admitted =
 (DUse false (UseAlias ("types" "effect_solver") "EffectSolver"))
 (DUse false (UseGroup ("types" "tc_types") ((mem "AssumptionTraceEntry" true) (mem "BuiltinClasses" true) (mem "CheckRunSeed" true) (mem "ClassEnv" true) (mem "CrossRun" true) (mem "DataEnv" true) (mem "DeclEnvs" true) (mem "DeclEnvSeedAcc" true) (mem "DriveInputs" true) (mem "DynCtx" true) (mem "EvidenceObservationEntry" true) (mem "GrantState" true) (mem "GraphCtx" true) (mem "GraphRun" true) (mem "ImplEnv" true) (mem "ImplUniverse" true) (mem "Interners" true) (mem "InvocationView" true) (mem "Lineage" true) (mem "LocalAbsState" true) (mem "MethodEnv" true) (mem "ModuleCells" true) (mem "ModuleCtx" true) (mem "ModuleSeed" true) (mem "NumericPredicateTraceEntry" true) (mem "ShadowDicts" true) (mem "SigVars" true) (mem "TcConfig" true) (mem "TcEnv" true) (mem "TraceSink" true) (mem "Windowed" true) (mem "StampCtx" false) (mem "UObligation" false))))
 (DUse false (UseGroup ("map") ((mem "Map" true))))
-(DUse false (UseGroup ("list") ((mem "drop" false) (mem "take" false))))
+(DUse false (UseGroup ("list") ((mem "take" false))))
 (DUse false (UseGroup ("types" "evidence") ((mem "EvidenceBinderId" true) (mem "ScopeId" true))))
 (DUse false (UseGroup ("types" "scopes") ((mem "DefaultBodyIdentity" true) (mem "ScopeCursor" true) (mem "ScopeOwner" true) (mem "ScopeStore" false))))
 (DUse false (UseAlias ("types" "scopes") "Scopes"))
-(DUse false (UseGroup ("frontend" "exhaust") ((mem "OracleAcc" false) (mem "buildOracle" false) (mem "buildOracleOver" false) (mem "builtinOracle" false) (mem "oracleAccEmpty" false) (mem "oracleAccExtend" false))))
-(DUse false (UseGroup ("support" "util") ((mem "listLen" false))))
+(DUse false (UseGroup ("frontend" "exhaust") ((mem "OracleAcc" false) (mem "buildOracle" false) (mem "buildOracleOver" false) (mem "builtinOracle" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "omEmpty" false) (mem "omInsert" false) (mem "OrdMap" false))))
 (DUse false (UseGroup ("types" "registry") ((mem "mregEmpty" false) (mem "regEmpty" false) (mem "spEmpty" false) (mem "spFromFloor" false))))
 (DUse false (UseGroup ("types" "runtime_types") ((mem "emptyBinderTypes" false))))
@@ -1248,10 +1224,8 @@ mintGraphCtx inputs admitted =
 (DFunDef false "checkRunResidue" ((PVar "m")) (ERecordCreate "CheckRunSeed" ((fa "crsOracle" (EFieldAccess (EFieldAccess (EFieldAccess (EVar "m") "mcCells") "matchOracle") "value")) (fa "crsWarnings" (EFieldAccess (EFieldAccess (EFieldAccess (EVar "m") "mcCells") "matchWarnings") "value")))))
 (DTypeSig true "seedCheckRun" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "CheckRunSeed")))
 (DFunDef false "seedCheckRun" ((PVar "oracleDecls")) (ERecordCreate "CheckRunSeed" ((fa "crsOracle" (EApp (EVar "buildOracle") (EVar "oracleDecls"))) (fa "crsWarnings" (EListLit)))))
-(DTypeSig true "seedCheckRunOver" (TyFun (TyCon "CrossRun") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "CheckRunSeed")))))
-(DFunDef false "seedCheckRunOver" ((PVar "cross") (PVar "accData") (PVar "front")) (ERecordCreate "CheckRunSeed" ((fa "crsOracle" (EApp (EApp (EVar "buildOracleOver") (EApp (EApp (EVar "accOracleOf") (EVar "cross")) (EVar "accData"))) (EVar "front"))) (fa "crsWarnings" (EListLit)))))
-(DTypeSig false "accOracleOf" (TyFun (TyCon "CrossRun") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "OracleAcc"))))
-(DFunDef false "accOracleOf" ((PVar "cross") (PVar "accData")) (EBlock (DoLet false false (PVar "n") (EApp (EVar "listLen") (EVar "accData"))) (DoLet false false (PVar "acc") (EMatch (EFieldAccess (EFieldAccess (EVar "cross") "accOracleRef") "value") (arm (PCon "Some" (PTuple (PVar "covered") (PVar "tables"))) () (EIf (EBinOp "==" (EVar "covered") (EVar "n")) (EVar "tables") (EIf (EBinOp "<" (EVar "covered") (EVar "n")) (EApp (EApp (EVar "oracleAccExtend") (EVar "tables")) (EApp (EApp (EVar "drop") (EVar "covered")) (EVar "accData"))) (EApp (EApp (EVar "oracleAccExtend") (EVar "oracleAccEmpty")) (EVar "accData"))))) (arm (PCon "None") () (EApp (EApp (EVar "oracleAccExtend") (EVar "oracleAccEmpty")) (EVar "accData"))))) (DoExpr (EApp (EApp (EVar "setRef") (EFieldAccess (EVar "cross") "accOracleRef")) (EApp (EVar "Some") (ETuple (EVar "n") (EVar "acc"))))) (DoExpr (EVar "acc"))))
+(DTypeSig true "seedCheckRunOver" (TyFun (TyCon "OracleAcc") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "CheckRunSeed"))))
+(DFunDef false "seedCheckRunOver" ((PVar "acc") (PVar "front")) (ERecordCreate "CheckRunSeed" ((fa "crsOracle" (EApp (EApp (EVar "buildOracleOver") (EVar "acc")) (EVar "front"))) (fa "crsWarnings" (EListLit)))))
 (DTypeSig true "enterStampCtx" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "StampCtx") (TyCon "ModuleCtx"))))
 (DFunDef false "enterStampCtx" ((PVar "saved") (PVar "ctx")) (EBlock (DoLet false false (PVar "s") (EFieldAccess (EVar "ctx") "scModuleCtx")) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "moduleCtxFrom") (EVar "False")) (EVar "s")) (EVar "s")) (EVar "saved")) (EVar "s")))))
 (DTypeSig false "emptyDeclEnvs" (TyCon "DeclEnvs"))
@@ -1306,7 +1280,7 @@ mintGraphCtx inputs admitted =
 (DTypeSig true "emptyShadowDicts" (TyCon "ShadowDicts"))
 (DFunDef false "emptyShadowDicts" () (ERecordCreate "ShadowDicts" ((fa "sdMonos" (EListLit)) (fa "sdIfaces" (EListLit)) (fa "sdArgVecs" (EListLit)))))
 (DTypeSig false "freshCrossRun" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Scheme")) (TyCon "CrossRun")))
-(DFunDef false "freshCrossRun" ((PVar "ctors")) (ERecordCreate "CrossRun" ((fa "universeMethodDispatchIdxByIdRef" (EApp (EVar "Ref") (EListLit))) (fa "universeDataCtors" (EApp (EVar "Ref") (EListLit))) (fa "universeCtorPop" (EApp (EVar "Ref") (EApp (EVar "spFromFloor") (EVar "ctors")))) (fa "universeRecordPop" (EApp (EVar "Ref") (EVar "spEmpty"))) (fa "builtinClassesRef" (EApp (EVar "Ref") (EVar "emptyBuiltinClasses"))) (fa "accOracleRef" (EApp (EVar "Ref") (EVar "None"))) (fa "crossModuleFunPredicateSlotsRef" (EApp (EVar "Ref") (EListLit))) (fa "crossModuleFunPredicateSlotsQualRef" (EApp (EVar "Ref") (EListLit))) (fa "crossModuleFunConstraintDeclaredRef" (EApp (EVar "Ref") (EListLit))) (fa "crossModuleFunConstraintDeclaredQualRef" (EApp (EVar "Ref") (EListLit))) (fa "crossModuleMethodPredicateSlotsRef" (EApp (EVar "Ref") (EListLit))) (fa "crossModuleMethodPredicateSlotsQualRef" (EApp (EVar "Ref") (EListLit))) (fa "coreSchemeObligationsRef" (EApp (EVar "Ref") (EVar "omEmpty"))) (fa "crossModuleSchemeOblsQualRef" (EApp (EVar "Ref") (EListLit))) (fa "initOrdersRef" (EApp (EVar "Ref") (EListLit))) (fa "initReachRef" (EApp (EVar "Ref") (EListLit))))))
+(DFunDef false "freshCrossRun" ((PVar "ctors")) (ERecordCreate "CrossRun" ((fa "universeMethodDispatchIdxByIdRef" (EApp (EVar "Ref") (EListLit))) (fa "universeDataCtors" (EApp (EVar "Ref") (EListLit))) (fa "universeCtorPop" (EApp (EVar "Ref") (EApp (EVar "spFromFloor") (EVar "ctors")))) (fa "universeRecordPop" (EApp (EVar "Ref") (EVar "spEmpty"))) (fa "builtinClassesRef" (EApp (EVar "Ref") (EVar "emptyBuiltinClasses"))) (fa "crossModuleFunPredicateSlotsRef" (EApp (EVar "Ref") (EListLit))) (fa "crossModuleFunPredicateSlotsQualRef" (EApp (EVar "Ref") (EListLit))) (fa "crossModuleFunConstraintDeclaredRef" (EApp (EVar "Ref") (EListLit))) (fa "crossModuleFunConstraintDeclaredQualRef" (EApp (EVar "Ref") (EListLit))) (fa "crossModuleMethodPredicateSlotsRef" (EApp (EVar "Ref") (EListLit))) (fa "crossModuleMethodPredicateSlotsQualRef" (EApp (EVar "Ref") (EListLit))) (fa "coreSchemeObligationsRef" (EApp (EVar "Ref") (EVar "omEmpty"))) (fa "crossModuleSchemeOblsQualRef" (EApp (EVar "Ref") (EListLit))) (fa "initOrdersRef" (EApp (EVar "Ref") (EListLit))) (fa "initReachRef" (EApp (EVar "Ref") (EListLit))))))
 (DTypeSig true "mctxAt" (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyCon "ModuleCtx") (TyCon "ModuleCtx"))))
 (DFunDef false "mctxAt" ((PVar "loc") (PVar "mctx")) (EIf (EApp (EApp (EVar "sameSpan") (EVar "loc")) (EFieldAccess (EVar "mctx") "mcLoc")) (EVar "mctx") (ERecordUpdate (EVar "mctx") ((fa "mcLoc" (EVar "loc"))))))
 (DTypeSig false "sameSpan" (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyCon "Bool"))))
