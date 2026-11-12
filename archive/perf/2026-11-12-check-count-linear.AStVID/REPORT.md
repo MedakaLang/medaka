@@ -12,7 +12,8 @@
 - `check compiler/driver/medaka_cli.mdk`, 4 interleaved uninstrumented reps: mean CPU-s (user+sys) 50.48 -> 39.33 (-22.1%, ranges do not overlap); peak RSS mean 2,257,531 KB -> 1,474,322 KB (-34.7%, bar at most +3%).
 - `check --json` output and exit codes are identical over 342 files; the self-compile fixpoint holds (C3a YES, C3b YES).
 - `modules:typecheck` reads r1=2.298 r2=2.422 (base r2 2.410, ceiling 2.45, FIXED 2.10): not drained, #1879 stays open. This is a statement about the generated-modules shape of that gate, not the repository's own graph; whole-process Ir fell 10.7% while the ratio did not move, so the remaining superlinearity is not in the tables this sprint touched (not located).
-- Most of the win is one slice: S-acc-tables-b (the cross-module predicate-slot table, rows 957.5M -> 31.7M Ir at 109 modules). S-once-per-prelude contributes about 1.1%. Two of five implementation attempts did not ship (see Slices).
+- The win is two slices, about equal in whole-process Ir at 109 modules (the sprint's own recorded totals): S-once-per-prelude 21,985.5M -> 20,810.4M (-1,175M, -5.3%), S-acc-rule 20,810.4M -> 20,803.4M (-7M), S-acc-tables-b 20,803.4M -> 19,641.0M (-1,162M, -5.6%). S-acc-tables-b's rows fell 957.5M -> 31.7M Ir (the cross-module predicate-slot table). Two of five implementation attempts did not ship (see Slices).
+- §7.2 (flat calls per module for every table the sprint touched) is NOT fully met: the slot-table rows are flat, but `importNamesIn` still grows 16.8 -> 60.5 calls per module (only its cost per call fell) and `oGetCtors` grows 17.2 -> 167.1 (untouched).
 - The forced self-build comparison is inconclusive (shared-box contention); no claim is made about the build.
 
 ## Method and controls
@@ -46,7 +47,7 @@ Noise against the census (same command, S-count-census): lexer +0.018%, typechec
 | nameableIfaceMethodSet | head | 52 | 2.0 | 17,627,133 | 218 | 2.0 | 76,345,208 |
 | dedupPredicateSlotsTable | base | 26 | 1.0 | 41,596,830 | 109 | 1.0 | 599,442,501 |
 | setFunPredicateSlots | base | 26 | 1.0 | 23,076,895 | 109 | 1.0 | 362,271,331 |
-| funSlotTableAfterPass (replaces both; they are inlined in the head, no profile entry) | head | 26 | 1.0 | 8,047,792 | 109 | 1.0 | 35,136,951 |
+| funSlotTableAfterPass (the write-back; the head's dedup and seed costs are the separate rows `dedupRows`+`predicateSlotIndexMap` 19.2M and `predicateSlotSeed` 12.5M, see the S-acc-tables-b report) | head | 26 | 1.0 | 8,047,792 | 109 | 1.0 | 35,136,951 |
 | predicateSlotSeed | head | 80 | 3.1 | 2,692,354 | 329 | 3.0 | 12,547,008 |
 | workModules (container) | base | 1 | | 1,692,560,124 | 1 | | 12,258,729,706 |
 | workModules | head | 1 | | 1,626,380,926 | 1 | | 11,066,710,140 |
@@ -105,7 +106,7 @@ bash test/selfcompile_fixpoint.sh, exit 0:  C3a (IR1==seed-ref): YES   C3b (IR1=
 | slice | result |
 |---|---|
 | S-count-census | Baselines at the cut: lexer 2,999,426,765; typecheck 21,985,529,567. Ranked the rows; `checkGuardExhaustivenessWith`, `buildOracle`, `memberOverlayDecl` flat. |
-| S-once-per-prelude | LANDED @67266173e. `importNamesIn` 407.9M -> 214.6M, `nameableIfaceMethodSet` 97.7M -> 76.7M (ship floor ~210M cleared by ~4M). #4165 left as a residual: core's `ifaceMethodSchemeRows` is rebuilt per module (~0.4% Ir). |
+| S-once-per-prelude | LANDED @67266173e. The slice report's row figures (`importNamesIn` 407.9M -> 214.6M, `nameableIfaceMethodSet` 97.7M -> 76.7M) came from a base run on a copied binary and are superseded by the same-session rows above (`importNamesIn` 1,399.4M -> 216.2M in the GC env, collection charge included); its whole-process effect is -1,175M Ir (-5.3%), about five times its ship floor, not "by a hair" as the sprint log first read it. #4165 left as a residual: `ifaceMethodSchemeRows` at `tc_module.mdk:972` walks `accAll ++ prog` (core plus every earlier module's decls) per module, about 0.4% Ir by the census. |
 | S-acc-rule | Attempt 1 REFUSED (the `accAll` half cannot be threaded: `graphModuleWorker` uses the list in order-observable positions; tail append 6.94 s vs prepend 0.01 s for 196k elements). Attempt 2 LANDED @89f36f6cc, `accData` only: the fold threads the `OracleAcc`, `accOracleRef`/`accOracleOf` deleted; Ir not worse. `accAll ++ prog` stays. |
 | S-acc-tables-a (`buildEnvMM`) | REJECTED. Prelude owners are ~215 of 34,353 inserts; `buildEnvMM` fell 9.4M against a ~390M floor. Its growth is each module's own import-surface work, not a pool scan. |
 | S-acc-tables-b (slot table) | LANDED @66ddcfacd. `dedupPredicateSlotsTable` 596.2M -> 19.2M, `setFunPredicateSlots` call 361.2M -> 12.5M; whole process -5.61% at 109 modules. |
