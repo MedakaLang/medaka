@@ -12,6 +12,7 @@ const long long MDK_PROGRAM_ABI_SYMBOL = MDK_ABI_VERSION;
 
 extern int mdk_process_test_calls(int);
 extern int mdk_process_test_pid(long long);
+extern void mdk_process_test_group_fault(int);
 static int checks;
 #define CHECK(x) do { ++checks; if (!(x)) { fprintf(stderr,"FAIL line %d: %s\n",__LINE__,#x); _exit(1); } } while (0)
 static long long nil(void) { return (MDK_TAG_NIL << 1) | 1; }
@@ -121,9 +122,55 @@ static void abort_kills_group(void) {
   CHECK(dies(grandchild));
   printf("abort of an owned-group launch kills the group: passed\n");
 }
+/* A foreign reap frees the leader's pid, so its number may already name another group;
+   signal must find that out before any group syscall. */
+static void foreign_reap_refuses_group_signal(void) {
+  char record[64]; long long p=start("exit 4",1,record);
+  int status; CHECK(waitpid(mdk_process_test_pid(p),&status,0)>0);
+  for (int which=0;which<2;++which) {
+    int before=mdk_process_test_calls(3);
+    CHECK(error_code(mdk_process_signal(p,which*2+1))==5);
+    CHECK(mdk_process_test_calls(3)-before==0);
+  }
+  CHECK(error_code(mdk_process_dispose(p))==5);
+  printf("signal after a foreign reap of a group leader makes no group syscall: passed\n");
+}
+/* The leader joins this fixture's own group, so only a pidfd signal can reach it. */
+static void moved_leader_is_signalled(int which) {
+  char exe[256]; ssize_t n=readlink("/proc/self/exe",exe,sizeof exe-1); CHECK(n>0); exe[n]=0;
+  char record[64], target[16]; snprintf(record,64,"%s/pid%d",dir,++serial);
+  snprintf(target,sizeof target,"%d",(int)getpgrp());
+  long long r=mdk_process_start_group(str(exe),cons(str("moveout"),cons(str(record),cons(str(target),nil()))),str("/tmp"),nil(),3,3,3,3);
+  CHECK(field(r,0)==MDK_TAG_OK); long long p=field(r,1);
+  pid_t leader=recorded(record);
+  CHECK(leader==mdk_process_test_pid(p) && getpgid(leader)==getpgrp());
+  CHECK(field(mdk_process_signal(p,which*2+1),0)==MDK_TAG_OK);
+  CHECK(dies(leader));
+  long long t=wait_exit(p); CHECK(field(t,1)==3 && field(t,2)==2*(which ? SIGKILL : SIGTERM)+1);
+  CHECK(field(mdk_process_dispose(p),0)==MDK_TAG_OK);
+  printf("a leader that left its group is stopped by %s: passed\n",which ? "KILL" : "TERM");
+}
+static int moveout(char **argv) {
+  if (setpgid(0,atoi(argv[3]))) return 2;
+  FILE *f=fopen(argv[2],"w"); if (!f) return 2;
+  fprintf(f,"%d\n",(int)getpid()); fclose(f);
+  for (int i=0;i<200;++i) usleep(100000);
+  return 0;
+}
+/* A group kill the supervisor may not deliver must still let the leader be reaped. */
+static void group_kill_failure_still_reaps(void) {
+  char record[64]; long long p=start("exit 6",1,record);
+  mdk_process_test_group_fault(EPERM);
+  long long t=wait_exit(p);
+  mdk_process_test_group_fault(0);
+  CHECK(field(t,1)==1 && field(t,2)==2*6+1);
+  CHECK(field(mdk_process_dispose(p),0)==MDK_TAG_OK);
+  printf("a failed pre-reap group kill still reaps the leader: passed\n");
+}
 
 int mdk_program_main(int argc, char **argv) {
-  (void)argc; (void)argv; alarm(30);
+  if (argc==4 && !strcmp(argv[1],"moveout")) return moveout(argv);
+  alarm(30);
   snprintf(dir,sizeof dir,"/tmp/group_smoke.XXXXXX"); CHECK(mkdtemp(dir));
   reap_kills_group();
   ungrouped_reap_spares_grandchild();
@@ -131,6 +178,10 @@ int mdk_program_main(int argc, char **argv) {
   lost_refuses_without_syscall(1);
   group_term_reaches_grandchild();
   abort_kills_group();
+  foreign_reap_refuses_group_signal();
+  moved_leader_is_signalled(0);
+  moved_leader_is_signalled(1);
+  group_kill_failure_still_reaps();
   char command[96]; snprintf(command,sizeof command,"rm -rf %s",dir); CHECK(system(command)==0);
   printf("group checks: %d passed\n",checks); return 0;
 }

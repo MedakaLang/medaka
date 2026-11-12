@@ -52,7 +52,7 @@ static MdkProcess *process_roots;
 #ifdef MDK_PROCESS_TESTING
 static int test_gate = -1, test_ready = -1;
 static int test_signal_error, test_wait_error, test_poll_error;
-static int test_signals, test_waits, test_polls, test_group_signals;
+static int test_signals, test_waits, test_polls, test_group_signals, test_group_error;
 static int test_read_error, test_write_error;
 #endif
 
@@ -465,10 +465,42 @@ static int adopt_submission(MdkProcess *p) {
   return 1;
 }
 static int kill_group(MdkProcess *p, int sig) {
+  int result;
 #ifdef MDK_PROCESS_TESTING
   ++test_group_signals;
+  if (test_group_error) { errno = test_group_error; result = -1; }
+  else
 #endif
-  return kill(-p->pgid, sig) && errno != ESRCH ? errno : 0;
+  result = kill(-p->pgid, sig);
+  return result && errno != ESRCH ? errno : 0;
+}
+static int kill_leader(MdkProcess *p, int sig) {
+  int result;
+#ifdef MDK_PROCESS_TESTING
+  ++test_signals;
+  if (test_signal_error) { errno = test_signal_error; result = -1; }
+  else
+#endif
+  result = (int)syscall(SYS_pidfd_send_signal, p->pidfd, sig, NULL, 0);
+  return result && errno != ESRCH ? errno : 0;
+}
+/* A grouped signal first confirms, without reaping, that this owner still holds the leader:
+   only then does the leader's pid, alive or a zombie, pin the pgid against reuse. A foreign
+   reaper on another thread between this peek and the kill is outside the trusted-supervisor
+   model. */
+static int peek_leader(MdkProcess *p) {
+  siginfo_t info = {0};
+  int result;
+#ifdef MDK_PROCESS_TESTING
+  ++test_waits;
+  if (test_wait_error) { errno = test_wait_error; result = -1; }
+  else
+#endif
+  result = waitid(P_PIDFD, p->pidfd, &info, WEXITED | WNOHANG | WNOWAIT);
+  if (!result) return 0;
+  int e = errno;
+  if (e == ECHILD) { close_once(&p->pidfd); p->state = LOST; }
+  return e;
 }
 static int observe(MdkProcess *p, MdkProcessError *error) {
   siginfo_t info = {0};
@@ -490,8 +522,9 @@ static int observe(MdkProcess *p, MdkProcessError *error) {
   }
   if (!info.si_pid) return 0;
   if (peek) {
-    int group_error = kill_group(p, SIGKILL);
-    if (group_error) { *error = (MdkProcessError){5, group_error, "kill process group"}; return -2; }
+    /* A group kill this supervisor may not deliver (EPERM) must not leave the leader
+       unreapable; the members it could not signal are uncovered, like an escape. */
+    if (kill_group(p, SIGKILL)) kill_leader(p, SIGKILL);
     siginfo_t reaped = {0};
     while ((result = waitid(P_PIDFD, p->pidfd, &reaped, WEXITED | WNOHANG)) && errno == EINTR) {}
     if (result || !reaped.si_pid) { *error = (MdkProcessError){5, result ? errno : EIO, "waitid"}; return -2; }
@@ -617,6 +650,11 @@ int mdk_process_test_pid(long long word) { return ((MdkProcess *)word)->test_pid
 void mdk_process_test_faults(int signal_error, int wait_error, int poll_error) {
   pthread_mutex_lock(&process_lock);
   test_signal_error = signal_error; test_wait_error = wait_error; test_poll_error = poll_error;
+  pthread_mutex_unlock(&process_lock);
+}
+void mdk_process_test_group_fault(int group_error) {
+  pthread_mutex_lock(&process_lock);
+  test_group_error = group_error;
   pthread_mutex_unlock(&process_lock);
 }
 int mdk_process_test_calls(int operation) {
@@ -807,17 +845,16 @@ long long mdk_process_signal(long long word, long long which_word) {
   if (p->state == LOST) { pthread_mutex_unlock(&process_lock); return error_result(5, ECHILD, "wait ownership lost"); }
   if (p->state != RUNNING) { pthread_mutex_unlock(&process_lock); return error_result(8, 0, "process already reaped"); }
   int e;
-  if (p->pgid) e = kill_group(p, sig);
-  else {
-    int result;
-#ifdef MDK_PROCESS_TESTING
-    ++test_signals;
-    if (test_signal_error) { errno = test_signal_error; result = -1; }
-    else
-#endif
-    result = (int)syscall(SYS_pidfd_send_signal, p->pidfd, sig, NULL, 0);
-    e = result && errno != ESRCH ? errno : 0;
-  }
+  if (p->pgid) {
+    int peek = peek_leader(p);
+    if (peek == ECHILD) { pthread_mutex_unlock(&process_lock); return error_result(5, ECHILD, "wait ownership lost"); }
+    if (peek == EINTR) { pthread_mutex_unlock(&process_lock); return error_result(MDK_PROCESS_BUSY, 0, "process busy"); }
+    if (peek) { pthread_mutex_unlock(&process_lock); return error_result(5, peek, "waitid"); }
+    /* The leader is signalled by pidfd as well, so one that left its group still stops. */
+    int group_error = kill_group(p, sig);
+    int leader_error = kill_leader(p, sig);
+    e = group_error && leader_error ? group_error : 0;
+  } else e = kill_leader(p, sig);
   const char *operation = p->pgid ? "kill process group" : "pidfd_send_signal";
   pthread_mutex_unlock(&process_lock);
   if (e) return error_result(5, e, operation);

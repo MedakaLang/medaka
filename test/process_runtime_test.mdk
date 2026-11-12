@@ -209,8 +209,10 @@ printf 'control failed as expected\n'
     "control failed as expected")
 
 -- Each mutant must red group_smoke: one reaps a group leader without killing its
--- group first, the other lets a signal through after the leader was reaped.
-test "group fixture rejects a skipped pre-reap kill and a signal after reap" = withScratchDir
+-- group first, one lets a signal through after the leader was reaped, one trusts the
+-- cached state after a foreign reap, one signals only the group and misses a leader
+-- that left it, and one stops reaping when the pre-reap group kill fails.
+test "group fixture rejects a skipped pre-reap kill, a signal after reap or a foreign reap, a missed moved leader and a wedged reap" = withScratchDir
   (dir =>
     let script =
       """
@@ -222,8 +224,11 @@ mutant() {
   if "$2/$4" >"$2/$4.out" 2>&1; then echo "$4 passed"; exit 1; fi
   grep -q 'FAIL line' "$2/$4.out"
 }
-mutant "$1" "$2" 's/int group_error = kill_group(p, SIGKILL);/int group_error = 0;/' no-pre-reap-kill
+mutant "$1" "$2" 's/if (kill_group(p, SIGKILL)) kill_leader/if (0) kill_leader/' no-pre-reap-kill
 mutant "$1" "$2" '/"process already reaped"/d' signal-after-reap
+mutant "$1" "$2" 's/int peek = peek_leader(p);/int peek = 0;/' no-foreign-reap-peek
+mutant "$1" "$2" 's/int leader_error = kill_leader(p, sig);/int leader_error = group_error;/' group-only-signal
+mutant "$1" "$2" 's/if (kill_group(p, SIGKILL)) kill_leader(p, SIGKILL);/if (kill_group(p, SIGKILL)) { *error = (MdkProcessError){5, EPERM, "kill process group"}; return -2; }/' reap-wedges-on-group-kill-failure
 printf 'group controls failed as expected\n'
 """
     run
