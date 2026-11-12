@@ -118,6 +118,7 @@ import frontend.ast.{
   isI32Head,
   isI64Head,
   isU64Head,
+  mapFunClause,
   noBinderId,
   noDeclLoc,
   taggedFixedRange,
@@ -291,14 +292,7 @@ mapDeclBodies f (DLetGroup pub binds) =
     (map
       (b => match b
         LetBind n clauses site bid =>
-          LetBind
-            n
-            (map
-              (c => match c
-                FunClause ps e => FunClause ps (f e))
-              clauses)
-            site
-            bid)
+          LetBind n (map (mapFunClause f) clauses) site bid)
       binds)
 mapDeclBodies f (d@(DInterface { methods, ... })) = DInterface { d |
   methods =
@@ -310,12 +304,7 @@ mapDeclBodies f (d@(DInterface { methods, ... })) = DInterface { d |
             ty
             (map
               (dm => match dm
-                MethodDefault cs =>
-                  MethodDefault
-                    (map
-                      (c => match c
-                        FunClause ps e => FunClause ps (f e))
-                      cs))
+                MethodDefault cs => MethodDefault (map (mapFunClause f) cs))
               def)
             mloc)
       methods,
@@ -778,11 +767,7 @@ grantIfaceMethod gctx pe word (IfaceMethod n ty def mloc) =
         (map
           (d => match d
             MethodDefault cs =>
-              MethodDefault
-                (map
-                  (c => match c
-                    FunClause ps e => FunClause ps (grantBody gctx pe e))
-                  cs))
+              MethodDefault (map (mapFunClause (grantBody gctx pe)) cs))
           def)
         mloc
     Some mg =>

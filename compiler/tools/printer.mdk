@@ -2809,14 +2809,10 @@ ifaceMethodPiece (IfaceMethod n ty None l) = match l
       Piece s sc en ec (_ => ifaceMethodDoc (IfaceMethod n ty None l))
   None => Piece 0 0 0 0 (_ => ifaceMethodDoc (IfaceMethod n ty None l))
 ifaceMethodPiece (IfaceMethod n ty (Some (MethodDefault clauses)) l) =
-  let sp = spansOf defaultClauseSpan clauses
+  let sp = spansOf clauseSpan clauses
   match sp
     (s, sc, en, ec) => Piece s sc en ec (_ =>
       ifaceMethodDoc (IfaceMethod n ty (Some (MethodDefault clauses)) l))
-
-defaultClauseSpan : FunClause -> (Int, Int, Int, Int)
-defaultClauseSpan (FunClause pats body) =
-  mergeSpan (spansOf patSpan pats) (exprSpan body)
 
 ifaceMethodDoc : IfaceMethod -> Doc
 ifaceMethodDoc (IfaceMethod n ty None _) =

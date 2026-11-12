@@ -16,6 +16,7 @@ import frontend.ast.{
   noDeclLoc,
   stripLocE,
   noBinderId,
+  mapFunClause,
   unminted,
   EvId,
   BinderId(..),
@@ -184,9 +185,6 @@ mapLetBind : (Expr -> Expr) -> LetBind -> LetBind
 -- lint-disable-next-line rule-duplicate-body
 mapLetBind g (LetBind n clauses site bid) =
   LetBind n (map (mapFunClause g) clauses) site bid
-
-mapFunClause : (Expr -> Expr) -> FunClause -> FunClause
-mapFunClause g (FunClause ps b) = FunClause ps (g b)
 
 mapFieldAssign : (Expr -> Expr) -> FieldAssign -> FieldAssign
 mapFieldAssign g (FieldAssign n v) = FieldAssign n (g v)
@@ -1573,17 +1571,7 @@ stampDecl _ (d@(DTypeSig _ _ _ _ | DExtern _ | DData {  } | DUse _ _ _ | DEffect
 stampIfaceMethod : String -> IfaceMethod -> IfaceMethod
 stampIfaceMethod _ (IfaceMethod n ty None mloc) = IfaceMethod n ty None mloc
 stampIfaceMethod mid (IfaceMethod n ty (Some (MethodDefault cs)) mloc) =
-  IfaceMethod
-    n
-    ty
-    (Some
-      (MethodDefault
-        (map
-          (c => match c
-            FunClause ps b =>
-              FunClause (map (stampPat mid) ps) (stampExpr mid b))
-          cs)))
-    mloc
+  IfaceMethod n ty (Some (MethodDefault (map (stampFunClause mid) cs))) mloc
 
 stampImplMethod : String -> ImplMethod -> ImplMethod
 stampImplMethod mid (ImplMethod n ps e) =
@@ -1608,14 +1596,11 @@ stampNode _ e = e
 -- already `mapExpr` children of the group, so `stampNode` mints only the heads.
 stampLetBind : String -> LetBind -> LetBind
 stampLetBind mid (LetBind n clauses site _) =
-  LetBind
-    n
-    (map
-      (c => match c
-        FunClause ps b => FunClause (map (stampPat mid) ps) (stampExpr mid b))
-      clauses)
-    site
-    (freshBinderId mid)
+  LetBind n (map (stampFunClause mid) clauses) site (freshBinderId mid)
+
+stampFunClause : String -> FunClause -> FunClause
+stampFunClause mid (FunClause ps b) =
+  FunClause (map (stampPat mid) ps) (stampExpr mid b)
 
 stampLetBindHead : String -> LetBind -> LetBind
 stampLetBindHead mid (LetBind n clauses site _) =
