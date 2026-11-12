@@ -191,6 +191,7 @@ static int references(reader *r, mdk_vm_program *p, const mdk_vm_export_index *e
       const mdk_vm_native_export *entry = mdk_vm_exports_find(exports, module, module_size, name, name_size);
       if (!entry) return reject(r, "unresolved native function");
       if (entry->global) return reject(r, "native export is a global value");
+      if (entry->slots) return reject(r, "native export is a dictionary instance");
       if (entry->arity != arity) return reject(r, "native export arity mismatch");
       ref->native = entry->closure ? entry->closure
                                    : mdk_vm_native_new(p, arity, entry->entry, 0, NULL);

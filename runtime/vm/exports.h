@@ -9,10 +9,17 @@ typedef struct {
   mdk_vm_native_fn entry;
   mdk_vm_word closure;
   const mdk_vm_word *global;
+  const mdk_vm_word *slots;
+  uint32_t supers, requirements, slot_count;
 } mdk_vm_native_export;
 
 /* Each row sets exactly one of a trusted, captureless raw entry, an ordinary
-   native closure of the row's arity, or the cell of a global value (arity 0).
+   native closure of the row's arity, the cell of a global value (arity 0), or
+   the slot closure words of a dictionary instance (arity 0; the row's name is
+   the instance key and its module the owner of the impl). An instance row
+   carries the instance's super, `requires` and slot counts; `slots` points at
+   `slot_count` closure words (possibly none).
+   Function and global rows leave the instance fields zero.
    Names, entries and closures remain live during loading; executable code and
    global cells must outlive the program. A global cell holds 0 until the
    native initialiser stores its value. */

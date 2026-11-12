@@ -18,11 +18,15 @@ const char *mdk_vm_exports_init(mdk_vm_export_index *index,
     uint32_t arity;
     if (!exports[i].module || !*exports[i].module || !exports[i].name ||
         !*exports[i].name ||
-        !!exports[i].entry + !!exports[i].closure + !!exports[i].global != 1 ||
+        !!exports[i].entry + !!exports[i].closure + !!exports[i].global +
+                !!exports[i].slots != 1 ||
         (exports[i].closure && !mdk_vm_native_closure(exports[i].closure, &arity)))
       return "invalid native export";
-    if (exports[i].global && exports[i].arity)
+    if ((exports[i].global || exports[i].slots) && exports[i].arity)
       return "native export global has an arity";
+    if (!exports[i].slots && (exports[i].supers || exports[i].requirements ||
+                              exports[i].slot_count))
+      return "invalid native export instance counts";
     if (exports[i].closure && arity != exports[i].arity)
       return "native export closure arity mismatch";
   }
