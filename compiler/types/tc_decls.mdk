@@ -2312,7 +2312,7 @@ constraintNameMonos (n :: rest) tvMap = match lookupAssoc n tvMap
 -- of checkBodyImpl's Module arm, where the working table refs are DEAD (this module's
 -- inference is done and the next module's `freshModuleCtx` wipes them), so the clobber is
 -- invisible.  Registers each public decl exactly ONCE across the whole run — the O(N)
--- replacing the Module arm's old per-module O(|accData|) re-registration.  Only
+-- fold, which does not re-register earlier modules' data per module.  Only
 -- publicDataDecls are folded in (private data stays module-local).
 --
 -- The data universe has two halves, and only one of them is cross-run:

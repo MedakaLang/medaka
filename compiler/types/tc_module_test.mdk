@@ -13,6 +13,7 @@
 -- observed through `types.typecheck` in `typecheck_test`.
 
 import support.diag_codes.{DiagCode(..), codeText}
+import frontend.exhaust.{oracleAccEmpty}
 import test.{expectAll, expectEach, expectEqual, expectNotEqual}
 import frontend.ast.{
   Decl(..), EvEntry(..), EvVal(..), Loc(..), Route(..), Ty(..), TyConOrigin(..),
@@ -98,7 +99,7 @@ checkEach : GraphCtx ->
 checkEach _ _ [] = []
 checkEach g seed ((mid, ds) :: rest) =
   let (b, _, errs, warns, _) =
-    checkModuleFullDiags g mid (plainModuleSeed seed) [] [] ds
+    checkModuleFullDiags g mid (plainModuleSeed seed) oracleAccEmpty [] ds
   Checked {
       chSchemes = rendered b.mbSchemes,
       chErrors = map (d => codeText (tcCode d)) errs,
@@ -371,7 +372,7 @@ test "the elaborating check is the module check over an impl universe" =
   let src = callingSz "True"
   let (m, decls) = prepared [("m", src)]
   let prog = flatMap snd decls
-  let (b, _, ctx) = elabModuleStamp m "m" [] [] prog prog
+  let (b, _, ctx) = elabModuleStamp m "m" [] prog prog
   expectEqual (onlyModule src) (
     Checked (rendered b.mbSchemes) (codesOf ctx) [],
     findingsOf (drainStampQueue ctx),
@@ -382,7 +383,7 @@ test "the core pass publishes its declarations and raises no error" =
 x : Int
 x = 1
 """)]
-  let (b, _, ctx) = checkModuleFull m [] [] (flatMap snd decls)
+  let (b, _, ctx) = checkModuleFull m [] (flatMap snd decls)
   expectEqual ([("x", "Int")], []) (rendered b.mbSchemes, codesOf ctx)
 
 -- ── what a graph is stamped with ──────────────────────────────────────────

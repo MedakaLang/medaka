@@ -194,6 +194,7 @@ import types.entry_outcome.{
   mainIsUnitNow,
 }
 import frontend.desugar.{mapProg}
+import frontend.exhaust.{OracleAcc, oracleAccEmpty, oracleAccExtend}
 import frontend.visibility.{
   useModId,
   pubUsePaths,
@@ -1487,14 +1488,14 @@ foldModules : FoldPlan e acc ->
   Option (ModuleServe e) ->
   acc ->
   List (String, List (String, ExportBinding)) ->
-  List Decl ->
+  OracleAcc ->
   List Decl ->
   ModuleCtx ->
   List (String, List Decl) ->
   (acc, Option (ModuleServe e), ModuleCtx)
-foldModules plan serve base depEnv accData accAll prev modules =
+foldModules plan serve base depEnv oracleAcc accAll prev modules =
   let (done, served, last) =
-    workModules plan serve (depEnv, []) accData accAll [] prev modules
+    workModules plan serve (depEnv, []) oracleAcc accAll [] prev modules
   (collectModules plan.fpCollect base done, served, last)
 
 -- `foldModules`' loop: runs the worker over [modules] head-first, threading the
@@ -1506,19 +1507,19 @@ foldModules plan serve base depEnv accData accAll prev modules =
 workModules : FoldPlan e acc ->
   Option (ModuleServe e) ->
   (List (String, List (String, ExportBinding)), List (String, List (String, ExportBinding))) ->
-  List Decl ->
+  OracleAcc ->
   List Decl ->
   List (String, e) ->
   ModuleCtx ->
   List (String, List Decl) ->
   (List (String, e), Option (ModuleServe e), ModuleCtx)
 workModules _ serve _ _ _ done prev [] = (done, serve, prev)
-workModules plan serve envs accData accAll done prev [(mid, prog)] =
+workModules plan serve envs oracleAcc accAll done prev [(mid, prog)] =
   let seen = siblingDepEnv prev mid envs
   let seed = moduleSeedFor prev plan.fpBaseSeed plan.fpCoreV mid prog seen
-  let (_, extra, next) = plan.fpWorker prev mid seed accData accAll prog
+  let (_, extra, next) = plan.fpWorker prev mid seed oracleAcc accAll prog
   ((mid, extra) :: done, serve, next)
-workModules plan serve (depEnv, privEnv) accData accAll done prev ((mid, prog) :: rest) =
+workModules plan serve (depEnv, privEnv) oracleAcc accAll done prev ((mid, prog) :: rest) =
   let step = map (policy => policy.msStep mid prog prev) serve
   let seen = siblingDepEnv prev mid (depEnv, privEnv)
   let (own, priv, done2, serve2, next) = match step
@@ -1527,7 +1528,7 @@ workModules plan serve (depEnv, privEnv) accData accAll done prev ((mid, prog) :
     _ =>
       let seed = moduleSeedFor prev plan.fpBaseSeed plan.fpCoreV mid prog seen
       let (schemes, extra, next) =
-        plan.fpWorker prev mid seed accData accAll prog
+        plan.fpWorker prev mid seed oracleAcc accAll prog
       let own = publicModuleExports prog schemes
       let priv = privateModuleExports prog schemes own
       match step
@@ -1547,8 +1548,8 @@ workModules plan serve (depEnv, privEnv) accData accAll done prev ((mid, prog) :
         privEnv,
     )
     (match plan.fpAccumulate
-      AccumulateBoth => accData ++ publicDataDecls prog
-      AccumulateNone => accData)
+      AccumulateBoth => oracleAccExtend oracleAcc (publicDataDecls prog)
+      AccumulateNone => oracleAcc)
     (match plan.fpAccumulate
       AccumulateBoth => accAll ++ prog
       AccumulateNone => accAll)
@@ -1615,8 +1616,7 @@ checkCoreMemoized prev key runtimeDecls coreDecls runtimeSeed =
     None =>
       -- #2705: core is marked inside the pass, with the unsplit set
       -- (`moduleMarkCtx`'s core arm), in the run the continuation below leaves.
-      let (coreSchemes, _, coreCtx) =
-        checkModuleFull prev runtimeSeed [] coreDecls
+      let (coreSchemes, _, coreCtx) = checkModuleFull prev runtimeSeed coreDecls
       -- #2705: drain core's stamping context before the freeze, so core is solved
       -- once per process rather than once per analyze.  This treats core as closed
       -- at its own end.  The prelude has no diagnostics list for a hole to land in.
@@ -1874,7 +1874,7 @@ graphPreamble inputs admitted sel preludeKey runtimeDecls coreDecls modules =
         )
       None =>
         let (bindings, tree, coreCtx) =
-          elabModuleStamp initial "" runtimeSeed [] coreDecls coreDecls
+          elabModuleStamp initial "" runtimeSeed coreDecls coreDecls
         (bindings, None, coreOwnContexts coreCtx, tree, coreCtx)
   GraphPreamble {
     gpRuntimeSeed = runtimeSeed,
@@ -1935,8 +1935,7 @@ checkModulesPreambleK inputs preludeKey runtimeDecls coreDecls modules =
 -- it, so every user module reaches `checkBodyImpl`'s Module arm under its own id
 -- (`declEnvsOrdOf`), as `graphModuleWorker` does through `checkModuleFullDiags`; only
 -- the prelude is `""`, and a user module keyed `""` loses the qualified cross-module
--- tables (below).  It passes `accData` and `[]` implDecls (the perf-gate
--- path reads neither accumulator).
+-- tables (below).  The perf-gate path reads neither accumulator.
 --
 -- 🚨 THIS IS NOT ATTRIBUTION-ONLY, AND THE FIRST DRAFT OF THIS COMMENT SAID IT WAS.
 -- The `""` key made `crossModuleSchemeOblsQualRef` and its three sibling qual tables
@@ -1962,11 +1961,11 @@ checkModulesPreambleK inputs preludeKey runtimeDecls coreDecls modules =
 cmCheckWorker : ModuleCtx ->
   String ->
   ModuleSeed ->
-  List Decl ->
+  OracleAcc ->
   List Decl ->
   List Decl ->
   (ModuleBindings, List (String, PubScheme), ModuleCtx)
-cmCheckWorker prev mid seed _accData _accAll prog =
+cmCheckWorker prev mid seed _oracleAcc _accAll prog =
   -- #2705: this is the SCHEMES-ONLY query driver — LSP hover/completion
   -- (`projectEntrySchemes`) and the linear-time perf gate — and it does NOT solve:
   -- it types the marked tree (`checkBodyImpl` directly, so no stamping context is
@@ -2070,10 +2069,9 @@ cmFold : List (String, Scheme) ->
   List (String, List Decl) ->
   (List (String, List (String, PubScheme)), ModuleCtx)
 cmFold runtimeSeed coreSchemes coreCtx modules =
-  -- cmCheckWorker reads NEITHER accData (checkModuleFull → Module path, where
-  -- checkBodyImpl binds it `_` and never reads it) NOR accAll (its `_accAll` param),
-  -- so AccumulateNone threads them unchanged (no copy) and the `[] []` initials keep
-  -- the dead values empty → the whole perf-gate `checkModules` path is O(N).  #2705: this
+  -- cmCheckWorker reads NEITHER accumulator, so AccumulateNone threads them unchanged
+  -- (no copy) and the empty initials keep the dead values empty → the whole
+  -- perf-gate `checkModules` path is O(N).  #2705: this
   -- driver marks but does not solve — see `cmCheckWorker` — so it queues nothing and
   -- drains nothing.
   let (rows, _, lastCtx) =
@@ -2089,7 +2087,7 @@ cmFold runtimeSeed coreSchemes coreCtx modules =
       None
       []
       []
-      []
+      oracleAccEmpty
       []
       coreCtx
       modules
@@ -2151,14 +2149,14 @@ graphModuleWorker : OrdMap Unit ->
   ModuleCtx ->
   String ->
   ModuleSeed ->
-  List Decl ->
+  OracleAcc ->
   List Decl ->
   List Decl ->
   (ModuleBindings, (List Decl, List (String, PubScheme), List TcDiag, List TcDiag, Option InvocationView), ModuleCtx)
-graphModuleWorker capture sel prev mid seed accData accAll prog =
+graphModuleWorker capture sel prev mid seed oracleAcc accAll prog =
   let implDecls = accAll ++ prog
   let (schemes, marked, errs, warns, mctx) =
-    checkModuleFullDiags prev.mcGraph mid seed accData implDecls prog
+    checkModuleFullDiags prev.mcGraph mid seed oracleAcc implDecls prog
   let published = publishOwn mctx schemes.mbSchemes
   let tree = match sel
     GOutTrees =>
@@ -2604,10 +2602,9 @@ driveGraphK sel (DriveArgs inputs valueMain executes preludeKey keyed runtimeDec
           GOutTrees => treeServe st)
       keyed
   if isSome serve then raiseToHighWater coreCtx.mcGraph
-  -- The worker reads BOTH accData (buildOracle `prog ++ accData`) and
-  -- accAll (checkModuleFullImpl implDecls), and
-  -- both are order-observable (oracle first-wins, implDecls scan order), so both
-  -- concats are RETAINED — this is not the perf-gate path, which is `cmCheckWorker`'s.
+  -- The worker reads BOTH the oracle accumulator and accAll (checkModuleFullImpl
+  -- implDecls).  Both are order-observable (oracle first-wins, implDecls scan order),
+  -- so accAll's concat is RETAINED — this is not the perf-gate path.
   let coreView = coreCtx.mcCells.invocationViewRef.value
   let ((modules2, perModRaw, views), served, lastCtx) =
     foldModules
@@ -2622,7 +2619,7 @@ driveGraphK sel (DriveArgs inputs valueMain executes preludeKey keyed runtimeDec
       serve
       ([], [], [])
       []
-      (publicDataDecls coreDecls)
+      (oracleAccExtend oracleAccEmpty (publicDataDecls coreDecls))
       coreDecls
       coreCtx
       modules
@@ -3162,7 +3159,7 @@ checkModulesEntryHasErrors inputs runtimeDecls coreDecls modules =
 -- `declEnvsRef` overwrite, the last carrying the method and constructor export
 -- indices — see `checkModuleFullDiags`'s header comment just above its `export`).
 -- Delegating to it (rather than hand-assembling a bare `checkModuleFullDiags` call
--- with an invented module id / degenerate accData/implDecls) gets that property for
+-- with an invented module id / degenerate accumulators) gets that property for
 -- free and needs no "empty module id" convention of its own — `foldModules`'s own
 -- singleton-list clause (`[(mid, prog)]`) already IS the degenerate one-entry case,
 -- run through the identical preamble every N-module call gets.  `rootId` names the

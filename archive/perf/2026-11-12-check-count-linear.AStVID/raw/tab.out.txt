@@ -1,0 +1,20 @@
+| row | arm | calls 26 | calls/mod 26 | incl Ir 26 | Ir/mod 26 | calls 109 | calls/mod 109 | incl Ir 109 | Ir/mod 109 |
+|---|---|---|---|---|---|---|---|---|---|
+| importNamesIn | base | 436 | 16.8 | 19,967,230 | 0.77M | 6,577 | 60.3 | 1,399,405,563 | 12.84M |
+| importNamesIn | head | 436 | 16.8 | 13,778,571 | 0.53M | 6,596 | 60.5 | 216,196,448 | 1.98M |
+| nameableIfaceMethodSet | base | 52 | 2.0 | 22,751,852 | 0.88M | 218 | 2.0 | 97,068,213 | 0.89M |
+| nameableIfaceMethodSet | head | 52 | 2.0 | 17,627,133 | 0.68M | 218 | 2.0 | 76,345,208 | 0.70M |
+| dedupPredicateSlotsTable | base | 26 | 1.0 | 41,596,830 | 1.60M | 109 | 1.0 | 599,442,501 | 5.50M |
+| dedupPredicateSlotsTable | head | not in profile (absent or inlined) |||||||| 
+| setFunPredicateSlots | base | 26 | 1.0 | 23,076,895 | 0.89M | 109 | 1.0 | 362,271,331 | 3.32M |
+| setFunPredicateSlots | head | not in profile (absent or inlined) |||||||| 
+| funSlotTableAfterPass | base | not in profile (absent or inlined) |||||||| 
+| funSlotTableAfterPass | head | 26 | 1.0 | 8,047,792 | 0.31M | 109 | 1.0 | 35,136,951 | 0.32M |
+| predicateSlotSeed | base | not in profile (absent or inlined) |||||||| 
+| predicateSlotSeed | head | 80 | 3.1 | 2,692,354 | 0.10M | 329 | 3.0 | 12,547,008 | 0.12M |
+| workModules | base | 1 | 0.0 | 1,692,560,124 | 65.10M | 1 | 0.0 | 12,258,729,706 | 112.47M |
+| workModules | head | 1 | 0.0 | 1,626,380,926 | 62.55M | 1 | 0.0 | 11,066,710,140 | 101.53M |
+| buildOracleOver | base | 26 | 1.0 | 17,944,967 | 0.69M | 109 | 1.0 | 128,645,171 | 1.18M |
+| buildOracleOver | head | 26 | 1.0 | 17,930,630 | 0.69M | 109 | 1.0 | 126,901,082 | 1.16M |
+| oGetCtors | base | 446 | 17.2 | 398,553 | 0.02M | 18,105 | 166.1 | 101,317,954 | 0.93M |
+| oGetCtors | head | 446 | 17.2 | 393,430 | 0.02M | 18,219 | 167.1 | 101,605,143 | 0.93M |

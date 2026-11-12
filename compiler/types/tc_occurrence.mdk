@@ -13,6 +13,8 @@
 
 import support.diag_codes.{codeText}
 import types.tc_types.{
+  PredicateSlotIndex,
+  predicateSlotIndexLookup,
   SiteKind(..),
   OblProjection(..),
   NumericPredicateTraceStage(..),
@@ -162,7 +164,7 @@ import types.evidence_complete.{Inner(..), innerNone}
 import types.evidence.{
   ScopeId(..),
 }
-import support.ordmap.{omHasKey, omLookup, OrdMap}
+import support.ordmap.{omHasKey, omLookup}
 import support.util.{
   allList,
   contains,
@@ -356,8 +358,8 @@ pushNumLitObl mctx predicate occurrence loc scope = wPush
     oblProj = OpNumLit occurrence,
   }
 
-hasPredicateSlots : String -> OrdMap (List PredicateSlot) -> Bool
-hasPredicateSlots k idx = omHasKey k idx
+hasPredicateSlots : String -> PredicateSlotIndex -> Bool
+hasPredicateSlots k idx = isSome (predicateSlotIndexLookup k idx)
 
 -- the dispatch-index registry: each interface method → index of its first arg
 -- mentioning the interface typaram.  Methods with NO such arg (return-position)

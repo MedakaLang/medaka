@@ -1,0 +1,51 @@
+base w0 exit=0
+	User time (seconds): 49.99
+	System time (seconds): 1.18
+	Elapsed (wall clock) time (h:mm:ss or m:ss): 0:36.83
+	Maximum resident set size (kbytes): 2283656
+head w0 exit=0
+	User time (seconds): 40.94
+	System time (seconds): 0.93
+	Elapsed (wall clock) time (h:mm:ss or m:ss): 0:27.28
+	Maximum resident set size (kbytes): 1509012
+base 1 exit=0
+	User time (seconds): 48.47
+	System time (seconds): 1.05
+	Elapsed (wall clock) time (h:mm:ss or m:ss): 0:34.41
+	Maximum resident set size (kbytes): 2287836
+head 1 exit=0
+	User time (seconds): 41.91
+	System time (seconds): 0.95
+	Elapsed (wall clock) time (h:mm:ss or m:ss): 0:30.34
+	Maximum resident set size (kbytes): 1487336
+base 2 exit=0
+	User time (seconds): 50.95
+	System time (seconds): 1.36
+	Elapsed (wall clock) time (h:mm:ss or m:ss): 0:36.34
+	Maximum resident set size (kbytes): 2254988
+head 2 exit=0
+	User time (seconds): 39.30
+	System time (seconds): 0.94
+	Elapsed (wall clock) time (h:mm:ss or m:ss): 0:26.80
+	Maximum resident set size (kbytes): 1473596
+base 3 exit=0
+	User time (seconds): 50.31
+	System time (seconds): 1.29
+	Elapsed (wall clock) time (h:mm:ss or m:ss): 0:33.04
+	Maximum resident set size (kbytes): 2234196
+head 3 exit=0
+	User time (seconds): 37.27
+	System time (seconds): 0.96
+	Elapsed (wall clock) time (h:mm:ss or m:ss): 0:24.23
+	Maximum resident set size (kbytes): 1468364
+base 4 exit=0
+	User time (seconds): 47.29
+	System time (seconds): 1.22
+	Elapsed (wall clock) time (h:mm:ss or m:ss): 0:29.80
+	Maximum resident set size (kbytes): 2253104
+head 4 exit=0
+	User time (seconds): 35.07
+	System time (seconds): 0.93
+	Elapsed (wall clock) time (h:mm:ss or m:ss): 0:23.06
+	Maximum resident set size (kbytes): 1467992
+ALLDONE

@@ -1,0 +1,11 @@
+base build exit=0
+	User time (seconds): 150.33
+	System time (seconds): 12.96
+	Elapsed (wall clock) time (h:mm:ss or m:ss): 1:51.69
+	Maximum resident set size (kbytes): 4109792
+head build exit=0
+	User time (seconds): 462.43
+	System time (seconds): 15.92
+	Elapsed (wall clock) time (h:mm:ss or m:ss): 3:13.60
+	Maximum resident set size (kbytes): 3996820
+ALLDONE

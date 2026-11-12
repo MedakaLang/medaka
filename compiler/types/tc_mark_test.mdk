@@ -381,6 +381,7 @@ withCoreIndex g =
   g.declEnvsRef := { empty |
     deMethods = { empty.deMethods |
       meIfaceExports = omInsert "core" [("Sizeable", ["size"])] omEmpty,
+      meCoreIfaceSet = omInsert "size" () omEmpty,
     },
   }
   g

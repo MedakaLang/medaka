@@ -26,24 +26,17 @@ import types.tc_types.{
   InvocationView(..), Lineage(..), LocalAbsState(..), MethodEnv(..),
   ModuleCells(..), ModuleCtx(..), ModuleSeed(..),
   NumericPredicateTraceEntry(..), ShadowDicts(..), SigVars(..), TcConfig(..),
-  TcEnv(..), TraceSink(..), Windowed(..), StampCtx, UObligation
+  TcEnv(..), TraceSink(..), Windowed(..), StampCtx, UObligation, funSlotTableOf,
+  predicateSlotIndexOf
 }
 import map.{Map(..)}
-import list.{drop, take}
+import list.{take}
 import types.evidence.{EvidenceBinderId(..), ScopeId(..)}
 import types.scopes.{
   DefaultBodyIdentity(..), ScopeCursor(..), ScopeOwner(..), ScopeStore
 }
 import types.scopes as Scopes
-import frontend.exhaust.{
-  OracleAcc,
-  buildOracle,
-  buildOracleOver,
-  builtinOracle,
-  oracleAccEmpty,
-  oracleAccExtend,
-}
-import support.util.{listLen}
+import frontend.exhaust.{OracleAcc, buildOracle, buildOracleOver, builtinOracle}
 import support.ordmap.{omEmpty, omInsert, OrdMap}
 import types.registry.{mregEmpty, regEmpty, spEmpty, spFromFloor}
 import types.runtime_types.{emptyBinderTypes}
@@ -73,8 +66,8 @@ checkRunResidue m = CheckRunSeed {
 -- typecheck pass — the head half of the sandwich whose tail is `runFinalChecks`.
 -- [oracleDecls] is the decl set the ctor oracle is built from: the ONE axis the callers
 -- legitimately differ on (the flat paths pass the program; checkModuleFullDiags builds its
--- oracle over `prog ++ accData` own-module-FIRST through `seedCheckRunOver` — see the P0-9
--- note there, that order is load-bearing).
+-- oracle over its own decls FIRST, then the drive's accumulated public data decls, through
+-- `seedCheckRunOver` — see the P0-9 note there, that order is load-bearing).
 -- The module's mint (`checkBodyImpl`) installs the seed: this oracle and an empty
 -- warnings list.
 export
@@ -84,32 +77,21 @@ seedCheckRun oracleDecls = CheckRunSeed {
   crsWarnings = [],
 }
 
--- `seedCheckRun (front ++ accData)`, for the accumulated data decls [accData] of this
--- drive's modules so far.  The tables of `accData` are kept in the drive's `CrossRun`
--- and grown by the decls each module adds after the ones already covered.  The cache is
--- valid for one `CrossRun` fed one append-only list and is keyed on the list's length
--- alone: a shorter list starts over, an unrelated list of the same length would be wrong.
+-- `seedCheckRun (front ++ ds)`, where [acc] is `oracleAccExtend` applied to the
+-- decls [ds] in order: the tables of the drive's accumulated data decls, which the
+-- module fold threads as a value beside the modules it has checked.
+--
+-- An accumulator a drive grows module by module is a value extended only through its
+-- own `extend`, owned either by the fold that threads it or by a `CrossRun` ref minted
+-- fresh per drive.  No reader re-derives what it covers from a list: a cache keyed on
+-- a summary of the list, such as its length, answers a different list with the same
+-- summary from the first list's tables.
 export
-seedCheckRunOver : CrossRun -> List Decl -> List Decl -> CheckRunSeed
-seedCheckRunOver cross accData front = CheckRunSeed {
-  crsOracle = buildOracleOver (accOracleOf cross accData) front,
+seedCheckRunOver : OracleAcc -> List Decl -> CheckRunSeed
+seedCheckRunOver acc front = CheckRunSeed {
+  crsOracle = buildOracleOver acc front,
   crsWarnings = [],
 }
-
-accOracleOf : CrossRun -> List Decl -> OracleAcc
-accOracleOf cross accData =
-  let n = listLen accData
-  let acc = match cross.accOracleRef.value
-    Some (covered, tables) =>
-      if covered == n then
-        tables
-      else if covered < n then
-        oracleAccExtend tables (drop covered accData)
-      else
-        oracleAccExtend oracleAccEmpty accData
-    None => oracleAccExtend oracleAccEmpty accData
-  cross.accOracleRef := Some (n, acc)
-  acc
 
 -- Builds [ctx]'s record, with the two module tables the drain reads taken from
 -- [saved], the record current when the drain began: the stamp context holds no
@@ -317,6 +299,7 @@ emptyMethodEnv = MethodEnv {
   meByName = omEmpty,
   meExports = omEmpty,
   meIfaceExports = omEmpty,
+  meCoreIfaceSet = omEmpty,
 }
 
 -- The configuration before any drive has built one: no IO join, no profile, nothing
@@ -616,8 +599,7 @@ freshCrossRun ctors = CrossRun {
   universeCtorPop = Ref (spFromFloor ctors),
   universeRecordPop = Ref spEmpty,
   builtinClassesRef = Ref emptyBuiltinClasses,
-  accOracleRef = Ref None,
-  crossModuleFunPredicateSlotsRef = Ref [],
+  crossModuleFunPredicateSlotsRef = Ref (funSlotTableOf []),
   crossModuleFunPredicateSlotsQualRef = Ref [],
   crossModuleFunConstraintDeclaredRef = Ref [],
   crossModuleFunConstraintDeclaredQualRef = Ref [],
@@ -863,7 +845,7 @@ freshModuleCells seed mid = ModuleCells {
   localSchemesOut = Ref [],
   seedSchemesOut = Ref [],
   funPredicateSlotsRef = Ref [],
-  funPredicateSlotsIdxRef = Ref omEmpty,
+  funPredicateSlotsIdxRef = Ref (predicateSlotIndexOf []),
   funConstraintDeclaredRef = Ref [],
   currentImportDefinersRef = Ref omEmpty,
   currentImportOriginsRef = Ref omEmpty,
