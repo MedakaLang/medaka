@@ -1,5 +1,7 @@
 import process.{
   PipeChoice(..),
+  GroupChoice(..),
+  ProcessSignal(..),
   SpawnOptions(..),
   ProcessError(..),
   ProcessOperation(..),
@@ -9,6 +11,7 @@ import process.{
   pollExit,
   closeStdin,
   dispose,
+  signal,
 }
 import test.{Expectation(..), expectTrue, fail, pass}
 
@@ -20,6 +23,7 @@ options = SpawnOptions {
   stdin = Piped,
   stdout = Null,
   stderr = Null,
+  group = SameGroup,
 }
 
 waitExit : Process p -> Int -> <Exec p> Expectation
@@ -61,6 +65,7 @@ test "native process retains an owner until stdin closes and exit is reaped" =
     stdin = Piped,
     stdout = Null,
     stderr = Null,
+    group = SameGroup,
   }
   match start "/bin/sh" opts
     Err _ => fail "process start failed"
@@ -80,3 +85,26 @@ test "native process retains an owner until stdin closes and exit is reaped" =
             Err _ => fail "close stdin failed"
           _ => fail "child was not live"
         _ => fail "owner container lost"
+
+reap : Process p -> Int -> <Exec p> Bool
+reap _ 0 = False
+reap p n = match pollExit p
+  Ok (Some _) => True
+  Ok None => reap p (n - 1)
+  Err _ => False
+
+test "signal on a disposed handle is ProcessClosed" =
+  let opts =
+    { options | argv = ["-c", "exit 0"], stdin = Null, group = OwnGroup }
+  match start "/bin/sh" opts
+    Err _ => fail "process start failed"
+    Ok p =>
+      if reap p 1000000 then match (
+        dispose p,
+        signal p Terminate,
+        signal p Kill,
+      )
+        (Ok _, Err ProcessClosed, Err ProcessClosed) => pass
+        _ => fail "signal after dispose was not ProcessClosed"
+      else
+        fail "child did not exit"

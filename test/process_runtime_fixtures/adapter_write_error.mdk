@@ -1,7 +1,7 @@
 import async.{runAsync}
 import bytes.{encodeUtf8}
 import process.{
-  SpawnOptions(..), PipeChoice(..), ProcessError(..), ProcessOperation(..),
+  SpawnOptions(..), PipeChoice(..), GroupChoice(..), ProcessError(..), ProcessOperation(..),
   ExitStatus(..), closeStdin, dispose
 }
 import process_async.{
@@ -19,6 +19,7 @@ options = SpawnOptions {
   stdin = Piped,
   stdout = Null,
   stderr = Null,
+  group = SameGroup,
 }
 
 main =
