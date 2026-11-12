@@ -1,0 +1,160 @@
+import list as L
+import string as S
+import path as P
+import time.{monotonic}
+
+-- ===== old implementations (verbatim from the pre-change stdlib/path.mdk) =====
+oldJoinAll : List String -> String
+oldJoinAll [] = ""
+oldJoinAll (s :: rest) = oldJoinAllGo s rest
+
+oldJoinAllGo : String -> List String -> String
+oldJoinAllGo acc [] = acc
+oldJoinAllGo acc (s :: rest) = oldJoinAllGo (P.joinPath acc s) rest
+
+oldMatchChars : List Char -> List Char -> Bool
+oldMatchChars pat cs = oldMatchRun (oldCloseStars [oldCollapseStars pat]) cs
+
+oldCollapseStars : List Char -> List Char
+oldCollapseStars ('*' :: '*' :: ps) = oldCollapseStars ('*' :: ps)
+oldCollapseStars (p :: ps) = p :: oldCollapseStars ps
+oldCollapseStars [] = []
+
+oldMatchRun : List (List Char) -> List Char -> Bool
+oldMatchRun [] _ = False
+oldMatchRun states [] = any (== []) states
+oldMatchRun states (c :: cs) = oldMatchRun (oldCloseStars (oldStepStates c states)) cs
+
+oldCloseStars : List (List Char) -> List (List Char)
+oldCloseStars states = oldDedupeRuns (flatMap oldSkipStar states)
+
+oldSkipStar : List Char -> List (List Char)
+oldSkipStar ('*' :: rest) = ['*' :: rest, rest]
+oldSkipStar s = [s]
+
+oldStepStates : Char -> List (List Char) -> List (List Char)
+oldStepStates c states = oldDedupeRuns (flatMap (oldStepState c) states)
+
+oldStepState : Char -> List Char -> List (List Char)
+oldStepState _ [] = []
+oldStepState _ ('*' :: rest) = ['*' :: rest]
+oldStepState _ ('?' :: rest) = [rest]
+oldStepState c (p :: rest) = if p == c then [rest] else []
+
+oldDedupeRuns : List (List Char) -> List (List Char)
+oldDedupeRuns (a :: b :: rest) =
+  if a == b then oldDedupeRuns (b :: rest) else a :: oldDedupeRuns (b :: rest)
+oldDedupeRuns xs = xs
+
+oldMatchGlob : String -> String -> Bool
+oldMatchGlob pattern path =
+  P.isAbsolute pattern == P.isAbsolute path
+    && (not (S.endsWith "/" pattern) || S.endsWith "/" path)
+    && oldMatchSegments (S.endsWith "/" path) (P.segments pattern) (P.segments path)
+
+oldMatchSegments : Bool -> List String -> List String -> Bool
+oldMatchSegments _ [] [] = True
+oldMatchSegments _ [] _ = False
+oldMatchSegments dir ("**" :: ps) xs =
+  oldMatchSegments dir ps xs || oldSkipSegment dir ps xs
+oldMatchSegments _ (_ :: _) [] = False
+oldMatchSegments dir (p :: ps) (x :: xs) =
+  oldMatchChars (toList (S.toChars p)) (toList (S.toChars x))
+    && oldMatchSegments dir ps xs
+
+oldSkipSegment : Bool -> List String -> List String -> Bool
+oldSkipSegment _ _ [] = False
+oldSkipSegment dir ps (x :: xs) =
+  (not (S.startsWith "." x) || isEmpty xs && not dir)
+    && oldMatchSegments dir ("**" :: ps) xs
+
+-- ===== differential =====
+lcg : Int -> Int
+lcg x = (x * 1103515245 + 12345) % 2147483648
+
+pick : List String -> Int -> String
+pick xs r = match L.get (r / 65536 % length xs) xs
+  Some x => x
+  None => ""
+
+genStr : List String -> Int -> Int -> (String, Int)
+genStr alphabet len seed = go len seed ""
+  where
+    go 0 s acc = (acc, s)
+    go k s acc = go (k - 1) (lcg s) (acc ++ pick alphabet s)
+
+diffJoin : Int -> Int -> Int
+diffJoin n seed0 = go n seed0 0
+  where
+    go 0 _ bad = bad
+    go k s bad =
+      let (cnt, s1) = (1 + (lcg s / 65536) % 6, lcg s)
+      let (segs, s2) = genSegs cnt s1 []
+      go (k - 1) s2 (if oldJoinAll segs == P.joinAll segs then bad else bad + 1)
+    genSegs 0 s acc = (acc, s)
+    genSegs c s acc =
+      let (str, s2) = genStr ["a", "b", "/", "", "//", "x/"] ((lcg s / 65536) % 4) (lcg s)
+      genSegs (c - 1) (lcg s2) (str :: acc)
+
+diffGlob : Int -> Int -> Int
+diffGlob n seed0 = go n seed0 0
+  where
+    go 0 _ bad = bad
+    go k s bad =
+      let (pat, s1) = genStr ["a", "b", "*", "?", "*", "ab", "/", "**", ".", "a/"] ((lcg s / 65536) % 7) (lcg s)
+      let (txt, s2) = genStr ["a", "b", "ab", "a", "/", ".", "b/"] ((lcg s1 / 65536) % 9) (lcg s1)
+      let o = oldMatchGlob pat txt
+      let w = P.matchGlob pat txt
+      go (k - 1) (lcg s2) (if o == w then bad else bad + 1)
+
+-- ===== timing =====
+tm : String -> (Int -> Int) -> Int -> <Clock, Stdout> Unit
+tm name f reps =
+  let t0 = monotonic ()
+  let r = f reps
+  let t1 = monotonic ()
+  println "\{name} reps=\{reps} total=\{floatToInt ((t1 - t0) * 1000000.0)}us per=\{floatToInt ((t1 - t0) * 1000000000.0 / intToFloat reps)}ns \{r - r}"
+
+rep : Int -> (Int -> Int) -> Int
+rep n f = go n 0
+  where
+    go 0 acc = acc
+    go k acc = go (k - 1) (acc + f k % 2)
+
+segsN : Int -> List String
+segsN n = map (i => "seg\{i}") (L.range 0 n)
+
+main =
+  println "join mismatches: \{diffJoin 20000 7}"
+  println "glob mismatches: \{diffGlob 20000 11}"
+  tm "join3-old" (r => rep r (i => S.length (oldJoinAll ["a", "b", "c.txt"]))) 200000
+  tm "join3-new" (r => rep r (i => S.length (P.joinAll ["a", "b", "c.txt"]))) 200000
+  tm "join8-old" (r => rep r (i => S.length (oldJoinAll ["usr", "local", "lib", "x", "y", "z", "a", "c.txt"]))) 100000
+  tm "join8-new" (r => rep r (i => S.length (P.joinAll ["usr", "local", "lib", "x", "y", "z", "a", "c.txt"]))) 100000
+  tm "join2-old" (r => rep r (i => S.length (oldJoinAll ["a", "b"]))) 200000
+  tm "join2-new" (r => rep r (i => S.length (P.joinAll ["a", "b"]))) 200000
+  tm "normalize-small" (r => rep r (i => S.length (P.normalize "a/b/../c/./d//e"))) 200000
+  tm "join32-old" (r => rep r (i => S.length (oldJoinAll (segsN 32)))) 20000
+  tm "join32-new" (r => rep r (i => S.length (P.joinAll (segsN 32)))) 20000
+  tm "join64-old" (r => rep r (i => S.length (oldJoinAll (segsN 64)))) 20000
+  tm "join64-new" (r => rep r (i => S.length (P.joinAll (segsN 64)))) 20000
+  tm "join100-old" (r => rep r (i => S.length (oldJoinAll (segsN 100)))) 10000
+  tm "join100-new" (r => rep r (i => S.length (P.joinAll (segsN 100)))) 10000
+  tm "join200-old" (r => rep r (i => S.length (oldJoinAll (segsN 200)))) 5000
+  tm "join200-new" (r => rep r (i => S.length (P.joinAll (segsN 200)))) 5000
+  tm "join1000-old" (r => rep r (i => S.length (oldJoinAll (segsN 1000)))) 20
+  tm "join1000-new" (r => rep r (i => S.length (P.joinAll (segsN 1000)))) 20
+  tm "join4000-old" (r => rep r (i => S.length (oldJoinAll (segsN 4000)))) 5
+  tm "join4000-new" (r => rep r (i => S.length (P.joinAll (segsN 4000)))) 5
+  tm "join16000-old" (r => rep r (i => S.length (oldJoinAll (segsN 16000)))) 1
+  tm "join16000-new" (r => rep r (i => S.length (P.joinAll (segsN 16000)))) 1
+  tm "glob-ext-old" (r => rep r (i => if oldMatchGlob "*.mdk" "lexer.mdk" then 1 else 0)) 200000
+  tm "glob-ext-new" (r => rep r (i => if P.matchGlob "*.mdk" "lexer.mdk" then 1 else 0)) 200000
+  tm "glob-path-old" (r => rep r (i => if oldMatchGlob "src/**/*.mdk" "src/a/b/lexer.mdk" then 1 else 0)) 200000
+  tm "glob-path-new" (r => rep r (i => if P.matchGlob "src/**/*.mdk" "src/a/b/lexer.mdk" then 1 else 0)) 200000
+  tm "glob-stars-old" (r => rep r (i => if oldMatchChars (toList (S.toChars "*a*a*a*a*a*b")) (toList (S.toChars "aaaaaaaaaaaaaaaaaaaaaaaa")) then 1 else 0)) 20000
+  tm "glob-stars-new" (r => rep r (i => if P.matchGlob "*a*a*a*a*a*b" "aaaaaaaaaaaaaaaaaaaaaaaa" then 1 else 0)) 20000
+  tm "glob-big-old" (r => rep r (i => if oldMatchChars (toList (S.toChars (S.repeat 200 "*a"))) (toList (S.toChars (S.repeat 400 "a"))) then 1 else 0)) 1
+  tm "glob-big-new" (r => rep r (i => if P.matchGlob (S.repeat 200 "*a") (S.repeat 400 "a") then 1 else 0)) 1
+  tm "glob-big2-old" (r => rep r (i => if oldMatchChars (toList (S.toChars (S.repeat 400 "*a"))) (toList (S.toChars (S.repeat 800 "a"))) then 1 else 0)) 1
+  tm "glob-big2-new" (r => rep r (i => if P.matchGlob (S.repeat 400 "*a") (S.repeat 800 "a") then 1 else 0)) 1

@@ -31,6 +31,7 @@ import tools.lint_scope.{
 export import frontend.ast_walk.{childExprs, mapChildExprs, stmtExprs}
 import frontend.ast_walk.{DeclBody(..), declBodies}
 import hash_map.{HashMap, new}
+import map as M
 import tools.printer.{exprToString}
 import ir.sexp.{exprSexp}
 import frontend.exhaust.{Oracle, oGetCtorSiblings}
@@ -500,6 +501,21 @@ clausesOf name ((DFunDef _ n ps body _ _) :: rest)
   | n == name = (ps, body) :: clausesOf name rest
   | otherwise = clausesOf name rest
 clausesOf name (_ :: rest) = clausesOf name rest
+
+-- Every top-level `DFunDef` clause keyed by function name, in source order:
+-- one pass, so a rule that asks about each name does not rescan the file per
+-- name (`clausesOf` is O(file) per call).
+export
+clauseTable : List Decl -> M.Map String (List (List Pat, Expr))
+clauseTable prog =
+  M.mapWithKey (_ cs => reverse cs) (fold clauseTableAdd (M.fromList []) prog)
+
+clauseTableAdd : M.Map String (List (List Pat, Expr)) ->
+  Decl ->
+  M.Map String (List (List Pat, Expr))
+clauseTableAdd m (DAttrib _ d) = clauseTableAdd m d
+clauseTableAdd m (DFunDef _ n ps body _ _) = M.insertWith (++) n [(ps, body)] m
+clauseTableAdd m _ = m
 
 -- The parser wraps every expr production in a transparent `ELoc` (span info
 -- for diagnostics) — mirrors `frontend/parser.mdk`'s own private `stripLoc`,

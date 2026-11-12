@@ -1,0 +1,9 @@
+#!/bin/sh
+M=/root/medaka/.claude/worktrees/jaunty-wobbling-peach/medaka
+export GC_INITIAL_HEAP_SIZE=2147483648
+while read r; do
+  s=$(date +%s%N)
+  timeout 120 $M lint --internal --only=$r $1 >/dev/null 2>&1
+  e=$(date +%s%N)
+  echo "$(( (e - s) / 1000000 )) $r"
+done < /var/tmp/medaka-scratch/rules.txt
