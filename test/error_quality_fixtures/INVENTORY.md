@@ -43,6 +43,7 @@ from this branch (base `359c870a`). Exit code in parentheses after the stage.
 | `unbound_variable` | undefined `total` | `…:1:23: Unbound variable: total` | Clear, located, caret |
 | `typo_println` | `printline` for `println` | `…:1:7: Unbound variable: printline` | Clear but **no "did you mean" suggestion** for near-miss typo |
 | `typo_local_var` | `cont` for `count` | `…:3:18: Unbound variable: cont` | Same — no suggestion despite an in-scope near-match |
+| `clause_arity_mismatch` | second clause of `sum` takes one parameter, the first two | `…:3:0: the clauses of `sum` must take the same number of parameters, but the first takes 2 and this one takes 1` | Located at the differing clause, names both counts; no suggestion |
 | `unbound_constructor` | `Yellow` not a variant | `…:2:22: Unbound variable: Yellow` | Says "variable" for a **constructor**; no "unknown constructor" wording |
 | `unbound_type_in_sig` | `Strng` in a signature | `<unknown location>: Unknown type: Strng` | **No location** ("<unknown location>"); message otherwise clear |
 | `unknown_module` | `import collections.HashMap` | `…:1:0: unknown module: collections — available modules: array, async, …, validation` | **Updated (2026-07-04):** now located + names every importable module as a concrete direction (no near-typo match to single out, so still no "did you mean") |

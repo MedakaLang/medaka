@@ -159,6 +159,7 @@ The tables below stay as narrative.
 | `R-BARE-CTOR-IMPORT` | live | resolve error `BareCtorImport` |
 | `R-BUILD-FAILED` | live | `medaka build --json` failed at the emit or link stage, after the front-end check came back clean |
 | `R-CANNOT-DERIVE` | live | a `deriving (…)` name no deriver claims (#421) |
+| `R-CLAUSE-ARITY` | live | resolve error `ClauseArityMismatch`: the clauses of one function take different numbers of parameters |
 | `R-DUP-BINDER` | live | resolve error `DuplicateBinder` |
 | `R-DUP-BINDING` | live | resolve error `DuplicateValueBinding` |
 | `R-DUPLICATE-BINDING` | live | resolve error `DuplicateBinding` |
@@ -578,6 +579,7 @@ kebab-case; never renumber (append only).
 | `R-NONREC-VALUE-LET` | `NonRecursiveValueLet` |
 | `R-DUPLICATE-BINDING` | `DuplicateBinding` |
 | `R-DUP-BINDING` | `DuplicateValueBinding` |
+| `R-CLAUSE-ARITY` | `ClauseArityMismatch` — the clauses of one function (top-level, `let`/`where` local, impl method, interface default) must all take the same number of parameters (Haskell 2010 4.4.3.1). Names the function and both counts (the group's first clause and the first differing one) and is located at the differing clause. A group containing a nullary clause is `R-DUP-BINDING`'s, not this code's. |
 | `R-DUPLICATE-SIGNATURE` | `DuplicateSignature` — a top-level name carries >=2 of its own type signatures (unambiguous: a legitimate multi-clause function has exactly one). S-2 fix (2026-07-13); for a name this check covers, it replaces `R-DUPLICATE-BINDING`'s "must be contiguous, merge them" advice — that advice is wrong when the two runs are genuinely unrelated definitions, not one function split by accident. |
 | `R-DUP-BINDER` | `DuplicateBinder` (non-linear pattern / repeated parameter / a constructor's existential binder spelled like the head's `Authority` parameter or repeated in its own list, `duplicateCtorBinders`) |
 | `R-AMBIGUOUS-OCCURRENCE` | `AmbiguousOccurrence` — the help's selective-import fix (#3218) reads `import <mod>.{n as <alias>}`, not `import <mod>.{n}`: a plain selective import of the same bare spelling still collides with a wildcard import of the other module, since the bare name stays doubly-bound; renaming on import is the spelling that actually clears the collision |

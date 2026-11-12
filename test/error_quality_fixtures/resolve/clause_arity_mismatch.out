@@ -1,0 +1,7 @@
+cmd: medaka check
+exit: 1
+---
+error: test/error_quality_fixtures/resolve/clause_arity_mismatch.mdk:3:0: the clauses of `sum` must take the same number of parameters, but the first takes 2 and this one takes 1
+  |
+3 | sum x = y => x + y
+  | ^

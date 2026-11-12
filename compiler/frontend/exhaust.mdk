@@ -994,6 +994,9 @@ checkGroup : Oracle ->
   List (List Pat, Expr) ->
   List (DiagCode, String, Option Loc)
 checkGroup oracle name clauses
+  -- A ragged group is rejected by resolve (`ClauseArityMismatch`); its rows
+  -- cannot form a matrix, so no coverage claim is made about it.
+  | anyList (c => listLen (clausePats c) /= groupArity clauses) clauses = []
   -- A group with a *guarded partial* clause → the guard may fall through; keep
   -- the flat "guards may not be exhaustive" wording (guard gaps aren't named by a
   -- constructor witness).
