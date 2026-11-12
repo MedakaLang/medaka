@@ -98,6 +98,10 @@ defect was not capability. `archive/design/JEV-LEDGER.md` section 1.1 rule 4; th
 `archive/design/JEV-DESIGN.md` section 8.3. It is a single episode, N = 1; what carries the rule
 is the asymmetry (a wrong edit is caught by a gate, a refusal by nothing), not the count.
 
+**The §2 local branch is prefixed with the sprint directory name.** A bare `slice-fix-1` collided with an
+unrelated sprint's worktree (worktrees share one `.git`, so a branch checked out in one tree cannot be checked out
+in another) and blocked a dispatch. Rule: `sprint-packet` § "Setup".
+
 ## sprint-plan
 
 **Check each candidate's state before it enters the pool.** When a backlog was last re-derived,

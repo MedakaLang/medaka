@@ -41,8 +41,7 @@ make -C <worktree> medaka                           # cold bootstrap, ~31 s
 ```
 
 (`slice-<stage>-<slice-id>` is a throwaway LOCAL branch, never pushed under that name —
-you still push by ref to the sprint branch. `<stage>` is the sprint directory name: a
-bare `slice-fix-1` collided with an unrelated sprint's worktree and blocked a dispatch.
+you still push by ref to the sprint branch. `<stage>` is the sprint directory name, which keeps the branch unique across sprints.
 The name must be unique per slice AND per
 re-dispatch (suffix `-2` on a retry), because worktrees share one `.git`. It
 exists so the checkout does not leave you on a detached HEAD, where a later
