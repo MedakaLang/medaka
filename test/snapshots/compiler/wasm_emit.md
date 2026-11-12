@@ -1,5 +1,5 @@
 # META
-source_lines=10976
+source_lines=10972
 stages=DESUGAR,MARK
 # SOURCE
 import backend.package_identity.{IdentityPlan(..), packSite}
@@ -261,6 +261,7 @@ import ir.core_ir.{
   CArm(..),
   CGuard(..),
   leadingDictParams,
+  entryTag,
   CTree(..),
   CTBranch(..),
   CHead(..),
@@ -824,11 +825,6 @@ implEntryIfaceWordW : CImplEntry -> String
 implEntryIfaceWordW (CImplEntry _ _ _ (CImplTagged _ _ iface _ _ _ _)) = iface
 implEntryIfaceWordW (CImplEntry _ _ _ (CImplDefault ifaceWord _ _ _ _ _ _)) =
   ifaceWord
-
--- the head tag / canonical key / clause of any per-instance entry
-implEntryTagW : CImplEntry -> String
-implEntryTagW (CImplEntry _ _ _ (CImplTagged t _ _ _ _ _ _)) = t
-implEntryTagW (CImplEntry _ _ _ (CImplDefault _ t _ _ _ _ _)) = t
 
 implEntryKeyW : CImplEntry -> String
 implEntryKeyW (CImplEntry _ _ _ (CImplTagged _ k _ _ _ _ _)) = k
@@ -4364,7 +4360,7 @@ resolveImplGroupW index group =
           entries
       ImplG
         group.method
-        (implEntryTagW ent)
+        (entryTag ent)
         group.key
         (implGroupArity clauses)
         clauses
@@ -11000,7 +10996,7 @@ hasFamilyW prog symbol tag =
 (DUse false (UseGroup ("ir" "extern_types") ((mem "ExternDeclFact" true))))
 (DUse false (UseGroup ("ir" "extern_lower") ((mem "externRuntimeKey" false))))
 (DUse false (UseGroup ("types" "runtime_abi_types") ((mem "CallableShape" true))))
-(DUse false (UseGroup ("ir" "core_ir") ((mem "i31Bound" false) (mem "CProgram" true) (mem "DeclFacts" true) (mem "noDeclFacts" false) (mem "CBind" true) (mem "CClause" true) (mem "CExpr" true) (mem "MethodEvidence" true) (mem "instanceWord" false) (mem "receiverEvidence" false) (mem "CStmt" true) (mem "CArm" true) (mem "CGuard" true) (mem "leadingDictParams" false) (mem "CTree" true) (mem "CTBranch" true) (mem "CHead" true) (mem "CImplEntry" true) (mem "CImplBody" true) (mem "ImplSym" true) (mem "CField" true) (mem "FailSite" true) (mem "CallMode" true) (mem "CallSite" true) (mem "siteSentinelName" false))))
+(DUse false (UseGroup ("ir" "core_ir") ((mem "i31Bound" false) (mem "CProgram" true) (mem "DeclFacts" true) (mem "noDeclFacts" false) (mem "CBind" true) (mem "CClause" true) (mem "CExpr" true) (mem "MethodEvidence" true) (mem "instanceWord" false) (mem "receiverEvidence" false) (mem "CStmt" true) (mem "CArm" true) (mem "CGuard" true) (mem "leadingDictParams" false) (mem "entryTag" false) (mem "CTree" true) (mem "CTBranch" true) (mem "CHead" true) (mem "CImplEntry" true) (mem "CImplBody" true) (mem "ImplSym" true) (mem "CField" true) (mem "FailSite" true) (mem "CallMode" true) (mem "CallSite" true) (mem "siteSentinelName" false))))
 (DUse false (UseGroup ("list") ((mem "replicate" false) (mem "get" false) (mem "zip" false))))
 (DUse false (UseGroup ("types" "runtime_types") ((mem "BinderRow" true) (mem "RuntimeType" true) (mem "binderOrdinal" false))))
 (DUse false (UseGroup ("backend" "extern_catalog") ((mem "RuntimeExternDomain" false) (mem "WasmFamily" true) (mem "WasmUse" true) (mem "isWasmExternFamily" false))))
@@ -11095,9 +11091,6 @@ hasFamilyW prog symbol tag =
 (DTypeSig false "implEntryIfaceWordW" (TyFun (TyCon "CImplEntry") (TyCon "String")))
 (DFunDef false "implEntryIfaceWordW" ((PCon "CImplEntry" PWild PWild PWild (PCon "CImplTagged" PWild PWild (PVar "iface") PWild PWild PWild PWild))) (EVar "iface"))
 (DFunDef false "implEntryIfaceWordW" ((PCon "CImplEntry" PWild PWild PWild (PCon "CImplDefault" (PVar "ifaceWord") PWild PWild PWild PWild PWild PWild))) (EVar "ifaceWord"))
-(DTypeSig false "implEntryTagW" (TyFun (TyCon "CImplEntry") (TyCon "String")))
-(DFunDef false "implEntryTagW" ((PCon "CImplEntry" PWild PWild PWild (PCon "CImplTagged" (PVar "t") PWild PWild PWild PWild PWild PWild))) (EVar "t"))
-(DFunDef false "implEntryTagW" ((PCon "CImplEntry" PWild PWild PWild (PCon "CImplDefault" PWild (PVar "t") PWild PWild PWild PWild PWild))) (EVar "t"))
 (DTypeSig false "implEntryKeyW" (TyFun (TyCon "CImplEntry") (TyCon "String")))
 (DFunDef false "implEntryKeyW" ((PCon "CImplEntry" PWild PWild PWild (PCon "CImplTagged" PWild (PVar "k") PWild PWild PWild PWild PWild))) (EVar "k"))
 (DFunDef false "implEntryKeyW" ((PCon "CImplEntry" PWild PWild PWild (PCon "CImplDefault" PWild PWild (PVar "k") PWild PWild PWild PWild))) (EVar "k"))
@@ -11712,7 +11705,7 @@ hasFamilyW prog symbol tag =
 (DTypeSig false "resolveImplGroupsW" (TyFun (TyApp (TyCon "List") (TyCon "CImplEntry")) (TyFun (TyApp (TyCon "List") (TyCon "ImplClauseGroup")) (TyApp (TyCon "List") (TyCon "ImplG")))))
 (DFunDef false "resolveImplGroupsW" ((PVar "entries") (PVar "groups")) (EBlock (DoLet false false (PVar "index") (EApp (EApp (EApp (EVar "indexImplGroupEntriesW") (EVar "entries")) (ELit (LInt 0))) (EVar "omEmpty"))) (DoExpr (EApp (EApp (EVar "map") (EApp (EVar "resolveImplGroupW") (EVar "index"))) (EVar "groups")))))
 (DTypeSig false "resolveImplGroupW" (TyFun (TyApp (TyCon "OrdMap") (TyCon "CImplEntry")) (TyFun (TyCon "ImplClauseGroup") (TyCon "ImplG"))))
-(DFunDef false "resolveImplGroupW" ((PVar "index") (PVar "group")) (EBlock (DoLet false false (PVar "entries") (EApp (EApp (EVar "map") (ELam ((PVar "i")) (EApp (EApp (EVar "optionOrPanic") (ELit (LString "wasm: invalid impl group ordinal"))) (EApp (EApp (EVar "omLookup") (EApp (EVar "intToString") (EVar "i"))) (EVar "index"))))) (EFieldAccess (EVar "group") "indices"))) (DoExpr (EMatch (EVar "entries") (arm (PCons (PVar "ent") PWild) () (EBlock (DoLet false false (PVar "clauses") (EApp (EApp (EVar "map") (ELam ((PVar "entry")) (EApp (EApp (EVar "CClause") (EApp (EVar "implEntryPatsW") (EVar "entry"))) (EApp (EVar "implBodyExprW") (EApp (EVar "implEntryBodyW") (EVar "entry")))))) (EVar "entries"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EVar "ImplG") (EFieldAccess (EVar "group") "method")) (EApp (EVar "implEntryTagW") (EVar "ent"))) (EFieldAccess (EVar "group") "key")) (EApp (EVar "implGroupArity") (EVar "clauses"))) (EVar "clauses")) (EApp (EApp (EVar "implEntrySymW") (EFieldAccess (EVar "group") "method")) (EVar "ent")))))) (arm (PList) () (EApp (EVar "panic") (ELit (LString "wasm: empty impl group"))))))))
+(DFunDef false "resolveImplGroupW" ((PVar "index") (PVar "group")) (EBlock (DoLet false false (PVar "entries") (EApp (EApp (EVar "map") (ELam ((PVar "i")) (EApp (EApp (EVar "optionOrPanic") (ELit (LString "wasm: invalid impl group ordinal"))) (EApp (EApp (EVar "omLookup") (EApp (EVar "intToString") (EVar "i"))) (EVar "index"))))) (EFieldAccess (EVar "group") "indices"))) (DoExpr (EMatch (EVar "entries") (arm (PCons (PVar "ent") PWild) () (EBlock (DoLet false false (PVar "clauses") (EApp (EApp (EVar "map") (ELam ((PVar "entry")) (EApp (EApp (EVar "CClause") (EApp (EVar "implEntryPatsW") (EVar "entry"))) (EApp (EVar "implBodyExprW") (EApp (EVar "implEntryBodyW") (EVar "entry")))))) (EVar "entries"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EVar "ImplG") (EFieldAccess (EVar "group") "method")) (EApp (EVar "entryTag") (EVar "ent"))) (EFieldAccess (EVar "group") "key")) (EApp (EVar "implGroupArity") (EVar "clauses"))) (EVar "clauses")) (EApp (EApp (EVar "implEntrySymW") (EFieldAccess (EVar "group") "method")) (EVar "ent")))))) (arm (PList) () (EApp (EVar "panic") (ELit (LString "wasm: empty impl group"))))))))
 (DTypeSig false "implBodyExprW" (TyFun (TyCon "CImplBody") (TyCon "CExpr")))
 (DFunDef false "implBodyExprW" ((PCon "CImplTagged" PWild PWild PWild PWild PWild PWild (PVar "e"))) (EVar "e"))
 (DFunDef false "implBodyExprW" ((PCon "CImplDefault" PWild PWild PWild PWild PWild PWild (PVar "e"))) (EVar "e"))
@@ -12759,7 +12752,7 @@ hasFamilyW prog symbol tag =
 (DUse false (UseGroup ("ir" "extern_types") ((mem "ExternDeclFact" true))))
 (DUse false (UseGroup ("ir" "extern_lower") ((mem "externRuntimeKey" false))))
 (DUse false (UseGroup ("types" "runtime_abi_types") ((mem "CallableShape" true))))
-(DUse false (UseGroup ("ir" "core_ir") ((mem "i31Bound" false) (mem "CProgram" true) (mem "DeclFacts" true) (mem "noDeclFacts" false) (mem "CBind" true) (mem "CClause" true) (mem "CExpr" true) (mem "MethodEvidence" true) (mem "instanceWord" false) (mem "receiverEvidence" false) (mem "CStmt" true) (mem "CArm" true) (mem "CGuard" true) (mem "leadingDictParams" false) (mem "CTree" true) (mem "CTBranch" true) (mem "CHead" true) (mem "CImplEntry" true) (mem "CImplBody" true) (mem "ImplSym" true) (mem "CField" true) (mem "FailSite" true) (mem "CallMode" true) (mem "CallSite" true) (mem "siteSentinelName" false))))
+(DUse false (UseGroup ("ir" "core_ir") ((mem "i31Bound" false) (mem "CProgram" true) (mem "DeclFacts" true) (mem "noDeclFacts" false) (mem "CBind" true) (mem "CClause" true) (mem "CExpr" true) (mem "MethodEvidence" true) (mem "instanceWord" false) (mem "receiverEvidence" false) (mem "CStmt" true) (mem "CArm" true) (mem "CGuard" true) (mem "leadingDictParams" false) (mem "entryTag" false) (mem "CTree" true) (mem "CTBranch" true) (mem "CHead" true) (mem "CImplEntry" true) (mem "CImplBody" true) (mem "ImplSym" true) (mem "CField" true) (mem "FailSite" true) (mem "CallMode" true) (mem "CallSite" true) (mem "siteSentinelName" false))))
 (DUse false (UseGroup ("list") ((mem "replicate" false) (mem "get" false) (mem "zip" false))))
 (DUse false (UseGroup ("types" "runtime_types") ((mem "BinderRow" true) (mem "RuntimeType" true) (mem "binderOrdinal" false))))
 (DUse false (UseGroup ("backend" "extern_catalog") ((mem "RuntimeExternDomain" false) (mem "WasmFamily" true) (mem "WasmUse" true) (mem "isWasmExternFamily" false))))
@@ -12854,9 +12847,6 @@ hasFamilyW prog symbol tag =
 (DTypeSig false "implEntryIfaceWordW" (TyFun (TyCon "CImplEntry") (TyCon "String")))
 (DFunDef false "implEntryIfaceWordW" ((PCon "CImplEntry" PWild PWild PWild (PCon "CImplTagged" PWild PWild (PVar "iface") PWild PWild PWild PWild))) (EVar "iface"))
 (DFunDef false "implEntryIfaceWordW" ((PCon "CImplEntry" PWild PWild PWild (PCon "CImplDefault" (PVar "ifaceWord") PWild PWild PWild PWild PWild PWild))) (EVar "ifaceWord"))
-(DTypeSig false "implEntryTagW" (TyFun (TyCon "CImplEntry") (TyCon "String")))
-(DFunDef false "implEntryTagW" ((PCon "CImplEntry" PWild PWild PWild (PCon "CImplTagged" (PVar "t") PWild PWild PWild PWild PWild PWild))) (EVar "t"))
-(DFunDef false "implEntryTagW" ((PCon "CImplEntry" PWild PWild PWild (PCon "CImplDefault" PWild (PVar "t") PWild PWild PWild PWild PWild))) (EVar "t"))
 (DTypeSig false "implEntryKeyW" (TyFun (TyCon "CImplEntry") (TyCon "String")))
 (DFunDef false "implEntryKeyW" ((PCon "CImplEntry" PWild PWild PWild (PCon "CImplTagged" PWild (PVar "k") PWild PWild PWild PWild PWild))) (EVar "k"))
 (DFunDef false "implEntryKeyW" ((PCon "CImplEntry" PWild PWild PWild (PCon "CImplDefault" PWild PWild (PVar "k") PWild PWild PWild PWild))) (EVar "k"))
@@ -13471,7 +13461,7 @@ hasFamilyW prog symbol tag =
 (DTypeSig false "resolveImplGroupsW" (TyFun (TyApp (TyCon "List") (TyCon "CImplEntry")) (TyFun (TyApp (TyCon "List") (TyCon "ImplClauseGroup")) (TyApp (TyCon "List") (TyCon "ImplG")))))
 (DFunDef false "resolveImplGroupsW" ((PVar "entries") (PVar "groups")) (EBlock (DoLet false false (PVar "index") (EApp (EApp (EApp (EVar "indexImplGroupEntriesW") (EVar "entries")) (ELit (LInt 0))) (EVar "omEmpty"))) (DoExpr (EApp (EApp (EMethodRef "map") (EApp (EVar "resolveImplGroupW") (EMethodRef "index"))) (EVar "groups")))))
 (DTypeSig false "resolveImplGroupW" (TyFun (TyApp (TyCon "OrdMap") (TyCon "CImplEntry")) (TyFun (TyCon "ImplClauseGroup") (TyCon "ImplG"))))
-(DFunDef false "resolveImplGroupW" ((PVar "index") (PVar "group")) (EBlock (DoLet false false (PVar "entries") (EApp (EApp (EMethodRef "map") (ELam ((PVar "i")) (EApp (EApp (EVar "optionOrPanic") (ELit (LString "wasm: invalid impl group ordinal"))) (EApp (EApp (EVar "omLookup") (EApp (EVar "intToString") (EVar "i"))) (EMethodRef "index"))))) (EFieldAccess (EVar "group") "indices"))) (DoExpr (EMatch (EVar "entries") (arm (PCons (PVar "ent") PWild) () (EBlock (DoLet false false (PVar "clauses") (EApp (EApp (EMethodRef "map") (ELam ((PVar "entry")) (EApp (EApp (EVar "CClause") (EApp (EVar "implEntryPatsW") (EVar "entry"))) (EApp (EVar "implBodyExprW") (EApp (EVar "implEntryBodyW") (EVar "entry")))))) (EVar "entries"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EVar "ImplG") (EFieldAccess (EVar "group") "method")) (EApp (EVar "implEntryTagW") (EVar "ent"))) (EFieldAccess (EVar "group") "key")) (EApp (EVar "implGroupArity") (EVar "clauses"))) (EVar "clauses")) (EApp (EApp (EVar "implEntrySymW") (EFieldAccess (EVar "group") "method")) (EVar "ent")))))) (arm (PList) () (EApp (EVar "panic") (ELit (LString "wasm: empty impl group"))))))))
+(DFunDef false "resolveImplGroupW" ((PVar "index") (PVar "group")) (EBlock (DoLet false false (PVar "entries") (EApp (EApp (EMethodRef "map") (ELam ((PVar "i")) (EApp (EApp (EVar "optionOrPanic") (ELit (LString "wasm: invalid impl group ordinal"))) (EApp (EApp (EVar "omLookup") (EApp (EVar "intToString") (EVar "i"))) (EMethodRef "index"))))) (EFieldAccess (EVar "group") "indices"))) (DoExpr (EMatch (EVar "entries") (arm (PCons (PVar "ent") PWild) () (EBlock (DoLet false false (PVar "clauses") (EApp (EApp (EMethodRef "map") (ELam ((PVar "entry")) (EApp (EApp (EVar "CClause") (EApp (EVar "implEntryPatsW") (EVar "entry"))) (EApp (EVar "implBodyExprW") (EApp (EVar "implEntryBodyW") (EVar "entry")))))) (EVar "entries"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EVar "ImplG") (EFieldAccess (EVar "group") "method")) (EApp (EVar "entryTag") (EVar "ent"))) (EFieldAccess (EVar "group") "key")) (EApp (EVar "implGroupArity") (EVar "clauses"))) (EVar "clauses")) (EApp (EApp (EVar "implEntrySymW") (EFieldAccess (EVar "group") "method")) (EVar "ent")))))) (arm (PList) () (EApp (EVar "panic") (ELit (LString "wasm: empty impl group"))))))))
 (DTypeSig false "implBodyExprW" (TyFun (TyCon "CImplBody") (TyCon "CExpr")))
 (DFunDef false "implBodyExprW" ((PCon "CImplTagged" PWild PWild PWild PWild PWild PWild (PVar "e"))) (EVar "e"))
 (DFunDef false "implBodyExprW" ((PCon "CImplDefault" PWild PWild PWild PWild PWild PWild (PVar "e"))) (EVar "e"))

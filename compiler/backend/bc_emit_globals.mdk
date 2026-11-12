@@ -22,6 +22,8 @@ reserveGlobalValues state facts = walk (M.entries !state.globals)
         state.globalValues := M.set name index !state.globalValues
       walk rest
 
+-- The values this object initialises, in plan order. A value another artifact
+-- owns (a `GlobalImport`, with no local value function) is initialised there.
 initNames : Bool ->
   EmitState ->
   String ->
@@ -29,8 +31,15 @@ initNames : Bool ->
   Result EmitFault (List String)
 initNames whole state moduleName plan = go (initialisedModules plan) empty []
   where
+    imported =
+      M.fromList
+        (flatMap
+          (ref => match ref
+            GlobalImport _ name => [(name, ())]
+            _ => [])
+          !state.references)
     go [] seen names =
-      if M.size seen /= M.size !state.globalValues then
+      if M.size seen + M.size imported /= M.size !state.globalValues then
         Err (EmitFault moduleName "initializer plan omits local values")
       else
         Ok (reverse names)
@@ -44,7 +53,9 @@ initNames whole state moduleName plan = go (initialisedModules plan) empty []
         go rest seen2 names2
     add [] seen names = Ok (seen, names)
     add (name :: rest) seen names =
-      if M.has name seen || not (M.has name !state.globalValues) then
+      if M.has name imported then
+        add rest seen names
+      else if M.has name seen || not (M.has name !state.globalValues) then
         Err (EmitFault name "initializer plan has a duplicate or unknown value")
       else
         add rest (M.set name () seen) (name :: names)

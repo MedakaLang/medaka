@@ -1,6 +1,6 @@
 import backend.package_plan.{
   PackagePlan(..), PackageBinding(..), PackageBindingKind(..), planPackage,
-  validatePackagePlan
+  validatePackagePlan, exportRowsFor
 }
 import backend.emit_plan.{EmitPlan, ReachUnits(..), buildEmitPlan}
 import backend.package_identity.{IdentityPlan, PackageIdentity}
@@ -339,4 +339,24 @@ test "qualified function main is exported while generated lifted functions stay 
             [])
           plan)
       (planPackage (emission cp) cp),
+  ]
+
+test "export rows select the functions and globals of the named modules only" = expectAll
+  [
+    expectEqual
+      [
+        PackageBinding "a" "answer" "a_answer" (PackageFunction 1),
+        PackageBinding "a" "hidden" "a_hidden" (PackageFunction 1),
+        PackageBinding "a" "seed" "a_seed" PackageGlobal,
+      ]
+      (exportRowsFor ["a"] expected),
+    expectEqual
+      [
+        PackageBinding "b" "answer" "b_answer" (PackageFunction 2),
+        PackageBinding "b" "value" "b_value" PackageGlobal,
+      ]
+      (exportRowsFor ["b"] expected),
+    expectEqual 5 (length (exportRowsFor ["a", "b"] expected)),
+    expectEqual [] (exportRowsFor ["c"] expected),
+    expectEqual [] (exportRowsFor [] expected),
   ]

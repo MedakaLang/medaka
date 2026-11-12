@@ -208,7 +208,7 @@ next:
     mdk_vm_callable_info info;
     if (stack.word_count != end || end <= base ||
         !mdk_vm_callable(stack.words[end - 1], &info) || !info.native ||
-        info.owner != program || (size_t)info.arity + 1 != end - base) {
+        (info.owner && info.owner != program) || (size_t)info.arity + 1 != end - base) {
       reason = "invalid native VM frame"; goto failed;
     }
     mdk_vm_native_result transfer = {0};
@@ -303,9 +303,10 @@ next:
 
 global_get:
   {
-    const mdk_vm_global *global = program->references[args[0]].global;
-    if (!global->written) { reason = "global read before initialization"; goto failed; }
-    value = global->value;
+    const mdk_vm_reference *ref = program->references + args[0];
+    int written = ref->cell ? *ref->cell != 0 : ref->global->written;
+    if (!written) { reason = "global read before initialization"; goto failed; }
+    value = ref->cell ? *ref->cell : ref->global->value;
   }
   goto push;
 global_init:
@@ -733,7 +734,8 @@ dynamic_call:
     size_t source = stack.word_count - args[0] - 1;
     mdk_vm_word callable = stack.words[source];
     mdk_vm_callable_info info;
-    if (!mdk_vm_callable(callable, &info) || info.owner != program ||
+    /* Only an ordinary native closure has no owner; any program may call it. */
+    if (!mdk_vm_callable(callable, &info) || (info.owner ? info.owner != program : !info.native) ||
         (!info.native && info.target == program->initializer)) {
       reason = "dynamic target is not a local VM callable"; goto failed;
     }
@@ -880,7 +882,9 @@ int mdk_vm_run(const mdk_vm_program *program, uint32_t entry, mdk_vm_limits limi
 int mdk_vm_apply(long long closure, const long long *arguments, uint32_t count,
                  mdk_vm_limits limits, mdk_vm_result *result, mdk_vm_fault *fault) {
   mdk_vm_callable_info info;
-  if (!mdk_vm_callable(closure, &info)) {
+  /* An ordinary native closure has no program to execute under; hosts call it
+     through its own vector. */
+  if (!mdk_vm_callable(closure, &info) || !info.owner) {
     if (result) memset(result, 0, sizeof(*result));
     return mdk_vm_error(fault, UINT32_MAX, 0, "target is not a VM callable");
   }

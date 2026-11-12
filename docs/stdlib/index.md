@@ -1236,6 +1236,7 @@ Assertions for a test that runs a program.
 - [`spawnTimeoutSeconds`](test_process.md#spawntimeoutseconds)
 - [`boundedVerb`](test_process.md#boundedverb)
 - [`boundedVerbSeconds`](test_process.md#boundedverbseconds)
+- [`buildWithGc`](test_process.md#buildwithgc)
 - [`scratchDir`](test_process.md#scratchdir)
 - [`withScratchDir`](test_process.md#withscratchdir)
 - [`expectSpawnOk`](test_process.md#expectspawnok)
