@@ -1,0 +1,5 @@
+-- L2: the member alias binds only `pf`, which is never used; the bare `fst`
+-- is the prelude standalone (rung 5), 1
+import pickc.{fst as pf}
+
+main = println (fst (1, 2))

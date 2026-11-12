@@ -1303,6 +1303,62 @@ table = [
     pinned = "2\n10\n",
     diag = "",
   },
+  Row {
+    entry = "x39_prelude_standalone_beside_method_member_alias/main.mdk",
+    label =
+      "L2: `import pickc.{fst as pf}` binds only `pf`; `pf 5` is the method (1005) and the bare `fst` is the prelude standalone, \"x\"",
+    expCheck = "ACCEPT",
+    expRun = "ACCEPT",
+    expBuild = "ACCEPT",
+    mode = AllExact,
+    pinned = "1005\nx\n",
+    diag = "",
+  },
+  Row {
+    entry = "x40_prelude_standalone_beside_unused_method_member_alias/main.mdk",
+    label =
+      "L2: an unused member alias of a method binds no bare `fst`; the prelude standalone answers, 1",
+    expCheck = "ACCEPT",
+    expRun = "ACCEPT",
+    expBuild = "ACCEPT",
+    mode = AllExact,
+    pinned = "1\n",
+    diag = "",
+  },
+  Row {
+    entry =
+      "x41_prelude_standalone_and_method_member_alias_one_module/main.mdk",
+    label =
+      "L2: in one module the alias `pf` is the method (555, [555]) and the bare `fst` the prelude standalone (1, [1]), applied and as a value",
+    expCheck = "ACCEPT",
+    expRun = "ACCEPT",
+    expBuild = "ACCEPT",
+    mode = AllExact,
+    pinned = "555\n1\n[1]\n[555]\n",
+    diag = "",
+  },
+  Row {
+    entry = "x42_prelude_standalone_method_member_alias_other_module/main.mdk",
+    label =
+      "L2: a member alias in another module binds nothing in the entry; the method answers through it (555), the bare `fst` is the prelude's (1)",
+    expCheck = "ACCEPT",
+    expRun = "ACCEPT",
+    expBuild = "ACCEPT",
+    mode = AllExact,
+    pinned = "555\n1\n",
+    diag = "",
+  },
+  Row {
+    entry = "x43_method_member_alias_beside_same_spelled_method/main.mdk",
+    label =
+      "L2 rung 3: `pf` is `Pick.fst` (555) and the bare `fst` is the same-spelled `Other.fst` imported by name (777)",
+    expCheck = "ACCEPT",
+    expRun = "ACCEPT",
+    expBuild = "ACCEPT",
+    mode = AllExact,
+    pinned = "555\n777\n",
+    diag = "",
+  },
 ]
 
 {- | The diagnostic a rejecting cell owes: for `run` and for `build`, when the

@@ -1130,7 +1130,7 @@ importFormSchemes _ path depSchemes = importFormRows path depSchemes
 -- What this pass does rewrite is a module alias's `DUse`: it keeps its own non-method
 -- values and an `import m.{…m's methods…}` is appended beside it, so the origin name is
 -- in scope for the occurrence `resolveAliasMethodSpellings` resolves it to.  A member
--- alias's `DUse` is rewritten to its origin name by that same restore, after inference.
+-- alias's `DUse` loses the member in that same restore, after inference.
 -- Beside the rewritten modules it returns each module's admissions, which the drive's
 -- mint installs (`GraphCtx.graphAdmittedMethodsRef`, read by `admittedIn`).
 renameAliasedMethods : List Decl ->
@@ -1293,22 +1293,21 @@ resolveAliasMethodSpellings gctx (mid, prog) =
         (map (deAliasMethodMembers members) prog),
     )
 
--- `import m.{mth as loc}` → `import m.{mth}`, once every `loc` occurrence carries `mth`:
--- downstream of elaboration a method is bound by its origin name only.  Only a
+-- `import m.{mth as loc}` loses the member once every `loc` occurrence carries `mth`;
+-- spelling it `mth` would bind a bare `mth` the source never imported (L2).  Only a
 -- `DUse` names import members, so every other decl passes through unchanged.
 deAliasMethodMembers : List (String, String) -> Decl -> Decl
 deAliasMethodMembers rows (DAttrib attrs d) =
   DAttrib attrs (deAliasMethodMembers rows d)
 deAliasMethodMembers rows (DUse pub (UseGroup quals ms) loc) =
-  DUse pub (UseGroup quals (map (deAliasMethodMember rows) ms)) loc
+  DUse pub (UseGroup quals (filterList (keepsMember rows) ms)) loc
 deAliasMethodMembers _ (d@(DUse _ _ _ | DTypeSig _ _ _ _ | DExtern _ | DFunDef _ _ _ _ _ _ | DData {  } | DEffect _ _ _ _ _ _ | DProp _ _ _ _ | DTest _ _ _ | DInterface {  } | DImpl {  } | DTypeAlias {  } | DNewtype {  } | DLetGroup _ _)) =
   d
 
-deAliasMethodMember : List (String, String) -> UseMember -> UseMember
-deAliasMethodMember rows (m@(UseMember n allCtors loc (Some local)))
-  | containsPair (local, n) rows = UseMember n allCtors loc None
-  | otherwise = m
-deAliasMethodMember _ m = m
+keepsMember : List (String, String) -> UseMember -> Bool
+keepsMember rows (UseMember n _ _ (Some local)) =
+  not (containsPair (local, n) rows)
+keepsMember _ _ = True
 
 -- every interface/impl method name a decl list declares (interface methods with or
 -- without a default, plus impl method names).

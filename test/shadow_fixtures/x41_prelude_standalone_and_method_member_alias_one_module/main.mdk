@@ -1,0 +1,9 @@
+-- L2: in one module `pf` is the method (555, [555]) and the bare `fst` is the
+-- prelude standalone (1, [1]), applied and as a value
+import pickc.{fst as pf}
+
+main =
+  println (pf (1, 2))
+  println (fst (1, 2))
+  println (map fst [(1, 2)])
+  println (map pf [(3, 4)])
