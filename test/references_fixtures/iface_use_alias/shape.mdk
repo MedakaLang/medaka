@@ -1,0 +1,2 @@
+export interface Shape x where
+  area : x -> Int

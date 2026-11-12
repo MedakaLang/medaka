@@ -10,7 +10,7 @@
 # In test/lib_engines_differential.sh they therefore made ZERO cross-engine value comparison
 # (signature na:na:na:* — no two arms both `ran`), inflating the engines corpus + ledger
 # while asserting nothing about engine AGREEMENT (the gate's whole point). This manifest
-# moves them OUT of the value differential (diff_compiler_engines.sh EXCLUDES every key
+# moves them OUT of the value differential (lib_engines_differential.sh EXCLUDES every key
 # here) and INTO the rejection-parity gate (test/diff_compiler_rejection_parity.sh), which
 # asserts the real, preserved property: BOTH backends reject each one.
 #
@@ -20,7 +20,7 @@
 # ledger with its now-observed signature) and delete its line here.
 #
 # Format: one key per line, `<corpus>/<basename>` — the SAME key
-# diff_compiler_engines.sh assigns (llvm/ = test/llvm_fixtures/, llvmT/ =
+# lib_engines_differential.sh assigns (llvm/ = test/llvm_fixtures/, llvmT/ =
 # test/llvm_fixtures_typed/). Blank lines and #-comments are ignored.
 # Category for every row below: native:prelude-collision (see test/ENGINE-DIVERGENCE.md).
 # NOT here on purpose: llvm/rec_build, llvm/rec_update — those ALSO hit a wasm:emitter-gap

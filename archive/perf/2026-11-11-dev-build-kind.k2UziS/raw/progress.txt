@@ -1,0 +1,163 @@
+[10:02:00] === R rep1 start
+[10:05:58] R rep1 B_full rc=0 user=549.69 sys=51.26 wall=238.18
+[10:07:09] R rep1 U_emit_cli rc=0 user=92.57 sys=7.91 wall=70.21
+[10:07:47] R rep1 U_emit_drv rc=0 user=48.86 sys=1.37 wall=38.74
+[10:07:51] R rep1 U_emit_pm rc=0 user=4.01 sys=0.24 wall=3.30
+[10:08:24] R rep1 U_check rc=0 user=47.02 sys=2.18 wall=32.98
+[10:08:35] R rep1 U_build rc=0 user=11.69 sys=0.58 wall=10.60
+[10:08:41] R rep1 U_probe rc=0 user=5.75 sys=1.74 wall=6.69
+[10:09:41] R rep1 U_gates rc=0 user=44.33 sys=19.84 wall=59.50
+[10:12:35] R rep1 B_edit_hub rc=0 user=371.96 sys=19.20 wall=173.93
+[10:14:07] R rep1 B_edit_leaf rc=0 user=116.47 sys=8.70 wall=91.97
+[10:14:07] === R rep1 done
+[10:14:07] === A1 rep1 start
+[10:17:50] A1 rep1 B_full rc=0 user=516.99 sys=50.41 wall=223.41
+[10:18:45] A1 rep1 U_emit_cli rc=0 user=77.56 sys=3.87 wall=54.66
+[10:19:16] A1 rep1 U_emit_drv rc=0 user=45.02 sys=2.62 wall=31.20
+[10:19:21] A1 rep1 U_emit_pm rc=0 user=5.26 sys=0.32 wall=4.15
+[10:19:54] A1 rep1 U_check rc=0 user=48.45 sys=1.27 wall=32.75
+[10:20:05] A1 rep1 U_build rc=0 user=12.21 sys=0.66 wall=11.48
+[10:20:15] A1 rep1 U_probe rc=0 user=7.28 sys=2.89 wall=10.12
+[10:21:25] A1 rep1 U_gates rc=0 user=43.92 sys=22.02 wall=69.74
+[10:24:39] A1 rep1 B_edit_hub rc=0 user=367.25 sys=15.30 wall=194.28
+[10:26:10] A1 rep1 B_edit_leaf rc=0 user=120.79 sys=9.85 wall=90.90
+[10:26:11] === A1 rep1 done
+[10:26:11] === D1 rep1 start
+[10:29:10] D1 rep1 B_full rc=0 user=397.29 sys=41.49 wall=179.77
+[10:30:02] D1 rep1 U_emit_cli rc=0 user=76.83 sys=3.02 wall=52.04
+[10:30:30] D1 rep1 U_emit_drv rc=0 user=42.28 sys=1.41 wall=27.79
+[10:30:33] D1 rep1 U_emit_pm rc=0 user=3.91 sys=0.18 wall=2.70
+[10:31:01] D1 rep1 U_check rc=0 user=45.54 sys=2.13 wall=27.61
+[10:31:11] D1 rep1 U_build rc=0 user=11.45 sys=0.69 wall=10.52
+[10:31:19] D1 rep1 U_probe rc=0 user=6.46 sys=2.28 wall=8.03
+[10:32:19] D1 rep1 U_gates rc=0 user=44.01 sys=21.05 wall=59.86
+[10:35:02] D1 rep1 B_edit_hub rc=0 user=308.34 sys=18.28 wall=162.84
+[10:36:28] D1 rep1 B_edit_leaf rc=0 user=109.61 sys=13.01 wall=85.78
+[10:36:28] === D1 rep1 done
+[10:36:28] === D1p rep1 start
+[10:40:25] D1p rep1 B_full rc=0 user=257.58 sys=7.02 wall=236.35
+[10:41:23] D1p rep1 U_emit_cli rc=0 user=79.35 sys=6.64 wall=58.72
+[10:41:55] D1p rep1 U_emit_drv rc=0 user=43.47 sys=1.65 wall=31.57
+[10:41:59] D1p rep1 U_emit_pm rc=0 user=4.51 sys=0.16 wall=3.76
+[10:42:31] D1p rep1 U_check rc=0 user=47.03 sys=1.51 wall=31.71
+[10:42:40] D1p rep1 U_build rc=0 user=10.70 sys=0.65 wall=9.68
+[10:42:47] D1p rep1 U_probe rc=0 user=5.71 sys=1.72 wall=6.18
+[10:43:40] D1p rep1 U_gates rc=0 user=40.64 sys=19.13 wall=53.10
+[10:47:34] D1p rep1 B_edit_hub rc=0 user=262.43 sys=9.91 wall=234.48
+[10:50:03] D1p rep1 B_edit_leaf rc=0 user=169.70 sys=7.12 wall=148.82
+[10:50:03] === D1p rep1 done
+[10:50:03] === D0p rep1 start
+[10:52:05] D0p rep1 B_full rc=0 user=150.74 sys=12.22 wall=121.74
+[10:53:26] D0p rep1 U_emit_cli rc=0 user=108.63 sys=5.92 wall=80.88
+[10:54:11] D0p rep1 U_emit_drv rc=0 user=58.17 sys=3.82 wall=45.50
+[10:54:16] D0p rep1 U_emit_pm rc=0 user=5.59 sys=0.17 wall=4.30
+[10:54:16] === D0p rep1 done
+[10:54:16] === A1 rep2 start
+[10:58:09] A1 rep2 B_full rc=0 user=512.86 sys=58.79 wall=233.10
+[10:59:15] A1 rep2 U_emit_cli rc=0 user=90.29 sys=8.49 wall=66.15
+[10:59:46] A1 rep2 U_emit_drv rc=0 user=45.24 sys=4.70 wall=30.43
+[10:59:49] A1 rep2 U_emit_pm rc=0 user=4.37 sys=0.21 wall=3.01
+[11:00:21] A1 rep2 U_check rc=0 user=48.29 sys=1.45 wall=31.72
+[11:00:31] A1 rep2 U_build rc=0 user=10.98 sys=0.71 wall=10.03
+[11:00:39] A1 rep2 U_probe rc=0 user=7.10 sys=2.53 wall=8.71
+[11:01:49] A1 rep2 U_gates rc=0 user=48.24 sys=23.41 wall=69.16
+[11:05:15] A1 rep2 B_edit_hub rc=0 user=412.06 sys=25.82 wall=206.19
+[11:06:58] A1 rep2 B_edit_leaf rc=0 user=135.99 sys=12.33 wall=103.04
+[11:06:58] === A1 rep2 done
+[11:06:58] === D1 rep2 start
+[11:10:34] D1 rep2 B_full rc=0 user=473.72 sys=55.53 wall=216.06
+[11:11:39] D1 rep2 U_emit_cli rc=0 user=88.25 sys=6.18 wall=64.37
+[11:12:13] D1 rep2 U_emit_drv rc=0 user=48.24 sys=5.17 wall=33.83
+[11:12:16] D1 rep2 U_emit_pm rc=0 user=4.20 sys=0.22 wall=3.18
+[11:12:48] D1 rep2 U_check rc=0 user=50.43 sys=1.78 wall=31.89
+[11:13:00] D1 rep2 U_build rc=0 user=13.03 sys=0.77 wall=11.58
+[11:13:09] D1 rep2 U_probe rc=0 user=7.98 sys=2.13 wall=9.14
+[11:14:23] D1 rep2 U_gates rc=0 user=50.81 sys=22.45 wall=73.90
+[11:17:24] D1 rep2 B_edit_hub rc=0 user=357.41 sys=16.67 wall=181.52
+[11:19:19] D1 rep2 B_edit_leaf rc=0 user=140.03 sys=11.02 wall=114.42
+[11:19:19] === D1 rep2 done
+[11:19:19] === D1p rep2 start
+[11:23:45] D1p rep2 B_full rc=0 user=288.66 sys=8.16 wall=265.43
+[11:24:57] D1p rep2 U_emit_cli rc=0 user=96.99 sys=8.76 wall=72.71
+[11:25:33] D1p rep2 U_emit_drv rc=0 user=50.07 sys=2.44 wall=35.47
+[11:25:36] D1p rep2 U_emit_pm rc=0 user=5.02 sys=0.21 wall=3.46
+[11:26:11] D1p rep2 U_check rc=0 user=51.94 sys=1.57 wall=34.40
+[11:26:21] D1p rep2 U_build rc=0 user=11.91 sys=0.65 wall=10.53
+[11:26:29] D1p rep2 U_probe rc=0 user=6.19 sys=2.51 wall=7.55
+[11:27:21] D1p rep2 U_gates rc=0 user=41.34 sys=17.88 wall=52.10
+[11:31:43] D1p rep2 B_edit_hub rc=0 user=290.70 sys=11.60 wall=262.05
+[11:34:35] D1p rep2 B_edit_leaf rc=0 user=186.33 sys=7.47 wall=172.09
+[11:34:35] === D1p rep2 done
+[11:34:35] === R rep2 start
+[11:38:02] R rep2 B_full rc=0 user=492.65 sys=44.25 wall=206.81
+[11:38:59] R rep2 U_emit_cli rc=0 user=80.30 sys=4.25 wall=56.14
+[11:39:25] R rep2 U_emit_drv rc=0 user=39.38 sys=2.22 wall=26.73
+[11:39:28] R rep2 U_emit_pm rc=0 user=3.50 sys=0.18 wall=2.50
+[11:39:53] R rep2 U_check rc=0 user=42.18 sys=1.38 wall=25.47
+[11:40:03] R rep2 U_build rc=0 user=10.56 sys=0.52 wall=9.41
+[11:40:10] R rep2 U_probe rc=0 user=6.26 sys=2.11 wall=7.07
+[11:41:13] R rep2 U_gates rc=0 user=44.36 sys=20.44 wall=62.86
+[11:44:00] R rep2 B_edit_hub rc=0 user=367.03 sys=13.27 wall=167.04
+[11:45:27] R rep2 B_edit_leaf rc=0 user=117.72 sys=8.44 wall=86.56
+[11:45:27] === R rep2 done
+[11:45:27] === D0p rep2 start
+[11:47:31] D0p rep2 B_full rc=0 user=159.68 sys=7.34 wall=124.22
+[11:48:56] D0p rep2 U_emit_cli rc=0 user=110.74 sys=5.80 wall=84.59
+[11:49:38] D0p rep2 U_emit_drv rc=0 user=57.16 sys=1.91 wall=42.66
+[11:49:42] D0p rep2 U_emit_pm rc=0 user=5.26 sys=0.26 wall=4.15
+[11:49:43] === D0p rep2 done
+[11:49:43] === D1 rep3 start
+[11:52:54] D1 rep3 B_full rc=0 user=411.12 sys=47.57 wall=191.79
+[11:53:59] D1 rep3 U_emit_cli rc=0 user=89.03 sys=8.76 wall=64.85
+[11:54:28] D1 rep3 U_emit_drv rc=0 user=43.05 sys=3.16 wall=28.39
+[11:54:31] D1 rep3 U_emit_pm rc=0 user=4.97 sys=0.80 wall=3.62
+[11:55:00] D1 rep3 U_check rc=0 user=46.41 sys=1.55 wall=28.34
+[11:55:10] D1 rep3 U_build rc=0 user=11.81 sys=1.19 wall=10.51
+[11:55:18] D1 rep3 U_probe rc=0 user=7.04 sys=2.17 wall=7.76
+[11:56:15] D1 rep3 U_gates rc=0 user=42.53 sys=20.74 wall=56.32
+[11:58:45] D1 rep3 B_edit_hub rc=0 user=307.99 sys=13.95 wall=150.80
+[12:00:12] D1 rep3 B_edit_leaf rc=0 user=120.02 sys=13.53 wall=86.13
+[12:00:12] === D1 rep3 done
+[12:00:12] === D1p rep3 start
+[12:04:23] D1p rep3 B_full rc=0 user=285.95 sys=10.88 wall=251.20
+[12:05:27] D1p rep3 U_emit_cli rc=0 user=89.45 sys=4.41 wall=63.65
+[12:06:02] D1p rep3 U_emit_drv rc=0 user=50.93 sys=4.81 wall=34.99
+[12:06:05] D1p rep3 U_emit_pm rc=0 user=4.77 sys=0.20 wall=3.20
+[12:06:37] D1p rep3 U_check rc=0 user=50.81 sys=1.54 wall=31.76
+[12:06:48] D1p rep3 U_build rc=0 user=11.93 sys=0.64 wall=10.82
+[12:06:55] D1p rep3 U_probe rc=0 user=6.90 sys=2.16 wall=7.60
+[12:08:02] D1p rep3 U_gates rc=0 user=47.71 sys=24.57 wall=66.49
+[12:12:29] D1p rep3 B_edit_hub rc=0 user=293.85 sys=11.45 wall=267.32
+[12:15:26] D1p rep3 B_edit_leaf rc=0 user=191.10 sys=8.03 wall=176.92
+[12:15:26] === D1p rep3 done
+[12:15:26] === R rep3 start
+[12:19:06] R rep3 B_full rc=0 user=517.88 sys=47.68 wall=219.35
+[12:20:08] R rep3 U_emit_cli rc=0 user=80.94 sys=2.34 wall=62.21
+[12:20:47] R rep3 U_emit_drv rc=0 user=47.49 sys=1.63 wall=38.46
+[12:20:50] R rep3 U_emit_pm rc=0 user=4.64 sys=0.34 wall=3.61
+[12:21:24] R rep3 U_check rc=0 user=49.34 sys=1.81 wall=33.63
+[12:21:37] R rep3 U_build rc=0 user=13.01 sys=0.79 wall=12.49
+[12:21:46] R rep3 U_probe rc=0 user=6.84 sys=2.90 wall=9.61
+[12:22:58] R rep3 U_gates rc=0 user=47.20 sys=23.57 wall=71.26
+[12:25:44] R rep3 B_edit_hub rc=0 user=355.70 sys=19.31 wall=166.39
+[12:27:15] R rep3 B_edit_leaf rc=0 user=122.88 sys=13.41 wall=90.78
+[12:27:15] === R rep3 done
+[12:27:15] === A1 rep3 start
+[12:30:39] A1 rep3 B_full rc=0 user=471.73 sys=48.32 wall=203.46
+[12:31:34] A1 rep3 U_emit_cli rc=0 user=78.41 sys=4.96 wall=55.35
+[12:32:04] A1 rep3 U_emit_drv rc=0 user=44.53 sys=2.11 wall=30.30
+[12:32:08] A1 rep3 U_emit_pm rc=0 user=4.18 sys=0.28 wall=3.20
+[12:32:36] A1 rep3 U_check rc=0 user=45.66 sys=1.44 wall=27.80
+[12:32:45] A1 rep3 U_build rc=0 user=10.82 sys=0.61 wall=9.67
+[12:32:53] A1 rep3 U_probe rc=0 user=6.24 sys=2.52 wall=7.62
+[12:33:49] A1 rep3 U_gates rc=0 user=42.38 sys=20.80 wall=55.68
+[12:36:29] A1 rep3 B_edit_hub rc=0 user=341.26 sys=13.35 wall=160.27
+[12:37:57] A1 rep3 B_edit_leaf rc=0 user=118.60 sys=7.65 wall=88.03
+[12:37:57] === A1 rep3 done
+[12:37:57] === D0p rep3 start
+[12:40:13] D0p rep3 B_full rc=0 user=163.95 sys=9.16 wall=135.31
+[12:41:35] D0p rep3 U_emit_cli rc=0 user=111.36 sys=3.83 wall=82.45
+[12:42:19] D0p rep3 U_emit_drv rc=0 user=55.07 sys=1.85 wall=44.01
+[12:42:24] D0p rep3 U_emit_pm rc=0 user=5.50 sys=0.28 wall=5.11
+[12:42:25] === D0p rep3 done
+ALLDONE

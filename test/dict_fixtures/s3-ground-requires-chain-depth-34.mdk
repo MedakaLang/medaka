@@ -31,11 +31,11 @@
 --
 -- ⚠️ WHAT THIS ROW DOES NOT PROVE: that the fix removed the cliff rather than
 -- MOVING it. A fuse raised to, say, 64 would green this row while leaving the
--- class live. Measured first-hand on this base binary at depth 100 (a
--- generated twin of this program): `run` exit 0, `ALIVE` then 100 `w`s and
--- `int` -- correct -- so the bound is at least 100 here, but no committed
--- fixture grades any depth above 34. Raising that is a corpus question, not
--- this row's.
+-- class live. The depth-100 fixture (s3-ground-requires-chain-depth-100.mdk)
+-- grades the upper end of the chain: a fuse below 100 turns it red, while
+-- this row stays green at any fuse of 34 or more. Nothing committed grades a
+-- depth above 100, so a cliff placed past 100 would pass both fixtures.
+-- Raising the upper bound is a corpus question.
 --
 -- MEASURED AT THE PRE-SPRINT ARM `264eb95d` (this tree, cold-built): `check`
 -- exit 0 with an EMPTY `--json` diagnostics list, `build` exit 0, and the

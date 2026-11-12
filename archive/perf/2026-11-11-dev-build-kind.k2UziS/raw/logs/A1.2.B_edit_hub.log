@@ -1,0 +1,15 @@
+build toolchain: Debian clang version 21.1.8 (++20251221033036+2078da43e25a-1~exp1~20251221153213.50) (fca78fb4dff911de106b5681298a748dd75862c4cddffcdfe56eb5d9cf41f9d8)
+  build cache: no entry for emitter-9d057641ab5e4c21293f40b06c476eb0bf31a68ef31173cbe754c730295be7a4--O1-thinlto-mod-auto-gcstatic-fca78fb4dff911de106b5681298a748dd75862c4cddffcdfe56eb5d9cf41f9d8 yet — building for real.
+stage A: emitter source or toolchain changed since this emitter was built — rebuilding emitter from current source ...
+stage A: thinlto-mod-auto codegen (4 jobs, /usr/local/bin) -> /root/medaka/.claude/worktrees/agent-ab0bb23048d9c26ea/medaka_emitter ...
+stage A: link done (thinlto-mod-auto, 936 partitions, 26s).
+stage A: rebuilt /root/medaka/.claude/worktrees/agent-ab0bb23048d9c26ea/medaka_emitter from current source (thinlto-mod-auto, 67s for emit + link).
+  build cache: stored emitter-9d057641ab5e4c21293f40b06c476eb0bf31a68ef31173cbe754c730295be7a4--O1-thinlto-mod-auto-gcstatic-fca78fb4dff911de106b5681298a748dd75862c4cddffcdfe56eb5d9cf41f9d8.
+  build cache: no entry for medaka-376044a62e7238dc65f60f47027ad4a0d0a47168d9b5c698859530276378dec0-0ad8213eecd2f391132a8699b94935dc94488da650963c1aff3bad9fa7e84759--O2-thinlto-mod-auto-gcstatic-e009ada06-dirty-2026-11-11 yet — building for real.
+stage B: medaka_emitter -> medaka_cli.ll ...
+stage B: thinlto-mod-auto codegen (4 jobs, /usr/local/bin) -> /root/medaka/.claude/worktrees/agent-ab0bb23048d9c26ea/medaka ...
+stage B: link done (thinlto-mod-auto, 1240 partitions, 65s).
+stage B: built /root/medaka/.claude/worktrees/agent-ab0bb23048d9c26ea/medaka (thinlto-mod-auto, 137s for emit + link).
+  build cache: stored medaka-376044a62e7238dc65f60f47027ad4a0d0a47168d9b5c698859530276378dec0-0ad8213eecd2f391132a8699b94935dc94488da650963c1aff3bad9fa7e84759--O2-thinlto-mod-auto-gcstatic-e009ada06-dirty-2026-11-11.
+
+BUILT /root/medaka/.claude/worktrees/agent-ab0bb23048d9c26ea/medaka

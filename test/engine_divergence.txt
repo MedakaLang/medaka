@@ -1,4 +1,4 @@
-# test/engine_divergence.txt — the KNOWN-FAILURE LEDGER for diff_compiler_engines.sh.
+# test/engine_divergence.txt — the KNOWN-FAILURE LEDGER for lib_engines_differential.sh.
 #
 # rustc's tests/crashes model: every line asserts the CURRENT (wrong or degraded)
 # behaviour of a fixture, so that (a) nothing regresses further, and (b) AN

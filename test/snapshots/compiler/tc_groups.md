@@ -1,5 +1,5 @@
 # META
-source_lines=2217
+source_lines=2213
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_groups: binding-group analysis and the generalization policy at a binding boundary: the
@@ -151,6 +151,7 @@ import frontend.ast.{
   Ty(..),
   firstTyLoc,
   letBindName,
+  stripLocE,
 }
 import types.repr.{
   AuthResidual(..),
@@ -435,16 +436,11 @@ letGroupComponents binds =
         map snd (sortBy (a b => compare (fst a) (fst b)) rows))
       (tarjanSCCs names (depGraphMap names grouped))
 
--- True iff the expression is an explicit lambda at the top level.
--- #807 (pre-existing, out of scope here): does NOT see through an ELoc
--- wrapper, so a zero-param `let rec f = x => …` clause — whose RHS the parser
--- wraps in ELoc — is WRONGLY rejected as non-function even though it plainly
--- is one. Confirmed this predates #799's fix (reproduces identically against
--- pre-#799 top-level `let rec`, the only call site old enough to hit it) —
--- not something introduced by the block/expr-level guards added here.
+-- A recursive binding must be a syntactic lambda, locations aside.
 isSyntacticLambda : Expr -> Bool
-isSyntacticLambda (ELam _ _) = True
-isSyntacticLambda _ = False
+isSyntacticLambda e = match stripLocE e
+  ELam _ _ => True
+  _ => False
 
 -- D2 fix: check all top-level DLetGroup declarations for non-function recursive
 -- bindings.  A binding is illegal
@@ -2239,7 +2235,7 @@ ifaceMethodEVars (IfaceMethod _ _ d _) = match d
 (DUse false (UseGroup ("types" "tc_effects") ((mem "scopeRolesOf" false))))
 (DUse false (UseGroup ("types" "tc_grants") ((mem "clausesAt" false) (mem "clausesOf" false))))
 (DUse false (UseGroup ("types" "tc_occurrence") ((mem "ctorHeadShaped" false))))
-(DUse false (UseGroup ("frontend" "ast") ((mem "Arm" true) (mem "Constraint" true) (mem "Decl" true) (mem "DoStmt" true) (mem "Expr" true) (mem "FieldAssign" true) (mem "FunClause" true) (mem "Guard" true) (mem "GuardArm" true) (mem "IfaceMethod" true) (mem "ImplMethod" true) (mem "InterpPart" true) (mem "LetBind" true) (mem "Loc" true) (mem "MethodDefault" true) (mem "Pat" true) (mem "Require" true) (mem "Section" true) (mem "Super" true) (mem "Ty" true) (mem "firstTyLoc" false) (mem "letBindName" false))))
+(DUse false (UseGroup ("frontend" "ast") ((mem "Arm" true) (mem "Constraint" true) (mem "Decl" true) (mem "DoStmt" true) (mem "Expr" true) (mem "FieldAssign" true) (mem "FunClause" true) (mem "Guard" true) (mem "GuardArm" true) (mem "IfaceMethod" true) (mem "ImplMethod" true) (mem "InterpPart" true) (mem "LetBind" true) (mem "Loc" true) (mem "MethodDefault" true) (mem "Pat" true) (mem "Require" true) (mem "Section" true) (mem "Super" true) (mem "Ty" true) (mem "firstTyLoc" false) (mem "letBindName" false) (mem "stripLocE" false))))
 (DUse false (UseGroup ("types" "repr") ((mem "AuthResidual" true) (mem "IfaceRef" true) (mem "Mono" true) (mem "Scheme" true) (mem "VecObl" true) (mem "normalize" false))))
 (DUse false (UseGroup ("types" "effect_bindings") ((mem "BindingSummary" true))))
 (DUse false (UseGroup ("types" "effect_rows") ((mem "EffRow" true) (mem "pureRow" false))))
@@ -2297,8 +2293,7 @@ ifaceMethodEVars (IfaceMethod _ _ d _) = match d
 (DTypeSig true "letGroupComponents" (TyFun (TyApp (TyCon "List") (TyCon "LetBind")) (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "LetBind")))))
 (DFunDef false "letGroupComponents" ((PVar "binds")) (EBlock (DoLet false false (PVar "names") (EApp (EApp (EVar "map") (EVar "letBindName")) (EVar "binds"))) (DoLet false false (PTuple PWild (PVar "indexed")) (EApp (EApp (EApp (EVar "fold") (ELam ((PTuple (PVar "i") (PVar "rows")) (PVar "b")) (ETuple (EBinOp "+" (EVar "i") (ELit (LInt 1))) (EApp (EApp (EApp (EVar "omInsert") (EApp (EVar "letBindName") (EVar "b"))) (ETuple (EVar "i") (EVar "b"))) (EVar "rows"))))) (ETuple (ELit (LInt 0)) (EVar "omEmpty"))) (EVar "binds"))) (DoExpr (EIf (EBinOp "<" (EApp (EVar "omSize") (EVar "indexed")) (EApp (EVar "listLen") (EVar "names"))) (EListLit (EVar "binds")) (EBlock (DoLet false false (PVar "grouped") (EApp (EApp (EVar "omMapValues") (ELam ((PTuple PWild (PCon "LetBind" PWild (PVar "clauses") PWild PWild))) (EApp (EApp (EVar "map") (EVar "funClausePair")) (EVar "clauses")))) (EVar "indexed"))) (DoExpr (EApp (EApp (EVar "map") (ELam ((PVar "component")) (EBlock (DoLet false false (PVar "rows") (EApp (EApp (EVar "flatMap") (ELam ((PVar "n")) (EMatch (EApp (EApp (EVar "omLookup") (EVar "n")) (EVar "indexed")) (arm (PCon "Some" (PVar "row")) () (EListLit (EVar "row"))) (arm (PCon "None") () (EListLit))))) (EVar "component"))) (DoExpr (EApp (EApp (EVar "map") (EVar "snd")) (EApp (EApp (EVar "sortBy") (ELam ((PVar "a") (PVar "b")) (EApp (EApp (EVar "compare") (EApp (EVar "fst") (EVar "a"))) (EApp (EVar "fst") (EVar "b"))))) (EVar "rows"))))))) (EApp (EApp (EVar "tarjanSCCs") (EVar "names")) (EApp (EApp (EVar "depGraphMap") (EVar "names")) (EVar "grouped"))))))))))
 (DTypeSig false "isSyntacticLambda" (TyFun (TyCon "Expr") (TyCon "Bool")))
-(DFunDef false "isSyntacticLambda" ((PCon "ELam" PWild PWild)) (EVar "True"))
-(DFunDef false "isSyntacticLambda" (PWild) (EVar "False"))
+(DFunDef false "isSyntacticLambda" ((PVar "e")) (EMatch (EApp (EVar "stripLocE") (EVar "e")) (arm (PCon "ELam" PWild PWild) () (EVar "True")) (arm PWild () (EVar "False"))))
 (DTypeSig true "checkLetRecDecls" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "Unit"))))
 (DFunDef false "checkLetRecDecls" ((PVar "_mctx") (PList)) (ELit LUnit))
 (DFunDef false "checkLetRecDecls" ((PVar "mctx") (PCons (PCon "DLetGroup" PWild (PVar "binds")) (PVar "rest"))) (EBlock (DoExpr (EApp (EApp (EVar "checkLetBinds") (EVar "mctx")) (EVar "binds"))) (DoExpr (EApp (EApp (EVar "checkLetRecDecls") (EVar "mctx")) (EVar "rest")))))
@@ -2769,7 +2764,7 @@ ifaceMethodEVars (IfaceMethod _ _ d _) = match d
 (DUse false (UseGroup ("types" "tc_effects") ((mem "scopeRolesOf" false))))
 (DUse false (UseGroup ("types" "tc_grants") ((mem "clausesAt" false) (mem "clausesOf" false))))
 (DUse false (UseGroup ("types" "tc_occurrence") ((mem "ctorHeadShaped" false))))
-(DUse false (UseGroup ("frontend" "ast") ((mem "Arm" true) (mem "Constraint" true) (mem "Decl" true) (mem "DoStmt" true) (mem "Expr" true) (mem "FieldAssign" true) (mem "FunClause" true) (mem "Guard" true) (mem "GuardArm" true) (mem "IfaceMethod" true) (mem "ImplMethod" true) (mem "InterpPart" true) (mem "LetBind" true) (mem "Loc" true) (mem "MethodDefault" true) (mem "Pat" true) (mem "Require" true) (mem "Section" true) (mem "Super" true) (mem "Ty" true) (mem "firstTyLoc" false) (mem "letBindName" false))))
+(DUse false (UseGroup ("frontend" "ast") ((mem "Arm" true) (mem "Constraint" true) (mem "Decl" true) (mem "DoStmt" true) (mem "Expr" true) (mem "FieldAssign" true) (mem "FunClause" true) (mem "Guard" true) (mem "GuardArm" true) (mem "IfaceMethod" true) (mem "ImplMethod" true) (mem "InterpPart" true) (mem "LetBind" true) (mem "Loc" true) (mem "MethodDefault" true) (mem "Pat" true) (mem "Require" true) (mem "Section" true) (mem "Super" true) (mem "Ty" true) (mem "firstTyLoc" false) (mem "letBindName" false) (mem "stripLocE" false))))
 (DUse false (UseGroup ("types" "repr") ((mem "AuthResidual" true) (mem "IfaceRef" true) (mem "Mono" true) (mem "Scheme" true) (mem "VecObl" true) (mem "normalize" false))))
 (DUse false (UseGroup ("types" "effect_bindings") ((mem "BindingSummary" true))))
 (DUse false (UseGroup ("types" "effect_rows") ((mem "EffRow" true) (mem "pureRow" false))))
@@ -2827,8 +2822,7 @@ ifaceMethodEVars (IfaceMethod _ _ d _) = match d
 (DTypeSig true "letGroupComponents" (TyFun (TyApp (TyCon "List") (TyCon "LetBind")) (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "LetBind")))))
 (DFunDef false "letGroupComponents" ((PVar "binds")) (EBlock (DoLet false false (PVar "names") (EApp (EApp (EMethodRef "map") (EVar "letBindName")) (EVar "binds"))) (DoLet false false (PTuple PWild (PVar "indexed")) (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PTuple (PVar "i") (PVar "rows")) (PVar "b")) (ETuple (EBinOp "+" (EVar "i") (ELit (LInt 1))) (EApp (EApp (EApp (EVar "omInsert") (EApp (EVar "letBindName") (EVar "b"))) (ETuple (EVar "i") (EVar "b"))) (EVar "rows"))))) (ETuple (ELit (LInt 0)) (EVar "omEmpty"))) (EVar "binds"))) (DoExpr (EIf (EBinOp "<" (EApp (EVar "omSize") (EVar "indexed")) (EApp (EVar "listLen") (EVar "names"))) (EListLit (EVar "binds")) (EBlock (DoLet false false (PVar "grouped") (EApp (EApp (EVar "omMapValues") (ELam ((PTuple PWild (PCon "LetBind" PWild (PVar "clauses") PWild PWild))) (EApp (EApp (EMethodRef "map") (EVar "funClausePair")) (EVar "clauses")))) (EVar "indexed"))) (DoExpr (EApp (EApp (EMethodRef "map") (ELam ((PVar "component")) (EBlock (DoLet false false (PVar "rows") (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "n")) (EMatch (EApp (EApp (EVar "omLookup") (EVar "n")) (EVar "indexed")) (arm (PCon "Some" (PVar "row")) () (EListLit (EVar "row"))) (arm (PCon "None") () (EListLit))))) (EVar "component"))) (DoExpr (EApp (EApp (EMethodRef "map") (EVar "snd")) (EApp (EApp (EVar "sortBy") (ELam ((PVar "a") (PVar "b")) (EApp (EApp (EMethodRef "compare") (EApp (EVar "fst") (EVar "a"))) (EApp (EVar "fst") (EVar "b"))))) (EVar "rows"))))))) (EApp (EApp (EVar "tarjanSCCs") (EVar "names")) (EApp (EApp (EVar "depGraphMap") (EVar "names")) (EVar "grouped"))))))))))
 (DTypeSig false "isSyntacticLambda" (TyFun (TyCon "Expr") (TyCon "Bool")))
-(DFunDef false "isSyntacticLambda" ((PCon "ELam" PWild PWild)) (EVar "True"))
-(DFunDef false "isSyntacticLambda" (PWild) (EVar "False"))
+(DFunDef false "isSyntacticLambda" ((PVar "e")) (EMatch (EApp (EVar "stripLocE") (EVar "e")) (arm (PCon "ELam" PWild PWild) () (EVar "True")) (arm PWild () (EVar "False"))))
 (DTypeSig true "checkLetRecDecls" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "Unit"))))
 (DFunDef false "checkLetRecDecls" ((PVar "_mctx") (PList)) (ELit LUnit))
 (DFunDef false "checkLetRecDecls" ((PVar "mctx") (PCons (PCon "DLetGroup" PWild (PVar "binds")) (PVar "rest"))) (EBlock (DoExpr (EApp (EApp (EVar "checkLetBinds") (EVar "mctx")) (EVar "binds"))) (DoExpr (EApp (EApp (EVar "checkLetRecDecls") (EVar "mctx")) (EVar "rest")))))

@@ -32,7 +32,7 @@
 --   2. impl mangling here omits the interface — the IR carries `@mdk_impl_Blob_msmth` —
 --      so with one impl of `msmth` for `Blob`, MSIA-vs-MSIB cannot move the symbol.
 -- The same argument makes the sibling `method_scope_valid_under_bystander` and every
--- other cell of this corpus non-discriminating for F1, and `diff_compiler_engines.sh`
+-- other cell of this corpus non-discriminating for F1, and `lib_engines_differential.sh`
 -- reads the same corpus, so it does not help either.
 --
 -- ✅ THE DISCRIMINATING CELL IS

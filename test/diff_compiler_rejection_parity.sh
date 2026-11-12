@@ -1,7 +1,7 @@
 #!/bin/sh
 # diff_compiler_rejection_parity.sh — the REJECTION-PARITY gate (issue #709).
 #
-# The inverse of diff_compiler_engines.sh. That gate asserts the three engines AGREE
+# The inverse of lib_engines_differential.sh. That gate asserts the three engines AGREE
 # on a VALUE. A chunk of its old corpus could never do that: prelude-free fixtures that
 # REDEFINE a core name (a prelude type or interface). Under the prelude-free llvm_emit
 # PROBE gates they emit cleanly (the probe prepends no stdlib/core.mdk); under the
@@ -45,7 +45,7 @@ TIMEOUT="${TIMEOUT:-60}"
 
 run_t() { perl -e 'alarm shift; exec @ARGV or die qq(exec: $!)' "$@"; }   # portable timeout (no coreutils on mac)
 
-# key → fixture path.  Mirror of diff_compiler_engines.sh's keyfor() inverse; only the
+# key → fixture path.  Mirror of lib_engines_differential.sh's keyfor() inverse; only the
 # two prelude-free emitter corpora hold rejection-parity fixtures, but wasm/ + wasmT/ are
 # supported so the manifest can grow without touching this gate.  `order/<case>` is the
 # entry of a multi-module case in test/import_order_fixtures/, for a rejection that needs
@@ -77,7 +77,7 @@ command -v clang >/dev/null 2>&1 || { echo "no C compiler (clang) on PATH — sk
 [ -x "$EMITTER" ] && export MEDAKA_EMITTER="$EMITTER"
 
 # ── wasm arm (degrades on a dev box, MANDATORY under MEDAKA_REQUIRE_WASM) ──────────
-# Same contract as diff_compiler_engines.sh: with no wasm-tools / Node 24 / oracle we
+# Same contract as lib_engines_differential.sh: with no wasm-tools / Node 24 / oracle we
 # still assert the NATIVE rejection (the load-bearing half — native:prelude-collision is
 # a front-end rejection both backends share). CI's engines shard sets
 # MEDAKA_REQUIRE_WASM=1 (it provisions the toolchain), turning an unavailable wasm arm

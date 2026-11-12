@@ -287,11 +287,21 @@ main = f True
 test "a rec let of a value that is not a function is rejected by code" = checks
   """
 main =
+  let rec xs = 1 :: xs
+  xs
+"""
+  "List Int"
+  ["T-NONREC-VALUE-LET"]
+
+test "a rec let of a lambda is accepted" =
+  checks
+    """
+main =
   let rec f = n => if n then f n else 'c'
   f True
 """
-  "Char"
-  ["T-NONREC-VALUE-LET"]
+    "Char"
+    []
 
 -- ── if, match and their checks ────────────────────────────────────────────
 

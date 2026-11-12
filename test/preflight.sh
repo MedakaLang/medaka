@@ -787,7 +787,10 @@ while IFS= read -r f; do
       # mapping under-selects it and a local preflight run misses the exact
       # defect class this arm exists to catch. Q1's incidental drain reaching
       # the review round undetected by a local run is the concrete incident.
-      add 'diff_compiler_must_fail' ;;
+      add 'diff_compiler_must_fail'
+      # #2016: the registry keying ratchet reads typecheck.mdk and the tc_* layer
+      # modules, so a types/ edit can move its result without touching any gate above.
+      add 'registry_keying_ratchet' ;;
 
     # ── THE THREE ENGINES ─────────────────────────────────────────────────────
     #
@@ -923,6 +926,11 @@ while IFS= read -r f; do
       add 'diff_compiler_fmt' ;;
     # diff_compiler_fmt carries the autofix golden rows (the former
     # diff_compiler_lint_fix), which no `lint*` glob reaches.
+    # check_ir_floor's sources name compiler/tools/lint*.mdk. This arm selects it
+    # for the two driver files only; the lint_rule_* files fall through to the
+    # glob arm below, which does not select it.
+    compiler/tools/lint.mdk|compiler/tools/lint_cmd.mdk)
+      add 'diff_compiler_lint*'; add 'diff_compiler_fmt'; add 'diff_compiler_check_ir_floor' ;;
     compiler/tools/lint*.mdk)      add 'diff_compiler_lint*'; add 'diff_compiler_fmt' ;;
     compiler/tools/fmt.mdk|compiler/tools/printer.mdk) add 'diff_compiler_fmt'; add 'diff_compiler_snapshot*' ;;
     compiler/tools/lsp.mdk)        add 'diff_compiler_lsp*' ;;
@@ -955,6 +963,7 @@ while IFS= read -r f; do
     # to catch (found by end-of-sprint review, gate-registry sprint #2176).
     compiler/tools/gate_cmd.mdk)
       add 'diff_compiler_gate_registry'
+      add 'diff_compiler_gate_budget'
       add 'diff_compiler_ci_gen_drift'
       # #2177 (S-4-coverage-authority): the coverage gate now reads
       # `medaka gate list --json` for shard membership instead of parsing
@@ -987,6 +996,7 @@ while IFS= read -r f; do
     # `diff_compiler_check*` line or this arm silently narrows it away.
     compiler/tools/gate_registry.mdk)
       add 'diff_compiler_gate_registry'
+      add 'diff_compiler_gate_budget'
       add 'diff_compiler_ci_gen_drift'
       add 'diff_compiler_ci_shard_coverage'
       add 'diff_compiler_prose_classifier'
@@ -1004,6 +1014,7 @@ while IFS= read -r f; do
     # `diff_compiler_check*` line or this arm silently narrows it away.
     compiler/tools/gate_pack.mdk)
       add 'diff_compiler_gate_registry'
+      add 'diff_compiler_gate_budget'
       add 'diff_compiler_ci_gen_drift'
       add 'diff_compiler_ci_shard_coverage'
       add 'diff_compiler_prose_classifier'
@@ -1018,6 +1029,7 @@ while IFS= read -r f; do
     # `diff_compiler_check*` line or this arm silently narrows it away.
     compiler/tools/gate_cost.mdk)
       add 'diff_compiler_gate_balance'
+      add 'diff_compiler_gate_budget'
       add 'diff_compiler_check*' ;;
     compiler/tools/*)              add 'diff_compiler_check*' ;;
 
@@ -1124,6 +1136,8 @@ while IFS= read -r f; do
     # The engines body is a tool (test/CI-COVERAGE-TOOLS.txt) that the three part
     # gates exec, so editing it means running them.
     test/lib_engines_differential.sh) add 'diff_compiler_engines_part*' ;;
+    # The ratchet script is the run command of the `registry_keying_ratchet` row.
+    test/registry_keying_ratchet.sh) add 'registry_keying_ratchet' ;;
     # This script itself: a tool (test/CI-COVERAGE-TOOLS.txt), run by the two
     # gates that grade its derivation, base-ref handling and project arm.
     test/preflight.sh)             add 'diff_compiler_preflight_base'
@@ -1232,12 +1246,15 @@ while IFS= read -r f; do
     # so the registry is both its input and the file it rewrites.)
     # (#2181, S-tier-is-data adds the tier gate: `tiers` is edited here and is
     # checked against the workflows, so the registry is its declared side.)
-    test/gates.toml)               add 'diff_compiler_gate_registry'; add 'diff_compiler_ci_gen_drift'; add 'diff_compiler_ci_shard_coverage'; add 'diff_compiler_gate_balance'; add 'diff_compiler_tier_drift' ;;
+    test/gates.toml)               add 'diff_compiler_gate_registry'; add 'diff_compiler_ci_gen_drift'; add 'diff_compiler_ci_shard_coverage'; add 'diff_compiler_gate_balance'; add 'diff_compiler_gate_budget'; add 'diff_compiler_tier_drift' ;;
     # #2177 (S-3-generation-drift-gate): the per-shard rationale files that feed
     # `medaka gate ci`'s generated gates-matrix region. Not read by anything
     # else — a loose file under test/ that someone edits ALONE when adding a
     # gate to a shard.
     test/gate_shards/*)            add 'diff_compiler_ci_gen_drift' ;;
+    # gates.toml lists run_gates.sh as a source of diff_compiler_gate_cost only:
+    # it is the runner that writes the timing record that gate reads.
+    test/run_gates.sh)             add 'diff_compiler_gate_cost' ;;
     # #2178 (S-1-S-cost-record): the per-gate cost transport. Two loose files
     # under test/ that `_fixture_dir_for` cannot see — the ingest TOOL (in
     # CI-COVERAGE-TOOLS.txt, so it is not a gate candidate and derives nothing
@@ -1251,6 +1268,7 @@ while IFS= read -r f; do
     # gate has to run on a baseline change, not just the transport's.)
     test/gate_cost_ingest.sh|test/gate_cost_baseline.json)
                                    add 'diff_compiler_gate_cost'
+                                   add 'diff_compiler_gate_budget'
                                    add 'diff_compiler_gate_balance'
                                    add 'diff_compiler_ci_gen_drift' ;;
     # #2619 (S-lint-baseline): the per-(file, rule) lint count baseline and the
@@ -1287,7 +1305,7 @@ while IFS= read -r f; do
     # (#2181, S-tier-is-data adds the tier gate: ci.yml is one of the two files
     # the registry's `tiers` field is checked against, so editing a `run:` step
     # here can move which tier a gate runs at.)
-    .github/workflows/ci.yml)      add 'diff_compiler_ci_gen_drift'; add 'diff_compiler_ci_shard_coverage'; add 'diff_compiler_tier_drift' ;;
+    .github/workflows/ci.yml)      add 'diff_compiler_ci_gen_drift'; add 'diff_compiler_ci_shard_coverage'; add 'diff_compiler_gate_budget'; add 'diff_compiler_tier_drift' ;;
     # #2181 (S-tier-is-data): nightly.yml had NO arm at all, so a change to it
     # fell through to the unmapped fail-open — the most expensive answer for a
     # file whose gate-relevant content is exactly one question, "which gates
