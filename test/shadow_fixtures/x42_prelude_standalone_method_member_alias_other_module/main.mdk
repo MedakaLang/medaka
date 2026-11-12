@@ -1,0 +1,7 @@
+-- L2: an alias in another module binds nothing here; `viaAlias` is the method
+-- (555) and the bare `fst` is the prelude standalone (rung 5), 1
+import mid.{viaAlias}
+
+main =
+  println viaAlias
+  println (fst (1, 2))
