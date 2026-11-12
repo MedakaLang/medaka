@@ -37,6 +37,7 @@ binderNonExhaustiveMsg : Option TabKey -> String -> (String, String)
 binderTypeMsg : String -> String -> String
 boxedLitPatHelp : String -> String
 boxedLitPatMsg : String -> String -> String
+calleeLabel : Option String -> String
 closedRowMismatchMsg : List Atom -> List Atom -> String
 cohCrossModuleMsg : String -> String -> String -> String
 cohIncomparableHelp : String
@@ -170,6 +171,8 @@ stickyDiagsInPushOrder : List (String, TcDiag) -> List (String, TcDiag)
 superContextNoImplMsg : String -> Bool -> String -> String -> String -> String
 superContextUndeclaredMsg : String -> Bool -> String -> String -> String -> String
 tcDiagGoalKey : (String, TcDiag) -> String
+thenableArgHint : String -> String
+thenableArgMsg : Option String -> String -> String
 topLevelEffectMsg : String -> String -> String
 tyOfMsg : Option TabKey -> String
 tyVarNoun : List String -> String

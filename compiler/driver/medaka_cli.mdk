@@ -104,7 +104,7 @@ import types.target_profile.{
 }
 import tools.target_check.{targetRefusal, ppTargetDiag, foldTargetDiags}
 import string.{toInt, trimAscii}
--- S-cli-onto-args (#2355): the ONE argument parser.  Every verb's flag
+-- The ONE argument parser.  Every verb's flag
 -- vocabulary below is an `ArgSpec` value, so its `(known: …)` roster, its
 -- rejection sentences and what it actually parses are three renderings of one
 -- declaration instead of three hand-kept lists.  `docs/design/ARGS-DESIGN.md`.
@@ -787,9 +787,9 @@ checkHelpText = stringConcat [
 -- shared flag strip that dropped it for every consumer would accept it by
 -- accident instead.  (The flag check runs before any strip, so the
 -- rejection wins.)
--- `withStrictDash` (S-5, #2355 residual A): `check`'s file positional is what
--- an undeclared `-foo` would otherwise fall into (AS-FILENAME, exemplar X3) — an
--- undeclared single-dash token is now C2-rejected like `--foo` is.
+-- `withStrictDash`: `check`'s file positional is what an undeclared `-foo`
+-- would otherwise fall into, so an undeclared single-dash token is rejected as
+-- an unknown flag, like `--foo`.
 checkArgSpec : ArgSpec
 checkArgSpec =
   withStrictDash
@@ -902,9 +902,9 @@ runCheckCmd argv =
 -- per-file buckets): the rendered errors AND the COHERENCE warnings.
 --
 -- Why one pass.  `run`/`build`'s multi-module arms already call this analysis as
--- their check-strength gate and then THREW THE WARNINGS AWAY — so after F-3d demoted
--- the coherence reject onto the warning channel, a program those verbs would
--- reject compiled and ran with nothing on any channel.  A second entry point would
+-- their check-strength gate and then discard the warnings.  A coherence reject
+-- rides the warning channel, so discarding it lets a program those verbs must
+-- reject compile and run with nothing on any channel.  A second entry point would
 -- mean a second whole-front-end pass over the whole graph, which is the dominant
 -- cost of the gate; splitting one pass's result costs a list filter.
 --
@@ -1219,10 +1219,10 @@ checkProjectReport rsrc csrc tsrc target sibling mods modPairs front =
           let report = checkModulesReport exWarns front.foReport.trDiagnostics
           checkTargetGate rsrc csrc tsrc target dump.cdDrive
           putStrLn report
-          -- F-3d: an IMPORTED module's ⊑-incomparable pair, LOCATED against that
-          -- module's own file.  The line above reaches the ENTRY's diagnostics only,
-          -- which is why the entry triple is special-cased here (not the whole list)
-          -- — see `trimEntryTriple` for the four graph positions this was silent in,
+          -- An IMPORTED module's ⊑-incomparable pair, LOCATED against that module's
+          -- own file.  The line above reaches the ENTRY's diagnostics only, which is
+          -- why the entry triple is special-cased here (not the whole list) — see
+          -- `trimEntryTriple` for the four graph positions the entry report misses,
           -- and for why the entry is trimmed by code rather than dropped whole.
           emitWarningLines
             (flatMap renderTripleWarnings (trimEntryTriple projWarns))
@@ -1394,12 +1394,11 @@ carryTargetProfile flagValue entry = match carryProjectProfile flagValue entry
 -- flag) and `--flag=v` is the same flag.  Neither spelling is ever silently
 -- dropped or reinterpreted.
 --
--- S-cli-onto-args (#2355): the scan, the sentences and the `(known: …)`
+-- The scan, the sentences and the `(known: …)`
 -- rendering all live in `stdlib/args.mdk`, and every `<verb>ArgSpec` below is
--- the ONE declaration they are rendered from.  The per-verb flag-spelling
--- argv rewrites are gone with it — `args.mdk` accepts both
--- C1 spellings uniformly, so no verb has to normalise argv into the one
--- spelling its own parser happened to read.
+-- the ONE declaration they are rendered from.  No verb rewrites argv before
+-- parsing: `args.mdk` accepts both C1 spellings uniformly, so no verb has to
+-- normalise argv into the one spelling its own parser happened to read.
 
 -- The IO shape every migrated verb calls.  `requireArgs <verb>ArgSpec argv`
 -- replaces the old `assertCliFlags "<verb>" bools values argv` at every site:
@@ -1790,19 +1789,17 @@ nonEmptyTriples ts = filter tripleHasDiags ts
 
 -- Every module's coherence warnings EXCEPT the entry module's.
 --
--- 🚨 WHY `check` NEEDS THIS AND `run`/`build` DO NOT.  `checkRoute`'s multi-module arm
+-- Why `check` needs this and `run`/`build` do not.  `checkRoute`'s multi-module arm
 -- already surfaces the ENTRY's coherence warning — the entry report bundles it
 -- loc-free into the scheme dump it prints to stdout, and `globalCoherenceConflict`'s
 -- cross-module finding is attached to the entry module too — so re-emitting the whole
 -- list here would double-print exactly the shapes that already work.  What that stdout
 -- path CANNOT reach is an IMPORTED module's own ⊑-incomparable pair: the entry report
--- reports the entry's diagnostics, not every module's.  Result, measured across the
--- seven positions a pair can occupy in a module graph: `check` reported the pair for
--- the entry (1) and the split-across-two-modules case (1) and **NOTHING AT ALL** when
--- the pair sat in a directly-imported, transitively-imported, bare-imported or
--- diamond-imported module — 0 occurrences on either channel, while `check --json`,
--- `run` and `build` all correctly reported 1.  That is the same loud→silent transition
--- F-3d exists to prevent, relocated from the VERB to the module POSITION.
+-- reports the entry's diagnostics, not every module's.  Of the seven positions a pair
+-- can occupy in a module graph, the entry report reaches two (the entry itself, and a
+-- pair split across two modules).  A pair wholly inside a directly-imported,
+-- transitively-imported, bare-imported or diamond-imported module is reported only by
+-- this list, so this list must not filter it out.
 --
 -- ⚠️ POSITIONAL, and it must be: the entry is LAST in `locatedProjectDiags`' order
 -- (dependency-first, helper before entry — that function's own contract), while the
@@ -2348,8 +2345,8 @@ runNewCmd args = match filterList (startsWith "-") args
 -- Declaration ORDER is the `(known: …)` roster order (`rosterOf` renders every
 -- name of every flag in declaration order), so it reproduces the old
 -- `buildBoolFlags ++ buildValueFlags` rendering exactly.
--- `withStrictDash` (S-5, #2355 residual A): an undeclared `-x` would otherwise fall
--- through as the input file (AS-FILENAME); now C2-rejected like `--x`.
+-- `withStrictDash`: an undeclared `-x` would otherwise fall through as the input
+-- file; it is rejected as an unknown flag, like `--x`.
 buildArgSpec : ArgSpec
 buildArgSpec =
   withStrictDash
@@ -2657,12 +2654,13 @@ finishBuildArgs _ _ _ = Err "error: medaka build takes exactly one input file"
 -- `--release`/`--json` are accepted-but-ignored (runArgvFilter), matching `check`.
 --
 -- ARGS NOTE.  `medaka run FILE a b c` passes a/b/c as the program's args.  The
--- native runtime's `args` extern returns the WHOLE process argv[1..] (set once in
--- @main's prologue), so a program run this way observes the CLI's own argv.
+-- run path evaluates the program, and eval's `args` extern (`pArgs` in eval.mdk)
+-- reads `progArgsRef`, which this verb sets to the args AFTER the target, so the
+-- program sees [a, b, c] as a compiled binary run as `./prog a b c` does.
 -- This only matters for programs that read `args ()`; the common `main = …`
--- case is unaffected.  The
--- first positional after `runArgvFilter` is the entry; any further positionals are
--- the program's intended args (passthrough; observed via the native extern).
+-- case is unaffected.  The first positional after `runArgvFilter` is the entry;
+-- any further positionals are the program's intended args (passthrough, via
+-- `progArgsRef`).
 --
 -- C4: the envelope now also carries whatever the two deferred human writers
 -- staged ("staleBinary", "perf"), so the emptiness test moved INTO
@@ -2783,7 +2781,7 @@ runRunCmd argv =
       -- ["--", "--foo"]), so `run` must NOT route its whole argv through
       -- the shared flag assertion the way the other verbs do.
       runAbort (unknownFlagMessage runArgSpec target)
-    -- #2366: a path-shaped target (a `/`, or a `.mdk` suffix) that names no
+    -- A path-shaped target (a `/`, or a `.mdk` suffix) that names no
     -- file is a filesystem error, not a module the loader failed to find (its
     -- "available modules" roster is misleading here).  A bare name still goes
     -- to the loader, which resolves it as a module.  Same wording as
@@ -3387,8 +3385,8 @@ docHelpText = stringConcat [
   "  --out DIR   output directory; enables library mode\n"
 ]
 
--- `withStrictDash` (S-5, #2355 residual A): an undeclared `-x` would otherwise fall
--- through as the target file (AS-FILENAME, exemplar X4); now C2-rejected.
+-- `withStrictDash`: an undeclared `-x` would otherwise fall through as the target
+-- file; it is rejected as an unknown flag.
 docArgSpec : ArgSpec
 docArgSpec =
   withStrictDash
@@ -3567,11 +3565,10 @@ checkPolicyHelpText = stringConcat [
 
 -- `--allow`/`--fn` take values; only the space form would be read, so
 -- `--allow=IO` would fall through as the FIRST POSITIONAL and become the
--- filename (AS-FILENAME, C1's §1 opening transcript).  Both spellings now
--- reach the same key, and the `PolicyArgs` triple is built HERE from the
--- parse rather than by re-scanning raw argv.
--- `withStrictDash` (S-5, #2355 residual A): an undeclared `-x` would otherwise fall
--- through as the target file (AS-FILENAME); now C2-rejected like `--x`.
+-- filename.  Both spellings reach the same key, and the `PolicyArgs` triple is
+-- built HERE from the parse rather than by re-scanning raw argv.
+-- `withStrictDash`: an undeclared `-x` would otherwise fall through as the target
+-- file; it is rejected as an unknown flag, like `--x`.
 policyArgSpec : ArgSpec
 policyArgSpec =
   withStrictDash
@@ -3747,9 +3744,9 @@ manifestHelpText = stringConcat [
   "value; a Unit/top param becomes `true`).\n",
 ]
 
--- Same C1 fix as check-policy: `--fn=main` would otherwise become the filename.
--- `withStrictDash` (S-5, #2355 residual A): an undeclared `-x` would otherwise fall
--- through as the target file (AS-FILENAME); now C2-rejected like `--x`.
+-- As in check-policy, `--fn=main` would otherwise become the filename.
+-- `withStrictDash`: an undeclared `-x` would otherwise fall through as the target
+-- file; it is rejected as an unknown flag, like `--x`.
 manifestArgSpec : ArgSpec
 manifestArgSpec =
   withStrictDash
@@ -3811,8 +3808,8 @@ runManifestArgs (ManifestArgs (Some target) fn) =
 -- Exit 0 unless a SevError finding exists (only via --deny in v1 report mode).
 -- Declaration order is the roster order, reproducing the old
 -- `lintBoolFlags ++ lintValueFlags` rendering.
--- `withStrictDash` (S-5, #2355 residual A): an undeclared `-x` would otherwise fall
--- through as a target path ("these targets do not exist"); now C2-rejected.
+-- `withStrictDash`: an undeclared `-x` would otherwise fall through as a target
+-- path ("these targets do not exist"); it is rejected as an unknown flag.
 lintArgSpec : ArgSpec
 lintArgSpec =
   withStrictDash
@@ -4389,8 +4386,8 @@ snapshotHelpText = stringConcat [
 -- `internal`: it is a flag this verb genuinely parses (so it must stay in the
 -- roster — omitting it would make the crash-resume mechanism reject itself)
 -- but it is not for direct use.
--- `withStrictDash` (S-5, #2355 residual A): an undeclared `-x` would otherwise fall
--- through as a target path ("these targets do not exist"); now C2-rejected.
+-- `withStrictDash`: an undeclared `-x` would otherwise fall through as a target
+-- path ("these targets do not exist"); it is rejected as an unknown flag.
 snapshotArgSpec : ArgSpec
 snapshotArgSpec =
   withStrictDash
