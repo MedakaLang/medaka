@@ -257,6 +257,7 @@ import ir.core_ir.{
   CArm(..),
   CGuard(..),
   leadingDictParams,
+  entryTag,
   CTree(..),
   CTBranch(..),
   CHead(..),
@@ -820,11 +821,6 @@ implEntryIfaceWordW : CImplEntry -> String
 implEntryIfaceWordW (CImplEntry _ _ _ (CImplTagged _ _ iface _ _ _ _)) = iface
 implEntryIfaceWordW (CImplEntry _ _ _ (CImplDefault ifaceWord _ _ _ _ _ _)) =
   ifaceWord
-
--- the head tag / canonical key / clause of any per-instance entry
-implEntryTagW : CImplEntry -> String
-implEntryTagW (CImplEntry _ _ _ (CImplTagged t _ _ _ _ _ _)) = t
-implEntryTagW (CImplEntry _ _ _ (CImplDefault _ t _ _ _ _ _)) = t
 
 implEntryKeyW : CImplEntry -> String
 implEntryKeyW (CImplEntry _ _ _ (CImplTagged _ k _ _ _ _ _)) = k
@@ -4354,7 +4350,7 @@ resolveImplGroupW index group =
           entries
       ImplG
         group.method
-        (implEntryTagW ent)
+        (entryTag ent)
         group.key
         (implGroupArity clauses)
         clauses

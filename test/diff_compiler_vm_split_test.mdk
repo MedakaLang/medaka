@@ -4,8 +4,8 @@
 -- test/diff_compiler_llvm_modules.sh compares the whole-native build with.
 -- test/vm_split_gaps.txt ledgers the programs that cannot split yet.
 import test_process.{underRoot, boundedVerbSeconds}
-import test.{expectEqual, fail}
-import string.{lines, words, trim, stripSuffix}
+import test.{fail, pass}
+import string.{lines, words, trim, stripSuffix, stripPrefix, toInt, join}
 import list.{sort, lookup}
 
 fixtureRoot : Unit -> <Env "MEDAKA_ROOT"> String
@@ -33,36 +33,68 @@ libraryModules dir = do
           None => [])
         names))
 
+-- What one split run reported: its stdout, the rows its export table linked,
+-- and the library functions and values the census says could cross.
+data SplitResult = SplitResult {
+  output : String,
+  linked : Int,
+  crossable : Int,
+}
+
 -- The oracle (compiler/entries/vm_split_main.mdk) runs one program split: it
--- prints the program's stdout, or fails with the reason on stderr.
+-- prints the program's stdout and reports `linked=<rows> crossable=<items>` on
+-- stderr, or fails with the reason on stderr.
 splitOutput : String ->
   List String ->
-  <Exec, Env "MEDAKA_ROOT"> Result String String
+  <Exec, Env "MEDAKA_ROOT"> Result String SplitResult
 splitOutput entry libs =
   let spawned =
     boundedVerbSeconds 300 (underRoot "test/bin/vm_split_main") (entry :: libs)
   match spawned
     Err reason => Err reason
-    Ok (0, out, _) => Ok out
+    Ok (0, out, err) => match words err
+      [linked, crossable] => match (
+        countAfter "linked=" linked,
+        countAfter "crossable=" crossable,
+      )
+        (Some l, Some c) => Ok (SplitResult out l c)
+        _ => Err "oracle reported no link counts: \{debug (trim err)}"
+      _ => Err "oracle reported no link counts: \{debug (trim err)}"
     Ok (code, out, err) => Err "exit \{code}: \{trim err}\{trim out}"
 
--- None when the split program prints what the golden holds, else why not.
-splitFailure : String -> <Exec, IO, FileRead, FileWrite> Option String
-splitFailure name =
+countAfter : String -> String -> Option Int
+countAfter prefix word = do
+  digits <- stripPrefix prefix word
+  toInt digits
+
+-- The split run, or why the fixture does not split to its golden.
+splitOutcome : String ->
+  <Exec, IO, FileRead, FileWrite> Result String SplitResult
+splitOutcome name =
   let dir = "\{fixtureRoot ()}/\{name}"
   match libraryModules dir
-    Err reason => Some reason
+    Err reason => Err reason
     Ok libs => match (
       splitOutput "\{dir}/entry.mdk" libs,
       readFile "\{dir}/entry.eval.golden",
     )
-      (Err reason, _) => Some reason
-      (_, Err reason) => Some reason
-      (Ok out, Ok golden) =>
-        if trim out == trim golden then
-          None
+      (Err reason, _) => Err reason
+      (_, Err reason) => Err reason
+      (Ok run, Ok golden) =>
+        if trim run.output == trim golden then
+          Ok run
         else
-          Some "output \{debug (trim out)}, expected \{debug (trim golden)}"
+          Err
+            "output \{debug (trim run.output)}, expected \{debug (trim golden)}"
+
+-- A fixture whose census finds crossable library items must link a row; the
+-- split that links none ran the whole program as bytecode.
+linkProblem : String -> SplitResult -> List String
+linkProblem name run =
+  if run.crossable > 0 && run.linked == 0 then
+    ["\{name}: \{run.crossable} crossable items but the table linked 0 rows"]
+  else
+    []
 
 test "every llvm_fixtures_modules program splits or is ledgered" = match (
   listDir (fixtureRoot ()),
@@ -86,15 +118,26 @@ test "every llvm_fixtures_modules program splits or is ledgered" = match (
         ((name, _) =>
           if elem name fixtures then [] else ["\{name}: ledgered but absent"])
         ledger
-    let outcomes = map (name => (name, splitFailure name)) fixtures
+    let outcomes = map (name => (name, splitOutcome name)) fixtures
     let verdicts =
       flatMap
-        ((name, failure) => match (failure, lookup name ledger)
-          (None, Some class) => ["\{name}: ledgered \{class} but passes"]
-          (Some reason, None) => ["\{name}: fails unledgered: \{reason}"]
+        ((name, outcome) => match (outcome, lookup name ledger)
+          (Ok run, Some class) =>
+            ["\{name}: ledgered \{class} but passes"] ++ linkProblem name run
+          (Err reason, None) => ["\{name}: fails unledgered: \{reason}"]
+          (Ok run, None) => linkProblem name run
           _ => [])
         outcomes
-    let passing = count (o => isNone (snd o)) outcomes
-    println
-      "\{passing} passing / \{length ledger} ledgered of \{length fixtures}"
-    expectEqual [] (badClass ++ unknown ++ verdicts)
+    let passing = count (o => isOk (snd o)) outcomes
+    let crossing =
+      count
+        (o => match snd o
+          Ok run => run.linked > 0
+          Err _ => False)
+        outcomes
+    let summary =
+      "\{passing} passing / \{crossing} crossing / \{length ledger} ledgered of \{length fixtures}"
+    println summary
+    match badClass ++ unknown ++ verdicts
+      [] => pass
+      problems => fail "\{summary}\n\{join "\n" problems}"

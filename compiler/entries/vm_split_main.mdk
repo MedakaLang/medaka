@@ -1,9 +1,17 @@
-import driver.vm_probe.{runVmSplit, printVmResult}
+import driver.vm_probe.{SplitRun(..), runVmSplit}
 
+-- Prints the program's stdout; stderr carries `linked=<rows> crossable=<items>`
+-- (see `SplitRun`) on success and the reason on failure.
 export
 oracleMain : Unit -> <Exec, IO, FileRead, FileWrite> Unit
 oracleMain () = match args ()
-  entry :: libs => printVmResult (runVmSplit libs entry)
+  entry :: libs => match runVmSplit libs entry
+    Ok run =>
+      println run.output
+      ePutStrLn "linked=\{run.linkedRows} crossable=\{run.crossable}"
+    Err reason =>
+      ePutStrLn reason
+      exit 1
   _ =>
     ePutStrLn "usage: vm_split_main <entry.mdk> [library-module ...]"
     exit 1
