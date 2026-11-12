@@ -1,5 +1,5 @@
 # META
-source_lines=3721
+source_lines=3722
 stages=DESUGAR,MARK
 # SOURCE
 -- Typechecker data declarations and state records: every `data` and `type`
@@ -1244,12 +1244,13 @@ predicateSlotIndexOf : List (String, List PredicateSlot) -> PredicateSlotIndex
 predicateSlotIndexOf rows =
   (predicateSlotSeed rows omEmpty funSlotTableEmpty).pssIndex
 
--- The list [own] in front of [base]'s rows whose names [masked] lacks, and its index.
+-- What `predicateSlotSeed` returns: the seeded rows and the index that answers for them.
 public export data PredicateSlotSeed = PredicateSlotSeed {
   pssRows : List (String, List PredicateSlot),
   pssIndex : PredicateSlotIndex,
 }
 
+-- The list [own] in front of [base]'s rows whose names [masked] lacks, and its index.
 export
 predicateSlotSeed : List (String, List PredicateSlot) ->
   OrdMap Unit ->
