@@ -1,0 +1,14 @@
+-- A mutable library global, and functions that write and read it.
+export
+tally : Ref Int
+tally = Ref 0
+
+export
+bump : Int -> Int
+bump n =
+  tally := tally.value + n
+  tally.value
+
+export
+peek : Unit -> Int
+peek () = tally.value

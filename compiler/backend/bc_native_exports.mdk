@@ -5,7 +5,8 @@ import frontend.ast.{Pat(..), RecPatField(..), Route(..)}
 import ir.core_ir.{
   CArm(..), CBind(..), CClause(..), CExpr(..), CGuard(..), CImplBody(..),
   CImplEntry(..), CProgram(..), CStmt(..), DeclFacts, MethodEvidence(..),
-  entryIface, entryKey, entryMethod, entryParts, leadingDictParams, originModule
+  entryIface, entryKey, entryMethod, entryParts, isModuleMain,
+  leadingDictParams, originModule
 }
 import ir.core_walk.{foldExpr}
 import map as M
@@ -53,11 +54,10 @@ partitionNativeBindings moduleName facts binds names = start ()
         frame <- mapErr
           (faults => EmitFault name (display faults))
           (layoutFunction clauses)
-        if frame.argumentCount == 0 || not (isEmpty frame.captures) then
-          Err
-            (EmitFault
-              name
-              "native selection requires a closed function with arguments")
+        if not (isEmpty frame.captures) then
+          Err (EmitFault name "native selection requires a closed binding")
+        else if frame.argumentCount == 0 && isEntryPoint facts name then
+          Err (EmitFault name "native selection cannot be a module's main")
         else if takesDictionary clauses then
           Err
             (EmitFault
@@ -69,35 +69,45 @@ partitionNativeBindings moduleName facts binds names = start ()
           let native = NativeSelection name owner frame.argumentCount
           go rest selected (M.delete name remaining) locals (native :: natives)
 
+-- A selection of arity 0 is a global value the native half initialises: bytecode
+-- reads its cell through a `GlobalImport` and never builds a copy of it.
 export
 reserveNativeReferences : EmitState -> List NativeSelection -> Unit
 reserveNativeReferences _ [] = ()
 reserveNativeReferences state (native :: rest) =
-  let index =
-    reference state (NativeFunction native.owner native.name native.arity)
-  state.globals := M.set native.name (index, native.arity) !state.globals
+  if native.arity == 0 then
+    let index = reference state (GlobalImport native.owner native.name)
+    state.globalValues := M.set native.name index !state.globalValues
+  else
+    let index =
+      reference state (NativeFunction native.owner native.name native.arity)
+    state.globals := M.set native.name (index, native.arity) !state.globals
   reserveNativeReferences state rest
 
 -- The core names a module of [libs] owns that `partitionNativeBindings` accepts:
--- closed functions with arguments.
+-- closed functions with arguments and closed values other than a `main`.
 export
 nativeNamesOwnedBy : List String -> DeclFacts -> List CBind -> List String
 nativeNamesOwnedBy libs facts binds =
   flatMap
     ((bind@(CBind name clauses _ _)) =>
-      if isLibrary libs (originModule facts name) && acceptedShape clauses then
+      if isLibrary libs (originModule facts name)
+        && acceptedShape facts name clauses then
         [name]
       else
         [])
     binds
 
-acceptedShape : List CClause -> Bool
-acceptedShape clauses = match layoutFunction clauses
+acceptedShape : DeclFacts -> String -> List CClause -> Bool
+acceptedShape facts name clauses = match layoutFunction clauses
   Ok frame =>
-    frame.argumentCount > 0
-      && isEmpty frame.captures
+    isEmpty frame.captures
+      && not (frame.argumentCount == 0 && isEntryPoint facts name)
       && not (takesDictionary clauses)
   Err _ => False
+
+isEntryPoint : DeclFacts -> String -> Bool
+isEntryPoint facts name = name == "main" || isModuleMain facts name
 
 -- A dictionary the bytecode half allocates is not a native dictionary, so a
 -- function taking one stays in bytecode (C3) until impls cross the boundary.

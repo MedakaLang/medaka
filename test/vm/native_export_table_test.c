@@ -20,10 +20,16 @@ int mdk_program_main(int argc, char **argv) {
   unsigned char *bytes = malloc((size_t)length + 1);
   CHECK(bytes && fread(bytes, 1, (size_t)length, file) == (size_t)length, "read");
   fclose(file);
-  CHECK(mdk_vm_export_count == 4, "function rows of lib, private ones included");
-  for (size_t i = 0; i < mdk_vm_export_count; ++i)
-    CHECK(mdk_vm_export_table[i].entry == NULL && mdk_vm_export_table[i].closure, "closure rows");
+  CHECK(mdk_vm_export_count == 5, "function and global rows of lib, private ones included");
+  const mdk_vm_word *base = NULL;
+  for (size_t i = 0; i < mdk_vm_export_count; ++i) {
+    const mdk_vm_native_export *row = mdk_vm_export_table + i;
+    CHECK(row->entry == NULL && !row->closure != !row->global, "closure or global rows");
+    if (row->global) { CHECK(!base && row->arity == 0, "one global row"); base = row->global; }
+  }
+  CHECK(base && *base == 0, "global cell empty before the native initialiser");
   mdk_vm_export_init();
+  CHECK(*base == 2 * 40 + 1, "native initialiser filled the global cell");
   mdk_vm_fault fault;
   mdk_vm_program *program = mdk_vm_load_with_exports(
     bytes, (size_t)length, mdk_vm_export_table, mdk_vm_export_count, &fault);

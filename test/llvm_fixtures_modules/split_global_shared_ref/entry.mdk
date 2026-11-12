@@ -1,0 +1,17 @@
+-- One mutable global written and read from two modules. `bump` writes it and
+-- `main` reads it; `main` writes it and `peek` reads it. Every read sees the
+-- last write, whichever module made it: a program holding two copies of
+-- `tally` would print 0 on the second line and 5 on the third.
+-- Must print:  5 / 5 / 100 / 101
+import cells.{tally, bump, peek}
+
+say : Int -> <IO> Unit
+say n = putStrLn (intToString n)
+
+main : <IO> Unit
+main =
+  say (bump 5)
+  say tally.value
+  tally := 100
+  say (peek ())
+  say (bump 1)

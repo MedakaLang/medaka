@@ -8,11 +8,14 @@ typedef struct {
   uint32_t arity;
   mdk_vm_native_fn entry;
   mdk_vm_word closure;
+  const mdk_vm_word *global;
 } mdk_vm_native_export;
 
-/* Each row sets exactly one of a trusted, captureless raw entry or an ordinary
-   native closure of the row's arity. Names, entries and closures remain live
-   during loading; executable code must outlive every resulting closure. */
+/* Each row sets exactly one of a trusted, captureless raw entry, an ordinary
+   native closure of the row's arity, or the cell of a global value (arity 0).
+   Names, entries and closures remain live during loading; executable code and
+   global cells must outlive the program. A global cell holds 0 until the
+   native initialiser stores its value. */
 mdk_vm_program *mdk_vm_load_with_exports(const void *, size_t,
                                         const mdk_vm_native_export *, size_t, mdk_vm_fault *);
 

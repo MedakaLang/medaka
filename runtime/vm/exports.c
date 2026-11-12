@@ -17,9 +17,12 @@ const char *mdk_vm_exports_init(mdk_vm_export_index *index,
   for (size_t i = 0; i < count; ++i) {
     uint32_t arity;
     if (!exports[i].module || !*exports[i].module || !exports[i].name ||
-        !*exports[i].name || !exports[i].entry == !exports[i].closure ||
+        !*exports[i].name ||
+        !!exports[i].entry + !!exports[i].closure + !!exports[i].global != 1 ||
         (exports[i].closure && !mdk_vm_native_closure(exports[i].closure, &arity)))
       return "invalid native export";
+    if (exports[i].global && exports[i].arity)
+      return "native export global has an arity";
     if (exports[i].closure && arity != exports[i].arity)
       return "native export closure arity mismatch";
   }

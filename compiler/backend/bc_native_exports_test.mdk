@@ -1,7 +1,7 @@
 import backend.bc_emit_state.{EmitFault(..)}
 import backend.bc_native_exports.{
-  CensusItem(..), censusBlockers, censusItems, nativeNamesOwnedBy,
-  partitionNativeBindings, splitCensus
+  CensusItem(..), NativeSelection(..), censusBlockers, censusItems,
+  nativeNamesOwnedBy, partitionNativeBindings, splitCensus
 }
 import frontend.ast.{
   Addr(..), Lit(..), Pat(..), BinderId(..), noDeclLoc, noBinderId
@@ -120,9 +120,9 @@ program =
     []
     facts
 
-test "nativeNamesOwnedBy keeps library functions with arguments and nothing else" =
+test "nativeNamesOwnedBy keeps library functions and values and nothing else" =
   expectEqual
-    ["id", "reader"]
+    ["id", "answer", "reader"]
     (nativeNamesOwnedBy libs facts [
       idFn, answer, reader, orphan, entry, libLift
     ])
@@ -173,5 +173,23 @@ test "partitionNativeBindings refuses a hand-selected dictionary-taking function
   (Some
     (EmitFault "show" "native selection cannot take a dictionary parameter"))
   (match partitionNativeBindings "lib" showFacts [showFn] ["show"]
+    Err fault => Some fault
+    Ok _ => None)
+
+test "partitionNativeBindings selects a library value as a global of arity 0" = expectEqual
+  (Some (["id"], [("answer", "lib", 0)]))
+  (match partitionNativeBindings "lib" facts [idFn, answer] ["answer"]
+    Ok (locals, natives) => Some (
+      map ((CBind name _ _ _) => name) locals,
+      map
+        ((native : NativeSelection) =>
+          (native.name, native.owner, native.arity))
+        natives,
+    )
+    Err _ => None)
+
+test "partitionNativeBindings refuses a module's main as a global" = expectEqual
+  (Some (EmitFault "main" "native selection cannot be a module's main"))
+  (match partitionNativeBindings "lib" facts [entry] ["main"]
     Err fault => Some fault
     Ok _ => None)

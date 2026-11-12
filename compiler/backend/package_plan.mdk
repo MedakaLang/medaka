@@ -125,18 +125,12 @@ bindingKind name ((CClause parameters _) :: rest) =
   else
     Err ["package: inconsistent physical arity for `\{name}`"]
 
--- The function rows a native half exports for the library modules `libs`.
--- Globals belong to the global-export table, not this one.
+-- The rows a native half exports for the library modules `libs`: its functions
+-- and its global values.
 export
 exportRowsFor : List String -> PackagePlan -> List PackageBinding
 exportRowsFor libs plan =
-  filter
-    ((row : PackageBinding) =>
-      elem row.owner libs
-        && (match row.kind
-          PackageFunction _ => True
-          PackageGlobal => False))
-    plan.bindings
+  filter ((row : PackageBinding) => elem row.owner libs) plan.bindings
 
 export
 validatePackagePlan : EmitPlan -> CProgram -> PackagePlan -> List String
