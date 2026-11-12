@@ -1,5 +1,5 @@
 # META
-source_lines=1707
+source_lines=1697
 stages=DESUGAR,MARK
 # SOURCE
 -- TRMC eligibility analysis (TRMC-DESIGN.md §"Phase 1 scope" + §"Backend portability").
@@ -1447,16 +1447,6 @@ dispMarkDoomed parents m doomed =
       Some p => dispMarkDoomed parents p d2
       None => d2
 
--- ⚠️ EMITTER-FACING ONLY (llvm_emit's per-group emit, where the probe count is the
--- group's own member count).  The DETECTION above no longer calls it — it probes
--- `bindIx` instead, because this linear scan ran once per worklist step over ALL
--- binds (#1029).  Do not reach for it from a per-element loop.
-export
-dispFindBind : List CBind -> String -> Option CBind
-dispFindBind [] _ = None
-dispFindBind ((CBind n cs site bid) :: rest) m =
-  if n == m then Some (CBind n cs site bid) else dispFindBind rest m
-
 -- check every clause's every tail leaf; collect the NEW group fns referenced by case-(2)
 -- cons bottoms and case-(3) tail-calls.  Returns None if any leaf is an unsupported shape.
 dispMemberTailsOk : (String -> String) ->
@@ -2058,9 +2048,6 @@ isTrmcImpl v method key = omHasKey (lenKey method ++ key) v.eligibleImpls
 (DFunDef false "dispAddNew" ((PCons (PVar "n") (PVar "rest")) (PVar "claimed") (PVar "doomed") (PVar "m") (PVar "accRev") (PVar "accSet") (PVar "parents") (PVar "addedRev")) (EIf (EApp (EApp (EVar "omHasKey") (EVar "n")) (EVar "accSet")) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "dispAddNew") (EVar "rest")) (EVar "claimed")) (EVar "doomed")) (EVar "m")) (EVar "accRev")) (EVar "accSet")) (EVar "parents")) (EVar "addedRev")) (EIf (EBinOp "||" (EApp (EApp (EVar "omHasKey") (EVar "n")) (EVar "claimed")) (EApp (EApp (EVar "omHasKey") (EVar "n")) (EVar "doomed"))) (EVar "None") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "dispAddNew") (EVar "rest")) (EVar "claimed")) (EVar "doomed")) (EVar "m")) (EBinOp "::" (EVar "n") (EVar "accRev"))) (EApp (EApp (EApp (EVar "omInsert") (EVar "n")) (ELit LUnit)) (EVar "accSet"))) (EApp (EApp (EApp (EVar "omInsert") (EVar "n")) (EVar "m")) (EVar "parents"))) (EBinOp "::" (EVar "n") (EVar "addedRev"))))))
 (DTypeSig false "dispMarkDoomed" (TyFun (TyApp (TyCon "OrdMap") (TyCon "String")) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyApp (TyCon "OrdMap") (TyCon "Unit"))))))
 (DFunDef false "dispMarkDoomed" ((PVar "parents") (PVar "m") (PVar "doomed")) (EIf (EApp (EApp (EVar "omHasKey") (EVar "m")) (EVar "doomed")) (EVar "doomed") (EBlock (DoLet false false (PVar "d2") (EApp (EApp (EApp (EVar "omInsert") (EVar "m")) (ELit LUnit)) (EVar "doomed"))) (DoExpr (EMatch (EApp (EApp (EVar "omLookup") (EVar "m")) (EVar "parents")) (arm (PCon "Some" (PVar "p")) () (EApp (EApp (EApp (EVar "dispMarkDoomed") (EVar "parents")) (EVar "p")) (EVar "d2"))) (arm (PCon "None") () (EVar "d2")))))))
-(DTypeSig true "dispFindBind" (TyFun (TyApp (TyCon "List") (TyCon "CBind")) (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "CBind")))))
-(DFunDef false "dispFindBind" ((PList) PWild) (EVar "None"))
-(DFunDef false "dispFindBind" ((PCons (PCon "CBind" (PVar "n") (PVar "cs") (PVar "site") (PVar "bid")) (PVar "rest")) (PVar "m")) (EIf (EBinOp "==" (EVar "n") (EVar "m")) (EApp (EVar "Some") (EApp (EApp (EApp (EApp (EVar "CBind") (EVar "n")) (EVar "cs")) (EVar "site")) (EVar "bid"))) (EApp (EApp (EVar "dispFindBind") (EVar "rest")) (EVar "m"))))
 (DTypeSig false "dispMemberTailsOk" (TyFun (TyFun (TyCon "String") (TyCon "String")) (TyFun (TyFun (TyCon "String") (TyCon "Bool")) (TyFun (TyFun (TyCon "String") (TyCon "Int")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "CClause")) (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "String"))))))))))
 (DFunDef false "dispMemberTailsOk" ((PVar "cf") (PVar "isFn") (PVar "fa") (PVar "fnSet") (PVar "root") (PVar "clauses")) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "dispClausesGo") (EVar "cf")) (EVar "isFn")) (EVar "fa")) (EVar "fnSet")) (EVar "root")) (EVar "clauses")) (EListLit)))
 (DTypeSig false "dispClausesGo" (TyFun (TyFun (TyCon "String") (TyCon "String")) (TyFun (TyFun (TyCon "String") (TyCon "Bool")) (TyFun (TyFun (TyCon "String") (TyCon "Int")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "CClause")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "String")))))))))))
@@ -2443,9 +2430,6 @@ isTrmcImpl v method key = omHasKey (lenKey method ++ key) v.eligibleImpls
 (DFunDef false "dispAddNew" ((PCons (PVar "n") (PVar "rest")) (PVar "claimed") (PVar "doomed") (PVar "m") (PVar "accRev") (PVar "accSet") (PVar "parents") (PVar "addedRev")) (EIf (EApp (EApp (EVar "omHasKey") (EVar "n")) (EVar "accSet")) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "dispAddNew") (EVar "rest")) (EVar "claimed")) (EVar "doomed")) (EVar "m")) (EVar "accRev")) (EVar "accSet")) (EVar "parents")) (EVar "addedRev")) (EIf (EBinOp "||" (EApp (EApp (EVar "omHasKey") (EVar "n")) (EVar "claimed")) (EApp (EApp (EVar "omHasKey") (EVar "n")) (EVar "doomed"))) (EVar "None") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "dispAddNew") (EVar "rest")) (EVar "claimed")) (EVar "doomed")) (EVar "m")) (EBinOp "::" (EVar "n") (EVar "accRev"))) (EApp (EApp (EApp (EVar "omInsert") (EVar "n")) (ELit LUnit)) (EVar "accSet"))) (EApp (EApp (EApp (EVar "omInsert") (EVar "n")) (EVar "m")) (EVar "parents"))) (EBinOp "::" (EVar "n") (EVar "addedRev"))))))
 (DTypeSig false "dispMarkDoomed" (TyFun (TyApp (TyCon "OrdMap") (TyCon "String")) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyApp (TyCon "OrdMap") (TyCon "Unit"))))))
 (DFunDef false "dispMarkDoomed" ((PVar "parents") (PVar "m") (PVar "doomed")) (EIf (EApp (EApp (EVar "omHasKey") (EVar "m")) (EVar "doomed")) (EVar "doomed") (EBlock (DoLet false false (PVar "d2") (EApp (EApp (EApp (EVar "omInsert") (EVar "m")) (ELit LUnit)) (EVar "doomed"))) (DoExpr (EMatch (EApp (EApp (EVar "omLookup") (EVar "m")) (EVar "parents")) (arm (PCon "Some" (PVar "p")) () (EApp (EApp (EApp (EVar "dispMarkDoomed") (EVar "parents")) (EVar "p")) (EVar "d2"))) (arm (PCon "None") () (EVar "d2")))))))
-(DTypeSig true "dispFindBind" (TyFun (TyApp (TyCon "List") (TyCon "CBind")) (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "CBind")))))
-(DFunDef false "dispFindBind" ((PList) PWild) (EVar "None"))
-(DFunDef false "dispFindBind" ((PCons (PCon "CBind" (PVar "n") (PVar "cs") (PVar "site") (PVar "bid")) (PVar "rest")) (PVar "m")) (EIf (EBinOp "==" (EVar "n") (EVar "m")) (EApp (EVar "Some") (EApp (EApp (EApp (EApp (EVar "CBind") (EVar "n")) (EVar "cs")) (EVar "site")) (EVar "bid"))) (EApp (EApp (EVar "dispFindBind") (EVar "rest")) (EVar "m"))))
 (DTypeSig false "dispMemberTailsOk" (TyFun (TyFun (TyCon "String") (TyCon "String")) (TyFun (TyFun (TyCon "String") (TyCon "Bool")) (TyFun (TyFun (TyCon "String") (TyCon "Int")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "CClause")) (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "String"))))))))))
 (DFunDef false "dispMemberTailsOk" ((PVar "cf") (PVar "isFn") (PVar "fa") (PVar "fnSet") (PVar "root") (PVar "clauses")) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "dispClausesGo") (EVar "cf")) (EVar "isFn")) (EVar "fa")) (EVar "fnSet")) (EVar "root")) (EVar "clauses")) (EListLit)))
 (DTypeSig false "dispClausesGo" (TyFun (TyFun (TyCon "String") (TyCon "String")) (TyFun (TyFun (TyCon "String") (TyCon "Bool")) (TyFun (TyFun (TyCon "String") (TyCon "Int")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "CClause")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "String")))))))))))
