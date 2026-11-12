@@ -1,0 +1,6 @@
+-- L2: the named `import hub.{clamp}` outranks the wildcard `other.*`, and L3
+-- makes it the prelude `clamp` with its `Ord` context, so the answer is 5
+import other.*
+import hub.{clamp}
+
+main = println (clamp 0 10 5)

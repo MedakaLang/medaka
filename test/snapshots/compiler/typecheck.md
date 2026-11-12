@@ -1,5 +1,5 @@
 # META
-source_lines=3598
+source_lines=3597
 stages=DESUGAR,MARK
 # SOURCE
 -- typecheck: the entry module: the graph drive (`driveGraphK`), the chain and core memos and
@@ -1134,7 +1134,7 @@ importFormSchemes _ path depSchemes = importFormRows path depSchemes
 -- What this pass does rewrite is a module alias's `DUse`: it keeps its own non-method
 -- values and an `import m.{…m's methods…}` is appended beside it, so the origin name is
 -- in scope for the occurrence `resolveAliasMethodSpellings` resolves it to.  A member
--- alias's `DUse` is rewritten to its origin name by that same restore, after inference.
+-- alias's `DUse` loses the member in that same restore, after inference.
 -- Beside the rewritten modules it returns each module's admissions, which the drive's
 -- mint installs (`GraphCtx.graphAdmittedMethodsRef`, read by `admittedIn`).
 renameAliasedMethods : List Decl ->
@@ -1297,22 +1297,21 @@ resolveAliasMethodSpellings gctx (mid, prog) =
         (map (deAliasMethodMembers members) prog),
     )
 
--- `import m.{mth as loc}` → `import m.{mth}`, once every `loc` occurrence carries `mth`:
--- downstream of elaboration a method is bound by its origin name only.  Only a
+-- `import m.{mth as loc}` loses the member once every `loc` occurrence carries `mth`;
+-- spelling it `mth` would bind a bare `mth` the source never imported (L2).  Only a
 -- `DUse` names import members, so every other decl passes through unchanged.
 deAliasMethodMembers : List (String, String) -> Decl -> Decl
 deAliasMethodMembers rows (DAttrib attrs d) =
   DAttrib attrs (deAliasMethodMembers rows d)
 deAliasMethodMembers rows (DUse pub (UseGroup quals ms) loc) =
-  DUse pub (UseGroup quals (map (deAliasMethodMember rows) ms)) loc
+  DUse pub (UseGroup quals (filterList (keepsMember rows) ms)) loc
 deAliasMethodMembers _ (d@(DUse _ _ _ | DTypeSig _ _ _ _ | DExtern _ | DFunDef _ _ _ _ _ _ | DData {  } | DEffect _ _ _ _ _ _ | DProp _ _ _ _ | DTest _ _ _ | DInterface {  } | DImpl {  } | DTypeAlias {  } | DNewtype {  } | DLetGroup _ _)) =
   d
 
-deAliasMethodMember : List (String, String) -> UseMember -> UseMember
-deAliasMethodMember rows (m@(UseMember n allCtors loc (Some local)))
-  | containsPair (local, n) rows = UseMember n allCtors loc None
-  | otherwise = m
-deAliasMethodMember _ m = m
+keepsMember : List (String, String) -> UseMember -> Bool
+keepsMember rows (UseMember n _ _ (Some local)) =
+  not (containsPair (local, n) rows)
+keepsMember _ _ = True
 
 -- every interface/impl method name a decl list declares (interface methods with or
 -- without a default, plus impl method names).
@@ -3773,11 +3772,11 @@ schemeLines ((n, p) :: rest) = "\{n} : \{ppPubScheme p}" :: schemeLines rest
 (DFunDef false "resolveAliasMethodSpellings" ((PVar "gctx") (PTuple (PVar "mid") (PVar "prog"))) (EBlock (DoLet false false (PVar "qualified") (EApp (EApp (EVar "map") (EVar "aliasRowSpelling")) (EApp (EApp (EVar "useKeyCands") (EApp (EVar "moduleAliasKeys") (EVar "gctx"))) (EVar "prog")))) (DoLet false false (PVar "members") (EApp (EApp (EVar "map") (EVar "aliasRowSpelling")) (EApp (EApp (EVar "memberAliasCands") (EVar "gctx")) (EVar "prog")))) (DoExpr (EMatch (ETuple (EVar "qualified") (EVar "members")) (arm (PTuple (PList) (PList)) () (ETuple (EVar "mid") (EVar "prog"))) (arm PWild () (ETuple (EVar "mid") (EApp (EApp (EVar "mapProg") (EApp (EApp (EVar "renameMethodVar") (EVar "qualified")) (EVar "members"))) (EApp (EApp (EVar "map") (EApp (EVar "deAliasMethodMembers") (EVar "members"))) (EVar "prog")))))))))
 (DTypeSig false "deAliasMethodMembers" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyFun (TyCon "Decl") (TyCon "Decl"))))
 (DFunDef false "deAliasMethodMembers" ((PVar "rows") (PCon "DAttrib" (PVar "attrs") (PVar "d"))) (EApp (EApp (EVar "DAttrib") (EVar "attrs")) (EApp (EApp (EVar "deAliasMethodMembers") (EVar "rows")) (EVar "d"))))
-(DFunDef false "deAliasMethodMembers" ((PVar "rows") (PCon "DUse" (PVar "pub") (PCon "UseGroup" (PVar "quals") (PVar "ms")) (PVar "loc"))) (EApp (EApp (EApp (EVar "DUse") (EVar "pub")) (EApp (EApp (EVar "UseGroup") (EVar "quals")) (EApp (EApp (EVar "map") (EApp (EVar "deAliasMethodMember") (EVar "rows"))) (EVar "ms")))) (EVar "loc")))
+(DFunDef false "deAliasMethodMembers" ((PVar "rows") (PCon "DUse" (PVar "pub") (PCon "UseGroup" (PVar "quals") (PVar "ms")) (PVar "loc"))) (EApp (EApp (EApp (EVar "DUse") (EVar "pub")) (EApp (EApp (EVar "UseGroup") (EVar "quals")) (EApp (EApp (EVar "filterList") (EApp (EVar "keepsMember") (EVar "rows"))) (EVar "ms")))) (EVar "loc")))
 (DFunDef false "deAliasMethodMembers" (PWild (PAs "d" (POr (PCon "DUse" PWild PWild PWild) (PCon "DTypeSig" PWild PWild PWild PWild) (PCon "DExtern" PWild) (PCon "DFunDef" PWild PWild PWild PWild PWild PWild) (PRec "DData" () false) (PCon "DEffect" PWild PWild PWild PWild PWild PWild) (PCon "DProp" PWild PWild PWild PWild) (PCon "DTest" PWild PWild PWild) (PRec "DInterface" () false) (PRec "DImpl" () false) (PRec "DTypeAlias" () false) (PRec "DNewtype" () false) (PCon "DLetGroup" PWild PWild)))) (EVar "d"))
-(DTypeSig false "deAliasMethodMember" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyFun (TyCon "UseMember") (TyCon "UseMember"))))
-(DFunDef false "deAliasMethodMember" ((PVar "rows") (PAs "m" (PCon "UseMember" (PVar "n") (PVar "allCtors") (PVar "loc") (PCon "Some" (PVar "local"))))) (EIf (EApp (EApp (EVar "containsPair") (ETuple (EVar "local") (EVar "n"))) (EVar "rows")) (EApp (EApp (EApp (EApp (EVar "UseMember") (EVar "n")) (EVar "allCtors")) (EVar "loc")) (EVar "None")) (EIf (EVar "otherwise") (EVar "m") (EApp (EVar "__fallthrough__") (ELit LUnit)))))
-(DFunDef false "deAliasMethodMember" (PWild (PVar "m")) (EVar "m"))
+(DTypeSig false "keepsMember" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyFun (TyCon "UseMember") (TyCon "Bool"))))
+(DFunDef false "keepsMember" ((PVar "rows") (PCon "UseMember" (PVar "n") PWild PWild (PCon "Some" (PVar "local")))) (EApp (EVar "not") (EApp (EApp (EVar "containsPair") (ETuple (EVar "local") (EVar "n"))) (EVar "rows"))))
+(DFunDef false "keepsMember" (PWild PWild) (EVar "True"))
 (DTypeSig false "declMethodNames" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "declMethodNames" ((PVar "decls")) (EApp (EVar "dedup") (EApp (EApp (EVar "flatMap") (EVar "declMethodNamesOf")) (EVar "decls"))))
 (DTypeSig false "declMethodNamesOf" (TyFun (TyCon "Decl") (TyApp (TyCon "List") (TyCon "String"))))
@@ -4176,11 +4175,11 @@ schemeLines ((n, p) :: rest) = "\{n} : \{ppPubScheme p}" :: schemeLines rest
 (DFunDef false "resolveAliasMethodSpellings" ((PVar "gctx") (PTuple (PVar "mid") (PVar "prog"))) (EBlock (DoLet false false (PVar "qualified") (EApp (EApp (EMethodRef "map") (EVar "aliasRowSpelling")) (EApp (EApp (EVar "useKeyCands") (EApp (EVar "moduleAliasKeys") (EVar "gctx"))) (EVar "prog")))) (DoLet false false (PVar "members") (EApp (EApp (EMethodRef "map") (EVar "aliasRowSpelling")) (EApp (EApp (EVar "memberAliasCands") (EVar "gctx")) (EVar "prog")))) (DoExpr (EMatch (ETuple (EVar "qualified") (EVar "members")) (arm (PTuple (PList) (PList)) () (ETuple (EVar "mid") (EVar "prog"))) (arm PWild () (ETuple (EVar "mid") (EApp (EApp (EVar "mapProg") (EApp (EApp (EVar "renameMethodVar") (EVar "qualified")) (EVar "members"))) (EApp (EApp (EMethodRef "map") (EApp (EVar "deAliasMethodMembers") (EVar "members"))) (EVar "prog")))))))))
 (DTypeSig false "deAliasMethodMembers" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyFun (TyCon "Decl") (TyCon "Decl"))))
 (DFunDef false "deAliasMethodMembers" ((PVar "rows") (PCon "DAttrib" (PVar "attrs") (PVar "d"))) (EApp (EApp (EVar "DAttrib") (EVar "attrs")) (EApp (EApp (EVar "deAliasMethodMembers") (EVar "rows")) (EVar "d"))))
-(DFunDef false "deAliasMethodMembers" ((PVar "rows") (PCon "DUse" (PVar "pub") (PCon "UseGroup" (PVar "quals") (PVar "ms")) (PVar "loc"))) (EApp (EApp (EApp (EVar "DUse") (EVar "pub")) (EApp (EApp (EVar "UseGroup") (EVar "quals")) (EApp (EApp (EMethodRef "map") (EApp (EVar "deAliasMethodMember") (EVar "rows"))) (EVar "ms")))) (EVar "loc")))
+(DFunDef false "deAliasMethodMembers" ((PVar "rows") (PCon "DUse" (PVar "pub") (PCon "UseGroup" (PVar "quals") (PVar "ms")) (PVar "loc"))) (EApp (EApp (EApp (EVar "DUse") (EVar "pub")) (EApp (EApp (EVar "UseGroup") (EVar "quals")) (EApp (EApp (EVar "filterList") (EApp (EVar "keepsMember") (EVar "rows"))) (EVar "ms")))) (EVar "loc")))
 (DFunDef false "deAliasMethodMembers" (PWild (PAs "d" (POr (PCon "DUse" PWild PWild PWild) (PCon "DTypeSig" PWild PWild PWild PWild) (PCon "DExtern" PWild) (PCon "DFunDef" PWild PWild PWild PWild PWild PWild) (PRec "DData" () false) (PCon "DEffect" PWild PWild PWild PWild PWild PWild) (PCon "DProp" PWild PWild PWild PWild) (PCon "DTest" PWild PWild PWild) (PRec "DInterface" () false) (PRec "DImpl" () false) (PRec "DTypeAlias" () false) (PRec "DNewtype" () false) (PCon "DLetGroup" PWild PWild)))) (EVar "d"))
-(DTypeSig false "deAliasMethodMember" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyFun (TyCon "UseMember") (TyCon "UseMember"))))
-(DFunDef false "deAliasMethodMember" ((PVar "rows") (PAs "m" (PCon "UseMember" (PVar "n") (PVar "allCtors") (PVar "loc") (PCon "Some" (PVar "local"))))) (EIf (EApp (EApp (EVar "containsPair") (ETuple (EVar "local") (EVar "n"))) (EVar "rows")) (EApp (EApp (EApp (EApp (EVar "UseMember") (EVar "n")) (EVar "allCtors")) (EVar "loc")) (EVar "None")) (EIf (EVar "otherwise") (EVar "m") (EApp (EVar "__fallthrough__") (ELit LUnit)))))
-(DFunDef false "deAliasMethodMember" (PWild (PVar "m")) (EVar "m"))
+(DTypeSig false "keepsMember" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyFun (TyCon "UseMember") (TyCon "Bool"))))
+(DFunDef false "keepsMember" ((PVar "rows") (PCon "UseMember" (PVar "n") PWild PWild (PCon "Some" (PVar "local")))) (EApp (EVar "not") (EApp (EApp (EVar "containsPair") (ETuple (EVar "local") (EVar "n"))) (EVar "rows"))))
+(DFunDef false "keepsMember" (PWild PWild) (EVar "True"))
 (DTypeSig false "declMethodNames" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "declMethodNames" ((PVar "decls")) (EApp (EVar "dedup") (EApp (EApp (EDictApp "flatMap") (EVar "declMethodNamesOf")) (EVar "decls"))))
 (DTypeSig false "declMethodNamesOf" (TyFun (TyCon "Decl") (TyApp (TyCon "List") (TyCon "String"))))

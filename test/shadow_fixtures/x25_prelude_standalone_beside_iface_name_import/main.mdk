@@ -1,0 +1,5 @@
+-- L2 rung 5: `import pickc.{Pick}` binds the interface name, not its method
+-- `fst`, so the bare `fst` is the prelude standalone and `fst (1, 2)` is 1
+import pickc.{Pick}
+
+main = println (fst (1, 2))

@@ -1,0 +1,7 @@
+-- x26's interface module: as x25's, without the tuple impl, so a `fst` that
+-- resolved to the method would have no impl at the entry's call. See main.mdk.
+export interface Pick a where
+  fst : a -> Int
+
+export impl Pick Int where
+  fst n = n + 1000

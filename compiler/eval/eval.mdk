@@ -4393,6 +4393,26 @@ globalFramesWith [] globalFrame = [globalFrame]
 globalFramesWith privateCells globalFrame =
   [indexedFrame privateCells, globalFrame]
 
+-- The frames under a user module's imports.  A bare name the module neither
+-- declares nor imports is the prelude's binding (docs/spec/SHADOW-SEMANTICS.md
+-- L2, rung 5), so the prelude's own value for a name a user method took from the
+-- shared global frame sits ahead of that frame; a method occurrence still reaches
+-- the dispatcher past it (`lookupMethod`).  A name the module's own interface
+-- declares is that method, so its prelude value is left out.
+export
+moduleGlobalFrames : List (String, Ref (Value e)) ->
+  EnvFrame (Value e) ->
+  List Decl ->
+  List (EnvFrame (Value e))
+moduleGlobalFrames privateCells globalFrame decls =
+  let own =
+    omFromNames
+      (flatMap snd (directUnder FullView nsIfaceMethods decls))
+      omEmpty
+  globalFramesWith
+    (filterList (c => not (omHasKey (fst c) own)) privateCells)
+    globalFrame
+
 -- The prelude's surface as an IMPORT resolves it — what `import core as C` and
 -- `import core.{n as p}` bind, which is NOT the shared global frame.  A prelude
 -- standalone the user shadowed with an interface method has been moved out of
@@ -4401,8 +4421,8 @@ globalFramesWith privateCells globalFrame =
 -- DISPATCHER under core's name — the alias then answers with the local impl at
 -- exit 0.  The private cells go FIRST: for a shadowed name they are the only cell
 -- that denotes core's own binding, and for every other name they are absent.
--- The frame keeps the opposite precedence on purpose: a BARE occurrence of a
--- shadowed name denotes the method (S1-PRELUDE (a)), an ALIASED one denotes core.
+-- The shared global frame holds the dispatcher under that name; which of the
+-- two a module's bare occurrence reads is `moduleGlobalFrames`'s answer.
 export
 coreImportExports : List (String, Ref (Value e)) ->
   List (String, Ref (Value e)) ->
@@ -4449,15 +4469,16 @@ evalModulesWith facts extraExterns preludeDecls modules =
 -- pass 1: allocate each module's local cells + build its env (imports resolved
 -- against already-processed modules, since loader order is dependency-first)
 --
--- `globalCells` (the shared global FRAME) and `coreExports` (the prelude's IMPORT
+-- `globalFrame` (the shared global FRAME) and `coreExports` (the prelude's IMPORT
 -- surface) are separate parameters because they disagree on exactly the names
--- `preludeShadowNames` moved into the private prelude frame: in the frame, such a
--- name must denote the user's method dispatcher (S1-PRELUDE (a)), while `import
--- core as C` / `import core.{n as p}` must reach the prelude's own standalone.
--- One list cannot answer both — a single frame is first-match, so whichever cell
--- it holds is the only one either consumer can see.
+-- `preludeShadowNames` moved into [privateCells]: in the global frame such a name
+-- is the user's method dispatcher, while `import core as C` / `import core.{n as
+-- p}` must reach the prelude's own standalone.  A single frame is first-match, so
+-- one list cannot answer both.  A module's bare occurrence reads the frames
+-- `moduleGlobalFrames` puts under its imports.
 buildModInfos : ProgramFacts ->
   EnvFrame (Value e) ->
+  List (String, Ref (Value e)) ->
   EnvFrame (Value e) ->
   ModExports (Value e) ->
   List SiblingPair ->
@@ -4465,7 +4486,7 @@ buildModInfos : ProgramFacts ->
   List (String, ModExports (Value e)) ->
   List (String, List Decl) ->
   List (ModInfo (Value e))
-buildModInfos facts globalFrame runtimeFrame coreExports sibling fulls exportsMap mods =
+buildModInfos facts globalFrame privateCells runtimeFrame coreExports sibling fulls exportsMap mods =
   let go fullsSoFar exportsSoFar pending = match pending
     [] => []
     (mid, decls) :: rest =>
@@ -4488,19 +4509,19 @@ buildModInfos facts globalFrame runtimeFrame coreExports sibling fulls exportsMa
           (moduleCoreExports coreExports localCells decls)
           importsByModule
           decls
-      -- #1542: tag this module's env with its own file, LAST in the frame list so
-      -- an ordinary name lookup (which resolves in localCells/imports/globalCells
-      -- almost always) never reaches it — only the once-per-call lookup in
-      -- applyClosure/applyClosureF (below) ever searches this far.
+      -- Tag this module's env with its own file, so a runtime error raised in it is
+      -- located in this file rather than the entry's.  The tag is LAST in the frame
+      -- list so an ordinary name lookup (which resolves in localCells/imports/
+      -- globalCells almost always) never reaches it — only the once-per-call lookup
+      -- in applyClosure/applyClosureF (below) ever searches this far.
       let fileTagFrame =
         ScanFrame [(evalFileTagName, Ref (VString (moduleFileOf mid)))]
-      let menv = EvalEnv facts [
-        indexedFrame localCells,
-        indexedFrame imports,
-        globalFrame,
-        fileTagFrame,
-        runtimeFrame,
-      ]
+      let menv =
+        EvalEnv
+          facts
+          ([indexedFrame localCells, indexedFrame imports]
+            ++ moduleGlobalFrames privateCells globalFrame decls
+            ++ [fileTagFrame, runtimeFrame])
       let exportsUnder =
         v =>
           moduleExports
@@ -4759,6 +4780,7 @@ buildRootModuleStateWith facts extraExterns preludeDecls0 modules0 =
     buildModInfos
       facts
       globalFrame
+      privateCells
       runtimeFrame
       (coreImportExports privateCells globalCells preludeDecls)
       facts.pfSibling

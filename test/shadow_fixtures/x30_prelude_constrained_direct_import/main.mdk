@@ -1,0 +1,4 @@
+-- L3: a direct `import core.{clamp}` names the prelude declaration, 5
+import core.{clamp}
+
+main = println (clamp 0 10 5)

@@ -1,0 +1,8 @@
+-- L2 rung 5: the interface `Pick` is in the graph through `hub` but this module
+-- imports nothing that binds `fst`, so `fst (1, 2)` is the prelude standalone,
+-- 1; `pickIt 1` reaches `pickc`'s own method through `viaMethod`, 1001
+import hub.{pickIt}
+
+main =
+  println (fst (1, 2))
+  println (pickIt 1)

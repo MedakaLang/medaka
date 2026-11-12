@@ -39,7 +39,6 @@ declaresCtorNamed : List Decl -> String -> Bool
 depExportsCtorIdent : GraphCtx -> String -> String -> Ident -> Bool
 depExportsMethodIdent : GraphCtx -> String -> String -> Ident -> Bool
 dispatchIdxScoped : ModuleCtx -> String -> List ((IfaceRef, String), Int) -> Option Int
-explicitCoreLocals : List Decl -> List String
 exportsCtorIdentFor : String -> Ident -> List (String, String, Ident) -> Bool
 exportsIdentFor : String -> Ident -> List (String, Ident) -> Bool
 graphAliasEntry : String -> List ((String, String), a) -> (String, (String, String)) -> List (String, a)

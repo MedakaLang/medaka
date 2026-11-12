@@ -1,0 +1,2 @@
+-- x34's first hop: re-exports the prelude's constrained `clamp`.
+export import core.{clamp}

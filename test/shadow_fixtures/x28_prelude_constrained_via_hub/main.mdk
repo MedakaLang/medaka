@@ -1,0 +1,5 @@
+-- L3: `clamp` reached through a re-export hub is the prelude declaration, so
+-- it keeps its `Ord` context and `clamp 0 10 5` is 5
+import hub.{clamp}
+
+main = println (clamp 0 10 5)

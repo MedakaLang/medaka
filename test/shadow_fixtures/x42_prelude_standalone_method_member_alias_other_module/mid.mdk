@@ -1,0 +1,6 @@
+-- x42's middle module: the member alias lives here, not in the entry.
+import pickc.{fst as pf}
+
+export
+viaAlias : Int
+viaAlias = pf (1, 2)
