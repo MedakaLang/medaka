@@ -48,6 +48,8 @@ void mdk_vm_exports_destroy(mdk_vm_export_index *index) {
   *index = (mdk_vm_export_index){0};
 }
 
+/* A linear scan: the index is sorted by (module, name), not by key. The caller
+   asks once per kind-5 reference at load, so the cost is references times rows. */
 const mdk_vm_native_export *mdk_vm_exports_find_instance(const mdk_vm_export_index *index,
   const unsigned char *key, size_t key_size) {
   for (size_t i = 0; i < index->count; ++i) {

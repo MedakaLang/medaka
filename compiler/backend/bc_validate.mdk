@@ -452,19 +452,18 @@ checkNode tables entry owner nodes checkedSwitches node = do
   match node.row.name
     "MAKE_DICT" => do
       reference <- referenceAt tables owner node.at node.operands[0]
+      let witnessCount =
+        supers prerequisites =>
+          require
+            owner
+            node.at
+            (node.operands[1] == supers + prerequisites)
+            "dictionary witness count disagrees with template"
       match reference
         DictionaryTemplate _ _ _ supers prerequisites =>
-          require
-            owner
-            node.at
-            (node.operands[1] == supers + prerequisites)
-            "dictionary witness count disagrees with template"
+          witnessCount supers prerequisites
         DictionaryReference _ _ supers prerequisites _ =>
-          require
-            owner
-            node.at
-            (node.operands[1] == supers + prerequisites)
-            "dictionary witness count disagrees with template"
+          witnessCount supers prerequisites
         _ => Err (ValidationFault owner node.at "invalid dictionary template")
     "CLOSURE" => do
       reference <- referenceAt tables owner node.at node.operands[0]

@@ -46,6 +46,7 @@ import ir.core_ir.{
 import map as M
 import list.{filterMap, reverse, zip}
 import support.util.{fallthroughName}
+import support.ordmap.{omFromNames, omEmpty}
 
 child : FunctionEmit -> FramedNode -> ChildRole -> Result EmitFault FramedNode
 child output node wanted = go node.children
@@ -755,7 +756,11 @@ emitObjectWith whole nativeNames importedKeys requirement moduleName (cp@(CProgr
             binds
             nativeNames
           reserveTop whole state moduleName facts localBinds
-          implFrames <- reserveImplFrames state importedKeys impls plan
+          implFrames <- reserveImplFrames
+            state
+            (omFromNames importedKeys omEmpty)
+            impls
+            plan
           let _ =
             map
               (unit => reference state (BytecodeFunction unit.index))
@@ -775,7 +780,12 @@ emitObjectWith whole nativeNames importedKeys requirement moduleName (cp@(CProgr
             plan.constructorFacts
             identity.types
           reserveRuntimeExterns state plan.externRequirements
-          reserveDictionaryTables state importedKeys facts plan implFrames
+          reserveDictionaryTables
+            state
+            (omFromNames importedKeys omEmpty)
+            facts
+            plan
+            implFrames
           let units = orderedUnits state
           let candidates =
             listLoopCandidates

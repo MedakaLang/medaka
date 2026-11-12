@@ -103,7 +103,7 @@ addImpl key mid origins = match omLookup key origins.impls
     if old == mid then
       origins
     else
-      panic "symbol origin: conflicting impl owner"
+      panic "symbol origin: conflicting impl owner for \{key}"
   None => { origins | impls = omInsert key mid origins.impls }
 
 renamed : OrdMap String -> String -> String

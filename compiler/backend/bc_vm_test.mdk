@@ -6,8 +6,8 @@ import backend.llvm_emit.{
 }
 import backend.llvm_vm_bridge.{planVmBridges}
 import ir.core_ir.{CProgram}
-import backend.package_plan.{planPackage, importedInstanceKeys}
-import support.symbol_encoding.{encodeComponent}
+import backend.package_plan.{PackagePlan, planPackage, importedInstanceKeys}
+import backend.bc_emit_impls.{instanceFrames, libraryImplFrames}
 import backend.llvm_symbol_names as LN
 import backend.bc_object.{
   BytecodeObject, FunctionCode, Reference(..), encodeObject
@@ -33,7 +33,7 @@ import test.{
 }
 import test_process.{medakaRoot, boundedVerb, buildWithGc, withScratchDir}
 import bytes as B
-import string.{words, toInt, join, contains, replace, startsWith}
+import string.{words, toInt, join, contains, replace}
 import list.{drop}
 
 runtimeTypeDecl : Decl -> Bool
@@ -1832,6 +1832,28 @@ import lib.{addBase, scale, applyTwice}
 main = addBase 2 + scale 6 7 + applyTwice (x => x + 1) 40
 """
 
+-- Emits `cp`'s native half, the module `lib` as the library, to `dir`/native.ll
+-- and builds the C probe `driver` against it at `opt`.
+buildNativeHalf : String ->
+  String ->
+  String ->
+  CProgram ->
+  <Exec, IO, FileRead, FileWrite> Result String Unit
+buildNativeHalf opt dir driver cp = do
+  let input = makeEmitInput RawUnchecked PreludeFreeRuntime [] 0 [] [] ""
+  text <- emitProgramForVmExports
+    ["lib"]
+    input
+    (buildEmitPlan LlvmBackend PreludeFreeRuntime cp)
+    cp
+  _ <- writeFile
+    (dir ++ "/native.ll")
+    (replace "@mdk_program_main(" "@unused_program_main(" text)
+  buildProbeSources dir opt "\{medakaRoot ()}/test/vm/\{driver}" [
+    "-Wno-override-module",
+    dir ++ "/native.ll",
+  ]
+
 exportTableAt : String -> String -> <Exec, IO, FileRead, FileWrite> Expectation
 exportTableAt opt dir =
   let names = map (mangledName "lib") ["addBase", "scale", "applyTwice", "base"]
@@ -1840,12 +1862,6 @@ exportTableAt opt dir =
       ("lib", exportTableLibrary),
       ("sample", exportTableUser),
     ]
-    let input = makeEmitInput RawUnchecked PreludeFreeRuntime [] 0 [] [] ""
-    text <- emitProgramForVmExports
-      ["lib"]
-      input
-      (buildEmitPlan LlvmBackend PreludeFreeRuntime cp)
-      cp
     object <- mapErr
       display
       (emitProgramObjectWithNatives
@@ -1856,14 +1872,7 @@ exportTableAt opt dir =
         cp
         (buildEmitPlan VmBackend PreludeFreeRuntime cp))
     entry <- writeProbeObject dir object
-    _ <- writeFile
-      (dir ++ "/native.ll")
-      (replace "@mdk_program_main(" "@unused_program_main(" text)
-    _ <- buildProbeSources dir opt (medakaRoot ()
-      ++ "/test/vm/native_export_table_test.c") [
-      "-Wno-override-module",
-      dir ++ "/native.ll",
-    ]
+    _ <- buildNativeHalf opt dir "native_export_table_test.c" cp
     Ok entry
   match prepared
     Err message => fail message
@@ -1949,20 +1958,9 @@ main = pt (Wrap 3) + ptTwice (Wrap 4) + usePt 5 + pt (Box 7) + ptTwice (Box 1) +
 importExpected : Int
 importExpected = 3353
 
--- The impl and slot frames the object holds for the instance `key`.
-framesOf : String -> BytecodeObject -> List String
-framesOf key object =
-  let part = "m\{encodeComponent key}__"
-  filter
-    (name =>
-      startsWith ("<impl:" ++ part) name || startsWith ("<slot:" ++ part) name)
-    (map (code => (code : FunctionCode).name) object.functions)
-
--- The object of the import program with `keys` imported, or the reason it did
--- not emit.
-importObject : (List String -> List String) ->
-  <IO, FileRead> Result String (CProgram, List String, BytecodeObject)
-importObject chooseKeys = do
+-- The import program and its package plan.
+importPlan : Unit -> <IO, FileRead> Result String (CProgram, PackagePlan)
+importPlan () = do
   cp <- compileCheckedModules [
     ("lib", importLibrary),
     ("sample", importUser),
@@ -1970,6 +1968,14 @@ importObject chooseKeys = do
   package <- mapErr
     (join "; ")
     (planPackage (buildEmitPlan LlvmBackend PreludeFreeRuntime cp) cp)
+  Ok (cp, package)
+
+-- The object of the import program with `keys` imported, or the reason it did
+-- not emit.
+importObject : (List String -> List String) ->
+  <IO, FileRead> Result String (CProgram, List String, BytecodeObject)
+importObject chooseKeys = do
+  (cp, package) <- importPlan ()
   keys <- importedInstanceKeys ["lib"] package cp
   object <- mapErr
     display
@@ -1984,10 +1990,10 @@ importObject chooseKeys = do
 
 test "library instances are imported by reference and leave no impl or slot frame in the object" =
   match (importObject (keys => keys), importObject (_ => []))
-    (Ok (_, keys, imported), Ok (_, _, copied)) => expectAll [
+    (Ok (cp, keys, imported), Ok (_, _, copied)) => expectAll [
       expectEqual 3 (length keys),
-      expectEqual 0 (sum (map (key => length (framesOf key imported)) keys)),
-      expectTrue (all (key => not (isEmpty (framesOf key copied))) keys),
+      expectEqual 0 (libraryImplFrames ["lib"] cp imported),
+      expectTrue (all (key => not (isEmpty (instanceFrames key copied))) keys),
       expectEqual
         3
         (count
@@ -2002,13 +2008,7 @@ test "library instances are imported by reference and leave no impl or slot fram
 -- The imported keys when the package plan has lost its first instance row.
 rowlessKeys : Unit -> <IO, FileRead> Result String (List String)
 rowlessKeys () = do
-  cp <- compileCheckedModules [
-    ("lib", importLibrary),
-    ("sample", importUser),
-  ]
-  package <- mapErr
-    (join "; ")
-    (planPackage (buildEmitPlan LlvmBackend PreludeFreeRuntime cp) cp)
+  (cp, package) <- importPlan ()
   importedInstanceKeys
     ["lib"]
     { package | instances = drop 1 package.instances }
@@ -2027,6 +2027,29 @@ mapFirstReference change object = { object | references = go object.references }
     go ((ref@(DictionaryReference _ _ _ _ _)) :: rest) = change ref :: rest
     go (ref :: rest) = ref :: go rest
 
+-- The object with its first dictionary reference's key and slot count rewritten.
+reshapeFirstReference : (String -> String) ->
+  (Int -> Int) ->
+  BytecodeObject ->
+  BytecodeObject
+reshapeFirstReference changeKey changeSlots = mapFirstReference
+  (ref => match ref
+    DictionaryReference iface key supers requirements slots =>
+      DictionaryReference
+        iface
+        (changeKey key)
+        supers
+        requirements
+        (changeSlots slots)
+    other => other)
+
+writeObjectBytes : String ->
+  BytecodeObject ->
+  <IO, FileWrite> Result String Unit
+writeObjectBytes path object = do
+  bytes <- mapErr display (encodeObject object)
+  writeFileBytes path (B.toArray bytes)
+
 firstReferenceKey : BytecodeObject -> String
 firstReferenceKey object = go object.references
   where
@@ -2042,39 +2065,12 @@ instanceImportAt opt dir =
     (cp, _, object) <- importObject (keys => keys)
     let known = firstReferenceKey object
     let unknown = known ++ "!"
-    let broken =
-      mapFirstReference
-        (ref => match ref
-          DictionaryReference iface key supers requirements slots =>
-            DictionaryReference iface key supers requirements (slots + 1)
-          other => other)
-        object
-    let stray =
-      mapFirstReference
-        (ref => match ref
-          DictionaryReference iface key supers requirements slots =>
-            DictionaryReference iface (key ++ "!") supers requirements slots
-          other => other)
-        object
-    let input = makeEmitInput RawUnchecked PreludeFreeRuntime [] 0 [] [] ""
-    text <- emitProgramForVmExports
-      ["lib"]
-      input
-      (buildEmitPlan LlvmBackend PreludeFreeRuntime cp)
-      cp
+    let broken = reshapeFirstReference identity (+ 1) object
+    let stray = reshapeFirstReference (++ "!") identity object
     entry <- writeProbeObject dir object
-    strayBytes <- mapErr display (encodeObject stray)
-    brokenBytes <- mapErr display (encodeObject broken)
-    _ <- writeFileBytes (dir ++ "/unknown.bco") (B.toArray strayBytes)
-    _ <- writeFileBytes (dir ++ "/mismatch.bco") (B.toArray brokenBytes)
-    _ <- writeFile
-      (dir ++ "/native.ll")
-      (replace "@mdk_program_main(" "@unused_program_main(" text)
-    _ <- buildProbeSources dir opt (medakaRoot ()
-      ++ "/test/vm/instance_import_test.c") [
-      "-Wno-override-module",
-      dir ++ "/native.ll",
-    ]
+    _ <- writeObjectBytes (dir ++ "/unknown.bco") stray
+    _ <- writeObjectBytes (dir ++ "/mismatch.bco") broken
+    _ <- buildNativeHalf opt dir "instance_import_test.c" cp
     Ok (entry, unknown, known)
   match prepared
     Err message => fail message

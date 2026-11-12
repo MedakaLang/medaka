@@ -2,6 +2,7 @@ import tools.vm_run.{
   compilePreparedVm, runScalarObject, lowerPreparedVm, entryIndex
 }
 import backend.bc_emit.{emitProgramObjectWithNatives}
+import backend.bc_emit_impls.{libraryImplFrames}
 import backend.bc_native_exports.{nativeNamesOwnedBy, splitCensus}
 import backend.emit_plan.{buildEmitPlan}
 import backend.package_plan.{
@@ -18,7 +19,7 @@ import ir.core_pass.{defaultPassConfig}
 import types.tc_types.{ElabResult}
 import frontend.ast.{externDecls}
 import support.path.{dirOf}
-import test_process.{medakaRoot, scratchDir, boundedVerbSeconds, buildWithGc}
+import test_process.{medakaRoot, scratchDir, boundedVerb, buildWithGc}
 import backend.bc_object.{BytecodeObject, encodeObject}
 import bytes as B
 import frontend.ast.{Decl, TyConOrigin(..)}
@@ -201,15 +202,17 @@ printVmResult (Err reason) =
   exit 1
 
 -- What a split run produced: the program's stdout and stderr, its exit code,
--- the rows the export table holds, and the library items (functions and values,
--- classes C1 and C2) the census says could cross. A split that links no row ran
--- as bytecode alone.
+-- the rows the export table holds, the library items (functions and values,
+-- classes C1 and C2) the census says could cross, and the impl and slot frames
+-- of library-owned instances the bytecode holds (zero when the native half's
+-- dictionaries are imported). A split that links no row ran as bytecode alone.
 public export data SplitRun = SplitRun {
   output : String,
   errorOutput : String,
   exitCode : Int,
   linkedRows : Int,
   crossable : Int,
+  libraryFrames : Int,
 }
 
 -- `PreludeFree` splits a program that imports nothing from the prelude: the
@@ -331,7 +334,8 @@ runVmSplit mode libs entryPath arguments = do
       errorOutput
       code
       rows
-      (sum (map snd (filter (c => elem (fst c) ["C1", "C2"]) census))))
+      (sum (map snd (filter (c => elem (fst c) ["C1", "C2"]) census)))
+      (libraryImplFrames nativeLibs program object))
 
 -- The clang level of the split build: the gate's default is the cheap `-O0`;
 -- timing a split run against `medaka build` sets MEDAKA_SPLIT_OPT=-O2.
@@ -349,17 +353,17 @@ splitKeep () = match getEnv "MEDAKA_SPLIT_KEEP"
   Some flag => flag /= ""
   None => False
 
-releaseScratch : Bool ->
-  String ->
-  Int ->
-  Int ->
-  <Exec, IO> Result String (Int, String, String)
+-- Removes the scratch directory, or under `keep` leaves it for the rerun
+-- command it prints: the directory holds the linked split binary that a timing
+-- run needs and the caller of a kept run is the one who removes it.
+releaseScratch : Bool -> String -> Int -> Int -> <Exec, IO> Result String Unit
 releaseScratch keep dir entry kind =
   if keep then
     ePutStrLn "split command: \{dir}/split \{dir}/sample.bco \{entry} \{kind}"
-    Ok (0, "", "")
-  else
-    boundedVerbSeconds 60 "rm" ["-rf", dir]
+    Ok ()
+  else do
+    _ <- boundedVerb "rm" ["-rf", dir]
+    Ok ()
 
 -- Builds the split binary and runs it: the program's exit code, stdout and
 -- stderr. A non-zero exit code is a result, not an error.
@@ -415,7 +419,6 @@ buildAndRunSplit root dir optLevel nativeText bytes entry kind arguments = do
   _ <- match built
     (0, _, _) => Ok ()
     (code, out, err) => Err "split build failed (\{code}): \{out}\{err}"
-  boundedVerbSeconds
-    60
+  boundedVerb
     (dir ++ "/split")
     ([dir ++ "/sample.bco", display entry, display kind] ++ arguments)

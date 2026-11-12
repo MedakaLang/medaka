@@ -10,7 +10,7 @@ import ir.core_ir.{
 }
 import ir.core_walk.{foldExpr}
 import types.symbol_origins.{SymbolOrigin(..)}
-import support.ordmap.{omLookup}
+import support.ordmap.{omLookup, omHasKey, omFromNames, omKeys, omEmpty}
 import list.{lookup, nub}
 import map as M
 
@@ -170,13 +170,15 @@ bindingKind name ((CClause parameters _) :: rest) =
 export
 exportRowsFor : List String -> PackagePlan -> List PackageBinding
 exportRowsFor libs plan =
-  filter ((row : PackageBinding) => elem row.owner libs) plan.bindings
+  let owners = omFromNames libs omEmpty
+  filter ((row : PackageBinding) => omHasKey row.owner owners) plan.bindings
 
 -- The instance rows a native half exports for the library modules `libs`.
 export
 instanceRowsFor : List String -> PackagePlan -> List PackageInstance
 instanceRowsFor libs plan =
-  filter ((row : PackageInstance) => elem row.owner libs) plan.instances
+  let owners = omFromNames libs omEmpty
+  filter ((row : PackageInstance) => omHasKey row.owner owners) plan.instances
 
 -- The instance keys a bytecode half imports from the native half `libs`: the
 -- instances a library module owns, each with a row. A library-owned impl with
@@ -189,12 +191,14 @@ importedInstanceKeys : List String ->
 importedInstanceKeys libs plan (CProgram _ _ _ impls _ facts) =
   let imported =
     map (row => (row : PackageInstance).key) (instanceRowsFor libs plan)
+  let owners = omFromNames libs omEmpty
+  let importedSet = omFromNames imported omEmpty
   let missing =
     filter
       (key => match implOwner facts key
-        Some owner => elem owner libs && not (elem key imported)
+        Some owner => omHasKey owner owners && not (omHasKey key importedSet)
         None => False)
-      (nub (map entryKey impls))
+      (omKeys (omFromNames (map entryKey impls) omEmpty))
   match missing
     [] => Ok imported
     key :: _ => Err "library instance \{key} has no native instance row"

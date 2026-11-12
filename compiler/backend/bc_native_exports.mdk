@@ -231,8 +231,9 @@ constructorModule facts ty ctor = do
 -- An impl is outside L when the module that declares it is, and an impl Core
 -- records no owner for counts as outside.
 implOutside : List String -> DeclFacts -> CImplEntry -> Bool
-implOutside libs facts entry =
-  not (isLibrary libs (optionOr "" (implOwner facts (entryKey entry))))
+implOutside libs facts entry = match implOwner facts (entryKey entry)
+  Some mid => not (isLibrary libs mid)
+  None => True
 
 classifyImpl : List String -> DeclFacts -> CImplEntry -> List CensusItem
 classifyImpl libs facts entry =
