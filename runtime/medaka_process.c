@@ -25,7 +25,7 @@
 #endif
 
 typedef struct { int operation, error; const char *message; } MdkProcessError;
-typedef struct { char *program, *cwd; char **argv, **env; int mode[3]; } MdkSpawnSpec;
+typedef struct { char *program, *cwd; char **argv, **env; int mode[3], group; } MdkSpawnSpec;
 typedef enum { MDK_LAUNCH_PENDING, MDK_LAUNCH_OWNED, MDK_LAUNCH_FAILED,
   MDK_LAUNCH_ABORTED, MDK_LAUNCH_LOST_WAIT, MDK_LAUNCH_ERROR } MdkLaunchStep;
 typedef enum { SUBMITTED, LAUNCHING, FAILING, ABORTING, RUNNING, REAPED, LOST, DISPOSED } State;
@@ -41,6 +41,8 @@ struct MdkProcess {
   unsigned submission_slot;
   uint64_t submission_generation;
   int stop_requested;
+  /* Nonzero only for an owned group: the leader's pid, pinned by its unreaped zombie. */
+  pid_t pgid;
 #ifdef MDK_PROCESS_TESTING
   pid_t test_pid;
 #endif
@@ -50,7 +52,7 @@ static MdkProcess *process_roots;
 #ifdef MDK_PROCESS_TESTING
 static int test_gate = -1, test_ready = -1;
 static int test_signal_error, test_wait_error, test_poll_error;
-static int test_signals, test_waits, test_polls;
+static int test_signals, test_waits, test_polls, test_group_signals;
 static int test_read_error, test_write_error;
 #endif
 
@@ -178,6 +180,7 @@ typedef struct {
   MdkSpawnSpec spec;
   _Atomic int *stop;
   int pidfd, error_fd, streams[3], created, cancelled;
+  pid_t pgid;
   MdkProcessError failure;
 #ifdef MDK_PROCESS_TESTING
   pid_t test_pid;
@@ -286,7 +289,8 @@ static void *construct_native(void *arg) {
     }
     if (sigprocmask(SIG_SETMASK, &old_mask, NULL)) goto child_failure;
     for (int i = 0; i < 3; ++i) if (dup2(child[i], i) < 0) goto child_failure;
-    failure[0] = 10; if (syscall(SYS_close_range, 3U, UINT_MAX, CLOSE_RANGE_CLOEXEC) < 0) goto child_failure;
+    failure[0] = 10; if (s->group && setpgid(0, 0)) goto child_failure;
+    if (syscall(SYS_close_range, 3U, UINT_MAX, CLOSE_RANGE_CLOEXEC) < 0) goto child_failure;
     failure[0] = 3; if (chdir(s->cwd) < 0) goto child_failure;
     failure[0] = 4; execve(s->program, s->argv, s->env);
   child_failure:
@@ -299,6 +303,7 @@ static void *construct_native(void *arg) {
 #endif
   for (int i = 0; i < 3; ++i) close(child[i]);
   close(ep[1]); p->error_fd = ep[0]; p->created = 1;
+  p->pgid = s->group ? (pid_t)pid : 0;
 #ifdef MDK_PROCESS_TESTING
   p->test_pid = (pid_t)pid;
 #endif
@@ -323,6 +328,7 @@ static void adopt_native(MdkProcess *p, NativeLaunch *n) {
   p->pidfd = n->pidfd; n->pidfd = -1;
   p->error_fd = n->error_fd; n->error_fd = -1;
   for (int i = 0; i < 3; ++i) { p->streams[i] = n->streams[i]; n->streams[i] = -1; }
+  p->pgid = n->pgid;
   p->state = LAUNCHING;
 #ifdef MDK_PROCESS_TESTING
   p->test_pid = n->test_pid;
@@ -458,15 +464,24 @@ static int adopt_submission(MdkProcess *p) {
   if (p->stop_requested) { p->state = ABORTING; close_once(&p->error_fd); close_streams(p); }
   return 1;
 }
+static int kill_group(MdkProcess *p, int sig) {
+#ifdef MDK_PROCESS_TESTING
+  ++test_group_signals;
+#endif
+  return kill(-p->pgid, sig) && errno != ESRCH ? errno : 0;
+}
 static int observe(MdkProcess *p, MdkProcessError *error) {
   siginfo_t info = {0};
   int result;
+  /* A group leader is observed without reaping first: its zombie keeps the pgid from
+     being reused while the group is killed, so no reap is ever followed by a group signal. */
+  int peek = p->pgid ? WNOWAIT : 0;
 #ifdef MDK_PROCESS_TESTING
   ++test_waits;
   if (test_wait_error) { errno = test_wait_error; result = -1; }
   else
 #endif
-  result = waitid(P_PIDFD, p->pidfd, &info, WEXITED | WNOHANG);
+  result = waitid(P_PIDFD, p->pidfd, &info, WEXITED | WNOHANG | peek);
   if (result) {
     if (errno == EINTR) return 0;
     *error = (MdkProcessError){5, errno, "waitid"};
@@ -474,6 +489,13 @@ static int observe(MdkProcess *p, MdkProcessError *error) {
     return -2;
   }
   if (!info.si_pid) return 0;
+  if (peek) {
+    int group_error = kill_group(p, SIGKILL);
+    if (group_error) { *error = (MdkProcessError){5, group_error, "kill process group"}; return -2; }
+    siginfo_t reaped = {0};
+    while ((result = waitid(P_PIDFD, p->pidfd, &reaped, WEXITED | WNOHANG)) && errno == EINTR) {}
+    if (result || !reaped.si_pid) { *error = (MdkProcessError){5, result ? errno : EIO, "waitid"}; return -2; }
+  }
   p->status_kind = info.si_code == CLD_EXITED ? 0 : 1;
   p->status_value = info.si_status; p->status_core = info.si_code == CLD_DUMPED;
   close_once(&p->pidfd); p->state = REAPED; return 1;
@@ -599,14 +621,15 @@ void mdk_process_test_faults(int signal_error, int wait_error, int poll_error) {
 }
 int mdk_process_test_calls(int operation) {
   pthread_mutex_lock(&process_lock);
-  int n = operation == 0 ? test_signals : operation == 1 ? test_waits : test_polls;
+  int n = operation == 0 ? test_signals : operation == 1 ? test_waits :
+          operation == 2 ? test_polls : test_group_signals;
   pthread_mutex_unlock(&process_lock);
   return n;
 }
 long long mdk_process_test_begin(int gate, int ready) {
   char *argv[] = {"/bin/true", NULL};
   char *env[] = {NULL};
-  MdkSpawnSpec spec = {"/bin/true", "/tmp", argv, env, {1, 1, 1}};
+  MdkSpawnSpec spec = {"/bin/true", "/tmp", argv, env, {1, 1, 1}, 0};
   MdkProcessError error = {0};
   test_gate = gate; test_ready = ready;
   pthread_mutex_lock(&process_lock);
@@ -643,14 +666,14 @@ void mdk_process_submission_init(void) {
   submission_available = 1;
 #endif
 }
-long long mdk_process_submit(long long program, long long argv, long long cwd, long long env,
-                            long long in, long long out, long long err) {
+long long mdk_process_submit_group(long long program, long long argv, long long cwd, long long env,
+                                  long long in, long long out, long long err, long long group) {
 #ifndef __linux__
-  (void)program; (void)argv; (void)cwd; (void)env; (void)in; (void)out; (void)err;
+  (void)program; (void)argv; (void)cwd; (void)env; (void)in; (void)out; (void)err; (void)group;
   return error_result(10, 0, "native process submission unsupported");
 #else
   if (!submission_available) return error_result(10, submission_init_error, "native process submission unavailable");
-  if (!bounded_inputs(program, argv, cwd, env, in, out, err))
+  if (!bounded_inputs(program, argv, cwd, env, in, out, err) || (group != 1 && group != 3))
     return error_result(0, 0, "invalid or oversized spawn options");
   MdkProcess *p = new_owner();
   if (pthread_mutex_trylock(&process_lock)) return error_result(MDK_PROCESS_BUSY, 0, "process busy");
@@ -666,6 +689,7 @@ long long mdk_process_submit(long long program, long long argv, long long cwd, l
   q->launch.spec.mode[0] = (int)(in >> 1);
   q->launch.spec.mode[1] = (int)(out >> 1);
   q->launch.spec.mode[2] = (int)(err >> 1);
+  q->launch.spec.group = (int)(group >> 1);
   submission_inputs[i][0] = program; submission_inputs[i][1] = argv;
   submission_inputs[i][2] = cwd; submission_inputs[i][3] = env;
   submission_owners[i] = p;
@@ -677,13 +701,18 @@ long long mdk_process_submit(long long program, long long argv, long long cwd, l
   return mdk_ok((long long)p);
 #endif
 }
-
-long long mdk_process_start(long long program, long long argv, long long cwd, long long env,
+long long mdk_process_submit(long long program, long long argv, long long cwd, long long env,
                             long long in, long long out, long long err) {
+  return mdk_process_submit_group(program, argv, cwd, env, in, out, err, 1);
+}
+
+long long mdk_process_start_group(long long program, long long argv, long long cwd, long long env,
+                                 long long in, long long out, long long err, long long group) {
   MdkSpawnSpec spec = {0};
-  if (!fill_spec(&spec, program, argv, cwd, env, in, out, err)) {
+  if ((group != 1 && group != 3) || !fill_spec(&spec, program, argv, cwd, env, in, out, err)) {
     free_spec(&spec); return start_error((MdkProcessError){0, 0, "invalid spawn options"}, NULL);
   }
+  spec.group = (int)(group >> 1);
 #ifndef __linux__
   free_spec(&spec); return start_error((MdkProcessError){10, 0, "native process unsupported"}, NULL);
 #else
@@ -698,6 +727,10 @@ long long mdk_process_start(long long program, long long argv, long long cwd, lo
   if (step == MDK_LAUNCH_OWNED) return mdk_ok((long long)p);
   return start_error(error, ticket);
 #endif
+}
+long long mdk_process_start(long long program, long long argv, long long cwd, long long env,
+                            long long in, long long out, long long err) {
+  return mdk_process_start_group(program, argv, cwd, env, in, out, err, 1);
 }
 long long mdk_process_retry_start(long long word) {
 #ifndef __linux__
@@ -758,6 +791,38 @@ long long mdk_process_poll_exit(long long word) {
   long long *tuple = mdk_alloc(4 * sizeof(long long));
   tuple[0] = MDK_TUPLE_TAG; tuple[1] = box_int(kind); tuple[2] = box_int(value); tuple[3] = box_int(core);
   return mdk_ok(mdk_some((long long)tuple));
+}
+long long mdk_process_signal(long long word, long long which_word) {
+#ifndef __linux__
+  (void)word; (void)which_word;
+  return error_result(10, 0, "native process unsupported");
+#else
+  long long which = which_word >> 1;
+  if (which != 0 && which != 1) return error_result(0, 0, "invalid signal");
+  int sig = which ? SIGKILL : SIGTERM;
+  MdkProcess *p = (MdkProcess *)word;
+  if (pthread_mutex_trylock(&process_lock)) return error_result(MDK_PROCESS_BUSY, 0, "process busy");
+  if (p->launch_step != MDK_LAUNCH_OWNED) { pthread_mutex_unlock(&process_lock); return error_result(0, 0, "launch ownership not transferred"); }
+  if (p->state == DISPOSED) { pthread_mutex_unlock(&process_lock); return error_result(8, 0, "process closed"); }
+  if (p->state == LOST) { pthread_mutex_unlock(&process_lock); return error_result(5, ECHILD, "wait ownership lost"); }
+  if (p->state != RUNNING) { pthread_mutex_unlock(&process_lock); return error_result(8, 0, "process already reaped"); }
+  int e;
+  if (p->pgid) e = kill_group(p, sig);
+  else {
+    int result;
+#ifdef MDK_PROCESS_TESTING
+    ++test_signals;
+    if (test_signal_error) { errno = test_signal_error; result = -1; }
+    else
+#endif
+    result = (int)syscall(SYS_pidfd_send_signal, p->pidfd, sig, NULL, 0);
+    e = result && errno != ESRCH ? errno : 0;
+  }
+  const char *operation = p->pgid ? "kill process group" : "pidfd_send_signal";
+  pthread_mutex_unlock(&process_lock);
+  if (e) return error_result(5, e, operation);
+  return mdk_ok(1);
+#endif
 }
 long long mdk_process_close_stdin(long long word) {
 #ifndef __linux__

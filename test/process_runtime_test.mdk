@@ -111,6 +111,7 @@ test "real process owner and launch tickets retain resources through failures" =
       Some "signal-stalled",
     ],
     fixture dir "submission" [None, Some "gc", Some "signal", Some "wait"],
+    fixture dir "group_smoke" [None],
   ])
 
 test "stdio channel pins, repoints and restores descriptors and refuses misuse" =
@@ -206,6 +207,29 @@ printf 'control failed as expected\n'
     "sh"
     ["-c", script, "control", underRoot "", dir]
     "control failed as expected")
+
+-- Each mutant must red group_smoke: one reaps a group leader without killing its
+-- group first, the other lets a signal through after the leader was reaped.
+test "group fixture rejects a skipped pre-reap kill and a signal after reap" = withScratchDir
+  (dir =>
+    let script =
+      """
+set -eu
+mutant() {
+  sed "$3" "$1/runtime/medaka_process.c" > "$2/$4.c"
+  if cmp -s "$1/runtime/medaka_process.c" "$2/$4.c"; then echo "$4 did not apply"; exit 1; fi
+  clang -DMDK_PROCESS_TESTING -std=gnu11 -O0 -pthread -I"$1/runtime" "$1/runtime/medaka_rt.c" "$2/$4.c" "$1/runtime/medaka_stdio.c" "$1/test/process_runtime_fixtures/group_smoke.c" -lgc -lm -o "$2/$4"
+  if "$2/$4" >"$2/$4.out" 2>&1; then echo "$4 passed"; exit 1; fi
+  grep -q 'FAIL line' "$2/$4.out"
+}
+mutant "$1" "$2" 's/int group_error = kill_group(p, SIGKILL);/int group_error = 0;/' no-pre-reap-kill
+mutant "$1" "$2" '/"process already reaped"/d' signal-after-reap
+printf 'group controls failed as expected\n'
+"""
+    run
+      "sh"
+      ["-c", script, "control", underRoot "", dir]
+      "group controls failed as expected")
 
 test "typed pipe operations link and report invalid or closed streams" = withScratchDir
   (dir =>
