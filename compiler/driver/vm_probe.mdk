@@ -2,8 +2,9 @@ import tools.vm_run.{
   compilePreparedVm, runScalarObject, lowerPreparedVm, entryIndex
 }
 import backend.bc_emit.{emitProgramObjectWithNatives}
-import backend.bc_native_exports.{nativeNamesOwnedBy}
+import backend.bc_native_exports.{nativeNamesOwnedBy, splitCensus}
 import backend.emit_plan.{buildEmitPlan}
+import backend.package_plan.{planPackage, exportRowsFor}
 import backend.emit_target.{Backend(..)}
 import backend.extern_catalog.{RuntimeExternDomain(..), runtimeDomain}
 import backend.llvm_emit.{emitProgramForVmExports, makeEmitInput}
@@ -11,7 +12,7 @@ import ir.core_ir.{CProgram(..)}
 import types.tc_types.{ElabResult}
 import frontend.ast.{externDecls}
 import support.path.{dirOf}
-import test_process.{medakaRoot, scratchDir, boundedVerbSeconds}
+import test_process.{medakaRoot, scratchDir, boundedVerbSeconds, buildWithGc}
 import backend.bc_object.{BytecodeObject, encodeObject}
 import bytes as B
 import frontend.ast.{Decl, TyConOrigin(..)}
@@ -184,15 +185,25 @@ printVmResult (Err reason) =
   ePutStrLn reason
   exit 1
 
+-- What a split run produced: the program's stdout, the rows the export table
+-- holds, and the library items (functions and values, classes C1 and C2) the
+-- census says could cross. A split that links no row ran as bytecode alone.
+public export data SplitRun = SplitRun {
+  output : String,
+  linkedRows : Int,
+  crossable : Int,
+}
+
 -- Runs the program at `entryPath` split: the modules `libs` are the native
 -- half (the one lowered program, emitted with an export table) and the entry
--- module is bytecode linked against that table. Returns the program's stdout.
+-- module is bytecode linked against that table. A library that is not a module
+-- of the program is refused.
 -- The fixtures are prelude-free, so the core module is the catalog of
 -- `extern data` heads (what `test/diff_compiler_llvm_modules.sh` passes).
 export
 runVmSplit : List String ->
   String ->
-  <Exec, IO, FileRead, FileWrite> Result String String
+  <Exec, IO, FileRead, FileWrite> Result String SplitRun
 runVmSplit libs entryPath = do
   runtimeSource <- readFile (medakaRoot () ++ "/stdlib/runtime.mdk")
   coreSource <- readFile (medakaRoot () ++ "/stdlib/core.mdk")
@@ -201,6 +212,11 @@ runVmSplit libs entryPath = do
   loaded <- mapErr
     loadErrorMessage
     (loadProgramFilesLocatedE (_ => None) entryPath [dirOf entryPath])
+  let unknown =
+    filter (lib => not (any ((name, _, _) => name == lib) loaded)) libs
+  _ <- match unknown
+    [] => Ok ()
+    lib :: _ => Err "library \{lib} is not a module of the program"
   let runtime = parseLocated runtimeSource
   (elab, owner, _, kind) <- checkVm
     None
@@ -213,11 +229,10 @@ runVmSplit libs entryPath = do
     lowerPreparedVm owner (factsOfElab elab) elab.erCore elab.erModules
   let (CProgram binds _ _ _ _ declared) = program
   let input = makeEmitInput RawUnchecked PreludeFreeRuntime [] 0 [] [] ""
-  nativeText <- emitProgramForVmExports
-    libs
-    input
-    (buildEmitPlan LlvmBackend PreludeFreeRuntime program)
-    program
+  let plan = buildEmitPlan LlvmBackend PreludeFreeRuntime program
+  package <- mapErr (join "; ") (planPackage plan program)
+  let rows = length (exportRowsFor libs package)
+  nativeText <- emitProgramForVmExports libs input plan program
   object <- mapErr
     display
     (emitProgramObjectWithNatives
@@ -238,7 +253,13 @@ runVmSplit libs entryPath = do
       entry
       kind
   _ <- boundedVerbSeconds 60 "rm" ["-rf", dir]
-  result
+  output <- result
+  let census = splitCensus libs program
+  Ok
+    (SplitRun
+      output
+      rows
+      (sum (map snd (filter (c => elem (fst c) ["C1", "C2"]) census))))
 
 buildAndRunSplit : String ->
   String ->
@@ -250,22 +271,10 @@ buildAndRunSplit : String ->
 buildAndRunSplit root dir nativeText bytes entry kind = do
   _ <- writeFile (dir ++ "/native.ll") nativeText
   _ <- writeFileBytes (dir ++ "/sample.bco") (B.toArray bytes)
-  built <- boundedVerbSeconds
+  built <- buildWithGc
     300
-    "sh"
+    "vm-split"
     ([
-        "-c",
-        """
-    if [ -n "${GC_PREFIX:-}" ]; then
-      set -- -I"$GC_PREFIX/include" -L"$GC_PREFIX/lib" "$@"
-    elif pkg-config --exists bdw-gc 2>/dev/null; then
-      set -- $(pkg-config --cflags --libs-only-L bdw-gc) "$@"
-    elif gc_prefix=$(brew --prefix bdw-gc 2>/dev/null) && [ -f "$gc_prefix/include/gc.h" ]; then
-      set -- -I"$gc_prefix/include" -L"$gc_prefix/lib" "$@"
-    fi
-    exec clang "$@" -lgc -lm
-    """,
-        "vm-split",
         "-std=c11",
         "-O0",
         "-pthread",

@@ -29,7 +29,7 @@ import ir.core_ir_lower.{lowerProgramEmitWith}
 import test.{
   Expectation, expectEqual, expectAll, expectTrue, expectTextContainsAll, fail
 }
-import test_process.{medakaRoot, boundedVerb, withScratchDir}
+import test_process.{medakaRoot, boundedVerb, buildWithGc, withScratchDir}
 import bytes as B
 import string.{words, toInt, join, contains, replace}
 
@@ -100,17 +100,21 @@ runSource : String ->
   <Exec, IO, FileRead, FileWrite> Result String (Int, String, String)
 runSource = runSourceWith []
 
+-- Encodes [object] to `sample.bco` in [dir]; the index of its entry function.
+writeProbeObject : String -> BytecodeObject -> <IO, FileWrite> Result String Int
+writeProbeObject dir object = do
+  entry <- entryIndex 0 object.functions
+  bytes <- mapErr display (encodeObject object)
+  _ <- writeFileBytes (dir ++ "/sample.bco") (B.toArray bytes)
+  Ok entry
+
 runSourceWith : List String ->
   String ->
   String ->
   <Exec, IO, FileRead, FileWrite> Result String (Int, String, String)
 runSourceWith environment dir source = do
   object <- compileObject source
-  entry <- entryIndex 0 object.functions
-  bytes <- match encodeObject object
-    Ok bytes => Ok bytes
-    Err fault => Err (display fault)
-  _ <- writeFileBytes (dir ++ "/sample.bco") (B.toArray bytes)
+  entry <- writeProbeObject dir object
   result <- boundedVerb
     "env"
     (environment
@@ -141,21 +145,10 @@ buildProbeSources : String ->
   <Exec, IO> Result String Unit
 buildProbeSources dir opt driver extra =
   let root = medakaRoot ()
-  match (boundedVerb
-    "sh"
+  match (buildWithGc
+    60
+    "vm-probe"
     ([
-        "-c",
-        """
-    if [ -n "${GC_PREFIX:-}" ]; then
-      set -- -I"$GC_PREFIX/include" -L"$GC_PREFIX/lib" "$@"
-    elif pkg-config --exists bdw-gc 2>/dev/null; then
-      set -- $(pkg-config --cflags --libs-only-L bdw-gc) "$@"
-    elif gc_prefix=$(brew --prefix bdw-gc 2>/dev/null) && [ -f "$gc_prefix/include/gc.h" ]; then
-      set -- -I"$gc_prefix/include" -L"$gc_prefix/lib" "$@"
-    fi
-    exec clang "$@" -lgc -lm
-    """,
-        "vm-probe",
         "-std=c11",
         opt,
         "-pthread",
@@ -1446,9 +1439,7 @@ nativeExportsAt dir opt =
   ]
   let prepared = do
     object <- compileObjectWithNatives names nativeExportSource
-    entry <- entryIndex 0 object.functions
-    bytes <- mapErr display (encodeObject object)
-    _ <- writeFileBytes (dir ++ "/sample.bco") (B.toArray bytes)
+    entry <- writeProbeObject dir object
     _ <- buildProbeSources
       dir
       opt
@@ -1504,9 +1495,7 @@ nativeClosuresAt dir opt =
     map (mangledName "sample") ["nativeDigits", "nativeCurry", "nativeFinish"]
   let prepared = do
     object <- compileObjectWithNatives names nativeClosureSource
-    entry <- entryIndex 0 object.functions
-    bytes <- mapErr display (encodeObject object)
-    _ <- writeFileBytes (dir ++ "/sample.bco") (B.toArray bytes)
+    entry <- writeProbeObject dir object
     _ <- buildProbeSources
       dir
       opt
@@ -1648,9 +1637,7 @@ test "compiler generated VM bridges transfer on a bounded C stack" = withScratch
           "sample"
           cp
           (buildEmitPlan VmBackend PreludeFreeRuntime cp))
-      entry <- entryIndex 0 object.functions
-      bytes <- mapErr display (encodeObject object)
-      _ <- writeFileBytes (dir ++ "/sample.bco") (B.toArray bytes)
+      entry <- writeProbeObject dir object
       let renamed = replace "@mdk_program_main(" "@unused_program_main(" ir
       let wrappers = join "\n" [
         bridgeWrapper "raw_step" (mangledName "sample" "nativeStep"),
@@ -1836,9 +1823,7 @@ exportTableAt opt dir =
         "sample"
         cp
         (buildEmitPlan VmBackend PreludeFreeRuntime cp))
-    entry <- entryIndex 0 object.functions
-    bytes <- mapErr display (encodeObject object)
-    _ <- writeFileBytes (dir ++ "/sample.bco") (B.toArray bytes)
+    entry <- writeProbeObject dir object
     _ <- writeFile
       (dir ++ "/native.ll")
       (replace "@mdk_program_main(" "@unused_program_main(" text)

@@ -167,19 +167,17 @@ llvmStats li plan cp = match llvmStatsChecked li plan cp
 
 -- The VM-facing renderers refuse with a rendered message rather than codes.
 llvmVmBridges : EmitInput -> EmitPlan -> CProgram -> String
-llvmVmBridges li plan cp = match llvmVmBridgesChecked [] li plan cp
-  Ok text => text
-  Err message => message
+llvmVmBridges li plan cp = vmText (llvmVmBridgesChecked [] li plan cp)
+
+vmText : Result String String -> String
+vmText (Ok text) = text
+vmText (Err message) = message
 
 llvmVmInterop : EmitInput -> EmitPlan -> CProgram -> String
-llvmVmInterop li plan cp = match llvmVmInteropChecked li plan cp
-  Ok text => text
-  Err message => message
+llvmVmInterop li plan cp = vmText (llvmVmInteropChecked li plan cp)
 
 llvmVmExports : EmitInput -> EmitPlan -> CProgram -> String
-llvmVmExports li plan cp = match llvmVmExportsChecked [] li plan cp
-  Ok text => text
-  Err message => message
+llvmVmExports li plan cp = vmText (llvmVmExportsChecked [] li plan cp)
 
 llvmRecord : EmitInput -> EmitPlan -> CProgram -> (String, List String)
 llvmRecord li plan cp = match llvmRecordChecked li plan cp

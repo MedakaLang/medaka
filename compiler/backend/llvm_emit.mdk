@@ -136,6 +136,7 @@ import ir.core_ir.{
   givenNames,
   isGivenRooted,
   receiverEvidence,
+  entryTag,
   CField(..),
   CBind(..),
   CClause(..),
@@ -1533,10 +1534,6 @@ implEntryPositions (CImplEntry _ _ _ (CImplTagged _ _ _ _ positions _ _)) =
   positions
 implEntryPositions (CImplEntry _ _ _ (CImplDefault _ _ _ _ positions _ _)) =
   positions
-
-implEntryTag : CImplEntry -> String
-implEntryTag (CImplEntry _ _ _ (CImplTagged tag _ _ _ _ _ _)) = tag
-implEntryTag (CImplEntry _ _ _ (CImplDefault _ tag _ _ _ _ _)) = tag
 
 identityOf : Emit -> IdentityPlan
 identityOf e = match e.identity
@@ -5348,13 +5345,17 @@ siteFileElems i n
 siteFileStrings : Emit -> Int -> List String -> List String
 siteFileStrings _ _ [] = []
 siteFileStrings e i (f :: rest) =
-  let bytes = strBytes f
   let sym = ".sitef.\{intToString i}"
-  let ty = "[\{intToString (lengthS bytes + 1)} x i8]"
+  let (ty, constant) = cStringConstant f
   registerGlobal e False sym ty
-  let line =
-    "@\{sym} = private unnamed_addr constant \{ty} c\"\{escBytes bytes}\\00\""
-  line :: siteFileStrings e (i + 1) rest
+  "@\{sym} = \{constant}" :: siteFileStrings e (i + 1) rest
+
+-- A NUL-terminated byte string's array type and its private constant.
+cStringConstant : String -> (String, String)
+cStringConstant text =
+  let bytes = strBytes text
+  let ty = "[\{intToString (lengthS bytes + 1)} x i8]"
+  (ty, "private unnamed_addr constant \{ty} c\"\{escBytes bytes}\\00\"")
 
 -- A decision tree's miss: the abort its site names, then `unreachable`.
 emitFailTrap : Emit -> FailSite -> Unit
@@ -6754,7 +6755,7 @@ emitMethod e env name iface siteArity (route@(RKey tag _ _)) implRoutes methRout
       -- [tag] is the selected instance's canonical key.  For tagToLTy/returns-self
       -- use the matched entry's head tag; the lifted-fn symbol is the entry's stamp, so
       -- it matches emitGroup's name.
-      let headTag = implEntryTag entry
+      let headTag = entryTag entry
       let resTy =
         if methodReturnsSelf e (implEntryIfaceWord entry) name then
           tagToLTy headTag
@@ -8873,7 +8874,7 @@ resolveImplGroup e index group =
       let clauses = map (entry => (implPats entry, entryBody entry)) entries
       ImplGroup
         group.method
-        (implEntryTag ent)
+        (entryTag ent)
         group.key
         (implEntrySymTag ent)
         (implEntryPositions ent)
@@ -14174,13 +14175,10 @@ emitExportRow e rowTy row =
 
 emitCString : Emit -> String -> String
 emitCString e text =
-  let bytes = strBytes text
-  let sym = generatedName e LN.GenDictCell ""
-  let ty = "[\{intToString (lengthS bytes + 1)} x i8]"
+  let sym = generatedName e LN.GenCString ""
+  let (ty, constant) = cStringConstant text
   registerGlobal e False sym ty
-  emitGlobal
-    e
-    "@\{symRef e sym} = private unnamed_addr constant \{ty} c\"\{escBytes bytes}\\00\""
+  emitGlobal e "@\{symRef e sym} = \{constant}"
   "@" ++ symRef e sym
 
 emitVmProgram : Bool ->

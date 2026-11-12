@@ -127,6 +127,9 @@ test "nativeNamesOwnedBy keeps library functions and values and nothing else" =
       idFn, answer, reader, orphan, entry, libLift
     ])
 
+ruleKey : CensusItem -> (String, String)
+ruleKey item = (item.rule, item.key)
+
 test "splitCensus counts one item per class on a hand-built program" =
   expectEqual
     [("C1", 2), ("C2", 1), ("C3", 1), ("C4", 1), ("C5", 1), ("C6", 1)]
@@ -136,15 +139,13 @@ test "censusItems names an origin-less binding and skips user-owned ones" =
   expectEqual
     [("C1", "id"), ("C2", "answer"), ("C1", "reader"), ("C6", "orphan")]
     (map
-      (item => (item.rule, item.key))
+      ruleKey
       (filter
         (item => item.rule /= "C3" && item.rule /= "C4" && item.rule /= "C5")
         (censusItems libs program)))
 
 test "censusBlockers reports the library type the entry constructs" =
-  expectEqual
-    [("C5", "lib.Box")]
-    (map (item => (item.rule, item.key)) (censusBlockers libs program))
+  expectEqual [("C5", "lib.Box")] (map ruleKey (censusBlockers libs program))
 
 -- A library function whose first parameter is a dictionary: a dictionary the
 -- bytecode half allocates cannot be passed to native code.
@@ -165,9 +166,7 @@ test "nativeNamesOwnedBy refuses a function that takes a dictionary" =
 test "censusItems counts a dictionary-taking function as C3" =
   expectEqual
     [("C3", "show")]
-    (map
-      (item => (item.rule, item.key))
-      (censusItems libs (CProgram [showFn] [] [] [] [] showFacts)))
+    (map ruleKey (censusItems libs (CProgram [showFn] [] [] [] [] showFacts)))
 
 test "partitionNativeBindings refuses a hand-selected dictionary-taking function" = expectEqual
   (Some

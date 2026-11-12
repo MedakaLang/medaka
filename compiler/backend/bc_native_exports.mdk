@@ -5,11 +5,12 @@ import frontend.ast.{Pat(..), RecPatField(..), Route(..)}
 import ir.core_ir.{
   CArm(..), CBind(..), CClause(..), CExpr(..), CGuard(..), CImplBody(..),
   CImplEntry(..), CProgram(..), CStmt(..), DeclFacts, MethodEvidence(..),
-  entryIface, entryKey, entryMethod, entryParts, isModuleMain,
-  leadingDictParams, originModule
+  entryIface, entryKey, entryMethod, entryParts, entryTag, isModuleMain,
+  leadingDictParams, originModule, originOf
 }
 import ir.core_walk.{foldExpr}
 import map as M
+import set as Elems
 import list.{reverse}
 import string as S
 import support.ordmap.{omLookup}
@@ -173,11 +174,6 @@ outsideRefs libs (CProgram binds _ ctorTypes impls _ facts) =
           [])
       impls
 
-originOfName : DeclFacts -> String -> Option SymbolOrigin
-originOfName facts name = do
-  origins <- facts.factSymbolOrigins
-  omLookup name origins.functions
-
 -- The module a generated binding was made from: a `lifted-local` name is
 -- `<local>$<module>$<k>$lb` and a dictionary worker's is `$specialize$<len>:<name>..`.
 generatedSource : DeclFacts -> String -> String -> Option String
@@ -193,7 +189,7 @@ generatedSource _ _ _ = None
 
 -- A binding's owning module, or the module a generated binding came from.
 sourceModule : DeclFacts -> String -> Option String
-sourceModule facts name = match originOfName facts name
+sourceModule facts name = match originOf facts name
   Some (ModuleOrigin mid _) => Some mid
   Some (GeneratedOrigin family _) => generatedSource facts family name
   _ => None
@@ -206,7 +202,7 @@ bindOutside libs facts (CBind name _ _ _) = match sourceModule facts name
 classifyBind : List String -> DeclFacts -> CBind -> List CensusItem
 classifyBind libs facts (CBind name clauses _ _) =
   let item = rule label => [CensusItem rule name label]
-  match originOfName facts name
+  match originOf facts name
     Some (ModuleOrigin mid _) =>
       if not (isLibrary libs mid) then
         []
@@ -238,10 +234,6 @@ implModules : DeclFacts ->
   (String, String)
 implModules facts ctorTypes entry =
   (ifaceModule (entryIface entry), typeModule facts ctorTypes (entryTag entry))
-
-entryTag : CImplEntry -> String
-entryTag (CImplEntry _ _ _ (CImplTagged tag _ _ _ _ _ _)) = tag
-entryTag (CImplEntry _ _ _ (CImplDefault _ tag _ _ _ _ _)) = tag
 
 ifaceModule : String -> String
 ifaceModule word = match S.indexOf "::" word
@@ -306,10 +298,7 @@ typeItems libs facts ctorTypes refs =
       ctorTypes
   map
     (ty => CensusItem "C5" ty "type \{ty} (\{typeModule facts ctorTypes ty})")
-    (unique (map snd hit))
-
-unique : List String -> List String
-unique xs = M.keys (M.fromList (map (x => (x, ())) xs))
+    (toList (Elems.fromList (map snd hit)))
 
 -- ── references ───────────────────────────────────────────────────────────────
 
