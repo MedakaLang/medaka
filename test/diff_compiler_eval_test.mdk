@@ -263,7 +263,7 @@ rows = [
     prelude = [coreMod],
     shape = DirFixture "main_*.mdk" "main.eval.golden",
     batched = False,
-    fixtures = 17,
+    fixtures = 18,
   },
   Row {
     gate = "diff_compiler_core_ir_modules",
@@ -272,7 +272,7 @@ rows = [
     prelude = [coreMod],
     shape = DirFixture "main_*.mdk" "main.eval.golden",
     batched = False,
-    fixtures = 17,
+    fixtures = 18,
   },
   Row {
     gate = "diff_compiler_eval_typed_modules",
@@ -417,6 +417,16 @@ expectedPanics = [
     coreIrModulesOracle,
     "test/eval_modules_fixtures/init_forward_read",
     "`y` was read before it was initialised",
+  ),
+  (
+    evalModulesOracle,
+    "test/eval_modules_fixtures/variant_update_wrong_ctor",
+    "variant update expects a value built by constructor A",
+  ),
+  (
+    coreIrModulesOracle,
+    "test/eval_modules_fixtures/variant_update_wrong_ctor",
+    "variant update expects a value built by constructor A",
   ),
 ]
 

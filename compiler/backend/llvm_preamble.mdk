@@ -82,6 +82,7 @@ siteTrapDecls = [
   noReturn "mdk_div_zero_at" ["i64"],
   noReturn "mdk_nonexhaustive_match_at" ["i64"],
   noReturn "mdk_let_refute_at" ["i64"],
+  noReturn "mdk_variant_update_miss_at" ["i64", "i64"],
 ]
 
 export

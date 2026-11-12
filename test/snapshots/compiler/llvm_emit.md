@@ -1,5 +1,5 @@
 # META
-source_lines=14788
+source_lines=14795
 stages=DESUGAR,MARK
 # SOURCE
 import backend.native_call_plan.{
@@ -5310,21 +5310,24 @@ siteLiteralLocOf _ = None
 emitTrapCall : Emit -> String -> List String -> String -> Unit
 emitTrapCall e fn args site
   | site == "0" = emit e (rtLine e "" "void" fn (i64Ops args))
-  | otherwise = match siteTrapDecl fn
-    None => gapU e ("unknown located trap: " ++ fn)
-    Some decl =>
-      let _ =
-        if contains fn !e.siteTraps then
-          ()
-        else
-          registerL
-            e
-            (declareSymbol
-              (Foreign (fn ++ "_at"))
-              (runtimePrototype decl)
-              !e.symOrigin)
-          e.siteTraps := fn :: !e.siteTraps
-      emit e (rtLine e "" "void" (fn ++ "_at") (i64Ops (args ++ [site])))
+  | otherwise = emitSiteTrapCall e fn args site
+
+-- The `_at` twin call, whether or not the site is located (site 0 is unlocated).
+emitSiteTrapCall : Emit -> String -> List String -> String -> Unit
+emitSiteTrapCall e fn args site = match siteTrapDecl fn
+  None => gapU e ("unknown located trap: " ++ fn)
+  Some decl =>
+    if contains fn !e.siteTraps then
+      ()
+    else
+      registerL
+        e
+        (declareSymbol
+          (Foreign (fn ++ "_at"))
+          (runtimePrototype decl)
+          !e.symOrigin)
+      e.siteTraps := fn :: !e.siteTraps
+    emit e (rtLine e "" "void" (fn ++ "_at") (i64Ops (args ++ [site])))
 
 -- The `declare` of each `_at` twin the program calls.  They go ahead of the
 -- preamble, so every partition sees them.
@@ -5386,6 +5389,10 @@ emitFailTrap e (NoArm l) =
   emit e "  unreachable"
 emitFailTrap e (LetRefuted l) =
   emitTrapCall e "mdk_let_refute" [] (siteImm e l)
+  emit e "  unreachable"
+emitFailTrap e (VariantMiss l con) =
+  let (name, _) = emitLit e (LString con)
+  emitSiteTrapCall e "mdk_variant_update_miss" [name] (siteImm e l)
   emit e "  unreachable"
 
 -- G3: a POLYMORPHIC Num operand (declared type-var param) — could be Int OR
@@ -15766,7 +15773,9 @@ runtimeName e symbol = optionOr "" (externRuntimeKey e.externFacts symbol)
 (DFunDef false "siteLiteralLocOf" ((PList (PCon "CLit" (PCon "LString" (PVar "f"))) (PCon "CLit" (PCon "LInt" (PVar "line"))) (PCon "CLit" (PCon "LInt" (PVar "col"))) (PCon "CLit" (PCon "LInt" (PVar "endLine"))) (PCon "CLit" (PCon "LInt" (PVar "endCol"))))) (EApp (EVar "Some") (EApp (EApp (EApp (EApp (EApp (EVar "Loc") (EVar "f")) (EVar "line")) (EVar "col")) (EVar "endLine")) (EVar "endCol"))))
 (DFunDef false "siteLiteralLocOf" (PWild) (EVar "None"))
 (DTypeSig false "emitTrapCall" (TyFun (TyCon "Emit") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyCon "Unit"))))))
-(DFunDef false "emitTrapCall" ((PVar "e") (PVar "fn") (PVar "args") (PVar "site")) (EIf (EBinOp "==" (EVar "site") (ELit (LString "0"))) (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (ELit (LString ""))) (ELit (LString "void"))) (EVar "fn")) (EApp (EVar "i64Ops") (EVar "args")))) (EIf (EVar "otherwise") (EMatch (EApp (EVar "siteTrapDecl") (EVar "fn")) (arm (PCon "None") () (EApp (EApp (EVar "gapU") (EVar "e")) (EBinOp "++" (ELit (LString "unknown located trap: ")) (EVar "fn")))) (arm (PCon "Some" (PVar "decl")) () (EBlock (DoLet false false PWild (EIf (EApp (EApp (EVar "contains") (EVar "fn")) (EUnOp "!" (EFieldAccess (EVar "e") "siteTraps"))) (ELit LUnit) (EBlock (DoExpr (EApp (EApp (EVar "registerL") (EVar "e")) (EApp (EApp (EApp (EVar "declareSymbol") (EApp (EVar "Foreign") (EBinOp "++" (EVar "fn") (ELit (LString "_at"))))) (EApp (EVar "runtimePrototype") (EVar "decl"))) (EUnOp "!" (EFieldAccess (EVar "e") "symOrigin"))))) (DoExpr (EApp (EApp (EVar "setRef") (EFieldAccess (EVar "e") "siteTraps")) (EBinOp "::" (EVar "fn") (EUnOp "!" (EFieldAccess (EVar "e") "siteTraps")))))))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (ELit (LString ""))) (ELit (LString "void"))) (EBinOp "++" (EVar "fn") (ELit (LString "_at")))) (EApp (EVar "i64Ops") (EBinOp "++" (EVar "args") (EListLit (EVar "site")))))))))) (EApp (EVar "__fallthrough__") (ELit LUnit)))))
+(DFunDef false "emitTrapCall" ((PVar "e") (PVar "fn") (PVar "args") (PVar "site")) (EIf (EBinOp "==" (EVar "site") (ELit (LString "0"))) (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (ELit (LString ""))) (ELit (LString "void"))) (EVar "fn")) (EApp (EVar "i64Ops") (EVar "args")))) (EIf (EVar "otherwise") (EApp (EApp (EApp (EApp (EVar "emitSiteTrapCall") (EVar "e")) (EVar "fn")) (EVar "args")) (EVar "site")) (EApp (EVar "__fallthrough__") (ELit LUnit)))))
+(DTypeSig false "emitSiteTrapCall" (TyFun (TyCon "Emit") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyCon "Unit"))))))
+(DFunDef false "emitSiteTrapCall" ((PVar "e") (PVar "fn") (PVar "args") (PVar "site")) (EMatch (EApp (EVar "siteTrapDecl") (EVar "fn")) (arm (PCon "None") () (EApp (EApp (EVar "gapU") (EVar "e")) (EBinOp "++" (ELit (LString "unknown located trap: ")) (EVar "fn")))) (arm (PCon "Some" (PVar "decl")) () (EBlock (DoExpr (EIf (EApp (EApp (EVar "contains") (EVar "fn")) (EUnOp "!" (EFieldAccess (EVar "e") "siteTraps"))) (ELit LUnit) (EBlock (DoExpr (EApp (EApp (EVar "registerL") (EVar "e")) (EApp (EApp (EApp (EVar "declareSymbol") (EApp (EVar "Foreign") (EBinOp "++" (EVar "fn") (ELit (LString "_at"))))) (EApp (EVar "runtimePrototype") (EVar "decl"))) (EUnOp "!" (EFieldAccess (EVar "e") "symOrigin"))))) (DoExpr (EApp (EApp (EVar "setRef") (EFieldAccess (EVar "e") "siteTraps")) (EBinOp "::" (EVar "fn") (EUnOp "!" (EFieldAccess (EVar "e") "siteTraps")))))))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (ELit (LString ""))) (ELit (LString "void"))) (EBinOp "++" (EVar "fn") (ELit (LString "_at")))) (EApp (EVar "i64Ops") (EBinOp "++" (EVar "args") (EListLit (EVar "site")))))))))))
 (DTypeSig false "siteTrapDeclares" (TyFun (TyCon "Emit") (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "siteTrapDeclares" ((PVar "e")) (EApp (EApp (EVar "map") (ELam ((PVar "fn")) (EMatch (EApp (EVar "siteTrapDecl") (EVar "fn")) (arm (PCon "Some" (PVar "decl")) () (EBinOp "++" (ELit (LString "declare ")) (EApp (EApp (EVar "prototypeText") (EBinOp "++" (EVar "fn") (ELit (LString "_at")))) (EApp (EVar "runtimePrototype") (EVar "decl"))))) (arm (PCon "None") () (EApp (EApp (EVar "gapStr") (EVar "e")) (EBinOp "++" (ELit (LString "unknown located trap: ")) (EVar "fn"))))))) (EApp (EVar "reverseL") (EUnOp "!" (EFieldAccess (EVar "e") "siteTraps")))))
 (DTypeSig false "siteFileTable" (TyFun (TyCon "Emit") (TyApp (TyCon "List") (TyCon "String"))))
@@ -15781,6 +15790,7 @@ runtimeName e symbol = optionOr "" (externRuntimeKey e.externFacts symbol)
 (DTypeSig false "emitFailTrap" (TyFun (TyCon "Emit") (TyFun (TyCon "FailSite") (TyCon "Unit"))))
 (DFunDef false "emitFailTrap" ((PVar "e") (PCon "NoArm" (PVar "l"))) (EBlock (DoExpr (EApp (EApp (EApp (EApp (EVar "emitTrapCall") (EVar "e")) (ELit (LString "mdk_nonexhaustive_match"))) (EListLit)) (EApp (EApp (EVar "siteImm") (EVar "e")) (EVar "l")))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (ELit (LString "  unreachable"))))))
 (DFunDef false "emitFailTrap" ((PVar "e") (PCon "LetRefuted" (PVar "l"))) (EBlock (DoExpr (EApp (EApp (EApp (EApp (EVar "emitTrapCall") (EVar "e")) (ELit (LString "mdk_let_refute"))) (EListLit)) (EApp (EApp (EVar "siteImm") (EVar "e")) (EVar "l")))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (ELit (LString "  unreachable"))))))
+(DFunDef false "emitFailTrap" ((PVar "e") (PCon "VariantMiss" (PVar "l") (PVar "con"))) (EBlock (DoLet false false (PTuple (PVar "name") PWild) (EApp (EApp (EVar "emitLit") (EVar "e")) (EApp (EVar "LString") (EVar "con")))) (DoExpr (EApp (EApp (EApp (EApp (EVar "emitSiteTrapCall") (EVar "e")) (ELit (LString "mdk_variant_update_miss"))) (EListLit (EVar "name"))) (EApp (EApp (EVar "siteImm") (EVar "e")) (EVar "l")))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (ELit (LString "  unreachable"))))))
 (DTypeSig false "emitCmp" (TyFun (TyCon "Emit") (TyFun (TyApp (TyCon "OrdMap") (TyTuple (TyCon "String") (TyCon "LTy"))) (TyFun (TyCon "String") (TyFun (TyCon "CExpr") (TyFun (TyCon "CExpr") (TyFun (TyCon "String") (TyTuple (TyCon "String") (TyCon "LTy")))))))))
 (DFunDef false "emitCmp" ((PVar "e") (PVar "env") (PVar "op") (PVar "l") (PVar "r") (PVar "tag")) (EIf (EApp (EVar "isBoxed64Head") (EVar "tag")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "emitU64Cmp") (EVar "e")) (EVar "env")) (EApp (EVar "isI64Head") (EVar "tag"))) (EVar "op")) (EVar "l")) (EVar "r")) (EIf (EBinOp "==" (EVar "tag") (ELit (LString "U32"))) (EApp (EApp (EApp (EApp (EApp (EVar "emitU32Cmp") (EVar "e")) (EVar "env")) (EVar "op")) (EVar "l")) (EVar "r")) (EIf (EApp (EVar "scalarTagIsInt") (EVar "tag")) (EApp (EApp (EApp (EApp (EApp (EVar "emitIntCmp") (EVar "e")) (EVar "env")) (EVar "op")) (EVar "l")) (EVar "r")) (EIf (EApp (EApp (EVar "computesAsDouble") (EVar "env")) (EVar "l")) (EApp (EApp (EApp (EApp (EApp (EVar "emitFloatCmp") (EVar "e")) (EVar "env")) (EVar "op")) (EVar "l")) (EVar "r")) (EApp (EApp (EApp (EApp (EApp (EVar "emitCmpW") (EVar "e")) (EVar "env")) (EVar "op")) (EVar "l")) (EVar "r")))))))
 (DTypeSig false "emitIntCmp" (TyFun (TyCon "Emit") (TyFun (TyApp (TyCon "OrdMap") (TyTuple (TyCon "String") (TyCon "LTy"))) (TyFun (TyCon "String") (TyFun (TyCon "CExpr") (TyFun (TyCon "CExpr") (TyTuple (TyCon "String") (TyCon "LTy"))))))))
@@ -18278,7 +18288,9 @@ runtimeName e symbol = optionOr "" (externRuntimeKey e.externFacts symbol)
 (DFunDef false "siteLiteralLocOf" ((PList (PCon "CLit" (PCon "LString" (PVar "f"))) (PCon "CLit" (PCon "LInt" (PVar "line"))) (PCon "CLit" (PCon "LInt" (PVar "col"))) (PCon "CLit" (PCon "LInt" (PVar "endLine"))) (PCon "CLit" (PCon "LInt" (PVar "endCol"))))) (EApp (EVar "Some") (EApp (EApp (EApp (EApp (EApp (EVar "Loc") (EVar "f")) (EVar "line")) (EVar "col")) (EVar "endLine")) (EVar "endCol"))))
 (DFunDef false "siteLiteralLocOf" (PWild) (EVar "None"))
 (DTypeSig false "emitTrapCall" (TyFun (TyCon "Emit") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyCon "Unit"))))))
-(DFunDef false "emitTrapCall" ((PVar "e") (PVar "fn") (PVar "args") (PVar "site")) (EIf (EBinOp "==" (EVar "site") (ELit (LString "0"))) (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (ELit (LString ""))) (ELit (LString "void"))) (EVar "fn")) (EApp (EVar "i64Ops") (EVar "args")))) (EIf (EVar "otherwise") (EMatch (EApp (EVar "siteTrapDecl") (EVar "fn")) (arm (PCon "None") () (EApp (EApp (EVar "gapU") (EVar "e")) (EBinOp "++" (ELit (LString "unknown located trap: ")) (EVar "fn")))) (arm (PCon "Some" (PVar "decl")) () (EBlock (DoLet false false PWild (EIf (EApp (EApp (EVar "contains") (EVar "fn")) (EUnOp "!" (EFieldAccess (EVar "e") "siteTraps"))) (ELit LUnit) (EBlock (DoExpr (EApp (EApp (EVar "registerL") (EVar "e")) (EApp (EApp (EApp (EVar "declareSymbol") (EApp (EVar "Foreign") (EBinOp "++" (EVar "fn") (ELit (LString "_at"))))) (EApp (EVar "runtimePrototype") (EVar "decl"))) (EUnOp "!" (EFieldAccess (EVar "e") "symOrigin"))))) (DoExpr (EApp (EApp (EVar "setRef") (EFieldAccess (EVar "e") "siteTraps")) (EBinOp "::" (EVar "fn") (EUnOp "!" (EFieldAccess (EVar "e") "siteTraps")))))))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (ELit (LString ""))) (ELit (LString "void"))) (EBinOp "++" (EVar "fn") (ELit (LString "_at")))) (EApp (EVar "i64Ops") (EBinOp "++" (EVar "args") (EListLit (EVar "site")))))))))) (EApp (EVar "__fallthrough__") (ELit LUnit)))))
+(DFunDef false "emitTrapCall" ((PVar "e") (PVar "fn") (PVar "args") (PVar "site")) (EIf (EBinOp "==" (EVar "site") (ELit (LString "0"))) (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (ELit (LString ""))) (ELit (LString "void"))) (EVar "fn")) (EApp (EVar "i64Ops") (EVar "args")))) (EIf (EVar "otherwise") (EApp (EApp (EApp (EApp (EVar "emitSiteTrapCall") (EVar "e")) (EVar "fn")) (EVar "args")) (EVar "site")) (EApp (EVar "__fallthrough__") (ELit LUnit)))))
+(DTypeSig false "emitSiteTrapCall" (TyFun (TyCon "Emit") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyCon "Unit"))))))
+(DFunDef false "emitSiteTrapCall" ((PVar "e") (PVar "fn") (PVar "args") (PVar "site")) (EMatch (EApp (EVar "siteTrapDecl") (EVar "fn")) (arm (PCon "None") () (EApp (EApp (EVar "gapU") (EVar "e")) (EBinOp "++" (ELit (LString "unknown located trap: ")) (EVar "fn")))) (arm (PCon "Some" (PVar "decl")) () (EBlock (DoExpr (EIf (EApp (EApp (EVar "contains") (EVar "fn")) (EUnOp "!" (EFieldAccess (EVar "e") "siteTraps"))) (ELit LUnit) (EBlock (DoExpr (EApp (EApp (EVar "registerL") (EVar "e")) (EApp (EApp (EApp (EVar "declareSymbol") (EApp (EVar "Foreign") (EBinOp "++" (EVar "fn") (ELit (LString "_at"))))) (EApp (EVar "runtimePrototype") (EVar "decl"))) (EUnOp "!" (EFieldAccess (EVar "e") "symOrigin"))))) (DoExpr (EApp (EApp (EVar "setRef") (EFieldAccess (EVar "e") "siteTraps")) (EBinOp "::" (EVar "fn") (EUnOp "!" (EFieldAccess (EVar "e") "siteTraps")))))))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (ELit (LString ""))) (ELit (LString "void"))) (EBinOp "++" (EVar "fn") (ELit (LString "_at")))) (EApp (EVar "i64Ops") (EBinOp "++" (EVar "args") (EListLit (EVar "site")))))))))))
 (DTypeSig false "siteTrapDeclares" (TyFun (TyCon "Emit") (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "siteTrapDeclares" ((PVar "e")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "fn")) (EMatch (EApp (EVar "siteTrapDecl") (EVar "fn")) (arm (PCon "Some" (PVar "decl")) () (EBinOp "++" (ELit (LString "declare ")) (EApp (EApp (EVar "prototypeText") (EBinOp "++" (EVar "fn") (ELit (LString "_at")))) (EApp (EVar "runtimePrototype") (EVar "decl"))))) (arm (PCon "None") () (EApp (EApp (EVar "gapStr") (EVar "e")) (EBinOp "++" (ELit (LString "unknown located trap: ")) (EVar "fn"))))))) (EApp (EVar "reverseL") (EUnOp "!" (EFieldAccess (EVar "e") "siteTraps")))))
 (DTypeSig false "siteFileTable" (TyFun (TyCon "Emit") (TyApp (TyCon "List") (TyCon "String"))))
@@ -18293,6 +18305,7 @@ runtimeName e symbol = optionOr "" (externRuntimeKey e.externFacts symbol)
 (DTypeSig false "emitFailTrap" (TyFun (TyCon "Emit") (TyFun (TyCon "FailSite") (TyCon "Unit"))))
 (DFunDef false "emitFailTrap" ((PVar "e") (PCon "NoArm" (PVar "l"))) (EBlock (DoExpr (EApp (EApp (EApp (EApp (EVar "emitTrapCall") (EVar "e")) (ELit (LString "mdk_nonexhaustive_match"))) (EListLit)) (EApp (EApp (EVar "siteImm") (EVar "e")) (EVar "l")))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (ELit (LString "  unreachable"))))))
 (DFunDef false "emitFailTrap" ((PVar "e") (PCon "LetRefuted" (PVar "l"))) (EBlock (DoExpr (EApp (EApp (EApp (EApp (EVar "emitTrapCall") (EVar "e")) (ELit (LString "mdk_let_refute"))) (EListLit)) (EApp (EApp (EVar "siteImm") (EVar "e")) (EVar "l")))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (ELit (LString "  unreachable"))))))
+(DFunDef false "emitFailTrap" ((PVar "e") (PCon "VariantMiss" (PVar "l") (PVar "con"))) (EBlock (DoLet false false (PTuple (PVar "name") PWild) (EApp (EApp (EVar "emitLit") (EVar "e")) (EApp (EVar "LString") (EVar "con")))) (DoExpr (EApp (EApp (EApp (EApp (EVar "emitSiteTrapCall") (EVar "e")) (ELit (LString "mdk_variant_update_miss"))) (EListLit (EVar "name"))) (EApp (EApp (EVar "siteImm") (EVar "e")) (EVar "l")))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (ELit (LString "  unreachable"))))))
 (DTypeSig false "emitCmp" (TyFun (TyCon "Emit") (TyFun (TyApp (TyCon "OrdMap") (TyTuple (TyCon "String") (TyCon "LTy"))) (TyFun (TyCon "String") (TyFun (TyCon "CExpr") (TyFun (TyCon "CExpr") (TyFun (TyCon "String") (TyTuple (TyCon "String") (TyCon "LTy")))))))))
 (DFunDef false "emitCmp" ((PVar "e") (PVar "env") (PVar "op") (PVar "l") (PVar "r") (PVar "tag")) (EIf (EApp (EVar "isBoxed64Head") (EVar "tag")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "emitU64Cmp") (EVar "e")) (EVar "env")) (EApp (EVar "isI64Head") (EVar "tag"))) (EVar "op")) (EVar "l")) (EVar "r")) (EIf (EBinOp "==" (EVar "tag") (ELit (LString "U32"))) (EApp (EApp (EApp (EApp (EApp (EVar "emitU32Cmp") (EVar "e")) (EVar "env")) (EVar "op")) (EVar "l")) (EVar "r")) (EIf (EApp (EVar "scalarTagIsInt") (EVar "tag")) (EApp (EApp (EApp (EApp (EApp (EVar "emitIntCmp") (EVar "e")) (EVar "env")) (EVar "op")) (EVar "l")) (EVar "r")) (EIf (EApp (EApp (EVar "computesAsDouble") (EVar "env")) (EVar "l")) (EApp (EApp (EApp (EApp (EApp (EVar "emitFloatCmp") (EVar "e")) (EVar "env")) (EVar "op")) (EVar "l")) (EVar "r")) (EApp (EApp (EApp (EApp (EApp (EVar "emitCmpW") (EVar "e")) (EVar "env")) (EVar "op")) (EVar "l")) (EVar "r")))))))
 (DTypeSig false "emitIntCmp" (TyFun (TyCon "Emit") (TyFun (TyApp (TyCon "OrdMap") (TyTuple (TyCon "String") (TyCon "LTy"))) (TyFun (TyCon "String") (TyFun (TyCon "CExpr") (TyFun (TyCon "CExpr") (TyTuple (TyCon "String") (TyCon "LTy"))))))))

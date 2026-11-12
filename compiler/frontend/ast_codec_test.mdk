@@ -952,11 +952,8 @@ dumpPropParam (PropParam a0 a1 a2) =
   SList [SAtom "ctor:PropParam.PropParam", dumpString a0, dumpLoc a1, dumpTy a2]
 
 dumpMethodDefault : MethodDefault -> SExp
-dumpMethodDefault (MethodDefault a0 a1) = SList [
-  SAtom "ctor:MethodDefault.MethodDefault",
-  dumpList dumpPat a0,
-  dumpExpr a1,
-]
+dumpMethodDefault (MethodDefault a0) =
+  SList [SAtom "ctor:MethodDefault.MethodDefault", dumpList dumpFunClause a0]
 
 dumpIfaceMethod : IfaceMethod -> SExp
 dumpIfaceMethod (IfaceMethod a0 a1 a2 a3) = SList [

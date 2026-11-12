@@ -1,0 +1,7 @@
+interface Get a where
+  get : a -> Option Int -> Int
+  get _ (Some x) = x
+  -- the fallback when nothing was given
+  get _ None = 100
+  other : a -> Int
+  other _ = 1

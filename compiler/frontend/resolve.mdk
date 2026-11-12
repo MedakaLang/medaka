@@ -44,6 +44,8 @@ import frontend.ast.{
   RecPatField(..),
   Guard(..),
   Arm(..),
+  implMethodName,
+  noDeclLoc,
   DoStmt(..),
   InterpPart(..),
   GuardArm(..),
@@ -262,6 +264,9 @@ public export data ResError =
   -- genuine duplicate (a value binding admits exactly one clause), unlike a
   -- multi-clause function whose clauses each carry >=1 discriminating pattern
   | DuplicateValueBinding String (Option Loc)
+  -- a clause group whose clauses take different numbers of parameters: the
+  -- name, the group's first clause's count, the differing clause's count
+  | ClauseArityMismatch String Int Int (Option Loc)
   -- S-2: a top-level name carries >=2 own type signatures (`f : T` written
   -- twice for the same `f`) — the unambiguous discriminator between a
   -- legitimate multi-clause function (exactly ONE signature, N clause bodies)
@@ -422,6 +427,7 @@ resErrorLoc (UnknownModule _ l) = l
 resErrorLoc (NonRecursiveValueLet _ l) = l
 resErrorLoc (DuplicateBinding _ l) = l
 resErrorLoc (DuplicateValueBinding _ l) = l
+resErrorLoc (ClauseArityMismatch _ _ _ l) = l
 resErrorLoc (DuplicateSignature _ l _) = l
 resErrorLoc (OrphanSignature _ l _) = l
 resErrorLoc (DuplicateBinder _ _ l) = l
@@ -1775,6 +1781,7 @@ checkLetGroup cur env scope binds body =
 checkLetBind : Option Loc -> Env -> Scope -> LetBind -> List ResError
 checkLetBind cur env scope (LetBind n clauses _ _) =
   letBindDupErrors cur n clauses
+    ++ clauseArityErrors n (map (funClauseArity cur) clauses)
     ++ flatMap (checkFunClause cur env scope) clauses
 
 -- A let/where binding whose clause run includes a NULLARY clause (`y = e`, no
@@ -2054,9 +2061,15 @@ checkSuper env (Super { superHead = iface }) =
 
 checkIfaceMethod : Env -> IfaceMethod -> List ResError
 checkIfaceMethod env (IfaceMethod _ t None _) = checkType None env t
-checkIfaceMethod env (IfaceMethod _ t (Some (MethodDefault pats body)) _) =
-  checkType None env t
-    ++ flatMap (checkPat (firstExprLoc body) env) pats
+checkIfaceMethod env (IfaceMethod _ t (Some (MethodDefault clauses)) _) =
+  checkType None env t ++ flatMap (checkDefaultClause env) clauses
+
+checkDefaultClause : Env -> FunClause -> List ResError
+checkDefaultClause env (FunClause pats body) = checkClauseBody env pats body
+
+checkClauseBody : Env -> List Pat -> Expr -> List ResError
+checkClauseBody env pats body =
+  flatMap (checkPat (firstExprLoc body) env) pats
     ++ checkExpr None env (mkScope (patsBindings pats)) body
 
 -- `firstTyLocList tyargs` is the impl HEAD's own span (`impl Iface Ty1 Ty2…`) —
@@ -2107,9 +2120,7 @@ checkRequire env (Require { requireHead = iface, requireArgs = tys }) =
     ++ flatMap (checkType None env) tys
 
 checkImplMethod : Env -> ImplMethod -> List ResError
-checkImplMethod env (ImplMethod _ pats body) =
-  flatMap (checkPat (firstExprLoc body) env) pats
-    ++ checkExpr None env (mkScope (patsBindings pats)) body
+checkImplMethod env (ImplMethod _ pats body) = checkClauseBody env pats body
 
 checkImplIface : Env -> String -> List ImplMethod -> List ResError
 checkImplIface env iface methods
@@ -2321,6 +2332,8 @@ buildErrors preludeDecls coreExp prog =
     ++ orphanSignatureErrors prog
     ++ contigErrs
     ++ dupValErrs
+    ++ filterOutNamesIn nullaryDupNames dvbName (topClauseArityErrors prog)
+    ++ flatMap declClauseArityErrors prog
 
 -- Validate every `core` use-path's members against the prelude's real surface.
 --
@@ -2481,6 +2494,100 @@ isTransparentDecl : Decl -> Bool
 isTransparentDecl (DAttrib _ d) = isTransparentDecl d
 isTransparentDecl (DTypeSig _ _ _ _) = True
 isTransparentDecl _ = False
+
+-- The one arity rule: every clause of a group takes the same number of
+-- parameters (Haskell 2010 4.4.3.1).  Input is one (arity, loc) per clause in
+-- source order; the result is the first clause whose arity differs from the
+-- group's first, reported once at that clause.  An eta-reduced single clause
+-- and any all-equal group (zero included) pass.
+clauseArityErrors : String -> List (Int, Option Loc) -> List ResError
+clauseArityErrors _ [] = []
+clauseArityErrors n ((a, _) :: rest) = against rest
+  where
+    against [] = []
+    against ((b, l) :: more)
+      | b == a = against more
+      | otherwise = [ClauseArityMismatch n a b l]
+
+funClauseArity : Option Loc -> FunClause -> (Int, Option Loc)
+funClauseArity cur (FunClause ps body) =
+  (listLen ps, orElseLoc (firstExprLoc body) cur)
+
+-- Top-level clause runs (contiguous same-name DFunDef/DLetGroup clauses,
+-- DTypeSig transparent), the same grouping `dupValueBindingErrors` uses.
+topClauseArityErrors : List Decl -> List ResError
+topClauseArityErrors prog = topArityGo "" [] prog
+
+-- run = the current run's name ("" before the first), acc = its clauses so far,
+-- newest first.
+topArityGo : String -> List (Int, Option Loc) -> List Decl -> List ResError
+topArityGo run acc [] = clauseArityErrors run (reverseL acc)
+topArityGo run acc (d :: rest)
+  | isTransparentDecl d = topArityGo run acc rest
+  | otherwise = match topArityClauses d
+    [] => clauseArityErrors run (reverseL acc) ++ topArityGo "" [] rest
+    entries => topArityEntries run acc entries rest
+
+topArityEntries : String ->
+  List (Int, Option Loc) ->
+  List (String, (Int, Option Loc)) ->
+  List Decl ->
+  List ResError
+topArityEntries run acc [] rest = topArityGo run acc rest
+topArityEntries run acc ((n, entry) :: more) rest
+  | run == n = topArityEntries run (entry :: acc) more rest
+  | otherwise =
+    clauseArityErrors run (reverseL acc) ++ topArityEntries n [entry] more rest
+
+-- The clause's own name token; the body's first span when the parse was unlocated.
+siteOrBody : Loc -> Expr -> Option Loc
+siteOrBody site body
+  | site == noDeclLoc = firstExprLoc body
+  | otherwise = Some site
+
+-- Every clause a declaration contributes to a named function: one for a
+-- DFunDef, one per clause of each bind of a DLetGroup (`let rec f ...`), none
+-- for any other decl.
+topArityClauses : Decl -> List (String, (Int, Option Loc))
+topArityClauses (DAttrib _ d) = topArityClauses d
+topArityClauses (DFunDef _ n ps body site _) =
+  [(n, (listLen ps, siteOrBody site body))]
+topArityClauses (DLetGroup _ binds) = flatMap letBindArityClauses binds
+topArityClauses _ = []
+
+letBindArityClauses : LetBind -> List (String, (Int, Option Loc))
+letBindArityClauses (LetBind n clauses site _) =
+  map
+    (c => match c
+      FunClause ps body => (n, (listLen ps, siteOrBody site body)))
+    clauses
+
+-- Impl methods and interface defaults.
+declClauseArityErrors : Decl -> List ResError
+declClauseArityErrors (DAttrib _ d) = declClauseArityErrors d
+declClauseArityErrors (DImpl { methods, ... }) = implArityErrors methods
+declClauseArityErrors (DInterface { methods, ... }) =
+  flatMap ifaceDefaultArityErrors methods
+declClauseArityErrors _ = []
+
+implArityErrors : List ImplMethod -> List ResError
+implArityErrors ms =
+  flatMap
+    (n => clauseArityErrors n (implClauseArities n ms))
+    (dedup (map implMethodName ms))
+
+implClauseArities : String -> List ImplMethod -> List (Int, Option Loc)
+implClauseArities n ms = filterMap (implClauseArity n) ms
+
+implClauseArity : String -> ImplMethod -> Option (Int, Option Loc)
+implClauseArity n (ImplMethod m ps body)
+  | m == n = Some (listLen ps, firstExprLoc body)
+  | otherwise = None
+
+ifaceDefaultArityErrors : IfaceMethod -> List ResError
+ifaceDefaultArityErrors (IfaceMethod n _ (Some (MethodDefault cs)) mloc) =
+  clauseArityErrors n (map (funClauseArity mloc) cs)
+ifaceDefaultArityErrors _ = []
 
 -- Phase 148: the clauses of a top-level value binding must be contiguous.  Two
 -- same-named DFunDef/DLetGroup clause-runs separated by an intervening clause-body
@@ -2875,6 +2982,8 @@ resErrorSexp (NonRecursiveValueLet n _) =
 resErrorSexp (DuplicateBinding n _) = "(DuplicateBinding " ++ escStr n ++ ")"
 resErrorSexp (DuplicateValueBinding n _) =
   "(DuplicateValueBinding " ++ escStr n ++ ")"
+resErrorSexp (ClauseArityMismatch n a b _) =
+  "(ClauseArityMismatch \{escStr n} \{intToString a} \{intToString b})"
 resErrorSexp (DuplicateSignature n _ _) =
   "(DuplicateSignature " ++ escStr n ++ ")"
 resErrorSexp (OrphanSignature n _ _) = "(OrphanSignature " ++ escStr n ++ ")"
@@ -3057,6 +3166,8 @@ ppResError (DuplicateBinding n _) =
   "clauses of `\{n}` must be contiguous; group its clauses and signature together"
 ppResError (DuplicateValueBinding n _) =
   "duplicate definition of `\{n}`; rename or remove this one"
+ppResError (ClauseArityMismatch n a b _) =
+  "the clauses of `\{n}` must take the same number of parameters, but the first takes \{intToString a} and this one takes \{intToString b}"
 ppResError (DuplicateSignature n _ (Some (Loc _ l _ _ _))) =
   "duplicate definition of `\{n}`, first defined at line \{intToString l}; rename or remove this one"
 ppResError (DuplicateSignature n _ None) =
@@ -3164,6 +3275,7 @@ resErrorCode (UnknownModule _ _) = RUnknownModule
 resErrorCode (NonRecursiveValueLet _ _) = RNonrecValueLet
 resErrorCode (DuplicateBinding _ _) = RDuplicateBinding
 resErrorCode (DuplicateValueBinding _ _) = RDupBinding
+resErrorCode (ClauseArityMismatch _ _ _ _) = RClauseArity
 resErrorCode (DuplicateSignature _ _ _) = RDuplicateSignature
 resErrorCode (OrphanSignature _ _ _) = ROrphanSignature
 resErrorCode (DuplicateBinder _ _ _) = RDupBinder
@@ -4820,12 +4932,8 @@ stampDecl _ (d@(DTypeSig _ _ _ _ | DExtern _ | DData {  } | DUse _ _ _ | DEffect
 
 stampIfaceMethod : OrdMap Int -> IfaceMethod -> IfaceMethod
 stampIfaceMethod _ (IfaceMethod nm ty None mloc) = IfaceMethod nm ty None mloc
-stampIfaceMethod top (IfaceMethod nm ty (Some (MethodDefault pats body)) mloc) =
-  IfaceMethod
-    nm
-    ty
-    (Some (MethodDefault pats (stampExpr (insertParams pats top) body)))
-    mloc
+stampIfaceMethod top (IfaceMethod nm ty (Some (MethodDefault clauses)) mloc) =
+  IfaceMethod nm ty (Some (MethodDefault (map (stampClause top) clauses))) mloc
 
 stampImplMethod : OrdMap Int -> ImplMethod -> ImplMethod
 stampImplMethod top (ImplMethod nm pats body) =
@@ -5605,12 +5713,8 @@ unqualDecl _ (d@(DTypeSig _ _ _ _ | DExtern _ | DData {  } | DUse _ _ _ | DEffec
 
 unqualIfaceMethod : AliasCtx -> IfaceMethod -> IfaceMethod
 unqualIfaceMethod _ (IfaceMethod nm ty None mloc) = IfaceMethod nm ty None mloc
-unqualIfaceMethod ctx (IfaceMethod nm ty (Some (MethodDefault pats body)) mloc) =
-  IfaceMethod
-    nm
-    ty
-    (Some (MethodDefault (map (unqualPat ctx) pats) (unqualExpr ctx body)))
-    mloc
+unqualIfaceMethod ctx (IfaceMethod nm ty (Some (MethodDefault clauses)) mloc) =
+  IfaceMethod nm ty (Some (MethodDefault (map (unqualClause ctx) clauses))) mloc
 
 unqualImplMethod : AliasCtx -> ImplMethod -> ImplMethod
 unqualImplMethod ctx (ImplMethod nm pats body) =

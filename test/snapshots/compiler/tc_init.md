@@ -1,5 +1,5 @@
 # META
-source_lines=2003
+source_lines=2013
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_init: the initialisation graph of one module's top-level values, the two rules read off
@@ -928,8 +928,8 @@ rawNodesGo mid k ((DInterface { name, methods, ifaceOrigin }) :: rest) acc =
     rest
     (fold
       (acc2 m => match m
-        IfaceMethod n _ (Some (MethodDefault ps body)) _ =>
-          defaultNode (ifaceIdentity ifaceOrigin name) name n ps body :: acc2
+        IfaceMethod n _ (Some (MethodDefault clauses)) _ =>
+          defaultNode (ifaceIdentity ifaceOrigin name) name n clauses :: acc2
         IfaceMethod _ _ None _ => acc2)
       acc
       methods)
@@ -964,14 +964,20 @@ bindingNode n bodies loc = RawNode {
 
 -- The default body of method [method] of the local interface [iface], keyed [ifaceKey]; a
 -- site in it is recorded under the method's name.
-defaultNode : String -> String -> String -> List Pat -> Expr -> RawNode
-defaultNode ifaceKey iface method ps body = RawNode {
+defaultNode : String -> String -> String -> List FunClause -> RawNode
+defaultNode ifaceKey iface method clauses = RawNode {
   rnodeName = defaultReachKey ifaceKey method,
   rnodeLabel = "default \{iface}.\{method}",
   rnodeKind = DefaultNode,
-  rnodeArity = length ps,
+  rnodeArity = match clauses
+    (FunClause ps _) :: _ => length ps
+    [] => 0,
   rnodeLoc = None,
-  rnodeBodies = [(ps, body)],
+  rnodeBodies =
+    map
+      (c => match c
+        FunClause ps body => (ps, body))
+      clauses,
   rnodeKey = ifaceKey,
   rnodeOrphan = False,
   rnodeEncls = [method],
@@ -1014,8 +1020,12 @@ localDefaults ((DInterface { name, methods, ifaceOrigin }) :: rest) acc =
   let defaults =
     flatMap
       (m => match m
-        IfaceMethod n _ (Some (MethodDefault ps body)) _ =>
-          [LocalDefault { ldMethod = n, ldParams = ps, ldBody = body }]
+        IfaceMethod n _ (Some (MethodDefault clauses)) _ =>
+          map
+            (c => match c
+              FunClause ps body =>
+                LocalDefault { ldMethod = n, ldParams = ps, ldBody = body })
+            clauses
         IfaceMethod _ _ None _ => [])
       methods
   localDefaults rest (omInsert (ifaceIdentity ifaceOrigin name) defaults acc)
@@ -2149,7 +2159,7 @@ kahn g members dependents indegree ready out = match M.minView ready
 (DFunDef false "rawNodesGo" ((PVar "mid") (PVar "k") (PCons (PCon "DEffect" PWild PWild PWild PWild PWild PWild) (PVar "rest")) (PVar "acc")) (EApp (EApp (EApp (EApp (EVar "rawNodesGo") (EVar "mid")) (EVar "k")) (EVar "rest")) (EVar "acc")))
 (DFunDef false "rawNodesGo" ((PVar "mid") (PVar "k") (PCons (PCon "DProp" PWild PWild PWild PWild) (PVar "rest")) (PVar "acc")) (EApp (EApp (EApp (EApp (EVar "rawNodesGo") (EVar "mid")) (EVar "k")) (EVar "rest")) (EVar "acc")))
 (DFunDef false "rawNodesGo" ((PVar "mid") (PVar "k") (PCons (PCon "DTest" PWild PWild PWild) (PVar "rest")) (PVar "acc")) (EApp (EApp (EApp (EApp (EVar "rawNodesGo") (EVar "mid")) (EVar "k")) (EVar "rest")) (EVar "acc")))
-(DFunDef false "rawNodesGo" ((PVar "mid") (PVar "k") (PCons (PRec "DInterface" ((rf "name" None) (rf "methods" None) (rf "ifaceOrigin" None)) false) (PVar "rest")) (PVar "acc")) (EApp (EApp (EApp (EApp (EVar "rawNodesGo") (EVar "mid")) (EVar "k")) (EVar "rest")) (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "acc2") (PVar "m")) (EMatch (EVar "m") (arm (PCon "IfaceMethod" (PVar "n") PWild (PCon "Some" (PCon "MethodDefault" (PVar "ps") (PVar "body"))) PWild) () (EBinOp "::" (EApp (EApp (EApp (EApp (EApp (EVar "defaultNode") (EApp (EApp (EVar "ifaceIdentity") (EVar "ifaceOrigin")) (EVar "name"))) (EVar "name")) (EVar "n")) (EVar "ps")) (EVar "body")) (EVar "acc2"))) (arm (PCon "IfaceMethod" PWild PWild (PCon "None") PWild) () (EVar "acc2"))))) (EVar "acc")) (EVar "methods"))))
+(DFunDef false "rawNodesGo" ((PVar "mid") (PVar "k") (PCons (PRec "DInterface" ((rf "name" None) (rf "methods" None) (rf "ifaceOrigin" None)) false) (PVar "rest")) (PVar "acc")) (EApp (EApp (EApp (EApp (EVar "rawNodesGo") (EVar "mid")) (EVar "k")) (EVar "rest")) (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "acc2") (PVar "m")) (EMatch (EVar "m") (arm (PCon "IfaceMethod" (PVar "n") PWild (PCon "Some" (PCon "MethodDefault" (PVar "clauses"))) PWild) () (EBinOp "::" (EApp (EApp (EApp (EApp (EVar "defaultNode") (EApp (EApp (EVar "ifaceIdentity") (EVar "ifaceOrigin")) (EVar "name"))) (EVar "name")) (EVar "n")) (EVar "clauses")) (EVar "acc2"))) (arm (PCon "IfaceMethod" PWild PWild (PCon "None") PWild) () (EVar "acc2"))))) (EVar "acc")) (EVar "methods"))))
 (DFunDef false "rawNodesGo" ((PVar "mid") (PVar "k") (PCons (PRec "DTypeAlias" ((rf "tyAliasName" PWild)) false) (PVar "rest")) (PVar "acc")) (EApp (EApp (EApp (EApp (EVar "rawNodesGo") (EVar "mid")) (EVar "k")) (EVar "rest")) (EVar "acc")))
 (DFunDef false "rawNodesGo" ((PVar "mid") (PVar "k") (PCons (PRec "DNewtype" ((rf "newtypeName" PWild)) false) (PVar "rest")) (PVar "acc")) (EApp (EApp (EApp (EApp (EVar "rawNodesGo") (EVar "mid")) (EVar "k")) (EVar "rest")) (EVar "acc")))
 (DTypeSig false "addClause" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Pat")) (TyFun (TyCon "Expr") (TyFun (TyCon "Loc") (TyFun (TyApp (TyCon "List") (TyCon "RawNode")) (TyApp (TyCon "List") (TyCon "RawNode"))))))))
@@ -2157,8 +2167,8 @@ kahn g members dependents indegree ready out = match M.minView ready
 (DFunDef false "addClause" ((PVar "n") (PVar "ps") (PVar "body") (PVar "site") (PVar "acc")) (EBinOp "::" (EApp (EApp (EApp (EVar "bindingNode") (EVar "n")) (EListLit (ETuple (EVar "ps") (EVar "body")))) (EApp (EVar "Some") (EVar "site"))) (EVar "acc")))
 (DTypeSig false "bindingNode" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyApp (TyCon "List") (TyCon "Pat")) (TyCon "Expr"))) (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyCon "RawNode")))))
 (DFunDef false "bindingNode" ((PVar "n") (PVar "bodies") (PVar "loc")) (ERecordCreate "RawNode" ((fa "rnodeName" (EVar "n")) (fa "rnodeLabel" (EVar "n")) (fa "rnodeKind" (EVar "FunctionNode")) (fa "rnodeArity" (EMatch (EVar "bodies") (arm (PCons (PTuple (PVar "ps") PWild) PWild) () (EApp (EVar "length") (EVar "ps"))) (arm (PList) () (ELit (LInt 0))))) (fa "rnodeLoc" (EVar "loc")) (fa "rnodeBodies" (EVar "bodies")) (fa "rnodeKey" (ELit (LString ""))) (fa "rnodeOrphan" (EVar "False")) (fa "rnodeEncls" (EListLit (EVar "n"))))))
-(DTypeSig false "defaultNode" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Pat")) (TyFun (TyCon "Expr") (TyCon "RawNode")))))))
-(DFunDef false "defaultNode" ((PVar "ifaceKey") (PVar "iface") (PVar "method") (PVar "ps") (PVar "body")) (ERecordCreate "RawNode" ((fa "rnodeName" (EApp (EApp (EVar "defaultReachKey") (EVar "ifaceKey")) (EVar "method"))) (fa "rnodeLabel" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "default ")) (EApp (EVar "$core.display") (EVar "iface"))) (ELit (LString "."))) (EApp (EVar "$core.display") (EVar "method"))) (ELit (LString "")))) (fa "rnodeKind" (EVar "DefaultNode")) (fa "rnodeArity" (EApp (EVar "length") (EVar "ps"))) (fa "rnodeLoc" (EVar "None")) (fa "rnodeBodies" (EListLit (ETuple (EVar "ps") (EVar "body")))) (fa "rnodeKey" (EVar "ifaceKey")) (fa "rnodeOrphan" (EVar "False")) (fa "rnodeEncls" (EListLit (EVar "method"))))))
+(DTypeSig false "defaultNode" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "FunClause")) (TyCon "RawNode"))))))
+(DFunDef false "defaultNode" ((PVar "ifaceKey") (PVar "iface") (PVar "method") (PVar "clauses")) (ERecordCreate "RawNode" ((fa "rnodeName" (EApp (EApp (EVar "defaultReachKey") (EVar "ifaceKey")) (EVar "method"))) (fa "rnodeLabel" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "default ")) (EApp (EVar "$core.display") (EVar "iface"))) (ELit (LString "."))) (EApp (EVar "$core.display") (EVar "method"))) (ELit (LString "")))) (fa "rnodeKind" (EVar "DefaultNode")) (fa "rnodeArity" (EMatch (EVar "clauses") (arm (PCons (PCon "FunClause" (PVar "ps") PWild) PWild) () (EApp (EVar "length") (EVar "ps"))) (arm (PList) () (ELit (LInt 0))))) (fa "rnodeLoc" (EVar "None")) (fa "rnodeBodies" (EApp (EApp (EVar "map") (ELam ((PVar "c")) (EMatch (EVar "c") (arm (PCon "FunClause" (PVar "ps") (PVar "body")) () (ETuple (EVar "ps") (EVar "body")))))) (EVar "clauses"))) (fa "rnodeKey" (EVar "ifaceKey")) (fa "rnodeOrphan" (EVar "False")) (fa "rnodeEncls" (EListLit (EVar "method"))))))
 (DTypeSig false "declaredIn" (TyFun (TyCon "String") (TyFun (TyCon "TyConOrigin") (TyCon "Bool"))))
 (DFunDef false "declaredIn" ((PVar "mid") (PCon "OriginModule" (PVar "m"))) (EBinOp "==" (EVar "m") (EVar "mid")))
 (DFunDef false "declaredIn" (PWild PWild) (EVar "False"))
@@ -2178,7 +2188,7 @@ kahn g members dependents indegree ready out = match M.minView ready
 (DTypeSig false "localDefaults" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "LocalDefault"))) (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "LocalDefault"))))))
 (DFunDef false "localDefaults" ((PList) (PVar "acc")) (EVar "acc"))
 (DFunDef false "localDefaults" ((PCons (PCon "DAttrib" PWild (PVar "d")) (PVar "rest")) (PVar "acc")) (EApp (EApp (EVar "localDefaults") (EBinOp "::" (EVar "d") (EVar "rest"))) (EVar "acc")))
-(DFunDef false "localDefaults" ((PCons (PRec "DInterface" ((rf "name" None) (rf "methods" None) (rf "ifaceOrigin" None)) false) (PVar "rest")) (PVar "acc")) (EBlock (DoLet false false (PVar "defaults") (EApp (EApp (EVar "flatMap") (ELam ((PVar "m")) (EMatch (EVar "m") (arm (PCon "IfaceMethod" (PVar "n") PWild (PCon "Some" (PCon "MethodDefault" (PVar "ps") (PVar "body"))) PWild) () (EListLit (ERecordCreate "LocalDefault" ((fa "ldMethod" (EVar "n")) (fa "ldParams" (EVar "ps")) (fa "ldBody" (EVar "body")))))) (arm (PCon "IfaceMethod" PWild PWild (PCon "None") PWild) () (EListLit))))) (EVar "methods"))) (DoExpr (EApp (EApp (EVar "localDefaults") (EVar "rest")) (EApp (EApp (EApp (EVar "omInsert") (EApp (EApp (EVar "ifaceIdentity") (EVar "ifaceOrigin")) (EVar "name"))) (EVar "defaults")) (EVar "acc"))))))
+(DFunDef false "localDefaults" ((PCons (PRec "DInterface" ((rf "name" None) (rf "methods" None) (rf "ifaceOrigin" None)) false) (PVar "rest")) (PVar "acc")) (EBlock (DoLet false false (PVar "defaults") (EApp (EApp (EVar "flatMap") (ELam ((PVar "m")) (EMatch (EVar "m") (arm (PCon "IfaceMethod" (PVar "n") PWild (PCon "Some" (PCon "MethodDefault" (PVar "clauses"))) PWild) () (EApp (EApp (EVar "map") (ELam ((PVar "c")) (EMatch (EVar "c") (arm (PCon "FunClause" (PVar "ps") (PVar "body")) () (ERecordCreate "LocalDefault" ((fa "ldMethod" (EVar "n")) (fa "ldParams" (EVar "ps")) (fa "ldBody" (EVar "body")))))))) (EVar "clauses"))) (arm (PCon "IfaceMethod" PWild PWild (PCon "None") PWild) () (EListLit))))) (EVar "methods"))) (DoExpr (EApp (EApp (EVar "localDefaults") (EVar "rest")) (EApp (EApp (EApp (EVar "omInsert") (EApp (EApp (EVar "ifaceIdentity") (EVar "ifaceOrigin")) (EVar "name"))) (EVar "defaults")) (EVar "acc"))))))
 (DFunDef false "localDefaults" ((PCons PWild (PVar "rest")) (PVar "acc")) (EApp (EApp (EVar "localDefaults") (EVar "rest")) (EVar "acc")))
 (DTypeSig false "localMethodNames" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyApp (TyCon "OrdMap") (TyCon "Unit")))))
 (DFunDef false "localMethodNames" ((PList) (PVar "acc")) (EVar "acc"))
@@ -2549,7 +2559,7 @@ kahn g members dependents indegree ready out = match M.minView ready
 (DFunDef false "rawNodesGo" ((PVar "mid") (PVar "k") (PCons (PCon "DEffect" PWild PWild PWild PWild PWild PWild) (PVar "rest")) (PVar "acc")) (EApp (EApp (EApp (EApp (EVar "rawNodesGo") (EVar "mid")) (EVar "k")) (EVar "rest")) (EVar "acc")))
 (DFunDef false "rawNodesGo" ((PVar "mid") (PVar "k") (PCons (PCon "DProp" PWild PWild PWild PWild) (PVar "rest")) (PVar "acc")) (EApp (EApp (EApp (EApp (EVar "rawNodesGo") (EVar "mid")) (EVar "k")) (EVar "rest")) (EVar "acc")))
 (DFunDef false "rawNodesGo" ((PVar "mid") (PVar "k") (PCons (PCon "DTest" PWild PWild PWild) (PVar "rest")) (PVar "acc")) (EApp (EApp (EApp (EApp (EVar "rawNodesGo") (EVar "mid")) (EVar "k")) (EVar "rest")) (EVar "acc")))
-(DFunDef false "rawNodesGo" ((PVar "mid") (PVar "k") (PCons (PRec "DInterface" ((rf "name" None) (rf "methods" None) (rf "ifaceOrigin" None)) false) (PVar "rest")) (PVar "acc")) (EApp (EApp (EApp (EApp (EVar "rawNodesGo") (EVar "mid")) (EVar "k")) (EVar "rest")) (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "acc2") (PVar "m")) (EMatch (EVar "m") (arm (PCon "IfaceMethod" (PVar "n") PWild (PCon "Some" (PCon "MethodDefault" (PVar "ps") (PVar "body"))) PWild) () (EBinOp "::" (EApp (EApp (EApp (EApp (EApp (EVar "defaultNode") (EApp (EApp (EVar "ifaceIdentity") (EVar "ifaceOrigin")) (EVar "name"))) (EVar "name")) (EVar "n")) (EVar "ps")) (EVar "body")) (EVar "acc2"))) (arm (PCon "IfaceMethod" PWild PWild (PCon "None") PWild) () (EVar "acc2"))))) (EVar "acc")) (EVar "methods"))))
+(DFunDef false "rawNodesGo" ((PVar "mid") (PVar "k") (PCons (PRec "DInterface" ((rf "name" None) (rf "methods" None) (rf "ifaceOrigin" None)) false) (PVar "rest")) (PVar "acc")) (EApp (EApp (EApp (EApp (EVar "rawNodesGo") (EVar "mid")) (EVar "k")) (EVar "rest")) (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "acc2") (PVar "m")) (EMatch (EVar "m") (arm (PCon "IfaceMethod" (PVar "n") PWild (PCon "Some" (PCon "MethodDefault" (PVar "clauses"))) PWild) () (EBinOp "::" (EApp (EApp (EApp (EApp (EVar "defaultNode") (EApp (EApp (EVar "ifaceIdentity") (EVar "ifaceOrigin")) (EVar "name"))) (EVar "name")) (EVar "n")) (EVar "clauses")) (EVar "acc2"))) (arm (PCon "IfaceMethod" PWild PWild (PCon "None") PWild) () (EVar "acc2"))))) (EVar "acc")) (EVar "methods"))))
 (DFunDef false "rawNodesGo" ((PVar "mid") (PVar "k") (PCons (PRec "DTypeAlias" ((rf "tyAliasName" PWild)) false) (PVar "rest")) (PVar "acc")) (EApp (EApp (EApp (EApp (EVar "rawNodesGo") (EVar "mid")) (EVar "k")) (EVar "rest")) (EVar "acc")))
 (DFunDef false "rawNodesGo" ((PVar "mid") (PVar "k") (PCons (PRec "DNewtype" ((rf "newtypeName" PWild)) false) (PVar "rest")) (PVar "acc")) (EApp (EApp (EApp (EApp (EVar "rawNodesGo") (EVar "mid")) (EVar "k")) (EVar "rest")) (EVar "acc")))
 (DTypeSig false "addClause" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Pat")) (TyFun (TyCon "Expr") (TyFun (TyCon "Loc") (TyFun (TyApp (TyCon "List") (TyCon "RawNode")) (TyApp (TyCon "List") (TyCon "RawNode"))))))))
@@ -2557,8 +2567,8 @@ kahn g members dependents indegree ready out = match M.minView ready
 (DFunDef false "addClause" ((PVar "n") (PVar "ps") (PVar "body") (PVar "site") (PVar "acc")) (EBinOp "::" (EApp (EApp (EApp (EVar "bindingNode") (EVar "n")) (EListLit (ETuple (EVar "ps") (EVar "body")))) (EApp (EVar "Some") (EVar "site"))) (EVar "acc")))
 (DTypeSig false "bindingNode" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyApp (TyCon "List") (TyCon "Pat")) (TyCon "Expr"))) (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyCon "RawNode")))))
 (DFunDef false "bindingNode" ((PVar "n") (PVar "bodies") (PVar "loc")) (ERecordCreate "RawNode" ((fa "rnodeName" (EVar "n")) (fa "rnodeLabel" (EVar "n")) (fa "rnodeKind" (EVar "FunctionNode")) (fa "rnodeArity" (EMatch (EVar "bodies") (arm (PCons (PTuple (PVar "ps") PWild) PWild) () (EApp (EMethodRef "length") (EVar "ps"))) (arm (PList) () (ELit (LInt 0))))) (fa "rnodeLoc" (EVar "loc")) (fa "rnodeBodies" (EVar "bodies")) (fa "rnodeKey" (ELit (LString ""))) (fa "rnodeOrphan" (EVar "False")) (fa "rnodeEncls" (EListLit (EVar "n"))))))
-(DTypeSig false "defaultNode" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Pat")) (TyFun (TyCon "Expr") (TyCon "RawNode")))))))
-(DFunDef false "defaultNode" ((PVar "ifaceKey") (PVar "iface") (PVar "method") (PVar "ps") (PVar "body")) (ERecordCreate "RawNode" ((fa "rnodeName" (EApp (EApp (EVar "defaultReachKey") (EVar "ifaceKey")) (EVar "method"))) (fa "rnodeLabel" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "default ")) (EApp (EVar "$core.display") (EVar "iface"))) (ELit (LString "."))) (EApp (EVar "$core.display") (EVar "method"))) (ELit (LString "")))) (fa "rnodeKind" (EVar "DefaultNode")) (fa "rnodeArity" (EApp (EMethodRef "length") (EVar "ps"))) (fa "rnodeLoc" (EVar "None")) (fa "rnodeBodies" (EListLit (ETuple (EVar "ps") (EVar "body")))) (fa "rnodeKey" (EVar "ifaceKey")) (fa "rnodeOrphan" (EVar "False")) (fa "rnodeEncls" (EListLit (EVar "method"))))))
+(DTypeSig false "defaultNode" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "FunClause")) (TyCon "RawNode"))))))
+(DFunDef false "defaultNode" ((PVar "ifaceKey") (PVar "iface") (PVar "method") (PVar "clauses")) (ERecordCreate "RawNode" ((fa "rnodeName" (EApp (EApp (EVar "defaultReachKey") (EVar "ifaceKey")) (EVar "method"))) (fa "rnodeLabel" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "default ")) (EApp (EVar "$core.display") (EVar "iface"))) (ELit (LString "."))) (EApp (EVar "$core.display") (EVar "method"))) (ELit (LString "")))) (fa "rnodeKind" (EVar "DefaultNode")) (fa "rnodeArity" (EMatch (EVar "clauses") (arm (PCons (PCon "FunClause" (PVar "ps") PWild) PWild) () (EApp (EMethodRef "length") (EVar "ps"))) (arm (PList) () (ELit (LInt 0))))) (fa "rnodeLoc" (EVar "None")) (fa "rnodeBodies" (EApp (EApp (EMethodRef "map") (ELam ((PVar "c")) (EMatch (EVar "c") (arm (PCon "FunClause" (PVar "ps") (PVar "body")) () (ETuple (EVar "ps") (EVar "body")))))) (EVar "clauses"))) (fa "rnodeKey" (EVar "ifaceKey")) (fa "rnodeOrphan" (EVar "False")) (fa "rnodeEncls" (EListLit (EVar "method"))))))
 (DTypeSig false "declaredIn" (TyFun (TyCon "String") (TyFun (TyCon "TyConOrigin") (TyCon "Bool"))))
 (DFunDef false "declaredIn" ((PVar "mid") (PCon "OriginModule" (PVar "m"))) (EBinOp "==" (EVar "m") (EVar "mid")))
 (DFunDef false "declaredIn" (PWild PWild) (EVar "False"))
@@ -2578,7 +2588,7 @@ kahn g members dependents indegree ready out = match M.minView ready
 (DTypeSig false "localDefaults" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "LocalDefault"))) (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "LocalDefault"))))))
 (DFunDef false "localDefaults" ((PList) (PVar "acc")) (EVar "acc"))
 (DFunDef false "localDefaults" ((PCons (PCon "DAttrib" PWild (PVar "d")) (PVar "rest")) (PVar "acc")) (EApp (EApp (EVar "localDefaults") (EBinOp "::" (EVar "d") (EVar "rest"))) (EVar "acc")))
-(DFunDef false "localDefaults" ((PCons (PRec "DInterface" ((rf "name" None) (rf "methods" None) (rf "ifaceOrigin" None)) false) (PVar "rest")) (PVar "acc")) (EBlock (DoLet false false (PVar "defaults") (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "m")) (EMatch (EVar "m") (arm (PCon "IfaceMethod" (PVar "n") PWild (PCon "Some" (PCon "MethodDefault" (PVar "ps") (PVar "body"))) PWild) () (EListLit (ERecordCreate "LocalDefault" ((fa "ldMethod" (EVar "n")) (fa "ldParams" (EVar "ps")) (fa "ldBody" (EVar "body")))))) (arm (PCon "IfaceMethod" PWild PWild (PCon "None") PWild) () (EListLit))))) (EVar "methods"))) (DoExpr (EApp (EApp (EVar "localDefaults") (EVar "rest")) (EApp (EApp (EApp (EVar "omInsert") (EApp (EApp (EVar "ifaceIdentity") (EVar "ifaceOrigin")) (EVar "name"))) (EVar "defaults")) (EVar "acc"))))))
+(DFunDef false "localDefaults" ((PCons (PRec "DInterface" ((rf "name" None) (rf "methods" None) (rf "ifaceOrigin" None)) false) (PVar "rest")) (PVar "acc")) (EBlock (DoLet false false (PVar "defaults") (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "m")) (EMatch (EVar "m") (arm (PCon "IfaceMethod" (PVar "n") PWild (PCon "Some" (PCon "MethodDefault" (PVar "clauses"))) PWild) () (EApp (EApp (EMethodRef "map") (ELam ((PVar "c")) (EMatch (EVar "c") (arm (PCon "FunClause" (PVar "ps") (PVar "body")) () (ERecordCreate "LocalDefault" ((fa "ldMethod" (EVar "n")) (fa "ldParams" (EVar "ps")) (fa "ldBody" (EVar "body")))))))) (EVar "clauses"))) (arm (PCon "IfaceMethod" PWild PWild (PCon "None") PWild) () (EListLit))))) (EVar "methods"))) (DoExpr (EApp (EApp (EVar "localDefaults") (EVar "rest")) (EApp (EApp (EApp (EVar "omInsert") (EApp (EApp (EVar "ifaceIdentity") (EVar "ifaceOrigin")) (EVar "name"))) (EVar "defaults")) (EVar "acc"))))))
 (DFunDef false "localDefaults" ((PCons PWild (PVar "rest")) (PVar "acc")) (EApp (EApp (EVar "localDefaults") (EVar "rest")) (EVar "acc")))
 (DTypeSig false "localMethodNames" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyApp (TyCon "OrdMap") (TyCon "Unit")))))
 (DFunDef false "localMethodNames" ((PList) (PVar "acc")) (EVar "acc"))

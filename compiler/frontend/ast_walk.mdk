@@ -26,6 +26,7 @@ import frontend.ast.{
   Loc(..),
   MethodDefault(..),
   Pat,
+  mapFunClause,
   PropParam,
   Section(..),
 }
@@ -277,9 +278,6 @@ mapLetBind : (Expr -> Expr) -> LetBind -> LetBind
 mapLetBind g (LetBind n clauses site bid) =
   LetBind n (map (mapFunClause g) clauses) site bid
 
-mapFunClause : (Expr -> Expr) -> FunClause -> FunClause
-mapFunClause g (FunClause ps b) = FunClause ps (g b)
-
 mapSection : (Expr -> Expr) -> Section -> Section
 mapSection _ (SecBare op) = SecBare op
 mapSection g (SecRight op e) = SecRight op (g e)
@@ -335,8 +333,11 @@ declBodies (DAttrib _ d) = declBodies d
 
 ifaceDefaultBody : String -> IfaceMethod -> List DeclBody
 ifaceDefaultBody _ (IfaceMethod _ _ None _) = []
-ifaceDefaultBody iface (IfaceMethod m _ (Some (MethodDefault ps body)) _) =
-  [DeclBody (OwnerIfaceDefault iface m ps) body]
+ifaceDefaultBody iface (IfaceMethod m _ (Some (MethodDefault clauses)) _) =
+  map
+    (c => match c
+      FunClause ps body => DeclBody (OwnerIfaceDefault iface m ps) body)
+    clauses
 
 implMethodBody : String -> ImplMethod -> DeclBody
 implMethodBody iface (ImplMethod m ps body) =

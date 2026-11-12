@@ -130,8 +130,8 @@ ifaceMethodsFaults : EvIndex ->
   List EvidenceFault ->
   List EvidenceFault
 ifaceMethodsFaults _ [] acc = acc
-ifaceMethodsFaults idx ((IfaceMethod _ _ (Some (MethodDefault _ e)) _) :: rest) acc =
-  ifaceMethodsFaults idx rest (exprFaults idx e acc)
+ifaceMethodsFaults idx ((IfaceMethod _ _ (Some (MethodDefault clauses)) _) :: rest) acc =
+  ifaceMethodsFaults idx rest (clausesFaults idx clauses acc)
 ifaceMethodsFaults idx ((IfaceMethod _ _ None _) :: rest) acc =
   ifaceMethodsFaults idx rest acc
 

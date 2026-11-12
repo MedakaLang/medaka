@@ -489,7 +489,7 @@ test "record updates preserve the base with temporary frame slots" = withObject
       (instructions object 0),
   ])
 
-test "variant updates evaluate replacements before checking the receiver" = withObject
+test "variant updates test the receiver before evaluating replacements" = withObject
   "data V = A { x : Int } | B { y : Int }\nkeep z = z\nmain = A { (B { y = 1 }) | x = keep 2 }\n"
   (object =>
     expectEqual
@@ -497,14 +497,37 @@ test "variant updates evaluate replacements before checking the receiver" = with
         Instruction 0 [2],
         Instruction 11 [1, 1],
         Instruction 2 [0],
-        Instruction 0 [3],
-        Instruction 29 [0, 1],
-        Instruction 2 [1],
         Instruction 1 [0],
+        Instruction 2 [1],
+        Instruction 1 [1],
+        Instruction 21 [0],
+        Instruction 20 [104],
+        Instruction 1 [1],
+        Instruction 16 [0],
+        Instruction 2 [2],
+        Instruction 1 [1],
+        Instruction 2 [3],
+        Instruction 1 [3],
+        Instruction 21 [0],
+        Instruction 20 [177],
+        Instruction 1 [3],
+        Instruction 16 [0],
+        Instruction 2 [4],
+        Instruction 19 [114],
+        Instruction 0 [3],
+        Instruction 108 [0],
+        Instruction 1 [0],
+        Instruction 2 [5],
+        Instruction 0 [4],
+        Instruction 29 [0, 1],
+        Instruction 2 [6],
+        Instruction 1 [5],
         Instruction 18 [0, 0],
         Instruction 3 [],
-        Instruction 1 [1],
+        Instruction 1 [6],
         Instruction 11 [0, 1],
+        Instruction 19 [182],
+        Instruction 27 [0],
         Instruction 35 [],
       ]
       (instructions object 1))

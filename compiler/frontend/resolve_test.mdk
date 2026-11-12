@@ -392,3 +392,128 @@ test "sharing a recursive scope preserves unrelated unbound-variable diagnostics
 
 test "a recursive expression binding is in scope in both its RHS and body" =
   expectEqual [] (desugaredCodes "main = let rec loop = n => loop n in loop 1")
+
+-- ── clause arity ─────────────────────────────────────────────────────────
+
+arityMessages : String -> List String
+arityMessages src =
+  let errs = resolveProgram [] [] (desugar (parseLocated src))
+  map
+    ppResError
+    (filterList (e => codeText (resErrorCode e) == "R-CLAUSE-ARITY") errs)
+
+arityMessage : String -> Int -> Int -> String
+arityMessage n a b =
+  "the clauses of `\{n}` must take the same number of parameters, but the first takes \{intToString a} and this one takes \{intToString b}"
+
+test "clauses of different arity are an error in both orders, for every binder form" = expectEach
+  [
+    (
+      "top-level, narrow clause second",
+      expectEqual
+        [arityMessage "f" 2 1]
+        (arityMessages "f 0 y = y\nf x = y => 99\nmain = 1\n"),
+    ),
+    (
+      "top-level, wide clause second",
+      expectEqual
+        [arityMessage "f" 1 2]
+        (arityMessages "f x = y => 99\nf 0 y = y\nmain = 1\n"),
+    ),
+    (
+      "top-level let rec, narrow clause second",
+      expectEqual
+        [arityMessage "f" 2 1]
+        (arityMessages "let rec f 0 y = y\nlet rec f x = y => 99\nmain = 1\n"),
+    ),
+    (
+      "top-level let rec, wide clause second",
+      expectEqual
+        [arityMessage "f" 1 2]
+        (arityMessages "let rec f x = y => 99\nlet rec f 0 y = y\nmain = 1\n"),
+    ),
+    (
+      "top-level let rec after a plain clause",
+      expectEqual
+        [arityMessage "f" 2 1]
+        (arityMessages "f 0 y = y\nlet rec f x = y => 99\nmain = 1\n"),
+    ),
+    (
+      "top-level plain clause after a let rec",
+      expectEqual
+        [arityMessage "f" 1 2]
+        (arityMessages "let rec f x = y => 99\nf 0 y = y\nmain = 1\n"),
+    ),
+    (
+      "where-local, narrow clause second",
+      expectEqual
+        [arityMessage "go" 2 1]
+        (arityMessages
+          "h n = go n 5\n  where\n    go 0 y = y\n    go x = y => 99\nmain = 1\n"),
+    ),
+    (
+      "where-local, wide clause second",
+      expectEqual
+        [arityMessage "go" 1 2]
+        (arityMessages
+          "h n = go n 5\n  where\n    go x = y => 99\n    go 0 y = y\nmain = 1\n"),
+    ),
+    (
+      "impl method, narrow clause second",
+      expectEqual
+        [arityMessage "pick" 2 1]
+        (arityMessages
+          "interface P a where\n  pick : a -> Int -> Int\nimpl P Int where\n  pick 0 y = y\n  pick x = y => 99\nmain = 1\n"),
+    ),
+    (
+      "impl method, wide clause second",
+      expectEqual
+        [arityMessage "pick" 1 2]
+        (arityMessages
+          "interface P a where\n  pick : a -> Int -> Int\nimpl P Int where\n  pick x = y => 99\n  pick 0 y = y\nmain = 1\n"),
+    ),
+    (
+      "interface default, narrow clause second",
+      expectEqual
+        [arityMessage "pick" 2 1]
+        (arityMessages
+          "interface P a where\n  pick : a -> Int -> Int\n  pick _ 0 = 7\n  pick _ = y => 99\nmain = 1\n"),
+    ),
+    (
+      "interface default, wide clause second",
+      expectEqual
+        [arityMessage "pick" 1 2]
+        (arityMessages
+          "interface P a where\n  pick : a -> Int -> Int\n  pick _ = y => 99\n  pick _ 0 = 7\nmain = 1\n"),
+    ),
+  ]
+
+test "the arity error is located at the first clause that differs" =
+  expectEqual
+    [(3, 0, 1)]
+    (sigErrorSpans
+      "R-CLAUSE-ARITY"
+      "f : Int -> Int -> Int\nf 0 y = y\nf x = y => 99\nmain = 1\n")
+
+test "equal arities, an eta-reduced single clause and a nullary value are accepted" = expectEach
+  [
+    (
+      "equal",
+      expectEqual [] (arityMessages "f 0 y = y\nf x y = x\nmain = 1\n"),
+    ),
+    ("eta", expectEqual [] (arityMessages "f x = y => x + y\nmain = 1\n")),
+    (
+      "equal in a top-level let rec",
+      expectEqual
+        []
+        (arityMessages "let rec f 0 y = y\nlet rec f x y = x\nmain = 1\n"),
+    ),
+    ("nullary", expectEqual [] (arityMessages "v = 4\nmain = 1\n")),
+    (
+      "equal in an impl",
+      expectEqual
+        []
+        (arityMessages
+          "interface P a where\n  pick : a -> Int -> Int\nimpl P Int where\n  pick 0 y = y\n  pick x y = x\nmain = 1\n"),
+    ),
+  ]

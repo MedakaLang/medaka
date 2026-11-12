@@ -1,0 +1,5 @@
+sum : Int -> Int -> Int
+sum 0 y = y
+sum x = y => x + y
+
+main = println (sum 0 5)

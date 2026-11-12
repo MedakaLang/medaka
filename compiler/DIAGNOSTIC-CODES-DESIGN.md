@@ -110,6 +110,7 @@ The tables below stay as narrative.
 | `E-PHYS-UNDEFINED` | live | a call, `ref.func` or global access names an identity nothing in the module defines |
 | `E-SLICE-OOB` | live | slice bounds out of range |
 | `E-STACK-OVERFLOW` | live | evaluation recursion past the depth guard |
+| `E-VARIANT-UPDATE` | live | a named-field update `Con {..}` of a value built by a different constructor of the type (the `DiagCode` constructor is `EVariantUpdateMiss`, since `EVariantUpdate` is the AST expression) |
 | `E-VM-FAILURE` | live | VM compilation, loading, or execution could not complete |
 | `E-WASM-NO-BINDING` | live | a wasm extern has no host binding on this target |
 | `L-BAD-BYTE-LITERAL` | live | A byte literal `b'x'` that is empty, has more than one character, or has a bad escape (`\x` needs exactly two hex digits, 00-FF) |
@@ -159,6 +160,7 @@ The tables below stay as narrative.
 | `R-BARE-CTOR-IMPORT` | live | resolve error `BareCtorImport` |
 | `R-BUILD-FAILED` | live | `medaka build --json` failed at the emit or link stage, after the front-end check came back clean |
 | `R-CANNOT-DERIVE` | live | a `deriving (…)` name no deriver claims (#421) |
+| `R-CLAUSE-ARITY` | live | resolve error `ClauseArityMismatch`: the clauses of one function take different numbers of parameters |
 | `R-DUP-BINDER` | live | resolve error `DuplicateBinder` |
 | `R-DUP-BINDING` | live | resolve error `DuplicateValueBinding` |
 | `R-DUPLICATE-BINDING` | live | resolve error `DuplicateBinding` |
@@ -578,6 +580,7 @@ kebab-case; never renumber (append only).
 | `R-NONREC-VALUE-LET` | `NonRecursiveValueLet` |
 | `R-DUPLICATE-BINDING` | `DuplicateBinding` |
 | `R-DUP-BINDING` | `DuplicateValueBinding` |
+| `R-CLAUSE-ARITY` | `ClauseArityMismatch` — the clauses of one function (top-level, `let`/`where` local, impl method, interface default) must all take the same number of parameters (Haskell 2010 4.4.3.1). Names the function and both counts (the group's first clause and the first differing one) and is located at the differing clause. A group containing a nullary clause is `R-DUP-BINDING`'s, not this code's. |
 | `R-DUPLICATE-SIGNATURE` | `DuplicateSignature` — a top-level name carries >=2 of its own type signatures (unambiguous: a legitimate multi-clause function has exactly one). S-2 fix (2026-07-13); for a name this check covers, it replaces `R-DUPLICATE-BINDING`'s "must be contiguous, merge them" advice — that advice is wrong when the two runs are genuinely unrelated definitions, not one function split by accident. |
 | `R-DUP-BINDER` | `DuplicateBinder` (non-linear pattern / repeated parameter / a constructor's existential binder spelled like the head's `Authority` parameter or repeated in its own list, `duplicateCtorBinders`) |
 | `R-AMBIGUOUS-OCCURRENCE` | `AmbiguousOccurrence` — the help's selective-import fix (#3218) reads `import <mod>.{n as <alias>}`, not `import <mod>.{n}`: a plain selective import of the same bare spelling still collides with a wildcard import of the other module, since the bare name stays doubly-bound; renaming on import is the spelling that actually clears the collision |
@@ -697,6 +700,7 @@ asserts) stay **bare** and carry no code.
 | `E-PANIC` | explicit user `panic` |
 | `E-NONEXHAUSTIVE-MATCH` | `match` had no arm for the runtime value |
 | `E-LET-REFUTE` | refutable `let` pattern failed |
+| `E-VARIANT-UPDATE` | named-field update on a value built by a different constructor |
 | `E-NOT-A-FUNCTION` | applied a non-function value (borderline) |
 | `E-MISSING-FIELD` | reserved — record-field miss (borderline; no live emit site on current tree, see design §5) |
 
