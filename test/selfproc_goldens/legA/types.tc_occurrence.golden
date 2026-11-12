@@ -17,6 +17,7 @@ calleeIsGeneralized : ModuleCtx -> String -> Option (List CSlot) -> List (Int, M
 constraintsHaveMethodLevel : List String -> List Constraint -> Bool
 ctorHeadShaped : String -> Bool
 declaredConstraintIds : ModuleCtx -> String -> List Int
+dropResolvedNumlits : ModuleCtx -> Unit
 evIdModule : EvId -> String
 exactReturnRow : TcEnv -> String -> Scheme -> Option MethodSchemeRow
 firstDispatchIdx : List String -> Int -> List Ty -> Option Int

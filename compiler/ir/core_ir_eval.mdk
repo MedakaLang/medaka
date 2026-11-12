@@ -110,6 +110,7 @@ import eval.eval.{
   applyValues,
   preludeShadowNames,
   globalFramesWith,
+  moduleGlobalFrames,
   coreImportExports,
   moduleCoreExports,
   ffiExternNamesRef,
@@ -759,6 +760,7 @@ cevalModules facts preludeDecls0 modules0 =
       reqCounts
       arities
       globalFrame
+      privateCells
       runtimeFrame
       (coreImportExports privateCells globalCells preludeDecls)
       []
@@ -796,13 +798,14 @@ cBuildModInfos : ProgramFacts ->
   OrdMap Int ->
   OrdMap Int ->
   EnvFrame (Value e) ->
+  List (String, Ref (Value e)) ->
   EnvFrame (Value e) ->
   ModExports (Value e) ->
   List (String, ModExports (Value e)) ->
   List (String, ModExports (Value e)) ->
   List (String, List Decl) ->
   List (CModInfo (Value e))
-cBuildModInfos facts disp reqCounts arities globalFrame runtimeFrame coreExports fulls exportsMap mods =
+cBuildModInfos facts disp reqCounts arities globalFrame privateCells runtimeFrame coreExports fulls exportsMap mods =
   let go fullsSoFar exportsSoFar pending = match pending
     [] => []
     (mid, decls) :: rest =>
@@ -829,14 +832,12 @@ cBuildModInfos facts disp reqCounts arities globalFrame runtimeFrame coreExports
           (moduleCoreExports coreExports localCells decls)
           (importsMapFor facts.pfSibling mid fullsSoFar exportsSoFar)
           decls
-      let menv = EvalEnv
-        facts
-        [
-          indexedFrame localCells,
-          indexedFrame imports,
-          globalFrame,
-          runtimeFrame,
-        ]
+      let menv =
+        EvalEnv
+          facts
+          ([indexedFrame localCells, indexedFrame imports]
+            ++ moduleGlobalFrames privateCells globalFrame decls
+            ++ [runtimeFrame])
       -- IMPORT ALIASING (these two module drivers are parallel and their frame
       -- semantics must move in lockstep): a module also exports the
       -- interface/impl METHODS it declares, bound to the SAME global (coalesced-dispatcher)

@@ -2783,8 +2783,7 @@ reexportDefinersOf : OrdMap (List (String, (String, String))) ->
   UsePath ->
   List (String, (String, String))
 reexportDefinersOf before path =
-  let depId = useModId path
-  if depId == "core" then [] else importFormRows path (definersIn before depId)
+  importFormRows path (definersIn before (useModId path))
 
 -- `declTopFnNames` restricted to the EXPORTED bindings — what a wildcard import can
 -- actually bind.  A private binding must not enter the definer map: it is unreachable

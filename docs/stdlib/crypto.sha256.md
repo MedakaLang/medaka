@@ -7,11 +7,11 @@ of each word first.
 
 There is no incremental form. A message is hashed in one call.
 
-## `sha256AssumeByteDomainFrom`
+## `sha256ResumeFrom`
 
 ```
-sha256AssumeByteDomainFrom : (U32, U32, U32, U32, U32, U32, U32, U32) -> Int -> Bytes -> Bytes
-sha256AssumeByteDomainFrom priorState priorBytes msg
+sha256ResumeFrom : (U32, U32, U32, U32, U32, U32, U32, U32) -> Int -> Bytes -> Bytes
+sha256ResumeFrom priorState priorBytes msg
 ```
 
 ## `sha256FoldKeyBlock`

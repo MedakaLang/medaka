@@ -345,7 +345,7 @@ HMAC-SHA-256 (RFC 2104) over byte strings.
 
 SHA-256 hashing of a byte string (FIPS 180-4).
 
-- [`sha256AssumeByteDomainFrom`](crypto.sha256.md#sha256assumebytedomainfrom)
+- [`sha256ResumeFrom`](crypto.sha256.md#sha256resumefrom)
 - [`sha256FoldKeyBlock`](crypto.sha256.md#sha256foldkeyblock)
 - [`sha256`](crypto.sha256.md#sha256)
 

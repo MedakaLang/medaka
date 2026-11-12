@@ -1,0 +1,7 @@
+-- x38's hub: re-exports the prelude's `clamp` beside its own constrained
+-- `mine`. See main.mdk.
+export import core.{clamp}
+
+export
+mine : Ord a => a -> a -> a
+mine a b = if a < b then a else b

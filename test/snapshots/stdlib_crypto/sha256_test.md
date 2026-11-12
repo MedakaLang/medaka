@@ -4,14 +4,14 @@ stages=DESUGAR,MARK
 # SOURCE
 -- Tests for `crypto.sha256.sha256`, which hashes in the runtime, against the
 -- FIPS 180-4 vectors and against the Medaka implementation behind
--- `sha256AssumeByteDomainFrom` (the HMAC resume path), which is kept in
+-- `sha256ResumeFrom` (the HMAC resume path), which is kept in
 -- Medaka. The two are independent implementations, so their agreeing at each
 -- padding boundary says something about the runtime's digest.
 
 import array.{makeWith}
 import bytes as B
 import bytes.{Bytes, encodeUtf8, fromArrayAssumeByteDomain}
-import crypto.sha256.{sha256, sha256AssumeByteDomainFrom}
+import crypto.sha256.{sha256, sha256ResumeFrom}
 import hex as Hex
 import test.{expectEqual}
 
@@ -24,7 +24,7 @@ patterned n = fromArrayAssumeByteDomain (makeWith n (i => (i * 7 + 3) % 256))
 
 reference : Bytes -> Bytes
 reference msg =
-  sha256AssumeByteDomainFrom
+  sha256ResumeFrom
     (
       0x6a09e667,
       0xbb67ae85,
@@ -101,7 +101,7 @@ test "sha256 agrees with the Medaka implementation on a long message" =
 (DUse false (UseGroup ("array") ((mem "makeWith" false))))
 (DUse false (UseAlias ("bytes") "B"))
 (DUse false (UseGroup ("bytes") ((mem "Bytes" false) (mem "encodeUtf8" false) (mem "fromArrayAssumeByteDomain" false))))
-(DUse false (UseGroup ("crypto" "sha256") ((mem "sha256" false) (mem "sha256AssumeByteDomainFrom" false))))
+(DUse false (UseGroup ("crypto" "sha256") ((mem "sha256" false) (mem "sha256ResumeFrom" false))))
 (DUse false (UseAlias ("hex") "Hex"))
 (DUse false (UseGroup ("test") ((mem "expectEqual" false))))
 (DTypeSig false "digestHex" (TyFun (TyCon "String") (TyCon "String")))
@@ -109,7 +109,7 @@ test "sha256 agrees with the Medaka implementation on a long message" =
 (DTypeSig false "patterned" (TyFun (TyCon "Int") (TyCon "Bytes")))
 (DFunDef false "patterned" ((PVar "n")) (EApp (EVar "fromArrayAssumeByteDomain") (EApp (EApp (EVar "makeWith") (EVar "n")) (ELam ((PVar "i")) (EBinOp "%" (EBinOp "+" (EBinOp "*" (EVar "i") (ELit (LInt 7))) (ELit (LInt 3))) (ELit (LInt 256)))))))
 (DTypeSig false "reference" (TyFun (TyCon "Bytes") (TyCon "Bytes")))
-(DFunDef false "reference" ((PVar "msg")) (EApp (EApp (EApp (EVar "sha256AssumeByteDomainFrom") (ETuple (ELit (LInt 1779033703)) (ELit (LInt 3144134277)) (ELit (LInt 1013904242)) (ELit (LInt 2773480762)) (ELit (LInt 1359893119)) (ELit (LInt 2600822924)) (ELit (LInt 528734635)) (ELit (LInt 1541459225)))) (ELit (LInt 0))) (EVar "msg")))
+(DFunDef false "reference" ((PVar "msg")) (EApp (EApp (EApp (EVar "sha256ResumeFrom") (ETuple (ELit (LInt 1779033703)) (ELit (LInt 3144134277)) (ELit (LInt 1013904242)) (ELit (LInt 2773480762)) (ELit (LInt 1359893119)) (ELit (LInt 2600822924)) (ELit (LInt 528734635)) (ELit (LInt 1541459225)))) (ELit (LInt 0))) (EVar "msg")))
 (DTypeSig false "boundaryLengths" (TyApp (TyCon "List") (TyCon "Int")))
 (DFunDef false "boundaryLengths" () (EListLit (ELit (LInt 0)) (ELit (LInt 1)) (ELit (LInt 54)) (ELit (LInt 55)) (ELit (LInt 56)) (ELit (LInt 57)) (ELit (LInt 62)) (ELit (LInt 63)) (ELit (LInt 64)) (ELit (LInt 65)) (ELit (LInt 119)) (ELit (LInt 120)) (ELit (LInt 121)) (ELit (LInt 127)) (ELit (LInt 128)) (ELit (LInt 129)) (ELit (LInt 191)) (ELit (LInt 200))))
 (DTest false "sha256 of the empty message" (EApp (EApp (EVar "expectEqual") (ELit (LString "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"))) (EApp (EVar "digestHex") (ELit (LString "")))))
@@ -123,7 +123,7 @@ test "sha256 agrees with the Medaka implementation on a long message" =
 (DUse false (UseGroup ("array") ((mem "makeWith" false))))
 (DUse false (UseAlias ("bytes") "B"))
 (DUse false (UseGroup ("bytes") ((mem "Bytes" false) (mem "encodeUtf8" false) (mem "fromArrayAssumeByteDomain" false))))
-(DUse false (UseGroup ("crypto" "sha256") ((mem "sha256" false) (mem "sha256AssumeByteDomainFrom" false))))
+(DUse false (UseGroup ("crypto" "sha256") ((mem "sha256" false) (mem "sha256ResumeFrom" false))))
 (DUse false (UseAlias ("hex") "Hex"))
 (DUse false (UseGroup ("test") ((mem "expectEqual" false))))
 (DTypeSig false "digestHex" (TyFun (TyCon "String") (TyCon "String")))
@@ -131,7 +131,7 @@ test "sha256 agrees with the Medaka implementation on a long message" =
 (DTypeSig false "patterned" (TyFun (TyCon "Int") (TyCon "Bytes")))
 (DFunDef false "patterned" ((PVar "n")) (EApp (EVar "fromArrayAssumeByteDomain") (EApp (EApp (EVar "makeWith") (EVar "n")) (ELam ((PVar "i")) (EBinOp "%" (EBinOp "+" (EBinOp "*" (EVar "i") (ELit (LInt 7))) (ELit (LInt 3))) (ELit (LInt 256)))))))
 (DTypeSig false "reference" (TyFun (TyCon "Bytes") (TyCon "Bytes")))
-(DFunDef false "reference" ((PVar "msg")) (EApp (EApp (EApp (EVar "sha256AssumeByteDomainFrom") (ETuple (ELit (LInt 1779033703)) (ELit (LInt 3144134277)) (ELit (LInt 1013904242)) (ELit (LInt 2773480762)) (ELit (LInt 1359893119)) (ELit (LInt 2600822924)) (ELit (LInt 528734635)) (ELit (LInt 1541459225)))) (ELit (LInt 0))) (EVar "msg")))
+(DFunDef false "reference" ((PVar "msg")) (EApp (EApp (EApp (EVar "sha256ResumeFrom") (ETuple (ELit (LInt 1779033703)) (ELit (LInt 3144134277)) (ELit (LInt 1013904242)) (ELit (LInt 2773480762)) (ELit (LInt 1359893119)) (ELit (LInt 2600822924)) (ELit (LInt 528734635)) (ELit (LInt 1541459225)))) (ELit (LInt 0))) (EVar "msg")))
 (DTypeSig false "boundaryLengths" (TyApp (TyCon "List") (TyCon "Int")))
 (DFunDef false "boundaryLengths" () (EListLit (ELit (LInt 0)) (ELit (LInt 1)) (ELit (LInt 54)) (ELit (LInt 55)) (ELit (LInt 56)) (ELit (LInt 57)) (ELit (LInt 62)) (ELit (LInt 63)) (ELit (LInt 64)) (ELit (LInt 65)) (ELit (LInt 119)) (ELit (LInt 120)) (ELit (LInt 121)) (ELit (LInt 127)) (ELit (LInt 128)) (ELit (LInt 129)) (ELit (LInt 191)) (ELit (LInt 200))))
 (DTest false "sha256 of the empty message" (EApp (EApp (EVar "expectEqual") (ELit (LString "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"))) (EApp (EVar "digestHex") (ELit (LString "")))))

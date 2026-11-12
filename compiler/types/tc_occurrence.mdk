@@ -1607,6 +1607,16 @@ markNumlitOpTaint mctx m =
     mctx.mcCells.numlitUntainted :=
       taintAndDrop mctx id mctx.mcCells.numlitUntainted.value
 
+-- Drops the worklist literals whose variable has resolved to a type: only an
+-- unbound variable has a root, so no later operand can share one with them.
+-- Called when a binding group is done, so the list holds the literals still
+-- unresolved instead of every literal of the module.
+export
+dropResolvedNumlits : ModuleCtx -> Unit
+dropResolvedNumlits mctx =
+  mctx.mcCells.numlitUntainted :=
+    filterList (p => rootIdOf (fst p) >= 0) mctx.mcCells.numlitUntainted.value
+
 -- True iff SOME worklist literal shares the union-find root [id].  Short-circuits via
 -- `||` and allocates nothing, so the common case (this operand taints no literal)
 -- leaves the worklist alone — rebuilding it unconditionally would put back an O(N)

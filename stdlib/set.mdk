@@ -542,6 +542,10 @@ export impl Eq (Set a) requires Eq a where
 export impl Ord (Set a) requires Ord a where
   compare a b = compare (toList a) (toList b)
 
+{- | Sets hash by their ascending element list, so equal sets hash equally. -}
+export impl Hashable (Set a) requires Hashable a where
+  hash s = hash (toList s)
+
 {- | `debug` renders a set as `fromList [x, ...]`.
 
    > debug (fromList [1, 2, 3])

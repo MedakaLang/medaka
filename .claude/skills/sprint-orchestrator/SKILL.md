@@ -260,9 +260,6 @@ The incidents behind this skill's rules are in `.claude/dossier/sprint.md`.
   labels, merges, issue filings all have silently no-opped.
 - **Never background a build you then abandon.** Edits during a build and
   `MEDAKA_STRICT=1` probes: `[B-NO-EDIT-DURING-BUILD]`, `[B-STDERR]` in AGENTS.md.
-- **After any merge/rebase, rebuild oracles before capturing or blessing any
-  golden** — capture has no staleness guard and a stale oracle blesses wrong
-  goldens permanently.
 - **Issue filing and PR writes are yours alone** — no dispatched agent
   touches `gh` write operations; they draft, you file.
 - **Status to Val**: short, outcome-first, at phase boundaries or when

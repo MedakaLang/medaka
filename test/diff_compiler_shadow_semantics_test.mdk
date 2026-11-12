@@ -1149,6 +1149,216 @@ table = [
     pinned = "(False, True)\n",
     diag = "",
   },
+  Row {
+    entry = "x25_prelude_standalone_beside_iface_name_import/main.mdk",
+    label =
+      "L2 rung 5: `import pickc.{Pick}` binds the interface name, not its method, so the bare `fst` is the prelude standalone, 1",
+    expCheck = "ACCEPT",
+    expRun = "ACCEPT",
+    expBuild = "ACCEPT",
+    mode = AllExact,
+    pinned = "1\n",
+    diag = "",
+  },
+  Row {
+    entry = "x26_prelude_standalone_beside_iface_name_import_noimpl/main.mdk",
+    label =
+      "L2 rung 5: the same with no `Pick` impl at the receiver's type; the prelude `fst` answers, \"x\"",
+    expCheck = "ACCEPT",
+    expRun = "ACCEPT",
+    expBuild = "ACCEPT",
+    mode = AllExact,
+    pinned = "x\n",
+    diag = "",
+  },
+  Row {
+    entry = "x27_prelude_standalone_iface_in_graph_not_imported/main.mdk",
+    label =
+      "L2 rung 5: an interface method another module brings into the graph does not bind this module's bare `fst` (1); the declaring module's own `fst` stays its method (rung 2, 1001)",
+    expCheck = "ACCEPT",
+    expRun = "ACCEPT",
+    expBuild = "ACCEPT",
+    mode = AllExact,
+    pinned = "1\n1001\n",
+    diag = "",
+  },
+  Row {
+    entry = "x28_prelude_constrained_via_hub/main.mdk",
+    label =
+      "L3: the prelude's constrained `clamp` reached through `export import core.{clamp}` is the same declaration, context included, 5",
+    expCheck = "ACCEPT",
+    expRun = "ACCEPT",
+    expBuild = "ACCEPT",
+    mode = AllExact,
+    pinned = "5\n",
+    diag = "",
+  },
+  Row {
+    entry = "x29_prelude_constrained_via_hub_over_wildcard/main.mdk",
+    label =
+      "L2 rung 3 over rung 4, then L3: the named hub import of the prelude `clamp` beats a wildcard `clamp` and keeps its context, 5",
+    expCheck = "ACCEPT",
+    expRun = "ACCEPT",
+    expBuild = "ACCEPT",
+    mode = AllExact,
+    pinned = "5\n",
+    diag = "",
+  },
+  Row {
+    entry = "x30_prelude_constrained_direct_import/main.mdk",
+    label =
+      "L3: a direct `import core.{clamp}` names the prelude declaration, 5",
+    expCheck = "ACCEPT",
+    expRun = "ACCEPT",
+    expBuild = "ACCEPT",
+    mode = AllExact,
+    pinned = "5\n",
+    diag = "",
+  },
+  Row {
+    entry = "x31_prelude_method_via_hub/main.mdk",
+    label =
+      "L3: the prelude method `max` re-exported by a hub is still the method, 5",
+    expCheck = "ACCEPT",
+    expRun = "ACCEPT",
+    expBuild = "ACCEPT",
+    mode = AllExact,
+    pinned = "5\n",
+    diag = "",
+  },
+  Row {
+    entry = "x32_prelude_constrained_via_hub_wildcard/main.mdk",
+    label =
+      "L3: a wildcard import of the hub binds the prelude `clamp` with its context, 5",
+    expCheck = "ACCEPT",
+    expRun = "ACCEPT",
+    expBuild = "ACCEPT",
+    mode = AllExact,
+    pinned = "5\n",
+    diag = "",
+  },
+  Row {
+    entry = "x33_prelude_constrained_via_hub_member_alias/main.mdk",
+    label =
+      "L3: `import hub.{clamp as c}` renames the spelling, not the declaration; `c` keeps the prelude context, 5",
+    expCheck = "ACCEPT",
+    expRun = "ACCEPT",
+    expBuild = "ACCEPT",
+    mode = AllExact,
+    pinned = "5\n",
+    diag = "",
+  },
+  Row {
+    entry = "x34_prelude_constrained_via_two_hubs/main.mdk",
+    label =
+      "L3: two re-export hops still name the prelude `clamp`, context included, 5",
+    expCheck = "ACCEPT",
+    expRun = "ACCEPT",
+    expBuild = "ACCEPT",
+    mode = AllExact,
+    pinned = "5\n",
+    diag = "",
+  },
+  Row {
+    entry = "x35_prelude_constrained_via_hub_module_alias/main.mdk",
+    label =
+      "L3: `import hub as H` names the same declaration; `H.clamp` keeps the prelude context, 10",
+    expCheck = "ACCEPT",
+    expRun = "ACCEPT",
+    expBuild = "ACCEPT",
+    mode = AllExact,
+    pinned = "10\n",
+    diag = "",
+  },
+  Row {
+    entry = "x36_prelude_count_via_hub_module_alias/main.mdk",
+    label =
+      "L3: `H.count` through a module alias of a hub is the prelude `count`, context included, 2",
+    expCheck = "ACCEPT",
+    expRun = "ACCEPT",
+    expBuild = "ACCEPT",
+    mode = AllExact,
+    pinned = "2\n",
+    diag = "",
+  },
+  Row {
+    entry = "x37_prelude_println_via_hub_module_alias/main.mdk",
+    label =
+      "L3: `H.println` through a module alias of a hub keeps its `Display` context and prints 5",
+    expCheck = "ACCEPT",
+    expRun = "ACCEPT",
+    expBuild = "ACCEPT",
+    mode = AllExact,
+    pinned = "5\n",
+    diag = "",
+  },
+  Row {
+    entry = "x38_prelude_and_own_constrained_via_hub_module_alias/main.mdk",
+    label =
+      "L3: one module alias reaches the hub's own constrained `mine` (2) and its re-exported prelude `clamp` (10)",
+    expCheck = "ACCEPT",
+    expRun = "ACCEPT",
+    expBuild = "ACCEPT",
+    mode = AllExact,
+    pinned = "2\n10\n",
+    diag = "",
+  },
+  Row {
+    entry = "x39_prelude_standalone_beside_method_member_alias/main.mdk",
+    label =
+      "L2: `import pickc.{fst as pf}` binds only `pf`; `pf 5` is the method (1005) and the bare `fst` is the prelude standalone, \"x\"",
+    expCheck = "ACCEPT",
+    expRun = "ACCEPT",
+    expBuild = "ACCEPT",
+    mode = AllExact,
+    pinned = "1005\nx\n",
+    diag = "",
+  },
+  Row {
+    entry = "x40_prelude_standalone_beside_unused_method_member_alias/main.mdk",
+    label =
+      "L2: an unused member alias of a method binds no bare `fst`; the prelude standalone answers, 1",
+    expCheck = "ACCEPT",
+    expRun = "ACCEPT",
+    expBuild = "ACCEPT",
+    mode = AllExact,
+    pinned = "1\n",
+    diag = "",
+  },
+  Row {
+    entry =
+      "x41_prelude_standalone_and_method_member_alias_one_module/main.mdk",
+    label =
+      "L2: in one module the alias `pf` is the method (555, [555]) and the bare `fst` the prelude standalone (1, [1]), applied and as a value",
+    expCheck = "ACCEPT",
+    expRun = "ACCEPT",
+    expBuild = "ACCEPT",
+    mode = AllExact,
+    pinned = "555\n1\n[1]\n[555]\n",
+    diag = "",
+  },
+  Row {
+    entry = "x42_prelude_standalone_method_member_alias_other_module/main.mdk",
+    label =
+      "L2: a member alias in another module binds nothing in the entry; the method answers through it (555), the bare `fst` is the prelude's (1)",
+    expCheck = "ACCEPT",
+    expRun = "ACCEPT",
+    expBuild = "ACCEPT",
+    mode = AllExact,
+    pinned = "555\n1\n",
+    diag = "",
+  },
+  Row {
+    entry = "x43_method_member_alias_beside_same_spelled_method/main.mdk",
+    label =
+      "L2 rung 3: `pf` is `Pick.fst` (555) and the bare `fst` is the same-spelled `Other.fst` imported by name (777)",
+    expCheck = "ACCEPT",
+    expRun = "ACCEPT",
+    expBuild = "ACCEPT",
+    mode = AllExact,
+    pinned = "555\n777\n",
+    diag = "",
+  },
 ]
 
 {- | The diagnostic a rejecting cell owes: for `run` and for `build`, when the

@@ -1,0 +1,15 @@
+-- Tests for the `Hashable (Set a)` impl in `stdlib/set.mdk`.
+
+import set as S
+import hash_map as HM
+import test.{expectEqual, expectNotEqual}
+
+test "Hashable Set: equal sets built in different orders hash equal" =
+  expectEqual (hash (S.fromList [1, 2, 3])) (hash (S.fromList [3, 1, 2, 2]))
+
+test "Hashable Set: different elements hash differently" =
+  expectNotEqual (hash (S.fromList [1, 2])) (hash (S.fromList [1, 3]))
+
+test "Hashable Set: a Set is a usable HashMap key" =
+  let t = HM.fromList [(S.fromList [1, 2], "x")]
+  expectEqual (Some "x") (HM.get (S.fromList [2, 1]) t)

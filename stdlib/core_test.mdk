@@ -434,3 +434,14 @@ test "bestEffort discards an Err and an Ok alike" = expectAll [
   expectEqual () (bestEffort "gone already" (Err "ENOENT" : Result String Int)),
   expectEqual () (bestEffort "unused" (Ok 1 : Result String Int)),
 ]
+
+test "Bounded Bool limits" = expectAll [
+  expectFalse (minBound : Bool),
+  expectTrue (maxBound : Bool),
+]
+
+test "Bounded Ordering limits" = expectAll [
+  expectEqual Lt (minBound : Ordering),
+  expectEqual Gt (maxBound : Ordering),
+  expectTrue ((minBound : Ordering) <= (maxBound : Ordering)),
+]

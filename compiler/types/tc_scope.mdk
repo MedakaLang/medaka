@@ -49,7 +49,6 @@ import types.tc_env.{
   ifaceMethodNames,
   ifaceMethodRows,
   importedBindings,
-  importTableMid,
   lookupBinding,
   lookupCtor,
   lookupIdxById,
@@ -63,6 +62,7 @@ import types.tc_env.{
   methodRowIface,
   namesToSet,
   originMethodName,
+  qualKey,
   recordCandInfo,
   variantNamed,
   selectIfaceRows,
@@ -387,11 +387,6 @@ seedExplicitOverWild seedOf prog env =
 seededRow : (String, (Bool, Option a)) -> List a
 seededRow (_, (_, Some row)) = [row]
 seededRow _ = []
-
--- The local names [prog]'s written imports of `core` bind bare.
-export
-explicitCoreLocals : List Decl -> List String
-explicitCoreLocals prog = flatMap coreImportLocals (writtenImportsOf prog)
 
 -- The local names an import of `core` binds bare: none for a wildcard or an alias.
 coreImportLocals : Decl -> List String
@@ -953,8 +948,10 @@ anyUsePathBinds gctx xs0 wide n c = go xs0
 -- check` exits 0 with no diagnostic while `medaka run` panics `unbound identifier: mth`.
 -- The fix is a driver / AST-carrier change.
 --
--- `core` is the implicit prelude, never an explicit provenance (importDefinersOf skips it
--- for the same reason); the ladder's last rung (`methodUndecided`) reads it.
+-- `core` is the implicit prelude, never an explicit provenance in this table (the
+-- `dep /= "core"` test in `usePathWitnesses`); an explicit `import core.{..}` makes definer
+-- rows with definer `core`, like any other module, in `importDefinersOf`.  The ladder's
+-- last rung (`methodUndecided`) reads it.
 --
 -- CONVERGENCE UNDER #1280 (identity SUPPLY), stated because the direction is not
 -- obvious: a declaration with no module id mints no `Ident` and so contributes NO row
@@ -1468,7 +1465,7 @@ wildSchemeOblEntry : String ->
   ((String, String), List VecObl) ->
   List (String, List VecObl)
 wildSchemeOblEntry mid ((defMid, n), obs)
-  | defMid == mid = [(n, obs)]
+  | qualKey mid n == (defMid, n) = [(n, obs)]
   | otherwise = []
 
 memberSchemeOblEntry : String ->
@@ -1477,10 +1474,8 @@ memberSchemeOblEntry : String ->
   List (String, List VecObl)
 memberSchemeOblEntry mid qual m =
   let local = useMemberLocal m
-  let origin = useMemberOrigin m
-  map
-    (e => (local, snd e))
-    (filterList (e => fst (fst e) == mid && snd (fst e) == origin) qual)
+  let key = qualKey mid (useMemberOrigin m)
+  map (e => (local, snd e)) (filterList (e => fst e == key) qual)
 
 -- B-2.2-f (#1113): the payload is `a`, not `List a`.  The declared-prefix sidecar's
 -- qual table carries a per-entry SCALAR (`CDeclaredPrefix`), which does not fit a
@@ -1497,7 +1492,7 @@ aliasConstraintEntries defs xs0 qual = go xs0
     go [] = []
     go ((DAttrib _ d) :: rest) = go [d] ++ go rest
     go ((DUse _ path _) :: rest) =
-      aliasEntriesFor defs (importTableMid path) path qual ++ go rest
+      aliasEntriesFor defs (useModId path) path qual ++ go rest
     go (_ :: rest) = go rest
 
 aliasEntriesFor : (String -> List (String, (String, String))) ->
@@ -1509,19 +1504,19 @@ aliasEntriesFor : (String -> List (String, (String, String))) ->
 -- #1427: resolve `m`'s exports via `graphPubDefiners` (chasing re-exports to their
 -- actual definer) instead of matching `qual`'s definer key against the SPELLED
 -- module.  Mirrors `memberDefinerRow`'s "resolve identity off the graph, not the
--- spelling" shape.  A re-exporting `m` never itself DEFINES the name, so the old
--- `defMid == mid` test (`moduleAliasEntry`, still used unchanged by
--- `schemeOblEntriesFor`) was always false for it and the alias entry silently
--- dropped — `R.f 1` on a constrained re-exported callee panicked at build.
+-- spelling" shape.  A re-exporting `m` never itself DEFINES the name, so matching the
+-- row's definer key against the spelled module (`moduleAliasEntry`, which
+-- `schemeOblEntriesFor` still uses) is always false for it and the alias entry would
+-- silently drop — `R.f 1` on a constrained re-exported callee panicked at build.
 -- No direct-match fallback: like the wildcard tier of `useDefinerRows`, this arm
 -- can't enumerate without the graph — safe here because `aliasConstraintEntries`
 -- runs only in `Module` mode, where the envelope always exists.
--- The prelude (`importTableMid` → `""`) has no import-graph node, so `graphPubDefiners`
--- cannot enumerate it; it also re-exports nothing, so the definer key on its own rows is
--- already final and the direct `defMid == mid` match `schemeOblEntriesFor` uses is exact
--- here for the same reason it is inexact for a re-exporting module.
+-- The prelude has no import-graph node, so `graphPubDefiners` cannot enumerate it; it
+-- also re-exports nothing, so the definer key on its own rows is already final and the
+-- `qualKey` match `schemeOblEntriesFor` uses is exact here for the same reason it is
+-- inexact for a re-exporting module.
 aliasEntriesFor defs mid (UseAlias _ a) qual
-  | mid == "" = flatMap (moduleAliasEntry mid a) qual
+  | isPreludeMid mid = flatMap (moduleAliasEntry mid a) qual
   | otherwise = flatMap (graphAliasEntry a qual) (defs mid)
 -- `import m.{x as y}` → `y` carries `x`'s dict arity.
 aliasEntriesFor _defs mid (UseGroup _ ms) qual =
@@ -1610,7 +1605,7 @@ memberDictName bare m = match useMemberAlias m
 -- caller — including `schemeOblEntriesFor`'s — instantiates `a := List X` unchanged.
 moduleAliasEntry : String -> String -> ((String, String), a) -> List (String, a)
 moduleAliasEntry mid a ((defMid, n), ids)
-  | defMid == mid = [(qualifiedLocal a n, ids)]
+  | qualKey mid n == (defMid, n) = [(qualifiedLocal a n, ids)]
   | otherwise = []
 
 memberAliasEntry : String ->
@@ -1620,10 +1615,8 @@ memberAliasEntry : String ->
 memberAliasEntry mid qual m = match useMemberAlias m
   None => []
   Some local =>
-    let origin = useMemberOrigin m
-    map
-      (e => (local, snd e))
-      (filter (e => fst (fst e) == mid && snd (fst e) == origin) qual)
+    let key = qualKey mid (useMemberOrigin m)
+    map (e => (local, snd e)) (filter (e => fst e == key) qual)
 
 -- one row of `graphPubDefiners mid`: `(localName, (defMid, origin))` — a name `mid`
 -- exports and who actually DEFINES it, re-exports already chased.  Alias-qualify
@@ -1634,9 +1627,10 @@ graphAliasEntry : String ->
   (String, (String, String)) ->
   List (String, a)
 graphAliasEntry a qual (localName, (defMid, origin)) =
+  let key = qualKey defMid origin
   map
     (e => (qualifiedLocal a localName, snd e))
-    (filterList (e => fst (fst e) == defMid && snd (fst e) == origin) qual)
+    (filterList (e => fst e == key) qual)
 
 export
 reportAmbiguousImportsIn : ModuleCtx -> OrdMap Unit -> List Decl -> Unit

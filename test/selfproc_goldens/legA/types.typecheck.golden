@@ -65,7 +65,6 @@ coreOwnContexts : ModuleCtx -> Map String (List VecObl)
 coreQualScheme : String -> (String, a) -> (String, a)
 coreRenameScheme : List (String, a) -> UseMember -> List (String, a)
 deAliasMethodImports : List (String, List String) -> Decl -> List Decl
-deAliasMethodMember : List (String, String) -> UseMember -> UseMember
 deAliasMethodMembers : List (String, String) -> Decl -> Decl
 declBodyVars : String -> List Decl -> List String
 declBodyVarsOf : String -> Decl -> List String
@@ -112,6 +111,7 @@ isMangledExportOfAny : List (String, List (String, a)) -> String -> Bool
 isMangledFor : String -> String -> Bool
 judgeAutoPrintUse : ModuleCtx -> IfaceRef -> Scheme -> Option Loc -> Mono
 judgeMainUse : ModuleCtx -> (Mono -> Unit) -> Scheme -> Mono
+keepsMember : List (String, String) -> UseMember -> Bool
 lastInvocationOps : DriveOutputs -> InvocationOps
 mainHasObligations : ModuleCtx -> Bool
 methodMembersOf : List String -> Loc -> List UseMember

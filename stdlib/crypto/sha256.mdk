@@ -248,11 +248,11 @@ processTail tail st =
 -- message.
 @noinline
 export
-sha256AssumeByteDomainFrom : (U32, U32, U32, U32, U32, U32, U32, U32) ->
+sha256ResumeFrom : (U32, U32, U32, U32, U32, U32, U32, U32) ->
   Int ->
   Bytes ->
   Bytes
-sha256AssumeByteDomainFrom priorState priorBytes msg =
+sha256ResumeFrom priorState priorBytes msg =
   let block = lendByteBlockUnsafe msg
   let len = byteBlockLength block
   let numFull = len / 64
@@ -264,7 +264,7 @@ sha256AssumeByteDomainFrom priorState priorBytes msg =
 
 -- Folds one already-padded 64-byte block (an HMAC ipad/opad block) starting
 -- from the initial hash state, giving the resume state
--- `sha256AssumeByteDomainFrom` continues from. Internal machinery for
+-- `sha256ResumeFrom` continues from. Internal machinery for
 -- `hmac`'s keyed entry point; not part of the digest API.
 export
 sha256FoldKeyBlock : Bytes -> (U32, U32, U32, U32, U32, U32, U32, U32)
@@ -278,7 +278,7 @@ sha256FoldKeyBlock block =
 {- | The 32-byte SHA-256 digest of `msg`. -}
 export
 sha256 : Bytes -> Bytes
-sha256 msg = sha256AssumeByteDomainFrom h0Init 0 msg
+sha256 msg = sha256ResumeFrom h0Init 0 msg
 
 digestWord : ByteBlock -> Int -> U32 -> Unit
 digestWord out i h =

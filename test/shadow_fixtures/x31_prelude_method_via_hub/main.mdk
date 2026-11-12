@@ -1,0 +1,5 @@
+-- L3: a prelude interface method reached through a hub is still the method,
+-- so `max 0 5` dispatches to `Ord Int`, 5
+import hub.{max}
+
+main = println (max 0 5)

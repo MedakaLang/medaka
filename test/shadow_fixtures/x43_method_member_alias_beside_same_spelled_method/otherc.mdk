@@ -1,0 +1,6 @@
+-- x43's second interface module: a same-spelled `Other.fst` at `Bool`.
+export interface Other a where
+  fst : a -> Int
+
+export impl Other Bool where
+  fst _ = 777

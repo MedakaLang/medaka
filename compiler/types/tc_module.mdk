@@ -78,7 +78,6 @@ import types.tc_env.{
   ifaceTabKey,
   importedBindings,
   importLocFor,
-  importTableMid,
   legacyMethodSchemes,
   methodRowsByIdentity,
   methodSlotKey,
@@ -97,10 +96,10 @@ import types.tc_decls.{
 import types.tc_scope.{
   aliasConstraintEntries, aliasMethodSpellings, aliasQualifiedMethodEntries,
   annotateImportedMethodRows, applyCtorScopeOverrides,
-  applyRecordScopeOverrides, declCtorNamed, explicitCoreLocals,
-  importedMemberBindingNames, insertCtorPop, insertRecordPop, isPreludeMid,
-  nameableIfaceMethodSet, nameableIfaceRows, reportAmbiguousImportsIn,
-  resolveMemberRows, schemeOblEntriesFor
+  applyRecordScopeOverrides, declCtorNamed, importedMemberBindingNames,
+  insertCtorPop, insertRecordPop, isPreludeMid, nameableIfaceMethodSet,
+  nameableIfaceRows, reportAmbiguousImportsIn, resolveMemberRows,
+  schemeOblEntriesFor
 }
 import types.tc_mono.{
   containsI, dedupI, findTvarInMonos, monoArgUnboundIds, monoScheme,
@@ -111,7 +110,7 @@ import support.util.{
   anyList, dedup, dedupBy, filterList, isNonEmptyL, listLen, orElseOpt, reverseL
 }
 import types.tc_occurrence.{
-  argDispatchIndicesById, binopDispatchMethod, unopMethod
+  argDispatchIndicesById, binopDispatchMethod, dropResolvedNumlits, unopMethod
 }
 import types.tc_init.{
   InitViolation(..), aliasImports, carriedImplReach, initGraphOf, initInputsAt,
@@ -715,7 +714,7 @@ checkBodyImpl gctx runSeed moduleSeed mid implDecls prog0 =
   -- ordinal being included by `declEnvVisibleAt`).  Built ONCE per module rather than per
   -- group: rebuilding it inside the reducer would be O(decls) per SCC, i.e. quadratic.
   mctx.mcCells.residualUnivRef := moduleImplUniv
-  -- A name the module's scope binds to a value at rungs 2 to 4 is that value
+  -- A name the module's scope binds to a value at rungs 2 to 5 is that value
   -- wherever it is written (docs/spec/SHADOW-SEMANTICS.md L5): it is no shadow,
   -- and no method row is attached to its binding.
   let methodBound n = scopeClassIn gctx mid n /= ScopeValue
@@ -742,11 +741,15 @@ checkBodyImpl gctx runSeed moduleSeed mid implDecls prog0 =
   -- arm need this module's identity, and the arm can no longer discard it.
 
   -- Every name the module's scope binds to a value is a standalone here as well, so
-  -- an unmarked occurrence of it records no method obligation.
+  -- an unmarked occurrence of it records no method obligation.  The graph's method
+  -- names stand for the prelude's values: a prelude value matters to the readers
+  -- of this set only where an interface method shares its name.
   let valueBound =
     filterList
       (n => not (methodBound n))
-      (declTopFnNames prog0 ++ omKeys moduleSeed.msImportedNames)
+      (declTopFnNames prog0
+        ++ omKeys moduleSeed.msImportedNames
+        ++ omKeys gctx.declEnvsRef.value.deMethods.meByName)
   mctx.mcCells.standaloneValuesRef := namesToSet valueBound omEmpty
   -- #1351: the per-module copy of the identity-keyed dispatch-index universe, read by
   -- `methodDispatchIdx` through `dispatchIdxScoped`.  Its bare-name peer was retired at L5.
@@ -1869,6 +1872,7 @@ processSCC outer sigs grouped0 members =
   -- rigid; the group's own generalization above reads them as free variables, so a
   -- goal `checkSigVarGoals` rejected is not reported a second time.
   declareRigidVars env.teDyn.dcModule (omKeys protectedSigIds)
+  dropResolvedNumlits env.teDyn.dcModule
   -- The group's own occurrences of the members it just promoted (see
   -- `markRecursiveOccurrences`); Flat marks nothing here.
   let groupedOut = match marking
@@ -2223,7 +2227,7 @@ importedSchemeOblEntries [] _ = []
 importedSchemeOblEntries ((DAttrib _ d) :: rest) qual =
   importedSchemeOblEntries [d] qual ++ importedSchemeOblEntries rest qual
 importedSchemeOblEntries ((DUse _ path _) :: rest) qual =
-  schemeOblEntriesFor (importTableMid path) path qual
+  schemeOblEntriesFor (useModId path) path qual
     ++ importedSchemeOblEntries rest qual
 importedSchemeOblEntries (_ :: rest) qual = importedSchemeOblEntries rest qual
 
@@ -2303,25 +2307,6 @@ reportAmbiguousImports mctx prog0 =
 moduleRefNameSet : List Decl -> OrdMap Unit
 moduleRefNameSet decls = namesToSet (flatMap declRefNames decls) omEmpty
 
--- WS-2/D2: THIS module's imported value name → import-source module id, from its DUse
--- decls.  Mirrors importSeed's walk but records (localName, depId) for EXPLICIT imports
--- only (importedBindings = Some bindings); a wildcard `import mod.*` (None) is skipped —
--- it can't enumerate names here, so those names fall back to the bare arity table at the
--- call site.  `core` is skipped (core fns route via the prelude dict machinery, never the
--- cross-module qual tables).  depId == useModId == the loader mid == the qual
--- tables' definer key for a DIRECT import; a re-exported fn's depId is the intermediate
--- (≠ definer), so its qual lookup misses and it too falls back to bare (correct).
---
--- Keyed by the LOCAL name, because that is the name the CALL SITE writes: under a member
--- alias (`import m.{a as b}`) the call site says `b`, so `b` is what must map to m.
---
--- A whole-module alias (`import m as A`) contributes nothing, for the same reason a
--- wildcard doesn't: its locals are one-per-export and this walk has no depEnv to
--- enumerate them.  Those call sites take the same documented bare-table fallback as
--- every wildcard import does today.  The dict ARGS themselves are unaffected — they are
--- stamped from the callee's SCHEME, which importSeed binds under the alias local — so
--- this costs only the cross-module arity DISAMBIGUATION, and only when two modules
--- export same-named constrained fns of differing dict arity.
 -- ── import-scoped constructor overlay ─────────────────────────────────────────
 -- The `data`/`newtype` decls (from the surrounding universe pool) whose
 -- CONSTRUCTORS this module binds by name, read from its own DUse decls.  They
@@ -2787,10 +2772,10 @@ declOwnedBy mid tyName o = match mkIdent NsType (OriginModule mid) tyName
 -- `selfDeclArities` takes for `mid == ""`.
 --
 -- Order and shadowing.  Named-form rows come FIRST (every reader is first-match), and a
--- wildcard row is dropped when the name is already spoken for — by a named import of
--- this module (one of `core` too, which contributes no row: its name keeps the
--- prelude's arity), or by this module's OWN top-level declaration, which shadows the
--- wildcard binding and whose arity `selfDeclArities` answers from its own qual row.
+-- wildcard row is dropped when the name is already spoken for: by a named import in
+-- this module (`import core.{…}` included), or by this module's OWN top-level
+-- declaration, which shadows the wildcard binding and whose arity `selfDeclArities`
+-- answers from its own qual row.
 --
 -- The supply side does not enumerate.  Separate walks for the named and the wildcard form,
 -- each deciding for itself what a dependency "makes available", answer with the names a
@@ -2820,10 +2805,7 @@ importDefinersOf : GraphCtx ->
 importDefinersOf gctx mid prog =
   let defs = importerDefiners gctx mid
   let named = useAdmittedRows defs False prog
-  let taken =
-    namesToSet
-      (map fst named ++ explicitCoreLocals prog ++ declTopFnNames prog)
-      omEmpty
+  let taken = namesToSet (map fst named ++ declTopFnNames prog) omEmpty
   named
     ++ filterList
       (e => not (omHasKey (fst e) taken))
@@ -2844,17 +2826,20 @@ useAdmittedRows defs wild xs0 = go xs0
     go ((DUse _ path _) :: rest) = useDefinerRows defs wild path ++ go rest
     go (_ :: rest) = go rest
 
--- `core` is skipped: the implicit prelude is never an explicit provenance (every reader
--- of these rows relies on that — see `declaredConstraintFor`).
+-- A written import of `core` is an explicit provenance like any other; only the implicit
+-- prelude, which no `DUse` names, contributes no row.
+--
+-- Rows are keyed by the LOCAL name, because that is the name the call site writes: under
+-- a member alias (`import m.{a as b}`) the call site says `b`.  A whole-module alias
+-- (`import m as A`) binds no bare local and contributes no row here; its dotted call
+-- sites resolve through `aliasConstraintEntries`' alias-local rows instead.
 useDefinerRows : (String -> List (String, (String, String))) ->
   Bool ->
   UsePath ->
   List (String, (String, String))
 useDefinerRows defs wild path =
   let depId = useModId path
-  if depId == "core" then
-    []
-  else match importedBindings path
+  match importedBindings path
     None => if wild then defs depId else []
     Some bindings =>
       if wild then
@@ -3139,8 +3124,8 @@ moduleUnimportedSelections gctx mid mctx = match gctx.graphRun.stampCtxs.value
 -- Masking `count` while checking `vector` (which declares an unconstrained `count`) deleted the
 -- PRELUDE's constrained `count` row from the accumulator, so every later module lost it and
 -- an ordinary `count (x => x > 1) [1, 2, 3]` in the entry panicked at `run`.  Prelude names
--- are the ones that expose it, because `importDefinersOf` skips `core` — a prelude name is
--- never an "explicit import", so it can only ever be answered by this bare table.
+-- are the ones that expose it, because a name the implicit prelude binds is never an
+-- "explicit import", so it can only ever be answered by this bare table.
 --
 -- Restores by NAME from the accumulator's own previous value (still unwritten at the
 -- snapshot, which is this ref's only writer), appended AFTER the module's rows so
@@ -3253,7 +3238,7 @@ attributeSchemeOblsGo mid progNames seen (e :: rest)
         (omInsert (fst (fst e)) () seen)
         rest
 
--- WS-2/D2 method analog: attribute each method whose INTERFACE is declared in [prog]
+-- The method analog of `attributeModuleEntries`: attribute each method whose INTERFACE is declared in [prog]
 -- (carrying a methodPredicateSlotsRef entry) to [mid].  Keyed by the interface's module —
 -- the arity is a property of the method signature, registered during that module's
 -- method-row construction pass.  The per-run table also holds the rows imported

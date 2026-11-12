@@ -1,0 +1,4 @@
+-- L3: two re-export hops still name the prelude `clamp`, context included, 5
+import hub2.{clamp}
+
+main = println (clamp 0 10 5)
