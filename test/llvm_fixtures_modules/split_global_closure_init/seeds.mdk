@@ -1,0 +1,17 @@
+-- Library globals that depend on each other: `addTen` is a closure built by a
+-- partial application, and `total` is built by calling it on `base`.
+export
+adder : Int -> Int -> Int
+adder a b = a + b
+
+export
+addTen : Int -> Int
+addTen = adder 10
+
+export
+base : Int
+base = 32
+
+export
+total : Int
+total = addTen base

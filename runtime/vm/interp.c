@@ -303,9 +303,10 @@ next:
 
 global_get:
   {
-    const mdk_vm_global *global = program->references[args[0]].global;
-    if (!global->written) { reason = "global read before initialization"; goto failed; }
-    value = global->value;
+    const mdk_vm_reference *ref = program->references + args[0];
+    int written = ref->cell ? *ref->cell != 0 : ref->global->written;
+    if (!written) { reason = "global read before initialization"; goto failed; }
+    value = ref->cell ? *ref->cell : ref->global->value;
   }
   goto push;
 global_init:

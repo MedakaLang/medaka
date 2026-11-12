@@ -1,0 +1,18 @@
+-- A global built by a closure call in one module, read by another module's
+-- global. `total` needs `addTen` and `base` initialised first, and `doubled`
+-- needs `total`; a program that ran an initialiser before its dependencies would
+-- read an unset global. `addTen 1` calls the closure stored in a global.
+-- Must print:  42 / 84 / 11
+import seeds.{addTen, total}
+
+doubled : Int
+doubled = total * 2
+
+say : Int -> <IO> Unit
+say n = putStrLn (intToString n)
+
+main : <IO> Unit
+main =
+  say total
+  say doubled
+  say (addTen 1)

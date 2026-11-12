@@ -1534,14 +1534,14 @@ nativeSelectionRefused names source expected =
     Err message => expectTextContainsAll [expected] message
     Ok _ => fail "unexpectedly accepted native selection"
 
-test "native selection rejects unknown duplicate and value bindings" = expectAll
+test "native selection rejects unknown duplicate and main bindings" = expectAll
   [
     nativeSelectionRefused ["missing"] "main = 1" "not a top-level binding",
     nativeSelectionRefused
       ["missing", "missing"]
       "main = 1"
       "duplicate native selection",
-    nativeSelectionRefused ["main"] "main = 1" "closed function with arguments",
+    nativeSelectionRefused ["main"] "main = 1" "cannot be a module's main",
   ]
 
 compiledBridgeSource : String
@@ -1816,7 +1816,7 @@ main = addBase 2 + scale 6 7 + applyTwice (x => x + 1) 40
 
 exportTableAt : String -> String -> <Exec, IO, FileRead, FileWrite> Expectation
 exportTableAt opt dir =
-  let names = map (mangledName "lib") ["addBase", "scale", "applyTwice"]
+  let names = map (mangledName "lib") ["addBase", "scale", "applyTwice", "base"]
   let prepared = do
     cp <- compileCheckedModules [
       ("lib", exportTableLibrary),
@@ -1854,6 +1854,40 @@ exportTableAt opt dir =
       expectEqual
         (Ok (0, "native export table passed\n", ""))
         (boundedVerb (dir ++ "/probe") [dir ++ "/sample.bco", display entry])
+
+-- The library's nullary value is imported, so the bytecode half builds no copy:
+-- no definition reference and no value function names it.
+test "a bytecode half imports a library global value and defines no copy of it" =
+  let base = mangledName "lib" "base"
+  let names = map (mangledName "lib") ["addBase", "scale", "applyTwice", "base"]
+  let emitted = do
+    cp <- compileCheckedModules [
+      ("lib", exportTableLibrary),
+      ("sample", exportTableUser),
+    ]
+    mapErr
+      display
+      (emitProgramObjectWithNatives
+        names
+        RawUnchecked
+        "sample"
+        cp
+        (buildEmitPlan VmBackend PreludeFreeRuntime cp))
+  match emitted
+    Err message => fail message
+    Ok object => expectAll [
+      expectEqual
+        [GlobalImport "lib" base]
+        (filter
+          (ref => match ref
+            GlobalImport _ _ => True
+            GlobalDefinition _ => True
+            _ => False)
+          object.references),
+      expectEqual
+        []
+        (filter ((code : FunctionCode) => code.name == base) object.functions),
+    ]
 
 test "a bytecode half calls compiled library functions through the emitted export table at O0" =
   withScratchDir (exportTableAt "-O0")
