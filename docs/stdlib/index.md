@@ -876,6 +876,8 @@ Manipulation of `/`-separated paths as text.
 - [`LaunchStop`](process_async.md#launchstop)
 - [`StartResult`](process_async.md#startresult)
 - [`startUntil`](process_async.md#startuntil)
+- [`StopResult`](process_async.md#stopresult)
+- [`terminateUntil`](process_async.md#terminateuntil)
 
 ## [`regex`](regex.md)
 

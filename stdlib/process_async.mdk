@@ -7,9 +7,9 @@ import bytes as B
 import process.{
   ProcessError(..), OutputStream, outputStreamCode, ExitStatus, tryRead,
   tryWrite, streamFd, pollExit, SpawnOptions, StartError(..),
-  LaunchProgress(..), submit, checkStart, abortStart
+  LaunchProgress(..), submit, checkStart, abortStart, ProcessSignal(..), signal
 }
-import time.{Duration, millis}
+import time.{Duration, millis, toMillis}
 
 {- | An absolute monotonic deadline, created by `after`. -}
 export data Deadline (e : Effect) = Deadline (Wait e)
@@ -211,3 +211,51 @@ stopLaunch ticket = match abortStart ticket
   Ok (LaunchStarted _) => LaunchCleanupPending ticket None
   Err ProcessBusy => LaunchCleanupPending ticket None
   Err err => LaunchCleanupPending ticket (Some err)
+
+{- | How a supervised stop ended; `KillTimedOut` leaves the process owned. -}
+public export data StopResult =
+  | Stopped ExitStatus
+  | Killed ExitStatus
+  | KillTimedOut
+
+{- | Sends a terminate signal and waits up to the grace duration for the direct
+child to exit (`Stopped`); a grace of zero or less skips the wait. Otherwise
+sends a kill signal and waits until the deadline (`Killed`). If the deadline
+passes (`KillTimedOut`) the process stays owned and undisposed, because a kill
+can stall in uninterruptible I/O. Cleanup ignores user cancellation, so no
+`CancelToken` is taken. With a child spawned in its own group the reap also
+kills the group. A signal or wait error, including the closed-process error for
+an already reaped child, is returned as `Err`. -}
+export
+terminateUntil : Process p ->
+  Duration ->
+  Deadline <Clock, Exec p | e> ->
+  Async <Clock, Exec p | e> (Result ProcessError StopResult)
+terminateUntil p grace deadline = deferThen (liftIO (_ =>
+  signal p Terminate)) (sent => match sent
+  Err err => deferPure (Err err)
+  Ok _ =>
+    if toMillis grace <= 0 then
+      killStage p deadline
+    else
+      deferThen (after grace) (graceDeadline => deferThen (waitUntil
+        p
+        graceDeadline
+        (newCancelToken ())) (waited => match waited
+        Ok (ChildExited status) => deferPure (Ok (Stopped status))
+        Ok _ => killStage p deadline
+        Err err => deferPure (Err err))))
+
+killStage : Process p ->
+  Deadline <Clock, Exec p | e> ->
+  Async <Clock, Exec p | e> (Result ProcessError StopResult)
+killStage p deadline = deferThen (liftIO (_ =>
+  signal p Kill)) (sent => match sent
+  Err err => deferPure (Err err)
+  Ok _ => deferThen (waitUntil
+    p
+    deadline
+    (newCancelToken ())) (waited => match waited
+    Ok (ChildExited status) => deferPure (Ok (Killed status))
+    Ok _ => deferPure (Ok KillTimedOut)
+    Err err => deferPure (Err err)))
