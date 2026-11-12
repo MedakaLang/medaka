@@ -1,11 +1,12 @@
-import backend.emit_plan.{EmitPlan}
+import backend.emit_plan.{EmitPlan, InstanceTable(..)}
 import backend.emit_target.{Backend(..)}
 import backend.global_plan.{initialisedModules, validateGlobalInit}
 import backend.impl_groups.{ImplClauseGroup, validateImplGroups}
 import backend.package_identity.{validateIdentityPlan, renderIdentityDefect}
-import ir.core_ir.{CProgram(..), CBind(..), CClause(..), DeclFacts}
+import ir.core_ir.{CProgram(..), CBind(..), CClause(..), DeclFacts, implOwner}
 import types.symbol_origins.{SymbolOrigin(..)}
 import support.ordmap.{omLookup}
+import list.{lookup}
 import map as M
 
 -- Export kinds distinguish callable code from storage; neither is an absent export.
@@ -22,12 +23,25 @@ public export data PackageBinding = PackageBinding {
   kind : PackageBindingKind,
 } deriving (Eq, Debug)
 
+-- One dictionary instance: the module that owns its impl, its instance key,
+-- its interface, and the field counts of its dictionary
+-- `[hash | supers | slots | requires]`.
+public export data PackageInstance = PackageInstance {
+  owner : String,
+  key : String,
+  iface : String,
+  supers : Int,
+  requirements : Int,
+  slots : Int,
+} deriving (Eq, Debug)
+
 -- Method pairs reference EmitPlan.implGroups; initializer names reference
 -- EmitPlan.globalInit. Identity assignments remain owned by EmitPlan.identity.
 public export data PackagePlan = PackagePlan {
   bindings : List PackageBinding,
   methods : List (String, String),
   initializers : List String,
+  instances : List PackageInstance,
 } deriving (Eq, Debug)
 
 -- This inventories source declarations in the supplied Core graph, including
@@ -61,7 +75,28 @@ planPackage emission program =
       methods = methods,
       initializers =
         map (row => row.module) (initialisedModules emission.globalInit),
+      instances = instanceRows emission facts,
     }
+
+-- One row per instance of `EmitPlan.methodTables` whose impl has a recorded
+-- owner, in key order. An instance with no owner (untyped Core) has no row.
+instanceRows : EmitPlan -> DeclFacts -> List PackageInstance
+instanceRows emission facts =
+  flatMap
+    ((key, table) => match implOwner facts key
+      None => []
+      Some owner => [
+        PackageInstance {
+          owner = owner,
+          key = key,
+          iface = (table : InstanceTable).iface,
+          supers = optionOr 0 (lookup table.iface facts.factSupers),
+          requirements = optionOr 0 (lookup key facts.factRequires),
+          slots =
+            length (optionOr [] (M.get table.iface emission.methodTables.slots)),
+        },
+      ])
+    (M.entries emission.methodTables.instances)
 
 targetDefects : EmitPlan -> List String
 targetDefects emission = match emission.target
@@ -132,6 +167,12 @@ exportRowsFor : List String -> PackagePlan -> List PackageBinding
 exportRowsFor libs plan =
   filter ((row : PackageBinding) => elem row.owner libs) plan.bindings
 
+-- The instance rows a native half exports for the library modules `libs`.
+export
+instanceRowsFor : List String -> PackagePlan -> List PackageInstance
+instanceRowsFor libs plan =
+  filter ((row : PackageInstance) => elem row.owner libs) plan.instances
+
 export
 validatePackagePlan : EmitPlan -> CProgram -> PackagePlan -> List String
 validatePackagePlan emission program candidate =
@@ -150,3 +191,7 @@ validatePackagePlan emission program candidate =
           []
         else
           ["package: initializer order disagrees with the global plan"])
+        ++ (if candidate.instances == expected.instances then
+          []
+        else
+          ["package: instance exports disagree with method tables"])

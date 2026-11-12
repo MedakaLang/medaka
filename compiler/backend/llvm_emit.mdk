@@ -271,7 +271,8 @@ import types.private_mangle.{hashName}
 import backend.impl_groups.{ImplClauseGroup(..)}
 import backend.global_plan.{ModuleInit(..), initialisedModules}
 import backend.package_plan.{
-  PackageBinding, PackageBindingKind(..), planPackage, exportRowsFor
+  PackageBinding, PackageBindingKind(..), PackageInstance, planPackage,
+  exportRowsFor, instanceRowsFor
 }
 import backend.emit_plan.{
   EmitPlan(..),
@@ -14115,27 +14116,38 @@ emitProgramForVmExports : List String ->
   CProgram ->
   Result String String
 emitProgramForVmExports libs input plan cp = do
-  rows <- if isEmpty libs then
-    Ok []
+  (rows, instances) <- if isEmpty libs then
+    Ok ([], [])
   else match planPackage plan cp
-    Ok package => Ok (exportRowsFor libs package)
+    Ok package => Ok (exportRowsFor libs package, instanceRowsFor libs package)
     Err defects => Err (joinWith "; " defects)
-  emitVmProgram True [] (e => emitExportTable e libs rows plan) input plan cp
+  emitVmProgram
+    True
+    []
+    (e => emitExportTable e libs rows instances plan)
+    input
+    plan
+    cp
 
-emitExportTable : Emit -> List String -> List PackageBinding -> EmitPlan -> Unit
-emitExportTable e libs rows plan =
-  let rowTy = "{ ptr, ptr, i32, ptr, i64, ptr }"
-  let tableTy = "[\{intToString (lengthS rows)} x \{rowTy}]"
-  let entries = map (emitExportRow e rowTy) rows
+emitExportTable : Emit ->
+  List String ->
+  List PackageBinding ->
+  List PackageInstance ->
+  EmitPlan ->
+  Unit
+emitExportTable e libs rows instances plan =
+  let rowTy = "{ ptr, ptr, i32, ptr, i64, ptr, ptr, i32, i32, i32 }"
+  let count = lengthS rows + lengthS instances
+  let tableTy = "[\{intToString count} x \{rowTy}]"
+  let entries =
+    map (emitExportRow e rowTy) rows ++ map (emitInstanceRow e rowTy) instances
   setScope e scopeProgram
   registerGlobal e False "mdk_vm_export_table" tableTy
   emitGlobal
     e
     "@mdk_vm_export_table = constant \{tableTy} [\{joinWith ", " entries}]"
   registerGlobal e False "mdk_vm_export_count" "i64"
-  emitGlobal
-    e
-    "@mdk_vm_export_count = constant i64 \{intToString (lengthS rows)}"
+  emitGlobal e "@mdk_vm_export_count = constant i64 \{intToString count}"
   let _ = beginDefine e
   defineHeaderAs
     e
@@ -14171,7 +14183,22 @@ emitExportRow e rowTy row =
       let cell = symRef e (LN.llvmName (LN.LUserGlobal row.coreName))
       (0, "i64 0, ptr @\{cell}")
   setScope e scopeProgram
-  "\{rowTy} { ptr \{emitCString e row.owner}, ptr \{emitCString e row.coreName}, i32 \{intToString arity}, ptr null, \{payload} }"
+  "\{rowTy} { ptr \{emitCString e row.owner}, ptr \{emitCString e row.coreName}, i32 \{intToString arity}, ptr null, \{payload}, ptr null, i32 0, i32 0, i32 0 }"
+
+-- An instance row points at a constant array of the instance's slot closure
+-- words; the slot closures are the ones every dictionary cell of the instance
+-- holds.
+emitInstanceRow : Emit -> String -> PackageInstance -> String
+emitInstanceRow e rowTy row =
+  setScope e scopeProgram
+  let words = slotWords e row.key
+  let ty = "[\{intToString (lengthS words)} x i64]"
+  let sym = generatedName e LN.GenDictCell ""
+  registerGlobal e False sym ty
+  emitGlobal
+    e
+    "@\{symRef e sym} = internal constant \{ty} [\{joinWith ", " (map ("i64 " ++ _) words)}]"
+  "\{rowTy} { ptr \{emitCString e row.owner}, ptr \{emitCString e row.key}, i32 0, ptr null, i64 0, ptr null, ptr @\{symRef e sym}, i32 \{intToString row.supers}, i32 \{intToString row.requirements}, i32 \{intToString (lengthS words)} }"
 
 emitCString : Emit -> String -> String
 emitCString e text =

@@ -3,6 +3,7 @@
 #include <gc.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 
 /* The table and initialiser come from the compiled library half. */
 extern const mdk_vm_native_export mdk_vm_export_table[];
@@ -20,12 +21,31 @@ int mdk_program_main(int argc, char **argv) {
   unsigned char *bytes = malloc((size_t)length + 1);
   CHECK(bytes && fread(bytes, 1, (size_t)length, file) == (size_t)length, "read");
   fclose(file);
-  CHECK(mdk_vm_export_count == 5, "function and global rows of lib, private ones included");
+  CHECK(mdk_vm_export_count == 6, "function, global and instance rows of lib, private ones included");
   const mdk_vm_word *base = NULL;
+  const mdk_vm_native_export *instance = NULL;
   for (size_t i = 0; i < mdk_vm_export_count; ++i) {
     const mdk_vm_native_export *row = mdk_vm_export_table + i;
-    CHECK(row->entry == NULL && !row->closure != !row->global, "closure or global rows");
+    CHECK(row->entry == NULL && !row->closure + !row->global + !row->slots == 2, "one payload per row");
     if (row->global) { CHECK(!base && row->arity == 0, "one global row"); base = row->global; }
+    if (row->slots) { CHECK(!instance && row->arity == 0, "one instance row"); instance = row; }
+    else CHECK(!row->supers && !row->requirements && !row->slot_count, "counts only on instance rows");
+  }
+  CHECK(instance && !strcmp(instance->module, "lib") && strstr(instance->name, "Triple"),
+        "instance row is owned by lib and keyed by its instance");
+  CHECK(instance->supers == 0 && instance->requirements == 0 && instance->slot_count == 2,
+        "instance counts");
+  /* A dictionary cell: [header | slots]. Slot 0 is the supplied method, slot 1 the
+     inherited default, which dispatches back through the cell. */
+  mdk_vm_word cell[3] = {0, instance->slots[0], instance->slots[1]};
+  for (uint32_t slot = 0; slot < 2; ++slot) {
+    uint32_t arity = 0;
+    CHECK(mdk_vm_native_closure(instance->slots[slot], &arity) && arity == 2, "slot closure arity");
+    mdk_vm_word arguments[2] = {(mdk_vm_word)(uintptr_t)cell, 2 * 7 + 1};
+    mdk_vm_native_result result = {0};
+    mdk_vm_native_closure_call(instance->slots[slot], arguments, &result);
+    CHECK(result.kind == MDK_VM_NATIVE_VALUE && result.value == 2 * (slot ? 42 : 21) + 1,
+          "slot closure result");
   }
   CHECK(base && *base == 0, "global cell empty before the native initialiser");
   mdk_vm_export_init();

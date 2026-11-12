@@ -135,6 +135,9 @@ before executing code. The loader copies the export index for sorting and retain
 program-bound closures rather than the caller's table. Native closures, exact and
 tail calls, partial application and overapplication use the shared dispatcher.
 The default `mdk_vm_load` entry remains closed to native function references.
+A row may instead be a dictionary instance: its name is the instance key, its module
+the owner of the impl, and it carries the instance's super, `requires` and slot counts
+and a pointer to the slot closure words. Function references refuse an instance row.
 During initialization, a native callback may re-enter its owning program only
 when that program has an active execution on the current thread. It still cannot
 call the initializer directly or read an unwritten global. Calls from outside the

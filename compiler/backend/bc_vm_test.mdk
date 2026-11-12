@@ -1792,6 +1792,12 @@ export scale : Int -> Int -> Int
 scale k n = k * n
 export applyTwice : (Int -> Int) -> Int -> Int
 applyTwice f n = f (f n)
+interface Triple a where
+  triple : a -> Int
+  tripleTwice : a -> Int
+  tripleTwice x = triple x + triple x
+impl Triple Int where
+  triple n = n * 3
 """
 
 exportTableUser : String
