@@ -159,7 +159,11 @@ import support.ordmap.{
   omFromNames,
   omKeys,
 }
-import types.private_mangle.{externDeclaredName, injectiveIdent}
+import types.private_mangle.{
+  externDeclaredName,
+  injectiveIdent,
+  displayCtorName,
+}
 import support.util.{
   contains,
   listLen,
@@ -245,7 +249,11 @@ lower facts (ERecordUpdate base fields ev) =
     (lower facts base)
     (map (lowerField facts) fields)
 lower facts (EVariantUpdate con base fields) =
-  CVariantUpdate con (lower facts base) (map (lowerField facts) fields)
+  variantUpdateDecision
+    (exprStartLoc base)
+    con
+    (lower facts base)
+    (map (lowerField facts) fields)
 lower facts (EBlock stmts) = CBlock (lowerStmts facts stmts)
 -- dictPass wraps a scalar-tagged binop (primitive arithmetic or an allowed
 -- comparison tag) in `EAnnot (EBinOp …) (TyCon tag)`; a bare EBinOp
@@ -341,6 +349,27 @@ letDecision facts site rawPat scrut body =
   let pat = eraseBytePat rawPat
   let arms = candidateArms facts 0 (map (p => (p, [])) (orCandidates pat)) body
   CDecision scrut arms (compileArmsC (LetRefuted site) arms)
+
+-- A named-field update `Con { base | .. }` tests the base's constructor once, here:
+-- the base is bound to a temporary and a one-arm decision selects the update on
+-- `Con`, whose miss is E-VARIANT-UPDATE at [site].  The arm's record pattern is
+-- resolved to a positional one by the record-pattern rewrite; before it the arm
+-- needs a guard, which routes a miss to the same site.
+variantUpdateDecision : Loc -> String -> CExpr -> List CField -> CExpr
+variantUpdateDecision site con base fields =
+  let temp = CVar variantBaseTemp AGlobal
+  let arms = [CArm (PRec con [] False) [] (CVariantUpdate con temp fields)]
+  CLet
+    False
+    (PVar variantBaseTemp (Loc "" 0 0 0 0) noBinderId)
+    base
+    (CDecision
+      temp
+      arms
+      (compileArmsC (VariantMiss site (displayCtorName con)) arms))
+
+variantBaseTemp : String
+variantBaseTemp = "$vu$base"
 
 -- ── or-patterns ──────────────────────────────────────────────────────────────
 -- An or-pattern reaches no engine: each arm is expanded into its candidates

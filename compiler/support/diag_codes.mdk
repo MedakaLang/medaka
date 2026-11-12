@@ -47,6 +47,7 @@ public export data DiagCode =
   | EPhysUnchecked
   | ESliceOob
   | EStackOverflow
+  | EVariantUpdateMiss
   | EVmFailure
   | EWasmNoBinding
   | LBadByteLiteral
@@ -256,6 +257,7 @@ codeText EPhysUndefined = "E-PHYS-UNDEFINED"
 codeText EPhysUnchecked = "E-PHYS-UNCHECKED"
 codeText ESliceOob = "E-SLICE-OOB"
 codeText EStackOverflow = "E-STACK-OVERFLOW"
+codeText EVariantUpdateMiss = "E-VARIANT-UPDATE"
 codeText EVmFailure = "E-VM-FAILURE"
 codeText EWasmNoBinding = "E-WASM-NO-BINDING"
 codeText LBadByteLiteral = "L-BAD-BYTE-LITERAL"
@@ -474,22 +476,22 @@ allDiagCodes = [
   EMainAsyncPayload, EModZero, ENoMain, ENonexhaustiveMatch, ENotAFunction,
   EPanic, EPhysDuplicate, EPhysShape, EPhysUndeclaredFuncref,
   EPhysUndeclaredType, EPhysUndefined, EPhysUnchecked, ESliceOob,
-  EStackOverflow, EVmFailure, EWasmNoBinding, LBadByteLiteral, LBadChar,
-  LBadCharLiteral, LBadEscape, LBadUnicodeEscape, LBareUnicodeEscape,
-  LBlockcomment, LByteLiteralIdent, LByteNonAscii, LFloatOverflow, LHsDollar,
-  LHsLambda, LIntOverflow, LMalformedFloat, LMalformedRadix,
-  LNestedInterpolation, LSemicolon, LUnterminatedComment, LUnterminatedString,
-  PBadNeq, PBraceBlock, PDefKeyword, PDoEndsInBinding, PForWhile,
-  PGuardBarInMatch, PGuardIfInEquation, PHsCase, PHsSig, PMissingWhere,
-  PNoPowOperator, POcamlMatchWith, PParse, PRawStringAfterDot, PReservedKeyword,
-  PUnexpectedEof, PWhereBodySameLine, RAbstractCtorImport, RAbstractField,
-  RAmbiguousCtor, RAmbiguousEffect, RAmbiguousInterface, RAmbiguousOccurrence,
-  RAmbiguousType, RAsPatternMisplaced, RBareCtorImport, RBuildFailed,
-  RCannotDerive, RClauseArity, RDupBinder, RDupBinding, RDuplicateBinding,
-  RDuplicateDef, RDuplicateIfaceMethod, RDuplicateMethodValue,
-  RDuplicateSignature, REffectLabelNoMembers, RExternWithBody,
-  RFieldNotInRecord, RFileNotFound, RFileNotUtf8, RImmutableAssign,
-  RImportOwnName, RInternalExtern, RMethodNotInInterface,
+  EStackOverflow, EVariantUpdateMiss, EVmFailure, EWasmNoBinding,
+  LBadByteLiteral, LBadChar, LBadCharLiteral, LBadEscape, LBadUnicodeEscape,
+  LBareUnicodeEscape, LBlockcomment, LByteLiteralIdent, LByteNonAscii,
+  LFloatOverflow, LHsDollar, LHsLambda, LIntOverflow, LMalformedFloat,
+  LMalformedRadix, LNestedInterpolation, LSemicolon, LUnterminatedComment,
+  LUnterminatedString, PBadNeq, PBraceBlock, PDefKeyword, PDoEndsInBinding,
+  PForWhile, PGuardBarInMatch, PGuardIfInEquation, PHsCase, PHsSig,
+  PMissingWhere, PNoPowOperator, POcamlMatchWith, PParse, PRawStringAfterDot,
+  PReservedKeyword, PUnexpectedEof, PWhereBodySameLine, RAbstractCtorImport,
+  RAbstractField, RAmbiguousCtor, RAmbiguousEffect, RAmbiguousInterface,
+  RAmbiguousOccurrence, RAmbiguousType, RAsPatternMisplaced, RBareCtorImport,
+  RBuildFailed, RCannotDerive, RClauseArity, RDupBinder, RDupBinding,
+  RDuplicateBinding, RDuplicateDef, RDuplicateIfaceMethod,
+  RDuplicateMethodValue, RDuplicateSignature, REffectLabelNoMembers,
+  RExternWithBody, RFieldNotInRecord, RFileNotFound, RFileNotUtf8,
+  RImmutableAssign, RImportOwnName, RInternalExtern, RMethodNotInInterface,
   RMisplacedAuthorityBinder, RModuleLoad, RNewtypeCtorPrivate, RNoExportedCtors,
   RNonrecValueLet, ROrPatternBinders, ROrPatternMisplaced, ROrphanSignature,
   RPrivateName, RPrivilegedReexport, RTestModuleImport, RUnbound,

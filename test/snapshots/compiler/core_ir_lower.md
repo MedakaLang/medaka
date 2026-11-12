@@ -1,5 +1,5 @@
 # META
-source_lines=3975
+source_lines=4004
 stages=DESUGAR,MARK
 # SOURCE
 import support.symbol_encoding.{encodePair}
@@ -163,7 +163,11 @@ import support.ordmap.{
   omFromNames,
   omKeys,
 }
-import types.private_mangle.{externDeclaredName, injectiveIdent}
+import types.private_mangle.{
+  externDeclaredName,
+  injectiveIdent,
+  displayCtorName,
+}
 import support.util.{
   contains,
   listLen,
@@ -249,7 +253,11 @@ lower facts (ERecordUpdate base fields ev) =
     (lower facts base)
     (map (lowerField facts) fields)
 lower facts (EVariantUpdate con base fields) =
-  CVariantUpdate con (lower facts base) (map (lowerField facts) fields)
+  variantUpdateDecision
+    (exprStartLoc base)
+    con
+    (lower facts base)
+    (map (lowerField facts) fields)
 lower facts (EBlock stmts) = CBlock (lowerStmts facts stmts)
 -- dictPass wraps a scalar-tagged binop (primitive arithmetic or an allowed
 -- comparison tag) in `EAnnot (EBinOp …) (TyCon tag)`; a bare EBinOp
@@ -345,6 +353,27 @@ letDecision facts site rawPat scrut body =
   let pat = eraseBytePat rawPat
   let arms = candidateArms facts 0 (map (p => (p, [])) (orCandidates pat)) body
   CDecision scrut arms (compileArmsC (LetRefuted site) arms)
+
+-- A named-field update `Con { base | .. }` tests the base's constructor once, here:
+-- the base is bound to a temporary and a one-arm decision selects the update on
+-- `Con`, whose miss is E-VARIANT-UPDATE at [site].  The arm's record pattern is
+-- resolved to a positional one by the record-pattern rewrite; before it the arm
+-- needs a guard, which routes a miss to the same site.
+variantUpdateDecision : Loc -> String -> CExpr -> List CField -> CExpr
+variantUpdateDecision site con base fields =
+  let temp = CVar variantBaseTemp AGlobal
+  let arms = [CArm (PRec con [] False) [] (CVariantUpdate con temp fields)]
+  CLet
+    False
+    (PVar variantBaseTemp (Loc "" 0 0 0 0) noBinderId)
+    base
+    (CDecision
+      temp
+      arms
+      (compileArmsC (VariantMiss site (displayCtorName con)) arms))
+
+variantBaseTemp : String
+variantBaseTemp = "$vu$base"
 
 -- ── or-patterns ──────────────────────────────────────────────────────────────
 -- An or-pattern reaches no engine: each arm is expanded into its candidates
@@ -4005,7 +4034,7 @@ nodeTag _ = "?"
 (DUse false (UseGroup ("types" "expr_loc") ((mem "exprStartLoc" false))))
 (DUse false (UseGroup ("list") ((mem "replicate" false) (mem "take" false) (mem "drop" false) (mem "range" false) (mem "sortBy" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omInsert" false) (mem "omHasKey" false) (mem "omLookup" false) (mem "omFromPairs" false) (mem "omFromNames" false) (mem "omKeys" false))))
-(DUse false (UseGroup ("types" "private_mangle") ((mem "externDeclaredName" false) (mem "injectiveIdent" false))))
+(DUse false (UseGroup ("types" "private_mangle") ((mem "externDeclaredName" false) (mem "injectiveIdent" false) (mem "displayCtorName" false))))
 (DUse false (UseGroup ("support" "util") ((mem "contains" false) (mem "listLen" false) (mem "allList" false) (mem "anyList" false) (mem "noneHeadTag" false) (mem "isEmptyL" false) (mem "isNonEmptyL" false) (mem "joinWith" false) (mem "reverseL" false) (mem "lenKey" false) (mem "splitOnChar" false) (mem "fallthroughName" false))))
 (DTypeSig false "composeVar" (TyCon "String"))
 (DFunDef false "composeVar" () (ELit (LString "$cf")))
@@ -4040,7 +4069,7 @@ nodeTag _ = "?"
 (DFunDef false "lower" ((PVar "facts") (PCon "EFieldAccess" (PVar "e") (PVar "f") (PVar "ev"))) (EApp (EApp (EApp (EApp (EVar "CFieldAccess") (EApp (EApp (EVar "lower") (EVar "facts")) (EVar "e"))) (EVar "f")) (EApp (EApp (EVar "evSiteHeadIn") (EFieldAccess (EVar "facts") "pfEvidence")) (EVar "ev"))) (EUnOp "-" (ELit (LInt 1)))))
 (DFunDef false "lower" ((PVar "facts") (PCon "ERecordCreate" (PVar "name") (PVar "fields"))) (EApp (EApp (EVar "CRecord") (EVar "name")) (EApp (EApp (EVar "map") (EApp (EVar "lowerField") (EVar "facts"))) (EVar "fields"))))
 (DFunDef false "lower" ((PVar "facts") (PCon "ERecordUpdate" (PVar "base") (PVar "fields") (PVar "ev"))) (EApp (EApp (EApp (EVar "CRecordUpdate") (EApp (EApp (EVar "evSiteHeadIn") (EFieldAccess (EVar "facts") "pfEvidence")) (EVar "ev"))) (EApp (EApp (EVar "lower") (EVar "facts")) (EVar "base"))) (EApp (EApp (EVar "map") (EApp (EVar "lowerField") (EVar "facts"))) (EVar "fields"))))
-(DFunDef false "lower" ((PVar "facts") (PCon "EVariantUpdate" (PVar "con") (PVar "base") (PVar "fields"))) (EApp (EApp (EApp (EVar "CVariantUpdate") (EVar "con")) (EApp (EApp (EVar "lower") (EVar "facts")) (EVar "base"))) (EApp (EApp (EVar "map") (EApp (EVar "lowerField") (EVar "facts"))) (EVar "fields"))))
+(DFunDef false "lower" ((PVar "facts") (PCon "EVariantUpdate" (PVar "con") (PVar "base") (PVar "fields"))) (EApp (EApp (EApp (EApp (EVar "variantUpdateDecision") (EApp (EVar "exprStartLoc") (EVar "base"))) (EVar "con")) (EApp (EApp (EVar "lower") (EVar "facts")) (EVar "base"))) (EApp (EApp (EVar "map") (EApp (EVar "lowerField") (EVar "facts"))) (EVar "fields"))))
 (DFunDef false "lower" ((PVar "facts") (PCon "EBlock" (PVar "stmts"))) (EApp (EVar "CBlock") (EApp (EApp (EVar "lowerStmts") (EVar "facts")) (EVar "stmts"))))
 (DFunDef false "lower" ((PVar "facts") (PCon "EAnnot" (PCon "EBinOp" (PVar "op") (PVar "l") (PVar "r") PWild) (PRec "TyCon" ((rf "tyConName" (PVar "tag"))) false))) (EApp (EApp (EApp (EApp (EApp (EVar "lowerBinop") (EVar "facts")) (EVar "op")) (EVar "l")) (EVar "r")) (EVar "tag")))
 (DFunDef false "lower" ((PVar "facts") (PCon "EAnnot" (PVar "e") PWild)) (EApp (EApp (EVar "lower") (EVar "facts")) (EVar "e")))
@@ -4072,6 +4101,10 @@ nodeTag _ = "?"
 (DFunDef false "lowerMatchErased" ((PVar "facts") (PVar "site") (PVar "cscrut") (PVar "arms")) (EIf (EApp (EApp (EVar "any") (EVar "armOr")) (EVar "arms")) (EBlock (DoLet false false (PVar "carms") (EApp (EApp (EApp (EVar "lowerOrArms") (EVar "facts")) (ELit (LInt 0))) (EVar "arms"))) (DoExpr (EApp (EApp (EApp (EVar "CDecision") (EVar "cscrut")) (EVar "carms")) (EApp (EApp (EVar "compileArmsC") (EApp (EVar "NoArm") (EVar "site"))) (EVar "carms"))))) (EIf (EApp (EApp (EVar "allList") (EVar "armTreeable")) (EVar "arms")) (EApp (EApp (EApp (EVar "CDecision") (EVar "cscrut")) (EApp (EApp (EVar "map") (EApp (EVar "lowerArm") (EVar "facts"))) (EVar "arms"))) (EApp (EApp (EVar "compileArms") (EApp (EVar "NoArm") (EVar "site"))) (EVar "arms"))) (EIf (EVar "otherwise") (EApp (EApp (EVar "CMatch") (EVar "cscrut")) (EApp (EApp (EVar "map") (EApp (EVar "lowerArm") (EVar "facts"))) (EVar "arms"))) (EApp (EVar "__fallthrough__") (ELit LUnit))))))
 (DTypeSig false "letDecision" (TyFun (TyCon "ProgramFacts") (TyFun (TyCon "Loc") (TyFun (TyCon "Pat") (TyFun (TyCon "CExpr") (TyFun (TyCon "CExpr") (TyCon "CExpr")))))))
 (DFunDef false "letDecision" ((PVar "facts") (PVar "site") (PVar "rawPat") (PVar "scrut") (PVar "body")) (EBlock (DoLet false false (PVar "pat") (EApp (EVar "eraseBytePat") (EVar "rawPat"))) (DoLet false false (PVar "arms") (EApp (EApp (EApp (EApp (EVar "candidateArms") (EVar "facts")) (ELit (LInt 0))) (EApp (EApp (EVar "map") (ELam ((PVar "p")) (ETuple (EVar "p") (EListLit)))) (EApp (EVar "orCandidates") (EVar "pat")))) (EVar "body"))) (DoExpr (EApp (EApp (EApp (EVar "CDecision") (EVar "scrut")) (EVar "arms")) (EApp (EApp (EVar "compileArmsC") (EApp (EVar "LetRefuted") (EVar "site"))) (EVar "arms"))))))
+(DTypeSig false "variantUpdateDecision" (TyFun (TyCon "Loc") (TyFun (TyCon "String") (TyFun (TyCon "CExpr") (TyFun (TyApp (TyCon "List") (TyCon "CField")) (TyCon "CExpr"))))))
+(DFunDef false "variantUpdateDecision" ((PVar "site") (PVar "con") (PVar "base") (PVar "fields")) (EBlock (DoLet false false (PVar "temp") (EApp (EApp (EVar "CVar") (EVar "variantBaseTemp")) (EVar "AGlobal"))) (DoLet false false (PVar "arms") (EListLit (EApp (EApp (EApp (EVar "CArm") (EApp (EApp (EApp (EVar "PRec") (EVar "con")) (EListLit)) (EVar "False"))) (EListLit)) (EApp (EApp (EApp (EVar "CVariantUpdate") (EVar "con")) (EVar "temp")) (EVar "fields"))))) (DoExpr (EApp (EApp (EApp (EApp (EVar "CLet") (EVar "False")) (EApp (EApp (EApp (EVar "PVar") (EVar "variantBaseTemp")) (EApp (EApp (EApp (EApp (EApp (EVar "Loc") (ELit (LString ""))) (ELit (LInt 0))) (ELit (LInt 0))) (ELit (LInt 0))) (ELit (LInt 0)))) (EVar "noBinderId"))) (EVar "base")) (EApp (EApp (EApp (EVar "CDecision") (EVar "temp")) (EVar "arms")) (EApp (EApp (EVar "compileArmsC") (EApp (EApp (EVar "VariantMiss") (EVar "site")) (EApp (EVar "displayCtorName") (EVar "con")))) (EVar "arms")))))))
+(DTypeSig false "variantBaseTemp" (TyCon "String"))
+(DFunDef false "variantBaseTemp" () (ELit (LString "$vu$base")))
 (DTypeSig false "armOr" (TyFun (TyCon "Arm") (TyCon "Bool")))
 (DFunDef false "armOr" ((PCon "Arm" (PVar "pat") (PVar "guards") PWild)) (EApp (EApp (EVar "armHasOr") (EVar "pat")) (EVar "guards")))
 (DTypeSig false "lowerOrArms" (TyFun (TyCon "ProgramFacts") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "Arm")) (TyApp (TyCon "List") (TyCon "CArm"))))))
@@ -5274,7 +5307,7 @@ nodeTag _ = "?"
 (DUse false (UseGroup ("types" "expr_loc") ((mem "exprStartLoc" false))))
 (DUse false (UseGroup ("list") ((mem "replicate" false) (mem "take" false) (mem "drop" false) (mem "range" false) (mem "sortBy" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omInsert" false) (mem "omHasKey" false) (mem "omLookup" false) (mem "omFromPairs" false) (mem "omFromNames" false) (mem "omKeys" false))))
-(DUse false (UseGroup ("types" "private_mangle") ((mem "externDeclaredName" false) (mem "injectiveIdent" false))))
+(DUse false (UseGroup ("types" "private_mangle") ((mem "externDeclaredName" false) (mem "injectiveIdent" false) (mem "displayCtorName" false))))
 (DUse false (UseGroup ("support" "util") ((mem "contains" false) (mem "listLen" false) (mem "allList" false) (mem "anyList" false) (mem "noneHeadTag" false) (mem "isEmptyL" false) (mem "isNonEmptyL" false) (mem "joinWith" false) (mem "reverseL" false) (mem "lenKey" false) (mem "splitOnChar" false) (mem "fallthroughName" false))))
 (DTypeSig false "composeVar" (TyCon "String"))
 (DFunDef false "composeVar" () (ELit (LString "$cf")))
@@ -5309,7 +5342,7 @@ nodeTag _ = "?"
 (DFunDef false "lower" ((PVar "facts") (PCon "EFieldAccess" (PVar "e") (PVar "f") (PVar "ev"))) (EApp (EApp (EApp (EApp (EVar "CFieldAccess") (EApp (EApp (EVar "lower") (EVar "facts")) (EVar "e"))) (EVar "f")) (EApp (EApp (EVar "evSiteHeadIn") (EFieldAccess (EVar "facts") "pfEvidence")) (EVar "ev"))) (EUnOp "-" (ELit (LInt 1)))))
 (DFunDef false "lower" ((PVar "facts") (PCon "ERecordCreate" (PVar "name") (PVar "fields"))) (EApp (EApp (EVar "CRecord") (EVar "name")) (EApp (EApp (EMethodRef "map") (EApp (EVar "lowerField") (EVar "facts"))) (EVar "fields"))))
 (DFunDef false "lower" ((PVar "facts") (PCon "ERecordUpdate" (PVar "base") (PVar "fields") (PVar "ev"))) (EApp (EApp (EApp (EVar "CRecordUpdate") (EApp (EApp (EVar "evSiteHeadIn") (EFieldAccess (EVar "facts") "pfEvidence")) (EVar "ev"))) (EApp (EApp (EVar "lower") (EVar "facts")) (EVar "base"))) (EApp (EApp (EMethodRef "map") (EApp (EVar "lowerField") (EVar "facts"))) (EVar "fields"))))
-(DFunDef false "lower" ((PVar "facts") (PCon "EVariantUpdate" (PVar "con") (PVar "base") (PVar "fields"))) (EApp (EApp (EApp (EVar "CVariantUpdate") (EVar "con")) (EApp (EApp (EVar "lower") (EVar "facts")) (EVar "base"))) (EApp (EApp (EMethodRef "map") (EApp (EVar "lowerField") (EVar "facts"))) (EVar "fields"))))
+(DFunDef false "lower" ((PVar "facts") (PCon "EVariantUpdate" (PVar "con") (PVar "base") (PVar "fields"))) (EApp (EApp (EApp (EApp (EVar "variantUpdateDecision") (EApp (EVar "exprStartLoc") (EVar "base"))) (EVar "con")) (EApp (EApp (EVar "lower") (EVar "facts")) (EVar "base"))) (EApp (EApp (EMethodRef "map") (EApp (EVar "lowerField") (EVar "facts"))) (EVar "fields"))))
 (DFunDef false "lower" ((PVar "facts") (PCon "EBlock" (PVar "stmts"))) (EApp (EVar "CBlock") (EApp (EApp (EVar "lowerStmts") (EVar "facts")) (EVar "stmts"))))
 (DFunDef false "lower" ((PVar "facts") (PCon "EAnnot" (PCon "EBinOp" (PVar "op") (PVar "l") (PVar "r") PWild) (PRec "TyCon" ((rf "tyConName" (PVar "tag"))) false))) (EApp (EApp (EApp (EApp (EApp (EVar "lowerBinop") (EVar "facts")) (EVar "op")) (EVar "l")) (EVar "r")) (EVar "tag")))
 (DFunDef false "lower" ((PVar "facts") (PCon "EAnnot" (PVar "e") PWild)) (EApp (EApp (EVar "lower") (EVar "facts")) (EVar "e")))
@@ -5341,6 +5374,10 @@ nodeTag _ = "?"
 (DFunDef false "lowerMatchErased" ((PVar "facts") (PVar "site") (PVar "cscrut") (PVar "arms")) (EIf (EApp (EApp (EDictApp "any") (EVar "armOr")) (EVar "arms")) (EBlock (DoLet false false (PVar "carms") (EApp (EApp (EApp (EVar "lowerOrArms") (EVar "facts")) (ELit (LInt 0))) (EVar "arms"))) (DoExpr (EApp (EApp (EApp (EVar "CDecision") (EVar "cscrut")) (EVar "carms")) (EApp (EApp (EVar "compileArmsC") (EApp (EVar "NoArm") (EVar "site"))) (EVar "carms"))))) (EIf (EApp (EApp (EVar "allList") (EVar "armTreeable")) (EVar "arms")) (EApp (EApp (EApp (EVar "CDecision") (EVar "cscrut")) (EApp (EApp (EMethodRef "map") (EApp (EVar "lowerArm") (EVar "facts"))) (EVar "arms"))) (EApp (EApp (EVar "compileArms") (EApp (EVar "NoArm") (EVar "site"))) (EVar "arms"))) (EIf (EVar "otherwise") (EApp (EApp (EVar "CMatch") (EVar "cscrut")) (EApp (EApp (EMethodRef "map") (EApp (EVar "lowerArm") (EVar "facts"))) (EVar "arms"))) (EApp (EVar "__fallthrough__") (ELit LUnit))))))
 (DTypeSig false "letDecision" (TyFun (TyCon "ProgramFacts") (TyFun (TyCon "Loc") (TyFun (TyCon "Pat") (TyFun (TyCon "CExpr") (TyFun (TyCon "CExpr") (TyCon "CExpr")))))))
 (DFunDef false "letDecision" ((PVar "facts") (PVar "site") (PVar "rawPat") (PVar "scrut") (PVar "body")) (EBlock (DoLet false false (PVar "pat") (EApp (EVar "eraseBytePat") (EVar "rawPat"))) (DoLet false false (PVar "arms") (EApp (EApp (EApp (EApp (EVar "candidateArms") (EVar "facts")) (ELit (LInt 0))) (EApp (EApp (EMethodRef "map") (ELam ((PVar "p")) (ETuple (EVar "p") (EListLit)))) (EApp (EVar "orCandidates") (EVar "pat")))) (EVar "body"))) (DoExpr (EApp (EApp (EApp (EVar "CDecision") (EVar "scrut")) (EVar "arms")) (EApp (EApp (EVar "compileArmsC") (EApp (EVar "LetRefuted") (EVar "site"))) (EVar "arms"))))))
+(DTypeSig false "variantUpdateDecision" (TyFun (TyCon "Loc") (TyFun (TyCon "String") (TyFun (TyCon "CExpr") (TyFun (TyApp (TyCon "List") (TyCon "CField")) (TyCon "CExpr"))))))
+(DFunDef false "variantUpdateDecision" ((PVar "site") (PVar "con") (PVar "base") (PVar "fields")) (EBlock (DoLet false false (PVar "temp") (EApp (EApp (EVar "CVar") (EVar "variantBaseTemp")) (EVar "AGlobal"))) (DoLet false false (PVar "arms") (EListLit (EApp (EApp (EApp (EVar "CArm") (EApp (EApp (EApp (EVar "PRec") (EVar "con")) (EListLit)) (EVar "False"))) (EListLit)) (EApp (EApp (EApp (EVar "CVariantUpdate") (EVar "con")) (EVar "temp")) (EVar "fields"))))) (DoExpr (EApp (EApp (EApp (EApp (EVar "CLet") (EVar "False")) (EApp (EApp (EApp (EVar "PVar") (EVar "variantBaseTemp")) (EApp (EApp (EApp (EApp (EApp (EVar "Loc") (ELit (LString ""))) (ELit (LInt 0))) (ELit (LInt 0))) (ELit (LInt 0))) (ELit (LInt 0)))) (EVar "noBinderId"))) (EVar "base")) (EApp (EApp (EApp (EVar "CDecision") (EVar "temp")) (EVar "arms")) (EApp (EApp (EVar "compileArmsC") (EApp (EApp (EVar "VariantMiss") (EVar "site")) (EApp (EVar "displayCtorName") (EVar "con")))) (EVar "arms")))))))
+(DTypeSig false "variantBaseTemp" (TyCon "String"))
+(DFunDef false "variantBaseTemp" () (ELit (LString "$vu$base")))
 (DTypeSig false "armOr" (TyFun (TyCon "Arm") (TyCon "Bool")))
 (DFunDef false "armOr" ((PCon "Arm" (PVar "pat") (PVar "guards") PWild)) (EApp (EApp (EVar "armHasOr") (EVar "pat")) (EVar "guards")))
 (DTypeSig false "lowerOrArms" (TyFun (TyCon "ProgramFacts") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "Arm")) (TyApp (TyCon "List") (TyCon "CArm"))))))

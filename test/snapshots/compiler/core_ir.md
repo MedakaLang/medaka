@@ -1,5 +1,5 @@
 # META
-source_lines=792
+source_lines=797
 stages=DESUGAR,MARK
 # SOURCE
 import types.symbol_origins.{CoreSymbolOrigins, SymbolOrigin(..)}
@@ -329,10 +329,15 @@ public export data CTree =
 -- Which runtime error a decision tree's miss raises, and where.  `NoArm` is an
 -- explicit `match` falling off its arms (E-NONEXHAUSTIVE-MATCH, at the `match`
 -- keyword); `LetRefuted` is a refutable `let` whose pattern missed (E-LET-REFUTE,
--- at the `let` keyword).  The placeholder span `noDeclLoc` means no location.
+-- at the `let` keyword); `VariantMiss` is a named-field update `Con {..}` of a value
+-- built by another constructor (E-VARIANT-UPDATE, at the update's base, naming the
+-- constructor the update requires).  The placeholder span `noDeclLoc` means no location.
 -- Two kinds of miss, not a success and a failure, so not a `Result`.
 -- lint-disable-next-line rule-clone-type
-public export data FailSite = NoArm Loc | LetRefuted Loc
+public export data FailSite =
+  | NoArm Loc
+  | LetRefuted Loc
+  | VariantMiss Loc String
 
 -- one switch branch: the head to test the focus value against, and the subtree
 -- taken when it matches (the head's fields become the new leading columns).
@@ -856,7 +861,7 @@ mapStmtBinders f (CSAssign x e) = CSAssign x (mapExprBinders f e)
 (DData Public "CArm" () ((variant "CArm" (ConPos (TyCon "Pat") (TyApp (TyCon "List") (TyCon "CGuard")) (TyCon "CExpr"))) (variant "CArmAlt" (ConPos (TyCon "Pat") (TyApp (TyCon "List") (TyCon "CGuard")) (TyCon "Int")))) ())
 (DData Public "CGuard" () ((variant "CGBool" (ConPos (TyCon "CExpr"))) (variant "CGBind" (ConPos (TyCon "Pat") (TyCon "CExpr")))) ())
 (DData Public "CTree" () ((variant "CTFail" (ConPos (TyCon "FailSite"))) (variant "CTLeaf" (ConPos (TyCon "Int"))) (variant "CTGuard" (ConPos (TyCon "Int") (TyCon "CTree"))) (variant "CTSwitch" (ConPos (TyApp (TyCon "List") (TyCon "CTBranch")) (TyCon "CTree"))) (variant "CTDrop" (ConPos (TyCon "CTree")))) ())
-(DData Public "FailSite" () ((variant "NoArm" (ConPos (TyCon "Loc"))) (variant "LetRefuted" (ConPos (TyCon "Loc")))) ())
+(DData Public "FailSite" () ((variant "NoArm" (ConPos (TyCon "Loc"))) (variant "LetRefuted" (ConPos (TyCon "Loc"))) (variant "VariantMiss" (ConPos (TyCon "Loc") (TyCon "String")))) ())
 (DData Public "CTBranch" () ((variant "CTBranch" (ConPos (TyCon "CHead") (TyCon "CTree")))) ())
 (DData Public "CHead" () ((variant "HCon" (ConPos (TyCon "String") (TyCon "Int"))) (variant "HTuple" (ConPos (TyCon "Int"))) (variant "HCons" (ConPos)) (variant "HNil" (ConPos)) (variant "HUnit" (ConPos)) (variant "HLit" (ConPos (TyCon "Lit")))) ())
 (DData Public "CStmt" () ((variant "CSExpr" (ConPos (TyCon "CExpr"))) (variant "CSLet" (ConPos (TyCon "Bool") (TyCon "Pat") (TyCon "CExpr"))) (variant "CSAssign" (ConPos (TyCon "String") (TyCon "CExpr")))) ())
@@ -1043,7 +1048,7 @@ mapStmtBinders f (CSAssign x e) = CSAssign x (mapExprBinders f e)
 (DData Public "CArm" () ((variant "CArm" (ConPos (TyCon "Pat") (TyApp (TyCon "List") (TyCon "CGuard")) (TyCon "CExpr"))) (variant "CArmAlt" (ConPos (TyCon "Pat") (TyApp (TyCon "List") (TyCon "CGuard")) (TyCon "Int")))) ())
 (DData Public "CGuard" () ((variant "CGBool" (ConPos (TyCon "CExpr"))) (variant "CGBind" (ConPos (TyCon "Pat") (TyCon "CExpr")))) ())
 (DData Public "CTree" () ((variant "CTFail" (ConPos (TyCon "FailSite"))) (variant "CTLeaf" (ConPos (TyCon "Int"))) (variant "CTGuard" (ConPos (TyCon "Int") (TyCon "CTree"))) (variant "CTSwitch" (ConPos (TyApp (TyCon "List") (TyCon "CTBranch")) (TyCon "CTree"))) (variant "CTDrop" (ConPos (TyCon "CTree")))) ())
-(DData Public "FailSite" () ((variant "NoArm" (ConPos (TyCon "Loc"))) (variant "LetRefuted" (ConPos (TyCon "Loc")))) ())
+(DData Public "FailSite" () ((variant "NoArm" (ConPos (TyCon "Loc"))) (variant "LetRefuted" (ConPos (TyCon "Loc"))) (variant "VariantMiss" (ConPos (TyCon "Loc") (TyCon "String")))) ())
 (DData Public "CTBranch" () ((variant "CTBranch" (ConPos (TyCon "CHead") (TyCon "CTree")))) ())
 (DData Public "CHead" () ((variant "HCon" (ConPos (TyCon "String") (TyCon "Int"))) (variant "HTuple" (ConPos (TyCon "Int"))) (variant "HCons" (ConPos)) (variant "HNil" (ConPos)) (variant "HUnit" (ConPos)) (variant "HLit" (ConPos (TyCon "Lit")))) ())
 (DData Public "CStmt" () ((variant "CSExpr" (ConPos (TyCon "CExpr"))) (variant "CSLet" (ConPos (TyCon "Bool") (TyCon "Pat") (TyCon "CExpr"))) (variant "CSAssign" (ConPos (TyCon "String") (TyCon "CExpr")))) ())

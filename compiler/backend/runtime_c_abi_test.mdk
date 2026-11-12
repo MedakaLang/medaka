@@ -74,6 +74,9 @@ test "located traps and panic carry the emitted noreturn prototypes" = expectAll
     expectEqual
       (Some "declare void @mdk_let_refute_at(i64) noreturn")
       (map declareLine (siteTrapDecl "mdk_let_refute")),
+    expectEqual
+      (Some "declare void @mdk_variant_update_miss_at(i64, i64) noreturn")
+      (map declareLine (siteTrapDecl "mdk_variant_update_miss")),
     expectEqual None (siteTrapDecl "unknown"),
     expectEqual
       ["declare void @mdk_panic(i64) noreturn"]

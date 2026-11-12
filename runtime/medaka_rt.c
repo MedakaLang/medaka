@@ -804,6 +804,7 @@ noreturn void mdk_int_overflow_at(long long op, long long a, long long b,
                                   unsigned long long site);
 noreturn void mdk_nonexhaustive_match_at(unsigned long long site);
 noreturn void mdk_let_refute_at(unsigned long long site);
+noreturn void mdk_variant_update_miss_at(long long w, unsigned long long site);
 noreturn void mdk_oob_at_at(long long idx, unsigned long long site);
 noreturn void mdk_panic_at(long long w, unsigned long long site);
 
@@ -1782,6 +1783,20 @@ static noreturn void mdk_let_refute_located(unsigned long long site, const struc
 }
 noreturn void mdk_let_refute_at(unsigned long long site) {
   mdk_let_refute_located(site, NULL);
+}
+/* `w` is the Medaka string naming the constructor the update requires. */
+static noreturn void mdk_variant_update_miss_located(long long w, unsigned long long site, const struct mdk_source_location *source) {
+  const char *cell = (const char *)w;
+  long long byte_len = ((const long long *)cell)[1];
+  mdk_flush_run_stdout_on_abort();
+  mdk_abort_coded_source(site, source, "E-VARIANT-UPDATE", "variant update expects a value built by constructor ", cell + 24, (size_t)byte_len, 0);
+  exit(1);
+}
+noreturn void mdk_variant_update_miss_at(long long w, unsigned long long site) {
+  mdk_variant_update_miss_located(w, site, NULL);
+}
+noreturn void mdk_variant_update_miss_source(long long w, const struct mdk_source_location *source) {
+  mdk_variant_update_miss_located(w, 0, source);
 }
 noreturn void mdk_let_refute_source(const struct mdk_source_location *source) {
   mdk_let_refute_located(0, source);

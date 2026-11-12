@@ -1,0 +1,15 @@
+data T = A { x : Int, y : Int } | B { x : Int }
+
+mkB : T
+mkB = B { x = 1 }
+
+yOf : T -> Int
+yOf t = match t
+  A { x = _, y } => y
+  B { x = _ } => 0
+
+main : <IO> Unit
+main =
+  println (intToString (yOf A { x = 1, y = 2 }))
+  println (intToString (yOf A { mkB | x = 5 }))
+  println "unreached"

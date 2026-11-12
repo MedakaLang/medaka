@@ -110,6 +110,7 @@ The tables below stay as narrative.
 | `E-PHYS-UNDEFINED` | live | a call, `ref.func` or global access names an identity nothing in the module defines |
 | `E-SLICE-OOB` | live | slice bounds out of range |
 | `E-STACK-OVERFLOW` | live | evaluation recursion past the depth guard |
+| `E-VARIANT-UPDATE` | live | a named-field update `Con {..}` of a value built by a different constructor of the type (the `DiagCode` constructor is `EVariantUpdateMiss`, since `EVariantUpdate` is the AST expression) |
 | `E-VM-FAILURE` | live | VM compilation, loading, or execution could not complete |
 | `E-WASM-NO-BINDING` | live | a wasm extern has no host binding on this target |
 | `L-BAD-BYTE-LITERAL` | live | A byte literal `b'x'` that is empty, has more than one character, or has a bad escape (`\x` needs exactly two hex digits, 00-FF) |
@@ -699,6 +700,7 @@ asserts) stay **bare** and carry no code.
 | `E-PANIC` | explicit user `panic` |
 | `E-NONEXHAUSTIVE-MATCH` | `match` had no arm for the runtime value |
 | `E-LET-REFUTE` | refutable `let` pattern failed |
+| `E-VARIANT-UPDATE` | named-field update on a value built by a different constructor |
 | `E-NOT-A-FUNCTION` | applied a non-function value (borderline) |
 | `E-MISSING-FIELD` | reserved — record-field miss (borderline; no live emit site on current tree, see design §5) |
 

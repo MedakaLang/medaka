@@ -1,0 +1,18 @@
+import vu_lib.u.{mkA, mkC, retagU, showU}
+
+data T = A { x : Int, y : Int } | B { x : Int }
+
+retag : T -> T
+retag t = A { t | x = 5 }
+
+render : T -> String
+render t = match t
+  A { x, y } => "A \{x} \{y}"
+  B { x } => "B \{x}"
+
+main : <IO> Unit
+main =
+  println (render (retag A { x = 1, y = 2 }))
+  println (showU (retagU (mkA 1)))
+  println (showU (retagU (mkC 1)))
+  println "unreached"

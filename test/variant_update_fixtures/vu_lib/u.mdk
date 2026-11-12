@@ -1,0 +1,19 @@
+public export data U = A { x : Int, z : Int } | C { x : Int }
+
+export
+mkA : Int -> U
+mkA n = A { x = n, z = 7 }
+
+export
+mkC : Int -> U
+mkC n = C { x = n }
+
+export
+retagU : U -> U
+retagU u = A { u | x = 9 }
+
+export
+showU : U -> String
+showU u = match u
+  A { x, z } => "U.A \{x} \{z}"
+  C { x } => "U.C \{x}"
