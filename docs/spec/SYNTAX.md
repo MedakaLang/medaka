@@ -438,6 +438,12 @@ setX v (p@(Pt { x, y })) = Pt { p | x = v }  -- `@` as-pattern param (binds whol
 
 Implicitly self-recursive and mutually recursive at top level — no keyword.
 
+All clauses of one function take the same number of parameters. This holds for every
+form that has clauses: a top-level function, a `let` or `where` group, an `impl`
+method and an interface default. A group whose clauses differ is the error
+`R-CLAUSE-ARITY`, reported at the first clause that differs and naming both counts. A
+single clause written without parameters (`f = x => ...`) is not a group of two.
+
 Guards (arm fires only if every comma-separated qualifier holds; else fall through).
 ⚠️ An **equation** (function-clause) guard is introduced by a leading **`|`** — a
 **match-arm** guard uses **`if`** instead (see "Match-arm guards" below). The two
@@ -935,7 +941,7 @@ data Flag = On | Off deriving (Eq)
 
 p = Pt { x = 1, y = 2 }
 p2 = Pt { p | y = 9 }  -- variant functional update
--- (copy p, override y; p must be a Pt)
+-- (copy p, override y; p must be a Pt: on a value built by another constructor the update stops with E-VARIANT-UPDATE)
 ```
 
 **`deriving` may sit inline or on its own indented line, after either decl shape.** A
@@ -1089,6 +1095,10 @@ impl Eq2 (Box a) requires Eq2 a where
   eq2 (Box x) (Box y) = eq2 x y
 -- conditional impl
 ```
+
+A default is a function definition like any other: write several clauses and every one
+is kept, in order, typed against the method's signature. They take the same number of
+parameters (see Function definitions).
 
 An impl method body accepts the same equation-guard shapes as a top-level
 multi-clause function — inline `| cond = body`, an indented `| … = …` arm

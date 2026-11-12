@@ -73,7 +73,7 @@ main =
 ```
 
 The three clauses have to be next to each other and take the same number of
-parameters. `_` in the `Book` clause is a wildcard: the title is matched and thrown
+parameters. A group whose clauses take different numbers of parameters is the error `R-CLAUSE-ARITY`. `_` in the `Book` clause is a wildcard: the title is matched and thrown
 away. Chapter 4 covers patterns in detail. For now, remember that each parameter
 position in a clause head is a pattern.
 
