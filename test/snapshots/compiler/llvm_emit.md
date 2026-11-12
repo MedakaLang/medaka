@@ -1,5 +1,5 @@
 # META
-source_lines=14771
+source_lines=14770
 stages=DESUGAR,MARK
 # SOURCE
 import backend.native_call_plan.{
@@ -14255,10 +14255,9 @@ installDispatchState e dispGroups fnBindsList =
 installDispatchGroups : Emit -> List DispGroup -> List CBind -> Unit
 installDispatchGroups e groups fnBindsList =
   e.gDispBinds := fnBindsList
-  -- #1061: O(log P) member lookup for emitGDispMembers/gDispMembersEtaStable,
-  -- replacing dispFindBind's per-member O(P) linear scan over the whole
-  -- program's function binds. bindNameMap's leftmost-wins insert order
-  -- matches dispFindBind's first-match semantics exactly (emit_support.mdk).
+  -- O(log P) member lookup for emitGDispMembers over the program's function
+  -- binds; bindNameMap's leftmost-wins insert order gives first-match
+  -- semantics (emit_support.mdk).
   e.gDispBindMap := bindNameMap fnBindsList
   e.gDispGroups := groups
 

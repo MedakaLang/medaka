@@ -1,5 +1,5 @@
 # META
-source_lines=10966
+source_lines=10972
 stages=DESUGAR,MARK
 # SOURCE
 import backend.package_identity.{IdentityPlan(..), packSite}
@@ -2681,7 +2681,13 @@ foldMaxDepth [] = 0
 foldMaxDepth (e :: rest) = maxI (maxRefDepth e) (foldMaxDepth rest)
 
 emitRefValInit : Prog -> CBind -> List String
-emitRefValInit prog (CBind name [CClause [] body] _ _) =
+emitRefValInit outer (CBind name [CClause [] body] bindLoc _) =
+  -- Every value shares the one `$__init` body, so the local slots and types
+  -- must stay the encloser's; `progForBinding` would restart them per value.
+  let prog = progWithFnCtx outer { progFnCtx outer |
+    binding = name,
+    origin = bindingOrigin name bindLoc,
+  }
   let instrs = emitRefExpr prog envEmpty 0 body
   indent instrs
     ++ ["    " ++ globalW prog "global.set" ("$" ++ userGlobalW name)]
@@ -11427,7 +11433,7 @@ hasFamilyW prog symbol tag =
 (DFunDef false "foldMaxDepth" ((PList)) (ELit (LInt 0)))
 (DFunDef false "foldMaxDepth" ((PCons (PVar "e") (PVar "rest"))) (EApp (EApp (EVar "maxI") (EApp (EVar "maxRefDepth") (EVar "e"))) (EApp (EVar "foldMaxDepth") (EVar "rest"))))
 (DTypeSig false "emitRefValInit" (TyFun (TyCon "Prog") (TyFun (TyCon "CBind") (TyApp (TyCon "List") (TyCon "String")))))
-(DFunDef false "emitRefValInit" ((PVar "prog") (PCon "CBind" (PVar "name") (PList (PCon "CClause" (PList) (PVar "body"))) PWild PWild)) (EBlock (DoLet false false (PVar "instrs") (EApp (EApp (EApp (EApp (EVar "emitRefExpr") (EVar "prog")) (EVar "envEmpty")) (ELit (LInt 0))) (EVar "body"))) (DoExpr (EBinOp "++" (EApp (EVar "indent") (EVar "instrs")) (EListLit (EBinOp "++" (ELit (LString "    ")) (EApp (EApp (EApp (EVar "globalW") (EVar "prog")) (ELit (LString "global.set"))) (EBinOp "++" (ELit (LString "$")) (EApp (EVar "userGlobalW") (EVar "name"))))))))))
+(DFunDef false "emitRefValInit" ((PVar "outer") (PCon "CBind" (PVar "name") (PList (PCon "CClause" (PList) (PVar "body"))) (PVar "bindLoc") PWild)) (EBlock (DoLet false false (PVar "prog") (EApp (EApp (EVar "progWithFnCtx") (EVar "outer")) (ERecordUpdate (EApp (EVar "progFnCtx") (EVar "outer")) ((fa "binding" (EVar "name")) (fa "origin" (EApp (EApp (EVar "bindingOrigin") (EVar "name")) (EVar "bindLoc"))))))) (DoLet false false (PVar "instrs") (EApp (EApp (EApp (EApp (EVar "emitRefExpr") (EVar "prog")) (EVar "envEmpty")) (ELit (LInt 0))) (EVar "body"))) (DoExpr (EBinOp "++" (EApp (EVar "indent") (EVar "instrs")) (EListLit (EBinOp "++" (ELit (LString "    ")) (EApp (EApp (EApp (EVar "globalW") (EVar "prog")) (ELit (LString "global.set"))) (EBinOp "++" (ELit (LString "$")) (EApp (EVar "userGlobalW") (EVar "name"))))))))))
 (DFunDef false "emitRefValInit" ((PVar "prog") PWild) (EApp (EApp (EVar "gapLP") (EVar "prog")) (ELit (LString "value binding must be a nullary clause"))))
 (DTypeSig false "emitRefMain" (TyFun (TyCon "Prog") (TyFun (TyCon "EmitPlan") (TyFun (TyApp (TyCon "List") (TyCon "CBind")) (TyApp (TyCon "List") (TyCon "String"))))))
 (DFunDef false "emitRefMain" ((PVar "prog") (PVar "plan") (PVar "groups")) (EMatch (EApp (EApp (EVar "findMain") (EApp (EVar "progEmit") (EVar "prog"))) (EVar "groups")) (arm (PCon "Some" (PVar "body")) () (EBlock (DoLet false false (PVar "value") (EApp (EApp (EApp (EApp (EVar "emitValueW") (EVar "prog")) (EVar "envEmpty")) (ELit (LInt 0))) (EVar "body"))) (DoLet false false (PVar "instrs") (EApp (EVar "valueLines") (EVar "value"))) (DoExpr (EIf (EApp (EVar "rawProgramW") (EVar "prog")) (EBinOp "++" (EApp (EVar "indent") (EVar "instrs")) (EApp (EApp (EVar "printFor") (EVar "prog")) (EApp (EVar "rawPrintKindW") (EApp (EVar "valueRepr") (EVar "value"))))) (EApp (EApp (EApp (EApp (EApp (EVar "emitBoxedMainW") (EVar "prog")) (EVar "plan")) (EVar "groups")) (EVar "body")) (EVar "instrs")))))) (arm (PCon "None") () (EApp (EApp (EVar "gapLP") (EVar "prog")) (ELit (LString "no `main` binding"))))))
@@ -13183,7 +13189,7 @@ hasFamilyW prog symbol tag =
 (DFunDef false "foldMaxDepth" ((PList)) (ELit (LInt 0)))
 (DFunDef false "foldMaxDepth" ((PCons (PVar "e") (PVar "rest"))) (EApp (EApp (EVar "maxI") (EApp (EVar "maxRefDepth") (EVar "e"))) (EApp (EVar "foldMaxDepth") (EVar "rest"))))
 (DTypeSig false "emitRefValInit" (TyFun (TyCon "Prog") (TyFun (TyCon "CBind") (TyApp (TyCon "List") (TyCon "String")))))
-(DFunDef false "emitRefValInit" ((PVar "prog") (PCon "CBind" (PVar "name") (PList (PCon "CClause" (PList) (PVar "body"))) PWild PWild)) (EBlock (DoLet false false (PVar "instrs") (EApp (EApp (EApp (EApp (EVar "emitRefExpr") (EVar "prog")) (EVar "envEmpty")) (ELit (LInt 0))) (EVar "body"))) (DoExpr (EBinOp "++" (EApp (EVar "indent") (EVar "instrs")) (EListLit (EBinOp "++" (ELit (LString "    ")) (EApp (EApp (EApp (EVar "globalW") (EVar "prog")) (ELit (LString "global.set"))) (EBinOp "++" (ELit (LString "$")) (EApp (EVar "userGlobalW") (EVar "name"))))))))))
+(DFunDef false "emitRefValInit" ((PVar "outer") (PCon "CBind" (PVar "name") (PList (PCon "CClause" (PList) (PVar "body"))) (PVar "bindLoc") PWild)) (EBlock (DoLet false false (PVar "prog") (EApp (EApp (EVar "progWithFnCtx") (EVar "outer")) (ERecordUpdate (EApp (EVar "progFnCtx") (EVar "outer")) ((fa "binding" (EVar "name")) (fa "origin" (EApp (EApp (EVar "bindingOrigin") (EVar "name")) (EVar "bindLoc"))))))) (DoLet false false (PVar "instrs") (EApp (EApp (EApp (EApp (EVar "emitRefExpr") (EVar "prog")) (EVar "envEmpty")) (ELit (LInt 0))) (EVar "body"))) (DoExpr (EBinOp "++" (EApp (EVar "indent") (EVar "instrs")) (EListLit (EBinOp "++" (ELit (LString "    ")) (EApp (EApp (EApp (EVar "globalW") (EVar "prog")) (ELit (LString "global.set"))) (EBinOp "++" (ELit (LString "$")) (EApp (EVar "userGlobalW") (EVar "name"))))))))))
 (DFunDef false "emitRefValInit" ((PVar "prog") PWild) (EApp (EApp (EVar "gapLP") (EVar "prog")) (ELit (LString "value binding must be a nullary clause"))))
 (DTypeSig false "emitRefMain" (TyFun (TyCon "Prog") (TyFun (TyCon "EmitPlan") (TyFun (TyApp (TyCon "List") (TyCon "CBind")) (TyApp (TyCon "List") (TyCon "String"))))))
 (DFunDef false "emitRefMain" ((PVar "prog") (PVar "plan") (PVar "groups")) (EMatch (EApp (EApp (EVar "findMain") (EApp (EVar "progEmit") (EVar "prog"))) (EVar "groups")) (arm (PCon "Some" (PVar "body")) () (EBlock (DoLet false false (PVar "value") (EApp (EApp (EApp (EApp (EVar "emitValueW") (EVar "prog")) (EVar "envEmpty")) (ELit (LInt 0))) (EVar "body"))) (DoLet false false (PVar "instrs") (EApp (EVar "valueLines") (EVar "value"))) (DoExpr (EIf (EApp (EVar "rawProgramW") (EVar "prog")) (EBinOp "++" (EApp (EVar "indent") (EVar "instrs")) (EApp (EApp (EVar "printFor") (EVar "prog")) (EApp (EVar "rawPrintKindW") (EApp (EVar "valueRepr") (EVar "value"))))) (EApp (EApp (EApp (EApp (EApp (EVar "emitBoxedMainW") (EVar "prog")) (EVar "plan")) (EVar "groups")) (EVar "body")) (EVar "instrs")))))) (arm (PCon "None") () (EApp (EApp (EVar "gapLP") (EVar "prog")) (ELit (LString "no `main` binding"))))))
