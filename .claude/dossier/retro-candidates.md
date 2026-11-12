@@ -69,3 +69,8 @@ created; each had one recorded incident behind it.
   sighting: interp-v3-1-split-program, 2026-11-12: "89 of 90 pass split" was reported while only 36 (later 59
   of 92) fixtures made any call across the boundary; the rest passed trivially. Held: relevance. Unclear
   outside a corpus-differential slice. Would land in: `sprint-packet` §5 report format. Expires: 2026-12-23.
+- **A `gh` body file gets a unique name (`mktemp`), never a fixed scratch path.** First sighting:
+  mcp-runtime-06-owned-group, 2026-11-11: `Write` refused a fixed `pr-body.md` that an earlier sprint left in the
+  shared scratch dir, and the following `gh api -X PATCH -F body=@pr-body.md` published that other sprint's body
+  on the PR until a read-back caught it. Held: relevance. One slip, corrected by [W-GH-WRITE-VERIFY]'s read-back.
+  Would land in: `sprint-orchestrator` standing rules. Expires: 2026-12-23.
