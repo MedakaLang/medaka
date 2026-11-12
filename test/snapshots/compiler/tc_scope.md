@@ -1508,16 +1508,16 @@ aliasEntriesFor : (String -> List (String, (String, String))) ->
 -- #1427: resolve `m`'s exports via `graphPubDefiners` (chasing re-exports to their
 -- actual definer) instead of matching `qual`'s definer key against the SPELLED
 -- module.  Mirrors `memberDefinerRow`'s "resolve identity off the graph, not the
--- spelling" shape.  A re-exporting `m` never itself DEFINES the name, so the old
--- `defMid == mid` test (`moduleAliasEntry`, still used unchanged by
--- `schemeOblEntriesFor`) was always false for it and the alias entry silently
--- dropped — `R.f 1` on a constrained re-exported callee panicked at build.
+-- spelling" shape.  A re-exporting `m` never itself DEFINES the name, so matching the
+-- row's definer key against the spelled module (`moduleAliasEntry`, which
+-- `schemeOblEntriesFor` still uses) is always false for it and the alias entry would
+-- silently drop — `R.f 1` on a constrained re-exported callee panicked at build.
 -- No direct-match fallback: like the wildcard tier of `useDefinerRows`, this arm
 -- can't enumerate without the graph — safe here because `aliasConstraintEntries`
 -- runs only in `Module` mode, where the envelope always exists.
 -- The prelude has no import-graph node, so `graphPubDefiners` cannot enumerate it; it
 -- also re-exports nothing, so the definer key on its own rows is already final and the
--- direct match `schemeOblEntriesFor` uses is exact here for the same reason it is
+-- `qualKey` match `schemeOblEntriesFor` uses is exact here for the same reason it is
 -- inexact for a re-exporting module.
 aliasEntriesFor defs mid (UseAlias _ a) qual
   | isPreludeMid mid = flatMap (moduleAliasEntry mid a) qual

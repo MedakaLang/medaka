@@ -1,5 +1,5 @@
 # META
-source_lines=4356
+source_lines=4358
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_env: construction of `ImplEnv`, `ClassEnv`, `MethodEnv` and lookup in every declaration
@@ -3762,9 +3762,11 @@ memberBinding m = (useMemberOrigin m, useMemberLocal m)
 -- prelude is checked with the empty module id, so its qual rows carry `""` (single-file
 -- check and the frozen prelude interface share that sentinel), while import paths,
 -- definer rows and export tables name it `core`.  Every other module has one id.  Any
--- module id may be passed, and every reader that matches a qual row against a module it
+-- module id may be passed, and a reader that matches a qual row against a module id it
 -- holds forms the key here; comparing a held id with a row's module directly misses
--- every prelude row reached by name.
+-- every prelude row reached by name.  `methodDictArityAtOrigin` still compares an
+-- interface origin directly (#5224), so a prelude interface's method row misses there
+-- and the bare arity table answers.
 export
 qualKey : String -> String -> (String, String)
 qualKey mid origin = (if mid == "core" then "" else mid, origin)
