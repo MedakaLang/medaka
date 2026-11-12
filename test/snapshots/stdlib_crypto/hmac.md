@@ -20,7 +20,7 @@ import bytes.{
   fromU8Array,
   lendByteBlockUnsafe,
 }
-import crypto.sha256.{sha256, sha256AssumeByteDomainFrom, sha256FoldKeyBlock}
+import crypto.sha256.{sha256, sha256ResumeFrom, sha256FoldKeyBlock}
 import bytes as B
 import u8 as U8
 
@@ -144,8 +144,8 @@ hmacSha256Key key =
 export
 hmacSha256WithKey : HmacSha256Key -> Bytes -> Bytes
 hmacSha256WithKey (HmacSha256Key innerStart outerStart) message =
-  let inner = sha256AssumeByteDomainFrom innerStart blockBytes message
-  sha256AssumeByteDomainFrom outerStart blockBytes inner
+  let inner = sha256ResumeFrom innerStart blockBytes message
+  sha256ResumeFrom outerStart blockBytes inner
 
 -- > let key = hmacSha256Key (fromU8Array (arrayMake 20 0x0b)) in hmacSha256WithKey key (encodeUtf8 "Hi There") == hmacSha256 (fromU8Array (arrayMake 20 0x0b)) (encodeUtf8 "Hi There")
 -- True
@@ -156,7 +156,7 @@ hmacSha256WithKey (HmacSha256Key innerStart outerStart) message =
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("bytes") ((mem "Bytes" false) (mem "adoptByteBlockUnsafe" false) (mem "concat" false) (mem "encodeUtf8" false) (mem "fromU8Array" false) (mem "lendByteBlockUnsafe" false))))
-(DUse false (UseGroup ("crypto" "sha256") ((mem "sha256" false) (mem "sha256AssumeByteDomainFrom" false) (mem "sha256FoldKeyBlock" false))))
+(DUse false (UseGroup ("crypto" "sha256") ((mem "sha256" false) (mem "sha256ResumeFrom" false) (mem "sha256FoldKeyBlock" false))))
 (DUse false (UseAlias ("bytes") "B"))
 (DUse false (UseAlias ("u8") "U8"))
 (DTypeSig false "ctEqAccum" (TyFun (TyCon "Bytes") (TyFun (TyCon "Bytes") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "Int"))))))
@@ -177,11 +177,11 @@ hmacSha256WithKey (HmacSha256Key innerStart outerStart) message =
 (DTypeSig true "hmacSha256Key" (TyFun (TyCon "Bytes") (TyCon "HmacSha256Key")))
 (DFunDef false "hmacSha256Key" ((PVar "key")) (EBlock (DoLet false false (PVar "normalized") (EIf (EBinOp ">" (EApp (EVar "B.length") (EVar "key")) (EVar "blockBytes")) (EApp (EVar "sha256") (EVar "key")) (EVar "key"))) (DoExpr (EApp (EApp (EVar "HmacSha256Key") (EApp (EVar "sha256FoldKeyBlock") (EApp (EApp (EVar "keyPad") (EVar "normalized")) (ELit (LInt 54))))) (EApp (EVar "sha256FoldKeyBlock") (EApp (EApp (EVar "keyPad") (EVar "normalized")) (ELit (LInt 92))))))))
 (DTypeSig true "hmacSha256WithKey" (TyFun (TyCon "HmacSha256Key") (TyFun (TyCon "Bytes") (TyCon "Bytes"))))
-(DFunDef false "hmacSha256WithKey" ((PCon "HmacSha256Key" (PVar "innerStart") (PVar "outerStart")) (PVar "message")) (EBlock (DoLet false false (PVar "inner") (EApp (EApp (EApp (EVar "sha256AssumeByteDomainFrom") (EVar "innerStart")) (EVar "blockBytes")) (EVar "message"))) (DoExpr (EApp (EApp (EApp (EVar "sha256AssumeByteDomainFrom") (EVar "outerStart")) (EVar "blockBytes")) (EVar "inner")))))
+(DFunDef false "hmacSha256WithKey" ((PCon "HmacSha256Key" (PVar "innerStart") (PVar "outerStart")) (PVar "message")) (EBlock (DoLet false false (PVar "inner") (EApp (EApp (EApp (EVar "sha256ResumeFrom") (EVar "innerStart")) (EVar "blockBytes")) (EVar "message"))) (DoExpr (EApp (EApp (EApp (EVar "sha256ResumeFrom") (EVar "outerStart")) (EVar "blockBytes")) (EVar "inner")))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("bytes") ((mem "Bytes" false) (mem "adoptByteBlockUnsafe" false) (mem "concat" false) (mem "encodeUtf8" false) (mem "fromU8Array" false) (mem "lendByteBlockUnsafe" false))))
-(DUse false (UseGroup ("crypto" "sha256") ((mem "sha256" false) (mem "sha256AssumeByteDomainFrom" false) (mem "sha256FoldKeyBlock" false))))
+(DUse false (UseGroup ("crypto" "sha256") ((mem "sha256" false) (mem "sha256ResumeFrom" false) (mem "sha256FoldKeyBlock" false))))
 (DUse false (UseAlias ("bytes") "B"))
 (DUse false (UseAlias ("u8") "U8"))
 (DTypeSig false "ctEqAccum" (TyFun (TyCon "Bytes") (TyFun (TyCon "Bytes") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "Int"))))))
@@ -202,4 +202,4 @@ hmacSha256WithKey (HmacSha256Key innerStart outerStart) message =
 (DTypeSig true "hmacSha256Key" (TyFun (TyCon "Bytes") (TyCon "HmacSha256Key")))
 (DFunDef false "hmacSha256Key" ((PVar "key")) (EBlock (DoLet false false (PVar "normalized") (EIf (EBinOp ">" (EApp (EVar "B.length") (EVar "key")) (EVar "blockBytes")) (EApp (EVar "sha256") (EVar "key")) (EVar "key"))) (DoExpr (EApp (EApp (EVar "HmacSha256Key") (EApp (EVar "sha256FoldKeyBlock") (EApp (EApp (EVar "keyPad") (EVar "normalized")) (ELit (LInt 54))))) (EApp (EVar "sha256FoldKeyBlock") (EApp (EApp (EVar "keyPad") (EVar "normalized")) (ELit (LInt 92))))))))
 (DTypeSig true "hmacSha256WithKey" (TyFun (TyCon "HmacSha256Key") (TyFun (TyCon "Bytes") (TyCon "Bytes"))))
-(DFunDef false "hmacSha256WithKey" ((PCon "HmacSha256Key" (PVar "innerStart") (PVar "outerStart")) (PVar "message")) (EBlock (DoLet false false (PVar "inner") (EApp (EApp (EApp (EVar "sha256AssumeByteDomainFrom") (EVar "innerStart")) (EVar "blockBytes")) (EVar "message"))) (DoExpr (EApp (EApp (EApp (EVar "sha256AssumeByteDomainFrom") (EVar "outerStart")) (EVar "blockBytes")) (EVar "inner")))))
+(DFunDef false "hmacSha256WithKey" ((PCon "HmacSha256Key" (PVar "innerStart") (PVar "outerStart")) (PVar "message")) (EBlock (DoLet false false (PVar "inner") (EApp (EApp (EApp (EVar "sha256ResumeFrom") (EVar "innerStart")) (EVar "blockBytes")) (EVar "message"))) (DoExpr (EApp (EApp (EApp (EVar "sha256ResumeFrom") (EVar "outerStart")) (EVar "blockBytes")) (EVar "inner")))))

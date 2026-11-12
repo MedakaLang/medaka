@@ -1,5 +1,5 @@
 # META
-source_lines=2502
+source_lines=2522
 stages=DESUGAR,MARK
 # SOURCE
 {- | The prelude: the types, interfaces, and functions every Medaka program
@@ -1031,6 +1031,26 @@ export impl Bounded Char where
 
 -- > charCode (minBound : Char)
 -- 0
+
+{- | `False` is the smallest `Bool` and `True` the largest.
+
+   > (minBound : Bool)
+   False
+   > (maxBound : Bool)
+   True -}
+export impl Bounded Bool where
+  minBound = False
+  maxBound = True
+
+{- | `Lt` is the smallest `Ordering` and `Gt` the largest.
+
+   > (minBound : Ordering)
+   Lt
+   > (maxBound : Ordering)
+   Gt -}
+export impl Bounded Ordering where
+  minBound = Lt
+  maxBound = Gt
 
 -- # Mapping and sequencing
 
@@ -2668,6 +2688,8 @@ export extern data VmProgram
 (DInterface true false "Bounded" ("a") () ((imethod "minBound" (TyVar "a") None) (imethod "maxBound" (TyVar "a") None)))
 (DImpl true "Bounded" ((TyCon "Int")) () ((im "minBound" () (EVar "intMinBound")) (im "maxBound" () (EVar "intMaxBound"))))
 (DImpl true "Bounded" ((TyCon "Char")) () ((im "minBound" () (EVar "charMinBound")) (im "maxBound" () (EVar "charMaxBound"))))
+(DImpl true "Bounded" ((TyCon "Bool")) () ((im "minBound" () (EVar "False")) (im "maxBound" () (EVar "True"))))
+(DImpl true "Bounded" ((TyCon "Ordering")) () ((im "minBound" () (EVar "Lt")) (im "maxBound" () (EVar "Gt"))))
 (DInterface true false "Mappable" ("f") () ((imethod "map" (TyFun (TyFun (TyVar "a") (TyEffect () (Some "e") (TyVar "b"))) (TyFun (TyApp (TyVar "f") (TyVar "a")) (TyEffect () (Some "e") (TyApp (TyVar "f") (TyVar "b"))))) None)))
 (DImpl true "Mappable" ((TyCon "List")) () ((im "map" (PWild (PList)) (EListLit)) (im "map" ((PVar "f") (PCons (PVar "x") (PVar "xs"))) (EBinOp "::" (EApp (EVar "f") (EVar "x")) (EApp (EApp (EVar "map") (EVar "f")) (EVar "xs"))))))
 (DImpl true "Mappable" ((TyCon "Option")) () ((im "map" ((PVar "f") (PCon "Some" (PVar "a"))) (EApp (EVar "Some") (EApp (EVar "f") (EVar "a")))) (im "map" (PWild (PCon "None")) (EVar "None"))))
@@ -3127,6 +3149,8 @@ export extern data VmProgram
 (DInterface true false "Bounded" ("a") () ((imethod "minBound" (TyVar "a") None) (imethod "maxBound" (TyVar "a") None)))
 (DImpl true "Bounded" ((TyCon "Int")) () ((im "minBound" () (EVar "intMinBound")) (im "maxBound" () (EVar "intMaxBound"))))
 (DImpl true "Bounded" ((TyCon "Char")) () ((im "minBound" () (EVar "charMinBound")) (im "maxBound" () (EVar "charMaxBound"))))
+(DImpl true "Bounded" ((TyCon "Bool")) () ((im "minBound" () (EVar "False")) (im "maxBound" () (EVar "True"))))
+(DImpl true "Bounded" ((TyCon "Ordering")) () ((im "minBound" () (EVar "Lt")) (im "maxBound" () (EVar "Gt"))))
 (DInterface true false "Mappable" ("f") () ((imethod "map" (TyFun (TyFun (TyVar "a") (TyEffect () (Some "e") (TyVar "b"))) (TyFun (TyApp (TyVar "f") (TyVar "a")) (TyEffect () (Some "e") (TyApp (TyVar "f") (TyVar "b"))))) None)))
 (DImpl true "Mappable" ((TyCon "List")) () ((im "map" (PWild (PList)) (EListLit)) (im "map" ((PVar "f") (PCons (PVar "x") (PVar "xs"))) (EBinOp "::" (EApp (EVar "f") (EVar "x")) (EApp (EApp (EMethodRef "map") (EVar "f")) (EVar "xs"))))))
 (DImpl true "Mappable" ((TyCon "Option")) () ((im "map" ((PVar "f") (PCon "Some" (PVar "a"))) (EApp (EVar "Some") (EApp (EVar "f") (EVar "a")))) (im "map" (PWild (PCon "None")) (EVar "None"))))
