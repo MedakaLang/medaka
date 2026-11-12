@@ -1,9 +1,11 @@
 # META
-source_lines=82
+source_lines=101
 stages=DESUGAR,MARK
 # SOURCE
 import process.{
   PipeChoice(..),
+  GroupChoice(..),
+  ProcessSignal(..),
   SpawnOptions(..),
   ProcessError(..),
   ProcessOperation(..),
@@ -13,6 +15,7 @@ import process.{
   pollExit,
   closeStdin,
   dispose,
+  signal,
 }
 import test.{Expectation(..), expectTrue, fail, pass}
 
@@ -24,6 +27,7 @@ options = SpawnOptions {
   stdin = Piped,
   stdout = Null,
   stderr = Null,
+  group = SameGroup,
 }
 
 waitExit : Process p -> Int -> <Exec p> Expectation
@@ -58,15 +62,7 @@ test "missing executable is a launch error" =
     _ => fail "missing image did not report ExecImage"
 
 test "native process retains an owner until stdin closes and exit is reaped" =
-  let opts = SpawnOptions {
-    argv = ["-c", "read line; exit 42"],
-    cwd = "/tmp",
-    env = [],
-    stdin = Piped,
-    stdout = Null,
-    stderr = Null,
-  }
-  match start "/bin/sh" opts
+  match start "/bin/sh" options
     Err _ => fail "process start failed"
     Ok p =>
       let held = Ref p
@@ -84,27 +80,58 @@ test "native process retains an owner until stdin closes and exit is reaped" =
             Err _ => fail "close stdin failed"
           _ => fail "child was not live"
         _ => fail "owner container lost"
+
+reap : Process p -> Int -> <Exec p> Bool
+reap _ 0 = False
+reap p n = match pollExit p
+  Ok (Some _) => True
+  Ok None => reap p (n - 1)
+  Err _ => False
+
+test "signal on a disposed handle is ProcessClosed" =
+  let opts =
+    { options | argv = ["-c", "exit 0"], stdin = Null, group = OwnGroup }
+  match start "/bin/sh" opts
+    Err _ => fail "process start failed"
+    Ok p =>
+      if reap p 1000000 then match (
+        dispose p,
+        signal p Terminate,
+        signal p Kill,
+      )
+        (Ok _, Err ProcessClosed, Err ProcessClosed) => pass
+        _ => fail "signal after dispose was not ProcessClosed"
+      else
+        fail "child did not exit"
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("process") ((mem "PipeChoice" true) (mem "SpawnOptions" true) (mem "ProcessError" true) (mem "ProcessOperation" true) (mem "StartError" true) (mem "ExitStatus" true) (mem "start" false) (mem "pollExit" false) (mem "closeStdin" false) (mem "dispose" false))))
+(DUse false (UseGroup ("process") ((mem "PipeChoice" true) (mem "GroupChoice" true) (mem "ProcessSignal" true) (mem "SpawnOptions" true) (mem "ProcessError" true) (mem "ProcessOperation" true) (mem "StartError" true) (mem "ExitStatus" true) (mem "start" false) (mem "pollExit" false) (mem "closeStdin" false) (mem "dispose" false) (mem "signal" false))))
 (DUse false (UseGroup ("test") ((mem "Expectation" true) (mem "expectTrue" false) (mem "fail" false) (mem "pass" false))))
 (DTypeSig false "options" (TyCon "SpawnOptions"))
-(DFunDef false "options" () (ERecordCreate "SpawnOptions" ((fa "argv" (EListLit (ELit (LString "-c")) (ELit (LString "read line; exit 42")))) (fa "cwd" (ELit (LString "/tmp"))) (fa "env" (EListLit)) (fa "stdin" (EVar "Piped")) (fa "stdout" (EVar "Null")) (fa "stderr" (EVar "Null")))))
+(DFunDef false "options" () (ERecordCreate "SpawnOptions" ((fa "argv" (EListLit (ELit (LString "-c")) (ELit (LString "read line; exit 42")))) (fa "cwd" (ELit (LString "/tmp"))) (fa "env" (EListLit)) (fa "stdin" (EVar "Piped")) (fa "stdout" (EVar "Null")) (fa "stderr" (EVar "Null")) (fa "group" (EVar "SameGroup")))))
 (DTypeSig false "waitExit" (TyFun (TyApp (TyCon "Process") (TyVar "p")) (TyFun (TyCon "Int") (TyEffect ((atom "Exec" (name "p"))) None (TyCon "Expectation")))))
 (DFunDef false "waitExit" (PWild (PLit (LInt 0))) (EApp (EVar "fail") (ELit (LString "pollExit remained pending after 1000000 attempts"))))
 (DFunDef false "waitExit" ((PVar "p") (PVar "n")) (EMatch (EApp (EVar "pollExit") (EVar "p")) (arm (PCon "Ok" (PCon "Some" (PCon "Exited" (PLit (LInt 42))))) () (EVar "pass")) (arm (PCon "Ok" (PCon "Some" (PCon "Exited" (PVar "code")))) () (EApp (EVar "fail") (EBinOp "++" (EBinOp "++" (ELit (LString "pollExit returned exit code ")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "code")))) (ELit (LString ", expected 42"))))) (arm (PCon "Ok" (PCon "Some" (PCon "Signalled" (PVar "sig") PWild))) () (EApp (EVar "fail") (EBinOp "++" (EBinOp "++" (ELit (LString "pollExit returned signal ")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "sig")))) (ELit (LString ", expected exit 42"))))) (arm (PCon "Ok" (PCon "None")) () (EApp (EApp (EVar "waitExit") (EVar "p")) (EBinOp "-" (EVar "n") (ELit (LInt 1))))) (arm (PCon "Err" PWild) () (EApp (EVar "fail") (ELit (LString "pollExit returned an error while waiting for exit 42"))))))
 (DTest false "process aliases share close, exit and disposal state" (EMatch (EApp (EApp (EVar "start") (ELit (LString "/bin/sh"))) (EVar "options")) (arm (PCon "Err" PWild) () (EApp (EVar "fail") (ELit (LString "start failed")))) (arm (PCon "Ok" (PVar "p")) () (EBlock (DoLet false false (PVar "alias") (EVar "p")) (DoExpr (EMatch (ETuple (EApp (EVar "pollExit") (EVar "p")) (EApp (EVar "dispose") (EVar "alias")) (EApp (EVar "closeStdin") (EVar "p")) (EApp (EVar "closeStdin") (EVar "alias"))) (arm (PTuple (PCon "Ok" (PCon "None")) (PCon "Err" (PCon "StillRunning")) (PCon "Ok" PWild) (PCon "Ok" PWild)) () (EBlock (DoLet false false (PVar "exited") (EApp (EApp (EVar "waitExit") (EVar "alias")) (ELit (LInt 1000000)))) (DoExpr (EMatch (EVar "exited") (arm (PCon "Fail" PWild PWild PWild) () (EVar "exited")) (arm PWild () (EMatch (ETuple (EApp (EVar "pollExit") (EVar "p")) (EApp (EVar "dispose") (EVar "alias")) (EApp (EVar "dispose") (EVar "p")) (EApp (EVar "pollExit") (EVar "alias"))) (arm (PTuple (PCon "Ok" (PCon "Some" (PCon "Exited" (PLit (LInt 42))))) (PCon "Ok" PWild) (PCon "Ok" PWild) (PCon "Err" (PCon "ProcessClosed"))) () (EVar "pass")) (arm PWild () (EApp (EVar "fail") (ELit (LString "terminal alias state")))))))))) (arm PWild () (EApp (EVar "fail") (ELit (LString "live alias state"))))))))))
 (DTest false "missing executable is a launch error" (EMatch (EApp (EApp (EVar "start") (ELit (LString "/medaka-no-such-image"))) (EVar "options")) (arm (PCon "Err" (PCon "StartRejected" (PCon "SpawnFailed" (PCon "ExecImage") PWild PWild))) () (EApp (EVar "expectTrue") (EVar "True"))) (arm PWild () (EApp (EVar "fail") (ELit (LString "missing image did not report ExecImage"))))))
-(DTest false "native process retains an owner until stdin closes and exit is reaped" (EBlock (DoLet false false (PVar "opts") (ERecordCreate "SpawnOptions" ((fa "argv" (EListLit (ELit (LString "-c")) (ELit (LString "read line; exit 42")))) (fa "cwd" (ELit (LString "/tmp"))) (fa "env" (EListLit)) (fa "stdin" (EVar "Piped")) (fa "stdout" (EVar "Null")) (fa "stderr" (EVar "Null"))))) (DoExpr (EMatch (EApp (EApp (EVar "start") (ELit (LString "/bin/sh"))) (EVar "opts")) (arm (PCon "Err" PWild) () (EApp (EVar "fail") (ELit (LString "process start failed")))) (arm (PCon "Ok" (PVar "p")) () (EBlock (DoLet false false (PVar "held") (EApp (EVar "Ref") (EVar "p"))) (DoLet false false (PVar "get") (ELam (PWild) (EUnOp "!" (EVar "held")))) (DoLet false false (PVar "owners") (EListLit (EApp (EVar "get") (ELit LUnit)))) (DoLet false false PWild (EApp (EApp (EVar "arrayMake") (ELit (LInt 100000))) (ELit (LInt 123)))) (DoExpr (EMatch (EVar "owners") (arm (PList (PVar "owner")) () (EMatch (EApp (EVar "pollExit") (EVar "owner")) (arm (PCon "Ok" (PCon "None")) () (EMatch (EApp (EVar "closeStdin") (EApp (EVar "get") (ELit LUnit))) (arm (PCon "Ok" PWild) () (EBlock (DoLet false false (PVar "exited") (EApp (EApp (EVar "waitExit") (EVar "owner")) (ELit (LInt 1000000)))) (DoExpr (EMatch (EApp (EVar "dispose") (EVar "p")) (arm (PCon "Ok" PWild) () (EVar "exited")) (arm (PCon "Err" PWild) () (EApp (EVar "fail") (ELit (LString "dispose failed")))))))) (arm (PCon "Err" PWild) () (EApp (EVar "fail") (ELit (LString "close stdin failed")))))) (arm PWild () (EApp (EVar "fail") (ELit (LString "child was not live")))))) (arm PWild () (EApp (EVar "fail") (ELit (LString "owner container lost"))))))))))))
+(DTest false "native process retains an owner until stdin closes and exit is reaped" (EMatch (EApp (EApp (EVar "start") (ELit (LString "/bin/sh"))) (EVar "options")) (arm (PCon "Err" PWild) () (EApp (EVar "fail") (ELit (LString "process start failed")))) (arm (PCon "Ok" (PVar "p")) () (EBlock (DoLet false false (PVar "held") (EApp (EVar "Ref") (EVar "p"))) (DoLet false false (PVar "get") (ELam (PWild) (EUnOp "!" (EVar "held")))) (DoLet false false (PVar "owners") (EListLit (EApp (EVar "get") (ELit LUnit)))) (DoLet false false PWild (EApp (EApp (EVar "arrayMake") (ELit (LInt 100000))) (ELit (LInt 123)))) (DoExpr (EMatch (EVar "owners") (arm (PList (PVar "owner")) () (EMatch (EApp (EVar "pollExit") (EVar "owner")) (arm (PCon "Ok" (PCon "None")) () (EMatch (EApp (EVar "closeStdin") (EApp (EVar "get") (ELit LUnit))) (arm (PCon "Ok" PWild) () (EBlock (DoLet false false (PVar "exited") (EApp (EApp (EVar "waitExit") (EVar "owner")) (ELit (LInt 1000000)))) (DoExpr (EMatch (EApp (EVar "dispose") (EVar "p")) (arm (PCon "Ok" PWild) () (EVar "exited")) (arm (PCon "Err" PWild) () (EApp (EVar "fail") (ELit (LString "dispose failed")))))))) (arm (PCon "Err" PWild) () (EApp (EVar "fail") (ELit (LString "close stdin failed")))))) (arm PWild () (EApp (EVar "fail") (ELit (LString "child was not live")))))) (arm PWild () (EApp (EVar "fail") (ELit (LString "owner container lost"))))))))))
+(DTypeSig false "reap" (TyFun (TyApp (TyCon "Process") (TyVar "p")) (TyFun (TyCon "Int") (TyEffect ((atom "Exec" (name "p"))) None (TyCon "Bool")))))
+(DFunDef false "reap" (PWild (PLit (LInt 0))) (EVar "False"))
+(DFunDef false "reap" ((PVar "p") (PVar "n")) (EMatch (EApp (EVar "pollExit") (EVar "p")) (arm (PCon "Ok" (PCon "Some" PWild)) () (EVar "True")) (arm (PCon "Ok" (PCon "None")) () (EApp (EApp (EVar "reap") (EVar "p")) (EBinOp "-" (EVar "n") (ELit (LInt 1))))) (arm (PCon "Err" PWild) () (EVar "False"))))
+(DTest false "signal on a disposed handle is ProcessClosed" (EBlock (DoLet false false (PVar "opts") (ERecordUpdate (EVar "options") ((fa "argv" (EListLit (ELit (LString "-c")) (ELit (LString "exit 0")))) (fa "stdin" (EVar "Null")) (fa "group" (EVar "OwnGroup"))))) (DoExpr (EMatch (EApp (EApp (EVar "start") (ELit (LString "/bin/sh"))) (EVar "opts")) (arm (PCon "Err" PWild) () (EApp (EVar "fail") (ELit (LString "process start failed")))) (arm (PCon "Ok" (PVar "p")) () (EIf (EApp (EApp (EVar "reap") (EVar "p")) (ELit (LInt 1000000))) (EMatch (ETuple (EApp (EVar "dispose") (EVar "p")) (EApp (EApp (EVar "signal") (EVar "p")) (EVar "Terminate")) (EApp (EApp (EVar "signal") (EVar "p")) (EVar "Kill"))) (arm (PTuple (PCon "Ok" PWild) (PCon "Err" (PCon "ProcessClosed")) (PCon "Err" (PCon "ProcessClosed"))) () (EVar "pass")) (arm PWild () (EApp (EVar "fail") (ELit (LString "signal after dispose was not ProcessClosed"))))) (EApp (EVar "fail") (ELit (LString "child did not exit")))))))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("process") ((mem "PipeChoice" true) (mem "SpawnOptions" true) (mem "ProcessError" true) (mem "ProcessOperation" true) (mem "StartError" true) (mem "ExitStatus" true) (mem "start" false) (mem "pollExit" false) (mem "closeStdin" false) (mem "dispose" false))))
+(DUse false (UseGroup ("process") ((mem "PipeChoice" true) (mem "GroupChoice" true) (mem "ProcessSignal" true) (mem "SpawnOptions" true) (mem "ProcessError" true) (mem "ProcessOperation" true) (mem "StartError" true) (mem "ExitStatus" true) (mem "start" false) (mem "pollExit" false) (mem "closeStdin" false) (mem "dispose" false) (mem "signal" false))))
 (DUse false (UseGroup ("test") ((mem "Expectation" true) (mem "expectTrue" false) (mem "fail" false) (mem "pass" false))))
 (DTypeSig false "options" (TyCon "SpawnOptions"))
-(DFunDef false "options" () (ERecordCreate "SpawnOptions" ((fa "argv" (EListLit (ELit (LString "-c")) (ELit (LString "read line; exit 42")))) (fa "cwd" (ELit (LString "/tmp"))) (fa "env" (EListLit)) (fa "stdin" (EVar "Piped")) (fa "stdout" (EVar "Null")) (fa "stderr" (EVar "Null")))))
+(DFunDef false "options" () (ERecordCreate "SpawnOptions" ((fa "argv" (EListLit (ELit (LString "-c")) (ELit (LString "read line; exit 42")))) (fa "cwd" (ELit (LString "/tmp"))) (fa "env" (EListLit)) (fa "stdin" (EVar "Piped")) (fa "stdout" (EVar "Null")) (fa "stderr" (EVar "Null")) (fa "group" (EVar "SameGroup")))))
 (DTypeSig false "waitExit" (TyFun (TyApp (TyCon "Process") (TyVar "p")) (TyFun (TyCon "Int") (TyEffect ((atom "Exec" (name "p"))) None (TyCon "Expectation")))))
 (DFunDef false "waitExit" (PWild (PLit (LInt 0))) (EApp (EVar "fail") (ELit (LString "pollExit remained pending after 1000000 attempts"))))
 (DFunDef false "waitExit" ((PVar "p") (PVar "n")) (EMatch (EApp (EVar "pollExit") (EVar "p")) (arm (PCon "Ok" (PCon "Some" (PCon "Exited" (PLit (LInt 42))))) () (EVar "pass")) (arm (PCon "Ok" (PCon "Some" (PCon "Exited" (PVar "code")))) () (EApp (EVar "fail") (EBinOp "++" (EBinOp "++" (ELit (LString "pollExit returned exit code ")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "code")))) (ELit (LString ", expected 42"))))) (arm (PCon "Ok" (PCon "Some" (PCon "Signalled" (PVar "sig") PWild))) () (EApp (EVar "fail") (EBinOp "++" (EBinOp "++" (ELit (LString "pollExit returned signal ")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "sig")))) (ELit (LString ", expected exit 42"))))) (arm (PCon "Ok" (PCon "None")) () (EApp (EApp (EVar "waitExit") (EVar "p")) (EBinOp "-" (EVar "n") (ELit (LInt 1))))) (arm (PCon "Err" PWild) () (EApp (EVar "fail") (ELit (LString "pollExit returned an error while waiting for exit 42"))))))
 (DTest false "process aliases share close, exit and disposal state" (EMatch (EApp (EApp (EVar "start") (ELit (LString "/bin/sh"))) (EVar "options")) (arm (PCon "Err" PWild) () (EApp (EVar "fail") (ELit (LString "start failed")))) (arm (PCon "Ok" (PVar "p")) () (EBlock (DoLet false false (PVar "alias") (EVar "p")) (DoExpr (EMatch (ETuple (EApp (EVar "pollExit") (EVar "p")) (EApp (EVar "dispose") (EVar "alias")) (EApp (EVar "closeStdin") (EVar "p")) (EApp (EVar "closeStdin") (EVar "alias"))) (arm (PTuple (PCon "Ok" (PCon "None")) (PCon "Err" (PCon "StillRunning")) (PCon "Ok" PWild) (PCon "Ok" PWild)) () (EBlock (DoLet false false (PVar "exited") (EApp (EApp (EVar "waitExit") (EVar "alias")) (ELit (LInt 1000000)))) (DoExpr (EMatch (EVar "exited") (arm (PCon "Fail" PWild PWild PWild) () (EVar "exited")) (arm PWild () (EMatch (ETuple (EApp (EVar "pollExit") (EVar "p")) (EApp (EVar "dispose") (EVar "alias")) (EApp (EVar "dispose") (EVar "p")) (EApp (EVar "pollExit") (EVar "alias"))) (arm (PTuple (PCon "Ok" (PCon "Some" (PCon "Exited" (PLit (LInt 42))))) (PCon "Ok" PWild) (PCon "Ok" PWild) (PCon "Err" (PCon "ProcessClosed"))) () (EVar "pass")) (arm PWild () (EApp (EVar "fail") (ELit (LString "terminal alias state")))))))))) (arm PWild () (EApp (EVar "fail") (ELit (LString "live alias state"))))))))))
 (DTest false "missing executable is a launch error" (EMatch (EApp (EApp (EVar "start") (ELit (LString "/medaka-no-such-image"))) (EVar "options")) (arm (PCon "Err" (PCon "StartRejected" (PCon "SpawnFailed" (PCon "ExecImage") PWild PWild))) () (EApp (EVar "expectTrue") (EVar "True"))) (arm PWild () (EApp (EVar "fail") (ELit (LString "missing image did not report ExecImage"))))))
-(DTest false "native process retains an owner until stdin closes and exit is reaped" (EBlock (DoLet false false (PVar "opts") (ERecordCreate "SpawnOptions" ((fa "argv" (EListLit (ELit (LString "-c")) (ELit (LString "read line; exit 42")))) (fa "cwd" (ELit (LString "/tmp"))) (fa "env" (EListLit)) (fa "stdin" (EVar "Piped")) (fa "stdout" (EVar "Null")) (fa "stderr" (EVar "Null"))))) (DoExpr (EMatch (EApp (EApp (EVar "start") (ELit (LString "/bin/sh"))) (EVar "opts")) (arm (PCon "Err" PWild) () (EApp (EVar "fail") (ELit (LString "process start failed")))) (arm (PCon "Ok" (PVar "p")) () (EBlock (DoLet false false (PVar "held") (EApp (EVar "Ref") (EVar "p"))) (DoLet false false (PVar "get") (ELam (PWild) (EUnOp "!" (EVar "held")))) (DoLet false false (PVar "owners") (EListLit (EApp (EVar "get") (ELit LUnit)))) (DoLet false false PWild (EApp (EApp (EVar "arrayMake") (ELit (LInt 100000))) (ELit (LInt 123)))) (DoExpr (EMatch (EVar "owners") (arm (PList (PVar "owner")) () (EMatch (EApp (EVar "pollExit") (EVar "owner")) (arm (PCon "Ok" (PCon "None")) () (EMatch (EApp (EVar "closeStdin") (EApp (EVar "get") (ELit LUnit))) (arm (PCon "Ok" PWild) () (EBlock (DoLet false false (PVar "exited") (EApp (EApp (EVar "waitExit") (EVar "owner")) (ELit (LInt 1000000)))) (DoExpr (EMatch (EApp (EVar "dispose") (EVar "p")) (arm (PCon "Ok" PWild) () (EVar "exited")) (arm (PCon "Err" PWild) () (EApp (EVar "fail") (ELit (LString "dispose failed")))))))) (arm (PCon "Err" PWild) () (EApp (EVar "fail") (ELit (LString "close stdin failed")))))) (arm PWild () (EApp (EVar "fail") (ELit (LString "child was not live")))))) (arm PWild () (EApp (EVar "fail") (ELit (LString "owner container lost"))))))))))))
+(DTest false "native process retains an owner until stdin closes and exit is reaped" (EMatch (EApp (EApp (EVar "start") (ELit (LString "/bin/sh"))) (EVar "options")) (arm (PCon "Err" PWild) () (EApp (EVar "fail") (ELit (LString "process start failed")))) (arm (PCon "Ok" (PVar "p")) () (EBlock (DoLet false false (PVar "held") (EApp (EVar "Ref") (EVar "p"))) (DoLet false false (PVar "get") (ELam (PWild) (EUnOp "!" (EVar "held")))) (DoLet false false (PVar "owners") (EListLit (EApp (EVar "get") (ELit LUnit)))) (DoLet false false PWild (EApp (EApp (EVar "arrayMake") (ELit (LInt 100000))) (ELit (LInt 123)))) (DoExpr (EMatch (EVar "owners") (arm (PList (PVar "owner")) () (EMatch (EApp (EVar "pollExit") (EVar "owner")) (arm (PCon "Ok" (PCon "None")) () (EMatch (EApp (EVar "closeStdin") (EApp (EVar "get") (ELit LUnit))) (arm (PCon "Ok" PWild) () (EBlock (DoLet false false (PVar "exited") (EApp (EApp (EVar "waitExit") (EVar "owner")) (ELit (LInt 1000000)))) (DoExpr (EMatch (EApp (EVar "dispose") (EVar "p")) (arm (PCon "Ok" PWild) () (EVar "exited")) (arm (PCon "Err" PWild) () (EApp (EVar "fail") (ELit (LString "dispose failed")))))))) (arm (PCon "Err" PWild) () (EApp (EVar "fail") (ELit (LString "close stdin failed")))))) (arm PWild () (EApp (EVar "fail") (ELit (LString "child was not live")))))) (arm PWild () (EApp (EVar "fail") (ELit (LString "owner container lost"))))))))))
+(DTypeSig false "reap" (TyFun (TyApp (TyCon "Process") (TyVar "p")) (TyFun (TyCon "Int") (TyEffect ((atom "Exec" (name "p"))) None (TyCon "Bool")))))
+(DFunDef false "reap" (PWild (PLit (LInt 0))) (EVar "False"))
+(DFunDef false "reap" ((PVar "p") (PVar "n")) (EMatch (EApp (EVar "pollExit") (EVar "p")) (arm (PCon "Ok" (PCon "Some" PWild)) () (EVar "True")) (arm (PCon "Ok" (PCon "None")) () (EApp (EApp (EVar "reap") (EVar "p")) (EBinOp "-" (EVar "n") (ELit (LInt 1))))) (arm (PCon "Err" PWild) () (EVar "False"))))
+(DTest false "signal on a disposed handle is ProcessClosed" (EBlock (DoLet false false (PVar "opts") (ERecordUpdate (EVar "options") ((fa "argv" (EListLit (ELit (LString "-c")) (ELit (LString "exit 0")))) (fa "stdin" (EVar "Null")) (fa "group" (EVar "OwnGroup"))))) (DoExpr (EMatch (EApp (EApp (EVar "start") (ELit (LString "/bin/sh"))) (EVar "opts")) (arm (PCon "Err" PWild) () (EApp (EVar "fail") (ELit (LString "process start failed")))) (arm (PCon "Ok" (PVar "p")) () (EIf (EApp (EApp (EVar "reap") (EVar "p")) (ELit (LInt 1000000))) (EMatch (ETuple (EApp (EVar "dispose") (EVar "p")) (EApp (EApp (EVar "signal") (EVar "p")) (EVar "Terminate")) (EApp (EApp (EVar "signal") (EVar "p")) (EVar "Kill"))) (arm (PTuple (PCon "Ok" PWild) (PCon "Err" (PCon "ProcessClosed")) (PCon "Err" (PCon "ProcessClosed"))) () (EVar "pass")) (arm PWild () (EApp (EVar "fail") (ELit (LString "signal after dispose was not ProcessClosed"))))) (EApp (EVar "fail") (ELit (LString "child did not exit")))))))))

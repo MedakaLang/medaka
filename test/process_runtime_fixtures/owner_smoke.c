@@ -52,8 +52,13 @@ static long long wait_exit(long long p) {
 static long long pair(long long a, long long b) { long long *p=mdk_alloc(24); p[0]=MDK_TUPLE_TAG; p[1]=a; p[2]=b; return (long long)p; }
 static void *collect_loop(void *arg) { int *stop=arg; while (!__atomic_load_n(stop,__ATOMIC_RELAXED)) GC_gcollect(); return NULL; }
 static long long shell(const char *command, int in) { return must_start("/bin/sh",cons(str("-c"),cons(str(command),nil())),in); }
+static void fixture_alarm(int sig) {
+  static const char msg[]="owner_smoke: fixture alarm(30) fired\n";
+  (void)!write(2,msg,sizeof(msg)-1);
+  signal(sig,SIG_DFL); raise(sig);
+}
 int mdk_program_main(int argc, char **argv) {
-  alarm(30);
+  signal(SIGALRM,fixture_alarm); alarm(30);
   if (argc > 1 && !strcmp(argv[1], "closed-stdio")) {
     long long p=must_start("/bin/true",nil(),0), t=wait_exit(p);
     CHECK(field(t,2)==1); CHECK(field(mdk_process_dispose(p),0)==MDK_TAG_OK);
