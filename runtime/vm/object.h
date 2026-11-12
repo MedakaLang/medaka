@@ -28,7 +28,20 @@ typedef struct mdk_vm_dictionary_template {
   uint32_t *methods;
   mdk_vm_word *closures;
   mdk_vm_word header;
+  const unsigned char *key; /* Instance key inside the program's image. */
+  uint32_t key_size;
 } mdk_vm_dictionary_template;
+
+/* One known dictionary instance: a template of this program or an instance row
+   of the native export table. A native cell whose first word is `header` is
+   read with these counts. The key is owned by the program. */
+typedef struct {
+  mdk_vm_word header;
+  uint32_t supers, requirements, slots;
+  const unsigned char *key;
+  uint32_t key_size;
+  int ambiguous; /* Keys of one header disagree on counts: no native cell is read. */
+} mdk_vm_instance;
 
 typedef struct {
   const unsigned char *name;
@@ -94,6 +107,8 @@ struct mdk_vm_program {
   uint32_t reference_count;
   mdk_vm_function *functions;
   uint32_t function_count;
+  mdk_vm_instance *instances; /* Sorted by header; headers are distinct. */
+  size_t instance_count;
   uint32_t site_count;
   struct mdk_source_location *sites;
   uint32_t initializer;

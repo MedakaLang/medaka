@@ -212,6 +212,7 @@ static int references(reader *r, mdk_vm_program *p, const mdk_vm_export_index *e
       ref->dictionary = t;
       t->owner = p; t->reference = i;
       t->header = mdk_vm_dictionary_hash(key, size);
+      t->key = key; t->key_size = size;
       t->method_count = count(r, 4);
       t->methods = heap_table(r, t->method_count, sizeof(*t->methods), 1);
       for (uint32_t j = 0; j < t->method_count && !r->failed; ++j) t->methods[j] = word(r);
@@ -375,6 +376,65 @@ static int unique_globals(reader *r, const mdk_vm_program *p) {
   }
   free(names);
   return !r->failed;
+}
+
+static int compare_instance(const void *left, const void *right) {
+  const mdk_vm_instance *a = left, *b = right;
+  if (a->header != b->header) return (a->header > b->header) - (a->header < b->header);
+  int order = memcmp(a->key, b->key, a->key_size < b->key_size ? a->key_size : b->key_size);
+  return order ? order : (a->key_size > b->key_size) - (a->key_size < b->key_size);
+}
+
+/* The instance table outlives the export index: a row's key is copied, a
+   template's key already lives in the program image. One key may arrive as a
+   template and as a row; its counts must agree. Keys sharing a header with
+   equal counts merge; with differing counts the header is marked ambiguous. */
+static int instance_table(reader *r, mdk_vm_program *p, const mdk_vm_export_index *exports) {
+  size_t n = 0;
+  for (uint32_t i = 0; i < p->reference_count; ++i) n += p->references[i].dictionary != NULL;
+  for (size_t i = 0; exports && i < exports->count; ++i) n += exports->entries[i].slots != NULL;
+  p->instances = heap_table(r, n, sizeof(*p->instances), 0);
+  if (r->failed) return 0;
+  for (uint32_t i = 0; i < p->reference_count; ++i) {
+    const mdk_vm_dictionary_template *t = p->references[i].dictionary;
+    if (t)
+      p->instances[p->instance_count++] = (mdk_vm_instance){
+        t->header, t->supers, t->requirements, t->method_count, t->key, t->key_size, 0};
+  }
+  for (size_t i = 0; exports && i < exports->count; ++i) {
+    const mdk_vm_native_export *row = exports->entries + i;
+    if (!row->slots) continue;
+    size_t size = strlen(row->name);
+    if (size > UINT32_MAX || !utf8((const unsigned char *)row->name, size, 1))
+      return reject(r, "invalid native instance key");
+    if ((uint64_t)row->supers + row->slot_count + row->requirements > UINT32_MAX)
+      return reject(r, "dictionary field count overflow");
+    unsigned char *key = heap_table(r, size, 1, 1);
+    if (r->failed) return 0;
+    memcpy(key, row->name, size);
+    p->instances[p->instance_count++] = (mdk_vm_instance){
+      mdk_vm_dictionary_hash(key, size), row->supers, row->requirements, row->slot_count,
+      key, (uint32_t)size, 0};
+  }
+  if (n) qsort(p->instances, n, sizeof(*p->instances), compare_instance);
+  size_t kept = 0;
+  for (size_t i = 0; i < n; ++i) {
+    mdk_vm_instance *a = p->instances + i, *b = kept ? p->instances + kept - 1 : NULL;
+    if (b && b->header == a->header) {
+      int same_counts = a->supers == b->supers && a->requirements == b->requirements &&
+                        a->slots == b->slots;
+      if (!same_counts) {
+        const mdk_vm_instance *before = i ? a - 1 : NULL;
+        if (before && before->header == a->header && !compare_instance(a, before))
+          return reject(r, "dictionary instance counts disagree");
+        b->ambiguous = 1;
+      }
+      continue;
+    }
+    p->instances[kept++] = *a;
+  }
+  p->instance_count = kept;
+  return 1;
 }
 
 static int functions(reader *r, mdk_vm_program *p) {
@@ -709,6 +769,7 @@ static mdk_vm_program *load_object(const void *bytes, size_t length,
   if (!r.failed && p->global_count && p->initializer == UINT32_MAX)
     reject(&r, "globals require a module initializer");
   if (!r.failed) unique_globals(&r, p);
+  if (!r.failed) instance_table(&r, p, exports);
   if (!r.failed) link_references(&r, p);
   if (!r.failed) {
     const char *error = mdk_vm_constructor_registry(p);

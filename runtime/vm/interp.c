@@ -541,9 +541,10 @@ test_nil:
   goto push;
 field_get:
   value = pop(&stack);
+  /* A dictionary is tried last, so a tuple, cons or constructor cell reads as before. */
   if (!mdk_vm_field(value, args[0], &value) &&
-      !mdk_vm_dictionary_field(value, args[0], 0, &value) &&
-      !mdk_vm_constructor_field(program, value, args[0], &value)) {
+      !mdk_vm_constructor_field(program, value, args[0], &value) &&
+      !mdk_vm_dictionary_field(program, value, args[0], 0, &value)) {
     reason = "invalid field projection"; goto failed;
   }
   goto push;
@@ -642,7 +643,7 @@ make_dictionary:
   {
     size_t base = stack.word_count - args[1];
     for (size_t i = base; i < stack.word_count; ++i)
-      if (stack.words[i] && !mdk_vm_dictionary(stack.words[i])) {
+      if (stack.words[i] && !mdk_vm_dictionary(program, stack.words[i])) {
         reason = "invalid dictionary witness"; goto failed;
       }
     value = mdk_vm_dictionary_new(program->references[args[0]].dictionary, stack.words + base);
@@ -656,7 +657,7 @@ null_dictionary:
 dictionary_slot:
   value = pop(&stack);
   if (!value) mdk_dispatch_no_impl();
-  if (!mdk_vm_dictionary_field(value, args[0], 1, &value)) {
+  if (!mdk_vm_dictionary_field(program, value, args[0], 1, &value)) {
     reason = "invalid dictionary method slot"; goto failed;
   }
   goto push;
@@ -801,7 +802,7 @@ return_value:
   if (stack.word_count - frame->operands != 1) { reason = "return leaves operands"; goto failed; }
   value = stack.words[stack.word_count - 1];
   if (!(value & 1)) {
-    if (!mdk_vm_cell(value, 1) && !mdk_vm_dictionary(value)) { reason = "VM result is not a value"; goto failed; }
+    if (!mdk_vm_cell(value, 1) && !mdk_vm_dictionary(program, value)) { reason = "VM result is not a value"; goto failed; }
     if (stack.frame_count == 1) {
       result_root = GC_malloc_uncollectable(sizeof(*result_root));
       if (!result_root) { reason = "result root allocation failed"; goto failed; }

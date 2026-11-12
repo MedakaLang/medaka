@@ -193,11 +193,33 @@ native `[header, supers..., methods..., requirements...]` field layout with a
 private two-word allocation prefix holding a discriminator and template pointer.
 Boehm displacement registration keeps the exposed interior pointer live even
 when arbitrary interior pointers are disabled. The template retains its owning
-program and method closures. Projections validate logical field partitions;
-header hashes alone never identify a dictionary. Null witnesses dispatch through
-the existing missing-implementation trap, and cannot be returned as public values.
-This is object-local structural validation; cross-module canonical interface and
-instance identity validation remains part of the future linker.
+program and method closures. Projections validate logical field partitions.
+Null witnesses dispatch through the existing missing-implementation trap, and
+cannot be returned as public values.
+
+A dictionary built by compiled code has no prefix. The VM accepts one at
+`MAKE_DICT` (as a witness), `DICT_SLOT` and `FIELD_GET` when the word is nonzero,
+untagged, a GC allocation base or a registered static cell, its first word equals
+`mdk_vm_dictionary_hash` of an instance key in the program's instance table, and
+the cell covers that instance's `1 + supers + slots + requires` words. The index is
+then range-checked against the instance's counts as for a VM dictionary. The
+instance table is built at load: the program's own templates plus every instance
+row of the export table, sorted by header. Row keys are copied, since the export
+index does not outlive loading. Keys sharing a header (hash collisions are legal)
+with equal counts merge into one entry. Keys sharing a header with differing counts
+mark that header ambiguous: the load succeeds, VM cells keep their layout path, and
+a native cell with that header is refused, since counts cannot be guessed. One key
+with two sets of counts refuses the load. A program loaded without exports knows
+only its own templates. Refused: tagged words, interior pointers, unregistered
+static memory, cells with an unknown header, cells shorter than their instance, a
+slot index used as a projection and a projection index used as a slot.
+`FIELD_GET` tries tuple, cons and constructor cells first, so their reads are
+unchanged. Trusted to typing: that a cell whose first word equals a known 63-bit
+instance header is that instance's dictionary. A slot word read from either kind
+of dictionary is checked again when it is called. Compiled code reads a VM
+dictionary's fields at the native offsets and calls its slots through
+`__mdk_apply`, so that direction needs no VM check. Cross-module canonical
+interface and instance identity validation remains part of the future linker.
 
 `arrayMakeWith` retains its array and callback in scanned continuation slots and
 applies the callback to ascending indices through the VM application path. Nested
