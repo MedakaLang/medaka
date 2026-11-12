@@ -47,9 +47,12 @@ retryPid path tries =
   sleepMs 10
   readPid path (tries - 1)
 
+-- A vanished /proc entry is dead; any other failure of the observer fails the
+-- case rather than counting as dead.
 isDead pid = match runVerb "cat" ["/proc/\{intToString pid}/stat"]
   Ok (0, s, _) => contains ") Z" s || contains ") X" s
-  _ => True
+  Ok (1, _, err) => contains "No such file" err
+  _ => False
 
 awaitDead pid 0 = isDead pid
 awaitDead pid tries =
@@ -217,16 +220,18 @@ hold dir =
       _ => println "hold: no pids"
     None => println "hold: start failed"
 
+-- The case list is the one place cases are counted: `cases` prints its length
+-- so the driving test derives the expected count from it.
+caseTotal : List (String -> <e> Bool) -> Int
+caseTotal = length
+
+cases () = [caseKill, caseGrace, caseSiblings, caseEscaper, caseChurn]
+
 main = match args ()
   dir :: "hold" :: _ => hold dir
+  "cases" :: _ => println (intToString (caseTotal (cases ())))
   dir :: _ =>
-    let results = [
-      caseKill dir,
-      caseGrace dir,
-      caseSiblings dir,
-      caseEscaper dir,
-      caseChurn dir,
-    ]
+    let results = map (c => c dir) (cases ())
     let failed = count not results
     println
       "lifecycle cases executed \{intToString (count (_ => True) results)} failed \{intToString failed}"

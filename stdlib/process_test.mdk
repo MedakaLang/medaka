@@ -58,16 +58,7 @@ test "missing executable is a launch error" =
     _ => fail "missing image did not report ExecImage"
 
 test "native process retains an owner until stdin closes and exit is reaped" =
-  let opts = SpawnOptions {
-    argv = ["-c", "read line; exit 42"],
-    cwd = "/tmp",
-    env = [],
-    stdin = Piped,
-    stdout = Null,
-    stderr = Null,
-    group = SameGroup,
-  }
-  match start "/bin/sh" opts
+  match start "/bin/sh" options
     Err _ => fail "process start failed"
     Ok p =>
       let held = Ref p

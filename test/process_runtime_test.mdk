@@ -17,7 +17,7 @@ import test.{
   pass,
 }
 import fs.{isDir}
-import string.{contains}
+import string.{contains, toInt, trim}
 
 run : String -> List String -> String -> <Exec> Expectation
 run = runWithTimeout spawnTimeoutSeconds
@@ -32,8 +32,9 @@ runWithTimeout seconds cmd args marker =
       else
         fail "\{cmd} exited \{intToString code}\{alarmNote code}: \{out}\{err}"
 
--- Exit 142 is SIGALRM: the fixture's own handler prints its message first, so
--- a 142 without it came from the harness bound on `boundedVerbSeconds`.
+-- Exit 142 is SIGALRM: the owner_smoke and group_smoke handlers print a
+-- "fixture alarm" line naming the fixture first, so for those a 142 without it
+-- came from the harness bound on `boundedVerbSeconds`.
 alarmNote : Int -> String
 alarmNote code =
   if code == 142 then
@@ -470,8 +471,25 @@ test "a compiled parent stops owned groups and leaves siblings and escapers alon
       expectSpawnOk (underRoot "medaka") ["check", source],
       expectSpawnOk (underRoot "medaka") ["build", source, "-o", binary],
       expectSpawnOk "mkdir" [work],
-      expectSpawnOkLine binary [work] "lifecycle cases executed 5 failed 0",
+      lifecycleCases binary work,
     ])
+
+-- The fixture lists its own cases; the expected count is read from that list,
+-- and an empty list fails rather than passing as "0 failed".
+lifecycleCases : String -> String -> <Exec> Expectation
+lifecycleCases binary work = match boundedVerb binary ["cases"]
+  Ok (0, out, _) => match toInt (trim out)
+    Some n =>
+      if n > 0 then
+        expectSpawnOkLine
+          binary
+          [work]
+          "lifecycle cases executed \{intToString n} failed 0"
+      else
+        fail "lifecycle lists no cases"
+    None => fail "lifecycle cases printed no count: \{out}"
+  Ok (code, _, err) => fail "lifecycle cases exited \{intToString code}: \{err}"
+  Err e => fail "could not run lifecycle cases: \{e}"
 
 -- The output is a measurement for docs/design/PROCESS-SUPERVISION.md; the row
 -- only requires that the probe reached its measurement.

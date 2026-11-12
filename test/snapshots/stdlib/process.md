@@ -1,5 +1,5 @@
 # META
-source_lines=234
+source_lines=235
 stages=DESUGAR,MARK
 # SOURCE
 import bytes.{Bytes, adoptByteBlockUnsafe, lendByteBlockUnsafe}
@@ -8,7 +8,8 @@ public export data PipeChoice = Piped | Null
 
 {- Whether the child shares the parent's process group. `OwnGroup` makes the child
    lead a new process group; reaping it first kills that group. A descendant that
-   leaves the group (setsid) is not covered. -}
+   leaves the group (setsid), or a leader that moves itself to another group,
+   is not covered by the group kill. -}
 public export data GroupChoice = SameGroup | OwnGroup
 
 {- The signals `signal` can deliver: a polite request, then forced termination. -}

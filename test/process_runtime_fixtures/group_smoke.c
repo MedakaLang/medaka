@@ -168,9 +168,14 @@ static void group_kill_failure_still_reaps(void) {
   printf("a failed pre-reap group kill still reaps the leader: passed\n");
 }
 
+static void fixture_alarm(int sig) {
+  static const char msg[]="group_smoke: fixture alarm(30) fired\n";
+  (void)!write(2,msg,sizeof(msg)-1);
+  signal(sig,SIG_DFL); raise(sig);
+}
 int mdk_program_main(int argc, char **argv) {
   if (argc==4 && !strcmp(argv[1],"moveout")) return moveout(argv);
-  alarm(30);
+  signal(SIGALRM,fixture_alarm); alarm(30);
   snprintf(dir,sizeof dir,"/tmp/group_smoke.XXXXXX"); CHECK(mkdtemp(dir));
   reap_kills_group();
   ungrouped_reap_spares_grandchild();

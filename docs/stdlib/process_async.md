@@ -175,11 +175,14 @@ terminateUntil : Process p -> Duration -> Deadline <Clock, Exec p | e> -> Async 
 terminateUntil p grace deadline
 ```
 
-Sends a terminate signal and waits up to the grace duration for the direct
-child to exit (`Stopped`); a grace of zero or less skips the wait. Otherwise
-sends a kill signal and waits until the deadline (`Killed`). If the deadline
-passes (`KillTimedOut`) the process stays owned and undisposed, because a kill
-can stall in uninterruptible I/O. Cleanup ignores user cancellation, so no
+Sends a terminate signal and waits for the direct child to exit
+(`Stopped`) for at most the grace duration or until the deadline, whichever
+comes first; a grace of zero or less skips the wait. Otherwise sends a kill
+signal and waits until the deadline (`Killed`). When the deadline has already
+passed, the child still gets one final non-blocking observation after the kill,
+so a child reaped by the kill is `Killed`. If it is still running
+(`KillTimedOut`) the process stays owned and undisposed, because a kill can
+stall in uninterruptible I/O. Cleanup ignores user cancellation, so no
 `CancelToken` is taken. With a child spawned in its own group the reap also
 kills the group. A signal or wait error, including the closed-process error for
 an already reaped child, is returned as `Err`.
