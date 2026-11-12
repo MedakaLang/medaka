@@ -429,9 +429,13 @@ exportedDecls src = desugar (parse src)
 
 maSource : String
 maSource =
-  "public export data Shape = Circle Int | Square Int\nexport interface Area a where\n  area : a -> Int\n"
+  """public export data Shape = Circle Int | Square Int
+export interface Area a where
+  area : a -> Int
+"""
 
--- The definition before the sets were prebuilt: the namespace list indexed per call.
+-- Reference definition: builds the namespace set afresh on every call.  The test
+-- pins the prebuilt-set `importNamesIn` to it, so the two must list the same names.
 importNamesFromScratch : ExpNs String -> UsePath -> List String
 importNamesFromScratch ns path =
   if useModId path == "core" then

@@ -1,5 +1,5 @@
 # META
-source_lines=3371
+source_lines=3368
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_module: the per-module check in one order: declarations, top-level groups, test and prop
@@ -640,9 +640,9 @@ checkBodyImpl gctx runSeed moduleSeed mid implDecls prog0 =
   -- Every consumer of the full universe is a `Flat _ =>` arm (definer shadows,
   -- impl obligations, call obligations).  Impl-completeness takes no decl list: it
   -- reads `classEnvHere`, which carries this universe on the Flat arm.  Medaka is STRICT, so
-  -- binding `accData ++ implDecls ++ prog0` on the Module arm would allocate an O(|accData|)
+  -- binding the concatenated decl list on the Module arm would allocate an O(|earlier modules|)
   -- list every module and discard it unread.  Bind `[]` on Module.
-  -- registerAllData universe (#154 PR-A): the Module path no longer builds `accData ++ prog0`
+  -- registerAllData universe (#154 PR-A): the Module path builds no such concatenation
   -- here — prior modules' public data lives in the persistent DATA-universe accumulators
   -- (universeCtorPop/universeRecordPop), loaded+overlaid at the `dataEnv` binding below.
   -- (#6, #1457) superDeclsRef: unified body OWNS it — Flat = coreProg ++ userProg, Module =
@@ -854,8 +854,8 @@ checkBodyImpl gctx runSeed moduleSeed mid implDecls prog0 =
     loadDataUniverse mctx cur
     -- #674: OVERLAY the ctors of the types THIS module imports so a bare ctor name
     -- resolves to the module the unit imports it from, not the universe's load-order
-    -- winner.  Reads the persistent universe DECLS (not the Module `accData` field —
-    -- that is dead `[]` on the elaborate/emit path, #154 PR-C), so the overlay fires
+    -- winner.  Reads the persistent universe DECLS (not a decl list threaded through
+    -- the Module arm, which stays `[]` on the elaborate/emit path, #154 PR-C), so the overlay fires
     -- on the run/build gate too, not just `check`.
     --
     --     universe  <  imported-ctor overlay  <  this module's OWN `prog0`.
@@ -2055,10 +2055,10 @@ memberPeelSource : ModuleCtx ->
 memberPeelSource mctx _sigs m v =
   map (_ => v) (omLookup m mctx.mcCells.sigNameSetRef.value)
 
--- typecheck one program with seeded value schemes + accumulated data decls, as
--- the prelude's core pass.  Re-registers prior modules' public data declarations
--- (`accData ++ prog`) so imported constructors AND named-field-variant record
--- info (e.g. ast's DInterface) resolve.  The program's own impls are its impl
+-- typecheck one program with seeded value schemes, as the prelude's core pass.
+-- Prior modules' public data comes from the persistent data universe (and the
+-- fold's oracle accumulator), so imported constructors AND named-field-variant
+-- record info (e.g. ast's DInterface) resolve.  The program's own impls are its impl
 -- universe, as the tree arm's core pass (`elabModuleStamp`) has them: an impl
 -- body's occurrence then routes through the impl's `requires` given on both arms.
 -- Returns the module's own value schemes.  [prev] is the record current before the
@@ -2067,10 +2067,8 @@ export
 checkModuleFull : ModuleCtx ->
   List (String, Scheme) ->
   List Decl ->
-  List Decl ->
   (ModuleBindings, List Decl, ModuleCtx)
-checkModuleFull prev seedVars accData prog =
-  elabModuleStamp prev "" seedVars accData prog prog
+checkModuleFull prev seedVars prog = elabModuleStamp prev "" seedVars prog prog
 
 -- E5: like checkModuleFull but takes [implDecls] (core + every EARLIER module — NOT this
 -- module: foldModules only grows the accumulator for LATER modules, so a module is never in
@@ -3288,9 +3286,8 @@ elabModuleStamp : ModuleCtx ->
   List (String, Scheme) ->
   List Decl ->
   List Decl ->
-  List Decl ->
   (ModuleBindings, List Decl, ModuleCtx)
-elabModuleStamp prev mid seedVars _accData implDecls prog =
+elabModuleStamp prev mid seedVars implDecls prog =
   -- Stampers execute after graph inference via `drainStampQueue`, not here.
   -- See `StampCtx` and `moduleStampOrder` for the replay mechanism.
   let seed = plainModuleSeed seedVars
@@ -3556,8 +3553,8 @@ stampTailDecl top d = stampDeclWith top d
 (DFunDef false "clauseSpans" ((PVar "span") (PVar "grouped") (PVar "names")) (EApp (EApp (EVar "flatMap") (ELam ((PVar "m")) (EApp (EApp (EVar "flatMap") (ELam ((PVar "cl")) (EApp (EApp (EApp (EVar "option") (EListLit)) (ELam ((PVar "l")) (EListLit (EVar "l")))) (EApp (EVar "span") (EApp (EVar "snd") (EVar "cl")))))) (EApp (EApp (EVar "clausesOf") (EVar "m")) (EVar "grouped"))))) (EVar "names")))
 (DTypeSig false "memberPeelSource" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Ty"))) (TyFun (TyCon "String") (TyFun (TyCon "Mono") (TyApp (TyCon "Option") (TyCon "Mono")))))))
 (DFunDef false "memberPeelSource" ((PVar "mctx") (PVar "_sigs") (PVar "m") (PVar "v")) (EApp (EApp (EVar "map") (ELam (PWild) (EVar "v"))) (EApp (EApp (EVar "omLookup") (EVar "m")) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "sigNameSetRef") "value"))))
-(DTypeSig true "checkModuleFull" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Scheme"))) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyTuple (TyCon "ModuleBindings") (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "ModuleCtx")))))))
-(DFunDef false "checkModuleFull" ((PVar "prev") (PVar "seedVars") (PVar "accData") (PVar "prog")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "elabModuleStamp") (EVar "prev")) (ELit (LString ""))) (EVar "seedVars")) (EVar "accData")) (EVar "prog")) (EVar "prog")))
+(DTypeSig true "checkModuleFull" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Scheme"))) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyTuple (TyCon "ModuleBindings") (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "ModuleCtx"))))))
+(DFunDef false "checkModuleFull" ((PVar "prev") (PVar "seedVars") (PVar "prog")) (EApp (EApp (EApp (EApp (EApp (EVar "elabModuleStamp") (EVar "prev")) (ELit (LString ""))) (EVar "seedVars")) (EVar "prog")) (EVar "prog")))
 (DTypeSig false "checkModuleFullImpl" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "CheckRunSeed") (TyFun (TyCon "String") (TyFun (TyCon "ModuleSeed") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyTuple (TyCon "ModuleBindings") (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "ModuleCtx")))))))))
 (DFunDef false "checkModuleFullImpl" ((PVar "gctx") (PVar "runSeed") (PVar "mid") (PVar "seedVars") (PVar "implDecls") (PVar "prog")) (EBlock (DoLet false false (PTuple (PVar "schemes") (PVar "marked") (PVar "mctx")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "checkBodyImpl") (EVar "gctx")) (EVar "runSeed")) (EVar "seedVars")) (EVar "mid")) (EVar "implDecls")) (EVar "prog"))) (DoExpr (EApp (EApp (EApp (EVar "enqueueStampCtx") (EVar "mctx")) (EVar "mid")) (EVar "implDecls"))) (DoExpr (ETuple (EVar "schemes") (EVar "marked") (EVar "mctx")))))
 (DTypeSig false "appendUniverseAccums" (TyFun (TyCon "GraphCtx") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "Unit"))))
@@ -3659,8 +3656,8 @@ stampTailDecl top d = stampDeclWith top d
 (DFunDef false "ifaceMethodSlotKeys" ((PCons (PCon "DAttrib" PWild (PVar "d")) (PVar "rest"))) (EBinOp "++" (EApp (EVar "ifaceMethodSlotKeys") (EListLit (EVar "d"))) (EApp (EVar "ifaceMethodSlotKeys") (EVar "rest"))))
 (DFunDef false "ifaceMethodSlotKeys" ((PCons (PRec "DInterface" ((rf "name" None) (rf "methods" None) (rf "ifaceOrigin" None)) true) (PVar "rest"))) (EBinOp "++" (EApp (EApp (EVar "map") (EApp (EVar "methodSlotKey") (ERecordCreate "IfaceRef" ((fa "irName" (EVar "name")) (fa "irOrigin" (EVar "ifaceOrigin")))))) (EApp (EVar "ifaceMethodNames") (EVar "methods"))) (EApp (EVar "ifaceMethodSlotKeys") (EVar "rest"))))
 (DFunDef false "ifaceMethodSlotKeys" ((PCons PWild (PVar "rest"))) (EApp (EVar "ifaceMethodSlotKeys") (EVar "rest")))
-(DTypeSig true "elabModuleStamp" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Scheme"))) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyTuple (TyCon "ModuleBindings") (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "ModuleCtx")))))))))
-(DFunDef false "elabModuleStamp" ((PVar "prev") (PVar "mid") (PVar "seedVars") (PVar "_accData") (PVar "implDecls") (PVar "prog")) (EBlock (DoLet false false (PVar "seed") (EApp (EVar "plainModuleSeed") (EVar "seedVars"))) (DoExpr (EApp (EApp (EApp (EVar "withPreludeOrder") (EVar "mid")) (EVar "seed")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "checkModuleFullImpl") (EFieldAccess (EVar "prev") "mcGraph")) (EApp (EVar "checkRunResidue") (EVar "prev"))) (EVar "mid")) (EVar "seed")) (EVar "implDecls")) (EVar "prog"))))))
+(DTypeSig true "elabModuleStamp" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Scheme"))) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyTuple (TyCon "ModuleBindings") (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "ModuleCtx"))))))))
+(DFunDef false "elabModuleStamp" ((PVar "prev") (PVar "mid") (PVar "seedVars") (PVar "implDecls") (PVar "prog")) (EBlock (DoLet false false (PVar "seed") (EApp (EVar "plainModuleSeed") (EVar "seedVars"))) (DoExpr (EApp (EApp (EApp (EVar "withPreludeOrder") (EVar "mid")) (EVar "seed")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "checkModuleFullImpl") (EFieldAccess (EVar "prev") "mcGraph")) (EApp (EVar "checkRunResidue") (EVar "prev"))) (EVar "mid")) (EVar "seed")) (EVar "implDecls")) (EVar "prog"))))))
 (DTypeSig false "withPreludeOrder" (TyFun (TyCon "String") (TyFun (TyCon "ModuleSeed") (TyFun (TyTuple (TyCon "ModuleBindings") (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "ModuleCtx")) (TyTuple (TyCon "ModuleBindings") (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "ModuleCtx"))))))
 (DFunDef false "withPreludeOrder" ((PVar "mid") (PVar "seed") (PTuple (PVar "bindings") (PVar "marked") (PVar "mctx"))) (EBlock (DoLet false false (PVar "envs") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcGraph") "declEnvsRef") "value")) (DoLet false false (PVar "cross") (EFieldAccess (EFieldAccess (EVar "mctx") "mcGraph") "crossRun")) (DoExpr (EIf (EApp (EVar "isPreludeMid") (EVar "mid")) (EBlock (DoLet false false (PVar "inputs") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "initInputsAt") (ELit (LString "core"))) (EVar "seed")) (EVar "bindings")) (EVar "marked")) (EVar "mctx")) (EVar "envs")) (EApp (EApp (EVar "declEnvsOrdOf") (ELit (LString "core"))) (EVar "envs"))) (EVar "binopDispatchMethod")) (EVar "unopMethod")) (EListLit))) (DoExpr (EApp (EApp (EVar "setRef") (EFieldAccess (EVar "cross") "initOrdersRef")) (EBinOp "::" (ETuple (ELit (LString "core")) (EApp (EVar "initOrder") (EApp (EVar "initGraphOf") (EVar "inputs")))) (EFieldAccess (EFieldAccess (EVar "cross") "initOrdersRef") "value"))))) (ELit LUnit))) (DoExpr (ETuple (EVar "bindings") (EVar "marked") (EVar "mctx")))))
 (DTypeSig true "checkGraphFinish" (TyFun (TyCon "ModuleCtx") (TyApp (TyCon "List") (TyCon "DrainFinding"))))
@@ -3857,8 +3854,8 @@ stampTailDecl top d = stampDeclWith top d
 (DFunDef false "clauseSpans" ((PVar "span") (PVar "grouped") (PVar "names")) (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "m")) (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "cl")) (EApp (EApp (EApp (EVar "option") (EListLit)) (ELam ((PVar "l")) (EListLit (EVar "l")))) (EApp (EVar "span") (EApp (EVar "snd") (EVar "cl")))))) (EApp (EApp (EVar "clausesOf") (EVar "m")) (EVar "grouped"))))) (EVar "names")))
 (DTypeSig false "memberPeelSource" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Ty"))) (TyFun (TyCon "String") (TyFun (TyCon "Mono") (TyApp (TyCon "Option") (TyCon "Mono")))))))
 (DFunDef false "memberPeelSource" ((PVar "mctx") (PVar "_sigs") (PVar "m") (PVar "v")) (EApp (EApp (EMethodRef "map") (ELam (PWild) (EVar "v"))) (EApp (EApp (EVar "omLookup") (EVar "m")) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "sigNameSetRef") "value"))))
-(DTypeSig true "checkModuleFull" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Scheme"))) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyTuple (TyCon "ModuleBindings") (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "ModuleCtx")))))))
-(DFunDef false "checkModuleFull" ((PVar "prev") (PVar "seedVars") (PVar "accData") (PVar "prog")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "elabModuleStamp") (EVar "prev")) (ELit (LString ""))) (EVar "seedVars")) (EVar "accData")) (EVar "prog")) (EVar "prog")))
+(DTypeSig true "checkModuleFull" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Scheme"))) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyTuple (TyCon "ModuleBindings") (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "ModuleCtx"))))))
+(DFunDef false "checkModuleFull" ((PVar "prev") (PVar "seedVars") (PVar "prog")) (EApp (EApp (EApp (EApp (EApp (EVar "elabModuleStamp") (EVar "prev")) (ELit (LString ""))) (EVar "seedVars")) (EVar "prog")) (EVar "prog")))
 (DTypeSig false "checkModuleFullImpl" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "CheckRunSeed") (TyFun (TyCon "String") (TyFun (TyCon "ModuleSeed") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyTuple (TyCon "ModuleBindings") (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "ModuleCtx")))))))))
 (DFunDef false "checkModuleFullImpl" ((PVar "gctx") (PVar "runSeed") (PVar "mid") (PVar "seedVars") (PVar "implDecls") (PVar "prog")) (EBlock (DoLet false false (PTuple (PVar "schemes") (PVar "marked") (PVar "mctx")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "checkBodyImpl") (EVar "gctx")) (EVar "runSeed")) (EVar "seedVars")) (EVar "mid")) (EVar "implDecls")) (EVar "prog"))) (DoExpr (EApp (EApp (EApp (EVar "enqueueStampCtx") (EVar "mctx")) (EVar "mid")) (EVar "implDecls"))) (DoExpr (ETuple (EVar "schemes") (EVar "marked") (EVar "mctx")))))
 (DTypeSig false "appendUniverseAccums" (TyFun (TyCon "GraphCtx") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "Unit"))))
@@ -3960,8 +3957,8 @@ stampTailDecl top d = stampDeclWith top d
 (DFunDef false "ifaceMethodSlotKeys" ((PCons (PCon "DAttrib" PWild (PVar "d")) (PVar "rest"))) (EBinOp "++" (EApp (EVar "ifaceMethodSlotKeys") (EListLit (EVar "d"))) (EApp (EVar "ifaceMethodSlotKeys") (EVar "rest"))))
 (DFunDef false "ifaceMethodSlotKeys" ((PCons (PRec "DInterface" ((rf "name" None) (rf "methods" None) (rf "ifaceOrigin" None)) true) (PVar "rest"))) (EBinOp "++" (EApp (EApp (EMethodRef "map") (EApp (EVar "methodSlotKey") (ERecordCreate "IfaceRef" ((fa "irName" (EVar "name")) (fa "irOrigin" (EVar "ifaceOrigin")))))) (EApp (EVar "ifaceMethodNames") (EVar "methods"))) (EApp (EVar "ifaceMethodSlotKeys") (EVar "rest"))))
 (DFunDef false "ifaceMethodSlotKeys" ((PCons PWild (PVar "rest"))) (EApp (EVar "ifaceMethodSlotKeys") (EVar "rest")))
-(DTypeSig true "elabModuleStamp" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Scheme"))) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyTuple (TyCon "ModuleBindings") (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "ModuleCtx")))))))))
-(DFunDef false "elabModuleStamp" ((PVar "prev") (PVar "mid") (PVar "seedVars") (PVar "_accData") (PVar "implDecls") (PVar "prog")) (EBlock (DoLet false false (PVar "seed") (EApp (EVar "plainModuleSeed") (EVar "seedVars"))) (DoExpr (EApp (EApp (EApp (EVar "withPreludeOrder") (EVar "mid")) (EVar "seed")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "checkModuleFullImpl") (EFieldAccess (EVar "prev") "mcGraph")) (EApp (EVar "checkRunResidue") (EVar "prev"))) (EVar "mid")) (EVar "seed")) (EVar "implDecls")) (EVar "prog"))))))
+(DTypeSig true "elabModuleStamp" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Scheme"))) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyTuple (TyCon "ModuleBindings") (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "ModuleCtx"))))))))
+(DFunDef false "elabModuleStamp" ((PVar "prev") (PVar "mid") (PVar "seedVars") (PVar "implDecls") (PVar "prog")) (EBlock (DoLet false false (PVar "seed") (EApp (EVar "plainModuleSeed") (EVar "seedVars"))) (DoExpr (EApp (EApp (EApp (EVar "withPreludeOrder") (EVar "mid")) (EVar "seed")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "checkModuleFullImpl") (EFieldAccess (EVar "prev") "mcGraph")) (EApp (EVar "checkRunResidue") (EVar "prev"))) (EVar "mid")) (EVar "seed")) (EVar "implDecls")) (EVar "prog"))))))
 (DTypeSig false "withPreludeOrder" (TyFun (TyCon "String") (TyFun (TyCon "ModuleSeed") (TyFun (TyTuple (TyCon "ModuleBindings") (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "ModuleCtx")) (TyTuple (TyCon "ModuleBindings") (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "ModuleCtx"))))))
 (DFunDef false "withPreludeOrder" ((PVar "mid") (PVar "seed") (PTuple (PVar "bindings") (PVar "marked") (PVar "mctx"))) (EBlock (DoLet false false (PVar "envs") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcGraph") "declEnvsRef") "value")) (DoLet false false (PVar "cross") (EFieldAccess (EFieldAccess (EVar "mctx") "mcGraph") "crossRun")) (DoExpr (EIf (EApp (EVar "isPreludeMid") (EVar "mid")) (EBlock (DoLet false false (PVar "inputs") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "initInputsAt") (ELit (LString "core"))) (EVar "seed")) (EVar "bindings")) (EVar "marked")) (EVar "mctx")) (EVar "envs")) (EApp (EApp (EVar "declEnvsOrdOf") (ELit (LString "core"))) (EVar "envs"))) (EVar "binopDispatchMethod")) (EVar "unopMethod")) (EListLit))) (DoExpr (EApp (EApp (EVar "setRef") (EFieldAccess (EVar "cross") "initOrdersRef")) (EBinOp "::" (ETuple (ELit (LString "core")) (EApp (EVar "initOrder") (EApp (EVar "initGraphOf") (EVar "inputs")))) (EFieldAccess (EFieldAccess (EVar "cross") "initOrdersRef") "value"))))) (ELit LUnit))) (DoExpr (ETuple (EVar "bindings") (EVar "marked") (EVar "mctx")))))
 (DTypeSig true "checkGraphFinish" (TyFun (TyCon "ModuleCtx") (TyApp (TyCon "List") (TyCon "DrainFinding"))))

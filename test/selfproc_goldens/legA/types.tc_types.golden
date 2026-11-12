@@ -3,7 +3,7 @@ elabFactsOf : DriveOutputs -> Map Int BinderRow -> ElabFacts
 emptyDriveOutputs : Unit -> DriveOutputs
 funSlotRows : FunSlotTable -> List (String, List PredicateSlot)
 funSlotRowsNamed : Map String Unit -> FunSlotTable -> List (String, List PredicateSlot)
-funSlotTableAfterModule : List (String, List PredicateSlot) -> Int -> Map String (List PredicateSlot) -> Map String (List PredicateSlot) -> Map String Unit -> FunSlotTable -> FunSlotTable
+funSlotTableAfterModule : ModulePassRows -> FunSlotTable -> FunSlotTable
 funSlotTableEmpty : FunSlotTable
 funSlotTableOf : List (String, List PredicateSlot) -> FunSlotTable
 funSlotTablePrepend : List (String, List PredicateSlot) -> FunSlotTable -> FunSlotTable
@@ -20,10 +20,10 @@ predicateSlotIndexOf : List (String, List PredicateSlot) -> PredicateSlotIndex
 predicateSlotIndexOwn : PredicateSlotIndex -> Map String (List PredicateSlot)
 predicateSlotIndexOwnRows : PredicateSlotIndex -> Int
 predicateSlotRowWithoutArgs : (a, List PredicateSlot) -> (a, List PredicateSlot)
-predicateSlotSeed : List (String, List PredicateSlot) -> Map String Unit -> FunSlotTable -> (List (String, List PredicateSlot), PredicateSlotIndex)
+predicateSlotSeed : List (String, List PredicateSlot) -> Map String Unit -> FunSlotTable -> PredicateSlotSeed
 predicateSlotsWithoutArgs : List PredicateSlot -> List PredicateSlot
 setGrantIds : Ref (Map String (List Int)) -> (String, List Int) -> Unit
 siteFor : ModuleCtx -> SiteCtx
-slotsCarryArgs : List PredicateSlot -> Bool
+slotCarriesArgs : PredicateSlot -> Bool
 unmaskedRows : Map String Unit -> Int -> List (String, List PredicateSlot) -> (List (String, List PredicateSlot), Int)
 withPublishedManifests : List ManifestRequest -> List CapabilityManifest -> DriveOutputs -> DriveOutputs

@@ -6669,3 +6669,35 @@ test "a begun trace sink has its one gate on and an empty buffer" =
     expectEqual 0 (length (finishAssumptionTrace assumption)),
     expectEqual 0 (length (finishEvidenceObservation evidence)),
   ]
+
+-- The graph fold extends its oracle accumulator with each module's public data, so an
+-- importer's field access sees the constructors an imported type declares.  Dropping
+-- that extend leaves the access unchecked, and the rejection disappears.
+test "an unannotated receiver whose constructors place a field at different slots is rejected in the importer" =
+  let providerSource =
+    """
+public export data V = R { z : Int, x : Int } | W { x : Int }
+
+export
+mkW : V
+mkW = W { x = 5 }
+"""
+  let importerSource = """
+import m.{V, mkW}
+
+g v = v.x
+
+main = g mkW
+"""
+  let diags = checkModulesDiagsChain defaultDriveInputs None "" [] [] (desugar
+    (parseLocated "")) [
+    ("m", desugar (parseLocated providerSource)),
+    ("main", desugar (parseLocated importerSource)),
+  ]
+  expectEqual
+    ["main"]
+    (flatMap
+      (e => match e
+        (mid, _, "T-FIELD-POSITION-DIFFERS", _) => [mid]
+        _ => [])
+      (ioJoinErrors diags))

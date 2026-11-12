@@ -1616,8 +1616,7 @@ checkCoreMemoized prev key runtimeDecls coreDecls runtimeSeed =
     None =>
       -- #2705: core is marked inside the pass, with the unsplit set
       -- (`moduleMarkCtx`'s core arm), in the run the continuation below leaves.
-      let (coreSchemes, _, coreCtx) =
-        checkModuleFull prev runtimeSeed [] coreDecls
+      let (coreSchemes, _, coreCtx) = checkModuleFull prev runtimeSeed coreDecls
       -- #2705: drain core's stamping context before the freeze, so core is solved
       -- once per process rather than once per analyze.  This treats core as closed
       -- at its own end.  The prelude has no diagnostics list for a hole to land in.
@@ -1875,7 +1874,7 @@ graphPreamble inputs admitted sel preludeKey runtimeDecls coreDecls modules =
         )
       None =>
         let (bindings, tree, coreCtx) =
-          elabModuleStamp initial "" runtimeSeed [] coreDecls coreDecls
+          elabModuleStamp initial "" runtimeSeed coreDecls coreDecls
         (bindings, None, coreOwnContexts coreCtx, tree, coreCtx)
   GraphPreamble {
     gpRuntimeSeed = runtimeSeed,

@@ -52,6 +52,7 @@ import types.tc_types.{
   FunSlotTable,
   funSlotRowsNamed,
   funSlotTableAfterModule,
+  ModulePassRows(..),
   predicateSlotIndexDeduped,
   predicateSlotIndexFront,
   predicateSlotIndexInsert,
@@ -61,6 +62,7 @@ import types.tc_types.{
   predicateSlotIndexOwn,
   predicateSlotIndexOwnRows,
   predicateSlotRowWithoutArgs,
+  PredicateSlotSeed(..),
   predicateSlotSeed,
   predicateSlotsWithoutArgs,
   ConstraintReg,
@@ -454,9 +456,9 @@ setModulePredicateSlots : ModuleCtx ->
   FunSlotTable ->
   Unit
 setModulePredicateSlots mctx own masked base =
-  let (rows, index) = predicateSlotSeed own masked base
-  mctx.mcCells.funPredicateSlotsRef := rows
-  mctx.mcCells.funPredicateSlotsIdxRef := index
+  let seed = predicateSlotSeed own masked base
+  mctx.mcCells.funPredicateSlotsRef := seed.pssRows
+  mctx.mcCells.funPredicateSlotsIdxRef := seed.pssIndex
 
 -- [base] after the module [mctx] holds was checked over it and its table deduped
 -- (`dedupPredicateSlotsTable`): the module's rows, then the rows of [base] named in
@@ -470,11 +472,14 @@ funSlotTableAfterPass mctx declared base =
   let rows = stripFront own mctx.mcCells.funPredicateSlotsRef.value
   let restored = funSlotRowsNamed declared base
   funSlotTableAfterModule
-    (if isEmptyL restored then rows else rows ++ restored)
-    own
-    (omMapValues predicateSlotsWithoutArgs (predicateSlotIndexDeduped idx))
-    (predicateSlotIndexOwn idx)
-    declared
+    ModulePassRows {
+      mprRows = if isEmptyL restored then rows else rows ++ restored,
+      mprFresh = own,
+      mprWritten =
+        omMapValues predicateSlotsWithoutArgs (predicateSlotIndexDeduped idx),
+      mprOwnNames = predicateSlotIndexOwn idx,
+      mprKept = declared,
+    }
     base
 
 -- [rows] with the vectors of its first [n] rows dropped, the rest shared as they are.

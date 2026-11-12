@@ -372,7 +372,7 @@ test "the elaborating check is the module check over an impl universe" =
   let src = callingSz "True"
   let (m, decls) = prepared [("m", src)]
   let prog = flatMap snd decls
-  let (b, _, ctx) = elabModuleStamp m "m" [] [] prog prog
+  let (b, _, ctx) = elabModuleStamp m "m" [] prog prog
   expectEqual (onlyModule src) (
     Checked (rendered b.mbSchemes) (codesOf ctx) [],
     findingsOf (drainStampQueue ctx),
@@ -383,7 +383,7 @@ test "the core pass publishes its declarations and raises no error" =
 x : Int
 x = 1
 """)]
-  let (b, _, ctx) = checkModuleFull m [] [] (flatMap snd decls)
+  let (b, _, ctx) = checkModuleFull m [] (flatMap snd decls)
   expectEqual ([("x", "Int")], []) (rendered b.mbSchemes, codesOf ctx)
 
 -- ── what a graph is stamped with ──────────────────────────────────────────
