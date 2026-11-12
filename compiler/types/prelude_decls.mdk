@@ -73,7 +73,7 @@ preludeDeclsOf runtime core = match (binderSpan runtime, binderSpan core)
 
 -- Distinct from every other framed file's version.
 declsFormatVersion : Int
-declsFormatVersion = 4
+declsFormatVersion = 7
 
 -- The key a decls file is validated against: the interface file's key with
 -- this file's own format version.

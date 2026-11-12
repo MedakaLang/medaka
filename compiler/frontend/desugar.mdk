@@ -222,8 +222,12 @@ mapDecl _ (d@(DTypeSig _ _ _ _ | DExtern _ | DData {  } | DUse _ _ _ | DEffect _
 
 mapIfaceMethod : (Expr -> Expr) -> IfaceMethod -> IfaceMethod
 mapIfaceMethod _ (IfaceMethod n ty None mloc) = IfaceMethod n ty None mloc
-mapIfaceMethod f (IfaceMethod n ty (Some (MethodDefault ps e)) mloc) =
-  IfaceMethod n ty (Some (MethodDefault ps (mapExpr f e))) mloc
+mapIfaceMethod f (IfaceMethod n ty (Some (MethodDefault cs)) mloc) =
+  IfaceMethod
+    n
+    ty
+    (Some (MethodDefault (map (mapFunClause (mapExpr f)) cs)))
+    mloc
 
 mapImplMethod : (Expr -> Expr) -> ImplMethod -> ImplMethod
 mapImplMethod f (ImplMethod n ps e) = ImplMethod n ps (mapExpr f e)
@@ -1304,7 +1308,9 @@ mergedType prevTy _ = prevTy
 mergedDefault : Option MethodDefault ->
   Option MethodDefault ->
   Option MethodDefault
-mergedDefault (Some d) _ = Some d
+mergedDefault (Some (MethodDefault prev)) (Some (MethodDefault more)) =
+  Some (MethodDefault (prev ++ more))
+mergedDefault (Some d) None = Some d
 mergedDefault None mDef = mDef
 
 -- #1499 / D2: the method-NAME span, merged under the same "first concrete value
@@ -1566,11 +1572,17 @@ stampDecl _ (d@(DTypeSig _ _ _ _ | DExtern _ | DData {  } | DUse _ _ _ | DEffect
 
 stampIfaceMethod : String -> IfaceMethod -> IfaceMethod
 stampIfaceMethod _ (IfaceMethod n ty None mloc) = IfaceMethod n ty None mloc
-stampIfaceMethod mid (IfaceMethod n ty (Some (MethodDefault ps e)) mloc) =
+stampIfaceMethod mid (IfaceMethod n ty (Some (MethodDefault cs)) mloc) =
   IfaceMethod
     n
     ty
-    (Some (MethodDefault (map (stampPat mid) ps) (stampExpr mid e)))
+    (Some
+      (MethodDefault
+        (map
+          (c => match c
+            FunClause ps b =>
+              FunClause (map (stampPat mid) ps) (stampExpr mid b))
+          cs)))
     mloc
 
 stampImplMethod : String -> ImplMethod -> ImplMethod

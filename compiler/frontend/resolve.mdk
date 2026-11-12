@@ -2054,9 +2054,12 @@ checkSuper env (Super { superHead = iface }) =
 
 checkIfaceMethod : Env -> IfaceMethod -> List ResError
 checkIfaceMethod env (IfaceMethod _ t None _) = checkType None env t
-checkIfaceMethod env (IfaceMethod _ t (Some (MethodDefault pats body)) _) =
-  checkType None env t
-    ++ flatMap (checkPat (firstExprLoc body) env) pats
+checkIfaceMethod env (IfaceMethod _ t (Some (MethodDefault clauses)) _) =
+  checkType None env t ++ flatMap (checkDefaultClause env) clauses
+
+checkDefaultClause : Env -> FunClause -> List ResError
+checkDefaultClause env (FunClause pats body) =
+  flatMap (checkPat (firstExprLoc body) env) pats
     ++ checkExpr None env (mkScope (patsBindings pats)) body
 
 -- `firstTyLocList tyargs` is the impl HEAD's own span (`impl Iface Ty1 Ty2…`) —
@@ -4820,11 +4823,17 @@ stampDecl _ (d@(DTypeSig _ _ _ _ | DExtern _ | DData {  } | DUse _ _ _ | DEffect
 
 stampIfaceMethod : OrdMap Int -> IfaceMethod -> IfaceMethod
 stampIfaceMethod _ (IfaceMethod nm ty None mloc) = IfaceMethod nm ty None mloc
-stampIfaceMethod top (IfaceMethod nm ty (Some (MethodDefault pats body)) mloc) =
+stampIfaceMethod top (IfaceMethod nm ty (Some (MethodDefault clauses)) mloc) =
   IfaceMethod
     nm
     ty
-    (Some (MethodDefault pats (stampExpr (insertParams pats top) body)))
+    (Some
+      (MethodDefault
+        (map
+          (c => match c
+            FunClause pats body =>
+              FunClause pats (stampExpr (insertParams pats top) body))
+          clauses)))
     mloc
 
 stampImplMethod : OrdMap Int -> ImplMethod -> ImplMethod
@@ -5605,11 +5614,17 @@ unqualDecl _ (d@(DTypeSig _ _ _ _ | DExtern _ | DData {  } | DUse _ _ _ | DEffec
 
 unqualIfaceMethod : AliasCtx -> IfaceMethod -> IfaceMethod
 unqualIfaceMethod _ (IfaceMethod nm ty None mloc) = IfaceMethod nm ty None mloc
-unqualIfaceMethod ctx (IfaceMethod nm ty (Some (MethodDefault pats body)) mloc) =
+unqualIfaceMethod ctx (IfaceMethod nm ty (Some (MethodDefault clauses)) mloc) =
   IfaceMethod
     nm
     ty
-    (Some (MethodDefault (map (unqualPat ctx) pats) (unqualExpr ctx body)))
+    (Some
+      (MethodDefault
+        (map
+          (c => match c
+            FunClause pats body =>
+              FunClause (map (unqualPat ctx) pats) (unqualExpr ctx body))
+          clauses)))
     mloc
 
 unqualImplMethod : AliasCtx -> ImplMethod -> ImplMethod

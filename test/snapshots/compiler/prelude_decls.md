@@ -77,7 +77,7 @@ preludeDeclsOf runtime core = match (binderSpan runtime, binderSpan core)
 
 -- Distinct from every other framed file's version.
 declsFormatVersion : Int
-declsFormatVersion = 4
+declsFormatVersion = 7
 
 -- The key a decls file is validated against: the interface file's key with
 -- this file's own format version.
@@ -233,7 +233,7 @@ negativeRun run = run.brFirst < 0 || run.brCount < 0
 (DTypeSig true "preludeDeclsOf" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "PreludeDecls")))))
 (DFunDef false "preludeDeclsOf" ((PVar "runtime") (PVar "core")) (EMatch (ETuple (EApp (EVar "binderSpan") (EVar "runtime")) (EApp (EVar "binderSpan") (EVar "core"))) (arm (PTuple (PCon "Some" (PVar "rr")) (PCon "Some" (PVar "cr"))) () (EApp (EVar "Ok") (ERecordCreate "PreludeDecls" ((fa "pdRuntime" (EApp (EApp (EVar "treeOf") (EVar "runtime")) (EVar "rr"))) (fa "pdCore" (EApp (EApp (EVar "treeOf") (EVar "core")) (EVar "cr"))))))) (arm (PTuple (PCon "None") PWild) () (EApp (EVar "Err") (ELit (LString "the binder ordinals of runtime.mdk are not one run")))) (arm (PTuple PWild (PCon "None")) () (EApp (EVar "Err") (ELit (LString "the binder ordinals of core.mdk are not one run"))))))
 (DTypeSig false "declsFormatVersion" (TyCon "Int"))
-(DFunDef false "declsFormatVersion" () (ELit (LInt 4)))
+(DFunDef false "declsFormatVersion" () (ELit (LInt 7)))
 (DTypeSig true "declsKeyOf" (TyFun (TyCon "InterfaceKey") (TyCon "InterfaceKey")))
 (DFunDef false "declsKeyOf" ((PVar "key")) (ERecordCreate "InterfaceKey" ((fa "ikFormat" (EVar "declsFormatVersion")) (fa "ikSources" (EFieldAccess (EVar "key") "ikSources")) (fa "ikCompiler" (EFieldAccess (EVar "key") "ikCompiler")))))
 (DTypeSig false "countersNode" (TyFun (TyCon "PreludeDecls") (TyCon "SExp")))
@@ -281,7 +281,7 @@ negativeRun run = run.brFirst < 0 || run.brCount < 0
 (DTypeSig true "preludeDeclsOf" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "PreludeDecls")))))
 (DFunDef false "preludeDeclsOf" ((PVar "runtime") (PVar "core")) (EMatch (ETuple (EApp (EVar "binderSpan") (EVar "runtime")) (EApp (EVar "binderSpan") (EVar "core"))) (arm (PTuple (PCon "Some" (PVar "rr")) (PCon "Some" (PVar "cr"))) () (EApp (EVar "Ok") (ERecordCreate "PreludeDecls" ((fa "pdRuntime" (EApp (EApp (EVar "treeOf") (EVar "runtime")) (EVar "rr"))) (fa "pdCore" (EApp (EApp (EVar "treeOf") (EVar "core")) (EVar "cr"))))))) (arm (PTuple (PCon "None") PWild) () (EApp (EVar "Err") (ELit (LString "the binder ordinals of runtime.mdk are not one run")))) (arm (PTuple PWild (PCon "None")) () (EApp (EVar "Err") (ELit (LString "the binder ordinals of core.mdk are not one run"))))))
 (DTypeSig false "declsFormatVersion" (TyCon "Int"))
-(DFunDef false "declsFormatVersion" () (ELit (LInt 4)))
+(DFunDef false "declsFormatVersion" () (ELit (LInt 7)))
 (DTypeSig true "declsKeyOf" (TyFun (TyCon "InterfaceKey") (TyCon "InterfaceKey")))
 (DFunDef false "declsKeyOf" ((PVar "key")) (ERecordCreate "InterfaceKey" ((fa "ikFormat" (EVar "declsFormatVersion")) (fa "ikSources" (EFieldAccess (EVar "key") "ikSources")) (fa "ikCompiler" (EFieldAccess (EVar "key") "ikCompiler")))))
 (DTypeSig false "countersNode" (TyFun (TyCon "PreludeDecls") (TyCon "SExp")))

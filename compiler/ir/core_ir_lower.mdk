@@ -2416,8 +2416,12 @@ implMethodBinders (ImplMethod n ps body) =
   declBinders (DFunDef False n ps body noDeclLoc noBinderId)
 
 ifaceMethodBinders : IfaceMethod -> List String
-ifaceMethodBinders (IfaceMethod n _ (Some (MethodDefault ps body)) _) =
-  declBinders (DFunDef False n ps body noDeclLoc noBinderId)
+ifaceMethodBinders (IfaceMethod n _ (Some (MethodDefault clauses)) _) =
+  flatMap
+    (c => match c
+      FunClause ps body =>
+        declBinders (DFunDef False n ps body noDeclLoc noBinderId))
+    clauses
 ifaceMethodBinders _ = []
 
 -- the names of the `let`/`where` functions [d] defines (`localBoundNames`
@@ -3240,7 +3244,35 @@ lowerInheritedDefault : ProgramFacts ->
   IfaceMethod ->
   List CImplEntry
 lowerInheritedDefault _ _ _ _ _ _ _ (IfaceMethod _ _ None _) = []
-lowerInheritedDefault facts disp reqCounts arities dt o ifaceName (IfaceMethod mname _ (Some (MethodDefault pats body)) _) =
+lowerInheritedDefault facts disp reqCounts arities dt o ifaceName (IfaceMethod mname _ (Some (MethodDefault clauses)) _) =
+  flatMap
+    (c => match c
+      FunClause pats body =>
+        lowerDefaultClause
+          facts
+          disp
+          reqCounts
+          arities
+          dt
+          o
+          ifaceName
+          mname
+          pats
+          body)
+    clauses
+
+lowerDefaultClause : ProgramFacts ->
+  PositionsIndex ->
+  OrdMap Int ->
+  OrdMap Int ->
+  DispositionTable ->
+  TyConOrigin ->
+  String ->
+  String ->
+  List Pat ->
+  Expr ->
+  List CImplEntry
+lowerDefaultClause facts disp reqCounts arities dt o ifaceName mname pats body =
   let ifaceWord = ifaceWordOf o ifaceName
   let positions = positionsOf disp (ifaceIdentity o ifaceName) ifaceName mname
   let nMethodDicts = leadingDictParams pats
@@ -3283,9 +3315,8 @@ lowerInheritedDefault facts disp reqCounts arities dt o ifaceName (IfaceMethod m
           (specializeRow (spec shape) lowered)))
     (inheritorsOf ifaceWord mname dt)
 
--- A default's value parameters and lowered body.  A default has one clause and
--- no guards, so parameters holding or-patterns are tested by a decision whose
--- miss is a non-exhaustive match.
+-- A default clause's value parameters and lowered body.  Its parameters holding
+-- or-patterns are tested by a decision whose miss is a non-exhaustive match.
 orDefaultParams : ProgramFacts -> List Pat -> Expr -> (List Pat, CExpr)
 orDefaultParams facts rawPats body =
   let pats = map eraseBytePat rawPats

@@ -486,7 +486,7 @@ inheritedDefaultReqCounts : DispositionTable ->
   String ->
   IfaceMethod ->
   List ((String, String), Int)
-inheritedDefaultReqCounts dt ifaceWord (IfaceMethod mname _ (Some (MethodDefault pats _)) _) =
+inheritedDefaultReqCounts dt ifaceWord (IfaceMethod mname _ (Some (MethodDefault ((FunClause pats _) :: _))) _) =
   map
     (shape => ((mname, shape.isWord), leadingImplDictPats pats + 1))
     (inheritorsOf ifaceWord mname dt)
@@ -2663,24 +2663,28 @@ inheritedDefaultEntries : EvalEnv (Value e) ->
   String ->
   IfaceMethod ->
   List (String, (Int, Value e))
-inheritedDefaultEntries env disp dt o ifaceName (IfaceMethod mname _ (Some (MethodDefault pats body)) _) =
+inheritedDefaultEntries env disp dt o ifaceName (IfaceMethod mname _ (Some (MethodDefault clauses)) _) =
   let positions =
     lookupPositions (ifaceIdentity o ifaceName) ifaceName mname disp
-  let shared = sharedDefaultValue env positions pats body mname
-  map
-    (shape => (
-      mname,
-      (
-        tyvarsInArgs shape.isTys,
-        VTypedImpl
-          (optionOr noneHeadTag (headTyconHead shape.isTys))
-          shape.isWord
-          positions
-          0
-          shared,
-      ),
-    ))
-    (inheritorsOf (ifaceWordOf o ifaceName) mname dt)
+  flatMap
+    (c => match c
+      FunClause pats body =>
+        let shared = sharedDefaultValue env positions pats body mname
+        map
+          (shape => (
+            mname,
+            (
+              tyvarsInArgs shape.isTys,
+              VTypedImpl
+                (optionOr noneHeadTag (headTyconHead shape.isTys))
+                shape.isWord
+                positions
+                0
+                shared,
+            ),
+          ))
+          (inheritorsOf (ifaceWordOf o ifaceName) mname dt))
+    clauses
 inheritedDefaultEntries _ _ _ _ _ _ = []
 
 -- The interface's one value for a default, shared by every inheritor: its

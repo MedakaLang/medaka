@@ -335,8 +335,11 @@ declBodies (DAttrib _ d) = declBodies d
 
 ifaceDefaultBody : String -> IfaceMethod -> List DeclBody
 ifaceDefaultBody _ (IfaceMethod _ _ None _) = []
-ifaceDefaultBody iface (IfaceMethod m _ (Some (MethodDefault ps body)) _) =
-  [DeclBody (OwnerIfaceDefault iface m ps) body]
+ifaceDefaultBody iface (IfaceMethod m _ (Some (MethodDefault clauses)) _) =
+  map
+    (c => match c
+      FunClause ps body => DeclBody (OwnerIfaceDefault iface m ps) body)
+    clauses
 
 implMethodBody : String -> ImplMethod -> DeclBody
 implMethodBody iface (ImplMethod m ps body) =

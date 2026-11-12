@@ -1,5 +1,5 @@
 # META
-source_lines=543
+source_lines=544
 stages=DESUGAR,MARK
 # SOURCE
 -- Self-hosted method_marker stage.
@@ -303,7 +303,8 @@ implMethodBody : ImplMethod -> Expr
 implMethodBody (ImplMethod _ _ body) = body
 
 ifaceMethodBodies : IfaceMethod -> List Expr
-ifaceMethodBodies (IfaceMethod _ _ (Some (MethodDefault _ body)) _) = [body]
+ifaceMethodBodies (IfaceMethod _ _ (Some (MethodDefault clauses)) _) =
+  map funClauseBody clauses
 ifaceMethodBodies (IfaceMethod _ _ None _) = []
 
 -- all referenced names (EVar/EMethodRef/EDictApp) in an expr tree
@@ -650,7 +651,7 @@ markerFor preludeProg =
 (DTypeSig false "implMethodBody" (TyFun (TyCon "ImplMethod") (TyCon "Expr")))
 (DFunDef false "implMethodBody" ((PCon "ImplMethod" PWild PWild (PVar "body"))) (EVar "body"))
 (DTypeSig false "ifaceMethodBodies" (TyFun (TyCon "IfaceMethod") (TyApp (TyCon "List") (TyCon "Expr"))))
-(DFunDef false "ifaceMethodBodies" ((PCon "IfaceMethod" PWild PWild (PCon "Some" (PCon "MethodDefault" PWild (PVar "body"))) PWild)) (EListLit (EVar "body")))
+(DFunDef false "ifaceMethodBodies" ((PCon "IfaceMethod" PWild PWild (PCon "Some" (PCon "MethodDefault" (PVar "clauses"))) PWild)) (EApp (EApp (EVar "map") (EVar "funClauseBody")) (EVar "clauses")))
 (DFunDef false "ifaceMethodBodies" ((PCon "IfaceMethod" PWild PWild (PCon "None") PWild)) (EListLit))
 (DTypeSig false "collectVars" (TyFun (TyCon "Expr") (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "collectVars" ((PCon "EVar" (PVar "x"))) (EListLit (EVar "x")))
@@ -897,7 +898,7 @@ markerFor preludeProg =
 (DTypeSig false "implMethodBody" (TyFun (TyCon "ImplMethod") (TyCon "Expr")))
 (DFunDef false "implMethodBody" ((PCon "ImplMethod" PWild PWild (PVar "body"))) (EVar "body"))
 (DTypeSig false "ifaceMethodBodies" (TyFun (TyCon "IfaceMethod") (TyApp (TyCon "List") (TyCon "Expr"))))
-(DFunDef false "ifaceMethodBodies" ((PCon "IfaceMethod" PWild PWild (PCon "Some" (PCon "MethodDefault" PWild (PVar "body"))) PWild)) (EListLit (EVar "body")))
+(DFunDef false "ifaceMethodBodies" ((PCon "IfaceMethod" PWild PWild (PCon "Some" (PCon "MethodDefault" (PVar "clauses"))) PWild)) (EApp (EApp (EMethodRef "map") (EVar "funClauseBody")) (EVar "clauses")))
 (DFunDef false "ifaceMethodBodies" ((PCon "IfaceMethod" PWild PWild (PCon "None") PWild)) (EListLit))
 (DTypeSig false "collectVars" (TyFun (TyCon "Expr") (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "collectVars" ((PCon "EVar" (PVar "x"))) (EListLit (EVar "x")))

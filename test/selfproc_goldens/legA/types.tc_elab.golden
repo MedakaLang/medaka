@@ -53,7 +53,7 @@ grantWholeDomain : List Decl -> List Decl
 guardDictSites : PassEvidence -> Guard -> List String
 hasDefinitionOwner : List String -> Map String Unit -> Bool
 hasPromotedOwner : List String -> Map String Unit -> Bool
-ifaceDictPassDefault : String -> Ty -> List Pat -> Expr -> Option Loc -> Int -> IfaceMethod
+ifaceDictPassDefault : String -> Ty -> List FunClause -> Option Loc -> Int -> IfaceMethod
 ifaceDictPassMethod : List String -> IfaceMethod -> IfaceMethod
 implDictNames : String -> Int -> Int -> List String
 implDictPassMethods : ModuleCtx -> PassEvidence -> IfaceRef -> Int -> List ImplMethod -> List ImplMethod

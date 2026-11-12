@@ -2808,17 +2808,26 @@ ifaceMethodPiece (IfaceMethod n ty None l) = match l
     (s, sc, en, ec) =>
       Piece s sc en ec (_ => ifaceMethodDoc (IfaceMethod n ty None l))
   None => Piece 0 0 0 0 (_ => ifaceMethodDoc (IfaceMethod n ty None l))
-ifaceMethodPiece (IfaceMethod n ty (Some (MethodDefault pats body)) l) =
-  let sp = mergeSpan (spansOf patSpan pats) (exprSpan body)
+ifaceMethodPiece (IfaceMethod n ty (Some (MethodDefault clauses)) l) =
+  let sp = spansOf defaultClauseSpan clauses
   match sp
     (s, sc, en, ec) => Piece s sc en ec (_ =>
-      ifaceMethodDoc (IfaceMethod n ty (Some (MethodDefault pats body)) l))
+      ifaceMethodDoc (IfaceMethod n ty (Some (MethodDefault clauses)) l))
+
+defaultClauseSpan : FunClause -> (Int, Int, Int, Int)
+defaultClauseSpan (FunClause pats body) =
+  mergeSpan (spansOf patSpan pats) (exprSpan body)
 
 ifaceMethodDoc : IfaceMethod -> Doc
 ifaceMethodDoc (IfaceMethod n ty None _) =
   Cat (text n) (Cat (text " : ") (sigTypeDoc ty))
-ifaceMethodDoc (IfaceMethod n _ (Some (MethodDefault pats body)) _) =
-  Cat (defHeader n pats) (printDefRhs body)
+ifaceMethodDoc (IfaceMethod n _ (Some (MethodDefault clauses)) _) =
+  sepBy
+    Hardline
+    (map
+      (c => match c
+        FunClause pats body => Cat (defHeader n pats) (printDefRhs body))
+      clauses)
 
 implHead : String -> List Ty -> Doc
 implHead iface tys =
