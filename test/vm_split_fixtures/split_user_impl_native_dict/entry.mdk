@@ -1,7 +1,7 @@
 import lib.{Named, Show2, Tick, nameOf, render, tag, tick, describe, ticks}
 
--- A module-level cell of the bytecode half: a native copy of `render @ Cat` or `tick @ Cat`
--- would read an uninitialised one.
+-- A module-level cell of the bytecode half: a native copy of `render @ Cat` or
+-- `tick @ Cat` would read an uninitialised one.
 counter : Ref Int
 counter = Ref 0
 

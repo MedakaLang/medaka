@@ -422,10 +422,16 @@ static int compare_instance(const void *left, const void *right) {
   return order ? order : (a->key_size > b->key_size) - (a->key_size < b->key_size);
 }
 
+static int same_counts(const mdk_vm_instance *a, const mdk_vm_instance *b) {
+  return a->supers == b->supers && a->requirements == b->requirements && a->slots == b->slots;
+}
+
 /* The instance table outlives the export index: a row's key is copied, a
    template's key already lives in the program image. One key may arrive as a
    template and as a row; its counts must agree. Keys sharing a header with
-   equal counts merge; with differing counts the header is marked ambiguous. */
+   equal counts merge; with differing counts the header is marked ambiguous.
+   The same key twice must agree with its own earlier occurrence, wherever it
+   sits in the header group (the sort puts equal keys next to each other). */
 static int instance_table(reader *r, mdk_vm_program *p, const mdk_vm_export_index *exports) {
   size_t n = 0;
   for (uint32_t i = 0; i < p->reference_count; ++i) n += p->references[i].dictionary != NULL;
@@ -457,15 +463,12 @@ static int instance_table(reader *r, mdk_vm_program *p, const mdk_vm_export_inde
   size_t kept = 0;
   for (size_t i = 0; i < n; ++i) {
     mdk_vm_instance *a = p->instances + i, *b = kept ? p->instances + kept - 1 : NULL;
+    const mdk_vm_instance *before = i ? a - 1 : NULL;
+    if (before && before->header == a->header && !compare_instance(a, before) &&
+        !same_counts(a, before))
+      return reject(r, "dictionary instance counts disagree");
     if (b && b->header == a->header) {
-      int same_counts = a->supers == b->supers && a->requirements == b->requirements &&
-                        a->slots == b->slots;
-      if (!same_counts) {
-        const mdk_vm_instance *before = i ? a - 1 : NULL;
-        if (before && before->header == a->header && !compare_instance(a, before))
-          return reject(r, "dictionary instance counts disagree");
-        b->ambiguous = 1;
-      }
+      if (!same_counts(a, b)) b->ambiguous = 1;
       continue;
     }
     p->instances[kept++] = *a;

@@ -1,18 +1,20 @@
 import backend.bc_emit_state.*
 import backend.bc_frames.{layoutFunction}
-import backend.bc_object.{Reference(..), FunctionCode(..)}
+import backend.bc_object.{BytecodeObject, Reference(..), FunctionCode(..)}
 import backend.bc_asm.{AsmItem(..), AsmOperand(..), assemble}
 import backend.emit_plan.{EmitPlan, MethodSlot, SlotCallee, InstanceTable}
 import backend.impl_groups.{ImplClauseGroup}
 import ir.core_ir.{
-  CImplEntry(..), CImplBody(..), CClause(..), DeclFacts, entryParts, entryIface,
-  entryKey, entryMethod, leadingDictParams
+  CProgram(..), implOwner, CImplEntry(..), CImplBody(..), CClause(..),
+  DeclFacts, entryParts, entryIface, entryKey, entryMethod, leadingDictParams
 }
 import frontend.ast.{Pat(..)}
 import support.symbol_encoding.{encodePair}
 import array as A
 import map as M
+import support.ordmap.{OrdMap, omHasKey, omFromNames, omKeys, omEmpty}
 import list.{reverse, zip}
+import string.{startsWith}
 
 public export data ImplFrame = ImplFrame {
   target : Int,
@@ -68,7 +70,7 @@ reserveGroup state entries group = start ()
 -- owns) is native, so its position holds None.
 export
 reserveImplFrames : EmitState ->
-  List String ->
+  OrdMap Unit ->
   List CImplEntry ->
   EmitPlan ->
   Result EmitFault (Array (Option ImplFrame))
@@ -77,11 +79,36 @@ reserveImplFrames state imported entries plan = go plan.implGroups []
     indexed = A.fromList entries
     go [] acc = Ok (A.fromList (reverse acc))
     go (group :: rest) acc =
-      if elem group.key imported then
+      if omHasKey group.key imported then
         go rest (None :: acc)
       else do
         info <- reserveGroup state indexed group
         go rest (Some info :: acc)
+
+-- The names of the impl and slot frames the object holds for the instance
+-- `key`.
+export
+instanceFrames : String -> BytecodeObject -> List String
+instanceFrames key object =
+  let part = encodePair key ""
+  filter
+    (name =>
+      startsWith ("<impl:" ++ part) name || startsWith ("<slot:" ++ part) name)
+    (map (code => (code : FunctionCode).name) object.functions)
+
+-- How many impl and slot frames the object holds for instances the modules
+-- `libs` own; a bytecode half that imports its library's instances holds none.
+export
+libraryImplFrames : List String -> CProgram -> BytecodeObject -> Int
+libraryImplFrames libs (CProgram _ _ _ impls _ facts) object =
+  let owners = omFromNames libs omEmpty
+  let owned =
+    filter
+      (key => match implOwner facts key
+        Some owner => omHasKey owner owners
+        None => False)
+      (omKeys (omFromNames (map entryKey impls) omEmpty))
+  sum (map (key => length (instanceFrames key object)) owned)
 
 inherited : CImplEntry -> Bool
 inherited (CImplEntry _ _ _ (CImplDefault _ _ _ _ _ _ _)) = True
@@ -249,7 +276,7 @@ fillSlots state groups key iface supers requirements slots fills = start ()
 -- native slot words, so no slot wrapper or template is built here.
 export
 reserveDictionaryTables : EmitState ->
-  List String ->
+  OrdMap Unit ->
   DeclFacts ->
   EmitPlan ->
   Array (Option ImplFrame) ->
@@ -277,7 +304,7 @@ reserveDictionaryTables state imported facts plan groups = start ()
       let supers = count superCounts iface
       let requirements = count requireCounts key
       let methods = optionOr [] (M.get iface plan.methodTables.slots)
-      index <- if elem key imported then
+      index <- if omHasKey key imported then
         Ok
           (reference
             state
@@ -305,6 +332,6 @@ reserveDictionaryTables state imported facts plan groups = start ()
         state.dictionaries :=
           M.set
             key
-            (DictionaryLayout index supers requirements (elem key imported))
+            (DictionaryLayout index supers requirements (omHasKey key imported))
             !state.dictionaries
       instances rest

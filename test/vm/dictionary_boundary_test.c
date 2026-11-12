@@ -214,12 +214,13 @@ int mdk_program_main(int argc, char **argv) {
     {"test", VM, 0, NULL, 0, NULL, nat_slots, 1, 1, 1},
     {"lib", EQ_A, 0, NULL, 0, NULL, base_slots, 0, 0, 1},
     {"lib", EQ_B, 0, NULL, 0, NULL, base_slots, 0, 0, 1},
+    {"test", VM2, 0, NULL, 0, NULL, nat_slots, 0, 0, 1},
   };
   object o = program_object();
   mdk_vm_fault fault = {0};
   mdk_vm_program *bare = mdk_vm_load(o.data, o.n, &fault);
   CHECK(bare, fault.reason ? fault.reason : "load without exports");
-  mdk_vm_program *p = mdk_vm_load_with_exports(o.data, o.n, rows, 5, &fault);
+  mdk_vm_program *p = mdk_vm_load_with_exports(o.data, o.n, rows, 6, &fault);
   CHECK(p, fault.reason ? fault.reason : "load with instance rows");
   mdk_vm_word out, args[3];
 
@@ -308,7 +309,8 @@ int mdk_program_main(int argc, char **argv) {
   CHECK(refused(p, F0, w(eq_a_const), 0, "invalid field projection", "merged header has no super"),
         "merged header ranges");
 
-  /* One header, differing counts: the load succeeds, VM cells of both keys work, and a
+  /* One header, differing counts: the load succeeds even when the second key arrives as a
+     template and as a row (VM, then VM2's row and template), VM cells of both keys work, and a
      native cell with that header is refused whatever its size. */
   CHECK(hash(VM) == hash(VM2), "djb2 collision fixture for templates");
   CHECK(call(p, MK2, args, 0, &kept[3]) && mdk_vm_dictionary(NULL, kept[3]), "second key's VM cell");
@@ -324,6 +326,13 @@ int mdk_program_main(int argc, char **argv) {
   /* One key with two shapes is still a load refusal. */
   mdk_vm_native_export reshaped[] = {{"test", VM, 0, NULL, 0, NULL, nat_slots, 0, 0, 1}};
   CHECK(load_refused(reshaped, 1, "dictionary instance counts disagree"), "count disagreement");
+  /* The same key twice stays refused when its second shape equals the first key's: a key is
+     compared with its own earlier occurrence, not with the kept entry. */
+  mdk_vm_native_export converse[] = {
+    {"test", VM, 0, NULL, 0, NULL, nat_slots, 1, 1, 1},
+    {"test", VM2, 0, NULL, 0, NULL, nat_slots, 1, 1, 1}};
+  CHECK(load_refused(converse, 2, "dictionary instance counts disagree"),
+        "count disagreement across a header");
 
   mdk_vm_program_destroy(p);
   mdk_vm_program_destroy(bare);

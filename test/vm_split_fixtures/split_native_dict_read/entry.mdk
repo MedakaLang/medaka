@@ -1,0 +1,23 @@
+-- A native `Ord` dictionary cell crosses into this module's bytecode `countEq`, which
+-- reads its Eq super and builds `[y] == [x]` from it.
+import lib.{Holder, countEq, maxOf, countInts, countLists, countPairs, maxLists, countGeneric}
+
+data Bag a = Bag (List a)
+
+impl Holder Bag where
+  countEq x (Bag xs) =
+    let eqs = length (filter (y => y == x) xs)
+    let wrapped = length (filter (y => [y] == [x]) xs)
+    let bigger = length (filter (y => compare (Some y) (Some x) == Gt) xs)
+    eqs * 100 + wrapped * 10 + bigger
+  maxOf (Bag xs) = match xs
+    [] => None
+    y :: ys => Some (fold (a b => if b > a then b else a) y ys)
+
+main =
+  println (countInts (Bag [1, 3, 3, 5]))
+  println (countLists (Bag [[1, 2], [1], [2], [1, 2]]))
+  println (countPairs (Bag [(1, "a"), (1, "b"), (0, "z"), (1, "a")]))
+  println (maxLists (Bag [[1, 2], [3], [2, 9]]))
+  println (countGeneric "m" (Bag ["a", "m", "z"]))
+  println (countGeneric (Some 2) (Bag [Some 1, None, Some 2, Some 3]))

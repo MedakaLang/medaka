@@ -220,7 +220,9 @@ A dictionary built by compiled code has no prefix. The VM accepts one at
 `MAKE_DICT` (as a witness), `DICT_SLOT` and `FIELD_GET` when the word is nonzero,
 untagged, a GC allocation base or a registered static cell, its first word equals
 `mdk_vm_dictionary_hash` of an instance key in the program's instance table, and
-the cell covers that instance's `1 + supers + slots + requires` words. The index is
+the collector's size for the cell is at least that instance's
+`1 + supers + slots + requires` words (the collector rounds a cell's size up to a
+16-byte granule, so a cell up to one granule short can pass). The index is
 then range-checked against the instance's counts as for a VM dictionary. The
 instance table is built at load: the program's own templates plus every instance
 row of the export table, sorted by header. Row keys are copied, since the export
@@ -228,7 +230,8 @@ index does not outlive loading. Keys sharing a header (hash collisions are legal
 with equal counts merge into one entry. Keys sharing a header with differing counts
 mark that header ambiguous: the load succeeds, VM cells keep their layout path, and
 a native cell with that header is refused, since counts cannot be guessed. One key
-with two sets of counts refuses the load. A program loaded without exports knows
+with two sets of counts refuses the load, wherever the key sits among the keys of its
+header. A program loaded without exports knows
 only its own templates. Refused: tagged words, interior pointers, unregistered
 static memory, cells with an unknown header, cells shorter than their instance, a
 slot index used as a projection and a projection index used as a slot.
